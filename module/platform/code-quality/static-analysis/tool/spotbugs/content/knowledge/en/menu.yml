@@ -1,0 +1,353 @@
+menu:
+- level1: Overview
+  level2:
+  - What SpotBugs Is and Its Role in Java Code Quality Control
+  - 'From FindBugs to SpotBugs: History and Retained Terminology'
+  - How Static Bytecode Analysis Differs from Compilation, Testing, and Runtime Analysis
+  - Bug Patterns, Detectors, and Warnings in SpotBugs
+  - Relationship Between Reported Warnings and Actual Program Bugs
+  - Comparing SpotBugs Scope with Checkstyle, PMD, and Error Prone
+  - Integrating SpotBugs with Testing, Code Reviews, and CI Platforms
+  - Detection Limits and What Zero Warnings Actually Means
+  - Prerequisites and Learning Path for Using SpotBugs Effectively
+- level1: Analysis Mechanics
+  level2:
+  - Why SpotBugs Requires .class Files Rather Than Source Code Alone
+  - 'Analysis Inputs: Class Directories, JARs, WARs, and Nested Archives'
+  - Distinguishing Target Classes to Scan, Auxiliary Classpath, and Source Path
+  - Type Info, Inheritance Hierarchies, and Dependencies Used in Analysis
+  - Control Flow Graphs and Dataflow Analysis at a Conceptual Level
+  - Intraprocedural vs. Interprocedural Analysis
+  - Limitations with Reflection, Proxies, Dependency Injection, and Generated Code
+  - Role of Line Number Info and Debug Metadata
+  - Effort Levels, Precision, Execution Time, and Memory Consumption
+  - Distinguishing Detector Activation, Result Filtering, and Class Scope Limits
+- level1: Environment Setup
+  level2:
+  - Checking Java Requirements for Running SpotBugs and Supported Bytecode Versions
+  - Distinguishing SpotBugs Core, Build Plugin, and Detector Plugin Versions
+  - Choosing Compatible Versions from Docs and Release Notes
+  - Installing the SpotBugs Distribution and Understanding bin, lib, and plugin
+  - Running SpotBugs on Windows, Linux, and macOS
+  - Verifying Version, CLI Help, and the Active JVM Environment
+  - Preparing a Small Java Project with Buggy and Fixed Examples
+  - Compiling Code and Verifying .class Locations Before Analysis
+  - Keeping Analysis Config and Dependencies Reproducible
+- level1: First Analysis
+  level2:
+  - Completing the Compile, Analyze, Read Report, and Fix Cycle
+  - Running Analysis on a Simple Class Directory or JAR
+  - Providing Dependencies via the Auxiliary Classpath
+  - Providing Source Paths to Navigate from Warnings to Source Lines
+  - Identifying Bug Pattern, Class, Method, and Reported Line
+  - Verifying a Warning Using Dataflow Tracing and a Unit Test
+  - Recompiling, Re-Running, and Confirming the Warning Is Resolved
+  - Checking Analysis Errors and Missing Classes Before Concluding Results
+- level1: Command Line Interface
+  level2:
+  - Running java -jar, Wrapper Scripts, and -textui Mode
+  - Distinguishing JVM Flags, Wrapper Flags, and SpotBugs Arguments
+  - Specifying Multiple Inputs and Reading Lists via -analyzeFromFile or -xargs
+  - Configuring -auxclasspath, -auxclasspathFromFile, and -sourcepath
+  - Controlling Effort and Analysis Properties
+  - Selecting Detectors with -visitors, -omitVisitors, and -chooseVisitors
+  - Loading Detector Plugins with -pluginList and Verifying Loaded Plugins
+  - Choosing Confidence, Rank, and Bug Category Reporting Thresholds
+  - Exporting XML, HTML, and SARIF Reports and Setting Output Paths
+  - Enabling Progress, Debug Logging, and Inspecting Effective Config
+  - Using -exitcode to Distinguish Warnings, Missing Classes, and Exec Errors
+- level1: Maven Integration
+  level2:
+  - Declaring com.github.spotbugs:spotbugs-maven-plugin in pom.xml
+  - Distinguishing spotbugs:spotbugs, spotbugs:check, and spotbugs:gui Goals
+  - Binding SpotBugs Checks to the Build Lifecycle and verify Phase
+  - Ensuring Compilation Before Analysis and Configuring Test Scope
+  - Configuring Effort, Threshold, and Parameters per Plugin Version
+  - Distinguishing Reporting Thresholds from Build-Failing Thresholds
+  - Configuring failOnError, maxAllowedViolations, and Intentional skip
+  - Declaring includeFilterFile, excludeFilterFile, and Extra Detectors
+  - Generating XML, HTML, SARIF Reports and Integrating Maven Site
+  - Sharing Configuration via pluginManagement and POM Inheritance
+  - Verifying Effective POM, Plugin Dependencies, and CI Re-Run Commands
+- level1: Gradle Integration
+  level2:
+  - Applying com.github.spotbugs Alongside the Java Plugin
+  - Distinguishing the Gradle Plugin from SpotBugs Core Selected by toolVersion
+  - spotbugsMain, spotbugsTest Tasks and Dependencies with classes and check
+  - Configuring SpotBugsExtension and Overriding Per-Task SpotBugsTask Settings
+  - Groovy DSL, Kotlin DSL, and Effort/Confidence Enums by Version
+  - Configuring classes, auxClassPaths, and Sources for Custom Tasks
+  - Controlling reportLevel, ignoreFailures, and Build Outcome Semantics
+  - Configuring includeFilter, excludeFilter, baselineFile, and onlyAnalyze
+  - Configuring Reports with required, outputLocation, and Stylesheets
+  - Adding Detector Plugins via the spotbugsPlugins Configuration
+  - Distinguishing com.github.spotbugs from com.github.spotbugs-base
+  - Checking Compatibility Across JDK, Gradle, Toolchains, and Plugin Versions
+- level1: GUI and IDEs
+  level2:
+  - Creating a SpotBugs GUI Project with Targets, Dependencies, and Sources
+  - Running Analysis, Grouping Warnings, and Navigating to Source Lines
+  - Saving and Reopening Projects and Analysis Results in the GUI
+  - Integrating SpotBugs with Eclipse and Configuring Project Scope
+  - Using Compatible IntelliJ IDEA Plugins and Checking Version Support
+  - Aligning IDE Configuration with CLI and Build Tool Configurations
+  - Diagnosing Classpath, Compiler, and Detector Differences Between IDE and CI
+  - Integrating Ant Tasks in Legacy Projects When Needed
+- level1: Reading Results
+  level2:
+  - 'Anatomy of a Warning: Type, Short Code, Message, and Source Locations'
+  - Distinguishing Bug Category, Bug Code, Bug Pattern, and Detector Name
+  - Confidence and Legacy Priority Names in Reports and Configs
+  - Bug Rank and Using Rank to Prioritize Triage
+  - Distinguishing Detector Confidence from Business Impact Severity
+  - CORRECTNESS, BAD_PRACTICE, and STYLE Categories
+  - MT_CORRECTNESS, PERFORMANCE, and I18N Categories
+  - MALICIOUS_CODE, SECURITY, and Extended Detector Categories
+  - Experimental Detectors, Default Detectors, and Disabled Detectors
+  - 'Reading Related Locations: Declaration, Value Flow, and Dereference Site'
+  - Identifying Test Code, Generated Code, and Library Code in Reports
+  - Looking Up Bug Pattern Descriptions for Your Exact SpotBugs Version
+- level1: Nulls and Contracts
+  level2:
+  - NP_ALWAYS_NULL and Dereferencing Definitely-Null Values
+  - NP_NULL_ON_SOME_PATH and Execution Branches Risking NullPointerException
+  - Nullable Return Values and Caller Checking Responsibilities
+  - Passing Null to Parameters with Non-Null Contracts
+  - Non-Null Fields Not Properly Initialized
+  - Returning Null from Boolean- or Optional-Returning Methods
+  - Unboxing Potentially Null Wrapper Values
+  - Redundant Null Checks and Conditions Contradicting Dataflow
+  - Exception Paths, Infeasible Branches, and Causes of False Null Warnings
+  - Choosing Between Fixing Dataflow, Clarifying Contracts, or Adding Assertions
+- level1: Equality and Collections
+  level2:
+  - Comparing Strings with == and the ES Warning Family
+  - Reference Comparisons Between Incompatible Types
+  - equals and hashCode Contracts and the EQ and HE Warning Families
+  - Symmetry, Inheritance, and Null Parameter Handling in equals
+  - compareTo Contracts and Checking Signs of Comparison Results
+  - Incompatible Element Types Passed to contains, remove, or get
+  - Comparing Arrays and Using Content-Comparison APIs
+  - Unsafe Casts and Type Inference from Bytecode
+  - Impact of equals, hashCode, and Mutable Keys on Maps and Sets
+  - Writing Contract Tests Before and After Fixing Warnings
+- level1: Arithmetic and Conditions
+  level2:
+  - Overflow in Intermediate Arithmetic Before Widening Conversion
+  - Integer Division Performed Before Converting to Floating Point
+  - Numeric Casts, Precision Loss, and Boundary Checks
+  - Bit Shifts, Bitmasks, and Operand Sign Extension
+  - Floating-Point Equality and Invalid Precision Assumptions
+  - Always-True, Always-False, and Suspicious Conditional Branches
+  - Dead Local Stores and Unused Variable Assignments
+  - Switch Fall-Through Cases and Developer Intent
+  - Out-of-Bounds Array, String, and Range Indices
+  - Mapping Each Warning to Concrete Bug-Triggering Input Cases
+- level1: APIs and Resources
+  level2:
+  - RV_RETURN_VALUE_IGNORED and Ignoring Essential Return Values
+  - Immutable Objects and Mistakenly Assuming In-Place Mutation
+  - I/O and JDBC Resources Checked by Resource-Close Detectors
+  - Resource Leaks on Exception Paths and try-with-resources
+  - Resource Ownership Between Creators and Consumers
+  - Swallowed Exceptions, Ignored Exceptions, and Suspicious Catch Blocks
+  - Constructing Exception Objects Without Actually Throwing Them
+  - Ignoring Return Values of read, skip, and I/O Operations
+  - Using assert for Public Input Validation When Assertions Are Disabled
+  - Deprecated APIs, Finalizers, and Java-Version-Dependent Behavior
+  - Testing Resource Closure and Preserving Exception-Handling Semantics
+- level1: Object Design
+  level2:
+  - EI_EXPOSE_REP When Getters Return Mutable Internal Objects Directly
+  - EI_EXPOSE_REP2 When Retaining Externally Mutable Input References
+  - Defensive Copies, Shallow Copies, and Nested Structures
+  - Distinguishing Unmodifiable Views from Truly Immutable Data
+  - Exposing Mutable Static State Publicly
+  - Writing Static Fields from Instance Methods and Shared-State Risks
+  - Invoking Overridable Methods Inside Constructors
+  - Field Shadowing and Confusion Between Superclass and Subclass State
+  - clone Contracts, Object Copying, and Inheritance Pitfalls
+  - Serializable, serialVersionUID, and Non-Serializable Fields
+- level1: Concurrency
+  level2:
+  - MT_CORRECTNESS Category and Multithreaded Reasoning Scope
+  - Synchronizing on Strings, Booleans, or Potentially Shared Objects
+  - Locking on Reassigned References vs. Stable Lock Objects
+  - Inconsistent Synchronization Across Reads and Writes of Shared Fields
+  - Limitations of volatile for Compound Multi-Step Operations
+  - Lazy Initialization and Unsafe Double-Checked Locking
+  - Calling wait, notify, and notifyAll Without Holding the Monitor
+  - Wait Conditions, Guard Loops, and Handling InterruptedException
+  - Sharing Non-Thread-Safe Objects Like SimpleDateFormat
+  - Calling Thread.run Instead of start and Related Thread Bugs
+  - Validating Concurrency Warnings with Memory Models and Concurrency Tests
+- level1: Performance
+  level2:
+  - PERFORMANCE Category vs. Measured Runtime Bottlenecks
+  - Unnecessary Boxing Allocations and Redundant Type Conversions
+  - String Concatenation in Loops and Avoidable Object Allocations
+  - Instantiating Objects Whose Results Are Never Used
+  - Unread Fields, Uncalled Methods, and Dead Code Within Analysis Scope
+  - Evaluating Warnings Against Modern Compilers, JVMs, and API Versions
+  - Fixing Performance Warnings While Preserving Exact Behavior
+  - Using Profilers or JMH Benchmarks to Confirm Gains When Needed
+- level1: Internationalization
+  level2:
+  - DM_DEFAULT_ENCODING and Reliance on the Host Default Charset
+  - Converting Between Bytes and Strings with Explicit Charset or StandardCharsets
+  - DM_CONVERT_CASE and Locale Effects on Case Conversion
+  - Separating Technical Identifiers from User-Locale Text Processing
+  - Recognizing Date, Locale, and Formatting Assumptions Beyond Detectors
+  - Testing Vietnamese Text and Cross-Environment Runtime Differences
+- level1: Security
+  level2:
+  - Distinguishing SECURITY, MALICIOUS_CODE, and the Find Security Bugs Plugin
+  - Enabling Find Security Bugs in Maven, Gradle, and CLI
+  - Untrusted Data Flow from Inputs to Sensitive Sinks
+  - Detecting SQL Injection and Command Injection with Security Detectors
+  - Detecting Path Traversal, XXE, and Unsafe Deserialization Where Supported
+  - Detecting Weak Cryptography, Insecure Randomness, and Hardcoded Secrets
+  - Checking Framework Support and Taint-Tracking Limits of Security Detectors
+  - Looking Up CWEs, Detector Docs, and Verifying Exploitability in Context
+  - Prioritizing Fixes by Real-World Impact and Reachability
+  - Combining Static Code Analysis with SCA, Config Audits, and Security Tests
+- level1: Annotations
+  level2:
+  - Adding spotbugs-annotations with the Appropriate Dependency Scope
+  - Why the edu.umd.cs.findbugs.annotations Package Name Persists
+  - Semantics of @NonNull on Fields, Parameters, and Return Values
+  - Distinguishing @CheckForNull, @Nullable, and Unannotated Elements
+  - '@UnknownNullness and Unspecified Nullness Contracts'
+  - '@ReturnValuesAreNonnullByDefault and Package/Class Defaults'
+  - '@DefaultAnnotation and Variants for Fields, Methods, and Parameters'
+  - '@CheckReturnValue and Enforcing Return-Value Usage'
+  - Inheritance Contracts and Interoperability Limits Across Annotation Suites
+  - Distinguishing Static-Analysis Annotations from Runtime Validation Checks
+- level1: XML Filters
+  level2:
+  - Structure of FindBugsFilter and Match Elements
+  - Distinguishing Include Filters, Exclude Filters, and Analysis Scope
+  - Matching Warnings by Bug Pattern, Bug Code, or Bug Category
+  - Filtering by Confidence and Rank
+  - Filtering by Class, Package, and Source File
+  - Filtering by Method, Field, and Type Signatures
+  - Filtering by Annotations and Retention Requirements
+  - Combining Conditions with And, Or, Not, and Implicit Match Conjunction
+  - Fully Qualified Names, Regexes, and Subpackage Matching
+  - Role of Multiple Warning Locations During Filter Matching
+  - Distinguishing Match Filter Files from XML Result Files Used as Baselines
+  - Testing Filters with Both Must-Keep and Must-Exclude Examples
+  - Preventing Overly Broad Filters and Verifying After Every Change
+- level1: Suppressing Warnings
+  level2:
+  - When to Fix Code vs. When Suppression Is Justified
+  - Using @SuppressFBWarnings with value and justification
+  - Choosing the Narrowest Suppression Scope at the Warning Site
+  - Distinguishing @SuppressFBWarnings from Standard Java @SuppressWarnings
+  - Comparing Annotation Suppression, XML Exclude Filters, and Baselines
+  - Why Comments Are Not a Universal Suppression Mechanism
+  - Recording Justification, Evidence, and Review Ownership
+  - Detecting Stale Suppressions After Code or Detector Changes
+  - Testing That Suppressing One Warning Does Not Hide Others
+- level1: Reports and Baselines
+  level2:
+  - Choosing XML for Tooling, HTML for Humans, and SARIF for Platforms
+  - Structure of BugCollection, BugInstance, and SourceLine in XML Reports
+  - Tracking Warnings Across Scans via Instance Hashes and Report Metadata
+  - Creating a Baseline from Reviewed Analysis Results
+  - Using -excludeBugs or Build Plugin Baseline Options
+  - Distinguishing Existing Backlog, New Warnings, and Fixed Warnings
+  - Risk of Instance Hash Shifts After Refactoring, Rebuilds, or Upgrades
+  - Keeping Analysis Conditions Consistent When Diffing Two Reports
+  - Aggregating Multi-Module Reports Without Double-Counting Warnings
+  - Recording Tool Versions, Configs, and Commits for Provenance
+  - Shrinking Baselines as Tech Debt Is Paid Down and Controlling Updates
+- level1: CI and Quality Gates
+  level2:
+  - Running SpotBugs After Compilation in Verification Pipelines
+  - Using Maven check or Gradle check as Unified Verification Gates
+  - Defining Blocking Rules by Confidence, Rank, Category, and Project Policy
+  - Distinguishing Tool Errors, Missing Dependencies, and Policy Violations
+  - Archiving SpotBugs Reports Even When the Quality Gate Fails
+  - Integrating with GitHub Actions or Jenkins Using In-Repo Config
+  - Uploading SARIF Reports When Platform Permissions Support It
+  - Verifying Analysis Runs Against the Exact Pull-Request Commit
+  - Why Scanning Only Changed .java Files Misses Bytecode-Dependent Bugs
+  - Enforcing Zero-New-Bugs Policies on Baselined Projects
+  - Validating That CI Gates Actually Block Using a Controlled Violation
+  - Integrating with SonarQube via Compatible Plugins Without Confusing Analyzers
+- level1: Triaging Warnings
+  level2:
+  - Classifying True Positives, False Positives, and Insufficient-Evidence Cases
+  - Tracing Dataflow from Origin to the Reported Violation Site
+  - Inspecting Source Code, Bytecode, and Related API Contracts When Needed
+  - Creating a Minimal Reproducer Before Concluding a Detector Is Wrong
+  - Fixing Root Causes Instead of Rewriting Code to Trick the Detector
+  - Writing Regression Tests for Underlying Buggy Behavior
+  - Evaluating Behavior, Compatibility, and Performance Impact of Fixes
+  - Recompiling and Checking Both Resolved and Newly Introduced Warnings
+  - Prioritizing Fixes by Risk, Blast Radius, and Remediation Effort
+  - Documenting Suppression Decisions or Upstream Bug Reports with Evidence
+- level1: Multi-Module Projects
+  level2:
+  - Separating Target Modules to Scan from Auxiliary Classpath Dependencies
+  - Ensuring Dependent Module Compiled Outputs Are Available First
+  - Sharing Base Configuration While Allowing Valid Per-Module Overrides
+  - Separating Main Code, Test Code, and Additional Source Sets
+  - Handling Generated Code from Annotation Processors and Lombok
+  - Preserving Source Paths and Artifact Identity When Scanning Packaged JARs
+  - Avoiding Duplicate Scans of Dependencies or Nested Archives
+  - Allocating Memory and Parallelism on Workstations and CI Runners
+  - Evaluating Build Cache Behavior, Scope, and Reproducibility per Plugin
+  - Distinguishing Report Aggregation from Cross-Module Analysis
+- level1: Custom Detectors
+  level2:
+  - When to Write a Custom Detector vs. Configuring Existing Detectors
+  - Designing Bug Patterns, Scope, and Counterexamples
+  - Setting Up a Plugin Project with Compatible SpotBugs Dependencies
+  - Choosing AnnotationDetector, BytecodeScanningDetector, or OpcodeStackDetector
+  - Reading Opcodes, Types, and the Operand Stack
+  - Creating BugInstance Objects and Reporting via BugReporter
+  - Attaching Helpful Class, Method, Field, and SourceLine Info
+  - Registering Detectors and BugPatterns in findbugs.xml
+  - Writing ShortDescription, LongDescription, and Details in messages.xml
+  - Testing Buggy and Compliant Samples Using SpotBugs Test Utilities
+  - Packaging the Plugin JAR and Loading It in CLI, Maven, and Gradle
+  - Controlling False Positives, Analysis Cost, and Release Compatibility
+- level1: Troubleshooting
+  level2:
+  - 'UnsupportedClassVersionError: Tool Runtime JVM vs. Target Bytecode'
+  - 'Missing Classes: Diagnosing Missing Dependencies on Auxiliary Classpath'
+  - Zero Warnings Due to Uncompiled Code, Wrong Paths, or Skipped Tasks
+  - Missing Warnings Due to Thresholds, Filters, Suppressions, or Disabled Detectors
+  - OutOfMemoryError and Tuning Heap Size, Effort, and Class Scope
+  - 'Slow Analysis: Pinpointing Expensive Modules, Detectors, and Inputs'
+  - Detector Exceptions, Unloadable Plugins, and Dependency Conflicts
+  - Wrong Source Line Mapping from Stale Bytecode, Debug Info, or Source Paths
+  - Discrepancies Across IDE, CLI, and CI Results
+  - Missing Data in SARIF or HTML Reports Due to Paths or Report Config
+  - Reading Debug Logs, Effective Config, and Gathering Minimal Reproducers
+- level1: Upgrades and Governance
+  level2:
+  - Migrating from FindBugs to SpotBugs While Retaining Needed Compatibility
+  - Evaluating Core, Build Plugin, and Third-Party Detector Upgrades Separately
+  - Checking Support for Newer Java Syntax, Records, Lambdas, and Bytecode
+  - Reviewing Build Plugin DSL, Enum, and Configuration API Changes
+  - Comparing Newly Added, Removed, and Re-Ranked Detectors
+  - Auditing Annotations, Filters, Suppressions, and Baselines After Upgrades
+  - Rolling Out SpotBugs Incrementally in Existing Production Codebases
+  - Defining Ownership for Warning Triage and Configuration Updates
+  - Tracking Tech Debt via Contextual Trends Rather Than Raw Counts Alone
+  - Documenting Run Commands, Result Interpretation, and Policy Change Workflows
+- level1: Capstone Projects
+  level2:
+  - Setting Up a Sample Project with Representative Warnings and Fixes
+  - Analyzing the Same Inputs via Both CLI and a Build Plugin
+  - Reproducing Null, Object-Comparison, and Ignored-Return-Value Warnings
+  - Fixing Resource Leaks, Representation Exposure, and API Misuse
+  - Analyzing a Concurrency Warning and Verifying Assumptions
+  - Adding Nullability Annotations and Observing Analysis Changes
+  - Writing Narrow Filters and Suppressions with Verification Tests
+  - Creating a Baseline and Proving New Warnings Still Fail the Build
+  - Integrating CI, Archiving Reports, and Reading Commit-Specific Results
+  - Building a Simple Custom Detector with Valid/Invalid Cases and Regressions

@@ -1,0 +1,491 @@
+menu:
+- level1: Web Flow Overview
+  level2:
+  - What Is Spring Web Flow and the Multi-Step Navigation Problem
+  - Stateful Interaction Flows Across Multiple HTTP Requests
+  - How Flow, State, Event, and Transition Relate
+  - Flow Definition vs. Flow Execution
+  - Registration, Booking, and Pre-Save Confirmation Scenarios
+  - Responsibilities of Web Flow, Spring MVC, and the Service Layer
+  - Comparing with Manual Step Control via Controllers and HTTP Session
+  - Distinguishing Web Flow from WebFlux, Spring Batch, and BPM Engines
+  - Suitability and Limitations of the Server-Side Flow Model
+  - Roadmap from a Minimal Flow to a Tested Multi-Step Application
+- level1: Foundations and Versions
+  level2:
+  - 'Prerequisites: Spring IoC, MVC, Servlet, and HTTP Session'
+  - Choosing a Web Flow Line for Your Java and Spring Framework Version
+  - Compatibility Matrix Across Web Flow 2.x, 3.x, and 4.x
+  - Distinguishing Between javax and Jakarta Ecosystems
+  - Roles of spring-webflow, spring-binding, and spring-faces
+  - Declaring Dependencies with Maven or Gradle
+  - Inspecting Transitive Dependencies and Version Conflicts
+  - Selecting Compatible Servlet Containers and View Technologies
+  - Organizing Java Code, Flow Definitions, Views, and Resources
+  - Reading the Version-Specific Reference Guide, API Docs, and Release Notes
+- level1: Execution Architecture
+  level2:
+  - FlowDefinitionRegistry and Definition Lookup
+  - FlowBuilderServices and Flow Construction Components
+  - FlowExecutor as the Entry Point for Launching and Resuming Flows
+  - FlowExecution, FlowSession, and the Parent-Child Flow Stack
+  - State and Transition in the Control Model
+  - RequestContext and the Scope of a Single Engine Invocation
+  - ExternalContext and the Boundary with the Servlet Environment
+  - ViewFactory and View Creation
+  - FlowExecutionRepository and State Persistence and Restoration
+  - ConversationManager and Managing Conversations
+  - Request Lifecycle from DispatcherServlet to Flow and View
+- level1: System Configuration
+  level2:
+  - Minimal Beans Required to Process Flows
+  - AbstractFlowConfiguration and Required @Bean Methods
+  - Creating FlowBuilderServices with Java Configuration
+  - Registering FlowDefinitionRegistry and Base Paths
+  - Registering Flows by Resource, Path Pattern, and Identifier
+  - Creating FlowExecutor and Wiring the Registry
+  - Configuring ViewFactoryCreator, ExpressionParser, and ConversionService
+  - Configuring Validators and Required Listeners
+  - XML Configuration Equivalents to Java Configuration
+  - Shared ApplicationContext vs. Per-Flow Contexts
+  - Configuring Web Flow in a Spring Boot Application
+  - Verifying Configuration with a Minimal Launch Request
+- level1: Your First Flow
+  level2:
+  - Designing an Input-Review-Confirm Journey
+  - Sketching the State Diagram Before Writing Definitions
+  - XML Document Structure and the Web Flow Schema
+  - Declaring a Flow, State IDs, and the Start State
+  - Creating a view-state and Its Corresponding View
+  - Connecting Steps with Transitions
+  - Adding end-state Definitions for Success and Cancellation
+  - Declaring Data Needed for the Minimal Example
+  - Creating Forms or Links That Trigger Events
+  - Launching, Resuming, and Inspecting the Execution Key
+  - Comparing Browser Behavior Against the Designed State Diagram
+- level1: Execution Lifecycle
+  level2:
+  - Initializing an Execution and Accepting Input Data
+  - on-start and Flow Data Initialization
+  - on-entry and Actions Upon Entering a State
+  - on-render and Preparing Data for Rendering
+  - Pausing at a view-state to Await User Input
+  - Resuming an Execution Upon Receiving an Event
+  - Order of Data Binding, Validation, and Transition Handling
+  - Transition Actions and State Exit Conditions
+  - on-exit and Actions Upon Exiting a State
+  - on-end and Flow Output Data
+  - Distinguishing View Refresh from Re-entering a State
+  - Tracing the Lifecycle with Nested Subflows
+- level1: View-State
+  level2:
+  - Role of view-state in Waiting for User Interaction
+  - Mapping State IDs to View Identifiers
+  - Flow-Relative Views, Absolute Views, and Logical View Names
+  - Declaring a Model for Display and Form Input
+  - Creating Variables Scoped to a Single view-state
+  - Preparing Display Data with on-render
+  - Handling Multiple Events on the Same Screen
+  - In-Place Updates When Transitions Stay on the Same Screen
+  - Retaining Data in viewScope Across Interactions Within a State
+  - Choosing a Redirect Policy When Entering a view-state
+  - Handling Data Errors and Re-rendering the View
+  - Designing Idempotent Views That Re-render Without Repeating Business Logic
+- level1: Events and Transitions
+  level2:
+  - Event ID, Event Source, and Event Attributes
+  - Signaling Events from Buttons, Forms, and Links
+  - The _eventId Parameter and Event Button Naming Conventions
+  - Reading currentEvent and Its Attributes
+  - Matching Events to Transitions with the on Attribute
+  - Static Target States vs. Expression-Evaluated Targets
+  - Matching Conditions and Transition Guard Criteria
+  - Action Outcomes That Allow or Block Transitions
+  - Local Transitions vs. global-transitions
+  - Transition Evaluation Order and Unmatched Events
+  - Back, Next, Confirm, and Cancel Events
+  - Designing Event Names That Reflect User Intent
+- level1: Action-State
+  level2:
+  - Role of action-state in Non-Interactive Processing
+  - Invoking Spring Beans with evaluate
+  - Assigning evaluate Results to a Scope
+  - Converting Result Types with result-type
+  - Assigning and Updating Data with set
+  - Mapping Return Values to Outcome Events
+  - Implementing Action and Returning an Event
+  - AbstractAction and Result Factory Methods
+  - MultiAction and Dispatching Handler Methods by Configuration
+  - Organizing Multiple Actions and Controlling Execution Order
+  - Separating Navigation Logic from Business Rules in Services
+  - Designing Actions That Can Be Safely Re-invoked
+- level1: Branching and Termination
+  level2:
+  - decision-state and Conditional Routing with if
+  - then and else Branches and Exhaustive Outcome Coverage
+  - Branching by Data, Business Outcome, or User Permissions
+  - Choosing Between decision-state and action-state by Responsibility
+  - end-state and When a Flow Session Terminates
+  - Multiple end-state Definitions for Completion, Rejection, and Cancellation
+  - Using end-state IDs as Outcomes Returned to a Parent Flow
+  - Rendering a Final View vs. Redirecting After Termination
+  - Preparing Output Before Scoped Data Is Discarded
+  - Resource Cleanup and Designing Post-Flow Behavior
+- level1: Data and Scopes
+  level2:
+  - Data Modeling for Multi-Step Forms
+  - Declaring Variables with var and Initialization Timing
+  - flowScope and Data for a Single Flow Session
+  - viewScope and Data Living Within a view-state
+  - requestScope and Data for a Single Flow Request
+  - flashScope and When Data Is Cleared After Rendering
+  - conversationScope and Data Shared Across Parent-Child Flows
+  - Distinguishing Web Flow Scopes from Servlet Request and Session
+  - Choosing a Scope by Lifetime and Data Visibility
+  - Variable Resolution Order When Scope Is Unspecified
+  - Flow-, View-, and Conversation-Scoped Spring Beans
+  - Serializable, transient References, and Restorable State
+  - Avoiding Services, Open Resources, or Large Payloads in Flow Models
+  - Cleaning Up Data on Step Transitions, Flow End, or Session Expiration
+- level1: Expressions
+  level2:
+  - Standard Expressions vs. Template Expressions
+  - Spring EL, Unified EL, and Configuration Differences
+  - Selecting an ExpressionParser and Verifying Version Behavior
+  - Referencing Spring Beans and Invoking Methods
+  - Reading Properties, Collections, and Nested Values
+  - Assigning New Scope Variables and Updating Existing Objects
+  - Reading requestParameters and Converting Input Types
+  - currentEvent, currentUser, and Principal Details
+  - messageContext, resourceBundle, and Localized Data
+  - flowRequestContext, flowExecutionContext, and externalContext
+  - flowExecutionUrl and Generating View Links
+  - Handling Missing Values, Nulls, and Expression Evaluation Errors
+  - Limiting Expressions to Testable Orchestration Logic
+- level1: Data Mapping
+  level2:
+  - Inputs and Outputs as a Flow Contract
+  - Declaring Inputs by Name, Type, and Required Status
+  - Mapping Inputs to Target Objects or Variables
+  - Handling Missing Inputs and Unconvertible Values
+  - Supplying Inputs When Launching a Flow from the MVC Layer
+  - Declaring Outputs on Flows and Specific end-state Elements
+  - Mapping Outputs from Expressions or Scoped Data
+  - Outcome Data in FlowExecutionOutcome
+  - Passing Objects vs. Identifiers Across Flow Boundaries
+  - Authorizing Access to Resources Referenced by Flow Inputs
+  - Testing Input/Output Mapping Contracts Independently of the UI
+- level1: Form Data Binding
+  level2:
+  - The view-state model Attribute and Postback Lifecycle
+  - Binding Form Fields to Model Properties
+  - Binders and Allowed Property Lists
+  - Binding Nested Properties and Collection Elements
+  - Required Fields at the Binding Level
+  - Checkboxes, Omitted Fields, and Empty Values
+  - Preserving User-Entered Values When Type Conversion Fails
+  - Disabling Binding for an Event with bind="false"
+  - Distinguishing Binding Errors from Validation Errors
+  - Using Dedicated Form Models Instead of Direct Entity Binding
+  - Controlling Editable Fields When Navigating Back to Previous Steps
+  - Handling Multipart File Uploads and Limiting Data Stored in Flow
+  - Aligning HTML Field Names with Model Structure
+- level1: Type Conversion and Formatting
+  level2:
+  - Role of ConversionService in Inputs, Binding, and Expressions
+  - Integrating Spring Type Conversion and Formatting
+  - Converting Strings to Numbers, Enums, and Domain Values
+  - Custom Converters and Formatters
+  - Locale-Aware Number Formatting
+  - Dates, Times, Time Zones, and Compatible Types
+  - Resolving Identifiers to Objects via Converters
+  - Specifying Per-Binding Converters When Needed
+  - Error Reporting When Data Cannot Be Converted
+  - Comparing Legacy Conversion Mechanisms with Modern Spring Configuration
+- level1: Data Validation
+  level2:
+  - Validation Timing After Model Binding
+  - Configuring Bean Validation and LocalValidatorFactoryBean
+  - Field, Class-Level, and Nested Object Constraints
+  - Validation Hints and Per-Step Validation Groups
+  - State-Named validate Methods on the Model
+  - Dedicated Validators and Bean Resolution Conventions
+  - ValidationContext, Triggering Events, and Raw User Input
+  - Recording Validation Errors via MessageContext
+  - Cross-Field and Multi-Step Validation Rules
+  - Disabling Validation for an Event with validate="false"
+  - Different Effects of bind="false" vs. validate="false"
+  - Preventing Step Transitions When the Model Is Invalid
+  - Re-validating Business Rules at Final Confirmation
+- level1: Messages and Internationalization
+  level2:
+  - Field-Level Messages vs. Global Messages
+  - MessageContext and Message Severity Levels
+  - Constructing Messages with MessageBuilder
+  - Message Codes, Arguments, and Default Text
+  - Flow-Specific Resource Bundles
+  - Combining Flow Bundles with the Shared MessageSource
+  - Displaying Binding and Validation Errors in Views
+  - Message Lifecycle Across Renders and Redirects
+  - Displaying Success Messages When a Flow Completes
+  - Locales and Translations for Multi-Step Journeys
+  - Testing Message Codes Rather Than Hardcoded Translations
+- level1: Spring MVC Integration
+  level2:
+  - DispatcherServlet in a Web Flow Application
+  - FlowHandlerMapping and Flow URL Resolution
+  - FlowHandlerAdapter and Execution Dispatching
+  - AbstractFlowHandler for Per-Flow Customization
+  - Handler Mapping Order Alongside MVC Controllers
+  - Building Input Mappings from HTTP Requests
+  - Handling Outputs and Outcomes with FlowHandler
+  - MvcViewFactoryCreator and the ViewResolver Chain
+  - Flow-Relative Views vs. Shared ViewResolvers
+  - Accessing the Model and Binding Mechanics in MVC Views
+  - Serving Static Resources and Context-Relative Paths
+  - Exception Handling at the MVC-Web Flow Boundary
+  - Verifying Configuration in WAR Deployments and Spring Boot Apps
+- level1: URLs and Navigation
+  level2:
+  - Flow Launch URLs vs. Execution Resume URLs
+  - Execution Keys and the execution Parameter
+  - Using flowExecutionUrl in Forms and Links
+  - FlowUrlHandler and URL Path Mapping
+  - View-State Entry Redirects and the Post/Redirect/Get Pattern
+  - Flow Execution Redirect vs. Flow Redirect vs. externalRedirect
+  - Handling Outcomes to Return to an MVC Controller or External Page
+  - Forwarding Outcome Data to MVC Flash Attributes
+  - Relative Paths, Context Paths, and Reverse Proxies
+  - Bookmarks and Conditions Requiring Flow Re-initialization
+  - Return Parameters and Controlling Redirect Targets
+  - Testing Redirects for Standard and Ajax Requests
+- level1: Subflows and Reuse
+  level2:
+  - Decomposing Large Journeys into Contracted Flows
+  - Declaring subflow-state and Resolving Subflows
+  - Passing Inputs from Parent Flow to Subflow
+  - Parent Flow Suspension While a Subflow Executes
+  - Receiving Outputs and Outcome Events from Subflows
+  - Designing Completion, Cancellation, and Back Outcomes
+  - Isolated flowScope vs. Shared conversationScope
+  - Selecting Subflows Dynamically and Restricting Allowed Targets
+  - Nested Subflows and State Observability
+  - Avoiding Implicit Dependencies on Parent Flow Variables
+  - Testing a Parent Flow with Mock Subflows
+  - Choosing Between Subflows, Services, and Shared Views by Responsibility
+- level1: Flow Inheritance
+  level2:
+  - Reusing Configuration Through Flow Inheritance
+  - Registering Parent Flows and Marking Abstract Definitions
+  - Flow-Level Inheritance with the parent Attribute
+  - Multiple Parent Flows and Merge Precedence
+  - State-Level Inheritance Using flow#state Identifiers
+  - Same-Type Constraints in State Inheritance
+  - Element Merging Rules vs. Java Method Overriding Mental Models
+  - Sharing Global Transitions and Exception Handlers
+  - Distinguishing Definition Inheritance from Subflow Invocation
+  - Testing Merged Definitions to Catch Unintended Configuration
+- level1: Execution Persistence
+  level2:
+  - 'FlowExecutionRepository Responsibilities: Save, Restore, and Remove'
+  - Execution Keys and Identifying Saved State
+  - Conversations and Active Executions in a Session
+  - Flow Snapshots and When Snapshots Are Taken
+  - DefaultFlowExecutionRepository and Snapshot Mechanics
+  - Serializable and the Execution Object Graph
+  - Limiting Active Executions with max-executions
+  - Limiting Snapshot History with max-execution-snapshots
+  - Impact of Disabling Snapshots on Navigation History
+  - Locking on Execution Resume and Concurrent Request Handling
+  - Evicting Executions on Completion or Capacity Overflow
+  - Distinguishing Interactive State Storage from Durable Business Drafts
+- level1: Browser History
+  level2:
+  - Back, Forward Buttons, and Resuming from Prior Snapshots
+  - Refreshing a view-state and the Effect of Redirect Policies
+  - Form Resubmission and Duplicate Event Replay Requests
+  - Opening Multiple Independent Flows in One HTTP Session
+  - Duplicating Browser Tabs and Reusing the Same Execution Key
+  - Stale Links After a Flow Has Completed
+  - Session Expiration and Missing Repository State
+  - Evicted Snapshots Exceeding History Limits
+  - The Transition history Attribute and Navigation Options
+  - Returning to Prior States When External Data Has Changed
+  - Designing Controlled Recovery or Restart Pages
+- level1: Persistence and Transactions
+  level2:
+  - Separating Form State from Persisted Data
+  - Persisting via Services and Working with Detached Entities
+  - Flow-Managed Persistence and Persistence Context Lifetime
+  - Declaring a persistence-context for a Flow
+  - JpaFlowExecutionListener and Flow-Scoped EntityManager
+  - Hibernate Integration Based on Version Capabilities
+  - Reading Entities Across Multiple Requests Before Commit
+  - Committing end-state vs. Non-Committing Termination
+  - Propagating the Persistence Context to Subflows
+  - Role of Transactions When Flushing Changes
+  - Preventing Premature Flushing of Unconfirmed Edits
+  - Optimistic Locking and Concurrent Edit Conflicts
+  - Snapshot Rollback vs. Database Transaction Rollback
+  - Designing Durable Drafts and Business-Level Resume
+  - Idempotent Service Handling for Duplicate Confirmations
+- level1: Securing Flows
+  level2:
+  - Boundaries of Authentication, Authorization, and Data Validation
+  - Configuring Spring Security for Flow Launch and Resume URLs
+  - The secured Element on Flows, States, and Transitions
+  - Attaching SecurityFlowExecutionListener to FlowExecutor
+  - Authorization Decisions Across Spring Security Versions
+  - Customizing AuthorizationManager on Supported Versions
+  - Allowing AccessDenied Exceptions to Propagate to the Security Boundary
+  - Enforcing Resource Ownership Checks on Flow Inputs
+  - Restricting Bindable Properties Per Screen
+  - Integrating CSRF Protection into Forms and Event Requests
+  - Distinct Roles of Execution Key, Login Session, and CSRF Token
+  - Handling Login Changes, Logout, and Session Timeout Mid-Flow
+  - Securing Redirects, Expressions, and Rendered Data
+  - Minimizing Sensitive Data in Scopes, Snapshots, and Logs
+- level1: JSF Integration
+  level2:
+  - Role of spring-faces and Jakarta Faces in Web Flow Apps
+  - Verifying Faces, Servlet, and Component Library Versions
+  - Initializing FacesServlet and Routing Through DispatcherServlet
+  - AbstractFacesFlowConfiguration and Java Configuration
+  - JsfFlowHandlerAdapter and the Faces View Factory
+  - Facelets, View Identifiers, and UI Resources
+  - Referencing Scoped Data with Faces EL
+  - JSF Lifecycle vs. Flow Lifecycle Boundaries
+  - Navigation via Action Outcomes and Component Events
+  - Conversion, Validation, and Messaging in JSF Forms
+  - Ajax Handling and Component Updates Within a view-state
+  - Embedding Flows Within a Page Using Supported Mechanisms
+  - Component Libraries, File Uploads, and Related Resources
+  - Facelets Security Tags and Server-Side Authorization Checks
+- level1: Ajax and Partial Rendering
+  level2:
+  - Detecting Ajax Requests at the Flow Boundary
+  - AjaxHandler and UI Library Response Protocols
+  - Full-View Rendering vs. Partial Rendering
+  - The render Element and Fragment Lists
+  - Same-Screen Transitions for In-Place Data Updates
+  - View Technology Requirements for Fragment Rendering
+  - Redirects and Error Reporting in Ajax Responses
+  - Updating the Execution Key After an Interaction
+  - Synchronizing Form Data Across Consecutive Requests
+  - Preventing Double Submissions and Out-of-Order Responses
+  - Reading Legacy Spring JavaScript Apps and Evaluating Alternatives
+- level1: Exceptions and Recovery
+  level2:
+  - Distinguishing Business Failures from Technical Exceptions
+  - Catching Exceptions in Actions and Returning Meaningful Events
+  - Scoping on-exception Transitions Appropriately
+  - Centralized Error Handling with Global Transitions
+  - FlowExecutionException and Failing Flow/State Context
+  - FlowExecutionExceptionHandler and Post-Handling State Consistency
+  - Using TransitionExecutingFlowExecutionExceptionHandler Effectively
+  - Distinguishing In-Flow Errors from Execution Restoration Errors
+  - Handling Render Errors Without Masking the Root Cause
+  - Deciding Between Retry, Backtrack, or Flow Termination
+  - Compensating External Side Effects Occurring Before Failure
+  - Notifying Users and Retaining Data Needed to Continue
+- level1: Listeners and Extensions
+  level2:
+  - FlowExecutionListener and Lifecycle Observation Points
+  - Registering Listeners Globally or for Specific Flow Groups
+  - Distinguishing Listener Callbacks from Flow-Defined Actions
+  - Observing Launch, State Transitions, Pause, and Resume
+  - Recording Completion, Cancellation, and Error Outcomes
+  - Ordering Security, Persistence, and Custom Listeners
+  - Safely Accessing RequestContext and FlowExecutionContext
+  - Customizing ViewFactoryCreator for UI Integration
+  - Customizing ExpressionParser, Conversion, and Validation
+  - Extending Repository or ConversationManager for Specialized Needs
+  - Keeping Singleton Components Thread-Safe Across Executions
+  - Testing Extensions Against Contracts and Failure Modes
+- level1: Testing Flows
+  level2:
+  - Scope of Testing Flow Definitions and Navigation Behavior
+  - AbstractXmlFlowExecutionTests and the Test Class Contract
+  - Declaring XML Flow Resources Under Test
+  - Registering Mock Services with MockFlowBuilderContext
+  - MockExternalContext for Inputs, Events, and User Principals
+  - Starting a Flow and Asserting the Initial State
+  - Resuming a Flow with a Triggered Event
+  - Setting Current State to Test Specific Branches
+  - Asserting Data in flowScope and conversationScope
+  - Asserting Termination, Outcome, and Output Values
+  - Mocking Subflows Along with Input and Output Data
+  - Loading Parent Flow Resources When Testing Inheritance
+  - Structuring Test Paths for Success, Error, Back, and Cancel
+  - Running TestCase-Based Tests on JUnit Platform with a Compatible Engine
+- level1: Integration Testing
+  level2:
+  - Flow Engine Unit Tests vs. HTTP Integration Tests
+  - Testing FlowHandlerMapping, Adapters, and ViewResolvers
+  - Maintaining Session, Cookies, and Execution Keys Across Requests
+  - Testing Binding, Conversion, and Validation from Form Payloads
+  - Testing Authorization at URL, Flow, State, and Transition Levels
+  - Testing CSRF Tokens on State-Changing Requests
+  - Testing Commits, Rollbacks, and Optimistic Lock Conflicts
+  - Testing Back, Refresh, Multiple Tabs, and Session Expiration
+  - Testing Ajax and Faces Views When Used
+  - Browser Automation for End-to-End Journeys
+  - Verifying Services Reject Duplicate Confirmations
+  - Selecting Test Data and Resetting State Between Cases
+- level1: Troubleshooting
+  level2:
+  - Reading Registry Startup and Definition Builder Logs
+  - Flow Not Found Due to Path or Identifier Mismatches
+  - Missing Target States and Unmatched Transition Events
+  - Expression Errors, Bean Names, and Method Signature Mismatches
+  - Lost Data from Wrong Scopes or Misnamed Variables
+  - Forms Failing to Update Models Due to Binding or Conversion
+  - Validation Not Running or Blocking Back Events
+  - Invalid Execution Keys and Missing Snapshots
+  - NotSerializableException and Non-Serializable Model References
+  - View Errors, Faces Resources, and ViewResolver Misconfigurations
+  - javax/Jakarta Dependency Errors and Incompatible Libraries
+  - Reproducing Issues with a Minimal Flow and Deterministic Request Sequence
+- level1: Performance and Operations
+  level2:
+  - Estimating Memory by Session, Execution, and Snapshot Counts
+  - Reducing Model Size and Serialization Overhead
+  - Capping Concurrent Open Flows and Snapshot History
+  - Monitoring Flow Launches, Completions, Cancellations, and Expirations
+  - Measuring Action Execution, Query Latency, and View Rendering
+  - Managing Contention When Concurrent Requests Share an Execution
+  - HTTP Sessions, Load Balancing, and Sticky Session Trade-offs
+  - Session Replication, Centralized Stores, and Serialization Compatibility
+  - Testing Execution Failover Across Server Nodes
+  - Deploying New Versions While Flows Are Active
+  - Offloading Long-Running Work from Request Processing Time
+  - Development Reloading vs. Production Operational Policies
+- level1: Upgrading Legacy Applications
+  level2:
+  - Inventorying Framework, Container, and View Technology Versions
+  - Reviewing Target Release Notes Before Updating Dependencies
+  - Migrating javax Namespaces to Jakarta Across the Stack
+  - Aligning Web Flow 2.x, 3.x, and 4.x with Spring Framework
+  - Auditing Legacy ExpressionParser Setup and Expressions
+  - Auditing Legacy Converters and Spring Formatting Setup
+  - Verifying Authorization APIs During Spring Security Upgrades
+  - Evaluating Spring JavaScript, Dojo, and Tiles in Legacy Codebases
+  - Upgrading Jakarta Faces and Associated Component Libraries
+  - Checking Legacy JUnit Test Suites and Test Engine Configuration
+  - Handling Active Sessions and Snapshots During Upgrades
+  - Building Regression Suites for Journeys and Persisted Data
+- level1: Capstone Practice
+  level2:
+  - Multi-Step Registration Form with Per-Screen Validation
+  - Booking Flow with Search, Service Selection, and Confirmation
+  - Editing Data with a Review Step and Cancellation Branch
+  - Reusing a Confirmation Subflow Across Multiple Journeys
+  - Branching Journeys by Data and Access Permissions
+  - Search, Pagination, and Selection Within a Single view-state
+  - File Upload with Validation and Resource Cleanup
+  - Flow with Final Commit and Optimistic Update Conflicts
+  - Recovering User Experience After Session or Execution Expiration
+  - Ajax- or Faces-Enabled Journey Based on Chosen Stack
+  - Completing Tests for Multi-Tab Usage and Duplicate Confirmations
+  - Evaluating Design via Diagrams, Data Contracts, and Test Evidence
+  - Defining Boundaries Between Interactive Flows and Durable Workflows

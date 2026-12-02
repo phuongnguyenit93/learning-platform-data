@@ -1,0 +1,216 @@
+menu:
+- level1: Overview
+  level2:
+  - Intent of Mediator and Orchestrating Object Interactions
+  - Place of Mediator Among Behavioral Design Patterns
+  - Moving from Cross-Coupled Networks to Mediated Communication
+  - Separating Coordination Logic from Each Object's Business Behavior
+  - Benefits, Limitations, and Applicability of Mediator
+  - Mediator, ConcreteMediator, Colleague, and ConcreteColleague Terminology
+- level1: Problem Identification
+  level2:
+  - Signs That Multiple Objects Know and Call Each Other Directly
+  - Detecting Circular Dependencies and Ripple Edits When Adding Collaborators
+  - Identifying Interaction Rules Scattered Across Multiple Classes
+  - Mapping Relationships, Call Flows, and Coordination Decision Points
+  - Assessing Difficulty in Testing or Reusing Individual Objects
+  - Scoping Collaboration and Deciding Which Rules to Centralize
+  - When Simple Interactions Do Not Warrant a Mediator
+- level1: Pattern Structure
+  level2:
+  - Roles of the Mediator Interface and ConcreteMediator
+  - Role of Colleague and Holding a Reference to the Mediator
+  - Dependency Direction Among Contracts, Colleagues, and Coordinator
+  - Representing the Structure with a UML Class Diagram
+  - Modeling a Collaboration Scenario with a Sequence Diagram
+  - Comparing Code Structure Before and After Applying Mediator
+  - One Mediator per Collaboration Scope and Multiple Mediator Instances
+- level1: Collaboration Contracts
+  level2:
+  - Designing Interfaces Around Business Intent Rather Than Internal Operations
+  - Choosing Specialized Methods vs. a Single Generic Notification Entry Point
+  - Modeling Senders, Recipients, and Message Types
+  - Using Enums, Value Objects, or Records for Notification Payloads
+  - Distinguishing Action Requests, Event Notifications, and Response Results
+  - Specifying Required Data, Invalid Values, and Unsupported Notifications
+  - Defining Preconditions, Postconditions, and Interaction Invariants
+  - Evolving Contracts While Bounding Colleague Coupling to Mediator
+- level1: Interaction Design
+  level2:
+  - Translating Business Requirements into a Collaboration Rule Matrix
+  - Routing from One Sender to One or Multiple Recipients
+  - Specifying Execution Order and Step Activation Conditions
+  - Dividing Responsibilities Between Mediator and Participating Objects
+  - Preventing Notification Loops and Handling Reentrant Calls
+  - Distinguishing Control Flow from Data Flow Through the Mediator
+  - Handling Duplicate Requests, Out-of-Order Calls, and Stale Notifications
+  - Splitting Independent Rule Groups as Coordination Scope Grows
+- level1: Java Implementation
+  level2:
+  - Building a Minimal Java Example with One Mediator and Two Colleagues
+  - Implementing ConcreteMediator to Centralize Interaction Rules
+  - Choosing Between a Colleague Interface, Base Class, or Independent Components
+  - Passing Mediator via Constructor and Handling Mutual Initialization
+  - Registering, Unregistering, and Looking Up Colleagues with Collections
+  - Designing Strongly Typed Notifications While Minimizing Type Casting
+  - Keeping Transferred Payloads Immutable and Encapsulating Internal State
+  - Standardizing Return Values, Exceptions, and Processing Outcomes
+  - Organizing Packages and Running an End-to-End Demo Program
+- level1: Chat Room Example
+  level2:
+  - Analyzing Direct Coupling Among Users in a Chat Room
+  - Designing ChatRoomMediator, Users, and Message Types
+  - Managing Room Joins, Leaves, and User Identifiers
+  - Coordinating Direct Messages and Room-Wide Broadcasts
+  - Defining Whether a Sender Receives Echoes of Own Messages
+  - Handling Unknown Recipients and Unregistered Users
+  - Implementing in Java and Tracing the Call Chain of Sending a Message
+  - Evaluating Changes Needed to Add Blocking or Message Filtering Rules
+- level1: Form Dialog Example
+  level2:
+  - Identifying Dependencies Among Inputs, Checkboxes, and Submit Buttons
+  - Designing DialogMediator and UI Component Interaction Contracts
+  - Coordinating Enabled/Disabled States and Visibility from User Selections
+  - Combining Field Validation with Form Submission Eligibility
+  - Preventing Feedback Loops When Updating One Field Emits New Events
+  - Separating UI Coordination Rules from Core Business Logic
+  - Implementing in Java with Simulated Widgets to Focus on the Pattern
+  - Verifying State Transitions and Feedback on Invalid Input
+- level1: Order Workflow Example
+  level2:
+  - Scoping Coordination Across Order, Inventory, Payment, and Notification
+  - Designing Contracts for Each Collaborator and the Order Mediator
+  - Modeling the Happy Path and Step Transition Conditions
+  - Handling Out-of-Stock, Payment Failures, and Notification Errors
+  - Defining Compensating Actions and Which Component Executes Them
+  - Implementing an In-Process Java Example with Simulated Dependency Ports
+  - Preventing Pricing or Inventory Update Logic from Leaking into Mediator
+  - Assessing Limitations When Moving Toward Distributed Systems
+- level1: State and Lifecycle
+  level2:
+  - Separating State Owned by Mediator from State Owned by Colleagues
+  - Choosing Stateful vs. Stateless Mediators Based on Needs
+  - Scoping Lifecycle to Request, Session, or Application Lifetime
+  - Supporting Dynamic Registration, Replacement, and Removal of Colleagues
+  - Maintaining Invariants as Participants Join or Leave
+  - Releasing References and Resources to Prevent Memory Leaks
+  - Restoring or Resetting State After a Collaboration Flow Completes
+- level1: Error Handling
+  level2:
+  - Classifying Data Errors, Business Errors, and Infrastructure Failures
+  - Choosing Fail-Fast vs. Continuing When One Collaborator Fails
+  - Representing and Reporting Partial Success Outcomes
+  - Choosing Where to Catch Exceptions While Preserving Root Causes
+  - Designing Bounded Retries Paired with Idempotency
+  - Defining Transaction Boundaries and Undo Responsibilities
+  - Distinguishing Transaction Rollback from Multi-Step Compensation
+  - Returning Failure Status to the Initiator Without Leaking Internal Details
+- level1: Concurrency and Asynchrony
+  level2:
+  - Distinguishing Synchronous vs. Asynchronous Mediators
+  - Evaluating Thread Safety of the Mediator and Collaborators
+  - Protecting Participant Registries and Shared State from Race Conditions
+  - Choosing Processing Order When Concurrent Requests Arrive
+  - Avoiding Deadlocks When Holding Locks While Calling Collaborators
+  - Using ExecutorService to Decouple Execution Threads When Needed
+  - Combining CompletableFuture to Aggregate Results and Errors
+  - Defining Timeouts, Task Cancellation, and Late Responses
+  - Bounding Queues and Applying Backpressure Under Heavy Traffic
+- level1: Testing
+  level2:
+  - Building a Test Matrix from Collaboration Rules and Scenarios
+  - Unit Testing the Mediator with Mock or Fake Colleagues
+  - Testing Colleagues Against the Mediator Contract Instead of Concrete Mediators
+  - Verifying Recipients, Payloads, Call Counts, and Business-Significant Order
+  - Covering Error Branches, Missing Participants, and Partial Results
+  - Testing Reentrancy, Repeated Notifications, and State Invariants
+  - Testing Concurrency and Asynchrony with Controlled Synchronization
+  - Integration Testing Full Java Collaboration Flows
+  - Avoiding Brittle Tests Coupled to Implementation Details or Mirroring Mediator Code
+- level1: Refactoring to Mediator
+  level2:
+  - Auditing Existing Code to Spot Clusters of Cross-Coupled Objects
+  - Capturing Current Behavior with Tests Before Moving Logic
+  - Extracting Minimal Contracts for Collaboration Points
+  - Moving Coordination Rules Incrementally into the Mediator
+  - Replacing Direct Calls with Interactions Through the Mediator Contract
+  - Resolving Circular Dependencies During Construction and DI Wiring
+  - Removing Redundant References and Verifying Behavior After Each Step
+  - Comparing Coupling, Changeability, and Complexity Before and After
+- level1: Pattern Comparisons
+  level2:
+  - Mediator vs. Observer on Where Reactive Rules Live and Coupling
+  - Mediator vs. Facade on Internal Coordination vs. Simplified Entry Interfaces
+  - Mediator vs. Command on Orchestrating Interactions vs. Encapsulating Requests
+  - Mediator vs. Chain of Responsibility on Handler Selection vs. Sequential Forwarding
+  - Mediator vs. State on Multi-Object Coordination vs. State-Driven Behavior
+  - Mediator vs. Strategy on Coordination Flows vs. Interchangeable Algorithms
+  - Mediator vs. Event Bus on Event Routing vs. Collaboration Policies
+  - Mediator vs. Controller or Application Service on Scope of Responsibility
+  - Combining Mediator with Observer or Command for Specific Needs
+- level1: Architectural Boundaries
+  level2:
+  - Placing Mediator in UI, Application, or Domain Layers by Interaction Kind
+  - Keeping Core Business Rules Inside Domain Objects or Appropriate Services
+  - Applying Single Responsibility and Dependency Inversion Principles
+  - Splitting Mediators by Use Case or Cohesive Collaboration Group
+  - Using Communication Ports to Isolate Databases and External Services
+  - Distinguishing In-Process Mediators from Message Brokers
+  - Comparing Against Workflow Engines and Sagas for Long-Running Processes
+  - Recognizing Transaction and Reliability Concerns the Pattern Does Not Solve Alone
+- level1: Java Integration
+  level2:
+  - Wiring Mediator and Collaborators in Plain Java
+  - Registering Components via Factories or Configuration Builders
+  - Injecting Dependencies in Spring and Choosing Appropriate Bean Scopes
+  - Breaking Circular Dependencies via Registration Designs and Split Contracts
+  - Distinguishing Spring Application Events from Mediator Coordination Rules
+  - Integrating Java UI Listeners While Respecting UI Thread Update Rules
+  - Evaluating In-App Request/Handler Dispatchers Before Adding Libraries
+- level1: Performance and Observability
+  level2:
+  - Assessing Indirection Overhead and Recipient Lookup Cost
+  - Spotting Bottlenecks When Many Interactions Funnel Through One Mediator
+  - Measuring Latency, Throughput, and Wait Time per Scenario
+  - Monitoring Queue Depth, Error Counts, and Retry Rates
+  - Attaching Correlation IDs to Link Steps in One Collaboration Flow
+  - Designing Logs and Traces to Explain Coordination Decisions
+  - Optimizing Based on Measurements and Splitting Overloaded Scopes
+- level1: Design Trade-Offs
+  level2:
+  - Reducing Colleague Coupling vs. Increasing Coupling to the Mediator Contract
+  - Centralizing Rules for Traceability vs. Risk of Creating a God Object
+  - Increasing Colleague Reusability vs. Contract Design Overhead
+  - Simplifying Unit Tests per Component vs. Testing Coordination Flows
+  - Scaling Participant Count vs. Required Changes Inside Mediator
+  - Preserving Call-Flow Clarity When Coordination Becomes Asynchronous
+  - Evaluating Responsibility, Cohesion, Coupling, and Operational Cost
+  - Criteria for Choosing Mediator vs. Keeping Direct Communication
+- level1: Common Design Mistakes
+  level2:
+  - Mediator Absorbing All Business Logic and Knowing Too Many Internals
+  - Colleagues Still Calling Each Other Directly and Duplicating Rules
+  - Abusing Generic notify APIs with Strings, Objects, and Downcasts
+  - Using Mediator as a Service Locator or Global State Store
+  - Forcing Mediator to Be a Singleton When Sessions Need Isolated State
+  - Recursive Notification Chains, Duplicate Emissions, and Hard-to-Trace Side Effects
+  - Swallowing Exceptions, Unbounded Retries, and Ignoring Partial Failures
+  - Applying the Pattern Everywhere or Adding Redundant Indirection Layers
+- level1: Hands-On Exercises
+  level2:
+  - Draw the Dependency Graph and Scope a Mediator for Given Code
+  - Implement a Java Chat Room with Direct Messages, Broadcasts, and Membership
+  - Build a Form Coordinator Enforcing Cross-Field Dependency Rules
+  - Simulate an Order Flow with Payment Failures and Compensating Actions
+  - Replace String-Based Notifications with Strongly Typed Contracts
+  - Refactor a Cross-Calling Example and Prove Behavior Preservation
+  - Add Asynchronous Processing with Timeout and Duplicate-Request Tests
+  - Audit an Oversized Mediator and Propose Responsibility Splits
+- level1: Adoption Checklist
+  level2:
+  - Confirming Collaboration Rules Are Complex Enough to Need a Mediator
+  - Reviewing Roles, Contracts, and Boundaries of Every Participant
+  - Verifying Happy Paths, Error Flows, and Key Invariants
+  - Checking Lifecycle, Thread Safety, and Observability
+  - Auditing Tests and Evidence of Improved Changeability
+  - Documenting Trade-Offs and Triggers to Split or Remove the Mediator

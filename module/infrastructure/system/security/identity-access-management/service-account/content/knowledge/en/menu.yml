@@ -1,0 +1,372 @@
+menu:
+- level1: Service Account Overview
+  level2:
+  - What Is a Service Account and Why Systems Need Dedicated Identities
+  - Distinguishing Service Accounts from Human User Accounts
+  - Identity, Account, Credentials, and Access Permissions
+  - Parties Managing, Consuming, and Verifying Service Accounts
+  - Flow from Workload to Authentication to Resource Access
+  - Use Cases in Applications, Automation, Infrastructure, and Integrations
+  - Risks of Using Personal User Accounts for Automated Processes
+  - Risks of Sharing One Service Account Across Multiple Services
+  - Lifecycle Map and Core Security Decisions
+- level1: Non-Human Identities
+  level2:
+  - Service Accounts in the Non-Human Identity (NHI) Landscape
+  - Workload Identity and Its Relationship to Service Accounts
+  - Service Principals, OAuth Clients, and Service Accounts
+  - Managed Identities and Platform-Issued Identities
+  - Machine Accounts, Device Accounts, and Process Accounts
+  - OS Accounts vs. Cloud IAM Service Identities
+  - Database Accounts vs. Application Service Identities
+  - 'API Keys, Certificates, and Tokens: Credentials vs. Proofs'
+  - Shared, Dedicated, and Ephemeral Service Identities
+  - Avoiding Terminology Confusion Across Cloud Providers
+- level1: Threat Modeling
+  level2:
+  - Theft of Service Keys, Passwords, Tokens, and Certificates
+  - Compromised Workloads Abusing Their Own Permissions
+  - Over-Privileged Accounts and Expanded Blast Radius
+  - Orphaned and Ownerless Service Accounts
+  - Credentials Leaked in Source Code, Images, or Logs
+  - Spoofing Workload Context During Identity Federation
+  - Privilege Escalation via Impersonation or Key Creation
+  - Lateral Movement Across Environments, Tenants, or Cloud Accounts
+  - Confused Deputy Attacks in Delegated Access
+  - Abusing Service Accounts to Mask Human Attribution
+  - Service Outages During Key Rotation or Account Disabling
+- level1: Identity Design
+  level2:
+  - One Identity per Responsibility and Trust Boundary
+  - Separating Accounts Across Dev, Staging, and Production
+  - Separating Deployment Identities from Runtime Identities
+  - Separating Read, Write, Admin, and Recovery Identities
+  - Scoping by Service, Workload, Deployment Group, or Tenant
+  - Immutable Identifiers vs. Manageable Display Names
+  - Naming Conventions, Labels, and Operational Metadata
+  - Avoiding Sensitive Data in Public Names or Labels
+  - Long-Lived Identities vs. Short-Lived Workload Identities
+  - Bounding Identity Sprawl While Preserving Traceability
+- level1: Ownership and Accountability
+  level2:
+  - Business Owners vs. Technical Owners
+  - Operators, Approvers, and Permission Administrators
+  - Account Creator vs. Long-Term Accountable Owner
+  - Recording Purpose, Consuming Systems, and Target Resources
+  - Expiration Dates and Scheduled Review Cadences
+  - Ownership Transfer Workflows on Staff or Team Changes
+  - Accountability When Vendors or Partners Use Service Accounts
+  - Point of Contact for Alerts, Key Rotation, and Incidents
+  - Separation of Duties for Creation, Granting, and Secret Access
+  - Why Non-Human Identities Still Require Full Governance
+- level1: Account Inventory and Discovery
+  level2:
+  - Discovering Accounts Across IAM, OS, and Data Platforms
+  - Mapping Accounts to Workloads, Applications, and Environments
+  - Collecting Owner, Purpose, and Criticality Metadata
+  - Inventorying Keys, Tokens, Certificates, and Issuance Methods
+  - Direct, Inherited, and Effective Permissions
+  - Impersonation, Delegation, and Key-Creation Relationships
+  - Last-Used Timestamps and Limits of Activity Telemetry
+  - Flagging Ownerless, Unused, or Highly Privileged Accounts
+  - Mapping Dependencies Between Accounts and Services
+  - Reconciling Live Configuration Against Authoritative Registries
+- level1: Account Lifecycle
+  level2:
+  - Request, Approval, Provisioning, and Onboarding
+  - Defining TTLs or Decommissioning Conditions
+  - Initial Permission Grants and Binding to Valid Workloads
+  - Tracking Changes in Purpose, Permissions, and Credentials
+  - Periodic Access and Necessity Reviews
+  - Controlled Suspension, Disabling, and Reactivation
+  - Revoking Access When a Workload or Project Ends
+  - Deleting Accounts and Handling Owned Data or Resources
+  - Lifecycle States and Transition Audit Evidence
+  - Automating Lifecycle Workflows While Preserving Approvals and Audit
+- level1: Provisioning and Registration
+  level2:
+  - Required Metadata in Service Account Creation Requests
+  - Risk Assessment Before Selecting an Identity Type
+  - Controlling Who Can Create Service Accounts and Where
+  - Blocking Privileged Account Creation via Self-Service
+  - Disabling Interactive Login Based on Account Purpose
+  - Avoiding Default Admin or Broad Baseline Permissions
+  - Provisioning via API, Admin Tools, or Infrastructure as Code
+  - Idempotent Provisioning and Preventing Duplicate Accounts
+  - Linking Accounts to Owners and the Central Inventory
+  - Validating Configuration Before Handing Over to Workloads
+- level1: Authentication Mechanisms
+  level2:
+  - Service Account Passwords and Operational Limitations
+  - API Keys, Client Secrets, and Access Keys
+  - Client Certificates, mTLS, and Proof of Private Key Possession
+  - Request Signing and Asymmetric Key Pairs
+  - OAuth Client Credentials for Application Authentication
+  - Platform-Issued Tokens for Managed Identities
+  - Identity Federation and Exchanging Workload Attestations for Tokens
+  - Kerberos and Domain-Joined Service Account Authentication
+  - Choosing an Auth Mechanism by Environment and Threat Model
+  - Workload Authentication vs. Human Administrator Authentication
+  - Why Lack of MFA Is No Excuse to Skip Compensating Controls
+- level1: Credential Protection
+  level2:
+  - Avoiding Long-Lived Keys When Platform Alternatives Exist
+  - Generating Keys and Secrets with Cryptographic Randomness
+  - Distributing Secrets via Vaults or Protected Control Channels
+  - Secret Read Permissions and Workload Delivery Scope
+  - Keeping Credentials Out of Repos, Config Files, and Container Images
+  - Env Vars, Files, Volumes, and Process-Level Exposure Risks
+  - Secrets in Memory, Crash Dumps, and Diagnostic Captures
+  - Protecting Private Keys with HSMs or Key Stores
+  - Controlling Key Export, Downloads, and Additional Key Creation
+  - Preventing Credential Leaks in Logs, Backups, and Pipelines
+  - Secret Scanning Detection and Exposure Remediation
+  - Separating Inventory Metadata from Raw Secret Values
+- level1: Short-Lived Tokens
+  level2:
+  - Benefits and Limits of Ephemeral Credentials
+  - Token Acquisition Flows from Runtime or Token Services
+  - Binding Issuer, Audience, Subject, and Token Purpose
+  - Restricting Token TTLs and Permission Scopes
+  - Proactive Token Refresh Without Service Disruption
+  - Managing Token Caching Across Multiple Processes
+  - Handling Expired Tokens, Clock Skew, and Issuer Outages
+  - Revoking Issuance Rights vs. Revoking Already-Issued Tokens
+  - Replay Protection via Sender-Constrained Tokens When Supported
+  - Never Logging or Forwarding Tokens to Unintended Services
+- level1: Workload Identity Federation
+  level2:
+  - What Is Workload Identity Federation and When to Use It
+  - External Identity Providers and Relying Trust Domains
+  - Constraining Workload Claims in Trust Policies
+  - Validating Issuer, Audience, and Subject Conditions
+  - Mapping External Workloads to Permitted Target Identities
+  - Preventing Wildcards and Overly Broad Trust Policies
+  - Binding Repository, Branch, Environment, and CI/CD Job Claims
+  - Preventing Spoofing of User-Controlled Claims
+  - Revoking Federation Trusts When Workload Sources Change
+  - Troubleshooting Attestation, Token Exchange, and AuthZ Failures
+  - Limits of Federation When the Source Workload Is Compromised
+- level1: Least Privilege
+  level2:
+  - Identifying Strictly Necessary Actions and Target Resources
+  - Direct Grants, Groups, Roles, and Inherited Permissions
+  - Predefined Roles vs. Custom Least-Privilege Roles
+  - Separating Data Read, Data Write, and Administrative Rights
+  - Scoping Permissions by Resource, Environment, and Tenant
+  - Conditional Access by Time, Network, or Context
+  - Risks of Wildcard Permissions and Project/Account Admin Roles
+  - Privileges to Grant Roles, Create Keys, and Attach Identities
+  - Analyzing Indirect Privilege Escalation Paths
+  - Right-Sizing Permissions from Usage Logs and Its Limits
+  - Verifying Effective Permissions After Policy Changes
+  - Time-Bounded Elevated Privileges for Maintenance Tasks
+- level1: Impersonation and Delegation
+  level2:
+  - Impersonation vs. Sharing Service Account Keys
+  - Delegation and Scoped Act-On-Behalf-Of Access
+  - Who Can Mint Tokens or Sign as a Service Identity
+  - Impersonation Privileges vs. Target Identity Permissions
+  - Multi-Hop Delegation Chains and Origin Traceability
+  - Preventing Indirect Escalation into Privileged Service Accounts
+  - Constraining Audience, Scope, and Lifetime on Delegation
+  - Delegating Access to External Partners or Third-Party Systems
+  - Preventing Confused Deputy via Caller and Resource Constraints
+  - Auditing Initiator, Intermediate Actor, and Target Identity
+  - Revoking Impersonation Rights Without Breaking Valid Workloads
+- level1: Access Boundaries and Context
+  level2:
+  - Combining Identity with Network and Resource Policies
+  - Restricting the Environments Where Credentials Can Be Used
+  - Metadata Endpoints and SSRF Token Theft Risks
+  - Blocking Container Access to Host-Level Credentials
+  - Accessing Resources Through Proxies or Gateways
+  - Audience Binding and Avoiding Arbitrary Token Forwarding
+  - Isolating Tenant Data Behind Shared Service Identities
+  - Egress Controls to Limit Exfiltration on Account Compromise
+  - Why Network Location Alone Is Never Sufficient Identity Proof
+  - Enforcing Access Control at the Resource, Not Only the Edge
+- level1: Application Integration
+  level2:
+  - Using Runtime Service Identities Instead of Developer Accounts
+  - Credential Provider Chains and Wrong-Source Resolution Risks
+  - Explicit Environment Config to Avoid Unintended Key Fallbacks
+  - Handling Connection Startup Before Tokens or Certs Are Ready
+  - Reusing Connections While Refreshing Credentials
+  - Distinguishing Authentication Failures from Authorization Errors
+  - Bounded Retries to Avoid Token-Minting Storms
+  - Keeping Credentials Out of Error Messages and Debug Traces
+  - Verifying Effective Caller Identity in Service-to-Service Calls
+  - Separating App Outbound Identity from End-User Identity
+  - Language- and Platform-Agnostic Integration Patterns
+- level1: CI/CD and Automation Identities
+  level2:
+  - Identities for Pipelines, Runners, and Deployment Jobs
+  - Separating Build, Artifact Publish, and Deployment Privileges
+  - Per-Job Credentials Instead of Shared Pipeline Keys
+  - OIDC Federation Between CI/CD Systems and Target Platforms
+  - Constraining Repo, Git Ref, Environment, and Approved Workflows
+  - Untrusted Fork Pull Requests and Secret Exposure Risks
+  - Self-Hosted Runner Permissions and Credential Exposure Scope
+  - Protecting Secrets in Artifacts, Caches, Logs, and Outputs
+  - Production Environment Approvals and Time-Bounded Privileges
+  - Revoking Access for Retired Pipelines or Decommissioned Runners
+  - Tracing Deployments Back to Triggering Users and Commits
+- level1: Kubernetes ServiceAccounts
+  level2:
+  - Kubernetes ServiceAccounts and Namespace-Scoped Identities
+  - Distinguishing ServiceAccounts from Human Users and Cloud Identities
+  - Assigning Dedicated ServiceAccounts per Workload
+  - Projected ServiceAccount Tokens, Audiences, and Expiry
+  - TokenRequest API and Avoiding Long-Lived Static Secret Tokens
+  - Disabling automountServiceAccountToken When Not Needed
+  - 'RBAC: Role, ClusterRole, RoleBinding, and ClusterRoleBinding'
+  - Escalation Paths via Pod Creation, Secret Reads, or SA Binding
+  - Federating Kubernetes ServiceAccounts to Cloud IAM Identities
+  - Compromised Pods and Token Blast Radius
+  - Modifying or Deleting ServiceAccounts on Running Workloads
+  - Auditing Identity and Effective RBAC Permissions from Inside a Pod
+- level1: Cloud Service Identities
+  level2:
+  - Mapping Service Account Concepts Across Cloud Providers
+  - AWS IAM Roles, Role Sessions, and Workload Trust Policies
+  - AWS IAM Users and Risks of Long-Lived Access Keys
+  - Azure Service Principals and Application Credentials
+  - Azure Managed Identities Across Supported Services
+  - Google Cloud Service Accounts, Roles, and Impersonation
+  - User-Managed Keys vs. Platform-Issued Tokens
+  - Identities Attached to VMs, Containers, and Serverless Functions
+  - Cross-Account, Cross-Subscription, Cross-Project, and Cross-Tenant Access
+  - Organization Policies Restricting Key Creation and Privileges
+  - Tracking Terminology, Quotas, and Config Differences Across Clouds
+- level1: Operating System Service Accounts
+  level2:
+  - Service Accounts on Linux and Unix
+  - UID, GID, File Permissions, and Process Privileges
+  - Non-Interactive Login Shells (nologin) and Practical Limits
+  - Root Privileges, Linux Capabilities, and Process Sandboxing
+  - Identities for Daemons, Cron Jobs, and Background Services
+  - Local vs. Domain Service Accounts on Windows
+  - Managed Service Accounts (MSA) and Group Managed Service Accounts (gMSA)
+  - Logon-as-a-Service Rights and Network Resource Access
+  - SPNs, Kerberos, and Service Account Misconfigurations
+  - Separating OS Process Identity from Application Credentials
+  - Detecting Interactive Login Abuse on OS Service Accounts
+- level1: Data Stores and External Integrations
+  level2:
+  - Database Service Accounts and Schema-Level Permissions
+  - Separating Runtime App DB Identities from Migration Identities
+  - IAM Token and Platform-Identity Database Authentication
+  - Identities for Message Queues, Object Storage, and Data Services
+  - Dedicated Identities for Each Third-Party Integration
+  - Restricting Bulk Operations, Data Exports, and Delete Privileges
+  - Connection Pools During Password, Token, or Cert Changes
+  - Auditing End-User Context Behind Shared Service Connections
+  - Accepting User Attribution Only via Verified Trust Context
+  - Assessing Blast Radius When Multiple Apps Share a Data Account
+- level1: Credential Rotation and Revocation
+  level2:
+  - Rotating Credentials vs. Replacing the Service Identity
+  - Rotation Cadences Based on Risk and Auth Mechanism
+  - Inventorying All Workloads Using the Outgoing Credential
+  - Dual-Active Overlap Windows Between Old and New Credentials
+  - Distributing, Reloading, and Verifying Updated Credentials
+  - Revoking Old Keys Only After Cutover Verification
+  - Cutover Plans for Apps That Cannot Hold Two Keys Simultaneously
+  - Platform-Managed Secret Rotation vs. App Refresh Responsibility
+  - Safe Rollback When Credential Rotation Breaks Connectivity
+  - Emergency Rotation on Suspected Credential Compromise
+  - Detecting Lingering Old Credentials After Rotation
+- level1: Decommissioning and Deletion
+  level2:
+  - Confirming Decommission Need Before Modifying an Identity
+  - Disabling an Account vs. Permanently Deleting It
+  - Revoking Roles, Impersonation Rights, and Federation Trusts
+  - Revoking Keys, Certificates, and New Token Issuance
+  - Handling Valid Tokens or Sessions Remaining After Disabling
+  - Checking Background Jobs, Cron Tasks, and Infrequent Services
+  - Transferring Resource Ownership Before Account Deletion
+  - Removing Secrets from Workloads, Vaults, and Configs
+  - Retaining Decommissioning Evidence and Audit Logs per Policy
+  - Detecting Account Name Reuse Confusing Identity History
+  - Verifying Zero Remaining Access Paths from Retired Accounts
+- level1: Monitoring and Auditing
+  level2:
+  - Auditing Account Creation, Modification, Grants, and Deletion
+  - Logging Key Creation, Secret Reads, Token Minting, and Impersonation
+  - Tracking Access by Resource, Source Location, and Workload
+  - Distinguishing the Human Initiator from the Acting Service Identity
+  - Alerting on Unexpected Privilege Grants or Broadened Trust Policies
+  - Detecting Out-of-Environment or Off-Schedule Credential Use
+  - Identifying Dormant Service Accounts with High Privileges
+  - Flagging Stale Unrotated Keys and Untracked Credentials
+  - Masking Credentials in Audit Logs and Compliance Reports
+  - Protecting Audit Logs from Tampering or Loss
+  - Measuring Ownership Coverage, Inventory Completeness, and Review Rates
+  - Alert Escalation Owners and Remediation Closure Evidence
+- level1: Incident Response
+  level2:
+  - Triaging Leaked Keys, Compromised Workloads, and Privilege Abuse
+  - Isolating Compromised Workloads or Issuance Paths
+  - Assessing Effective Permissions and Accessed Resources
+  - Revoking Compromised Secrets, Tokens, and Impersonation Grants
+  - Disabling Accounts Proportional to Blast Radius
+  - Closing Lateral Escalation Paths via Linked Roles or Accounts
+  - Recovering Workloads with Clean Identities or Fresh Credentials
+  - Verifying Compromised Access Paths Are Fully Blocked
+  - Preserving Audit Logs and Origin Attribution Evidence
+  - Coordinating Recovery When an Account Serves Multiple Systems
+  - Post-Incident Root Cause Review and Policy Hardening
+- level1: Identity Policy as Code
+  level2:
+  - Managing Service Identities and Permissions via IaC
+  - Enforcing Owner, Purpose, and Resource Scope Metadata
+  - Blocking Wildcards and Over-Privileged Roles in CI Checks
+  - Policy Rules Blocking Static Keys When Federation Is Available
+  - Validating Trust Policies and Federation Conditions Automatically
+  - Requiring Approval Gates for Sensitive Permission Changes
+  - Detecting Drift Between Declared IaC and Live IAM State
+  - Separating IAM Pipeline Privileges from Application Pipelines
+  - Preventing Secrets in IaC State Files and Pipeline Outputs
+  - Periodic Reviews and Archiving Grant/Revoke Decision Evidence
+- level1: Availability and Identity Migration
+  level2:
+  - Managing Dependencies on IAM, Secret Stores, and Token Services
+  - Handling Token Expiration During Control-Plane Outages
+  - Caching Limits and Continuity During Provider Disruptions
+  - Backing Up Identity Configurations and Permission Bindings
+  - Restoring Backups Without Resurrecting Revoked Keys or Grants
+  - Migrating from Shared Accounts to Dedicated Service Identities
+  - Migrating from Long-Lived Keys to Managed Identities or Federation
+  - Migrating Across Owners, Platforms, or Trust Domains
+  - Phased Cutover Rollouts and Dependency Verification
+  - Completion Criteria and Retiring Legacy Identities and Keys
+- level1: Security Testing
+  level2:
+  - Verifying Expected Runtime Identity in Each Environment
+  - Testing Allowed Actions and Expected Access Denials
+  - Testing Cross-Scope and Cross-Tenant Access Rejection
+  - Testing Invalid, Expired, Revoked, and Rotated Credentials
+  - Testing Federation Rejection on Bad Issuer, Audience, Ref, or Claims
+  - Testing Unauthorized Impersonation and Indirect Escalation Paths
+  - Testing Token Access Rejection from Untrusted Pods or Pipelines
+  - Testing Metadata Endpoint Hardening Against SSRF Token Theft
+  - Testing Key Rotation While Connections and Requests Are In Flight
+  - Testing Account Disabling While Active Tokens Remain Valid
+  - Testing Fail-Closed Behavior During Vault or IAM Outages
+  - Verifying Zero Credential Leaks in Logs, Artifacts, Caches, and Images
+  - Simulating Account Compromise and Verifying Revocation Speed
+- level1: Capstone Service Account Labs
+  level2:
+  - 'Lab: Designing Identities for an App with API, Workers, and Pipeline'
+  - 'Lab: Building a Service Account Inventory with Owners and Dependency Graph'
+  - 'Lab: Deriving Least-Privilege Policies from Business Operations'
+  - 'Lab: Isolating Deploy Pipeline Rights from Production Data Access'
+  - 'Lab: Migrating a Static-Key Integration to Short-Lived Tokens'
+  - 'Lab: Configuring OIDC Federation Scoped by Repo and Environment'
+  - 'Lab: Auditing ServiceAccounts and RBAC in a Test Kubernetes Cluster'
+  - 'Lab: Zero-Downtime Credential Rotation Drill'
+  - 'Lab: Decommissioning an Orphaned Account After Dependency Checks'
+  - 'Lab: Tracing an Impersonation Path Leading to Privilege Escalation'
+  - 'Lab: Building Detection Alerts and Compromise Response Playbooks'
+  - 'Capstone: Threat Model Review and Security Verification Report'

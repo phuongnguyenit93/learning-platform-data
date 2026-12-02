@@ -1,0 +1,310 @@
+menu:
+- level1: Overview
+  level2:
+  - What a build tool is and the pain of manual build workflows
+  - 'From source code to deliverable artifacts: core pieces and relationships'
+  - Compilation vs. testing, packaging, publishing, and deployment
+  - Role of build tools vs. compilers, IDEs, and CI systems
+  - 'Build automation and dependency management: two core responsibilities'
+  - 'Tasks, lifecycles, plugins, dependencies, and artifacts: terminology map'
+  - Convention over configuration and standard project layouts
+  - What makes a build correct, reproducible, and diagnosable
+  - Learning path and boundary between fundamentals and specific tools
+- level1: Java Build Mechanics
+  level2:
+  - JDK, javac, java, and jar in the Java build toolchain
+  - From .java source files to .class bytecode and JVM execution
+  - Compiling and running a Java program manually from the CLI
+  - Compiling multiple packaged source files with cross-class dependencies
+  - Adding external JAR libraries to manual compile and run commands
+  - Copying resources and packaging a simple JAR library
+  - 'Running tests in a build chain: inputs and test outcomes'
+  - Limits of maintaining manual command-line or shell-script builds
+  - Converting manual steps into structured build tasks with dependencies
+- level1: Project Structure
+  level2:
+  - Project root, repository root, and current working directory
+  - Separating main source, test source, and resource directories
+  - Role of build descriptors, config files, and build wrappers
+  - Generated-source directories and when code generation runs
+  - 'Output directories: compiled classes, reports, and packaged artifacts'
+  - Files to track in Git vs. generated outputs to ignore
+  - Standard directory conventions and when to override defaults
+  - Identifying boundaries between a root project and sub-modules
+- level1: Build Environment
+  level2:
+  - Where the build process executes and which environment it inherits
+  - JAVA_HOME, PATH, and verifying which JDK the build actually uses
+  - Build-tool JVM vs. compiler JDK vs. target runtime JDK
+  - Java toolchains for standardizing compiler and runtime versions
+  - 'Build wrappers: pinning tool versions and bootstrapping builds'
+  - User home config, shared caches, and project-level config
+  - 'OS differences: path separators, line endings, and file permissions'
+  - UTF-8 encoding, locale, time zone, and their effect on builds
+  - HTTP proxies, TLS certificates, and network access for dependencies
+  - Keeping terminal, IDE, and CI builds consistent
+- level1: Inputs and Outputs
+  level2:
+  - Identifying sources, resources, and configs as build inputs
+  - Why dependencies, plugins, and toolchains are also build inputs
+  - Explicit declared inputs vs. hidden machine environment inputs
+  - Intermediate outputs, final artifacts, and verification reports
+  - How input/output tracking drives task re-execution decisions
+  - Working directories, temporary files, and task side effects
+  - 'Output ownership: preventing multiple tasks from writing the same path'
+  - Defining clean input/output contracts for custom build steps
+- level1: Tasks and Dependency Graphs
+  level2:
+  - What a build task is and how to scope a unit of work
+  - Directed Acyclic Graphs (DAGs) in build execution
+  - Task execution dependencies vs. library dependencies
+  - Prerequisites, ordering constraints, and finalizer tasks
+  - Lifecycle aggregate tasks vs. work-performing tasks
+  - Resolving CLI build goals into a concrete execution plan
+  - Reading task execution graphs and understanding why tasks run
+  - Implicit file-output coupling and risks of undeclared dependencies
+  - Detecting cyclic task dependencies and breaking coupling
+  - Exit codes, failure states, and aborting the execution chain
+- level1: Build Lifecycle
+  level2:
+  - Build lifecycles and how they bind to concrete tasks
+  - 'Conceptual phases: prepare, compile, test, verify, and package'
+  - Running verification gates before accepting packaged artifacts
+  - 'Cleaning old outputs: purpose and limits of clean builds'
+  - Full builds, partial builds, and picking the right target goal
+  - Running apps in local dev vs. building release deliverables
+  - Binding custom tasks to the right lifecycle phase
+  - How skipping checks alters the guarantee of a passing build
+  - Comparing lifecycle models across Maven, Gradle, and Ant
+- level1: Build Configuration
+  level2:
+  - Declarative vs. imperative build configuration
+  - Project object models, build properties, and defaults
+  - Configuration phase vs. execution phase timing
+  - 'Config sources: build files, CLI flags, env vars, and user settings'
+  - Configuration precedence and tracing effective values
+  - Parameterizing builds by environment without duplicating logic
+  - Relative vs. absolute paths and build portability
+  - Keeping credentials and secrets out of checked-in build files
+  - Avoiding I/O and heavy work during the configuration phase
+- level1: Plugins and Extensions
+  level2:
+  - What build plugins are and why they stay separate from app code
+  - How plugins contribute tasks, conventions, and configuration
+  - Build plugin classpath vs. application dependency classpath
+  - Pinning plugin versions and verifying build-tool compatibility
+  - Configuring off-the-shelf plugins vs. writing custom tasks
+  - Authoring small custom steps with explicit inputs, outputs, and errors
+  - Sharing build conventions across multiple projects and repos
+  - Boundaries between build logic, helper scripts, and app code
+- level1: Coordinates and Versioning
+  level2:
+  - 'What artifacts are: libraries, executables, and companion files'
+  - 'Maven coordinates: groupId, artifactId, and version'
+  - Artifact packaging types, file extensions, and classifiers
+  - Immutable release versions vs. in-development versions
+  - How SNAPSHOT versions work in Maven repositories
+  - Pinned versions, version ranges, and dynamic version selectors
+  - Semantic Versioning (SemVer) and limits of compatibility promises
+  - Project version vs. build tool, plugin, and library versions
+  - Identifying released artifacts and tracing them to source commits
+- level1: Dependency Declaration
+  level2:
+  - Direct dependencies vs. transitive dependencies
+  - External repo deps vs. inter-module deps vs. local JARs
+  - Why code should declare direct dependencies explicitly
+  - Choosing dependency scopes and configurations by usage
+  - Compile-only, runtime-only, implementation, and test-only deps
+  - Provided/compileOnly dependencies supplied by the target runtime
+  - Optional dependencies and their impact on downstream consumers
+  - 'Excluding transitive dependencies: valid reasons and hidden risks'
+  - Version constraints, BOMs, and dependency platforms
+  - Centralizing version declarations to prevent duplication and drift
+- level1: Dependency Resolution
+  level2:
+  - From declared dependencies to the resolved dependency graph
+  - Inspecting dependency trees and tracing why a library is included
+  - 'Diamond dependencies: one library reached via multiple paths'
+  - Version conflicts and conflict-resolution strategies
+  - Maven nearest-wins vs. Gradle highest-version resolution
+  - 'Constraints, forced versions, and exclusions: choosing wisely'
+  - Aligning multi-artifact library families to a single version
+  - Locking resolved dependency graphs with lockfiles
+  - Declared graph vs. actual JARs loaded on the classpath
+  - Assessing compatibility impact of upgrading or downgrading libs
+- level1: Artifact Repositories
+  level2:
+  - What artifact repositories are and how they share binaries
+  - Source code repositories (Git) vs. binary artifact repositories
+  - Local repository caches, remote registries, and build caches
+  - POM/module metadata and how transitive resolution uses it
+  - Public registries, internal mirrors, and repository managers
+  - Repository ordering, content filtering, and resolution routing
+  - Separating plugin repositories from application dependency repos
+  - Authenticating private repositories and securing credentials
+  - 'Offline builds: ensuring all inputs reside in the local cache'
+  - Missing artifacts, failed downloads, and stale cached metadata
+- level1: Classpath and JPMS
+  level2:
+  - What the classpath is and how the JVM locates classes
+  - Compile classpath vs. test classpath vs. runtime classpath
+  - Why compilation succeeds yet runtime throws missing-class errors
+  - Duplicate class names and classpath-order shadowing bugs
+  - Binary incompatibility when a JAR has the wrong method signature
+  - Classpath resources vs. external filesystem paths
+  - The JPMS module path and module-info.java descriptors
+  - 'Build modules vs. JPMS modules: two distinct boundaries'
+  - Readability edges and exported packages in JPMS
+  - Diagnosing classpath root causes instead of blind trial-and-error
+- level1: Compilation and Resources
+  level2:
+  - Configuring source sets and resource directories
+  - Source level, target bytecode version, and API compatibility
+  - Using javac --release to enforce target JDK API compatibility
+  - Character encoding and compiler flags affecting output
+  - Compiler warnings, -Xlint flags, and -Werror policies
+  - Annotation processing and generated sources during compilation
+  - Separating annotation processor paths from compile dependencies
+  - Copying, filtering, and placeholder substitution in resources
+  - Preventing local secrets and machine configs from leaking into JARs
+  - Inspecting compiled outputs and detecting stale leftover classes
+- level1: Testing and Quality Gates
+  level2:
+  - Role of automated tests in the build verification contract
+  - Compiling test code vs. executing test suites
+  - Structuring unit tests and integration tests in build phases
+  - Test discovery, filtering, runners, and XML/HTML reporting
+  - 'Zero tests executed: catching silent test-discovery misconfigs'
+  - Flaky tests and how they erode build signal trust
+  - Code coverage reports and limits of raw percentage metrics
+  - Integrating formatting, static analysis, and quality gates
+  - 'Skipping tests or ignoring failures: consequences and narrow uses'
+  - Archiving test reports for verification and failure diagnostics
+- level1: Packaging Artifacts
+  level2:
+  - Raw compiled class directories vs. distributable artifacts
+  - 'JAR layout: classes, resources, and the META-INF directory'
+  - MANIFEST.MF entries and declaring Main-Class
+  - Library JARs vs. executable JARs and launch requirements
+  - Thin JARs with externalized dependency lib folders
+  - Fat/uber JARs and nested vs. shaded dependency packaging
+  - Resource collisions, SPI service files, and duplicate classes in fat JARs
+  - WAR archives and their role in Servlet containers
+  - Sources JARs, Javadoc JARs, and companion publication artifacts
+  - Inspecting archive contents and smoke-testing packaged artifacts
+  - Java packaging vs. container image builds vs. deployment
+- level1: Multi-Module Builds
+  level2:
+  - When to split a codebase into a multi-module build
+  - Root project, sub-modules, and internal project dependency graphs
+  - Module aggregation vs. configuration inheritance
+  - Separating shared internal libraries from deployable apps
+  - Topological build ordering and rejecting module cycles
+  - Building a targeted module along with its upstream dependencies
+  - Sharing versions, settings, and conventions cleanly
+  - Consuming module outputs via coordinates instead of relative paths
+  - Determining downstream verification scope when one module changes
+  - Monorepos vs. multi-module builds vs. composite builds
+- level1: Build Reproducibility
+  level2:
+  - Repeatable builds vs. bit-for-bit reproducible builds
+  - Inputs that must be pinned to explain a build output
+  - Pinning build tool, JDK, plugin, and library versions
+  - Why dependency graphs drift even when source code is unchanged
+  - Timestamps, file ordering, and host paths breaking determinism
+  - Locale, time zone, encoding, and randomness in build steps
+  - Hermetic builds and isolating ambient host inputs
+  - Validating clean checkouts on separate machines
+  - Diffing checksums and archives to pinpoint non-determinism
+  - Balancing strict reproducibility with timely dependency updates
+- level1: Incremental Builds and Caching
+  level2:
+  - Clean full builds vs. incremental builds
+  - Up-to-date checks skipping tasks when inputs/outputs match
+  - Undeclared inputs causing stale false up-to-date skips
+  - Dependency download caches vs. task output build caches
+  - Cache keys and preconditions for safe output reuse
+  - Local build caches vs. shared remote build caches
+  - Configuration caching vs. task execution output caching
+  - Making build caches relocatable across paths, hosts, and OSes
+  - Stale or corrupted caches and when invalidation is required
+  - Verifying build correctness before tuning cache hit rates
+- level1: Build Performance
+  level2:
+  - Profiling build timelines to locate bottlenecks before tuning
+  - Separating configuration time, dependency resolution, and execution
+  - Cold builds vs. warm builds and fair benchmarking baselines
+  - Build daemons, JVM startup overhead, and warm worker reuse
+  - Parallel task and module execution across the build DAG
+  - CPU, heap memory, disk I/O, and build-machine limits
+  - Pruning unnecessary work and overly broad task input globs
+  - Parallelizing tests while preventing resource contention
+  - Validating speedups without sacrificing stability or correctness
+- level1: Troubleshooting Builds
+  level2:
+  - Reading exit codes, root error messages, and causal stack traces
+  - Isolating environment, configuration, and task-execution failures
+  - Diagnosing plugin download, library resolution, and repo auth errors
+  - Compilation failures from JDK mismatches or missing classpath entries
+  - ClassNotFoundException and NoClassDefFoundError in builds
+  - NoSuchMethodError signaling runtime library version skew
+  - UnsupportedClassVersionError from bytecode/JVM version mismatch
+  - Builds passing in an IDE but failing in CLI or CI
+  - Creating minimal build repros and capturing diagnostic logs
+  - Targeted cache invalidation or clean builds after forming a hypothesis
+- level1: CI Build Pipelines
+  level2:
+  - Role of CI in verifying every code change consistently
+  - 'Standard CI flow: checkout, toolchain setup, build, and archive'
+  - Enforcing identical wrappers and toolchains across local and CI
+  - Running on ephemeral clean CI agents and catching missing inputs
+  - Designing CI cache keys from OS, JDK, and lockfiles
+  - CI speedup caches vs. immutable deliverable build artifacts
+  - Managing CI environment variables, secrets, and repo tokens
+  - Archiving test reports, logs, and checksums for traceability
+  - Build once, promote the exact verified artifact across stages
+  - JDK version matrices, failure gates, and PR vs. release checks
+- level1: Publishing and Releases
+  level2:
+  - Local build output vs. local repo install vs. remote publishing
+  - Publication metadata needed by downstream library consumers
+  - Publishing accurate transitive dependency metadata
+  - Publishing sources, Javadocs, checksums, and signatures
+  - Immutable release policies and never overwriting published versions
+  - Verifying staged releases with an independent consumer project
+  - Linking artifact versions to Git commits, tags, and CI runs
+  - Separating read-only dependency credentials from publish credentials
+  - Publishing reusable libraries vs. deploying runnable applications
+- level1: Build Supply-Chain Security
+  level2:
+  - Security risks of executing third-party libs, plugins, and scripts
+  - Verifying trusted sources for build tools, wrappers, and artifacts
+  - Checksums and cryptographic signatures for integrity and provenance
+  - Preventing dependency confusion across multiple repositories
+  - Restricting repository permissions and protecting tokens
+  - Generating Software Bills of Materials (SBOM) during builds
+  - Integrating vulnerability (CVE) and license scanning into builds
+  - Build provenance attestations linking artifacts to source inputs
+  - Sandboxing build processes and untrusted pull-request builds
+- level1: Choosing a Build Tool
+  level2:
+  - 'Selection criteria: ecosystem fit, conventions, and extensibility'
+  - 'Maven: declarative POM model and convention-driven lifecycle'
+  - 'Gradle: task-graph model, plugins, and programmable DSL'
+  - 'Ant: explicit targets and imperative procedural build scripts'
+  - Comparing dependency models and extension mechanisms conceptually
+  - Evaluating learning curve, maintenance, speed, and team support
+  - Mapping semantic equivalence when migrating between build tools
+  - Preserving artifact contracts and verifying parity after migration
+- level1: Capstone Practice
+  level2:
+  - Mapping the manual build steps of a small Java application
+  - Designing build tasks with explicit inputs, outputs, and DAG edges
+  - Adding external libraries and explaining the resolved dependency tree
+  - Splitting library and app modules to verify build boundaries
+  - Adding automated tests and quality gates with clear failure rules
+  - Packaging and executing the standalone artifact outside any IDE
+  - Reproducing missing-dep, version-skew, and wrong-JDK build errors
+  - Comparing clean, incremental, and cached build executions
+  - Designing a CI pipeline that archives traceable reports and artifacts
+  - 'Self-assessment: auditing and explaining an unfamiliar build setup'

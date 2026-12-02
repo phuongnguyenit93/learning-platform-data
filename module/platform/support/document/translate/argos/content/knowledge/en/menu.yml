@@ -1,0 +1,254 @@
+menu:
+- level1: Argos Overview
+  level2:
+  - What Argos Translate is and what offline translation needs it solves
+  - Role of Argos in a document translation workflow
+  - Core concepts of engines, models, language pairs, and segments
+  - Relationship among the Python library, CLI, and GUI tools
+  - Relationship between Argos Translate and LibreTranslate
+  - Data flow from a Java application to the Argos translation engine
+  - Capabilities, limits, and prerequisites for fully offline translation
+  - Curriculum roadmap and target document-translation deliverables
+- level1: Machine Translation Fundamentals
+  level2:
+  - Neural machine translation principles and training data impact
+  - Roles of OpenNMT, CTranslate2, and converted inference models
+  - Subword tokenization using SentencePiece
+  - Sentence segmentation and the role of Stanza or spaCy
+  - Relationships among sentences, paragraphs, and translation context
+  - Distinguishing character counts, word counts, and token counts
+  - Impact of domain terminology and input cleanliness on quality
+  - Boundaries across machine translation, post-editing, and formatting
+- level1: Runtime Setup
+  level2:
+  - Checking Python version, OS, and CPU architecture compatibility
+  - Creating a virtual environment and installing argostranslate via pip
+  - Pinning library and dependency versions for reproducible setups
+  - Verifying CTranslate2, SentencePiece, and sentence splitters
+  - Preparing Python runtimes and executable paths for Java apps
+  - Installing and verifying Argos on Windows, Linux, and macOS
+  - Checking CPU execution baselines and GPU acceleration criteria
+  - Running a first test translation to verify environment readiness
+- level1: Model Registry and Packages
+  level2:
+  - Distinguishing the online package index from installed models
+  - Structure of .argosmodel archives and package metadata
+  - Source/target ISO codes and directional translation models
+  - Updating the catalog via update_package_index()
+  - Querying get_available_packages() and filtering language pairs
+  - Inspecting package versions, dependencies, and compatibility
+  - Verifying real Vietnamese support and directional coverage
+  - Selecting models by content domain and available compute resources
+  - When prebuilt models suffice vs training custom models
+- level1: Model Lifecycle
+  level2:
+  - Downloading packages via AvailablePackage.download()
+  - Installing local models via install_from_path()
+  - Listing installed models and inspecting local storage paths
+  - Bundling models and sentence-splitter assets for air-gapped hosts
+  - Separating model provisioning from runtime translation requests
+  - Managing model versions, upgrades, and safe rollbacks
+  - Removing models and checking impacts on pivot translation paths
+  - Verifying package integrity and recovering from failed installs
+- level1: Command-Line Tools
+  level2:
+  - Roles of the argospm and argos-translate CLI utilities
+  - Updating indexes and searching packages with argospm
+  - Installing, listing, and removing models with argospm
+  - Specifying source and target languages in argos-translate
+  - Translating text via CLI arguments and standard input streams
+  - Handling UTF-8 encoding, Vietnamese diacritics, and escaping in CLI
+  - Separating stdout output, stderr diagnostics, and exit codes
+  - Automating smoke translations and model checks via shell scripts
+- level1: Python API
+  level2:
+  - Separation of concerns across package and translate modules
+  - Translating text directly via translate(text, from_code, to_code)
+  - Inspecting installed languages with get_installed_languages()
+  - Resolving Translation objects via Language.get_translation()
+  - Reusing a resolved Translation instance across multiple segments
+  - Initializing and caching translation engines in long-lived workers
+  - Handling blank inputs, identical languages, and missing pairs
+  - Designing a clean Python translation wrapper with typed results
+  - Separating core Argos API behavior from wrapper-layer features
+- level1: Languages and Routing
+  level2:
+  - Verifying installed languages and actually reachable directions
+  - Direct language-pair translation vs pivot translation
+  - How Argos chains model pairs automatically into translation routes
+  - Impact of pivot translation on latency and output quality
+  - Comparing direct translation outputs against pivoted translations
+  - Specifying explicit source languages and adding detection if needed
+  - Handling mixed-language documents at the paragraph or segment level
+  - Defining fallback policies when no translation route exists
+- level1: Text Preprocessing
+  level2:
+  - Reading and writing UTF-8 text with Vietnamese diacritics cleanly
+  - Normalizing Unicode (NFC), control chars, and line endings
+  - Preserving paragraph boundaries and intentional line breaks
+  - Chunking long text cleanly by sentence and model capacity
+  - Handling run-on sentences, abbreviations, punctuation, and lists
+  - Protecting URLs, emails, identifiers, and proper nouns from translation
+  - Replacing protected tokens with placeholders and verifying restoration
+  - Reassembling translated segments in exact order without drops
+  - Handling whitespace, numbers, units, and special symbols cleanly
+- level1: Document Translation Pipeline
+  level2:
+  - Separating file reading, extraction, translation, and reconstruction
+  - Modeling extractable text blocks with stable segment IDs
+  - Classifying translatable text blocks vs non-translatable sections
+  - Tracking mappings between source segments, translations, and positions
+  - Checkpointing intermediate translations for resumable batch jobs
+  - Handling single-segment failures while tracking document progress
+  - Detecting source edits via hashes before reusing cached segments
+  - Writing translated outputs safely without overwriting source files
+  - Generating reports of translated, skipped, failed, and flagged parts
+- level1: Translating Markdown
+  level2:
+  - Parsing Markdown into an AST before extracting translatable text
+  - Translating headings, paragraphs, list items, and blockquotes
+  - Translating Markdown table cells while preserving column syntax
+  - Preserving fenced code blocks, inline code, and API identifiers
+  - Translating link labels and image alt text while keeping URLs intact
+  - Preserving reference links, footnotes, and Markdown extensions
+  - Selecting which YAML frontmatter fields to translate
+  - Preserving anchor IDs and validating internal links after headings change
+  - Handling embedded raw HTML and explicit do-not-translate markers
+  - Reconstructing Markdown and diffing AST structure before and after
+  - Organizing VI/EN Markdown trees and syncing updates from source
+- level1: Translating HTML
+  level2:
+  - Role of the translate-html package in the Argos ecosystem
+  - Installing translatehtml and translating HTML documents
+  - Selecting text nodes while preserving the surrounding DOM tree
+  - Handling inline formatting tags without breaking sentence context
+  - Skipping script, style, code, pre, and translate="no" elements
+  - Translating text attributes such as alt, title, and placeholder
+  - Preserving URLs, technical attributes, and HTML entity escaping
+  - Validating well-formed HTML and sanitizing output before rendering
+- level1: Document Formats
+  level2:
+  - Role and scope of the argos-translate-files package
+  - Checking supported file formats for the installed version
+  - Translating TXT files while preserving encoding and line breaks
+  - Translating DOCX paragraphs, tables, and inline character runs
+  - Translating ODT, ODP, PPTX, and EPUB within library capabilities
+  - Evaluating layout fidelity limits and inspecting output files
+  - Building custom extractors for JSON, YAML, and resource bundles
+  - Preserving keys, interpolation placeholders, and ICU message syntax
+  - Handling PDFs or images via external OCR and reconstruction stages
+- level1: Java Integration
+  level2:
+  - Choosing Python subprocess execution vs an internal HTTP service
+  - Designing a decoupled TranslationClient interface and DTOs in Java
+  - Invoking Python scripts cleanly via ProcessBuilder argument lists
+  - Passing text via stdin and returning structured JSON over stdout
+  - Draining stdout and stderr concurrently to prevent pipe deadlocks
+  - Enforcing UTF-8 I/O and quoting paths containing spaces
+  - Applying process timeouts, cancellation, and child-process cleanup
+  - Building a Python Argos microservice that keeps models warm
+  - Calling the internal translation service via Java HttpClient
+  - Mapping Python or HTTP errors into domain exceptions in Java
+  - Distinguishing custom Python services from LibreTranslate adapters
+- level1: Spring Boot Integration
+  level2:
+  - Separating configuration properties, Argos clients, and translation services
+  - Validating Python paths, model directories, and service URLs at startup
+  - Switching Process vs HTTP client implementations via profiles
+  - Managing startup warmup and shutdown cleanup with Spring lifecycles
+  - Validating inputs and bounding request payload or file sizes
+  - Offloading long-running document jobs from HTTP request threads
+  - Returning consistent job statuses, results, and error payloads
+  - Adding health checks for Python worker and loaded model readiness
+  - Keeping optional demo endpoints separate from core service logic
+- level1: Reliability
+  level2:
+  - Classifying input errors, missing models, process faults, and infra issues
+  - Configuring per-segment and overall document translation timeouts
+  - Applying bounded exponential-backoff retries only to transient errors
+  - Bounding concurrent jobs and applying backpressure under load
+  - Using circuit breakers to stop hammering failing translation workers
+  - Preserving exact segment order when parallel jobs finish out of order
+  - Making retried translation requests idempotent without duplicate files
+  - Canceling jobs cleanly, reclaiming workers, and resuming checkpoints
+  - Defining failure policies for hard errors, partial output, or review
+- level1: Performance
+  level2:
+  - Separating process startup, model load, and inference latency
+  - Measuring latency, throughput, RAM/VRAM usage, and model footprint
+  - Reusing warm worker processes and preloading required language pairs
+  - Tuning worker counts, threads, and concurrency to hardware limits
+  - Evaluating CPU vs GPU performance using ARGOS_DEVICE_TYPE
+  - Tuning batch/segment sizes to balance context vs throughput
+  - Keying translation caches by text, pair, model version, and rules
+  - Bounding cache capacity and preventing stale-version cache hits
+  - Comparing throughput and latency of direct vs pivot routes
+- level1: Translation Quality
+  level2:
+  - Defining criteria for accuracy, completeness, fluency, and consistency
+  - Building domain-specific reference corpora per target language
+  - Detecting omissions, repetitions, wrong languages, and untranslated text
+  - Evaluating domain terms, proper nouns, acronyms, and register
+  - Catching critical distortions in numbers, negations, and conditions
+  - Applying external glossary pre/post-processing and knowing limits
+  - Benchmarking different Argos model versions on fixed evaluation sets
+  - Combining BLEU or chrF metrics with human linguistic review
+  - Structuring human post-editing workflows for ambiguous segments
+- level1: Testing
+  level2:
+  - Unit testing chunking, placeholder masking, and segment reassembly
+  - Stubbing TranslationClient to test Java orchestration without Python
+  - Integration testing Python, Argos, and a pinned language model
+  - Contract testing the JSON protocol between Java and Python workers
+  - Testing Vietnamese diacritics, emojis, Unicode, and mixed scripts
+  - Testing preservation of code blocks, URLs, variables, and structure
+  - Testing missing models, worker crashes, timeouts, and cancellations
+  - Running translation regression suites when upgrading models or libs
+  - Testing load handling and fully offline execution in isolated envs
+  - Validating that generated Markdown, HTML, and DOCX files open cleanly
+- level1: Deployment and Operations
+  level2:
+  - Packaging Python workers and Java apps with locked dependency sets
+  - Pre-fetching models, splitters, and wheels during image build
+  - Configuring ARGOS_PACKAGE_INDEX for internal model mirrors
+  - Configuring ARGOS_PACKAGES_DIR and filesystem permissions
+  - Containerizing services with external model volumes to slim images
+  - Deploying cleanly across connected hosts and air-gapped networks
+  - Configuring CPU, memory, GPU quotas, and worker concurrency caps
+  - Logging operational metrics and errors without leaking document text
+  - Performing staged upgrades, smoke checks, and model rollbacks
+  - Backing up service configs, model inventories, and retained outputs
+- level1: Data Security and Privacy
+  level2:
+  - Auditing which components or loaders might trigger outbound calls
+  - Protecting sensitive document content in logs, temp files, and caches
+  - Restricting internal HTTP service access and authenticating callers
+  - Preventing command injection when spawning Python from Java
+  - Validating upload MIME types, sizes, paths, and archive bombs
+  - Installing models only from trusted sources with supply-chain checks
+  - Enforcing least privilege and retention TTLs for temporary files
+  - Reviewing library licenses, model licenses, and document usage rights
+- level1: Troubleshooting
+  level2:
+  - Missing Python executable, argostranslate module, or CLI commands
+  - Dependency install failures, missing native libs, or arch mismatches
+  - Package index update errors and model download failures
+  - Models installed under one user but invisible to runtime process
+  - Missing language codes, reversed directions, or absent pivot pairs
+  - Missing Stanza or sentence-splitter assets in offline environments
+  - Encoding corruption, broken Vietnamese accents, or newline mangling
+  - Hung subprocesses caused by unbuffered pipes or blocking timeouts
+  - Slow cold starts, OOM crashes, or unavailable GPU fallback issues
+  - Mistranslated terminology, missing context, or wrong target output
+  - Broken Markdown syntax, mangled HTML tags, or corrupted layouts
+  - Collecting version diagnostics and isolating minimal reproducers
+- level1: Hands-On Practice
+  level2:
+  - Installing a language pair and running offline Python/CLI tests
+  - Building a Java-to-Python ProcessBuilder bridge using JSON I/O
+  - Building an internal Argos HTTP service consumed by Spring Boot
+  - Translating technical Markdown while preserving code blocks and URLs
+  - Translating HTML and DOCX documents and verifying structure
+  - Running batch translations with caching, concurrency caps, and resume
+  - Comparing direct vs pivot translation quality and post-editing
+  - Packaging a self-contained offline translator for air-gapped deployment

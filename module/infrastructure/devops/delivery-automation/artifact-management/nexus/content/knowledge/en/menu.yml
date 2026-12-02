@@ -1,0 +1,371 @@
+menu:
+- level1: Overview
+  level2:
+  - What is Nexus Repository and its role in managing build outputs
+  - Distributing internal libraries and external dependencies
+  - Relationships among source code, builds, artifacts, and releases
+  - Source repositories vs. artifact repositories vs. build tool caches
+  - Role of Nexus in the software supply chain
+  - Benefits, operational costs, and when to use Nexus
+  - Roadmap from the first Maven repo to a shared artifact service
+- level1: Products and Editions
+  level2:
+  - Nexus Repository vs. Sonatype Lifecycle and Repository Firewall
+  - Nexus Repository 3 vs. legacy Nexus Repository 2 documentation
+  - Comparing Community Edition, Pro, and Pro+ by requirements
+  - Checking supported formats, repository types, and features by version
+  - Reviewing usage limits and edition licensing terms
+  - Self-hosted deployment vs. Sonatype Cloud service
+  - Selecting a supported version and listing required capabilities
+- level1: Architecture and Data
+  level2:
+  - Identifying the Nexus application, database, and blob stores
+  - Distinguishing repositories, components, assets, and blobs
+  - Relationship between binary data and metadata
+  - Installation directory vs. data directory
+  - Tracing proxy download flows and hosted publishing flows
+  - Identifying admin UI ports and repository protocol endpoints
+  - System-wide configuration vs. per-repository configuration
+  - Responsibility boundaries across Nexus, build tools, and CI
+- level1: Installation
+  level2:
+  - Checking OS, Java, and CPU architecture requirements by version
+  - Sizing CPU, RAM, storage capacity, and disk performance
+  - Installing from official distributions and verifying checksums
+  - Running via containers with pinned image versions
+  - Mounting persistent storage and setting directory permissions
+  - Running under a dedicated least-privilege system account
+  - Organizing environment configurations and JVM flags
+  - Running as a system service and verifying startup health
+  - Distinguishing lab environments from production deployment requirements
+- level1: Initial Administration
+  level2:
+  - Initial login and changing default admin credentials
+  - Navigating Browse, Search, and Administration interfaces
+  - Checking version, license status, and system health
+  - Inspecting default repositories before use
+  - Configuring anonymous access per organizational policy
+  - Creating a test user with minimal required permissions
+  - Verifying upload and download of an initial artifact
+- level1: Repository Model
+  level2:
+  - 'Hosted: storing artifacts owned and published by the organization'
+  - 'Proxy: fetching and caching artifacts from upstream repositories'
+  - 'Group: providing a unified endpoint for multiple repositories'
+  - Repository format vs. hosted, proxy, or group type
+  - Reading the repository type support matrix per format
+  - Naming conventions, URLs, and repository ownership
+  - Designing repositories by team, product, and trust level
+  - Selecting read and publish endpoints per protocol
+  - Avoiding repository sprawl without clear governance boundaries
+- level1: Storage
+  level2:
+  - Selecting supported databases by version and edition
+  - Embedded H2 vs. external PostgreSQL
+  - Creating and assigning blob stores to repositories
+  - Evaluating file blob stores vs. object storage by edition support
+  - Sizing storage for blobs, databases, logs, and temp files
+  - Setting storage monitoring thresholds and capacity alerts
+  - Impact of storage latency on uploads and downloads
+  - Checking constraints when modifying or migrating blob stores
+  - Never modifying or deleting blob files directly to manage artifacts
+- level1: Maven Repositories
+  level2:
+  - Understanding groupId, artifactId, version, classifier, and extension
+  - Distinguishing a Maven component from its attached assets
+  - Creating a Maven hosted repository for releases
+  - Creating a Maven hosted repository for snapshots
+  - Creating a proxy to Maven Central or external Maven repositories
+  - Creating a group repository as a shared dependency endpoint
+  - Configuring version policies, layout policies, and content validation
+  - Choosing deployment policies and controlling version overwrites
+  - Understanding repository path layouts and maven-metadata.xml
+  - Verifying POM, JAR, sources, and Javadoc after publishing
+- level1: Maven Client
+  level2:
+  - Configuring mirrors in settings.xml to resolve via Nexus
+  - Distinguishing repository vs. pluginRepository
+  - Configuring credentials in server elements by matching id
+  - Configuring distributionManagement for releases and snapshots
+  - Publishing with the Maven Deploy Plugin
+  - Uploading third-party libraries to hosted repos with proper coordinates and POMs
+  - Testing direct and transitive dependencies from a clean machine
+  - Distinguishing the local .m2 cache from the Nexus cache
+  - Diagnosing effective Maven endpoints, profiles, and settings
+- level1: Gradle
+  level2:
+  - Declaring Nexus Maven repositories to resolve dependencies
+  - Centralizing repository definitions in settings.gradle
+  - pluginManagement vs. dependencyResolutionManagement
+  - Using maven-publish to configure MavenPublication
+  - Declaring coordinates, Java components, and POM metadata
+  - Publishing sources, Javadoc, and required metadata
+  - Selecting release or snapshot repositories by artifact version
+  - Passing credentials via environment variables or private configs
+  - Applying repository content filters to scope dependency resolution
+  - Verifying published libraries from an independent consumer project
+- level1: Publishing Workflow
+  level2:
+  - Distinguishing artifact creation, upload, and publication to consumers
+  - Setting consistent release and development versioning schemes
+  - Keeping releases immutable and defining snapshot update rules
+  - Publishing complete binaries alongside dependency metadata
+  - Checking checksums, signatures, and content per project policy
+  - Handling failed or partially completed uploads
+  - Evaluating retries when upload outcomes are uncertain
+  - Linking artifacts to source commits and build runs
+  - Avoiding conflating internal Nexus repos with Maven Central publishing
+- level1: Proxies and Caching
+  level2:
+  - Configuring remote storage, upstream auth, and HTTP connections
+  - Understanding component and metadata cache TTLs
+  - Understanding negative caching for non-existent artifacts
+  - Refreshing cache vs. deleting cached artifacts
+  - Handling changing snapshots or metadata on upstream repositories
+  - Checking automatic upstream blocking and connection status
+  - Evaluating availability when upstream repositories go offline
+  - Proxy cache vs. full upstream mirror
+  - Balancing metadata freshness against upstream request volume
+  - Testing cache behavior after configuration or version changes
+- level1: Groups and Routing
+  level2:
+  - Ordering group members by source priority
+  - Impact when identical coordinates exist across multiple repositories
+  - Access via group vs. direct access to member repositories
+  - Designing shared groups while protecting internal namespaces
+  - Using routing rules to restrict paths fetched from upstream
+  - Routing rules vs. content selectors
+  - Checking nested repositories and avoiding hard-to-trace topologies
+  - Verifying true artifact origin rather than trusting the group URL alone
+- level1: npm
+  level2:
+  - Creating npm hosted, proxy, and group repositories by usage model
+  - Configuring registries and package scopes in .npmrc
+  - Enabling the npm Bearer Token Realm and authentication methods
+  - Publishing internal packages and installing via the group endpoint
+  - Controlling namespaces to mitigate dependency confusion
+  - Distinguishing package tarballs, metadata, and published versions
+  - Managing npm credentials in CI pipelines
+  - Testing installs from environments without a local cache
+- level1: Containers
+  level2:
+  - Checking Docker and OCI support scope by version
+  - Creating container hosted, proxy, and group repositories
+  - Choosing registry endpoints via ports, subdomains, or reverse proxies
+  - Configuring registry auth and checking the Docker Bearer Token Realm
+  - Logging in, tagging, pushing, and pulling container images
+  - Distinguishing mutable tags from content-addressable digests
+  - Inspecting manifests, image layers, and storage consumption
+  - Checking group push support constraints before enabling
+  - Scope limits of Nexus registry for advanced container features
+- level1: Python and NuGet
+  level2:
+  - Creating PyPI hosted, proxy, and group repositories where supported
+  - Configuring pip to resolve packages through Nexus
+  - Publishing Python packages with twine and proper auth
+  - Checking metadata and package source confusion risks in Python
+  - Creating NuGet hosted, proxy, and group repositories
+  - Choosing NuGet v2 vs. v3 endpoints by tooling needs
+  - Configuring package sources, authentication, and publishing .NET packages
+  - Verifying Python and .NET dependency resolution from clean environments
+- level1: Additional Formats
+  level2:
+  - Consulting the format support matrix before designing new repos
+  - Managing Helm charts and distinguishing Helm repos from OCI artifacts
+  - Managing OS packages with APT and Yum repositories by supported type
+  - Setting up Go modules and private module scopes
+  - Setting up Rust Cargo and internal crate registries
+  - Evaluating Conan, Conda, Composer, and RubyGems by ecosystem
+  - Recognizing additional formats like Ansible, Alpine, and Hugging Face
+  - Official built-in support vs. community plugins
+  - Checking format-specific client tools, auth, and metadata
+- level1: Raw Repositories
+  level2:
+  - When to use Raw repositories instead of specialized formats
+  - Creating Raw hosted, proxy, or group repositories as needed
+  - Organizing paths and versioning conventions for distributed files
+  - Uploading and downloading files via HTTP or supported APIs
+  - Storing ZIP archives, docs, and companion verification files
+  - Checking content types, checksums, and access permissions
+  - Limitations of Raw repos for dependency resolution and metadata
+- level1: Authentication
+  level2:
+  - Distinguishing identity authentication from action authorization
+  - Creating local accounts and managing user lifecycles
+  - Designing dedicated service accounts for build and automation systems
+  - Evaluating user tokens or token auth by edition and protocol
+  - Configuring realms and authentication evaluation order
+  - Integrating LDAP aligned with organizational identity models
+  - Checking SAML or OIDC support by edition
+  - Scoping and assessing risks of anonymous access
+  - Rotating, revoking, and validating credentials
+- level1: Authorization
+  level2:
+  - Users, roles, and privileges model in Nexus
+  - Distinguishing browse, read, add, edit, and delete privileges
+  - Designing roles for consumers, publishers, and administrators
+  - Scoping privileges by repository and format
+  - Using content selectors to restrict access to repository subsets
+  - Checking content selector support across protocols
+  - Evaluating privilege effects through repository groups
+  - Avoiding wildcards or admin privileges for CI accounts
+  - Separating release publishing rights from delete or overwrite rights
+  - Testing both allowed actions and actions that must be denied
+- level1: Supply Chain
+  level2:
+  - Defining trust levels for artifact sources and publishing accounts
+  - Mitigating dependency confusion via deliberate sources and namespaces
+  - Verifying integrity with checksums and verification policies
+  - Distinguishing checksums, digital signatures, and build provenance
+  - Storing or linking SBOMs alongside artifacts per policy
+  - Evaluating Sonatype Lifecycle and Repository Firewall integration by license
+  - Separating artifact storage from vulnerability scanning and component blocking
+  - Quarantining suspicious artifacts while preserving forensic auditability
+- level1: Networking and TLS
+  level2:
+  - Placing Nexus behind a reverse proxy and setting the public base URL
+  - Configuring HTTPS, certificates, and trust chains
+  - Client-facing TLS vs. upstream-facing TLS
+  - Inspecting the JVM truststore and OS certificate stores
+  - Configuring forwarded headers, context paths, and redirects
+  - Configuring outbound HTTP proxies for upstream connections
+  - Handling request size limits and upload timeouts
+  - Separating administrative networks from artifact access networks
+  - Testing all repository protocols through the network stack
+- level1: API and Automation
+  level2:
+  - Consulting OpenAPI and Swagger docs for the running Nexus version
+  - Authenticating and authorizing REST API automation clients
+  - Listing repositories, components, and assets
+  - Running filtered searches and handling continuationToken pagination
+  - Uploading components in API-supported formats
+  - Downloading by exact identifiers and verifying checksums
+  - Creating or updating repositories idempotently via API
+  - Managing scheduled tasks and tracking automation outcomes
+  - Supported REST APIs vs. restricted Groovy scripting
+  - Designing safe retries and step-by-step error handling
+- level1: CI/CD
+  level2:
+  - Separating dependency resolution from artifact publishing stages
+  - Injecting credentials from CI platform secret stores
+  - Using read-only identities for pull request validation builds
+  - Restricting release publishing to trusted sources and branches
+  - Integrating Maven or Gradle with GitHub Actions
+  - Integrating publishing workflows with GitLab CI or Jenkins
+  - Enforcing unique versions and guarding concurrent publish runs
+  - Building once and promoting the same artifact across environments
+  - Verifying publish success before allowing deployment steps to proceed
+  - Recording traceability across commits, pipelines, and artifacts
+- level1: Release Management
+  level2:
+  - Designing snapshot, release candidate, and release flows
+  - Artifact promotion vs. rebuilding from the same source code
+  - Evaluating staging, tagging, and support by edition
+  - Staging features in Nexus Repository 2 vs. Nexus Repository 3
+  - Validating contents, dependencies, and policies before publication
+  - Organizing consumer endpoints after release publication
+  - Rolling back applications using verified released artifacts
+  - Avoiding mutating release contents to fix a single deployment issue
+- level1: Retention Policies
+  level2:
+  - Classifying long-term retention artifacts vs. cleanable data
+  - Checking cleanup capabilities by edition and version
+  - Designing cleanup policies by age, last downloaded, and name patterns
+  - Assessing impact on releases, snapshots, and active dependencies
+  - Previewing cleanup scope where supported before applying
+  - Understanding soft deletes and deferred disk reclamation
+  - Scheduling blob store compaction or garbage collection tasks
+  - Deleting whole components vs. deleting individual assets
+  - Monitoring cleanup task results and storage growth rates
+  - Retaining sufficient artifacts for rebuilds and required rollbacks
+- level1: Observability
+  level2:
+  - Reading application, request, and audit logs based on edition support
+  - Monitoring service status and readiness health endpoints
+  - Measuring latency, error rates, and upload/download throughput
+  - Monitoring JVM, heap, garbage collection, and thread counts
+  - Monitoring database health, blob store capacity, and I/O latency
+  - Monitoring blocked proxies, upstream errors, and cache hit ratios
+  - Tracking cleanup, backup, and maintenance tasks
+  - Detecting quota violations or anomalous publishing spikes
+  - Building alerts and investigation guides aligned to pipeline impact
+- level1: Performance
+  level2:
+  - Measuring real workload by request rate and artifact sizes
+  - Separating CPU, memory, database, and storage bottlenecks
+  - Tuning JVM settings per guidelines for the running version
+  - Managing connection pools, timeouts, and background tasks
+  - Optimizing network paths and reverse proxy settings for large files
+  - Tuning caches based on upstream freshness and stability
+  - Avoiding heavy maintenance tasks during peak build hours
+  - Load testing with realistic limits and representative artifacts
+- level1: Backup and Recovery
+  level2:
+  - Defining RPO and RTO targets
+  - Backing up the database alongside matching blob stores
+  - Preserving data directories, configs, keys, and node identities
+  - Choosing H2 or PostgreSQL backup procedures per current docs
+  - Maintaining consistency when backing up live running systems
+  - Infrastructure snapshots vs. storage replication vs. independent backups
+  - Restoring into compatible versions and configurations
+  - Verifying login, artifact downloads, and publishing post-restore
+  - Evaluating repair tasks only with verified root causes and official guidance
+  - Running recovery drills and recording verification evidence
+- level1: Upgrades and Migrations
+  level2:
+  - Reading release notes, security advisories, and supported upgrade paths
+  - Checking Java, database, and OS requirement changes
+  - Application upgrades vs. database migrations
+  - Recognizing OrientDB and legacy architectures when inheriting systems
+  - Backing up and testing upgrades in an isolated environment
+  - Verifying plugins, APIs, and integrations post-upgrade
+  - Migrating servers or blob stores via supported procedures
+  - Planning endpoint cutovers without disrupting build tools
+  - Understanding rollback limits after database schema migrations
+- level1: Availability
+  level2:
+  - Single resilient node vs. high-availability cluster
+  - Comparing HA architectures, licenses, and supported versions
+  - Designing load balancing, readiness probes, and shared storage
+  - Why multiple containers cannot arbitrarily share one data directory
+  - Evaluating regional proxies, replication, and failover by available features
+  - Handling upstream outages without assuming all artifacts are cached
+  - Drilling node, database, and storage failures
+- level1: Troubleshooting
+  level2:
+  - Distinguishing HTTP 401, 403, 404, policy errors, and server errors
+  - Checking wrong endpoints or confusing hosted, proxy, and group repos
+  - Diagnosing missing add, edit, or path-based permissions
+  - Resolving rejected release overwrites or version policy mismatches
+  - Resolving artifacts present upstream but blocked by negative cache
+  - Diagnosing Maven metadata or checksum mismatches
+  - Fixing Gradle or Maven bypassing Nexus to hit external repos
+  - Resolving certificate, redirect, and auth errors behind reverse proxies
+  - Diagnosing container push or pull failures to wrong endpoints
+  - Handling full disks, directory permissions, and unavailable blob stores
+  - Investigating failed tasks without manually editing storage data
+  - Gathering version details, failing requests, and logs to reproduce issues
+- level1: Verification
+  level2:
+  - Designing upload and download test suites for every enabled format
+  - Verifying release immutability and snapshot policies
+  - Testing authorization boundaries across distinct roles
+  - Testing proxies with cold cache, warm cache, and offline upstreams
+  - Verifying resolved artifact origin inside repository groups
+  - Testing CI pipelines against Nexus with empty local caches
+  - Verifying integrity and metadata of published artifacts
+  - Testing cleanup policies on representative data before production
+  - Re-verifying functionality after upgrades or restores
+- level1: Practice
+  level2:
+  - Running Nexus in a container with persistent storage
+  - Creating Maven release, snapshot, proxy, and group repositories
+  - Publishing a library with Maven and consuming it from an independent project
+  - Publishing a library with Gradle including POM, sources, and Javadoc
+  - Creating read-only and narrowly scoped publishing roles
+  - Integrating a publishing pipeline using a build machine identity
+  - Adding another ecosystem such as npm or PyPI to the same instance
+  - Pushing and pulling images through the Nexus container registry
+  - Testing caching, permissions, and common publishing errors
+  - Designing a retention policy alongside a backup and recovery plan
+  - Self-assessing correctness, build reproducibility, and operational cost

@@ -1,0 +1,260 @@
+menu:
+- level1: Overview
+  level2:
+  - What Flyweight Is and Which Design Pattern Group It Belongs To
+  - The Problem of Many Objects with Repeated Data
+  - Reducing Memory Footprint by Sharing Data
+  - Distinguishing a Business Object from Its Shareable Representation
+  - What Intrinsic State and Extrinsic State Are
+  - Roles of Shared Objects, Contexts, and Object Providers
+  - Benefits, Costs, and Conditions for Applying Flyweight
+  - Roadmap from an Unshared Model to Implementation and Measurement
+- level1: The Memory Problem
+  level2:
+  - Identifying Identical Data Across Large Numbers of Objects
+  - Distinguishing Repeated Data from Truly Shareable Objects
+  - Analyzing Costs of Objects, References, and Component Data
+  - Impact of Object Counts on Allocation and Garbage Collection
+  - Initial Modeling for Characters, Display Styles, or Graphic Objects
+  - Identifying Large, Infrequently Changing Data Segments
+  - Evaluating the Ratio of Usages to Distinct Configurations
+  - Recognizing Cases Where Management Overhead Exceeds Memory Savings
+- level1: State Separation
+  level2:
+  - Intrinsic State Independent of Any Single Usage
+  - Extrinsic State Dependent on Usage Context
+  - Classifying Each Data Field Before Designing a Flyweight
+  - Separating Position, Identifier, and Per-Occurrence Data
+  - Keeping Shared Properties Inside the Flyweight Object
+  - Passing Context Into Operations Instead of Storing It on Shared Objects
+  - Choosing Between Storing Context and Recomputing It on Demand
+  - Identifying State That Is Only Temporarily Identical
+  - Handling Version- or Environment-Dependent Properties
+  - Verifying Data Completeness After Separating State
+- level1: Pattern Structure
+  level2:
+  - Role of the Flyweight Interface
+  - Role of ConcreteFlyweight and Shared Data
+  - Role of the Flyweight Factory and Shared Object Store
+  - Role of the Client and Context-Holding Objects
+  - Handling Unshared Flyweights
+  - Relationship Between Context Objects and Shared Objects
+  - Reading Flyweight Class and Sequence Diagrams
+  - Choosing Interfaces vs. Concrete Classes Based on Needs
+  - Distinguishing Core Pattern Components from Example Helper Classes
+- level1: Execution Flow
+  level2:
+  - Translating Business Requests into Lookup Keys
+  - Looking Up Existing Objects in the Shared Store
+  - Creating and Registering New Objects When Absent
+  - Returning the Same Object for Equivalent Contexts
+  - Executing Behavior with Intrinsic State and Passed Context
+  - Keeping Per-Usage Data Outside the Shared Object
+  - Handling Creation Failures Without Retaining Incomplete Entries
+  - Tracking Lifecycles from Creation Until No Longer Used
+- level1: Key Design
+  level2:
+  - Identifying Attributes That Allow Two Requests to Share an Object
+  - Designing Composite Keys Covering Complete Intrinsic State
+  - Keeping Keys Immutable While Stored in the Pool
+  - Establishing Consistent equals and hashCode Contracts
+  - Distinguishing Hash Collisions from Semantic Equivalence
+  - Normalizing Input Data Without Losing Business Distinctions
+  - Including Version, Namespace, or Data Scope in Keys When Needed
+  - Handling Missing Values, Defaults, and Invalid Inputs
+  - Avoiding Keys Holding Large References or Unnecessary Sensitive Data
+  - Testing for Under-Specified and Overly Specific Keys
+- level1: Immutability and Encapsulation
+  level2:
+  - Why Shared State Must Be Protected from Unintended Mutation
+  - Designing Immutable Objects for Intrinsic State
+  - Distinguishing final Fields from Deeply Immutable Data
+  - Preventing Clients from Modifying Collections and Child Objects
+  - Performing Defensive Copying at Required Boundaries
+  - Never Storing Per-Call Context Inside a Flyweight Object
+  - Avoiding Returning Mutable References to Shared Data
+  - Creating New Object Versions When Intrinsic Values Must Change
+  - Assessing Consequences When Shared Data Must Be Mutable
+- level1: Context Objects
+  level2:
+  - Representing Each Occurrence with a Flyweight Reference and Private Data
+  - Distinguishing Context Identity from Shared Object Identity
+  - Managing Coordinates, Owners, and Separate Interaction State
+  - Passing Sufficient Context So Behavior Avoids Global Variables
+  - Allowing Multiple Independent Contexts to Share One Flyweight
+  - Calculating Memory Overhead of Wrapper Classes and Shared References
+  - Avoiding Over-Splitting Small Objects That Increases Representation Overhead
+  - Selecting Suitable Collection Structures to Store Many Contexts
+  - Verifying Context Copying Without Re-Copying Shared Data
+- level1: Factory and Shared Store
+  level2:
+  - Encapsulating Lookup-or-Create Logic Behind a Clear Entry Point
+  - Choosing a Backing Store Mapping Keys to Flyweight Objects
+  - Distinguishing Eager Pre-Population from On-Demand Creation
+  - Scoping the Store by Application, Session, or Task
+  - Avoiding Turning Every Shared Store into Global static State
+  - Controlling Access So Clients Cannot Break Consistency
+  - Ensuring Full Object Initialization Before Publication
+  - Handling Errors, Request Cancellation, and Retry After Failure
+  - Observing Key Counts, Object Counts, and Reuse Ratios
+  - Separating Retention Policies from Flyweight Business Logic
+- level1: Java Implementation
+  level2:
+  - Building a Non-Flyweight Baseline Example for Comparison
+  - Creating Immutable Data Types Holding Intrinsic State
+  - Representing Composite Keys with Appropriate Value Classes or Records
+  - Checking for Mutable Components Inside Java Records
+  - Creating Context Classes Holding Extrinsic Data
+  - Implementing a Single-Threaded Factory with Map
+  - Designing Operations Taking Context as a Parameter
+  - Integrating Shared-Object Retrieval into Context Construction
+  - Verifying Multiple Contexts Receive the Same Reference for Equal Keys
+  - Preserving the Distinction Between Reference Equality and Value Equality
+  - Comparing Business Outcomes Before and After Applying Flyweight
+  - Restricting Visibility of Classes, Constructors, and Exposed Data
+- level1: Concurrent Execution
+  level2:
+  - Identifying Contention When Multiple Threads Request the Same Key
+  - Why Check-Then-Create Sequences Can Produce Duplicate Objects
+  - Designing Atomic Get-or-Create Operations
+  - Using ConcurrentHashMap Effectively in Multi-Threaded Factories
+  - Distinguishing Store Thread Safety from Inner Object Thread Safety
+  - Safely Publishing Fully Initialized Objects Across Threads
+  - Keeping Mutable Contexts Independent Across Threads
+  - Avoiding Slow Creation or Cyclic Dependencies Inside Synchronized Paths
+  - Defining Single-Representative Guarantees Under Recreation or Eviction
+  - Testing Concurrent Access and Observable Outcomes
+- level1: Memory Lifecycle
+  level2:
+  - Choosing Lifetimes for Shared Stores and Flyweight Objects
+  - Impact of Strong References on Memory Reclamation
+  - Unbounded Store Growth When Distinct Keys Continuously Increase
+  - Setting Capacity Limits and Eviction Policies When Appropriate
+  - Evaluating Object Recreation After Eviction from the Store
+  - Distinguishing Strong, Weak, and Soft References in Retention Policies
+  - Using Weak References for Values and Cleaning Up Cleared Entries
+  - Distinguishing WeakHashMap from Value-Weak Shared Stores
+  - Avoiding Keys or Auxiliary References That Pin Objects in Memory
+  - Limits of Soft References When Predictable Memory Control Is Needed
+  - Separating Closeable Resource Management from Garbage Collection Expectations
+  - Cleaning Up Scoped Stores and Avoiding Cross-Session Leaks
+- level1: Cost Modeling
+  level2:
+  - Quantifying Usage Counts, Distinct States, and Data Sizes
+  - Estimating Memory Usage of the Per-Instance Copy Model
+  - Estimating Memory Usage of Shared Data and Context Objects
+  - Accounting for Key, Lookup Table, and Management Object Overhead
+  - Identifying the Break-Even Point Where Sharing Outweighs Overhead
+  - Assessing Impacts of Cache Hit Rates and Distinct Key Counts
+  - Balancing Memory Savings Against Hashing, Comparison, and Lookup Costs
+  - Evaluating the Cost of Passing Extrinsic State as Parameters
+  - Recognizing When Data Is Too Small or Rarely Repeated to Benefit
+  - Formulating Measurement Hypotheses Before Concluding Flyweight Is Effective
+- level1: Measuring Effectiveness
+  level2:
+  - Preparing Baseline and Flyweight Versions with Identical Output and Workload
+  - Generating Representative Datasets for Object Counts and Repetition Rates
+  - Distinguishing Shallow Size from Retained Heap of an Object Graph
+  - Avoiding Double-Counting Shared Objects in Memory Analysis
+  - Using Object Layout Inspection Tools Such as JOL When Needed
+  - Observing Allocations, Heap Usage, and GC Activity with JVM Tools
+  - Benchmarking Performance with JMH Using Warmup and Dead-Code Elimination Guards
+  - Separating Initial Store Warmup Cost from Steady-State Usage Cost
+  - Comparing Across Distinct Key Counts and Concurrency Levels
+  - Documenting Measurement Environments and Reporting Result Limits
+  - Verifying Memory Reduction Does Not Excessively Degrade Response Time
+- level1: Use Cases
+  level2:
+  - Sharing Tree Types or Models in Systems Rendering Many Objects
+  - Sharing Font and Style Metadata Across Character Occurrences
+  - Separating Character Content, Style Metadata, and Render Coordinates
+  - Sharing Icon, Image, or Rendering Resource Metadata
+  - Representing Many Map Tiles or Elements with Repeated Type Attributes
+  - Sharing Token Type Descriptors in Text Processing
+  - Evaluating Reusable Immutable Value Catalogs Across Many Call Sites
+  - Analyzing String.intern as Value-Based Object Canonicalization
+  - Identifying Non-Shareable Parts in Each Scenario
+  - Assessing Real System Needs Before Selecting the Pattern
+- level1: Correctness and Scope
+  level2:
+  - Defining Conditions Allowing Two Contexts to Share Data
+  - Keeping Business Identity Separate from Memory Identity
+  - Never Using Reference Equality to Replace Value Equality Contracts
+  - Protecting Boundaries Between Users, Tenants, and Data Domains
+  - Incorporating Version Changes into Object Selection Mechanisms
+  - Preserving Results Across Serialization, Deserialization, and Reconstruction
+  - Determining Sharing Requirements Within One Process vs. Across Processes
+  - Never Relying on Object Addresses as Persistent Storage Identifiers
+  - Verifying Store Replacement Does Not Alter Client Contracts
+- level1: Comparing Sharing Approaches
+  level2:
+  - How Flyweight and Caching Differ in Design Goals
+  - How Flyweight and Object Pool Differ in Object Usage Semantics
+  - How Flyweight and Singleton Differ in Instance Count and Scope
+  - How Flyweight and Prototype Differ Between Sharing and Copying
+  - Relationship Between Flyweight and Value Canonicalization via Interning
+  - Distinguishing Flyweight from Storage-Level Data Deduplication
+  - Distinguishing Application Object Sharing from Runtime Internal Optimizations
+  - Identifying Stateless Objects That Can Be Reused Without Flyweight
+  - Choosing Solutions by Memory Goals, Lifecycles, and Identity Contracts
+- level1: Pattern Combinations
+  level2:
+  - Using a Factory to Centralize Flyweight Creation and Sharing
+  - Combining Composite with Shared Leaves and Per-Node Contexts
+  - Keeping Tree Structure Data Outside Shared Leaf Components
+  - Evaluating Sharing Immutable Strategy or State Objects When Appropriate
+  - Adding Adapter Layers for Clients Retaining Legacy Interfaces
+  - Distinguishing Useful Pattern Combinations from Unnecessary Indirection
+  - Checking Ownership and Lifecycles When Multiple Patterns Interact
+- level1: Applying to Existing Code
+  level2:
+  - Measuring Baselines and Identifying High-Allocation Hotspots
+  - Isolating Repeated Configurations with Identical Meaning
+  - Incrementally Separating Intrinsic and Extrinsic State
+  - Moving Shared Data into Immutable Types
+  - Designing Keys and Factories Before Migrating All Creation Sites
+  - Migrating One Client Group to Retrieve Shared Objects
+  - Preserving Contracts and Identities of Existing Business Objects
+  - Running Regression Tests and Comparing Results Before Expanding
+  - Re-Measuring Costs, Cleaning Up Legacy Creation, and Assessing Rollback
+- level1: Testing
+  level2:
+  - Testing That Equal Keys Return the Same Instance Within the Promised Scope
+  - Testing That Semantically Different Keys Never Incorrectly Share Instances
+  - Testing That Intrinsic Data Cannot Be Mutated by Clients
+  - Testing That One Context's Private Data Does Not Affect Another's
+  - Testing Behavioral Equivalence Against the Non-Flyweight Version
+  - Testing Composite Keys, Normalization, and Invalid Input Values
+  - Testing Concurrent Access When the Store Does Not Yet Hold the Key
+  - Testing Initialization Failures and Subsequent Retry Requests
+  - Testing Eviction, Store Cleanup, and Recreation Under Lifecycle Policies
+  - Separating Functional Verification from Performance and Memory Benchmarks
+  - Avoiding Tests Dependent on Non-Deterministic Garbage Collection Timing
+- level1: Common Pitfalls
+  level2:
+  - Sharing Objects with Mutable State Without Protection
+  - Placing Coordinates or Per-Instance Data Inside Shared Objects
+  - Omitting Attributes from Keys Causing Incorrect Data Sharing
+  - Creating Overly Granular Keys Yielding Almost Zero Reuse
+  - Using Unbounded static Stores Retaining Data for the Entire App Lifetime
+  - Assuming ConcurrentHashMap Alone Makes All Shared Data Thread-Safe
+  - Relying on Weak References Without Cleaning Up Stale Keys and Entries
+  - Equating Every Cache or Reusable Object with Flyweight
+  - Replacing Business Identity with Reference Identity
+  - Ignoring Memory Overhead of Contexts, Keys, and Lookup Maps
+  - Claiming Savings from Object Counts Without Measuring Total Memory
+  - Applying Flyweight When Repetition Is Low or Shared Data Is Too Small
+- level1: Capstone Practice
+  level2:
+  - Building a Baseline Model of Many Objects with Repeated Data
+  - Classifying Every Field into Intrinsic vs. Extrinsic State
+  - Designing Value Keys and an Equivalence Test Suite
+  - Implementing an Immutable Flyweight, Factory, and Context Class
+  - Verifying Reference Sharing and Per-Context Independence
+  - Simulating a Missing-Key-Field Bug and Adding Guarding Tests
+  - Extending the Factory for Multi-Threading and Testing Race Conditions
+  - Experimenting with Store Scopes and Suitable Retention Policies
+  - Measuring Memory, Allocations, and Execution Time Before and After
+  - Comparing Results When Distinct Configurations Approach Total Usages
+  - Analyzing Unfavorable Cases and Deciding to Remove the Pattern
+  - Finalizing Diagrams, Sample Code, and a Trade-Off Report

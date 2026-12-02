@@ -1,0 +1,427 @@
+menu:
+- level1: Unit Testing Overview
+  level2:
+  - What Unit Testing Is and What Problems It Solves
+  - 'Mental Model: Unit, Input, Dependencies, Behavior, and Outcome'
+  - Role of Unit Tests in the Development Feedback Loop
+  - Verifying Business Behavior Instead of Merely Executing Lines
+  - Benefits for Bug Detection, Living Documentation, and Refactorability
+  - Relationship Among Unit Tests, Integration Tests, and End-to-End Tests
+  - What Evidence Makes a Test Valuable
+  - Limits of Unit Tests for Configuration and Real System Connectivity
+  - Path from Your First Test to a Maintainable Test Suite
+- level1: Unit Boundaries
+  level2:
+  - A Unit Under Test Can Be a Function, Class, or Cohesive Module
+  - Identifying the System Under Test and Its Collaborating Dependencies
+  - Behavioral Boundaries vs. Source File Boundaries
+  - Solitary vs. Sociable Unit Testing
+  - Simple Internal Collaborators vs. External Resource Dependencies
+  - Distinguishing State Isolation from Mocking Every Collaborator
+  - Unit Tests Are Not Defined Solely by Tools or Annotations
+  - Execution Speed, Stability, and Verification Scope as Separate Dimensions
+  - Recognizing When a Test Has Drifted into Integration Scope
+  - Deciding Where to Add Evidence When Unit Tests Use Test Doubles
+- level1: Behavior and Test Cases
+  level2:
+  - From Requirements or Contracts to Observable Behavior
+  - Preconditions, Action, Outcome, and Postconditions
+  - Choosing Nominal, Boundary, and Invalid Test Scenarios
+  - Input Partitioning and Selecting Justified Representatives
+  - Combining Multiple Conditions and Decision Tables
+  - Before/After State and Permitted State Transitions
+  - Defining Expected Results Independently of Implementation
+  - One Behavioral Goal with an Appropriate Set of Assertions
+  - Naming Test Cases by Stable Conditions and Expected Outcomes
+  - Documenting Assumptions and Ambiguities Before Asserting Correctness
+- level1: Java Testing Toolchain
+  level2:
+  - Roles of Test Frameworks, Test Engines, Runners, and Assertion Libraries
+  - JUnit Platform and JUnit Jupiter in the Java Testing Ecosystem
+  - Key API Differences Between JUnit Jupiter and JUnit 4
+  - Choosing Tool Versions Compatible with Your Project JDK
+  - Declaring Test Dependencies in Maven or Gradle
+  - Organizing src/test/java and src/test/resources
+  - Running a Single Test, Test Class, or Full Suite via IDE and CLI
+  - Keeping Test Code Out of Production Application Artifacts
+  - Reading Initial Run Results and Verifying Test Discovery
+- level1: JUnit Fundamentals
+  level2:
+  - Creating a Test Class and @Test Methods
+  - Instantiating Java Objects Directly Inside Tests
+  - The Arrange-Act-Assert Structure
+  - Expressing Behavior with Given-When-Then
+  - Declaration and Visibility Rules for Test Classes and Methods
+  - Reading Pass/Fail Results and Stack Traces
+  - Using @DisplayName to Express Scenarios Clearly
+  - Distinguishing Assertion Failures from Unexpected Exceptions
+  - Assumptions and Aborted Status When Preconditions Are Unmet
+  - '@Disabled and Documenting Why a Test Is Skipped'
+- level1: Fixtures and Lifecycle
+  level2:
+  - What a Fixture Is and Minimal Setup for a Test Case
+  - '@BeforeEach and @AfterEach for Per-Test Setup and Teardown'
+  - '@BeforeAll and @AfterAll for Class-Level Resources'
+  - PER_METHOD and the Default Test Instance Lifecycle
+  - PER_CLASS and Responsibilities for Shared State Management
+  - Inline Initialization vs. Centralizing Everything in Setup Methods
+  - State Leakage Through Static Fields, Singletons, or Caches
+  - Cleaning Up Resources When a Test Fails Midway
+  - Immutable Fixtures vs. Mutable Fixtures
+  - Interactions Among Lifecycle, Nested Tests, and Parameterized Runs
+  - Avoiding Execution-Order Dependencies for Test Correctness
+- level1: Core Assertions
+  level2:
+  - Assertions as the Basis for Deciding Pass or Fail
+  - assertEquals, assertSame, and Value vs. Reference Identity
+  - assertTrue, assertFalse, and Meaningful Failure Messages
+  - assertNull, assertNotNull, and Semantics of Missing Data
+  - assertArrayEquals and assertIterableEquals
+  - Comparing Floating-Point Numbers with Requirement-Driven Tolerances
+  - Using assertAll to Verify Related Facets of a Result
+  - Failure Messages and Describing Expected vs. Actual Values
+  - Distinguishing Framework Assertions from the Java assert Keyword
+  - Avoiding Tautological Assertions or Null-Only Checks
+- level1: Exceptions and Timeouts
+  level2:
+  - Verifying Rejection of Invalid Inputs or Illegal States
+  - assertThrows and Accepting Subclass Exceptions
+  - assertThrowsExactly When the Contract Requires an Exact Exception Type
+  - Checking Messages, Error Codes, or Causes When Part of the Contract
+  - Scoping the Executable Block to Avoid Catching the Wrong Exception
+  - assertDoesNotThrow and Remaining Behavior That Still Needs Verification
+  - assertTimeout and Completion Time Limits
+  - assertTimeoutPreemptively and Thread-Execution Implications
+  - Distinguishing Safety Timeouts from Reliable Performance Benchmarks
+- level1: Fluent Assertions with AssertJ
+  level2:
+  - assertThat and Expressing Conditions with Fluent Chained APIs
+  - Assertions for Strings, Numbers, Optional, and Temporal Types
+  - Verifying Collection Contents and Ordering
+  - extracting, filteredOn, and Checking Observable Properties
+  - Object Comparison by equals vs. Recursive Comparison
+  - Custom Comparators and Ignoring Fields Only with Justification
+  - Exception Assertions with assertThatThrownBy
+  - Soft Assertions for Collecting All Failures in One Run
+  - Writing Custom Assertions for Recurring Domain Concepts
+  - Keeping Diagnostic Messages Clear on Complex Data Structures
+- level1: Parameterized Testing
+  level2:
+  - When Multiple Input Sets Verify the Same Behavior
+  - '@ParameterizedTest and Configuring Argument Sources'
+  - '@ValueSource for Simple Scalar Values'
+  - '@NullSource, @EmptySource, and @NullAndEmptySource'
+  - '@EnumSource and Selecting Relevant Enum Constants'
+  - '@CsvSource for Compact Scenario Tables'
+  - '@CsvFileSource for Externalizing Test Data from Code'
+  - '@MethodSource and Structuring Arguments'
+  - Converting or Aggregating Arguments into Domain Types
+  - Naming Invocations to Identify Failing Cases Quickly
+  - Fixture Lifecycle and Independence Across Parameterized Invocations
+  - Choosing Separate Tests vs. Parameterized Tests When Goals Differ
+- level1: Organizing Tests with JUnit
+  level2:
+  - '@Nested for Grouping Behavior by State or Precondition'
+  - '@Tag for Selecting Test Subsets by Purpose'
+  - Meta-Annotations for Reusing Testing Conventions
+  - '@RepeatedTest and Limits of Repetition for Finding Flaky Bugs'
+  - Dynamic Tests with @TestFactory and Runtime Case Generation
+  - Lifecycle Differences Between Dynamic Tests and Standard @Test Methods
+  - junit-platform.properties and Consistent Configuration Across Runners
+  - 'Execution Order: Diagnostic Tool vs. Risk of Implicit Dependencies'
+  - Parallel Execution, Shared Resources, and Required Isolation Annotations
+- level1: Test Data Design
+  level2:
+  - Choosing Minimal Data That Highlights Business Rules
+  - Valid, Invalid, Empty, Null, and Extreme Boundary Values
+  - Test Data Builders for Objects with Sensible Defaults
+  - Object Mothers and Limitations of Shared Sample Datasets
+  - Immutable Test Data and Copying Stateful Objects
+  - Separating Condition-Driving Fields from Irrelevant Fields
+  - Naming Constants to Explain Intent Instead of Hiding Values
+  - Controlling Randomly Generated Data and Persisting Failing Inputs
+  - Strings, Unicode, Locales, and Input Diversity
+  - Avoiding Sensitive Data or Production Database Copies in Tests
+- level1: Design for Testability
+  level2:
+  - Input Controllability and Output Observability
+  - Constructor Dependency Injection and Explicit Object Graph Assembly
+  - Separating Business Logic from I/O
+  - Making Time, Randomness, and Configuration Explicit Dependencies
+  - Minimizing Side Effects Inside Constructors
+  - Splitting Responsibilities When a Fixture Is Too Hard to Construct
+  - Dependency Seams and Preserving Clean API Boundaries
+  - Testing Public Behavior Instead of Weakening Access Modifiers Arbitrarily
+  - Using Painful Tests as Controlled Design Feedback
+- level1: Test Doubles
+  level2:
+  - Test Doubles and Reasons for Replacing a Dependency in a Test
+  - Dummies for Inputs Unused by the Behavior Under Test
+  - Stubs for Canned Dependency Responses
+  - Fakes with Lightweight Working Implementations for Tests
+  - Spies for Recording Interactions and Mocks for Verifying Expectations
+  - Output/State Verification vs. Interaction Verification
+  - Choosing Real Objects, Fakes, or Mocks by Scenario
+  - Test Double Fidelity and Alignment with Real Contracts
+  - Avoiding Mocking the Very Business Logic Under Test
+  - Missing Integration Evidence When External Dependencies Are Replaced
+- level1: Mockito Fundamentals
+  level2:
+  - Role of Mockito in a Unit Test
+  - Adding mockito-core and the JUnit Jupiter Integration
+  - Creating Mocks with mock() or @Mock
+  - MockitoExtension and Mock Field Initialization
+  - Constructing the System Under Test via Explicit Constructor Calls
+  - '@InjectMocks and Its Limits Compared to a DI Container'
+  - Default Return Values for Unstubbed Methods
+  - Mock Makers, Instrumentation, and JDK Compatibility
+  - Distinguishing Mockito Mocks from Replaced Beans in Spring ApplicationContext
+- level1: Stubbing
+  level2:
+  - when-thenReturn for Preparing Return Values
+  - thenThrow for Simulating Dependency Failures
+  - doThrow and Configuring Behavior on Void Methods
+  - doReturn and Avoiding Real Method Calls During Stubbing
+  - thenAnswer for Computing Responses from Arguments
+  - Sequential Responses for Multiple Calls and When They Are Justified
+  - Distinguishing Dependency Setup from Test Assertions
+  - Strict Stubbing and Detecting Unused Configurations
+  - Argument Mismatches Between Stubbing and Actual Invocations
+  - Scoping lenient Stubbing and Avoiding Bloated Shared Setups
+- level1: Argument Matchers and Captors
+  level2:
+  - Matching Arguments with equals and Value-Type Semantics
+  - eq, same, any, and Choosing the Right Specificity
+  - Nulls, Primitives, and Type-Constrained Matchers
+  - The Rule Requiring Consistent Matchers Across All Arguments in a Call
+  - argThat for Structural Argument Predicates
+  - ArgumentCaptor for Inspecting Data Sent to Collaborators
+  - getValue, getAllValues, and Multi-Invocation Capture
+  - Using Matchers for Stubbing vs. Captors for Verification
+  - Mutable Arguments Post-Call and Risks of Retaining References
+  - Avoiding Overly Broad Matchers That Hide Wrong Values
+- level1: Interaction Verification
+  level2:
+  - verify and Meaningful Side Effects Worth Protecting
+  - times, never, atLeast, and Choosing Invocation-Count Constraints
+  - Verifying Collaborators Are Not Called on Rejected Paths
+  - InOrder When Interaction Sequence Is Part of the Contract
+  - verifyNoInteractions and Scoping Observed Collaborators
+  - verifyNoMoreInteractions and Risks of Over-Specifying Implementation
+  - Combining Output Assertions with Interaction Checks to Explain Behavior
+  - Avoiding Redundant Verification of Every Stubbed Call
+  - Distinguishing Verifying a Requested Call from Observing Real Side Effects
+- level1: Spies and Specialized Mocks
+  level2:
+  - Spies on Real Objects and Partial Mocking Scope
+  - Risks of Real Methods Executing During Spy Setup
+  - Using doReturn or doThrow Safely with Spies
+  - Mocking Static Methods and Closing Mock Scopes After Tests
+  - Mocking Constructors and Coupling to Instantiation Mechanics
+  - Thread-Affinity Limits of Scoped Static and Constructor Mocks
+  - Preferring Dependency Injection Seams Over Static Interception
+  - Risks of Deep Stubs for Mocking Chained Objects
+  - Maintenance Cost of Mocking Internal Details or Third-Party Types
+- level1: Pure Functions and Computations
+  level2:
+  - Testing Pure Functions with Input-Output Tables
+  - Multi-Branch Calculation Rules and Boundary Conditions
+  - Negative Values, Zero, Extremes, and Arithmetic Overflow Risks
+  - Floating-Point Numbers, NaN, Infinity, and Comparison Rules
+  - 'BigDecimal: Value, Scale, and Rounding Modes'
+  - Units of Measurement and Conversions Requiring Protection
+  - Mathematical Invariants and Multi-Input Relationships
+  - Verifying Inputs Remain Unmodified When Required by Contract
+  - Choosing Independent Oracle Outputs to Avoid Mirroring Production Algorithms
+- level1: Strings and Collections
+  level2:
+  - Empty Strings, Whitespace, and Nulls According to Contract
+  - Unicode, Combining Characters, and Length Assumptions
+  - Normalization, Case Sensitivity, and Locale Effects
+  - Empty, Single-Element, and Multi-Element Collections
+  - Ordering, Duplicates, and Differences Among List, Set, and Map
+  - Filtering, Mapping, Sorting, and Boundary Outputs
+  - Optional and Present vs. Empty Branches
+  - Iterators, Streams, and Single-Use Consumption
+  - Mutable Elements, Defensive Copies, and Reference Leakage
+- level1: State and Domain Logic
+  level2:
+  - Testing Stateful Objects Through Public Behavior
+  - Initial State and Post-Construction Invariants
+  - Valid State Transitions and Rejected Transitions
+  - Action Sequences and Effects of Prior Usage History
+  - Value Objects, Entities, and Equality Semantics
+  - The equals and hashCode Contract and Edge Cases to Protect
+  - Immutability, Records, and Values Containing Mutable Components
+  - Business Rules Involving Multiple Objects Within One Unit
+  - Avoiding Pure Getter/Setter Tests Just to Inflate Coverage
+- level1: Orchestrating Services
+  level2:
+  - Instantiating Service Classes as Plain Java Objects
+  - Separating Decision Logic from External Resource Calls
+  - Collaborators Returning Data, Empty Results, or Errors
+  - Verifying Payloads Sent to Repositories or Service Gateways
+  - Rejecting Operations Before Side Effects Occur
+  - Coordinating Multiple Collaborators and Partial-Step Failures
+  - Verifying Retry or Fallback Policies Using Controllable Doubles
+  - Verifying Published Domain Events and Event Payloads
+  - Limits of Mocked Repositories for Real Queries or Transactions
+  - Evidence Boundaries of Unit Tests vs. Spring Proxies and Annotations
+- level1: Time and Randomness
+  level2:
+  - Why Calling the System Clock Makes Tests Time-Dependent
+  - java.time.Clock and Fixed Clocks in Unit Tests
+  - Day, Month, Year Boundaries and Expiration Cutoffs
+  - Time Zones, Daylight Saving Transitions, and Temporal Types
+  - Advancing Test Time Programmatically Instead of Waiting for Wall Time
+  - Injecting Randomness and Testing Rules Rather Than Lucky Samples
+  - Seeds, Failing Inputs, and Deterministic Reproducibility
+  - Controlling UUIDs or Identifiers Generated Outside Core Logic
+  - Decoupling Environment State from Expected Outcomes
+- level1: I/O and Configuration
+  level2:
+  - Separating Data Parsing and Transformation from Reading and Writing
+  - Testing Parsers and Formatters Using In-Memory Data
+  - Using Abstract Ports for Files, Networks, and External Services
+  - Simulating I/O Errors or Malformed Responses with Test Doubles
+  - '@TempDir and Scoping Real File Checks When Necessary'
+  - Releasing Resources, Streams, and Temp Files After Failures
+  - Passing Configuration Explicitly Instead of Reading Globals Everywhere
+  - Restoring Modified System Properties or Environment State
+  - Identifying What Needs Integration Tests When Real Connectivity Must Be Proven
+- level1: Asynchronous and Concurrent Code
+  level2:
+  - Identifying Observable Async Behavior and Completion Conditions
+  - Testing CompletableFuture Success and Failure Branches
+  - Verifying Task Cancellation and Error Propagation When Contracted
+  - Injecting Controllable Executors or Schedulers
+  - Controlling Task Ordering Instead of Relying on Thread.sleep
+  - Latches, Barriers, and Timeouts for Thread Coordination
+  - Shared State and Cross-Test Interference
+  - Separating Algorithm Verification from Inducing Real Contention
+  - Limits of One Execution Schedule for Proving Absence of Race Conditions
+  - Shutting Down Executors, Running Tasks, and Associated Resources
+- level1: Property-Based Testing
+  level2:
+  - Example-Based Testing vs. Property-Based Testing
+  - Choosing Business-Meaningful Invariants and Algebraic Properties
+  - Generators and Defining Valid Input Domains
+  - Edge Cases and Value Distributions in Generators
+  - Introducing jqwik and Integrating with the Test Runner
+  - Shrinking Failing Inputs to Minimal Counterexamples
+  - Persisting Seeds and Failing Inputs as Regression Tests
+  - Interpreting Round-Trip, Idempotence, and Relational Properties Correctly
+  - Limits of Weak Properties or Assumptions That Filter Out Most Inputs
+- level1: TDD and Design Feedback
+  level2:
+  - TDD and the Red-Green-Refactor Cycle
+  - Writing a Test That Fails for the Right Reason Before Implementing
+  - Choosing Small Steps and the Next Behavioral Increment
+  - Writing Just Enough Implementation and Refining with Evidence
+  - Distinguishing Refactoring from Changing Behavioral Contracts
+  - Using Fixture or Mock Friction to Re-Evaluate Design Responsibilities
+  - Driving API Design from the Caller's Perspective
+  - Distinguishing TDD from Writing Tests After Implementation
+  - Limits of TDD and the Role of Broader-Scope Test Evidence
+- level1: Code Coverage
+  level2:
+  - What Line, Statement, and Branch Coverage Measure
+  - Executing Code vs. Actually Verifying Behavior
+  - JaCoCo and Interpreting Coverage Reports for a Unit
+  - Uncovered Branches, Unreachable Code, and Assumptions to Audit
+  - Business Rule Coverage vs. Code Structure Coverage
+  - Prioritizing Changed or High-Risk Code Over Mechanical Test Counts
+  - Coverage Thresholds and Managing Justified Exemptions
+  - Surfacing Verification Gaps Hidden by Aggregate Percentages
+- level1: Mutation Testing
+  level2:
+  - Mutation Testing and Controlled Code Mutations to Evaluate Tests
+  - Killed, Survived, and No-Coverage Mutants
+  - Why High Line or Branch Coverage Can Still Miss Broken Logic
+  - Running PIT on Targeted Classes and Test Suites
+  - Analyzing Surviving Mutants to Spot Missing Cases or Weak Assertions
+  - Equivalent Mutants and Limitations of Mutation Scores
+  - Execution Cost, Timeouts, and Scoping Mutation Runs
+  - Using Mutation Results to Improve Verification Rather Than Chasing Percentages
+- level1: Testing Legacy Code
+  level2:
+  - Adding Unit Tests Without Complete Behavioral Documentation
+  - Characterization Tests for Recording Current Behavior
+  - Distinguishing Existing Behavior from Required Behavior
+  - Finding Seams to Replace Dependencies Without Altering Logic
+  - Extracting Logic from Static Calls, Singletons, and Direct Resource Access
+  - Incremental Changes Backed by Before-and-After Evidence
+  - Prioritizing Code About to Change or Areas with Bug History
+  - Narrowing Scope After Establishing an Initial Safety Net
+  - Limits of Reflection and Partial Mocks on Hard-to-Test Code
+- level1: Test Maintainability
+  level2:
+  - Tests as Executable Behavioral Documentation
+  - Clear Names, Minimal Data, and Consistent Structure
+  - Avoiding Tests Coupled to Implementation Details That Change on Refactor
+  - Avoiding Helpers That Obscure Conditions or Expected Outcomes
+  - Eliminating Risky Duplication While Keeping Tests Readable
+  - Multiple Failure Reasons in One Test and Narrowing Focus
+  - Avoiding Re-Implementing Production Algorithms in Expected-Value Calculations
+  - Governing Shared Fakes So They Stay Aligned with Real Contracts
+  - Pruning Obsolete, Redundant, or Low-Evidence Tests
+  - Updating Test Code Alongside Requirement and Design Changes
+- level1: Test Reliability and Flakiness
+  level2:
+  - Flaky Unit Tests and Common Sources of Non-Determinism
+  - Wall-Clock Time, Randomness, and Environment Dependencies
+  - Static or Singleton State Leaking Across Tests
+  - Differences Between Isolated Runs, Full-Suite Runs, and Parallel Runs
+  - Shuffling Execution Order to Expose Hidden Dependencies
+  - Capturing Inputs, Seeds, and Diagnostics When Failures Occur
+  - Distinguishing Product Bugs, Test Bugs, and Runner Bugs
+  - Passing on Retry Still Leaves a Root Cause to Explain
+  - Fixing or Quarantining Unreliable Tests Under Active Tracking
+- level1: Extending JUnit
+  level2:
+  - When You Need an Extension Instead of Helpers or Lifecycle Fixtures
+  - Registering Extensions with @ExtendWith
+  - Before/After Test Callbacks and Resource Scoping
+  - ParameterResolver for Injecting Test Support Dependencies
+  - Managing State in ExtensionContext with Appropriate Lifetimes
+  - Meta-Annotations for Sharing Conventions Within Safe Limits
+  - Composing Multiple Extensions and Verifying Execution Order
+  - Testing Extensions Themselves and Avoiding Hidden Core Test Logic
+- level1: Build and CI Integration
+  level2:
+  - Running Unit Tests in Maven Surefire or Gradle Test
+  - Name, Package, and Tag Filters and Test Discovery
+  - Separating Unit Runs from Infrastructure-Dependent Test Runs
+  - Aligning JDKs, Library Versions, and IDE Settings with CI
+  - JVM Forking, Parallelism, and Resource Limits
+  - XML Reports, Stack Traces, and Diagnostic Output in CI
+  - Verifying Executed Test Counts and Skipped Tests
+  - Integrating Coverage or Mutation Checks Based on Feedback Cost
+  - Failing Builds When Required Verification Evidence Is Missing
+- level1: Diagnosing Test Failures
+  level2:
+  - Reading Assertion Failures from Expected and Actual Values
+  - Locating the Root-Cause Line in Stack Traces
+  - Tests Not Discovered Due to Engine, Annotation, or Filter Issues
+  - NullPointerException from Uninitialized Mocks or Mismatched Stubs
+  - InvalidUseOfMatchersException and Improper Matcher Mixing
+  - UnnecessaryStubbingException and Unused Fixture Setups
+  - Wanted but Not Invoked and Clarifying Interaction Boundaries
+  - Spy Failures Caused by Unexpected Real Method Execution
+  - Mock Maker or Instrumentation Issues After Upgrading the JDK
+  - CI-Only Failures from Environment, Execution Order, or Timing
+  - Minimal Reproduction and Hypothesis Testing Before Relaxing Assertions
+- level1: Capstone Practice
+  level2:
+  - Testing a Pure Pricing Calculator with Scenario Tables and Boundary Values
+  - Testing a Value Object for Invariants and Equality Rules
+  - Testing a Small State Machine Through Action Sequences
+  - Parameterizing Input Validation Cases
+  - Testing a Service with a Test-Double Repository and Empty-Result Branches
+  - Using ArgumentCaptor to Verify Published Event Payloads
+  - Testing Expiration Cutoffs with a Controllable Clock
+  - Creating a Flaky Test and Eliminating Its Time or State Dependency
+  - Exposing Weak Assertions Using a Code Mutation or Surviving Mutant
+  - Adding Characterization Tests Before Refactoring a Legacy Class
+  - Writing a Property-Based Test and Saving Failing Counterexamples
+  - Evaluating Unit Boundaries, Reliability, and Remaining Integration Test Gaps

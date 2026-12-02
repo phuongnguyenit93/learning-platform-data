@@ -1,105 +1,105 @@
 menu:
-- level1: Nền tảng Observability
+- level1: Observability Fundamentals
   level2:
-  - Observability là gì
-  - Spring Boot quan sát hệ thống như thế nào
-  - Khác biệt giữa monitoring và observability
-  - Tín hiệu từ bên ngoài và trạng thái bên trong
-  - Observability trong vòng đời ứng dụng
-  - Vai trò của Spring Boot Actuator
-  - Micrometer trong Spring ecosystem
-  - Khi nào cần custom instrumentation
-  - Observability cho local và production
-- level1: Ba trụ cột
+  - What Observability Is
+  - How Spring Boot Observes Systems
+  - Differences Between Monitoring and Observability
+  - External Signals and Internal State
+  - Observability Across the Application Lifecycle
+  - Role of Spring Boot Actuator
+  - Micrometer in the Spring Ecosystem
+  - When Custom Instrumentation Is Needed
+  - Observability for Local vs. Production Environments
+- level1: The Three Pillars
   level2:
   - Logging
   - Metrics
   - Traces
-  - Quan hệ giữa log, metric và trace
-  - Tín hiệu định lượng và định tính
-  - Từ metric đến trace điều tra sự cố
-  - Correlation ID giữa các tín hiệu
-  - Chọn tín hiệu cho từng câu hỏi vận hành
-  - Giới hạn của từng trụ cột
+  - Relationships Between Logs, Metrics, and Traces
+  - Quantitative vs. Qualitative Signals
+  - Investigating Incidents from Metrics to Traces
+  - Correlation IDs Across Telemetry Signals
+  - Choosing Signals for Operational Questions
+  - Limitations of Each Telemetry Pillar
 - level1: Micrometer Observation
   level2:
-  - Observation là gì
+  - What Observation Is
   - ObservationRegistry
   - Observation.Context
   - ObservationHandler
   - ObservationDocumentation
-  - Observation name
-  - Observation start và stop
-  - Observation thành công và thất bại
-  - Observation cho metrics và traces
-  - No-op khi thiếu registry
-  - Observation API và vendor API
-- level1: Vòng đời observation
+  - Observation Names
+  - Starting and Stopping Observations
+  - Successful vs. Failed Observations
+  - Using Observation for Both Metrics and Traces
+  - No-Op Behavior When Registry Is Absent
+  - Observation API vs. Vendor APIs
+- level1: Observation Lifecycle
   level2:
-  - Tạo observation chưa bắt đầu
-  - Bắt đầu observation
-  - Mở scope
-  - Đóng scope
-  - Ghi nhận exception
-  - Ghi low-cardinality key value
-  - Ghi high-cardinality key value
-  - Observation event
-  - Nested observation
-  - Observation bị hủy
-  - Đảm bảo stop observation trong mọi nhánh
-- level1: Cấu hình registry
+  - Creating an Unstarted Observation
+  - Starting an Observation
+  - Opening an Observation Scope
+  - Closing an Observation Scope
+  - Recording Exceptions
+  - Recording Low-Cardinality KeyValues
+  - Recording High-Cardinality KeyValues
+  - Observation Events
+  - Nested Observations
+  - Cancelled Observations
+  - Ensuring Observations Stop on Every Branch
+- level1: Registry Configuration
   level2:
-  - Đăng ký ObservationRegistry trong Spring Boot
-  - Auto-configuration của registry
+  - Registering ObservationRegistry in Spring Boot
+  - Registry Auto-Configuration
   - ObservationRegistryCustomizer
   - ObservationPredicate
   - GlobalObservationConvention
   - ObservationFilter
-  - ObservationHandler bean
-  - Thứ tự xử lý handler
-  - Nhiều registry trong một ứng dụng
-  - Registry cho test
-  - Tách registry theo boundary
-- level1: Custom observation
+  - ObservationHandler Beans
+  - Handler Processing Order
+  - Multiple Registries in One Application
+  - Registries for Testing
+  - Separating Registries by Boundary
+- level1: Custom Observations
   level2:
-  - Tạo observation cho nghiệp vụ
+  - Creating Observations for Business Logic
   - Observation.createNotStarted
-  - Tên observation ổn định
-  - Chọn context phù hợp
-  - Convention cho custom observation
-  - Gắn low-cardinality metadata
-  - Gắn high-cardinality metadata
-  - Bao quanh đoạn code bằng observe
-  - Custom observation cho batch job
-  - Custom observation cho integration flow
-  - Tránh instrument cùng một đoạn hai lần
-- level1: Convention và filter
+  - Stable Observation Names
+  - Choosing the Right Context
+  - Conventions for Custom Observations
+  - Attaching Low-Cardinality Metadata
+  - Attaching High-Cardinality Metadata
+  - Wrapping Code Blocks with observe
+  - Custom Observations for Batch Jobs
+  - Custom Observations for Integration Flows
+  - Avoiding Double-Instrumenting the Same Code
+- level1: Conventions and Filters
   level2:
   - ObservationConvention
-  - Default convention
-  - Custom convention
+  - Default Conventions
+  - Custom Conventions
   - GlobalObservationConvention
   - ObservationFilter
   - ObservationPredicate
-  - Đổi observation name
-  - Thêm key value theo request
-  - Loại bỏ observation không cần thiết
-  - Không thay convention bằng filter
-  - Kiểm thử convention
-- level1: Cardinality và metadata
+  - Renaming Observations
+  - Adding Per-Request KeyValues
+  - Filtering Out Unwanted Observations
+  - Do Not Replace Conventions with Filters
+  - Testing Conventions
+- level1: Cardinality and Metadata
   level2:
-  - Low-cardinality key value
-  - High-cardinality key value
-  - Cardinality trong metrics
-  - Cardinality trong traces
-  - Tag theo endpoint
-  - Tag theo tenant
-  - Tag theo user id
-  - Tag theo request id
-  - Rủi ro tạo metric theo giá trị động
-  - Giới hạn kích thước metadata
-  - Chính sách lọc dữ liệu nhạy cảm
-- level1: Metrics nền tảng
+  - Low-Cardinality KeyValues
+  - High-Cardinality KeyValues
+  - Cardinality in Metrics
+  - Cardinality in Traces
+  - Tagging by Endpoint
+  - Tagging by Tenant
+  - Tagging by User ID
+  - Tagging by Request ID
+  - Risks of Creating Metrics from Dynamic Values
+  - Metadata Size Limits
+  - Sensitive Data Filtering Policies
+- level1: Metrics Fundamentals
   level2:
   - MeterRegistry
   - Counter
@@ -107,239 +107,239 @@ menu:
   - LongTaskTimer
   - Gauge
   - DistributionSummary
-  - Percentile
-  - Histogram
-  - Base unit
-  - Metric name
-  - Tag và common tag
-  - Meter bị trùng tên
-  - Metric lifecycle
-- level1: Spring Boot metrics
+  - Percentiles
+  - Histograms
+  - Base Units
+  - Metric Names
+  - Tags and Common Tags
+  - Duplicate Meter Names
+  - Metric Lifecycles
+- level1: Spring Boot Metrics
   level2:
-  - Auto-configured MeterRegistry
+  - Auto-Configured MeterRegistry
   - management.metrics
-  - Common tags
-  - Global registry
+  - Common Tags
+  - Global Registry
   - MeterFilter
   - MeterRegistryCustomizer
-  - Metric naming convention
-  - Binders
-  - JVM metrics
-  - System metrics
-  - Application metrics
-  - Tomcat và WebFlux metrics
-  - Data source metrics
-- level1: Application metrics
+  - Metric Naming Conventions
+  - Meter Binders
+  - JVM Metrics
+  - System Metrics
+  - Application Metrics
+  - Tomcat and WebFlux Metrics
+  - Data Source Metrics
+- level1: Application Metrics
   level2:
-  - HTTP request metrics
-  - HTTP client metrics
-  - JVM memory metrics
-  - JVM threads metrics
-  - Garbage collection metrics
-  - Class loading metrics
-  - CPU metrics
-  - File descriptor metrics
-  - Process uptime metrics
-  - Logback metrics
-  - Executor metrics
-  - Cache metrics
-  - Data source pool metrics
-- level1: Actuator metrics endpoint
+  - HTTP Request Metrics
+  - HTTP Client Metrics
+  - JVM Memory Metrics
+  - JVM Thread Metrics
+  - Garbage Collection Metrics
+  - Class Loading Metrics
+  - CPU Metrics
+  - File Descriptor Metrics
+  - Process Uptime Metrics
+  - Logback Metrics
+  - Executor Metrics
+  - Cache Metrics
+  - Data Source Pool Metrics
+- level1: Actuator Metrics Endpoint
   level2:
-  - Endpoint /actuator/metrics
-  - Liệt kê metric names
-  - Đọc một metric
-  - Danh sách available tags
-  - Query theo tag
-  - Content type của metrics API
-  - Metric endpoint và security
-  - Metric endpoint trong production
-  - Khác biệt metrics endpoint và exporter
-  - Không coi endpoint là time-series backend
-- level1: Meter registry và exporter
+  - The /actuator/metrics Endpoint
+  - Listing Metric Names
+  - Reading a Single Metric
+  - Listing Available Tags
+  - Querying by Tags
+  - Metrics API Content Types
+  - Metrics Endpoint Security
+  - Metrics Endpoint in Production
+  - Metrics Endpoint vs. Exporters
+  - Do Not Treat the Endpoint as a Time-Series Backend
+- level1: Meter Registries and Exporters
   level2:
   - SimpleMeterRegistry
   - PrometheusMeterRegistry
-  - OTLP meter registry
-  - Datadog registry
-  - Graphite registry
-  - Influx registry
-  - CloudWatch registry
-  - Atlas registry
-  - Exporter step và batch
-  - Push và pull model
-  - Điều kiện chọn backend
-  - Kiểm thử metric export
+  - OTLP Meter Registry
+  - Datadog Registry
+  - Graphite Registry
+  - Influx Registry
+  - CloudWatch Registry
+  - Atlas Registry
+  - Exporter Step Intervals and Batching
+  - Push vs. Pull Models
+  - Criteria for Choosing a Metrics Backend
+  - Testing Metric Exports
 - level1: Tracing
   level2:
-  - Trace là gì
-  - Span là gì
+  - What a Trace Is
+  - What a Span Is
   - Trace ID
   - Span ID
-  - Parent-child span
+  - Parent-Child Spans
   - Micrometer Tracing
-  - Tracer abstraction
-  - Span name
-  - Span attributes
-  - Span event
-  - Span error
-  - Trace backend
-  - Trace và metrics correlation
-- level1: Tracer implementation
+  - Tracer Abstraction
+  - Span Names
+  - Span Attributes
+  - Span Events
+  - Span Errors
+  - Trace Backends
+  - Trace and Metrics Correlation
+- level1: Tracer Implementations
   level2:
-  - OpenTelemetry với OTLP
-  - OpenZipkin Brave với Zipkin
-  - Micrometer tracing bridge
-  - OpenTelemetry tracer provider
-  - Brave tracer
-  - OTLP HTTP exporter
-  - OTLP gRPC exporter
-  - Zipkin exporter
-  - Chọn tracer theo hệ thống
-  - Tránh dùng vendor API trực tiếp
-  - Tương thích tracer và Boot version
-- level1: Context propagation
+  - OpenTelemetry with OTLP
+  - OpenZipkin Brave with Zipkin
+  - Micrometer Tracing Bridges
+  - OpenTelemetry Tracer Provider
+  - Brave Tracer
+  - OTLP HTTP Exporter
+  - OTLP gRPC Exporter
+  - Zipkin Exporter
+  - Choosing a Tracer for Your Stack
+  - Avoiding Direct Vendor API Usage
+  - Tracer and Spring Boot Version Compatibility
+- level1: Context Propagation
   level2:
-  - Tracing context
-  - Mở scope trong thread hiện tại
-  - Context qua HTTP
-  - Context qua messaging
-  - Context qua executor
-  - Context qua reactive pipeline
-  - ThreadLocal và Reactor Context
-  - Context propagation trong async task
-  - Mất trace context khi tự tạo thread
-  - Dùng builder auto-configured để giữ propagation
-  - Kiểm thử propagation
-- level1: Baggage và correlation
+  - Tracing Context
+  - Opening Scope on the Current Thread
+  - Propagation Over HTTP
+  - Propagation Over Messaging
+  - Propagation Through Executors
+  - Propagation Across Reactive Pipelines
+  - ThreadLocal and Reactor Context
+  - Context Propagation in Async Tasks
+  - Losing Trace Context in Manually Spawned Threads
+  - Using Auto-Configured Builders to Preserve Propagation
+  - Testing Context Propagation
+- level1: Baggage and Correlation
   level2:
-  - Baggage là gì
-  - Tạo baggage trong scope
-  - Remote baggage fields
-  - Correlation fields
-  - Baggage trong HTTP header
-  - Baggage trong gRPC metadata
-  - Baggage trong MDC
-  - Baggage khác trace tag như thế nào
-  - Giới hạn kích thước baggage
-  - Bảo vệ dữ liệu trong baggage
-  - Theo dõi correlation ID xuyên service
+  - What Baggage Is
+  - Creating Baggage in Scope
+  - Remote Baggage Fields
+  - Correlation Fields
+  - Baggage in HTTP Headers
+  - Baggage in gRPC Metadata
+  - Baggage in MDC
+  - How Baggage Differs from Trace Tags
+  - Baggage Size Limits
+  - Protecting Data in Baggage
+  - Tracking Correlation IDs Across Services
 - level1: Sampling
   level2:
-  - Trace sampling là gì
-  - Sampling probability
-  - Mặc định 10 phần trăm
-  - Always-on sampler
-  - Always-off sampler
-  - Trace ID ratio sampler
-  - Parent-based sampler
-  - Sampling theo môi trường
-  - Sampling cho lỗi
-  - Sampling cho traffic cao
-  - Đánh đổi chi phí và độ quan sát
-  - Kiểm tra sampling thực tế
+  - What Trace Sampling Is
+  - Sampling Probability
+  - The Default 10 Percent Rate
+  - Always-On Sampler
+  - Always-Off Sampler
+  - Trace ID Ratio Sampler
+  - Parent-Based Sampler
+  - Per-Environment Sampling
+  - Sampling for Errors
+  - Sampling for High-Traffic Services
+  - Cost vs. Observability Trade-Offs
+  - Verifying Effective Sampling Behavior
 - level1: OpenTelemetry
   level2:
-  - OpenTelemetry trong Spring Boot
-  - Actuator hỗ trợ OpenTelemetry
+  - OpenTelemetry in Spring Boot
+  - Actuator Support for OpenTelemetry
   - OpenTelemetry Resource
-  - Resource attributes
+  - Resource Attributes
   - OTEL_SERVICE_NAME
   - OTEL_RESOURCE_ATTRIBUTES
-  - Context propagators
+  - Context Propagators
   - SdkTracerProvider
   - SdkMeterProvider
   - SdkLoggerProvider
-  - Bật và tắt OpenTelemetry
-  - Micrometer và OpenTelemetry
-  - Không nhầm OTel metrics với Micrometer metrics
-- level1: OTLP export
+  - Enabling and Disabling OpenTelemetry
+  - Micrometer and OpenTelemetry
+  - Distinguishing OTel Metrics from Micrometer Metrics
+- level1: OTLP Export
   level2:
-  - OTLP là gì
-  - OTLP traces
-  - OTLP metrics
-  - OTLP HTTP endpoint
-  - OTLP gRPC endpoint
-  - Signal-specific endpoint
-  - Endpoint fallback
+  - What OTLP Is
+  - OTLP Traces
+  - OTLP Metrics
+  - OTLP HTTP Endpoints
+  - OTLP gRPC Endpoints
+  - Signal-Specific Endpoints
+  - Endpoint Fallback
   - management.opentelemetry
-  - Cấu hình resource attributes
-  - Kiểm tra exporter connectivity
-  - Exporter retry và timeout
-  - Không export secret trong telemetry
+  - Configuring Resource Attributes
+  - Verifying Exporter Connectivity
+  - Exporter Retries and Timeouts
+  - Preventing Secrets from Being Exported in Telemetry
 - level1: Logging
   level2:
-  - Structured logging
-  - Log level theo environment
-  - Correlation ID trong log
-  - Trace ID và span ID trong MDC
-  - Log exception đúng context
-  - Log request và response an toàn
-  - Mask dữ liệu nhạy cảm
-  - Giảm duplicate log
-  - Log sampling
-  - Log aggregation
-  - Liên kết log với trace
-  - Log retention
-- level1: HTTP server observability
+  - Structured Logging
+  - Log Levels by Environment
+  - Correlation IDs in Logs
+  - Trace IDs and Span IDs in MDC
+  - Logging Exceptions with Full Context
+  - Logging Requests and Responses Safely
+  - Masking Sensitive Data
+  - Reducing Duplicate Logs
+  - Log Sampling
+  - Log Aggregation
+  - Linking Logs with Traces
+  - Log Retention
+- level1: HTTP Server Observability
   level2:
   - http.server.requests
-  - HTTP server observation
-  - Request method
-  - URI template
-  - Response status
-  - Outcome
-  - Exception
-  - Server request convention
-  - Servlet instrumentation
-  - Reactive server instrumentation
-  - Server observation filter
-  - Không dùng raw URL làm metric tag
-  - Theo dõi latency phân vị
-- level1: HTTP client observability
+  - HTTP Server Observations
+  - Request Methods
+  - URI Templates
+  - Response Statuses
+  - Outcomes
+  - Exceptions
+  - Server Request Conventions
+  - Servlet Instrumentation
+  - Reactive Server Instrumentation
+  - Server Observation Filters
+  - Avoiding Raw URLs as Metric Tags
+  - Tracking Latency Percentiles
+- level1: HTTP Client Observability
   level2:
   - http.client.requests
-  - RestTemplate observation
-  - RestClient observation
-  - WebClient observation
-  - Client request convention
-  - HTTP client method
-  - URI template
-  - Client name
-  - Status và outcome
+  - RestTemplate Observations
+  - RestClient Observations
+  - WebClient Observations
+  - Client Request Conventions
+  - HTTP Client Methods
+  - URI Templates
+  - Client Names
+  - Status and Outcome
   - IO_ERROR
-  - Client timeout
-  - Connection establishment time
-  - Body deserialization time
-  - Giữ propagation bằng auto-configured builder
-- level1: Database observability
+  - Client Timeouts
+  - Connection Establishment Time
+  - Body Deserialization Time
+  - Preserving Propagation with Auto-Configured Builders
+- level1: Database Observability
   level2:
-  - JDBC observability
+  - JDBC Observability
   - Datasource Micrometer
-  - JDBC observation starter
-  - R2DBC observability
+  - JDBC Observation Starters
+  - R2DBC Observability
   - r2dbc-proxy
-  - Query latency
-  - Connection pool metrics
-  - Active và idle connection
-  - Database error metrics
-  - Trace database call
-  - Mask SQL parameter nhạy cảm
-  - Phân biệt query time và pool wait time
-- level1: Messaging và task observability
+  - Query Latency
+  - Connection Pool Metrics
+  - Active and Idle Connections
+  - Database Error Metrics
+  - Tracing Database Calls
+  - Masking Sensitive SQL Parameters
+  - Distinguishing Query Execution Time from Pool Wait Time
+- level1: Messaging and Task Observability
   level2:
-  - Message publish observation
-  - Message process observation
-  - JMS instrumentation
-  - Kafka instrumentation boundary
-  - RabbitMQ instrumentation boundary
-  - Scheduled task observation
+  - Message Publish Observations
+  - Message Process Observations
+  - JMS Instrumentation
+  - Kafka Instrumentation Boundaries
+  - RabbitMQ Instrumentation Boundaries
+  - Scheduled Task Observations
   - tasks.scheduled.execution
-  - Executor observation
-  - Queue depth và lag
-  - Trace context qua message header
-  - Đo thời gian chờ và thời gian xử lý
-- level1: Annotation observability
+  - Executor Observations
+  - Queue Depth and Consumer Lag
+  - Trace Context in Message Headers
+  - Measuring Queue Wait Time vs. Processing Time
+- level1: Annotation-Based Observability
   level2:
   - '@Observed'
   - '@Timed'
@@ -347,157 +347,157 @@ menu:
   - '@MeterTag'
   - '@NewSpan'
   - management.observations.annotations.enabled
-  - AspectJ weaver
-  - Spring Boot starter aspectj
-  - Annotation trên service method
-  - Annotation trên controller
-  - Duplicate observation khi auto-instrumented
-  - Predicate để loại trừ annotation
-  - Khi dùng annotation thay custom API
-- level1: Actuator và management
+  - AspectJ Weaver
+  - Spring Boot Starter AspectJ
+  - Annotations on Service Methods
+  - Annotations on Controllers
+  - Duplicate Observations When Auto-Instrumented
+  - Using Predicates to Exclude Annotations
+  - When to Use Annotations vs. the Custom API
+- level1: Actuator and Management
   level2:
   - Spring Boot Actuator
-  - Management server
-  - Management port
-  - Expose management endpoints
-  - Include và exclude endpoint
-  - Security cho actuator
-  - Health endpoint
-  - Info endpoint
-  - Metrics endpoint
-  - Prometheus endpoint
-  - Loggers endpoint
-  - Shutdown endpoint
-  - Không public endpoint nhạy cảm
-- level1: Health và readiness
+  - Management Server
+  - Management Port
+  - Exposing Management Endpoints
+  - Including and Excluding Endpoints
+  - Securing Actuator
+  - Health Endpoint
+  - Info Endpoint
+  - Metrics Endpoint
+  - Prometheus Endpoint
+  - Loggers Endpoint
+  - Shutdown Endpoint
+  - Avoiding Exposing Sensitive Endpoints Publicly
+- level1: Health and Readiness
   level2:
-  - Health indicator
-  - Readiness state
-  - Liveness state
-  - Application availability
-  - Startup state
-  - Broker health
-  - Database health
-  - External service health
-  - Health group
-  - Health endpoint detail
-  - Readiness khi dependency lỗi
-  - Không dùng liveness thay cho business metric
-  - Kubernetes probe
-- level1: Security và privacy
+  - Health Indicators
+  - Readiness State
+  - Liveness State
+  - Application Availability
+  - Startup State
+  - Broker Health
+  - Database Health
+  - External Service Health
+  - Health Groups
+  - Health Endpoint Details
+  - Readiness When Dependencies Fail
+  - Do Not Use Liveness as a Business Metric
+  - Kubernetes Probes
+- level1: Security and Privacy
   level2:
-  - Bảo vệ telemetry endpoint
-  - Authorization cho actuator
-  - Không log access token
-  - Không trace password
-  - Mask request body
-  - Mask response body
-  - PII trong tags
-  - PII trong baggage
-  - PII trong logs
-  - Data retention
-  - Tenant isolation trong telemetry
-  - Kiểm tra quyền đọc metrics
-- level1: Hiệu năng observability
+  - Protecting Telemetry Endpoints
+  - Authorization for Actuator
+  - Never Logging Access Tokens
+  - Never Tracing Passwords
+  - Masking Request Bodies
+  - Masking Response Bodies
+  - PII in Tags
+  - PII in Baggage
+  - PII in Logs
+  - Data Retention
+  - Tenant Isolation in Telemetry
+  - Verifying Metrics Read Permissions
+- level1: Observability Performance
   level2:
-  - Chi phí tạo observation
-  - Chi phí export telemetry
-  - Async exporter
-  - Batch exporter
-  - Queue của exporter
-  - Drop telemetry khi quá tải
-  - Cardinality budget
-  - Metric registry memory
-  - Trace sampling budget
-  - Log volume budget
-  - Không làm telemetry chặn request
-  - Load test khi bật instrumentation
-- level1: Testing observability
+  - Observation Creation Overhead
+  - Telemetry Export Overhead
+  - Async Exporters
+  - Batch Exporters
+  - Exporter Queues
+  - Dropping Telemetry Under Overload
+  - Cardinality Budgets
+  - Metric Registry Memory Usage
+  - Trace Sampling Budgets
+  - Log Volume Budgets
+  - Preventing Telemetry from Blocking Requests
+  - Load Testing with Instrumentation Enabled
+- level1: Testing Observability
   level2:
-  - Test custom observation
-  - Test ObservationRegistry
-  - Test observation name
-  - Test low-cardinality key
-  - Test high-cardinality key
-  - Test ObservationPredicate
-  - Test ObservationFilter
-  - Test metrics bằng SimpleMeterRegistry
-  - Test trace propagation
-  - Test baggage propagation
-  - Test actuator endpoint
-  - Test exporter bằng mock
-  - Test lỗi mà không làm mất telemetry
-- level1: Dashboard và alert
+  - Testing Custom Observations
+  - Testing ObservationRegistry
+  - Testing Observation Names
+  - Testing Low-Cardinality Keys
+  - Testing High-Cardinality Keys
+  - Testing ObservationPredicate
+  - Testing ObservationFilter
+  - Testing Metrics with SimpleMeterRegistry
+  - Testing Trace Propagation
+  - Testing Baggage Propagation
+  - Testing Actuator Endpoints
+  - Testing Exporters with Mocks
+  - Testing Error Paths Without Losing Telemetry
+- level1: Dashboards and Alerting
   level2:
-  - Dashboard request rate
-  - Dashboard error rate
-  - Dashboard latency
-  - Dashboard saturation
-  - Dashboard JVM
-  - Dashboard database
-  - Dashboard external calls
-  - Dashboard queue và executor
-  - Alert theo error rate
-  - Alert theo latency percentile
-  - Alert theo health state
-  - Alert theo exporter failure
-  - Runbook gắn với alert
-- level1: Chẩn đoán sự cố
+  - Request Rate Dashboards
+  - Error Rate Dashboards
+  - Latency Dashboards
+  - Saturation Dashboards
+  - JVM Dashboards
+  - Database Dashboards
+  - External Call Dashboards
+  - Queue and Executor Dashboards
+  - Alerting on Error Rates
+  - Alerting on Latency Percentiles
+  - Alerting on Health States
+  - Alerting on Exporter Failures
+  - Linking Runbooks to Alerts
+- level1: Troubleshooting Incidents
   level2:
-  - Không thấy metrics
-  - Không thấy traces
-  - Trace context bị mất
-  - Sai service name
-  - Sai exporter endpoint
-  - Observation không được ghi
-  - Metric bị trùng
-  - Cardinality tăng bất thường
-  - Log không có correlation ID
-  - Actuator endpoint bị 401
-  - Health báo DOWN ngoài dự kiến
-  - Phân biệt lỗi ứng dụng và lỗi exporter
-  - Kiểm tra bằng curl và actuator
-- level1: Thiết kế kiến trúc
+  - Missing Metrics
+  - Missing Traces
+  - Lost Trace Context
+  - Incorrect Service Name
+  - Misconfigured Exporter Endpoint
+  - Observations Not Being Recorded
+  - Duplicate Metrics
+  - Unexpected Cardinality Spikes
+  - Logs Missing Correlation IDs
+  - Actuator Endpoint Returning 401
+  - Unexpected Health DOWN Status
+  - Distinguishing Application Errors from Exporter Errors
+  - Diagnosing with curl and Actuator
+- level1: Architecture Design
   level2:
-  - Chọn metric cho SLI
-  - Chọn trace cho điều tra latency
-  - Chọn log cho chi tiết nghiệp vụ
-  - Đặt tên observation ổn định
-  - Đặt tag có bounded values
-  - Tách business telemetry và framework telemetry
-  - Instrumentation ở đúng boundary
-  - Không instrument trùng lặp
-  - Telemetry contract giữa service
-  - Observability trong monolith
-  - Observability trong microservices
-  - Chiến lược rollout telemetry
-- level1: Vận hành production
+  - Selecting Metrics for SLIs
+  - Using Traces for Latency Investigation
+  - Using Logs for Business Details
+  - Designing Stable Observation Names
+  - Defining Tags with Bounded Values
+  - Separating Business Telemetry from Framework Telemetry
+  - Instrumenting at the Right Boundaries
+  - Avoiding Redundant Instrumentation
+  - Inter-Service Telemetry Contracts
+  - Observability in Monoliths
+  - Observability in Microservices
+  - Telemetry Rollout Strategies
+- level1: Production Operations
   level2:
-  - Cấu hình theo profile
-  - Cấu hình exporter bằng environment
-  - Quản lý secret exporter
-  - Sampling theo môi trường
-  - Alert khi collector lỗi
-  - Fallback khi backend telemetry lỗi
-  - Kiểm soát chi phí lưu trữ
-  - Retention metrics
-  - Retention traces
-  - Retention logs
-  - Kiểm tra sau deployment
-  - Canary observability change
-  - Postmortem dùng telemetry
-- level1: Thực hành tổng hợp
+  - Profile-Based Configuration
+  - Configuring Exporters via Environment Variables
+  - Managing Exporter Secrets
+  - Environment-Specific Sampling
+  - Alerting on Collector Failures
+  - Fallbacks When Telemetry Backends Fail
+  - Controlling Storage Costs
+  - Metrics Retention
+  - Traces Retention
+  - Logs Retention
+  - Post-Deployment Verification
+  - Canary Observability Changes
+  - Using Telemetry in Postmortems
+- level1: Capstone Labs
   level2:
-  - Tạo custom observation cho use case
-  - Bật metrics và trace cho HTTP
-  - Gắn correlation ID vào log
-  - Cấu hình Prometheus endpoint
-  - Cấu hình OTLP trace export
-  - Thiết lập sampling
-  - Thêm baggage và MDC correlation
-  - Instrument database call
-  - Thiết lập health và readiness
-  - Viết dashboard latency và error
-  - Mô phỏng mất exporter
-  - Điều tra một request chậm
-  - Checklist production readiness
+  - Creating a Custom Observation for a Use Case
+  - Enabling Metrics and Tracing for HTTP
+  - Adding Correlation IDs to Logs
+  - Configuring the Prometheus Endpoint
+  - Configuring OTLP Trace Export
+  - Configuring Trace Sampling
+  - Adding Baggage and MDC Correlation
+  - Instrumenting Database Calls
+  - Configuring Health and Readiness Probes
+  - Building Latency and Error Dashboards
+  - Simulating Exporter Outages
+  - Investigating a Slow Request End-to-End
+  - Production Readiness Checklist

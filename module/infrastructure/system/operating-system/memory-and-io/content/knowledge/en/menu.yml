@@ -1,0 +1,468 @@
+menu:
+- level1: Overview
+  level2:
+  - What Are Memory and I/O and Why the OS Manages Them
+  - Relationship Between CPU, RAM, Storage, and Peripherals
+  - From Program to Process, Address Space, and I/O Resources
+  - Virtual Memory, Physical Memory, Swap, and Persistent Storage
+  - 'Terminology Map: Pages, Frames, Mappings, Buffers, and Queues'
+  - Data Journey from Device to Memory to Application
+  - OS Mechanisms vs. Application Policies
+  - Core Concepts vs. Linux and Windows Implementations
+  - 'Lab Prerequisites: Architecture, Kernel Version, and Permissions'
+  - Learning Path from Conceptual Models to Observation and Diagnosis
+- level1: Memory Fundamentals
+  level2:
+  - 'Memory Hierarchy: Registers, CPU Cache, RAM, and Storage'
+  - Capacity, Latency, and Bandwidth in Memory Systems
+  - Bytes, KiB, MiB, GiB, and Reading System Metrics
+  - Addresses, Pointers, Address Width, and Architectural Limits
+  - Contiguous Physical Memory and Hardware-Reserved Address Ranges
+  - Data Alignment and Its Impact on Memory Access
+  - Memory Access vs. Device Read/Write Requests
+  - Role of the MMU, Memory Controller, and Operating System
+  - RAM Volatility and Implications for Durable Data
+  - Shared Physical Memory and Inter-Process Isolation
+- level1: Address Spaces
+  level2:
+  - Why Each Process Needs a Virtual Address Space
+  - Mapping Virtual Addresses to Physical Addresses
+  - Address Reservation vs. Demand-Paged Physical Allocation
+  - Paging vs. Segmentation in Address Management
+  - Virtual Pages, Physical Page Frames, and Page Offsets
+  - User Space vs. Kernel Space Address Ranges
+  - Identical Virtual Addresses in Two Different Processes
+  - Multiple Virtual Addresses Mapped to One Physical Page
+  - 'Virtual Memory Exceeding RAM: Conditions and Practical Limits'
+  - Address Space Holes, Limits, and Allocation Failures
+- level1: Page Tables and TLB
+  level2:
+  - Page Table Structure and Multi-Level Hierarchy
+  - Splitting Addresses into Page Table Indices and Offsets
+  - Hardware Page Table Walk
+  - 'Page Flags: Present, Permissions, Accessed, and Dirty'
+  - The Translation Lookaside Buffer (TLB) and Performance
+  - TLB Miss vs. Cache Miss vs. Page Fault
+  - Page Table Memory Overhead for Large Address Spaces
+  - Mapping Updates and TLB Invalidation
+  - TLB Shootdowns Across Multiple CPUs
+  - ASID and PCID for Address Space Identification
+  - Page Size, TLB Reach, and Fragmentation Trade-offs
+  - Address Translation Example with a Simple Page Table
+- level1: Process Memory
+  level2:
+  - 'Memory Layout: Text, Data, BSS, Heap, Stack, and Mappings'
+  - Shared Memory Across Threads in a Process
+  - Per-Thread Stacks and Thread Count Overhead
+  - Anonymous Memory vs. File-Backed Memory
+  - Private vs. Shared Memory Regions
+  - Virtual Memory Areas and Read, Write, Execute Permissions
+  - Mapping Lifecycle Across exec, fork, and Process Exit
+  - Copy-on-Write After fork and When Copies Occur
+  - Impact of Shared Libraries on Memory Accounting
+  - Reading Process Memory Maps via /proc/<pid>/maps on Linux
+  - Valid Regions, Guard Pages, and Out-of-Bounds Access
+- level1: Page Faults
+  level2:
+  - What Is a Page Fault and Why It Is Not Always a Bug
+  - Demand Paging on First Access
+  - Zero-Fill Pages and Allocation on First Write
+  - Copy-on-Write Page Faults
+  - Page Faults When Reading Mapped Files
+  - Minor Faults vs. Major Faults in Linux Metrics
+  - Page Fault Handling Path from CPU to Kernel to User Space
+  - Missing Page Faults vs. Permission Violation Faults
+  - SIGSEGV and SIGBUS in Common Memory Scenarios
+  - First-Touch Page Cost and Application Warm-Up
+  - Preallocation, Pre-Faulting, and Limits of Reducing Faults
+- level1: Kernel Memory Allocation
+  level2:
+  - 'Physical Memory Organization: Nodes, Zones, and Page Frames on Linux'
+  - The Buddy Allocator and Order-Based Page Blocks
+  - Internal Fragmentation vs. External Fragmentation
+  - Slab and SLUB Allocators for Kernel Objects
+  - Conceptual Comparison of kmalloc, vmalloc, and Page Allocation
+  - Virtually Contiguous vs. Physically Contiguous Memory
+  - Allocation Flags, Sleepable Contexts, and Reclaimability
+  - Free Page Watermarks and Reserved Memory Pools
+  - Memory Compaction and Page Migration Overhead
+  - Movable, Unmovable, and Pinned Pages
+  - Reclaimable vs. Unreclaimable Kernel Memory
+- level1: Application Memory Allocation
+  level2:
+  - Relationship Between malloc, calloc, realloc, free, and the OS
+  - Allocator Heaps and brk/mmap Mappings on Linux
+  - Why Successful Allocation Does Not Equal Physical RAM Usage
+  - Why Calling free Does Not Always Reduce RSS Immediately
+  - Heap Fragmentation and Memory Retained by Allocators
+  - Arenas, Thread Caches, and Speed vs. Footprint Trade-offs
+  - Large vs. Small Allocations and Synchronization Overhead
+  - Memory Ownership Lifecycles and Leak Risks
+  - Use-After-Free, Double Free, and Out-of-Bounds Access
+  - Distinguishing Leaks, Valid Retention, and Allocator Caching
+  - Choosing Buffer Reuse Strategies by Size and Lifetime
+- level1: Memory Mapping
+  level2:
+  - What Is mmap and When File Mapping Is Useful
+  - Anonymous vs. File-Backed Mappings on Linux
+  - MAP_PRIVATE, MAP_SHARED, and Write Behavior
+  - Offset Alignment, Mapping Length, and Page Boundaries
+  - 'Protection Flags: PROT_READ, PROT_WRITE, and PROT_EXEC'
+  - Changing Permissions and Unmapping with mprotect and munmap
+  - Page Faults When Accessing Mapped Files
+  - Relationship Between mmap, Page Cache, and Dirty Pages
+  - msync and Limits of Synchronizing Mapped Regions
+  - Truncating or Modifying a File While Mapped
+  - madvise and Memory Usage Hints
+  - mlock, munlock, Lock Limits, and System Cost
+  - Comparing mmap with read/write by Access Pattern and Error Handling
+- level1: Shared Memory
+  level2:
+  - Why Sharing Pages Reduces Copies Between Processes
+  - Named, Anonymous, and File-Backed Shared Memory
+  - POSIX Shared Memory with shm_open and mmap on Linux
+  - memfd_create and Descriptor-Based Shared Memory
+  - Lifecycle of Shared Objects, Mappings, and Unlinking
+  - Visibility Consistency and Synchronization Needs
+  - Locks, Semaphores, and Atomics for Inter-Process Coordination
+  - Shared Data Layouts and Pointer Issues Across Address Spaces
+  - Ownership Coordination and Avoiding Overwrites During Reads
+  - Shared Memory vs. Message Passing vs. Data Copying
+  - Copy-on-Write Behavior When Processes Share and Mutate Pages
+- level1: Memory Protection
+  level2:
+  - Process Isolation via Address Spaces and Page Permissions
+  - Page Permissions vs. File Access Permissions
+  - Read-Only Regions, Non-Executable Pages, and W^X
+  - ASLR and Address Space Layout Randomization
+  - Guard Pages and Detecting Stack Overflow
+  - Zeroing Pages Before Reallocation to Another Process
+  - Sensitive Data Risks in Swap and Core Dumps
+  - Page Locking Limits and Core Dump Policies
+  - Validating User-Space Pointers in Kernel Copies
+  - OS Memory Protection vs. Language Memory Safety
+- level1: Locality and CPU Caches
+  level2:
+  - Temporal Locality and Spatial Locality
+  - Cache Lines and Data Access Patterns
+  - Sequential, Random, and Strided Access Patterns
+  - Working Set Size and CPU Cache Levels
+  - Cache Hits, Cache Misses, and Memory Stall Costs
+  - Memory Bandwidth and Concurrent Request Capacity
+  - Hardware Prefetchers and Access Pattern Limits
+  - False Sharing When Threads Update the Same Cache Line
+  - Hardware Cache Coherence vs. Program Synchronization
+  - CPU Cache vs. TLB vs. Page Cache vs. Application Cache
+  - Impact of Data Layout on Touched Pages
+- level1: NUMA and Huge Pages
+  level2:
+  - NUMA Architecture and Local vs. Remote Access Latency
+  - First-Touch Policy and Page Placement
+  - CPU Pinning, Thread Placement, and Data Locality
+  - bind, preferred, and interleave Policies on Linux
+  - Inspecting Memory Distribution with numactl and numastat
+  - Automatic NUMA Balancing and Page Migration Cost
+  - How Huge Pages Reduce TLB Pressure
+  - Transparent Huge Pages vs. HugeTLB on Linux
+  - Huge Page Reservation, Availability, and Fragmentation
+  - Page Splitting, Collapsing, and Latency Costs
+  - Trade-offs Between Page Size, RAM Usage, and Reclaimability
+  - Verifying Actual Configuration Before Evaluating NUMA or Huge Pages
+- level1: Memory Reclamation
+  level2:
+  - Working Set and Retaining Frequently Used Pages
+  - Clean Pages, Dirty Pages, and Reclaim Eligibility
+  - Page Replacement Selection and Cost Balancing
+  - FIFO, LRU, and Clock Algorithms on Reference Strings
+  - Belady's Anomaly and Limitations of FIFO
+  - LRU Approximation in Real Operating Systems
+  - Active/Inactive Lists and Detecting Reused Pages
+  - Multi-Gen LRU (MGLRU) on Linux and Configuration Support
+  - Background Reclaim (kswapd) vs. Direct Reclaim
+  - Relationship Between Reclaim, Writeback, and Swap
+  - Contention Between Application Memory and Page Cache
+  - Thrashing When the System Continuously Evicts Active Pages
+- level1: Swap and OOM
+  level2:
+  - What Is Swap and How It Differs from Adding RAM
+  - Swap Partitions, Swap Files, and Anonymous Page Paths
+  - Swap-In, Swap-Out, and Associated I/O Cost
+  - High Swap Usage vs. Active Swap Thrashing
+  - Swappiness and Factors Governing Linux Reclaim Decisions
+  - zram, zswap, and CPU, RAM, and I/O Trade-offs
+  - Overcommit and Committed vs. Physical Allocation
+  - Overcommit Modes and CommitLimit on Linux
+  - When Allocation Fails, Processes Are Killed, or OOM Triggers
+  - System-Wide OOM vs. Cgroup OOM
+  - oom_score, oom_score_adj, and Victim Selection on Linux
+  - Kernel OOM Killer vs. Userspace OOM Daemons like systemd-oomd
+  - Investigating OOM Events with Logs and Pre-Incident Metrics
+- level1: Page Cache
+  level2:
+  - Role of the Page Cache in File Reads and Writes
+  - Read Paths on Cache Hit vs. Cache Miss
+  - Readahead and the Impact of Sequential Access
+  - Writing to Cache, Dirty Page Marking, and Background Writeback
+  - Page Cache vs. Filesystem Metadata Caches
+  - File Buffers and Mapped Files Sharing Page Cache Pages
+  - Reclaiming Clean Pages and Handling Dirty Pages Under Pressure
+  - Dirty Ratio, Dirty Bytes, and Writeback Thresholds on Linux
+  - Application Write Throttling When Dirty Pages Accumulate
+  - Why RAM Used as Page Cache Remains Available for Allocations
+  - posix_fadvise and File Access Pattern Hints
+  - drop_caches in Controlled Experiments and Its Limitations
+- level1: Resource Limits
+  level2:
+  - Host Capacity vs. Process Limits vs. Group Limits
+  - RLIMIT_AS, RLIMIT_DATA, RLIMIT_STACK, and RLIMIT_MEMLOCK
+  - File Descriptor Limits and RLIMIT_NOFILE in I/O Applications
+  - cgroup v2 Hierarchy and Inherited Limits
+  - Reading memory.current, memory.stat, and memory.events
+  - memory.low, memory.min, memory.high, and memory.max
+  - Limiting Swap with memory.swap.max
+  - Page Cache and Kernel Memory in Cgroup Accounting
+  - Pressure Stall Information (PSI) for Memory and I/O
+  - io.stat, io.max, io.weight, and Support Requirements
+  - Throttling, Memory Pressure, and OOM in Containers
+  - Memory Budgeting for Apps, Runtimes, Caches, and Headroom
+- level1: I/O Fundamentals
+  level2:
+  - What Is I/O and the Components of an I/O Request
+  - Block Devices, Character Devices, Regular Files, Pipes, and Sockets
+  - Unified File Descriptor Abstraction vs. Semantic Differences
+  - From Library Call to Syscall, Kernel, and Device Driver
+  - Control Path vs. Data Path in I/O Requests
+  - Slow vs. Fast Devices and the Role of Buffering
+  - Service Time, Queue Time, and Completion Latency
+  - Throughput, IOPS, Request Size, and In-Flight Concurrency
+  - Sequential vs. Random I/O by Workload Pattern
+  - Syscall Completion vs. Device Completion vs. Durability
+- level1: Read/Write APIs
+  level2:
+  - Opening, Using, and Closing Descriptors with open, read, write, close
+  - File Descriptors, Open File Descriptions, and Shared Offsets on Linux
+  - dup, fork, and Their Effect on File Offsets
+  - Short Reads, Short Writes, and Full-Transfer Loops
+  - EOF vs. Read Errors
+  - Handling EINTR and EAGAIN by Operation Type
+  - pread, pwrite, and Explicit-Offset I/O
+  - readv, writev, and Scatter-Gather Vector I/O
+  - lseek and Its Limitations Across Descriptor Types
+  - O_APPEND, Append Writes, and Atomicity Guarantees
+  - PIPE_BUF and Atomic Concurrent Pipe Writes
+  - Descriptor Lifecycles, Leaks, and Closing in Multithreaded Programs
+- level1: I/O Buffering
+  level2:
+  - Library Buffers vs. Application Buffers vs. Kernel Buffers
+  - Buffered I/O and the Page Cache Path
+  - Direct I/O with O_DIRECT and Filesystem Constraints
+  - Buffer Address, Size, and Offset Alignment for Direct I/O
+  - Direct I/O vs. Synchronous I/O vs. Asynchronous I/O
+  - Why Bypassing the Page Cache Does Not Guarantee Durability
+  - Mixing Buffered I/O, Direct I/O, and mmap
+  - Buffer Size, Syscall Count, and Latency Trade-offs
+  - Batching Requests and Bounding Queued Data
+  - Copying Between User Space and Kernel Space
+  - sendfile, splice, copy_file_range, and Copy Reduction on Linux
+  - Limits of Zero-Copy Across Different Data Paths
+- level1: Devices and DMA
+  level2:
+  - Role of Device Drivers in the I/O Request Lifecycle
+  - Device Registers and Memory-Mapped I/O (MMIO)
+  - MMIO vs. Application File Mapping
+  - Polling vs. Interrupt-Driven Notification
+  - DMA and Device-to-Memory Data Transfers
+  - CPU Addresses, Physical Addresses, and DMA Addresses
+  - IOMMU for Address Translation and Device Isolation
+  - Coherent DMA Buffers vs. Streaming DMA Mappings
+  - Pinning Pages and Ensuring Memory Lifetime During Transfers
+  - Scatter-Gather DMA Transfers
+  - CPU Caches, Memory Barriers, and DMA Coherency
+  - Interrupt Overhead, Coalescing, and Polling Under High Load
+- level1: Block I/O
+  level2:
+  - Request Path from Filesystem to Block Layer to Device
+  - Logical Sectors, Physical Sectors, Blocks, and Alignment
+  - HDD, SSD, and NVMe Characteristics Affecting I/O
+  - Overview of bio and request Structures in Linux
+  - Software and Hardware Queues in blk-mq
+  - Merging, Splitting, and Reordering Block Requests
+  - Queue Depth and Exploiting Device Parallelism
+  - 'Block Schedulers: mq-deadline, BFQ, Kyber, and none'
+  - Trade-offs Between Fairness, Throughput, and Tail Latency
+  - Device Write Caches and Power-Loss Protection
+  - Discard, TRIM, and SSD Performance Impact
+  - Inspecting Device Capabilities and Settings via lsblk and sysfs
+- level1: I/O Models
+  level2:
+  - Blocking I/O and Thread Wait States
+  - Non-Blocking I/O and EAGAIN/EWOULDBLOCK Semantics
+  - Synchronous vs. Asynchronous I/O by Completion Model
+  - Readiness Notification vs. Operation Completion
+  - Why Non-Blocking I/O Is Not Automatically Asynchronous
+  - Scope of O_NONBLOCK Across Descriptor Types
+  - Thread-Per-Connection, Thread Pools, and Event Loops
+  - Blocking Work Inside an Event Loop and Latency Impact
+  - Backpressure When Receivers or Devices Fall Behind
+  - Bounding In-Flight Requests to Control RAM and Queues
+  - Cancellation, Timeouts, and Associated Resource Lifecycles
+- level1: I/O Multiplexing
+  level2:
+  - Why Monitor Many Descriptors from a Single Thread
+  - select, Descriptor Sets, and Interface Limits
+  - poll and Descriptor List Scanning Overhead
+  - 'epoll: Interest Registration and Ready Event Retrieval'
+  - Level-Triggered vs. Edge-Triggered Notifications
+  - Draining Until EAGAIN in Edge-Triggered Mode
+  - EPOLLONESHOT and Coordinating Descriptor Ownership Across Threads
+  - Readiness for Read, Write, Errors, and Peer Hangup
+  - Avoiding Busy Loops When Watching Writability
+  - Using epoll with Sockets, Pipes, and Regular Files
+  - Integrating eventfd, timerfd, and signalfd with Linux Event Loops
+  - Comparing epoll, kqueue, and IOCP Across Operating Systems
+- level1: Asynchronous I/O
+  level2:
+  - Submission, Execution, and Completion Lifecycle
+  - POSIX AIO vs. Linux Native AIO vs. io_uring
+  - Submission Queue and Completion Queue in io_uring
+  - SQEs, CQEs, and Correlating Completions via user_data
+  - Batching Submissions and Reaping Completions
+  - Lifetime of Buffers, Descriptors, and Request Payloads
+  - Error Results, Short Completions, and Completion Ordering
+  - Linked Operations, Timeouts, and Request Cancellation
+  - Registered Buffers, Fixed Files, and Pinning Costs
+  - SQPOLL, IOPOLL, and CPU vs. Latency Trade-offs
+  - True Async Execution vs. Kernel Worker Thread Offloading
+  - Checking Kernel, Device, and Security Policy Support
+  - Bounding In-Flight Operations and Completion Queue Size
+- level1: Data Durability
+  level2:
+  - Successful Write vs. Visibility vs. Crash Durability
+  - fflush and Library Buffer Flushing Scope
+  - fsync, fdatasync, and Data vs. Metadata Sync
+  - O_SYNC, O_DSYNC, and Synchronous Write Behavior on Linux
+  - sync, syncfs, and Synchronization Scope
+  - Synchronizing Mapped Files with msync
+  - Temp-File Write, fsync, Atomic Rename, and Directory fsync
+  - Filesystem Journaling vs. Application Data Durability
+  - Device Cache Flush, FUA, and Power-Loss Protection
+  - Torn Writes, Atomic Boundaries, and Guarantees
+  - Handling Deferred Writeback Errors on Sync or Later Calls
+  - Testing Crash Recovery Against Explicit Fault Models
+- level1: Measuring Memory
+  level2:
+  - Virtual Memory vs. Resident Set vs. Committed Memory
+  - RSS, PSS, USS, and Accounting for Shared Pages
+  - Reading MemFree, MemAvailable, Cached, Dirty, and Writeback in /proc/meminfo
+  - Reading VmSize, VmRSS, VmSwap, and Metric Limits in /proc/<pid>/status
+  - Detailed Mapping Breakdown via smaps and smaps_rollup
+  - free, top, ps, pmap, and Accounting Differences
+  - vmstat Metrics for Page Faults, Swap, and Blocked Processes
+  - Inspecting Slab Allocations with slabtop and /proc/slabinfo
+  - Checking Physical Fragmentation with buddyinfo and pagetypeinfo
+  - Observing Huge Pages, NUMA Allocation, and Locked Memory
+  - Measuring Cache Misses, TLB Misses, and Page Faults with perf
+  - Sampling Over Time Without Double-Counting Shared Memory
+- level1: Measuring I/O
+  level2:
+  - Application-Requested Bytes vs. Actual Device I/O
+  - Reading Process I/O Counters from /proc/<pid>/io
+  - Reading Device Metrics from /proc/diskstats and sysfs
+  - 'iostat: Throughput, IOPS, await, and Queue Length'
+  - Limitations of %util on Concurrent Storage Devices
+  - pidstat -d, iotop, and Required Privileges
+  - Using strace to Inspect Syscalls, Wait Time, and Errors
+  - Tracing I/O Events with perf, eBPF, and bpftrace
+  - Measuring Latency Distributions and p50, p95, p99 Percentiles
+  - Throughput, Latency, and Concurrency via Little's Law
+  - CPU iowait, D-State Processes, and Interpretation Limits
+  - Correlating Application, Process, Cgroup, and Device Metrics
+- level1: Memory Diagnostics
+  level2:
+  - Workflow to Identify Symptoms, Scope, and Growth Timeline
+  - Low Free RAM While MemAvailable Remains High
+  - RSS Growth from Page Touching, App Caching, or Leaks
+  - Allocators Retaining RAM After Freeing Objects
+  - Large Virtual Address Space with Small RSS
+  - Rising Major Faults and Sudden Latency Spikes
+  - Heavy Swap Activity, Direct Reclaim, and Thrashing
+  - Allocation Failures Despite Available Free Memory
+  - Latency Spikes from Compaction, Huge Pages, or Remote NUMA
+  - Distinguishing SIGSEGV, SIGBUS, OOM, and App Allocation Errors
+  - Container OOM Kills When the Host Still Has Free RAM
+  - Forming Hypotheses and Verifying Across Independent Metrics
+- level1: I/O Diagnostics
+  level2:
+  - Workflow for Tracing the Data Path from App to Device
+  - High App Reads with Low Device Reads Due to Cache Hits
+  - Fast Initial Writes Followed by Dirty-Page Throttling
+  - High Latency from Queuing, Device Limits, or Sync Calls
+  - Low Throughput from Small Requests or Excessive Syscalls
+  - Tail Latency Spikes from Mixed Reads, Writes, and Background I/O
+  - High CPU Usage from Copying, Event Loops, or Polling
+  - Bottlenecks from Descriptor Limits, Cgroups, or Buffer Starvation
+  - I/O Hangs and Interpreting Kernel Wait Channels
+  - Event Loop Spinning or Missed Readiness Events
+  - Distinguishing ENOSPC, EDQUOT, EIO, and Permission Errors
+  - Local Disk Bottlenecks vs. Network Storage or Virtualization Limits
+- level1: Virtualization Environments
+  level2:
+  - Application vs. Guest OS vs. Host Memory
+  - Two-Stage Address Translation with EPT and NPT
+  - Hypervisor Memory Overcommit and Physical Limits
+  - Memory Ballooning and Guest-Host Reclamation
+  - Guest Swap vs. Host Swap and Stall Risks
+  - Kernel Samepage Merging (KSM) and Trade-offs
+  - NUMA, Huge Pages, and VM Memory Placement
+  - Virtual I/O Paths via Emulated Devices, virtio, and Host Storage
+  - Multi-Tier Caching Across Guest, Host, and Storage Backend
+  - Reconciling Guest vs. Host Metrics and Shared Storage Contention
+- level1: Windows Comparison
+  level2:
+  - 'Virtual Memory: Reserve, Commit, and Working Set States'
+  - VirtualAlloc, VirtualFree, and Region Lifecycles
+  - Working Set, Private Bytes, Commit Charge, and Commit Limits
+  - Soft Faults, Hard Faults, and Storage Reads
+  - Page File, Standby List, and System Cache
+  - File Mapping with CreateFileMapping and MapViewOfFile
+  - Memory Protection with VirtualProtect and Guard Pages
+  - Synchronous and Overlapped I/O with ReadFile and WriteFile
+  - I/O Completion Ports (IOCP) and Completion Notification
+  - Managing OVERLAPPED Structures, Buffers, and Cancellation
+  - File Buffering, FILE_FLAG_NO_BUFFERING, and FILE_FLAG_WRITE_THROUGH
+  - FlushFileBuffers and Durability Guarantees
+  - Monitoring with Task Manager, Resource Monitor, PerfMon, and RAMMap
+  - Mapping Windows and Linux Terminology for Memory and I/O Reports
+- level1: Java and JVM Implications
+  level2:
+  - Java Heap vs. Total JVM Process Memory
+  - Metaspace, Code Cache, Thread Stacks, and Native Memory
+  - -Xmx and Off-Heap Memory Budgeting
+  - Object Allocation, Page Touching, and RSS Metrics
+  - Direct ByteBuffers and Off-Heap Memory Lifecycles
+  - MappedByteBuffer and OS File Mappings
+  - Java Buffers, Page Cache, and Device I/O Metrics
+  - FileChannel and Zero-Copy Transfer Methods
+  - NIO Selector and Underlying OS Multiplexing
+  - AsynchronousFileChannel and Implementation Realities
+  - FileChannel.force and Platform Durability Semantics
+  - Native Memory Tracking, /proc, and Reconciling JVM Memory
+  - JVM OutOfMemoryError vs. OS OOM Killer
+  - Container Limits and Native Memory Headroom
+- level1: Capstone Labs
+  level2:
+  - Mapping Memory and I/O Paths for a File Read/Write Program
+  - Observing Address Reservation, Allocation, and Page Touching
+  - Measuring Copy-on-Write Before and After Process Writes
+  - Comparing Sequential, Random, and Strided Memory Access
+  - Benchmarking read, mmap, and Direct I/O on Identical Data
+  - Comparing Blocking, Non-Blocking, and Asynchronous I/O
+  - Measuring Request Size and Queue Depth Effects with fio
+  - Separating Warm-Cache, Cold-Cache, and Out-of-RAM Benchmarks
+  - Scoping Test Targets, Capacity, and Load to Protect Data
+  - Reproducing Reclaim, Swap, and OOM in an Isolated Cgroup
+  - 'Measuring fsync Overhead: Per-Write vs. Batched Flushes'
+  - Testing Durability with Controlled Crash-and-Recovery Drills
+  - Comparing Java Application Metrics with OS Process Memory and I/O
+  - Recording OS Version, Hardware, Settings, and Measurement Variance
+  - Designing Hypothesis-Driven Changes, Re-Measuring, and Deciding Rollback

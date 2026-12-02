@@ -1,0 +1,481 @@
+menu:
+- level1: Overview
+  level2:
+  - What Are Data Structures and Why Organize Data
+  - Data, Data Relationships, and Supported Operations
+  - Distinguishing Data Types, Abstract Data Types, and Implementations
+  - The Relationship Between Data Structures and Algorithms
+  - Linear, Hierarchical, Graph, and Hybrid Structures
+  - Static, Dynamic, Mutable, and Immutable Structures
+  - Access by Position, Key, Order, and Relationship
+  - Trade-offs Among Speed, Memory, and Implementation Complexity
+  - 'Terminology Map: Element, Node, Link, Key, and Index'
+  - Learning Path from Fundamental to Specialized Structures
+- level1: Specification and Cost
+  level2:
+  - Specifying Abstract Data Types via Operation Sets
+  - Preconditions, Postconditions, and Representation Invariants
+  - Separating User Interfaces from Storage Details
+  - Measuring Input Size and Identifying Primitive Operations
+  - Costs of Access, Search, Insertion, Deletion, and Traversal
+  - Time Complexity and Auxiliary Space
+  - Best-Case, Worst-Case, Average-Case, and Expected Cost
+  - Amortized Analysis vs. Averaging Over Random Inputs
+  - Initial Construction Cost vs. Subsequent Update Cost
+  - Per-Element Memory Overhead and Allocation Costs
+  - Impact of Data Distribution and Real-World Operation Sequences
+  - Comparison Model, RAM Model, and Word-Size Assumptions
+- level1: Memory and Representation
+  level2:
+  - Contiguous Storage vs. Linked Node Storage
+  - Values, Addresses, Pointers, References, and Indirection
+  - Alignment, Padding, and Node Metadata Overhead
+  - Data Locality and Cache Effects
+  - Data Copying vs. Shared Storage
+  - Reference Aliasing and Observable Side Effects
+  - Ownership, Lifetimes, and Resource Deallocation
+  - Dangling References, Memory Leaks, and Loitering
+  - Shallow Copy, Deep Copy, and Mutable Elements
+  - Null Values, Sentinel Nodes, and Empty Representation Conventions
+  - Equality, Total Order, and Key Consistency
+  - Iterators and Invalidation Conditions on Structural Mutation
+- level1: Arrays
+  level2:
+  - Arrays as Mappings from Indices to Elements
+  - Length, Valid Indices, and Half-Open Interval Conventions
+  - Computing Element Addresses in Contiguous Memory
+  - Indexed Access vs. Limits of Value-Based Search
+  - Insertion, Deletion, and Element Shifting Costs
+  - Sorted Arrays vs. Unsorted Arrays
+  - Multidimensional Arrays and Row-Major vs. Column-Major Layout
+  - Jagged Arrays and Non-Uniform Multidimensional Representations
+  - Slices, Views, and Relationships to the Underlying Array
+  - Linear and Binary Search from a Representation Perspective
+  - Array of Structs vs. Struct of Arrays and Data Layout Trade-offs
+  - Out-of-Bounds Bugs, Off-by-One Errors, and Length vs. Last Index
+- level1: Dynamic Arrays
+  level2:
+  - Distinguishing Logical Size from Allocated Capacity
+  - Representing Dynamic Arrays with Buffer, Size, and Capacity
+  - Appending with Spare Capacity vs. Reallocation
+  - Why Geometric Growth Yields Constant Amortized Cost
+  - Growth Factors and Trade-offs Between Copying and Slack Memory
+  - Why Constant-Increment Resizing Leads to Quadratic Cost
+  - Arbitrary-Position Insertion, Deletion, and Memory Shifting
+  - Shrinking Capacity and Avoiding Thrashing Around Thresholds
+  - Reserving Capacity When Data Scale Is Known
+  - Pointer, Reference, and Iterator Invalidation After Reallocation
+  - Clearing Unused Slots to Prevent Unintended Object Retention
+  - Comparing Dynamic Arrays, Fixed Arrays, and Linked Lists
+- level1: Strings and Bitsets
+  level2:
+  - Strings as Symbol Sequences and Representation Choices
+  - Distinguishing Bytes, Code Units, Unicode Code Points, and Graphemes
+  - Encoding-Dependent String Length and Character Access
+  - Mutable Strings, Immutable Strings, and String Builders
+  - Cost of Repeated Concatenation and Growable Buffers
+  - Copied Substrings vs. Shared Storage Slices
+  - Null-Terminated Strings vs. Explicit Length Prefixes
+  - Bitsets and Packing Booleans into Machine Words
+  - Setting, Clearing, Testing, and Iterating Over Set Bits
+  - Set Union, Intersection, Difference, and Popcount via Bitwise Operations
+  - Bitset Trade-offs for Dense vs. Sparse Value Domains
+  - Comparing Strings, Character Arrays, Byte Arrays, and Bitsets by Use Case
+- level1: Linked Lists
+  level2:
+  - Nodes and Links in Singly Linked Lists
+  - Head Pointer, Tail Pointer, and Empty List Invariants
+  - Sequential Traversal and Positional Access Cost
+  - Insert at Head, Insert After Node, and Append
+  - Delete Head, Delete After Node, and Limits Given Only the Target Node
+  - Doubly Linked Lists and Bidirectional Links
+  - O(1) Insertion and Deletion in Doubly Linked Lists Given a Reference
+  - Circular Singly and Doubly Linked Lists and Loop Termination
+  - Dummy Head, Dummy Tail, and Sentinel Nodes
+  - Reversing a Linked List and Safe Pointer Updates
+  - Splicing, Splitting, and Moving Sublists Between Lists
+  - Intrusive Linked Lists and Node Ownership
+  - 'Cycle Detection: Intentional Loops vs. Link Corruption'
+  - Comparing Allocation, Cache Locality, and Shifting Costs Against Arrays
+- level1: Stacks
+  level2:
+  - The LIFO Abstract Data Type and push, pop, peek Operations
+  - Implementing Stacks with Fixed or Dynamic Arrays
+  - Implementing Stacks with Linked Lists
+  - Overflow, Underflow, and Error-Handling Policies
+  - The Call Stack and Its Connection to Recursion
+  - Converting Recursion to an Explicit Stack
+  - Applications in Bracket Matching and State Tracking
+  - Maintaining Minimum or Maximum Values Alongside a Stack
+  - Monotonic Stacks and Ordering Invariants
+  - Undo History and Limitations of the Single-Stack Model
+  - Comparing Costs and Choosing a Stack Representation
+- level1: Queues and Deques
+  level2:
+  - The FIFO Abstract Data Type and Enqueue/Dequeue Operations
+  - Implementing Queues with a Singly Linked List Using Head and Tail
+  - Why Array Front Removal by Shifting Incurs Linear Cost
+  - Circular Array Queues and Wrap-Around Indexing
+  - Distinguishing Full and Empty States in a Ring Buffer
+  - 'Bounded Buffers: Reject, Block, or Overwrite Policies'
+  - Resizing Circular Queues and Linearizing Elements on Copy
+  - Double-Ended Queues (Deques) and Four-End Operations
+  - Implementing Deques with Circular Arrays or Linked Blocks
+  - Implementing a Queue with Two Stacks and Amortized Cost
+  - Implementing a Stack with Queues and Operation Trade-offs
+  - Monotonic Deques for Sliding Window Extrema
+  - Distinguishing Standard Queues from Priority Queues
+- level1: Sets and Maps
+  level2:
+  - Sets as Duplicate-Free Abstract Data Types
+  - Key-Value Maps and Key Uniqueness
+  - Insert, Update, Lookup, and Delete by Key
+  - Distinguishing Missing Keys from Valid Null Values
+  - Multisets and Multiplicity Tracking
+  - Multimaps and Multiple Values per Key
+  - Union, Intersection, Difference, and Subset Testing
+  - Insertion Order, Sorted Order, and Unordered Iteration
+  - Impact of Equality Rules and Comparators on Key Equivalence
+  - Implementing Sets and Maps with Arrays, Lists, Hash Tables, and Trees
+  - Key, Value, and Entry Views and Backed Mutations
+- level1: Hash Tables
+  level2:
+  - Mapping Keys to Storage Slots Using Hash Functions
+  - Distinguishing Key Hash Codes from Table Bucket Indices
+  - Consistency Contract Between Equality and Hash Functions
+  - Good Hash Functions, Uniform Distribution, and Analysis Assumptions
+  - Collisions and Separate Chaining
+  - Open Addressing and Probing Sequences
+  - Linear Probing and Primary Clustering
+  - Quadratic Probing, Double Hashing, and Full-Table Coverage Conditions
+  - Load Factor and Its Impact on Search, Insertion, and Deletion
+  - Tombstones and Why Deleted Slots Cannot Simply Be Marked Empty
+  - Rehashing on Table Growth or Shrink
+  - Expected, Amortized, and Worst-Case Costs
+  - Mutable Keys After Insertion and Lost Entries
+  - Hashing Strings, Composite Keys, and Hash Computation Cost
+  - Hash-Flooding Attacks and Randomized Hashing
+  - Why Standard Hash Tables Do Not Efficiently Support Order Queries
+- level1: Hash Table Variants
+  level2:
+  - Universal Hashing and Random Selection from Hash Families
+  - Perfect Hashing for Static Key Sets
+  - Minimal Perfect Hashing and Dynamic Key-Set Trade-offs
+  - Cuckoo Hashing and Eviction Chains on Insertion
+  - Robin Hood Hashing and Balancing Probe Distances
+  - Hopscotch Hashing and Bucket Neighborhoods
+  - Extendible Hashing and Bucket Directories
+  - Linear Hashing and Incremental Bucket Splitting
+  - Consistent Hashing for Partitioning Keys Across Storage Nodes
+  - Lookup Hashing vs. Cryptographic Hashing
+  - Choosing a Variant by Workload, Updates, Memory, and Latency
+- level1: Tree Fundamentals
+  level2:
+  - Trees as Hierarchies and Connected Acyclic Graphs
+  - Root, Parent, Child, Sibling, Leaf, and Internal Nodes
+  - Node Depth, Height, Degree, and Height Conventions
+  - Ordered Trees, Unordered Trees, and Forests
+  - Binary Trees and the Two-Child Constraint
+  - Full, Complete, Perfect, and Degenerate Binary Trees
+  - Relationships Between Tree Height, Node Count, and Leaf Count
+  - Representing Trees with Parent-Child Links
+  - Array Representation of Binary Trees and Index Formulas
+  - Representing General Trees via Child Lists or First-Child/Next-Sibling
+  - Subtree Ownership and Multi-Node Structural Mutations
+  - Distinguishing Data-Representation Trees from Search Trees and Heaps
+- level1: Tree Traversal and Transformations
+  level2:
+  - Preorder, Inorder, and Postorder Traversals and Processing Order
+  - Level-Order Traversal Using a Queue
+  - Recursive Tree Traversal and Height-Dependent Stack Cost
+  - Iterative Traversal Using an Explicit Stack
+  - Lazy Tree Iterators and Suspended Traversal State
+  - Computing Size, Height, and Bottom-Up Subtree Aggregations
+  - Finding Root-to-Node Paths and Lowest Common Ancestors
+  - Reconstructing Binary Trees from Traversals and Uniqueness Conditions
+  - Tree Serialization, Deserialization, and Null-Child Encoding
+  - Cloning, Freeing, and Traversing Deep Trees Safely
+  - Morris Traversal via Temporary Threads and Safety Conditions
+  - Detecting Invalid Tree Structures Caused by Cycles or Multiple Parents
+- level1: Binary Search Trees
+  level2:
+  - The BST Invariant Across Entire Left and Right Subtrees
+  - Key Lookup and Comparison-Driven Search Paths
+  - Node Insertion and Duplicate-Key Policies
+  - Finding Minimum, Maximum, Predecessor, and Successor Keys
+  - Finding Floor and Ceiling Keys
+  - Deleting Leaf Nodes and Single-Child Nodes
+  - Deleting Two-Child Nodes via Predecessor or Successor Replacement
+  - Preserving Parent Pointers, Root References, and Metadata on Deletion
+  - Inorder Traversal for Sorted Key Extraction
+  - Range Queries and Bounded Output Retrieval
+  - Height-Dependent Cost and Degeneration on Sorted Inputs
+  - Building a Balanced BST from a Sorted Key Sequence
+  - Validating BSTs via Key-Range Bounds Instead of Direct Child Checks
+- level1: Balanced Search Trees
+  level2:
+  - Height-Bounding Goals and Forms of Balance Invariants
+  - Left and Right Rotations Preserving BST Order
+  - 'AVL Trees: Node Height and Balance Factors'
+  - Four Imbalance Cases During AVL Insertion
+  - AVL Deletion and Height-Change Propagation
+  - 'Red-Black Trees: Node Colors, Null Leaves, and Black-Height'
+  - Restoring Red-Black Invariants After Insertion
+  - Rebalancing Cases After Red-Black Deletion
+  - Isomorphism Between Red-Black Trees and 2-3-4 Trees
+  - Comparing AVL and Red-Black Trees on Lookup, Update, and Overhead
+  - Splay Trees and Moving Accessed Nodes to the Root
+  - Zig, Zig-Zig, and Zig-Zag Splaying Steps
+  - Amortized Cost of Splaying and Worst-Case Linear Single Operations
+  - Preserving Iterators and References During Rotations and Restructuring
+- level1: Multiway Search Trees
+  level2:
+  - Motivation for Grouping Multiple Keys and Pointers per Node
+  - 2-3 Trees, 2-3-4 Trees, and Child-Count Rules
+  - B-Tree Definitions and Order vs. Minimum-Degree Conventions
+  - Invariants on Key Counts, Child Counts, and Uniform Leaf Depth
+  - Searching Keys Within a Node and Selecting Child Branches
+  - B-Tree Insertion via Full-Node Splitting
+  - Deletion via Key Borrowing, Node Merging, and Root Adjustment
+  - B+-Trees and Storing Records at the Leaf Level
+  - Separator Keys, Key Duplication, and Leaf Sibling Links
+  - Range Queries on B+-Trees
+  - Sizing Nodes to Storage Pages and I/O Costs
+  - Comparing B-Trees, B+-Trees, and Balanced Binary Trees
+  - Verifying Multiway Tree Invariants After Update Sequences
+- level1: Heaps and Priority Queues
+  level2:
+  - The Priority Queue ADT and Priority Keys
+  - Min-Heaps, Max-Heaps, and the Partial-Order Invariant
+  - Array-Based Binary Heaps and Parent-Child Index Arithmetic
+  - Inserting Elements via Sift-Up
+  - Extracting the Highest-Priority Element via Sift-Down
+  - Linear-Time Bottom-Up Heap Construction
+  - Updating Keys, Deleting Elements, and Positional Knowledge
+  - Indexed Heaps and Reverse Element-to-Position Mappings
+  - Distinguishing Heaps from BSTs and Sorted Arrays
+  - d-ary Heaps and Trade-offs Between Height and Comparisons
+  - Binomial Heaps and Merging Trees by Degree
+  - Fibonacci Heaps, Lazy Updates, and Amortized Guarantees
+  - Pairing Heaps and Subtree Merging Strategies
+  - Tie-Breaking Equal Priorities and Preserving Stability
+  - Applications in Top-k Selection, k-Way Merging, and Task Scheduling
+  - Comparing Heap Structures by decrease-key, meld, and Allocation Overhead
+- level1: Disjoint-Set Data Structures
+  level2:
+  - Managing Disjoint Groups and Equivalence Classes
+  - The make-set, find, and union Operations
+  - Set Representatives and Parent-Pointer Forests
+  - Basic Implementation Using a Parent Array
+  - Union by Size vs. Union by Rank
+  - Path Compression, Path Halving, and Parent Updates
+  - Amortized Complexity with the Inverse Ackermann Function
+  - Distinguishing Rank from Actual Tree Height After Path Compression
+  - Maintaining Group Size and Aggregate Metadata per Set
+  - Applications in Incremental Connectivity and Cycle Detection
+  - Limitations on Splitting Sets or Deleting Edges
+  - Rollback DSU and Why Arbitrary Path Compression Is Avoided
+- level1: Tries and String Indexes
+  level2:
+  - Tries as Prefix Trees of Keys
+  - Terminal Nodes and Distinguishing Prefixes from Complete Keys
+  - Searching, Inserting, and Deleting Keys in a Trie
+  - Storing Transitions with Arrays, Hash Tables, or Sorted Edge Lists
+  - Complexity in Terms of Key Length and Alphabet Size
+  - Prefix Enumeration and Autocomplete Suggestions
+  - Compressed Tries and Merging Single-Child Edge Chains
+  - Radix Trees, Patricia Tries, and Bit-Level Branching
+  - Ternary Search Trees for Characters
+  - Suffix Trees and Representing Suffixes as Source String Slices
+  - Suffix Arrays and Longest Common Prefix (LCP) Arrays
+  - Comparing Suffix Trees and Suffix Arrays on Memory and Query Speed
+  - Bitwise Tries for Integer Keys and Bitwise Queries
+  - Unicode Normalization and String Key Comparison in Indexing
+- level1: Graph Representations
+  level2:
+  - Vertices, Edges, Arcs, and Choosing Object Identifiers
+  - Directed, Undirected, Weighted, and Unweighted Graphs
+  - Self-Loops, Parallel Edges, and Multigraph Requirements
+  - Adjacency Matrices and Vertex-Squared Complexity
+  - Adjacency Lists and Vertex-Plus-Edge Complexity
+  - Edge Lists and Edge Record Layouts
+  - Sorted Adjacency Lists, Adjacency Sets, and Edge Membership Checks
+  - Representing Reverse Edges and In-Neighbors in Directed Graphs
+  - Sparse vs. Dense Graphs and Storage Selection
+  - Compressed Representations (CSR, CSC) and Update Trade-offs
+  - Adding/Removing Vertices or Edges and Maintaining Index Consistency
+  - Visited Flags, Parent Pointers, and Distances During Traversal
+  - Impact of Representation on BFS, DFS, and Neighbor Iteration
+  - Serializing Cyclic Graphs and Preserving Node Identity
+  - Comparing Vertex Objects vs. Flat Contiguous Index Arrays
+- level1: Range Query Structures
+  level2:
+  - Range Query Models and Boundary Conventions
+  - Associativity, Identity Elements, Inverses, and Idempotence
+  - Prefix Sums for Static Range Sum Queries
+  - Difference Arrays for Range Updates
+  - Square-Root Decomposition and Block-Size Balancing
+  - Sparse Tables for Static Range Queries
+  - 'Fenwick Trees: Responsibility Ranges per Index'
+  - Point Updates and Prefix Queries with Fenwick Trees
+  - Range Queries, Binary Lifting by Cumulative Sum, and Required Conditions
+  - Extending Fenwick Trees for Range Updates and Range Sums
+  - Segment Trees and Recursive Index-Range Partitioning
+  - Building Segment Trees, Point Updates, and Range Queries
+  - Lazy Propagation for Range Updates
+  - Composing Lazy Tags and Preserving Aggregate Invariants
+  - Dynamic Segment Trees for Large Sparse Index Domains
+  - 2D Range Queries and Dimensional Cost Scaling
+  - Comparing Prefix Arrays, Sparse Tables, Fenwick Trees, and Segment Trees
+- level1: Randomized Data Structures
+  level2:
+  - Randomizing Structure Shape Rather Than Assuming Random Inputs
+  - Skip Lists and Multi-Level Forward Links
+  - Search, Insertion, and Deletion in Skip Lists
+  - Node Level Distribution and Expected Cost of Skip Lists
+  - Worst-Case Limitations of Expected Guarantees
+  - 'Treaps: Combining BST Key Order with Heap Priority Order'
+  - Insertion, Deletion, and Rotations in Treaps
+  - Splitting and Merging Treaps by Key Range
+  - Distinguishing Randomized Priorities from Business Priorities
+  - Random Seeds, Reproducibility, and Adversarial Inputs
+- level1: Augmented Trees
+  level2:
+  - Principles of Augmenting a Base Tree with Metadata
+  - Maintaining Subtree Metadata Across Insertions, Deletions, and Rotations
+  - Order-Statistic Trees Using Subtree Sizes
+  - Selecting by Rank and Computing the Rank of a Key
+  - Interval Trees and Detecting Overlapping Intervals
+  - Search Trees Maintaining Subtree Sums, Extrema, or Aggregates
+  - Implicit Treaps for Positional Sequence Splitting and Merging
+  - Ropes for Long Strings and Efficient Concatenation/Splitting
+  - Gap Buffers for Localized Text Editing
+  - 'Unrolled Linked Lists: Combining Contiguous Blocks with Links'
+  - Cartesian Trees and Their Connection to Range Minimum/Maximum Queries
+  - Selecting Augmentation Metadata Based on Target Queries
+- level1: Spatial Indexing
+  level2:
+  - Points, Bounding Boxes, and Multidimensional Queries
+  - Spatial Grids and Uniform Cell Partitioning
+  - Quadtrees, Octrees, and Region-Based Space Partitioning
+  - k-d Trees and Splitting Axis Selection
+  - Orthogonal Range Queries on k-d Trees
+  - Nearest-Neighbor Search and Distance-Bound Pruning
+  - R-Trees and Grouping Overlapping Bounding Boxes
+  - R-Tree Insertion, Node Splitting, and Overlap Effects
+  - Comparing Point-Partitioning vs. Data-Region Partitioning
+  - Skewed Data, Dynamic Updates, and Index Degradation
+  - The Curse of Dimensionality and Limits of Fast Spatial Queries
+- level1: Probabilistic Data Structures
+  level2:
+  - Trading Exactness for Memory or Speed
+  - Bloom Filters and Approximate Membership Testing
+  - False Positives and the Zero False-Negative Guarantee in Bloom Filters
+  - Choosing Bit Count, Hash Functions, and Expected Capacity
+  - Why Standard Bloom Filters Do Not Support Arbitrary Deletion
+  - Counting Bloom Filters and Risks of Counter Corruption
+  - Cuckoo Filters and Key Fingerprint Storage
+  - Count-Min Sketch for Frequency Estimation
+  - HyperLogLog for Cardinality Estimation
+  - Merging Probabilistic Structures and Parameter Compatibility
+  - Probabilistic Filters vs. Exact Key-Storing Sets
+  - Evaluating Error Bounds, Confidence Levels, and Application Impact
+- level1: Integer-Key Data Structures
+  level2:
+  - Bounded Key Universes and Machine Word Size
+  - Direct-Address Tables for Small Key Universes
+  - Sparse Sets and Bidirectional Element-Position Mapping
+  - Bitsets, Compressed Bitmaps, and Key Distribution
+  - Predecessor, Successor, and Minimum Queries Over Integer Domains
+  - Binary Tries and Bit-by-Bit Key Paths
+  - van Emde Boas Trees and Recursive Universe Decomposition
+  - 'x-fast and y-fast Tries: Combining Prefix Trees with Hash Tables'
+  - Complexity in Element Count, Universe Size, and Key Bit-Width
+  - Integer-Key Structures vs. Comparison-Based Trees
+- level1: Immutability and Persistence
+  level2:
+  - Structural Immutability vs. Deep Element Immutability
+  - 'Persistent Data Structures: Preserving Prior Versions on Update'
+  - Distinguishing Immutable Structures from Read-Only Views
+  - Full Copying vs. Structural Sharing Across Versions
+  - Immutable Linked Lists and Tail Sharing
+  - Path Copying in Trees on Key Updates
+  - Partial, Full, and Confluent Persistence
+  - Persistent Segment Trees for Historical Range Queries
+  - Hash Array Mapped Tries (HAMT) for Immutable Maps
+  - Bit-Partitioned Vector Tries for Immutable Indexed Sequences
+  - Version Lifecycle Management and Retention Cost of Shared Nodes
+  - Distinguishing Version Persistence from Disk Durability
+  - Choosing Among Immutability, Copy-on-Write, and In-Place Mutation
+- level1: Succinct and Compact Representations
+  level2:
+  - Measuring Memory in Bits and Information-Theoretic Lower Bounds
+  - Variable-Length Integer Encoding and Delta Encoding
+  - Bit-Packing Fields and Decoding Cost Trade-offs
+  - Bitvectors Supporting rank and select Operations
+  - Accelerating rank and select with Auxiliary Directories
+  - Balanced-Parentheses Representation of Trees
+  - Principles of Level-Order Unary Degree Sequence (LOUDS) Trees
+  - Wavelet Trees for Symbol Sequences and Frequency Queries
+  - Compressing Monotone Sequences with Elias-Fano Representation
+  - Sparse Matrices via Coordinate Lists (COO), CSR, and CSC
+  - Trade-offs Among Compression, Random Access, and Updates
+  - Succinct Data Structures vs. Monolithic Block Compression
+- level1: External-Memory Data Structures
+  level2:
+  - 'Memory Hierarchy: Registers, Caches, RAM, and Persistent Storage'
+  - The External-Memory I/O Model and Block-Based Transfers
+  - Why Page Reads Outweigh Comparison Counts
+  - Page-Aligned Node Design and Sequential Scan Efficiency
+  - B+-Trees as On-Disk Storage Indexes
+  - 'LSM-Trees: In-Memory Buffers and Sorted Disk Runs'
+  - SSTables, Block Indexes, and Key Filters
+  - Compaction and Read, Write, and Space Amplification
+  - Comparing B+-Trees and LSM-Trees Across Lookup and Write Workloads
+  - Cache-Aware vs. Cache-Oblivious Data Layouts
+  - Memory-Mapped Files and Hidden Paging Costs
+  - Serialization, Format Versioning, and Rebuilding Structures from Storage
+- level1: Concurrent Data Structures
+  level2:
+  - Thread-Safe Structures and Interleaved Operations
+  - Preserving Invariants Under Concurrent Reads and Writes
+  - Coarse-Grained Locking, Fine-Grained Locking, and Contention Trade-offs
+  - Why Thread-Safe Individual Operations Fail Compound Check-Then-Act
+  - Atomic Operations and Linearization Points
+  - Weakly Consistent Iterators, Snapshot Iterators, and Fail-Fast Detection
+  - Immutable Snapshots and Copy-on-Write
+  - Introduction to Compare-and-Swap (CAS) and Memory Visibility
+  - Distinguishing Blocking, Lock-Free, and Wait-Free Guarantees
+  - The ABA Problem and Safe Memory Reclamation with Active Readers
+  - Choosing Concurrent Structures by Read/Write Ratio and Consistency Needs
+  - Benchmarking Pitfalls When Ignoring Contention or Allocation
+- level1: Selection and Design
+  level2:
+  - Starting from Dominant Operations and Required Guarantees
+  - Comparing Index, Key, Order, Prefix, and Range Lookups
+  - Comparing Construction, Update, Traversal, and Batch Query Costs
+  - Static vs. Dynamic, Dense vs. Sparse, and Ordered vs. Random Data
+  - Trading Off Worst-Case, Expected, and Amortized Guarantees
+  - Preserving Element Identity, Reference Stability, and Iteration Order
+  - Combining a Hash Table and Doubly Linked List for an LRU Cache
+  - Combining a Heap and Position Map for Priority Updates
+  - Maintaining Secondary Indexes and Multi-Index Update Consistency
+  - Choosing Structures for Event Timelines, Prefix Autocomplete, and Time-Series Queries
+  - Recognizing Premature Optimization and When to Change Representations
+  - Building a Decision Matrix by Data Scale, Memory Budget, and Workload
+- level1: Verification and Practice
+  level2:
+  - Writing Operation Specifications Before Implementation
+  - Checking Representation Invariants After Every Mutation
+  - 'Edge Cases: Empty, Single-Element, Duplicate Keys, Index Bounds, and Full Capacity'
+  - Differential Testing Against a Simple Reference Model
+  - Randomized Operation Fuzzing and Minimal Counterexample Shrinking
+  - Verifying Element Preservation, Ordering, and Cross-Index Consistency
+  - Benchmarking with Representative Data and Operation Workloads
+  - Isolating Warm-Up, Allocation, Garbage Collection, and Cache Effects
+  - Counting Comparisons, Allocations, and Memory Footprint Alongside Wall Time
+  - 'Practice: Implementing the Same ADT with Multiple Backing Structures'
+  - 'Practice: Testing Tree Rotations, Hash Table Deletions, and Dynamic Array Growth'
+  - 'Practice: Implementing Range, Prefix, and Versioned Historical Queries'
+  - 'Case Study: Diagnosing a Flawed Design Caused by Poor Structure Selection'
+  - 'Capstone Exercise: From Requirements to Implementation and Invariant Proofs'

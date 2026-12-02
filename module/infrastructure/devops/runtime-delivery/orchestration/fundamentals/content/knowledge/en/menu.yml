@@ -1,0 +1,342 @@
+menu:
+- level1: Overview
+  level2:
+  - What is application orchestration and what problems it solves
+  - From running containers on one host to operating apps across many hosts
+  - 'Concept map: cluster, node, workload, replica, scheduler, and controller'
+  - Lifecycle from declaring an application to serving traffic and termination
+  - Container runtimes vs. container orchestration vs. workflow orchestration
+  - Relationships across orchestration, containerization, deployment, and infra management
+  - What an orchestration platform handles vs. what remains the app's responsibility
+  - Prerequisites in Linux, networking, containers, and distributed systems
+- level1: Orchestration Model
+  level2:
+  - Desired state, observed state, and actual state
+  - Role of the reconciliation loop in maintaining applications
+  - Separating scheduling, execution, and workload lifecycle control
+  - Declarative model vs. imperative command-sequence control
+  - Convergence, idempotency, and guarantee limits of a single operation
+  - Managing a single process vs. managing a replica group
+  - Recognizing observation lag and eventual consistency
+  - Defining ownership when multiple controllers act on the same resource
+  - 'Connecting orchestration to distributed systems: partial failures and network partitions'
+- level1: Cluster Architecture
+  level2:
+  - Separating the control plane from workload execution nodes
+  - Roles of the API server, state store, scheduler, and controllers
+  - Roles of the node agent, container runtime, and networking components
+  - Flow from accepting a declaration to scheduling and running a workload
+  - Managing node identity, registration, and health reporting
+  - Cluster control state vs. application business data
+  - Assessing impact when the API, state store, or control plane nodes fail
+  - Consensus needs and limits when the control plane loses quorum
+  - Self-managed clusters vs. provider-managed orchestration services
+- level1: Workload Declarations
+  level2:
+  - Representing resource identity, desired spec, and reported status
+  - Choosing models for long-running services, finite jobs, and scheduled tasks
+  - Stateless apps, stateful apps, and per-node daemons
+  - Declaring images, startup commands, configurations, and required resources
+  - Using labels and selectors to associate resources
+  - Scoping resources by team, project, or namespace
+  - Explicit configuration vs. platform default values
+  - Validating schemas and compatibility of declarations before applying
+  - Tracing declaration versions to the workloads actually running
+- level1: Workload Lifecycle
+  level2:
+  - Phases from pending scheduling and environment setup to running and termination
+  - Pulling images and handling registry dependencies
+  - Configuring networking, storage, and config before starting processes
+  - Main process vs. helper components inside the same execution unit
+  - Managing initialization tasks before the main application runs
+  - Reading exit codes and distinguishing normal completion from errors
+  - Configuring restart policies by workload type
+  - Handling crash loops and exponential backoff delays
+  - Receiving termination signals and shutting down gracefully within deadlines
+  - In-place process restarts vs. creating replacement replicas
+- level1: Scheduling
+  level2:
+  - Translating workload requirements into node selection constraints
+  - Required rules vs. preferred rules during placement
+  - Filtering ineligible nodes and scoring remaining candidates
+  - Applying node labels and hardware or OS constraints
+  - Spreading or co-locating workloads via affinity and anti-affinity
+  - Distributing replicas across hosts, zones, or failure domains
+  - Respecting committed resources when placing workloads
+  - Standard scheduling vs. priority and resource preemption
+  - Diagnosing pending workloads when no node satisfies constraints
+  - Initial scheduling decisions vs. rebalancing already-running workloads
+- level1: Resource Management
+  level2:
+  - Physical capacity, allocatable resources, and system-reserved capacity
+  - Declaring CPU, memory, and ephemeral storage needs
+  - Scheduling requests vs. runtime execution limits
+  - Detecting CPU throttling and out-of-memory process termination
+  - Evaluating resource sharing and overcommitment risks
+  - Managing specialized resources such as GPUs and accelerators
+  - Impact of memory and disk pressure on retaining or evicting workloads
+  - Reserving headroom for traffic spikes and rolling updates
+  - Sizing allocations from observed metrics rather than guesses
+  - Evaluating cost and performance when sizing workloads or nodes
+- level1: Networking and Discovery
+  level2:
+  - Node networking, workload networking, and service addresses
+  - Stable service identities while replicas move or change IPs
+  - Service discovery via DNS or service registries
+  - Associating services with replica sets via labels and selectors
+  - Logical service addresses vs. active backend endpoint addresses
+  - Connection paths between workloads on the same node and across nodes
+  - Role of the networking layer and CNI/network plugins
+  - Evaluating latency, connection limits, and name resolution failures
+  - Distinguishing service discovery, load balancing, and network access policies
+- level1: Traffic Routing
+  level2:
+  - Internal cluster connectivity vs. external ingress access
+  - Role of load balancing across ready replicas
+  - Transport-layer routing vs. HTTP-layer routing
+  - Mapping domains, paths, and ports to backend services
+  - Managing TLS termination endpoints and trust chains
+  - Removing unready or terminating replicas from traffic pools
+  - Evaluating stateful sessions, long-lived connections, and timeouts
+  - Separating orchestration routing from API gateways and service meshes
+- level1: Storage
+  level2:
+  - Container writable layers, ephemeral storage, and persistent volumes
+  - Identifying data that must survive workload replacement
+  - Decoupling app storage needs from underlying storage provisioning
+  - Static provisioning, dynamic provisioning, and storage classes
+  - Evaluating access modes, multi-attach support, and mount limits
+  - Impact of data locality on scheduling decisions
+  - Managing volume attach, detach, and migration when workloads move nodes
+  - Deleting workloads vs. deleting data and reclaim policies
+  - Evaluating performance, capacity, backups, and data recoverability
+- level1: Stateful Applications
+  level2:
+  - In-memory state vs. on-disk state vs. external data services
+  - Managing stable identities for replicas with distinct roles
+  - Binding each replica to its corresponding persistent storage
+  - Evaluating ordered startup, shutdown, and replacement for stateful groups
+  - Workload replication vs. data replication
+  - Roles of leaders, quorum, and application-level election mechanisms
+  - Evaluating scaling, upgrades, and recovery for stateful clusters
+  - Separating platform duties from Operators or database management systems
+  - Identifying when to use externally managed data services
+- level1: Configuration and Secrets
+  level2:
+  - Decoupling application images from environment-specific configuration
+  - Injecting configuration via environment variables, files, or config services
+  - Distinguishing public config, sensitive data, and secrets
+  - Restricting access permissions and secret usage scopes
+  - Cryptographic encryption of secrets vs. simple encoding representations
+  - Managing keys, certificates, and credentials across their lifecycles
+  - Evaluating when config updates require reloads or workload replacement
+  - Coordinating secret rotation between applications and external stores
+  - Preventing secret leaks in images, logs, visible env vars, and diagnostics
+  - Tracing which configuration version an active workload is running
+- level1: Identity and Permissions
+  level2:
+  - Distinguishing human operator, automation, and workload identities
+  - Authenticating requests to the orchestration platform API
+  - Granting permissions by action, resource type, and management scope
+  - Applying least privilege for deployment, observability, and operations
+  - Separating API permissions from host or process access rights
+  - Managing application identities when calling platform and external services
+  - Avoiding provisioning unnecessary credentials to workloads
+  - Managing emergency access, access revocation, and audit trails
+  - Assessing blast radius when deployment accounts or workload identities leak
+- level1: Health Checks
+  level2:
+  - Distinguishing a running process from an application ready to serve
+  - Roles of startup, liveness, and readiness checks
+  - Designing health endpoints that reflect the exact state being measured
+  - Choosing appropriate check intervals, timeouts, and failure thresholds
+  - Avoiding restarting applications solely due to transient dependency errors
+  - Removing unready replicas from traffic routing
+  - Handling slow-starting apps or cache warm-up phases
+  - Combining technical checks with business-level readiness verification
+  - Diagnosing overly sensitive health checks causing cascading outages
+- level1: Self-Healing
+  level2:
+  - Detecting process failures, workload failures, and node failures
+  - Detecting missing replicas and creating replacements to match desired state
+  - Distinguishing process restarts, workload replacement, and node rescheduling
+  - Handling unreachable nodes when old workload state is unknown
+  - Rate-limiting retries and preventing mass-restart error amplification
+  - Distinguishing transient faults from config errors needing human fixes
+  - Designing applications to tolerate replacement at any moment
+  - Avoiding assuming self-healing fixes logic bugs or restores lost data
+  - Verifying sufficient cluster capacity exists to schedule replacements
+  - Confirming true system convergence after an incident
+  - Assessing split-brain write risks and preventing concurrent storage access
+- level1: High Availability
+  level2:
+  - Application availability vs. control plane availability
+  - Distributing replicas across independent failure domains
+  - Determining required replica counts from load and availability targets
+  - Assessing correlated failures from shared nodes, zones, networks, or storage
+  - Preserving spare capacity during maintenance and partial cluster outages
+  - Planned disruptions vs. unexpected outages
+  - Bounding concurrent disruptions during workload migrations or updates
+  - Evaluating network partitions and consistency needs for stateful apps
+  - Validating availability targets through controlled fault testing
+- level1: Scaling
+  level2:
+  - Horizontal scaling vs. vertical scaling vs. cluster node scaling
+  - Selecting metrics that reflect actual application demand
+  - Desired, created, and ready replica counts
+  - Setting minimum, maximum, and rate-of-change scaling bounds
+  - Handling startup latency and autoscaling stabilization windows
+  - Preventing oscillation from noisy or volatile metrics
+  - Coordinating workload scaling with node capacity expansion or contraction
+  - Identifying bottlenecks in databases, queues, or downstream services
+  - Scaling limits for stateful workloads and specialized resources
+  - Preventing static replica counts from fighting autoscalers
+- level1: Application Updates
+  level2:
+  - Using versioned images and configurations for deterministic updates
+  - In-place process replacement vs. creating new workload instances
+  - Rolling update, blue-green, and canary models at the orchestration level
+  - Managing coexisting old and new replicas during transitions
+  - Provisioning buffer capacity for rolling updates
+  - Tying readiness checks to traffic cutover
+  - Designing graceful shutdown and draining in-flight requests
+  - Monitoring rollout progress, pausing updates, and detecting bad deploys
+  - Evaluating rollback conditions and data recovery limitations
+  - Separating core orchestration mechanics from progressive delivery tooling
+- level1: Background Tasks
+  level2:
+  - Long-running services vs. run-to-completion jobs
+  - Managing parallel executions and completion criteria
+  - Handling failures, retries, and execution time limits
+  - Designing idempotent jobs when tasks may be re-executed
+  - Scheduled triggers vs. guaranteeing tasks actually ran
+  - Handling missed schedules, delays, and overlapping executions
+  - Managing tasks required on every execution node
+  - Retaining job results, logs, and resource cleanup policies
+  - Assessing background task load impact on live serving workloads
+  - Limits of exactly-once guarantees and deduplication requirements
+- level1: Application Dependencies
+  level2:
+  - Resource creation order vs. dependencies actually being ready
+  - Designing startup resilience when databases or upstreams are not yet ready
+  - Bounding timeouts, retry counts, and retry rates in applications
+  - Avoiding circular dependencies that prevent services from becoming ready
+  - Orchestrating data initialization and schema migrations safely
+  - Maintaining compatibility while multiple app versions access shared data
+  - Platform-managed dependencies vs. systems external to the cluster
+  - Testing cascading impact when a shared dependency fails
+- level1: Isolation and Security
+  level2:
+  - Container process isolation vs. virtual machine boundaries
+  - Reducing process privileges and avoiding privileged mode unnecessarily
+  - Restricting host filesystem, device, and resource access
+  - Assessing risks of sharing host networking or node namespaces
+  - Enforcing traffic policies across workload groups
+  - Protecting ingress paths from external networks to internal services
+  - Verifying image provenance, versions, vulnerabilities, and integrity
+  - Reducing the attack surface of workloads and control components
+  - Patching nodes, container runtimes, and orchestration platforms
+  - Scoping blast radius when a workload or node is compromised
+- level1: Multi-Team Governance Policies
+  level2:
+  - Separating resources by team, project, and environment
+  - Logical organizational boundaries vs. actual security isolation
+  - Setting quotas, default limits, and resource usage rules
+  - Preventing one team from exhausting capacity or impacting noisy neighbors
+  - Enforcing workload admission policies before allowing execution
+  - Standardizing labels, owners, budgets, and operational accountability
+  - Managing time-bound, approved policy exceptions
+  - Deciding when to separate namespaces, clusters, or underlying infra
+- level1: Observability
+  level2:
+  - Distinguishing logs, metrics, distributed traces, and orchestration events
+  - Correlating signals by application, workload, node, and version
+  - Tracking requested, actual, and limit-bound resource usage
+  - Observing scheduling latency, startup time, and restart counts
+  - Monitoring health of APIs, controllers, nodes, networking, and storage
+  - Centralizing logs to preserve evidence when workloads are replaced
+  - Tracing requests across multiple replicas and downstream services
+  - Defining alerts based on service impact and SLOs
+  - Avoiding noisy alerts that obscure root causes
+  - Protecting sensitive data in logs, metrics, and diagnostics
+- level1: Cluster Operations
+  level2:
+  - Adding, draining, and replacing nodes while keeping applications running
+  - Cordoning nodes against new workloads before maintenance
+  - Moving workloads safely while respecting disruption budgets
+  - Ensuring replacement capacity before shrinking a cluster
+  - Upgrading platform, runtimes, and add-ons per compatibility matrices
+  - Backing up control plane state vs. backing up application data
+  - Restoring the control plane and verifying workloads after incidents
+  - Managing cluster certificates, credentials, and operational configs
+  - Assessing impact when the control plane becomes unreachable
+  - Planning responses for capacity shortages, node loss, or network outages
+- level1: Workflow Integration
+  level2:
+  - Dividing responsibilities between infra provisioning and app orchestration
+  - CI pipelines building images, testing, and publishing artifacts
+  - CD pipelines proposing or applying new declarative manifests
+  - Role of GitOps in reconciling deployment configuration
+  - Conceptual role of Helm and configuration packaging tools
+  - Separating build, artifact publish, and environment deploy permissions
+  - Tracing source commits, images, configs, and running versions
+  - Preventing multiple automation tools from fighting over one resource
+  - Orchestration platforms vs. host configuration management tools
+- level1: Testing
+  level2:
+  - Validating declaration syntax, schemas, and policies
+  - Testing startup, readiness, graceful shutdown, and replacement behavior
+  - Testing networking, service discovery, and access policies
+  - Testing persistent storage when workloads move between nodes
+  - Testing resource limits and application behavior under exhaustion
+  - Running controlled tests for replica loss, node loss, and flaky links
+  - Evaluating scaling behavior and latency stability under rising load
+  - Testing updates, partial failures, and version rollbacks
+  - Defining verification criteria using platform status and service behavior
+- level1: Platform Selection
+  level2:
+  - Building selection criteria from workload types, scale, and ops needs
+  - Comparing Kubernetes, Docker Swarm, and Nomad orchestration models
+  - Self-hosted orchestration platforms vs. managed container services
+  - Evaluating required networking, storage, scheduling, and scaling features
+  - Evaluating access control, team isolation, and identity integration
+  - Comparing self-management effort, observability, and team skill needs
+  - Checking application compatibility and extension dependencies
+  - Evaluating total cost, complexity, and vendor lock-in risks
+  - Distinguishing general orchestration concepts from deep Kubernetes/Helm specifics
+- level1: Application Migration
+  level2:
+  - Auditing configs, data, and dependencies before moving apps to a cluster
+  - Standardizing container images, shutdown signals, and health checks
+  - Externalizing shared state out of application replicas where appropriate
+  - Sizing resource requests from telemetry and load tests
+  - Identifying network boundaries, secrets, and permissions to migrate
+  - Selecting pilot applications and initial rollout scope
+  - Shifting traffic incrementally with stop criteria and rollback plans
+  - Identifying applications poorly suited to the chosen orchestration model
+- level1: Troubleshooting
+  level2:
+  - Workloads unschedulable due to resource shortages or unmet constraints
+  - Image pull failures from bad paths, tags, network, or registry auth
+  - Crash loops from process exits or failing health checks
+  - Services with zero ready endpoints or misconfigured workload selectors
+  - Service connectivity failures from DNS, routes, or access policies
+  - External ingress failures from routing, ports, or TLS certificates
+  - Volume attach or mount failures from permissions, locality, or access modes
+  - Performance degradation from CPU throttling, memory pressure, or contention
+  - Ineffective autoscaling due to missing metrics or node capacity exhaustion
+  - Stalled updates, stuck terminating workloads, or insufficient available replicas
+  - Layer-by-layer triage from app to workload, node, and control plane
+- level1: Practice
+  level2:
+  - Diagramming a cluster and the flow from declaration to running workload
+  - Designing a multi-replica service with a stable access identity
+  - Declaring resources, configs, and secrets with minimal scope
+  - Observing scheduling changes when altering resource requests and placement rules
+  - Testing health checks, graceful shutdown, and traffic redistribution
+  - Observing automatic replica replacement when a process or node fails
+  - Verifying data persistence after a workload is replaced
+  - Generating load and observing application scaling alongside cluster capacity
+  - Performing a version update and drilling rollback on failed checks
+  - Running a finite job with safe retries and capturing outputs
+  - Collecting evidence to evaluate readiness, security, and resilience

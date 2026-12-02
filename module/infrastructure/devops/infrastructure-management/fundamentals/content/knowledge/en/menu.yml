@@ -1,0 +1,247 @@
+menu:
+- level1: Foundations of DevOps Infrastructure Management
+  level2:
+  - Infrastructure Management Scope and Link to Application Lifecycle
+  - Identifying Physical, Virtual Machine, Container, and Managed Service Resources
+  - Comparing On-Premises, Cloud, and Hybrid Infrastructure Models
+  - Defining Responsibilities Across Providers, Platform Teams, and App Teams
+  - Risks of Manual Configuration and Tribal Knowledge
+  - Properties of Reproducible, Auditable, and Traceable Infrastructure
+  - Provisioning vs. Configuration Management vs. Orchestration
+  - Connecting Infrastructure Management to Reliability, Security, and Cost
+- level1: Resource Inventory and Current-State Modeling
+  level2:
+  - Defining Inventory Scope by Account, Region, Environment, and System
+  - Collecting Lists of Compute, Network, Storage, and Platform Services
+  - Building Resource Profiles with IDs, Locations, Versions, and States
+  - Assigning Owners, Business Units, and Operational Contacts to Resources
+  - Designing Resource Naming Conventions, Labels, and Tagging Schemas
+  - Classifying Resource Criticality and Data Sensitivity Handled
+  - Mapping Dependencies Across Resources, Services, and Vendors
+  - Building Inventory Registries and Separating CMDB from IaC Roles
+  - Reconciling Inventory Data to Find Orphaned, Duplicate, or Abandoned Resources
+  - Automating Inventory Discovery Without Exposing Sensitive Data in Reports
+- level1: Infrastructure Requirements and Target-State Design
+  level2:
+  - Translating Application Needs into Compute, Storage, and Connectivity Specs
+  - Gathering Availability, Performance, and Downtime Tolerance Requirements
+  - Identifying Data Residency, Connectivity, and Access Constraints
+  - Estimating Baseline Load, Peak Load, and Reserve Capacity
+  - Identifying Single Points of Failure and System Failure Domains
+  - Diagramming Infrastructure with Trust Boundaries and Data Flows
+  - Defining Standard Configurations and Target-State Acceptance Criteria
+  - Documenting Assumptions, Design Decisions, and Operational Trade-Offs
+  - Assessing Gaps Between Inventoried Current State and Desired Target State
+- level1: Environment Isolation and Management
+  level2:
+  - Roles of Development, Testing, Staging, and Production Environments
+  - Selecting Isolation Boundaries via Accounts, Projects, Networks, and Namespaces
+  - Isolating Identities, Access Permissions, and Secrets by Environment
+  - Separating Production Data from Test Data and Data Sanitization Workflows
+  - Reusing Infrastructure Blueprints with Environment-Specific Parameters
+  - Managing Intentional Differences in Scale, Availability, and Cost
+  - Setting Naming Conventions and Tags to Identify Environments Accurately
+  - Controlling Connectivity Across Environments and Shared Services
+  - Managing Ephemeral Environments with TTLs and Cleanup Rules
+  - Keeping Staging Representative Enough for Production Change Validation
+- level1: Core Infrastructure Resource Components
+  level2:
+  - Managing Virtual Machines by Size, OS, Image, and Role
+  - Separating Ephemeral Compute Lifecycles from Persistent Data
+  - Organizing Networks, Subnets, Address Ranges, and Route Tables
+  - Managing IP Addresses, DNS, and Internal vs. Public Endpoints
+  - Controlling Traffic Flows with Firewalls and Security Groups
+  - Managing Load Balancers and Target Health Check Conditions
+  - Block vs. File vs. Object Storage by Workload Requirements
+  - Managing Storage Capacity, Access Controls, Encryption, and Retention
+  - Defining Management Responsibilities for Databases and Managed Services
+  - Inventorying Dependencies on Certificates, Domains, and External Services
+  - Identifying Quotas, Limits, and Regional Resource Constraints
+- level1: Infrastructure as Code Principles
+  level2:
+  - Representing Infrastructure as Code and Defining the Source of Truth
+  - Declarative Desired-State Definitions vs. Imperative Step-by-Step Scripts
+  - Idempotency, Determinism, and Convergence Explained
+  - Recognizing Providers, Resources, and Data Sources in IaC Models
+  - Declaring Inputs, Defaults, Outputs, and Validation Constraints
+  - Modeling Resource Dependencies and Provisioning Order
+  - Understanding the Init, Validate, Plan, and Apply Lifecycle
+  - Reading Execution Plans for Creation, In-Place Update, Replacement, and Destruction
+  - Reproducible Configuration Provisioning vs. Data Recovery
+  - Boundaries of IaC for Manual Tasks and External Systems
+- level1: Organizing Infrastructure Code for Reuse
+  level2:
+  - Structuring Code Repositories by System, Environment, and Ownership Boundary
+  - Decomposing Configurations into Small Components with Clear Inputs and Outputs
+  - Scoping Modules by Lifecycle and Blast Radius
+  - Separating Shared Configuration Logic from Per-Environment Parameters
+  - Avoiding Copy-Paste Configs and Premature Module Over-Abstraction
+  - Pinning Tool, Provider, Module Versions, and Dependency Lockfiles
+  - Using Git for History, Diffing, and Infrastructure Change Traceability
+  - Applying Branching Workflows, Pull Requests, and Code Ownership
+  - Documenting Module Inputs, Outputs, Dependencies, and Usage Examples
+  - Validating Formatting, Syntax, References, and Input Values
+- level1: IaC State and Existing Resource Management
+  level2:
+  - Distinguishing Declarative Code, IaC State, and Live Infrastructure State
+  - Mapping Code Resource Addresses to External Provider Identifiers
+  - Choosing Local vs. Shared Remote State Storage for Team Collaboration
+  - Securing State Backends with Encryption, Access Control, and Versioning
+  - Using State Locking to Prevent Concurrent Apply Conflicts
+  - Splitting State by Environment, Lifecycle, and Blast Radius
+  - Controlling Sensitive Information Inside State Files, Outputs, and Plans
+  - Bringing Existing Resources Under Management via Import and Reconciliation
+  - Renaming or Moving Resource Addresses While Preserving State Mappings
+  - Resolving Stale Locks and State Mismatches After Interrupted Runs
+  - Backing Up and Restoring State Files Before Remediation Operations
+- level1: Desired-State Configuration Management
+  level2:
+  - Defining In-Host Configuration Steps After Resource Provisioning
+  - Describing Desired State for Packages, Configuration Files, and Services
+  - Organizing Target Host Inventories and Role-Based Configuration Groups
+  - Applying Variables, Config Templates, and Controlled Precedence Order
+  - Designing Idempotent Tasks and Verifying Convergence
+  - Managing Dependencies Between Config Changes and Service Restarts
+  - Using Check Modes and Diff Previews Before Applying Changes
+  - Push-Based Configuration vs. Periodic Self-Reconciling Agents
+  - In-Place Host Updates vs. Replacing with Standardized Immutable Images
+  - Managing Base Images, Config Versions, and Periodic Rebuild Schedules
+  - Defining Boundaries Among IaC, OS Configuration, and App Deployment
+- level1: Configuration, Secrets, and Artifacts
+  level2:
+  - Classifying Standard Configs, Sensitive Data, and Secrets
+  - Keeping Secrets Out of Git Repos, Parameter Files, and Machine Images
+  - Managing Secret Stores and Secure Injection Paths into Operations
+  - Preferring Workload Identities and Short-Lived Credentials
+  - Scoping Secret Read Access by Service, Environment, and Least Privilege
+  - Rotating Keys, Passwords, and Certificates with Consumer Update Plans
+  - Preventing Secret Leaks in Logs, Outputs, Plans, and CI Artifacts
+  - Versioning and Storing Validated Images, Config Templates, and Artifacts
+  - Managing Certificate Lifecycles from Issuance to Renewal and Revocation
+- level1: Access Control and Infrastructure Security Foundations
+  level2:
+  - Distinguishing Human Identities, Service Accounts, and Automation Roles
+  - Designing Least-Privilege Permissions by Resource, Action, and Environment
+  - Separating Change Proposers, Approvers, and Execution Permissions
+  - Securing Administrative Access with Strong Auth and Time-Bound Privileges
+  - Designing Admin Access Paths via VPNs or Bastion Hosts
+  - Controlling Pipeline Permissions and Avoiding Shared Admin Accounts
+  - Establishing Security Baselines for Operating Systems and Services
+  - Protecting Data in Transit and at Rest Alongside Key Usage Controls
+  - Auditing Public Ports, Over-Permissive Policies, and Misconfigurations
+  - Revoking Access on Role Changes, Project Closure, or Decommissioning
+  - Managing Break-Glass Emergency Access with Complete Audit Logging
+- level1: Change Control and Automated Infrastructure Delivery
+  level2:
+  - Describing Change Requests with Goals, Dependencies, and Success Criteria
+  - Assessing Blast Radius and Risk Before Generating Execution Plans
+  - Building Pipelines with Code Checks, Planning, and Appropriate Approval Gates
+  - Reviewing Impacts of Resource Replacement, Destruction, and Network Changes
+  - Binding Approved Plans to Exact Code Revisions and Input Parameters
+  - Preventing Concurrent Applies via Queuing and State Locking
+  - Promoting Changes Through Non-Production Environments Before Production
+  - Rolling Out in Small Batches with Stop Conditions on Health Check Failures
+  - Planning Rollbacks vs. Rolling Forward to Restore a Safe State
+  - Handling Non-Reversible Changes or Operations with Data Loss Risk
+  - Running Post-Change Checks and Recording Evidence with Executors
+  - Reconciling Emergency Manual Changes Back into Source Code and Review
+- level1: Drift Detection and State Reconciliation
+  level2:
+  - Identifying Drift Caused by Manual Edits, Agents, and Out-of-Band Changes
+  - Resource Drift vs. Inventory Staleness and IaC State Mismatch
+  - Reconciling Code, IaC State, and Live State via Read-Only Plans
+  - Auditing Configuration Drift Across OS Settings, Files, and Services
+  - Scheduling Drift Detection and Routing Alerts to Rightful Owners
+  - Classifying Drift by Security Risk and Operational Blast Radius
+  - Choosing Between Reverting to Standard Config and Codifying Approved Changes
+  - Ignoring Externally Managed Fields Explicitly with Documented Exceptions
+  - Preventing Automated Drift Remediation That Causes Outages or Data Loss
+  - Archiving Remediation Evidence and Verifying State Convergence
+- level1: Infrastructure Monitoring and Observability
+  level2:
+  - Defining Health Signals Across Resources, Dependencies, and Services
+  - Collecting CPU, Memory, System Load, and Process Health Metrics
+  - Tracking Storage Capacity, Latency, Disk Errors, and Exhaustion Risks
+  - Monitoring Connections, Bandwidth, Network Errors, DNS, and Endpoints
+  - Centralizing System Logs, Infrastructure Events, and Access Audit Trails
+  - Tagging Telemetry with Environment, Resource, and Ownership Labels
+  - Building Dashboards Driven by Operational Needs and Reliability Targets
+  - Designing Actionable Alerts with Thresholds, For-Durations, and Runbooks
+  - Routing Alerts, Controlling Noise, and Silencing During Maintenance
+  - Monitoring Quotas, Certificate Expirations, and Automation Job Health
+  - Monitoring the Monitoring Platform Itself and Testing Alert Paths
+- level1: Backup, Restore, and Disaster Recovery
+  level2:
+  - Distinguishing Infrastructure Recreation, Data Backups, and Service Recovery
+  - Identifying Datasets, Configs, IaC State, and Components Requiring Backup
+  - Translating Acceptable Data Loss and Downtime into RPO and RTO
+  - Selecting Backup Mechanisms Suited to Each System's Consistency Model
+  - Snapshots vs. Replicas vs. Independent Backups
+  - Scheduling Backups, Retention Policies, and Expiration Rules
+  - Isolating Backups from Source Accounts and Shared Failure Domains
+  - Encrypting Backups and Controlling Key, Delete, and Restore Permissions
+  - Monitoring Backup Jobs and Verifying Restorability of Stored Data
+  - Ordering Recovery Steps by Network, Identity, and Service Dependencies
+  - Conducting Isolated Restore Drills and Measuring Actual RPO and RTO
+  - Updating Recovery Plans After Infrastructure Changes and Drill Findings
+- level1: Reliability and Capacity Management
+  level2:
+  - Defining Infrastructure Reliability Targets Aligned with Service Needs
+  - Choosing Redundancy Levels Matching Failure Domains and Budgets
+  - Assessing Single-Node, Single-Zone, and Shared-Service Limits
+  - Vertical Scaling vs. Horizontal Scaling vs. Autoscaling Mechanisms
+  - Capacity Planning from Utilization Trends and Data Growth Rates
+  - Managing Quotas, Standby Capacity, and Provisioning Lead Times
+  - Executing Controlled Maintenance with Traffic Draining and Health Checks
+  - Testing Fault Tolerance and Failover Safely Within Bounded Scope
+  - Assessing Impact When Control Planes or Shared Dependencies Fail
+- level1: Resource Lifecycle, Patching, and Upgrades
+  level2:
+  - Managing Proposed, Provisioned, Active, Deprecated, and Retired States
+  - Setting Operational Readiness Criteria Before Handing Resources to Production
+  - Tracking Versions, Vulnerabilities, and End-of-Support Dates
+  - Prioritizing Patches by Risk Severity and Exposure Scope
+  - Testing Patches, New Images, and Upgrades on Canary Resource Groups
+  - Scheduling Maintenance Windows with Contingency Plans for Upgrades
+  - Managing Compatibility When Upgrading IaC Tools, Providers, and State Backends
+  - Replacing Stateful Resources with Migration Plans and Integrity Checks
+  - Verifying Dependencies Before Stopping, Destroying, or Unmanaging Resources
+  - Revoking Permissions, Secrets, IPs, and DNS Records on Decommissioning
+  - Handling Data, Backups, and Inventory Records per Retention Policy
+- level1: Cost, Policy, and Infrastructure Governance
+  level2:
+  - Allocating Costs by Owner, Application, Environment, and Resource Tags
+  - Identifying Compute, Storage, Egress, and Idle Resource Costs
+  - Setting Budgets, Alert Thresholds, and Anomaly Investigation Ownership
+  - Right-Sizing Resources and Operating Schedules Using Utilization Metrics
+  - Balancing Cost Savings Against Redundancy, Performance, and Recovery Needs
+  - Codifying Security, Location, and Tagging Rules into Checkable Policies
+  - Enforcing Pre-Apply Policy Checks and Post-Deploy Compliance Audits
+  - Managing Policy Exceptions with Accountable Owners and Expiration Dates
+  - Retaining Change, Approval, and Check Trails for Compliance Audits
+- level1: Operations, Incident Handling, and Handoff
+  level2:
+  - Writing Runbooks for Routine Tasks and Alerted Failure Scenarios
+  - Building Daily Operational Checklists and Scheduled Maintenance Routines
+  - Maintaining Dependency Maps, Escalation Contacts, and Access Procedures
+  - Classifying Incidents and Determining System Blast Radius
+  - Gathering Evidence from Logs, Metrics, Events, and Change History
+  - Isolating Root Causes Across Resources, Networking, Access, and Configs
+  - Executing Mitigations with Assigned Owners and Rollback Triggers
+  - Verifying Recovery via Technical Checks and End-to-End Service Behavior
+  - Running Post-Incident Reviews and Codifying Fixes into IaC or Workflows
+  - Handing Over Ownership, Runbooks, Maintenance Schedules, and On-Call Duties
+- level1: 'Capstone Lab: Reproducible Infrastructure Management'
+  level2:
+  - Defining a Small System Scenario with Resource Requirements and Constraints
+  - Creating an Initial Inventory, Dependency Map, and Acceptance Criteria
+  - Designing Two Isolated Environments Using Parameterized Shared Configs
+  - Declaring Network, Compute, and Storage Resources with IaC
+  - Configuring Remote State Backends with Access Controls and Locking
+  - Standardizing Host Config and Proving Idempotent Re-Runs Make Zero Changes
+  - Injecting Secrets via Controlled Provisioning Mechanisms
+  - Proposing, Reviewing, and Applying an Infrastructure Change via CI/CD
+  - Introducing Controlled Drift, Detecting It, and Reconciling to Standard Config
+  - Setting Up Infrastructure Monitoring and Testing an Alert Scenario
+  - Backing Up Data, Rebuilding Infrastructure, and Restoring in Isolation
+  - Decommissioning Lab Environments and Verifying Zero Orphaned Resources

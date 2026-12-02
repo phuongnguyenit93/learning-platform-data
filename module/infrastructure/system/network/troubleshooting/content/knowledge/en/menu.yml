@@ -1,0 +1,416 @@
+menu:
+- level1: Diagnostic Mindset
+  level2:
+  - What is network troubleshooting and which incident categories it addresses
+  - Distinguishing symptoms, proximate causes, and root causes
+  - OSI and TCP/IP models as fault-isolation maps
+  - Request path from source process to target service
+  - Distinguishing name resolution, connectivity, security, and application protocol failures
+  - Latency, packet loss, jitter, and throughput in incident descriptions
+  - Hypothesis-, test-, and verifiable-evidence-driven diagnostics
+  - Prerequisites and roadmap from basic checks to packet analysis
+- level1: Incident Context
+  level2:
+  - Recording source, destination, protocol, port, and failure timestamp
+  - Scoping impact to one user, one host, one zone, or the entire system
+  - Distinguishing persistent, intermittent, and load-triggered failures
+  - Capturing raw error messages, status codes, and actual wait times
+  - Mapping the path across DNS, gateway, proxy, firewall, and backend
+  - Recording OS, application, and network component versions
+  - Correlating deployments, config, certificate, and infrastructure changes near failure time
+  - Building a comparison matrix between working and failing sources or targets
+  - Establishing baselines and synchronizing timestamps across evidence sources
+- level1: Isolation Methodology
+  level2:
+  - Choosing bottom-up, top-down, or divide-and-conquer approaches
+  - Separating client-side, transit, intermediary, and server-side checks
+  - Testing the same endpoint from multiple meaningful vantage points
+  - Changing one variable at a time to test hypotheses
+  - Comparing name-based access vs. IP-based access while preserving protocol context
+  - Inspecting forward and return paths as distinct parts of a connection
+  - Separating observed facts from unproven conclusions
+  - Prioritizing low-impact checks and saving evidence before making changes
+  - Defining escalation criteria and required handoff details
+- level1: Diagnostic Toolkit
+  level2:
+  - Selecting tools by network layer and diagnostic question
+  - Using ping, traceroute, tracepath, or tracert to probe paths
+  - Using dig, nslookup, or Resolve-DnsName to inspect DNS
+  - Using ss, netstat, and OS tools to inspect sockets
+  - Using curl to inspect protocols, headers, and per-phase timings
+  - Using OpenSSL s_client to inspect TLS negotiation
+  - Using tcpdump, Wireshark, and tshark for targeted packet analysis
+  - Using iperf3 to measure throughput under defined test conditions
+  - Using Test-NetConnection for TCP checks and route selection on Windows
+  - Verifying tool versions, privileges, network namespaces, and tool limitations
+- level1: Physical Link
+  level2:
+  - Identifying loss of signal, faulty cables, damaged connectors, and down ports
+  - Comparing link state with actual data transmission capability
+  - Checking link speed, duplex, and auto-negotiation
+  - Reading CRC, RX, TX error counters, and dropped packets
+  - Detecting flapping links, failing optical transceivers, and unstable power
+  - Distinguishing NIC, driver, firmware, and switch port issues
+  - Evaluating bonding or teaming when a member link fails
+  - Replacing cables or ports carefully and comparing before-and-after counters
+- level1: Local Network
+  level2:
+  - Testing same-subnet connectivity before traversing a router
+  - Reading the ARP table and identifying unresolved neighbor states
+  - Detecting duplicate IPs, stale MAC mappings, and inconsistent ARP
+  - Checking access VLANs, trunks, and frame tagging on the wire
+  - Identifying native VLAN mismatches or disallowed VLANs on trunks
+  - Correlating MAC tables with physical ports and device locations
+  - Identifying Layer 2 loops, broadcast storms, and spanning tree changes
+  - Checking bridge configurations and forwarding across interfaces
+  - Distinguishing link-up ports from ports allowed to forward traffic
+- level1: Wi-Fi Connectivity
+  level2:
+  - Evaluating signal strength, SNR, and link quality
+  - Distinguishing access point association from IP connectivity
+  - Identifying channel interference, medium contention, and client overcrowding
+  - Checking frequency bands, channels, distance, and physical obstructions
+  - Isolating authentication, DHCP addressing, and captive portal failures
+  - Correlating roaming events with application disconnect timestamps
+  - Distinguishing wireless link limits from upstream Internet transit issues
+  - Comparing wired and Wi-Fi connectivity under identical conditions
+- level1: IP Configuration
+  level2:
+  - Checking IP address, prefix, subnet mask, and gateway on active interfaces
+  - Detecting unassigned addresses, subnet mismatches, and IP conflicts
+  - Diagnosing DHCP leases, renewal timers, and addressing failures
+  - Distinguishing loopback, link-local, private, and public addresses in tests
+  - Checking multi-homed hosts and source address selection
+  - Identifying services bound only to loopback or the wrong address
+  - Distinguishing static configurations from network-manager-generated settings
+  - Checking IP forwarding when a host acts as a router or gateway
+  - Comparing network config across processes, containers, and the host OS
+- level1: Routing
+  level2:
+  - Reading routing tables by destination and longest-prefix match
+  - Checking default routes, next hops, and gateway reachability
+  - Determining the selected egress interface and source IP for a target
+  - Detecting missing routes, wrong routes, routing loops, and overlapping CIDRs
+  - Evaluating asymmetric routing and return paths via different devices
+  - Inspecting policy routing, custom routing tables, and packet marking
+  - Identifying ECMP effects when only a subset of flows fails
+  - Correlating dynamic route changes, neighbor states, and route flapping
+  - Checking forwarding across internal networks, VPNs, and cloud networks
+  - Capturing actual routing evidence before modifying configurations
+- level1: DNS
+  level2:
+  - Distinguishing lookup failures, missing records, and unreachable DNS servers
+  - Reading A, AAAA, CNAME answers, and resolution chains
+  - Distinguishing NXDOMAIN, SERVFAIL, REFUSED, and timeouts
+  - Comparing OS stub resolvers against direct DNS queries
+  - Checking hosts files, name resolution order, and resolver settings
+  - Checking search domains, FQDNs, and the impact of ndots
+  - Comparing internal, public, and split-horizon DNS
+  - Analyzing TTLs, positive caching, negative caching, and stale records
+  - Checking UDP transport, TCP fallback, and truncated responses
+  - Isolating delegation, DNSSEC, or upstream resolver failures
+  - Comparing DNS across applications, hosts, containers, and Kubernetes
+  - Verifying which actual endpoint is selected after multi-address resolution
+- level1: ICMP and Path Probing
+  level2:
+  - Using ICMP to check reachability and measure RTT
+  - Distinguishing Echo replies from TCP or UDP service availability
+  - Reading Time Exceeded, Destination Unreachable, and MTU-related messages
+  - Comparing ICMP, UDP, and TCP probing
+  - Interpreting unresponsive hops without assuming a broken path
+  - Evaluating ICMP rate limiting and low router response priority
+  - Reading traceroute or mtr output when paths change
+  - Distinguishing destination packet loss from intermediate hop loss
+- level1: TCP
+  level2:
+  - Reading SYN, SYN-ACK, and ACK handshakes to locate connection failures
+  - Distinguishing connection refused, connect timeout, and reset
+  - Checking listening ports, bind addresses, and listen backlogs
+  - Analyzing SYN-SENT, SYN-RECV, and ESTABLISHED states
+  - Reading FIN and RST flags to determine which side closed or aborted
+  - Distinguishing retransmissions, duplicate ACKs, and out-of-order packets
+  - Evaluating receive windows, zero windows, and slow receivers
+  - Analyzing retransmission timeouts and their impact on latency
+  - Distinguishing TCP keepalive from application-level heartbeats
+  - Evaluating idle connections, idle timeouts, and reused sockets
+  - Analyzing TIME_WAIT, CLOSE_WAIT, and resource exhaustion risks
+  - Comparing evidence from both endpoints before concluding where packet loss occurs
+- level1: UDP and QUIC
+  level2:
+  - Distinguishing missing UDP responses from confirmed open or closed ports
+  - Testing UDP services with protocol-valid requests
+  - Reading ICMP Port Unreachable and limits when error messages are suppressed
+  - Evaluating socket buffers, dropped packets, and receiver throughput
+  - Analyzing packet loss, jitter, and ordering in UDP applications
+  - Checking NAT mapping timeouts for UDP flows
+  - Isolating QUIC or HTTP/3 when UDP is blocked or throttled
+  - Comparing TCP fallback against network path and protocol errors
+  - Identifying observable metadata and inspection limits for encrypted QUIC
+- level1: TLS
+  level2:
+  - Separating TCP connection errors from TLS handshake failures
+  - Checking server hostname, SNI, and the actual certificate returned
+  - Matching Subject Alternative Names against the called service name
+  - Analyzing certificate chains, intermediate CAs, and trust stores
+  - Identifying expired, not-yet-valid certificates, and clock skew
+  - Checking protocol versions, cipher suites, and disabled algorithms
+  - Reading TLS alerts and identifying where negotiation stopped
+  - 'Diagnosing mTLS: client certificates, private keys, and trusted CAs'
+  - Matching ALPN with the expected application protocol
+  - Isolating TLS termination, re-encryption, and TLS-inspecting proxies
+  - Verifying certificate validation works properly after remediation
+- level1: HTTP and gRPC
+  level2:
+  - Breaking down DNS, TCP, TLS, TTFB, and content download timings
+  - Distinguishing transport errors from business errors via HTTP status
+  - Analyzing 400, 401, 403, and 404 by response origin
+  - Isolating 429, 502, 503, and 504 across intermediary layers
+  - Checking Host, scheme, path, and forwarded headers
+  - Analyzing redirect loops and wrong destinations after redirects
+  - Checking Content-Length, chunked transfer, compression, and truncated bodies
+  - 'Diagnosing HTTP/2: negotiation, stream resets, and concurrency limits'
+  - Correlating gRPC statuses, deadlines, and HTTP/2 errors
+  - Isolating WebSocket or SSE disconnects on long-lived connections
+  - Distinguishing CORS or browser policies from network connectivity failures
+  - Using curl to reproduce requests with exact hostname and security context
+- level1: Proxies and Load Balancers
+  level2:
+  - Identifying connection ingress points, TLS termination, and actual backends
+  - Checking explicit proxies, proxy environment variables, and bypass lists
+  - Comparing direct backend calls against proxied calls
+  - Identifying health checks that differ from real application requests
+  - Analyzing upstream connect timeouts, read timeouts, and idle timeouts
+  - Detecting incompatible keepalives or reuse of closed connections
+  - Checking load-balancing algorithms, session affinity, and unhealthy backends
+  - Tracing Host, SNI, and source IP across forwarding tiers
+  - Analyzing proxy retries and risks of masking or amplifying errors
+  - Monitoring connection draining during backend additions, removals, or deploys
+- level1: NAT and Conntrack
+  level2:
+  - Tracing addresses and ports before and after SNAT or DNAT
+  - Distinguishing client ephemeral port exhaustion from SNAT port exhaustion
+  - Inspecting connection tracking tables and signs of table exhaustion
+  - Evaluating TCP or UDP state timeouts on middleboxes
+  - Detecting broken flows when NAT mappings change
+  - Diagnosing hairpin NAT and accessing public service IPs from internal networks
+  - Correlating post-NAT source IPs with firewall rules and logs
+  - Checking return paths and stateful devices under asymmetric routing
+  - Measuring connection creation rates and port usage before tuning
+- level1: Firewalls and Policies
+  level2:
+  - Identifying policy enforcement points on hosts, routers, and cloud platforms
+  - Distinguishing DROPped packets from REJECTed connections
+  - Matching rules by source, destination, port, and traffic direction
+  - Checking rule ordering, hit counters, and default policies
+  - Distinguishing stateful firewalls from stateless packet filters
+  - Evaluating return traffic and ephemeral ports on the return path
+  - Checking egress policies, mandatory proxies, and destination restrictions
+  - Correlating drop logs with packet captures before and after enforcement points
+  - Validating scoped policy changes instead of disabling entire security layers
+- level1: MTU and Fragmentation
+  level2:
+  - Distinguishing interface MTU, Path MTU, and TCP MSS
+  - Identifying cases where small packets succeed while large transfers stall
+  - Analyzing IPv4 fragmentation and packets with the Don't Fragment flag
+  - Reading ICMP Fragmentation Needed and Packet Too Big messages
+  - Diagnosing broken PMTUD when required ICMP messages are blocked
+  - Evaluating header overhead from VPNs, overlays, and tunnels
+  - Using packet-size tests suited to the protocol and OS
+  - Comparing MSS, packet sizes, and paths before adjusting MTU
+  - Verifying large transfers in both directions after remediation
+- level1: IPv6 and Dual-Stack
+  level2:
+  - Comparing IPv4 and IPv6 connections to the same service
+  - Checking link-local addresses, global addresses, and interface scopes
+  - Analyzing Neighbor Discovery, Router Advertisements, and gateway selection
+  - Checking SLAAC or DHCPv6 configuration per deployment model
+  - Verifying AAAA records against actual reachability and routing
+  - Analyzing address selection order and client Happy Eyeballs behavior
+  - Identifying services listening on only one address family
+  - Checking ICMPv6, PMTUD, and firewall policies per address family
+  - Diagnosing failing IPv6 paths causing slow fallback to IPv4
+- level1: Packet Capture
+  level2:
+  - Choosing capture points based on hypotheses and path segments to observe
+  - Selecting the right interface, traffic direction, and network namespace
+  - Capture filters vs. display filters
+  - Choosing snaplen, file size limits, and capture duration
+  - Writing pcap or pcapng files and rotating captures for intermittent bugs
+  - Capturing simultaneously at both ends with comparable timestamps
+  - Detecting packet drops caused by the capture tool itself
+  - Evaluating impacts of checksum offload, TSO, GSO, and GRO on captures
+  - Identifying duplicate frames when capturing across virtual or multiple interfaces
+  - Limiting sensitive data and controlling access to capture files
+- level1: Wireshark Analysis
+  level2:
+  - Reading addresses, ports, flags, and timestamps for a specific flow
+  - Using display filters to isolate the conversation under analysis
+  - Following TCP streams and pairing requests with responses
+  - Analyzing handshake, data transfer, and connection teardown sequences
+  - Reading retransmissions, out-of-order packets, duplicate ACKs, and TCP warnings
+  - Distinguishing receiver zero window from path congestion or packet loss
+  - Reading conversation statistics, I/O graphs, and throughput charts
+  - Identifying gaps caused by late capture start or missing packets
+  - Verifying Expert Information findings against actual packet evidence
+  - Understanding payload inspection limits on encrypted protocols
+  - Reconstructing an incident timeline from multiple packet captures
+- level1: Network Performance
+  level2:
+  - Distinguishing link capacity, transport throughput, and application goodput
+  - Measuring RTT, one-way delay, and clock synchronization requirements
+  - Evaluating latency distributions and tail latency outliers
+  - Measuring packet loss, jitter, and their impact by application type
+  - Relating bandwidth, RTT, and bandwidth-delay product for concurrent transfers
+  - Designing iperf3 benchmarks by direction, parallel streams, and duration
+  - Separating network bottlenecks from CPU, disk, and sender/receiver process limits
+  - Identifying queue buildup, bufferbloat, and latency spikes under load
+  - Evaluating TCP windows, congestion control, and congestion signals
+  - Detecting rate limiting or QoS shaping along the network path
+  - Comparing local, cross-region, and Internet paths under consistent test conditions
+- level1: Linux Diagnostics
+  level2:
+  - Inspecting addresses, interface states, and counters with ip
+  - Determining routes and source addresses with ip route and ip rule
+  - Inspecting sockets, queues, and owning processes with ss
+  - Inspecting neighbor tables and Layer 2 resolution failures
+  - Auditing nftables or iptables against the active firewall manager
+  - Analyzing conntrack, reverse path filtering, and packet forwarding
+  - Inspecting network namespaces and running checks in the target process context
+  - Reading kernel logs alongside interface and socket error counters
+  - Evaluating listen backlogs, file descriptor limits, and socket counts
+  - Correlating CPU, softirq, and network load under host saturation
+  - Saving configurations and counters before and after controlled tests
+- level1: Windows Diagnostics
+  level2:
+  - Inspecting IP addresses, gateways, DNS, and active adapters
+  - Using Test-NetConnection to distinguish ICMP checks from TCP checks
+  - Checking name resolution with Resolve-DnsName and the hosts file
+  - Inspecting routing tables, interface metrics, and source IP selection
+  - Identifying sockets, listening processes, and active ports
+  - Checking Windows Firewall, network profiles, and per-app policies
+  - Comparing user proxy, system proxy, and application proxy settings
+  - Using pktmon to capture packets and locate drops in the network stack
+  - Isolating VPN adapters, Hyper-V virtual switches, and WSL networking
+  - Recording events and evidence before resetting network configurations
+- level1: Docker and Containers
+  level2:
+  - Distinguishing container loopback from host loopback
+  - Checking application bind addresses and published ports
+  - Inspecting networks, endpoints, and connectivity with Docker tools
+  - Isolating internal DNS and service name resolution between containers
+  - Inspecting bridges, veth pairs, and outbound paths via the host
+  - Comparing connectivity from inside a container, same-network containers, and the host
+  - Analyzing NAT, firewalls, and ports on ingress paths to containers
+  - Detecting subnet conflicts with VPNs or external networks
+  - Diagnosing MTU, capture permissions, and containers lacking diagnostic tools
+  - Distinguishing bridge, host, and overlay networks in the active environment
+- level1: Kubernetes
+  level2:
+  - Tracing paths from source Pod through Service to target Pod
+  - Verifying the app listens inside the Pod before blaming the Service
+  - Checking selectors, port, targetPort, and EndpointSlices
+  - Distinguishing unready Pods from network forwarding failures
+  - Checking ClusterIP, Headless Service, NodePort, and LoadBalancer along the path
+  - Diagnosing Service DNS, namespaces, search paths, and CoreDNS config
+  - Checking NetworkPolicies for both ingress and egress
+  - Comparing same-node vs. cross-node connectivity to isolate CNI issues
+  - 'Identifying the active Service dataplane: kube-proxy or alternative'
+  - Checking cluster outbound paths, SNAT, and egress policies
+  - Isolating Ingress or Gateway issues by route, backend, and TLS
+  - Using diagnostic Pods or ephemeral containers in the right namespace context
+  - Checking overlay MTU and dual-stack issues in the cluster
+- level1: Service Mesh
+  level2:
+  - Identifying traffic traversing sidecars, node proxies, or mesh dataplanes
+  - Comparing proxied mesh paths with direct connections
+  - Verifying workloads are enrolled in the mesh as expected
+  - Isolating mTLS, workload identity, and certificate failures
+  - Checking authorization policies, routing rules, and endpoint discovery
+  - Checking timeouts, retries, connection limits, and circuit breakers
+  - Analyzing resets or protocol errors at each side's proxy
+  - Distinguishing control plane failures from stale config on the data plane
+  - Using proxy logs and metrics to pinpoint where requests are rejected or misrouted
+- level1: Cloud Networking
+  level2:
+  - Tracing paths through subnets, route tables, gateways, and virtual interfaces
+  - Distinguishing Internet-routable subnets from externally reachable services
+  - Checking security groups and network ACLs per cloud provider semantics
+  - Inspecting NAT gateways, egress paths, and per-resource connection limits
+  - Isolating VPC peering, transit gateways, and overlapping CIDR blocks
+  - Checking private endpoints, private DNS, and managed service connectivity
+  - Reading flow logs to determine allowed or denied traffic flows
+  - Distinguishing flow log summaries from packet captures and visibility limits
+  - Evaluating load balancers, health checks, and cross-zone distribution
+  - Comparing provider path-analysis tools against live traffic behavior
+- level1: VPN and Hybrid Connectivity
+  level2:
+  - Distinguishing an up tunnel from actually reachable destination networks
+  - Checking pushed routes, split tunneling, and default routes
+  - Detecting overlapping subnets across home, corporate, and cloud networks
+  - Diagnosing DNS when connecting or disconnecting a VPN
+  - Checking NAT, firewalls, and return paths across the tunnel
+  - Analyzing MTU, fragmentation, and large transfers over VPNs
+  - Correlating key renegotiation timestamps with connection drops
+  - Isolating site-to-site VPNs, dedicated links, and backup Internet paths
+  - Verifying failover without misrouting traffic or dropping stateful sessions
+- level1: Java Applications
+  level2:
+  - Comparing Java connection errors with checks from the same process environment
+  - Analyzing UnknownHostException and JVM DNS caching
+  - Distinguishing ConnectException, SocketTimeoutException, and connection resets
+  - Separating pool acquisition timeouts from socket connect or read timeouts
+  - Checking JVM proxy settings, bind addresses, and IPv4/IPv6 preferences
+  - Diagnosing SSLHandshakeException and PKIX certificate path errors
+  - Comparing trust stores, key stores, and SNI between Java and CLI tools
+  - Using targeted javax.net.debug logging to inspect TLS handshakes
+  - Analyzing thread dumps, GC/JVM pauses, and threads not reading sockets
+  - Detecting pool exhaustion, connection leaks, and stale connection reuse
+  - Checking timeouts and retries in HTTP clients, JDBC, and gRPC libraries
+  - Correlating application logs with network flows using timestamps and request IDs
+- level1: Correlating Observability Data
+  level2:
+  - Combining logs, metrics, traces, and packet captures on a shared timeline
+  - Tracking addresses and ports before and after each proxy or NAT tier
+  - Separating application-recorded durations from network transit times
+  - Comparing NIC, TCP, proxy, and backend metrics to locate bottlenecks
+  - Using traces to select failing requests and verifying with network data
+  - Evaluating sampling limits, collection intervals, and observability coverage
+  - Normalizing time zones, timestamp precision, and clock skew
+  - Organizing evidence packages so peers can independently verify conclusions
+- level1: Intermittent Failures
+  level2:
+  - Designing repeatable probes recording timestamps and execution conditions
+  - Grouping failures by backend, zone, IP address, and protocol family
+  - Correlating incidents with TTLs, DNS changes, and endpoint rebalancing
+  - Analyzing failures after idle periods or on first connection attempts
+  - Detecting instability on a single ECMP branch, NAT instance, or backend
+  - Evaluating traffic spikes, resource exhaustion, and growing queues over time
+  - Correlating certificate rotations, deployments, and routing changes
+  - Using ring-buffered packet captures to retain evidence prior to failures
+  - Separating temporal correlation from verified root cause
+- level1: Remediation and Verification
+  level2:
+  - Choosing mitigations targeted at the isolated path segment
+  - Defining change scope, rollback conditions, and success criteria
+  - Distinguishing temporary workarounds from root-cause fixes
+  - Re-testing from the failing source and all related paths
+  - Verifying IPv4, IPv6, new connections, and existing connections as applicable
+  - Monitoring latency, errors, and resources under representative load post-change
+  - Cleaning up temporary configurations and diagnostic tools
+  - Writing incident reports with evidence, timelines, and ruled-out hypotheses
+  - Updating runbooks and regression checks to detect recurrence
+- level1: Capstone Practice
+  level2:
+  - Diagnosing a host with no network access due to wrong prefix or default gateway
+  - Isolating DNS failures caused by caching, search domains, or upstreams
+  - Distinguishing an unlistening port from firewall-dropped packets
+  - Analyzing a successful TCP handshake followed by an unresponsive application
+  - Reproducing stalled large transfers caused by Path MTU issues
+  - Reading a pcap to distinguish TCP retransmissions from capture drops
+  - Diagnosing wrong SANs, missing intermediates, or mismatched Java trust stores
+  - Isolating 502 or 504 errors across proxies and backends
+  - Finding intermittent failures caused by idle timeouts or SNAT port exhaustion
+  - Diagnosing a container reachable by IP but failing on DNS or published ports
+  - Isolating Kubernetes Services with wrong targetPort, EndpointSlices, or NetworkPolicies
+  - Comparing IPv6 failures against client IPv4 fallback behavior
+  - Running an end-to-end troubleshooting session from hypothesis to verified recovery

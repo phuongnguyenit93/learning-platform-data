@@ -1,0 +1,312 @@
+menu:
+- level1: Code Coverage Overview
+  level2:
+  - What code coverage is and which decisions it informs
+  - Relationships among source code, test cases, and executed code
+  - Distinguishing code coverage from requirements and business coverage
+  - Why executing code does not prove results were verified
+  - Role of coverage reports during development and code review
+  - Distinguishing execution data, reports, and quality analysis platforms
+  - Coverage across unit, integration, and end-to-end tests
+  - Limits of a 100% target and risks coverage metrics cannot capture
+  - Java, bytecode, JUnit, and build prerequisites
+- level1: Coverage Metrics
+  level2:
+  - Bytecode instruction coverage vs. source statements
+  - Line coverage and how a line is marked as executed
+  - Branch coverage and identifying missed branch outcomes
+  - Method coverage, constructors, and static initializers
+  - Class coverage and its limits when only one method executes
+  - Covered, missed, and total element counts in the denominator
+  - Computing ratios from counters without rounding distortion
+  - Interpreting metrics when zero measurable lines or branches exist
+  - Cyclomatic complexity and the significance of uncovered complexity
+  - Distinguishing branch, condition, path, and MC/DC coverage
+- level1: Conditions and Branches
+  level2:
+  - Enumerating outcomes to test for if and if-else statements
+  - Analyzing nested conditions and early-return paths
+  - Short-circuit evaluation with && and || operators
+  - Distinguishing overall expression outcomes from individual sub-conditions
+  - Covering switch statements, default branches, and multi-label cases
+  - Covering ternary operators and nested conditional expressions
+  - Choosing zero, one, and multiple loop iterations
+  - Impact of break, continue, and return on execution paths
+  - Why exception handlers are not counted like if or switch branches in JaCoCo
+  - Limits of path coverage with loops and combined conditions
+- level1: Designing Test Cases for Coverage
+  level2:
+  - Turning uncovered lines and branches into test hypotheses
+  - Building test tables for combined conditions and boundary values
+  - Covering valid, invalid, empty, and null inputs per contract
+  - Verifying return values, state changes, and observable side effects
+  - Using parameterized tests to express independent cases cleanly
+  - Testing both happy paths and intentional exception paths
+  - Distinguishing testing real logic from replacing it with mocks
+  - Avoiding meaningless tests written solely to turn coverage green
+- level1: Coverage Tooling Ecosystem
+  level2:
+  - Role of JaCoCo in the Java testing ecosystem
+  - Comparing measurement agents, IDE integrations, and report platforms
+  - JaCoCo, EclEmma, and in-IDE coverage runners
+  - 'IntelliJ IDEA runner vs. JaCoCo runner: comparison boundaries'
+  - Distinguishing bytecode-based counters from source-based counters
+  - Evaluating coverage tools by Java version, build tool, reports, and runtime
+  - Reading legacy EMMA, Cobertura, or Clover configs in older projects
+- level1: How JaCoCo Works
+  level2:
+  - Bytecode instrumentation in class files to record execution
+  - Probes and inferring which control-flow paths executed
+  - Relationships among source code, bytecode, and line debug tables
+  - On-the-fly class-load instrumentation via a Java agent
+  - Distinguishing on-the-fly instrumentation from offline instrumentation
+  - Class IDs and the requirement for exact class-file matching
+  - Distinguishing unloaded classes from classes excluded from reports
+  - Limits when exceptions abort execution before a probe is reached
+  - Why JaCoCo does not map each executed line back to a single test case by default
+- level1: Initial Setup
+  level2:
+  - Choosing a JaCoCo version compatible with your JDK and class-file version
+  - Preparing a small Java example with branches and JUnit tests
+  - Identifying production classes, test classes, and build output directories
+  - Enabling coverage collection without bundling the agent into artifacts
+  - Running your first test suite with JaCoCo attached
+  - Verifying that the execution data file is produced for the run
+  - Generating your first report from execution data and matching class files
+  - Verifying that unexecuted classes still appear in the report denominator
+- level1: Gradle Integration
+  level2:
+  - Applying the jacoco plugin and configuring toolVersion
+  - Relationships among test, jacocoTestReport, and jacocoTestCoverageVerification
+  - Declaring task ordering with dependsOn and finalizedBy intentionally
+  - Why jacocoTestReport alone does not guarantee tests executed
+  - Enabling HTML, XML, and CSV reports and choosing output directories
+  - Configuring executionData, classDirectories, and sourceDirectories
+  - Collecting data from custom Test tasks or source sets
+  - Generating separate reports for unit and integration tests
+  - Wiring coverage verification into the check lifecycle explicitly
+  - Impact of UP-TO-DATE, FROM-CACHE, and forcing task reruns
+  - Keeping configs compatible with your Gradle version and DSL
+- level1: Maven Integration
+  level2:
+  - Declaring jacoco-maven-plugin and managing its version in the POM
+  - Role of prepare-agent in configuring JVM args for tests
+  - Combining argLine with existing JVM args via late property evaluation
+  - Collecting unit test coverage via Maven Surefire
+  - Collecting integration test coverage via Maven Failsafe
+  - Ordering prepare-agent, report, and check in the Maven lifecycle
+  - Using prepare-agent-integration and report-integration
+  - Separating destFile across test suites and forked JVMs
+  - Effects of forkCount, skipTests, and maven.test.skip
+  - Sharing config in parent POMs alongside module-specific overrides
+- level1: Reading Coverage Reports
+  level2:
+  - Report hierarchy from project root to packages, classes, and methods
+  - Reading missed instructions, lines, branches, methods, and classes
+  - Meaning of red, yellow, green highlights and branch diamonds in JaCoCo HTML
+  - Why a covered line can still be highlighted yellow
+  - Interpreting lines containing multiple expressions or statements
+  - Cross-checking summary counters with highlighted source code
+  - Inspecting the Sessions view to see which classes recorded execution data
+  - Roles of HTML for humans, XML for tools, and CSV for analysis
+  - Reading exact XML counters rather than guessing from highlight colors
+  - Configuring source directories and encoding for accurate source rendering
+  - Distinguishing fresh reports from stale leftover outputs
+- level1: Execution Data (.exec)
+  level2:
+  - Contents and role of .exec files in coverage workflows
+  - Distinguishing .exec binary data from XML reports and JUnit results
+  - Managing destfile and sessionid per run scope
+  - Append mode and risks of mixing data across different runs
+  - Isolating .exec files by JVM, test suite, and CI shard
+  - Merging execution data by covered probes rather than averaging percentages
+  - Class ID matching requirements when merging data from multiple sources
+  - Dumping data on JVM shutdown and spotting missing data from force-kills
+  - Archiving execution data alongside class files and build metadata
+- level1: Integration Test Coverage
+  level2:
+  - Identifying which JVM executes the target code during integration tests
+  - Measuring when tests and the application share the same JVM
+  - Attaching the JaCoCo agent to an app running in a separate JVM
+  - Collecting coverage from Java applications running inside containers
+  - Distinguishing the test driver process from the HTTP-tested service
+  - Waiting for async tasks to finish before ending the measurement session
+  - Generating separate and combined unit + integration coverage reports
+  - Recognizing startup-only code marked covered vs. business scenario execution
+  - Preserving source traceability when multiple suites exercise the same class
+  - Limits of merging coverage across independent microservices
+- level1: Multi-Module Projects
+  level2:
+  - Distinguishing production modules, test modules, and aggregation modules
+  - Defining the set of modules included in project-wide reports
+  - Aggregating class files, sources, and .exec data across modules
+  - Using Gradle jacoco-report-aggregation within supported versions
+  - Distinguishing aggregating one test suite vs. merging multiple test types
+  - Writing custom JacocoReport tasks when project layout requires custom wiring
+  - Using report-aggregate in Maven reactor builds
+  - How module dependency graphs affect which modules enter aggregate reports
+  - Avoiding duplicate class names and mixing multiple versions of a class
+  - Computing project totals from summed counters rather than averaged ratios
+  - Setting per-module rules so high totals do not hide untested modules
+- level1: IDE Coverage Workflows
+  level2:
+  - Running tests with Run with Coverage in IntelliJ IDEA
+  - Choosing the JaCoCo runner vs. the IntelliJ IDEA runner
+  - Reading the Coverage tool window and editor gutter markers
+  - Managing, selecting, and merging displayed coverage suites
+  - Importing external coverage files and checking alignment with open code
+  - Measuring coverage in Eclipse with EclEmma
+  - Reconciling test scopes, counters, and filters when IDE differs from build
+  - Per-test coverage tracking limits across different measurement engines
+- level1: Java Language Constructs
+  level2:
+  - Mapping lambdas and compiler-generated synthetic methods
+  - Reading Stream coverage when operations execute lazily
+  - Constructors, static initializers, and class initialization paths
+  - Default method coverage and limits of abstract methods
+  - Generated code for enums, bridge methods, and synthetic members
+  - Records and compiler-generated canonical/accessor methods
+  - Switch expressions, pattern matching, and JaCoCo version requirements
+  - Try-with-resources, finally blocks, and duplicated compiler bytecode
+  - Distinguishing Lombok-generated code from hand-written business logic
+  - Impact of javac versions and JaCoCo bytecode filters on metrics
+- level1: Spring Applications
+  level2:
+  - Distinguishing business classes, Spring proxies, and runtime-generated classes
+  - Measuring logic invoked through proxies vs. direct object calls
+  - Comparing code exercised by Spring test slices vs. @SpringBootTest
+  - Recognizing bean initialization code covered during ApplicationContext startup
+  - Distinguishing mocked beans from real beans when interpreting coverage
+  - Measuring @Async methods or background tasks and coordinating completion
+  - Collecting coverage from a Spring Boot app in a separate process
+  - Extracting and selecting the right class files when analyzing fat JARs
+  - Preserving exact compiled class files so reports match the executed app
+- level1: Coverage Scope and Filtering
+  level2:
+  - Defining which production code is accountable for coverage
+  - Choosing includes and excludes by package, class, or file with clear rationale
+  - Distinguishing excluding from instrumentation vs. excluding from reports
+  - Distinguishing excluding from reports vs. excluding from verification rules
+  - Keeping scope consistent across reports, thresholds, and quality platforms
+  - Handling generated code using tool-version-supported filters
+  - Identifying classes with no executable instructions and unreachable code
+  - Evaluating DTOs, mappers, and configs based on actual branching logic
+  - Never excluding hard-to-test business classes just to inflate ratios
+  - Tracking denominator shifts when adding, deleting, or filtering code
+- level1: Quality Thresholds and Gates
+  level2:
+  - Choosing targets by risk and baseline rather than one arbitrary percentage
+  - Combining line and branch coverage thresholds by purpose
+  - Configuring rules at project, package, class, or method granularity
+  - Distinguishing COVEREDRATIO, MISSEDCOUNT, and other limit kinds
+  - Configuring JacocoCoverageVerification in Gradle
+  - Configuring rules and limits for jacoco:check in Maven
+  - Separating report generation tasks from build-failing check tasks
+  - Failing explicitly on missing execution data rather than passing silently
+  - Managing rule exceptions with explicit rationale and narrow scope
+  - Testing an intentional violation to prove the quality gate works
+- level1: Changed-Code (Diff) Coverage
+  level2:
+  - Distinguishing overall repository coverage from newly changed code coverage
+  - Identifying the base commit and changed line set for comparison
+  - Mapping Git diff lines onto coverage data from the matching build
+  - Distinguishing executable changed lines from comments and blank lines
+  - Handling renamed, moved, and deleted files in diff calculations
+  - Limits of standalone JaCoCo reports for Git diff analysis
+  - Selecting diff-coverage tools and verifying their calculation logic
+  - Enforcing strict thresholds on new code while improving legacy code gradually
+  - Reading missed-line counts alongside ratios to avoid small-sample distortion
+- level1: SonarQube Integration
+  level2:
+  - Division of responsibilities among JaCoCo, SonarScanner, and SonarQube
+  - Generating XML coverage reports before running analysis
+  - Configuring sonar.coverage.jacoco.xmlReportPaths
+  - Importing per-module vs. aggregated reports by project layout
+  - Aligning source paths in reports with Sonar analysis scopes
+  - Distinguishing line coverage, condition coverage, and overall Coverage metrics
+  - Distinguishing overall code coverage from New Code coverage in quality gates
+  - Diagnosing unimported reports or percentage discrepancies with JaCoCo
+  - Keeping exclusion policies and analysis config versions explicit
+- level1: CI Integration
+  level2:
+  - Ordering compile, test, report, and threshold-verification steps in CI
+  - Running identical coverage configurations locally and in CI
+  - Collecting reports even when tests fail while preserving build failure status
+  - Sharding test suites across parallel CI jobs with separate .exec files
+  - Merging execution data after all parallel shards complete
+  - Tagging reports with commit SHA, build config, and executed test suites
+  - Archiving HTML, XML, and .exec artifacts for later inspection
+  - Detecting missing coverage data when CI jobs time out or cancel
+  - Avoiding stale reports left in workspaces or build caches
+  - Integrating coverage platforms and pull request status checks
+  - Distinguishing test failures, collection errors, upload errors, and gate breaches
+- level1: Advanced Java Agent Usage
+  level2:
+  - Attaching jacocoagent via -javaagent on a target JVM
+  - 'Choosing output modes: file, tcpserver, or tcpclient'
+  - Configuring address, port, and destfile per runtime environment
+  - Triggering dumps from a running JVM using the dump command
+  - Resetting data at scenario boundaries and isolating out-of-scope traffic
+  - Using the JaCoCo CLI merge and report commands manually
+  - Using execinfo and classinfo for diagnostics
+  - Interactions with custom class loaders and other bytecode agents
+  - Using classdumpdir to debug class ID mismatches and capture loaded classes
+  - Securing agent control ports and removing debug agent configs after testing
+- level1: Offline Instrumentation
+  level2:
+  - When environments require offline instrumentation
+  - Instrumenting copies of class files while preserving the originals
+  - Providing the JaCoCo runtime dependency to offline-instrumented classes
+  - Configuring execution data collection in offline mode
+  - Avoiding double instrumentation when instrumented classes meet a Java agent
+  - Generating reports against original uninstrumented class files
+  - Restoring clean build outputs and never shipping instrumented classes
+  - Comparing operational complexity against on-the-fly instrumentation
+- level1: Measurement Reliability
+  level2:
+  - Runtime CPU and memory overhead of bytecode instrumentation
+  - Why instrumented coverage runs must never serve as performance benchmarks
+  - Holding JDK, tooling, and test suites constant when comparing trends
+  - Impact of flaky tests on which code paths appear covered
+  - Synchronizing threads and async tasks before dumping coverage data
+  - Separating output files per process to prevent concurrent write corruption
+  - Distinguishing code coverage from thread-safety proof or race detection
+  - Verifying reports from clean, reproducible builds
+- level1: Troubleshooting
+  level2:
+  - 'No .exec file generated: checking agent attachment, process exit, and paths'
+  - Report skipped due to missing execution data
+  - Tests ran but classes still report 0% coverage
+  - Detecting class ID mismatches via the Sessions view
+  - Unsupported class file version errors and picking a compatible JaCoCo version
+  - Duplicate class name errors when aggregating multiple build outputs
+  - 'Source code not highlighted: checking debug info and source directories'
+  - Confusing yellow branches or lines caused by short-circuiting and compiler bytecode
+  - Cannot process instrumented class errors from double instrumentation
+  - Reports missing modules, source sets, or integration test suites
+  - Data loss from abrupt JVM termination or premature dumps
+  - Discrepancies among IDE, JaCoCo HTML, and quality platforms
+  - Verification gates silently bypassed due to misconfigured tasks or Maven phases
+- level1: Interpreting and Improving Coverage
+  level2:
+  - Prioritizing uncovered code by failure impact and change frequency
+  - Pairing coverage data with assertion quality and protected behaviors
+  - Using mutation testing to evaluate defect-detection strength
+  - Distinguishing meaningful coverage gains from redundant duplicate tests
+  - Reading coverage trends alongside denominator and code-structure changes
+  - Spotting coverage increases caused by exclusions or deletions rather than tests
+  - Improving testability by separating responsibilities and dependencies
+  - Reviewing coverage in pull requests with concrete evidence
+  - Documenting uncovered gaps and conclusion limits in quality reports
+- level1: Comprehensive Practice
+  level2:
+  - Measuring an example achieving high line coverage but missing branch coverage
+  - Adding test cases for short-circuit conditions and boundary values
+  - Creating a suite that executes 100% of code while omitting assertions
+  - Configuring Gradle to generate HTML, XML, and enforce thresholds
+  - Configuring Maven to separate Surefire and Failsafe execution data
+  - Merging unit and integration coverage across shared class files
+  - Generating multi-module reports where tests reside in a separate module
+  - Collecting coverage from a Spring Boot app running in an external JVM
+  - Reproducing and fixing a class ID mismatch without faking report data
+  - Integrating coverage into CI and verifying both pass and threshold-failure builds

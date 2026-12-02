@@ -1,0 +1,446 @@
+menu:
+- level1: Overview
+  level2:
+  - What Checkstyle is and why automate Java coding standards
+  - Checkstyle's role in the code quality assurance workflow
+  - 'Concept map: configuration, module, check, token, violation, and report'
+  - Inspection flow from source files to violation reports
+  - Syntax analysis scope and limits on type or business-logic inference
+  - Comparing Checkstyle, formatters, PMD, SpotBugs, and SonarQube
+  - When to use built-in checks, suppressions, or custom checks
+  - Learning path and sample Java project used throughout
+- level1: Setup and First Run
+  level2:
+  - Choosing a Checkstyle version by runtime JDK and source syntax
+  - Distinguishing Checkstyle version from Maven or Gradle plugin versions
+  - Downloading the official distribution and preparing the environment
+  - Creating a minimal configuration with Checker and TreeWalker
+  - Running Checkstyle on a Java file or directory for the first time
+  - Reading file path, line, column, severity, and check name in output
+  - Fixing a violation and re-running to verify
+  - Choosing between CLI, build tool, or IDE execution
+- level1: Analysis Architecture
+  level2:
+  - Checker and the file-set inspection lifecycle
+  - FileSetCheck vs. AST checks inside TreeWalker
+  - Abstract Syntax Tree (AST) and TokenTypes
+  - TreeWalker traversal and token-based check dispatch
+  - Line/column coordinates, tab characters, and violation locations
+  - Comments, Javadoc, and associated syntax trees
+  - AuditEvent, filters, and AuditListener
+  - Distinguishing parse errors, configuration errors, and rule violations
+  - Why AST structure governs writing or suppressing a check
+- level1: XML Configuration
+  level2:
+  - XML structure and DTD of checkstyle.xml
+  - Root Checker module and nesting child modules properly
+  - Declaring checks by short name or fully qualified class name
+  - Properties, value types, and default values
+  - Configuring the same check multiple times with distinct properties
+  - Using module id to distinguish duplicate check configurations
+  - severity property and error, warning, info, or ignore policies
+  - Customizing violation messages via message keys
+  - charset, fileExtensions, and target file scope
+  - 'Reading check docs: Parent Module, Properties, Tokens, Examples, and Since'
+  - Validating configuration with passing and failing samples
+- level1: Properties and Resources
+  level2:
+  - Property substitution from CLI or build tools
+  - Default fallback values for unset properties
+  - Booleans, numbers, enums, regular expressions, and token lists
+  - Escaping characters in XML, Java regexes, and file paths
+  - Resolving config files, classpath resources, and relative paths
+  - Loading suppressions, headers, and import controls from external resources
+  - Encoding, locale, and consistent output across developer machines and CI
+  - Versioning shared configurations alongside dependent resource files
+- level1: Rule Sets and Style Guides
+  level2:
+  - Choosing google_checks.xml, sun_checks.xml, or a custom configuration
+  - Comparing a style guide against checks actually supported by Checkstyle
+  - OpenJDK style and version-dependent rule sets
+  - Defining the goal of each rule category before enabling it
+  - Setting severity levels and justified exceptions
+  - Tuning properties instead of copying defaults blindly
+  - Detecting overlapping or conflicting checks
+  - Documenting conventions and a team change-review process
+- level1: Naming Conventions
+  level2:
+  - TypeName, AbstractClassName, and type naming
+  - MethodName, ParameterName, and method or parameter naming
+  - MemberName, StaticVariableName, and ConstantName
+  - LocalVariableName, LocalFinalVariableName, and CatchParameterName
+  - PackageName and package naming conventions
+  - ClassTypeParameterName, InterfaceTypeParameterName, and MethodTypeParameterName
+  - LambdaParameterName, PatternVariableName, and RecordComponentName where supported
+  - AbbreviationAsWordInName and acronym handling
+  - IllegalIdentifierName and disallowed identifier policies
+  - Configuring regexes and exemptions for framework or test code
+- level1: Imports and Dependencies
+  level2:
+  - AvoidStarImport and controlling wildcard imports
+  - AvoidStaticImport with allowlist exemptions
+  - UnusedImports, RedundantImport, and analysis limitations
+  - ImportOrder and CustomImportOrder
+  - IllegalImport for disallowed packages or types
+  - ImportControl for enforcing package or file import boundaries
+  - Fully qualified type names and corresponding import policies
+  - Module imports and related checks in supported Java/Checkstyle versions
+  - Limits of import checks when evaluating dependency architecture
+- level1: Whitespace
+  level2:
+  - WhitespaceAround and WhitespaceAfter
+  - NoWhitespaceBefore, NoWhitespaceAfter, and token-level rules
+  - ParenPad, TypecastParenPad, and parenthesis padding
+  - MethodParamPad for declarations and call sites
+  - GenericWhitespace and generic type syntax
+  - Whitespace in arrays, separators, and special expressions
+  - FileTabCharacter and tabs-vs.-spaces policies
+  - EmptyLineSeparator and separating top-level and member blocks
+  - Whitespace in empty bodies and newer Java syntax constructs
+  - Selecting token subsets to avoid unintended whitespace errors
+- level1: Indentation and Line Wrapping
+  level2:
+  - Indentation check and indentation levels
+  - Line-wrapping indentation for parameters, expressions, and chained calls
+  - OperatorWrap and operator placement across line breaks
+  - SeparatorWrap for dots, commas, and supported tokens
+  - NoLineWrap for declarations required on a single line
+  - LineLength, tabWidth, and ignore patterns
+  - Indenting lambdas, array initializers, switch, and text blocks where supported
+  - Aligning Checkstyle layout rules with code formatter settings
+  - Intentional layout rules vs. tool checking limitations
+- level1: Blocks and Braces
+  level2:
+  - NeedBraces and scope across control-flow statements
+  - LeftCurly, RightCurly, and brace placement styles
+  - EmptyBlock and how comments affect empty-block checks
+  - EmptyCatchBlock and controlled exception handling
+  - AvoidNestedBlocks and unnecessary nested scopes
+  - Single-line blocks, empty bodies, and exemption options
+  - Verifying compatibility across brace rules, wrapping, and formatters
+- level1: Modifiers and Class Design
+  level2:
+  - ModifierOrder and standard modifier ordering
+  - RedundantModifier and implicit modifiers by declaration kind
+  - VisibilityModifier and member access encapsulation
+  - HideUtilityClassConstructor for utility classes
+  - FinalClass and DesignForExtension
+  - InterfaceIsType and discouraging constant-only interfaces
+  - OneTopLevelClass, InnerTypeLast, and type layout
+  - MutableException, ThrowsCount, and exception design policies
+  - IllegalCatch and IllegalThrows for exception-handling boundaries
+  - Sealed classes, permits clauses, and version-dependent checks
+  - Evaluating design warnings in context rather than treating them as architectural proof
+- level1: Declarations and Variables
+  level2:
+  - DeclarationOrder and member declaration ordering
+  - OverloadMethodsDeclarationOrder and grouping overloaded methods
+  - MultipleVariableDeclarations and OneStatementPerLine
+  - HiddenField, RequireThis, and field shadowing
+  - ParameterAssignment and reassigning parameters
+  - FinalLocalVariable and effectively immutable variables
+  - VariableDeclarationUsageDistance and variable scope locality
+  - ExplicitInitialization and redundant default values
+  - ArrayTypeStyle and Java-style vs. C-style array syntax
+  - IllegalType and IllegalInstantiation for type or factory conventions
+- level1: Expressions and Control Flow
+  level2:
+  - SimplifyBooleanExpression and SimplifyBooleanReturn
+  - EqualsAvoidNull, StringLiteralEquality, and string comparisons
+  - EqualsHashCode, CovariantEquals, and equality contracts
+  - MagicNumber and allowed literal contexts
+  - MultipleStringLiterals and repeated literals in a file
+  - InnerAssignment, EmptyStatement, and stray semicolons
+  - MissingSwitchDefault, DefaultComesLast, and FallThrough
+  - ModifiedControlVariable and mutating loop control variables
+  - ReturnCount, AvoidInlineConditionals, and expression style policies
+  - IllegalToken and IllegalTokenText for restricting syntax
+  - Lambdas, pattern matching, and version-specific check selection
+- level1: Annotations
+  level2:
+  - AnnotationLocation and annotation placement
+  - AnnotationUseStyle and annotation argument formatting
+  - MissingDeprecated and consistency with Javadoc @deprecated
+  - MissingOverride and conditions checked by the rule
+  - PackageAnnotation and package-info.java
+  - SuppressWarnings check for restricting allowed warning suppressions
+  - Distinguishing annotation checks from suppression filters
+  - Annotations on records, type uses, and newer syntax where supported
+- level1: Javadoc
+  level2:
+  - Required documentation scope by visibility and API policy
+  - MissingJavadocType, MissingJavadocMethod, and JavadocPackage
+  - JavadocType, JavadocMethod, and tag validation
+  - JavadocVariable and documenting fields or constants
+  - SummaryJavadoc and the leading summary sentence
+  - JavadocStyle, JavadocParagraph, and paragraph formatting
+  - AtclauseOrder, JavadocTagContinuationIndentation, and tag layout
+  - Javadoc placement relative to annotations and declarations
+  - HTML tags, inline tags, type parameters, and @inheritDoc
+  - Limits on inferring exception types or links in Javadoc checks
+  - Tailored Javadoc policies for tests, generated code, and internal APIs
+- level1: Size and Complexity Metrics
+  level2:
+  - FileLength, MethodLength, and line-counting rules
+  - ParameterNumber and RecordComponentNumber
+  - MethodCount, OuterTypeNumber, and member counts
+  - AnonInnerLength, LambdaBodyLength, and ExecutableStatementCount
+  - CyclomaticComplexity and branch counts
+  - NPathComplexity and execution path counts
+  - BooleanExpressionComplexity and compound boolean conditions
+  - ClassFanOutComplexity and ClassDataAbstractionCoupling
+  - JavaNCSS and interpreting non-commenting source statements
+  - Choosing contextual thresholds and verifying metric counts
+  - Distinguishing review signals from mandatory refactoring mandates
+- level1: Headers and Source Files
+  level2:
+  - Header and RegexpHeader for file header templates
+  - Handling variable header lines and shared header files
+  - NewlineAtEndOfFile and line-ending conventions
+  - File names, outer type names, and package declarations
+  - FileTabCharacter, charset, and unwanted characters
+  - TodoComment, TrailingComment, and comment policies
+  - OrderedProperties and checking non-Java resources when configured
+  - Scope across main code, tests, generated code, and resources
+  - Consistency across Windows, Linux, and version control settings
+- level1: Regex and XPath Checks
+  level2:
+  - Choosing between text, token, and AST structural checks
+  - RegexpSingleline and RegexpSinglelineJava
+  - RegexpMultiline for multi-line patterns
+  - RegexpOnFilename for file and directory naming
+  - Match counts, ignoring comments, and required vs. forbidden patterns
+  - Escaping regexes in XML and testing edge cases
+  - MatchXpath for structural rules without writing Java checks
+  - Recognizing regex limits when rules depend on syntax
+- level1: Modern Java Support
+  level2:
+  - Runtime JDK, source Java version, and parser compatibility matrix
+  - Records, compact constructors, and record components
+  - Lambdas, method references, text blocks, and switch expressions
+  - Pattern matching, sealed types, and unnamed variables where supported
+  - module-info.java and Java Platform Module System checks
+  - package-info.java, annotations, and package documentation
+  - Preview features and verifying parser support before enabling checks
+  - Upgrading Checkstyle when adopting newer Java language levels
+- level1: File Scope and Filtering
+  level2:
+  - Selecting main sources, tests, resources, and generated code
+  - fileExtensions and caller include/exclude patterns
+  - BeforeExecutionExclusionFileFilter before parsing and AST checks
+  - Pre-execution file exclusion vs. post-check violation filtering
+  - Absolute paths, relative paths, and cross-platform patterns
+  - Special handling for module-info.java and package-info.java
+  - Detecting skipped directories or duplicate source scans
+  - Verifying file scope against file lists and actual reports
+- level1: XML Suppressions
+  level2:
+  - When to suppress a violation and how to document the rationale
+  - Structure of suppressions.xml and its DTD
+  - SuppressionFilter and placing it under Checker
+  - Matching by files, checks, id, message, lines, or columns
+  - SuppressionSingleFilter for inline suppression rules
+  - Using module id to avoid over-suppressing identically named checks
+  - Impact of locale and message-text changes on message filters
+  - Missing suppression files, wrong paths, and the optional flag
+  - Narrowing suppression scope and auditing stale exemptions
+- level1: Comment and Annotation Suppressions
+  level2:
+  - SuppressionCommentFilter and off/on comment pairs
+  - TreeWalker scope and which checks the filter covers
+  - SuppressWithNearbyCommentFilter and line-influence range
+  - Text-based suppression for FileSetCheck with supported filters
+  - '@SuppressWarnings with the checkstyle prefix'
+  - Combining SuppressWarningsHolder and SuppressWarningsFilter
+  - Aliases, module IDs, and matching check names
+  - Preventing overly broad comment or annotation suppressions
+  - Testing that suppressions target only the intended violation
+- level1: XPath Suppressions
+  level2:
+  - When to use XPath suppressions to avoid line-number fragility
+  - The AST model and queryable node attributes
+  - SuppressionXpathFilter, suppress-xpath elements, and configuration placement
+  - SuppressionXpathSingleFilter for a single inline XPath rule
+  - Generating XPath expressions from violation sites via CLI
+  - Matching XPath expressions to the AST node actually logged by a check
+  - Limits on which checks and violations XPath filters support
+  - Stability across renames, refactoring, and parser upgrades
+  - Testing XPath expressions to avoid over-broad exemptions
+- level1: CLI and Ant
+  level2:
+  - Running the standalone JAR with a config file and source inputs
+  - Plain, XML, and SARIF output formats by version
+  - Loading properties, specifying output files, and excluding paths
+  - Exit codes, severity levels, and command pass/fail status
+  - Printing ASTs, comment-aware ASTs, and Javadoc trees
+  - Generating XPath suppressions and debug mode
+  - Handling spaces in paths, Unicode, and shell differences
+  - Integrating the Checkstyle Ant task into existing Ant builds
+  - Embedding Checker in Java applications and managing resource lifecycles
+- level1: Maven Integration
+  level2:
+  - Declaring and pinning maven-checkstyle-plugin
+  - Distinguishing checkstyle:checkstyle, checkstyle:check, and aggregate reports
+  - Binding the check goal to the right lifecycle phase
+  - configLocation, propertiesLocation, and suppression resources
+  - Selecting sources, tests, resources, and excluding generated code
+  - Severity, violation thresholds, and build-failure conditions
+  - Distinguishing build plugin configuration from reporting configuration
+  - Overriding the Checkstyle engine version via plugin dependencies
+  - Loading custom check or configuration JARs
+  - Verifying behavior in direct CLI runs, Maven Site, and CI
+- level1: Gradle Integration
+  level2:
+  - Applying the checkstyle plugin in Groovy or Kotlin DSL
+  - checkstyleMain, checkstyleTest, and custom source-set tasks
+  - Relationship between the check task and Checkstyle tasks
+  - toolVersion and running Checkstyle with Java toolchains/javaLauncher
+  - configDirectory, config, configProperties, and config_loc
+  - Configuring sources, includes/excludes, and classpath per task
+  - ignoreFailures, maxErrors, maxWarnings, and showViolations
+  - Configuring XML, HTML, and SARIF reports where supported
+  - Loading custom checks while keeping engine dependencies aligned
+  - Configuring heap memory for the Checkstyle worker process
+  - Sharing Checkstyle setup across modules with convention plugins
+- level1: IDE Integration and Formatters
+  level2:
+  - Loading the same Checkstyle config in IntelliJ IDEA or Eclipse plugins
+  - Aligning engine and JDK versions between IDE and build
+  - Resolving properties, resources, and custom check JARs in the IDE
+  - Inspecting live violations while editing and running scoped checks
+  - Choosing a code formatter compatible with your rule set
+  - Aligning import order, tabs, line wrapping, and line length
+  - Distinguishing auto-formatting from Checkstyle rule verification
+  - Diagnosing cases where the IDE passes but build or CI fails
+- level1: Reporting and CI
+  level2:
+  - Designing quality gates using severity levels and violation thresholds
+  - Running Checkstyle in CI using standardized build commands
+  - Plain, XML, HTML, and SARIF report formats
+  - Customizing HTML reports with XSLT stylesheets where supported
+  - Archiving artifacts and mapping violations to source files and lines
+  - Surfacing Checkstyle annotations in pull request reviews
+  - Separating report generation from quality-gate pass status
+  - Preserving reports on task failure without masking exit codes
+  - Full-repo vs. changed-files checks and scope trade-offs
+  - Paths, encoding, locale, and reproducible results across environments
+- level1: Multi-Module Projects
+  level2:
+  - Establishing a single source of truth for repository configuration
+  - Sharing configuration via artifacts, parent POMs, or convention plugins
+  - Decoupling rule-set versions from engine versions
+  - Shared path properties and suppression, header, and import-control resources
+  - Default rules and owner-approved per-module exemptions
+  - Per-module reports vs. aggregated repository reports
+  - Coordinating source sets, generated code, and non-Java sources
+  - Ensuring consistent behavior when running a single module vs. root build
+- level1: Legacy Code Adoption
+  level2:
+  - Inventorying existing violations before choosing an adoption policy
+  - Categorizing formatting, convention, and design-review findings
+  - Establishing an initial baseline via reports or controlled suppressions
+  - Process-managed baselines vs. built-in Checkstyle capabilities
+  - Rolling out rule groups incrementally by value and remediation cost
+  - Separating large-scale formatting commits from behavior changes
+  - Policies for new code, modified code, and untouched legacy files
+  - Ratcheting down suppressions over time with clear ownership
+  - Assessing impact on code reviews, merge conflicts, and developer experience
+- level1: Custom AST Checks
+  level2:
+  - Writing a rule specification and extending AbstractCheck
+  - Setting up a JAR module with the Checkstyle API dependency
+  - getDefaultTokens, getAcceptableTokens, and getRequiredTokens
+  - visitToken, leaveToken, beginTree, and finishTree
+  - Navigating DetailAST via parent, child, and sibling nodes
+  - Extracting token text, source positions, and syntactic context
+  - Declaring configurable properties via setters and validating values
+  - Reporting violations with log() and messages.properties
+  - Managing per-file state and avoiding state leaks across files
+  - Comment tokens, XPath support, and AST parsing limitations
+  - Packaging the JAR, registering modules, and verifying classloading
+- level1: Custom File and Javadoc Checks
+  level2:
+  - When to choose AbstractFileSetCheck
+  - processFiltered, FileText, and inspecting raw file contents
+  - Restricting fileExtensions and logging file-level violations
+  - Declaring external resources for proper cache invalidation
+  - Distinguishing the Java AST from the Javadoc parse tree
+  - AbstractJavadocCheck, DetailNode, and JavadocTokenTypes
+  - Accessing the surrounding Java AST context from a Javadoc check
+  - HTML/Javadoc parser limits and testing malformed inputs
+  - Choosing among Java AST, file-set, and Javadoc checks
+- level1: Custom Filters and Listeners
+  level2:
+  - When a custom filter is needed over standard checks or suppressions
+  - Filter interface, AuditEvent, and acceptance predicates
+  - TreeWalkerFilter and event scope inside TreeWalker
+  - BeforeExecutionFileFilter for pre-parse file exclusion
+  - AuditListener callbacks for lifecycle events, errors, and exceptions
+  - Building custom reporters without altering check logic
+  - Configuring modules, properties, and classpath for custom extensions
+  - Keeping processing overhead, state, and resources bounded
+  - Verifying end-to-end behavior with combined checks, filters, and listeners
+- level1: Testing Checks and Configurations
+  level2:
+  - Designing passing, violating, and edge-case test fixtures
+  - Executing Checker with test configurations in JUnit
+  - Capturing AuditEvents and asserting check, line, column, and message
+  - Testing default, custom, and invalid property values
+  - Testing configured tokens, required tokens, and syntactic contexts
+  - Testing comments, strings, Unicode, tabs, and CRLF/LF line endings
+  - Testing records, lambdas, generics, and modern Java syntax
+  - Running multi-file sequences to catch stale state bugs
+  - Testing each suppression alongside an adjacent unsuppressed violation
+  - Integration-testing custom JARs via CLI and build tools
+  - Regression-testing configurations during engine or plugin upgrades
+  - Keeping fixtures minimal so assertions isolate the rule under test
+- level1: Performance and Caching
+  level2:
+  - Profiling execution time by file count, code size, and check group
+  - Checker's internal cache and invalidation conditions
+  - Tracking changes to configs, external resources, and custom checks
+  - Checkstyle's cache vs. Gradle up-to-date checks and build cache
+  - Excluding generated code and duplicate source inputs
+  - Expensive regexes, broad XPath queries, and redundant AST walks
+  - Sizing heap memory and spotting state leaks in custom checks
+  - Parallel execution limits and thread safety in custom extensions
+  - Establishing reproducible benchmarks before tuning the pipeline
+- level1: Errors and Troubleshooting
+  level2:
+  - XML syntax, DTD, unresolved properties, and invalid value types
+  - Placing a check or filter under the wrong parent module
+  - Missing modules, classes, or resources on the classpath
+  - UnsupportedClassVersionError and incompatible runtime JDK
+  - Parser errors on newer Java syntax or preview features
+  - Unacceptable tokens or misconfigured tokens properties
+  - Ineffective suppressions due to path, id, or AST mismatches
+  - Unexpected regex matching or XML escaping issues
+  - Line/column offsets caused by tabs, encoding, or line endings
+  - Duplicate or missing violations from misconfigured source scopes
+  - Version or config drift across IDE, Maven, Gradle, and CI
+  - Minimal reproduction workflow with one source file and one config
+- level1: Upgrades and Governance
+  level2:
+  - Reviewing release notes and engine JDK requirements
+  - Separating build plugin, engine, and rule-set upgrades
+  - New checks, renamed properties, new tokens, and changed defaults
+  - Diffing upstream changes in google_checks.xml or sun_checks.xml
+  - Checking API compatibility of custom check JARs
+  - Running before/after report diffs on representative codebases
+  - Auditing obsolete suppressions and shifted XPath expressions
+  - Versioning configurations and recording style decisions
+  - Planning rollouts with a safe rollback strategy
+- level1: Integrated Practice
+  level2:
+  - Setting up a sample Java project and team conventions
+  - Writing a minimal checkstyle.xml and introducing intentional violations
+  - Configuring naming, import, whitespace, Javadoc, and complexity checks
+  - Integrating with Maven or Gradle for the project layout
+  - Aligning IDE formatter and Checkstyle plugin with build commands
+  - Authoring narrowly scoped XML, comment, and XPath suppressions
+  - Implementing a custom AbstractCheck for a project-specific rule
+  - Testing fixtures and properties and packaging the check as a JAR
+  - Running CI checks, archiving reports, and verifying build failure gates
+  - Incrementally adopting Checkstyle on a legacy module and tracking deltas
+  - Upgrading the engine or rule set on a test branch
+  - Reviewing configuration accuracy, source scope, and maintainability

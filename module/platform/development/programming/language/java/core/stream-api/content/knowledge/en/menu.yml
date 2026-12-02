@@ -1,321 +1,321 @@
 menu:
-  - level1: "Tổng quan Stream API"
-    level2:
-      - "Stream API là gì và giải quyết bài toán nào?"
-      - "Phân biệt Stream, Collection, Iterator và luồng vào ra"
-      - "Mô hình nguồn dữ liệu, phép toán trung gian và phép toán kết thúc"
-      - "Viết pipeline đầu tiên với filter, map và collect"
-      - "Lựa chọn giữa vòng lặp và Stream theo bài toán"
-      - "Phân biệt Stream tuần tự, Stream song song và lập trình phản ứng"
-      - "Đọc chữ ký API và tài liệu java.util.stream"
-  - level1: "Hợp đồng và vòng đời pipeline"
-    level2:
-      - "Tính lười và thời điểm pipeline thực sự được thực thi"
-      - "Tính sử dụng một lần và lỗi tái sử dụng Stream"
-      - "Phân biệt phép toán không trạng thái và có trạng thái"
-      - "Phép toán kết thúc ngắn mạch và khả năng dừng pipeline"
-      - "Encounter order và các bảo đảm về thứ tự"
-      - "Non-interference: không can thiệp vào nguồn đang được xử lý"
-      - "Hàm không trạng thái, tác dụng phụ và khả năng quan sát kết quả"
-      - "Vòng đời tiêu thụ, đóng Stream và thiết kế hàm cung cấp Stream"
-  - level1: "Hàm hành vi và kiểu dữ liệu"
-    level2:
-      - "Dùng Predicate, Function và Consumer trong pipeline"
-      - "Dùng Supplier, BiFunction và BinaryOperator đúng vai trò"
-      - "Lambda và method reference cho các phép toán Stream"
-      - "Suy luận kiểu, generic và xử lý lỗi biên dịch trong pipeline"
-      - "Kết hợp Predicate và Function để biểu diễn quy tắc xử lý"
-      - "Biến được capture và yêu cầu effectively final"
-      - "Dùng Comparator để sắp xếp và chọn phần tử cực trị"
-      - "Thiết kế hàm thuần và hàm ánh xạ dễ kiểm thử"
-  - level1: "Tạo Stream từ dữ liệu có sẵn"
-    level2:
-      - "Tạo Stream từ Collection bằng stream và parallelStream"
-      - "Tạo Stream từ mảng bằng Arrays.stream"
-      - "Tạo Stream bằng Stream.of, Stream.empty và Stream.ofNullable"
-      - "Dựng nguồn dữ liệu bằng Stream.Builder"
-      - "Tạo Stream từ khóa, giá trị và entry của Map"
-      - "Chuyển Optional thành Stream bằng Optional.stream"
-      - "Nối nguồn bằng Stream.concat và quản lý chuỗi nối"
-      - "Tạo IntStream từ String.chars và String.codePoints"
-      - "Chuyển Iterable, Iterator và Spliterator thành Stream"
-  - level1: "Dãy số và Stream vô hạn"
-    level2:
-      - "Tạo khoảng số bằng range và rangeClosed"
-      - "Tạo nguồn bằng Stream.generate và Supplier"
-      - "Tạo dãy bằng Stream.iterate với hàm chuyển trạng thái"
-      - "Tạo dãy có điều kiện dừng bằng Stream.iterate ba tham số"
-      - "Kết hợp nguồn vô hạn với limit, takeWhile và phép toán ngắn mạch"
-      - "Nhận diện pipeline không thể kết thúc trên nguồn vô hạn"
-      - "Sinh dãy phục vụ mô phỏng và kiểm thử có thể tái lập"
-  - level1: "Lọc và biến đổi phần tử"
-    level2:
-      - "Lọc dữ liệu bằng filter và các điều kiện kết hợp"
-      - "Biến đổi phần tử bằng map và xử lý ánh xạ nhiều bước"
-      - "Làm phẳng cấu trúc lồng nhau bằng flatMap"
-      - "Ánh xạ không, một hoặc nhiều kết quả bằng mapMulti"
-      - "So sánh flatMap và mapMulti theo hợp đồng và cách dùng"
-      - "Làm phẳng Optional và loại bỏ kết quả không tồn tại"
-      - "Chuyển giữa Stream đối tượng và Stream nguyên thủy"
-      - "Xử lý phần tử null và kết quả ánh xạ null"
-      - "Giữ ngữ cảnh dữ liệu khi làm phẳng quan hệ cha con"
-  - level1: "Thứ tự, loại trùng và cắt lát"
-    level2:
-      - "Loại phần tử trùng bằng distinct với equals và hashCode"
-      - "Sắp xếp theo thứ tự tự nhiên bằng sorted"
-      - "Sắp xếp nhiều tiêu chí bằng Comparator"
-      - "Cắt lát dữ liệu bằng skip và limit"
-      - "Lấy tiền tố thỏa điều kiện bằng takeWhile"
-      - "Bỏ tiền tố thỏa điều kiện bằng dropWhile"
-      - "Phân biệt filter với takeWhile và dropWhile"
-      - "Dùng unordered để bỏ ràng buộc thứ tự"
-      - "Tác động của thứ tự phép toán đến kết quả và chi phí"
-  - level1: "Duyệt, tìm kiếm và đối sánh"
-    level2:
-      - "Đếm phần tử bằng count và nhận biết tối ưu hóa bỏ qua duyệt"
-      - "Tìm cực trị bằng min và max"
-      - "Tìm phần tử bằng findFirst và findAny"
-      - "Kiểm tra điều kiện bằng anyMatch, allMatch và noneMatch"
-      - "Hiểu kết quả đối sánh khi Stream rỗng"
-      - "Duyệt kết quả bằng forEach và forEachOrdered"
-      - "Chuyển kết quả thành mảng bằng toArray"
-      - "Quan sát pipeline bằng peek và các giới hạn của tác dụng phụ"
-      - "Chọn phép toán kết thúc theo mục đích và yêu cầu dừng sớm"
-  - level1: "Stream kiểu nguyên thủy"
-    level2:
-      - "Mô hình IntStream, LongStream và DoubleStream"
-      - "Tạo nguồn nguyên thủy từ mảng, khoảng số và bộ sinh"
-      - "Ánh xạ bằng mapToInt, mapToLong và mapToDouble"
-      - "Làm phẳng bằng flatMapToInt, flatMapToLong và flatMapToDouble"
-      - "Dùng mapMulti trên Stream nguyên thủy"
-      - "Chuyển sang Stream đối tượng bằng boxed và mapToObj"
-      - "Chuyển kiểu bằng asLongStream và asDoubleStream"
-      - "Tính sum, average, min, max và summaryStatistics"
-      - "Thu thập Stream nguyên thủy bằng collect ba tham số"
-  - level1: "Độ chính xác khi tổng hợp số"
-    level2:
-      - "Xử lý tổng và trung bình trên nguồn rỗng"
-      - "Tràn số khi tính tổng số nguyên và cách lựa chọn kiểu"
-      - "Sai số dấu phẩy động và thứ tự cộng trong phép rút gọn"
-      - "NaN, vô cực và số không có dấu trong DoubleStream"
-      - "Tổng hợp BigDecimal bằng reduce với quy tắc làm tròn rõ ràng"
-      - "Chọn summaryStatistics thay cho nhiều lần duyệt nguồn"
-      - "Kiểm tra tính đúng của kết quả số khi chuyển sang song song"
-  - level1: "Optional trong kết quả Stream"
-    level2:
-      - "Xử lý Optional trả về từ findFirst, findAny, min, max và reduce"
-      - "Sử dụng OptionalInt, OptionalLong và OptionalDouble"
-      - "Chọn giá trị mặc định bằng orElse và orElseGet"
-      - "Ánh xạ và kiểm tra kết quả bằng map, flatMap và filter"
-      - "Xử lý kết quả vắng mặt bằng ifPresent và orElseThrow"
-      - "Thiết kế kết quả cho nguồn rỗng và phần tử null"
-      - "Kết hợp kết quả tìm kiếm với pipeline tiếp theo"
-  - level1: "Phép rút gọn với reduce"
-    level2:
-      - "Tư duy rút gọn dữ liệu và lựa chọn reduce"
-      - "Dùng reduce không có giá trị khởi đầu"
-      - "Dùng reduce với identity và accumulator"
-      - "Dùng reduce ba tham số để thay đổi kiểu kết quả"
-      - "Tính kết hợp và phần tử đơn vị trong phép rút gọn"
-      - "Tính tương thích giữa accumulator và combiner"
-      - "Vì sao không dùng bộ chứa mutable làm identity của reduce?"
-      - "Rút gọn chuỗi, đối tượng giá trị và kết quả tổng hợp"
-      - "Kiểm chứng phép rút gọn trên nguồn rỗng và pipeline song song"
-  - level1: "Cơ chế collect và Collector"
-    level2:
-      - "Phân biệt rút gọn bất biến và rút gọn vào bộ chứa mutable"
-      - "Sử dụng collect với supplier, accumulator và combiner"
-      - "Thành phần supplier, accumulator, combiner và finisher của Collector"
-      - "Đọc kiểu Collector<T, A, R> và kiểu trạng thái tích lũy"
-      - "Đặc tính IDENTITY_FINISH, UNORDERED và CONCURRENT"
-      - "Hợp đồng đơn vị, kết hợp và tính tương đương của Collector"
-      - "Tạo Collector tùy biến bằng Collector.of"
-      - "Triển khai Collector với trạng thái tích lũy và bước hoàn tất"
-      - "Kiểm tra Collector khi ghép nhiều kết quả trung gian"
-  - level1: "Thu thập thành Collection"
-    level2:
-      - "Thu thập thành List bằng Collectors.toList"
-      - "Thu thập bằng Stream.toList và phân biệt hợp đồng với Collector"
-      - "Thu thập thành Set và hiểu ngữ nghĩa loại trùng"
-      - "Chọn kiểu bộ chứa bằng Collectors.toCollection"
-      - "Giữ thứ tự gặp bằng ArrayList và LinkedHashSet"
-      - "Thu thập theo thứ tự sắp xếp bằng TreeSet"
-      - "Dùng toUnmodifiableList và toUnmodifiableSet"
-      - "So sánh tính sửa đổi được, thứ tự và chính sách null của kết quả"
-  - level1: "Thu thập thành Map"
-    level2:
-      - "Chuyển Stream thành Map bằng Collectors.toMap"
-      - "Xử lý khóa trùng bằng hàm merge"
-      - "Lựa chọn quy tắc giữ bản ghi đầu, cuối hoặc gộp giá trị"
-      - "Chọn loại Map bằng mapFactory"
-      - "Giữ thứ tự khóa bằng LinkedHashMap và sắp xếp bằng TreeMap"
-      - "Thiết kế chính sách cho khóa null và giá trị null"
-      - "Tạo Map không sửa đổi được bằng toUnmodifiableMap"
-      - "Xây dựng chỉ mục tra cứu từ danh sách đối tượng"
-      - "Kiểm tra tính kết hợp và ảnh hưởng của thứ tự trong hàm merge"
-  - level1: "Phân nhóm và phân hoạch"
-    level2:
-      - "Phân nhóm dữ liệu bằng Collectors.groupingBy"
-      - "Chọn kiểu Map và Collector phía sau của groupingBy"
-      - "Phân nhóm nhiều cấp với khóa lồng nhau"
-      - "Phân nhóm theo khóa ghép bằng đối tượng giá trị"
-      - "Phân hoạch theo điều kiện bằng partitioningBy"
-      - "Kết hợp partitioningBy với Collector phía sau"
-      - "Xử lý khóa phân nhóm null và nhóm không có phần tử"
-      - "Phân biệt groupingBy, partitioningBy và toMap"
-      - "Giữ thứ tự nhóm và thứ tự phần tử trong từng nhóm"
-  - level1: "Collector nhiều tầng và tổng hợp"
-    level2:
-      - "Đếm và tính tổng từng nhóm bằng counting và summing"
-      - "Tính trung bình và thống kê bằng averaging và summarizing"
-      - "Tìm cực trị từng nhóm bằng minBy và maxBy"
-      - "Biến đổi đầu vào Collector bằng mapping"
-      - "Làm phẳng đầu vào Collector bằng flatMapping"
-      - "Lọc trong từng nhóm bằng filtering"
-      - "Rút gọn từng nhóm bằng reducing"
-      - "Hoàn thiện kết quả bằng collectingAndThen"
-      - "Kết hợp hai phép thu thập bằng teeing"
-      - "Ghép chuỗi bằng joining với dấu phân cách, tiền tố và hậu tố"
-      - "Tạo báo cáo nhiều chỉ số và kết quả tổng hợp bất biến"
-  - level1: "Nguồn vào ra và quản lý tài nguyên"
-    level2:
-      - "Đọc dòng văn bản bằng Files.lines và BufferedReader.lines"
-      - "Liệt kê và duyệt cây thư mục bằng Files.list, Files.walk và Files.find"
-      - "Xác định quyền sở hữu và trách nhiệm đóng Stream trả về từ API"
-      - "Đóng nguồn bằng try-with-resources"
-      - "Đăng ký xử lý đóng bằng onClose"
-      - "Thứ tự chạy onClose và ngoại lệ bị suppressed"
-      - "Quản lý vòng đời Stream con trong flatMap và mapMulti"
-      - "Đóng nguồn khi dừng sớm hoặc khi pipeline phát sinh ngoại lệ"
-      - "Tránh giữ tài nguyên mở khi trả về Stream hoặc nối nhiều nguồn"
-  - level1: "Spliterator và nguồn tự định nghĩa"
-    level2:
-      - "Vai trò của Spliterator trong duyệt và chia nguồn"
-      - "Triển khai tryAdvance và forEachRemaining"
-      - "Chia nguồn bằng trySplit và ước lượng bằng estimateSize"
-      - "Đặc tính ORDERED, DISTINCT, SORTED và NONNULL"
-      - "Đặc tính SIZED, SUBSIZED, IMMUTABLE và CONCURRENT"
-      - "Late binding, nguồn có thể thay đổi và giới hạn fail-fast"
-      - "Tạo Stream bằng StreamSupport với Spliterator trực tiếp"
-      - "Tạo Stream bằng StreamSupport với Supplier của Spliterator"
-      - "Thiết kế Spliterator từ Iterator với kích thước biết trước hoặc chưa biết"
-      - "Kiểm chứng dữ liệu, thứ tự và tính đúng của các lần chia nguồn"
-  - level1: "Ngữ nghĩa xử lý song song"
-    level2:
-      - "Kích hoạt song song bằng parallelStream và parallel"
-      - "Chuyển chế độ bằng sequential và kiểm tra bằng isParallel"
-      - "Hiểu mô hình chia nguồn, xử lý và ghép kết quả"
-      - "Ảnh hưởng của kích thước nguồn, chi phí phần tử và cách chia"
-      - "Thứ tự kết quả với findAny, findFirst, forEach và forEachOrdered"
-      - "Chi phí của sorted, distinct, skip, limit, takeWhile và dropWhile"
-      - "Trạng thái dùng chung, thread confinement và an toàn luồng"
-      - "ForkJoinPool chung, tác vụ chặn và giới hạn kiểm soát bộ thực thi"
-      - "Tránh song song lồng nhau và lựa chọn điểm song song hóa"
-      - "Chuyển pipeline tuần tự sang song song mà vẫn giữ đúng ngữ nghĩa"
-  - level1: "Thu thập đồng thời"
-    level2:
-      - "Phân biệt collect trên Stream song song và Collector đồng thời"
-      - "Điều kiện áp dụng thu thập đồng thời với CONCURRENT và UNORDERED"
-      - "Tạo ConcurrentMap bằng Collectors.toConcurrentMap"
-      - "Phân nhóm đồng thời bằng groupingByConcurrent"
-      - "Ảnh hưởng của Collector phía sau đến phân nhóm đồng thời"
-      - "Thiết kế trạng thái tích lũy an toàn cho Collector đồng thời"
-      - "Kiểm tra tranh chấp khóa, tính đúng và chi phí đồng bộ"
-  - level1: "Hiệu năng và bộ nhớ"
-    level2:
-      - "Hiểu pipeline fusion, tính lười và chi phí tạo đối tượng"
-      - "Đẩy phép lọc và dừng sớm lên vị trí phù hợp"
-      - "Giảm boxing và unboxing bằng Stream nguyên thủy"
-      - "Ước lượng bộ nhớ của sorted, distinct, groupingBy và collect"
-      - "Xử lý dữ liệu lớn theo dòng và giới hạn kích thước kết quả"
-      - "Chọn flatMap hoặc mapMulti theo dữ liệu và phép đo"
-      - "Tránh duyệt nguồn nhiều lần và thiết kế tổng hợp trong một lượt"
-      - "Đo hiệu năng bằng JMH: warmup, fork và chống loại bỏ mã"
-      - "So sánh vòng lặp, Stream tuần tự và Stream song song công bằng"
-      - "Phân tích cấp phát, GC và nghẽn xử lý của pipeline"
-  - level1: "Ngoại lệ và tính an toàn"
-    level2:
-      - "Lan truyền ngoại lệ từ nguồn, hàm ánh xạ và phép toán kết thúc"
-      - "Xử lý checked exception trong lambda của Stream"
-      - "Thiết kế kết quả thành công hoặc lỗi cho từng phần tử"
-      - "Chọn dừng khi có lỗi hoặc thu thập lỗi cùng kết quả"
-      - "Tránh nuốt ngoại lệ và giữ nguyên nguyên nhân gốc"
-      - "Xử lý thay đổi nguồn và ConcurrentModificationException"
-      - "Giới hạn tác dụng phụ và tình trạng hoàn tất một phần"
-      - "Nhận diện thao tác nguy hiểm khi xử lý song song"
-      - "Tách các bước gọi dịch vụ và ghi dữ liệu khỏi phép biến đổi thuần"
-  - level1: "Gỡ lỗi và kiểm thử pipeline"
-    level2:
-      - "Đọc pipeline theo kiểu dữ liệu và hình dạng dữ liệu qua từng bước"
-      - "Tách pipeline dài thành các bước có tên và hợp đồng rõ ràng"
-      - "Dùng breakpoint và peek để quan sát với giới hạn tối ưu hóa"
-      - "Kiểm thử nguồn rỗng, một phần tử, trùng lặp và null"
-      - "Kiểm thử thứ tự, phần tử cực trị và kết quả Optional"
-      - "Kiểm thử tính kết hợp của reduce và Collector"
-      - "Đối chiếu kết quả tuần tự và song song"
-      - "Kiểm thử đóng tài nguyên khi dừng sớm hoặc có ngoại lệ"
-      - "Kiểm thử tính chất và tạo dữ liệu ngẫu nhiên có thể tái lập"
-  - level1: "Stream Gatherer"
-    level2:
-      - "Vai trò của gather và Gatherer trong JDK hỗ trợ"
-      - "Phân biệt Gatherer với map, mapMulti và Collector"
-      - "Chia cửa sổ cố định bằng Gatherers.windowFixed"
-      - "Tạo cửa sổ trượt bằng Gatherers.windowSliding"
-      - "Tích lũy và phát trạng thái bằng Gatherers.scan"
-      - "Gộp dữ liệu bằng Gatherers.fold"
-      - "Ánh xạ đồng thời có giới hạn bằng Gatherers.mapConcurrent"
-      - "Kết hợp Gatherer bằng andThen"
-      - "Xử lý thứ tự, nguồn vô hạn và dừng sớm khi dùng Gatherer"
-  - level1: "Xây dựng Gatherer tùy biến"
-    level2:
-      - "Hợp đồng initializer, integrator, combiner và finisher"
-      - "Quản lý trạng thái riêng cho mỗi phân đoạn xử lý"
-      - "Phát kết quả qua Downstream.push và xử lý tín hiệu từ chối"
-      - "Phân biệt Integrator thông thường và Integrator.ofGreedy"
-      - "Tạo Gatherer tuần tự bằng Gatherer.ofSequential"
-      - "Thiết kế Gatherer có combiner cho xử lý song song"
-      - "Xử lý phần dữ liệu còn lại bằng finisher"
-      - "Xây dựng toán tử gộp phần tử liên tiếp theo khóa"
-      - "Kiểm thử số lượng đầu ra, tính lười, dừng sớm và ghép trạng thái"
-  - level1: "Khả năng tương thích JDK"
-    level2:
-      - "Bản đồ API nền tảng của Stream trong Java 8"
-      - "Các bổ sung Java 9: ofNullable, iterate, takeWhile và dropWhile"
-      - "Collector không sửa đổi được từ Java 10"
-      - "Kết hợp Collector bằng teeing từ Java 12"
-      - "Stream.toList và mapMulti từ Java 16"
-      - "Phân biệt Gatherer thử nghiệm và API chính thức từ Java 24"
-      - "Xác định JDK tối thiểu và chọn cách triển khai tương thích"
-      - "Rà soát ngữ nghĩa kết quả khi nâng JDK hoặc thay phép toán"
-  - level1: "Mẫu xử lý dữ liệu thực tế"
-    level2:
-      - "Làm sạch, chuẩn hóa và loại dữ liệu không hợp lệ"
-      - "Lập chỉ mục và phát hiện bản ghi trùng theo khóa nghiệp vụ"
-      - "Tổng hợp đơn hàng theo khách hàng và khoảng thời gian"
-      - "Tạo bảng tần suất từ và thống kê văn bản Unicode"
-      - "Kết hợp dữ liệu qua chỉ mục Map thay cho lặp lồng tốn kém"
-      - "Chọn top N toàn cục và top N theo nhóm"
-      - "Phân trang dữ liệu trong bộ nhớ và giới hạn của skip, limit"
-      - "Tạo histogram và phân khoảng giá trị"
-      - "Phân tích tệp log theo dòng với chính sách xử lý lỗi rõ ràng"
-      - "Tính chỉ số theo cửa sổ với Gatherer"
-  - level1: "Bài tập nền tảng và trung cấp"
-    level2:
-      - "Chuyển vòng lặp lọc, ánh xạ và tính tổng thành pipeline"
-      - "Xử lý danh sách sinh viên với nhiều tiêu chí sắp xếp"
-      - "Làm phẳng danh sách đơn hàng và chi tiết sản phẩm"
-      - "Phân biệt kết quả giữa filter, takeWhile và dropWhile"
-      - "Thiết kế Map với khóa trùng và thứ tự đầu ra xác định"
-      - "Lập báo cáo nhóm bằng Collector nhiều tầng"
-      - "Viết phép reduce đúng hợp đồng và tìm phản ví dụ sai"
-      - "Xử lý nguồn rỗng, null và kết quả tìm kiếm vắng mặt"
-  - level1: "Bài tập nâng cao và dự án"
-    level2:
-      - "Xây dựng bộ phân tích tệp lớn với đóng tài nguyên đúng vòng đời"
-      - "Viết Collector tùy biến để tổng hợp nhiều chỉ số"
-      - "Thiết kế Spliterator cho nguồn dữ liệu chia theo lô"
-      - "Viết Gatherer xử lý nhóm liên tiếp và cửa sổ dữ liệu"
-      - "Sửa pipeline song song có lỗi trạng thái dùng chung"
-      - "Đo và giải thích hiệu năng của ba cách xử lý cùng bài toán"
-      - "Xây dựng báo cáo bán hàng với kiểm thử tính đúng và thứ tự"
-      - "Rà soát dự án theo hợp đồng API, khả năng bảo trì và tài nguyên"
+- level1: Stream API Overview
+  level2:
+  - What the Stream API Is and What Problems It Solves
+  - Distinguishing Stream, Collection, Iterator, and I/O Streams
+  - The Data Source, Intermediate Operation, and Terminal Operation Model
+  - Writing Your First Pipeline with filter, map, and collect
+  - Choosing Between Loops and Streams Based on the Problem
+  - Distinguishing Sequential Streams, Parallel Streams, and Reactive Programming
+  - Reading API Signatures and java.util.stream Documentation
+- level1: Pipeline Contracts and Lifecycle
+  level2:
+  - Laziness and When a Pipeline Actually Executes
+  - Single-Use Semantics and Stream Reuse Exceptions
+  - Distinguishing Stateless and Stateful Operations
+  - Short-Circuiting Terminal Operations and Early Termination
+  - Encounter Order and Ordering Guarantees
+  - 'Non-Interference: Never Modifying the Source During Processing'
+  - Stateless Behavioral Functions, Side Effects, and Result Visibility
+  - Consumption Lifecycle, Closing Streams, and Designing Stream Suppliers
+- level1: Functional Interfaces and Types
+  level2:
+  - Using Predicate, Function, and Consumer in Pipelines
+  - Using Supplier, BiFunction, and BinaryOperator in Their Proper Roles
+  - Lambdas and Method References for Stream Operations
+  - Type Inference, Generics, and Resolving Pipeline Compilation Errors
+  - Composing Predicates and Functions to Express Processing Rules
+  - Captured Variables and the Effectively Final Requirement
+  - Using Comparator for Sorting and Extrema Selection
+  - Designing Pure, Easily Testable Mapping Functions
+- level1: Creating Streams from Existing Data
+  level2:
+  - Creating Streams from Collections with stream and parallelStream
+  - Creating Streams from Arrays with Arrays.stream
+  - Creating Streams with Stream.of, Stream.empty, and Stream.ofNullable
+  - Building Sources Incrementally with Stream.Builder
+  - Creating Streams from Map Keys, Values, and Entries
+  - Converting Optional to Stream with Optional.stream
+  - Concatenating Sources with Stream.concat and Managing Deep Chains
+  - Creating IntStreams from String.chars and String.codePoints
+  - Converting Iterable, Iterator, and Spliterator into Streams
+- level1: Numeric Ranges and Infinite Streams
+  level2:
+  - Generating Numeric Ranges with range and rangeClosed
+  - Creating Sources with Stream.generate and Supplier
+  - Generating Sequences with Stream.iterate and a State Function
+  - Creating Bounded Sequences with Three-Argument Stream.iterate
+  - Combining Infinite Sources with limit, takeWhile, and Short-Circuiting Ops
+  - Recognizing Pipelines That Never Terminate on Infinite Sources
+  - Generating Sequences for Simulation and Reproducible Testing
+- level1: Filtering and Transforming Elements
+  level2:
+  - Filtering Data with filter and Combined Predicates
+  - Transforming Elements with map and Multi-Step Mappings
+  - Flattening Nested Structures with flatMap
+  - Mapping Zero, One, or Many Elements with mapMulti
+  - Comparing flatMap and mapMulti by Contract and Usage
+  - Flattening Optional Values and Dropping Empty Results
+  - Converting Between Object Streams and Primitive Streams
+  - Handling Null Elements and Null Mapping Results
+  - Preserving Parent Context When Flattening Parent-Child Relationships
+- level1: Ordering, Deduplication, and Slicing
+  level2:
+  - Removing Duplicates with distinct Using equals and hashCode
+  - Sorting in Natural Order with sorted
+  - Multi-Criteria Sorting with Comparator
+  - Slicing Data with skip and limit
+  - Taking Matching Prefixes with takeWhile
+  - Dropping Matching Prefixes with dropWhile
+  - Distinguishing filter from takeWhile and dropWhile
+  - Relaxing Ordering Constraints with unordered
+  - Impact of Operation Order on Results and Execution Cost
+- level1: Traversal, Searching, and Matching
+  level2:
+  - Counting Elements with count and Traversal-Skipping Optimizations
+  - Finding Extrema with min and max
+  - Finding Elements with findFirst and findAny
+  - Testing Conditions with anyMatch, allMatch, and noneMatch
+  - Understanding Matching Results on Empty Streams
+  - Iterating Results with forEach and forEachOrdered
+  - Converting Results to Arrays with toArray
+  - Inspecting Pipelines with peek and Limits of Side Effects
+  - Choosing Terminal Operations by Purpose and Early-Stop Requirements
+- level1: Primitive Streams
+  level2:
+  - The IntStream, LongStream, and DoubleStream Model
+  - Creating Primitive Streams from Arrays, Ranges, and Generators
+  - Mapping with mapToInt, mapToLong, and mapToDouble
+  - Flattening with flatMapToInt, flatMapToLong, and flatMapToDouble
+  - Using mapMulti on Primitive Streams
+  - Converting to Object Streams with boxed and mapToObj
+  - Widening Conversions with asLongStream and asDoubleStream
+  - Computing sum, average, min, max, and summaryStatistics
+  - Collecting Primitive Streams with Three-Argument collect
+- level1: Numeric Aggregation Precision
+  level2:
+  - Handling Sums and Averages on Empty Sources
+  - Integer Overflow in Sums and Choosing Appropriate Types
+  - Floating-Point Error and Addition Order in Reductions
+  - NaN, Infinity, and Signed Zero in DoubleStream
+  - Aggregating BigDecimal via reduce with Explicit Rounding Rules
+  - Preferring summaryStatistics Over Multiple Source Passes
+  - Verifying Numeric Accuracy When Switching to Parallel Streams
+- level1: Optional in Stream Results
+  level2:
+  - Handling Optional Returned by findFirst, findAny, min, max, and reduce
+  - Using OptionalInt, OptionalLong, and OptionalDouble
+  - Providing Defaults with orElse and orElseGet
+  - Transforming and Filtering Results with map, flatMap, and filter
+  - Handling Absent Results with ifPresent and orElseThrow
+  - Designing Return Contracts for Empty Sources and Null Elements
+  - Chaining Search Results into Subsequent Pipelines
+- level1: Reduction with reduce
+  level2:
+  - Data Reduction Mental Model and When to Choose reduce
+  - Using reduce Without an Identity Value
+  - Using reduce with Identity and Accumulator
+  - Using Three-Argument reduce to Change Result Types
+  - Associativity and Identity Elements in Reductions
+  - Compatibility Between Accumulator and Combiner
+  - Why You Must Not Use a Mutable Container as the Identity in reduce
+  - Reducing Strings, Value Objects, and Aggregate Results
+  - Testing Reductions on Empty Sources and Parallel Pipelines
+- level1: collect Mechanics and Collectors
+  level2:
+  - Distinguishing Immutable Reduction from Mutable Container Reduction
+  - Using collect with Supplier, Accumulator, and Combiner
+  - Supplier, Accumulator, Combiner, and Finisher in Collector
+  - Reading Collector<T, A, R> and Intermediate Accumulation Types
+  - IDENTITY_FINISH, UNORDERED, and CONCURRENT Characteristics
+  - Identity, Associativity, and Equivalence Contracts of Collector
+  - Creating Custom Collectors with Collector.of
+  - Implementing Collectors with Accumulator State and Finisher Steps
+  - Testing Collectors When Combining Partial Results
+- level1: Collecting into Collections
+  level2:
+  - Collecting into Lists with Collectors.toList
+  - Collecting with Stream.toList vs. Collector Contracts
+  - Collecting into Sets and Deduplication Semantics
+  - Choosing Concrete Container Types with Collectors.toCollection
+  - Preserving Encounter Order with ArrayList and LinkedHashSet
+  - Collecting in Sorted Order with TreeSet
+  - Using toUnmodifiableList and toUnmodifiableSet
+  - Comparing Mutability, Ordering, and Null Policies of Collected Results
+- level1: Collecting into Maps
+  level2:
+  - Converting Streams to Maps with Collectors.toMap
+  - Handling Duplicate Keys with Merge Functions
+  - Choosing First-Wins, Last-Wins, or Value-Merging Rules
+  - Selecting Map Implementations via mapFactory
+  - Preserving Key Order with LinkedHashMap and Sorting with TreeMap
+  - Designing Policies for Null Keys and Null Values
+  - Creating Unmodifiable Maps with toUnmodifiableMap
+  - Building Lookup Indexes from Object Lists
+  - Checking Associativity and Order Sensitivity in Merge Functions
+- level1: Grouping and Partitioning
+  level2:
+  - Grouping Data with Collectors.groupingBy
+  - Choosing the Map Type and Downstream Collector in groupingBy
+  - Multi-Level Grouping with Nested Keys
+  - Grouping by Composite Keys Using Value Objects
+  - Partitioning by Predicate with partitioningBy
+  - Combining partitioningBy with Downstream Collectors
+  - Handling Null Grouping Keys and Empty Partitions
+  - Distinguishing groupingBy, partitioningBy, and toMap
+  - Preserving Group Order and Element Order Within Groups
+- level1: Downstream Collectors and Aggregations
+  level2:
+  - Counting and Summing per Group with counting and summing
+  - Computing Averages and Statistics with averaging and summarizing
+  - Finding Group Extrema with minBy and maxBy
+  - Transforming Collector Inputs with mapping
+  - Flattening Collector Inputs with flatMapping
+  - Filtering Within Groups with filtering
+  - Reducing Within Groups with reducing
+  - Post-Processing Results with collectingAndThen
+  - Combining Two Collectors with teeing
+  - Joining Strings with Delimiters, Prefixes, and Suffixes
+  - Building Multi-Metric Reports and Immutable Aggregate Results
+- level1: I/O Sources and Resource Management
+  level2:
+  - Reading Text Lines with Files.lines and BufferedReader.lines
+  - Listing and Traversing Directories with Files.list, Files.walk, and Files.find
+  - Defining Ownership and Closing Responsibility for API-Returned Streams
+  - Closing Stream Resources with try-with-resources
+  - Registering Cleanup Handlers with onClose
+  - onClose Execution Order and Suppressed Exceptions
+  - Managing Inner Stream Lifecycles in flatMap and mapMulti
+  - Closing Resources on Early Termination or Pipeline Exceptions
+  - Avoiding Leaking Open Resources When Returning or Concatenating Streams
+- level1: Spliterator and Custom Sources
+  level2:
+  - Role of Spliterator in Traversing and Splitting Sources
+  - Implementing tryAdvance and forEachRemaining
+  - Splitting Sources with trySplit and Estimating Size with estimateSize
+  - ORDERED, DISTINCT, SORTED, and NONNULL Characteristics
+  - SIZED, SUBSIZED, IMMUTABLE, and CONCURRENT Characteristics
+  - Late Binding, Mutable Sources, and Fail-Fast Limits
+  - Creating Streams via StreamSupport with a Direct Spliterator
+  - Creating Streams via StreamSupport with a Spliterator Supplier
+  - Building a Spliterator from an Iterator with Known or Unknown Size
+  - Verifying Data, Ordering, and Correctness Across Splits
+- level1: Parallel Stream Semantics
+  level2:
+  - Enabling Parallelism with parallelStream and parallel
+  - Switching Modes with sequential and Checking isParallel
+  - Understanding the Split, Process, and Combine Execution Model
+  - Impact of Source Size, Per-Element Cost, and Split Quality
+  - Result Ordering with findAny, findFirst, forEach, and forEachOrdered
+  - Parallel Costs of sorted, distinct, skip, limit, takeWhile, and dropWhile
+  - Shared Mutable State, Thread Confinement, and Thread Safety
+  - The Common ForkJoinPool, Blocking Tasks, and Pool Control Limits
+  - Avoiding Nested Parallelism and Choosing Where to Parallelize
+  - Converting Sequential Pipelines to Parallel While Preserving Semantics
+- level1: Concurrent Collection
+  level2:
+  - Distinguishing collect on Parallel Streams from Concurrent Collectors
+  - Conditions for Concurrent Collection Using CONCURRENT and UNORDERED
+  - Building ConcurrentMaps with Collectors.toConcurrentMap
+  - Concurrent Grouping with groupingByConcurrent
+  - Impact of Downstream Collectors on Concurrent Grouping
+  - Designing Thread-Safe Accumulator State for Concurrent Collectors
+  - Evaluating Lock Contention, Correctness, and Synchronization Overhead
+- level1: Performance and Memory
+  level2:
+  - Understanding Pipeline Fusion, Laziness, and Allocation Overhead
+  - Pushing Filters and Short-Circuiting Operations Earlier
+  - Reducing Boxing and Unboxing with Primitive Streams
+  - Estimating Memory Footprint of sorted, distinct, groupingBy, and collect
+  - Streaming Large Datasets and Bounding Output Sizes
+  - Choosing Between flatMap and mapMulti Using Data and Measurements
+  - Avoiding Multiple Source Passes via Single-Pass Aggregations
+  - 'Benchmarking with JMH: Warm-Up, Forking, and Dead-Code Elimination'
+  - Comparing Loops, Sequential Streams, and Parallel Streams Fairly
+  - Profiling Allocations, GC Pressure, and Pipeline Bottlenecks
+- level1: Exceptions and Safety
+  level2:
+  - Exception Propagation from Sources, Mappers, and Terminal Operations
+  - Handling Checked Exceptions Inside Stream Lambdas
+  - Modeling Per-Element Success or Failure Outcomes
+  - Choosing Fail-Fast Halting vs. Collecting Errors Alongside Results
+  - Avoiding Swallowing Exceptions and Preserving Root Causes
+  - Handling Source Mutation and ConcurrentModificationException
+  - Limiting Side Effects and Partial-Completion States
+  - Identifying Unsafe Operations Under Parallel Execution
+  - Separating Service Calls and Persistence from Pure Transformations
+- level1: Debugging and Testing Pipelines
+  level2:
+  - Tracing Element Types and Data Shapes Across Each Pipeline Stage
+  - Extracting Long Pipelines into Named Steps with Clear Contracts
+  - Using Breakpoints and peek Safely Within Optimization Limits
+  - Testing Empty, Single-Element, Duplicate, and Null Sources
+  - Testing Ordering, Extrema, and Optional Outcomes
+  - Testing Associativity of reduce and Collector Implementations
+  - Comparing Sequential and Parallel Pipeline Outputs
+  - Testing Resource Closure on Early Termination or Exceptions
+  - Property-Based Testing with Reproducible Random Datasets
+- level1: Stream Gatherers
+  level2:
+  - Role of gather and Gatherer in Supported JDKs
+  - Distinguishing Gatherer from map, mapMulti, and Collector
+  - Fixed-Size Windowing with Gatherers.windowFixed
+  - Sliding Windows with Gatherers.windowSliding
+  - Stateful Accumulation and Emission with Gatherers.scan
+  - Folding Data with Gatherers.fold
+  - Bounded Concurrent Mapping with Gatherers.mapConcurrent
+  - Composing Gatherers with andThen
+  - Handling Ordering, Infinite Sources, and Short-Circuiting with Gatherers
+- level1: Building Custom Gatherers
+  level2:
+  - Contracts of initializer, integrator, combiner, and finisher
+  - Managing Private State per Processing Partition
+  - Emitting Elements via Downstream.push and Handling Rejection Signals
+  - Distinguishing Standard Integrators from Integrator.ofGreedy
+  - Creating Sequential Gatherers with Gatherer.ofSequential
+  - Designing Gatherers with Combiners for Parallel Execution
+  - Flushing Remaining State in the finisher
+  - Building an Operator to Group Consecutive Elements by Key
+  - Testing Output Counts, Laziness, Short-Circuiting, and State Merging
+- level1: JDK Compatibility
+  level2:
+  - Baseline Stream API Map in Java 8
+  - 'Java 9 Additions: ofNullable, iterate, takeWhile, and dropWhile'
+  - Unmodifiable Collectors Introduced in Java 10
+  - Combining Collectors with teeing Since Java 12
+  - Stream.toList and mapMulti Since Java 16
+  - Distinguishing Preview Gatherers from Finalized APIs in Java 24
+  - Determining Minimum Supported JDKs and Compatible Implementations
+  - Auditing Result Semantics When Upgrading JDKs or Swapping Operations
+- level1: Real-World Data Processing Patterns
+  level2:
+  - Cleaning, Normalizing, and Filtering Invalid Records
+  - Indexing and Detecting Duplicate Records by Business Key
+  - Aggregating Orders by Customer and Time Window
+  - Building Word Frequency Tables and Unicode Text Statistics
+  - Joining Datasets via Map Indexes Instead of Costly Nested Loops
+  - Selecting Global Top-N and Per-Group Top-N
+  - In-Memory Pagination and Limits of skip and limit
+  - Generating Histograms and Value Buckets
+  - Analyzing Log Files Line by Line with Clear Error Policies
+  - Computing Windowed Metrics Using Gatherers
+- level1: Foundational and Intermediate Exercises
+  level2:
+  - Converting Filter-Map-Sum Loops into Stream Pipelines
+  - Sorting Student Records by Multiple Criteria
+  - Flattening Order Lists and Line-Item Details
+  - Comparing Outputs of filter, takeWhile, and dropWhile
+  - Building Maps with Duplicate Keys and Deterministic Output Order
+  - Building Grouped Reports with Multi-Level Collectors
+  - Writing Contract-Compliant reduce Calls and Finding Counterexamples
+  - Handling Empty Sources, Nulls, and Absent Search Results
+- level1: Advanced Exercises and Projects
+  level2:
+  - Building a Large-File Analyzer with Proper Resource Closure
+  - Writing a Custom Collector to Compute Multiple Metrics
+  - Designing a Spliterator for Batch-Chunked Data Sources
+  - Writing a Gatherer for Consecutive Grouping and Windowing
+  - Fixing a Parallel Pipeline with Shared-State Bugs
+  - Benchmarking and Explaining Three Implementations of the Same Task
+  - Building a Sales Report with Correctness and Ordering Tests
+  - Reviewing Projects Against API Contracts, Maintainability, and Resource Hygiene

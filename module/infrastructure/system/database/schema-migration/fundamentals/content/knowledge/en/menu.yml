@@ -1,0 +1,261 @@
+menu:
+- level1: Migration Overview
+  level2:
+  - What Schema Migration Is and Why Versioned Database Changes Matter
+  - Risks of Manual Edits and Schema Drift Across Environments
+  - Distinguishing Schema Changes, Data Migrations, and Seed Data
+  - Relationship Between Application Code, Schema Versions, and Releases
+  - State-Based vs. Ordered Change-Based Migration Approaches
+  - Core Migration Components and the Execution History Table
+  - Responsibilities of Developers, Operators, and Change Reviewers
+  - Scope Limits of Schema Migration vs. Backups, Sync, and Engine Migrations
+- level1: Versioning Model
+  level2:
+  - Identifying Migrations by Sequence Number or Timestamp Without Collisions
+  - Naming Conventions Communicating Intent, Scope, and Execution Order
+  - Distinguishing Versioned Migrations, Repeatable Migrations, and Changesets
+  - Immutability of Migrations Already Applied in Shared Environments
+  - Checksums and Detecting Post-Release Modification of Migration Scripts
+  - Splitting Large Changes into Small, Clearly Ordered Migrations
+  - Distinguishing Re-Run Safety, Idempotence, and Tool Execution Tracking
+  - Managing Alignment Between Application Versions and Bundled Migrations
+- level1: Execution Lifecycle
+  level2:
+  - Steps for Discovering, Ordering, Validating, and Applying Migrations
+  - Reconciling Pending Migrations Against Database Execution History
+  - Recording Success, Failure, and Partially Applied Migration States
+  - Tool-Level Coordination Locks to Prevent Concurrent Migration Runs
+  - Distinguishing Migration Coordinator Locks from Table and Transaction Locks
+  - Checking Schema State Before and After Upgrades
+  - Handling Missing, Out-of-Order, or Divergent Migrations Across Environments
+  - Detecting Schema Drift When Live Changes Bypass Migration History
+- level1: Team Workflow
+  level2:
+  - Storing Migrations with Source Code Using Project Directory Conventions
+  - Coordinating Multiple Branches Adding Migrations to the Same Schema
+  - Resolving Version Collisions Before Merging and Testing Execution Order
+  - Distinguishing Local Unshared Migrations from Shared-Environment Migrations
+  - Reviewing Changes for Structure, Data Impact, Runtime, and Recoverability
+  - Managing Emergency Database Hotfixes and Syncing Back to Mainline
+  - Documenting Owners, Business Purpose, and Deployment Preconditions
+  - Archiving or Squashing Old History While Preserving Upgrade Paths
+- level1: Designing Changes
+  level2:
+  - Analyzing Current and Target States of Both Schema and Data
+  - Classifying Additive, Breaking, and Resource-Intensive Changes
+  - Identifying Apps, Background Jobs, Reports, and Integrations Depending on Targets
+  - Defining Pre-Run Preconditions and Post-Run Verification Criteria
+  - Estimating Data Volume, Execution Time, Temp Space, and Lock Duration
+  - Separating Structural DDL, Data Backfills, and Constraint Tightening Steps
+  - Choosing Deployment Windows and Acceptable Disruption Limits
+  - Planning Halt, Resume, Roll-Forward, and Recovery Options Before Release
+- level1: Structural Changes
+  level2:
+  - Creating Tables, Adding Columns, and Choosing Compatible Data Types
+  - Adding Default Values and Assessing Row Updates or Table Rewrites
+  - Changing Data Types, Lengths, and Precision Without Data Loss
+  - Renaming or Dropping Tables, Columns, and Dependent Objects
+  - Adding NOT NULL After Cleaning Missing Data and Controlling New Writes
+  - Adding UNIQUE, CHECK, and Foreign Key Constraints After Violation Checks
+  - Creating, Modifying, or Dropping Indexes and Assessing Read/Write Impact
+  - Managing Dependent Views, Triggers, and Routines When Base Structures Change
+- level1: Application Compatibility
+  level2:
+  - Backward and Forward Compatibility Between App Code and Database Schema
+  - Mapping Compatibility Matrices Across Old Apps, New Apps, and Transitional Schemas
+  - Designing Additive Changes So Older App Versions Keep Reading and Writing
+  - Impact of ORMs, Entity Mappings, and Implicit SELECT * Column Queries
+  - Decoupling Schema Deployment from Feature Activation via Feature Flags
+  - Preserving Compatibility with Batch Jobs, Reporting Tools, and Data Consumers
+  - Ordering Database vs. Application Rollouts in Rolling Deployments
+  - Conditions for Rolling Back App Code After the Schema Has Upgraded
+- level1: Expand-Contract Pattern
+  level2:
+  - Expand, Transition, and Contract Phases of a Breaking Schema Change
+  - Adding New Structures While Keeping Existing Structures Active
+  - Choosing Dual-Write Strategies in Transition and Handling Partial Write Errors
+  - Backfilling Legacy Data While Live Application Traffic Continues
+  - Verifying Consistency Before Switching Read Paths to the New Structure
+  - Switching Write Paths, Monitoring Old Usage, and Removing Transition Code
+  - Contracting Only After Old Apps and All Consumers Stop Using Legacy Columns
+  - Applying Expand-Contract to Rename Columns or Change Data Representations
+- level1: Data Transformations
+  level2:
+  - Distinguishing Required Reference Data, Sample Seed Data, and Business Data
+  - Writing Transformations with Explicit Filters and Verifiable Outcomes
+  - Handling NULLs, Duplicates, Invalid Values, and Missing Mapping Rules
+  - Converting Formats, Business Codes, Time Zones, and Numbers Without Meaning Loss
+  - Preserving Primary/Foreign Keys and Transformation Order Across Tables
+  - Deciding Between Inline Migration SQL and Controlled Data-Migration Jobs
+  - Building Reconciliation Checks for Row Counts, Totals, and Invariants
+  - Retaining Recovery Snapshots When Transformations Are Irreversible
+- level1: Batched Backfills
+  level2:
+  - Risks of Single Full-Table Updates and Goals of Chunked Backfills
+  - Selecting Stable Pagination Keys, Record Ranges, and Processing Order
+  - Designing Short Transactions and Batch Sizes Matched to System Load
+  - Persisting Checkpoints to Pause and Resume Interrupted Backfills
+  - Making Batches Safe to Re-Run Without Overwriting Fresh App Writes
+  - Handling Newly Inserted or Concurrently Modified Rows During Backfills
+  - Throttling Pace by System Load, Lock Wait, WAL/Redo Volume, and Replica Lag
+  - Auditing Remaining Unmigrated Rows Before Concluding and Adding Constraints
+- level1: Transactions and Errors
+  level2:
+  - Migration Atomicity and Transaction Scopes Controlled by Tools vs. Engines
+  - Transactional DDL and Implicit Commits Across PostgreSQL and MySQL Versions
+  - Identifying Operations That Must Run Outside Transactions per Database Engine
+  - Impact of Long Transactions on Locks, Transaction Logs, and Recovery
+  - Determining Real State When Non-Transactional DDL Partially Fails
+  - Distinguishing Connection Errors, SQL Errors, Deadlocks, and Data Constraint Failures
+  - Retrying Only After Confirming Whether Partial Steps Completed or Are Safe to Re-Run
+  - Reconciling Migration History with Verified Database State After Incident Fixes
+- level1: Locks and Performance
+  level2:
+  - Row Locks, Table Locks, and Metadata Locks During Schema Changes
+  - Detecting Long Transactions, Blocking Sessions, and Lock Queues Before Migrating
+  - Impact of Index Creation, Type Changes, and Table Rewrites on Large Tables
+  - Evaluating Online DDL and Concurrent Index Creation by Engine and Version
+  - Setting lock_timeout and statement_timeout to Bound Blast Radius
+  - Monitoring CPU, I/O, Disk Headroom, Log Growth, and Replication Lag
+  - Choosing Maintenance Windows When Lock Needs Exceed Availability SLOs
+  - Aborting Long DDL Safely and Verifying State After Statement Cancellation
+- level1: Rollback and Recovery
+  level2:
+  - Distinguishing Transaction Rollbacks, Down Migrations, Roll-Forward, and Restores
+  - Choosing Roll-Forward vs. Rollback Based on App State, Data, and Downtime
+  - Limits of Rollback After Data Deletion, Type Narrowing, or Lossy Transforms
+  - Designing Reversible Operations and Pre-Checks Before Execution
+  - Preparing and Testing Backups Before High-Risk Migrations
+  - Point-in-Time Recovery (PITR) Concepts Alongside RPO and RTO Targets
+  - Coordinating App Rollbacks with Upgraded Existing Database Schemas
+  - Rehearsing Recovery Drills and Handling Writes Made After Backup Time
+- level1: Tool Selection
+  level2:
+  - Essential Capabilities of a Schema Migration Tool for Java Projects
+  - Comparing Flyway SQL Migrations with Liquibase Changelogs
+  - Evaluating Plain SQL vs. Declarative Formats and Engine-Specific Control
+  - Checking Database Support, Tool Versions, and Edition/License Feature Gates
+  - Comparing History Tracking, Checksum Verification, and Execution Locking
+  - Evaluating Rollback Features, Dry-Run SQL Generation, and Release Integration
+  - Choosing One Authoritative Tool per Schema to Avoid Conflicting Managers
+  - Clarifying What Tools Automate vs. What Teams Must Still Design and Test
+- level1: Flyway Fundamentals
+  level2:
+  - Configuring DataSources, Target Schemas, and Migration Locations
+  - Naming Conventions and Execution Order for Versioned SQL Migrations
+  - Repeatable Migrations, Checksums, and Re-Creatable Database Objects
+  - Role of the Schema History Table and info, validate, and migrate Commands
+  - Baselining Existing Databases and Limits When Certifying Initial Schemas
+  - Preventing Edits to Applied Scripts and Handling Out-of-Order Migrations
+  - Using repair Only After Investigating and Reconciling Live Database State
+  - Protecting Shared Environments from clean and Checking Undo Support
+- level1: Liquibase Fundamentals
+  level2:
+  - Organizing Root Changelogs, Included Files, and Ordered Changesets
+  - Identifying Changesets by id, author, and filepath for Stable History
+  - Choosing Formatted SQL vs. Declarative Changelogs for Your Project
+  - Roles of DATABASECHANGELOG, DATABASECHANGELOGLOCK, and Checksums
+  - Using Preconditions to Verify Assumptions and Handle Unmet Conditions
+  - Using Contexts, Labels, and Parameters While Preserving Env Consistency
+  - Validating Changelogs, Inspecting Generated SQL, and Applying Approved Changes
+  - Declaring Rollbacks, Tagging Milestones, and Testing Changeset Reversibility
+- level1: Java Integration
+  level2:
+  - Declaring Migration Libraries, JDBC Drivers, and Configs in Java Projects
+  - Packaging Migration Resources Inside Application Artifacts
+  - Running via Maven, Gradle, CLI, or Programmatic API per Deployment Model
+  - Integrating with Spring Boot and Running Migrations Before Serving Traffic
+  - Coordinating ORMs with Migrations Using Schema Validation Instead of Auto-DDL
+  - Separating Migration DataSource Credentials from Runtime App Accounts
+  - Coordinating Migrations During Multi-Instance Startup or Autoscaling
+  - Using Testcontainers or Isolated Databases to Test Migrations in Java
+- level1: Environment Management
+  level2:
+  - Running Identical Migration Content from Dev Through Testing to Production
+  - Separating Connection Params, Schema Names, and Secrets from Business Logic
+  - Controlling Placeholders to Prevent Unintended Structural Differences
+  - Keeping Engine Versions, Extensions, Collations, and Settings Consistent
+  - Separating Dev Sample Fixtures from Reference Data Needed Everywhere
+  - Bootstrapping Fresh Environments from Migration History and Verifying Parity
+  - Using Sanitized Representative Data When Rehearsing Upgrades
+  - Auditing Migration History and Detecting Manual Drift Across Environments
+- level1: Adopting Legacy Databases
+  level2:
+  - Inventorying Tables, Indexes, Constraints, and Dependencies in Existing DBs
+  - Diffing Live Schemas Across Environments Before Establishing a Baseline
+  - Selecting the Versioning Starting Point and Recording Accepted State
+  - Distinguishing Historical Baselines from Empty-DB Initial Migrations
+  - Ensuring Baselines Do Not Re-Run DDL Against Existing Objects
+  - Reconciling Environment Differences via Reviewed Migrations Instead of History Hacks
+  - Testing Both Clean-Creation Paths and Upgrades from Legacy Baselines
+  - Transitioning Change Ownership from Manual Edits to Migration Pipelines
+- level1: Testing Migrations
+  level2:
+  - Testing Fresh Database Creation Across the Entire Migration Chain
+  - Testing Upgrades from All Supported Versions Using Representative Data
+  - Verifying Data Types, Indexes, Constraints, and Invariants Post-Upgrade
+  - Testing Both Old and New App Versions Against Transitional Schema States
+  - Testing Empty Tables, NULLs, Duplicates, Boundary Values, and Bad Data
+  - Simulating Interruptions, Partial Execution, and Controlled Retries or Resumes
+  - Testing Down Migrations or Drilling Roll-Forward and Restore Paths
+  - Measuring Runtime and Lock Impact Against Production-Scale Data
+- level1: Verification in CI
+  level2:
+  - Checking Naming Conventions, Duplicate IDs, Syntax, and History Integrity
+  - Detecting Modified or Deleted Migrations That Were Already Released
+  - Spinning Up Isolated Engine-Matched Databases per CI Verification Run
+  - Automating Fresh-Build, Upgrade, and App Integration Tests in Pipelines
+  - Inspecting Planned SQL for Data Drops, Heavy Locks, or Irreversible Steps
+  - Verifying Post-Migration Schema and Data with Automated Assertions
+  - Packaging Verified Migrations Inside the Exact Deployable Artifact
+  - Archiving Check Evidence and Blocking Releases on Drift or Validation Errors
+- level1: Deployment in CD
+  level2:
+  - Choosing Dedicated Deployment Steps vs. Startup-Time Migration Execution
+  - Designating a Single Migration Executor and Serializing Concurrent Deploys
+  - Verifying Connectivity, Permissions, Source Versions, Backups, and Headroom First
+  - Sequencing Schema Expand, App Rollout, Data Backfill, and Contract Phases
+  - Distinguishing Pipeline Runner Time from DB Lock Wait and DDL Execution Time
+  - Halting App Rollouts When Migrations Fail or End in Ambiguous States
+  - Resuming Deployment Steps Based on Verified History and Live DB State
+  - Monitoring Post-Release Signals and Deciding to Proceed, Pause, Roll Forward, or Restore
+- level1: Observability and Operations
+  level2:
+  - Logging Migration IDs, Artifact Versions, Environments, and Execution Outcomes
+  - Measuring Step Durations, Processed Row Counts, and Backfill Progress
+  - Tracking Lock Waits, App Errors, Resource Usage, and Replica Lag During Rollout
+  - Alerting on Failed Migrations, Long Runs, or History Divergence Across Envs
+  - Validating Critical Query Plans and Business Metrics After Schema Changes
+  - Storing Deployment Evidence Linked to Triggering Actor and Release
+  - Writing Operator Runbooks to Pause, Resume, Roll Forward, or Restore
+  - Updating Test Criteria and Operational Guardrails from Post-Incident Reviews
+- level1: Security and Governance
+  level2:
+  - Applying Least Privilege to Migration Accounts Scoped to Required Changes
+  - Separating Schema-Altering DDL Rights from Routine App Read/Write Accounts
+  - Managing Connection Secrets in Deployment Stores Instead of Source Code
+  - Checking Object Ownership and Grants After Creating or Replacing Tables
+  - Keeping Sensitive Data Out of Migration Scripts, Logs, and Seed Fixtures
+  - Governing Data-Deletion Migrations Under Retention Policies and Approvals
+  - Auditing Break-Glass Access and Reconciling Out-of-Band Changes into History
+  - Defining Per-Service Ownership When Multiple Services Share a DB or Schema
+- level1: Troubleshooting
+  level2:
+  - Investigating Checksum Mismatches While Preserving Applied Migration Evidence
+  - Resolving Version Collisions, Missing Scripts, and Out-of-Order Errors
+  - Clearing Stale Coordinator Locks After Verifying Zero Active Runners
+  - Diagnosing Permission Errors, Wrong Target Schemas, Connections, and Missing Objects
+  - Finding Root Causes of Timeouts, Deadlocks, and Blocking Transactions
+  - Recovering from Partially Applied Migrations When DDL Did Not Roll Back
+  - Resolving Schema Drift from Manual Hotfixes Without Hiding Discrepancies
+  - Avoiding Deleting History, Bypassing Validation, or Blindly Retrying Errors
+- level1: Hands-On Labs
+  level2:
+  - Bootstrap a Java Project with a Database Using Flyway or Liquibase
+  - Create Initial Business Tables, Indexes, and Reference Data via Migrations
+  - Add an App-Compatible Column, Backfill Data, and Apply NOT NULL Safely
+  - Change an Attribute Storage Layout via Expand-Contract and Test Old/New Apps
+  - Seed Violating Rows to Practice Pre-Checks, Failure Handling, and Resumption
+  - Simulate Lock Contention to Measure Wait Times and Test Safe Cancellation
+  - Configure CI Testing Fresh Builds, Upgrades, and Artifact Packaging Together
+  - Rehearse Roll-Forward or Restore Drills with Data Reconciliation and Acceptance Checks

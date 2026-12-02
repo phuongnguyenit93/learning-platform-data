@@ -1,0 +1,440 @@
+menu:
+- level1: Test Frameworks Overview
+  level2:
+  - What a test framework is and why it replaces manual check programs
+  - Distinguishing test cases, test methods, test classes, and test suites
+  - Role of a framework in discovering, executing, and aggregating test results
+  - Relationships among framework, runner, execution engine, and build tool
+  - Distinguishing test frameworks from assertion, mocking, and coverage tools
+  - How frameworks support unit, integration, and system testing
+  - Map of JUnit, TestNG, and specialized JVM test frameworks
+  - 'Required Java skills: annotations, exceptions, lambdas, reflection, and resource management'
+  - Learning path from your first test case to a maintainable test suite
+- level1: Framework Architecture
+  level2:
+  - 'Inversion of control: framework calls test code and lifecycle hooks'
+  - 'From source code to results: compilation, discovery, selection, execution, and reporting'
+  - Distinguishing discovery errors, setup failures, and assertion failures
+  - 'Execution tree: containers, test cases, and parameterized invocations'
+  - Passed, failed, skipped, and aborted states across frameworks
+  - 'JUnit Platform, Jupiter, and Vintage: responsibilities and coordination'
+  - 'Compile-time APIs, runtime engines, and launchers: why each component matters'
+  - TestNG model of suite, XML test, class, and method
+  - Boundary between framework mechanics and business rules under test
+- level1: Project Setup
+  level2:
+  - Organizing src/main/java, src/test/java, and src/test/resources
+  - Choosing framework versions for your JDK, build tool, and app platform
+  - Declaring JUnit Jupiter and separating compile-time from runtime dependencies
+  - Aligning JUnit components with a BOM and checking version conflicts
+  - Declaring TestNG and configuring its test runner
+  - Configuring a separate test JDK from the compile JDK when needed
+  - Managing framework config files and resources on the test classpath
+  - Creating a minimal test project and verifying build-tool test discovery
+  - Keeping test libraries out of production runtime dependencies
+- level1: Writing Your First Test
+  level2:
+  - Writing a Jupiter @Test method and defining the behavior to verify
+  - Jupiter method signature, visibility, and validity rules
+  - Structuring setup, execution, and verification with Arrange-Act-Assert
+  - Naming tests after behavior, input conditions, and expected outcomes
+  - Using @DisplayName and DisplayNameGenerator to clarify test intent
+  - Reading passed results, failure messages, and stack trace locations
+  - Introducing an intentional defect to confirm a test catches regressions
+  - Re-running a single test method and confirming repeatable outcomes
+- level1: Organizing Tests
+  level2:
+  - Grouping test classes by business component and responsibility boundaries
+  - Using @Nested to express test contexts and related scenarios
+  - Nested class lifecycles and setup relationships between outer and inner classes
+  - Reusing test contracts with Java interfaces and Jupiter default methods
+  - 'Test class inheritance: what is inherited and hidden coupling risks'
+  - Creating composed annotations to share @Test, @Tag, and extension config
+  - Separating shared test fixtures from case-specific conditions
+  - Organizing fast and slow tests with tags or separate source sets
+- level1: Jupiter Lifecycle
+  level2:
+  - Order of instance creation, setup, test execution, and teardown
+  - Per-test setup and teardown with @BeforeEach and @AfterEach
+  - Per-class setup and teardown with @BeforeAll and @AfterAll
+  - 'PER_METHOD vs. PER_CLASS: test instance count and state scope'
+  - Conditions for non-static lifecycle methods under PER_CLASS
+  - Lifecycle interaction with inheritance and @Nested classes
+  - Risks of relying on execution order across multiple same-level setup methods
+  - Accessing test name, tags, and class via TestInfo
+  - Handling exceptions in setup and ensuring teardown runs on failure
+  - Configuring the default lifecycle and keeping IDE and build consistent
+  - Distinguishing per-test, per-class, per-launcher-session, and per-JVM lifecycles
+- level1: Assertions
+  level2:
+  - Role of assertions and clear failure messages
+  - Checking values, nulls, booleans, and object identity with Jupiter Assertions
+  - Distinguishing assertEquals from assertSame and equals contract semantics
+  - Comparing floating-point numbers with tolerances to avoid flaky tests
+  - Asserting arrays, Iterables, and multiline strings
+  - Grouping independent assertions with assertAll to report all failures
+  - Testing exceptions with assertThrows, assertThrowsExactly, and assertDoesNotThrow
+  - Inspecting the message, cause, and state of returned exceptions
+  - Lazy failure messages via Supplier and explicit failures with fail
+  - Boundary between built-in assertions and dedicated assertion libraries
+- level1: Conditional Execution and Assumptions
+  level2:
+  - Distinguishing assertions, assumptions, and disabled tests
+  - Using assumeTrue, assumeFalse, and assumingThat in Jupiter
+  - Using @Disabled with clear reasons and re-enablement criteria
+  - Conditions based on operating system and runtime architecture
+  - Conditions based on JRE, JRE version ranges, and JVM configuration
+  - Conditions based on system properties and environment variables
+  - Custom conditions with @EnabledIf, @DisabledIf, and condition methods
+  - Tracking skipped tests to avoid false-green test suites
+- level1: Parameterized Tests
+  level2:
+  - When to use @ParameterizedTest instead of nearly identical test methods
+  - Supplying single values with @ValueSource and @EnumSource
+  - Testing null, empty, and blank inputs with appropriate sources
+  - Supplying multiple arguments with @CsvSource and handling delimiters
+  - 'Reading @CsvFileSource data: paths, encoding, and header rows'
+  - Generating arguments with @MethodSource and provider method rules
+  - Writing reusable @ArgumentsSource and ArgumentsProvider implementations
+  - Naming invocations to distinguish inputs and pinpoint failing data
+  - Combining multiple argument sources vs. Cartesian combinations
+  - Per-invocation lifecycle and handling empty argument sources
+  - Designing parameter tables around boundary values and invalid cases
+- level1: Argument Conversion and Aggregation
+  level2:
+  - Jupiter implicit type conversion rules for test parameters
+  - Distinguishing empty strings, nulls, and quotes in CSV inputs
+  - Converting enums, temporal types, and application value types
+  - Custom conversion with @ConvertWith and ArgumentConverter
+  - Using ArgumentsAccessor for multi-column data rows
+  - Aggregating multiple columns into objects with @AggregateWith and ArgumentsAggregator
+  - Distinguishing parameters from argument sources, aggregators, and ParameterResolver
+  - Diagnosing parameter count mismatches, type errors, and conversion failures
+- level1: Repeated and Dynamic Tests
+  level2:
+  - Using @RepeatedTest and RepetitionInfo to observe iterations
+  - Distinguishing repeated tests from failure retries
+  - State and setup lifecycle across each repetition
+  - Generating tests at runtime with @TestFactory and DynamicTest
+  - Grouping dynamic tests into trees with DynamicContainer
+  - 'Lifecycle limits: @BeforeEach and @AfterEach do not run per DynamicTest'
+  - Managing data, streams, and resources when generating dynamic tests
+  - Choosing standard, parameterized, repeated, or dynamic tests
+  - Assigning stable display names to dynamic tests for reproducibility
+- level1: Test Templates
+  level2:
+  - How test templates solve running the same contract across multiple contexts
+  - Creating @TestTemplate and TestTemplateInvocationContextProvider
+  - Providing display names, parameters, and extensions per template context
+  - Distinguishing TestTemplate from ParameterizedTest and TestFactory
+  - 'Class-level templates with @ClassTemplate: version requirements and use cases'
+  - 'Parameterized test classes with @ParameterizedClass: versions, API status, and lifecycle'
+  - Evaluating maintenance cost before building custom test-generation mechanisms
+- level1: Selecting and Grouping Tests
+  level2:
+  - Adding @Tag to classify tests by execution purpose
+  - Writing tag include and exclude expressions
+  - Selecting by package, class, method, and unique test identifier
+  - Distinguishing selectors from filters
+  - Creating Jupiter suites on the JUnit Platform with @Suite
+  - Using @SelectClasses, @SelectPackages, and suite filters
+  - Filtering by TestEngine when multiple engines coexist
+  - Distinguishing Platform suites from build-tool test task definitions
+  - Avoiding duplicate runs when executing both suites and member classes
+  - Verifying the selected test set before using configurations in CI
+- level1: Test Ordering and State
+  level2:
+  - Default framework ordering and why not to rely on observed order
+  - Ordering Jupiter methods with @TestMethodOrder and MethodOrderer
+  - Ordering test classes with @TestClassOrder and ClassOrderer when needed
+  - Checking test independence using seeded random ordering
+  - Relationship among execution order, PER_CLASS, and shared state
+  - Detecting tests that pass only when another test runs first
+  - Refactoring chained business steps into a scenario with explicit setup
+  - Limits of execution ordering across multiple threads or processes
+- level1: Timeouts and Async Testing
+  level2:
+  - Distinguishing timeouts for tests, build tasks, and JVM processes
+  - Checking execution duration with assertTimeout
+  - How assertTimeoutPreemptively differs in thread execution and interruption
+  - Using @Timeout and configuring Jupiter default timeout limits
+  - Impact of preemptive timeouts on ThreadLocal, transactions, and unclosed resources
+  - Awaiting Future or CompletableFuture with deadlines instead of fixed sleeps
+  - Verifying asynchronous work with bounded completion conditions
+  - Capturing thread dumps on hung tests and distinguishing slowness from deadlock
+  - Why framework timeouts do not replace performance testing tools
+- level1: Parallel Execution
+  level2:
+  - Distinguishing in-JVM concurrency from multi-JVM test forking
+  - Enabling and configuring Jupiter parallel execution via configuration parameters
+  - Choosing SAME_THREAD or CONCURRENT with @Execution
+  - Configuring fixed or dynamic thread counts by framework version
+  - Relationship among parallel execution, PER_CLASS lifecycle, and method ordering
+  - Locking shared resources with @ResourceLock and read/write modes
+  - Isolating test classes with @Isolated when exclusive access is required
+  - Protecting shared system properties, locales, timezones, files, and stdout
+  - Bounding total parallelism when the build tool also forks processes
+  - Detecting state leaks and reproducing concurrency-only failures
+  - Measuring execution time to weigh parallel speedups against contention
+- level1: Test Resources and Cleanup
+  level2:
+  - Creating temporary directories with @TempDir and defining their scope
+  - Temp directory cleanup policies and preserving evidence on failure
+  - Loading resources from the classpath instead of relying on working directories
+  - Closing streams, sockets, and executors on both pass and failure
+  - Restoring global state mutated during a test step
+  - Choosing non-conflicting filenames, directories, and ports for parallel runs
+  - Fixing clocks, random seeds, and test data for reproducibility
+  - Distinguishing per-test, per-class, per-session, and external resources
+  - Boundary between framework lifecycle management and test environment management
+- level1: Jupiter Extensions
+  level2:
+  - When to use an extension instead of a base class or helper utility
+  - Declarative registration with @ExtendWith and composed annotations
+  - Programmatic registration with @RegisterExtension at static or instance level
+  - Automatic extension discovery via ServiceLoader and activation flags
+  - Observing lifecycle via BeforeAllCallback, BeforeEachCallback, and counterparts
+  - Distinguishing callbacks around test execution from callbacks around test methods
+  - Controlling execution conditions with ExecutionCondition
+  - Intercepting test invocations with InvocationInterceptor
+  - Handling exceptions and observing test results via extension APIs
+  - Registration order, execution order, and extension wrapping semantics
+  - Distinguishing extension order from test method order
+- level1: Extension Context and Parameter Resolution
+  level2:
+  - Role of ExtensionContext and parent-child context hierarchy
+  - Storing scoped state with ExtensionContext.Store and Namespace
+  - Managing auto-closeable resources in Store per JUnit version contract
+  - Injecting parameters with ParameterResolver and supportsParameter checks
+  - Accessing parameter annotations and metadata via ParameterContext
+  - Resolving conflicts when multiple ParameterResolvers match a parameter
+  - TestInstanceFactory, TestInstancePostProcessor, and instance creation timing
+  - Reading configuration parameters so extensions avoid hardcoded settings
+  - Designing thread-safe extensions without out-of-scope mutable state
+  - Sharing session-scoped resources via Platform API when Jupiter lifecycles fall short
+- level1: Testing Extensions
+  level2:
+  - Designing dedicated sample test classes for each extension behavior
+  - Running verification tests with JUnit Platform Test Kit and EngineTestKit
+  - Asserting start, finish, skipped, and failed execution events
+  - Verifying callbacks and cleanup still run when setup or tests throw
+  - Checking isolation across multiple runs and execution contexts
+  - Verifying extensions with Nested, ParameterizedTest, and parallel execution
+  - Packaging extensions, documenting config, and defining supported version matrices
+- level1: JUnit Platform
+  level2:
+  - Using the Launcher API for programmatic test discovery and execution
+  - Building LauncherDiscoveryRequest with selectors, filters, and config parameters
+  - Inspecting TestPlan and distinguishing test vs. container TestIdentifiers
+  - Tracking results with TestExecutionListener and SummaryGeneratingListener
+  - Monitoring discovery errors with LauncherDiscoveryListener
+  - Managing LauncherSession and LauncherSessionListener lifecycles
+  - Registering engines, listeners, and services via ServiceLoader
+  - Controlling auto-registration with LauncherConfig when embedding the platform
+  - Configuring via junit-platform.properties, system properties, and launcher requests
+  - Determining configuration precedence and avoiding runner discrepancies
+- level1: Building a Custom TestEngine
+  level2:
+  - When a custom TestEngine is needed instead of a Jupiter extension
+  - Separating discovery and execution in the TestEngine contract
+  - Building stable TestDescriptor and UniqueId trees
+  - Handling selectors, filters, and mapping test source locations
+  - Emitting events in valid order via EngineExecutionListener
+  - Mapping passed, failed, aborted, and skipped outcomes
+  - Registering the engine and verifying behavior with EngineTestKit
+  - Evaluating compatibility with IDEs, suites, and build tools
+- level1: TestNG Fundamentals
+  level2:
+  - Writing a TestNG @Test and distinguishing imports from Jupiter
+  - Class-level @Test annotations and which methods become tests
+  - Setting names, descriptions, and enabled flags on test methods
+  - 'TestNG lifecycle levels: Suite, Test, Class, Groups, and Method'
+  - Distinguishing @BeforeTest from @BeforeMethod
+  - Execution order of @Before and @After across test class inheritance
+  - Using alwaysRun for teardown config and understanding its scope
+  - Asserting with TestNG Assert and soft assertions with SoftAssert.assertAll
+  - Checking exceptions with expectedExceptions and message regexes
+  - Interpreting TestNG pass, failure, skip, and configuration error statuses
+- level1: TestNG Data Provision
+  level2:
+  - Passing parameters from testng.xml with @Parameters
+  - Optional values with @Optional and parameter override precedence
+  - Providing test data via @DataProvider returning Object[][]
+  - Streaming data lazily with Iterator and managing backing resources
+  - Reusing DataProviders from external classes and provider method rules
+  - Selecting data dynamically using Method or ITestContext when truly needed
+  - Running DataProviders in parallel and isolating per-invocation state
+  - Creating multiple test instances with @Factory
+  - Combining @Factory with @DataProvider and separating instance vs. method data
+  - Diagnosing mismatched provider names, types, parameter counts, and data errors
+- level1: TestNG Suites and Dependencies
+  level2:
+  - 'testng.xml structure: suite, test, classes, methods, and packages'
+  - Selecting classes and methods with include and exclude
+  - Defining groups, selecting groups, and combining group expressions in TestNG
+  - Distinguishing priority from dependsOnMethods and dependsOnGroups
+  - Hard dependencies, soft dependencies, and the effect of alwaysRun
+  - Impact of upstream failures on dependent tests and SKIP status
+  - Detecting dependency cycles, missing targets, and brittle configurations
+  - Configuring preserve-order and its limits under parallel execution
+  - Combining multiple suites and managing unique names for reporting
+  - Choosing independent tests vs. dependent scenario chains as needed
+- level1: TestNG Parallel Execution
+  level2:
+  - 'Parallel modes: methods, tests, classes, and instances'
+  - Configuring thread-count vs. DataProvider thread pools
+  - invocationCount, threadPoolSize, and their scope of effect
+  - singleThreaded and isolating state within a test class
+  - 'timeOut and invocationTimeOut: per-invocation vs. total time limits'
+  - Instance state when multiple methods or invocations run concurrently
+  - Reproducing race conditions using thread IDs and input data
+  - Coordinating TestNG parallelism with build-tool JVM forks
+  - Cleaning up resources on timeouts, config failures, or skipped dependents
+- level1: TestNG Listeners and Extensions
+  level2:
+  - Distinguishing event listeners from end-of-run reporters
+  - Handling test lifecycle events with ITestListener
+  - Observing suites, execution, configuration, and invocations via listeners
+  - Registering listeners via @Listeners, XML, and ServiceLoader
+  - Transforming annotations with IAnnotationTransformer and valid registration
+  - Filtering methods with IMethodInterceptor and data with IDataProviderInterceptor
+  - Reading ITestContext and ITestResult to capture diagnostic evidence
+  - Generating reports with IReporter and Reporter.log
+  - Running TestNG programmatically via API to build custom runners
+  - Using bounded IRetryAnalyzer and preserving initial failure records
+  - Testing listeners and ensuring thread safety under parallel runs
+- level1: Gradle Integration
+  level2:
+  - Enabling JUnit Platform with useJUnitPlatform and selecting engines
+  - Running TestNG with useTestNG and configuring suite XML files
+  - Placing dependencies in testImplementation, testCompileOnly, and testRuntimeOnly
+  - Filtering classes or methods with --tests
+  - Filtering Jupiter tags or TestNG groups on the Test task
+  - Creating dedicated Test tasks and source sets for integration tests
+  - Sharing test configurations across modules while keeping per-module overrides
+  - Distinguishing maxParallelForks, forkEvery, and in-framework threads
+  - Passing system properties, environment variables, and JVM arguments
+  - Reading Gradle test logging, HTML reports, and XML results
+  - Understanding UP-TO-DATE checks, build cache, and forcing test reruns
+  - Distinguishing NO-SOURCE, no matching tests, and skipped tests
+- level1: Maven Integration
+  level2:
+  - Choosing Surefire and Failsafe versions compatible with your test framework
+  - Configuring JUnit Platform, Jupiter, and engines in Maven
+  - Configuring TestNG, groups, and suite XML by plugin version
+  - Class naming conventions, includes, and excludes during discovery
+  - Running a single class, method, or test subset via Maven flags
+  - Distinguishing Surefire for unit tests from Failsafe for integration-test and verify
+  - Managing BOMs, test dependency scope, and version conflicts
+  - Configuring forkCount, reuseForks, and JVM args for test processes
+  - Passing framework settings via plugin config, system properties, and config files
+  - Reading reports, handling no-tests-found, and preserving failure exit codes
+- level1: IDE and CLI Execution
+  level2:
+  - Running and debugging individual tests in an IDE with breakpoints
+  - IDE native test runners vs. delegating execution to Gradle or Maven
+  - Syncing JDK, classpath, working directory, and config across runners
+  - Running JUnit via Console Launcher on the classpath or module path
+  - Filtering tests and exporting results from the Console Launcher
+  - Running TestNG from the command line with testng.xml
+  - Passing arguments safely when Windows paths contain spaces
+  - Translating personal IDE run configs into reproducible build commands
+- level1: Ecosystem Integration
+  level2:
+  - Integrating assertion libraries while keeping framework boundaries clear
+  - Registering mocking extensions and managing mock lifecycles
+  - Role of SpringExtension and its interaction with the Jupiter lifecycle
+  - Plain Java tests vs. tests requiring a Spring ApplicationContext
+  - Using @SpringBootTest and test slices from a framework perspective
+  - Interaction among test transactions, execution threads, and timeouts
+  - Integrating external resource libraries via extensions or listeners
+  - Separating test lifecycle from container, mock service, and database config
+  - Interactions among test frameworks, coverage collectors, and JVM agents
+  - Verifying Java 21 support and version compatibility before combining tools
+- level1: Specialized JVM Test Frameworks
+  level2:
+  - Distinguishing example-based testing from property-based testing
+  - 'Role of jqwik: properties, arbitraries, seeds, and shrinking failing inputs'
+  - Relationship between the jqwik engine and the JUnit Platform
+  - 'Role of Cucumber: features, scenarios, step definitions, and runners'
+  - Distinguishing BDD specifications from JUnit or TestNG execution mechanics
+  - 'Role of Spock: specifications, feature methods, and data tables'
+  - Java and Groovy boundaries when using Spock in a JVM project
+  - Criteria for adopting specialized frameworks and cost of extra engines or languages
+  - Keeping filtering, reporting, and execution consistent across multiple frameworks
+- level1: Reporting and CI
+  level2:
+  - Distinguishing discovered, selected, executed, and per-invocation test counts
+  - Reading stack traces, setup errors, and multiple assertion failures in reports
+  - JUnit-style XML report format and differences across exporters
+  - Recording inputs, seeds, test names, and configs needed to reproduce failures
+  - Emitting diagnostic data with TestReporter and runner reporting hooks
+  - Collecting per-test logs and artifacts cleanly under parallel execution
+  - Preserving non-zero exit codes so CI pipelines reflect test failures
+  - Integrating test commands into CI with reproducible configurations
+  - Designing JDK, OS, and framework version matrices matching support scope
+  - Sharding test suites for parallel CI jobs without gaps or duplicates
+  - Controlled retries for flaky tests while preserving initial failure records
+  - Archiving reports on failure while keeping sensitive data out of logs
+- level1: Migration and Upgrades
+  level2:
+  - Identifying JUnit 3, JUnit 4, and Jupiter via base classes, imports, and annotations
+  - Assertion differences among JUnit 4, Jupiter, and TestNG
+  - Migrating @Before, @After, @BeforeClass, and @AfterClass to Jupiter lifecycle
+  - Migrating JUnit 4 expected exceptions and timeouts to Jupiter equivalents
+  - Migrating Runners, Rules, and MethodRules to Jupiter extensions
+  - Using JUnit Vintage as a temporary bridge and planning its removal
+  - Migrating Categories, suites, and filters to tags or Platform Suite
+  - 'Evaluating TestNG-to-Jupiter migration: data, dependencies, listeners, and parallelism'
+  - 'Upgrading JUnit 5 to JUnit 6: JDK requirements, API changes, and build tools'
+  - Comparing test counts, skipped tests, and reports before and after migration
+  - Migrating incrementally while running legacy and new suites side by side
+- level1: Troubleshooting
+  level2:
+  - 'No tests found: checking source roots, signatures, class names, and filters'
+  - Missing runtime engine or launcher despite successful test compilation
+  - Mixing org.junit.Test, org.junit.jupiter.api.Test, and org.testng.annotations.Test
+  - NoSuchMethodError or ClassNotFoundException from mismatched component versions
+  - Tests passing in the IDE but failing in Gradle, Maven, or CI
+  - ParameterResolutionException and argument sources mismatched with signatures
+  - 'Reflection or JPMS errors: identifying packages to open on the module path'
+  - Tests passing in isolation but failing when running the full suite
+  - Flaky failures appearing only under parallel runs or reordered execution
+  - Hung tests caused by background threads, unclosed resources, or unbounded waits
+  - Skipped tests from assumptions, environment conditions, dependencies, or config errors
+  - Duplicate test runs from overlapping suites, tasks, or discovery rules
+  - CI pipeline passing despite no tests running or ignored failures
+- level1: Test Design and Maintainability
+  level2:
+  - Choosing the behavioral unit so each test has one clear failure reason
+  - Keeping setup minimal and avoiding bloated shared fixtures
+  - Distinguishing helpful reuse from abstractions that obscure test readability
+  - Keeping tests independent of wall-clock time, run order, and uncontrolled randomness
+  - Avoiding coupling to implementation internals and excessive reflection
+  - Replacing deep test base hierarchies with helpers, composed annotations, or extensions
+  - Establishing naming, tag, group, and config conventions in large suites
+  - Tracking disabled tests, long-lived retries, and resource leaks
+  - Evaluating test frameworks on extensibility, ecosystem, and maintenance cost
+  - Reviewing tests for defect detection, diagnosability, and reproducibility
+- level1: Comprehensive Practice
+  level2:
+  - Building a Jupiter suite for a data processor with valid, boundary, and error cases
+  - Converting repetitive tests into named parameterized data tables
+  - Designing @Nested contexts and verifying lifecycle independence
+  - Writing a resource-managing extension and verifying cleanup on test failure
+  - Running a suite in parallel and diagnosing shared-resource contention
+  - Building a TestNG suite with DataProviders, groups, and a result listener
+  - Comparing the same business contract tested with Jupiter vs. TestNG
+  - Migrating a JUnit 4 suite to Jupiter and reconciling executed test counts
+  - Creating unified Gradle and Maven commands for local machines and CI
+  - Reproducing and diagnosing missing-engine, bad-filter, and lifecycle bugs
+  - Finishing a sample project with run docs, configuration, and test reports
+- level1: Quick Reference
+  level2:
+  - Jupiter annotations table by purpose and applicability
+  - TestNG annotations table by lifecycle level and data source
+  - 'Comparison matrix of lifecycle, parameters, groups, and extensions: Jupiter vs. TestNG'
+  - Decision guide for standard, parameterized, repeated, dynamic, or template tests
+  - Checklist of config files, file locations, and precedence rules
+  - Checklist for project setup, enabling parallelism, and CI integration
+  - Looking up version-accurate docs, release notes, and API status

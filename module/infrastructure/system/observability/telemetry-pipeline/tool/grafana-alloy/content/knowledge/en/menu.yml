@@ -1,0 +1,392 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Grafana Alloy and Which Telemetry Collection Problems It Solves
+  - Alloy's Position Between Applications, Storage Backends, and Grafana
+  - 'Four Signal Types: Metrics, Logs, Traces, and Profiles'
+  - Distinguishing Collection, Processing, Transport, Storage, and Visualization
+  - Relationship Between Alloy, OpenTelemetry Collector, and Prometheus
+  - 'Destinations: Mimir, Loki, Tempo, Pyroscope, and Compatible Backends'
+  - Pull vs. Push Models in an Observability Pipeline
+  - 'Core Terminology: Component, Target, Receiver, Processor, and Exporter'
+  - Learning Path and Prerequisites in HTTP, Linux, Docker, and Kubernetes
+- level1: Installation and Startup
+  level2:
+  - Choosing the Right Version, Platform, and CPU Architecture
+  - Installing Alloy on Linux and Managing with systemd
+  - Installing Alloy on Windows and Configuring a Windows Service
+  - Installing Alloy on macOS and Running as a Service
+  - Running Alloy from a Standalone Binary
+  - Running Alloy with Docker or Podman
+  - Config Directory Structure, Data Directories, and Permissions
+  - Using alloy run, CLI Flags, and Environment Variables
+  - Checking Version, Starting, Stopping, and Reading Service Logs
+- level1: First Pipeline
+  level2:
+  - Setting Up a Local Alloy Sandbox and Backend Stack
+  - Collecting Alloy's Self-Metrics and Sending to Prometheus
+  - Tailing a Log File and Forwarding to Loki
+  - Receiving Test OTLP Traces and Forwarding to Tempo
+  - Opening the Alloy UI and Tracing Data Flows
+  - Verifying End-to-End Delivery by Querying Backends
+  - Distinguishing Startup Errors, Connection Errors, and Missing Source Data
+- level1: Configuration Syntax
+  level2:
+  - .alloy Files, UTF-8 Encoding, and Loading a Config Directory
+  - Blocks, Attributes, Component Labels, and Nested Blocks
+  - Identifier Rules, Comments, and Configuration Formatting
+  - Standard Strings, Raw Strings, and Escape Sequences
+  - Numbers, Booleans, Nulls, and Type Conversions
+  - Lists, Objects, and Element Access
+  - Representing Durations, Sizes, and Schema-Specific Values
+  - Alloy Syntax vs. Collector YAML vs. Helm YAML
+  - Formatting and Validating Configs with alloy fmt and alloy validate
+- level1: Expressions and Standard Library
+  level2:
+  - Referencing Component Outputs via exports
+  - Arithmetic, Comparison, Logical, and Conditional Expressions
+  - Calling Functions and Checking Input Types
+  - Reading Environment Variables with sys.env
+  - Reading Files and Using local.file for Dynamic Reloads
+  - Manipulating Strings, Lists, and Objects with the Standard Library
+  - Decoding JSON and Extracting Values with json_path
+  - Fallback Values, Nulls, and coalesce in Configuration
+  - Handling Secrets and Limits of Secret Masking
+- level1: Component Model
+  level2:
+  - Distinguishing Arguments, Exports, and Flowing Telemetry Data
+  - Component Labels and Running Multiple Instances of the Same Type
+  - Wiring prometheus, loki, otelcol, and pyroscope Components by Type
+  - Using forward_to, receiver, input, and output Across Component Families
+  - Configuration Dependency Graph and Expression Evaluation Order
+  - Component Lifecycle During Startup, Reload, and Shutdown
+  - Fan-Out, Fan-In, and Routing Telemetry to Multiple Destinations
+  - Component Health Status and Limits of the healthy Signal
+- level1: Reusable Configuration
+  level2:
+  - Separating Collection Sources, Processing, and Destinations
+  - Declaring Custom Components with declare
+  - Designing Inputs with argument Blocks and Default Values
+  - Exposing Outputs via export and Managing Naming Scope
+  - Organizing Shared Modules Across Multiple Services
+  - Importing Modules with import.file, import.string, import.git, and import.http
+  - Pinning Module Versions and Controlling Remote Config Sources
+  - Instantiating Dynamic Components with foreach and Experimental Limits
+  - Naming Conventions and Avoiding Cross-Pipeline Conflicts
+- level1: Target Discovery
+  level2:
+  - Targets as Label Sets Describing Telemetry Sources
+  - Static Target Declarations vs. Dynamic Service Discovery
+  - Reading Target Lists with discovery.file and discovery.http
+  - DNS and Consul Service Discovery
+  - Discovering Containers with discovery.docker
+  - Discovering Kubernetes Pods, Services, Endpoints, and Nodes
+  - Scoping Kubernetes Discovery by Namespace, Selector, and API Filters
+  - Discovering AWS, Azure, and Google Cloud Infrastructure as Needed
+  - Discovering OS Processes with discovery.process for Profiling
+  - Refresh Intervals, API Errors, and Disappearing Targets
+- level1: Labels and Relabeling
+  level2:
+  - Target Labels vs. Metric Sample Labels vs. Resource Attributes
+  - Roles of __address__, __meta_*, __tmp*, and Internal Labels
+  - Filtering and Normalizing Targets with discovery.relabel
+  - Using source_labels, separator, regex, replacement, and target_label
+  - Selecting Targets with keep, drop, keepequal, and dropequal
+  - Renaming and Filtering Labels with replace, labelmap, labelkeep, and labeldrop
+  - Distinguishing discovery.relabel, prometheus.relabel, and loki.relabel
+  - Designing service, environment, cluster, namespace, and instance Labels
+  - Risks of Cardinality Explosion and Lost Identity After Relabeling
+- level1: Collecting Metrics
+  level2:
+  - Prometheus Data Model and What Uniquely Identifies a Time Series
+  - Scraping Endpoints with prometheus.scrape
+  - Configuring Metrics Path, Scheme, Parameters, and Authentication
+  - Scrape Interval, Timeout, and Collection Time Budgets
+  - Counters, Gauges, Histograms, and Summaries in Scraped Data
+  - Classic Histograms, Native Histograms, and Compatibility
+  - Controlling job, instance, honor_labels, and Timestamps
+  - Enforcing Sample Limits, Target Limits, and Scrape Size Limits
+  - Filtering Metrics Before Delivery with prometheus.relabel
+  - Ingesting Prometheus Remote Write via prometheus.receive_http
+  - Diagnosing up, Scrape Duration, and Scrape Failure Causes
+- level1: Integrating Exporters
+  level2:
+  - Embedded Exporters vs. Standalone Exporters vs. App Endpoints
+  - Collecting Linux Host Metrics with prometheus.exporter.unix
+  - Collecting Windows Metrics with prometheus.exporter.windows
+  - Collecting Container Metrics with prometheus.exporter.cadvisor
+  - Monitoring Processes with prometheus.exporter.process
+  - Probing HTTP, TCP, and DNS with prometheus.exporter.blackbox
+  - Integrating MySQL, PostgreSQL, Redis, and Kafka Exporters
+  - Collecting SNMP Devices and Ingesting StatsD Metrics
+  - Integrating CloudWatch, Azure Monitor, and Google Cloud via APIs
+  - Collecting database_observability vs. Standard Metrics Exporters
+- level1: Shipping Metrics
+  level2:
+  - Designing Delivery Pipelines with prometheus.remote_write
+  - Targeting Prometheus, Mimir, or Grafana Cloud Endpoints
+  - Role of the Write-Ahead Log in Metric Delivery
+  - WAL Storage Location, Persistence, and Recovery
+  - Batching, Queues, Shards, and Send Rate Limits
+  - Timeouts, Retries, Backoff, and HTTP 429 Responses
+  - Per-Endpoint external_labels and write_relabel_config
+  - Multi-Destination Writes and Blast-Radius Isolation
+  - Replica Identifiers and Deduplication on Compatible Backends
+  - Monitoring Backlogs, Stale Samples, and Out-of-Order Errors
+- level1: Collecting Logs
+  level2:
+  - Log Sources, Log Lines, Timestamps, and Stream Label Sets
+  - Tailing Files with loki.source.file
+  - Discovering Files with file_match and local.file_match
+  - Read Positions, tail_from_end, and Resuming After Restarts
+  - Log Rotation, Truncation, Compressed Files, and Path Changes
+  - Collecting journald Logs with loki.source.journal
+  - Collecting Windows Event Logs with loki.source.windowsevent
+  - Collecting Container Logs with loki.source.docker
+  - Reading Pod Logs via Kubernetes API vs. Node Log Files
+  - Ingesting Syslog and the Loki Push API
+  - Collecting Kubernetes Events, Kafka, and Cloud Log Sources
+  - Choosing loki.source.* vs. otelcol.receiver.filelog by Pipeline
+- level1: Processing Logs
+  level2:
+  - The loki.process Model and Stage Execution Order
+  - Log Content vs. Extracted Values vs. Labels vs. Structured Metadata
+  - Parsing JSON, logfmt, Regex, and Pattern Formats
+  - Decoding Docker and CRI Log Formats
+  - Merging Multiline Logs and Java Stack Traces with stage.multiline
+  - Normalizing Timestamps, Time Zones, and Handling Parse Errors
+  - Assigning Static/Dynamic Labels and Dropping Unnecessary Labels
+  - Storing High-Cardinality Fields in Structured Metadata
+  - Transforming Lines with stage.template, stage.replace, and stage.output
+  - Conditional Filtering with stage.match and stage.drop
+  - Rate Limiting, Sampling, and Truncating Log Lines
+  - Masking Sensitive Data and Verifying Processed Output
+  - Deriving Metrics from Logs with stage.metrics and Scraping Them
+- level1: Shipping Logs
+  level2:
+  - Connecting loki.write to Loki or Grafana Cloud
+  - Configuring Endpoints, Authentication, and Log Tenant IDs
+  - Batch Size, Batch Wait, and Write Timeouts
+  - Queues, Optional WAL, and Recovery Behavior by Configuration
+  - Retries, Backoff, and Behavior When Retries Exhaust
+  - Stream Limits, Label Limits, and Backend-Rejected Payloads
+  - Multi-Destination Log Writes and Impact of Slow Backends
+  - Checking for Duplicate Logs, Missing Logs, and Timestamp Order
+- level1: OpenTelemetry Pipelines
+  level2:
+  - Resources, Instrumentation Scope, and the OTLP Data Model
+  - Receiving OTLP gRPC and OTLP HTTP via otelcol.receiver.otlp
+  - Listen Addresses, Ports, Paths, and Message Size Limits
+  - Routing Metrics, Logs, and Traces Outputs to Separate Pipelines
+  - Protecting Memory with otelcol.processor.memory_limiter
+  - Batching with otelcol.processor.batch and Processor Ordering
+  - Exporting Data via otelcol.exporter.otlp and otelcol.exporter.otlphttp
+  - Exporter Authentication, TLS, and Backend Metadata Headers
+  - Sending Queues, Retries, and otelcol.storage.file (Public Preview)
+  - Inspecting Test Telemetry with otelcol.exporter.debug
+  - Receiving Jaeger, Zipkin, and Other Ecosystem Formats When Needed
+- level1: OpenTelemetry Transformations
+  level2:
+  - Enriching Environment Metadata with otelcol.processor.resourcedetection
+  - Attaching Kubernetes Metadata with otelcol.processor.k8sattributes
+  - Modifying Attributes with otelcol.processor.attributes
+  - Filtering Telemetry with otelcol.processor.filter
+  - Contexts, Paths, and Conditions in OTTL
+  - Transforming Metrics, Logs, and Spans with otelcol.processor.transform
+  - Handling OTTL Errors and Testing Malformed Telemetry
+  - Redacting Sensitive Data with otelcol.processor.redaction
+  - Converting Delta and Cumulative Metrics per Backend Semantics
+  - Preserving Metric Names, trace_id, and span_id During Transformations
+- level1: Tracing and Sampling
+  level2:
+  - Boundary Between Application Instrumentation and Alloy Trace Collection
+  - Traces, Spans, Parent-Child Links, and Context Propagation
+  - Receiving and Forwarding Traces to Tempo or Compatible OTLP Backends
+  - Application-Level Sampling vs. Head Sampling vs. Tail Sampling
+  - Probabilistic Sampling with otelcol.processor.probabilistic_sampler
+  - Retaining Error, Slow, and Attribute-Matched Traces with tail_sampling
+  - Decision Wait, Max Waiting Traces, and Late-Arriving Spans
+  - Routing All Spans of a Trace to the Same Processing Instance
+  - Trace-Aware Load Balancing with otelcol.exporter.loadbalancing
+  - Evaluating Sampling Impact on Trace Completeness and Cost
+- level1: Signal Correlation
+  level2:
+  - Standardizing Service Identity Across Metrics, Logs, Traces, and Profiles
+  - Correlating Logs with Traces via trace_id and span_id
+  - Metric Exemplars and Requirements for Trace Drilldown
+  - Generating Metrics from Spans with otelcol.connector.spanmetrics
+  - Building Service Graphs with otelcol.connector.servicegraph
+  - Translating Prometheus to OTLP and OTLP to Prometheus
+  - Converting Loki Logs to OTLP and OTLP Logs to Loki
+  - Label, Attribute, and Semantic Conversion Limits Across Formats
+  - Boundary Between Alloy Config and Grafana Correlation Settings
+- level1: Continuous Profiling
+  level2:
+  - What Is Continuous Profiling and How It Complements Metrics and Traces
+  - Profile Formats, Profile Types, and Service Identification Labels
+  - Scraping Profiling Endpoints with pyroscope.scrape
+  - Receiving Profiles via pyroscope.receive_http
+  - Profiling Linux Processes with pyroscope.ebpf
+  - Profiling JVMs with pyroscope.java and async-profiler
+  - Process Discovery, PID Namespaces, and Profiling Privileges
+  - Relabeling with pyroscope.relabel and Writing with pyroscope.write
+  - Sampling Frequency, Overhead, and OS-Specific Constraints
+  - Verifying Profiles in Pyroscope and Linking to Application Telemetry
+- level1: Java and Spring Boot
+  level2:
+  - Choosing Micrometer Prometheus Scraping vs. OpenTelemetry Export
+  - Scraping Spring Boot Actuator with prometheus.scrape
+  - Receiving OTLP from the OpenTelemetry Java Agent via Alloy
+  - OTLP Metric Export vs. Scraping to Avoid Duplicate Data
+  - Standardizing service.name, service.namespace, and Deployment Environment
+  - Processing JSON Logs, MDC, trace_id, and Multiline Stack Traces
+  - Combining JVM Metrics, Traces, and Profiles to Diagnose Latency
+  - Monitoring Application MySQL, PostgreSQL, Redis, and Kafka
+  - Zero-Code Instrumentation with beyla.ebpf and Support Limits
+  - Verifying Telemetry Correlation with Sample HTTP Requests
+- level1: Docker and Kubernetes
+  level2:
+  - Managing Configs, Volumes, and Networks in Docker Compose
+  - Mounting Logs, Alloy State, and the Docker Socket with Safe Permissions
+  - Deploying on Kubernetes with the grafana/alloy Helm Chart
+  - Helm values.yaml vs. Runtime config.alloy
+  - Choosing DaemonSet, Deployment, or StatefulSet by Signal Source
+  - Managing ConfigMaps, Secrets, and Config Reloading
+  - ServiceAccounts, RBAC, and Kubernetes API Read Permissions
+  - Collecting Metrics via ServiceMonitor, PodMonitor, and Probe CRDs
+  - Collecting Pod Logs from Node Files vs. the Kubernetes API
+  - Enriching Kubernetes Metadata While Avoiding Duplicate Collection
+  - Configuring Resource Requests, Limits, and Persistent Volumes
+  - Readiness, Liveness, and Graceful Pod Termination for Pipelines
+- level1: Deployment Architectures
+  level2:
+  - Choosing Host-Level, Sidecar, or Centralized Alloy Deployments
+  - Coordinating Edge Collector Agents with Gateway Tiers
+  - Keeping Data Local on Hosts vs. Central Processing at Gateways
+  - Separating Metrics, Logs, Traces, and Profiles Workloads When Needed
+  - Designing Telemetry Routing Across Clusters, Regions, and Private Networks
+  - Using Alloy as a Telemetry Proxy or Aggregation Tier
+  - Tenant Isolation and Blast-Radius Containment Across Teams
+  - Identifying Stateful Components and Special Routing Requirements
+  - Evaluating Latency, Connectivity, Cost, and Failure Domains per Topology
+- level1: Clustering and Scaling
+  level2:
+  - Gossip Protocol, Consistent Hashing, and Target Ownership
+  - Enabling Clustering at Runtime and on Supported Components
+  - Peer Discovery, Node Identifiers, and Advertised Addresses
+  - Ensuring Identical Configs and Target Sets Across Peers
+  - Distributing prometheus.scrape and Clustering-Aware Components
+  - Cluster Join, Leave, and Target Rebalancing
+  - Coordinating Simultaneous Restarts and Avoiding Duplicate Scrapes
+  - Clustering vs. Multiple Replicas with Backend Deduplication
+  - Pull-Based Work Distribution vs. OTLP Push Load Balancing
+  - Scaling Tail Sampling and Service Graphs via Trace-ID Routing
+  - Monitoring Cluster Health and Handling Network Splits
+- level1: Reliability
+  level2:
+  - Defining Data Loss, Latency, and Recovery Requirements
+  - Metrics WAL vs. Log Read Positions vs. Exporter Sending Queues
+  - Sizing Persistent Storage for Backend Outage Tolerance
+  - Backpressure, Full Queues, and Rejected Data
+  - Classifying Retryable Errors vs. Bad Data Requiring Fixes
+  - Controlling Memory Usage and Impact During Slow Backends
+  - Recovering from Network Outages, Crashes, and Full Disks
+  - Graceful Shutdown, Draining, and Stateful Component Recovery Limits
+  - Backing Up Configs, Managing State Data, and Recovery Drills
+- level1: Security
+  level2:
+  - Establishing Trust Boundaries Across Sources, Alloy, and Backends
+  - Restricting Listen Addresses for the UI, HTTP Server, and Receivers
+  - Configuring TLS, mTLS, and Certificate Verification per Component
+  - Configuring Basic Auth, Bearer Tokens, and OAuth2 Where Supported
+  - Sourcing Secrets from Files, Env Vars, Kubernetes Secrets, and Vault
+  - Rotating Credentials and Testing Reload Behavior
+  - Least-Privilege Access for Log Files, journald, Docker, and K8s API
+  - Evaluating Elevated Privileges for eBPF and JVM Profiling
+  - Filtering, Masking, and Redacting PII Before Leaving the Source
+  - Tenant Isolation, Egress Controls, and Protecting Management Endpoints
+  - Limiting Sensitive Data in Live Debugging and Support Bundles
+- level1: Performance and Cost
+  level2:
+  - Measuring Incoming Sample, Log, Span, and Profile Rates
+  - Estimating CPU, Memory, Disk, and Bandwidth per Workload
+  - Measuring Active Series and Label Combination Cardinality
+  - Reducing Cardinality While Preserving Signal Identity
+  - Tuning Scrape Intervals, Timeouts, and Collection Limits
+  - Balancing Batch Size, Delivery Latency, and Memory Footprint
+  - Measuring CPU Cost of Regex, OTTL, Multiline, and Sampling
+  - Optimizing Queues, Compression, and Outbound Connections
+  - Splitting Workloads and Choosing Scaling Triggers from Real Metrics
+  - Controlling Backend Costs via Verified Filtering and Sampling
+- level1: Monitoring Alloy
+  level2:
+  - Collecting Alloy Self-Telemetry with prometheus.exporter.self
+  - Using /metrics, /-/ready, and /-/healthy Correctly
+  - Monitoring the Controller, Components, and Config Evaluation Errors
+  - Tracking Scrape Targets, Ingest Throughput, and Export Rates
+  - Tracking Queues, Retries, Dropped Data, and Backlogs
+  - Configuring Alloy's Own Logging and Tracing
+  - Using Dashboards and Alerts from the Alloy Mixin
+  - Alerting When Telemetry Stops Flowing Despite a Running Process
+  - Separating Alloy Self-Monitoring from the Monitored Pipeline
+  - Building End-to-End Pipeline Latency and Completeness Metrics
+- level1: Troubleshooting
+  level2:
+  - Systematic Triage Across Source, Processing, Transport, and Backend
+  - Inspecting Component Graphs, Arguments, Exports, and Health in Alloy UI
+  - Enabling livedebugging to Inspect Live Data in Supported Components
+  - Fixing Syntax, Type, Reference, and Unknown-Component Errors
+  - Investigating Empty Targets, Scrape Timeouts, and Auth Failures
+  - Investigating Duplicate Metrics, Out-of-Order Samples, and Missing Labels
+  - Investigating Missing Logs from Positions, Rotation, and Multiline
+  - Investigating Rejected Logs Due to Timestamps, Tenants, or Streams
+  - Investigating OTLP Protocol, Endpoint, and TLS Misconfigurations
+  - Investigating Missing Spans, Sampling Drops, and Misrouted Traces
+  - Investigating Memory Growth, Full Queues, Large WALs, and Slow Disks
+  - Profiling Resource Usage with pprof and Generating Support Bundles
+- level1: Configuration Management
+  level2:
+  - Storing Configs in Git and Separating Deployment Environments
+  - Enforcing alloy fmt and alloy validate in CI
+  - Testing Live Connectivity and End-to-End Data Beyond Static Validation
+  - Testing Sample Datasets for Relabeling, Log Parsing, and OTTL
+  - Distributing Configs via Helm, GitOps, and Host Automation
+  - Reloading Configs Safely and Handling Invalid Updates
+  - Decoupling remote.* Data Sources from Full Config Reloads
+  - Remote Config Management with remotecfg and Grafana Fleet Management
+  - Canary Config Rollouts, Output Comparison, and Rollbacks
+  - Managing Schemas, Component Versions, and Compatible Upgrades
+- level1: Migration and Upgrades
+  level2:
+  - Inventorying Pipelines, State, and Requirements Before Migrating
+  - Migrating from Grafana Agent Static to Alloy
+  - Migrating from Grafana Agent Flow and Agent Operator
+  - Migrating Prometheus Configs to Alloy Pipelines
+  - Migrating Promtail to Alloy While Preserving Log Positions
+  - Converting Collector YAML to Alloy vs. Using the OTel Engine
+  - Using alloy convert and Reviewing Conversion Diagnostics
+  - Running Parallel Pipelines Safely Without Double-Ingesting Telemetry
+  - Reviewing Release Notes, Stability Levels, and Deprecated Components
+  - Canary Upgrades, Data Reconciliation, and Rollback Verification
+- level1: OpenTelemetry Engine
+  level2:
+  - Default Engine vs. OpenTelemetry Engine in Alloy
+  - Running Collector YAML Configs with alloy otel
+  - Receivers, Processors, Exporters, and service.pipelines in YAML
+  - Checking Which Components Are Bundled in Your Alloy Version
+  - Integrating Default Engine Pipelines via the Alloy Engine Extension
+  - Choosing CLI, Helm, or Service Installation for the OTel Engine
+  - Remote Management with alloy otel-supervisor and OpAMP
+  - Evaluating Public Preview Limitations and Usage Conditions
+- level1: Capstone Practice
+  level2:
+  - Build a Local Observability Stack for Spring Boot with Alloy and LGTM
+  - Collect Metrics, Logs, Traces, and Profiles for a Single Service
+  - Standardize Labels and Attributes to Correlate HTTP Errors to Traces and Logs
+  - Build a Kubernetes Pipeline for App Metrics and Pod Logs
+  - Design an Agent and Gateway Topology for a Multi-Service System
+  - Implement Tail Sampling Retaining Error and High-Latency Traces
+  - Simulate a Backend Outage and Verify Data Recovery
+  - Reduce Cardinality, Log Volume, and Export Cost with Before/After Metrics
+  - Migrate a Legacy Config and Reconcile Before/After Telemetry
+  - Finalize Production Configs, Self-Monitoring Alerts, and an Ops Runbook

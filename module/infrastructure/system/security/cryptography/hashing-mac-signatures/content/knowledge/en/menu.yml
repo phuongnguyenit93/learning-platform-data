@@ -1,0 +1,342 @@
+menu:
+- level1: Hash, MAC, and Signature Models
+  level2:
+  - How hashing produces a message digest from input data
+  - How MAC uses a shared secret key to authenticate messages
+  - How digital signatures use a key pair to authenticate signers
+  - Different security properties provided by each mechanism
+  - Why hash, MAC, and signatures are not interchangeable
+- level1: Protection Objectives
+  level2:
+  - Detecting data modification using message digests
+  - Authenticating message origin with MACs or digital signatures
+  - Protecting integrity at rest and in transit
+  - Preventing tampering and supporting accountability
+  - Distinguishing integrity, authenticity, and non-repudiation
+  - Defining protection goals before selecting a primitive
+- level1: Threat Model
+  level2:
+  - Attackers modifying payloads without possessing the key
+  - Attackers replacing the digest or MAC alongside modified data
+  - Attackers replaying previously valid messages
+  - Attackers measuring comparison timing or verification errors
+  - Attackers finding collisions or predicting low-entropy inputs
+  - Risks of exposing shared secret keys and private signing keys
+  - Threats that hashes, MACs, and signatures do not solve
+- level1: Hashing Fundamentals
+  level2:
+  - One-way functions and mapping arbitrary input to a fixed-size digest
+  - Deterministic outputs for identical inputs
+  - Avalanche effect when flipping a single input bit
+  - Practical infeasibility of recovering input data from a digest
+  - Why digests involve no secret key
+  - Why hashing is not reversible encryption
+- level1: Hash Properties
+  level2:
+  - Preimage resistance and second-preimage resistance
+  - Collision resistance between two distinct inputs
+  - Digest length and corresponding security strength
+  - Impact of the birthday bound on collision resistance
+  - Resistance to length extension and hash construction choice
+  - Impact of user-controlled inputs on hash assumptions
+- level1: Hash Algorithms
+  level2:
+  - SHA-256, SHA-384, and SHA-512 in the SHA-2 family
+  - SHA-3 and sponge-based hash constructions
+  - SHA-512/256 and choosing appropriate digest outputs
+  - BLAKE2 and BLAKE3 in supported ecosystems
+  - Why SHA-1 and MD5 are unsuitable for collision resistance
+  - Checking algorithms approved by libraries and security policy
+- level1: Collisions and Attacks
+  level2:
+  - Collision attacks and how they differ from preimage attacks
+  - Chosen-prefix collisions in structured file formats
+  - Length-extension attacks on certain Merkle-Damgard constructions
+  - Never building a MAC by naively concatenating key and message
+  - Impact of weak hashes on digital signatures and certificates
+  - Migration planning when a hash algorithm weakens
+- level1: Input Canonicalization
+  level2:
+  - Canonicalizing inputs before computing a digest or MAC
+  - Differences across Unicode normalization, encodings, and byte forms
+  - JSON field ordering, whitespace, and numeric formatting
+  - Newlines, path separators, and URL normalization
+  - Preventing signing one representation while processing another
+  - Testing equivalent versus non-equivalent representations
+- level1: Digest Representations
+  level2:
+  - Differences among raw bytes, hexadecimal, and Base64
+  - Base64url encoding for tokens and URL parameters
+  - Length checks, case sensitivity, and padding handling
+  - Comparing digests after decoding into canonical raw bytes
+  - Never treating formatted digest strings as entropy sources
+  - Including version and algorithm identifiers in output formats
+- level1: Password Hashing
+  level2:
+  - Why password hashing differs from general-purpose cryptographic hashing
+  - Unique per-password salts
+  - Work factors and memory-hard password hashing algorithms
+  - Why plain SHA-256 must not be used to store passwords
+  - Peppers and protecting pepper secrets separately
+  - Linking to password-hashing modules without conflating primitives
+  - Upgrading cost factors seamlessly on user login
+- level1: What a MAC Is
+  level2:
+  - Message Authentication Codes producing tags from a key and message
+  - Why verifiers require the same shared secret key
+  - Protecting integrity and origin authenticity within key-holder scope
+  - Why a MAC does not provide third-party public non-repudiation
+  - The critical role of shared key management in MAC systems
+  - Distinguishing a MAC from an unkeyed hash
+- level1: HMAC
+  level2:
+  - HMAC construction with hash function, inner pad, and outer pad
+  - Key size and key-strength requirements
+  - HMAC-SHA-256 and selecting the underlying hash function
+  - Handling oversized keys, short keys, and block sizes
+  - Full-length tags versus truncated tag formats
+  - Never misusing HMAC as an encryption mechanism
+  - Consulting standards and official test vectors
+- level1: CMAC and KMAC
+  level2:
+  - Block-cipher-based CMAC and typical use cases
+  - SHA-3-based KMAC and built-in domain separation
+  - When to choose HMAC, CMAC, or KMAC
+  - Tag length and truncation policies
+  - Crypto provider and hardware security compatibility
+  - Never mixing parameters across distinct MAC families
+- level1: MAC Key Management
+  level2:
+  - Generating MAC keys from a cryptographically secure random source
+  - Separating MAC keys by purpose and service boundary
+  - Distributing shared MAC keys securely
+  - Key rotation, key versioning, and key lifetimes
+  - Emergency revocation on suspected key compromise
+  - Never reusing a MAC key for encryption or asymmetric signing
+  - Inventorying all key holders and authorized verifiers
+- level1: MAC Verification
+  level2:
+  - Recomputing tags over the exact received byte sequence
+  - Constant-time comparison to prevent timing leaks
+  - Rejecting invalid tags before executing business logic
+  - Checking tag lengths safely prior to comparison
+  - Avoiding detailed verification failure differences for attackers
+  - Rate-limiting attempts and logging verification failures
+  - Validating key version and context alongside the tag
+- level1: Digital Signatures
+  level2:
+  - Signing with a private key and verifying with a public key
+  - Authenticating signers via identity-to-public-key bindings
+  - Detecting any post-signature modification
+  - Supporting origin proof within an established trust scope
+  - Never using digital signatures for payload confidentiality
+  - Key differences between digital signatures and MACs
+  - Managing private signing keys far more strictly than public keys
+- level1: Signing Workflows
+  level2:
+  - Canonicalizing messages before signing
+  - Hashing or computing the message representative per algorithm
+  - Executing signing inside HSMs, KMS, or controlled providers
+  - Packaging signatures with key ID and algorithm metadata
+  - Distributing public keys or certificates to verifiers
+  - Verifying signatures before trusting content or acting on it
+  - Recording policy version and signing timestamps
+- level1: Signature Algorithms
+  level2:
+  - RSA-PSS and proper padding requirements
+  - ECDSA and risks of repeated or weak signing nonces
+  - Ed25519 and EdDSA in supported ecosystems
+  - DSA and legacy algorithms to avoid
+  - Selecting curves, key sizes, and crypto providers
+  - Cross-language and cross-library interoperability
+  - Planning algorithm agility when policies change
+- level1: Signature Formats
+  level2:
+  - Attached signatures versus detached signatures
+  - DER, IEEE P1363, and ECDSA encoding differences
+  - ASN.1, Base64, and binary signature envelopes
+  - Embedding algorithm identifiers inside signed structures
+  - Distinguishing empty, missing, and malformed signatures
+  - Preventing parsing ambiguity on signed payloads
+  - Round-trip testing across independent implementations
+- level1: Public Keys and PKI
+  level2:
+  - Public key pinning and operational trade-offs
+  - Certificates, chains, and trust anchors
+  - Key IDs, fingerprints, and identity mappings
+  - Rotating public keys with overlapping validity windows
+  - Revocation, expiration, and certificate status checking
+  - Boundary between signature primitives and full PKI
+  - Never trusting a public key merely because it accompanies the message
+- level1: Context and Domain Separation
+  level2:
+  - Binding intended purpose into hashed or signed inputs
+  - Distinguishing environments, tenants, and message types
+  - Domain prefixes to prevent cross-context tag reuse
+  - Preventing a single signature from validating distinct semantics
+  - Binding HTTP method, path, audience, and protocol version
+  - Testing against cross-protocol and cross-tenant confusion
+- level1: Replay Protection
+  level2:
+  - Nonces, timestamps, and monotonic sequence numbers
+  - Request IDs and tracking already-consumed messages
+  - Acceptance time windows and clock-skew tolerance
+  - Idempotency when valid messages are retried
+  - Scoping replay state by tenant and key version
+  - Never confusing message freshness with message integrity
+  - Why a cryptographically valid signature can still be replayed
+- level1: Webhook and API Signing
+  level2:
+  - Designing canonical request strings for webhooks
+  - Signing HTTP method, path, body, and timestamp
+  - Shared HMAC secrets versus asymmetric signatures for consumers
+  - Headers, body encodings, and canonicalization rules
+  - Verifying signatures before enqueueing jobs or triggering side effects
+  - Managing per-partner webhook secrets
+  - Rotating secrets without dropping valid in-flight webhooks
+- level1: Tokens and JWS
+  level2:
+  - JWS and signing across protected header plus payload
+  - Algorithm confusion attacks and strict algorithm allowlists
+  - Never trusting the self-declared alg header inside a token
+  - Key IDs and safe public-key resolvers
+  - Detached payloads in JWS and processing caveats
+  - Validating audience, issuer, expiry, and replay protections
+  - Why a valid signature is insufficient if token claims fail checks
+- level1: Manifests and File Integrity
+  level2:
+  - Manifest hashes for collections of files or artifacts
+  - Merkle trees when partial or chunk-level verification is needed
+  - Signing manifests instead of merely placing hashes next to files
+  - Protecting manifests from being modified alongside payloads
+  - Verifying ordering, relative paths, and metadata in manifests
+  - Verifying artifacts prior to installation or execution
+  - Handling large files efficiently via streaming hashes
+- level1: Signatures in Software Distribution
+  level2:
+  - Signing packages, container images, and release artifacts
+  - Verifying build provenance and publisher identity
+  - Separating build-time signing keys from runtime verification keys
+  - Rotating signers while continuing to verify older releases
+  - Trusted timestamps and validity evidence at signing time
+  - Blocking artifacts when signatures, issuers, or policies fail
+  - Auditing who and which pipeline signed each artifact
+- level1: Comparison Safety
+  level2:
+  - Constant-time comparison for digests and MAC tags
+  - Never using standard equals for comparing secret tags
+  - Avoiding timing leaks via length checks or early error branches
+  - Never returning byte-offset-specific comparison errors
+  - Limiting observable timing/error signals in logs and HTTP responses
+  - Benchmarking and testing timing safety in real deployments
+- level1: Streaming and Performance
+  level2:
+  - Streaming hash computation for large files and payloads
+  - Reusing valid digest/MAC state safely within one operation
+  - Bounding memory consumption when processing large messages
+  - Chunking and preserving chunk ordering in MACs or signatures
+  - Parallelizing cryptographic work without altering semantics
+  - Measuring throughput, latency, and crypto provider overhead
+  - Never optimizing performance by skipping verification
+- level1: Java JCA/JCE
+  level2:
+  - Using MessageDigest for hashing and byte array handling
+  - Using Mac for HMAC, CMAC, or provider-backed MACs
+  - Using Signature for asymmetric signing and verification
+  - Using SecureRandom for nonces and random parameters
+  - Providers, standard algorithm names, and JDK version differences
+  - KeyStore, PrivateKey, PublicKey, and SecretKey abstractions
+  - Never implementing custom cryptographic primitives in Java
+  - Validating JCA/JCE behavior against official test vectors
+- level1: API Design
+  level2:
+  - Clean APIs separating hashing, MACs, and digital signatures
+  - Defining inputs explicitly as raw bytes or canonicalized text
+  - Returning safe boolean or typed verification results
+  - Preventing callers from silently ignoring verification errors
+  - Versioning envelope formats and enforcing algorithm policies
+  - Rejecting algorithms outside explicit allowlists
+  - Designing abstractions to swap crypto providers or KMS backends
+- level1: Testing Hashing
+  level2:
+  - Known-answer tests using official test vectors
+  - Testing empty inputs, single-byte inputs, and large payloads
+  - Testing the avalanche effect on single-bit mutations
+  - Testing encodings, newlines, and canonicalization edge cases
+  - Testing detection of single-byte payload modifications
+  - Cross-checking outputs across independent implementations
+  - Testing migrations away from deprecated hash algorithms
+- level1: Testing MACs
+  level2:
+  - Known-answer tests for HMAC and supported MAC variants
+  - Testing wrong messages, wrong keys, and wrong tags
+  - Testing truncated tags and tags with trailing bytes
+  - Testing constant-time verification at an appropriate level
+  - Testing key rotation and key version handling
+  - Testing replay, wrong context, and wrong tenant inputs
+  - Testing provider errors without failing open
+- level1: Testing Signatures
+  level2:
+  - Known-answer tests per signature algorithm and encoding
+  - Testing tampered payloads, headers, keys, and signatures
+  - Testing mismatched private keys and wrong public keys
+  - Testing signature malleability and canonical encoding rules
+  - Testing expiration, revocation, and trust-chain validation
+  - Testing cross-language interoperability
+  - Testing algorithm confusion and key resolver edge cases
+- level1: Monitoring and Auditing
+  level2:
+  - Logging signing, verification, failure, and key-rotation events
+  - Recording key ID, algorithm, resource, and timestamp
+  - Never logging private keys, secrets, or sensitive payloads
+  - Detecting spikes in verification failures
+  - Tracking signers, verifiers, and consumers per tenant
+  - Protecting audit logs against tampering
+  - Retaining sufficient evidence for investigations and traceability
+- level1: Rotation and Revocation
+  level2:
+  - Rotating shared MAC keys per consumer independently
+  - Rotating private signing keys and distributing new public keys
+  - Managing old-new key overlap windows during transitions
+  - Embedding key versions inside envelopes or headers
+  - Revoking keys on compromise or owner offboarding
+  - Handling legacy signatures, older artifacts, and archived data
+  - Never destroying verification keys before pending verifications complete
+- level1: Cryptographic Incidents
+  level2:
+  - Indicators of hash collisions or compromised crypto libraries
+  - Indicators of leaked MAC secrets or private signing keys
+  - Containment and blocking newly forged or replayed messages
+  - Assessing artifacts, tokens, and transactions previously verified
+  - Rotating keys, re-signing artifacts, and publishing updated metadata
+  - Preserving logs and verification evidence during incident response
+  - Updating policies, dependencies, and runbooks post-incident
+- level1: Anti-Patterns
+  level2:
+  - Using unkeyed hashes to authenticate requests
+  - Using MD5 or SHA-1 for tamper resistance
+  - Concatenating secret + message manually instead of using HMAC
+  - Comparing MAC tags using standard equals
+  - Reusing one key for MACs, encryption, and signing
+  - Signing uncanonicalized data or parsing inconsistently after verify
+  - Trusting self-declared algorithms from tokens or headers
+  - Omitting timestamps, audience checks, and replay protection
+  - Logging secrets, private keys, or raw verification inputs
+- level1: Reference Architectures
+  level2:
+  - Artifact integrity verification flow using hashes and signed manifests
+  - Service-to-service message authentication flow using HMAC
+  - Cross-organization signing flow using asymmetric signatures
+  - Key stores, key resolvers, and algorithm allowlist policies
+  - Rotation, revocation, and multi-version compatibility
+  - Audit checkpoints, alerting, and incident response integration
+  - Boundaries among cryptographic primitives, protocols, and PKI
+- level1: Implementation Checklists
+  level2:
+  - Checklist for selecting primitives by protection objective
+  - Checklist for canonicalization, encoding, and signature formats
+  - Checklist for key generation, storage, and rotation
+  - Checklist for verification, constant-time comparison, and replay defense
+  - Checklist for interoperability, test vectors, and migrations
+  - Checklist for logging, monitoring, auditing, and incident readiness
+  - Checklist for retiring legacy algorithms and insecure code

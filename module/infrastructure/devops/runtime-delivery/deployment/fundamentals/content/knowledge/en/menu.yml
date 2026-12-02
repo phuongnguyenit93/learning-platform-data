@@ -1,0 +1,317 @@
+menu:
+- level1: Overview
+  level2:
+  - What is software deployment and which problems it solves
+  - Distinguishing building, delivery, deployment, and release
+  - Role of deployment in the development and operations lifecycle
+  - From source code to a live version serving users
+  - 'Core elements: software packages, configs, environments, and processes'
+  - Technical deployment success vs. business change success
+  - Risks of downtime, data loss, security exposure, and performance regressions
+  - Reproducibility, traceability, and recoverability of a deployment process
+  - Boundaries with infrastructure management, CI/CD, and release management
+- level1: Deployment Model
+  level2:
+  - 'Deployment units: applications, services, jobs, and shared components'
+  - Distinguishing software versions, deployments, and running replicas
+  - How multiple versions of a service coexist during transitions
+  - Desired state, actual state, and reconciliation loops
+  - From initial creation to updates, replacement, and decommissioning
+  - Deployment controllers vs. traffic-routing components
+  - Dependency relationships across apps, data stores, and external services
+  - Blast radius of a single change
+  - Why a deployment is not an atomic transaction across the whole system
+- level1: Execution Platforms
+  level2:
+  - Deploying on physical servers and virtual machines
+  - Deploying processes via OS service managers
+  - Deploying with containers and differences from virtual machines
+  - Role of container orchestration platforms
+  - Deploying on managed application platforms
+  - Deploying functions and jobs in serverless environments
+  - Long-running services vs. one-off jobs vs. scheduled tasks
+  - Dividing responsibilities between application teams and runtime platforms
+  - Criteria for choosing a deployment target by operational needs
+- level1: Deployment Packages
+  level2:
+  - What is an artifact and how it relates to source code
+  - Executables, application packages, container images, and static assets
+  - Building once and promoting the exact same artifact across environments
+  - Versions, cryptographic hashes, and uniquely identifying deployed artifacts
+  - Mutable tags vs. immutable content-addressable digests
+  - Storing, authorizing, and fetching packages from artifact repositories
+  - Packaging dependencies and verifying runtime compatibility
+  - Preserving provenance and verification evidence for artifacts
+  - Artifact retention policies for auditing and rollbacks
+  - Avoiding live file edits or ad-hoc dependency installs on running instances
+- level1: Configuration and Secrets
+  level2:
+  - Separating environment-specific configuration from deployment artifacts
+  - 'Config sources: files, environment variables, and configuration services'
+  - Precedence order and inspecting effective runtime configuration
+  - Required settings, defaults, and pre-startup validation
+  - How secrets differ from standard configuration
+  - Provisioning secrets to applications via authorized mechanisms
+  - Config changes requiring restarts vs. dynamic reloading
+  - Rotating secrets while multiple versions are running concurrently
+  - Tracing configuration versions without logging sensitive values
+  - Preventing local configs and test values from reaching production
+- level1: Target Environments
+  level2:
+  - Roles of development, testing, staging, and production environments
+  - Isolating accounts, networks, identities, and data across environments
+  - Maintaining meaningful parity between staging and production
+  - Differences in scale, data, and external dependencies
+  - Explicitly identifying the target environment before executing changes
+  - Ephemeral preview environments for reviews and integration testing
+  - Test data, sensitive data, and copy restrictions
+  - Environment ownership, TTLs, and teardown workflows
+  - Detecting manual changes and configuration drift in environments
+- level1: Deployment Workflow
+  level2:
+  - Defining scope, requirements, and success criteria for a change
+  - Selecting the exact artifact version, config, and target environment
+  - Verifying preconditions and dependency readiness
+  - Reviewing risk and obtaining impact-appropriate approvals
+  - Executing changes in observable, incremental steps
+  - Waiting for application readiness before admitting traffic
+  - Verifying live behavior after entering service
+  - Deciding to proceed, pause, roll back, or roll forward
+  - Recording outcomes and handing off to operations
+  - Distinguishing watch timeouts from deployments that truly halted
+- level1: Pre-Deployment Checks
+  level2:
+  - Reconciling artifact version with source commits and test evidence
+  - Verifying configurations, secrets, and required permissions
+  - Testing connectivity to databases and dependent services
+  - Assessing compatibility of data, APIs, and configurations
+  - Checking capacity, quotas, and ability to launch extra replicas
+  - Identifying destructive, replacing, or hard-to-reverse steps
+  - Confirming change windows and authorized decision-makers
+  - Preparing recovery plans and rollback-ready versions
+  - Comparing current state against plans to detect concurrent changes
+- level1: Startup and Health
+  level2:
+  - Distinguishing a running process from a healthy application
+  - Startup phases, config loading, and dependency connections
+  - Liveness, readiness, and startup health checks
+  - Designing health checks aligned to each check's purpose
+  - Timeouts, failure thresholds, and check intervals
+  - Warming caches, connection pools, and resources before taking traffic
+  - Handling unready dependencies with bounded waits and retries
+  - Preventing restart loops caused by overly aggressive health checks
+  - Distinguishing ability to serve requests from health of all dependencies
+  - Observing errors that only surface after receiving live traffic
+- level1: Shutdown and Replacement
+  level2:
+  - Graceful shutdown vs. forced termination
+  - Stopping new request intake before exiting the process
+  - Draining traffic and completing in-flight requests
+  - Aligning timeouts across load balancers, applications, and platforms
+  - Long-lived connections, user sessions, and stateful protocols
+  - Handling background jobs, in-flight messages, and unfinished work
+  - Releasing resources and persisting required state
+  - Replacement ordering to avoid losing all healthy capacity
+  - Testing behavior on timeout expiry or sudden host loss
+- level1: Networking and Traffic
+  level2:
+  - Request path from domain name to application instance
+  - DNS, load balancers, proxies, and service ingress
+  - Service discovery and updating active replica lists
+  - Routing by environment, version, and user cohort
+  - Health checking at the load balancer tier vs. the application tier
+  - DNS propagation delays, caching, and route updates
+  - TLS, certificates, hostnames, and compatibility during target switches
+  - Timeouts, retries, and duplicate request risks during cutovers
+  - Uneven load distribution, session stickiness, and observability impacts
+  - Verifying through real traffic paths instead of calling processes directly
+- level1: Resources and Capacity
+  level2:
+  - Estimating required CPU, memory, storage, and connection capacity
+  - Resource limits and symptoms of capacity exhaustion during deploys
+  - Spare capacity headroom for coexisting new and old replicas
+  - Relationship among replica counts, availability, and disruption budgets
+  - Resource scheduling and causes of unscheduled new replicas
+  - Effects of autoscaling during active version transitions
+  - Assessing capacity of shared databases and downstream services
+  - Temporary cost overhead when running multiple versions concurrently
+  - Load thresholds and load-shedding mechanisms under insufficient capacity
+- level1: Deployment Strategies
+  level2:
+  - Selection criteria across downtime, risk, capacity, and recoverability
+  - Full version replacement using the recreate strategy
+  - Incremental instance replacement using rolling deployment
+  - Bounding max unavailable and max surge during rolling updates
+  - Running two environments with the blue-green strategy
+  - Traffic cutover criteria and retiring the old blue-green environment
+  - Exposing changes to a subset of traffic with canary deployments
+  - Selecting observation cohorts, ramp steps, and canary halt criteria
+  - Traffic-percentage canaries vs. user-segment rollouts
+  - Distinguishing A/B testing from version deployment mechanics
+  - Mirroring shadow traffic and controlling side effects
+  - Comparing strategies for stateful apps or shared data stores
+- level1: Decoupling Deploy and Release
+  level2:
+  - Deploying code to an environment vs. releasing features to users
+  - Using feature flags to control feature exposure
+  - Progressive enablement by percentage, account, and business rules
+  - Preserving safe default behavior when the flag system fails
+  - Interactions between feature flags and multiple running versions
+  - Emergency kill switches and limits on already-executed side effects
+  - Access control, audit logging, and testing for flag changes
+  - Cleaning up expired flags and dead code branches after stabilization
+- level1: Version Compatibility
+  level2:
+  - Why old and new versions must coexist during transitions
+  - Backward and forward compatibility in communication
+  - Evolving API contracts between providers and callers
+  - Evolving message, event, and serialized data schemas
+  - User session formats and shared cache schemas
+  - Independently deployable services vs. coordinated deployments
+  - Update ordering across providers, consumers, and background workers
+  - Defining supported coexisting version windows
+  - Retiring legacy contracts after verifying zero active consumers
+- level1: Data Changes
+  level2:
+  - Decoupling application deployments from schema and data migrations
+  - The expand-and-contract migration pattern
+  - Adding new columns or structures before code begins reading them
+  - Backfilling historical data in observable batches
+  - Compatible reads and writes during transition periods
+  - Table locks, execution time, and operational impact of DDL changes
+  - Coordinating migrations so multiple replicas do not run them concurrently
+  - Verifying correctness and progress before dropping legacy structures
+  - Why having a backup does not guarantee instant rollback
+  - Handling failed or partially completed data migrations
+  - Conditions for rolling back app versions after data has changed
+- level1: Execution Automation
+  level2:
+  - Moving from documented manual steps to automated execution workflows
+  - Declarative desired-state specs vs. imperative deployment scripts
+  - Parameterizing environments, versions, and change scopes
+  - Idempotency and safe step-by-step re-execution conditions
+  - Exit codes, timeouts, and tracking asynchronous operations
+  - Checkpointing progress and distinguishing completed vs. pending steps
+  - Locking or serializing concurrent changes to the same deployment unit
+  - Requesting cancellation vs. stopping all external side effects
+  - Preventing scripts from swallowing errors, ignoring results, or targeting wrong envs
+  - Structured execution logs and audit evidence per run
+- level1: CI/CD Integration
+  level2:
+  - Continuous Integration vs. Continuous Delivery vs. Continuous Deployment
+  - Tying deployment stages to verified build artifacts
+  - Promoting the exact same artifact identity across environments
+  - Approval gates and automated stage promotion criteria
+  - Issuing scoped credentials to pipeline runners
+  - Protecting critical environments from untrusted code or pull requests
+  - Handling rapid successive changes and superseding stale deployments
+  - Tracking target platform rollout status after trigger commands succeed
+  - Post-deployment verification and reporting outcomes back to pipelines
+  - Managing retries, reruns, and approval ownership on failures
+- level1: GitOps Model
+  level2:
+  - GitOps describing desired state in version-controlled repositories
+  - Push-based deployment commands vs. pull-based reconciliation controllers
+  - Continuous reconciliation loops between declared config and live systems
+  - Updating artifact identities in deployment configurations
+  - Detecting and handling drift from manual out-of-band edits
+  - Limits of Git commit reverts when data or side effects have changed
+  - Managing secrets outside public repository contents
+  - Boundaries among GitOps, CI/CD, and infrastructure provisioning tools
+- level1: Deployment Security
+  level2:
+  - Least-privilege permissions for humans, runners, and applications
+  - Separating duties across proposing, approving, and applying changes
+  - Short-lived, environment-scoped credentials
+  - Verifying artifact provenance, integrity, and cryptographic signatures
+  - Reviewing dependencies and Software Bills of Materials (SBOMs)
+  - Protecting artifact registries, download channels, and execution platforms
+  - Keeping secrets out of commands, logs, and test reports
+  - Updating network or identity permissions alongside application versions
+  - Auditing actions and revoking temporary access
+  - Responding to suspect artifacts, leaked credentials, or compromised deployers
+- level1: Testing and Verification
+  level2:
+  - Pre-deployment testing vs. post-deployment verification
+  - Rapidly verifying critical paths with smoke tests
+  - Integration testing with representative data and dependencies
+  - Contract testing across concurrently running versions
+  - Load testing and cold-start impacts
+  - Testing real ingress paths, TLS certificates, and routing
+  - Verifying user journeys without creating unwanted production side effects
+  - Testing shutdown, replacement, and rollback procedures
+  - Observing long enough to catch delayed-onset defects
+  - Limits of staging environments and single passing test runs
+- level1: Observing Changes
+  level2:
+  - Combining logs, metrics, and traces to evaluate a release
+  - Marking deployment timestamps and correlating with artifact identities
+  - Monitoring error rates, latency, traffic, and resource saturation
+  - Comparing against pre-deploy baselines and legacy-version cohorts
+  - Segmenting telemetry by version, environment, and traffic group
+  - Technical indicators and business KPIs to track
+  - Service level objectives and acceptable risk thresholds
+  - Choosing appropriate thresholds, observation windows, and sample sizes
+  - Avoiding false conclusions from noise, low traffic, or load shifts
+  - Criteria to proceed, pause, or trigger recovery
+  - Reducing duplicate alerts while preserving actionable responder context
+- level1: Rollback and Roll Forward
+  level2:
+  - Distinguishing rollback, roll forward, and feature disablement
+  - Defining decision criteria before starting a deployment
+  - Retaining artifacts, configs, and resources for rollback-ready versions
+  - Checking data compatibility before reverting to an older version
+  - Rolling back via version replacement vs. traffic shifting
+  - Impact of secret, permission, and config changes on rollback ability
+  - When reverting to an older version makes an incident worse
+  - Reversing external side effects with appropriate compensating actions
+  - Decision timeboxes and assigning clear decision ownership
+  - Verifying system health post-rollback rather than just command completion
+  - Cleaning up failed versions and recording root causes once stabilized
+- level1: Deployment Incidents
+  level2:
+  - Classifying artifact, config, dependency, infrastructure, and routing failures
+  - Failed artifact downloads or missing runtime dependencies
+  - Immediate process exits, crash loops, or unready instances
+  - New version works via direct calls while users still hit errors
+  - Partial replica updates leaving mixed states active
+  - Hung deployments, lost connections, or watch timeouts
+  - Resource exhaustion, quota limits, and load-dependent failures
+  - Collisions between concurrent deployments or automation vs. manual edits
+  - Stabilizing service, preserving evidence, and freezing further changes
+  - Post-incident investigation and converting findings into preventive checks
+- level1: Multi-Site Deployments
+  level2:
+  - Roles of hosts, fault domains, availability zones, and geographic regions
+  - Deploying in waves or rings to limit blast radius
+  - Coordinating versions when sites update asynchronously
+  - Cross-region traffic shifting and limits from DNS or data locality
+  - Handling latency, data replication, and shared global dependencies
+  - Version rollouts vs. regional disaster-recovery failover
+  - Validating recovery plans when an entire fault domain goes offline
+- level1: Coordination and Governance
+  level2:
+  - Service owners, change approvers, and on-call operators
+  - Acceptance criteria and change risk classification
+  - Minimum required details in deployment plans and change tickets
+  - Runbooks, recovery procedures, and release checklists
+  - Change windows and coordinating across multiple teams
+  - Auditing who deployed what, where, when, and with what outcome
+  - Post-deployment handoff and tracking follow-up work
+  - Measuring deployment duration, failure rate, and recovery time
+  - Improving processes from empirical evidence rather than deploy frequency alone
+- level1: Capstone Practice
+  level2:
+  - Diagramming the flow from source code to serving live user requests
+  - Packaging two versions and verifying artifact identity across environments
+  - Designing environment configs and provisioning secrets outside packages
+  - Building a pipeline with pre-checks, deployment, and post-deploy verification
+  - Simulating slow startups and failing readiness probes
+  - Replacing versions while live requests and background jobs are running
+  - Comparing recreate, rolling, blue-green, and canary on the same scenario
+  - Setting observation thresholds to promote or halt a canary
+  - Simulating two versions sharing data during a transition period
+  - Planning a schema migration using expand-and-contract
+  - Drilling a rollback and a scenario requiring roll-forward remediation
+  - Simulating an interrupted deploy and verifying state before re-running
+  - Writing a deployment report with evidence, decisions, and handoff items

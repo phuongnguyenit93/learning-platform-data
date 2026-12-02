@@ -1,0 +1,338 @@
+menu:
+- level1: Bitbucket Overview
+  level2:
+  - What Bitbucket Is and Its Role in DevOps Source Management
+  - Distinguishing Git, Hosting Services, and Collaboration Platforms
+  - Relationships Among Account, Workspace, Project, and Repository
+  - Workflow from Change Request to Pull Request and Deployment
+  - Roles of Developers, Reviewers, and Administrators
+  - Comparing Bitbucket Cloud and Bitbucket Data Center
+  - Reading Feature Matrices by Cloud Plan and Data Center Version
+  - Git Prerequisites and Bitbucket Learning Path
+- level1: Getting Started
+  level2:
+  - Setting Up an Atlassian Account and Local Git Environment
+  - Signing In to Bitbucket Cloud and Configuring Your Profile
+  - Joining a Workspace and Checking Initial Permissions
+  - Navigating Source, Pull Requests, and Repository Settings
+  - Creating a Sandbox Repository and Connecting Locally
+  - Completing Your First Change Cycle from Clone to Merge
+  - Configuring Notifications, Watchers, and UI Preferences
+- level1: Workspaces and Projects
+  level2:
+  - Management Scope of Workspaces and Projects in Bitbucket Cloud
+  - Creating a Workspace and Choosing a Team Organization Structure
+  - Creating Projects, Project Keys, and Scope Descriptions
+  - Grouping Repositories into Projects and Organizing Portfolios
+  - Inviting Members, Managing Groups, and Revoking Invitations
+  - Linking a Workspace to an Atlassian Organization
+  - Project-Level Defaults and How They Affect Repositories
+  - Changing a Workspace ID and Assessing Link/Remote Impacts
+  - Naming Conventions, Ownership, and Admin Handover
+- level1: Repositories
+  level2:
+  - Creating Public or Private Repositories in Bitbucket Cloud
+  - Initializing README, .gitignore, and Repository Documentation
+  - Pushing an Existing Local Repository to Bitbucket
+  - Importing Repositories from Another Git Hosting Service
+  - Configuring the Default Branch and Repository Metadata
+  - Configuring Repository Privacy and Forking Policies
+  - Renaming Repositories and Updating Git Remote URLs
+  - Moving Repositories Between Projects or Workspaces
+  - Auditing Data and Dependencies Before Deleting a Repository
+- level1: Authentication and Tokens
+  level2:
+  - Browser Login vs. Git over SSH vs. Git over HTTPS
+  - Generating and Registering Personal SSH Keys
+  - Verifying SSH Host Keys and Testing Connectivity
+  - Managing Multiple Accounts with SSH Config and ssh-agent
+  - Creating Scoped API Tokens for Bitbucket Cloud
+  - Using API Tokens with HTTPS Git and REST APIs Correctly
+  - Personal API Tokens vs. Resource-Scoped Access Tokens
+  - Choosing Repository, Project, or Workspace Access Tokens
+  - Using SSH Access Keys for Automated Read-Only Access
+  - Setting Expirations, Rotating, and Revoking Credentials
+  - Migrating Legacy Integrations from App Passwords to API Tokens
+- level1: Access Control and Permissions
+  level2:
+  - Distinguishing Workspace, Project, and Repository Permissions
+  - Granting Read, Write, and Admin Access by Responsibility
+  - Managing Permissions via Groups Instead of Individual Grants
+  - Inspecting Inherited vs. Direct Repository Permissions
+  - Repository Access vs. Branch-Level Write Permissions
+  - Designing Access Scopes for External Collaborators
+  - Least-Privilege Access for Bots, CI, and Integrations
+  - Testing Effective Permissions with Sample Roles
+  - Auditing and Revoking Access on Team Moves or Offboarding
+- level1: Browsing and Editing Code
+  level2:
+  - Browsing Directory Trees and Switching Branches or Tags in UI
+  - Reading Commit History and Identifying Authors
+  - Comparing Commits, Branches, and File Diffs
+  - Searching Code Using Scopes and Supported Filters
+  - Using Line-by-Line Blame to Trace Code Changes
+  - Creating, Editing, and Committing Files in the Web UI
+  - Creating Permalinks to Commits, Files, and Line Ranges
+  - Commit Author Mapping and Verifying Commit Signatures
+- level1: Branching and Forking
+  level2:
+  - Using Feature-Branch Workflows in Bitbucket Repositories
+  - Configuring the Branching Model and Branch Naming Conventions
+  - Creating Branches from the Web UI or Local Git
+  - Pushing Branches, Tracking Remotes, and Syncing Changes
+  - Same-Repository Branches vs. Independent Forks
+  - Creating a Fork and Configuring origin vs. upstream
+  - Syncing a Fork Before Opening Upstream Pull Requests
+  - Managing Unmerged Branches and Cleaning Up Post-Merge
+  - Coordinating Feature Branches, Hotfixes, and Release Tags
+- level1: Pull Requests
+  level2:
+  - Role of Pull Requests in Proposing and Tracing Changes
+  - Selecting Source Branch, Target Branch, and Diff Scope
+  - Opening Pull Requests Within a Repo or from a Fork
+  - Writing PR Titles and Descriptions with Purpose, Scope, and Proof
+  - Configuring Default Pull Request Descriptions
+  - Using Draft Pull Requests and Marking Ready for Review
+  - Assigning Reviewers and Managing Participants
+  - Updating Pull Requests with New Commits or Retargeting Branches
+  - Tracking Open, Merged, and Declined Pull Requests
+  - Searching, Filtering, and Triaging Pull Request Queues
+- level1: Code Review
+  level2:
+  - Reviewing File Diffs and Spotting High-Risk Changes
+  - General PR Comments vs. Inline File Comments
+  - Asking Questions, Replying, and Resolving Discussion Threads
+  - Creating Review Tasks and Verifying Task Completion
+  - Approving, Unapproving, and Requesting Changes
+  - Configuring Default Reviewers at Project and Repository Levels
+  - Configuring Code Owners with Bitbucket Cloud Syntax
+  - Suggested Reviewers vs. Mandatory Merge Approval Rules
+  - Re-Reviewing Updated Commits After Feedback Rounds
+  - Keeping Pull Requests Small and Aligning Team Review Standards
+- level1: Branch Restrictions and Merge Checks
+  level2:
+  - Distinguishing Branch Permissions, Restrictions, and Merge Checks
+  - Protecting Main Branches Against Direct Push, Delete, and Force Push
+  - Applying Restrictions by Branch Name or Wildcard Pattern
+  - Separating Direct Push Rights from Pull Request Merge Rights
+  - Enforcing Minimum Approvals, Open Tasks, and Green Builds
+  - Recommended vs. Mandatory Merge Checks by Cloud Plan
+  - Choosing Merge Commit, Squash, or Fast-Forward Strategies
+  - Resolving Merge Conflicts and Re-Validating Against Target
+  - Implementing Custom Merge Checks with Forge in Bitbucket Cloud
+  - Using Merge Queues and Handling Ejected Pull Requests
+- level1: Jira Integration and Collaboration
+  level2:
+  - Connecting Bitbucket Cloud with Jira Cloud or Data Center
+  - Linking Branches, Commits, and PRs via Jira Issue Keys
+  - Creating Branches and Tracking Dev Status from Jira Issues
+  - Enabling Smart Commits and Verifying Author Mapping
+  - Using Smart Commits for Comments, Time Tracking, and Transitions
+  - Automating Jira Issue Transitions on Pull Request Merge
+  - Tracing Issues Across Commits, Builds, and Deployments
+  - Connecting Slack Notifications and Reducing Channel Noise
+  - Separating Repository Read Access from Jira Issue Visibility
+- level1: Project Documentation
+  level2:
+  - Structuring READMEs for Effective Repository Onboarding
+  - Writing Bitbucket Markdown for Descriptions, Comments, and Docs
+  - Using Bitbucket Wikis Where Supported by Workspace/Repo
+  - Using the Built-In Issue Tracker Where Available
+  - Sharing Code with Snippets and Managing Visibility
+  - Managing Distributable Files in the Downloads Section
+  - Keeping Documentation Linked to Commits and Code Reviews
+- level1: Code Insights
+  level2:
+  - Role of Code Insights in Pull Request Review Decisions
+  - Distinguishing Build Statuses, Reports, and Line Annotations
+  - Interpreting Test, Coverage, and Static Analysis Reports
+  - Surfacing External Security Scan Results in Pull Requests
+  - Creating and Updating Commit-Scoped Reports via API
+  - Using Deterministic Report IDs for Idempotent Updates
+  - Enforcing Code Insights Results via Merge Checks
+  - Detecting Stale Reports or Results from Outdated Commits
+- level1: Webhooks
+  level2:
+  - How Webhooks Work and Selecting Push vs. PR Events
+  - Creating Webhooks and Scoping Subscribed Events
+  - Parsing Webhook Payloads, Event Headers, and Resource IDs
+  - Securing Endpoints with HTTPS and Webhook Secret Signatures
+  - Acknowledging Quickly and Offloading Long Tasks Asynchronously
+  - Handling Duplicate or Out-of-Order Events Idempotently
+  - Inspecting Delivery Logs and Troubleshooting HTTP Responses
+  - Testing Webhooks During Local Development and Deployment
+  - Preventing Infinite Loops When Consumers Write Back to Bitbucket
+- level1: REST API Automation
+  level2:
+  - Bitbucket Cloud REST API 2.0 vs. Data Center REST API
+  - Choosing Auth Methods and Token Scopes per Endpoint
+  - Using Workspace IDs, Repository Slugs, and UUIDs
+  - Listing Repositories, Branches, Tags, and Commits
+  - Creating, Querying, and Updating Pull Requests via API
+  - Automating Comments, Tasks, Approvals, and Build Statuses
+  - Paginating Results Using API next Links
+  - Filtering, Sorting, and Field Projection in API Queries
+  - Handling Auth Errors, Rate Limits, and Backoff Retries
+  - Building State-Checked Idempotent API Automation
+- level1: Bitbucket Pipelines Fundamentals
+  level2:
+  - Role and Scope of Bitbucket Pipelines in Cloud
+  - Enabling Pipelines and Creating Your First bitbucket-pipelines.yml
+  - Understanding image, step, script, and Container Lifecycle
+  - Configuring default, branches, and tags Pipelines
+  - Configuring pull-requests Pipelines Without Redundant Runs
+  - Creating Custom Manual and Scheduled Pipelines
+  - Building Java Pipelines with JDK, Gradle, or Maven
+  - Caching Dependencies vs. Passing Build Artifacts
+  - Collecting Artifacts, Test Reports, and Execution Logs
+  - Reading Pipeline Statuses Linked to Commits and Pull Requests
+- level1: Advanced Pipelines
+  level2:
+  - Organizing Steps, Stages, and Parallel Execution
+  - Using Service Containers for Databases and Test Dependencies
+  - Managing Workspace, Repository, and Deployment Variables
+  - Securing Secret Variables and Preventing Log Leakage
+  - Reusing Config with YAML Anchors, definitions, and Pipes
+  - Sharing Configs and Using Parent-Child Pipelines
+  - Controlling Conditions, Manual Triggers, and Failure Handling
+  - Configuring Clone Depth, max-time, and Step Resource Size
+  - Optimizing Duration, Reproducibility, and Change-Scoped Builds
+  - Evaluating Dynamic and Agentic Pipelines by Plan and Permissions
+- level1: Bitbucket Runners
+  level2:
+  - Atlassian-Hosted Runners vs. Self-Hosted Runners
+  - Choosing Linux Docker, Linux Shell, macOS, or Windows Runners
+  - Registering Runners at Repository or Workspace Scope
+  - Labeling Runners and Routing Steps with runs-on
+  - Configuring Runner Networking, Proxies, and Internal Access
+  - Isolating Jobs and Protecting Runner Hosts from Untrusted Code
+  - Managing Runner Credentials, Upgrades, and Lifecycle
+  - Monitoring Runner Queues, Concurrency, and Resource Usage
+  - Troubleshooting Offline, Exhausted, or Unmatched Runners
+- level1: Bitbucket Deployments
+  level2:
+  - Modeling Test, Staging, and Production Environments
+  - Declaring deployment Steps and Environment-Scoped Variables
+  - Controlling Deployment Permissions and Manual Approval Gates
+  - Using OIDC for Short-Lived Cloud Provider Credentials
+  - Scoping OIDC Trust Policies by Repository and Environment
+  - Deploying Verified Artifacts Traceable to Source Commits
+  - Preventing Concurrent Deployments to the Same Environment
+  - Tracking Deployment History, Status, and Environment URLs
+  - Implementing Re-Runs and Rollbacks via Verified Workflows
+- level1: Packages and Releases
+  level2:
+  - Git Tags vs. Downloads vs. Pipeline Artifacts vs. Package Registry
+  - Checking Bitbucket Cloud Packages Eligibility and Quotas
+  - Organizing Packages by Workspace and Linked Repositories
+  - Client Authentication and Read/Publish Package Permissions
+  - Publishing and Consuming Container Images in Bitbucket Registry
+  - Publishing and Consuming Maven Packages in Java Workflows
+  - Package Workflows for npm, NuGet, and PyPI
+  - Managing Package Versions, Visibility, and Immutable Tags
+  - Tracing Packages to Pipelines and Assessing Impact Before Deletion
+- level1: Integrations and Extensibility
+  level2:
+  - Integrating Jenkins or Bamboo and Reporting Build Statuses
+  - Integrating Code Analysis, Testing, and Vulnerability Scanners
+  - Using Sourcetree with Bitbucket Repositories
+  - Reviewing Pull Requests with Atlassian for VS Code
+  - Connecting OAuth Apps and Auditing Granted Scopes
+  - Evaluating Marketplace Apps and Data Access Scopes
+  - Bitbucket Cloud Forge Apps vs. Data Center Plugins
+  - Integrating AI Tools with Permission, Data, and Approval Guardrails
+- level1: Security
+  level2:
+  - Enforcing Two-Step Verification and Securing Atlassian Accounts
+  - Configuring SSO, Identity Policies, and Atlassian Guard
+  - Least Privilege and Separation of Admin, Review, and Deploy Roles
+  - Managing Secrets Outside Code and Responding to Leaks
+  - Signing Commits with GPG or SSH and Verifying Badges
+  - Enforcing Signed Commits Where Supported
+  - Protecting Pipelines and Runners from Untrusted Fork PRs
+  - Governing Third-Party Apps and Data Access Boundaries
+  - IP Allowlisting and Network Access Controls by Plan
+  - Incident Response Playbook for Compromised Accounts or Tokens
+- level1: Bitbucket Cloud Administration
+  level2:
+  - Atlassian Organization Admin vs. Bitbucket Workspace Admin
+  - Selecting Cloud Plans by Permissions, Merge Checks, and Quotas
+  - Managing Users, Seats, and Billing Ownership
+  - Monitoring Build Minutes, LFS Storage, and Package Quotas
+  - Standardizing Project and Repository Settings Across Teams
+  - Auditing Tokens, Access Keys, Webhooks, and Connected Apps
+  - Collecting Audit Logs by Organization and Plan Capabilities
+  - Tracking Product Deprecations, API Changes, and EOL Notices
+  - Workspace Handover and Backing Up Configuration Inventories
+- level1: Repository Data and Performance
+  level2:
+  - Using Git LFS for Large Files and Configuring Tracking Rules
+  - Migrating Existing Files to LFS and Coordinating History Rewrites
+  - Managing Git Submodules and Dependency Repo Permissions
+  - Monitoring Repository Size Limits and Diff Rendering Caps
+  - Keeping Generated Artifacts and Binaries Out of Git History
+  - Optimizing Git Clones for Local Dev, CI, and Distributed Teams
+  - Distinguishing Git Mirrors, Backups, and Disaster Recovery
+  - Backing Up Code, LFS, Wikis, and Collaboration Metadata
+  - Testing Backup Restores and Verifying Data Completeness
+- level1: Bitbucket Data Center
+  level2:
+  - Bitbucket Data Center Architecture and Self-Managed Ownership
+  - Global, Project, and Repository Permissions in Data Center
+  - Evaluating System Requirements and Supported Platform Matrices
+  - Choosing Single-Node vs. Clustered Deployments
+  - Installing Bitbucket DC, External Database, and Shared Home
+  - Configuring Base URL, Reverse Proxy, TLS, and SSH
+  - Integrating User Directories, SSO, and Group Permissions
+  - Configuring Branch Permissions and Merge Checks by Version
+  - Managing HTTP Access Tokens and SSH Keys in Data Center
+  - Integrating Self-Managed Jira, Bamboo, or Jenkins
+- level1: Data Center Operations
+  level2:
+  - Separating Git Storage, Database, and Config for Protection
+  - Designing High-Availability Clusters and Shared Dependencies
+  - Evaluating Bitbucket Mesh for Distributed Git Storage
+  - Using Smart Mirroring for Distributed Engineering Teams
+  - Monitoring Application Logs, Metrics, and Git Hosting Resources
+  - Configuring Audit Logging and Retaining Admin Events
+  - Scheduling Consistent Backups and Running Recovery Drills
+  - Staging Upgrades and Testing App/Plugin Compatibility
+  - Tracking Security Advisories, Patches, and Support Lifecycles
+  - Capacity Planning and Resolving Cluster Performance Bottlenecks
+- level1: Migrations
+  level2:
+  - Inventorying Repos, Users, Permissions, and Integrations Pre-Migration
+  - Choosing Git Importers vs. Atlassian Migration Assistants
+  - Migrating from Other Git Platforms to Bitbucket Cloud
+  - Planning Bitbucket Server/Data Center to Cloud Migrations
+  - Mapping Migration Coverage for PRs, Comments, and History
+  - Migrating LFS Objects, Wikis, Downloads, and Packages
+  - Mapping User Identities, Groups, and Permissions Post-Migration
+  - Updating Git Remotes, Tokens, Webhooks, CI, and Jira Links
+  - Dry Runs, Cutover Checklists, Verification, and Rollback Plans
+- level1: Troubleshooting
+  level2:
+  - Diagnosing SSH Permission Denied and Wrong Account Key Matches
+  - Fixing HTTPS Errors from Expired Tokens, Wrong Scopes, or Cached Creds
+  - Distinguishing Missing Repo, Wrong URL, and Insufficient Permissions
+  - Resolving Pushes Rejected by Branch Restrictions
+  - Diagnosing Unmergeable Pull Requests Despite Approvals
+  - Resolving Merge Conflicts and Stale Build/Insight Checks
+  - Troubleshooting Missing, Duplicate, or Invalid-Signature Webhooks
+  - Handling REST API 401, 403, 404, and 429 Responses
+  - Diagnosing Non-Triggering Pipelines and Invalid YAML Configs
+  - Fixing Cache, Artifact, Secret Variable, and Runner Pipeline Failures
+  - Troubleshooting Slow Clones, Size Caps, and Missing LFS Objects
+  - Separating Cloud Service Incidents from Network or DC Config Issues
+- level1: Capstone Labs
+  level2:
+  - Setting Up a Workspace and Project for a Sample Java Team
+  - Creating a Repository and Executing a Branch-to-PR Workflow
+  - Running Two Review Rounds with Comments, Tasks, and Follow-Up Commits
+  - Configuring Branch Restrictions and Verifying Blocked Actions
+  - Linking Jira Issues to Commits and Pull Requests
+  - Building a Java Pipeline for Build, Test, and Artifact Output
+  - Consuming a Webhook and Posting a Commit Code Insights Report
+  - Deploying to Staging via OIDC and Testing Production Gates
+  - Practicing Token Rotation and Member Offboarding Revocation
+  - Rehearsing Migration, Restore, and Team Configuration Audits

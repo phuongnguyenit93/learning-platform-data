@@ -1,0 +1,394 @@
+menu:
+- level1: Orientation
+  level2:
+  - What Agile Development Is and Which Software Problems It Solves
+  - Distinguishing Agile, Methodologies, Frameworks, and Technical Practices
+  - Relationship Between Changing Needs, Feedback, and Adaptability
+  - 'Core Concepts: Value, Iterations, Increments, and Workflow'
+  - Iterative Development vs. Incremental Development
+  - Agile Across the Full Lifecycle from Discovery to Operations
+  - Relationships Among Agile, Scrum, Kanban, Lean, and Extreme Programming
+  - Applicability Conditions and Limits of Agile Development
+  - Learning Path from Foundational Mindset to Team Practice
+- level1: Agile Foundations
+  level2:
+  - Context Behind the 2001 Agile Manifesto
+  - Challenges of Locking In Solutions While Understanding Still Evolves
+  - Reducing Uncertainty Through Short Feedback Loops
+  - Splitting Delivery to Validate Value Early
+  - Balancing Adaptability with Discipline
+  - Running Agile Ceremonies vs. Changing How Decisions Are Made
+  - Roles of Human Skills, Technical Capability, and Organizational Environment
+  - How Agile Connects to Lean Thinking and Product Development
+- level1: Agile Values
+  level2:
+  - Individuals and Interactions Over Processes and Tools
+  - Working Software Over Comprehensive Documentation
+  - Customer Collaboration Over Contract Negotiation
+  - Responding to Change Over Following a Plan
+  - Valuing Both Sides in Each Value Pair Properly
+  - Applying the Four Values to Daily Work Decisions
+- level1: Agile Principles
+  level2:
+  - Prioritizing Customer Satisfaction Through Early and Continuous Valuable Software
+  - Welcoming Changing Requirements During Development
+  - Delivering Working Software Frequently on an Appropriate Cadence
+  - Frequent Collaboration Between Business People and Developers
+  - Building an Environment of Support, Trust, and Motivation
+  - Face-to-Face Communication for Effective Information Transfer
+  - Using Working Software as the Primary Measure of Progress
+  - Maintaining a Sustainable Development Pace
+  - Emphasizing Technical Excellence and Good Design
+  - Simplicity by Maximizing the Work Not Done
+  - Enabling Self-Organizing Teams to Form Effective Solutions
+  - Reflecting Regularly and Adjusting How the Team Works
+  - Connecting the Twelve Principles to Practical Team Decisions
+- level1: Empirical Mindset
+  level2:
+  - Distinguishing Known Facts, Assumptions, and Open Questions
+  - Making Information Transparent for Shared Understanding Across Stakeholders
+  - Inspecting Outcomes and Adapting Based on Evidence
+  - Formulating Hypotheses Before Implementing Solutions
+  - Designing Small Experiments to Reduce the Cost of Being Wrong
+  - Shortening Feedback Loops from Users, Software, and Production Systems
+  - Making Decisions Under Incomplete Information and High Change Rates
+  - Avoiding Turning Ceremonies and Metrics into Goals in Themselves
+- level1: Product and Value
+  level2:
+  - Distinguishing Delivered Outputs from User Outcomes
+  - Defining the Problem, Target Users, and Intended Value
+  - Linking Product Vision, Product Goals, and Near-Term Work
+  - Combining Need Discovery with Solution Development
+  - Identifying the Smallest Product Slice to Validate an Assumption
+  - Distinguishing Prototypes, MVPs, and Usable Increments
+  - Gathering Feedback from Real Usage and User Testing
+  - Pivoting Product Direction When Data Invalidates Assumptions
+  - Balancing Customer Value with Operability and Organizational Goals
+- level1: Collaboration and Leadership
+  level2:
+  - Cross-Functional Teams and End-to-End Value Delivery
+  - Self-Organization, Self-Management, and Decision Boundaries
+  - Building Shared Goals and Collective Accountability for Outcomes
+  - Psychological Safety for Discussion, Critique, and Admitting Mistakes
+  - Servant Leadership and Helping Teams Remove Impediments
+  - Distinguishing Mentoring, Coaching, Facilitation, and Decision Making
+  - Sharing Knowledge to Reduce Single-Person Dependencies
+  - Resolving Disagreements on Tech, Priorities, and Working Methods
+  - Establishing Working Agreements and a Sustainable Cadence
+  - Management's Responsibility in Fostering an Agile Environment
+- level1: Adaptive Requirements
+  level2:
+  - Evolving Requirement Understanding Across Feedback Cycles
+  - Describing Needs in User Language and Business Context
+  - Refining Requirements Just Enough for Upcoming Decisions
+  - Organizing Conversations Across Business, Development, and Testing
+  - Using Concrete Examples to Uncover Misunderstandings
+  - Including Quality, Security, and Operational Requirements in Planning
+  - Managing Changes While Preserving Goal and Decision Traceability
+  - Distinguishing Requirement Clarification from Scope Creep
+  - Addressing Unverified Assumptions with Timeboxed Exploration
+  - Linking Requirements to Acceptance Criteria and Verification Evidence
+- level1: User Stories
+  level2:
+  - User Stories as a Tool for Value Conversations
+  - User, Need, and Benefit Structure in Story Descriptions
+  - Card, Conversation, and Confirmation in the 3C Model
+  - Evaluating Story Quality with INVEST Criteria
+  - Distinguishing Epics, User Stories, Tasks, Bugs, and Spikes
+  - Vertical Slicing to Produce Verifiable Outcomes
+  - Splitting Stories by User Flow, Business Rules, and Risk
+  - Writing Acceptance Criteria with Concrete Examples
+  - Story Mapping to Visualize User Journeys and Release Slices
+  - Spotting Fake Stories, Purely Technical Work, and Template Limitations
+- level1: Prioritization and Backlog
+  level2:
+  - Role of a Backlog in Adaptive Development
+  - Linking Backlog Items to Product Goals
+  - Ordering Work by Value, Risk, Dependencies, and Cost of Delay
+  - Balancing Features, Defects, Technical Debt, and Discovery Work
+  - Refining and Splitting Items Before Selection
+  - Adjusting Detail Level by Distance to Implementation
+  - Team-Agreed Readiness Criteria vs. Mandatory Framework Gates
+  - Controlling Stale Requests, Duplicates, and Out-of-Band Work
+  - Reprioritizing When New Evidence Emerges
+  - Maintaining One Clear Source of Work Amid Multiple Requestors
+- level1: Adaptive Planning
+  level2:
+  - Long-Term Goals vs. Detailed Short-Term Plans
+  - Rolling-Wave Planning Guided by Current Knowledge
+  - Connecting Vision, Roadmaps, Release Plans, and Daily Work
+  - Timeboxing and Choosing Feedback Cadences
+  - Planning Based on Actual Capacity and Historical Data
+  - Defining Short-Term Goals Alongside Deliverable Value Slices
+  - Allocating Capacity for Testing, Integration, Maintenance, and Unplanned Work
+  - Managing Dependencies While Preserving Ability to Pivot
+  - Distinguishing Delivery Forecasts from Fixed-Deadline Commitments
+  - Adjusting Plans When Scope, Resources, or Assumptions Change
+  - Maintaining Predictability Without Locking In Every Detail Upfront
+- level1: Estimation and Forecasting
+  level2:
+  - Purpose of Estimation in Alignment and Planning
+  - Distinguishing Effort, Complexity, Calendar Time, and Uncertainty
+  - Relative Estimation with Story Points and Reference Items
+  - Group Estimation Discussions with Planning Poker
+  - T-Shirt Sizing or Ranges When Information Is Incomplete
+  - Distinguishing Team Velocity from Productivity and Value Delivered
+  - Forecasting from Throughput and Cycle-Time Data
+  - Expressing Completion Likelihood as Ranges with Confidence Levels
+  - Recognizing Conditions Where Item-Level Estimation Can Be Reduced
+  - Avoiding Turning Estimates into Hard Deadlines or Individual Comparisons
+- level1: Scrum Foundations
+  level2:
+  - Scrum as a Framework for Solving Complex Problems
+  - Empiricism and Lean Thinking in Scrum
+  - Transparency, Inspection, and Adaptation
+  - Commitment, Focus, Openness, Respect, and Courage
+  - The Scrum Team as a Small, Cross-Functional, Self-Managing Unit
+  - How Accountabilities, Events, Artifacts, and Commitments Connect
+  - Distinguishing Scrum Rules from Optional Complementary Practices
+  - Limits Where Scrum Needs Technical Practices and Organizational Support
+- level1: Scrum Accountabilities
+  level2:
+  - Product Owner Accountability for Maximizing Product Value
+  - Managing the Product Backlog and Communicating the Product Goal
+  - Scrum Master Accountability for Scrum Effectiveness
+  - How the Scrum Master Serves the Scrum Team, Product Owner, and Organization
+  - Developers Accountability for Creating a Usable Increment
+  - Developers Self-Managing Execution Plans and Daily Adaptation
+  - Collective Scrum Team Accountability for Product Outcomes
+  - Collaborating with Stakeholders and External Specialists
+  - Resolving Accountability Gaps When Project Manager Roles Exist
+- level1: Scrum Events
+  level2:
+  - The Sprint as a Container for Scrum Work and Events
+  - 'Sprint Planning: Goal, Work Selection, and Execution Plan'
+  - Crafting a Sprint Goal as Shared Direction for the Sprint
+  - The Daily Scrum and Developers Adapting Their Plan
+  - The Sprint Review for Jointly Inspecting Outcomes and Next Steps
+  - The Sprint Retrospective for Improving Quality and Effectiveness
+  - Continuous Product Backlog Refinement
+  - Timeboxing and Maintaining Event Cadence Consistency
+  - Handling Changes, Incomplete Work, and Sprint Cancellation Conditions
+  - Distinguishing Event Purpose from Status Reporting or Rubber-Stamp Approvals
+- level1: Scrum Artifacts
+  level2:
+  - The Product Backlog and the Product Goal Commitment
+  - The Sprint Backlog and the Sprint Goal Commitment
+  - The Increment and the Definition of Done Commitment
+  - How the Three Artifacts Support Transparency
+  - Updating the Sprint Backlog as Learning and Work Progress
+  - Creating Multiple Integrable Increments Within a Single Sprint
+  - Delivering Increments When Ready Without Waiting for Sprint Review
+  - Distinguishing the Definition of Done from Item Acceptance Criteria
+  - Applying a Shared Definition of Done Across Multi-Team Products
+  - Handling Work That Does Not Meet the Definition of Done
+- level1: Kanban
+  level2:
+  - Kanban and Optimizing Value Flow
+  - Defining Workflow Boundaries with Start and Finish Points
+  - Visualizing States, Queues, and Blocked Work
+  - Controlling Work in Progress with WIP Limits
+  - Pulling Work Based on Available Capacity
+  - Making Transition Policies and Completion Criteria Explicit
+  - Managing Work-Item Age and Service-Level Expectations
+  - Handling Urgent Work with Explicit Classes of Service
+  - Identifying Bottlenecks and Reducing Wait Time
+  - Distinguishing a Kanban Board from a Full Kanban Flow System
+  - Improving Flow Using Data and Experiments
+  - How Kanban Relates to Agile and Existing Processes
+- level1: Lean
+  level2:
+  - Lean Thinking in Software Development
+  - Defining Value from the User's Perspective
+  - 'Identifying Waste: Waiting, Handoffs, Rework, and Unfinished Work'
+  - Reducing Batch Size and Shortening Time to Value
+  - Amplifying Learning and Keeping Options Open Under Uncertainty
+  - Deciding as Late as Responsibly Possible with Sufficient Information
+  - Building Quality In During Development
+  - Respecting People and Empowering Problem Solving
+  - Optimizing the Whole System and Recognizing Local Optimization Harm
+- level1: Extreme Programming
+  level2:
+  - Extreme Programming and Rapid Technical Feedback
+  - Values of Communication, Simplicity, Feedback, Courage, and Respect
+  - Frequent Whole-Team Customer Involvement and Priority Discussions
+  - Collaborative Planning and Small Releases
+  - Simple Design Matching Currently Understood Needs
+  - System Metaphor and Shared Language to Guide Design
+  - Test-Driven Development and Automated Feedback
+  - Continuous Refactoring to Preserve Changeability
+  - Pair Programming and Shared Understanding During Development
+  - Collective Code Ownership and Coding Standards
+  - Continuous Integration to Detect Conflicts Early
+  - Sustainable Pace and Maintaining Long-Term Quality
+  - How XP Practices Reinforce One Another
+- level1: Other Approaches
+  level2:
+  - Crystal and Tailoring Methodology by Team Size and System Criticality
+  - 'Crystal: Frequent Communication, Feedback, and Collaborative Safety'
+  - DSDM and Balancing Time, Cost, Quality, and Scope
+  - 'DSDM: MoSCoW Prioritization, Timeboxes, and Business Collaboration'
+  - Feature-Driven Development and the Role of Domain Modeling
+  - 'FDD: Feature Lists and Feature-by-Feature Planning, Design, and Building'
+  - Scrumban and Combining Practices for Workflow Needs
+  - Comparing Focus Areas of Scrum, Kanban, XP, Lean, and Related Approaches
+  - Intentional Hybridization vs. Arbitrarily Dropping Essential Mechanisms
+  - Identifying Core Mechanics to Preserve When Tailoring an Approach
+- level1: Technical Practices
+  level2:
+  - Role of Technical Capability in Sustaining Adaptability
+  - Unit Testing as the Foundation of Automated Feedback
+  - The TDD Cycle and Its Relationship to Code Design
+  - BDD and Aligning on Behavior Using Business Examples
+  - ATDD and Agreeing on Acceptance Criteria Before Implementation
+  - Comparing Goals and Scopes of TDD, BDD, and ATDD
+  - Continuous Integration with Short-Lived Branches
+  - Automating Builds, Tests, and Quality Checks
+  - Distinguishing Continuous Delivery from Continuous Deployment
+  - Combining Pair Programming, Code Reviews, and Knowledge Sharing
+  - How Agile Connects to DevOps and Operational Ownership
+- level1: Evolutionary Design
+  level2:
+  - Evolutionary Design and Adapting Architecture to New Learning
+  - Balancing Just-Enough Design Against Rework Risk
+  - Technical Exploration via Targeted Spikes and Prototypes
+  - Modular Design to Reduce Coupling and Limit Change Blast Radius
+  - Keeping Designs Simple and Avoiding Speculative Capabilities
+  - Refactoring Safely Backed by Automated Test Evidence
+  - Managing Technical Debt and Cumulative Cost of Change
+  - Coordinating Architecture Across Teams via Clear Constraints and Decisions
+  - Recording Architecture Decisions and Validating Key Assumptions
+- level1: Continuous Quality
+  level2:
+  - Quality as a Shared Responsibility Across the Entire Lifecycle
+  - Defining Quality Targets from User Needs and Risk Levels
+  - Building Testing into Every Increment
+  - Structuring Multi-Level Tests with Appropriate Feedback Loops
+  - Combining Automated Testing with Exploratory Testing
+  - Including Security, Performance, Accessibility, and Operability in Daily Work
+  - Preventing Defect Accumulation and Late-Cycle Verification Bottlenecks
+  - Upholding the Definition of Done Under Schedule Pressure
+  - Tracking Escaped Defects and Using Feedback for Prevention
+  - Evaluating Outcome Quality Instead of Simply Counting Test Cases
+- level1: Feedback and Release
+  level2:
+  - Distinguishing Development Cadence, Verification Cadence, and Release Cadence
+  - Designing Increments Small Enough for Early Feedback
+  - Gathering Feedback Through Demos, Trials, and Live Observation
+  - Combining Qualitative Feedback with Usage Telemetry
+  - Controlled Releases Using Feature Flags and Progressive Rollouts
+  - Building Observability and Rollback Readiness into Release Plans
+  - Coordinating User Support and Operations After Delivery
+  - Validating Product Outcomes After Features Are Used
+  - Adjusting Priorities When Feedback Contradicts Initial Assumptions
+  - Closing the Learning Loop Across Development, Users, and Operations
+- level1: Agile Metrics
+  level2:
+  - Choosing Metrics Aligned with Questions and Decisions
+  - Distinguishing Activities, Outputs, Outcomes, and Impact
+  - Measuring Product Value Through Verifiable Goals
+  - Measuring Lead Time and Defining Measurement Boundaries
+  - Measuring Cycle Time, WIP, and Throughput
+  - Tracking Work-Item Age, Blocked Time, and Rework Rates
+  - Reading Cumulative Flow Diagrams and Cycle-Time Distributions
+  - Using Burndown and Burnup Charts
+  - Interpreting Velocity Within a Team's Specific Context and Estimation Scale
+  - Assessing Quality, Flow Stability, and Pace Sustainability
+  - Avoiding Using Metrics to Rank Individuals or Force Output Volume
+  - Checking Data Quality and Comparability Before Drawing Conclusions
+- level1: Continuous Improvement
+  level2:
+  - Running Improvement Cycles from Observation and Hypothesis to Experiment
+  - Facilitating Evidence-Based Retrospectives Grounded in Working Conditions
+  - Root-Cause Analysis for Delays, Defects, and Recurring Impediments
+  - Selecting High-Impact Problems with Bounded Experiment Scopes
+  - Assigning Owners, Timeframes, and Success Measures for Improvements
+  - Following Up on Improvement Actions in Daily Work
+  - Adjusting Policies, Technical Practices, and Collaboration Based on Results
+  - Spreading Learnings While Respecting Context Differences
+  - Spotting Ritualistic Retrospectives and Forgotten Action Items
+- level1: Distributed Teams
+  level2:
+  - Establishing Working Agreements for Remote Teams
+  - Combining Synchronous Communication with Asynchronous Collaboration
+  - Maintaining Transparency of Goals, Work, and Decisions
+  - Running Meaningful Events with Equal Participation Across Locations
+  - Reducing Wait Times from Time Zones and Context-Poor Handoffs
+  - Documenting Knowledge to Support Onboarding and Absent Teammates
+  - Sustaining Psychological Safety and Fair Contribution Opportunities
+  - Recognizing Tool Limitations and Adapting Collaboration Habits
+- level1: Multi-Team Coordination
+  level2:
+  - Defining a Shared Product, Shared Goals, and Team Boundaries
+  - Organizing Teams Around End-to-End Value Delivery
+  - Managing a Product-Wide Backlog and Priority Order
+  - Identifying and Reducing Inter-Team Dependencies
+  - Integrating Frequently Under Shared Quality Standards
+  - Coordinating Shared Specialists and Platform Enablement Teams
+  - Aligning Verification, Release, and Customer Feedback Cadences
+  - Understanding the Scope of Nexus, LeSS, and SAFe in Scaling Agile
+  - Assessing Coordination Overhead When Adding Teams or Management Layers
+  - Measuring End-to-End Flow and Preserving Adaptability at Scale
+- level1: Governance and Constraints
+  level2:
+  - Aligning Team Autonomy with Goals and Accountability
+  - Budgeting Around Learning Capacity and Validated Value
+  - Managing Risk Through Small Deliveries and Early Feedback
+  - Handling Fixed Deadlines with Negotiable Scope
+  - Collaborating with Customers Under Rigid Contracts or Procurement Rules
+  - Maintaining Necessary Documentation and Decision Traceability
+  - Integrating Compliance Requirements and Verification Evidence into Workflow
+  - Coordinating with Suppliers Operating on Different Cadences
+  - Adapting Within Legacy Systems or Release-Constrained Environments
+  - Balancing Organizational Control Needs with Team Responsiveness
+- level1: Agile Transformation
+  level2:
+  - Assessing Current Problems Before Choosing Change Approaches
+  - Defining Transformation Goals Using Observable Outcomes
+  - Securing Leadership Sponsorship and Appropriate Decision Authority
+  - Selecting Pilot Teams and Bounded Experiments for Learning
+  - Developing Collaboration, Product, and Technical Skills in Parallel
+  - Aligning Work Assignment, Evaluation, and Funding Mechanisms
+  - Addressing Concerns and Resistance Through Dialogue and Evidence
+  - Tracking Progress via Actual Team and Product Outcomes
+  - Scaling Practices Based on Pilot Success Conditions
+  - Sustaining Learning to Avoid Treating Transformation as a Finite Project
+- level1: Choosing an Approach
+  level2:
+  - Assessing Uncertainty in Both Needs and Solutions
+  - Evaluating Interruption Frequency, Work Types, and Delivery Cadence
+  - Considering Scrum When Shared Goals and Regular Inspection Cadences Fit
+  - Considering Kanban When Continuous Flow Management Fits
+  - Adding XP Practices to Strengthen Quality and Changeability
+  - Applying Lean to Identify Waste and Improve Value Streams
+  - Combining Predictive and Adaptive Planning Under Concrete Constraints
+  - Designing Experiments to Validate the Best Approach for the Team
+- level1: Common Pitfalls
+  level2:
+  - Equating Agile with High Speed or Lack of Planning
+  - Equating Agile with Scrum or a Specific Toolset
+  - Performing Ceremonies Without Real Feedback and Adaptation
+  - Turning the Daily Scrum into a Manager Status Report
+  - Turning the Sprint Review into a Sole Acceptance Gate
+  - Treating the Product Owner as a Scribe and the Scrum Master as a Task Dispatcher
+  - Pressuring Continuous Velocity Growth or Comparing Story Points Across Teams
+  - Treating Agile as an Obligation to Start Every New Request Immediately
+  - Breaking Down Tasks Without Delivering Verifiable Value Slices
+  - Pushing Testing and Integration to the End of the Cycle or Another Team
+  - Optimizing Individual Utilization and Increasing WIP and Wait Times
+  - Scaling Organizational Frameworks Before Solving Single-Team Impediments
+- level1: Capstone Practice
+  level2:
+  - Analyzing a Development Scenario and Identifying Adaptation Needs
+  - Evaluating Team Decisions Against the Four Values and Twelve Principles
+  - Turning Product Goals into Hypotheses and Small Increments
+  - Writing, Discussing, and Slicing User Stories with Acceptance Criteria
+  - Building a Backlog and Reprioritizing After Feedback
+  - Short-Term Planning Based on Capacity, Dependencies, and Uncertainty
+  - Simulating a Sprint with Accountabilities, Events, Artifacts, and Commitments
+  - Designing a Kanban System with Explicit Policies and WIP Limits
+  - Selecting XP Practices to Address a Specific Quality Problem
+  - Reading Flow Metrics to Detect Bottlenecks and Forecast Delivery
+  - Handling Changing Requirements, Hard Deadlines, and Urgent Work
+  - Designing an Improvement Experiment with Clear Verification Criteria
+  - Proposing an Agile Setup for Distributed or Multi-Team Products

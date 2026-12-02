@@ -1,0 +1,508 @@
+menu:
+- level1: SMS Overview
+  level2:
+  - What SMS is and its role in notification systems
+  - Transactional alerts, reminders, warnings, and verification codes
+  - Why SMS remains valuable when recipients have no dedicated app
+  - Relationship between application, provider, carrier, and handset
+  - Journey of a message from business event to recipient
+  - One-way sending vs. two-way SMS messaging
+  - Comparing SMS with MMS, RCS, and in-app messaging
+  - Trade-offs in speed, cost, length, and delivery confirmation
+  - Boundary between successful send and completed business goal
+  - When to use SMS vs. choosing another notification channel
+  - Learning roadmap and Java, HTTP, and data prerequisites
+- level1: SMS Delivery Ecosystem
+  level2:
+  - SMSC message centers and store-and-forward delivery
+  - Mobile network operators, aggregators, and API providers
+  - Application-to-Person (A2P) vs. Person-to-Person (P2P) traffic
+  - Mobile Terminated (MT) vs. Mobile Originated (MO) messages
+  - HTTP API integration vs. SMPP connections
+  - Domestic routes, international routes, and provider coverage
+  - Message validity periods and network retry behavior
+  - Powered-off devices, out-of-coverage areas, and delayed delivery
+  - Delivery receipts (DLR) and application visibility limits
+  - Why SMS can arrive delayed, duplicated, or out of order
+  - Carrier filtering and route quality conditions
+- level1: Sender Identification
+  level2:
+  - What Sender ID is and what recipients see
+  - Long codes, short codes, toll-free numbers, and alphanumeric IDs
+  - Brandnames and market-specific restrictions
+  - API sender address vs. final displayed sender identity
+  - One-way sender IDs and reply capability
+  - Registering senders and verifying approved status
+  - Relationship between brand, traffic purpose, and message templates
+  - Selecting senders by destination country and route capability
+  - Sender pools and keeping sender affinity for the same recipient
+  - Overwritten, rejected, or unsupported senders
+  - Matching brandname, template, and traffic-type rules in Vietnam
+  - Managing sender identities by tenant, environment, and owner
+- level1: Phone Numbers
+  level2:
+  - Phone numbers as string identifiers rather than numeric values
+  - Country codes, national numbers, and domestic dialing prefixes
+  - Normalizing to E.164 while retaining raw input for traceability
+  - Parsing domestic numbers with an explicit default region
+  - Handling plus signs, spaces, parentheses, and invalid prefixes
+  - Using libphonenumber to parse and format numbers in Java
+  - How isPossibleNumber differs from isValidNumber
+  - Valid structure does not prove an active number or user ownership
+  - Mobile, landline, and VoIP numbers and SMS capability
+  - Mobile number portability and limits of prefix-based carrier lookup
+  - Recycled phone numbers and account-binding risks
+  - Verifying number ownership and number-change workflows
+  - Partially masking phone numbers in UIs and logs
+- level1: Encoding and Segmentation
+  level2:
+  - SMS payload and per-segment data limits
+  - How the GSM-7 character set differs from ASCII and UTF-8
+  - Extension table characters requiring two septets
+  - Unicode encoding when content includes non-GSM-7 characters
+  - Vietnamese diacritics and their impact on encoding
+  - How a single special character switches encoding for the whole message
+  - Single-part vs. concatenated multi-part SMS with User Data Header
+  - Single and multi-part length thresholds and route exceptions
+  - Counting segments from the encoding rather than String.length
+  - Emojis, surrogate pairs, and provider handling of non-BMP Unicode
+  - Unicode normalization and testing combining diacritics
+  - Smart quotes, special whitespace, and invisible characters
+  - Automatic transliteration and the risk of altering meaning
+  - Estimating segment counts after variable substitution and link shortening
+  - Comparing estimated segments against actual provider-billed segments
+  - Missing segments, reordered parts, and reliability limits
+- level1: Content and Templates
+  level2:
+  - Short message structure with identity, core info, and action
+  - Designing templates for transactions, reminders, and ops alerts
+  - Required and optional template variables and length limits
+  - Validating rendered messages after substitution, not just raw templates
+  - Formatting timestamps, time zones, currencies, and reference IDs
+  - Diacritic vs. ASCII Vietnamese and making deliberate choices
+  - Plain-text SMS and limits of HTML or Markdown
+  - URLs in messages, branded domains, and link shortening
+  - Sensitive data to avoid placing directly in notifications
+  - Template versioning and reconstructing previously sent content
+  - Pre-approved templates and change control per provider rules
+  - Previewing content, encoding, and segment counts before sending
+- level1: Provider Onboarding
+  level2:
+  - Criteria for evaluating coverage, latency, and delivery quality
+  - Support for sender IDs, two-way messaging, and delivery receipts
+  - Sandbox vs. production sending accounts
+  - API keys, secrets, subaccounts, and permission scopes
+  - SMS APIs vs. managed OTP verification services
+  - Reading request, response, error, and webhook contracts
+  - Rate limits, balance thresholds, and activation requirements
+  - Verifying country-specific rules before choosing a route
+  - Comparing per-segment pricing, surcharges, and delivery outcomes
+  - Setting evaluation benchmarks instead of picking by list price alone
+  - Managing multi-provider configurations without coupling business logic
+- level1: Sending via HTTP API
+  level2:
+  - Designing send requests with recipient, sender, and body
+  - HTTP authentication via API keys, Basic Auth, or provider schemes
+  - JSON, form-urlencoded, and payload encoding standards
+  - Configuring callback URLs, internal references, and validity periods
+  - Accepted responses and provider message IDs
+  - Distinguishing HTTP errors from business errors in response bodies
+  - Per-recipient results when APIs support batch targets
+  - Querying sent messages and reconciling via reference IDs
+  - Connection timeouts, response timeouts, and indeterminate outcomes
+  - API idempotency support and service-specific documentation limits
+  - Canceling queued messages when supported by the provider
+  - Limits on what can change after the network accepts a message
+- level1: Delivery Lifecycle
+  level2:
+  - Distinguishing business requests, send attempts, and provider messages
+  - Pending, accepted, queued, and dispatched-to-network states
+  - How sent status differs from delivered status
+  - What delivered receipts indicate and why they do not prove reading
+  - Undeliverable, expired, rejected, and pre-send failure states
+  - Normalizing delivery states across multiple providers
+  - Preserving raw status, raw error codes, and route-specific meaning
+  - Timestamps for creation, network dispatch, and receipt arrival
+  - Intermediate states, terminal states, and valid state transitions
+  - Handling missing or severely delayed DLRs
+  - Message-level status vs. individual SMS segment status
+  - Setting reconciliation deadlines without assuming delivery success
+  - User replies or business confirmations as separate events
+- level1: Receipt Webhooks
+  level2:
+  - DLR webhooks and provider-to-application status flows
+  - Registering callbacks per account, service, or individual message
+  - Parsing JSON, form, or query payloads per contract
+  - Verifying signatures, secrets, or supported authentication schemes
+  - Preserving URL, body, and parameters needed for signature checks
+  - Impact of reverse proxies on webhook verification
+  - Correlating provider message IDs with internal send attempts
+  - Callbacks arriving before the send response is persisted
+  - Duplicate or out-of-order callbacks and conditional state updates
+  - Persisting callbacks durably before returning success responses
+  - Provider webhook retry policies and timeout windows
+  - Storing raw events safely for reconciliation
+  - Polling fallback APIs when webhooks are missing or unreliable
+- level1: Two-Way SMS Reception
+  level2:
+  - Sender number capabilities and markets supporting replies
+  - Inbound webhooks and sender, recipient, and body fields
+  - Distinguishing user-originated messages from outbound DLRs
+  - Normalizing numbers and resolving conversation context
+  - Decoding Unicode payloads and multi-part inbound messages
+  - Source authentication, deduplication, and input validation limits
+  - Opt-in, opt-out, and help keywords
+  - Handling keywords by language and provider behavior
+  - Unsolicited replies without context or from unlinked numbers
+  - Auto-replies and preventing loops between two systems
+  - Routing inbound requests to agents or business workflows
+  - Retaining conversation history within required scope and retention limits
+- level1: SMPP Integration
+  level2:
+  - When to use SMPP instead of an HTTP API
+  - SMSC, ESME, and PDU protocol structure
+  - bind_transmitter, bind_receiver, and bind_transceiver
+  - sequence_number and correlating requests with responses
+  - submit_sm, submit_sm_resp, and acceptance confirmation boundaries
+  - deliver_sm for inbound SMS and DLRs and deliver_sm_resp
+  - TON, NPI, and source/destination addressing per bind agreement
+  - data_coding and verifying SMSC-supported character sets
+  - UDH or SAR parameters for concatenated SMS per partner support
+  - registered_delivery and requesting delivery receipts
+  - enquire_link, unbind, and session lifecycle management
+  - In-flight windowing, throttling, and throughput limits
+  - Connection drops, rebinding, and indeterminate submit outcomes
+  - Securing binds with network controls, TLS, or VPN
+  - Choosing Java SMPP libraries and testing with mock SMSCs
+- level1: Java HTTP Client
+  level2:
+  - Designing SmsProviderClient and provider-agnostic data models
+  - Calling SMS APIs with java.net.http.HttpClient
+  - Mapping JSON or form payloads with suitable libraries
+  - Preserving phone numbers, message IDs, and monetary values accurately
+  - Handling optional fields and unknown response evolutions
+  - Managing timeouts, cancellation, and HTTP connection reuse
+  - Synchronous vs. asynchronous calls and executor bounds
+  - Normalizing exceptions into retryable vs. actionable errors
+  - Masking credentials and phone numbers in HTTP logs
+  - Propagating internal references across request, response, and callback
+  - Separating business retries from implicit HTTP client retries
+  - Testing clients with mock HTTP servers
+- level1: Twilio Integration
+  level2:
+  - Programmable Messaging and the role of the Message resource
+  - Initializing the Twilio Java SDK with externalized configuration
+  - 'Account, API key, and Auth Token: distinguishing their purposes'
+  - Sending SMS with From vs. MessagingServiceSid
+  - Messaging Services, sender pools, and sending configuration
+  - Persisting the Message SID and initial status from responses
+  - StatusCallback and mapping Twilio SMS statuses
+  - Validating X-Twilio-Signature with Twilio Java SDK utilities
+  - Fetching Message resources to support reconciliation
+  - Reading error codes and classifying failures via Twilio docs
+  - Test credentials, magic numbers, and real-delivery simulation limits
+  - Programmable Messaging vs. Twilio Verify for OTP
+  - Verifying sender support, registration, and templates by market
+- level1: Vonage Integration
+  level2:
+  - Vonage SMS API vs. Messages API and Verify API
+  - Initializing the Vonage Java SDK for the selected product
+  - Authentication and configuring sender, recipient, and text
+  - Choosing text vs. Unicode type per SMS API contract
+  - Reading submission results and per-message error codes
+  - Storing message IDs, client references, and reconciliation metadata
+  - Receiving Delivery Receipts and normalizing statuses
+  - Receiving inbound SMS via webhooks
+  - Verifying webhooks using the selected API mechanism
+  - Checking rate limits, trial accounts, and market capabilities
+  - Wrapping the Vonage adapter behind an internal SMS contract
+- level1: Spring Boot Integration
+  level2:
+  - Organizing SmsProperties with @ConfigurationProperties
+  - Validating missing credentials, senders, or callback URLs on startup
+  - Wiring HTTP client, SDK client, and provider adapter beans
+  - Choosing RestClient vs. WebClient for the application model
+  - Building SmsNotificationService decoupled from controllers and providers
+  - Designing internal APIs to accept send requests
+  - Building controllers for DLR and inbound SMS webhooks
+  - Filters or interceptors for webhook signature verification
+  - Input validation with Bean Validation and phone checks
+  - '@Async, executors, and bounding background tasks'
+  - Coordinating database transactions with the outbox pattern
+  - Profiles, environment variables, and secret stores
+  - Graceful shutdown with in-flight requests and dispatch jobs
+  - Testing configuration and controllers without sending real SMS
+- level1: SMS Service Architecture
+  level2:
+  - Decoupling business notifications from SMS gateway calls
+  - Provider-agnostic send request and result contracts
+  - Port interfaces and adapters for each SMS provider
+  - Pipeline for recipient, consent, template, and segment checks
+  - Synchronous request-path sending vs. queued dispatch trade-offs
+  - Notification builder, scheduler, and dispatch worker components
+  - Transactional outbox to avoid losing events alongside business writes
+  - Separating DLR ingestion from outbound dispatch pipelines
+  - Routing by tenant, market, sender, and priority
+  - Separating rate limiting, retries, and reconciliation responsibilities
+  - Multi-channel extensibility without forcing all content into SMS
+  - Designing provider failover while preserving notification history
+- level1: Persistence and State
+  level2:
+  - Modeling recipients, senders, templates, and provider configurations
+  - Distinguishing business notifications, messages, and send attempts
+  - Storing content snapshots, encodings, and estimated segment counts
+  - Business keys, internal reference IDs, and provider message IDs
+  - Pending, sending, indeterminate, and terminal states
+  - Recording state transition history with external timestamps
+  - Conditional state updates under concurrent worker processing
+  - Leases and job claiming for recovering stalled work
+  - Storing raw DLR events separately from current state
+  - Reconciling per-segment receipts into whole-message outcomes
+  - Separating estimated cost from reconciled actual cost
+  - Retention, partitioning, and purging policies for send history
+- level1: Deduplication and Ordering
+  level2:
+  - Duplicate send requests vs. retried HTTP calls vs. duplicate handsets SMS
+  - Idempotency keys for internal send APIs
+  - Uniqueness constraints by event, recipient, and purpose
+  - Failure window when provider accepts a message but response is lost
+  - Limits of dedup keys when partner APIs lack idempotency support
+  - Combining client references with reconciliation queries when supported
+  - Deduplicating DLR callbacks and inbound messages
+  - Inbox pattern for webhooks and transactional updates
+  - Preserving dispatch order per recipient or business entity
+  - Why send order does not guarantee display order on handsets
+  - Stale status notifications and rules for discarding outdated jobs
+  - Canceling duplicate pending tasks without dropping valid notifications
+- level1: Errors and Retries
+  level2:
+  - Classifying input, config, auth, quota, and transport errors
+  - Invalid numbers, SMS-unsupported numbers, and blocked destinations
+  - Unregistered senders or market-mismatched sender IDs
+  - Authentication failures, inactive accounts, and insufficient balance
+  - Content errors, template mismatches, and carrier filtering
+  - HTTP 429, throttling, and Retry-After hints
+  - HTTP 5xx, connection drops, and read timeouts
+  - Distinguishing submit errors from post-acceptance delivery failures
+  - Exponential backoff, jitter, and retry limits
+  - Business deadlines shorter than total retry windows
+  - Avoiding blind retries when send outcomes are indeterminate
+  - Circuit breakers and isolating degraded providers
+  - Dead-letter stores, stop reasons, and controlled replay workflows
+  - Application retries vs. SMSC network delivery retries
+- level1: Rate Limiting and Throttling
+  level2:
+  - Limits by account, sender, route, and destination country
+  - Checking whether throughput is billed by message or by segment
+  - Global service rate limiters and per-tenant quotas
+  - Token bucket vs. sliding window algorithms
+  - Bounding concurrent HTTP requests and requests per second
+  - Throttling by estimated segments instead of job count alone
+  - Backpressure when message creation outpaces dispatch capacity
+  - Per-recipient fairness and noisy-neighbor tenant isolation
+  - Sharing rate limits across multiple worker instances
+  - Estimating queue lag and campaign completion times
+  - Respecting provider quotas without rotating senders or accounts
+  - Measuring throttling errors to tune limits with evidence
+- level1: Scheduling and Priority
+  level2:
+  - Immediate, scheduled, and recurring reminders in applications
+  - Application-managed schedules vs. provider-managed scheduling
+  - Storing UTC timestamps and handling recipient time zones
+  - Quiet hours and exceptions by notification purpose
+  - Prioritizing OTPs, urgent alerts, and standard messages
+  - Preventing starvation of low-priority jobs
+  - Coalescing multiple events into one appropriate notification
+  - Cooldowns to prevent alert storms and repetitive messages
+  - Canceling, deferring, or replacing pending scheduled messages
+  - Recovering schedules after application restarts
+  - Preventing multiple schedulers from enqueueing duplicate jobs
+- level1: Routing and Failover
+  level2:
+  - Selecting routes by market, sender, and traffic purpose
+  - Evaluating route quality using DLRs, latency, and reconciliation data
+  - Distinguishing provider outages from single-recipient failures
+  - Primary provider configuration and failover triggers
+  - Keeping one logical notification ID across multi-partner attempts
+  - Duplicate risks when rerouting before knowing initial attempt outcome
+  - Preserving TTLs, consent rules, and cost caps during failover
+  - Never rerouting to bypass opt-outs or sender registration rules
+  - Restricting allowed providers per tenant
+  - Gradual traffic shift back to primary routes after recovery
+  - Falling back to email, push, or in-app channels when appropriate
+  - Exposing indeterminate outcomes clearly in business state
+- level1: Bulk Messaging
+  level2:
+  - Campaigns, recipient lists, and per-message delivery jobs
+  - Separating transactional notifications from non-transactional campaigns
+  - Snapshotting target lists and deduplicating recipients
+  - Re-checking consent at actual dispatch preparation time
+  - Paginating and batching without loading entire lists into memory
+  - Personalizing templates and recalculating segments per recipient
+  - Pacing batches against provider quotas and campaign budgets
+  - Checkpointing to resume when workers stop mid-campaign
+  - Pausing, canceling, and resuming campaigns
+  - Ensuring one bad recipient never halts the entire batch
+  - Sending test batches to seed lists before full rollout
+  - Reporting accepted, delivered, and replied counts separately
+- level1: Opt-In and Consent
+  level2:
+  - Consent rules for transactional, reminder, and promotional SMS
+  - Recording proof of opt-in with source, timestamp, and scope
+  - Preferences for message types, frequency, and quiet hours
+  - Handling opt-outs via SMS replies or sender-appropriate channels
+  - Market- and provider-specific opt-out keywords
+  - Suppression lists and precedence across multiple configurations
+  - Syncing opt-out requests processed directly by providers
+  - Preventing messages to opted-out users during retries or failover
+  - Re-opt-in workflows and verifying current number ownership
+  - Validating externally imported recipient lists
+  - Verifying country rules for brand registration, templates, and hours
+  - Tracking policy updates and storing current compliance references
+- level1: SMS OTP
+  level2:
+  - What verification step SMS OTP solves in an application
+  - Verifying phone possession vs. verifying user identity
+  - Decoupling SMS delivery from OTP generation and verification
+  - Choosing a managed Verify service vs. custom OTP workflows
+  - Generating codes with cryptographically secure randomness
+  - Storing OTP verification data with appropriate protection
+  - Code expiration, max failed attempts, and consumed state
+  - Binding codes to account, session, and action purpose
+  - Resend policies and handling previous vs. latest codes
+  - Rate limiting requests by phone, account, device, and IP address
+  - Preventing brute force, SMS pumping, and toll-fraud abuse
+  - Never logging OTPs in logs, traces, or error messages
+  - Delayed or out-of-order codes and verification UX
+  - SIM swap, recycled numbers, phishing, and SMS security limits
+  - Fallback authentication methods and account recovery flows
+  - Never treating delivered DLR as proof of completed verification
+- level1: Security and Privacy
+  level2:
+  - Protecting API keys, secrets, and provider admin accounts
+  - Least-privilege permissions and per-environment credentials
+  - Rotating keys and revoking credentials on suspected compromise
+  - HTTPS, certificate validation, and trusted connection settings
+  - Verifying webhook authenticity per provider mechanism
+  - Replay protection when webhooks include timestamps or event IDs
+  - Securing send endpoints against acting as an open SMS relay
+  - Enforcing tenant authorization and restricting destination scopes
+  - Masking phone numbers, private content, and codes in logs
+  - Encrypting stored data and controlling history access permissions
+  - Minimizing sensitive data sent over non-E2EE SMS
+  - Protecting URLs containing tokens or user identifiers
+  - Preventing template spoofing, content injection, and unauthorized senders
+  - Country allowlists, budget caps, and anomalous traffic alerts
+  - Managing retention periods, deletion, and audit access trails
+- level1: Cost and Reconciliation
+  level2:
+  - Per-segment billing vs. business notification counts
+  - Impact of Unicode, template variables, and URLs on segment billing
+  - Pricing by country, route, sender type, and contract
+  - Number leasing, registration, carrier, and ancillary fees
+  - Estimating campaign costs before launch
+  - Recording quoted unit rates, currency, and effective timestamps
+  - Billing for failed or DLR-less messages per provider contract
+  - Budget caps by tenant, day, and campaign
+  - Low-balance alerts and spend-anomaly detection
+  - Reconciling message IDs, segments, and provider invoices
+  - Handling discrepancies between estimated and billed costs
+  - Measuring cost per business outcome rather than per API call
+  - Optimizing message copy without losing clarity or readability
+- level1: Testing
+  level2:
+  - Unit testing number normalization and default region parsing
+  - Testing GSM-7, extension tables, Unicode, and segment counts
+  - Testing length boundaries with Vietnamese, emojis, and invisible characters
+  - Testing variable substitutions that change encoding or segments
+  - Mocking API success, validation error, and auth error responses
+  - Simulating timeouts after the provider may have accepted the message
+  - Testing DLRs arriving before response, duplicated, or out of order
+  - Testing webhook signatures behind reverse proxies
+  - Testing that terminal states cannot be overwritten by stale callbacks
+  - Testing inbox, outbox, and multi-worker job claiming
+  - Testing retries, rate limits, and schedules with fake clocks
+  - Testing opt-outs occurring mid-campaign
+  - Testing failover without uncontrolled duplicate sends
+  - Testing OTP expiration, failed attempts, and resend limits
+  - Mock SMSCs for SMPP sessions and indeterminate submits
+  - Sandbox accounts vs. live-network delivery tests
+  - Test number allowlists, spend caps, and cross-environment safeguards
+- level1: Observability
+  level2:
+  - Metrics for accepted requests, queue depth, and pre-submit errors
+  - Separating API acceptance rate from DLR delivery rate
+  - Measuring queue wait time, API latency, and receipt latency
+  - Tracking messages missing DLRs or stuck in indeterminate state
+  - Queue depth and oldest pending job age
+  - Error code breakdowns by provider, route, and country
+  - Tracking segments sent, accrued spend, and remaining budget
+  - Correlation IDs linking event, send attempt, provider ID, and webhook
+  - Structured logging without leaking phone numbers or OTPs
+  - Distributed tracing across services, queues, and HTTP clients
+  - Delivery degradation alerts vs. connectivity outage alerts
+  - Never relying solely on SMS to alert on SMS channel outages
+  - Dashboards aligned with business goals and reconciliation
+- level1: Deployment and Scaling
+  level2:
+  - Per-environment configuration for credentials, senders, callbacks, and markets
+  - Provisioning domains, TLS, and webhook ingress paths
+  - Reconstructing accurate public URLs behind reverse proxies
+  - Scaling dispatch workers independently from DLR receivers
+  - Durable databases and queues instead of in-memory state
+  - Sharing rate limits across multiple application replicas
+  - Sizing HTTP pools, executors, and resources for target throughput
+  - Rolling deployments with backward-compatible webhook handling
+  - Graceful shutdown and draining accepted in-flight send jobs
+  - Readiness and liveness probes that never send SMS or call paid APIs
+  - Recovery playbooks for database, queue, or provider outages
+  - Post-deployment smoke checks using registered test numbers
+- level1: Operations and Change
+  level2:
+  - Runbooks for provider outages, low balance, and delivery drops
+  - Pausing sends by tenant, sender, country, or campaign
+  - Investigating incidents using message IDs, timestamps, and raw statuses
+  - Periodic reconciliation when callbacks fail or go missing
+  - Controlled replay of failed jobs with authorization and audit logs
+  - Recovering outbox, schedules, and campaign checkpoints
+  - Backing up registration configs, send states, and audit trails
+  - Rotating credentials, senders, or callback URLs with verification
+  - Tracking API, SDK, numbering metadata, and route rule changes
+  - Staged rollouts and comparing delivery metrics across versions
+  - Purging temporary files, webhook payloads, and aged history
+  - Incident drills for failover and primary provider recovery
+- level1: Troubleshooting
+  level2:
+  - HTTP 200 success but message rejected in business response body
+  - API accepted request but SMS never arrives due to sender or route
+  - Delayed SMS caused by handset, SMSC, or application queues
+  - DLR reports delivered but recipient has not seen the message
+  - Vietnamese text or emojis causing unexpected segment and cost spikes
+  - Garbled characters from mismatched character encoding settings
+  - Concatenated messages arriving with missing or reordered parts
+  - Specific subscriber groups failing due to carrier or market blocks
+  - Missing webhooks due to TLS, URL, signature, or response mismatches
+  - Stale callbacks rolling back newer message statuses
+  - Duplicate SMS after timeouts, worker crashes, or provider failover
+  - OTPs expiring before arrival and users spamming resends
+  - Well-formatted numbers that are inactive or recycled
+  - SMPP bind, enquire_link, throttling, and full window errors
+  - Campaigns halting on zero balance, quota limits, or invalid templates
+  - Gathering evidence for provider support without leaking secrets
+- level1: Capstone Practice
+  level2:
+  - Normalizing Vietnamese and international numbers with libphonenumber
+  - Building an encoding, segment count, and cost estimator
+  - Designing transactional Vietnamese SMS templates with variables
+  - Building an HTTP adapter targeting a mock SMS gateway
+  - Integrating a provider in a rate-limited test environment
+  - Building a Spring Boot controller for authenticated DLR webhooks
+  - Handling early, duplicate, and out-of-order callbacks
+  - Building an outbox, dispatch worker, and reconcilable status table
+  - Testing timeouts, indeterminate results, and deduplication
+  - Implementing rate limits by account, sender, and segment count
+  - Building a campaign runner with checkpoints, opt-out, and budget caps
+  - Implementing an OTP workflow with resend limits and verification
+  - Running an SMPP session against a mock SMSC when needed
+  - Practicing provider failover without blind retries
+  - Completing dashboards, cost reports, and incident runbooks

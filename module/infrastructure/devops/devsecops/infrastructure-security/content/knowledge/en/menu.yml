@@ -1,0 +1,414 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Infrastructure Security and What Components Does It Protect
+  - Role of Infrastructure Security in DevOps and DevSecOps
+  - Relationship Between Confidentiality, Integrity, and Availability
+  - Assets, Identities, Trust Boundaries, and Attack Surface
+  - Defense in Depth and Least Privilege
+  - Zero Trust Principles
+  - Security Responsibilities in On-Premises, Cloud, and Hybrid Environments
+  - Boundaries with Application, Container, and Supply Chain Security
+  - Prerequisites and Learning Path for Infrastructure Security
+- level1: Threat Modeling
+  level2:
+  - Diagramming Architecture, Data Flows, and Trust Boundaries
+  - Identifying Threat Actors, Objectives, and Attack Conditions
+  - Analyzing Infrastructure Threats with STRIDE
+  - Initial Access via Public Services and Exposed Credentials
+  - Privilege Escalation and Lateral Movement Across Networks
+  - Control Plane and Cloud Account Takeover
+  - Data Exfiltration, Sabotage, and Ransomware
+  - Risks from Vendors, Management Channels, and External Dependencies
+  - Building Attack Scenarios and Mapping Security Controls
+  - Prioritizing Mitigations by Exploitability and Business Impact
+- level1: Assets and Risk
+  level2:
+  - Inventorying Hosts, Network Devices, and Cloud Resources
+  - Discovering Unmanaged Resources and Shadow Infrastructure
+  - Tagging Assets with Owner, Environment, and Criticality
+  - Data Classification and Tracking Storage and Transit Locations
+  - Managing Domains, IP Addresses, Certificates, and Service Ports
+  - Mapping Dependencies and Compromise Blast Radius
+  - Assessing Risk and Prioritizing Remediation
+  - Managing Exceptions, Risk Acceptance, and Remediation Deadlines
+  - Syncing Asset Inventory Across Provisioning, Changes, and Decommissioning
+- level1: Standards and Governance
+  level2:
+  - Defining Responsibilities Across Platform, Ops, and Security Teams
+  - Establishing Security Baselines by Asset Type
+  - Applying CIS Benchmarks with Context and Compatibility Checks
+  - Mapping Controls to NIST CSF and Organizational Requirements
+  - Separating Development, Staging, and Production Environments
+  - Segregation of Duties, Approvals, and Sensitive Change Control
+  - Designing Protection Tiers by Data Classification and Risk
+  - Managing Exceptions with Owners, Justifications, and Expiration Dates
+  - Measuring Compliance and Retaining Control Evidence
+- level1: User Identity
+  level2:
+  - Authentication vs. Authorization vs. Access Auditing
+  - Centralized Identity Management and Account Lifecycles
+  - Single Sign-On (SSO) and Identity Federation
+  - Multi-Factor Authentication and Phishing-Resistant Methods
+  - Designing Roles with RBAC and Conditions with ABAC
+  - Permission Scopes, Inheritance, and Effective Permissions
+  - Preventing Over-Privilege, Unused Access, and Shared Accounts
+  - Revoking Sessions, Credentials, and Access on Role or Staff Changes
+  - Periodic Access Reviews and Detecting Anomalous Accounts
+  - Conditional Access by Device Posture, Location, and Risk Level
+- level1: Privileged Access
+  level2:
+  - Identifying Administrative Accounts and Sensitive Access Paths
+  - Privileged Access Management (PAM) and Separating Admin Accounts
+  - Just-in-Time (JIT) Access and Time-Bound Elevation
+  - Accessing Infrastructure via Bastions, Jump Hosts, and Admin Proxies
+  - Securing SSH with Keys, Certificates, and Host Verification
+  - Securing Remote RDP and PowerShell Administration
+  - Controlling sudo, Admin Commands, and Approved Elevation
+  - Recording Privileged Sessions and Protecting Audit Trails
+  - Designing Break-Glass Accounts and Emergency Procedures
+  - Revoking Emergency Access and Testing Access Recovery
+- level1: Workload and Machine Identity
+  level2:
+  - Service Accounts, Machine Identities, and Workload Identities
+  - Preferring Short-Lived Credentials Over Static Access Keys
+  - Federating Workload Identities via OIDC
+  - Constraining Audience, Subject, and Trust Conditions
+  - Least Privilege for Infrastructure Automation Pipelines
+  - Preventing Impersonation and Delegation Abuse
+  - Managing Lifecycles of Machine Keys, Tokens, and Credentials
+  - Scoping Identities on Shared Hosts and Multi-Tenant Environments
+  - Detecting Exposed Credentials and Revoking Effective Access
+  - Auditing Permissions of Controllers, Background Jobs, and Admin Tools
+- level1: Network Architecture
+  level2:
+  - Segmenting Networks by Environment, Trust Level, and Function
+  - Designing Private Networks, Subnets, and DMZs
+  - North-South Traffic vs. East-West Traffic
+  - Microsegmentation to Limit Lateral Movement
+  - Routing, Route Tables, and Unintended Connectivity Risks
+  - 'Dual-Stack Defense: Securing Both IPv4 and IPv6'
+  - Separating Management, Data, and Backup Networks
+  - Connecting On-Premises to Cloud via VPN or Private Interconnects
+  - Asymmetric Routing, NAT, and Effects on Security Controls
+  - Designing Network Redundancy While Preserving Security Boundaries
+- level1: Traffic Control
+  level2:
+  - Stateful vs. Stateless Firewalls and Default Deny
+  - Designing Rules by Source, Destination, Port, and Purpose
+  - Host Firewalls vs. Security Groups vs. Network ACLs
+  - Controlling Egress Traffic and Detecting Exfiltration Channels
+  - Egress Proxies, Destination Allowlists, and Restricting Internet Access
+  - Protecting Public Services with Reverse Proxies and Load Balancers
+  - Role and Limitations of WAFs in Infrastructure Security
+  - DDoS Mitigation, Rate Limiting, and Resource Protection
+  - Restricting Management Ports and Internal-Only Services
+  - Reviewing Duplicate, Overly Broad, and Unused Rules
+  - Testing Allowed Connectivity and Blocked Traffic Flows
+- level1: DNS and Time Synchronization
+  level2:
+  - Public DNS vs. Internal DNS vs. Resolvers
+  - Securing Domain Registrar Accounts and Domain Lifecycles
+  - Restricting DNS Record Changes and Auditing Modifications
+  - Preventing Open Resolvers and Restricting Recursive Queries
+  - Role and Limitations of DNSSEC
+  - Private DNS, Split-Horizon Zones, and Internal Name Leakage
+  - Detecting Malicious Domains and DNS Tunneling
+  - Governing Encrypted DNS in Egress Policies
+  - Securing Time Synchronization and Restricting NTP Sources
+  - Impact of Clock Skew on Authentication, Certificates, and Logs
+- level1: Linux Host Hardening
+  level2:
+  - Minimizing Installed Packages, Services, and Open Ports
+  - Managing Users, Groups, sudo, and System Accounts
+  - File Permissions, ACLs, Special Bits, and Sensitive Directories
+  - Hardening SSH Configuration and Disabling Direct Root Login
+  - Isolating Processes and Services with systemd Sandboxing
+  - Enforcing SELinux or AppArmor for Operational Workloads
+  - Configuring Kernel Parameters, sysctl, and Resource Limits
+  - Securing Cron Jobs, Daemons, and Configuration Files
+  - Collecting Authentication, auditd, and System Change Logs
+  - File Integrity Monitoring and Detecting Persistence Mechanisms
+  - Auditing Linux Configurations Against Selected Security Baselines
+- level1: Windows Server Hardening
+  level2:
+  - Minimal Server Installation and Removing Unnecessary Roles
+  - Securing Local Admin Accounts and Per-Host Password Management
+  - Enforcing Security Baselines via Group Policy
+  - Securing RDP, WinRM, and Remote Management Protocols
+  - NTFS Permissions, SMB Shares, and Disabling Legacy Protocols
+  - Controlling Services, Scheduled Tasks, and PowerShell Execution
+  - Host Firewalls, Endpoint Protection, and Application Allowlisting
+  - Protecting Credentials and Mitigating Session Theft
+  - Tiered Administration and Securing Active Directory
+  - Collecting Windows Event Logs and Detecting Sensitive Changes
+  - Auditing Windows Configurations Against Selected Security Baselines
+- level1: Hardware and Virtualization Security
+  level2:
+  - Physical Security, Data Centers, and Hardware Access Control
+  - Trusted Boot Chains, Secure Boot, and TPM
+  - Firmware, BIOS/UEFI Management, and Platform Protections
+  - Isolating Out-of-Band Management and BMCs
+  - Hardening Hypervisors and VM Management Planes
+  - Isolating Virtual Machines, Virtual Networks, and Shared Storage
+  - Securing VM Templates, OS Images, and Snapshots
+  - Restricting Device Passthrough and Escape Risks
+  - Protecting Data During Migration, Decommissioning, and Disposal
+- level1: Configuration and Patch Management
+  level2:
+  - Building Hardened Golden Images and Approved Baselines
+  - Maintaining Consistent Configurations with Automation
+  - Detecting Drift Between Live State and Approved Baselines
+  - Managing Patches by Risk, Scope, and SLAs
+  - Testing Patches in Staging Before Production Rollout
+  - Rolling Deployments, Health Checks, and Safe Rollbacks
+  - Out-of-Band Patching for Critical Vulnerabilities
+  - Managing End-of-Life OS Versions and Replacement Plans
+  - Immutable Infrastructure Replacement Over Long-Lived Drift
+  - Verifying Patches and Security Settings After Reboot
+- level1: Cloud Platform Security
+  level2:
+  - Shared Responsibility Model Across IaaS, PaaS, and SaaS
+  - Structuring Accounts, Subscriptions, and Projects by Security Boundary
+  - Designing a Secure Cloud Landing Zone
+  - Securing Root Accounts and Organization Admin Identities
+  - Identity Federation and Cross-Account Access Control
+  - Enforcing Organization Guardrails and Region Restrictions
+  - Separating Control Plane from Data Plane Access
+  - Preferring Private Endpoints and Governing Public Services
+  - Centralizing Cloud Audit Logs and Protecting Logging Configs
+  - Managing Quotas, Orphaned Resources, and Cost Abuse
+- level1: Cloud Posture and Configuration
+  level2:
+  - Detecting Misconfigurations with Cloud Security Posture Management (CSPM)
+  - Auditing Effective Permissions with Cloud Infrastructure Entitlement Management (CIEM)
+  - Preventing Accidental Public Storage, Databases, and VMs
+  - Securing Instance Metadata Services and Attached Roles
+  - Mitigating SSRF Impact on Infrastructure Credentials
+  - Controlling Privilege Escalation via Roles, Policies, and Service Principals
+  - Detecting Resources Provisioned Outside Approved Workflows
+  - Safe Automated Remediation of Cloud Misconfigurations
+  - Analyzing Attack Paths Across Identity, Network, and Data
+  - Comparing Security Controls Across AWS, Azure, and Google Cloud
+- level1: Encryption and Key Management
+  level2:
+  - Identifying Data Requiring Encryption in Transit and at Rest
+  - Disk Encryption vs. Service-Side vs. Application-Level Encryption
+  - Cryptographic Key Lifecycle from Generation to Destruction
+  - Choosing Key Management Services (KMS) vs. Hardware Security Modules (HSM)
+  - Envelope Encryption and Separating Data Keys from Key-Encryption Keys
+  - Separating Key Administration from Key Usage Permissions
+  - Rotating, Disabling, and Revoking Keys
+  - Backing Up, Recovering, and Ensuring Key Availability
+  - Auditing Key Usage and Detecting Anomalous Access
+  - Assessing Impact of Key Loss or Key Compromise
+- level1: TLS and Certificate Management
+  level2:
+  - PKI Model, Certificate Authorities, and Trust Chains
+  - Public, Internal, and Self-Signed Certificates
+  - Designing TLS for Public Endpoints and Internal Traffic
+  - Mutual TLS (mTLS) and Service Identity Verification
+  - Verifying Hostnames, Trust Chains, and Certificate Stores
+  - Automating Certificate Issuance, Renewal, and Deployment
+  - Protecting Private Keys and Governing Issuance Permissions
+  - Certificate Revocation and Practical Limits of CRL/OCSP
+  - Monitoring Expiration, Weak TLS Configs, and Unexpected Certificates
+  - Resolving Certificate Incidents Without Disabling Validation
+- level1: Infrastructure Secrets Management
+  level2:
+  - Classifying Passwords, Tokens, API Keys, and Connection Strings
+  - Designing Centralized Secrets Stores and Access Scopes
+  - Securely Delivering Secrets to Hosts and Automation Tools
+  - Preferring Dynamic Short-Lived Secrets
+  - Rotating Secrets Without Service Disruption
+  - Preventing Secret Exposure in Env Vars, CLI Args, and Logs
+  - Preventing Secrets in Config Files, VM Images, and Backups
+  - Revoking, Rotating, and Investigating Compromised Secrets
+  - Auditing Secret Store Access and Detecting Anomalies
+  - Maintaining Resilience When the Secrets Store Is Unavailable
+- level1: Storage and Data Protection
+  level2:
+  - Security Risks Across Object, Block, and File Storage
+  - Enforcing Data Access via Identity and Resource Policies
+  - Blocking Public Access and Limiting Pre-Signed URLs
+  - Encrypting Data, Snapshots, and Replicas
+  - Securing NFS, SMB Shares, and Shared File Systems
+  - Versioning, Object Locks, and Immutability Against Tampering
+  - Controlling Cross-Region and Cross-Account Data Replication
+  - Retention Policies, Secure Deletion, and Storage Decommissioning
+  - Logging Data Access and Detecting Anomalous Downloads
+  - Protecting Sensitive Data in Non-Production Environments
+- level1: Data Services Security
+  level2:
+  - Minimizing Exposure of Databases and In-Memory Caches
+  - Separating Admin, Application, and Backup Identities
+  - Using Centralized Auth or Short-Lived Database Credentials
+  - Securing Database Connections with TLS and Certificate Verification
+  - Least-Privilege Grants and Restricting Remote Admin Access
+  - Hardening Managed Database Configurations
+  - Isolating Message Queues, Event Streams, and Search Clusters
+  - Securing Backups, Snapshots, Exports, and Monitoring Endpoints
+  - Managing Updates, Maintenance Windows, and Failover Configs
+  - Collecting Access Logs and Auditing Sensitive Data Changes
+- level1: Infrastructure as Code Security
+  level2:
+  - Role of Infrastructure as Code (IaC) in Security Controls
+  - Defining Verifiable Architecture and Security Baselines in Code
+  - Separating Environments, Variables, and Deployment Permissions
+  - Reviewing Network, Identity, and Data Access Changes Before Apply
+  - Static Analysis of IaC to Catch Insecure Configurations
+  - Inspecting Execution Plans and Identifying Destructive Changes
+  - Securing Automation Runners and Deployment Identities
+  - Testing Infrastructure Changes in Isolated Environments
+  - Detecting Unmanaged Resources and Importing Them into IaC
+  - Safely Tearing Down Ephemeral Environments and Verifying Cleanup
+- level1: Terraform State Security
+  level2:
+  - Terraform Configurations vs. Plans vs. State Files
+  - Sensitive Data Exposure Risks in State and Plan Artifacts
+  - Securing Remote State Backends with Encryption and Access Controls
+  - State Locking and Preventing Concurrent Modifications
+  - Splitting State by Environment and Privilege Boundary
+  - Restricting Remote State Reads and Shared Outputs
+  - Securing Saved Plan Files, State Backups, and Runner Logs
+  - State Versioning and Recovering from State Corruption
+  - Safely Importing, Moving, and Refactoring Resource Addresses
+  - Responding to Exposed State Files and Rotating Affected Secrets
+- level1: Policy as Code
+  level2:
+  - Advisory, Detective, and Preventive Policies
+  - Codifying Security Guardrails as Testable Rules
+  - Evaluating Configs and Plans with OPA and Rego
+  - Writing Rules for Open Ports, Encryption, Access, and Tagging
+  - Enforcing Policies at Organization, Deployment, and Runtime Levels
+  - Unit Testing Policy Rules Against Compliant and Violating Inputs
+  - Phased Policy Rollouts to Minimize Operational Disruption
+  - Managing Time-Bound Policy Exceptions with Clear Criteria
+  - Preventing Policy Bypasses and Protecting Rule Repositories
+  - Tracking Policy Violations and Providing Remediation Guidance
+- level1: Kubernetes Infrastructure Security
+  level2:
+  - Security Boundaries Across Clusters, Nodes, and Workloads
+  - Securing the API Server and Restricting Admin Access Paths
+  - Centralized Authentication and Least-Privilege Cluster RBAC
+  - Securing etcd, Backups, and Cluster Secrets
+  - Isolating Nodes, Management Networks, and kubelet Interfaces
+  - Segmenting Traffic with NetworkPolicy and Verifying Enforcement
+  - Controlling Permissions for Ingress, Load Balancers, and Cluster DNS
+  - Managing Cloud Identities for Controllers and Worker Nodes
+  - Securing Admission Webhooks, Operators, and Platform Extensions
+  - Collecting Kubernetes Audit Logs and Detecting Sensitive Changes
+  - Upgrading, Recovering, and Assessing Multi-Tenancy Isolation Limits
+- level1: Logging and Auditing
+  level2:
+  - Selecting Log Sources Across Identity, Hosts, Network, and Cloud
+  - Centralizing Logs Over Authenticated and Encrypted Channels
+  - Synchronizing Timestamps and Normalizing Log Schemas
+  - Separating Log Generation, Read, and Administration Privileges
+  - Protecting Log Integrity and Preventing Unauthorized Deletion
+  - Redacting Sensitive Data and Preventing Credential Logging
+  - Setting Retention Periods by Risk and Forensic Requirements
+  - Auditing Coverage, Ingestion Latency, and Collection Gaps
+  - Correlating Logs Across Identities, Resources, and Network Flows
+  - Hardening the Logging Pipeline and Log Storage Infrastructure
+- level1: Threat Detection
+  level2:
+  - Security Events vs. Alerts vs. Incidents
+  - Building Detection Use Cases from Threat Models
+  - Detecting Anomalous Logins and Privileged Account Abuse
+  - Detecting Identity Policy Changes and Public Service Exposure
+  - Detecting Lateral Movement and Command-and-Control Traffic
+  - Detecting Log Tampering and Defense Evasion
+  - Detecting Data Exfiltration and Compute Resource Abuse
+  - Correlating SIEM, NDR, EDR, and Cloud Security Signals
+  - Reducing False Positives with Asset Context and Allowlisted Activity
+  - Writing Alert Triage Playbooks and Testing Detection Rules
+  - Tracking Detection Coverage and Mean Time to Detect
+- level1: Vulnerability and Exposure Management
+  level2:
+  - Software Vulnerabilities vs. Misconfigurations vs. Risky Exposure
+  - Discovering External Public Attack Surface
+  - Authenticated Vulnerability Scanning and Authorized Scope Control
+  - Scanning OS Images, Hosts, and Network Appliances
+  - Prioritizing by Impact, Exploitability, and Internet Exposure
+  - CVSS Base Scores vs. Contextual Asset Risk
+  - Validating Findings, Handling False Positives, and Tracking Exceptions
+  - Coordinating Patching, Isolation, and Compensating Controls
+  - Setting Remediation SLAs and Tracking Ownership
+  - Rescanning to Verify Remediation and Catch Regressions
+  - Reporting Risk Trends and Unscanned Asset Gaps
+- level1: Incident Response
+  level2:
+  - Preparing Roles, Escalation Contacts, and Emergency Permissions
+  - Classifying Incident Severity and Determining Blast Radius
+  - Preserving Evidence, Timelines, and Chain of Custody
+  - Isolating Compromised Hosts, Identities, and Network Segments
+  - Revoking Sessions, Keys, and Tokens While Minimizing Disruption
+  - Responding to Cloud Admin Account Compromise
+  - Responding to Exposed Data or Unauthorized Exfiltration
+  - Responding to Ransomware on Infrastructure Hosts
+  - Eradicating Persistence and Rebuilding from Trusted Sources
+  - Restoring Services and Increasing Post-Incident Monitoring
+  - Conducting Root-Cause Analysis and Strengthening Preventive Controls
+- level1: Backup and Recovery
+  level2:
+  - Defining RPO, RTO, and Recovery Dependencies
+  - Separating Trust Domains Between Production and Backup Systems
+  - Designing Immutable or Air-Gapped Backups Against Ransomware
+  - Encrypting Backups and Protecting Recovery Keys
+  - Restricting Create, Read, Delete, and Backup Policy Permissions
+  - Testing Backup Integrity and Data Restoration
+  - Recovering Identity, DNS, Networking, and Key Management Services
+  - Recovering After a Control Plane Compromise
+  - Running Disaster Recovery Drills and Measuring Actual RPO/RTO
+  - Securely Expiring Backups Per Retention Policies
+- level1: Secure Infrastructure Operations
+  level2:
+  - Embedding Security Controls into Provisioning and Decommissioning
+  - Reviewing Sensitive Changes and Out-of-Hours Deployments
+  - Managing Vendor Access and Remote Support Sessions
+  - Securing Admin Workstations, Tooling, and Operator Accounts
+  - Assessing Operational Impact Before Auto-Remediation
+  - Balancing Security with Availability and Maintainability
+  - Governing Temporary Resources and Sandbox Environments
+  - Revoking Access, Wiping Data, and Verifying Decommissioning
+  - Handling Ownership Handoffs and Updating Runbooks
+  - Measuring Remediation Time, Drift Rate, and Control Coverage
+- level1: Verification and Compliance
+  level2:
+  - Building a Requirements, Controls, and Evidence Matrix
+  - Configuration Audits vs. Compliance Assessments vs. Penetration Testing
+  - Writing Positive Access and Negative-Deny Verification Tests
+  - Verifying Effective Permissions and Cross-Zone Connectivity
+  - Testing Key Loss, Certificate Expiry, and Access Revocation Scenarios
+  - Running Authorized Adversary Simulation Exercises
+  - Validating Detection and Response Capabilities Against Scenarios
+  - Automating Evidence Collection Without Exposing Secrets
+  - Managing Audit Findings and Verifying Closure
+  - Reviewing Residual Risk After Baseline Compliance
+- level1: Hybrid Infrastructure Security
+  level2:
+  - Defining Security Boundaries Between On-Premises and Cloud
+  - Federating Identities While Containing Cross-Environment Privileges
+  - Segmenting Hybrid Networks and Controlling Interconnect Routes
+  - Managing DNS, Time Sync, and Certificates Across Environments
+  - Standardizing Logs, Asset Inventories, and Minimum Baselines
+  - Separating Keys, Secrets, and Data Access by Control Domain
+  - Evaluating IAM Permission Semantic Differences Across Providers
+  - Controlling Cross-Boundary Data Flows and Data Residency
+  - Designing Resilience for Interconnect or Provider Outages
+  - Avoiding Lowest-Common-Denominator Configs That Drop Platform Controls
+- level1: Hands-On Labs
+  level2:
+  - Setting Up an Isolated Lab with Budget and Permission Guardrails
+  - Creating a Threat Model for a Multi-Tier Architecture
+  - Designing Network Zones and Verifying Allowed and Denied Flows
+  - Hardening a Linux Host to Baseline and Checking for Drift
+  - Configuring Short-Lived Identities and Audited Admin Access
+  - Securing Terraform State and Scanning IaC for Misconfigurations
+  - Writing Policies to Block Public Resources and Over-Privileged Roles
+  - Deploying TLS, Rotating Certificates, and Handling Expiration
+  - Centralizing Logs and Alerting on Admin Permission Changes
+  - Running a Compromised Key, Containment, and Backup Recovery Drill
+  - Completing Architecture Docs, Control Evidence, and Residual Risk Sign-off
+  - Revoking Credentials and Tearing Down Lab Resources Cleanly

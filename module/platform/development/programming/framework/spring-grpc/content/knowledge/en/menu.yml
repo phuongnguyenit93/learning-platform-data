@@ -1,216 +1,216 @@
 menu:
-- level1: Nhập môn
+- level1: Introduction
   level2:
-  - gRPC là gì và giải quyết bài toán giao tiếp nào?
-  - Quan hệ giữa gRPC, HTTP/2, Protocol Buffers và RPC
-  - Client, server, service và method trong một cuộc gọi
-  - Khi nào gRPC phù hợp hơn REST hoặc messaging?
-  - Luồng từ file proto đến mã client và server
-  - Spring hỗ trợ quản lý gRPC service ở lớp nào?
-  - Các thành phần sẽ gặp trong một ứng dụng Spring gRPC
-  - Giao tiếp nội bộ và giao tiếp public khác nhau thế nào?
-  - Giới hạn của việc coi RPC như gọi hàm cục bộ
-  - Lộ trình từ unary RPC đến streaming và production
-- level1: Kiến trúc gRPC
+  - What is gRPC and what communication problems does it solve?
+  - Relationship between gRPC, HTTP/2, Protocol Buffers, and RPC
+  - Client, server, service, and method in a call
+  - When is gRPC a better fit than REST or messaging?
+  - Flow from proto file to client and server code
+  - At which layer does Spring manage gRPC services?
+  - Components in a Spring gRPC application
+  - How internal communication differs from public communication
+  - Limitations of treating RPC like a local function call
+  - Roadmap from unary RPC to streaming and production
+- level1: gRPC Architecture
   level2:
-  - Kênh, connection và HTTP/2 stream
-  - Client stub và server implementation
-  - Service definition trong Protocol Buffers
-  - RPC method và request, response message
-  - Metadata và headers trong cuộc gọi
-  - Deadline, cancellation và status
-  - Trailers và thông tin kết quả
-  - Load balancing và name resolution
-  - Interceptor ở phía client và server
-  - Channel lifecycle và tái sử dụng connection
-  - Một cuộc gọi qua proxy hoặc gateway
-  - Khác biệt giữa logical RPC và network exchange
+  - Channels, connections, and HTTP/2 streams
+  - Client stubs and server implementations
+  - Service definitions in Protocol Buffers
+  - RPC methods and request/response messages
+  - Metadata and headers in an RPC call
+  - Deadlines, cancellation, and status
+  - Trailers and result information
+  - Load balancing and name resolution
+  - Client-side and server-side interceptors
+  - Channel lifecycle and connection reuse
+  - An RPC call through a proxy or gateway
+  - Difference between a logical RPC and a network exchange
 - level1: Protocol Buffers
   level2:
-  - Message và field trong proto3
-  - Scalar types và kiểu dữ liệu tương ứng
-  - Field number và wire compatibility
-  - Field name, JSON name và reserved field
-  - Optional field trong proto3
-  - Default value và presence
-  - Repeated field và map field
-  - Enum và giá trị chưa biết
-  - Nested message và nested enum
-  - Oneof và lựa chọn field
-  - Bytes, string và encoding
-  - Timestamp, Duration và well-known types
-  - Any, Empty, FieldMask và wrappers
-  - Import proto và package namespace
-  - Reserved number và reserved name
-- level1: Schema design
+  - Messages and fields in proto3
+  - Scalar types and corresponding data types
+  - Field numbers and wire compatibility
+  - Field names, JSON names, and reserved fields
+  - Optional fields in proto3
+  - Default values and field presence
+  - Repeated fields and map fields
+  - Enums and unknown values
+  - Nested messages and nested enums
+  - Oneof and mutually exclusive fields
+  - Bytes, strings, and encoding
+  - Timestamp, Duration, and well-known types
+  - Any, Empty, FieldMask, and wrappers
+  - Proto imports and package namespaces
+  - Reserved numbers and reserved names
+- level1: Schema Design
   level2:
-  - Đặt package cho proto
-  - Đặt tên message, field và service
-  - Thiết kế request và response rõ nghĩa
-  - Tách command, query và event message
-  - Không dùng message quá lớn cho mọi RPC
-  - Chọn field bắt buộc theo khả năng tương thích
-  - Thêm field mới mà không phá client cũ
-  - Xóa field bằng reserved
-  - Thay đổi enum an toàn
-  - Versioning package và service
-  - Tách public contract khỏi model nội bộ
-  - Kiểm tra schema bằng lint và breaking change check
-- level1: Code generation
+  - Naming proto packages
+  - Naming messages, fields, and services
+  - Designing meaningful requests and responses
+  - Separating command, query, and event messages
+  - Avoiding oversized catch-all messages across RPCs
+  - Choosing required fields with compatibility in mind
+  - Adding new fields without breaking older clients
+  - Removing fields safely with reserved
+  - Making safe enum changes
+  - Versioning packages and services
+  - Separating public contracts from internal models
+  - Checking schemas with linting and breaking-change checks
+- level1: Code Generation
   level2:
-  - protoc và plugin code generation
-  - Sinh message class từ proto
-  - Sinh client stub và server base
-  - Blocking, future và async stub
-  - Grpc Java codegen
-  - Generated source trong Gradle hoặc Maven
-  - Source set cho mã sinh
-  - Đường dẫn proto và import path
-  - Lặp lại code generation có xác định
-  - Không sửa tay mã được sinh
-  - Quản lý version protoc và plugin
-  - Khác biệt generated API giữa các phiên bản
-  - Kiểm tra mã sinh trong build
-- level1: RPC methods
+  - protoc and code generation plugins
+  - Generating message classes from proto
+  - Generating client stubs and server base classes
+  - Blocking, future, and async stubs
+  - gRPC Java code generation
+  - Generated sources in Gradle or Maven
+  - Source sets for generated code
+  - Proto source directories and import paths
+  - Deterministic and reproducible code generation
+  - Never manually editing generated code
+  - Managing protoc and plugin versions
+  - Generated API differences across versions
+  - Validating generated code during the build
+- level1: RPC Methods
   level2:
-  - Định nghĩa unary RPC
-  - Định nghĩa server streaming RPC
-  - Định nghĩa client streaming RPC
-  - Định nghĩa bidirectional streaming RPC
-  - Request và response của từng loại method
-  - Chọn loại RPC theo luồng dữ liệu
-  - Một request một response không đồng nghĩa không có stream
-  - Streaming message và backpressure
-  - Tên method và khả năng đọc contract
-  - Method không có payload bằng Empty
-  - Phân biệt RPC command với event notification
+  - Defining a unary RPC
+  - Defining a server streaming RPC
+  - Defining a client streaming RPC
+  - Defining a bidirectional streaming RPC
+  - Request and response shapes for each method type
+  - Choosing an RPC type based on data flow
+  - One request and one response does not mean there is no stream
+  - Streaming messages and backpressure
+  - Method naming and contract readability
+  - Payloadless methods using Empty
+  - Distinguishing RPC commands from event notifications
 - level1: Unary RPC
   level2:
-  - Một request và một response trong unary call
-  - Blocking stub cho unary RPC
-  - Async stub cho unary RPC
-  - Future stub và kết quả bất đồng bộ
-  - Mapping request từ application model
-  - Mapping response về application model
-  - Deadline cho unary call
-  - Retry unary call và idempotency
-  - Lỗi status trong unary call
-  - Metadata request và response
-  - Không chặn event loop ngoài ý muốn
-  - Kiểm thử unary service và client
-- level1: Server streaming
+  - Single request and single response in a unary call
+  - Blocking stub for unary RPC
+  - Async stub for unary RPC
+  - Future stub and asynchronous results
+  - Mapping requests from the application model
+  - Mapping responses back to the application model
+  - Deadlines for unary calls
+  - Retrying unary calls and idempotency
+  - Error status handling in unary calls
+  - Request and response metadata
+  - Avoiding accidental event loop blocking
+  - Testing unary services and clients
+- level1: Server Streaming
   level2:
-  - Server streaming trả nhiều response
-  - Khi server streaming phù hợp
-  - onNext, onError và onCompleted
-  - Thứ tự response trong một stream
-  - Client đọc từng message và backpressure
-  - Hủy stream giữa chừng
-  - Deadline của server stream
-  - Lỗi sau khi đã phát một phần dữ liệu
-  - Kích thước response và giới hạn bộ nhớ
-  - Retry server stream và khả năng phát lại
-  - Kiểm thử stream rỗng, nhiều phần tử và lỗi
-- level1: Client streaming
+  - Server streaming returning multiple responses
+  - When server streaming is a good fit
+  - onNext, onError, and onCompleted
+  - Response ordering within a stream
+  - Client message consumption and backpressure
+  - Cancelling a stream mid-flight
+  - Server stream deadlines
+  - Errors after partial data delivery
+  - Response size and memory limits
+  - Retrying server streams and replayability
+  - Testing empty, multi-item, and error streams
+- level1: Client Streaming
   level2:
-  - Client streaming nhận nhiều request
-  - Khi client streaming phù hợp
-  - onNext từ client đến server
-  - Server hoàn tất bằng onCompleted
-  - Tổng hợp request stream thành một kết quả
-  - Lỗi khi stream chưa hoàn tất
-  - Hủy client stream và giải phóng resource
-  - Giới hạn số message và kích thước batch
-  - Deadline cho toàn bộ stream
-  - Idempotency khi client gửi lại batch
-  - Kiểm thử client gửi rỗng, một phần và đầy đủ
-- level1: Bidirectional streaming
+  - Client streaming receiving multiple requests
+  - When client streaming is a good fit
+  - onNext from client to server
+  - Server completion with onCompleted
+  - Aggregating a request stream into a single result
+  - Errors before stream completion
+  - Cancelling a client stream and releasing resources
+  - Limiting message count and batch size
+  - Deadline for the entire stream
+  - Idempotency when clients resend batches
+  - Testing empty, partial, and complete client streams
+- level1: Bidirectional Streaming
   level2:
-  - Hai chiều streaming độc lập trong một RPC
-  - Client và server gửi message đồng thời
-  - Điều phối onNext ở cả hai phía
-  - Thứ tự message theo từng hướng
-  - Correlation giữa request và response
-  - Nhiều response cho một request
-  - Hủy một phía và kết thúc stream
-  - Lỗi ở một hướng ảnh hưởng hướng còn lại thế nào?
-  - Backpressure trong bidi stream
-  - Giới hạn concurrency của stream
-  - Kiểm thử chat, command stream và phản hồi liên tục
-- level1: Spring Boot integration
+  - Independent two-way streaming in a single RPC
+  - Concurrent message sending by client and server
+  - Coordinating onNext on both sides
+  - Message ordering in each direction
+  - Correlation between requests and responses
+  - Multiple responses for a single request
+  - One-sided cancellation and stream termination
+  - How an error in one direction affects the other
+  - Backpressure in bidirectional streams
+  - Stream concurrency limits
+  - Testing chat, command streams, and continuous responses
+- level1: Spring Boot Integration
   level2:
-  - Spring Boot starter cho gRPC
-  - Auto-configuration của gRPC server
-  - Auto-configuration của gRPC client
-  - Đăng ký service vào Spring ApplicationContext
-  - Cấu hình port và server lifecycle
-  - Cấu hình channel đến remote server
-  - Profile cho local, test và production
-  - Properties và YAML cho gRPC
-  - Bean phụ thuộc vào generated type
-  - Khởi động server cùng Spring Boot
-  - Tắt server có kiểm soát
-  - Kiểm tra điều kiện auto-configuration
-- level1: Spring service
+  - Spring Boot starter for gRPC
+  - gRPC server auto-configuration
+  - gRPC client auto-configuration
+  - Registering services in the Spring ApplicationContext
+  - Configuring port and server lifecycle
+  - Configuring channels to remote servers
+  - Profiles for local, test, and production
+  - Properties and YAML configuration for gRPC
+  - Beans depending on generated types
+  - Starting the gRPC server with Spring Boot
+  - Controlled server shutdown
+  - Inspecting auto-configuration conditions
+- level1: Spring Service
   level2:
-  - Đăng ký gRPC service bean trong Spring
-  - Annotation hoặc cơ chế nhận diện service
-  - Kế thừa generated service base
-  - Inject service dependency
-  - Tách application service khỏi gRPC adapter
-  - Mapping protobuf DTO sang domain command
-  - Không đưa entity persistence vào proto contract
-  - Xử lý transaction trong RPC handler
-  - Blocking handler và thread model
-  - Async handler và callback
-  - Service lifecycle trong ApplicationContext
-  - Nhiều service trong một server
-- level1: Spring client
+  - Registering gRPC service beans in Spring
+  - Annotations and service discovery mechanisms
+  - Extending the generated service base class
+  - Injecting service dependencies
+  - Separating application services from the gRPC adapter
+  - Mapping protobuf DTOs to domain commands
+  - Keeping persistence entities out of proto contracts
+  - Handling transactions in RPC handlers
+  - Blocking handlers and the thread model
+  - Async handlers and callbacks
+  - Service lifecycle in ApplicationContext
+  - Hosting multiple services on a single server
+- level1: Spring Client
   level2:
-  - Tạo gRPC client channel trong Spring
-  - GrpcChannelFactory và channel lifecycle
-  - Inject stub vào application service
-  - Blocking stub và async stub trong Spring
-  - Cấu hình nhiều channel đích
-  - Channel theo tên hoặc theo target
-  - Đóng channel khi context dừng
-  - Timeout mặc định của client
-  - Interceptor dùng chung cho client
-  - Mapping lỗi gRPC sang exception ứng dụng
-  - Tách client adapter khỏi business code
-- level1: Channel và connection
+  - Creating gRPC client channels in Spring
+  - GrpcChannelFactory and channel lifecycle
+  - Injecting stubs into application services
+  - Blocking and async stubs in Spring
+  - Configuring multiple target channels
+  - Named channels vs. target-based channels
+  - Closing channels on context shutdown
+  - Default client timeouts
+  - Shared client interceptors
+  - Mapping gRPC errors to application exceptions
+  - Decoupling client adapters from business logic
+- level1: Channels and Connections
   level2:
-  - ManagedChannel và vòng đời
-  - Kết nối plaintext trong môi trường phát triển
-  - Kết nối TLS trong production
-  - Keepalive và HTTP/2 connection
-  - Connection pooling và giới hạn channel
-  - Name resolver và target URI
-  - Reconnection sau khi server khởi động lại
-  - Idle timeout và connection state
-  - Channel shutdown và await termination
-  - Không tạo channel mỗi request
-  - Quan sát trạng thái channel
-  - Cấu hình channel riêng cho từng dependency
+  - ManagedChannel and its lifecycle
+  - Plaintext connections in development
+  - TLS connections in production
+  - Keepalive and HTTP/2 connections
+  - Connection pooling and channel limits
+  - Name resolvers and target URIs
+  - Reconnection after a server restart
+  - Idle timeout and connection state
+  - Channel shutdown and awaiting termination
+  - Avoiding creating a channel per request
+  - Observing channel state
+  - Per-dependency channel configuration
 - level1: Metadata
   level2:
-  - Metadata key và value trong gRPC
-  - ASCII metadata và binary metadata
+  - Metadata keys and values in gRPC
+  - ASCII metadata and binary metadata
   - Authorization metadata
-  - Correlation ID và trace context
-  - Tenant ID và locale
-  - Metadata interceptor
-  - Metadata từ client sang server
-  - Metadata từ server về client
-  - Không truyền payload lớn qua metadata
-  - Không log credential hoặc token
-  - Metadata bị mất qua proxy
-  - Kiểm thử metadata bắt buộc và tùy chọn
-- level1: Status codes
+  - Correlation ID and trace context
+  - Tenant ID and locale
+  - Metadata interceptors
+  - Client-to-server metadata
+  - Server-to-client metadata
+  - Avoiding large payloads in metadata
+  - Never logging credentials or tokens
+  - Metadata loss across proxies
+  - Testing required and optional metadata
+- level1: Status Codes
   level2:
-  - OK và kết quả thành công
-  - CANCELLED và client chủ động hủy
-  - UNKNOWN và lỗi không xác định
+  - OK and successful responses
+  - CANCELLED and client-initiated cancellation
+  - UNKNOWN and unclassified errors
   - INVALID_ARGUMENT
   - DEADLINE_EXCEEDED
   - NOT_FOUND
@@ -222,489 +222,489 @@ menu:
   - ABORTED
   - OUT_OF_RANGE
   - UNIMPLEMENTED
-  - INTERNAL, UNAVAILABLE và DATA_LOSS
-  - Chọn status code phản ánh đúng nguyên nhân
-- level1: Error handling
+  - INTERNAL, UNAVAILABLE, and DATA_LOSS
+  - Choosing status codes that accurately reflect root causes
+- level1: Error Handling
   level2:
-  - StatusRuntimeException và StatusException
-  - Đọc status code và status description
-  - Trailers chứa thông tin lỗi
-  - Mapping lỗi domain sang gRPC status
-  - Không trả INTERNAL cho mọi exception
-  - Không lộ stack trace hoặc dữ liệu nhạy cảm
-  - Lỗi validation và INVALID_ARGUMENT
-  - Lỗi quyền và UNAUTHENTICATED, PERMISSION_DENIED
-  - Lỗi dependency và UNAVAILABLE
-  - Lỗi cạnh tranh và ABORTED
+  - StatusRuntimeException and StatusException
+  - Reading status codes and descriptions
+  - Trailers carrying error details
+  - Mapping domain errors to gRPC status
+  - Avoiding returning INTERNAL for every exception
+  - Preventing stack trace or sensitive data leaks
+  - Validation errors and INVALID_ARGUMENT
+  - Auth errors and UNAUTHENTICATED vs. PERMISSION_DENIED
+  - Dependency failures and UNAVAILABLE
+  - Concurrency conflicts and ABORTED
   - Global server exception handling
-  - Kiểm thử error status và metadata
+  - Testing error status and metadata
 - level1: Deadlines
   level2:
-  - Deadline là giới hạn thời gian của RPC
-  - Deadline truyền từ client đến server
-  - Deadline propagation qua nested call
-  - Deadline hết hạn tạo DEADLINE_EXCEEDED
-  - Kiểm tra Context.isCancelled
-  - Hủy công việc khi deadline hết hạn
-  - Không đặt deadline vô hạn mặc định
-  - Chọn deadline theo loại RPC
-  - Deadline và retry
-  - Deadline qua proxy và load balancer
-  - Kiểm thử server chậm và client timeout
+  - Deadlines as the RPC time limit
+  - Deadline transmission from client to server
+  - Deadline propagation across nested calls
+  - Expired deadlines producing DEADLINE_EXCEEDED
+  - Checking Context.isCancelled
+  - Cancelling work when a deadline expires
+  - Avoiding infinite deadlines by default
+  - Choosing deadlines by RPC type
+  - Deadlines and retries
+  - Deadlines across proxies and load balancers
+  - Testing slow servers and client timeouts
 - level1: Cancellation
   level2:
-  - Client hủy một RPC
-  - Server nhận tín hiệu cancellation
-  - Context cancellation trong handler
-  - Dọn tài nguyên khi RPC bị hủy
-  - Hủy stream khi client ngắt kết nối
-  - Không tiếp tục side effect sau cancellation
-  - Cancellation khác với deadline
-  - Truyền cancellation sang downstream RPC
-  - Cancellable future và reactive bridge
-  - Kiểm thử hủy giữa chừng
-  - Theo dõi RPC bị hủy
+  - Client-initiated RPC cancellation
+  - Server receiving cancellation signals
+  - Context cancellation inside handlers
+  - Cleaning up resources when an RPC is cancelled
+  - Cancelling streams on client disconnect
+  - Halting side effects after cancellation
+  - How cancellation differs from deadlines
+  - Propagating cancellation to downstream RPCs
+  - Cancellable futures and reactive bridges
+  - Testing mid-flight cancellation
+  - Monitoring cancelled RPCs
 - level1: Retry
   level2:
-  - Retryable status code
-  - Retry policy và điều kiện áp dụng
-  - Backoff và jitter
+  - Retryable status codes
+  - Retry policies and applicability conditions
+  - Backoff and jitter
   - Maximum attempts
-  - Retry delay và deadline còn lại
-  - Idempotency của unary RPC
-  - Không retry non-idempotent command tùy ý
-  - Retry server streaming và stream position
-  - Retry client streaming và batch duplicate
-  - Retry qua service config
-  - Retry ở client hay ở gateway
-  - Quan sát số lần thử và kết quả cuối
-- level1: Load balancing
+  - Retry delay and remaining deadline
+  - Idempotency of unary RPCs
+  - Avoiding blind retries on non-idempotent commands
+  - Retrying server streams and stream position
+  - Retrying client streams and duplicate batches
+  - Configuring retries via service config
+  - Client-side retry vs. gateway retry
+  - Observing attempt counts and final outcomes
+- level1: Load Balancing
   level2:
   - Client-side load balancing
-  - Name resolution trả nhiều địa chỉ
-  - Round robin và các policy khác
-  - Pick first và failover
-  - Kết nối đến nhiều server instance
+  - Name resolution returning multiple addresses
+  - Round-robin and other load balancing policies
+  - Pick-first policy and failover
+  - Connecting to multiple server instances
   - Health-aware load balancing
-  - Sticky routing và session state
-  - Retry kết hợp load balancing
-  - Phối hợp load balancing với cơ chế khám phá service
-  - Cân bằng giữa region hoặc zone
-  - Load balancing qua proxy
-  - Kiểm thử server instance bị lỗi
-- level1: Service discovery
+  - Sticky routing and session state
+  - Combining retries with load balancing
+  - Integrating load balancing with service discovery
+  - Cross-region and cross-zone balancing
+  - Load balancing through a proxy
+  - Testing failing server instances
+- level1: Service Discovery
   level2:
-  - Target URI và resolver
-  - DNS resolver cho gRPC
-  - Resolver tùy chỉnh
-  - Đăng ký service trong discovery system
-  - Cập nhật danh sách endpoint
-  - Endpoint không khỏe và loại khỏi pool
-  - TTL của service record
-  - Resolver và load balancer
-  - Tên service khác với package proto
-  - Môi trường local và production discovery
-  - Fallback khi discovery không sẵn sàng
+  - Target URIs and name resolvers
+  - DNS resolver for gRPC
+  - Custom name resolvers
+  - Registering services in a discovery system
+  - Updating endpoint lists dynamically
+  - Removing unhealthy endpoints from the pool
+  - Service record TTL
+  - Resolvers and load balancers
+  - Service names vs. proto package names
+  - Local vs. production service discovery
+  - Fallback when discovery is unavailable
 - level1: Interceptors
   level2:
-  - Client interceptor và server interceptor
-  - Ghi log method name và latency
-  - Gắn correlation ID
-  - Xác thực metadata
-  - Đo metric theo RPC method
-  - Tracing interceptor
-  - Interceptor order
-  - Interceptor cho unary và streaming
-  - Chuyển exception trong interceptor
-  - Không làm interceptor chứa nghiệp vụ
-  - Interceptor dùng chung và cấu hình riêng
-  - Kiểm thử interceptor thành công và lỗi
+  - Client interceptors and server interceptors
+  - Logging method names and latency
+  - Attaching correlation IDs
+  - Validating metadata
+  - Measuring metrics per RPC method
+  - Tracing interceptors
+  - Interceptor ordering
+  - Interceptors for unary and streaming RPCs
+  - Translating exceptions in interceptors
+  - Keeping business logic out of interceptors
+  - Global vs. per-service and per-client interceptors
+  - Testing interceptor success and failure paths
 - level1: Authentication
   level2:
-  - TLS transport security và identity
-  - Bearer token trong metadata
-  - Basic credential và giới hạn sử dụng
-  - mTLS giữa client và server
-  - Certificate chain và trust store
-  - Rotation certificate
-  - Auth interceptor
-  - Xác thực service account
-  - Phân biệt authentication và authorization
-  - Metadata không an toàn khi dùng plaintext
-  - Kiểm thử request thiếu credential
+  - TLS transport security and identity
+  - Bearer tokens in metadata
+  - Basic credentials and usage limits
+  - mTLS between client and server
+  - Certificate chains and trust stores
+  - Certificate rotation
+  - Authentication interceptors
+  - Authenticating service accounts
+  - Distinguishing authentication from authorization
+  - Insecure metadata over plaintext connections
+  - Testing requests with missing credentials
 - level1: Authorization
   level2:
-  - Quyền gọi theo service và method
-  - Role, scope và permission
-  - Authorization interceptor
+  - Service-level and method-level access control
+  - Roles, scopes, and permissions
+  - Authorization interceptors
   - Tenant isolation
-  - Kiểm tra quyền trước business action
-  - Mapping permission failure sang status
-  - Không dựa vào method name từ client
-  - Context chứa principal và quyền
-  - Audit quyết định authorization
-  - Quyền cho streaming RPC
-  - Kiểm thử allow, deny và missing context
+  - Checking permissions before business actions
+  - Mapping permission failures to gRPC status
+  - Not trusting client-supplied method names
+  - Storing principal and authorities in Context
+  - Auditing authorization decisions
+  - Authorization for streaming RPCs
+  - Testing allow, deny, and missing-context cases
 - level1: TLS
   level2:
-  - Tạo server credential từ certificate
-  - Server certificate và hostname
-  - Client trust certificate
-  - mTLS client certificate
-  - TLS version và cipher policy
-  - SNI và nhiều hostname
-  - Trust manager và certificate rotation
-  - Plaintext chỉ dùng trong môi trường phù hợp
-  - Lỗi handshake và chứng chỉ hết hạn
-  - Debug TLS an toàn
-  - Kiểm thử TLS bằng test certificate
-  - Không bỏ qua xác minh hostname trong production
-- level1: Protobuf compatibility
+  - Creating server credentials from certificates
+  - Server certificates and hostnames
+  - Client trusted certificates
+  - mTLS client certificates
+  - TLS versions and cipher policies
+  - SNI and multiple hostnames
+  - Trust managers and certificate rotation
+  - Restricting plaintext to appropriate environments
+  - Handshake failures and expired certificates
+  - Debugging TLS safely
+  - Testing TLS with test certificates
+  - Never disabling hostname verification in production
+- level1: Protobuf Compatibility
   level2:
-  - Thêm field mới mà client cũ vẫn đọc được
-  - Không tái sử dụng field number đã xóa
-  - Reserved field để ngăn tái sử dụng
-  - Đổi tên field và wire compatibility
-  - Đổi kiểu field có thể phá tương thích
-  - Thêm enum value và client cũ
-  - oneof thay đổi và tác động
-  - Thay đổi package hoặc service name
-  - Versioned service và versioned message
-  - Kiểm tra breaking change trong CI
-  - Backward compatibility và forward compatibility
-  - Migration schema theo giai đoạn
-- level1: API evolution
+  - Adding new fields readable by older clients
+  - Never reusing deleted field numbers
+  - Using reserved fields to prevent reuse
+  - Renaming fields and wire compatibility
+  - Field type changes that break compatibility
+  - Adding enum values with older clients
+  - Changing oneof fields and its impact
+  - Changing package or service names
+  - Versioned services and versioned messages
+  - Checking for breaking changes in CI
+  - Backward compatibility and forward compatibility
+  - Phased schema migration
+- level1: API Evolution
   level2:
-  - Thay đổi RPC request mà không phá caller
-  - Thêm field tùy chọn
-  - Thêm method mới
-  - Deprecate method cũ
-  - Giữ service cũ trong thời gian chuyển đổi
-  - Thay đổi semantics không chỉ là đổi schema
-  - Version negotiation qua metadata
-  - Song song contract mới và cũ
-  - Compatibility của generated code
-  - Kiểm thử client cũ với server mới
-  - Kiểm thử server cũ với client mới
-- level1: Streaming flow
+  - Evolving RPC requests without breaking callers
+  - Adding optional fields
+  - Adding new methods
+  - Deprecating legacy methods
+  - Maintaining legacy services during transitions
+  - Semantic changes beyond schema updates
+  - Version negotiation via metadata
+  - Running old and new contracts in parallel
+  - Generated code compatibility
+  - Testing older clients against newer servers
+  - Testing older servers against newer clients
+- level1: Streaming Flow Control
   level2:
-  - Flow control trong HTTP/2
-  - Inbound và outbound message queue
-  - Backpressure khi client chậm
-  - Giới hạn inbound message size
-  - Giới hạn outbound message size
-  - Buffering trong stream observer
-  - Không gọi onNext sau onError hoặc onCompleted
-  - Kết thúc stream đúng lifecycle
-  - Lỗi giữa stream và giải phóng buffer
-  - Concurrency trong callback
-  - Thread safety của stream observer
-  - Kiểm thử burst và consumer chậm
-- level1: Thread model
+  - Flow control in HTTP/2
+  - Inbound and outbound message queues
+  - Backpressure with slow clients
+  - Inbound message size limits
+  - Outbound message size limits
+  - Buffering in StreamObserver
+  - Never calling onNext after onError or onCompleted
+  - Terminating streams following the lifecycle
+  - Mid-stream errors and buffer release
+  - Concurrency in stream callbacks
+  - Thread safety of StreamObserver
+  - Testing bursts and slow consumers
+- level1: Thread Model
   level2:
-  - Thread nào thực thi gRPC handler?
-  - Netty event loop và blocking work
-  - Tách blocking call khỏi event loop
-  - Executor cho service implementation
-  - Virtual thread và giới hạn theo workload
-  - Thread safety của generated stub
-  - Callback thread trong async stub
-  - Context propagation giữa thread
-  - MDC và correlation context
-  - Giới hạn executor và queue
-  - Shutdown executor cùng server
-  - Đo contention và starvation
-- level1: Spring configuration
+  - Which thread executes gRPC handlers?
+  - Netty event loops and blocking work
+  - Offloading blocking calls from the event loop
+  - Executors for service implementations
+  - Virtual threads and workload-based limits
+  - Thread safety of generated stubs
+  - Callback threads in async stubs
+  - Context propagation across threads
+  - MDC and correlation context
+  - Bounding executors and queues
+  - Shutting down executors with the server
+  - Measuring contention and thread starvation
+- level1: Spring Configuration
   level2:
-  - Cấu hình gRPC server bằng properties
-  - Cấu hình port và bind address
-  - Cấu hình client channel theo target
-  - Cấu hình TLS cho server
-  - Cấu hình TLS cho client
-  - Cấu hình keepalive và message size
-  - Cấu hình executor
-  - Cấu hình interceptor
-  - Cấu hình health service và reflection
-  - Profile local, test, staging và production
-  - Secret và certificate từ secret store
-  - Kiểm tra cấu hình khi context khởi động
-- level1: Generated stubs
+  - Configuring the gRPC server with properties
+  - Configuring port and bind address
+  - Configuring client channels by target
+  - Configuring server TLS
+  - Configuring client TLS
+  - Configuring keepalive and message size limits
+  - Configuring executors
+  - Configuring interceptors
+  - Configuring health service and reflection
+  - Local, test, staging, and production profiles
+  - Loading secrets and certificates from a secret store
+  - Validating configuration on context startup
+- level1: Generated Stubs
   level2:
-  - BlockingStub và thread gọi
-  - FutureStub và ListenableFuture
-  - AsyncStub và StreamObserver
-  - Stub immutable và cấu hình deadline
-  - withDeadline và withCallCredentials
-  - withInterceptors và metadata
-  - Tạo stub từ channel
-  - Tái sử dụng stub trong application service
-  - Stub cho từng service
-  - Stub trong test
-  - Không chia sẻ stub với channel đã đóng
-  - Mapping generated type sang application type
-- level1: Spring service adapter
+  - BlockingStub and calling threads
+  - FutureStub and ListenableFuture
+  - AsyncStub and StreamObserver
+  - Stub immutability and deadline configuration
+  - withDeadline and withCallCredentials
+  - withInterceptors and metadata
+  - Creating stubs from a channel
+  - Reusing stubs in application services
+  - Per-service stubs
+  - Using stubs in tests
+  - Avoiding sharing stubs tied to closed channels
+  - Mapping generated types to application types
+- level1: Spring Service Adapter
   level2:
-  - Service adapter nhận generated request
-  - Validate protobuf request tại boundary
-  - Chuyển request thành command hoặc query
-  - Gọi application service
-  - Chuyển domain result thành protobuf response
-  - Mapping domain error sang Status
-  - Không để generated class lan vào domain
-  - Transaction trong adapter
-  - Context và metadata trong adapter
-  - Xử lý blocking I/O
-  - Tách adapter theo service
-  - Kiểm thử adapter độc lập với transport
-- level1: Health and reflection
+  - Service adapter receiving generated requests
+  - Validating protobuf requests at the boundary
+  - Translating requests into commands or queries
+  - Invoking the application service
+  - Converting domain results into protobuf responses
+  - Mapping domain errors to gRPC Status
+  - Preventing generated classes from leaking into the domain
+  - Transaction boundaries in the adapter
+  - Context and metadata in the adapter
+  - Handling blocking I/O
+  - Separating adapters per service
+  - Testing adapters independently of transport
+- level1: Health and Reflection
   level2:
   - gRPC Health Checking Protocol
-  - Health status của service
-  - Readiness khác với liveness
-  - Thay đổi health khi dependency lỗi
-  - Health check qua load balancer
-  - Server reflection dùng để khám phá service
-  - Giới hạn reflection trong production
-  - grpcurl và kiểm tra endpoint
-  - Bảo vệ health và reflection
-  - Kiểm thử health transition
-  - Không coi port mở là service healthy
+  - Service health status
+  - Readiness vs. liveness
+  - Updating health status on dependency failures
+  - Health checks via load balancers
+  - Server reflection for service discovery
+  - Restricting reflection in production
+  - Inspecting endpoints with grpcurl
+  - Securing health and reflection endpoints
+  - Testing health status transitions
+  - Not equating an open port with a healthy service
 - level1: Observability
   level2:
-  - Metric số RPC theo service và method
-  - Latency histogram cho unary và streaming
+  - RPC count metrics by service and method
+  - Latency histograms for unary and streaming RPCs
   - Status code distribution
-  - Active stream và stream duration
-  - Message count trong streaming
-  - Deadline exceeded và cancellation
-  - Retry attempt và final status
-  - Trace context qua gRPC metadata
-  - Log request ID và method name
-  - Che payload trong log
-  - Dashboard theo client, server và dependency
-  - Alert theo error rate và saturation
+  - Active streams and stream duration
+  - Message counts in streaming RPCs
+  - Tracking deadline exceeded and cancellations
+  - Retry attempts and final status
+  - Trace context propagation via gRPC metadata
+  - Logging request IDs and method names
+  - Masking payloads in logs
+  - Dashboards for client, server, and dependencies
+  - Alerting on error rates and saturation
 - level1: OpenTelemetry
   level2:
-  - Trace span cho mỗi RPC
-  - Propagator qua metadata
-  - Client span và server span
-  - Parent-child relationship qua downstream call
-  - Baggage và rủi ro truyền dữ liệu
-  - Trace streaming dài
-  - Span event cho status và exception
-  - Sampling trong hệ thống lưu lượng cao
-  - Liên kết trace với log và metric
-  - Kiểm thử propagation
-  - Không tạo span lồng vô hạn
+  - Trace spans per RPC
+  - Context propagation via metadata
+  - Client spans and server spans
+  - Parent-child span relationships across downstream calls
+  - Baggage and data propagation risks
+  - Tracing long-lived streams
+  - Span events for status and exceptions
+  - Sampling in high-throughput systems
+  - Correlating traces with logs and metrics
+  - Testing trace propagation
+  - Avoiding unbounded nested spans
 - level1: Performance
   level2:
-  - Chi phí serialization và deserialization
-  - Kích thước protobuf message
-  - Unary latency và throughput
+  - Serialization and deserialization overhead
+  - Protobuf message size
+  - Unary latency and throughput
   - Streaming throughput
-  - Batching và message frequency
-  - Compression và CPU trade-off
+  - Batching and message frequency
+  - Compression and CPU trade-offs
   - Connection reuse
   - Executor sizing
   - HTTP/2 multiplexing
-  - Flow control và memory
-  - Large message và chunking
-  - Benchmark client-server
-- level1: Resource limits
+  - Flow control and memory usage
+  - Large messages and chunking
+  - Client-server benchmarking
+- level1: Resource Limits
   level2:
-  - max inbound message size
-  - max outbound message size
-  - Số stream đồng thời
-  - Số message trong một stream
-  - Deadline bắt buộc
-  - Giới hạn metadata
-  - Giới hạn executor queue
-  - Giới hạn buffer
-  - Rate limit theo client
-  - Giới hạn số connection
-  - Xử lý RESOURCE_EXHAUSTED
-  - Theo dõi tài nguyên khi tải tăng
+  - Max inbound message size
+  - Max outbound message size
+  - Concurrent stream limits
+  - Message limits per stream
+  - Mandatory deadlines
+  - Metadata size limits
+  - Executor queue limits
+  - Buffer limits
+  - Per-client rate limiting
+  - Connection count limits
+  - Handling RESOURCE_EXHAUSTED
+  - Monitoring resources under increasing load
 - level1: Database RPC
   level2:
-  - Transaction trong unary RPC
-  - Transaction trong streaming RPC
-  - Không giữ transaction quá lâu khi stream
-  - Optimistic locking và ABORTED
-  - Idempotency khi client retry command
-  - Connection pool dưới tải RPC
-  - Timeout database nhỏ hơn deadline RPC
-  - Mapping not found thành NOT_FOUND
-  - Mapping validation thành INVALID_ARGUMENT
-  - Side effect và retry
-  - Outbox cho event sau RPC
-  - Kiểm thử rollback và retry
-- level1: Messaging bridge
+  - Transactions in unary RPCs
+  - Transactions in streaming RPCs
+  - Avoiding long-lived transactions during streams
+  - Optimistic locking and ABORTED
+  - Idempotency when clients retry commands
+  - Database connection pools under RPC load
+  - Keeping database timeouts shorter than RPC deadlines
+  - Mapping not-found errors to NOT_FOUND
+  - Mapping validation errors to INVALID_ARGUMENT
+  - Side effects and retries
+  - Transactional outbox for post-RPC events
+  - Testing rollbacks and retries
+- level1: Messaging Bridge
   level2:
-  - gRPC như ingress vào message flow
-  - Chuyển RPC request thành command message
-  - Phát event sau khi RPC thành công
-  - Trả response trước hoặc sau khi publish
-  - Correlation giữa RPC và message
-  - Async reply từ message về gRPC
-  - Deadline qua message boundary
-  - Retry giữa gRPC và broker
-  - Idempotency của command
-  - Không giữ stream mở vô hạn để chờ broker
-  - Khi gRPC phù hợp hơn messaging và ngược lại
-- level1: Testing basics
+  - Using gRPC as an ingress to message flows
+  - Converting RPC requests into command messages
+  - Publishing events after a successful RPC
+  - Returning responses before vs. after publishing
+  - Correlation between RPCs and messages
+  - Async replies from messaging back to gRPC
+  - Deadlines across messaging boundaries
+  - Retries between gRPC and the message broker
+  - Command idempotency
+  - Avoiding keeping streams open indefinitely waiting on a broker
+  - When gRPC fits better than messaging and vice versa
+- level1: Testing Basics
   level2:
-  - Unit test mapping protobuf
-  - Unit test validation và status mapping
-  - Mock application service phía sau adapter
-  - Kiểm tra generated request và response
+  - Unit testing protobuf mappings
+  - Unit testing validation and status mapping
+  - Mocking application services behind adapters
+  - Verifying generated requests and responses
   - In-process gRPC server
-  - In-process channel cho test
-  - Test blocking stub
-  - Test async stub
-  - Test server interceptor
-  - Test client interceptor
-  - Kiểm tra metadata và deadline
-  - Không dùng network thật cho mọi unit test
-- level1: Integration testing
+  - In-process channels for testing
+  - Testing blocking stubs
+  - Testing async stubs
+  - Testing server interceptors
+  - Testing client interceptors
+  - Verifying metadata and deadlines
+  - Avoiding real network calls in unit tests
+- level1: Integration Testing
   level2:
-  - Khởi động gRPC server trong test context
-  - Kết nối client test tới port động
-  - Kiểm thử nhiều service cùng server
-  - Kiểm thử TLS với certificate test
-  - Kiểm thử auth metadata
-  - Kiểm thử health check
-  - Kiểm thử retry và server restart
-  - Kiểm thử streaming end to end
-  - Kiểm thử message size limit
-  - Dọn channel và server sau test
-  - Tránh port cố định và test phụ thuộc thứ tự
-- level1: Contract testing
+  - Starting the gRPC server in the test context
+  - Connecting test clients to dynamic ports
+  - Testing multiple services on the same server
+  - Testing TLS with test certificates
+  - Testing authentication metadata
+  - Testing health checks
+  - Testing retries and server restarts
+  - End-to-end streaming tests
+  - Testing message size limits
+  - Cleaning up channels and servers after tests
+  - Avoiding fixed ports and order-dependent tests
+- level1: Contract Testing
   level2:
-  - Contract test dựa trên proto
-  - Kiểm tra service method tồn tại
-  - Kiểm tra request và response field
-  - Kiểm tra status code contract
-  - Kiểm tra metadata contract
-  - Kiểm tra deadline và cancellation semantics
-  - Kiểm tra backward compatibility
-  - Client fixture và server fixture
-  - Consumer-driven contract cho gRPC
-  - Breaking change check trong CI
-  - Contract của error detail
-  - Versioning contract test
-- level1: Error testing
+  - Proto-based contract testing
+  - Verifying service and method existence
+  - Verifying request and response fields
+  - Verifying status code contracts
+  - Verifying metadata contracts
+  - Verifying deadline and cancellation semantics
+  - Verifying backward compatibility
+  - Client fixtures and server fixtures
+  - Consumer-driven contracts for gRPC
+  - Breaking-change checks in CI
+  - Error detail contracts
+  - Versioning contract tests
+- level1: Error Testing
   level2:
-  - Test INVALID_ARGUMENT từ request sai
-  - Test NOT_FOUND và resource thiếu
-  - Test PERMISSION_DENIED
-  - Test UNAUTHENTICATED
-  - Test DEADLINE_EXCEEDED
-  - Test UNAVAILABLE khi server dừng
-  - Test RESOURCE_EXHAUSTED
-  - Test INTERNAL không làm lộ chi tiết
-  - Test cancellation
-  - Test retryable và non-retryable status
-  - Test lỗi sau một phần streaming
-  - Assertion status, description và metadata
+  - Testing INVALID_ARGUMENT for invalid requests
+  - Testing NOT_FOUND for missing resources
+  - Testing PERMISSION_DENIED
+  - Testing UNAUTHENTICATED
+  - Testing DEADLINE_EXCEEDED
+  - Testing UNAVAILABLE when the server is down
+  - Testing RESOURCE_EXHAUSTED
+  - Testing INTERNAL without leaking internal details
+  - Testing cancellation
+  - Testing retryable and non-retryable statuses
+  - Testing failures after partial streaming
+  - Asserting status, description, and metadata
 - level1: Deployment
   level2:
-  - Đóng gói gRPC server cùng Spring Boot
-  - Expose HTTP/2 và port gRPC
-  - TLS termination ở ứng dụng hay proxy
-  - Load balancer hỗ trợ HTTP/2
-  - Health check cho orchestrator
+  - Packaging the gRPC server with Spring Boot
+  - Exposing HTTP/2 and the gRPC port
+  - TLS termination at the application vs. proxy
+  - HTTP/2-aware load balancers
+  - Health checks for orchestrators
   - Graceful shutdown
-  - Chờ RPC đang chạy hoàn tất
-  - Draining connection trước khi dừng
-  - Rolling deployment tương thích proto
-  - Canary server và client
-  - Cấu hình resource container
-  - Kiểm tra endpoint sau deploy
+  - Waiting for in-flight RPCs to complete
+  - Draining connections before shutdown
+  - Proto-compatible rolling deployments
+  - Canary deployments for servers and clients
+  - Configuring container resources
+  - Verifying endpoints after deployment
 - level1: Reliability
   level2:
-  - Graceful retry và idempotent command
-  - Failover khi một server unavailable
-  - Circuit breaker cho dependency gRPC
-  - Bulkhead theo client hoặc method
-  - Timeout budget qua nhiều downstream call
-  - Hedging và nguy cơ tạo duplicate work
-  - Outbox khi RPC kích hoạt event
-  - Persist request state cho tác vụ dài
-  - Redelivery và duplicate response
-  - Recovery sau restart
-  - Runbook cho UNAVAILABLE tăng đột biến
-  - SLO cho success, latency và availability
-- level1: Security operations
+  - Graceful retries and idempotent commands
+  - Failover when a server is unavailable
+  - Circuit breakers for gRPC dependencies
+  - Bulkheads by client or method
+  - Timeout budgets across downstream calls
+  - Request hedging and duplicate work risks
+  - Outbox pattern when RPCs trigger events
+  - Persisting request state for long-running tasks
+  - Redelivery and duplicate responses
+  - Recovery after restarts
+  - Runbook for spikes in UNAVAILABLE errors
+  - SLOs for success rate, latency, and availability
+- level1: Security Operations
   level2:
-  - Rotation access token
-  - Rotation server và client certificate
-  - Thu hồi certificate
-  - Quản lý trust store
-  - Audit quyền gọi method
-  - Giới hạn service reflection
-  - Network policy cho port gRPC
-  - Secret không xuất hiện trong generated config
-  - Metadata injection từ client
-  - Bảo vệ against oversized message
-  - Theo dõi request bất thường
-  - Kiểm tra dependency và plugin codegen
+  - Access token rotation
+  - Server and client certificate rotation
+  - Certificate revocation
+  - Trust store management
+  - Auditing method invocation permissions
+  - Restricting service reflection
+  - Network policies for gRPC ports
+  - Keeping secrets out of generated configurations
+  - Preventing client metadata injection
+  - Protecting against oversized messages
+  - Monitoring anomalous requests
+  - Auditing dependencies and codegen plugins
 - level1: Troubleshooting
   level2:
-  - Không kết nối được đến port gRPC
-  - Server chạy nhưng client không resolve target
-  - TLS handshake thất bại
-  - UNIMPLEMENTED do service chưa đăng ký
-  - UNAUTHENTICATED do metadata thiếu
-  - DEADLINE_EXCEEDED do downstream chậm
-  - UNAVAILABLE do connection reset
-  - RESOURCE_EXHAUSTED do message hoặc quota
-  - Generated code không khớp proto
-  - Streaming kết thúc sớm
-  - Header hoặc trace context bị mất
-  - Server shutdown làm RPC lỗi
-  - Dùng grpcurl để thu hẹp nguyên nhân
-- level1: Lỗi thường gặp
+  - Unable to connect to the gRPC port
+  - Server running but client cannot resolve target
+  - TLS handshake failures
+  - UNIMPLEMENTED due to unregistered services
+  - UNAUTHENTICATED due to missing metadata
+  - DEADLINE_EXCEEDED caused by slow downstream calls
+  - UNAVAILABLE caused by connection resets
+  - RESOURCE_EXHAUSTED from message size or quota
+  - Generated code out of sync with proto
+  - Streams terminating prematurely
+  - Lost headers or trace context
+  - RPC failures during server shutdown
+  - Using grpcurl to narrow down root causes
+- level1: Common Pitfalls
   level2:
-  - Coi gRPC là gọi hàm cục bộ và bỏ qua deadline
-  - Tạo channel mới cho từng request
-  - Dùng plaintext trong production
-  - Retry command không idempotent
-  - Đặt message quá lớn để tránh thiết kế schema
-  - Dùng string tự do thay cho enum hoặc message rõ nghĩa
-  - Đổi field number đã phát hành
-  - Nuốt status code thành INTERNAL
-  - Chặn event loop bằng lời gọi blocking
-  - Không giới hạn stream hoặc buffer
-  - Dùng sleep trong streaming test
-  - Mock mọi thứ và bỏ qua contract
-  - Không graceful shutdown server
-  - Log toàn bộ payload và credential
-- level1: Chọn giao tiếp
+  - Treating gRPC like local calls and omitting deadlines
+  - Creating a new channel for every request
+  - Using plaintext in production
+  - Retrying non-idempotent commands
+  - Using oversized messages to avoid schema design
+  - Using free-form strings instead of enums or structured messages
+  - Changing published field numbers
+  - Swallowing status codes into INTERNAL
+  - Blocking the event loop with blocking calls
+  - Leaving streams or buffers unbounded
+  - Using sleep in streaming tests
+  - Mocking everything and ignoring contracts
+  - Omitting graceful server shutdown
+  - Logging full payloads and credentials
+- level1: Choosing Communication Protocols
   level2:
-  - Chọn gRPC cho RPC nội bộ độ trễ thấp
-  - Chọn REST cho browser và hệ sinh thái HTTP rộng
-  - Chọn messaging cho giao tiếp bất đồng bộ
-  - Chọn server streaming cho dữ liệu liên tục
-  - Chọn client streaming cho upload hoặc batch
-  - Chọn bidi streaming cho tương tác hai chiều
-  - Đánh giá schema evolution trước khi chốt proto
-  - Đánh giá observability và vận hành
-  - Đánh giá client library của hệ sinh thái
-  - Đánh giá firewall, proxy và load balancer
-  - Ghi lại lý do chọn gRPC và giới hạn
-- level1: Dự án thực hành
+  - Choosing gRPC for low-latency internal RPC
+  - Choosing REST for browsers and the broader HTTP ecosystem
+  - Choosing messaging for asynchronous communication
+  - Choosing server streaming for continuous data feeds
+  - Choosing client streaming for uploads or batches
+  - Choosing bidirectional streaming for two-way interaction
+  - Evaluating schema evolution before finalizing proto contracts
+  - Evaluating observability and operations
+  - Evaluating client library support across ecosystems
+  - Evaluating firewalls, proxies, and load balancers
+  - Documenting gRPC selection rationale and limitations
+- level1: Hands-On Project
   level2:
-  - Định nghĩa proto cho service quản lý đơn hàng
-  - Sinh generated message và stub trong Gradle
-  - Tạo Spring Boot gRPC server
-  - Tạo unary RPC với validation và status mapping
-  - Tạo server streaming cho danh sách lớn
-  - Tạo client streaming cho upload batch
-  - Tạo bidi streaming cho phiên tương tác
-  - Cấu hình Spring client channel
-  - Thêm deadline và retry có kiểm soát
-  - Thêm interceptor cho auth và correlation ID
-  - Bật TLS và health check
-  - Viết unit, integration và contract test
-  - Đưa service vào container và graceful shutdown
-  - Đo latency, throughput và lỗi sau khi triển khai
+  - Defining proto contracts for an order management service
+  - Generating messages and stubs in Gradle
+  - Creating a Spring Boot gRPC server
+  - Implementing a unary RPC with validation and status mapping
+  - Implementing server streaming for large lists
+  - Implementing client streaming for batch uploads
+  - Implementing bidirectional streaming for interactive sessions
+  - Configuring a Spring client channel
+  - Adding deadlines and controlled retries
+  - Adding interceptors for auth and correlation IDs
+  - Enabling TLS and health checks
+  - Writing unit, integration, and contract tests
+  - Containerizing the service with graceful shutdown
+  - Measuring latency, throughput, and errors after deployment

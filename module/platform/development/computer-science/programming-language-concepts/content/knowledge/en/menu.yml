@@ -1,0 +1,467 @@
+menu:
+- level1: Language Map
+  level2:
+  - What a programming language is and its role in expressing algorithms
+  - Programs, languages, language processors, and execution environments
+  - How syntax, semantics, and pragmatics relate to each other
+  - Values, types, names, expressions, and statements in a program
+  - State, control flow, and abstraction
+  - Programming paradigms and multi-paradigm languages
+  - Language specifications, standard libraries, and distinct implementations
+  - Source code, intermediate representation, machine code, and execution results
+  - Learning path from language concepts to program analysis
+- level1: Design and Evolution
+  level2:
+  - How application domains and hardware shape language design
+  - Milestones from machine code to high-level languages
+  - Evolution of imperative, functional, logic, and object-oriented paradigms
+  - Readability, writability, reliability, and cost of use
+  - Simplicity, orthogonality, and expressiveness
+  - Trade-offs among safety, flexibility, and control
+  - Minimalist design vs. feature-rich language design
+  - Standard specifications, dialects, and vendor extensions
+  - Backward compatibility, deprecation, and language evolution
+  - Evaluating a language feature via use cases and trade-offs
+- level1: Syntax
+  level2:
+  - Characters, tokens, keywords, and identifiers
+  - Whitespace, comments, and statement boundaries
+  - Lexicon and grammar in syntax specification
+  - BNF and EBNF notation for reading language rules
+  - Production rules, derivations, and parse trees
+  - Abstract syntax trees (AST) and program structure
+  - Grammar ambiguity and techniques to eliminate it
+  - Operator precedence and associativity
+  - Concrete syntax vs. abstract syntax
+  - Syntactic sugar and desugaring to core constructs
+  - Lexical errors, syntax errors, and diagnostic quality
+- level1: Semantics
+  level2:
+  - Program meaning and the boundary between syntax and semantics
+  - Static semantics and pre-execution validity checks
+  - Dynamic semantics and determining runtime behavior
+  - Name-binding environments and stores in the execution model
+  - Small-step and big-step operational semantics
+  - Denotational semantics and meaning as mathematical functions
+  - Axiomatic semantics and Hoare triples
+  - Preconditions, postconditions, and invariants
+  - Specified, unspecified, and implementation-defined behavior
+  - Undefined behavior and limits on reasoning about programs
+  - Observational equivalence and semantics-preserving transformations
+- level1: Names and Bindings
+  level2:
+  - Names, entities, attributes, and binding
+  - Declarations, definitions, and uses of a name
+  - 'Binding times: language design, compile, load, and runtime'
+  - Static binding, dynamic binding, and rebinding mutability
+  - Namespaces and name resolution rules
+  - Name shadowing and identifier collisions
+  - Name overloading and selecting the matching entity
+  - Aliasing and multiple names referring to the same entity
+  - Constants, variables, storage locations, and values
+  - Object identity vs. value equality
+- level1: Scope and Lifetime
+  level2:
+  - Name scope and entity lifetime
+  - Lexical scope and nested blocks
+  - Dynamic scope and the call chain
+  - Local, non-local, and global variables
+  - Declare-before-use rules and points of visibility
+  - Static, stack-allocated, and heap-allocated storage lifetimes
+  - Escaping variables and retained environments
+  - Name binding when passing functions and associated execution environments
+  - Module scope, class scope, and access control
+  - Analyzing bugs caused by shadowing, aliasing, and lifetime
+- level1: Type System Foundations
+  level2:
+  - Data types as sets of values and operations
+  - Variable types, value types, and assignment relationships
+  - Type systems and validating program correctness
+  - Static type checking vs. dynamic type checking
+  - Type safety and the classes of errors type systems prevent
+  - Limitations of strong vs. weak typing classifications
+  - Nominal vs. structural type equivalence
+  - Type compatibility, conversions, and casts
+  - Implicit coercion vs. explicit conversion
+  - Type inference and its relationship to type annotations
+  - Subtyping and the principle of substitution
+  - Parametric, subtype, and ad-hoc polymorphism
+  - Top type, bottom type, and unit type
+- level1: Primitive Data Types
+  level2:
+  - Boolean values, logical operators, and truthiness conversions
+  - Fixed-width integers, value ranges, and signedness
+  - Integer overflow and language handling policies
+  - Arbitrary-precision integers and resource trade-offs
+  - Floating-point numbers and effects of approximate representation
+  - NaN, infinity, signed zero, and comparison semantics
+  - Exact decimal types and financial computation
+  - Characters, Unicode code points, and code units
+  - Strings, text encodings, and differing length metrics
+  - Immutable vs. mutable strings and string operations
+  - Enumerated types and symbolic values
+  - Null, absence of value, and nullable types
+- level1: Expressions and Assignment
+  level2:
+  - Expressions, statements, and expression-oriented languages
+  - Values, storage locations, and value categories such as lvalue and rvalue
+  - Unary, binary, and ternary operators
+  - Syntactic precedence vs. actual operand evaluation order
+  - Side effects in expressions and their impact on results
+  - Short-circuit evaluation of logical operators
+  - Assignment, initialization, and name rebinding
+  - Compound assignment, increment/decrement, and evaluation rules
+  - Parallel assignment, destructuring, and multiple return values
+  - Value equality, identity comparison, and equality contracts
+  - Operator overloading and semantic consistency
+  - Numeric type conversions and cross-type interactions in expressions
+- level1: Control Flow
+  level2:
+  - Sequential execution and structured control flow
+  - Conditional branching with if and condition semantics
+  - Multi-way branching with switch and its variants
+  - Pattern matching and data destructuring
+  - Guards, exhaustiveness, and unreachable branches
+  - Pre-test and post-test loops
+  - Counted loops and control variable rules
+  - Traversing collections with iterators and iteration protocols
+  - Early exit with break, continue, and return
+  - Labeled jumps, goto, and effects on program structure
+  - Loop invariants and termination arguments
+- level1: Subprograms
+  level2:
+  - Functions, procedures, methods, and calling contracts
+  - Signatures, bodies, and subprogram interfaces
+  - Formal parameters and actual arguments
+  - Return values, multiple outputs, and non-returning functions
+  - Functions vs. callable objects
+  - First-class functions and higher-order functions
+  - Function overloading and overload resolution rules
+  - Variadic functions
+  - Anonymous functions, lambda expressions, and local functions
+  - Direct recursion, indirect recursion, and base cases
+  - Purity, reentrancy, and shared state in functions
+- level1: Parameters and Function Calls
+  level2:
+  - Pass-by-value and copying data on function calls
+  - Pass-by-reference and mutating caller entities
+  - Pass-by-sharing and copying reference values
+  - Pass-by-result, pass-by-value-result, and copy timing
+  - Pass-by-name and differences from eager evaluation
+  - Parameter aliasing and its effect on results
+  - Argument evaluation order and side effects
+  - Positional, keyword, and default arguments
+  - Evaluation timing of default arguments
+  - Read-only parameters and mutability of passed objects
+  - Tail calls and conditions for tail-call optimization
+  - Parameter contracts and ergonomic interface design
+- level1: Closures and Continuations
+  level2:
+  - Free variables, bound variables, and function environments
+  - Closures and pairing function code with environments
+  - Capturing by value vs. capturing by storage location
+  - Lifetime of captured variables
+  - Closures in loops and variable binding timing
+  - Using closures to encapsulate state and specialize functions
+  - Continuations as the remainder of a computation
+  - Continuation-passing style (CPS)
+  - Delimited continuations and how they differ from exceptions
+  - Relationships among closures, callbacks, and coroutines
+- level1: Composite Types
+  level2:
+  - Cartesian products, product types, and tuples
+  - Pointers, references, and differences across language models
+  - Records, fields, and value updates
+  - Arrays, indexing, bounds, and bounds-checking policies
+  - Multidimensional arrays, jagged arrays, and data shapes
+  - Slices, views, and relationships to backing data
+  - Lists, maps, sets, and language vs. library support
+  - Sum types, tagged unions, and algebraic data types
+  - Untagged unions vs. tagged sum types
+  - Recursive types and representing trees and linked lists
+  - Option, Maybe, and Result types for modeling valid states
+  - Structural pattern matching and exhaustive variant handling
+  - Data invariants and making invalid states unrepresentable
+- level1: Generics
+  level2:
+  - Motivation for generic types and functions
+  - Type parameters, type arguments, and type variable scope
+  - Type constraints and permitted operations
+  - Parameterizing functions, data types, and modules
+  - Invariance, covariance, and contravariance of type parameters
+  - Input/output positions and substitution safety
+  - Declaration-site vs. use-site variance
+  - Wildcards, type projections, and access restrictions
+  - Monomorphization vs. type erasure
+  - Reified types at runtime and reflection limits
+  - Specialization, implementation selection, and code-size cost
+  - Constraining generics with interfaces, traits, and type classes
+- level1: Abstraction and Modules
+  level2:
+  - Data abstraction and separating interface from implementation
+  - Abstract data types and representation invariants
+  - Encapsulation, information hiding, and visibility
+  - Modules, packages, namespaces, and compilation units
+  - Exports, imports, and dependency resolution
+  - Module interfaces, signatures, and swappable implementations
+  - Module initialization and initialization order issues
+  - Parameterized modules and ML-style functors
+  - Linking compilation units and dynamic loading
+  - Cohesion, coupling, and module boundary design
+- level1: Object-Oriented Programming
+  level2:
+  - Objects, state, behavior, and identity
+  - Classes, instances, prototypes, and object creation models
+  - Fields, methods, and receiver resolution
+  - Construction, destruction, and object invariants
+  - Inheritance for reuse vs. subtyping relationships
+  - Overriding, overloading, and member hiding
+  - Static dispatch vs. dynamic dispatch
+  - Interfaces, abstract classes, traits, and mixins
+  - Multiple inheritance, name conflicts, and method resolution order
+  - Composition, delegation, and comparison with inheritance
+  - Subtype polymorphism and the Liskov substitution principle
+  - Single dispatch, double dispatch, and multimethods
+  - Shallow vs. deep immutability and reference mutability
+  - Relationships among encapsulation, mutability, and extensibility
+- level1: Functional Programming
+  level2:
+  - Computation by function application and composition
+  - 'Lambda calculus: variables, abstraction, and application'
+  - Alpha-conversion, capture-avoiding substitution, and beta-reduction
+  - Pure functions, referential transparency, and equational reasoning
+  - Immutable data and persistent data structures
+  - 'Higher-order functions: map, filter, fold, and reduce'
+  - Function composition, pipelines, and dataflow readability
+  - Currying and partial application
+  - Recursion and pattern matching in place of loops
+  - Accumulators and tail recursion in data processing
+  - Functors, applicatives, and monads as computation patterns
+  - Separating pure computation from external side effects
+  - Trade-offs of functional programming and multi-paradigm integration
+- level1: Logic Programming
+  level2:
+  - Knowledge bases, facts, rules, and queries
+  - Predicate logic and declarative program meaning
+  - Logic variables vs. mutable state variables
+  - Terms, data structures, and unification
+  - Substitution, occurs check, and recursive structures
+  - Resolution and proof search
+  - Backtracking and enumerating multiple solutions
+  - Clause ordering, goal ordering, and search behavior
+  - Negation as failure and interpretation limits
+  - The cut operator and declarative meaning vs. search control
+  - Constraint logic programming and practical domains
+- level1: Errors and Exceptions
+  level2:
+  - Syntax, type, runtime, and logic errors
+  - Representing failure with error codes and result values
+  - Throwing, catching, and propagating exceptions
+  - Checked vs. unchecked exceptions
+  - Exception types, handler matching, and catch ordering
+  - Stack unwinding and cleanup
+  - finally, defer, and guaranteed cleanup constructs
+  - Exceptions raised during handling or cleanup
+  - Cause chains, error context, and diagnostics
+  - Exception safety guarantees and state integrity
+  - Choosing exceptions vs. Result types by contract
+- level1: Effects and Resources
+  level2:
+  - 'Observable effects: state mutation, I/O, and failure'
+  - Tracking effects in types and function contracts
+  - Effect ordering and composing effectful computations
+  - State and I/O monads for representing effects
+  - Algebraic effects and effect handlers
+  - Scoped resources and usage permissions
+  - Scope-based resource management with RAII and context managers
+  - Ownership, borrowing, and moving ownership
+  - Reference lifetimes and preventing dangling references
+  - Decoupling memory reclamation from external resource release
+  - Task cancellation and guaranteed resource cleanup
+- level1: Evaluation Strategies
+  level2:
+  - Strict vs. non-strict evaluation
+  - Call-by-value, call-by-name, and call-by-need
+  - Thunks and forcing evaluation
+  - Memoization in call-by-need evaluation
+  - Evaluation order, termination, and side effects
+  - Infinite data structures and on-demand computation
+  - Generators, yield, and resumption protocols
+  - Eager vs. lazy iteration and pull-based dataflow
+  - Deferred pipelines, execution timing, and result reuse
+  - Accidental reference retention and space leaks
+  - Choosing evaluation strategies by resource and semantic needs
+- level1: Execution Mechanisms
+  level2:
+  - Separating language definition from processor implementation
+  - Ahead-of-time (AOT) compilation, interpretation, and hybrids
+  - Analysis, checking, and code generation phases
+  - Intermediate representation, bytecode, and virtual machines
+  - Stack machines vs. register machines
+  - Activation records and call frame layout
+  - Static links and dynamic links on the call stack
+  - Accessing non-local variables and closure environments
+  - Calling conventions and passing data across frames
+  - Just-in-time (JIT) compilation and runtime profiling
+  - Speculative optimization, guards, and deoptimization
+  - Startup cost, throughput, and performance predictability
+  - Language semantics vs. runtime optimizations
+- level1: Memory Management
+  level2:
+  - Abstract memory models and physical memory layout
+  - Static, stack, and heap allocation
+  - Manual allocation and deallocation responsibilities
+  - Pointer arithmetic, addresses, and access bounds
+  - Dangling pointers, use-after-free, and double free
+  - Memory leaks, object retention, and reachability
+  - Reference counting and reference cycles
+  - Tracing garbage collection and root sets
+  - Mark-sweep, copying, and compacting collectors
+  - Generational collection and the weak generational hypothesis
+  - Incremental and concurrent GC with write barriers
+  - Weak references, finalizers, and nondeterministic reclamation
+  - Regions, arenas, and bulk reclamation
+  - Trade-offs among latency, throughput, and memory footprint
+- level1: Data Representation
+  level2:
+  - Immediate values, references, and data layout
+  - Size, alignment, and struct padding
+  - Representing arrays, strings, and composite objects
+  - Representing sum types with discriminant tags
+  - Boxing, unboxing, and object identity
+  - Shallow copy, deep copy, and shared structure
+  - Move semantics, copy semantics, and post-move validity
+  - Closure layout and environment representation
+  - Object layout and method dispatch tables
+  - Impact of representation on cache locality and access cost
+- level1: Concurrency
+  level2:
+  - Concurrency vs. parallelism
+  - Threads, tasks, coroutines, and execution units
+  - Shared-state concurrency vs. message passing
+  - Interleaved execution and schedule nondeterminism
+  - Data races and timing-dependent bugs
+  - Atomic operations and synchronization primitives
+  - Language-level locks, monitors, and condition variables
+  - Deadlock, livelock, and starvation
+  - Memory models and the happens-before relation
+  - Visibility, memory ordering, and instruction reordering
+  - Immutability, data isolation, and ownership transfer across tasks
+  - Actors, channels, and message-passing protocols
+  - Thread safety for sharing and transferring data
+- level1: Asynchrony and Parallelism
+  level2:
+  - Blocking, non-blocking, and asynchronous calls
+  - Callbacks, futures, promises, and pending results
+  - async/await and suspending subprograms
+  - Event loops and task scheduling
+  - Symmetric, asymmetric, stackful, and stackless coroutines
+  - Structured concurrency and parent-child task hierarchies
+  - Error propagation, cancellation, and timeouts
+  - Backpressure and bounding in-flight work
+  - Data parallelism, task parallelism, and work-decomposition patterns
+  - Parallel reductions, operation order, and determinism
+  - Trade-offs between coordination overhead and parallelism
+  - Language guarantees vs. scheduler behavior
+- level1: Metaprogramming
+  level2:
+  - Programs manipulating programs and execution stages
+  - Textual macros and limits of raw text substitution
+  - Syntactic macros and structure of generated code
+  - Macro hygiene and avoiding variable capture
+  - Separating compilation, code generation, and execution stages
+  - Templates, compile-time evaluation, and code specialization
+  - Reflection and querying program structure
+  - Annotations, decorators, and attaching metadata
+  - External code generation and interaction with type systems
+  - Dynamic code evaluation, eval, and execution environments
+  - Debuggability, maintainability, and privilege control in code generation
+- level1: Domain-Specific Languages
+  level2:
+  - General-purpose languages vs. domain-specific languages (DSLs)
+  - Internal DSLs, external DSLs, and configuration languages
+  - Designing vocabulary and syntax for the problem domain
+  - Declarative meaning vs. underlying execution engine
+  - Query languages and set-oriented data transformations
+  - Rules, constraints, and specifying desired outcomes
+  - Decoupling domain models from evaluation strategies
+  - Embedded languages, host models, and safety boundaries
+  - Building a minimal DSL processor and error reporting
+  - Trade-offs among building a DSL, writing a library, and extending a language
+- level1: Language Interoperability
+  level2:
+  - Source compatibility, binary compatibility, and compatibility levels
+  - Application binary interfaces (ABI) and calling conventions
+  - Foreign function interfaces (FFI) and runtime boundaries
+  - Type marshaling and data representation across boundaries
+  - Memory ownership and deallocation across FFI
+  - Passing callbacks and ensuring lifetime safety
+  - Propagating errors and exceptions across languages
+  - Embedding interpreters and extending applications with another language
+  - Data serialization and schema evolution
+  - Marshaling overhead, copying, and choosing integration boundaries
+- level1: Language Safety
+  level2:
+  - Type safety, memory safety, and resource safety
+  - Bounds checks, null checks, and runtime guards
+  - Type systems and mechanisms for restricting data access
+  - Unsafe code and proof-obligation boundaries
+  - Object capabilities and principles of authority delegation
+  - VM isolation, sandboxing, and resource limits
+  - Dynamic code, untrusted input, and code injection risks
+  - Information flow leaks and taint tracking
+  - Language guarantees vs. remaining programmer responsibilities
+  - Trade-offs between low-level control and safety by default
+- level1: Advanced Type Systems
+  level2:
+  - Type judgments, type environments, and inference rules
+  - Preservation, progress, and type soundness
+  - Monotypes, type schemes, and type variable generalization
+  - Hindley-Milner inference and type unification
+  - Restricted generalization in effectful languages
+  - Higher-rank polymorphism and quantifier scoping
+  - Higher-kinded types and abstracting over type constructors
+  - Existential types and hiding concrete representations
+  - Union types, intersection types, and flow-sensitive narrowing
+  - Refinement types and predicates on values
+  - Dependent types and types depending on values
+  - Linear types, affine types, and resource usage
+  - Typestate and encoding API protocols
+  - Gradual typing, mixing static and dynamic checks, and boundary casts
+- level1: Specification and Verification
+  level2:
+  - Reading a feature from a formal language specification
+  - Separating normative requirements from implementation details
+  - Analyzing type and semantic rules with minimal examples
+  - Contracts, invariants, and proof obligations
+  - Property-based testing vs. example-based testing
+  - Differential testing across implementations
+  - Metamorphic testing and behavioral preservation
+  - Static analysis, dataflow analysis, and compiler warnings
+  - Model checking and theorem proving in program verification
+  - Limits of automated decidability and practical guarantees
+- level1: Language Comparison and Selection
+  level2:
+  - Defining language selection criteria by problem domain
+  - Comparing one problem across imperative, OOP, functional, and logic paradigms
+  - Comparing name binding, scoping, and closures
+  - Comparing type systems, nullability, and generics
+  - Comparing error handling, effect tracking, and resource policies
+  - Comparing memory models and data lifecycles
+  - Comparing concurrency and asynchronous models
+  - Distinguishing language feature cost from runtime quality
+  - Designing benchmarks accounting for warmup, optimization, and inputs
+  - Evaluating tooling, ecosystem, compatibility, and team readiness
+- level1: Integrated Practice
+  level2:
+  - Analyzing a program across syntax, types, environment, and state
+  - Predicting outcomes from scope, aliasing, and evaluation order
+  - Tracing parameter passing and call stack frames
+  - Refining a data model using sum and product types
+  - Implementing the same problem across multiple paradigms
+  - Building a small interpreter for expressions and variables
+  - Adding functions, closures, and type checking to a small language
+  - Experimenting with evaluation strategies and observing effects
+  - Diagnosing a concurrency bug from language rules
+  - Designing a language feature and justifying trade-offs
+  - Evaluating solutions via specifications, tests, and observable behavior

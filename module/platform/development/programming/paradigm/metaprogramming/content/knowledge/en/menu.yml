@@ -1,0 +1,386 @@
+menu:
+- level1: Introduction
+  level2:
+  - What is metaprogramming?
+  - Target programs vs. metaprograms that operate on programs
+  - Why automate code generation and transformation?
+  - Relationship between source code, metadata, and runtime behavior
+  - 'Well-suited problems: boilerplate, mapping, validation, and adaptation'
+  - Distinguishing metaprogramming from ordinary programming and configuration
+  - Relationship with object-oriented, functional, and declarative programming
+  - End-to-end picture from input specification to generated program
+  - Prerequisites and roadmap across metaprogramming mechanisms
+- level1: Mechanisms and Taxonomy
+  level2:
+  - Generative programming vs. reflection
+  - Structural introspection vs. behavioral intercession
+  - Static metaprogramming vs. dynamic metaprogramming
+  - Manipulating programs at compile time, class-load time, and runtime
+  - Transforming source code, syntax trees, and intermediate representations
+  - Language-provided mechanisms vs. library-provided mechanisms
+  - Altering program structure vs. altering program behavior
+  - Ahead-of-time generated code vs. on-demand generated code
+  - Classification axes that combine within a single solution
+- level1: Program Representation
+  level2:
+  - Source code as plain text and limits of string manipulation
+  - Tokens and lexical analysis
+  - Concrete Syntax Trees (CST) vs. Abstract Syntax Trees (AST)
+  - Traversing trees with Visitors and transforming AST nodes
+  - Symbol tables, name scopes, and identifier binding
+  - Type information and semantic analysis
+  - Intermediate representation (IR), bytecode, and machine code
+  - Homoiconicity (code as data) and its significance for macros
+  - Preserving comments, formatting, and source positions during transforms
+  - Choosing the right representation level for your requirements
+- level1: Semantics and Binding Time
+  level2:
+  - Analysis, compilation, linking, loading, and execution phases
+  - Binding time and what data is available at each stage
+  - Syntactically valid transformations vs. preserving program semantics
+  - Lexical scope, name shadowing, and name resolution
+  - Unintended variable capture
+  - Evaluation order and the risk of evaluating expressions multiple times
+  - Side effects, exceptions, and control flow after transformation
+  - Type rules of input code and generated code
+  - Boundary between the code generation phase and the execution phase
+  - Trade-offs between early static checks and runtime flexibility
+- level1: Metadata and Reflection
+  level2:
+  - How metadata describes program structure and intent
+  - Declarative metadata, inferred metadata, and external configuration
+  - Querying types, members, and inheritance relationships
+  - From member descriptors to dynamic access and invocation
+  - Reflection mechanisms and access permissions
+  - Metaobject protocols (MOP)
+  - Building metadata-driven behavior interpreters
+  - Caching and lifecycle of reflection metadata
+  - Limits of inferring design intent solely from code structure
+- level1: Source Code Generation
+  level2:
+  - 'Pipeline: input spec -> model -> generator -> output code'
+  - Generating code via string concatenation, templates, and ASTs
+  - Designing an input model instead of depending directly on raw text
+  - Parameterizing templates and reusing generator components
+  - Handling identifiers, keywords, types, imports, and escaping
+  - Generating multiple files and managing dependencies between them
+  - Producing deterministic, reproducible output without duplicate files
+  - Separating generated code from human-authored code
+  - Mapping errors in generated code back to the input specification
+  - Validating syntax, compilation, and behavior of generated code
+  - Full regeneration vs. incremental generation on changes
+- level1: Macros
+  level2:
+  - What is a macro and how does it differ from a function?
+  - Textual substitution macros vs. syntax-tree macros
+  - Defining, invoking, and expanding macros
+  - Quoting, unquoting, and splicing code structures
+  - Hygienic macros that preserve lexical scope
+  - Generating fresh identifiers (gensym) to prevent name collisions
+  - Nested expansion, recursion, and expansion depth limits
+  - Syntactic context and type checking after macro expansion
+  - Avoiding repeated evaluation and altered side effects
+  - Inspecting macro-expanded code to explain runtime behavior
+  - When macros enable clean new syntax vs. when they obscure code
+- level1: Staged Programming
+  level2:
+  - What is multi-stage programming?
+  - Constructing code values and executing them in a later stage
+  - Typed quoting and splicing in staged models
+  - Cross-stage persistence and scope boundaries
+  - Specializing a program for statically known inputs
+  - Partial evaluation
+  - Differences among partial evaluation, compiler optimization, and JIT
+  - Controlling side effects while staging and running generated code
+  - Choosing stages to balance code-generation cost against execution speed
+- level1: Domain-Specific Languages
+  level2:
+  - Domain-specific languages (DSLs) and problem domain boundaries
+  - Internal DSLs vs. external DSLs
+  - Designing DSL vocabulary, syntax, and semantics
+  - Internal DSLs using ordinary APIs and fluent method chaining
+  - Parsing external DSLs into ASTs or intermediate models
+  - Type checking, reference resolution, and domain constraints
+  - Interpreting a DSL vs. compiling a DSL to target code
+  - Reporting diagnostics with exact source locations
+  - Evolving a DSL, versioning, and backward compatibility
+  - When plain configuration data suffices instead of a new language
+- level1: Type-Level Programming
+  level2:
+  - Using a type system to encode and verify computations
+  - Generic programming and limits of treating generics as metaprogramming
+  - Compile-time template instantiation in C++
+  - Template specialization and implementation selection
+  - Compile-time constant evaluation and its relation to code generation
+  - Type constraints and readable compiler diagnostics for callers
+  - Conditional types and mapped types in TypeScript
+  - Roles of dependent types and type families in advanced models
+  - Expressiveness limits, complexity, and compile-time cost
+- level1: Java Annotations
+  level2:
+  - What Java annotations describe and what they do not do by themselves
+  - Declaring annotation types and applying them to program elements
+  - Valid annotation element types and default values
+  - 'Retention policies: SOURCE, CLASS, and RUNTIME'
+  - Restricting targets with @Target and type-use annotations
+  - Repeating annotations with @Repeatable
+  - Inheritance scope of @Inherited
+  - Role of @Documented and other meta-annotations
+  - Reading direct, indirect, and present annotations via reflection APIs
+  - Annotations vs. naming conventions, XML, and external configuration
+  - Designing clear and extensible annotation contracts
+  - Choosing compile-time processors vs. runtime annotation readers
+- level1: Java Reflection
+  level2:
+  - Class, reflected members, and obtaining Class instances
+  - Distinguishing getMethods/getFields from getDeclaredMethods/getDeclaredFields
+  - Inspecting superclasses, interfaces, and inherited members
+  - Reading annotations on classes, members, parameters, and types
+  - Instantiating objects via Constructor
+  - Reading and writing fields via Field
+  - Looking up and invoking methods via Method
+  - Parameters, return types, varargs, and value conversions during invocation
+  - Reflecting on generic types with Type and its subinterfaces
+  - Type erasure and limits on recovering generic type arguments
+  - Inspecting record components, enums, and compiler-generated members
+  - Access checks, trySetAccessible, and module boundaries
+  - Handling InvocationTargetException and reflective access exceptions
+  - Parameter names, the -parameters flag, and metadata limits
+- level1: MethodHandle and VarHandle
+  level2:
+  - Purpose of MethodHandle, MethodType, and Lookup
+  - Looking up static methods, instance methods, and constructors
+  - Lookup access rights and privateLookupIn
+  - Distinguishing invokeExact from invoke
+  - Adapting signatures with asType and bindTo
+  - Combining MethodHandles into dynamic invocation pipelines
+  - CallSite, invokedynamic, and dynamic linkage mechanisms
+  - Role of VarHandle in structured variable access
+  - Access modes, atomic operations, and memory ordering
+  - When to choose reflection, MethodHandle, or direct calls
+- level1: Dynamic Proxies
+  level2:
+  - What is a proxy and how does it intercept call paths?
+  - Creating JDK dynamic proxies from interfaces
+  - The InvocationHandler contract and invoke method
+  - Handling arguments, return values, and exceptions
+  - Handling equals, hashCode, and toString on proxies
+  - Calling interface default methods via InvocationHandler.invokeDefault
+  - Delegating to a target object and managing state
+  - Intercepting calls for timing, logging, and authorization checks
+  - Interface-based proxies vs. subclass-generating proxies
+  - Relationship among proxies, Decorator, and aspect-oriented programming
+  - Limitations with self-invocation, object identity, and concrete class types
+- level1: Annotation Processing
+  level2:
+  - Compile-time annotation processing model
+  - Processor, AbstractProcessor, and ProcessingEnvironment
+  - Declaring supported annotations, options, and source versions
+  - Processing rounds and RoundEnvironment
+  - Element tree with Element, TypeElement, and ExecutableElement
+  - Representing types with TypeMirror, Types, and Elements
+  - Validating constraints and emitting diagnostics with Messager
+  - Generating source files, class files, and resources with Filer
+  - Naming rules and avoiding regenerating the same file
+  - Coordinating multiple processors and the return value of process()
+  - Registering processors and separating processor path from app code
+  - Standard API limits on modifying existing source syntax trees
+  - Testing processors with valid and invalid source inputs
+  - Role of MapStruct vs. how Lombok hooks into compiler internals
+- level1: Dynamic Java Compilation
+  level2:
+  - Purpose and scope of the Java Compiler API
+  - Obtaining the compiler via ToolProvider.getSystemJavaCompiler
+  - JavaCompiler, CompilationTask, and compiler options
+  - Providing source code via JavaFileObject
+  - Managing files and in-memory outputs with JavaFileManager
+  - Collecting errors, warnings, and source locations via DiagnosticCollector
+  - Configuring classpath, module path, and target release
+  - Loading compiled classes and invoking them through a stable contract
+  - Evaluating expressions and interactive prototyping with JShell
+  - Managing resources, caches, and lifecycle of runtime-compiled code
+  - Limits of dynamic compilation in minimal runtime images
+- level1: Bytecode Transformation
+  level2:
+  - Structure of .class files and the role of JVM bytecode
+  - Constant pool, fields, methods, and class attributes
+  - Bytecode instructions, operand stack, and local variables
+  - Bytecode verifier and stack map frames
+  - Generating new classes vs. transforming existing classes
+  - ASM's Visitor API and Tree API
+  - Describing behavior and delegation with Byte Buddy
+  - Manipulating bytecode with Javassist and abstraction-level differences
+  - Injecting code before, after, and around method bodies
+  - Preserving annotations, debug info, and line-number tables
+  - Inspecting bytecode with javap and analysis tools
+  - Choosing between source generation and direct bytecode generation
+- level1: ClassLoaders and Java Agents
+  level2:
+  - 'Class lifecycle: loading, linking, and initialization'
+  - ClassLoader delegation and selecting the right ClassLoader
+  - Class identity defined by binary name plus defining ClassLoader
+  - Isolating application, library, and dynamically generated classes
+  - Class unloading and the risk of retaining ClassLoader references
+  - Defining hidden classes with MethodHandles.Lookup
+  - Java Agents, premain, agentmain, and Instrumentation
+  - Transforming classes with ClassFileTransformer
+  - Distinguishing redefineClasses from retransformClasses
+  - Restrictions on structural changes to already-loaded classes
+  - Coordinating multiple transformers and avoiding double transformation
+  - Managing agents, dynamic attach permissions, and runtime impact
+- level1: Cross-Language Comparison
+  level2:
+  - 'Java: annotations, annotation processors, reflection, and bytecode'
+  - 'Lisp and Scheme: code as data and macros'
+  - 'C++: templates, specialization, and compile-time evaluation'
+  - 'Rust: macro_rules and procedural macros'
+  - 'Python: decorators, descriptors, and metaclasses'
+  - 'JavaScript: Proxy, Reflect, and AST transformations'
+  - 'TypeScript: advanced type systems and runtime erasure limits'
+  - 'C#: reflection, expression trees, and source generators'
+  - 'Scala: inline, quotes, and splices'
+  - Comparing expansion timing, type safety, and tooling support
+  - Transferring ideas across languages without assuming identical mechanisms
+- level1: Real-World Applications
+  level2:
+  - Generating object mappers and data converters
+  - Structure- and metadata-driven data serialization
+  - Annotation-driven validation and constraint descriptors
+  - Instantiating and wiring objects in dependency injection
+  - Intercepting calls for transactions, authorization, and observability
+  - Object-relational mapping and query generation
+  - Generating clients, servers, and API contracts from schemas
+  - Generating adapters, wrappers, and repetitive integration glue
+  - Automating code migrations and large-scale refactorings
+  - Evaluating expressions, business rules, and domain configurations
+  - Generating test fixtures and testing utilities
+  - Distinguishing metaprogramming mechanics from framework domain features
+- level1: Solution Architecture
+  level2:
+  - Defining input/output contracts and transformation scope
+  - Separating the domain model, analyzer, and code generator
+  - Designing independent, testable transformation passes
+  - Ownership of generated code and extension points for hand-written code
+  - Producing deterministic output with source traceability
+  - Stable naming conventions, collision avoidance, and namespace management
+  - Managing dependencies between source inputs and generated artifacts
+  - Designing clear diagnostics for specification authors
+  - Choosing early compile-time failures vs. deferred runtime errors
+  - Fallback strategies when code cannot be generated or loaded
+  - Bounding automation so maintainers can still reason about the system
+- level1: Build Integration
+  level2:
+  - Pre-compile generation vs. compile-time processing vs. runtime generation
+  - Organizing generated source directories and configuring source sets
+  - Declaring processors with annotationProcessor in Gradle
+  - Distinguishing compileClasspath, runtimeClasspath, and processor path
+  - Declaring task inputs, outputs, and dependency ordering
+  - Incremental code generation and handling deleted input files
+  - Build caching and deterministic output requirements
+  - Managing auxiliary resources and file paths across environments
+  - Keeping IDE, CLI builds, and CI aligned on the same configuration
+  - Deciding whether to commit generated code to version control
+  - Separating annotation APIs, processors, and application code modules
+- level1: Testing
+  level2:
+  - Testing layers for a metaprogramming solution
+  - Unit-testing input models and individual transformation steps
+  - Snapshot testing generated code and limits of text comparison
+  - Normalizing formatting before structural comparisons
+  - Compiling generated code as a mandatory verification gate
+  - Testing diagnostics for invalid inputs and edge cases
+  - Testing runtime behavior of generated programs
+  - Comparing behavior between original and transformed code
+  - Property-based testing and automated input generation
+  - Testing multiple processors, multiple rounds, and multiple source files
+  - Testing deleted/renamed inputs and incremental build correctness
+  - Testing proxies, ClassLoaders, and agents in isolated environments
+- level1: Debugging and Observability
+  level2:
+  - Isolating whether a bug occurs at generation time or execution time
+  - Saving and inspecting generated source, ASTs, or bytecode
+  - Tracing macro expansion and multi-step transformations
+  - Mapping stack traces back to original source and specifications
+  - Setting breakpoints and preserving debug info in generated code
+  - Diagnosing class-not-found, class-loading, and ClassLoader conflicts
+  - Diagnosing access and reflection errors under the module system
+  - Analyzing bytecode verification and linkage errors
+  - Measuring generation, compilation, class-loading, and invocation times
+  - Minimizing failing inputs into standalone reproductions
+- level1: Security
+  level2:
+  - Trust boundaries between input specs and executable code
+  - Code injection through templates, strings, and dynamic expressions
+  - Validating input structure and constraining input grammars
+  - Allowlists for accessible types, members, and operations
+  - Why ClassLoaders are not a complete security sandbox
+  - Risks of opening access via reflection or module flags
+  - Execution privileges of annotation processors and code generators
+  - Library provenance, plugins, and build supply-chain security
+  - Resource limits to prevent unbounded expansion or compilation
+  - Process isolation when untrusted code must be executed
+  - Protecting secrets inside generated code, logs, and error messages
+- level1: Performance
+  level2:
+  - Separating generation, compilation, class-loading, and invocation costs
+  - Startup overhead vs. steady-state execution performance
+  - Caching metadata, MethodHandles, and generated classes
+  - Keying caches by configuration, type, and ClassLoader
+  - Benchmarking direct calls, reflection, MethodHandle, and proxies
+  - JIT warmup, inlining eligibility, and call-site polymorphism
+  - Designing JMH benchmarks instead of drawing conclusions from naive loops
+  - Class explosion, code cache pressure, and metaspace usage
+  - Weak references, cache lifecycles, and class unloading eligibility
+  - Thread safety during dynamic code generation and cache initialization
+  - Trading runtime speed against build time and maintenance complexity
+- level1: Compatibility
+  level2:
+  - Distinguishing source, binary, and behavioral compatibility
+  - Java source version, target bytecode version, and required libraries
+  - Module path, classpath, and strong encapsulation of internal APIs
+  - Risks of relying on non-standard compiler internal APIs
+  - Upgrading bytecode libraries alongside new class file versions
+  - Evolving schemas, annotations, and generated code contracts
+  - Running on full JDKs, custom runtime images, and constrained environments
+  - Reflection, proxies, and code generation in native-image builds
+  - Constraints when combining multiple Java agents or frameworks
+  - Building a version compatibility matrix and verified migration plan
+- level1: Common Pitfalls
+  level2:
+  - Using metaprogramming for problems solvable with ordinary design
+  - Adding excessive indirection that obscures control flow
+  - Transforming code with regular expressions when syntax parsing is required
+  - Macros causing variable capture or multiple expression evaluation
+  - Assuming annotations create behavior without a processor or reader
+  - Confusing standard annotation processors with internal AST-mutating tools
+  - Relying on member declaration order not guaranteed by reflection APIs
+  - Swallowing reflective exceptions and losing root causes
+  - Holding dynamic class references too long and leaking ClassLoaders
+  - Generating duplicate files, leaving stale files, and creating circular build dependencies
+  - Hand-editing generated code only to lose changes on the next build
+  - Making performance or security claims from unverified assumptions
+- level1: Hands-On Projects
+  level2:
+  - Inspecting an object and emitting a structural description via reflection
+  - Building an annotation-based data validator with clear scope limits
+  - Creating a timing dynamic proxy with tested exception and identity contracts
+  - Writing an annotation processor that generates object builders
+  - Building a simple object mapper with compile-time error reporting
+  - Generating code from a schema and testing incremental rebuilds on schema edits
+  - Designing a small expression DSL with a parser and located error messages
+  - Compiling Java code in memory and invoking it via a stable interface
+  - Generating a dynamic class with a bytecode library and verifying output
+  - Writing a Java Agent that observes method calls in a sample app
+  - Comparing multiple mechanisms on the same problem with tests and benchmarks
+  - Completing the project with documented limits, trust model, and maintenance guide
+- level1: Choosing a Solution
+  level2:
+  - Starting from the problem and the exact repetition to eliminate
+  - Comparing configuration, object composition, functions, and code generation
+  - Choosing annotation processing, reflection, proxies, or bytecode in Java
+  - Choosing macros, a DSL, or a library API by expressiveness needs
+  - Setting criteria for early checks, performance, and IDE/tooling support
+  - Assessing adoption, debugging, and maintainer onboarding costs
+  - Validating hypotheses with small, throwaway prototypes
+  - Documenting decisions, constraints, and revisit triggers
+  - Keeping a migration path back to simpler code when requirements shift

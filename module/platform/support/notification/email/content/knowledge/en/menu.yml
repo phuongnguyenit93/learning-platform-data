@@ -1,0 +1,266 @@
+menu:
+- level1: Email Overview
+  level2:
+  - What email notifications are and their role in business workflows
+  - Distinguishing transactional emails, reminders, digests, and marketing emails
+  - 'Foundational concepts: sender, recipient, mail server, mailbox, and domain'
+  - Distinguishing sending an email from inbox delivery or read confirmation
+  - Comparing email with in-app notifications, SMS, and push notifications
+  - 'Inherent limits of email: latency, spam filtering, rendering variance, and feedback'
+  - Scoping notification capabilities and prerequisite knowledge
+  - 'Running example: order confirmation and status update notifications'
+- level1: Delivery Flow
+  level2:
+  - From a business event to content rendering and a send request
+  - Roles of the MUA, submission server (MSA), transfer agent (MTA), and delivery agent (MDA)
+  - Sending via an SMTP relay versus a provider HTTP email API
+  - DNS MX lookups, server hops, and acceptance at the recipient domain
+  - 'Delivery states: queued, sending, accepted, deferred, and rejected'
+  - Synchronous send responses versus asynchronous delivery notifications
+  - Responsibility boundaries across application, email provider, and recipient server
+  - Distinguishing business event time, send time, and delivery outcome timestamps
+- level1: Addressing and Identifiers
+  level2:
+  - Email address syntax, display names, and recipient domains
+  - Distinguishing From, Sender, Reply-To, and bounce return-path addresses
+  - SMTP envelope addresses versus visible message headers
+  - To, Cc, Bcc, and protecting recipient lists from exposure
+  - Message-ID, business notification IDs, and provider request IDs
+  - In-Reply-To, References, and how clients group emails into threads
+  - Address format validation and limits of verifying mailbox existence
+  - Internationalized addresses, Unicode support, and ecosystem compatibility
+- level1: The SMTP Protocol
+  level2:
+  - 'SMTP session lifecycle: connecting, greeting, declaring sender and recipients'
+  - EHLO and negotiating supported server extensions
+  - MAIL FROM, RCPT TO, DATA, and separating the envelope from content
+  - Distinguishing per-recipient acceptance from full-message acceptance
+  - SMTP reply codes and enhanced status codes
+  - Transient 4xx failures, permanent 5xx failures, and contextual handling
+  - Sending to multiple recipients and handling partial recipient acceptance
+  - Timeouts, dropped connections, and indeterminate send outcomes
+  - Reading SMTP transcripts safely to debug flows without leaking secrets
+- level1: MIME and Message Structure
+  level2:
+  - 'Raw email structure: headers, blank line separator, and message body'
+  - MIME and how content types, charsets, and multipart bodies work
+  - Content-Type, charset, and Content-Transfer-Encoding
+  - Subject lines, display names, and Vietnamese diacritic encoding
+  - multipart/alternative for pairing plain-text and HTML versions
+  - multipart/mixed for combining message bodies with file attachments
+  - multipart/related for pairing HTML bodies with inline resources
+  - MIME boundaries, part ordering, and nested multipart structures
+  - Inspecting raw MIME source to diagnose encoding or layout defects
+- level1: HTML for Email
+  level2:
+  - How email HTML differs from modern web browser HTML
+  - Designing layouts that render reliably across diverse email clients
+  - Inlined CSS, supported CSS properties, and graceful fallbacks when stripped
+  - Responsive layouts on small screens and dark mode verification
+  - Subject lines, preheader snippets, and scannable content hierarchy
+  - Call-to-action buttons, links, images, and descriptive alt text
+  - 'Accessibility: color contrast, readable font sizes, and image-off fallbacks'
+  - Plain-text alternatives and UX when HTML rendering is disabled
+- level1: Templates and Localization
+  level2:
+  - Decoupling email templates, business payloads, and sender configuration
+  - Designing shared base layouts, reusable partials, and per-notification templates
+  - Declaring required template variables, defaults, and model validation
+  - Context-aware escaping to prevent unintended HTML or markup injection
+  - Server-side template rendering versus provider-hosted templates
+  - Locale, time zone, datetime, and currency formatting per recipient
+  - Template versioning and reconstructing exact rendered content sent earlier
+  - Previewing, approving, and validating templates prior to release
+- level1: Attachments and Inline Images
+  level2:
+  - Distinguishing attachments, inline images, and authenticated download links
+  - Vietnamese filenames, MIME types, and Content-Disposition headers
+  - Content-ID and referencing inline images inside HTML bodies
+  - Message size limits and Base64 encoding size overhead
+  - Streaming attachment reads and managing memory and file handles
+  - Validating file types, attachment sources, and document access rights
+  - Download link expiration, recipient authorization, and avoiding leaks
+  - Testing empty files, corrupted files, special filenames, and multi-attachment emails
+- level1: Domain Authentication
+  level2:
+  - Relationships among sending domain, signing domain, envelope sender, and From header
+  - 'Relevant DNS records: MX, TXT, and domain verification tokens'
+  - 'SPF: authorizing sending IP infrastructure for the envelope domain'
+  - 'DKIM: signing messages cryptographically and publishing DNS public keys'
+  - 'DMARC: domain alignment and enforcement policies on authentication results'
+  - Reading Authentication-Results headers and DMARC aggregate reports
+  - Separating domains or subdomains per traffic stream and environment
+  - Onboarding new senders, verifying DNS propagation, and rotating DKIM keys
+  - Why domain authentication alone does not guarantee inbox placement
+- level1: Deliverability
+  level2:
+  - Distinguishing server-accepted, delivered, and primary-inbox placement
+  - Domain reputation, IP reputation, and sending history
+  - Impact of list hygiene, bounce rates, and spam complaints
+  - Message content, link trustworthiness, and sender identity consistency
+  - Warming up sending volume gradually and avoiding sudden spikes
+  - Shared IPs versus dedicated IPs and corresponding operational duties
+  - Monitoring spam signals, filtering policies, and per-provider feedback
+  - Roles of PTR records, HELO identity, and server hygiene when self-hosting
+  - Diagnosing spam folder placement with telemetry rather than guesswork edits
+- level1: Connections and Authentication
+  level2:
+  - Configuring SMTP hosts, ports, and sender credentials
+  - Distinguishing implicit TLS from STARTTLS connection upgrades
+  - Verifying TLS certificates, hostnames, and strict encryption policies
+  - SMTP AUTH and selecting mechanisms supported by the relay
+  - App passwords, OAuth 2.0 tokens, and credential lifecycle management
+  - Isolating credentials, secrets, and sending scopes by environment or domain
+  - Configuring connect, read, write, and total operation timeouts
+  - Testing outbound SMTP connectivity from real deployment environments
+  - Rotating credentials and recovering cleanly when send access is revoked
+- level1: Email with Jakarta Mail
+  level2:
+  - Role of Jakarta Mail, implementation artifacts, and legacy JavaMail migration
+  - Configuring Session properties, timeouts, and authenticators
+  - Building MimeMessage instances with sender, recipients, subject, and sent date
+  - Creating plain-text or HTML messages with explicit UTF-8 encoding
+  - Assembling MimeMultipart hierarchies for HTML, inline images, and attachments
+  - Sending messages via Transport and managing connection lifecycles
+  - Handling authentication failures, invalid addresses, and partial send errors
+  - Managing input streams, attachment resources, and thread safety under load
+  - Inspecting generated MIME payloads and configuring safe session debugging
+- level1: Email with Spring Boot
+  level2:
+  - Spring Boot Mail auto-configuration and JavaMailSender
+  - Configuring SMTP properties per environment cleanly
+  - Sending basic plain-text emails with SimpleMailMessage
+  - Building rich MIME emails with MimeMessage and MimeMessageHelper
+  - Rendering email templates from business data prior to dispatch
+  - Separating notification services, message builders, and transport senders
+  - Translating mail library exceptions into structured send outcomes
+  - Background dispatch and limitations of relying solely on @Async
+  - Managing beans, secrets, and connection timeouts across the application
+  - Verifying dispatch flows against fake SMTP servers and test fixtures
+- level1: Email Sending APIs
+  level2:
+  - Comparing SMTP relay versus provider HTTP APIs for integration needs
+  - Designing an outbound port adapter to avoid deep provider lock-in
+  - Mapping recipients, bodies, templates, attachments, and metadata to API requests
+  - Managing API keys, sending permissions, and verified sender domains
+  - Distinguishing synchronous HTTP acceptance from final delivery outcome
+  - Request IDs, idempotency keys, and provider-specific contract capabilities
+  - Handling provider quotas, rate limits, and transient API errors
+  - Swapping email providers and resolving indeterminate send outcomes
+- level1: Notification Design
+  level2:
+  - Deciding which business events require emails and what recipients need to know
+  - 'Notification model: type, recipient, template, payload, and priority'
+  - Distinguishing business event occurrence time from scheduled send time
+  - Modeling notification status, delivery attempts, and per-recipient outcomes
+  - Classifying immediate alerts, scheduled reminders, and batched digests
+  - Notification validity TTLs, cancellations, and stale-state checks
+  - Prioritizing critical emails and isolating them from bulk send queues
+  - Designing support history logs without storing excessive sensitive payloads
+- level1: Queuing and Transactions
+  level2:
+  - Why synchronous email waiting should stay outside long business transactions
+  - Dual-write failure windows between database writes and email dispatch
+  - Transactional outbox pattern for emails triggered by database state changes
+  - Enqueuing send jobs with durable state persistence
+  - Worker polling, leases or locks, and distributing jobs across instances
+  - When to acknowledge jobs and record final send attempt results
+  - Recovering in-flight jobs after worker crashes or restarts
+  - Separating scheduling, template rendering, and physical transport stages
+- level1: Retries and Deduplication
+  level2:
+  - Classifying retryable errors, permanent errors, and operator-intervention failures
+  - Designing exponential backoff, jitter, and maximum retry budgets
+  - Enforcing notification expiration windows when stale emails lose value
+  - Idempotency keys scoped by business event, recipient, and notification type
+  - State transitions and preventing duplicate sends across competing workers
+  - Gap between SMTP server acceptance and application persistence of success
+  - Limits of exactly-once delivery when send outcomes are indeterminate
+  - Dead-letter queues and controlled manual or automated redrive
+  - Preserving frozen rendered payloads versus re-rendering templates on retry
+- level1: Delivery Feedback and Webhooks
+  level2:
+  - Delivery status notifications and provider event webhooks
+  - Soft bounces, hard bounces, and diagnostic reason codes
+  - Asynchronous bounce failures occurring after initial SMTP acceptance
+  - Spam complaints, feedback loops, and automated suppression workflows
+  - Verifying webhook signatures, preventing replays, and hardening endpoints
+  - Correlating webhook events back to notifications, attempts, and recipients
+  - Handling duplicate, delayed, or out-of-order feedback events
+  - Maintaining suppression lists and governed reinstatement policies
+  - Reconciling notification state when webhooks are missing or conflicting
+- level1: Recipients and Preferences
+  level2:
+  - Verifying email address ownership and handling address changes safely
+  - Managing per-category and per-channel notification preferences
+  - Distinguishing promotional opt-in preferences from essential transactional notices
+  - Recording consent evidence and preference audit history
+  - Unsubscribe flows, List-Unsubscribe headers, and one-click unsubscribe support
+  - Frequency capping, quiet hours, and digest batching by recipient time zone
+  - Handling suppressed recipients, malformed addresses, and deactivated accounts
+  - Re-checking recipient eligibility right before dispatching queued jobs
+- level1: Email Security
+  level2:
+  - Preventing CRLF header injection in sender, recipient, and subject inputs
+  - Preventing template injection and untrusted HTML injection from user inputs
+  - Securing password reset, verification, and sensitive action links
+  - Minimizing sensitive data in email bodies and avoiding using email for secrets
+  - Securing SMTP credentials, API tokens, and configuration access
+  - Role-based access control for viewing history, bodies, and triggering resends
+  - Protecting test-send endpoints from abuse as open mail relays
+  - Controlling external image sources, attachments, and remote URL fetches
+  - Distinguishing transport TLS encryption from end-to-end content encryption
+- level1: Sending Performance
+  level2:
+  - Estimating throughput across notification counts, recipients, and retries
+  - Rate limiting by provider quota, recipient domain, tenant, and priority
+  - Sizing worker pools, concurrency limits, and SMTP connection pools
+  - Reusing SMTP connections within library and relay server policies
+  - Managing memory footprints when dispatching large HTML or attachments
+  - Durable buffering, backpressure, and handling sudden backlog surges
+  - Tracking sending cost by volume, attempts, and provider features
+  - Load testing email pipelines and verifying zero impact on core business flows
+- level1: Testing Email
+  level2:
+  - Building a test matrix across notification types and delivery states
+  - Testing template variables, missing placeholders, and Vietnamese text
+  - Asserting MIME structure, plain-text parts, HTML bodies, and attachments
+  - Verifying visual rendering across target email clients and devices
+  - Using local fake SMTP servers to capture emails safely during tests
+  - Testing auth failures, TLS errors, timeouts, and partial recipient errors
+  - Testing transactional outbox, retries, deduplication, and crash recovery
+  - Testing feedback webhooks, suppression updates, and unsubscribe flows
+  - Load testing throughput, resource bounds, and priority queue isolation
+  - Preventing accidental sends to real addresses in dev and CI environments
+- level1: Observability and Operations
+  level2:
+  - Structured logging correlated by notification ID, attempt ID, and provider ID
+  - Metrics for queue depth, acceptance rate, send failures, and queue wait time
+  - Tracking bounce rates, complaint rates, and domain authentication checks
+  - Measuring end-to-end latency from business event to server acceptance
+  - Limits of open tracking and click tracking under modern privacy protections
+  - Dashboards and alerts segmented by priority stream or recipient domain
+  - Multi-replica deployments, graceful worker shutdown, and resuming pending jobs
+  - Managing retention windows for notification history, payloads, and webhook logs
+  - Operational runbooks for rotating configs, providers, and credentials
+- level1: Troubleshooting
+  level2:
+  - 'SMTP connection failures: checking DNS, ports, firewalls, and TLS settings'
+  - 'Authentication failures: checking AUTH mechanisms, permissions, and credentials'
+  - Server accepted the message yet the recipient sees nothing in their mailbox
+  - 'Emails landing in spam: auditing identity, DNS alignment, and list hygiene'
+  - Corrupted Vietnamese characters, broken subjects, or malformed MIME parts
+  - Broken inline images, unreadable attachments, or misaligned HTML layouts
+  - Duplicate sends, delayed sends, or emails firing after workflow cancellation
+  - Growing backlogs, quota exhaustion, and failures clustered on one domain
+  - Triaging incidents, scoping affected messages, and executing audited resends
+- level1: Hands-On Project
+  level2:
+  - Analyzing requirements for order confirmation and status-change emails
+  - Designing bilingual templates, recipient models, and preference checks
+  - Building a Spring Boot email service with a swappable transport adapter
+  - Integrating an outbox, background worker, rate limiter, and retry policy
+  - Securing email action links with short-lived signed tokens and auth checks
+  - Ingesting delivery feedback webhooks and updating suppression lists
+  - Simulating dropped connections, partial errors, retries, and out-of-order events
+  - Accepting email output quality, observability, and end-to-end recovery

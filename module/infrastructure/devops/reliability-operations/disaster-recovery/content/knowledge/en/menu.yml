@@ -1,0 +1,350 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Disaster Recovery and Why Systems Need DR
+  - Relationships Between Business Services, Apps, Infra, and Data in Recovery
+  - Distinguishing DR, High Availability (HA), Backups, and Business Continuity (BC)
+  - 'Core Concepts: Incidents, Disasters, Failure Domains, Recovery Points, and Standby Sites'
+  - 'DR Lifecycle: Prepare, Detect, Activate, Recover, Verify, and Failback'
+  - Role of DR in Reliability Engineering and DevOps Operations
+  - Limits of Automatic Redundancy and What Makes a System Truly Recoverable
+  - Learning Path and Prerequisites in Distributed Systems, Networking, Storage, and Deployment
+- level1: Disaster Scenarios
+  level2:
+  - Loss of Hosts, Clusters, Data Centers, Availability Zones, or Regions
+  - Network Outages, Partitions, and Loss of Dependency Connectivity
+  - Data Corruption, Accidental Deletion, and Unintended Data Mutation
+  - Faulty Deployments, Misconfigurations, and Corrupted Infra State
+  - Ransomware, Account Compromise, and Attacks Targeting Backups
+  - Loss of Identity Services, Key Management, or Control Planes
+  - Concurrent Failures, Cascading Failures, and Cross-Region Common-Cause Outages
+  - Classifying Scenarios by Blast Radius, Detectability, and Recovery Strategy
+- level1: Impact Analysis
+  level2:
+  - Business Impact Analysis (BIA) and Identifying Essential Services
+  - Impact of Outages on Users, Revenue, Data, and Operations
+  - Maximum Tolerable Downtime and Business Impact Thresholds
+  - Tiering Services by Criticality and Recovery Urgency
+  - Minimum Service Levels Required During a Disaster
+  - Business Dependencies and Recovery Sequencing Across Workflows
+  - Assumptions About Staffing, Workspaces, and Vendors During a Disaster
+  - Translating Business Requirements into Technical and Acceptance Criteria
+- level1: Recovery Objectives
+  level2:
+  - 'RTO: Recovery Time Objective and Defining Start/End Boundaries'
+  - 'RPO: Recovery Point Objective and Acceptable Data Loss'
+  - Target RTO/RPO vs. Technical Configuration vs. Measured Actuals
+  - Allocating Time Across Detection, Decision, Provisioning, Restore, and Verification
+  - Relationship Between RTO, RPO, and Maximum Tolerable Downtime
+  - Defining RTO/RPO by Service, Dataset, and Transaction Flow
+  - Replication Lag, Backup Frequency, and Limits on RPO Guarantees
+  - Measuring Actual Freshness of Recoverable Data Points
+  - Minimum Viable Traffic Capacity and Time to Full Capacity
+  - Balancing Recovery Objectives Against Consistency, Cost, and Complexity
+- level1: Inventory and Dependencies
+  level2:
+  - Inventorying Running Applications, Data Stores, Infra, and Versions
+  - Mapping Dependencies Across Services and Critical Business Journeys
+  - 'Uncovering Hidden Dependencies: DNS, Identity, Keys, Certificates, and Time Sync'
+  - Dependencies on Registries, Source Repos, CI/CD, and Release Artifact Stores
+  - Separating Resources to Restore, Rebuild, or Temporarily Omit
+  - Third-Party Services, Support Contacts, and Outage Workarounds
+  - Identifying Authoritative Sources of Truth for Data, Configs, and Deploy State
+  - Detecting Circular Dependencies and Establishing Startup Sequencing
+  - Linking Every Asset to Owners, Recovery Plans, and Test Evidence
+- level1: DR Strategies
+  level2:
+  - 'Backup and Restore: Recovering from Backups'
+  - 'Cold Standby: Pre-Provisioned Standby Without Live Workloads'
+  - 'Pilot Light: Keeping Core Components Running Ready to Scale'
+  - 'Warm Standby: Running a Scaled-Down Standby Environment'
+  - 'Hot Standby and Active-Passive: Ready for Rapid Role Failover'
+  - 'Active-Active: Multi-Site Serving and Data Coordination Challenges'
+  - Comparing Strategies by RTO, RPO, Cost, and Operational Complexity
+  - Choosing Different Strategies per Service and Data Tier
+  - Degraded Modes, Read-Only Modes, and Controlled Manual Processing
+  - Criteria for Region Failover vs. In-Place Restore vs. Clean Rebuild
+- level1: Failure Domains
+  level2:
+  - Failure Domains at Process, Host, Cluster, Zone, and Region Levels
+  - Isolating Geography, Power, Network, and Management Planes
+  - Correlated Failures and Risks of Shared Control Planes
+  - Multi-Zone Redundancy vs. Cross-Region Disaster Recovery
+  - Separating Standby Accounts, Credentials, and Admin Permissions
+  - Standby Capacity and Headroom When Losing an Entire Domain
+  - Constraints from Data Residency, Latency, and Cross-Region Links
+  - Evaluating Single Points of Failure and Verifying DR Independence
+- level1: Backups
+  level2:
+  - Backups vs. Snapshots vs. Synchronous Replicas vs. Long-Term Archives
+  - Full, Incremental, and Differential Backups and Chain Dependencies
+  - Backing Up Data, Configs, Metadata, and Recovery Artifacts
+  - Application-Consistent vs. Crash-Consistent Backups
+  - Selecting Backup Schedules and Retention Aligned with Recovery Objectives
+  - The 3-2-1 Rule and Offline or Immutable Backup Copies
+  - Isolating Backups from Primary Failure Domains and Admin Privileges
+  - Encryption, Key Management, and Decryption When Primary Infra Is Lost
+  - Verifying Checksums, Integrity, and Readability of Backup Chains
+  - Backup Catalogs, Storage Locations, and Locating Exact Recovery Points
+  - Successful Backup Jobs vs. Actually Recoverable Data
+  - Running Periodic Restore Tests to Catch Gaps in Backup Policies
+- level1: Data Replication
+  level2:
+  - 'Synchronous vs. Asynchronous Replication: Latency vs. Durability Trade-Offs'
+  - Single-Primary, Multi-Reader, and Multi-Primary Topologies
+  - Replication Lag and Its Impact on Recoverable Data Points
+  - Quorum, Network Partitions, and Write Acceptance Conditions
+  - 'Split-Brain: Dual Primaries and Divergence Risks'
+  - 'Fencing: Preventing an Old Primary from Writing After Failover'
+  - Replicating Logical Errors, Accidental Deletes, and Independent History Needs
+  - Replica Initialization, Resynchronization, and Catching Up After Disconnects
+  - Verifying Replica State Before Promoting to Primary
+- level1: Databases
+  level2:
+  - Physical Recovery vs. Logical Restore vs. Replica Promotion
+  - Snapshots, Base Backups, and Transaction Logs in Recovery Chains
+  - Point-in-Time Recovery (PITR) and Selecting Pre-Corruption Timestamps
+  - Verifying WAL or Binlog Chains and Handling Log Gaps
+  - Restoring Schemas, Data, Indexes, Grants, and Required Configs
+  - Selecting Fresh-Enough Replicas and Promotion Preconditions
+  - Cross-Database Consistency and Limits of Per-Database Restores
+  - Recovering Sharded Systems and Distributed Data Stores
+  - Recovery Specifics for Managed Cloud Databases
+  - Updating Endpoints and Handling Connection Pools After Failover
+  - Verifying Read/Write Health, Integrity, and Performance Post-Restore
+- level1: Consistency
+  level2:
+  - Defining Transaction Boundaries and Invariants to Preserve
+  - In-Flight Transactions at Disaster Time and Indeterminate States
+  - Reconciling Data Across Databases, Queues, and External Services
+  - Idempotency Requirements When Replaying Operations
+  - Detecting and Resolving Lost, Duplicate, and Out-of-Order Data
+  - Event Logs, Checkpoints, and Resuming Processing Progress
+  - Blocking Writes During Recovery and Data Validation
+  - Handling Data Created in Standby Before Failing Back
+  - Deciding on Business Compensation When Full Transaction Recovery Is Impossible
+- level1: Storage and Files
+  level2:
+  - Recovering Block Storage, File Storage, and Object Storage
+  - Volume Snapshots and Multi-Volume Consistency
+  - Versioning, Retention Windows, and Restoring Deleted Objects
+  - Restoring Permissions, ACLs, Metadata, and File References
+  - Reconciling Database Records with Linked Files or Objects
+  - Rebuilding Search Indexes, Derived Data, and Reconstructible Assets
+  - Bandwidth, Object Counts, and Throughput Bottlenecks During Restores
+  - Verifying Integrity and Accessibility After Reattaching Storage
+- level1: Messaging and Caching
+  level2:
+  - Durable Messaging State vs. Reconstructible Caches
+  - Restoring Brokers, Topics, Queues, and Routing Topologies
+  - Backing Up vs. Replicating Message Data and Mechanism Limits
+  - Offsets, Consumer Groups, and Resumption Checkpoints
+  - Message Replays, Deduplication, and Preserving Required Ordering
+  - Dead-Letter Queues and Handling Unprocessable Messages Post-Recovery
+  - Restoring Caches, User Sessions, and Ephemeral State
+  - Warming Caches Without Overloading Recovered Databases
+  - Reconciling Received, Processed, and Unacknowledged Tasks
+- level1: Application Recovery
+  level2:
+  - Stateless vs. Stateful Applications in DR Plans
+  - Selecting Application Versions Compatible with Restored Data
+  - Restoring Configs, Env Vars, Feature Flags, and Dependent Resources
+  - Ensuring Images, Packages, and Artifacts Are Available in Standby
+  - Service Startup Sequencing and Readiness Conditions
+  - Pausing Schedulers, Batch Jobs, and Consumers to Prevent Duplicate Runs
+  - Read-Only Mode and Disabling Features Until Data Safety Is Verified
+  - Tuning Timeouts, Retries, and Circuit Breakers During Recovery
+  - Testing Business Flows Before Reopening Full Functionality
+- level1: Infrastructure and Automation
+  level2:
+  - Infrastructure as Code (IaC) in Rebuilding DR Environments
+  - Recovering IaC State, State Backends, and Locking Mechanisms
+  - Managing Modules, Providers, and Pinned Versions Needed for Rebuilds
+  - Separating Shared Config from Region- and Environment-Specific Config
+  - Provisioning Order Across Networking, Storage, Data, and Applications
+  - Designing Idempotent and Resumable Recovery Workflows
+  - Detecting Config Drift Between Primary and Standby Environments
+  - Governing Automated Steps, Manual Steps, and Approval Gates
+  - Dry-Run Previews, Execution Logs, and Safe Abort Controls
+  - Recovering When CI/CD Platforms or Control Planes Are Lost
+- level1: Networking and Traffic
+  level2:
+  - Restoring Networks, Routes, Firewalls, Gateways, and Private Links
+  - DNS, TTLs, and Propagation Delays When Switching Serving Regions
+  - Load Balancing, Health Checks, and Evicting Failed Endpoints
+  - Shifting Traffic via DNS, Global Load Balancers, or Routing Controls
+  - Database Endpoints, Service Discovery, and Client-Side Configuration
+  - TLS Certificates, Domains, and DNS Admin Access During Disasters
+  - IP Allowlists and Config Dependencies with External Partners
+  - VPN, Peering, and Network Paths to Data Required for Recovery
+  - Existing Connections, DNS Caches, and Clients Still Hitting the Old Site
+  - Phased Traffic Ramp-Up and Rollback Capability If Validation Fails
+- level1: Identity and Secrets
+  level2:
+  - Restoring Identities, Permissions, and Operational Accounts
+  - Break-Glass Emergency Accounts and Usage Guardrails
+  - Logging In When SSO or Identity Providers Are Impaired
+  - Restoring Secrets, Tokens, Certificates, and Connection Configs
+  - Encryption Keys, Decryption Permissions, and KMS/HSM Availability
+  - Separating Backup Access Permissions from Primary Admin Roles
+  - Avoiding Circular Dependencies Between Secret Stores and Bootstrapping Infra
+  - Revoking and Rotating Credentials on Suspected Compromise
+  - Auditing Privileged Access Exercised During DR
+  - Auditing Permissions and Closing Break-Glass Access Post-Recovery
+- level1: Kubernetes
+  level2:
+  - 'Backup Scope: Cluster Resources, Configs, and Application Data'
+  - Restoring an Existing Cluster vs. Rebuilding a Fresh Cluster
+  - Role of etcd Backups and Limits Regarding PersistentVolume Data
+  - CSI Snapshots, Volume Replication, and Cross-Zone/Cross-Cluster Restores
+  - CRDs, Operators, and Dependency-Ordered Resource Restoration
+  - StatefulSets, Pod Identities, and Reattaching Persistent Storage
+  - Restoring RBAC, Secrets, Ingress, Certificates, and DNS
+  - GitOps for Restoring Desired State and Its Limits with Live Data
+  - Registries, Node Images, and Scaling Capacity in Standby Clusters
+  - Validating Stateful Applications After Full-Cluster Recovery
+- level1: Cloud
+  level2:
+  - Distinguishing Availability-Zone, Regional, and Cross-Account DR
+  - Customer vs. Cloud Provider Responsibilities for Backup and Recovery
+  - Resilience of Managed Services and Configuration Limits
+  - Quotas, Provisioning Capacity, and API Rate Limits in Target Regions
+  - Replicating Snapshots, Objects, Images, and Keys Needed for Recovery
+  - Dependencies on Global Control Planes vs. Regional Services
+  - Service Parity, Versions, and Config Alignment Across Regions
+  - Bandwidth, Transfer Times, and Cross-Region Recovery Costs
+  - Evaluating Multi-Cloud DR by Practical Recoverability and Ops Cost
+- level1: Plans and Runbooks
+  level2:
+  - 'DR Plan Structure: Scope, Assumptions, Objectives, and Activation Triggers'
+  - Assigning Command, Technical, Business, Comms, and Approver Roles
+  - Emergency Contacts, Vendor Escalations, and Out-of-Band Channels
+  - Per-Service Runbooks Ordered by Dependency Sequence
+  - Inputs, Prerequisites, and Required Permissions per Step
+  - Verification Checks, Expected Outcomes, and Stop/Pivot Criteria
+  - Storing Docs Where Responders Can Access Them During Primary Outages
+  - Templates for Recording Timestamps, Decisions, Commands, and Evidence
+  - Reversal Conditions and Handling Failed Recovery Steps
+  - Versioning Runbooks Alongside Architecture and Application Changes
+  - Ensuring Runbooks Are Executable by Responders Who Did Not Write Them
+- level1: Activating DR
+  level2:
+  - Recognizing Incidents Exceeding Normal Response and Assessing Scope
+  - Disaster Declaration Criteria and Activation Authority
+  - Weighing Waiting to Repair Primary vs. Failing Over to Standby
+  - Assessing Data State and Identifying a Safe Recovery Point
+  - Verifying Staffing, Access Permissions, and Standby Readiness
+  - Preserving Evidence and Isolating Fault Sources Before Recovering
+  - Communicating Status, Service Targets, and Forecast Confidence
+  - Establishing Unified Command to Prevent Conflicting Recovery Actions
+  - Logging Timestamps to Measure Actual RTO and RPO
+- level1: Failover
+  level2:
+  - 'Failover: Conditions for Shifting Serving Authority to Standby'
+  - Planned Failover vs. Emergency Failover
+  - Manual, Semi-Automated, and Automated Failover
+  - Preventing Writes on the Old Primary and Confirming Fencing
+  - Checking Data Freshness Before Promoting the Standby Environment
+  - Restoring or Scaling Infrastructure in Defined Dependency Order
+  - Updating Endpoints, Routing, and Downstream Dependencies
+  - Enabling Writes, Background Jobs, and Phased Traffic Ramp-Up
+  - Detecting Split-Brain, Diverged Data, and Partial Failovers
+  - Criteria for Confirming Failover Success or Halting Traffic Ramp-Up
+- level1: Failback
+  level2:
+  - 'Failback: Purpose, Prerequisites, and Unique Risks'
+  - Verifying Root Causes Are Resolved and Primary Is Safe
+  - Choosing the Authoritative Data Source After Running in Standby
+  - Reverse Sync, Reconciliation, and Resolving Diverged Data
+  - Planning Write Freezes or Traffic Drains When Required
+  - Sequencing Role Transitions Across Data, Apps, and Routing
+  - Controlling Background Jobs, Schedules, and Consumers During Failback
+  - Criteria to Abort Failback and Remain on Standby
+  - Validating Data, Business Flows, and Performance Post-Failback
+  - Re-Establishing Backups, Replication, and DR Readiness for Future Incidents
+- level1: Recovery Verification
+  level2:
+  - Verifying Rebuilt Infrastructure Configs and Permissions
+  - Checking Data Integrity and Business Invariants
+  - Reconciling In-Flight Transactions, Files, Messages, and Jobs
+  - Testing Read/Write Paths and Critical User Journeys
+  - Checking External Dependencies, Callbacks, and Partner Integrations
+  - Measuring Availability, Latency, Errors, and Capacity Post-Recovery
+  - Evaluating Actual Data Loss Against RPO
+  - Measuring Actual Service Recovery Time Against RTO
+  - Confirming Monitoring, Alerting, Backups, and Replication Are Active Again
+  - Obtaining Technical and Business Owner Acceptance Evidence
+  - Criteria for Ending DR Mode and Returning to Normal Operations
+- level1: Drills and Exercises
+  level2:
+  - Drill Objectives, Scope, Assumptions, and Success Criteria
+  - Tabletop Exercises to Test Decision-Making and Coordination
+  - Testing Backup Restores in Isolated Environments
+  - Component-Level, Service-Level, and Full-Region Drills
+  - Evaluating Realism Between Test Environments and Production
+  - Bounding Blast Radius, Setting Abort Conditions, and Rollback Plans
+  - Drilling Network Outages, Lost Access, and Control-Plane Loss
+  - Drilling Data Corruption and Recovery Point Selection
+  - Testing Both Failover and Failback Within One Exercise Cycle
+  - Measuring Actual Duration, Data Loss, and Manual Toil
+  - Post-Drill Reviews and Assigning Remediation Ownership
+  - Scheduling Re-Drills After Major Changes or Failed Outcomes
+- level1: Cyber Recovery
+  level2:
+  - Technical Failure Recovery vs. Post-Compromise Recovery
+  - Isolating Affected Systems and Aligning with Security Incident Response
+  - Determining Which Data and Backups Remain Trustworthy
+  - Verifying Independence and Accessibility of Immutable Backups
+  - Rebuilding Clean Environments Instead of Reusing Suspect Components
+  - Rebuilding Identities, Rotating Keys, and Revoking Exposed Sessions
+  - Preventing Reinfection from Unvetted Artifacts, Configs, or Accounts
+  - Scanning and Validating Restored Data Before Reconnecting Systems
+  - Preserving Forensic Evidence and Documenting Accepted Data Loss
+  - Criteria for Reopening Services and Heightened Post-Recovery Monitoring
+- level1: Observability and Metrics
+  level2:
+  - Monitoring Backup Status, Freshness, and Restore Readiness
+  - Monitoring Replication Lag, Sync Errors, and Retention Capacity
+  - Monitoring Standby Site Readiness and Critical Dependencies
+  - Alerting When RPO Targets or DR Assumptions Are at Risk
+  - Maintaining Independent Visibility When Primary Monitoring Fails
+  - Tracking Detection-to-Recovery Timelines and Slow Bottlenecks
+  - Tracking Restore Success Rate, Drill Coverage, and RTO/RPO Results
+  - Tracking Runbook Staleness, Config Drift, and Untested Dependencies
+  - Reporting Residual Risks and Tracking Post-Incident Improvements
+- level1: Governance and Cost
+  level2:
+  - DR Plan Ownership and Component Maintenance Responsibilities
+  - Budgeting for Standby Infra, Storage, Networking, and Drill Time
+  - Costs During DR Activation, Capacity Scaling, and Data Egress
+  - Selecting Protection Levels by Service Tier and Business Impact
+  - Internal Requirements for Retention, Data Residency, and Audit Evidence
+  - Change Management to Keep DR Plans Synced with Live Systems
+  - Evaluating Provider DR Capabilities and Recovery SLAs
+  - Training, Cross-Training, and Eliminating Single-Person Dependencies
+  - Periodic Reviews of Objectives, Assumptions, Costs, and Accepted Risks
+- level1: Hands-On Practice
+  level2:
+  - Build a Dependency Map and Tier Classification for a Sample App
+  - Derive RTO/RPO Targets and Acceptance Criteria from a Business Scenario
+  - Design a Backup Plan with Independent Copies and Restore Checks
+  - Perform Point-in-Time Database Recovery Before an Accidental Delete
+  - Rebuild Infrastructure and Deploy the Exact App Version from Code
+  - Simulate Primary Loss and Perform Data Failover with Fencing
+  - Verify Transactions, Queues, and Duplicates After Failover
+  - Execute Failback with Reverse Sync and Data Reconciliation
+  - Drill Recovery Under Missing Permissions, Missing Keys, or Lost Registry
+  - Compile a Runbook, RTO/RPO Evidence, and Remediation Plan
+- level1: Troubleshooting
+  level2:
+  - Backups Report Success but Cannot Be Read or Restored
+  - Missing Encryption Keys, Access Permissions, or Break-Glass Credentials
+  - Inconsistent Snapshots or Missing Transaction Log Chains
+  - Circular Dependency Graphs Preventing System Startup
+  - Standby Region Lacks Quotas, Capacity, or Matching Service Versions
+  - DNS, Caches, and Long-Lived Connections Still Routing to Primary
+  - Split-Brain Resulting in Writes on Both Sides
+  - Data Restored Successfully but Applications Fail to Serve Business Flows
+  - RTO Exceeded Due to Data Transfer, Index Rebuilds, or Manual Steps
+  - Failback Failure Leaving Replication Broken and Redundancy Lost
+  - End-to-End Triage Checklist Across People, Access, Data, and Infra

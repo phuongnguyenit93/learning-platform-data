@@ -1,0 +1,442 @@
+menu:
+- level1: Runtime Resource Management Foundations
+  level2:
+  - Finite Resources and Shared-Resource Application Models
+  - Distinguishing JVM, Process, OS, and Container Resources
+  - CPU-Bound, Memory-Bound, and I/O-Bound Execution Paths
+  - Throughput, Latency, Utilization, and Saturation
+  - Per-Request, Per-Task, and Application-Lifecycle Resources
+  - Costs of Allocation, Retention, Reuse, and Reclamation
+  - Contention, Leaks, Exhaustion, and Cascading Degradation
+  - Dependency Map Across Threads, Memory, Files, Sockets, and Pools
+  - Setting Up the Lab Environment and Recording JDK Versions
+- level1: Load Measurement and Resource Budgeting
+  level2:
+  - Defining Units of Work and Service Load Models
+  - Measuring Resource Consumption per Request and Background Job
+  - Steady, Burst, and Sustained Workloads
+  - Budgeting CPU, Heap, Native Memory, and Thread Counts
+  - Budgeting File Descriptors, Sockets, Connections, and Buffers
+  - Relationship Between Concurrency, Throughput, and Service Time
+  - Applying Little's Law to Estimate In-Flight Tasks
+  - Headroom and Safety Margins for Peak Load
+  - Allocating Budgets Across Components in the Same Process
+  - Establishing Baselines and Acceptance Criteria Before Tuning
+- level1: Resource Ownership and Lifecycle
+  level2:
+  - Identifying Allocators, Consumers, and Reclamation Owners
+  - Owned Resources vs. Borrowed Resources
+  - Transferring Ownership Across APIs and Async Boundaries
+  - Resource Lifetimes and Scope-Based Reclamation
+  - Releasing Dependent Resources in Reverse Allocation Order
+  - Rolling Back Resources on Partial Initialization Failure
+  - Releasing on Success, Error, Timeout, and Cancellation Paths
+  - Idempotent Close and Preventing Use-After-Close
+  - Avoiding Double Close and Closing Shared Resources
+  - Writing Ownership Contracts and Resource API Review Criteria
+- level1: Resource Reclamation with Java APIs
+  level2:
+  - Closeable, AutoCloseable, and the Closing Contract
+  - Managing Multiple Resources with try-with-resources
+  - Closing Order and Suppressed Exceptions
+  - finally Blocks and Cleanup Errors Without Masking Primary Exceptions
+  - Managing Wrappers and Underlying Resources in Stream Chains
+  - Closing Resource-Backed Streams Like Files.lines and Files.walk
+  - Designing Resource Classes with Explicit Lifecycle States
+  - Limits of Garbage Collection for Off-Heap Resources
+  - Cleaner, ReferenceQueues, and Limits of Fallback Cleanup
+  - Verifying Resource Closure When Exceptions Are Thrown
+- level1: CPU Management and Compute Cost
+  level2:
+  - CPU Cores, Logical Processors, and Effective Compute Capacity
+  - Bounding Parallelism for CPU-Bound Workloads
+  - CPU Cost of Parsing, Serialization, Compression, and Crypto
+  - Busy Waiting, Polling, and Unbounded Loops
+  - Reducing Redundant Work via Batching and Result Reuse
+  - CPU Impact of Memory Allocation and Garbage Collection
+  - Context Switching Overhead from Oversubscribed Threads
+  - Chunking Long Tasks and Ensuring Fair Scheduling
+  - Warm-Up, JIT Compilation, and CPU Measurement Accuracy
+  - Identifying Scaling Limits When Adding Threads or Cores
+- level1: CPU and Contention Diagnostics
+  level2:
+  - Process CPU, Thread CPU, and Container CPU Usage
+  - Interpreting RUNNABLE, BLOCKED, WAITING, and TIMED_WAITING
+  - Taking Multiple Thread Dumps to Spot CPU-Heavy Threads
+  - CPU Sampling with JFR and Profilers
+  - Reading Call Trees, Hot Paths, and Flame Graphs
+  - Distinguishing On-CPU Execution Time from Wait Time
+  - Spotting Lock Contention, Spinning, and Retry Loops
+  - Evaluating False Sharing and Cache-Line Contention
+  - Correlating Profiling Data with Load and Latency Targets
+  - Validating Optimizations with Before-and-After Benchmarks
+- level1: Heap Management and Object Allocation
+  level2:
+  - Heap Capacity, Used Heap, Committed Memory, and Live Set
+  - Allocation Rate vs. Live Data Size
+  - Short-Lived Allocations vs. Long-Lived Data
+  - Object Graph Footprint and Retained Size
+  - Heap Impact of Collections, Boxing, and Strings
+  - Bounding Request, Payload, and Query Result Sizes
+  - Paging, Batching, and Streaming to Shrink the Working Set
+  - Managing Request-Scoped and Session-Scoped Data Lifetimes
+  - Avoiding Unintended Retention via Statics, Listeners, and Callbacks
+  - Bounding Memory Across Concurrent Tasks
+  - Evaluating Allocation Tuning Before Introducing Object Pooling
+- level1: Garbage Collectors and Memory Budgets
+  level2:
+  - Role of GC in Reclaiming Unreachable Objects
+  - Selecting a Collector by JDK, Workload, and Operational Goals
+  - Reading GC Logs for Pauses, Frequency, and Reclaimed Bytes
+  - Relationship Among Allocation Rate, Live Set, and GC Frequency
+  - Configuring Xms, Xmx, and Non-Heap Headroom
+  - Trade-Offs Among Throughput, Latency, and Heap Size
+  - Identifying Promotion Pressure and Humongous Allocations
+  - Distinguishing GC Pressure, Memory Leaks, and Undersized Heaps
+  - Limitations of System.gc() and Forced Collections
+  - Evaluating SoftReference and WeakReference for Memory Management
+  - Validating GC Tuning Changes Under Representative Load
+- level1: Off-Heap Memory and Native Resources
+  level2:
+  - Heap, Direct Memory, Metaspace, Code Cache, and Thread Stacks
+  - ByteBuffer.allocate vs. ByteBuffer.allocateDirect
+  - Direct Buffer Lifecycle and Native Memory Reclamation Timing
+  - Setting Direct Memory Limits and Monitoring Pressure
+  - JNI and Native Library Overhead in Process Memory Budgets
+  - Foreign Function and Memory API Across JDK Versions
+  - Arenas, Lifetimes, and MemorySegment Ownership
+  - Thread Confinement and Safety When Closing Memory Scopes
+  - Use-After-Free and Double-Free Risks in Native Memory
+  - Memory-Mapped Files and Process Footprint Impact
+  - Reconciling Heap Used, RSS, Virtual Memory, and Page Cache
+  - Measuring Native Footprint Before Scaling Concurrency
+- level1: Memory Leak Detection and Analysis
+  level2:
+  - Distinguishing Heap Leaks from Valid Load-Driven Growth
+  - Capturing and Comparing Class Histograms Over Time
+  - Preparing for Heap Dumps and Storage Headroom
+  - Reading Dominator Trees, GC Roots, and Reference Chains
+  - Analyzing Leaks from Unbounded Caches, Maps, and Queues
+  - Analyzing Leaks from Unremoved ThreadLocals, Listeners, and Callbacks
+  - Classloader Leaks During Reloads and Redeployments
+  - Using Native Memory Tracking (NMT) and Its Scope Limits
+  - Distinguishing Native Memory Growth from Heap Growth
+  - Interpreting OutOfMemoryError by Memory Region
+  - Verifying Leak Fixes with Soak Tests and Post-GC Trends
+- level1: Platform Threads and Thread Budgets
+  level2:
+  - Platform Thread Lifecycle and OS Thread Mapping
+  - Per-Thread Stack and Native Resource Overhead
+  - Sizing Thread Limits by CPU, Memory, and Workload Type
+  - Daemon vs. Non-Daemon Threads and JVM Exit
+  - ThreadFactory, Thread Naming, and Identifying Owners
+  - Managing UncaughtExceptionHandler in Background Tasks
+  - ThreadLocal Cleanup in Pooled Thread Environments
+  - Context Classloaders and Per-Thread Context Retention
+  - Spotting Thread Leaks and Unable-to-Create-Native-Thread Errors
+  - Monitoring Thread Counts, States, and Growth Trends
+- level1: Executors and Task Queues
+  level2:
+  - Choosing Executors for CPU-Bound vs. I/O-Bound Workloads
+  - 'ThreadPoolExecutor: Core Size, Max Size, and Queue Interaction'
+  - Bounding Queue Capacity and Task Wait Times
+  - Backlog Accumulation Risks in Unbounded Executor Queues
+  - RejectedExecutionHandler and Overload Policies
+  - CallerRunsPolicy and Its Impact on Submitting Threads
+  - Preventing Thread-Pool Starvation Deadlocks
+  - ScheduledExecutorService and Periodic Task Lifecycles
+  - Slow, Failing, and Overlapping Scheduled Tasks
+  - Purging Cancelled Tasks from Executor Queues
+  - ForkJoinPool, Parallel Streams, and Common Pool Contention
+  - Measuring Active Threads, Queue Depth, Task Age, and Rejections
+- level1: Virtual Threads and Downstream Resource Limits
+  level2:
+  - Virtual Thread Lifecycle and JDK Version Requirements
+  - Virtual Threads, Carrier Threads, and Platform Threads
+  - Selecting Workloads Suited for High-Concurrency I/O
+  - Bounding Concurrency Even When Threads Are Cheap
+  - Semaphores and Admission Control for Scarce Resources
+  - Carrier Thread Pinning and Behavior Across JDK Releases
+  - Interactions with Native Calls, Blocking Libraries, and Drivers
+  - ThreadLocal Memory Overhead at High Virtual Thread Counts
+  - Avoiding Per-Thread Pooling with Virtual Threads
+  - Observing Virtual Threads with JDK-Compatible Diagnostics
+  - Evaluating Database, Socket, and Heap Impact at Higher Concurrency
+- level1: Synchronization and Task Progress
+  level2:
+  - Lock Scope and Hold Duration on Shared Resources
+  - Avoiding Holding Locks Across Network or Slow I/O Calls
+  - Lock Ordering and Deadlock Prevention
+  - Timed tryLock and Handling Lock Acquisition Failures
+  - Livelock, Starvation, and Fairness Policies
+  - Semaphores and Releasing Permits on Every Execution Path
+  - Bounding Per-Resource Concurrency with Permits
+  - Atomics, Concurrent Collections, and Contention Overhead
+  - Avoiding Circular Waits Across Locks, Queues, and Pools
+  - Analyzing Deadlocks with Thread Dumps and Wait Graphs
+- level1: Task Cancellation and Async Ownership
+  level2:
+  - Interruption and Java's Cooperative Cancellation Contract
+  - Preserving the Interrupt Flag on InterruptedException
+  - Future.cancel() and When Tasks Actually Stop
+  - Future and CompletableFuture Timeouts vs. Background Work
+  - Closing I/O Channels to Unblock Blocked Tasks
+  - Transferring and Reclaiming Resources Across Callbacks
+  - Managing Executors in CompletableFuture Chains
+  - Cancelling Child Tasks and Joining Before Parent Exit
+  - Managing Concurrent Task Scopes with JDK Concurrency APIs
+  - Preventing Late Callbacks from Using Closed Resources
+  - Racing Completion, Timeouts, and Cancellation Safely
+- level1: File Descriptors and File I/O
+  level2:
+  - File Descriptors, Handles, and Process Open-File Limits
+  - Ownership of InputStream, OutputStream, Reader, and Writer
+  - Closing FileChannel and Resources Opened via java.nio.file.Files
+  - Managing DirectoryStream, Files.list, and Files.walk
+  - Handling Open Failures and Partial Reads or Writes
+  - Buffered Chunked I/O and Bounding Buffer Sizes
+  - File Locks and Lock Hold Durations
+  - Flush, Close, and Data Durability Boundaries
+  - Managing Open File Counts During Batch Processing
+  - Diagnosing Too Many Open Files and Tracing Descriptor Leaks
+  - Testing File Closure on Error and Cancellation Paths
+- level1: Disk Space, Temp Files, and Memory-Mapped Files
+  level2:
+  - Disk Capacity, Inodes, and I/O Bandwidth Budgets
+  - Per-Task Temp File and Working Directory Lifecycles
+  - Cleaning Up Temp Files on Failure, Cancellation, and Restart
+  - Bounding Upload, Download, and Intermediate File Sizes
+  - Spill-to-Disk Strategies When Data Exceeds Heap Budgets
+  - Quotas and Backpressure for Disk Spool Areas
+  - Why deleteOnExit() Fails Long-Running Services
+  - MappedByteBuffer Lifecycle and Unmapping Constraints
+  - OS Differences When Deleting or Replacing Open Files
+  - Controlling Disk Usage of Logs, Heap Dumps, and Diagnostics
+  - Handling Disk Full and Slow I/O While Reclaiming Resources
+- level1: Sockets and Network Connection Resources
+  level2:
+  - Socket Lifecycle from Connect to Close
+  - Ownership of Sockets, InputStreams, and OutputStreams
+  - Connect Timeout, Read Timeout, and Idle Timeout
+  - Half-Close, EOF, and Shutdown vs. Full Socket Close
+  - Open Connection Limits and Accept Backlogs
+  - File Descriptors, Ephemeral Ports, and TCP TIME_WAIT
+  - TCP Keepalive and Detecting Dead Connections
+  - Partial Reads/Writes and Socket Buffer State
+  - Selector, SelectionKey, and Channel Reclamation in NIO
+  - Bounding Pending Outbound Bytes for Slow Clients
+  - Detecting Socket Leaks and Long-Lived Connections
+  - DNS and TLS Handshake Impact on Latency and Resources
+- level1: HTTP Clients and Request-Response Lifecycles
+  level2:
+  - Sharing HTTP Clients Across the Application Lifecycle
+  - Connection Reuse vs. Per-Request Client Creation Overhead
+  - Global, Per-Host, and Per-Downstream Connection Budgets
+  - Closing or Consuming Response Bodies Per Client Contract
+  - Streaming Requests/Responses and Bounding Buffered Data
+  - Pool Acquisition, Connect, Read, and Total Request Timeouts
+  - Cancelling HTTP Requests and Tracking Active Resources
+  - Redirects, Retries, and Bounding Network Attempts
+  - HTTP/2 Stream Concurrency and Per-Connection Budgets
+  - Slow Clients, Large Responses, and Buffer Pressure
+  - Managing Executors, Event Loops, and HTTP Client Shutdown
+- level1: JDBC and Database Connection Pools
+  level2:
+  - Ownership of DataSource, Connection, Statement, and ResultSet
+  - Closing Logical Connections and Returning Them to the Pool
+  - Sizing Pools by DB Capacity and Connection Hold Time
+  - Bounding Connection Wait Times and Waiter Counts
+  - Separating Acquisition, Query, and Transaction Timeouts
+  - Minimizing Connection Hold Time Inside Transactions
+  - Commit, Rollback, and Cleanup on Exceptions
+  - Closing ResultSets and Statements in Streaming Queries
+  - Fetch Size, Pagination, and Result Set Memory Budgets
+  - Resetting Session State Before Connection Reuse
+  - Validation, Idle Timeout, Max Lifetime, and HikariCP Policies
+  - Detecting Connection Leaks and Pool Starvation
+  - Impact of Request Cancellation on Running Queries
+  - Distributing Connection Budgets Across App Instances
+- level1: Non-JDBC Resource Pools
+  level2:
+  - Connection Pools vs. Client Pools vs. Multiplexed Clients
+  - When to Pool Expensive-to-Create Resources
+  - Borrow-Return Ownership and No-Use-After-Return Rules
+  - Pool Size Caps, Max Waiters, and Acquisition Timeouts
+  - Validating Resources on Create, Borrow, and Return
+  - Evicting Broken Resources and Bounded Replenishment
+  - Idle Eviction, Max Lifetime, and Pool Maintenance Cycles
+  - Resetting State Before Reassigning Pooled Resources
+  - Avoiding Double Returns, Lost Returns, and Callback Retention
+  - Managing Redis, Message Broker Clients, and Sessions by API
+  - Pool Warm-Up, Reconnect Storms, and Creation Rate Limits
+  - Measuring Pool Utilization, Borrow Duration, and Wait Time
+- level1: Buffers, Streaming, and Reference Counting
+  level2:
+  - Heap Buffers vs. Direct Buffers and Selection Criteria
+  - Sizing Buffers for Producer-Consumer Rates
+  - Bounding Total Memory by Buffer Count and Concurrency
+  - ByteBuffer Position, Limit, Capacity, and Reuse Lifecycle
+  - Slice, Duplicate, and Shared Backing Memory
+  - Buffer Ownership Across Asynchronous Pipelines
+  - Reference Counting and Retain/Release in Libraries Like Netty
+  - Handling Buffer Release on Errors, Timeouts, and Cancellations
+  - Buffer Pooling, Fragmentation, and Reuse Trade-Offs
+  - Streaming and Chunking to Avoid Full-Payload Buffering
+  - Bounding Decompressed and Decoded Data Sizes
+  - Detecting Buffer Leaks with Library Leak Detectors
+- level1: Caches and Long-Lived In-Memory Data
+  level2:
+  - Distinguishing Caches, Systems of Record, and Work Queues
+  - Bounding Caches by Entry Count and Byte Weight
+  - TTL, Idle Expiration, and Eviction Policies
+  - Measuring Hit Rate Against Heap and Reload Costs
+  - Cache Stampedes and Bounding Concurrent Loaders
+  - Bounding In-Flight Loads Alongside Cached Entries
+  - Ownership and Cleanup for Closeable Cached Values
+  - Eviction Listener Lifecycles and Async Cleanup
+  - Avoiding Unbounded Per-Key Locks or Tracking Maps
+  - Per-Tenant Cache Design and Preventing Budget Starvation
+  - Testing Eviction Under Load and Slow Backing Stores
+- level1: Queues and Pending Work
+  level2:
+  - Bounded Queues and Backlog Memory Budgets
+  - Queue Depth, Task Age, and Queue Wait Time
+  - Block, Reject, Drop, and Timeout Policies on Full Queues
+  - Bounding Item Size and Total Bytes in Queues
+  - Producer-Consumer Rates and Backpressure Propagation
+  - Message Broker Prefetch and In-Flight Message Counts
+  - Ack/Nack Timing and Per-Message Resource Lifecycles
+  - Retry Queues, Dead-Letter Queues, and Bounding Failed Payloads
+  - 'Expired and Cancelled Tasks: Reclaiming Held Data'
+  - Draining Queues on Shutdown and Handling Remaining Items
+  - Preventing Unbounded Accumulation of Scheduled and Delayed Tasks
+- level1: Timeouts, Deadlines, and Retry Budgets
+  level2:
+  - Per-Operation Timeouts vs. End-to-End Request Deadlines
+  - Propagating Time Budgets Across Downstream Call Chains
+  - Measuring Elapsed Time with Monotonic Clocks
+  - Bounding Wait Times for Queues, Locks, Permits, and Connections
+  - Waiting Timeout vs. Halting Execution
+  - Propagating Cancellation and Reclaiming Resources After Timeout
+  - Choosing Timeouts from Latency Distributions and SLOs
+  - Retries Bounded by Attempts, Time, and Resource Budgets
+  - Exponential Backoff, Jitter, and Preventing Retry Storms
+  - Idempotency and Safe Retry Conditions
+  - Preventing Multi-Layer Retry Amplification and Connection Hold
+  - Hedged Requests, Duplicate Work, and Cancelling Redundant Calls
+- level1: Load Limiting and Backpressure
+  level2:
+  - Rate Limits, Concurrency Limits, and Bounded Queues
+  - Admission Control Before Allocating Expensive Resources
+  - Limiting by Request, User, Tenant, and Downstream
+  - Semaphores and Bounded Permit Wait Queues
+  - Token Buckets and Burst Traffic Control
+  - Consumer-to-Producer Backpressure in Pipelines
+  - Demand and Cancellation in Flow and Reactive Streams
+  - Bounding Prefetch, Concurrency, and Buffers in Async Operators
+  - Avoiding Blocking on Event Loops and Signal Threads
+  - Load Shedding by Saturation Level and Task Priority
+  - Overload Responses and Signaling Clients to Back Off
+  - Tuning Load Limits via Measurement and Stability Testing
+- level1: Resource Isolation and Fault Tolerance
+  level2:
+  - Bulkheads by Downstream Dependency and Workload Type
+  - Separating Budgets for Interactive vs. Background Tasks
+  - Tenant Isolation to Mitigate Noisy Neighbors
+  - Avoiding Shared Executors for Mixed-Latency Workloads
+  - Circuit Breakers and Resource Conservation During Outages
+  - Per-Dependency Retry Budgets
+  - Fallbacks with Bounded CPU, Memory, and Time Budgets
+  - Prioritization and Fair Scheduling Under Contention
+  - Preventing One Pool Failure from Exhausting Threads or Heap
+  - Designing Graceful Degradation Modes Above Resource Thresholds
+- level1: JVM in the OS and Containers
+  level2:
+  - CPU Requests, CPU Limits, and Quotas in Containers
+  - CPU Throttling Impact on Latency, GC, and Timeouts
+  - JVM Active Processor Detection and Pool Sizing Impact
+  - Memory Requests, Memory Limits, and Total Process Budgets
+  - Headroom for Thread Stacks, Metaspace, Code Cache, and Direct Memory
+  - Java OutOfMemoryError vs. OS/Container OOM Kill
+  - Reading cgroup Metrics Across Runtime Environments
+  - File Descriptor and Process/Thread Limits (ulimit/pids)
+  - Page Cache, Mapped Memory, and Container Memory Accounting
+  - Managing Ephemeral Storage, Volumes, and Diagnostic Files
+  - Per-Instance Limits vs. Cluster-Wide Resource Budgets
+  - Autoscaling on Saturation Signals and Downstream Limits
+  - Verifying JVM Settings Inside the Target Container Image
+- level1: Resource Observability and Alerting
+  level2:
+  - Designing Utilization, Saturation, and Error (USE) Metrics
+  - Collecting JVM Metrics via JMX and Micrometer
+  - Measuring CPU, Heap, Non-Heap, RSS, and Allocation Rate
+  - Measuring GC Pauses, Frequency, and Collection Overhead
+  - Measuring Thread Counts, States, and Deadlocks
+  - Measuring Executor Queues, Task Age, and Rejections
+  - Measuring Pool Active, Idle, Pending, and Acquisition Time
+  - Measuring Open File Descriptors, Sockets, and Connection States
+  - Measuring Direct Buffers, Caches, Queues, and Retained Bytes
+  - Tracking In-Flight Requests, Timeouts, Cancellations, and Rejections
+  - Correlating Metrics, Logs, and Traces Along Execution Paths
+  - Controlling Metric Cardinality, Sampling, and Telemetry Cost
+  - Alerting on Exhaustion Trends and Service-Level Impact
+- level1: Investigating Resource Exhaustion Incidents
+  level2:
+  - Building a Timeline and Identifying the First Saturated Resource
+  - Capturing Low-Overhead Evidence Under Overload
+  - Using jcmd for Live JVM Inspection and Diagnostics
+  - Selecting Thread Dumps, Heap Dumps, GC Logs, or JFR by Symptom
+  - Cross-Checking JVM Metrics with OS and Process Tools
+  - Tracing Wait Chains Across Requests, Executors, and DB Pools
+  - Distinguishing High CPU, High GC, and Slow I/O
+  - Investigating Growing FDs, Long-Lived Sockets, and Direct Memory
+  - Shedding Load, Isolating Faults, and Controlled Recovery
+  - Protecting Sensitive Data in Dumps and Diagnostic Captures
+  - Proving Root Cause and Documenting Remediation Runbooks
+- level1: Startup, Graceful Shutdown, and Recovery
+  level2:
+  - Initializing Resources in Dependency Order
+  - Startup Timeouts and Rollback on Incomplete Initialization
+  - Warming Up Pools and Caches Within Budget
+  - Stopping New Work Acceptance Before Reclaiming Resources
+  - Draining Requests and Queues Within the Shutdown Budget
+  - Executor Shutdown, awaitTermination, and Timeout Handling
+  - Cancelling Background Tasks and Awaiting Cleanup
+  - Closing Clients, Pools, Files, and Buffers by Ownership
+  - Managing Shutdown Hooks and Framework Lifecycle Ordering
+  - Bounding Cleanup When Threads or Downstreams Hang
+  - Container Termination Signals and Grace Periods
+  - Recovering Temp Files, Partial State, and Resumable Work
+  - Testing Repeated Start-Stop Cycles for Resource Leaks
+- level1: Load Testing and Budget Verification
+  level2:
+  - Designing Representative Workloads for Size and Distribution
+  - Measuring Post-Warm-Up Baselines Under Fixed Conditions
+  - Load, Stress, Spike, and Soak Testing
+  - Open vs. Closed Workload Models
+  - Measuring Latency Percentiles and Avoiding Coordinated Omission
+  - Stepping Up Load to Find the Saturation Point
+  - Verifying Queue, Pool, Buffer, and Concurrency Limits
+  - Injecting Slow Downstreams, Drops, and Timeouts
+  - Testing CPU Starvation, Low Memory, FD Exhaustion, and Disk Full
+  - Tracking Residual Resource Counts After Errors, Cancels, and Shutdown
+  - Multi-Tenant Testing for Isolation and Fairness
+  - Determining Per-Instance Capacity and Shared Downstream Budgets
+  - Setting Regression Gates for Latency and Resource Growth
+- level1: Capstone Resource Management Labs
+  level2:
+  - 'Lab: Building a ResourceScope with Rollback on Allocation Failure'
+  - 'Lab: Fixing Stream and Descriptor Leaks in Multi-File Processing'
+  - 'Lab: Profiling CPU Hot Paths and Bounding Compute Parallelism'
+  - 'Lab: Reproducing a Cache Heap Leak and Analyzing the Heap Dump'
+  - 'Lab: Bounding Direct Buffers and Verifying Error-Path Release'
+  - 'Lab: Fixing Thread Leaks and Unbounded Executor Backlogs'
+  - 'Lab: Comparing Platform vs. Virtual Threads Under Fixed Downstream Budgets'
+  - 'Lab: Reproducing Connection Pool Starvation from Long Transactions'
+  - 'Lab: Fixing HTTP Response Body Leaks and Bounding Downloads'
+  - 'Lab: Building a Streaming Pipeline with Bounded Buffers and Backpressure'
+  - 'Lab: Designing Deadlines and Retry Budgets Across Service Calls'
+  - 'Lab: Implementing Graceful Shutdown Without Losing Ownership'
+  - 'Lab: Building Dashboards and Runbooks for CPU, Memory, Threads, FDs, and Pools'
+  - 'Lab: Testing Under Container CPU and Memory Limits'
+  - 'Capstone: Resource Budget Report and Reclamation Verification'

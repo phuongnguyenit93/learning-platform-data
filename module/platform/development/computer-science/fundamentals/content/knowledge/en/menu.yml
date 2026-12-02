@@ -1,0 +1,415 @@
+menu:
+- level1: Field Overview
+  level2:
+  - 'What Computer Science Studies: Information, Computation, and Systems'
+  - Distinguishing Computer Science, Programming, IT, and Software Engineering
+  - From Real-World Problems to Models, Algorithms, Programs, and Results
+  - Connections Between Mathematics, Algorithms, Languages, and Computer Systems
+  - 'Abstraction Layers: Hardware, Operating Systems, Runtimes, and Applications'
+  - 'Application Domains: Data Processing, Graphics, AI, and Embedded Systems'
+  - Shared Foundations, Prerequisites, and Specialized Tracks
+  - Learning Through Models, Examples, Counterexamples, Experiments, and Explanations
+- level1: Computational Thinking
+  level2:
+  - Decomposing Problems into Parts with Clear Responsibilities
+  - Recognizing Patterns and Reusing Solutions Across Similar Problems
+  - 'Abstraction: Keeping Essential Details and Omitting Irrelevant Ones'
+  - Choosing the Right Abstraction Level for the Question at Hand
+  - Modeling States and State Transitions
+  - Separating Input Data, Processing Rules, and Output Results
+  - Designing Processes That Can Be Described, Executed, and Verified
+  - 'Recursive Thinking: Subproblems, Base Cases, and Progress'
+  - 'Invariant Thinking: What Must Hold Before, During, and After Each Step'
+  - Distinguishing Correlation, Causation, and Hypotheses to Test
+- level1: Problems and Specifications
+  level2:
+  - Translating Natural-Language Requirements into Clear Problem Statements
+  - Defining Input Domains, Output Domains, and Validity Conditions
+  - Preconditions, Postconditions, and Solution Contracts
+  - Functional, Resource, Time, and Execution Environment Constraints
+  - Canonical Examples, Edge Cases, and Invalid Inputs
+  - Decision, Search, Counting, and Optimization Problems
+  - Exact Solutions, Approximate Solutions, and Probabilistic Outputs
+  - Distinguishing Mandatory Requirements from Design Choices
+  - Handling Ambiguous Requirements, Missing Info, and Unverified Assumptions
+  - Acceptance Criteria and Knowing When a Problem Is Solved
+- level1: Information and Representation
+  level2:
+  - Distinguishing Data, Information, Meaning, and Interpretation Context
+  - Discrete Representation and Converting Continuous Signals to Digital Data
+  - Bits, Bytes, Storage Units, and Representable State Counts
+  - Binary, Hexadecimal, and Base Conversions
+  - Integer Representation, Signed Numbers, and Value Range Limits
+  - Floating-Point Numbers, Representation Error, and Comparison Pitfalls
+  - Characters, Unicode, Code Points, and UTF-8/UTF-16 Encoding
+  - Representing Images and Audio and Sampling Trade-Offs
+  - Encoding, Compression, Encryption, and Hashing and Their Distinct Purposes
+  - Lossless Compression, Lossy Compression, and Compression Limits
+  - Information Content, Entropy, and Uncertainty
+  - Error Detection, Integrity Checks, and Checksum Limitations
+- level1: Logic and Reasoning
+  level2:
+  - Propositions, Truth Values, and Logical Operators
+  - Truth Tables and Checking Logical Equivalence
+  - Implication, Equivalence, Necessary Conditions, and Sufficient Conditions
+  - Negating Propositions and De Morgan's Laws
+  - Predicates, Domains, and Universal and Existential Quantifiers
+  - Negating Quantified Expressions and Avoiding Quantifier-Order Mistakes
+  - Valid Inference, Premises, Conclusions, and Common Fallacies
+  - Direct Proof, Proof by Contradiction, and Proof by Contrapositive
+  - Counterexamples and Disproving Universal Claims
+  - Conditional Expressions in Code vs. Mathematical Logic
+- level1: Core Mathematics
+  level2:
+  - Sets, Elements, Subsets, and Set Operations
+  - Cartesian Products, Tuples, and Structured Data Representation
+  - Relations, Equivalence Relations, and Order Relations
+  - Functions, Domains, Ranges, and Function Composition
+  - Sequences, Sums, Products, and Basic Growth Patterns
+  - Exponents, Logarithms, and Their Roles in Halving, Encoding, and Search
+  - Mathematical Induction and Structural Induction
+  - Counting Rules, Permutations, Variations, and Combinations
+  - Probability, Conditional Probability, and Independence
+  - Random Variables, Expectation, and Averages vs. Individual Outcomes
+  - Modular Arithmetic in Ring Buffers, Hashing, and Divisibility Checks
+  - Graphs, Vertices, Edges, Paths, and Connectivity Relations
+- level1: Models of Computation
+  level2:
+  - Models of Computation and Separating Calculation from Physical Hardware
+  - State Transition Systems and Describing Computation
+  - Finite State Machines and Memory Limitations
+  - Stack-Augmented Machines and Handling Nested Structures
+  - Turing Machines and the Idea of a Universal Model of Computation
+  - Why Algorithms, Programs, and Computing Devices Are Distinct Concepts
+  - Computability, Decidability, and Undecidable Problems
+  - The Halting Problem and Limits of Automatically Analyzing Arbitrary Programs
+  - Unsolvable General Problems vs. Resource-Intensive Problems
+- level1: Algorithm Fundamentals
+  level2:
+  - What an Algorithm Is and What Information Its Description Needs
+  - Stepwise Determinism, Effective Execution, and Termination Conditions
+  - Pseudocode, Flowcharts, and Execution Trace Tables
+  - Sequential Execution, Branching, and Iteration
+  - Inputs, Outputs, Intermediate States, and Invariants
+  - Deterministic Algorithms vs. Randomized Algorithms
+  - Iterative Algorithms vs. Recursive Algorithms
+  - Linear Traversal, Searching, and Accumulating Results
+  - Sorting, Comparison Orders, and the Meaning of Stability
+  - Expressing the Same Algorithm Across Multiple Languages or Models
+- level1: Algorithm Design
+  level2:
+  - Brute Force and Using Simple Solutions as Reference Baselines
+  - Reducing Problem Size Toward Base Cases
+  - Divide and Conquer and Combining Subproblem Solutions
+  - Greedy Choices and Conditions Ensuring Local Choices Yield Correct Results
+  - Dynamic Programming, States, and Overlapping Subproblems
+  - Memoization and Bottom-Up Tabulation in Dependency Order
+  - Backtracking, State Restoration, and Pruning Infeasible Branches
+  - Transforming Representations to Make Problems Easier to Solve
+  - Modeling Relationships as Graphs for Traversal and Pathfinding
+  - Selecting Strategies Based on Problem Structure and Input Constraints
+- level1: Program Correctness
+  level2:
+  - Correctness Against Specification vs. Appearing Plausible
+  - Partial Correctness, Termination, and Total Correctness
+  - 'Loop Invariants: Initialization, Maintenance, and Conclusion'
+  - Decreasing Variants and Proving Loop Termination
+  - Function Contracts and Composing Verified Components
+  - Proving Recursive Algorithms by Induction
+  - Boundary Conditions, Indexing, and Off-by-One Errors
+  - Numerical Correctness Under Overflow, Rounding, and Precision Loss
+  - How Testing, Proofs, and Static Analysis Provide Different Evidence
+  - Minimal Counterexamples and Shrinking Failing Inputs
+- level1: Complexity Analysis
+  level2:
+  - Input Size and Operation-Counting Models
+  - Time Complexity and Space Complexity
+  - Best-Case, Worst-Case, and Average-Case Analysis
+  - Big-O, Omega, and Theta Notation and Interpreting Asymptotic Bounds
+  - Constant, Logarithmic, Linear, Polynomial, and Exponential Growth
+  - Analyzing Sequences, Conditionals, and Nested Loops
+  - Analyzing Recursion with Simple Recurrence Relations
+  - Amortized Cost vs. Average-Case Cost
+  - Trade-Offs Between Time, Memory, and Accuracy
+  - I/O Cost, Data Transfer, and Limits of CPU-Only Models
+  - Practical Feasibility and Introductory Meaning of P, NP, NP-Complete, and NP-Hard
+  - Why Wall-Clock Runtime Measurements Cannot Replace Complexity Analysis
+- level1: Data Modeling
+  level2:
+  - Data Modeling and Selecting Attributes to Represent
+  - Scalar Values, Records, Tuples, and Nested Structures
+  - Object Identity vs. Value Equality
+  - Mutable Data, Immutable Data, and Program State
+  - Missing Values, Nulls, Empty Sets, and Invalid Data
+  - Data Invariants and Responsibility for Maintaining Validity
+  - One-to-One, One-to-Many, and Many-to-Many Relationships
+  - Tree and Graph Models Based on Real-World Relationships
+  - Abstract Data Types and Separating Interfaces from Implementations
+  - Serialization, Schemas, and Data Format Evolution Over Time
+- level1: Data Structures
+  level2:
+  - Arrays and Index-Based Element Access
+  - Dynamic Arrays, Spare Capacity, and Resizing Cost
+  - Linked Lists and Trade-Offs Between Access and Mutation
+  - Stacks and Last-In, First-Out (LIFO) Processing
+  - Queues, Deques, and Ring Buffers
+  - Hash Tables, Hash Functions, Collisions, and Key Lookup
+  - Sets, Maps, and Uniqueness or Ordering Contracts
+  - Trees, Search Trees, and Why Balancing Matters
+  - Heaps and Priority Queues
+  - Graph Representation via Adjacency Lists or Adjacency Matrices
+  - Choosing Data Structures by Dominant Operations, Data, and Resource Limits
+  - Impact of Memory Layout, Locality, and Per-Element Overhead
+- level1: Programming Foundations
+  level2:
+  - Values, Variables, Names, and Program State
+  - Expressions, Operators, Evaluation Order, and Assignment
+  - Branching, Compound Conditions, and Avoiding Hard-to-Follow Logic
+  - Loops, Termination Conditions, and Common Iteration Patterns
+  - Functions, Parameters, Arguments, and Return Values
+  - Variable Scope, Name Shadowing, and Data Lifetime
+  - Side Effects and Separating Computation from State Mutation
+  - Inputs, Outputs, and Validation at Program Boundaries
+  - Expected Errors, Exceptions, and Choosing Failure Representations
+  - Reading Code, Tracing Execution, and Predicting Results Before Running
+  - 'Clean Coding Style: Naming, Function Length, and Nesting Depth'
+- level1: Functions and Modules
+  level2:
+  - Abstraction with Functions and Hiding Implementation Details
+  - Pure Functions, Side Effects, and Testability
+  - Parameters, Return Values, and Explicit Dependency Passing
+  - Pass-by-Value, Pass-by-Reference, and Object Sharing
+  - Recursion, Call Stacks, and Depth Limits
+  - Modules, Public Interfaces, and Internal Details
+  - Module Cohesion and Inter-Module Coupling
+  - Functional Composition and Avoiding Duplicated Business Rules
+  - Managing Shared State and Reducing Implicit Dependencies
+  - Appropriate Reuse and Avoiding Premature Abstraction
+- level1: Programming Languages
+  level2:
+  - Syntax, Semantics, and Valid Code vs. Code Meeting Requirements
+  - Lexing, Parsing, and Syntax Trees at a Conceptual Level
+  - Data Types and the Role of Type Systems
+  - Static Type Checking, Dynamic Type Checking, and Error Detection Timing
+  - Type Inference, Explicit Casting, and Implicit Conversions
+  - Parametric Polymorphism, Subtyping, and Contract-Based Reuse
+  - Function Types, First-Class Functions, and Closures
+  - Compilation, Interpretation, AOT, JIT, and Hybrid Execution Models
+  - Languages, Standard Libraries, Runtimes, and Tooling Ecosystems
+  - Choosing a Language by Problem, Environment, and Trade-Offs
+- level1: Programming Paradigms
+  level2:
+  - Imperative Programming and Describing Step-by-Step State Changes
+  - Procedural Programming and Organizing Programs with Functions
+  - 'Object-Oriented Programming: Objects, Responsibilities, and Collaboration'
+  - Encapsulation, Polymorphism, and Composition in Object-Oriented Design
+  - 'Functional Programming: Pure Functions, Immutability, and Composing Transformations'
+  - Declarative Programming and Describing Desired Outcomes
+  - Logic Programming and Reasoning from Relations and Rules
+  - Event-Driven Programming and Reacting to Environmental Changes
+  - Multi-Paradigm Languages and Choosing Appropriate Program Organization
+- level1: Programs and Memory
+  level2:
+  - Source Variables, Storage Locations, and Runtime Values
+  - Memory Addresses, Pointers, and References Conceptually
+  - Call Stacks, Stack Frames, and Local Data
+  - The Heap, Dynamic Allocation, and Lifetimes Beyond Function Calls
+  - Shared References, Aliasing, and Mutating Data Through Multiple Names
+  - Shallow Copy vs. Deep Copy and Effects on Shared Data
+  - Ownership, Borrowing, and Deallocation Responsibility
+  - Garbage Collection and Distinguishing Reachability from External Resources
+  - Memory Leaks, Dangling References, and Use-After-Free Bugs
+  - Managing Files, Sockets, Locks, and Finite Resource Cleanup
+  - Measuring Memory Usage and Explaining Differences Between Metrics
+- level1: Computer Architecture and Execution
+  level2:
+  - Stored-Program Memory Model
+  - CPU, RAM, Storage Devices, and I/O Devices
+  - Machine Instructions, Instruction Sets, and the Role of Assembly
+  - Fetch-Decode-Execute Cycle
+  - Registers, Caches, and the Memory Hierarchy
+  - Clock Frequency, Core Counts, CPI, and CPU Comparison Limits
+  - From Source Code Through Compilation, Linking, and Loading to Execution
+  - How Hardware, Operating Systems, and Runtimes Cooperate
+  - Interrupts, Processor Exceptions, and Event Handling
+  - Boundary Differences Among Physical Machines, Virtual Machines, and Containers
+- level1: Operating Systems
+  level2:
+  - Which Resources Operating Systems Manage and Abstract
+  - User Space, Kernel Space, and System Calls
+  - Programs, Processes, Threads, and Execution Lifecycles
+  - Scheduling, Context Switching, and CPU Sharing
+  - Address Spaces, Virtual Memory, and Memory Protection
+  - Files, Directories, Paths, and Resource Descriptors
+  - Buffered, Blocking, Non-Blocking, and Asynchronous I/O
+  - Inter-Process Communication and Data Sharing Mechanisms
+  - Users, Access Permissions, and the Principle of Least Privilege
+  - Signals, Process Termination, and Resource Reclamation
+  - Resource Limits, Out-of-Memory, Disk Exhaustion, and Failure Modes
+- level1: Concurrency and Parallelism
+  level2:
+  - Distinct Problems Solved by Concurrency vs. Parallelism
+  - CPU-Bound Workloads, I/O-Bound Workloads, and Choosing an Execution Model
+  - Interleaving, Race Conditions, and Non-Determinism
+  - Atomicity, Visibility, and Memory Ordering
+  - Critical Sections, Locks, and Maintaining Shared Invariants
+  - Semaphores, Condition Variables, and Progress Coordination
+  - Deadlock, Livelock, Starvation, and Distinguishing Symptoms
+  - Immutability, Ownership, and Message Passing to Reduce Sharing
+  - Thread Pools, Work Queues, and Bounding In-Flight Work
+  - Asynchrony, Event Loops, and Backpressure
+  - Coordination Overhead, Sequential Fractions, and Amdahl's Law
+- level1: Networks and the Internet
+  level2:
+  - Networks, Nodes, Links, and Packet-Switched Data Transmission
+  - Protocol Layering, Encapsulation, and the TCP/IP Model
+  - MAC Addresses, IP Addresses, Ports, and Domain Names
+  - Local Networks, Routing, and Multi-Hop Paths Across Networks
+  - Bandwidth, Throughput, Latency, Packet Loss, and Jitter
+  - TCP vs. UDP and Byte Streams vs. Datagrams
+  - Sockets, Connections, and Communication Between Two Processes
+  - DNS and Name Resolution
+  - HTTP Requests, Responses, and Protocol Statelessness
+  - TLS, Certificates, and Establishing Protected Channels
+  - Proxies, Load Balancers, Caches, and Network Intermediaries
+  - Timeouts, Retries, and Unknown Outcomes During Network Failures
+- level1: Persistent Data
+  level2:
+  - Ephemeral Data, Persistent Data, and Lifetimes Beyond a Process
+  - Text Files, Binary Files, and Data Interchange Formats
+  - Direct File Storage vs. Database Management Systems and Selection Criteria
+  - 'The Relational Model: Tables, Rows, Columns, Keys, and Constraints'
+  - Document, Key-Value, and Graph Models for Corresponding Access Patterns
+  - Schemas, Redundancy, and Update Anomalies
+  - Querying, Filtering, Joining, Grouping, and Aggregating Data
+  - Indexes, Query Plans, and Read/Write Costs
+  - Transactions, ACID Properties, and Guarantee Boundaries
+  - Concurrent Updates, Isolation Levels, and Data Conflicts
+  - Logs, Backups, Snapshots, and Recovery Verification
+  - Schema Changes, Data Compatibility, and Safe Data Migrations
+- level1: Distributed Systems
+  level2:
+  - Distributed Systems, Independent Nodes, and Partial Failures
+  - Client-Server Models and Inter-Service Communication
+  - Latency, Skewed Clocks, and Absence of an Instantaneous Global View
+  - Replication, Data Partitioning, and Scaling Goals
+  - Strong Consistency, Eventual Consistency, and Observed Data Freshness
+  - Network Partitions and Introductory Understanding of CAP Trade-Offs
+  - Timeouts, Retries, and Idempotent Operations
+  - Message Queues, Duplicate Processing, and Delivery Guarantees
+  - Consensus, Leader Election, and Update Ordering
+  - Availability, Fault Tolerance, and Inter-Node Coordination Overhead
+  - When to Keep a Single-Machine or Monolithic Architecture
+- level1: Information Security
+  level2:
+  - Confidentiality, Integrity, Availability, and Assets to Protect
+  - Threat Models, Attack Surfaces, and Trust Boundaries
+  - Authentication, Authorization, and Access Auditing
+  - Symmetric Encryption, Asymmetric Encryption, and Key Exchange
+  - Cryptographic Hash Functions, MACs, and Digital Signatures
+  - Passwords, Salts, Key Derivation Functions, and Secrets Management
+  - Input Validation, Injection Attacks, and Handling Untrusted Data
+  - Memory Safety, Access Errors, and Mitigation Mechanisms
+  - Least Privilege, Isolation, and Limiting Blast Radius
+  - Information Leakage via Logs, Error Responses, and Test Data
+  - Dependency Provenance, Component Updates, and Supply Chain Security
+  - Defense in Depth and Limits of Relying on a Single Control
+- level1: Software Development
+  level2:
+  - Lifecycle from Requirements to Design, Implementation, Verification, and Maintenance
+  - Functional Requirements, Quality Attributes, and Usage Context
+  - Designing Interfaces, Contracts, and Component Boundaries
+  - Separation of Concerns, Information Hiding, and Dependency Management
+  - Design Trade-Offs, Assumptions, and Recording Key Decisions
+  - Reading Code, Code Reviews, and Coordinating Team Changes
+  - Version Control, Change History, and Root-Cause Traceability
+  - User Documentation, Design Documentation, and Verifiable Examples
+  - Dependencies, Configuration, and Environment Reproducibility
+  - Continuous Integration, Release Packaging, and Pre-Release Checks
+  - Maintenance, Backward Compatibility, Technical Debt, and Incremental Improvement
+- level1: Testing and Debugging
+  level2:
+  - Distinguishing Code Faults, Erroneous States, and Observable Failures
+  - Unit, Integration, System, and Acceptance Testing
+  - Selecting Test Cases via Equivalence Partitioning and Boundary Values
+  - Checking Results Against Specifications and the Test Oracle Problem
+  - Property-Based Testing, Metamorphic Relations, and Random Testing
+  - Regression Testing and Protecting Verified Behavior
+  - Test Doubles, Mocks, Stubs, and Simulation Limits
+  - Code Coverage and Why Percentages Alone Do Not Prove Quality
+  - Reproducing Bugs, Narrowing Scenarios, and Minimal Repros
+  - Breakpoints, Variable Inspection, Stack Traces, and Execution Tracing
+  - Purposeful Logging, Causal Hypotheses, and Verifying Fixes
+  - Static Analysis, Type Checking, and Combining Multiple Evidence Sources
+- level1: Performance and Reliability
+  level2:
+  - Algorithmic Efficiency vs. Whole-System Performance
+  - CPU Time, Wall-Clock Time, and Wait Time
+  - Average Latency, Percentiles, and Throughput
+  - Bottlenecks in CPU, Memory, Storage, Network, and Shared Resources
+  - Benchmarking with Representative Load, Warm-Up, and Reproducible Conditions
+  - Fixed Overhead, Batch Processing, and Result Reuse
+  - Caching, Locality, and Stale-Data Invalidation
+  - Overload, Queuing, Resource Limits, and Load Shedding
+  - Transient Failures, Recovery, Bounded Retries, and Avoiding Load Amplification
+  - Observing via Logs, Metrics, Traces, and Choosing the Right Evidence
+  - Service Quality Targets and Trade-Offs Between Reliability and Cost
+- level1: Tools and Environments
+  level2:
+  - Filesystems, Working Directories, and Project Organization
+  - Terminals, Shells, Arguments, Exit Codes, and Environment Variables
+  - Standard I/O Streams, Redirection, and Pipelines
+  - Editors, IDEs, Compilers, and Debuggers
+  - 'Git: Repositories, Staging Area, Commits, and History'
+  - Branches, Merges, Conflicts, and Change-Based Collaboration
+  - Build Tools, Dependency Graphs, and Output Artifacts
+  - Package Managers, Dependency Versions, and Lockfiles
+  - Local Environments, Test Environments, and Configuration Differences
+  - Automating Repetitive Tasks and Checking Results via Exit Codes
+- level1: Human-Computer Interaction
+  level2:
+  - Users, Tasks, Contexts, and Interface Goals
+  - User Mental Models and Communicating System State
+  - Feedback, Discoverability, and Interaction Consistency
+  - Error Prevention, Error Messages, and Recovery Support
+  - Designing Interactions for Keyboards and Assistive Technologies
+  - Accessibility, Contrast, and Non-Color Information Cues
+  - Prototyping, Usability Evaluation, and Observing Users Completing Tasks
+  - Visual Polish vs. Interfaces That Help Users Accomplish Work
+- level1: Artificial Intelligence
+  level2:
+  - How Artificial Intelligence, Machine Learning, and Data Science Relate
+  - Knowledge Representation, Search, and Goal-Directed Decision Making
+  - Supervised Learning, Unsupervised Learning, and Reinforcement Learning
+  - Data, Features, Labels, Models, and Parameters
+  - Training vs. Inference and Differences in Execution Cost
+  - Training, Validation, and Test Splits and Data Leakage
+  - Generalization, Overfitting, and Distribution Shift
+  - Choosing Metrics Aligned with Goals and False-Prediction Costs
+  - Probabilities, Uncertainty, and Limits of Model-Generated Outputs
+  - Combining Models with Rules, Verification, and Human Accountability
+- level1: Professional Responsibility
+  level2:
+  - Impact of Computing Systems on Individuals, Organizations, and Society
+  - Privacy, Data Minimization, and Personal Data Lifecycles
+  - Data Bias, Fairness, and Potentially Impacted Groups
+  - Explainability, Transparency, and Decision Traceability
+  - Copyright, Software Licenses, and Reuse Responsibilities
+  - Responsible Security Practices and Respecting Authorized Scope
+  - Energy and Storage Costs and Choosing Appropriate Resource Usage
+  - Honesty with Metrics, Evidence Limits, and Confidence in Conclusions
+- level1: Foundational Practice
+  level2:
+  - Specifying a List Management Problem from Ambiguous Requirements
+  - Hand-Tracing an Algorithm and Finding Edge Cases Before Coding
+  - Building a Brute-Force Solution and Refining It Using Problem Structure
+  - Comparing Two Data Structures Under the Same Realistic Workload
+  - Proving a Loop Invariant and Verifying It with Test Cases
+  - Exploring Integer Overflow, Floating-Point Error, and Unicode Encoding
+  - Structuring a Program into Functions, Modules, and Clear Contracts
+  - Reading, Persisting, Validating, and Recovering Data After Program Failures
+  - Observing Processes, Memory, Files, and Network Connections of an Application
+  - Reproducing a Data Race and Evaluating a Synchronized Fix
+  - Building a Client-Server App with Input and Network Error Handling
+  - Measuring Performance, Pinpointing Bottlenecks, and Confirming Optimization Gains
+  - Completing a Small Project with Version Control, Tests, Docs, and Risk Review

@@ -1,0 +1,329 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is a Log and How a Record Describes an Event
+  - Why Multiple Log Types Are Needed in One System
+  - Role of Logs in Diagnostics, Operations, and Forensics
+  - Logs vs. Metrics vs. Traces vs. Business Events
+  - From Operational Questions to Log Types to Collect
+  - Relationship Between Applications, Platforms, and Log Backends
+  - Scope of Log Types and Prerequisites
+- level1: Log Classification
+  level2:
+  - 'Classification by Purpose: Diagnostic, Access, Audit, and Security'
+  - 'Classification by Source: Application, JVM, OS, and Infrastructure'
+  - Classifying by Business Content vs. Technical Activity
+  - 'Classification by Structure: Unstructured, Semi-Structured, and Structured'
+  - Log Types vs. Severity Levels (TRACE, DEBUG, INFO, WARN, ERROR)
+  - Log Types vs. Output Sinks (File, stdout, stderr, Central Store)
+  - Why One Log Record Can Belong to Multiple Categories
+  - Building a Purpose, Source, Format, and Audience Matrix
+  - 'Clarifying Ambiguous Terms: Event Log, Trace Log, and Transaction Log'
+- level1: Log Record Structure
+  level2:
+  - Event Timestamp vs. Observation Timestamp
+  - Source, Service Name, Environment, and Deployment Version
+  - Event Name or Code and Human-Readable Message
+  - Actor, Action, Target Resource, and Outcome
+  - Severity Level and Impact Scope
+  - Request ID, Transaction ID, and Cross-Service Correlation IDs
+  - Event-Specific Context Attributes
+  - Human-Readable Messages vs. Queryable Structured Fields
+  - Required Fields, Optional Fields, and Unknown Values
+- level1: Log Severity Levels
+  level2:
+  - Meaning and Scope of TRACE and DEBUG
+  - Recording Normal Operations with INFO
+  - Flagging Attention-Worthy Conditions with WARN
+  - Operation Errors vs. Request Errors vs. Service-Wide Outages
+  - Differences in Severity Names Across Libraries and Systems
+  - Why HTTP 4xx, 5xx, and Exceptions Need Context for Level Choice
+  - Severity Level vs. Operation Success or Failure
+  - Normalizing Severity Levels When Merging Multiple Sources
+  - Choosing Consistent Levels Aligned with Operator Actions
+- level1: Diagnostic Logs
+  level2:
+  - What Internal Behavior Application Diagnostic Logs Explain
+  - Logging Startup, Configuration Loading, and Shutdown
+  - Tracing Execution Branches and Key Technical Decisions
+  - Diagnostic Details vs. Persistent Business Data
+  - Selecting Loggers and Categories to Control Verbosity
+  - Logging Selective Parameters Without Dumping Full Objects
+  - Enabling Verbose Logging with Scoped Targets and Timeouts
+  - Reading Diagnostic Log Sequences to Reconstruct Execution
+  - Limits of Diagnostic Logs When Context Is Missing or Disabled
+- level1: Error Logs
+  level2:
+  - Operation Failures vs. Component Degradation in Error Logs
+  - Error Messages vs. Exceptions vs. Stack Traces
+  - Reading Root Causes, Nested Causes, and Origin Frames
+  - Logging Operation Context Alongside Stable Error Codes
+  - Handled Errors vs. Unhandled Exceptions
+  - Logging Retries Without Duplicating Exceptions at Every Layer
+  - Combining Multi-Line Stack Traces into a Single Event
+  - App Error Logs vs. Runtime Errors vs. Process Crash Reports
+  - Assessing Real Impact Beyond Counting ERROR Lines
+  - Limits of Inferring Root Cause from Error Messages Alone
+- level1: Access Logs
+  level2:
+  - What Access Logs Capture at Service Entry Points
+  - Method, Path, Status Code, and Request Duration Fields
+  - Client IP, Proxies, and Forwarded IP Chains
+  - Reverse Proxy Access Logs vs. Application Access Logs
+  - When Access Logs Are Written and Aborted Requests
+  - Total Request Time vs. Upstream Backend Wait Time
+  - Attaching Request ID or Trace ID Across Tiers
+  - Identifying Health Checks and Automated Traffic
+  - Protecting Query Strings, Headers, Cookies, and Payloads
+  - Analyzing Access Log Patterns for Errors, Latency, and Traffic Sources
+- level1: Audit Logs
+  level2:
+  - 'What Audit Logs Answer: Who Did What to Which Resource'
+  - Selecting Auditable Actions by Asset Criticality and Accountability
+  - Logging Configuration, Permission, and Sensitive Data Changes
+  - Requester Identity vs. Executing Process or Service Identity
+  - Selectively Recording Before/After Values Without Exposing Secrets
+  - Accepted Request vs. Applied Effective Change
+  - Correlating Audit Events with Sessions and Transactions
+  - Protecting Write/Read Permissions and Tamper Detection
+  - Limits of Plain Log Files for Provenance and Integrity Proof
+  - Reconstructing Change History from Audit Log Sequences
+- level1: Security Logs
+  level2:
+  - Events Security Logs Support for Detection and Investigation
+  - Logging Successful Logins, Failures, and Session Terminations
+  - Logging Authorization Decisions and Privilege Escalation Attempts
+  - Logging Account, Role, and Credential Modifications
+  - Policy Violations vs. Suspicious Activity vs. Confirmed Incidents
+  - Recording Source, Target Asset, and Control Outcome
+  - Security Logs vs. Audit Logs vs. Access Logs
+  - Correlating Signals Across Apps, OS, and Security Appliances
+  - Identifying Data That Must Never Enter Security Logs
+  - Evaluating False Positives and Limits of Single-Event Conclusions
+- level1: Business Logs
+  level2:
+  - Domain Semantics Captured by Business Logs
+  - Naming Events After Business Actions and Outcomes
+  - Logging Order, Payment, or Service Request Lifecycles
+  - Valid Business Rejections vs. Technical Failures
+  - Attaching Domain Entity IDs and Execution Correlation IDs
+  - Business Logs vs. Audit Logs vs. Behavioral Analytics
+  - Observability Logs vs. Integration Events vs. Systems of Record
+  - Reconstructing a Business Workflow Across Multiple Events
+  - Minimizing Customer Data Fields in Business Logs
+- level1: Behavioral and Clickstream Logs
+  level2:
+  - User Interaction Analytics Supported by Behavioral Logs
+  - Logging Screen Views, User Actions, and Interaction Outcomes
+  - UI Interactions vs. Completed Backend Business Outcomes
+  - Correlating by Session ID and Pseudonymous Identifiers
+  - Behavioral Logs vs. Audit Logs vs. Business Logs
+  - Identifying Bots, Background Actions, and Duplicate Events
+  - Impact of Sampling, Offline Usage, and Delayed Delivery
+  - Limiting Tracking Scope and Minimizing Identifying Data
+- level1: Transaction Logs
+  level2:
+  - Three Meanings of Transaction Log and Ambiguity Risks
+  - Logging Application Transactions by Transaction ID and Step
+  - Start, Commit, Rollback, and When Transaction Logs Are Emitted
+  - Tracking Distributed Transactions, Retries, and Compensations
+  - Transaction Logs vs. Financial Ledgers and Authoritative Records
+  - SQL Statement Logs vs. Database Recovery Logs
+  - Role of WAL, Redo Logs, and Binary Logs by DBMS
+  - Database Recovery Logs vs. CDC Streams vs. Audit Logs
+  - Why Standard Log Retention Policies Must Not Delete Recovery Logs
+- level1: Performance and Slow Logs
+  level2:
+  - Capturing Latency and Operation Cost in Performance Logs
+  - Using Slow Logs to Record Threshold-Exceeding Operations
+  - Wall-Clock Latency vs. CPU Time vs. Wait Time
+  - Per-Event Timing Logs vs. Aggregated Metrics
+  - Setting Thresholds by Operation Type, Payload Size, and SLOs
+  - Logging Input Sizes, Row Counts, and Call Counts to Explain Cost
+  - Correlating Slow Logs with SQL Queries and Downstream Calls
+  - Impact of Sampling and Threshold-Only Logging on Analysis
+  - Limitations of Timing Logs in Parallel Execution Paths
+- level1: Integration Logs
+  level2:
+  - Logging Outbound HTTP and RPC Calls to External Systems
+  - Logging Publishing, Consumption, and Async Message Handling
+  - Message ID vs. Correlation ID vs. Execution ID
+  - Logging Timeouts, Retries, and Final Outcomes
+  - Tracking Duplicate Messages, Reprocessing, and Dead-Letter Queues
+  - Sent vs. Received vs. Acknowledged vs. Business-Completed
+  - Limiting Logged Request, Response, and Message Payloads
+  - Broker Operational Logs vs. Messages Stored in Topics or Queues
+  - Reconstructing Integration Failures Using Caller and Callee Logs
+- level1: JVM Logs
+  level2:
+  - Java Application Logs vs. JVM-Emitted Logs
+  - JVM Unified Logging (-Xlog), Tags, and Severity Levels
+  - 'GC Logs: Collection Cycles, Pauses, and Heap Occupancy'
+  - Class Loading, JIT Compilation, and Runtime Activity Logs
+  - Standard Java Exceptions vs. JVM Fatal Error Reports (hs_err)
+  - Text Logs vs. Thread Dumps, Heap Dumps, and JFR Recordings
+  - Correlating JVM Logs with Application Slowdowns and Restarts
+  - Preserving JVM Version, Flags, and Timestamps for Analysis
+  - Choosing the Right Diagnostic Artifact Beyond Verbose App Logs
+- level1: Operating System Logs
+  level2:
+  - Host and Background Daemon Activity in System Logs
+  - Kernel Logs vs. User-Space Process Logs
+  - Logging Service Starts, Stops, and Process State Changes
+  - Authentication, Privilege Escalation, and Admin Activity Logs
+  - Reading Memory, Disk, Filesystem, and Hardware Events
+  - Syslog vs. the systemd Journal
+  - Source, Channel, Event ID, and Level in Windows Event Log
+  - Correlating OS Events with Application Failures
+  - Limits of Single-Host OS Logs in Distributed Systems
+- level1: Database Logs
+  level2:
+  - Server Log vs. Statement Log vs. Slow Query Log vs. Audit Log
+  - Logging Database Connections, Disconnections, and Auth Failures
+  - Reading SQL Statement Errors, Error Codes, and Session Context
+  - Identifying Slow Queries, Lock Waits, and Deadlocks
+  - Logging Checkpoints, Recovery, and Replication Activity
+  - Correlating Session ID, Transaction ID, and Request ID
+  - Text, CSV, and JSON Database Server Log Formats
+  - Restricting Logged SQL Statements, Parameters, and Result Data
+  - Reading PostgreSQL Server Logs Without Confusing Them with WAL
+  - Correlating Logs with Database Metrics and Active Session Views
+- level1: Network and Proxy Logs
+  level2:
+  - Purposes of Reverse Proxy, API Gateway, and Load Balancer Logs
+  - Web Server Access Logs vs. Error Logs
+  - Reading Connection Errors, TLS Handshake Failures, and Upstream Errors
+  - 'DNS Logs: Queries and Resolution Outcomes'
+  - 'Firewall Logs: Recording Allow and Deny Decisions'
+  - Flow Logs vs. Packet Captures vs. HTTP Request Logs
+  - Source/Destination IPs and NAT or Proxy Translation Effects
+  - Propagating Request IDs Between Edge Gateways and Services
+  - Transport Failures vs. Valid Application Error Responses
+- level1: Container and Kubernetes Logs
+  level2:
+  - In-Container Application Logs vs. Container Runtime Logs
+  - stdout and stderr as Streams Without Inherent Severity
+  - Container Runtime Log Wrappers vs. Inner Application Payloads
+  - Enriching Logs with Pod, Namespace, Container, and Instance IDs
+  - Workload Logs vs. kubelet and Control Plane Logs
+  - Kubernetes Events vs. Container Logs vs. API Server Audit Logs
+  - Inspecting Current and Previous Container Logs Across Restarts
+  - Handling Multi-Line Events and Split Container Log Lines
+  - Ephemerality of Local Logs When Pods or Nodes Terminate
+  - Preventing Duplicates When Multiple Collectors Tail the Same Logs
+- level1: Cloud Logs
+  level2:
+  - Application Logs vs. Resource Logs vs. Activity/Audit Logs
+  - Control Plane Logs vs. Data Plane Access Logs
+  - Object Storage, Load Balancer, and Managed Service Access Logs
+  - Serverless Function Logs by Invocation and Execution Instance
+  - Management Events vs. Data Events in AWS CloudTrail
+  - Account, Region, Project, and Resource Identifiers in Cloud Logs
+  - Disabled Log Collection vs. Events That Never Occurred
+  - Correlating Cloud Logs with Identities and Application Actions
+  - Accounting for Delivery Latency and Coverage Limits per Source
+- level1: Batch Job and Data Pipeline Logs
+  level2:
+  - Logging Scheduled Job Lifecycles by Job ID and Run ID
+  - Missed Runs vs. Failed Runs vs. Overruns vs. Empty Inputs
+  - Logging Progress, Record Counts, and Batch Processing Outcomes
+  - Logging Data Errors, Rejected Records, and Validation Failures
+  - Pipeline Execution Logs vs. Data Lineage Metadata
+  - Tracking Partitions, Stages, and Selective Checkpoints
+  - Intentional Reruns vs. Duplicate Processing of Identical Data
+  - Reconciling Step Logs with Verified Output Artifacts
+  - Limiting Raw Payload Exposure in Data Validation Logs
+- level1: CI/CD and Release Logs
+  level2:
+  - Build Logs vs. Test Logs vs. Packaging Logs vs. Deploy Logs
+  - Attaching Commit SHA, App Version, Environment, and Release ID
+  - Tooling Failures vs. Source Code or Configuration Errors
+  - Startup Checks, Traffic Shifting, and Rollback Logs
+  - Test Runner Output vs. Production Runtime Events
+  - Correlating Release Timestamps with Post-Deploy Errors and Latency
+  - Redacting Environment Variables, Tokens, and Secrets from CI Logs
+  - Retaining Enough Context to Reproduce Specific Run Failures
+- level1: Log Representations
+  level2:
+  - Unstructured Logs and Human Readability Advantages
+  - Semi-Structured Logs with Consistent Templates or Key-Value Pairs
+  - Structured Logs with Explicit Fields, Types, and Schemas
+  - Single Physical Log Line vs. Multi-Line Logical Event
+  - Representing Exceptions and Stack Traces in Structured Logs
+  - Timestamps, Time Zones, Unicode, and Newline Handling
+  - Handling Delimiters, Quotes, and Escaped Characters
+  - Infrastructure Wrapper Metadata vs. Application Log Payloads
+  - Trade-offs Between Readability, Parse Accuracy, and Storage Size
+- level1: Formats and Schemas
+  level2:
+  - 'JSON and JSON Lines: Record Boundaries and Value Types'
+  - Key-Value Format (logfmt) and Quoting Values with Spaces
+  - 'CSV and Delimited Formats: Columns, Quoting, and Missing Values'
+  - Common Log Format and Combined Log Format for Access Logs
+  - 'Syslog RFC 5424: Header, Facility, Severity, and Structured Data'
+  - Syslog Message Format vs. Syslog Transport Protocols
+  - Handling Legacy RFC 3164 Syslog Variants
+  - Role of Elastic Common Schema (ECS) in Field Standardization
+  - Event Schema vs. Serialization Format vs. Storage Engine
+  - Schema Versioning and Backward-Compatible Field Evolution
+- level1: OpenTelemetry Logs
+  level2:
+  - Why a Unified Log Data Model Is Needed Across Sources
+  - Timestamp vs. ObservedTimestamp
+  - Roles of SeverityText and SeverityNumber
+  - Representing Body, Attributes, and Event Names
+  - Using Resource to Identify the Log-Emitting Entity
+  - Using InstrumentationScope to Identify the Generating Library
+  - Linking TraceId, SpanId, and TraceFlags When Context Exists
+  - Mapping Plain Text, JSON, and Syslog into the OTel Log Model
+  - OpenTelemetry Log Data Model vs. the OTLP Protocol
+  - Verifying No Fields Are Lost or Distorted During Mapping
+- level1: Log Correlation
+  level2:
+  - Choosing Request ID, Trace ID, Transaction ID, or Business Key
+  - Per-Execution Correlation ID vs. Long-Lived Entity ID
+  - Correlating Access Logs, Application Logs, and Database Logs
+  - Correlating Audit Logs with Related Security Events
+  - Building Timelines Accounting for Clock Skew and Late Logs
+  - Ingestion Order vs. Actual Event Occurrence Order
+  - Distinguishing Duplicate Log Lines from Operation Retries
+  - Why Absence of a Log Does Not Prove an Event Never Happened
+  - Verifying Conclusions Against Metrics, Traces, or Authoritative Data
+- level1: Per-Type Governance and Policies
+  level2:
+  - Inventorying Log Sources, Purposes, and Owners
+  - Defining Mandatory Fields per Log Type
+  - Separating Read and Write Permissions by Sensitivity and Role
+  - Setting Retention Periods by Operational and Policy Needs
+  - Sampling-Eligible Logs vs. Logs Requiring Complete Retention
+  - Setting Volume Quotas and Priority Tiers During Log Spikes
+  - Sync vs. Async Logging and Required Delivery Guarantees
+  - Choosing Sinks, Rotation, and Archival Policies per Log Type
+  - Defining Sensitive Data Redaction and Deletion Policies
+  - Reviewing Policies After System or Usage Changes
+- level1: Log Quality
+  level2:
+  - Criteria for Clear, Classifiable, Actionable Log Records
+  - Identifying Ambiguous Messages Missing Target or Outcome
+  - Stable Message Templates vs. Per-Event Dynamic Fields
+  - Validating Schema, Field Types, Units, and Timestamps
+  - Checking for Sensitive Data Leaks and Log Injection Risks
+  - Verifying Multi-Line Events Preserve Record Boundaries
+  - Testing for Duplicates, Dropped Events, and Out-of-Order Delivery
+  - Measuring Overhead of Noisy Logs, Large Payloads, and Bloat
+  - Testing Logging Failures, Parser Errors, and Missing Fields
+  - Auditing Sample Logs Against the Questions Each Type Must Answer
+- level1: Capstone Labs
+  level2:
+  - Classifying a Mixed Log Dataset by Purpose, Source, Format, and Level
+  - Designing a Log Catalog for a Spring Boot Service
+  - Tracing One HTTP Request Across Access, App, and Database Logs
+  - Separating Valid Business Rejections from Technical Errors in Logs
+  - Reconstructing a Permission Change via Audit and Security Logs
+  - Tracking Retried Transactions Without Miscounting Successes
+  - Correlating Slow App Logs with GC Logs and Slow Query Logs
+  - Normalizing Text and JSON Events into a Unified Schema
+  - Mapping Diverse Log Sources into the OpenTelemetry Log Model
+  - Investigating a Container Restart Using Multiple Log Types
+  - Designing Retention, Access Control, and Verbosity Policies per Group
+  - Evaluating a Complete Logging Setup for Clarity, Coverage, and Cost

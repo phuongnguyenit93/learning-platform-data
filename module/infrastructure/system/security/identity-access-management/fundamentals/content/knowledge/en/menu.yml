@@ -1,0 +1,574 @@
+menu:
+- level1: IAM Fundamentals
+  level2:
+  - What Is Identity and Access Management
+  - Identity, Authentication, and Authorization
+  - Access Control vs. Authorization
+  - Human Identity vs. Workload Identity
+  - Account, Principal, and Subject
+  - Resources and Protected Operations
+  - Identity Boundary vs. Trust Boundary
+  - IAM in Application Architecture
+  - IAM as a Security Control Plane
+  - When to Centralize IAM
+- level1: Identity Models
+  level2:
+  - Digital Identity
+  - Claimed Identity
+  - Verified Identity
+  - Authenticated Identity
+  - Federated Identity
+  - Local Identity
+  - External Identity
+  - Anonymous Identity
+  - Pseudonymous Identity
+  - Identity Attributes
+  - Identity Uniqueness
+  - Identity Correlation
+- level1: Actors and Roles
+  level2:
+  - Subject
+  - User
+  - Administrator
+  - Operator
+  - Service
+  - Device
+  - Credential Service Provider
+  - Identity Provider
+  - Relying Party
+  - Resource Owner
+  - Policy Administrator
+  - Policy Decision Point
+  - Policy Enforcement Point
+- level1: Identity Assurance
+  level2:
+  - Identity Assurance Level
+  - Authentication Assurance Level
+  - Federation Assurance Level
+  - IAL1
+  - IAL2
+  - IAL3
+  - AAL1
+  - AAL2
+  - AAL3
+  - FAL1
+  - FAL2
+  - FAL3
+  - Selecting Assurance by Impact
+  - Risk-Based Assurance
+- level1: Identity Proofing
+  level2:
+  - What Is Identity Proofing
+  - Applicant and Subscriber
+  - Identity Evidence
+  - Evidence Validation
+  - Attribute Validation
+  - Attribute Verification
+  - Remote Unattended Proofing
+  - Remote Attended Proofing
+  - In-Person Proofing
+  - Enrollment
+  - Fraud Detection
+  - Proofing Failures
+  - Privacy in Identity Proofing
+- level1: Identity Lifecycle
+  level2:
+  - Identity Creation
+  - Identity Enrollment
+  - Identity Activation
+  - Identity Updates
+  - Identity Suspension
+  - Identity Reactivation
+  - Identity Deactivation
+  - Identity Deletion
+  - Identity Archival
+  - Identity Merging
+  - Duplicate Identities
+  - Identity Recovery
+  - Lifecycle State Transitions
+- level1: Account Lifecycle
+  level2:
+  - Account Provisioning
+  - Account Activation
+  - Account Ownership
+  - Account Attribute Changes
+  - Account Locking
+  - Account Disabling
+  - Account Deletion
+  - Dormant Accounts
+  - Orphaned Accounts
+  - Shared Accounts
+  - Break-Glass Accounts
+  - Account Reviews
+  - Account Recertification
+- level1: Authenticators and Credentials
+  level2:
+  - What Is an Authenticator
+  - What Is a Credential
+  - Knowledge Factors
+  - Possession Factors
+  - Inherence Factors
+  - Passwords
+  - One-Time Passwords
+  - Security Keys
+  - Passkeys
+  - Client Certificates
+  - Authenticator Binding
+  - Authenticator Replacement
+  - Authenticator Loss
+  - Authenticator Revocation
+- level1: Authentication
+  level2:
+  - Authentication Process
+  - Credential Verification
+  - Multi-Factor Authentication
+  - Step-Up Authentication
+  - Risk-Based Authentication
+  - Adaptive Authentication
+  - Reauthentication
+  - Authentication Failures
+  - Account Lockout
+  - Brute-Force Protection
+  - Credential Stuffing Defense
+  - User Enumeration Defense
+  - Authentication Events
+- level1: Password Authentication
+  level2:
+  - Password Policy
+  - Password Length
+  - Password Complexity
+  - Password Hashing
+  - Password Salting
+  - Password Breach Checks
+  - Password Change
+  - Password Reset
+  - Password Recovery
+  - Temporary Passwords
+  - Password Reuse
+  - Password Compromise
+  - Never Store Plaintext Passwords
+  - Safe Login Error Messages
+- level1: MFA and Recovery
+  level2:
+  - MFA Enrollment
+  - MFA Challenges
+  - MFA Factor Binding
+  - MFA Backup Factors
+  - MFA Recovery Codes
+  - MFA Device Loss
+  - MFA Reset
+  - MFA Fatigue
+  - Phishing-Resistant MFA
+  - Step-Up After Risk Events
+  - Recovery Without Weakening Assurance
+  - Auditing MFA Changes
+- level1: Session Management
+  level2:
+  - What Is a Session
+  - Session Identifiers
+  - Session Secrets
+  - Session Fixation
+  - Session Hijacking
+  - Session Timeouts
+  - Idle Timeout
+  - Absolute Timeout
+  - Session Rotation
+  - Logout
+  - Concurrent Sessions
+  - Reauthentication
+  - Session Stores
+  - Session Cookies
+- level1: Authorization Fundamentals
+  level2:
+  - Authorization Decisions
+  - Permissions
+  - Privileges
+  - Roles
+  - Policies
+  - Resource Ownership
+  - Actions and Operations
+  - Subject-Resource-Action Model
+  - Deny by Default
+  - Least Privilege
+  - Need to Know
+  - Every-Request Authorization
+  - Server-Side Enforcement
+- level1: RBAC
+  level2:
+  - Role-Based Access Control
+  - Role Assignment
+  - Permission Assignment
+  - Role Hierarchy
+  - Static Separation of Duties
+  - Dynamic Separation of Duties
+  - Default Roles
+  - Privileged Roles
+  - Temporary Roles
+  - Role Explosion
+  - Role Reviews
+  - Role Mining
+  - RBAC in Applications
+- level1: ABAC and Policies
+  level2:
+  - Attribute-Based Access Control
+  - Subject Attributes
+  - Resource Attributes
+  - Action Attributes
+  - Environment Attributes
+  - Policy Conditions
+  - Policy Combination
+  - Policy Conflicts
+  - Policy Evaluation
+  - Policy Versioning
+  - Policy Decision Point
+  - Policy Enforcement Point
+  - ABAC and Context
+- level1: ReBAC and Ownership
+  level2:
+  - Relationship-Based Access Control
+  - Subject-Resource Relationships
+  - Resource Owner
+  - Organization Membership
+  - Team Membership
+  - Parent-Child Resources
+  - Delegated Access
+  - Shared Resources
+  - Inherited Permissions
+  - Revoking Delegated Access
+  - Direct Object Authorization
+  - ReBAC and Multi-Tenancy
+- level1: Access Control Models
+  level2:
+  - ACL
+  - Capabilities
+  - Policy Lists
+  - Centralized Authorization
+  - Distributed Authorization
+  - Coarse-Grained Access
+  - Fine-Grained Access
+  - Field-Level Access
+  - Row-Level Access
+  - Object-Level Access
+  - Function-Level Access
+  - Network-Level Access
+  - Defense in Depth for Authorization
+- level1: Identity Attributes
+  level2:
+  - Stable Subject Identifiers
+  - Display Name
+  - Email Attribute
+  - Group Attribute
+  - Role Attribute
+  - Tenant Attribute
+  - Department Attribute
+  - Assurance Attribute
+  - Credential Status
+  - Attribute Sources
+  - Attribute Authority
+  - Attribute Freshness
+  - Attribute Conflicts
+  - Attribute Privacy
+- level1: Directories and Identity Stores
+  level2:
+  - Identity Stores
+  - User Directories
+  - Group Directories
+  - LDAP Directories
+  - Database Identity Stores
+  - External Directories
+  - Directory Schemas
+  - Unique Identifiers
+  - Directory Synchronization
+  - Read Replicas
+  - Identity Store Backups
+  - Identity Store Availability
+  - Identity Store Access Control
+- level1: Provisioning and Deprovisioning
+  level2:
+  - Joiner Process
+  - Mover Process
+  - Leaver Process
+  - Manual Provisioning
+  - Automated Provisioning
+  - Just-in-Time Provisioning
+  - Just-in-Time Deprovisioning
+  - Account Disabling on Exit
+  - Role Change Propagation
+  - Provisioning Failures
+  - Reconciliation
+  - Approval Workflows
+  - Provisioning Audits
+- level1: Identity Governance
+  level2:
+  - What Is Identity Governance
+  - Access Requests
+  - Access Approvals
+  - Access Reviews
+  - Access Certification
+  - Entitlement Catalogs
+  - Segregation of Duties
+  - Privileged Access Reviews
+  - Inactive Access Reviews
+  - Exception Management
+  - Governance Evidence
+  - Owner Accountability
+  - Periodic Recertification
+- level1: Federation Fundamentals
+  level2:
+  - What Is Identity Federation
+  - Identity Provider
+  - Relying Party
+  - Service Provider
+  - Federation Assertions
+  - Federation Protocols
+  - Trust Relationships
+  - Federation Metadata
+  - Single Sign-On
+  - Single Logout
+  - Attribute Release
+  - Federation Assurance
+  - Federation Failures
+- level1: OAuth and OIDC Overview
+  level2:
+  - What Is OAuth 2.0
+  - What Is OpenID Connect
+  - Resource Owner
+  - Client
+  - Authorization Server
+  - Resource Server
+  - Authorization Code
+  - Access Token
+  - ID Token
+  - Refresh Token
+  - Scope
+  - Claims
+  - PKCE
+  - Nonce
+  - State Parameter
+- level1: SAML and Assertions
+  level2:
+  - What Is SAML
+  - SAML Identity Provider
+  - SAML Service Provider
+  - SAML Assertions
+  - Authentication Statement
+  - Attribute Statement
+  - NameID
+  - Metadata Exchange
+  - Assertion Signatures
+  - Audience Restriction
+  - Assertion Lifetime
+  - Replay Protection
+  - Single Logout
+- level1: Tokens and Claims
+  level2:
+  - What Is a Token
+  - Opaque Tokens
+  - Self-Contained Tokens
+  - Token Issuer
+  - Token Audience
+  - Token Subject
+  - Token Scope
+  - Token Roles
+  - Token Expiration
+  - Token Revocation
+  - Token Introspection
+  - Token Replay
+  - Claim Validation
+  - Never Trust Unverified Claims
+- level1: Workload Identity
+  level2:
+  - What Is Workload Identity
+  - Service Identity
+  - Machine Identity
+  - Application Identity
+  - Pod Identity
+  - Cloud Workload Identity
+  - Service-to-Service Authentication
+  - Short-Lived Credentials
+  - Identity Attestation
+  - Workload Identity Federation
+  - Identity Rotation
+  - Workload Decommissioning
+  - Human Identity vs. Workload Identity
+- level1: Service Accounts
+  level2:
+  - What Is a Service Account
+  - Service Account Ownership
+  - Service Account Scope
+  - Service Account Credentials
+  - Non-Interactive Authentication
+  - Service Account Rotation
+  - Disabling Service Accounts
+  - Shared Service Accounts
+  - Service Account Privileges
+  - Service Account Auditing
+  - Machine-to-Machine Access
+  - Break-Glass Service Accounts
+- level1: Privileged Access
+  level2:
+  - What Is Privileged Access
+  - Privileged Accounts
+  - Privileged Roles
+  - Just-in-Time Privilege
+  - Just-Enough Administration
+  - Privilege Elevation
+  - Approval Before Elevation
+  - Session Recording
+  - Privileged Credential Vaults
+  - Emergency Access
+  - Privilege Reviews
+  - Admin Action Auditing
+  - Separating Admin and User Accounts
+- level1: Multi-Tenant IAM
+  level2:
+  - Tenant Isolation
+  - Tenant Identifiers
+  - Tenant Membership
+  - Tenant Administrators
+  - Cross-Tenant Access
+  - Tenant-Scoped Roles
+  - Tenant-Scoped Policies
+  - Tenant-Scoped Tokens
+  - Tenant Data Boundaries
+  - Tenant Onboarding
+  - Tenant Offboarding
+  - Tenant Migration
+  - Testing Cross-Tenant Access
+- level1: Zero Trust and IAM
+  level2:
+  - Zero Trust Identity Principles
+  - Never Trust, Always Verify
+  - Continuous Verification
+  - Explicit Identity Context
+  - Device Context
+  - Network Context
+  - Risk Context
+  - Least Privilege Access
+  - Micro-Perimeters
+  - Policy Enforcement Near Resources
+  - Identity Signals
+  - Continuous Access Evaluation
+- level1: IAM Security Controls
+  level2:
+  - Deny by Default
+  - Least Privilege
+  - Separation of Duties
+  - Defense in Depth
+  - Strong Authentication
+  - Short-Lived Credentials
+  - Credential Rotation
+  - Authorization on Every Request
+  - Auditing Security Events
+  - Rate-Limiting Authentication
+  - Protecting Recovery Flows
+  - Fail Closed
+  - Secure Defaults
+- level1: IAM Logging and Auditing
+  level2:
+  - Login Success
+  - Login Failure
+  - MFA Events
+  - Password Changes
+  - Password Resets
+  - Role Assignments
+  - Permission Changes
+  - Privilege Elevation
+  - Token Issuance
+  - Token Revocation
+  - Account Disabling
+  - Federation Failures
+  - Authorization Denials
+  - Audit Integrity
+  - Audit Retention
+- level1: IAM Observability
+  level2:
+  - Authentication Rate
+  - Authentication Failure Rate
+  - MFA Challenge Rate
+  - Account Lockout Rate
+  - Authorization Denial Rate
+  - Privilege Elevation Count
+  - Token Issuance Latency
+  - Directory Latency
+  - Provisioning Backlog
+  - Federation Error Rate
+  - Identity Store Health
+  - Anomaly-Based Alerts
+  - Correlation IDs in IAM
+- level1: Privacy and Identity
+  level2:
+  - Data Minimization
+  - Identity Attribute Minimization
+  - Purpose Limitation
+  - Attribute Consent
+  - Attribute Release Policies
+  - PII in Tokens
+  - PII in Logs
+  - Identity Proofing Privacy
+  - Account Deletion
+  - Identity Retention
+  - Pseudonymous Identifiers
+  - Cross-Border Identity Data
+  - Privacy Audits
+- level1: IAM Architecture
+  level2:
+  - Centralized IAM
+  - Decentralized IAM
+  - Identity Plane
+  - Policy Plane
+  - Application Plane
+  - Authentication Boundary
+  - Authorization Boundary
+  - Token Trust Boundary
+  - Directory Boundary
+  - Federation Boundary
+  - IAM Failure Domains
+  - IdP Availability
+  - Fallback When IAM Is Unavailable
+- level1: IAM Testing
+  level2:
+  - Authentication Tests
+  - MFA Tests
+  - Session Tests
+  - Authorization Matrix Tests
+  - Object-Level Authorization Tests
+  - Role Escalation Tests
+  - Tenant Isolation Tests
+  - Token Validation Tests
+  - Token Replay Tests
+  - Federation Assertion Tests
+  - Provisioning Tests
+  - Deprovisioning Tests
+  - Recovery Flow Tests
+  - Audit Event Tests
+- level1: Standards and Assurance
+  level2:
+  - NIST SP 800-63
+  - Identity Assurance Level
+  - Authentication Assurance Level
+  - Federation Assurance Level
+  - OWASP Authentication Cheat Sheet
+  - OWASP Authorization Cheat Sheet
+  - OWASP Session Management Cheat Sheet
+  - ASVS Authentication
+  - ASVS Access Control
+  - ASVS Session Management
+  - Security Control Mapping
+  - Risk-Based IAM Assurance
+- level1: Capstone Practice
+  level2:
+  - Design an Application Identity Model
+  - Design the User Lifecycle
+  - Design the Authentication Flow
+  - Design MFA Recovery
+  - Design an Authorization Matrix
+  - Design RBAC for Admins
+  - Design Tenant-Based ABAC
+  - Design Service Accounts
+  - Design the SSO Boundary
+  - Design Token Validation
+  - Design Access Reviews
+  - Design an IAM Audit Dashboard
+  - Simulate User Offboarding
+  - Production IAM Readiness Checklist

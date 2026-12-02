@@ -1,0 +1,510 @@
+menu:
+- level1: ORM Foundations
+  level2:
+  - What ORM Is and What Problems It Solves
+  - Object Model vs. Relational Data Model
+  - Entities, Value Objects, DTOs, and Table Rows
+  - JPA as a Specification and Role of Jakarta Persistence
+  - JPA vs. Hibernate vs. JDBC vs. Spring Data JPA
+  - Flow from Object Changes to SQL and Transactions
+  - Prerequisite Java, SQL, and Transaction Knowledge
+  - Evaluating ORM Benefits, Costs, and Limitations
+  - When to Use JPA, JDBC, or a Hybrid Approach
+  - Core Terminology and JPA Learning Roadmap
+- level1: JPA Architecture
+  level2:
+  - Roles of Persistence, EntityManagerFactory, and EntityManager
+  - Role of the Persistence Provider in Implementing the Specification
+  - Relationship Between Persistence Unit, DataSource, and Entity Model
+  - Persistence Context and the Unit of Work Pattern
+  - Entity Management vs. JDBC Connection Management
+  - Application-Managed vs. Container-Managed Persistence
+  - Resource-Local vs. JTA Transactions in JPA Architecture
+  - Standard JPA Scope vs. Provider Extensions
+  - Checking Specification Versions and Runtime Support
+  - Responsibility Boundaries Between JPA and the Database
+- level1: Persistence Unit
+  level2:
+  - Designing a Persistence Unit for a Data Model
+  - Structure and Role of persistence.xml
+  - Declaring Entity Classes, Mapping Files, and DataSources
+  - Bootstrapping EntityManagerFactory in Java SE
+  - Creating and Closing Application-Managed EntityManager
+  - Injecting EntityManager with PersistenceContext in Managed Environments
+  - Transaction-Scoped vs. Extended Persistence Context
+  - Choosing Between RESOURCE_LOCAL and JTA Transaction Types
+  - Standard Configuration Properties vs. Provider-Specific Properties
+  - Managing Multiple Persistence Units in One Application
+  - Lifecycle Management and Thread-Safety Limits of EntityManager
+- level1: Entities and Identity
+  level2:
+  - Requirements for a Class to Be an Entity
+  - Role of Entity, Table, and Entity Name
+  - No-Arg Constructor and Entity Instantiation
+  - Field Access vs. Property Access
+  - Configuring Consistent Access Type Across the Mapping Model
+  - Java Identity, Entity Identity, and Primary Keys
+  - Designing equals and hashCode Around Identifier Lifecycle
+  - Avoiding Lazy Associations in equals, hashCode, and toString
+  - Handling Entities in Sets When Keys Are Generated After Creation
+  - Entity Class Constraints and Immutability Considerations Across Versions
+  - Entity Mapping vs. Java Record DTO Mapping
+- level1: Attribute Mapping
+  level2:
+  - Mapping Basic Attributes with Basic and Column
+  - Declaring Column Names, Nullability, and Mapping Attributes
+  - insertable and updatable vs. Actual Database Constraints
+  - Non-Persistent Fields with Transient Annotation vs. transient Keyword
+  - Mapping Integers, Decimals, Precision, and Scale
+  - Mapping Strings, Unicode, and Length Limits
+  - Mapping Enums by Name or Ordinal
+  - Mapping Binary Data and Large Objects with Lob
+  - Mapping Date and Time with Java and SQL Semantics
+  - Working with Legacy Date Types and Temporal When Needed
+  - Evaluating Custom Types Beyond Standard Mapping
+  - Mapping an Entity Across Multiple Tables with SecondaryTable
+- level1: Value Types and Embeddables
+  level2:
+  - Designing Meaningful Domain Value Objects
+  - Embedding Value Objects with Embeddable and Embedded
+  - Multiple Embeddings of the Same Type with AttributeOverride
+  - Overriding Association Mappings in Embeddables
+  - Embeddable Value Objects vs. Entities with Independent Identity
+  - Mapping Nested Embeddable Structures
+  - Representing Null in Multi-Attribute Embeddables
+  - Converting Attribute Values with AttributeConverter
+  - Applying Explicit vs. Auto-Apply Converters
+  - Assessing Compatibility When Conversion Rules Change
+  - Converter Limitations with IDs, Versions, and Special Mappings
+- level1: Primary Keys and Generation Strategies
+  level2:
+  - Choosing Between Natural Keys and Surrogate Keys
+  - Mapping a Simple Primary Key with Id
+  - Using Application-Assigned Keys Before Persist
+  - Role of GeneratedValue and the AUTO Strategy
+  - IDENTITY Generation and Its Impact on Insert Timing
+  - SEQUENCE Generation and Configuring SequenceGenerator
+  - TABLE Generation and Configuring TableGenerator
+  - UUID Generation Across Jakarta Persistence Versions
+  - Verifying Strategy Support by Database and Provider
+  - Assigned Keys vs. Committed Data
+  - Handling Sequence Gaps and Business Expectations for Identifiers
+- level1: Composite Keys
+  level2:
+  - When Composite Primary Keys Are Needed
+  - Mapping Composite Keys with EmbeddedId
+  - Mapping Composite Keys with IdClass
+  - Designing equals and hashCode for Key Classes
+  - Correspondence Rules Between Key Classes and Entity Attributes
+  - Mapping Multi-Column Foreign Keys with JoinColumns
+  - Derived Identifiers from Related Entities
+  - Using MapsId for Shared or Partially Derived Keys
+  - Querying by Composite Key Components
+  - Maintenance Cost When Natural Key Components Change
+- level1: Entity Associations
+  level2:
+  - Translating Domain Relationships into Entity Associations
+  - Unidirectional vs. Bidirectional Associations
+  - Owning Side of an Association and Role of mappedBy
+  - Relationship Between Foreign Keys, JoinColumn, and Join Tables
+  - Association Optionality vs. Database NOT NULL Constraints
+  - Synchronizing Both Sides with Domain Helper Methods
+  - Association Changes vs. Entity Lifecycle Changes
+  - Designing Aggregate Boundaries Instead of Linking Everything
+  - Fetching Associations vs. Cascading Operations
+  - Verifying Association Models with SQL and Real Data
+- level1: One-to-One Associations
+  level2:
+  - Mapping One-to-One with a Unique Foreign Key
+  - Choosing the Owning Side in Bidirectional One-to-One
+  - Mapping One-to-One with a Shared Primary Key
+  - Using MapsId for Parent and Extension Entities
+  - Handling Optional One-to-One and Missing Targets
+  - Evaluating One-to-One Fetching Across Spec and Providers
+  - Updating or Replacing Related Entities on the Owning Side
+  - Choosing Between One-to-One, Embeddable, or Single Entity
+- level1: One-to-Many Associations
+  level2:
+  - Mapping ManyToOne on the Foreign Key Side
+  - Mapping Bidirectional OneToMany with mappedBy
+  - Unidirectional OneToMany via Foreign Key Column or Join Table
+  - Adding and Removing Elements While Keeping Both Sides in Sync
+  - Re-Parenting Child Entities Safely
+  - Unlinking, Nullifying Foreign Keys, and Deleting Child Rows
+  - Managing Large Child Collections Without Loading Everything
+  - Update Ordering and Foreign Key Constraints
+  - Preventing Infinite Recursion in Bidirectional Graphs
+  - Testing Save, Re-Parent, and Delete Operations
+- level1: Many-to-Many Associations
+  level2:
+  - Mapping ManyToMany with JoinTable
+  - Choosing the Owning Side and Synchronizing Link Collections
+  - Designing Keys and Unique Constraints for Join Tables
+  - Adding and Removing Links Without Deleting Target Entities
+  - Risks of Cascading REMOVE in Many-to-Many Associations
+  - When to Promote a Join Table to an Explicit Entity
+  - Mapping Associations with Attributes (Quantity, Status, Timestamp)
+  - Cost of Loading and Updating Large Many-to-Many Collections
+- level1: Collections and Maps
+  level2:
+  - Entity Collections vs. Value Collections
+  - Mapping Basic Values with ElementCollection
+  - Mapping Embeddable Collections with CollectionTable
+  - Choosing List, Set, Collection, or Map by Data Semantics
+  - Query Ordering with OrderBy vs. Persistent Index with OrderColumn
+  - Handling Duplicates and Impact of equals and hashCode
+  - Mapping Map Keys from Target Entity Attributes
+  - Mapping Map Key Columns and Entity Map Keys
+  - Overriding Embeddable Key and Value Attributes in Maps
+  - Collection Change Tracking and SQL Update Costs
+  - Preserving Managed Collection Wrappers on Tracked Entities
+- level1: Inheritance Mapping
+  level2:
+  - Java Inheritance vs. Relational Storage Inheritance
+  - Reusing Mappings with MappedSuperclass
+  - Mapping Hierarchies with SINGLE_TABLE
+  - Mapping Hierarchies with JOINED
+  - Mapping Hierarchies with TABLE_PER_CLASS
+  - Role of Discriminator Column and Discriminator Values
+  - Polymorphic Queries and Returned Entity Scope
+  - Identifier and Mapping Constraints in Inheritance Hierarchies
+  - Evaluating Column Nullability, Joins, and Query Costs
+  - Choosing Inheritance vs. Composition Based on Domain Needs
+- level1: Persistence Context
+  level2:
+  - Guaranteed Identity Uniqueness Within a Persistence Context
+  - Relationship Between EntityManager and Managed Entities
+  - In-Memory State vs. Database State
+  - Loading with find and Behavior for Already-Managed Entities
+  - Obtaining Proxies with getReference and Deferred Loading
+  - Checking Managed State with contains
+  - Detaching Single Entities with detach and All with clear
+  - Reloading with refresh and Impact on Unflushed Changes
+  - Persistence Context Scope vs. Transaction Scope
+  - Handling Long-Lived Contexts and Stale Data
+  - Checking Load State with PersistenceUnitUtil and PersistenceUtil
+- level1: Entity Lifecycle
+  level2:
+  - New, Managed, Detached, and Removed Entity States
+  - Persisting New Entities with persist
+  - Automatic Dirty Checking on Managed Entities
+  - Marking Entities for Deletion with remove
+  - Reattaching Detached State with merge
+  - Source Instance vs. Returned Managed Instance from merge
+  - Handling References to Unsaved Transient Entities
+  - Updating Managed Entities vs. Merging Detached Graphs
+  - Handling Removed or Missing Database Entities
+  - Effects of Commit, Rollback, and Context Close on Lifecycle
+  - Designing Domain Methods Around Actual Entity States
+- level1: Synchronization and Flushing
+  level2:
+  - Dirty Checking and Database Synchronization Mechanism
+  - persist vs. flush vs. commit
+  - When Providers Execute SQL Before Commit
+  - Role of FlushModeType.AUTO and FlushModeType.COMMIT
+  - How Queries Trigger Synchronization
+  - Explicit Flushing to Surface Errors Early
+  - Method Call Order vs. Actual SQL Execution Order
+  - Impact of Key Generation Strategy on Write Timing
+  - Handling Constraint Violations During Flush
+  - Coordinating flush and clear for Batch Processing
+  - Verifying Synchronized Data Beyond the Current Context
+- level1: Transactions
+  level2:
+  - Transaction Boundaries and Business Correctness
+  - Controlling Local Transactions with EntityTransaction
+  - Coordinating begin, commit, and rollback with Error Handling
+  - Checking Transaction Status and the rollback-only Flag
+  - Active Transaction vs. Active Persistence Context
+  - Joining a JTA Transaction with joinTransaction
+  - Synchronized vs. Unsynchronized Contexts with JTA
+  - Transaction Ownership in Application vs. Container Environments
+  - Handling In-Memory Entities After Rollback
+  - Avoiding External Calls While Holding Database Transactions
+  - JPA Guarantees vs. Database Isolation Levels
+  - Designing a Single Transaction per Business Use Case
+- level1: Cascade and orphanRemoval
+  level2:
+  - Role of Cascade in Propagating Lifecycle Operations
+  - Applying PERSIST to Graphs with New Entities
+  - Applying MERGE When Reattaching Detached Graphs
+  - Applying REMOVE Along Ownership Boundaries
+  - Role of REFRESH and DETACH Propagation
+  - Evaluating Scope and Risks of CascadeType.ALL
+  - JPA Cascade vs. Database ON DELETE CASCADE
+  - Role of orphanRemoval in Owned Associations
+  - Removing from Collection vs. Calling EntityManager.remove
+  - Coordinating orphanRemoval with Owning Side and Foreign Keys
+  - Testing Shared Graphs to Prevent Accidental Deletions
+- level1: JPQL Fundamentals
+  level2:
+  - Querying Entities and Attributes Instead of Tables and Columns
+  - Creating Query and TypedQuery via EntityManager
+  - Selecting Entities, Attributes, and Multiple Expressions
+  - Binding Named and Positional Parameters
+  - Filtering with Comparison, Logical, and NULL Operators
+  - Using LIKE, BETWEEN, and IN in JPQL Semantics
+  - Sorting Results and Tie-Breaking
+  - Explicit Joins and Path Navigation
+  - INNER JOIN vs. LEFT JOIN in Object Queries
+  - Fetching Lists, Single Results, and Handling Empty or Multi-Match Errors
+  - Declaring Named Queries for Management and Reuse
+  - Applying Query Hints and Verifying Support
+  - Streaming Results with getResultStream and Resource Cleanup
+- level1: Advanced JPQL
+  level2:
+  - Aggregating Data with COUNT, SUM, AVG, MIN, and MAX
+  - Grouping and Filtering Groups with GROUP BY and HAVING
+  - Handling DISTINCT for Entities and Scalar Values
+  - Writing Subqueries Within Standard JPQL
+  - Correlating Subqueries with Outer Query State
+  - Testing Associations with EXISTS, MEMBER OF, and IS EMPTY
+  - Using SIZE, INDEX, and Collection Expressions
+  - Conditional Expressions with CASE, COALESCE, and NULLIF
+  - String, Numeric, and Date/Time Functions by Spec Version
+  - Polymorphic Queries with TYPE and TREAT
+  - Calling Database Functions with FUNCTION and Portability Trade-Offs
+  - Direct DTO Projection with Constructor Expressions
+- level1: Criteria API
+  level2:
+  - When to Build Dynamic Queries with Criteria API
+  - Roles of CriteriaBuilder, CriteriaQuery, and Root
+  - Navigating Attributes with Path and Typed Metamodel
+  - Combining Predicates for Optional Search Filters
+  - Using ParameterExpression to Separate Structure and Values
+  - Designing Joins and Fetches in the Query Tree
+  - Selecting Entities, DTOs, Aggregates, and Tuples
+  - Grouping, Having, and Ordering Results
+  - Building Subqueries and Correlated Subqueries
+  - Using Conditional Expressions and Functions in Criteria
+  - Managing the Static Metamodel in the Build Pipeline
+  - Verifying Generated SQL from Criteria Queries
+- level1: Native SQL
+  level2:
+  - When to Use Native SQL Queries Through JPA
+  - Creating and Executing Parameterized Native Queries
+  - Reading Scalar Values and Object[] Rows
+  - Mapping Native Queries to Entities with Required Columns
+  - Mapping Complex Results with SqlResultSetMapping
+  - Using EntityResult, FieldResult, and ColumnResult
+  - Mapping DTOs with ConstructorResult
+  - Managed Entity Results vs. Unmanaged Projections
+  - Managing Named Native Queries and Vendor-Specific SQL
+  - Interaction Between Native Queries, Flushing, and Context State
+  - Evaluating Portability and Avoiding Accidental Provider Coupling
+- level1: Stored Procedures
+  level2:
+  - Role of StoredProcedureQuery in JPA
+  - Declaring and Creating Stored Procedure Queries
+  - Registering IN, OUT, and INOUT Parameters
+  - Setting Parameters and Reading Output Values
+  - Handling Multiple Result Sets and Update Counts
+  - Working with REF_CURSOR Where Supported
+  - Mapping Procedure Results to Entities or Unmanaged Data
+  - Coordinating Procedures with Active Transactions
+  - Refreshing Context When Procedures Mutate Managed Data
+  - Portability Limits of Stored Procedure Calls
+- level1: Bulk Update and Delete Queries
+  level2:
+  - Bulk Updates with JPQL UPDATE
+  - Bulk Deletes with JPQL DELETE
+  - Reading Affected Row Counts from executeUpdate
+  - Bulk Modifications with CriteriaUpdate and CriteriaDelete
+  - Bulk Modifications vs. Managed Entity Updates
+  - Handling Stale Context Entities After Bulk Operations
+  - Impact on Callbacks, Cascades, and Optimistic Versioning
+  - Explicit Version Checks in Bulk Updates for Concurrency Control
+  - Coordinating flush and clear Around Bulk Queries
+  - Validating Target Scope Before Large Updates or Deletes
+- level1: Fetching Plans
+  level2:
+  - Eager vs. Lazy Fetching at the Mapping Level
+  - Default Fetch Types per Association by Specification
+  - EAGER Requirement vs. LAZY Hint in the Specification
+  - Impact of Attribute Access Timing on Data Loading
+  - Accessing Uninitialized Associations After Context Close
+  - Identifying N+1 Queries from Object Graph Traversal
+  - Intentional Eager Loading with JOIN FETCH
+  - Building Entity Graphs and Subgraphs per Use Case
+  - Fetch Graph vs. Load Graph Semantics
+  - Fetch Plan vs. Actual Executed SQL Statements
+  - Avoiding Cartesian Products from Multiple Collection Fetches
+  - Designing Fetch Boundaries Before Mapping to DTOs
+- level1: DTO Projections and Pagination
+  level2:
+  - Choosing Entities vs. DTOs Based on Read Intent
+  - Designing DTOs Free of Persistence Context Tracking
+  - Reading Multi-Column Results with Typed Tuple Projections
+  - Offset Pagination with setFirstResult and setMaxResults
+  - Designing Deterministic Ordering with Unique Tie-Breakers
+  - Separating Count Queries from Page Content Queries
+  - Evaluating Pagination with JOIN and DISTINCT
+  - Avoiding Broken Pagination with Collection Fetch Joins
+  - Designing Keyset Pagination in JPQL or Criteria
+  - Avoiding Returning Entity Graphs Directly Across API Boundaries
+- level1: Optimistic Locking
+  level2:
+  - Lost Update Problem Under Concurrent Transactions
+  - Mapping Version Attributes with Version
+  - Allowed Version Attribute Types by Spec Version
+  - Version Checking on Entity Updates and Deletes
+  - Using OPTIMISTIC and OPTIMISTIC_FORCE_INCREMENT
+  - Detecting Conflicts When Merging Detached Entities
+  - When Optimistic Lock Failures Surface
+  - Handling OptimisticLockException and Transaction State
+  - Retrying Safely with a Fresh Transaction and Context
+  - Propagating Version Tokens Across API Boundaries
+  - Testing Concurrent Updates Across Two Transactions
+- level1: Pessimistic Locking
+  level2:
+  - When Database Row Locking Is Required
+  - Acquiring Locks via find, lock, and Query Lock Modes
+  - PESSIMISTIC_READ vs. PESSIMISTIC_WRITE vs. PESSIMISTIC_FORCE_INCREMENT
+  - Transaction Scope Required to Hold Locks
+  - Lock Scope Across Entities and Related Tables
+  - Configuring Lock Timeout Hints and Verifying Support
+  - LockTimeoutException vs. PessimisticLockException
+  - Reducing Deadlocks via Consistent Lock Ordering
+  - Combining Pessimistic Locks with Business Invariant Checks
+  - Verifying Locking Behavior on the Target Database
+- level1: Caching
+  level2:
+  - Entity Caching Scope Within the Persistence Context
+  - First-Level Cache vs. Shared Second-Level Cache
+  - Evaluating Shared Cache Support by Provider
+  - Configuring SharedCacheMode and Cacheable
+  - Controlling Cache Behavior with CacheRetrieveMode and CacheStoreMode
+  - Evicting Cached Data via the EntityManagerFactory Cache API
+  - Handling Stale Cache When External Processes Modify Data
+  - Entity Cache vs. Query Result Cache
+  - Interaction Between Cache, Transactions, and Isolation Levels
+  - Verifying Cache Behavior via Results and Executed Queries
+- level1: Lifecycle Events and Callbacks
+  level2:
+  - Role of Lifecycle Callbacks and Entity Listeners
+  - Pre/Post Callbacks for Persist, Update, and Remove
+  - Handling PostLoad Events After Entity Loading
+  - Registering Dedicated and Default Entity Listeners
+  - Callback Inheritance, Exclusion, and Execution Order
+  - Specification Limits on Operations Inside Callbacks
+  - Post-Operation Callbacks vs. Post-Commit Domain Events
+  - Managing Audit Timestamps and Metadata Testably
+  - Avoiding Hidden Business Side Effects in Callbacks
+- level1: Data Validation
+  level2:
+  - Object Validation, Business Rules, and Database Constraints
+  - Integrating Bean Validation with the JPA Lifecycle
+  - Configuring Validation Groups for Persist, Update, and Remove
+  - Column nullable vs. Bean Validation Constraints
+  - Validating Associations and Object Graphs Before Saving
+  - Handling Validation Failures and Transaction Rollback State
+  - Pre-Write Uniqueness Checks vs. Database UNIQUE Constraints
+  - Ensuring Data Integrity When Updated Outside JPA
+  - Testing Validation Together with Actual Flush Timing
+- level1: Metamodel and Schema
+  level2:
+  - Inspecting the Mapping Model via Metamodel API
+  - Entity, MappedSuperclass, and Embeddable Types in Metamodel
+  - Querying Basic, Singular, and Plural Attributes
+  - Choosing Annotations vs. orm.xml
+  - Overriding Mappings via XML and Managing Config Sources
+  - Impact of Table, Column, Catalog, and Schema Naming
+  - Declaring Unique Constraints and Indexes in Mappings
+  - Role of Standard Jakarta Persistence Schema Generation
+  - Test Schema Generation vs. Controlled Schema Migration
+  - Reconciling the Entity Model Against the Live Schema
+- level1: Errors and Recovery
+  level2:
+  - Classifying Query, Mapping, Constraint, and Transaction Errors
+  - Handling NoResultException and NonUniqueResultException
+  - Handling EntityNotFoundException for Broken References
+  - Handling EntityExistsException and Duplicate Identifiers
+  - Identifying Errors Requiring an Active Transaction
+  - Checking rollback-only Status After Exceptions
+  - Inspecting Provider and Driver Root Causes Cleanly
+  - Never Reusing a Failed Persistence Context
+  - Handling Indeterminate Commit Outcomes on Connection Loss
+  - Designing Idempotent Retries Around Business State
+- level1: Performance
+  level2:
+  - Measuring Query Count, Query Latency, and Loaded Entities
+  - SQL Bottlenecks vs. Fetch Plans vs. Entity Tracking Overhead
+  - Eliminating N+1 with Use-Case-Specific Fetch Plans
+  - Avoiding Row Multiplication from Multiple Collection Fetches
+  - Choosing Projections and Aggregate Queries for Reporting
+  - Persistence Context Size and Dirty-Checking Overhead
+  - Processing Large Batches with Periodic flush and clear
+  - Provider Write Batching vs. JPA Specification Guarantees
+  - Impact of ID Generation Strategy on Write Throughput
+  - Aligning Database Indexes with Actual JPQL Predicates
+  - Portable Optimizations vs. Provider-Specific Tuning
+  - Benchmarking on Representative Data and Target Databases
+  - Result Streaming APIs vs. Actual Provider Fetch Behavior
+- level1: Data Security
+  level2:
+  - Parameterizing JPQL and Native SQL to Prevent Injection
+  - Allowlisting Dynamic Filter and Sort Fields
+  - Enforcing Authorization and Ownership Filters in Every Query
+  - Boundary Validation vs. Database-Level Constraints
+  - Preventing Mass Assignment When Merging Input into Entities
+  - Using DTOs for Input Payloads and Output Responses
+  - Securing Credentials and DataSource Configuration
+  - Minimizing Data Exposure in SQL Logs, Exceptions, and toString
+  - Bounding Timeouts and Limits on User-Driven Queries
+  - Evaluating Tenant Isolation in Shared-Schema Models
+- level1: Testing JPA
+  level2:
+  - Domain Logic Tests vs. JPA Mapping Tests
+  - Configuring Controlled Test Persistence Units and Schemas
+  - Testing persist, find, merge, remove, and Lifecycle States
+  - Using flush and clear to Verify Actual Database Persistence
+  - Testing Owning Sides, Cascades, and orphanRemoval
+  - Testing Composite Keys, Inheritance, and Embeddables
+  - Testing JPQL, Criteria, DTO Projections, and Native SQL
+  - Testing Commit, Rollback, and Post-Error Entity State
+  - Concurrency Testing with Independent EntityManagers
+  - Asserting Query Counts and Detecting N+1 Regressions
+  - Testing Constraints, NULLs, Precision, and Date/Time Types
+  - Using Real Databases in Containers for Parity
+  - Embedded Databases vs. Production Target Differences
+  - Compatibility Testing Across Providers and Spec Versions
+- level1: Repository Design
+  level2:
+  - Domain Repositories vs. Thin Table Wrappers
+  - Designing Query Methods Around Use Cases
+  - Choosing Between Returning Entities, DTOs, and Aggregates
+  - Placing Transaction Boundaries at the Application Service Layer
+  - Designing Update Flows Around Managed Entities
+  - Avoiding Bloating Association Graphs Just for Query Convenience
+  - Separating Complex Read Queries from Domain Mutations
+  - Isolating Provider Extensions and Vendor-Specific SQL
+  - Defining Contracts for Not-Found and Version Conflicts
+  - Keeping Domain Logic Decoupled from Persistence Resources
+- level1: Operations and Migration
+  level2:
+  - Managing Persistence Unit Config Across Environments
+  - Coordinating Entity Changes with Planned Schema Migrations
+  - Migrating Data Alongside Type and Association Changes
+  - Verifying Compatibility During Rolling Multi-Version Deploys
+  - Monitoring Connection Pools, Transaction Duration, and Slow Queries
+  - Tracking Lock Errors, Timeouts, and Synchronization Failures
+  - Managing Caches During Deploys or External Data Edits
+  - Testing Resilience to Database Connection Interruptions
+  - Planning Provider and Jakarta Persistence Upgrades
+  - Verifying SQL, Schema, and Data After Infrastructure Changes
+- level1: Capstone Practice
+  level2:
+  - Designing Customer, Order, OrderLine, and Product Models
+  - Mapping Generated Keys, Value Types, and Constrained Associations
+  - Implementing Order Creation in a Single Transaction
+  - Updating Managed Entities and Observing SQL Flush Timing
+  - Demonstrating persist vs. merge with Detached Entities
+  - Managing Child Entities with Scoped Cascade and orphanRemoval
+  - Building Dynamic Search with JPQL and Criteria API
+  - Returning Paginated DTOs Without Over-Fetching Entity Graphs
+  - Detecting and Fixing N+1 with Join Fetch or Entity Graphs
+  - Reproducing and Resolving Conflicts with Optimistic Locking
+  - Handling Resource Contention with Tested Pessimistic Locking
+  - Executing Bulk Updates and Resynchronizing the Persistence Context
+  - Comparing Plain JPA vs. Spring-Managed JPA Behavior
+  - Final Verification with SQL Logs, Transactions, and Correctness Tests

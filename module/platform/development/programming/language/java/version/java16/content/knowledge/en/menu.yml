@@ -1,0 +1,399 @@
+menu:
+- level1: Java 16 Orientation
+  level2:
+  - Stable Java 16 features that remain valuable in modern Java
+  - Reading JEPs, @since tags, and API specs to scope Java 16 accurately
+  - Distinguishing language versions, standard libraries, JVM, and JDK tools
+  - Choosing a supported JDK to study official Java 16 features
+  - Configuring javac --release 16 to check syntax, APIs, and target bytecode
+  - Aligning JDK versions across IDE, compiler, and runtime
+  - Distinguishing source, binary, and behavioral compatibility when upgrading JDKs
+  - Organizing examples and tests for records, pattern matching, and Stream APIs
+  - Reading compiler errors to catch APIs exceeding Java 16
+  - Defining acceptance criteria when adopting Java 16 features in applications
+- level1: Record Structure
+  level2:
+  - Records and the transparent data-carrier class model
+  - Declaring a record header, components, and component types
+  - Instantiating records and reading values via component-named accessors
+  - Members automatically generated from the record header
+  - Relationship between records, java.lang.Record, and final classes
+  - Private final fields and shallow immutability limits of records
+  - Component naming rules and names that conflict with Object methods
+  - Zero-component records and the meaning of a unit/empty value set
+  - Declaring generic records and type bounds on components
+  - Records implementing interfaces and fulfilling behavioral contracts
+  - Instance methods, static methods, and constants inside records
+  - Restrictions on additional instance fields and instance initializers
+  - Nested records and implicit static semantics
+  - Local records inside methods and variable capture limits
+  - Static members inside inner classes and declaring nested records
+  - Using javap to inspect components, constructors, and generated members
+- level1: Record Initialization
+  level2:
+  - The canonical constructor and matching component order
+  - Access level of the canonical constructor relative to the record
+  - Declaring an explicit canonical constructor and assigning all final fields
+  - Compact constructors and when the compiler assigns component fields
+  - Validating nulls, value ranges, and cross-component invariants
+  - Normalizing constructor arguments directly in a compact constructor
+  - Why component fields cannot be assigned directly inside a compact constructor
+  - Avoiding calling accessors before the compact constructor finishes
+  - Additional constructors and required delegation via this(...)
+  - Named static factory methods for domain-meaningful record creation
+  - Defensive copying of collections passed into constructors
+  - Copying arrays in constructors and accessors to protect internal state
+  - Choosing IllegalArgumentException vs. NullPointerException for input contracts
+  - Designing testable constructor validation messages
+  - Testing boundary values, invalid inputs, and normalized data
+  - Ensuring every construction path preserves record invariants
+- level1: Record Semantics
+  level2:
+  - Record equals and requiring the exact same record class
+  - Comparing reference components with Objects.equals semantics
+  - Comparing primitive components with NaN, +0.0, and -0.0
+  - Generated hashCode from components and algorithm dependency limits
+  - Auto-generated toString and the risk of exposing sensitive data
+  - Distinguishing value-based equality from record instance identity
+  - Why records still have object identity and are not automatically value-based classes
+  - Array components and the reference-equality pitfall
+  - How mutable components can alter equals and hashCode
+  - Conditions for using records as Map keys or Set elements
+  - Explicit accessors and preserving observable state rules
+  - Invariant of reconstructing a record from its own accessors
+  - Customizing equals and hashCode consistently when domain rules require it
+  - Customizing toString to redact data and avoiding treating it as a storage format
+  - Deep immutability, safe publication, and thread-safety limits of records
+  - Testing equality, hash collections, and external mutation
+- level1: Applying Records
+  level2:
+  - Choosing records for DTOs, query results, and value objects
+  - Choosing classes when mutable lifecycles, inheritance, or hidden state are needed
+  - Designing nested records for structured data
+  - Using records as composite keys for groupingBy and lookups
+  - Local records as intermediate carriers in Stream pipelines
+  - Using method references to accessors for sorting and mapping
+  - Updating records by creating new instances while preserving invariants
+  - Designing collection components with clear null and mutability contracts
+  - Mapping records at JSON boundaries and verifying library support
+  - Constructor-based binding and differences between record accessors and JavaBeans getters
+  - Limitations of records with inheritance proxies and mutable lifecycle entities
+  - Impact of renaming, changing types, or adding components on public APIs
+  - Migrating data classes to records and checking consumer compatibility
+  - Round-trip testing mappers while ensuring validation constructors run
+- level1: Record Metadata
+  level2:
+  - Identifying records via Class.isRecord
+  - Reading ordered components via Class.getRecordComponents
+  - RecordComponent.getName, getType, and getGenericType
+  - Retrieving accessors via RecordComponent.getAccessor and invoking via public APIs
+  - Locating the canonical constructor from component types
+  - Annotation target RECORD_COMPONENT and retention when reading metadata
+  - Annotation propagation to fields, accessors, and constructor parameters
+  - Distinguishing component annotations from type-use annotations
+  - Writing mappers using components and constructors instead of mutating final fields
+  - Testing metadata, annotations, and zero-component records
+- level1: Pattern Matching for instanceof
+  level2:
+  - Finalized type patterns in Java 16 and instanceof with a pattern variable
+  - Combining type check, cast, and variable declaration in one expression
+  - Static type of the target expression vs. type of the pattern variable
+  - Behavior when the target expression evaluates to null
+  - Matching against classes, interfaces, subtypes, and array references
+  - Restrictions when a pattern requires an invalid conversion
+  - Compile error when the target is already a subtype of the pattern type
+  - Patterns with generics and type erasure limitations
+  - Using pattern variables in explicit equals implementations on data classes
+  - Combining records with instanceof while accessing components via accessors
+  - Refactoring type-check chains while preserving order and behavior
+  - Testing matching types, non-matching types, and null inputs
+- level1: Pattern Variable Scoping
+  level2:
+  - Flow scoping and how the compiler proves a pattern matched
+  - Pattern variable scope across if and else branches
+  - Combining instanceof with && to inspect the narrowed variable
+  - Why || disallows variables not definitely assigned
+  - Negating patterns and writing guard clauses with return or throw
+  - Using pattern variables after branches that cannot complete normally
+  - Variable scope in ternary conditional expressions
+  - Pattern scope in loops and the effect of break statements
+  - Naming, redeclaring, and avoiding shadowing pattern variables
+  - Reassignable pattern variables and effectively final requirements for capture
+  - Avoiding repeated evaluation of target expressions with side effects
+  - Compile-time testing of boolean expressions after refactoring to patterns
+- level1: Stream.toList
+  level2:
+  - Stream.toList as a terminal operation added in Java 16
+  - Encounter order of the resulting list for ordered sources
+  - Unmodifiable contract and UnsupportedOperationException on modification
+  - Mutable elements inside an unmodifiable list can still be mutated
+  - Handling null elements with Stream.toList
+  - Comparing toList with Collectors.toList on mutability guarantees
+  - Comparing toList with Collectors.toUnmodifiableList on null handling
+  - Choosing Collectors.toCollection when a specific List type or mutability is needed
+  - Copying to an ArrayList when callers genuinely need a mutable list
+  - Generic type inference limits when assigning to a List of a supertype
+  - Using type witnesses and map() to express the exact output type
+  - Never depending on the concrete implementation class of the returned list
+  - Never relying on identity or using the returned list as a synchronization lock
+  - Materialization cost of collecting an entire Stream and dataset size limits
+  - Parallel pipelines and verifying encounter order of toList
+  - Distinguishing Stream completion from closing underlying I/O resources
+  - Migrating collect() to toList() after auditing all mutation call sites
+  - Testing empty lists, nulls, ordering, generic types, and immutability
+- level1: Stream.mapMulti
+  level2:
+  - mapMulti and transforming one element into zero, one, or many elements
+  - Roles of BiConsumer, mapper, and the downstream element consumer
+  - Emitting elements with consumer.accept and filtering by emitting nothing
+  - Choosing map, filter, flatMap, or mapMulti by output shape
+  - Using mapMulti when emitted counts are small and generation logic is imperative
+  - Using type witnesses to resolve result type inference
+  - Extracting mappers into method references with clear signatures
+  - Combining instanceof patterns with mapMulti for typed filtering and binding
+  - Flattening nested collections while preserving emission order per mapper
+  - mapMultiToInt and IntConsumer for primitive int results
+  - mapMultiToLong and LongConsumer for primitive long results
+  - mapMultiToDouble and DoubleConsumer for primitive double results
+  - IntStream.mapMulti and IntMapMultiConsumer
+  - LongStream.mapMulti and LongMapMultiConsumer
+  - DoubleStream.mapMulti and DoubleMapMultiConsumer
+  - Reducing boxing by choosing the matching primitive specialization
+  - Consumer lifetime limits and forbidding retaining it for async emission
+  - Stateless, non-interfering requirements and shared-state pitfalls in parallel streams
+  - Handling nulls, exceptions, and emitted element contracts
+  - Interaction with limit and findFirst when mappers emit multiple elements
+  - Resource management inside mappers vs. substreams in flatMap
+  - Measuring allocations and runtime before assuming mapMulti beats flatMap
+  - Testing emission counts, order, and pipeline equivalence
+- level1: Value-Based Classes
+  level2:
+  - JEP 390 and warnings against relying on identity for value-based classes
+  - Recognizing value-based classes via wrapper, Optional, and java.time API contracts
+  - Using equals instead of == when comparing object values
+  - Autoboxing, valueOf, and the pitfall of inferring equality from wrapper caches
+  - Why synchronizing on wrappers or value-based objects is unsafe
+  - Choosing a dedicated private lock object for synchronized state
+  - Avoiding identityHashCode and IdentityHashMap for value-semantic types
+  - Reading javac -Xlint:synchronization warnings and fixing lock design
+  - Distinguishing value-based classes from records and immutability traits
+  - Testing thread contention after migrating to private lock objects
+- level1: Proxy Default Methods
+  level2:
+  - InvocationHandler.invokeDefault and default method support since Java 16
+  - Call path from a dynamic proxy to InvocationHandler
+  - Detecting default methods via Method.isDefault
+  - Calling default methods via invokeDefault with proxy, method, and args
+  - Handling zero-arg, primitive, and return-value default methods
+  - Resolving default methods when a proxy implements multiple interfaces
+  - Inherited and overridden default methods and impact of interface changes
+  - Avoiding Method.invoke on the proxy causing infinite recursion into the handler
+  - Access checks, IllegalArgumentException, and target method exceptions
+  - Testing proxies mixing default methods and abstract methods
+- level1: Day Period Formatting
+  level2:
+  - Day periods and expressing time-of-day intervals by locale
+  - The DateTimeFormatter 'B' pattern letter added in Java 16
+  - Distinguishing day period 'B' from AM/PM marker 'a'
+  - Formatting LocalTime with an explicit Locale
+  - Width variants B, BBBB, and BBBBB in formatted text
+  - DateTimeFormatterBuilder.appendDayPeriodText and TextStyle
+  - Parsing times with day periods and the impact of ResolverStyle
+  - Midnight, noon, and locale-specific day-period boundaries
+  - Avoiding day-period strings as a stable data-interchange format
+  - Testing across multiple locales and CLDR data updates across JDKs
+- level1: Long Indices and Buffers
+  level2:
+  - Objects.checkIndex for long indices exceeding int range
+  - Objects.checkFromToIndex for long half-open intervals
+  - Objects.checkFromIndexSize for long with addition-overflow checking
+  - Negative inputs, zero length, and valid upper boundaries
+  - Return values of bounds checks and IndexOutOfBoundsException
+  - IndexOutOfBoundsException(long) and avoiding depending on message strings
+  - ByteBuffer.put(index, src, offset, length) added in Java 16
+  - Absolute bulk put and keeping source and destination positions unchanged
+  - Checking against buffer limit rather than only capacity
+  - Copying overlapping buffer regions and verifying contents
+  - Absolute bulk put on CharBuffer, ShortBuffer, and IntBuffer
+  - Absolute bulk put on LongBuffer, FloatBuffer, and DoubleBuffer
+  - Testing read-only buffers, invalid indices, empty ranges, and binary payloads
+- level1: Unix-Domain Sockets
+  level2:
+  - Unix-domain sockets in Java 16 for same-host inter-process communication
+  - Choosing Unix-domain sockets vs. TCP loopback by deployment needs
+  - StandardProtocolFamily.UNIX and operating system support
+  - UnixDomainSocketAddress.of with Path or String
+  - Socket paths, default filesystem requirements, and platform path length limits
+  - Opening ServerSocketChannel with protocol family UNIX
+  - Binding an address and accepting incoming connections
+  - Opening a UNIX SocketChannel and connecting to a local endpoint
+  - Reading and writing byte streams and designing message framing
+  - Handling partial reads, partial writes, and ByteBuffers in protocols
+  - Detecting EOF, closing connections, and handling abrupt peer disconnects
+  - Non-blocking connect and finishConnect when using a Selector
+  - Registering OP_ACCEPT, OP_READ, and OP_WRITE on UNIX channels
+  - Socket options via supportedOptions and legacy socket adapter limits
+  - Managing channels and selectors with try-with-resources
+  - Testing message exchange between two Java processes
+- level1: Socket Operations
+  level2:
+  - Socket directory permissions and OS user isolation
+  - Cleaning up socket pathnames on shutdown and handling stale socket files
+  - Avoiding deleting active endpoints when multiple processes start concurrently
+  - Designing application-level timeouts for unresponsive connections
+  - Bounding buffer sizes, message sizes, and validating incoming payloads
+  - Handling BindException, ConnectException, and filesystem permission errors
+  - Handling UnsupportedOperationException on unsupported runtimes or OSes
+  - Checking support and socket option differences between Windows and Linux
+  - Sharing sockets via container volumes and namespace boundaries
+  - Graceful shutdown and closing resources on termination signals
+  - Measuring latency, throughput, and copy counts under representative workloads
+  - Testing restarts, concurrent clients, and abruptly killed peers
+- level1: JDK Encapsulation
+  level2:
+  - Strong encapsulation by default since Java 16 and JEP 396
+  - Distinguishing public APIs, exported packages, and JDK internals
+  - Comparing Java 16 rules with strong encapsulation in modern JDKs
+  - Readability, exports, and opens in the Java Platform Module System
+  - Difference between normal access and deep reflection
+  - Roles of named modules, unnamed modules, and ALL-UNNAMED
+  - Recognizing IllegalAccessError and InaccessibleObjectException
+  - Reading stack traces to identify libraries relying on JDK internals
+  - Using jdeps --jdk-internals to find static dependencies on internal APIs
+  - Limits of jdeps with reflection, string configs, and dynamically generated classes
+  - Prioritizing library upgrades and migrating to supported public APIs
+  - Configuring narrow --add-exports when access to encapsulated APIs is required
+  - Configuring --add-opens for deep reflection on exact modules and packages
+  - Distinguishing compile-time vs. runtime effect of module access flags
+  - Declaring targeted exports and opens in application module-info.java
+  - Using trySetAccessible and handling denied access gracefully
+  - Synchronizing module flags across tests, IDEs, and packaged launchers
+  - Assessing security risks of opening packages broadly to all libraries
+  - Testing JDK upgrades while progressively tightening access exceptions
+  - Verifying the app runs purely on public APIs after removing unnecessary flags
+- level1: jpackage Basics
+  level2:
+  - jpackage finalized in Java 16 for self-contained runtime applications
+  - Distinguishing JARs, runtime images, application images, and native installers
+  - Inputs to jpackage and application build responsibilities prior to packaging
+  - Checking jpackage --version, --help, and available JDK options
+  - Preparing a clean input directory with only required JARs, dependencies, and resources
+  - Packaging classpath apps with --input, --main-jar, and --main-class
+  - Packaging modular apps with --module-path and --module
+  - Creating an application image with --type app-image to test the launcher
+  - Launcher, app directory, and runtime layout inside the image
+  - Setting --name, --app-version, --vendor, and --description
+  - Choosing output location with --dest and handling paths with spaces
+  - Separating application --arguments from JVM --java-options
+  - Using @argfile to manage long packaging configs and quoting
+  - Creating secondary launchers with --add-launcher and property files
+  - Bundling icons and resources with --icon and --resource-dir
+  - Diagnosing failures with --verbose and preserving staging files via --temp
+  - Running the application image on a machine without a preinstalled JDK
+  - Testing launch arguments, resources, and bundled dependencies inside the image
+- level1: Application Runtimes
+  level2:
+  - Relationship between jpackage and jlink when building bundled runtimes
+  - Distinguishing build JDK, --release target, and distributed runtime
+  - Using jdeps --print-module-deps to determine initial module dependencies
+  - Adding modules loaded via reflection that static analysis misses
+  - Configuring --add-modules for the application runtime
+  - Building a custom runtime with jlink and passing --runtime-image to jpackage
+  - Limitations of automatic modules when building runtimes with jlink
+  - ServiceLoader, service providers, and service binding in runtimes
+  - Checking default service binding changes across jpackage versions
+  - Balancing runtime footprint against required locales, charsets, and diagnostic tools
+  - Testing TLS, time zones, fonts, and security providers actually used by the app
+  - Bundling native libraries for the right OS, architecture, and loading mechanism
+  - Verifying working directory and writable config paths after installation
+  - Updating bundled runtimes and re-releasing when JDK security patches arrive
+- level1: Application Installers
+  level2:
+  - Choosing exe, msi, deb, rpm, dmg, or pkg formats per platform
+  - Why native installers must be built on the target operating system
+  - Checking native packaging tools compatible with your JDK version
+  - Building an installer from a tested application image via --app-image
+  - Configuring --install-dir and per-user vs. system-wide data paths
+  - Windows console launchers, shortcuts, and Start menu options in jpackage
+  - Per-user Windows installs and managing --win-upgrade-uuid
+  - Metadata, desktop shortcuts, and OS package dependencies on Linux
+  - Bundle identifiers and macOS code signing for distribution environments
+  - Configuring file associations with --file-associations and property files
+  - Signing packages on the target platform and verifying output signatures
+  - Handling versions, package names, and format-specific installer constraints
+  - Distinguishing fresh installs, upgrades, and uninstalls in test plans
+  - Preserving user data across application upgrades and uninstalls
+  - OS and architecture build matrices in CI pipelines
+  - Testing installation on clean machines under unprivileged user accounts
+  - Diagnosing missing OS dependencies, early launcher exits, and missing resources
+  - Verifying checksums, runtime versions, and package behavior before release
+- level1: Elastic Metaspace
+  level2:
+  - Elastic Metaspace in Java 16 and class metadata memory
+  - Distinguishing heap, metaspace, compressed class space, and RSS
+  - How class loaders govern metadata lifetime
+  - Metaspace allocation layout and fragmentation reduction conceptually
+  - Class unloading and returning unused metaspace memory to the OS
+  - Distinguishing reserved, committed, and used memory metrics
+  - MetaspaceSize as a GC trigger threshold vs. MaxMetaspaceSize
+  - Configuring MetaspaceReclaimPolicy after checking JVM support
+  - Trade-offs between reclamation aggressiveness and memory management overhead
+  - Reading jcmd VM.metaspace and VM.classloader_stats on the target JVM
+  - Enabling Native Memory Tracking and inspecting VM.native_memory
+  - Distinguishing class loader leaks from memory not yet returned to the OS
+  - Testing class loader creation/unreferencing and observing metaspace trends
+  - 'Diagnosing OutOfMemoryError: Metaspace before raising memory limits'
+- level1: GC and Latency
+  level2:
+  - ZGC concurrent thread-stack processing introduced in Java 16
+  - GC roots, thread stacks, and sources of stop-the-world work
+  - Moving stack scanning to concurrent phases and its latency impact
+  - Distinguishing low GC pause goals from end-to-end application latency guarantees
+  - Separating Java 16 ZGC improvements from newer JDK ZGC generations
+  - Enabling ZGC with -XX:+UseZGC on supported JDK and platform combinations
+  - Sizing Xmx, live set, and headroom for concurrent GC execution
+  - CPU, throughput, and memory footprint trade-offs when choosing a collector
+  - G1 returning heap memory to the OS via concurrent uncommit work
+  - Using unified logging -Xlog:gc* to read collector cycles and pauses
+  - Comparing G1 and ZGC under representative workloads and realistic thread counts
+  - Verifying p95, p99, allocation rate, and RSS before changing GC settings
+- level1: JFR and JIT
+  level2:
+  - The jdk.ObjectAllocationSample event added in Java 16
+  - Distinguishing allocation sampling from recording every allocation
+  - Capturing JFR recordings with StartFlightRecording or jcmd JFR.start
+  - Dumping, stopping, and inspecting recordings with JFR tools
+  - Reading allocation samples by stack trace to locate allocation hotspots
+  - Using JFR to compare allocations across mapMulti, flatMap, and records
+  - Correlating allocation samples, GC logs, and response latencies
+  - Checking sampling overhead and inference limits of sampled data
+  - CompileCommand syntax checking option names and types since Java 16
+  - Using CompileCommand=help on the target JVM to verify JIT directives
+  - Distinguishing JIT optimizations from language and API semantic guarantees
+  - Designing benchmarks with warmup and representative inputs to avoid false conclusions
+- level1: Deployment Platforms
+  level2:
+  - The Alpine Linux port in Java 16 and musl vs. glibc differences
+  - Choosing actively maintained JDK distributions with musl support
+  - Auditing native dependencies before migrating applications to Alpine
+  - The Windows AArch64 port and native Java execution on ARM64
+  - Distinguishing JVM architecture, application bytecode, and native libraries
+  - Checking java -version, os.arch, and bundled runtime architecture
+  - Portability limits of application images and runtime images
+  - Aligning JDKs, native tooling, and base images consistently in CI
+  - Testing Unix-domain sockets and installers on each target platform
+  - Verifying GC and diagnostic tool support on your chosen JDK distribution
+- level1: Capstone Practice
+  level2:
+  - Modeling orders with records using validation and defensive copying
+  - Building grouped reports using record keys, Streams, and method references
+  - Building a typed filtering pipeline with instanceof, mapMulti, and toList
+  - Refactoring a DTO class to a record while checking existing API contracts
+  - Designing regression tests for equality, nulls, and unmodifiable lists
+  - Writing a logging dynamic proxy that preserves interface default methods
+  - Building a local IPC service exchanging messages over Unix-domain sockets
+  - Auditing application dependencies against strong encapsulation
+  - Packaging a reporting CLI into an application image with a minimal runtime
+  - Building a native installer and testing upgrades on a clean machine
+  - Analyzing a unified workload with JFR, GC logs, and metaspace metrics
+  - Writing a source, runtime, platform, and performance compatibility report after upgrading

@@ -1,0 +1,388 @@
+menu:
+- level1: Foundations
+  level2:
+  - What Data Quality Is and Why Fitness for Use Matters
+  - How Poor Data Quality Impacts Business Operations and Systems
+  - The Quality Lifecycle from Collection to Consumption
+  - Data Quality Dimensions and How They Interrelate
+  - Distinguishing Validity, Accuracy, and Completeness
+  - Distinguishing Data Quality, Data Semantics, and Data Contracts
+  - 'Units of Evaluation: Field, Record, Entity, and Dataset'
+  - Quality at the Source vs. Quality After Transformation
+  - Detecting, Preventing, and Remediating Data Defects
+  - Core Terminology and the Data Quality Learning Path
+- level1: Assessment Context
+  level2:
+  - Identifying Data Consumers and the Decisions to Support
+  - Translating Business Needs into Verifiable Quality Criteria
+  - Defining Data Scope, Granularity, and Business Keys
+  - Identifying Critical Data Elements (CDEs) and Impact of Errors
+  - Selecting Authoritative Sources and Trusted Reference Data
+  - Defining Evaluation Time Windows and Observation Points
+  - Segmenting Assessments by Source, Product, and Region
+  - Distinguishing Data Errors, Business Exceptions, and Unknowns
+  - Setting Acceptance Thresholds by Risk and Fitness for Use
+  - Building an Initial Issue Inventory and Assessment Plan
+- level1: Data Profiling
+  level2:
+  - Data Profiling and Key Questions to Answer
+  - Inspecting Schemas, Data Types, and Format Conventions
+  - Measuring Row Counts, Distinct Counts, and Null Rates
+  - Analyzing Value Domains, Frequencies, and Top Values
+  - Inspecting String Lengths, Character Patterns, and Castability
+  - Inspecting Minimums, Maximums, and Percentiles
+  - Discovering Candidate Keys and Functional Dependencies
+  - Profiling Cross-Table Relationships and Orphaned Records
+  - Comparing Profiles Across Partitions and Business Segments
+  - Sampling Data and Limitations of Sample-Based Conclusions
+  - Establishing a Baseline Profile for a Dataset
+  - Writing a Discovery Report and Prioritizing Findings to Verify
+- level1: Measurement Model
+  level2:
+  - Designing Metrics from Quality Objectives and Dimensions
+  - Defining Numerators, Denominators, and Eligible Record Sets
+  - Distinguishing Failed-Record Rates from Failed-Check Rates
+  - Representing Pass, Fail, and Insufficient-Data Outcomes
+  - Measuring by Snapshot, Partition, and Time Window
+  - Aggregating Metrics by Column, Table, and Data Pipeline
+  - Slicing Metrics by Segment to Avoid Masking Localized Failures
+  - Choosing Absolute, Relative, and Dynamic Thresholds
+  - Setting Data Quality Service Level Objectives (SLOs)
+  - Evaluating Measurement Reliability, Coverage, and Cost
+  - Persisting Metric History for Cross-Run Trend Comparisons
+- level1: Quality Rules
+  level2:
+  - Translating Business Criteria into Executable Validation Rules
+  - Classifying Rules by Field, Record, Dataset, and Relationship
+  - Designing Applicability Predicates and Justified Exceptions
+  - Separating Structural, Representation, and Business-Logic Errors
+  - Defining Severity Levels and Actions on Rule Failure
+  - Designing Check Outputs with Rule IDs, Evidence, and Error Scope
+  - Managing Parameterized Rules and Reference Datasets
+  - Handling Missing Values and Unknown States in Rule Logic
+  - Detecting Duplicate, Conflicting, and Obsolete Rules
+  - Evaluating Rule False Positives and False Negatives
+  - Versioning Rules and Tracing Result Changes Across Versions
+  - Designing Quality Gates
+- level1: Completeness
+  level2:
+  - Distinguishing Missing Values, Missing Records, and Missing Coverage
+  - Distinguishing Nulls, Empty Strings, Whitespace, and Sentinel Values
+  - Defining Conditionally Required Fields from Business Rules
+  - Measuring Completeness at the Field and Record Levels
+  - Measuring Coverage Across Time, Sources, and Entity Segments
+  - Detecting Missing Partitions and Time-Series Gaps
+  - Identifying Systematic Missingness via Segment Analysis
+  - Comparing Expected Record Counts Against Actual Received Counts
+  - Evaluating the Impact of Missing Data on Aggregations
+  - Choosing Justified Retention, Imputation, or Exclusion Policies
+- level1: Validity
+  level2:
+  - Validating Data Types and Safe Type Conversions
+  - Validating Value Domains, Ranges, and Allowed Code Sets
+  - Validating Character Patterns and Limits of Regular Expressions
+  - Validating Lengths by Characters, Unicode Code Points, and Bytes
+  - Validating Dates, Times, Timezones, and Valid Calendars
+  - Validating Numbers, Decimal Precision, and Rounding Rules
+  - Validating Units of Measure, Currencies, and Scale Factors
+  - Validating Conditional Relationships Among Fields in a Record
+  - Validating States and Allowed Business State Transitions
+  - Distinguishing Parseable Data from Business-Accepted Data
+  - Managing Valid Exceptions Without Weakening the Entire Rule
+- level1: Accuracy
+  level2:
+  - Defining Ground Truth and Practical Verification Limits
+  - Cross-Checking Against Authoritative Systems of Record
+  - Evaluating Freshness and Trustworthiness of Reference Data
+  - Reconciling Monetary Totals, Quantities, and Business KPIs
+  - Measuring Accuracy via Manually Verified Samples
+  - Measuring Absolute Error, Relative Error, and Tolerance Bounds
+  - Identifying Data Entry, Measurement, and Conversion Errors
+  - Resolving Conflicts Across Multiple Sources Describing One Entity
+  - Distinguishing Legitimate Anomalies from Factually Incorrect Data
+  - Representing Unverified Accuracy Results Transparently
+- level1: Consistency
+  level2:
+  - Cross-Field Consistency Within a Single Record
+  - Consistency Between Detail Records and Aggregated Summaries
+  - Consistency Across Tables, Systems, and Data Replicas
+  - Consistency of Identifiers and Entity Representations
+  - Consistency of Units, Currencies, and Timezones
+  - Temporal Consistency and Business Event Ordering
+  - Reconciling Data When Sources Update on Staggered Schedules
+  - Distinguishing True Contradictions from Acceptable Sync Lag
+  - Designing Reconciliation Rules and Retaining Discrepancy Evidence
+  - Resolving Conflicts Using Source Precedence and Change History
+- level1: Uniqueness
+  level2:
+  - Defining Entities Requiring Uniqueness and Enforcement Scope
+  - Distinguishing Surrogate Keys from Business Keys
+  - Checking Full-Record Duplicates vs. Key-Based Duplicates
+  - Validating Uniqueness Across Composite Keys and Partitions
+  - Handling Missing Keys, Reused Keys, and Keys Changing Over Time
+  - Distinguishing Duplicate Records from Multiple Valid Events per Entity
+  - Measuring Duplicate Rates and Duplicate Cluster Counts
+  - Detecting Duplicates from Retries, Re-Reads, and Overlapping Loads
+  - Selecting Survivorship Representatives with Deterministic Rules
+  - Preventing Duplicates Using Constraints and Idempotency
+- level1: Timeliness
+  level2:
+  - Distinguishing Event Time, Ingestion Time, and Processing Time
+  - Distinguishing Latency, Freshness, and Update Cadence
+  - Defining Data Readiness Deadlines from Business Needs
+  - Measuring End-to-End Latency and Per-Stage Latency
+  - Measuring Freshness by Table, Partition, and Data Segment
+  - Detecting Late Data, Missing Periods, and Stalled Feeds
+  - Handling Timezones, Clock Skew, and Untrusted Timestamps
+  - Distinguishing Late-Arriving Data from Late-Generated Events
+  - Assessing Data Corrections After Reporting Periods Close
+  - Setting Timeliness Thresholds from Operating Schedules and Source Cycles
+  - Tracking SLA Adherence Over Operational History
+- level1: Referential Integrity
+  level2:
+  - Validating Primary Keys, Foreign Keys, and Referential Links
+  - Detecting Orphaned Records and Broken References
+  - Validating One-to-One, One-to-Many, and Many-to-Many Cardinalities
+  - Validating Functional Dependencies and Inconsistent Value Pairs
+  - Validating Parent-Child Hierarchies, Cycles, and Depth Limits
+  - Validating Effective Date Ranges and Version-Accurate References
+  - Detecting Overlapping Validity Intervals and Coverage Gaps
+  - Handling References to Entities Not Yet Loaded (Late Dimensions)
+  - Evaluating the Impact of Deletions, Merges, and Key Changes
+  - Aligning Database Constraints with External Quality Checks
+- level1: Data Standardization
+  level2:
+  - Designing Ordered, Verifiable Cleansing Pipelines
+  - Normalizing Whitespace, Control Characters, and Invisible Characters
+  - Normalizing Unicode While Preserving Text Meaning
+  - Normalizing Case with Locale-Aware Rules
+  - Standardizing Numbers, Separators, and Locale Formats
+  - Standardizing Dates, Timezones, and Temporal Precision
+  - Standardizing Units of Measure, Currencies, and Conversion Rules
+  - Standardizing Code Sets and Mapping Synonymous Values
+  - Standardizing Addresses, Phone Numbers, and Context-Specific IDs
+  - Handling Missing Values and Placeholders During Cleansing
+  - Testing Cleansing Idempotency, Information Loss, and Introduced Errors
+  - Preserving Raw Originals and Tracing Every Transformation
+- level1: Entity Resolution
+  level2:
+  - Distinguishing Record Deduplication from Entity Resolution
+  - Selecting Matching Attributes and Preparing Comparison Inputs
+  - Exact Matching by Keys and Attribute Combinations
+  - Fuzzy Matching for Names and Text Strings
+  - Combining Multiple Signals into Match Scores
+  - Blocking Candidate Pairs to Reduce Comparison Cost
+  - Handling Missing, Conflicting, and Time-Varying Attributes
+  - Setting Auto-Merge, Auto-Split, and Clerical-Review Thresholds
+  - Evaluating Precision and Recall of Resolution Outcomes
+  - Clustering Entities and Handling Transitive False Merges
+  - Selecting Surviving Attribute Values During Record Merging
+  - Retaining Merge History and Supporting Safe Un-Merging
+- level1: Data Anomalies
+  level2:
+  - Distinguishing Statistical Outliers, Business Outliers, and Data Errors
+  - Detecting Anomalies Using Business Bounds
+  - Detecting Anomalies Using Percentiles and Interquartile Ranges (IQR)
+  - Using Z-Scores and Median Absolute Deviation (MAD)
+  - Detecting Anomalies Within Peer Cohorts
+  - Detecting Anomalies in Time Series
+  - Handling Seasonality, Trends, and Low-Sample Groups
+  - Detecting Multivariate Anomalies Across Combined Attributes
+  - Evaluating False Positives, Missed Detections, and Business Impact
+  - Deciding Whether to Alert, Quarantine, or Retain Anomalous Records
+- level1: Distributions and Drift
+  level2:
+  - Analyzing Numeric Distributions, Categorical Distributions, and Skew
+  - Tracking Volume Fluctuations and Missing-Rate Shifts
+  - Tracking Changes in Quantiles, Dispersion, and Value Frequencies
+  - Detecting New Values, Vanished Values, and Cardinality Shifts
+  - Comparing Distributions Across Sources, Periods, and Segments
+  - Detecting Data Drift Against Baseline Profiles
+  - Distinguishing Valid Business Shifts from Quality Incidents
+  - Evaluating Sample Size and Sampling Method Effects
+  - Checking Representativeness and Collection Bias
+  - Choosing Comparison Windows and Controlled Baseline Updates
+  - Avoiding Simpson's Paradox in Aggregated Metrics and Mix Shifts
+- level1: Quality Scoring
+  level2:
+  - Building Scorecards by Quality Dimension and Usage Needs
+  - Normalizing Metrics Before Score Aggregation
+  - Weighting Metrics by Data Criticality
+  - Avoiding Double-Counting Failures Across Overlapping Rules
+  - Handling Missing, Not-Applicable, and Insufficient-Data Metrics
+  - Designing Mandatory Gate Rules That Override Average Scores
+  - Comparing Scores Across Periods When Rule Sets Evolve
+  - Publishing Scores Alongside Coverage and Failure Evidence
+  - Sensitivity Analysis of Scores to Thresholds and Weights
+  - Evaluating Fitness for Use Instead of Optimizing Vanity Scores
+- level1: Handling Bad Data
+  level2:
+  - Designing Accept, Warn, Reject, and Quarantine Policies
+  - Separating Record-Level Failures from Dataset-Stopping Failures
+  - Persisting Bad Records with Root Causes and Source Provenance
+  - Designing Quarantine Zones and Remediation Queues
+  - Classifying Auto-Fixable Errors vs. Errors Requiring Business Review
+  - Imputing Missing Values and Assessing Bias Risks
+  - Fixing Data at the Source and Propagating Downstream
+  - Reprocessing Data After Fixing Rules or Reference Datasets
+  - Backfilling Data and Reconciling Post-Remediation State
+  - Guaranteeing Idempotency Without Creating Duplicate Records
+  - Auditing Manual Edits and Supporting Rollback on Bad Fixes
+  - Verifying Post-Remediation Quality and Closing the Feedback Loop
+- level1: Batch Controls
+  level2:
+  - Placing Checkpoints at Ingestion, Staging, and Output Boundaries
+  - Validating Files, Schemas, and Signs of Incomplete Batch Loads
+  - Reconciling Row Counts, Checksums, and Data Partitions
+  - Validating Data Before and After Transformations
+  - Tracking Dropped or Multiplied Rows Across Joins and Aggregations
+  - Controlling Incremental Loads and Inter-Batch Boundaries
+  - Detecting Source Schema Changes and Semantic Drift
+  - Coordinating Output Publication with Quality Gate Status
+  - Handling Failed Batches, Re-Runs, and Per-Partition Reloads
+  - Verifying Completeness After Re-Runs or Backfills
+  - Archiving Quality Evidence for Every Execution Run
+- level1: Stream Controls
+  level2:
+  - Characteristics of Quality Checks on Continuous Data Streams
+  - Event-Level vs. Windowed Streaming Quality Checks
+  - Handling Event Time, Processing Time, and Watermarks
+  - Evaluating Late Data and Out-of-Order Events
+  - Deduplicating Re-Delivered or Replayed Stream Events
+  - Managing Check State and State Retention TTLs
+  - Joining Against Slowly Changing Reference Data Mid-Stream
+  - Distinguishing Speculative Metrics from Finalized Window Results
+  - Routing Invalid Events to Dead-Letter Queues with Evidence
+  - Handling Backpressure and Graceful Check Degradation
+  - Recovering Check State After Stream Restarts
+  - Reconciling Streaming Results with Batch Reconciliation Runs
+- level1: Hierarchical Data
+  level2:
+  - Validating JSON Documents and Nested Structures
+  - Distinguishing Missing Properties, Nulls, and Empty Arrays
+  - Validating Element Types and Heterogeneous Arrays
+  - Validating Required Fields Conditionally by Document Type
+  - Validating Identifiers and Relationships Across Nested Elements
+  - Validating Element Counts, Nesting Depth, and Size Bounds
+  - Tracking Data Loss and Fan-Out When Flattening Nested Structures
+  - Handling New Fields, Unknown Fields, and Multiple Versions
+  - Measuring Metrics When One Document Contains Multiple Target Entities
+  - Recording Error Locations by JSON Path and Element Index
+- level1: Quality Testing
+  level2:
+  - Distinguishing Rule Unit Tests from Production Data Evaluation
+  - Designing Golden Datasets with Deterministic Expected Outcomes
+  - Testing Boundaries, Missing Values, and Business Rule Combinations
+  - Property-Based and Invariant Testing for Quality Rules
+  - Testing Transformations via Input-Output Relational Assertions
+  - Integration Testing with Sources, Sinks, and Reference Stores
+  - Regression Testing Using Verified Data Snapshots
+  - Testing Structural Defects and Schema Version Changes
+  - Testing Late Data, Duplicates, and Job Re-Runs
+  - Testing False Positives, False Negatives, and Threshold Stability
+  - Generating Synthetic Faulty Datasets Without Leaking Sensitive Data
+  - Integrating Data Quality Checks into CI/CD Pipelines
+- level1: Quality Monitoring
+  level2:
+  - Distinguishing Pre-Release Testing from Production Observability
+  - Collecting Check Metrics, Logs, and Verification Evidence
+  - Designing Dashboards by Dataset and Accountable Owner
+  - Monitoring Freshness, Volume, Distributions, and Error Rates
+  - Distinguishing Clean Data from Checks That Never Ran
+  - Detecting Failures in the Quality Monitoring System Itself
+  - Configuring Alerts by Severity and Blast Radius
+  - Grouping, Deduplicating, and Reducing Noisy Alerts
+  - Tuning Alerts for Seasonality and Source Update Schedules
+  - Linking Alerts to Upstream Lineage and Downstream Consumers
+  - Tracking Time to Detect, Acknowledge, and Remediate Issues
+- level1: Root Cause Investigation
+  level2:
+  - Confirming Incidents and Assessing Business Impact
+  - Isolating When Quality Degradation Began
+  - Comparing Failing Records Against Passing Records in the Same Context
+  - Tracing Data Lineage Across Pipeline Stages
+  - Correlating Changes in Code, Config, Schemas, and Reference Data
+  - Distinguishing Source Defects, Transport Errors, and Transform Bugs
+  - Reproducing Failure Conditions with Archived Inputs and Versions
+  - Identifying Root Causes and Amplifying Factors
+  - Estimating Affected Data Scope and Impacted Reports
+  - Documenting Postmortems and Preventive Safeguards
+- level1: Quality Governance
+  level2:
+  - Assigning Data Owners, Stewards, and Consumers
+  - Managing Business Glossaries, Metric Definitions, and Golden Sources
+  - Maintaining Catalogs of Critical Data Elements and Associated Rules
+  - Designing Propose, Approve, and Deprecate Workflows for Rules
+  - Managing Time-Bound Quality Exceptions with Accountable Owners
+  - Establishing Data Quality Agreements Between Producers and Consumers
+  - Tracking Issue Backlogs and Prioritizing by Business Impact
+  - Retaining Assessment Evidence, Decisions, and Change History
+  - Protecting Sensitive Data in Error Samples, Reports, and Logs
+  - Managing Access Controls and Retention Periods for Quarantined Data
+  - Clarifying Accountability When Datasets Are Shared Across Systems
+- level1: Performance and Scale
+  level2:
+  - Estimating I/O, Compute, and Storage Costs of Quality Checks
+  - Choosing Full Scans, Sampling, or Incremental Checks
+  - Pushing Quality Checks Down to the Data Storage Engine
+  - Combining Multiple Metrics into a Single Table Scan
+  - Leveraging Partitions, Indexes, and Pushdown Filters
+  - Handling Partition Skew and High-Frequency Key Groups
+  - Optimizing Uniqueness and Reconciliation Checks on Large Tables
+  - Using Approximate Algorithms and Publishing Error Bounds
+  - Managing Memory During Checks and Error Sample Collection
+  - Setting Timeouts, Resource Quotas, and Timeout Behaviors
+  - Benchmarking Quality Suites on Production-Scale Datasets
+- level1: SQL Implementation
+  level2:
+  - Checking Missing Values and Three-Valued Logic with NULL
+  - Measuring Pass Rates with Conditional Expressions and Aggregations
+  - Detecting Key Duplicates Using GROUP BY and HAVING
+  - Selecting Surviving Representatives with Window Functions
+  - Detecting Orphaned Records with NOT EXISTS and Joins
+  - Reconciling Totals Between Detail Tables and Summary Tables
+  - Validating Effective Intervals and Event Sequences with Window Functions
+  - Measuring Freshness and Detecting Time-Series Gaps
+  - Comparing Row Counts Before and After Joins to Catch Fan-Out
+  - Persisting Check Results and Traceable Error Samples
+  - Verifying NULL, String Comparison, and Date Differences Across SQL Dialects
+- level1: Java Implementation
+  level2:
+  - Designing Check Result Models and Evaluation Contexts
+  - Decoupling Rules, Execution Engines, and Error-Handling Policies
+  - Distinguishing Type Conversion Errors from Business Quality Failures
+  - Handling Missing Values Without Losing Underlying Reasons
+  - Normalizing Unicode and Text with Normalizer and Locale
+  - Validating Numeric Precision and Tolerances with BigDecimal
+  - Validating Timestamps with java.time and Injectable Clocks
+  - Detecting Duplicates Using Immutable Business Keys
+  - Aggregating Grouped Metrics Within Bounded Memory
+  - Reading Batches via JDBC with Safe Resource Management
+  - Designing Parallel Check Execution Without Altering Outcomes
+  - Unit Testing Rules and Engines with JUnit
+- level1: Operations and Improvement
+  level2:
+  - Rolling Out New Rules in Observation Mode Before Blocking
+  - Assessing Impact and Calibrating Thresholds on Historical Data
+  - Operationalizing Quality Gates by Risk Tier
+  - Distinguishing Data Defects from Quality-Engine Infra Failures
+  - Writing Playbooks for Each Alert Category
+  - Planning Backfills and Post-Incident Verification
+  - Managing Rule Changes While Preserving Metric Comparability
+  - Tracking Defect Costs, Check Costs, and Remediation ROI
+  - Pruning Low-Value Rules and Closing Coverage Gaps
+  - Using Consumer Feedback to Improve Quality at the Source
+- level1: Capstone Projects
+  level2:
+  - Profiling Faulty Customer, Order, and Payment Datasets
+  - Defining Business Keys, Critical Data Elements, and Quality Targets
+  - Building a Data Profile and Impact-Prioritized Issue List
+  - Implementing Rule Suites Across Core Quality Dimensions
+  - Reconciling Orders, Payments, and Refunds
+  - Standardizing and Resolving Duplicate Customer Profiles
+  - Designing Quarantine, Remediation, and Reprocessing Flows
+  - Testing Late-Arriving Data and Re-Run Idempotency
+  - Generating Quality Scorecards with Traceable Evidence
+  - Running Regression Tests and Benchmarking Check Performance
+  - Simulating an Incident, Investigating Root Cause, and Verifying Fixes
+  - Evaluating Deliverables Against Business Needs and Improvement Plans

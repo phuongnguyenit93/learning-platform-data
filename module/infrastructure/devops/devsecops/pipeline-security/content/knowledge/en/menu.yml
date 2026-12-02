@@ -1,0 +1,337 @@
+menu:
+- level1: Overview
+  level2:
+  - What CI/CD Pipeline Security Is and Why Pipelines Need Dedicated Protection
+  - Role of the CI/CD Pipeline in the Software Supply Chain
+  - Distinguishing Pipeline Security from Application Security Scanning
+  - 'Protected Assets: Source Code, Secrets, Runners, and Artifacts'
+  - Confidentiality, Integrity, and Availability Across the Execution Chain
+  - From a Code Change to Privileges Affecting Production Environments
+  - Least Privilege and Minimizing Blast Radius
+  - Defense in Depth and Limits of Any Single Scanner
+  - Learning Path from Threat Modeling to Verifying Pipeline Controls
+- level1: Trust Boundaries
+  level2:
+  - 'Core Components: Repository, Orchestrator, Runners, and Target Systems'
+  - Data Flows and Privilege Flows Across Pipeline Stages
+  - Distinguishing Author, Approver, and Execution Identities
+  - Trusted Source Code vs Unvetted External Code
+  - Unprivileged Jobs vs Privileged Publish and Deploy Jobs
+  - Inputs from Branches, Forks, Pull Requests, and External Systems
+  - Boundaries Between Organizations, Projects, Repositories, and Environments
+  - Trust Transitions When Passing Artifacts or Data Between Jobs
+  - Transitive Privileges When a Job Invokes Higher-Privilege Components
+  - Mapping Who Can Read, Write, and Trigger Every Component
+- level1: Threat Model
+  level2:
+  - Defining Protection Objectives and Adversary Assumptions
+  - Enumerating Input Entry Points and Code Execution Surfaces
+  - Tampering with Pipeline Definitions to Alter Behavior or Escalate Privileges
+  - Command Injection via Metadata, Parameters, and Repository Contents
+  - Secret Exfiltration by Untrusted Code Running in Jobs
+  - Artifact Forgery, Substitution, and Tampering Risks
+  - Cache Poisoning and Shared State Contamination Across Runs
+  - Runner Compromise and Persistence Across Multiple Jobs
+  - Resource Abuse, Trigger Loops, and Pipeline Denial of Service
+  - Prioritizing Mitigations by Impact, Likelihood, and Exposure
+- level1: Repository Protection
+  level2:
+  - Repository Access Controls and Administrative Governance
+  - Protecting Branches, Tags, and Release Entry Points
+  - Requiring Reviews for Pipeline Definitions and Build Scripts
+  - CODEOWNERS for Workflow Configs, Shared Libraries, and Policies
+  - Required Status Checks and Verifying Trusted Status Reporters
+  - Invalidating Stale Approvals When New Commits Are Pushed
+  - Preventing Self-Proposal, Self-Approval, and Self-Privilege Granting
+  - Scoping Machine Accounts, Deploy Keys, and Installed Repo Apps
+  - Auditing Repository Setting Changes That Weaken Branch Protections
+- level1: Pipeline Configuration
+  level2:
+  - Treating Pipeline Files as Security-Critical Executable Code
+  - Separating Public Configuration from Credentials and Sensitive Data
+  - Explicitly Declaring Permissions, Runners, Environments, and Inputs
+  - Keeping Execution Logic Auditable and Avoiding Dynamic Shell Generation
+  - Why Checked-Out Scripts Share the Untrusted Code Boundary
+  - Versioning Shared Pipeline Templates and Reusable Definitions
+  - Linting Configs and Reviewing Permission or Trigger Changes
+  - Spotting Bypass Paths via Optional Jobs, Always Steps, and Error Flags
+  - Restricting Post-Processing Steps That Access Secrets or Artifacts
+  - Preventing Ignored Failures from Reporting Passing Status
+- level1: Inputs and Events
+  level2:
+  - Classifying push, pull_request, tag, Scheduled, and Manual Triggers
+  - Which Code Runs and Which Identity Is Issued per Trigger Event
+  - Distinguishing the Workflow Definition Ref from Checked-Out Code Ref
+  - Never Elevating Trust Simply Because an Actor Has an Account
+  - Verifying Webhook Origins, Signatures, Expiry, and Replay Protection
+  - Constraining Types, Lengths, and Allowed Values of Workflow Inputs
+  - Passing Inputs via Environment Variables Instead of Inline Interpolation
+  - Quoting, Option Terminators, and Argument Injection Risks
+  - Treating Branch Names, File Paths, and PR Metadata as Untrusted
+  - Preventing Path Traversal When Reading, Writing, or Extracting Archives
+  - Restricting Privileges for Fork Pull Request Workflows
+  - Validating Trigger Conditions to Prevent Wrong-Env or Wrong-Ref Runs
+- level1: Identities and Permissions
+  level2:
+  - Distinguishing Human Users, Ephemeral Job Identities, and Service Accounts
+  - Scoping Tokens by Organization, Repository, Job, and Environment
+  - Separating Code Read, Code Write, Package Publish, and Deploy Rights
+  - Minimal Default Permissions with Per-Job Privilege Escalation Only
+  - Credential Lifetimes and Immediate Revocation Capabilities
+  - Restricting Inherited Privileges Across Downstream Pipelines or Services
+  - Separating Build/Test Identities from Release Publishing Identities
+  - Avoiding Shared Privileged Service Accounts Across Teams or Envs
+  - Auditing Permissions of Integrations, Apps, and Deploy Keys
+  - Correlating Actions to Specific Run IDs Rather Than Shared Accounts
+  - Reviewing Excess and Stale Permissions After Role or Project Changes
+- level1: Identity Federation
+  level2:
+  - OIDC and Exchanging Job Identity for Short-Lived Credentials
+  - Distinguishing an Identity Token from Target Cloud Authorization
+  - Roles of issuer, audience, subject, and Contextual OIDC Claims
+  - Constraining Trust Policies by Organization, Repository, and Environment
+  - Verifying Branch, Tag, and Execution Context in Role Mappings
+  - Why Short-Lived Tokens Remain Risky Under Overly Broad Trust Policies
+  - Restricting Which Jobs Can Mint Tokens and Which Services Accept Them
+  - Mapping Federated Identities to Least-Privilege Target Roles
+  - Preventing Untrusted Workflows from Assuming Privileged Roles
+  - Monitoring Token Exchanges Without Logging Raw Tokens
+  - Testing Expected Trust-Policy Denials Before Enabling Deployments
+- level1: Secrets Management
+  level2:
+  - Classifying Secrets by Owner, Purpose, and Target Environment
+  - Storing Secrets in Access-Controlled Vaults with Audit Logging
+  - Injecting Secrets Only into the Specific Jobs and Steps That Require Them
+  - Keeping Secrets Out of Git History, Runner Images, and Build Artifacts
+  - Risks of Exposing Secrets in Env Vars, Temp Files, and CLI Arguments
+  - Log Redaction Limits Against Encoded or Split Secrets
+  - Passing Secrets Securely Without Persisting Them in Job Outputs
+  - Provisioning and Wiping Temporary Secret Files During Execution
+  - Rotating, Expiring, and Revoking Pipeline Credentials
+  - Static Long-Lived Secrets vs Per-Run Ephemeral Credentials
+  - Revoking Exposed Secrets Before Scrubbing Caches and Git History
+- level1: Runner Security
+  level2:
+  - Shared Responsibility Across Managed vs Self-Hosted Runners
+  - Ephemeral Runners vs Persistent Multi-Job Runners
+  - Segregating Runner Pools by Trust Level and Privilege Tier
+  - Runner Registration, Protecting Join Tokens, and Rogue Runner Checks
+  - Patching Runner OS, Toolchains, and Runner Agent Binaries
+  - Minimizing Preinstalled Software and Runner Service Account Privileges
+  - Never Running Untrusted Builds on Production Infrastructure
+  - Enforcing CPU, Memory, Disk, and Time Limits on Jobs
+  - Wiping Workspaces and Revoking Identities After Every Job
+  - Monitoring Anomalous Changes, Outbound Traffic, and Leftover Processes
+  - Replacing Suspected Compromised Runners Instead of Cleaning Directories
+- level1: Execution Isolation
+  level2:
+  - Isolation Boundaries of Processes, Containers, and Virtual Machines
+  - Boundaries Between Job Workload, Runner Agent, and Host Machine
+  - Dropping Root, Linux Capabilities, and Host Device Access
+  - Risks of Privileged Containers and Mounting the Host Docker Socket
+  - Restricting Bind Mounts and Host Filesystem Access
+  - Isolating Build Networks from Admin Planes and Production Networks
+  - Restricting Outbound Egress to Approved Build Destinations
+  - Blocking Job Access to Host Metadata Services and Host Credentials
+  - Sidecar Service Containers and Shared Network/Volume Scope
+  - Limits of Sandboxing When Broad Secrets or Write Scopes Are Present
+- level1: Third-Party Pipeline Components
+  level2:
+  - Why Actions, Plugins, Templates, and Shared Libs Are Executable Code
+  - Vetting Component Maintainers, Provenance, and Required Permissions
+  - Pinning Immutable Commit SHAs or Digests Instead of Mutable Tags
+  - Inspecting Diffs Before Upgrading Third-Party Components
+  - Transitive Dependencies and Remote Scripts Fetched at Runtime
+  - Verifying Source, Signatures, and Publisher Attestations
+  - Maintaining an Approved Component Allowlist and Exception Workflow
+  - Assessing Risk Before Running External Components in Privileged Jobs
+  - Handling Unmaintained or Potentially Compromised Components
+  - Canary-Testing Component Updates Before Organization-Wide Rollout
+- level1: Build Dependencies
+  level2:
+  - Package Registries as Part of the Pipeline Trust Boundary
+  - Lockfiles and Cryptographic Checksum Verification of Packages
+  - Direct, Transitive, and Build-Time-Only Dependencies
+  - Registry Scoping to Prevent Dependency Confusion Attacks
+  - Detecting Typosquatted Packages and Unexpected Publishers
+  - Install-Time Lifecycle Scripts and Arbitrary Execution Risks
+  - Managing Internal Package Mirrors, Proxies, and Private Registries
+  - Protecting Package Manager Registry Configs from Tampering
+  - Enforcing License and Vulnerability Policies During Builds
+  - Verified Dependency Updates and Emergency Patching Procedures
+- level1: Verifiable Builds
+  level2:
+  - Binding Source Inputs, Build Config, Toolchains, and Outputs
+  - Verifying Checkout Refs and Preventing Wrong-Branch Builds
+  - Pinning Build Tools, Base Images, and Mutable Inputs
+  - Distinguishing Traceable Builds from Reproducible Builds
+  - Minimizing Reliance on Live Network, Clocks, and Runner State
+  - Separating Build Environments from Release Publishing Privileges
+  - Preventing Test Code from Mutating Verified Build Outputs
+  - Validating Artifacts After Final Packaging Rather Than Before
+  - Building Once and Promoting the Exact Verified Artifact Across Envs
+  - Recording Input Sources and Builder Identity Metadata
+- level1: Caching and Workspaces
+  level2:
+  - Distinguishing Disposable Caches from Verified Build Artifacts
+  - Keying Caches by Input Digests and Trust Boundaries
+  - Isolating Untrusted PR Cache Writes from Release Pipelines
+  - Restricting Cache Restores in Privileged Jobs
+  - Validating Paths and Symlinks When Extracting Restored Caches
+  - Preventing Secrets, Auth Files, and Temp Data from Entering Caches
+  - Never Treating a Cache Hit as Proof of Passing Security Checks
+  - Cleaning Workspaces to Avoid Executing Stale Files from Prior Runs
+  - Invalidating Caches Suspected of Poisoning or Contamination
+  - Balancing Build Speed Against Cache Isolation and Verifiability
+- level1: Artifacts and Registries
+  level2:
+  - Identifying Artifacts by Content Digest Rather Than Mutable Tags
+  - Linking Artifacts to Source Commit, Run ID, and Builder Context
+  - Separating Upload, Download, Overwrite, and Delete Registry Rights
+  - Separating Staging/Snapshot Repositories from Production Releases
+  - Verifying Digests When Passing Artifacts Between Pipeline Stages
+  - Enforcing Immutability to Prevent Artifact Swaps After Approval
+  - Promoting Immutable Digests Rather Than Rebuilding per Environment
+  - Excluding Sensitive Data from Reports and Packaged Artifacts
+  - Retaining Historical Releases for Forensics and Rollback
+  - Reconciling Published Registry Digests Against Deployed Workloads
+- level1: Signatures and Provenance
+  level2:
+  - Distinguishing Hashes, Digital Signatures, and Build Provenance
+  - Why Integrity Verification Does Not Equal Software Safety
+  - Protecting Signing Keys and Identities Authorized to Sign
+  - Signing Only After All Required Checks Pass on the Exact Artifact
+  - 'Provenance Attestation Contents: Inputs, Builder, and Outputs'
+  - Binding Signatures and Attestations to Immutable Artifact Digests
+  - Verifying Signer Identity, Trust Roots, and Admission Policies
+  - Self-Asserted Metadata vs Cryptographically Verified Attestations
+  - Why an SBOM Describes Components Without Proving Trustworthiness
+  - Enforcing Signature Verification at Publish and Deploy Gates
+  - Handling Compromised Signing Keys, Missing Attestations, or Mismatches
+- level1: Security Scanning
+  level2:
+  - Placing Security Checks by Pipeline Stage and Job Privilege
+  - Secret Scanning on Code Diffs and Build Inputs
+  - Static Application Security Testing (SAST) and Result Limits
+  - Software Composition Analysis (SCA) and Vulnerability Feeds
+  - Scanning IaC Configs, Container Images, and Deployment Manifests
+  - Dynamic Testing (DAST) Against Authorized Staging Environments
+  - Linting Pipeline Definitions for Misconfigurations and Over-Privilege
+  - Protecting Credentials Used by Security Scanners
+  - Treating Scanner Reports and Outputs as Untrusted Parsed Data
+  - Distinguishing Clean Scans from Failed or Incomplete Tool Runs
+  - Updating Scanners and Vulnerability Databases from Trusted Sources
+  - Limits of Adding More Scanners Without Triage and Enforcement
+- level1: Security Gates
+  level2:
+  - Defining Conditions to Pass, Pause, or Block Pipeline Progression
+  - Tailoring Gate Policies by Change Type and Risk Impact
+  - Prioritizing Findings by Severity, Reachability, and Context
+  - Gating on Newly Introduced Findings vs Pre-Existing Debt
+  - Handling False Positives with Evidence and Named Owners
+  - Time-Bounding Gate Exceptions with Mandatory Re-Evaluation
+  - Fail-Open vs Fail-Closed Behavior on Scanner Errors
+  - Blocking Stale Scan Results from Approving Newly Built Artifacts
+  - Protecting Gate Policy Sources and Threshold Modification Rights
+  - Preventing Change Authors from Bypassing Mandatory Controls
+  - Recording Gate Decisions and Evidence Linked to the Exact Run
+- level1: Privileged Deployments
+  level2:
+  - Separating Test Workflows from Production Deployment Pipelines
+  - Scoping Deployment Identities Strictly by Environment and Resource
+  - Binding Approvals to the Exact Artifact Digest, Config, and Scope
+  - Re-Validating When Inputs Change After Approval
+  - Accepting Artifacts Only from Verified Builders and Pipeline Runs
+  - Never Building or Running Untrusted Code in Production Deploy Jobs
+  - Just-in-Time Deployment Credentials and Post-Deploy Revocation
+  - Serializing Deployments to Prevent Stale Runs from Overwriting Prod
+  - Guarding Database Migrations, IAM Edits, and Security Config Changes
+  - Post-Deploy Verification and Retaining Deployment Audit Trails
+  - Emergency Stop Mechanisms Without Permanent Security Bypasses
+- level1: Cross-Pipeline Handovers
+  level2:
+  - Trust Boundaries When Calling Shared or Cross-Repo Pipelines
+  - Verifying Caller, Receiver, and Permitted Source Refs
+  - Restricting Forwarded Parameters and Inherited Privileges
+  - Why Upstream Completion Events Do Not Guarantee Output Trustworthiness
+  - Pinning Artifacts to Source Run IDs Instead of Latest Name
+  - Distinguishing User-Supplied Metadata from Platform-Verified Claims
+  - Preventing Privileged Pipelines from Acting as Confused Deputies
+  - Securing Cross-System Trigger Tokens and Limiting Blast Radius
+  - Handling Retries, Duplicate Triggers, and Changed Upstream Inputs
+  - Tracing Execution Lineage Across Repositories and CI Platforms
+- level1: Logging and Evidence
+  level2:
+  - 'Minimum Audit Fields: Actor, Source Ref, Permissions, and Outcome'
+  - Correlating Logs, Artifacts, Reports, and Deploys to One Run ID
+  - Centralizing Pipeline Logs with Tamper-Resistant Access Controls
+  - Restricting Access to Reports Containing Code, Paths, or Internal Info
+  - Filtering and Redacting Sensitive Data Before Log Storage
+  - Setting Retention Windows for Forensics and Compliance
+  - Auditing Changes to Permissions, Secrets, Runners, and Pipeline Files
+  - Alerting on Anomalous Security Behavior Beyond Generic Build Failures
+  - Preserving Diagnostic Evidence from Failed, Cancelled, or Timed-Out Runs
+  - Limits of Logs Once a Runner or Logging Agent Is Compromised
+- level1: Incident Response
+  level2:
+  - Detecting Signs of Pipeline, Runner, or Artifact Compromise
+  - Assigning Incident Command and Scoping Initial Blast Radius
+  - Halting Releases and Deploys While Preserving Forensic Evidence
+  - Revoking Compromised Secrets, Tokens, and Federation Trust Links
+  - Quarantining Compromised Runners and Capturing Volatile State
+  - Tracing Affected Commits, Runs, Caches, and Produced Artifacts
+  - Quarantining or Yanking Untrusted Artifacts from Registries
+  - Rebuilding from Verified Clean Source and Clean Runners
+  - Auditing Downstream Systems That Consumed Affected Artifacts
+  - Criteria for Resuming Pipelines After Controls Are Verified
+  - Post-Incident Review and Updating the Pipeline Threat Model
+- level1: Policy and Governance
+  level2:
+  - RACI Across Development, Platform, Operations, and Security Teams
+  - Defining Baseline Security Tiers Across Pipeline Categories
+  - Managing Pipeline Policies as Code and Controlling Policy Edits
+  - Separation of Duties for Proposing, Approving, and Applying Configs
+  - Governing Exceptions with Justification, Expiry, and Owners
+  - Inventorying Pipelines, Machine Accounts, Integrations, and Runners
+  - Onboarding, Privilege Changes, and Offboarding for Pipeline Assets
+  - Periodic Access and Configuration Reviews
+  - Maintaining Runbooks for Investigation, Recovery, and On-Call Handover
+  - Proving Controls with Runtime Execution Evidence Over Design Docs
+- level1: Control Verification
+  level2:
+  - Testing Trust Boundaries in Isolated Sandbox Environments
+  - Defining Positive Allow Cases and Negative Deny Test Cases
+  - Verifying Fork PRs Cannot Access Secrets or Publish Permissions
+  - Testing That Malicious Metadata Is Treated as Data, Not Code
+  - Verifying Wrong Repo, Env, or Audience Claims Are Rejected
+  - Testing Rejection of Bad Digests, Missing Provenance, or Swapped Artifacts
+  - Verifying Untrusted Caches Cannot Enter Privileged Workflows
+  - Verifying Crashed Scanners or Missing Reports Fail the Gate
+  - Testing Expired Exceptions and Post-Approval Input Changes
+  - Recording Verification Evidence and Re-Testing After Control Changes
+- level1: Effectiveness and Continuous Improvement
+  level2:
+  - Measuring Control Coverage Across Pipelines Rather Than Tool Counts
+  - Tracking Finding Remediation Time and Excess Privilege Removal
+  - Measuring Signal-to-Noise Ratio and False-Positive Triage Cost
+  - Balancing Developer Feedback Speed with Deep Risk-Based Checks
+  - Fixing Root Causes Instead of Adding Manual Approval Friction
+  - Rolling Out New Policies in Phases While Monitoring Impact
+  - Detecting Shadow Workarounds Caused by Overly Restrictive Controls
+  - Keeping Docs, Verification Tests, and Developer Guides Current
+- level1: Capstone Labs
+  level2:
+  - Mapping Data Flows, Identities, and Trust Boundaries for a Sample Pipeline
+  - Classifying Assets and Threat Modeling Each Pipeline Stage
+  - Separating Untrusted External PR Checks from Privileged Publishing
+  - Minimizing Job Permissions and Auditing Actual Read/Write Access
+  - Designing Short-Lived Federated Credentials Scoped by Repo and Env
+  - Testing Input Handling with Harmless Special-Character Payloads
+  - Eliminating Secrets from Source Code, Logs, and Build Outputs
+  - Designing Ephemeral Runners and Testing Workspace Isolation
+  - Pinning Third-Party Components and Inspecting Upgrade Diffs
+  - Building, Digest-Verifying, and Promoting One Artifact Across Stages
+  - Designing Security Gates Handling Scanner Failures and Expiring Waivers
+  - Simulating Untrusted or Modified Artifacts to Verify Gate Rejection
+  - Drilling Credential Compromise and Rebuilding from Clean Infrastructure
+  - Producing an Evidence Report, Residual Risk Summary, and Improvement Plan

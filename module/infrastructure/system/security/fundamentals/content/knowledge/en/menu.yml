@@ -1,0 +1,415 @@
+menu:
+- level1: Security Mindset
+  level2:
+  - What Is Information Security and Why Systems Need Protection
+  - Information Security vs. Network Security vs. System Safety
+  - Protecting People, Processes, Data, and Technology
+  - Security as Risk Management Rather Than Absolute Safety
+  - Relationships Between Security, Reliability, Privacy, and Usability
+  - Assets to Protect and Criteria for a Secure System
+  - Defender, User, and Attacker Perspectives
+  - Responsibilities of Users, Developers, and Operators
+  - Foundational Scope and Pathways to Specialized Security Topics
+- level1: Assets and Data
+  level2:
+  - Identifying Hardware, Software, Data, and Identity Assets
+  - Business Value and Asset Criticality
+  - Asset Owners and Authorized Custodians/Users
+  - Data Classification by Sensitivity Level
+  - Data at Rest, Data in Transit, and Data in Use
+  - Data Lifecycle from Collection to Destruction
+  - Data Flows and Downstream Data Recipients
+  - Direct Assets, Dependent Assets, and Forgotten Assets
+  - Asset Inventory and Authoritative Configuration Sources
+  - Reducing Attack Surface Through Data and Asset Minimization
+- level1: Protection Objectives
+  level2:
+  - 'The CIA Triad: Confidentiality, Integrity, and Availability'
+  - Authenticity of Data and Subjects
+  - Accountability and Traceability
+  - Non-Repudiation Evidence and Interpretation Limits
+  - Privacy and Personal Data Control
+  - Distinguishing Data Loss, Data Disclosure, and Data Tampering
+  - Aligning Security Objectives with Business Requirements
+  - Trade-Offs Among Objectives When Designing Controls
+  - Translating High-Level Goals into Testable Requirements
+- level1: Risk and Vulnerabilities
+  level2:
+  - Distinguishing Threat, Vulnerability, Exploit, and Risk
+  - Threats, Weaknesses, and Pathways to Harm
+  - Likelihood, Impact, and Exposure
+  - Inherent Risk vs. Residual Risk After Controls
+  - Financial, Operational, Reputational, and Human Impacts
+  - Prioritizing by Asset Context Instead of Technical Severity Alone
+  - Risk Avoidance, Mitigation, Transfer, and Acceptance
+  - Risk Owners and Time-Bound Risk Acceptance
+  - Limitations of Risk Scores, Assumptions, and Assessment Data
+  - Monitoring Risk as Systems or Threats Evolve
+- level1: Threats
+  level2:
+  - External, Insider, and Third-Party Threat Actors
+  - Motivation, Capability, Opportunity, and Attack Targets
+  - Targeted Attacks vs. Automated Mass Attacks
+  - Unintentional Mistakes and Non-Adversarial Environmental Failures
+  - Phishing, Social Engineering, and Trust Abuse
+  - Malware, Ransomware, and Impact on Assets
+  - Identity, Credential, and Session Theft
+  - Abusing Legitimate Privileges After Initial Compromise
+  - Lateral Movement, Persistence, and Impact Expansion
+  - Attack Surface and Public Exposure Points
+  - Attack-Chain Thinking to Identify Multiple Interception Points
+- level1: Control Layers
+  level2:
+  - Administrative, Technical, and Physical Controls
+  - Preventive, Detective, and Corrective Controls
+  - Deterrent, Compensating, and Recovery Controls
+  - Policies, Standards, Procedures, and Implementation Evidence
+  - Proactive Controls vs. Automated Controls
+  - Defense in Depth and Avoiding Single Points of Failure
+  - Effective Control Operation vs. Merely Enabling a Feature
+  - Evaluating Cost, Risk Reduction, and Operational Impact
+  - Control Owners, Scope, and Verification Cadence
+  - Disabled, Drifted, or Obsolete Controls
+- level1: Design Principles
+  level2:
+  - Least Privilege and Granting Only Necessary Access
+  - Deny by Default and Secure-by-Default Configuration
+  - Separation of Duties and Sensitive Operation Controls
+  - Checking Authorization at Every Required Boundary
+  - Minimizing Attack Surface and Disabling Unused Features
+  - Design Simplicity for Understandability and Verifiability
+  - Never Relying on Algorithm Secrecy (Kerckhoffs's Principle)
+  - Fail Securely
+  - Environment Separation and Blast-Radius Isolation
+  - Never Trusting Data Simply Because It Originates Inside the Network
+  - Security by Design Maintained Across the Lifecycle
+- level1: Trust Boundaries
+  level2:
+  - Subjects, Resources, and Permissions in Context
+  - Boundaries Between Browsers, Applications, Services, and Databases
+  - Boundaries Between Users, Administrators, and Workloads
+  - Untrusted Data, Trusted Sources, and Forwarding Conditions
+  - Trust Assumptions and Risks When Assumptions Break
+  - Confused Deputy Problems and Acting on Behalf of Others
+  - Enforcing Identity and Authorization at the Resource
+  - Zero Trust as a Design Principle
+  - Network Location vs. Verifiable Authorization Evidence
+  - Cross-Organization and Vendor Trust Flows
+  - Tenant Isolation and Preventing Cross-Domain Privilege Leakage
+- level1: Threat Modeling
+  level2:
+  - Defining Scope, Assets, and Protection Goals
+  - Diagramming Components, Data Flows, and Trust Boundaries
+  - Identifying Entry Points and Threat Actor Capabilities
+  - Evaluating Spoofing, Tampering, Disclosure, DoS, and Elevation
+  - Building Abuse Cases from Business Objectives
+  - Reviewing Assumptions and External Dependencies
+  - Prioritizing Threats by Risk
+  - Selecting Mitigations and Recording Residual Risk
+  - Translating Threats into Security Test Requirements
+  - Updating Threat Models When Designs or Environments Change
+- level1: Identities and Accounts
+  level2:
+  - Subject Identification vs. Proving Identity
+  - Users, Devices, Applications, and Workloads
+  - Personal, Administrative, and Service Accounts
+  - Immutable Identifiers vs. Mutable Attributes
+  - Identity Registration, Verification, Modification, and Decommissioning
+  - Identity Providers and Authoritative Identity Sources
+  - Identity Linking, SSO, and Federation Overview
+  - Shared Accounts, Orphaned Accounts, and Accountability
+  - Account Ownership and Management Responsibilities
+  - Separating Privileged Accounts from Everyday Activities
+- level1: Authentication
+  level2:
+  - What Is Authentication vs. Authorization
+  - Knowledge, Possession, and Inherence Factors
+  - Passwords, Secure Password Storage, and Reuse Risks
+  - Brute Force, Credential Stuffing, and Rate Limiting
+  - MFA, OTP, and Anti-Phishing Limitations
+  - WebAuthn, Passkeys, and Cryptographic Proof of Key Possession
+  - Certificate or Key Authentication for Machine Identities
+  - Account Recovery as Part of the Authentication Model
+  - Reauthentication and Step-Up Assurance for Sensitive Actions
+  - Restricting Interactive Logins for Service Accounts
+  - Preventing Account Enumeration and Information Leaks in Error Responses
+- level1: Authorization
+  level2:
+  - Subject, Action, Resource, and Access Context
+  - Direct Permissions, Roles, Groups, and Inherited Access
+  - RBAC, ABAC, and Common Access Control Models
+  - Allow Policies, Deny Policies, and Policy Conflicts
+  - Function-Level Permissions vs. Object-Level Permissions
+  - Resource Ownership and Cross-User Access
+  - Tenant Isolation and Organization-Scoped Resources
+  - Vertical and Horizontal Privilege Escalation
+  - Server-Side Authorization Checks vs. UI-Only Controls
+  - Access Reviews, Revocation, and Time-Bound Grants
+  - Why Effective Permissions May Differ from Direct Assignments
+- level1: Sessions and Tokens
+  level2:
+  - How Sessions Bind Multiple Requests Together
+  - Session Tokens, Access Tokens, Refresh Tokens, and ID Tokens
+  - Bearer Tokens vs. Sender-Constrained Tokens
+  - Opaque Tokens vs. Self-Contained Tokens
+  - JWT as a Format vs. an Authentication Protocol
+  - Expiration, Refresh, Rotation, and Revocation
+  - Logout vs. Simply Deleting Tokens from a Device
+  - Storing and Transmitting Tokens Under the Threat Model
+  - Session Hijacking, Session Fixation, and Token Replay
+  - HttpOnly, Secure, SameSite Cookies and Cookie Scope
+  - Account State Changes While Tokens Remain Valid
+- level1: Cryptography Basics
+  level2:
+  - Encryption, Hashing, Message Authentication Codes, and Digital Signatures
+  - Symmetric vs. Asymmetric Encryption
+  - Why Hashing Cannot Replace Encryption for Recoverable Data
+  - Password Hashing vs. General-Purpose Data Hashing
+  - Salts, Peppers, and Password Stretching Work Factors
+  - How Signatures Prove Integrity and Origin Under Trust Conditions
+  - Authenticated Encryption and Detecting Tampered Data
+  - Nonces, IVs, and Critical Usage Rules
+  - Cryptographic Randomness and Entropy
+  - Encoding Like Base64 vs. Protecting Confidentiality
+  - Managing Algorithm Lifecycles and Avoiding Homegrown Crypto
+  - Why Cryptography Does Not Replace Key Management or Access Control
+- level1: Keys and Secrets
+  level2:
+  - Distinguishing Passwords, API Keys, Private Keys, and Tokens
+  - Key Lifecycle from Generation and Distribution to Destruction
+  - Data Keys vs. Key Encryption Keys
+  - Secret Managers, KMS, HSMs, and Their Roles
+  - Workload-Scoped Secret Access
+  - Short-Lived Credentials vs. Risks of Long-Lived Keys
+  - Never Embedding Secrets in Source Code or Artifacts
+  - Rotating Secrets with Transition Windows
+  - Revoking Secrets on Compromise or End of Need
+  - Backing Up, Restoring, and Protecting Key Copies
+  - Detecting Secret Leaks in Logs, Configs, and Pipelines
+  - Redacting Data for Debugging Instead of Copying Live Secrets
+- level1: Networks and Protocols
+  level2:
+  - Essential IP Addresses, Ports, DNS, and Network Connectivity
+  - Layered Models and Boundaries Between Transport and Application
+  - Network Segmentation and Restricting Access Paths
+  - Firewalls, Security Groups, and Network Flow Policies
+  - Proxies, Reverse Proxies, Gateways, and Load Balancers
+  - VPNs and Limits of Relying on Private Networks Alone
+  - Eavesdropping, Spoofing, MitM, and Traffic Hijacking
+  - DNS, Routing, and Trust Dependencies
+  - Egress Controls and Reducing Data Exfiltration
+  - Rate Limiting, Load Controls, and DDoS Resilience Basics
+  - Never Treating Network Reachability as Authorization
+- level1: TLS and Certificates
+  level2:
+  - Scope of Connection Protection Provided by TLS
+  - TLS Handshake and Role of Session Keys
+  - How Certificates Bind Identity to Public Keys
+  - CAs, Root, Intermediate, and Trust Chains
+  - Hostname Verification vs. Certificate Signature Verification
+  - Certificate Expiration, Renewal, and Revocation
+  - Trust Stores and What Governs Trust Decisions
+  - One-Way TLS vs. Mutual Authentication with mTLS
+  - TLS Termination and Protecting Subsequent Hops
+  - Rotating Certificates or CAs Without Breaking Interoperability
+  - Never Disabling Certificate Verification to Fix Connection Errors
+- level1: OS and Endpoint Security
+  level2:
+  - Accounts, Groups, File Permissions, and Process Privileges
+  - Administrative Privileges and Least-Privilege Enforcement
+  - Background Services, Scheduled Tasks, and Service Identities
+  - Minimal Installations and Disabling Unnecessary Services
+  - Patching Operating Systems, Software, and Firmware
+  - Disk Encryption and Protecting Lost Devices
+  - Screen Locks, Device Management, and Remote Access
+  - Anti-Malware, Behavioral Detection, and Tool Restrictions
+  - Process Isolation, Sandboxes, VMs, and Containers
+  - Security Baselines and Drift Detection
+  - Sensitive Data in Temp Files, Memory, and Diagnostic Dumps
+- level1: Browsers and the Web
+  level2:
+  - Origins, Sites, and the Browser Isolation Model
+  - Same-Origin Policy and the Purpose of CORS
+  - Cookies, localStorage, sessionStorage, and Page Memory
+  - XSS and Risks of Untrusted Code Executing in Pages
+  - CSRF When Browsers Automatically Attach Credentials
+  - Clickjacking and Controlling UI Framing
+  - HTTPS, Mixed Content, and Redirects
+  - Content Security Policy and Browser-Side Defense Layers
+  - URLs, Referrers, History, and Data Leakage
+  - Browser Extensions, Third-Party Scripts, and Frontend Supply Chains
+  - Protecting Login Flows, Callbacks, and Sensitive Actions
+- level1: Applications and APIs
+  level2:
+  - Untrusted Input and Input Validation
+  - Canonicalization, Parsing, and Interpretation Discrepancies
+  - Injection Attacks and Separating Data from Commands
+  - Context-Aware Output Encoding
+  - Endpoint-Level and Object-Level Authorization Checks
+  - SSRF and Server-Side Network Resource Access
+  - Path Traversal, File Uploads, and File Operation Limits
+  - Deserialization, Format Parsing, and Complex Inputs
+  - Business Logic Flaws, Fraud, and Workflow Bypass
+  - Race Conditions in Atomic Operations
+  - Bounding Request Size, Processing Time, and Request Rates
+  - Error Responses, Stack Traces, and Preventing Internal Leaks
+  - Language- and Framework-Agnostic API Protection
+- level1: Data and Privacy
+  level2:
+  - Collecting Data Strictly for Defined Purposes
+  - Role- and Need-Based Data Access Control
+  - Encryption at Rest, in Transit, and Its Protection Limits
+  - Masking, Tokenization, Pseudonymization, and Anonymization
+  - Re-Identification Risks from Combining Datasets
+  - Risks of Production Data in Non-Production Environments
+  - Logs, Analytics Systems, and Third-Party Data Recipients
+  - Data Retention and Disposal Policies
+  - Securing Sensitive Backups and Limiting Access Scope
+  - Evaluating Legal and Contractual Requirements in Context
+  - Handling Data Breaches with Evidence and Blast-Radius Assessment
+- level1: Cloud and Infrastructure
+  level2:
+  - Shared Responsibility Model Between Providers and Customers
+  - Cloud Identities, Permissions, and Resource Configuration
+  - Role of Workload Identities and Service Accounts
+  - Accidental Public Storage and Permission Misconfigurations
+  - Metadata Endpoints and Access Risks via SSRF
+  - Isolating Environments, Accounts, Projects, and Tenants
+  - Machine Images, Container Images, and Registry Security
+  - Foundational Container and Kubernetes Security Configuration
+  - Infrastructure as Code and Change Management
+  - Inventorying Ephemeral or Forgotten Cloud Resources
+  - Protecting Control Planes, Secrets, and Platform Data
+- level1: Supply Chain Security
+  level2:
+  - Software Dependencies and Vendor Trust Boundaries
+  - Source Repos, Build Systems, Registries, and Distribution Channels
+  - Malicious Packages, Maintainer Takeovers, and Artifact Substitution
+  - Version Pinning, Provenance Checks, and Dependency Integrity
+  - SBOMs and Limitations of Component Inventories
+  - Artifact Signing and Build Provenance Attestation
+  - Least-Privilege CI/CD and Task-Scoped Identities
+  - Branch Protection, Code Reviews, and Release Credentials
+  - Secrets Leaked in Artifacts, Caches, Logs, and Container Images
+  - Third-Party Assessments and Granted Access Scope
+  - Response Plans When a Dependency or Vendor Is Compromised
+- level1: Secure Development
+  level2:
+  - Security Requirements During Business Analysis
+  - Threat Modeling Before Finalizing Architecture
+  - Secure Coding Guidelines by Data Type and Context
+  - Designing Secure APIs, Interfaces, and Error Messages
+  - Code Reviews Focused on Trust Boundaries and Authorization
+  - Separating Data, Secrets, and Permissions Across Environments
+  - Automated Security Checks in Development Pipelines
+  - Change Management and Pre-Release Acceptance Criteria
+  - Releasing, Monitoring, and Rolling Back Versions Safely
+  - Handling Vulnerability Reports and Improving Designs
+  - Security as a Continuous Lifecycle Practice
+- level1: Vulnerability Management
+  level2:
+  - Discovery via Inventory, Scanning, Testing, and Disclosures
+  - Distinguishing True Vulnerabilities, Weak Configs, and False Positives
+  - Verifying Exploitability and Impact in Real Environments
+  - Technical Severity vs. Business Priority
+  - Exploit Intelligence, Exposure, and Affected Assets
+  - Root Remediation, Temporary Mitigation, and Risk Acceptance
+  - Remediation SLAs by Priority and Asset Owner
+  - Testing Patches Before Rollout
+  - Post-Remediation Verification and Regression Detection
+  - Time-Bound Exceptions with Compensating Controls
+  - Tracking Security Debt and Recurring Root Causes
+- level1: Assessment and Testing
+  level2:
+  - Security Testing vs. Functional Testing
+  - Scope, Authorization to Test, and Permitted Environments
+  - Design, Configuration, and Source Code Reviews
+  - 'SAST, DAST, and SCA: Strengths and Limitations'
+  - Secret Scanning and Infrastructure-as-Code Checks
+  - Negative Testing for Inputs, Permissions, and Error States
+  - Abuse-Case and Business-Logic Testing
+  - Fuzzing and Malformed Input Testing
+  - Penetration Testing with Agreed Goals and Scope
+  - Evaluating Controls with Reproducible Evidence
+  - Managing Test Data Without Impacting Real Users
+  - Retesting After Fixes or Major Changes
+- level1: Logging and Detection
+  level2:
+  - Selecting Telemetry Events Based on Assets and Threats
+  - Logging Logins, Permission Changes, Data Access, and Admin Actions
+  - Correlating Events by Identity, Session, and Request ID
+  - Synchronized Time and Timestamp Accuracy
+  - Avoiding Passwords, Tokens, Keys, and Sensitive Data in Logs
+  - Protecting Log Integrity and Read Access
+  - Centralized Log Collection and Handling Log Pipeline Failures
+  - Distinguishing Alerts, Anomalies, and Confirmed Incidents
+  - Reducing Alert Noise Without Hiding Malicious Behavior
+  - Alert Ownership and Triage Workflows
+  - Measuring Detection Coverage and Response Time
+- level1: Incident Response
+  level2:
+  - Security Events vs. Actionable Security Incidents
+  - Preparing Roles, Communication Channels, and Playbooks
+  - Determining Severity and Blast Radius
+  - Preserving Evidence and Recording Incident Timelines
+  - Isolating Systems, Accounts, or Compromised Credentials
+  - Stopping Ongoing Access and Eradicating Root Causes
+  - Revoking Tokens, Rotating Keys, and Restoring Configurations
+  - Controlled Recovery and Verifying Clean System State
+  - Coordinating Engineering, Business, and External Stakeholders
+  - Legal and Contractual Breach Notification Requirements
+  - Post-Incident Lessons and Updating Preventive Controls
+  - Tabletop Drills to Validate Procedures Before Real Incidents
+- level1: Resilience and Recovery
+  level2:
+  - High Availability vs. Post-Incident Recovery
+  - Business Impact Analysis and Critical Dependencies
+  - RPO, RTO, and Acceptable Loss/Downtime Targets
+  - Multi-Copy, Multi-Fault-Domain Backup Strategies
+  - Protecting Backups from Deletion, Tampering, and Encryption
+  - Testing Restores Instead of Assuming Backups Work
+  - Redundancy, Failover, and Limits of HA Architectures
+  - Surviving Provider, DNS, Network, or Identity Provider Outages
+  - Load Shedding and Graceful Degradation Design
+  - Business Continuity and Disaster Recovery Plans
+  - Restoring Without Resurrecting Revoked Accounts or Keys
+- level1: People and Physical Security
+  level2:
+  - Spotting Phishing, Impersonation, and Unusual Requests
+  - Out-of-Band Verification Before Sensitive Actions
+  - Managing Passwords and Personal Devices per Policy
+  - Joiner, Mover, and Leaver Access Processes
+  - Role-Relevant Security Awareness
+  - Reporting Incidents Early Without Destroying Evidence
+  - Controlling Access to Server Rooms, Workspaces, and Hardware
+  - Lost Devices, Storage Media, and Physical Destruction
+  - Risks of Visitors, Contractors, and Remote Support
+  - Human Factors in Approvals and Account Recovery
+- level1: Governance and Metrics
+  level2:
+  - Security Policies Aligned with Organizational Goals
+  - Asset, Risk, and Control Owner Roles
+  - Internal Standards, Procedures, and Implementation Guides
+  - Compliance Checklists vs. Evidence of Actual Protection
+  - Managing Exceptions, Expirations, and Compensating Controls
+  - Vendor Assessments and Shared Responsibilities
+  - Activity Metrics vs. Risk-Reduction Effectiveness Metrics
+  - Measuring Inventory, Patching, MFA, and Access Review Coverage
+  - Evidence-Based Audits and Traceability
+  - Interpreting Standards, Frameworks, and Guidelines in Scope
+  - Ethics, Authorized Testing, and Responsible Disclosure
+- level1: Capstone Practice
+  level2:
+  - Inventory Assets and Dependencies for a Sample Application
+  - Diagram Data Flows and Trust Boundaries for a Sample System
+  - Build Risk Scenarios and Select Matching Controls
+  - Design Identities, Authentication, and Least-Privilege Access
+  - Evaluate Storage Locations for Sessions, Tokens, and Secrets
+  - Review TLS, Resource Permissions, and Public Exposures
+  - Build a Test Suite for Untrusted Inputs and Unauthorized Access
+  - Design Secret-Safe Logging and Alerting
+  - Prioritize a Vulnerability List Using Asset Context
+  - Drill Account Takeover or Data Breach Scenarios
+  - Restore a System from Backup in a Test Environment
+  - Present Residual Risks Alongside Verification Evidence
+  - Identify Next Specialized Topics Based on Discovered Gaps

@@ -1,0 +1,258 @@
+menu:
+- level1: Overview
+  level2:
+  - What is data masking in telemetry governance
+  - Why logs, metrics, and traces can leak sensitive data
+  - 'Components: emitters, data fields, rules, processing points, and sinks'
+  - Relationship between data masking, sanitization, and collection minimization
+  - Distinguishing value masking, field redaction, and event filtering
+  - Recognizing masking and redaction term overlap across tools
+  - Distinguishing masking from hashing, encryption, tokenization, and anonymization
+  - Balancing diagnostic utility with information disclosure risk
+  - Learning path from data discovery to end-to-end verification
+- level1: Data Scope
+  level2:
+  - Mapping data flows from applications to observability sinks
+  - Direct identifiers and quasi-identifiers combinable for re-identification
+  - Passwords, API keys, access tokens, cookies, and session IDs
+  - Emails, phone numbers, addresses, IP addresses, and user IDs
+  - Financial, health, and private business data
+  - Sensitive data in field names, resource names, and metric names
+  - Copies in buffers, queues, temporary files, and exports
+  - Choosing excluded data, masked fields, and retained diagnostic context
+- level1: Threat Model
+  level2:
+  - Identifying readers at each trust boundary
+  - Leaks prior to masking points and raw record exposure risks
+  - Re-identification from unmasked character fragments and combined fields
+  - Inferring values from string length, format, and frequency
+  - Bypassing rules via field renaming, encoding, or alternate representations
+  - Leaks through UI viewers, queries, alerts, and file downloads
+  - Defining assumptions, protection boundaries, and risk acceptance criteria
+- level1: Masking Policy
+  level2:
+  - Translating protection requirements into field-level rules
+  - Defining owners, intended usage, and enforcement scope
+  - Choosing full masking, partial masking, or collection exclusion
+  - Specifying retained prefixes, suffixes, and delimiters
+  - Choosing replacement tokens and limiting output information leakage
+  - Applying policies by service, environment, tenant, and export sink
+  - Handling unknown fields, new fields, and malformed data
+  - Defining rule precedence, exceptions, and exception expiration
+  - Defining data protection criteria and diagnostic value criteria
+- level1: Masking Techniques
+  level2:
+  - Replacing full values with a fixed placeholder
+  - Positional masking retaining only policy-approved segments
+  - Fixed-length masking vs. length-preserving masking
+  - Masking email addresses by local-part and domain segments
+  - Context-aware masking for phone numbers, IDs, and account numbers
+  - Reducing precision of IP addresses and geographic locations
+  - Format-preserving substitution without generating real identifiers
+  - Handling short strings, empty strings, null values, and already-masked values
+  - Evaluating residual information exposed after each masking technique
+- level1: Data Detection
+  level2:
+  - Detecting data by field name, path, and schema
+  - Detecting data by value patterns and regular expressions (regex)
+  - Combining field names, data types, and event context
+  - Limitations of regex when detecting emails, tokens, and free-form text
+  - 'Detecting card numbers via structure and Luhn check: scope and limits'
+  - Handling letter case, aliases, and field name variants
+  - Normalizing Unicode and character representations before matching
+  - Distinguishing false positives from false negatives in data detection
+  - Managing pattern catalogs and validating against synthetic datasets
+- level1: Transformation Rules
+  level2:
+  - Model of field selectors, match conditions, and replacement actions
+  - Designing rules by exact key, key pattern, and path
+  - Prioritizing specific rules before general rules
+  - Handling multiple matching patterns and overlapping rules
+  - Maintaining stability across repeated processing (idempotency)
+  - Handling missing fields, type mismatches, parse failures, and execution errors
+  - Choosing safe fallback behavior on masking failure while preserving event evidence
+  - Attaching policy versions and processing status without storing original values
+- level1: Structured Data
+  level2:
+  - Masking attributes by schema instead of string replacement over whole records
+  - Traversing nested JSON, arrays, lists, and map structures
+  - Handling dynamic keys, sensitive data inside keys, and extension fields
+  - Handling JSON-encoded strings and multi-layer serialized payloads
+  - Preserving output structure, data types, and parseability
+  - Choosing type-safe replacements when numeric fields reject masking symbols
+  - Distinguishing missing fields, nulls, empty values, and replaced values
+  - Enforcing depth, payload size, and traversal cost limits
+- level1: Unstructured Text Data
+  level2:
+  - Masking data in free-form messages and message templates
+  - Defining match boundaries to avoid partially masking unrelated values
+  - Handling multiple sensitive values on the same line
+  - Handling line breaks, stack traces, and multi-line records
+  - Handling Unicode, diacritics, and grapheme clusters
+  - Controlled decoding for URL encoding and escape sequences
+  - Evaluating Base64, compressed payloads, and unparseable content
+  - Bounding expensive regexes and handling regex engine differences
+  - Distinguishing data masking from log injection prevention
+- level1: Application Logs
+  level2:
+  - Masking log body, attributes, and resource metadata
+  - Structured logging vs. risks of direct string concatenation
+  - Sensitive data inside message parameters and exception payloads
+  - Masking data in MDC and logging context maps
+  - Controlling toString, object serialization, and automated framework logs
+  - Masking data in access logs, audit logs, and security logs
+  - Handling stdout, log files, appenders, and parallel log sinks
+  - Preserving timestamps, severity, event types, and error codes for triage
+  - Verifying fallback write paths, startup logs, and third-party library logs
+- level1: Distributed Tracing
+  level2:
+  - Identifying sensitive data in spans and resource attributes
+  - Masking data in span names, span events, and exception metadata
+  - Controlling HTTP, database, and messaging span attributes
+  - Preserving trace/span relationships while protecting business identifiers
+  - Risks of baggage and cross-service context propagation
+  - Distinguishing telemetry record masking from wire context control
+  - Impact of masking on sampling decisions and trace routing
+  - Auditing spans generated by auto-instrumentation libraries and agents
+- level1: Metrics
+  level2:
+  - Sensitive data in metric data point attributes and labels
+  - Relationship between personal identifiers and label cardinality
+  - Why metric names and dynamic labels must avoid user data
+  - Risk of time-series identity collisions after label masking
+  - Distinguishing label masking from time-series re-aggregation
+  - Preserving counter, gauge, and histogram semantics during transformation
+  - Checking sensitive data inside exemplars and trace links
+  - Validating queries, alerts, and dashboards after label changes
+- level1: Protocols and Integrations
+  level2:
+  - Masking Authorization headers, cookies, and collected HTTP headers
+  - Masking query parameters, path segments, and URLs containing credentials
+  - Handling request/response bodies and payloads by Content-Type
+  - Masking data in SQL statements, query parameters, and connection strings
+  - Masking message queue metadata, headers, and payloads
+  - Controlling gRPC attributes and integration error payloads
+  - Sensitive data in file paths, hostnames, containers, and Kubernetes metadata
+  - Auditing telemetry from proxies, database drivers, and third-party libraries
+  - Masking attributes in performance profiles and process metadata
+- level1: Processing Locations
+  level2:
+  - Masking at event emission before data leaves the application
+  - Masking inside SDKs, collection agents, and central gateways
+  - Masking before persistent storage, queues, and raw data buffers
+  - Distinguishing ingestion-time masking from query-time or display-time masking
+  - Designing defense-in-depth layers with consistent policies and ownership
+  - Ordering parsing, normalization, enrichment, masking, and export
+  - Controlling fan-out branches and every telemetry export path
+  - Ordering masking before or after sampling, routing, and batching
+- level1: Java and Spring Boot
+  level2:
+  - Designing log DTOs containing only allowlisted fields
+  - Applying masking before SLF4J calls and avoiding raw string interpolation
+  - 'Logback integration: encoders, layouts, and limits of string replacement'
+  - Masking MDC and managing context across asynchronous threads
+  - Controlling HTTP logs from Servlet filters, interceptors, and WebClient
+  - Masking data in exception handlers while preserving business error details
+  - Controlling Jackson serialization, toString, and generated-code logging
+  - Distinguishing application log handling from Java agent spans and metrics
+  - Limitations of masking annotations across multiple serialization paths
+  - Testing all appenders and exporters rather than checking console output alone
+- level1: OpenTelemetry Collector
+  level2:
+  - Identifying Collector version, distribution, and actually available processors
+  - Designing receiver, processor, and exporter pipelines per signal type
+  - Using transform processor and OTTL for conditional data replacement
+  - Selecting the right resource, log, span, and datapoint context in transformations
+  - Masking strings and attribute values with appropriate replacement functions
+  - Using redaction processor to mask patterns vs. deleting attributes
+  - Distinguishing attribute handling from log body and nested content handling
+  - Evaluating error_mode and risks of unmasked telemetry leaking downstream
+  - Placing processors ahead of all protected export paths and sinks
+  - Inspecting internal logs, debug exporters, and sensitive data in error messages
+  - Validating Collector configs, running sample payloads, and checking outputs per version
+- level1: Correlation and Identifiers
+  level2:
+  - Defining event correlation requirements after data masking
+  - Limits of matching suffixes and fixed masking placeholders during triage
+  - Distinguishing display values from surrogate identifiers for correlation
+  - Dictionary attack risks when hashing low-cardinality data domains
+  - Role and limits of HMAC or tokenization for surrogate identifiers
+  - Scoping correlation identifiers by tenant, environment, and purpose
+  - Impact of key rotation and policy changes on historical telemetry
+  - Assessing re-identification risk after joining multiple telemetry sources
+- level1: Performance and Reliability
+  level2:
+  - Measuring latency, throughput, CPU, and memory overhead of masking steps
+  - Precompiling regex patterns and bounding input payload sizes
+  - Comparing structured field traversal against full-string scanning
+  - Handling traffic spikes, queue backpressure, and oversized payloads
+  - Keeping behavior consistent across retries, duplicates, and restarts
+  - Handling invalid rules, dependency failures, and unloaded configurations
+  - Distinguishing fail-open vs. fail-closed behavior and observability evidence impact
+  - Preventing leaks inside memory caches, error messages, and fallback paths
+  - Isolating masking failures from core business request execution
+- level1: Testing
+  level2:
+  - Building synthetic test datasets with expected inputs and outputs
+  - Testing individual rules, length boundaries, and mismatched data types
+  - Testing Unicode, nested payloads, multi-line records, and multi-layer encodings
+  - Testing false positives and false negatives across data categories
+  - Testing rule ordering, idempotency, and consistency
+  - 'Property-based testing: verifying protected data never appears in outputs'
+  - Running integration tests from emitters through every exporter and sink
+  - Testing processor failures, broken configs, retries, and fallback paths
+  - Using synthetic canary markers to detect unmasked telemetry paths
+  - Running regression tests for queries, alerts, and log-trace correlation
+  - Running load tests, enforcing resource limits, and defining release acceptance criteria
+- level1: Rollout and Change Management
+  level2:
+  - Managing rules via versioned configs with approval history
+  - Reviewing rule changes with before-and-after sample pairs
+  - Validating syntax, processor capabilities, and policies in CI/CD
+  - Canarying rule changes on narrow scope without sending raw data to side sinks
+  - Synchronizing policy versions across applications, agents, and gateways
+  - Handling schema changes and new services without masking rules
+  - Designing safe rollbacks while maintaining minimum protection baselines
+  - Verifying post-deployment compliance and managing unmasked historical data
+- level1: Monitoring and Incident Response
+  level2:
+  - Tracking rule matches, processing errors, and dropped records via aggregate metrics
+  - Designing monitoring labels without sensitive values or identifiers
+  - Detecting telemetry traffic bypassing policy enforcement
+  - Detecting masking rate spikes and diagnostic signal degradation
+  - Monitoring rule versions and config drift across processing points
+  - Investigating incidents using masked telemetry and controlled access
+  - Scoping affected sinks, copies, and exposure time windows during leaks
+  - Coordinating credential rotation and historical data remediation after leaks
+  - Verifying remediation and adding regression tests after incidents
+- level1: Operational Governance
+  level2:
+  - Assigning responsibilities across application, platform, and security teams
+  - Cataloging masking rules alongside data types, purposes, and owners
+  - Managing permissions for editing rules, viewing telemetry, and exceptions
+  - Recording policy audit trails without logging original sensitive values
+  - Aligning data masking with retention limits and access controls
+  - Auditing third-party sinks, exports, and support data sharing
+  - Conducting periodic reviews of masking effectiveness and residual data risk
+- level1: Common Pitfalls
+  level2:
+  - Masking only in dashboards while raw data remains stored
+  - Masking one appender or exporter while missing parallel branches
+  - Using a single broad regex for all data types and formats
+  - Assuming asterisks, hashing, or keeping a few characters guarantees anonymity
+  - Breaking trace IDs or collapsing time-series identities via masking
+  - Accidentally mutating business domain objects while preparing log records
+  - Logging raw inputs in debug logs or masking failure error messages
+  - Allowing long-lived exceptions or disabling masking during incident triage
+  - Assuming sampling or transport encryption replaces data masking
+- level1: End-to-End Labs
+  level2:
+  - Designing a masking policy for a login flow using synthetic data
+  - Masking emails and phone numbers in Spring Boot JSON logs
+  - Masking tokens in HTTP telemetry and auditing every export path
+  - Masking URLs, SQL query parameters, and exception payloads in traces
+  - Redesigning sensitive metric labels while preserving measurement meaning
+  - Building an OpenTelemetry Collector pipeline that masks data before storage
+  - Injecting rule failures and verifying unmasked data never escapes
+  - Evaluating coverage, processing overhead, and diagnostic utility together
+  - Completing a checklist and runbook for a production telemetry flow

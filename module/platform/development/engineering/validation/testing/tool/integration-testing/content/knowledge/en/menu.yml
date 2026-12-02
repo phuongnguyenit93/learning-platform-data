@@ -1,0 +1,339 @@
+menu:
+- level1: Overview
+  level2:
+  - What integration testing is and bugs only caught at boundaries
+  - Distinguishing unit, component, integration, and E2E tests
+  - 'Integration boundaries: in-process, over network, and via storage'
+  - Intra-service integration testing vs. cross-service integration
+  - Roles of real dependencies, test doubles, and ephemeral environments
+  - What integration tests prove and test-environment fidelity limits
+  - 'Anatomy of an integration test: setup, act, observe, and cleanup'
+  - Learning path from a single repository test to multi-system flows
+- level1: Test Design
+  level2:
+  - Selecting integration points by business risk and coupling
+  - Translating requirements into observable integration scenarios
+  - 'Choosing entry points: service, HTTP API, event, or scheduled job'
+  - Deciding which components run real vs. stubbed per scenario
+  - Designing happy-path, boundary-data, and dependency-failure cases
+  - Asserting return values vs. persisted state and emitted events
+  - Defining initial preconditions and test data ownership
+  - Designing isolated, repeatable, order-independent integration tests
+  - Balancing realism, execution speed, and suite maintenance cost
+- level1: Testing Tooling Landscape
+  level2:
+  - Role of JUnit Jupiter in orchestrating integration tests
+  - Spring Test and Spring Boot Test for wiring app contexts
+  - Testcontainers for managing real ephemeral dependencies
+  - DBUnit and Database Rider for dataset setup and assertions
+  - Awaitility for condition-based asynchronous assertions
+  - GreenMail for testing SMTP email sending and retrieval
+  - LocalStack for local emulation of supported cloud services
+  - Selecting tools by protocol, backing service, and observability
+  - Boundaries with assertion, mocking, stubbing, HTTP, and contract tools
+  - Verifying compatibility across JDK, test libs, app, and services
+- level1: Project Organization
+  level2:
+  - Separating unit tests and integration tests by execution target
+  - Organizing packages, class names, and resources by test scope
+  - Using JUnit @Tag filters to select integration test suites
+  - Configuring dedicated integration test source sets and tasks in Gradle
+  - Maven Failsafe and the integration-test and verify phases
+  - Managing test dependencies and aligning versions with BOMs
+  - Isolating test configs so production credentials never load
+  - Organizing shared fixtures, datasets, and test utilities
+  - Running a single test, tagged group, or full suite via IDE and CLI
+- level1: Spring TestContext Framework
+  level2:
+  - TestContext Framework and Spring test context lifecycle
+  - '@SpringJUnitConfig, @ContextConfiguration, and config sources'
+  - Loading only required beans with minimal test configurations
+  - '@ActiveProfiles for selecting test-specific Spring profiles'
+  - '@TestPropertySource and test property precedence rules'
+  - '@DynamicPropertySource for registering runtime container properties'
+  - '@TestConfiguration for supplementing test-only beans'
+  - ApplicationContext caching and what invalidates cache keys
+  - '@DirtiesContext: when it is needed and its runtime cost'
+  - Dependency injection, JUnit lifecycles, and shared test state
+- level1: Spring Boot Test
+  level2:
+  - '@SpringBootTest and configuring full application startup'
+  - webEnvironment modes and execution boundaries of each
+  - RANDOM_PORT and injecting the bound port into test clients
+  - Testing through the service layer with full application context
+  - Testing HTTP endpoints against an embedded live server
+  - Overriding boundary beans using your Spring version's test double API
+  - '@Import and controlling extra configurations in test contexts'
+  - '@ServiceConnection for auto-wiring Testcontainers into Spring Boot'
+  - Test-time Testcontainers setup vs. local dev compose configuration
+  - Testing startup failures caused by missing config or dependencies
+- level1: Spring Boot Test Slices
+  level2:
+  - What test slices are and scoping contexts per architectural layer
+  - '@DataJpaTest for testing JPA mappings, repositories, and queries'
+  - '@JdbcTest for testing raw JDBC with minimal data config'
+  - '@DataJdbcTest for testing Spring Data JDBC repositories'
+  - '@DataMongoTest for MongoDB repository integration tests'
+  - '@DataRedisTest and the scope of Redis data slice tests'
+  - '@WebMvcTest vs. full-application HTTP integration testing'
+  - '@WebFluxTest for scoped Reactive controller testing'
+  - '@AutoConfigureTestDatabase to control datasource replacement'
+  - Supplying missing beans without expanding a slice into a full app
+- level1: Testcontainers Fundamentals
+  level2:
+  - Testcontainers architecture and the container runtime daemon
+  - Runtime prerequisites, socket permissions, and environment discovery
+  - Adding Testcontainers core and service-specific modules
+  - GenericContainer and pinning deterministic image tags
+  - Database modules and extracting dynamic connection details
+  - JUnit Jupiter integration with @Testcontainers and @Container
+  - Configuring env vars, startup commands, and files inside containers
+  - Container internal ports vs. host-mapped ports
+  - Wait strategies and verifying service readiness reliably
+  - Startup timeouts, container logs, and diagnosing first-boot issues
+  - Automatic Ryuk cleanup and handling orphaned containers
+- level1: Container Lifecycle Management
+  level2:
+  - Choosing per-method, per-class, or suite-wide container lifecycles
+  - Static vs. instance container fields in JUnit Jupiter
+  - Coordinating container startup ahead of ApplicationContext creation
+  - Aligning shared containers with Spring context caching
+  - Registering dynamic endpoints via @DynamicPropertySource or @ServiceConnection
+  - Managing singleton containers without premature shutdown
+  - Separating container reuse from test data state isolation
+  - Evaluating reusable containers and environment caveats
+  - Starting independent containers in parallel and handling startup errors
+  - Closing clients, connection pools, and containers cleanly
+- level1: Networking and Multi-Service Topologies
+  level2:
+  - Creating dedicated Docker networks for cooperating containers
+  - Network aliases and container-to-container addressing
+  - Connecting from the test JVM to containerized services
+  - Connecting from containers back to host-bound test services
+  - Ordering startup dependencies and readiness checks per service
+  - Orchestrating multi-container stacks via Java API or ComposeModule
+  - Wiring endpoints, credentials, and shared configs across services
+  - Streaming logs and container IDs across multi-service runs
+  - Isolating networks, ports, and names during concurrent suite runs
+- level1: SQL Database Integration
+  level2:
+  - Running PostgreSQL, MySQL, or the exact production RDBMS
+  - Limitations of in-memory databases (H2) vs. production engines
+  - Wiring DataSource to a Testcontainers SQL instance
+  - Testing table mappings, columns, primary keys, and constraints
+  - Testing repositories, native/JPQL queries, and projections
+  - Testing pagination, sorting, and deterministic query order
+  - Testing date-time types, timezones, decimals, and null handling
+  - Testing entity associations, cascades, lazy loading, and fetch timing
+  - Testing unique index, foreign key, and check constraint failures
+  - Forcing SQL execution with flush(), clear(), and fresh reads
+  - Testing read/write routing with multiple DataSources
+- level1: Test Data and Schema Migrations
+  level2:
+  - Designing minimal fixtures that satisfy domain invariants
+  - Choosing SQL scripts, data builders, or datasets by test scope
+  - '@Sql and controlling setup and cleanup execution phases'
+  - Separating schema migration state from per-test data state
+  - Running Flyway or Liquibase migrations against fresh databases
+  - Testing schema upgrades on pre-populated legacy data
+  - Verifying migration ordering and startup failure behavior
+  - Managing primary keys, sequences, and shared reference tables
+  - Resetting data via truncate, per-test schemas, or fresh instances
+  - Testing Unicode text, boundary timestamps, and complex graphs
+- level1: DBUnit and Database Rider
+  level2:
+  - How DBUnit manages database seeding and state assertions
+  - Dataset structure and choosing YAML, JSON, or XML formats
+  - DatabaseOperation strategies for seed, refresh, and clean
+  - Integrating Database Rider with JUnit Jupiter and DataSources
+  - '@DataSet for seeding test data before execution'
+  - '@ExpectedDataSet for asserting post-test database state'
+  - Handling generated columns, dynamic matchers, and ignored fields
+  - Controlling row ordering without relying on unstable SQL order
+  - Handling foreign key constraints and table ordering
+  - Combining datasets with transactions, migrations, and Testcontainers
+- level1: Transactions and Concurrency
+  level2:
+  - '@Transactional on tests and automatic post-test rollback'
+  - Test-thread transactions vs. real HTTP server transactions
+  - When test rollback fails to clean up committed side effects
+  - Testing real commits and post-commit listeners or constraints
+  - Transaction propagation and boundaries across services
+  - Testing optimistic locking across independent sessions
+  - Testing pessimistic locking and lock wait contention
+  - Writing deterministic concurrency tests with CountDownLatch/CyclicBarrier
+  - Verifying uniqueness, atomicity, and idempotency under concurrency
+  - Distinguishing isolation bugs from stale JPA persistence contexts
+- level1: MongoDB and Redis Integration
+  level2:
+  - Starting MongoDB via Testcontainers and wiring connection URIs
+  - Testing document mappings, repositories, and MongoDB queries
+  - Testing unique indexes, missing fields, and nested documents
+  - Configuring a MongoDB replica set when tests use transactions
+  - Starting Redis in a container and configuring Spring clients
+  - Testing Redis key/value serialization and schema compatibility
+  - Testing cache hits, misses, updates, and evictions
+  - Testing Redis TTL expiration with condition-based waits
+  - Isolating databases, collections, and key prefixes across tests
+  - Cleaning up test data without disrupting parallel tests
+- level1: HTTP APIs and Security
+  level2:
+  - Testing HTTP endpoints end-to-end through web, service, and real DB
+  - Choosing MockMvc, WebTestClient, or RestClient by boundary
+  - In-process servlet dispatch vs. real socket HTTP calls
+  - Asserting status, response JSON, and persisted state together
+  - Testing input validation, data binding, and exception mapping
+  - Testing authentication and authorization under real security rules
+  - Mocked test identities vs. real token/session auth flows
+  - Provisioning test JWTs, signing keys, and token lifetimes
+  - Testing sessions, cookies, CSRF protection, and role changes
+  - Testing outbound HTTP calls against clearly bounded WireMock/containers
+- level1: Kafka Integration Testing
+  level2:
+  - Choosing Kafka Testcontainers vs. EmbeddedKafka by fidelity needs
+  - Booting the Kafka broker and wiring bootstrap servers
+  - Provisioning topics, partition counts, and configs for tests
+  - 'Testing producers: keys, headers, payloads, and serialization'
+  - Testing consumers from ingested records to persisted domain state
+  - Isolating topics, consumer groups, and offsets across tests
+  - Waiting for partition assignment before sending test messages
+  - Testing retries, poison-pill handling, and dead-letter topics
+  - Testing duplicate deliveries, idempotency, and partition ordering
+  - Testing Kafka transactions and read-committed boundaries
+  - Closing producers, consumers, and cleaning broker state
+- level1: RabbitMQ Integration Testing
+  level2:
+  - Starting RabbitMQ in a container and wiring AMQP connection config
+  - Declaring exchanges, queues, bindings, and routing keys
+  - Testing message publishing from application code to queues
+  - Testing listeners and domain side effects after delivery
+  - Testing ack, nack, reject, and requeue semantics
+  - Testing retries, dead-letter exchanges, and poison messages
+  - Isolating queue names, exchanges, and vhosts between tests
+  - Waiting for listener readiness and outcomes without Thread.sleep
+  - Testing duplicate deliveries, consumer restarts, and recovery
+- level1: Asynchronous Verification
+  level2:
+  - Sources of asynchrony in Java integration tests
+  - Using Awaitility to express observable completion conditions
+  - Configuring atMost, pollInterval, pollDelay, and timeouts
+  - Using until() and untilAsserted() for state assertions
+  - Waiting on compound conditions without masking failure states
+  - Testing Futures, CompletableFutures, and executor-backed tasks
+  - Testing reactive streams with StepVerifier in integration flows
+  - Controlling clocks, schedulers, and business time in tests
+  - Waiting for eventual outcomes vs. asserting non-occurrence (during)
+  - Capturing final state and diagnostics when await conditions time out
+- level1: Email Integration Testing
+  level2:
+  - GreenMail and running an embedded test mail server
+  - Pointing Spring Mail SMTP properties to the test server
+  - Asserting sender, recipients, subject, and email body
+  - Testing HTML templates, Unicode text, and MIME structure
+  - Verifying email attachments and file metadata
+  - Awaiting asynchronously dispatched emails with Awaitility
+  - Isolating mailboxes and purging messages between tests
+  - Testing SMTP failures, retries, and fallback behavior
+- level1: File Storage and Cloud Emulation
+  level2:
+  - Choosing ephemeral real services vs. local cloud emulators
+  - Starting LocalStack and configuring endpoints, regions, and creds
+  - Testing S3 object upload, download, deletion, and metadata
+  - Testing SQS-compatible queue messaging within emulator scope
+  - Provisioning isolated buckets, queues, and resources per test
+  - Testing filesystem integrations using JUnit @TempDir
+  - Testing large streams, binary payloads, and I/O failures
+  - Recognizing behavioral gaps between emulators and real cloud APIs
+  - Preventing test configs from ever targeting production cloud accounts
+- level1: Events, Batch Jobs, and Outbox
+  level2:
+  - Testing Spring application events across sync and async listeners
+  - Testing @TransactionalEventListener post-commit behavior
+  - Testing scheduled jobs via controllable trigger entry points
+  - Testing Spring Batch jobs with JobLauncherTestUtils and real DBs
+  - Isolating job metadata, parameters, and restart state
+  - Testing the transactional outbox from DB write to event publish
+  - Testing inbox deduplication and idempotent state updates
+  - Verifying eventual consistency across multi-component workflows
+  - Testing retries, recovery, and compensations after mid-flow crashes
+- level1: Fault Injection and Recovery
+  level2:
+  - Testing startup behavior when backing dependencies are unavailable
+  - Simulating dropped connections, crashes, and container restarts
+  - Using Toxiproxy to inject latency, jitter, and network cuts
+  - Testing timeouts, retries, and backoff with observable outcomes
+  - Testing circuit breaker tripping and half-open recovery
+  - Testing partial failures after partial writes or side effects
+  - Verifying idempotency when replaying failed requests
+  - Testing corrupt payloads, unreadable messages, and format drift
+  - Scoped integration fault tests vs. system-wide chaos engineering
+- level1: Isolation and Parallel Execution
+  level2:
+  - Identifying shared state in databases, caches, and message brokers
+  - 'Choosing isolation granularity: container, schema, namespace, or rows'
+  - Generating unique resource names and IDs per test execution
+  - Running JUnit tests in parallel within host resource limits
+  - Avoiding hardcoded ports and config collisions across workers
+  - Coordinating shared containers during parallel test class execution
+  - Designing failure-safe cleanup hooks that always execute
+  - Catching order-dependence via randomized order and repeated runs
+  - Test harness thread safety vs. target system concurrency safety
+- level1: Troubleshooting Failures
+  level2:
+  - Triaging environment, configuration, data, and domain failures
+  - Reading exception chains and ApplicationContext startup failures
+  - Collecting app, container, and dependency logs per test run
+  - Diagnosing wrong host, port, Docker network, or credential errors
+  - Diagnosing failed migrations, schema drift, and invalid fixtures
+  - Diagnosing uncommitted transactions, un-flushed SQL, and stale JPA cache
+  - Diagnosing unready consumers, offset issues, and stalled messages
+  - Capturing thread dumps and queue state when integration tests hang
+  - Capturing database state snapshots and final outputs on failure
+  - Reproducing CI failures locally with matched configs and image tags
+- level1: Optimizing Execution Time
+  level2:
+  - Profiling container boot, context startup, and test execution separately
+  - Using test slices over full contexts when boundary coverage holds
+  - Maximizing ApplicationContext cache hits with consistent annotations
+  - Eliminating unnecessary @DirtiesContext and per-class config drift
+  - Sharing containers safely while keeping test data isolated
+  - Shrinking fixture volume, migration overhead, and seed frequency
+  - Starting independent containers in parallel within CPU/RAM budgets
+  - Tuning poll intervals and timeouts while eliminating fixed sleeps
+  - Tiering test suites by cost without dropping critical paths
+  - Balancing speed against stability so optimizations never weaken proof
+- level1: CI/CD Pipeline Integration
+  level2:
+  - Designing CI integration test jobs and path/PR triggers
+  - Provisioning container runtimes in CI runners
+  - Docker socket mounting vs. remote Docker vs. Docker-in-Docker
+  - Managing registries, pull rate limits, auth, and layer caching
+  - Setting job timeouts, CPU, memory, and parallelism limits
+  - Managing test-only profiles, env vars, and CI secrets
+  - Archiving JUnit XML reports, app logs, and container logs
+  - Sharding integration suites across parallel CI workers safely
+  - Cleaning up containers and networks on pass, fail, or cancel
+  - Configuring quality gates and handling transient CI infra outages
+- level1: Quality and Maintenance
+  level2:
+  - Checklist for auditing boundaries, realism, and assertions
+  - Spotting false-green tests that pass despite broken integration
+  - Avoiding brittle assertions on internal implementation details
+  - 'Managing flaky tests: capturing evidence, triaging, and fixing roots'
+  - Capping automatic retries so real regressions are never masked
+  - Keeping container images, test libs, and fixtures updated
+  - Auditing parity between test containers and production environments
+  - Documenting run commands, prerequisites, and common troubleshooting
+  - Pruning duplicate scenarios and maintaining clear suite ownership
+- level1: Integrated Practice
+  level2:
+  - Testing Spring Data JPA repositories with PostgreSQL Testcontainers
+  - Testing migrations on empty databases and pre-populated schemas
+  - Testing an HTTP transaction through Spring Boot to a real database
+  - Testing Redis caching across reads, updates, and invalidation
+  - Testing a Kafka flow from HTTP request to consumer persistence
+  - Testing malformed-message handling and dead-letter routing
+  - Testing async email dispatch with GreenMail and Awaitility
+  - Testing S3-compatible file storage against a LocalStack endpoint
+  - Testing transactional outbox and idempotent replay without duplicates
+  - Building a parallel integration suite with full CI artifact output

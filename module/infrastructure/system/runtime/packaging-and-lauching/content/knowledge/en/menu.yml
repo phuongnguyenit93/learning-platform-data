@@ -1,0 +1,361 @@
+menu:
+- level1: Overview
+  level2:
+  - Packaging and Launching Applications in the Software Lifecycle
+  - Source Code vs. Build vs. Distribution Package vs. Running Process
+  - Moving an Application from Development to Target Machines
+  - 'Essential Components: Executable Code, Dependencies, Runtime, and Config'
+  - Distinguishing Build, Package, Install, Launch, and Deploy
+  - Relationship Among Application Packages, OS, and Runtime Environment
+  - Example Journey from a Java Project to a Runnable Application
+  - Learning Roadmap and Scope Across Packaging, JVM, and Resources
+- level1: Execution Chain
+  level2:
+  - From Compilation and Linking to Distribution Packaging
+  - Static Linking vs. Dynamic Linking vs. Java Class Loading
+  - Steps from Launch Command to Application Entry Point
+  - Roles of the Launcher, Runtime, and Application Code
+  - Working Directory, Arguments, and Process Environment
+  - Data and Resources Resolved at Startup
+  - Specifying Runtime Requirements as a Release Package Contract
+  - Pre-Entry Launcher Failures vs. Initialization Errors
+- level1: Distribution Formats
+  level2:
+  - Source Distribution and Requirements for Building on Target Hosts
+  - Scripts and Compatible Interpreter Requirements
+  - Compiled Class Directories and Bundled Resources
+  - Library JARs, Executable JARs, and Directory Distributions
+  - WAR Archives and Application-Server-Dependent Deployments
+  - Native Executables and OS Dependencies
+  - Runtime-Bundled Packages, Installers, and Container Images
+  - Comparing Size, Portability, Updates, and Launch Experience
+- level1: Program Entry Points
+  level2:
+  - Entry Points as Control Handover from Launcher to Application
+  - The main Method in the Traditional Java Launch Model
+  - Distinguishing the Main Class from Framework Bootstrap Classes
+  - Application Arguments and Command-Line Contracts
+  - Selecting an Entry Point When a Project Contains Multiple Programs
+  - One-Shot Commands, Background Workers, and Long-Lived Services
+  - Exit Codes and Communicating Outcomes to Calling Processes
+  - Designing Help, Version, and Argument Error Output
+- level1: JAR Structure
+  level2:
+  - JARs as Archives for Java Classes and Resources
+  - Package Path Layout Inside a JAR
+  - The META-INF Directory and Manifest File
+  - Roles of Main-Class and Class-Path in MANIFEST.MF
+  - Packaging Configs, Templates, Certificates, and Static Assets
+  - Loading Resources via Classpath Instead of Assuming File Paths
+  - Inspecting Contents with jar and Archive Tools
+  - Multi-Release JARs and Runtime Java Version Selection
+  - Building a JAR vs. Producing a Complete Runnable Package
+- level1: Classpath and Module Path
+  level2:
+  - How the Classpath Resolves Classes and Resources
+  - Configuring the Classpath When Running a Main Class
+  - Relative Paths and OS-Specific Path Separators
+  - Search Order and Duplicate Class Shadowing
+  - Classpath Wildcards and Their Scope Limits
+  - Module Path, module-info, and JPMS Module Boundaries
+  - Launching Modules by Module Name and Main Class
+  - Named Modules vs. Automatic Modules vs. Unnamed Modules
+  - How java -jar Overrides Command-Line Classpath Settings
+- level1: Runtime Dependencies
+  level2:
+  - Compile, Runtime, and Test Dependencies
+  - Direct, Transitive Dependencies, and Version Resolution
+  - Ensuring Distribution Packages Include All Runtime Dependencies
+  - provided/compileOnly Dependencies and Target Environment Responsibilities
+  - Version Conflicts and Risks of Loading the Wrong Library
+  - Native Libraries, JNI, and Library Search Paths
+  - 'Non-Code Dependencies: Executables, System Libraries, and Data Files'
+  - How CPU Architecture, OS, and ABI Affect Portability
+  - Locking and Listing Effective Dependencies to Reproduce Environments
+- level1: Executable JARs
+  level2:
+  - Standard JARs and Requirements for java -jar
+  - Thin JARs and Companion lib Directory Layouts
+  - 'Uber JARs and Shaded JARs: Merging Classes and Resources'
+  - Nested JARs and Custom Classloader Requirements
+  - Handling Duplicate Resources and Service Provider Descriptors
+  - Package Relocation to Avoid Dependency Conflicts
+  - Impact of Repackaging on JAR Signatures and Metadata
+  - Choosing a JAR Format by Operations and Update Needs
+- level1: Spring Boot Packaging
+  level2:
+  - Role of bootJar and Self-Contained Launcher Archives
+  - Library JARs vs. Spring Boot Executable JARs
+  - 'Internal Layout: Application Classes, Libraries, and Launcher'
+  - Main-Class and Start-Class in the Spring Boot Launcher
+  - Launching with java -jar and Passing Application Arguments
+  - bootRun in Development vs. Running Released Packages
+  - Externalizing Configuration and Selecting Profiles at Runtime
+  - Layered JARs and Container Layer Reuse
+  - Executable Launch Script Options and Support Conditions
+  - Verifying Standalone Execution Outside the Project Directory
+- level1: WAR Packaging
+  level2:
+  - WAR Structure and the Role of WEB-INF
+  - Application Code, Libraries, and Web Assets in a WAR
+  - Embedded Containers vs. External Servlet Containers
+  - Bootstrap Entry Points When Loaded by a Servlet Container
+  - Container-Provided Dependencies and Duplicate Packaging Risks
+  - Executable WARs and Dual-Mode Launch Support
+  - Java, Servlet API, and Target Container Compatibility
+  - Config Ownership, Class Loading, and Logging in WAR Deployments
+- level1: Packaging Build Tools
+  level2:
+  - Combining javac and jar in a Minimal Packaging Example
+  - 'Maven Lifecycle: package, install, deploy vs. App Deployment'
+  - JAR, Assembly, and Shade Plugins in Maven
+  - The Gradle Java Plugin and jar Task
+  - 'The Gradle Application Plugin: startScripts and installDist'
+  - Building ZIP and TAR Distributions with Gradle
+  - Build Wrappers, Toolchains, and Inputs Affecting Output
+  - Build Output Directories vs. Release-Ready Distribution Packages
+- level1: The Java Launcher
+  level2:
+  - Locating the Right java Binary and Verifying the Runtime
+  - Roles of JAVA_HOME, PATH, and Selecting Java Installations
+  - Launching a Main Class from Compiled Class Directories
+  - Launching Executable JARs and JPMS Modules
+  - Single-File and Multi-File Source Launch Mode Limits
+  - Launcher Options vs. JVM Options vs. Application Arguments
+  - Argument Placement Before or After Main Class, JAR, or Module
+  - Argument Files (@argfiles) for Managing Long Command Lines
+  - java vs. javaw Launch Behavior on Windows
+  - Checking Exit Codes and Diagnosing Launcher Errors
+- level1: JVM Launch Options
+  level2:
+  - Standard Options vs. Non-Standard and Implementation-Specific Flags
+  - System Properties via -D and How Applications Read Them
+  - Configuring Heap, Stack, and Memory Budgets at Launch
+  - GC Flags and Scope Boundaries with Deep JVM Tuning
+  - Configuring JVM Unified Logging and Diagnostic Output Paths
+  - Module Access Flags (--add-opens and --add-exports)
+  - JAVA_TOOL_OPTIONS and JDK_JAVA_OPTIONS During Launch
+  - JAVA_OPTS as a Script Convention Rather Than a Native java Flag
+  - Verifying Effective JVM Flags and Protecting Sensitive Values
+- level1: Environment and Configuration
+  level2:
+  - CLI Args, Environment Variables, System Properties, and Config Files
+  - Determining Configuration Precedence by App or Framework
+  - Environment Inheritance from Shells, Parents, and Service Managers
+  - Shell-Local Variables vs. Exported Environment Variables
+  - Working Directory and Resolving Relative Paths
+  - Character Encoding, Locale, and Time Zone in the Runtime
+  - Network, Proxy, DNS, and Truststore Configuration
+  - Keeping Secrets Out of Source Code and Release Packages
+  - Validating Required Config and Failing Fast on Startup
+  - Recording Effective Configuration to Reproduce Issues
+- level1: Launch Scripts
+  level2:
+  - 'Script Responsibilities: Resolving Environment and Invoking the App'
+  - Shell Scripts on Linux/macOS and Shebang Rules
+  - PowerShell and Batch Launch Scripts on Windows
+  - Resolving the Installation Directory from the Script Location
+  - Quoting and Escaping Paths with Spaces or Unicode
+  - Forwarding Arguments Intact to the Application
+  - Replacing the Process with exec vs. Spawning a Child Process
+  - Preserving Exit Codes and Propagating Stop Signals
+  - Execute Permissions, CRLF/LF Line Endings, and Script Portability
+- level1: Processes and Lifecycle
+  level2:
+  - Parent Processes, Child Processes, and Process Trees
+  - Foreground vs. Background Execution and Shell Session Exit
+  - Managing Standard Input, Output, and Error Streams
+  - Lifecycle from Startup and Serving to Shutdown
+  - Signal Delivery and Cross-OS Differences
+  - Graceful Shutdown and Drain Timeouts
+  - Shutdown Hooks and Limits on Forced Termination
+  - Open Resources and Cleanup Responsibilities on Exit
+  - Exit Codes, Restart Policies, and Avoiding Crash Loops
+- level1: Installation Layout
+  level2:
+  - Separating Binaries, Runtime, Config, and Mutable Data
+  - 'Standard Directory Layout: bin, lib, conf, data, logs, tmp'
+  - Relative vs. Absolute Paths and Package Relocatability
+  - Write Restrictions on Read-Only Install Paths or Filesystems
+  - Service Account User and Resource Access Permissions
+  - Shipping Template Configs While Preserving User Edits
+  - Path Length Limits and Case-Sensitivity Differences
+  - OS and Deployment Environment Directory Conventions
+- level1: Custom Runtimes
+  level2:
+  - System-Installed Java vs. Bundled Runtime Distributions
+  - JDK vs. Runtime Image and Target Host Tooling
+  - Analyzing Module Dependencies with jdeps
+  - Building Custom Runtime Images with jlink
+  - Dynamic Dependencies, Reflection, and Services Missed by Static Analysis
+  - Combining a Runtime Image with Application Code and Launch Scripts
+  - Platform Constraints When Distributing Custom Runtimes
+  - Versioning and Security Patching for Bundled Runtimes
+- level1: Application Installers
+  level2:
+  - Portable Archives vs. OS-Native Installers
+  - Using jpackage for Application Images and Installers
+  - Application Inputs, Entry Points, and Bundled Runtime
+  - Shortcuts, Icons, Menus, and File Associations
+  - App Identifiers, Versioning, and Vendor Metadata
+  - Platform Package Formats and Build Host Requirements
+  - Install, Upgrade, and Uninstall Permissions
+  - Preserving User Data Across Upgrades
+- level1: Native Executables
+  level2:
+  - JVM Bytecode Execution vs. Native Executables
+  - GraalVM Native Image as a Java Packaging Option
+  - Reachability Metadata for Reflection, Resources, and Proxies
+  - System Library Dependencies, ABI, and CPU Architecture
+  - Static vs. Dynamic Linking and Target Host Portability
+  - Trade-Offs in Startup, Memory, and Diagnostics
+  - Testing Native Executables as a Distinct Build Artifact
+- level1: Container Packaging
+  level2:
+  - Images, Filesystem Layers, and Running Containers
+  - Selecting Base Images Matching Runtime and System Libraries
+  - Multi-Stage Builds Separating Build and Runtime Environments
+  - Packaging JARs and Runtimes into Container Images
+  - Layering Dependencies and App Code for Build Cache Reuse
+  - Buildpacks and Jib as Container Image Builders for Java
+  - Tags, Digests, and Immutable Image Identifiers
+  - CPU Architectures and Multi-Platform Images
+  - Minimizing Image Contents and Using .dockerignore
+- level1: Running in Containers
+  level2:
+  - ENTRYPOINT, CMD, and Passing Application Arguments
+  - Exec Form vs. Shell Form in Container Launch Commands
+  - PID 1 Responsibilities, Signal Forwarding, and Zombie Reaping
+  - Graceful Shutdown Before Container Force-Kill
+  - Environment Variables, Config Files, and Volume Mounts
+  - Working Directory, Non-Root Users, and Read-Only Root Filesystems
+  - Logging to stdout/stderr and Capturing Diagnostics
+  - Aligning Container Resource Limits with JVM Flags
+  - Listening Ports, Published Ports, and Bind Addresses
+  - Verifying Containers Run Without Build-Host Dependencies
+- level1: OS Services
+  level2:
+  - Terminal Execution vs. Running Under a Service Manager
+  - Configuring ExecStart, User, Environment, and WorkingDirectory in systemd
+  - Startup Dependencies and Service Readiness Conditions
+  - Restart Policies, Failure Limits, and Stop Timeouts
+  - Log Integration and Diagnosing Service Startup Failures
+  - Running Java as a Windows Service and Service Wrappers
+  - Managing Background Services on macOS with launchd
+  - Installing, Updating, and Unregistering OS Services
+  - Coordinating Application Lifecycle with the Service Manager
+- level1: Versioning and Distribution
+  level2:
+  - Application Identifiers, Versions, and Build Numbers
+  - Distinguishing App, Runtime, and Dependency Versions
+  - Package Naming by Target OS and Architecture
+  - Artifact Repositories, Image Registries, and Release Channels
+  - Publishing a Release Package vs. Deploying to an Environment
+  - Checksums and Signatures for Verifying Downloaded Packages
+  - Build Metadata, Source Commits, and Dependency Manifests
+  - Runtime Dependency Fetching vs. Self-Contained Offline Bundles
+  - Installation Docs and Launch Contracts per Release
+- level1: Reproducible Builds
+  level2:
+  - Producing Bit-for-Bit Identical Outputs from Controlled Inputs
+  - Pinning Build Tools, Plugins, and Java Toolchains
+  - Locking Dependency Versions and Verifying Download Sources
+  - How Timestamps, File Ordering, and Metadata Affect Archives
+  - Preventing Locale, Time Zone, and Absolute Paths from Leaking into Builds
+  - Excluding Temp Files, Local Configs, and Unintended Data
+  - Successful Build vs. Reproducible Build vs. Runnable Package
+  - Recording Build Environment and Artifact Provenance
+  - Comparing Checksums and Diffing Build Outputs
+- level1: Package Security
+  level2:
+  - Controlling Code, Libraries, and Assets Included in Packages
+  - Dependency Scanning and Software Bills of Materials (SBOM)
+  - Securing Artifact Provenance with Signing and Publisher Verification
+  - Never Package Secrets into JARs, Images, or Scripts
+  - Exposure Risks of Sensitive CLI Arguments in Process Lists
+  - Least-Privilege OS Users for Running Applications
+  - File Permissions, Symlinks, and Safe Extraction Targets
+  - Minimizing Unnecessary Tools and Services in the Runtime
+  - Updating Libraries, Java Runtimes, and Base Images in Releases
+- level1: Startup and Readiness
+  level2:
+  - Process Alive vs. App Initialized vs. Ready for Traffic
+  - Order of Config Loading, Bean/Component Init, and Resource Opening
+  - Validating Prerequisites with Actionable Error Messages
+  - Startup Deadlines and Handling Unavailable Dependencies
+  - Startup Migrations and Multi-Instance Concurrency Risks
+  - Lazy Initialization and First-Request Latency Impact
+  - Liveness, Readiness, and Startup Probes in Deployment Environments
+  - Exposing Version, Startup Time, and Effective Health State
+  - Aborting Partial Startup and Releasing Resources on Failure
+- level1: Upgrades and Rollback
+  level2:
+  - Replacing Application Packages Independently of Config and Data
+  - Versioned Directory Layouts and Switching Launch Pointers
+  - Compatibility Between Application Versions and Java Runtimes
+  - Handling Configuration Schema Changes and Default Updates
+  - Upgrades with Data Migrations and Rollback Constraints
+  - Preventing Multiple Versions from Contending for Files, Ports, or Locks
+  - Preserving Verified Rollback Capability for Previous Versions
+  - Updating Bundled Runtimes and Installers Alongside App Releases
+  - Cleaning Up Old Versions After Verifying Stability
+- level1: Testing Runnable Packages
+  level2:
+  - Verifying Package Structure, Entry Point, and Dependency List
+  - Running Smoke Tests Against the Exact Built Artifact
+  - Testing on Clean Hosts or Isolated Environments
+  - Target Matrix of Java Versions, OS, and CPU Architectures
+  - Testing Paths with Spaces, Unicode, and Alternate Working Dirs
+  - Testing Offline and Without Build Tools on the Target Host
+  - Testing Under Restricted Permissions and Read-Only Filesystems
+  - Testing Argument Passing, Environment Variables, and Exit Codes
+  - Testing Shutdown, Restarts, and Resource Cleanup
+  - Testing Fresh Installs, Upgrades, Uninstalls, and Data Retention
+- level1: Troubleshooting Launch Failures
+  level2:
+  - java Command Not Found or Wrong Java Installation Selected
+  - Main Class Not Found or Missing Main-Class Manifest Attribute
+  - ClassNotFoundException and NoClassDefFoundError from Missing Packaging
+  - UnsupportedClassVersionError and Java Version Mismatches
+  - NoSuchMethodError and LinkageError from Dependency Conflicts
+  - Module Not Found and JPMS Access Boundary Violations
+  - Missing Resources or Path Errors Moving from IDE to JAR
+  - UnsatisfiedLinkError and Native Library Mismatches on Target Hosts
+  - Script Failures from Quoting, Line Endings, or Execute Permissions
+  - Works in Terminal but Fails Under a Service Manager or Container
+  - Port Bind Failures, Wrong Listen Address, or File Permission Errors
+  - Collecting Launch Command, Effective Environment, and Logs to Reproduce
+- level1: Startup Performance
+  level2:
+  - Separating Runtime Load, Class Loading, and App Initialization Time
+  - Measuring Cold Start, Warm Start, and Time to Readiness
+  - Decompression, Disk I/O, and Archive Layout Overhead
+  - Impact of Dependency Count and Classpath Scanning
+  - CDS, AppCDS, and JDK Version Support
+  - Trade-Offs of Lazy Initialization and Background Tasks
+  - Comparing JVM Packages vs. Native Executables Under Equal Criteria
+  - Balancing Package Size, Startup Speed, and Observability
+- level1: Release Pipeline
+  level2:
+  - 'Pipeline Stages: Build, Test, Package, Verify, and Publish'
+  - Building Platform-Specific Artifacts When Needed
+  - Promoting the Same Artifact Across Environments
+  - Attaching Checksums, Provenance, and Launch Instructions
+  - Managing Artifact Retention and Supported Release Versions
+  - Automating Install and Smoke-Run Checks in Pipelines
+  - Validating Deployment Configs Against the Release Package Contract
+  - Tracking Deployed Artifact Versions and Enabling Rollbacks
+- level1: Hands-On Labs
+  level2:
+  - Compile Java Classes and Launch Without an IDE
+  - Create a JAR with a Manifest and Verify java -jar
+  - Package a Multi-Library App into a bin and lib Distribution
+  - Compare Thin JAR, Shaded JAR, and Nested JAR Formats
+  - Run a Spring Boot Executable JAR Outside the Project Directory
+  - Write a Launch Script Passing Arguments Safely Across Paths with Spaces
+  - Build a Custom Runtime and Distribution Requiring No Preinstalled Java
+  - Create an Application Installer and Test an Upgrade
+  - Build a Container Image That Handles Stop Signals Gracefully
+  - Register an Application as an OS Service with an Explicit Environment
+  - Reproduce a Target-Only Launch Failure and Capture Diagnostic Evidence
+  - Complete a Release Package and Standalone Launch Readiness Checklist

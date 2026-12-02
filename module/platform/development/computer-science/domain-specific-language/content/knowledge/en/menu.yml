@@ -1,0 +1,530 @@
+menu:
+- level1: DSL overview
+  level2:
+  - What is a DSL and what problems does it solve?
+  - Why domain-specific languages are needed
+  - Characteristics of a DSL
+  - How DSLs differ from general-purpose languages
+  - Declarative vs. imperative DSLs
+  - Internal vs. external DSLs
+  - Real-world DSL examples
+  - Benefits and limitations
+  - Lifecycle of a DSL
+  - Core terminology
+- level1: Domain scoping
+  level2:
+  - Defining the business domain
+  - Identifying stakeholders
+  - Problem statement and goals
+  - Boundaries of the DSL
+  - Core domain concepts
+  - Business rules
+  - Domain vocabulary
+  - Variations and extension points
+  - What the DSL does not cover
+- level1: Domain discovery
+  level2:
+  - Interviewing domain experts
+  - Collecting real-world examples
+  - Usage scenarios
+  - Workflows
+  - Domain decision matrices
+  - Events and states
+  - Analyzing natural language descriptions
+  - Validating with domain experts
+  - Maintaining a domain glossary
+- level1: Domain modeling
+  level2:
+  - Entities and value objects
+  - Relationships between concepts
+  - Aggregate boundaries
+  - Domain invariants
+  - State transitions
+  - Actions and events
+  - Attributes and metadata
+  - Tracing the model to requirements
+  - Modeling by example
+- level1: DSL architecture
+  level2:
+  - Layers of a DSL
+  - Preprocessing and frontend
+  - Flowing through an intermediate model
+  - Backend and target outputs
+  - DSL runtime
+  - Developer tooling
+  - Storage and distribution
+  - Extension points
+  - Choosing an architecture
+- level1: Internal vs. external
+  level2:
+  - What is an internal DSL?
+  - What is an external DSL?
+  - DSLs embedded in a host language
+  - Standalone DSLs
+  - Hybrid DSLs
+  - Comparing expressiveness
+  - Comparing type safety
+  - Comparing tooling cost
+  - When to choose each approach
+  - Migration paths between approaches
+- level1: Internal DSLs
+  level2:
+  - Fluent APIs
+  - The Builder pattern
+  - Lambdas and closures
+  - Static imports and concise naming
+  - Leveraging Java's type system
+  - Reading close to domain language
+  - Syntactic limitations of the host language
+  - Designing a stable API
+  - Testing internal DSLs
+- level1: Overall syntax
+  level2:
+  - Concrete and abstract syntax
+  - Lexicon and grammar
+  - User-oriented notation
+  - Readable syntax design
+  - Syntactic consistency
+  - Options and default values
+  - Delimiters and blocks
+  - Whitespace and comments
+  - Avoiding syntactic ambiguity
+- level1: Lexical structure
+  level2:
+  - Tokens and lexemes
+  - Keywords
+  - Identifiers
+  - Literals
+  - Operators
+  - Whitespace
+  - Comments
+  - Escape characters
+  - Unicode and character encoding
+  - Source positions
+- level1: Grammar
+  level2:
+  - Production rules
+  - EBNF notation
+  - Recursion and repetition
+  - Operator precedence
+  - Associativity
+  - Lookahead
+  - Left recursion
+  - Grammar ambiguity
+  - Modular grammars
+  - Simplifying grammar rules
+- level1: Syntax trees
+  level2:
+  - CST and parse trees
+  - AST and its purpose
+  - Tree nodes and relationships
+  - Source location metadata
+  - Preserving or discarding trivia
+  - Tree normalization
+  - Immutable ASTs
+  - Visitors and listeners
+  - Tree transformations
+  - Tracing back to source code
+- level1: Abstract metamodel
+  level2:
+  - What is a metamodel?
+  - Classes and attributes
+  - References and containment
+  - Multiplicity and cardinality
+  - Model inheritance
+  - Default attribute values
+  - Model constraints
+  - Model serialization
+  - Schema evolution
+  - Keeping syntax and model in sync
+- level1: Semantics
+  level2:
+  - Static semantics
+  - Dynamic semantics
+  - Denotational semantics
+  - Operational semantics
+  - Meaning of language constructs
+  - Side effects
+  - Determinism
+  - Runtime execution errors
+  - Documenting semantics
+- level1: Type systems
+  level2:
+  - Primitive types and domain types
+  - Type inference
+  - Type compatibility and conversions
+  - Subtyping and polymorphism
+  - Parameterization and generics
+  - Null values
+  - Units of measure
+  - Type errors
+  - Static type checking
+  - Dynamic type checking
+- level1: Name resolution
+  level2:
+  - Lexical scope
+  - Symbol tables
+  - Namespaces and imports
+  - Qualified names
+  - Name shadowing
+  - Forward references
+  - Reference binding
+  - Circular references
+  - Cross-file resolution
+  - Diagnosing invalid names
+- level1: Lexical analysis
+  level2:
+  - Lexer pipeline
+  - Token recognition
+  - Lexer modes
+  - Token channels
+  - Longest-match rule
+  - Invalid characters
+  - Line and column tracking
+  - Incremental lexers
+  - Testing lexer rules
+- level1: Parsing
+  level2:
+  - What is a parser?
+  - LL and LR parsers
+  - PEG parsers
+  - Recursive descent
+  - Parser combinators
+  - Precedence parsing
+  - Handling lookahead
+  - Error recovery
+  - Parser performance
+  - Testing parser rules
+- level1: Error diagnostics
+  level2:
+  - Lexical errors
+  - Syntax errors
+  - Semantic errors
+  - Error locations
+  - Expected tokens
+  - Human-friendly error messages
+  - Fix suggestions
+  - Recovering to report multiple errors
+  - Error codes and severity levels
+  - Localizing diagnostic messages
+- level1: Semantic validation
+  level2:
+  - Validation phases
+  - Required attributes
+  - Type constraints
+  - Reference constraints
+  - Cross-node invariants
+  - Multi-file validation
+  - Warnings and errors
+  - Extensible validation rules
+  - Quick fixes
+  - Model verification
+- level1: Compilation and interpretation
+  level2:
+  - Interpreting a DSL
+  - Compiling a DSL
+  - Processing pipelines
+  - Intermediate representation
+  - Optimization passes
+  - Target generation
+  - Standalone runtime
+  - Incremental compilation
+  - Result caching
+  - Trade-offs between interpretation and compilation
+- level1: Code generation
+  level2:
+  - Code generation templates
+  - Mapping models to code
+  - Naming conventions
+  - Managing imports
+  - Formatting generated code
+  - Source comments
+  - Source maps
+  - Idempotent and safe code regeneration
+  - Boundaries between generated and handwritten code
+  - Validating generated output
+- level1: Language transformation
+  level2:
+  - Transpilation
+  - Desugaring
+  - Model normalization
+  - Model-to-model transformation
+  - Version migration transformations
+  - Intermediate models for transformation
+  - Preserving semantics
+  - Round-trip transformations
+  - Transformation traceability
+  - Backward compatibility
+- level1: DSL execution
+  level2:
+  - Execution engine
+  - Evaluation context
+  - Runtime variables and scopes
+  - Functions and operations
+  - State management
+  - Transactions
+  - Scheduling
+  - Concurrency
+  - Observability and logging
+  - Runtime sandboxing and isolation
+- level1: Storage and interchange
+  level2:
+  - Textual formats
+  - Serialization
+  - Deserialization
+  - Data schemas
+  - Canonical representation
+  - Comparison and diffing
+  - Merging
+  - Import and export
+  - Data compatibility
+  - Integrity verification
+- level1: Editor support
+  level2:
+  - Syntax highlighting
+  - Code folding
+  - Outline view
+  - Code completion
+  - Hover information
+  - Go to definition
+  - Find references
+  - Safe renaming
+  - Auto-formatting
+  - Refactoring support
+- level1: Language Server
+  level2:
+  - Role of LSP
+  - Session initialization
+  - Document synchronization
+  - Real-time diagnostics
+  - Autocompletion via LSP
+  - Symbols and workspace support
+  - Reference navigation
+  - Request cancellation
+  - Incremental updates
+  - Telemetry and instrumentation
+- level1: Supporting tools
+  level2:
+  - Command-line interface
+  - Formatter
+  - Linter
+  - REPL
+  - Debugger
+  - Visualizer
+  - Project scaffolding generator
+  - Auto-generated documentation
+  - Plugins
+  - CI integration
+- level1: Frameworks and workbenches
+  level2:
+  - ANTLR
+  - Xtext
+  - JetBrains MPS
+  - Parser combinator frameworks
+  - Custom language workbenches
+  - Tool selection criteria
+  - Integrating generated artifacts
+  - Framework extensibility
+  - Managing tool versions
+  - Vendor lock-in cost
+- level1: Configuration DSLs
+  level2:
+  - Declarative configuration
+  - Environment defaults
+  - Configuration overrides
+  - Environment profiles
+  - Environment variables
+  - Secrets management
+  - Schema and validation
+  - Deploying configuration
+  - Configuration drift detection
+  - Traceability
+- level1: Query DSLs
+  level2:
+  - Goals of a query DSL
+  - Selecting and projecting data
+  - Filtering data
+  - Joining data sources
+  - Grouping and aggregation
+  - Sorting and pagination
+  - Result types
+  - Query optimization
+  - Access control
+  - Injection safety
+- level1: Rule and decision DSLs
+  level2:
+  - Condition-action rules
+  - Rule priority
+  - Conflicts between rules
+  - Decision tables
+  - Decision trees
+  - Explaining decision outcomes
+  - Scenario simulation
+  - Rule versioning
+  - Decision auditing
+  - Testing rule sets
+- level1: Workflow DSLs
+  level2:
+  - States and transitions
+  - Transition conditions
+  - Workflow events
+  - Automated tasks
+  - Human tasks
+  - Retries and compensation
+  - Timeouts
+  - Parallel branches
+  - Progress tracking
+  - Workflow visualization
+- level1: Build and deployment DSLs
+  level2:
+  - Declaring build tasks
+  - Dependency graphs
+  - Packaging artifacts
+  - Deployment environments
+  - Release pipelines
+  - Build artifacts
+  - Reproducibility
+  - Build caching
+  - Execution permissions
+  - Pipeline observability
+- level1: API and data DSLs
+  level2:
+  - Schema definitions
+  - Endpoint definitions
+  - Payloads and data types
+  - Input constraints
+  - Model mapping
+  - Generating client and server code
+  - Contract compatibility
+  - Request and response examples
+  - API documentation
+  - Contract testing
+- level1: Application integration
+  level2:
+  - Embedding a DSL into an application
+  - Host APIs
+  - Engine lifecycle
+  - Calling external services
+  - Plugins and extensions
+  - Integration events
+  - Cross-boundary transactions
+  - Integration error handling
+  - Host configuration
+  - Host integration testing
+- level1: DSL security
+  level2:
+  - Threat modeling
+  - Untrusted input
+  - Sandboxing
+  - Operation permissions
+  - Protecting secrets
+  - Preventing runtime injection
+  - Resource limits
+  - Activity auditing
+  - Tooling supply chain security
+  - Incident response
+- level1: DSL performance
+  level2:
+  - Parsing speed
+  - Memory footprint
+  - Handling large models
+  - Incremental parsing
+  - AST caching
+  - Optimizing generated code
+  - Runtime performance
+  - Benchmarking and profiling
+  - Scale limits
+  - Performance trade-offs
+- level1: Testing DSLs
+  level2:
+  - Lexer testing
+  - Parser testing
+  - AST testing
+  - Semantic testing
+  - Golden tests
+  - Property-based testing
+  - Mutation testing
+  - Integration testing
+  - Testing generated code
+  - Compatibility testing
+- level1: Documentation and learning
+  level2:
+  - Getting started guide
+  - Language reference
+  - Scenario-based examples
+  - Grammar documentation
+  - Semantics documentation
+  - Error reference
+  - Tooling API documentation
+  - Migration guide
+  - Changelog
+  - Onboarding roadmap
+- level1: Versioning and migration
+  level2:
+  - Versioning strategy
+  - Syntactic compatibility
+  - Semantic compatibility
+  - Deprecation markers
+  - Migration warnings
+  - Automated upgrades
+  - Feature flags
+  - Schema migration
+  - Release and rollback
+  - Version compatibility testing
+- level1: Lifecycle governance
+  level2:
+  - Language ownership
+  - Repository and project structure
+  - Contribution workflow
+  - Change review process
+  - Release schedule
+  - Extension ecosystem
+  - Adoption metrics
+  - User support
+  - Deprecation plan
+  - Archiving the DSL
+- level1: DSL design patterns
+  level2:
+  - Small and focused languages
+  - Layered design
+  - Composable design
+  - Convention over configuration
+  - Separating specification from execution
+  - Stable core with plugins
+  - Controlled extensibility
+  - Model reuse
+  - Example-driven design
+  - Recognizing anti-patterns
+- level1: Design trade-offs
+  level2:
+  - Readability
+  - Expressiveness
+  - Safety
+  - Flexibility
+  - Development cost
+  - Learning curve
+  - Tooling quality
+  - Tooling dependency
+  - Interoperability
+  - Decision framework
+- level1: Hands-on project
+  level2:
+  - Choosing a small domain
+  - Writing the domain glossary
+  - Defining canonical examples
+  - Designing the syntax
+  - Writing the grammar
+  - Building the parser and AST
+  - Adding semantic validation
+  - Building an interpreter or code generator
+  - Creating editor tooling
+  - Writing a test suite
+  - Packaging and documenting the DSL
+- level1: DSL summary
+  level2:
+  - Concept map
+  - End-to-end design workflow
+  - Quality checklist
+  - Decision review
+  - Reinforcement exercises
+  - Next steps

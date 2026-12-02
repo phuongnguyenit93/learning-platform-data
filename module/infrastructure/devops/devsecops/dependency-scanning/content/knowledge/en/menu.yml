@@ -1,0 +1,318 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Dependency Scanning and Third-Party Library Risks
+  - Role of Software Composition Analysis (SCA) in DevSecOps
+  - 'Core Concepts: Components, Packages, Artifacts, Dependencies, and Vulnerabilities'
+  - Relationship Between Source Code, Package Managers, Builds, and Deployables
+  - Dependency Scanning vs. SAST, DAST, Secret Scanning, and Container Scanning
+  - 'Remediation Lifecycle: Inventory, Detection, Verification, Prioritization, Fixing, and Tracking'
+  - Scan Limitations and Why Zero Findings Does Not Equal Zero Risk
+  - Learning Path and Prerequisites in Dependencies, Git, and CI/CD
+- level1: Risks and Scope
+  level2:
+  - Known Vulnerabilities in Direct and Transitive Dependencies
+  - Outdated, Unmaintained, and End-of-Life Components
+  - Known CVEs vs. Malicious Packages vs. Supply Chain Compromises
+  - 'Typosquatting, Name Squatting, and Dependency Confusion: Scope and Limits'
+  - Risks from Install-Time and Build-Time Code Execution
+  - Vulnerability Alerts vs. License Risks vs. Maintenance Health
+  - Scoping Assets Across Repos, Applications, Environments, and Releases
+  - Boundaries with License Compliance and Software Supply Chain Security
+- level1: Dependency Graphs
+  level2:
+  - Direct vs. Transitive Dependencies and Resolution Paths
+  - Compile, Runtime, Test, and Build Scopes
+  - Optional, Platform-Specific, and Conditional Dependencies
+  - Development and Peer Dependencies in Package Ecosystems
+  - Declared Versions vs. Resolved Versions
+  - Version Conflicts, Resolution Rules, and Dependency Overrides
+  - Workspaces, Multi-Module Projects, and Polyglot Repositories
+  - Vendored, Embedded, and Unmanaged Third-Party Libraries
+  - Impact of Build Environment, Flags, and Architecture on Dependency Graphs
+- level1: Versioning and Reproducibility
+  level2:
+  - Pinned Versions, Version Ranges, and Dynamic Versions
+  - Ecosystem Versioning Schemes and Limits of SemVer
+  - Manifests, Lockfiles, and Centralized Version Catalogs
+  - Lockfiles, Resolved Graphs, and Reproducible Builds
+  - Snapshots, Prereleases, and Mutable Artifacts Sharing One Version
+  - Version Locking, Checksum Verification, and Registry Provenance
+  - Syncing Versions Across Local Dev, CI, and Release Environments
+  - Recording Commit, Build Config, and Input Provenance per Scan
+- level1: Component Identification
+  level2:
+  - 'Package Coordinates: Ecosystem, Namespace, Name, and Version'
+  - Package URL (purl) and Ecosystem-Specific Identifiers
+  - Common Platform Enumeration (CPE) vs. Package Identifiers
+  - Role of Checksums and Metadata in Artifact Identification
+  - Normalizing Names, Namespaces, Version Suffixes, and Platform Variants
+  - Disambiguating Same-Named Components Across Ecosystems or Vendors
+  - Internal Components, Private Packages, and Incomplete Provenance
+  - Detecting Renamed, Repackaged, or Embedded Libraries
+  - Identifier Mismatches and Causes of False Vulnerability Matches
+- level1: Vulnerability Advisories and Databases
+  level2:
+  - CVE, GHSA, OSV, and Relationships Between Advisory IDs
+  - NVD, Ecosystem Advisories, and Vendor Security Bulletins
+  - 'Advisory Anatomy: Affected Component, Conditions, Severity, and Fixed Versions'
+  - Affected Version Ranges, Introduced Commits, and Fix Versions
+  - Aliases, Duplicates, Withdrawn Advisories, and Updates
+  - Disclosure Time vs. Enrichment vs. Scanner Database Sync Lag
+  - Advisory Completeness and Source Trustworthiness
+  - Backported Fixes and Distro Package Versions vs. Upstream
+  - Resolving Conflicting Data Across Databases, Vendors, and Scanners
+- level1: Detection Mechanisms
+  level2:
+  - 'Detection Pipeline: Extraction, Normalization, Matching, and Findings'
+  - Analyzing Manifests, Lockfiles, Resolved Graphs, and Binaries
+  - Matching by Coordinates, purl, CPE, and Version Ranges
+  - Install-Backed Scanning vs. Static Manifest/Lockfile Scanning
+  - Metadata-Based Detection vs. Binary/Artifact Content Inspection
+  - Root Causes of False Positives and False Negatives
+  - Impact of Ecosystem and Database Coverage on Results
+  - Separating Vulnerability Detection from Exploitability Assessment
+  - Validating a Finding via Identifier, Version, and Upstream Advisory
+- level1: SBOM
+  level2:
+  - 'Software Bill of Materials (SBOM): Purpose and Core Structure'
+  - 'Source, Build, and Runtime SBOMs: Differences in Fidelity'
+  - CycloneDX and SPDX Standards for Component Exchange
+  - Representing Components, Identifiers, Versions, and Dependency Edges
+  - Generating SBOMs from Build Tools, Scanners, or Packaged Artifacts
+  - Validating SBOM Completeness, Missing Components, and Graph Edges
+  - Vulnerability Scanning from SBOMs and Limits Without Original Artifacts
+  - Linking SBOMs to Commits, Releases, and Artifact Digests
+  - Diffing SBOMs to Track Added, Removed, and Upgraded Components
+  - Storing, Sharing, and Protecting Sensitive SBOM Data
+- level1: Repository Scanning
+  level2:
+  - Selecting Scan Roots and Discovering All Manifests and Lockfiles
+  - Inventorying Multi-Module, Workspace, and Polyglot Repositories
+  - Handling Missing, Stale, or Out-of-Sync Lockfiles
+  - Scoping Sample Code, Test Fixtures, and Generated Directories
+  - Identifying Git, Local Path, and Non-Registry Dependencies
+  - Limits of Scanning Declarations Without Running a Build
+  - Scanning Pull Request Changes Against the Target Branch
+  - Establishing Baselines to Separate New Findings from Backlog
+  - Avoiding Untrusted Install Script Execution During Inventory
+- level1: Release Artifact Scanning
+  level2:
+  - Comparing Source Dependencies Against Distributed Artifacts
+  - Scanning JARs, WARs, Archives, and Packaged App Directories
+  - Shaded Libraries, Relocated Packages, and Uber-JARs
+  - Excluded, Bundled, and Dynamically Loaded Runtime Dependencies
+  - Separating OS Packages from Application Libraries in Containers
+  - Impact of Base Images, Layers, and Build Stages on Component Inventory
+  - Identification Limits for Native Binaries, Static Links, and Stripped Artifacts
+  - Binding Scan Results to Exact Artifact Digests Before Release
+  - Handling Drift Between Scanned Builds and Deployed Artifacts
+- level1: Maven
+  level2:
+  - 'Reading pom.xml: dependencies vs. dependencyManagement'
+  - Parent POMs, BOMs, and Centralized Version Management
+  - Analyzing dependency:tree and Transitive Dependency Paths
+  - Using compile, runtime, provided, and test Scopes to Assess Impact
+  - Optional Dependencies, Exclusions, and Limits of Filtering
+  - Profiles, Properties, and the Effective POM in Live Graphs
+  - Build Plugin Dependencies vs. Application Dependencies
+  - Scanning Multi-Module Maven Projects Without Duplicate Findings
+  - Verifying Upgraded Versions and Packaged Artifacts
+  - Private Maven Repositories, Authentication, and Internal Artifacts
+- level1: Gradle
+  level2:
+  - Reading Dependency Declarations in build.gradle and build.gradle.kts
+  - Configurations and Compile vs. Runtime vs. Test Classpaths
+  - Using dependencies and dependencyInsight to Trace Components
+  - Platforms, BOMs, Constraints, and Version Catalogs
+  - 'Dependency Locking vs. Dependency Verification: Different Goals'
+  - Resolution Rules, Substitutions, and Forced Versions
+  - Variants, Attributes, and Graph Differences by Build Environment
+  - Plugins, buildscript, and Build-Time Dependencies
+  - Multi-Project Builds, Included Builds, and Scan Scope
+  - Verifying Resolved Graphs and Packaged Artifacts After Changes
+- level1: Other Ecosystems
+  level2:
+  - 'npm: package.json, Lockfiles, and Production, Dev, and Optional Scopes'
+  - 'Yarn, pnpm, and Workspaces: Resolving Lockfiles and Layouts'
+  - 'Python: Manifests, Lockfiles, and Installed Environment Packages'
+  - 'Python: Extras, Environment Markers, and Platform Wheels'
+  - '.NET and NuGet: Direct, Transitive Dependencies, and Lock/Assets Files'
+  - 'Go Modules: Module Graph, Minimal Version Selection, and Reachable Code'
+  - 'Rust and Cargo: Cargo.lock, Features, and Compiled Crates'
+  - 'PHP Composer and Ruby Bundler: Manifests, Lockfiles, and Groups'
+  - Limits of Comparing Findings Across Ecosystems and Versioning Schemes
+  - Selecting Ecosystem Coverage Based on Actual Product Stack
+- level1: Scanning Tools
+  level2:
+  - 'Evaluating Scanners: Inputs, Ecosystems, Data Sources, and Integrations'
+  - 'OWASP Dependency-Check: Approach and Use Cases'
+  - 'OWASP Dependency-Track: Portfolio Management and SBOM Monitoring'
+  - 'OSV-Scanner: Inputs, Advisory Sources, and Usage Scenarios'
+  - 'Trivy and Grype: Scanning Artifacts, Containers, and SBOMs'
+  - 'GitHub Dependabot: Dependency Alerts and Security Updates'
+  - 'Commercial SCA Platforms: Coverage, Access, and Operating Models'
+  - Scanners vs. Vulnerability Management Platforms vs. Update Bots
+  - Benchmarking Tools with Identical Test Corpora and Snapshot Dates
+  - Selecting Tools by Requirements and Documenting Limits Beyond Alert Counts
+- level1: Findings and Reporting
+  level2:
+  - 'Finding Anatomy: Component, Version, Advisory ID, and Evidence'
+  - Reading Severity, Fixed Versions, and Affected Conditions
+  - Tracing a Finding Across Multiple Dependency Paths
+  - Unique CVEs vs. Affected Components vs. Raw Occurrences
+  - Normalizing and Deduplicating by App, Artifact, Component, and CVE
+  - JSON, SARIF, and Human-Readable Report Formats
+  - 'Exit Codes: Policy Violations vs. Scanner Execution Failures'
+  - Comparing Scan Results Before and After Dependency Changes
+  - Archiving Evidence, Scanner Versions, and Database Timestamps
+- level1: Risk Prioritization
+  level2:
+  - 'CVSS: Severity Scores, Versions, and Interpretation Limits'
+  - 'EPSS: Exploitation Probability and Contextual Usage'
+  - CISA KEV and Evidence of Active Real-World Exploitation
+  - Asset Criticality, Data Sensitivity, and Exposure Scope
+  - Runtime Role, Dependency Path, and Deployment Scope
+  - Configuration, Privilege, and Input Preconditions for Exploitability
+  - Patch Availability, Mitigations, and Upgrade Cost
+  - Building Multi-Signal Prioritization Beyond Raw Severity Scores
+  - Prioritizing New Findings vs. Backlog vs. Actively Exploited Risks
+- level1: Exploitability and Reachability
+  level2:
+  - Component Presence vs. Reachable Code vs. Exploitable Path
+  - Vulnerability Reachability Analysis for Noise Reduction
+  - Static Call-Graph Analysis and Limits with Dynamic Dispatch
+  - Runtime Evidence and Limits of Test Coverage
+  - How Reflection, Dynamic Class Loading, and Plugins Affect Analysis
+  - Checking Affected Conditions in Upstream Security Advisories
+  - Evaluating Build-Only and Test-Only Dependencies
+  - No Known Exploit Evidence vs. Proven Not Affected
+  - Documenting Assessments and Evidence for Peer Review
+- level1: Policy Gates and Controls
+  level2:
+  - Defining Control Objectives and Scope per Application Tier
+  - Blocking Thresholds by Severity, Exploitability, and Asset Criticality
+  - Policies for New Findings, Backlog, and Unfixed Vulnerabilities
+  - Warn-Only vs. Merge-Blocking vs. Release-Blocking Modes
+  - Remediation SLAs by Risk Level and Overdue Escalation
+  - Fail-Open vs. Fail-Closed on Scanner Errors or Stale Databases
+  - 'Policy as Code: Versioning, Peer Review, and Testing'
+  - Separating Security Gates from License Checks in Dual-Purpose Tools
+  - Phased Policy Rollout to Manage Existing Security Debt
+- level1: CI/CD Integration
+  level2:
+  - 'Scanning Checkpoints: Local, PR, Main Branch, and Pre-Release'
+  - Designing Inventory, Scan, Policy Evaluation, and Reporting Steps
+  - Integrating with GitHub Actions and GitLab CI Under Least Privilege
+  - Matrix Scanning Across Ecosystems and Modules Without Gaps or Duplicates
+  - Linking Scan Results to Exact Commits and Build Artifacts
+  - Separating Policy Gate Failures from Network or Tool Errors
+  - Managing Caching, Advisory DBs, and Pipeline Execution Time
+  - Publishing Reports, PR Annotations, and Issue Tracker Links
+  - Securing Fork Pull Requests and Untrusted Code Execution
+  - Merge/Release Gate Criteria and Post-Fix Verification
+- level1: Continuous Monitoring
+  level2:
+  - Why Rescanning Matters Even When Code and Dependencies Never Change
+  - Scheduling Rescans Around Advisory Updates and Asset Criticality
+  - Monitoring Stored SBOMs Across Supported Product Releases
+  - Identifying Affected Applications When New Zero-Days Emerge
+  - New Findings from Code Changes vs. Advisory Database Updates
+  - Alert Routing, Deduplication, and Avoiding Duplicate Tickets
+  - Syncing Status Across Scanners, Asset Catalogs, and Issue Trackers
+  - Managing Release Lifecycles, End-of-Support, and Sunsetting
+  - Verifying Database Freshness and Coverage in Scheduled Scans
+- level1: Remediation
+  level2:
+  - Choosing Between Upgrading, Replacing, Removing, or Mitigating
+  - Selecting Fixed Versions from Advisories and Supported Branches
+  - Upgrading Direct Dependencies to Resolve Transitive CVEs
+  - Updating BOMs, Platforms, or Parent POMs to Align Versions
+  - Overriding Transitive Versions and Compatibility Risks
+  - Removing Unused Dependencies and Verifying Functionality
+  - Mitigating When No Fix Exists or Upstream Is Abandoned
+  - Testing API Compatibility, Behavior, Integrations, and Performance
+  - Rebuilding, Rescanning, and Verifying the Updated Artifact
+  - Closing Findings with Evidence and Preventing Regressions
+- level1: Automated Dependency Updates
+  level2:
+  - Security Updates vs. Routine Maintenance vs. Major Upgrades
+  - Dependabot and Renovate Workflows for Automated Pull Requests
+  - Configuring Schedules, Update Grouping, and PR Limits
+  - Keeping Manifests, Lockfiles, and Version Catalogs in Sync
+  - Reviewing Release Notes, Breaking Changes, and Migration Guides
+  - 'Auto-Merge Criteria: Tests, Policy Gates, and Approval Rules'
+  - Scoping Bot Permissions, Private Registries, and Credentials
+  - Handling Broken Updates, Ignored Packages, and Stale PRs
+  - Measuring Update Latency and Reducing Noise Without Losing Control
+- level1: Exceptions and VEX
+  level2:
+  - False Positive vs. Not Affected vs. Risk Acceptance vs. Deferral
+  - Minimum Evidence Required to Dismiss or Downgrade Alerts
+  - Scoping Exceptions by Component, Version, CVE, and Application
+  - Ownership, Approvals, Expiration Dates, and Review Cadence
+  - Vulnerability Exploitability eXchange (VEX) and Its Link to SBOM
+  - 'VEX Statuses: affected, not affected, fixed, and under_investigation'
+  - Interpreting VEX Justifications and Verifying Publisher Trust
+  - Managing Suppressions as Code and Avoiding Overly Broad Ignores
+  - Re-Evaluating Exceptions When Components, Config, or Evidence Change
+  - Approved Exceptions vs. Disabling or Bypassing Scanners
+- level1: Operating Scanners at Scale
+  level2:
+  - CLI Runners vs. Centralized Scan Services vs. Portfolio Platforms
+  - Packaging, Version Pinning, and Upgrading Scanner Tooling
+  - Syncing Advisory Databases, Caches, and Monitoring Freshness
+  - Proxies, API Rate Limits, Controlled Retries, and Timeouts
+  - Air-Gapped and Offline Scanning While Maintaining DB Freshness
+  - Private Registries, Credentials, and Read Permissions
+  - Managing Per-Repo Configs Without Causing Policy Drift
+  - Sizing Resources and Optimizing Scans for Large Monorepos
+  - Monitoring Scanner Errors, Latency, and Service Availability
+  - Testing Scanner Upgrades or Advisory Feed Changes Before Rollout
+- level1: Securing the Scanning Pipeline
+  level2:
+  - Treating Scanners and Advisory Feeds as Trusted Assets
+  - Running Scanners in Isolated Environments with Least Privilege
+  - Risks of Parsing Archives, Binaries, and Untrusted Inputs
+  - Avoiding Install-Script Execution During Dependency Resolution
+  - Protecting Registry Tokens, API Keys, and CI Credentials
+  - Controlling Outbound Source, SBOM, and Inventory Data Exposure
+  - Redacting Secrets in Logs and Restricting Report Access
+  - Verifying Scanner Binaries, Plugins, and Advisory Feed Provenance
+  - Preventing Tampering with Policies, Suppressions, or Reports
+- level1: Governance and Metrics
+  level2:
+  - Defining Ownership Across Development, Security, and Platform Teams
+  - Mapping Applications, Components, and Findings to Owners
+  - Measuring Scan Coverage Across Repos, Ecosystems, and Releases
+  - Mean Time to Detect, Triage, and Remediate by Risk Tier
+  - Backlog Volume, Finding Age, Overdue Rate, and Expired Exceptions
+  - False Positive Rate, Duplicate Noise, and Evidence Quality
+  - Tracking Risk Trends Without Equating Alert Counts to Security
+  - Maintaining Audit Trails from Scan Results to Approvals and Releases
+  - Cross-Portfolio Response Workflow for Critical Zero-Day CVEs
+- level1: Hands-On Labs
+  level2:
+  - Setting Up an Isolated Sample Project with Known Vulnerable Dependencies
+  - Inspecting the Dependency Graph and Tracing a Vulnerable Transitive Library
+  - Generating an SBOM and Reconciling Against Packaged Artifacts
+  - Scanning One Project with Two Tools and Explaining Result Differences
+  - Validating an Alert via ID, Version Range, and Upstream Advisory
+  - Configuring a Policy Gate to Block New Findings in Pull Requests
+  - Remediating a Transitive CVE, Running Tests, and Rescanning Artifacts
+  - Documenting an Exception with Evidence, Approver, and Expiration
+  - Simulating a Newly Disclosed CVE Against an Unchanged Release
+  - Testing Pipeline Behavior on Scanner Errors, Stale DB, or Offline Mode
+  - Producing a Summary Report with Findings, Decisions, and Closure Evidence
+- level1: Troubleshooting
+  level2:
+  - Missing Manifests, Lockfiles, or Undiscovered Modules
+  - Missing Dependencies from Resolution Errors, Private Registries, or Auth
+  - False Positives from CPE Matching, Identifiers, or Version Comparators
+  - Alert Persists in Graph or Artifact After Dependency Upgrade
+  - Backported Patches Triggering Alerts Against Upstream Versions
+  - Result Discrepancies Across Local Machines, CI, and Central Platforms
+  - Successful Scan Producing Empty Reports or Missing Ecosystems
+  - Pipeline Failing to Block Due to Exit Codes, Config, or Broad Ignores
+  - Slow Scans, API Rate-Limit Errors, and Advisory DB Update Failures
+  - 'Diagnostic Checklist: Inputs, Tooling, Advisory Data, and Policies'

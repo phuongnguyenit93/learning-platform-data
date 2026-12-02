@@ -1,201 +1,201 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Core Container là gì và nằm ở đâu trong Spring Framework
-  - Vấn đề ghép nối đối tượng khi tự khởi tạo bằng new
-  - Đảo ngược điều khiển (IoC) và tiêm phụ thuộc (DI)
-  - Bean, định nghĩa bean và thể hiện đối tượng
-  - Đồ thị phụ thuộc và trách nhiệm của container
-  - BeanFactory, ApplicationContext và các dịch vụ bổ sung
-  - Phân biệt Spring Framework với Spring Boot
-  - Ranh giới với AOP, giao dịch và các mô-đun web
-  - Lộ trình từ mô hình khái niệm đến kiểm chứng cấu hình
-- level1: Ứng dụng đầu tiên
+  - What the Core Container Is and Where It Fits in Spring Framework
+  - Tight Coupling Problems When Instantiating Collaborators with `new`
+  - Inversion of Control (IoC) and Dependency Injection (DI)
+  - Beans, Bean Definitions, and Object Instances
+  - The Dependency Graph and Container Responsibilities
+  - '`BeanFactory`, `ApplicationContext`, and Additional Container Services'
+  - Distinguishing Spring Framework from Spring Boot
+  - Boundaries with AOP, Transactions, and Web Modules
+  - Learning Path from Conceptual Model to Configuration Verification
+- level1: First Application
   level2:
-  - Chuẩn bị thư viện spring-context và phiên bản tương thích
-  - Tạo lớp nghiệp vụ và hợp đồng cho đối tượng cộng tác
-  - Khai báo cấu hình tối thiểu bằng @Configuration và @Bean
-  - Khởi tạo AnnotationConfigApplicationContext
-  - Lấy bean theo kiểu và thực hiện một luồng xử lý
-  - Quan sát đối tượng được tạo và phụ thuộc được cung cấp
-  - Đóng context bằng try-with-resources
-  - So sánh ứng dụng có container với cách lắp ghép thủ công
-- level1: Định nghĩa bean
+  - Setting Up `spring-context` and Compatible Dependency Versions
+  - Creating Domain Classes and Contracts for Collaborating Objects
+  - Declaring Minimal Configuration with `@Configuration` and `@Bean`
+  - Bootstrapping `AnnotationConfigApplicationContext`
+  - Retrieving Beans by Type and Running an Execution Flow
+  - Observing Instantiated Objects and Injected Dependencies
+  - Closing the Context with `try-with-resources`
+  - Comparing a Container-Managed App with Manual Object Wiring
+- level1: Bean Definitions
   level2:
-  - BeanDefinition mô tả cách tạo và quản lý một bean
-  - Kiểu lớp, hàm khởi tạo và phương thức nhà máy
-  - Tên bean, bí danh và quy ước đặt tên
-  - Một lớp được đăng ký thành nhiều bean độc lập
-  - Thuộc tính scope, lazy-init, primary và depends-on
-  - Giá trị cấu hình và tham chiếu giữa các bean
-  - Phân biệt kế thừa định nghĩa bean với kế thừa lớp Java
-  - Định nghĩa trừu tượng và hợp nhất cấu hình kế thừa
-  - Xung đột tên và chính sách ghi đè định nghĩa
-- level1: Tiêm phụ thuộc
+  - How `BeanDefinition` Describes Bean Creation and Management
+  - Bean Class, Constructors, and Factory Methods
+  - Bean Names, Aliases, and Naming Conventions
+  - Registering One Class as Multiple Independent Beans
+  - 'Attributes: `scope`, `lazy-init`, `primary`, and `depends-on`'
+  - Configuration Values and Inter-Bean References
+  - Distinguishing Bean Definition Inheritance from Java Class Inheritance
+  - Abstract Definitions and Merging Inherited Configuration
+  - Name Collisions and Definition Overriding Policies
+- level1: Dependency Injection
   level2:
-  - Phụ thuộc bắt buộc, phụ thuộc tùy chọn và bất biến đối tượng
-  - Tiêm qua hàm khởi tạo và bảo đảm trạng thái hợp lệ
-  - Tiêm qua setter cho cấu hình có thể tùy chọn
-  - Tiêm trực tiếp vào trường và ảnh hưởng tới kiểm thử
-  - Tiêm qua phương thức cấu hình có nhiều tham số
-  - Phân biệt tham chiếu bean với giá trị đơn giản
-  - Tiêm dựa trên hợp đồng thay vì tự tìm kiếm đối tượng
-  - Nhận diện quá nhiều phụ thuộc và trách nhiệm cần tách
+  - Required Dependencies, Optional Dependencies, and Object Invariants
+  - Constructor Injection and Guaranteeing Valid Object State
+  - Setter Injection for Optional or Reconfigurable Collaborators
+  - Field Injection and Its Impact on Testability
+  - Injection Through Multi-Parameter Configuration Methods
+  - Distinguishing Bean References from Simple Configuration Values
+  - Injecting by Contract Instead of Manually Looking Up Objects
+  - Recognizing Too Many Dependencies and Responsibilities to Split
 - level1: '@Autowired'
   level2:
-  - Cơ chế xử lý @Autowired trong container
-  - Lớp có một hàm khởi tạo không cần ghi @Autowired
-  - Quy tắc chọn khi có nhiều hàm khởi tạo
-  - Tiêm trường, setter và phương thức nhiều tham số
-  - Ý nghĩa required và thời điểm phụ thuộc được giải quyết
-  - Phân biệt @Autowired với jakarta.inject.Inject
-  - Chọn theo tên bằng jakarta.annotation.Resource
-  - '@Named, @Qualifier và phạm vi hỗ trợ của chuẩn Jakarta'
-  - Vì sao đối tượng tự tạo ngoài container không được tự động tiêm
-- level1: Chọn ứng viên
+  - How the Container Processes `@Autowired`
+  - Single-Constructor Classes Without Explicit `@Autowired`
+  - Constructor Selection Rules When Multiple Constructors Exist
+  - Field, Setter, and Multi-Parameter Method Injection
+  - Meaning of `required` and When Dependencies Are Resolved
+  - Distinguishing `@Autowired` from `jakarta.inject.Inject`
+  - Name-Based Injection with `jakarta.annotation.Resource`
+  - '`@Named`, `@Qualifier`, and Support Scope of Jakarta Standards'
+  - Why Objects Created Outside the Container Are Not Autowired
+- level1: Candidate Selection
   level2:
-  - Tra cứu ứng viên theo kiểu có thể gán
-  - Giải quyết một phụ thuộc có nhiều bean cùng kiểu
-  - Ưu tiên một ứng viên bằng @Primary
-  - Lọc tập ứng viên bằng @Qualifier
-  - Tạo annotation qualifier theo ý nghĩa nghiệp vụ
-  - Dùng tham số kiểu tổng quát làm điều kiện chọn bean
-  - Tên tham số, tên bean và vai trò của tùy chọn biên dịch -parameters
-  - '@Fallback và điều kiện phiên bản từ Spring Framework 6.2'
-  - Giới hạn ứng viên bằng autowire-candidate
-  - Phân biệt ưu tiên lựa chọn với thứ tự khởi tạo
-- level1: Phụ thuộc linh hoạt
+  - Looking Up Candidates by Assignable Type
+  - Resolving a Dependency When Multiple Beans Share the Same Type
+  - Prioritizing a Primary Candidate with `@Primary`
+  - Filtering Candidates with `@Qualifier`
+  - Creating Domain-Meaningful Custom Qualifier Annotations
+  - Using Generic Type Parameters to Qualify Bean Selection
+  - Parameter Names, Bean Names, and the `-parameters` Compiler Flag
+  - '`@Fallback` and Version Support Since Spring Framework 6.2'
+  - Restricting Candidates with `autowire-candidate`
+  - Distinguishing Selection Priority from Initialization Ordering
+- level1: Flexible Dependencies
   level2:
-  - Tiêm mảng, List, Set và Map<String, T>
-  - Thứ tự tập hợp với Ordered, @Order và @Priority
-  - Lọc tập hợp bằng qualifier và phân biệt với @Primary
-  - Biểu diễn phụ thuộc tùy chọn bằng Optional
-  - Tra cứu trì hoãn bằng ObjectFactory và ObjectProvider
-  - getObject, getIfAvailable và getIfUnique
-  - Duyệt nhiều ứng viên bằng stream và orderedStream
-  - Dùng jakarta.inject.Provider và chọn thời điểm lấy bean
-  - Giới hạn sử dụng provider để tránh che giấu phụ thuộc
-- level1: Quét thành phần
+  - Injecting Arrays, `List`, `Set`, and `Map<String, T>`
+  - Ordering Collections with `Ordered`, `@Order`, and `@Priority`
+  - Filtering Collections with Qualifiers vs. Using `@Primary`
+  - Representing Optional Dependencies with `Optional`
+  - Deferred Lookup with `ObjectFactory` and `ObjectProvider`
+  - Using `getObject`, `getIfAvailable`, and `getIfUnique`
+  - Iterating Candidates via `stream` and `orderedStream`
+  - Using `jakarta.inject.Provider` and Controlling Retrieval Timing
+  - Limiting Provider Usage to Avoid Hiding Real Dependencies
+- level1: Component Scanning
   level2:
-  - Đăng ký lớp bằng @Component và các stereotype chuyên biệt
-  - Ý nghĩa @Service, @Repository và @Controller trong container
-  - Phạm vi quét của @ComponentScan và vị trí gói
-  - Khai báo basePackages và basePackageClasses
-  - Bộ lọc include, exclude và useDefaultFilters
-  - Quy tắc sinh tên và tùy biến BeanNameGenerator
-  - Tạo stereotype ghép bằng meta-annotation và @AliasFor
-  - Phân biệt component scanning với xử lý annotation trên bean đã có
-  - Xung đột do quét trùng và giới hạn quét theo mô-đun
-- level1: Cấu hình Java
+  - Registering Classes with `@Component` and Specialized Stereotypes
+  - Meaning of `@Service`, `@Repository`, and `@Controller` in the Container
+  - Scanning Scope of `@ComponentScan` and Package Placement
+  - Configuring `basePackages` and `basePackageClasses`
+  - Using `includeFilters`, `excludeFilters`, and `useDefaultFilters`
+  - Bean Name Generation Rules and Custom `BeanNameGenerator`
+  - Building Composed Stereotypes with Meta-Annotations and `@AliasFor`
+  - Distinguishing Component Scanning from Annotation Processing on Existing Beans
+  - Duplicate Scan Conflicts and Bounding Scans per Module
+- level1: Java Configuration
   level2:
-  - Vai trò của @Configuration và phương thức @Bean
-  - Đăng ký đối tượng thư viện không có @Component
-  - Tham số phương thức @Bean biểu diễn phụ thuộc
-  - Tên, bí danh và kiểu trả về của phương thức @Bean
-  - Phương thức @Bean static và thời điểm container phát hiện kiểu
-  - Chế độ đầy đủ của @Configuration và lớp tăng cường CGLIB
-  - Chế độ lite và @Configuration(proxyBeanMethods = false)
-  - Hành vi gọi trực tiếp giữa các phương thức @Bean
-  - Giới hạn final, private và static khi chặn lời gọi @Bean
-  - Tách việc tạo đối tượng khỏi công việc khởi tạo nghiệp vụ
-- level1: Ghép cấu hình
+  - Role of `@Configuration` Classes and `@Bean` Methods
+  - Registering Third-Party Library Objects Without `@Component`
+  - Expressing Dependencies as `@Bean` Method Parameters
+  - Names, Aliases, and Return Types of `@Bean` Methods
+  - '`static` `@Bean` Methods and Early Type Detection in the Container'
+  - Full `@Configuration` Mode and CGLIB Subclass Enhancement
+  - Lite Mode with `@Configuration(proxyBeanMethods = false)`
+  - Behavior of Direct Inter-Method Calls Among `@Bean` Methods
+  - Limits of `final`, `private`, and `static` for `@Bean` Call Interception
+  - Separating Object Construction from Business Initialization Logic
+- level1: Composing Configuration
   level2:
-  - Chia cấu hình theo ranh giới chức năng
-  - Nhập lớp cấu hình bằng @Import
-  - Kết hợp nhiều nguồn cấu hình trong một context
-  - Nhập cấu hình XML bằng @ImportResource
-  - Chọn cấu hình bằng ImportSelector
-  - Thời điểm xử lý DeferredImportSelector
-  - Đăng ký định nghĩa bằng ImportBeanDefinitionRegistrar
-  - Thiết kế annotation bật tính năng theo mẫu @Enable
-  - Tránh phụ thuộc vòng giữa các lớp cấu hình
-- level1: Cấu hình XML
+  - Splitting Configuration Along Functional Boundaries
+  - Importing Configuration Classes with `@Import`
+  - Combining Multiple Configuration Sources in One Context
+  - Importing XML Configuration with `@ImportResource`
+  - Conditional Configuration Selection with `ImportSelector`
+  - Execution Timing of `DeferredImportSelector`
+  - Programmatic Registration via `ImportBeanDefinitionRegistrar`
+  - Designing Feature-Enabling Annotations Using the `@Enable` Pattern
+  - Avoiding Circular Dependencies Between Configuration Classes
+- level1: XML Configuration
   level2:
-  - Cấu trúc beans, namespace và kiểm tra schema
-  - Khai báo bean bằng id, class và alias
-  - Cấp tham số qua constructor-arg
-  - Cấp thuộc tính qua property, value và ref
-  - Giá trị null, tập hợp lồng nhau và bean nội bộ
-  - Nhập tài nguyên cấu hình bằng import
-  - Autowiring XML theo tên, theo kiểu và giới hạn của cơ chế
-  - Bật annotation-config và component-scan
-  - Chuyển đổi cấu hình XML sang Java mà giữ nguyên hành vi
-- level1: Thời điểm tạo bean
+  - '`beans` Root Structure, XML Namespaces, and Schema Validation'
+  - Declaring Beans with `id`, `class`, and `alias`
+  - Supplying Constructor Arguments with `constructor-arg`
+  - Setting Properties with `property`, `value`, and `ref`
+  - '`null` Values, Nested Collections, and Inner Beans'
+  - Importing XML Configuration Files with `import`
+  - XML Autowiring by Name, by Type, and Its Limitations
+  - Enabling `annotation-config` and `component-scan` in XML
+  - Migrating XML Configuration to Java Config While Preserving Behavior
+- level1: Bean Creation Timing
   level2:
-  - Singleton khởi tạo sớm và quá trình tiền khởi tạo
-  - Trì hoãn tạo bean bằng @Lazy và lazy-init
-  - Bean lazy vẫn có thể được tạo bởi phụ thuộc không lazy
-  - Proxy tại điểm tiêm @Lazy và thời điểm lỗi xuất hiện
-  - '@DependsOn cho phụ thuộc khởi tạo không thể hiện bằng DI'
-  - Thứ tự khởi tạo xuất phát từ đồ thị phụ thuộc
-  - Phân biệt @Order, @DependsOn và thứ tự định nghĩa
-  - Quan hệ phụ thuộc và thứ tự hủy singleton
-- level1: Phạm vi bean
+  - Eager Singleton Instantiation and Pre-Instantiation Flow
+  - Deferring Bean Creation with `@Lazy` and `lazy-init`
+  - Why a Lazy Bean Still Initializes When Injected into an Eager Dependent
+  - Lazy Resolution Proxies at `@Lazy` Injection Points and Deferred Errors
+  - '`@DependsOn` for Initialization Ordering Not Expressed via DI'
+  - Initialization Order Derived from the Dependency Graph
+  - Distinguishing `@Order`, `@DependsOn`, and Declaration Order
+  - Dependency Relationships and Singleton Destruction Order
+- level1: Bean Scopes
   level2:
-  - Scope quyết định quan hệ giữa định nghĩa và thể hiện
-  - Singleton theo bean và theo container
-  - Phân biệt singleton Spring với mẫu Singleton GoF
-  - Prototype và mỗi lần container đáp ứng yêu cầu lấy bean
-  - Quản lý khởi tạo nhưng không tự hủy bean prototype
-  - Request, session, application và websocket scope
-  - Điều kiện cần có của context hỗ trợ phạm vi web
-  - Khai báo @Scope và các annotation phạm vi web
-  - Trạng thái dùng chung và an toàn luồng của singleton
-  - SimpleThreadScope và giới hạn đăng ký, giải phóng tài nguyên
-- level1: Phụ thuộc khác phạm vi
+  - How Scope Defines the Relationship Between Bean Definitions and Instances
+  - Per-Bean-Definition and Per-Container Singleton Semantics
+  - Distinguishing Spring Singletons from the GoF Singleton Pattern
+  - Prototype Scope and Creating a Fresh Instance per Container Request
+  - Initializing Prototypes Without Container-Managed Destruction
+  - 'Web Scopes: `request`, `session`, `application`, and `websocket`'
+  - Context Requirements for Supporting Web Scopes
+  - Declaring `@Scope` and Dedicated Web Scope Annotations
+  - Shared Mutable State and Thread Safety of Singletons
+  - '`SimpleThreadScope` and Registration and Cleanup Limitations'
+- level1: Scoped Dependencies
   level2:
-  - Vì sao prototype tiêm trực tiếp vào singleton không đổi mỗi lần gọi
-  - Lấy đối tượng đúng thời điểm bằng ObjectProvider
-  - Scoped proxy và cách chọn đối tượng đích theo scope
-  - ScopedProxyMode.INTERFACES và TARGET_CLASS
-  - Giới hạn proxy dựa trên lớp và phương thức có thể chặn
-  - Lỗi ScopeNotActiveException khi phạm vi chưa hoạt động
-  - Lookup method injection bằng @Lookup
-  - Giới hạn @Lookup với lớp final và đối tượng do @Bean tạo
-  - Thiết kế, đăng ký và kiểm soát vòng đời Scope tùy biến
-- level1: Vòng đời bean
+  - Why Directly Injecting a Prototype into a Singleton Never Refreshes per Call
+  - Retrieving Scope-Fresh Instances via `ObjectProvider`
+  - Scoped Proxies and Selecting Target Objects Dynamically by Scope
+  - '`ScopedProxyMode.INTERFACES` vs. `ScopedProxyMode.TARGET_CLASS`'
+  - Limits of Class-Based Proxies and Interceptable Methods
+  - '`ScopeNotActiveException` When Accessing an Inactive Scope'
+  - Lookup Method Injection with `@Lookup`
+  - Limitations of `@Lookup` on `final` Classes and `@Bean`-Created Objects
+  - Designing, Registering, and Managing Lifecycles of Custom `Scope`s
+- level1: Bean Lifecycle
   level2:
-  - Các bước tạo đối tượng, tiêm phụ thuộc và khởi tạo
-  - Callback @PostConstruct sau khi hoàn tất cung cấp phụ thuộc
-  - InitializingBean.afterPropertiesSet và @Bean(initMethod)
-  - Thứ tự khi kết hợp nhiều cơ chế khởi tạo
-  - BeanPostProcessor trước và sau callback khởi tạo
-  - SmartInitializingSingleton sau khi tạo các singleton thông thường
-  - Giới hạn gọi bean khác hoặc làm việc nặng trong callback khởi tạo
-  - Callback @PreDestroy, DisposableBean và destroyMethod
-  - Suy luận close, shutdown và tắt suy luận bằng destroyMethod rỗng
-  - Giải phóng tài nguyên và giới hạn callback hủy với prototype
-- level1: Vòng đời context
+  - Steps of Instantiation, Dependency Population, and Initialization
+  - '`@PostConstruct` Callbacks After Dependency Injection Completes'
+  - '`InitializingBean.afterPropertiesSet` and `@Bean(initMethod)`'
+  - Ordering When Combining Multiple Initialization Mechanisms
+  - '`BeanPostProcessor` Hooks Before and After Initialization Callbacks'
+  - '`SmartInitializingSingleton` After Regular Singletons Are Created'
+  - Risks of Calling Other Beans or Heavy Work Inside Initialization Callbacks
+  - '`@PreDestroy`, `DisposableBean`, and `destroyMethod`'
+  - Destruction Inference for `close`/`shutdown` and Disabling via Empty `destroyMethod`
+  - Releasing Resources and Destruction Callback Limits for Prototype Beans
+- level1: Context Lifecycle
   level2:
-  - ConfigurableApplicationContext và các giai đoạn refresh
-  - Nạp định nghĩa, chạy post-processor và tạo singleton
-  - Phân biệt refresh, start, stop và close
-  - Lifecycle cho thành phần cần khởi động, dừng chủ động
-  - SmartLifecycle, autoStartup và thứ tự phase
-  - Dừng có callback hoàn tất và giới hạn thời gian
-  - registerShutdownHook và kết thúc ứng dụng ngoài môi trường web
-  - Thất bại khi refresh và dọn dẹp tài nguyên đã tạo
-- level1: Callback Aware
+  - '`ConfigurableApplicationContext` and Context Refresh Phases'
+  - Loading Definitions, Running Post-Processors, and Instantiating Singletons
+  - Distinguishing `refresh`, `start`, `stop`, and `close`
+  - '`Lifecycle` for Components Requiring Explicit Start and Stop'
+  - '`SmartLifecycle`, `autoStartup`, and Phase Ordering'
+  - Asynchronous Stop Callbacks and Shutdown Timeouts
+  - '`registerShutdownHook` and Graceful Shutdown Outside Web Environments'
+  - Cleaning Up Partially Created Resources When Refresh Fails
+- level1: Aware Callbacks
   level2:
-  - Khi nào bean cần nhận thông tin từ container
-  - BeanNameAware, BeanFactoryAware và ApplicationContextAware
-  - EnvironmentAware, ResourceLoaderAware và MessageSourceAware
-  - ApplicationEventPublisherAware và lựa chọn tiêm hợp đồng hẹp
-  - Thứ tự callback Aware trong chu trình tạo bean
-  - Đánh đổi giữa tiện ích container và mức độ phụ thuộc vào Spring
+  - When a Bean Needs Container Metadata or Infrastructure
+  - '`BeanNameAware`, `BeanFactoryAware`, and `ApplicationContextAware`'
+  - '`EnvironmentAware`, `ResourceLoaderAware`, and `MessageSourceAware`'
+  - '`ApplicationEventPublisherAware` vs. Injecting Narrower Contracts'
+  - Execution Order of `Aware` Callbacks During Bean Creation
+  - Tradeoffs Between Container Utilities and Framework Coupling
 - level1: FactoryBean
   level2:
-  - Phân biệt FactoryBean với BeanFactory
-  - Tạo sản phẩm qua FactoryBean.getObject
-  - Khai báo kiểu sản phẩm bằng getObjectType
-  - Ý nghĩa isSingleton đối với sản phẩm
-  - Lấy sản phẩm theo tên và lấy nhà máy bằng tiền tố &
-  - Vòng đời của FactoryBean và trách nhiệm quản lý sản phẩm
-  - Lựa chọn giữa FactoryBean, @Bean và phương thức nhà máy
-  - Khả năng xác định kiểu sớm và ảnh hưởng tới autowiring
-- level1: Mở rộng định nghĩa
+  - Distinguishing `FactoryBean` from `BeanFactory`
+  - Producing Objects via `FactoryBean.getObject`
+  - Declaring the Product Type via `getObjectType`
+  - Meaning of `isSingleton` for the Produced Object
+  - Retrieving the Product Bean vs. Retrieving the Factory via the `&` Prefix
+  - Lifecycle of a `FactoryBean` and Ownership of Produced Objects
+  - Choosing Between `FactoryBean`, `@Bean`, and Static Factory Methods
+  - Early Type Determination and Its Impact on Autowiring
+- level1: Extending Bean Definitions
   level2:
-  - Phân biệt thay đổi BeanDefinition với xử lý thể hiện bean
-  - BeanFactoryPostProcessor và thời điểm can thiệp metadata
-  - BeanDefinitionRegistryPostProcessor để bổ sung định nghĩa
-  - Đăng ký post-processor tự động và bằng mã
+  - Distinguishing Modifying `BeanDefinition`s from Processing Bean Instances
+  - '`BeanFactoryPostProcessor` and Intervening on Metadata Before Instantiation'
+  - '`BeanDefinitionRegistryPostProcessor` for Registering Additional Definitions'
+  - Registering Post-Processors Declaratively and Programmatically

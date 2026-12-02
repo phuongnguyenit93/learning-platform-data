@@ -1,517 +1,517 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Spring Data Elasticsearch là gì và giải quyết nhu cầu tìm kiếm nào
-  - Mối liên hệ giữa Spring Data, Elasticsearch và Elasticsearch Java Client
-  - Document, index, mapping, query và Repository trong cùng một mô hình
-  - Luồng xử lý từ lời gọi Java đến yêu cầu HTTP và kết quả tìm kiếm
-  - Phân biệt cơ sở dữ liệu nghiệp vụ và mô hình dữ liệu phục vụ tìm kiếm
-  - So sánh Repository, ElasticsearchOperations và client trực tiếp
-  - Khi nên dùng Elasticsearch và khi nên chọn công cụ khác
-  - Kiến thức Java, Spring, HTTP, JSON và tìm kiếm cần chuẩn bị
-- level1: Nền tảng Elasticsearch
+  - What Spring Data Elasticsearch Is and Which Search Needs It Solves
+  - Relationship Between Spring Data, Elasticsearch, and the Elasticsearch Java Client
+  - Document, Index, Mapping, Query, and Repository in One Model
+  - Request Flow from Java Calls to HTTP Requests and Search Results
+  - Distinguishing Operational Databases from Search Data Models
+  - Comparing Repository, ElasticsearchOperations, and Direct Client Usage
+  - When to Use Elasticsearch vs. Other Tools
+  - Prerequisites in Java, Spring, HTTP, JSON, and Search
+- level1: Elasticsearch Foundations
   level2:
-  - Cluster, node, shard và replica
-  - Document, trường dữ liệu, _id và _source
-  - Inverted index và cơ chế tìm kiếm văn bản
-  - Mapping tường minh, dynamic mapping và dynamic templates
-  - Phân biệt text, keyword và mục đích sử dụng
-  - Analyzer, tokenizer, token filter và normalizer
-  - Query context, filter context và điểm liên quan
-  - Near real-time, refresh, flush và commit trong Elasticsearch
-  - Định tuyến tài liệu đến shard và vai trò của routing
-  - Giới hạn giao dịch, phép join và ràng buộc dữ liệu so với SQL
-- level1: Khởi tạo
+  - Clusters, Nodes, Shards, and Replicas
+  - Documents, Fields, _id, and _source
+  - Inverted Index and Full-Text Search Mechanics
+  - Explicit Mapping, Dynamic Mapping, and Dynamic Templates
+  - Distinguishing text and keyword Types and Their Uses
+  - Analyzers, Tokenizers, Token Filters, and Normalizers
+  - Query Context, Filter Context, and Relevance Scoring
+  - Near Real-Time Search, Refresh, Flush, and Commit in Elasticsearch
+  - Document Shard Routing and the Role of routing
+  - Transaction, Join, and Constraint Limitations Compared to SQL
+- level1: Getting Started
   level2:
-  - Tạo ứng dụng Spring Boot với Spring Data Elasticsearch
-  - Chọn phiên bản Spring Boot, Spring Data, client và Elasticsearch tương thích
-  - Khởi chạy Elasticsearch phục vụ học tập bằng Docker
-  - Cấu hình địa chỉ cluster và thông tin xác thực
-  - Tạo Document, ElasticsearchRepository và dịch vụ đầu tiên
-  - Thực hiện lưu, đọc, tìm kiếm và xóa tài liệu
-  - Kiểm tra index, mapping và dữ liệu bằng API Elasticsearch
-  - Tổ chức gói mã nguồn và cấu hình theo môi trường
-  - Nhận diện lỗi kết nối, chứng chỉ và không tương thích phiên bản
-- level1: Client và kết nối
+  - Creating a Spring Boot Application with Spring Data Elasticsearch
+  - Choosing Compatible Spring Boot, Spring Data, Client, and Elasticsearch Versions
+  - Running Elasticsearch Locally with Docker
+  - Configuring Cluster Endpoints and Authentication Credentials
+  - Creating Your First Document, ElasticsearchRepository, and Service
+  - Saving, Reading, Searching, and Deleting Documents
+  - Inspecting Indices, Mappings, and Data via Elasticsearch APIs
+  - Organizing Packages and Environment-Specific Configuration
+  - Diagnosing Connection, Certificate, and Version Mismatch Errors
+- level1: Client and Connectivity
   level2:
-  - Cơ chế tự cấu hình client của Spring Boot
-  - Cấu hình bằng ElasticsearchConfiguration và ClientConfiguration
-  - Vai trò của ElasticsearchClient, transport và lớp HTTP
-  - Khai báo nhiều địa chỉ và lựa chọn endpoint của cluster
-  - Cấu hình HTTPS, CA và xác minh chứng chỉ
-  - Cấu hình tài khoản, API key và header xác thực
-  - Connect timeout, socket timeout và thời gian chờ yêu cầu
-  - Connection pool, keep-alive và quản lý vòng đời client
-  - Proxy, path prefix và header tùy chỉnh
-  - Tiêm client trực tiếp khi Operations chưa hỗ trợ API cần dùng
-  - Phân biệt client đồng bộ và client reactive
-- level1: Ánh xạ Document
+  - Spring Boot Client Auto-Configuration
+  - Configuring via ElasticsearchConfiguration and ClientConfiguration
+  - Roles of ElasticsearchClient, Transport, and the HTTP Layer
+  - Declaring Multiple Hosts and Selecting Cluster Endpoints
+  - Configuring HTTPS, CA Trust, and Certificate Verification
+  - Configuring Credentials, API Keys, and Authentication Headers
+  - Connect Timeout, Socket Timeout, and Request Timeouts
+  - Connection Pooling, Keep-Alive, and Client Lifecycle Management
+  - Proxies, Path Prefixes, and Custom Headers
+  - Injecting the Client Directly When Operations Lacks an API
+  - Distinguishing Imperative and Reactive Clients
+- level1: Document Mapping
   level2:
-  - '@Document, indexName và phạm vi tự tạo index'
-  - '@Id và ánh xạ định danh tài liệu'
-  - '@Field, tên trường Java và tên trường trong Elasticsearch'
-  - '@Setting, @Mapping và nạp cấu hình từ tài nguyên'
-  - Cấu hình số shard, replica và refresh interval theo môi trường
-  - MappingElasticsearchConverter và metadata ánh xạ
-  - Đối tượng bất biến, constructor và Java record theo phiên bản hỗ trợ
-  - '@Transient, @ReadOnlyProperty và @WriteOnlyProperty'
-  - Type hint, trường _class và ánh xạ kiểu đa hình
-  - Index name động bằng biểu thức và IndexCoordinates
-  - Phân biệt metadata ánh xạ phía ứng dụng và mapping đã tồn tại
-- level1: Kiểu dữ liệu
+  - '@Document, indexName, and Auto-Index Creation Scope'
+  - '@Id and Document Identifier Mapping'
+  - '@Field, Java Field Names, and Elasticsearch Field Names'
+  - '@Setting, @Mapping, and Loading Configuration from Resources'
+  - Configuring Shards, Replicas, and Refresh Interval per Environment
+  - MappingElasticsearchConverter and Mapping Metadata
+  - Immutable Objects, Constructors, and Java Records by Supported Version
+  - '@Transient, @ReadOnlyProperty, and @WriteOnlyProperty'
+  - Type Hints, the _class Field, and Polymorphic Mapping
+  - Dynamic Index Names via Expressions and IndexCoordinates
+  - Distinguishing Application Mapping Metadata from Existing Index Mappings
+- level1: Field Data Types
   level2:
-  - Ánh xạ text và keyword theo nhu cầu tìm kiếm
-  - Multi-field với @MultiField và @InnerField
-  - Kiểu số nguyên, số thực, scaled_float và độ chính xác
-  - Boolean, binary, IP và các kiểu chuyên biệt
-  - Kiểu date, date_nanos, định dạng và múi giờ
-  - Ánh xạ mảng, tập hợp và giá trị nhiều phần tử
-  - Object, nested và khác biệt khi lọc nhiều thuộc tính con
-  - Flattened và giới hạn khi cấu trúc thuộc tính thay đổi
-  - Giá trị null, trường thiếu, chuỗi rỗng và null_value
-  - index, store, doc_values và giới hạn truy xuất từng loại trường
-  - Range, geo_point, geo_shape và phạm vi hỗ trợ của Spring Data
-- level1: Phân tích văn bản
+  - Mapping text and keyword According to Search Needs
+  - Multi-Fields with @MultiField and @InnerField
+  - Integers, Floating-Point Types, scaled_float, and Precision
+  - Boolean, Binary, IP, and Specialized Field Types
+  - date, date_nanos, Formats, and Time Zones
+  - Mapping Arrays, Collections, and Multi-Value Fields
+  - Object vs. nested and Multi-Attribute Filtering Behavior
+  - The flattened Type and Schema-Drift Trade-Offs
+  - Null Values, Missing Fields, Empty Strings, and null_value
+  - index, store, doc_values, and Field Access Limitations
+  - Range, geo_point, geo_shape, and Spring Data Support Scope
+- level1: Text Analysis
   level2:
-  - Phân biệt phân tích lúc lập chỉ mục và lúc tìm kiếm
-  - Chọn analyzer theo ngôn ngữ và dạng nội dung
-  - Tạo analyzer từ character filter, tokenizer và token filter
-  - Normalizer cho keyword và tìm kiếm không phân biệt hoa thường
-  - Kiểm tra token bằng Analyze API
-  - Stop word, stemming và đánh đổi về độ chính xác
-  - Synonym, synonym graph và quản lý thay đổi từ đồng nghĩa
-  - Edge n-gram, n-gram và chi phí kích thước chỉ mục
-  - Tìm kiếm tiếng Việt, dấu tiếng Việt và yêu cầu plugin tương ứng
-  - Thiết kế multi-field cho tìm kiếm, sắp xếp và thống kê
-  - Thay đổi analyzer, reindex và kiểm thử chất lượng tìm kiếm
-- level1: Chuyển đổi đối tượng
+  - Distinguishing Index-Time and Search-Time Analysis
+  - Choosing Analyzers by Language and Content Type
+  - Building Custom Analyzers from Char Filters, Tokenizers, and Token Filters
+  - Normalizers for keyword Fields and Case-Insensitive Matching
+  - Inspecting Tokens with the Analyze API
+  - Stop Words, Stemming, and Precision Trade-Offs
+  - Synonyms, Synonym Graphs, and Managing Synonym Updates
+  - Edge N-Grams, N-Grams, and Index Size Overhead
+  - Vietnamese Search, Diacritics Handling, and Plugin Requirements
+  - Designing Multi-Fields for Search, Sorting, and Aggregations
+  - Changing Analyzers, Reindexing, and Testing Search Quality
+- level1: Object Conversion
   level2:
-  - Quy trình chuyển Java object sang Document và đọc ngược
-  - Đăng ký ElasticsearchCustomConversions
-  - Phân biệt ReadingConverter và WritingConverter
-  - Chuyển đổi từng thuộc tính bằng @ValueConverter
-  - Ánh xạ kiểu thời gian và định dạng ngày tùy chỉnh
-  - Xử lý enum, tiền tệ và kiểu giá trị nghiệp vụ
-  - Chuyển đổi đối tượng lồng nhau và collection
-  - Giới hạn của cấu hình Jackson đối với cơ chế mapping của Spring Data
-  - Kiểm thử dữ liệu sau một vòng ghi và đọc
-- level1: Quản lý chỉ mục
+  - Converting Java Objects to Documents and Reading Back
+  - Registering ElasticsearchCustomConversions
+  - Distinguishing ReadingConverter from WritingConverter
+  - Per-Property Conversion with @ValueConverter
+  - Mapping Temporal Types and Custom Date Formats
+  - Handling Enums, Monetary Values, and Domain Value Types
+  - Converting Nested Objects and Collections
+  - Limits of Jackson Configuration on Spring Data Mapping
+  - Testing Data Integrity Across Write-Read Round Trips
+- level1: Index Management
   level2:
-  - Vai trò của IndexOperations và cách lấy indexOps
-  - Kiểm tra tồn tại, tạo và xóa index
-  - Tạo mapping từ Document và áp dụng mapping
-  - Đọc mapping, settings và đối chiếu với mô hình Java
-  - Khi Repository tự tạo index và khi phải quản lý tường minh
-  - Tách quyền quản lý index khỏi quyền đọc ghi tài liệu
-  - Settings tĩnh, settings động và điều kiện cập nhật
-  - Vì sao không thể đổi tùy ý kiểu trường đã lập chỉ mục
-  - Index template, component template và phạm vi API được hỗ trợ
-  - Ngăn tự tạo mapping ngoài ý muốn trong môi trường triển khai
-- level1: Alias và vòng đời
+  - Role of IndexOperations and Obtaining indexOps
+  - Checking Existence, Creating, and Deleting Indices
+  - Generating Mappings from Documents and Applying Them
+  - Reading Mappings and Settings Against Java Models
+  - Auto-Created Indices by Repositories vs. Explicit Management
+  - Separating Index Administration Permissions from Document Read/Write
+  - Static Settings, Dynamic Settings, and Update Rules
+  - Why Existing Indexed Field Types Cannot Be Changed In-Place
+  - Index Templates, Component Templates, and Supported API Scope
+  - Preventing Unintended Dynamic Mapping in Production
+- level1: Aliases and Index Lifecycle
   level2:
-  - Alias là gì và cách tách tên logic khỏi index vật lý
-  - Tạo, cập nhật và xóa alias bằng API phù hợp
-  - Read alias, write alias và is_write_index
-  - Chuyển alias nguyên tử khi thay phiên bản index
-  - Quy trình tạo index mới, reindex, kiểm tra và chuyển alias
-  - Rollover và quản lý index theo thời gian
-  - Index Lifecycle Management và trách nhiệm của hạ tầng
-  - Data stream, dữ liệu nối thêm và yêu cầu tương thích
-  - Chính sách lưu giữ, snapshot và phục hồi dữ liệu tìm kiếm
-  - Phân biệt quản lý vòng đời ở cluster với chức năng Repository
-- level1: Repository
+  - What Aliases Are and Decoupling Logical Names from Physical Indices
+  - Creating, Updating, and Deleting Aliases via Supported APIs
+  - Read Aliases, Write Aliases, and is_write_index
+  - Atomic Alias Swapping During Index Versioning
+  - 'Zero-Downtime Workflow: Create Index, Reindex, Verify, and Swap Alias'
+  - Index Rollover and Time-Based Index Management
+  - Index Lifecycle Management (ILM) and Infrastructure Responsibilities
+  - Data Streams, Append-Only Data, and Compatibility Requirements
+  - Retention Policies, Snapshots, and Search Data Recovery
+  - Distinguishing Cluster Lifecycle Management from Repository Responsibilities
+- level1: Repositories
   level2:
-  - ElasticsearchRepository và các thao tác dữ liệu được cung cấp
-  - Khai báo kiểu Document và kiểu khóa định danh
-  - Quét Repository với @EnableElasticsearchRepositories
-  - Interface cơ sở dùng chung và @NoRepositoryBean
-  - Cơ chế tạo proxy và triển khai Repository mặc định
-  - Phân biệt phương thức CRUD và phương thức truy vấn tự khai báo
-  - Kiểu trả về được hỗ trợ và hợp đồng dữ liệu không tồn tại
-  - Phân vùng Repository khi nhiều mô-đun Spring Data cùng tồn tại
-  - Nhận diện giới hạn Repository và thời điểm chuyển sang Operations
-- level1: Thao tác CRUD
+  - ElasticsearchRepository and Provided Data Operations
+  - Declaring Document and Identifier Types
+  - Repository Scanning with @EnableElasticsearchRepositories
+  - Shared Base Interfaces and @NoRepositoryBean
+  - Proxy Generation and Default Repository Implementation
+  - Distinguishing CRUD Methods from Derived Query Methods
+  - Supported Return Types and Missing-Result Contracts
+  - Scoping Repositories When Multiple Spring Data Modules Coexist
+  - Recognizing Repository Limits and When to Switch to Operations
+- level1: CRUD Operations
   level2:
-  - save và hành vi tạo mới hoặc thay thế tài liệu theo id
-  - Chọn id do ứng dụng cấp hoặc id do Elasticsearch sinh
-  - saveAll và giới hạn bảo đảm thành công toàn bộ
-  - findById, findAllById và Optional
-  - Phân biệt lấy trực tiếp theo id và tìm kiếm qua index
-  - existsById, count và chi phí thao tác
-  - deleteById, delete và deleteAll
-  - Xóa theo điều kiện và khác biệt với xóa từng id
-  - Kiểm soát index đích bằng IndexCoordinates khi dùng Operations
-  - Chọn refresh policy theo yêu cầu đọc sau ghi
-  - Vì sao save không tương đương cập nhật một phần
-- level1: Truy vấn theo tên
+  - 'save Behavior: Creating or Replacing Documents by ID'
+  - Choosing Application-Assigned IDs vs. Elasticsearch-Generated IDs
+  - saveAll and Partial-Success Semantics
+  - findById, findAllById, and Optional
+  - Distinguishing Direct Lookup by ID from Index Search
+  - existsById, count, and Operation Costs
+  - deleteById, delete, and deleteAll
+  - Conditional Deletion vs. Deleting Individual IDs
+  - Controlling Target Indices with IndexCoordinates in Operations
+  - Choosing Refresh Policies for Read-After-Write Requirements
+  - Why save Is Not Equivalent to a Partial Update
+- level1: Derived Query Methods
   level2:
-  - Cấu trúc tên phương thức và phân giải đường dẫn thuộc tính
-  - Điều kiện Is, Not, And và Or
-  - Between, LessThan, GreaterThan, Before và After
-  - In, NotIn và khác biệt theo kiểu keyword hoặc text
-  - Like, StartingWith, EndingWith và Containing
-  - True, False, Exists, IsNull và IsNotNull
-  - Phân biệt trường thiếu, chuỗi rỗng và điều kiện IsEmpty
-  - OrderBy, Sort và Pageable trong phương thức truy vấn
-  - findBy, countBy, existsBy và deleteBy theo khả năng hỗ trợ
-  - Đọc Query DSL được sinh và tránh suy diễn từ hành vi JPA
-  - Giới hạn biểu diễn nested, geo-shape và điều kiện phức tạp
-  - Khi tên phương thức quá dài hoặc không còn rõ nghĩa
-- level1: Operations và Template
+  - Method Name Structure and Property Path Resolution
+  - Is, Not, And, and Or Predicates
+  - Between, LessThan, GreaterThan, Before, and After
+  - In, NotIn, and Differences Between keyword and text Fields
+  - Like, StartingWith, EndingWith, and Containing
+  - True, False, Exists, IsNull, and IsNotNull
+  - Distinguishing Missing Fields, Empty Strings, and IsEmpty
+  - OrderBy, Sort, and Pageable in Query Methods
+  - Supported findBy, countBy, existsBy, and deleteBy Prefixes
+  - Inspecting Generated Query DSL Without Assuming JPA Semantics
+  - Limitations for Nested, Geo-Shape, and Complex Predicates
+  - When Method Names Become Too Long or Ambiguous
+- level1: Operations and Template
   level2:
-  - Vai trò của ElasticsearchOperations và ElasticsearchTemplate
-  - Phân chia DocumentOperations, SearchOperations và IndexOperations
-  - Chọn index qua kiểu Document hoặc IndexCoordinates
-  - Lưu, lấy, kiểm tra tồn tại và xóa tài liệu qua Operations
-  - Thực hiện search, count và multi-search theo API hỗ trợ
-  - Tham số Query và lựa chọn CriteriaQuery, StringQuery, NativeQuery
-  - Truy xuất metadata kết quả thay vì chỉ lấy nội dung Document
-  - Thao tác cập nhật, bulk và reindex qua API thích hợp
-  - Quản lý tài nguyên tìm kiếm và chuyển đổi ngoại lệ
-  - Tiêm Operations trong dịch vụ hoặc Repository fragment
+  - Roles of ElasticsearchOperations and ElasticsearchTemplate
+  - Separation of DocumentOperations, SearchOperations, and IndexOperations
+  - Selecting Indices via Document Type or IndexCoordinates
+  - Saving, Fetching, Checking Existence, and Deleting via Operations
+  - Executing search, count, and multi-search via Supported APIs
+  - The Query Abstraction and Choosing CriteriaQuery, StringQuery, or NativeQuery
+  - Retrieving Result Metadata Beyond Document Payloads
+  - Running Updates, Bulk Operations, and Reindexing via Appropriate APIs
+  - Managing Search Resources and Exception Translation
+  - Injecting Operations in Services and Repository Fragments
 - level1: CriteriaQuery
   level2:
-  - Criteria và CriteriaQuery cho điều kiện tìm kiếm bằng Java
-  - So sánh giá trị, khoảng, thời gian và tập hợp
-  - Điều kiện chuỗi và sự phụ thuộc vào mapping
-  - Kết hợp and, or, not và biểu thức nhóm
-  - Xử lý điều kiện tùy chọn khi xây dựng biểu mẫu lọc
-  - Phân biệt điều kiện truy vấn và điều kiện lọc được sinh
-  - Kết hợp CriteriaQuery với Sort và Pageable
-  - Truy vấn địa lý theo khả năng của Criteria
-  - Đọc Query DSL thực tế và nhận biết giới hạn của Criteria
+  - Criteria and CriteriaQuery for Programmatic Java Queries
+  - Value, Range, Temporal, and Collection Comparisons
+  - String Predicates and Mapping Dependencies
+  - Combining and, or, not, and Grouped Criteria
+  - Handling Optional Predicates for Dynamic Filter Forms
+  - Distinguishing Generated Query Clauses from Filter Clauses
+  - Combining CriteriaQuery with Sort and Pageable
+  - Geo Queries Supported by Criteria
+  - Inspecting Generated Query DSL and Recognizing Criteria Limits
 - level1: NativeQuery
   level2:
-  - NativeQuery và kiểu Query của Elasticsearch Java Client
-  - Xây dựng truy vấn bằng builder và biểu thức lambda
-  - Kết hợp truy vấn, filter và post_filter
-  - Thiết lập sort, phân trang và giới hạn kết quả
-  - Khai báo aggregation và đọc kết quả tương ứng
-  - Thiết lập highlight, source filter và các tùy chọn tìm kiếm
-  - Nested query, inner hits và truy vấn đặc thù
-  - Script, runtime field và các tùy chọn tùy phiên bản
-  - Tái sử dụng bộ dựng truy vấn theo điều kiện nghiệp vụ
-  - Phân biệt NativeQuery với các API truy vấn cũ
-- level1: Truy vấn JSON
+  - NativeQuery and Elasticsearch Java Client Query Types
+  - Building Queries with Builders and Lambda Expressions
+  - Combining query, filter, and post_filter
+  - Configuring Sorting, Pagination, and Result Limits
+  - Declaring Aggregations and Reading Results
+  - Configuring Highlighting, Source Filtering, and Search Options
+  - Nested Queries, Inner Hits, and Specialized Queries
+  - Scripts, Runtime Fields, and Version-Dependent Options
+  - Reusing Query Builders for Business Filter Criteria
+  - Distinguishing NativeQuery from Legacy Query APIs
+- level1: JSON Queries
   level2:
-  - StringQuery và biểu diễn Query DSL dạng JSON
-  - Khai báo truy vấn bằng @Query trên Repository
-  - Tham số ?0, ?1 và cơ chế thay thế giá trị
-  - Truyền chuỗi, số, boolean, collection và giá trị đặc biệt
-  - Phân biệt mệnh đề query với toàn bộ search request
-  - Kiểm soát escaping và tránh ghép JSON từ đầu vào tùy ý
-  - Tổ chức truy vấn JSON trong tài nguyên cấu hình có thể kiểm thử
-  - Search template, tham số mẫu và API triển khai phù hợp
-  - '@SearchTemplateQuery khi phiên bản Spring Data hỗ trợ'
-  - Kiểm thử cấu trúc JSON và truy vấn sau khi gắn tham số
-- level1: Tìm kiếm toàn văn
+  - StringQuery and JSON Query DSL Representation
+  - Declaring Repository Queries with @Query
+  - Positional Parameters ?0, ?1, and Value Substitution
+  - Passing Strings, Numbers, Booleans, Collections, and Special Values
+  - Distinguishing the query Clause from a Full Search Request
+  - Controlling Escaping and Avoiding Raw JSON String Concatenation
+  - Organizing JSON Queries in Testable Resource Files
+  - Search Templates, Template Parameters, and Supported APIs
+  - '@SearchTemplateQuery in Supported Spring Data Versions'
+  - Testing JSON Structure and Parameterized Queries
+- level1: Full-Text Search
   level2:
-  - Match query và phân tích chuỗi truy vấn
-  - Match phrase, khoảng cách từ và thứ tự xuất hiện
-  - Multi-match và tìm kiếm trên nhiều trường
-  - Term, terms và khác biệt với match
-  - Bool query với must, should, must_not và filter
-  - minimum_should_match và điều kiện bắt buộc khi kết hợp bool
-  - Prefix, wildcard, regexp và chi phí truy vấn
-  - Fuzzy query, fuzziness và kiểm soát lỗi chính tả
-  - Query string, simple query string và giới hạn cú pháp đầu vào
-  - Range query cho số và thời gian
-  - Exists query và ý nghĩa giá trị thiếu
-  - Thiết kế truy vấn kết hợp từ khóa và bộ lọc nghiệp vụ
-- level1: Lọc và xếp hạng
+  - Match Queries and Query String Analysis
+  - Match Phrase, Slop, and Term Order
+  - Multi-Match Queries Across Multiple Fields
+  - term and terms Queries vs. match
+  - Bool Queries with must, should, must_not, and filter
+  - minimum_should_match and Required Clauses in Bool Queries
+  - Prefix, Wildcard, Regexp, and Query Execution Cost
+  - Fuzzy Queries, Fuzziness, and Typo Tolerance
+  - query_string, simple_query_string, and Input Syntax Risks
+  - Range Queries for Numbers and Dates
+  - Exists Queries and Handling Missing Values
+  - Designing Hybrid Keyword and Business-Filter Queries
+- level1: Filtering and Ranking
   level2:
-  - Điểm _score và các yếu tố của BM25
-  - Query context và filter context trong thực tế
-  - Boost từng trường và từng mệnh đề
-  - Disjunction max và cách kết hợp điểm nhiều trường
-  - Function score để bổ sung tín hiệu nghiệp vụ
-  - Script score và giới hạn chi phí tính toán
-  - Độ mới, mức phổ biến và khoảng cách trong công thức xếp hạng
-  - Phân biệt filter và post_filter khi tạo bộ lọc thống kê
-  - min_score, rescore và điều kiện sử dụng
-  - Explain API, Profile API và phân tích kết quả không như mong muốn
-  - Đánh giá mức liên quan bằng tập truy vấn và kết quả kỳ vọng
-- level1: Kết quả tìm kiếm
+  - The _score Value and BM25 Factors
+  - Query Context vs. Filter Context in Practice
+  - Per-Field and Per-Clause Boosting
+  - Disjunction Max (dis_max) and Multi-Field Score Combination
+  - Function Score Queries for Business Ranking Signals
+  - Script Score Queries and Computation Cost Limits
+  - Recency, Popularity, and Distance Decay in Ranking Formulas
+  - Distinguishing filter and post_filter for Faceted Filtering
+  - min_score, rescore, and When to Use Them
+  - Explain API, Profile API, and Debugging Unexpected Rankings
+  - Evaluating Search Relevance with Query Benchmarks
+- level1: Search Results
   level2:
-  - Phân biệt nội dung Document và metadata của SearchHit
-  - SearchHit<T>, SearchHits<T> và SearchPage<T>
-  - Đọc _score, sort values, tên index và định danh kết quả
-  - Total hits, total hits relation và ngưỡng đếm chính xác
-  - Đọc highlight, inner hits, aggregation và suggest
-  - Source filtering với danh sách trường được lấy hoặc loại bỏ
-  - Phân biệt _source, stored fields và docvalue fields
-  - Ánh xạ kết quả sang DTO và projection theo API hỗ trợ
-  - Xử lý kết quả rỗng, nhiều kết quả và lỗi chuyển đổi
-  - Giữ metadata cần thiết khi thiết kế phản hồi tìm kiếm
-- level1: Sắp xếp và phân trang
+  - Distinguishing Document Content from SearchHit Metadata
+  - SearchHit<T>, SearchHits<T>, and SearchPage<T>
+  - Reading _score, Sort Values, Index Name, and Hit IDs
+  - Total Hits, Total Hits Relation, and Exact Count Thresholds
+  - Reading Highlights, Inner Hits, Aggregations, and Suggestions
+  - Source Filtering with Included and Excluded Fields
+  - Distinguishing _source, Stored Fields, and Doc-Value Fields
+  - Mapping Results to DTOs and Projections via Supported APIs
+  - Handling Empty Results, Multiple Hits, and Conversion Errors
+  - Preserving Essential Metadata in Search Response Designs
+- level1: Sorting and Pagination
   level2:
-  - Sort, Sort.Order và Pageable trong Spring Data
-  - Sắp xếp theo keyword, số, ngày và nhiều trường
-  - Sắp xếp theo _score và điều kiện giữ điểm liên quan
-  - Xử lý trường thiếu, giá trị nhiều phần tử và nested sort
-  - Geo distance sort và thứ tự theo khoảng cách
-  - Chỉ số trang, kích thước trang và ánh xạ from, size
-  - Giới hạn index.max_result_window và chi phí phân trang sâu
-  - Thứ tự ổn định và trường phân xử khi nhiều tài liệu có cùng giá trị
-  - track_total_hits và đánh đổi khi tính tổng số kết quả
-  - Kiểm soát thuộc tính sắp xếp và kích thước trang từ đầu vào
-  - Phân biệt phân trang giao diện và quét dữ liệu để xuất
-- level1: Cuộn và xuất dữ liệu
+  - Sort, Sort.Order, and Pageable in Spring Data
+  - Sorting by keyword, Numeric, Date, and Multiple Fields
+  - Sorting by _score and Preserving Relevance Scores
+  - Handling Missing Fields, Multi-Value Fields, and Nested Sorts
+  - Geo-Distance Sorting
+  - Page Numbers, Page Sizes, and from/size Mapping
+  - The index.max_result_window Limit and Deep Pagination Cost
+  - Stable Ordering and Tie-Breaker Fields
+  - track_total_hits and Total-Count Performance Trade-Offs
+  - Validating Client-Supplied Sort Fields and Page Sizes
+  - Distinguishing UI Pagination from Bulk Data Export Scanning
+- level1: Scrolling and Data Export
   level2:
-  - search_after và vị trí tiếp tục dựa trên sort values
-  - Point in time để duy trì góc nhìn dữ liệu giữa các trang
-  - Kết hợp PIT với search_after qua API phiên bản đang dùng
-  - Quản lý keep_alive, PIT id và đóng tài nguyên
-  - Scroll API và trường hợp quét dữ liệu theo lô
-  - SearchHitsIterator và đóng iterator sau khi sử dụng
-  - Chọn kích thước lô, timeout và mức tiêu thụ bộ nhớ
-  - Khôi phục khi xuất dữ liệu gián đoạn và giới hạn của điểm tiếp tục
-  - Thay đổi dữ liệu trong lúc quét và yêu cầu nhất quán
-  - Giới hạn truy vấn lớn, hủy thao tác và kiểm soát tài nguyên
-- level1: Highlight và gợi ý
+  - search_after and Cursor Continuation via Sort Values
+  - Point in Time (PIT) for Consistent Pagination Snapshots
+  - Combining PIT with search_after in Supported Client APIs
+  - Managing keep_alive, PIT IDs, and Resource Cleanup
+  - The Scroll API and Batch Scanning Use Cases
+  - SearchHitsIterator and Closing Iterators Properly
+  - Choosing Batch Sizes, Timeouts, and Memory Limits
+  - Resuming Interrupted Exports and Cursor Limitations
+  - Concurrent Data Mutations During Scans and Consistency Needs
+  - Limiting Large Scans, Cancellation, and Resource Governance
+- level1: Highlighting and Suggestions
   level2:
-  - Cơ chế đánh dấu đoạn văn bản khớp truy vấn
-  - Cấu hình highlight bằng Query hoặc annotation Repository
-  - '@Highlight, @HighlightField và tham số liên quan'
-  - Đọc highlight từ SearchHit và ánh xạ về DTO
-  - Fragment size, số đoạn, thẻ đánh dấu và nguồn văn bản
-  - Hiển thị highlight an toàn khi nội dung có HTML
-  - Phân biệt tự động hoàn thành, gợi ý chính tả và tìm kiếm tiền tố
-  - Completion suggester và dữ liệu đầu vào gợi ý
-  - Term suggester, phrase suggester và đọc kết quả suggest
-  - Search-as-you-type, edge n-gram và lựa chọn theo yêu cầu
-- level1: Aggregation
+  - How Query Match Highlighting Works
+  - Configuring Highlighting via Query or Repository Annotations
+  - '@Highlight, @HighlightField, and Highlight Parameters'
+  - Reading Highlights from SearchHit and Mapping to DTOs
+  - Fragment Size, Fragment Count, Tags, and Source Fields
+  - Safely Rendering Highlights Containing HTML Content
+  - Distinguishing Autocomplete, Spell Correction, and Prefix Search
+  - Completion Suggester and Suggest Input Data
+  - Term Suggester, Phrase Suggester, and Reading Suggest Results
+  - search_as_you_type, Edge N-Grams, and Choosing an Approach
+- level1: Aggregations
   level2:
-  - Phân biệt aggregation và danh sách tài liệu tìm được
-  - Metric aggregation với min, max, sum, avg và stats
-  - Terms aggregation để tạo nhóm và bộ lọc thống kê
-  - Date histogram, histogram và khoảng giá trị
-  - Filter aggregation và thống kê theo tập điều kiện
-  - Aggregation lồng nhau và kết hợp metric với bucket
-  - Nested, reverse_nested và thống kê quan hệ lồng nhau
-  - Cardinality, percentile và giới hạn độ chính xác
-  - Pipeline aggregation và tính toán từ kết quả nhóm
-  - Composite aggregation và phân trang bucket
-  - Khai báo aggregation bằng NativeQuery và đọc wrapper của client
-  - Bucket size, shard_size, số bucket và chi phí tài nguyên
-  - Kết hợp aggregation với post_filter để xây dựng faceted search
-- level1: Dữ liệu địa lý
+  - Distinguishing Aggregations from Search Hit Lists
+  - 'Metric Aggregations: min, max, sum, avg, and stats'
+  - Terms Aggregations for Bucketing and Facet Counts
+  - Date Histogram, Histogram, and Range Aggregations
+  - Filter Aggregations and Conditional Bucketing
+  - Nested Sub-Aggregations Combining Metrics and Buckets
+  - nested and reverse_nested Aggregations
+  - Cardinality, Percentiles, and Accuracy Trade-Offs
+  - Pipeline Aggregations over Bucket Results
+  - Composite Aggregations and Bucket Pagination
+  - Declaring Aggregations with NativeQuery and Reading Client Wrappers
+  - Bucket Size, shard_size, Bucket Limits, and Resource Cost
+  - Combining Aggregations with post_filter for Faceted Search
+- level1: Geospatial Data
   level2:
-  - Phân biệt geo_point và geo_shape
-  - Ánh xạ GeoPoint, @GeoPoint và cấu trúc tọa độ
-  - Kinh độ, vĩ độ, đơn vị khoảng cách và lỗi đảo tọa độ
-  - Geo distance query và tìm kiếm quanh một vị trí
-  - Bounding box và lọc theo vùng bản đồ
-  - Geo-shape query và quan hệ hình học
-  - Sắp xếp, tổng hợp và trả về khoảng cách phù hợp
-  - Truy vấn bằng CriteriaQuery, NativeQuery hoặc client trực tiếp
-  - Kiểm thử điểm biên, dữ liệu thiếu và độ chính xác địa lý
-- level1: Quan hệ tài liệu
+  - Distinguishing geo_point from geo_shape
+  - Mapping GeoPoint, @GeoPoint, and Coordinate Structures
+  - Longitude, Latitude, Distance Units, and Swapped-Coordinate Bugs
+  - Geo-Distance Queries Around a Location
+  - Bounding Box Filtering for Map Viewports
+  - Geo-Shape Queries and Spatial Relations
+  - Distance Sorting, Geo Aggregations, and Returning Computed Distances
+  - Querying via CriteriaQuery, NativeQuery, or Direct Client
+  - Testing Boundary Points, Missing Coordinates, and Spatial Accuracy
+- level1: Document Relationships
   level2:
-  - Thiết kế phi chuẩn hóa thay vì join theo mô hình quan hệ
-  - 'Object và nested: bảo toàn cặp thuộc tính của phần tử con'
-  - Nested query, score mode và inner hits
-  - Giới hạn số đối tượng nested và chi phí cập nhật
-  - Join field cho mô hình cha-con khi có nhu cầu phù hợp
-  - '@JoinTypeRelations, JoinField và cách ánh xạ'
-  - Has parent, has child và yêu cầu cùng shard
-  - '@Routing, RoutingResolver và thao tác đọc ghi dữ liệu cha-con'
-  - So sánh embedded, nested, cha-con và liên kết ở tầng ứng dụng
-  - Cập nhật dữ liệu lặp và xử lý nhất quán giữa các tài liệu
-- level1: Cập nhật và script
+  - Denormalized Design Instead of Relational Joins
+  - 'Object vs. Nested: Preserving Child Element Attribute Pairs'
+  - Nested Queries, Score Modes, and Inner Hits
+  - Nested Object Limits and Update Costs
+  - The join Field for Parent-Child Relationships When Justified
+  - '@JoinTypeRelations, JoinField, and Parent-Child Mapping'
+  - has_parent, has_child, and Co-Location on the Same Shard
+  - '@Routing, RoutingResolver, and Parent-Child Read/Write Operations'
+  - Comparing Embedded, Nested, Parent-Child, and Application-Side Joins
+  - Updating Denormalized Copies and Maintaining Cross-Document Consistency
+- level1: Partial Updates and Scripts
   level2:
-  - Phân biệt index toàn bộ tài liệu và partial update
-  - UpdateQuery, nội dung doc và trường cần cập nhật
-  - Upsert, doc_as_upsert và điều kiện tài liệu chưa tồn tại
-  - Script cập nhật bằng Painless và tham số script
-  - Thay đổi mảng, bộ đếm và đối tượng lồng nhau
-  - Update by query và các giới hạn nhất quán
-  - Delete by query, xung đột và kết quả từng tác vụ
-  - Scripted field và runtime field trong tìm kiếm
-  - Stored script, tái sử dụng và kiểm soát quyền thực thi
-  - Chi phí script, an toàn đầu vào và kiểm thử trường hợp biên
-- level1: Bulk và nhập liệu
+  - Distinguishing Full Document Indexing from Partial Updates
+  - UpdateQuery, Document Payloads, and Fields to Update
+  - Upsert, doc_as_upsert, and Handling Missing Documents
+  - Painless Update Scripts and Script Parameters
+  - Mutating Arrays, Counters, and Nested Objects
+  - Update by Query and Consistency Limitations
+  - Delete by Query, Version Conflicts, and Task Results
+  - Script Fields and Runtime Fields in Search Queries
+  - Stored Scripts, Reuse, and Execution Permissions
+  - Script Cost, Parameter Safety, and Edge-Case Testing
+- level1: Bulk Operations and Data Ingestion
   level2:
-  - Bulk API và sự khác biệt với nhiều yêu cầu đơn lẻ
-  - Bulk index, create, update và delete
-  - BulkOptions, kích thước lô và giới hạn theo phiên bản
-  - Phân biệt HTTP thành công và lỗi từng phần tử trong bulk
-  - Đọc BulkFailureException hoặc kết quả chi tiết theo API
-  - Phân loại lỗi có thể retry và lỗi dữ liệu không hợp lệ
-  - Backoff, jitter và giới hạn số yêu cầu đồng thời
-  - Id ổn định, thao tác create và tính lặp an toàn
-  - Refresh policy khi nhập dữ liệu và đánh đổi tốc độ
-  - Nạp dữ liệu lớn, chia lô và kiểm soát bộ nhớ
-  - Ingest pipeline và giới hạn trách nhiệm của ứng dụng
-  - Kiểm tra đủ dữ liệu, đối soát lỗi và tiếp tục sau gián đoạn
-- level1: Nhất quán và đồng thời
+  - The Bulk API vs. Multiple Single-Document Requests
+  - Bulk index, create, update, and delete Actions
+  - BulkOptions, Batch Sizing, and Version-Specific Limits
+  - Distinguishing HTTP 200 Success from Per-Item Bulk Failures
+  - Inspecting BulkFailureException and Per-Item Responses
+  - Classifying Retryable Errors vs. Invalid Data Errors
+  - Backoff, Jitter, and Concurrency Limits
+  - Deterministic IDs, create Actions, and Idempotency
+  - Refresh Policies During Ingestion and Throughput Trade-Offs
+  - Large Data Loads, Batching, and Memory Control
+  - Ingest Pipelines and Application Responsibility Boundaries
+  - Verifying Completeness, Reconciling Errors, and Resuming Ingestion
+- level1: Consistency and Concurrency
   level2:
-  - Vì sao tìm kiếm có thể chưa thấy tài liệu vừa ghi
-  - GET theo id và search có đặc điểm nhất quán khác nhau
-  - Refresh policy NONE, IMMEDIATE và WAIT_UNTIL
-  - Phân biệt refresh với flush và độ bền dữ liệu
-  - Optimistic concurrency bằng sequence number và primary term
-  - SeqNoPrimaryTerm và cách mang metadata khi cập nhật
-  - Versioning, @Version và yêu cầu tương thích API
-  - Xử lý version conflict khi ghi và cập nhật
-  - Retry xung đột và giới hạn an toàn với cập nhật không lặp
-  - Không có giao dịch ACID đa tài liệu tương đương JPA
-  - Phối hợp nhiều thao tác nghiệp vụ và cơ chế bù trừ
-- level1: Callback và Auditing
+  - Why Newly Written Documents May Not Appear Immediately in Search
+  - Consistency Differences Between Get-by-ID and Search
+  - 'Refresh Policies: NONE, IMMEDIATE, and WAIT_UNTIL'
+  - Distinguishing refresh from flush and Data Durability
+  - Optimistic Concurrency via Sequence Number and Primary Term
+  - SeqNoPrimaryTerm and Propagating Concurrency Metadata on Updates
+  - Versioning, @Version, and API Compatibility Requirements
+  - Handling Version Conflicts on Writes and Updates
+  - Conflict Retries and Safety Limits for Non-Idempotent Updates
+  - Absence of Multi-Document ACID Transactions Like JPA
+  - Coordinating Multi-Step Operations and Compensation Mechanisms
+- level1: Callbacks and Auditing
   level2:
-  - Entity callback và các mốc xử lý dữ liệu
-  - BeforeConvertCallback để chuẩn hóa trước khi chuyển đổi
-  - AfterLoadCallback và AfterConvertCallback khi đọc
-  - AfterSaveCallback và metadata sau khi lưu
-  - Thứ tự callback bằng Ordered hoặc @Order
-  - Phân biệt callback đồng bộ và callback reactive
-  - Bật kiểm toán với @EnableElasticsearchAuditing
-  - '@CreatedDate, @LastModifiedDate, @CreatedBy và @LastModifiedBy'
-  - AuditorAware, DateTimeProvider và ngữ cảnh người thao tác
-  - Nhận diện tài liệu mới và ảnh hưởng đến trường kiểm toán
-  - Giới hạn callback, auditing khi dùng script, bulk hoặc client trực tiếp
-- level1: Reactive
+  - Entity Callbacks and Lifecycle Hooks
+  - BeforeConvertCallback for Normalization Before Conversion
+  - AfterLoadCallback and AfterConvertCallback on Read
+  - AfterSaveCallback and Post-Save Metadata
+  - Callback Ordering with Ordered or @Order
+  - Distinguishing Imperative and Reactive Callbacks
+  - Enabling Auditing with @EnableElasticsearchAuditing
+  - '@CreatedDate, @LastModifiedDate, @CreatedBy, and @LastModifiedBy'
+  - AuditorAware, DateTimeProvider, and Actor Context
+  - New-Document Detection and Its Effect on Audit Fields
+  - Callback and Auditing Limits with Scripts, Bulk, and Direct Client Calls
+- level1: Reactive Support
   level2:
-  - Mô hình Publisher, Mono, Flux và thời điểm thực thi
-  - Cấu hình ReactiveElasticsearchConfiguration và client reactive
-  - ReactiveElasticsearchRepository và quét Repository
-  - ReactiveElasticsearchOperations và ReactiveElasticsearchTemplate
-  - Chuỗi thao tác lưu, tìm kiếm và xóa không chặn
-  - ReactiveSearchHits và đọc metadata cùng luồng kết quả
-  - Truy vấn theo tên, @Query và NativeQuery trong luồng reactive
-  - Phân trang truy vấn và giới hạn khi dữ liệu được phát thành Flux
-  - Backpressure, giới hạn concurrency và kiểm soát bộ nhớ
-  - Timeout, retry, hủy đăng ký và giải phóng tài nguyên
-  - Tránh block và thao tác chặn trong luồng xử lý
-  - Reactive callback, ReactiveAuditorAware và bật auditing reactive
-  - Truyền ngữ cảnh xác thực qua Reactor Context
-  - Kiểm thử bằng StepVerifier và dữ liệu Elasticsearch thực
-- level1: Repository tùy biến
+  - Publisher, Mono, Flux, and Lazy Execution
+  - Configuring ReactiveElasticsearchConfiguration and the Reactive Client
+  - ReactiveElasticsearchRepository and Repository Scanning
+  - ReactiveElasticsearchOperations and ReactiveElasticsearchTemplate
+  - Non-Blocking Save, Search, and Delete Pipelines
+  - ReactiveSearchHits and Reading Metadata Alongside Hit Streams
+  - Derived Queries, @Query, and NativeQuery in Reactive Flows
+  - Paginated Queries and Limits When Streaming Results as Flux
+  - Backpressure, Concurrency Limits, and Memory Control
+  - Timeouts, Retries, Cancellation, and Resource Cleanup
+  - Avoiding Blocking Calls on Reactive Threads
+  - Reactive Callbacks, ReactiveAuditorAware, and Reactive Auditing
+  - Propagating Security Context via Reactor Context
+  - Testing with StepVerifier Against Real Elasticsearch
+- level1: Custom Repositories
   level2:
-  - Khi nên dùng default method, fragment hoặc dịch vụ
-  - Định nghĩa Repository fragment và lớp triển khai
-  - Quy ước tên lớp, phạm vi quét và ghép fragment
-  - Tiêm ElasticsearchOperations hoặc ReactiveElasticsearchOperations
-  - Đóng gói tìm kiếm phức tạp mà vẫn giữ metadata kết quả
-  - Dùng client trực tiếp cho API Operations chưa cung cấp
-  - Tái sử dụng bộ dựng query và ánh xạ DTO
-  - Kiểm thử fragment và cấu hình Repository thực tế
-- level1: Đồng bộ dữ liệu
+  - Choosing Between Default Methods, Fragments, and Services
+  - Defining Repository Fragments and Implementation Classes
+  - Naming Conventions, Scan Scope, and Fragment Composition
+  - Injecting ElasticsearchOperations or ReactiveElasticsearchOperations
+  - Encapsulating Complex Searches While Preserving Hit Metadata
+  - Using the Direct Client for APIs Not Exposed by Operations
+  - Reusing Query Builders and DTO Mappers
+  - Testing Fragments and Real Repository Configurations
+- level1: Data Synchronization
   level2:
-  - Chọn nguồn dữ liệu chuẩn và mô hình chiếu cho tìm kiếm
-  - Phân biệt ghi kép trực tiếp, outbox và CDC
-  - Vì sao @Transactional không tạo giao dịch chung giữa JPA và Elasticsearch
-  - Thiết kế thông điệp thay đổi và id tài liệu ổn định
-  - Xử lý sự kiện trùng, đến muộn và sai thứ tự
-  - Truyền thay đổi xóa, tombstone và ngăn hồi sinh tài liệu cũ
-  - Độ trễ lập chỉ mục và hợp đồng tìm kiếm sau cập nhật
-  - Retry, hàng đợi lỗi và đối soát dữ liệu bị thiếu
-  - Bootstrap index từ dữ liệu cũ mà không mất thay đổi mới
-  - Reindex mô hình chiếu, đổi alias và phương án quay lại
-  - Theo dõi độ trễ đồng bộ và khả năng khôi phục
-- level1: Bảo mật
+  - Choosing the Source of Truth and Search Projection Models
+  - Distinguishing Direct Dual-Writes, Outbox, and CDC
+  - Why @Transactional Does Not Span JPA and Elasticsearch
+  - Designing Change Events and Stable Document IDs
+  - Handling Duplicate, Late, and Out-of-Order Events
+  - Propagating Deletes, Tombstones, and Preventing Zombie Documents
+  - Indexing Lag and Post-Update Search Contracts
+  - Retries, Dead-Letter Queues, and Missing-Data Reconciliation
+  - Bootstrapping Indices from Historical Data Without Losing Live Updates
+  - Reindexing Projections, Alias Cutover, and Rollback Plans
+  - Monitoring Sync Lag and Recovery Readiness
+- level1: Security
   level2:
-  - Bảo vệ kết nối HTTPS và xác minh chứng chỉ
-  - Tài khoản dịch vụ, API key và quyền tối thiểu
-  - Tách quyền đọc tìm kiếm, ghi dữ liệu và quản lý index
-  - Quản lý bí mật kết nối bằng cấu hình môi trường
-  - Phân quyền dữ liệu ở dịch vụ và khả năng bảo vệ phía cluster
-  - Cách ly nhiều khách hàng bằng index hoặc bộ lọc tenant
-  - Routing không thay thế kiểm soát quyền truy cập
-  - Giới hạn query string, wildcard, script và kích thước truy vấn
-  - Kiểm soát trường trả về và dữ liệu nhạy cảm trong _source
-  - Che dữ liệu trong log, trace và thông báo lỗi
-  - Kiểm thử truy cập trái phép và rò rỉ dữ liệu chéo
-- level1: Hiệu năng
+  - Securing Connections with HTTPS and Certificate Verification
+  - Service Accounts, API Keys, and Least Privilege
+  - Separating Search Read, Document Write, and Index Admin Roles
+  - Managing Connection Secrets via Environment Configuration
+  - Application-Layer Authorization and Cluster-Level Access Controls
+  - Multi-Tenant Isolation via Per-Tenant Indices or Tenant Filters
+  - Why Routing Does Not Replace Access Control
+  - Restricting Query Strings, Wildcards, Scripts, and Query Size
+  - Controlling Returned Fields and Sensitive Data in _source
+  - Redacting Sensitive Data in Logs, Traces, and Error Messages
+  - Testing Unauthorized Access and Cross-Tenant Data Leaks
+- level1: Performance Optimization
   level2:
-  - Xác định mục tiêu độ trễ, thông lượng và chất lượng tìm kiếm
-  - Đo riêng thời gian phía ứng dụng và thời gian Elasticsearch
-  - Chọn mapping và doc_values phù hợp trước khi tối ưu query
-  - Giảm dữ liệu trả về bằng source filtering và kích thước trang
-  - Dùng filter cho điều kiện không cần chấm điểm
-  - Kiểm soát wildcard đầu chuỗi, script và truy vấn tốn tài nguyên
-  - Giảm chi phí aggregation, đếm tổng và phân trang sâu
-  - Tối ưu bulk size, mức đồng thời và refresh interval
-  - Shard, replica, routing và nguy cơ shard nhận tải không đều
-  - Phân biệt query cache, request cache và cache ứng dụng
-  - Heap, bộ nhớ ngoài heap, đĩa và chi phí index lớn
-  - Đo hiệu năng trên dữ liệu và truy vấn gần với thực tế
-- level1: Kiểm thử
+  - Defining Latency, Throughput, and Search Quality Targets
+  - Measuring Application Time vs. Elasticsearch Execution Time Separately
+  - Choosing Proper Mappings and doc_values Before Tuning Queries
+  - Reducing Payload Size with Source Filtering and Page Sizing
+  - Using filter Context for Non-Scoring Predicates
+  - Controlling Leading Wildcards, Scripts, and Expensive Queries
+  - Reducing Aggregation, Total-Hit Counting, and Deep Pagination Costs
+  - Tuning Bulk Size, Concurrency, and Refresh Interval
+  - Shards, Replicas, Routing, and Hot-Shard Skew
+  - Distinguishing Query Cache, Request Cache, and Application Caching
+  - Heap, Off-Heap Memory, Disk I/O, and Large-Index Overhead
+  - Benchmarking with Realistic Data Volumes and Query Mixes
+- level1: Testing
   level2:
-  - Phân biệt kiểm thử dịch vụ và tích hợp Repository
-  - Phạm vi tự cấu hình của @DataElasticsearchTest
-  - Khởi chạy Elasticsearch bằng Testcontainers tương thích phiên bản
-  - Cấp cấu hình động, chứng chỉ và thông tin xác thực cho kiểm thử
-  - Chuẩn bị index, settings, mapping và dữ liệu có tính xác định
-  - Refresh tường minh hoặc chờ điều kiện thay vì dùng thời gian ngủ cố định
-  - Kiểm thử analyzer, converter và một vòng ghi đọc
-  - Kiểm thử derived query, CriteriaQuery, @Query và NativeQuery
-  - Kiểm thử sort, phân trang, highlight và aggregation
-  - Kiểm thử nested, geo và đồng thời theo nhu cầu
-  - Kiểm thử bulk lỗi một phần, retry và tính lặp an toàn
-  - Kiểm thử reactive bằng StepVerifier
-  - Cách ly index giữa các ca kiểm thử và dọn dữ liệu
-  - Không giả định rollback giao dịch sẽ dọn tài liệu Elasticsearch
-- level1: Giám sát và chẩn đoán
+  - Distinguishing Service Unit Tests from Repository Integration Tests
+  - Auto-Configuration Scope of @DataElasticsearchTest
+  - Running Version-Matched Elasticsearch with Testcontainers
+  - Providing Dynamic Properties, Certificates, and Credentials in Tests
+  - Preparing Deterministic Indices, Settings, Mappings, and Fixtures
+  - Using Explicit Refresh or Awaitility Instead of Fixed Sleeps
+  - Testing Analyzers, Converters, and Write-Read Round Trips
+  - Testing Derived Queries, CriteriaQuery, @Query, and NativeQuery
+  - Testing Sorting, Pagination, Highlighting, and Aggregations
+  - Testing Nested, Geo, and Concurrency Scenarios
+  - Testing Partial Bulk Failures, Retries, and Idempotency
+  - Testing Reactive Flows with StepVerifier
+  - Isolating Indices Across Test Cases and Cleaning Up Data
+  - Never Assuming Transaction Rollback Cleans Up Elasticsearch Documents
+- level1: Monitoring and Diagnostics
   level2:
-  - Phân loại lỗi kết nối, xác thực, mapping và truy vấn
-  - Đọc DataAccessException và chuỗi nguyên nhân từ client
-  - Lỗi chuyển đổi kiểu, ngày tháng và tên trường
-  - Index not found, alias sai và index bị chặn ghi
-  - Version conflict, tài liệu không tồn tại và cập nhật thất bại
-  - HTTP 429, rejection, timeout và lỗi từng phần tử bulk
-  - Kết quả rỗng do analyzer, mapping hoặc refresh
-  - Lỗi sắp xếp, aggregation trên text và giới hạn fielddata
-  - Nhật ký client, request id và trace có che dữ liệu nhạy cảm
-  - Slow log, Profile API và phân tích truy vấn chậm
-  - Cluster health, shard allocation và ngưỡng dung lượng đĩa
-  - Theo dõi độ trễ, lỗi, thông lượng và độ trễ đồng bộ
-  - Chẩn đoán kết quả thiếu, shard thất bại và tổng số chỉ là ước lượng
-- level1: Thiết kế ứng dụng
+  - Classifying Connection, Auth, Mapping, and Query Errors
+  - Inspecting DataAccessException and Client Cause Chains
+  - Type Conversion, Date Format, and Field Name Errors
+  - Index Not Found, Missing Aliases, and Read-Only Indices
+  - Version Conflicts, Missing Documents, and Failed Updates
+  - HTTP 429, Thread-Pool Rejections, Timeouts, and Bulk Item Errors
+  - Empty Results Caused by Analyzers, Mappings, or Refresh Lag
+  - Sorting and Aggregating on text Fields and fielddata Limits
+  - Client Logging, Request IDs, and Redacted Diagnostic Traces
+  - Slow Logs, Profile API, and Analyzing Slow Queries
+  - Cluster Health, Shard Allocation, and Disk Watermarks
+  - Tracking Latency, Error Rates, Throughput, and Sync Lag
+  - Diagnosing Partial Results, Failed Shards, and Approximate Hit Counts
+- level1: Application Architecture
   level2:
-  - Tách Document tìm kiếm khỏi Entity cơ sở dữ liệu nghiệp vụ
-  - Thiết kế mô hình phi chuẩn hóa theo trường hợp sử dụng
-  - Tổ chức dịch vụ tìm kiếm, Repository và bộ dựng truy vấn
-  - DTO yêu cầu, DTO phản hồi và hợp đồng metadata
-  - Bộ lọc tùy chọn, giá trị null và quy tắc kết hợp điều kiện
-  - Thiết kế API phân trang, con trỏ và giới hạn truy cập
-  - Quản lý phiên bản Document và index schema
-  - Xóa mềm, thời hạn dữ liệu và chiến lược lọc nhất quán
-  - Nhiều index, nhiều cluster và giới hạn truy vấn liên nguồn
-  - Lựa chọn đồng bộ hoặc reactive theo mô hình tải thực tế
-- level1: Tìm kiếm ngữ nghĩa
+  - Separating Search Documents from Operational Database Entities
+  - Designing Denormalized Search Models Around Access Patterns
+  - Structuring Search Services, Repositories, and Query Builders
+  - Request DTOs, Response DTOs, and Metadata Contracts
+  - Optional Filters, Null Values, and Predicate Composition Rules
+  - Designing Pagination APIs, Cursors, and Access Limits
+  - Versioning Document Models and Index Schemas
+  - Soft Deletes, Retention Windows, and Consistent Filter Enforcement
+  - Multi-Index, Multi-Cluster, and Cross-Source Query Boundaries
+  - Choosing Imperative vs. Reactive Models Based on Workload
+- level1: Semantic and Vector Search
   level2:
-  - Phân biệt tìm kiếm từ khóa và tìm kiếm theo ý nghĩa
-  - Embedding, dense_vector và số chiều dữ liệu
-  - Chuẩn bị vector và giữ đồng bộ với nội dung tài liệu
-  - Độ tương đồng, kNN và đánh đổi giữa tốc độ với độ chính xác
-  - Thực hiện truy vấn qua NativeQuery hoặc client theo phiên bản hỗ trợ
-  - Kết hợp tìm kiếm từ khóa và vector theo khả năng của Elasticsearch
-  - Lọc quyền truy cập và điều kiện nghiệp vụ trong truy vấn vector
-  - Chi phí lập chỉ mục, bộ nhớ và đánh giá chất lượng kết quả
-  - Kiểm tra phiên bản, mô hình embedding và điều kiện sử dụng tính năng
-- level1: Phiên bản và nâng cấp
+  - Distinguishing Keyword Search from Semantic Search
+  - Embeddings, dense_vector, and Vector Dimensionality
+  - Generating Vectors and Keeping Them Synced with Document Content
+  - Similarity Metrics, kNN Search, and Speed vs. Recall Trade-Offs
+  - Executing Vector Queries via NativeQuery or Direct Client
+  - Combining Keyword and Vector Search (Hybrid Search)
+  - Applying Access Filters and Business Predicates in Vector Queries
+  - Indexing Overhead, Memory Footprint, and Result Quality Evaluation
+  - Verifying Version Support, Embedding Models, and Feature Requirements
+- level1: Versions and Upgrades
   level2:
-  - Đọc ma trận tương thích Spring Boot, Spring Data, client và server
-  - Phân biệt Elasticsearch với OpenSearch và phạm vi tương thích
-  - Chuyển từ TransportClient hoặc RestHighLevelClient sang client phù hợp
-  - Thay API cũ như ElasticsearchRestTemplate và NativeSearchQuery theo dòng phiên bản
-  - Kiểm tra thay đổi package, builder và kiểu aggregation
-  - Đánh giá thay đổi mapping, converter và type hint
-  - Nâng cấp reactive client, auditing và callback
-  - Tái tạo index khi thay đổi kiểu trường hoặc analyzer
-  - Kiểm thử hồi quy truy vấn, điểm xếp hạng và hiệu năng
-  - Lập kế hoạch nâng cấp cluster và ứng dụng có thể quay lại
-- level1: Thực hành tổng hợp
+  - Reading the Spring Boot, Spring Data, Client, and Server Compatibility Matrix
+  - Distinguishing Elasticsearch from OpenSearch and Compatibility Scope
+  - Migrating from TransportClient or RestHighLevelClient to the Modern Client
+  - Replacing Legacy APIs Like ElasticsearchRestTemplate and NativeSearchQuery
+  - Checking Package, Builder, and Aggregation Type Changes
+  - Evaluating Mapping, Converter, and Type-Hint Changes
+  - Upgrading Reactive Clients, Auditing, and Callbacks
+  - Reindexing When Field Types or Analyzers Change
+  - Regression-Testing Queries, Ranking Scores, and Performance
+  - Planning Reversible Cluster and Application Upgrades
+- level1: Capstone Integration Practice
   level2:
-  - Xây dựng tìm kiếm sản phẩm với text, keyword và multi-field
-  - Tạo bộ lọc danh mục, khoảng giá và thống kê faceted search
-  - Bổ sung sắp xếp, phân trang và highlight cho kết quả
-  - Thiết kế tự động hoàn thành và gợi ý sửa lỗi chính tả
-  - Tìm địa điểm theo bán kính và thứ tự khoảng cách
-  - Mô hình thuộc tính sản phẩm bằng nested query
-  - Nhập dữ liệu theo lô và xử lý lỗi từng tài liệu
-  - Đồng bộ thay đổi từ cơ sở dữ liệu qua outbox
-  - Đổi mapping bằng reindex và chuyển alias
-  - Xây dựng luồng tìm kiếm reactive và kiểm thử giới hạn tải
-  - Đánh giá giải pháp bằng tính đúng đắn, mức liên quan và hiệu năng
+  - Building Product Search with text, keyword, and Multi-Fields
+  - Implementing Category, Price-Range Filters, and Faceted Aggregations
+  - Adding Sorting, Pagination, and Result Highlighting
+  - Designing Autocomplete and Spelling Suggestions
+  - Searching Locations by Radius and Sorting by Distance
+  - Modeling Product Attributes with Nested Queries
+  - Bulk-Ingesting Data and Handling Per-Document Failures
+  - Synchronizing Database Changes via the Outbox Pattern
+  - Updating Mappings via Reindex and Alias Cutover
+  - Building Reactive Search Flows and Load-Testing Limits
+  - Evaluating Solutions on Correctness, Relevance, and Performance

@@ -1,0 +1,282 @@
+menu:
+- level1: Overview
+  level2:
+  - What conversation memory is and why LLMs are stateless across turns
+  - Distinguishing context-window memory, full history, and model knowledge
+  - Distinguishing short-term memory, long-term memory, and RAG
+  - What an Advisor is and its role in the ChatClient request lifecycle
+  - Relationship among ChatClient, Advisor, ChatMemory, and storage repositories
+  - Flow of reading memory, enriching prompts, calling the model, and saving replies
+  - 'Limits of memory: factual accuracy, durability, and forgetting'
+  - Prerequisites and learning roadmap across memory components
+- level1: Setup
+  level2:
+  - Selecting a Spring AI version and verifying Java and Spring Boot compatibility
+  - Managing dependencies with the Spring AI BOM in Maven and Gradle
+  - Choosing a model starter and separating provider config from memory config
+  - Configuring ChatClient.Builder and an initial ChatMemory bean
+  - Registering MessageChatMemoryAdvisor for a minimal application
+  - Passing conversation IDs and running a two-turn conversation
+  - Environment-specific configuration and protecting model API keys
+  - Distinguishing Spring Boot auto-configuration from manual bean setup
+- level1: Messages
+  level2:
+  - Message, Prompt, and message ordering within a conversation
+  - Roles of SystemMessage, UserMessage, and AssistantMessage
+  - ToolResponseMessage and linking tool calls with tool execution results
+  - Distinguishing text content, metadata, and multimodal payloads
+  - System messages and maintaining boundaries between instructions and history
+  - Representing a single conversation turn containing multiple messages
+  - Persistence and restoration support by message type across repositories
+  - Avoiding role loss or ordering bugs when transforming messages
+- level1: Memory API
+  level2:
+  - The ChatMemory contract and responsibility for retained messages
+  - Adding one or more messages with ChatMemory.add
+  - Retrieving conversation context by ID with ChatMemory.get
+  - Clearing a conversation's memory with ChatMemory.clear
+  - ChatMemory.CONVERSATION_ID and Advisor context parameters
+  - Managing memory manually when invoking ChatModel directly
+  - Distinguishing direct memory writes from automatic writes via Advisors
+  - Separating full audit history storage from prompt-building memory
+- level1: Message Window
+  level2:
+  - MessageWindowChatMemory and maintaining a bounded sliding window
+  - Configuring maxMessages and distinguishing message count from turn count
+  - Why message limits do not equate to token limits
+  - Eviction rules for older messages when exceeding window capacity
+  - Preserving SystemMessage and handling updated system instructions
+  - Turn boundaries and eviction behavioral differences across versions
+  - Impact of message eviction on retained conversational facts
+  - Distinguishing deleting from storage versus trimming outbound context
+  - Sizing the message window using representative conversations
+- level1: Memory Repositories
+  level2:
+  - ChatMemoryRepository and its boundary with ChatMemory eviction policies
+  - Listing conversation IDs via findConversationIds
+  - Reading messages via findByConversationId
+  - saveAll replacing the full message set of a conversation
+  - Deleting a conversation via deleteByConversationId
+  - InMemoryChatMemoryRepository and limits across restarts or multiple replicas
+  - Plugging a custom repository into MessageWindowChatMemory
+  - Choosing a repository based on durability, scale, and message types
+- level1: JDBC Storage
+  level2:
+  - Configuring the JDBC memory starter and DataSource
+  - Building JdbcChatMemoryRepository via builder or auto-configuration
+  - Message storage schema and selecting the database dialect
+  - Initializing schemas in development and managing production migrations
+  - Preserving message sequence order when reloading conversations
+  - Storing timestamps and metadata within version capabilities
+  - Limitations on persisting tool messages and multimodal content
+  - Transactions, connection pools, and contention on concurrent conversation writes
+  - Restoring conversations reliably after application restarts
+- level1: NoSQL Storage
+  level2:
+  - CassandraChatMemoryRepository and partition-by-conversation modeling
+  - Neo4jChatMemoryRepository and graph-based conversation representation
+  - MongoChatMemoryRepository and supported Spring AI version requirements
+  - RedisChatMemoryRepository and supported Spring AI version requirements
+  - Distinguishing built-in repositories from external extensions such as Cosmos DB
+  - Configuring connections, schemas, or indices per storage backend
+  - Comparing message type support, ordering, and TTL across stores
+  - Choosing among JDBC, Cassandra, Neo4j, MongoDB, and Redis by workload
+- level1: Advisor Chain
+  level2:
+  - Advisor, getName, and getOrder in the execution chain
+  - CallAdvisor and CallAdvisorChain for synchronous calls
+  - StreamAdvisor and StreamAdvisorChain for streaming calls
+  - ChatClientRequest, ChatClientResponse, and shared advise context
+  - Execution order for inbound requests versus outbound responses
+  - Delegating downstream via nextCall or nextStream
+  - BaseAdvisor and its before and after extension hooks
+  - Distinguishing Advisor context parameters from prompt template variables
+  - Short-circuiting the chain, returning early responses, and memory impact
+  - Controlling order when multiple Advisors mutate the same prompt
+- level1: ChatClient Integration
+  level2:
+  - Registering default Advisors via defaultAdvisors
+  - Registering per-request Advisors via advisors
+  - Passing runtime parameters via param and params per invocation
+  - Distinguishing default client configuration from per-conversation parameters
+  - Reading content, ChatResponse, and ChatClientResponse by use case
+  - Safely sharing a single ChatClient across concurrent users
+  - Separating multiple ChatClient instances by model or memory policy
+  - Avoiding registering the same Memory Advisor multiple times in one chain
+- level1: MessageChatMemoryAdvisor
+  level2:
+  - Constructing MessageChatMemoryAdvisor from a ChatMemory
+  - Loading history and appending it to the prompt as structured Messages
+  - Preserving message roles and order when appending new user requests
+  - When user prompts and assistant replies are saved in the Advisor lifecycle
+  - Distinguishing user messages from request-level system instructions
+  - Configuring execution order and Schedulers by API version
+  - Detecting history already present in prompts and duplicate-message risks
+  - Avoiding persisting empty or failed model responses
+  - Distinguishing application-side memory from provider-hosted conversation state
+  - Tracing multi-turn conversations to verify read and write behavior
+- level1: Conversation Identifiers
+  level2:
+  - Designing conversationId for users managing multiple conversations
+  - Generating server-side conversation IDs bound to authenticated identities
+  - Partitioning conversations by tenant, user, and thread
+  - Passing conversation IDs over HTTP, user sessions, or WebSockets
+  - Enforcing authorization checks on resume, list, and delete operations
+  - Behavior when conversationId is missing or blank across versions
+  - Starting new threads, resuming prior threads, and resetting memory
+  - Managing conversation lifecycles on logout or retention expiration
+- level1: Semantic Memory
+  level2:
+  - Why semantic retrieval complements sliding-window conversation memory
+  - Distinguishing ChatMemoryRepository from VectorStore
+  - Turning conversation turns into Documents and vector embeddings
+  - Using conversation IDs and metadata filters to partition vector lookups
+  - Choosing an embedding model compatible with the vector store
+  - Similarity search and the role of topK
+  - Trade-offs among semantic relevance, recency, and chronological order
+  - Why semantic memory does not replace a full chronological history store
+- level1: VectorStoreChatMemoryAdvisor
+  level2:
+  - Setting up dependencies and configuring VectorStoreChatMemoryAdvisor
+  - Pre-call memory retrieval flow and post-response vector persistence
+  - Passing conversationId and verifying conversation isolation filters
+  - Configuring retrieved memory count via builder or TOP_K parameter
+  - How retrieved memories are merged into SystemMessage instructions
+  - Customizing PromptTemplate with instructions and long_term_memory placeholders
+  - Distinguishing the Advisor prompt template from ChatClient TemplateRenderer
+  - Limitations with non-text payloads and tool messages
+  - Handling cases where no relevant memories are retrieved
+  - Deleting conversation records from a VectorStore within store capabilities
+- level1: Context Budgeting
+  level2:
+  - Allocating context window budget across instructions, history, RAG, tools, and output
+  - Estimating token counts before dispatching requests to the model
+  - Truncating by message count, token count, or turn boundaries
+  - Designing summary-based memory with custom components
+  - Combining running summaries with the most recent conversation turns
+  - Evaluating fact loss and cumulative drift from iterative summarization
+  - Combining recent windows with semantic retrieval without duplicating turns
+  - Distinguishing custom eviction policies from version-provided features
+- level1: Streaming
+  level2:
+  - Streaming execution flow from ChatClient through StreamAdvisor
+  - Flux subscription timing and effects of multiple subscriptions
+  - Aggregating partial response chunks before persisting the assistant reply
+  - Role of MessageAggregator or ChatClientMessageAggregator across versions
+  - Distinguishing tokens streamed to the client from the aggregated saved reply
+  - Handling mid-stream errors, cancellations, and client disconnects
+  - Avoiding blocking repository calls on reactive event-loop threads
+  - Selecting Schedulers and managing backpressure across concurrent streams
+  - Verifying memory persistence after normal stream completion
+- level1: RAG and Tool Calling
+  level2:
+  - Distinguishing conversation history from retrieved RAG knowledge documents
+  - Combining MessageChatMemoryAdvisor with QuestionAnswerAdvisor
+  - Combining conversation memory with RetrievalAugmentationAdvisor
+  - Impact of Advisor ordering on retrieval queries and final prompts
+  - Using conversation history to rewrite follow-up queries before retrieval
+  - Separating conversation metadata filters from RAG document filters
+  - Tool-calling loops and relative placement of the Memory Advisor
+  - Bounding persistence of intermediate messages produced during tool loops
+  - Managing memory manually when controlling tool execution directly
+  - Preventing duplicate storage of oversized RAG contexts or tool outputs
+- level1: Customizing Memory
+  level2:
+  - Implementing custom ChatMemory retention and compaction policies
+  - Implementing ChatMemoryRepository for unsupported storage backends
+  - Respecting saveAll contracts, read ordering, and per-conversation deletion
+  - Serializing message roles, content, metadata, and tool-call links
+  - Adding TTL expiration and cleanup jobs at the app or database tier
+  - Designing tiered memory with caches fronting durable repositories
+  - Applying content filters before writing messages to memory
+  - Verifying compatibility when swapping repositories under the same policy
+- level1: Custom Advisors
+  level2:
+  - Deciding when to build a custom Advisor instead of configuring built-in ones
+  - Implementing CallAdvisor while preserving chain invocation contracts
+  - Implementing StreamAdvisor without breaking reactive response streams
+  - Using BaseAdvisor to share pre-call and post-call logic
+  - Choosing Advisor names, orders, and context keys without collisions
+  - Building budget-enforcing or dynamic memory-selecting Advisors
+  - Keeping Advisor state request-scoped rather than using shared mutable fields
+  - Handling exceptions and releasing resources inside custom Advisors
+- level1: Data Consistency
+  level2:
+  - Distinguishing thread safety from atomic read-modify-write consistency
+  - Lost updates when concurrent requests write to the same conversationId
+  - Serializing requests or locking per conversation ID
+  - Synchronizing across multiple app replicas sharing a repository
+  - Persisting user questions versus replies when model calls fail
+  - Retries, timeouts, and duplicate-message hazards
+  - Designing request IDs to support idempotent message storage
+  - Races between conversation deletion and in-flight requests
+  - Maintaining consistency across sliding-window stores and vector stores
+- level1: Data Security and Privacy
+  level2:
+  - Enforcing access control to prevent cross-conversation reads
+  - Preventing conversationId spoofing and cross-tenant data leaks
+  - Indirect prompt injection from stored history or retrieved memories
+  - Maintaining instruction-versus-data separation when rendering memory
+  - Filtering or redacting PII before persisting memory and writing logs
+  - Encrypting stored conversations and securing repository connections
+  - Retention policies, right-to-erasure deletion, and backup scope
+  - Verifying synchronized deletion across history, window, and vector stores
+  - Restricting tool permissions when untrusted memory content is present
+- level1: Performance and Observability
+  level2:
+  - Measuring memory read and write latency separately from LLM latency
+  - Tracking token counts, message counts, and cost per conversation
+  - Accounting for embedding, retrieval, and storage cost in vector memory
+  - Optimizing indices, connection pools, and queries by conversationId
+  - Controlling conversation growth and long-term storage footprint
+  - Spring AI Advisor metrics and distributed traces
+  - Using SimpleLoggerAdvisor safely with data redaction controls
+  - Avoiding high-cardinality conversationId tags in metrics
+  - Choosing degradation behavior when repositories or vector stores fail
+- level1: Testing
+  level2:
+  - Testing add, get, and clear operations with in-memory repositories
+  - Testing window size enforcement and SystemMessage preservation
+  - Testing message ordering and turn boundary handling
+  - Using mock ChatModel implementations to inspect prompts without live LLMs
+  - Testing Advisor execution order and context parameter passing
+  - Testing isolation across users, tenants, and conversations
+  - Testing JDBC and NoSQL persistence across restarts with Testcontainers
+  - Testing streaming Advisors with StepVerifier for completion, errors, and cancel
+  - Testing vector retrieval deterministically with fixed fixtures and filters
+  - Testing concurrent write races, retries, and delete-during-flight cases
+  - Evaluating recall quality using multi-turn conversation test suites
+- level1: Troubleshooting
+  level2:
+  - Model forgets context even though a Memory Advisor is registered
+  - Missing conversationId or wrong Advisor context parameter key
+  - Another user's conversation data appearing in model responses
+  - Duplicate messages caused by mixing manual and Advisor-managed writes
+  - History disappearing after app restarts or replica failover
+  - Corrupted message order or JDBC schema and dialect mismatches
+  - Exceeding context token limits despite a configured maxMessages window
+  - Streaming responses display to clients but fail to persist completely
+  - Vector memory retrieving wrong threads or irrelevant snippets
+  - Tool-calling chain failures from missing intermediate tool messages
+  - Advisor not executing or running in an unexpected order
+- level1: Version Compatibility
+  level2:
+  - Consulting documentation and Javadoc for your exact Spring AI version
+  - Recognizing legacy RequestResponseAdvisor and older Advisor API examples
+  - Legacy PromptChatMemoryAdvisor and migrating toward Message-based memory
+  - Changes to conversationId requirements and MemoryAdvisor.CONVERSATION_ID keys
+  - Comparing repository support and eviction behavior across Spring AI releases
+  - Session Memory direction in Spring AI 2.1 and release stability status
+  - Comparing ChatMemory with SessionService, SessionRepository, and SessionAdvisors
+  - Planning data migrations and regression tests when upgrading memory layers
+- level1: Capstone Project
+  level2:
+  - Building a multi-turn chatbot using in-memory sliding-window memory
+  - Adding support for multiple conversations per authenticated user
+  - Migrating chatbot memory to JDBC and verifying restart recovery
+  - Implementing new conversation, resume thread, and clear history actions
+  - Adding streaming responses with verified full-reply persistence
+  - Combining a recent message window with long-term VectorStore retrieval
+  - Building a Q&A assistant keeping conversation history separate from RAG docs
+  - Experimenting with tool calling inside a memory-backed conversation
+  - Hardening the app with tenant isolation, automated tests, and monitoring

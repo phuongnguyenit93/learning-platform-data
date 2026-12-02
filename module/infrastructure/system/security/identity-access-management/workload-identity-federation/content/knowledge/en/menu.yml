@@ -1,0 +1,375 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Workload Identity Federation and What Problem Does It Solve?
+  - 'What Is a Workload: Apps, Services, Jobs, Containers, and VMs'
+  - Risks of Long-Lived API Keys, Client Secrets, and Service Account Keys
+  - Exchanging Identity Assertions for Short-Lived Access
+  - Identity Authentication vs. Resource Authorization
+  - Workload Identity, Workload Federation, and Managed Identity
+  - Workload Federation vs. Workforce Federation and User Login
+  - Benefits, Limitations, and Prerequisites
+  - Terminology Map and Learning Roadmap from Principles to Deployment
+- level1: Identity Model
+  level2:
+  - Human Identities, Service Identities, and Workload Identities
+  - Logical Application Identity vs. Per-Execution Instance
+  - Subject, Issuer, and Audience
+  - Identity Provider, Relying Party, and Security Token Service
+  - Source Principal vs. Target System Principal
+  - Identity Attributes and Trust Boundaries
+  - Runtime Attestation and Workload-Bound Assertions
+  - Identifier Stability, Uniqueness, and Mutability
+  - Identity Lifecycle from Provisioning to Decommissioning
+- level1: Federation Architecture
+  level2:
+  - 'Core Components: Workload, Identity Source, Token Exchanger, and Resource'
+  - End-to-End Flow from Obtaining Assertions to Calling Target APIs
+  - Trust Domains and Unidirectional Trust Relationships
+  - Authentication at Exchange vs. Authorization at Resources
+  - Direct Resource Access via Federated Principals
+  - Access via Intermediate Roles or Service Identities
+  - One Identity Source Accessing Multiple Target Systems
+  - Multiple Identity Sources Federating into One Target System
+  - Trust Chains and Privilege Propagation Limits
+- level1: Protocol Foundations
+  level2:
+  - OAuth 2.0 for Workload Authorization
+  - 'OpenID Connect: Role of Issuer, Discovery, and JWKS'
+  - JWT, JWS, and Signed vs. Encrypted Tokens
+  - RFC 8693 and the OAuth 2.0 Token Exchange Model
+  - Subject Token, Actor Token, and Requested Token Type
+  - Delegation vs. Impersonation Under Provider Contracts
+  - SAML, X.509 Certificates, and Supported Assertion Formats
+  - Cloud-Native Identity Proofs and Signed Request Assertions
+  - Protocol Standards vs. Platform-Specific Implementations
+- level1: Assertion Sources
+  level2:
+  - Identity Tokens from CI/CD Platforms
+  - Kubernetes Service Account Tokens
+  - VM Identities and Cloud Metadata Services
+  - Infrastructure-Managed Identities
+  - SPIFFE Identities and Certificate-Based Assertions
+  - Tokens from Self-Hosted Enterprise Identity Providers
+  - Choosing Assertion Sources by Verifiability and Environment Constraints
+  - Limits of Self-Asserted Workload Identity Attributes
+  - The Bootstrap Problem and Initial Root of Trust Dependencies
+- level1: Token Lifecycle
+  level2:
+  - Obtaining the Subject Token from the Runtime Environment
+  - Requesting the Right Audience for the Exchange Endpoint
+  - Sending the Exchange Request to a Trusted Endpoint
+  - Receiving Short-Lived Access Tokens or Session Credentials
+  - Using Credentials with Target APIs and Signing Mechanisms
+  - TTL of Source Tokens vs. Target Credentials
+  - Re-Attesting and Re-Exchanging Assertions vs. Refresh Tokens
+  - Credential Caching and Proactive Early Refresh
+  - Workload Termination and Unexpired Credentials
+  - Expiration vs. Permission Revocation vs. Session Invalidation
+- level1: Token Verification
+  level2:
+  - Decoding Tokens for Debugging vs. Verifying Tokens for Trust
+  - Verifying Signatures and Allowed Algorithm Lists
+  - Exact Issuer Matching and Preventing Spoofed Issuers
+  - Validating Audience for the Intended Service and Purpose
+  - Validating exp, nbf, iat, and Clock Skew
+  - Verifying Subject and Required Claims
+  - JWKS, Key IDs, Key Rotation, and Caching
+  - Handling Unknown Keys, Discovery Failures, and IdP Outages
+  - Never Fetch Keys or Issuers Dynamically from Untrusted Tokens
+  - Replay Protection Limits of Bearer Tokens
+- level1: Identity Mapping
+  level2:
+  - Mapping Subject and Attributes from Source Tokens
+  - Immutable Identifiers vs. Mutable Display Names
+  - Identifier Collision Risks Across Issuers, Tenants, and Orgs
+  - Binding to Repository, Project, Namespace, or Service Account
+  - Platform-Attested Claims vs. Workload-Controlled Inputs
+  - Mapping Expressions and Handling Missing or Mistyped Claims
+  - Acceptance Conditions Before Mapping to Target Principals
+  - Handling Renames, Migrations, and Resource Name Reuse
+  - Testing Mappings with Valid and Lookalike Identities
+- level1: Establishing Trust
+  level2:
+  - Registering an Issuer or Identity Provider in the Target System
+  - Configuring Accepted Audiences and Assertion Types
+  - Constraining Subjects to Minimum Scope
+  - Coordinating Trust Conditions with Resource Policies
+  - Risks of Overly Broad Wildcards and Issuer-Only Checks
+  - Separating Trust Across Dev, Staging, and Production
+  - Isolating Tenants, Cloud Accounts, and Administrative Domains
+  - Governing Who Can Modify Federation Configurations
+  - Verifying the Effective Path from Identity Source to Target Access
+- level1: Authorization
+  level2:
+  - Mapping Federated Principals to IAM Roles or Resource Permissions
+  - Least Privilege per Workload and Environment
+  - Permission to Assume an Identity vs. Permissions Held by That Identity
+  - Scoping Access by Resource, Action, and Condition
+  - Avoiding Shared Over-Privileged Identities Across Workloads
+  - Impact of Inherited Permissions and Parent-Level Policies
+  - Session Policies, ABAC, and Platform Support
+  - Checking Effective Permissions Instead of a Single Policy
+  - Evaluating Privilege Escalation via Impersonation or Role Chaining
+- level1: Google Cloud
+  level2:
+  - Workload Identity Pools, Providers, and Federated Principals
+  - Workload Identity Pools vs. Workforce Identity Pools
+  - OIDC Providers and Issuer, Audience, and Claim Conditions
+  - AWS and Other Supported Provider Types
+  - Attribute Mapping, google.subject, and Attribute Conditions
+  - principal, principalSet, and Granting IAM Permissions
+  - Direct Resource Access with Federated Identities
+  - Service Account Impersonation When Required by Design or APIs
+  - Service Account Token Creator Permissions and Chain Limits
+  - external_account Config Files and Configuration Integrity
+  - STS, IAM Credentials API, and Credential Flows
+  - Auditing, Quotas, and Troubleshooting Exchange or Impersonation Errors
+- level1: AWS
+  level2:
+  - OIDC Identity Providers in IAM
+  - IAM Role Trust Policies and Allowed Principals
+  - AssumeRoleWithWebIdentity and STS Session Credentials
+  - Constraining Issuer, Audience, Subject, and Supported Claims
+  - Role Permission Policies and Resource Access
+  - Session Duration, Session Names, and Traceability
+  - Web Identity Federation vs. AssumeRole
+  - Cross-Account Access and Controlled Role Chaining
+  - Credential Provider Chains and Avoiding Stale Credentials
+  - CloudTrail and Correlating STS Events with Resource Access
+  - Quotas, Endpoints, and Troubleshooting Trust Policy Errors
+- level1: Microsoft Entra
+  level2:
+  - Workload Identity Federation in Microsoft Entra ID
+  - Applications, Service Principals, and Managed Identities
+  - Federated Identity Credentials and Target Identity Relationships
+  - Matching Issuer, Subject, and Audience
+  - Exchanging Workload Assertions for Access Tokens
+  - Tenant, Client ID, Scope, and Requested Resource
+  - Azure RBAC vs. Application Permissions at Target Services
+  - Workload Federation vs. Client Secrets or Client Certificates
+  - Support Matrix by Identity Type and Platform
+  - Workload Sign-In Logs and Troubleshooting Token Exchanges
+  - Migrating to Federation Without Leaving Long-Lived Credentials
+- level1: Kubernetes
+  level2:
+  - ServiceAccounts and Pod Identity
+  - Projected Service Account Tokens vs. Long-Lived Secret Tokens
+  - Token Audience, Expiration, and Rotation Mechanics
+  - Cluster OIDC Issuer, Discovery, and JWKS
+  - Binding Namespace, Service Account, and Cluster
+  - RBAC and Who Can Schedule Pods Under Privileged Identities
+  - Token Projection, File Permissions, and Volume Sharing
+  - Pod, Node, Sidecar, and Token Access Boundaries
+  - Service Account Takeover via Workload Modification Rights
+  - Separating Kubernetes RBAC from Cloud Resource Permissions
+  - Impact of Changing Clusters, Issuers, or Service Accounts
+- level1: Managed Kubernetes Identity
+  level2:
+  - GKE Workload Identity Federation and Platform Principal Model
+  - Direct Access vs. Service Account Linking in GKE
+  - EKS IRSA and OIDC Trust to IAM Roles
+  - EKS Pod Identity and How It Differs from IRSA
+  - AKS Workload Identity and Federated Identity Credentials
+  - Webhooks, Annotations, Environment Variables, and Token Projection
+  - Self-Managed Kubernetes and Publishing a Trusted OIDC Issuer
+  - Node Permissions and Risks of Fallback to Node Identity
+  - Verifying Which Credential an Application Actually Uses
+  - Selection Matrix by Cloud, Cluster Model, and Permission Boundary
+- level1: GitHub Actions
+  level2:
+  - 'Job OIDC Tokens and the id-token: write Permission'
+  - Issuer, Audience, and Workflow Identity Claims
+  - Subject Claims by Repository, Ref, Pull Request, or Environment
+  - Binding Repositories by Immutable IDs Where Supported
+  - Branches, Tags, Environment Protection, and Deployment Access
+  - Reusable Workflows and Controlling Trusted Workflow Sources
+  - Forks, Pull Requests, and Untrusted Code in Jobs
+  - Pinning Actions, Protecting Workflows, and Supply Chain Risks
+  - Exchanging Credentials with AWS, Azure, or Google Cloud
+  - Keeping Tokens Out of Logs, Artifacts, Outputs, and Caches
+  - Testing Policies with Authorized and Unauthorized Jobs
+- level1: Other CI/CD Platforms
+  level2:
+  - GitLab CI ID Tokens and Project, Ref, and Environment Claims
+  - Managed Build Platforms and Built-In Identity Sources
+  - Jenkins or Self-Hosted Runners and Root of Trust Challenges
+  - Shared Runners vs. Dedicated Runners
+  - Separating Build, Test, and Deployment Jobs
+  - Per-Job Credentials Instead of Pipeline-Wide Credentials
+  - Compromised Runners and Reachable Credential Scope
+  - Artifact Identity vs. Publishing Job Identity
+  - Revoking Access After Job Cancellation or Repo Ownership Transfer
+  - Designing Pipelines with Zero Fallback to Long-Lived Secrets
+- level1: Multi-Cloud and On-Premises
+  level2:
+  - On-Premises Workloads Accessing Cloud Resources
+  - Workloads on One Cloud Accessing Another Cloud
+  - Choosing a Shared Identity Source vs. Direct Bilateral Trust
+  - Network Dependencies on Issuers, STS, and Target APIs
+  - Mapping Identities Across Multiple IAM Systems
+  - Token Exchange Chains and Privilege Propagation Bounds
+  - Avoiding Single Over-Privileged Broker Identities
+  - Separating Tenants and Environments Across Multi-Cloud Systems
+  - Federation vs. Dynamic Secret Issuance from Central Vaults
+  - Designing for Availability During Identity Provider Outages
+- level1: SPIFFE and Identity Brokers
+  level2:
+  - SPIFFE IDs, Trust Domains, and Workload Attestation
+  - X.509-SVID, JWT-SVID, and Their Intended Uses
+  - Federating Trust Domains vs. Exchanging Cloud Credentials
+  - Bridging SPIFFE Identities to Target System Principals
+  - Identity Brokers as Intermediary Assertion Verifiers
+  - Vault JWT/OIDC Auth and Issuing Vault Tokens to Workloads
+  - Broker Login vs. Standard OAuth Token Exchange
+  - Preserving Source Identity Traceability Across Brokers
+  - Risks of Overly Permissive Broker Issuance or Mapping
+- level1: Client Integration
+  level2:
+  - Credential Providers and Resolution Chains
+  - Configuring Language-Agnostic SDKs, CLIs, and Libraries
+  - Reading Tokens from Files, Metadata Endpoints, or Supported Sources
+  - Federation Config Files vs. Secret Authentication Material
+  - Protecting Configs from Tampering and Credential Redirection
+  - In-Memory Credential Caching and Pre-Expiration Refresh
+  - Thread Concurrency and Preventing Redundant Token Exchanges
+  - Selecting Explicit Identities When Multiple Credential Sources Exist
+  - Verifying Effective Access with Minimal Resource Calls
+  - Preventing Silent Fallbacks from Masking Broken Federation
+- level1: Credential Protection
+  level2:
+  - Short-Lived Tokens Are Still Sensitive Credentials
+  - Restricting Read Permissions on Projected Tokens and Credential Files
+  - Keep Tokens Out of URLs, Process Args, and Shell History
+  - Redacting Tokens in Logs, Exceptions, Traces, and Debuggers
+  - Never Bake Credentials into Artifacts, Images, or Shared Volumes
+  - Protecting Metadata Services Against SSRF and Unauthorized Access
+  - Scoping Audience per Recipient Instead of Reusing One Token
+  - Minimizing Credential Lifetime and Copies
+  - PoP, mTLS, DPoP, and Real-World Support Conditions
+  - Protection Limits Once a Process or Runner Is Compromised
+- level1: Threat Modeling
+  level2:
+  - Assets, Adversaries, and Trust Boundaries
+  - Token Replay and Credential Theft Within Validity Windows
+  - Audience Confusion and Cross-Service Token Misuse
+  - Confused Deputy in Token Exchange and Impersonation
+  - Subject Collisions, Name Reuse, and Identity Squatting
+  - Overly Permissive Policies for Orgs, Repos, or Namespaces
+  - Issuer Spoofing, JWKS Tampering, and Discovery Manipulation
+  - Compromising Runners, Pods, Nodes, or Identity Issuers
+  - Privilege Escalation via Intermediate Roles and Impersonation Chains
+  - Supply Chain Risks in Workflows, Actions, and Credential Helpers
+  - Containing Blast Radius When a Trust Relationship Is Compromised
+- level1: Trust Lifecycle
+  level2:
+  - Registering Workloads and Assigning Ownership
+  - Approving Issuers, Subject Mappings, and Target Permissions
+  - Managing Federation Configuration with Infrastructure as Code
+  - Inventorying Trust Relationships and Active Identities
+  - Renaming Repositories, Service Accounts, or Environments
+  - Rotating Signing Keys at the Identity Source
+  - Changing Issuers and Migrating CI Systems or Clusters
+  - Decommissioning Workloads and Removing Unused Trust Configs
+  - Periodic Reviews for Overly Broad or Orphaned Trust Rules
+  - Removing Trust Configs vs. Revoking Already-Issued Tokens
+- level1: Revocation and Incident Response
+  level2:
+  - Disabling New Exchanges When an Identity Source Is Compromised
+  - Revoking Resource Permissions of Target Principals
+  - Disabling Intermediate Roles or Service Identities
+  - Assessing Remaining Validity of Already-Issued Credentials
+  - Issuer Key Rotation and JWKS Caching Impact
+  - Isolating Compromised Runners, Workloads, or Clusters
+  - Tracing from Job or Pod to Credential Session and Resource Actions
+  - Restoring Trust Relationships Under Controlled Change
+  - Eliminating Residual Long-Lived Credentials Post-Incident
+  - Drilling Access Revocation and Verifying Enforcement at Resources
+- level1: Availability and Performance
+  level2:
+  - Runtime Dependencies on Issuers, Discovery, JWKS, STS, and IAM
+  - Timeouts and Retries with Exponential Backoff and Jitter
+  - 'Caching JWKS: Balancing Availability Against Key Freshness'
+  - Caching Access Tokens and Avoiding Near-Expiry Use
+  - Preventing Thundering Herds During Mass Workload Startup
+  - Token Exchange Quotas and Credential API Rate Limits
+  - Clock Synchronization and Handling Clock Skew
+  - Choosing Endpoints, DNS, Proxies, and Network Paths
+  - Failing Closed and Graceful Degradation Plans
+  - Never Fall Back to Static Keys During Federation Outages
+- level1: Observability and Auditing
+  level2:
+  - Logs at the Issuer, Token Exchange Service, and Target Resources
+  - Correlating Issuer, Subject, Principal, and Access Sessions
+  - Tracing Job IDs, Workflows, Pods, and Deployment Environments
+  - Correlation Identifiers Instead of Logging Raw Tokens
+  - Metrics for Exchange Rate, Errors, Latency, and Token Lifetimes
+  - Alerting on Trust Policy Changes and Privileged Grants
+  - Detecting Anomalous Subjects or Cross-Environment Access
+  - Evaluating Audit Coverage Across Clouds and Brokers
+  - Log Retention, Access Control, and Protecting Identity Data
+  - Audit Evidence for Access Reviews and Incident Investigations
+- level1: Troubleshooting
+  level2:
+  - Isolating Token Acquisition, Exchange, and Resource Access Errors
+  - Wrong Issuer, Audience, Subject, or Token Expiration
+  - Invalid Signatures, Unknown Key IDs, and Stale JWKS
+  - Missing Claims, Mapping Errors, and Unmatched Conditions
+  - Trust Succeeds but Principal Lacks Resource Permissions
+  - Missing Impersonation or Assume-Role Permissions
+  - Wrong Tenant, Project, Cloud Account, or Namespace
+  - Application Using Fallback Credentials Instead of Federation
+  - Proxy, DNS, TLS, Clock Skew, and Unreachable Endpoints
+  - Diagnostic Workflows Using Redacted Telemetry
+- level1: Testing
+  level2:
+  - Testing Valid End-to-End Paths from Workload to Resource
+  - Valid Signature with Wrong Audience or Wrong Issuer
+  - Lookalike Subject from Another Repo, Namespace, or Environment
+  - Expired Tokens, Not-Yet-Valid Tokens, and Clock Skew
+  - Missing Claims, Type Mismatches, Renames, and ID Reuse
+  - Blocking Forks and Pull Requests from Production Access
+  - Source Workload Permissions vs. Target Principal Permissions
+  - Key Rotation, JWKS Failures, and STS Outages
+  - Credential Refresh in Long-Running Processes
+  - Revoking Trust and Resource Access While Tokens Remain Valid
+  - Testing Load, Quotas, and Retry Behavior
+  - Verifying Logs, Artifacts, and Images Contain Zero Tokens
+- level1: Implementation Design
+  level2:
+  - Selecting Identity Sources and Target Systems per Environment
+  - Documenting Issuer, Audience, Subject, Mapping, and Permissions
+  - Direct Federation vs. Intermediate Role or Service Account
+  - Dedicated Identity per Workload and Environment
+  - Separating Trust Administration from Workload Deployment Rights
+  - Durable Naming Conventions and Change Management
+  - Piloting in a Low-Privilege Sandbox Environment
+  - Choosing TTLs Based on Threat Model and Operational Needs
+  - Defining Ownership, Runbooks, and Acceptance Criteria
+  - Evaluating Operational Overhead and Vendor Lock-In
+- level1: Migrating Away from Static Keys
+  level2:
+  - Inventorying Where Long-Lived Credentials Are Stored and Used
+  - Selecting a Pilot Workload and Auditing Its Effective Permissions
+  - Enabling Parallel Federation with a Bounded Transition Window
+  - Verifying the New Principal and Actual Permissions
+  - Switching SDKs, CLIs, or Pipelines to the Federated Provider
+  - Detecting Fallbacks and Proving Legacy Keys Are Unused
+  - Revoking, Deleting, and Auditing Old Keys at the Source
+  - Cleaning Up Copies in Secret Stores, Artifacts, and History
+  - Rollback Plans Without Uncontrolled Secret Regeneration
+  - Measuring Static Key Reduction and Tightened Permission Scope
+- level1: Hands-On Labs
+  level2:
+  - Prepare Cloud Environment, Repository, and Test Workload
+  - Diagram the Issuer, Subject, STS, Principal, and Resource Flow
+  - Decode Sample JWTs to Inspect Claims Using Dummy Data
+  - Configure GitHub Actions Federation to a Target Cloud
+  - Test Jobs on Matching and Non-Matching Branches or Environments
+  - Configure a Kubernetes Workload to Access Cloud Resources
+  - Compare Direct Federated Access vs. Service Account Impersonation
+  - Test Credential Refresh in a Long-Running Workload
+  - Simulate Wrong Subjects, Expired Tokens, and Overly Broad Policies
+  - Rotate Issuer Keys or Update Trust Configs in a Test Environment
+  - Drill Permission Revocation and Investigate via Audit Logs
+  - Finalize Permission Matrix, Threat Model, and Operations Runbook

@@ -1,0 +1,519 @@
+menu:
+- level1: Event-Driven Application Overview
+  level2:
+  - What Is an Application Event
+  - Problems Solved by Events
+  - Event-Driven Architecture in Applications
+  - Producers and Consumers
+  - Events vs. Commands
+  - Events vs. Messages
+  - Events vs. State
+  - Basic Event Processing Flow
+  - Benefits of Events
+  - Limitations of Events
+- level1: Spring Modulith
+  level2:
+  - Goals of Spring Modulith
+  - What Is an Application Module
+  - Events in a Modular Monolith
+  - Automatic Module Detection
+  - Architectural Boundaries
+  - Spring Boot Integration
+  - Related Components
+  - Role of the Event Catalog
+  - Module Learning Roadmap
+- level1: Modular Architecture
+  level2:
+  - From Packages to Modules
+  - Separating Responsibilities by Module
+  - Public Module APIs
+  - Communicating via Events
+  - Reducing Direct Dependencies
+  - Cross-Module Business Flows
+  - Module Data Ownership
+  - Module Behavior Ownership
+  - Recommended Package Structure
+  - Evaluating Cohesion and Coupling
+- level1: Module Boundaries
+  level2:
+  - Defining Module Boundaries
+  - Inter-Module Dependencies
+  - Allowed Dependencies
+  - Named Interfaces
+  - Internal Packages
+  - Accessible Packages
+  - Unidirectional Dependencies
+  - Cyclic Dependencies
+  - Boundary Violations
+  - Verifying Module Boundaries
+- level1: Event Modeling
+  level2:
+  - Event Names and Semantics
+  - Business Events
+  - Application Events
+  - Domain Events
+  - Integration Events
+  - Events as Facts in the Past
+  - Event Payloads
+  - Event Metadata
+  - Occurrence Timestamp
+  - Event Source
+  - Event Targets
+- level1: Event Design
+  level2:
+  - Naming Events
+  - Designing Event Payloads
+  - Fat (Enriched) Events
+  - Thin (Minimal) Events
+  - Immutable Events
+  - Event Identifiers
+  - Correlation Identifier
+  - Causation Identifier
+  - Timestamps and Timezones
+  - Sensitive Data in Payloads
+  - Event Extensibility Rules
+- level1: Event Contracts
+  level2:
+  - What Is an Event Contract
+  - Contract Publishers
+  - Contract Consumers
+  - Event Schemas
+  - Field Semantics
+  - Required Fields
+  - Optional Fields
+  - Compatibility Guarantees
+  - Documenting Event Contracts
+  - Contract Testing
+- level1: Internal and Integration Events
+  level2:
+  - Intra-Module Events
+  - Inter-Module Events
+  - External Outbound Events
+  - Internal Events
+  - External Events
+  - Domain Events vs. Integration Events
+  - Choosing Publication Scope
+  - Hiding Implementation Details
+  - Trust Boundaries
+  - Event Forwarding Strategies
+- level1: Event Publication Lifecycle
+  level2:
+  - Creating Events
+  - Publishing Events
+  - Receiving Events
+  - Processing Events
+  - Completing Processing
+  - Handling Processing Failures
+  - Marking Publications
+  - Tracking Publication Status
+  - Completing the Event Lifecycle
+  - Potential Event Loss Points
+- level1: Listeners and Subscribers
+  level2:
+  - ApplicationListener
+  - '@EventListener'
+  - '@ApplicationModuleListener'
+  - Registering Listeners
+  - One Event, Multiple Listeners
+  - One Listener, Multiple Events
+  - Conditional Listeners
+  - Organizing Listeners by Package
+  - Listener Bean Scopes
+  - Naming Event Handlers
+  - Separating Listeners from Services
+- level1: Handler Coordination
+  level2:
+  - Handler Execution Order
+  - Listener Priority
+  - Dependencies Between Handlers
+  - Independent Handlers
+  - Single Responsibility per Handler
+  - Event Processing Chains
+  - Event Fan-Out
+  - Event Fan-In
+  - Avoiding Implicit Orchestration
+- level1: Synchronous and Asynchronous Processing
+  level2:
+  - Synchronous Processing
+  - Asynchronous Processing
+  - '@Async for Events'
+  - Executors for Listeners
+  - Thread Context
+  - Context Propagation
+  - When to Use Synchronous Processing
+  - When to Use Asynchronous Processing
+  - Latency Trade-Offs
+  - Consistency Trade-Offs
+- level1: Transactions and Events
+  level2:
+  - Events Within Transactions
+  - Publication Timing
+  - Commit and Rollback Behavior
+  - Events Before Commit
+  - Events After Commit
+  - Events After Rollback
+  - Transaction Boundaries
+  - Transaction Propagation
+  - Transaction Isolation
+  - Atomicity
+  - Transactional Consistency
+- level1: Transactional Listeners
+  level2:
+  - '@TransactionalEventListener'
+  - BEFORE_COMMIT Phase
+  - AFTER_COMMIT Phase
+  - AFTER_ROLLBACK Phase
+  - AFTER_COMPLETION Phase
+  - Behavior Without an Active Transaction
+  - fallbackExecution
+  - Listeners Starting New Transactions
+  - Post-Commit Errors
+  - Testing Transactional Behavior
+- level1: Reliability Guarantees
+  level2:
+  - At-Most-Once Delivery
+  - At-Least-Once Delivery
+  - Exactly-Once Delivery and Its Limits
+  - Event Loss
+  - Duplicate Events
+  - Out-of-Order Processing
+  - Delayed Events
+  - Confirmation Points
+  - Processing Proof
+  - Reliability Objectives
+- level1: Event Publication Registry
+  level2:
+  - Role of the Event Publication Registry
+  - Publication Records
+  - Completion Status
+  - Failed Publications
+  - Querying Incomplete Publications
+  - Marking Events as Completed
+  - Event Publication Repository
+  - Transaction Integration
+  - Per-Listener Tracking
+  - Publication Record Lifecycle
+- level1: Outbox and Persistence
+  level2:
+  - The Outbox Pattern
+  - The Outbox Table
+  - Writing Events in the Same Transaction
+  - Reading Events from the Outbox
+  - Deleting vs. Archiving History
+  - Locking and Contention
+  - Publication Storage
+  - Choosing a Persistence Store
+  - Ensuring Atomic Writes
+- level1: Retries and Compensation
+  level2:
+  - Event Retries
+  - Backoff Strategies
+  - Maximum Retry Limits
+  - Event Resubmission
+  - Dead-Letter Events
+  - Business Compensation
+  - Marking Permanent Failures
+  - Manual Intervention
+  - Controlled Replay
+  - Auditing Retry Attempts
+- level1: Event Externalization
+  level2:
+  - What Is Event Externalization
+  - '@Externalized'
+  - Exposing Events Externally
+  - Selecting Events to Externalize
+  - Target Event Destinations
+  - Externalization and Module Boundaries
+  - Keeping Internal Events Private
+  - Forwarding Events Externally
+  - Identifying External Consumers
+  - Disabling or Changing Externalization
+- level1: Event Routing
+  level2:
+  - Event Destinations
+  - Routing Keys
+  - Topics and Queues
+  - Consumer Groups
+  - Partition Keys
+  - Routing by Event Type
+  - Routing by Tenant
+  - Routing by Module
+  - Error Routing
+  - Verifying Event Routing Paths
+- level1: Event Serialization
+  level2:
+  - Why Serialization Is Needed
+  - EventSerializer
+  - JSON Events
+  - Payload Data Types
+  - Dates, Times, and Decimals
+  - Polymorphic Events
+  - Headers and Metadata
+  - Schema Evolution
+  - Serialization Errors
+  - Deserialization Errors
+- level1: Brokers and Adapters
+  level2:
+  - Role of Message Brokers
+  - Broker Adapters
+  - Producer Adapters
+  - Consumer Adapters
+  - Acknowledgements
+  - Delivery Semantics
+  - Connection Failures
+  - Backpressure
+  - Adapter Observability
+  - Choosing the Right Broker
+- level1: Kafka Integration
+  level2:
+  - Events and Kafka Topics
+  - Producer Records
+  - Kafka Consumer Groups
+  - Partition Ordering
+  - Offsets and Acknowledgements
+  - Retry Topics
+  - Dead-Letter Topics
+  - Kafka Schemas
+- level1: RabbitMQ and AMQP
+  level2:
+  - Events and AMQP
+  - Exchanges
+  - Queues
+  - Bindings and Routing Keys
+  - AMQP Acknowledgements
+  - Prefetch
+  - Dead-Letter Exchanges
+  - Retries with RabbitMQ
+- level1: Projections and Read Models
+  level2:
+  - Projections from Events
+  - Read Models
+  - Materialized Views
+  - Updating Projections
+  - Asynchronous Projections
+  - Rebuilding Projections
+  - Projection Checkpoints
+  - Data Lag
+  - Reconciling Projections
+  - Per-Module Projections
+- level1: Sagas and Process Managers
+  level2:
+  - What Is a Saga
+  - What Is a Process Manager
+  - Business Event Chains
+  - Saga State
+  - Next Commands
+  - Compensating Actions
+  - Saga Timeouts
+  - Failed Sagas
+  - Tracking Correlation
+  - Testing Sagas
+- level1: Data Consistency
+  level2:
+  - Strong Consistency
+  - Eventual Consistency
+  - Consistency Boundaries
+  - Stale Reads
+  - Synchronization Lag
+  - Cross-Module Reconciliation
+  - Cross-Module Invariants
+  - Designing Safe Retries
+  - Communicating Pending States
+- level1: Idempotency
+  level2:
+  - Idempotent Handlers
+  - Idempotency Keys
+  - Event Identifiers
+  - Deduplication Stores
+  - Safe Upserts
+  - Pre-Processing State Checks
+  - Per-Consumer Idempotency
+  - Business-Level Idempotency
+  - Preventing Duplicate Side Effects on Retries
+- level1: Error Handling
+  level2:
+  - Classifying Handler Errors
+  - Transient Errors
+  - Data Errors
+  - Configuration Errors
+  - External Dependency Failures
+  - Catching and Recording Exceptions
+  - Avoiding Swallowing Exceptions
+  - Isolating Failing Listeners
+  - Continuation Policies
+  - Operational Alerting
+- level1: Event Security
+  level2:
+  - Sensitive Data in Events
+  - Masking Personal Information (PII)
+  - Publish Authorization
+  - Consume Authorization
+  - Event Authentication
+  - Message Integrity
+  - Encryption in Transit
+  - Encryption at Rest
+  - Access Auditing
+  - Data Retention and Deletion
+- level1: Event Observability
+  level2:
+  - Logging the Event Lifecycle
+  - Correlation IDs in Logs
+  - Producer-Consumer Tracing
+  - Event Count Metrics
+  - Handler Latency Metrics
+  - Error and Retry Metrics
+  - Monitoring Publications
+  - Operational Dashboards
+  - Alerting on Stuck Events
+  - Health Checks
+- level1: Event Performance
+  level2:
+  - Publication Latency
+  - Event Throughput
+  - Serialization Overhead
+  - Payload Size
+  - Listener Load
+  - Executors and Thread Pools
+  - Batch Processing
+  - Rate Limiting and Backpressure
+  - Optimizing Registry Queries
+  - Measuring with Profiling
+- level1: Event Testing
+  level2:
+  - Testing Event Payloads
+  - Testing Event Publication
+  - Testing Listeners
+  - Testing Multiple Listeners
+  - Testing Event Ordering
+  - Testing Retries
+  - Testing Idempotency
+  - Testing Transactions
+  - Testing Externalization
+  - Testing Error Cases
+- level1: Module Testing
+  level2:
+  - ApplicationModuleTest
+  - Scoping Test Slices
+  - Module Bootstrapping
+  - Testing Dependencies
+  - Testing Module Boundaries
+  - Testing Event Contracts
+  - Testing Listeners Within a Module
+  - Database Isolation
+  - Testing with Application Context
+  - Interpreting Module Test Results
+- level1: Scenario Testing
+  level2:
+  - The Scenario API
+  - Given Events
+  - When Triggering Actions
+  - Expecting Events
+  - Expecting State Changes
+  - Awaiting Asynchronous Processing
+  - Verifying Publications
+  - Verifying Event Sequences
+  - Scenario Timeouts
+  - Diagnosing Test Failures
+- level1: Broker Testing
+  level2:
+  - Real vs. Mock Brokers
+  - Testcontainers for Brokers
+  - Testing Topics
+  - Testing Queues
+  - Testing Acknowledgements
+  - Testing Retry Routes
+  - Testing Dead-Letter Queues
+  - Cleaning Up Test Data
+- level1: Event Versioning
+  level2:
+  - Why Events Need Versioning
+  - Version in Event Names
+  - Version in Payloads
+  - Legacy Consumers
+  - New Consumers
+  - Forward Compatibility
+  - Backward Compatibility
+  - Breaking Changes
+  - Non-Breaking Optional Changes
+  - Deprecating Old Versions
+- level1: Event Migration
+  level2:
+  - Schema Migration
+  - Migrating Historical Data
+  - Upcasting and Converting Between Versions
+  - Dual Publishing
+  - Dual Consuming
+  - Post-Migration Replay
+  - Pre- and Post-Migration Reconciliation
+  - Migration Rollbacks
+  - Consumer Cutover
+  - Completing the Transition Period
+- level1: Event Documentation
+  level2:
+  - Event Catalog
+  - Producer Directory
+  - Consumer Directory
+  - Event Flow Diagrams
+  - Payload Descriptions
+  - Timing Expectations
+  - Error Documentation
+  - Event Examples
+  - Naming Conventions
+  - Operational Documentation
+- level1: Production Operations
+  level2:
+  - Configuring the Registry
+  - Configuring the Broker
+  - Managing Credentials
+  - Scaling Consumers
+  - Handling Backlogs
+  - Replaying Production Events
+  - Purging Old Publication Records
+  - Incident Runbooks
+  - Zero-Downtime Deployments
+  - Post-Release Verification
+- level1: Event Anti-Patterns
+  level2:
+  - Events for Every Operation
+  - Overloaded Event Payloads
+  - Events Coupled to JPA Entities
+  - Overloaded Listeners
+  - Obscured Business Flows
+  - Cyclic Dependencies via Events
+  - Unbounded Retries
+  - Missing Idempotency
+  - Lack of Observability
+  - Overusing Message Brokers
+- level1: Design Decisions
+  level2:
+  - Should You Use Events
+  - Choosing Internal Events
+  - Choosing External Events
+  - Choosing Synchronous vs. Asynchronous
+  - Choosing a Publication Registry
+  - Choosing the Outbox Pattern
+  - Choosing a Message Broker
+  - Choosing Delivery Guarantees
+  - Choosing a Retry Strategy
+  - Recording Architecture Decisions
+- level1: Hands-On Project
+  level2:
+  - Selecting a Business Domain
+  - Splitting Application Modules
+  - Defining Event Contracts
+  - Creating Event Producers
+  - Creating Event Listeners
+  - Adding Transaction Boundaries
+  - Persisting Publications
+  - Adding Retries and Idempotency
+  - Externalizing an Event
+  - Writing Module Tests
+  - Monitoring and Operations
+- level1: Summary of Event-Driven Applications
+  level2:
+  - Concept Map
+  - End-to-End Producer-to-Consumer Flow
+  - Event Design Checklist
+  - Reliability Checklist
+  - Testing Checklist
+  - Next Learning Steps

@@ -1,0 +1,273 @@
+menu:
+- level1: Java 23 Orientation
+  level2:
+  - Role of Java 23 in the Java Release Evolution
+  - 'Change Categories: Language, Libraries, JVM, and Tooling'
+  - Distinguishing Finalized, Preview, and Incubator Features
+  - Map of Still-Relevant Java 23 Features and Current JDK Status
+  - 'Java 23 as a Baseline: Labeling Examples Targeting Newer JDKs'
+  - Relationships Among Stream, Gatherer, ScopedValue, and Concurrency
+  - Relationships Among Class Files, Compilers, and Generated Code
+  - Reading JEPs, API Docs, and Compatibility Notes
+- level1: Practice Environment
+  level2:
+  - Verifying JDK Versions Across Terminal, IDE, Build Tool, and Tests
+  - Separating Java 23 Examples from Java 24, 25, or 27 Configs
+  - Choosing --release to Match Target Language and APIs
+  - Compiling and Running Preview Features on the Same JDK Version
+  - Distinguishing --enable-preview from --add-modules for Incubators
+  - Organizing Source Files, Resources, Sample Data, and Run Commands
+  - Managing Dependency and Annotation Processor Versions
+  - Recording Environment Details to Reproduce Results and Failures
+- level1: Javadoc Markdown
+  level2:
+  - Markdown Documentation Comments Finalized in Java 23
+  - The /// Syntax and Attaching Comments to Declarations
+  - Blank Lines with /// and Comment Termination Boundaries
+  - Common Indentation Stripping and Preserving Meaningful Whitespace
+  - Headings, Paragraphs, Lists, and Simple Tables
+  - Code Spans, Fenced Code Blocks, and Nested Java Comments
+  - Linking to Types, Fields, Methods, Packages, and Modules
+  - Distinguishing Standard Markdown Links from Java Element References
+  - Combining Markdown with @param, @return, @throws, and Inline Tags
+  - Relationship Between Markdown, HTML, and Traditional Javadoc Comments
+  - Supplemental Docs in doc-files and Cross-Page Linking
+  - Generating HTML and Checking Layout, Links, and Readability
+- level1: Documentation Quality
+  level2:
+  - Documenting API Contracts, Inputs, Outputs, and Exceptions
+  - Placing Doc Comments Before Annotations and Declarations
+  - Catching Misplaced Comments with -Xlint:dangling-doc-comments
+  - Using Doclint to Detect Broken or Missing References
+  - Writing Concise Code Examples with JDK Version and Run Conditions
+  - Validating Doc Snippets via Compilation or Dedicated Tests
+  - Recording @since Versions and API Stability Accurately
+  - Validating Generated Documentation in the Build Pipeline
+- level1: Module Import Declarations
+  level2:
+  - 'Status: First Preview in Java 23, Finalized in Java 25'
+  - Practice Uses Finalized Java 25+ Syntax
+  - Problem of Importing Multiple Exported Packages from One Module
+  - import module Syntax and Scope of Imported Names
+  - Distinguishing import module, Package Imports, and Static Imports
+  - Relationship to requires and Module Readability
+  - Effect of requires transitive on Imported Type Sets
+  - Using import module in Unnamed Module Code
+  - Resolving Type Name Ambiguities with Explicit Imports
+  - 'Export Rules: import Does Not Expose Non-Exported Internals'
+- level1: Compact Source Files
+  level2:
+  - Third Preview in Java 23; Finalized as Compact Source Files in Java 25
+  - Practice Uses Java 25+ Compact Source Files and Instance main
+  - Small-Program Ergonomics and Path to Named Classes
+  - Implicitly Declared Fields, Methods, and Top-Level Class
+  - Instance main Methods With or Without String[] Arguments
+  - Launch Protocol Rules for Selecting main and Instantiating
+  - Running Source Files Directly vs. Compiling to Class Files
+  - Automatic Import of Public Types Exported by java.base
+  - Basic Console I/O Using Java 25 java.lang.IO
+  - Restrictions on Packages, Constructors, and Implicit Class References
+  - Promoting Compact Files into Classes, Packages, and Modules
+- level1: Flexible Constructor Bodies
+  level2:
+  - 'Status: Second Preview in Java 23, Finalized in Java 25'
+  - Practice Uses Finalized Java 25+ Rules
+  - Problem of Validating Arguments Before super or this
+  - Prologue Statements Before and Epilogue After Explicit Constructor Calls
+  - Early Construction Context and Limits on Accessing this
+  - Permitted Field Initialization Before super Invocation
+  - Local Variables, Parameters, and Fail-Fast Input Validation
+  - Constructor Chaining with this and Initialization Ordering
+  - Preventing this Escape Before Object Construction Completes
+  - Compile-Time Checks and State Testing on Constructor Failure
+- level1: Primitive Types in Patterns
+  level2:
+  - 'Status: First Preview in Java 23, Fifth Preview in Java 27'
+  - Practice Targets Java 27 Preview Spec with Explicit Flags
+  - Problem of Safe Numeric Conversion Checks Before Casting
+  - Type Patterns with Primitive Types
+  - instanceof Across Numeric Types and Exact Representability
+  - Primitive Patterns Nested Inside Record Patterns
+  - switch with Primitive Selectors and Case Labels
+  - Guarded when Clauses, Branch Order, and Dominance
+  - Exhaustiveness and Unconditionally Exact Conversions
+  - Boxing, Unboxing, and null Handling
+  - Testing Integer Bounds, Floating-Point Precision, NaN, and Infinity
+- level1: Built-In Stream Gatherers
+  level2:
+  - 'Status: Second Preview in Java 23, Finalized in Java 24'
+  - Practice Uses Finalized Java 24+ Gatherer APIs
+  - Problem of Stateful Intermediate Stream Transformations
+  - Stream.gather and Its Role in the Stream Pipeline
+  - Batching Elements with Gatherers.windowFixed
+  - Sliding Windows with Gatherers.windowSliding
+  - Accumulating Stream State with Gatherers.fold
+  - Emitting Prefix Accumulations with Gatherers.scan
+  - 'Gatherers.mapConcurrent: Concurrency, Ordering, and Error Handling'
+  - Comparing Gatherer with map, flatMap, and Collector
+  - Empty Streams, Trailing Windows, and Short-Circuiting
+  - Measuring Memory and Throughput on Realistic Streams
+- level1: Custom Stream Gatherers
+  level2:
+  - Input, State, and Downstream Output Model of Gatherer
+  - Initializer Creating Per-Evaluation Private State
+  - Integrator Processing Elements and Pushing Downstream
+  - Downstream.push, Rejection Signals, and Early Termination
+  - Finisher Flushing Remaining State at End of Stream
+  - Combiner and Requirements for Parallel State Merging
+  - Creating Sequential vs. Combinable Gatherers
+  - Stateless Gatherers and Avoiding Shared Side Effects
+  - Composing Gatherer Pipelines with andThen
+  - 'Examples: Adjacent Deduplication and Conditional Grouping'
+  - Testing Sequential, Parallel, and Short-Circuit Equivalence
+- level1: Scoped Values
+  level2:
+  - 'Status: Third Preview in Java 23, Finalized in Java 25'
+  - Practice Uses Finalized Java 25+ ScopedValue APIs
+  - Problem of Passing Context Across Call Chains
+  - Creating Keys with ScopedValue.newInstance
+  - Binding Values Within Dynamic Scope via where, run, and call
+  - Reading with get and Handling Unbound ScopedValues
+  - Dynamic Scoping, Nested Rebinding, and Automatic Unwinding
+  - Immutable Bindings vs. Deeply Immutable Value Objects
+  - Context Lifetime and Exception Unwinding Behavior
+  - Interaction with Virtual Threads and Structured Concurrency
+  - Choosing ScopedValue, Explicit Parameters, or ThreadLocal
+  - Keeping Context Payloads Small, Owned, and Testable
+- level1: Structured Concurrency
+  level2:
+  - 'Status: Third Preview in Java 23, Seventh Preview in Java 27'
+  - Practice Uses Java 27 Preview Signatures Rather Than Legacy Java 23 APIs
+  - Problem of Subtasks Outliving Parent Tasks
+  - Opening StructuredTaskScope with try-with-resources
+  - Forking Subtasks, Joining, and Reading Contract Results
+  - Scope Ownership and Call Restrictions on fork, join, and close
+  - Joiners and Policies for Subtask Outcomes and Failures
+  - Timeout Configuration and Distinguishing Failure Causes
+  - Cooperative Cancellation, Interruption, and Non-Responsive Tasks
+  - Closing Scopes and Guaranteeing Subtask Completion
+  - Integration with ScopedValue and Virtual Threads
+  - Testing Partial Failures, Cancellation, and Task Leaks
+- level1: Vector API
+  level2:
+  - 'Status: Eighth Incubator in Java 23, Twelfth in Java 27'
+  - Practice Uses Java 27 Incubator API via jdk.incubator.vector
+  - SIMD Computations and Relationship to Scalar Operations
+  - Lanes, Element Types, VectorSpecies, and VectorShape
+  - Selecting Platform-Optimal VectorSpecies
+  - Loading Vectors from Arrays and Storing Results Back
+  - Lane-Wise Operations, Comparisons, and VectorMask
+  - Handling Tail Elements via Masks or Scalar Loops
+  - Cross-Lane Reductions and Type Conversions
+  - Hardware Limits, JIT Compilation, and Scalar Fallbacks
+  - Floating-Point Reproducibility and Memory Bandwidth Costs
+  - Benchmarking After JIT Warm-Up on Target Hardware
+- level1: Reading Class Files
+  level2:
+  - 'Status: Second Preview in Java 23, Finalized in Java 24'
+  - Practice Uses Finalized Java 24+ java.lang.classfile APIs
+  - Problem of Analyzing Bytecode Using a Standard JDK API
+  - Relationships Among Class Files, Constant Pools, Descriptors, and Instructions
+  - ClassFile.of, Parsing Bytecode, and ClassModel
+  - Traversing Fields, Methods, Attributes, and CodeModel
+  - Immutable Model Types and Streaming Element Traversal
+  - Inspecting Names, Signatures, and Dependency References
+  - Handling Malformed Inputs or Unsupported Class File Versions
+  - Cross-Checking Parsed Output with javap
+- level1: Transforming Class Files
+  level2:
+  - ClassBuilder, MethodBuilder, and CodeBuilder
+  - Generating Simple Classes, Methods, and Bytecode Instructions
+  - ClassTransform and Passing Through Unmodified Elements
+  - MethodTransform, CodeTransform, and Transformation Scopes
+  - Labels, Branches, Local Variable Slots, and Control Flow
+  - Automatic Constant Pool and Stack Map Management
+  - Targeting Compatible Class File Versions for Deployment
+  - Validating Generated Class Files with ClassFile.verify
+  - Loading and Executing Transformed Classes in Tests
+  - Transformation Scope for Frameworks and Bytecode Tools
+- level1: Safe Memory Access
+  level2:
+  - Java 23's Push to Replace Internal Memory Access with Public APIs
+  - Distinguishing Field, Array, and Off-Heap Memory Access
+  - Using VarHandle for Memory-Ordered Variable Access
+  - Plain, Volatile, Acquire, and Release Access Modes
+  - Atomic Operations and Supported Access Mode Requirements
+  - FFM MemorySegment and Arena Finalized Since Java 22
+  - Spatial Bounds, Temporal Scope, and Resource Lifetimes
+  - Confined vs. Shared Arenas and Thread Access Rules
+  - ValueLayout, Byte Size, and Memory Alignment
+  - Atomic Access Differences Across Heap Buffers and Aligned Memory
+  - Auditing Dependencies for Internal APIs and Migrating
+  - Testing Bounds Checks, Use-After-Free Guards, and Thread Confinement
+- level1: Generational ZGC
+  level2:
+  - Java 23 Making Generational Mode the ZGC Default
+  - Distinguishing ZGC's Default Mode from the JVM's Default GC
+  - Short-Lived vs. Long-Lived Objects and Generational Benefits
+  - Concurrent Collection and Sub-Millisecond Pause Goals
+  - Load Barriers, Store Barriers, and Application Throughput Cost
+  - Enabling ZGC with -XX:+UseZGC on Supported JDKs
+  - Heap Sizing and Headroom for Concurrent Collection
+  - Reading GC Logs to Evaluate Latency, Throughput, and Footprint
+  - Comparing ZGC and G1 Under Matching Workloads
+  - 'Current Config: Avoiding Removed Non-Generational Mode Flags'
+  - Load Testing Peak Traffic and Verifying Post-Upgrade Metrics
+- level1: Annotation Processing
+  level2:
+  - 'Java 23 Change: Annotation Processing Requires Explicit Configuration'
+  - Distinguishing Runtime Annotations from Compile-Time Processors
+  - Specifying Explicit Processors and Processor Paths
+  - Roles of -processor, --processor-path, and --processor-module-path
+  - Distinguishing -proc:none, -proc:only, and -proc:full
+  - Moving Away from Implicit Classpath Processor Discovery
+  - Corresponding Settings in Maven, Gradle, and IDEs
+  - Separating Compile Dependencies from Annotation Processor Dependencies
+  - Inspecting Generated Sources, Processing Rounds, and Errors
+  - Pinning Processor Versions and Verifying Clean Reproducible Builds
+- level1: Utility API Enhancements
+  level2:
+  - Instant.until(Instant) Returning Duration Since Java 23
+  - Negative, Zero, and Representation Bounds of Durations
+  - Console format, printf, readLine, and readPassword with Explicit Locale
+  - Handling Null Consoles and Protecting Sensitive Input
+  - WatchService Event Queues and OVERFLOW Events
+  - jdk.nio.file.WatchService.maxEventsPerPoll and Queue Sizing
+  - Re-Synchronizing Directory State After an OVERFLOW
+  - Why WatchService Is Not a Guaranteed Complete Event Log
+  - Testing OS, Locale, and Time-Zone Variations
+- level1: Diagnostics and Security
+  level2:
+  - jcmd, JFR, and Reproducible Diagnostic Measurements
+  - Monitoring CPU, Allocations, GC, and Parked Tasks
+  - Diagnosing Invalid Serialization Declarations via JFR for Legacy Data
+  - Using javap -verify for Extended Class File Verification Insights
+  - Hardening JAXP XML Configuration for Untrusted Inputs
+  - Restricting External Resource Access During XML Processing
+  - Testing Compatibility Before Enforcing Strict Security Settings
+  - Thread and Timestamp Context in java.security.debug Logs
+  - Collecting Diagnostic Evidence Without Leaking Secrets
+- level1: Upgrading and Deployment
+  level2:
+  - Inventorying Dependencies, Build Tools, and JVM Flags
+  - 'Version Matrix: Java 23 Baseline, Java 24/25 Final, Java 27 Preview'
+  - Recompiling Preview Modules When Switching JDK Versions
+  - Migrating Legacy Preview Usages to Current API Contracts
+  - Detecting Internal JDK API Usage and Migrating to Public APIs
+  - Verifying Annotation Processor Configs After JDK Upgrades
+  - Auditing GC Flags and Removed JVM Options
+  - Testing Source, Binary, and Behavioral Compatibility
+  - Packaging Target Runtimes with jlink and jpackage Where Appropriate
+  - Phased Rollout, Observability, and Rollback Readiness
+- level1: Capstone Practice
+  level2:
+  - Writing and Generating API Docs with Javadoc Markdown
+  - Prototyping a Compact Source File and Refactoring to Packages
+  - Validating Constructors and Immutable Data Models
+  - Processing Streams with Gatherers on JDK 24+
+  - Propagating Context with ScopedValue on JDK 25+
+  - Experimenting with Cancellable Task Scopes on JDK 27 Preview
+  - Comparing JDK 27 Vector Incubator Operations Against Scalar Code
+  - Parsing, Transforming, and Verifying Class Files on JDK 24+
+  - Verifying VarHandle, Arena, and Memory Bounds Enforcement
+  - Evaluating ZGC, Clean Builds, and Version Matrix Sign-Off

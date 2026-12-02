@@ -1,0 +1,372 @@
+menu:
+- level1: Module Mental Model
+  level2:
+  - Which parts of a Spring Boot application does Spring Modulith model?
+  - Is an application module a functional boundary or just a folder?
+  - Provided APIs, required APIs, and internal implementation
+  - Relationships among packages, Spring beans, application events, and modules
+  - From code organization to an in-memory module model
+  - How the module model enables verification, documentation, and testing
+  - Distinguishing logical application modules from Gradle modules
+  - When should a package become an application module?
+  - Trade-offs among modularization, change velocity, and complexity
+- level1: Application Module
+  level2:
+  - Core structure of an application module
+  - Base package and sub-packages of a module
+  - API package and how other modules are allowed to access it
+  - Internal package and the purpose of hiding implementation details
+  - Provided interfaces and required interfaces
+  - Spring beans exposed by a module
+  - Application events published by a module
+  - Dependencies on beans, event listeners, and configuration properties
+  - Reading a module as a cohesive unit of business responsibility
+- level1: ApplicationModules
+  level2:
+  - ApplicationModules as the aggregate model of all modules
+  - Initializing with ApplicationModules.of(Application.class)
+  - Initializing by root package name
+  - Scanning the classpath and deriving package structure
+  - Iterating over ApplicationModule instances as a stream
+  - Reading systemName and application-wide metadata
+  - withinRootPackages and identifying types inside root packages
+  - Comparator sorting types by dependency order
+  - Retaining the model in tests for repeatable verification
+- level1: ApplicationModule API
+  level2:
+  - ApplicationModule representing a specific module
+  - Module base package, display name, and identifier
+  - Reading a module's named interfaces
+  - Reading direct dependencies and all transitive dependencies
+  - Checking whether a type is exposed by a module
+  - Looking up types by simple name or fully qualified name
+  - Distinguishing module metadata from runtime bean instances
+  - Keeping module names stable when refactoring packages
+- level1: Package Arrangement
+  level2:
+  - Using the main application class's package as the root package
+  - Modules residing in direct sub-packages by default convention
+  - Why flat package layouts obscure module boundaries
+  - Structuring packages by business capability instead of technical layer
+  - Placing APIs in the root package and implementations in sub-packages
+  - Different roles of internal, spi, and other sub-packages
+  - Preventing component scanning from breaking encapsulation intent
+  - Shared packages and the risk of creating implicit dependencies
+  - Inspecting the package tree before adding annotations
+- level1: Module Boundaries
+  level2:
+  - Logical boundaries derived from base packages
+  - Incoming dependencies and outgoing dependencies
+  - Why direct access to internal packages is flagged as a violation
+  - Dependencies via API packages vs. named interfaces
+  - Modules depending on types outside any module
+  - Shared kernels and keeping their scope controlled
+  - Distinguishing compile-time dependencies from domain dependencies
+  - Why module boundaries do not replace database boundaries
+  - Validating boundaries with valid and invalid dependency examples
+- level1: Named Interfaces
+  level2:
+  - Named interfaces as additional API surfaces of a module
+  - '@NamedInterface on package-info.java'
+  - '@PackageInfo when explicit package metadata is needed'
+  - Naming named interfaces after capabilities
+  - Allowing other modules to access exposed packages
+  - How a module root package differs from a named interface
+  - SPI packages and API packages within the same module
+  - Checking which named interface owns a given type
+  - Keeping named interfaces stable when swapping implementations
+- level1: Allowed Dependencies
+  level2:
+  - '@ApplicationModule(allowedDependencies = ...) as a dependency contract'
+  - Referencing module dependencies by identifier
+  - 'Referencing named interface dependencies via module :: interface'
+  - Wildcard * for all named interfaces
+  - Behavior when a module omits allowedDependencies
+  - Are allowedDependencies an allowlist or just documentation?
+  - Detecting dependencies outside the allowed list
+  - Changing a module identifier and its impact on configuration
+  - Testing dependency contracts after adding a new module
+- level1: Open Modules
+  level2:
+  - When to use @ApplicationModule(type = Type.OPEN)
+  - To what extent an open module permits internal access
+  - The unnamed interface in an open module
+  - Explicit named interfaces inside an open module
+  - Why open modules help when migrating legacy applications
+  - How open modules differ from well-encapsulated closed modules
+  - Risks of using open modules in greenfield applications
+  - Impact of Type.OPEN on architectural verification
+  - Narrowing open modules incrementally step by step
+- level1: Module Detection
+  level2:
+  - Default module detection strategy
+  - Direct sub-packages and conditions to be treated as modules
+  - How module packages without annotations are discovered
+  - Detection anchored on the main Spring Boot application package
+  - How moving packages alters the discovered module model
+  - Inspecting detected modules with ApplicationModules
+  - Empty modules and packages containing only technical classes
+  - Accidental detection of non-module packages as modules
+  - Establishing package conventions before enabling verification
+- level1: Explicit Detection
+  level2:
+  - The explicitly-annotated detection strategy
+  - Using @ApplicationModule to mark module packages explicitly
+  - jMolecules @Module and its relationship with Modulith
+  - Configuring spring.modulith.detection-strategy
+  - Placing module annotations in package-info.java
+  - Representing metadata in languages without package-info.java
+  - Distinguishing annotated modules from regular packages
+  - Migrating from default detection to explicit detection
+  - Checking for missing annotations after switching strategies
+- level1: Custom Detection
+  level2:
+  - What problems ApplicationModuleDetectionStrategy solves
+  - getModuleBasePackages(JavaPackage) and strategy inputs
+  - Selecting modules by package naming conventions
+  - Selecting modules by custom annotations
+  - Registering custom detection strategies in test sources
+  - Keeping detection strategies aligned across verification and docs
+  - Shipping strategies in production sources when needed at runtime
+  - Testing custom strategies against representative package trees
+  - Evaluating the maintenance cost of custom detection logic
+- level1: Excluding Packages
+  level2:
+  - Excluding classes or packages from module inspection
+  - ApplicationModules.of with type-exclusion predicates
+  - JavaClass.Predicates.resideInAPackage
+  - Matching an exact package vs. matching sub-packages
+  - Excluding database or infrastructure packages from the model
+  - Excluding generated code in a controlled manner
+  - Risk of hiding real violations with overly broad exclusions
+  - Inspecting the module model before and after applying exclusions
+  - Never using exclusions as a substitute for fixing boundaries
+- level1: Module Dependencies
+  level2:
+  - Dependency graph across ApplicationModules
+  - Direct dependencies vs. transitive dependencies
+  - Dependencies from fields, method parameters, and return types
+  - Dependencies from Spring bean injection
+  - Dependencies from application event listeners
+  - Dependencies from configuration properties
+  - Dependencies targeting root packages vs. named interfaces
+  - Inspecting dependency origins through the model API
+  - How the static module model differs from runtime behavior
+- level1: Dependency Types
+  level2:
+  - Meaning of DependencyType in the module model
+  - How class-level dependencies are collected
+  - Spring bean dependencies in the application
+  - Event publications and listeners creating module links
+  - Configuration properties as required interfaces
+  - Grouping multiple dependency types during analysis
+  - Inspecting dependency sources rather than only graph edges
+  - Intra-module dependencies vs. cross-module dependencies
+  - Limitations of static bytecode inspection
+- level1: Acyclic Dependency Graph
+  level2:
+  - Why the module graph should be a directed acyclic graph (DAG)
+  - Direct dependency cycles between two modules
+  - Transitive cycles spanning three or more modules
+  - Cycles introduced by application event listeners
+  - Cycles caused by shared interfaces
+  - Splitting modules when dependency cycles appear
+  - Moving shared dependencies to abstractions or named interfaces
+  - Inverting dependencies using domain events or ports
+  - Avoiding breaking cycles by opening every module
+- level1: API and Internal Packages
+  level2:
+  - API packages as the default access gateway
+  - Blocking internal sub-packages in closed modules
+  - Flagging references to internal classes as violations
+  - Exposing specific types through a named interface
+  - Keeping interfaces in the API package and implementations internal
+  - Risks of returning internal types from public module APIs
+  - How generic type arguments can leak internal types
+  - Reading the exact source location of access violations
+  - Keeping module APIs small enough for boundaries to stay meaningful
+- level1: Module Identifiers
+  level2:
+  - ApplicationModuleIdentifier representing logical module names
+  - Default identifiers derived from package or module names
+  - How display names differ from module identifiers
+  - Using module identifiers in allowedDependencies
+  - Identifiers in generated documentation and diagrams
+  - Keeping identifiers stable when changing display names
+  - Renaming packages while preserving module contracts
+  - Avoiding duplicate or ambiguous module identifiers
+  - Establishing module naming rules across the entire application
+- level1: The @ApplicationModule Annotation
+  level2:
+  - '@ApplicationModule and its primary attributes'
+  - allowedDependencies in the annotation
+  - Type.OPEN and the open module model
+  - systemName at the application level
+  - additionalPackages as extra module root packages
+  - sharedModules for module integration testing
+  - Placing the annotation on package-info.java
+  - Placing metadata on types in special cases
+  - Cross-checking annotations against the discovered model
+- level1: Package Metadata
+  level2:
+  - package-info.java and its role in the module model
+  - '@PackageInfo for explicit package-level metadata'
+  - '@NamedInterface on package metadata'
+  - '@ApplicationModule on package metadata'
+  - How Spring Modulith package metadata differs from the Java Module System (JPMS)
+  - Managing metadata files when renaming packages
+  - Ensuring compilers and IDEs recognize package annotations
+  - Keeping metadata close to the boundary it describes
+  - Avoiding decoupling metadata from package structure
+- level1: Module Verification
+  level2:
+  - What ApplicationModules.verify() checks
+  - Ensuring no module-level dependency cycles exist
+  - Enforcing cross-module access only through exposed APIs
+  - Enforcing declared allowedDependencies
+  - verify() throwing exceptions when violations are found
+  - detectViolations() returning the full set of violations
+  - throwIfPresent() and when to fail the build pipeline
+  - Single-shot verify() vs. inspecting detectViolations()
+  - Reading violation messages and pinpointing root-cause locations
+  - Integrating verification into automated test builds
+- level1: Verification Options
+  level2:
+  - Controlling checks with VerificationOptions
+  - Default verifications vs. additional verifications
+  - Disabling or customizing built-in verifications
+  - Registering additional verifications
+  - jMolecules architecture rules inside VerificationOptions
+  - VerificationDepth and strictness levels
+  - Selecting options aligned with project goals
+  - Sharing VerificationOptions consistently across tests
+  - Never disabling verification just to keep a build green
+- level1: Additional Architecture Rules
+  level2:
+  - How Spring Modulith integrates with jMolecules
+  - DDD architecture rules activated when jMolecules is on the classpath
+  - Hexagonal architecture rules and verification depth
+  - Distinguishing Modulith rules from jMolecules rules
+  - Enabling only rules that match the application's architecture
+  - Interpreting violations reported by additional rules
+  - Keeping architecture tests independent and easy to diagnose
+  - Evaluating the execution cost of additional verification rules
+- level1: Module Model and Spring Beans
+  level2:
+  - How Spring beans provided by a module are identified
+  - SpringBean dependencies and component scanning
+  - Placing bean interfaces in API packages
+  - Keeping bean implementations inside internal packages
+  - Direct bean injection into other modules
+  - How event listeners create required interfaces
+  - Configuration properties as part of module contracts
+  - Bean proxies and their impact on static inspection
+  - Inspecting bean dependencies with concrete examples
+- level1: Module Model and Events
+  level2:
+  - Application events as inter-module communication channels
+  - Publishing events from one module and listening in another
+  - How event listeners create dependencies without direct imports
+  - Keeping event types in API packages
+  - Ensuring event payloads do not leak internal types
+  - Can event publication still introduce module cycles?
+  - Static dependencies vs. runtime event choreography
+  - Designing events to reduce coupling while preserving domain semantics
+  - Testing the dependency graph when adding new subscribers
+- level1: Module Model and Documentation
+  level2:
+  - Using ApplicationModules as the source for module documentation
+  - Rendering module graphs and dependency relationships
+  - Module canvases and the metadata they display
+  - Representing API packages, named interfaces, and internals in docs
+  - How systemName makes generated documentation clearer
+  - Why diagrams never replace enforceable access contracts
+  - Checking generated documentation after refactoring packages
+  - Keeping display names stable over time
+  - Cross-checking generated docs against the actual package tree
+- level1: Module Model and Tests
+  level2:
+  - Application module integration tests driven by the model
+  - Selecting modules under test and scoping the Spring context
+  - sharedModules and modules always included in test slices
+  - Verifying module dependencies inside tests
+  - Testing modules that consume another module's API
+  - Detecting test code that accesses internal packages
+  - How model verification tests differ from runtime slice tests
+  - Including verify() in the standard test suite
+  - Keeping architecture tests deterministic in CI
+- level1: Runtime Verification
+  level2:
+  - What spring-modulith-runtime provides
+  - ApplicationModulesRuntime and the runtime module model
+  - RuntimeApplicationModuleVerifier
+  - Enabling spring.modulith.runtime.verification-enabled
+  - Verifying the module model at application startup
+  - Test-time verification vs. runtime startup verification
+  - Shipping custom detection strategies in production sources
+  - ApplicationModuleInitializer and module initialization hooks
+  - Risk of startup failure caused by runtime violations
+  - Reading startup logs to isolate runtime verification errors
+- level1: Legacy Modularization
+  level2:
+  - Identifying candidate modules in a legacy application
+  - When to use open modules to start a migration
+  - Splitting technical layers into capability-based modules
+  - Moving APIs to module root packages incrementally
+  - Introducing named interfaces for shared areas
+  - Reducing direct dependencies into internal packages
+  - Transitioning gradually to explicit allowedDependencies
+  - Measuring progress via violation counts and graph clarity
+  - Keeping the application runnable at every migration step
+  - Defining completion criteria for modularization
+- level1: Configuration and Versioning
+  level2:
+  - Selecting Spring Modulith artifacts by required features
+  - Managing versions with the Spring Modulith BOM
+  - Checking the Spring Boot compatibility matrix
+  - spring.modulith.detection-strategy
+  - spring.modulith.runtime.verification-enabled
+  - How test and production parameters differ
+  - Checking package changes during version upgrades
+  - Reading appendices to spot deprecated properties
+  - Avoiding guessing APIs from different version docs
+  - Pinning versions so the module model is reproducible in CI
+- level1: Troubleshooting
+  level2:
+  - Expected module is not detected
+  - Wrong root package picked from the main application class
+  - Modules disappearing after switching detection strategies
+  - API type flagged as internal
+  - Named interface not recognized
+  - allowedDependencies failing to match module identifier
+  - Dependency cycle appearing after adding an event listener
+  - Runtime verification failing while test verification did not run
+  - Additional architecture rules reporting unexpected errors
+  - Collecting package trees, configs, and versions to reproduce issues
+- level1: Hands-On Practice
+  level2:
+  - Creating a Spring Boot app with three functional modules
+  - Initializing ApplicationModules and printing the module model
+  - Structuring API packages and internal packages
+  - Adding @NamedInterface to an SPI package
+  - Declaring allowedDependencies using module identifiers
+  - Enabling explicitly-annotated module detection
+  - Writing a custom ApplicationModuleDetectionStrategy
+  - Running ApplicationModules.verify() in a test
+  - Inspecting violations with detectViolations()
+  - Enabling runtime verification in a sample application
+  - Adding an event listener and inspecting the dependency graph
+  - Migrating a legacy package into an open module
+  - Re-verifying the module model after refactoring packages
+- level1: Design Review
+  level2:
+  - Defining module boundaries from business responsibilities
+  - Reviewing API packages, internal packages, and named interfaces
+  - Checking the dependency graph for cycles or redundant edges
+  - Auditing allowedDependencies against actual needs
+  - Choosing a detection strategy that is clear and reproducible
+  - Deciding whether open modules are justified
+  - Evaluating static verification vs. runtime verification
+  - Checking impacts on generated docs, tests, and events
+  - Planning refactorings without breaking module contracts
+  - Self-reviewing with package trees and verification evidence

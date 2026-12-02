@@ -1,0 +1,463 @@
+menu:
+- level1: Overview
+  level2:
+  - What algorithm analysis is and the questions it answers
+  - Distinguishing correctness, solvability, and execution efficiency
+  - Algorithms, implementations, and programs running on real hardware
+  - 'Resources: time, memory, data movement, and operation counts'
+  - From problem specification to input parameters and cost models
+  - Distinguishing algorithm cost from problem difficulty
+  - Why the same result can be achieved with vastly different costs
+  - Role of assumptions, proofs, and empirical measurement
+  - 'Terminology map: upper bound, lower bound, asymptotic, expected, and amortized'
+  - Learning path and connections to mathematics, data structures, and algorithm design
+- level1: Specification and Correctness
+  level2:
+  - Specifying inputs, outputs, and validity conditions
+  - Preconditions, postconditions, and the relationship between them
+  - Partial correctness and total correctness
+  - 'Loop invariants: initialization, maintenance, and termination'
+  - Variant functions and proving loop termination
+  - Induction for proving correctness of recursive algorithms
+  - Base cases and progress toward smaller subproblems
+  - Exchange arguments in greedy algorithms
+  - Optimal substructure and reasoning for dynamic programming
+  - Role of counterexamples when testing an argument
+  - Why finite testing cannot replace a general proof
+- level1: Cost Models
+  level2:
+  - Choosing primitive operations and cost units
+  - Random Access Machine (RAM) model and memory assumptions
+  - Word-RAM model and machine word size limits
+  - Unit cost and when the constant-time assumption breaks down
+  - Comparison-only models
+  - Bit-cost model when integers have variable length
+  - Reading input, writing output, and non-negligible I/O costs
+  - Costs of allocating, copying, hashing, and comparing objects
+  - Library call costs depending on data and implementation
+  - Distinguishing theoretical operation counts from wall-clock time
+  - Preprocessing cost, single-query cost, and query-sequence cost
+  - Choosing a model for the analysis goal and stating assumptions explicitly
+- level1: Input Size and Encoding
+  level2:
+  - Determining input size from its representation
+  - Numeric magnitude versus the number of bits used to encode a value
+  - Parameters n, m, and k and why they cannot always be collapsed into one variable
+  - Array size, string length, and individual element length
+  - Graphs parameterized by vertex count, edge count, and weight bit-length
+  - Value domain, alphabet, and key domain of a problem
+  - Binary encoding, unary encoding, and effects on polynomial classification
+  - Cost relative to compressed input versus decompressed data
+  - Output size and limits when enumerating many results
+  - Distinguishing fixed parameters, varying parameters, and domain data
+  - Standardizing notation before comparing two algorithms
+- level1: Mathematical Tools
+  level2:
+  - Exponents, logarithms, and essential transformation rules
+  - Change of logarithm base and conditions for dropping constants
+  - Floor and ceiling functions and handling non-divisible counts
+  - Arithmetic series and geometric series
+  - Harmonic series and logarithmic approximations
+  - Sums of i, i^2, and fixed powers
+  - Weighted sums such as i * 2^i or i / 2^i
+  - Factorials, binomial coefficients, and Stirling's approximation
+  - Bounding sums using upper bounds, lower bounds, and integrals
+  - Swapping summation order and double counting
+  - Ordinary induction, strong induction, and strengthening the inductive hypothesis
+  - Fundamental inequalities and their applicability conditions
+  - Growth sequences, limits, and ratio comparisons
+- level1: Asymptotic Notation
+  level2:
+  - Definition of O using constants and a sufficiently large threshold
+  - Definition of Ω and the meaning of a lower bound on a cost function
+  - Definition of Θ and conditions for a tight bound
+  - Little-o, little-ω, and strictly smaller or larger growth
+  - Direct proofs from asymptotic definitions
+  - Transitivity, symmetry of Θ, and relationships among notations
+  - Adding, multiplying, and taking the maximum of non-negative functions
+  - Dropping constants and lower-order terms under valid conditions
+  - Asymptotic notation with multiple parameters
+  - Uniform bounds when multiple parameters vary together
+  - Meaning of expressions with O in the exponent
+  - O-tilde and O* notations and their hidden factors
+  - Why Big-O does not mean worst-case
+  - Why Big-Ω does not mean best-case
+  - Valid but loose upper bounds and finding tight Θ bounds
+- level1: Growth Rates
+  level2:
+  - Comparing constant, logarithmic, linear, and linearithmic growth
+  - Polynomial, superpolynomial, exponential, and factorial growth
+  - Comparing polylogarithmic powers with powers of n
+  - Comparing n^(log n), 2^n, and n!
+  - Iterated logarithm and inverse Ackermann function at a conceptual level
+  - Using limit ratios to determine growth relationships
+  - Functions incomparable under a single asymptotic ordering
+  - Logarithm base is a constant factor, while exponential base creates huge differences
+  - Crossover points and the role of constants at practical scales
+  - Scalability when input size doubles or increases tenfold
+- level1: Types of Guarantees
+  level2:
+  - Cost function per input versus over a fixed input size
+  - Best-case, worst-case, and average-case analysis
+  - Average-case requires a specific input distribution
+  - Expectation over internal randomness for a fixed input
+  - Distinguishing input-averaged analysis from randomized expectation
+  - Amortized cost over a sequence of operations
+  - Per-operation guarantees versus whole-process guarantees
+  - Expected bounds versus high-probability bounds
+  - Output-sensitive, data-characteristic, and parameterized analysis
+  - Smoothed analysis under small input perturbations
+  - Specifying the source of randomness, quantification domain, and guarantee scope
+  - Conclusions that cannot be drawn from a single average value
+- level1: Loops
+  level2:
+  - Counting iterations from index ranges
+  - Sequential loops and the addition rule for costs
+  - Nested loops with independent iteration counts
+  - Triangular loops and bounds dependent on outer indices
+  - Indices advancing additively, multiplicatively, or by exponentiation
+  - Halving loops and logarithmic step counts
+  - Harmonic sums from index-dependent step sizes
+  - Loops with break, return, and conditional branches
+  - Mutually exclusive branches versus blocks executed together
+  - Non-backtracking pointers and counting total advances
+  - Two pointers, sliding windows, and nested while loops
+  - Elements entering and leaving a structure finitely many times and total cost
+  - Loop body cost is not always constant
+  - Convergence loops and data-dependent stopping conditions
+  - The mistake of assuming quadratic cost merely from seeing two nested loops
+- level1: Space and Allocation
+  level2:
+  - Input space, output space, and auxiliary space
+  - Peak live memory versus total bytes allocated
+  - Local variables, auxiliary structures, and temporary buffers
+  - Call stack and maximum recursion depth
+  - Recursive call count versus simultaneously active stack frames
+  - Recursion trees and evaluation order affecting peak memory usage
+  - Data sharing, slices, and subarray copying
+  - Pass-by-reference does not mean all operations avoid copying
+  - In-place algorithms and conventions for stack space
+  - Tail recursion and conditions for actual memory reduction
+  - Memoized caches, object lifetimes, and reclaimability
+  - Time-space tradeoffs via preprocessing and storing auxiliary metadata
+  - Element representation cost when value sizes are not fixed
+- level1: Recursion and Recurrences
+  level2:
+  - Modeling a call by current problem size
+  - Subproblem count, subproblem sizes, and non-recursive work
+  - Base cases and their impact on recurrence solutions
+  - Recurrences reducing by a constant versus by a factor
+  - Single recursive branch versus multiple active branches
+  - Recurrences for worst-case branches versus conditionally chosen branches
+  - Recurrences depending on multiple parameters
+  - Handling odd n, floor functions, and ceiling functions
+  - Cost of copying and constructing subproblem inputs in each call
+  - Distinguishing recurrence equalities from recurrence inequalities
+  - Identifying overlapping subproblems before summing costs
+  - Verifying progress and termination before analyzing running time
+- level1: Solving Recurrences
+  level2:
+  - Repeated expansion and determining the number of levels
+  - Change of variables to transform recurrences into tractable forms
+  - 'Recursion trees: per-node, per-level, and total cost'
+  - Tree height, leaf count, and the role of base cases
+  - Total cost when level costs are equal, increasing, or decreasing
+  - Unbalanced recursion trees and paths of varying depths
+  - Substitution method and proving upper bounds by induction
+  - Proving lower bounds and combining into Θ bounds
+  - Choosing constants, base thresholds, and strong enough inductive hypotheses
+  - Subtracting lower-order terms to close an inductive substitution
+  - Linear constant-coefficient recurrences and characteristic equations
+  - Fibonacci recurrence solution and return value versus call count
+  - Verifying solutions by back-substitution and checking small values
+  - Limits of guessing a closed form from a few data points
+- level1: Master Theorem and Extensions
+  level2:
+  - Form T(n) = aT(n/b) + f(n) and assumptions of the Master Theorem
+  - Comparing f(n) against n^(log_b a)
+  - Leaf-dominated cost case
+  - Balanced cost across recursion tree levels
+  - Root-dominated cost case
+  - Polynomial gap and why simple inequality is not enough
+  - Regularity condition in the root-dominated case
+  - Logarithmic factors and extended Master Theorem cases
+  - Boundary cases leading to log log n
+  - Why the Master Theorem does not apply directly to T(n-1) or unequal splits
+  - Akra-Bazzi theorem for unequal divide-and-conquer recurrences
+  - Applicability conditions, balance exponent, and integral term in Akra-Bazzi
+  - Selecting an appropriate solving method rather than forcing every recurrence into one formula
+- level1: Dynamic Programming
+  level2:
+  - State space and the semantic meaning of a state
+  - Possible states versus states actually reachable
+  - Cost as state count times transition cost under valid conditions
+  - Counting dependency graph edges when transition counts vary
+  - Memoization and ensuring each state is usefully computed once
+  - Cache lookup cost using arrays, hash tables, or trees
+  - Top-down memoization versus bottom-up tabulation in dependency order
+  - Table memory and call stack overhead
+  - Dimension reduction, rolling arrays, and preserving needed data
+  - Cost of reconstructing the solution alongside computing the optimal value
+  - Counting states over subsets, intervals, and multiple parameters
+  - Knapsack problem and signs of pseudo-polynomial complexity
+  - Representation and copying cost of values stored in each cell
+  - Pitfalls of omitting transition loops or counting unreachable states
+- level1: Data Structure Costs
+  level2:
+  - Static arrays, dynamic arrays, and linked lists per operation
+  - Operation cost when position is known versus when searching is required
+  - Stacks, queues, and deques across implementations
+  - 'Hash tables: key hashing cost, load factor, and collisions'
+  - Expected time of hash tables versus worst-case guarantees
+  - Binary search trees by height and the effect of pre-sorted inputs
+  - Balanced trees and maintenance cost of auxiliary metadata
+  - 'Heaps: insert, extract extremum, priority update, and bottom-up construction'
+  - Tries by key length and branch storage strategies
+  - Segment trees and Fenwick trees by structural depth
+  - 'Disjoint Set Union: union by rank, path compression, and sequence cost'
+  - Traversal cost over all elements and iterator maintenance cost
+  - Combining multiple structures and summing index update costs
+  - Never treating library calls as constant time merely because they are a single call
+- level1: Searching and Sorting
+  level2:
+  - Linear search and target position distribution
+  - 'Binary search: comparison count and data access requirements'
+  - Inserting into a sorted array and element shifting cost
+  - Insertion sort and input inversion count
+  - Selection sort and order-insensitive comparison count
+  - Bubble sort with and without early termination
+  - 'Merge sort: time recurrence and auxiliary space'
+  - Quicksort with balanced, skewed, and duplicate-heavy partitions
+  - Heapsort and total cost of heap construction plus extractions
+  - Counting sort by element count and value range
+  - Radix sort by passes, radix, and key length
+  - Bucket sort and data distribution assumptions
+  - 'Quickselect: recursing only into the branch containing the target rank'
+  - Median-of-medians selection and unequal split recurrence
+  - Comparing stability, in-place behavior, and key comparison costs
+  - Why non-comparison algorithms can beat comparison-model lower bounds
+- level1: Graphs and Representations
+  level2:
+  - Expressing costs in terms of vertices V and edges E
+  - Adjacency list versus adjacency matrix for neighbor iteration
+  - BFS and DFS complexity by graph representation
+  - Disconnected vertices and outer loops covering the entire graph
+  - Edge insertion, deletion, and lookup cost by storage structure
+  - Topological sort using in-degrees and a queue
+  - Dijkstra with arrays, binary heaps, and decrease-key operations
+  - Stale entries in heaps when using lazy insertion
+  - Bellman-Ford and edge relaxation passes
+  - Floyd-Warshall and three nested vertex loops
+  - Kruskal with edge sorting and union-find costs
+  - Prim and the impact of graph representation and priority queue
+  - Sparse graphs, dense graphs, and replacing E with V^2
+  - Path reconstruction and output formatting costs
+  - Edge weight magnitude and limits of constant-time addition assumptions
+- level1: Amortized Analysis
+  level2:
+  - An expensive single operation whose sequence cost remains low
+  - Distinguishing amortized cost from average-case over input distributions
+  - Aggregate method and bounding total sequence cost
+  - Binary counter and total bit flips
+  - Stack with multipop and element lifetime counting
+  - Queue implemented with two stacks and element moves
+  - Exponentially growing dynamic arrays and cumulative copying cost
+  - Growth and shrink thresholds to avoid allocation thrashing
+  - Accounting method and where prepaid credits are stored
+  - Credit invariant at the end of every operation prefix
+  - Potential method and the amortized cost formula
+  - Initial potential, potential lower bound, and telescoping sums
+  - Choosing a potential function based on accumulated pending work
+  - Amortization for splay trees and lazy structures at a conceptual level
+  - Amortized guarantees do not bound worst-case latency of individual operations
+  - De-amortization by spreading work incrementally across operations
+- level1: Probability in Analysis
+  level2:
+  - Sample spaces, events, and sources of randomness
+  - Discrete random variables and random cost functions
+  - Expectation and linearity without requiring independence
+  - Indicator random variables and counting via sums of indicators
+  - Conditional probability and the law of total expectation
+  - Independence, pairwise independence, and dependence among choices
+  - Uniform distributions, random permutations, and sampling
+  - Sampling with replacement versus without replacement
+  - Geometric distribution and waiting time to first success
+  - Variance and dispersion around the expectation
+  - Expectation of a sum versus expectation of a product
+  - Role of the adversary and the order of input selection versus random choices
+- level1: Randomized Algorithms
+  level2:
+  - Distinguishing randomized algorithms from random-input analysis
+  - 'Las Vegas: guaranteed correctness with random running time'
+  - 'Monte Carlo: bounded resources with error probability'
+  - Analyzing randomized Quicksort by counting compared pairs
+  - Expected recurrence for randomized partitioning
+  - Randomized Quickselect and expected progress analysis
+  - Finding extrema in random order and record update counts
+  - Universal hashing and expected collision counts
+  - Retry algorithms and cost by success probability
+  - Amplifying success probability via independent repetition
+  - Termination with probability 1 does not guarantee finite expected time
+  - Cost of random bit generation and stating assumptions
+  - Fixed seeds, reproducibility, and limitations of randomized experiments
+- level1: Probabilistic Bounds
+  level2:
+  - Why knowing expectation alone cannot rule out a slow run
+  - Markov's inequality for non-negative random variables
+  - Chebyshev's inequality given finite variance
+  - Chernoff bounds and appropriate independence conditions
+  - Union bound for events without assuming independence
+  - High-probability conventions and constants in error bounds
+  - Bounding time for one operation versus an entire sequence
+  - Bounding the height of randomized structures at a conceptual level
+  - Trading guarantee strength via repetition counts or internal parameters
+  - Pitfalls of applying independence bounds to dependent data
+  - Distinguishing theoretical tail bounds from empirical quantiles on finite samples
+- level1: Lower Bounds
+  level2:
+  - Lower bound for one algorithm versus lower bound for all algorithms
+  - Lower bound statements must specify the model and input scope
+  - Input-reading and output-writing lower bounds
+  - Decision trees and the number of outcomes to distinguish
+  - Comparison lower bound for searching a sorted sequence
+  - Comparison lower bound for sorting distinct keys from n! permutations
+  - Comparison lower bound for finding the maximum element
+  - Adversary arguments and deferring information
+  - Information counting and limits of a single query
+  - Reducing a problem with a known lower bound to the target problem
+  - Time-space lower bounds and tradeoff forms
+  - When an algorithm matches a lower bound and asymptotic optimality
+  - Why changing the computation model can bypass an old lower bound
+- level1: Reductions and Hardness
+  level2:
+  - Reductions as transforming one problem into another
+  - Reduction direction when proving lower bounds or hardness
+  - Cost of transforming inputs and mapping solutions back
+  - Polynomial-time reductions versus fine-grained tight-bound reductions
+  - Distinguishing polynomial, pseudo-polynomial, and exponential algorithms
+  - Decision, search, optimization, and counting problems
+  - Complexity classes P, NP, and polynomial-time verifiers with certificates
+  - NP-hard, NP-complete, and corresponding proof requirements
+  - Why NP-completeness is not an unconditional exponential lower bound
+  - Distinguishing no known fast algorithm from proven impossibility
+  - Undecidable problems lie beyond optimizing running time
+  - Hardness assumptions and clearly stating conditional lower bounds
+- level1: Parameters and Data Properties
+  level2:
+  - Multi-parameter analysis and regimes where each algorithm wins
+  - Output-sensitive cost based on reported results
+  - Adaptive cost based on inversions or sorted runs
+  - Distinct value counts, key duplicates, and frequency distributions
+  - Data sparsity and actually reachable state counts
+  - Parameter k separated from input size n
+  - FPT with cost f(k) * n^c where the exponent is independent of k
+  - XP where the exponent of n may depend on the parameter
+  - Exact exponential algorithms and reducing the exponential base
+  - Meet-in-the-middle search splitting and memory tradeoffs
+  - Smoothed analysis by data noise level
+  - Amortizing preprocessing cost across multiple queries
+  - Instance-sensitive complexity by certificate or difficulty level
+  - Comparing worst-case guarantees with data-conditional guarantees
+- level1: Bit Complexity
+  level2:
+  - Bit-length of an integer and effects of sign or encoding
+  - Addition, comparison, and bit shifts on multi-word integers
+  - Schoolbook integer multiplication versus Karatsuba multiplication
+  - Multiplication cost recurrence when splitting operands
+  - Division, remainder, and operand-length-dependent costs
+  - 'Euclidean algorithm: iteration count versus total bit cost'
+  - Fast exponentiation by the bit-length of the exponent
+  - Modular arithmetic and intermediate value sizes
+  - Factorials, Fibonacci numbers, and arithmetic output bit-lengths
+  - Why polynomially many additions do not imply polynomial time
+  - Value-based dynamic programming and the pseudo-polynomial boundary
+  - Precision p as a parameter in numerical computation
+  - Distinguishing computational complexity from numerical error and stability
+- level1: I/O and Locality
+  level2:
+  - Data transfers (I/O) across memory hierarchy levels
+  - Parameters N, M, and B in the external memory model
+  - Sequential scans versus random access measured in block transfers
+  - External sorting I/O bound and model assumptions
+  - Page-based search cost in B-trees and B+ trees
+  - Multi-way merging to utilize internal memory
+  - Cache-aware and cache-oblivious algorithms
+  - Contiguous, blocked, and recursive data layouts
+  - Working set size and cache hit rates
+  - Distinguishing RAM operation counts from device access counts
+  - Limitations of ignoring compression, prefetching, and device characteristics
+- level1: Parallel Analysis
+  level2:
+  - Total work W and longest dependency path (span) S
+  - Task graphs and dependencies limiting concurrent execution
+  - Available parallelism W/S
+  - Time lower bounds from processor count and span
+  - Brent's theorem and scheduling model assumptions
+  - Speedup, efficiency, and parallelization overhead
+  - Amdahl's law and the inherently sequential portion
+  - Fixed problem size scaling versus resource-scaled problem size
+  - Task creation, synchronization, and communication costs
+  - Contention, load imbalance, and false sharing
+  - Work-span analysis for reductions, prefix sums, and divide-and-conquer
+  - Why reducing span alone does not guarantee faster actual runtime
+- level1: Online Analysis
+  level2:
+  - Incremental input arrival and making decisions before seeing the full input
+  - Online decision-making and state storage limits as independent properties
+  - Optimal offline solver as the benchmark
+  - Competitive ratio and additive constants in guarantee statements
+  - Adversary arguments for deterministic online algorithms
+  - Ski-rental problem and waiting-versus-committing tradeoffs
+  - Paging, caching, and analyzing the LRU policy
+  - Phase analysis and potential functions in competitive proofs
+  - Randomized algorithms against oblivious versus adaptive adversaries
+  - Distinguishing competitive ratios from offline approximation guarantees
+  - Limitations of worst-case guarantees when predicting real workloads
+  - Data streams, number of passes, and state memory limits
+- level1: Error and Approximation
+  level2:
+  - Feasible solutions, optimal values, and quality metrics
+  - Approximation ratios for minimization and maximization problems
+  - Additive error versus multiplicative error
+  - Objective value conditions for meaningful approximation ratios
+  - Trading runtime and solution quality via parameter ε
+  - PTAS and exponent dependence on accuracy
+  - FPTAS and polynomial time in both input size and 1/ε
+  - Analyzing via lower bounds on optimum and bounding excess cost
+  - Approximation guarantees versus observed heuristic effectiveness
+  - Confidence probability, estimation error, and sampling cost
+  - Cost of maintaining data summaries in the streaming model
+  - Distinguishing solution approximation, numerical approximation, and cost-function approximation
+- level1: Empirical Analysis
+  level2:
+  - Turning analytical questions into testable hypotheses
+  - Selecting representative input sizes and distributions
+  - Random, pre-sorted, skewed, and adversarial inputs
+  - Measuring execution time without mixing in data generation or output
+  - Warmup, dynamic compilation, and cache state
+  - Allocation, garbage collection, and runtime environment variance
+  - Repeating experiments, controlling seeds, and reproducing results
+  - Medians, quantiles, dispersion, and outlier runs
+  - Counting comparisons, allocations, or data accesses
+  - Time-vs-n plots and normalizations by n, n log n, and n^2
+  - Log-log plots and limitations of inferring exponents from data
+  - Measuring peak memory versus total allocated bytes
+  - Fair comparisons across implementations under identical output criteria
+  - Why fitting a finite curve cannot prove an asymptotic bound
+  - Reporting environment, sample counts, error bars, and unverified assumptions
+- level1: Capstone Practice
+  level2:
+  - Workflow for reading code, identifying parameters, and selecting a cost model
+  - Writing exact cost functions before simplifying with asymptotic notation
+  - Counting dependent loops and verifying with small examples
+  - Deriving recurrences from code rather than guessing by algorithm name
+  - Solving one recurrence via recursion tree, substitution, and a fitting theorem
+  - Computing both time and space complexity for recursive algorithms
+  - Analyzing an algorithm with hidden library, copying, and allocation costs
+  - Proving amortized cost for a full sequence of updates
+  - Pinpointing the source of randomness in an expected-value analysis
+  - Constructing a counterexample to a false upper or lower bound claim
+  - Comparing two algorithms across multiple parameters and real crossover points
+  - Comparing theoretical predictions against reproducible measurements
+  - Writing an analysis report covering assumptions, correctness, costs, guarantees, and limits
+  - End-to-end capstone exercise from problem specification to complete performance argument

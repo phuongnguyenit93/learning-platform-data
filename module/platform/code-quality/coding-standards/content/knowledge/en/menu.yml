@@ -1,0 +1,332 @@
+menu:
+- level1: Coding Standards Overview
+  level2:
+  - What coding standards are
+  - Why engineering teams need shared, verifiable rules
+  - Relationships among standards, code quality, and maintenance cost
+  - Distinguishing mandatory standards from guidelines and personal style
+  - Distinguishing formatting, coding conventions, and design principles
+  - Role of examples, rationale, and evidence when writing a rule
+  - Limits of standards compliance in guaranteeing program correctness
+  - Responsibilities of authors, reviewers, and standards maintainers
+  - Roadmap from selecting rules to enforcing them in a project
+- level1: Anatomy of a Coding Standard
+  level2:
+  - Defining the goal, target audience, and problem to solve
+  - Assigning a unique rule ID and concise title
+  - Expressing mandatory, recommended, and permitted severity levels
+  - Documenting applicability scope and rule trigger conditions
+  - Stating the rationale and specific risk the rule mitigates
+  - Providing compliant examples, non-compliant examples, and edge cases
+  - Specifying automated tool checks vs. manual review checks
+  - Recording exceptions, owners, and approval criteria
+  - Versioning and maintaining a changelog for the standards document
+- level1: Scope and Precedence
+  level2:
+  - Organization-wide standards vs. project-specific rules
+  - Rules scoped by language, module, and file type
+  - Scoping production code, test code, generated code, and third-party code
+  - Aligning rules with the project's language version and runtime
+  - Defining the authoritative rule source and conflict precedence
+  - Distinguishing must-fix violations from contextual recommendations
+  - Avoiding duplicate, contradictory, or unverifiable rules
+  - Selecting a lean rule set proportional to goals and risk
+- level1: Naming Conventions
+  level2:
+  - Names that express domain semantics and component responsibility
+  - Naming conventions for packages, directories, and modules
+  - Naming types, classes, interfaces, enums, and value objects
+  - Naming methods and distinguishing queries from state mutations
+  - Naming variables, parameters, fields, and constants
+  - Boolean names that clearly express true or false conditions
+  - Acronyms, capitalization, and shared ubiquitous terminology
+  - Including units of measure, timestamps, or data scopes in names
+  - Avoiding misleading names, double negatives, and look-alike pairs
+  - Naming conventions for tests, resources, and fixture data
+- level1: Source Organization
+  level2:
+  - Mapping package and directory structure to code responsibilities
+  - Single-file responsibility and organizing type declarations
+  - Ordering package declarations, imports, and primary declarations
+  - Grouping class members consistently for searchability and maintenance
+  - Organizing production sources, test sources, and resources
+  - Boundaries between shared code and module-owned code
+  - Where to place configs, domain constants, and test fixtures
+  - Rules separating generated files from human-maintained files
+- level1: Code Formatting and Layout
+  level2:
+  - Whitespace, indentation, and tab vs. space policies
+  - Brace placement and block layout
+  - Wrapping long signatures, expressions, and method chains
+  - Grouping imports and removing unused imports
+  - Blank lines separating related logical sections
+  - File encoding, line endings, and trailing final newlines
+  - Preserving sensitive whitespace inside string literals and embedded data
+  - Delegating mechanical formatting decisions to one shared formatter config
+- level1: Comments and Documentation
+  level2:
+  - Comments explaining rationale, assumptions, and non-obvious decisions
+  - Contract documentation for public APIs and components
+  - Documenting parameters, return values, exceptions, and side effects
+  - Recording units, value bounds, and usage preconditions
+  - Providing verifiable or cross-checkable usage examples
+  - TODO and FIXME conventions with context and issue trackers
+  - Avoiding redundant, inaccurate, or stale comments
+  - File header and provenance conventions per project policy
+  - Updating documentation whenever behavior or contracts change
+- level1: Functions and Methods
+  level2:
+  - One method with one clear purpose and responsibility
+  - Choosing names, parameter lists, and return types by contract
+  - Separating read-only inputs from parameters mutated by a call
+  - Avoiding cryptic boolean flags or positional parameters at call sites
+  - Guard clauses and handling invalid inputs
+  - Making side effects explicit and tightly bounded
+  - Size and complexity guidelines grounded in code comprehensibility
+  - Method overloading and cases that create call-site ambiguity
+  - Separating core business logic from orchestration and external I/O
+- level1: Types and Interfaces
+  level2:
+  - Using domain-meaningful types instead of raw primitives everywhere
+  - Restricting visibility of types and class members
+  - Defining interfaces at boundaries requiring substitution or testing
+  - Inheritance and composition within design guidelines
+  - Constructing objects in a valid initial state
+  - Contracts for equals, hashCode, and comparisons in Java
+  - Using enums, value objects, and records to fit the domain model
+  - Avoiding leaking implementation details through public interfaces
+  - Documenting responsibilities and constraints for extensible types
+- level1: Data Contracts
+  level2:
+  - Preconditions, postconditions, and data invariants
+  - Choosing where to validate inputs and each boundary's responsibility
+  - Conventions for null, absent values, and defaults
+  - Distinguishing empty collections, empty strings, unknown, and missing data
+  - Using Optional per contract rather than replacing every nullable field
+  - Validating lengths, ranges, and multi-field combinations
+  - Normalizing data and ordering normalization relative to validation
+  - Documenting ownership and mutability of passed data structures
+  - Preserving semantic context when converting between data types
+- level1: State and Immutability
+  level2:
+  - Distinguishing local state, instance state, and shared state
+  - Limiting mutability when updates are not needed
+  - Distinguishing final references from truly immutable objects
+  - Defensive copying when accepting or returning mutable data
+  - Preventing internal state from escaping via collections or references
+  - Rules for mutable static fields and global state
+  - Expressing valid state transitions through clearly named operations
+  - Choosing mutability based on data responsibility and lifecycle
+- level1: Control Flow and Expressions
+  level2:
+  - Writing conditions that express the checked invariant directly
+  - Avoiding nested negations and hard-to-follow boolean expressions
+  - Standardizing guard clauses and early returns
+  - Limiting nesting depth by extracting focused responsibilities
+  - Keeping evaluation order and side effects easy to spot
+  - Rules for loops, termination conditions, and loop variables
+  - Distinguishing concise expressions from terse tricks that hide intent
+  - Handling default branches and unexpected states explicitly
+- level1: Values and Conversions
+  level2:
+  - Avoiding magic numbers and magic strings in business logic
+  - Choosing numeric types by domain range and precision needs
+  - Units of measurement, scaling, and rounding rules
+  - Narrowing conversions, integer overflow, and precision loss
+  - Comparing floating-point numbers with problem-appropriate tolerances
+  - String comparison, case sensitivity, and Unicode normalization rules
+  - Encoding, decoding, and explicit charset selection
+  - Format strings, embedded content, and values needing exact preservation
+  - Checking boundary values when converting between domain and external data
+- level1: Time and Locale Context
+  level2:
+  - Distinguishing instants, local dates, local times, and durations
+  - Timezones and assumptions made explicit at data boundaries
+  - Injectable controllable clocks to support deterministic testing
+  - Rules for parsing, formatting, and storing temporal values
+  - Locale in sorting, string comparison, and presentation
+  - Avoiding implicit reliance on host machine default locale or timezone
+  - Specifying units on timeouts, deadlines, and time-based config values
+- level1: Collections and Generics
+  level2:
+  - Choosing collections by ordering, uniqueness, and access requirements
+  - Contracts for null elements and empty collections
+  - Returning mutable collections, defensive copies, or unmodifiable views
+  - Never relying on iteration order when the data structure does not guarantee it
+  - Avoiding structural modification during iteration outside supported APIs
+  - Generics, raw types, and requiring justification for unchecked casts
+  - Keeping Stream pipelines readable and free of hidden side effects
+  - Documenting non-trivial complexity costs on large datasets
+- level1: Errors and Exceptions
+  level2:
+  - Distinguishing invalid input, domain errors, and system failures
+  - Choosing error-reporting mechanisms aligned with component contracts
+  - Catching exceptions only where enough context exists to handle them
+  - Preserving original causes when wrapping or translating exceptions
+  - Avoiding swallowed errors, overly broad catches, or exceptions for control flow
+  - Contextual error messages while bounding sensitive data exposure
+  - Avoiding logging the same exception repeatedly across layers
+  - Rules for exceptions inside callbacks and asynchronous tasks
+  - Keeping state and resources consistent when an operation fails
+- level1: Resource Management
+  level2:
+  - Identifying which component owns and must close a resource
+  - Closing resources on success, failure, and cancellation paths
+  - Preferring scoped management such as try-with-resources
+  - Never returning closed resources or transferring ownership implicitly
+  - Bounding wait timeouts, buffer sizes, and open resource counts
+  - Distinguishing owned resources from pooled borrowed resources
+  - Detecting leaks and handling cleanup errors without masking root causes
+- level1: Concurrency and Asynchrony
+  level2:
+  - Documenting thread-safety contracts on types and methods
+  - Limiting shared mutable state and specifying synchronization mechanisms
+  - Making atomic operations and multi-step invariants explicit
+  - Lock acquisition rules, lock ordering, and avoiding blocking work under locks
+  - Selecting managed executors by workload instead of spawning raw threads
+  - Timeouts, cancellation, and lifecycles of asynchronous tasks
+  - Preserving error details and context across thread/task handoffs
+  - Handling thread interruption according to the execution layer contract
+  - Testing risky concurrent behaviors with execution evidence
+- level1: System Boundaries
+  level2:
+  - Validating data at trust-boundary entry points
+  - Separating domain models from transport or storage formats
+  - Defining explicit contracts when calling external systems
+  - Bounding timeouts, payload sizes, and retry counts
+  - Making transaction boundaries and rollback conditions explicit
+  - Designing idempotent operations when requests may be retried
+  - Preventing external integration details from leaking across all layers
+- level1: Logging and Observability
+  level2:
+  - Choosing log levels by event semantics and operational actionability
+  - Writing contextual log messages with correlation and trace IDs
+  - Structured logging conventions and standard common fields
+  - Preventing logging of sensitive data and oversized payloads
+  - Avoiding duplicate logs, tight-loop logging, and costly unguarded formatting
+  - Distinguishing user-facing messages from internal diagnostics
+  - Standardizing metric names, units, and cardinality scopes
+  - Preserving debuggability without turning logging into a side-effect source
+- level1: Security and Data Protection
+  level2:
+  - Reflecting trust boundaries explicitly in coding standards
+  - Validating inputs by allowlisted domain and usage context
+  - Avoiding concatenating untrusted data into commands or queries
+  - Managing secrets via secure configuration instead of hardcoding in source
+  - Distinguishing authentication from operation-level authorization
+  - Controlling sensitive fields exposed in APIs, errors, and logs
+  - Standards for file reads, path validation, and file uploads
+  - Reviewing cryptography, libraries, and sensitive APIs against security rules
+  - Flagging security rules requiring human review beyond linter capabilities
+- level1: Testing Standards
+  level2:
+  - Organizing and naming tests around the guaranteed behavior
+  - Structuring each test with clear setup, action, and expected outcome
+  - Writing assertions that verify meaningful contract behavior
+  - Avoiding test execution-order dependencies and shared mutable state
+  - Controlling time, randomness, environment, and test inputs
+  - Keeping test data minimal, purposeful, and free of real sensitive data
+  - Choosing mocks, fakes, or real collaborators per boundary under test
+  - Testing boundary inputs, failure paths, and resource cleanup
+  - Never mistaking higher code coverage alone for adequate verification
+  - Policies for handling flaky, skipped, or overly slow tests
+- level1: Architecture and Dependencies
+  level2:
+  - Making responsibilities and ownership of each module explicit
+  - Defining allowed dependency directions across layers and tiers
+  - Preventing dependency cycles and unauthorized cross-boundary access
+  - Placing business logic, orchestration, and infrastructure in proper layers
+  - Avoiding dumping unrelated code into vague shared utility modules
+  - Restricting internal APIs that other modules may depend on
+  - Evaluating designs using architectural principles instead of slogans
+  - Turning key architectural constraints into repeatable automated checks
+- level1: Build and Library Management
+  level2:
+  - Declaring dependencies in the module that actually requires them
+  - Managing versions and avoiding hidden reliance on local machine setups
+  - Process and evaluation criteria for introducing new third-party libraries
+  - Separating runtime, test, and build-tool dependency scopes
+  - Scoping generated code and protecting human-maintained files
+  - Standardizing build, test, and code-quality check commands
+  - Managing environment-specific config without committing secrets
+  - Reviewing compiler warnings, deprecations, and build-tool changes
+- level1: Compatibility and Evolution
+  level2:
+  - Identifying public contract surfaces relied upon by callers
+  - Distinguishing backward-compatible changes from breaking changes
+  - Rules for renaming, removing, or changing types in public interfaces
+  - Managing fields and defaults in serialized exchange formats
+  - Deprecating APIs cleanly and supporting transition periods
+  - Preserving observable behavior when refactoring for standards compliance
+  - Documenting contract-changing decisions and verification steps
+- level1: Code Review
+  level2:
+  - Reviewing changes for contract correctness, risk, and responsibility
+  - Separating standards violations from optional contextual suggestions
+  - Citing rule IDs and concrete evidence in review feedback
+  - Prioritizing high-impact defects over minor stylistic issues
+  - Never manually repeating mechanical checks already automated
+  - Keeping changesets small enough to understand and verify
+  - Resolving disagreements with context, examples, and documented decisions
+  - Verifying approved exceptions and test evidence before merging
+- level1: Automated Checks
+  level2:
+  - Mapping each coding rule to an appropriate enforcement tool
+  - Distinguishing syntactic rules, semantic rules, and human-judgment rules
+  - Combining formatters, linters, static analysis, and architecture tests
+  - Versioning shared tool configurations alongside source code
+  - Severity levels and criteria defining a failing check
+  - Distinguishing safe auto-fixes from changes requiring behavioral review
+  - Reducing overlap and conflicts across rule sets
+  - Evaluating false positives and detection limits of static tools
+- level1: CI Enforcement
+  level2:
+  - Running identical check suites locally and in CI
+  - Defining required status checks before merging changes
+  - Reporting exact rule IDs, violation locations, and reproduction steps
+  - Distinguishing tooling/infrastructure failures from source violations
+  - Scoping enforcement to new code, changed code, or full repo by rollout phase
+  - Keeping check configurations consistent across modules
+  - Never treating a single passing check as complete quality proof
+- level1: Exceptions and Suppressions
+  level2:
+  - Defining valid grounds for requesting a standards exception
+  - Scoping exceptions to the narrowest possible target
+  - Recording the accountable owner and approval rationale
+  - Using justified inline suppressions instead of disabling entire rule groups
+  - Distinguishing false positives from temporarily accepted tech debt
+  - Setting review conditions or expiration dates on exceptions
+  - Monitoring exception growth to prevent standard erosion
+- level1: Adopting Standards in Legacy Code
+  level2:
+  - Auditing the existing codebase before enabling blocking checks
+  - Categorizing violations by risk, prevalence, and remediation cost
+  - Establishing a baseline to separate legacy debt from new violations
+  - Choosing rollout scope by module or by rule category
+  - Separating mechanical formatting changes from behavioral changes
+  - Adding tests where remediation could alter contract behavior
+  - Minimizing diff noise and merge conflicts with active feature branches
+  - Tracking legacy exceptions alongside backlog cleanup tasks
+  - Defining completion criteria and regression-prevention checks
+- level1: Standards Governance
+  level2:
+  - Defining ownership, review, and publication workflows for standards
+  - Proposing new rules from real production bugs and maintenance pain
+  - Piloting proposed rules on representative code before broad rollout
+  - Weighing rule benefits against compliance cost and alert noise
+  - Onboarding new team members with examples and shared tooling
+  - Announcing rule updates with clear transition windows
+  - Pruning obsolete, duplicate, or ineffective rules regularly
+  - Tracking quality trends with multiple signals rather than one vanity score
+- level1: Comprehensive Practice
+  level2:
+  - Authoring a rule with goal, scope, examples, and verification method
+  - Reviewing a snippet with misleading names and unclear data contracts
+  - Normalizing code structure while preserving verified behavior
+  - Fixing exception handling to preserve root causes and clean logging
+  - Clarifying resource ownership and failure-path cleanup
+  - Designing automated checks for a cross-module dependency boundary
+  - Pairing automated checks with a risk-based code review checklist
+  - Establishing a baseline and rollout plan for a legacy module
+  - Evaluating and documenting a narrowly scoped exception
+  - 'Complete package: standard rule, tool config, examples, and compliance proof'

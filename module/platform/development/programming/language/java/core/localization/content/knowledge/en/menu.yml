@@ -1,294 +1,294 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Quốc tế hóa (i18n) và bản địa hóa (l10n) là gì
-  - Vì sao bản địa hóa không chỉ là dịch chuỗi
-  - Quan hệ giữa ngôn ngữ, khu vực, locale và tài nguyên dịch
-  - Phân biệt locale, bộ mã ký tự, múi giờ và hệ lịch
-  - Dữ liệu trung lập với locale và cách trình bày cho người dùng
-  - Các nhóm API Java Core phục vụ bản địa hóa
-  - Ranh giới giữa xử lý dữ liệu, tài nguyên và giao diện
-  - Kiến thức nền và trình tự học localization
-- level1: Mô hình Locale
+  - What Internationalization (i18n) and Localization (l10n) Are
+  - Why Localization Is More Than String Translation
+  - Relationship Between Language, Region, Locale, and Translation Resources
+  - Distinguishing Locale, Character Encoding, Time Zone, and Calendar System
+  - Locale-Neutral Data and User-Facing Presentation
+  - Java Core API Groups for Localization
+  - Boundaries Between Data Processing, Resources, and UI
+  - Prerequisites and Learning Path for Localization
+- level1: The Locale Model
   level2:
-  - Locale là định danh yêu cầu quy ước văn hóa
-  - Thành phần language, script, region và variant
-  - Thẻ ngôn ngữ BCP 47 và dấu phân cách
-  - Phân biệt ngôn ngữ giống nhau ở các khu vực khác nhau
-  - Vai trò chữ viết trong các locale có cùng ngôn ngữ
-  - Locale.ROOT và dữ liệu không phụ thuộc ngôn ngữ
-  - Locale không tự chứa toàn bộ dữ liệu định dạng
-  - Vì sao tạo được Locale không có nghĩa mọi dịch vụ đều hỗ trợ
-- level1: Tạo và đọc Locale
+  - Locale as an Identifier Requesting Cultural Conventions
+  - Language, Script, Region, and Variant Components
+  - BCP 47 Language Tags and Separators
+  - Distinguishing the Same Language Across Different Regions
+  - Role of Script in Locales Sharing the Same Language
+  - Locale.ROOT and Language-Independent Data
+  - Why Locale Does Not Contain All Formatting Data
+  - Why Creating a Locale Does Not Guarantee Service Support
+- level1: Creating and Reading Locale
   level2:
-  - Locale.of và các hằng locale có sẵn
-  - Locale.forLanguageTag và chuyển ngược bằng toLanguageTag
-  - Locale.Builder và kiểm tra tính hợp lệ của cú pháp
-  - Phân biệt kiểm tra cú pháp với xác minh mã ngôn ngữ hoặc khu vực
-  - Đọc language, country, script, variant và extension
-  - Tên hiển thị bằng getDisplayName và locale dùng để hiển thị tên
-  - Unicode locale extension cho lịch, hệ chữ số và quy ước khác
-  - equals, stripExtensions và giới hạn dùng toString làm định dạng lưu trữ
-- level1: Chọn locale
+  - Locale.of and Built-in Locale Constants
+  - Locale.forLanguageTag and Round-Tripping with toLanguageTag
+  - Locale.Builder and Syntax Validation
+  - Distinguishing Syntax Validation from Language or Region Verification
+  - Reading Language, Country, Script, Variant, and Extensions
+  - Display Names with getDisplayName and the Display Locale
+  - Unicode Locale Extensions for Calendar, Numbering System, and Conventions
+  - equals, stripExtensions, and Limitations of toString as a Storage Format
+- level1: Locale Selection
   level2:
-  - Danh sách locale được ứng dụng hỗ trợ
-  - Thứ tự ưu tiên giữa lựa chọn người dùng và cấu hình mặc định
-  - Locale.LanguageRange và trọng số ưu tiên
-  - Phân tích danh sách ưu tiên ngôn ngữ bằng LanguageRange.parse
-  - Locale.filter, filterTags, lookup và lookupTag
-  - Phân biệt lọc nhiều kết quả với chọn một kết quả phù hợp
-  - Xử lý không có locale khớp bằng chính sách tường minh
-  - Phân biệt chọn locale ứng dụng với cơ chế dự phòng ResourceBundle
-- level1: Locale mặc định
+  - List of Locales Supported by the Application
+  - Precedence Between User Preference and Default Configuration
+  - Locale.LanguageRange and Priority Weights
+  - Parsing Language Priority Lists with LanguageRange.parse
+  - Locale.filter, filterTags, lookup, and lookupTag
+  - Distinguishing Multi-Result Filtering from Single Best-Match Lookup
+  - Handling No Matching Locale with an Explicit Policy
+  - Distinguishing Application Locale Selection from ResourceBundle Fallback
+- level1: Default Locale
   level2:
-  - Locale.getDefault và giá trị khởi tạo từ môi trường chạy
-  - Hai nhóm Locale.Category.DISPLAY và FORMAT
-  - Locale.setDefault và phạm vi ảnh hưởng toàn tiến trình
-  - Vì sao không đổi locale mặc định theo từng người dùng
-  - Truyền locale tường minh tới từng thao tác định dạng
-  - Ảnh hưởng của thời điểm tạo formatter và bộ nhớ đệm
-  - Rủi ro khác kết quả giữa máy phát triển, kiểm thử và máy chủ
-  - Khôi phục locale mặc định khi kiểm thử thay đổi cấu hình chung
+  - Locale.getDefault and Runtime Initialization
+  - Locale.Category.DISPLAY and Locale.Category.FORMAT
+  - Locale.setDefault and Process-Wide Impact
+  - Why You Should Not Change the Default Locale Per User
+  - Passing an Explicit Locale to Each Formatting Operation
+  - Impact of Formatter Creation Timing and Caching
+  - Risk of Divergent Results Across Dev, Test, and Production Servers
+  - Restoring the Default Locale When Tests Modify Global Settings
 - level1: ResourceBundle
   level2:
-  - Tách văn bản khỏi mã nguồn bằng khóa tài nguyên
-  - Base name, package và quy tắc đặt tên bundle
-  - Tạo bundle gốc và các bản dịch theo locale
-  - ResourceBundle.getBundle và locale được yêu cầu
-  - getString, getObject, getStringArray và kiểu tài nguyên
-  - containsKey, keySet và việc truy cập tài nguyên cha
-  - PropertyResourceBundle so với ListResourceBundle
-  - getLocale để xác định bundle thực sự được nạp
-- level1: Chuỗi dự phòng
+  - Separating Text from Source Code Using Resource Keys
+  - Base Name, Package, and Bundle Naming Conventions
+  - Creating the Root Bundle and Locale-Specific Translations
+  - ResourceBundle.getBundle and the Requested Locale
+  - getString, getObject, getStringArray, and Resource Types
+  - containsKey, keySet, and Parent Resource Access
+  - PropertyResourceBundle vs. ListResourceBundle
+  - Using getLocale to Identify the Actually Loaded Bundle
+- level1: Fallback Chain
   level2:
-  - Danh sách ứng viên theo language, script, region và variant
-  - Quan hệ tài nguyên con với bundle cha
-  - Phân biệt tìm bundle phù hợp với tìm khóa trong chuỗi cha
-  - Vai trò của locale mặc định và bundle gốc khi không có bản khớp
-  - Thứ tự tìm bundle dạng lớp và dạng properties
-  - MissingResourceException khi thiếu bundle hoặc thiếu khóa
-  - Định nghĩa chính sách dự phòng không phụ thuộc môi trường
-  - Các trường hợp đặc biệt của tên locale và cách kiểm tra chuỗi ứng viên
-- level1: Tệp tài nguyên
+  - Candidate List by Language, Script, Region, and Variant
+  - Child Resource and Parent Bundle Relationship
+  - Distinguishing Matching Bundle Lookup from Parent Chain Key Lookup
+  - Role of the Default Locale and Root Bundle When No Match Exists
+  - Lookup Order for Class-Based and Properties-Based Bundles
+  - MissingResourceException for Missing Bundles or Missing Keys
+  - Defining an Environment-Independent Fallback Policy
+  - Special Cases in Locale Names and Inspecting the Candidate Chain
+- level1: Resource Files
   level2:
-  - 'Cú pháp .properties: khóa, giá trị, chú thích và dòng tiếp nối'
-  - Ký tự escape, Unicode escape và dấu phân cách trong khóa
-  - UTF-8 của PropertyResourceBundle và cơ chế đọc lại ISO-8859-1
-  - java.util.PropertyResourceBundle.encoding và thời điểm có hiệu lực
-  - Phân biệt Properties.load(InputStream) với PropertyResourceBundle
-  - Chọn Reader với charset tường minh khi cần kiểm soát mã hóa
-  - Tổ chức khóa ổn định và chú thích ngữ cảnh cho người dịch
-  - Phát hiện khóa trùng, khóa thiếu, khóa thừa và khoảng trắng ngoài ý muốn
+  - '.properties Syntax: Keys, Values, Comments, and Line Continuations'
+  - Escape Characters, Unicode Escapes, and Key Delimiters
+  - UTF-8 in PropertyResourceBundle and ISO-8859-1 Fallback Decoding
+  - java.util.PropertyResourceBundle.encoding and When It Takes Effect
+  - Distinguishing Properties.load(InputStream) from PropertyResourceBundle
+  - Choosing a Reader with an Explicit Charset for Encoding Control
+  - Organizing Stable Keys and Context Comments for Translators
+  - Detecting Duplicate Keys, Missing Keys, Extra Keys, and Accidental Whitespace
 - level1: MessageFormat
   level2:
-  - Vì sao cần định dạng toàn câu thay cho nối các mảnh văn bản
-  - Mẫu thông điệp và đối số theo chỉ số {0}, {1}
-  - Đảo thứ tự đối số theo cấu trúc câu của từng ngôn ngữ
-  - Các kiểu number, date, time và choice của MessageFormat
-  - Quy tắc dấu nháy đơn, ngoặc nhọn và escape trong mẫu
-  - Locale của MessageFormat và các formatter thành phần
-  - Đặt formatter riêng cho đối số và giới hạn với các kiểu java.time
-  - Phân biệt MessageFormat với String.format và Formatter
-  - Đối số thiếu, giá trị null, parse và giới hạn đảo ngược thông điệp
-- level1: Số nhiều và ngữ pháp
+  - Why Full-Sentence Formatting Beats String Concatenation
+  - Message Patterns and Indexed Arguments {0}, {1}
+  - Reordering Arguments to Match Target Language Sentence Structure
+  - 'MessageFormat Format Types: number, date, time, and choice'
+  - Rules for Single Quotes, Braces, and Escaping in Patterns
+  - MessageFormat Locale and Component Formatters
+  - Setting Custom Formatters per Argument and Limitations with java.time Types
+  - Distinguishing MessageFormat from String.format and Formatter
+  - Missing Arguments, Null Values, Parsing, and Message Reversibility Limits
+- level1: Plurals and Grammar
   level2:
-  - Vì sao không ghép hậu tố số nhiều theo một quy tắc chung
-  - ChoiceFormat và lựa chọn thông điệp theo khoảng số
-  - Biên bao gồm, biên loại trừ và các nhánh choice
-  - Kết hợp ChoiceFormat với MessageFormat
-  - Thông điệp lồng nhau và các lớp escape cần phân biệt
-  - Giới hạn của ChoiceFormat với quy tắc số nhiều và giới tính ngữ pháp
-  - Tách mẫu câu đầy đủ và cung cấp ngữ cảnh cho bản dịch
-  - Nhận diện khi yêu cầu ngôn ngữ vượt khả năng API Java Core
-- level1: Định dạng số
+  - Why Plural Suffixes Cannot Follow a Single Universal Rule
+  - ChoiceFormat and Selecting Messages by Numeric Range
+  - Inclusive Bounds, Exclusive Bounds, and Choice Branches
+  - Combining ChoiceFormat with MessageFormat
+  - Nested Messages and Multi-Layer Escaping
+  - Limitations of ChoiceFormat for Plural Rules and Grammatical Gender
+  - Writing Complete Sentence Templates and Providing Translation Context
+  - Recognizing When Language Requirements Exceed Java Core APIs
+- level1: Number Formatting
   level2:
-  - NumberFormat cho số thông thường và số nguyên
-  - Định dạng phần trăm và quan hệ với giá trị gốc
-  - CompactNumberFormat với dạng ngắn hoặc dài
-  - Dấu thập phân, phân nhóm và hệ chữ số theo locale
-  - Số chữ số phần nguyên, phần lẻ và tác động làm tròn
-  - Định dạng BigInteger, BigDecimal và giới hạn chuyển đổi qua double
-  - Phân biệt chuỗi hiển thị với biểu diễn số để lưu trữ hoặc trao đổi
-  - Định dạng có vị trí trường bằng FieldPosition và AttributedCharacterIterator
+  - NumberFormat for General Numbers and Integers
+  - Percentage Formatting and Its Relationship to Raw Values
+  - CompactNumberFormat with Short and Long Styles
+  - Decimal Separators, Grouping, and Numbering Systems by Locale
+  - Integer Digits, Fraction Digits, and Rounding Effects
+  - Formatting BigInteger, BigDecimal, and double Conversion Limits
+  - Distinguishing Display Strings from Numeric Representations for Storage or Exchange
+  - Positional Formatting with FieldPosition and AttributedCharacterIterator
 - level1: DecimalFormat
   level2:
-  - Mẫu định dạng và vai trò của DecimalFormatSymbols
-  - 'Ký hiệu 0, #, dấu thập phân và dấu phân nhóm'
-  - Mẫu số dương, số âm, phần tiền tố và hậu tố
-  - Phần trăm, phần nghìn và hệ số nhân
-  - Ký hiệu khoa học và giới hạn biểu diễn
-  - Mẫu chuẩn so với mẫu được bản địa hóa
-  - RoundingMode và kiểm soát số chữ số
-  - setParseBigDecimal và bảo toàn độ chính xác khi phân tích số
-  - Giới hạn ép kiểu từ NumberFormat sang DecimalFormat
-- level1: Tiền tệ
+  - Format Patterns and the Role of DecimalFormatSymbols
+  - 'Pattern Symbols 0, #, Decimal Separator, and Grouping Separator'
+  - Positive and Negative Patterns, Prefixes, and Suffixes
+  - Percent, Per-Mille, and Multiplier
+  - Scientific Notation and Representation Limits
+  - Standard Patterns vs. Localized Patterns
+  - RoundingMode and Digit Count Control
+  - setParseBigDecimal and Preserving Precision When Parsing Numbers
+  - Limitations of Casting NumberFormat to DecimalFormat
+- level1: Currency
   level2:
-  - Currency, mã tiền tệ và locale hiển thị
-  - Ký hiệu, tên hiển thị và số chữ số phần lẻ mặc định
-  - NumberFormat.getCurrencyInstance và setCurrency
-  - Phân biệt đơn vị tiền tệ với quy ước trình bày theo locale
-  - Vì sao đổi ký hiệu hoặc mã tiền không thực hiện quy đổi giá trị
-  - Tách giá trị BigDecimal, mã tiền và quy tắc làm tròn
-  - Khoảng trắng, vị trí ký hiệu và định dạng âm theo dữ liệu locale
-  - Giới hạn suy ra tiền tệ chỉ từ ngôn ngữ hoặc khu vực
-- level1: Phân tích đầu vào
+  - Currency, Currency Codes, and Display Locale
+  - Currency Symbols, Display Names, and Default Fraction Digits
+  - NumberFormat.getCurrencyInstance and setCurrency
+  - Distinguishing Currency Units from Locale Presentation Conventions
+  - Why Changing the Currency Symbol or Code Does Not Convert Monetary Value
+  - Separating BigDecimal Amounts, Currency Codes, and Rounding Rules
+  - Whitespace, Symbol Placement, and Negative Formatting per Locale Data
+  - Limitations of Inferring Currency Solely from Language or Region
+- level1: Input Parsing
   level2:
-  - Phân biệt format, parse và kiểm tra dữ liệu hợp lệ
-  - NumberFormat.parse có thể chỉ đọc phần đầu của chuỗi
-  - ParsePosition, vị trí kết thúc và vị trí lỗi
-  - Kiểm tra toàn bộ đầu vào thay vì chấp nhận phần dư
-  - Dấu phân nhóm, khoảng trắng và chữ số Unicode
-  - Thông báo lỗi theo locale nhưng giữ mã lỗi ổn định
-  - Giới hạn của việc định dạng rồi phân tích để khôi phục dữ liệu gốc
-  - Quy ước máy đọc được cho tệp, API và dữ liệu lưu trữ
-- level1: Ngày giờ bản địa
+  - Distinguishing Formatting, Parsing, and Input Validation
+  - Why NumberFormat.parse May Consume Only the Leading Prefix
+  - ParsePosition, End Index, and Error Index
+  - Validating the Entire Input Instead of Accepting Trailing Characters
+  - Grouping Separators, Whitespace, and Unicode Digits
+  - Localized Error Messages with Stable Error Codes
+  - Limitations of Format-Then-Parse Round-Tripping for Data Recovery
+  - Machine-Readable Formats for Files, APIs, and Stored Data
+- level1: Localized Date and Time
   level2:
-  - DateTimeFormatter với locale tường minh
-  - ofLocalizedDate, ofLocalizedTime và ofLocalizedDateTime
-  - 'FormatStyle: FULL, LONG, MEDIUM và SHORT'
-  - ofPattern và khác biệt với mẫu tự chọn theo locale
-  - ofLocalizedPattern và mẫu yêu cầu trường
-  - withLocale so với localizedBy
-  - withZone, withChronology và withDecimalStyle
-  - Tên tháng, tên ngày, kỳ trong ngày và TextStyle
-  - Tính bất biến và an toàn đa luồng của DateTimeFormatter
-- level1: Mẫu và lịch
+  - DateTimeFormatter with an Explicit Locale
+  - ofLocalizedDate, ofLocalizedTime, and ofLocalizedDateTime
+  - 'FormatStyle: FULL, LONG, MEDIUM, and SHORT'
+  - ofPattern vs. Locale-Adaptive Skeleton Patterns
+  - ofLocalizedPattern and Requested Field Patterns
+  - withLocale vs. localizedBy
+  - withZone, withChronology, and withDecimalStyle
+  - Month Names, Day Names, Day Periods, and TextStyle
+  - Immutability and Thread Safety of DateTimeFormatter
+- level1: Patterns and Calendars
   level2:
-  - Phân biệt u, y và Y trong mẫu năm
-  - Phân biệt M với L và dạng tên tháng độc lập
-  - Định dạng 12 giờ, 24 giờ và ký hiệu kỳ trong ngày
-  - 'WeekFields: ngày đầu tuần và số ngày tối thiểu của tuần đầu'
-  - Năm theo tuần ở ranh giới cuối năm
-  - Chronology và các hệ lịch được Java hỗ trợ
-  - Locale không thay thế ZoneId hoặc tự xác định múi giờ người dùng
-  - ResolverStyle.STRICT, SMART, LENIENT và phân tích ngày hợp lệ
-- level1: API ngày giờ cũ
+  - Distinguishing u, y, and Y in Year Patterns
+  - Distinguishing M from L and Standalone Month Names
+  - 12-Hour, 24-Hour Formats, and Day-Period Symbols
+  - 'WeekFields: First Day of Week and Minimal Days in First Week'
+  - Week-Based Years at Year-End Boundaries
+  - Chronology and Calendar Systems Supported by Java
+  - Why Locale Does Not Replace ZoneId or Determine User Time Zone
+  - ResolverStyle.STRICT, SMART, LENIENT, and Valid Date Parsing
+- level1: Legacy Date and Time APIs
   level2:
-  - DateFormat và các factory theo locale
-  - SimpleDateFormat và DateFormatSymbols
-  - Calendar, TimeZone và các giá trị mặc định
-  - Phân biệt mẫu SimpleDateFormat với DateTimeFormatter
-  - setLenient và ParsePosition khi phân tích ngày
-  - Vì sao không chia sẻ SimpleDateFormat tùy ý giữa nhiều luồng
-  - Chuyển đổi giữa Date, Instant và kiểu java.time
-  - Di chuyển mã bản địa hóa từ API cũ sang java.time
-- level1: Unicode và ký tự
+  - DateFormat and Locale-Based Factory Methods
+  - SimpleDateFormat and DateFormatSymbols
+  - Calendar, TimeZone, and Default Values
+  - Differences Between SimpleDateFormat and DateTimeFormatter Patterns
+  - setLenient and ParsePosition When Parsing Dates
+  - Why SimpleDateFormat Must Not Be Shared Across Threads
+  - Converting Between Date, Instant, and java.time Types
+  - Migrating Localization Code from Legacy APIs to java.time
+- level1: Unicode and Characters
   level2:
-  - Unicode, code point, UTF-16 code unit và ký tự người dùng nhìn thấy
-  - char không luôn biểu diễn trọn một ký tự
-  - Surrogate pair và ký tự ngoài BMP
-  - length, codePointCount, codePoints và chỉ số UTF-16
-  - Dấu kết hợp, tiếng Việt và các cách biểu diễn tương đương
-  - Chữ số, chữ cái và thuộc tính Unicode qua Character
-  - Phân biệt không gian Unicode với bộ mã bên ngoài
-  - Giới hạn cắt hoặc đảo chuỗi theo chỉ số char
-- level1: Chuẩn hóa Unicode
+  - Unicode, Code Points, UTF-16 Code Units, and User-Perceived Characters
+  - Why char Does Not Always Represent a Complete Character
+  - Surrogate Pairs and Supplementary Characters Beyond the BMP
+  - length, codePointCount, codePoints, and UTF-16 Indices
+  - Combining Marks, Vietnamese Diacritics, and Equivalent Representations
+  - Digits, Letters, and Unicode Properties via Character
+  - Distinguishing the Unicode Code Space from External Encodings
+  - Pitfalls of Slicing or Reversing Strings by char Index
+- level1: Unicode Normalization
   level2:
-  - Chuẩn hóa là gì và khác với dịch hoặc phiên âm
-  - Normalizer với NFC, NFD, NFKC và NFKD
-  - Tương đương chính tắc so với tương đương tương thích
-  - Normalizer.isNormalized và chọn chính sách chuẩn hóa
-  - Ảnh hưởng đến so sánh, tìm kiếm và khóa dữ liệu
-  - Vì sao loại bỏ dấu không phải bước chuẩn hóa trung lập
-  - Giữ dữ liệu gốc khi phép biến đổi làm mất thông tin
-- level1: Chữ hoa và thường
+  - What Normalization Is and How It Differs from Translation or Transliteration
+  - Normalizer with NFC, NFD, NFKC, and NFKD
+  - Canonical Equivalence vs. Compatibility Equivalence
+  - Normalizer.isNormalized and Choosing a Normalization Policy
+  - Impact on Comparison, Search, and Data Keys
+  - Why Stripping Diacritics Is Not a Locale-Neutral Normalization Step
+  - Preserving Original Data When Transformations Lose Information
+- level1: Letter Case Conversion
   level2:
-  - String.toLowerCase và toUpperCase với locale tường minh
-  - Khác biệt chữ I trong tiếng Thổ Nhĩ Kỳ
-  - Phép đổi hoa–thường có thể đổi độ dài chuỗi
-  - Locale.ROOT cho định danh kỹ thuật khi phù hợp
-  - Giới hạn của equalsIgnoreCase và so sánh không phân biệt hoa–thường
-  - Phân biệt chữ hiển thị, khóa tìm kiếm và mã định danh
-  - Không áp dụng cùng một chính sách cho mọi trường dữ liệu
-- level1: So sánh ngôn ngữ
+  - String.toLowerCase and toUpperCase with an Explicit Locale
+  - Turkish Dotted and Dotless I Differences
+  - Why Case Mapping Can Change String Length
+  - Using Locale.ROOT for Technical Identifiers Where Appropriate
+  - Limitations of equalsIgnoreCase and Case-Insensitive Comparison
+  - Distinguishing Display Text, Search Keys, and Identifiers
+  - Why One Case Policy Should Not Apply to Every Data Field
+- level1: Locale-Sensitive Collation
   level2:
-  - Vì sao String.compareTo không tương đương thứ tự từ điển địa phương
-  - Collator.getInstance theo locale
-  - Các mức PRIMARY, SECONDARY, TERTIARY và IDENTICAL
-  - Phân biệt hoa–thường, dấu và quy tắc ngôn ngữ
-  - Chế độ phân rã của Collator và quan hệ với chuẩn hóa
-  - CollationKey khi cần so sánh lặp lại
-  - RuleBasedCollator và quy tắc sắp xếp tùy chỉnh
-  - Comparator không nhất quán với equals trong TreeSet hoặc TreeMap
-- level1: Ranh giới văn bản
+  - Why String.compareTo Does Not Match Local Dictionary Order
+  - Collator.getInstance by Locale
+  - PRIMARY, SECONDARY, TERTIARY, and IDENTICAL Strength Levels
+  - Case Sensitivity, Diacritics, and Language-Specific Rules
+  - Collator Decomposition Modes and Relationship to Normalization
+  - CollationKey for Repeated Comparisons
+  - RuleBasedCollator and Custom Sorting Rules
+  - Comparator Inconsistent with equals in TreeSet or TreeMap
+- level1: Text Boundaries
   level2:
-  - BreakIterator cho ký tự, từ, câu và vị trí ngắt dòng
-  - first, next, previous và BreakIterator.DONE
-  - following, preceding, isBoundary và chỉ số UTF-16
-  - Cụm ký tự hiển thị, dấu kết hợp và chuỗi emoji
-  - Vì sao dấu cách không đủ để tách từ cho mọi ngôn ngữ
-  - Phân biệt ranh giới từ với các đoạn dấu câu hoặc khoảng trắng
-  - Ngắt dòng ngôn ngữ so với bố trí theo chiều rộng giao diện
-  - StringCharacterIterator và giới hạn khi dùng cho mã lập trình
-- level1: Chiều chữ và hiển thị
+  - BreakIterator for Character, Word, Sentence, and Line Boundaries
+  - first, next, previous, and BreakIterator.DONE
+  - following, preceding, isBoundary, and UTF-16 Indices
+  - Grapheme Clusters, Combining Marks, and Emoji Sequences
+  - Why Spaces Are Insufficient for Word Segmentation in Many Languages
+  - Distinguishing Word Boundaries from Punctuation or Whitespace Runs
+  - Linguistic Line Breaking vs. UI Width-Based Layout
+  - StringCharacterIterator and Limitations for Source Code Processing
+- level1: Text Direction and Rendering
   level2:
-  - Thứ tự logic so với thứ tự hiển thị trong văn bản hai chiều
-  - java.text.Bidi và hướng cơ sở
-  - Các đoạn chữ có hướng khác nhau và mức nhúng
-  - Trộn chữ trái–phải, phải–trái, số và dấu câu
-  - Giới hạn xử lý Bidi khi giao diện đã có bộ bố trí văn bản
-  - Phông chữ, glyph và vì sao mã hóa đúng chưa bảo đảm hiển thị đúng
-  - Nhận diện vai trò NumericShaper và cơ chế nhập văn bản của Java SE
-  - Độ dài bản dịch, xuống dòng và trách nhiệm của lớp giao diện
-- level1: Charset và I/O
+  - Logical Order vs. Visual Order in Bidirectional Text
+  - java.text.Bidi and Base Direction
+  - Directional Runs and Embedding Levels
+  - Mixing Left-to-Right, Right-to-Left, Numbers, and Punctuation
+  - Limitations of Bidi Processing When UI Toolkits Handle Text Layout
+  - Fonts, Glyphs, and Why Correct Encoding Does Not Guarantee Proper Rendering
+  - Role of NumericShaper and Java SE Text Input Mechanisms
+  - Text Expansion, Line Wrapping, and UI Layer Responsibilities
+- level1: Charsets and I/O
   level2:
-  - Charset, StandardCharsets và lựa chọn UTF-8 tường minh
-  - Phân biệt encode với decode
-  - InputStreamReader, OutputStreamWriter và API Files
-  - Charset mặc định và thay đổi từ JDK 18
-  - CharsetDecoder, CharsetEncoder và CodingErrorAction
-  - MalformedInputException, ký tự thay thế và mất dữ liệu
-  - BOM, console, terminal và nguồn gốc chữ bị lỗi mã hóa
-  - Kiểm tra chuỗi qua ranh giới tệp, tài nguyên và đầu ra
-- level1: Dữ liệu locale JDK
+  - Charset, StandardCharsets, and Explicit UTF-8 Selection
+  - Distinguishing Encoding from Decoding
+  - InputStreamReader, OutputStreamWriter, and the Files API
+  - Default Charset and Changes Since JDK 18
+  - CharsetDecoder, CharsetEncoder, and CodingErrorAction
+  - MalformedInputException, Replacement Characters, and Data Loss
+  - BOM, Console, Terminal, and Root Causes of Mojibake
+  - Verifying Strings Across File, Resource, and Output Boundaries
+- level1: JDK Locale Data
   level2:
-  - CLDR và vai trò cung cấp quy ước bản địa hóa
-  - Locale.getAvailableLocales so với locale hỗ trợ của từng dịch vụ
-  - java.locale.providers và thứ tự nhà cung cấp
-  - Khác biệt nhà cung cấp và dữ liệu giữa các phiên bản JDK
-  - Thay đổi tên, ký hiệu, dấu phân nhóm hoặc khoảng trắng sau nâng cấp
-  - Giới hạn phụ thuộc quy ước của hệ điều hành
-  - jdk.localedata và tập dữ liệu trong runtime tùy chỉnh
-  - jlink --include-locales và kiểm tra dữ liệu còn lại
-- level1: Đóng gói và mở rộng
+  - CLDR and Its Role in Supplying Localization Conventions
+  - Locale.getAvailableLocales vs. Service-Specific Supported Locales
+  - java.locale.providers and Provider Search Order
+  - Provider and Locale Data Differences Across JDK Releases
+  - Changes to Names, Symbols, Grouping, or Whitespace After Upgrades
+  - Limitations of Relying on Operating System Locale Conventions
+  - jdk.localedata and Data Subsets in Custom Runtimes
+  - jlink --include-locales and Verifying Included Data
+- level1: Packaging and Extension
   level2:
-  - Đặt resource bundle đúng đường dẫn khi đóng gói JAR
-  - Class loader và phạm vi tìm tài nguyên
-  - Bộ nhớ đệm ResourceBundle và clearCache
-  - 'ResourceBundle.Control: ứng viên, định dạng và thời gian sống'
-  - Giới hạn ResourceBundle.Control trong named module
-  - ResourceBundleProvider cho tài nguyên trong hệ mô-đun
-  - LocaleServiceProvider và các SPI cho tên hoặc định dạng
-  - Đăng ký dịch vụ, cấu hình lúc khởi động và xác minh khả năng hỗ trợ
-- level1: Thiết kế ứng dụng
+  - Placing Resource Bundles at the Right Paths When Packaging JARs
+  - Class Loaders and Resource Lookup Scope
+  - ResourceBundle Caching and clearCache
+  - 'ResourceBundle.Control: Candidates, Formats, and Time-to-Live'
+  - Limitations of ResourceBundle.Control in Named Modules
+  - ResourceBundleProvider for Resources in Modular Applications
+  - LocaleServiceProvider and SPIs for Names or Formatting
+  - Service Registration, Startup Configuration, and Verifying Support
+- level1: Application Design
   level2:
-  - Tách dữ liệu nghiệp vụ khỏi văn bản hiển thị
-  - Truyền locale và ZoneId qua ngữ cảnh xử lý tường minh
-  - Tổ chức dịch vụ lấy thông điệp và định dạng
-  - Quản lý khóa, phiên bản tài nguyên và hợp đồng tham số
-  - Giữ nguyên câu hoàn chỉnh để người dịch thay đổi trật tự
-  - Giữ mã lỗi, tên trường kỹ thuật và định dạng máy ổn định
-  - Quản lý formatter khả biến và bộ nhớ đệm theo locale
-  - Đổi ngôn ngữ khi đang chạy và làm mới dữ liệu đã định dạng
-- level1: Kiểm thử và lỗi
+  - Separating Business Data from Display Text
+  - Passing Locale and ZoneId Through an Explicit Execution Context
+  - Designing Message Resolution and Formatting Services
+  - Managing Keys, Resource Versioning, and Parameter Contracts
+  - Keeping Full Sentences Intact So Translators Can Reorder Clauses
+  - Keeping Error Codes, Technical Field Names, and Machine Formats Stable
+  - Managing Mutable Formatters and Per-Locale Caches
+  - Switching Languages at Runtime and Refreshing Formatted Output
+- level1: Testing and Common Pitfalls
   level2:
-  - 'Ma trận locale: vi-VN, en-US, de-DE, tr-TR và ngôn ngữ phải–trái'
-  - Kiểm thử khóa tài nguyên và tham số mẫu giữa các bản dịch
-  - Kiểm thử chuỗi dự phòng, thiếu bundle và thiếu khóa
-  - Kiểm thử dấu nháy đơn, ngoặc nhọn và mẫu MessageFormat
-  - Kiểm thử số thập phân, phần trăm, tiền tệ và phân tích toàn chuỗi
-  - Kiểm thử ranh giới năm–tuần, lịch và múi giờ
-  - Kiểm thử dấu kết hợp, emoji và biến đổi hoa–thường
-  - Kiểm thử nhiều luồng với formatter và locale khác nhau
-  - Đối chiếu thay đổi đầu ra khi nâng JDK, CLDR hoặc runtime image
-- level1: Thực hành tổng hợp
+  - 'Locale Test Matrix: vi-VN, en-US, de-DE, tr-TR, and Right-to-Left Languages'
+  - Testing Resource Keys and Message Parameters Across Translations
+  - Testing Fallback Chains, Missing Bundles, and Missing Keys
+  - Testing Single Quotes, Braces, and MessageFormat Patterns
+  - Testing Decimals, Percentages, Currencies, and Full-String Parsing
+  - Testing Week-Year Boundaries, Calendars, and Time Zones
+  - Testing Combining Marks, Emoji, and Case Transformations
+  - Multithreaded Testing with Different Formatters and Locales
+  - Checking Output Changes Across JDK, CLDR, or Runtime Image Upgrades
+- level1: Capstone Practice
   level2:
-  - Xây dựng chương trình dòng lệnh đổi ngôn ngữ bằng ResourceBundle
-  - Chọn locale từ danh sách ưu tiên và danh sách được hỗ trợ
-  - Tạo thông điệp có tham số và nhánh số lượng
-  - Hiển thị cùng dữ liệu số, tiền tệ, ngày giờ ở nhiều locale
-  - Phân tích dữ liệu nhập theo locale với kiểm tra toàn chuỗi
-  - Sắp xếp tên tiếng Việt bằng Collator
-  - Cắt văn bản theo cụm ký tự bằng BreakIterator
-  - Đóng gói JAR hoặc runtime image và kiểm tra tài nguyên bản dịch
-  - Lập bảng chọn API và tự đánh giá các lỗi bản địa hóa thường gặp
+  - Building a Multi-Language CLI Application with ResourceBundle
+  - Selecting a Locale from Preference Lists and Supported Locales
+  - Creating Parameterized Messages with Plural Branches
+  - Displaying the Same Numbers, Currencies, and Dates Across Multiple Locales
+  - Parsing Locale-Specific Input with Full-String Validation
+  - Sorting Vietnamese Names Using Collator
+  - Truncating Text by Grapheme Clusters Using BreakIterator
+  - Packaging a JAR or Runtime Image and Verifying Translation Resources
+  - Creating an API Decision Table and Self-Reviewing Common Localization Bugs

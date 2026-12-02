@@ -1,0 +1,324 @@
+menu:
+- level1: Scope and Foundations
+  level2:
+  - 'Lasting Java 18 changes: UTF-8, Simple Web Server, Javadoc snippets, resolver SPI, and reflection'
+  - Distinguishing pre-existing APIs from Java 18 changes, especially MethodHandle
+  - Reading JEPs, the Java SE spec, and JDK docs for contracts, details, and version limits
+  - Selecting a supported modern JDK to practice the module's concepts
+  - Verifying java, javac, javadoc, and jwebserver belong to the same JDK via paths and versions
+  - Distinguishing compiler version, --release level, and runtime JVM behavior
+  - Inspecting java.base and jdk.httpserver modules in full JDKs or custom runtime images
+  - Structuring minimal examples with inputs, expected results, exceptions, and env info
+  - Classifying observations by API guarantees, OS traits, and JDK-specific behavior
+  - Scoping content to active APIs and spotting preview, incubator, and legacy internals to avoid
+- level1: Default UTF-8 Charset
+  level2:
+  - JEP 400 and what UTF-8 by default means for Java portability
+  - Distinguishing bytes, characters, code points, and code units with Vietnamese and emojis
+  - Distinguishing Java String representation from charsets at I/O boundaries
+  - Charset.defaultCharset() and APIs that actually use the default charset
+  - StandardCharsets.UTF_8 and declaring charsets explicitly in data contracts
+  - Reading file.encoding and native.encoding to separate JVM choice from host encoding
+  - 'UTF-8 and COMPAT values of file.encoding: supported startup options and limits'
+  - Why System.setProperty after JVM startup does not reliably change the default charset
+  - Why native.encoding is environmental metadata rather than an encoding switch
+  - Console.charset(), System.console(), and non-interactive detached processes
+  - Distinguishing System.in, System.out, System.err charsets from defaultCharset() in terminals
+  - Checking stdout.encoding and stderr.encoding against docs for your exact JDK
+  - Impact of terminals, IDEs, file redirection, and pipes on text streams
+  - Charset.forName(), canonical names, aliases, and UnsupportedCharsetException
+  - Why default UTF-8 does not auto-convert existing files saved in other charsets
+  - BOM, replacement characters, and mojibake as clues to pinpoint encoding bugs
+- level1: Text and Charset APIs
+  level2:
+  - 'String.getBytes() and new String(byte[]): spotting reliance on the default charset'
+  - String.getBytes(Charset) and new String(byte[], Charset) for explicit conversion
+  - 'InputStreamReader and OutputStreamWriter: choosing charset-taking constructors'
+  - 'FileReader and FileWriter: declaring charsets, append mode, and closing resources'
+  - 'BufferedReader and BufferedWriter: why wrappers do not override underlying stream charsets'
+  - 'Files.readString() and Files.writeString(): UTF-8 as the contract of no-charset overloads'
+  - Files.newBufferedReader(), Files.newBufferedWriter(), and explicit charset overloads
+  - 'Files.readAllLines() and Files.lines(): choosing charsets and closing file Streams'
+  - 'Scanner: specifying charsets at byte boundaries vs. token or locale parsing errors'
+  - 'PrintStream and PrintWriter: charset constructors, flushing, and checkError()'
+  - 'ByteArrayOutputStream.toString(): choosing overloads to avoid implicit decoding'
+  - 'Properties.load(InputStream) and store(OutputStream): ISO-8859-1 contract nuances'
+  - 'Properties.load(Reader) and store(Writer): controlling charsets via Reader and Writer'
+  - 'ResourceBundle and PropertyResourceBundle: API-specific properties loading rules'
+  - 'CharsetDecoder and CodingErrorAction.REPORT: failing on bad bytes instead of silent replacement'
+  - 'CharsetEncoder: handling unmappable characters and invalid surrogates'
+  - Incremental decoding when multi-byte UTF-8 sequences split across buffers
+  - Compiling Vietnamese sources with javac -encoding UTF-8 vs. runtime data encoding
+- level1: Encoding Verification
+  level2:
+  - Mapping byte and character boundaries across files, classpath resources, child processes, and HTTP
+  - Building a verification dataset with ASCII, Vietnamese, emojis, combining marks, and blank lines
+  - Round-trip testing with both strings and raw bytes to catch data loss
+  - Using hex byte dumps and Unicode code points as evidence when terminals misrender
+  - Distinguishing wrong-charset reads, wrong-charset writes, and double encoding
+  - Testing valid UTF-8, truncated byte sequences, BOMs, and undecodable inputs
+  - Verifying differences between replacement-mode APIs and exception-throwing APIs
+  - Testing I/O when file.encoding differs from the charset passed explicitly to APIs
+  - Spawning separate JVM processes to compare startup encoding flags cleanly
+  - Testing direct terminal output, file redirection, and pipes on Windows and Linux
+  - Aligning UTF-8 across source files, resources, IDE settings, and build configs
+  - Transcoding files with known legacy charsets to UTF-8 and verifying output bytes
+  - Determining charsets from contracts or metadata instead of guessing from display
+  - Testing Vietnamese text over HTTP via Content-Type, charset, and response bytes
+  - Writing encoding regression tests that run deterministically locally and in CI
+  - 'Practice: building a UTF-8 text reader/writer with strict error checks and diagnostics'
+- level1: The jwebserver CLI
+  level2:
+  - Simple Web Server for development, testing, and debugging static resources
+  - Launching via jwebserver or java -m jdk.httpserver and checking JDK-specific help
+  - 'Defaults: current directory, port 8000, and loopback bind address'
+  - Selecting the served directory with -d or --directory, including paths with spaces
+  - Selecting ports with -p or --port and diagnosing port-in-use bind errors
+  - Selecting addresses with -b or --bind-address and IPv4 vs. IPv6 loopback
+  - Security impact of binding all interfaces on network exposure and shared files
+  - Adjusting log levels (none, info, verbose) with -o or --output
+  - Reading startup output to confirm bind address, port, and served root path
+  - Mapping request URIs to files and directories in the static tree
+  - Index files, directory slash redirects, and directory listings when index is absent
+  - Behavior with hidden files, symbolic links, and path-traversal attempts
+  - 'GET and HEAD: inspecting status codes, headers, and response body differences'
+  - 'Unsupported HTTP methods: verifying 405 or 501 responses per server layer'
+  - Automatic MIME-type detection, fallback types, and missing-charset limits
+  - Limits of HTTP/1.1 static serving and switching tools when HTTPS or app logic is needed
+  - Using browsers and curl to test 200, 404, HEAD, and Unicode filenames
+  - Stopping the server, freeing ports, and previewing HTML docs or local fixtures
+- level1: SimpleFileServer API
+  level2:
+  - The jdk.httpserver module and public APIs in com.sun.net.httpserver
+  - 'Three building blocks of SimpleFileServer: HttpServer, HttpHandler, and Filter'
+  - 'createFileServer(): initializing the server and calling start() explicitly'
+  - 'Preconditions on rootDirectory: absolute, existing, readable directory'
+  - 'InetSocketAddress: binding loopback explicitly and avoiding accidental wildcard binds'
+  - Using ephemeral port 0 and reading the bound port to avoid test conflicts
+  - 'OutputLevel.NONE, INFO, and VERBOSE: balancing visibility with logged data'
+  - 'createFileHandler(): embedding the static file handler inside a custom HttpServer'
+  - 'HttpContext and path prefixes: verifying URI mapping when mounting file handlers'
+  - 'createOutputFilter(): writing UTF-8 logs to OutputStream and managing stream lifecycle'
+  - 'HttpHandlers.handleOrElse(): routing requests between file handlers and custom handlers'
+  - Separating health-check routes from static asset routes in dev fixtures
+  - Handling request bodies, response bodies, and closing HttpExchange in custom handlers
+  - Configuring an Executor before start() and shutting down app-owned threads
+  - 'stop(delay): stopping servers gracefully and cleaning up at test teardown'
+  - Testing IllegalArgumentException, NullPointerException, and I/O errors at creation
+  - Using HttpClient to assert headers, statuses, and response bytes without a browser
+  - 'Practice: building a standalone fixture server with temp dir, dynamic port, and cleanup'
+- level1: Javadoc Snippets
+  level2:
+  - JEP 413 and the role of code snippets in API contract documentation
+  - Choosing @snippet for multiline examples vs. @code for short identifiers or expressions
+  - 'Inline snippet syntax: attributes, colon, body, and closing brace'
+  - Balanced curly-brace rules inside inline snippet bodies
+  - Restrictions on comment-closing sequences and Unicode escapes inside snippet comments
+  - Managing indentation and incidental whitespace for clean rendering
+  - 'The lang attribute: recognizing Java, properties, and markup limits per language'
+  - The id attribute and identifying snippets in generated HTML
+  - Quoted vs. unquoted attribute values and escaping limits
+  - 'External snippets with file: separating example code from doc comments'
+  - 'External snippets with class: referencing Java source files by class name'
+  - Package snippet-files directories vs. doc-files directories
+  - Configuring --snippet-path when examples reside in a separate source tree
+  - Choosing inline, external, or hybrid snippets by size and testability
+- level1: Snippet Markup and Regions
+  level2:
+  - Markup comments inside snippets and what is stripped from rendered output
+  - '@highlight: emphasizing full lines or selected substrings'
+  - The type attribute of @highlight and choosing emphasis styles
+  - Selecting text by substring vs. regular expression
+  - Testing regex patterns when variable names appear inside longer identifiers
+  - '@link: linking snippet tokens to target classes, fields, constructors, or methods'
+  - Referencing overloaded methods in @link targets and verifying resolved links
+  - '@replace: customizing displayed text while keeping source compilable'
+  - Placeholders, ellipses, and the boundary between runnable code and displayed code
+  - Trailing colon in markup comments to apply markup to the next line
+  - '@start, @end, and region attributes to extract sections of external files'
+  - Named vs. anonymous regions for multi-line markup scopes
+  - 'Nested or overlapping regions: naming and closing scopes unambiguously'
+  - Combining extracted regions with highlight, link, and replace markup
+  - Extracting multiple self-contained regions from a single example file
+  - Diagnosing missing regions, mismatched names, missing @end, and end-of-line limits
+  - 'Hybrid snippets: matching inline content against external markup-processed content'
+- level1: Verifying Documentation
+  level2:
+  - Structuring compilable example classes whose regions feed API documentation
+  - Distinguishing javadoc snippet syntax checks from compiling or running examples
+  - Compiling external examples with javac to catch bad imports, types, and API calls
+  - Executing examples as tests to verify results, exceptions, and resource cleanup
+  - Verifying properties snippets load with the documented API and charset
+  - Configuring -encoding, -docencoding, and -charset for Vietnamese Javadocs
+  - Configuring classpath or module path for examples and external API links
+  - Using doclint, warning levels, and javadoc exit codes to catch doc errors
+  - Diagnosing missing snippet files by package, working directory, and --snippet-path
+  - Inspecting rendered HTML to confirm indentation, special chars, highlights, and links
+  - Comparing copied snippet text against rendered output and @replace intent
+  - Running example compilation, tests, and Javadoc generation in CI pipelines
+  - Keeping snippets synced with API renames, signature changes, and exception updates
+  - 'Practice: documenting the UTF-8 reader and fixture server with tested snippets'
+- level1: InetAddress Contract
+  level2:
+  - Hostname resolution in Java and the role of OS or custom resolvers
+  - Distinguishing name lookup, TCP connect, TLS verification, and reachability
+  - 'InetAddress.getByName() vs. getAllByName(): single vs. full address results'
+  - IPv4, IPv6, and how address ordering affects callers
+  - 'IP literals vs. hostnames: code paths that bypass resolver providers'
+  - 'InetAddress.getByAddress(): building addresses from raw bytes without name lookup'
+  - 'getHostAddress(), getHostName(), and getCanonicalHostName(): formatting and reverse lookups'
+  - 'getLocalHost() vs. getLoopbackAddress(): host configuration vs. loopback address'
+  - 'UnknownHostException: separating lookup failures from post-resolution errors'
+  - Caching positive and negative lookup results in InetAddress
+  - networkaddress.cache.ttl and networkaddress.cache.negative.ttl per JDK contract
+  - 'Security properties vs. system properties: configuring caches before first lookup'
+  - java.net.preferIPv4Stack and java.net.preferIPv6Addresses effects per JDK
+  - Changing DNS records, JVM lifecycles, and cache impacts on observability
+  - Measuring lookup timing and errors without assuming every call triggers DNS
+- level1: InetAddress Resolver SPI
+  level2:
+  - 'JEP 418 and its three components: InetAddressResolver, InetAddressResolverProvider, Configuration'
+  - 'lookupByName(host, policy): returning Address Streams and throwing UnknownHostException'
+  - 'lookupByAddress(byte[]): reverse lookup with 4- or 16-byte network byte order'
+  - 'LookupPolicy.characteristics(): reading address-family and ordering bitmasks'
+  - 'LookupPolicy.of(): valid combinations of IPV4, IPV6, IPV4_FIRST, and IPV6_FIRST'
+  - Filtering address families and preserving requested order in forward lookups
+  - Validating null arguments, invalid byte lengths, and empty resolution results
+  - Implementing providers with no-arg constructor, get(Configuration), and name()
+  - 'Configuration.builtinResolver(): delegating to the built-in resolver without recursion'
+  - 'Configuration.lookupLocalHostName(): reading the local hostname when needed'
+  - Keeping constructors and get(Configuration) simple to avoid classloading deadlocks
+  - Registering providers on the classpath via META-INF/services
+  - Registering providers in named modules via provides ... with
+  - 'ServiceLoader and the system class loader: discovery scope for InetAddress'
+  - 'When the JVM-wide resolver installs: after VM boot upon first lookup'
+  - 'Multiple providers present: implementation-dependent ordering and avoiding ambiguity'
+  - 'Missing providers vs. failing provider init: built-in fallback vs. propagated errors'
+  - Designing thread-safe resolvers and managing shared lookup state
+  - 'Scope of the synchronous SPI: provider timeouts and libraries with private resolvers'
+- level1: Testing Custom Resolvers
+  level2:
+  - Building deterministic hostname-to-IP maps for tests independent of public DNS
+  - Unit-testing the resolver directly vs. integration-testing via InetAddress
+  - Spawning isolated child JVMs per provider config to isolate process-wide state
+  - Proving provider activation with initialization hooks and call counters
+  - Verifying service files are packaged in JARs and visible to the system class loader
+  - Testing both classpath and named-module deployments with identical address data
+  - Testing matrices of IPv4, IPv6, ordering preferences, and invalid LookupPolicy
+  - Testing successful reverse lookups, missing hostnames, and invalid byte lengths
+  - Testing IP literals and getByAddress() so bypassed providers are not misdiagnosed
+  - Counting provider invocations when positive or negative caches are active
+  - Configuring TTLs in isolated test JVMs without relying on internal cache clearing
+  - Verifying errors from constructor or get(Configuration) propagate to callers
+  - Designing explicit fallbacks via builtinResolver without creating infinite recursion
+  - Testing concurrent lookups, shared maps, and resolver response timeouts
+  - Observing Socket and HttpClient resolution on your exact JDK and configuration
+  - Preserving hostnames for HTTPS so Host headers, SNI, and cert checks stay valid
+  - 'Practice: mapping test hostnames to local fixtures with per-JVM test reports'
+- level1: Reflection Contracts
+  level2:
+  - Class, Method, Constructor, and Field metadata for dynamic invocation
+  - 'getMethod() vs. getDeclaredMethod(): public inheritance vs. directly declared members'
+  - 'getMethods() and getDeclaredMethods(): handling results without order assumptions'
+  - Resolving overloaded methods by exact parameter types rather than runtime arg types
+  - Type erasure, bridge methods, and synthetic methods in runtime signatures
+  - getParameterTypes(), getReturnType(), getDeclaringClass(), and isVarArgs()
+  - 'Method.invoke(): passing receivers for instance methods vs. null for static methods'
+  - 'Method.invoke() with overridden methods: virtual dispatch on receiver type'
+  - Boxing, unboxing, and primitive widening allowed during reflective calls
+  - Primitive narrowing, wrong arg counts or types, and IllegalArgumentException
+  - Distinguishing Object[] varargs of Method.invoke() from array or varargs parameters
+  - Boxed primitive return values vs. null returned for void methods
+  - 'InvocationTargetException and getCause(): separating target errors from call errors'
+  - Null receivers, access failures, and class initialization errors by failure stage
+  - 'getDeclaredConstructor() and Constructor.newInstance(): signatures and wrapped errors'
+  - 'Field.get(), Field.set(), and primitive accessors: receivers, values, and conversions'
+  - Final fields, static final fields, and record fields under modern JDK write rules
+  - Building a verification matrix for Method, Constructor, and Field edge cases
+- level1: Reflection Access Privileges
+  level2:
+  - AccessibleObject and when access checks run for Method, Constructor, and Field
+  - Distinguishing finding member metadata from permission to invoke or access it
+  - 'canAccess(receiver): verifying access and receiver rules for static vs. instance'
+  - 'trySetAccessible(): handling boolean outcomes when requesting deep access'
+  - setAccessible(true) and InaccessibleObjectException across module boundaries
+  - Public members in public classes and the role of exported packages
+  - 'exports vs. opens: public API access vs. deep reflection on non-public members'
+  - Named modules, unnamed modules, and intentional open package configuration
+  - requires, module readability, and core reflection's implicit readability rules
+  - Qualified opens in module-info.java to restrict reflection access to trusted modules
+  - --add-opens per module and package for explicit integration configurations
+  - Distinguishing --add-exports from --add-opens when diagnosing access failures
+  - Private members within the same nest vs. differing caller-class checks
+  - Verifying access across same-module, cross-module, exported, and opened fixtures
+  - Designing libraries to prefer public APIs and report clear module/member errors
+- level1: Reflection Implementation and Performance
+  level2:
+  - 'JEP 416: implementing Method, Constructor, and Field on top of MethodHandles'
+  - Distinguishing internal reflection implementation changes from preserved public APIs
+  - Comparing direct calls, Method.invoke(), and MethodHandle on types, access, and errors
+  - Separating metadata lookup, access checks, adapter creation, and target execution costs
+  - How storing Method, Constructor, or Field affects JIT inlining and optimization
+  - Members in static final fields and limits of generalizing micro-results to whole apps
+  - Caching metadata by Class and signature to avoid repeated lookups on hot paths
+  - ClassValue and class-loader lifecycles when designing library reflection caches
+  - Benchmarking monomorphic single targets vs. polymorphic targets to mirror real apps
+  - Warm-up, multiple JVM forks, dead-code elimination, and constant folding
+  - Separating cold start, steady state, allocation, and latency measurements
+  - Recording JDK version, JVM flags, hardware, and inputs for reproducible benchmarks
+  - 'Practice: evaluating caching and choosing reflection vs. MethodHandle with evidence'
+- level1: MethodHandles
+  level2:
+  - MethodHandle as a typed executable reference and its link to Java 18 reflection
+  - 'MethodType.methodType(): declaring return types and ordered parameter types'
+  - 'MethodHandle.type(): inspecting runtime descriptors before calling or adapting'
+  - MethodHandles.lookup() and findStatic() for static methods with exact signatures
+  - 'findVirtual(): receiver as first parameter with virtual dispatch preserved'
+  - 'findConstructor(): void return type in lookup vs. instance type on the returned handle'
+  - findGetter(), findSetter(), findStaticGetter(), and findStaticSetter() for field access
+  - 'invokeExact(): why call-site descriptors must match MethodType identically'
+  - How static argument types and return casts determine invokeExact() descriptors
+  - 'Primitives, wrappers, and Object: distinct descriptors despite matching values'
+  - 'Ignoring return values or using var: spotting WrongMethodTypeException at call sites'
+  - Null arguments with static target types and null receiver handling
+  - 'invoke(): automatic conversions via asType rules when call-site types differ'
+  - 'asType(): explicit adapters for reference casts, boxing, unboxing, and widening'
+  - WrongMethodTypeException, ClassCastException, and NullPointerException distinctions
+  - 'invokeWithArguments(): dynamic argument arrays, boxing, and adaptation costs'
+  - Direct exception propagation from target methods vs. InvocationTargetException
+  - Why immutable MethodHandles do not automatically make receivers or shared data thread-safe
+  - 'Practice: call matrix across static, virtual, constructor, and field handles'
+- level1: Lookup Privileges and Adapters
+  level2:
+  - 'Lookup as an access capability: lookupClass(), lookupModes(), and check timing'
+  - 'publicLookup() vs. lookup() in libraries: how the caller class bounds privileges'
+  - 'Lookup.in() and dropLookupMode(): narrowing context or access modes'
+  - 'privateLookupIn(): readability, opens, and original Lookup rights across modules'
+  - 'unreflect() and unreflectConstructor(): converting reflection metadata to handles'
+  - 'unreflectGetter() and unreflectSetter(): access checks and final field limits'
+  - 'findSpecial() and unreflectSpecial(): non-virtual special invocations'
+  - 'IllegalAccessException vs. NoSuchMethodException: access, signature, or missing member'
+  - Bounding sharing of created handles and privileged Lookup instances in libraries
+  - 'bindTo() and insertArguments(): fixing receivers or arguments by index and type'
+  - 'dropArguments() and permuteArguments(): reshaping signatures with MethodType checks'
+  - 'filterArguments() and filterReturnValue(): attaching input and output transforms'
+  - 'guardWithTest(): conditional branching and type compatibility across branches'
+  - 'asSpreader(): unpacking an array argument into individual handle parameters'
+  - 'asCollector(): collecting trailing arguments into an array and checking arity'
+  - 'asVarargsCollector() and asFixedArity(): explicit control over varargs behavior'
+  - Checking handle.type() after each adapter step to isolate descriptor mismatches
+  - Caching handles and adapters by Class, signature, access rights, and ClassLoader
+  - 'Practice: small dynamic invoker with public APIs, bound receivers, and adapters'
+  - Comparing an identical edge case across reflection, invokeExact, and adapted handles
+- level1: Comprehensive Practice
+  level2:
+  - Building a UTF-8 fixture suite with Vietnamese, emojis, bad bytes, and round-trip checks
+  - Serving fixtures and Javadocs over loopback via SimpleFileServer with dynamic port and logs
+  - Writing snippets for success and exception API paths and verifying via compile and tests
+  - Integrating a resolver provider mapping test hostnames to fixtures in an isolated JVM
+  - Verifying hostname, resolved address, and HTTP payload step by step across components
+  - Creating paired named-module fixtures to compare reflection and privateLookupIn() rights
+  - Comparing an operation via direct call, Method.invoke(), and MethodHandle on identical data
+  - Running a verification matrix across chosen modern JDKs and documenting version behavior
+  - Standardizing reports with environment, config, inputs, expectations, outcomes, and byte/error proof
+  - Completing a sample app with deterministic cleanup, tested docs, and reproducible criteria

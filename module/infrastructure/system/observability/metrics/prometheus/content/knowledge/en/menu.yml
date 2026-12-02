@@ -1,0 +1,435 @@
+menu:
+- level1: Overview
+  level2:
+  - What Prometheus Is and What Monitoring Problems It Solves
+  - Role of Metrics in System Observability
+  - Metrics, Logs, and Traces vs. Prometheus Scope
+  - HTTP Pull Collection Model and Push Use Cases
+  - 'Prometheus Ecosystem: Exporters, Alertmanager, and Grafana'
+  - When Prometheus Fits and Its Limits for Event or Billing Data
+  - Prerequisites and Learning Path from Collection to Operations
+- level1: Architecture
+  level2:
+  - Data Flow from Applications to Scraper, TSDB, and Queries
+  - Roles of Targets, Jobs, Instances, and Service Discovery
+  - Relationship Between Scrape Interval, Rule Evaluation, and Queries
+  - Direct Instrumentation vs. Exporter Collection
+  - Separation of Concerns Across Prometheus Server, Alertmanager, and Dashboards
+  - Local Per-Server Storage and Its Impact on Redundancy Design
+  - Server Mode, Agent Mode, and Remote Storage Systems
+  - Tracing a Measurement from Generation to Chart Display
+- level1: Data Model
+  level2:
+  - Time Series Identity by Metric Name and Label Set
+  - Samples as Timestamp and Value Pairs
+  - Role of the __name__ Label and Metric Names
+  - How Adding, Dropping, or Changing Labels Alters Series Identity
+  - Float Samples vs. Native Histogram Samples
+  - NaN, +Inf, and -Inf Values in Data and Query Results
+  - How job and instance Labels Are Assigned During Scraping
+  - Sparse Data, Missing Series, and Zero Values
+  - Stale Series and Staleness Marking
+  - Naming Rules, Unicode Support, and Format Compatibility
+- level1: Metric Types
+  level2:
+  - 'Counter: Cumulative Values and Process Restart Resets'
+  - 'Gauge: Up-and-Down Values Reflecting Current State'
+  - 'Classic Histogram: Cumulative Buckets, Sum, and Observation Count'
+  - 'Summary: Client-Side Quantiles, Sum, and Observation Count'
+  - 'Native Histogram: Distributions in a Single Structured Sample'
+  - Choosing a Metric Type Based on the Question to Answer
+  - Counter and Gauge Semantics vs. PromQL Data Types
+  - 'Accuracy, Cost, and Aggregation Trade-Offs: Histogram vs. Summary'
+  - Spotting Metric Type Misuse for Requests, Queues, and Latency
+- level1: Metric Design
+  level2:
+  - Naming with Base Units and Type-Appropriate Suffixes
+  - Choosing Bounded-Cardinality Labels for Dimensions
+  - Estimating Series Count from Label Combinations
+  - Risks of Using user_id, request_id, or Unnormalized URLs as Labels
+  - Active Series vs. Series Churn Rate
+  - Standardizing Service, Environment, Region, and Owner Labels
+  - Keeping Metric Names and Labels Consistent Across Releases
+  - Zero-Initializing Series and Handling Unobserved Metrics
+  - Avoiding Sensitive Data in Labels and Metric Metadata
+  - Setting Series Budgets and Cost Reviews Before Adding Metrics
+- level1: Installation
+  level2:
+  - Selecting a Prometheus Version and Checking Tool Compatibility
+  - Running Prometheus from Binary with Minimal Configuration
+  - Managing the Process with systemd and a Service Account
+  - Running in Docker with Mounted Config and Data Volumes
+  - Docker Compose Setup for Prometheus, Apps, and Exporters
+  - Host Networking, Container Networking, and Localhost Resolution
+  - Verifying the UI, Readiness, and Initial Self-Scrape
+  - Organizing Config, Rules, and Data Directories for Test Environments
+- level1: Configuration
+  level2:
+  - Layout of prometheus.yml and Core Configuration Blocks
+  - Startup Flags vs. Reloadable Configuration
+  - Global Settings and Per-Job Overrides
+  - Relationship Between scrape_interval, scrape_timeout, and evaluation_interval
+  - Configuring scrape_configs, rule_files, and Alertmanager Targets
+  - Scope of external_labels for External Systems
+  - Credential Files, Certificates, and Referenced Config Paths
+  - Validating Configuration with promtool Before Applying
+  - Reloading via SIGHUP or HTTP Lifecycle Endpoint
+  - Verifying Active Configuration and Invalid-Reload Behavior
+- level1: Scraping
+  level2:
+  - Scrape Lifecycle from HTTP Request to Sample Ingestion
+  - Configuring Targets, scheme, metrics_path, and Query Parameters
+  - Prometheus Text Format, OpenMetrics, and Content Negotiation
+  - HELP and TYPE Metadata and Exposition Format Rules
+  - Target Labels, Prometheus-Added Labels, and honor_labels
+  - Target Timestamps and the honor_timestamps Option
+  - Reading up, scrape_duration_seconds, and Sample Counts
+  - Sample, Label, and Body Size Limits and Exceeded Behavior
+  - Timeouts, HTTP Errors, Malformed Payloads, and Failed Scrapes
+  - Per-Instance Scraping and Risks of Load-Balancing Metric Endpoints
+  - Configuring Native Histogram Scraping by Version and Target Support
+- level1: Service Discovery
+  level2:
+  - Static Targets and Extra Labels in static_configs
+  - File-Based Discovery for Updating Targets Without Editing Main Config
+  - DNS Service Discovery and Handling Record Changes
+  - HTTP Service Discovery and Target Payload Contract
+  - Kubernetes Discovery by Pod, Service, or EndpointSlice
+  - Discovery Metadata Labels and When They Apply
+  - Filtering Targets by Environment, Namespace, or Service Labels
+  - Discovered Targets vs. Dropped Targets vs. Active Targets
+  - Diagnosing Duplicate or Missing Targets After Infrastructure Changes
+- level1: Relabeling
+  level2:
+  - What Relabeling Is and When Each Stage Runs
+  - relabel_configs vs. metric_relabel_configs vs. write_relabel_configs
+  - source_labels, separator, regex, replacement, and target_label
+  - Keeping or Dropping Targets with keep and drop
+  - Modifying Labels with replace and Promoting Metadata
+  - labelmap, labelkeep, and labeldrop for Label Management
+  - Using hashmod to Shard Targets Across Scrapers
+  - 'Internal Labels: __address__, __scheme__, __metrics_path__, and __param_'
+  - Pre-Scrape Target Filtering vs. Post-Scrape Sample Dropping
+  - Series Collision Risk When Dropping Labels and Verification
+- level1: Exporters
+  level2:
+  - What an Exporter Is and When to Use One Instead of Direct Instrumentation
+  - Node Exporter for OS and Host Resources
+  - cAdvisor for Container Metrics and Runtime Visibility Limits
+  - Blackbox Exporter for External Probing
+  - Multi-Target Exporter Pattern and Passing the target Parameter
+  - JMX Exporter for JVM Apps Without a Prometheus Endpoint
+  - Database and Middleware Exporters with Least-Privilege Access
+  - Textfile Collector for Local Batch Job Metrics
+  - Pushgateway for Ephemeral Jobs and Cleanup Responsibilities
+  - Evaluating Exporter Reliability, Scrape Cost, and Metric Semantics
+- level1: Java and Spring Boot
+  level2:
+  - Roles of Prometheus Java Client, Micrometer, and Spring Boot Actuator
+  - Choosing a Compatible Registry and Managing Dependencies with BOM
+  - Exposing /actuator/prometheus and Securing Access
+  - Configuring Prometheus Targets per Spring Boot Instance
+  - Mapping Micrometer Metric Names and Tags to Prometheus Format
+  - Reading JVM, Memory, GC, Thread, and Process Metrics
+  - Reading HTTP, Database Connection Pool, and Thread Pool Metrics
+  - Adding Scoped Custom Counters, Gauges, and Timers
+  - Normalizing URI Labels to Prevent Cardinality Explosion
+  - Publishing Latency Buckets and Inspecting Actual Histogram Data
+  - Validating App Metrics Against Load Tests and PromQL Queries
+- level1: PromQL Basics
+  level2:
+  - PromQL Expression Structure and Subexpression Evaluation
+  - Scalar, String, Instant Vector, and Range Vector Types
+  - Selecting Metrics by Name and Filtering by Labels
+  - 'Label Matchers: Equal, Not-Equal, Regex, and Negative Regex'
+  - Combining Label Matchers and Matching Multiple Values
+  - Missing Labels, Empty Values, and Valid Selector Constraints
+  - Arithmetic Operators Between Scalars and Vectors
+  - Comparison Filtering vs. the bool Modifier
+  - Operator Precedence, Parentheses, and Reading Complex Expressions
+  - Empty Vectors vs. Zero Values vs. NaN Results
+- level1: Query Timing
+  level2:
+  - Instant Queries vs. Range Queries in the UI and HTTP API
+  - Range Queries vs. Range Vector Selectors in PromQL
+  - Time Windows, Evaluation Timestamps, and Window Boundary Rules
+  - Query step and Repeated Evaluation Timestamps
+  - Lookback Delta and Nearest-Sample Selection for Instant Vectors
+  - Staleness Behavior When Targets Disappear or Stop Reporting
+  - Using offset and the @ Modifier to Compare Across Time
+  - 'Subqueries: Outer Window, Inner Resolution, and Execution Cost'
+  - Scrape Interval, Function Windows, and Chart Resolution
+  - Late Samples, Clock Skew, and Gaps Affecting Query Results
+- level1: PromQL Functions
+  level2:
+  - rate for Per-Second Counter Increase and Reset Handling
+  - irate vs. rate for Spiky or Rapidly Changing Data
+  - increase and Its Relationship to Per-Second Rate
+  - resets and changes for Tracking Counter Resets and Value Changes
+  - delta, idelta, and deriv for Gauge Series
+  - over_time Functions for Per-Series Temporal Aggregation
+  - absent and absent_over_time for Detecting Missing Data
+  - label_replace and label_join for Transforming Query Labels
+  - timestamp, time, and Time Functions for Data Freshness
+  - Clamping, Rounding, and Forecasting Functions
+  - Checking Input Types and Warnings When Mixing Floats and Histograms
+- level1: Aggregations
+  level2:
+  - Aggregating Series with sum, avg, min, and max
+  - Controlling Output Labels with by and without
+  - count, count_values, and group for Series Distribution
+  - topk, bottomk, and Time-Varying Ranking Limits
+  - quantile Across Instant Samples vs. Latency Quantiles
+  - Standard Deviation and Variance in Analysis
+  - Applying rate Before Aggregating Independently Resetting Counters
+  - Computing Ratios from Aggregated Numerators and Denominators
+  - Across-Series vs. Over-Time vs. Combined Aggregations
+- level1: Vector Matching
+  level2:
+  - Default Matching Rules Between Two Instant Vectors
+  - Selecting Matching Labels with on and ignoring
+  - One-to-One Matching and Key Uniqueness
+  - group_left and group_right for Many-to-One and One-to-Many Matching
+  - Enriching Query Results with Labels from Info Metrics
+  - Causes of Many-to-Many Errors and Pre-Match Label Checks
+  - Set Operations with and, or, and unless
+  - Unmatched Series, Zero Denominators, and Dropped Results
+  - Impact of Binary Operators on Metric Names and Output Labels
+  - Step-by-Step Vector Matching vs. SQL Joins
+- level1: Distribution Queries
+  level2:
+  - Reading _bucket, le, _count, and _sum in Classic Histograms
+  - Computing Observation Rate and Average Latency Over a Window
+  - Using histogram_quantile for p50, p95, and p99
+  - Preserving the le Label When Aggregating Classic Histograms
+  - Quantile Accuracy, Bucket Boundaries, and Tail Latency
+  - Calculating Threshold Compliance Ratios from Histograms
+  - Why Pre-Computed Summary Quantiles Cannot Be Aggregated
+  - Querying Native Histograms with Compatible Functions and Operators
+  - Bucket Compatibility, Mixed Samples, and Dropped-Series Warnings
+  - Comparing Classic and Native Histograms Under the Same Load
+  - Linking Exemplars to Distributed Traces
+- level1: Operational Queries
+  level2:
+  - Request Rate by Service, Route, and Method
+  - Error Ratio Handling Services with Zero Traffic
+  - Latency and Threshold Compliance per Traffic Segment
+  - Resource Utilization, Saturation, and Errors (USE)
+  - Calculating CPU Utilization from Cumulative OS CPU Time
+  - Analyzing JVM Memory, GC Activity, and Thread Pool Pressure
+  - Monitoring Queues, Connections, and Backlog Drain
+  - Building Availability and Latency SLIs from Metrics
+  - Reading Error Budget Burn and Inference Limits from Metrics
+  - Validating Units, Labels, Windows, and Ground Truth per Query
+- level1: Recording Rules
+  level2:
+  - What Recording Rules Are and When to Precompute
+  - Rule Group Structure and Derived Series Expressions
+  - Naming Conventions and Preserving Downstream Labels
+  - Evaluation Interval, Rule Ordering, and Chained Dependencies
+  - Periodic Precomputation vs. Direct Raw Queries
+  - Extra Storage Series Cost vs. Query Cost Trade-Offs
+  - Validating Rules with promtool and Sample Data
+  - Updating Rules, Historical Gaps, and Query Migration Plans
+- level1: Alerting Rules
+  level2:
+  - PromQL Expressions, Alerting Rules, and Alertmanager
+  - Structure of alert, expr, for, labels, and annotations
+  - Inactive, Pending, and Firing States and Resolution
+  - Controlling Flapping Alerts with for and keep_firing_for
+  - One Alert Instance per Result Label Set
+  - Setting severity, team, and Actionable Runbook Links
+  - Templating Annotations with Labels and Expression Values
+  - Missing-Data Alerts vs. Threshold Alerts
+  - Configuring Alertmanager Delivery and End-to-End Testing
+  - Boundary with Alertmanager Routing, Grouping, and Silencing
+- level1: HTTP API
+  level2:
+  - HTTP API v1 Contract and Success or Error Envelopes
+  - Instant Queries via /api/v1/query with Evaluation Time
+  - Range Queries via /api/v1/query_range with start, end, and step
+  - Querying Labels, Label Values, and Series Metadata
+  - Inspecting Targets, Service Discovery, Rules, and Alerts
+  - Inspecting TSDB Stats, Runtime Config, and Build Info
+  - Handling Warnings, Infos, Sample Limits, and Query Timeouts
+  - Sending Special-Character Queries via GET or Form-Encoded POST
+  - Checking /-/healthy, /-/ready, and Lifecycle Endpoints
+  - 'Admin Snapshot and Delete APIs: Flags, Scope, and Impact'
+- level1: Grafana
+  level2:
+  - Connecting the Prometheus Data Source and Testing Connectivity
+  - Choosing Instant vs. Range Queries for Tables and Panels
+  - Rate Intervals, Query Step, and Grafana Time Variables
+  - Dashboard Variables for Service, Environment, and Instance
+  - Units, Legends, and Visualizing Missing Data
+  - Dashboards for Traffic, Errors, Latency, and Resource Usage
+  - Grafana-Managed Alerts vs. Prometheus Alerting Rules
+  - Verifying Panel Data Against Raw PromQL at Matching Timestamps
+- level1: TSDB
+  level2:
+  - How the Local TSDB Stores Samples, Labels, and Indexes
+  - Head Block, Chunks, WAL, and Sample Ingestion
+  - WAL Replay and Recovery After Restart
+  - On-Disk Blocks, Metadata, and Series Index
+  - Block Compression and Background Compaction
+  - Time-Based and Size-Based Retention Policies
+  - Tombstones vs. Actual Disk Space Reclamation
+  - Out-of-Order Ingestion and Configured Time Windows
+  - Capacity Estimation and Headroom for WAL and Compaction
+  - Snapshots, Backups, and Restore Testing
+  - Local Disk Limits, Shared Filesystems, and Single-Writer Constraints
+- level1: Performance
+  level2:
+  - Separating Scrape, Ingestion, Rule Evaluation, and Query Load
+  - Active Series, Samples per Second, and Memory Consumption
+  - Label Churn Rate and New-Series Creation Cost
+  - Choosing Scrape Intervals by Need and Resource Budget
+  - Reducing Volume at Instrumentation, Target Filtering, or Sample Drop
+  - Cost of Long Windows, Broad Matchers, and Nested Subqueries
+  - Query Timeouts, Sample Limits, and Concurrency Caps
+  - Using Recording Rules to Offload Repeated Computation
+  - Reading the Query Log and Benchmarking Before and After
+  - Planning CPU, RAM, IOPS, Network, and Sharding Thresholds
+- level1: Remote Storage
+  level2:
+  - Roles of remote_write and remote_read Alongside Local TSDB
+  - Configuring remote_write Targets, external_labels, and Auth
+  - WAL Reader, Queues, Shards, and Batch Sending
+  - Filtering Outbound Samples with write_relabel_configs
+  - Tuning Shard Counts, Batch Sizes, and Queue Capacity
+  - Retries, Backpressure, and Recovery Limits During Outages
+  - Monitoring Send Lag, Pending Samples, and Failed Writes
+  - Remote Write Protocol, Native Histogram, and Metadata Compatibility
+  - Remote Write Receiver Mode and Usage Constraints
+  - Sample Fetching with remote_read vs. Remote Query Pushdown
+  - remote_write vs. Full Backups or Active-Active Sync
+  - Evaluating Receiver Querying, Retention, and Deduplication
+- level1: Agent Mode
+  level2:
+  - What Agent Mode Is and Collect-and-Forward Use Cases
+  - Components Retained vs. Removed Compared to Server Mode
+  - Version-Specific Startup Flags and Verifying Active Mode
+  - Configuring Scraping, Service Discovery, and remote_write in Agent Mode
+  - WAL Buffering, Retention Window, and Extended-Outage Limits
+  - Monitoring Agent Resources, Queued Data, and Restart Resume
+  - Choosing Server vs. Agent Mode by Query, Rule, and Edge Needs
+- level1: Federation
+  level2:
+  - What Federation Is and What Data It Scrapes from Source Servers
+  - The /federate Endpoint and match[] Selectors
+  - honor_labels and Preserving Source Series Identity
+  - Hierarchical Federation for Cross-Region Aggregation
+  - Cross-Service Federation for Shared Monitoring Context
+  - Selecting Recording Rule Outputs to Limit Federated Volume
+  - History, Scrape Alignment, and Latency Limits Across Tiers
+  - Federation vs. remote_write, remote_read, and TSDB Replication
+- level1: HA and Scaling
+  level2:
+  - Scrape Redundancy and Query Continuity Goals
+  - Running Paired Prometheus Servers Scraping the Same Targets
+  - Cluster and Replica Identifiers in external_labels
+  - Deduplication at the Query Layer or Remote Receiver
+  - Preventing Duplicate Alerts Across Replicas in Alertmanager
+  - Replication for Redundancy vs. Sharding for Scale
+  - Sharding by Job, Zone, or hashmod and Query Implications
+  - Thanos, Mimir, and Compatible Long-Term Storage Architectures
+  - Failure Domains, Partial Data, and Degraded Query Behavior
+  - Testing Failover Without Treating Local TSDB as a Distributed DB
+- level1: Kubernetes
+  level2:
+  - Deploying Prometheus with Persistent Storage in Kubernetes
+  - Prometheus Operator and the Prometheus Custom Resource
+  - ServiceMonitor, PodMonitor, and Label Selectors
+  - Namespace Selectors and Target Discovery Scope
+  - Endpoint Ports, Metric Paths, and Workload Scrape Auth
+  - RBAC Permissions for Service Discovery
+  - Managing Recording and Alerting Rules with PrometheusRule
+  - kubelet vs. cAdvisor vs. kube-state-metrics
+  - Resource Limits, Readiness, Storage, and Replica Placement
+  - Inspecting Operator-Generated Config When Targets or Rules Are Missing
+- level1: OpenTelemetry
+  level2:
+  - Boundary Between Prometheus Scraping and OpenTelemetry Metrics
+  - Using the OTel Collector to Expose or Forward Metrics
+  - Prometheus OTLP Ingestion and Version Configuration
+  - Mapping Metric Names, Units, and Resource Attributes to Labels
+  - Cumulative vs. Delta Temporality Compatibility
+  - Histogram Mapping and Component Support Checks
+  - Avoiding Double Collection Across Overlapping Pipelines
+  - Verifying Series Identity, Values, and Exemplars End-to-End
+- level1: Security
+  level2:
+  - Prometheus Trust Model and Query Access Scope
+  - Securing the UI and API with TLS, Auth, or a Reverse Proxy
+  - Client TLS and Authentication for Target Scraping
+  - Credentials for Service Discovery, remote_write, and remote_read
+  - Managing Secret Files, Certificates, and Credential Rotation
+  - Network Restrictions for Metric Endpoints, Exporters, and Ingestion
+  - Controlling Config Changes, Admin APIs, and Lifecycle APIs
+  - Preventing Sensitive Data Leaks in Labels, Queries, and Logs
+  - Protecting Resources Against Expensive Queries and Oversized Scrapes
+  - Separating Environments and Tenants for Data Isolation
+- level1: Self-Monitoring
+  level2:
+  - Self-Scraping Prometheus and Recognizing Circular Dependencies
+  - Tracking Scrape Success, Duration, and Sample Counts
+  - Tracking Head Series, Ingestion Rate, and TSDB Resources
+  - Tracking WAL, Compaction, and Disk Write Health
+  - Tracking Rule Evaluation Latency, Errors, and Missed Runs
+  - Tracking Query Duration, Concurrency, and Canceled Queries
+  - Tracking remote_write Queues, Lag, and Receiver Errors
+  - Tracking Config Reload Status and Running Version
+  - Designing a Monitoring Stack Health Dashboard
+  - End-to-End Alert Pipeline Testing with Watchdogs
+- level1: Testing
+  level2:
+  - Crafting Minimal Input Datasets with Hand-Verifiable Results
+  - Validating Config and Rule Files with promtool
+  - Linting Metric Exposition for Inconsistent Labels or Types
+  - Writing Rule Unit Tests with Deterministic Input Series
+  - Testing PromQL Expressions for Expected Labels and Values
+  - Testing Counter Resets, Missing Samples, and Staleness
+  - Testing Vector Matching with Duplicate Keys or Missing Sides
+  - Testing Histograms, Quantile Error Bounds, and Multi-Instance Sums
+  - Testing Alert Transitions Across Pending, Firing, and Resolved
+  - Integration Testing from App to Query, Dashboard, and Alertmanager
+  - Integrating promtool Checks into CI with Audit Evidence
+- level1: Troubleshooting
+  level2:
+  - Missing Targets from Discovery Failures or Relabel Drops
+  - Targets Showing DOWN Due to Network, Auth, Path, or Timeouts
+  - Missing Metrics from Uninitialized Series, Typos, or Metric Relabel Drops
+  - Format, Content-Type, and Negotiation Errors During Scraping
+  - Duplicate Timestamps, Out-of-Order Samples, and Label Collisions
+  - Empty Query Results from Window, Lookback, or Label Mismatches
+  - Vector Match Errors, Dropped Labels, and Broken Ratios
+  - Counter Resets, Too-Short Rate Windows, and Unexplained Spikes
+  - Memory Spikes from High Cardinality or Label Churn
+  - Full Disks, Slow Compaction, and Long Restart Recovery
+  - 'remote_write Backlogs: Sender vs. Receiver Fault Isolation'
+  - Unloaded Rules, Slow Evaluations, and Alerts Stuck Before Firing
+  - Dashboard vs. Raw Query Discrepancies from Step, Alignment, or Transforms
+- level1: Change Management
+  level2:
+  - Managing Configs, Rules, and Dashboards in Git
+  - Separating Environment Values and Secrets from Shared Templates
+  - Impact Analysis for Renaming Metrics, Labels, or Scrape Intervals
+  - Validating Configs, Testing Rules, and Rolling Out Incrementally
+  - Reloading and Verifying Configuration per Server or Replica
+  - Version Upgrades and Reviewing PromQL, Format, and Flag Changes
+  - Migrating Histograms or Client Libraries with Side-by-Side Validation
+  - Pre-Change Storage Backups and Rollback Plans
+  - Post-Deployment Verification with Reference Queries and Runbooks
+- level1: Hands-On Capstone
+  level2:
+  - Spin Up Prometheus, Spring Boot, Node Exporter, Grafana, and Alertmanager
+  - Scrape Multiple App Instances with Consistent Service and Env Labels
+  - Generate Load to Measure Traffic, Error Rate, and Latency Distributions
+  - Write Queries from Selectors to Aggregations and Label Enrichment
+  - Design Histograms and Verify Threshold Compliance Ratios
+  - Create Recording and Alerting Rules Tested with promtool
+  - Simulate Target Outages, App Restarts, and Missing Data
+  - Detect and Fix High-Cardinality Label Designs
+  - Test remote_write or Agent Mode Under Controlled Outages
+  - Run Two Replicas and Verify Data and Alerts During Node Loss
+  - Finalize Dashboards, Backup Procedures, and Diagnostic Runbooks

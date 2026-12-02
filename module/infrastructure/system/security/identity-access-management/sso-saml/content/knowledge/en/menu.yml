@@ -1,0 +1,329 @@
+menu:
+- level1: 1. SSO Overview
+  level2:
+  - 1.1. What Single Sign-On (SSO) Is and What Problems It Solves
+  - 1.2. Distinguishing Authentication, Authorization, and Account Management
+  - 1.3. Login Sessions at the Identity Provider and Across Individual Applications
+  - 1.4. Centralized Login, Identity Federation, and Single Sign-On
+  - 1.5. SSO Within an Organization, Across Partners, and in Multi-Tenant Applications
+  - 1.6. Benefits, Blast Radius, and Dependency on the Identity System
+  - 1.7. Role of SAML 2.0 in the SSO Landscape
+  - 1.8. Roadmap from Trust Models to Protocol Mechanics, Security, and Operations
+- level1: 2. Identity and Trust
+  level2:
+  - 2.1. Identity Provider (IdP) and Service Provider (SP)
+  - 2.2. Principals, Browsers, Applications, and Administrative Domains
+  - 2.3. Trust Relationships Between IdP and SP
+  - 2.4. Local Identity vs. Federated Identity
+  - 2.5. Stable Identifiers, Attributes, and Claims Used for Authorization
+  - 2.6. Browser-Mediated Message Flows and Trust Boundaries
+  - 2.7. Distinguishing Trust in the Issuer from Trust in the User
+  - 2.8. Boundary Between Authentication Proof and Authorization Decisions
+  - 2.9. Threat Model When an IdP, SP, or User Device Is Compromised
+- level1: 3. Protocol Landscape
+  level2:
+  - 3.1. SSO with SAML, OpenID Connect, and Domain Authentication Mechanisms
+  - 3.2. Distinguishing SAML Assertions, ID Tokens, and Access Tokens
+  - 3.3. Role of OAuth in Delegation and Its Relationship to OIDC
+  - 3.4. When to Choose SAML for Web Applications and Enterprise Integrations
+  - 3.5. Limitations of SAML for Mobile Apps, SPAs, and APIs
+  - 3.6. SSO Behind Reverse Proxies and Risks of Blindly Trusting Identity Headers
+  - 3.7. Identity Federation vs. Account Provisioning with SCIM
+  - 3.8. Protocol Selection Criteria by Platform, Partner, and Operational Needs
+- level1: 4. SAML 2.0 Architecture
+  level2:
+  - 4.1. How Assertions, Protocols, Bindings, Profiles, and Metadata Fit Together
+  - 4.2. XML Namespaces and Core Message Components
+  - 4.3. Web Browser SSO Profile and Login Flow Scope
+  - 4.4. SP-Initiated and IdP-Initiated Flows
+  - 4.5. Browser Front-Channel Transport vs. Direct Server-to-Server Back-Channel Exchange
+  - 4.6. Entity IDs, Endpoints, and Their Relationships
+  - 4.7. Assertion Consumer Service (ACS) and Response Reception Endpoints
+  - 4.8. Single Sign-On Service and Single Logout Service
+  - 4.9. Security Assumptions of the Bearer Assertion Model
+  - 4.10. Verification Checkpoints Before Establishing an Application Session
+- level1: 5. Metadata and Configuration
+  level2:
+  - 5.1. EntityDescriptor and the Role of Entity ID
+  - 5.2. IDPSSODescriptor, SPSSODescriptor, and Published Capabilities
+  - 5.3. Endpoints, Bindings, Locations, and ACS Selection
+  - 5.4. KeyDescriptor for Signing and Encryption
+  - 5.5. NameIDFormat, Attribute Services, and Integration Requirements
+  - 5.6. Static Metadata, Dynamic Fetching, and Establishing Sources of Trust
+  - 5.7. Metadata Signatures, Expiration, Caching, and Preventing Stale Metadata
+  - 5.8. Distinguishing SAML Signing/Encryption Certificates from TLS Certificates
+  - 5.9. Managing Per-Environment Configuration and Avoiding Partner Mix-Ups
+  - 5.10. Approving Changes to Partner Metadata, Endpoints, and Keys
+- level1: 6. Authentication Requests
+  level2:
+  - 6.1. AuthnRequest Structure and Request Identification Fields
+  - 6.2. ID, Version, IssueInstant, Issuer, and Destination
+  - 6.3. AssertionConsumerServiceURL, ACS Index, and Receiver Endpoint Control
+  - 6.4. ProtocolBinding and Requesting the Response Delivery Method
+  - 6.5. ForceAuthn, IsPassive, and Semantic Limits of Each Flag
+  - 6.6. NameIDPolicy and Requested Identity Formats
+  - 6.7. RequestedAuthnContext and Expressing Desired Authentication Assurance
+  - 6.8. Subject, Scoping, and Advanced Request Options
+  - 6.9. Signing Authentication Requests and IdP Acceptance Policies
+  - 6.10. Storing Pending Request State to Correlate Responses
+- level1: 7. Assertions and Responses
+  level2:
+  - 7.1. Response, Status, and Distinguishing Success from Protocol Errors
+  - 7.2. Issuer, ID, IssueInstant, and Binding to AuthnRequest
+  - 7.3. Subject, NameID, and SubjectConfirmation
+  - '7.4. Bearer SubjectConfirmationData: Recipient, InResponseTo, and Expiration'
+  - '7.5. Conditions: NotBefore, NotOnOrAfter, and Time Constraints'
+  - 7.6. AudienceRestriction and Intended Assertion Consumers
+  - '7.7. AuthnStatement: Authentication Instant, SessionIndex, and AuthnContext'
+  - 7.8. AttributeStatement and Attribute Name, Type, and Value Structures
+  - 7.9. AuthzDecisionStatement and Its Intended Design Scope
+  - 7.10. Multiple Assertions, Encrypted Assertions, and Valid Element Selection Policies
+  - 7.11. Distinguishing Response-Level Data from Assertion-Verified Claims
+- level1: 8. Bindings and Message Encoding
+  level2:
+  - 8.1. HTTP Redirect Binding and Query-String Messages
+  - 8.2. HTTP POST Binding and Browser Form Forwarding
+  - 8.3. Compression, Base64, URL Encoding, and Binding-Specific Processing Order
+  - 8.4. HTTP Artifact Binding and Reference-Based Message Exchange
+  - 8.5. ArtifactResolve, ArtifactResponse, and Direct Resolution Channels
+  - 8.6. SOAP Binding and Its Role in Server-to-Server Exchanges
+  - 8.7. Redirect Binding Signatures vs. XML Signatures
+  - 8.8. URL Length Limits, Intermediary Proxies, and Interoperability
+  - 8.9. RelayState and Application Redirect State Handling
+  - 8.10. Selecting Bindings Based on Partner Support and Security Requirements
+- level1: 9. SP-Initiated Login
+  level2:
+  - 9.1. User Accesses a Protected Resource Without an Application Session
+  - 9.2. SP Generates Request, Stores Pending State, and Redirects to IdP
+  - 9.3. IdP Identifies the User and Evaluates Authentication Policies
+  - 9.4. Reusing an Existing IdP Session vs. Requiring Fresh Authentication
+  - 9.5. IdP Issues Response and Forwards Browser to ACS
+  - 9.6. SP Validates Message, Assertion, and Pending Request State
+  - 9.7. Mapping Federated Identity to a Local Account
+  - 9.8. Creating the Application Session and Redirecting to Authorized Resources
+  - 9.9. Handling Multiple Tabs, Concurrent Requests, and Expired Requests
+  - 9.10. Analyzing Flows When the User Already Holds a Partial System Session
+- level1: 10. IdP-Initiated Login
+  level2:
+  - 10.1. IdP Application Portals and Unsolicited Responses Without an SP Request
+  - 10.2. Differences in Pending Request State and InResponseTo Validation
+  - 10.3. Conditions for Permitting or Rejecting Unsolicited Responses
+  - 10.4. Selecting SP, ACS, and Destination from Trusted Configuration
+  - 10.5. RelayState and Restricting Post-Login Redirect Targets
+  - 10.6. Account Confusion Risks and Login CSRF
+  - 10.7. Prompting for User Confirmation or Switching to SP-Initiated Flows When Needed
+  - 10.8. Handling Unprovisioned Identities and Multi-Tenant Applications
+  - 10.9. Dedicated Security Test Cases for IdP-Initiated Flows
+- level1: 11. Mandatory Verification
+  level2:
+  - 11.1. Identifying the Correct Partner, Configuration, and Protocol Version
+  - 11.2. Checking Response Status Before Consuming Identity Data
+  - 11.3. Verifying Issuer and Signing Keys Belong to Configured Trust Roots
+  - 11.4. Verifying Signatures Directly on the Exact Element Used by the Application
+  - 11.5. Distinguishing and Validating Destination, Recipient, and Audience
+  - 11.6. Matching InResponseTo Against Pending Requests According to Allowed Flows
+  - 11.7. Validating SubjectConfirmation and Bearer Conditions
+  - 11.8. Checking Validity Windows, Clock Skew, and Maximum Message Age Policies
+  - 11.9. Blocking Replay of Response IDs and Assertion IDs per Policy
+  - 11.10. Establishing a Session Only After All Required Checks Succeed
+  - 11.11. Rejecting Missing, Conflicting, Unexpected, or Unverifiable Data
+- level1: 12. XML Signatures
+  level2:
+  - 12.1. Origin Authentication and Integrity Protection Goals of Signatures
+  - 12.2. SignedInfo, Reference, DigestValue, and SignatureValue
+  - 12.3. Canonicalization, Transforms, and XML Representation Differences
+  - 12.4. Signatures on the Response, the Assertion, or Both
+  - 12.5. Determining Exactly What Was Signed Instead of Merely Checking Signature Validity
+  - 12.6. Restricting Accepted Signing Algorithms, Hash Functions, and Transforms
+  - 12.7. Resolving Trusted Keys Without Blindly Trusting KeyInfo
+  - 12.8. Handling Multiple Signatures, Multiple References, and Duplicate XML IDs
+  - 12.9. Impact of XML Modification, Reformatting, or Decryption
+  - 12.10. Testing Signature Interoperability and Rejecting Malformed Structures
+- level1: 13. Assertion Encryption
+  level2:
+  - 13.1. Protecting Assertion Confidentiality Across Browser Transports
+  - 13.2. EncryptedAssertion and XML Encryption Elements
+  - 13.3. Data Encryption Keys and Key Encryption Keys
+  - 13.4. Selecting the SP Public Key and Protecting Private Decryption Keys
+  - 13.5. Distinguishing Assertion Encryption from TLS Transport Protection
+  - 13.6. Relationship Between Decryption, Signature Verification, and Claim Extraction
+  - 13.7. Restricting Accepted Encryption Algorithms, Parameters, and Structures
+  - 13.8. Avoiding Treating Successful Decryption as Proof of Origin
+  - 13.9. Decryption Key Rotation and Dual-Key Transition Windows
+  - 13.10. Handling Decryption Failures Without Leaking Sensitive Information
+- level1: 14. Safe XML Processing
+  level2:
+  - 14.1. Parsing XML with Properly Maintained SAML Libraries
+  - 14.2. Disabling External Entities, DTDs, and Unintended Resource Access
+  - 14.3. Enforcing Size, Depth, and Resource Limits During Parsing
+  - 14.4. Validating Structure, Schemas, and Expected Element Placement
+  - 14.5. XML Signature Wrapping and Divergence Between Signed vs. Consumed Elements
+  - 14.6. Enforcing Unique IDs, Namespaces, and Handling Duplicate Elements
+  - 14.7. Avoiding Ambiguous XML Queries or Uncontrolled Positional Selection
+  - 14.8. Rejecting Non-Compliant Algorithms and Transforms
+  - 14.9. Avoiding Logging Raw XML Containing Sensitive Attributes in Routine Logs
+  - 14.10. Testing Malformed Payloads and Known Attack Vectors in Test Environments
+- level1: 15. Identifiers and Account Linking
+  level2:
+  - 15.1. Persistent, Transient, and Other NameID Formats
+  - 15.2. Scoping Identifiers by Issuer, SP, and Tenant
+  - 15.3. Choosing Stable Linking Keys Instead of Defaulting to Email Addresses
+  - 15.4. Impact When Emails, Usernames, or Organization Domains Change
+  - 15.5. Linking Existing Accounts and Requiring Proof of Ownership
+  - 15.6. Just-in-Time (JIT) Provisioning and Limitations of Login-Time Creation
+  - 15.7. Preventing Account Takeover via Auto-Linking or Unverified Email Domains
+  - 15.8. Handling Duplicate Identities, Locked Accounts, and Returning Users
+  - 15.9. Migrating IdPs Without Creating Duplicate Accounts or Breaking Links
+  - 15.10. Rules for Unlinking, Disabling Accounts, and Retaining Audit Evidence
+- level1: 16. Attributes and Authorization
+  level2:
+  - 16.1. Agreeing on Attribute Names, Data Types, and Values Between IdP and SP
+  - 16.2. Required, Optional, Multi-Valued, and Invalid Attribute Values
+  - 16.3. Mapping Groups, Roles, and Organizational Units to Local Permission Models
+  - 16.4. Avoiding Turning Arbitrary Incoming Attributes into Trusted Privileges
+  - 16.5. Default Least-Privilege Behavior When Attributes Are Missing or Unrecognized
+  - 16.6. Distinguishing Profile Metadata from Authorization-Grade Claims
+  - 16.7. Freshness of Groups, Roles, and Permissions After Session Creation
+  - 16.8. Minimizing Shared Attributes for Purpose Limitation and Privacy
+  - 16.9. Handling Display Names, Locales, Unicode, and Controlled Normalization
+  - 16.10. Enforcing Resource Access Controls After SSO Completes
+- level1: 17. MFA and Assurance Levels
+  level2:
+  - 17.1. Authentication Policies at the IdP vs. Verification Responsibilities at the SP
+  - 17.2. AuthnContextClassRef and Shared Semantic Agreements with Partners
+  - 17.3. Requesting Fresh Authentication via ForceAuthn
+  - 17.4. Step-Up Authentication for Sensitive Operations
+  - 17.5. Original Authentication Instant and Maximum Accepted Authn Age
+  - 17.6. Distinguishing Holding an IdP Session from Meeting Required Assurance
+  - 17.7. Account Recovery Paths and Authentication Downgrade Risks
+  - 17.8. Handling Cases Where the IdP Cannot Support or Satisfy Assurance Requests
+  - 17.9. Limits of Assertions When an Account or Device Is Already Compromised
+- level1: 18. Sessions and Browser Behavior
+  level2:
+  - 18.1. IdP Sessions, SAML Assertions, and SP Sessions Are Distinct Objects
+  - 18.2. Regenerating Session Identifiers After Authentication to Prevent Session Fixation
+  - 18.3. Application Session Lifetimes and Relationship to Assertion Conditions
+  - 18.4. SessionIndex, SessionNotOnOrAfter, and Session Policy Usage
+  - 18.5. Secure, HttpOnly, and SameSite Cookies in Cross-Site Redirect Flows
+  - 18.6. Impact of Cross-Origin POSTs, Multiple Domains, and Browser Privacy Controls
+  - 18.7. Protecting Request State, Binding Browser Sessions, and Mitigating CSRF
+  - 18.8. Multi-Tab Logins, Browser Back Navigation, and Form Resubmissions
+  - 18.9. Synchronizing Account State Changes with Existing Active Sessions
+  - 18.10. Distinguishing Local Logout, IdP Logout, and Federated Logout
+- level1: 19. Federated Single Logout
+  level2:
+  - 19.1. Single Logout (SLO) and Terminating Multiple Distributed Sessions
+  - 19.2. LogoutRequest, LogoutResponse, and Result Status Codes
+  - 19.3. NameID, SessionIndex, and Selecting Sessions to Terminate
+  - 19.4. SP-Initiated and IdP-Initiated Logout Flows
+  - 19.5. Browser-Mediated Exchanges vs. Direct Back-Channel Exchanges When Supported
+  - 19.6. Signatures, Request Correlation, and Endpoint Validation in SLO
+  - 19.7. Handling Unresponsive Apps, Partial Failures, and Closed Browsers
+  - 19.8. Fundamental Limits of Global Logout Guarantees in Distributed Systems
+  - 19.9. Relationship to Local Sessions, Other Devices, and Token/Session Revocation
+  - 19.10. Designing Logout UX and Communicating Status Honestly
+- level1: 20. Key and Metadata Lifecycle
+  level2:
+  - 20.1. IdP Signing Keys and SP Decryption or Signing Keys
+  - 20.2. Private Key Storage and Operational Separation of Duties
+  - 20.3. Self-Signed vs. CA-Issued Certificates in SAML Trust Models
+  - 20.4. Publishing Multiple Keys and Overlapping Acceptance Windows During Rotation
+  - 20.5. Coordinating Key Rotation Schedules Across Federated Parties
+  - 20.6. Handling Dynamic Metadata Reloads, Caching, and Update Failures
+  - 20.7. Certificate Expiration, Metadata Validity, and Partner Validation Policies
+  - 20.8. Revoking Trust When Keys or Configurations Are Compromised
+  - 20.9. Testing Key Rollovers and Avoiding Premature Removal of Old Keys
+  - 20.10. Maintaining Partner Inventories, Owners, and Expiration Alerting
+- level1: 21. Multi-Organization Federation
+  level2:
+  - 21.1. One-IdP-to-Many-SP and One-SP-to-Many-IdP Topologies
+  - 21.2. IdP Discovery and Home Realm Selection for Users
+  - 21.3. Tenant-Based Routing Without Trusting Arbitrary User Input
+  - 21.4. Isolating Metadata, Keys, Identifiers, and Attributes Across Tenants
+  - 21.5. Identity Brokers and Upstream-to-Downstream Identity Hubs
+  - 21.6. Bridging SAML with Other Protocols and Semantic Preservation Limits
+  - 21.7. Federation Chains, Trust Scopes, and Issuer Confusion Risks
+  - 21.8. Partner Onboarding, M&A Transitions, and Multi-Domain Users
+  - 21.9. Federation Onboarding, Testing, and Offboarding Policies
+- level1: 22. Deployment and Integration
+  level2:
+  - 22.1. Collecting an Integration Contract Before Configuring IdP and SP
+  - 22.2. Registering Entity IDs, ACS URLs, Bindings, and Keys per Environment
+  - 22.3. Configuring Reverse Proxies, Public Hostnames, and External URLs
+  - 22.4. Controlling Forwarded Headers and Avoiding Untrusted Endpoint Derivation
+  - 22.5. Time Synchronization and Bounded Clock Skew Tolerances
+  - 22.6. Aligning NameID, Attributes, Groups, and JIT Policies
+  - 22.7. Isolating Staging/Test Configurations from Production
+  - 22.8. Testing Login, Rejection, and Logout Flows End-to-End
+  - 22.9. Phased User Rollouts and Preparing Rollback Procedures
+  - 22.10. Controlled Break-Glass Admin Access When SSO Fails
+- level1: 23. Availability and Operations
+  level2:
+  - 23.1. Impact of IdP Outages on New Logins vs. Existing Sessions
+  - 23.2. Redundancy for IdPs, Session Stores, and Trust Configurations
+  - 23.3. Load Balancing, Pending Request State, and Replay Cache Storage
+  - 23.4. Consistency Across Multiple SP Replicas Processing Responses
+  - 23.5. Bounding Retries and Preventing Infinite Login Redirect Loops
+  - 23.6. Monitoring Endpoints, Latency, Authentication Failures, and Usage
+  - 23.7. Maintenance, Upgrade, and Partner Configuration Change Workflows
+  - 23.8. Recovering Metadata, Keys, and Configuration After Incidents
+  - 23.9. Emergency Access Conditions and Post-Incident Reviews
+- level1: 24. Observability and Troubleshooting
+  level2:
+  - 24.1. Correlating AuthnRequest, Response, Assertion, and Application Sessions
+  - 24.2. Logging Issuer, Target, Timestamp, and Failure Reason Without Leaking Attributes
+  - 24.3. Distinguishing Configuration, Signature, Timing, and Authorization Errors
+  - 24.4. Diagnosing Audience, Recipient, Destination, and InResponseTo Mismatches
+  - 24.5. Diagnosing Redirect Loops, Lost Cookies, and Unsolicited Responses
+  - 24.6. Diagnosing Changed NameIDs, Missing Groups, and Duplicate Accounts
+  - 24.7. Inspecting Message Structure Using Synthetic or Sanitized Test Data
+  - 24.8. Alerting on Replays, Unexpected Key Changes, and Failure Spikes
+  - 24.9. Controlling Access, Retention, and Sharing of Authentication Logs
+  - 24.10. Support Workflows Without Asking Users to Send Raw Sensitive Assertions
+- level1: 25. Attacks and Defenses
+  level2:
+  - 25.1. Assertion and Response Replay Attacks
+  - 25.2. Login CSRF, Account Confusion, and Unsolicited Responses
+  - 25.3. XML Signature Wrapping and Assertion Structure Manipulation
+  - 25.4. Spoofing or Substituting Issuer, Audience, or ACS to Cross Trust Boundaries
+  - 25.5. RelayState Abuse Leading to Open Redirects or State Leakage
+  - 25.6. Flawed Automatic Account Linking and Attribute-Based Privilege Escalation
+  - 25.7. Exploiting Weak Algorithms, Disabled Verification, and Untrusted Keys
+  - 25.8. Assertion Leakage via Logs, URLs, Debug Tools, or Support Tickets
+  - 25.9. IdP Compromise and Cross-SP Blast Radius
+  - 25.10. Containing Damage Through Least Privilege, Bounded Sessions, and Monitoring
+- level1: 26. Account Lifecycle and Privacy
+  level2:
+  - 26.1. Why SSO Does Not Replace Provisioning, Updates, and Deprovisioning
+  - 26.2. Combining JIT with Lifecycle Synchronization via SCIM or Alternatives
+  - 26.3. Handling Employee Offboarding and Active Session Termination
+  - 26.4. Periodic Reviews of Permissions, Groups, and Inactive Accounts
+  - 26.5. Minimizing Data Shared Between IdP and SP
+  - 26.6. Pairwise SP-Specific Identifiers and Limiting Cross-App Tracking
+  - 26.7. Communicating Purpose, Retention Periods, and Data Access Rights
+  - 26.8. Shared Responsibilities Across Organization, IdP, and SaaS Vendors
+  - 26.9. Retaining Compliance Evidence Without Archiving Full Assertions
+- level1: 27. Testing and Migration
+  level2:
+  - 27.1. Test Suites for SP-Initiated, IdP-Initiated, ForceAuthn, and Active IdP Sessions
+  - 27.2. Testing Invalid Signatures, Unknown Keys, Malformed XML, and Missing Fields
+  - 27.3. Testing Mismatched Audience, Recipient, Destination, and InResponseTo
+  - 27.4. Testing Expired, Not-Yet-Valid, Clock-Skewed, and Replayed Messages
+  - 27.5. Testing Multiple IdPs, Multi-Tenancy, and Multi-Tab Browser Flows
+  - 27.6. Testing JIT, Account Linking, NameID Changes, and Permission Revocation
+  - 27.7. Testing Partial SLO Failures, Dropped Cookies, and Unavailable Endpoints
+  - 27.8. Rehearsing Key and Metadata Rotations Before Production Rollout
+  - 27.9. Migrating from Local Logins or Legacy IdPs with an Account Mapping Plan
+  - 27.10. Acceptance Criteria for Security, Availability, and User Experience
+- level1: 28. Scenarios and Hands-On Practice
+  level2:
+  - 28.1. Diagramming Single Sign-On Across Multiple Applications
+  - 28.2. Reading Metadata to Identify Entity ID, ACS, Bindings, and Trusted Keys
+  - 28.3. Inspecting Sample AuthnRequest, Response, and Assertion Payloads
+  - 28.4. Building a Pre-Session Verification Checklist
+  - 28.5. Designing Stable Account Linking and Bounded Role Mapping
+  - 28.6. Simulating Replay Attacks and Confirming Response Rejection
+  - 28.7. Designing Multi-Tenant Configuration Without Cross-Tenant IdP Confusion
+  - 28.8. Planning a Signing Key Rollover While Preserving Login Availability
+  - 28.9. Tabletop Drills for IdP Outages, Locked Accounts, and Failed SLO
+  - 28.10. Finalizing Integration Dossiers, Threat Models, and Verification Evidence

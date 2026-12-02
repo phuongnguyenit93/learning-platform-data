@@ -1,0 +1,343 @@
+menu:
+- level1: Big Picture
+  level2:
+  - What Concurrency Is and Making Multiple Tasks Progress Together
+  - 'Why Concurrent Programming: Responsiveness, Throughput, and I/O Overlap'
+  - Concurrency, Parallelism, Asynchrony, and Distributed Processing
+  - 'Core Concepts: Tasks, Threads, Resources, State, and Messages'
+  - From Sequential Programs to Interleaved Execution Flows
+  - 'Three Main Models: Shared Memory, Message Passing, and Task Composition'
+  - Overhead and Complexity Introduced by Adding Concurrency
+  - When to Stay Sequential vs. When to Use Concurrency
+  - Learning Path from Execution Models to Verifying Concurrent Programs
+- level1: Execution Units
+  level2:
+  - 'Processes, Threads, and Tasks: Roles and Relationships'
+  - Address Spaces, Private Stacks, and Shared Memory
+  - OS Threads, Runtime-Managed Threads, and Coroutines
+  - Background Threads, Request-Handling Threads, and Event-Loop Threads
+  - 'Thread Lifecycle: Creation, Running, Waiting, Wakeup, and Termination'
+  - CPU-Bound Tasks vs. I/O-Bound Tasks
+  - Relationship Between Execution Units and CPU Core Count
+  - Thread Creation Cost, Context Switching, and Task Volume Management
+- level1: Scheduling
+  level2:
+  - Preemptive Scheduling vs. Cooperative Scheduling
+  - Runnable Threads, Run Queues, and Blocked Threads
+  - Execution Interleavings and Non-Deterministic Run Outcomes
+  - Wall-Clock Time, Latency, and CPU Time Differences
+  - Scheduler Fairness and Limits of Thread Priorities
+  - Busy-Waiting, Yielding, and Wakeup-Based Blocking
+  - Context Switches, Oversubscription, and Contention Overhead
+  - Why sleep Never Proves Ordering or Correctness
+- level1: Work Decomposition
+  level2:
+  - Identifying Independent Tasks vs. Dependent Tasks
+  - Task Decomposition, Data Decomposition, and Pipeline Stages
+  - Representing Dependencies with Directed Acyclic Graphs (DAGs)
+  - The Critical Path and Speedup Limits of Dependent Work
+  - Choosing Task Granularity to Balance Coordination Overhead
+  - Data Partitioning, Sharding, and Work Distribution
+  - Handling Results in Input Order vs. Completion Order
+  - Defining Join Points and Overall Completion Criteria
+- level1: State and Ownership
+  level2:
+  - Local State, Shared State, and External State
+  - Immutability and the Benefits of Unchanging Data
+  - Confining State to a Single Thread or Task
+  - Exclusive Ownership and Ownership Transfer
+  - Copying Data and Sharing Point-in-Time Snapshots
+  - Managing Resources Along the Owner's Lifecycle
+  - Thread-Local Variables and Retention Risks in Thread Pools
+  - Designing Data Types Safe for Multi-Threaded Use
+- level1: Concurrency Bugs
+  level2:
+  - 'Race Conditions vs. Data Races: Distinguishing Fault Scopes'
+  - Lost Updates Under Concurrent Reads and Writes
+  - Check-Then-Act Failures on Mutable State
+  - Compound Action Failures Despite Thread-Safe Methods
+  - Stale Reads and Observing Unsafely Published Objects
+  - 'Deadlock: Parties Waiting Indefinitely on Each Other'
+  - 'Livelock and Starvation: Activity Without Required Progress'
+  - Thread Leaks, Orphaned Tasks, and Load-Triggered Failures
+- level1: Memory Model
+  level2:
+  - Atomicity, Visibility, and Execution Ordering
+  - Registers, CPU Caches, and Main Memory in the Observation Model
+  - Compiler and CPU Reordering from Other Threads' Perspectives
+  - The Happens-Before Relation and Synchronization Order
+  - Safe Publication and Object Initialization Guarantees
+  - Roles of Locks, volatile Variables, and Atomic Operations
+  - Why volatile Does Not Make Compound Operations Atomic
+  - Acquire-Release Ordering and Memory Barriers
+  - Analyzing Small Examples of Observable Outcomes
+- level1: Correctness Guarantees
+  level2:
+  - 'Safety: Specifying What Must Never Happen'
+  - 'Liveness: Ensuring Work Eventually Makes Progress'
+  - State Invariants and Concurrent Maintenance Obligations
+  - Linearizability and Linearization Points
+  - Sequential Consistency vs. Linearizability
+  - Per-Method Thread Safety vs. Atomic Operation Sequences
+  - Preconditions, Postconditions, and Concurrent API Contracts
+  - Reasoning About Correctness via State, Ownership, and Happens-Before
+- level1: Locks and Critical Sections
+  level2:
+  - Critical Sections and Mutual Exclusion
+  - Grouping State and Invariants Under One Lock
+  - Coarse-Grained vs. Fine-Grained Locking Trade-Offs
+  - Reentrant Locks and Nested Lock Acquisitions
+  - Read-Write Locks for Read-Heavy Workloads
+  - Try-Lock, Timed Lock Acquisition, and Interruption Handling
+  - Lock Ordering and Breaking Deadlock Conditions
+  - Risks of Calling External Code or I/O While Holding a Lock
+  - Releasing Locks Across Success, Error, and Cancellation Paths
+- level1: Monitors and Condition Variables
+  level2:
+  - 'Monitors: Combining Guarded State with Waiting Mechanisms'
+  - Wait Predicates and Their Relationship to the Guarding Lock
+  - Waiting Inside a Predicate-Checking Loop
+  - Waking One Waiter vs. Waking All Waiters
+  - Spurious Wakeups and State Changes Before Re-Entry
+  - Missed Signals from Improper Check-and-Wait Ordering
+  - Multiple Condition Queues on Shared State
+  - Implementing a Bounded Buffer with Locks and Condition Variables
+- level1: Synchronization Primitives
+  level2:
+  - 'Semaphores: Bounding Concurrent Resource Access'
+  - 'Binary Semaphores vs. Mutexes: Intent and Ownership'
+  - 'Latches: One-Time Waiting for Completion Conditions'
+  - 'Barriers: Synchronizing Participants at a Phase Boundary'
+  - 'Phasers: Multi-Phase Coordination with Dynamic Parties'
+  - 'Rendezvous: Direct Handoff Between Sender and Receiver'
+  - Timed Coordination and Handling Failed Participants
+  - Choosing Primitives by Participant Count, Reuse, and Conditions
+  - Avoiding Holding Resources While Waiting on Dependent Tasks
+- level1: Concurrent Data Structures
+  level2:
+  - Safety Contracts of Concurrent Collections
+  - Blocking Queues and Task Handoff
+  - Non-Blocking Queues, Stacks, and Deques
+  - Concurrent Maps and Atomic Compound Updates
+  - Copy-on-Write Collections for Read-Dominated Workloads
+  - High-Contention Counters and Accumulators
+  - Snapshot vs. Weakly Consistent Iterators
+  - Limits of Size Checks, Empty Checks, and Multi-Collection Ops
+  - Choosing Structures by Ordering, Capacity, and Consistency
+- level1: Atomics and Compare-and-Swap
+  level2:
+  - Atomic Read-Modify-Write and the Purpose of CAS
+  - Update Loops Using Compare-and-Swap
+  - CAS Failures, Retries, and Contention Overhead
+  - The ABA Problem and Versioned State Stamping
+  - Single-Value Updates vs. Coupled Multi-Value Updates
+  - Atomic References, Arrays, and Field Updaters
+  - Avoiding Side Effects in Re-Invoked Update Functions
+  - Backoff Strategies to Reduce Retry Contention
+  - Limits of Atomics for Protecting Complex Invariants
+- level1: Non-Blocking Algorithms
+  level2:
+  - Blocking, Obstruction-Free, Lock-Free, and Wait-Free Guarantees
+  - System-Wide Progress vs. Per-Operation Progress
+  - Identifying Linearization Points in CAS-Based Algorithms
+  - Treiber Stack as an Atomic Reference Update Example
+  - Lock-Free Queues and Coordinating Multiple Update Points
+  - Node Lifecycle Management and Memory Reuse Hazards
+  - Memory Reclamation With and Without Garbage Collection
+  - When to Use Proven Libraries Instead of Custom Lock-Free Code
+- level1: Task Execution
+  level2:
+  - Separating Task Submission from Thread Management
+  - 'Thread Pools: Acceptance, Queueing, and Execution'
+  - Fixed, Cached, and Task-Per-Thread Executors
+  - Bounded Task Queues and Rejection Policies
+  - Sizing Thread Pools by CPU, Wait Time, and Resource Limits
+  - Nested Tasks and Thread-Pool Starvation Risks
+  - Delayed, Fixed-Rate, and Fixed-Delay Scheduling
+  - Handling Exceptions in Fire-and-Forget vs. Result-Returning Tasks
+  - Shutting Down Executors, Awaiting Termination, and Unstarted Tasks
+- level1: Fork-Join and Divide-and-Conquer
+  level2:
+  - Recursive Decomposition and Merging Subproblem Results
+  - Fork and Join in Parent-Child Task Relationships
+  - Sequential Thresholds for Base Cases
+  - Work Stealing and Dynamic Load Balancing
+  - Role of Per-Worker Deques in Fork-Join Executors
+  - Blocking Tasks and Their Impact on Compute Pools
+  - Parallel Reductions, Associativity, and Identity Elements
+  - Limits Under Side Effects or Strict Order Dependencies
+  - Evaluating Speedup vs. Fork-Join Coordination Overhead
+- level1: Asynchronous Programming
+  level2:
+  - 'Blocking, Non-Blocking, and Asynchronous: Three Separate Axes'
+  - Event Loops and Task Queues
+  - Callbacks and Resuming Control Flow on Completion
+  - Futures, Promises, and Completion States
+  - Separating Initiation, Completion, and Result Retrieval
+  - Callback Execution Threads and Risks of Heavy Work There
+  - Offloading Blocking Code to Dedicated Executors
+  - Reentrancy and State Mutation Inside Callbacks
+  - When Asynchronous APIs Actually Yield Concurrent Execution
+- level1: Task Composition
+  level2:
+  - Chaining Sequential Async Dependencies
+  - Combining Independent Tasks and Awaiting All Results
+  - Racing for First Completion vs. First Success
+  - Mapping Results vs. Flat-Mapping New Async Tasks
+  - Aggregating Multi-Branch Errors and Failure Policies
+  - Applying Per-Branch and Overall Operation Timeouts
+  - Preserving Input Order When Completion Order Varies
+  - Propagating Request and Trace Context Across Async Branches
+  - Preventing Orphaned Tasks on Early Composition Exit
+- level1: Lifecycle and Cancellation
+  level2:
+  - Cooperative Cancellation and Stop Checkpoints
+  - Thread Interruption and Interruption Response Contracts
+  - Preserving the Interrupt Status When You Cannot Handle It
+  - Timeouts, Deadlines, and Remaining Time Budgets
+  - Cancelling Tasks Blocked on Locks, I/O, or Futures
+  - Requesting Cancellation vs. Confirming Termination
+  - Resource Cleanup Across Success, Failure, and Cancellation
+  - Graceful Shutdown and Bounded Wait Time
+  - Handling Partial Side Effects and Safe Retry Design
+- level1: Structured Concurrency
+  level2:
+  - Task Trees and Parent-Child Lifetime Hierarchies
+  - Scoping Child Tasks Within Clear Ownership Boundaries
+  - Awaiting All Child Tasks Before Exiting a Scope
+  - Error Propagation and Cancelling Sibling Branches
+  - Shutdown-on-Failure, Shutdown-on-Success, and Await-All Policies
+  - Shared Deadlines and Scope-Bound Resource Cleanup
+  - Structured Concurrency vs. Unstructured Detached Futures
+  - Coroutines and Task Scopes Across Programming Languages
+- level1: Virtual Threads
+  level2:
+  - What Virtual Threads Are and How They Map to Carrier Threads
+  - Scheduling Many Virtual Threads on Finite Carrier Threads
+  - Thread-Per-Task Model for High-Wait Workloads
+  - Why Lightweight Threads Do Not Speed Up CPU-Bound Math
+  - Connection, Memory, and Downstream Limits Despite Cheap Threads
+  - Blocking Points, Unmounting, and Carrier Pinning Limits
+  - Thread-Local Variables at Million-Thread Scale
+  - Combining Virtual Threads with Cancellation, Deadlines, and Scopes
+  - Choosing Virtual Threads, Thread Pools, or Event Loops by Workload
+- level1: Message Passing
+  level2:
+  - Moving from Shared Mutable State to Message Exchange
+  - Synchronous vs. Asynchronous Send Semantics
+  - Message Buffers and Bounded Capacity
+  - Data Ownership After Sending a Message
+  - Send Order, Receive Order, and Processing Order
+  - Request-Reply Patterns and Correlating Responses
+  - Closing Channels and Signaling End-of-Stream
+  - Send Failures, Receive Failures, and Dead Receivers
+  - In-Process Messaging vs. Networked Messaging Boundaries
+- level1: The Actor Model
+  level2:
+  - Actors, Mailboxes, and Actor-Encapsulated State
+  - Single-Message-at-a-Time Processing and Intra-Actor Limits
+  - Actor Interaction Without Shared Mutable State
+  - Choosing Actor Identities and Splitting Responsibilities
+  - Supervision Hierarchies, Restarts, and Fault Policies
+  - Dead Letters and Mailbox Overload
+  - Ask Patterns, Timeouts, and Circular Actor Dependencies
+  - When the Actor Model Fits vs. When Message Overhead Dominates
+- level1: CSP and Channels
+  level2:
+  - Communicating Sequential Processes and Channel Roles
+  - Unbuffered Channels as Sender-Receiver Rendezvous
+  - Buffered Channels and How Capacity Affects Progress
+  - Multiplexing Send and Receive Operations with select
+  - Channel Closing Ownership vs. Cancellation
+  - Directional Channels for Expressing Access Rights
+  - Propagating Completion and Errors Across Channel Networks
+  - Deadlocks in Channel Networks and Wait-Dependency Analysis
+  - Comparing CSP, Actors, and Shared Memory Coordination
+- level1: Concurrency Patterns
+  level2:
+  - 'Producer-Consumer: Decoupling Work Generation and Processing'
+  - 'Pipeline: Organizing Multi-Stage Concurrent Processing'
+  - 'Fan-Out and Fan-In: Parallelizing Work and Gathering Results'
+  - 'Worker Pool: Multiple Consumers Pulling from a Shared Source'
+  - 'Readers-Writers: Coordinating Concurrent Reads and Updates'
+  - 'Single Writer: Centralizing Mutation in One Owner'
+  - 'Active Object: Queuing Method Requests Behind a Task Loop'
+  - 'Double Buffering: Separating Active Read and Write Buffers'
+  - Comparing Patterns by Ownership, Ordering, and Wait Points
+- level1: Load Control and Backpressure
+  level2:
+  - Rate Mismatch Between Producers and Consumers
+  - 'Backpressure: Propagating Demand to Regulate Flow'
+  - Bounding Active Tasks and Queued Tasks
+  - Bounded Queues, Load Shedding, and Graceful Degradation
+  - Rate Limiting vs. Concurrency Limiting
+  - 'Bulkheads: Isolating Resource Pools to Contain Overload'
+  - Retries, Backoff, Jitter, and Overload Amplification
+  - Batching and Request Coalescing Under Duplicate Calls
+  - Measuring Queue Depth, Wait Time, and Rejection Counts
+- level1: Processes and Concurrent I/O
+  level2:
+  - Multi-Process Concurrency and Memory Isolation
+  - Inter-Process Communication via Pipes, Sockets, and Message Queues
+  - Shared Memory Across Processes and Explicit Synchronization
+  - Blocking I/O, Non-Blocking I/O, and Readiness Notification
+  - Partial Reads/Writes and Multi-Task Connection Lifecycles
+  - Ownership of Files, Sockets, and Database Connections
+  - Transaction Boundaries and Why App Locks Do Not Replace DB Transactions
+  - 'Distributed Boundary: Partial Failure, Latency, and Network Partitions'
+- level1: Performance
+  level2:
+  - Latency, Throughput, CPU Utilization, and Concurrency Level
+  - Amdahl's Law and Speedup Limits from Serial Bottlenecks
+  - Load Balancing, Critical Paths, and Straggler Tasks
+  - Lock Contention and Cross-Core Coordination Cost
+  - Data Locality, CPU Caches, and False Sharing
+  - Impact of Allocation, GC Pauses, and Waiting Task Counts
+  - Tuning Thread Counts, Queue Sizes, and Task Sizes Empirically
+  - Measuring Steady Load, Burst Load, and Recovery Time
+  - Throughput Gains vs. Tail-Latency Improvements
+- level1: Testing
+  level2:
+  - Separating Functional Assertions from Concurrency Contracts
+  - Coordinating Test Ordering with Latches, Barriers, and Phasers
+  - Reproducing Race Conditions Without Relying on sleep
+  - Checking Invariants Across Multiple Execution Interleavings
+  - Stress Testing and Why Zero Failures Still Does Not Prove Correctness
+  - Testing Linearizability from Concurrent Call Histories
+  - Testing Timeouts, Cancellation, and Resource Cleanup
+  - Testing for Deadlock, Starvation, and Pool Exhaustion
+  - Data Race Detectors and State-Space Model Checkers
+  - Separating Performance Benchmarks from Correctness Tests
+- level1: Diagnostics
+  level2:
+  - Reading Thread Dumps and Identifying Wait States
+  - Analyzing Lock-Hold Chains, Contention, and Deadlock Cycles
+  - Monitoring Queue Depths, Active Threads, and In-Flight Tasks
+  - Distinguishing CPU Saturation, I/O Waits, and Resource Contention
+  - Detecting Thread Leaks, Orphaned Tasks, and Unclosed Resources
+  - Correlating Logs and Traces to Tasks Rather Than Thread Names
+  - Profiling CPU Time, Wait Time, and Lock Contention
+  - How Logging and Observability Tools Alter Timing
+  - Capturing Diagnostic Evidence for Rare Concurrency Bugs
+- level1: Architecture and Design Choices
+  level2:
+  - Specifying Ordering, Consistency, Latency, and Throughput Needs
+  - Mapping State Ownership and Wait Graphs Across Components
+  - Choosing Shared Memory, Actors, or CSP by Data Flow
+  - Choosing Locks, Concurrent Structures, or Atomics by Invariants
+  - Choosing Sync Tasks, Futures, Coroutines, or Virtual Threads
+  - Isolating CPU Pools from I/O Pools When They Compete
+  - Designing APIs That Declare Blocking, Cancellation, and Ownership
+  - Auditing Shared State, Detached Tasks, and Unbounded Queues
+  - Introducing Concurrency Incrementally and Measuring Each Step
+- level1: Capstone Practice
+  level2:
+  - 'Shared Counter: Reproducing Lost Updates and Comparing Fixes'
+  - 'Bounded Buffer: Coordinating Producer-Consumer and Clean Shutdown'
+  - 'Simulated Transfers: Preserving Invariants Without Deadlocks'
+  - 'Divide-and-Conquer on Large Data: Tuning Thresholds and Speedup'
+  - 'Multi-Source Aggregation: Composition, Timeouts, and Cancellation'
+  - 'File Processing Pipeline: Bounding Memory and Stage Rates'
+  - 'Overloaded Service Lab: Bounded Queues vs. Unbounded Acceptance'
+  - Implementing One Problem with Locks, Actors, and Channels
+  - 'Verification Dossier: Correctness Proof, Fault Tests, and Benchmarks'

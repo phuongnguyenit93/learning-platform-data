@@ -1,0 +1,543 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Browser Security
+  - Why Browsers Need Sandboxing
+  - How Browsers Differ from Servers
+  - Web Platform Security Model
+  - Trust Boundaries in the Browser
+  - Safe Web Application Output
+  - Limitations of Browser Security
+  - Browser Security Learning Roadmap
+- level1: Web Security Model
+  level2:
+  - User Agent
+  - Web Origin
+  - Web Document
+  - Network Requests
+  - Browser Process
+  - Renderer Process
+  - Sandbox Boundary
+  - Browser Security Policy
+- level1: Origin
+  level2:
+  - What Is an Origin
+  - Scheme, Host, and Port
+  - Same-Origin
+  - Cross-Origin
+  - Opaque Origin
+  - Origin Serialization
+  - Origin Comparison
+  - Origin Changes on Redirect
+- level1: Same-Origin Policy
+  level2:
+  - Same-Origin Policy
+  - DOM Isolation
+  - Data Read Isolation
+  - Requests vs. Reads
+  - Cross-Origin Windows
+  - Cross-Origin Frames
+  - Same-Origin Policy Exceptions
+  - Limitations of SOP
+- level1: Sites and Origins
+  level2:
+  - What Is a Site
+  - Same-Site
+  - Cross-Site
+  - Registrable Domain
+  - Public Suffix
+  - Schemeful Same-Site
+  - Site Isolation
+  - Site vs. Origin Trade-Offs
+- level1: Navigation
+  level2:
+  - Top-Level Navigation
+  - Frame Navigation
+  - Cross-Origin Navigation
+  - Open Redirects
+  - Redirect Chains
+  - URL Fragments
+  - History API
+  - Navigation Policy
+- level1: URLs and Encoding
+  level2:
+  - URL Parsing
+  - URL Normalization
+  - Percent Encoding
+  - Unicode Hostnames
+  - Punycode
+  - URL Confusion
+  - Query Parameters
+  - URL Leakage
+- level1: CORS
+  level2:
+  - What Is CORS
+  - Simple Requests
+  - Preflight Requests
+  - Access-Control-Allow-Origin
+  - Access-Control-Allow-Credentials
+  - Allowed Methods
+  - Allowed Headers
+  - CORS Misconfigurations
+- level1: Advanced CORS
+  level2:
+  - Wildcard Origins
+  - Origin Reflection
+  - Credentialed CORS
+  - Preflight Caching
+  - Private Network Access
+  - Exposed Headers
+  - 'Vary: Origin'
+  - Designing a CORS Allowlist
+- level1: Cookies
+  level2:
+  - What Is a Cookie
+  - Cookie Scope
+  - Domain Attribute
+  - Path Attribute
+  - Expires and Max-Age
+  - Secure Attribute
+  - HttpOnly Attribute
+  - SameSite Attribute
+- level1: Cookie Security
+  level2:
+  - Cookie Prefixes
+  - Host-Only Cookies
+  - Session Cookies
+  - Persistent Cookies
+  - Cookie Tossing
+  - Cookie Fixation
+  - Cookie Size Limits
+  - Cookie Auditing
+- level1: Browser Sessions
+  level2:
+  - Browser Sessions
+  - Session Identifiers
+  - Session Creation
+  - Session Rotation
+  - Session Expiry
+  - Session Invalidation
+  - Concurrent Sessions
+  - Session Theft
+- level1: CSRF
+  level2:
+  - What Is CSRF
+  - CSRF with Cookie Authentication
+  - SameSite Defense
+  - CSRF Tokens
+  - Synchronizer Token Pattern
+  - Double-Submit Cookie
+  - Origin Checks
+  - CSRF Negative Testing
+- level1: XSS and the DOM
+  level2:
+  - XSS in the Browser
+  - Reflected XSS
+  - Stored XSS
+  - DOM-Based XSS
+  - HTML Context
+  - Attribute Context
+  - JavaScript Context
+  - URL Context
+- level1: Output Encoding
+  level2:
+  - Contextual Output Encoding
+  - HTML Encoding
+  - Attribute Encoding
+  - JavaScript Encoding
+  - CSS Encoding
+  - URL Encoding
+  - Encoding Does Not Replace Validation
+  - Testing Output Encoding
+- level1: DOM Security
+  level2:
+  - DOM Sinks
+  - DOM Sources
+  - innerHTML
+  - outerHTML
+  - document.write
+  - eval
+  - setTimeout Strings
+  - Safe DOM APIs
+- level1: CSP
+  level2:
+  - Content Security Policy
+  - script-src
+  - style-src
+  - img-src
+  - connect-src
+  - frame-src
+  - object-src
+  - default-src
+- level1: Advanced CSP
+  level2:
+  - Nonce Sources
+  - Hash Sources
+  - strict-dynamic
+  - Report-Only Mode
+  - CSP Reporting
+  - Inline Scripts
+  - unsafe-inline
+  - unsafe-eval
+- level1: Trusted Types
+  level2:
+  - Trusted Types Principles
+  - TrustedHTML
+  - TrustedScript
+  - TrustedScriptURL
+  - Default Policy
+  - DOM Sink Enforcement
+  - Migrating to Trusted Types
+  - Testing Trusted Types
+- level1: Clickjacking
+  level2:
+  - What Is Clickjacking
+  - Frame Embedding
+  - X-Frame-Options
+  - frame-ancestors
+  - UI Redressing
+  - Transparent Overlays
+  - Same-Origin Framing
+  - Testing for Clickjacking
+- level1: Iframes
+  level2:
+  - Iframe Security
+  - sandbox Attribute
+  - allow Attribute
+  - Origin of Sandboxed Frames
+  - Navigation Inside Iframes
+  - Frame Communication
+  - Credentialless Iframes
+  - Iframe Isolation
+- level1: postMessage
+  level2:
+  - What Is postMessage
+  - MessageEvent Origin
+  - targetOrigin
+  - Structured Clone
+  - Validating Messages
+  - Wildcard targetOrigin
+  - Window References
+  - postMessage Abuse
+- level1: Cross-Origin Isolation
+  level2:
+  - Cross-Origin Isolation Policy
+  - COOP
+  - COEP
+  - CORP
+  - SharedArrayBuffer
+  - Cross-Origin Resource Policy
+  - Window Opener Isolation
+  - Testing Isolation
+- level1: Security Headers
+  level2:
+  - Security Response Headers
+  - Content-Security-Policy
+  - Strict-Transport-Security
+  - nosniff Header
+  - Referrer Header
+  - Permissions-Policy
+  - Cross-Origin-Opener-Policy
+  - Cross-Origin-Resource-Policy
+- level1: HSTS and TLS
+  level2:
+  - HTTPS in the Browser
+  - TLS Certificates
+  - Certificate Warnings
+  - Mixed Content
+  - HSTS
+  - HSTS Preload List
+  - Downgrade Attacks
+  - Secure Contexts
+- level1: Mixed Content
+  level2:
+  - Active Mixed Content
+  - Passive Mixed Content
+  - Mixed Content Blocking
+  - HTTP Images
+  - HTTP Scripts
+  - HTTP API Calls
+  - upgrade-insecure-requests
+  - Auditing Mixed Content
+- level1: Resource Integrity
+  level2:
+  - Subresource Integrity
+  - integrity Attribute
+  - Cross-Origin Resources
+  - Hash Verification
+  - CDN Security
+  - Third-Party Dependencies
+  - Integrity Failures
+  - SRI Deployment
+- level1: Permissions
+  level2:
+  - Browser Permissions
+  - Geolocation
+  - Camera
+  - Microphone
+  - Notifications
+  - Clipboard
+  - Persistent Permissions
+  - Permission Prompts
+- level1: Permissions Policy
+  level2:
+  - Browser Permissions Policy
+  - Policy Header
+  - Origin Allowlists
+  - Feature Delegation
+  - Iframe Permissions
+  - Default Allowlist
+  - Permission Inheritance
+  - Policy Auditing
+- level1: Storage
+  level2:
+  - Web Storage
+  - localStorage
+  - sessionStorage
+  - IndexedDB
+  - Cache Storage
+  - Storage Partitioning
+  - Storage Quotas
+  - Clearing Storage Data
+- level1: Storage Security
+  level2:
+  - Same-Origin Storage
+  - Sensitive Data in the Browser
+  - Tokens Stored in localStorage
+  - Tokens in Cookies
+  - Data in Browser Caches
+  - DevTools Exposure
+  - Storage Leaks
+  - Storage Cleanup
+- level1: Service Workers
+  level2:
+  - What Is a Service Worker
+  - Worker Scope
+  - Service Worker Registration
+  - Fetch Interception
+  - Cache Poisoning
+  - Update Lifecycle
+  - Offline Data
+  - Service Worker Takeover
+- level1: PWA
+  level2:
+  - Progressive Web Apps
+  - Web App Manifest
+  - Installability
+  - Offline Mode
+  - Push Notifications
+  - Background Sync
+  - Origin Requirements
+  - PWA Security Review
+- level1: Fetch and XMLHttpRequest
+  level2:
+  - Fetch API
+  - XMLHttpRequest
+  - Credentials Mode
+  - cors Mode
+  - no-cors Mode
+  - Request Redirect Mode
+  - Response Types
+  - Aborting Requests
+- level1: WebSockets
+  level2:
+  - WebSocket Security
+  - Origin Header
+  - Handshake
+  - Authentication
+  - Authorization
+  - Validating Message Payloads
+  - Connection Lifetime
+  - WebSocket Abuse
+- level1: WebRTC
+  level2:
+  - WebRTC Security
+  - Peer Connections
+  - ICE Candidates
+  - STUN and TURN
+  - Media Permissions
+  - Data Channels
+  - IP Privacy
+  - WebRTC Threats
+- level1: Browser Authentication
+  level2:
+  - Browser Authentication
+  - Login Forms
+  - Authentication Session Cookies
+  - Bearer Tokens
+  - OAuth Redirects
+  - OIDC State
+  - Passkey Browser Flows
+  - Authentication UI
+- level1: Browser Token Security
+  level2:
+  - Access Tokens in the Browser
+  - Refresh Tokens
+  - Token Storage
+  - Token Rotation
+  - Token Leakage
+  - Token Audience
+  - Token Expiration
+  - Token Logout
+- level1: Privacy
+  level2:
+  - Browser Privacy
+  - Third-Party Tracking
+  - First-Party Context
+  - Third-Party Cookies
+  - Site-Based Partitioning
+  - Fingerprinting
+  - Referrer Leakage
+  - Privacy Budget
+- level1: Referrer and URL Leaks
+  level2:
+  - Referrer Policy
+  - Referer Header
+  - URLs in Browser History
+  - URLs in Analytics
+  - URLs in Logs
+  - Secrets in Query Strings
+  - Tokens in Fragments
+  - Minimizing Sensitive Data in URLs
+- level1: Browser Caching
+  level2:
+  - HTTP Caching
+  - Cache-Control
+  - Private Responses
+  - Public Responses
+  - Cache Keys
+  - HTTP Cache Poisoning
+  - Caching Sensitive Responses
+  - Cache Invalidation
+- level1: Downloads and Files
+  level2:
+  - Browser Downloads
+  - Content-Disposition
+  - Content-Type
+  - Filename Handling
+  - Download Bombs
+  - File Origins
+  - Blob URLs
+  - Sandboxing Downloaded Files
+- level1: Content Types
+  level2:
+  - MIME Types
+  - Content Sniffing
+  - Safe MIME Headers
+  - nosniff
+  - Script MIME Types
+  - JSON MIME Types
+  - Upload Responses
+  - Type Confusion
+- level1: Browser Extensions
+  level2:
+  - Extension Security
+  - Extension Permissions
+  - Content Scripts
+  - Background Scripts
+  - Host Permissions
+  - Extension Messaging
+  - Malicious Extensions
+  - Extension Reviews
+- level1: Developer Tools
+  level2:
+  - DevTools and Secrets
+  - Source Maps
+  - Debug Endpoints
+  - Console Logs
+  - Network Panel
+  - Browser Storage Inspection
+  - Production Debugging
+  - Removing Sensitive Data
+- level1: Errors and Reporting
+  level2:
+  - Browser Error Pages
+  - Error Messages
+  - Unhandled Exceptions
+  - Stack Traces
+  - Reporting API
+  - CSP Violation Reports
+  - Network Errors
+  - Avoiding Internal Information Leaks
+- level1: Testing
+  level2:
+  - Browser Security Tests
+  - SOP Tests
+  - CORS Tests
+  - CSRF Tests
+  - XSS Tests
+  - CSP Tests
+  - Cookie Tests
+  - Header Tests
+- level1: Advanced Testing
+  level2:
+  - Origin Boundary Tests
+  - Redirect Tests
+  - postMessage Tests
+  - Storage Tests
+  - Service Worker Tests
+  - Permission Tests
+  - Cache Tests
+  - Cross-Browser Tests
+- level1: Operations
+  level2:
+  - Security Header Rollout
+  - Phased CSP Deployment
+  - Certificate Renewal
+  - Cookie Policy Reviews
+  - Permission Reviews
+  - Service Worker Updates
+  - Dependency Updates
+  - Browser Compatibility
+- level1: Monitoring
+  level2:
+  - Security Header Metrics
+  - CSP Violations
+  - Authentication Events
+  - CSRF Detection
+  - XSS Signals
+  - Unusual Origins
+  - Browser Error Metrics
+  - Client Security Telemetry
+- level1: Incident Response
+  level2:
+  - XSS Incidents
+  - Token Leaks
+  - Cookie Compromise
+  - Malicious Service Workers
+  - DNS Hijacking
+  - Malicious Extension Incidents
+  - Client Containment
+  - Post-Incident Reviews
+- level1: Architecture
+  level2:
+  - Browser Security Boundaries
+  - Backend for Frontend
+  - Content Delivery Networks
+  - API Gateways
+  - Identity Providers
+  - Third-Party Integrations
+  - Client-Side Trust
+  - Defense in Depth
+- level1: Case Studies
+  level2:
+  - Overly Permissive CORS
+  - Cookie-Based CSRF
+  - DOM-Based XSS
+  - Clickjacking an Admin Portal
+  - Tokens in localStorage
+  - Malicious Service Worker
+  - CSP Rollout Case Study
+  - Misconfigured OAuth Redirects
+- level1: Capstone Practice
+  level2:
+  - Map Browser Trust Boundaries
+  - Design an Origin Policy
+  - Configure CORS
+  - Configure Secure Cookies
+  - Design CSRF Defenses
+  - Configure CSP
+  - Secure Iframes and Messaging
+  - Audit Storage and Service Workers
+  - Test Browser Security Controls
+  - Complete a Browser Security Profile

@@ -1,0 +1,420 @@
+menu:
+- level1: Metrics Overview
+  level2:
+  - What Are Metrics and Why Systems Need Quantitative Telemetry
+  - Role of Metrics in System Observability
+  - Distinguishing Metrics, Logs, Traces, and Profiles
+  - Individual Events vs. Aggregated Measurements
+  - From Operational Questions to Measurements, Charts, and Decisions
+  - White-Box Monitoring vs. User-Facing Measurement
+  - What Metrics Answer Well and Their Inherent Limits
+  - 'Terminology Map: Measurements, Data Points, Time Series, and Dimensions'
+  - Universal Principles vs. Ecosystem-Specific Models
+  - Learning Path from Measurement Design to Verification and Practice
+- level1: Measurement Design
+  level2:
+  - Identifying What Subject, Behavior, and Moment to Measure
+  - Distinguishing Technical Metrics from Business Metrics
+  - Measuring Ingress, Egress, Errors, and In-Flight Work
+  - Defining the Scope of a Request, Operation, or Transaction
+  - Measuring Processing Time vs. Wait Time with Clear Boundaries
+  - Counting Logical Requests vs. Individual Retry Attempts
+  - Distinguishing Success, Failure, Cancellation, and Timeout Events
+  - Choosing Client-Side vs. Server-Side Measurement by Question
+  - Defining Units, Population Scope, and Observation Intervals
+  - Writing a Measurement Contract Before Choosing Libraries or Tools
+  - Avoiding Easy-to-Collect Metrics That Drive No Decisions
+- level1: Metrics Data Model
+  level2:
+  - Measurements, Instruments, and Aggregations
+  - 'Anatomy of a Data Point: Value, Timestamp, and Identity'
+  - Time Series and What Defines Series Identity
+  - Metric Name, Description, Unit, and Data Type
+  - Labels, Attributes, and Dimensions
+  - Metric Resource Identity and Instrumentation Scope
+  - Distinguishing a Metric Name, a Specific Series, and a Data Point
+  - Scalar Values vs. Distribution Data
+  - Directly Emitted Metrics vs. Derived Computed Metrics
+  - Relationship Between Recording, Exported Payloads, and Stored Series
+  - Comparing Classic Time-Series Models with OpenTelemetry Data Points
+- level1: Time and Units
+  level2:
+  - Event Time, Collection Time, and Ingestion Time
+  - Wall-Clock Time vs. Monotonic Clocks for Measuring Durations
+  - Impact of Clock Skew and System Clock Adjustments
+  - Scrape Interval, Export Interval, and Resolution
+  - Seconds, Milliseconds, and Consistent Duration Conversions
+  - Bytes, Bits, and Binary vs. Decimal Storage Units
+  - Count Units, Per-Second Rates, and Dimensional Analysis
+  - Ratios (0 to 1) vs. Percentages (0 to 100)
+  - Point Timestamps and the Interval Each Point Represents
+  - Display Time Zones vs. Stored UTC Timestamps
+  - Rounding, Floating-Point Precision, and Extreme Values
+- level1: Counters
+  level2:
+  - Cumulative Counters and Events Suitable for Counting
+  - Counter Monotonicity and Restart Exceptions
+  - Counting Requests, Errors, Bytes, and Completed Work
+  - Raw Counter Value vs. Events Occurring Within an Interval
+  - Converting Counter Deltas into Event Rates
+  - Zero Initialization and Missing Initial Series
+  - Counter Resets, Integer Overflow, and Process Identity Changes
+  - Why Counters Must Not Represent Decrementing Values
+  - Counting at a Single Canonical Point to Avoid Double Counting
+  - Concurrency Safety When Multiple Threads Update Counters
+  - Service-Wide Counter Totals vs. Per-Instance Counters
+- level1: Gauges
+  level2:
+  - Gauges and Point-in-Time Measurements
+  - Measuring Temperature, Memory Usage, and Queue Depth
+  - Recording Absolute Values vs. Observing Existing State
+  - Negative Values, Zero Values, and Valid Value Domains
+  - Gauge Sampling Timing and Risk of Missing Short Spikes
+  - Whether a Gauge Reflects Live State or a Stale Value
+  - Min, Max, Avg, and Last Value Within a Time Window
+  - When Gauges Across Multiple Entities Can Be Summed
+  - Ratio Gauges and Why Both Numerator and Denominator Matter
+  - Distinguishing Gauges from Counters and Interval Deltas
+  - Observing State Without Retaining Unintended Resource References
+- level1: Metric Instruments
+  level2:
+  - Distinguishing Instrument Types from Exported Data Shapes
+  - Counting Events with Counter vs. UpDownCounter for Bidirectional Totals
+  - Observing Pre-Accumulated Totals with Asynchronous Counters
+  - Observing Current Counts with Asynchronous UpDownCounters
+  - Synchronous Gauges vs. Periodic Observable Gauges
+  - Histograms for Recording Individual Value Observations
+  - Timers and Distribution Summaries Across Telemetry Libraries
+  - Additivity and Monotonicity When Selecting an Instrument
+  - How One Instrument Can Emit Multiple Output Time Series
+  - Separating Observation Callbacks from Business Execution Paths
+  - Cross-Walking OpenTelemetry, Prometheus, and Micrometer Terminology
+- level1: Histograms
+  level2:
+  - Value Distributions and Why Averages Are Insufficient
+  - Value Ranges, Bucket Boundaries, and Observation Counts
+  - Total Count, Total Sum, and Weighted Averages
+  - Designing Buckets Around Data Ranges and Target Thresholds
+  - Linear, Exponential, and Business-Threshold Buckets
+  - Per-Bucket Counts vs. Cumulative Bucket Boundaries
+  - Classic Histograms and Multi-Series Component Representation
+  - Native and Exponential Histograms at the Data Model Level
+  - Trade-Offs Among Accuracy, Dynamic Range, and Resource Cost
+  - Conditions for Merging Distributions with Compatible Buckets
+  - Changing Bucket Layouts and Impact on Historical Data
+  - Negative Observations, Zero Values, and Interpreting Sums
+- level1: Percentiles and Summaries
+  level2:
+  - Medians, Quantiles, and Interpreting p50, p95, and p99
+  - Tail Latency and the Experience of Slow Requests
+  - Computing Quantiles from Raw Observations
+  - Estimating Quantiles from Histograms and Interpolation
+  - Value Error vs. Rank Error in Quantile Estimation
+  - Summaries and Client-Side Precomputed Quantiles
+  - Why You Cannot Average p99 Across Service Instances
+  - Which Parts of a Summary Are Aggregable and Which Are Not
+  - Impact of Low Sample Counts on High Percentiles
+  - Time-Windowed Quantiles and Re-Querying Limitations
+  - Per-Hop Percentiles vs. End-to-End Journey Percentiles
+  - Choosing Between Histograms and Summaries by Query Needs
+  - Dropped Observations Under Slowdown and Coordinated Omission
+- level1: Temporality and Accumulation
+  level2:
+  - Cumulative Data vs. Interval Delta Data
+  - Cumulative Temporality vs. Delta Temporality
+  - Start Time, End Time, and Detecting Resets
+  - Time Accumulation vs. Cumulative Bucket Boundaries
+  - Monotonic Sums vs. Non-Monotonic Sums
+  - Converting Delta to Cumulative and Required State
+  - Converting Cumulative to Delta and Prior-Point State
+  - Missing Intervals and Recovery Limitations
+  - Overlapping Time Intervals and Double-Counting Risks
+  - Single Writer per Series and Source Identity Collisions
+  - Collector Restarts and Losing Stateful Temporality Conversion
+  - Choosing Temporality Based on Pipeline and Storage Capabilities
+- level1: Dimensions and Labels
+  level2:
+  - Slicing Metrics by Service, Environment, and Version
+  - Resource Attributes vs. Per-Measurement Attributes
+  - Infrastructure Labels vs. Business Labels
+  - Label Scope by Host, Process, Instance, and Availability Zone
+  - Normalizing Routes Instead of Using Raw Paths with IDs
+  - Status Codes, Error Categories, and Bounded Label Sets
+  - Missing Values, Empty Strings, and Unknown Buckets
+  - Grouping by Dimensions at Query Time to Preserve Context
+  - Dropping Dimensions and Impact on Drill-Down Analysis
+  - Avoiding Semantic Drift of the Same Label Across Services
+  - User IDs, Request IDs, and Unsuitable Label Data
+- level1: Cardinality Management
+  level2:
+  - What Is Cardinality and How to Count Time Series
+  - Estimating Label Combination Counts Across Dimensions
+  - Per-Label Cardinality vs. Observed Combination Cardinality
+  - Active Series vs. Churn Series Within Retention
+  - Series Churn from Ephemeral Instances and Rotating Labels
+  - How Low-Cardinality Labels Multiply Into Series Explosions
+  - Histogram Bucket Cost Multiplied by Label Combinations
+  - 'Unbounded Sources: Raw URLs, Error Messages, and IDs'
+  - Cardinality Budgets by Metric, Service, and Environment
+  - Attribute Caps, Value Grouping, and Overflow Mechanisms
+  - Trade-Offs Between Analytical Detail and Operational Cost
+  - Monitoring New Series Creation and Detecting Spikes
+- level1: Naming and Metric Schemas
+  level2:
+  - Naming Metrics for a Single Stable Quantity and Meaning
+  - Documenting Measurement Points, Scope, and Interpretation
+  - Aligning Names, Units, and Ecosystem Conventions
+  - Avoiding Encoding Label Values into Metric Names
+  - Separating Quantity Names from Status or Outcome Labels
+  - Preventing Name Collisions Across Types, Units, and Meanings
+  - Semantic Conventions and Cross-Service Comparability
+  - Treating Name, Label, or Unit Changes as Breaking Contracts
+  - Compatibility Between OpenTelemetry and Time-Series Systems
+  - Maintaining a Metric Catalog with Producers and Owners
+  - Planned Metric Deprecation and Checking Downstream Consumers
+- level1: Metrics Collection
+  level2:
+  - Path from Metric Producer to Metrics Storage
+  - Pull Model and Periodic Scraping
+  - Push Model and Periodic Export
+  - Roles of Libraries, Exporters, Agents, and Collectors
+  - Collecting Current State vs. Pre-Aggregated Event Telemetry
+  - Target Discovery and Maintaining Stable Producer Identities
+  - 'Collection Intervals: Resolution vs. Cost Trade-Offs'
+  - Short-Lived Jobs and Missing the Scrape Window
+  - Timeouts, Connection Errors, and Unreachable Target Signals
+  - In-App Instrumentation vs. Deriving Metrics from Logs or Traces
+  - Direct Collection vs. Intermediary Collector Architectures
+  - Self-Monitoring Collection and Export Health
+- level1: Metrics Pipelines
+  level2:
+  - Ingest, Validation, Transformation, Batching, and Forwarding
+  - Aggregation at the Source, Collector, and Storage Tiers
+  - Normalizing Names, Units, and Attributes Before Forwarding
+  - Filtering Metrics and Stripping Attributes by Contract
+  - Buffers, Queues, and Pipeline Resource Limits
+  - Backpressure When Downstream Storage Falls Behind
+  - Retries, Timeouts, and Duplicate Delivery Risks
+  - Data Loss on Process Exit or Full Buffers
+  - End-to-End Latency from Measurement to Queryability
+  - Format Translation and Semantic Loss Risks
+  - Redundant Collectors and Deduplication Conditions
+  - Observing Rejected, Dropped, and Queued Pipeline Data
+- level1: Storage and Retention
+  level2:
+  - Time-Series Databases and Internal Storage Layout
+  - Series Indexes, Sample Blocks, and Metadata
+  - Role of Time-Series Compression
+  - Ingest Resolution vs. Actually Stored Resolution
+  - Retention Periods for Operational vs. Analytical Needs
+  - Short-Term, Long-Term, and Tiered Metrics Storage
+  - Downsampling and Space-vs.-Fidelity Trade-Offs
+  - Choosing Rollup Aggregations by Metric Type
+  - Time Rollups vs. Cross-Series Dimensional Aggregation
+  - Late-Arriving and Out-of-Order Samples Ingestion Policies
+  - Data Deletion, Tenant Isolation, and Access Controls
+  - Estimating Storage from Series Count, Frequency, and Retention
+- level1: Aggregation Operations
+  level2:
+  - Aggregating Over Time vs. Across Dimensions
+  - Sum, Count, Min, Max, and Last Value
+  - Simple Averages vs. Weighted Averages
+  - Computing Averages from Total Sum and Total Count
+  - Conditions for Summing Gauges Across Multiple Sources
+  - Grouping by Analytical Dimensions and Dropping Unneeded Ones
+  - Avoiding Mixing Incompatible Units or Quantities
+  - Aggregating Distributions with Compatible Buckets and Semantics
+  - Order of Operations and Information Lost After Aggregation
+  - Segmenting Traffic to Expose Anomalies Hidden by Totals
+  - Simpson's Paradox When Subgroup Mix Shifts
+  - Verifying Aggregation Formulas with a Small Sample Dataset
+- level1: Rates and Ratios
+  level2:
+  - Raw Differences, Interval Increases, and Per-Second Rates
+  - Normalizing Rates by Actual Elapsed Time
+  - Computing Per-Series Rates Before Summing to Handle Resets
+  - Handling Counter Resets in Increase Calculations
+  - Window-Averaged Rates vs. Instantaneous Endpoint Rates
+  - Aligning Numerator and Denominator Scope, Time, and Population
+  - Error Rates, Success Ratios, and Cache Hit Ratios
+  - Computing Service-Wide Ratios from Summed Numerators and Denominators
+  - Why You Must Not Average Percentages Across Unequal Workloads
+  - Zero Denominators vs. Zero Ratios
+  - Gauge Rate of Change vs. Counter Event Rate
+  - Validating Output Units to Catch Formula Bugs
+- level1: Time Windows
+  level2:
+  - Sliding Windows, Tumbling Windows, and Aligned Intervals
+  - Scrape Interval, Query Step, and Range Window Length
+  - Impact of Sample Count on Calculation Stability
+  - Short Windows for Spike Sensitivity vs. Long Windows for Smoothing
+  - Periodic Sampling and Risk of Missing Brief Spikes
+  - Aliasing When Query Step Exceeds Target Signal Frequency
+  - Aligning Timestamps When Comparing Multiple Sources
+  - Period-over-Period Comparisons and Seasonality Effects
+  - Collection Lag, Export Lag, and Data Freshness
+  - Choosing Window Sizes by Question and Required Response Time
+  - Instantaneous Values vs. Whole-Interval Aggregates
+- level1: Missing and Anomalous Data
+  level2:
+  - Absent Series, Missing Samples, and Zero Values
+  - Stale Data and System-Specific Staleness Semantics
+  - Gaps from Producer Outages, Scrape Failures, or Transport Drops
+  - NaN, Infinity, and Out-of-Range Values
+  - Counter Decreases from Resets or Source Changes
+  - Bad Timestamps, Duplicates, and Out-of-Order Points
+  - How Zero-Filling and Interpolation Distort Conclusions
+  - Distinguishing a Down Service from a Broken Telemetry Path
+  - Missing Metrics Due to Label Filtering or Cardinality Caps
+  - Detecting Discrepancies Between Source and Derived Counts
+  - Communicating Data Completeness, Freshness, and Confidence
+- level1: Application Instrumentation
+  level2:
+  - Placing Instrumentation at Key Behavioral Boundaries
+  - Instrumenting Success, Failure, Cancellation, and Timeout Paths
+  - Starting, Stopping, and Ensuring Single Completion for Timers
+  - Timing Asynchronous Work at True Completion
+  - Tracking In-Flight Requests with Balanced Inc/Dec
+  - Separating Auto-Instrumentation from Manual Metrics to Avoid Double Counting
+  - Thread Safety and Overhead on the Hot Path
+  - Keeping Observation Callbacks Fast, Non-Blocking, and Side-Effect-Free
+  - Avoiding Object Retention or Per-Request Metric Creation
+  - Validating Bounded Label Sets Before Recording
+  - Ensuring Metrics Failures Never Alter Business Outcomes
+  - Verifying Instrumentation with Known Event Counts and Outcomes
+- level1: Signal Patterns
+  level2:
+  - 'Four Golden Signals: Latency, Traffic, Errors, and Saturation'
+  - The RED Method for Request-Driven Services
+  - The USE Method for Bounded Resources
+  - Distinguishing Utilization from Saturation
+  - Latency of Successful vs. Failed Requests
+  - Ingress Traffic, Egress Traffic, and In-Flight Concurrency
+  - Queue Depth, Queue Wait Time, and Service Capacity
+  - Leading Indicators vs. Lagging Indicators
+  - Using Technical Signals to Explain User-Facing Impact
+  - Selecting Signals for Sync, Async, or Batch Architectures
+  - Limits of Applying a Single Signal Pattern Everywhere
+- level1: System Resource Metrics
+  level2:
+  - CPU Utilization, CPU Time, and Load Average
+  - Used Memory, Available Memory, and Allocation Limits
+  - Page Faults, Swap Activity, and Memory Pressure
+  - Disk Space, Inodes, and Write Availability
+  - IOPS, Disk Throughput, I/O Latency, and Device Queues
+  - Network Bandwidth, Packet Errors, and Connection Counts
+  - File Descriptor Usage, Thread Counts, and OS Resource Limits
+  - Distinguishing Host, Container, and Process Metrics
+  - CPU Quotas, Memory Limits, and Choosing the Right Denominator
+  - Measuring Resources by Instance, Host, Zone, and Fleet
+  - Limits of Diagnosing Root Cause from a Single Resource Metric
+- level1: Service and JVM Metrics
+  level2:
+  - HTTP Requests, Errors, and Duration by Normalized Route
+  - In-Flight Operations and Thread Pool Utilization
+  - Queues, Message Age, and Async Processing Lag
+  - 'Database Connection Pools: Active, Idle, and Pending'
+  - Query Rates, Errors, and Downstream Wait Times
+  - Cache Hits, Misses, Evictions, and Cache Size
+  - Heap, Non-Heap, and Total JVM Process Memory
+  - GC Pause Counts, Total Pause Time, and Pause Distributions
+  - Allocation Rate and Its Link to GC Pressure
+  - Thread Counts, Thread States, and Lock Contention
+  - Reading Micrometer, OpenTelemetry, and Runtime Metrics Consistently
+  - Reconciling Application Metrics with OS-Level Telemetry
+- level1: Business Metrics
+  level2:
+  - Choosing Measurements Tied to Concrete Business Outcomes
+  - Tracking Orders Created, Payments Succeeded, and Failed Transactions
+  - Distinguishing Technical Requests from Unique Business Events
+  - Retries, Duplicate Deliveries, and Double-Counting Risks
+  - Counting at Intent, Confirmation, or Settlement
+  - Database Rollbacks Occurring After Metric Recording
+  - Operational Telemetry vs. Exact Business Ledgers
+  - Segmenting Conversions Without Putting PII in Labels
+  - Current Entity Counts vs. Cumulative Event Totals
+  - Reconciling Metrics Against Authoritative Business Stores
+- level1: SLIs and SLOs
+  level2:
+  - Service Level Indicators (SLIs) and Service Level Objectives (SLOs)
+  - From User Journeys to Defining Good Events
+  - Defining the Valid Event Set as the Denominator
+  - Availability, Latency, Freshness, and Correctness SLIs
+  - Evaluating Latency Threshold Compliance from Distributions
+  - Event-Based SLIs vs. Time-Window SLIs
+  - Error Budgets and Error Budget Burn Rate
+  - Calendar-Aligned vs. Rolling Compliance Windows
+  - Impact of Low Traffic and Missing Data on SLIs
+  - User-Facing Objectives vs. Internal Resource Thresholds
+  - Limits of Server-Side Metrics for End-to-End Experience
+  - Feeding Metrics into SLO-Based Alerting
+- level1: Correlating Telemetry Signals
+  level2:
+  - Using Metrics to Pinpoint Incident Timing and Scope
+  - Pivoting from Anomalous Metrics to Detailed Logs
+  - Pivoting from Latency Distributions to Slow Request Traces
+  - Exemplars and Linking Representative Observations to Traces
+  - Exemplars vs. High-Cardinality Labels
+  - Role of Resource Attributes in Cross-Signal Correlation
+  - Impact of Trace Sampling on Span-Derived Metrics
+  - 'Log-Derived Counts: Completeness, Deduplication, and Filter Risks'
+  - Linking CPU Metrics to Profiles to Find Hot Code
+  - Signal Correlation vs. Proving Causation
+- level1: Charting and Interpretation
+  level2:
+  - Choosing Time Series, Tables, Bar Charts, or Heatmaps
+  - Displaying Units, Calculation Windows, and Aggregation Scope Clearly
+  - Overview First, Then Breakdown by Suspect Dimensions
+  - Plotting Counters as Rates or Increases When Appropriate
+  - Using Heatmaps to Visualize Distribution Shifts
+  - Plotting Multiple Quantiles Alongside Observation Counts
+  - Linear vs. Logarithmic Scales and Misinterpretation Risks
+  - Y-Axis Bounds and How They Shape Perceived Volatility
+  - Representing Data Gaps and Stale Points Honestly
+  - Annotating Deployments, Config Changes, and Ops Events
+  - Comparing Groups with Unequal Traffic or Sizes
+  - Attaching a Clear Question and Action to Every Chart
+- level1: Cost and Governance
+  level2:
+  - CPU, Memory, and Latency Overhead of Instrumentation
+  - Network, Ingest, Storage, and Query Costs
+  - Estimating Telemetry Load by Series, Interval, and Type
+  - Histogram Budgets by Bucket Count and Resolution
+  - Controlling Cardinality at the Producer and in the Pipeline
+  - Dropping Dimensions, Lowering Frequency, or Pre-Aggregating
+  - Trade-Offs Between Full Fidelity and Sampling
+  - Protecting Sensitive Data in Names, Labels, and Exemplars
+  - Access Control by Service, Environment, and Team
+  - Managing Ownership, Schema Changes, and Metric Retirement
+  - Monitoring Resource Usage of the Metrics Platform Itself
+- level1: Verification and Troubleshooting
+  level2:
+  - Testing Counters with Known Event Sequences
+  - Testing Gauges on State Changes and Resource Release
+  - Testing Histogram Buckets, Count, and Sum with Small Samples
+  - Verifying Counter Resets, Restarts, and Instance Churn
+  - Testing Multi-Threaded, Async, and Error-Path Recording
+  - Catching Wrong Units, Instrument Types, and Scopes
+  - Isolating Bugs Across Instrumentation, Collection, Storage, and Query
+  - Debugging Flatlined Charts While the Application Is Running
+  - Debugging Rate Spikes After Deployments or Resets
+  - Debugging p99 Mismatches Between App Logs and Observability Tools
+  - Debugging Cardinality Spikes and Dropped Series
+  - Reconciling Derived Metrics Against Raw and Independent Sources
+- level1: Capstone Metrics Labs
+  level2:
+  - 'Lab: Designing a Metrics Catalog for a Request-Driven Service'
+  - 'Lab: Mapping Instruments, Units, and Bounded Labels'
+  - 'Lab: Computing Increases, Rates, and Error Ratios from Sample Data'
+  - 'Lab: Computing Weighted Averages Across Unequally Loaded Instances'
+  - 'Lab: Building a Histogram and Estimating Quantiles from Samples'
+  - 'Lab: Comparing Threshold Compliance Ratios Against p99'
+  - 'Lab: Estimating Cardinality Before and After Adding a Dimension'
+  - 'Lab: Simulating Dropped Samples, Resets, and Collector Restarts'
+  - 'Lab: Comparing Query Results Across Window and Step Changes'
+  - 'Lab: Reconciling Cumulative vs. Delta Temporality Series'
+  - 'Lab: Designing RED and USE Dashboards for One Sample System'
+  - 'Lab: Building an SLI from Good and Valid Event Definitions'
+  - 'Lab: Correlating a Metric Anomaly with Logs, Traces, or Profiles'
+  - 'Lab: Measuring Instrumentation Overhead Under Controlled Load'
+  - 'Capstone: Finalizing the Metric Contract and Verification Evidence'

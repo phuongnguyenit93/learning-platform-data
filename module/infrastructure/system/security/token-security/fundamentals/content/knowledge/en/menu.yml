@@ -1,0 +1,674 @@
+menu:
+- level1: Introduction
+  level2:
+  - What Is a Security Token and What Problem Does It Solve?
+  - How Tokens Differ from Sessions and Cookies
+  - How Authentication and Authorization Relate
+  - Issuer, Subject, Client, and Resource Server
+  - How Tokens Are Created, Transmitted, Validated, and Expired
+  - Access Tokens, Refresh Tokens, and Identity Tokens
+  - Bearer Tokens and Possession Security Responsibilities
+  - Tokens in Web, Mobile, and Service-to-Service Applications
+  - When Tokens Reduce Server-Side State
+  - Limits of Treating Tokens as Permanent Proof
+  - Roadmap from Token Concepts to Secure Operations
+- level1: Trust Model
+  level2:
+  - Who Issues Tokens and Who Verifies Them?
+  - Trust Boundaries Across Client, Authorization Server, and Resource Server
+  - Issuer Identity and Stable Identifiers
+  - Which Keys or Introspection Endpoints Does a Resource Server Trust?
+  - Audience Limits Where a Token Is Accepted
+  - Client Authentication vs. User Authentication
+  - Delegation and Whom a Token Represents
+  - Confused Deputy in Token-Based Systems
+  - Trust Chains and Metadata Provenance
+  - Never Trust a Token Based Solely on Valid Format
+  - Revoking Trust When an Issuer or Key Is Compromised
+- level1: Authentication
+  level2:
+  - Verifying User Identity
+  - Authentication Factors and Post-Login Tokens
+  - Session Establishment and Token Issuance
+  - Never Place Passwords Directly in Tokens
+  - Multi-Factor Authentication and Token Assurance
+  - Authentication Context in Identity Tokens
+  - Client Credential Authentication
+  - Service Accounts and Machine Identity
+  - Authentication Failures and Returned Information
+  - Step-Up Authentication
+  - Reauthentication for Sensitive Actions
+  - Distinguishing Successful Authentication from Granted Authorization
+- level1: Authorization
+  level2:
+  - Deciding What a Principal Can Do
+  - Roles, Permissions, Scopes, and Claims
+  - Resource- and Action-Based Authorization
+  - Least Privilege for Tokens
+  - Policy Evaluation at the Resource Server
+  - Deny by Default When No Policy Matches
+  - Tenant-Based Authorization
+  - Time- and Context-Based Authorization
+  - Permissions Delegated from User to Client
+  - Tokens Should Not Carry Permissions Beyond the Resource
+  - Enforcing Permissions at Every API Boundary
+  - Auditing Authorization Decisions
+- level1: Token Types
+  level2:
+  - Access Tokens and Usage Scope
+  - Refresh Tokens and Access Token Renewal
+  - Identity Tokens and Login Claims
+  - Bearer Tokens
+  - Proof-of-Possession Tokens
+  - Opaque Tokens
+  - Self-Contained Tokens
+  - One-Time Tokens
+  - Verification Tokens for Email or Password Reset
+  - How API Keys Differ from Authentication Tokens
+  - Signed Tokens vs. Encrypted Tokens
+  - Choosing Token Types by Risk and Validation Requirements
+- level1: Token Format
+  level2:
+  - Structured Tokens vs. Random String Tokens
+  - Header, Payload, and Signature in Structured Tokens
+  - Claim Names and Claim Values
+  - Base64url Is Not Secret Encryption
+  - Opaque Identifiers and Server-Side State
+  - Token Size and Header Limits
+  - Token Encoding and Character Sets
+  - Avoid Sensitive Data in Readable Tokens
+  - Canonical Representation Before Signing
+  - Token Format Versioning
+  - Strict Parsers and Malformed Input
+- level1: Claims
+  level2:
+  - What Events or Attributes Do Claims Represent?
+  - Registered, Public, and Private Claims
+  - Subject and Principal Identifiers
+  - Issuer and Issuing Authority
+  - Audience and Resource Servers
+  - Issued-At, Expiration, and Not-Before
+  - Scope Claim
+  - Role and Authority Claims
+  - Client ID and Authorized Party
+  - Authentication Time and Authentication Method
+  - Tenant and Organization Claims
+  - Optional vs. Required Claims
+  - Do Not Treat Claims as Always Up-to-Date
+- level1: Scope
+  level2:
+  - Scopes Represent Granted Permissions
+  - Scope Consent and Scope Policy
+  - Resource-Server-Specific Scopes
+  - Read, Write, and Admin Scopes
+  - Default and Requested Scopes
+  - Overly Broad Scopes and Over-Privilege Risks
+  - Client-Dependent Scopes
+  - Scopes in Access Tokens
+  - Validating Scopes at Endpoints
+  - Mapping Scopes to Authorities
+  - Scope Versioning
+  - Auditing Scope Issuance and Usage
+- level1: Audience
+  level2:
+  - Audience Restricts Where a Token Can Be Used
+  - Single-Resource vs. Multi-Resource Tokens
+  - Audience Validation
+  - Missing or Mismatched Audience
+  - Audience Aliases and Migration
+  - Token Substitution Between Two APIs
+  - Confused Deputy from Skipping Audience Checks
+  - Identity Token Audience vs. Access Token Audience
+  - Do Proxies and Gateways Change the Audience?
+  - Testing Valid, Invalid, and Multiple Audiences
+  - Never Use Issuer in Place of Audience
+- level1: Token Issuance
+  level2:
+  - Conditions for Token Issuance
+  - Client Authentication Before Token Issuance
+  - User Consent and Policy
+  - The Token Endpoint
+  - Token Validity Start Time
+  - Issuing Minimal Tokens as Requested
+  - Attaching Permitted Scopes and Audiences
+  - Recording Issuance Metadata
+  - Never Issue Tokens Before Authentication Completes
+  - Handling Repeated Token Issuance Requests
+  - Rate Limiting Token Issuance
+  - Securing the Issuance Endpoint
+- level1: Token Validation
+  level2:
+  - Token Validation at the Resource Server
+  - Verifying Signatures or Opaque Token Status
+  - Validating the Issuer
+  - Validating the Audience
+  - Validating Expiration and Not-Before
+  - Validating Allowed Signing Algorithms
+  - Validating Token Type and Usage
+  - Validating Scopes and Authorities
+  - Validating Client or Subject When Needed
+  - Validation Failures and Safe Error Responses
+  - Never Decode a Token and Trust Its Contents
+  - Caching Validation Results and Staleness Risks
+- level1: Bearer Security
+  level2:
+  - Anyone Holding a Bearer Token Can Use It
+  - Never Put Bearer Tokens in URLs
+  - The Authorization Header and Bearer Scheme
+  - TLS Protection in Transit
+  - Never Log Bearer Tokens
+  - Redacting Tokens in Exceptions and Traces
+  - Limiting Token Lifetime
+  - Audience and Scopes Limit Blast Radius on Exposure
+  - Detecting Anomalous Reuse
+  - Sender-Constrained Tokens
+  - Revocation After Suspected Token Exposure
+- level1: Refresh Token
+  level2:
+  - Purpose of a Refresh Token
+  - Refresh Token Rotation
+  - Refresh Token Reuse Detection
+  - Refresh Token Expiration
+  - Refresh Token Families
+  - Storing Refresh Tokens on the Client
+  - Refresh Tokens in Browser and Mobile Apps
+  - Refresh Tokens for Confidential Clients
+  - Revoking Refresh Tokens
+  - Rotating Refresh Tokens on Logout
+  - Refresh Token Replay
+  - Never Use Refresh Tokens to Call Resource APIs
+- level1: Token Storage
+  level2:
+  - Storing Access Tokens in Memory
+  - HttpOnly and Secure Cookies
+  - SameSite and CSRF
+  - Web Storage and XSS Risks
+  - Refresh Token Rotation in Browsers
+  - Mobile Secure Storage
+  - Server-Side Session Stores
+  - Tokens in Secret Managers
+  - Encrypting Tokens at Rest
+  - Clearing Tokens on Logout or Revocation
+  - Never Store Tokens in Logs or Analytics
+  - Choosing Storage Based on Your Threat Model
+- level1: Token Transport
+  level2:
+  - Authorization Header
+  - Cookie Transport
+  - Form Body in Token Endpoints
+  - TLS and Certificate Validation
+  - Tokens Through a Reverse Proxy
+  - Header Forwarding Between Gateways and Services
+  - Never Pass Tokens in Query Strings
+  - Header Size Limits
+  - CORS and Token Transport
+  - Tokens in WebSocket and SSE Connections
+  - Tokens in Message Brokers
+  - Stripping Tokens from URL Referrers
+- level1: OAuth 2.0 Roles
+  level2:
+  - Resource Owner
+  - Client
+  - Role of the Authorization Server
+  - Role of the Resource Server
+  - User-Agent and Redirects
+  - Confidential Clients vs. Public Clients
+  - First-Party vs. Third-Party Clients
+  - Delegation Between Client and Resource
+  - Authorization Endpoint
+  - Token Endpoint
+  - Introspection Endpoint
+  - Revocation Endpoint
+  - Metadata Endpoint
+  - Relationship Between Roles and Trust Boundaries
+- level1: OAuth 2.0 Flows
+  level2:
+  - Authorization Code Flow
+  - Authorization Code Flow with PKCE
+  - Client Credentials Flow
+  - Device Authorization Grant
+  - Refresh Token Grant
+  - Resource Owner Password Credentials as a Legacy Pattern
+  - Implicit Flow and Why It Is Discouraged
+  - Redirect URI and Exact Matching
+  - State Parameter
+  - Code Verifier and Code Challenge
+  - Exchanging Tokens Across Audiences
+  - Choosing a Flow by Client Type
+- level1: Authorization Code
+  level2:
+  - Authorization Request Parameters
+  - Client ID and Redirect URI
+  - Response Type Code
+  - Scope and State
+  - User Authentication at the Authorization Endpoint
+  - User Consent
+  - Authorization Code Lifetime
+  - Code Exchange at the Token Endpoint
+  - Client Authentication at the Token Endpoint
+  - Code Replay Protection
+  - Redirect URI Validation
+  - Error Responses from the Authorization Endpoint
+- level1: PKCE
+  level2:
+  - Proof Key for Code Exchange
+  - Code Verifier Entropy
+  - Code Challenge Methods
+  - S256 Transformation
+  - PKCE Request and Token Exchange
+  - Code Challenge Binding
+  - Public Client Protection
+  - PKCE and Confidential Clients
+  - Verifier Storage in the Client
+  - Missing or Mismatched Verifier
+  - Downgrade Attacks and Plain Method Policy
+  - Testing PKCE Success and Failure Cases
+- level1: Client Credentials
+  level2:
+  - Machine-to-Machine Token Requests
+  - Client Authentication Methods
+  - Client Scope and Audience
+  - Service Identity Without an End User
+  - Client Credential Rotation
+  - Least-Privilege Service Scopes
+  - Token Caching for Service Calls
+  - Client Secret Protection
+  - Private Key Authentication
+  - Audience Restriction
+  - Never Use Client Credentials to Impersonate Arbitrary Users
+- level1: Device Authorization
+  level2:
+  - Device Authorization Endpoint
+  - User Code and Verification URI
+  - Device Code Lifetime
+  - Polling Interval
+  - Slow-Down Responses
+  - User Completes Authentication on Another Device
+  - Browserless Device Clients
+  - Token Request After Approval
+  - Device Code Reuse
+  - Device Code Denial and Expiration
+  - Scope Consent on Devices
+  - Protecting Displayed Codes from Shoulder Surfing
+- level1: OpenID Connect
+  level2:
+  - OpenID Connect Extends OAuth 2.0 for Identity
+  - ID Tokens vs. Access Tokens
+  - The OpenID Scope
+  - UserInfo Endpoint
+  - Nonce for Replay Protection in OIDC
+  - Authentication Request
+  - Authentication Response
+  - Subject Identifier
+  - Claims in the ID Token
+  - ACR and AMR
+  - Discovery Metadata
+  - JWKS Metadata
+  - Never Send an ID Token to a Resource API Instead of an Access Token
+- level1: Consent
+  level2:
+  - Consent Is a Permission-Granting Decision
+  - Displaying Scopes to the User
+  - Consent Before and After Authentication
+  - First-Party Consent
+  - Third-Party Consent
+  - Incremental Authorization
+  - Consent Revocation
+  - Recording Consent Versions
+  - Scope Changes Require Re-Consent
+  - Never Replace Authorization Policy with Consent
+  - Protecting the Consent UI Against Spoofing
+- level1: Introspection
+  level2:
+  - Introspection Endpoint for Opaque Tokens
+  - Resource Servers Submitting Tokens for Inspection
+  - Active and Inactive Responses
+  - Client Authentication for Introspection
+  - Response Claims from Introspection
+  - Caching Introspection Results
+  - Reflecting Token Revocation in Introspection
+  - Timeouts and Fallbacks
+  - Avoid Caching Active Status for Too Long
+  - Securing the Introspection Endpoint
+  - Introspection vs. Local Signature Validation
+- level1: Revocation
+  level2:
+  - Token Revocation Endpoint
+  - Revoking Access Tokens
+  - Revoking Refresh Tokens
+  - Token Family Revocation
+  - How Logout Differs from Revocation
+  - Revocation Propagation
+  - Opaque Tokens and Server-Side State
+  - Self-Contained Tokens and Instant Revocation Limits
+  - Admin Revocation After an Incident
+  - Auditing Revocation Actions
+  - Idempotent Revocation Requests
+  - Testing Tokens Before and After Revocation
+- level1: Logout
+  level2:
+  - Local Logout vs. Authorization Server Logout
+  - Clearing Client-Side Tokens
+  - Session Termination
+  - RP-Initiated Logout
+  - Front-Channel and Back-Channel Logout
+  - Revoking Refresh Tokens on Logout
+  - Single-Device vs. All-Device Logout
+  - Logout After Password Change
+  - Logout on Suspected Token Compromise
+  - Post-Logout Redirects
+  - Do Not Treat Redirects as Proof of Successful Logout
+- level1: Cryptography
+  level2:
+  - Hashes, MACs, and Digital Signatures
+  - Symmetric vs. Asymmetric Keys
+  - Signing vs. Encryption
+  - Randomness and Entropy
+  - Key Length and Algorithm Policy
+  - Algorithm Agility
+  - Signature Verification
+  - Constant-Time Comparison
+  - Nonces in Cryptographic Protocols
+  - Key Compromise
+  - Never Roll Your Own Crypto Protocol
+  - Rely on Vetted Cryptographic Libraries
+- level1: Key Management
+  level2:
+  - Generating Signing Keys
+  - Key Storage
+  - Key Rotation
+  - Key Identifiers
+  - JWKS and Public Key Distribution
+  - Active and Retired Keys
+  - Grace Periods During Key Rotation
+  - Key Revocation
+  - HSM or KMS
+  - Key Backup and Recovery
+  - Restricting Private Key Access
+  - Auditing Key Operations
+- level1: Token Encryption
+  level2:
+  - When Tokens Need Confidentiality
+  - JWS and JWE at a Conceptual Level
+  - Sign-Then-Encrypt vs. Encrypt-Then-Sign
+  - Keys Used for Encryption
+  - Recipients and Key Agreement
+  - Token Size When Encrypted
+  - Validating Signature and Encryption Order
+  - Never Substitute Encryption for Authorization
+  - Enforcing Algorithm Policy
+  - Handling Undecryptable Tokens
+  - When Opaque Tokens Are Simpler Than Encrypted Tokens
+- level1: Replay Protection
+  level2:
+  - What Is Token Replay?
+  - Access Token Replay
+  - Authorization Code Replay
+  - Detecting Refresh Token Replay
+  - Nonce and State
+  - Token Binding
+  - Sender-Constraining Tokens Against Replay
+  - Short Lifetimes
+  - JTI and Replay Caches
+  - Detecting Reuse
+  - Concurrent Requests Using the Same Token
+  - Trade-Offs Between Replay Protection and Distribution
+- level1: Threats
+  level2:
+  - Token Theft
+  - Token Leakage via Logs
+  - Token Leakage via URLs
+  - Token Substitution
+  - Issuer Confusion
+  - Audience Confusion
+  - Algorithm Confusion
+  - Key Confusion
+  - Replay Attacks
+  - Phishing Redirects
+  - Open Redirects
+  - Session Fixation
+  - XSS Token Theft
+  - CSRF with Cookie-Based Tokens
+  - Over-Privileged Scopes
+- level1: Browser Security
+  level2:
+  - Cookie-Based Tokens and CSRF
+  - Authorization Headers and XSS
+  - SameSite Behavior
+  - CORS Preflight
+  - Redirect URIs in Browser Apps
+  - PKCE for Public Browser Clients
+  - Using CSP to Reduce Token Theft Risk
+  - Referrer-Policy
+  - Browser History and Token URLs
+  - Service Workers and Token Storage
+  - Multi-Tab Logout Coordination
+  - Never Embed Client Secrets in JavaScript
+- level1: Resource Server
+  level2:
+  - Resource Server Receiving Access Tokens
+  - BearerTokenAuthenticationFilter
+  - Reading Tokens from the Authorization Header
+  - JwtDecoder and Opaque Token Introspection
+  - AuthenticationManagerResolver
+  - SecurityContext After Token Validation
+  - Mapping Claims to Authorities
+  - Audience and Issuer Validation
+  - How 401 and 403 Differ
+  - Blocking Requests Before the Controller
+  - Stateless Resource Servers
+  - Multi-Issuer Resource Servers
+- level1: Authorization Server
+  level2:
+  - Authorization Server Token Issuance
+  - Registered Clients
+  - Client Authentication
+  - Authorization Endpoint
+  - Token Endpoint
+  - Consent Service
+  - Authorization Service
+  - Token Generator
+  - Signing Keys and Key Endpoints
+  - Refresh Token Handling
+  - Revocation and Introspection
+  - Separating the Authorization Server from Resource Servers
+- level1: Spring Security Authorities
+  level2:
+  - GrantedAuthority from Scopes
+  - The SCOPE_ Prefix
+  - The ROLE_ Prefix and How It Differs from Scopes
+  - JwtAuthenticationToken
+  - OpaqueTokenAuthentication
+  - Principal and Subject
+  - Claim Mapping
+  - Custom Authorities Converters
+  - Method Security with Token Authorities
+  - Scope-Based Request Matchers
+  - Tenant Authorities
+  - Never Grant Authorities from Unverified Claims
+- level1: Method Security
+  level2:
+  - '@PreAuthorize with Token Authorities'
+  - '@Secured and Role Mapping'
+  - '@PostAuthorize'
+  - Permission Evaluators
+  - Domain Object Authorization
+  - Method Security After Authentication
+  - SpEL and User Data
+  - Checking Object Ownership
+  - Deny by Default
+  - Do Not Rely Solely on Controller Protection
+  - Testing Method Security with Tokens
+  - Auditing Decisions at Method Boundaries
+- level1: API Gateway
+  level2:
+  - Should the Gateway Validate or Forward Tokens?
+  - Token Relay
+  - Forwarding Access Tokens Downstream
+  - Audience When Relaying Tokens
+  - Gateway Authorization vs. Resource Authorization
+  - Header Stripping
+  - Downstream Trust in the Gateway
+  - End-to-End Identity Propagation
+  - Token Exchange at the Gateway
+  - Gateway Caching and Token Lifetime
+  - Never Trust Client-Supplied Identity Headers
+  - Auditing Gateway Decisions
+- level1: Service to Service
+  level2:
+  - Service Tokens for Machine Identity
+  - Issuing Tokens with Service Credentials
+  - Workload Identity
+  - mTLS
+  - Token Exchange Between Services
+  - Downstream-Service-Specific Audiences
+  - Service-Action-Specific Scopes
+  - Token Caching and Refreshing
+  - Retries Without Leaking Tokens
+  - Credential Rotation
+  - Service Account Isolation
+  - Never Misuse User Tokens as Service Secrets
+- level1: Token Exchange
+  level2:
+  - Exchanging Tokens for Another Audience
+  - Delegation Tokens
+  - Actor and Subject
+  - Downscoping During Exchange
+  - Token Exchange in Gateways
+  - Token Exchange Between Microservices
+  - Verifying Exchange Permissions
+  - Preventing Unbounded Token Exchange Chains
+  - Auditing Token Exchanges
+  - Expiration of Exchanged Tokens
+  - Never Escalate Privileges During Exchange
+- level1: Multi-Tenant
+  level2:
+  - Tenant Claims and Tenant Boundaries
+  - Is the Tenant Claim in a Token Trustworthy?
+  - Tenant Resolution from Issuer and Audience
+  - Cross-Tenant Token Rejection
+  - Tenant-Specific Scopes
+  - Tenant-Specific Signing Keys
+  - Tenant Deactivation
+  - Tokens After Tenant Membership Changes
+  - Tenant-Scoped Validation Caching
+  - Admin Tokens and Tenant Isolation
+  - Testing Cross-Tenant Access
+- level1: Testing Token Security
+  level2:
+  - Testing Valid and Invalid Tokens
+  - Testing Expired Tokens
+  - Testing Issuer Mismatches
+  - Testing Audience Mismatches
+  - Testing Signature Mismatches
+  - Testing Missing Scopes
+  - Testing Wrong Token Types
+  - Testing Revoked Refresh Tokens
+  - Testing PKCE Mismatches
+  - Testing Token Replay
+  - Testing Malformed Claims
+  - Testing 401 and 403 Responses
+  - Testing Method Security
+  - Testing Multi-Tenant Isolation
+- level1: Integration Testing
+  level2:
+  - Mock Authorization Server
+  - WireMock for Discovery and JWKS
+  - Testcontainers for Identity Providers
+  - Testing Resource Servers with JWTs
+  - Testing Resource Servers with Opaque Tokens
+  - Testing the Client Credentials Flow
+  - Testing the Authorization Code Flow
+  - Testing TLS
+  - Testing Clock Skew
+  - Testing Key Rotation
+  - Testing Logout and Revocation
+  - Cleaning Up Tokens and Keys After Tests
+- level1: Observability
+  level2:
+  - Token Issuance Metrics
+  - Validation Success and Failure Metrics
+  - 401, 403, and 5xx Metrics
+  - Introspection Latency Metrics
+  - Refresh Reuse Detection Metrics
+  - Auditing Consent and Revocation
+  - Controlled Logging of Issuer, Client ID, and Subject
+  - Never Log Raw Tokens
+  - Tracing Token Exchanges
+  - Alerting on Rising Signature Failures
+  - Alerting on Token Theft Indicators
+  - Scope Usage Dashboards
+- level1: Operations
+  level2:
+  - Rotating Signing Keys
+  - Rotating Client Secrets
+  - Rotating Refresh Token Storage
+  - Post-Incident Revocation
+  - Disabling Clients
+  - Disabling Users or Tenants
+  - Key Endpoint Availability
+  - Introspection Endpoint Availability
+  - Clock Synchronization
+  - TLS Certificate Expiration
+  - Rate Limiting the Token Endpoint
+  - Backing Up Token Metadata
+  - Incident Response for Token Compromise
+- level1: Compliance
+  level2:
+  - Data Minimization in Tokens
+  - Token Metadata Retention
+  - Consent Records
+  - Auditing Access Token Usage
+  - Subject Identifier Privacy
+  - Pseudonymous Subjects
+  - Deleting Users and Tokens
+  - Regulatory Evidence
+  - Key Access Audits
+  - Separation of Duties
+  - Do Not Retain Tokens Longer Than Needed
+  - Evaluating Identity Providers
+- level1: Common Pitfalls
+  level2:
+  - Putting Passwords or Secrets in Access Tokens
+  - Trusting a Token Simply Because It Decodes
+  - Skipping Issuer or Audience Validation
+  - Using ID Tokens to Call APIs
+  - Putting Tokens in URLs
+  - Logging the Authorization Header
+  - Using Local Storage Without Addressing XSS
+  - Omitting PKCE for Public Clients
+  - Excessively Long Token Lifetimes
+  - Overly Broad Scopes
+  - Failing to Rotate Keys
+  - Not Revoking on Refresh Token Reuse
+  - Returning 403 When Unauthenticated
+  - Using Non-Expiring User Tokens for Services
+- level1: Design Decisions
+  level2:
+  - Choosing Between JWT and Opaque Tokens
+  - Choosing Local Validation vs. Introspection
+  - Choosing Cookies vs. Authorization Headers
+  - Choosing Sessions vs. Stateless Tokens
+  - Choosing Single vs. Multiple Issuers
+  - Choosing Scope vs. Role Claims
+  - Choosing a Key Rotation Schedule
+  - Choosing Token Lifetimes Based on Risk
+  - Choosing Token Exchange vs. Token Relay
+  - Choosing Gateway vs. Service Enforcement
+  - Documenting the Threat Model and Decision Boundaries
+- level1: Hands-On Project
+  level2:
+  - Build an Authorization Server Issuing Access Tokens
+  - Register Confidential and Public Clients
+  - Implement Authorization Code Flow with PKCE
+  - Create a Resource Server Validating Issuer and Audience
+  - Map Scopes to Authorities
+  - Protect Endpoints with Method Security
+  - Add Refresh Token Rotation
+  - Add Introspection and Revocation
+  - Handle Key Rotation via JWKS
+  - Add Multi-Tenant Authorization
+  - Write Tests for Token Theft, Replay, and Scopes
+  - Add Security Metrics and Auditing
+  - Simulate an Incident and Execute Revocation
+  - Write Operations Documentation and Security Boundaries

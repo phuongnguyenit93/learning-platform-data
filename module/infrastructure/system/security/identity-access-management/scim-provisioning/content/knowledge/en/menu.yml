@@ -1,0 +1,315 @@
+menu:
+- level1: 1. Identity Lifecycle Overview
+  level2:
+  - 1.1. Digital identities and why lifecycle management matters from creation to retirement
+  - 1.2. Distinguishing identity, user profile, account, and access permissions
+  - 1.3. Account provisioning, updating, disabling, and deprovisioning
+  - 1.4. Joiner, mover, and leaver lifecycle stages
+  - 1.5. Role of SCIM in automating identity management
+  - 1.6. Distinguishing SCIM from SSO, authentication, and authorization decisions
+  - 1.7. Costs and risks of manual account management
+  - 1.8. Roadmap from data model to protocol, synchronization, and operations
+- level1: 2. Provisioning Architecture
+  level2:
+  - 2.1. Authoritative identity sources and target systems
+  - 2.2. HR systems, directories, IdPs, and identity governance platforms
+  - 2.3. SCIM client and SCIM service provider
+  - 2.4. Proactive provisioning, scheduled sync, and event-driven sync
+  - 2.5. One-way flows, multi-source setups, and bidirectional cases
+  - 2.6. Responsibility boundaries across data source, connector, and application
+  - 2.7. Eventual consistency model and synchronization lag windows
+  - 2.8. Where mapping state, queues, and execution evidence live
+  - 2.9. Distinguishing standard protocol behavior from vendor-specific extensions
+- level1: 3. Data Sources and Ownership
+  level2:
+  - 3.1. Choosing the authoritative system per identity category
+  - 3.2. Per-attribute ownership and source precedence rules
+  - 3.3. Stable employee identifiers vs changing personal details
+  - 3.4. Managing employees, contractors, partners, and external users
+  - 3.5. Authoritative sources for manager hierarchy, department, and employment status
+  - 3.6. Resolving missing, conflicting, and late-arriving data
+  - 3.7. Preventing manual target-system edits from overwriting authoritative data
+  - 3.8. Approvals, corrections, and identity change history
+  - 3.9. Validating source data before it affects access permissions
+- level1: 4. SCIM Foundations
+  level2:
+  - 4.1. Goals and scope of SCIM 2.0
+  - 4.2. Resources, schemas, attributes, and JSON payloads
+  - 4.3. Base paths, endpoints, and resource identifiers
+  - 4.4. HTTP methods, status codes, and SCIM content types
+  - 4.5. Distinguishing single-resource requests from list responses
+  - 4.6. Schema URIs and schemas declarations in messages
+  - 4.7. Required capabilities, optional features, and implementation differences
+  - 4.8. Discovering capabilities before choosing a synchronization strategy
+  - 4.9. Distinguishing core SCIM from event mechanisms or custom extensions
+- level1: 5. Schemas and Attributes
+  level2:
+  - 5.1. Simple, complex, single-valued, and multi-valued attributes
+  - '5.2. Data types: string, boolean, integer, decimal, dateTime, reference, and binary'
+  - 5.3. Required attributes, defaults, and unassigned values
+  - 5.4. caseExact and value comparison rules
+  - '5.5. mutability: readOnly, readWrite, immutable, and writeOnly'
+  - 5.6. returned settings and attribute visibility in responses
+  - 5.7. uniqueness and duplicate check scope
+  - 5.8. Sub-attributes, primary flags, and multi-valued item types
+  - 5.9. Distinguishing omitted attributes, cleared values, and default resets
+  - 5.10. Extension schemas, namespaces, and cross-party compatibility
+- level1: 6. Identifiers and Mapping
+  level2:
+  - 6.1. Target-assigned id and identifier stability guarantees
+  - 6.2. Provisioner-managed externalId and correlation scope
+  - 6.3. userName, email, and mutable identifiers
+  - 6.4. Storing mappings between source identities and target SCIM resources
+  - 6.5. Avoiding display name or email as the sole correlation key
+  - 6.6. Reconciling pre-existing accounts before creating new ones
+  - 6.7. Handling duplicate userName, duplicate externalId, and ambiguous mappings
+  - 6.8. Domain changes, renames, and migrating identity sources
+  - 6.9. Preventing account mislinking and takeover via identity attributes
+  - 6.10. Recovering mappings after connector state loss
+- level1: 7. User Resource
+  level2:
+  - 7.1. User resource structure and profile attribute groups
+  - 7.2. userName, name, displayName, and preferredLanguage
+  - 7.3. emails, phoneNumbers, addresses, and multi-valued items
+  - 7.4. active flag and verifying its meaning in target systems
+  - 7.5. password, write-only semantics, and provider support policies
+  - 7.6. groups on User profiles vs Group resource management
+  - 7.7. roles, entitlements, and authorization semantic limits
+  - '7.8. meta: resourceType, created, lastModified, location, and version'
+  - 7.9. Enterprise User extension for organization and manager relationships
+  - 7.10. Sensitive attributes and syncing only required profile data
+- level1: 8. Group Resource
+  level2:
+  - 8.1. Group structure, displayName, and metadata
+  - '8.2. members: value, $ref, display, and member references'
+  - 8.3. Distinguishing Group membership operations from User groups data
+  - 8.4. Adding, removing, and reconciling group members
+  - 8.5. Nested groups and verifying provider support
+  - 8.6. Relationships among groups, roles, and application permissions
+  - 8.7. Source-computed dynamic groups vs application-managed groups
+  - 8.8. Privileged groups and explicit approval requirements
+  - 8.9. Handling non-existent users during group synchronization
+  - 8.10. Deleting groups and assessing permission and resource impacts
+- level1: 9. Capability Discovery
+  level2:
+  - 9.1. /ServiceProviderConfig and advertised capabilities
+  - 9.2. Support for PATCH, Bulk, filter, sort, and ETag
+  - 9.3. Operation limits, payload caps, and password change support
+  - 9.4. authenticationSchemes and supported auth metadata
+  - 9.5. /ResourceTypes and supported resource catalogs
+  - 9.6. /Schemas and attribute or extension declarations
+  - 9.7. Validating advertised metadata against actual provider behavior
+  - 9.8. Storing compatibility profiles per target system
+  - 9.9. Handling schema or capability changes after upgrades
+  - 9.10. Designing graceful degradation when optional capabilities are missing
+- level1: 10. Creating and Reading Resources
+  level2:
+  - 10.1. Creating User or Group resources via POST with valid payloads
+  - 10.2. Parsing creation responses to persist id and normalized values
+  - 10.3. Handling identifier conflicts and schema validation errors
+  - 10.4. GET by id and distinguishing not-found from insufficient permissions
+  - '10.5. ListResponse: totalResults, startIndex, itemsPerPage, and Resources'
+  - 10.6. attributes, excludedAttributes, and minimizing response payloads
+  - 10.7. POST queries via the .search endpoint when appropriately supported
+  - 10.8. /Me endpoint and self-service scope for authenticated callers
+  - 10.9. Distinguishing true creation failures from lost responses after success
+  - 10.10. Reconciling target state before retrying creation to avoid duplicates
+- level1: 11. Filtering and Pagination
+  level2:
+  - 11.1. Filter expression syntax and schema-qualified attribute paths
+  - 11.2. Comparison operators, presence checks, and logical combinators
+  - 11.3. Filtering complex and multi-valued attributes with valuePath
+  - 11.4. String rules, escaping special characters, and URL parameter encoding
+  - 11.5. sortBy, sortOrder, and provider support dependencies
+  - 11.6. Pagination with startIndex, count, and target system limits
+  - 11.7. Preventing missed or duplicate records when data changes across pages
+  - 11.8. Choosing suitable unique attributes for correlation lookups
+  - 11.9. Limiting expensive queries and preventing filter expression injection
+  - 11.10. Incremental synchronization based on verified provider capabilities
+- level1: 12. Replacing and Updating Resources
+  level2:
+  - 12.1. PUT semantics and full resource replacement by attribute mutability
+  - 12.2. Impact of omitting attributes in replacement requests
+  - 12.3. PATCH operations and PatchOp message schema
+  - 12.4. add, replace, and remove operations
+  - 12.5. Attribute paths, sub-attributes, and valuePath expressions
+  - 12.6. Updating single items vs replacing entire multi-valued attributes
+  - 12.7. Adding or removing group members without clobbering existing members
+  - 12.8. Handling readOnly, immutable attributes, and invalid values
+  - 12.9. Operation ordering and atomicity behavior when a PATCH fails
+  - 12.10. Choosing PUT vs PATCH based on support and overwrite risk
+- level1: 13. Concurrency and Versioning
+  level2:
+  - 13.1. Lost update risks when multiple writers modify a resource
+  - 13.2. meta.version, ETag, and target system support levels
+  - 13.3. Conditional If-Match headers on updates and deletes
+  - 13.4. Handling version conflicts and re-reading state before reapplying
+  - 13.5. Distinguishing newer source changes from delayed events
+  - 13.6. Serializing operations per user or group when needed
+  - 13.7. Persisting sync versions and high-water marks per scope
+  - 13.8. Limitations of timestamps when clocks or event ordering are unreliable
+  - 13.9. Preventing stale retries from overwriting newer identity state
+- level1: 14. Bulk Operations and Error Handling
+  level2:
+  - 14.1. /Bulk endpoint and prerequisites for using optional bulk support
+  - 14.2. Operations array structure and bulkId for cross-operation dependencies
+  - 14.3. Operation ordering and referencing newly created resources
+  - 14.4. failOnErrors and parsing per-operation outcomes
+  - 14.5. Never assuming an entire Bulk request is an atomic transaction
+  - '14.6. SCIM Error payload: status, scimType, and detail'
+  - 14.7. Classifying syntax, data, conflict, permission, and system errors
+  - 14.8. Rate limits, timeouts, and provider retry guidance
+  - 14.9. Bounded exponential backoff with jitter
+  - 14.10. Isolating failed records while preserving progress and reconciliation
+- level1: 15. Reliable Synchronization
+  level2:
+  - 15.1. Designing for at-least-once delivery and idempotent operations
+  - 15.2. Persisting change events durably before dispatching to targets
+  - 15.3. Queues, in-flight tasks, and crash recovery
+  - 15.4. Preventing duplicate creation on repeated events or lost responses
+  - 15.5. Distinguishing operation idempotency from provider-specific deduplication
+  - 15.6. Handling out-of-order events, coalescing updates, and dropping stale jobs
+  - 15.7. Checkpoints, replay mechanisms, and bounded recovery scope
+  - 15.8. Full sync, incremental sync, and periodic reconciliation
+  - 15.9. Detecting state drift between desired source state and actual targets
+  - 15.10. Preventing sync loops with multiple sources or bidirectional writes
+- level1: 16. Joiner Onboarding
+  level2:
+  - 16.1. Creating identities from verified and approved source records
+  - 16.2. Start dates, activation timing, and pre-start accounts
+  - 16.3. Selecting entitled applications based on role and policy
+  - 16.4. Creating User accounts before assigning memberships or dependencies
+  - 16.5. Assigning least-privilege baseline access and avoiding overly broad defaults
+  - 16.6. Request-driven provisioning with approvals for sensitive apps
+  - 16.7. Coordinating account creation, SSO, and MFA enrollment order
+  - 16.8. Verifying readiness using actual target-system state
+  - 16.9. Handling rescinded offers, delayed start dates, and incomplete data
+- level1: 17. Mover Role Changes
+  level2:
+  - 17.1. Department, manager, title, and work location changes
+  - 17.2. Recomputing entitlements from authoritative attributes
+  - 17.3. Granting new access and revoking old access in safe order
+  - 17.4. Preventing privilege creep across repeated role transitions
+  - 17.5. Segregation of duties and detecting toxic permission combinations
+  - 17.6. Retaining time-bound transition access when legitimately needed
+  - 17.7. Updating names, emails, or usernames without breaking identity links
+  - 17.8. Handling concurrent updates and retroactive corrections
+  - 17.9. Reviewing post-move permissions and confirming application state
+  - 17.10. Notifying and coordinating with app owners on high-impact changes
+- level1: 18. Leaver Deprovisioning
+  level2:
+  - 18.1. Identifying authoritative sources and effective timestamps for departures
+  - 18.2. Prioritizing sensitive apps and privileged access during revocation
+  - 18.3. Disabling accounts via active=false and target-system limitations
+  - 18.4. Removing group memberships along with directly assigned permissions
+  - 18.5. Revoking sessions, tokens, and API keys via complementary mechanisms
+  - 18.6. Distinguishing deactivation, account deletion, and user data erasure
+  - 18.7. Transferring resource ownership, content, and running jobs
+  - 18.8. Handling partial revocation failures and emergency offboarding paths
+  - 18.9. Verifying zero remaining access within target SLA windows
+  - 18.10. Managing rehires without accidentally restoring old permissions
+- level1: 19. Specialized Lifecycles
+  level2:
+  - 19.1. Contractors with sponsors and contract expiration dates
+  - 19.2. Partners, guests, and federated external identities
+  - 19.3. Extended leave of absence, suspension, and reactivation
+  - 19.4. Individuals holding multiple contracts or organizational affiliations
+  - 19.5. Mergers, domain migrations, and account consolidation
+  - 19.6. Shared accounts and non-personal functional accounts
+  - 19.7. Machine identities and provider limits on SCIM modeling
+  - 19.8. Multi-tenant applications and users spanning multiple organizations
+  - 19.9. Exception workflows with named owners, expirations, and reviews
+- level1: 20. Entitlements and Access Governance
+  level2:
+  - 20.1. Groups as authorization inputs and limits of membership sync
+  - 20.2. Roles, entitlements, and semantic contracts with each application
+  - 20.3. Distinguishing provisioner-managed permissions from local app grants
+  - 20.4. Baseline, policy-driven, and request-based access grants
+  - 20.5. Approvals, access certifications, and periodic recertification
+  - 20.6. Controlling sensitive privileges and segregation of duties
+  - 20.7. Preventing users from editing self-service attributes to gain access
+  - 20.8. Revoking expired exceptions and unneeded entitlements
+  - 20.9. Reconciling effective permissions beyond User and Group states
+  - 20.10. Splitting responsibilities between IAM teams and application owners
+- level1: 21. Securing the SCIM API
+  level2:
+  - 21.1. Protecting transport channels and verifying target system identity
+  - 21.2. Provisioning tokens, machine identities, and supported auth schemes
+  - 21.3. Least privilege for connectors and environment isolation
+  - 21.4. Credential rotation, revocation, and secure storage
+  - 21.5. Tenant isolation and resource-level authorization checks
+  - 21.6. Restricting mutable attributes to prevent privilege escalation
+  - 21.7. Validating JSON, filter strings, references, and untrusted inputs
+  - 21.8. Never dereferencing arbitrary untrusted $ref URLs
+  - 21.9. Rate limiting, Bulk payload caps, and expensive query guards
+  - 21.10. Protecting admin endpoints, connector configs, and audit logs
+- level1: 22. Privacy and Data Protection
+  level2:
+  - 22.1. Selecting minimal required attributes per application purpose
+  - 22.2. Classifying HR records, contact info, and sensitive attributes
+  - 22.3. Preventing passwords or unnecessary data from reaching targets
+  - 22.4. Controlling sensitive data in request, response, and error logs
+  - 22.5. Restricting access to user profiles and synchronization records
+  - 22.6. Retention limits for identity records, history, and reconciliation snapshots
+  - 22.7. Handling data erasure requests vs access suspension
+  - 22.8. Data residency, subprocessors, and cross-organization sharing
+  - 22.9. Using synthetic or anonymized data in non-production testing
+- level1: 23. Observability and Auditing
+  level2:
+  - 23.1. Correlation IDs across source events, sync jobs, and SCIM requests
+  - 23.2. Recording who or what triggered identity and access changes
+  - 23.3. Monitoring queue depth, sync lag, and oldest pending record age
+  - 23.4. Measuring provisioning, role-change, and deprovisioning lead times
+  - 23.5. Alerting on sustained failures, error spikes, and un-disabled accounts
+  - 23.6. Reconciling resource counts and state without trusting counts alone
+  - 23.7. Detecting orphan accounts, stale groups, and entitlement drift
+  - 23.8. Preserving evidence of approvals, execution, failures, and remediation
+  - 23.9. Protecting log integrity and minimizing personal data in audit logs
+  - 23.10. Lifecycle SLA compliance dashboards per application
+- level1: 24. Availability and Recovery
+  level2:
+  - 24.1. Behavior when identity sources or target systems are unavailable
+  - 24.2. Durable queuing and resuming from checkpoints
+  - 24.3. Traffic shaping and rate pacing per target provider limits
+  - 24.4. Prioritizing emergency deprovisioning while preserving safe ordering
+  - 24.5. Recovering from lost mappings or connector database corruption
+  - 24.6. Backing up configurations, mapping policies, and sync state
+  - 24.7. Preventing backup restores from reactivating revoked accounts
+  - 24.8. Full post-incident reconciliation before declaring sync healthy
+  - 24.9. Controlled manual runbooks when automation falls behind
+- level1: 25. Rollout and Migration
+  level2:
+  - 25.1. Surveying target APIs, schemas, limits, and actual behavior
+  - 25.2. Establishing attribute mapping and permission ownership contracts
+  - 25.3. Matching existing accounts prior to initial synchronization
+  - 25.4. Dry-run simulation and impact assessment before writes
+  - 25.5. Piloting with controlled user cohorts and lower-risk applications
+  - 25.6. Circuit-breaker thresholds for unexpected mass deletes or deactivations
+  - 25.7. Controlled parallel runs without dual ownership of the same attribute
+  - 25.8. Migrating IdPs, HR sources, or identity governance platforms
+  - 25.9. Rollback plans that never reinstate legitimately revoked access
+  - 25.10. Acceptance criteria and operational handoff to application owners
+- level1: 26. Testing and Conformance
+  level2:
+  - 26.1. Testing schemas, required attributes, and mutability rules
+  - 26.2. Testing create, read, PUT, PATCH, DELETE, and unsupported operations
+  - 26.3. Testing filters, multi-valued attributes, pagination, and concurrent mutations
+  - 26.4. Testing membership additions, removals, and user-dependent groups
+  - 26.5. Testing duplicate identities, email changes, userName changes, and rehires
+  - 26.6. Testing network failures occurring after target updates succeed
+  - 26.7. Testing duplicate deliveries, out-of-order events, ETag conflicts, and partial failures
+  - 26.8. Testing expired tokens, missing scopes, and cross-tenant isolation
+  - 26.9. Testing offboarding including sessions and non-SCIM permissions
+  - 26.10. Recovery drills and verifying actual target-system state
+- level1: 27. Pitfalls and Applied Practice
+  level2:
+  - 27.1. Assuming successful SSO login means an account is fully lifecycle-managed
+  - 27.2. Assuming active=false or DELETE terminates all active sessions
+  - 27.3. Using a mutable email address as the sole lifecycle correlation key
+  - 27.4. Using PUT or deleting groups without checking externally managed data
+  - 27.5. Retrying account creation without reconciliation and creating duplicates
+  - 27.6. Syncing group memberships while overlooking direct permission grants
+  - 27.7. Allowing bulk source changes to trigger unintended mass revocations
+  - 27.8. Diagramming joiner, mover, and leaver flows for a sample application
+  - 27.9. Designing a reconciler with dead-letter queues and audit evidence
+  - 27.10. Finalizing lifecycle acceptance criteria with allowed and denied test cases

@@ -1,0 +1,432 @@
+menu:
+- level1: Mental Model
+  level2:
+  - What problems does SonarQube solve in continuous code quality inspection?
+  - From local warnings to analysis results tracked over time
+  - 'Core components: source code, scanner, analyzer, server, and reviewers'
+  - Feedback loop from code changes to fixes and re-analysis
+  - Reliability, security, and maintainability in the quality model
+  - Distinguishing static analysis, automated testing, and manual code review
+  - Distinguishing rules, detected issues, metrics, and quality conditions
+  - Clean as You Code and controlling the quality of new code
+  - Tool limitations and what a passing result actually means in practice
+  - Terminology map and roadmap from first scan to CI/CD
+- level1: Products and Editions
+  level2:
+  - Distinguishing SonarQube Server, Community Build, and SonarQube Cloud
+  - Role of SonarQube for IDE in the ecosystem
+  - Identifying the exact product, version, and matching documentation
+  - Regular releases, LTA releases, and upgrade policies
+  - Language support, analyzers, and capabilities by edition
+  - Checking prerequisites for branch analysis, pull requests, and advanced reports
+  - Distinguishing built-in features, edition-gated features, and external plugins
+  - Comparing code, secrets, and dependency analysis capabilities by product
+  - Checking compatibility across server, scanner, JDK, and build tools
+  - Setting up a pinned, reproducible practice configuration
+- level1: Analysis Architecture
+  level2:
+  - Where does the scanner run and what inputs does it read?
+  - How analyzers inspect code and raise findings conceptually
+  - Compiling, running tests, generating reports, and scanning are distinct steps
+  - Submitting analysis reports and asynchronous server-side processing
+  - Roles of the Compute Engine, database, and search index
+  - Distinguishing a successful scanner run from successful server report processing
+  - When metrics are computed, issues are updated, and the Quality Gate is evaluated
+  - Relationship between an analysis run, a branch, and a result snapshot
+  - SCM data and contextual metadata used during analysis
+  - Trust boundaries between developer machines, CI runners, and the SonarQube server
+- level1: Practice Environment
+  level2:
+  - Choosing a local, containerized, or shared server environment
+  - Reading OS, resource, and JDK requirements by SonarQube version
+  - Running a test environment with Docker and pinned image tags
+  - Ports, hostnames, and network connectivity from scanner to server
+  - Embedded test database vs. databases suitable for long-lived environments
+  - Persisting data, configuration, and directories that must be managed
+  - First login, setting up the admin account, and baseline configuration
+  - Environment variables, config files, and providing secrets safely
+  - Checking startup status, logs, and database connectivity
+  - Separating a learning sandbox from an environment serving multiple projects
+  - Restarting the environment and verifying data persistence
+- level1: First Project
+  level2:
+  - Creating a project manually or importing from a source code platform
+  - Project key, display name, and stable identifiers
+  - Choosing project permissions and visibility scope
+  - Selecting the scanner matching your build system
+  - Issuing a properly scoped token for running analysis
+  - Preparing a small Java project with source code and tests
+  - Running the first analysis and reading scanner logs
+  - Tracking the background task until results are ready
+  - Reading Overview, Issues, Measures, Code, and analysis history
+  - Fixing a sample issue and verifying it in the next analysis
+  - Recording environment details and inputs so others can reproduce the run
+- level1: Analysis Scope
+  level2:
+  - Project base directory and how paths are resolved
+  - Distinguishing production code, test code, and resources
+  - Values inferred from build tools vs. explicit configuration overrides
+  - sonar.sources, sonar.tests, and scope declaration limits
+  - Including or excluding files with appropriate path patterns
+  - Distinguishing analysis exclusions from coverage and duplication exclusions
+  - Generated code, third-party libraries, and files outside your ownership
+  - Build directories, SCM-ignored files, and content that needs verification
+  - Multi-language codebases and each analyzer's scope
+  - Avoiding classifying the same file as both source and test
+  - Precedence order across server, project, build, and runtime parameters
+  - Verifying the scanned file list via logs and the UI
+- level1: Java and Bytecode
+  level2:
+  - Why Java analysis requires semantic information and compiled bytecode
+  - Source files, class files, and dependency libraries during analysis
+  - Preparing bytecode that matches the exact code being scanned
+  - sonar.java.binaries, libraries, and cases requiring explicit configuration
+  - Distinguishing the JDK compiling the app from the JRE running the scanner
+  - Java syntax compatibility, source level, and analyzer capabilities
+  - Scanner-provisioned JREs and prerequisites to verify
+  - Annotation processors, generated code, and their impact on analysis
+  - Scanning codebases using Lombok or frameworks with compile-time transforms
+  - Reading warnings about missing classes, libraries, or type resolution
+  - Analysis limitations when scanning source alone without a prepared build
+- level1: Gradle Integration
+  level2:
+  - Role of the org.sonarqube plugin in a Gradle project
+  - Choosing a plugin version compatible with the server, Gradle, and Java
+  - Declaring the plugin and configuring the sonar block in Groovy or Kotlin DSL
+  - Project key, server URL, and project metadata
+  - Providing SONAR_TOKEN via environment variables or a secret store
+  - Relationship between compile, test, coverage reports, and the sonar task
+  - Task ordering vs. task dependencies and ensuring inputs exist beforehand
+  - Inspecting properties automatically inferred from the Gradle model
+  - Relative paths, working directories, and CI environments
+  - Shared configuration vs. per-subproject overrides
+  - Scanner memory, caching, and runtime parameters by version
+  - Reading Gradle output alongside the server-side background task
+  - Distinguishing build failures, scanner failures, and Quality Gate failures
+- level1: Maven and Scanner CLI
+  level2:
+  - When to choose a build-integrated scanner vs. the Scanner CLI
+  - SonarScanner for Maven and properties inferred from the project model
+  - Ordering packaging, tests, and report generation before analysis
+  - Scanner CLI and the sonar-project.properties file
+  - Explicitly configuring sources, bytecode, and libraries without a build scanner
+  - Comparing Maven, Gradle, and CLI scanner configuration
+  - Command-line arguments, environment variables, and token exposure risks
+  - Keeping the analysis contract consistent when switching build tools
+- level1: Multi-Module Projects
+  level2:
+  - Choosing SonarQube project boundaries by product or repository
+  - Single whole-project analysis vs. independent per-module projects
+  - Relationship between root project, subprojects, and source scopes
+  - Shared configuration and module-level overrides
+  - Excluding out-of-scope modules using scanner-supported mechanisms
+  - Bytecode and cross-module dependencies
+  - Tests in separate modules and mapping coverage back to production modules
+  - Aggregated report paths and corresponding source scopes
+  - Monorepos, project identifiers, and integration limits by version
+  - Avoiding duplicate scans, missing files, or attributing results to the wrong project
+  - Evaluating module structure changes while preserving meaningful history
+- level1: Testing and Coverage
+  level2:
+  - SonarQube imports test and coverage reports rather than executing tests itself
+  - Distinguishing test execution results from code coverage
+  - Using JaCoCo to generate XML coverage reports for Java projects
+  - Configuring sonar.coverage.jacoco.xmlReportPaths and verifying input files
+  - Ensuring reports are generated before the scanner runs
+  - Line coverage, branch coverage, and interpreting combined metrics
+  - Coverage on New Code vs. Overall Code
+  - Unit tests, integration tests, and report aggregation strategies
+  - Justified coverage exclusions and their impact on the denominator
+  - Distinguishing unimported reports from valid reports with low coverage
+  - Diagnosing wrong paths, empty reports, mismatched sources, or missing classes
+  - Limitations of coverage percentage as a proxy for test quality
+- level1: Quality Metrics
+  level2:
+  - Reading Measures for Overall Code and New Code
+  - Lines of code, files, functions, and understanding unit counts accurately
+  - Cyclomatic complexity and cognitive complexity
+  - Line and block duplication and limits of metric-based conclusions
+  - Reliability, security, and maintainability metrics
+  - Quality ratings and looking up definitions for the active mode
+  - Remediation effort estimates and technical debt
+  - Security Hotspot review percentage and what assurance it provides
+  - Metric fluctuations from code changes, scope changes, or analyzer updates
+  - Comparing projects only under shared policies and measurement conditions
+  - Avoiding equating high scores with good design or bug-free code
+- level1: Rules and Modes
+  level2:
+  - Rule keys, issue descriptions, examples, and remediation guidance
+  - Reading detection conditions and applicability scope of a rule
+  - Standard Experience and classifying Bug, Vulnerability, and Code Smell
+  - MQR Mode and impacts on Security, Reliability, and Maintainability
+  - Severity levels per mode and their effect on ratings
+  - How a single finding can impact multiple quality dimensions
+  - Clean Code attributes and using them as supporting context
+  - Active rules, new rules, and deprecated rules
+  - Rule parameters and tuning them to project context
+  - Checking official rule docs rather than guessing from severity labels
+  - Detection limits, false positives, and missed defects
+- level1: Quality Profiles
+  level2:
+  - How a Quality Profile defines the rule set for a language
+  - Distinguishing built-in profiles, default profiles, and custom profiles
+  - The Sonar way profile and its role as a baseline
+  - Binding a profile to a project vs. relying on the default profile
+  - Copying a profile vs. inheriting from a profile and how changes propagate
+  - Enabling, disabling, and tuning rule parameters with justification
+  - Profile administration permissions and policy ownership
+  - Comparing profiles to identify rule differences
+  - Tracking changes from analyzer updates or built-in profile revisions
+  - Exporting, restoring, and managing profile configurations by version
+  - Reviewing project-wide impact before rolling out profile changes
+- level1: Quality Gates
+  level2:
+  - How a Quality Gate evaluates conditions on analysis results
+  - Distinguishing Quality Gates from Quality Profiles and individual issue severity
+  - Metrics, comparison operators, and thresholds in a condition
+  - Conditions on New Code vs. Overall Code
+  - Built-in gates, custom gates, and the default gate
+  - Assigning appropriate gates to different project tiers
+  - Interpreting Passed, Failed, or Not Computed statuses
+  - Conditions for coverage, duplication, new issues, and hotspot reviews
+  - Exceptions for small New Code volumes and verifying gate settings
+  - Condition limits or prioritized rules depending on edition
+  - Assessing the workflow impact of modifying a Quality Gate
+  - A passing gate as one signal within overall release quality decisions
+- level1: New Code
+  level2:
+  - How New Code differs from Overall Code and legacy code
+  - Defining the baseline used to identify New Code
+  - Previous version and managing project version strings
+  - Number of days and the effect of a rolling time window
+  - Reference branch and required SCM metadata
+  - Specific analysis and version-dependent configuration scope
+  - Configuring New Code at instance, project, or branch level
+  - Configuration precedence and impact of changing the global baseline
+  - New Code in pull requests relative to the target branch
+  - The first analysis and verifying the baseline reference
+  - Change dates, Git history, and cases where code is classified unexpectedly
+  - Avoiding shifting the baseline to hide issues without improving code
+- level1: Issue Lifecycle
+  level2:
+  - Reading an issue by rule, location, and surrounding code context
+  - Primary locations, secondary locations, and data-flow traces
+  - Prioritizing issues based on impact and likelihood
+  - Open, Accepted, False Positive, and Fixed statuses
+  - Fixing code and re-analyzing to verify issue resolution
+  - Distinguishing accepting a real issue from marking a false positive
+  - Assigning, commenting, and documenting decision rationale
+  - Searching, filtering, and resolving multiple issues with a shared root cause
+  - Tracking issues across analyses when files or lines shift
+  - Issue sandbox for findings from analyzer upgrades in supported versions
+  - Impact of issue statuses on metrics and the Quality Gate
+  - Preserving review evidence rather than merely driving warning counts down
+- level1: Security Hotspots
+  level2:
+  - How Security Hotspots requiring review differ from confirmed vulnerabilities
+  - Inspecting usage context before deciding whether a fix is needed
+  - Data sources, sensitive sinks, and data-flow paths
+  - Prioritizing reviews by risk and actual exposure
+  - Following the review workflow with code and configuration evidence
+  - To Review, Acknowledged, Fixed, and Safe statuses by version
+  - Review permissions and recording reviewer rationale
+  - Re-analyzing after updating security controls
+  - Impact of hotspot review percentage on Quality Gate conditions
+  - Limits of a Safe conclusion and the need for complementary security testing
+- level1: Developer Workflow
+  level2:
+  - Integrating warning inspection and fixes into daily development
+  - Installing SonarQube for IDE and selecting a supported product
+  - Distinguishing standalone IDE analysis from Connected Mode
+  - Binding an IDE project to a project on the server
+  - Syncing policies and understanding IDE vs. server result differences
+  - Opening issues in the IDE and verifying the matching code revision
+  - Running tests after fixes to preserve behavior
+  - Getting pre-commit feedback and re-verifying in CI
+  - Avoiding mechanical fixes or degrading design just to satisfy a metric
+  - Documenting decisions when warnings require team discussion
+- level1: SCM, Branches, and Pull Requests
+  level2:
+  - Checking branch and pull request analysis support by product and edition
+  - Main branch and mapping it to the repository's primary branch
+  - Distinguishing branch analysis from pull request analysis
+  - Commit metadata, source branch, and target branch
+  - Git history, shallow clones, and blame data requirements
+  - Preparing the target or reference branch on the CI runner
+  - Automatic CI metadata detection vs. passing parameters manually
+  - Issue scope and Quality Gate conditions for pull requests
+  - Decorating analysis results in the pull request UI
+  - Repository access permissions and DevOps platform integration setup
+  - Tracking issue status after a pull request is merged
+  - Handling temporary branches, branch renames, and stale analysis data
+- level1: CI/CD Integration
+  level2:
+  - Designing the checkout, build, test, report, scan, and gate pipeline
+  - Preparing the JDK, build tool, and scanner version in CI
+  - Supplying tokens from a secret store rather than source files
+  - Network connectivity, DNS, and TLS certificates between runners and server
+  - 'GitHub Actions: choosing triggers and least-privilege permissions'
+  - 'Jenkins: configuring the scanner environment and linking analysis results'
+  - Mapping equivalent setup in GitLab CI or Azure Pipelines when used
+  - Distinguishing secrets in trusted runs from forked pull requests
+  - Passing and reusing test and coverage reports across CI jobs
+  - Dependency caching and verifying analysis inputs are fresh
+  - Avoiding duplicate scans or uploading results from mismatched commits
+  - Archiving links, analysis task IDs, and diagnostic metadata
+- level1: Quality Gate in Pipelines
+  level2:
+  - Why does the scanner exit zero before the pipeline knows the gate status?
+  - Waiting for report processing with sonar.qualitygate.wait when supported
+  - Timeouts and distinguishing a failed gate from a missing result
+  - Linking the background Compute Engine task to the exact submitted scan
+  - Reading report-task.txt and task identifiers for traceability
+  - Waiting via webhooks or native CI integration mechanisms
+  - Policies for failing pipelines, blocking merges, or halting releases
+  - Configuring required status checks on the source control platform
+  - Handling infrastructure failures separately from quality decisions
+  - Testing an intentional gate-breaking change and resolving it
+  - Never relying on stale project status to approve a new commit
+- level1: External Tools
+  level2:
+  - Distinguishing SonarQube analyzers from imported external tool findings
+  - Complementary roles of Checkstyle, PMD, and SpotBugs in Java projects
+  - Generating external reports before the scanner imports them
+  - Checking supported report formats, versions, and file paths
+  - Generic issue data format and SARIF reports
+  - Mapping rules, impact levels, files, and source locations
+  - Where external rules are managed instead of in Quality Profiles
+  - Impact of imported findings on metrics and gates across versions
+  - Why status changes in SonarQube do not sync back to external tools
+  - Reducing duplicate findings and keeping policy ownership clear
+- level1: Exceptions and False Positives
+  level2:
+  - Gathering evidence before concluding a warning is a false positive
+  - Evaluating exceptions at project, rule, file, or line scope
+  - Distinguishing fixing code, editing profiles, narrowing scope, and changing issue status
+  - '@SuppressWarnings and analyzer support scope'
+  - NOSONAR and the risk of hiding future warnings on the same line
+  - Issue ignore criteria and path patterns that require careful review
+  - Excluding generated or unmanaged code while keeping exclusions transparent
+  - Recording rationale, owner, and review date for every exception
+  - Analyzing exception rates to spot misconfigured policies
+  - Verifying a gate passed due to better code rather than altered measurements
+- level1: Permissions and Secrets
+  level2:
+  - Global permissions, project permissions, and least privilege
+  - User groups, permission templates, and public vs. private projects
+  - Separating code viewing, analysis execution, and policy administration
+  - Distinguishing user tokens from supported analysis token types
+  - Project scope, expiration, revocation, and token rotation
+  - Service accounts and permissions for automation
+  - Centralized SSO options by product and edition
+  - Securing HTTPS connections and configuring trusted certificates
+  - Preventing secret leaks in logs, CLI arguments, and build configs
+  - Access control over source code, reports, and sensitive analysis data
+  - Auditing permissions when team members or project owners change
+- level1: Web API and Webhooks
+  level2:
+  - Exploring the Web API docs embedded in your exact server version
+  - Authentication and authorization for each API operation
+  - Reading projects, metrics, issues, and analysis statuses
+  - Pagination, filtering, and avoiding truncated results
+  - Distinguishing metric keys across modes and server versions
+  - Automating configuration with preflight checks and post-write verification
+  - Deprecated endpoints and the Web API V2 roadmap
+  - Webhooks upon analysis completion and payload fields to validate
+  - Verifying webhook payload HMAC signatures
+  - Handling retries, duplicate deliveries, and receiver idempotency
+  - Tracking delivery failures without assuming gate outcomes
+- level1: Server Operations
+  level2:
+  - Responsibilities of system administrators vs. project administrators
+  - Monitoring web server, Compute Engine, search, and database health
+  - Component logs and correlating entries to a background task
+  - Report processing queue, task duration, and detecting backlogs
+  - Monitoring CPU, memory, disk space, and database connections
+  - Reverse proxies, public base URLs, and HTTPS configuration
+  - History retention, housekeeping, and impact on historical queries
+  - Managing extensions or plugins compatible with the server version
+  - Monitoring license status and usage limits when required by edition
+  - Separating operational config changes from quality policy changes
+  - Setting up incident alerting and service recovery procedures
+- level1: Backup and Upgrades
+  level2:
+  - Identifying source-of-truth data to back up vs. rebuildable components
+  - Backing up the database using vendor-supported procedures
+  - Managing copies of configuration, plugins, and secrets needed for restore
+  - Testing restores in an isolated environment and verifying completeness
+  - Search indexes and version-specific rebuild procedures
+  - Following the upgrade path without skipping mandatory intermediate versions
+  - Checking JDK, database, scanner, and plugin compatibility
+  - Pre-upgrade backups, maintenance windows, and rollback prerequisites
+  - Database schema migrations and downgrade restrictions
+  - Reviewing rules, profiles, metrics, and gates after an upgrade
+  - Validating with a canary project before resuming broad analysis
+- level1: Analysis Performance
+  level2:
+  - Separating build, test, scanner, and server processing times
+  - Measuring codebase size, project count, and actual scan frequency
+  - Scanner memory configuration vs. SonarQube server memory
+  - Analysis caching and incremental analysis by language and version
+  - Re-fetching data, network latency, and the cost of large report uploads
+  - Sizing CI runner resources to match each project's scale
+  - Optimizing scope faithfully instead of excluding code just for speed
+  - Coordinating concurrent scans and monitoring Compute Engine bottlenecks
+  - Scaling deployments per edition capabilities and architecture guidance
+  - Evaluating optimizations by turnaround time and result completeness
+- level1: Troubleshooting
+  level2:
+  - 'Cannot reach server: URL, network, proxy, and TLS certificates'
+  - Invalid, expired, or insufficiently scoped tokens
+  - Project not found or mismatched project key
+  - Scanner fails due to incompatible JDK, Gradle, or plugin versions
+  - Missing Java bytecode, libraries, or type resolution metadata
+  - Zero files scanned or the same file indexed twice
+  - Coverage not imported or coverage numbers differ from expectations
+  - Incorrect New Code results caused by baseline or SCM history issues
+  - Branch or pull request analysis unsupported in the active environment
+  - Background tasks queued too long, failing, or running out of memory
+  - Gate failed, not computed, or pipeline not receiving the gate result
+  - Discrepancies between IDE, local CLI, and CI analysis results
+  - External tool reports not appearing or mapped to wrong locations
+  - Sudden spike in findings after profile, mode, or version changes
+  - Collecting a minimal reproduction bundle without leaking secrets
+- level1: Team Adoption
+  level2:
+  - Aligning on quality goals and SonarQube's scope of responsibility
+  - Piloting on a representative project before organization-wide rollout
+  - Establishing a baseline for projects with significant technical debt
+  - Prioritizing clean New Code while scheduling legacy debt cleanup
+  - Workflow for discussing, approving, and reviewing exceptions
+  - Selecting Quality Gates based on project risk and profile rationally
+  - Governing Quality Profile and Quality Gate edits as policy changes
+  - Assigning issue triage across developers, security, and admins
+  - Tracking turnaround time, recurring issues, and remediation effectiveness
+  - Avoiding using scores or warning counts for individual performance ranking
+  - Aggregated reporting via applications or portfolios when supported by edition
+- level1: Hands-On Practice
+  level2:
+  - Standing up a version-pinned SonarQube instance and a sample Java project
+  - Integrating Gradle and tracing an analysis run to final results
+  - Generating JaCoCo coverage and testing misconfigured report imports
+  - Creating a custom profile for the sample project and observing rule changes
+  - Designing a Quality Gate with clear conditions and testing pass/fail commits
+  - Configuring New Code and comparing it against modified lines in Git
+  - Reviewing a false positive and a Security Hotspot with documented evidence
+  - Analyzing a multi-module project with aggregated test coverage
+  - Integrating CI and proving a failed gate blocks downstream steps
+  - Testing pull request analysis in an environment that supports it
+  - Importing external tool reports and verifying rule ownership
+  - Reading results via Web API or verifying webhooks in the lab setup
+  - Performing a backup-and-restore drill and re-analyzing a sample project
+- level1: Configuration Review
+  level2:
+  - Verifying the exact product, version, and active features in use
+  - Checking source, test, bytecode, and report input scopes
+  - Auditing active profiles, gates, and New Code definitions
+  - Confirming the scanned commit matches the commit being merged or released
+  - Reviewing permissions, tokens, and secret-exposure risks in pipelines
+  - Distinguishing genuine code improvements from metric-gaming changes
+  - Verifying infrastructure error handling and background task monitoring
+  - Evaluating operations, recovery readiness, and policy maintenance cost
+  - Self-assessing with a reproducible run and before-and-after evidence

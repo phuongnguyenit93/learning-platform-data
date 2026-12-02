@@ -1,0 +1,426 @@
+menu:
+- level1: SOA Overview
+  level2:
+  - What SOA Is and Which Problems Service-Oriented Architecture Solves
+  - From Point-to-Point Integration to Organizing Systems Around Services
+  - Services, Business Capabilities, and Service Contracts
+  - Service Providers, Consumers, and Intermediaries
+  - Messages, Endpoints, and Service Interactions
+  - Component Map and Request Flow in an SOA System
+  - Enterprise-Wide SOA vs. Internal Architecture of a Single Service
+  - SOA Compared with Layered, Monolithic, and Modular Architectures
+  - 'SOA vs. Microservices: Commonalities, Differences, and Applicability'
+  - When to Adopt SOA and When Integration Overhead Outweighs Benefits
+  - Learning Path and Core SOA Terminology
+- level1: Distributed Foundations
+  level2:
+  - How In-Process Calls Differ from Network Calls
+  - Latency, Bandwidth, and Data Serialization Overhead
+  - Partial Failures and Limits of Inferring State from Disconnections
+  - Timeouts, End-to-End Deadlines, and Indeterminate Outcomes
+  - Synchronous vs. Asynchronous Communication
+  - Distinguishing Request Acceptance from Business Completion
+  - Message Loss, Duplication, and Out-of-Order Delivery
+  - Consistency vs. Availability Under Network Partitions
+  - Time, Clocks, and Event Ordering in Distributed Systems
+  - Trust Boundaries and Inter-System Dependencies
+- level1: Service Principles
+  level2:
+  - Standardized Service Contracts and Consumer Independence
+  - Loose Coupling and Residual Dependencies
+  - Service Abstraction and Hiding Implementation Details
+  - Service Reusability and Practical Limits of Reuse
+  - Service Autonomy and Control Over Underlying Resources
+  - Minimizing Conversational State and Managing Business State
+  - Service Discoverability and Expressing Business Intent
+  - Service Composability into Larger Business Processes
+  - Cohesion and Coupling Levels Across Services
+  - Interoperability Across Platforms, Languages, and Vendors
+  - Balancing Service Principles Rather Than Applying Them Dogmatically
+- level1: Business Analysis
+  level2:
+  - Defining Business Objectives and Scope for an SOA Initiative
+  - Mapping Enterprise Business Capabilities
+  - Decomposing Business Processes and Identifying Interaction Points
+  - Identifying Actors, Existing Systems, and Data Owners
+  - Distinguishing Business Capabilities from Technical Functions
+  - Establishing a Ubiquitous Vocabulary and Clarifying Data Semantics
+  - Identifying Business Events and State-Transition Milestones
+  - Gathering Quality Attributes and Integration Constraints
+  - Analyzing Regulatory, Organizational, and Legacy System Constraints
+  - Selecting a Pilot Process and Success Criteria
+- level1: Service Boundaries
+  level2:
+  - Turning Business Capabilities into Candidate Services
+  - Top-Down, Bottom-Up, and Meet-in-the-Middle Service Modeling
+  - Choosing Service and Operation Granularity
+  - Distinguishing Service Boundaries from Database Tables and Entities
+  - Using Bounded Contexts to Clarify Semantic Boundaries
+  - Assigning Ownership and Responsibilities to Each Service
+  - Aligning Boundaries with Data, Transactions, and Rate of Change
+  - Detecting Chatty Interactions and Circular Service Dependencies
+  - Analyzing the Impact of Splitting or Merging Services
+  - Validating Service Boundaries Against Business Scenarios
+  - Documenting Boundary Decisions and Architectural Trade-offs
+- level1: Service Inventory
+  level2:
+  - Enterprise Service Inventories and Service Models
+  - Business Services vs. Shared Technical Services
+  - Entity Services, Task Services, and Utility Services
+  - Atomic Services vs. Composite Services
+  - Process Services and Orchestration Roles
+  - Distinguishing Public Services from Internal Components
+  - Defining Shared Scope Across Business Domains
+  - Service Identification, Naming Conventions, and Categorization
+  - Mapping Provider-Consumer Dependency Graphs
+  - Avoiding Overlapping Catalogs and Unnecessary Service Layers
+- level1: Service Contracts
+  level2:
+  - 'Anatomy of a Contract: Functional, Data, Fault, and Quality Aspects'
+  - Contract-First vs. Implementation-First Design
+  - Naming Operations After Business Intent
+  - Defining Inputs, Outputs, and Validation Rules
+  - Preconditions, Postconditions, and Business Invariants
+  - Semantics of Queries, Commands, and Event Notifications
+  - Idempotency Commitments and Safe Retry Guarantees
+  - Modeling Business Faults vs. Technical Errors
+  - Distinguishing Synchronous Results from Long-Running Task Statuses
+  - Defining Usage Limits, Timeouts, and Payload Size Constraints
+  - Contract Documentation and Interaction Examples
+  - Reviewing Service Contracts from the Consumer Perspective
+- level1: Message Modeling
+  level2:
+  - Message Envelope, Header, and Payload Structure
+  - Separating Transport Data Models from Internal Domain Models
+  - XML vs. JSON and Selecting Interchange Formats
+  - XSD and JSON Schema for Payload Validation
+  - Required, Optional, Nullable, and Default Fields
+  - Business Identifiers vs. Message Identifiers
+  - Correlation IDs, Causation IDs, and Trace Context
+  - Representing Timestamps, Timezones, Currencies, and Units
+  - Canonical Data Models and Governance Overhead
+  - Mapping Data Across Different Semantic Contexts
+  - Attachments, Large Payloads, and Claim-Check References
+  - Classifying Sensitive Data and Minimizing Payload Exposure
+- level1: SOAP and WS-*
+  level2:
+  - SOAP in SOA and Enterprise Integration Scenarios
+  - SOAP Envelope, Header, Body, and Fault Structure
+  - SOAP 1.1 and SOAP 1.2 Interoperability Considerations
+  - 'WSDL: Types, Messages, Operations, Bindings, and Endpoints'
+  - 'WSDL 1.1 vs. WSDL 2.0: Identifying Active Contracts'
+  - XML Namespaces, QNames, and Managing XSD Schemas
+  - Document/Literal vs. RPC Styles and Interoperability
+  - SOAP Faults and Contract-Driven Error Modeling
+  - WS-Addressing and Interaction Identifiers
+  - WS-Policy and Advertising Endpoint Requirements
+  - WS-Security for Message-Level Protection
+  - WS-ReliableMessaging and Delivery Guarantee Boundaries
+  - MTOM/XOP for Binary Attachments
+  - Limits of the WS-* Stack and Selecting Supported Profiles
+- level1: REST and HTTP
+  level2:
+  - 'SOA with REST: Distinguishing Architecture from Communication Style'
+  - Resource Modeling and URI Design
+  - HTTP Method Semantics and Idempotency
+  - HTTP Status Codes and Error Response Models
+  - Resource Representations, Content-Type, and Content Negotiation
+  - Pagination, Filtering, and Sorting in Query Contracts
+  - HTTP Caching, ETags, and Conditional Requests
+  - Handling Concurrent Updates with Optimistic Versioning
+  - Long-Running Operations with 202 Accepted and Status Endpoints
+  - OpenAPI and Documenting HTTP Service Contracts
+  - Choosing SOAP, REST, or Messaging for an Interaction
+- level1: Asynchronous Messaging
+  level2:
+  - Queues, Topics, and the Role of Message Brokers
+  - Point-to-Point vs. Publish-Subscribe Models
+  - Commands, Events, and Documents in Asynchronous Communication
+  - Producer Acknowledgments, Consumer Acks, and Completion Semantics
+  - At-Most-Once, At-Least-Once, and the Scope of Exactly-Once
+  - Message Keys, Partitioning, and Ordering Guarantees
+  - Consumer Groups and Parallel Processing
+  - Request-Reply Correlation Over Messaging
+  - Dead-Letter Queues, Error Channels, and Poison Message Handling
+  - Message Retention, Replay, and Time-to-Live (TTL)
+  - Backpressure and Handling Slow Consumers
+  - AsyncAPI and Documenting Asynchronous Contracts
+- level1: System Integration
+  level2:
+  - 'Integration Styles: File, Shared Database, RPC, and Messaging'
+  - Hub-and-Spoke vs. Point-to-Point Integration Topologies
+  - Protocol Adapters and System Connectors
+  - Anti-Corruption Layers for Legacy Systems
+  - Format Transformation and Semantic Data Mapping
+  - Message Validation, Normalization, and Enrichment
+  - Integrating Packaged Applications Without Exposing Internal Models
+  - B2B Partner Integration Across Enterprise Boundaries
+  - Batch Exchanges vs. Near-Real-Time Processing
+  - Designing Error Handling and Reconciliation Flows for Integrations
+  - Managing Vendor and Integration Product Lock-In
+- level1: ESB and Mediation
+  level2:
+  - What an ESB Is and Its Mediation Role in SOA
+  - Routing, Transformation, and Mediation on an ESB
+  - Content-Based, Rule-Based, and Recipient-List Routing
+  - Processing Pipelines and Message Filters
+  - Message Splitter, Aggregator, and Completion Conditions
+  - Invalid Message Channels and Dead-Letter Channels
+  - Centralized Policy Enforcement and Endpoint Protection
+  - Distinguishing ESB, API Gateway, and Message Broker
+  - Distinguishing ESB from Service Mesh by Responsibility Scope
+  - Risks of ESBs Becoming Bottlenecks and Single Points of Failure
+  - Constraining Business Logic Inside the Mediation Layer
+  - When to Use a Centralized ESB, Decentralized Integration, or Hybrid
+- level1: Service Composition
+  level2:
+  - Orchestration vs. Choreography in Cross-Service Workflows
+  - Distinguishing Orchestrators from Domain Business Services
+  - Sequential, Parallel, and Conditional Service Composition
+  - Managing Workflow State and Process Durability
+  - Correlating Incoming Messages with Running Process Instances
+  - Long-Running Workflows and Human-Task Steps
+  - BPMN and the Gap Between Visual Models and Executability
+  - BPEL in SOAP Service Orchestration Ecosystems
+  - Handling Process Timeouts, Cancellations, and Resumption
+  - Compensation When a Composite Workflow Partially Completes
+  - Upgrading Process Definitions While Instances Are In Flight
+  - Avoiding God Orchestrators and Infinite Event Loops
+- level1: Service Data
+  level2:
+  - Data Ownership and Authoritative Systems of Record
+  - Shared Databases vs. Service-Owned Data
+  - Synchronizing Reference Data Across Systems
+  - Data Replication and Convergence Latency
+  - Cross-Service Queries and Result Composition
+  - Distinguishing Source Data from Derived Read Models
+  - Master Data Management and Cross-System Entity Identity
+  - Tracking Data Changes and CDC-Based Integration
+  - Conflict Resolution and Update Precedence Policies
+  - Reconciliation, Data Repair, and Recovery from Integration Errors
+  - Distributed Data Lifecycles, Retention, and Deletion
+- level1: Distributed Transactions
+  level2:
+  - Local Transactions and Limits Across Service Boundaries
+  - Business Invariants and True Consistency Requirements
+  - Two-Phase Commit (2PC) and the Transaction Coordinator Role
+  - XA and JTA in the Java Ecosystem
+  - WS-Coordination, WS-AtomicTransaction, and WS-BusinessActivity
+  - Lock Overhead, Coordinator Failures, and Availability Limits
+  - Sagas and Sequences of Local Transactions
+  - Designing Semantically Meaningful Compensating Actions
+  - Transactional Outbox for Atomic State Changes and Event Publishing
+  - Inbox Pattern and Deduplicating Incoming Messages
+  - Resource Reservation, Confirmation, and Release (Try-Confirm-Cancel)
+  - Intermediate States and User Experience Impact
+  - Choosing 2PC, Saga, or Reconciliation Based on System Requirements
+- level1: Resilience
+  level2:
+  - Time Budgeting Across Service Call Chains
+  - Timeouts and Propagating End-to-End Deadlines Across Layers
+  - Retries with Exponential Backoff, Jitter, and Retry Caps
+  - Classifying Retryable vs. Non-Retryable Errors
+  - Idempotency Keys and Storing Processing Outcomes
+  - Circuit Breakers and Recovering Connectivity to Failing Services
+  - Bulkheads and Resource Isolation
+  - Concurrency Limits, Bounded Queues, and Load Shedding
+  - Rate Limiting, Quotas, and Protecting Service Providers
+  - Fallbacks and Limitations of Substitute Data
+  - Preventing Retry Storms and Multi-Tier Load Amplification
+  - Recovering from Restarts and In-Flight Work
+  - Designing Controlled Graceful Degradation Scenarios
+- level1: Service Security
+  level2:
+  - Threat Modeling and Trust Boundaries in SOA
+  - Authentication, Authorization, and Service Identity
+  - TLS and mTLS for Transport-Level Security
+  - OAuth 2.0, OpenID Connect, and Usage Scope
+  - JWTs, Reference Tokens, and Token Validation
+  - SAML and Identity Federation in Enterprise Integration
+  - WS-Security with XML Signatures and Message Encryption
+  - Transport Security vs. End-to-End Message Security
+  - Propagating End-User Identity and Controlling Delegation
+  - Replay Protection and Message Timestamp Enforcement
+  - XML/JSON Validation and Preventing XXE and XML Bomb Attacks
+  - Managing Secrets, Certificates, and Key Lifecycles
+  - Controlling Sensitive Data in Logs and Messages
+  - Audit Logging and Cross-Service Action Traceability
+- level1: SOA Governance
+  level2:
+  - SOA Governance and Its Relationship to System Operations
+  - Design-Time Governance vs. Runtime Governance
+  - Roles of Service Owners, Data Owners, and Platform Owners
+  - Service Lifecycle from Proposal to Decommissioning
+  - Contract, Naming, and Error-Model Standards
+  - Security, Compatibility, and Compliance Policies
+  - Architecture Reviews and Exception Handling Processes
+  - SLAs, SLOs, SLIs, and Cross-Party Responsibilities
+  - Consumer Onboarding, Management, and Support Commitments
+  - Measuring Reuse, Service Quality, and Business Value
+  - Federated Governance Without Turning Review Boards into Bottlenecks
+  - Architecture Decision Records (ADRs) and Auditability
+- level1: Service Discovery
+  level2:
+  - Distinguishing a Service Catalog from an Endpoint Registry
+  - Registering, Searching, and Categorizing Service Capabilities
+  - UDDI in SOA Architecture and Its Historical Role
+  - Metadata for Contracts, Policies, Owners, and Dependencies
+  - Design-Time Discovery vs. Runtime Discovery
+  - Logical Endpoints vs. Environment-Specific Physical Addresses
+  - Resolution via Configuration, DNS, and Service Registries
+  - Health Checks and Removing Unavailable Endpoints
+  - Endpoint Selection and Client/Server Load Balancing
+  - Availability, Caching, and Security of Discovery Mechanisms
+- level1: Contract Evolution
+  level2:
+  - Syntactic Compatibility vs. Semantic Compatibility
+  - Breaking Changes vs. Backward-Compatible Changes
+  - Evolving XML Schemas and SOAP Contracts
+  - Evolving JSON Payloads and HTTP API Contracts
+  - Evolving Event Schemas and Retained Historical Data
+  - New Fields, New Enum Values, and Reader Tolerance
+  - Versioning Strategies Using Namespaces, URIs, and Metadata
+  - Running Multiple Service Versions Concurrently
+  - Inventorying Active Consumers Before Changing Contracts
+  - Deprecation Notices and Consumer Migration Roadmaps
+  - Bridging Contract Versions with Intermediary Adapters
+  - Verifying Compatibility Before Release
+- level1: Service Testing
+  level2:
+  - Testing Strategy Across Service Boundaries and Integrations
+  - Unit Testing Business Logic and Data Mappers
+  - Provider-Side Contract Testing
+  - Consumer-Driven Contract Testing
+  - Schema Validation Against XSD, OpenAPI, and Event Schemas
+  - Integration Testing with Databases and Message Brokers
+  - Mocking External Services and Simulating Failure Scenarios
+  - End-to-End Business Flow Testing Across Multiple Services
+  - Testing Timeouts, Retries, Idempotency, and Duplicate Messages
+  - Testing Message Ordering, Replay, and Backward Compatibility
+  - Load, Soak, and Resilience Testing
+  - Security and Policy Enforcement Testing
+  - Managing Test Data and Isolated Test Environments
+- level1: Observability
+  level2:
+  - Logs, Metrics, and Traces Across Service Interactions
+  - Propagating Trace Context Over HTTP, SOAP, and Messaging
+  - Business Correlation IDs vs. Technical Trace IDs
+  - Structured Logging and Root-Cause Analysis Across Call Chains
+  - Measuring Latency, Traffic, Errors, and Resource Saturation
+  - Monitoring Queues, Consumer Lag, and Dead-Letter Messages
+  - Tracking Workflow States and Long-Running Transactions
+  - Business Metrics for Detecting Silent Integration Failures
+  - Designing Alerts Around SLOs and User Impact
+  - Dashboards by Service, Integration Flow, and Business Process
+  - Trace Sampling, Storage Costs, and Sensitive Data Protection
+  - Runbooks and Cross-System Incident Investigation
+- level1: Deployment and Operations
+  level2:
+  - Deployment Units and Service Release Independence
+  - Managing Environment-Specific Configurations and Endpoints
+  - Packaging for VMs, Containers, and Orchestration Platforms
+  - CI/CD Pipelines for Services, Contracts, and Integration Flows
+  - Rolling, Blue-Green, and Canary Release Strategies
+  - Coordinating Contract, Code, and Database Schema Changes
+  - Liveness, Readiness, and Traffic-Readiness Probes
+  - Graceful Shutdown and Draining In-Flight Messages
+  - High Availability for ESBs, Brokers, and Orchestrators
+  - Backups, Disaster Recovery, RPO, and RTO
+  - Recovering Integration Flows After Disruptions
+  - Incident Management, Change Calendars, and On-Call Ownership
+- level1: Performance and Capacity
+  level2:
+  - Setting Performance Targets by Business Flow
+  - Analyzing Cumulative Latency and Sequential Call Chains
+  - Reducing Chattiness Through Properly Sized Operations
+  - Parallel Calls, Request Batching, and Concurrency Limits
+  - Connection Pools, Thread Pools, and Resource Bounds
+  - Overhead of XML, JSON, Compression, and Attachments
+  - Caching at the Consumer, Intermediary, and Provider Layers
+  - Cache Keys, Expiration, and Data Staleness
+  - Estimating Throughput from Processing Time and Concurrency
+  - Capacity Planning for Queues and Backlog Drain Time
+  - Measuring Bottlenecks and Avoiding Local Optimizations That Slow Flows
+- level1: Java Services
+  level2:
+  - Structuring a Java Service Around Contracts and Business Logic
+  - Separating Transport Layers from Domain and Infrastructure Layers
+  - DTOs, Mapping, and Input Validation
+  - Building HTTP APIs with Spring Boot and Spring MVC
+  - Unified Error Modeling in Spring Services
+  - Building SOAP Services with Spring Web Services
+  - Generating and Consuming WSDL/XSD Contracts with Java Tooling
+  - JAXB and the Role of Jakarta XML Binding
+  - Invoking SOAP and HTTP Services from Java Applications
+  - Web Service Libraries Beyond JDK 21 and Dependency Management
+  - Local Transaction Boundaries of @Transactional
+  - Configuring Security, Idempotency, and Tracing for a Sample Service
+- level1: Integration on Java
+  level2:
+  - Organizing Integration Flows with Spring Integration
+  - Messages, Channels, Endpoints, and Gateways in Spring Integration
+  - Designing Integration Routes with Apache Camel
+  - Consumers, Producers, Components, and Error Handling in Camel
+  - Choosing Spring Integration vs. Apache Camel Based on Needs
+  - JMS and Jakarta Messaging in Enterprise Integration
+  - Sending and Receiving Messages with Spring JMS
+  - AMQP and RabbitMQ in Command and Notification Flows
+  - Kafka in Event Streams Requiring Retention and Replay
+  - Implementing Outbox, Inbox, and Deduplication in Java
+  - Applying Timeouts, Retries, and Circuit Breakers with Java Libraries
+  - Integration Testing with Testcontainers and Mock Services
+- level1: Architecture Evaluation
+  level2:
+  - Translating Quality Requirements into Evaluation Scenarios
+  - Diagramming Context, Services, and Integration Flows
+  - Analyzing Single Points of Failure and Blast Radius
+  - Evaluating Coupling at Design Time, Deployment Time, and Runtime
+  - Assessing Service Autonomy and Data Ownership
+  - Evaluating Modifiability Using Evolution Scenarios
+  - Building a Protocol and Coordination Selection Matrix
+  - Comparing Platform, Organizational, and Operational Costs
+  - Documenting Risks, Decisions, and Verification Criteria
+  - Production Readiness Checklist for SOA Systems
+- level1: Design Anti-Patterns
+  level2:
+  - Exposing Every Database Table as a CRUD Service
+  - Nanoservices, Chatty Calls, and Cascading Dependencies
+  - God Services Spanning Unrelated Business Boundaries
+  - Splitting Services Logically While Deploying as a Tightly Coupled Monolith
+  - Sharing Databases Without Clear Data Ownership
+  - Placing All Business Logic Inside the ESB or Orchestrator
+  - Forcing a Single Canonical Data Model Across Every Context
+  - Disguising Network Calls as Zero-Cost Local Method Calls
+  - Unbounded Retries While Assuming Messages Are Never Duplicated
+  - Applying Distributed Transactions to Every Business Process
+  - Over-Centralized Governance or Complete Lack of Governance
+  - Substituting Middleware Products for Sound Service Design
+- level1: SOA Modernization
+  level2:
+  - Inventorying Existing Services, Contracts, and Dependencies
+  - Identifying Concrete Problems Before Choosing a Target Architecture
+  - Wrapping Legacy Systems with Stable Service Contracts
+  - Strangler Fig Pattern for Incremental Capability Migration
+  - Incrementally Extracting Business Logic from a Central ESB
+  - Combining SOAP, HTTP, and Events During Transition Phases
+  - Data Migration, Reconciliation, and Authoritative Source Cutover
+  - Parallel Runs, Traffic Shifting, and Safe Rollbacks
+  - Combining SOA and Microservices at Appropriate Boundaries
+  - Measuring Modernization Success by Quality and Business Value
+- level1: SOA Capstone
+  level2:
+  - 'Problem Statement: Integrating Order, Inventory, Payment, and Shipping'
+  - Analyzing Business Capabilities and Defining the Service Inventory
+  - Designing Service Boundaries, Contracts, and Data Ownership
+  - Building the Catalog Service Over SOAP with WSDL/XSD
+  - Building the Order Service Over HTTP with an Explicit Contract
+  - Integrating a Legacy Service Using an Adapter Layer
+  - Combining Synchronous Responses with Asynchronous Processing Events
+  - Orchestrating Orders with Sagas and Compensating Actions
+  - Implementing Outbox, Inbox, and Idempotency Keys
+  - Simulating Disconnections, Duplicate Messages, and Slow Consumers
+  - Securing Service Identities and Sensitive Data
+  - Testing Contracts, Integrations, and End-to-End Workflows
+  - Configuring Distributed Tracing, Metrics, and Business Alerts
+  - Planning Releases and Incident Recovery Procedures
+  - Evaluating the Architecture, Trade-offs, and Next Improvements

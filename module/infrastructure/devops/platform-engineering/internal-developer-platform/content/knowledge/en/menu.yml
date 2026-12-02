@@ -1,0 +1,395 @@
+menu:
+- level1: IDP Overview
+  level2:
+  - What Is an Internal Developer Platform (IDP)
+  - Tool Sprawl, Repetitive Work, and Developer Wait Times
+  - 'Concept Map: Users, Capabilities, Services, Environments, and Workflows'
+  - Internal Developer Platform vs. Internal Developer Portal
+  - How IDP Relates to Platform Engineering, DevOps, and SRE
+  - Role of Self-Service in Eliminating Manual Handoffs
+  - Boundary Between Shared Platform Capabilities and App Business Logic
+  - Organizational Prerequisites Before Building an IDP
+- level1: Developer Needs and User Research
+  level2:
+  - Identifying Developer Personas and Jobs to Be Done
+  - Mapping the Journey from Service Creation to Operations and Retirement
+  - Analyzing Wait Times, Handoffs, and Failure Points in Current Flows
+  - Distinguishing Real Workflow Needs from Tool Requests
+  - Gathering Feedback via Interviews, Observation, and Usage Data
+  - Assessing Cognitive Load Placed on Application Developers
+  - Selecting High-Value Common Use Cases for Standardization
+  - Different Needs of Greenfield Services vs. Existing Applications
+  - Defining Success Criteria for Each Self-Service Journey
+- level1: Platform as a Product
+  level2:
+  - Managing the IDP as an Internal Product with Users and Outcomes
+  - Defining Value Propositions and Committed Capability Scope
+  - Building a Capability Catalog Around Needs Rather Than Existing Tools
+  - Prioritizing by Impact, Usage Frequency, and Maintenance Cost
+  - Building a Thin Integration Layer Instead of Rebuilding Systems
+  - Separating Mandatory Guardrails from Recommended Defaults
+  - Publishing Roadmaps, Support Boundaries, and Intake Channels
+  - Managing Feedback and Product Hypotheses Across Iterations
+  - Evaluating Platform Value for App Teams and the Organization
+- level1: IDP Architecture
+  level2:
+  - Layering UI, API, Orchestration, and Resource Providers
+  - Separating the Platform Control Plane from Application Runtimes
+  - Roles of the Catalog, Identity, Policy, and State Store
+  - End-to-End Flow from User Request to Provisioned and Verified Resource
+  - Choosing Synchronous Handlers, Async Jobs, or Reconciliation Loops
+  - Dividing Responsibilities Among IDP, CI/CD, IaC, and GitOps
+  - Designing Integration Boundaries with Internal and External Providers
+  - Defining Authoritative Sources vs. Read Projections for the UI
+  - Evaluating Single Points of Failure and Platform Blast Radius
+  - Avoiding Making the Portal a Single Mandatory Bottleneck
+- level1: Platform Resource Modeling
+  level2:
+  - Defining Services, Components, Systems, Resources, and Environments
+  - Designing Stable Identifiers and Relationships Across Entities
+  - Modeling Ownership, Lifecycle, Tiering, and Support Metadata
+  - Decoupling User Intent from Provider Implementation Details
+  - Designing Input Contracts, Outputs, and Error States
+  - User-Configurable Inputs vs. Platform-Managed Properties
+  - Desired State vs. Observed State vs. Effective State
+  - Managing Shared Resources and Ownership Boundaries
+  - Schema Versioning and Backward Compatibility as Models Evolve
+- level1: Self-Service Interfaces
+  level2:
+  - Choosing Portal, CLI, API, or Git Workflows by User Journey
+  - Designing Consistent Experiences Across Interaction Channels
+  - Building Forms Around Capabilities Rather Than Raw Infrastructure
+  - Validating Inputs and Surfacing Actionable Errors Inline
+  - Previewing Permissions, Estimated Cost, and Blast Radius Before Execution
+  - Distinguishing Accepted Requests, In-Progress Jobs, and Ready Resources
+  - Providing Progress Tracking, History, and Resumability
+  - Linking Context-Aware Docs, Logs, and Support Channels
+  - Keeping Interfaces Accessible Across Skill Levels
+  - Providing Stable Automation APIs Independent of the Web UI
+- level1: Service Catalog
+  level2:
+  - Role of a Software Catalog in Discovery and System Understanding
+  - Registering New Services and Onboarding Existing Ones
+  - Tracking Owners, Repositories, Docs, and Deployed Environments
+  - Modeling Dependencies Among Apps, APIs, and Infrastructure
+  - Searching, Categorizing, and Filtering Services by Context
+  - Syncing Catalog Data from Git, Identity Providers, and Runtimes
+  - Handling Duplicates, Missing Owners, and Stale Catalog Entries
+  - Catalog vs. CMDB and Live Operational State Sources
+  - Linking Health, Alerts, and Compliance Without Duplicating Truth
+  - Managing Registration, Ownership Transfer, Archival, and Deletion
+- level1: Golden Paths
+  level2:
+  - What Is a Golden Path and What Components It Includes
+  - Distinguishing Golden Paths from Starter Code Templates
+  - Designing End-to-End Paths to Build, Test, Deploy, and Observe Services
+  - Providing Secure Defaults and Verifiable Practical Guides
+  - Defining Supported Customization Within Platform Guarantees
+  - Designing Clean Ejection Paths When App Needs Exceed Scope
+  - Managing Versions and Support Lifecycles of Golden Paths
+  - Measuring Golden Paths by Developer Outcomes
+  - Avoiding Forcing Every App into a Single Architecture or Stack
+- level1: Project Scaffolding and Templates
+  level2:
+  - Designing Templates for Repos, App Skeletons, and Initial Config
+  - Defining Parameters, Input Schemas, and Naming Conventions
+  - Generating Default Pipelines, Docs, Catalog Metadata, and Telemetry
+  - Referencing Shared Modules Instead of Copying Boilerplate
+  - Validating Generated Output with Builds, Tests, and Policy Checks
+  - Clarifying Post-Scaffolding Update Ownership
+  - Upgrading Templates vs. Upgrading Previously Generated Projects
+  - Managing Trusted Sources and Execution Permissions for Templates
+  - Rolling Back and Cleaning Up Incomplete Scaffolding Runs
+- level1: Request Workflows and Approvals
+  level2:
+  - Specifying Self-Service Actions by Preconditions, Inputs, and Outputs
+  - Auto-Approved Actions vs. Actions Requiring Human Approval
+  - Evaluating Permissions and Policies Before Enqueuing Work
+  - Idempotency and Preventing Duplicate Resources on Retries
+  - Modeling Pending, Running, Succeeded, Failed, and Cancelled States
+  - Tracking Job IDs and Exposing Results to Requesters
+  - Managing Approval Expirations and Condition Changes While Waiting
+  - When Requests Can Be Cancelled vs. Requiring Compensation
+  - Auditing Requesters, Approvers, and Execution Systems
+  - Keeping Approvals and Sensitive Inputs Consistent Across Channels
+- level1: Asynchronous Execution and Orchestration
+  level2:
+  - Decoupling Request Intake from Least-Privilege Execution Workers
+  - Choosing Queues, Workflow Engines, or Reconciliation Controllers
+  - Managing Step Dependencies and Durable Execution State
+  - Transient Failures vs. User-Actionable Input or Policy Errors
+  - Configuring Bounded Retries, Timeouts, and Backoff
+  - Handling Duplicate Events, Out-of-Order Delivery, and Redeliveries
+  - Preventing Concurrent Jobs from Conflicting on the Same Resource
+  - Handling Partial Success and Cross-System Compensation
+  - Recovering In-Flight Jobs After Worker or Orchestrator Restarts
+  - Concurrency Caps, Quotas, and Automation Blast Radius Limits
+  - Reconciling Job Outcomes Against Actual Resource State
+- level1: Infrastructure Provisioning
+  level2:
+  - Exposing Compute, Network, and Storage via Platform Contracts
+  - Mapping Product Requests to IaC Modules or Cloud Providers
+  - Managing Customizable Parameters vs. Platform-Locked Settings
+  - Previewing Plans, Costs, and Destructive Changes Before Apply
+  - Binding Provisioned Resources to Service Identities and the Catalog
+  - Managing IaC State, Locking, and State Access Controls
+  - Detecting Out-of-Band Resources and Configuration Drift
+  - Updating, Replacing, and Decommissioning Resources Over Their Lifecycle
+  - Supporting Multiple Providers Without Hiding Real Constraints
+- level1: Environment Management
+  level2:
+  - Modeling Dev, Test, Staging, and Production Environments
+  - On-Demand Environment Provisioning with Isolation and Quotas
+  - Spinning Up Ephemeral Preview Environments for Pull Requests
+  - Managing TTLs and Automated Cleanup of Ephemeral Environments
+  - Isolating Data, Configs, and Secrets Across Environments
+  - Tracking Deployed App Versions and Dependencies per Environment
+  - Ensuring Reproducible Environments from Versioned Inputs
+  - Controlling Access and Sensitive Data in Non-Prod Environments
+  - Handling Unused, Orphaned, or Ownerless Environments
+  - Decommissioning Environments Without Deleting Shared Resources
+- level1: Developer Workspaces
+  level2:
+  - Standardizing Toolchains and Dependencies by Project Type
+  - Supporting Local Dev Containers and Remote Cloud Workspaces
+  - Reproducing Dev Workspaces from Versioned Configs
+  - Connecting Dev Workspaces to Required Backing Services
+  - Granting Ephemeral Access Without Distributing Shared Secrets
+  - Isolating Data, Networks, and Untrusted Code in Workspaces
+  - Managing Workspace Idle Timeouts, Quotas, and Costs
+  - Keeping Local/Remote Dev Parity with CI Build and Test Pipelines
+- level1: Execution Runtimes
+  level2:
+  - Providing Contracts for Services, Background Workers, and Cron Jobs
+  - Mapping Workloads to Containers, VMs, or Managed Serverless
+  - Packaging Defaults for Resources, Networking, Probes, and Shutdown
+  - Allowing Bounded App-Team Overrides Within Supported Limits
+  - Configuring Service Discovery, DNS, and Ingress Endpoints
+  - Providing Scaling Options and Capacity Caps by Environment
+  - Separating App Config from Shared Cluster Operations Config
+  - Tracking App Versions and Health Across Environments
+  - Clarifying Runtime Operations vs. App Team Responsibilities
+- level1: Managed Backing Services
+  level2:
+  - Self-Service Provisioning for Databases, Caches, Queues, and Object Storage
+  - Defining Service Tiers with Clear Capacity, SLAs, and Limits
+  - Binding Identities, Connection Details, and Permissions to Apps
+  - Managing Lifecycle from Creation to Resizing and Retirement
+  - Dedicated Instances vs. Multi-Tenant Shared Backing Services
+  - Defining Backup, Retention, and Recovery Responsibilities
+  - Managing Engine Upgrades and Application Compatibility
+  - Managing Approved Data Migrations and Handovers
+  - Checking Consumers Before Deletion to Prevent Outages
+- level1: Software Delivery and CI/CD
+  level2:
+  - Providing Reusable Build, Test, and Artifact Publishing Pipelines
+  - Integrating Existing CI/CD Engines Instead of Competing Runners
+  - Managing Artifact Registries, Publish Rights, and Pull Permissions
+  - Linking Commits, Test Results, Artifacts, and Deployment Configs
+  - Promoting Immutable Artifacts Across Environments
+  - Integrating GitOps or Deployment APIs per Operating Model
+  - Surfacing Pipeline, Sync, and Application Health Separately
+  - Enforcing Approval Gates, Policy Checks, and Release Criteria
+  - Providing Rollback Actions with Risk and Constraint Context
+  - Separating Production Deploy Rights from Portal UI Config Rights
+- level1: Application Observability
+  level2:
+  - Providing Default Logging, Metrics, and Tracing Instrumentation
+  - Correlating Telemetry with Service, Owner, and Environment Metadata
+  - Providing Developer-Focused Service Dashboards
+  - Distinguishing Infrastructure Health from User-Facing Service Behavior
+  - Linking Context-Aware Alerts and Remediation Runbooks
+  - Scoping Log and Diagnostic Access by Role and Resource
+  - Managing Sensitive Telemetry Data, Retention, and Cost
+  - Surfacing Missing or Delayed Telemetry Instead of False Green Status
+  - Shared Observability Platform vs. Team-Owned Business Monitoring
+- level1: Self-Service Day-2 Operations
+  level2:
+  - Designing Day-2 Operational Actions Around Developer Needs
+  - Providing Bounded Config Updates, Scaling, and Restart Actions
+  - Scoped Log Viewing, Diagnostics, and Dependency Checks
+  - Controlling Interactive Shell or Debug Access in Production
+  - Confirming Blast Radius Before Disruptive Operations
+  - Time-Bounded Elevated Access and Action Audit Trails
+  - Coordinating Emergency Actions with Declarative GitOps Sources
+  - Transferring Service Ownership and Operational Responsibilities
+  - Structured Service Decommissioning, Revocation, and Cleanup
+  - Preventing Self-Service Actions from Bypassing Mandatory Policies
+- level1: Identity and Access Control
+  level2:
+  - Integrating Enterprise Identity and Single Sign-On (SSO)
+  - Mapping Users, Groups, and Roles to Platform Entities
+  - Authentication vs. Authorization vs. Action Policy Checks
+  - Enforcing AuthZ in APIs and Workers, Not Just Hiding UI Buttons
+  - Requester Permissions vs. Execution System Identity
+  - Designing Delegation Without Confused-Deputy Escalation
+  - Least-Privilege Permissions per Adapter and Job Type
+  - Syncing Group Membership Changes and Offboarding Revocation
+  - Workload Identities and Short-Lived Credentials
+  - Auditing Authorization Decisions and Privileged Actions
+- level1: Secrets and Certificates
+  level2:
+  - Separating Secret Values from Public Catalog Metadata
+  - Integrating Secret Stores and Providing Safe References to Apps
+  - Restricting Principals Allowed to Read, Issue, and Rotate Credentials
+  - Keeping Secrets Out of Templates, Git, Artifacts, and Job Logs
+  - Redacting Sensitive Values in Logs, Step Outputs, and Errors
+  - Lifecycle Management for Certificates, Keys, and Service Credentials
+  - Rotating Secrets and Verifying Application Adoption
+  - Revoking Credentials When Services or Environments Are Deleted
+  - Responding to Secret Exposure and Controlled Access Recovery
+- level1: Multi-Tenancy and Guardrails
+  level2:
+  - Defining Platform Tenancy by Team, Product, or Org Unit
+  - Isolating Resources, Data, and Permissions Across Tenants
+  - Setting Quotas, Cost Caps, and Allowed Service Catalogs
+  - Enforcing Guardrails at Request, Execution, and Runtime
+  - Safe Defaults vs. Non-Overridable Mandatory Policies
+  - Managing Policy Exceptions with Justification, Approver, and Expiry
+  - Preventing Noisy-Neighbor Resource Exhaustion Across Teams
+  - Standardizing Ownership, Labels, and Governance Metadata
+  - Reconciling Compliance Evidence Against Live Infrastructure State
+  - When to Separate Control Planes vs. Share Multi-Tenant Instances
+- level1: Supply Chain Security
+  level2:
+  - Establishing Trusted Sources for Templates, Plugins, and Integrations
+  - Embedding Code, Dependency, and Artifact Scans in Default Pipelines
+  - Attaching Provenance and SBOMs to Published Artifacts
+  - Reviewing Content and Execution Rights Before Onboarding Components
+  - Isolating Build Workers from Provisioning Control-Plane Privileges
+  - Preventing Arbitrary Code Injection via Form Inputs and Parameters
+  - Patching, Updating, and Retiring Vulnerable Platform Components
+  - Quarantining and Revoking Untrusted Artifacts or Templates
+  - Automated Policy Gates vs. Accountable Risk Acceptance
+- level1: System Integrations and Extensibility
+  level2:
+  - Designing Adapters Between Platform Contracts and Downstream APIs
+  - Defining Sources of Truth for Identity, Catalog, and Deployments
+  - Choosing Direct APIs, Webhooks, Events, or Periodic Sync
+  - Versioning Integration Contracts and Testing Compatibility
+  - Handling Provider Pagination, Rate Limits, and Transient Errors
+  - Deduplicating and Authenticating Inbound Webhook Events
+  - Reconciling State When Webhooks Are Lost, Delayed, or Reordered
+  - Scoping Permissions, Secrets, and Network Access per Integration
+  - Testing Provider Replacement Without Losing Platform State
+  - Managing Plugins with Clear Lifecycles and Support Ownership
+- level1: Platform Versioning and Evolution
+  level2:
+  - Versioning Platform APIs, Schemas, Templates, and Capabilities
+  - Designing Backward-Compatible Changes for Users and In-Flight Jobs
+  - Platform Control-Plane Upgrades vs. Consumer App Upgrades
+  - Communicating Deprecation Timelines and Upgrade Paths
+  - Migrating Platform Metadata and Job State Safely
+  - Rolling Out Shared Config Updates with Controlled Blast Radius
+  - Canary Testing New Platform Releases with Early Adopters
+  - Rolling Back Platform Releases Without Corrupting Resource State
+  - Controlling Customizations to Avoid Forking per Team
+- level1: Platform Reliability
+  level2:
+  - Identifying Critical Developer Journeys for Availability and Latency
+  - Separating Control-Plane Outages from Data-Plane Runtime Availability
+  - Defining SLIs, SLOs, and Alerts for Platform APIs and Workers
+  - Designing High Availability for State Stores, Queues, and Controllers
+  - Isolating Failures When a Downstream Provider Goes Down
+  - Surfacing Degraded States Instead of Unverified Success
+  - Recovering Interrupted Jobs Without Duplicating or Losing Resources
+  - Backing Up and Restoring Configs, Metadata, Permissions, and State
+  - Maintaining Fallback Operations When the Portal Is Unavailable
+  - Running Recovery Drills and Reconciling Live State Post-Incident
+- level1: Testing the Platform
+  level2:
+  - Testing API Contracts, Schemas, and Validation Rules
+  - Testing Templates by Generating Real Projects and Running Builds
+  - Integration Testing Adapters Against Scoped Provider Sandboxes
+  - End-to-End Testing from Self-Service Request to Ready Resource
+  - Testing Authorization Across Users, Teams, and Environments
+  - Testing Retries, Concurrency, and Interrupted Job Recovery
+  - Testing Partial Failures and Multi-System Compensation
+  - Load Testing Concurrency Limits and Slow Downstream Providers
+  - Usability Testing Interfaces and Task Completion Rates
+  - Managing Test Fixtures and Safe Automated Resource Teardown
+- level1: Cost and Capacity Management
+  level2:
+  - Attributing Infrastructure Costs to Services, Environments, and Owners
+  - Separating Shared Platform Overhead from Application Resource Costs
+  - Showing Cost Estimates and Quotas Before Resource Provisioning
+  - Configuring Team Budgets, Spend Alerts, and Hard Quotas
+  - Detecting Expired Ephemeral Environments and Idle Resources
+  - Providing Transparent Cost Showback and Allocation Methodology
+  - Evaluating Sizing Tiers, Reservations, and Service Plans
+  - Capacity Planning for Platform Control-Plane and Worker Fleets
+  - Measuring Cost per Developer Journey and Operational Overhead
+- level1: Measuring Platform Impact and DevEx
+  level2:
+  - Measuring Adoption, Retention, and Journey Completion Rates
+  - Tracking Lead Time from Request to Ready-to-Use Resource
+  - Measuring Onboarding Time and Time to First Service
+  - Tracking Remaining Manual Steps and Support Ticket Volume
+  - Combining Usage Telemetry with Qualitative Developer Feedback
+  - Evaluating Delivery Impact Without Over-Attributing Everything to the IDP
+  - Mandated Usage vs. Voluntary Adoption Signal
+  - Establishing Baselines and Comparing Comparable Cohorts
+  - Protecting Privacy and Avoiding Individual Developer Surveillance
+  - Adjusting the Product Roadmap Based on Outcomes and Maintenance Cost
+- level1: Platform Operating Model
+  level2:
+  - Dividing Responsibilities Among Platform, Infra, and App Teams
+  - Assigning Owners for Platform Product, Capabilities, and Integrations
+  - Publishing Support SLAs, Office Hours, and Escalation Paths
+  - Triaging Platform Bugs vs. App Issues to Route Support Accurately
+  - Managing Inner-Source Contributions from Consumer Teams
+  - Balancing Capacity Across New Features, Ops, and Toil Reduction
+  - Running Architecture and Policy Reviews with Developer Representatives
+  - Keeping Docs, Examples, and Contacts Owned and Up to Date
+  - Avoiding Turning the Platform Team into an App Ops Bottleneck
+- level1: Platform Rollout and Adoption
+  level2:
+  - Picking the First Thin-Slice Journey with Clear, Verifiable Value
+  - Partnering with Design-Partner Teams to Build an MVP
+  - Integrating Existing Tools Before Planning Broad Replacements
+  - Onboarding Brownfield Services Without Requiring Full Rewrites
+  - Preparing Onboarding Guides, Examples, and Enablement Support
+  - Driving Adoption Through Real Use Cases and Live Feedback
+  - Scaling Rollout Across Teams with Clear Go/No-Go Criteria
+  - Managing Coexistence Between Legacy Workflows and the IDP
+  - Validating Value Hypotheses Before Expanding Capability Scope
+  - Maintaining Data Export Paths and Exit Plans When Needed
+- level1: Build vs. Buy and Tooling Evaluation
+  level2:
+  - Defining Evaluation Criteria from User Journeys and Integrations
+  - Comparing Build, Buy, and Composable Hybrid Approaches
+  - Evaluating Extensibility via APIs, Plugins, and Data Contracts
+  - Role of Backstage at the Portal, Catalog, and DevEx Layer
+  - Selecting a Portal vs. Building Underlying IDP Capabilities
+  - Assessing Hosting Models, Identity, AuthZ, and Data Storage
+  - Evaluating Integration, Upgrade, Support, and Lock-In Costs
+  - Running Bake-Offs Using Identical Journeys and Acceptance Criteria
+  - Drawing the Boundary Between Platform Architecture and Tool Tutorials
+- level1: Anti-Patterns and Failure Modes
+  level2:
+  - Link Portals That Still Leave Developers Coordinating Every Step
+  - Day-1 Scaffolding Templates with No Day-2 Operational Path
+  - Catalogs with Wrong Owners or Stale Source Status
+  - APIs Returning 202 Accepted When Provisioning Silently Fails
+  - Duplicate Resource Creation from Missing Idempotency Controls
+  - Mid-Flight Job Failures Leaving Orphaned Resources Behind
+  - Portal Permissions Diverging from Downstream Execution Rights
+  - Imperative Self-Service Changes Overwritten by GitOps Drift Sync
+  - One Slow Downstream Integration Blocking the Entire Job Queue
+  - Leaky Over-Abstractions That Hide Limits and Block Debugging
+  - Feature-Rich Platforms with Low Journey Completion Rates
+  - Debugging Across Request, Identity, Job, and Provider State
+- level1: Hands-On IDP Labs
+  level2:
+  - 'Lab: Mapping a Service Creation-to-Production Journey'
+  - 'Lab: Designing a Self-Service Contract with Inputs, AuthZ, and Readiness'
+  - 'Lab: Building a Catalog Schema Linking Services, Owners, Repos, and Envs'
+  - 'Lab: Designing a Golden Path with Template, Pipeline, Docs, and Telemetry'
+  - 'Lab: Provisioning Environments and Backing Services via Durable Workflows'
+  - 'Lab: Testing Retries, Partial Failures, and Incomplete Cleanup'
+  - 'Lab: Integrating Deployments While Separating Job Status from App Health'
+  - 'Lab: Executing Scoped Day-2 Operations with Audit Evidence'
+  - 'Lab: Measuring Completion Time, Support Load, and Pilot Feedback'
+  - 'Lab: Versioning a Capability Without Breaking Existing Services'
+  - 'Lab: Retiring a Service and Verifying Access, Data, and Resource Cleanup'
+  - 'Capstone: Evaluating the Pilot IDP on Value, Safety, and Maintenance Cost'

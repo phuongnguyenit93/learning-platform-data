@@ -1,340 +1,340 @@
 menu:
-- level1: Tổng quan chuyển đổi
+- level1: Migration Overview
   level2:
-  - Tương thích và chuyển đổi phiên bản trong hệ sinh thái Java
-  - Vì sao nâng cấp JDK có thể ảnh hưởng ứng dụng đang hoạt động
-  - Quan hệ giữa mã nguồn, bytecode, thư viện, JVM và môi trường triển khai
-  - Phân biệt nâng cấp runtime, biên dịch lại và hiện đại hóa mã nguồn
-  - 'Đối tượng sử dụng module: ứng dụng, thư viện và nền tảng dùng chung'
-  - 'Phạm vi chuyển đổi: JDK, công cụ build, dependency và framework'
-  - Từ kiểm kê hiện trạng đến kiểm chứng và phát hành
-  - Kiến thức đầu vào và trình tự học
-- level1: Các loại tương thích
+  - Compatibility and Version Migration in the Java Ecosystem
+  - Why Upgrading the JDK Can Affect Running Applications
+  - Relationships Among Source Code, Bytecode, Libraries, JVM, and Runtime Environments
+  - Distinguishing Runtime Upgrades, Recompilation, and Source Modernization
+  - 'Module Audiences: Applications, Libraries, and Shared Platforms'
+  - 'Migration Scope: JDK, Build Tools, Dependencies, and Frameworks'
+  - From Current-State Inventory to Verification and Release
+  - Prerequisites and Recommended Learning Sequence
+- level1: Types of Compatibility
   level2:
-  - 'Tương thích mã nguồn: biên dịch lại mã cũ với phiên bản mới'
-  - 'Tương thích nhị phân: chạy thành phần đã biên dịch mà không biên dịch lại'
-  - 'Tương thích hành vi: giữ hợp đồng và kết quả quan sát được'
-  - 'Tương thích dữ liệu: tệp, đối tượng tuần tự hóa và thông điệp'
-  - 'Tương thích môi trường: hệ điều hành, kiến trúc và thư viện native'
-  - Tương thích ngược và tương thích xuôi theo góc nhìn bên cung cấp và bên sử dụng
-  - Vì sao biên dịch thành công chưa chứng minh ứng dụng chạy đúng
-  - Vì sao tương thích nhị phân chưa bảo đảm tương thích mã nguồn hoặc hành vi
-  - Xác định ranh giới hợp đồng được hỗ trợ và chi tiết triển khai
-- level1: Khảo sát hệ thống
+  - 'Source Compatibility: Recompiling Old Code Against a New Version'
+  - 'Binary Compatibility: Running Compiled Components Without Recompiling'
+  - 'Behavioral Compatibility: Preserving Contracts and Observable Outcomes'
+  - 'Data Compatibility: Files, Serialized Objects, and Messages'
+  - 'Environment Compatibility: Operating Systems, Architectures, and Native Libraries'
+  - Backward and Forward Compatibility from Provider and Consumer Perspectives
+  - Why Successful Compilation Does Not Prove Correct Runtime Behavior
+  - Why Binary Compatibility Does Not Guarantee Source or Behavioral Compatibility
+  - Defining Boundaries Between Supported Contracts and Implementation Details
+- level1: System Inventory and Assessment
   level2:
-  - Kiểm kê JDK thực tế của máy phát triển, CI và môi trường chạy
-  - Xác định phiên bản Java tối thiểu mà ứng dụng và thư viện cam kết hỗ trợ
-  - Kiểm kê module, dịch vụ và các thành phần phụ thuộc chéo
-  - Thu thập cây dependency, plugin build và công cụ sinh mã
-  - Kiểm kê JVM option, system property và biến môi trường
-  - Tìm API nội bộ, reflection, agent và mã native
-  - Liệt kê giao thức, dữ liệu lưu trữ và hệ thống bên ngoài
-  - Ghi nhận chỉ số chức năng, độ trễ và tài nguyên làm mốc so sánh
-  - Phân loại vấn đề bắt buộc sửa, biện pháp tạm thời và cải tiến tùy chọn
-  - Lập ma trận rủi ro và tiêu chí chấp nhận chuyển đổi
-- level1: Phiên bản và lộ trình
+  - Inventorying Actual JDKs Across Developer Machines, CI, and Production
+  - Identifying Minimum Java Versions Committed by Applications and Libraries
+  - Inventorying Modules, Services, and Cross-Dependent Components
+  - Collecting Dependency Trees, Build Plugins, and Code Generators
+  - Inventorying JVM Options, System Properties, and Environment Variables
+  - Locating Internal APIs, Reflection, Agents, and Native Code
+  - Cataloging Wire Protocols, Persisted Data, and External Systems
+  - Recording Baseline Functional, Latency, and Resource Metrics
+  - Classifying Mandatory Fixes, Temporary Workarounds, and Optional Improvements
+  - Building a Risk Matrix and Migration Acceptance Criteria
+- level1: JDK Versions and Roadmaps
   level2:
-  - Đọc phiên bản feature, interim, update và patch của JDK
-  - Phân biệt phiên bản Java SE với bản phân phối và chính sách hỗ trợ JDK
-  - Chọn phiên bản đích theo yêu cầu ứng dụng và hệ sinh thái
-  - Đọc release notes, migration guide và JEP liên quan
-  - 'Nâng cấp JDK 8 lên 11: module, cấu trúc runtime và thành phần bị tách'
-  - 'Nâng cấp JDK 11 lên 17: đóng gói nội bộ và công cụ đã thay đổi'
-  - 'Nâng cấp JDK 17 lên 21: hành vi mặc định và khả năng tương thích thư viện'
-  - 'Nâng cấp JDK 21 lên 25: rà soát thay đổi tích lũy của các bản trung gian'
-  - Đánh giá JDK mới hơn theo tài liệu của đúng phiên bản
-  - 'Nâng cấp trực tiếp hoặc qua các mốc trung gian: tiêu chí lựa chọn'
-  - Tách thay đổi bản vá bảo mật khỏi thay đổi major khi cần truy tìm nguyên nhân
-- level1: Công cụ phân tích
+  - Reading JDK Feature, Interim, Update, and Patch Versions
+  - Distinguishing Java SE Versions from JDK Distributions and Support Policies
+  - Selecting Target Versions Based on Application and Ecosystem Needs
+  - Reading Release Notes, Migration Guides, and Relevant JEPs
+  - 'Upgrading JDK 8 to 11: Modules, Runtime Layout, and Removed Components'
+  - 'Upgrading JDK 11 to 17: Strong Encapsulation and Changed Tools'
+  - 'Upgrading JDK 17 to 21: Default Behaviors and Library Compatibility'
+  - 'Upgrading JDK 21 to 25: Reviewing Cumulative Changes Across Releases'
+  - Evaluating Newer JDKs Using Version-Specific Documentation
+  - 'Direct vs. Stepped Upgrades: Criteria for Choosing Intermediate Milestones'
+  - Separating Security Patch Updates from Major Upgrades for Root-Cause Isolation
+- level1: Analysis Tools
   level2:
-  - Dùng java, javac và javap để xác minh runtime và class file
-  - Phân tích phụ thuộc lớp, package và module bằng jdeps
-  - Tìm API nội bộ bằng jdeps --jdk-internals
-  - Quét API deprecated và forRemoval bằng jdeprscan
-  - Phân biệt API đã deprecated, dự kiến xóa và đã bị xóa
-  - Phân tích cảnh báo compiler với -Xlint và chính sách xử lý cảnh báo
-  - Đối chiếu dependency thực tế bằng công cụ của Maven hoặc Gradle
-  - So sánh API công khai giữa hai bản phát hành bằng japicmp hoặc Revapi
-  - Dùng OpenRewrite hoặc công cụ IDE cho thay đổi có thể tự động hóa
-  - Giới hạn của phân tích tĩnh với reflection, cấu hình và lớp nạp động
-- level1: Biên dịch đa phiên bản
+  - Using java, javac, and javap to Inspect Runtimes and Class Files
+  - Analyzing Class, Package, and Module Dependencies with jdeps
+  - Finding Internal API Usage with jdeps --jdk-internals
+  - Scanning for Deprecated and forRemoval APIs with jdeprscan
+  - Distinguishing Deprecated, Marked-for-Removal, and Removed APIs
+  - Inspecting Compiler Warnings with -Xlint and Warning Policies
+  - Checking Resolved Dependencies with Maven or Gradle Tooling
+  - Comparing Public APIs Across Releases with japicmp or Revapi
+  - Using OpenRewrite or IDE Tools for Automatable Migrations
+  - Limits of Static Analysis for Reflection, Config, and Dynamic Class Loading
+- level1: Cross-Version Compilation
   level2:
-  - Phân biệt JDK chạy công cụ build, JDK biên dịch và JDK chạy ứng dụng
-  - Ngôn ngữ nguồn, phiên bản class file và tập API nền tảng đích
-  - '-source và -target: phạm vi kiểm soát và rủi ro dùng API mới'
-  - '--release: đồng bộ luật ngôn ngữ, bytecode và API của phiên bản đích'
-  - Giới hạn phiên bản đích mà từng javac hỗ trợ
-  - Vì sao bytecode nhắm JDK cũ vẫn có thể gọi nhầm API mới
-  - Biên dịch và chạy kiểm thử bằng toolchain được chỉ định
-  - Preview feature và yêu cầu khớp phiên bản khi biên dịch, chạy
-  - Thư viện phụ thuộc có bytecode cao hơn mức hỗ trợ đã công bố
-  - Kiểm tra mã sinh và bộ xử lý annotation theo phiên bản Java
-  - Kiểm chứng artifact trên JDK tối thiểu được hỗ trợ
-- level1: Tương thích mã nguồn
+  - Distinguishing Build-Tool JDK, Compile JDK, and Target Runtime JDK
+  - Source Language Level, Class File Version, and Target Platform APIs
+  - '-source and -target: Control Scope and Risks of Calling Newer APIs'
+  - '--release: Aligning Language Rules, Bytecode, and Target Platform APIs'
+  - Target Version Limits Supported by Each javac Release
+  - Why Bytecode Targeting an Older JDK Can Still Accidentally Call Newer APIs
+  - Compiling and Running Tests with Explicit Toolchains
+  - Preview Features and Exact Version-Matching Requirements
+  - Dependencies Shipping Bytecode Newer Than Your Declared Target
+  - Checking Generated Code and Annotation Processors Across Java Versions
+  - Verifying Built Artifacts on the Minimum Supported JDK
+- level1: Source Compatibility
   level2:
-  - Tên định danh, từ khóa và tên kiểu mới có thể xung đột
-  - Import theo ký tự đại diện và tên lớp trùng với API mới
-  - Overload mới gây thay đổi lựa chọn phương thức hoặc lời gọi mơ hồ
-  - Thay đổi kiểu tham số, giá trị trả về và quy tắc chuyển đổi kiểu
-  - Generics, suy luận kiểu và các trường hợp chỉ lỗi khi biên dịch lại
-  - Lambda và method reference khi hợp đồng hàm thay đổi
-  - Checked exception và thay đổi yêu cầu xử lý ngoại lệ
-  - Phương thức mới trong interface và xung đột với lớp đang triển khai
-  - Enum, sealed type và tính đầy đủ của switch khi API mở rộng
-  - Mã được sinh tự động và giả định về cú pháp hoặc cấu trúc AST
-- level1: Tương thích nhị phân
+  - New Identifiers, Keywords, and Type Name Collisions
+  - Wildcard Imports and Class Names Colliding with New Standard APIs
+  - New Overloads Changing Method Resolution or Causing Ambiguous Calls
+  - Changes to Parameter Types, Return Types, and Conversion Rules
+  - Generics, Type Inference, and Failures Appearing Only on Recompilation
+  - Lambdas and Method References When Functional Contracts Change
+  - Checked Exceptions and Changed Exception-Handling Requirements
+  - New Interface Methods Colliding with Implementing Classes
+  - Enums, Sealed Types, and Switch Exhaustiveness as APIs Expand
+  - Generated Code and Assumptions About Syntax or AST Structure
+- level1: Binary Compatibility
   level2:
-  - Tên nhị phân, symbolic reference và quá trình liên kết lớp
-  - Method descriptor và khác biệt với chữ ký ở mức mã nguồn
-  - Xóa, đổi tên hoặc di chuyển lớp và package
-  - Thay đổi tham số, kiểu trả về và constructor
-  - Đổi static thành instance hoặc thay đổi class thành interface
-  - Thu hẹp quyền truy cập và ảnh hưởng đến mã đã biên dịch
-  - Thay đổi superclass, interface và quan hệ kế thừa
-  - Thêm abstract method hoặc default method và thời điểm phát sinh lỗi
-  - Type erasure, bridge method và thay đổi API dùng generics
-  - Hằng số compile-time và giá trị đã được nhúng vào mã bên sử dụng
-  - Thêm final, sealed hoặc thay đổi khả năng kế thừa
-  - Phân biệt lỗi nạp lớp, xác minh bytecode và liên kết
-  - Thử nghiệm bên sử dụng cũ với thư viện mới mà không biên dịch lại
-- level1: Tiến hóa API
+  - Binary Names, Symbolic References, and Class Linking
+  - Method Descriptors vs. Source-Level Method Signatures
+  - Removing, Renaming, or Moving Classes and Packages
+  - Changing Parameters, Return Types, and Constructors
+  - Changing Static to Instance Methods or Classes to Interfaces
+  - Narrowing Access Modifiers and Impact on Compiled Callers
+  - Changing Superclasses, Interfaces, and Inheritance Hierarchies
+  - Adding Abstract or Default Methods and When Failures Occur
+  - Type Erasure, Bridge Methods, and Generic API Changes
+  - Compile-Time Constants Inlined into Consumer Bytecode
+  - Adding final, sealed, or Changing Inheritance Rules
+  - Distinguishing Class Loading, Bytecode Verification, and Linkage Errors
+  - Testing Pre-Compiled Consumers Against New Libraries Without Recompiling
+- level1: API Evolution
   level2:
-  - Xác định API công khai, SPI và phần triển khai không cam kết ổn định
-  - Thêm API thay thế trước khi ngừng hỗ trợ API cũ
-  - Thiết kế adapter và lớp trung gian giữ hợp đồng cũ
-  - Dùng @Deprecated, since và forRemoval để truyền đạt lộ trình
-  - Quản lý thay đổi null, ngoại lệ, thứ tự kết quả và tác dụng phụ
-  - Giữ ổn định equals, hashCode, comparator và định dạng biểu diễn
-  - Thay đổi enum, annotation và metadata được công cụ bên ngoài đọc
-  - Giữ tương thích cho bên triển khai SPI và plugin của bên thứ ba
-  - Phân biệt số phiên bản phát hành với bằng chứng tương thích thực tế
-  - Công bố mức Java tối thiểu và thời điểm ngừng hỗ trợ phiên bản cũ
-- level1: JPMS và nạp lớp
+  - Defining Public APIs, SPIs, and Unstable Implementation Internals
+  - Introducing Replacement APIs Before Deprecating Old Ones
+  - Designing Adapters and Bridges to Preserve Legacy Contracts
+  - Using @Deprecated, since, and forRemoval to Communicate Lifecycle
+  - Managing Changes to Nullability, Exceptions, Ordering, and Side Effects
+  - Preserving Stability of equals, hashCode, Comparators, and String Formats
+  - Changes to Enums, Annotations, and Metadata Read by External Tools
+  - Maintaining Compatibility for SPI Implementers and Third-Party Plugins
+  - Distinguishing Release Version Numbers from Actual Compatibility Evidence
+  - Announcing Minimum Java Levels and End-of-Support Dates Clearly
+- level1: JPMS and Class Loading
   level2:
-  - Class path, module path và các dạng module
-  - Unnamed module, automatic module và named module
-  - requires, exports và opens trong hợp đồng truy cập
-  - Tên module ổn định và Automatic-Module-Name
-  - Split package, package trùng và lỗi phân giải module
-  - --add-modules, --add-reads và phạm vi sử dụng tạm thời
-  - ServiceLoader và khai báo uses hoặc provides
-  - ClassLoader sau JDK 8 và giả định ép kiểu sang URLClassLoader
-  - Nạp tài nguyên theo class loader và khả năng nhìn thấy giữa module
-  - Nâng cấp JDK mà chưa chuyển toàn bộ ứng dụng sang JPMS
-  - Chuyển dần dependency từ class path sang module path
-- level1: Reflection và API nội bộ
+  - Class Path, Module Path, and Module Categories
+  - Unnamed Modules, Automatic Modules, and Named Modules
+  - requires, exports, and opens in Access Contracts
+  - Stable Module Names and Automatic-Module-Name
+  - Split Packages, Duplicate Packages, and Module Resolution Errors
+  - '--add-modules, --add-reads, and Temporary Usage Boundaries'
+  - ServiceLoader and uses or provides Declarations
+  - ClassLoaders After JDK 8 and Broken Casts to URLClassLoader
+  - Resource Loading via ClassLoaders and Cross-Module Visibility
+  - Upgrading the JDK Without Modularizing the Entire Application
+  - Incrementally Moving Dependencies from Class Path to Module Path
+- level1: Reflection and Internal APIs
   level2:
-  - Phân biệt API được hỗ trợ với package sun.*, com.sun.* và jdk.internal.*
-  - Strong encapsulation và nguyên nhân phát sinh InaccessibleObjectException
-  - '--add-exports và --add-opens: phân biệt truy cập thường với reflection sâu'
-  - Giới hạn của --illegal-access trên các thế hệ JDK
-  - setAccessible, MethodHandles và quyền truy cập theo module
-  - Thay API nội bộ bằng API chuẩn hoặc thư viện được duy trì
-  - 'sun.misc.Unsafe: kiểm kê cách dùng và lựa chọn API thay thế'
-  - Reflection trong ORM, serializer, proxy và thư viện kiểm thử
-  - Chuỗi tên lớp trong cấu hình mà jdeps không phát hiện
-  - Theo dõi và loại bỏ dần cờ mở quyền sau khi nâng cấp dependency
-- level1: API và công cụ cũ
+  - Distinguishing Supported APIs from sun.*, com.sun.*, and jdk.internal.*
+  - Strong Encapsulation and Causes of InaccessibleObjectException
+  - '--add-exports and --add-opens: Regular Access vs. Deep Reflection'
+  - Limits of --illegal-access Across JDK Generations
+  - setAccessible, MethodHandles, and Module-Based Access Rights
+  - Replacing Internal APIs with Standard APIs or Maintained Libraries
+  - 'sun.misc.Unsafe: Inventorying Usage and Choosing Replacement APIs'
+  - Reflection in ORMs, Serializers, Proxies, and Testing Libraries
+  - Class Names in Config Strings That jdeps Cannot Detect
+  - Tracking and Removing Access-Opening Flags as Dependencies Upgrade
+- level1: Removed APIs and Legacy Tools
   level2:
-  - 'Java EE và CORBA không còn đi kèm JDK: xác định dependency thay thế'
-  - JAXB, JAX-WS, Activation và công cụ sinh mã được cung cấp bên ngoài
-  - Nashorn và lựa chọn runtime JavaScript thay thế
-  - Pack200 và chuyển sang cơ chế phân phối artifact khác
-  - RMI Activation và ảnh hưởng đến hệ thống dùng cơ chế kích hoạt cũ
-  - Applet, Java Web Start và phương án phân phối ứng dụng desktop
-  - JavaFX và các thành phần desktop được phân phối riêng
-  - javah, công cụ giám sát cũ và cách thay bằng công cụ còn hỗ trợ
-  - API điều khiển luồng cũ và cách chuyển sang dừng tác vụ có phối hợp
-  - Finalization và quản lý tài nguyên bằng cơ chế đóng tường minh
-  - Xác minh danh mục bị xóa theo từng JDK thay vì suy ra từ cảnh báo cũ
-- level1: Hành vi mặc định
+  - 'Java EE and CORBA Removed from JDK: Identifying Replacement Dependencies'
+  - Externalizing JAXB, JAX-WS, Activation, and Code-Generation Tools
+  - Nashorn Removal and Choosing Replacement JavaScript Runtimes
+  - Pack200 Removal and Switching Artifact Distribution Mechanisms
+  - RMI Activation Removal and Impact on Legacy Activation Systems
+  - Applets, Java Web Start, and Desktop Distribution Alternatives
+  - JavaFX and Separately Distributed Desktop Components
+  - javah, Legacy Monitoring Tools, and Supported Replacements
+  - Legacy Thread-Control APIs and Migrating to Cooperative Cancellation
+  - Finalization Deprecation and Explicit Resource Cleanup
+  - Verifying Removed Items per Target JDK Instead of Guessing from Old Warnings
+- level1: Default Behavioral Changes
   level2:
-  - Bộ mã ký tự mặc định và chuyển dữ liệu sang UTF-8 có kiểm soát
-  - Locale, dữ liệu CLDR và định dạng số hoặc tiền tệ
-  - Múi giờ, dữ liệu tzdb và kết quả xử lý ngày giờ
-  - Unicode, phân loại ký tự và biểu thức chính quy
-  - Thứ tự lặp và các hành vi không được API cam kết
-  - Kiểm tra đối số, loại ngoại lệ và thông báo lỗi có thể thay đổi
-  - Tính toán dấu phẩy động và giả định về kết quả số
-  - Thay đổi triển khai I/O, mạng và cách xử lý tình huống biên
-  - Hành vi ProcessBuilder và cách truyền tham số trên từng hệ điều hành
-  - Phân biệt lỗi ứng dụng cũ với thay đổi có chủ đích của nền tảng
-- level1: Bảo mật và quyền truy cập
+  - Default Charsets and Controlled Migration to UTF-8
+  - Locales, CLDR Data, and Number or Currency Formatting
+  - Time Zones, tzdb Updates, and Date-Time Outcomes
+  - Unicode Versions, Character Properties, and Regular Expressions
+  - Iteration Order and Behaviors Not Guaranteed by API Contracts
+  - Argument Checks, Exception Types, and Mutable Error Messages
+  - Floating-Point Arithmetic and Numeric Precision Assumptions
+  - I/O and Networking Implementation Changes and Edge Cases
+  - ProcessBuilder Behavior and Argument Passing Across Operating Systems
+  - Distinguishing Legacy Application Bugs from Intentional Platform Changes
+- level1: Security and Access Changes
   level2:
-  - Thuật toán và kích thước khóa không còn được chấp nhận
-  - TLS, cipher suite và khả năng kết nối với hệ thống cũ
-  - Truststore, chứng chỉ gốc và chuỗi chứng chỉ máy chủ
-  - Security provider, PKCS#11 và khác biệt giữa các bản phân phối
-  - Định dạng keystore và kiểm chứng khả năng đọc dữ liệu cũ
-  - 'Security Manager: trạng thái hỗ trợ theo phiên bản và hướng thay thế'
-  - Thay đổi chính sách JNDI, RMI và nạp mã từ xa
-  - Serialization filter và dữ liệu đầu vào từ ứng dụng phiên bản khác
-  - Phân biệt sửa tương thích với việc khôi phục cấu hình bảo mật đã lỗi thời
-  - Kiểm thử xác thực, phân quyền và kết nối bảo mật sau chuyển đổi
-- level1: Dữ liệu và giao thức
+  - Disabled Algorithms and Deprecated Key Sizes
+  - TLS Versions, Cipher Suites, and Connecting to Legacy Systems
+  - Truststores, Root Certificates, and Server Certificate Chains
+  - Security Providers, PKCS#11, and Distribution Differences
+  - Keystore Formats and Verifying Readability of Legacy Stores
+  - 'Security Manager: Version Support Status and Replacement Approaches'
+  - JNDI, RMI, and Remote Class-Loading Policy Changes
+  - Serialization Filters and Payloads from Other Application Versions
+  - Distinguishing Compatibility Fixes from Re-Enabling Weak Legacy Security
+  - Testing Authentication, Authorization, and TLS Connections After Migration
+- level1: Data and Wire Protocols
   level2:
-  - Java serialization và vai trò của serialVersionUID
-  - Thay đổi lớp Serializable và khả năng đọc đối tượng đã lưu
-  - Record, enum và các quy tắc riêng của định dạng tuần tự hóa
-  - JSON, XML và ảnh hưởng của việc nâng cấp serializer
-  - Tên trường, kiểu dữ liệu, giá trị mặc định và thuộc tính chưa biết
-  - Định dạng ngày giờ, số thập phân và bộ mã trong trao đổi dữ liệu
-  - Cache, phiên đăng nhập và thông điệp tồn tại qua lần triển khai
-  - Giao thức giữa dịch vụ cũ và mới trong thời gian chạy song song
-  - Thay đổi JDBC driver và cách ánh xạ kiểu dữ liệu
-  - Phối hợp thay đổi schema theo cách mở rộng trước, thu hẹp sau
-  - Điều kiện quay lui khi dữ liệu đã được phiên bản mới ghi
-- level1: Quản lý dependency
+  - Java Serialization and the Role of serialVersionUID
+  - Modifying Serializable Classes While Reading Persisted Objects
+  - Records, Enums, and Serialization Format-Specific Rules
+  - JSON, XML, and Effects of Upgrading Serializer Libraries
+  - Field Names, Data Types, Defaults, and Unknown Properties
+  - Date-Time, Decimal, and Encoding Formats in Data Exchange
+  - Caches, User Sessions, and Messages Surviving Across Deployments
+  - Protocols Between Old and New Services During Coexistence Windows
+  - JDBC Driver Changes and Data-Type Mappings
+  - Coordinating Schema Evolution via Expand-Then-Contract
+  - Rollback Constraints Once Newer Versions Have Written Data
+- level1: Dependency Management
   level2:
-  - Tương thích JDK của dependency trực tiếp và bắc cầu
-  - Xác định dependency cần nâng cấp trước khi đổi JDK
-  - Đọc release notes và breaking change của thư viện
-  - Quản lý phiên bản đồng bộ bằng BOM hoặc platform
-  - Giải quyết xung đột phiên bản và lớp trùng trên class path
-  - Kiểm tra dependency bị bỏ duy trì và lựa chọn thay thế
-  - Shading, relocation và ảnh hưởng tới reflection hoặc service metadata
-  - Ràng buộc phiên bản, dependency lock và khả năng tái lập build
-  - Phân biệt bộ API với thư viện triển khai tương ứng
-  - Tránh nâng cấp đồng loạt không có bằng chứng kiểm thử
-- level1: Maven và Gradle
+  - JDK Compatibility of Direct and Transitive Dependencies
+  - Identifying Dependencies to Upgrade Before Changing the JDK
+  - Reading Library Release Notes and Breaking Changes
+  - Aligning Dependency Versions with BOMs or Platforms
+  - Resolving Version Conflicts and Duplicate Classes on the Class Path
+  - Identifying Unmaintained Dependencies and Selecting Replacements
+  - Shading, Relocation, and Effects on Reflection or Service Metadata
+  - Version Constraints, Dependency Locking, and Build Reproducibility
+  - Distinguishing API Artifacts from Implementation Artifacts
+  - Avoiding Big-Bang Dependency Upgrades Without Test Evidence
+- level1: Maven and Gradle
   level2:
-  - Ma trận tương thích giữa phiên bản công cụ build và JDK
-  - Maven Wrapper, Gradle Wrapper và phiên bản được cố định trong dự án
-  - Maven Toolchains và lựa chọn JDK cho từng nhóm plugin
-  - maven-compiler-plugin và cấu hình release
-  - Gradle Java Toolchains và cấu hình options.release
-  - Phân biệt JVM chạy Gradle daemon với toolchain biên dịch
-  - Cấu hình JVM chạy unit test, integration test và tác vụ JavaExec
-  - Nâng cấp plugin build, plugin nội bộ và script không còn tương thích
-  - Dự án nhiều module và đồng bộ mức bytecode giữa các artifact
-  - Loại bỏ khác biệt cấu hình giữa IDE, dòng lệnh và CI
-- level1: Sinh mã và công cụ test
+  - Compatibility Matrix Between Build Tool Versions and JDKs
+  - Maven Wrapper, Gradle Wrapper, and Pinning Project Build Tools
+  - Maven Toolchains and Selecting JDKs per Plugin Group
+  - maven-compiler-plugin and release Configuration
+  - Gradle Java Toolchains and options.release Configuration
+  - Distinguishing the Gradle Daemon JVM from the Compilation Toolchain
+  - Configuring JVMs for Unit Tests, Integration Tests, and JavaExec
+  - Upgrading Incompatible Build Plugins, Internal Plugins, and Scripts
+  - Multi-Module Projects and Aligning Bytecode Levels Across Artifacts
+  - Eliminating Config Drift Between IDEs, CLI Builds, and CI
+- level1: Code Generators and Test Tools
   level2:
-  - Annotation processor và thay đổi cơ chế kích hoạt theo JDK
-  - Lombok, MapStruct và khả năng tương thích với javac
-  - Mã sinh từ OpenAPI, JAXB hoặc Protocol Buffers
-  - JUnit, Surefire, Failsafe và test engine theo phiên bản Java
-  - Mockito, mock bằng bytecode và yêu cầu agent
-  - JaCoCo, công cụ phân tích tĩnh và phiên bản class file được hỗ trợ
-  - Plugin IDE, trình phân tích cú pháp và mức ngôn ngữ của dự án
-  - Kiểm tra lại nguồn và class được sinh khi thay phiên bản công cụ
-- level1: Java EE và Jakarta
+  - Annotation Processors and JDK Activation Changes
+  - Lombok, MapStruct, and javac Compatibility
+  - Code Generated from OpenAPI, JAXB, or Protocol Buffers
+  - JUnit, Surefire, Failsafe, and Test Engines Across Java Versions
+  - Mockito, Bytecode Mocking, and Java Agent Requirements
+  - JaCoCo, Static Analyzers, and Supported Class File Versions
+  - IDE Plugins, Parsers, and Project Language Levels
+  - Inspecting Generated Sources and Classes After Upgrading Tools
+- level1: Java EE and Jakarta EE
   level2:
-  - Phân biệt Java SE, Java EE và Jakarta EE trong bài toán chuyển đổi
-  - Phạm vi đổi namespace javax sang jakarta
-  - Các package javax của Java SE không thuộc phạm vi đổi tên hàng loạt
-  - Đồng bộ Servlet, JPA, Validation và các API Jakarta liên quan
-  - Thay đổi dependency API, implementation và scope đóng gói
-  - Sửa import, annotation, XML descriptor và tên lớp trong cấu hình
-  - Tương thích giữa thư viện javax cũ với container dùng jakarta
-  - Kiểm tra mã sinh, service provider và tài nguyên trong JAR
-  - Công cụ chuyển namespace và giới hạn của việc biến đổi tự động
-  - Lập kế hoạch chuyển đổi theo nhóm thành phần phụ thuộc nhau
-- level1: Framework và nền tảng
+  - Distinguishing Java SE, Java EE, and Jakarta EE in Migrations
+  - Scope of Migrating the javax Namespace to jakarta
+  - Java SE javax Packages Excluded from Mass Renaming
+  - Aligning Servlet, JPA, Validation, and Related Jakarta APIs
+  - Changes to API Dependencies, Implementations, and Packaging Scopes
+  - Updating Imports, Annotations, XML Descriptors, and Config Class Names
+  - Compatibility Between Legacy javax Libraries and jakarta Containers
+  - Inspecting Generated Code, Service Providers, and JAR Resources
+  - Namespace Migration Tools and Limits of Automated Rewriting
+  - Planning Migration by Interdependent Component Groups
+- level1: Frameworks and Runtimes
   level2:
-  - Đọc yêu cầu Java và ma trận hỗ trợ của framework
-  - Tách nâng cấp JDK khỏi nâng cấp major framework khi có thể
-  - 'Spring Boot 2 sang 3: Java baseline và thay đổi hệ sinh thái Jakarta'
-  - Thay đổi cấu hình, thuộc tính và cơ chế tự cấu hình
-  - Nâng cấp Spring Security và kiểm thử lại hợp đồng bảo mật
-  - Hibernate, JPA và thay đổi truy vấn hoặc ánh xạ dữ liệu
-  - Web server, Servlet container và khả năng tương thích khi triển khai WAR
-  - Nền tảng ứng dụng, plugin và dependency do máy chủ cung cấp
-  - Đối chiếu migration guide cho các dòng framework tiếp theo
-- level1: Agent và mã native
+  - Reading Framework Java Requirements and Support Matrices
+  - Decoupling JDK Upgrades from Major Framework Upgrades Where Possible
+  - 'Spring Boot 2 to 3: Java Baseline and Jakarta Ecosystem Shifts'
+  - Changes to Configuration, Properties, and Auto-Configuration
+  - Upgrading Spring Security and Re-Testing Security Contracts
+  - Hibernate, JPA, and Query or Data-Mapping Changes
+  - Web Servers, Servlet Containers, and WAR Deployment Compatibility
+  - Application Servers, Plugins, and Server-Provided Dependencies
+  - Checking Migration Guides for Subsequent Framework Releases
+- level1: Agents and Native Code
   level2:
-  - ASM, Byte Buddy và bộ đọc bytecode cần hỗ trợ class file mới
-  - Java agent lúc khởi động và agent gắn vào tiến trình đang chạy
-  - Cảnh báo hoặc giới hạn nạp agent động theo phiên bản JDK
-  - JVMTI, profiler, APM và công cụ theo dõi sau nâng cấp
-  - JNI, JNA và khả năng tương thích thư viện native
-  - Kiến trúc x86-64, AArch64 và ABI của hệ điều hành
-  - Foreign Function & Memory API và ràng buộc khi chuyển từ giải pháp cũ
-  - Quyền native access và cấu hình theo yêu cầu của từng phiên bản
-  - Chẩn đoán lỗi native và phân biệt với lỗi liên kết lớp Java
-- level1: JVM và hiệu năng
+  - ASM, Byte Buddy, and Bytecode Readers Supporting Newer Class Files
+  - Startup Java Agents vs. Dynamically Attached Agents
+  - Dynamic Agent Loading Warnings and Restrictions by JDK Version
+  - JVMTI, Profilers, APMs, and Observability Tools After Upgrade
+  - JNI, JNA, and Native Library Compatibility
+  - x86-64, AArch64, and Operating System ABI Requirements
+  - Foreign Function & Memory API and Constraints When Migrating Legacy Code
+  - Native Access Permissions and Version-Specific Configuration
+  - Diagnosing Native Failures vs. Java Class-Linking Errors
+- level1: JVM Tuning and Performance
   level2:
-  - Cờ JVM đã deprecated, bị bỏ qua hoặc bị loại bỏ
-  - Thay đổi Garbage Collector mặc định và các GC không còn hỗ trợ
-  - Chuyển GC log cũ sang Unified Logging
-  - Heap, metaspace và hành vi quản lý bộ nhớ sau nâng cấp
-  - Nhận diện CPU, bộ nhớ và giới hạn cgroups trong container
-  - JIT, thời gian làm nóng và biến động hiệu năng
-  - Kiểm chứng tác vụ đồng thời khi đổi JVM hoặc thư viện concurrency
-  - Thread pool, virtual thread và giới hạn của việc đổi mô hình thực thi
-  - JFR, JMX và tương thích với công cụ giám sát
-  - Đo độ trễ, thông lượng và mức dùng tài nguyên trên tải tương đương
-- level1: Đóng gói và môi trường
+  - Deprecated, Ignored, and Removed JVM Flags
+  - Default Garbage Collector Changes and Removed Collectors
+  - Migrating Legacy GC Flags to Unified JVM Logging
+  - Heap, Metaspace, and Memory Management Behavior After Upgrade
+  - Container CPU, Memory, and cgroups Limit Detection
+  - JIT Compilation, Warm-Up Time, and Performance Variance
+  - Verifying Concurrent Workloads After Changing JVMs or Libraries
+  - Thread Pools, Virtual Threads, and Limits of Switching Execution Models
+  - JFR, JMX, and Compatibility with Monitoring Tools
+  - Measuring Latency, Throughput, and Resource Usage Under Comparable Load
+- level1: Packaging and Runtime Environment
   level2:
-  - Cấu trúc JDK sau phiên bản 8 và sự thay đổi của rt.jar hoặc tools.jar
-  - JRE đóng gói sẵn và runtime tùy biến bằng jlink
-  - JAR thường, executable JAR và cấu hình launcher
-  - 'Multi-release JAR: cấu trúc META-INF/versions và lựa chọn lớp'
-  - Giới hạn API công khai và kiểm thử từng nhánh của multi-release JAR
-  - Manifest, chữ ký JAR và service metadata sau khi đóng gói lại
-  - jpackage và cách phân phối ứng dụng desktop
-  - Container base image, thư viện hệ thống và kiến trúc đích
-  - Đường dẫn, quyền tệp, font và các giả định về hệ điều hành
-  - Tham số khởi động trong script, systemd hoặc cấu hình Kubernetes
-- level1: Chiến lược chuyển đổi
+  - Post-JDK 8 Runtime Layout and Removal of rt.jar and tools.jar
+  - Bundled JREs and Custom Runtimes Built with jlink
+  - Standard JARs, Executable JARs, and Launcher Configurations
+  - 'Multi-Release JARs: META-INF/versions Structure and Class Selection'
+  - Public API Limits and Testing Every Branch of Multi-Release JARs
+  - Manifests, JAR Signing, and Service Metadata After Repackaging
+  - jpackage and Desktop Application Distribution
+  - Container Base Images, System Libraries, and Target Architectures
+  - File Paths, Permissions, Fonts, and OS Assumptions
+  - Startup Arguments in Scripts, systemd Units, or Kubernetes Manifests
+- level1: Migration Strategy
   level2:
-  - Chạy artifact hiện tại trên JDK đích trước khi quyết định biên dịch lại
-  - Nâng cấp công cụ và dependency theo thứ tự phụ thuộc
-  - Chọn bước chuyển nhỏ có thể kiểm chứng và quay lui
-  - Duy trì khả năng build song song trên JDK cũ và mới trong giai đoạn chuyển tiếp
-  - Dùng adapter hoặc nhánh triển khai riêng khi cần hỗ trợ nhiều JDK
-  - Tự động hóa thay đổi cơ học và kiểm tra diff của mã sinh
-  - Ghi rõ phạm vi, chủ sở hữu và thời hạn của biện pháp tạm thời
-  - Tách sửa tương thích khỏi việc áp dụng cú pháp hoặc API mới
-  - Xác định điều kiện hoàn tất và loại bỏ cấu hình chuyển tiếp
-- level1: Kiểm thử hồi quy
+  - Running Existing Artifacts on the Target JDK Before Recompiling
+  - Upgrading Build Tools and Dependencies in Dependency Order
+  - Choosing Small, Verifiable, and Reversible Migration Steps
+  - Maintaining Dual-JDK Builds During Transition Periods
+  - Using Adapters or Multi-Version Branches When Supporting Multiple JDKs
+  - Automating Mechanical Refactors and Reviewing Generated Diffs
+  - Documenting Scope, Owners, and Expiration Dates for Workarounds
+  - Separating Compatibility Fixes from Adopting New Syntax or APIs
+  - Defining Completion Criteria and Removing Transitional Configurations
+- level1: Regression Testing
   level2:
-  - Lập ma trận JDK, nhà cung cấp, hệ điều hành và kiến trúc cần hỗ trợ
-  - Chạy cùng bộ kiểm thử trên môi trường cũ và mới
-  - Kiểm thử mã nguồn bằng cách biên dịch lại bên sử dụng
-  - Kiểm thử nhị phân bằng artifact bên sử dụng đã biên dịch trước đó
-  - Kiểm thử hợp đồng API, SPI và plugin của bên thứ ba
-  - Kiểm thử dữ liệu đã lưu từ phiên bản trước
-  - Kiểm thử locale, charset, múi giờ và dữ liệu quốc tế hóa
-  - Kiểm thử TLS, chứng chỉ và tích hợp dịch vụ bên ngoài
-  - Kiểm thử nhiều phiên bản dịch vụ cùng hoạt động
-  - So sánh kết quả và phát hiện khác biệt được cho phép
-  - Đặt ngưỡng chấp nhận chức năng, hiệu năng và vận hành trong CI
-- level1: Chẩn đoán lỗi
+  - Building a Matrix of Supported JDKs, Vendors, OSes, and Architectures
+  - Running Identical Test Suites on Old and New Environments
+  - Source Compatibility Testing by Recompiling Consumer Code
+  - Binary Compatibility Testing with Pre-Compiled Consumer Artifacts
+  - Testing APIs, SPIs, and Third-Party Plugin Contracts
+  - Testing Persisted Data Created by Previous Versions
+  - Testing Locales, Charsets, Time Zones, and Internationalized Data
+  - Testing TLS, Certificates, and External Service Integrations
+  - Testing Multiple Service Versions Running Concurrently
+  - Comparing Outputs and Defining Acceptable Differences
+  - Setting Functional, Performance, and Operational Acceptance Gates in CI
+- level1: Diagnosing Migration Failures
   level2:
-  - UnsupportedClassVersionError và mức bytecode của từng dependency
-  - ClassNotFoundException và NoClassDefFoundError
-  - NoSuchMethodError, NoSuchFieldError và dependency không khớp
-  - AbstractMethodError và IncompatibleClassChangeError
-  - IllegalAccessError, IllegalAccessException và InaccessibleObjectException
-  - VerifyError, lỗi nạp lớp và lỗi biến đổi bytecode
-  - Module không được tìm thấy, package trùng và lỗi phân giải JPMS
-  - Unrecognized VM option và tùy chọn GC đã bị xóa
-  - Lỗi bắt tay TLS, thuật toán bị vô hiệu hóa và truststore không khớp
-  - Khác biệt chỉ xảy ra trong CI hoặc container
-  - Thu nhỏ trường hợp lỗi và xác định thay đổi đầu tiên gây hồi quy
-- level1: Phát hành và vận hành
+  - UnsupportedClassVersionError and Per-Dependency Bytecode Levels
+  - ClassNotFoundException and NoClassDefFoundError
+  - NoSuchMethodError, NoSuchFieldError, and Dependency Mismatches
+  - AbstractMethodError and IncompatibleClassChangeError
+  - IllegalAccessError, IllegalAccessException, and InaccessibleObjectException
+  - VerifyError, Class Loading Errors, and Bytecode Transformation Failures
+  - Missing Modules, Split Packages, and JPMS Resolution Errors
+  - Unrecognized VM Options and Removed GC Flags
+  - TLS Handshake Failures, Disabled Algorithms, and Truststore Mismatches
+  - Failures Appearing Only in CI or Container Environments
+  - Minimizing Failing Cases and Pinpointing the First Regressing Change
+- level1: Release and Operations
   level2:
-  - Lưu artifact, cấu hình và kết quả kiểm thử của từng bước chuyển đổi
-  - Phát hành thử với một phần lưu lượng trước khi triển khai rộng
-  - Chạy song song phiên bản cũ và mới với hợp đồng dữ liệu chung
-  - Theo dõi lỗi, độ trễ, bộ nhớ và hành vi GC sau phát hành
-  - Xác định điều kiện dừng triển khai và kích hoạt quay lui
-  - Quay lui JDK hoặc ứng dụng khi dữ liệu và dependency đã thay đổi
-  - Kiểm tra lại bản vá bảo mật trên phiên bản JDK đã chọn
-  - Cập nhật tài liệu hỗ trợ, môi trường phát triển và hướng dẫn vận hành
-  - Dọn dependency, cờ mở quyền và mã trung gian sau giai đoạn chuyển tiếp
-- level1: Bài thực hành
+  - Archiving Artifacts, Configs, and Test Results per Migration Step
+  - Canary Releases with Partial Traffic Before Full Rollout
+  - Running Old and New Versions Side by Side with Shared Data Contracts
+  - Monitoring Errors, Latency, Memory, and GC Behavior Post-Release
+  - Defining Rollout Stop Conditions and Rollback Triggers
+  - Rolling Back JDKs or Apps After Data and Dependency Changes
+  - Verifying Security Patches on the Selected Target JDK
+  - Updating Support Docs, Developer Environments, and Ops Runbooks
+  - Pruning Transitional Dependencies, Access Flags, and Bridge Code
+- level1: Hands-On Labs
   level2:
-  - Tạo ma trận tương thích và báo cáo hiện trạng cho một dự án Java
-  - Tái hiện trường hợp -source và -target vẫn gọi nhầm API mới
-  - Biên dịch lại với --release và kiểm chứng trên JDK tối thiểu
-  - Tạo thư viện mới làm hỏng artifact bên sử dụng cũ
-  - So sánh API trước và sau thay đổi bằng công cụ tự động
-  - Tìm và thay thế một API nội bộ bằng jdeps
-  - Tái hiện lỗi reflection và loại bỏ nhu cầu dùng --add-opens
-  - Tạo multi-release JAR và kiểm thử trên các JDK được hỗ trợ
-  - Chuyển dự án dùng JAXB khỏi dependency ngầm vào JDK
-  - Chuyển một thành phần javax sang jakarta đúng phạm vi
-  - Phát hiện hồi quy charset, locale hoặc dữ liệu tuần tự hóa
-  - Thực hiện nâng cấp JDK theo giai đoạn với kiểm thử và phương án quay lui
+  - Creating a Compatibility Matrix and Current-State Report for a Java Project
+  - Reproducing a Case Where -source and -target Still Call Newer APIs
+  - Recompiling with --release and Verifying on the Minimum Supported JDK
+  - Creating a Library Update That Breaks Pre-Compiled Consumers
+  - Comparing APIs Before and After Changes with Automated Diff Tools
+  - Finding and Replacing an Internal API Using jdeps
+  - Reproducing Reflection Failures and Eliminating --add-opens
+  - Building a Multi-Release JAR and Testing Across Supported JDKs
+  - Migrating a Project Using JAXB Off Implicit JDK Dependencies
+  - Migrating a javax Component to jakarta Within Exact Scope
+  - Detecting Charset, Locale, or Serialization Regressions
+  - Executing a Phased JDK Upgrade with Regression Tests and Rollback Plans

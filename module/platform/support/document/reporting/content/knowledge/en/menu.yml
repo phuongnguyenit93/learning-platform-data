@@ -1,0 +1,435 @@
+menu:
+- level1: Overview
+  level2:
+  - What Reporting Is and Which Needs It Solves in Java Applications
+  - Distinguishing Reports, Forms, Documents, and Dashboards
+  - Detail, Summary, Reconciliation, and Transactional Document Reports
+  - Paginated Reports vs. Analytical Data Reports
+  - Relationship Between Data, Templates, the Report Engine, and Output Documents
+  - Lifecycle of Request, Data Retrieval, Rendering, Export, and Distribution
+  - Roles of Template Designers, Developers, and End Users
+  - Input Requirements, Accuracy, Readability, and Reproducibility
+  - Java, SQL, JDBC, and Resource-Handling Prerequisites
+  - Learning Path from a Simple Report to a Complete Reporting Service
+- level1: Tool Selection
+  level2:
+  - Criteria for Choosing a Reporting Engine by Data and Output Format
+  - JasperReports Library and Its Role in Java Applications
+  - Distinguishing JasperReports Library, Jaspersoft Studio, and JasperReports Server
+  - Overview of Eclipse BIRT and Its Report Design Model
+  - Role of DynamicReports for Building Reports in Java Code
+  - Comparing Visual Design, Declarative Templates, and Code-First Design
+  - When to Use PDF, Excel, or Word Libraries Directly
+  - Integration Cost, Licensing, Maintenance, and External Dependencies
+  - Choosing Tools for Fixed Documents, Summary Reports, and Data Exports
+- level1: Environment Setup
+  level2:
+  - Identifying Compatible JDK, Report Engine, and Designer Versions
+  - Declaring and Locking Library Versions in Gradle or Maven
+  - Distinguishing Core Libraries from Required Extension Modules
+  - Installing Jaspersoft Studio and Configuring the Design Environment
+  - Organizing Directories for Templates, Sample Data, Images, and Fonts
+  - Configuring the Expression Compiler and Classpath
+  - Setting Up Test Data Sources and Connection Details
+  - Loading Resources from the Classpath Instead of Local Machine Paths
+  - Running Tests on Headless Server Environments
+  - Verifying Version Alignment Across Design, Compilation, and Runtime
+- level1: First Report
+  level2:
+  - Defining the Content and Output of a Simple List Report
+  - Creating a Minimal JRXML Template with Title and Data Bands
+  - Declaring Fields and Connecting a Sample Dataset
+  - Compiling JRXML into a JasperReport
+  - Filling Data to Produce a JasperPrint
+  - Exporting the First PDF and Inspecting Its Contents
+  - Replacing Sample Data with a List of Java Objects
+  - Re-Running the Report with Empty, Single-Row, and Multi-Page Data
+- level1: Processing Architecture
+  level2:
+  - Distinguishing JasperDesign, JasperReport, and JasperPrint
+  - Relationship Between JRXML, .jasper Files, and .jrprint Files
+  - Responsibilities of the Compile, Fill, and Export Stages
+  - Roles of JasperCompileManager, JasperFillManager, and JasperExportManager
+  - Execution Flows with a JDBC Connection vs. a JRDataSource
+  - Ownership and Closing Timing for Connections, Streams, and Files
+  - Evaluation Timing of Parameters, Fields, Variables, and Expressions
+  - Separating Data Retrieval, Business Calculations, and Report Presentation
+  - Reusing Compiled Templates and Isolating State Across Runs
+  - Embedded Engine in an Application vs. Standalone Reporting Server
+- level1: JRXML Structure
+  level2:
+  - Overall Structure and Elements of a JRXML Template
+  - Report Name, Page Size, Margins, and Column Attributes
+  - The title, pageHeader, columnHeader, and detail Bands
+  - The columnFooter, pageFooter, lastPageFooter, and summary Bands
+  - Roles of the background and noData Bands
+  - Distinguishing Static Elements, Dynamic Elements, and Repeating Components
+  - Coordinates, Dimensions, Z-Order, and Element Containers
+  - Declaring parameter, field, variable, group, and subDataset Elements
+  - Report-Level and Element-Level Configuration Properties
+  - Validating Template Structure Before Compilation
+  - Reading and Editing JRXML in Sync with the Visual Designer
+- level1: Data Sources
+  level2:
+  - The JRDataSource Contract with next() and getFieldValue()
+  - Using JRBeanCollectionDataSource for JavaBean Collections
+  - Mapping JavaBean Properties, Nested Properties, and Data Types
+  - Using Map-Based and Object-Array Data Sources
+  - Using JREmptyDataSource for Parameter-Driven Reports
+  - JDBC Connections and ResultSet-Backed Data Sources
+  - Reading CSV Data with Appropriate Column Types and Delimiters
+  - Reading XML Data with XPath Expressions
+  - Reading JSON Data and Choosing the Right Query Syntax
+  - Reading Spreadsheet Data and Normalizing Before Reporting
+  - Building a Custom JRDataSource for Specialized Data Sources
+  - Cursor Advancement, Rewinding, and Reusing Data Sources
+  - Mapping DTOs, Handling Missing Values, and Validating Data Contracts
+- level1: JDBC Queries
+  level2:
+  - Embedding Queries in Templates vs. Preparing Data in the Application Layer
+  - Mapping Column Names, Aliases, and SQL Types to Report Fields
+  - Passing Query Parameters with $P{}
+  - Substituting Query Clauses with $P!{} and Input Restrictions
+  - Using $X{} for Collection Predicates and Null Handling
+  - Designing Date, Status, Branch, and Access-Control Filters
+  - Stable Sorting Before Grouping or Paginating Data
+  - Aggregating in SQL vs. Computing in the Reporting Engine
+  - Transaction Management and Snapshot Data Consistency
+  - Avoiding Repeated Queries and N+1 Problems in Reports
+  - Controlling Query Execution Time, Row Counts, and Execution Plans
+- level1: Report Parameters
+  level2:
+  - Distinguishing Business, Presentation, and Built-In System Parameters
+  - Declaring Parameter Names, Types, and Default Expressions
+  - Passing a Parameter Map from Java into a Report
+  - Distinguishing Required, Optional, Null, and Empty-String Parameters
+  - Passing Date Ranges, Lists, and Filter Conditions
+  - Normalizing Time Zones, Start Dates, and End Dates
+  - Passing Parameters to Subdatasets and Subreports
+  - Built-In Parameters REPORT_LOCALE, REPORT_TIME_ZONE, and REPORT_RESOURCE_BUNDLE
+  - Validating Inputs Before Filling a Report
+  - Displaying Filter Criteria and Run Metadata in the Report
+- level1: Fields and Expressions
+  level2:
+  - Referencing Parameters, Fields, Variables, and Resources with $P{}, $F{}, $V{}, and $R{}
+  - Declaring Field Types and Matching Actual Runtime Values
+  - Java Expressions and Compiler Compatibility Requirements
+  - Strings, Conditionals, and Dynamic Content Formatting
+  - Handling Nulls, Default Values, and Avoiding ClassCastException
+  - Currency Arithmetic with BigDecimal and Rounding Rules
+  - Date/Time Expressions and Time Zone Boundaries
+  - Distinguishing Value Data Types from Display Formatting
+  - Conditional Printing with printWhenExpression
+  - Expression Evaluation Time and Its Impact on Displayed Results
+  - Extracting Shared Helper Methods from Overly Complex Expressions
+  - Limiting Business Logic in Templates for Easier Testing and Maintenance
+- level1: Variables and Aggregations
+  level2:
+  - Role of Report Variables and Data-Driven Update Order
+  - Declaring Variable Expressions, Types, and Initial Values
+  - Count, Sum, Average, Lowest, and Highest Calculations
+  - Counting Distinct Values and Handling Nulls
+  - Distinguishing resetType and incrementType
+  - Totals by Report, Page, Column, and Group
+  - Running Totals and Percentage-of-Total Calculations
+  - Differences Between Row Count, Record Count, and Business Entity Count
+  - Evaluation Timing of Group Footer and Report Summary Totals
+  - Returning Aggregated Values from Subreports to the Parent Report
+  - Verifying Monetary Totals, Quantities, and Rounding Discrepancies
+- level1: Data Grouping
+  level2:
+  - Identifying Group Keys and Data Sorting Requirements
+  - Declaring groupExpression and Detecting Group Breaks
+  - Designing groupHeader and groupFooter Bands
+  - Multi-Level Grouping Following Business Hierarchies
+  - Subtotals and Record Counts per Group
+  - Repeating Group Headers Across Page Breaks
+  - Keeping Headers with Data and Minimizing Split Groups Across Pages
+  - Starting New Pages or Resetting Page Numbers per Group When Appropriate
+  - Distinguishing Data Grouping from Crosstabs and Sorting
+  - Testing Empty Groups, Single-Record Groups, and Multi-Page Groups
+- level1: Layout and Pagination
+  level2:
+  - Choosing Page Size, Orientation, Margins, and Printable Area
+  - Calculating Usable Width and Aligning Elements to a Grid
+  - Band Height and Conditions for Splitting Content Across Pages
+  - Stretching Text Fields and Keeping Related Element Positions Aligned
+  - Handling Long Text, Line Wrapping, and Overlapping Elements
+  - Keeping Content Blocks Together and Controlling Page Breaks
+  - Conditional Display of Headers, Footers, and Last Page Footers
+  - Current Page Number, Total Page Count, and Evaluation Timing
+  - Designing Multi-Column Reports and Fill Directions
+  - Handling No-Data Reports with Appropriate Empty-State Messages
+  - Disabling Pagination for Continuous-Flow Output Formats
+  - Diagnosing Blank Pages, Empty Rows, and Overflowing Content
+- level1: Formatting and Styles
+  level2:
+  - Separating Data Values from Presentation Formatting
+  - Creating Reusable Styles and Style Inheritance
+  - Formatting Numbers, Currencies, Percentages, and Dates/Times
+  - Alignment, Padding, Borders, and Backgrounds
+  - Alternating Row Shading for Readable Data Tables
+  - Applying Conditional Styles Based on Values and Statuses
+  - Managing Shared Style Templates with .jrtx Files
+  - Rendering Styled Text and Markup Support Limits
+  - Designing Brand Standards for Headers, Tables, and Footnotes
+  - Maintaining Consistent Presentation Across Export Formats
+- level1: Fonts and Localization
+  level2:
+  - Unicode and Vietnamese Text Rendering Across the Reporting Pipeline
+  - Distinguishing OS Fonts from Font Extensions
+  - Packaging Font Extensions with the Application for Server Execution
+  - Embedding Fonts in PDF Exports and Detecting Missing Glyphs
+  - Font Licensing and Allowed Distribution Scope
+  - Externalizing Labels and Messages with ResourceBundle
+  - Selecting Locale for Numbers, Currencies, and Dates/Times
+  - Distinguishing Locale from TimeZone Within the Same Report
+  - Testing Translated String Expansion, Special Scripts, and Text Direction
+  - Comparing Output Across Windows, Linux, and Container Environments
+- level1: Tables and Lists
+  level2:
+  - Choosing Between the Detail Band, Table Component, and List Component
+  - Creating a subDataset and Binding It with datasetRun
+  - Passing Parameters, Connections, or Data Sources into Components
+  - Designing Table Headers, Detail Rows, and Footers
+  - Multi-Level Columns, Column Widths, and Cell Alignment
+  - Repeating Table Headers Across Multi-Page Tables
+  - Rendering Repeating Lists Vertically or Horizontally
+  - Aggregating Within a Subdataset and Returning Values Outward
+  - Handling Empty Tables, Long Cells, and Variable-Height Rows
+  - Inspecting How Table Components Map to Cells in Excel Exports
+- level1: Subreports
+  level2:
+  - When to Use a Subreport vs. a Table or List Component
+  - Relationship Between Master Reports and Subreports
+  - Compiling, Packaging, and Resolving Subreport Resources
+  - Passing Business and System Parameters into Subreports
+  - Sharing a Connection vs. Supplying an Independent Data Source
+  - Subreports for One-to-Many and Multi-Level Hierarchies
+  - Re-Reading Data When Multiple Components Share a Source
+  - Receiving Return Values and Totals from Subreports
+  - Positioning, Stretching, and Pagination in Nested Reports
+  - Avoiding N+1 Queries, Missing Subreports, and Circular Resource Dependencies
+- level1: Crosstabs
+  level2:
+  - Crosstabs and Two-Dimensional Aggregation Problems
+  - Row Groups, Column Groups, and Measures in a Crosstab
+  - Supplying Data via a Dedicated Subdataset
+  - Aggregating Counts, Revenue Totals, and Averages
+  - Row Totals, Column Totals, and Grand Totals
+  - Multi-Level Groups and Label Sort Ordering
+  - Distinguishing Missing Data, Nulls, and Zero Values
+  - Wide Crosstabs, Repeating Headers, and Horizontal Pagination
+  - Cross-Checking Crosstab Results Against Independent Aggregation Queries
+- level1: Charts
+  level2:
+  - Selecting Charts for Comparison, Trend, and Composition Goals
+  - Distinguishing Series, Categories, and Numeric Measures
+  - Preparing Chart Data from the Main Dataset or a Subdataset
+  - Bar, Line, and Pie Charts and Usage Limits
+  - Formatting Axes, Units, Legends, and Data Labels
+  - Aligning Colors and Themes with Report Branding
+  - Customizing Charts Through Supported Extension Hooks
+  - Handling Too Many Series, Missing Points, and Long Labels
+  - Verifying Chart Resolution and Rendering Across Export Formats
+- level1: Images and Links
+  level2:
+  - Adding Logos and Images from Trusted Resource Locations
+  - Loading Images from Classpath, byte[], and Input Streams
+  - Aspect Ratio, Display Quality, and Memory Cost
+  - Policies When an Image Is Missing or Unreadable
+  - Rendering Barcodes and QR Codes with Supported Components
+  - Choosing Encoded Payloads, Dimensions, and Testing Scannability
+  - Lines, Frames, Watermarks, and Document Visual Markers
+  - Creating Internal Hyperlinks and External Links
+  - Anchors, Bookmarks, and Navigation in Long Reports
+  - Validating Image URLs, Hyperlinks, and Sensitive Data Exposure
+- level1: PDF Export
+  level2:
+  - PDF Export Flow from JasperPrint and Choosing the Right API
+  - Configuring JRPdfExporter and Exporter Input/Output
+  - Separating Report Configuration from PDF Export Configuration
+  - Preserving Page Dimensions, Pagination, and Print Layout
+  - Embedding Fonts and Verifying Vietnamese Diacritics
+  - Document Metadata, Bookmarks, and Hyperlinks
+  - Passwords, Encryption, and PDF Permissions
+  - PDF/A Archival Purpose and Compliance Validation
+  - Tagged PDF and Accessibility Requirements
+  - Exporting Multiple JasperPrint Objects into a Single PDF
+  - Distinguishing PDF Export from Digital Signing and Post-Processing
+  - Checking File Integrity, Page Counts, and PDF Openability
+- level1: Spreadsheet Export
+  level2:
+  - Differences Between Print Layout and Spreadsheet Structure
+  - Choosing XLS vs. XLSX Based on Requirements and Format Limits
+  - Configuring JRXlsxExporter and Related Configuration Classes
+  - Ensuring Numbers, Dates, and Strings Have Proper Cell Types
+  - Controlling Merged Cells, Blank Space, and Extra Generated Columns
+  - Naming Sheets and Splitting Data Across Multiple Worksheets
+  - Exporting Formulas and Distinguishing Formulas from Static Values
+  - Setting Print Areas, Page Orientation, and Repeating Header Rows
+  - Preserving Number Formats and Appropriate Column Widths
+  - Metadata-Driven Spreadsheet Export vs. Print-Fidelity Export
+  - Evaluating Row Limits, File Size, and Memory Consumption
+  - Verifying Row Counts, Cell Types, and Rendering in Spreadsheet Apps
+- level1: Web and Text Export
+  level2:
+  - Exporting HTML and Managing Accompanying Image Assets
+  - Resource Paths, Fonts, and Embedding HTML into Applications
+  - Evaluating Rendering Differences Between Browsers and Print
+  - Exporting CSV by Data Columns and Metadata
+  - Encoding, Delimiters, Quoting, and Line Breaks in CSV
+  - Distinguishing CSV Data from Formulas When Opened in Spreadsheets
+  - Exporting Plain Text with Character-Grid Layout Limits
+  - Exporting DOCX, RTF, and ODT and Assessing Editability
+  - Exporting PPTX and Evaluating Content-to-Slide Mapping
+  - Metadata-Driven JSON Export vs. Business Data Serialization
+  - Choosing Per-Format Configuration Instead of Assuming Identical Output
+- level1: Printing and Accessibility
+  level2:
+  - Previewing Reports vs. Final Exported Output
+  - Printing Reports with Java Print Service
+  - Selecting Printers, Paper Sizes, and Page Ranges
+  - Differences Between GUI Workstations and Headless Servers
+  - Checking Print Scaling, Physical Margins, and Font Quality
+  - Designing Logical Reading Order, Headings, and Clear Captions
+  - Color Usage, Contrast, and Non-Color Visual Indicators
+  - Verifying Content Readability with Appropriate Accessibility Tools
+- level1: Programmatic Design
+  level2:
+  - When to Build Report Structures Programmatically in Java
+  - Creating JasperDesign and Report Elements via API
+  - Building Dynamic Columns from an Allowlisted Field Set
+  - Creating Parameters, Fields, Variables, and Groups in Code
+  - Combining Fixed Template Shells with Dynamic Content Regions
+  - Role and Limits of DynamicReports vs. the JasperReports API
+  - Custom Functions and Extensions for Shared Expressions
+  - Scriptlets, Invocation Lifecycle, and Maintenance Cost
+  - Managing Complexity and Testing Dynamically Generated Reports
+- level1: Spring Boot Integration
+  level2:
+  - Separating Data Fetching, Rendering, and Format Exporting
+  - Designing a Report Service with Strongly Typed Requests and Results
+  - Packaging JRXML, Subreports, Images, and Fonts Inside the Application
+  - Loading Resources from Executable JARs Instead of Assuming java.io.File
+  - Deciding Between Build-Time Template Compilation and Runtime Compilation
+  - Managing DataSources and Transaction Boundaries
+  - Producing Output via Streams or Temp Files Based on Size
+  - Exposing Report Download Endpoints When HTTP Access Is Needed
+  - Content-Type, Content-Disposition, and Vietnamese Filenames
+  - Distinguishing Successful File Download Responses from Error Responses
+  - Propagating User Context, Locale, and Data Permissions
+  - Testing the Report Service Independently of the Web Layer
+- level1: Report Jobs
+  level2:
+  - Choosing Synchronous Execution vs. Background Jobs by Duration and Resources
+  - Modeling Requests, Job IDs, Statuses, and Results
+  - Queue Management and Concurrency Limits for Running Reports
+  - Setting Execution Timeouts, Cancellation, and Resource Cleanup
+  - Safe Retries and Preventing Duplicate Outputs
+  - Scheduling Reports by Time Zone and Data Cutoff Windows
+  - Storing Outputs in File Repositories or Object Storage
+  - Issuing Expiring Download Links and Checking Permissions on Every Download
+  - Retention, Expiration, and Deletion Policies for Generated Outputs
+  - Integrating Completion Notifications When Required by the Application
+- level1: Template Governance
+  level2:
+  - Template Identifiers and Report Versioning
+  - Separating Templates, Assets, Configuration, and Input Data
+  - Reusing Styles, Subreports, and Brand Assets
+  - Contracts Between Template Versions and Data Schemas
+  - Distributing Templates via Application Bundles, Asset Stores, or Services
+  - Caching Compiled Templates and Invalidation Rules
+  - Isolating Templates by Tenant or Organizational Unit
+  - Template Change Approval, Audit Trails, and Rollback
+  - In-App Template Governance vs. JasperReports Server Deployments
+- level1: Security
+  level2:
+  - Authorizing Report Requests, Data Scope, and Output Downloads
+  - Isolating Data Across Users and Tenants
+  - Risks of Allowing User-Supplied Templates with Executable Expressions
+  - Policies Accepting Only Trusted Templates with Approval Workflows
+  - Preventing SQL Injection in Parameters and Dynamic Query Clauses
+  - Controlling Resource URLs to Prevent Unintended Network Access
+  - Preventing Out-of-Scope File Reads and Validating Resource Paths
+  - Securing XML Parsing and Applying Library-Version Security Settings
+  - Bounding Data Rows, Page Counts, Image Sizes, and Execution Time
+  - Masking Sensitive Data in Reports, Logs, and Temp Files
+  - Preventing Formula Injection in CSV and Spreadsheet Exports
+  - Managing Connection Secrets, Storage Permissions, and Dependency Updates
+- level1: Performance
+  level2:
+  - Measuring Data Fetch, Compilation, Fill, and Export Times Separately
+  - Analyzing CPU, Memory, and Disk I/O Costs
+  - Optimizing Queries and Reducing Data Volume Before Rendering
+  - Reusing Compiled Templates While Avoiding Shared Mutable State
+  - Choosing Data Sources for Sequential vs. Rewindable Access
+  - Controlling Large Images, Charts, and Subreport Counts
+  - Virtualizers and Reducing In-Memory Page Data
+  - Choosing Temp Directories and Cleaning Up Virtualizer Resources
+  - Streaming to OutputStream vs. Full-Stream Processing Without Page Retention
+  - Concurrency Limits, Queuing, and Backpressure
+  - Load Testing with Realistic Data to Identify Safe Report Thresholds
+  - Strategies for Splitting Large Reports and Alternative Data Exports
+- level1: Testing
+  level2:
+  - Building a Matrix of Datasets, Export Formats, and Runtime Environments
+  - Testing Data Preparation Components and Business Rules
+  - Verifying All Templates Compile and Catching Missing Assets
+  - Testing Empty, Null, Duplicate, Negative, and Extreme-Value Datasets
+  - Verifying Monetary Totals, Group Subtotals, and Filter Criteria
+  - Testing Vietnamese Text, Locales, and Time Zone Boundaries
+  - Parsing Generated PDFs to Verify Text Content and Page Counts
+  - Parsing Generated XLSX Files to Verify Cell Types, Row Counts, and Formulas
+  - Visual Page-Image Comparison Against Baselines and Intentional Diffs
+  - Controlling Volatile Metadata When Comparing Output Files
+  - Testing Load, Job Cancellation, and Resource Release
+  - Testing Access Controls and Data Isolation
+- level1: Troubleshooting
+  level2:
+  - Distinguishing Compilation, Data-Fetch, Fill, and Export Errors
+  - Reading JRException, Root Causes, and Failing Template Locations
+  - Missing Fields, JavaBean Properties, or Parameters
+  - Data Type Mismatches, Nulls, and Non-Compiling Expressions
+  - Missing Subreports, Images, or Fonts Inside JARs
+  - Blank Reports, Missing Rows, Wrong Totals, and Filter Bugs
+  - Blank Pages, Overlapping Elements, and Non-Repeating Headers
+  - Missing PDF Diacritics and Font Differences Across Environments
+  - Wrong Excel Cell Types, Extra Columns, and Unintended Merged Cells
+  - Slow Queries, Exhausted Connections, Out-of-Memory Errors, and Full Temp Disks
+  - Building Minimal Reproducible Datasets and Isolating Breaking Changes
+- level1: Deployment and Operations
+  level2:
+  - Compiling and Validating Templates in CI Pipelines
+  - Packaging Report Assets Alongside Application Releases
+  - Configuring Containers, Fonts, and Headless Environments
+  - Sizing, Permissions, and Lifecycle Management for Temp Directories
+  - Startup Smoke Checks Confirming Sample Report Generation
+  - Logging by Request ID, Template, and Version
+  - Tracking Duration, Error Rates, Queue Depth, and Output Sizes
+  - Alerting on Timeouts, Memory Pressure, and Storage Limits
+  - Tracking In-Flight Report Jobs Across Application Restarts
+  - Rolling Out New Templates, Verifying Output, and Rolling Back on Errors
+- level1: Upgrades and Extensibility
+  level2:
+  - Inventorying Current Library, Designer, and Template Versions
+  - Reviewing Breaking Changes Before Upgrading
+  - Migrating JRXML Sources vs. Recompiling .jasper Files
+  - Checking Template Schema Changes Across Major Versions
+  - Auditing Extension Modules, Exporters, and Transitive Dependencies
+  - Verifying Custom Code, Scriptlets, and Helper Functions After Upgrades
+  - Comparing Outputs Against Reference Datasets and Baselines
+  - Testing New Versions, Canary Rollouts, and Rollback Plans
+  - Designing an Adapter Layer When Supporting Multiple Report Engines
+- level1: Capstone Practice
+  level2:
+  - Filtered List Report with an Empty-Data State Message
+  - Invoice with Line Items, Taxes, Rounding, and Payment Totals
+  - Multi-Level Revenue Report with Subtotals and Charts
+  - Reconciliation Report Highlighting Variances and Review Flags
+  - Period-by-Unit Crosstab with Row and Column Totals
+  - Multi-Section Dossier with Subreports, Bookmarks, and Table of Contents
+  - Single Dataset Exported to PDF for Printing and XLSX for Analysis
+  - Bilingual Report Using Packaged Fonts in a Container
+  - Large Report Job with Resource Limits and Access-Controlled Downloads
+  - Regression Test Suite and Report Acceptance Checklist

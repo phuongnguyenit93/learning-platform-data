@@ -1,0 +1,296 @@
+menu:
+- level1: Overview
+  level2:
+  - What the Composite pattern is and its place among structural patterns
+  - The problem of representing part-whole hierarchies in software
+  - Treating individual objects and object groups uniformly through one contract
+  - Roles of polymorphism and object composition in Composite
+  - Recognizing recursive structures with identical operations across levels
+  - Benefits for client code simplicity and structural extensibility
+  - Costs of a shared interface and hierarchy management
+  - Distinguishing the Composite pattern from general object composition
+  - Terminology and learning progression from minimal models to complete designs
+- level1: Part-Whole Problem
+  level2:
+  - Modeling atomic elements and containers that hold nested containers
+  - Identifying operations meaningful at both leaf and group levels
+  - Distinguishing part-whole containment from inheritance
+  - Analyzing conditional branching based on concrete element types
+  - Spotting duplicated traversal code across multiple nesting levels
+  - Separating business requirements from in-memory tree representation
+  - Recognizing cases where a flat list suffices
+  - Defining the goal of simplifying client code
+- level1: Pattern Structure
+  level2:
+  - 'Component: the uniform contract for all hierarchy elements'
+  - 'Leaf: primitive element executing behavior with no children'
+  - 'Composite: container element holding children and delegating operations'
+  - 'Client: consumer interacting solely through the Component contract'
+  - Class diagram relationships among Component, Leaf, and Composite
+  - Execution flow of a call from the root node down to leaves
+  - Distinguishing pattern role names from domain class names
+  - Partitioning business operations versus child-management responsibilities
+  - Choosing an interface versus an abstract base class for Component
+  - Identifying what varies versus what stays stable in the structure
+- level1: Component Contract
+  level2:
+  - Choosing uniform operations with consistent semantics for every node
+  - Designing parameters and return values for recursive operations
+  - Naming operations by domain intent rather than tree traversal mechanics
+  - Defining invariants, preconditions, and postconditions
+  - Separating query operations from state-mutating operations
+  - Designing error contracts that clients can handle consistently
+  - Specifying valid behavior for empty composite nodes
+  - Controlling internal details exposed through Component
+  - Avoiding forcing leaves to implement inapplicable capabilities
+  - Verifying the contract with call examples on both leaves and composites
+- level1: Leaf and Composite Nodes
+  level2:
+  - Implementing the recursive base case inside Leaf nodes
+  - Implementing recursive delegation inside Composite nodes
+  - Choosing data structures to store child components
+  - Delegating operations to children and aggregating results
+  - Distinguishing composite-owned behavior from child contributions
+  - Handling single-node trees, null/empty roots, and empty composites
+  - Specifying execution ordering among child elements
+  - Keeping composite-specific state separate from aggregated results
+  - Adding new node types while keeping client code untouched
+  - Evaluating shared implementation logic suitable for a base class
+- level1: Transparency and Type Safety
+  level2:
+  - Transparent design placing child management methods on Component
+  - Safe design restricting child management methods to Composite
+  - Trade-offs between API uniformity and accidental misuse
+  - Handling add or remove calls when the receiver is a Leaf
+  - Evaluating exceptions, no-ops, and substitutability contracts
+  - Impact on the Liskov Substitution Principle
+  - Segregating business operation interfaces from child-management interfaces
+  - Separating tree-construction code from domain execution code
+  - Choosing the right variant for actual client needs
+- level1: Building the Hierarchy
+  level2:
+  - Creating a root node and attaching child components
+  - Adding children at the end or at a specific index
+  - Removing children by reference, identifier, or index
+  - Replacing an element while preserving ordering
+  - Moving a subtree between two composite nodes
+  - Defining rules for duplicate elements and multiple occurrences
+  - Rejecting null and incompatible components on insertion
+  - Exposing child collections via defensive copies or read-only views
+  - Preventing external callers from mutating structure bypassing validation
+  - Designing fluent builders for multi-level trees
+  - Separating an assembly phase from a read/execution phase when appropriate
+- level1: Ownership and Identity
+  level2:
+  - Deciding single-parent versus multi-parent node ownership
+  - Distinguishing trees, directed acyclic graphs, and cyclic graphs
+  - Preventing direct or indirect self-containment
+  - Detecting cycles when attaching or moving branches
+  - Evaluating back-references to parent nodes for path queries and moves
+  - Maintaining consistency between child lists and parent pointers
+  - Distinguishing business identifiers from object reference identity
+  - Designing equals and hashCode for recursive node structures
+  - Defining semantics when the same instance appears in multiple branches
+  - Distinguishing shallow copy, deep copy, and node sharing
+  - Managing detachment, branch deletion, and object lifecycles
+- level1: Tree Traversal
+  level2:
+  - Recursive depth-first traversal starting from the root
+  - Distinguishing pre-order, post-order, and domain-specific ordering
+  - Breadth-first traversal using a queue
+  - Iterative traversal with an explicit stack to control depth
+  - Distinguishing node-driven execution from external traversers
+  - Searching, filtering, and short-circuiting once a match is found
+  - Propagating depth, path, and traversal context down to children
+  - Handling repeated nodes in shared-node DAG structures
+  - Handling child collection mutations during active traversal
+  - Implementing custom Iterator or Spliterator for specialized traversals
+- level1: Recursive Aggregation
+  level2:
+  - Aggregating results bottom-up from leaves to composite parents
+  - Choosing appropriate identity values for empty composites
+  - Computing sums, counts, minimums, and maximums
+  - Computing averages from total sum and count rather than averaging subgroup averages
+  - Respecting order when combination operations are non-commutative
+  - Distinguishing per-occurrence totals from unique-node totals
+  - Handling multipliers, quantities, and weights in part-whole hierarchies
+  - Managing numeric precision, rounding, and overflow by domain rules
+  - Passing calculation conditions and context down across levels
+  - Separating pure calculations from side-effecting operations
+  - Checking associativity before changing how computations are grouped
+- level1: Java Implementation
+  level2:
+  - Building a minimal example with a Component interface
+  - Implementing Leaf classes with base state and behavior
+  - Implementing Composite classes holding a list of Components
+  - Structuring constructors and validating inputs
+  - Delegating operations to children through polymorphism
+  - Encapsulating child lists and restricting external modification
+  - Managing additions, removals, and ordering using Java Collections
+  - Designing exceptions for invalid structural operations
+  - Writing client code depending strictly on the shared Component contract
+  - Eliminating casts and instanceof checks from shared business flows
+  - Demonstrating adding a new leaf type without modifying client algorithms
+- level1: Java Type Design
+  level2:
+  - Choosing interfaces versus abstract classes based on shared behavior
+  - Evaluating generics for operation results and child element types
+  - Constraining generics so APIs remain clear and ergonomic
+  - Considering sealed interfaces when node variants form a closed set
+  - Evaluating extensibility trade-offs under a closed type hierarchy
+  - Using records containing collections while protecting internal state
+  - Distinguishing unmodifiable list wrappers from deeply immutable trees
+  - Designing IDs, equals, hashCode, and toString without unbounded recursion
+  - Handling nulls and representing not-found search results
+  - Choosing result types that express success, error, or partial outcomes
+- level1: State and Mutability
+  level2:
+  - Distinguishing mutable trees from immutable trees
+  - Freezing hierarchy structure after the construction phase
+  - Controlling permissions to add, remove, or relocate branches
+  - Propagating change notifications from child nodes up to ancestors
+  - Invalidating cached results when structure or node data changes
+  - Comparing in-place mutation against creating persistent structural versions
+  - Using snapshots to maintain a consistent view during traversal
+  - Evaluating locking granularity at tree, subtree, or node level
+  - Handling concurrent reads and writes under the chosen contract
+  - Verifying invariants across sequences of structural mutations
+- level1: Errors and Consistency
+  level2:
+  - Choosing fail-fast versus continue-on-error when a child fails
+  - Aggregating multiple failures together with paths to failing nodes
+  - Distinguishing data errors, structural errors, and business errors
+  - Validating all preconditions before mutating the hierarchy
+  - Preserving consistency when a subtree move fails mid-operation
+  - Designing compensating rollback for reversible structural operations
+  - Evaluating idempotency when retrying subtree operations
+  - Preventing partial results from being treated as full success
+  - Limits of Composite for transactions and external side effects
+  - Logging contextual errors without risking infinite structural recursion
+- level1: Performance
+  level2:
+  - Analyzing operation cost by node count and traversed edge count
+  - Evaluating memory footprint by tree depth and traversal strategy
+  - Recognizing stack overflow risks on deeply nested hierarchies
+  - Avoiding redundant recomputation of identical subtree results
+  - Choosing caching strategies by read-versus-write frequency
+  - Evaluating cache invalidation cost along ancestor chains
+  - Building auxiliary lookup indices when search queries are frequent
+  - Evaluating lazy loading of children and persistence round-trip counts
+  - Weighing parallel execution against ordering, associativity, and thread safety
+  - Benchmarking on deep trees, wide trees, and representative workloads
+- level1: Persistence and Restoration
+  level2:
+  - Representing node types, identifiers, and parent-child relationships
+  - Choosing nested document formats versus adjacency-list row models
+  - Persisting child ordering when sequence order is significant
+  - Preventing infinite serialization loops across bidirectional references
+  - 'Rehydrating trees in two phases: instantiating nodes then wiring edges'
+  - Validating duplicate IDs, missing parents, and cycles on load
+  - Enforcing allowed node types and strict input validation
+  - Distinguishing persistence schemas from in-memory object contracts
+  - Managing schema evolution and default values across versions
+  - Round-trip testing save and load to preserve structure and behavior
+- level1: Combining Design Patterns
+  level2:
+  - Combining Iterator to decouple traversal mechanics from node behavior
+  - Combining Visitor to add multiple operations over a stable node hierarchy
+  - Evaluating the impact of adding new node types when using Visitor
+  - Combining Decorator to attach optional behavior to individual elements
+  - Using Strategy for configurable aggregation or node-processing policies
+  - Using Factory and Builder to govern hierarchy construction
+  - Using Prototype to clone subtrees under explicit copy rules
+  - Evaluating Flyweight when many leaves share immutable intrinsic data
+  - Combining Command for undoable structural edits
+  - Combining Observer to broadcast notifications when nodes change
+  - Selecting pattern combinations driven by real problems and complexity limits
+- level1: Comparison and Selection
+  level2:
+  - Distinguishing Composite from plain collections of homogeneous objects
+  - Distinguishing Composite from generic tree data structures
+  - Distinguishing Composite from Decorator by intent and containment multiplicity
+  - Distinguishing Composite from Facade in how usage is simplified
+  - Distinguishing Composite from Chain of Responsibility in call propagation
+  - Comparing OOP Composite with functional tree-folding functions
+  - Validating the need for uniform treatment before choosing Composite
+  - Recognizing when node types lack a meaningful shared contract
+  - Considering simpler alternatives for shallow, static structures
+- level1: Testing Composite Structures
+  level2:
+  - Contract-testing the shared Component interface across Leaf and Composite
+  - Testing single-leaf cases, empty composites, and multi-level nesting
+  - Testing execution order and bottom-up aggregation order
+  - Testing child insertion, removal, replacement, and branch moves
+  - Testing guards against nulls, self-containment, and indirect cycles
+  - Testing duplicate identifiers and shared-node occurrences
+  - Testing child failures and partial-result error policies
+  - Testing cache invalidation after data or structural edits
+  - Testing read-only accessors and child-list mutation protections
+  - Testing resource usage on deep and wide hierarchies
+  - Using generated tree inputs to verify structural invariants
+  - Testing serialization, restoration, and deep-copy fidelity
+- level1: Refactoring to Composite
+  level2:
+  - Spotting conditional type checks branching between single items and groups
+  - Identifying duplicated processing logic across nesting levels
+  - Establishing characterization tests to lock down current behavior
+  - Extracting a semantically coherent shared Component contract
+  - Moving primitive logic to Leaf and coordination logic to Composite
+  - Replacing type-specific call sites with polymorphic dispatch
+  - Placing child management into the chosen transparency or safety variant
+  - Adding ownership and cycle validation guards
+  - Migrating incrementally while verifying business behavior equivalence
+  - Re-evaluating structural benefits against newly introduced complexity
+- level1: Application Scenarios
+  level2:
+  - Representing primitive shapes and grouped graphics in drawing editors
+  - Propagating coordinate contexts and transforms across shape groups
+  - Modeling UI widgets and nested layout containers
+  - Representing files and directories for size calculation and listing
+  - Evaluating symbolic links and limits of pure tree directory models
+  - Modeling individual products and nested product bundles
+  - Handling quantities, pricing, and discount rules across hierarchy levels
+  - Representing tasks and task groups for progress rollups
+  - Evaluating org charts when employees belong to multiple teams
+  - Representing expression ASTs with operands and operator nodes
+  - Recognizing problems requiring general graphs instead of single-parent trees
+  - Tailoring contracts per domain instead of forcing one generic tree model
+- level1: Common Pitfalls
+  level2:
+  - Assuming every tree structure requires the Composite pattern
+  - Designing bloated Component interfaces with leaf-inapplicable methods
+  - Making Leaf add or remove methods silently do nothing
+  - Repeating instanceof checks inside algorithms meant for polymorphism
+  - Returning mutable internal child lists directly to callers
+  - Permitting cycles or corrupting parent-child links during moves
+  - Double-counting shared nodes without defining occurrence semantics
+  - Assuming aggregation operations are associative when regrouping branches
+  - Using cached values while forgetting invalidation on tree edits
+  - Writing unbounded recursive equals, hashCode, or toString methods
+  - Ignoring partial-failure states when one child fails
+  - Over-engineering simple hierarchies with excessive auxiliary patterns
+- level1: Hands-On Practice
+  level2:
+  - Analyzing a multi-level individual-and-group domain problem
+  - Designing the role diagram and Component contract
+  - Implementing a minimal Java Leaf and Composite example
+  - Building a sample tree with empty groups, nesting, and deterministic order
+  - Implementing aggregation operations and verifying results manually
+  - Comparing transparent and type-safe child-management variants
+  - Adding a new Leaf type and measuring affected code paths
+  - Adding search capabilities or an external traversal helper
+  - Implementing branch moves with ownership and cycle checks
+  - Adding failure policies and testing partial-result handling
+  - Serializing and restoring a tree and verifying structural equivalence
+  - Measuring behavior on deep or wide trees and evaluating improvements
+  - Documenting design trade-offs and limitations of the example
+- level1: Design Process
+  level2:
+  - Identifying part-whole relationships and operations needing uniform handling
+  - Selecting Component, Leaf, and Composite roles grounded in domain semantics
+  - Specifying contracts, empty-group semantics, and aggregation rules
+  - Choosing the API safety/transparency variant and ownership policy
+  - Designing traversal strategies, failure policies, and invariants
+  - Implementing a minimal slice and testing boundary conditions
+  - Evaluating persistence, performance, and concurrency only as needed
+  - Introducing companion patterns strictly for verified requirements

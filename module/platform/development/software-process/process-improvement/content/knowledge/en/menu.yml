@@ -1,0 +1,293 @@
+menu:
+- level1: Overview
+  level2:
+  - What Software Process Improvement (SPI) Is and Why Organizations Need It
+  - Distinguishing Processes, Activities, Practices, Methods, and Tools
+  - Relationship Between Process Quality, Product Quality, and Business Outcomes
+  - How Continuous Improvement, Problem Fixing, and Process Redesign Differ
+  - Distinguishing Process Assessment, Quality Assurance, and Improvement Programs
+  - Improvement Scope at Individual, Team, Project, and Organization Levels
+  - 'Landscape of Approaches: PDCA, PDSA, IDEAL, Lean, Six Sigma, and CMMI'
+  - Foundational Terminology, Prerequisites, and Learning Roadmap
+- level1: Systems Thinking
+  level2:
+  - Viewing a Process as a System of People, Work, Technology, and Policies
+  - Customer and End-User Value as the Starting Point for Improvement
+  - Distinguishing Local Optimization from Whole-System Improvement
+  - Constraints, Capacity Limits, and Bottleneck Shifting
+  - Feedback Loops, Delays, and Unintended Consequences of Process Changes
+  - Distinguishing Individual Errors from System Conditions That Produce Them
+  - Balancing Speed, Quality, Cost, Predictability, and Team Health
+- level1: Initiating Improvement
+  level2:
+  - Identifying Improvement Drivers from Business Needs and Real Pain Points
+  - Writing a Problem Statement with Context, Scope, and Measurable Impact
+  - Identifying Customers, Sponsors, and Affected Stakeholders
+  - Establishing Roles of Process Owners and Improvement Teams
+  - Drafting an Improvement Charter with Objectives, Boundaries, and Success Criteria
+  - Estimating Resources, Budget, and Time Allocation for Improvement
+  - Defining Decision Authority, Coordination Responsibilities, and Escalation Paths
+  - Assessing Change Readiness and Selecting a Feasible Starting Point
+- level1: Current-State Discovery
+  level2:
+  - Distinguishing Documented Processes from How Work Actually Happens
+  - Preparing Discovery Questions and Selecting Representative Participants
+  - Conducting Interviews, Work Observation, and Cross-Functional Discovery Sessions
+  - Gathering Evidence from Work Items, Artifacts, and Change Histories
+  - Combining Qualitative Feedback with Operational Metrics
+  - Uncovering Hidden Work, Rework Loops, and Frequent Exceptions
+  - Triangulating Multiple Sources to Reduce Bias and Spot Contradictions
+  - Documenting Current State, Confidence Levels, and Gaps Requiring Validation
+- level1: Process Mapping
+  level2:
+  - Defining Inputs, Outputs, Start Triggers, and End Criteria
+  - Using SIPOC to Identify Suppliers, Inputs, Process, Outputs, and Customers
+  - Drawing Flowcharts and Swimlane Diagrams for Cross-Team Workflows
+  - Describing Roles, Decisions, Transition Criteria, and Handoff Points
+  - Representing Rework Loops, Exception Handling, and Approval Steps
+  - Choosing Sufficient Detail for Analysis Without Documentation Overhead
+  - Validating Process Maps with Practitioners Before Using Them for Improvement
+- level1: Value Stream
+  level2:
+  - What a Software Value Stream Is and How It Differs from a Single Team's Workflow
+  - Mapping the Value Stream from Demand to User-Delivered Outcome
+  - Distinguishing Touch Time, Wait Time, and Total Lead Time
+  - Measuring Handoff Counts, Rework Rates, and Work in Progress
+  - Identifying Queues, Large Batch Sizes, and Slow Feedback Loops
+  - Analyzing Both Change Delivery Flow and Incident Recovery Flow
+  - Sketching the Future State and Pinpointing Target Bottlenecks
+  - Using Value Stream Maps to Align Priorities Across Teams
+- level1: Goals and Measurement
+  level2:
+  - Translating Business Objectives into Concrete Improvement Goals
+  - Applying Goal-Question-Metric (GQM) to Link Purpose to Data Collection
+  - Distinguishing Outcome Metrics, Activity Metrics, and Leading Indicators
+  - Selecting Balanced Metrics to Track Quality, Speed, and Side Effects
+  - Defining Measurement Units, Start Events, End Events, and Aggregation Rules
+  - Establishing Baselines, Observation Windows, and Comparison Cohorts
+  - Setting Evidence-Based Improvement Targets Instead of Arbitrary Thresholds
+  - Distinguishing Descriptive Measures, Desired Targets, and Control Limits
+  - Planning Data Collection, Analysis, Reporting, and Metric Usage
+- level1: Data Management
+  level2:
+  - Designing a Data Dictionary and Workflow Status Conventions
+  - Selecting Data Sources from Issue Trackers, Repositories, CI/CD, and Operations
+  - Checking for Missing Data, Duplicates, Timestamp Errors, and Broken Links
+  - Stratifying Data by Product, Work Type, Complexity, and Context
+  - Drawing Representative Samples and Identifying Selection Bias
+  - Maintaining Metric Definition History for Consistent Longitudinal Comparisons
+  - Access Controls, Security, and Ethical Limits on People-Related Data
+  - Automating Data Collection While Continuously Verifying Data Quality
+- level1: Software Metrics
+  level2:
+  - Lead Time, Cycle Time, and Work Item Age
+  - Throughput, Work in Progress, and Cumulative Flow Diagrams
+  - Conditions for Applying Little's Law in Workflow Analysis
+  - Measuring Escaped Defects, Rework, and Cost of Poor Quality
+  - Measuring Feedback and Queue Times in Reviews, Testing, and Approvals
+  - 'DORA Metrics: Lead Time for Changes, Deployment Frequency, and Time to Restore'
+  - Change Failure Rate and Failed Deployment Recovery in DORA
+  - Distinguishing Software Delivery Performance from Reliability and Product Value
+  - Combining Operational Data with Developer Experience Feedback via SPACE
+  - Limitations of Lines of Code, Commit Counts, Story Points, and Utilization
+  - Avoiding Individual Comparisons or Team Rankings from Context-Free Metrics
+- level1: Variation Analysis
+  level2:
+  - Why Examining Data Distributions Matters More Than Averages Alone
+  - Using Medians, Percentiles, and Distribution Charts for Lead Time
+  - Run Charts and Observing Trends Over Time
+  - Control Charts and Choosing the Right Type for Your Data
+  - Distinguishing Common-Cause Variation from Special-Cause Variation
+  - Distinguishing a Stable Process from a Process Meeting Requirements
+  - Conditions and Limitations of Process Capability Analysis
+  - Considering Sample Size, Time Dependence, and Conclusion Uncertainty
+  - Avoiding Constant Tampering in Reaction to Random Fluctuations
+- level1: Root Cause Analysis
+  level2:
+  - Distinguishing Symptoms, Impacts, Causes, and Causal Hypotheses
+  - Stratifying Data Before Concluding Where a Problem Resides
+  - Using Pareto Charts to Select Problem Areas for Investigation
+  - Applying 5 Whys and Guarding Against Subjective Conclusions
+  - Using Fishbone Diagrams to Expand Candidate Cause Categories
+  - Building Timelines and Analyzing Contributing Conditions in Incidents
+  - Distinguishing Correlation from Causation
+  - Testing Hypotheses with Comparative Evidence or Controlled Experiments
+  - Translating Analysis Findings into Systemic Interventions
+- level1: Prioritizing Improvements
+  level2:
+  - Building an Improvement Backlog from Problems and Evidence
+  - Evaluating Impact, Urgency, Risk, and Beneficiary Reach
+  - Estimating Effort, Dependencies, Switching Costs, and Confidence
+  - Using Impact-Effort Matrices to Facilitate Decision Discussions
+  - Prioritizing Bottlenecks Over Optimizing Easy-to-Measure or Easy-to-Fix Areas
+  - Distinguishing Early Quick Wins from Long-Term Foundational Changes
+  - Limiting Active Improvement Initiatives and Allocating Improvement Capacity
+  - Creating a Roadmap with Review Milestones, Continue Criteria, and Stop Criteria
+- level1: PDCA and PDSA
+  level2:
+  - The Plan-Do-Check-Act Cycle and the Role of Each Step
+  - The Plan-Do-Study-Act Cycle and Learning from Predictions
+  - Distinguishing Checking Outcomes from Studying Why Outcomes Occurred
+  - Writing Objectives, Hypotheses, and Predictions Before Making Changes
+  - Running Small Cycles with Clear Scope and Observation Windows
+  - Comparing Results to Adopt, Adapt, or Abandon Changes
+  - Connecting Iterative Learning Cycles into Continuous Improvement
+- level1: IDEAL Model
+  level2:
+  - Role of IDEAL in Structuring Software Process Improvement Programs
+  - 'Initiating: Establishing Context, Sponsorship, and Improvement Infrastructure'
+  - 'Diagnosing: Characterizing Current State, Desired State, and Gaps'
+  - 'Establishing: Setting Priorities, Choosing Approaches, and Planning Actions'
+  - 'Acting: Creating Solutions, Piloting, Refining, and Deploying'
+  - 'Learning: Analyzing Results, Capturing Lessons, and Proposing Next Steps'
+  - Aligning Organization-Level IDEAL Cycles with Team-Level Experiments
+- level1: Lean and Kaizen
+  level2:
+  - 'Lean Thinking: Defining Value and Eliminating Waste in Software Work'
+  - Identifying Waiting, Handoffs, Unfinished Work, and Overprocessing
+  - Reducing Batch Sizes and Shortening Feedback Loops
+  - Organizing Pull-Based Workflows and Limiting Work in Progress
+  - How Daily Kaizen and Focused Improvement Events Differ
+  - Observing Work Where It Happens and Respecting Practitioner Knowledge
+  - Using A3 Thinking to Present Problems, Analysis, and Countermeasures
+  - Standardizing Current Practices as a Baseline for Further Learning
+  - Adapting Lean Thinking for Knowledge Work and Software Uncertainty
+- level1: Six Sigma
+  level2:
+  - Goals of Reducing Process Variation and Defect Rates
+  - Selecting Problems Suited for DMAIC Rather Than Universal Application
+  - 'Define: Clarifying the Problem, Customer Needs, and Project Scope'
+  - 'Measure: Validating Measurements and Establishing a Reliable Baseline'
+  - 'Analyze: Identifying and Verifying Drivers of Defects or Delays'
+  - 'Improve: Comparing Options and Validating Solutions'
+  - 'Control: Sustaining Gains with Monitoring and Response Plans'
+  - Limitations of Transferring Manufacturing Statistical Assumptions to Software
+- level1: CMMI
+  level2:
+  - How CMMI Models Organizational Capability and Performance Improvement
+  - Relationship Between Business Objectives, Practices, and Execution Evidence
+  - Distinguishing Practice Area Capability Levels from Organizational Maturity Levels
+  - Progressing from Initial Practices to Managed and Defined Processes
+  - Role of Quantitative Management and Optimization at High Maturity Levels
+  - Selecting Practice Areas Aligned with Problems and Desired Outcomes
+  - Tailoring Standard Processes to Project Characteristics
+  - CMMI Appraisals, Scope of Findings, and Limits of Attained Levels
+  - Avoiding Equating Maturity Levels with Quality Across Every Product
+  - Checking Model Versions and Terminology Before Applying Legacy Material
+- level1: Capability Assessment
+  level2:
+  - Purpose of Process Assessment and Using Findings for Improvement
+  - Distinguishing Reference Models, Assessment Models, and Measurement Frameworks
+  - Overview of ISO/IEC 330xx and Its Relationship to Earlier ISO/IEC 15504
+  - Distinguishing Individual Process Capability from Organizational Maturity
+  - Defining Assessment Scope, Context, Target Processes, and Project Samples
+  - Collecting Objective Evidence from Artifacts, Interviews, and Observation
+  - Corroborating Evidence, Recording Strengths, and Validating Gaps
+  - Distinguishing Internal Assessments, Independent Appraisals, and Compliance Audits
+  - Using Capability Profiles to Prioritize Improvement Rather Than Chasing Scores
+- level1: Designing Improvements
+  level2:
+  - Translating Verified Root Causes into Concrete Change Objectives
+  - Generating Multiple Solution Options Before Selecting One
+  - Distinguishing Changes to Policies, Collaboration, Skills, and Tooling
+  - Designing Target Processes with Clear Inputs, Outputs, and Accountabilities
+  - Assessing Dependencies and Impacts on Upstream and Downstream Steps
+  - Anticipating Risks, Side Effects, and Preventive Safeguards
+  - Estimating Benefits, Total Cost of Ownership, and Opportunity Costs
+  - Defining Solution Validation Methods and Rollback Plans
+- level1: Piloting Improvements
+  level2:
+  - Formulating Testable Hypotheses and Mechanisms of Change
+  - Selecting Pilot Teams and Checking Representativeness
+  - Establishing Baselines, Trial Durations, and Guardrail Metrics
+  - Choosing Before-After, Cross-Team, or Phased Rollout Comparisons
+  - Controlling for Concurrent Changes, Seasonality, and Work-Type Differences
+  - Collecting Both Quantitative Outcomes and Participant Experience
+  - Distinguishing Lack of Effect from Insufficient Evidence
+  - Deciding to Continue, Adjust, Stop, or Scale Based on Agreed Criteria
+  - Documenting Failed Experiments as Reusable Organizational Knowledge
+- level1: Change Management
+  level2:
+  - Identifying Impacted Groups and Each Group's Interests or Concerns
+  - Securing Leadership Sponsorship Backed by Resource Commitments
+  - Co-Designing New Ways of Working with Direct Practitioners
+  - Communicating Rationale, Expectations, and Pilot Boundaries
+  - Providing Training, On-the-Job Coaching, and Transition Support
+  - Addressing Resistance by Understanding Root Concerns Instead of Mandating
+  - Fostering Psychological Safety to Report Issues and Honest Feedback
+  - Aligning Incentives so They Do Not Undermine Improvement Goals
+  - Monitoring Actual Adoption and Watchfulness for Change Fatigue
+- level1: Process Standardization
+  level2:
+  - Selecting What to Standardize After a Solution Is Validated
+  - Distinguishing Mandatory Policies, Reference Processes, and Practical Guides
+  - Designing Lightweight Documentation with Roles, Entry, and Exit Criteria
+  - Building Process Asset Libraries with Templates, Examples, Checklists, and Guides
+  - Defining Shared Organizational Core vs. Context-Tailorable Parts
+  - Managing Process Versioning, Approvals, and Change Notifications
+  - Reviewing Exceptions, Updating Practices, and Retiring Obsolete Procedures
+  - Keeping Alignment Between Documentation, Actual Work, and Execution Evidence
+- level1: Tools and Automation
+  level2:
+  - Selecting Tools Based on Target Problems and Measurability
+  - Integrating Data Across Issue Tracking, Code Repositories, Testing, and Deployment
+  - Using Dashboards to Support Decisions Rather Than Merely Reporting Numbers
+  - Automating Repetitive Steps After Validating That the Step Adds Value
+  - Process Mining from Event Logs and Required Data Conditions
+  - Managing Processes as Code or Version-Controlled Configuration Where Suitable
+  - Evaluating Operating Costs, Integration Effort, and Tool Lock-In Risks
+  - Preserving Human Review and Exception Handling When Automating
+- level1: Software Contexts
+  level2:
+  - Improvement in Agile Teams via Retrospectives, Experiments, and Tracked Actions
+  - Improving DevOps Flow from Code Change to Deployment and Recovery
+  - Shortening Requirements Clarification and Acceptance Feedback Loops
+  - Improving Code Review, Testing, and Defect Handling at Real Bottlenecks
+  - Improving Maintenance, Support, and Post-Incident Learning Loops
+  - Adapting Approaches for Small Teams, Legacy Systems, and Multi-Team Orgs
+  - Coordinating with Vendors and Improving External Handoff Points
+  - 'Personal Software Process (PSP) and Team Software Process (TSP): Roles and Limits'
+  - Combining Governance Needs with Agile Ways of Working Without Ceremonial Overhead
+- level1: Evaluating Effectiveness
+  level2:
+  - Distinguishing Completing Improvement Activities from Achieving Intended Outcomes
+  - Comparing Outcomes Against Baselines and Predefined Success Criteria
+  - Assessing Practical Improvement Magnitude Alongside Metric Uncertainty
+  - Checking Side Effects on Quality, Reliability, and Team Sustainability
+  - Evaluating Adoption Depth of New Practices and Sustainability of Gains
+  - Estimating Net Benefit, Payback Period, and Limits of Monetization
+  - Separating Improvement Effects from External Factors When Evidence Permits
+  - Reporting Results, Conclusion Limits, and Next Improvement Cycle Decisions
+- level1: Sustaining and Scaling
+  level2:
+  - Handing Over Sustainment Responsibility from Improvement Team to Process Owner
+  - Establishing Monitoring Plans, Trigger Thresholds, and Regression Responses
+  - Maintaining Regular Review Cadences and an Opportunity Backlog
+  - Recording Lessons, Assumptions, and Decisions to Avoid Repeating Mistakes
+  - Building Communities of Practice and Peer Support Across Teams
+  - Verifying Applicability Conditions Before Scaling Pilot Results
+  - Rolling Out in Waves While Tracking Contextual Differences Across Units
+  - Balancing Organizational Standards with Team-Level Tailoring Authority
+  - Reviewing the Overall Program and Sunsetting Initiatives No Longer Adding Value
+  - Cultivating a Learning Culture and Continuous Improvement Capability
+- level1: Common Mistakes
+  level2:
+  - Choosing a Tool or Framework Before Defining the Problem
+  - Making Batch Changes Simultaneously so Cause and Effect Cannot Be Isolated
+  - Chasing Maturity Levels or Certifications Instead of Business Outcomes
+  - Turning Metrics into Reward-or-Punishment Targets That Incentivize Gaming
+  - Comparing Teams in Different Contexts as If They Share One Process
+  - Blaming Individuals While Ignoring Systemic Conditions
+  - Over-Standardizing or Automating a Step That Should Not Exist
+  - Ending Improvement Right After a Pilot Without Verifying Sustainment
+- level1: Practice
+  level2:
+  - Discovering a Software Development Process and Documenting Current State
+  - Mapping a Value Stream to Expose Wait Times and Rework
+  - Defining GQM Objectives, a Metric Dictionary, and a Baseline Dataset
+  - Analyzing Variation, Stratifying Data, and Verifying Causes of Delay
+  - Prioritizing an Improvement Backlog with Impact and Cost Evidence
+  - Designing an Experiment to Reduce Review Time or Post-Release Defects
+  - Structuring an IDEAL Program with Roles, Review Gates, and Learning Plans
+  - Evaluating a Process Capability Profile Without Equating It to Certification
+  - Writing a Before-After Report, Rollout Decision, and Sustainment Plan

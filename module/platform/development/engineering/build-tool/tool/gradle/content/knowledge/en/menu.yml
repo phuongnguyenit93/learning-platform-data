@@ -1,0 +1,439 @@
+menu:
+- level1: Gradle Overview
+  level2:
+  - What Gradle is and which build automation problems it solves
+  - Role of Gradle across compilation, testing, packaging, and release pipelines
+  - Project, Task, Plugin, and Dependency models and their relationships
+  - Declarative builds, task graphs, and programmatic extensibility
+  - Distinguishing build tools, compilers, dependency managers, and CI servers
+  - Comparing Gradle, Maven, and Ant build approaches
+  - 'Groovy DSL and Kotlin DSL: how to choose and read documentation'
+  - Learning path from single-project builds to multi-project builds
+- level1: Installation and Wrapper
+  level2:
+  - Gradle runtime prerequisites and distinguishing the build JDK from target JDKs
+  - Installing Gradle manually, via package managers, and through IDEs
+  - Checking Gradle version, JVM, and execution environment
+  - 'Gradle Wrapper: roles of gradlew, gradlew.bat, and gradle-wrapper'
+  - Generating and running the Wrapper consistently on Windows, Linux, and macOS
+  - Configuring distribution type and version in gradle-wrapper.properties
+  - Verifying distribution checksums and Wrapper integrity
+  - Upgrading the Wrapper and handling permissions, paths, and proxies
+- level1: Project Structure
+  level2:
+  - Bootstrapping projects with gradle init and choosing the right template
+  - Roles of settings.gradle, build.gradle, and their .kts variants
+  - Distinguishing gradle.properties, local.properties, and custom config files
+  - Layout of src/main, src/test, resources, and the build directory
+  - Root project, subprojects, filesystem directories, and Gradle project paths
+  - Roles of .gradle, Gradle User Home, and caches
+  - Choosing files to track in Git vs. build outputs to ignore
+  - Reading an existing Gradle project in configuration evaluation order
+- level1: Command-Line Usage
+  level2:
+  - Wrapper invocation syntax and running single or multiple tasks
+  - Inspecting help, tasks, projects, properties, and full task paths
+  - Targeting tasks by project path to avoid name collisions
+  - Standard clean, check, build, and assemble lifecycle tasks across plugins
+  - Passing project properties (-P) and JVM system properties (-D)
+  - Adjusting logging levels, stacktraces, warning modes, and console output
+  - Inspecting execution plans with --dry-run and excluding tasks with -x
+  - Using --offline, --refresh-dependencies, and --rerun-tasks appropriately
+  - Controlling working directory, Gradle User Home, and daemon execution flags
+- level1: Build Lifecycle
+  level2:
+  - Initialization, configuration, and execution phases
+  - Roles of Settings, Project, and Gradle objects across lifecycle phases
+  - Distinguishing task configuration code from task execution actions
+  - How Gradle determines which projects participate in a build
+  - The task graph and when execution order is resolved
+  - Lifecycle hooks and limits on mutating configuration during callbacks
+  - Configuration-time side effects and how to eliminate them
+  - Tracing a build command end to end across the entire lifecycle
+- level1: Groovy DSL
+  level2:
+  - Essential Groovy syntax for reading and writing build scripts
+  - Closures, delegates, and how Gradle configuration blocks work
+  - Strings, interpolation, collections, maps, and named arguments
+  - Variables, methods, scoping, and implicit return values
+  - Property access, method invocation, and Groovy shorthand syntax
+  - Configuring extensions and named domain objects in Groovy DSL
+  - Extra properties, script plugins, and limits of dynamic configuration
+  - Common errors from property names, types, and configuration timing
+- level1: Kotlin DSL
+  level2:
+  - Essential Kotlin syntax for .gradle.kts build scripts
+  - Lambdas with receivers and reading strongly typed configuration blocks
+  - Type-safe accessors and when they are generated
+  - Accessing tasks, extensions, and containers via typed APIs
+  - Strings, interpolation, collections, and nullable values in build scripts
+  - Configuring external plugins and extensions without generated accessors
+  - Distinguishing plugins, buildscript, and script body scopes
+  - Migrating build scripts from Groovy DSL to Kotlin DSL
+- level1: Properties and Environment
+  level2:
+  - Project properties, system properties, and environment variables
+  - Setting properties at project, user, and command-line levels
+  - Precedence rules and handling property name collisions
+  - Reading values safely via providers.gradleProperty and providers.environmentVariable
+  - Type conversion, default values, and validating required configuration
+  - Configuring the Gradle JVM vs. forked task JVMs
+  - Managing secrets without committing them to source control or logs
+  - Isolating environment configuration and avoiding implicit local-machine assumptions
+- level1: Providers and Lazy Configuration
+  level2:
+  - Why lazy configuration matters for scalable builds
+  - Provider, Property, and deferred value computation
+  - RegularFileProperty, DirectoryProperty, and collection properties
+  - Distinguishing set, convention, and derived values
+  - Transforming values with map, flatMap, and combining Providers
+  - Wiring task outputs to downstream task inputs to infer dependencies
+  - When get, finalizeValue, and disallowChanges apply
+  - Avoiding eager Provider reads and spotting configuration-time side effects
+- level1: Tasks and Task Graph
+  level2:
+  - Actionable tasks vs. lifecycle tasks for grouping work
+  - Registering tasks with tasks.register and referencing with tasks.named
+  - TaskProvider and differences among registration, configuration, and instantiation
+  - Adding actions with doFirst, doLast, and controlling execution order
+  - dependsOn, mustRunAfter, shouldRunAfter, and finalizedBy
+  - Implicit task dependencies via inputs, outputs, and Providers
+  - onlyIf, enabled, skip conditions, and task failure handling
+  - 'Task outcomes: SUCCESS, UP-TO-DATE, FROM-CACHE, NO-SOURCE, and SKIPPED'
+  - Detecting dependency cycles and diagnosing unexpected task execution
+- level1: Custom Tasks
+  level2:
+  - When to use built-in tasks vs. creating a custom task type
+  - Authoring a DefaultTask subclass with @TaskAction
+  - Declaring inputs with @Input, @InputFile, @InputFiles, and @InputDirectory
+  - Declaring outputs with @OutputFile, @OutputFiles, and @OutputDirectory
+  - Distinguishing @Internal, @Optional, and tracked task properties
+  - Path and content normalization and their impact on cacheability
+  - Service injection with ExecOperations and FileSystemOperations
+  - Processing file deltas with InputChanges for incremental tasks
+  - Worker API, isolation modes, and parallelizable units of work
+  - Shared Build Services, resource lifecycles, and concurrency limits
+- level1: Files and Resources
+  level2:
+  - File, Directory, FileCollection, and FileTree in Gradle
+  - Resolving relative paths via Project and layout APIs
+  - Selecting files with include, exclude, and Ant-style patterns
+  - Copying with Copy, mirroring with Sync, and removing with Delete
+  - Using CopySpec to reuse file layout rules
+  - Resource filtering, token replacement, and binary file pitfalls
+  - Duplicate file strategies, permissions, and preserving directory structure
+  - Creating archives, reading archives, and consuming artifacts from other tasks
+  - Avoiding absolute paths, side effects, and overlapping task outputs
+- level1: Dependency Model
+  level2:
+  - External dependencies, project dependencies, and file dependencies
+  - 'Coordinates: group, name, version, classifier, and extension'
+  - Direct dependencies, transitive dependencies, constraints, and artifacts
+  - Declarable, resolvable, and consumable configurations
+  - extendsFrom relationships and dependency inheritance scopes
+  - Compile, runtime, test, and annotation processor classpaths
+  - Distinguishing application, plugin, and buildscript dependencies
+  - Inspecting the dependency graph before changing configuration
+- level1: Repositories
+  level2:
+  - Plugin repositories vs. dependency repositories
+  - Configuring repositories and pluginManagement.repositories
+  - Centralizing repositories via dependencyResolutionManagement
+  - Roles of Maven Central, Google Maven, internal repositories, and mavenLocal
+  - Repository ordering and its impact on resolution outcomes
+  - Filtering repository contents with content filters and exclusiveContent
+  - Authenticating private repositories using externalized credentials
+  - Configuring proxies, TLS, and diagnosing repository connection failures
+  - Risks of flatDir, local file repositories, and metadata-less dependencies
+- level1: Declaring Dependencies
+  level2:
+  - Declaring dependencies with coordinate strings vs. structured notation
+  - implementation, api, and Java library API boundaries
+  - compileOnly, runtimeOnly, and compileOnlyApi by plugin
+  - testImplementation, testRuntimeOnly, and test suite dependencies
+  - annotationProcessor and testAnnotationProcessor
+  - Project-to-project dependencies and controlling exposed APIs
+  - Local dependencies with files and fileTree and their metadata limits
+  - Excluding transitive dependencies without breaking required libraries
+  - Choosing fixed versions, dynamic versions, snapshots, and changing modules
+- level1: Dependency Resolution
+  level2:
+  - Resolution pipeline from declarations to components, variants, and artifacts
+  - Version conflicts and default highest-version selection
+  - Inspecting graphs with dependencies and dependencyInsight
+  - 'Dependency constraints and rich versions: strictly, prefer, and reject'
+  - Dependency substitution and component selection rules
+  - ResolutionStrategy, force, and their blast radius
+  - Component metadata rules to patch missing or broken metadata
+  - BOMs, version alignment, and detecting incompatible library combinations
+  - Metadata caching, changing modules, --offline, and --refresh-dependencies
+  - Diagnosing missing dependencies, wrong versions, and missing artifacts
+- level1: Variants and Capabilities
+  level2:
+  - What variants are and why a component publishes multiple variants
+  - Consumable configurations vs. resolvable configurations
+  - Attributes, schemas, and producer-consumer matching rules
+  - Distinguishing apiElements, runtimeElements, and Java variants
+  - Capabilities and resolving conflicts between competing implementations
+  - Feature variants and publishing optional capabilities
+  - Reading outgoingVariants and resolvableConfigurations reports
+  - Artifact transforms and their role during dependency consumption
+  - Diagnosing no-matching-variant and ambiguous-variant errors
+- level1: Version Catalogs and Platforms
+  level2:
+  - How version catalogs centralize coordinate naming and versions
+  - 'Structure of libs.versions.toml: versions, libraries, bundles, and plugins'
+  - Using catalog aliases in dependencies and plugins blocks
+  - Sharing version catalogs across projects and builds
+  - 'Catalog limits: suggested versions vs. enforced resolution outcomes'
+  - Java Platform plugin and declaring dependency constraints
+  - Consuming BOMs with platform and enforcedPlatform
+  - Distinguishing catalogs, platforms, dependency locking, and convention plugins
+  - Designing a versioning strategy for multi-module systems
+- level1: Locking and Verification
+  level2:
+  - Reproducible builds and external sources of non-determinism
+  - Dependency locking and choosing which configurations to lock
+  - Generating, updating, and validating dependency lockfiles
+  - Managing lockfiles in Git and reviewing intentional dependency changes
+  - Dependency verification with checksums and cryptographic signatures
+  - Role of verification-metadata.xml and trusting artifacts
+  - Resolving verification failures without disabling global checks
+  - Distinguishing version locking, artifact verification, and Wrapper checksums
+  - Verifying reproducibility across clean environments and isolated builds
+- level1: Using Plugins
+  level2:
+  - How plugins contribute tasks, extensions, configurations, and conventions
+  - Core plugins, community plugins, and custom in-house plugins
+  - Plugins DSL, plugin IDs, versions, and apply false
+  - Plugin management, plugin markers, and plugin resolution repositories
+  - Distinguishing plugins blocks, apply plugin, and buildscript classpaths
+  - Configuring plugin-provided extensions
+  - Plugin interactions and when to use withPlugin
+  - Managing plugins centrally via settings and version catalogs
+  - Diagnosing missing plugins, classpath conflicts, and version mismatches
+- level1: Java Projects
+  level2:
+  - The Java plugin and standard Java project task graph
+  - SourceSets, source directories, resources, and classpaths
+  - Java Library plugin and the api vs. implementation boundary
+  - Application plugin, mainClass, and running apps via run
+  - Configuring compiler arguments, encoding, and javac flags
+  - Javadoc, sources JARs, and accompanying library documentation
+  - Adding custom source sets and wiring check and packaging tasks
+  - Java Module System (JPMS) configuration considerations in builds
+  - Comparing IDE builds against Gradle Wrapper builds
+- level1: JDKs and Toolchains
+  level2:
+  - Distinguishing the Gradle daemon JVM, Java compiler, and test JVM
+  - Java Toolchains and selecting languageVersion
+  - Choosing vendors, JDK auto-detection, and configuring discovery paths
+  - Toolchain resolvers and automatic JDK provisioning
+  - sourceCompatibility, targetCompatibility, and javac --release
+  - Configuring distinct toolchains for JavaCompile, Test, and JavaExec
+  - Inspecting active toolchains via javaToolchains and build logs
+  - Diagnosing UnsupportedClassVersionError and incompatible Gradle/JDK pairs
+- level1: Compilation and Resources
+  level2:
+  - Task flow across compileJava, processResources, classes, and testClasses
+  - Incremental compilation, compile avoidance, and ABI change boundaries
+  - Annotation processing and declaring processors in the right configuration
+  - Code generation and wiring generator outputs into source sets
+  - Configuring task dependencies for generated code and resources
+  - Filtering properties in resources without leaking secrets
+  - Configuring JavaExec, Exec, and external CLI tools
+  - Troubleshooting encoding issues, paths, duplicate resources, and unstable codegen
+- level1: Testing
+  level2:
+  - The Test task and its relationship with test, check, and build
+  - Configuring JUnit Platform and test engines
+  - Filtering tests by class, method, tag, and suite
+  - Custom test source sets vs. the JVM Test Suite plugin
+  - Creating integration tests and wiring them intentionally into the lifecycle
+  - Managing dependencies between integration tests and external test infrastructure
+  - Configuring heap size, JVM args, system properties, and test logging
+  - Forking test processes, maxParallelForks, and shared resources
+  - HTML/XML test reports, aggregation, and archiving CI artifacts
+  - Handling flaky tests, controlled retries, and root-cause diagnosis
+  - Distinguishing test task cache hits from newly executed tests
+- level1: Code Quality
+  level2:
+  - Role of quality gates and wiring static checks into check
+  - Configuring Checkstyle for Java code conventions
+  - Configuring PMD and SpotBugs via their Gradle plugins
+  - Automated formatting and separating check tasks from formatting tasks
+  - 'JaCoCo: collecting coverage data, generating reports, and enforcing thresholds'
+  - Aggregating multi-module coverage and understanding percentage limits
+  - Scanning dependencies for vulnerabilities with dedicated tools or plugins
+  - Managing shared rule configs, baselines, and documented suppressions
+- level1: Packaging
+  level2:
+  - Jar, Zip, and Tar tasks and distinguishing classes from distributable artifacts
+  - Configuring archive name, version, classifier, and contents
+  - Manifest entries, Main-Class, and executable JARs
+  - Thin JARs vs. fat JARs and dependency bundling trade-offs
+  - Merging service descriptors, duplicate resources, and fat JAR limitations
+  - Application distributions, start scripts, installDist, and distZip
+  - Creating reproducible archives with deterministic entry order and timestamps
+  - Inspecting generated artifacts before release
+  - Connecting container image packaging via scoped tasks or plugins
+- level1: Publishing Artifacts
+  level2:
+  - Maven Publish plugin and publication, component, and repository models
+  - Publishing Java libraries alongside sources and Javadoc JARs
+  - Configuring group, artifactId, version, and POM metadata
+  - Gradle Module Metadata and publishing rich variant information
+  - publishToMavenLocal vs. publishing to remote repositories
+  - Separating snapshot and release repositories and credentials
+  - Signing artifacts with the Signing plugin and externalized keys
+  - Validating metadata and verifying published artifacts with a consumer project
+  - Versioning, changelogs, tagging, and traceable release workflows
+- level1: Multi-Project Builds
+  level2:
+  - When to split modules and how to define dependency boundaries
+  - Declaring include statements and mapping projectDir in settings
+  - Project paths and invoking tasks globally or per module
+  - Project dependencies vs. manual artifact file paths
+  - Sharing configuration via allprojects and subprojects and their pitfalls
+  - Replacing cross-project configuration with convention plugins
+  - Exchanging artifacts safely via configurations and variants
+  - Avoiding afterEvaluate, implicit ordering, and internal cross-project coupling
+  - Designing module graphs for independent building and testing
+  - Aggregating reports and artifacts while preserving module boundaries
+- level1: Composite Builds
+  level2:
+  - Multi-project builds vs. composite builds
+  - includeBuild in settings and included builds
+  - Automatic dependency substitution and when explicit mappings are needed
+  - Developing against local library sources instead of published artifacts
+  - Referencing tasks across included builds
+  - Plugin development builds and includeBuild inside pluginManagement
+  - Isolated settings, properties, catalogs, and repositories across builds
+  - Avoiding include cycles, coordinate collisions, and task scope confusion
+  - Verifying consumers work against both source builds and published artifacts
+- level1: Shared Build Logic
+  level2:
+  - Spotting duplicated build logic and choosing the right reuse level
+  - Script plugins and their limits on typing, classpaths, and testing
+  - 'buildSrc: structure, dependencies, and build invalidation impact'
+  - Included build-logic builds for internal convention plugins
+  - Precompiled script plugins in Groovy DSL or Kotlin DSL
+  - Convention plugins for Java, testing, code quality, and publishing
+  - Isolating build-logic dependencies from application dependencies
+  - Designing extensions so modules declare intent rather than mechanics
+  - Comparing buildSrc, build-logic, and externally published plugins
+- level1: Plugin Development
+  level2:
+  - Plugin project structure and the Java Gradle Plugin Development plugin
+  - Plugin<Project>, Plugin<Settings>, and plugin application targets
+  - Declaring plugin IDs, implementationClass, and plugin metadata
+  - Designing typed extensions with managed properties
+  - Registering tasks lazily and wiring extensions to task inputs
+  - Coordinating with other plugins via pluginManager.withPlugin
+  - Separating policy, mechanics, build services, and task side effects
+  - Clear configuration error messages and backward-compatible APIs
+  - Unit testing plugin logic and functional testing with Gradle TestKit
+  - Setting up test fixtures, testing across Gradle versions, and asserting outcomes
+  - Publishing plugins internally or to the Gradle Plugin Portal
+- level1: Incremental Builds
+  level2:
+  - Up-to-date checks and the task input/output model
+  - Distinguishing skipped UP-TO-DATE tasks from build cache hits
+  - Impact of file contents, paths, and properties on task state
+  - Overlapping outputs, untracked actions, and broken incrementality
+  - Input normalization and PathSensitivity
+  - Making tasks cacheable with @CacheableTask
+  - Full task re-execution vs. incremental input processing
+  - Verifying incremental behavior with repeated builds and controlled input edits
+- level1: Caching Layers
+  level2:
+  - Distinguishing the dependency cache, build cache, and configuration cache
+  - Configuring local and remote build caches
+  - Cache keys, cross-machine portability, and deterministic outputs
+  - Enabling the configuration cache and reading incompatibility reports
+  - Avoiding Project access, global state, and untracked data at execution time
+  - Using Provider, ValueSource, and BuildService properly
+  - Managing credentials, sensitive data, and remote cache write permissions
+  - Diagnosing cache misses, poisoned caches, and scoped cache opt-outs
+  - Cache retention policies vs. deleting the build directory
+- level1: Build Performance
+  level2:
+  - Measuring baselines and breaking down startup, configuration, and execution times
+  - Gradle Daemon, JVM reuse, and memory tuning
+  - Configuration avoidance and eliminating unnecessary eager work
+  - Parallel task execution, worker limits, and resource contention
+  - Measuring impacts of test forks, compilers, I/O, and dependency resolution
+  - Using --profile and Build Scans with awareness of shared build data
+  - Identifying bottlenecks in build logic, script compilation, and buildSrc
+  - Optimizing pipelines around affected modules and real dependencies
+  - Evaluating Isolated Projects based on target Gradle version support
+  - Benchmarking across multiple runs without trading correctness for speed
+- level1: CI/CD Integration
+  level2:
+  - Using consistent Wrapper, JDK, and toolchain setups on CI runners
+  - Designing verification, testing, packaging, and release stages
+  - Caching Gradle User Home with appropriate keys, scopes, and permissions
+  - Distinguishing speedup caches from build artifacts to archive or release
+  - Building Gradle workflows on GitHub Actions
+  - Integrating Gradle into GitLab CI or Jenkins with the same principles
+  - Running intentional OS, JDK, or Gradle version test matrices
+  - Archiving test reports, coverage, logs, and artifacts for diagnostics
+  - Restricting secrets and release credentials to trusted branches and events
+  - Verifying artifacts built in clean environments before deployment
+- level1: Build Security
+  level2:
+  - Recognizing build scripts and plugins as executable code on build machines
+  - Trust boundaries for pull requests, plugins, and external repositories
+  - Preventing dependency confusion with repository policies and content filters
+  - Combining Wrapper checksums, dependency verification, and locking
+  - Keeping tokens, passwords, and signing keys out of Git and artifacts
+  - Minimizing sensitive data in logs, test reports, and Build Scans
+  - Restricting remote cache write access and untrusted build outputs
+  - Auditing init scripts, Gradle User Home, and machine-wide configurations
+  - Separating CI environments for untrusted PR verification vs. releases
+- level1: IDE Integration and Diagnostics
+  level2:
+  - Importing Gradle projects into IntelliJ IDEA, Eclipse, or VS Code
+  - Selecting the Gradle JVM and delegating build/test execution in IDEs
+  - Gradle sync and dependency resolution vs. task execution
+  - Reading stacktraces down to the root cause instead of summary errors
+  - Diagnosing plugin, repository, dependency, and toolchain errors layer by layer
+  - Debugging differences among IDE, terminal, and CI builds
+  - Resolving file locks, daemon issues, long paths, and permission errors
+  - Debugging build logic and custom plugins from an IDE
+  - Capturing minimal reproductions and targeted logs for bug reports
+  - Avoiding clean or wiping caches as a reflexive troubleshooting habit
+- level1: Upgrades and Migrations
+  level2:
+  - Inventorying current Gradle, JDK, plugin, and build API versions
+  - Reading compatibility matrices, release notes, and upgrade guides
+  - Identifying deprecations prior to upgrading
+  - Upgrading incrementally across Wrapper, plugins, and build logic
+  - Migrating from eager configuration APIs to lazy configuration
+  - Migrating Ant or Maven builds to Gradle with verification
+  - Preserving dependency resolution, testing, and packaging behavior during migration
+  - Comparing artifacts, metadata, and consumer behavior before and after
+  - Planning rollbacks and managing lockfile and verification metadata updates
+- level1: Gradle Ecosystem
+  level2:
+  - Integrating Kotlin JVM and mixing Java and Kotlin in one project
+  - Scala, Groovy, and how language plugins extend the build model
+  - 'Spring Boot plugin: bootRun, bootJar, and boundaries with the Java plugin'
+  - Managing dependency versions in Spring Boot projects
+  - 'Android Gradle Plugin: modules, build types, product flavors, and variants'
+  - 'Kotlin Multiplatform: targets, source sets, and plugin responsibilities'
+  - Native C++ or Swift builds and toolchain environment requirements
+  - Integrating frontend tools via tasks or plugins with declared inputs and outputs
+  - Distinguishing core Gradle APIs from ecosystem-specific plugin capabilities
+- level1: Capstone Labs
+  level2:
+  - Building a Java application from gradle init to run, test, and distribution
+  - Designing a Java library with clean API boundaries and trial publishing
+  - Organizing a multi-module system with convention plugins
+  - Developing an internal plugin with an extension, custom task, and TestKit suite
+  - Creating a code-generation task supporting up-to-date checks and build caching
+  - Reproducing and resolving dependency, variant, and toolchain conflicts
+  - Setting up integration tests, quality gates, and CI reporting
+  - Executing a Gradle upgrade with verified before-and-after behavior
+  - Verifying reproducible builds, clean-room artifacts, and secret hygiene
+  - 'Build review checklist: correctness, maintainability, performance, and security'

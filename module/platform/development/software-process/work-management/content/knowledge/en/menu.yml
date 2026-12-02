@@ -1,0 +1,355 @@
+menu:
+- level1: Orientation
+  level2:
+  - What software work management is and what problems it solves
+  - Distinguishing work, work items, deliverables, and outcomes
+  - Relationship among work management, project management, and product management
+  - Cycle from demand intake to completion and feedback
+  - 'Foundational concepts: scope, resources, deadlines, risks, and dependencies'
+  - 'Characteristics of software work: uncertainty, knowledge work, and change'
+  - Distinguishing a work plan from a software development lifecycle process
+  - Choosing management approaches by work type and organizational context
+  - Learning progression from personal task management to multi-team coordination
+- level1: Goals and Scope
+  level2:
+  - Translating business goals into verifiable work outcomes
+  - Distinguishing desired outcomes from raw completed task counts
+  - Defining scope, boundaries, and explicit out-of-scope items
+  - Identifying stakeholders, end users, and handoff recipients
+  - Identifying assumptions, constraints, and success criteria
+  - Balancing scope, time, cost, quality, and risk
+  - Linking goals to deliverables and work items
+  - Defining how outcomes are verified and how goal changes are handled
+- level1: Roles and Responsibilities
+  level2:
+  - Distinguishing requesters, decision-makers, implementers, and sign-off owners
+  - Clarifying responsibilities among product management, project management, and engineering teams
+  - Assigning a single primary owner for each work item
+  - Building a RACI matrix and its practical limits
+  - Delegating decision authority to reduce approval wait times
+  - Team self-organization and clear accountability
+  - Defining coordination touchpoints with operations, security, and support teams
+  - Resolving overlapping ownership, dropped tasks, and owner handoffs
+- level1: Work Intake
+  level2:
+  - Designing a unified intake channel and avoiding ad-hoc side requests
+  - Classifying features, bugs, maintenance, support, research, and operational work
+  - Capturing context, purpose, requester, and needed-by dates
+  - Distinguishing severity, urgency, and priority
+  - Screening out duplicate, underspecified, or out-of-scope requests
+  - Initial triage of value, effort, risk, and dependencies
+  - Defining intake policies for accepting, rejecting, deferring, and routing requests
+  - Setting rules for urgent work and unplanned interruptions
+  - Tracking requests from submission through triage decision
+- level1: Work Items
+  level2:
+  - 'Choosing the right item type: initiative, epic, story, task, bug, and spike'
+  - Distinguishing work hierarchy from dependency links
+  - Writing clear action-oriented or outcome-oriented titles
+  - Describing context, inputs, outputs, and execution boundaries
+  - Defining verifiable acceptance criteria
+  - Adding owner, priority, due dates, and source links
+  - Managing status, change history, and linked decisions
+  - Designing work-item templates by work type
+  - Spotting work items that are too large, too vague, or overly fragmented
+  - Managing uncertain solutions via time-boxed spikes
+- level1: Work Breakdown
+  level2:
+  - Breaking down by deliverable using a Work Breakdown Structure (WBS)
+  - Distinguishing breakdowns by feature, technical component, and phase
+  - Vertical slicing to produce usable or verifiable increments
+  - Splitting large items by business rules, user flows, and risk levels
+  - Sizing work packages small enough to track and deliver reliably
+  - Preserving acceptance criteria when splitting an item
+  - Catching omitted integration, testing, deployment, and documentation work
+  - Avoiding per-person breakdowns that multiply handoffs
+  - Checking completeness and eliminating overlap in work breakdowns
+- level1: Backlog Management
+  level2:
+  - Role of the product and engineering backlog
+  - Organizing backlogs by product, team, and service boundary
+  - Distinguishing idea pools, committed work, and work in progress
+  - Linking goals, themes, and granular work items
+  - Refining and updating items before pulling them into a plan
+  - Defining Definition of Ready criteria before a team starts work
+  - Managing item aging, stale requests, and forgotten tasks
+  - Pruning backlogs periodically and recording deferral or rejection reasons
+  - Maintaining a single source of truth when multiple tracking tools coexist
+- level1: Prioritization
+  level2:
+  - Determining value from user benefit and business objectives
+  - Assessing cost of delay and missed opportunity
+  - Distinguishing strict priority ranking from generic importance labels
+  - Grouping with MoSCoW and enforcing limits on each bucket
+  - Scoring reach, impact, confidence, and effort with RICE
+  - Prioritizing by cost of delay and job size with WSJF
+  - Prioritizing risk reduction and assumption validation before heavy investment
+  - Balancing features, bugs, technical debt, and operational needs
+  - Resolving priority conflicts among stakeholders
+  - Reordering priorities when new evidence or hard dependencies emerge
+- level1: Estimation
+  level2:
+  - Distinguishing estimates, forecasts, targets, and commitments
+  - Distinguishing active effort from calendar elapsed time
+  - Estimating in hours, person-days, relative sizing, and flow metrics
+  - Top-down estimation versus bottom-up task estimation
+  - Analogous estimation and using reference items
+  - Three-point estimation and expressing uncertainty ranges
+  - Team-based estimation discussions to surface divergent assumptions
+  - Separating discovery spikes for insufficiently understood work
+  - Accounting for integration, testing, bug fixing, and wait time
+  - Recognizing optimism bias, anchoring, and false precision
+  - Updating estimates from empirical evidence and comparing against actuals
+- level1: Capacity and Resources
+  level2:
+  - Determining realistic capacity from available time and skills
+  - Distinguishing headcount, total person-days, and actual delivery capacity
+  - Accounting for leave, meetings, on-call rotations, and support duties
+  - Mapping team skills and identifying single points of dependency
+  - Balancing workload across individuals and specializations
+  - Reserving capacity for incoming bugs, maintenance, and urgent requests
+  - Impact of context switching and multitasking
+  - Assessing the effect of adding people to late work
+  - Coordinating shared specialists and external resources
+  - Adjusting plans when capacity or team composition changes
+- level1: Dependencies
+  level2:
+  - Identifying technical, business, data, and resource dependencies
+  - Distinguishing dependency order from priority order
+  - Representing precedence relationships with dependency maps
+  - Detecting dependency cycles and unmet start prerequisites
+  - Defining inputs, outputs, and commitments between parties
+  - Reducing dependencies via vertical slicing, API contracts, and stubs
+  - Tracking cross-team handoff milestones
+  - Managing dependencies on vendors and external systems
+  - Assessing cascading impact when an upstream item slips
+- level1: Scheduling and Timelines
+  level2:
+  - Distinguishing roadmaps, release plans, and detailed work schedules
+  - Identifying checkpoints, handoff milestones, and hard deadlines
+  - Building activity networks and identifying the critical path
+  - Schedule float and the impact of task delays
+  - Visualizing sequence and progress with Gantt charts
+  - Handling resource constraints when building schedules
+  - Placing schedule buffers based on uncertainty and risk
+  - Rolling-wave planning from coarse long-term to detailed near-term
+  - Distinguishing baseline schedules from updated working schedules
+  - Adjusting schedules when scope, dependencies, or capacity shift
+- level1: Short-Term Planning
+  level2:
+  - Choosing time-boxed iterations versus continuous-flow planning
+  - Defining short-term goals and deliverable outcomes
+  - Selecting items based on priority, readiness, and capacity
+  - Separating delivery forecasts from rigid deadline commitments
+  - Planning testing, integration, and acceptance within the same flow
+  - Holding buffers for predictable operational interruptions
+  - Clarifying rules for accepting new work mid-cycle
+  - Adjusting daily plans based on progress and blockers
+  - Closing cycles with outcome verification and feedback
+- level1: Workflow Design
+  level2:
+  - Modeling flow from ready, in progress, to done
+  - Designing workflow states around real activities and conditions
+  - Defining entry criteria, exit criteria, and ownership per state
+  - Distinguishing active work, waiting queues, and blocked states
+  - Modeling review, testing, acceptance, and deployment steps
+  - Handling rejected items and rework loops
+  - Designing expedited lanes for urgent or deadline-driven work
+  - Limiting state counts so work boards remain readable and usable
+  - Aligning Definition of Done between the team and handoff recipients
+- level1: Flow Management
+  level2:
+  - Visualizing work on a Kanban board
+  - Work-in-Progress (WIP) limits and why limiting WIP matters
+  - Pull-based work mechanisms driven by available capacity
+  - Defining commitment points and delivery points in the workflow
+  - Classes of service with explicit policies per urgency profile
+  - Reducing batch sizes and handoff counts
+  - Detecting bottlenecks, queues, and accumulating work
+  - Prioritizing finishing active work before starting new items
+  - Applying the relationship among WIP, throughput, and cycle time appropriately
+  - Tuning WIP limits and policies from empirical flow data
+- level1: Daily Coordination
+  level2:
+  - Tracking progress by outcomes rather than mere activity updates
+  - Updating item status promptly with shared state definitions
+  - Brief daily syncs to align next steps and surface blockers
+  - Spotting stalled or unassigned items early
+  - Swarming together to resolve items causing flow bottlenecks
+  - Clarifying needed decisions and expected response times
+  - Rebalancing assignments while preserving shared team ownership
+  - Managing handoffs across shifts or asynchronous schedules
+  - Sustaining a steady delivery pace without relying on overtime
+- level1: Interruptions and Blockers
+  level2:
+  - Distinguishing unrealized risks, active issues, and blockers
+  - Recording blocker details, root cause, impact, and resolver
+  - Tracking blocked duration and escalation thresholds
+  - Establishing escalation paths for support and decision bottlenecks
+  - Handling operational incidents interrupting planned development
+  - Triaging urgent requests without losing track of active work
+  - Re-evaluating plans after major disruptions
+  - Distinguishing temporary workarounds from root-cause fixes
+  - Tracking recurring blockers and improving prevention mechanisms
+- level1: Work Risk Management
+  level2:
+  - Identifying scope, technical, schedule, staffing, and vendor risks
+  - Articulating risks by cause, event, and consequence
+  - Assessing probability, impact, and action priority
+  - Assigning a clear owner to monitor each risk
+  - Choosing among avoidance, mitigation, transfer, or acceptance
+  - Creating mitigation tasks and contingency plans
+  - Defining early-warning triggers and activation criteria
+  - Linking risks to dependencies, milestones, and prioritization decisions
+  - Reviewing residual risks and updating logs as work evolves
+- level1: Managing Plan Changes
+  level2:
+  - Distinguishing requirement clarification from agreed scope changes
+  - Establishing intake and logging for change requests
+  - Analyzing impact on work volume, schedule, cost, and quality
+  - Defining approval authority based on impact severity
+  - Absorbing added work via reprioritization, scope swaps, or timeline extension
+  - Detecting silent scope creep and unrecorded side tasks
+  - Versioning updated plans and notifying impacted stakeholders
+  - Recording decision rationale for traceability
+  - Assessing emergency changes and completing documentation afterward
+- level1: Quality and Completion
+  level2:
+  - Building quality assurance activities directly into the work plan
+  - Distinguishing item-level acceptance criteria from global Definition of Done
+  - Planning code reviews, testing, security checks, and required documentation
+  - Tracking defects found during execution and post-handoff
+  - Managing rework items and their impact on capacity
+  - Detecting items that appear nearly done but fail delivery criteria
+  - Putting technical debt remediation into the backlog and priority order
+  - Archiving verification evidence proportional to risk level
+  - Coordinating sign-off without bypassing quality management gates
+- level1: Cost and Budgeting
+  level2:
+  - Distinguishing effort, labor cost, and total execution cost
+  - Estimating infrastructure, tooling, service, and vendor costs
+  - Budgeting by work package or delivery phase
+  - Tracking incurred costs and forecasted remaining costs
+  - Distinguishing earned value of completed work from money spent
+  - Identifying cost variances and their underlying drivers
+  - Weighing tradeoffs among adding resources, trimming scope, and shifting dates
+  - Evaluating opportunity cost when delaying or canceling work
+- level1: Communication and Decisions
+  level2:
+  - Mapping who needs what information, when, and via which channel
+  - Structuring status updates around outcomes, risks, and asks for help
+  - Distinguishing information sharing, consultation, and formal decision approval
+  - Preparing meetings with clear objectives, inputs, and concrete outputs
+  - Recording decisions, owners, and action-item due dates
+  - Resolving disagreements over priority, estimates, and assignments
+  - Presenting uncertain forecasts without creating false commitments
+  - Managing stakeholder expectations when dates or outcomes are at risk
+  - Documenting knowledge and decisions to reduce reliance on verbal handoffs
+- level1: Cross-Team Collaboration
+  level2:
+  - Defining work boundaries and ownership across teams
+  - Aligning team plans to shared objectives and milestones
+  - Coordinating dependencies via input, output, and timing commitments
+  - Managing cross-team integration to avoid local-only completion
+  - Balancing shared specialist capacity
+  - Coordinating with external partners through deliverables and acceptance criteria
+  - Designing asynchronous communication for distributed teams
+  - Handling time zones, wait times, and low-context handoffs
+  - Resolving cross-team priority conflicts through explicit governance
+  - Optimizing end-to-end flow outcomes rather than single-team metrics
+- level1: Flow and Work Metrics
+  level2:
+  - Selecting metrics driven by the management question to answer
+  - Distinguishing input, activity, output, and outcome metrics
+  - Measuring lead time with agreed start and end points
+  - Measuring cycle time and blocked time
+  - Measuring throughput, WIP, and work-item aging
+  - Measuring completion rate, rework rate, and unplanned work
+  - Using Cumulative Flow Diagrams (CFD) to detect queues
+  - Reading cycle time scatterplots and percentiles
+  - Using burn-down and burn-up charts
+  - Understanding valid uses of team velocity and avoiding cross-team comparisons
+  - Avoiding evaluating individuals by ticket counts, lines of code, or busyness
+  - Validating data hygiene before interpreting metrics
+- level1: Tracking and Forecasting
+  level2:
+  - Comparing actuals against plans across scope, schedule, and cost
+  - Detecting variances early via trends and alert thresholds
+  - Distinguishing current-status reporting from future forecasting
+  - Forecasting completion dates from historical throughput or cycle time
+  - Expressing delivery likelihood using ranges and confidence levels
+  - Running Monte Carlo simulations on suitable historical datasets
+  - Setting Service Level Expectations (SLE) from cycle-time distributions
+  - Re-calibrating forecasts when team composition or work types change
+  - Presenting what-if scenarios across scope, staffing, and deadlines
+  - Choosing corrective actions and monitoring post-decision impact
+- level1: Delivery and Closure
+  level2:
+  - Planning releases around verified completed outcomes
+  - Distinguishing item completion, release readiness, and user delivery
+  - Coordinating deployment schedules, change windows, and operations teams
+  - 'Handoff checklist: runbooks, monitoring, support, and rollback plans'
+  - Confirming acceptance, documenting known limitations, and naming recipients
+  - Closing work items with verification evidence and trace links
+  - Handling incomplete, canceled, or deferred work items
+  - Gathering feedback and validating real outcomes post-handoff
+  - Transitioning support, maintenance, and post-release bug triage ownership
+- level1: Tooling and Automation
+  level2:
+  - Choosing tools aligned with actual workflows and collaboration needs
+  - Designing boards, custom fields, and filters by team role
+  - Standardizing item templates without creating heavy data-entry overhead
+  - Linking work items to branches, commits, pull requests, and releases
+  - Automating status transitions from verified development events
+  - Setting reminders, overdue alerts, and dependency notifications
+  - Syncing data across tools and designating a system of record per field
+  - Managing permissions, audit trails, and sensitive information
+  - Building dashboards and reports backed by traceable data
+  - Recognizing tool limits and avoiding substituting tool config for process
+- level1: Personal Work Management
+  level2:
+  - Capturing personal tasks and linking them to team plans
+  - Identifying the next concrete actionable step
+  - Prioritizing by goal alignment, deadlines, and impact
+  - Time-blocking focus periods and limiting personal WIP
+  - Managing notifications, interruptions, and context switching
+  - Recording progress, blockers, and decisions needing support
+  - Estimating and reviewing personal time allocation
+  - Balancing individual autonomy with team transparency
+- level1: Continuous Improvement
+  level2:
+  - Gathering empirical data and feedback from execution
+  - Facilitating retrospectives grounded in facts and working conditions
+  - Analyzing root causes of delays, rework, and blocked items
+  - Selecting one high-impact problem for an improvement experiment
+  - Formulating hypotheses, actions, and outcome metrics
+  - Limiting concurrent changes so impact can be evaluated
+  - Tracking improvement actions as first-class work items
+  - Standardizing effective practices and removing non-value-adding steps
+  - Distinguishing targeted workflow adjustments from full process overhauls
+- level1: Common Pitfalls
+  level2:
+  - Over-planning details while inputs remain highly uncertain
+  - Committing to deadlines before understanding scope and capacity
+  - Treating estimates as fixed commitments or forcing estimates to fit deadlines
+  - Treating every request as urgent and constantly thrashing priorities
+  - Maximizing individual utilization and inflating queues
+  - Starting too many items and reporting subjective percent-complete
+  - Omitting testing, integration, documentation, and operational work
+  - Using Done status to hide unverified work
+  - Managing by a single metric or misusing individual productivity comparisons
+  - Maintaining ceremonial boards, stale tickets, and undocumented decisions
+- level1: Capstone Practice
+  level2:
+  - Designing an intake and triage workflow for a software team
+  - Turning product goals into a work breakdown and deliverable structure
+  - Standardizing work-item descriptions and acceptance criteria
+  - Prioritizing a mixed backlog of features, bugs, tech debt, and ops tasks
+  - Estimating capacity and building a plan accounting for leave and on-call duties
+  - Building a dependency-aware schedule and identifying milestone-critical tasks
+  - Designing a board with WIP limits and explicit blocker policies
+  - Handling an urgent interruption while protecting committed sprint goals
+  - Analyzing a change request and proposing tradeoff options
+  - Reading flow metrics to diagnose bottlenecks and forecast completion
+  - Coordinating a cross-team handoff with verification evidence
+  - Running a retrospective cycle and measuring improvement outcomes

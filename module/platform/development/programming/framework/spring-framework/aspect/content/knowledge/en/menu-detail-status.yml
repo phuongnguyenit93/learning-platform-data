@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: spring-aop-scope-001
     title: Vai trò của Spring AOP đối với hành vi dùng chung trên các bean
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: spring-aop-scope-002
     title: Ánh xạ aspect, advice và pointcut vào cơ chế của Spring
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: spring-aop-scope-003
     title: Spring AOP can thiệp lời thực thi phương thức qua proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: spring-aop-scope-004
     title: Phạm vi áp dụng trên đối tượng được Spring quản lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: spring-aop-scope-005
     title: Phân biệt @AspectJ trong Spring AOP và cơ chế dệt của AspectJ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: spring-aop-scope-006
     title: Điều kiện chọn Spring AOP cho một yêu cầu cụ thể
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: spring-aop-scope-007
     title: Quan hệ với IoC, dependency injection và vòng đời bean
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: spring-aop-scope-008
     title: 'Ví dụ xuyên suốt: can thiệp lời gọi service bean trong ApplicationContext'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -79,7 +79,7 @@ menu:
   childs:
   - slug: spring-aop-setup-001
     title: Các thư viện Spring AOP và AspectJ cần cho cấu hình được chọn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
     summary: ''
   - slug: spring-aop-setup-002
     title: Quản lý phiên bản phụ thuộc tương thích với Spring Framework
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: spring-aop-setup-003
     title: Bật hỗ trợ @AspectJ bằng @EnableAspectJAutoProxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: spring-aop-setup-004
     title: Vai trò @Configuration, component scan và đăng ký bean
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: spring-aop-setup-005
     title: Cấu hình proxyTargetClass và exposeProxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: spring-aop-setup-006
     title: Phạm vi hiệu lực cấu hình trong từng ApplicationContext
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: spring-aop-setup-007
     title: Phân biệt mặc định proxy của Spring Framework và cấu hình từ Spring Boot
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: spring-aop-setup-008
     title: Ứng dụng tối thiểu để xác nhận một advice được thực thi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -151,7 +151,7 @@ menu:
     summary: ''
   - slug: spring-aop-setup-009
     title: Kiểm tra cấu hình Java và XML không gây thiết lập chồng chéo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
   childs:
   - slug: aspect-beans-001
     title: Khai báo lớp @Aspect và đưa vào Spring container
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: aspect-beans-002
     title: Đăng ký aspect bằng @Component hoặc phương thức @Bean
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: aspect-beans-003
     title: Tiêm phụ thuộc vào aspect qua Spring
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: aspect-beans-004
     title: Đăng ký bean đích và tránh đối tượng tạo bằng new ngoài container
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: aspect-beans-005
     title: Phân biệt annotation @Aspect với annotation đăng ký component
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: aspect-beans-006
     title: Aspect như bean hạ tầng và giới hạn áp dụng advice lên chính aspect
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: aspect-beans-007
     title: Vòng đời của aspect và vòng đời của bean đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -226,7 +226,7 @@ menu:
     summary: ''
   - slug: aspect-beans-008
     title: Scope của bean Spring khác mô hình khởi tạo aspect như thế nào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -235,7 +235,7 @@ menu:
     summary: ''
   - slug: aspect-beans-009
     title: Mô hình singleton, perthis và pertarget được Spring hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -244,7 +244,7 @@ menu:
     summary: ''
   - slug: aspect-beans-010
     title: Kiểm tra số lượng instance aspect và trạng thái được chia sẻ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
   childs:
   - slug: auto-proxy-mechanics-001
     title: Vai trò BeanPostProcessor trong việc bọc bean bằng proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
     summary: ''
   - slug: auto-proxy-mechanics-002
     title: Nhận diện advisor phù hợp với lớp và phương thức đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: auto-proxy-mechanics-003
     title: Luồng tạo bean đích, tạo proxy và trả tham chiếu cho bên phụ thuộc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: auto-proxy-mechanics-004
     title: Chuỗi interceptor khi một phương thức được gọi qua proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: auto-proxy-mechanics-005
     title: Vai trò của auto-proxy creator trong ApplicationContext
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -301,7 +301,7 @@ menu:
     summary: ''
   - slug: auto-proxy-mechanics-006
     title: Thống nhất cấu hình khi nhiều cơ chế Spring cùng yêu cầu proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -310,7 +310,7 @@ menu:
     summary: ''
   - slug: auto-proxy-mechanics-007
     title: Bean khởi tạo quá sớm và tình trạng không đủ điều kiện auto-proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -319,7 +319,7 @@ menu:
     summary: ''
   - slug: auto-proxy-mechanics-008
     title: Lời gọi trong quá trình khởi tạo và giới hạn của @PostConstruct
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -328,7 +328,7 @@ menu:
     summary: ''
   - slug: auto-proxy-mechanics-009
     title: Phụ thuộc vòng và nguy cơ tham chiếu sớm chưa được tăng cường
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -337,7 +337,7 @@ menu:
     summary: ''
   - slug: auto-proxy-mechanics-010
     title: Phân biệt proxy AOP với proxy do cơ chế khác trong Spring tạo ra
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -349,7 +349,7 @@ menu:
   childs:
   - slug: jdk-cglib-proxies-001
     title: Proxy JDK dựa trên interface và bề mặt phương thức được cung cấp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-002
     title: Proxy CGLIB dựa trên lớp con của lớp đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-003
     title: Quy tắc chọn cơ chế proxy trong Spring Framework
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-004
     title: Ép proxy lớp bằng proxyTargetClass và tác động toàn cấu hình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -385,7 +385,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-005
     title: Giới hạn lớp final và phương thức final khi dùng CGLIB
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -394,7 +394,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-006
     title: Phương thức private, static và lời gọi không thể ghi đè
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -403,7 +403,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-007
     title: Phạm vi public, protected và package-visible theo cơ chế proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -412,7 +412,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-008
     title: Kiểu tham chiếu khi tiêm phụ thuộc qua interface hoặc lớp cụ thể
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -421,7 +421,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-009
     title: Phân biệt lớp proxy, lớp đích và kiểu khai báo của bean
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -430,7 +430,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-010
     title: Hạn chế liên quan đến Java Module System và quyền truy cập lớp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -439,7 +439,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-011
     title: equals, hashCode, toString và hành vi cần kiểm chứng trên proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -448,7 +448,7 @@ menu:
     summary: ''
   - slug: jdk-cglib-proxies-012
     title: Tình huống lỗi ép kiểu khi chuyển cơ chế proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
   childs:
   - slug: invocation-boundaries-001
     title: Lời gọi từ bean khác đi qua proxy và lời gọi trực tiếp vào đối tượng đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: invocation-boundaries-002
     title: Tự gọi nội bộ qua this và nguyên nhân bỏ qua advice
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -478,7 +478,7 @@ menu:
     summary: ''
   - slug: invocation-boundaries-003
     title: Tái cấu trúc để chuyển lời gọi sang một bean cộng tác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -487,7 +487,7 @@ menu:
     summary: ''
   - slug: invocation-boundaries-004
     title: Tự tiêm tham chiếu proxy và các phụ thuộc phát sinh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -496,7 +496,7 @@ menu:
     summary: ''
   - slug: invocation-boundaries-005
     title: AopContext.currentProxy(), exposeProxy và lý do hạn chế sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -505,7 +505,7 @@ menu:
     summary: ''
   - slug: invocation-boundaries-006
     title: Lời gọi từ constructor hoặc callback khởi tạo trước khi proxy sẵn sàng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -514,7 +514,7 @@ menu:
     summary: ''
   - slug: invocation-boundaries-007
     title: Đối tượng không được Spring quản lý và giới hạn của proxy tự động
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -523,7 +523,7 @@ menu:
     summary: ''
   - slug: invocation-boundaries-008
     title: Phương thức kế thừa, interface mặc định và vị trí đặt annotation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -532,7 +532,7 @@ menu:
     summary: ''
   - slug: invocation-boundaries-009
     title: Proxy lồng nhau và việc lần theo chuỗi đối tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -541,7 +541,7 @@ menu:
     summary: ''
   - slug: invocation-boundaries-010
     title: Phân biệt cùng phương thức đích nhưng khác đường đi của lời gọi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
   childs:
   - slug: spring-pointcut-expressions-001
     title: execution để chọn phương thức của bean theo chữ ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-002
     title: within để giới hạn lớp hoặc gói của bean đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-003
     title: this và target trong mô hình proxy của Spring
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -580,7 +580,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-004
     title: args theo kiểu đối số thực tế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -589,7 +589,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-005
     title: '@annotation để chọn phương thức mang annotation'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -598,7 +598,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-006
     title: '@within và @target theo annotation của kiểu'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -607,7 +607,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-007
     title: '@args theo annotation của kiểu đối số'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -616,7 +616,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-008
     title: bean để chọn theo tên bean trong Spring
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -625,7 +625,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-009
     title: Kết hợp điều kiện bằng &&, || và !
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -634,7 +634,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-010
     title: Mẫu tên, kiểu con, overload và danh sách tham số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -643,7 +643,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-011
     title: Chọn đúng độ rộng pointcut để tránh can thiệp bean ngoài ý muốn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -652,7 +652,7 @@ menu:
     summary: ''
   - slug: spring-pointcut-expressions-012
     title: Những pointcut designator của AspectJ không được Spring AOP hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
   childs:
   - slug: reusable-pointcuts-001
     title: Khai báo pointcut có tên bằng @Pointcut
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -673,7 +673,7 @@ menu:
     summary: ''
   - slug: reusable-pointcuts-002
     title: Kết hợp pointcut theo tầng kiến trúc hoặc nhóm chức năng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -682,7 +682,7 @@ menu:
     summary: ''
   - slug: reusable-pointcuts-003
     title: Chia sẻ pointcut giữa các aspect
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -691,7 +691,7 @@ menu:
     summary: ''
   - slug: reusable-pointcuts-004
     title: Visibility của phương thức pointcut và phạm vi tái sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -700,7 +700,7 @@ menu:
     summary: ''
   - slug: reusable-pointcuts-005
     title: Phân biệt visibility của khai báo pointcut với phương thức được khớp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -709,7 +709,7 @@ menu:
     summary: ''
   - slug: reusable-pointcuts-006
     title: Đặt tên theo ý định thay vì chi tiết chuỗi biểu thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -718,7 +718,7 @@ menu:
     summary: ''
   - slug: reusable-pointcuts-007
     title: Loại trừ bean hạ tầng, aspect và mã ghi nhận dùng chung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -727,7 +727,7 @@ menu:
     summary: ''
   - slug: reusable-pointcuts-008
     title: Kiểm thử ca được khớp và ca không được khớp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -736,7 +736,7 @@ menu:
     summary: ''
   - slug: reusable-pointcuts-009
     title: Giữ pointcut ổn định khi đổi gói, tên lớp hoặc tên phương thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
   childs:
   - slug: before-after-advice-001
     title: '@Before và hành vi trước khi gọi phương thức đích'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: before-after-advice-002
     title: '@AfterReturning và ràng buộc kết quả trả về'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -766,7 +766,7 @@ menu:
     summary: ''
   - slug: before-after-advice-003
     title: '@AfterThrowing và ràng buộc kiểu ngoại lệ'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -775,7 +775,7 @@ menu:
     summary: ''
   - slug: before-after-advice-004
     title: '@After với ngữ nghĩa finally trong Spring AOP'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -784,7 +784,7 @@ menu:
     summary: ''
   - slug: before-after-advice-005
     title: Phân biệt đường thành công, đường ngoại lệ và kết thúc phương thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -793,7 +793,7 @@ menu:
     summary: ''
   - slug: before-after-advice-006
     title: Chọn loại advice ít quyền can thiệp nhất đáp ứng yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -802,7 +802,7 @@ menu:
     summary: ''
   - slug: before-after-advice-007
     title: Giới hạn của @AfterReturning khi muốn thay đối tượng trả về
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -811,7 +811,7 @@ menu:
     summary: ''
   - slug: before-after-advice-008
     title: Giới hạn của @AfterThrowing khi muốn phục hồi lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -820,7 +820,7 @@ menu:
     summary: ''
   - slug: before-after-advice-009
     title: Chữ ký phương thức advice và cấu hình returning, throwing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -829,7 +829,7 @@ menu:
     summary: ''
   - slug: before-after-advice-010
     title: Ví dụ ghi nhận lời gọi trên bean Spring với từng loại advice
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -841,7 +841,7 @@ menu:
   childs:
   - slug: around-advice-001
     title: '@Around và vai trò ProceedingJoinPoint'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -850,7 +850,7 @@ menu:
     summary: ''
   - slug: around-advice-002
     title: proceed() để tiếp tục chuỗi interceptor và phương thức đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -859,7 +859,7 @@ menu:
     summary: ''
   - slug: around-advice-003
     title: Hành vi khi không gọi proceed()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -868,7 +868,7 @@ menu:
     summary: ''
   - slug: around-advice-004
     title: Hành vi khi gọi proceed() nhiều lần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -877,7 +877,7 @@ menu:
     summary: ''
   - slug: around-advice-005
     title: proceed(Object[]) và thay đổi đối số theo quy ước Spring AOP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -886,7 +886,7 @@ menu:
     summary: ''
   - slug: around-advice-006
     title: Giữ đúng giá trị trả về và kiểu dữ liệu của phương thức đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -895,7 +895,7 @@ menu:
     summary: ''
   - slug: around-advice-007
     title: Bao quanh đường thành công và ngoại lệ bằng try/catch/finally
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -904,7 +904,7 @@ menu:
     summary: ''
   - slug: around-advice-008
     title: Đo thời gian thực thi mà không làm thay đổi kết quả nghiệp vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -913,7 +913,7 @@ menu:
     summary: ''
   - slug: around-advice-009
     title: Rủi ro lặp thao tác có tác dụng phụ khi triển khai retry bằng aspect
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -922,7 +922,7 @@ menu:
     summary: ''
   - slug: around-advice-010
     title: Tránh nuốt ngoại lệ hoặc trả giá trị mặc định ngoài hợp đồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -934,7 +934,7 @@ menu:
   childs:
   - slug: advice-context-arguments-001
     title: JoinPoint để đọc đối số, chữ ký và nguồn lời gọi được hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -943,7 +943,7 @@ menu:
     summary: ''
   - slug: advice-context-arguments-002
     title: getThis() và getTarget() tương ứng proxy và đối tượng đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -952,7 +952,7 @@ menu:
     summary: ''
   - slug: advice-context-arguments-003
     title: MethodSignature và việc lấy thông tin phương thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -961,7 +961,7 @@ menu:
     summary: ''
   - slug: advice-context-arguments-004
     title: Ràng buộc đối số bằng args và tham số advice
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -970,7 +970,7 @@ menu:
     summary: ''
   - slug: advice-context-arguments-005
     title: Ràng buộc annotation vào tham số advice
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -979,7 +979,7 @@ menu:
     summary: ''
   - slug: advice-context-arguments-006
     title: Ràng buộc kết quả returning và ngoại lệ throwing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -988,7 +988,7 @@ menu:
     summary: ''
   - slug: advice-context-arguments-007
     title: argNames, tên tham số và tùy chọn biên dịch -parameters
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -997,7 +997,7 @@ menu:
     summary: ''
   - slug: advice-context-arguments-008
     title: Đối số null, kiểu nguyên thủy, overload và varargs
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1006,7 +1006,7 @@ menu:
     summary: ''
   - slug: advice-context-arguments-009
     title: Giới hạn suy luận khi tham số có generic và xóa kiểu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1015,7 +1015,7 @@ menu:
     summary: ''
   - slug: advice-context-arguments-010
     title: Bridge method, phương thức interface và phương thức triển khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1024,7 +1024,7 @@ menu:
     summary: ''
   - slug: advice-context-arguments-011
     title: Đọc annotation trên đúng phương thức khi đối tượng là proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1036,7 +1036,7 @@ menu:
   childs:
   - slug: advice-ordering-001
     title: Nhiều aspect cùng khớp một phương thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1045,7 +1045,7 @@ menu:
     summary: ''
   - slug: advice-ordering-002
     title: Độ ưu tiên bằng @Order và Ordered
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1054,7 +1054,7 @@ menu:
     summary: ''
   - slug: advice-ordering-003
     title: Giá trị order nhỏ hơn và vị trí trong chuỗi advice
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1063,7 +1063,7 @@ menu:
     summary: ''
   - slug: advice-ordering-004
     title: Chiều đi vào và chiều đi ra của chuỗi interceptor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1072,7 +1072,7 @@ menu:
     summary: ''
   - slug: advice-ordering-005
     title: Thứ tự giữa các loại advice trong cùng một @Aspect
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1081,7 +1081,7 @@ menu:
     summary: ''
   - slug: advice-ordering-006
     title: Giới hạn đảm bảo thứ tự giữa nhiều advice cùng loại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1090,7 +1090,7 @@ menu:
     summary: ''
   - slug: advice-ordering-007
     title: '@After như finally so với @AfterReturning và @AfterThrowing'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1099,7 +1099,7 @@ menu:
     summary: ''
   - slug: advice-ordering-008
     title: Không suy diễn thứ tự từ vị trí phương thức trong mã nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1108,7 +1108,7 @@ menu:
     summary: ''
   - slug: advice-ordering-009
     title: Thứ tự giữa aspect tự viết và advisor hạ tầng Spring
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1117,7 +1117,7 @@ menu:
     summary: ''
   - slug: advice-ordering-010
     title: Bảng vết thực thi để xác nhận thứ tự khi thành công và khi lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1129,7 +1129,7 @@ menu:
   childs:
   - slug: return-exception-handling-001
     title: Giữ hợp đồng trả về khi advice bọc phương thức đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1138,7 +1138,7 @@ menu:
     summary: ''
   - slug: return-exception-handling-002
     title: Kết quả null và phương thức trả về kiểu nguyên thủy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1147,7 +1147,7 @@ menu:
     summary: ''
   - slug: return-exception-handling-003
     title: Checked exception, unchecked exception và chữ ký proxy interface
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1156,7 +1156,7 @@ menu:
     summary: ''
   - slug: return-exception-handling-004
     title: Ảnh hưởng của ngoại lệ do chính advice phát sinh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1165,7 +1165,7 @@ menu:
     summary: ''
   - slug: return-exception-handling-005
     title: Phân biệt ngoại lệ từ phương thức đích và từ advice khác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1174,7 +1174,7 @@ menu:
     summary: ''
   - slug: return-exception-handling-006
     title: Đóng tài nguyên và dọn ngữ cảnh trong mọi nhánh kết thúc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1183,7 +1183,7 @@ menu:
     summary: ''
   - slug: return-exception-handling-007
     title: Không dùng @AfterThrowing như bằng chứng mọi lỗi đều đã được xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1192,7 +1192,7 @@ menu:
     summary: ''
   - slug: return-exception-handling-008
     title: Kiểm thử việc thay đổi kết quả hoặc ánh xạ ngoại lệ bằng @Around
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1201,7 +1201,7 @@ menu:
     summary: ''
   - slug: return-exception-handling-009
     title: Phân biệt phương thức đã trả Future/Publisher và công việc đã hoàn tất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1213,7 +1213,7 @@ menu:
   childs:
   - slug: aspect-state-concurrency-001
     title: Aspect singleton được nhiều lời gọi sử dụng đồng thời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1222,7 +1222,7 @@ menu:
     summary: ''
   - slug: aspect-state-concurrency-002
     title: Giữ dữ liệu riêng cho lời gọi trong biến cục bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1231,7 +1231,7 @@ menu:
     summary: ''
   - slug: aspect-state-concurrency-003
     title: Nguy cơ lưu JoinPoint, người dùng hoặc thời gian bắt đầu vào field
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1240,7 +1240,7 @@ menu:
     summary: ''
   - slug: aspect-state-concurrency-004
     title: Phụ thuộc được tiêm vào aspect và yêu cầu an toàn luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1249,7 +1249,7 @@ menu:
     summary: ''
   - slug: aspect-state-concurrency-005
     title: Scope của bean đích không tự thay đổi scope của aspect
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1258,7 +1258,7 @@ menu:
     summary: ''
   - slug: aspect-state-concurrency-006
     title: ThreadLocal trong aspect và trách nhiệm dọn dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1267,7 +1267,7 @@ menu:
     summary: ''
   - slug: aspect-state-concurrency-007
     title: Chuyển luồng, @Async và giới hạn ngữ cảnh gắn với luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1276,7 +1276,7 @@ menu:
     summary: ''
   - slug: aspect-state-concurrency-008
     title: Luồng reactive và thời điểm phương thức trả đối tượng Publisher
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1285,7 +1285,7 @@ menu:
     summary: ''
   - slug: aspect-state-concurrency-009
     title: Đo đạc khi có lời gọi lồng nhau hoặc đệ quy qua proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1294,7 +1294,7 @@ menu:
     summary: ''
   - slug: aspect-state-concurrency-010
     title: Kiểm thử trạng thái chéo giữa nhiều yêu cầu đồng thời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1306,7 +1306,7 @@ menu:
   childs:
   - slug: custom-aspect-annotations-001
     title: Định nghĩa annotation đánh dấu dùng với Spring AOP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1315,7 +1315,7 @@ menu:
     summary: ''
   - slug: custom-aspect-annotations-002
     title: Chọn @Target và @Retention phù hợp để đọc lúc chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1324,7 +1324,7 @@ menu:
     summary: ''
   - slug: custom-aspect-annotations-003
     title: Ràng buộc giá trị annotation vào advice
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1333,7 +1333,7 @@ menu:
     summary: ''
   - slug: custom-aspect-annotations-004
     title: Annotation trên interface, phương thức triển khai và lớp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1342,7 +1342,7 @@ menu:
     summary: ''
   - slug: custom-aspect-annotations-005
     title: Annotation tổng hợp trong Spring và giới hạn khớp pointcut cần kiểm chứng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1351,7 +1351,7 @@ menu:
     summary: ''
   - slug: custom-aspect-annotations-006
     title: Phân biệt đọc metadata bằng API Spring với khớp biểu thức AspectJ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1360,7 +1360,7 @@ menu:
     summary: ''
   - slug: custom-aspect-annotations-007
     title: Thiết kế thuộc tính annotation rõ nghĩa và dễ kiểm thử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1369,7 +1369,7 @@ menu:
     summary: ''
   - slug: custom-aspect-annotations-008
     title: Không biến annotation thành nơi chứa quy tắc nghiệp vụ khó theo dõi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1378,7 +1378,7 @@ menu:
     summary: ''
   - slug: custom-aspect-annotations-009
     title: Giữ API annotation ổn định khi tái sử dụng aspect giữa các module
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1390,7 +1390,7 @@ menu:
   childs:
   - slug: xml-aop-configuration-001
     title: Namespace aop và đăng ký bean phụ thuộc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1399,7 +1399,7 @@ menu:
     summary: ''
   - slug: xml-aop-configuration-002
     title: aop:aspectj-autoproxy cho aspect dùng annotation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1408,7 +1408,7 @@ menu:
     summary: ''
   - slug: xml-aop-configuration-003
     title: aop:config và khai báo aop:aspect
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1417,7 +1417,7 @@ menu:
     summary: ''
   - slug: xml-aop-configuration-004
     title: Pointcut có tên và pointcut-ref trong XML
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1426,7 +1426,7 @@ menu:
     summary: ''
   - slug: xml-aop-configuration-005
     title: aop:before, after-returning, after-throwing, after và around
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1435,7 +1435,7 @@ menu:
     summary: ''
   - slug: xml-aop-configuration-006
     title: Ràng buộc tham số, returning và throwing trong XML
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1444,7 +1444,7 @@ menu:
     summary: ''
   - slug: xml-aop-configuration-007
     title: Cấu hình order và khác biệt thứ tự khai báo so với @Aspect
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1453,7 +1453,7 @@ menu:
     summary: ''
   - slug: xml-aop-configuration-008
     title: proxy-target-class và expose-proxy trong cấu hình XML
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1462,7 +1462,7 @@ menu:
     summary: ''
   - slug: xml-aop-configuration-009
     title: Thoát ký tự và dùng and, or, not trong biểu thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1471,7 +1471,7 @@ menu:
     summary: ''
   - slug: xml-aop-configuration-010
     title: Kết hợp XML với Java configuration mà không tạo hành vi trùng lặp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1480,7 +1480,7 @@ menu:
     summary: ''
   - slug: xml-aop-configuration-011
     title: Chuyển đổi cấu hình XML sang annotation và kiểm tra tương đương
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1492,7 +1492,7 @@ menu:
   childs:
   - slug: pointcut-api-001
     title: Pointcut, ClassFilter và MethodMatcher trong Spring AOP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1501,7 +1501,7 @@ menu:
     summary: ''
   - slug: pointcut-api-002
     title: Lọc ở cấp lớp và ở cấp phương thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1510,7 +1510,7 @@ menu:
     summary: ''
   - slug: pointcut-api-003
     title: MethodMatcher tĩnh và kiểm tra động theo đối số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1519,7 +1519,7 @@ menu:
     summary: ''
   - slug: pointcut-api-004
     title: StaticMethodMatcherPointcut và trường hợp áp dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''

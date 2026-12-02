@@ -1,0 +1,366 @@
+menu:
+- level1: Introduction
+  level2:
+  - What is code quality?
+  - Is code that runs correctly good enough?
+  - Relationship between code quality and product quality
+  - What readers, maintainers, and operators need from source code
+  - Costs of understanding, verifying, changing, and fixing defects
+  - Internal quality vs. externally observable behavior
+  - Distinguishing defects, code smells, style violations, and technical debt
+  - Roles of design, testing, tooling, and code review
+  - Why a single score cannot describe overall code quality
+  - Path from identifying issues to evidence-based improvement
+- level1: Quality Dimensions
+  level2:
+  - Correctness relative to requirements and contracts
+  - Reliability under errors and abnormal conditions
+  - Readability and communicating intent
+  - Maintainability and safe modification
+  - Testability and verifiability
+  - Modularity and dependency structure
+  - Security and protecting sensitive data
+  - Time and resource efficiency
+  - Consistency across a codebase
+  - Compatibility and adaptability across environments
+  - Choosing indicators and evidence for each quality dimension
+  - Synergies and trade-offs across quality criteria
+- level1: Context and Trade-Offs
+  level2:
+  - Identifying the consumers and purpose of the code under review
+  - Criticality and the blast radius when code fails
+  - Throwaway prototypes, internal tools, and long-lived production code
+  - Rate of change and number of concurrent maintainers
+  - Compatibility, schedule, and resource constraints
+  - Matching assurance rigor to actual risk
+  - Trading simplicity against extensibility
+  - Trading raw performance against clarity and verifiability
+  - Distinguishing intentional trade-offs from unrecognized defects
+  - Documenting assumptions and revisit triggers
+  - Avoiding applying one rigid rule set to every kind of code
+- level1: Correctness
+  level2:
+  - Translating requirements into verifiable behavior
+  - Preconditions, postconditions, and invariants
+  - Domain data modeling and valid state spaces
+  - Boundary values, missing data, and invalid inputs
+  - Control flow and execution paths that must be covered
+  - Contracts for outputs, side effects, and exceptions
+  - Correctness for numeric, string, and date-time data
+  - Operation ordering and partial update states
+  - Preserving valid behavior when changing implementations
+  - Distinguishing incomplete specifications from implementation bugs
+  - Limits of reasoning, testing, and automated static analysis
+- level1: Reliability
+  level2:
+  - Input errors, business rule errors, and infrastructure failures
+  - Containing failures and keeping state consistent
+  - Designing actionable error messages for callers and operators
+  - Never masking failures behind apparent success results
+  - Resource lifecycles and cleanup along every path
+  - Bounding timeouts, retries, and work volume
+  - Idempotent execution and controlling side effects
+  - Cancellation and controlled shutdown
+  - Handling concurrency via invariants and state ownership
+  - Recovering from and observing failures within a component's scope
+  - Validating assumptions when depending on external systems
+- level1: Readability
+  level2:
+  - Code that expresses intent and the domain model
+  - Naming by meaning, unit, and scope of use
+  - Consistent vocabulary across code, data, and domain language
+  - Structuring methods around a clear, linear flow
+  - Limiting nesting depth and distance between related details
+  - Clarifying boolean expressions and conditional branches
+  - Replacing cryptic literals with meaningful names or types
+  - Distinguishing terse code from readable code
+  - Avoiding hidden side effects behind innocent names or expressions
+  - Comments that explain rationale, assumptions, and constraints
+  - Reading code from the perspective of a newcomer
+  - Balancing shared conventions with problem-specific clarity
+- level1: Complexity
+  level2:
+  - Essential complexity of the problem vs. accidental complexity of implementation
+  - Branches, paths, and states a reader must hold in mind
+  - Cyclomatic complexity and what the metric actually measures
+  - Cognitive complexity and differences across complexity metrics
+  - Deep nesting, implicit dependencies, and overlapping conditions
+  - Complexity at method, class, and end-to-end flow levels
+  - Excessive indirection layers and the cost of tracing behavior
+  - Simplifying conditionals and eliminating unnecessary state
+  - Separating pure computation from orchestration and side effects
+  - Limits of splitting functions purely by line count
+  - Recognizing when abstraction makes a problem harder to understand
+- level1: Structure and Dependencies
+  level2:
+  - Responsibility boundaries for methods, classes, and modules
+  - Internal cohesion within a code unit
+  - Coupling strength and dependency direction between units
+  - Hiding volatile decisions behind stable contracts
+  - Explicit dependencies instead of global state access
+  - Dependency cycles and their impact on testing and change
+  - Object composition vs. inheritance by behavioral contract
+  - Applying SOLID principles to concrete design problems
+  - 'DRY: eliminating duplicated knowledge rather than merging coincidental code'
+  - KISS and YAGNI when choosing abstraction levels
+  - Distinguishing file organization from real architectural boundaries
+  - Evaluating a design against a concrete change scenario
+- level1: Data and State
+  level2:
+  - Representing data to make invalid states unrepresentable
+  - Data types, units of measure, and domain value constraints
+  - Immutable values vs. controlled state mutation
+  - Object ownership and shared references
+  - Distinguishing null, absent data, and errors
+  - Defensive copies, snapshots, and read-only views
+  - Maintaining invariants spanning multiple fields
+  - Limiting the scope and lifetime of mutable state
+  - Isolating state per request or unit of work
+  - Consistency under concurrent access
+  - Tracing data provenance and state transformations
+- level1: API Contracts
+  level2:
+  - APIs as communication boundaries between code modules
+  - Names, parameter types, and return types that express intent
+  - Preconditions and signaling invalid inputs
+  - Postconditions and guarantees after an operation fails
+  - Conventions for null, Optional, and empty collections
+  - Side effects, ownership, and resource-closing responsibilities
+  - Contracts for threading, ordering, and concurrency
+  - Making blocking, asynchronous, and cancellation semantics explicit
+  - Designing APIs that are hard to misuse
+  - Preserving compatibility while evolving contracts over time
+  - Evaluating an API from the caller's perspective
+- level1: Testability
+  level2:
+  - Controllability of inputs and observability of outputs
+  - Separating domain logic from I/O and delivery mechanisms
+  - Explicitly abstracting time, randomness, and external services
+  - Minimizing global state and execution-order dependencies
+  - Designing seams to substitute dependencies in tests
+  - Using fakes, stubs, and mocks for their intended purposes
+  - Testing observable behavior rather than internal implementation structure
+  - Keeping tests resilient during refactoring
+  - Balancing testability with encapsulation
+  - Spotting untestable designs from a concrete test scenario
+- level1: Testing Evidence
+  level2:
+  - Unit, integration, contract, and end-to-end tests
+  - Selecting test levels by risk and feedback cost
+  - Normal paths, boundary cases, error paths, and malformed data
+  - Testing invariants and properties rather than only fixed examples
+  - Quality of test fixtures and expected assertions
+  - Statement coverage, branch coverage, and interpretation limits
+  - Tests that execute code without actually catching defects
+  - Mutation testing as evidence of test suite fault-detection power
+  - Regression tests for confirmed bugs
+  - Flaky tests and root causes that require investigation
+  - Testing concurrency, resource cleanup, and side effects
+  - Reading test failures as evidence requiring explanation
+  - Never equating a green test suite with a complete proof of correctness
+- level1: Security
+  level2:
+  - Trust boundaries and untrusted input sources
+  - Validating data by domain rules and usage context
+  - Access control and the principle of least privilege
+  - Separating untrusted data from executable commands or queries
+  - Protecting secrets in source code, configs, and error messages
+  - Keeping sensitive data out of logs
+  - Handling security check failures according to fail-closed contracts
+  - Bounding resources against malformed inputs or traffic spikes
+  - Third-party dependencies and software supply-chain provenance
+  - Distinguishing dangerous code patterns from actual system risk
+  - Combining design review, analysis, and testing around threat models
+- level1: Performance and Resources
+  level2:
+  - Defining latency, throughput, and memory requirements
+  - Choosing suitable algorithms and data structures
+  - Measuring before optimizing hot code paths
+  - CPU, allocation, I/O, and wait-time costs
+  - Resource lifecycles and leak indicators
+  - Bounding buffers, queues, and concurrent work
+  - Performance under scale and skewed data distributions
+  - Warmup, caching, and repeatable measurement conditions
+  - Distinguishing local microbenchmarks from whole-application behavior
+  - Trading optimization against clarity and correctness
+  - Verifying improvements with before-and-after measurements
+  - Documenting the assumptions that make an optimization beneficial
+- level1: Documentation
+  level2:
+  - How source code, tests, and documentation serve distinct needs
+  - Explaining purpose, scope, and intended usage
+  - Documenting contracts, invariants, and failure modes
+  - Commenting why rather than restating individual lines
+  - Accurate usage examples and documenting their limits
+  - Recording design decisions alongside considered alternatives
+  - Diagrams that clarify structure and data flows
+  - Error messages and diagnostic runbooks
+  - Keeping docs close to code while assigning clear ownership
+  - Detecting documentation that has drifted from behavior
+  - Updating documentation alongside related code changes
+- level1: Conventions and Consistency
+  level2:
+  - Formatting, naming, and idiomatic expression conventions
+  - Distinguishing style preferences from correctness issues
+  - Consistency within a file, module, and team
+  - Using automated formatters to eliminate manual style debates
+  - Conventions for exceptions, nulls, resources, and logging
+  - Aligning rules with language version and module style
+  - Automating clear, repeatable convention checks
+  - Justified exceptions instead of mechanical rule enforcement
+  - Capturing conventions in searchable examples and guides
+  - Updating conventions without mixing formatting noise into logic changes
+- level1: Automated Checks
+  level2:
+  - The compiler and type system as the first line of defense
+  - Formatting and code-style linters
+  - Static analysis for bug patterns and data-flow defects
+  - Checking dependency rules and architectural boundaries
+  - Scanning third-party dependencies and known vulnerabilities
+  - Automated tests and runtime assertions
+  - Distinguishing tool checks from holistic quality criteria
+  - Analysis coverage across source code, bytecode, and configs
+  - False positives, false negatives, and analyzer assumptions
+  - How API models, annotations, and context affect analysis results
+  - Difference between finding severity and finding confidence
+  - Layering complementary checks rather than relying on one tool
+  - Verifying fixes and outcomes after updating rule sets
+- level1: Quality Metrics
+  level2:
+  - Defining the question to answer before picking a metric
+  - Code size and where line counts are meaningful
+  - Complexity metrics and the distribution of hard-to-read spots
+  - Duplication metrics and syntactic vs. semantic duplication
+  - Coverage metrics and assertion quality in tests
+  - Dependencies, cycles, and concentration of responsibilities
+  - Change frequency, defect history, and prioritizing hotspots
+  - Tracking trends over time rather than single snapshots
+  - Normalizing scope before comparing components
+  - Avoiding inferring quality from raw warning counts alone
+  - Risk of optimizing a metric at the expense of real goals
+  - Combining quantitative metrics with qualitative review and behavioral evidence
+  - Never using a single metric to rank individuals or assert root cause
+- level1: Code Smells
+  level2:
+  - Code smells as signals to investigate, not automatic bug verdicts
+  - Long methods and classes accumulating too many responsibilities
+  - Repeated conditionals, excessive branching, and tangled state
+  - Duplicated domain knowledge scattered across files that change together
+  - Long parameter lists and data clumps
+  - Primitive obsession for domain concepts needing validation
+  - Temporary variables and fields extending state lifetime unnecessarily
+  - Deep coupling to the internal details of other objects
+  - Shotgun surgery vs. divergent change
+  - Speculative generality and unused abstractions
+  - Comments compensating for unclear code intent
+  - Distinguishing local code smells from upstream design or requirement causes
+- level1: Technical Debt
+  level2:
+  - What is technical debt and how does it differ from ordinary bugs?
+  - Cost of remediation vs. ongoing carrying cost of a decision
+  - Deliberate debt, inadvertent debt, and shifting context
+  - Debt in design, testing, dependencies, and team knowledge
+  - Documenting debt impact using concrete change scenarios or incidents
+  - Estimating with uncertainty ranges instead of false precision
+  - Prioritizing by risk, change frequency, and improvement value
+  - Accepting, tracking, or paying down debt under explicit criteria
+  - Distinguishing targeted investment from preference-driven rewrites
+  - Paying down debt incrementally without introducing new debt
+  - Verifying reduced cost or risk after remediation
+- level1: Refactoring
+  level2:
+  - Refactoring as changing internal structure while preserving behavioral contracts
+  - Distinguishing refactoring, bug fixing, and requirement changes
+  - Identifying the behavioral scope that must be protected
+  - Preparing test evidence before editing code
+  - Making small, verifiable, reversible transformations
+  - Extracting methods, renaming, and moving responsibilities purposefully
+  - Removing duplicated knowledge while preserving legitimate variations
+  - Reducing mutable state and making dependencies explicit
+  - Controlling impacts on APIs and persisted data
+  - Running appropriate checks after every meaningful step
+  - Evaluating the new structure by readability and ease of change
+  - Stopping once the improvement goal has been demonstrated
+- level1: Code Review
+  level2:
+  - Goals of code review and limits of manual reading
+  - Understanding the change's requirements, scope, and risk
+  - Reviewing overall design before inspecting line-by-line details
+  - Checking contracts, boundary cases, and error paths
+  - Inspecting data, state, concurrency, and resource handling where relevant
+  - Evaluating tests and verification evidence
+  - Distinguishing blocking defects, improvement suggestions, and personal preferences
+  - Writing actionable comments with location, rationale, and concrete impact
+  - Suggesting fixes while respecting the author's ownership
+  - Keeping changes focused so reviewers can evaluate them thoroughly
+  - Resolving disagreements via contracts, conventions, and evidence
+  - Recording decisions whose impact extends beyond a single change
+- level1: Quality Gates
+  level2:
+  - How a quality gate defines change acceptance criteria
+  - Selecting checks based on risk and feedback speed
+  - Checks at the local workstation, pre-merge, and CI
+  - Keeping check configurations consistent across environments
+  - Ordering feedback from fast checks to expensive checks
+  - Preventing new issues while managing backlog via baselines
+  - Setting justified thresholds and reviewing them in context
+  - Distinguishing failed quality checks from broken tooling
+  - Diagnosing, fixing, and tracking flaky checks
+  - Narrowly scoped waivers with evidence and expiration dates
+  - Confirming fixes with a fresh verification run
+  - Ensuring gates never replace human design and security review
+  - Adjusting the pipeline when check cost exceeds feedback value
+- level1: Legacy Codebases
+  level2:
+  - Mapping behavior, dependencies, and critical execution paths
+  - Distinguishing old code from code that is unsafe to change
+  - Identifying high-risk areas by defect history and active change demand
+  - Writing characterization tests before modifying underspecified code
+  - Separating existing behavior to preserve from confirmed bugs
+  - Creating seams to break dependencies and improve testability
+  - Introducing automated checks in manageable slices
+  - Using baselines while catching newly introduced issues
+  - Making targeted local improvements during required feature work
+  - Migrating incrementally while managing compatibility
+  - Evaluating rewrites using evidence on cost and risk
+  - Re-reading structure and verifying behavior after each migrated slice
+- level1: Collaboration and Ownership
+  level2:
+  - Code quality as a shared responsibility with clear ownership
+  - Aligning on a concrete Definition of Done for changes
+  - Turning quality goals into actionable team working agreements
+  - Sharing vocabulary, good examples, and post-incident lessons
+  - Preserving domain knowledge across ownership transitions
+  - Pairing and mentoring to pass on engineering reasoning
+  - Giving feedback on code and impact rather than judging people
+  - Balancing feature delivery speed with ongoing quality upkeep
+  - Recording exceptions and explicit risk-acceptance decisions
+  - Using incidents and maintenance friction as inputs for improvement
+- level1: Hands-On Practice
+  level2:
+  - Evaluating two implementations of the same requirement
+  - Turning an ambiguous requirement into a contract and test cases
+  - Renaming and restructuring code to clarify intent
+  - Reducing complexity in a heavily branched processing method
+  - Clarifying ownership and invariants in a data model
+  - Decoupling time or I/O dependencies to improve testability
+  - Writing a regression test that reproduces a confirmed defect
+  - Triaging automated warnings and arguing their actual relevance
+  - Comparing quantitative metrics against qualitative code review findings
+  - Performing a small refactor with before-and-after verification evidence
+  - Reviewing a change by contract, risk, and test coverage
+  - Drafting a remediation plan for a concrete technical debt item
+  - Proposing an appropriate quality gate for a Java module
+- level1: Continuous Improvement
+  level2:
+  - Identifying quality problems currently causing real engineering cost
+  - Choosing an improvement goal specific enough to verify
+  - Capturing current baseline, scope, and initial evidence
+  - Prioritizing changes by impact, risk, and effort
+  - Piloting changes on a small scope
+  - Re-measuring and interpreting results in context
+  - Checking for side effects and added maintenance overhead
+  - Keeping, adjusting, or retiring rules based on evidence
+  - Scaling practices that proved effective
+  - Revisiting criteria when requirements, team, or environment shift
+  - Sustaining the feedback loop across code, tests, reviews, and operations

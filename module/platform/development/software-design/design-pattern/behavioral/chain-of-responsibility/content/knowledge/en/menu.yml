@@ -1,0 +1,301 @@
+menu:
+- level1: Chain of Responsibility Overview
+  level2:
+  - The request-dispatch problem when the sender does not know who handles it
+  - Idea of passing a request along a chain of specialized handlers
+  - Goal of decoupling the sender from specific logic and processing order
+  - Scenarios well suited for Chain of Responsibility
+  - Benefits for extensibility, reuse, and reconfigurability
+  - Trade-offs in traceability, latency, and unhandled requests
+  - When direct calls or simpler alternatives are preferable
+  - End-to-end running example from request intake to response
+- level1: Roles and Structure
+  level2:
+  - Client creating requests and invoking the chain entry point
+  - Handler defining the common interface for receiving and handling requests
+  - Concrete Handler implementing one focused business responsibility
+  - Successor representing the next handler and forwarding link
+  - Chain managing execution order and termination policies
+  - Request, Response, and Context carrying data across steps
+  - Class and sequence diagrams of a request traversing the chain
+  - Separating chain assembly responsibilities from request handling
+- level1: Processing Semantics
+  level2:
+  - Deciding to handle, forward, or stop at each handler
+  - First-match variant that stops once a handler processes the request
+  - Pipeline variant where multiple handlers contribute to one request
+  - Processing locally and forwarding the request to the next step
+  - Rejecting a request and short-circuiting with a clear reason
+  - Distinguishing skipping a handler from terminating the entire chain
+  - Policy when reaching the end of the chain with no handler claiming it
+  - Pre-forwarding work vs. post-forwarding work as control unwinds
+- level1: Handler Contracts
+  level2:
+  - Designing the Handler interface with clear input and output types
+  - Choosing stored next references vs. passing a continuation parameter
+  - Separating applicability checks from handling logic when needed
+  - Specifying forwarding rights and how many times next may be called
+  - Designing generics to preserve type safety across the chain
+  - Conventions for null, immutability, and mutating request data
+  - Documenting errors, side effects, and thread-safety requirements
+  - Keeping contracts minimal so handlers can be added without changing clients
+- level1: Java Implementation
+  level2:
+  - Modeling request and result types for a minimal Java example
+  - Building the Handler interface and abstract forwarding base class
+  - Implementing concrete handlers with a single responsibility each
+  - Wiring a chain manually and invoking it from a client
+  - Implementing a default terminal handler for unclaimed requests
+  - Implementing a list-backed chain with an iterative dispatcher
+  - Expressing simple handlers using functional interfaces and lambdas
+  - Comparing execution results when reordering or omitting a handler
+- level1: Processing Results
+  level2:
+  - Comparing void, boolean, Optional, and dedicated result contracts
+  - Modeling continue, handled, rejected, and failed statuses
+  - Separating business outcomes from chain control signals
+  - Carrying return values, reason codes, and metadata in results
+  - Distinguishing an unhandled request from a valid empty result
+  - Aggregating results when multiple handlers contribute data
+  - Transforming results on the return path to earlier handlers
+  - Standardizing how results map back to caller responses
+- level1: Request Context
+  level2:
+  - Separating business payloads from control and observability metadata
+  - Propagating correlation IDs, caller identity, and deadlines
+  - Choosing immutable contexts vs. mutable contexts
+  - Designing typed keys to avoid turning context into an untyped bag
+  - Declaring which context data each handler reads, creates, or mutates
+  - Controlling implicit coupling between producer and consumer handlers
+  - Isolating contexts across requests and limiting sensitive data storage
+  - Passing context explicitly across thread and async boundaries
+- level1: Assembling the Chain
+  level2:
+  - Choosing a handler list structure vs. linked node references
+  - Using a builder to declare ordering and construct a valid chain
+  - Separating assembly factories from domain handler classes
+  - Checking for empty chains, null handlers, and missing terminal links
+  - Detecting cycles and accidental duplicate handler registrations
+  - Expressing ordering constraints among dependent handlers
+  - Reusing chain segments and selecting chains by request type
+  - Validating chain configuration before publishing to clients
+- level1: Dynamic Configuration
+  level2:
+  - Registering handlers in a registry and mapping config keys to types
+  - Enabling, disabling, and ordering handlers via config or feature flags
+  - Selecting chains by tenant, feature, or request attributes
+  - Validating new configurations and rejecting dependency-order violations
+  - Building immutable snapshots so one request uses one chain version
+  - Swapping the active chain reference atomically on config reload
+  - Tagging config versions for tracing and rollback
+  - Handling invalid config reloads while keeping the valid active chain
+- level1: Chain Lifecycle
+  level2:
+  - Distinguishing shared handlers, per-request handlers, and attached resources
+  - Initializing dependencies and verifying readiness before accepting traffic
+  - Defining ownership of executors, connections, and closeable resources
+  - Cleaning up resources on success, failure, and cancellation paths
+  - Draining in-flight requests and stopping new intake on shutdown
+  - Releasing obsolete chain versions after active requests finish
+  - Preventing resource leaks when chain assembly or init fails
+  - Ensuring close-once semantics without closing shared dependencies
+- level1: Input Validation Chains
+  level2:
+  - Building validation chains across syntax, semantics, and business rules
+  - Choosing fail-fast on first error vs. collecting independent errors
+  - Distinguishing sanitization, normalization, and validation
+  - Ordering cheap checks before checks calling external services
+  - Representing field-level errors and reporting them to callers
+  - Advancing to business processing only after required checks pass
+  - Controlling side effects inside input-validation handlers
+  - Extending rule sets while keeping ordering and result contracts stable
+- level1: Errors and Recovery
+  level2:
+  - Distinguishing business rejections, config errors, and infrastructure failures
+  - Choosing error return types vs. throwing exceptions by chain contract
+  - 'Deciding where to catch errors: handler, dispatcher, or system boundary'
+  - Halting the chain and preserving root causes when a handler fails
+  - Continuing after an error only when policy and data state allow
+  - Designing fallbacks when a handler's external dependency is unavailable
+  - Scoping retries carefully to avoid re-running side-effecting steps
+  - Preserving primary exceptions if error handling or cleanup also fails
+- level1: Transactions and Side Effects
+  level2:
+  - Classifying pure computation handlers vs. state-mutating handlers
+  - Defining transaction boundaries for a single handler vs. the whole chain
+  - Commit and rollback rules when a chain short-circuits or fails
+  - Applying idempotency for repeated requests and retry policies
+  - Deferring side effects until all mandatory validations pass
+  - Designing compensating actions when full rollback is impossible
+  - Controlling post-commit event publishing and duplicate delivery
+  - Clarifying transaction limits across threads, async tasks, and remote calls
+- level1: Concurrency
+  level2:
+  - Distinguishing concurrent requests on a chain from parallel step execution
+  - Preferring stateless handlers and immutable chains for thread sharing
+  - Isolating per-request state instead of storing it in shared handler fields
+  - Synchronizing shared caches, counters, and shared resources when needed
+  - Publishing chain configurations safely under the Java Memory Model
+  - Maintaining consistency when swapping chains during active requests
+  - Avoiding long-held locks, deadlocks, and contention on slow steps
+  - Testing for race conditions and cross-request data leaks
+- level1: Asynchronous Chains
+  level2:
+  - Designing AsyncHandler returning a CompletionStage of the result
+  - Composing dependent steps with thenCompose and mapping with thenApply
+  - Preserving ordering, forwarding, and early exit in async chains
+  - Choosing executors for CPU-bound work vs. blocking I/O work
+  - Avoiding blocking join or get calls inside async handler pipelines
+  - Propagating context and observability scopes across async callbacks
+  - Propagating errors and placing recovery boundaries in CompletionStage
+  - Running independent branches in parallel and joining before dependent steps
+- level1: Timeouts and Cancellation
+  level2:
+  - Distinguishing per-handler timeouts from end-to-end request deadlines
+  - Propagating deadlines and computing remaining time budgets for next steps
+  - Stopping forwarding when the request expires or is canceled
+  - Designing cooperative cancellation and handling thread interruption
+  - Distinguishing a timed-out Future from actually stopping background work
+  - Propagating cancellation signals to tasks and interruptible I/O calls
+  - Resolving races among completion, failure, and cancellation cleanly
+  - Cleaning up resources and testing work still running after timeouts
+- level1: Reactive Chains
+  level2:
+  - Mapping handler contracts to reactive Publisher return types
+  - Deferring execution until subscribe and distinguishing empty vs. skipped
+  - Sequencing handlers and expressing early termination reactively
+  - Propagating context via Reactor Context instead of ThreadLocal
+  - Offloading blocking operations off non-blocking event loops
+  - Applying backpressure when input is a stream of many requests
+  - Handling timeouts, cancellation, and retries without duplicating side effects
+  - Choosing reactive, CompletableFuture, or synchronous chains by actual need
+- level1: Web Middleware
+  level2:
+  - Mapping request, response, and next into Chain of Responsibility
+  - Running logic before and after delegating to the next middleware
+  - Ordering correlation IDs, input validation, and endpoint handlers
+  - Short-circuiting with an early response when a request is rejected
+  - Placing exception-handling middleware to cover the right failure scope
+  - Tracking whether a response has already been written or committed
+  - Protecting streaming request bodies from accidental multiple reads
+  - Determining middleware order and checking its impact on final responses
+- level1: Servlet Filters
+  level2:
+  - Roles of Filter, FilterChain, ServletRequest, and ServletResponse
+  - Calling doFilter to forward vs. returning early to terminate at a filter
+  - Wrapping pre- and post-chain.doFilter logic with guaranteed cleanup
+  - Using request and response wrappers to transform payloads
+  - Configuring URL mappings, dispatcher types, and filter ordering
+  - Distinguishing REQUEST, FORWARD, INCLUDE, ERROR, and ASYNC dispatches
+  - Handling async dispatch when doFilter returns before request completion
+  - Avoiding double writes, double chain calls, and request state in fields
+- level1: Spring Integration
+  level2:
+  - Registering handlers via dependency injection and assembling in config
+  - Managing bean ordering and verifying the resulting chain order
+  - Organizing Servlet Filters and OncePerRequestFilter by dispatch types
+  - Distinguishing Servlet Filters from Spring MVC HandlerInterceptors
+  - Distinguishing selecting a SecurityFilterChain from executing its filters
+  - Designing WebFilter and forwarding via WebFilterChain in WebFlux
+  - Controlling bean scopes, transactions, and context in shared handlers
+  - Integration-testing ordering, early exits, and error handling in Spring chains
+- level1: Chain Security
+  level2:
+  - Placing authentication and authorization before resource-accessing handlers
+  - Default-deny design when no security handler grants access
+  - Distinguishing a non-applicable handler from an allow decision
+  - Preventing dynamic config from skipping or reordering mandatory checks
+  - Trusting only identities and metadata verified at system boundaries
+  - Controlling sensitive data in contexts, exceptions, and logs
+  - Enforcing request size, rate, and processing-cost limits
+  - Verifying error, timeout, and fallback paths never bypass security guards
+- level1: Observability
+  level2:
+  - Recording which handlers ran, skipped, or terminated the chain
+  - Correlating logs with request IDs and chain config versions
+  - Measuring per-handler latency and total request latency
+  - Counting handled, rejected, unhandled, errored, and timed-out requests
+  - Emitting traces and spans showing step ordering and relationships
+  - Separating a handler's own work time from downstream wait time
+  - Bounding metric label cardinality and hot-path logging overhead
+  - Diagnosing slow handlers, unexpected stops, and order-dependent bugs
+- level1: Testing
+  level2:
+  - Unit-testing each handler's applicability predicate and handling logic
+  - Contract-testing forwarding, stopping, and single-call next behavior
+  - Using fakes or spies to verify chain ordering and end-to-end outcomes
+  - Covering empty chains, no matching handler, bad configs, and cycles
+  - Testing exceptions, fallbacks, retries, and valid side-effect preservation
+  - Testing async chains, timeouts, and cancellation with deterministic clocks
+  - Testing concurrent requests and live config swaps under load
+  - Web integration testing for early responses, dispatches, and committed responses
+- level1: Performance
+  level2:
+  - Analyzing linear traversal cost across actually executed handlers
+  - Placing cheap, high-rejection checks early where semantics allow
+  - Comparing recursive linked chains vs. loop-based iterative dispatchers
+  - Reducing context allocations, copies, and unnecessary callbacks
+  - Bounding queues, concurrency, and pending tasks to prevent overload
+  - Distinguishing multi-request throughput gains from single-request latency
+  - Measuring CPU with JMH and load-testing chains with I/O or frameworks
+  - Checking latency percentiles, error rates, and resources before optimizing
+- level1: Pattern Comparisons
+  level2:
+  - Chain of Responsibility vs. Strategy in selecting processing algorithms
+  - Chain of Responsibility vs. Decorator in wrapping behavior and forwarding
+  - Chain of Responsibility vs. Pipeline in early exit and multi-step work
+  - Chain of Responsibility vs. Command in representing actions and dispatch
+  - Chain of Responsibility vs. Observer in broadcasting events to receivers
+  - Chain of Responsibility vs. State in state-driven behavior selection
+  - Chain of Responsibility vs. rule engines for managing business conditions
+  - Linear chains vs. branching, stateful, or long-running workflows
+- level1: Anti-Patterns
+  level2:
+  - Turning a chain into bloated handlers doing too many responsibilities
+  - Relying on implicit ordering and undocumented context bag keys
+  - Swallowing exceptions and forwarding requests in an invalid state
+  - Forgetting to call next, calling next twice, or creating cycles
+  - Using null or ambiguous booleans for multiple distinct outcomes
+  - Sharing request state in singletons or mutating chains mid-traversal
+  - Retrying the entire chain and duplicating payments, writes, or events
+  - Overusing chains for simple flows or replacing every conditional branch
+- level1: Refactoring to a Chain
+  level2:
+  - Spotting if-else or switch blocks mixing independent responsibilities
+  - Pinning existing behavior with representative scenarios and regression tests
+  - Extracting applicability conditions and handling logic into small handlers
+  - Preserving rule precedence and unhandled-request policies
+  - Moving chain assembly out of clients and business logic
+  - Replacing implicit context coupling with typed inputs and results
+  - Migrating incrementally and comparing behavior before full adoption
+  - Re-evaluating complexity, modifiability, and ops cost after refactoring
+- level1: Java Hands-On Practice
+  level2:
+  - Building a tiered customer-support escalation chain
+  - Building an order validation chain with fail-fast and error-collection modes
+  - Building an approval-limit chain returning clear rejection reasons
+  - Writing a builder that checks config, dependency order, and cycles
+  - Reloading chains dynamically via immutable snapshots under concurrent traffic
+  - Converting a service-call chain to CompletionStage with proper executors
+  - Adding deadlines, cooperative cancellation, and side-effect-safe retries
+  - Completing tests and benchmarks to justify each design decision
+- level1: Web Hands-On Practice
+  level2:
+  - Designing an API intake chain from correlation ID to business response
+  - Implementing a filter that short-circuits on invalid input or unauthorized access
+  - Implementing timing middleware with guaranteed cleanup on exceptions
+  - Wrapping requests and responses to control body reads and response writes
+  - Integrating a business handler chain with Spring dependency injection
+  - Testing async dispatch or WebFlux with context and cancellation propagation
+  - Testing filter order, error paths, timeouts, and concurrent requests
+  - Simulating config changes and using logs, metrics, and traces to locate faulty handlers
+- level1: Operating Chains in Production
+  level2:
+  - Publishing handler order diagrams and contracts per request type
+  - Controlling configuration changes via versioning and pre-deploy validation
+  - Rolling out new handlers gradually with traffic canarying and telemetry
+  - Maintaining compatibility while multiple handler or chain versions serve traffic
+  - Setting alerts on errors, timeouts, saturation, and unhandled requests
+  - Triaging incidents by handler, downstream dependency, and config version
+  - Rolling back config safely while keeping in-flight requests consistent
+  - Auditing unused handlers, order dependencies, and operational cost periodically

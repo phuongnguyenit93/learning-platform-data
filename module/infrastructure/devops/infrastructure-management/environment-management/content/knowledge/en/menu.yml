@@ -1,0 +1,288 @@
+menu:
+- level1: Environment Management Overview
+  level2:
+  - What a Software Environment Is and Its Core Components
+  - Role of Environment Management in Dev, QA, and Operations
+  - Relationships Among App, Infra, Config, Data, and Dependencies
+  - Distinguishing Environment, Host, Cluster, Namespace, and Release Version
+  - Environment Management vs. Provisioning, Config Management, and Deployment
+  - Baselines, Desired State, Drift, and Reproducibility
+  - Balancing Provisioning Speed, Reliability, Safety, and Cost
+  - Risks of Unowned or Manually Managed Environments
+- level1: Environment Types
+  level2:
+  - Local Developer Environments vs. Remote Development Environments
+  - Integration Environments for Verifying Component Interaction
+  - QA Environments for Functional and Regression Testing
+  - User Acceptance Testing (UAT) Environments and Readiness Criteria
+  - Staging Environments for Production-Like Release Rehearsals
+  - Production Environments Serving Live Users and Data
+  - Performance, Soak, and Chaos/Resilience Test Environments
+  - Sandboxes for Scoped, Low-Blast-Radius Experimentation
+  - PR Preview Environments and On-Demand Ephemeral Environments
+  - Disaster Recovery Environments and Choosing Needed Tiers
+- level1: Environment Topology and Isolation
+  level2:
+  - Defining Purpose, Users, and Quality Targets per Environment
+  - Choosing Shared, Dedicated, or Hybrid Environments by Team Needs
+  - Isolating via Accounts, Subscriptions, Projects, Networks, Clusters, or Namespaces
+  - Evaluating Trust Boundaries and Failure Blast Radius
+  - Isolating Production from Non-Production by Data Risk and Access
+  - Namespace Isolation Limits and Guardrails in Shared Kubernetes Clusters
+  - Multi-AZ, Multi-Region, and Multi-Cloud Environment Topologies
+  - Right-Sizing Parity Without Blindly Cloning Production Scale
+  - Mapping Environments, Services, Versions, and Dependencies
+- level1: Environment Catalog and Ownership
+  level2:
+  - Building an Authoritative Environment Registry
+  - Environment Identifiers, Naming Conventions, and Resource Tags
+  - Tracking Purpose, Owners, Support Teams, and Cost Centers
+  - Recording Endpoints, Regions, Infra Accounts, and TTLs
+  - Splitting Ownership Across Dev, QA, Platform, and Ops
+  - Defining Readiness Criteria, Support Hours, and Internal SLAs
+  - Tracking Change History Linked to Source Repos and Tickets
+  - Reconciling the Registry with Live Cloud Resources to Spot Orphans
+- level1: Environment Lifecycle
+  level2:
+  - Request, Approval, Provision, Operate, Maintain, and Decommission Flow
+  - Defining Inputs, Preconditions, and Definition of Done for Provisioning
+  - Provisioning Infra, Configuring Services, Seeding Data, and Readiness Checks
+  - Publishing Endpoints and Handing Over Environments to Teams
+  - Patching Platforms and Maintaining Active Environments
+  - Pause vs. Restart vs. Reset vs. Recreate Semantics
+  - Extending Environment Leases and Owner Renewal Duties
+  - Retiring Environments, Retaining Needed Evidence, and Tearing Down
+  - Recovering from Partial Provisioning, Failed Teardowns, and Leftovers
+- level1: Environments as Code
+  level2:
+  - Combining IaC, Config Management, and Deployment Manifests
+  - Structuring Reusable Modules with Per-Environment Parameters
+  - Separating Shared Definitions, Intentional Overrides, and Secrets
+  - Pinning Tool, Module, Image, and Dependency Versions for Reproducibility
+  - Isolating IaC State Backends and Credentials per Environment
+  - Reviewing Changes via Git PRs, Execution Plans, and Test Evidence
+  - Distinguishing In-Place Updates from Destructive Replacements
+  - Importing Existing Resources into Code and Auditing Initial Drift
+  - Rebuilding Environments from Source Without Manual ClickOps
+- level1: Environment-Specific Configuration
+  level2:
+  - App Config vs. Infrastructure Config vs. Secrets
+  - Externalizing Environment Config from Source Code and Build Artifacts
+  - Choosing Env Vars, Config Files, or Centralized Config Services
+  - Designing Base Defaults, Override Layers, and Clear Precedence
+  - Validating Types, Required Keys, Defaults, and Failing Fast on Invalid Config
+  - Versioning Configs and Checking Compatibility with App Releases
+  - Restart-Required Settings vs. Dynamic Runtime Config
+  - Managing Feature Flags, Targeting Scopes, and Flag Cleanup
+  - Guarding Endpoints, DB Names, and Env IDs Against Miswiring
+  - Spring Boot Environment Config Examples and Limits of Profiles
+- level1: Secrets and Workload Identity
+  level2:
+  - Classifying Passwords, Tokens, API Keys, Certificates, and Machine Identities
+  - Isolating Secret Stores and Access Scopes per Environment
+  - Enforcing Least Privilege for Users, Apps, and CI Pipelines
+  - Preferring Workload Identity and Short-Lived Credentials Over Static Keys
+  - Injecting Secrets at Runtime Without Committing to Git or Baking into Images
+  - Rotating, Revoking, and Replacing Secrets Without Downtime
+  - Preventing Secrets from Leaking in Logs, IaC Plans, and Diagnostics
+  - Restricting Secret Access in Preview Environments and Untrusted PRs
+  - Auditing Secret Access and Responding to Credential Exposure
+- level1: Networking and Access Boundaries
+  level2:
+  - Network Segmentation, Routing, and Ingress/Egress Policies per Environment
+  - Managing DNS Zones, Subdomains, and Endpoint Naming Conventions
+  - Issuing, Renewing, and Revoking TLS Certificates per Environment
+  - Controlling Internal Access via VPN, Bastions, or Identity-Aware Proxies
+  - Enforcing Firewalls, Security Groups, and Kubernetes NetworkPolicies
+  - Blocking Cross-Environment Traffic and Auditing Production Access Paths
+  - Separating OAuth Callbacks, Webhooks, and SSO Redirects per Environment
+  - Managing IP Allowlists and External Partner Connectivity
+  - Configuring Proxies, Internal DNS, and Service Discovery in Shared Clusters
+  - Verifying Network Isolation and Access Rules After Config Changes
+- level1: Local Development Environments
+  level2:
+  - Standardizing JDK, Build Tool, and Local Service Versions
+  - Providing Sample Env Templates and Onboarding Docs Without Real Secrets
+  - Using Containers or Devcontainers to Minimize Machine Drift
+  - Running Local Databases, Caches, and Queues with Compose
+  - Choosing Real Containers vs. Mocks vs. Sandboxes per Dependency
+  - Creating Seed Data and Repeatable Local Reset Scripts
+  - Managing Ports, Local Domains, Dev Certs, and Concurrent Projects
+  - Doctor Scripts and Handling OS/CPU Architecture Differences (x86 vs. ARM)
+- level1: Shared Environments
+  level2:
+  - Defining Users and Shared Scope Across Infra, Apps, and Data
+  - Partitioning Namespaces, Accounts, and Datasets per Team or Test Run
+  - Booking Schedules, Environment Locks, and Resolving Contention
+  - Preventing Concurrent Deploys from Overwriting Active QA Builds
+  - Scheduling Data Resets and Communicating Breaking Changes
+  - Distinguishing App Bugs from Cross-Team Interference
+  - Setting Maintenance Windows, Freeze Periods, and Support Workflows
+  - Deciding When to Graduate from Shared to Dedicated Environments
+- level1: Ephemeral and Preview Environments
+  level2:
+  - PR Preview Environments vs. Job-Scoped Test Environments
+  - Deciding What to Provision Per-Preview vs. Share Across Previews
+  - Deterministic Naming per Change Without Collisions on Concurrent Runs
+  - Automating Provisioning on Authenticated, Authorized PR Events
+  - Exposing Preview URLs, Seed Data, and Access Details to Reviewers
+  - Constraining Untrusted Code, Secrets, and Internal Network Access
+  - Updating Previews Idempotently on New Commits
+  - Enforcing TTLs, Extensions, and Automatic Cleanup on PR Close/Merge
+  - Reclaiming DNS Records, Certs, Databases, Volumes, and Child Resources
+  - Weighing Fast Feedback Against Provisioning Latency and Cost
+- level1: Test Data and Environment Data
+  level2:
+  - Classifying Production Data, Sanitized Test Data, and Synthetic Data
+  - Sizing Representative Datasets for Functional and Load Testing
+  - Masking, Anonymizing, or Synthesizing Data Before Leaving Production
+  - Governing PII and Secrets in Clones and Database Snapshots
+  - Isolating DB Accounts, Databases, Schemas, and Write Privileges
+  - Idempotent Data Seeding for Deterministic Starting States
+  - Refreshing and Resetting Data Without Disrupting Active Tests
+  - Aligning Schema Versions and Migrations with App Deployments
+  - Testing Schema Compatibility Across Concurrent App Versions
+  - Enforcing Data Retention, Deletion Verification, and Snapshot Scrubbing
+  - Preventing Test Data from Triggering Real Emails, Payments, or Webhooks
+- level1: External and Shared Dependencies
+  level2:
+  - Inventorying Databases, Caches, Queues, and External APIs per Env
+  - Tracking Dependency Versions, Configs, and API Contracts
+  - Choosing Real Services vs. Partner Sandboxes vs. Mocks/Stubs
+  - Isolating Queues, Topics, Buckets, and Cache Key Prefixes
+  - Managing Test Accounts, Rate Limits, and Third-Party API Costs
+  - Orchestrating Startup Order and True Readiness Checks
+  - Handling Unavailable Dependencies with Timeouts, Retries, and Fallbacks
+  - Validating Shared Dependency Upgrades Before Consumer Teams Switch
+- level1: Environment Parity
+  level2:
+  - Goal of Keeping Dev, Staging, and Production Sufficiently Aligned
+  - Intentional Differences vs. Uncontrolled Environment Divergence
+  - Aligning Runtimes, OS, Base Images, and Backing Service Versions
+  - Keeping Schemas, Data Shapes, and Dependency Behavior Consistent
+  - Defining Acceptable Gaps in Scale, Load, Latency, and Redundancy
+  - Promoting Identical Immutable Artifacts with Runtime Config Injection
+  - Tracking Compatibility Matrices Across Independently Released Services
+  - Measuring and Closing Parity Gaps That Cause Prod-Only Bugs
+- level1: Environment Verification
+  level2:
+  - Defining Environment Acceptance Criteria Before Handover
+  - Verifying Infra, Networking, DNS, TLS, and Access Controls
+  - Liveness vs. Readiness vs. Functional Verification
+  - Running Smoke Tests for Core Flows and Downstream Connectivity
+  - Verifying Configs, Secrets Presence, and Versions Without Leaking Values
+  - Validating Schemas, Seed Data, and Cross-Environment Isolation
+  - Testing Network Isolation, Resource Quotas, and Least Privilege
+  - Testing Reproducibility via Clean Provision, Reset, and Teardown
+  - Recording Verification Evidence Tagged to Env ID and Version
+  - Distinguishing Environment Readiness from Release Candidate Sign-Off
+- level1: Release and CI/CD Integration
+  level2:
+  - Live Infrastructure vs. CI/CD Platform Environment Objects
+  - Designing Promotion Pipelines Across Dev, QA, Staging, and Prod
+  - Linking Releases to Artifact, Config, Infra, and Schema Versions
+  - Separating Build Permissions from Per-Environment Deploy Permissions
+  - Configuring Approval Gates and Policy Checks by Environment Risk
+  - Serializing Deploys and Using Environment Locks to Prevent Races
+  - Orchestrating Migrations, Config Updates, and App Rollouts in Order
+  - Tracking Deployment History and Currently Running Versions
+  - Decoupling Feature Rollouts from Code Deployments with Flags
+- level1: Protecting Production
+  level2:
+  - Classifying Criticality and High-Risk Production Operations
+  - Separating Production Admin Identities and Permissions from Non-Prod
+  - Just-in-Time Access, MFA, and Privileged Session Auditing
+  - Break-Glass Emergency Access and Post-Incident Access Reviews
+  - Preventing Human Error with Clear Context Prompts and Target Checks
+  - Restricting Production Data Access for Debugging and Reproduction
+  - Change Windows and Automated Change Freezes During Incidents
+  - Scoping Production Experiments/Canaries with Instant Kill Switches
+  - Logging Manual Interventions and Reconciling with Desired State
+- level1: Drift Detection and Control
+  level2:
+  - Infra, Config, Data, Version, and Permission Drift
+  - Defining Baselines and Desired State as the Comparison Reference
+  - Detecting Manual Out-of-Band Modifications
+  - Scheduled Audits vs. Event-Driven vs. Continuous Reconciliation
+  - Triaging Benign Noise, Valid Exceptions, and High-Risk Drift
+  - Evaluating Impact Before Reconciling to Avoid Clobbering Valid State
+  - Back-Porting Emergency Hotfixes into Environment Code
+  - Tracking Drift Age, Remediation Owners, and Baseline Compliance
+- level1: Lifecycle Automation
+  level2:
+  - Designing Guardrailed Self-Service Environment Portals
+  - Providing Golden Environment Templates and Template Versioning
+  - 'Modeling Provisioning State Machines: Requested, Running, Ready, Failed'
+  - Building Idempotent Automation Tasks Safe for Retries
+  - Handling Concurrency, Per-Environment Locks, and Task Quotas
+  - Timeouts, Bounded Retries, Cancellation, and Partial-Provision Cleanup
+  - Enforcing Cost, Region, Data, and Access Policies Pre-Provision
+  - Automated Scheduling, Hibernation, Lease Extensions, and Teardown
+  - Auditing Requester, Inputs, Template Version, and Run Outcomes
+- level1: Observing Environments
+  level2:
+  - Tagging Logs, Metrics, Traces, and Deploy Events with Environment IDs
+  - Building Per-Environment Dashboards for App, Infra, and Dependencies
+  - Separating Environment Failures from App Bugs or Bad Releases
+  - Tracking Provisioning Time, Queue Wait, Success Rate, and Teardown Time
+  - Monitoring Shared Environment Uptime and Team Wait Impact
+  - Scoping Alerts by Environment Tier and Operating Hours
+  - Securing Telemetry Access and Scrubbing Sensitive Data
+  - Controlling Metric Cardinality and Retention Across Ephemeral Envs
+  - Correlating Incidents with Config Changes, Deploys, and Traffic
+- level1: Capacity and Cost Management
+  level2:
+  - Sizing Environment Capacity Around Purpose and Expected Load
+  - Setting Quotas and Resource Limits to Prevent Noisy Neighbors
+  - Right-Sizing Non-Prod Using Actual Utilization Metrics
+  - Budgeting and Cost Allocation by Team, Project, and Environment Tag
+  - Scheduled Auto-Shutdown and Scale-Down for Non-Production
+  - Capping Concurrent Ephemeral and Preview Environments
+  - Detecting Idle Instances, Unattached Volumes, Unused IPs, and Orphans
+  - Accounting for Storage, Log Ingestion, Snapshots, and Egress Costs
+  - Balancing Cost Savings Against Startup Latency and Test Fidelity
+- level1: Environment Recovery
+  level2:
+  - Infrastructure Rebuild vs. Data Restore vs. Service Recovery
+  - Defining RTO, RPO, and Redundancy Tiers per Environment
+  - Choosing Backups, Snapshots, and Replication by Data Requirements
+  - Validating Backups via Isolated Restore Tests
+  - Matching App, Config, and Schema Versions During Restores
+  - Rollback Planning and Handling Irreversible Schema Migrations
+  - Standby Environments, Failover Criteria, and Split-Brain Prevention
+  - Running Recovery Drills, Timing RTO, and Updating Runbooks
+  - Tearing Down Drill Environments and Scrubbing Sensitive Data Afterward
+- level1: Environment Governance
+  level2:
+  - Defining Minimum Baseline Standards per Environment Criticality
+  - Managing Policy Exceptions with Rationale, Approvers, Mitigations, and Expiry
+  - Periodic Audits of Access, Ownership, and Continued Need
+  - Enforcing Data Residency, Retention, and Compliance Evidence
+  - Maintaining Audit Trails Linked to Approved Change Tickets
+  - Governing Partner Integrations and Third-Party Hosted Environments
+  - Standardizing Environment Docs, Runbooks, and Handover Checklists
+  - Measuring Maturity by Reproducibility, Safety, and Delivery Lead Time
+- level1: Troubleshooting
+  level2:
+  - Debugging Environment-Specific Failures by Diffing Versions and Configs
+  - Diagnosing Cross-Environment Miswiring to Prod DBs, Queues, or APIs
+  - Investigating Unhealthy Environments After Green Provisioning Runs
+  - Tracing DNS, TLS Certificate, Firewall, and IAM Failures
+  - Diagnosing Flaky Tests Caused by Dirty or Shared State
+  - Resolving Quota Exhaustion and Shared-Resource Contention
+  - Recovering Stalled Provision/Teardown Workflows Safely
+  - Finding Leaked DNS, Volumes, or Services After Preview Teardown
+  - Fixing Expired Secrets, Config Mismatches, and Post-Hotfix Drift
+  - Collecting Evidence, Isolating Changes, and Adding Preventive Guardrails
+- level1: Capstone Labs
+  level2:
+  - Building an Environment Registry and Matrix for a Sample Java App
+  - Designing Network, Identity, and Data Boundaries Between Prod and Non-Prod
+  - Provisioning an Environment from a Versioned Template with Overrides
+  - Seeding Synthetic Data, Dependencies, and Automated Readiness Probes
+  - Promoting an Immutable Artifact Across Test and Staging with Env Configs
+  - Creating a PR Preview Environment with TTL and Verifying Clean Teardown
+  - Simulating Manual Drift, Detecting It, and Reconciling via Automation
+  - Enforcing Quotas, Off-Hours Shutdowns, and Per-Env Cost Reports
+  - Restoring a Backup into an Isolated Environment and Measuring RTO
+  - Validating Results via Reproducibility, Isolation, Traceability, and Cleanup

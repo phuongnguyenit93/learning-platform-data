@@ -1,0 +1,417 @@
+menu:
+- level1: PKI Overview
+  level2:
+  - What PKI is and the problem of binding identities to public keys
+  - What digital certificates guarantee and what they do not
+  - Distinguishing keys, certificates, identities, and trust relationships
+  - 'Core components: CA, RA, subjects, relying parties, and repositories'
+  - End-to-end flow from certificate request to active use and retirement
+  - 'Public PKI versus Private PKI: trust scopes and use cases'
+  - Relationship among PKI, TLS, digital signatures, and certificate authentication
+  - 'Lifecycle map: discovery, issuance, deployment, renewal, revocation, and destruction'
+  - When PKI is required and when to choose another mechanism
+- level1: Cryptographic Foundations
+  level2:
+  - Symmetric and asymmetric cryptography in PKI systems
+  - Public/private key pairs and proof of identity control
+  - Hash functions and digital signatures in certificates
+  - How certificate signing differs from data encryption
+  - RSA, elliptic curves, and signature algorithm families
+  - Subject key algorithms versus CA signing algorithms
+  - Entropy, randomness sources, and secure key generation
+  - Key sizes, security strength levels, and protection lifetimes
+  - Crypto agility and why algorithms must be managed over time
+  - Distinguishing integrity, authentication, confidentiality, and legal non-repudiation
+- level1: X.509 Structure
+  level2:
+  - X.509 certificate structure and the role of ASN.1
+  - TBSCertificate, signature algorithm, and signature value fields
+  - Version, serial number, and serial-number uniqueness scope
+  - Issuer and Subject fields in a certificate
+  - notBefore, notAfter validity windows, and clock skew effects
+  - SubjectPublicKeyInfo and public key encoding
+  - Extensions in X.509 v3 certificates
+  - OIDs and reading attribute or extension names
+  - Critical extensions and relying-party validation behavior
+  - Distinguishing CA certificates from end-entity leaf certificates
+  - Why self-signed does not imply automatically trusted
+- level1: Certificate Extensions
+  level2:
+  - 'Basic Constraints: the CA flag and path-length limits'
+  - Key Usage and permitted cryptographic key operations
+  - Extended Key Usage and constraining certificate purposes
+  - Subject Alternative Name and supported identity types
+  - Subject Key Identifier and Authority Key Identifier
+  - Name Constraints and restricting names a CA may issue
+  - Certificate Policies and policy identifiers
+  - Policy Constraints, Policy Mappings, and Inhibit Any Policy
+  - Authority Information Access for issuer or OCSP retrieval
+  - CRL Distribution Points and Freshest CRL
+  - TLS Feature extension and Must-Staple support requirements
+  - Custom extensions and interoperability risks
+- level1: Names and Identities
+  level2:
+  - Distinguished Names and attributes inside Subject
+  - 'SAN formats: DNS names, IP addresses, URIs, and emails'
+  - Internationalized domain names, IDNA, and name comparison
+  - Hostname verification versus certificate signature validation
+  - Wildcard certificates and allowed name-matching scope
+  - Why Common Name must not replace SAN by default
+  - Designing identities for users, servers, devices, and workloads
+  - Stable identifiers versus attributes that change over time
+  - Multi-SAN certificates and blast radius on key compromise
+  - Why identity alone does not grant access authorization
+- level1: Formats and Tooling
+  level2:
+  - 'DER and PEM: identical data in different encodings'
+  - Certificates, certificate chains, and private key files
+  - PKCS#10 for certificate signing requests
+  - PKCS#7 and CMS for bundling certificates or signed data
+  - PKCS#8 and private key representations
+  - PKCS#12, PFX, and bundles containing keys with certificates
+  - Why file extensions alone do not determine file contents
+  - Inspecting certificates and CSRs with OpenSSL
+  - Comparing public keys to verify certificate-to-key pairs
+  - Converting formats without exposing or losing private keys
+  - Checking file permissions and protecting exported key bundles
+- level1: Trust Models
+  level2:
+  - Trust anchors and how trust decisions originate
+  - Trust stores versus certificate chains sent by servers
+  - Root, intermediate, and leaf certificate chains
+  - Valid cryptographic signatures versus trusted certification paths
+  - OS, browser, and application trust stores
+  - Alternate certification paths and multiple coexisting roots
+  - Cross-signing and trust bridges between hierarchies
+  - Distributing, updating, and removing trust anchors
+  - Certificate pinning, public key pinning, and operational risks
+  - Trust boundaries across partners, organizations, and environments
+- level1: CA Architecture
+  level2:
+  - Root CA, issuing CA, and registration authority roles
+  - Offline root CAs versus online issuing CAs
+  - Single-tier, two-tier, and multi-tier CA hierarchies
+  - Separating CAs by environment, purpose, and trust level
+  - Designing lifetimes and constraints between parent and subordinate CAs
+  - CA operational roles and separation of duties
+  - Centralized, hierarchical, and managed CA service models
+  - Repositories for CA certificates, CRLs, and status responders
+  - Separating management infrastructure from issuance infrastructure
+  - Containing blast radius when an issuing CA is compromised
+- level1: PKI Policies
+  level2:
+  - Certificate Policy and Certification Practice Statement
+  - Certificate profiles per intended usage
+  - Identity proofing and assurance levels prior to issuance
+  - Policies for algorithms, key sizes, and validity periods
+  - Policies for names, SANs, Key Usage, and Extended Key Usage
+  - Roles of owners, approvers, and operators
+  - Separation of duties and dual control for sensitive actions
+  - Rules for renewal, reissuance, revocation, and CA retirement
+  - Retention requirements for evidence, audit logs, and compliance data
+  - Mapping compliance requirements by industry and environment
+- level1: Key Protection
+  level2:
+  - Subject-side key generation versus centralized key generation
+  - Exportable keys versus non-exportable keys
+  - HSMs, TPMs, secure elements, and OS keystores
+  - Protecting CA keys versus end-entity leaf keys
+  - Key ceremonies and recording CA key-generation evidence
+  - Access control, least privilege, and key usage auditing
+  - Key backup, recovery, and protecting backup copies
+  - Distinguishing key backup from key escrow
+  - Custodian rotation and managing recovery key material
+  - Secure key transport or import when unavoidable
+  - Key destruction and verifying no uncontrolled copies remain
+  - Assessing impact on key loss or suspected key compromise
+- level1: Certificate Inventory
+  level2:
+  - Cataloging certificates and keys across the environment
+  - Discovering certificates on servers, devices, repos, and clouds
+  - Collecting issuers, serials, SANs, expiration dates, and fingerprints
+  - Mapping certificates to keys, services, endpoints, and environments
+  - Tracking technical owners, business owners, and alert recipients
+  - Tracking issuance sources, profiles, and automation mechanisms
+  - Classifying active, standby, orphaned, and unowned certificates
+  - Tracking dependency chains when one certificate serves multiple systems
+  - Lifecycle state tracking and change history
+  - Reconciling live assets against CMDB or source inventories
+  - Why private keys must never be stored as regular inventory fields
+- level1: Certificate Requests
+  level2:
+  - Identity registration and request initiation workflows
+  - Generating a key pair prior to creating a CSR
+  - Contents and signature of a PKCS#10 CSR
+  - Proof of possession and limits of CSR self-signatures
+  - Requested attributes versus CA-approved attributes
+  - Validating Subject, SANs, and public keys in CSRs
+  - Authenticating users or systems submitting requests
+  - Authorizing requests submitted on behalf of a subject
+  - Preventing over-privileged requests for names and usages
+  - Manual approvals, automated approvals, and audit trails
+  - Linking request IDs to issued certificates
+- level1: Verification and Issuance
+  level2:
+  - Verifying domain or resource control
+  - Verifying organization, individual, and device identity per profile
+  - DV, OV, EV validation and limits of what each proves
+  - Enforcing certificate profiles instead of blindly copying CSR fields
+  - Validating SANs, Key Usage, Extended Key Usage, and algorithms
+  - Generating serial numbers, setting validity, and selecting issuing CAs
+  - Pre-signing and post-signing certificate linting and quality checks
+  - Securing certificate signing APIs and interfaces
+  - Rate limiting issuance, anomaly detection, and preventing CA abuse
+  - Distributing issued certificates with required CA chains
+  - Retaining approval, issuance, and accountability records
+- level1: Automated Enrollment
+  level2:
+  - Solving automated enrollment and renewal at scale
+  - 'ACME: accounts, orders, authorizations, challenges, and certificates'
+  - HTTP-01, DNS-01, TLS-ALPN-01 challenges and deployment prerequisites
+  - Protecting ACME account keys and DNS API credentials
+  - External Account Binding when CAs require account association
+  - EST for certificate enrollment and re-enrollment
+  - SCEP and constraints for devices or legacy systems
+  - CMP for comprehensive certificate lifecycle management
+  - Distinguishing enrollment protocols from issuance policies
+  - Bootstrapping initial identity for subjects without a certificate
+  - Idempotency, retries, and avoiding duplicate issuance requests
+  - Revoking enrollment rights when devices or services retire
+- level1: Certificate Deployment
+  level2:
+  - Delivering certificates, CA chains, and keys to target workloads
+  - Verifying certificate-to-private-key match before deployment
+  - Certificate chain ordering configured on servers
+  - Missing intermediate certificates and client compatibility
+  - File, volume, and keystore access permissions
+  - Atomic updates to prevent mismatched certificate and key states
+  - Config reloads, restarts, and zero-downtime deployments
+  - Coordinated distribution across clusters, CDNs, proxies, and load balancers
+  - Probing live endpoints post-deployment
+  - Safe rollback when a newly deployed certificate causes errors
+  - Cleaning up old key material after a controlled transition window
+- level1: Certificate Validation
+  level2:
+  - Distinguishing path building from certification path validation
+  - Selecting trust anchors from trusted configuration
+  - Verifying cryptographic signatures on every link in the chain
+  - Checking validity periods of leaf and intermediate certificates
+  - Basic Constraints, path length limits, and signing authority
+  - Name Constraints and processing critical extensions
+  - Key Usage, Extended Key Usage, and application purpose checks
+  - Certificate policies and system acceptance criteria
+  - Matching expected service hostnames or workload identities
+  - Checking revocation status according to policy
+  - Handling multiple certification paths and alternate chains
+  - Bounding AIA certificate fetching and network-access risks
+  - Never adding unknown certificates to trust stores to silence errors
+  - Designing clear validation error reporting and fail-closed rejection
+- level1: TLS and mTLS
+  level2:
+  - Role of certificates in the TLS handshake
+  - Server authentication and service hostname verification
+  - How public-key certificates differ from symmetric session keys
+  - Mutual authentication and requesting client certificates
+  - Selecting separate trusted CAs for servers versus clients
+  - TLS termination and authentication boundaries across proxies
+  - Forwarding certificate identity to apps without allowing header spoofing
+  - Proving private-key possession versus merely presenting a certificate file
+  - SNI, virtual hosts, and name-based certificate selection
+  - Existing TLS sessions and when new certificate configs take effect
+  - Distinguishing chain validation errors from TLS version or cipher mismatches
+- level1: Certificate Revocation
+  level2:
+  - Early revocation and events that trigger it
+  - 'CRL: structure, versions, update timestamps, and distribution'
+  - Delta CRLs and coordination with full base CRLs
+  - 'OCSP: good, revoked, unknown states, and interpretation limits'
+  - Delegated OCSP responder signing and response verification
+  - OCSP stapling and server refresh responsibilities
+  - Freshness, caching, and stale-response acceptance windows
+  - Soft fail versus hard fail trade-offs between security and availability
+  - Short-lived certificates and limits on replacing revocation checks
+  - Reason codes, revocation timestamps, and incident evidence
+  - Revoking CA certificates and cascading impact on subordinate certificates
+  - Measuring latency from revocation decision to actual client rejection
+- level1: Renewal and Key Rotation
+  level2:
+  - Distinguishing renew, reissue, rekey, and rotate
+  - Renewing with an existing key versus issuing with a new key
+  - Choosing renewal start windows and overlap buffers
+  - Re-verifying identity control before renewal
+  - Automated renewal according to CA policies
+  - Handling retries, issuance rate limits, and transient errors
+  - Distributing renewed certificates to all consuming endpoints
+  - Verifying the new certificate is served on live endpoints
+  - Revoking or retiring superseded certificates based on replacement reason
+  - Synchronizing key rotation with pinning configs and trust stores
+  - Renewing intermediate CAs and updating client chains
+  - Preventing split states where CA renewal succeeds but deployment fails
+- level1: Expiration and Retirement
+  level2:
+  - Impact when a leaf certificate or intermediate CA expires
+  - Monitoring notAfter directly from live endpoints rather than source files
+  - Multi-tier expiration thresholds and escalation paths
+  - Orphaned certificates, legacy systems, and rarely accessed assets
+  - Emergency response when a certificate has already expired
+  - Removing certificates when services, accounts, or devices decommission
+  - Archiving public certificates and evidence for compliance audits
+  - Destroying private keys and backup copies no longer needed
+  - Planned decommissioning of issuing CAs and root CAs
+  - Maintaining revocation info, evidence, and archives after CA retirement
+- level1: PKI Incidents
+  level2:
+  - Classifying key compromise, misissuance, expiration, and CA outages
+  - Isolating compromised keys or issuance accounts
+  - Identifying affected certificates, services, and subjects
+  - Emergency revocation and issuing replacement certificates
+  - Responding when an intermediate or root CA key is compromised
+  - Coordinating trust-store updates and removing untrusted CAs
+  - Handling CAs that misissued names or attributes
+  - Preserving forensic evidence, logs, and incident timelines
+  - Notifying stakeholders per organizational procedures
+  - Restoring service and verifying behavior from client perspectives
+  - Post-incident root-cause review and tabletop drills
+- level1: Public Web PKI
+  level2:
+  - Root programs and the role of public trust stores
+  - Baseline Requirements for public CAs and TLS certificate profiles
+  - CAA DNS records for restricting authorized CAs per domain
+  - Certificate Transparency and detecting unexpected issuance
+  - Precertificates, SCTs, and logged certificates
+  - Monitoring CT logs to spot unexpected domains or certificates
+  - Privacy and reconnaissance risks of exposing SANs in public CT logs
+  - Cross-signing and compatibility with legacy clients
+  - Wildcard certificates and key-management blast radius
+  - Why DV, OV, and EV do not replace website content security assessment
+  - Tracking changes in lifetime caps, algorithms, and root program policies
+- level1: Internal PKI
+  level2:
+  - Designing trust domains for internal networks and services
+  - Why private CAs are not automatically trusted by clients
+  - Distributing root CAs via device management or configuration automation
+  - Certificate profiles for servers, users, and workstations
+  - Separating production roots from test or staging environments
+  - Constraining enrollment rights and avoiding overly permissive templates
+  - Managing certificates for external partners or third-party integrations
+  - Managing offline devices and intermittent connectivity
+  - Scaling issuance for high-volume short-lived certificates
+  - Limiting cross-trust and preventing an internal CA from unlimited issuance
+- level1: Workloads and Devices
+  level2:
+  - Certificate identities for VMs, containers, and service processes
+  - Ephemeral workloads and automated issuance requirements
+  - Certificates for IoT, network gear, and endpoint devices
+  - Device bootstrapping using initial trusted credentials or hardware
+  - Binding keys to TPM, secure elements, or hardware attestation
+  - Service meshes and workload-identity certificate distribution
+  - SPIFFE X.509-SVID in workload identity architectures
+  - Distinguishing device certificates from active human user identities
+  - Device replacement, ownership transfer, and decommissioning
+  - Revoking issuance rights when workloads or devices become invalid
+- level1: Signing Applications
+  level2:
+  - PKI for code signing and verifying software publishers
+  - Why code signing does not guarantee malware-free behavior
+  - Document-signing certificates and validation prerequisites
+  - S/MIME and email encryption/signing certificates
+  - Time-stamping and the role of Timestamp Authorities
+  - Current signature validity versus proof of validity at signing time
+  - Revocation data and long-term signature validation
+  - Separating keys for code signing, document signing, and TLS auth
+  - Boundaries between technical assurance and legal validity by jurisdiction
+- level1: Operations Automation
+  level2:
+  - Designing lifecycle controllers around desired-state reconciliation
+  - Integrating CA APIs with certificate management systems
+  - ACME clients, schedulers, and configuration distribution systems
+  - Role of cert-manager in Kubernetes environments
+  - Least privilege for controllers, DNS APIs, and secret stores
+  - Managing certificates on cloud load balancers, CDNs, and API gateways
+  - Self-managed certificate workflows versus platform-managed certificates
+  - Reconciling issuance, deployment, and endpoint checks into one pipeline
+  - Idempotency, task locking, and concurrent job handling
+  - Preventing private keys or PKCS#12 bundles from leaking in CI/CD or repos
+  - Policy-as-code approvals with auditable change history
+- level1: Attacks on PKI
+  level2:
+  - Stolen private keys and subject impersonation
+  - Unauthorized issuance due to weak validation or authorization
+  - Malicious CSRs requesting unauthorized SANs or key usages
+  - Erroneously issuing a CA certificate from an end-entity profile
+  - Rogue trust anchors installed or tampered trust stores
+  - Skipping hostname, EKU, or critical extension checks
+  - Chain confusion, alternate paths, and unintended cross-trust
+  - Abusing AIA, CRL, or OCSP fetch URLs for network attacks
+  - Stale status replay and soft-fail revocation exploitation
+  - Algorithm downgrade attacks and non-compliant keys
+  - Abusing DNS permissions or compromised ACME accounts
+  - Key exposure via backups, VM images, logs, and deployment bundles
+  - Resource exhaustion via long chains, malformed inputs, or issuance floods
+- level1: Testing PKI
+  level2:
+  - Test certificate suites for valid flows and negative rejection cases
+  - Invalid signatures, wrong issuers, incomplete chains, and untrusted roots
+  - Not-yet-valid, expired certificates, and clock-skew scenarios
+  - SAN mismatches, invalid wildcards, and IP-address SANs
+  - Mismatched Key Usage, Extended Key Usage, and Basic Constraints
+  - Name Constraints violations, path length overflows, and unsupported critical extensions
+  - Key-to-certificate mismatches and policy-prohibited algorithms
+  - Broken or stale CRLs, OCSP responders, and stapling
+  - Concurrent renewals, CA rate limits, and deployment failures
+  - Testing root or intermediate rotation across diverse clients
+  - Testing mTLS with invalid or untrusted client certificates
+  - Interoperability testing with OpenSSL and independent clients
+  - Verifying zero private-key leakage in logs, temp files, and pipelines
+  - Game-day drills for misissuance, key compromise, and CA recovery
+- level1: Monitoring and Auditing
+  level2:
+  - Metrics for issuance, renewal, validation errors, and latency
+  - Inventory coverage and percentage of certificates with assigned owners
+  - Remaining validity metrics and renewal success rates
+  - Monitoring endpoints to verify served certificates and chains
+  - Tracking CA key usage events and policy modifications
+  - Detecting anomalous issuance by domain, subject, or frequency
+  - Traceable and tamper-evident audit logs
+  - Protecting PII and secrets inside operational evidence
+  - Reconciling CSRs, approvals, serial numbers, and live deployments
+  - Auditing access controls, key ceremonies, and key backups
+  - Reporting residual risks alongside remediation ownership
+- level1: Availability and Recovery
+  level2:
+  - Distinguishing CA issuance availability from validation-service availability
+  - High-availability deployment for issuing CAs and registration services
+  - Eliminating single points of failure in CRL, OCSP, and repositories
+  - Synchronizing CA databases, serial counters, and issuance state
+  - Securing backups of CA databases, configs, and keys
+  - Disaster recovery against RPO, RTO, and realistic restore drills
+  - Offline root CAs and access procedures when signing is needed
+  - HSM throughput limits, queuing, and signing capacity
+  - Network outages, DNS failures, and air-gapped operations
+  - Recovering without losing revocation history or key control
+- level1: Cryptographic Migration
+  level2:
+  - Assessing dependencies before replacing CAs, roots, or algorithms
+  - Swapping trust anchors via controlled overlapping phases
+  - Migrating RSA keys to ECC based on real client support
+  - Migrating from self-managed CAs to managed CAs or vice versa
+  - Migrating certificates and keys when changing HSMs or vendors
+  - Retiring deprecated algorithms, key sizes, and profiles
+  - Shortening certificate lifetimes and meeting automation requirements
+  - Preparing for post-quantum cryptography via inventory and agility
+  - Testing compatibility, payload sizes, and performance pre-migration
+  - Completion criteria, rollback plans, and destroying legacy material
+- level1: Capstone Practice
+  level2:
+  - Inspecting a certificate and mapping keys, identities, issuer, and validity
+  - Building a lab PKI with separate root and issuing CAs
+  - Designing server and client certificate profiles
+  - Creating CSRs, validating requests, and issuing certificates in a lab
+  - Deploying TLS and mTLS and verifying with an independent client
+  - Simulating missing chains, wrong SANs, and untrusted certificates
+  - Automating issuance and renewal with an enrollment protocol
+  - Practicing certificate revocation and testing relying-party rejection
+  - Designing a certificate inventory with expiration alerting
+  - Rotating an intermediate or root CA with an overlap window
+  - Drilling key loss, key compromise, and CA service recovery
+  - Reviewing a PKI design against threat models, policies, and test evidence

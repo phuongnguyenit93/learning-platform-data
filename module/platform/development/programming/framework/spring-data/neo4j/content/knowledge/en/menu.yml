@@ -1,0 +1,483 @@
+menu:
+- level1: Overview
+  level2:
+  - What is Spring Data Neo4j and what data problems does it solve?
+  - Roles of Neo4j, Neo4j Java Driver, Spring Data, and Spring Boot
+  - 'Concept map: node, label, relationship, property, entity, and repository'
+  - Processing flow from Java objects to Cypher and graph results
+  - Comparing the graph model with relational and document models
+  - When to use a repository, Neo4jTemplate, Neo4jClient, or the driver directly?
+  - Distinguishing modern Spring Data Neo4j from Neo4j-OGM-based generations
+  - Learning path and the movie-actor dataset used throughout this module
+- level1: Graph Fundamentals
+  level2:
+  - Property graph model and representing connected data
+  - Nodes, multiple labels, and the role of labels in queries
+  - Directed, typed relationships with properties
+  - Distinguishing stored relationship direction from graph traversal direction
+  - Paths, traversal depth, cycles, and highly connected nodes
+  - Business identifiers vs. internal database identifiers
+  - Comparing JOINs with relationship traversal via the movie-actor example
+- level1: Cypher Basics
+  level2:
+  - Reading node and relationship patterns in Cypher
+  - MATCH, WHERE, RETURN, and named parameters
+  - OPTIONAL MATCH, missing data, and handling null values
+  - CREATE, MERGE, SET, and REMOVE
+  - DELETE, DETACH DELETE, and deletion scope
+  - WITH, variable scope, and multi-stage queries
+  - UNWIND, collections, maps, and batch data processing
+  - COUNT, COLLECT, DISTINCT, and result aggregation
+  - ORDER BY, SKIP, LIMIT, and deterministic result ordering
+  - Multi-hop queries, paths, and bounding traversal depth
+  - CALL, subqueries, and procedure calls within version support
+- level1: Getting Started
+  level2:
+  - Choosing compatible Java, Spring Boot, SDN, driver, and Neo4j versions
+  - Declaring spring-boot-starter-data-neo4j and managing dependencies
+  - Setting up Neo4j with Docker, a local installation, or Aura
+  - Bolt/neo4j URIs, connection ports, and authentication credentials
+  - Configuring spring.neo4j and spring.data.neo4j.database
+  - Creating your first node entity and Neo4jRepository
+  - Running a CRUD cycle and verifying data in Neo4j query tools
+  - Loading sample data and separating environment configurations
+- level1: Configuration and Architecture
+  level2:
+  - Spring Boot auto-configuration for the driver and Spring Data Neo4j
+  - 'Component chain: repository -> template -> client -> driver'
+  - Enabling @EnableNeo4jRepositories and scoping scanned packages
+  - Manual configuration with AbstractNeo4jConfig
+  - Neo4jMappingContext and domain model metadata
+  - Registering Neo4jClient, Neo4jTemplate, and Neo4jTransactionManager
+  - Distinguishing driver configuration scope from SDN configuration scope
+  - Managing Driver lifecycle, sessions, and connection resources
+- level1: Graph Data Modeling
+  level2:
+  - From business questions to nodes, relationships, and properties
+  - Choosing between a property and a separate node
+  - Relationship properties or intermediate node?
+  - Aggregate boundaries and read-write scope in a connected graph
+  - Choosing mapping direction by use case instead of mirroring every relationship
+  - Avoiding bidirectional relationships that over-expand the object graph
+  - Designing stable IDs, uniqueness constraints, and shared nodes
+  - Separating the transactional write model from reporting read models
+  - Designing the movie, actor, role, and review model
+- level1: Node Mapping
+  level2:
+  - Marking entities with @Node and registering classes in the mapping context
+  - Primary labels, additional labels, and default naming conventions
+  - Defining properties with @Property
+  - Distinguishing SDN, Spring Data Commons, and JPA annotations
+  - Excluding non-persistent fields with @Transient
+  - Read-only properties with @ReadOnlyProperty
+  - Reconciling entities with actual nodes, labels, and properties
+- level1: Identifiers
+  level2:
+  - Role of @Id in identifying the same entity
+  - Assigned business IDs and corresponding uniqueness constraints
+  - '@GeneratedValue and ID generation strategies'
+  - Distinguishing internal numeric IDs, elementId, and property-stored IDs
+  - Stability limits of internal identifiers and choosing public IDs
+  - Generating UUIDs with UUIDStringGenerator
+  - Customizing IdGenerator via generatorClass or generatorRef
+  - New entity detection and the role of @Version with assigned IDs
+  - Retrieving generated IDs on the object returned after save
+  - Changing business keys, external imports, and duplicate node risks
+- level1: Properties and Types
+  level2:
+  - Cypher types, Java types, and default driver conversions
+  - Strings, integers, floats, booleans, and value range limits
+  - Missing properties, null values, and Java primitive types
+  - 'Property arrays and collections: element types and storage limits'
+  - Enum, UUID, BigDecimal, and choosing suitable representations
+  - Dates, times, instants, time zones, and durations
+  - Point, coordinate reference systems, and spatial data
+  - Distinguishing simple properties, result maps, and mapped domain objects
+  - Verifying data representations to avoid comparison or sorting bugs
+- level1: Object Instantiation
+  level2:
+  - How SDN instantiates entities from records and sets properties
+  - Constructors, factory methods, and @PersistenceCreator
+  - Constructor parameter names and the -parameters compiler flag
+  - Designing immutable entities and wither methods
+  - Mapping Java records and objects with generated properties
+  - Nullability and insufficient data for constructor invocation
+  - equals, hashCode, toString, and recursion risks across relationships
+  - Impact of Lombok and collections on object identity
+- level1: Relationship Mapping
+  level2:
+  - Declaring @Relationship with type and direction
+  - OUTGOING and INCOMING relationships and interpreting the target node
+  - Mapping a single relationship with an entity field
+  - Mapping multiple relationships with List or Set
+  - Choosing the owning side for updates in bidirectional models
+  - Self-referencing relationships and cycles in the Java model
+  - Adding, removing, or replacing links in collections
+  - Distinguishing relationship removal from deleting the linked node
+  - Multiple paths to the same node and object duplication issues
+- level1: Relationship Properties
+  level2:
+  - When is @RelationshipProperties needed?
+  - Designing relationship property classes and @TargetNode
+  - '@RelationshipId and identifying existing relationships'
+  - Mapping roles, ratings, or link creation timestamps
+  - Multiple relationships of the same type between the same node pair
+  - Updating relationship properties while preserving identity
+  - INCOMING direction and @TargetNode semantics from the mapped side
+  - Reconciling Java collections with actual database relationships
+- level1: Advanced Mapping
+  level2:
+  - '@DynamicLabels and managed label sets on read and write'
+  - Dynamic relationships using a Map with String or enum keys
+  - Distinguishing dynamic relationship Maps from composite property Maps
+  - '@CompositeProperty, prefix, delimiter, and property flattening rules'
+  - Entity inheritance, abstract classes, and polymorphic mapping via labels
+  - Evaluating interface mapping support across SDN versions
+  - '@ReadOnlyProperty on relationships and write boundaries'
+  - Coordinating with external applications modifying labels or properties
+- level1: Reading and Writing Graphs
+  level2:
+  - Save traversal path from root entity to related nodes and relationships
+  - Create vs. update decisions based on ID and version
+  - Saving shared nodes without creating unintended duplicates
+  - Synchronizing relationships from the object graph state
+  - Risk of losing links when saving a partially loaded entity
+  - Distinguishing unloaded properties, null values, and empty collections
+  - Loading graphs via mapped relationships and over-fetching risks
+  - Cycles, branching paths, and bounding the loaded subgraph
+  - 'No dirty checking: when Java changes are persisted to Neo4j'
+  - Deletion scope of repository methods and impact on related data
+- level1: CRUD Repositories
+  level2:
+  - Declaring Neo4jRepository with entity and ID types
+  - Designing base interfaces with @NoRepositoryBean
+  - save, saveAll, and semantics of the returned objects
+  - findById, findAllById, and findAll
+  - existsById and count
+  - delete, deleteById, deleteAllById, and deleteAll
+  - Optional, empty collections, and non-unique result errors
+  - Distinguishing batch API calls from true batch execution performance
+  - Restricting exposed repository methods by use case
+- level1: Derived Queries
+  level2:
+  - Method name structure and query lookup strategies
+  - Querying by direct properties and relationship traversal paths
+  - Combining And, Or, and resolving ambiguous property paths
+  - Equality, inequality, range, and temporal comparisons
+  - IsNull, IsNotNull, True, False, In, and NotIn
+  - String matching with Containing, StartingWith, EndingWith, and IgnoreCase
+  - Distinct, OrderBy, First, and Top capabilities across versions
+  - Derived count, exists, and delete methods
+  - Spatial queries and verifying supported geospatial keywords
+  - Detecting unsupported keywords or nonexistent properties
+  - Inspecting generated Cypher to verify business semantics
+- level1: Custom Cypher Queries
+  level2:
+  - Declaring @Query from the modern Spring Data Neo4j package
+  - Binding parameters with $name, @Param, and Java parameter names
+  - Returning entities, scalars, or DTOs based on query goals
+  - Querying across multiple relationships and filtering on relationship properties
+  - SpEL and expression extensions supported by SDN
+  - Distinguishing value parameters from labels, relationship types, and Cypher structure
+  - Named queries and configuration locations across versions
+  - Executing CREATE, MERGE, SET, or DELETE queries through repositories
+  - Marking count, exists, delete queries and choosing return types
+  - Choosing transaction boundaries for custom read or write queries
+- level1: Result Mapping
+  level2:
+  - How do Neo4j records differ from domain model entities?
+  - Requirement for a single record to contain full data for a root entity
+  - Collecting nodes and relationships with COLLECT
+  - Duplicate root entities, Cartesian products, and missing relationships in results
+  - OPTIONAL MATCH and empty collections in graph results
+  - 'Path results: extracting nodes and relationships for mapping'
+  - Aggregating multi-level data in the database vs. application layer
+  - Column aliases, aggregated results, and scalar values
+  - When to switch to custom mapping with Neo4jClient?
+- level1: Projections and DTOs
+  level2:
+  - Decoupling read return models from write entities
+  - Closed and open projection interfaces
+  - Constructor-based DTOs and Java records
+  - Nested projections to bound loaded relationships
+  - Dynamic projections via a repository method Class parameter
+  - Relationship properties and type limitations in projections
+  - Defining aggregate boundaries on entities in supported versions
+  - Saving projections with Neo4jTemplate.saveAs
+  - Scope of properties and relationships updated when saving a projection
+  - Avoiding full save on projections or partially loaded entities
+- level1: Pagination and Results
+  level2:
+  - Choosing single entity, Optional, List, Page, Slice, or Stream by support
+  - Pageable, PageRequest, and Sort in derived queries
+  - Stable ordering and tie-breaker keys when sort values match
+  - Custom Cypher pagination with $skip and $limit
+  - countQuery for Page and accurately counting root entities
+  - Slice and determining whether more results follow
+  - Limitations of applying Pageable Sort to @Query
+  - Paginating root nodes before expanding relationships
+  - Keyset pagination with custom Cypher for large datasets
+  - Managing resources when reading large or streaming results
+- level1: Query by Example
+  level2:
+  - When to use Query by Example in Spring Data Neo4j?
+  - Creating probe objects, Example, and ExampleMatcher
+  - Matching all or any selected properties
+  - Handling null values, primitive types, and ignored properties
+  - String matching, case sensitivity, and per-field matchers
+  - Finding, counting, and checking existence via QueryByExampleExecutor
+  - Pagination, sorting, and fluent queries across versions
+  - Limitations on nested conditions, collections, and relationship queries
+- level1: Cypher-DSL
+  level2:
+  - When to use Cypher-DSL instead of string concatenation?
+  - Declaring nodes, relationships, conditions, and parameters in Java
+  - Building optional filters and condition groups
+  - Reusing query fragments, projections, and sort specifications
+  - Integrating CypherdslConditionExecutor into repositories
+  - Full queries with CypherdslStatementExecutor
+  - Reactive variants and supported API scope
+  - Rendering Cypher, passing parameters, and checking dialect compatibility
+  - Distinguishing Cypher-DSL from Querydsl or JPA Criteria
+- level1: Neo4jTemplate
+  level2:
+  - Roles of Neo4jOperations and Neo4jTemplate
+  - Performing CRUD without declaring a repository per type
+  - Finding entities with Cypher and parameters
+  - 'Fluent find: choosing domain type, projection, and terminal result'
+  - saveAs and fluent save to scope persisted data
+  - Dynamic property selection on save across versions
+  - Combining template operations with converters, callbacks, and transactions
+  - Choosing template vs. client for non-domain query results
+- level1: Neo4jClient
+  level2:
+  - Creating or using the Spring Boot-provided Neo4jClient
+  - Executing Cypher via query and binding parameters
+  - Binding multiple parameters with maps or object conversion
+  - fetch, one, first, all, and result cardinality conventions
+  - fetchAs and mappedBy for DTOs or custom results
+  - Reading driver Record, Value, Node, Relationship, and Path types
+  - run, ResultSummary, and node/relationship modification counters
+  - Selecting a database for a client operation
+  - Sharing the Driver with the transaction manager to join Spring transactions
+  - Delegating to driver APIs when low-level access is needed
+- level1: Custom Repository Extensions
+  level2:
+  - Designing repository fragments and implementation classes
+  - Naming conventions, fragment discovery, and interface composition
+  - Using Neo4jTemplate for entities and Neo4jClient for custom results
+  - Reusing fragments across multiple repositories
+  - Propagating transaction boundaries through custom methods
+  - Choosing a custom base repository class for shared behavior
+  - Testing fragments independently and alongside generated repositories
+- level1: Data Conversion
+  level2:
+  - When to use a converter instead of a new node or relationship?
+  - Converters reading and writing between domain types and Neo4j Value
+  - Registering converters with Neo4jConversions
+  - Global converters vs. per-property conversion with @ConvertWith
+  - Mapping value objects and multi-property data via composite converters
+  - String or numeric date-times and legacy data compatibility
+  - Monetary types, custom enums, and choosing queryable representations
+  - Testing round-trip read-write symmetry, nulls, and invalid data
+- level1: Synchronous Transactions
+  level2:
+  - Neo4j transaction boundaries vs. Spring application boundaries
+  - Default transactions for CRUD and custom query methods
+  - Placing @Transactional at the service layer
+  - Coordinating multiple repositories, template, and client in one transaction
+  - Neo4jTransactionManager and thread-bound resources
+  - readOnly and its effect on read-write query routing
+  - Rollback, rollbackFor, and exception handling
+  - Propagation, timeout, and isolation within Neo4j support limits
+  - Proxies, self-invocation, and why transactions fail to apply
+  - Programmatic transaction management with TransactionTemplate
+  - Distinguishing Spring transactions from driver-managed transactions
+- level1: Concurrency Control
+  level2:
+  - Lost updates when concurrent transactions modify nodes or relationships
+  - Optimistic locking with @Version on entities
+  - Initial version, new entity detection, and version increments
+  - Handling OptimisticLockingFailureException by reloading data
+  - Write locks, deadlocks, and node update ordering
+  - Atomic Cypher updates instead of unguarded read-modify-write
+  - MERGE, uniqueness constraints, and concurrent write requirements
+  - Distinguishing retryable transient errors from business errors
+  - Idempotency and side effects when retrying a transaction
+- level1: Reactive Access
+  level2:
+  - Distinguishing imperative, asynchronous, and reactive driver APIs
+  - Mono, Flux, subscription, and when queries actually execute
+  - Configuring AbstractReactiveNeo4jConfig and @EnableReactiveNeo4jRepositories
+  - Declaring ReactiveNeo4jRepository and appropriate return types
+  - Entity operations with ReactiveNeo4jTemplate
+  - Custom queries with ReactiveNeo4jClient
+  - Backpressure, fetch size, and consuming large result sets
+  - Avoiding blocking, manual subscribe, and mixing imperative APIs in reactive pipelines
+  - Choosing sequential or bounded-concurrency execution for writes
+- level1: Reactive Transactions
+  level2:
+  - ReactiveNeo4jTransactionManager and Reactor Context scope
+  - '@Transactional on methods returning a Publisher'
+  - Managing transactions with TransactionalOperator
+  - Composing multiple repository and client operations in one pipeline
+  - Transaction outcomes on error, completion, and subscription cancellation
+  - Concurrency limits on the same session or transaction
+  - Placing retry at the right boundary to re-run the entire unit of work
+  - Reactive pagination with Cypher and separate count queries when needed
+  - Reactive testing with StepVerifier and verifying post-commit state
+- level1: Callbacks and Events
+  level2:
+  - Role of EntityCallback in the SDN mapping pipeline
+  - BeforeBindCallback before an entity is converted to write parameters
+  - ReactiveBeforeBindCallback and asynchronous processing
+  - Callbacks with immutable entities and returned instances
+  - Post-conversion callbacks and version support scope
+  - Ordering custom callbacks relative to auditing callbacks
+  - Distinguishing SDN callbacks, domain events, and post-commit events
+  - Callback limitations when writing directly with Cypher or the driver
+  - Designing retryable event handlers without duplicate side effects
+- level1: Auditing
+  level2:
+  - Enabling @EnableNeo4jAuditing for synchronous applications
+  - '@CreatedDate, @LastModifiedDate, @CreatedBy, and @LastModifiedBy'
+  - Providing the current actor via AuditorAware
+  - DateTimeProvider, time zones, and deterministic test clocks
+  - Enabling @EnableReactiveNeo4jAuditing and ReactiveAuditorAware
+  - Resolving the actor from synchronous or reactive security context
+  - Role of ID and version in distinguishing creation from updates
+  - Auditing limitations when data is written outside entity persistence
+  - Distinguishing last-modified metadata from full change history
+- level1: Schema and Indexes
+  level2:
+  - Why do flexible graphs still need schemas and constraints?
+  - Uniqueness constraints for business keys
+  - Existence, property type, and node key constraints by edition and version
+  - Distinguishing @Id declarations from database constraint creation
+  - Range, text, point, and token lookup indexes by query need
+  - Composite indexes and property order in predicates
+  - Verifying index and constraint readiness before serving traffic
+  - Trade-offs between read performance, write overhead, and index storage
+- level1: Data Migration
+  level2:
+  - Managing versioned Cypher migrations and execution history
+  - Choosing a migration tool instead of expecting SDN to auto-create schemas
+  - Creating constraints and indexes before bulk data loading
+  - Phased renaming of labels, properties, or relationship types
+  - Backfilling IDs, versions, and new properties
+  - Using UNWIND with batched data and stable IDs
+  - Idempotent imports using MERGE with constraints
+  - Verifying compatibility during rolling deployments of old and new app versions
+  - Backup, restore, and verifying data migration results
+- level1: Clusters and Bookmarks
+  level2:
+  - Direct connection URIs vs. routing URIs
+  - Read-write routing in a Neo4j cluster
+  - Causal consistency and the read-your-own-writes problem
+  - Bookmarks and the role of Neo4jBookmarkManager
+  - Neo4jBookmarksUpdatedEvent and bookmark propagation
+  - Sharing bookmarks across requests or application instances when needed
+  - Impact of disabling bookmark management and stale read scenarios
+  - Failover, transient errors, and supported retry scope
+- level1: Multiple Databases
+  level2:
+  - Selecting a fixed database via Spring Boot configuration
+  - DatabaseSelectionProvider and per-transaction database selection
+  - ReactiveDatabaseSelectionProvider and reading from Reactor Context
+  - Designing multi-tenancy per database vs. within the data model
+  - Using multiple Drivers or transaction managers across separate clusters
+  - Maintaining consistent database selection across repositories, template, and client
+  - Avoiding mixing entities loaded from different databases or tenants
+  - Impersonation, UserSelectionProvider, and environment constraints
+  - Health checks and permissions when default and application databases differ
+- level1: Specialized Queries
+  level2:
+  - Temporal and interval queries with appropriate data types
+  - Spatial queries, distance calculations, and coordinate systems
+  - Shortest paths and bounded multi-hop queries
+  - Full-text search via Cypher and mapping results with scores
+  - Vector search by Neo4j version and decoupling from SDN mapping
+  - 'Calling APOC: installation, execution permissions, and return values'
+  - Boundaries for integrating Graph Data Science via client or procedures
+  - Mapping algorithm outputs to DTOs rather than persistence entities
+- level1: Performance
+  level2:
+  - Measuring query latency, record counts, payload size, and round trips
+  - 'Reading EXPLAIN and PROFILE: planner estimates vs. actual execution'
+  - Spotting full scans, deep traversals, and Cartesian products
+  - Bounding loaded subgraphs via model design, projections, or Cypher
+  - Paginating root entities and avoiding row multiplication from relationships
+  - Optimizing queries with indexes and selective starting points
+  - Comparing saveAll with UNWIND-based batch writes
+  - Bounding transaction size and batch item counts
+  - Connection pooling, fetch size, and backpressure under load
+  - Application-level caching and invalidation on graph mutations
+  - Separating Neo4j execution, driver, and object mapping overhead
+- level1: Testing
+  level2:
+  - Choosing unit, repository, and integration tests by goal
+  - Testing domain logic without Neo4j
+  - '@DataNeo4jTest and the loaded configuration slice'
+  - Testcontainers with the target Neo4j version
+  - Neo4j Test Harness and Bolt connections when appropriate
+  - '@DynamicPropertySource or Spring Boot service connections'
+  - Preparing fixtures, constraints, indexes, and test data
+  - Testing IDs, versions, property types, and converters
+  - Testing dynamic relationships, relationship properties, and parallel relationships
+  - Testing @Query, record mapping, projections, and pagination
+  - Testing saves of partially loaded entities and link preservation
+  - Testing rollbacks, auditing, callbacks, and concurrency conflicts
+  - Reactive testing with explicit commit boundaries and cleanup
+  - Distinguishing test rollback behavior from actual post-commit state
+  - Query regression testing, graph payload checks, and test isolation
+- level1: Troubleshooting and Diagnostics
+  level2:
+  - Distinguishing driver, Cypher, mapping, and Spring Data errors
+  - Invalid URI, TLS, authentication, routing, or database name errors
+  - Missing repositories or scanning the wrong repository type
+  - Missing entity IDs, missing relationship IDs, or invalid metadata
+  - Mismatched constructors, aliases, property types, and null values
+  - Empty results, multiple results, or records missing fields for mapping
+  - Duplicate root entities and missing relationship collections
+  - Saves creating duplicate nodes or unexpectedly removing links
+  - Optimistic locking failures, constraint violations, and deadlocks
+  - Inactive transactions, pool exhaustion, and query timeouts
+  - Unsubscribed reactive pipelines or lost transaction context
+  - Reproducing issues with minimal queries, parameters, and integration tests
+- level1: Security and Operations
+  level2:
+  - Managing connection secrets and database account privileges
+  - TLS, certificate verification, and secure connection configuration
+  - Parameter binding to prevent Cypher injection
+  - Validating labels, relationship types, and dynamic query structure
+  - Separating read, write, migration, and procedure execution privileges
+  - Configuring loggers for SDN, the driver, and Cypher queries
+  - Health indicators, driver/pool metrics, and slow query monitoring
+  - Configuring timeouts, retries, and resource limits per environment
+  - Protecting graph endpoints from deep traversals or oversized payloads
+  - Serializing DTOs to avoid cycles, data leaks, and bloated payloads
+  - Observing logs, metrics, and traces without leaking sensitive data
+- level1: Migration and Upgrades
+  level2:
+  - Reading release notes and the Boot-SDN-driver-Neo4j compatibility matrix
+  - Distinguishing modern SDN documentation from legacy OGM docs
+  - Migrating annotations, sessions, and depth APIs from OGM systems
+  - Adapting internal IDs, elementId, and business IDs across versions
+  - 'Migrating from JPA: redesigning associations around business queries'
+  - Moving from raw driver usage to client, template, or repository by use case
+  - Checking generated Cypher and dialect changes when upgrading Neo4j
+  - Comparing callbacks, projections, aggregate boundaries, and versioned features
+  - Building data, transaction, and performance regression tests before upgrading
+- level1: Capstone Project
+  level2:
+  - Analyzing business queries on the movie-actor-review graph
+  - Designing entities, IDs, and relationships with properties
+  - Setting up the database, migrations, constraints, and sample data
+  - Implementing CRUD repositories and derived queries
+  - Writing multi-hop queries, projections, and pagination
+  - Experimenting with saving fully vs. partially loaded graphs
+  - Adding auditing, optimistic locking, and idempotent write handling
+  - Building a transactional reactive read-write flow
+  - Testing with Testcontainers and profiling queries with PROFILE
+  - 'Extension exercises: movie recommendations, path finding, and specialized search'
+  - Reviewing data correctness, security, and production readiness criteria

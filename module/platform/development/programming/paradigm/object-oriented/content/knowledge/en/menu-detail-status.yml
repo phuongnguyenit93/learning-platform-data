@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: oop-basic-001
     title: What Is OOP, and How Does It Help Organize Programs?
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: What Is OOP, and How Does It Help Organize Programs?
     problemSolved: Why use OOP to organize a system?
@@ -44,7 +44,7 @@ menu:
       | Recognize limitations | Explain why encapsulation does not replace transactions, locking, idempotency, or security. |
   - slug: oop-basic-002
     title: Objects, State, Behavior, and Responsibility
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Objects, State, Behavior, and Responsibility
     problemSolved: How does an object maintain its state and rules?
@@ -84,7 +84,7 @@ menu:
       | Assign collaboration roles | Explain the roles of Order, OrderService, Repository, and NotificationService in order confirmation. |
   - slug: oop-basic-003
     title: 'Classes, Types, and Instances: Foundational Concepts'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: 'Classes, Types, and Instances: Foundational Concepts'
     problemSolved: How do class, type, instance, and reference differ?
@@ -124,7 +124,7 @@ menu:
       | Distinguish data scope | Explain how per-instance state in instance fields differs from static members belonging to the class. |
   - slug: oop-basic-004
     title: Object Interactions and Method Calls
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Object Interactions and Method Calls
     problemSolved: How do objects collaborate and pass results/errors?
@@ -164,7 +164,7 @@ menu:
       | Specify contracts | Write preconditions, postconditions, and error responses for lendTo() or returnBy(), then propose test cases. |
   - slug: oop-basic-005
     title: Encapsulation, Abstraction, Inheritance, and Polymorphism
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Encapsulation, Abstraction, Inheritance, and Polymorphism
     problemSolved: How do the four mechanisms protect and extend behavior?
@@ -204,7 +204,7 @@ menu:
       | Recognize misuse | Recommend composition instead of an inappropriate extends relationship and detect subclass contract violations. |
   - slug: oop-basic-006
     title: 'OOP and Procedural Programming: Decomposing a Problem'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'OOP and Procedural Programming: Decomposing a Problem'
     problemSolved: Should the problem be divided by functions or object responsibilities?
@@ -244,7 +244,7 @@ menu:
       | Choose a suitable structure | Justify using functions, objects, or a hybrid model based on cohesion, coupling, and testing. |
   - slug: oop-basic-007
     title: Class-Based OOP and Prototype-Based OOP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Class-Based OOP and Prototype-Based OOP
     problemSolved: Is a method found through a class or a prototype chain?
@@ -284,7 +284,7 @@ menu:
       | Distinguish mechanisms | Distinguish Object.create, JavaScript class, [[Prototype]], constructor.prototype, and the Prototype Design Pattern. |
   - slug: oop-basic-008
     title: When to Use OOP and When to Avoid It
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: When to Use OOP and When to Avoid It
     problemSolved: When is OOP worth the design cost?
@@ -327,7 +327,7 @@ menu:
   childs:
   - slug: class-001
     title: 'Class Structure: Fields and Methods'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: 'Class Structure: Fields and Methods'
     problemSolved: How do fields and methods work together?
@@ -366,7 +366,7 @@ menu:
       | Predict execution and errors | Calculate inventory before and after calls and demonstrate that state remains unchanged when validation fails. |
   - slug: class-002
     title: Declaring Classes and Creating Instances
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Declaring Classes and Creating Instances
     problemSolved: How do `new` and aliases create or reference instances?
@@ -405,7 +405,7 @@ menu:
       | Predict results | Explain the results of `register()`, `remainingSeats()`, and `==` across object creation and assignment steps. |
   - slug: class-003
     title: Instance Members and Shared Members
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Instance Members and Shared Members
     problemSolved: Who owns instance and static members?
@@ -444,7 +444,7 @@ menu:
       | Recognize shared-state risks | Identify JVM/class loader boundaries, data persistence limitations, and non-atomic updates. |
   - slug: class-004
     title: Member Access Levels
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Member Access Levels
     problemSolved: Where can members be accessed from?
@@ -483,7 +483,7 @@ menu:
       | Identify compilation errors | Fix invalid modifiers on top-level classes or overrides that reduce access. |
   - slug: class-005
     title: Method Parameters, Return Values, and Side Effects
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Method Parameters, Return Values, and Side Effects
     problemSolved: What does a method receive, return, and modify?
@@ -522,7 +522,7 @@ menu:
       | Protect internal data | Choose defensive copies or read-only APIs when returning mutable collections. |
   - slug: class-006
     title: Read-Only and Mutable Members
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Read-Only and Mutable Members
     problemSolved: Who can change data, and how?
@@ -561,7 +561,7 @@ menu:
       | Validate constraints | Predict responses to negative prices and orders exceeding available stock. |
   - slug: class-007
     title: Referencing the Current Object
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Referencing the Current Object
     problemSolved: Which object does `this` refer to?
@@ -600,7 +600,7 @@ menu:
       | Distinguish contexts | Recognize static contexts, `OuterClass.this`, and the risk of this-escape in constructors. |
   - slug: class-008
     title: Designing a Class with a Bank Account Example
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Designing a Class with a Bank Account Example
     problemSolved: How can transactions preserve the balance invariant?
@@ -643,7 +643,7 @@ menu:
   childs:
   - slug: object-001
     title: Object Identity, State, and Behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Object Identity, State, and Behavior
     problemSolved: Which objects exist, and how can they change?
@@ -683,7 +683,7 @@ menu:
       | Protect state | Evaluate a list getter and explain why a snapshot with immutable String values is used. |
   - slug: object-002
     title: References, Values, and Passing Objects
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: References, Values, and Passing Objects
     problemSolved: What does Java copy during assignment or when passing an object?
@@ -723,7 +723,7 @@ menu:
       | Recognize shallow copies | Identify the inner arrays still shared after matrix.clone. |
   - slug: object-003
     title: Multiple References to the Same Object
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Multiple References to the Same Object
     problemSolved: Who holds references to the same object?
@@ -763,7 +763,7 @@ menu:
       | Propose ownership | Use immutable DTOs/snapshots when mutation rights must be restricted. |
   - slug: object-004
     title: Object Identity vs. Value Equality
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Object Identity vs. Value Equality
     problemSolved: Are two references to the same object, or are their objects equal by contract?
@@ -803,7 +803,7 @@ menu:
       | Keep keys stable | Identify and fix the bug caused by changing MutableKey's hash while it is in a HashMap. |
   - slug: object-005
     title: Mutable and Immutable Objects
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Mutable and Immutable Objects
     problemSolved: Can an instance's state change after initialization?
@@ -843,7 +843,7 @@ menu:
       | Choose a strategy | Weigh controlled mutability against immutability that returns new instances. |
   - slug: object-006
     title: Shallow Copying and Deep Copying
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Shallow Copying and Deep Copying
     problemSolved: Which child objects are still shared by a copy?
@@ -883,7 +883,7 @@ menu:
       | Design defensive copies | Protect ScoreReport by cloning arrays on input and output. |
   - slug: object-007
     title: Object Sharing and the Effects of State Changes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Object Sharing and the Effects of State Changes
     problemSolved: Where and when do changes to a shared object become visible?
@@ -923,7 +923,7 @@ menu:
       | Evaluate concurrency | Choose atomic operations for Counter or replace a volatile immutable TemperatureRange. |
   - slug: object-008
     title: Null Values and Missing Objects
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Null Values and Missing Objects
     problemSolved: Is there no reference, an empty object, or a data lookup failure?
@@ -963,7 +963,7 @@ menu:
       | Explain lifetimes | Explain why assigning null to a variable does not delete objects that are still reachable. |
   - slug: object-009
     title: Tracing Object Interactions in a Scenario
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Tracing Object Interactions in a Scenario
     problemSolved: Who calls whom, and how does state change during checkout?
@@ -1006,7 +1006,7 @@ menu:
   childs:
   - slug: lifecycle-001
     title: Object Creation and Resource Allocation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Object Creation and Resource Allocation
     problemSolved: How is creating an instance with `new` different from assigning a reference, and how should files/sockets
@@ -1046,7 +1046,7 @@ menu:
       | Analyze reachable objects | Identify why aliases, caches, or long-lived registries can retain objects and how to remove references that are no longer needed. |
   - slug: lifecycle-002
     title: Constructors and Establishing Valid State
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Constructors and Establishing Valid State
     problemSolved: How do constructors protect invariants and mutable data?
@@ -1085,7 +1085,7 @@ menu:
       | Predict constructor failures | Explain successful and failed object creation and identify side effects or `this` escape that are not automatically rolled back. |
   - slug: lifecycle-003
     title: Default, Parameterized, and Overloaded Constructors
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Default, Parameterized, and Overloaded Constructors
     problemSolved: How are default/no-arg constructors, overloads, and `this`/`super` selected?
@@ -1124,7 +1124,7 @@ menu:
       | Choose an appropriate creation API | Explain, through scenarios, when a constructor, named static factory, or Builder makes a call clearer. |
   - slug: lifecycle-004
     title: Initialization Order in Inheritance
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Initialization Order in Inheritance
     problemSolved: In what order do static and instance initializers and superclass/subclass constructors execute?
@@ -1163,7 +1163,7 @@ menu:
       | Evaluate multilevel chains | Trace initialization from the ancestor to the concrete class without assuming multiple separate instances are created. |
   - slug: lifecycle-005
     title: Static Factory Methods, Factories, and Builders
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Static Factory Methods, Factories, and Builders
     problemSolved: When should you use a static factory, Factory, or Builder?
@@ -1202,7 +1202,7 @@ menu:
       | Identify integration limitations | Recognize that Builders are not inherently thread-safe and that factories can select managed Spring beans rather than recreate services. |
   - slug: lifecycle-006
     title: Object Lifetime, Reachability, and Memory Reclamation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Object Lifetime, Reachability, and Memory Reclamation
     problemSolved: How are scope, GC roots, weak references, and object retention related?
@@ -1241,7 +1241,7 @@ menu:
       | Investigate memory leaks | Propose a process using heap dumps and GC-root paths to verify what is retaining objects. |
   - slug: lifecycle-007
     title: Garbage Collection and Manual Memory Management
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Garbage Collection and Manual Memory Management
     problemSolved: What heap memory can GC manage, and when is native memory management necessary?
@@ -1280,7 +1280,7 @@ menu:
       | Design diagnostic steps | Choose GC logs, `jcmd`, JFR, NMT, or heap dumps based on what needs to be demonstrated. |
   - slug: lifecycle-008
     title: Resource Cleanup and the Limits of Finalizers
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Resource Cleanup and the Limits of Finalizers
     problemSolved: How do you close resources according to ownership and handle exceptions during closing?
@@ -1320,7 +1320,7 @@ menu:
       | Evaluate ownership responsibilities | Determine when to close, merely borrow, or return a connection to a pool without confusing these actions with GC/finalization. |
   - slug: lifecycle-009
     title: Preventing Use of Partially Initialized Objects
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Preventing Use of Partially Initialized Objects
     problemSolved: How do you prevent `this escape`, early callbacks, and premature publication across threads?
@@ -1362,7 +1362,7 @@ menu:
   childs:
   - slug: encapsulation-001
     title: Information Hiding and Object Boundaries
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Information Hiding and Object Boundaries
     problemSolved: Who may observe or modify state, and through which contract?
@@ -1402,7 +1402,7 @@ menu:
       | Testing invariant protection | Write tests for negative quantities, duplicate SKUs, and long overflow; verify that rejected operations leave the cart's state unchanged. |
   - slug: encapsulation-002
     title: Object Invariants
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Object Invariants
     problemSolved: Which states remain valid throughout an object's lifecycle?
@@ -1443,7 +1443,7 @@ menu:
       | Understanding concurrency limits | Explain why the same lock must protect all read/write paths or why a transaction is needed at the data layer. |
   - slug: encapsulation-003
     title: Controlling Access and State Changes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Controlling Access and State Changes
     problemSolved: Which Java code can access and manipulate state?
@@ -1483,7 +1483,7 @@ menu:
       | Proposing alternative APIs | Replace unchecked setBalance with conditional deposit/withdraw methods. |
   - slug: encapsulation-004
     title: Getters, Setters, and Intention-Revealing Methods
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Getters, Setters, and Intention-Revealing Methods
     problemSolved: Should getters, setters, or behaviors be exposed?
@@ -1524,7 +1524,7 @@ menu:
       | Separating models | Distinguish DTOs/JavaBeans for binding from domain models that own rules; explain Money.plus. |
   - slug: encapsulation-005
     title: Input Validation at Object Boundaries
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Input Validation at Object Boundaries
     problemSolved: What data may enter or change an object?
@@ -1565,7 +1565,7 @@ menu:
       | Understanding validation limits | Explain when a DB uniqueness constraint or coordinated check-and-update under concurrency is needed. |
   - slug: encapsulation-006
     title: Preventing Exposure of Mutable Internal Data
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Preventing Exposure of Mutable Internal Data
     problemSolved: Which references let callers modify internal data?
@@ -1605,7 +1605,7 @@ menu:
       | Checking limitations | Explain why shallow copies do not protect mutable elements and why snapshots need synchronization in the presence of races. |
   - slug: encapsulation-007
     title: Defensive Copying and Immutable Representations
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Defensive Copying and Immutable Representations
     problemSolved: What kind of copy keeps observed data unchanged?
@@ -1645,7 +1645,7 @@ menu:
       | Evaluating cost and concurrency | State when synchronization is required while capturing data and publishing new snapshots. |
   - slug: encapsulation-008
     title: Encapsulating Behavior Instead of Merely Wrapping Data
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Encapsulating Behavior Instead of Merely Wrapping Data
     problemSolved: Who is responsible for enforcing business rules?
@@ -1686,7 +1686,7 @@ menu:
       | Testing behaviors | Describe tests for confirming an empty order, modifying a confirmed order, and changing a list through a getter. |
   - slug: encapsulation-009
     title: Examples of Protecting Balances and Order States
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Examples of Protecting Balances and Order States
     problemSolved: How do these principles work in Account and Order?
@@ -1730,7 +1730,7 @@ menu:
   childs:
   - slug: abstraction-001
     title: Abstraction and Selecting Essential Characteristics
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Abstraction and Selecting Essential Characteristics
     problemSolved: Which characteristics and behaviors are essential for the use case?
@@ -1775,7 +1775,7 @@ menu:
       | Verify results against rules | Calculate fees for weight-rounding boundary cases and compare them with the example outputs. |
   - slug: abstraction-002
     title: Distinguishing Abstraction from Encapsulation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Distinguishing Abstraction from Encapsulation
     problemSolved: How does exposing capabilities differ from protecting state?
@@ -1820,7 +1820,7 @@ menu:
       | Recognize technical limitations | Explain why interfaces/private fields cannot replace synchronization or transactions when updates contend. |
   - slug: abstraction-003
     title: Usage Contracts and Implementation Details
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Usage Contracts and Implementation Details
     problemSolved: Which promises can the caller rely on?
@@ -1865,7 +1865,7 @@ menu:
       | Evaluate implementation changes | List observable properties when moving from in-memory to HTTP and identify guarantees that need updating. |
   - slug: abstraction-004
     title: Preconditions, Postconditions, and Behavioral Guarantees
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Preconditions, Postconditions, and Behavioral Guarantees
     problemSolved: What must hold before and after a call?
@@ -1911,7 +1911,7 @@ menu:
       | State the scope of guarantees | Distinguish synchronous and asynchronous results, multithreaded updates, and the system-level limits of transactions or synchronized. |
   - slug: abstraction-005
     title: Abstract Classes and Abstract Methods
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Abstract Classes and Abstract Methods
     problemSolved: How can a process be shared while requiring subclasses to provide specific steps?
@@ -1956,7 +1956,7 @@ menu:
       | Choose abstraction mechanisms | Compare abstract classes, interfaces, and composition based on shared state/process requirements and single-inheritance limits. |
   - slug: abstraction-006
     title: Distinguishing Concrete Classes from Abstract Classes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Distinguishing Concrete Classes from Abstract Classes
     problemSolved: Which classes can be instantiated, and how do reference types differ from object types?
@@ -2001,7 +2001,7 @@ menu:
       | Choose OOP relationships | Propose abstract classes, interfaces, concrete classes, or composition based on actual shared-behavior needs. |
   - slug: abstraction-007
     title: Choosing the Right Level of Abstraction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Choosing the Right Level of Abstraction
     problemSolved: When should an interface be added, or a simple class retained?
@@ -2046,7 +2046,7 @@ menu:
       | Evaluate design costs | Compare readability, dependency counts, contract stability, and the cost of adding variants before creating another abstraction. |
   - slug: abstraction-008
     title: Implementation Details Leaking Through a Public Interface
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Implementation Details Leaking Through a Public Interface
     problemSolved: Which backend details must the caller know because of the API?
@@ -2096,7 +2096,7 @@ menu:
   childs:
   - slug: interface-001
     title: Interfaces as Contracts and Roles
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Interfaces as Contracts and Roles
     problemSolved: How do signatures differ from behavioral promises?
@@ -2127,7 +2127,7 @@ menu:
       | Explaining contract evolution | Analyze the risks of changing a receipt's signature or semantics even when code may still compile. |
   - slug: interface-002
     title: Declaring and Implementing Interfaces
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Declaring and Implementing Interfaces
     problemSolved: How should implements and overrides be used correctly?
@@ -2159,7 +2159,7 @@ menu:
       | Testing multiple implementations | Write shared tests for nonnegative fees and rejection of negative distances, distinguishing syntax from behavior. |
   - slug: interface-003
     title: Programming to Interfaces
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Programming to Interfaces
     problemSolved: What should a service depend on?
@@ -2191,7 +2191,7 @@ menu:
       | Choosing minimal abstractions | Justify accepting PaymentGateway or Iterable/List based on client needs and avoid unnecessary interfaces. |
   - slug: interface-004
     title: One Object Implementing Multiple Interfaces
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: One Object Implementing Multiple Interfaces
     problemSolved: How can one instance fulfill multiple roles?
@@ -2223,7 +2223,7 @@ menu:
       | Identifying unsafe casts | Predict compilation errors when calling methods outside an interface and ClassCastException when the object does not support a cast. |
   - slug: interface-005
     title: Choosing Between Interfaces and Abstract Classes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Choosing Between Interfaces and Abstract Classes
     problemSolved: When is shared state and an algorithm needed?
@@ -2255,7 +2255,7 @@ menu:
       | Evaluating maintenance risks | Identify inheritance that consumes the available superclass, default methods that assume state, and overly broad base classes. |
   - slug: interface-006
     title: Small Interfaces and Role Segregation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Small Interfaces and Role Segregation
     problemSolved: Does a client depend on methods it does not use?
@@ -2288,7 +2288,7 @@ menu:
       | Evaluating safety and testability | Create a fake DocumentReader to test searching while distinguishing type-level restrictions from actual security permissions. |
   - slug: interface-007
     title: Default Members and Language-Specific Limitations
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Default Members and Language-Specific Limitations
     problemSolved: Which members does Java support, and how are default methods resolved?
@@ -2321,7 +2321,7 @@ menu:
       | Comparing cross-language boundaries | Accurately distinguish runtime implementations in Java interfaces from TypeScript type contracts and the limitations of other languages. |
   - slug: interface-008
     title: Replacing Implementations While Preserving Contracts
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Replacing Implementations While Preserving Contracts
     problemSolved: Are two implementations truly equivalent?
@@ -2354,7 +2354,7 @@ menu:
       | Evaluating infrastructure substitution | Describe consistency, transaction, state-migration, and thread-safety risks and their impact on client contracts. |
   - slug: interface-009
     title: Designing Payment or Persistence Interfaces
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Designing Payment or Persistence Interfaces
     problemSolved: How should payment and persistence be separated, and repeated calls handled?
@@ -2390,7 +2390,7 @@ menu:
   childs:
   - slug: inheritance-001
     title: Superclasses, Subclasses, and Inheritance Relationships
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Superclasses, Subclasses, and Inheritance Relationships
     problemSolved: Is the subtype really a kind of the supertype?
@@ -2429,7 +2429,7 @@ menu:
       | Evaluate inheritance contracts | Analyze a Bird/Penguin example or a false is-a relationship and propose composition when a subclass violates client expectations. |
   - slug: inheritance-002
     title: Inheriting State and Behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Inheriting State and Behavior
     problemSolved: How does superclass state and behavior exist and get used?
@@ -2468,7 +2468,7 @@ menu:
       | Preserve invariants | Propose a validating API instead of direct access to protected mutable fields. |
   - slug: inheritance-003
     title: Extending Superclass Behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Extending Superclass Behavior
     problemSolved: How can functionality be extended while retaining common steps?
@@ -2507,7 +2507,7 @@ menu:
       | Evaluate safety | Identify risks of breaking a contract or calling subclass methods too early during initialization. |
   - slug: inheritance-004
     title: Method Overriding and Invoking Superclass Behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Method Overriding and Invoking Superclass Behavior
     problemSolved: How do overrides and super determine which method executes?
@@ -2547,7 +2547,7 @@ menu:
       | Detect initialization risks | Explain failures caused when a superclass constructor dispatches to a subclass method before field initializers run. |
   - slug: inheritance-005
     title: Access to Inherited Members
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Access to Inherited Members
     problemSolved: Who can access which members from which packages?
@@ -2587,7 +2587,7 @@ menu:
       | Protect state | Design private fields and validated public/protected operations in place of protected mutable fields. |
   - slug: inheritance-006
     title: Subclass Initialization and Superclass Constructor Chaining
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Subclass Initialization and Superclass Constructor Chaining
     problemSolved: In what order does new Child perform initialization?
@@ -2626,7 +2626,7 @@ menu:
       | Preserve invariants | Propose constructors that validate data according to each class's responsibilities and avoid calling overridable hooks too early. |
   - slug: inheritance-007
     title: Non-Overridable Members and Non-Inheritable Classes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Non-Overridable Members and Non-Inheritable Classes
     problemSolved: When should extends or overriding be prohibited?
@@ -2666,7 +2666,7 @@ menu:
       | Choose an extension policy | Compare final classes, sealed classes, and composition according to the API's extension requirements. |
   - slug: inheritance-008
     title: Single Inheritance, Multiple Inheritance, and Behavior Conflicts
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Single Inheritance, Multiple Inheritance, and Behavior Conflicts
     problemSolved: How are interfaces combined and default-method conflicts resolved?
@@ -2706,7 +2706,7 @@ menu:
       | Evaluate API combinations | Analyze name, constant, and semantic-contract conflicts; propose composition where appropriate. |
   - slug: inheritance-009
     title: Mixins, Traits, and Language-Specific Behavior Reuse
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Mixins, Traits, and Language-Specific Behavior Reuse
     problemSolved: How can classes without a common superclass share behavior?
@@ -2746,7 +2746,7 @@ menu:
       | Compare techniques | Choose a default method, abstract class, or composition and explain the associated limits on state and coupling. |
   - slug: inheritance-010
     title: Limits and Costs of Deep Inheritance Hierarchies
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Limits and Costs of Deep Inheritance Hierarchies
     problemSolved: What risks do deep hierarchies introduce, and how can their depth be reduced?
@@ -2789,7 +2789,7 @@ menu:
   childs:
   - slug: subtyping-001
     title: Distinguishing Code Inheritance from Subtyping
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Distinguishing Code Inheritance from Subtyping
     problemSolved: How does code reuse differ from subtyping?
@@ -2829,7 +2829,7 @@ menu:
       | Choose mechanisms | Recommend an interface, abstract class, default method, or composition based on roles and coupling. |
   - slug: subtyping-002
     title: Is-A Relationships and Substitutability
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Is-A Relationships and Substitutability
     problemSolved: Can the subtype fulfill the supertype's role?
@@ -2869,7 +2869,7 @@ menu:
       | Test substitutability | Propose verifyContract(ShippingPolicy) cases covering null, nonnegative results, unchanged inputs, and the valid input range. |
   - slug: subtyping-003
     title: Nominal and Structural Type Compatibility
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Nominal and Structural Type Compatibility
     problemSolved: Does Java require an implements declaration?
@@ -2909,7 +2909,7 @@ menu:
       | Analyze limitations | Predict failed runtime casts, distinct types for records with identical fields, and generic List invariance. |
   - slug: subtyping-004
     title: Declared Types and Runtime Object Types
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Declared Types and Runtime Object Types
     problemSolved: How does a variable's type differ from its object's type?
@@ -2949,7 +2949,7 @@ menu:
       | Design dependencies | Recommend an interface-typed parameter for CheckoutService when the code only needs shared payment behavior. |
   - slug: subtyping-005
     title: Upcasting from Subtypes to Supertypes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Upcasting from Subtypes to Supertypes
     problemSolved: What API capabilities become unavailable when viewed through a supertype?
@@ -2989,7 +2989,7 @@ menu:
       | Compare generic types | Explain List invariance and select an appropriate wildcard for reading subtype instances without invalid list casts. |
   - slug: subtyping-006
     title: Downcasting and Type Checking
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Downcasting and Type Checking
     problemSolved: When is downcasting valid?
@@ -3029,7 +3029,7 @@ menu:
       | Propose abstractions | Replace a chain of vehicle-type checks used only to call move() with a polymorphic method on Vehicle. |
   - slug: subtyping-007
     title: Preserving Contracts When Extending Types
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Preserving Contracts When Extending Types
     problemSolved: Which contract promises must a subtype preserve?
@@ -3069,7 +3069,7 @@ menu:
       | Design shared tests | Develop contract tests covering 0, small values, Long.MAX_VALUE, negative inputs, and result bounds. |
   - slug: subtyping-008
     title: The Rectangle–Square Counterexample
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: The Rectangle–Square Counterexample
     problemSolved: Why can't Square substitute for a mutable Rectangle?
@@ -3112,7 +3112,7 @@ menu:
   childs:
   - slug: polymorphism-001
     title: Polymorphism and Multiple Implementations of the Same Operation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Polymorphism and Multiple Implementations of the Same Operation
     problemSolved: Why can one call produce different behavior?
@@ -3152,7 +3152,7 @@ menu:
       | Extend strategies | Identify where to register a new implementation and which contract tests must be added. |
   - slug: polymorphism-002
     title: Subtype Polymorphism Through Interfaces or Superclasses
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Subtype Polymorphism Through Interfaces or Superclasses
     problemSolved: What is a subtype through an interface or superclass?
@@ -3192,7 +3192,7 @@ menu:
       | Preserve substitutability | State the shared behavioral constraints when multiple notification channels are used. |
   - slug: polymorphism-003
     title: Static Method Resolution and Dynamic Dispatch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Static Method Resolution and Dynamic Dispatch
     problemSolved: At which stage do the compiler and JVM make their decisions?
@@ -3234,7 +3234,7 @@ menu:
       | Relate behavior to bytecode | Identify invocation categories for invokestatic, invokevirtual, invokeinterface, and invokespecial, and distinguish invokedynamic. |
   - slug: polymorphism-004
     title: Overriding and Runtime Method Selection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Overriding and Runtime Method Selection
     problemSolved: How do you override correctly and safely?
@@ -3275,7 +3275,7 @@ menu:
       | Preserve contracts when extending | Identify invariants protected by the base class and conditions that hooks must satisfy. |
   - slug: polymorphism-005
     title: Distinguishing Overriding from Overloading
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Distinguishing Overriding from Overloading
     problemSolved: When are same-named methods overloads versus overrides?
@@ -3317,7 +3317,7 @@ menu:
       | Verify overrides | Use @Override and a short check to detect signatures that diverge from the contract. |
   - slug: polymorphism-006
     title: Distinguishing Member Hiding from Overriding
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Distinguishing Member Hiding from Overriding
     problemSolved: Do same-named fields/static methods override?
@@ -3359,7 +3359,7 @@ menu:
       | Improve state design | Propose private fields and overridable methods to express runtime-dependent behavior. |
   - slug: polymorphism-007
     title: The Scope of Polymorphism for Methods and Fields
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: The Scope of Polymorphism for Methods and Fields
     problemSolved: Which members actually use dynamic dispatch?
@@ -3401,7 +3401,7 @@ menu:
       | Analyze casts and super | Explain why casting changes only the static type and super does not create a second superclass object. |
   - slug: polymorphism-008
     title: Duck Typing and Capability-Based Polymorphism
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Duck Typing and Capability-Based Polymorphism
     problemSolved: Is a type contract required, or are same-named methods enough?
@@ -3443,7 +3443,7 @@ menu:
       | Evaluate integration | Explain reflection's limitations and why adapters require contract tests. |
   - slug: polymorphism-009
     title: Replacing Type Checks with Polymorphism
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Replacing Type Checks with Polymorphism
     problemSolved: When should if/instanceof checks become a strategy?
@@ -3485,7 +3485,7 @@ menu:
       | Evaluate tradeoffs | Justify when small conditionals, enum/sealed models, or instance checking remain appropriate. |
   - slug: polymorphism-010
     title: Example of Multiple Payment Methods
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Example of Multiple Payment Methods
     problemSolved: What states can a pay operation return?
@@ -3530,7 +3530,7 @@ menu:
   childs:
   - slug: composition-001
     title: Composing Objects to Build Behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Composing Objects to Build Behavior
     problemSolved: How do collaborating objects produce larger behaviors?
@@ -3571,7 +3571,7 @@ menu:
       | Evaluating component lifecycles | Analyze two notifiers sharing a transport and determine who manages resources and concurrency. |
   - slug: composition-002
     title: Has-A and Is-A Relationships
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Has-A and Is-A Relationships
     problemSolved: Which relationships are is-a, has-a, associations, or strong ownership?
@@ -3612,7 +3612,7 @@ menu:
       | Protecting state | Explain the limitations of final/List.copyOf and how to isolate mutable data or have the proper owner manage close. |
   - slug: composition-003
     title: Delegating Work to Other Objects
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Delegating Work to Other Objects
     problemSolved: Who delegates, who performs the work, and who is responsible for the result?
@@ -3653,7 +3653,7 @@ menu:
       | Evaluating intermediate classes | Compare TicketRouter with BareRouter and explain when a forwarding layer adds real value. |
   - slug: composition-004
     title: Reuse Through Composition and Inheritance
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Reuse Through Composition and Inheritance
     problemSolved: Should reuse rely on extends or assembling roles?
@@ -3694,7 +3694,7 @@ menu:
       | Verifying boundaries | Write or analyze fake Formatter/Destination components to verify the format → deliver order and the effects of a failed step. |
   - slug: composition-005
     title: Replacing Collaborators at Runtime
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Replacing Collaborators at Runtime
     problemSolved: How can a collaborator change at runtime while preserving consistency?
@@ -3735,7 +3735,7 @@ menu:
       | Checking contracts and lifecycles | Identify faulty policies that return negative discounts or discounts exceeding the subtotal, and the risk of closing a collaborator still in flight. |
   - slug: composition-006
     title: Constructor or Method Dependency Injection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Constructor or Method Dependency Injection
     problemSolved: At what scope should an external collaborator be supplied?
@@ -3776,7 +3776,7 @@ menu:
       | Distinguishing principles | Explain DI, DIP, and IoC through the relationships among the notifier, abstraction, and composition root. |
   - slug: composition-007
     title: Ownership and Lifecycle of Contained Objects
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Ownership and Lifecycle of Contained Objects
     problemSolved: Who manages state and closes contained resources?
@@ -3817,7 +3817,7 @@ menu:
       | Cleaning up resources responsibly | Design an AutoCloseable owner using try-with-resources and compare owned resources with borrowed ones. |
   - slug: composition-008
     title: Refactoring Inheritance to Composition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Refactoring Inheritance to Composition
     problemSolved: How can extends be removed without breaking clients or contracts?
@@ -3861,7 +3861,7 @@ menu:
   childs:
   - slug: relationships-001
     title: Associations Between Objects
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Associations Between Objects
     problemSolved: Which objects does an association connect, and how do links change?
@@ -3901,7 +3901,7 @@ menu:
       | Protect relationship APIs | Recognize exposed mutable Sets, unstable equals/hashCode rules, and missing association objects when links have attributes. |
   - slug: relationships-002
     title: Temporary Dependencies and Persistent Associations
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Temporary Dependencies and Persistent Associations
     problemSolved: How does a dependency within one operation differ from an association stored as state?
@@ -3941,7 +3941,7 @@ menu:
       | Write focused tests | Specify different assertions for correct calls to a fake sender and for Ticket correctly retaining/removing an association after an operation. |
   - slug: relationships-003
     title: Aggregation and Composition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Aggregation and Composition
     problemSolved: When does a part belong exclusively to a whole?
@@ -3981,7 +3981,7 @@ menu:
       | Verify lifecycle contracts | Propose tests showing that removing a member does not delete Employee, that LineItem is exclusive to one owner, and that deleting Order handles data according to policy. |
   - slug: relationships-004
     title: 'Multiplicity: One-to-One, One-to-Many, and Many-to-Many'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'Multiplicity: One-to-One, One-to-Many, and Many-to-Many'
     problemSolved: What cardinality constraints do 1–1, 1–N, and N–N impose?
@@ -4021,7 +4021,7 @@ menu:
       | Test business scenarios | Analyze duplicate enrollment, a Team exceeding capacity, or removal of its last member according to the defined policy. |
   - slug: relationships-005
     title: Association Direction and Navigability
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Association Direction and Navigability
     problemSolved: In which direction can one object navigate to the other end?
@@ -4061,7 +4061,7 @@ menu:
       | Detect redundant-storage problems | Recognize mutable collections, mutually calling setters, JSON recursion, and the mistaken assumption that JPA mappedBy synchronizes both sides automatically. |
   - slug: relationships-006
     title: Bidirectional Relationships and Data Consistency
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Bidirectional Relationships and Data Consistency
     problemSolved: How can both sides reflect the same relationship through changes and failures?
@@ -4102,7 +4102,7 @@ menu:
       | Recognize hazards | Detect hashCode depending on mutable fields, JSON recursion, incorrect cascading deletes, or concurrent updates without locking. |
   - slug: relationships-007
     title: Dependency Cycles and How to Break Them
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Dependency Cycles and How to Break Them
     problemSolved: How do design, wiring, and runtime cycles arise and get broken?
@@ -4147,7 +4147,7 @@ menu:
       | Evaluate temporary workarounds | Explain why deferring bean creation with `@Lazy` does not fix an existing logical call cycle. |
   - slug: relationships-008
     title: Reading Relationship Notation in Class Diagrams
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Reading Relationship Notation in Class Diagrams
     problemSolved: What do UML line styles, arrowheads, diamonds, and multiplicities mean?
@@ -4190,7 +4190,7 @@ menu:
   childs:
   - slug: class-design-001
     title: Identifying Each Class's Responsibilities
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Identifying Each Class's Responsibilities
     problemSolved: Who owns each invariant, policy, and workflow?
@@ -4235,7 +4235,7 @@ menu:
       | Evaluate concurrency boundaries | Explain the non-atomic check-then-write step and the locking/transaction boundaries needed in a real implementation. |
   - slug: class-design-002
     title: Cohesion Within a Class
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Cohesion Within a Class
     problemSolved: Do the fields/methods serve the same responsibility?
@@ -4280,7 +4280,7 @@ menu:
       | Identify risks beyond cohesion | Point out transaction, notification atomicity, and thread-safety issues that require separate solutions. |
   - slug: class-design-003
     title: Coupling Between Classes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Coupling Between Classes
     problemSolved: How far do changes to details in other classes propagate?
@@ -4326,7 +4326,7 @@ menu:
       | Analyze failure side effects | Explain the risks of successful payment followed by failed notification and the need for retry/idempotency. |
   - slug: class-design-004
     title: Separating Data, Business Logic, and External Interactions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Separating Data, Business Logic, and External Interactions
     problemSolved: How are the domain, use cases, and I/O separated?
@@ -4371,7 +4371,7 @@ menu:
       | Design handling for post-save failures | Propose outbox-based notifications after commit, retry handling, and correctly persisted order states. |
   - slug: class-design-005
     title: Naming Classes, Fields, and Methods
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Naming Classes, Fields, and Methods
     problemSolved: Which names communicate meaning, units, and side effects?
@@ -4417,7 +4417,7 @@ menu:
       | Plan safe renames | List callers, contracts, IDE renames, deprecated wrappers, tests, and source/binary compatibility issues. |
   - slug: class-design-006
     title: Entities, Value Objects, and Services
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Entities, Value Objects, and Services
     problemSolved: Is an object distinguished by identity, value, or behavior?
@@ -4463,7 +4463,7 @@ menu:
       | Identify demo limitations | Explain why in-memory preflight checks do not prevent race conditions, lost updates, or one-sided commit failures. |
   - slug: class-design-007
     title: Rich Domain Models and Data-Only Models
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Rich Domain Models and Data-Only Models
     problemSolved: Should rules live in an entity or a service/data class?
@@ -4509,7 +4509,7 @@ menu:
       | Plan refactoring | Define a state machine, add tests, migrate callers, restrict setters, and check ORM/concurrency behavior. |
   - slug: class-design-008
     title: Separating Queries from State-Changing Commands
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Separating Queries from State-Changing Commands
     problemSolved: Is a method reading or updating state?
@@ -4555,7 +4555,7 @@ menu:
       | Check idempotency | Compare setStatus with deposit and design a retry scenario using request IDs without duplicate effects. |
   - slug: class-design-009
     title: Limiting Deep Object-Chain Access
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Limiting Deep Object-Chain Access
     problemSolved: Does the caller know too much about an object's structure?
@@ -4605,7 +4605,7 @@ menu:
   childs:
   - slug: modeling-001
     title: Gathering Use Cases and Business Rules
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Gathering Use Cases and Business Rules
     problemSolved: Who achieves which goal under what conditions?
@@ -4645,7 +4645,7 @@ menu:
       | Evaluating consistency boundaries | Explain why a single `if` check cannot prove atomicity when requests compete for the same capacity. |
   - slug: modeling-002
     title: Identifying Objects from Requirements
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Identifying Objects from Requirements
     problemSolved: Which concepts deserve to become objects?
@@ -4685,7 +4685,7 @@ menu:
       | Testing requirement changes | Simulate borrowing and returning flows, analyze the addition of Reservation or Renewal, and update the model accordingly. |
   - slug: modeling-003
     title: Assigning Responsibilities and Collaborators
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Assigning Responsibilities and Collaborators
     problemSolved: Which object owns a rule, and whose help does it need?
@@ -4725,7 +4725,7 @@ menu:
       | Analyzing transactions | Identify inconsistency risks when updating multiple entities and choose an appropriate transaction boundary. |
   - slug: modeling-004
     title: 'CRC Cards: Classes, Responsibilities, and Collaborators'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'CRC Cards: Classes, Responsibilities, and Collaborators'
     problemSolved: How can responsibilities be rehearsed with cards?
@@ -4764,7 +4764,7 @@ menu:
       | Connecting to implementation | Map responsibilities to Java methods and tests that verify remaining capacity or the absence of notifications after rejection. |
   - slug: modeling-005
     title: 'Class Diagrams: Members and Relationships'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'Class Diagrams: Members and Relationships'
     problemSolved: What members, relationships, and multiplicities does each class have?
@@ -4805,7 +4805,7 @@ menu:
       | Reviewing model invariants | Identify incorrect multiplicities or ownership and explain how to verify them with constructors, APIs, tests, and constraints. |
   - slug: modeling-006
     title: 'Object Diagrams: Instances at a Point in Time'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: 'Object Diagrams: Instances at a Point in Time'
     problemSolved: Which instances and links exist at t0/t1?
@@ -4844,7 +4844,7 @@ menu:
       | Verifying snapshots | Identify states that may violate a fully specified multiplicity and write corresponding assertions. |
   - slug: modeling-007
     title: 'Sequence Diagrams: Interaction Order'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'Sequence Diagrams: Interaction Order'
     problemSolved: Who calls whom, and in what order?
@@ -4884,7 +4884,7 @@ menu:
       | Checking side effects | Design spies/assertions to verify that persistence and notifications do not occur before the rules are satisfied. |
   - slug: modeling-008
     title: 'State Diagrams: Valid State Transitions'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: 'State Diagrams: Valid State Transitions'
     problemSolved: Which events permit a state change?
@@ -4925,7 +4925,7 @@ menu:
       | Verifying lifecycles | Propose positive/negative transition tests and explain concurrency/idempotency safeguards needed in persistence. |
   - slug: modeling-009
     title: Validating Models Against Code and Real-World Scenarios
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Validating Models Against Code and Real-World Scenarios
     problemSolved: Do the model and code correctly enforce the business rules?
@@ -4969,7 +4969,7 @@ menu:
   childs:
   - slug: solid-001
     title: Purpose and Scope of SOLID
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Purpose and Scope of SOLID
     problemSolved: What problems should SOLID solve, and within what scope?
@@ -5011,7 +5011,7 @@ menu:
       | Recognize concerns beyond SOLID | Explain why transactions, concurrency, security, and consistency need additional solutions. |
   - slug: solid-002
     title: 'Single Responsibility: One Group of Reasons to Change'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'Single Responsibility: One Group of Reasons to Change'
     problemSolved: What defines one group of responsibilities and the actors driving change?
@@ -5053,7 +5053,7 @@ menu:
       | Propose justified refactoring | Identify change boundaries through cohesion/coupling and test domain, formatter, and integration concerns separately. |
   - slug: solid-003
     title: 'Open–Closed: Extending Behavior with Controlled Changes'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'Open–Closed: Extending Behavior with Controlled Changes'
     problemSolved: How much core code must change when adding a variant?
@@ -5095,7 +5095,7 @@ menu:
       | Evaluate abstraction costs | Choose interfaces, decorators, or switches based on variation frequency, wiring complexity, and testing costs. |
   - slug: solid-004
     title: 'Liskov Substitution: Preserving the Supertype Contract'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: 'Liskov Substitution: Preserving the Supertype Contract'
     problemSolved: Does the subtype still honor the supertype's promises?
@@ -5138,7 +5138,7 @@ menu:
       | Protect clients through abstractions | Detect code that compiles but has incorrect semantics without patching it through subtype-specific instanceof checks. |
   - slug: solid-005
     title: 'Interface Segregation: Contracts Tailored to Each Client'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'Interface Segregation: Contracts Tailored to Each Client'
     problemSolved: Must a client see APIs it does not use?
@@ -5180,7 +5180,7 @@ menu:
       | Distinguish APIs from security | Explain the difference between compile-time restrictions and actual application permissions. |
   - slug: solid-006
     title: 'Dependency Inversion: Depending on Abstractions'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: 'Dependency Inversion: Depending on Abstractions'
     problemSolved: Does business logic import a technology or depend on a port?
@@ -5223,7 +5223,7 @@ menu:
       | Evaluate abstraction value | Identify genuine changing technology boundaries and avoid interfaces that simply mirror infrastructure. |
   - slug: solid-007
     title: Distinguishing Dependency Inversion from Dependency Injection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Distinguishing Dependency Inversion from Dependency Injection
     problemSolved: What exactly distinguishes DIP from DI?
@@ -5265,7 +5265,7 @@ menu:
       | Evaluate injection | Choose constructor injection for required dependencies and explain why DI does not itself guarantee DIP. |
   - slug: solid-008
     title: Balancing the Principles with Real-World Complexity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Balancing the Principles with Real-World Complexity
     problemSolved: When does an abstraction offer more value than simple code?
@@ -5311,7 +5311,7 @@ menu:
   childs:
   - slug: design-patterns-001
     title: 'Design Patterns: Problems, Context, and Trade-offs'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'Design Patterns: Problems, Context, and Trade-offs'
     problemSolved: Why use a pattern?
@@ -5351,7 +5351,7 @@ menu:
       | Record decisions | Write a brief ADR stating the context, options, trade-offs, and conditions for reconsideration. |
   - slug: design-patterns-002
     title: Factory Method and Abstract Factory
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Factory Method and Abstract Factory
     problemSolved: Create one Product or a whole family?
@@ -5391,7 +5391,7 @@ menu:
       | Verify contracts | Describe tests using fake products for Creator and tests ensuring concrete factories produce consistent product families. |
   - slug: design-patterns-003
     title: Builder and Complex Object Creation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Builder and Complex Object Creation
     problemSolved: Create an object with many constraints?
@@ -5431,7 +5431,7 @@ menu:
       | Design tests | Create tests for required fields, defaults, BigDecimal, invalid combinations, and Builder reuse. |
   - slug: design-patterns-004
     title: Singleton and the Risks of Shared State
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Singleton and the Risks of Shared State
     problemSolved: Is one instance safe?
@@ -5471,7 +5471,7 @@ menu:
       | Improve testability | Replace global getInstance access with constructor injection, isolated tests, and lifecycle management. |
   - slug: design-patterns-005
     title: Adapter and Integrating Different Interfaces
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Adapter and Integrating Different Interfaces
     problemSolved: How does the SDK differ from the contract?
@@ -5511,7 +5511,7 @@ menu:
       | Verify integration | Design a fake LegacyPaymentApi and test mappings, failures, timeouts, idempotency, and reconciliation. |
   - slug: design-patterns-006
     title: Decorator and Adding Behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Decorator and Adding Behavior
     problemSolved: Does wrapping behavior depend on order?
@@ -5551,7 +5551,7 @@ menu:
       | Evaluate costs | Prefer a helper or fewer wrappers when a chain makes call paths hard to trace and order-dependent. |
   - slug: design-patterns-007
     title: Facade and Simplifying Client Usage
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Facade and Simplifying Client Usage
     problemSolved: Does the client know too many subsystems?
@@ -5591,7 +5591,7 @@ menu:
       | Test results | Describe tests for members, nonmembers, invalid SKUs, out-of-stock products, discounts, and correct shipping fees. |
   - slug: design-patterns-008
     title: Strategy and Interchangeable Algorithms
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Strategy and Interchangeable Algorithms
     problemSolved: Which algorithm should be interchangeable?
@@ -5631,7 +5631,7 @@ menu:
       | Evaluate concurrency and configuration | Choose immutable per-request strategies and a bounded registry when external input determines the variant. |
   - slug: design-patterns-009
     title: State and State-Dependent Behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: State and State-Dependent Behavior
     problemSolved: Which state changes are valid?
@@ -5671,7 +5671,7 @@ menu:
       | Evaluate consistency | Explain the need for optimistic locking and transaction/outbox mechanisms when states involve persistent data and events. |
   - slug: design-patterns-010
     title: Observer and Change Notifications
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Observer and Change Notifications
     problemSolved: Who receives events, and when?
@@ -5711,7 +5711,7 @@ menu:
       | Check consistency | Propose contract tests and explain publication timing, outbox, duplicate eventId values, and idempotent consumers. |
   - slug: design-patterns-011
     title: Template Method and Algorithm Skeletons
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Template Method and Algorithm Skeletons
     problemSolved: Which workflow steps must remain fixed?
@@ -5751,7 +5751,7 @@ menu:
       | Test workflows | Describe tests for step order and outcomes of subclasses with and without optional hooks. |
   - slug: design-patterns-012
     title: Command and Encapsulating Requests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Command and Encapsulating Requests
     problemSolved: Who executes and undoes a command?
@@ -5791,7 +5791,7 @@ menu:
       | Evaluate patterns | Choose Command or Runnable/lambda based on history, auditing, queueing, and class-cost requirements. |
   - slug: design-patterns-013
     title: When Design Patterns Add Unnecessary Complexity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: When Design Patterns Add Unnecessary Complexity
     problemSolved: Which abstractions are truly worthwhile?
@@ -5834,7 +5834,7 @@ menu:
   childs:
   - slug: language-mechanics-001
     title: Generic Types and Parameterized Classes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Generic Types and Parameterized Classes
     problemSolved: How do generic classes and methods provide type safety?
@@ -5875,7 +5875,7 @@ menu:
       | Verifying contracts | Identify compile-time errors, unchecked warnings, null policies, and runtime behavior in the examples. |
   - slug: language-mechanics-002
     title: Type Parameter Bounds
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Type Parameter Bounds
     problemSolved: Which capabilities does T require?
@@ -5916,7 +5916,7 @@ menu:
       | Recognizing type-system errors | Distinguish compile-time errors, erasure, null data, and runtime invariant checks. |
   - slug: language-mechanics-003
     title: Type Relationships in Generic Constructs
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Type Relationships in Generic Constructs
     problemSolved: How do assignments and reads/writes work with List<T>?
@@ -5957,7 +5957,7 @@ menu:
       | Explaining type errors | Distinguish compile-time errors, `ArrayStoreException`, heap pollution, and list mutability. |
   - slug: language-mechanics-004
     title: Static Types, Runtime Types, and Type Checking
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Static Types, Runtime Types, and Type Checking
     problemSolved: What is decided by the compiler versus runtime?
@@ -5998,7 +5998,7 @@ menu:
       | Validating external data | Convert `List<?>` to `List<String>` with per-element checks while still validating business rules. |
   - slug: language-mechanics-005
     title: Operators, Properties, and Language Conventions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Operators, Properties, and Language Conventions
     problemSolved: How do expressions, fields, and properties behave?
@@ -6039,7 +6039,7 @@ menu:
       | Verifying effects | Write a quantity-increase API with validation and test that failures leave state unchanged. |
   - slug: language-mechanics-006
     title: Equality and Hash Code Contracts
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Equality and Hash Code Contracts
     problemSolved: What constitutes equal values and compatible hashes?
@@ -6082,7 +6082,7 @@ menu:
       | Testing contracts | Design tests for reflexivity, symmetry, transitivity, null handling, hash consistency, and key stability. |
   - slug: language-mechanics-007
     title: Object String Representations and Diagnostics
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Object String Representations and Diagnostics
     problemSolved: What data should be included when logging an object?
@@ -6123,7 +6123,7 @@ menu:
       | Separating representation purposes | Design separate DTOs, public views, and structured logs instead of parsing or serializing `toString`. |
   - slug: language-mechanics-008
     title: Exceptions, Failure States, and Method Contracts
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Exceptions, Failure States, and Method Contracts
     problemSolved: What does failure mean, and what state remains?
@@ -6166,7 +6166,7 @@ menu:
       | Evaluating distributed-system risks | Explain transactions, optimistic locking, retries, and idempotency when side effects are involved. |
   - slug: language-mechanics-009
     title: Language Differences When Implementing the Same OOP Design
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Language Differences When Implementing the Same OOP Design
     problemSolved: Which design aspects must remain consistent across languages?
@@ -6210,7 +6210,7 @@ menu:
   childs:
   - slug: design-pitfalls-001
     title: Classes with Too Many Responsibilities
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Classes with Too Many Responsibilities
     problemSolved: Which classes have too many reasons to change?
@@ -6251,7 +6251,7 @@ menu:
       | Evaluate refactoring outcomes | Identify cases where wrappers, Utils, or too many small classes only change the structure without reducing coupling. |
   - slug: design-pitfalls-002
     title: Exposed State and Broken Invariants
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Exposed State and Broken Invariants
     problemSolved: Who controls invariants and aliases?
@@ -6292,7 +6292,7 @@ menu:
       | Test failure cases | Write tests for invalid inputs, capacity violations, and unauthorized mutations through collections or independent setters. |
   - slug: design-pitfalls-003
     title: Excessive Getters and Setters Without Behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Excessive Getters and Setters Without Behavior
     problemSolved: Who owns the state-transition rules?
@@ -6333,7 +6333,7 @@ menu:
       | Refactor and test safely | Test success/failure paths and review callers/JPA mappings before restricting setters. |
   - slug: design-pitfalls-004
     title: Inheritance Used Only to Reuse a Few Methods
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Inheritance Used Only to Reuse a Few Methods
     problemSolved: Does the subtype honor the parent contract?
@@ -6374,7 +6374,7 @@ menu:
       | Test exposed behavior | Test put/clear access paths, reserving more than available stock, and state protection after refactoring. |
   - slug: design-pitfalls-005
     title: Overusing Casts and Type Checks
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Overusing Casts and Type Checks
     problemSolved: How can shared behavior replace type branching?
@@ -6415,7 +6415,7 @@ menu:
       | Verify contracts | Propose a shared test suite for every ShippingPolicy to ensure consistent results and behavior. |
   - slug: design-pitfalls-006
     title: Oversized Interfaces or Too Many Abstraction Layers
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Oversized Interfaces or Too Many Abstraction Layers
     problemSolved: Which contract does a client actually need?
@@ -6456,7 +6456,7 @@ menu:
       | Preserve compatibility | List affected clients and plan migration when replacing DocumentManager's public contract with smaller interfaces. |
   - slug: design-pitfalls-007
     title: Circular Dependencies and Deep Object Navigation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Circular Dependencies and Deep Object Navigation
     problemSolved: Are there cycles or excessive knowledge of the object graph?
@@ -6497,7 +6497,7 @@ menu:
       | Avoid superficial refactoring | Identify cycles that persist after introducing interfaces and risks of using events merely to avoid direct calls. |
   - slug: design-pitfalls-008
     title: Hard-to-Control Shared State
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Hard-to-Control Shared State
     problemSolved: Who modifies shared state, and through what mechanism?
@@ -6538,7 +6538,7 @@ menu:
       | Test concurrency | Design tests with coordinated threads to verify invariants and check aliasing without relying on chance. |
   - slug: design-pitfalls-009
     title: Mutable Objects Breaking Equality or Hashing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Mutable Objects Breaking Equality or Hashing
     problemSolved: How do mutable keys affect lookup and sorting?
@@ -6579,7 +6579,7 @@ menu:
       | Evaluate collections and ORM | Test equals-hash contracts and HashMap/HashSet/TreeSet lookups, and review JPA IDs and Lombok-selected fields. |
   - slug: design-pitfalls-010
     title: Overusing Design Patterns and Premature Abstraction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Overusing Design Patterns and Premature Abstraction
     problemSolved: When do patterns start adding value?
@@ -6623,7 +6623,7 @@ menu:
   childs:
   - slug: testing-001
     title: Testing Public Behavior and Object Contracts
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Testing Public Behavior and Object Contracts
     problemSolved: What does an object promise its client, including on failure?
@@ -6669,7 +6669,7 @@ menu:
       | Define concurrency evidence | Explain the value and limitations of a single-JVM CountDownLatch test compared with DB integration tests. |
   - slug: testing-002
     title: Testing Constructors and Invalid States
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Testing Constructors and Invalid States
     problemSolved: Under what conditions is an object initialized validly?
@@ -6715,7 +6715,7 @@ menu:
       | Distinguish internal/external constructor failures | Identify pre-validation side effects, this-escape risks, and transaction/concurrency limitations. |
   - slug: testing-003
     title: Testing Invariants and State Transitions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Testing Invariants and State Transitions
     problemSolved: How are state/invariants and transitions preserved across commands?
@@ -6762,7 +6762,7 @@ menu:
       | Identify broader test boundaries | Explain when integration tests are needed for transfers, DB transactions, and concurrency. |
   - slug: testing-004
     title: Testing Multiple Implementations of One Interface
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Testing Multiple Implementations of One Interface
     problemSolved: Do interface implementations exhibit the same behavior?
@@ -6808,7 +6808,7 @@ menu:
       | Add implementation-specific tests | Distinguish shared contract checks from implementation-specific transaction/cache/TTL/integration tests. |
   - slug: testing-005
     title: Testing Subtype Substitutability
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Testing Subtype Substitutability
     problemSolved: Can the subtype truly substitute for its supertype?
@@ -6855,7 +6855,7 @@ menu:
       | Propose suitable abstractions | Detect interfaces that mix read/write capabilities and determine when to split their contracts. |
   - slug: testing-006
     title: Fakes, Stubs, Mocks, and Collaborators
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Fakes, Stubs, Mocks, and Collaborators
     problemSolved: Which kind of test double should replace a collaborator?
@@ -6901,7 +6901,7 @@ menu:
       | Define unit-test scope | Explain how fakes differ from real DB/payment implementations and why separate integration tests are needed. |
   - slug: testing-007
     title: Designing for Replaceable Dependencies in Tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Designing for Replaceable Dependencies in Tests
     problemSolved: How can tests control I/O, time, and dependencies?
@@ -6948,7 +6948,7 @@ menu:
       | Separate unit and integration testing | Identify real network/DB behavior that must be checked at the adapter or system level. |
   - slug: testing-008
     title: Avoiding Tests Tightly Coupled to Internals
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Avoiding Tests Tightly Coupled to Internals
     problemSolved: Which assertions express contracts versus implementation details?
@@ -6995,7 +6995,7 @@ menu:
       | Choose the right testing level | Identify network/cache/DB behavior that simple fakes cannot reproduce. |
   - slug: testing-009
     title: Regression Testing During Design Changes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Regression Testing During Design Changes
     problemSolved: Does refactoring preserve observable behavior?
@@ -7042,7 +7042,7 @@ menu:
       | Manage contract changes | Distinguish bugs/regressions from new requirements and update tests with review rather than arbitrarily changing expectations. |
   - slug: testing-010
     title: Testing Interactions Among Multiple Objects
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Testing Interactions Among Multiple Objects
     problemSolved: Do multiple objects collaborate under the right conditions and in the right order?
@@ -7092,7 +7092,7 @@ menu:
   childs:
   - slug: refactoring-001
     title: Identifying Signs That Design Needs Improvement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Identifying Signs That Design Needs Improvement
     problemSolved: Which signs actually indicate maintenance costs?
@@ -7132,7 +7132,7 @@ menu:
       | Preserving behavior | Compare before-and-after outputs for six pricing cases and invalid inputs. |
   - slug: refactoring-002
     title: Renaming to Clarify Intent
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Renaming to Clarify Intent
     problemSolved: How should names express intent and contracts accurately?
@@ -7172,7 +7172,7 @@ menu:
       | Verifying compatibility | Identify cases requiring serialization, JPA, reflection, or consumer tests. |
   - slug: refactoring-003
     title: Extracting Methods and Classes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Extracting Methods and Classes
     problemSolved: When should a method or class be extracted to improve cohesion?
@@ -7212,7 +7212,7 @@ menu:
       | Verifying equivalence | Examine the 570.000 VND VIP case, free shipping, and invalid inputs in both versions. |
   - slug: refactoring-004
     title: Moving Behavior to the Responsible Object
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Moving Behavior to the Responsible Object
     problemSolved: Which object should own a behavior?
@@ -7252,7 +7252,7 @@ menu:
       | Preserving external behavior | Read or write tests for amounts, rounding, overflow, gateway invocation counts, and invalid inputs. |
   - slug: refactoring-005
     title: Encapsulating Fields and Internal Structures
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Encapsulating Fields and Internal Structures
     problemSolved: Which access paths expose and corrupt internal state?
@@ -7292,7 +7292,7 @@ menu:
       | Evaluating migration | Explain changes to source compatibility, list ordering, serialization, and concurrency. |
   - slug: refactoring-006
     title: Replacing Type Conditionals with Polymorphism
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Replacing Type Conditionals with Polymorphism
     problemSolved: Which type-specific branches should be replaced with polymorphism?
@@ -7332,7 +7332,7 @@ menu:
       | Verifying contracts | Compare old and new fees/ETAs across four scenarios and three invalid inputs. |
   - slug: refactoring-007
     title: Replacing Inheritance with Composition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Replacing Inheritance with Composition
     problemSolved: Which relationships should change from extends to collaboration?
@@ -7372,7 +7372,7 @@ menu:
       | Reviewing compatibility | Identify callers depending on extends and propose appropriate adapters or migration. |
   - slug: refactoring-008
     title: Consolidating or Removing Unnecessary Abstractions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Consolidating or Removing Unnecessary Abstractions
     problemSolved: Which abstractions are redundant forwarding layers?
@@ -7412,7 +7412,7 @@ menu:
       | Checking equivalence | Use contract cases and seeded differential tests to verify fees, totals, and exceptions. |
   - slug: refactoring-009
     title: Improving Design Incrementally with Safety-Net Tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Improving Design Incrementally with Safety-Net Tests
     problemSolved: How can code be refactored incrementally without changing behavior?
@@ -7456,7 +7456,7 @@ menu:
   childs:
   - slug: practice-001
     title: Class and Object Exercise Using Bank Accounts
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: Class and Object Exercise Using Bank Accounts
     problemSolved: How do classes, instances, and safe transfers work in RAM?
@@ -7496,7 +7496,7 @@ menu:
       | Identify safety boundaries | Explain why a real-world version of the simulation needs locking or database transactions. |
   - slug: practice-002
     title: Exercise in Encapsulating Order Rules
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Exercise in Encapsulating Order Rules
     problemSolved: How does Order protect its state and totals?
@@ -7536,7 +7536,7 @@ menu:
       | Test lifecycles | List or write tests for empty orders, modifications after placement, repeated cancellation, price limits, and getter-returned data. |
   - slug: practice-003
     title: Interface and Payment Polymorphism Exercise
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Interface and Payment Polymorphism Exercise
     problemSolved: How do different PaymentMethod implementations work through one API?
@@ -7576,7 +7576,7 @@ menu:
       | Recognize simulation limits | Distinguish in-memory tests from real-system transactions, security, webhooks, and reconciliation. |
   - slug: practice-004
     title: Exercise in Choosing Inheritance or Composition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Exercise in Choosing Inheritance or Composition
     problemSolved: When is is-a appropriate, and when should a collaborator be used?
@@ -7616,7 +7616,7 @@ menu:
       | Verify design choices | Propose shared tests for Shape subtypes and publisher tests that replace the formatter without changing callers. |
   - slug: practice-005
     title: Value Objects and Equality Exercise
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Value Objects and Equality Exercise
     problemSolved: How do value equality and collection keys work correctly?
@@ -7656,7 +7656,7 @@ menu:
       | Test boundary values | Propose tests for negative amounts, scale 3 values that cannot be preserved, different currencies, invalid SKUs, and collections containing arrays. |
   - slug: practice-006
     title: Design Flaw Identification Exercise
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: Design Flaw Identification Exercise
     problemSolved: What constitutes a bug, a code smell, or misplaced responsibility?
@@ -7696,7 +7696,7 @@ menu:
       | Distinguish refactoring from rule changes | Explain when new validation/exception behavior is observable and must be disclosed and tested. |
   - slug: practice-007
     title: Exercise in Refactoring Procedural Code into an Object Model
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: Exercise in Refactoring Procedural Code into an Object Model
     problemSolved: How can calculations be preserved when extracting policies?
@@ -7736,7 +7736,7 @@ menu:
       | Test changes | Create a matrix of near-threshold cases, invalid data, and overflow, distinguishing regressions from contract changes. |
   - slug: practice-008
     title: 'Capstone Project: Requirements and Use-Case Analysis'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'Capstone Project: Requirements and Use-Case Analysis'
     problemSolved: Who needs what, within which scope, and how will it be accepted?
@@ -7776,7 +7776,7 @@ menu:
       | Establish traceability | Connect requirements, use cases, proposed classes/contracts, and tests to assess the impact of policy changes. |
   - slug: practice-009
     title: 'Capstone Project: Class and Relationship Design'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: 'Capstone Project: Class and Relationship Design'
     problemSolved: Which classes manage titles, physical copies, loans, and invariants?
@@ -7816,7 +7816,7 @@ menu:
       | Evaluate behavior | Propose tests for duplicate loans of one copy, exceeding member limits, overdue loans, and double returns. |
   - slug: practice-010
     title: 'Capstone Project: Implementation and Behavioral Testing'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: 'Capstone Project: Implementation and Behavioral Testing'
     problemSolved: How can borrowing/returns be correct across failures and date boundaries?
@@ -7856,7 +7856,7 @@ menu:
       | Recognize atomicity boundaries | Explain the limits of `synchronized` in RAM compared with transactions and uniqueness constraints in a DB. |
   - slug: practice-011
     title: 'Capstone Project: Requirements Changes and Design Evaluation'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: 'Capstone Project: Requirements Changes and Design Evaluation'
     problemSolved: How can policies change without invalidating existing dueOn values?

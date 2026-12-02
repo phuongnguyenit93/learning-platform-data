@@ -1,0 +1,329 @@
+menu:
+- level1: Overview
+  level2:
+  - What a software lifecycle model is and the work-organization problems it solves
+  - Why the same product can be developed under different lifecycle models
+  - Distinguishing product lifecycle, development lifecycle, and project lifecycle
+  - Distinguishing lifecycle models, processes, methodologies, and engineering practices
+  - Relationships among phases, activities, work products, and decision gates
+  - Role of requirements, feedback, risk, and value in shaping a lifecycle
+  - Scope from ideation through operations and retirement
+  - Learning roadmap from sequential to adaptive and hybrid models
+- level1: Lifecycle Building Blocks
+  level2:
+  - Exploring needs, feasibility, and business justification
+  - Defining requirements and acceptance criteria
+  - Architectural design and detailed design
+  - Construction, integration, and configuration management
+  - Verification, value validation, and acceptance
+  - Deployment, transition, and operational readiness
+  - Maintenance, ongoing evolution, and retirement
+  - Cross-cutting support for management, quality, security, and documentation
+  - Inputs, outputs, and transition criteria between phases
+  - Why the same activity can recur across multiple phases or iterations
+- level1: Model Classification
+  level2:
+  - Distinguishing predictive approaches from adaptive approaches
+  - Distinguishing sequential, iterative, and incremental development
+  - Relationships among iterative, incremental, and evolutionary development
+  - Classifying by primary driver such as plan, risk, feedback, or value
+  - Distinguishing execution cadence, integration cadence, and release cadence
+  - Distinguishing development phases from testing levels
+  - Lifecycle models alongside Agile, DevOps, and model-based development
+  - Recognizing code-and-fix development and limits of the Big Bang label
+  - Reading lifecycle diagrams without mistaking drawings for rigid rules
+- level1: Waterfall
+  level2:
+  - Structure and assumptions of the Waterfall model
+  - Workflow from requirements to design, construction, testing, and delivery
+  - Baselines and work-product approvals at each phase
+  - Planning and tracking progress in sequential development
+  - Change-intake mechanisms and revisiting completed work
+  - Waterfall with feedback and limits of a strictly one-way interpretation
+  - Cost of late discovery of flawed requirements or integration issues
+  - Favorable conditions with stable requirements and predictable work
+  - Risks in high-uncertainty problems or when early feedback is needed
+  - Example Waterfall project structure and key decision points
+- level1: V-Model
+  level2:
+  - The V-Model linking requirements decomposition to integration and testing
+  - Distinguishing verification from validation
+  - Linking user needs to validation and acceptance testing
+  - Linking system requirements to system testing
+  - Linking architecture and component design to integration and unit testing
+  - Why test planning must run alongside development work
+  - Bidirectional traceability across requirements, design, and test evidence
+  - Role of reviews, phase exit criteria, and change management
+  - V-Model variants and limits of a fixed mapping diagram
+  - Applicability conditions and cost when requirements change frequently
+  - Distinguishing the V-Model from testing only after coding
+- level1: Iterative Development
+  level2:
+  - Core nature of iterative development
+  - Goal of learning and refining the product across iterations
+  - How an iteration spans requirements, design, construction, and testing
+  - Selecting iteration goals, scope, and duration
+  - Using feedback to revise requirements or solutions
+  - Distinguishing deliberate iteration from unmanaged rework
+  - Managing architecture and quality through repeated revisions
+  - Iteration outputs and criteria for advancing to the next cycle
+  - Cases where iteration refines quality without adding new features
+- level1: Incremental Development
+  level2:
+  - Core nature of incremental development
+  - Partitioning a product into value-delivering functional increments
+  - Distinguishing a usable increment from an unusable technical layer
+  - Prioritizing increment order by value, dependencies, and risk
+  - Planning architecture and integration across multiple increments
+  - Distinguishing finishing an increment from releasing it to production
+  - Regression testing when adding new functional increments
+  - Benefits of early delivery and learning from real-world usage
+  - Risks of poor slicing or deferring integration until project end
+  - Combining incremental delivery with sequential or iterative work
+- level1: Evolutionary Development
+  level2:
+  - Evolutionary development and partially unknown requirements
+  - Developing the product alongside requirements discovery
+  - Relationship among initial release, real feedback, and subsequent versions
+  - Distinguishing planned increments from pivoting based on learning
+  - Combining iterative and incremental work in an evolutionary lifecycle
+  - Managing architecture, technical debt, and scope as products evolve
+  - Roles of users and product decision-makers
+  - Stopping criteria, convergence, and value evaluation of new releases
+- level1: Prototyping
+  level2:
+  - Purpose of prototyping in exploring requirements and solutions
+  - Distinguishing throwaway prototypes from evolutionary prototypes
+  - UI and technical prototypes matched to the uncertainty being tested
+  - Distinguishing horizontal, vertical, and fidelity levels of prototypes
+  - Defining hypotheses, feedback audiences, and success criteria
+  - The build, evaluate, and refine prototyping loop
+  - Deciding when to discard, rebuild, or evolve a prototype
+  - Risks of shipping prototype code to production without hardening
+  - Distinguishing prototype, proof of concept, and minimum viable product
+  - Integrating prototyping into Waterfall, Spiral, or adaptive lifecycles
+- level1: Spiral Model
+  level2:
+  - The Spiral model and risk-driven principles
+  - Determining objectives, alternatives, and constraints per spiral cycle
+  - Analyzing, prioritizing, and mitigating risks before committing further
+  - Choosing prototypes, simulations, or experiments to resolve uncertainty
+  - Developing and verifying the selected solution segment
+  - Planning and deciding on the next spiral cycle
+  - Role of stakeholders at review milestones
+  - Varying cycle scope and effort according to risk
+  - Distinguishing the Spiral model from fixed-schedule phase repetition
+  - How the Spiral model selects inner lifecycle models per cycle
+  - Benefits and overhead in large, complex, or high-risk projects
+  - Spotting superficial Spiral adoption that loops without managing risk
+- level1: Rapid Application Development
+  level2:
+  - Rapid Application Development (RAD) and shortening feedback loops
+  - Role of user involvement, prototyping, reuse, and tool support
+  - Requirements planning phase in a typical RAD structure
+  - Joint user design and prototype refinement
+  - Rapid construction within strict timeboxes
+  - Cutover, acceptance, user training, and rollout
+  - Work partitioning and integration coordination across teams
+  - Applicability conditions of modularization and active user participation
+  - Limitations with complex architectures, tight coupling, or scarce resources
+  - Distinguishing rapid development from skipping design and testing
+- level1: Unified Process
+  level2:
+  - Unified Process and its iterative, incremental, architecture-centric nature
+  - Distinguishing Unified Process from Rational Unified Process (RUP)
+  - Role of use cases, architecture, and risk in planning
+  - Inception phase for goals, scope, and feasibility
+  - Elaboration phase for architecture baseline and key risks
+  - Construction phase for completing functional increments
+  - Transition phase for releasing into the target environment
+  - Relationship between the four phases and internal iterations
+  - Distinguishing phases from workflows and engineering disciplines
+  - Milestones for objectives, architecture, initial capability, and release
+  - Tailoring artifacts and roles to project scale
+  - Avoiding turning RUP's four phases into a four-step Waterfall
+- level1: Adaptive and Agile
+  level2:
+  - Adaptive lifecycles and responding to changing requirements
+  - Relationship between Agile values and lifecycle structure
+  - Short iterations, product increments, and frequent feedback
+  - High-level directional planning with progressive elaboration
+  - Role of customers and users in reprioritizing work
+  - Distinguishing timeboxed iterations from flow-based delivery
+  - Distinguishing Agile from Scrum, Kanban, and engineering practices
+  - Continuous quality and criteria for potentially shippable increments
+  - Combining governance gates or compliance evidence with adaptive delivery
+  - Limits of renaming ceremonies without changing feedback mechanisms
+- level1: Concurrent Activities
+  level2:
+  - How the concurrent model represents coexisting activities
+  - Activity states including under development, waiting, review, or revision
+  - Events driving state transitions and triggering related work
+  - Controlled overlapping of analysis, design, construction, and testing
+  - Managing dependencies, versioning, and work-product synchronization
+  - Distinguishing concurrent modeling from merely working in parallel
+  - Applicability in multi-component and multi-team projects
+  - Risks of shifting interfaces, late integration, and unclear ownership
+- level1: Reuse and Integration
+  level2:
+  - Structuring a lifecycle around reusable components or COTS products
+  - Evaluating components, services, and commercial software before commitment
+  - Adapting requirements to capabilities and limits of selected components
+  - Designing integration architecture and interface contracts
+  - Building custom gaps, configuring, and integrating components
+  - Verifying integration, replaceability, and end-to-end system quality
+  - Managing versions, dependencies, and vendor lifecycles
+  - Risks of vendor lock-in and end-of-life components
+  - Combining reuse-oriented work with sequential, incremental, or adaptive models
+- level1: Continuous Delivery
+  level2:
+  - Relationship between development lifecycles and DevOps collaboration
+  - Distinguishing continuous integration, delivery, and deployment
+  - Distinguishing code integration, technical deployment, and user release
+  - Operational feedback loops informing development planning
+  - Automating builds, testing, and release preparation
+  - Approval gates and quality evidence in the delivery pipeline
+  - Shrinking batch sizes to speed feedback and limit blast radius
+  - Coordinating application, schema, and dependent-system changes
+  - Role of rollback and recovery when a change falls short
+  - Why DevOps and CI/CD tools do not replace choosing a lifecycle model
+- level1: Hybrid Models
+  level2:
+  - Hybrid models and reasons for combining multiple lifecycle approaches
+  - Combining stage-gate governance with iterative and incremental delivery
+  - Early prototyping followed by execution under a validated plan
+  - Coordinating adaptive software teams with long-lead hardware cycles
+  - Applying different models to components with distinct risk profiles
+  - Defining boundaries, interfaces, and synchronization points across models
+  - Aligning definition of done and handoff evidence
+  - Managing changes across fixed contracts or approval gates
+  - Distinguishing intentional hybridization from conflicting process mashups
+- level1: Model Selection
+  level2:
+  - Starting from product goals and context instead of familiar labels
+  - Assessing requirements stability, clarity, and decomposability
+  - Assessing technical, architectural, and integration uncertainty
+  - Evaluating user availability and feedback turnaround speed
+  - Weighing deadlines, budget constraints, and early delivery needs
+  - Considering software criticality and required compliance evidence
+  - Evaluating team size, technical capability, and geographic distribution
+  - Factoring hardware, vendor, and live-system dependencies
+  - Comparing cost of change, decision reversibility, and learning time
+  - Building criteria matrices, weights, and selection assumptions
+  - Testing sensitivity when weights or assumptions shift
+  - Documenting decisions, trade-offs, and triggers for revisiting the model
+- level1: Lifecycle Tailoring
+  level2:
+  - Context-based lifecycle tailoring and permissible adaptation scope
+  - Choosing phase count, iteration length, and increment size
+  - Defining mandatory activities and proportionate evidence levels
+  - Scaling roles, documentation, and approval authority to project size
+  - Selecting parallelizable activities and dependencies to preserve
+  - Aligning the software lifecycle with system or product lifecycles
+  - Adapting models for greenfield builds, enhancements, or maintenance
+  - Relationship between ISO/IEC/IEEE 12207 and chosen project lifecycles
+  - Distinguishing process standardization from forcing one model everywhere
+  - Redefining the lifecycle when context shifts and recording rationale
+- level1: Planning and Decision Gates
+  level2:
+  - Translating the chosen model into a trackable execution plan
+  - Defining objectives, outputs, and owners for each phase
+  - Establishing entry, exit, and phase-transition criteria
+  - Distinguishing activity completion from achieving intended outcomes
+  - Aligning review gates to requirements, architecture, and product maturity
+  - Multi-horizon planning across lifecycle, release, and iteration levels
+  - Managing buffers and commitments proportionally to available information
+  - Making go, pivot, pause, or stop project decisions
+  - Tracking progress via working deliverables and evidence instead of document counts
+- level1: Artifacts and Traceability
+  level2:
+  - Identifying required work products for the chosen model and context
+  - Linking needs, requirements, design, code, and test results
+  - Managing baselines in sequential and iterative models
+  - Preserving traceability when requirements span multiple increments
+  - Versioning documentation alongside product releases
+  - Separating pre-gate required artifacts from progressively elaborated docs
+  - Handing over evidence across dev, QA, ops, and customers
+  - Distinguishing value-adding artifacts from compliance theater documents
+  - Managing work-product changes without losing decision history
+- level1: Quality Across the Lifecycle
+  level2:
+  - Planning verification and validation tailored to the chosen model
+  - Reviewing requirements and architecture to catch defects before building
+  - Allocating unit, integration, system, and acceptance tests across phases
+  - Frequent integration and regression testing during incremental delivery
+  - Defining quality bars for prototypes, intermediate builds, and releases
+  - Planning early verification of non-functional quality attributes
+  - Embedding security activities into phases and iterations
+  - Coordinating independent assurance alongside the development cadence
+  - Distinguishing passing a checkpoint from holding real quality evidence
+- level1: Risk and Change Management
+  level2:
+  - Identifying requirements, technical, integration, staffing, and ops risks
+  - Placing risk-reduction activities ahead of irreversible commitments
+  - Comparing change handling across sequential, iterative, and adaptive models
+  - Analyzing change impact on requirements, design, tests, and plans
+  - Distinguishing valuable feedback from unauthorized scope creep
+  - Prioritizing changes by value, urgency, and cost of delay
+  - Managing technical debt while balancing speed and maintainability
+  - Recognizing warning signs that the current lifecycle model no longer fits
+  - Feeding incident and feedback lessons into future lifecycle decisions
+- level1: Operations and Retirement
+  level2:
+  - Why software handoff does not mark the end of the product lifecycle
+  - Preparing operations, support, and post-release ownership
+  - Acceptance, knowledge transfer, and tracking user adoption
+  - Organizing defect fixes, upgrades, and evolution under a fitting model
+  - Coordinating multiple supported product versions or generations
+  - Deciding whether to evolve, re-architect, replace, or retire a system
+  - Planning data migration and user cutover to a replacement system
+  - Decommissioning services, archiving records, and closing support obligations
+- level1: Application Contexts
+  level2:
+  - Selecting a lifecycle for new products needing market discovery
+  - Selecting a lifecycle for enterprise systems with stable requirements
+  - Structuring lifecycles for embedded software and hardware-software products
+  - Calibrating controls to criticality and failure consequences
+  - Organizing delivery when audit or formal acceptance evidence is required
+  - Applying lifecycles to multi-system and multi-vendor integrations
+  - Applying lifecycles to legacy systems upgraded while in production
+  - Adapting lifecycles for distributed teams with high latency and dependencies
+  - Tailoring models for feasibility studies and technical spikes
+- level1: Common Pitfalls
+  level2:
+  - Equating a lifecycle model with a rigid step list for every project
+  - Assuming Waterfall permits zero feedback or change
+  - Assuming iterative work always means shipping new user features
+  - Assuming incremental delivery automatically equals Agile
+  - Assuming a UI prototype proves architectural feasibility
+  - Assuming the V-Model only introduces testing at the very end
+  - Assuming every Spiral cycle must produce a release
+  - Assuming RUP is Waterfall simply because it has four phases
+  - Assuming frequent releases mean lack of governance or documentation
+  - Choosing a model by trend without validating underlying assumptions
+- level1: Adoption and Evaluation
+  level2:
+  - Assessing current practices before switching lifecycle models
+  - Piloting a new model or tailoring change within a bounded scope
+  - Aligning roles, collaboration rules, and pilot success criteria
+  - Choosing metrics for feedback lead time, delivered value, and rework effort
+  - Tracking escaped defects, residual risk, and evidence quality
+  - Evaluating coordination, documentation, and handoff overhead across teams
+  - Separating model effects from team skill or tooling effects
+  - Comparing against baselines beyond mere schedule-adherence percentages
+  - Deciding whether to keep, refine, or replace the lifecycle setup
+  - Updating lifecycle documentation and sharing lessons learned
+- level1: Capstone Practice
+  level2:
+  - Diagramming Waterfall, incremental, and evolutionary lifecycles for one product
+  - Distinguishing iterative activities from increments in a concrete scenario
+  - Building a selection matrix from requirements, risk, and feedback cadence
+  - Designing a Spiral cycle to mitigate new-technology integration risk
+  - Choosing throwaway vs evolutionary prototyping for unclear requirements
+  - Mapping requirements to test plans in a V-Model exercise
+  - Planning four phases and iterations for a Unified Process example
+  - Designing a hybrid model for a hardware-software product
+  - Adding transition, operations, and retirement to a build-only plan
+  - Analyzing major scope shifts and adapting the lifecycle mid-project
+  - Reviewing a flawed lifecycle with rubber-stamp gates or late integration
+  - Proposing and defending a model choice with assumptions, evidence, and trade-offs

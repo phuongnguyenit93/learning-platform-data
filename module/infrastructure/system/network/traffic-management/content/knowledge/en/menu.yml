@@ -1,0 +1,286 @@
+menu:
+- level1: Overview
+  level2:
+  - What Network Traffic Management Is and Why Flow Control Matters
+  - Distinguishing Packets, Connections, Requests, and Sessions
+  - Objectives for Latency, Throughput, Availability, and Cost
+  - Distinguishing Traffic Management, Network Routing, and Access Control
+  - Roles of Traffic Shaping, QoS, Load Balancing, and App Routing
+  - North-South Ingress/Egress Traffic vs East-West Service Traffic
+  - Processing Pipeline from Classification to Target Selection and Enforcement
+  - Learning Path and How to Read Traffic Management Diagrams
+- level1: Traffic Characteristics
+  level2:
+  - Link Bandwidth, Throughput, and Goodput
+  - 'Units: Bits, Bytes, Packets, Connections, and Requests per Second'
+  - Propagation, Processing, Queuing Latency, and Round-Trip Time
+  - Jitter, Packet Loss, Retransmissions, and Application Impact
+  - Steady Traffic, Bursts, and Time-Varying Load Patterns
+  - Latency-Sensitive, Bulk Transfer, and Real-Time Workloads
+  - Request Size, Service Time, and Per-Request Resource Cost
+  - Short-Lived Flows, Long-Lived Flows, and Heavy-Tailed Distributions
+  - Distinguishing Offered Load, Accepted Load, and Completed Load
+  - Latency Percentiles and Limitations of Averages
+- level1: Traffic Classification
+  level2:
+  - Identifying Flows by IP Address, Port, and Protocol (5-Tuple)
+  - Classifying by Interface, Source/Destination Network, and Direction
+  - Classifying by Service, API Route, and Operation Type
+  - Classifying by Tenant, Authenticated Identity, and Service Tier
+  - Observable Signals at Network Layer (L3/L4) vs Application Layer (L7)
+  - Proxy Metadata vs Untrusted Client-Supplied Headers
+  - Inspection Limits When Traffic Payload Is Encrypted
+  - Stateful vs Stateless Traffic Classification
+  - Default Rules, Classifier Precedence, and Rule Conflicts
+  - Marking Traffic Classes at Trust Boundaries
+- level1: Policy Architecture
+  level2:
+  - Control Plane vs Data Plane Responsibilities
+  - Enforcement Points at Hosts, Network Devices, Proxies, and Gateways
+  - Client-Side Controls vs Infrastructure-Side Controls
+  - Centralized Policy Management with Distributed Enforcement
+  - The Measure, Decide, Enforce, and Feedback Control Loop
+  - Policy Scope by Connection, Service, Route, and Tenant
+  - Coordinating Multiple Tiers Without Cascading Limits or Retries
+  - Local State vs Shared Distributed State and Consistency
+  - Configuration Ownership and Policy Change Boundaries
+- level1: Quality of Service (QoS)
+  level2:
+  - QoS and Prioritization Across Competing Traffic Classes
+  - Best-Effort Delivery vs Differentiated Services (DiffServ)
+  - DSCP Packet Marking and Per-Hop Behavior (PHB)
+  - Distinguishing Priority Markings from End-to-End Guarantees
+  - 'Trust Boundaries: Preserving vs Remarking Traffic Markings'
+  - Minimum Bandwidth Guarantees and Maximum Rate Caps
+  - Priority Policies for Real-Time Media and Control-Plane Traffic
+  - QoS Interoperability Across Administrative Network Domains
+  - Measuring Effective QoS Under Multi-Class Contention
+- level1: Traffic Shaping and Policing
+  level2:
+  - Traffic Profiles and Defining Conforming vs Exceeding Traffic
+  - Meters, Markers, Shapers, and Droppers in Conditioning Pipelines
+  - Traffic Shaping (Delaying) vs Policing (Dropping or Remarking)
+  - 'Token Bucket: Refill Rate, Bucket Depth, and Burst Allowance'
+  - Leaky Bucket Mechanics and Implementation Variations
+  - Committed Rate, Peak Rate, and Burst Size Parameters
+  - Ingress Policing vs Egress Shaping and Where Queues Form
+  - Buffer Sizing and Queuing Delay Introduced by Shaping
+  - Class-Based Bandwidth Sharing and Hierarchical Policies
+  - Impact of Packet Policing on TCP, UDP, and Application Flows
+- level1: Queuing and Scheduling
+  level2:
+  - Role of Queues When Arrival Rate Exceeds Service Rate
+  - Queue Depth, Wait Time, and Memory Buffer Limits
+  - FIFO Queuing and Head-of-Line Blocking
+  - Strict Priority Queuing and Starvation of Lower-Priority Classes
+  - Round Robin and Weighted Round Robin (WRR) Scheduling
+  - Fair Queuing per Flow and per Tenant
+  - Deficit Round Robin (DRR) for Variable-Size Packets
+  - Hierarchical Class Scheduling and Unused Bandwidth Borrowing
+  - 'Choosing Where Queuing Lives: Network Devices vs Proxies'
+  - Trade-Offs Among Fairness, Throughput, and Latency
+- level1: Congestion and AQM
+  level2:
+  - Distinguishing Bandwidth Limits, Network Congestion, and App Overload
+  - Bufferbloat and Latency Spikes from Oversized Buffers
+  - Tail Drop Behavior and Its Synchronization Pitfalls
+  - Active Queue Management (AQM) Principles
+  - RED, CoDel, and Sojourn-Time Congestion Signals
+  - 'FQ-CoDel: Combining Flow Fairness with Controlled Delay'
+  - Explicit Congestion Notification (ECN) Across Supporting Endpoints
+  - Interaction Between AQM and Transport Congestion Control
+  - Why Adding Buffers Cannot Fix Insufficient Service Capacity
+- level1: Rate Limiting and Admission Control
+  level2:
+  - Rate Limits, Quotas, and Concurrency Limits
+  - Fixed-Window Counters and Boundary Burst Spikes
+  - Sliding Window Log vs Sliding Window Counter
+  - Application-Level Token Bucket for Request Burst Control
+  - Keying Limits by IP, Identity, Route, and Business Key
+  - Local In-Memory Limits vs Global Distributed Rate Limits
+  - Accuracy, Latency, and Sync Overhead of Distributed Counters
+  - Cost-Based Rate Limiting Beyond Raw Request Counts
+  - Fallback Behavior When Rate-Limit State Stores Are Unavailable
+  - Rejection Responses, Retry-After Headers, and Client Behavior
+  - Adaptive Admission Control and Load Shedding Near Saturation
+- level1: Load Balancing
+  level2:
+  - Layer 4 (Transport) vs Layer 7 (Application) Load Balancing
+  - Client-Side, Server-Side, and Proxy-Based Load Balancing
+  - Round Robin, Weighted Round Robin, and Random Selection
+  - Least Connections vs Least Requests and Load Unit Differences
+  - Latency-Aware and Resource-Utilization-Based Selection
+  - Power of Two Choices (P2C) for Scalable Target Selection
+  - Key-Based Hashing and Consistent Hashing
+  - Session Affinity, Stickiness, and Skewed Load Risks
+  - Endpoint Weighting for Heterogeneous Backend Capacities
+  - Slow-Start Warm-Up When Adding New Backend Instances
+  - Per-Connection Balancing vs Per-Request Balancing
+  - Impact of NAT and Persistent Connections on Load Distribution
+- level1: Backend Health and Endpoint Management
+  level2:
+  - Service Discovery and Eligible Endpoint Inventories
+  - Active Health Probes vs Passive Outlier Detection
+  - Distinguishing Process Liveness from Serving Readiness
+  - Failure Thresholds, Recovery Thresholds, and Probe Intervals
+  - Detecting Outlier Backends and Temporary Ejection
+  - DNS Caching, Convergence Delay, and Draining Removed Targets
+  - Health Flapping and Preventing Rapid Ejection/Re-Entry Loops
+  - Panic Thresholds and Safe Behavior When No Healthy Targets Remain
+  - Returning Recovered Endpoints Gradually into Rotation
+- level1: Application Traffic Routing
+  level2:
+  - Routing by Hostname, Path, HTTP Method, and Headers
+  - Routing by Service Version and Target Subset
+  - Exact, Prefix, and Regex Route Matching Rules
+  - Rule Precedence, Specificity Ordering, and Default Routes
+  - Routing by Authenticated User Identity or Cohort
+  - Weighted Traffic Splitting Across Target Subsets
+  - Distinguishing Route Forwarding, HTTP Redirects, and URL Rewrites
+  - HTTP, gRPC, TCP, and UDP Routing by Proxy Layer Capabilities
+  - SNI Routing, TLS Termination, and TLS Passthrough Limits
+  - Routing Loops and Hairpinning or Policy-Bypass Paths
+  - Verifying Actual Upstream Targets Rather Than Assuming Config Intent
+- level1: Connections and Protocols
+  level2:
+  - Connection Lifecycle and TCP/TLS Handshake Overhead
+  - Keep-Alive, Connection Reuse, and Upstream Connection Pools
+  - Limiting Inbound Connections, Outbound Connections, and In-Flight Requests
+  - HTTP/2 Multiplexing and Balancing Connections vs Streams
+  - HTTP/3, QUIC, and Connection Identification Considerations
+  - Long-Lived Connections in WebSocket and gRPC Streaming
+  - UDP Pseudo-Flow Tracking and State Expiration Timeouts
+  - Ephemeral Port, File Descriptor, and Conntrack Table Limits
+  - Idle Timeouts, Max Connection Lifetime, and Pool Recycling
+  - Connection Draining and Graceful Shutdown of Active Flows
+- level1: Timeouts and Deadlines
+  level2:
+  - Distinguishing Connect Timeout, Request Timeout, and Idle Timeout
+  - End-to-End Deadlines and Per-Hop Time Budgets
+  - Accounting for Queue Dwell Time Within Timeout Budgets
+  - Per-Try Timeout vs Overall Request Timeout
+  - Propagating Request Deadlines Across Service Chains
+  - Client Cancellation and Orphaned Server Work Risks
+  - Timeouts for Long-Lived Streams and Intermittent Data
+  - Setting Timeout Thresholds from Latency Distributions and SLOs
+  - Aligning Timeouts Across Clients, Gateways, Proxies, and Backends
+- level1: Retries and Circuit Breaking
+  level2:
+  - Transient vs Permanent Errors and Safe Retry Conditions
+  - Idempotency and Avoiding Duplicate Business Side Effects
+  - Exponential Backoff, Jitter, and Retry Count Limits
+  - Retry Budgets and Preventing Multi-Hop Retry Amplification
+  - Retrying Across Alternate Endpoints and Recovery Limits
+  - Request Hedging, Cancellation, and Extra Resource Cost
+  - State-Based Circuit Breakers vs Resource-Threshold Circuit Breaking
+  - Bounding Pending Requests, Active Connections, and Concurrent Retries
+  - Circuit Breaking vs Load Balancer Outlier Ejection
+  - Half-Open Probing and Gradual Traffic Recovery
+  - Coordinating Circuit Breakers, Timeouts, and Rate Limiters
+- level1: Traffic Shifting and Rollouts
+  level2:
+  - Blue-Green Deployments and Atomic Traffic Cutovers
+  - Weighted Canary Splits vs Cohort-Targeted Canary Routing
+  - Canary Cohort Stability and Session Affinity Effects
+  - Configured Split Weights vs Actual Observed Request Distribution
+  - Traffic Mirroring (Shadowing) and Its Analytical Limits
+  - Side-Effect and Write Risks on Mirrored Shadow Targets
+  - Comparing Latency, Errors, and Behavior Across Baseline and Canary
+  - Progressive Traffic Ramping with Explicit Abort Criteria
+  - Rolling Back Routes and Draining Connections Pinned to Old Versions
+  - Coordinating Traffic Shifts with Schema and State Compatibility
+- level1: Availability and Resilience
+  level2:
+  - Eliminating Single Points of Failure in Load Balancers and Proxies
+  - Active-Active vs Active-Passive Failover and Failure Detection
+  - Local-Zone Failover vs Cross-Region Failover
+  - Standby Capacity Planning and Avoiding Cascading Post-Failover Overload
+  - Bulkhead Isolation to Limit Failure Blast Radius
+  - Graceful Degradation Under Capacity Shortfalls
+  - Safe Fallbacks vs Misleading Fake Success Responses
+  - Recovering from Outages Without Triggering Thundering Herds
+  - Draining and Shifting Traffic Safely During Node Upgrades
+- level1: Multi-Region and Multi-Tenancy
+  level2:
+  - Global Server Load Balancing vs Regional Load Balancing
+  - 'Locality-Aware Routing: Latency vs Capacity Trade-Offs'
+  - DNS-Based Traffic Steering and Resolver Cache Limitations
+  - Availability Zone Routing and Cross-AZ Data Transfer Costs
+  - Data Residency Constraints and Stateful Workload Locality
+  - Isolating Quotas, Queues, and Pools Across Tenants
+  - Noisy-Neighbor Mitigation and Fair-Share Policies
+  - Prioritizing Critical Traffic in Shared Multi-Tenant Systems
+  - Isolating Interactive Requests from Background Batch Traffic
+  - Coordinating Traffic Policies Across Administrative Domains
+- level1: Traffic Protection
+  level2:
+  - Distinguishing Legitimate Load Shaping from Abuse and DoS Mitigation
+  - Rate Limiting at the Edge Before Expensive Backend Work
+  - Authenticating Identity Before Enforcing Per-User Quotas
+  - IP/Header Spoofing Risks on Rate-Limit Keys
+  - Enforcing Header, Payload Size, and Stream Concurrency Caps
+  - Slowloris, Slow-Read Attacks, and Idle Connection Exhaustion
+  - Egress Traffic Control and Destination Allowlisting
+  - Protecting Sensitive Data in Mirrored Traffic and Access Logs
+  - Preventing Direct Origin Connections That Bypass Edge Policies
+- level1: Capacity and Cost Engineering
+  level2:
+  - Estimating Traffic Volume from Users, Frequency, and Payload Sizes
+  - Applying Little's Law in Steady-State Queueing Systems
+  - Non-Linear Latency Growth as Utilization Approaches Saturation
+  - Locating Bottlenecks Across Network Links, Proxies, Queues, and Backends
+  - Sizing CPU, Memory, Bandwidth, and TLS Termination Overhead
+  - Autoscaling on Traffic Signals and Accounting for Scale-Out Lag
+  - Headroom Provisioning for Bursts, Failover, and Rolling Deploys
+  - Controlling Cloud Egress and Cross-Region Transfer Costs
+  - Compression and Caching Trade-Offs for Latency and Correctness
+  - Validating Optimization Gains Under Representative Load Tests
+- level1: Traffic Observability
+  level2:
+  - Measuring Incoming, Accepted, Rejected, and Completed Traffic
+  - Throughput, Latency, Error, and Saturation Metrics per Tier
+  - Tracking Active Connections, In-Flight Requests, and Queue Depth
+  - Packet Drop Counters, ECN Markings, and TCP Retransmissions
+  - Observing Actual Traffic Distribution by Backend, Zone, and Version
+  - Logging and Counting Routing, Rate-Limit, and Circuit-Breaker Decisions
+  - Distributed Tracing Across Gateways, Proxies, and Services
+  - Defining SLIs, SLOs, and Error Budgets per Traffic Class
+  - Controlling Metric Cardinality and Protecting PII in Telemetry
+  - Symptom-Based Alerting Correlated with Infrastructure Root Causes
+- level1: Configuration and Rollout
+  level2:
+  - Declarative Traffic Configs and Version-Controlled Policy Sources
+  - Validating Schemas, Upstream References, and Rule Conflicts
+  - Distinguishing Desired, Distributed, and Active Effective Config
+  - Synchronizing Config Updates Across Distributed Enforcement Nodes
+  - Dynamic Hot-Reload Changes vs Process-Restart Changes
+  - Dry-Run and Shadow Policy Evaluation Before Enforcement
+  - Staged Policy Rollouts to Limit Configuration Blast Radius
+  - Rolling Back Policy Versions and Verifying Post-Rollback Behavior
+  - Config RBAC, Approval Audit Trails, and Exception Governance
+- level1: Testing and Troubleshooting
+  level2:
+  - Building an Isolated Lab Network or Service Mesh Testbed
+  - Test Suites for Classification, Routing, and Default Fallback Rules
+  - Testing Shaping, Policing, and Priority Scheduling Under Contention
+  - Testing Rate Limits at Window Boundaries and Under Traffic Bursts
+  - Testing Fair Queuing and Tenant Isolation Across Competing Sources
+  - Testing Load Balancing Across Heterogeneous Backend Weights
+  - Injecting Latency, Packet Loss, Connection Resets, and Slow Backends
+  - Testing Retries, Circuit Breakers, and Failover Under Load
+  - Testing Route Shifts with Active Long-Lived Connections or Streams
+  - Open-Loop vs Closed-Loop Load Testing to Avoid Coordinated Omission
+  - Diagnosing Load Skew, Queue Buildup, and Retry Storms
+  - Runbooks for Tracing Traffic Paths, Active Policies, and Recovery
+- level1: Practical Design Labs
+  level2:
+  - Translating Business Requirements into Traffic Classes and SLOs
+  - Mapping Bottlenecks, Enforcement Points, and Failure Domains
+  - Designing QoS for Interactive, Real-Time, and Bulk Workloads
+  - Configuring Bandwidth Shaping and Queues with Linux tc in an Isolated Net
+  - Designing Quotas and Concurrency Caps for Multi-Tenant APIs
+  - Designing Load Balancing with Health Probes and Graceful Draining
+  - Designing End-to-End Timeouts, Retries, and Circuit Breakers
+  - Designing a Canary Rollout with Evaluation Metrics and Rollback Triggers
+  - Designing Multi-Region Traffic Distribution with Headroom and Cost Limits
+  - Reviewing Designs Against Test Evidence, SLOs, and Operability

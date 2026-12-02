@@ -1,0 +1,279 @@
+menu:
+- level1: Proxy Overview
+  level2:
+  - 'What Is a Proxy: The Intermediary Between Sender and Receiver'
+  - 'Why Proxies Matter: Access Control, Topology Hiding, and Traffic Routing'
+  - The Client-Proxy-Upstream Model and Core Terminology
+  - Proxy vs. Router, NAT, Firewall, Load Balancer, and API Gateway
+  - What Proxies Observe or Modify at Each Protocol Layer
+  - Benefits vs. Trade-Offs in Latency, Complexity, and Single Points of Failure
+  - Scope Boundary vs. Nginx, HAProxy, API Gateway, and Service Mesh Modules
+  - Learning Roadmap and Reading Request Flow Diagrams
+- level1: Networking Foundations
+  level2:
+  - IP Addresses, Ports, Sockets, and Connection Endpoints
+  - DNS and Name Resolution Before Connecting
+  - 'TCP vs. UDP: Differences When Proxying at the Transport Layer'
+  - 'HTTP: Requests, Responses, Methods, Statuses, Headers, and Bodies'
+  - 'TLS: Encryption, Certificates, and Endpoint Authentication'
+  - Distinguishing Network Connections, HTTP Requests, and User Sessions
+  - Ingress, Egress, and Trust Boundaries in Network Topologies
+- level1: Proxy Types and Modes
+  level2:
+  - 'Forward Proxy: Acting on Behalf of Clients Accessing External Resources'
+  - 'Reverse Proxy: Representing Backend Services to Incoming Clients'
+  - 'Explicit vs. Transparent Proxies: How Traffic Is Intercepted'
+  - 'Layer 4 vs. Layer 7 Proxies: Routing Visibility and Inspection Depth'
+  - Ingress Proxies vs. Egress Proxies
+  - Client-Local Proxies, Shared Proxies, and Service Sidecars
+  - 'Proxy Chains: Entry Points, Intermediate Hops, and Exit Nodes'
+  - HTTP_PROXY, HTTPS_PROXY, NO_PROXY, and Client Behavior Differences
+  - Auto-Configuration with PAC/WPAD and Security Limitations
+- level1: Connection Flows
+  level2:
+  - 'Direct Path vs. Proxied Path: Hop-by-Hop Comparison'
+  - How Client-Proxy and Proxy-Upstream Connections Remain Independent
+  - 'Request Lifecycle: Accept, Inspect, Route, Forward, and Respond'
+  - Where DNS Resolution Happens in Forward, Reverse, and Tunnel Proxies
+  - How Source and Destination Addresses Change Across Hops
+  - TCP-Terminating Proxies vs. Packet-Forwarding NAT/Routers
+  - Return Traffic Paths, Asymmetric Routing, and Connection Success
+  - FIN, RST, Half-Closed Sockets, and In-Flight Requests
+- level1: HTTP Proxying
+  level2:
+  - HTTP/1.1 origin-form, absolute-form, and authority-form in Proxies
+  - How Forward Proxies Handle Target URLs and Host Headers
+  - How Reverse Proxies Receive and Reconstruct Upstream Requests
+  - 'End-to-End Headers vs. Hop-by-Hop Headers: Forwarding Rules'
+  - The Connection Header and Stripping Hop-by-Hop Headers
+  - Content-Length, Transfer-Encoding, and HTTP/1.1 Message Framing
+  - Forwarding Methods, Status Codes, Bodies, and Error Payloads
+  - 'URL and Path Rewriting: Prefixes, Trailing Slashes, and Query Strings'
+  - Location Redirect Rewriting and Public Origin URLs
+  - Cookie Domain, Path, Secure Attributes Behind a Reverse Proxy
+  - Proxy-Authorization, Proxy-Authenticate, and 407 Responses
+- level1: Tunneling and SOCKS
+  level2:
+  - How Tunneling Differs from Application-Layer Request Forwarding
+  - 'HTTP CONNECT: Establishing a TCP Tunnel to Host and Port'
+  - 'HTTPS Over CONNECT: Which Endpoints Terminate TLS'
+  - Visibility Limits Inside Encrypted Tunnels
+  - 'SOCKS5: Auth Method Negotiation and Connect Requests'
+  - Client-Side vs. Proxy-Side DNS Resolution and DNS Leak Risks
+  - 'SOCKS5 UDP ASSOCIATE: Support Scope vs. TCP CONNECT'
+  - HTTP Proxy vs. HTTPS Proxy vs. SOCKS Proxy in Client Configs
+  - Restricting Ports, Destinations, and Resources for Long-Lived Tunnels
+- level1: TLS in Proxies
+  level2:
+  - TLS Passthrough, Termination, and Re-Encryption Compared
+  - 'TLS Termination: Private Key Custody and Plaintext Visibility'
+  - Re-Encryption to Upstreams and Backend Identity Verification
+  - SNI, Multi-Domain Certs, and Routing Without Decrypting HTTP
+  - ALPN and Per-Hop Protocol Negotiation
+  - 'mTLS: Client Auth at the Proxy and Proxy-to-Upstream Auth'
+  - Cert Chains, Truststores, Hostname Matching, and Verification Errors
+  - Certificate Expiration, Renewal, and Zero-Downtime Rotation
+  - TLS Inspection via Trusted Corporate CAs and Privacy Limits
+  - Certificate Pinning and When TLS Interception Breaks
+  - Communicating Public HTTPS Context When Internal Hops Use HTTP
+- level1: Routing and Upstream Resolution
+  level2:
+  - Listeners, Bind Addresses, Ports, and Network Interfaces
+  - Virtual Hosts and Hostname-Based Routing
+  - Routing by Path, HTTP Method, and Request Headers
+  - Rule Precedence, Default Routes, and Overlapping Matchers
+  - Selecting a Route, an Upstream Pool, and a Target Backend
+  - Static Upstreams vs. DNS-Resolved Upstreams and IP Changes
+  - DNS TTLs, In-Memory Caching, and Stale IP Effects
+  - IPv4, IPv6, and Dual-Stack Address Family Mismatches
+  - URL Normalization, Decoding, and Preserving Query Parameters
+  - Preventing Routing Loops Between Proxies
+- level1: Client Identity and Forwarding Headers
+  level2:
+  - Why Upstreams Normally See Only the Proxy's IP Address
+  - 'The Standard Forwarded Header: Client IP, Host, and Proto'
+  - X-Forwarded-For, X-Forwarded-Host, and X-Forwarded-Proto
+  - X-Real-IP and Its Limits in Multi-Proxy Chains
+  - Extracting Real Client IP Using Trusted Proxy Lists
+  - Preventing Header Spoofing via Stripping, Overwriting, or Appending
+  - 'The PROXY Protocol: Passing Endpoint Metadata Before App Data'
+  - PROXY Protocol vs. HTTP Headers vs. L3/L4 Source IP Preservation
+  - Absolute URLs, Logging, and Auth When Apps Trust Proxy Headers
+- level1: Load Balancing
+  level2:
+  - Relationship Among Reverse Proxies, Upstream Pools, and Load Balancers
+  - Round Robin and Weighted Load Distribution
+  - Least Connections and Effects of Long-Lived Connections
+  - Key-Based Hashing and Consistent Hashing on Pool Changes
+  - 'Sticky Sessions: Affinity Mechanisms and Resilience Trade-Offs'
+  - Active Health Checks vs. Passive Outlier Detection
+  - Liveness, Readiness, and Why an Open Port Is Not Enough
+  - Ejecting Failed Backends, Recovery Checks, and Preventing Flapping
+  - Traffic Splitting for Canary, Blue-Green, and Regional Failover
+  - Spotting Skewed Distribution Between Per-Request and Per-Connection Load
+- level1: Connection Management
+  level2:
+  - Keep-Alive and Independent Connection Reuse per Hop
+  - 'Upstream Connection Pools: Sizing, Scope, and Limits'
+  - HTTP/1.1 Pipelining/Serial vs. HTTP/2 Multiplexing Pressure
+  - Idle Connections, Max Lifetime, and Resource Reclamation
+  - Listen Backlogs and Connection/Upstream Wait Queues
+  - File Descriptors, Ephemeral Ports, TIME_WAIT, and OS Limits
+  - How TCP Keepalive Differs from HTTP Keep-Alive
+  - Limiting Concurrent Connections for Clients, Proxies, and Upstreams
+  - 'Reusing Closed Connections: Root Causes of Resets and Flaky 502s'
+- level1: Timeouts and Retries
+  level2:
+  - Phases for DNS, Connect, TLS Handshake, Read, and Write Timeouts
+  - Total Request Timeout vs. Idle Timeout vs. Read Inter-Packet Timeout
+  - Allocating Time Budgets Across Multi-Service Call Chains
+  - Client Disconnects and Orphaned In-Flight Work at Upstreams
+  - 'Retries at Client, Proxy, and Service: Retry Amplification Risk'
+  - Retry Conditions by Network Error, Status Code, and Body Sent State
+  - Idempotency and Risks of Repeating Side-Effecting Requests
+  - Max Attempts, Backoff, Jitter, and Retry Budgets
+  - Failing Over to Next Upstream and Limits Once Headers Are Sent
+  - Circuit Breakers, Concurrency Caps, and Preventing Cascading Failures
+  - Controlled Fallbacks and Error Responses When All Upstreams Fail
+- level1: Buffering and Streaming
+  level2:
+  - What Request Buffering and Response Buffering Solve
+  - Direct Streaming vs. Store-and-Forward Buffering
+  - Body and Header Size Limits and Rejecting Oversized Payloads
+  - 'In-Memory vs. Temp-File Buffering: Costs and Resource Risks'
+  - Backpressure When Client, Proxy, and Upstream Speeds Differ
+  - Handling Large File Uploads and Downloads Through Proxies
+  - 'Compression and Decompression: Bandwidth, CPU, and Header Accuracy'
+  - Time to First Byte (TTFB) and Buffer Flush Timing
+  - Mid-Stream Aborts and Recovery Limits After Headers Are Committed
+- level1: HTTP Caching in Proxies
+  level2:
+  - HTTP Response Caching vs. Transport Buffering
+  - 'Cache Keys: Method, Host, Path, Query, and Variants'
+  - Cache-Control, Expires, Date, and Age in Freshness Calculation
+  - 'Shared Caches: private, public, no-cache, and no-store'
+  - The Vary Header and Avoiding Serving Wrong Variants
+  - ETag, Last-Modified, and Conditional Revalidation
+  - Interpreting Cache HIT, MISS, BYPASS, EXPIRED, and REVALIDATED
+  - Cookies, Authorization, and Preventing Shared Cache Data Leaks
+  - Refreshing, Purging, and Invalidating Cached Responses
+  - Cache Stampedes, Request Coalescing, and Stale-While-Revalidate
+  - Cache Poisoning and Aligning Cache Keys with Routing Inputs
+- level1: Application Protocols
+  level2:
+  - Proxying HTTP/1.1, HTTP/2, and Protocol Translation Between Hops
+  - HTTP/3 over QUIC and UDP vs. HTTP Proxy Support Boundaries
+  - 'WebSocket: Handshake, Upgrade Headers, and Persistent Bidirectional Streams'
+  - 'Server-Sent Events (SSE): Streaming, Buffering, and Idle Timeouts'
+  - 'gRPC: HTTP/2 Framing, Trailers, Status Codes, and Deadlines'
+  - gRPC Streaming and Impact of Mid-Stream Connection Drops
+  - TCP Proxying for Non-HTTP Protocols and Inspection Limits
+  - 'UDP Proxying: Flow Mapping, Idle Timeouts, and Unreliable Delivery'
+  - Protocol Support Matrix Before Choosing a Proxy
+- level1: Access Control and Rate Limiting
+  level2:
+  - Boundary Between Proxy Authentication and App Authorization
+  - Forward Proxy User Authentication and Credential Handling
+  - Allowlists and Blocklists by IP, CIDR, Domain, and Path
+  - Restricting HTTP Methods, Target Ports, and Allowed Services
+  - 'Rate Limiting: Token Bucket, Leaky Bucket, and Burst Allowance'
+  - Choosing Rate-Limit Keys (IP, User, API Key) Behind Multiple Proxies
+  - Limiting Concurrent Connections and In-Flight Requests
+  - Returning 429, Retry-After, and Expected Client Backoff
+  - CORS vs. Network-Layer Access Control
+- level1: Proxy Protocol Security
+  level2:
+  - 'Open Proxies: How They Happen and Locking Down Scope'
+  - SSRF Through Proxies and Blocking Internal IPs or Metadata
+  - DNS Rebinding and Validating Resolved IPs Before Connecting
+  - HTTP Request Smuggling from Framing Disagreements Across Hops
+  - Inconsistent Path Normalization and Auth Bypass Risks
+  - Host Header Injection and Validating Untrusted Host Headers
+  - Identity Header Spoofing and Securing the Proxy-to-Upstream Hop
+  - Slowloris, Slow Clients, and Connection Resource Exhaustion
+  - Reducing Attack Surface of Admin UIs and Health Endpoints
+  - Masking Secrets in Logs and Protecting Keys, Certs, and Passwords
+  - Relationship to WAFs and Proxy Limits Against Volumetric DDoS
+- level1: Observability and Telemetry
+  level2:
+  - 'Access Logs vs. Error Logs: Purpose, Fields, and Correlation'
+  - Distinguishing Proxy-Generated Status Codes from Upstream Codes
+  - Request IDs, Correlation IDs, and Trace Context Propagation
+  - Breaking Down Queue, Connect, TLS, Upstream, and Total Latency
+  - Measuring Request Rate, Error Rate, Throughput, and Percentiles
+  - Monitoring Open Connections, Queues, Pools, Retries, and Health
+  - Measuring Cache Hit Ratio, Compression Savings, and Hop Bytes
+  - Per-Request vs. Per-Connection vs. Per-Stream Telemetry
+  - Alerting on User-Facing Symptoms and Proxy Saturation Signals
+  - Bounding Metric Cardinality, Trace Sampling, and Redacting PII
+- level1: Proxy Performance
+  level2:
+  - Latency, Throughput, Concurrency, and Capacity
+  - Decomposing DNS, TCP/TLS Handshake, and Proxy Processing Overhead
+  - Blocking, Thread-Per-Connection, and Event-Driven Proxy Models
+  - Identifying CPU, Memory, Bandwidth, Disk, and Upstream Bottlenecks
+  - Performance Impact of Pools, Buffering, Compression, and Caching
+  - Relationship Among Concurrency, Request Rate, and Response Time
+  - 'Load Testing Design: Realistic Mix, Warm-Up, and Loadgen Limits'
+  - Reading p50, p95, p99, Error Rates, and Queue Depths Together
+  - Benchmarking Direct vs. Proxied Paths Under Equivalent Conditions
+- level1: High Availability and Resilience
+  level2:
+  - How a Single Proxy Becomes a Single Point of Failure
+  - Running Multiple Proxy Replicas and Distributing Connections
+  - Resilience of Active-Active vs. Active-Passive Topologies
+  - DNS Failover, Virtual IPs (VIPs), and Convergence Delays
+  - Local State (Sessions, Cache, Rate Limits) Across Replica Failover
+  - Graceful Shutdown and Connection Draining During Maintenance
+  - Config Reloads and Impact on New vs. In-Flight Connections
+  - Recovering from Upstream, DNS, or Availability Zone Outages
+  - Fault Testing, Blast Radius, and Recovery Acceptance Criteria
+- level1: Proxy Deployment
+  level2:
+  - Placing Proxies at the Edge, DMZ, or Sidecar Layer
+  - Bind Addresses, Port Mapping, Firewalls, and Container Networking
+  - Connecting to Upstreams Privately and Blocking Proxy Bypass
+  - Managing Configs, Env Vars, and Secrets Across Environments
+  - Validating Proxy Configuration Syntax and Semantics Before Reload
+  - Rolling Out Proxy Config Changes Incrementally with Rollbacks
+  - Designing Health Endpoints for Both the Proxy and Its Upstreams
+  - Aligning Header Forwarding Policies Between Proxy and App
+  - Documenting Topology, Ports, Timeouts, Limits, and Ops Ownership
+- level1: Troubleshooting Proxy Issues
+  level2:
+  - Isolating Failures Across Client, DNS, Proxy, Network, and Upstream
+  - Locating 400, 401, 403, 407, 413, and 429 Errors by Hop
+  - '502, 503, and 504: Common Causes and Evidence to Inspect'
+  - Connection Refused vs. Timeout vs. Reset vs. TLS Handshake Failure
+  - Debugging Redirect Loops from Mismatched Public Scheme Headers
+  - Broken Paths, Static Assets, Cookies, and Sessions Behind a Proxy
+  - Wrong Client IP or Header Spoofing from Misconfigured Trusted Proxies
+  - WebSocket, SSE, or gRPC Drops While Standard HTTP Succeeds
+  - 'Load-Only Failures: Pools, Queues, Ephemeral Ports, and Memory'
+  - Capturing Hop-by-Hop Evidence with curl, openssl, dig, ss, tcpdump
+  - Building a Hypothesis Table, Minimal Repro, and Post-Fix Check
+- level1: Architecture and Solution Selection
+  level2:
+  - When to Use a Forward Proxy, Reverse Proxy, or Direct Connection
+  - Choosing L4 vs. L7 Proxying by Protocol and Control Needs
+  - Choosing Where to Terminate TLS by Inspection and Security Needs
+  - Reverse Proxy vs. API Gateway vs. Ingress vs. CDN vs. Service Mesh
+  - Evaluating Features, Reliability, Performance, and Ops Overhead
+  - Self-Managed Proxy Fleets vs. Cloud-Managed Proxy Services
+  - When to Dive Into Nginx or HAProxy Implementation
+  - Proxy Architecture Design Checklist and Common Misconceptions
+- level1: Hands-On Proxy Labs
+  level2:
+  - 'Lab: Diagramming Direct, Forward Proxy, and Reverse Proxy Flows'
+  - 'Lab: Observing Two Independent TCP Hops and Source IPs'
+  - 'Lab: Comparing Plain HTTP Forwarding vs. HTTPS CONNECT Tunnels'
+  - 'Lab: Comparing TLS Passthrough, Termination, and Re-Encryption'
+  - 'Lab: Testing Host/Path Routing and Unmatched Route Behavior'
+  - 'Lab: Testing X-Forwarded-For Spoofing to Verify Trust Boundaries'
+  - 'Lab: Observing Load Balancing and Health-Check Ejection on Failure'
+  - 'Lab: Simulating Timeouts and Retries to Observe Duplicate Requests'
+  - 'Lab: Comparing Buffering vs. Streaming with Slow Responses and SSE'
+  - 'Lab: Verifying Cache HIT, Revalidation, and Bypassing Private Data'
+  - 'Lab: Load Testing Keep-Alive, Upstream Pools, and Resource Limits'
+  - 'Lab: Reading Logs to Distinguish 502, 503, and 504 Failures'
+  - 'Capstone: Designing a Web App Proxy Tier with Evidence-Backed Decisions'

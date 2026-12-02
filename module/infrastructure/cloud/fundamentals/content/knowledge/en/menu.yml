@@ -1,0 +1,306 @@
+menu:
+- level1: Cloud Overview
+  level2:
+  - What is cloud computing and common adoption challenges
+  - 'Five characteristics: self-service, network access, resource pooling, elasticity, and measured service'
+  - 'Resource categories: compute, storage, networking, and managed services'
+  - Roles of datacenters, virtualization, and on-demand provisioning
+  - On-premises operations vs. using cloud resources
+  - Benefits in deployment speed, experimentation, and user reach
+  - Limitations in connectivity, control, vendor lock-in, and cost
+  - 'Cloud usage lifecycle: selection, provisioning, operations, optimization, and decommissioning'
+- level1: Service Models
+  level2:
+  - 'IaaS: renting infrastructure and self-managing OS, software, and applications'
+  - 'PaaS: deploying applications on provider-managed platforms'
+  - 'SaaS: using turnkey software through accounts and service configuration'
+  - Comparing IaaS, PaaS, and SaaS across control, operations, and cost
+  - Managed containers and event-driven functions across the cloud service spectrum
+  - 'Managed services vs. self-hosted: support scope, limits, and remaining tasks'
+  - Dividing responsibilities for infrastructure, OS, apps, identity, and data
+  - Service delivery models vs. cloud deployment models
+  - Customizability, portability, and provider service dependency
+  - Choosing a service model for websites, internal systems, and business apps
+- level1: Deployment Models
+  level2:
+  - 'Public cloud: characteristics, shared infrastructure, and use cases'
+  - 'Private cloud: control, capital investment, and operational responsibilities'
+  - 'Hybrid cloud: integrating on-premises infrastructure with cloud services'
+  - 'Multi-cloud: goals of using multiple providers and resulting complexity'
+  - Community cloud and shared infrastructure needs across organizations
+  - Private cloud deployments vs. simply running local virtual servers
+  - Impact of data sovereignty, latency, and control needs on deployment model
+  - Comparing models by team capability, cost, security, and scalability
+- level1: Regions and Fault Domains
+  level2:
+  - 'Region: geographic scope, resource location, and available service catalog'
+  - 'Availability Zone: fault-isolated deployment domain within a region'
+  - Physical datacenters vs. regions vs. availability zones
+  - Points of presence and edge locations for delivering content near users
+  - Global, regional, and zonal resources
+  - Fault domains and risks when components share power, networking, or services
+  - Selecting regions by user proximity, data residency, service availability, and budget
+  - 'Multi-AZ and multi-region deployments: benefits and trade-offs'
+  - Latency, transfer volume, and cost when replicating data across locations
+- level1: Resources and APIs
+  level2:
+  - Cloud resources, resource identifiers, and dependency relationships
+  - Control plane and data plane within a cloud service
+  - 'Console, CLI, SDK, and API: interaction methods and use cases'
+  - Lifecycle of creating, configuring, updating, stopping, and deleting resources
+  - Asynchronous operations, provisioning states, and post-change consistency
+  - Resource scoping and selecting regions before making API calls
+  - Resource quotas, API rate limits, and quota increase workflows
+  - Tracking requests with request IDs, events, and activity logs
+- level1: Accounts and Governance
+  level2:
+  - 'Organizations, accounts, tenants, subscriptions, and projects: roles and mapping'
+  - Separating development, testing, and production environments
+  - Grouping resources by application, team, and accountability boundary
+  - Organization policies and guardrails restricting allowed configurations
+  - Naming conventions, tagging, ownership, and cost centers
+  - Governing quotas, budgets, and resource provisioning permissions
+  - Shared platform foundations for networking, identity, logging, and new accounts
+  - Resource inventories, change auditing, and handling unowned resources
+- level1: Resource Selection
+  level2:
+  - Gathering functional requirements, user counts, and quality-of-service targets
+  - Estimating CPU, memory, storage capacity, IOPS, and bandwidth needs
+  - Analyzing baseline load, peak load, traffic spikes, and growth rates
+  - Selecting CPU architectures, instance families, and accelerators for compatibility
+  - Checking demand against quotas, service limits, and regional capacity
+  - Evaluating operational effort for self-managed vs. managed services
+  - Considering data residency, latency, security, and recovery requirements
+  - Building a resource comparison matrix across performance, reliability, and total cost
+  - Benchmarking with representative load, sizing initial capacity, and tuning from metrics
+- level1: Virtual Machines
+  level2:
+  - Virtual machines, physical hosts, hypervisors, and resource sharing
+  - Selecting instance families by CPU, memory, networking, and workload profile
+  - Machine images, launch templates, OS choices, and licensing requirements
+  - Boot disks, data disks, and ephemeral local storage
+  - Bootstrapping VMs with automation configs, user data, and reusable templates
+  - Admin access via SSH, RDP, bastion hosts, and controlled private connections
+  - OS updates, patching, and machine image versioning
+  - Shared infrastructure, dedicated hosts, and resource isolation requirements
+  - 'Starting, stopping, rebooting, and deleting VMs: state and attached resource effects'
+- level1: Containers
+  level2:
+  - 'Containers vs. virtual machines: isolation mechanisms, density, and limits'
+  - Container images, image registries, and release version management
+  - Managed container platforms and Kubernetes orchestration clusters
+  - Deployment units, replica counts, health checks, and task lifecycles
+  - CPU and memory requests, resource limits, and scaling capability
+  - Service connectivity, networking configuration, and ingress traffic handling
+  - Ephemeral data, persistent volumes, and externalizing config from container images
+  - Image scanning, protecting secrets, collecting logs, and updating apps
+- level1: Serverless
+  level2:
+  - Serverless model and provider-managed infrastructure responsibilities
+  - Functions, runtimes, event triggers, and cloud service integrations
+  - Synchronous invocation, asynchronous invocation, and queue message processing
+  - Execution duration, memory, ephemeral storage, and runtime limits
+  - Cold starts, environment reuse, and latency impacts
+  - Concurrency limits, ingestion rates, and protecting downstream dependencies
+  - Stateless execution, duplicate events, retries, and idempotency
+  - Orchestrating multi-step workflows and error handling
+  - Invocation- and duration-based pricing, good fits, and poor fits
+- level1: Storage Foundations
+  level2:
+  - Distinguishing object storage, block storage, and file storage
+  - Capacity, IOPS, throughput, and latency when evaluating storage performance
+  - 'Data durability and availability: meaning and SLA scope'
+  - Persistent data vs. ephemeral data in the compute resource lifecycle
+  - Frequent-access, infrequent-access, and long-term archive tiers
+  - Access patterns, concurrent sharing, and data consistency requirements
+  - Capacity limits, object sizes, request rates, and throughput ceilings
+  - Selecting storage types by application, recovery needs, and cost structure
+- level1: Object Storage
+  level2:
+  - Buckets, object keys, metadata, and directory-independent flat organization
+  - Uploads, downloads, multipart transfers, and handling large files
+  - Access policies, blocking public access, and time-bound sharing
+  - Object versioning, restoring deleted objects, and overwrite protection
+  - Lifecycle policies, storage tier transitions, and retention periods
+  - Object replication, protection scope, and service consistency models
+  - Object encryption, key management, and transport protection
+  - Delivering static content via CDN and protecting storage origins
+  - Use cases for media assets, logs, backups, and data repositories
+- level1: Block and File Storage
+  level2:
+  - Block volumes, attaching to VMs, and separating OS disks from data disks
+  - Disk types, IOPS tiers, throughput, and host-side performance limits
+  - Volume snapshots, incremental copies, and restoring into new volumes
+  - Shared file services via NFS and SMB and connectivity requirements
+  - Concurrent access, file permissions, file locking, and consistency
+  - Ephemeral local disks and data loss risks on host replacement
+  - Expanding capacity, filesystems, and live resizing limits
+  - Choosing block or file storage for databases, apps, and shared content
+- level1: Data Services
+  level2:
+  - Relational databases, SQL, transactions, and schema-enforced data structures
+  - 'NoSQL: key-value, document, columnar, and graph models by query needs'
+  - Managed databases vs. self-managed deployments on virtual machines
+  - Read replicas, data replication, failover, and differences from backups
+  - Strong consistency, eventual consistency, and distributed data trade-offs
+  - Caching, TTLs, and handling stale cached data
+  - Private connectivity, application auth, encryption, and query access control
+  - Storage capacity, query performance, connection limits, and database scaling
+  - Schema changes, data migrations, and point-in-time recovery
+- level1: Cloud Networking
+  level2:
+  - Virtual networks (VPC/VNet) and network resource isolation scopes
+  - IPv4, IPv6, CIDR blocks, private addresses, and public addresses
+  - Subnets and relationships to regions and availability zones across platforms
+  - Route tables, gateways, default routes, and packet forwarding paths
+  - 'Public vs. private subnets: evaluating by routing and reachability'
+  - Internet gateways, NAT, and prerequisites for private Internet egress
+  - 'Security groups and network ACLs: stateful, stateless, and platform differences'
+  - Ports, TCP, UDP, ICMP protocols, and rules for return traffic
+  - IP address planning, avoiding CIDR overlap, and reserving growth space
+  - Public DNS, private DNS, and name resolution inside cloud networks
+- level1: Network Connectivity
+  level2:
+  - VPC/VNet peering and transitivity limitations
+  - Hub-and-spoke topologies and transit network services
+  - Private service endpoints and restricting Internet-exposed access
+  - Site-to-site VPNs, client VPNs, and securing tunnels
+  - Dedicated private links between on-premises datacenters and cloud providers
+  - Static routing, dynamic routing, and foundational role of BGP
+  - Evaluating bandwidth, latency, throughput, and data transfer costs
+  - Troubleshooting connectivity via DNS, routes, firewall rules, and flow logs
+- level1: Traffic Distribution
+  level2:
+  - Layer 4 and Layer 7 load balancing by protocol and application needs
+  - Listeners, target groups, health checks, and request distribution
+  - Public vs. internal load balancers and traffic ingress boundaries
+  - TLS certificates, TLS termination, and end-to-end encryption to targets
+  - Domains, DNS records, TTLs, and impacts when changing target endpoints
+  - 'CDN: origin servers, edge caches, TTLs, and cache invalidation'
+  - Global routing by latency, geolocation, and service health
+  - WAF, DDoS protection, and request rate limiting
+- level1: Identity and Access
+  level2:
+  - Users, groups, roles, and application or service identities
+  - Authentication, authorization, and policy evaluation for access requests
+  - Least privilege, role-based access control, and attribute-based access control
+  - Multi-factor authentication, single sign-on, and identity federation
+  - Short-lived credentials and identities attached to compute resources
+  - Delegation, assuming roles, and cross-account or cross-project access
+  - Identity-based policies, resource-based policies, and explicit deny rules
+  - Secret vaults, credential rotation, and keeping keys out of source code
+  - Emergency break-glass accounts, permission auditing, and periodic access reviews
+  - Diagnosing permission errors by identity, action, resource, and condition
+- level1: Security Responsibilities
+  level2:
+  - Shared responsibility model between cloud providers and customers
+  - 'IaaS: responsibilities for OS, patching, networking, and applications'
+  - 'PaaS and serverless: responsibilities for code, identity, and service config'
+  - 'SaaS: responsibilities for accounts, permissions, data, and usage config'
+  - Data classification, ownership, and data residency requirements
+  - Encryption in transit, at rest, and key management responsibilities
+  - Defense in depth, network segmentation, and identity-based access controls
+  - Secure configuration, detecting public resources, and vulnerability management
+  - Audit logs, incident detection, and initial response steps
+  - Compliance obligations, retention periods, and security control evidence
+- level1: System Monitoring
+  level2:
+  - Metrics, logs, distributed traces, and request correlation IDs
+  - CPU, memory, storage, network metrics, and application quality indicators
+  - Centralized log collection, querying, access control, and retention
+  - Dashboards, health checks, and user-perspective synthetic monitoring
+  - Threshold alerting, noise reduction, and linking incident runbooks
+  - Tracking admin events, resource configs, and anomalous changes
+  - Cloud provider service health status and infrastructure maintenance events
+  - Monitoring usage, quotas, and anomalous cost signals
+  - Isolating incidents using symptoms, timestamps, changes, and telemetry
+- level1: Scaling and Performance
+  level2:
+  - 'Vertical vs. horizontal scaling: benefits, limits, and applicability'
+  - Scalability and elasticity for handling growth and load fluctuations
+  - Manual, scheduled, and metric-driven autoscaling
+  - Choosing metrics, thresholds, stabilization windows, and provisioning times
+  - Stateless design and externalizing sessions and data to appropriate services
+  - Identifying bottlenecks in CPU, memory, I/O, network, queries, and connections
+  - Caches, CDNs, queues, and asynchronous processing to absorb load spikes
+  - Load testing, measuring percentile latency, and capacity planning
+  - Quotas, available capacity, and protecting systems when scaling ceilings hit
+- level1: Reliability
+  level2:
+  - Distinguishing reliability, availability, and data durability
+  - SLIs, SLOs, SLAs, and the operational meaning of error budgets
+  - Mean time between failures, recovery time, and user impact
+  - Single points of failure, dependencies, and cascading failure effects
+  - Multi-replica applications and deployments across availability zones
+  - 'Multi-region architectures: active-active, active-passive, and data sync trade-offs'
+  - Health checks, automated replacement of unhealthy resources, and failover
+  - Timeouts, retries with jittered backoff, circuit breakers, and idempotency
+  - Graceful degradation, load shedding, and preserving core service functionality
+  - Fault-injection testing and verifying isolation across deployment domains
+- level1: Backup and Recovery
+  level2:
+  - Backups, snapshots, data replication, and disaster recovery
+  - RPO, RTO, and selecting recovery targets by business impact
+  - Backup schedules, retention windows, full backups, and incremental copies
+  - Application consistency and point-in-time data recovery
+  - Encryption, restore permissions, immutable copies, and isolated cross-account storage
+  - Recovery strategies from backup-and-restore, pilot light, warm standby, to multi-site active-active
+  - Recovery order across networking, identity, secrets, data, apps, and DNS
+  - Recovery drills, integrity verification, and measuring actual recovery times
+  - Backup expiration, deletion requirements, and retention cost control
+- level1: Cloud Cost Management
+  level2:
+  - Billing units across compute time, capacity, requests, and data transfer
+  - Capital expenditure, operating expenditure, and total cost of ownership
+  - Pay-as-you-go, savings commitments, reserved capacity, and spot/preemptible instances
+  - 'VM costs: stopped states, attached disks, snapshots, and public IP addresses'
+  - 'Storage costs: storage tiers, request fees, retrieval fees, and minimum durations'
+  - 'Network costs: cross-zone, cross-region, Internet egress, NAT, and load balancers'
+  - Budgets, billing alerts, cost allocation tags, and team chargeback
+  - Right-sizing, autoscaling, scheduled shutdowns, and reclaiming idle resources
+  - Estimating with pricing tables, calculators, and unit cost metrics
+  - Reconciling estimates against bills, spotting variances, and running FinOps loops
+- level1: Infrastructure Automation
+  level2:
+  - Infrastructure as code, declarative configs, and idempotency
+  - Choosing Console, CLI, SDK, or IaC tools by task
+  - Config templates, reusable modules, parameters, and environment separation
+  - Previewing plans, applying changes, managing state, and concurrency locking
+  - Managing secrets, identities, and least privilege in automation workflows
+  - Versioning, peer review, and retaining deployment audit trails
+  - Detecting drift between declared configuration and running resources
+  - Rolling, blue-green, canary deployments, and rollback plans
+  - Dependency-ordered deletion, data protection, and checking lingering billable resources
+- level1: Cloud Migration
+  level2:
+  - Inventorying systems, dependency maps, and performance baselines pre-migration
+  - Choosing retain, rehost, replatform, or refactor strategies
+  - Assessing compatibility, licensing, data volume, and dependent services
+  - Transferring data, syncing incremental changes, and verifying integrity
+  - Preparing connectivity, identity, security, and monitoring for cutover
+  - Dry runs, traffic cutover, maintenance windows, and rollback plans
+  - Evaluating performance, cost, and operational duties post-migration
+  - Portability, data egress, and provider exit planning
+- level1: Architecture Scenarios
+  level2:
+  - Static website with object storage, CDN, custom domain, and TLS
+  - Three-tier web application with load balancer, app tier, and private database
+  - Development VM environment with automated schedules and budget caps
+  - API on managed containers with health checks and private data access
+  - Event-driven file processing with serverless, queues, and retries
+  - Batch processing with preemptible compute and job checkpointing
+  - Shared-file application with permissions, backups, and concurrency requirements
+  - Hybrid application with private connectivity and multi-environment data
+  - Comparing architectures across security, performance, reliability, scalability, and cost
+- level1: Foundational Labs
+  level2:
+  - Preparing a lab environment with MFA, budgets, and resource tags
+  - Creating a small VPC, subnets, route tables, and least-privilege rules
+  - Launching a VM, securing admin access, and inspecting attached resources
+  - Deploying a container app with CPU/memory limits and multiple replicas
+  - Creating an event-driven function, inspecting logs, and testing retries
+  - Creating a private object bucket, enabling versioning, and setting lifecycle rules
+  - Connecting a database over private networking, granting app roles, and taking backups
+  - Building a monitoring dashboard, configuring alerts, and documenting triage steps
+  - Testing load changes, simulating instance loss, and verifying data recovery
+  - Reconciling costs, cleaning up lab resources, and verifying zero lingering charges

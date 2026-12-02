@@ -1,0 +1,417 @@
+menu:
+- level1: Code Smell Overview
+  level2:
+  - What a code smell is and why recognizing it matters
+  - Distinguishing code smells from functional bugs, security flaws, and style issues
+  - Relationship among code smells, design flaws, and cost of change
+  - Distinguishing observable symptoms from underlying design causes
+  - Why a suspicious symptom alone is not enough to mandate a rewrite
+  - Relationship among code smells, technical debt, and internal quality
+  - What refactoring is and the requirement to preserve behavior
+  - Distinguishing refactoring, bug fixing, optimization, and requirement changes
+  - Map of smell categories and learning path from detection to verification
+  - Reading a before-and-after example by responsibility, coupling, and behavior
+- level1: Diagnostic Mindset
+  level2:
+  - Reading code from real usage flows and change requests
+  - Mapping behavioral scope, state, and affected callers
+  - Forming hypotheses about smells instead of editing by gut feel
+  - Gathering evidence from source code, tests, and change history
+  - Distinguishing essential problem complexity from accidental code complexity
+  - Recognizing multiple smells co-occurring at the same location
+  - Distinguishing local symptom patching from adjusting responsibility boundaries
+  - Evaluating generated code, compatibility constraints, and performance bounds
+  - Choosing small verifiable steps instead of full rewrites
+  - Recording unknowns and conditions to verify before editing
+- level1: Design Foundations
+  level2:
+  - Responsibilities of functions, classes, and modules in a design
+  - Cohesion and how to spot mixed responsibilities
+  - Coupling and its impact on change blast radius
+  - Encapsulating data alongside rules protecting valid state
+  - Designing around contracts and caller expectations
+  - Distinguishing code reuse from sharing the same business rule
+  - Connecting smells to SOLID principles for concrete design issues
+  - Balancing DRY, KISS, and YAGNI when organizing code
+  - Evaluating an abstraction by purpose, scope, and usage cost
+- level1: Mysterious Names and Intent
+  level2:
+  - Recognizing Mysterious Name smells in variables, methods, classes, and modules
+  - Distinguishing short names from names lacking meaning in context
+  - Naming after business intent rather than low-level mechanics
+  - Spotting method names that hide side effects or actual outcomes
+  - Aligning terminology when the same concept appears in multiple places
+  - Renaming when legacy names no longer match current responsibilities
+  - Evaluating cases where comments are required to understand a name
+  - Renaming safely with public contracts, configuration, or reflection
+- level1: Long Method
+  level2:
+  - Recognizing Long Method / Long Function smells by responsibility
+  - Spotting mixed abstraction levels and multiple business steps in one method
+  - Analyzing deep nesting, temp variables, and hard-to-follow data flow
+  - Distinguishing well-structured long methods from fragmented short methods
+  - Extracting methods by intent with names clarifying each processing step
+  - Using guard clauses to reduce nesting where appropriate
+  - Handling intermediate data and variable scopes when extracting methods
+  - Verifying execution order, side effects, and exception handling after extraction
+  - Spotting mechanical method splitting that fragments control flow
+  - Knowing when to stop once a method is readable and easy to change
+- level1: Large Class
+  level2:
+  - Recognizing Large Class smells via responsibilities and reasons to change
+  - Analyzing clusters of fields and methods frequently used together
+  - Spotting central classes handling too many business or technical concerns
+  - Splitting classes along cohesive responsibility boundaries
+  - Moving related data and behavior together during class extraction
+  - Designing collaborations between original and extracted classes
+  - Preserving existing contracts while splitting responsibilities
+  - Verifying lifecycles, invariants, and state ownership after refactoring
+  - Avoiding creating many tiny classes solely to shrink line counts
+- level1: Long Parameter List
+  level2:
+  - Recognizing Long Parameter List smells and call-site friction
+  - Spotting same-typed parameters prone to positional mix-ups
+  - Identifying flag parameters that force one method to handle multiple behaviors
+  - Distinguishing required inputs from state derivable elsewhere
+  - Introducing parameter objects when values share cohesive meaning
+  - Passing appropriate objects without exposing excessive internal data
+  - Splitting operations or shifting responsibilities to shrink signatures
+  - Avoiding meaningless parameter bags created just to shorten signatures
+  - Migrating callers incrementally and testing signature compatibility
+- level1: Primitive Obsession
+  level2:
+  - Recognizing Primitive Obsession smells
+  - Distinguishing simple primitives from domain concepts needing dedicated types
+  - Spotting raw strings used for money, identifiers, addresses, and states
+  - Detecting implicit magic numbers and magic strings
+  - Identifying scattered type codes and duplicated validation rules
+  - Encapsulating values alongside validation invariants in meaningful types
+  - Choosing value objects, enums, or dedicated types based on domain needs
+  - Modeling units, currencies, and time zones when values carry semantics
+  - Preserving compatibility at API, persistence, and serialization boundaries
+  - Avoiding wrapper types when no domain semantics or invariants exist
+- level1: Data Clumps
+  level2:
+  - Recognizing Data Clumps that repeatedly travel together
+  - Tracing recurring value groups across fields, parameters, and call sites
+  - Distinguishing accidental co-occurrence from a missing domain concept
+  - Identifying shared invariants and lifecycles of grouped data
+  - Extracting data objects or value objects with cohesive meaning
+  - Moving related behavior onto the owner of the grouped data
+  - Distinguishing Data Clumps from Primitive Obsession and Long Parameter List
+  - Handling cases where callers only need a subset after grouping
+- level1: Duplicated Code
+  level2:
+  - Recognizing Duplicated Code syntactically and semantically
+  - Distinguishing one copied rule from two rules that happen to look alike
+  - Spotting near-duplicate variants and duplicated conditional logic
+  - Assessing the risk of updating one copy while missing others
+  - Extracting shared functions or components when responsibilities truly align
+  - Parameterizing differences while keeping call sites clear
+  - Choosing composition or inheritance when sharing behavior
+  - Preserving intentional duplication when two branches evolve independently
+  - Recognizing wrong abstractions formed by premature DRY enforcement
+  - Testing all variants before and after consolidating code
+- level1: Misleading Comments
+  level2:
+  - Recognizing Comments used to explain obscure or convoluted code
+  - Distinguishing why-comments from comments restating code mechanics
+  - Detecting stale comments that contradict actual runtime behavior
+  - Using clear naming and method extraction to replace redundant explanations
+  - Turning rule descriptions into data structures or tests when appropriate
+  - Retaining documentation on external constraints and non-obvious decisions
+  - Removing commented-out code and relying on version control history
+  - Re-evaluating comments after refactoring instead of deleting mechanically
+- level1: Lazy Element
+  level2:
+  - Recognizing Lazy Class / Lazy Element smells adding little value
+  - Distinguishing small focused components from unnecessary classes
+  - Spotting classes left with vestigial roles after repeated refactorings
+  - Collapsing classes or moving methods when boundaries no longer pay off
+  - Assessing navigation overhead across excessive files and indirections
+  - Keeping small classes when protecting contracts, lifecycles, or semantics
+  - Distinguishing Lazy Element from Middle Man and Speculative Generality
+  - Verifying extension points and callers before removing a class
+- level1: Dead Code
+  level2:
+  - Recognizing unused Dead Code
+  - Spotting obsolete variables, parameters, methods, and conditional branches
+  - Distinguishing no direct call sites from truly unused at runtime
+  - Checking reflection, configuration, and dynamic loading before deleting code
+  - Auditing feature flags, legacy paths, and backward-compatibility needs
+  - Removing code incrementally with test evidence and version history
+  - Deleting unused parameters or branches without breaking external contracts
+  - Preventing dead code from being copied and maintained as active features
+- level1: Speculative Generality
+  level2:
+  - Recognizing Speculative Generality built for hypothetical needs
+  - Spotting extension points with no current callers or real use cases
+  - Identifying excessive abstraction layers, parameters, and configuration hooks
+  - Assessing readability and maintenance costs of unneeded flexibility
+  - Simplifying around confirmed, active use cases
+  - Retaining extension points backed by concrete constraints and evidence
+  - Distinguishing flexible design from predicting every future change
+  - Verifying future extensibility remains easy after removing speculation
+- level1: Data Class
+  level2:
+  - Recognizing Data Class smells lacking responsibility-aligned behavior
+  - Spotting domain logic scattered across external service or helper classes
+  - Moving rules and behavior onto the data owner where appropriate
+  - Encapsulating state to protect data validity invariants
+  - Distinguishing domain objects from DTOs and wire transfer structures
+  - Evaluating immutable data models and functional code organization
+  - Avoiding mechanically forcing business methods onto every data type
+  - Verifying impact on mapping, serialization, and persistence after changes
+- level1: Mutable Data
+  level2:
+  - Recognizing uncontrolled Mutable Data smells
+  - Tracing multiple sites capable of mutating the same state
+  - Spotting unexpected state mutations through shared references
+  - Narrowing state scope and establishing explicit ownership
+  - Distinguishing source data from derived values that can be recomputed
+  - Separating data queries from state-mutating commands
+  - Using immutable structures and defensive copies where appropriate
+  - Verifying invariants, mutation timing, and cross-field relationships
+  - Assessing concurrency risks when multiple threads access shared state
+  - Weighing copying costs and performance needs before changing data models
+- level1: Global Data
+  level2:
+  - Recognizing Global Data smells and hidden dependencies
+  - Distinguishing immutable constants from mutable global state
+  - Spotting singletons or shared registries causing cross-caller interference
+  - Assessing dependencies on initialization order and test execution order
+  - Encapsulating access before narrowing state scope
+  - Passing dependencies explicitly based on actual usage
+  - Scoping state to requests, sessions, or appropriate lifecycles
+  - Verifying data isolation and caller behavior after changes
+  - Avoiding turning global data into a central hub still shared everywhere
+- level1: Temporary Field
+  level2:
+  - Recognizing Temporary Field smells populated only in certain scenarios
+  - Spotting objects with confusing intermediate lifecycle states
+  - Distinguishing valid optional data from single-operation scratch state
+  - Replacing temporary fields with local variables where scope permits
+  - Extracting method objects when multiple fields serve one computation
+  - Modeling explicit states and lifecycles to eliminate null checks
+  - Verifying initialization, reuse, and concurrent execution of instances
+  - Avoiding promoting intermediate variables into fields just for convenience
+- level1: Repeated Switches
+  level2:
+  - Recognizing Repeated Switches / Switch Statements smells
+  - Spotting the same type code branched on across multiple locations
+  - Distinguishing centralized decision tables from scattered branching rules
+  - Identifying if-else chains or switches mixing unrelated responsibilities
+  - Choosing polymorphism when behavior varies by a meaningful domain concept
+  - Using lookup maps or strategy objects where appropriate
+  - Keeping conditional structures when cases are few, clear, and stable
+  - Handling behavior-controlling flags and hard-to-test condition combinations
+  - Verifying default cases, invalid inputs, and evaluation ordering
+  - Avoiding building class hierarchies solely to eliminate the switch keyword
+- level1: Obscure Loops
+  level2:
+  - Recognizing Loops that obscure processing intent
+  - Analyzing loops that mix filtering, mapping, accumulation, and state mutation
+  - Splitting pipeline stages when each step needs clear comprehension
+  - Choosing collection pipelines or transform chains when they clarify intent
+  - Keeping explicit loops when control flow or performance demands them
+  - Verifying ordering, early exits, side effects, and empty-input behavior
+  - Evaluating allocation overhead and changes in traversal semantics
+  - Avoiding replacing every loop with unreadable Streams or expressions
+- level1: Feature Envy
+  level2:
+  - Recognizing Feature Envy when a method obsesses over another class's data
+  - Comparing accessed data against the class currently owning the behavior
+  - Distinguishing domain coordination from deep probing into another object
+  - Moving the method or behavior fragment to the data-owning class
+  - Considering moving data rather than only relocating methods
+  - Preserving encapsulation and limiting new dependencies during moves
+  - Distinguishing Feature Envy from orchestration services or multi-object strategies
+  - Verifying contracts and responsibilities of both classes after moving behavior
+- level1: Inappropriate Intimacy
+  level2:
+  - Recognizing Inappropriate Intimacy between tightly coupled classes
+  - Spotting direct access to fields, internal structures, and private rules
+  - Identifying paired classes frequently edited together due to mutual coupling
+  - Narrowing interfaces and moving responsibilities back to their owners
+  - Extracting shared behavior when classes genuinely share a responsibility
+  - Evaluating composition instead of inheritance that exposes internals
+  - Distinguishing necessary collaboration from implementation coupling
+  - Verifying reduced coupling without merely inserting forwarding layers
+- level1: Message Chains
+  level2:
+  - Recognizing deep Message Chains in object navigation
+  - Analyzing caller coupling to internal structures across multiple hops
+  - Distinguishing fluent builder APIs from chains leaking internal relations
+  - Hiding navigation behind meaningful behavior on the right object
+  - Moving processing logic closer to where required information lives
+  - Connecting the Law of Demeter to interface design
+  - Recognizing when adding forwarding methods creates a Middle Man
+  - Verifying null handling and structural changes after refactoring
+- level1: Middle Man
+  level2:
+  - Recognizing Middle Man classes that merely delegate calls
+  - Assessing the real value an intermediary provides to callers
+  - Removing unnecessary delegation that only adds navigation overhead
+  - Allowing callers to access appropriate collaborators without over-exposure
+  - Retaining intermediaries needed to stabilize interfaces or enforce policies
+  - Distinguishing Middle Man from Facade, Adapter, Proxy, and Decorator
+  - Recognizing trade-offs between hiding collaboration and excessive forwarding
+  - Verifying dependency boundaries after removing an intermediary layer
+- level1: Alternative Classes with Different Interfaces
+  level2:
+  - Recognizing Alternative Classes with Different Interfaces doing similar work
+  - Distinguishing shared responsibilities from coincidental operation overlap
+  - Comparing names, parameters, return values, and behavioral contracts
+  - Aligning terminology and signatures when usage semantics match
+  - Extracting interfaces or adapters to isolate intentional differences
+  - Merging shared parts after understanding semantic differences
+  - Verifying exceptions, state, and side effects when standardizing interfaces
+  - Avoiding forcing fundamentally different classes into a single contract
+- level1: Refused Bequest
+  level2:
+  - Recognizing Refused Bequest when subclasses ignore or reject inherited behavior
+  - Spotting overridden methods disabled or throwing exceptions to bypass contracts
+  - Distinguishing true subtype relationships from ad-hoc code reuse
+  - Evaluating substitutability of subclasses against caller expectations
+  - Spotting subclasses coupled to superclass internals and execution order
+  - Splitting interfaces or adjusting responsibility boundaries where needed
+  - Replacing inheritance with composition for selective behavior sharing
+  - Assessing impact on public APIs and existing subclasses
+  - Verifying invariants and contracts after restructuring hierarchies
+  - Avoiding removing inheritance solely because one subclass skips minor methods
+- level1: Parallel Inheritance Hierarchies
+  level2:
+  - Recognizing Parallel Inheritance Hierarchies that must grow in lockstep
+  - Tracing changes that force adding matching subclasses across branches
+  - Distinguishing meaningful correspondence from artificial split coupling
+  - Moving responsibilities onto the right objects or collapsing one hierarchy
+  - Using composition when two behavioral dimensions must vary independently
+  - Evaluating mapper classes and factories before refactoring
+  - Verifying variant counts and completeness of combined pairs
+  - Avoiding replacing parallel hierarchies with opaque, harder-to-test config
+- level1: Shotgun Surgery
+  level2:
+  - Recognizing Shotgun Surgery where one change touches many scattered places
+  - Using change history to locate fragmented business rules
+  - Distinguishing scattered-rule edits from legitimate multi-layer coordination
+  - Consolidating data and behavior for a rule into a cohesive owner
+  - Adjusting module boundaries to reduce the number of edit points
+  - Eliminating duplicated constants, conditions, and scattered rules
+  - Preserving external contracts while consolidating responsibilities
+  - Testing a realistic new change request to validate the refactored design
+  - Avoiding creating a god class solely to reduce the count of edited files
+- level1: Divergent Change
+  level2:
+  - Recognizing Divergent Change when one class changes for unrelated reasons
+  - Analyzing edit history across business logic, storage, transport, and UI
+  - Distinguishing Divergent Change from Shotgun Surgery
+  - Identifying responsibility clusters with different cadences and drivers of change
+  - Splitting classes or modules along independent change boundaries
+  - Isolating technical details from business rules when appropriate
+  - Designing clean interfaces between components after splitting
+  - Verifying cohesion while avoiding over-fragmenting responsibilities
+- level1: Module Boundaries
+  level2:
+  - Detecting cyclic dependencies across classes, packages, and modules
+  - Spotting inner domain layers depending directly on outer technical details
+  - Distinguishing local code smells from architectural boundary problems
+  - Spotting widely shared internal data forcing cascading edits across modules
+  - Aligning module boundaries with business capabilities and team ownership
+  - Inverting dependencies or extracting contracts at key boundaries
+  - Auditing shared libraries that become bloated coupling hubs
+  - Verifying dependency direction and change scope after adjustments
+- level1: API and Execution Flow Smells
+  level2:
+  - Spotting query methods with surprising side effects
+  - Detecting objects requiring an implicit call order to work properly
+  - Spotting null-returning chains forcing defensive checks at every caller
+  - Distinguishing valid absent data from errors masked by default values
+  - Detecting copied, swallowed, or context-losing exception handling
+  - Spotting methods returning ambiguous multi-purpose result types
+  - Encapsulating validity constraints and clarifying permitted states
+  - Evaluating multi-purpose methods controlled by flags or mode enums
+  - Preserving error context and caller expectations when improving flow
+- level1: Testability and Diagnostics
+  level2:
+  - Spotting hard-to-test code caused by hidden dependencies and shared state
+  - Distinguishing tooling friction from design flaws needing adjustment
+  - Auditing tests that construct excessive object graphs to test small behaviors
+  - Detecting tests coupled to implementation details that break on refactoring
+  - Recognizing excessive collaborator mocking as a symptom of misplaced logic
+  - Writing characterization tests to lock down legacy behavior before edits
+  - Separating behavior to preserve from bugs requiring deliberate fixes
+  - Introducing seams for time, I/O, and external data sources
+  - Verifying error paths, side effects, and isolation across tests
+- level1: Tools and Metrics
+  level2:
+  - Using static analysis to surface candidate areas for review
+  - Interpreting clone-detection findings and similarity-matching limits
+  - Interpreting line counts, parameter counts, and class sizes in context
+  - Assessing cyclomatic complexity and control-flow readability
+  - Observing coupling, cohesion, and change-hotspot metrics
+  - Combining Git history with code churn frequency
+  - Distinguishing quantitative signals from design quality conclusions
+  - Tuning rulesets and documenting suppressed false-positive warnings
+  - Avoiding rigid numeric thresholds to trigger mechanical refactorings
+- level1: Prioritization and Technical Debt
+  level2:
+  - Prioritizing smells by impact on active delivery work
+  - Combining comprehension difficulty, change frequency, and defect impact
+  - Identifying hotspots that are both complex and frequently modified
+  - Distinguishing high-value structural fixes from stylistic polishing
+  - Estimating blast radius, effort, and confidence for proposed changes
+  - Planning incremental improvements in verifiable steps
+  - Documenting technical debt with concrete evidence and consequences
+  - Deciding to defer when cost or risk outweighs current benefit
+  - Tracking effectiveness through real follow-up changes after remediation
+- level1: Refactoring Workflow
+  level2:
+  - Identifying observable behaviors and contracts to preserve
+  - Establishing tests and a clean baseline before editing
+  - Selecting techniques matching hypotheses about responsibility or coupling
+  - Making small steps while keeping code continuously verifiable
+  - Moving data, behavior, and callers in a safe sequence
+  - Separating structural refactors from behavioral changes in review diffs
+  - Running relevant tests after each meaningful batch of edits
+  - Reviewing diffs to catch unintended out-of-scope changes
+  - Reverting or pivoting when evidence disproves the design hypothesis
+  - Recording outcomes and exit criteria for the refactoring effort
+- level1: Risks and Trade-Offs
+  level2:
+  - Preserving public API compatibility for external repository consumers
+  - Checking impacts on serialization, data mapping, and configuration
+  - Preserving execution order, side effects, and exception semantics
+  - Verifying object lifecycles and resource allocation timing
+  - Evaluating impacts on concurrency, atomicity, and synchronization
+  - Benchmarking performance when structural changes touch hot paths
+  - Avoiding fixing multiple unrelated smells at once and obscuring regressions
+  - Spotting over-refactoring and abstractions that make code harder to read
+  - Weighing local clarity against costs to callers and the wider module
+  - Distinguishing verified risks from assumptions needing monitoring
+- level1: Reviews and Maintenance
+  level2:
+  - Bringing code smell recognition into goal-focused code reviews
+  - Describing smells with concrete evidence rather than personal style critiques
+  - Asking questions about responsibilities, contracts, and change directions
+  - Discussing simpler alternatives alongside explicit trade-offs
+  - Separating fixes needed in the current change from tracked follow-ups
+  - Building shared team examples to align smell definitions
+  - Integrating tests and automated checks into the development workflow
+  - Re-evaluating smells after requirements or system architecture evolve
+  - Keeping designs adaptable without chasing zero linter warnings blindly
+- level1: Case Studies and Practice
+  level2:
+  - Diagnosing a long multi-step method and proposing extraction boundaries
+  - Splitting a class mixing business rules, persistence, and presentation
+  - Designing a value type for domain data with dedicated validation rules
+  - Evaluating two similar code blocks before deciding whether to merge
+  - Refactoring repeated parameter groups while keeping input intent clear
+  - Relocating behavior deeply accessing another class's internal data
+  - Comparing centralized conditionals against polymorphic dispatch
+  - Reducing global state and verifying isolation across test runs
+  - Replacing inappropriate inheritance with object composition
+  - Distinguishing Divergent Change from Shotgun Surgery via commit history
+  - Reviewing a refactoring that added an unnecessary layer and adjusting it
+  - Writing a before-and-after dossier with smell, hypothesis, edit, and proof
+  - Refactoring legacy code in small steps protected by characterization tests
+  - Justifying leaving a code smell untouched based on context and risk

@@ -1,0 +1,415 @@
+menu:
+- level1: Overview
+  level2:
+  - What Spring Cloud Kubernetes Is and What Problems It Solves
+  - Boundaries Among Spring Cloud Kubernetes, Spring Boot, and Kubernetes
+  - 'Feature Groups: Service Discovery, Configuration, and Coordination'
+  - Direct Kubernetes API Access from Applications vs. Alternative Approaches
+  - When Kubernetes Services and DNS Alone Are Sufficient
+  - Data Flow from Kubernetes Resources into Spring Applications
+  - In-Application Components vs. Separately Deployed Components
+  - Platform Prerequisites Before Deploying the Integration
+  - Learning Path and Sample Application Architecture
+- level1: Kubernetes Fundamentals
+  level2:
+  - Cluster, Control Plane, Nodes, and the Kubernetes API
+  - Pods, Containers, and the Lifecycle of an Application Replica
+  - Deployments, ReplicaSets, and Desired-State Declarations
+  - Services, Selectors, and Backend Pod Sets
+  - Endpoints, EndpointSlices, and Their Relationship to Services
+  - Namespaces, Labels, and Annotations
+  - ConfigMaps, Secrets, and Injecting Data into Containers
+  - ServiceAccounts, Roles, and RoleBindings
+  - Readiness, Liveness, and Startup Probes
+  - Internal DNS, Service Addresses, and Target Ports
+  - Reading Manifests and Inspecting Resources with kubectl
+- level1: Project Setup
+  level2:
+  - Choosing Compatible Spring Boot and Spring Cloud Release Train Versions
+  - Managing Versions with the Spring Cloud BOM
+  - Starters by Feature Area and Kubernetes Client Type
+  - Distinguishing Service Discovery, Configuration, and Load-Balancing Dependencies
+  - Choosing Servlet or Reactive Models for Your Application
+  - Setting spring.application.name and Related Resource Names
+  - Organizing Local, Test, and In-Cluster Configurations
+  - Detecting the Kubernetes Environment and Activating Appropriate Profiles
+  - Inspecting Auto-Configuration Conditions and Created Beans
+  - Creating a Minimal Project and Verifying the First Connection
+- level1: Kubernetes Clients
+  level2:
+  - Fabric8 Kubernetes Client vs. Official Kubernetes Java Client
+  - Comparing Supported Features Across Client Implementations
+  - Choosing a Consistent Starter and Avoiding Unnecessary Client Dependencies
+  - Kubernetes Client Lifecycle and Connection Reuse
+  - Configuring Clients from Environment Variables, Config Files, and Pod Mounts
+  - Distinguishing In-App Kubernetes Clients from HTTP DiscoveryClient
+  - Handling Client Timeouts, Retries, and Connection Limits
+  - Resource Data Types and Errors Returned by the Kubernetes API
+  - Client Customization Capabilities and Release-Specific Limits
+  - Verifying Compatibility Between Client Libraries and Cluster Versions
+- level1: Connecting to the Kubernetes API
+  level2:
+  - API Server Address and Access Coordinates
+  - In-Cluster Authentication via ServiceAccount
+  - Kubeconfig and Contexts When Running Outside the Cluster
+  - CA Certificates, TLS, and Server Verification
+  - Mounted Pod Tokens and Token Expiration
+  - Distinguishing Network, Authentication, and Authorization Failures
+  - Connecting Through Proxies and Restricted Network Environments
+  - Connection Timeouts, Read Timeouts, and Behavior During API Server Outages
+  - Verifying the Application's Effective Identity and Permissions
+- level1: Namespaces and Scoping
+  level2:
+  - Default Namespace and How the Application Namespace Is Resolved
+  - Explicit Namespace Configuration per Feature
+  - Service Discovery Within a Single Namespace
+  - Multi-Namespace Discovery and Permission Requirements
+  - Reading ConfigMaps or Secrets from Specified Namespaces
+  - Duplicate Resource Names Across Namespaces
+  - Distinguishing Namespace-Scoped from Cluster-Wide Access
+  - Narrowing Query Scope with Labels and Filters
+  - Designing Access Boundaries for Multiple Application Teams
+- level1: Service Discovery
+  level2:
+  - DiscoveryClient in the Spring Cloud Commons Model
+  - Retrieving Service IDs and ServiceInstance Lists
+  - Mapping Kubernetes Services to Application Services
+  - Fetching Instance Lists from Endpoint Resources
+  - Filtering Services with Labels and Supported Filter Expressions
+  - Selecting Ready Endpoints Only and the Impact of Readiness
+  - Discovering Unready Pods for Specialized Use Cases
+  - Namespace Information and Metadata of Discovered Services
+  - List Refresh Strategies and Change-Detection Latency
+  - Handling Non-Existent Services or Services Without Endpoints
+  - Disabling Service Discovery When Only Configuration Is Needed
+  - Comparing DiscoveryClient Output Against Actual Cluster State
+- level1: ServiceInstance and Ports
+  level2:
+  - ServiceInstance ID, Host, Port, and URI
+  - Distinguishing Pod IPs, ClusterIPs, and DNS Addresses
+  - Service port, targetPort, and containerPort
+  - Selecting a Port When a Service Exposes Multiple Ports
+  - Port Names and Primary Port Priority Configuration
+  - Detecting Secure Connections and HTTPS Metadata
+  - Exposing Labels, Annotations, and Resource Details in Metadata
+  - Risks of Exposing Sensitive Data in Public Metadata
+  - Impact of Headless Services on Instance Lists
+  - Testing Port and Address Mapping Across Different Manifests
+- level1: Discovery Server
+  level2:
+  - Purpose of Spring Cloud Kubernetes Discovery Server
+  - Comparing Direct Kubernetes API Access vs. Discovery Server
+  - Deploying the Server and Scoping Readable Resources
+  - Configuring HTTP DiscoveryClient to Connect to the Server
+  - Role of the HTTP Client in Fetching Service Lists
+  - Format and Semantics of Returned Discovery Payloads
+  - Server Kubernetes Permissions vs. Application Connection Permissions
+  - Timeouts, Server Errors, and Impact on Callers
+  - Restricting Access and Securing Discovery Endpoints
+  - Evaluating Availability, Scalability, and Operational Overhead
+- level1: Load Balancing
+  level2:
+  - Integrating Spring Cloud LoadBalancer with Kubernetes DiscoveryClient
+  - Load Balancing Over Pod Addresses vs. Kubernetes Services
+  - Distinguishing POD and SERVICE Modes Where Supported
+  - Choosing Ports and Protocols for Load-Balanced Requests
+  - Calling Service Names with a LoadBalancer-Enabled HTTP Client
+  - Decoupling HTTP Client Config from Kubernetes Discovery Config
+  - Instance List Caching and Pod Removal Propagation Delay
+  - Readiness, Endpoint Changes, and In-Flight Requests
+  - Retrying Another Instance and Request Idempotency
+  - Observing Target Replicas to Verify Traffic Distribution
+  - When DNS, a Gateway, or a Service Mesh Already Meets Your Needs
+- level1: Loading Config Data
+  level2:
+  - Integrating Kubernetes Config with Spring Boot Environment
+  - Declaring spring.config.import Using Supported Mechanisms
+  - Required vs. Optional Loading When Config Sources Are Absent
+  - Config Data vs. Legacy Bootstrap Configuration
+  - Role of PropertySource and Loading Order
+  - Selecting ConfigMap, Secret, or Combined Sources
+  - API-Based Loading vs. Reading Pod-Mounted Files
+  - Configuration Loading Timing Relative to Bean Initialization
+  - Fail-Fast and Retry Behavior When Sources Are Unreadable
+  - Verifying the Origin of Resolved Properties in Environment
+- level1: ConfigMaps
+  level2:
+  - ConfigMap data Structure and Actual Value Types
+  - Mapping Single Keys to Spring Properties
+  - Loading Embedded application.yaml or application.properties Content
+  - Rules for Selecting ConfigMaps by Application Name
+  - Specifying Multiple ConfigMaps by Name and Namespace
+  - Selecting ConfigMaps by Labels Where Supported
+  - Merging Multiple Sources and Resolving Duplicate Keys
+  - Property Prefixes to Prevent Collisions Across Sources
+  - Profiles in Resource Names and Configuration Content
+  - Reading ConfigMaps from Mounted Volumes Instead of API Calls
+  - Size Limits and Splitting Configuration Cleanly
+  - Handling Missing, Empty, or Malformed ConfigMaps
+  - Verifying Loaded Values Bound to @ConfigurationProperties
+- level1: Secrets
+  level2:
+  - Secrets and Sensitive Data Protection Boundaries
+  - Distinguishing Base64 Encoding from Cryptographic Encryption
+  - Mapping Secret Data to Application Properties
+  - Explicitly Enabling Secret Access via the Kubernetes API
+  - Specifying Secret Sources by Name, Namespace, and Labels
+  - Reading Secrets from Container-Mounted Volumes
+  - Secret Read Permissions and Risk of Exposing All Namespace Secrets
+  - Merging Secrets with ConfigMaps and Key Collision Handling
+  - Update Behavior of Secrets via Volumes vs. Environment Variables
+  - Behavior When a Secret Is Missing or Lacks Required Keys
+  - Rotating Passwords, Tokens, and Certificates
+  - Validating Secrets Without Logging Sensitive Values
+- level1: Profiles and Precedence
+  level2:
+  - Relationship Between Active Profiles and Kubernetes Configuration
+  - Dedicated Profiles for Local, Test, and Production Environments
+  - Precedence Among Packaged Files, Kubernetes Sources, and Env Vars
+  - Precedence Across Multiple ConfigMaps and Secrets
+  - Profile-Specific Configuration in Multi-Document YAML
+  - Avoiding Circular Dependencies When Properties Affect Loading Itself
+  - Placeholders and Default Values
+  - Data Types, Binding, and Configuration Constraint Validation
+  - Tracing Override Sources When Effective Values Differ from Expectations
+  - Writing Tests to Verify Project Configuration Precedence
+- level1: Configuration Design
+  level2:
+  - Separating Shared Configuration from Application-Specific Configuration
+  - Consistent Naming for Resources, Keys, and Labels
+  - Separating Frequently Changed Config from Restart-Required Config
+  - Distinguishing Business Configuration from Access Secrets
+  - Designing Sensible Defaults and Mandatory Properties
+  - Versioning ConfigMaps and Secrets Alongside Deployment Manifests
+  - Keeping Configuration Contracts Compatible During Multi-Version Rollouts
+  - Avoiding Storing Business Data or Large Payloads in ConfigMaps
+  - Validating Configuration Before Applying to the Cluster
+- level1: Configuration Reloading
+  level2:
+  - Distinguishing Resource Updates from Live Bean Updates
+  - 'Ways to Apply Changes: Refresh, Restart, and Redeploy'
+  - Reload Limitations of Environment Variables and Mounted Volumes
+  - '@RefreshScope, @ConfigurationProperties, and Bean Lifecycles'
+  - Properties Read Only at Startup vs. Components Requiring Recreation
+  - In-Process Reloading and Support Status Across Versions
+  - Event-Driven Watching vs. Periodic Polling Where Supported
+  - Coalescing Rapid Changes and Avoiding Excessive Refreshes
+  - Update Propagation Latency and Consistency Across Pods
+  - Behavior When New Configuration Is Invalid
+  - Criteria for Choosing Dynamic Refresh vs. Rolling Restart
+- level1: Configuration Watcher
+  level2:
+  - Architecture of Spring Cloud Kubernetes Configuration Watcher
+  - Deploying the Watcher Separately from Business Applications
+  - Selecting ConfigMaps and Secrets to Watch via Metadata
+  - Associating Config Resources with Target Applications to Notify
+  - HTTP Notifications and Refresh Endpoint Requirements
+  - Notifications via Spring Cloud Bus Where Supported
+  - Application Addresses, Management Ports, and Actuator Paths
+  - Notifying Multiple Replicas and Verifying Update Coverage
+  - Configuring Refresh Delay to Wait for Volume Sync
+  - Watcher Permissions and Securing the Notification Channel
+  - Handling Failed, Duplicate, or Burst Notifications
+  - Tracing Events from Resource Change to Effective Config Update
+- level1: RBAC Permissions
+  level2:
+  - Least-Privilege Permissions per Spring Cloud Kubernetes Feature
+  - Dedicated ServiceAccounts per Application
+  - Roles and RoleBindings Within a Single Namespace
+  - When ClusterRoles and ClusterRoleBindings Are Required
+  - Distinguishing get, list, and watch Verbs
+  - Permissions on Services, Endpoints, Pods, and Config Resources
+  - Granting Scoped Read Access to Secrets Only Where Needed
+  - Write Permissions Required for Leader Election
+  - Verifying Permissions with kubectl auth can-i
+  - Separating Permissions for Apps, Discovery Server, and Configuration Watcher
+  - Revoking Broad Permissions, Auditing Access, and Testing 403 Errors
+- level1: Leader Election
+  level2:
+  - What Leader Election Is and Which Tasks Need a Single Coordinator
+  - Distinguishing Application Leaders from Control-Plane Leaders
+  - Support Conditions by Kubernetes Client and Release Version
+  - Lock Resources and Leader Contention Mechanics
+  - Configuring Candidate Identity, Namespace, and Election Scope
+  - OnGranted and OnRevoked Leadership Events
+  - Running Coordinated Tasks Only While Holding Leadership
+  - Handling Crashed Leaders, Network Partitions, and Failed Renewals
+  - Leader Loss Detection Time and Failover Latency
+  - Why Leader Election Alone Does Not Guarantee Exactly-Once Execution
+  - Idempotency, Fencing Tokens, and Protecting Critical Side Effects
+  - Testing Leadership Handoff Across Multiple Pods
+- level1: Pod Lifecycle
+  level2:
+  - Startup Sequence from Config Loading to Serving Readiness
+  - Startup Probes for Applications with Slow Initialization
+  - Readiness Probes and Endpoint Inclusion Timing
+  - Liveness Probes Without Restarting on External Dependency Outages
+  - Graceful Shutdown and Stopping New Request Acceptance
+  - preStop Hooks and terminationGracePeriodSeconds
+  - In-Flight Requests When a Pod Is Removed from a Service
+  - Releasing Resources and Leadership During Shutdown
+  - Rolling Updates and Compatibility Across Application Versions
+  - Effects of Eviction, Node Failures, and Scale-Down Events
+  - Verifying Application Behavior Across the Full Deployment Lifecycle
+- level1: Actuator and Health
+  level2:
+  - Kubernetes Metadata Exposed in the info Endpoint
+  - HealthIndicators for Kubernetes and Service Discovery
+  - Selecting Indicators for Application Health Groups
+  - Separating Liveness and Readiness with Spring Boot Actuator
+  - Relationship Between Application Health and API Server Reachability
+  - Management Ports and Routing to Actuator Endpoints
+  - Limiting Publicly Exposed Health Details
+  - Securing Refresh and Lifecycle-Changing Endpoints
+  - Distinguishing In-App Health Signals from Pod Status
+  - Testing Probes During API Server or Dependency Outages
+- level1: Observability
+  level2:
+  - Logging Application Name, Namespace, Pod, and Release Version
+  - Adding Kubernetes Resource Context to Log MDC
+  - Monitoring Kubernetes API Access Errors and Watch Lifecycles
+  - Measuring Config Loading Time and Change-Detection Latency
+  - Observing Discovered Service, Endpoint, and Instance Counts
+  - Recording Refresh Successes, Failures, and Active Config Versions
+  - Tracking Leadership Transitions
+  - HTTP Client Metrics and API Server Call Overhead
+  - Avoiding High-Cardinality Labels and Secret Leakage
+  - Correlating Application Logs, Kubernetes Events, and Distributed Traces
+- level1: Application Packaging
+  level2:
+  - Building Executable JARs and Container Images
+  - Choosing Buildpacks vs. Dockerfiles
+  - Running Containers as Non-Root Users
+  - Decoupling Config from Images and Never Baking In Secrets
+  - Configuring JVM Memory and CPU Within Container Limits
+  - Management Endpoints, Application Ports, and Probe Ports
+  - Startup Time and Application Warm-Up Costs
+  - Verifying Images Run with Selected Configuration Sources
+  - AOT and Native Image Support Conditions by Library Stack
+- level1: Deployment Manifests
+  level2:
+  - Minimal Deployment for a Spring Cloud Kubernetes Application
+  - Services and Selectors Matching Target Pods
+  - Declaring ConfigMaps, Secrets, Volumes, and VolumeMounts
+  - Attaching ServiceAccounts and RBAC Resources
+  - Labels, Annotations, and Pod Metadata via Downward API
+  - Resource Requests, Limits, and Application Concurrency Bounds
+  - Probes, Update Strategies, and Termination Grace Periods
+  - Using Kustomize or Helm to Manage Environment Differences
+  - Deploying Discovery Server and Configuration Watcher When Needed
+  - NetworkPolicies for the API Server, Apps, and Management Endpoints
+  - Validating Manifests and Inspecting Applied Resources
+  - Keeping Deployment Config Traceable to Source Versions
+- level1: Local Development
+  level2:
+  - Choosing kind, minikube, or Equivalent Local Kubernetes Clusters
+  - Loading Local Container Images into Test Clusters
+  - Running Out-of-Cluster with a Dedicated Kubeconfig
+  - Running In-Cluster with a ServiceAccount
+  - Port-Forwarding and Accessing Endpoints for Verification
+  - Kubernetes-Free Local Development Profiles
+  - Creating Test ConfigMaps and Secrets for Local Runs
+  - Inspecting Logs, Events, and Rollout Status
+  - Reproducing Environments from Manifests Without Manual Tweaks
+- level1: Automated Testing
+  level2:
+  - Separating Unit Tests, Integration Tests, and In-Cluster Tests
+  - Testing Configuration Binding and Validation
+  - Mocking the Kubernetes API Appropriately for Your Client Type
+  - Testing DiscoveryClient with Multiple Services and Endpoints
+  - Testing Port Selection, Namespace Scoping, and Filtering
+  - Testing ConfigMap and Secret Precedence Order
+  - Testing Required, Optional, and Fail-Fast Config Loading
+  - Testing Resource Updates, Refreshes, and Recreated Beans
+  - Testing Missing Permissions, Expired Tokens, and Invalid Certificates
+  - Testing Leader Failover and Duplicate-Task Prevention
+  - Running Ephemeral Cluster Tests and Cleaning Up Resources
+  - Keeping Tests Stable Despite Kubernetes Sync Latency
+- level1: Performance and Resilience
+  level2:
+  - List and Watch Overhead as Pod Counts Grow
+  - Caching, Informers, and Usage Scope by Client Type
+  - Scoping Namespaces and Labels to Reduce Watched Resources
+  - API Rate Limits, HTTP 429 Responses, and Backoff
+  - Re-Establishing Watches After Disconnects or Expired Resource Versions
+  - Preventing Thundering Herds of Simultaneous Config Reloads
+  - Handling Cached Data During Temporary API Server Outages
+  - Memory Footprint of Watched Resource Lists and Metadata
+  - Setting Timeouts, Retry Limits, and Startup Budgets
+  - Load Testing Before Scaling Cluster Size
+- level1: Integration Security
+  level2:
+  - Auditing API Server Access Permissions per Component
+  - Disabling Automatic ServiceAccount Token Mounting When Unneeded
+  - Enforcing TLS Verification and Protecting Kubeconfig Files
+  - Principle of Least Privilege for Secrets
+  - Protecting Refresh Endpoints Against Unauthorized Requests
+  - NetworkPolicies and Restricting Cross-Namespace Traffic
+  - Pod Security Policies and Read-Only Root Filesystems
+  - External Secret Managers and Integration Boundaries
+  - Auditing Access and Modifications to Config Resources
+  - Reviewing Logs, info, and health Endpoints to Prevent Data Leaks
+  - Rotating Credentials Without Service Disruption
+- level1: Configuration Operations
+  level2:
+  - Managing ConfigMap and Secret Changes via GitOps Workflows
+  - Reconciling Declared State with Live Running State
+  - Tracking Active Config Versions Applied to Each Pod
+  - Releasing Config Changes Compatible with Running App Versions
+  - Choosing In-Place Updates vs. Immutable Versioned Config Resources
+  - Rolling Back Configuration When a Change Causes Errors
+  - Coordinating Application Rollouts with Secret Rotation
+  - Pruning Unused Resources, Labels, and Permissions
+  - Runbooks for API Server or Watcher Outages
+  - Criteria for Confirming Changes Are Active Across All Replicas
+- level1: Troubleshooting
+  level2:
+  - Application Cannot Connect to the Kubernetes API
+  - Diagnosing 401, 403, and 404 API Errors
+  - Expected Namespace or Resource Name Not Found
+  - DiscoveryClient Returning No Services or Instances
+  - Service Has No Endpoints Due to Selectors or Readiness
+  - Wrong Address, Port, or Protocol Selected
+  - ConfigMap Not Loaded or Overridden by Another Source
+  - Secret Not Read Due to Config, Volume Mount, or Permissions
+  - Config Updated in Cluster While Beans Retain Stale Values
+  - Configuration Watcher Failing to Locate Target Apps or Endpoints
+  - Leader Not Elected or Failover Taking Too Long
+  - Pods Crash-Looping Due to Probes or Invalid Configuration
+  - API Server Overloaded by Polling, Watches, or Retries
+  - Evidence-Collection Process and Minimal Reproduction Scenarios
+- level1: Compatibility and Upgrading
+  level2:
+  - Checking the Spring Boot, Spring Cloud, and Spring Cloud Kubernetes Matrix
+  - Verifying Compatibility with Target Kubernetes API Versions
+  - Migrating from Bootstrap to Config Data Where Appropriate
+  - Reviewing Legacy Reload Mechanisms vs. Configuration Watcher
+  - Evaluating Impacts When Switching Between Fabric8 and Kubernetes Java Client
+  - Comparing DiscoveryClient Behavior and Port Selection After Upgrades
+  - Reviewing Changes Around Endpoints and EndpointSlices
+  - Testing Config Precedence, RBAC Permissions, and Management Endpoints
+  - Reviewing Replaced or Deprecated Features in Target Releases
+  - Phased Upgrade Plans and Rollback Criteria
+- level1: Capstone Practice
+  level2:
+  - Deploying Two Multi-Pod Services in a Dedicated Namespace
+  - Comparing DNS Calls vs. DiscoveryClient and LoadBalancer
+  - Loading ConfigMaps, Secrets, and Profile-Specific Configuration
+  - Tracing Property Overrides Across Multiple Sources
+  - Updating Config via Refresh vs. Rolling Restart
+  - Deploying the Watcher and Verifying Updates Across All Replicas
+  - Testing Minimal RBAC and Observing Failures as Permissions Are Removed
+  - Running a Coordinated Task with Leader Election and Simulating Failover
+  - Simulating Endpoint Changes, API Server Outages, and Pod Terminations
+  - Assembling Manifests, Automated Tests, and Operational Runbooks
+- level1: Architecture Decisions
+  level2:
+  - When to Use Spring Cloud Kubernetes Inside Your Application
+  - When Kubernetes Services, DNS, and Mounted Volumes Are Enough
+  - Choosing Direct API Access vs. Discovery Server
+  - Choosing Startup-Only Config vs. Dynamic Reloading
+  - Choosing Leader Election vs. Other Task Coordination Mechanisms
+  - Trade-offs Between Platform Integration and Platform Coupling
+  - Splitting Responsibilities Between Application Code and Platform Ops
+  - Design, Security, and Operations Checklist
+  - Architecture Evaluation Exercise with Concrete Requirements and Constraints

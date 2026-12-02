@@ -1,0 +1,359 @@
+menu:
+- level1: gRPC Overview
+  level2:
+  - 'What is RPC: How Remote Calls Differ from Local Method Calls'
+  - 'What is gRPC: Roles of Contracts, Generated Code, Clients, and Servers'
+  - Anatomy of a gRPC Call from Application Code to Network and Target Service
+  - 'Core Terminology: service, method, message, stub, channel, and transport'
+  - 'Four RPC Types: Unary, Server Streaming, Client Streaming, and Bidirectional Streaming'
+  - Strengths, Costs, and Limitations of gRPC in System Integration
+  - Comparing gRPC with REST/JSON, GraphQL, and Messaging Mechanisms
+  - 'When to Choose gRPC: Internal Communication, Browsers, External Systems, and Service Boundaries'
+  - 'Hands-On Roadmap: From Simple RPC to Production-Ready Services'
+- level1: RPC Semantics
+  level2:
+  - 'Unreliable Networks: Latency, Connection Drops, and Partial Failures'
+  - Server Success When the Client Never Receives the Response
+  - Idempotency and the Impact of Executing a Request Multiple Times
+  - Distinguishing Transport Errors, Protocol Errors, and Business Errors
+  - Cross-Service Transaction Boundaries and Limits of Synchronous Calls
+  - Message Ordering Within a Stream and Across Independent RPCs
+  - Request Processing Commitments, Audit Trails, and Deduplication Requests
+  - Designing Long-Running Operations with Operation IDs, Status Polling, and Cancellation
+- level1: HTTP/2 and Protocol
+  level2:
+  - Role of HTTP/2 in gRPC Transport
+  - 'Connection, Stream, and Multiplexing: Multiple RPCs Over One Connection'
+  - Headers, DATA, and Trailers in an RPC Lifecycle
+  - Method Paths, Content-Type, and gRPC Status Codes
+  - gRPC Message Framing and Distinguishing gRPC Frames from HTTP/2 Frames
+  - Connection-Level and Stream-Level Flow Control
+  - 'Message Compression: Mechanisms, Trade-offs, and Size Limits'
+  - HTTP/2 over TLS, ALPN, and Cleartext Connections
+  - What gRPC Properties Proxies, Gateways, and Load Balancers Must Preserve
+  - Diagnosing HTTP/2 Errors, GOAWAY, and Closed Connections
+- level1: Protobuf Structure
+  level2:
+  - '.proto Files: syntax, package, import, and Contract Organization'
+  - Declaring message, field, Scalar Types, and Field Numbers
+  - Default Values and Field Presence in proto3
+  - optional and Distinguishing Unset Fields from Default Values
+  - 'repeated and map: Data Modeling, Ordering, and Usage'
+  - 'enum: Default Values, Numbers, and Handling Unknown Values'
+  - 'oneof: Representing Mutually Exclusive Choices'
+  - Nested Messages and Cross-File Type References
+  - bytes, string, and Choosing Binary Data Representations
+  - Declaring service and Signatures of the Four RPC Types
+- level1: Data Modeling
+  level2:
+  - Designing Dedicated Request/Response Messages and Decoupling Contracts from Storage Entities
+  - 'Well-Known Types: Empty, Timestamp, and Duration'
+  - Wrapper Types, optional, and Choosing How to Represent Absent Values
+  - Any and the Trade-off Between Extensibility and Type Safety
+  - Struct, Value, and Dynamically Structured Data
+  - FieldMask for Partial Updates and Field Selection
+  - Pagination, Filtering, Sorting, and List Query Design
+  - Representing Money, Decimals, Date/Time, and Time Zones
+  - Validation Rules and Field-Level Error Reporting
+  - 'ProtoJSON: Field Names, Enums, bytes, Large Integers, and JSON Conversion'
+- level1: Contract Evolution
+  level2:
+  - Compatibility at the Wire, Source Code, and ProtoJSON Levels
+  - Adding New Fields and Designing Clients Tolerant of Extended Payloads
+  - Safely Removing Fields with reserved Names and Field Numbers
+  - Renaming, Type Changes, Renumbering, and Breaking Changes
+  - Changing enum, oneof, and Collections in Active Contracts
+  - Unknown Fields and Behavior Across Intermediary Systems
+  - Adding or Modifying Services/Methods and API Versioning Strategies
+  - Rolling Deployments When Clients and Servers Use Different Contract Versions
+  - Distributing .proto Files, Building Contract Libraries, and Managing Dependencies
+  - Contract Diffing and Breaking-Change Detection in CI
+- level1: Java Code Generation
+  level2:
+  - 'Toolchain: protoc, gRPC Java Plugin, and Runtime Libraries'
+  - Configuring Gradle for Protobuf and gRPC Code Generation
+  - Laying Out src/main/proto, Generated Sources, and Build Tasks
+  - Options java_package, java_multiple_files, and java_outer_classname
+  - 'Generated Java Message Code: Immutable Objects, Builders, and Field Accessors'
+  - 'Generated Java Service Code: Base Classes, Descriptors, and Stub Types'
+  - 'Dependencies: grpc-api, grpc-stub, grpc-protobuf, and Transport'
+  - Aligning Plugin, Generated Code, and Library Versions via Dependency Management
+  - Full Runtime vs. Lite Runtime and Selection Criteria for Java Applications
+  - Reusing Contracts Across Modules and Reproducible Builds
+- level1: Java Server
+  level2:
+  - Implementing Services Using Contract-Generated Base Classes
+  - Registering Services, Binding Ports, and Starting the Server
+  - Implementing Unary RPCs with Request, Response, and StreamObserver
+  - onNext, onError, and onCompleted Lifecycle and Call Termination Rules
+  - Validating Input Data and Decoupling Business Logic from Transport
+  - Bridging Asynchronous Results into RPCs and Handling Errors on the Right Thread
+  - Managing Shared Resources and State Across Concurrent Calls
+  - Configuring Transport, Executors, and Server-Side Limits
+  - Bounded Server Shutdown and Draining In-Flight RPCs
+- level1: Java Client
+  level2:
+  - 'ManagedChannel: Connection Target, Configuration, and Lifecycle'
+  - Blocking Stub, Asynchronous Stub, and Future Stub
+  - Invoking Unary RPCs and Handling Results or Errors
+  - Reusing Channels/Stubs and Avoiding Per-Request Connections
+  - 'Per-Call Configuration: Deadline, Metadata, Credentials, and CallOptions'
+  - Integrating RPC Results into Synchronous or Asynchronous Flows
+  - Observing Connectivity State and Handling Unavailable Channels
+  - Name Resolver, Target URI, and Distinguishing Addresses from Service Identities
+  - Shutting Down Channels Properly and Awaiting Resource Release
+- level1: Server Streaming
+  level2:
+  - Single-Request, Multi-Response Model and Use Cases
+  - Implementing Server Streaming with StreamObserver
+  - Consuming Streams with Blocking and Asynchronous Stubs
+  - Managing Message Ordering and Stream Completion Timing
+  - Detecting Client Disconnects or Call Cancellation
+  - Limiting Buffering When Production Outpaces Consumption
+  - Errors After Partial Data Delivery and Recovery Contracts
+  - Designing Pagination, Checkpoints, and Resumable Streams
+- level1: Client Streaming
+  level2:
+  - Multi-Request, Single-Response Model and Use Cases
+  - Initiating RPCs, Sending Messages, and Completing the Request Stream
+  - Aggregating Data Server-Side and Returning the Final Response
+  - Per-Message Validation and Handling Invalid Messages
+  - Enforcing Message Count, Total Size, and Receive Time Limits
+  - Handling Server Errors Before the Client Finishes Sending
+  - Comparing Client Streaming with Batch Unary and File Uploads
+  - Designing Chunked Uploads with Integrity Checks and Resume Support
+- level1: Bidirectional Streaming
+  level2:
+  - Independent Directions and Lifecycle of Bidirectional Streaming
+  - Coordinating Read Streams, Write Streams, and Half-Close Operations
+  - Correlating Requests and Responses with Correlation IDs When Needed
+  - Ensuring Send Ordering and Avoiding Concurrent Writes to StreamObserver
+  - Managing Sessions, Resources, and State for Long-Lived Connections
+  - Handling Errors, Cancellation, and Completion When Sides Terminate Asynchronously
+  - Reconnecting, Restoring Sessions, and Preventing Duplicate Message Processing
+  - Designing Interactive Two-Way Event Exchange and Feedback Examples
+- level1: Flow Control
+  level2:
+  - 'Backpressure: Why HTTP/2 Alone Is Not Enough to Bound Application Load'
+  - ServerCallStreamObserver and ClientCallStreamObserver
+  - isReady, onReady, and Coordinating Non-Blocking Writes
+  - Manual Inbound Flow Control with request(n)
+  - Bounding Queues, Buffers, and In-Flight Message Counts
+  - Avoiding Deadlocks When Both Sides Wait to Read or Write
+  - Measuring Consumption Rate and Identifying Slow Consumers
+  - Testing Long-Lived Streams with Large Payloads and Bounded Resources
+- level1: Metadata and Context
+  level2:
+  - Metadata in Request Headers, Response Headers, and Trailers
+  - Text and Binary Metadata Keys with the -bin Suffix
+  - Propagating Correlation IDs, Request Info, and Business Context
+  - gRPC Java Context and Call-Scoped Data
+  - Propagating Context Across Executors and Asynchronous Tasks
+  - Deadline and Cancellation Propagation Through Context
+  - Size Limits, Sensitive Data, and Metadata Validation
+  - Distinguishing Wire Metadata from In-Process Context
+- level1: Interceptors
+  level2:
+  - ClientInterceptor and ServerInterceptor in the Call Processing Chain
+  - Interceptor Ordering and Impact on Request/Response Processing
+  - Safely Reading, Appending, and Forwarding Metadata
+  - Wrapping Listeners and Calls to Observe Messages and Terminal Outcomes
+  - Centralized Authentication and Attaching Identity to Context
+  - Structured Logging and Masking Sensitive Data
+  - Timing Calls, Tracing, and Collecting Per-Method Metrics
+  - Boundaries Between Interceptors, Business Logic, Flow Control, and Error Handling
+- level1: Status and Errors
+  level2:
+  - Status, StatusRuntimeException, and StatusException in Java
+  - gRPC Status Code Categories and Choosing by Error Semantics
+  - Distinguishing INVALID_ARGUMENT, FAILED_PRECONDITION, and OUT_OF_RANGE
+  - Distinguishing UNAUTHENTICATED, PERMISSION_DENIED, and NOT_FOUND
+  - Distinguishing UNAVAILABLE, RESOURCE_EXHAUSTED, ABORTED, and INTERNAL
+  - Mapping Business Exceptions to Consistent gRPC Errors
+  - 'Rich Error Model: google.rpc.Status, Details, and StatusProto'
+  - Field-Level Error Details, Retry Guidance, and Protecting Internal Details
+  - Mid-Stream Errors, Partial Results, and Trailer Metadata
+  - Designing Error Contracts for Code-Based Client Handling Instead of Message Parsing
+- level1: Deadlines and Cancellation
+  level2:
+  - Deadlines vs. Timeouts and Choosing RPC Time Budgets
+  - Setting Deadlines per Call and per Business Requirement
+  - Propagating Time Budgets Across Service Chains
+  - DEADLINE_EXCEEDED and Limits on Inferring Server-Side Outcomes
+  - Client-Side Cancellation and Detecting Cancellation on the Server
+  - Stopping Background Work, Releasing Resources, and Cooperative Cancellation
+  - Distinguishing CANCELLED, Deadline Expiration, and Transport Drops
+  - Testing Races Between Success Responses, Cancellation, and Expiration
+- level1: Retries and Deduplication
+  level2:
+  - 'Transparent Retries vs. Configurable Retries: Scope Differences'
+  - 'Retry Policy: Status Codes, Max Attempts, and Exponential Backoff'
+  - Deadline Budgets for the Overall Call and Individual Attempts
+  - RPC Commit Point, Retry Buffers, and Streaming Limitations
+  - Retry Throttling, Server Pushback, and Overload Protection
+  - 'Hedging: Speculative Backup Requests and Applicability Conditions'
+  - Designing Idempotency Keys and Storing Results Against Duplicate Execution
+  - Avoiding Cascading Retries Across Application, Library, and Proxy Layers
+  - Wait-for-Ready and How It Differs from Retries
+  - Failure Scenarios for Verifying Retries, Side Effects, and Ambiguous Outcomes
+- level1: Concurrency and Resources
+  level2:
+  - 'gRPC Java Threading Model: Event Loops, Executors, and Callbacks'
+  - Avoiding Blocking Work on I/O Threads
+  - Thread Safety of Services, Stubs, and StreamObserver
+  - Synchronizing Stream Writes and Coordinating Asynchronous Processing
+  - Limiting Concurrent RPCs and Controlling Inbound Load
+  - Integrating CompletableFuture with Cancellation and Error Handling
+  - 'Virtual Threads in Java 21: Integration Points and Limitations'
+  - Integrating Reactor or Reactive Adapters When Needed
+  - Propagating Context, MDC, and Trace Context Across Threads
+  - Detecting Thread, Channel, Buffer, and Post-RPC Task Leaks
+- level1: TLS and mTLS
+  level2:
+  - Trust Model and Goals of Securing gRPC Channels
+  - Configuring TLS for Java Servers and Clients
+  - Certificate Chains, Trust Stores, and Server Identity Verification
+  - Server Name, Authority, SNI, and Common Certificate Errors
+  - 'mTLS: Client Authentication with Certificates'
+  - Private Key Management, Issuance, and Certificate Rotation
+  - TLS Termination at Proxies and Securing Upstream Service Hops
+  - Separating Plaintext Test Configurations from Production Security Requirements
+- level1: Authentication and Authorization
+  level2:
+  - Distinguishing Channel Credentials from Call Credentials
+  - Passing Access Tokens via Metadata and CallCredentials
+  - Validating Tokens, Expiration, and Identity Mapping
+  - Authorization by Service, Method, Resource, and Tenant
+  - Propagating Identity Between Services Without Trusting Arbitrary Metadata
+  - Consistent Handling of UNAUTHENTICATED and PERMISSION_DENIED
+  - Protecting Refresh Tokens, PII, and Logged Data
+  - Size, Rate, Time, and Access Limits Against Abuse
+  - Securing Reflection, Health Services, and Diagnostic Endpoints
+- level1: Discovery and Load Balancing
+  level2:
+  - DNS, Name Resolution, and Service Endpoint Sets
+  - Service Config and Distributing Client Policies
+  - pick_first, round_robin, and Choosing a Load Balancing Policy
+  - Client-Side Load Balancing vs. Proxies and Load Balancers
+  - Long-Lived HTTP/2 Connections and Uneven Load Distribution
+  - xDS and the Role of the Control Plane
+  - Endpoint Changes, Reconnection, and Backoff
+  - Per-RPC Load Balancing vs. Distributing Long-Lived Streams
+  - Verifying Load Distribution, Failover, and Instance Loss Behavior
+- level1: Health and Connectivity
+  level2:
+  - Health Checking Protocol and Per-Service Serving Status
+  - Distinguishing Liveness, Readiness, and Actual Request Capacity
+  - Integrating Health Checking with Clients and Deployment Infrastructure
+  - HTTP/2 PING Keepalive and Bidirectional Parameters
+  - Distinguishing Keepalive, Health Checks, and Deadlines
+  - Idle Timeout, Max Connection Age, and Connection Cycling
+  - Handling GOAWAY and Draining During Instance Replacement
+  - Long-Lived Connections Through NAT, Firewalls, and Proxies
+- level1: Spring Boot Integration
+  level2:
+  - Organizing Contract Layers, gRPC Endpoints, and Business Services
+  - Managing Server, ManagedChannel, and Stubs as Spring Beans
+  - Manual Integration vs. Starters and Selection Criteria
+  - Externalized Environment Configuration for Addresses, Ports, and TLS
+  - Registering Interceptors and Credentials in Spring Applications
+  - Startup Lifecycle, Readiness, and Graceful Shutdown
+  - Co-Hosting gRPC with Servlet or Reactive Web Applications
+  - Database Transaction Boundaries Inside RPC Methods
+  - Integration Testing with Spring and Isolated Configurations
+  - Packaging Applications and Verifying Dependency Compatibility
+- level1: Developer Tooling
+  level2:
+  - 'Server Reflection: Purpose, Toggling, and Access Restrictions'
+  - 'grpcurl: Invoking Unary RPCs via Reflection or .proto Files'
+  - Testing Metadata, TLS, Deadlines, and Error Responses via CLI
+  - Testing Streaming RPCs and Observing Message Lifecycles
+  - Descriptor Sets and Calling Services Without Reflection
+  - Validating Contracts with Linters and Breaking-Change Detection
+  - Channelz and Diagnosing Channels, Subchannels, and Sockets
+  - Reproducing Failures with Sample Requests Without Exposing Sensitive Data
+- level1: Testing
+  level2:
+  - Test Matrix for Contracts, Business Logic, and Transport Behavior
+  - Unit Testing Business Logic Independently of gRPC
+  - In-Process Server and Channel for Java Service Testing
+  - Limitations of In-Process Tests and When Real Transport Is Needed
+  - Testing Unary, All Three Streaming Types, and Completion Ordering
+  - Testing Metadata, Interceptors, Authentication, and Authorization
+  - Testing Status Codes, Rich Error Details, and Mid-Stream Errors
+  - Testing Deadlines, Cancellation, Retries, and Idempotency
+  - Testing Slow Consumers, Flow Control, and Bounded Buffers
+  - Testing TLS/mTLS and Certificate Failures
+  - Cross-Version and Cross-Language Client/Server Compatibility Testing
+  - Integrating Contract and Regression Tests into CI
+- level1: Observability
+  level2:
+  - Logs, Metrics, and Traces in a Single gRPC Call
+  - OpenTelemetry Tracing and Context Propagation
+  - Measuring Throughput, Latency, Errors, and In-Flight RPCs
+  - Measuring Message Counts, Sizes, and Duration of Streaming RPCs
+  - Distinguishing Logical Calls from Retry and Hedging Attempts
+  - Bounding Label Cardinality and Protecting Telemetry Data
+  - Defining SLIs/SLOs and Alerts per RPC Method
+  - Correlating Status Codes with Logs, Traces, and Infrastructure Events
+  - Diagnosing Issues with Channel, Connection, and JVM Metrics
+- level1: Performance
+  level2:
+  - Establishing Baselines for Latency, Throughput, and Resource Usage
+  - Benchmarking with gRPC Load Tools and Designing Test Payloads
+  - Message Size, Serialization, and Allocation Overhead
+  - Choosing Compression Based on Payload Type, CPU, and Bandwidth
+  - Channel Reuse, Warm-Up, and Concurrent Stream Limits
+  - Tuning Executors, Event Loops, and Inbound/Outbound Limits
+  - Comparing Unary, Batch, and Streaming Across Workloads
+  - Impact of Network, TLS, Proxies, and Deployment Topology
+  - Analyzing p95/p99 Latency, GC, Queuing, and Saturation Points
+  - Load and Overload Testing to Establish Safe Operating Limits
+- level1: Deployment
+  level2:
+  - Containerizing gRPC Services and Environment-Specific Configuration
+  - Service Ports, HTTP/2, and TLS Through Ingress or Reverse Proxies
+  - Kubernetes Services, DNS, Probes, and Connection Distribution
+  - Service Mesh and Responsibility Boundaries with gRPC Clients
+  - 'Graceful Shutdown: Rejecting New Calls and Draining In-Flight RPCs'
+  - Rolling Updates with Compatible Contracts and Long-Lived Streams
+  - Resource Limits, Autoscaling, and RPC-Aware Load Signals
+  - Aligning Timeouts Across Clients, Proxies, Load Balancers, and Servers
+  - Incident Recovery, Rollbacks, and Post-Deployment Verification
+  - Managing Configurations, Certificates, and Secrets at Runtime
+- level1: Interoperability
+  level2:
+  - Polyglot Clients and Shared Protobuf Contracts
+  - 'gRPC-Web: Browser Architecture, Proxies, and Limitations to Verify'
+  - JSON Transcoding via Gateways and Mapping HTTP to RPC Methods
+  - Strategies for Exposing Both REST and gRPC Simultaneously
+  - Mapping Authentication, Metadata, and Errors Across Gateways
+  - Comparing gRPC Streaming with WebSocket, SSE, and Event Streaming
+  - Boundaries Between Synchronous RPC and Message Brokers in Integration Workflows
+  - Integrating Legacy Systems via Adapters Without Distorting Contracts
+  - Incremental Migration from REST or Legacy RPC to gRPC
+- level1: Troubleshooting
+  level2:
+  - 'UNAVAILABLE: DNS, Ports, TLS, Proxies, or Unreachable Services'
+  - 'UNIMPLEMENTED: Wrong Service/Method, Contract Drift, or Routing Errors'
+  - 'DEADLINE_EXCEEDED: Network Latency, Queuing, or Business Logic Delays'
+  - 'RESOURCE_EXHAUSTED: Quotas, Message Size Limits, or Resource Exhaustion'
+  - 'Hung Streams: Missing Completion, Flow Control Stalls, or Executor Starvation'
+  - TLS, ALPN, and HTTP/2 Failures Behind Proxies
+  - Dropped Connections, Rejected Keepalive Pings, and GOAWAY Frames
+  - Duplicate Side Effects from Retries or Ambiguous RPC Outcomes
+  - Channel, Thread, and Memory Leaks Under Sustained Load
+  - Triage Workflow from Symptoms to Evidence and Remediation
+- level1: Integration Practice
+  level2:
+  - Building a Java Unary Service from Contract to Client
+  - Building Server Streaming with Flow Control and Call Cancellation
+  - Building Resource-Bounded Uploads with Client Streaming
+  - Building Bidirectional Streaming Sessions with Lifecycle Management
+  - Adding Structured Errors, Metadata, Interceptors, and Authorization
+  - Experimenting with Deadlines, Retries, and Deduplication
+  - Deploying Two Contract Versions and Verifying Compatibility
+  - Running Multiple Instances with Health Checking and Load Balancing
+  - Adding TLS/mTLS, Metrics, Tracing, and Integration Tests
+  - Simulating Overload, Connection Drops, and Rolling Updates
+  - Evaluating the Solution for Correctness, Reliability, and Operability

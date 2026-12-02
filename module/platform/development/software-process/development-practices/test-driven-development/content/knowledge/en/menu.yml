@@ -1,0 +1,276 @@
+menu:
+  - level1: Overview
+    level2:
+      - What Test-Driven Development (TDD) is and which problems it solves
+      - Why writing tests first drives design and provides early feedback
+      - The Red-Green-Refactor cycle and the role of a test list
+      - Distinguishing TDD, test-first, and test-last development
+      - Relationship between TDD, automated testing, and regression prevention
+      - Comparing TDD, BDD, and ATDD by purpose and scope
+      - TDD in agile development and evolutionary design
+      - Benefits, costs, applicability criteria, and learning roadmap
+  - level1: Testing Foundations
+    level2:
+      - Observable behavior and the unit of behavior under test
+      - Distinguishing unit, integration, contract, and end-to-end tests
+      - How when a test is written differs from the test level
+      - System under test, inputs, and expected outcomes
+      - Test oracles and the limits of example-based verification
+      - Properties of fast, isolated, repeatable, and self-validating tests
+      - How a test case catches broken behavior changes
+      - Distinguishing production bugs, test defects, and environment failures
+  - level1: Tooling Setup
+    level2:
+      - Setting up a Java project with a compatible JDK and test libraries
+      - Organizing production and test code in Maven or Gradle
+      - Running tests via IDE, CLI, and continuous test runners
+      - Writing your first test case with JUnit Jupiter
+      - Managing test setup and teardown via lifecycle hooks
+      - Choosing JUnit assertions or libraries like AssertJ as needed
+      - Using parameterized tests to express multiple examples of one rule
+      - Reading failure reports and tightening feedback loop time
+  - level1: Behavior Analysis
+    level2:
+      - Translating requirements into observable, verifiable behaviors
+      - Clarifying preconditions, actions, and postconditions
+      - Selecting concrete examples to uncover ambiguous rules
+      - Classifying happy paths, boundary cases, and invalid inputs
+      - Identifying invariants and state transitions
+      - Clarifying behavior when dependencies fail or data is missing
+      - Designing API usage from the caller's perspective
+      - Recording open questions instead of guessing unstated requirements
+  - level1: The Test List
+    level2:
+      - Drafting behavior variations before starting the TDD loop
+      - Distinguishing a test list from writing every test up front
+      - Picking a minimal starter case to shape the API design
+      - Ordering cases to progressively eliminate wrong assumptions
+      - Decomposing large behaviors into independently testable steps
+      - Adding items to the list as rules or risks emerge mid-cycle
+      - Tracking covered behaviors versus remaining gaps
+      - Defining session completion and selecting the next behavior
+  - level1: The Red Phase
+    level2:
+      - Writing exactly one failing test for missing behavior
+      - Naming tests after conditions and expected outcomes
+      - Writing the API call and assertion before the implementation
+      - Distinguishing intentional compile failures from assertion failures
+      - Verifying the test fails for the right missing behavior
+      - Handling tests that unexpectedly pass on the first run
+      - Keeping assertions faithful instead of relaxing expectations
+      - Narrowing test scope when the next implementation step is unclear
+  - level1: The Green Phase
+    level2:
+      - Writing the minimal implementation to pass the new and existing tests
+      - Returning hardcoded values temporarily when appropriate for small steps
+      - Distinguishing TDD's Fake It technique from fake test doubles
+      - Using triangulation across examples to generalize logic
+      - Choosing obvious implementation when the solution is clear
+      - Avoiding speculative behavior or premature abstractions
+      - Running related tests and resolving regressions immediately
+      - Capturing follow-up ideas on the list instead of expanding Green scope
+  - level1: Refactoring Phase
+    level2:
+      - Separating internal structural changes from behavior changes
+      - Assessing refactoring opportunities while tests remain green
+      - Identifying duplication, unclear names, and mixed responsibilities
+      - Renaming, extracting methods, and moving responsibilities in small steps
+      - Refactoring both production code and test code
+      - Timing generalizations from existing concrete examples
+      - Keeping the test suite green after every small refactoring step
+      - Fixing brittle tests coupled to internal implementation structure
+      - Knowing when code is clean enough for the next behavior
+  - level1: Test-Driven Design
+    level2:
+      - How writing tests first clarifies API ergonomics
+      - Listening to test pain to uncover design smells
+      - Separating responsibilities and increasing component cohesion
+      - Reducing coupling by injecting collaborators explicitly
+      - Separating pure calculations from side-effecting operations
+      - Choosing state and data representations that enforce invariants
+      - Balancing evolutionary design with necessary upfront architecture
+      - Keeping APIs domain-focused instead of exposing internals for tests
+      - Role and limits of TDD in achieving clean software design
+  - level1: Test Structure
+    level2:
+      - Structuring tests using Arrange-Act-Assert (AAA)
+      - Expressing scenarios with Given-When-Then where appropriate
+      - Testing one clear behavior even with multiple related assertions
+      - Isolating independent scenarios for clear failure diagnosis
+      - Naming and grouping tests by behavior rather than internal methods
+      - Limiting shared setup fixtures across test cases
+      - Keeping test helpers concise with key conditions visible in each test
+      - Keeping tests readable and maintainable as usage examples
+  - level1: Assertions
+    level2:
+      - Selecting observable outcomes aligned with test intent
+      - Verifying return values, state, and side effects at public boundaries
+      - Asserting exceptions by contract type and meaningful error details
+      - Asserting collections with order-sensitive versus order-insensitive checks
+      - Comparing floats, monetary values, and domain rounding rules
+      - Computing expected outputs independently of production algorithms
+      - Crafting failure messages that pinpoint root causes
+      - Spotting weak assertions, overly broad checks, and tautological tests
+  - level1: Test Data
+    level2:
+      - Choosing minimal test data that highlights the rule under test
+      - Applying equivalence partitioning and boundary values to test lists
+      - Modeling empty, missing, duplicate, and invalid cases per contract
+      - Using domain-meaningful example data
+      - Building test data builders without hiding critical preconditions
+      - Parameterizing examples while keeping each case self-explanatory
+      - Avoiding shared mutable fixtures and test-order dependencies
+      - Managing sample files and sensitive data in realistic tests
+  - level1: Test Doubles
+    level2:
+      - What test doubles are and when to use them
+      - Distinguishing dummies, stubs, fakes, spies, and mocks
+      - Using stubs to control collaborator return values and errors
+      - Using fakes to simulate collaborators with lightweight working logic
+      - Using spies or mocks to verify contract-relevant interactions
+      - Preferring real collaborators when fast, simple, and deterministic
+      - Choosing handwritten test doubles versus Mockito
+      - Avoiding mismatched test-double terminology across mocking libraries
+      - Verifying fidelity between test doubles and real implementations
+  - level1: TDD Styles
+    level2:
+      - Distinguishing state verification from behavior interaction verification
+      - Classicist versus mockist schools of TDD
+      - Testing units in isolation versus alongside real collaborators
+      - Inside-out TDD for domain logic and core models
+      - Outside-in TDD driven by user-facing behavior
+      - Outer acceptance-test loops combined with inner TDD cycles
+      - Selecting a TDD style by complexity, dependencies, and feedback needs
+      - Avoiding dogmatic adherence to a single TDD school everywhere
+  - level1: Architectural Boundaries
+    level2:
+      - Identifying boundaries across domain, application, and infrastructure layers
+      - Driving port and adapter design from caller needs
+      - Testing domain rules without booting full infrastructure
+      - Keeping database, network, and UI I/O cleanly behind boundaries
+      - Using shared contract tests across implementations of a port
+      - Verifying component wiring outside isolated unit tests
+      - Avoiding speculative interfaces or extra indirection solely for testing
+  - level1: Business Logic
+    level2:
+      - Driving calculations and pricing rules step by step via examples
+      - Applying TDD to value objects and domain invariants
+      - Deriving validation rules and error messages from business contracts
+      - Testing state transitions and forbidden operations per state
+      - Analyzing overlapping rules and priority precedence
+      - Developing parsers and data transformers from small examples
+      - Specifying idempotent behavior and properly scoped side effects
+      - Adding regression coverage when business rules evolve or change
+  - level1: Determinism
+    level2:
+      - Identifying time, randomness, and environment state as non-determinism sources
+      - Injecting Java Clock to control instants and elapsed time
+      - Seeding random generators and logging reproduction seeds on failures
+      - Isolating time zones, locales, and environment settings
+      - Managing per-test temporary files, directories, and resources
+      - Eliminating shared mutable global state across tests
+      - Separating time-dependent domain logic from real wall-clock waiting
+      - Detecting and reproducing flaky non-deterministic tests
+  - level1: Data Persistence
+    level2:
+      - Test-driving use cases against repository ports and in-memory fakes
+      - Defining save, find, update, and delete contracts from domain behavior
+      - Verifying persistence adapters against a real isolated database
+      - Using Testcontainers for reproducible database integration tests
+      - Testing database constraints, schemas, and entity mappings
+      - Testing transactions, rollbacks, and consistency guarantees
+      - Recognizing behavioral gaps between in-memory doubles and production databases
+      - Cleaning test state and separating fast unit loops from integration runs
+  - level1: External Integration
+    level2:
+      - Test-driving HTTP clients and adapters from communication contracts
+      - Using mock HTTP servers to simulate status codes and transport failures
+      - Verifying outbound requests, response parsing, and error mapping
+      - Distinguishing application behavior from underlying HTTP client mechanics
+      - Testing timeouts, retries, and idempotent retry behavior
+      - Using contract checks to prevent drift between stubs and real services
+      - Test-driving message publishers by payload and destination
+      - Selecting minimal end-to-end flows to confirm full-system wiring
+  - level1: Asynchronous Code
+    level2:
+      - Decoupling core behavior under test from async scheduling mechanics
+      - Controlling executors, schedulers, or test clocks where possible
+      - Awaiting conditions with bounded timeouts instead of fixed sleeps
+      - Testing completion, failure, and cancellation of asynchronous tasks
+      - Driving behavior when responses arrive late or out of order
+      - Testing retry policies, backoff delays, and attempt limits
+      - Writing tests for shared state and resource contention
+      - Limits of example-based tests for catching arbitrary thread interleavings
+  - level1: Legacy Code
+    level2:
+      - Challenges when applying TDD to untested legacy codebases
+      - Choosing small change points and identifying behavior to preserve
+      - Writing characterization tests to lock down current behavior
+      - Distinguishing observed existing behavior from intended specification
+      - Introducing dependency seams safely with minimal edits
+      - Using approval snapshots for complex output and reviewing changes carefully
+      - Fixing bugs with a failing reproduction test before changing code
+      - Extracting testable domain logic incrementally from coupled code
+      - Keeping changes incremental instead of full rewrites solely for testability
+  - level1: Evaluating Test Suites
+    level2:
+      - Assessing defect-detection power rather than counting test cases
+      - Distinguishing line coverage, branch coverage, and requirement coverage
+      - Why high code coverage does not guarantee strong assertions
+      - Mutation testing and interpreting surviving mutants
+      - Using PIT selectively to audit Java test suite strength
+      - Distinguishing equivalent mutants from real test coverage gaps
+      - Measuring suite speed, stability, and maintenance cost
+      - Auditing redundant tests, obsolete cases, and causes of test fragility
+  - level1: Complementary Techniques
+    level2:
+      - Combining example-based tests with property-based testing
+      - Turning domain invariants into testable properties
+      - Generating inputs, shrinking counterexamples, and saving regression seeds
+      - Applying metamorphic testing when exact test oracles are unavailable
+      - Running technical spikes to explore unfamiliar libraries or solutions
+      - Returning to TDD cleanly instead of shipping throwaway spike code
+      - Pairing TDD with exploratory, performance, and security testing by risk
+  - level1: Project Organization
+    level2:
+      - Organizing test suites by component, behavior, and architectural boundary
+      - Separating fast in-memory tests from infrastructure-dependent suites
+      - Running tests continuously during local development and CI pipelines
+      - Ordering pipeline checks for fast developer feedback
+      - Isolating state and resources before enabling parallel test execution
+      - Quarantining and fixing flaky tests responsibly
+      - Keeping the main branch green with trustworthy test results
+      - Versioning evolving specs alongside production code and executable examples
+  - level1: Team Collaboration
+    level2:
+      - Practicing TDD in pairs with ping-pong test and implementation turns
+      - Reviewing test code as an integral part of design reviews
+      - Agreeing on lightweight conventions for naming, data, and test layout
+      - Refining requirements with domain experts through concrete examples
+      - Recording Red-Green-Refactor sessions to reflect on step sizing
+      - Introducing TDD to teams via scoped pilots and pair coaching
+      - Evaluating TDD impact by feedback speed, defect rate, and changeability
+      - Avoiding raw coverage percentages or test counts as TDD adoption metrics
+  - level1: Pitfalls and Limits
+    level2:
+      - Writing all tests or all production code upfront instead of iterating
+      - Skipping Red confirmation without knowing whether the test can fail
+      - Duplicating production logic inside test expected-value calculations
+      - Overusing mocks and asserting non-contractual internal calls
+      - Testing private methods directly instead of public behavioral boundaries
+      - Introducing premature abstractions or over-refactoring beyond current needs
+      - Running slow infrastructure tests inside every inner TDD cycle
+      - Confusing passing tests with complete requirements or defect-free software
+      - Limits of TDD for UX evaluation, emergent properties, and fuzzy specs
+      - Weighing cost and choosing proportional verification per change
+  - level1: Practice Exercises
+    level2:
+      - First TDD cycle on a simple calculation or conversion rule
+      - Test-driving a pricing engine with boundaries, precedence, and rounding
+      - Test-driving value objects and state machines with incremental examples
+      - Test-driving a use case with repository and notification ports
+      - Reproducing a defect, fixing it with TDD, and keeping a regression test
+      - Adding a safety net to legacy code and refactoring incrementally
+      - Adding an integration test to verify a real persistence or HTTP adapter
+      - Applying property-based and mutation checks to uncover test gaps
+      - Reviewing design decisions, test ordering, and takeaways from the full session

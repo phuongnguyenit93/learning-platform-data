@@ -1,0 +1,381 @@
+menu:
+- level1: GitHub Overview
+  level2:
+  - What Is GitHub and How It Solves Software Collaboration
+  - Git vs. GitHub, Local Repositories, and Remote Repositories
+  - Relationships Between Accounts, Organizations, Repos, Branches, Commits, and PRs
+  - Collaboration Flow from Work Proposal to Merged Change
+  - Public, Private, and Internal Repositories Within Supported Plans
+  - GitHub's Role Across Source Management, CI/CD, and Releases
+  - Boundary Between GitHub Features and Deep Git, Branching Strategy, or CI/CD
+  - GitHub Learning Path and Safe Practice Guidelines
+- level1: Accounts and Profiles
+  level2:
+  - Creating an Account, Verifying Email, and Choosing a Username
+  - Setting Up a Personal Profile, Bio, and Public Contact Info
+  - Linking Commit Emails to Your Account and Protecting Email Privacy
+  - Reading Profiles, Activity History, and Contribution Graphs
+  - Customizing Display Preferences, Keyboard Shortcuts, and Accessibility
+  - Managing Active Sessions, Devices, and Account Recovery Methods
+  - Personal Accounts vs. Organization Accounts vs. Enterprise Managed Users
+  - Understanding Plan Scope, Quotas, and Costs Before Enabling Features
+- level1: Authentication and Identity
+  level2:
+  - Web Login vs. Git Authentication vs. API Authentication
+  - Enabling 2FA, Storing Recovery Codes, and Using Passkeys
+  - Choosing HTTPS vs. SSH for Repository Connections
+  - Generating, Registering, and Testing SSH Keys
+  - Managing Multiple Accounts, SSH Keys, and Identity Configs on One Machine
+  - Fine-Grained vs. Classic Personal Access Tokens
+  - Scoping Token Permissions, Expiration, Repositories, and Approval
+  - Storing Credentials with Credential Managers and Revoking Unused Tokens
+  - 'Signing Commits and Tags: Verified vs. Signed-off-by and Co-authored-by'
+  - Troubleshooting Auth Errors, Access Denials, and Organization SSO
+- level1: Creating and Organizing Repositories
+  level2:
+  - 'Creating a Repository: Owner, Name, Description, and Visibility'
+  - Initializing README, .gitignore, and a License
+  - Pushing an Existing Project to GitHub Without Losing Git History
+  - Using Repository Templates vs. Forking or Cloning
+  - Configuring About Info, Topics, Website Links, and Social Previews
+  - Organizing Source Directories, Docs, and Collaboration Files
+  - Distinguishing Open-Source, Internal, and Practice Repositories
+  - Designing Entry-Point Docs So Newcomers Can Understand and Run the Project
+- level1: Exploring Repositories
+  level2:
+  - Navigating the Code Tab, Directory Tree, and File Views
+  - Inspecting Commit History, Diffs, and Linked Commits
+  - Using Blame to Trace Change Context and Contributors
+  - Switching Branches, Tags, and Versions While Reading Code
+  - Creating Permalinks to Commits, Files, Lines, and Code Snippets
+  - Reading Activity Views, Contributor Lists, and Repository Insights
+  - Distinguishing Star, Watch, and Fork and What Each Action Means
+  - Downloading Source Archives vs. Cloning Full Git History
+- level1: Working with Git
+  level2:
+  - Cloning a GitHub Repository and Inspecting Remote origin
+  - Connecting an Existing Local Repository to a GitHub Remote
+  - Making Local Changes, Committing, and Pushing Feature Branches
+  - Fetching, Pulling, and Reviewing Upstream Changes Before Syncing
+  - Setting Branch Upstreams and Reading Ahead/Behind Status
+  - Auth Errors vs. Permission Errors vs. Rejected History Pushes
+  - Resolving Non-Fast-Forward Errors Without Overwriting Teammates' Work
+  - Controlled Force Pushes and Risks to Collaborators
+  - Practicing the Edit, Push, and GitHub Verification Loop
+- level1: Branches and Comparisons
+  level2:
+  - Understanding Default Branches, Working Branches, and Commit Refs
+  - Creating, Renaming, and Deleting Branches on GitHub
+  - Selecting Base and Head to Compare Two Branches or Releases
+  - 'Reading the Compare View: Commits and Changed Files'
+  - Impact of the Default Branch on Clones, Issues, and Pull Requests
+  - Keeping Working Branches Updated with the Target Branch
+  - Establishing Branch Naming Conventions Linked to Work Items
+  - GitHub Branch Operations vs. Designing a Branching Strategy
+- level1: Forks and Contributing
+  level2:
+  - Relationship Between Upstream Repo, Fork, and Local Clone
+  - Creating a Fork and Identifying the Right Owner and Target Branch
+  - Configuring origin and upstream Remotes and Syncing a Fork
+  - Opening a Pull Request from a Fork and Verifying the Base Branch
+  - Allowing Maintainers to Edit Your Fork's PR Branch
+  - Shared-Branch Collaboration vs. Fork-Based Collaboration
+  - Access Limits and Risks of Running Code from Untrusted Forks
+  - Handling Changes After a Contribution Is Merged or Closed
+- level1: GitHub Issues
+  level2:
+  - Using Issues to Track Bugs, Feature Requests, and Tasks
+  - Writing Issues with Context, Reproduction Steps, and Acceptance Criteria
+  - Creating and Editing Issues vs. Reopening vs. Opening New Ones
+  - Assigning Owners, Applying Labels, and Linking Related Work
+  - Triaging Duplicate, Incomplete, or Out-of-Scope Issues
+  - Using Task Lists and Sub-Issues to Track Work Breakdown
+  - Representing Issue Dependencies with Supported Features or Links
+  - Linking Issues to Pull Requests with Closing Keywords
+  - Closing, Reopening, Locking Threads, and Preserving Decision History
+  - Handling Private Issues or Sensitive Reports Through Proper Channels
+- level1: Labels and Milestones
+  level2:
+  - Designing Label Taxonomies by Work Type, Priority, and Status
+  - Keeping Label Names, Colors, and Descriptions Consistent
+  - Labels vs. Assignees, Milestones, and Project Fields
+  - Creating Milestones, Defining Scope, and Setting Target Dates
+  - Tracking Milestone Progress Across Issues and Pull Requests
+  - Running Regular Issue Triage and Prioritization
+  - Using Search Filters to Find Unlabeled or Unassigned Work
+  - Adjusting Milestone Scope and Recording Reasons for Deferrals
+- level1: GitHub Projects
+  level2:
+  - Understanding Projects as an Organization Layer Over Issues and PRs
+  - Creating Projects with Table, Board, and Roadmap Layouts
+  - Adding Issues, Pull Requests, and Draft Items to Projects
+  - Designing Status, Priority, Date, and Iteration Fields
+  - Creating Views with Filters, Grouping, Sorting, and Visible Fields
+  - Project-Level Metadata vs. Repository-Level Issue Data
+  - Configuring Built-In Workflows for Auto-Adding, Status Updates, and Archiving
+  - Managing Permissions on Personal vs. Organization Projects
+  - Tracking Progress with Insights Charts, Iterations, and Team Views
+  - Tracking Multi-Repository Work While Preserving Source Traceability
+- level1: Discussions and Community
+  level2:
+  - Discussions vs. Issues vs. Pull Requests by Communication Purpose
+  - Enabling Discussions and Organizing Community Categories
+  - Writing Contextual Q&A Posts and Marking Accepted Answers
+  - Using Announcements, Ideas, and Open Discussions for Feedback
+  - Converting Between Discussions and Issues When Work Needs Tracking
+  - Setting a Code of Conduct and Community Moderation Guidelines
+  - Handling Spam, Locking Conversations, and Reporting Abuse
+  - Building Contributor Guides and Supporting First-Time Contributors
+- level1: Creating Pull Requests
+  level2:
+  - Pull Requests as Change Proposals vs. Git Branches
+  - Preparing Small, Focused, and Reviewable Changes
+  - Choosing Base and Head and Inspecting Diffs Before Opening a PR
+  - Writing Clear Titles, Descriptions, Test Evidence, and Review Notes
+  - Linking Issues, Milestones, Projects, and Stakeholders
+  - Using Draft Pull Requests for Early Feedback
+  - Requesting Reviews, Assigning Owners, and Applying PR Labels
+  - Updating Commits, Base Branches, and Descriptions During Review
+  - Reading the PR Timeline, Check Statuses, and Mergeability Boxes
+  - Closing, Reopening, and Handling Abandoned Pull Requests
+- level1: Code Review
+  level2:
+  - General Comments vs. Line Comments vs. Review Sessions
+  - Reading Diffs, Choosing View Modes, and Filtering Files
+  - Marking Files as Viewed and Reviewing Changes Since Last Review
+  - Writing Constructive Feedback with Clear Issue, Rationale, and Fix
+  - Submitting Reviews with Comment, Approve, or Request Changes
+  - Proposing Code Suggestions and Committing Them to the Branch
+  - Responding to Feedback, Resolving Threads, and Re-Requesting Review
+  - Evaluating Correctness, Tests, Security, and Maintainability
+  - Coordinating Multiple Reviewers and Author vs. Approver Roles
+  - Resolving Technical Disagreements and Recording Decisions in the PR
+- level1: Merging and Conflicts
+  level2:
+  - Merge Commit vs. Squash Merge vs. Rebase Merge on GitHub
+  - Choosing Merge Strategies Based on History Needs and Team Policy
+  - Checking Reviews, Status Checks, and Branch State Before Merging
+  - Understanding Conflicts Between Source and Target Branches
+  - Resolving Simple Conflicts in the Web Editor and Its Limits
+  - Resolving Conflicts Locally, Pushing, and Re-Running Checks
+  - Using Auto-Merge When Repository Rules Permit
+  - Understanding Merge Queues and Validating Queued Changes
+  - Deleting Merged Branches vs. Rewriting Merged History
+  - Reverting a Pull Request and Assessing Rollback Impact
+- level1: Code Protection Rules
+  level2:
+  - Risks of Allowing Direct Pushes to Critical Branches
+  - Branch Protection Rules vs. Rulesets
+  - Targeting Branches, Tags, and Repository Groups
+  - Requiring Pull Requests, Approval Counts, and Code Owner Reviews
+  - Dismissing Stale Approvals on New Commits and Requiring Resolved Threads
+  - Requiring Status Checks and Verifying Trusted Check Sources
+  - Enforcing Signed Commits, Linear History, and Force-Push Restrictions
+  - Configuring Bypass Lists, Exceptions, and Accountability for Overrides
+  - Checking Overlapping Rules, Plan Availability, and Effective Enforcement
+  - Practicing Proving That Non-Compliant Changes Are Blocked
+- level1: Organizations and Permissions
+  level2:
+  - Understanding the Organization, Member, Team, and Repository Model
+  - 'Creating an Organization: Owners, Members, and Outside Collaborators'
+  - Designing Teams Around Working Groups and Responsibilities
+  - Repository Permissions vs. Organization-Level Permissions
+  - Selecting Access Roles Using the Principle of Least Privilege
+  - Granting Access via Teams Instead of Hard-to-Audit Individual Grants
+  - Managing Invitations, Outside Collaborators, and Timely Offboarding
+  - Configuring Base Permissions, Repo Creation Rules, and Org Policies
+  - Overview of SAML SSO, Provisioning, and Enterprise Accounts
+  - Auditing Access When Members Switch Teams or Leave the Organization
+- level1: Ownership and Conventions
+  level2:
+  - Writing CONTRIBUTING.md to Document Contribution Workflows
+  - Configuring CODEOWNERS and Understanding Path-Matching Syntax
+  - Automatic Review Requests vs. Required Code Owner Approvals
+  - Creating Pull Request Templates Prompting for Test Evidence
+  - Creating Issue Templates and Issue Forms with Structured Fields
+  - Using Organization-Wide Default Community Health Files (.github)
+  - Setting Up SECURITY.md and Vulnerability Disclosure Instructions
+  - Maintaining CODE_OF_CONDUCT.md, SUPPORT.md, and Maintainer Info
+  - Aligning on Commit Conventions, Branch Names, and Merge Readiness
+- level1: Documentation and Markdown
+  level2:
+  - Writing a README Tailored to Users and Contributors
+  - Using GitHub Flavored Markdown for Headings, Lists, Tables, and Tasks
+  - Formatting Code Blocks, Blockquotes, Alerts, and Collapsible Sections
+  - Creating Relative Links, Heading Anchors, and Version Permalinks
+  - Embedding Images, Mermaid Diagrams, and Supported Attachments
+  - Mentioning Users, Issues, Pull Requests, and Commits in Discussions
+  - Choosing Between README, a docs/ Folder, Wiki, and Docs Sites
+  - Organizing a Wiki, Edit Permissions, and Revision History
+  - Managing LICENSE Files and Distinguishing Licensing from Repo Visibility
+  - Updating Documentation in the Same Pull Request as Behavior Changes
+- level1: GitHub Pages
+  level2:
+  - Understanding GitHub Pages and Static Site Hosting Scope
+  - User/Organization Sites vs. Project Sites
+  - Choosing Branch Publishing vs. GitHub Actions Workflows
+  - Preparing Site Content and Verifying Asset Paths
+  - Configuring Custom Domains, DNS, and HTTPS per Current Guidelines
+  - Inspecting Publishing Runs, Deployment Logs, and Live Output
+  - Troubleshooting Broken Paths, Static Assets, and Stale Builds
+  - Recognizing Data Prohibited on Public Pages and Service Limits
+- level1: Development Environments
+  level2:
+  - Editing Files in the Web UI and Creating Commits or Pull Requests
+  - Using the github.dev Web Editor and Understanding Its No-Runtime Limits
+  - Using GitHub Desktop for Cloning, Branching, Committing, and PRs
+  - Understanding GitHub Codespaces and Remote Environment Lifecycles
+  - Configuring Dev Containers to Standardize Tooling and Dependencies
+  - Managing Secrets, Port Forwarding, and Access in Codespaces
+  - Stopping, Resuming, Deleting Codespaces, and Controlling Usage
+  - Evaluating Permissions and Data Policies When Using AI Assistants
+- level1: Search and Notifications
+  level2:
+  - Searching Repositories, Issues, Pull Requests, and Users with Qualifiers
+  - Searching Code by Keywords, Paths, and Repository Scope
+  - Finding Changes via Commit History, Blame, and Cross-References
+  - Tracking Assigned Issues and Pull Requests Awaiting Your Review
+  - Watch vs. Subscribe vs. Unsubscribe vs. Ignore
+  - Configuring Notification Channels and Per-Repository Subscriptions
+  - 'Triaging the Notification Inbox: Done, Saved, and Follow-Ups'
+  - Using Mentions, Team Mentions, and Saved Replies Effectively
+  - Reducing Notification Noise Without Missing Critical Work
+- level1: Automated Checks
+  level2:
+  - Role of GitHub Actions in Validating Repository Changes
+  - Identifying Workflows, Events, Jobs, Steps, and Runners in Run Logs
+  - Mapping push, pull_request, and workflow_dispatch to Execution Goals
+  - Reading Workflow Statuses, Logs, and Artifacts During PR Review
+  - Workflow Outcomes vs. Required Status Checks for Merging
+  - Setting Least-Privilege GITHUB_TOKEN Permissions and Secret Scope
+  - Recognizing Risks from External Fork PRs and Privileged Triggers
+  - Requiring Environment Approvals and Protecting Deployments
+  - GitHub Collaboration Config vs. Deep CI/CD Pipeline Design
+- level1: Releases and Packages
+  level2:
+  - Git Tags vs. GitHub Releases vs. Auto-Generated Source Archives
+  - Creating Releases from Tags and Verifying Source Commits
+  - Writing Release Notes, Changelogs, and Linking Related Work
+  - Draft Releases vs. Pre-Releases vs. Latest Releases
+  - Attaching Release Assets and Verifying Download Contents
+  - Setting Up Release Approvals and Publisher Permissions
+  - Understanding GitHub Packages and Repository Permission Inheritance
+  - Packages vs. Container Images vs. Workflow Artifacts vs. Release Assets
+  - Handling Post-Release Hotfixes, User Notices, and Traceability
+  - GitHub Release Mechanics vs. Deep Versioning and Registry Strategy
+- level1: Repository Security
+  level2:
+  - Classifying Repository Assets and Attack Surfaces
+  - Designing Least-Privilege Access for Users, Apps, and Automation
+  - Managing Secrets and Variables Across Repo, Org, and Environment Scopes
+  - Preventing Passwords, Tokens, Keys, and Sensitive Data in Git
+  - Using Secret Scanning and Push Protection Where Supported
+  - 'Responding to Exposed Secrets: Revoke, Rotate, Audit, and Clean History'
+  - Reviewing Code Scanning Alerts and Assigning Remediation Owners
+  - Understanding CodeQL, Static Analysis Alerts, and Tool Limitations
+  - Triaging Alerts, Handling False Positives, and Documenting Dismissals
+  - Checking Security Feature Availability by Visibility, Plan, and Org Policy
+- level1: Supply Chain Security
+  level2:
+  - Understanding the Dependency Graph and Repository Dependency Data
+  - Reading Dependabot Alerts and Assessing Project Impact
+  - Dependabot Security Updates vs. Version Updates
+  - Configuring Dependency Updates, Schedules, and Grouped PRs
+  - Reviewing Dependency Changes in Pull Requests Before Merging
+  - Vetting Source, Permissions, and Versions of Third-Party Actions/Apps
+  - SBOM Exports and Artifact Provenance Attestations Within Supported Scope
+  - Creating Security Advisories and Coordinating Responsible Disclosure
+  - Using Private Vulnerability Reporting Instead of Public Issues
+  - Tracking Fixes, Verifying Patches, and Updating Advisories
+- level1: GitHub CLI
+  level2:
+  - Installing GitHub CLI and Verifying the Local Setup
+  - Authenticating with gh auth, Switching Accounts/Hosts, and Credentials
+  - Managing Repositories with gh repo
+  - Creating, Searching, and Managing Issues with gh issue
+  - Creating, Checking Out, Reviewing, and Merging PRs with gh pr
+  - Inspecting Checks, Workflow Runs, and Logs via CLI Commands
+  - Managing Releases and Downloading Assets with gh release
+  - Making Authenticated API Requests with gh api
+  - Formatting Output, Writing Repeatable Scripts, and Handling Exit Codes
+  - Identifying Mutating Operations and Checking Permissions Before Automating
+- level1: APIs and Integrations
+  level2:
+  - REST API vs. GraphQL API vs. GitHub CLI vs. Web UI
+  - Choosing the Right Authentication Method for Integration Apps
+  - Understanding Repository, Issue, and PR Resources and API Scopes
+  - Handling Pagination, Filtering, API Errors, and Rate Limits
+  - Using Conditional Requests, Controlled Retries, and Idempotency
+  - Understanding Webhooks, Events, Actions, and Payloads
+  - Verifying Webhook Signatures and Securing Receiver Endpoints
+  - Inspecting Deliveries, Redelivering Webhooks, and Out-of-Order Events
+  - GitHub Apps vs. OAuth Apps vs. Personal Tokens vs. Deploy Keys
+  - Managing App Installations, Permission Scopes, and Credential Lifecycles
+  - Evaluating Marketplace Apps and Revoking Unused Integrations
+- level1: Large Files and Data
+  level2:
+  - Identifying Content Suitable vs. Unsuitable for Git Repositories
+  - Understanding Git LFS, Pointer Files, and Large-File Workflows
+  - Tracking File Patterns with Git LFS and Verifying Teammate Downloads
+  - Understanding Storage Quotas, Bandwidth, and Billing for Large Files
+  - Git LFS vs. Release Assets vs. Artifact Registries
+  - Evaluating Submodules and Links to Dependent Repositories
+  - Avoiding Committing Generated Files, Build Outputs, and Secrets
+  - Diagnosing Bloated Repositories and Coordinating History Cleanup
+- level1: Repository Lifecycle Management
+  level2:
+  - Auditing Repository Settings and Admin Access Before Changes
+  - Renaming a Repository and Updating Remotes, Links, and Integrations
+  - Transferring Repositories Between Accounts and Organizations
+  - Changing Visibility and Assessing Impact on Access and Data
+  - Archiving and Unarchiving vs. Deleting Repositories
+  - Controlled Repository Deletion and Current Recovery Conditions
+  - Backing Up Git, Git LFS, and Collaboration Metadata Outside Git
+  - Planning Repository Migrations and Verifying Post-Migration Data
+  - Cleaning Stale Branches, Unused Access, and Obsolete Integrations
+  - Periodic Inventory of Repositories, Owners, and Maintenance Status
+- level1: Organization Governance
+  level2:
+  - Establishing Policies for Repository Ownership, Access, and Contributions
+  - Setting Up Onboarding, Role Transition, and Offboarding Processes
+  - Auditing Apps, Tokens, Deploy Keys, and External Access
+  - Reading Personal Security Logs and Org Audit Logs Within Scope
+  - Auditing Policy Changes and Tracing Critical Admin Actions
+  - Managing Organization Policies for Actions, Codespaces, and Extensions
+  - Monitoring Usage, Budgets, and Billing Alerts by Service
+  - GitHub.com vs. GitHub Enterprise Cloud vs. GitHub Enterprise Server
+  - Platform Admin Responsibilities vs. Project Maintainer Responsibilities
+  - Maintaining Incident Guides and Support Contacts for Teams
+- level1: Open-Source Collaboration
+  level2:
+  - Evaluating Project Goals, License, and Maintenance Health Before Contributing
+  - Finding Good Issues and Discussing Large Changes with Maintainers First
+  - Reading CONTRIBUTING, CODE_OF_CONDUCT, and Contributor Sign-Off Rules
+  - Preparing Scoped Open-Source PRs with Reproducible Tests
+  - Responding Respectfully to Reviews and Iterating by Agreement
+  - Welcoming New Contributors and Triaging Community Requests
+  - Navigating Low-Bandwidth Maintainers and Response Expectations
+  - Recognizing Contributors, Maintaining Changelogs, and Communicating Breaking Changes
+- level1: Troubleshooting
+  level2:
+  - Diagnosing 'Repository Not Found' and Revoked Access Errors
+  - Fixing SSH Denials, Repeated HTTPS Prompts, and Expired Tokens
+  - Explaining Commits Missing Account Attribution or Profile Contributions
+  - Diagnosing PRs Showing No Diff or Swapped Base and Head Branches
+  - Finding Why a PR Is Blocked by Reviews, Checks, or Rulesets
+  - Handling Missing, Pending, or Stale-Commit Status Checks
+  - Troubleshooting Missing Notifications and Misconfigured Watch Settings
+  - Handling Webhook Failures, Rate-Limited APIs, and Revoked App Access
+  - Gathering Evidence, Checking GitHub Status, and Engaging Support
+- level1: Capstone Practice
+  level2:
+  - Initialize a Repo with README, License, Contributing Guide, and Issue Templates
+  - Complete a Full Workflow from Issue to Branch, PR, Review, and Merge
+  - Simulate Concurrent Edits to One File and Resolve Conflicts with Verification
+  - Configure CODEOWNERS and Protection Rules and Prove Non-Compliant Pushes Fail
+  - Organize a Multi-Repo Project and Track Milestone Progress
+  - Contribute via Fork and Sync Upstream Changes from the Source Repo
+  - Respond to a Leaked Test Token with Safe Revocation and Recovery
+  - Publish a Release with Notes, Assets, and Change Traceability Links
+  - Build a Small Webhook Integration and Test Idempotent Event Handling
+  - Audit Permissions, Docs, Backups, and Hand Over a Repo to New Maintainers

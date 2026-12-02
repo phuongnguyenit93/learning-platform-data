@@ -1,322 +1,322 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Ngoại lệ là gì và vấn đề cần giải quyết
-  - Phân biệt lỗi biên dịch, thất bại khi chạy và kết quả nghiệp vụ
-  - Vì sao dùng ngoại lệ thay cho mã lỗi hoặc giá trị đặc biệt
-  - 'Các thành phần: nơi phát sinh, nơi gọi và nơi xử lý'
-  - Quan hệ giữa ngoại lệ, hợp đồng phương thức và trạng thái chương trình
-  - 'Một ví dụ xuyên suốt: đọc và xử lý dữ liệu đầu vào'
-  - Kiến thức tiên quyết và trình tự học đề xuất
-  - Phạm vi Java Core và cách đối chiếu phiên bản JDK
-- level1: Phân cấp ngoại lệ
+  - What exceptions are and which problems they solve
+  - Distinguishing compile-time errors, runtime failures, and business outcomes
+  - Why exceptions are used instead of error codes or sentinel values
+  - 'Core roles: throw site, call site, and handler site'
+  - Relationship among exceptions, method contracts, and program state
+  - 'Running example: reading and validating input data'
+  - Prerequisites and recommended learning sequence
+  - Java Core scope and how to check JDK version differences
+- level1: Exception Hierarchy
   level2:
-  - Throwable là gốc của hệ phân cấp
-  - Exception và RuntimeException
-  - Error và VirtualMachineError
-  - 'Checked exception: quy tắc bắt hoặc khai báo'
-  - 'Unchecked exception: RuntimeException, Error và các lớp con'
-  - Phân biệt quy tắc checked với khả năng phục hồi thực tế
-  - Quan hệ kiểu cha, kiểu con và lựa chọn catch
-  - Vì sao catch Exception không bắt mọi Throwable
-- level1: Luồng thực thi
+  - Throwable as the root of the exception hierarchy
+  - Exception and RuntimeException
+  - Error and VirtualMachineError
+  - 'Checked exceptions: the catch-or-specify requirement'
+  - 'Unchecked exceptions: RuntimeException, Error, and their subclasses'
+  - Distinguishing compile-time checked rules from actual recoverability
+  - Supertype-subtype relationships and catch clause selection
+  - Why catching Exception does not catch every Throwable
+- level1: Execution Flow
   level2:
-  - Hoàn tất bình thường và hoàn tất đột ngột
-  - Ngoại lệ phát sinh từ mã Java, API hoặc JVM
-  - Dừng phần biểu thức hoặc câu lệnh chưa hoàn tất
-  - Lan truyền ngoại lệ dọc theo ngăn xếp lời gọi
-  - Tìm khối catch phù hợp gần nhất
-  - Vị trí tiếp tục thực thi sau khi xử lý
-  - Ngoại lệ chưa được bắt và việc kết thúc luồng hiện tại
-  - Giới hạn giữa ngoại lệ đồng bộ và ngoại lệ bất đồng bộ của JVM
-  - Giải phóng monitor khi rời synchronized do ngoại lệ
-- level1: Lệnh throw
+  - Normal completion vs. abrupt completion
+  - Exceptions thrown by Java code, standard APIs, or the JVM
+  - Aborting incomplete expressions and statements
+  - Propagating exceptions up the call stack
+  - Locating the nearest matching catch block
+  - Resumption point after an exception is handled
+  - Uncaught exceptions and thread termination
+  - Boundary between synchronous exceptions and JVM asynchronous errors
+  - Releasing monitors when exiting synchronized blocks due to exceptions
+- level1: The throw Statement
   level2:
-  - Cú pháp throw và yêu cầu kiểu Throwable
-  - Tạo đối tượng ngoại lệ bằng constructor
-  - Phân biệt tạo ngoại lệ với ném ngoại lệ
-  - Ném ngoại lệ có thông điệp và ngữ cảnh phù hợp
-  - throw null và NullPointerException
-  - Ném lại cùng đối tượng ngoại lệ bằng throw e
-  - Đường thực thi không thể tới sau throw
-  - Throw trong nhánh switch và luồng điều khiển có trả về giá trị
-- level1: Mệnh đề throws
+  - throw syntax and the Throwable type requirement
+  - Constructing exception instances with constructors
+  - Distinguishing creating an exception from throwing it
+  - Throwing exceptions with clear messages and context
+  - throw null and NullPointerException
+  - Rethrowing the same exception instance with throw e
+  - Unreachable code after a throw statement
+  - Using throw inside switch branches and value-returning control flows
+- level1: The throws Clause
   level2:
-  - Cú pháp throws trên phương thức và constructor
-  - Khai báo một hoặc nhiều kiểu ngoại lệ
-  - Quan hệ giữa kiểu được khai báo và lớp con thực sự bị ném
-  - Phân biệt throw với throws
-  - Lan truyền checked exception qua nhiều tầng lời gọi
-  - Khi nào nên catch và khi nào nên tiếp tục throws
-  - Khai báo unchecked exception và vai trò tài liệu hóa
-  - Vì sao throws không có nghĩa phương thức luôn phát sinh lỗi
-  - Hợp đồng ngoại lệ của main và giới hạn khi đẩy lỗi lên trên cùng
-- level1: Try và catch
+  - throws syntax on methods and constructors
+  - Declaring one or multiple exception types
+  - Relationship between declared types and concrete thrown subclasses
+  - Distinguishing throw from throws
+  - Propagating checked exceptions across multiple call layers
+  - When to catch locally vs. continue declaring throws
+  - Declaring unchecked exceptions and their documentation role
+  - Why throws does not mean a method always fails
+  - main method exception contracts and limits of propagating to the top
+- level1: Try and Catch
   level2:
-  - Cú pháp try-catch và phạm vi được bảo vệ
-  - Bắt ngoại lệ theo kiểu đối tượng thực tế
-  - Nhiều khối catch và thứ tự từ cụ thể đến tổng quát
-  - Khối catch đầu tiên phù hợp được thực thi
-  - Phạm vi của biến trong try và tham số catch
-  - Biến cục bộ và yêu cầu được gán giá trị chắc chắn
-  - Ngoại lệ phát sinh ngay trong khối catch
-  - Try-catch lồng nhau và ranh giới xử lý
-  - Catch không thể tới do khối catch trước đã bao phủ
-  - Quy tắc bắt checked exception mà khối try không thể ném
-- level1: Multi-catch và rethrow
+  - try-catch syntax and guarded code blocks
+  - Matching exceptions by runtime object type
+  - Multiple catch blocks ordered from specific to general
+  - First-match execution of catch blocks
+  - Variable scope inside try blocks and catch parameters
+  - Definite assignment rules for local variables across try-catch
+  - Exceptions thrown inside a catch block itself
+  - Nested try-catch blocks and handling boundaries
+  - Unreachable catch blocks shadowed by an earlier catch clause
+  - Compiler rules against catching checked exceptions a try block cannot throw
+- level1: Multi-Catch and Rethrow
   level2:
-  - Multi-catch từ Java 7 và cú pháp dấu |
-  - Khi nào nhiều loại ngoại lệ có thể dùng chung một cách xử lý
-  - Không đặt kiểu cha và kiểu con trong cùng multi-catch
-  - Tham số multi-catch ngầm định final
-  - Giới hạn thành viên được truy cập qua tham số multi-catch
-  - Precise rethrow và suy ra tập checked exception hẹp hơn
-  - Ảnh hưởng của final, effectively final và việc gán lại tham số catch
-  - So sánh multi-catch với catch kiểu cha quá rộng
-- level1: Khối finally
+  - Java 7 multi-catch syntax using the | operator
+  - When multiple exception types can share one handling block
+  - Rule against listing supertype and subtype together in multi-catch
+  - Implicit finality of multi-catch parameters
+  - Member access limits on a multi-catch exception parameter
+  - Precise rethrow and narrowing inferred checked exception types
+  - Effects of final, effectively final, and reassigning catch parameters
+  - Comparing multi-catch against catching an overly broad supertype
+- level1: The finally Block
   level2:
-  - Cú pháp try-finally và try-catch-finally
-  - Finally khi try hoàn tất bình thường hoặc có ngoại lệ
-  - Finally khi return, break hoặc continue
-  - Giá trị trả về được tính trước khi thực thi finally
-  - Thay đổi đối tượng trả về khác thay đổi biến cục bộ như thế nào
-  - Return hoặc throw trong finally che mất kết quả trước đó
-  - Ngoại lệ cleanup che mất ngoại lệ ban đầu
-  - Giới hạn thực thi finally khi JVM dừng, tiến trình bị kết thúc hoặc mã không thoát
-  - Phân biệt finally, final và finalize
-- level1: Try-with-resources
+  - try-finally and try-catch-finally syntax
+  - finally execution after normal completion or thrown exceptions
+  - finally execution on return, break, or continue
+  - Why return values are evaluated before finally runs
+  - Mutating a returned object vs. reassigning a local variable in finally
+  - How return or throw inside finally masks prior results or exceptions
+  - How cleanup exceptions in finally suppress the original exception
+  - 'Cases where finally does not run: JVM exit, process kill, or infinite loops'
+  - Distinguishing finally, final, and finalize
+- level1: Try-with-Resources
   level2:
-  - Mục đích và cú pháp try-with-resources từ Java 7
-  - AutoCloseable và Closeable
-  - Resource được khai báo trong try và phạm vi sử dụng
-  - Dùng resource có sẵn là final hoặc effectively final từ Java 9
-  - Thứ tự tạo tài nguyên từ trái sang phải
-  - Thứ tự đóng tài nguyên ngược với thứ tự tạo
-  - Xử lý khi việc tạo một tài nguyên thất bại
-  - Tài nguyên null và lời gọi close tự động
-  - Ngoại lệ từ thân try, close và nguyên tắc chọn ngoại lệ chính
-  - Try-with-resources kết hợp catch và finally
-  - Tài nguyên được đóng khi return hoặc thoát đột ngột
-  - Quyền sở hữu tài nguyên và trường hợp không nên tự động đóng
-- level1: Đối tượng Throwable
+  - Purpose and syntax of try-with-resources since Java 7
+  - AutoCloseable and Closeable interfaces
+  - Resources declared in try headers and their lexical scope
+  - Using existing final or effectively final variables since Java 9
+  - Resource initialization order from left to right
+  - Resource closing order in reverse of initialization
+  - Handling failures during resource construction
+  - Null resources and automatic close invocation rules
+  - Primary vs. suppressed exceptions when both try body and close fail
+  - Combining try-with-resources with catch and finally blocks
+  - Automatic closing on return or abrupt exit
+  - Resource ownership and when a resource should not be auto-closed
+- level1: The Throwable Class
   level2:
-  - Các constructor với message, cause và cấu hình nâng cao
-  - getMessage, getLocalizedMessage và toString
-  - Stack trace được ghi nhận tại thời điểm nào
-  - printStackTrace và cách biểu diễn đầy đủ một ngoại lệ
-  - getStackTrace và cấu trúc StackTraceElement
-  - fillInStackTrace và tác động khi cập nhật dấu vết
-  - setStackTrace và giới hạn khi tự thay đổi thông tin chẩn đoán
-  - getCause, initCause và điều kiện khởi tạo nguyên nhân
-  - addSuppressed và getSuppressed
-  - Cấu hình enableSuppression và writableStackTrace
-- level1: Nguyên nhân và lỗi phụ
+  - Constructors accepting message, cause, and advanced flags
+  - getMessage, getLocalizedMessage, and toString
+  - When the stack trace is captured
+  - printStackTrace and full exception rendering
+  - getStackTrace and StackTraceElement structure
+  - fillInStackTrace and updating stack trace frames
+  - setStackTrace and limits on mutating diagnostic traces
+  - getCause, initCause, and one-time cause initialization rules
+  - addSuppressed and getSuppressed
+  - Configuring enableSuppression and writableStackTrace
+- level1: Causes and Suppressed Exceptions
   level2:
-  - Exception chaining và ý nghĩa của quan hệ cause
-  - Giữ nguyên nguyên nhân khi bọc ngoại lệ
-  - Phân biệt ngoại lệ ngoài cùng với nguyên nhân sâu nhất
-  - Suppressed exception và quan hệ với try-with-resources
-  - Phân biệt cause với suppressed exception
-  - Nhiều lần close thất bại và thứ tự lỗi phụ
-  - Giới hạn với self-cause, self-suppression và giá trị null
-  - Đọc cây ngoại lệ thay vì chỉ đọc dòng thông điệp cuối
-  - Giữ cả lỗi chính và lỗi cleanup khi quản lý tài nguyên thủ công
-- level1: Ngoại lệ tùy chỉnh
+  - Exception chaining and the semantics of cause relationships
+  - Preserving the underlying cause when wrapping exceptions
+  - Distinguishing the outermost exception from the root cause
+  - Suppressed exceptions and their relationship with try-with-resources
+  - Distinguishing cause chains from suppressed exceptions
+  - Multiple close failures and ordering of suppressed exceptions
+  - Guards against self-cause, self-suppression, and null entries
+  - Inspecting the full exception tree instead of only the final message
+  - Preserving both primary and cleanup errors during manual resource handling
+- level1: Custom Exceptions
   level2:
-  - Khi nào cần định nghĩa loại ngoại lệ riêng
-  - Chọn extends Exception hay extends RuntimeException
-  - Đặt tên theo tình huống thất bại và mức trừu tượng
-  - Constructor hỗ trợ message và cause
-  - Thuộc tính ngữ cảnh có kiểu và tránh dữ liệu dư thừa
-  - Thiết kế hệ phân cấp theo cách bên gọi cần xử lý
-  - Giữ thông tin lỗi độc lập với câu chữ của message
-  - 'Giới hạn generic: lớp con Throwable không được có tham số kiểu'
-  - Serialization và serialVersionUID khi hợp đồng có yêu cầu
-  - Tránh kế thừa trực tiếp Throwable hoặc Error khi không phù hợp
-- level1: Kế thừa và hợp đồng
+  - When defining a custom exception class is warranted
+  - Choosing extends Exception vs. extends RuntimeException
+  - Naming exceptions after failure conditions and abstraction level
+  - Providing constructors that accept message and cause
+  - Typed context fields while avoiding redundant data
+  - Designing exception hierarchies around how callers handle failures
+  - Keeping structured error data independent of message wording
+  - 'Generic restriction: Throwable subclasses cannot have type parameters'
+  - Serialization and serialVersionUID when contracts require it
+  - Avoiding extending Throwable or Error directly without strong reason
+- level1: Inheritance and Contracts
   level2:
-  - Checked exception trong phương thức ghi đè
-  - Không mở rộng tập checked exception được phép ném
-  - Thu hẹp hoặc bỏ khai báo checked exception
-  - Unchecked exception khi ghi đè
-  - Một phương thức thực thi nhiều interface có throws khác nhau
-  - Overload, kiểu khai báo của tham chiếu và tập ngoại lệ cần xử lý
-  - Checked exception của constructor lớp cha
-  - Checked exception trong instance initializer và các constructor
-  - Static initializer, checked exception và lỗi khởi tạo lớp
-- level1: Lambda và generic
+  - Checked exceptions in overridden methods
+  - Prohibition against widening declared checked exceptions on override
+  - Narrowing or omitting checked exceptions on override
+  - Unchecked exceptions in overridden methods
+  - Implementing multiple interfaces with differing throws clauses
+  - Overloads, reference types, and which exceptions callers must handle
+  - Checked exceptions in superclass constructors
+  - Checked exceptions in instance initializers and constructors
+  - Static initializers, checked exceptions, and class initialization failures
+- level1: Lambdas and Generics
   level2:
-  - Checked exception trong lambda theo hợp đồng của kiểu hàm
-  - Method reference và tính tương thích của throws
-  - Runnable, Callable và khác biệt về khai báo ngoại lệ
-  - Vì sao Function, Consumer và Supplier thông thường gây vướng với checked exception
-  - Bắt tại lambda, chuyển đổi ngoại lệ hoặc chọn interface riêng
-  - Phương thức generic có tham số kiểu mở rộng Throwable
-  - Giới hạn của catch đối với type parameter
-  - Suy luận kiểu với throws và rủi ro của sneaky throw
-  - Giữ hợp đồng rõ ràng khi kết hợp Stream và thao tác có thể thất bại
-- level1: Ngoại lệ runtime
+  - Checked exceptions in lambdas under functional interface contracts
+  - Method references and throws clause compatibility
+  - Runnable vs. Callable and exception declaration differences
+  - Why standard Function, Consumer, and Supplier clash with checked exceptions
+  - Handling inside lambdas, wrapping exceptions, or custom functional interfaces
+  - Generic methods with type parameters extending Throwable
+  - Compiler restriction against catching generic type parameters
+  - Type inference with throws and risks of sneaky throws
+  - Keeping error contracts clear when combining Streams and fallible operations
+- level1: Runtime Exceptions
   level2:
-  - 'NullPointerException: dereference, unboxing và đầu vào null'
-  - IllegalArgumentException và IllegalStateException
-  - IndexOutOfBoundsException và ArrayIndexOutOfBoundsException
-  - NumberFormatException và chuyển đổi dữ liệu đầu vào
-  - ArithmeticException với phép toán số nguyên và các phép toán exact
-  - Phân biệt chia số thực cho 0 với chia số nguyên cho 0
-  - ClassCastException và ArrayStoreException
+  - 'NullPointerException: dereferencing, unboxing, and null inputs'
+  - IllegalArgumentException and IllegalStateException
+  - IndexOutOfBoundsException and ArrayIndexOutOfBoundsException
+  - NumberFormatException and parsing numeric input
+  - ArithmeticException for integer arithmetic and exact math methods
+  - Floating-point division by zero vs. integer division by zero
+  - ClassCastException and ArrayStoreException
   - NegativeArraySizeException
-  - NoSuchElementException và truy cập khi không có phần tử
-  - UnsupportedOperationException và thao tác tùy chọn
-  - ConcurrentModificationException và giới hạn của cơ chế fail-fast
-  - Objects.requireNonNull và kiểm tra điều kiện trước khi xử lý
-- level1: Ngoại lệ API
+  - NoSuchElementException when accessing empty iterators or Optionals
+  - UnsupportedOperationException and optional collection operations
+  - ConcurrentModificationException and limits of fail-fast iteration
+  - Objects.requireNonNull and precondition checks
+- level1: Standard API Exceptions
   level2:
-  - IOException, FileNotFoundException và lỗi đọc ghi
-  - NoSuchFileException, AccessDeniedException và các lỗi NIO
-  - EOFException và xử lý dữ liệu kết thúc sớm
-  - SocketException, SocketTimeoutException và lỗi mạng
-  - 'SQLException: cause, SQLState và chuỗi nextException'
-  - ParseException, DateTimeParseException và ngữ cảnh phân tích dữ liệu
-  - ReflectiveOperationException và các lỗi tra cứu bằng reflection
-  - InvocationTargetException và ngoại lệ thật của phương thức được gọi
-  - ClassNotFoundException khác NoClassDefFoundError
-  - UndeclaredThrowableException khi dùng dynamic proxy
-  - UncheckedIOException khi API không khai báo checked IOException
-- level1: Error và khởi tạo
+  - IOException, FileNotFoundException, and stream I/O errors
+  - NoSuchFileException, AccessDeniedException, and NIO.2 errors
+  - EOFException and handling premature end-of-stream conditions
+  - SocketException, SocketTimeoutException, and network errors
+  - 'SQLException: cause, SQLState, and getNextException chains'
+  - ParseException, DateTimeParseException, and parsing context
+  - ReflectiveOperationException and reflection lookup failures
+  - InvocationTargetException and unwrapping the target method's exception
+  - ClassNotFoundException vs. NoClassDefFoundError
+  - UndeclaredThrowableException in dynamic proxies
+  - UncheckedIOException when APIs cannot declare checked IOException
+- level1: Errors and Class Initialization
   level2:
-  - Khi nào Error được phát sinh và phạm vi xử lý phù hợp
-  - AssertionError và câu lệnh assert
-  - Không dùng assert thay kiểm tra đầu vào công khai
-  - OutOfMemoryError và giới hạn phục hồi trong cùng tiến trình
-  - StackOverflowError và đệ quy không kiểm soát
-  - LinkageError và các vấn đề tương thích mã đã biên dịch
-  - ExceptionInInitializerError khi khởi tạo static thất bại
-  - NoClassDefFoundError trong lần sử dụng sau một lần khởi tạo thất bại
-  - Vì sao bắt Throwable hoặc Error cần một ranh giới và mục đích rõ ràng
-- level1: Thiết kế API
+  - When JVM Errors occur and appropriate handling boundaries
+  - AssertionError and the assert statement
+  - Why assert must never replace public argument validation
+  - OutOfMemoryError and recovery limits inside the same JVM process
+  - StackOverflowError and unbounded recursion
+  - LinkageError and binary compatibility problems
+  - ExceptionInInitializerError when static initialization fails
+  - NoClassDefFoundError on subsequent uses after failed initialization
+  - Why catching Throwable or Error requires a strict, explicit boundary
+- level1: API Design
   level2:
-  - Định nghĩa trạng thái hợp lệ trước và sau khi phương thức thất bại
-  - Chọn checked hay unchecked theo hợp đồng và khả năng xử lý
-  - Dùng loại ngoại lệ cụ thể thay vì throws Exception
-  - Phân biệt lỗi tham số, lỗi trạng thái và lỗi từ phụ thuộc
-  - Chuyển đổi ngoại lệ tại ranh giới trừu tượng
-  - Giữ cause khi chuyển lỗi kỹ thuật thành lỗi có ý nghĩa với bên gọi
-  - Tài liệu hóa bằng @throws và điều kiện phát sinh
-  - Chọn ngoại lệ, Optional hay kiểu kết quả có cấu trúc
-  - Không để chi tiết thư viện phụ thuộc trở thành hợp đồng công khai ngoài ý muốn
-  - Tác động tương thích khi thay đổi hợp đồng ngoại lệ
-- level1: Bảo toàn trạng thái
+  - Defining valid object state before and after a method fails
+  - Choosing checked vs. unchecked exceptions by contract and recoverability
+  - Using specific exception types instead of broad throws Exception
+  - Distinguishing invalid arguments, illegal state, and dependency errors
+  - Translating exceptions at abstraction boundaries
+  - Preserving cause when translating technical errors for callers
+  - Documenting exceptions with @throws and exact trigger conditions
+  - Choosing among exceptions, Optional, and structured result types
+  - Preventing third-party library exceptions from leaking into public contracts
+  - Backward-compatibility impact of changing exception signatures
+- level1: Preserving State on Failure
   level2:
-  - Tính nguyên tử khi thất bại và nguy cơ thay đổi dở dang
-  - Kiểm tra điều kiện trước khi thay đổi trạng thái
-  - Tính toán trên dữ liệu tạm rồi mới công bố kết quả
-  - Khôi phục trạng thái và giới hạn của rollback
-  - Ngoại lệ không tự hoàn tác file, dữ liệu hay tác động bên ngoài
-  - Đóng tài nguyên và hủy đăng ký theo quyền sở hữu
-  - Lock.lock kết hợp unlock trong finally
-  - Phân biệt giải phóng khóa synchronized với bảo đảm bất biến dữ liệu
-  - Xử lý lỗi cleanup mà vẫn giữ thông tin lỗi ban đầu
-- level1: Ngoại lệ và luồng
+  - Failure atomicity and avoiding half-mutated object state
+  - Validating preconditions before mutating state
+  - Computing on temporary copies before publishing results
+  - Manual state rollback and its inherent limitations
+  - Why exceptions do not automatically roll back files, DBs, or external side effects
+  - Closing owned resources and unregistering listeners on failure
+  - Pairing Lock.lock with unlock inside finally
+  - Distinguishing synchronized lock release from preserving data invariants
+  - Handling cleanup exceptions without discarding the primary error
+- level1: Exceptions and Threads
   level2:
-  - Ngoại lệ chỉ lan truyền trong ngăn xếp của luồng đang thực thi
-  - Try-catch ở luồng tạo không tự bắt lỗi ở luồng con
+  - Why exceptions propagate only within the executing thread's call stack
+  - Why try-catch in a spawning thread does not catch child thread exceptions
   - Thread.UncaughtExceptionHandler
-  - Handler riêng, ThreadGroup và handler mặc định
-  - Khác biệt giữa Executor.execute và submit khi tác vụ thất bại
-  - Future.get và ExecutionException
-  - Tách lỗi của tác vụ khỏi lỗi ở luồng đang chờ
-  - TimeoutException và CancellationException
-  - Lỗi trong tác vụ định kỳ và ảnh hưởng tới các lần chạy tiếp theo
-  - Chuyển thông tin thất bại qua ranh giới luồng bằng kết quả có quản lý
-- level1: Ngắt và hủy
+  - Per-thread handlers, ThreadGroup, and default uncaught handlers
+  - Differences between Executor.execute and submit when tasks throw
+  - Future.get and ExecutionException
+  - Separating task failures from exceptions in the waiting thread
+  - TimeoutException and CancellationException
+  - Exceptions in scheduled tasks and how they halt subsequent executions
+  - Transporting failure details across thread boundaries via managed results
+- level1: Interruption and Cancellation
   level2:
-  - InterruptedException là tín hiệu gì
-  - Quan hệ giữa interrupt flag và phương thức chờ có thể bị ngắt
-  - Phân biệt Thread.interrupted với isInterrupted
-  - Lan truyền InterruptedException khi hợp đồng cho phép
-  - Khôi phục interrupt flag khi không thể tiếp tục lan truyền
-  - Dừng xử lý và cleanup sau khi nhận tín hiệu ngắt
-  - Vì sao không nên nuốt InterruptedException rồi tiếp tục như bình thường
-  - Phân biệt ngắt luồng, hủy Future và kết thúc cưỡng bức
-  - Giới hạn của timeout và cancellation đối với tác vụ bên dưới
+  - What InterruptedException signals
+  - Relationship between the interrupt flag and interruptible blocking methods
+  - Distinguishing Thread.interrupted from isInterrupted
+  - Propagating InterruptedException when the method contract allows
+  - Restoring the interrupt flag when InterruptedException cannot be propagated
+  - Stopping work cleanly and running cleanup after interruption
+  - Why swallowing InterruptedException and continuing normally is dangerous
+  - Distinguishing thread interruption, Future cancellation, and forced termination
+  - Limits of timeouts and cancellation on underlying blocking tasks
 - level1: CompletableFuture
   level2:
-  - Hoàn tất bình thường và hoàn tất bằng ngoại lệ
-  - completeExceptionally và failedFuture
-  - get ném ExecutionException, join thường ném CompletionException
-  - Truy nguyên nhân qua lớp bọc của tác vụ bất đồng bộ
-  - 'exceptionally: phục hồi bằng một kết quả'
-  - 'handle: chuyển đổi cả kết quả thành công và thất bại'
-  - 'whenComplete: quan sát kết quả và các lỗi phát sinh khi quan sát'
-  - Lan truyền lỗi qua các stage phụ thuộc
-  - allOf, anyOf và giới hạn khi cần thu thập mọi thất bại
-  - orTimeout, completeOnTimeout và việc tác vụ có thực sự dừng hay không
-  - CancellationException và giới hạn mayInterruptIfRunning
-- level1: Chẩn đoán và ghi log
+  - Normal completion vs. exceptional completion
+  - completeExceptionally and failedFuture
+  - get throwing ExecutionException vs. join throwing CompletionException
+  - Unwrapping root causes through async completion wrappers
+  - 'exceptionally: recovering with a fallback value'
+  - 'handle: transforming both success values and failures'
+  - 'whenComplete: observing outcomes and handling observer exceptions'
+  - Error propagation across dependent completion stages
+  - allOf, anyOf, and limits when collecting all failures
+  - orTimeout, completeOnTimeout, and whether underlying tasks actually stop
+  - CancellationException and limits of mayInterruptIfRunning
+- level1: Diagnostics and Logging
   level2:
-  - Đọc stack trace từ loại lỗi và điểm phát sinh
-  - Đọc Caused by, Suppressed và các frame được rút gọn
-  - Tìm frame thuộc mã ứng dụng và đối chiếu dòng nguồn
-  - Thông điệp NullPointerException chi tiết trong JDK hiện đại
-  - Ghi cả đối tượng ngoại lệ thay vì chỉ ghi getMessage
-  - Thêm ngữ cảnh thao tác và định danh có ích cho điều tra
-  - Chọn tầng chịu trách nhiệm ghi log để tránh lặp cùng một lỗi
-  - Tránh ghi thông tin bí mật hoặc dữ liệu cá nhân vào message và log
-  - Phân biệt thông tin chẩn đoán nội bộ với thông báo dành cho người dùng
-  - Dùng debugger với exception breakpoint cho lỗi đã bắt hoặc chưa bắt
-  - Đối chiếu bytecode, phiên bản thư viện và mã nguồn khi trace không khớp
-- level1: Hiệu năng
+  - Reading stack traces from exception type and throw site
+  - Reading Caused by, Suppressed, and elided stack frames
+  - Locating application frames and matching source line numbers
+  - Helpful NullPointerException messages in modern JDKs
+  - Logging the full Throwable rather than only getMessage
+  - Adding operational context and correlation IDs for investigation
+  - Choosing a single layer to log errors without duplicate log noise
+  - Keeping secrets and PII out of exception messages and logs
+  - Distinguishing internal diagnostics from user-facing error messages
+  - Using debugger exception breakpoints for caught and uncaught exceptions
+  - Checking bytecode, dependency versions, and sources when line numbers mismatch
+- level1: Performance
   level2:
-  - Chi phí tạo Throwable và thu thập stack trace
-  - Phân biệt chi phí tạo, ném, bắt và ghi log ngoại lệ
-  - Không dùng ngoại lệ cho nhánh điều khiển thường xuyên
-  - Không tạo message tốn kém khi chưa cần phát sinh lỗi
-  - Stack trace bị lược bỏ và tối ưu phụ thuộc JVM
-  - Đánh đổi khi tắt writableStackTrace hoặc tái sử dụng đối tượng ngoại lệ
-  - Rủi ro khi dùng chung ngoại lệ có thông tin nguyên nhân hoặc lỗi phụ thay đổi
-  - Đo bằng benchmark có tình huống lỗi và tần suất thực tế
-- level1: Sai lầm thường gặp
+  - Cost of instantiating Throwable and capturing stack traces
+  - Distinguishing costs of creating, throwing, catching, and logging exceptions
+  - Avoiding exceptions for routine control flow
+  - Avoiding expensive message formatting when no exception is thrown
+  - JVM stack trace omission and JIT optimizations
+  - Trade-offs of disabling writableStackTrace or reusing exception instances
+  - Hazards of sharing mutable exceptions whose cause or suppressed list changes
+  - Benchmarking realistic error paths and occurrence frequencies
+- level1: Common Pitfalls
   level2:
-  - Catch rỗng và nuốt mất tín hiệu thất bại
-  - Bắt Exception hoặc Throwable quá rộng ở mọi tầng
-  - Vừa ghi log vừa ném lại ở nhiều tầng
-  - Ném ngoại lệ mới nhưng làm mất cause
-  - Return trong finally hoặc lỗi cleanup che lỗi chính
-  - Đóng tài nguyên thủ công thiếu nhánh thất bại
-  - Dùng ngoại lệ để che việc kiểm tra điều kiện đơn giản
-  - Trả null hoặc giá trị mặc định sau lỗi mà hợp đồng không nói rõ
-  - Thử lại mọi ngoại lệ mà không xét tính tạm thời và tác động lặp
-  - Để exception message trở thành định dạng dữ liệu mà mã khác phải phân tích
-  - Bắt lỗi do sai lập trình rồi tiếp tục với trạng thái không hợp lệ
-- level1: Kiểm thử
+  - Empty catch blocks silently swallowing failure signals
+  - Catching broad Exception or Throwable at every layer
+  - Logging and rethrowing the same exception across multiple layers
+  - Throwing a new exception while dropping the original cause
+  - Using return in finally or letting cleanup errors mask the primary error
+  - Manual resource closing that misses failure branches
+  - Using exceptions to replace simple conditional validation
+  - Returning null or default values after errors contrary to the API contract
+  - Retrying every exception without checking transience or idempotence
+  - Treating exception message strings as structured data for callers to parse
+  - Catching programming-bug exceptions and continuing with corrupted state
+- level1: Testing
   level2:
-  - Kiểm thử đường thành công và đường thất bại theo hợp đồng
-  - Khẳng định đúng loại ngoại lệ thay vì chỉ khẳng định có lỗi
-  - Kiểm tra message, thuộc tính ngữ cảnh và cause khi phù hợp
-  - Kiểm tra suppressed exception và thứ tự đóng tài nguyên
-  - Kiểm tra trạng thái đối tượng sau khi phương thức thất bại
-  - Tạo fake resource để mô phỏng lỗi khởi tạo hoặc close
-  - Kiểm thử finally không che lỗi và không thay đổi kết quả ngoài ý muốn
-  - Kiểm thử ngoại lệ qua Future và CompletableFuture
-  - Kiểm thử ngắt bằng phối hợp luồng xác định thay vì chỉ sleep
-  - Phân biệt lỗi của mã đang kiểm thử với lỗi trong phần chuẩn bị dữ liệu
-- level1: Thực hành
+  - Testing both success paths and contractually defined failure paths
+  - Asserting exact exception types instead of generic failure checks
+  - Asserting messages, context fields, and causes where appropriate
+  - Testing suppressed exceptions and resource closing order
+  - Verifying object invariants remain intact after a method throws
+  - Building fake resources to simulate constructor or close failures
+  - Testing that finally does not mask errors or alter return values
+  - Testing exceptions propagated through Future and CompletableFuture
+  - Testing interruption deterministically with synchronization instead of sleep
+  - Separating failures in code under test from test-setup errors
+- level1: Hands-On Practice
   level2:
-  - Xây dựng quy trình đọc file có kiểm tra dữ liệu đầu vào
-  - So sánh xử lý tại chỗ với lan truyền bằng throws
-  - Chuyển nhiều khối catch giống nhau thành multi-catch
-  - Tái cấu trúc cleanup thủ công sang try-with-resources
-  - Tạo ngoại lệ nghiệp vụ có cause và dữ liệu ngữ cảnh
-  - Tái hiện lỗi chính kèm nhiều suppressed exception
-  - Thiết kế API giữ trạng thái hợp lệ khi có lỗi
-  - Xử lý lỗi và ngắt trong tác vụ ExecutorService
-  - So sánh phục hồi lỗi bằng exceptionally, handle và whenComplete
-  - Hoàn thiện ví dụ tích hợp với kiểm thử các tình huống thất bại
-- level1: Tra cứu
+  - Building a file-reading workflow with input validation
+  - Comparing local handling against propagating via throws
+  - Consolidating identical catch blocks into multi-catch
+  - Refactoring manual cleanup into try-with-resources
+  - Creating a domain exception with cause and typed context fields
+  - Reproducing a primary exception alongside multiple suppressed exceptions
+  - Designing an API that preserves failure atomicity
+  - Handling exceptions and interruption in ExecutorService tasks
+  - Comparing recovery with exceptionally, handle, and whenComplete
+  - Completing an integrated example with tests covering failure modes
+- level1: Quick Reference
   level2:
-  - Bảng phân biệt throw, throws, catch và finally
-  - Bảng checked, unchecked, Exception và Error
-  - Bảng kết quả của try, catch, finally và try-with-resources
-  - Bảng phân biệt cause, suppressed và stack trace
-  - Bảng chọn cách xử lý lỗi theo ranh giới API hoặc luồng
-  - Tra cứu JLS, Throwable Javadoc và hợp đồng ngoại lệ của từng API
+  - 'Comparison table: throw, throws, catch, and finally'
+  - 'Comparison table: checked, unchecked, Exception, and Error'
+  - Outcome matrix for try, catch, finally, and try-with-resources
+  - 'Comparison table: cause, suppressed, and stack trace'
+  - Decision guide for handling errors by API or thread boundary
+  - Consulting the JLS, Throwable Javadoc, and per-API exception contracts

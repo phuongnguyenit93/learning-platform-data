@@ -1,0 +1,279 @@
+menu:
+- level1: Overview
+  level2:
+  - What Spring Data KeyValue Is and Which Problems It Solves
+  - Where KeyValue Fits in the Spring Data Ecosystem
+  - Relationships Among Keys, Values, Keyspaces, Entities, and Repositories
+  - Execution Flow from Repository Through Template to Adapter
+  - Distinguishing Spring Data KeyValue, Java Maps, and Key-Value Databases
+  - Object Storage vs. Spring Cache Caching
+  - Suitable Use Cases and Limits of In-Memory Storage
+  - Prerequisites and Learning Path from Basics to Extensions
+- level1: Key-Value Foundations
+  level2:
+  - Key-Value Pair Structure and Key-Based Lookup
+  - Keyspaces and Identifier Uniqueness Scope
+  - Direct Key Lookups vs. Property-Based Searches
+  - Stored Object Models and Root Object Boundaries
+  - Representing Relationships via Identifiers or Nested Data
+  - In-Process Storage Characteristics and Data Loss on Restart
+  - Durability, Consistency, and Availability in Store Selection
+  - Model Limits When Joins, Constraints, and Complex Queries Are Needed
+- level1: Project Setup
+  level2:
+  - Choosing Compatible Java, Spring Framework, and Spring Data Versions
+  - Declaring spring-data-keyvalue with Maven or Gradle
+  - Managing Versions with the Spring Boot BOM or Spring Data BOM
+  - Distinguishing spring-data-keyvalue from Store-Specific Starters
+  - Organizing Configuration, Model, Repository, and Service Code
+  - Bootstrapping a Spring App with One Entity and One Map Repository
+  - Running Your First Save, Read, Update, and Delete Example
+- level1: Store Configuration
+  level2:
+  - Enabling Map Repositories with @EnableMapRepositories
+  - Scoping Repository Scanning with basePackages and basePackageClasses
+  - Declaring KeyValueAdapter and KeyValueOperations Beans
+  - Wiring KeyValueTemplate with MapKeyValueAdapter
+  - Roles of the mapKeyValueTemplate Bean Name and keyValueTemplateRef
+  - Choosing mapType vs. Explicitly Configured Adapters
+  - Configuring Multiple Templates and Separating Repository Scopes
+  - Managing Configuration by Environment and Spring Profiles
+  - Lifecycles of ApplicationContext, Template, and Adapter
+- level1: Object Modeling
+  level2:
+  - Designing POJOs for Key-Value Data
+  - Marking Identifier Properties with org.springframework.data.annotation.Id
+  - Roles of Property Types, Getters, and Setters in Queries
+  - Nested Properties, Collections, and Property-Path Limits
+  - Mutable Objects and Effects of Reference Sharing
+  - Distinguishing Mapping Metadata from Data Conversion or Serialization
+  - Type Inheritance and Organizing Objects Within the Same Keyspace
+  - Designing Data Boundaries and Validating Inputs in the Service Layer
+- level1: Identifiers
+  level2:
+  - Choosing ID Types and Keeping Entity and Repository Consistent
+  - Distinguishing Business Keys from Technical Keys
+  - Assigning IDs Before Saving and New-Entity Detection Rules
+  - Automatic ID Generation and Supported ID Types by Version
+  - Customizing Key Generation Strategies with IdentifierGenerator
+  - Passing Explicit IDs When Using KeyValueTemplate
+  - Reconciling Passed IDs with IDs on the Entity
+  - Duplicate Keys, null IDs, and Primitive vs. Wrapper Types
+  - Keeping IDs Stable and Handling Key-Change Requests
+- level1: Keyspaces
+  level2:
+  - What a Keyspace Is and How Objects Are Partitioned
+  - Default Keyspace Derived from Class Names
+  - Explicit Keyspace Naming with @KeySpace
+  - ID Collision Scope Within the Same vs. Different Keyspaces
+  - Inheriting @KeySpace and Filtering Results by Object Type
+  - Safety Limits When Multiple Types Share a Keyspace
+  - Composing Annotations with @KeySpace, @Persistent, and @AliasFor
+  - Resolving Keyspaces with KeySpaceResolver
+  - Impact of Renaming Classes or Keyspaces on Existing Data
+- level1: Map Storage
+  level2:
+  - Per-Keyspace Map Structure Inside MapKeyValueAdapter
+  - ConcurrentHashMap as the Default Backing Store
+  - Choosing Alternative Map Types and Adapter Initialization Requirements
+  - Initializing the Adapter with Pre-Populated Maps
+  - Distinguishing the Outer Store Map from Per-Keyspace Maps
+  - Storing Object References and Effects of Mutating Read Objects
+  - Map Iteration Order and Result Stability
+  - Blast Radius of Deleting One Key, Clearing a Keyspace, and Clearing the Adapter
+  - Releasing Data and Resources When Calling destroy
+- level1: Template Operations
+  level2:
+  - Roles of the KeyValueOperations Contract and KeyValueTemplate
+  - Inserting Objects with insert Using Derived or Explicit IDs
+  - Comparing insert Behavior for New Keys vs. Existing Keys
+  - Reading Objects with findById and Handling Empty Optionals
+  - Reading All Objects by Type with findAll
+  - Updating Objects with update and Missing-Key Behavior
+  - Full-Object Replacement vs. Partial Field Updates
+  - Deleting by Object or by ID and Type
+  - Deleting All Data by Type and Affected Keyspace Scope
+  - Counting Records by Type with count
+  - Low-Level Operations via execute and KeyValueCallback
+  - Accessing MappingContext and Adapter for Controlled Extensions
+- level1: Basic Repositories
+  level2:
+  - Defining Repositories with Entity and ID Types
+  - Choosing CrudRepository vs. KeyValueRepository by Need
+  - Roles of CRUD and Paging Repository Interfaces Across Versions
+  - Saving with save and How SimpleKeyValueRepository Picks insert or update
+  - Reading with findById, findAll, and findAllById
+  - Checking Existence with existsById and Counting with count
+  - Deleting with deleteById, delete, and deleteAll
+  - Bulk Operations with saveAll and Collection Delete Methods
+  - Handling Return Values, Missing Objects, and Result Ordering
+  - Distinguishing Bulk Operations from Whole-Batch Atomicity Guarantees
+- level1: Template Queries
+  level2:
+  - KeyValueQuery Structure and Criteria Type Roles
+  - Connecting KeyValueQuery to the Matching QueryEngine
+  - Building Criteria with Predicate for Supporting Engines
+  - Building Criteria with SpEL Using SpelQueryEngine
+  - Combining Comparison, Logical, and Null-Check Conditions
+  - Accessing Nested Properties and Handling Invalid Paths
+  - Executing Queries with find, count, and exists
+  - Limiting Results with offset, rows, skip, and limit
+  - Managing EvaluationContext for Parameterized SpEL Queries
+  - Expression Trust Boundaries and Avoiding Direct Input Interpolation
+- level1: Repository Queries
+  level2:
+  - Principles of Derived Queries from Method Names
+  - Parsing Subject Keywords, Predicates, and Property Paths
+  - Querying with Equality, Negation, And, and Or Conditions
+  - 'String, Comparison, and Collection Conditions: QueryCreator Support Scope'
+  - Null Values, Nested Properties, and Unsupported Conditions
+  - Passing Parameters and Choosing Single vs. Collection Return Types
+  - Handling Single-Result Queries Returning Multiple Objects
+  - Static Sorting with OrderBy and Dynamic Sorting with Sort
+  - Limits, Pagination, and Supported Return Types by Version
+  - Role of PredicateQueryCreator vs. SpelQueryCreator
+  - Aligning QueryCreator with QueryEngine to Avoid Criteria Type Mismatches
+  - Reading Repository Startup Errors on Invalid Method Names
+- level1: Sorting and Pagination
+  level2:
+  - Building Sort Specifications by Single or Multiple Properties
+  - Choosing Ascending/Descending Order and Tie-Breaker Keys for Stability
+  - Applying Sort to Template, KeyValueQuery, and Repositories
+  - Accessing Properties During Comparison and Handling Nulls
+  - Roles of SortAccessor and Property Comparators
+  - Reading a Slice of Records with findInRange
+  - Creating PageRequest and Reading Page Results via Repositories
+  - Distinguishing Total Elements, Page Size, and Page Count
+  - Effects of Mutating Data During Filtering, Counting, and Pagination
+- level1: Internal Architecture
+  level2:
+  - Call Chain from Repository Proxy to SimpleKeyValueRepository and Template
+  - Roles of KeyValueRepositoryFactoryBean and KeyValueRepositoryFactory
+  - EntityInformation and New-Entity Detection
+  - KeyValueMappingContext, PersistentEntity, and PersistentProperty
+  - Resolving IDs, Types, and Keyspaces from Metadata
+  - KeyValuePartTreeQuery and Building Queries from PartTree
+  - CachingKeyValuePartTreeQuery and Parsed Query Caching Scope
+  - Role of AbstractKeyValueAdapter and the KeyValueAdapter Contract
+  - QueryEngine, CriteriaAccessor, and SortAccessor in Query Execution
+- level1: Lifecycle Events
+  level2:
+  - KeyValueEvent and Event Publishing via Spring
+  - Before and After Events for Object Insert and Update
+  - Before and After Events for Key-Based Read and Delete
+  - Before and After Events for Keyspace Deletion
+  - Registering ApplicationListener or @EventListener
+  - Reading Keys, Keyspaces, Types, and Payloads from Events
+  - Selecting Published Events with setEventTypesToPublish
+  - Execution Order, Listener Exceptions, and Impact on Data Operations
+  - Distinguishing Data Operation Events from Separately Configured Auditing
+- level1: Exceptions
+  level2:
+  - Distinguishing Config, Mapping, Query, and Store Errors
+  - The org.springframework.dao Exception Hierarchy and Translation
+  - KeyValuePersistenceExceptionTranslator and UncategorizedKeyValueException
+  - Handling Duplicate Key Inserts and Updates on Missing Objects
+  - Handling null IDs, Wrong ID Types, and Entities Missing Identifiers
+  - Distinguishing Valid Empty Results from Failed Operations
+  - Input Validation, Error Messages, and Service-Layer Handling Boundaries
+  - Designing Idempotent Operations and Post-Error Retry Conditions
+- level1: Concurrent Access
+  level2:
+  - Thread Safety of the Map vs. Thread Safety of Stored Objects
+  - Atomicity Scope of Single Operations vs. Read-Modify-Write Sequences
+  - Lost Updates When Multiple Threads Mutate One Object
+  - Race Conditions in Check-Then-Insert Patterns
+  - Consistency Across Map Iteration, Query Execution, and Pagination
+  - Choosing Locks or Atomic Operations at the Right Layer
+  - Limits of @Transactional with Non-Transactional Map Adapters
+  - Optimistic Locking and Version Checks When Adding Custom Support
+  - Single-JVM Guarantees vs. Multi-Process Deployment Limits
+- level1: Extending Repositories
+  level2:
+  - Choosing Derived Methods, Template Queries, or Custom Repository Code
+  - Organizing Repository Fragments and Implementation Classes
+  - Combining Dynamic Predicates with KeyValueOperations
+  - Reusing Shared Behavior via Base Interfaces and @NoRepositoryBean
+  - Customizing repositoryBaseClass and repositoryFactoryBeanClass
+  - Configuring Scan Scope and Custom Implementation Discovery Conventions
+  - 'QuerydslKeyValueRepository: Integration Requirements and Version Support'
+  - Preserving Boundaries Among Business Logic, Repositories, and Adapter Details
+- level1: Custom Adapters
+  level2:
+  - When to Implement a Custom KeyValueAdapter
+  - Implementing Directly vs. Extending AbstractKeyValueAdapter
+  - Implementing put, get, contains, and delete by Key and Keyspace
+  - Implementing count, getAllOf, and deleteAllOf by Keyspace
+  - Iterating Entries via CloseableIterator and Closing Resources
+  - Distinguishing Clearing the Entire Store from Deleting One Keyspace
+  - Integrating a Compatible QueryEngine with Criteria and Sort Support
+  - Defining Object Conversion and Serialization for the Target Store
+  - Translating Exceptions, Releasing Resources, and Documenting Concurrency Limits
+  - Building a Contract Test Suite for a New Adapter
+- level1: Performance and Memory
+  level2:
+  - Cost of ID Lookup vs. Full Property Scans
+  - Cost of Filtering, Counting, Sorting, and Pagination on Maps
+  - Impact of Entity Counts, Keyspaces, and Object Sizes
+  - Measuring Latency and Throughput Under Realistic Data and Access Loads
+  - Reducing Repeated Queries, Limiting Results, and Avoiding Full Scans
+  - SpEL Overhead and Conditions for Expression Compilation
+  - Designing Secondary Indexes When Adapters Face Heavy Query Loads
+  - Managing Data Size, Object Lifetimes, and GC Pressure
+  - Criteria for Migrating to a Dedicated Store When Limits Are Exceeded
+- level1: Testing
+  level2:
+  - Unit Testing the Service Layer and Limits of Mocked Repositories
+  - Integration Testing with Spring Context and Real MapKeyValueAdapter
+  - Creating Test Fixtures and Isolating Adapters Between Tests
+  - Testing CRUD, Duplicate Keys, and Generated or Pre-Assigned IDs
+  - Testing Keyspace Isolation and Entity Inheritance
+  - Testing Query Operators, Nulls, and Nested Properties
+  - Testing Stable Ordering, Pagination, and Total Element Counts
+  - Testing Lifecycle Events and Listener Exceptions
+  - Testing Object Mutations Through Shared References
+  - Reproducing Lost Updates and Race Conditions with Multiple Threads
+  - Testing destroy, Re-Initialization, and Data-Loss Behavior
+- level1: Application Integration
+  level2:
+  - Injecting Repositories into Services via Constructor Injection
+  - Designing DTOs and Validating Inputs Before Data Access
+  - Building Business Workflows via Template or Repositories
+  - Seeding Initial Data Without Unintended Duplicate Loads
+  - Separating Test Storage Configuration from Production Config
+  - Combining Multiple Spring Data Modules and Scoping Repositories
+  - Using KeyValue as a Primary Store vs. Using Spring Cache
+  - Reuse Boundaries of KeyValue Infrastructure in Spring Data Redis
+- level1: Operations
+  level2:
+  - Assessing Data-Loss Risk on JVM Stop, Crash, or Restart
+  - Bounding Data Size, Monitoring Memory, and Avoiding Unbounded Retention
+  - 'TTL and Eviction: Extra Responsibilities Beyond the Default Map Adapter'
+  - Monitoring Item Counts, Latency, and Errors at the Application Layer
+  - Enforcing Access Control and Authentication at Application Boundaries
+  - Keeping Sensitive Data and Untrusted Expressions Out of Logs and Queries
+  - Isolating Data by Tenant or Group and Security Limits of Keyspaces
+  - Evaluating Durability, Data Sharing, and Multi-Process Scaling Needs
+- level1: Diagnostics and Upgrades
+  level2:
+  - Repository Not Created Due to Scan Scope or Enable Config
+  - Missing or Duplicate KeyValueOperations Beans and Wrong keyValueTemplateRef
+  - Identifier Errors, Duplicate Keys, and Newly Saved Data Not Found
+  - Keyspace Mismatches from Annotations, Inheritance, or Class Renames
+  - Property-Path, Operator, and Query Parameter Type Errors
+  - Mismatched QueryCreator, QueryEngine, or SortAccessor
+  - Changing Results from Map Iteration Order or Shared Object References
+  - Analyzing Dependencies for Spring Data Version Conflicts
+  - Checking API and Query Default Changes Across Major Versions
+  - Regression Testing When Upgrading or Swapping Storage Adapters
+- level1: Capstone Practice
+  level2:
+  - Building an In-Memory Product Catalog with Map Repositories
+  - Implementing the Same CRUD Flow Using Both Repository and KeyValueTemplate
+  - Partitioning Data by Keyspace and Verifying Identifier Scoping
+  - Building Dynamic Filters Combined with Sorting and Pagination
+  - Recording Data Changes via KeyValueEvent
+  - Reproducing Shared-Reference Mutation Bugs and Adding Protections
+  - Simulating Lost Updates Under Concurrent Multi-Thread Writes
+  - Implementing a Minimal Adapter and Verifying Storage Contracts
+  - Assessing Solution Limits and Planning Migration to a Durable Store

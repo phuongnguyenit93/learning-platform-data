@@ -1,0 +1,397 @@
+menu:
+- level1: Overview
+  level2:
+  - What Argo CD Is and Its Role in Kubernetes GitOps Delivery
+  - Desired State, Live State, and the Reconciliation Loop
+  - Dividing Responsibilities Among CI, Config Repos, and Argo CD
+  - Relationships Between Git, Manifests, Applications, and Kubernetes Resources
+  - Sync Status vs. Application Health Status
+  - Roles of Developers, Platform Teams, and Operators
+  - Distinguishing Argo CD, Argo Workflows, Argo Rollouts, and Image Updater
+  - Prerequisites in Git, Kubernetes, Helm, Kustomize, and Networking
+- level1: Architecture
+  level2:
+  - Role of the API Server and UI, CLI, and API Interfaces
+  - Role of the Repository Server in Source Fetching and Manifest Generation
+  - Role of the Application Controller in Reconciliation and Syncing
+  - Role of the ApplicationSet Controller in Generating Applications
+  - Role of Redis and Cached State in Argo CD
+  - Data Flow from Git Commit to Cluster State Changes
+  - Control-Plane Cluster vs. Target Deployment Clusters
+  - Boundary Between Kubernetes Config and Git-Declared State
+- level1: Installation
+  level2:
+  - Selecting an Argo CD Version and Checking Kubernetes Compatibility
+  - Preparing a Lab Cluster, Namespace, and Access Tools
+  - Choosing Between Install Manifests and Managed Helm Charts
+  - Standard Installation vs. High-Availability Installation
+  - Installing a Compatible CLI and Verifying Component Health
+  - Initial Login, Updating Admin Credentials, and Revoking Bootstrap Secrets
+  - Accessing the UI via port-forward in a Lab Environment
+  - Configuring Ingress, TLS, and gRPC or gRPC-Web Connections
+  - Managing Installation Configuration in Git with Pinned Versions
+- level1: First Application
+  level2:
+  - Preparing a Manifest Repository and Target Cluster
+  - Creating Your First Application via CLI or UI
+  - Configuring Repository, Revision, Path, and Destination Namespace
+  - Inspecting the Resource Tree and Previewing Pre-Sync Diffs
+  - Triggering a Manual Sync and Monitoring Results
+  - Modifying Git Manifests and Observing OutOfSync Status
+  - Introducing Live Cluster Drift and Observing Reconciliation
+  - Exporting an Application as Declarative YAML
+- level1: Application Resource
+  level2:
+  - Structure of Application metadata and spec
+  - Declaring project and Application Permission Boundaries
+  - Configuring source with repoURL, path, chart, and targetRevision
+  - Configuring destination by Cluster Name or API Server URL
+  - Application Metadata Namespace vs. Target Resource Namespace
+  - Configuring syncPolicy and Sync Options
+  - Managing labels, annotations, and Display Metadata
+  - Reading status, conditions, and operationState in Operations
+  - Scoping Applications by Resource Ownership and Lifecycle
+- level1: Deployment Sources
+  level2:
+  - Connecting Public and Private Git Repositories
+  - Authenticating Git with HTTPS Tokens, SSH Keys, or GitHub Apps
+  - Managing Repository Secrets and Credential Templates
+  - Configuring SSH Known Hosts and Trusted CAs for Git
+  - Choosing Branches, Tags, or Commits for targetRevision
+  - Generating Resources from YAML Directories and Recursive Scope
+  - Using Helm Repositories and OCI Registries as Sources
+  - OCI Manifest Artifacts vs. OCI-Hosted Helm Charts
+  - Configuring Webhooks vs. Periodic Polling
+- level1: Helm
+  level2:
+  - Role of Helm in Rendering Manifests for Argo CD
+  - Separating Application Lifecycle from Helm Release Management
+  - Declaring Charts from Helm Repositories or Git
+  - Pinning Chart Versions and Managing Chart Dependencies
+  - Passing Values via valueFiles, valuesObject, or parameters
+  - Checking Precedence Order Across Helm Value Sources
+  - Managing releaseName, Namespace, and Resource Tracking Labels
+  - Evaluating Helm Hooks, Random Values, and Render Determinism
+  - Diffing Rendered Manifests Before Upgrading Chart Versions
+- level1: Kustomize
+  level2:
+  - Structuring Bases and Overlays by Deployment Target
+  - Configuring Kustomize Sources in an Application
+  - Customizing Images, Replicas, Namespaces, and Metadata
+  - Using Patches and Components by Supported Version
+  - Managing ConfigMap/Secret Generators and Name Hash Suffixes
+  - Pinning Kustomize Versions and Controlling Build Options
+  - Managing Remote Bases and Dependent Source Access
+  - Comparing Local kustomize build Output with Argo CD Manifests
+- level1: Multi-Source Applications
+  level2:
+  - When an Application Needs Multiple Configuration Sources
+  - Declaring sources vs. the Single source Field
+  - Combining External Charts with Helm Values from a Separate Git Repo
+  - Using ref and $values Paths Correctly
+  - Handling Duplicate Resource IDs and RepeatedResourceWarning
+  - Assessing Reproducibility When Multiple Revisions Change
+  - Choosing Multi-Source, ApplicationSet, or App of Apps by Coupling
+- level1: Diffing and Drift
+  level2:
+  - Understanding the Reconciliation Loop and OutOfSync Detection
+  - Normal Refresh vs. Hard Refresh
+  - Reading Diffs Between Desired Manifests and Live Objects
+  - Identifying Mutations from API Servers, Webhooks, or Other Controllers
+  - Configuring ignoreDifferences via JSON Pointers or JQ Expressions
+  - Scoping Diff Ignores to Externally Managed Resources or Fields
+  - Diff-Time Ignores vs. RespectIgnoreDifferences During Sync
+  - Applying Resource Exclusions and Inclusions for Tracking Scope
+  - Coordinating with HPAs and Operators to Prevent Field Ownership Conflicts
+  - Resolving Drift Through Traceable Declarative Changes
+- level1: Application Health
+  level2:
+  - Interpreting Healthy, Progressing, Degraded, Suspended, Missing, and Unknown
+  - How Resource States Roll Up into Application Health
+  - Successful Sync vs. Application Readiness to Serve Traffic
+  - Built-In Health Checks for Deployments, StatefulSets, Jobs, and Common Kinds
+  - Impact of Readiness Probes, Rollouts, and Kubernetes Conditions
+  - Writing Custom Health Assessments for CRDs
+  - Testing Custom Health Scripts and Avoiding False Healthy States
+  - How Health Interacts with Sync Waves, Hooks, and Wait Conditions
+- level1: Manual Sync
+  level2:
+  - Previewing Scope and Target Revision Before Running Sync
+  - Triggering Sync via UI or argocd app sync
+  - Tracking Sync Progress, Per-Resource Results, and Operation History
+  - Waiting for Sync or Health States with argocd app wait
+  - Full Application Sync vs. Selective Sync
+  - Assessing Pruning Scope Before Executing a Sync
+  - Terminating In-Flight Operations and Checking Remaining Live State
+  - Retrying After Root-Cause Fixes Instead of Assuming Rollback
+- level1: Automated Sync
+  level2:
+  - Configuring Declarative Automated Sync on an Application
+  - Automated Sync on Git Changes vs. selfHeal on Cluster Drift
+  - Configuring prune and Controlling Deleted Source Resources
+  - Evaluating allowEmpty When Rendered Manifests Become Empty
+  - Managing Reconciliation Intervals, Jitter, and Webhooks
+  - Configuring Sync Retries, Backoff, and New Revision Handling
+  - Interaction Between Revision, App Parameters, and Previous Syncs
+  - Pausing and Resuming Auto-Sync on the Authoritative Config
+  - Evaluating Auto-Sync Impact During Incidents and Rollbacks
+- level1: Sync Options
+  level2:
+  - Choosing Client-Side Apply vs. Server-Side Apply by Field Ownership
+  - Evaluating Replace and Force Sync Options for Resource Recreation
+  - Managing managedFields Conflicts When Migrating to Server-Side Apply
+  - Using CreateNamespace and Explicitly Managing Namespace Metadata
+  - Using SkipDryRunOnMissingResource When CRDs Are Not Yet Installed
+  - Scoping Schema Validation Bypasses to Verified Cases
+  - ApplyOutOfSyncOnly vs. Selective Sync
+  - Controlling Pruning with PruneLast and Deletion Propagation Policies
+  - Preventing Multi-Application Ownership Conflicts with FailOnSharedResource
+  - Configuring Sync Options at Application Level vs. Per-Resource
+- level1: Hooks and Sync Waves
+  level2:
+  - Sync Phases (Hooks) vs. Sync Wave Ordering
+  - Using PreSync, Sync, PostSync, and SyncFail Hooks
+  - Ordering Resource Application with the sync-wave Annotation
+  - How Phases, Waves, Resource Kinds, and Health Determine Order
+  - Sequencing Namespaces, CRDs, and Custom Resources by Dependency
+  - Designing Pre-Deploy and Post-Deploy Verification Jobs
+  - Managing Hook Names, generateName, and Hook Deletion Policies
+  - Handling Failing, Stalled, or Re-Executed Hooks
+  - Data Migrations and Compensation Patterns When Hooks Fail
+  - Hook Limitations in Selective Sync and Cross-App Dependencies
+- level1: Resource Lifecycle
+  level2:
+  - Identifying Resource Ownership via Resource Tracking
+  - Comparing Annotation, Label, and Combined Tracking Modes
+  - Isolating installationID When Multiple Argo CD Instances Share a Cluster
+  - Detecting Orphaned Resources and Shared Resources
+  - Sync Pruning vs. Application Deletion
+  - Managing Resource Finalizers and Cascading Deletion
+  - Choosing Foreground, Background, or Non-Cascading Deletion
+  - Protecting Resources with Prune Confirmation or Prune/Delete Exemptions
+  - Reviewing Namespaces, PVCs, and Persistent Data Before Lifecycle Changes
+  - Handing Off Resources to Another Application or Controller
+- level1: AppProject
+  level2:
+  - Role of AppProject in Organizing and Constraining Applications
+  - Restricting sourceRepos to Trusted Repositories
+  - Restricting destinations by Cluster and Namespace
+  - Allowlisting or Denylisting Namespaced and Cluster-Scoped Resources
+  - Managing Project-Scoped Repositories and Clusters
+  - Designing Project Roles for Teams and Automation Tokens
+  - Configuring Sync Windows with Schedules, Time Zones, and Manual Overrides
+  - Auditing Broad Permissions on the default Project
+  - Managing AppProjects via Git and Testing Tighter Restrictions
+- level1: Authentication and RBAC
+  level2:
+  - User Authentication vs. Action Authorization
+  - Managing Local Accounts and Automation API Tokens
+  - Integrating SSO via OIDC or Dex
+  - Mapping Identity Provider Groups to Argo CD Roles
+  - Writing RBAC Policies by Resource, Action, and Target Object
+  - Distinguishing Get, Sync, Update, and Delete Application Permissions
+  - Restricting exec, logs, and Sub-Resource Actions
+  - Argo CD API RBAC vs. Kubernetes RBAC on Target Clusters
+  - Testing Effective Policies and Default Authenticated Permissions
+  - Rotating Tokens, Revoking Access, and Retaining Access Audit Trails
+- level1: Multi-Tenancy and Isolation
+  level2:
+  - Shared Argo CD Instance vs. Dedicated Instances by Trust Boundary
+  - Structuring AppProjects by Team, Environment, and Ownership
+  - Separating Platform Config Repositories from Application Repositories
+  - Controlling Git Write Access to Applications, AppProjects, and ApplicationSets
+  - Evaluating Applications in Any Namespace and Allowed sourceNamespaces
+  - Scoping Repository and Cluster Credentials per Project
+  - Preventing Privilege Escalation via Privileged Manifests or Admin Destinations
+  - Standardizing Self-Service Workflows with Clear Guardrails and Approvals
+- level1: ApplicationSet
+  level2:
+  - Generating Multiple Applications from a Single Declaration
+  - Structure of generators, template, and templatePatch
+  - ApplicationSet Controller vs. Application Controller
+  - Using Go Templates and Handling Missing Parameters
+  - Generating Unique Application Names and Governance Labels
+  - Parameterizing source, destination, and project Safely
+  - Editing Templates vs. Direct Mutations on Generated Applications
+  - Previewing Generated Applications Before Applying Changes
+  - Managing ApplicationSets in Git and Defining Ownership
+- level1: ApplicationSet Generators
+  level2:
+  - Using the List Generator for Explicit Parameter Sets
+  - Using the Cluster Generator with Labels and Selectors
+  - Using the Git Directory Generator Based on Repo Paths
+  - Using the Git File Generator with Structured Config Files
+  - Combining Generator Outputs with the Matrix Generator
+  - Overriding Parameters by Key with the Merge Generator
+  - Discovering Repositories with the SCM Provider Generator
+  - Provisioning Preview Environments with the Pull Request Generator
+  - Cluster Decision Resource and Plugin Generators
+  - Evaluating the OCI Generator by Version Support
+  - Filtering with Selectors and Preventing Combinatorial Explosion
+- level1: ApplicationSet Operations
+  level2:
+  - Tuning Polling, Requeue Intervals, and Webhooks per Generator
+  - Controlling Create, Update, and Delete Behavior via applicationsSync
+  - Understanding ownerReferences and Cascade Deletion of ApplicationSets
+  - Using preserveResourcesOnDeletion to Retain Running Workloads
+  - Managing Ignored Fields and Constraining Generated App Edits
+  - Evaluating Progressive Syncs and Enablement Conditions
+  - Grouping RollingSync Steps by Labels and maxUpdate Limits
+  - Handling Generator Failures or Sudden Empty Result Sets
+  - Protecting Project Permissions and Credentials from PR Input
+- level1: Multi-Cluster Management
+  level2:
+  - Registering Clusters via CLI or Declarative Secrets
+  - Choosing Cluster Auth Mechanisms and Service Account Permissions
+  - Verifying Network Connectivity and TLS Trust to Kubernetes APIs
+  - Managing Cluster Names, Labels, and Inventory
+  - Deploying Applications Across Multiple Clusters with ApplicationSet
+  - Pinning Sources and Per-Cluster Configuration Overrides
+  - Cluster-Admin Access vs. Namespace-Scoped Target Permissions
+  - Rotating Cluster Credentials and Handling Unreachable Clusters
+  - Deregistering a Cluster and Assessing Impact on Linked Applications
+- level1: GitOps Repository Structure
+  level2:
+  - Separating Application Code Repos from Deployment Config Repos
+  - Structuring Paths by Application, Environment, or Cluster
+  - Managing Applications and AppProjects Declaratively
+  - Applying the App of Apps Pattern for Governed Bootstrapping
+  - App of Apps vs. ApplicationSet by Generation Model
+  - Self-Managing Argo CD Bootstrapping with Independent Recovery
+  - Scoping Blast Radius and Avoiding Monolithic Applications
+  - Establishing Naming Conventions, Labels, Ownership, and Runbooks
+  - Pinning Charts, Images, and Dependencies for Reproducible Deployments
+- level1: Environment Promotion
+  level2:
+  - Organizing Development, Staging, and Production Configs
+  - Promoting the Same Verified Artifact Across Environments
+  - Updating Image Digests or Versions via Pull Requests
+  - Enforcing Verification Gates and Approvals Before Production
+  - Simultaneous Rollout vs. RollingSync vs. External Orchestration
+  - Integrating Argo Rollouts for Canary and Blue-Green Delivery
+  - Durable Rollbacks via Git Revert and Verifying Effective Config
+  - Handling Auto-Sync Before History Rollbacks and Re-Syncing Git
+- level1: CI Integration
+  level2:
+  - Designing Build, Test, Image Publish, and GitOps Update Flows
+  - Separating Config Repo Write Access from Cluster Admin Privileges
+  - Previewing Rendered Manifest Diffs in Pull Requests
+  - Automating Commits or PRs to Update Deployment Versions
+  - Correlating Source Commits, Image Digests, and Config Commits
+  - Choosing Webhooks vs. Polling for Source Change Detection
+  - Waiting on Argo CD Sync/Health via CLI or API in Pipelines
+  - Handling Reruns and Concurrent Updates Without Losing Config Changes
+- level1: Automated Image Updates
+  level2:
+  - Role and Scope of Argo CD Image Updater
+  - Checking Compatibility and ImageUpdater Configuration by Version
+  - Selecting Target Apps, Images, and Helm/Kustomize Parameter Mappings
+  - Constraining Versions with Update Strategies and Tag Filters
+  - Managing Registry Authentication and Poll Rate Limits
+  - Imperative Application Updates vs. Git Write-Back Mode
+  - Controlling Branches, Write Permissions, and PR Workflows
+  - Coordinating Image Updates with Release Freezes and Rollbacks
+- level1: Secrets and Security
+  level2:
+  - GitOps Manifests vs. Authoritative Secret Stores
+  - Choosing External Secrets, Sealed Secrets, or Controlled Decryption
+  - Evaluating SOPS or Vault Integrations with Argo CD
+  - Preventing Secret Exposure in Rendered Manifests, Caches, and Logs
+  - Securing Repository, Registry, and Cluster Credential Secrets
+  - Applying NetworkPolicies, TLS, and Component Access Controls
+  - Least-Privilege Hardening for repo-server, Sidecars, and Controllers
+  - Verifying Git Commit and Tag Signatures Where Supported
+  - Controlling Allowed Image Registries, Charts, and Dependencies
+  - Tracking Advisories, Rotating Credentials, and Responding to Incidents
+- level1: Extensions and Plugins
+  level2:
+  - When Config Management Plugins Are Needed Beyond Built-In Tools
+  - Designing Sidecar Plugins with discovery, init, and generate
+  - Packaging Manifest Generators and Pinning Tool Versions
+  - Passing Parameters and Env Vars Across Clear Trust Boundaries
+  - Managing Credentials and Isolating Plugin Repository Access
+  - Writing Custom Health Checks and Resource Actions
+  - Evaluating UI and API Extensions by Deployment Version
+  - Testing, Fault-Isolating, and Maintaining Extensions
+- level1: Monitoring and Observability
+  level2:
+  - Monitoring Application Sync Status, Health, and Conditions
+  - Scraping Metrics from Controller, repo-server, and API Server
+  - Building Dashboards for Reconciliation Lag, Render Errors, and Sync Failures
+  - Tracking Workqueues, Git Requests, and Kubernetes API Load
+  - Collecting Structured Logs Correlated by Application and Operation
+  - Inspecting Kubernetes Events and Resources Blocking Rollouts
+  - Alerting on Prolonged OutOfSync, Degraded Apps, and Cluster Errors
+  - Tracking Deployed Revisions and Auditable Operation History
+  - Argo CD Control-Plane Observability vs. App Service Metrics
+- level1: Notifications
+  level2:
+  - Role of the Notifications Controller in Deployment Feedback
+  - Configuring Services, Templates, Triggers, and Subscriptions
+  - Delivering Alerts to Slack, Email, or Webhooks
+  - Triggering on Sync, Health, and Custom Conditions
+  - Preventing Notification Spam with Conditions and Deduplication Keys
+  - Managing Notification Channel Credentials with Secrets
+  - Testing Notification Templates and Debugging Delivery Failures
+  - Designing Actionable Notifications with App Links, Revisions, and Errors
+- level1: Availability and Performance
+  level2:
+  - Impact Analysis of API Server, Controller, or repo-server Outages
+  - Control-Plane Failures vs. Already-Deployed Workload Availability
+  - Selecting HA Topologies and Configuring Dependencies
+  - Sizing CPU, Memory, and Disk Resources for repo-server
+  - Tuning Status Processors, Operation Processors, and Concurrency
+  - Evaluating Application Controller Sharding by Version
+  - Optimizing Caches, Reconciliation Intervals, and Manifest Generation
+  - Minimizing Blast Radius When Many Apps Share a Monorepo
+  - Controlling Git, Registry, and Kubernetes API Request Load
+  - Measuring Tuning Impact via Convergence Time and Error Rates
+- level1: Backup and Upgrades
+  level2:
+  - Inventorying Applications, AppProjects, ApplicationSets, and Configs
+  - Git-Reproducible State vs. Secrets and Configs Requiring Backup
+  - Using Version-Appropriate Export and Import Mechanisms
+  - Aligning Argo CD Backups with Workload and App Data Backups
+  - Practicing Recovery in an Isolated Cluster and Verifying Access
+  - Managing Auto-Sync, Pruning, and Finalizers During Recovery
+  - Reviewing Release Notes and Version Upgrade Guides
+  - Checking Compatibility of CRDs, CLI, Helm Charts, and Plugins
+  - Testing Upgrades in Staging Before Progressive Production Rollouts
+  - Preparing Install Rollback Paths and Post-Upgrade Verification Evidence
+- level1: Testing
+  level2:
+  - Validating YAML Syntax, CRD Schemas, and Application Specs
+  - Rendering Helm/Kustomize with Exact repo-server Versions and Flags
+  - Validating Sources, Destinations, and AppProject Rules Pre-Deploy
+  - Enforcing Kubernetes Policy and Security Checks in CI
+  - Evaluating Manifest Diffs Against a Staging Cluster
+  - Testing Hooks, Custom Health Rules, and Wait Conditions
+  - Testing Generated ApplicationSets and Empty-Generator Edge Cases
+  - Testing Pruning, App Deletion, and Recovery on Sandbox Resources
+  - Verifying Drift, selfHeal, and Rollbacks with Observable Evidence
+- level1: Troubleshooting
+  level2:
+  - Debugging Login Failures and CLI gRPC Errors Behind Ingress
+  - Resolving Git Auth, SSH Known Hosts, and Untrusted CA Errors
+  - Debugging Manifest Generation Errors in Helm, Kustomize, or Plugins
+  - Fixing AppProject Source or Destination Permission Denials
+  - Investigating Persistent OutOfSync from Webhooks, HPAs, or Non-Deterministic Renders
+  - Diagnosing Sync Failures from Missing CRDs, Schemas, or K8s RBAC
+  - Debugging Stuck Progressing or Degraded States in Target Workloads
+  - Investigating Hung Hooks, Blocked Waves, and Long-Running Syncs
+  - Debugging ApplicationSets Not Generating Apps or Rendering Wrong Params
+  - Fixing Unreachable Clusters, Expired Credentials, and Stale Caches
+  - Unsticking Deletions Blocked by Finalizers or Lost Permissions
+  - Recovering from Bad Revision Syncs Without Re-Applying Broken Config
+- level1: Hands-On Labs
+  level2:
+  - Setting Up an Argo CD Lab and Deploying a Java App from Git
+  - Packaging Apps with Helm or Kustomize and Inspecting Manifests
+  - Creating Manual Drift and Verifying Diff Detection and selfHeal
+  - Configuring AppProjects with Read-Only and Sync-Allowed Roles
+  - Deploying Changes with Hooks, Sync Waves, and Health Checks
+  - Generating Multi-Environment Applications with ApplicationSet
+  - Building PR Preview Environments with Scoped Permissions and Cleanup
+  - Integrating CI to Update Image Digests via the GitOps Config Repo
+  - Practicing Pruning, Rollbacks, and Preserving Persistent Data
+  - Backing Up, Restoring, and Documenting Full GitOps Verification

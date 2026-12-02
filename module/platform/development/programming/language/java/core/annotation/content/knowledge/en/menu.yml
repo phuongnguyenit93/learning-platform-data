@@ -1,209 +1,209 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Chú thích (annotation) là gì và vai trò của siêu dữ liệu
-  - Phân biệt annotation, chú thích mã nguồn và Javadoc
-  - Quan hệ giữa nơi khai báo, nơi sử dụng và bên xử lý annotation
-  - 'Ba cách khai thác: trình biên dịch, công cụ và chương trình lúc chạy'
-  - Vì sao annotation tùy chỉnh cần bộ xử lý để tạo tác dụng
-  - Khi nào dùng annotation, giao diện đánh dấu hoặc cấu hình bên ngoài
-  - Kiến thức nền và trình tự học annotation trong Java Core
-- level1: Cú pháp sử dụng
+  - What Annotations Are and the Role of Metadata
+  - Distinguishing Annotations from Code Comments and Javadoc
+  - Relationship Among Declaration, Usage Sites, and Annotation Processors
+  - 'Three Consumers: Compiler, Build Tools, and Runtime Reflection'
+  - Why Custom Annotations Require a Processor to Take Effect
+  - Choosing Annotations, Marker Interfaces, or External Config
+  - Prerequisites and Study Roadmap for Java Annotations
+- level1: Annotation Syntax
   level2:
-  - Tên annotation, import và tên đầy đủ của kiểu
-  - Annotation đánh dấu và cú pháp không có phần tử
-  - Annotation thông thường với các cặp tên–giá trị
-  - Cú pháp rút gọn với phần tử value
-  - 'Truyền mảng: ngoặc nhọn, một phần tử và mảng rỗng'
-  - Truyền annotation lồng nhau làm giá trị
-  - Kết hợp nhiều annotation trên một khai báo
-  - Nhận biết lỗi cú pháp, thiếu phần tử và tên phần tử không hợp lệ
-- level1: Annotation chuẩn
+  - Annotation Names, Imports, and Fully Qualified Type Names
+  - Marker Annotations and Element-Free Syntax
+  - Normal Annotations with Name-Value Element Pairs
+  - Single-Element Shorthand Syntax with value
+  - 'Passing Arrays: Braces, Single-Element Shorthand, and Empty Arrays'
+  - Passing Nested Annotations as Element Values
+  - Combining Multiple Annotations on a Single Declaration
+  - Diagnosing Syntax Errors, Missing Elements, and Unknown Names
+- level1: Standard Built-In Annotations
   level2:
-  - '@Override: kiểm tra ghi đè và thực thi phương thức giao diện'
-  - '@Deprecated: since, forRemoval và quan hệ với thẻ @deprecated'
-  - '@SuppressWarnings: nhóm cảnh báo và giới hạn phạm vi bỏ qua'
-  - '@FunctionalInterface: kiểm tra hợp đồng giao diện hàm'
-  - '@SafeVarargs: điều kiện sử dụng và trách nhiệm với varargs'
-  - '@Serial: kiểm tra các thành phần phục vụ tuần tự hóa'
-  - '@Native: đánh dấu hằng số cho mã native'
-  - 'javax.annotation.processing.Generated: nhận diện mã được sinh'
-  - Phân biệt annotation của Java SE với annotation từ thư viện ngoài
-- level1: Khai báo kiểu
+  - '@Override: Enforcing Superclass Overrides and Interface Implementations'
+  - '@Deprecated: since, forRemoval, and the @deprecated Tag'
+  - '@SuppressWarnings: Warning Categories and Scoping Best Practices'
+  - '@FunctionalInterface: Enforcing Single Abstract Method Contracts'
+  - '@SafeVarargs: Preconditions and Type-Safety Responsibility'
+  - '@Serial: Validating Serialization Members at Compile Time'
+  - '@Native: Marking Constants Referenced by Native Code'
+  - 'javax.annotation.processing.Generated: Tagging Generated Code'
+  - Distinguishing Java SE Annotations from Third-Party Library Annotations
+- level1: Declaring Annotation Types
   level2:
-  - Định nghĩa kiểu annotation bằng @interface
-  - Đặt tên, tổ chức package và chọn phạm vi truy cập
-  - Quan hệ với java.lang.annotation.Annotation
-  - Thiết kế kiểu đánh dấu, một phần tử và nhiều phần tử
-  - 'Quy tắc phương thức phần tử: không tham số, không generic, không throws'
-  - Hằng số, enum và kiểu thành viên bên trong @interface
-  - Giới hạn kế thừa và lỗi phụ thuộc vòng giữa các kiểu annotation
-- level1: Phần tử và giá trị
+  - Defining Annotation Types with @interface
+  - Naming Conventions, Packaging, and Visibility Modifiers
+  - Implicit Relationship to java.lang.annotation.Annotation
+  - Designing Marker, Single-Element, and Multi-Element Types
+  - 'Element Method Rules: No Parameters, No Generics, No throws'
+  - Constants, Enums, and Nested Member Types Inside @interface
+  - Inheritance Restrictions and Circular Dependency Errors
+- level1: Annotation Elements and Values
   level2:
-  - 'Các kiểu hợp lệ: kiểu nguyên thủy, String, Class, enum và annotation'
-  - Phần tử Class<?> và Class<? extends T>
-  - Giá trị enum và annotation lồng nhau
-  - Mảng một chiều và các kiểu phần tử không được hỗ trợ
-  - Biểu thức hằng, class literal và giới hạn giá trị tại nơi sử dụng
-  - Vì sao null, lời gọi phương thức và đối tượng tùy ý không hợp lệ
-  - Phần tử bắt buộc và khai báo giá trị mặc định bằng default
-  - Giá trị mặc định của mảng và annotation lồng nhau
-  - Ảnh hưởng của thay đổi giá trị mặc định đến annotation đã biên dịch
-- level1: Đích áp dụng
+  - 'Allowed Element Types: Primitives, String, Class, Enum, and Annotations'
+  - Using Bounded Class<?> and Class<? extends T> Elements
+  - Enum Constants and Nested Annotation Values
+  - One-Dimensional Arrays and Disallowed Element Types
+  - Constant Expressions, Class Literals, and Usage-Site Value Rules
+  - Why null, Method Calls, and Arbitrary Objects Are Disallowed
+  - Required Elements vs. Declaring Defaults with default
+  - Default Values for Array and Nested Annotation Elements
+  - Binary Impact of Changing Default Values on Compiled Classes
+- level1: Targets and ElementType
   level2:
-  - '@Target và tập giá trị ElementType'
-  - 'TYPE và ANNOTATION_TYPE: lớp, giao diện, enum và kiểu annotation'
-  - FIELD, METHOD và CONSTRUCTOR
-  - PARAMETER và LOCAL_VARIABLE
-  - PACKAGE với package-info.java
-  - MODULE với module-info.java
-  - RECORD_COMPONENT và quy tắc lan truyền annotation của record
-  - TYPE_PARAMETER và TYPE_USE
-  - Không khai báo @Target, @Target({}) và lỗi đặt sai vị trí
-- level1: Vòng đời
+  - '@Target and the ElementType Enumeration'
+  - 'TYPE and ANNOTATION_TYPE: Classes, Interfaces, Enums, and Annotations'
+  - FIELD, METHOD, and CONSTRUCTOR Targets
+  - PARAMETER and LOCAL_VARIABLE Targets
+  - PACKAGE Annotations in package-info.java
+  - MODULE Annotations in module-info.java
+  - RECORD_COMPONENT and Record Annotation Propagation Rules
+  - TYPE_PARAMETER and TYPE_USE Targets
+  - Omitted @Target, Empty @Target({}), and Invalid Placement Errors
+- level1: Retention Policies
   level2:
-  - '@Retention và các chính sách RetentionPolicy'
-  - 'SOURCE: siêu dữ liệu chỉ tồn tại ở mã nguồn'
-  - 'CLASS: lưu trong class file nhưng không đọc bằng reflection chuẩn'
-  - 'RUNTIME: lưu trong class file và có thể đọc khi chạy'
-  - Chính sách CLASS mặc định khi không có @Retention
-  - Chọn vòng đời theo bên xử lý và thời điểm sử dụng
-  - Phân biệt vòng đời của annotation với vòng đời của đối tượng được đánh dấu
-- level1: Tài liệu và kế thừa
+  - '@Retention and the RetentionPolicy Options'
+  - 'SOURCE: Metadata Discarded After Compilation'
+  - 'CLASS: Stored in Class Files but Invisible to Standard Reflection'
+  - 'RUNTIME: Retained in Class Files and Readable via Reflection'
+  - Default CLASS Retention When @Retention Is Omitted
+  - Choosing Retention Policy by Consumer and Processing Phase
+  - Distinguishing Annotation Retention from Target Object Lifecycle
+- level1: Documentation and Inheritance
   level2:
-  - '@Documented và việc công bố annotation trong Javadoc'
-  - Viết tài liệu cho ý nghĩa, phần tử và giá trị mặc định
-  - '@Inherited và việc tra cứu annotation qua lớp cha'
-  - 'Giới hạn: không kế thừa từ giao diện, phương thức hoặc trường'
-  - Annotation khai báo tại lớp con che annotation cùng kiểu ở lớp cha
-  - Phân biệt kế thừa annotation với kế thừa thành viên Java
-  - Meta-annotation tùy chỉnh và giới hạn của xử lý bắc cầu trong Java Core
-- level1: Annotation lặp
+  - '@Documented and Including Annotations in Javadoc Output'
+  - Documenting Annotation Semantics, Elements, and Defaults
+  - '@Inherited and Superclass Annotation Lookup'
+  - 'Limits: No Inheritance from Interfaces, Methods, or Fields'
+  - Subclass Annotations Shadowing Same-Type Superclass Annotations
+  - Distinguishing Annotation Inheritance from Java Member Inheritance
+  - Custom Meta-Annotations and Transitive Lookup Limits in Core Java
+- level1: Repeatable Annotations
   level2:
-  - Vấn đề nhiều giá trị trên cùng một vị trí
-  - '@Repeatable và kiểu annotation chứa'
-  - Khai báo value() trả về mảng của annotation được lặp
-  - Ràng buộc Target, Retention, Documented và Inherited của kiểu chứa
-  - Cú pháp lặp và cú pháp chứa tường minh
-  - Quy tắc phối hợp annotation lặp với annotation chứa
-  - Thứ tự phần tử và hành vi khi tra cứu annotation lặp
-  - Ảnh hưởng tương thích khi chuyển annotation thường thành annotation lặp
-- level1: Annotation trên kiểu
+  - Problem of Applying Multiple Values at the Same Target
+  - '@Repeatable and the Containing Annotation Type'
+  - Declaring value() Returning an Array of the Repeatable Type
+  - Target, Retention, Documented, and Inherited Rules for Containers
+  - Repeated Syntax vs. Explicit Container Syntax
+  - Rules for Mixing Repeated and Container Annotations
+  - Element Ordering and Lookup Behavior for Repeatable Annotations
+  - Compatibility Impact When Converting Annotations to Repeatable
+- level1: Type Annotations
   level2:
-  - Phân biệt annotation trên khai báo với annotation trên kiểu
-  - TYPE_USE trong kiểu trường, tham số và giá trị trả về
-  - Annotation trên đối số kiểu generic và wildcard
-  - Annotation trên khai báo tham số kiểu và giới hạn kiểu
-  - Annotation trên kiểu phần tử và từng chiều của mảng
-  - Annotation tại ép kiểu, tạo đối tượng và các vị trí kiểu khác
-  - Tham số nhận (receiver parameter) và annotation của kiểu this
-  - Vai trò của công cụ kiểm tra kiểu; annotation không tự áp đặt ràng buộc
-- level1: Đọc khi chạy
+  - Distinguishing Declaration Annotations from Type Annotations
+  - TYPE_USE in Field, Parameter, and Return Types
+  - Annotations on Generic Type Arguments and Wildcards
+  - Annotations on Type Parameter Declarations and Bounds
+  - Annotations on Array Element Types and Dimensions
+  - Annotations on Casts, Object Creations, and Other Type Uses
+  - Receiver Parameters and Annotating the this Type
+  - Role of Pluggable Type Checkers vs. Annotation Passive Metadata
+- level1: Reading Annotations at Runtime
   level2:
-  - Điều kiện RUNTIME và giao diện AnnotatedElement
-  - Đọc annotation trên Class, Field, Method và Constructor
-  - Đọc annotation trên Parameter và tham số phương thức
-  - Đọc annotation trên Package, Module và RecordComponent
-  - Đọc giá trị phần tử qua phương thức của kiểu annotation
-  - isAnnotationPresent và xử lý khi getAnnotation trả về null
-  - Đọc giá trị mặc định bằng Method.getDefaultValue
-  - Phân biệt Type và AnnotatedType khi đọc siêu dữ liệu kiểu
-  - Duyệt AnnotatedParameterizedType, AnnotatedArrayType và các kiểu liên quan
-- level1: Quy tắc tra cứu
+  - RUNTIME Precondition and the AnnotatedElement Interface
+  - Reading Annotations on Class, Field, Method, and Constructor
+  - Reading Annotations on Parameter and Method Arguments
+  - Reading Annotations on Package, Module, and RecordComponent
+  - Reading Element Values via Annotation Interface Methods
+  - isAnnotationPresent and Handling Null from getAnnotation
+  - Inspecting Element Defaults with Method.getDefaultValue
+  - Distinguishing Type from AnnotatedType When Inspecting Type Metadata
+  - Traversing AnnotatedParameterizedType, AnnotatedArrayType, and Siblings
+- level1: Reflection Lookup Semantics
   level2:
-  - Annotation trực tiếp, gián tiếp, hiện diện và liên kết
-  - getAnnotation so với getDeclaredAnnotation
-  - getAnnotations so với getDeclaredAnnotations
-  - getAnnotationsByType so với getDeclaredAnnotationsByType
-  - Khi nào API nhìn xuyên qua annotation chứa
-  - Phối hợp annotation lặp với @Inherited
-  - Phân biệt tìm phương thức được kế thừa với kế thừa annotation của phương thức
-  - Vì sao quét package, tìm lớp và tìm meta-annotation cần thuật toán riêng
-- level1: Giá trị annotation
+  - Directly Present, Indirectly Present, Present, and Associated
+  - getAnnotation vs. getDeclaredAnnotation
+  - getAnnotations vs. getDeclaredAnnotations
+  - getAnnotationsByType vs. getDeclaredAnnotationsByType
+  - When Reflection APIs Unwrap Containing Annotations
+  - Interaction Between Repeatable Annotations and @Inherited
+  - Distinguishing Inherited Methods from Inherited Method Annotations
+  - Why Package Scanning, Class Discovery, and Meta-Traversal Need Custom Logic
+- level1: Annotation Instances and Equality
   level2:
-  - annotationType() và kiểu thực của annotation
-  - Ngữ nghĩa equals theo kiểu annotation và từng phần tử
-  - Ngữ nghĩa hashCode và cách so sánh phần tử mảng
-  - Biểu diễn toString và giới hạn khi dùng làm định dạng lưu trữ
-  - Tính bất biến quan sát được và mảng trả về từ annotation
-  - Không phụ thuộc vào lớp proxy hoặc cách cài đặt nội bộ của JDK
-  - Định danh kiểu annotation khi dùng nhiều class loader
-- level1: Dấu vết biên dịch
+  - annotationType() and the Runtime Interface Type
+  - Equality Semantics Across Type and All Element Values
+  - hashCode Contract and Array Element Hashing
+  - toString Format and Limits as a Serialization Format
+  - Observable Immutability and Fresh Arrays Returned by Accessors
+  - Avoiding Assumptions About JDK Dynamic Proxy Implementations
+  - Annotation Type Identity Across Multiple Class Loaders
+- level1: Compiled Bytecode Representation
   level2:
-  - Dùng javap -v để kiểm tra annotation trong class file
-  - RuntimeVisibleAnnotations và RuntimeInvisibleAnnotations
-  - Thuộc tính annotation của tham số và kiểu sử dụng
-  - AnnotationDefault và cách lưu giá trị mặc định
-  - Cách trình biên dịch biểu diễn annotation lặp bằng kiểu chứa
-  - Đối chiếu mã nguồn, class file và kết quả reflection
-- level1: Xử lý khi biên dịch
+  - Using javap -v to Inspect Annotations in Class Files
+  - RuntimeVisibleAnnotations and RuntimeInvisibleAnnotations
+  - Parameter and Type-Use Annotation Attributes in Bytecode
+  - AnnotationDefault Attribute and Default Value Storage
+  - How Compilers Desugar Repeated Annotations into Containers
+  - Reconciling Source Code, Class File Attributes, and Reflection
+- level1: Compile-Time Annotation Processing
   level2:
-  - Annotation processing là gì và khác reflection ở đâu
-  - Processor, AbstractProcessor và ProcessingEnvironment
-  - Khai báo loại annotation, tùy chọn và phiên bản nguồn được hỗ trợ
-  - Vòng đời init, process và các vòng xử lý
-  - RoundEnvironment, phần tử gốc và các phần tử được đánh dấu
-  - processingOver, errorRaised và vòng xử lý cuối
-  - Giá trị trả về của process và quy tắc nhận xử lý annotation
-  - Khả năng xử lý SOURCE annotation và giới hạn với annotation trên kiểu sử dụng
-- level1: Mô hình ngôn ngữ
+  - What Annotation Processing Is and How It Differs from Reflection
+  - Processor, AbstractProcessor, and ProcessingEnvironment
+  - Declaring Supported Annotation Types, Options, and Source Versions
+  - 'Processor Lifecycle: init, process, and Multi-Round Execution'
+  - RoundEnvironment, Root Elements, and Annotated Elements
+  - processingOver, errorRaised, and the Final Processing Round
+  - Return Value of process and Annotation Claiming Rules
+  - Handling SOURCE Annotations and Type-Use Processing Limits
+- level1: Language Model API
   level2:
-  - Element, ElementKind và cấu trúc khai báo
-  - TypeElement, ExecutableElement và VariableElement
-  - TypeMirror và phân biệt mô hình kiểu với Class lúc chạy
-  - AnnotationMirror và AnnotationValue
-  - Đọc phần tử khai báo tường minh và giá trị mặc định
-  - Elements và Types khi kiểm tra tên, kiểu và quan hệ kiểu
-  - Đọc giá trị Class bằng mô hình kiểu và xử lý MirroredTypeException
-  - Visitor và cách duyệt mô hình ngôn ngữ có cấu trúc
-- level1: Kiểm tra và sinh mã
+  - Element, ElementKind, and Declaration Structure
+  - TypeElement, ExecutableElement, and VariableElement
+  - TypeMirror vs. Runtime Class Objects
+  - AnnotationMirror and AnnotationValue Inspection
+  - Reading Explicit Element Values and Defaults in Processors
+  - Using Elements and Types Utilities for Type Relations
+  - Reading Class Elements Safely and Handling MirroredTypeException
+  - Traversing the Language Model with Element and Type Visitors
+- level1: Validation and Code Generation
   level2:
-  - Thiết kế quy tắc kiểm tra vị trí, kiểu và giá trị annotation
-  - Messager và Diagnostic.Kind cho lỗi, cảnh báo và thông tin
-  - Gắn chẩn đoán vào khai báo, annotation hoặc phần tử cụ thể
-  - 'Filer: sinh mã nguồn, class file và tài nguyên'
-  - Quy tắc đặt tên, package và các phần tử nguồn gốc
-  - Xử lý mã được sinh ở vòng tiếp theo và tránh sinh trùng tệp
-  - 'Giới hạn của API chuẩn: sinh tệp so với sửa cây cú pháp bằng công cụ riêng'
-  - Tạo đầu ra ổn định và phối hợp nhiều processor
-- level1: Công cụ và cấu hình
+  - Designing Validation Rules for Targets, Types, and Element Values
+  - Messager and Diagnostic.Kind for Errors, Warnings, and Notes
+  - Attaching Diagnostics to Specific Declarations, Mirrors, or Values
+  - 'Filer: Generating Java Sources, Class Files, and Resources'
+  - Naming Rules, Packages, and Originating Elements
+  - Processing Generated Code Across Rounds and Avoiding File Collisions
+  - 'Standard API Limits: Generating Files vs. Mutating ASTs'
+  - Producing Deterministic Output and Coordinating Multiple Processors
+- level1: Tooling and Build Configuration
   level2:
-  - Đăng ký processor qua META-INF/services/javax.annotation.processing.Processor
-  - Đăng ký processor trong hệ mô-đun Java
-  - Tách thư viện annotation, processor và chương trình sử dụng
-  - 'javac: -processor, -processorpath và --processor-module-path'
-  - 'javac: -proc:only, -proc:none, -A và -s'
-  - Theo dõi vòng xử lý bằng -XprintRounds và -XprintProcessorInfo
-  - Liên hệ --release, SourceVersion và tính tương thích JDK
-  - Cấu hình processor trong công cụ dựng và đồng bộ với IDE
-- level1: Thiết kế annotation
+  - Registering Processors via META-INF/services/javax.annotation.processing.Processor
+  - Providing Processors in the Java Module System
+  - Separating Annotation API, Processor, and Consumer Modules
+  - 'javac Options: -processor, -processorpath, and --processor-module-path'
+  - 'javac Options: -proc:only, -proc:none, -A, and -s'
+  - Tracing Rounds with -XprintRounds and -XprintProcessorInfo
+  - Aligning --release, SourceVersion, and JDK Compatibility
+  - Configuring Processors in Build Tools and Syncing with IDEs
+- level1: Annotation Design
   level2:
-  - Chọn annotation hay API tường minh theo bài toán
-  - Thiết kế tên gọi thể hiện đúng ý nghĩa siêu dữ liệu
-  - Giữ phần tử ít, rõ nghĩa và có kiểu dữ liệu phù hợp
-  - Chọn Target, Retention, Documented, Inherited và Repeatable có chủ đích
-  - Xác định quy tắc xung đột, độ ưu tiên và trường hợp thiếu annotation
-  - Phân biệt meta-annotation Java Core với annotation tổng hợp của framework
-  - 'Tiến hóa hợp đồng: thêm phần tử, đổi kiểu và thay đổi mặc định'
-  - Chi phí reflection, bộ nhớ đệm và quản lý class loader
-- level1: Kiểm thử và lỗi
+  - Choosing Annotations vs. Explicit APIs for the Problem
+  - Designing Clear Names Expressing Metadata Intent
+  - Keeping Elements Minimal, Clear, and Properly Typed
+  - Choosing Target, Retention, Documented, Inherited, and Repeatable Deliberately
+  - Defining Conflict Rules, Precedence, and Missing-Annotation Defaults
+  - Distinguishing Core Java Meta-Annotations from Framework Composed Annotations
+  - 'Contract Evolution: Adding Elements, Changing Types, and Updating Defaults'
+  - Reflection Overhead, Metadata Caching, and ClassLoader Management
+- level1: Testing and Troubleshooting
   level2:
-  - Kiểm thử biên dịch thành công và các mẫu mã phải bị từ chối
-  - Kiểm thử ma trận Target và Retention
-  - Kiểm thử kế thừa, che khuất và các API tra cứu
-  - Kiểm thử annotation lặp, kiểu chứa và thứ tự kết quả
-  - Kiểm thử annotation trên generic, mảng và record
-  - Kiểm thử processor bằng JavaCompiler và tệp được sinh
-  - Chẩn đoán processor không được phát hiện hoặc không được gọi
-  - TypeNotPresentException, EnumConstantNotPresentException và lỗi thay đổi hợp đồng
-  - AnnotationFormatError, FilerException và cách khoanh vùng nguyên nhân
-- level1: Thực hành tổng hợp
+  - Testing Valid Compilations and Expected Compile-Time Rejections
+  - Testing the Target and Retention Matrix
+  - Testing Inheritance, Shadowing, and Reflection Lookup APIs
+  - Testing Repeatable Annotations, Containers, and Element Ordering
+  - Testing Annotations on Generics, Arrays, and Records
+  - Testing Processors with JavaCompiler and Inspecting Generated Files
+  - Diagnosing Processors Not Discovered or Never Invoked
+  - TypeNotPresentException, EnumConstantNotPresentException, and Contract Skew
+  - AnnotationFormatError, FilerException, and Isolating Root Causes
+- level1: Capstone Practice
   level2:
-  - Tạo annotation mô tả thông tin tài liệu với enum, Class và giá trị mặc định
-  - Xây dựng bộ kiểm tra đối tượng bằng annotation RUNTIME và reflection
-  - Thêm annotation lặp để mô tả nhiều quy tắc kiểm tra
-  - So sánh kết quả khi thay đổi Target, Retention và Inherited
-  - Viết processor phát hiện khai báo không hợp lệ
-  - Sinh một lớp chỉ mục từ các phần tử được đánh dấu
-  - Đóng gói thư viện annotation và processor rồi dùng từ dự án khác
-  - Bảng tổng kết lựa chọn annotation và câu hỏi tự đánh giá
+  - Creating a Documentation Annotation with Enum, Class, and Defaults
+  - Building an Object Validator Using RUNTIME Annotations and Reflection
+  - Adding Repeatable Annotations for Multiple Validation Rules
+  - Comparing Behavior Across Target, Retention, and Inherited Changes
+  - Writing a Compile-Time Processor Rejecting Invalid Declarations
+  - Generating an Index Class from Annotated Elements
+  - Packaging Annotation and Processor Modules for External Reuse
+  - Annotation Design Decision Matrix and Self-Assessment Questions

@@ -1,0 +1,276 @@
+menu:
+- level1: Overview
+  level2:
+  - What Maven Central is and its role in the Java supply chain
+  - Distinguishing Apache Maven, Maven Central, and Central Publisher Portal
+  - Roles of library publishers and library consumers
+  - Distinguishing public, internal, proxy cache, and local repositories
+  - Flow from source code to artifacts downloaded by applications
+  - Distinguishing artifact management from source hosting and app deployment
+  - Roadmap from finding libraries to publishing and verifying a release
+- level1: Artifact Coordinates
+  level2:
+  - groupId, artifactId, and version coordinates in the Maven ecosystem
+  - Roles of packaging, file extensions, and classifiers
+  - Distinguishing the main JAR, sources JAR, and Javadoc JAR
+  - Mapping coordinates to paths under Maven Repository Layout
+  - Distinguishing namespaces, groupIds, and Java package names
+  - Versioning conventions and release vs SNAPSHOT semantics
+  - Roles of POM files and maven-metadata.xml in artifact resolution
+  - Choosing stable coordinates and avoiding assumptions about renaming releases
+- level1: Searching and Inspecting Artifacts
+  level2:
+  - Finding libraries by name, coordinates, and version on Central
+  - Reading project details, publisher info, and source repository links
+  - Identifying versions, packaging types, and companion files
+  - Inspecting POM files and dependency lists before adopting a library
+  - Distinguishing the search UI, artifact download URLs, and publishing APIs
+  - Distinguishing Maven Central from third-party metadata aggregators
+  - Evaluating library suitability without treating Central presence as a quality guarantee
+- level1: Consuming with Maven
+  level2:
+  - Declaring dependencies by coordinates in pom.xml
+  - Understanding Central's role in Maven repository configuration
+  - Distinguishing repositories, pluginRepositories, and distributionManagement
+  - Distinguishing dependency resolution, local install, and remote publishing
+  - Reading dependency trees to identify transitive libraries
+  - Managing versions with dependencyManagement and BOMs
+  - Effects of settings.xml, mirrors, and proxies on actual download sources
+  - Verifying projects consume artifacts outside the publisher's machine
+- level1: Consuming with Gradle
+  level2:
+  - Declaring mavenCentral in repositories
+  - Separating dependency repositories from Gradle plugin repositories
+  - Centralizing repository config with dependencyResolutionManagement
+  - Declaring dependencies and choosing between api and implementation
+  - Reading dependencies and dependencyInsight reports
+  - Managing versions with platforms, constraints, and version catalogs
+  - Filtering repository content to restrict which coordinates resolve from each source
+  - Distinguishing mavenLocal from Maven Central when verifying releases
+  - Recognizing cache and offline-mode effects on verification results
+- level1: Dependencies and Metadata
+  level2:
+  - Direct dependencies, transitive dependencies, and metadata roles
+  - Roles of scope, optional flags, and exclusions in POMs
+  - Distinguishing version management from declaring an actual dependency
+  - How Maven and Gradle resolve version conflicts differently
+  - Distinguishing POM metadata from Gradle Module Metadata
+  - Keeping declared dependencies aligned with library API and runtime needs
+  - Keeping test-only and build-only dependencies out of consumer contracts
+  - Verifying published metadata from independent Maven and Gradle projects
+- level1: Preparing the Library
+  level2:
+  - Identifying which artifacts are appropriate for public distribution
+  - Distinguishing a library JAR from a nested executable Spring Boot JAR
+  - Targeting compatible Java versions and verifying bytecode compatibility
+  - Generating properly populated sources JARs and Javadoc JARs
+  - Resolving Javadoc generation errors before entering publishing pipelines
+  - Auditing resources, configs, and files excluded from release archives
+  - Running tests and reviewing the planned public API surface
+  - Distinguishing a passing local build from being release-ready for external users
+- level1: Publishing POM Metadata
+  level2:
+  - Declaring accurate coordinates and packaging for each published component
+  - Providing project name, description, and URL metadata
+  - Declaring appropriate project license metadata
+  - Declaring developer and SCM repository metadata
+  - Checking against current Maven Central metadata requirements
+  - Inspecting the generated POM rather than only build input configs
+  - Distinguishing parent POMs, aggregator POMs, and dependency-management POMs
+  - Stripping internal paths, local coordinates, and private URLs
+  - Keeping publishing metadata consistent across Maven, Gradle, and release docs
+- level1: Accounts and Namespaces
+  level2:
+  - Registering on Central Publisher Portal and establishing publisher identity
+  - Choosing a namespace based on verified ownership rather than preference
+  - Verifying namespace ownership via DNS domain control
+  - Verifying namespaces linked to supported code-hosting accounts
+  - Distinguishing organization administration from namespace publish permissions
+  - Checking verification status and permissions before uploading artifacts
+  - Managing team members and handing off publish rights when maintainers change
+  - Maintaining project contact points and proof of namespace ownership
+- level1: Publishing Tokens
+  level2:
+  - Distinguishing Portal interactive login from tool credentials
+  - Generating and using Portal user tokens per current guidelines
+  - Mapping tokens to Maven server IDs or Gradle plugin settings
+  - Distinguishing publishing tokens from private artifact-signing keys
+  - Storing tokens in CI secrets instead of source files or POMs
+  - Revoking, rotating tokens, and auditing affected pipelines
+  - Preventing tokens from leaking into logs, diagnostics, or artifact bundles
+- level1: Signing and Integrity
+  level2:
+  - Role of GPG/PGP signatures for published artifacts
+  - Distinguishing public keys, private keys, and passphrases
+  - Generating detached .asc signatures for required release files
+  - Publishing public keys and verifying signature validation
+  - Distinguishing signer authenticity signatures from tamper-detecting checksums
+  - Matching checksum algorithms and sidecar file rules for Maven Central
+  - Verifying signatures against the exact final files uploaded
+  - Managing CI signing keys and key rotation plans
+  - 'Limits of signatures: not proof that a library is secure or bug-free'
+- level1: Deployment Bundles
+  level2:
+  - What a deployment bundle is and which files it contains
+  - Organizing bundle directory paths per Maven Repository Layout
+  - Packaging the primary artifact, POM, sources, Javadoc, and companion files
+  - Distinguishing bundle requirements for JAR vs pom packaging
+  - Checking coordinate, filename, and version consistency across the bundle
+  - Catching missing signatures, bad checksums, and unexpected files
+  - Grouping related modules into a single deployment when appropriate
+  - Checking format and archive size limits prior to upload
+- level1: Publishing with Maven
+  level2:
+  - Role of central-publishing-maven-plugin in the Portal workflow
+  - Configuring the plugin and pinning verified plugin versions
+  - Linking publishingServerId with credentials in settings.xml
+  - Combining sources, Javadoc, and signing steps with publishing
+  - Understanding plugin checksum generation and remaining manual prerequisites
+  - Creating dedicated release profiles and inspecting lifecycle phases
+  - Distinguishing staged validation uploads from autoPublish releases
+  - Waiting for target deployment states so CI does not report success early
+  - Reading deployment results and saving deployment IDs for traceability
+- level1: Publishing with Gradle
+  level2:
+  - Role of maven-publish in defining publications and metadata
+  - Configuring MavenPublication from appropriate Java components
+  - Configuring POM metadata, sourcesJar, and javadocJar tasks
+  - Integrating the signing plugin with release publications
+  - Selecting Central Portal publishing tools and checking maintainer support
+  - Distinguishing community plugins from directly supported Sonatype tooling
+  - Distinguishing bundle upload APIs from standard Maven repository publishing
+  - Inspecting archives and metadata in a local staging repo before upload
+  - Pinning plugin versions and verifying Gradle and JDK compatibility
+- level1: Portal and Publisher API
+  level2:
+  - Publishing by uploading deployment bundles through the Portal UI
+  - Role of the Publisher API in build tool and CI/CD integrations
+  - Authenticating API calls with Portal user tokens per documented protocol
+  - Uploading bundles and persisting the returned deployment ID
+  - Distinguishing USER_MANAGED vs AUTOMATIC publishing modes
+  - Polling deployment status and parsing validation error details
+  - Promoting validated deployments or dropping unpublished deployments
+  - Checking actual server state after upload errors or timeouts before retrying
+- level1: Deployment Lifecycle
+  level2:
+  - Distinguishing uploaded, validated, and publicly released bundles
+  - Understanding PENDING, VALIDATING, and VALIDATED states
+  - Understanding PUBLISHING, PUBLISHED, and FAILED states
+  - Choosing manual approval gates before artifacts become immutable
+  - Testing unpublished deployments using Portal-supported verification mechanisms
+  - Fixing validation failures by submitting a new deployment bundle
+  - Distinguishing dropping an unpublished deployment from deleting a released version
+  - Designing idempotent CI reruns around existing deployments and coordinates
+- level1: Release Verification
+  level2:
+  - Confirming PUBLISHED status before announcing a release
+  - Distinguishing downloadable artifact availability from search index updates
+  - Pulling artifacts from the right repository by full coordinates
+  - Inspecting published JAR, POM, sources, and Javadoc contents
+  - Verifying checksums and signatures of the actually downloaded files
+  - Validating public API and transitive dependencies via an isolated consumer project
+  - Excluding mavenLocal and stale local caches during verification
+  - Linking released versions to commits, Git tags, and release notes
+- level1: SNAPSHOT and Release Versions
+  level2:
+  - Distinguishing mutable test snapshots from immutable releases
+  - Distinguishing Maven Central releases from Central Portal Snapshots
+  - Enabling SNAPSHOT publishing for a namespace as required by the service
+  - Configuring SNAPSHOT publish and consume repositories in Maven and Gradle
+  - Understanding SNAPSHOT metadata and timestamped builds
+  - Distinguishing release validation guarantees from lighter SNAPSHOT checks
+  - Reviewing SNAPSHOT retention policies and build reproducibility impacts
+  - Preventing unintended SNAPSHOT dependencies in stable releases
+- level1: Multi-Module Projects and BOMs
+  level2:
+  - Deciding which modules are public releases vs internal-only modules
+  - Keeping inter-module coordinates and dependency edges accurate
+  - Publishing parent POMs and testing resolution from a clean environment
+  - Publishing BOMs to align versions across a suite of libraries
+  - Distinguishing build aggregator POMs from consumer-facing BOMs
+  - Choosing lockstep vs independent module versioning and documenting trade-offs
+  - Checking signatures, metadata, and companion files for every publication type
+  - Handling multi-module releases without assuming all steps succeed atomically
+- level1: CI/CD Integration
+  level2:
+  - Separating test builds from privileged publishing jobs
+  - Triggering releases from signed tags or controlled manual approvals
+  - Validating consistency among Git tag, version, and source commit
+  - Providing tokens and signing keys via CI secret management
+  - Restricting permissions and shielding release secrets from untrusted PR code
+  - Building a verified artifact set once and reusing it across release stages
+  - Serializing concurrent runs so the same coordinates are never published twice
+  - Recording deployment IDs, checksums, and validation outputs for auditability
+  - Marking release pipelines green only after publish and consumer checks pass
+  - Designing pipeline recovery when CI aborts mid-release
+- level1: Supply Chain Security
+  level2:
+  - Verifying library provenance, coordinates, and potential typosquatting names
+  - Restricting repositories and groupId scopes to reduce dependency confusion
+  - Locking resolved versions and preventing unexpected dependency drift
+  - Distinguishing dependency version locking from cryptographic content verification
+  - Scanning vulnerabilities and SBOM data without treating scans as total guarantees
+  - Linking artifacts to source commits, build provenance, and SBOMs
+  - Auditing published archives for leaked secrets or internal data
+  - Preparing incident response if signing keys, tokens, or accounts leak
+- level1: Operations and Quotas
+  level2:
+  - Distinguishing dependency download failures from release upload errors
+  - Using proxy caches and repository managers as download traffic grows
+  - Avoiding redundant downloads and unnecessary broad repository scans
+  - Handling rate limits and HTTP 429 responses with bounded backoff retries
+  - Monitoring publishing quotas and usage limits under current service policies
+  - Eliminating duplicate attachments while retaining all required artifacts
+  - Diagnosing network, TLS, proxy, and repository routing issues
+  - Checking service status and gathering diagnostic details for support
+- level1: Migrating from OSSRH
+  level2:
+  - Identifying legacy OSSRH configurations and why Central Portal replaces them
+  - Distinguishing retired OSSRH from Portal's OSSRH Staging API compatibility layer
+  - Verifying namespaces and permissions migrated to Central Portal
+  - Replacing OSSRH credentials with Portal user tokens
+  - Choosing direct Portal publishing vs supported compatibility bridges
+  - Auditing legacy plugins, endpoints, and old close/release steps
+  - Mapping deployment transition steps for tools using standard Maven wagon upload
+  - Verifying separate release and SNAPSHOT workflows after migration
+- level1: Troubleshooting Errors
+  level2:
+  - Resolving HTTP 401/403 from invalid tokens, missing roles, or wrong namespaces
+  - Distinguishing namespace verification errors from artifact metadata failures
+  - Fixing missing name, description, URL, licenses, developers, or SCM tags
+  - Fixing missing sources, Javadoc, or signatures by packaging type
+  - Diagnosing signature mismatches or unverifiable public keys
+  - Fixing bad checksums, invalid bundle paths, and mismatched coordinates
+  - Handling version conflicts when an immutable release already exists
+  - Debugging FAILED deployments without guessing from a single short line
+  - Diagnosing unresolved artifacts across repositories, caches, and search indexes
+  - Fixing unresolvable transitive dependencies after the primary JAR publishes
+  - Preparing minimal reproducers and secret-redacted logs for investigation
+- level1: Common Pitfalls
+  level2:
+  - Mistaking mvn install or publishToMavenLocal for publishing to Maven Central
+  - Using an unowned groupId or confusing it with a required Java package name
+  - Publishing an executable fat JAR instead of a properly structured library JAR
+  - Checking only the main JAR while ignoring POM metadata and transitive deps
+  - Assuming upload plugins automatically generate sources, Javadoc, and signatures
+  - Following outdated OSSRH guides as if they were current Portal workflows
+  - Equating VALIDATED deployment status with publicly PUBLISHED availability
+  - Retrying uploads blindly before checking whether the prior deployment arrived
+  - Assuming public releases can be edited or deleted to reuse a version
+  - Verifying releases from local caches and missing issues hit by real consumers
+- level1: Hands-On Practice
+  level2:
+  - 'Orientation lab: tracing coordinates from search portal to repository files'
+  - 'Maven lab: consuming a library and explaining its dependency tree'
+  - 'Gradle lab: resolving the same library and inspecting active metadata'
+  - 'Packaging lab: producing main JAR, sources, Javadoc, and POM for a Java library'
+  - 'Verification lab: catching broken published metadata or wrong dependencies'
+  - 'Signing lab: generating and verifying detached signatures locally'
+  - 'Bundle lab: validating layout, coordinates, and artifact set before upload'
+  - 'Workflow lab: modeling deployment states and manual promotion gates'
+  - 'CI/CD lab: designing a gated release pipeline with concurrency locks and status polling'
+  - 'Multi-module lab: validating parent POMs and BOMs with an isolated consumer project'
+  - 'Troubleshooting lab: diagnosing bad tokens, duplicate versions, and missing artifacts'
+  - 'Capstone lab: planning end-to-end release and verification via Maven Central'
+  - Self-assessment checklist for metadata accuracy, consumability, and provenance
+  - Review questions and scenarios justifying release pipeline design choices

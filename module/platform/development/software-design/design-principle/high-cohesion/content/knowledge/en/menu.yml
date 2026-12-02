@@ -1,0 +1,302 @@
+menu:
+- level1: High Cohesion Overview
+  level2:
+  - What High Cohesion Is in Software Design
+  - Why Parts Within a Code Unit Should Serve a Clear Shared Purpose
+  - Identifying Data, Behavior, Responsibilities, and Boundaries in a Design
+  - Relationship Between Cohesion, Readability, and Cost of Change
+  - Distinguishing Internal Cohesion from Inter-Unit Coupling
+  - Examining Cohesion Across Functions, Classes, Packages, Modules, and Services
+  - High Cohesion vs. Fewer Lines, Fewer Methods, or Many Tiny Classes
+  - Comparing an Example Before and After Reorganizing Responsibilities
+  - Learning Path from Identifying Internal Relationships to Design Verification
+- level1: Responsibilities and Boundaries
+  level2:
+  - Defining Responsibilities by the Value and Outcomes a Unit Provides
+  - Distinguishing a Responsibility from an Isolated Technical Operation
+  - Describing the Purpose of a Function, Class, or Module in Clear Language
+  - Identifying Parts Serving the Same Business Rule or Design Decision
+  - Analyzing Consumers, Owners, and Reasons to Change
+  - Identifying Data, Behavior, and Invariants That Belong Together
+  - Evaluating the Appropriate Abstraction Level of a Boundary
+  - Spotting Missing, Duplicated, or Scattered Responsibilities
+  - Meaningful Boundaries vs. Grouping Code Under Generic Names
+- level1: Cohesion and Coupling
+  level2:
+  - Distinguishing Internal Cohesion from External Coupling
+  - Evaluating Cohesion and Coupling as Two Separate Design Dimensions
+  - Analyzing Well-Cohesive Designs That Still Depend on Too Many External Parts
+  - Identifying Low-Coupling Designs Holding Disconnected Responsibilities
+  - Relating Encapsulation and Information Hiding to Both Goals
+  - Assessing Whether Splitting Classes Increases Collaboration Overhead
+  - Choosing Boundaries That Concentrate Rules and Reduce Detail Dependencies
+  - Necessary Connections vs. Constraints Causing Cascading Changes
+  - Evaluating Whole-Design Benefit Rather Than Optimizing One Metric Alone
+- level1: Types of Cohesion
+  level2:
+  - Purpose and Scope of Cohesion Classifications
+  - Coincidental Cohesion Among Parts Without a Shared Purpose
+  - Logical Cohesion and the Role of Selector Parameters
+  - Temporal Cohesion in Initialization and Teardown Routines
+  - Procedural Cohesion Around Execution Sequence
+  - Communicational Cohesion Through Shared Data
+  - Sequential Cohesion Along Output-to-Input Chains
+  - Functional Cohesion Around a Single Well-Defined Function
+  - Informational Cohesion Around a Data Structure and Related Operations
+  - Sharing Data vs. Genuinely Protecting a Unified Meaning
+  - Limits of Classical Taxonomies for Object-Oriented and Modern Systems
+- level1: Signs and Evidence
+  level2:
+  - Tracing Usage Flows to Identify Actually Related Parts
+  - Mapping Methods, Data Fields, and Internal Calls
+  - Finding Behavior Groups Sharing Data or Protecting an Invariant
+  - Comparing Names Against What the Code Actually Does
+  - Observing Parts That Consistently Change Together
+  - Business-Driven Co-Change vs. Copy-Paste Co-Change
+  - Detecting Unrelated Method Clusters Inside One Class
+  - Checking Dependencies That Serve Only a Small Subset of Responsibilities
+  - Combining Source Code, Tests, and Change History Before Concluding
+  - Recording Design Hypotheses Alongside Missing Evidence
+- level1: Function Cohesion
+  level2:
+  - Identifying One Meaningful Result a Function Is Responsible for Producing
+  - Keeping Processing Steps at a Consistent Abstraction Level
+  - Spotting Functions That Mix Calculation, Persistence, and UI Control
+  - Distinguishing a Multi-Step Workflow from Unrelated Responsibilities
+  - Splitting Functions by Intent and Data Flow
+  - Reducing Temporary Variables and Mental State Span
+  - Handling Flag Parameters That Select Fundamentally Different Behaviors
+  - Evaluating Side Effects and Execution Order Within a Function's Purpose
+  - Avoiding Mechanical Function Splitting That Scatters Meaning
+  - Verifying Readability and Changeability After Reorganizing Functions
+- level1: Class Cohesion
+  level2:
+  - Describing the Central Concept or Responsibility of a Class
+  - Checking Fields Against the Behaviors the Class Provides
+  - Keeping Validity-Preserving Rules Close to Related Data
+  - Identifying Field and Method Subsets Forming Separate Responsibilities
+  - Analyzing Constructors with Many Dependencies Unused Together
+  - Evaluating Classes Mixing Multiple Abstraction Levels
+  - Splitting Classes by Responsibility and State Lifecycle
+  - Purposeful Small Classes vs. Over-Fragmented Tiny Classes
+  - Large Yet Cohesive Classes vs. Small Yet Purposeless Classes
+  - Verifying Contracts and Collaborations After Adjusting Class Boundaries
+- level1: Data and Behavior
+  level2:
+  - Identifying Data Ownership and State-Mutation Authority
+  - Moving Behavior to Where Sufficient Information and Decision Responsibility Live
+  - Necessary Data Access vs. Reaching into Internal Details
+  - Identifying Data Clusters Worth Modeling as Separate Concepts
+  - Encapsulating Values with Validation Rules in Value Objects
+  - Distinguishing Domain Behavior from Boundary Data Translation
+  - Evaluating Immutable Data and Pure Functions in Cohesive Design
+  - Keeping DTOs and Transfer Structures Aligned with Their Role
+  - Avoiding Moving All Processing into a Class Just Because It Holds Data
+  - Verifying Invariants and Ownership After Moving Behavior
+- level1: Interface Cohesion
+  level2:
+  - Identifying the Needs of Each Consumer Group Using an Interface
+  - Recognizing Operations Serving a Meaningful Shared Role
+  - Spotting Fat Interfaces Forcing Consumers to Depend on Unused Operations
+  - Distinguishing Cohesive Interfaces from Single-Method Interfaces
+  - Segregating Interfaces by Role When Consumer Needs Differ
+  - Checking Names, Parameters, and Results Against a Shared Contract
+  - Evaluating Pass-Through Interfaces and Excess Indirection Risk
+  - Keeping Public Contracts Stable While Reorganizing Internals
+  - Verifying Consumers After Adjusting Interface Boundaries
+- level1: Package Cohesion
+  level2:
+  - Assessing Whether a Package Represents a Capability or Technical Detail
+  - Comparing Packaging by Layer vs. Packaging by Feature
+  - Evaluating the Shared Purpose of Classes Within a Package
+  - Keeping Implementation Details Close to Their Contracts and Consumers
+  - Spotting Utility Packages Collecting Unrelated Responsibilities
+  - Checking Cyclic Dependencies and Classes Used Across Many Boundaries
+  - Defining Public API and Internal Parts of a Package
+  - Naming Packages by Domain Meaning Rather Than Class Stereotypes
+  - Checking Code Discoverability and Change Scope for a Requirement
+- level1: Module Cohesion
+  level2:
+  - Defining Purpose, Contracts, and Ownership of a Module
+  - Grouping Components with Related Rules and Change Directions
+  - Evaluating Parts That Must Be Reused Together
+  - Analyzing Release Cadences and Compatibility Requirements Across Components
+  - Spotting Shared Modules Accumulating Too Many Concerns
+  - Separating Core Logic from Integration Details When Needed
+  - Keeping Internal Data and Decisions Behind a Clear Contract
+  - Distinguishing Module Boundaries from Directory or Build Project Splits
+  - Assessing Impact of Splitting One Module into Multiple Release Units
+  - Verifying Independent Changeability While Supporting Usage Flows
+- level1: Service Cohesion
+  level2:
+  - Defining the Business Capability a Service Provides
+  - Evaluating Data and Rule Ownership of a Service
+  - Distinguishing Deployment Boundaries from Responsibility Boundaries
+  - Detecting Chatty Services Calling Back and Forth for One Small Decision
+  - Analyzing Changes That Force Multiple Services to Release Together
+  - Assessing Data Consistency and Transactions Before Splitting Services
+  - Keeping Modules In-Process Instead of Distributing Prematurely
+  - Limiting Shared Internal Models Across Services
+  - Validating Boundaries Against Business Behavior and Operational Cost
+- level1: Domain Modeling
+  level2:
+  - Using Domain Language to Discover Responsibilities and Core Concepts
+  - Identifying Rules That Must Be Enforced and Changed Together
+  - Evaluating Entities, Value Objects, and Domain Services by Role
+  - Grouping Data Needing Consistency Protection Inside an Appropriate Boundary
+  - Relating Bounded Contexts to Model Meaning
+  - Distinguishing Shared Field Names from Shared Concepts Across Contexts
+  - Preventing Storage or Messaging Details from Diluting Business Rules
+  - Recognizing Simple Models That Do Not Yet Need Many Domain Classes
+  - Validating Boundaries Against Business Scenarios and Expected Changes
+- level1: Layering and Orchestration
+  level2:
+  - Distinguishing Business Rules, Application Orchestration, and Infrastructure Details
+  - Spotting Orchestration Classes Pulled into Fine-Grained Data Processing
+  - Keeping Multi-Step Workflows Focused with Clear Purpose and Contracts
+  - Separating What Decision to Make from How Execution Runs When Appropriate
+  - Evaluating Controller, Service, and Repository Roles by Actual Responsibility
+  - Avoiding Using Layer Names as an Excuse to Dump Everything into One Class
+  - Analyzing Data Mapping and Input Validation at Boundaries
+  - Evaluating When to Add or Collapse Intermediate Layers
+  - Verifying End-to-End Execution Flows After Reallocating Responsibilities
+- level1: Related Principles
+  level2:
+  - Distinguishing High Cohesion from the Single Responsibility Principle
+  - Comparing Reasons to Change with Relationships Among Internal Parts
+  - Relating Interface Segregation to Consumer Needs
+  - Relating Dependency Inversion to Keeping Details Out of Core Responsibilities
+  - Role of Encapsulation and Information Hiding in Preserving Boundaries
+  - Relating Information Expert to Where Behavior Belongs
+  - Balancing High Cohesion and Low Coupling When Assigning Responsibilities
+  - Applying DRY Without Merging Rules That Change Independently
+  - Using KISS and YAGNI to Avoid Unnecessary Boundaries and Abstractions
+- level1: Code Organization Styles
+  level2:
+  - Evaluating Cohesion in Object-Oriented Design via State and Behavior
+  - Evaluating Cohesion in Functional Design via Transformations and Data Types
+  - Organizing Pure Functions Around a Shared Purpose or Concept
+  - Distinguishing Well-Themed Utility Functions from Grab-Bag Operations
+  - Evaluating Multi-Step Data Pipelines as Cohesive Workflows
+  - Grouping by Functional Capability vs. Splitting Code by Technical Keywords
+  - Preserving Composability Without Losing Business Semantics
+  - Avoiding Applying One Paradigm's Cohesion Criteria Mechanically to Another
+- level1: Low Cohesion Smells
+  level2:
+  - Identifying Multi-Responsibility Classes and Overloaded Central Classes
+  - Detecting Divergent Change When One Class Changes for Unrelated Reasons
+  - Spotting Scattered Rules Forcing One Change Across Many Places
+  - Detecting Feature Envy When Behavior Targets Another Class's Data Excessively
+  - Spotting Long Parameter Lists and Repeating Data Clumps
+  - Detecting Mode Flags Controlling Distinct Responsibilities
+  - Identifying State Relevant to Only a Small Subset of Class Behaviors
+  - Evaluating Generic Names Like Manager, Helper, and Utils in Context
+  - Spotting Tests Requiring Many Unrelated Dependencies to Set Up
+  - Distinguishing Suspicious Smells from Proof That Code Must Be Split Now
+- level1: Splitting Responsibilities
+  level2:
+  - Extracting Functions by Intent Rather Than Line Count
+  - Extracting Classes from Cohesive Groups of Data and Behavior
+  - Splitting Interfaces When Consumers Require Distinct Roles
+  - Introducing Parameter Objects for Data Groups Sharing Meaning
+  - Isolating Side Effects from Pure Calculations When It Clarifies Responsibilities
+  - Separating Integration Mechanics from Business Decisions
+  - Choosing What to Extract First by Confidence and Risk
+  - Preserving Existing Contracts While Migrating Callers
+  - Verifying New Classes or Modules Have Clear Independent Responsibilities
+  - Avoiding Creating Units More Tightly Coupled Than the Original Structure
+- level1: Merging and Moving
+  level2:
+  - Moving Methods to Where Appropriate Responsibility and Information Live
+  - Moving Fields Together with Behavior Protecting State
+  - Consolidating Scattered Rules into One Clear Owner
+  - Merging Low-Value Classes When Current Boundaries No Longer Make Sense
+  - Moving Code Closer to Its Consumer When Actual Reuse Is Low
+  - Distinguishing Merging Shared Responsibilities from Coincidental Syntax Similarity
+  - Evaluating Encapsulation and Dependency Direction After Moving
+  - Verifying Data Lifecycles and Execution Order Across Collaborators
+  - Preserving Independent Changeability for Accidentally Similar Rules
+- level1: Refactoring Workflow
+  level2:
+  - Defining Cohesion Problems and Design Goals Using Concrete Evidence
+  - Identifying Contracts, Invariants, and Behaviors That Must Be Preserved
+  - Reading Usage Flows Before Deciding New Boundaries
+  - Establishing Protective Tests and Baseline Verification Data
+  - Sequencing Splits, Merges, and Moves in Small Steps
+  - Updating Data, Behavior, and Callers Without Out-of-Scope Semantic Changes
+  - Reviewing Structural Refactorings Separately from Feature Requirement Changes
+  - Verifying Impacts on APIs, Persistence, Config, and Object Lifecycles
+  - Re-Evaluating Hypotheses When Changes Increase Coordination or Hurt Readability
+  - Recording Boundary Rationale and Refactoring Stop Criteria
+- level1: Metrics and Limits
+  level2:
+  - Role of Cohesion Metrics in Supporting Design Diagnostics
+  - Modeling Method-Field Relationships to Observe Structure
+  - Understanding LCOM Metric Families and Differences Across Definitions
+  - Exploring Direct and Indirect Cohesion Metrics Such as TCC and LCC
+  - Effects of Static Methods, Constructors, and Accessors on Metrics
+  - How Shared Fields Like Loggers Create Illusory Structural Cohesion
+  - Distinguishing Measured Structural Links from Semantic Responsibility Links
+  - Combining Co-Change History with Actual Usage Patterns
+  - Limits of Applying Class-Level Metrics to Packages, Modules, or Services
+  - Avoiding Blanket Thresholds to Judge Every Design Automatically
+  - Combining Before-and-After Metrics with Readability, Testing, and Change Evidence
+- level1: Design Testing
+  level2:
+  - Using Tests to Verify Behavior After Adjusting Boundaries
+  - Observing Data Setup and Dependency Overhead Required for a Responsibility
+  - Writing Tests Around Rules and Invariants Owned by the Unit
+  - Verifying Cross-Unit Contract Interactions After Splitting
+  - Avoiding Coupling Tests to Internals Just to Enforce Desired Structure
+  - Checking Errors, Side Effects, and State-Update Timing
+  - Using a Concrete Change Request to Measure Modified-Code Blast Radius
+  - Combining Unit Tests, Integration Tests, and Boundary Checks Appropriately
+  - Distinguishing Easy-to-Write Tests from Complete Evidence of Design Quality
+- level1: Trade-Offs and Limits
+  level2:
+  - Balancing Focused Responsibilities Against Unit Size and Complexity
+  - Weighing Local Cohesion Against End-to-End Business Flow Coordination
+  - Distinguishing Shared Data from Shared Transaction Boundaries
+  - Considering Performance, Allocations, and Call Paths When Splitting Components
+  - Maintaining Compatibility with Frameworks, Public APIs, and Storage Models
+  - Evaluating Design of Generated or Externally Constrained Integration Code
+  - Avoiding Circular Dependencies After Pulling Behavior Closer to Data
+  - Spotting Over-Fragmented Boundaries That Hurt Navigation and Comprehension
+  - Accepting Current Structure When Refactoring Cost Exceeds Expected Benefit
+  - Aiming for Practical Improvement Rather Than an Idealized Absolute Design
+- level1: Evolution and Maintenance
+  level2:
+  - Tracking Responsibility Drift as Business Requirements Evolve
+  - Detecting Once-Good Boundaries That Now Harbor Divergent Change Axes
+  - Re-Evaluating Shared Components as Consumer Counts Grow
+  - Governing Ownership and Design Decisions at Module Boundaries
+  - Keeping Names and Documentation Aligned with Current Responsibilities
+  - Taking Opportunistic Refactoring Steps During Related Feature Changes
+  - Recording Design Debt with Concrete Impacts and Examples
+  - Re-Checking Real Benefits Across Multiple Subsequent Changes
+  - Preventing Cohesion Tuning from Becoming Aimless Class or Service Splitting
+- level1: Team Reviews
+  level2:
+  - Stating Purpose and Responsibility Boundaries Before Reading Details
+  - Asking Whether Components Truly Belong Together
+  - Asking Where a Single Business Rule Is Currently Scattered
+  - Separating Feedback on Responsibilities from File Placement or Naming Preferences
+  - Presenting Evidence from Usage Flows, State, and Change History
+  - Comparing Options to Keep, Split, Merge, or Move
+  - Aligning on Trade-Offs with Owners of Affected Contracts
+  - Separating Immediate Fixes from Items to Monitor Later
+  - Recording Decision Rationale to Avoid Repeating Debates Without New Context
+- level1: Scenarios and Practice
+  level2:
+  - Analyzing an Order Class Mixing Pricing Rules, Persistence, and Notifications
+  - Splitting a Multi-Step Function While Preserving Clear Overall Intent
+  - Designing a Value Object Protecting Rules of a Data Group
+  - Splitting Management and Lookup Interfaces by Consumer Needs
+  - Evaluating a Utility Class Before Deciding Whether to Split or Keep It
+  - Consolidating a Business Rule Edited Repeatedly Across Multiple Modules
+  - Comparing Layer-Based vs. Feature-Based Grouping for the Same Requirement
+  - Evaluating a Module Worth Keeping Together Despite Diverse Class Roles
+  - Analyzing a Service-Split Proposal That Increases Chatter and Data Coupling
+  - Cross-Checking LCOM or Related Metrics Against Actual Responsibility Reading
+  - Applying a Requirement Change Before and After Refactoring to Compare Impact
+  - Documenting a Design Case with Smells, Proposed Boundaries, Trade-Offs, and Evidence

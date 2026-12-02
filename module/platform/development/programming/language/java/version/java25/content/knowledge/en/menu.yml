@@ -1,0 +1,239 @@
+menu:
+- level1: Java 25 Overview
+  level2:
+  - Scope of Java 25 and Changes Still Relevant in Modern Java Development
+  - Distinguishing Standard, Preview, Incubator, and Experimental Features in JDK 25
+  - Long-Term Support Timelines and Security Updates by JDK Distributor
+  - Choosing Features to Adopt for Apps, Libraries, Services, and CLI Tools
+  - Map of Language, API, JVM, Observability, and Performance Changes in Java 25
+  - Principles for Evaluating Features by Stability, Value, and Upgrade Cost
+- level1: JDK 25 Setup
+  level2:
+  - Choosing a JDK 25 Distribution and Update Build for Your Deployment Platform
+  - Installing JDK 25, Configuring JAVA_HOME, and Verifying java and javac Versions
+  - Managing Multiple JDKs and Syncing Versions Across Local Machines, IDEs, and CI
+  - Configuring Toolchains and Release Levels to Target Java 25 Accurately
+  - Running Source Files, Compiling Classes, and Packaging Java 25 Programs
+  - Configuring Preview Features, Incubator Modules, and Experimental Flags Separately
+  - Verifying JDK 25 Support Across IDEs, Build Tools, and Static Analyzers
+- level1: Compact Source Files
+  level2:
+  - Purpose and Finalized Status of Compact Source Files in Java 25
+  - Structure of Compact Source Files, Implicitly Declared Classes, and Usage Scope
+  - Declaring Methods, Fields, and Member Types in Compact Source Files
+  - Implicit Imports and Identifying Available Type Names
+  - Using IO to Read Input and Print Output in Small Programs
+  - Running Source Files Directly and Passing Command-Line Arguments
+  - Limitations on Packages, Code Organization, and Reusability in Compact Source Files
+  - Migrating Compact Source Programs to Explicit Classes as Scale Grows
+- level1: The main Method
+  level2:
+  - Accepted main Method Signatures in Java 25
+  - Writing a Parameterless Instance main for Minimal Programs
+  - Using main with String[] to Handle Command-Line Arguments
+  - Main Method Selection Rules When Multiple Eligible Signatures Exist
+  - Access Modifiers and Inheritance Behavior of main Methods
+  - Object Instantiation Requirements When Launching an Instance main
+  - Applying Instance main in Both Explicit Classes and Compact Source Files
+  - Handling Entry-Point Errors and Compatibility with Launchers, IDEs, and Packagers
+- level1: Module Imports
+  level2:
+  - Purpose and Finalized Status of Module Import Declarations in Java 25
+  - Syntax of import module and Importing Types from java.base
+  - Exported Packages and Accessible Type Sets Through Module Imports
+  - Relationship Among Module Imports, Readability, and the Module Dependency Graph
+  - Impact of requires transitive on Imported Types
+  - Using Module Imports in Unnamed Modules and Named Modules
+  - Combining Module Imports with Single-Type, On-Demand, and Static Imports
+  - Detecting Ambiguous Type Names and Resolving Them with Explicit Imports
+  - Choosing Module Imports Based on Clarity, Project Conventions, and Maintainability
+- level1: Flexible Constructor Bodies
+  level2:
+  - Purpose and Finalized Status of Flexible Constructor Bodies in Java 25
+  - Prologue and Epilogue Sections Around super or this Calls in Constructors
+  - Validating Arguments and Failing Fast Before Calling the Superclass Constructor
+  - Computing Intermediate Values to Pass to super or this
+  - Early Construction Context and Restrictions on Using the Instance Under Construction
+  - Field Assignments Permitted Before super and Instance State Access Limits
+  - Execution Order of Field Initializers, Initializer Blocks, and Constructor Chains
+  - Handling Exceptions and Avoiding Side Effects When Construction Fails
+  - Constraints for Inheritance, Nested Classes, and Record Constructors
+  - Refactoring Long Constructors and Testing Object Invariants
+- level1: ScopedValue
+  level2:
+  - Purpose and Finalized Status of ScopedValue in Java 25
+  - Creating ScopedValue Keys and Designing Key Access Scope
+  - Binding Values with run or call Over an Execution Scope
+  - Reading Values, Checking Bindings, and Handling Unbound Keys
+  - Binding Multiple Keys and Rebinding Values in Nested Scopes
+  - Binding Lifetime and Context Restoration Upon Exiting a Scope
+  - Distinguishing Binding Immutability from Value Object Mutability
+  - Propagating Errors and Exceptions While Preserving Context Cleanup
+  - Relationship Among ScopedValue, Virtual Threads, and Structured Concurrency
+  - Choosing ScopedValue, Explicit Parameters, or ThreadLocal for State Sharing
+- level1: Applying ScopedValue
+  level2:
+  - Designing Request Contexts with Correlation IDs, Tenants, and Caller Info
+  - Propagating Context Across Service Layers with Clear Binding Boundaries
+  - Restricting Sensitive Data and Access Controls for Context Keys
+  - Integrating Contexts with Logging, Tracing, and Framework Context Mechanisms
+  - Distinguishing Structured Inheritance from Arbitrary Executor Execution
+  - Testing Nested Scopes, Exceptions, and Isolation Across Concurrent Requests
+  - Migrating Suitable Read-Only Contexts from ThreadLocal to ScopedValue
+  - Evaluating Context Overhead and Avoiding Turning ScopedValue into Global State
+- level1: Key Derivation API
+  level2:
+  - Purpose and Finalized Status of the Key Derivation Function API in Java 25
+  - KDF Model, Algorithms, Derivation Parameters, and Cryptographic Providers
+  - Selecting and Instantiating KDF Algorithms Through the Provider System
+  - HKDF and Roles of Input Keying Material, Salt, Info, and Output Length
+  - Distinguishing Extract, Expand, and Combined Extract-and-Expand Steps
+  - Deriving SecretKey Instances or Raw Bytes for Target Uses
+  - Separating Derived Keys Across Purposes Using Context Info
+  - Distinguishing HKDF Key Derivation from Password Hashing and Random Generation
+  - Managing Keying Material Lifecycles, Sensitive Data, and Provider Errors
+  - Testing Against Standard Test Vectors and Verifying Cross-Component Interoperability
+- level1: AOT Cache
+  level2:
+  - Goals of AOT Cache for Startup Time and Application Warm-Up
+  - Relationships Among AOT Cache, Class Loading, Linking, JIT, and CDS
+  - Training and Cache Creation Workflow Using JDK 25 CLI Mechanisms
+  - Configuring the JVM to Use the Cache and Verifying Successful Load
+  - Selecting Representative Training Workloads for Critical Code Paths
+  - Role of Ahead-of-Time Method Profiling in Warming Up Code
+  - Distinguishing Cached AOT Metadata from Runtime Application State
+  - Impact of Classpath, Module Path, Class Loaders, and Dynamic Classes
+  - Identifying Why an AOT Cache Is Incompatible, Ignored, or Rejected
+  - Distinguishing HotSpot AOT Cache from Native Image Ahead-of-Time Compilation
+- level1: Operating AOT Cache
+  level2:
+  - Defining Cache Compatibility with JDK Builds, App Code, and Runtime Flags
+  - Building the AOT Cache in CI Pipelines and Tying It to App Releases
+  - Packaging the Cache in Containers and Controlling Deployment Paths
+  - Managing Provenance, Permissions, and Sensitive Data in Cache Artifacts
+  - Choosing Fallback Startup Modes When the AOT Cache Cannot Be Used
+  - Measuring Startup Time, Memory Usage, Initial Latency, and Steady-State Performance
+  - Designing Paired Benchmarks With and Without Cache Across Clean Runs
+  - Balancing Training Cost, Cache Storage Size, and Operational Gains
+- level1: JFR Sampling
+  level2:
+  - JFR Event Recording Architecture and Selecting Profiles by Observability Goal
+  - Starting, Stopping, and Dumping Recordings via JVM Flags or Diagnostic Tools
+  - Cooperative Sampling in JDK 25 and Significance of Safepoint-Aligned Sampling
+  - How Sampling Mechanisms Affect Stack Traces and Hotspot Identification
+  - Tuning Sampling Periods, Recording Duration, and Profiling Overhead
+  - Correlating Execution Samples with GC, Allocation, Lock, and I/O Events
+  - Inspecting Recordings with the jfr CLI and Compatible JDK Mission Control
+  - Protecting Sensitive Data in Recordings and Setting Retention Limits in Production
+- level1: JFR Method Timing and Tracing
+  level2:
+  - Goals of JFR Method Timing and Tracing in JDK 25
+  - Selecting Methods to Time or Trace Based on Specific Diagnostic Questions
+  - Distinguishing Method Timing Statistics from Per-Invocation Trace Events
+  - Configuring Filters, Thresholds, and Collection Scopes to Bound Event Volume
+  - Reading Invocation Counts, Durations, and Stack Traces in Recording Context
+  - Correlating Method Data with Slow Requests, Locks, I/O, and GC Events
+  - Evaluating Instrumentation Impact on Latency and Measurement Accuracy
+  - Designing Workflows to Enable Briefly, Capture Evidence, and Disable Tracing
+- level1: CPU-Time Profiling
+  level2:
+  - Experimental Status of JFR CPU-Time Profiling in JDK 25
+  - Distinguishing CPU Time, Wall-Clock Time, and Thread Wait States
+  - Checking Platform Support and Requirements to Enable the CPU Sampler
+  - Configuring CPU Sampling and Capturing Recordings Under Representative Load
+  - Analyzing Stack Traces to Pinpoint CPU-Intensive Code
+  - Cross-Checking CPU Data Against Execution Samples, Throughput, and OS Metrics
+  - Understanding Resolution Limits, Skew, and Overhead of Experimental Features
+- level1: Compact Object Headers
+  level2:
+  - Goals and Finalized Status of Compact Object Headers in JDK 25
+  - Object Header Layout and Impact on Heap Object Size
+  - Enabling UseCompactObjectHeaders and Verifying Effective JVM Flags
+  - Interactions with Object Alignment, Compressed Oops, Locking, and GCs
+  - Evaluating Compatibility with Agents, Profilers, and Native Code
+  - Measuring Changes in Heap Footprint, Allocation Rate, GC, and App Throughput
+  - Deciding Rollout Based on Object Size Distributions and Benchmark Results
+- level1: Generational Shenandoah
+  level2:
+  - Goals and Finalized Status of Generational Shenandoah in JDK 25
+  - Generational Regions, Object Lifetimes, and Concurrent Collection
+  - Checking JDK Distributions, Platforms, and Configs Supporting Shenandoah
+  - Selecting Generational Mode and Verifying the Active Collector
+  - Reading GC Logs to Assess Latency, Allocation Rate, and Heap Pressure
+  - Measuring Throughput, Memory Footprint, and Latency Percentiles Under Load
+  - Comparing Against Existing GC Configs and Defining Selection or Rollback Criteria
+- level1: Structured Concurrency
+  level2:
+  - Scope and Fifth Preview Status of Structured Concurrency in Java 25
+  - Organizing Subtasks Within a Scope with Clear Lifetimes
+  - Choosing Joiners and Policies for Handling Task Success or Failure
+  - Coordinating Joining, Subtask Cancellation, Thread Interruption, and Deadlines
+  - Propagating ScopedValue Bindings to Subtasks Inside a Structured Scope
+  - Managing Resources and Ensuring Subtasks Finish Before Closing the Scope
+  - Testing Per-Branch Failures, Timeouts, and Uninterruptible Tasks
+  - Configuring Preview Flags and Re-Evaluating APIs Across JDK Releases
+- level1: Primitive Types in Patterns
+  level2:
+  - Third Preview Scope of Primitive Types in Patterns, instanceof, and switch
+  - Testing Primitive Types and Exact Value Conversions with instanceof
+  - Binding Primitive Pattern Variables and Using Values in Conditional Branches
+  - Applying Primitive Patterns in switch with Appropriate Guards
+  - Analyzing Exhaustiveness, Branch Ordering, and Unreachable Cases
+  - Testing Boundary Values, Precision Loss, NaN, and null with Boxing
+  - Enabling Preview Mode and Weighing Stability Before Shared-Code Adoption
+- level1: Stable Values
+  level2:
+  - Purpose and Preview Status of Stable Values in JDK 25
+  - Lazy Initialization with Stable Values vs. final Fields
+  - Concurrency Guarantees and Safe Publication After Initialization
+  - Organizing Single or Indexed Stable Collections Within Preview API Scope
+  - Handling Initialization Failures, Circular Dependencies, and Side Effects
+  - Applying Stable Values to Expensive-to-Initialize Data After Measurement
+  - Limits on Library Usage and Assessing API Changes During JDK Upgrades
+- level1: PEM Encodings
+  level2:
+  - Goals and Preview Status of PEM Encodings of Cryptographic Objects in JDK 25
+  - PEM Encoding and Decoding Model for Supported Cryptographic Objects
+  - Distinguishing the PEM Wrapper from Underlying Key or Certificate Structures
+  - Reading, Writing, and Verifying Cross-System Cryptographic Interoperability
+  - Handling Malformed Input and Protecting Private Keys and Passwords
+  - Configuring Preview Flags and Deciding Adoption by Provider Needs and Stability
+- level1: Vector API
+  level2:
+  - Tenth Incubator Status of the Vector API in JDK 25
+  - Vector, Species, Lane, and Mask Model for Data-Parallel Computation
+  - Configuring the Incubator Module and Checking JVM and Hardware Support
+  - Handling Tail Elements, Alignment, and Algorithmic Correctness
+  - Evaluating Real SIMD Vectorization, Conversion Overhead, and Multi-Arch Speed
+  - Incubator Compatibility Limits and Criteria for Retaining Scalar Fallbacks
+- level1: Upgrade Impact
+  level2:
+  - Inventorying Source JDKs, App Components, and Environments to Upgrade
+  - Distinguishing Source, Binary, Linkage, and Runtime Behavioral Compatibility
+  - Checking Removed, Restricted, or Behavior-Changed APIs Affecting Existing Code
+  - Auditing Internal JDK Dependencies, Reflective Access, and Unsupported JVM Flags
+  - Assessing JNI, Native Access, Agents, and Native Libraries When Upgrading JDK
+  - Reviewing Cryptographic Providers, TLS, Certificates, and Active Security Configs
+  - Checking Charset, Locale, Time Zone, and Environment Data Changes Affecting Tests
+  - Evaluating Removal of the 32-Bit x86 Port and Target Runtime Availability
+  - Triaging Upgrade Errors and Migrating to Supported APIs, Tools, or Platforms
+- level1: Build and Deployment
+  level2:
+  - Aligning Compile JDK, Test JDK, and Runtime JDK Across CI Pipelines
+  - Checking Java 25 Support in Maven, Gradle, Plugins, and Annotation Processors
+  - Configuring --release vs. source, target, and Bytecode Versions
+  - Isolating Preview and Incubator Configs from Default Release Builds
+  - Verifying JAR, Module, Runtime Image, and Container Packaging on JDK 25
+  - Running Functional, Concurrency, Integration, and Third-Party Library Tests
+  - Establishing Performance Baselines for CPU, Memory, GC, and Latency
+  - Rolling Out Canary Deployments, Monitoring with JFR, and Preparing Rollbacks
+- level1: Capstone Practice
+  level2:
+  - Building a CLI Tool with Compact Source Files, IO, and Instance main
+  - Organizing Module Imports and Resolving Type Name Conflicts Across Packages
+  - Refactoring Constructors with Pre-Super Validation and Object Invariants
+  - Designing Request Contexts with ScopedValue and Testing Concurrent Execution
+  - Deriving Purpose-Scoped Keys with KDF and Verifying with Test Vectors
+  - Creating an AOT Cache, Measuring Startup, and Comparing Cold-Run Baselines
+  - Investigating High CPU or Slow Requests Using JDK 25 JFR Features
+  - Completing an Upgrade Dossier with Compatibility Evidence, Benchmarks, and Rollout Criteria

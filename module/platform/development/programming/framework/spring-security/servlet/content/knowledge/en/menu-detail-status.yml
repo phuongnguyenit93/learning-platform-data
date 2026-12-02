@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: overview-001
     title: 'Spring Security trong ứng dụng Servlet: phạm vi và các vấn đề cần giải quyết'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: overview-002
     title: 'Xác thực, phân quyền và bảo vệ trước tấn công: ba trách nhiệm liên quan'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: overview-003
     title: 'Người dùng, principal, credentials, role và authority: bản đồ thuật ngữ'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: overview-004
     title: Luồng yêu cầu từ trình duyệt đến bộ lọc bảo mật, MVC và tầng nghiệp vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: overview-005
     title: Phân biệt bảo mật bằng phiên, HTTP Basic và Bearer token
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: overview-006
     title: Quan hệ giữa Spring Security, Spring MVC, Servlet Container và Spring Boot
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: overview-007
     title: Ranh giới với WebFlux, máy chủ cấp quyền và hệ thống quản lý danh tính
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: overview-008
     title: Kiến thức nền, lộ trình đọc và cách quan sát một yêu cầu được bảo vệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -79,7 +79,7 @@ menu:
   childs:
   - slug: servlet-foundation-001
     title: HttpServletRequest, HttpServletResponse và vòng đời một yêu cầu HTTP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
     summary: ''
   - slug: servlet-foundation-002
     title: Filter, FilterChain và nguyên tắc gọi chain.doFilter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: servlet-foundation-003
     title: DispatcherServlet và vị trí của bộ lọc trước HandlerInterceptor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: servlet-foundation-004
     title: HttpSession, cookie và mối quan hệ giữa trình duyệt với máy chủ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: servlet-foundation-005
     title: Context path, servlet path và đường dẫn dùng khi khớp yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: servlet-foundation-006
     title: Các kiểu điều phối REQUEST, FORWARD, INCLUDE, ERROR và ASYNC
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: servlet-foundation-007
     title: Vòng đời luồng xử lý và giới hạn của ThreadLocal trong ứng dụng web
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: servlet-foundation-008
     title: HTTPS, proxy và ranh giới tin cậy của các header chuyển tiếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -154,7 +154,7 @@ menu:
   childs:
   - slug: bootstrap-001
     title: Chọn phiên bản tương thích giữa Java, Spring Boot và Spring Security
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
     summary: ''
   - slug: bootstrap-002
     title: Các thành phần core, web, config, crypto và spring-security-test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: bootstrap-003
     title: Khởi tạo ứng dụng Servlet với spring-boot-starter-security
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: bootstrap-004
     title: 'Hành vi mặc định: tài khoản, mật khẩu sinh tự động và trang đăng nhập'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: bootstrap-005
     title: Tạo bean SecurityFilterChain và UserDetailsService đầu tiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: bootstrap-006
     title: Đăng ký bộ lọc bảo mật trong ứng dụng không dùng Spring Boot
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: bootstrap-007
     title: Phân biệt cấu hình tự động của Boot với cấu hình do ứng dụng cung cấp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: bootstrap-008
     title: Thử nghiệm endpoint công khai, endpoint được bảo vệ và phản hồi ban đầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -229,7 +229,7 @@ menu:
   childs:
   - slug: filter-architecture-001
     title: 'DelegatingFilterProxy: cầu nối giữa Servlet Container và Spring bean'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -238,7 +238,7 @@ menu:
     summary: ''
   - slug: filter-architecture-002
     title: FilterChainProxy và vai trò điều phối các chuỗi bảo mật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -247,7 +247,7 @@ menu:
     summary: ''
   - slug: filter-architecture-003
     title: 'SecurityFilterChain: điều kiện áp dụng và danh sách bộ lọc'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
     summary: ''
   - slug: filter-architecture-004
     title: Nguyên tắc chỉ chọn chuỗi đầu tiên khớp một yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
     summary: ''
   - slug: filter-architecture-005
     title: Thứ tự bộ lọc và quan hệ giữa nạp ngữ cảnh, xác thực, CSRF và phân quyền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: filter-architecture-006
     title: SecurityContextHolderFilter và vòng đời ngữ cảnh của một yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: filter-architecture-007
     title: AuthorizationFilter và vị trí kiểm tra quyền truy cập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: filter-architecture-008
     title: ExceptionTranslationFilter và giới hạn những ngoại lệ được chuyển đổi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -301,7 +301,7 @@ menu:
     summary: ''
   - slug: filter-architecture-009
     title: 'addFilterBefore, addFilterAfter và addFilterAt: chọn điểm mở rộng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -310,7 +310,7 @@ menu:
     summary: ''
   - slug: filter-architecture-010
     title: Tránh đăng ký bộ lọc hai lần qua Servlet Container và SecurityFilterChain
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -322,7 +322,7 @@ menu:
   childs:
   - slug: security-configuration-001
     title: HttpSecurity, Lambda DSL và bước build một SecurityFilterChain
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -331,7 +331,7 @@ menu:
     summary: ''
   - slug: security-configuration-002
     title: 'securityMatcher và requestMatchers: chọn chuỗi khác với chọn quy tắc'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -340,7 +340,7 @@ menu:
     summary: ''
   - slug: security-configuration-003
     title: Nhiều SecurityFilterChain và ý nghĩa của @Order
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -349,7 +349,7 @@ menu:
     summary: ''
   - slug: security-configuration-004
     title: Chuỗi dự phòng để bảo vệ các đường dẫn chưa được chuỗi khác bao phủ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: security-configuration-005
     title: Tách cấu hình cho giao diện web, REST API và khu vực quản trị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: security-configuration-006
     title: 'permitAll và WebSecurityCustomizer.ignoring: khác biệt về bộ lọc bảo vệ'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: security-configuration-007
     title: Vị trí endpoint đăng nhập, đăng xuất trong phạm vi của từng chuỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -385,7 +385,7 @@ menu:
     summary: ''
   - slug: security-configuration-008
     title: AbstractHttpConfigurer và đóng gói cấu hình dùng lại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -394,7 +394,7 @@ menu:
     summary: ''
   - slug: security-configuration-009
     title: ObjectPostProcessor và lựa chọn mở rộng ở mức thành phần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -403,7 +403,7 @@ menu:
     summary: ''
   - slug: security-configuration-010
     title: Quản lý cấu hình theo môi trường và kiểm tra toàn bộ bề mặt endpoint
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -415,7 +415,7 @@ menu:
   childs:
   - slug: security-context-001
     title: SecurityContextHolder, SecurityContext và Authentication liên hệ thế nào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -424,7 +424,7 @@ menu:
     summary: ''
   - slug: security-context-002
     title: 'Authentication trước và sau xác thực: principal, credentials, authorities'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -433,7 +433,7 @@ menu:
     summary: ''
   - slug: security-context-003
     title: AnonymousAuthenticationToken và cách nhận biết người dùng chưa đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -442,7 +442,7 @@ menu:
     summary: ''
   - slug: security-context-004
     title: Đọc danh tính hiện tại qua API mà không phụ thuộc trực tiếp vào phiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -451,7 +451,7 @@ menu:
     summary: ''
   - slug: security-context-005
     title: SecurityContextRepository và các chiến lược lưu, tải ngữ cảnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
     summary: ''
   - slug: security-context-006
     title: RequestAttributeSecurityContextRepository và HttpSessionSecurityContextRepository
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: security-context-007
     title: DelegatingSecurityContextRepository và lưu ngữ cảnh qua nhiều nơi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -478,7 +478,7 @@ menu:
     summary: ''
   - slug: security-context-008
     title: Cơ chế explicit save và trách nhiệm lưu ngữ cảnh khi đăng nhập tùy chỉnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -487,7 +487,7 @@ menu:
     summary: ''
   - slug: security-context-009
     title: Tạo ngữ cảnh mới, tránh chia sẻ đối tượng gây tranh chấp giữa yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -496,7 +496,7 @@ menu:
     summary: ''
   - slug: security-context-010
     title: Dọn SecurityContext sau yêu cầu và ngăn rò rỉ danh tính giữa các luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -508,7 +508,7 @@ menu:
   childs:
   - slug: authentication-flow-001
     title: Chuỗi xử lý từ thông tin đăng nhập đến Authentication đã xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -517,7 +517,7 @@ menu:
     summary: ''
   - slug: authentication-flow-002
     title: AuthenticationManager và hợp đồng đầu vào, đầu ra
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -526,7 +526,7 @@ menu:
     summary: ''
   - slug: authentication-flow-003
     title: 'ProviderManager: chọn AuthenticationProvider và chuyển tiếp tới manager cha'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -535,7 +535,7 @@ menu:
     summary: ''
   - slug: authentication-flow-004
     title: AuthenticationProvider.supports và kết quả trả về khi không hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -544,7 +544,7 @@ menu:
     summary: ''
   - slug: authentication-flow-005
     title: AbstractAuthenticationProcessingFilter và các bước trước, sau xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
     summary: ''
   - slug: authentication-flow-006
     title: AuthenticationFilter, AuthenticationConverter và AuthenticationManagerResolver
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: authentication-flow-007
     title: AuthenticationSuccessHandler và AuthenticationFailureHandler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
     summary: ''
   - slug: authentication-flow-008
     title: AuthenticationException và các trạng thái tài khoản không hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -580,7 +580,7 @@ menu:
     summary: ''
   - slug: authentication-flow-009
     title: Xóa credentials sau xác thực và tác động tới bộ nhớ đệm người dùng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -589,7 +589,7 @@ menu:
     summary: ''
   - slug: authentication-flow-010
     title: Sự kiện xác thực thành công, thất bại và điểm mở rộng xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -601,7 +601,7 @@ menu:
   childs:
   - slug: accounts-001
     title: 'UserDetails, UserDetailsService và UserDetailsManager: vai trò riêng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -610,7 +610,7 @@ menu:
     summary: ''
   - slug: accounts-002
     title: InMemoryUserDetailsManager cho ví dụ và kiểm thử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -619,7 +619,7 @@ menu:
     summary: ''
   - slug: accounts-003
     title: 'JdbcUserDetailsManager: lược đồ tài khoản, quyền và truy vấn'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -628,7 +628,7 @@ menu:
     summary: ''
   - slug: accounts-004
     title: Tích hợp kho người dùng riêng qua UserDetailsService
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -637,7 +637,7 @@ menu:
     summary: ''
   - slug: accounts-005
     title: DaoAuthenticationProvider và quá trình đối chiếu thông tin đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
     summary: ''
   - slug: accounts-006
     title: enabled, accountNonLocked, accountNonExpired và credentialsNonExpired
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: accounts-007
     title: Ánh xạ quyền từ dữ liệu nghiệp vụ sang GrantedAuthority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
     summary: ''
   - slug: accounts-008
     title: Thiết kế principal riêng và giới hạn dữ liệu nhạy cảm được lưu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -673,7 +673,7 @@ menu:
     summary: ''
   - slug: accounts-009
     title: Bộ nhớ đệm UserDetails và xử lý thay đổi quyền, khóa tài khoản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -682,7 +682,7 @@ menu:
     summary: ''
   - slug: accounts-010
     title: 'Đăng ký, khôi phục tài khoản và khóa tạm thời: trách nhiệm của ứng dụng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -694,7 +694,7 @@ menu:
   childs:
   - slug: passwords-001
     title: 'PasswordEncoder: băm mật khẩu khác mã hóa có thể giải mã'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
     summary: ''
   - slug: passwords-002
     title: encode, matches và upgradeEncoding trong vòng đời mật khẩu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -712,7 +712,7 @@ menu:
     summary: ''
   - slug: passwords-003
     title: DelegatingPasswordEncoder và định dạng lưu có tiền tố thuật toán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -721,7 +721,7 @@ menu:
     summary: ''
   - slug: passwords-004
     title: 'BCrypt, PBKDF2, SCrypt và Argon2: tiêu chí lựa chọn'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
     summary: ''
   - slug: passwords-005
     title: Chi phí tính toán, giới hạn đầu vào và đo thời gian kiểm tra mật khẩu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
     summary: ''
   - slug: passwords-006
     title: Salt, pepper và cách quản lý bí mật phía máy chủ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: passwords-007
     title: Nâng cấp giá trị băm qua UserDetailsPasswordService
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: passwords-008
     title: Di chuyển dữ liệu mật khẩu cũ mà vẫn kiểm soát thuật toán được chấp nhận
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -766,7 +766,7 @@ menu:
     summary: ''
   - slug: passwords-009
     title: Vì sao NoOpPasswordEncoder và mật khẩu rõ chỉ phù hợp tình huống minh họa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -775,7 +775,7 @@ menu:
     summary: ''
   - slug: passwords-010
     title: Đổi mật khẩu, xác thực lại và vô hiệu hóa những phiên liên quan
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -787,7 +787,7 @@ menu:
   childs:
   - slug: form-login-001
     title: Luồng chuyển hướng từ tài nguyên được bảo vệ đến trang đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
     summary: ''
   - slug: form-login-002
     title: formLogin, loginPage, loginProcessingUrl và tên tham số biểu mẫu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: form-login-003
     title: UsernamePasswordAuthenticationFilter và cách tiếp nhận thông tin đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -814,7 +814,7 @@ menu:
     summary: ''
   - slug: form-login-004
     title: Trang đăng nhập tự tạo và yêu cầu cho tài nguyên tĩnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -823,7 +823,7 @@ menu:
     summary: ''
   - slug: form-login-005
     title: CSRF token trong biểu mẫu đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -832,7 +832,7 @@ menu:
     summary: ''
   - slug: form-login-006
     title: RequestCache, SavedRequest và khôi phục yêu cầu sau đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -841,7 +841,7 @@ menu:
     summary: ''
   - slug: form-login-007
     title: defaultSuccessUrl, successHandler và lựa chọn đích chuyển hướng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -850,7 +850,7 @@ menu:
     summary: ''
   - slug: form-login-008
     title: failureUrl, failureHandler và thông báo không tiết lộ trạng thái tài khoản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -859,7 +859,7 @@ menu:
     summary: ''
   - slug: form-login-009
     title: SessionAuthenticationStrategy và lưu SecurityContext sau xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -868,7 +868,7 @@ menu:
     summary: ''
   - slug: form-login-010
     title: Chống chuyển hướng tới địa chỉ không tin cậy và kiểm thử luồng đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
   childs:
   - slug: http-basic-001
     title: Luồng HTTP Basic và header Authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -889,7 +889,7 @@ menu:
     summary: ''
   - slug: http-basic-002
     title: BasicAuthenticationFilter và AuthenticationEntryPoint
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -898,7 +898,7 @@ menu:
     summary: ''
   - slug: http-basic-003
     title: Cấu hình httpBasic, realm và phản hồi WWW-Authenticate
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -907,7 +907,7 @@ menu:
     summary: ''
   - slug: http-basic-004
     title: HTTPS, cách trình duyệt lưu thông tin đăng nhập và giới hạn đăng xuất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -916,7 +916,7 @@ menu:
     summary: ''
   - slug: http-basic-005
     title: Quan hệ giữa HTTP Basic, phiên và việc xác thực lại từng yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -925,7 +925,7 @@ menu:
     summary: ''
   - slug: http-basic-006
     title: CSRF khi trình duyệt tự gửi thông tin xác thực HTTP Basic
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -934,7 +934,7 @@ menu:
     summary: ''
   - slug: http-basic-007
     title: Kết hợp HTTP Basic cho API với đăng nhập biểu mẫu ở chuỗi khác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -946,7 +946,7 @@ menu:
   childs:
   - slug: custom-authentication-001
     title: Chọn AuthenticationProvider, bộ chuyển đổi hay bộ lọc theo yêu cầu tích hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
     summary: ''
   - slug: custom-authentication-002
     title: Thiết kế Authentication token riêng và trạng thái chưa xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -964,7 +964,7 @@ menu:
     summary: ''
   - slug: custom-authentication-003
     title: Đọc JSON đăng nhập bằng AuthenticationConverter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -973,7 +973,7 @@ menu:
     summary: ''
   - slug: custom-authentication-004
     title: Xây AuthenticationProvider và kiểm tra dữ liệu đầu vào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -982,7 +982,7 @@ menu:
     summary: ''
   - slug: custom-authentication-005
     title: Giới hạn đường dẫn, HTTP method và kiểu nội dung của endpoint đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -991,7 +991,7 @@ menu:
     summary: ''
   - slug: custom-authentication-006
     title: Tạo phản hồi thành công, thất bại phù hợp với REST API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1000,7 +1000,7 @@ menu:
     summary: ''
   - slug: custom-authentication-007
     title: Lưu SecurityContext và áp dụng chiến lược phiên khi đăng nhập bằng JSON
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1009,7 +1009,7 @@ menu:
     summary: ''
   - slug: custom-authentication-008
     title: Chọn AuthenticationManager theo yêu cầu với ranh giới tin cậy rõ ràng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1018,7 +1018,7 @@ menu:
     summary: ''
   - slug: custom-authentication-009
     title: Xử lý ngoại lệ trong bộ lọc tùy chỉnh và ngăn xác thực lặp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1027,7 +1027,7 @@ menu:
     summary: ''
   - slug: custom-authentication-010
     title: Phân biệt API key, opaque token và JWT trước khi chọn cách tích hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1039,7 +1039,7 @@ menu:
   childs:
   - slug: session-management-001
     title: 'SessionCreationPolicy: ALWAYS, IF_REQUIRED, NEVER và STATELESS'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1048,7 +1048,7 @@ menu:
     summary: ''
   - slug: session-management-002
     title: Không tạo phiên không đồng nghĩa với không có trạng thái ở mọi thành phần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1057,7 +1057,7 @@ menu:
     summary: ''
   - slug: session-management-003
     title: Vòng đời phiên từ đăng nhập đến hết hạn hoặc bị thu hồi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1066,7 +1066,7 @@ menu:
     summary: ''
   - slug: session-management-004
     title: Session fixation và các chiến lược đổi định danh phiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1075,7 +1075,7 @@ menu:
     summary: ''
   - slug: session-management-005
     title: Giới hạn phiên đồng thời với maximumSessions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1084,7 +1084,7 @@ menu:
     summary: ''
   - slug: session-management-006
     title: SessionRegistry, HttpSessionEventPublisher và theo dõi phiên đang hoạt động
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1093,7 +1093,7 @@ menu:
     summary: ''
   - slug: session-management-007
     title: Phân biệt phiên hết hạn, phiên không hợp lệ và phiên bị thay thế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1102,7 +1102,7 @@ menu:
     summary: ''
   - slug: session-management-008
     title: SessionAuthenticationStrategy trong cơ chế xác thực tích hợp và tùy chỉnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1111,7 +1111,7 @@ menu:
     summary: ''
   - slug: session-management-009
     title: 'Cookie phiên: Secure, HttpOnly, SameSite, path và thời gian sống'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1120,7 +1120,7 @@ menu:
     summary: ''
   - slug: session-management-010
     title: Spring Session cho nhiều nút và giới hạn của kho phiên cục bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1129,7 +1129,7 @@ menu:
     summary: ''
   - slug: session-management-011
     title: Thay đổi quyền, khóa tài khoản và thu hồi các phiên đã đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1141,7 +1141,7 @@ menu:
   childs:
   - slug: remember-me-001
     title: Remember-me và sự khác biệt với kéo dài thời gian sống HttpSession
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1150,7 +1150,7 @@ menu:
     summary: ''
   - slug: remember-me-002
     title: RememberMeAuthenticationFilter, RememberMeServices và AuthenticationProvider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1159,7 +1159,7 @@ menu:
     summary: ''
   - slug: remember-me-003
     title: TokenBasedRememberMeServices và nội dung cookie được ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1168,7 +1168,7 @@ menu:
     summary: ''
   - slug: remember-me-004
     title: PersistentTokenBasedRememberMeServices và PersistentTokenRepository
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1177,7 +1177,7 @@ menu:
     summary: ''
   - slug: remember-me-005
     title: Thời hạn cookie, khóa ký và chính sách bảo vệ dữ liệu lưu trữ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1186,7 +1186,7 @@ menu:
     summary: ''
   - slug: remember-me-006
     title: Remember-me, anonymous và fullyAuthenticated trong quyết định phân quyền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1195,7 +1195,7 @@ menu:
     summary: ''
   - slug: remember-me-007
     title: Thu hồi remember-me khi đăng xuất, đổi mật khẩu hoặc nghi lộ thông tin
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1204,7 +1204,7 @@ menu:
     summary: ''
   - slug: remember-me-008
     title: Rủi ro đánh cắp cookie và kiểm thử token hết hạn, bị sửa hoặc bị phát lại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1216,7 +1216,7 @@ menu:
   childs:
   - slug: logout-001
     title: LogoutFilter, LogoutHandler và LogoutSuccessHandler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1225,7 +1225,7 @@ menu:
     summary: ''
   - slug: logout-002
     title: logoutUrl, HTTP method và yêu cầu CSRF của thao tác đăng xuất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1234,7 +1234,7 @@ menu:
     summary: ''
   - slug: logout-003
     title: Vô hiệu hóa HttpSession và xóa Authentication khỏi SecurityContext
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1243,7 +1243,7 @@ menu:
     summary: ''
   - slug: logout-004
     title: Xóa cookie phiên, remember-me và dữ liệu trình duyệt phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1252,7 +1252,7 @@ menu:
     summary: ''
   - slug: logout-005
     title: Clear-Site-Data và giới hạn hỗ trợ phía trình duyệt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1261,7 +1261,7 @@ menu:
     summary: ''
   - slug: logout-006
     title: Đăng xuất bằng chuyển hướng cho web và phản hồi trạng thái cho API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1270,7 +1270,7 @@ menu:
     summary: ''
   - slug: logout-007
     title: Endpoint đăng xuất tự viết và sử dụng SecurityContextLogoutHandler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1279,7 +1279,7 @@ menu:
     summary: ''
   - slug: logout-008
     title: Phân biệt đăng xuất cục bộ, đăng xuất tại nhà cung cấp danh tính và thu hồi token
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1288,7 +1288,7 @@ menu:
     summary: ''
   - slug: logout-009
     title: Kiểm thử yêu cầu sau đăng xuất và những phiên còn hoạt động
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1300,7 +1300,7 @@ menu:
   childs:
   - slug: http-authorization-001
     title: authorizeHttpRequests và RequestMatcherDelegatingAuthorizationManager
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1309,7 +1309,7 @@ menu:
     summary: ''
   - slug: http-authorization-002
     title: Thứ tự quy tắc và nguyên tắc áp dụng quy tắc khớp đầu tiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1318,7 +1318,7 @@ menu:
     summary: ''
   - slug: http-authorization-003
     title: permitAll, denyAll và quy tắc dự phòng anyRequest
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1327,7 +1327,7 @@ menu:
     summary: ''
   - slug: http-authorization-004
     title: authenticated, fullyAuthenticated, rememberMe và anonymous
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1336,7 +1336,7 @@ menu:
     summary: ''
   - slug: http-authorization-005
     title: hasRole, hasAnyRole, hasAuthority và hasAnyAuthority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1345,7 +1345,7 @@ menu:
     summary: ''
   - slug: http-authorization-006
     title: Phân quyền theo đường dẫn kết hợp HTTP method
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1354,7 +1354,7 @@ menu:
     summary: ''
   - slug: http-authorization-007
     title: Kiểm soát FORWARD, ERROR và ASYNC bằng dispatcherTypeMatchers
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1363,7 +1363,7 @@ menu:
     summary: ''
   - slug: http-authorization-008
     title: AuthorizationManager cho quy tắc truy cập tùy chỉnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1372,7 +1372,7 @@ menu:
     summary: ''
   - slug: http-authorization-009
     title: Kết hợp điều kiện bằng AuthorizationManagers.allOf và anyOf
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1381,7 +1381,7 @@ menu:
     summary: ''
   - slug: http-authorization-010
     title: Lấy biến đường dẫn để đối chiếu danh tính người gọi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1390,7 +1390,7 @@ menu:
     summary: ''
   - slug: http-authorization-011
     title: Kiểm tra tài nguyên tĩnh, endpoint lỗi và Actuator trong chính sách truy cập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1399,7 +1399,7 @@ menu:
     summary: ''
   - slug: http-authorization-012
     title: Phân biệt bảo vệ endpoint với bảo vệ dữ liệu nghiệp vụ bên trong
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1411,7 +1411,7 @@ menu:
   childs:
   - slug: request-matching-001
     title: RequestMatcher và dữ liệu yêu cầu được dùng để khớp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1420,7 +1420,7 @@ menu:
     summary: ''
   - slug: request-matching-002
     title: Phân biệt context path, servlet path và phần đường dẫn bên trong ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1429,7 +1429,7 @@ menu:
     summary: ''
   - slug: request-matching-003
     title: Khớp chính xác, ký tự đại diện và biến đường dẫn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1438,7 +1438,7 @@ menu:
     summary: ''
   - slug: request-matching-004
     title: Khớp theo HTTP method, header và điều kiện tùy chỉnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1447,7 +1447,7 @@ menu:
     summary: ''
   - slug: request-matching-005
     title: AndRequestMatcher, OrRequestMatcher và NegatedRequestMatcher
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1456,7 +1456,7 @@ menu:
     summary: ''
   - slug: request-matching-006
     title: PathPatternRequestMatcher và điều kiện áp dụng theo phiên bản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1465,7 +1465,7 @@ menu:
     summary: ''
   - slug: request-matching-007
     title: AntPathRequestMatcher, MvcRequestMatcher và lưu ý khi đọc cấu hình cũ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1474,7 +1474,7 @@ menu:
     summary: ''
   - slug: request-matching-008
     title: Nhiều DispatcherServlet và yêu cầu cấu hình đường dẫn gốc chính xác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1483,7 +1483,7 @@ menu:
     summary: ''
   - slug: request-matching-009
     title: Kiểm tra dấu gạch chéo cuối, đường dẫn mã hóa và sự thống nhất với MVC
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1492,7 +1492,7 @@ menu:
     summary: ''
   - slug: request-matching-010
     title: Kiểm thử đường dẫn không dự kiến để phát hiện khoảng trống bảo vệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1504,7 +1504,7 @@ menu:
   childs:
   - slug: authorization-models-001
     title: GrantedAuthority, vai trò và quyền thao tác trong mô hình nghiệp vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1513,7 +1513,7 @@ menu:
     summary: ''
   - slug: authorization-models-002
     title: Tiền tố ROLE_ và GrantedAuthorityDefaults
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1522,7 +1522,7 @@ menu:
     summary: ''
   - slug: authorization-models-003
     title: RoleHierarchy và quyền được kế thừa giữa các vai trò
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1531,7 +1531,7 @@ menu:
     summary: ''
   - slug: authorization-models-004
     title: 'RBAC và ABAC: lựa chọn điều kiện phù hợp với ứng dụng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1540,7 +1540,7 @@ menu:
     summary: ''
   - slug: authorization-models-005
     title: AuthorizationManager và cách biểu diễn quyết định cho phép hoặc từ chối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1549,7 +1549,7 @@ menu:
     summary: ''
   - slug: authorization-models-006
     title: Đối chiếu thuộc tính người dùng, tài nguyên và ngữ cảnh yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1558,7 +1558,7 @@ menu:
     summary: ''
   - slug: authorization-models-007
     title: Tách chính sách phân quyền khỏi Controller và logic xử lý dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1567,7 +1567,7 @@ menu:
     summary: ''
   - slug: authorization-models-008
     title: Sự kiện phân quyền và theo dõi các quyết định bị từ chối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1576,7 +1576,7 @@ menu:
     summary: ''
   - slug: authorization-models-009
     title: Thay đổi quyền lúc chạy và chính sách làm mới danh tính đã xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1588,7 +1588,7 @@ menu:
   childs:
   - slug: method-security-001
     title: Vì sao cần bảo vệ tầng dịch vụ bên cạnh quy tắc HTTP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1597,7 +1597,7 @@ menu:
     summary: ''
   - slug: method-security-002
     title: '@EnableMethodSecurity và các nhóm annotation được kích hoạt'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1606,7 +1606,7 @@ menu:
     summary: ''
   - slug: method-security-003
     title: '@PreAuthorize và kiểm tra quyền trước khi gọi phương thức'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1615,7 +1615,7 @@ menu:
     summary: ''
   - slug: method-security-004
     title: '@PostAuthorize và kiểm tra đối tượng sau khi phương thức trả về'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1624,7 +1624,7 @@ menu:
     summary: ''
   - slug: method-security-005
     title: '@PreFilter, @PostFilter và giới hạn khi lọc tập dữ liệu lớn'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1633,7 +1633,7 @@ menu:
     summary: ''
   - slug: method-security-006
     title: '@Secured và @RolesAllowed với điều kiện cấu hình tương ứng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1642,7 +1642,7 @@ menu:
     summary: ''
   - slug: method-security-007
     title: 'SpEL: authentication, principal, tham số phương thức và bean chính sách'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1651,7 +1651,7 @@ menu:
     summary: ''
   - slug: method-security-008
     title: MethodSecurityExpressionHandler và PermissionEvaluator
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1660,7 +1660,7 @@ menu:
     summary: ''
   - slug: method-security-009
     title: Annotation tổng hợp để tái sử dụng chính sách phân quyền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1669,7 +1669,7 @@ menu:
     summary: ''
   - slug: method-security-010
     title: Spring AOP proxy, lời gọi nội bộ và giới hạn bảo vệ phương thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1678,7 +1678,7 @@ menu:
     summary: ''
   - slug: method-security-011
     title: Thứ tự với @Transactional và tác động của việc từ chối sau thực thi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1687,7 +1687,7 @@ menu:
     summary: ''
   - slug: method-security-012
     title: Kiểm thử chính sách ở tầng dịch vụ độc lập với HTTP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1699,7 +1699,7 @@ menu:
   childs:
   - slug: resource-authorization-001
     title: Quyền sở hữu tài nguyên và nguy cơ IDOR khi chỉ kiểm tra vai trò
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1708,7 +1708,7 @@ menu:
     summary: ''
   - slug: resource-authorization-002
     title: Đối chiếu người dùng hiện tại với chủ sở hữu bản ghi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1717,7 +1717,7 @@ menu:
     summary: ''
   - slug: resource-authorization-003
     title: Giới hạn truy vấn theo danh tính và kiểm soát dữ liệu trả về
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1726,7 +1726,7 @@ menu:
     summary: ''
   - slug: resource-authorization-004
     title: Phân quyền đa tổ chức và kiểm tra tenant trong từng yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1735,7 +1735,7 @@ menu:
     summary: ''
   - slug: resource-authorization-005
     title: PermissionEvaluator cho quyền thao tác trên từng đối tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1744,7 +1744,7 @@ menu:
     summary: ''
   - slug: resource-authorization-006
     title: 'Spring Security ACL: Sid, ObjectIdentity, Permission và AccessControlEntry'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1753,7 +1753,7 @@ menu:
     summary: ''
   - slug: resource-authorization-007
     title: AclService, MutableAclService và lưu trữ ACL bằng JDBC
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1762,7 +1762,7 @@ menu:
     summary: ''
   - slug: resource-authorization-008
     title: Kiểm soát kế thừa ACL, bộ nhớ đệm và cập nhật quyền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1771,7 +1771,7 @@ menu:
     summary: ''
   - slug: resource-authorization-009
     title: Phân trang, hiệu năng và lựa chọn giữa lọc truy vấn với lọc sau khi đọc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1783,7 +1783,7 @@ menu:
   childs:
   - slug: error-responses-001
     title: Phân biệt AuthenticationException với AccessDeniedException
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1792,7 +1792,7 @@ menu:
     summary: ''
   - slug: error-responses-002
     title: AuthenticationEntryPoint khi yêu cầu cần được xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1801,7 +1801,7 @@ menu:
     summary: ''
   - slug: error-responses-003
     title: AccessDeniedHandler khi danh tính không đáp ứng quyền truy cập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1810,7 +1810,7 @@ menu:
     summary: ''
   - slug: error-responses-004
     title: AuthenticationTrustResolver và cách xử lý người dùng anonymous hoặc remember-me
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1819,7 +1819,7 @@ menu:
     summary: ''
   - slug: error-responses-005
     title: 401, 403 và chuyển hướng đăng nhập trong từng loại ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1828,7 +1828,7 @@ menu:
     summary: ''
   - slug: error-responses-006
     title: DelegatingAuthenticationEntryPoint để chọn cách phản hồi theo yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1837,7 +1837,7 @@ menu:
     summary: ''
   - slug: error-responses-007
     title: Thiết kế phản hồi JSON hoặc ProblemDetail trong thành phần xử lý lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1846,7 +1846,7 @@ menu:
     summary: ''
   - slug: error-responses-008
     title: Vì sao @ControllerAdvice không tự xử lý mọi lỗi phát sinh trong Filter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1855,7 +1855,7 @@ menu:
     summary: ''
   - slug: error-responses-009
     title: RequestCache và tránh vòng lặp chuyển hướng tới trang lỗi, trang đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1864,7 +1864,7 @@ menu:
     summary: ''
   - slug: error-responses-010
     title: Thông báo lỗi nhất quán mà không lộ credentials, token hoặc dữ liệu nội bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1876,7 +1876,7 @@ menu:
   childs:
   - slug: csrf-001
     title: Mô hình tấn công CSRF và điều kiện trình duyệt tự gửi thông tin xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1885,7 +1885,7 @@ menu:
     summary: ''
   - slug: csrf-002
     title: CsrfFilter và các HTTP method cần kiểm tra token
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1894,7 +1894,7 @@ menu:
     summary: ''
   - slug: csrf-003
     title: CsrfToken, CsrfTokenRepository và CsrfTokenRequestHandler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1903,7 +1903,7 @@ menu:
     summary: ''
   - slug: csrf-004
     title: HttpSessionCsrfTokenRepository và token gắn với phiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1912,7 +1912,7 @@ menu:
     summary: ''
   - slug: csrf-005
     title: CookieCsrfTokenRepository và việc gửi lại token qua header
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1921,7 +1921,7 @@ menu:
     summary: ''
   - slug: csrf-006
     title: Token tải trì hoãn và cơ chế che token để giảm rủi ro BREACH
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1930,7 +1930,7 @@ menu:
     summary: ''
   - slug: csrf-007
     title: CSRF trong biểu mẫu đăng nhập, đăng xuất và biểu mẫu thay đổi dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1939,7 +1939,7 @@ menu:
     summary: ''
   - slug: csrf-008
     title: 'SPA: nhận token, gửi token và làm mới sau đăng nhập hoặc đăng xuất'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1948,7 +1948,7 @@ menu:
     summary: ''
   - slug: csrf-009
     title: CSRF với multipart, tải tệp và thứ tự xử lý MultipartFilter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1957,7 +1957,7 @@ menu:
     summary: ''
   - slug: csrf-010
     title: Token thiếu, token sai, phiên hết hạn và phản hồi lỗi phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1966,7 +1966,7 @@ menu:
     summary: ''
   - slug: csrf-011
     title: Phân tích CSRF cho API dùng cookie, HTTP Basic hoặc Bearer header
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1975,7 +1975,7 @@ menu:
     summary: ''
   - slug: csrf-012
     title: Giới hạn ngoại lệ bằng ignoringRequestMatchers và đánh giá trước khi disable
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1984,7 +1984,7 @@ menu:
     summary: ''
   - slug: csrf-013
     title: SameSite và kiểm tra nguồn yêu cầu như các lớp hỗ trợ bảo vệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1996,7 +1996,7 @@ menu:
   childs:
   - slug: cors-001
     title: Same-origin policy và phạm vi mà CORS giải quyết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2005,7 +2005,7 @@ menu:
     summary: ''
   - slug: cors-002
     title: Preflight OPTIONS và vì sao cần xử lý trước quyết định xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2014,7 +2014,7 @@ menu:
     summary: ''
   - slug: cors-003
     title: Tích hợp cors với CorsConfigurationSource
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2023,7 +2023,7 @@ menu:
     summary: ''
   - slug: cors-004
     title: 'CorsConfiguration: origins, methods, headers và exposedHeaders'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2032,7 +2032,7 @@ menu:
     summary: ''
   - slug: cors-005
     title: allowCredentials và giới hạn của origin ký tự đại diện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2041,7 +2041,7 @@ menu:
     summary: ''
   - slug: cors-006
     title: allowedOriginPatterns và kiểm soát tập nguồn được tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2050,7 +2050,7 @@ menu:
     summary: ''
   - slug: cors-007
     title: Kết hợp cấu hình CORS của Spring MVC với Spring Security
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2059,7 +2059,7 @@ menu:
     summary: ''
   - slug: cors-008
     title: CORS cho nhiều SecurityFilterChain và các nhóm endpoint khác nhau
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2068,7 +2068,7 @@ menu:
     summary: ''
   - slug: cors-009
     title: Quan hệ giữa CORS, cookie SameSite, CSRF và HTTPS
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2077,7 +2077,7 @@ menu:
     summary: ''
   - slug: cors-010
     title: Chẩn đoán preflight bị từ chối, header thiếu và cấu hình lặp ở proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2089,7 +2089,7 @@ menu:
   childs:
   - slug: http-protection-001
     title: Security headers mặc định và những rủi ro được giảm thiểu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2098,7 +2098,7 @@ menu:
     summary: ''
   - slug: http-protection-002
     title: Cache-Control và kiểm soát lưu đệm nội dung nhạy cảm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2107,7 +2107,7 @@ menu:
     summary: ''
   - slug: http-protection-003
     title: Strict-Transport-Security, HTTPS và điều kiện bật HSTS
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2116,7 +2116,7 @@ menu:
     summary: ''
   - slug: http-protection-004
     title: X-Content-Type-Options và bảo vệ trước suy đoán kiểu nội dung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2125,7 +2125,7 @@ menu:
     summary: ''
   - slug: http-protection-005
     title: X-Frame-Options, CSP frame-ancestors và chống clickjacking
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2134,7 +2134,7 @@ menu:
     summary: ''
   - slug: http-protection-006
     title: 'Content-Security-Policy: nguồn tài nguyên, nonce và chế độ báo cáo'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2143,7 +2143,7 @@ menu:
     summary: ''
   - slug: http-protection-007
     title: Referrer-Policy, Permissions-Policy và lựa chọn theo nhu cầu ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2152,7 +2152,7 @@ menu:
     summary: ''
   - slug: http-protection-008
     title: HeaderWriter, DelegatingRequestMatcherHeaderWriter và header theo endpoint
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2161,7 +2161,7 @@ menu:
     summary: ''
   - slug: http-protection-009
     title: 'Giới hạn của header bảo mật: vẫn cần mã hóa đầu ra và kiểm tra dữ liệu'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2170,7 +2170,7 @@ menu:
     summary: ''
   - slug: http-protection-010
     title: Yêu cầu HTTPS, cấu hình chuyển hướng và nguy cơ vòng lặp sau proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2182,7 +2182,7 @@ menu:
   childs:
   - slug: http-firewall-001
     title: HttpFirewall trong FilterChainProxy và vai trò chuẩn hóa yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2191,7 +2191,7 @@ menu:
     summary: ''
   - slug: http-firewall-002
     title: StrictHttpFirewall so với DefaultHttpFirewall
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2200,7 +2200,7 @@ menu:
     summary: ''
   - slug: http-firewall-003
     title: HTTP method, header, hostname và các điều kiện được chấp nhận
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2209,7 +2209,7 @@ menu:
     summary: ''
   - slug: http-firewall-004
     title: Đường dẫn chứa dấu chấm phẩy, dấu gạch chéo mã hóa và ký tự bất thường
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2218,7 +2218,7 @@ menu:
     summary: ''
   - slug: http-firewall-005
     title: Sự khác biệt giữa từ chối yêu cầu nguy hiểm với trả lỗi thiếu quyền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2227,7 +2227,7 @@ menu:
     summary: ''
   - slug: http-firewall-006
     title: RequestRejectedException và RequestRejectedHandler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2236,7 +2236,7 @@ menu:
     summary: ''
   - slug: http-firewall-007
     title: Đánh giá tác động trước khi nới lỏng chính sách firewall
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2245,7 +2245,7 @@ menu:
     summary: ''
   - slug: http-firewall-008
     title: Kiểm thử đường dẫn bất thường qua proxy, container và bộ khớp bảo mật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2257,7 +2257,7 @@ menu:
   childs:
   - slug: oauth2-client-001
     title: Vai trò OAuth2 Client, OAuth2 Login và OpenID Connect trong ứng dụng Servlet
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2266,7 +2266,7 @@ menu:
     summary: ''
   - slug: oauth2-client-002
     title: ClientRegistration và ClientRegistrationRepository
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2275,7 +2275,7 @@ menu:
     summary: ''
   - slug: oauth2-client-003
     title: Luồng Authorization Code, state, PKCE và nonce trong trường hợp tương ứng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2284,7 +2284,7 @@ menu:
     summary: ''
   - slug: oauth2-client-004
     title: 'oauth2Login: endpoint khởi tạo, callback và đăng nhập thành công'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2293,7 +2293,7 @@ menu:
     summary: ''
   - slug: oauth2-client-005
     title: OAuth2UserService, OidcUserService và ánh xạ danh tính bên ngoài
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2302,7 +2302,7 @@ menu:
     summary: ''
   - slug: oauth2-client-006
     title: GrantedAuthoritiesMapper và chuyển đổi claims thành quyền ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2311,7 +2311,7 @@ menu:
     summary: ''
   - slug: oauth2-client-007
     title: OAuth2AuthorizedClient, kho lưu và vòng đời access token, refresh token
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2320,7 +2320,7 @@ menu:
     summary: ''
   - slug: oauth2-client-008
     title: OAuth2AuthorizedClientManager và gọi API được bảo vệ từ ứng dụng Servlet
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2329,7 +2329,7 @@ menu:
     summary: ''
   - slug: oauth2-client-009
     title: Redirect URI sau reverse proxy và cấu hình URL công khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2338,7 +2338,7 @@ menu:
     summary: ''
   - slug: oauth2-client-010
     title: Đăng xuất OIDC, xử lý lỗi và ranh giới với nghiệp vụ cấp tài khoản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2350,7 +2350,7 @@ menu:
   childs:
   - slug: resource-server-001
     title: Vai trò Resource Server và phân biệt với ứng dụng đăng nhập OAuth2
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2359,7 +2359,7 @@ menu:
     summary: ''
   - slug: resource-server-002
     title: oauth2ResourceServer và luồng tiếp nhận Bearer token
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2368,7 +2368,7 @@ menu:
     summary: ''
   - slug: resource-server-003
     title: BearerTokenResolver và lựa chọn nguồn nhận token an toàn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2377,7 +2377,7 @@ menu:
     summary: ''
   - slug: resource-server-004
     title: 'JWT: chữ ký, issuer, thời hạn và kiểm tra audience'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2386,7 +2386,7 @@ menu:
     summary: ''
   - slug: resource-server-005
     title: JwtDecoder, JWK Set và thay đổi khóa ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2395,7 +2395,7 @@ menu:
     summary: ''
   - slug: resource-server-006
     title: JwtAuthenticationConverter và JwtGrantedAuthoritiesConverter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2404,7 +2404,7 @@ menu:
     summary: ''
   - slug: resource-server-007
     title: Ánh xạ scope sang authority và tùy chỉnh claims về quyền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2413,7 +2413,7 @@ menu:
     summary: ''
   - slug: resource-server-008
     title: Opaque token và OpaqueTokenIntrospector
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2422,7 +2422,7 @@ menu:
     summary: ''
   - slug: resource-server-009
     title: AuthenticationManagerResolver cho nhiều issuer với danh sách tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2431,7 +2431,7 @@ menu:
     summary: ''
   - slug: resource-server-010
     title: STATELESS, SecurityContextRepository và kiểm soát CSRF theo cách gửi token
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2440,7 +2440,7 @@ menu:
     summary: ''
   - slug: resource-server-011
     title: Phản hồi lỗi Bearer, WWW-Authenticate và giới hạn tiết lộ thông tin
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2449,7 +2449,7 @@ menu:
     summary: ''
   - slug: resource-server-012
     title: Giới hạn thu hồi JWT, thời gian sống token và kiểm thử token không hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2461,7 +2461,7 @@ menu:
   childs:
   - slug: identity-integration-001
     title: Lựa chọn tích hợp LDAP, chứng thư, hệ thống đăng nhập tập trung hoặc container
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2470,7 +2470,7 @@ menu:
     summary: ''
   - slug: identity-integration-002
     title: LDAP bind và password comparison trong xác thực người dùng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2479,7 +2479,7 @@ menu:
     summary: ''
   - slug: identity-integration-003
     title: Ánh xạ LDAP group, UserDetailsContextMapper và bảo vệ kết nối LDAP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2488,7 +2488,7 @@ menu:
     summary: ''
   - slug: identity-integration-004
     title: Pre-authentication và ranh giới tin cậy với proxy xác thực phía trước
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2497,7 +2497,7 @@ menu:
     summary: ''
   - slug: identity-integration-005
     title: RequestHeaderAuthenticationFilter và chống giả mạo header danh tính
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2506,7 +2506,7 @@ menu:
     summary: ''
   - slug: identity-integration-006
     title: 'X.509: chứng thư phía client và ánh xạ subject sang tài khoản'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2515,7 +2515,7 @@ menu:
     summary: ''
   - slug: identity-integration-007
     title: JEE pre-authentication và danh tính do Servlet Container cung cấp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2524,7 +2524,7 @@ menu:
     summary: ''
   - slug: identity-integration-008
     title: 'SAML2 Login: RelyingPartyRegistration, metadata và ánh xạ thuộc tính'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2533,7 +2533,7 @@ menu:
     summary: ''
   - slug: identity-integration-009
     title: SAML2 Logout và quản lý chứng thư của hệ thống liên kết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2542,7 +2542,7 @@ menu:
     summary: ''
   - slug: identity-integration-010
     title: 'CAS, JAAS và Kerberos: phạm vi tích hợp, dependency và điều kiện sử dụng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2554,7 +2554,7 @@ menu:
   childs:
   - slug: advanced-authentication-001
     title: Lựa chọn tính năng theo phiên bản và những phần ứng dụng cần tự xây dựng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2563,7 +2563,7 @@ menu:
     summary: ''
   - slug: advanced-authentication-002
     title: One-Time Token Login và phân biệt token đăng nhập với mật khẩu TOTP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2572,7 +2572,7 @@ menu:
     summary: ''
   - slug: advanced-authentication-003
     title: 'Vòng đời token dùng một lần: phát hành, gửi, hết hạn và chống phát lại'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2581,7 +2581,7 @@ menu:
     summary: ''
   - slug: advanced-authentication-004
     title: 'Passkey với WebAuthn: đăng ký thông tin xác thực và đăng nhập'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2590,7 +2590,7 @@ menu:
     summary: ''
   - slug: advanced-authentication-005
     title: Relying Party ID, origin, HTTPS và lưu trữ thông tin xác thực WebAuthn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2599,7 +2599,7 @@ menu:
     summary: ''
   - slug: advanced-authentication-006
     title: Xác thực nhiều yếu tố và theo dõi mức xác thực đã đạt được
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2608,7 +2608,7 @@ menu:
     summary: ''
   - slug: advanced-authentication-007
     title: Yêu cầu xác thực lại trước thao tác nhạy cảm hoặc sau một khoảng thời gian
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2617,7 +2617,7 @@ menu:
     summary: ''
   - slug: advanced-authentication-008
     title: Khôi phục tài khoản, mất yếu tố và kiểm thử các đường đi thay thế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2629,7 +2629,7 @@ menu:
   childs:
   - slug: mvc-integration-001
     title: '@AuthenticationPrincipal và ánh xạ principal vào tham số Controller'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2638,7 +2638,7 @@ menu:
     summary: ''
   - slug: mvc-integration-002
     title: '@CurrentSecurityContext và đọc Authentication trong Spring MVC'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2647,7 +2647,7 @@ menu:
     summary: ''
   - slug: mvc-integration-003
     title: HttpServletRequest.getUserPrincipal, getRemoteUser và isUserInRole
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2656,7 +2656,7 @@ menu:
     summary: ''
   - slug: mvc-integration-004
     title: HttpServletRequest.authenticate, login và logout
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2665,7 +2665,7 @@ menu:
     summary: ''
   - slug: mvc-integration-005
     title: SecurityContextHolderAwareRequestFilter và các lớp bao Servlet request
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2674,7 +2674,7 @@ menu:
     summary: ''
   - slug: mvc-integration-006
     title: Hiển thị hoặc ẩn chức năng ở giao diện không thay thế phân quyền máy chủ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2683,7 +2683,7 @@ menu:
     summary: ''
   - slug: mvc-integration-007
     title: Tích hợp biểu mẫu, Thymeleaf hoặc JSP với danh tính và CSRF token
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2692,7 +2692,7 @@ menu:
     summary: ''
   - slug: mvc-integration-008
     title: Đường dẫn tải tệp, tài nguyên tĩnh và view chuyển tiếp cần được bảo vệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2704,7 +2704,7 @@ menu:
   childs:
   - slug: async-security-001
     title: Giới hạn ThreadLocal khi công việc chuyển sang luồng khác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2713,7 +2713,7 @@ menu:
     summary: ''
   - slug: async-security-002
     title: WebAsyncManagerIntegrationFilter và tích hợp Callable của Spring MVC
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2722,7 +2722,7 @@ menu:
     summary: ''
   - slug: async-security-003
     title: DeferredResult, CompletableFuture và công việc do ứng dụng tự điều phối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2731,7 +2731,7 @@ menu:
     summary: ''
   - slug: async-security-004
     title: DelegatingSecurityContextRunnable và DelegatingSecurityContextCallable
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2740,7 +2740,7 @@ menu:
     summary: ''
   - slug: async-security-005
     title: DelegatingSecurityContextExecutor và bộ thực thi cho @Async
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2749,7 +2749,7 @@ menu:
     summary: ''
   - slug: async-security-006
     title: Chụp ngữ cảnh khi gửi việc và dọn ngữ cảnh khi hoàn tất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2758,7 +2758,7 @@ menu:
     summary: ''
   - slug: async-security-007
     title: ASYNC dispatch, OncePerRequestFilter và tránh chạy lại sai chính sách
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2767,7 +2767,7 @@ menu:
     summary: ''
   - slug: async-security-008
     title: Không chia sẻ SecurityContext có thể thay đổi giữa nhiều công việc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2776,7 +2776,7 @@ menu:
     summary: ''
   - slug: async-security-009
     title: Kiểm thử không rò rỉ danh tính khi luồng được tái sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2788,7 +2788,7 @@ menu:
   childs:
   - slug: method-testing-001
     title: spring-security-test và các TestExecutionListener liên quan
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2797,7 +2797,7 @@ menu:
     summary: ''
   - slug: method-testing-002
     title: '@WithMockUser và giới hạn của principal giả lập'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2806,7 +2806,7 @@ menu:
     summary: ''
   - slug: method-testing-003
     title: '@WithUserDetails với UserDetailsService thực trong ngữ cảnh kiểm thử'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2815,7 +2815,7 @@ menu:
     summary: ''
   - slug: method-testing-004
     title: '@WithAnonymousUser và các trường hợp chưa đăng nhập'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2824,7 +2824,7 @@ menu:
     summary: ''
   - slug: method-testing-005
     title: '@WithSecurityContext để tạo danh tính kiểm thử riêng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2833,7 +2833,7 @@ menu:
     summary: ''
   - slug: method-testing-006
     title: Thời điểm thiết lập, dọn SecurityContext và tính độc lập giữa các ca
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2842,7 +2842,7 @@ menu:
     summary: ''
   - slug: method-testing-007
     title: Kiểm thử @PreAuthorize, @PostAuthorize và quyền theo tham số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2851,7 +2851,7 @@ menu:
     summary: ''
   - slug: method-testing-008
     title: Kiểm thử @PreFilter, @PostFilter và dữ liệu không thuộc quyền sở hữu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2860,7 +2860,7 @@ menu:
     summary: ''
   - slug: method-testing-009
     title: Kiểm thử lời gọi qua proxy so với lời gọi nội bộ trong cùng đối tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2869,7 +2869,7 @@ menu:
     summary: ''
   - slug: method-testing-010
     title: Phân biệt giả lập danh tính với kiểm thử AuthenticationProvider thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2881,7 +2881,7 @@ menu:
   childs:
   - slug: http-testing-001
     title: Tích hợp MockMvc bằng springSecurity và chuỗi bộ lọc thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2890,7 +2890,7 @@ menu:
     summary: ''
   - slug: http-testing-002
     title: '@WebMvcTest, @SpringBootTest và cách nạp cấu hình SecurityFilterChain'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2899,7 +2899,7 @@ menu:
     summary: ''
   - slug: http-testing-003
     title: 'RequestPostProcessor: user, anonymous, authentication và securityContext'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2908,7 +2908,7 @@ menu:
     summary: ''
   - slug: http-testing-004
     title: formLogin, httpBasic và logout trong kiểm thử luồng xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2917,7 +2917,7 @@ menu:
     summary: ''
   - slug: http-testing-005
     title: csrf, token sai và các thao tác thay đổi dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2926,7 +2926,7 @@ menu:
     summary: ''
   - slug: http-testing-006
     title: Kiểm tra authenticated, unauthenticated, status, header và chuyển hướng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2935,7 +2935,7 @@ menu:
     summary: ''
   - slug: http-testing-007
     title: 'oauth2Login, oidcLogin, jwt và opaqueToken: phạm vi giả lập'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2944,7 +2944,7 @@ menu:
     summary: ''
   - slug: http-testing-008
     title: Kiểm thử decoder, introspector hoặc nhà cung cấp danh tính ngoài các giả lập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2953,7 +2953,7 @@ menu:
     summary: ''
   - slug: http-testing-009
     title: Ma trận endpoint theo HTTP method, vai trò và trạng thái đăng nhập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2962,7 +2962,7 @@ menu:
     summary: ''
   - slug: http-testing-010
     title: Kiểm thử nhiều chuỗi, endpoint chưa khớp và quy tắc dự phòng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2971,7 +2971,7 @@ menu:
     summary: ''
   - slug: http-testing-011
     title: Kiểm thử session fixation, phiên đồng thời, remember-me và đăng xuất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2980,7 +2980,7 @@ menu:
     summary: ''
   - slug: http-testing-012
     title: Kiểm thử CORS, security headers, firewall và đường dẫn không chuẩn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2989,7 +2989,7 @@ menu:
     summary: ''
   - slug: http-testing-013
     title: Kiểm thử với container thật cho cookie, HTTPS, proxy và hành vi trình duyệt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3001,7 +3001,7 @@ menu:
   childs:
   - slug: operations-001
     title: Bảo vệ credentials, khóa ký, client secret và cấu hình theo môi trường
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3010,7 +3010,7 @@ menu:
     summary: ''
   - slug: operations-002
     title: TLS termination, Forwarded headers và chỉ tin cậy proxy được chỉ định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3019,7 +3019,7 @@ menu:
     summary: ''
   - slug: operations-003
     title: Cookie an toàn, timeout và kho phiên khi triển khai nhiều nút
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3028,7 +3028,7 @@ menu:
     summary: ''
   - slug: operations-004
     title: Bảo vệ Actuator theo cổng quản trị, đường dẫn và chuỗi phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3037,7 +3037,7 @@ menu:
     summary: ''
   - slug: operations-005
     title: AuthenticationEventPublisher, sự kiện phân quyền và nhật ký kiểm toán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3046,7 +3046,7 @@ menu:
     summary: ''
   - slug: operations-006
     title: Quan sát bảo mật bằng log, metric và trace theo phiên bản hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3055,7 +3055,7 @@ menu:
     summary: ''
   - slug: operations-007
     title: Không ghi mật khẩu, Bearer token, cookie hoặc dữ liệu cá nhân vào log
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3064,7 +3064,7 @@ menu:
     summary: ''
   - slug: operations-008
     title: Giới hạn thử đăng nhập, chống dò tài khoản và phối hợp với hạ tầng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3073,7 +3073,7 @@ menu:
     summary: ''
   - slug: operations-009
     title: Hiệu năng băm mật khẩu, truy vấn quyền và dịch vụ danh tính bên ngoài
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3082,7 +3082,7 @@ menu:
     summary: ''
   - slug: operations-010
     title: Thay đổi khóa, quyền, tài khoản và quy trình thu hồi truy cập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3091,7 +3091,7 @@ menu:
     summary: ''
   - slug: operations-011
     title: Rà soát dependency, bản vá và cấu hình trước khi phát hành
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3103,7 +3103,7 @@ menu:
   childs:
   - slug: diagnostics-001
     title: Đọc danh sách bộ lọc và xác định SecurityFilterChain đã được chọn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3112,7 +3112,7 @@ menu:
     summary: ''
   - slug: diagnostics-002
     title: Bật DEBUG, TRACE hoặc chế độ debug trong môi trường kiểm soát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3121,7 +3121,7 @@ menu:
     summary: ''
   - slug: diagnostics-003
     title: Điều tra 401, 403 và chuyển hướng 302 sai dự kiến
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3130,7 +3130,7 @@ menu:
     summary: ''
   - slug: diagnostics-004
     title: Vòng lặp đăng nhập do matcher, cookie, proxy hoặc trang lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3139,7 +3139,7 @@ menu:
     summary: ''
   - slug: diagnostics-005
     title: ProviderNotFoundException, BadCredentialsException và lỗi tài khoản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3148,7 +3148,7 @@ menu:
     summary: ''
   - slug: diagnostics-006
     title: Mất đăng nhập do không lưu ngữ cảnh, cookie sai hoặc phiên không tồn tại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3157,7 +3157,7 @@ menu:
     summary: ''
   - slug: diagnostics-007
     title: CSRF token không hợp lệ sau đăng nhập, hết phiên hoặc mở nhiều tab
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3166,7 +3166,7 @@ menu:
     summary: ''
   - slug: diagnostics-008
     title: CORS bị trình duyệt chặn dù endpoint trả thành công khi gọi trực tiếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3175,7 +3175,7 @@ menu:
     summary: ''
   - slug: diagnostics-009
     title: Quyền không khớp do ROLE_, SCOPE_, ánh xạ claims hoặc bộ nhớ đệm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3184,7 +3184,7 @@ menu:
     summary: ''
   - slug: diagnostics-010
     title: '@PreAuthorize không chạy do cấu hình proxy hoặc lời gọi nội bộ'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3193,7 +3193,7 @@ menu:
     summary: ''
   - slug: diagnostics-011
     title: Bộ lọc chạy hai lần, thứ tự sai và ngoại lệ không tới thành phần xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3202,7 +3202,7 @@ menu:
     summary: ''
   - slug: diagnostics-012
     title: Endpoint bị bỏ lọt do securityMatcher, @Order hoặc không có chuỗi dự phòng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3214,7 +3214,7 @@ menu:
   childs:
   - slug: upgrades-001
     title: Đọc hướng dẫn di chuyển đúng cặp phiên bản và quản lý dependency bằng BOM
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3223,7 +3223,7 @@ menu:
     summary: ''
   - slug: upgrades-002
     title: javax.servlet và jakarta.servlet trong quá trình nâng cấp nền tảng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3232,7 +3232,7 @@ menu:
     summary: ''
   - slug: upgrades-003
     title: Từ WebSecurityConfigurerAdapter sang các bean cấu hình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3241,7 +3241,7 @@ menu:
     summary: ''
   - slug: upgrades-004
     title: Từ cấu hình nối chuỗi cũ sang Lambda DSL
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3250,7 +3250,7 @@ menu:
     summary: ''
   - slug: upgrades-005
     title: Di chuyển antMatchers, mvcMatchers và lựa chọn RequestMatcher tương thích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3259,7 +3259,7 @@ menu:
     summary: ''
   - slug: upgrades-006
     title: Từ authorizeRequests, AccessDecisionManager sang mô hình AuthorizationManager
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3268,7 +3268,7 @@ menu:
     summary: ''
   - slug: upgrades-007
     title: SecurityContextPersistenceFilter, explicit save và thay đổi hành vi phiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3277,7 +3277,7 @@ menu:
     summary: ''
   - slug: upgrades-008
     title: Thay đổi CSRF token tải trì hoãn, che token và tích hợp SPA
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3286,7 +3286,7 @@ menu:
     summary: ''
   - slug: upgrades-009
     title: Kiểm tra lại endpoint, phân quyền phương thức và tích hợp ngoài sau nâng cấp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3295,7 +3295,7 @@ menu:
     summary: ''
   - slug: upgrades-010
     title: Loại bỏ API lỗi thời sau khi bộ kiểm thử hồi quy xác nhận hành vi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3307,7 +3307,7 @@ menu:
   childs:
   - slug: integrated-practice-001
     title: Ứng dụng MVC dùng form login, phân vai và trang quản trị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3316,7 +3316,7 @@ menu:
     summary: ''
   - slug: integrated-practice-002
     title: REST API dùng HTTP Basic với phản hồi JSON và chính sách CSRF được giải thích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3325,7 +3325,7 @@ menu:
     summary: ''
   - slug: integrated-practice-003
     title: Đăng nhập JSON dùng phiên, principal riêng và đăng xuất an toàn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3334,7 +3334,7 @@ menu:
     summary: ''
   - slug: integrated-practice-004
     title: Kết hợp giao diện dùng phiên với Resource Server ở hai chuỗi độc lập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3343,7 +3343,7 @@ menu:
     summary: ''
   - slug: integrated-practice-005
     title: Phân quyền theo chủ sở hữu và tổ chức ở cả HTTP lẫn tầng dịch vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3352,7 +3352,7 @@ menu:
     summary: ''
   - slug: integrated-practice-006
     title: Tích hợp OAuth2 Login và gọi API bên ngoài thay mặt người dùng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3361,7 +3361,7 @@ menu:
     summary: ''
   - slug: integrated-practice-007
     title: Bài thực hành CSRF, CORS và security headers với kiểm thử trình duyệt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3370,7 +3370,7 @@ menu:
     summary: ''
   - slug: integrated-practice-008
     title: Bài thực hành phiên đồng thời, remember-me và thu hồi truy cập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3379,7 +3379,7 @@ menu:
     summary: ''
   - slug: integrated-practice-009
     title: Điều tra lỗi bộ lọc, matcher và SecurityContext từ dấu vết yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3388,7 +3388,7 @@ menu:
     summary: ''
   - slug: integrated-practice-010
     title: Hoàn thiện ma trận kiểm thử và rà soát cấu hình triển khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

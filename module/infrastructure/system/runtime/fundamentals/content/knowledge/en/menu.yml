@@ -1,0 +1,481 @@
+menu:
+- level1: Runtime Scope
+  level2:
+  - What a runtime is and the components active while a program runs
+  - Distinguishing compile time, load time, and execution time
+  - Distinguishing programs, software, processes, and execution environments
+  - Runtime as an execution phase and as a set of supporting services
+  - Runtime responsibilities for code, memory, resources, and errors
+  - Boundaries between the runtime, operating system, hardware, and application
+  - Minimal runtimes vs. feature-rich managed runtimes
+  - Universal mechanisms vs. optional mechanisms like VMs, JIT, or GC
+  - Execution contracts, environment assumptions, and observable behavior
+  - Learning runtime concepts independently of any single language syntax or ecosystem
+- level1: Environment Layers
+  level2:
+  - The execution stack from hardware to OS, runtime, and application
+  - Roles of the CPU, registers, main memory, and caches
+  - Instruction sets and machine architecture effects on execution
+  - User space, kernel space, and privilege levels
+  - Operating system services used and wrapped by the runtime
+  - Running bare-metal on hardware vs. running inside an OS
+  - Physical machines, system virtual machines, and containers
+  - Local machines, embedded targets, and remote execution environments
+  - Assumptions about filesystems, networking, devices, and background services
+  - Mapping environment layers to pinpoint where a behavior originates
+- level1: Execution Models
+  level2:
+  - Direct machine code execution and the processor's role
+  - Interpreting source code or intermediate representations
+  - Virtual machines executing bytecode and intermediate code
+  - Ahead-of-time compilation and target-specific code generation
+  - Just-in-time compilation and adapting to runtime data
+  - Combining interpretation, ahead-of-time, and just-in-time compilation
+  - Stack machine vs. register machine models
+  - Synchronous, event-driven, and task-based execution models
+  - Trade-offs between startup time, portability, and steady-state performance
+  - Identifying an execution model without inferring solely from the language
+- level1: Code and Artifacts
+  level2:
+  - Source code, intermediate representations, bytecode, and machine code
+  - Object files, executables, and shared libraries
+  - Instructions, data, symbols, and metadata inside program artifacts
+  - Code sections, initialized data, and uninitialized data
+  - Program entry points and metadata for the loader
+  - Debug information and mapping source code to executable code
+  - Position-independent code, addresses, and relocation data
+  - Read, write, and execute permissions on loaded segments
+  - Self-contained artifacts vs. artifacts requiring external runtime services
+  - Relationship between artifact contents, target architecture, and runtime environment
+- level1: Program Lifecycle
+  level2:
+  - Preparation, startup, active execution, and termination phases
+  - From launch request to creating the execution unit
+  - Setting up the environment and checking preconditions before execution
+  - Loading code, initializing services, and transferring control to app code
+  - Warm-up phase and transitioning to steady-state operation
+  - Main processing loop and conditions keeping a program alive
+  - Pausing, resuming, and state transitions during execution
+  - Normal exit vs. failure vs. external termination
+  - Relationship between process, task, and runtime service lifecycles
+  - Diagramming the lifecycle and assigning responsibilities per phase
+- level1: Startup
+  level2:
+  - Preconditions and inputs to the startup sequence
+  - Setting up the address space, initial stack, and data segments
+  - Receiving command-line arguments, environment variables, and working directory
+  - Setting up standard input, output, and error streams
+  - Initializing allocators, schedulers, and required runtime services
+  - Initializing global data, libraries, and dependencies
+  - Eager initialization, lazy initialization, and first-use impact
+  - Initialization order, circular dependencies, and pre-entry failures
+  - Handing control to the application and signaling readiness
+  - Cold starts, warm starts, and warm-up time
+- level1: Code Loading and Linking
+  level2:
+  - Roles of the loader and linker in the execution pipeline
+  - Static linking vs. dynamic linking
+  - Mapping executables and shared libraries into the address space
+  - Relocation and resolving runtime-usable addresses
+  - Symbol tables, symbol lookup, and reference resolution
+  - Eager resolution, lazy resolution, and first-call overhead
+  - Library search paths and dependency resolution order
+  - On-demand code loading, plugins, and code unloading
+  - Symbol conflicts, missing libraries, and version incompatibilities
+  - Pre-execution code verification when supported by the environment
+- level1: Processes
+  level2:
+  - A process as an execution and resource-management domain
+  - Process IDs, parent processes, and the process tree
+  - Private address spaces and process-owned resources
+  - Creating processes, replacing images, and inheriting resources
+  - 'Process states: new, ready, running, waiting, and terminated'
+  - Process context switching and associated overhead
+  - Inter-process communication via channels or shared memory
+  - Waiting on child processes, collecting exit status, and reaping
+  - User identities, permissions, and security context
+  - Multi-process applications vs. multiple independent application instances
+- level1: Threads of Execution
+  level2:
+  - Threads and their per-thread execution context
+  - Resources shared across threads within the same process
+  - OS threads vs. runtime-managed execution units
+  - One-to-one, many-to-one, and many-to-many thread mappings
+  - Creating, starting, joining, and terminating threads
+  - Private stacks, thread-local storage, and associated limits
+  - Background daemon threads and their impact on program exit
+  - Thread pools, work queues, and thread reuse
+  - Pinning work to specific threads or processors
+  - Thread switching overhead, oversubscription, and blocked threads
+- level1: Execution Control
+  level2:
+  - The instruction pointer and instruction execution progress
+  - Sequential flow, branching, loops, and control transfers
+  - Function calls, passing arguments, and returning values
+  - Stack frames, return addresses, and local call data
+  - Call chains and how the execution stack is formed
+  - Recursion, call depth, and stack overflow risks
+  - Indirect calls, callbacks, and runtime dispatch
+  - Suspending and resuming computations using saved state
+  - Stack unwinding during error handling or non-local exits
+  - Safepoints and coordinated suspension in supporting runtimes
+- level1: Data Representation
+  level2:
+  - Bits, bytes, machine words, and data widths
+  - Signed integers, unsigned integers, and value encodings
+  - Floating-point numbers, precision, and special values
+  - Byte order and conversion during data exchange
+  - Alignment, padding, and data structure layout
+  - Pointers, references, handles, and null values
+  - Contiguous arrays, strings, and variable-size data
+  - Records, objects, and runtime type metadata when supported
+  - Boxing, unboxing, and dynamic value representations where applicable
+  - In-memory representations vs. serialized wire formats
+- level1: Memory Layout
+  level2:
+  - Virtual address spaces and their mapping to physical memory
+  - Code, static data, stack, heap, and mapped memory regions
+  - Addresses, valid bounds, and region access permissions
+  - Memory pages, page tables, and address translation
+  - Address reservation, resource commitment, and actual memory usage
+  - Valid page faults vs. invalid memory access faults
+  - Private memory, shared regions, and copy-on-write
+  - Memory-mapped files and their relation to the OS page cache
+  - Virtual memory size, resident set size, and swap memory
+  - Reading a process memory map and interpreting memory metrics
+- level1: Memory Allocation
+  level2:
+  - Static allocation, stack-frame allocation, and dynamic allocation
+  - Contract between an allocation request and the returned region
+  - Roles of the system allocator and runtime allocators
+  - Size, alignment, metadata, and per-allocation overhead
+  - Free lists, size classes, and memory block reuse
+  - Arenas, pools, and region-based allocation
+  - Thread-local allocation and multi-threaded contention
+  - Internal fragmentation, external fragmentation, and coalescing
+  - Allocation failures, memory limits, and program responses
+  - Trade-offs between allocation speed, utilization, and returning memory
+- level1: Memory Lifecycle
+  level2:
+  - Data lifetimes and reachability scopes
+  - Ownership, sharing, and transferring deallocation responsibility
+  - Manual memory management and pairing allocations with frees
+  - Reclamation by scope, region, and component lifecycle
+  - Reference counting and when objects are reclaimed
+  - Reference cycles and limits of pure reference counting
+  - Strong references, weak references, and liveness retention
+  - Memory leaks, unintended retention, and unbounded caches
+  - Dangling pointers, use-after-free, and double free
+  - Logical deallocation vs. internal reuse vs. returning memory to the OS
+- level1: Garbage Collection
+  level2:
+  - When runtimes use GC and models that operate without GC
+  - Root sets, reference graphs, and object reachability
+  - Marking, sweeping, and identifying reclaimable regions
+  - Copying, compaction, and relocating live objects
+  - Generational hypotheses and object lifetime distributions
+  - Stop-the-world, incremental, and concurrent collection
+  - Read barriers, write barriers, and mutator coordination
+  - Safepoints, pause times, and causes of collection stalls
+  - Trade-offs between throughput, latency, and heap footprint
+  - Limits of GC for logical leaks and non-memory resources
+- level1: Memory Models
+  level2:
+  - Shared memory and write visibility across execution units
+  - Atomicity, visibility, and memory access ordering
+  - CPU caches and coherence across data copies
+  - Processor and optimizer reordering within permitted bounds
+  - Happens-before relationships and safe data publication
+  - Atomic read, write, update, and compare-and-swap operations
+  - Acquire, release semantics, and conceptual memory barriers
+  - Data races and observing inconsistent state
+  - False sharing and cache-line data layout effects
+  - Hardware memory models vs. runtime execution contracts
+- level1: Scheduling
+  level2:
+  - Schedulable units in the operating system and the runtime
+  - Ready queues, wait queues, and work selection
+  - Preemptive scheduling vs. cooperative scheduling
+  - Time slices, yielding, and context switches
+  - Priorities, fairness, and starvation risks
+  - Waking work upon data arrival, signals, or resource availability
+  - Load balancing across threads or processor cores
+  - CPU-bound work vs. I/O-bound waiting work
+  - Oversubscription, worker starvation, and scheduling overhead
+  - Effects of CPU quotas, system load, and memory locality
+- level1: Concurrency and Parallelism
+  level2:
+  - Making progress on multiple tasks vs. executing simultaneously
+  - Data parallelism, task parallelism, and pipeline parallelism
+  - Shared state vs. isolated state
+  - Tasks, jobs, and decomposing units of work
+  - Data dependencies and limits to parallel execution
+  - Race conditions and execution-order-dependent outcomes
+  - Deadlock, livelock, and starvation in task coordination
+  - Non-determinism and difficulty reproducing concurrency bugs
+  - Cancellation, error propagation, and joining related tasks
+  - Coordination overhead and scaling limits when adding resources
+- level1: Synchronization
+  level2:
+  - Critical sections and invariants requiring protection
+  - Mutexes, reentrant locks, and read-write locks
+  - Semaphores and bounding concurrent resource access
+  - Condition variables, waiting on predicates, and rechecking state
+  - Synchronization events, barriers, and waiting for group completion
+  - Busy waiting vs. blocking waits based on lock hold duration
+  - Message passing, channels, and transferring data ownership
+  - Lock ordering, lock scope, and deadlock prevention
+  - Priority inversion, lock contention, and lock convoys
+  - Lock-free algorithms and lock-free vs. wait-free guarantees
+- level1: Asynchronous Execution
+  level2:
+  - Synchronous, asynchronous, blocking, and non-blocking semantics
+  - Submitting work and receiving completion notifications
+  - Callbacks, futures, promises, and representing pending results
+  - Coroutines and preserving state across suspension points
+  - Event loops, task queues, and execution ordering
+  - Coordinating event loops, pollers, and thread pools
+  - Error propagation and cleanup guarantees across async boundaries
+  - Cancellation, timeouts, and completion-vs.-cancellation races
+  - Backpressure, in-flight work limits, and queue bounds
+  - Blocking or long-running tasks starving other async work
+- level1: Input and Output
+  level2:
+  - System calls and the boundary between application and kernel
+  - File descriptors, handles, and I/O resource identifiers
+  - Reads, writes, and stream position state
+  - Blocking I/O, non-blocking I/O, and asynchronous completion
+  - Readiness polling vs. completion notifications
+  - Buffering across the application, runtime, OS, and devices
+  - Data copying, batching operations, and reducing system calls
+  - Partial reads/writes, EOF, retries, and interrupted calls
+  - Closing channels, flushing, and durability guarantees
+  - Wait overhead, device errors, and I/O descriptor limits
+- level1: Filesystems
+  level2:
+  - Absolute paths, relative paths, and the working directory
+  - Files, directories, links, and open file descriptions
+  - Opening, creating, reading, writing, renaming, and closing files
+  - Permissions, ownership, and insufficient-privilege errors
+  - Open modes, appending, and truncating file contents
+  - File buffering, flushing, and durable data synchronization
+  - Concurrent file access and limitations of file locks
+  - Temporary files, resource paths, and cleanup on exit
+  - Local files vs. network filesystems vs. special device files
+  - Out-of-space errors, missing files, and concurrent external edits
+- level1: Networking
+  level2:
+  - Sockets as lifecycle-managed runtime resources
+  - Addresses, ports, and name resolution before connecting
+  - Listen, accept, connect, and close lifecycles
+  - Byte-stream communication vs. message-framed communication
+  - Send/receive buffers and short reads or writes
+  - Half-close, full close, and detecting broken connections
+  - Blocking, non-blocking network I/O, and scheduler integration
+  - Connect timeouts, operation timeouts, and end-to-end deadlines
+  - Connection limits, connection pooling, and resource pressure
+  - Connection drops, retries, and limits of inferring remote processing
+- level1: Signals and Events
+  level2:
+  - Hardware interrupts, CPU traps, OS signals, and app events
+  - How the OS translates conditions into process notifications
+  - Event sources from timers, I/O, other processes, and environment
+  - Registering handlers, default actions, and delivery scopes
+  - Synchronous operation events vs. asynchronous notifications
+  - Masking, deferring, and delivering signals per platform rules
+  - Safety constraints inside signal handlers
+  - Queuing notifications for handling in a safe execution context
+  - Lost events, event coalescing, and delivery ordering
+  - Coordinating external notifications with running or stopped states
+- level1: Errors and Recovery
+  level2:
+  - Classifying data, resource, environment, and programming errors
+  - Error values, status codes, and exceptions where supported
+  - Detecting errors at the source and propagating across layers
+  - Contextual data, root causes, and error chains
+  - Single-task failures vs. process-terminating faults
+  - Processor traps, memory access faults, and recovery limits
+  - Cleaning up on failure and preserving valid state invariants
+  - Bounded retries, backoff delays, and safety conditions
+  - Local recovery, graceful degradation, and restarts
+  - Undefined behavior and runtime diagnostic boundaries
+- level1: Time and Timers
+  level2:
+  - Wall-clock time, monotonic time, and CPU time
+  - Timestamps, durations, and measurement units
+  - Resolution, precision, and clock-read overhead
+  - Impact of clock adjustments on time measurements
+  - One-shot timers, periodic timers, and firing conditions
+  - Expiration time vs. actual task execution time
+  - Sleeps, timeouts, and deadlines in execution flows
+  - Propagating time budgets across sequential operations
+  - Timer cancellation and races with completing operations
+  - Accumulated drift, scheduling delay, and choosing clocks for benchmarks
+- level1: ABI and Interoperability
+  level2:
+  - ABI as the binary contract between execution components
+  - Distinguishing APIs, ABIs, protocols, and data formats
+  - Calling conventions, register usage, and stack layout
+  - Passing arguments, return values, and data layouts across boundaries
+  - Symbol names, visibility, and exporting/importing functions
+  - Interoperating with external code via foreign function interfaces
+  - Marshaling representations, copying, and pinning memory locations
+  - Memory ownership agreements and deallocation responsibility
+  - Callbacks, re-entrant calls, and error propagation across runtimes
+  - Binary incompatibilities when architectures or contracts change
+- level1: Libraries and Dependencies
+  level2:
+  - System libraries, runtime libraries, and application libraries
+  - Direct, transitive dependencies, and the runtime dependency graph
+  - Required, optional, and on-demand loaded dependencies
+  - Library versions and compatibility limits during upgrades
+  - Dependencies on bundled data, config files, and external services
+  - Global state and resources retained by libraries
+  - Thread safety and reentrancy across library calls
+  - Initializing and shutting down libraries in dependency order
+  - In-process plugins vs. out-of-process components
+  - Tracing actual loaded dependencies to explain environment differences
+- level1: Virtual Machines
+  level2:
+  - Process virtual machines vs. system virtual machines
+  - Virtual instruction sets and maintained machine state
+  - Loading, verifying, and executing code in a managed environment
+  - Interpreter loops and mapping virtual operations to host resources
+  - Metadata, type information, and runtime safety checks
+  - 'Optional VM services: memory management, scheduling, protection'
+  - Boundary between managed memory and external resources
+  - Interfacing with the OS or native libraries via bridge layers
+  - Abstraction overhead and runtime optimization opportunities
+  - Portability limits and differences across VM implementations
+- level1: Code Optimization
+  level2:
+  - Goals and limits of ahead-of-time and runtime optimizations
+  - Detecting frequently executed hot code paths
+  - Collecting execution profiles and profiling overhead
+  - Tiered compilation and switching between compiled code versions
+  - Function inlining and effects on observable call stacks
+  - Constant propagation, dead code elimination, and loop optimizations
+  - Profile-guided specialization and assumption guards
+  - Deoptimization and falling back to general execution
+  - Executable code caches, synchronization, and memory permissions
+  - Effects on warm-up time, latency, and benchmark representativeness
+- level1: Resources and Limits
+  level2:
+  - Runtime-managed resources vs. OS-managed resources
+  - CPU, memory, threads, open files, sockets, and storage capacity
+  - Soft limits, hard limits, and enforcement scopes
+  - Limits from processes, users, containers, or host environments
+  - Tracking resource ownership and pairing opens with closes
+  - Resource pools and bounding active resource counts
+  - Handle, thread, or connection leaks even with ample memory
+  - Resource pressure, queue growth, and cascading effects
+  - Resource exhaustion, load shedding, and rejecting new work
+  - Resource budgeting for programs and supporting components
+- level1: Environment Configuration
+  level2:
+  - Launch flags, environment variables, config files, and defaults
+  - Precedence order across configuration sources
+  - Data types, value validation, and configuration errors
+  - Startup-only configuration vs. dynamically reloadable settings
+  - Working directories, temp directories, and resource search paths
+  - Locales, time zones, and text encoding conventions
+  - Execution accounts, permissions, and inherited resources
+  - Detecting CPU, memory, and effective environment limits
+  - Interactive environments vs. background services vs. automation
+  - Recording effective configuration to reproduce program behavior
+- level1: Security and Isolation
+  level2:
+  - Trust boundaries across app code, libraries, runtime, and OS
+  - Least privilege and resource access controls
+  - Isolation via processes, namespaces, and sandboxes
+  - Resource limits as a blast-radius control layer
+  - Memory safety, bounds checks, and type checks where supported
+  - Memory protection permissions and separating writable and executable pages
+  - Risks from untrusted library, plugin, and search-path loading
+  - Sensitive data in environment variables, memory, logs, and dumps
+  - Runtime protection limits when calling native code or external services
+  - Assigning security responsibilities across runtime, OS, and application
+- level1: Packaging and Compatibility
+  level2:
+  - Components required for an artifact to run on a target host
+  - Bundled runtimes vs. externally installed shared runtimes
+  - Dependencies on CPU architecture, OS, and ABI
+  - Instruction set, system library, and runtime service version requirements
+  - Configuration files, assets, and permissions needed at deployment
+  - Differences between build environments and execution environments
+  - Container images and dependencies still tied to the host OS
+  - Portability of intermediate code vs. compatibility limits of native code
+  - Release builds with debug symbols and matching exact artifacts
+  - Reproducing target runtime environments to investigate host-specific bugs
+- level1: Runtime Observability
+  level2:
+  - Distinguishing logs, metrics, traces, and runtime events
+  - Process states, thread states, and task progress
+  - CPU utilization, CPU time, and wait time
+  - Allocated memory, live memory, and resident memory
+  - Thread counts, handle counts, connection counts, and held resources
+  - Throughput, latency, and queue depth
+  - Optional events from GC, JIT, and the scheduler
+  - Correlating telemetry with processes, threads, tasks, and requests
+  - Measurement overhead, sampling, and observer effects
+  - Establishing baselines and correlating multiple signals before concluding
+- level1: Debugging
+  level2:
+  - Reproducing bugs and identifying relevant environment conditions
+  - Startup failures, hangs, slowdowns, leaks, and abrupt crashes
+  - Breakpoints, single-stepping, and inspecting runtime state
+  - Reading stack traces and distinguishing active vs. waiting threads
+  - Thread dumps, wait graphs, and identifying deadlocks
+  - Heap dumps, retention graphs, and investigating memory growth
+  - Process core dumps, register state, and crash-time data
+  - Debug symbols and matching exact code versions
+  - Limits when debugging optimized code or async execution chains
+  - Debugger impact, access permissions, and data protection during capture
+- level1: Performance
+  level2:
+  - Setting throughput, latency, memory, and startup targets
+  - Distinguishing on-CPU execution time from off-CPU wait time
+  - Sampling profilers vs. event-based profilers
+  - Reading call trees, hot spots, and flame graphs
+  - Locating bottlenecks in CPU, memory, I/O, locks, or queues
+  - Impact of data locality, CPU caches, and allocations
+  - Measuring cold starts, warm-up phases, and steady state
+  - Latency percentiles, outliers, and run-to-run variance
+  - Controlling inputs, background load, and profiler overhead
+  - Validating changes with metrics and recognizing bottleneck shifts
+- level1: Shutdown and Cleanup
+  level2:
+  - Voluntary shutdown conditions vs. external stop signals
+  - Draining new work and marking the shutting-down state
+  - Waiting for in-flight work within a shutdown time budget
+  - Propagating cancellation and waking waiting operations
+  - Shutdown order for dependencies, threads, connections, and external resources
+  - Flushing data, completing writes, and shutdown durability limits
+  - Finalization hooks and cases where cleanup does not run
+  - Exit codes, termination status, and reporting to supervisors
+  - Forced termination, fatal crashes, and orphaned resources
+  - Application cleanup vs. OS resource reclamation
+- level1: Common Misconceptions
+  level2:
+  - A programming language is not tied to a single runtime model
+  - Native binaries can still require runtime libraries and services
+  - Interpretation, compilation, and VMs often coexist in one runtime
+  - Garbage collection does not eliminate all resource leaks
+  - Asynchrony does not automatically guarantee parallelism or higher throughput
+  - More threads do not automatically guarantee faster completion
+  - Freeing memory does not always immediately reduce resident set size
+  - A live process does not prove the application is healthy or making progress
+  - Containers are not system virtual machines or language runtimes
+  - Behavior observed on one run is not guaranteed across all environments
+- level1: Foundational Labs
+  level2:
+  - Mapping a program artifact to its runtime environment layers
+  - Inspecting process lifecycles and thread states with system tools
+  - Inspecting arguments, environment variables, working directory, and stdio
+  - Examining memory maps, allocations, and resident memory of a sample process
+  - Tracing system calls and explaining a read/write sequence
+  - Inspecting open handles and comparing before and after task completion
+  - Comparing CPU-bound workloads with I/O-bound workloads
+  - Reading performance profiles and stack traces to locate bottlenecks or waits
+  - Simulating missing dependencies, permission errors, and quota exhaustion
+  - Recording shutdown sequences, exit codes, and cleanup of a sample program

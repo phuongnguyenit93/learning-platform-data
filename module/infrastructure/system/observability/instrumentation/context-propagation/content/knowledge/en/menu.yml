@@ -1,0 +1,389 @@
+menu:
+- level1: Overview
+  level2:
+  - What Context Propagation Is and Why Observability Needs It
+  - How a Request Traverses Functions, Threads, and Services
+  - Execution Context and Connecting Work Along One Journey
+  - Context Propagation vs. Creating Spans, Logging, and Exporting Telemetry
+  - Why Sharing a Trace ID Alone Does Not Guarantee Correct Causality
+  - In-Process Propagation vs. Cross-Process Propagation
+  - Common Boundaries That Drop Context in Java Applications
+  - Roles of Wire Standards, Libraries, and Instrumentation
+  - 'Terminology Map: Context, Scope, Carrier, Propagator, and Baggage'
+  - Learning Path from Context Model to End-to-End Verification
+- level1: Context Model
+  level2:
+  - Context as Values Bound to a Logical Execution Unit
+  - Explicit Parameter Passing vs. Ambient Current Context
+  - Immutable Context and Creating Derived Contexts
+  - Execution Context vs. Request and Session Objects
+  - Context Keys, Key Identity, and Cross-Library Collisions
+  - Root Context, Current Context, and Default Values
+  - Local-Only Values vs. Propagated Network Values
+  - Context Snapshots and Capture Timing
+  - Immutable Context Does Not Make Stored Objects Immutable
+  - Observability Metadata vs. Auth, Transactions, and Business State
+  - Execution Context, Deadlines, and Cancellation Signals
+- level1: Scopes and Lifecycle
+  level2:
+  - Activation Scopes and Restoring the Prior Context
+  - Opening Scopes at Entry Points and Closing on Exit
+  - Nested Scopes and LIFO Closing Order
+  - Restoring Context When Exceptions Occur
+  - Closing a Scope vs. Ending a Span
+  - Single-Thread Scopes When Work Continues on Another Thread
+  - Why Scopes Must Not Stay Open While Awaiting Async Work
+  - Capturing Context Before Handoff and Activating at Execution
+  - Restoring Pre-Existing State on the Worker Thread
+  - Releasing References on Success, Error, Cancellation, or Timeout
+  - Context Leaks and Cross-Request Contamination
+  - Scope Ownership Across Multiple Participating Layers
+- level1: Trace Relationships
+  level2:
+  - Trace, Span, and SpanContext in Distributed Tracing
+  - Trace ID for the Journey and Span ID for an Operation
+  - Local Parent Spans vs. Remote Parent Contexts
+  - Remote Parent Context vs. Active Local Span
+  - Child Spans for Calls, Outbound Requests, and New Tasks
+  - Creating a Span Does Not Automatically Activate It
+  - Preserving Trace ID While Updating Span ID Across Hops
+  - Parent-Child Hierarchy vs. Span Links
+  - Work Triggered by Multiple Sources or Batched Messages
+  - Valid Context When Spans Are Non-Recording
+  - Aligning Span Lifecycle with Actual Work Lifecycle
+- level1: Traceparent
+  level2:
+  - Role of W3C Trace Context in Cross-Service Exchange
+  - 'traceparent Structure: version, trace-id, parent-id, and trace-flags'
+  - What parent-id Means to the Receiving Service
+  - Format, Length, and Valid Value Ranges for Identifiers
+  - All-Zero Identifiers and Invalid Contexts
+  - The sampled Flag and Propagated Sampling Decisions
+  - Parsing Versions and Flags per Specification Rules
+  - When No traceparent Header Is Received
+  - When traceparent Is Malformed or Rejected
+  - Updating parent-id for New Outbound Operations
+  - Header Names, Case Insensitivity, and Library Handling
+  - Reading Sample Header Chains to Reconstruct Hop Relationships
+- level1: Tracestate
+  level2:
+  - Using tracestate for Vendor-Specific Tracing Metadata
+  - Relationship Between a Valid traceparent and tracestate
+  - Key-Value Lists, Entry Ordering, and Key Ownership
+  - Adding, Updating, and Forwarding Vendor Entries
+  - Size Limits and Maximum Member Counts in the Spec
+  - Handling Malformed Entries and Duplicate Keys
+  - Preserving Interoperable State Across Heterogeneous Systems
+  - tracestate vs. Baggage and Span Attributes
+  - Keeping Arbitrary Business Data Out of tracestate
+- level1: Baggage
+  level2:
+  - Baggage as Application Data Propagated Across a Journey
+  - How Baggage Operates Independently of Tracing
+  - Baggage vs. Span Attributes and Resource Attributes
+  - Keys, Values, and Metadata in the baggage Header
+  - Percent-Encoding, Member Splitting, and Safe Decoding
+  - Adding, Reading, Updating, and Removing Baggage Entries
+  - Entry Count and Total Size Limits
+  - Key Allowlists at Service Boundaries
+  - Why Baggage Does Not Automatically Appear in Spans or Logs
+  - Explicitly Promoting Baggage to Telemetry Attributes
+  - Cardinality Risks When Using Context Data in Metrics
+  - Baggage Lifecycle Across Branching Flows and New Journeys
+- level1: Inject and Extract
+  level2:
+  - Carriers as Transport Containers Across Boundaries
+  - 'Inject: Writing Selected Context into a Carrier'
+  - 'Extract: Reading a Carrier to Reconstruct Context'
+  - Extracting Context vs. Activating Context
+  - Getters and Setters for Adapting to Carrier Types
+  - Base Context on Extract and Preserving Local Values
+  - Combining Composite Propagators for Trace Context and Baggage
+  - Propagator Fields and Avoiding Duplicate Headers
+  - Injecting After Creating the Outbound Client Span
+  - Reused Carriers, Stale Headers, and Cross-Request Mixing
+  - Handling Missing, Mistyped, and Multi-Value Fields
+  - Round-Trip Testing Inject and Extract on the Same Carrier
+- level1: HTTP Flows
+  level2:
+  - 'Inbound Flow: Extract, Create Server Span, and Activate Context'
+  - 'Outbound Flow: Create Client Span, Inject, and Send Request'
+  - Closing Scopes and Ending Spans on Completion
+  - Propagating Context Across Multiple Intermediate Services
+  - Proxies, Gateways, and Stripped or Modified Headers
+  - Isolating Context Across Concurrent HTTP Requests
+  - HTTP Errors, Exceptions, and Context Lifecycle
+  - 'Retries: Logical Operation Span vs. Per-Attempt Spans'
+  - HTTP Redirects and Header Propagation Policies
+  - Browser Headers, CORS, and Response Header Visibility
+  - Application Correlation IDs vs. Trace IDs
+  - Tracing Protocol Headers vs. Business Payloads
+- level1: RPC and Long-Lived Connections
+  level2:
+  - Propagating Context via gRPC Metadata
+  - Client and Server Interceptors in RPC Calls
+  - OpenTelemetry Context vs. io.grpc.Context
+  - Propagating RPC Deadlines and Cancellation Separately
+  - Streaming RPC Context vs. Per-Message Processing Context
+  - 'WebSocket: Handshake Context vs. Per-Message Context'
+  - 'SSE: Connection Scope, Event Processing, and Dispatch'
+  - Carriers for Protocols Without HTTP Headers
+  - Avoiding Unbounded Parent Spans Tied to a Connection
+- level1: ThreadLocal
+  level2:
+  - How ThreadLocal Stores Per-Thread Data
+  - Thread Reuse Across Requests and Stale Data Risks
+  - set, get, remove, and Cleanup in finally Blocks
+  - Saving and Restoring Prior Values Around New Scopes
+  - InheritableThreadLocal and Inheritance at Thread Creation
+  - Why Thread Inheritance Fails with Pooled Threads
+  - Task Submission vs. Spawning a New Thread
+  - Request Context vs. Thread Context Mismatches
+  - Mutable Shared Objects and Race Conditions
+  - Why Static Fields and Singletons Cannot Hold Request Context
+  - Reproducing Context Contamination with a Single-Thread Pool
+- level1: Executors
+  level2:
+  - Handoff Points in Executor, ExecutorService, and ScheduledExecutorService
+  - Capturing Context at Submission Time Instead of Pool Creation
+  - Wrapping Runnable and Callable to Activate and Restore Context
+  - Decorating Executors and Coverage Scope
+  - Nested Handoffs and Avoiding Unintended Double Wrapping
+  - Inline Execution and Caller-Runs Policies
+  - Rejected Tasks and Releasing Captured State
+  - Failed, Canceled, or Never-Executed Tasks
+  - One-Shot vs. Periodic Scheduled Tasks Context Policies
+  - ForkJoinPool, Parallel Streams, and Implicit Propagation Limits
+  - Why Captured Context Snapshots Do Not Reflect Later Changes
+  - Comparing Context on Submitting and Executing Threads
+- level1: CompletableFuture
+  level2:
+  - Thread-Switching Points in CompletionStage Chains
+  - thenApply and Completion-Dependent Thread Selection
+  - thenApplyAsync with Default vs. Custom Executors
+  - supplyAsync, runAsync, and Capture Timing
+  - Propagating Context via Callbacks vs. Decorated Executors
+  - thenCompose and Context Across Chained Async Stages
+  - thenCombine, allOf, and Choosing Context on Fan-In
+  - whenComplete, handle, exceptionally, and Error Branches
+  - Future Timeouts Do Not Stop Background Work
+  - Future Cancellation, In-Flight Tasks, and Scope Cleanup
+  - Futures Completed Before Callback Registration
+  - Testing Same-Thread and Pooled Execution Paths
+- level1: Virtual Threads
+  level2:
+  - Java 21 Virtual Threads and Per-Thread Context
+  - Virtual Threads vs. JVM Carrier Threads
+  - ThreadLocal on Virtual Threads and Limits of Thread-Name Reasoning
+  - Context Inheritance and Thread Builder Policies
+  - Why Per-Task Virtual Thread Executors Still Need Context Boundaries
+  - Memory Overhead of Context Data Across Many Virtual Threads
+  - Propagating from a Virtual Thread to Another Pool
+  - Verifying Context by Behavior Rather Than Thread Assumptions
+- level1: OpenTelemetry Java
+  level2:
+  - Context.current, Context.root, and ContextKey
+  - Creating Derived Contexts with Context.with
+  - makeCurrent and Scope in try-with-resources
+  - Span.current and Accessing a Valid SpanContext
+  - Setting Explicit Parents with setParent
+  - Starting a New Trace Explicitly with setNoParent
+  - Coordinating Span Creation, Activation, and End
+  - Context.wrap for Runnable, Callable, and Supported Task Types
+  - Decorating Executors with Context.taskWrapping
+  - TextMapPropagator, TextMapGetter, and TextMapSetter
+  - The Baggage API and Attaching Baggage to Context
+  - Context API vs. SDK Configuration, Samplers, and Exporters
+- level1: MDC and Logging
+  level2:
+  - What MDC Is and Its Role in Correlating Logs
+  - MDC Map vs. Tracing Context
+  - Adding trace ID, span ID, and correlation ID to Log Events
+  - Updating MDC When the Active Span Changes
+  - Copying and Restoring MDC Across Task Handoffs
+  - Cleaning Up Owned Keys Without Wiping Outer Context
+  - Nested MDC Scopes and Restoring Shadowed Values
+  - Async Logging and When MDC Is Captured
+  - Logs from Background Threads Without an Active Request
+  - Why Logs Can Have a Trace ID While Traces Still Break
+  - Why the Entire MDC Should Not Become Baggage by Default
+- level1: Micrometer
+  level2:
+  - Role of Micrometer Context Propagation Across Concurrency Models
+  - ThreadLocalAccessor and Keyed Value Contracts
+  - ContextAccessor for Map-Based Context Containers
+  - ContextRegistry and Registering Required Accessors
+  - ContextSnapshotFactory and Capturing Registered Values
+  - ContextSnapshot and Point-in-Time Value Capture
+  - setThreadLocals and Restoring State via Scope
+  - Missing Values, Clearing Policies, and Preventing Stale Leaks
+  - Wrapping Tasks and Executors with Snapshots
+  - Bridging Values Between ThreadLocal and Reactor Context
+  - Active Observation and Observability Accessors
+  - Local Context Propagation vs. Network Header Injection
+- level1: Reactor Context
+  level2:
+  - Why ThreadLocal Alone Fails in Reactive Pipelines
+  - Subscriber-Bound Context and ContextView
+  - Immutable Reactor Context and Derived Copies
+  - contextWrite and Visibility Scope
+  - Bottom-Up Context Flow from Subscriber to Upstream Operators
+  - Reading Context at Execution Time with deferContextual
+  - Assembly Time vs. Subscription Time vs. Signal Time
+  - publishOn, subscribeOn, and Thread Independence from Context
+  - flatMap and Inner Publisher Context Scope
+  - Multiple Subscribers Sharing a Pipeline with Distinct Contexts
+  - Duplicate Keys, contextWrite Order, and Overwrites
+  - Keeping Context Out of Business Domain Objects
+- level1: Reactive Bridging
+  level2:
+  - Bridging Reactor Context with Registered ThreadLocals
+  - contextCapture and Capture at Subscription Time
+  - Scoped Restoration Modes and Supported Operators
+  - Hooks.enableAutomaticContextPropagation and Its Scope
+  - Enabling Hooks Before Covered Subscriptions
+  - Writing via contextWrite and Reading from ThreadLocal Code
+  - Crossing from Imperative Code into Reactive Pipelines
+  - Crossing from Reactive Pipelines into Imperative Libraries
+  - Absent Context Keys and Clearing ThreadLocals
+  - retry, repeat, and Per-Subscription Scope Recreation
+  - cache, share, and Cross-Subscriber Context Leakage Risks
+  - Verifying Compatibility Between Reactor and Context Propagation Versions
+- level1: Spring MVC
+  level2:
+  - Servlet Entry Points and Per-Request Context Scope
+  - Roles of Filters, Interceptors, and Built-In Observation
+  - Extracting Inbound Headers Before Instrumenting Handlers
+  - Propagating Context via RestClient, RestTemplate, and HTTP Clients
+  - Auto-Configured Clients vs. Manually Constructed Clients
+  - Servlet Async, Callable, DeferredResult, and Dispatches
+  - TaskDecorator and Decorating Async Executors
+  - ContextPropagatingTaskDecorator in Supported Spring Versions
+  - '@Async and Ensuring the Decorated Executor Is Used'
+  - Observability Context vs. SecurityContext, Transactions, and RequestContextHolder
+  - Cleanup on Errors, Timeouts, and Async Completions
+- level1: Spring WebFlux
+  level2:
+  - ServerWebExchange Context vs. Subscriber Context
+  - Roles of WebFilter and Observation in Reactive Flows
+  - Using Reactor Context for Per-Request Observability State
+  - Propagating Context Through WebClient at Subscription Time
+  - Injecting Tracing Context Without Reading ThreadLocal Prematurely
+  - Calling Blocking Libraries from Reactive Flows on Bounded Schedulers
+  - Combining Automatic Bridging with Spring Boot Configuration
+  - Avoiding Manual subscribe Calls That Break Context Scope
+  - Errors, Subscription Cancellation, and Span End Timing
+  - Isolating Concurrent Requests Sharing an Event Loop
+- level1: Messaging
+  level2:
+  - Producer Context, Message Metadata, and Consumer Context
+  - Selecting Message Headers or Properties as Carriers
+  - Injecting Before Send and Extracting Upon Consumption
+  - Send, Receive, and Business Processing Spans
+  - Parent-Child vs. Span Links in Messaging Models
+  - Batch Consumption with Multiple Distinct Message Contexts
+  - Fan-Out to Multiple Consumers and Branching Traces
+  - Retries, Reprocessing, and Duplicate Message Deliveries
+  - Queue Dwell Time and Span Lifecycle
+  - Kafka Headers and Multi-Value Key Handling
+  - AMQP, JMS, and Header Property Type Differences
+  - Clearing Consumer Thread Context Before the Next Message
+  - Why Tracing Context Does Not Guarantee Exactly-Once Delivery
+- level1: Background Jobs
+  level2:
+  - Request-Triggered Continuation vs. Independent Background Work
+  - Tasks Running After the HTTP Response Has Completed
+  - Captured Context Referencing an Already-Ended Span
+  - Choosing Between Continuing a Trace, New Trace, or Span Link
+  - Avoiding Pinning Registration Context to Recurring Schedules
+  - Per-Run Scheduler Context and Per-Item Batch Context
+  - Long-Running Workflows and Persisted Correlation State
+  - Retries, Backoff, and Per-Attempt Contexts
+  - Fan-Out and Fan-In Aggregation Across Sources
+  - Propagating Trace Context vs. Deadlines and Cancellation
+  - Bounding Retained State for Queued or Unexecuted Jobs
+- level1: Compatibility and Sampling
+  level2:
+  - W3C Trace Context and B3 Propagation Formats
+  - B3 Single-Header, Multi-Header, and Compatibility Modes
+  - Inbound Decoding Formats vs. Outbound Injection Formats
+  - Precedence When Receiving Multiple Conflicting Formats
+  - Format Translation and Information That May Not Survive
+  - Pass-Through Proxies and Libraries That Propagate Without Spans
+  - The sampled Flag, Local Samplers, and Trust Policies
+  - Propagating Valid Context Without Recording Spans
+  - Propagating Sampling Decisions vs. Exporting Span Data
+  - Missing Spans from Sampling vs. Broken Traces from Propagation
+  - Coexistence of Java Agent, Auto-Instrumentation, and Manual Code
+- level1: Trust Boundaries
+  level2:
+  - Treating Inbound Propagation Headers as Untrusted Input
+  - Valid Header Format Does Not Mean a Trusted Caller
+  - Why Baggage and Trace IDs Are Not Auth or Authorization Proofs
+  - Continue, Start Fresh, or Strip Policies at Edge Boundaries
+  - Never Sending Passwords, Tokens, or Secrets in Baggage
+  - Allowlists by Domain, Service, or External Partner
+  - Header Size, Entry Count, and Parsing Cost Limits
+  - Sanitizing Untrusted Context Values Before Logging
+  - Preventing External Callers from Forcing Unbounded Sampling
+  - Isolating Context Across Users, Tenants, and Requests
+  - CORS, Redirects, and Outbound Calls Outside Trust Domains
+  - Observability Data vs. Security, Transaction, and Tenant State
+- level1: Performance and Lifecycle
+  level2:
+  - Snapshot Capture Overhead by Key Count and Payload Size
+  - Scope Open and Close Overhead at Execution Boundaries
+  - Repeated Wrapping and Object Allocation Impact
+  - Memory Retention from Storing Requests or Large Objects in Context
+  - Queued or Canceled Tasks Retaining Captured Context
+  - Overhead of Automatic Context Bridging in Reactive Chains
+  - Payload Bloat from Oversized Baggage on Every Hop
+  - Minimizing Propagated Data to Match Observability Goals
+  - Benchmarking Under Load After Changing Propagation Mechanisms
+- level1: Testing
+  level2:
+  - Testing Inject/Extract Round-Trips for Supported Fields
+  - Testing Missing, Malformed, and Oversized Headers
+  - Testing Nested Scopes Restore Prior Values
+  - Testing Scope Cleanup When Exceptions Are Thrown
+  - Testing Multiple Requests Across Reused Pool Threads
+  - Testing Capture on Submit and Restore on Execution
+  - Testing CompletableFuture Completing Before and After Callbacks
+  - Testing Reactor with Multiple Subscribers and Scheduler Switches
+  - Testing Retries, Timeouts, Cancellation, and In-Flight Work
+  - Testing Producers, Consumers, Batches, and Reprocessed Messages
+  - Asserting Parent ID, Trace ID, and Span Links Beyond Logs
+  - Testing Zero Context Leakage to Subsequent Work
+  - Testing Auto and Manual Instrumentation Do Not Duplicate Spans
+- level1: Diagnostics
+  level2:
+  - Pinpointing the First Boundary Where Trace ID or Parent ID Breaks
+  - Headers Present Yet Current Context Is Empty
+  - Context Extracted but Not Activated Before Creating Spans
+  - Span Created but Not Made Current
+  - Correct Trace ID but Client or Server Span Has the Wrong Parent
+  - Logs Showing Stale Trace IDs from a Previous Request
+  - Lost Context After @Async, Executors, or Callbacks
+  - Lost Data Across Scheduler Switches or Late Subscriptions
+  - Headers Stripped by Gateways, Proxies, or Uninstrumented Clients
+  - Baggage Missing from Spans Due to Missing Attribute Mapping
+  - Duplicate Spans or Misnested Scopes from Overlapping Instrumentation
+  - Propagation Bugs vs. Sampling, Exporter, or Clock Skew Issues
+  - Using Boundary Logs and Sanitized Carriers to Verify Hypotheses
+- level1: Hands-On Capstone
+  level2:
+  - Diagram Context Flow Across Two Services and a Queue
+  - Parse Sample traceparent Headers to Map Hop Relationships
+  - Build a Mock Carrier to Test Inject and Extract
+  - Reproduce ThreadLocal Contamination on a 1-Thread Pool and Verify Cleanup
+  - Compare Wrapper-Creation Capture vs. Task-Submission Capture
+  - Propagate Context Through a CompletableFuture Chain with Error Branches
+  - Compare Task Context on Platform Threads vs. Virtual Threads
+  - Sync MDC with Active Spans and Verify Nested Scopes
+  - Bridge Values Between ThreadLocal and Reactor Context
+  - Compare contextWrite, contextCapture, and Automatic Bridging
+  - Verify Two Concurrent Subscribers Never Mix Contexts
+  - Trace Producers, Consumers, Retries, and Batch Processing
+  - Design Baggage Policies at Internal and External Service Boundaries
+  - Verify Propagation Across Non-Recording Spans
+  - Build a Boundary Matrix of Capture, Restore, Inject, Extract, and Test Evidence

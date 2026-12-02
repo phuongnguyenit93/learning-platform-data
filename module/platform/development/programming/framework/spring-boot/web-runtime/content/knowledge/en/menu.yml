@@ -1,457 +1,457 @@
 menu:
-- level1: Tổng quan runtime
+- level1: Runtime Overview
   level2:
-  - Web runtime là gì và vai trò của Spring Boot khi phục vụ yêu cầu HTTP
-  - Mối quan hệ giữa ứng dụng, Spring Framework và máy chủ web
-  - Phân biệt Spring MVC, Spring WebFlux và máy chủ nhúng
-  - Đường đi tổng quát từ kết nối mạng đến mã nghiệp vụ và phản hồi
-  - Tự cấu hình của Spring Boot và phần hành vi do ứng dụng sở hữu
-  - 'Tài nguyên khi chạy: kết nối, luồng, bộ nhớ, phiên và bộ đệm'
-  - Lựa chọn mô hình web theo đặc điểm tác vụ và thư viện phụ thuộc
-  - Kiến thức đầu vào và trình tự học từ khởi động đến vận hành ứng dụng
-- level1: Nền tảng HTTP
+  - What Web Runtime Is and Spring Boot's Role in Serving HTTP Requests
+  - Relationship Between the Application, Spring Framework, and the Web Server
+  - Distinguishing Spring MVC, Spring WebFlux, and Embedded Servers
+  - End-to-End Path from Network Connection to Business Logic and Response
+  - Spring Boot Auto-Configuration vs. Application-Owned Behavior
+  - 'Runtime Resources: Connections, Threads, Memory, Sessions, and Buffers'
+  - Choosing a Web Model Based on Workload Characteristics and Dependencies
+  - Prerequisites and Learning Path from Startup to Production Operations
+- level1: HTTP Fundamentals
   level2:
-  - 'Cấu trúc yêu cầu và phản hồi: phương thức, URI, header và nội dung'
-  - Ý nghĩa các nhóm mã trạng thái và cách lựa chọn phản hồi
-  - Content-Type, Accept và thương lượng định dạng dữ liệu
-  - Content-Length, truyền dữ liệu theo luồng và thời điểm hoàn tất phản hồi
-  - Kết nối HTTP keep-alive và phân biệt kết nối với một yêu cầu
-  - Phân biệt HTTP/1.1, HTTP/2 và yêu cầu TLS
-  - Query parameter, form data, JSON và multipart
-  - Cookie, phiên và tính không lưu trạng thái của HTTP
-  - Yêu cầu an toàn, tính lũy đẳng và tác động khi thử lại
-  - Phân biệt thời gian kết nối, thời gian chờ phản hồi và thời gian xử lý
-- level1: Lựa chọn web stack
+  - 'Request and Response Structure: Method, URI, Headers, and Body'
+  - Meaning of Status Code Groups and Choosing Appropriate Responses
+  - Content-Type, Accept, and Format Negotiation
+  - Content-Length, Streaming Transfers, and Response Completion Timing
+  - HTTP Keep-Alive Connections vs. Individual Requests
+  - Comparing HTTP/1.1, HTTP/2, and TLS Requirements
+  - Query Parameters, Form Data, JSON, and Multipart Payloads
+  - Cookies, Sessions, and the Stateless Nature of HTTP
+  - Safe Methods, Idempotency, and Retry Impact
+  - Distinguishing Connect Timeout, Response Timeout, and Processing Time
+- level1: Choosing the Web Stack
   level2:
-  - WebApplicationType.NONE, SERVLET và REACTIVE
-  - Cách Spring Boot suy luận loại ứng dụng từ classpath
-  - spring-boot-starter-web và mô hình Servlet với Spring MVC
-  - spring-boot-starter-webflux và mô hình reactive với Reactor
-  - Hành vi khi đồng thời có Spring MVC và WebFlux trên classpath
-  - Dùng WebClient trong ứng dụng MVC mà không đổi mô hình máy chủ
-  - Thiết lập spring.main.web-application-type khi cần lựa chọn tường minh
-  - ServletWebServerApplicationContext và ReactiveWebServerApplicationContext
-  - Quan hệ giữa web stack và các máy chủ được hỗ trợ theo phiên bản
-  - Đánh giá thư viện chặn luồng trước khi chọn mô hình reactive
-- level1: Khởi động máy chủ
+  - WebApplicationType.NONE, SERVLET, and REACTIVE
+  - How Spring Boot Infers the Application Type from the Classpath
+  - spring-boot-starter-web and the Servlet Model with Spring MVC
+  - spring-boot-starter-webflux and the Reactive Model with Reactor
+  - Behavior When Both Spring MVC and WebFlux Are on the Classpath
+  - Using WebClient in an MVC Application Without Changing the Server Model
+  - Setting spring.main.web-application-type for Explicit Selection
+  - ServletWebServerApplicationContext and ReactiveWebServerApplicationContext
+  - Relationship Between Web Stacks and Supported Servers by Version
+  - Evaluating Blocking Libraries Before Choosing the Reactive Model
+- level1: Server Startup
   level2:
-  - Từ SpringApplication.run đến ApplicationContext của ứng dụng web
-  - Vai trò của cấu hình tự động trong tạo WebServerFactory
-  - ServletWebServerFactory và ReactiveWebServerFactory
-  - Thời điểm tạo máy chủ, đăng ký handler và mở cổng lắng nghe
-  - WebServerInitializedEvent và lấy cổng thực tế sau khởi động
-  - Phân biệt máy chủ đã mở cổng với ứng dụng đã sẵn sàng phục vụ
-  - ApplicationRunner, CommandLineRunner và ảnh hưởng tới thời gian sẵn sàng
-  - Vòng đời máy chủ trong ApplicationContext và giải phóng tài nguyên
-  - Phân biệt server.port=0, server.port=-1 và ứng dụng không có web server
-  - Chẩn đoán thiếu WebServerFactory hoặc cổng đã được sử dụng
-- level1: Máy chủ nhúng
+  - From SpringApplication.run to the Web ApplicationContext
+  - Role of Auto-Configuration in Creating WebServerFactory
+  - ServletWebServerFactory and ReactiveWebServerFactory
+  - Timing of Server Creation, Handler Registration, and Port Binding
+  - WebServerInitializedEvent and Retrieving the Actual Bound Port
+  - Distinguishing an Open Server Port from Application Readiness
+  - ApplicationRunner, CommandLineRunner, and Startup Readiness Impact
+  - Server Lifecycle in ApplicationContext and Resource Release
+  - Distinguishing server.port=0, server.port=-1, and Non-Web Applications
+  - Diagnosing Missing WebServerFactory or Port-in-Use Failures
+- level1: Embedded Servers
   level2:
-  - Tomcat, Jetty, Undertow và Reactor Netty trong Spring Boot
-  - Máy chủ mặc định của từng starter và kiểm tra cây phụ thuộc
-  - Thay máy chủ bằng cách loại phụ thuộc mặc định và thêm starter phù hợp
-  - Đánh giá khả năng hỗ trợ Servlet hoặc reactive của từng máy chủ theo phiên bản
-  - WebServerFactoryCustomizer và thời điểm áp dụng cấu hình
-  - Thứ tự customizer và quan hệ với giá trị cấu hình server.*
-  - Tùy chỉnh TomcatServletWebServerFactory và connector
-  - Tùy chỉnh JettyServletWebServerFactory hoặc UndertowServletWebServerFactory
-  - Tùy chỉnh NettyReactiveWebServerFactory và HttpServer
-  - Ranh giới giữa thuộc tính Spring Boot và API riêng của máy chủ
-  - Hệ quả của việc thay toàn bộ bean factory thay vì bổ sung customizer
-- level1: Cấu hình máy chủ
+  - Tomcat, Jetty, Undertow, and Reactor Netty in Spring Boot
+  - Default Server per Starter and Inspecting the Dependency Tree
+  - Swapping Servers by Excluding the Default Dependency and Adding a Starter
+  - Evaluating Servlet or Reactive Support for Each Server by Version
+  - WebServerFactoryCustomizer and When Customizations Apply
+  - Customizer Ordering and Interaction with server.* Properties
+  - Customizing TomcatServletWebServerFactory and Connectors
+  - Customizing JettyServletWebServerFactory or UndertowServletWebServerFactory
+  - Customizing NettyReactiveWebServerFactory and HttpServer
+  - Boundary Between Spring Boot Properties and Server-Specific APIs
+  - Consequences of Replacing the Entire Factory Bean Instead of Adding a Customizer
+- level1: Server Configuration
   level2:
-  - Cấu hình server.port, server.address và địa chỉ mạng lắng nghe
-  - Phân biệt localhost, địa chỉ cụ thể và mọi giao diện mạng
-  - server.servlet.context-path, spring.mvc.servlet.path và spring.webflux.base-path
-  - Đường dẫn gốc của ứng dụng, servlet mapping và URL điểm truy cập
-  - Giới hạn kích thước header yêu cầu và cấu hình theo máy chủ
-  - Giới hạn kết nối, hàng đợi chờ và số yêu cầu đồng thời
-  - Thời gian chờ kết nối, keep-alive và giới hạn riêng của máy chủ
-  - Mã hóa ký tự, URI và xử lý Unicode
-  - Truyền cấu hình qua tệp, biến môi trường và tham số dòng lệnh
-  - Đối chiếu thuộc tính hỗ trợ và giá trị mặc định theo phiên bản
-- level1: Luồng Spring MVC
+  - Configuring server.port, server.address, and Listening Network Interfaces
+  - Distinguishing localhost, Specific Addresses, and All Network Interfaces
+  - server.servlet.context-path, spring.mvc.servlet.path, and spring.webflux.base-path
+  - Application Root Path, Servlet Mapping, and Endpoint URLs
+  - Request Header Size Limits and Server-Specific Configuration
+  - Connection Limits, Accept Queues, and Concurrent Request Caps
+  - Connection Timeouts, Keep-Alive, and Server-Specific Limits
+  - Character Encoding, URIs, and Unicode Handling
+  - Passing Configuration via Files, Environment Variables, and Command-Line Args
+  - Checking Supported Properties and Defaults per Version
+- level1: Spring MVC Flow
   level2:
-  - Đường đi qua Servlet container, FilterChain và DispatcherServlet
-  - Đăng ký DispatcherServlet và ánh xạ yêu cầu trong Spring Boot
-  - HandlerMapping và lựa chọn Controller hoặc handler chức năng
-  - HandlerAdapter và gọi phương thức xử lý yêu cầu
-  - HandlerMethodArgumentResolver và tạo đối số đầu vào
-  - HttpMessageConverter và xử lý nội dung yêu cầu, phản hồi
-  - ViewResolver và dựng giao diện từ tên view
-  - HandlerExceptionResolver và chuỗi xử lý ngoại lệ
-  - RequestContext, ServletRequestAttributes và phạm vi dữ liệu theo yêu cầu
-  - Thời điểm phản hồi được commit và giới hạn thay đổi status hoặc header
-- level1: Tùy chỉnh MVC
+  - Request Flow Through the Servlet Container, FilterChain, and DispatcherServlet
+  - DispatcherServlet Registration and Request Mapping in Spring Boot
+  - HandlerMapping and Selecting Controllers or Functional Handlers
+  - HandlerAdapter and Invoking Request Handler Methods
+  - HandlerMethodArgumentResolver and Constructing Input Arguments
+  - HttpMessageConverter and Reading Requests or Writing Responses
+  - ViewResolver and Rendering Views from View Names
+  - HandlerExceptionResolver and the Exception Resolution Chain
+  - RequestContext, ServletRequestAttributes, and Request-Scoped Data
+  - When a Response Is Committed and Limits on Changing Status or Headers
+- level1: Customizing MVC
   level2:
-  - Những thành phần Spring Boot tự cấu hình cho Spring MVC
-  - WebMvcConfigurer và bổ sung cấu hình mà vẫn giữ mặc định của Boot
-  - Ảnh hưởng của @EnableWebMvc và WebMvcConfigurationSupport
-  - Bổ sung formatter, converter và argument resolver
-  - Tùy chỉnh HttpMessageConverter mà không làm mất bộ chuyển đổi mặc định
-  - Đăng ký interceptor, view controller và resource handler
-  - PathPatternParser, mẫu đường dẫn và lựa chọn chiến lược khớp đường dẫn
-  - Xử lý dấu gạch chéo cuối, ký tự mã hóa và đường dẫn không khớp
-  - Cấu hình content negotiation và tránh suy luận định dạng không mong muốn
-  - Quan hệ giữa spring.mvc.*, spring.web.* và cấu hình bằng Java
-- level1: Luồng Spring WebFlux
+  - Spring MVC Components Auto-Configured by Spring Boot
+  - WebMvcConfigurer to Extend Configuration While Keeping Boot Defaults
+  - Impact of @EnableWebMvc and WebMvcConfigurationSupport
+  - Adding Formatters, Converters, and Argument Resolvers
+  - Customizing HttpMessageConverter Without Dropping Default Converters
+  - Registering Interceptors, View Controllers, and Resource Handlers
+  - PathPatternParser, Path Patterns, and Selecting a Path Matching Strategy
+  - Handling Trailing Slashes, Encoded Characters, and Unmatched Paths
+  - Configuring Content Negotiation and Avoiding Unintended Format Inference
+  - Relationship Between spring.mvc.*, spring.web.*, and Java Configuration
+- level1: Spring WebFlux Flow
   level2:
-  - Đường đi qua máy chủ reactive, HttpHandler và WebHandler
-  - DispatcherHandler, HandlerMapping và HandlerAdapter
-  - Controller dùng annotation và handler dùng RouterFunction
-  - Mono, Flux và thời điểm thực thi sau khi có đăng ký
-  - HandlerResultHandler và ghi kết quả vào phản hồi
-  - ServerWebExchange và vòng đời yêu cầu reactive
-  - HttpMessageReader, HttpMessageWriter và bộ codec
-  - WebFilter, WebExceptionHandler và xử lý trước hoặc sau handler
-  - Event loop và sự khác biệt với mô hình một luồng xử lý Servlet
-  - Ranh giới hỗ trợ WebFlux trên máy chủ Servlet và trên Reactor Netty
-- level1: Tùy chỉnh WebFlux
+  - Flow Through the Reactive Server, HttpHandler, and WebHandler
+  - DispatcherHandler, HandlerMapping, and HandlerAdapter
+  - Annotation-Based Controllers and RouterFunction Handlers
+  - Mono, Flux, and Execution Timing Upon Subscription
+  - HandlerResultHandler and Writing Results to the Response
+  - ServerWebExchange and the Reactive Request Lifecycle
+  - HttpMessageReader, HttpMessageWriter, and Codecs
+  - WebFilter, WebExceptionHandler, and Pre/Post-Handler Processing
+  - Event Loop Model vs. Servlet Thread-per-Request Model
+  - Boundaries of Running WebFlux on Servlet Containers vs. Reactor Netty
+- level1: Customizing WebFlux
   level2:
-  - Những thành phần Spring Boot tự cấu hình cho WebFlux
-  - WebFluxConfigurer và bổ sung cấu hình giữ lại mặc định của Boot
-  - Ảnh hưởng của @EnableWebFlux và cấu hình thay thế
-  - CodecCustomizer và cấu hình codec ở mức ứng dụng
-  - Tùy chỉnh formatter, argument resolver và nội dung phản hồi
-  - Thiết lập spring.webflux.base-path và ánh xạ tài nguyên
-  - ReactorResourceFactory và vòng đời tài nguyên HTTP dùng chung
-  - Phân biệt cấu hình máy chủ reactive với cấu hình WebClient
-  - Giới hạn dữ liệu được gom trong bộ nhớ khi đọc nội dung
-  - Kiểm tra cấu hình thực tế khi thư viện bổ sung bean làm thay đổi mặc định
-- level1: Định tuyến web
+  - Spring WebFlux Components Auto-Configured by Spring Boot
+  - WebFluxConfigurer to Extend Configuration While Keeping Boot Defaults
+  - Impact of @EnableWebFlux and Replacement Configuration
+  - CodecCustomizer and Application-Wide Codec Configuration
+  - Customizing Formatters, Argument Resolvers, and Response Handling
+  - Configuring spring.webflux.base-path and Resource Mapping
+  - ReactorResourceFactory and Shared HTTP Resource Lifecycle
+  - Separating Reactive Server Configuration from WebClient Configuration
+  - In-Memory Buffering Limits When Reading Payloads
+  - Verifying Effective Configuration When Library Beans Alter Defaults
+- level1: Web Routing
   level2:
-  - '@Controller, @RestController và trách nhiệm của lớp tiếp nhận yêu cầu'
-  - '@RequestMapping, HTTP method, consumes và produces'
-  - Phân biệt định tuyến theo đường dẫn, header và query parameter
-  - Biến đường dẫn, kiểu dữ liệu và trường hợp không khớp
-  - RouterFunction, HandlerFunction và ServerResponse trong WebFlux.fn
-  - Định tuyến chức năng với WebMvc.fn và phân biệt API với WebFlux.fn
-  - Ghép route, nhóm đường dẫn và thứ tự lựa chọn handler
-  - Kết hợp Controller và router chức năng trong một ứng dụng
-  - ResponseEntity, mã trạng thái, header và phản hồi không có nội dung
-  - Phân biệt 404, 405, 406 và 415 từ điều kiện định tuyến hoặc định dạng
-  - Thiết kế URL nhất quán với context path và đường dẫn công khai
-- level1: Dữ liệu yêu cầu
+  - '@Controller, @RestController, and Responsibilities of the Web Layer'
+  - '@RequestMapping, HTTP Methods, consumes, and produces'
+  - Routing by Path, Headers, and Query Parameters
+  - Path Variables, Data Types, and Mismatch Cases
+  - RouterFunction, HandlerFunction, and ServerResponse in WebFlux.fn
+  - Functional Routing with WebMvc.fn and API Differences from WebFlux.fn
+  - Composing Routes, Path Groups, and Handler Selection Order
+  - Combining Controllers and Functional Routers in One Application
+  - ResponseEntity, Status Codes, Headers, and Empty Responses
+  - Distinguishing 404, 405, 406, and 415 from Routing or Media-Type Conditions
+  - Designing Consistent URLs Across Context Paths and Public Routes
+- level1: Request Data
   level2:
-  - Đọc path variable, query parameter, header và cookie
-  - '@RequestBody, @ModelAttribute và cơ chế tạo đối tượng đầu vào'
-  - Chuyển đổi kiểu dữ liệu và định dạng ngày giờ
-  - Giá trị mặc định, tham số tùy chọn và dữ liệu bị thiếu
-  - Ràng buộc trường dữ liệu và phòng tránh cập nhật thuộc tính ngoài ý muốn
-  - Phân biệt lỗi đọc JSON với lỗi chuyển đổi tham số
-  - Đọc HttpServletRequest trong MVC và ServerWebExchange trong WebFlux
-  - Giới hạn đọc lại request body và cách dùng bộ bọc hoặc decorator
-  - Truyền dữ liệu lớn theo luồng thay vì gom toàn bộ vào bộ nhớ
-  - Không tin cậy tên tệp, header hoặc thuộc tính do máy khách cung cấp
-- level1: JSON và codec
+  - Reading Path Variables, Query Parameters, Headers, and Cookies
+  - '@RequestBody, @ModelAttribute, and Input Object Binding'
+  - Data Type Conversion and Date/Time Formatting
+  - Default Values, Optional Parameters, and Missing Data
+  - Field Binding and Preventing Unintended Property Updates
+  - Distinguishing JSON Parsing Errors from Parameter Conversion Errors
+  - Reading HttpServletRequest in MVC and ServerWebExchange in WebFlux
+  - Re-Reading Request Bodies and Using Wrappers or Decorators
+  - Streaming Large Payloads Instead of Buffering Entirely in Memory
+  - Never Trusting Client-Supplied Filenames, Headers, or Attributes
+- level1: JSON and Codecs
   level2:
-  - Jackson, ObjectMapper và cấu hình tự động của Spring Boot
-  - Tùy chỉnh spring.jackson.* và Jackson2ObjectMapperBuilderCustomizer
-  - Đăng ký module, serializer và deserializer
-  - HttpMessageConverter của MVC và codec của WebFlux
-  - Quan hệ giữa cấu hình Jackson dùng chung và tùy chỉnh riêng từng stack
-  - Quy ước đặt tên trường, ngày giờ, múi giờ và giá trị null
-  - Xử lý trường không biết, enum không hợp lệ và dữ liệu lồng nhau
-  - Tránh lộ dữ liệu nhạy cảm hoặc vòng lặp khi tuần tự hóa đối tượng
-  - Định dạng JSON, văn bản, nhị phân và XML khi có bộ chuyển đổi phù hợp
-  - Kiểm soát bộ đệm và lỗi DataBufferLimitException trong WebFlux
-  - Thương lượng application/json, application/problem+json và định dạng luồng
-- level1: Kiểm tra dữ liệu
+  - Jackson, ObjectMapper, and Spring Boot Auto-Configuration
+  - Customizing spring.jackson.* and Jackson2ObjectMapperBuilderCustomizer
+  - Registering Modules, Serializers, and Deserializers
+  - MVC HttpMessageConverter vs. WebFlux Codecs
+  - Relationship Between Shared Jackson Settings and Per-Stack Customizations
+  - Field Naming Conventions, Dates, Time Zones, and Null Handling
+  - Handling Unknown Fields, Invalid Enums, and Nested Structures
+  - Avoiding Sensitive Data Exposure or Circular References During Serialization
+  - Supporting JSON, Text, Binary, and XML When Converters Are Present
+  - Controlling Buffer Limits and DataBufferLimitException in WebFlux
+  - Negotiating application/json, application/problem+json, and Streaming Formats
+- level1: Data Validation
   level2:
-  - Thiết lập Bean Validation và spring-boot-starter-validation
-  - '@Valid, @Validated và kiểm tra đối tượng nhận từ HTTP'
-  - Ràng buộc tham số đường dẫn, query parameter và đối tượng lồng nhau
-  - Nhóm kiểm tra và khác biệt giữa tạo mới với cập nhật
-  - Phân biệt lỗi binding, lỗi Bean Validation và lỗi nghiệp vụ
-  - BindingResult trong MVC và điều kiện xử lý tại Controller
-  - WebExchangeBindException và lỗi kiểm tra dữ liệu trong WebFlux
-  - Kiểm tra phương thức và thay đổi cơ chế hỗ trợ theo phiên bản Spring
-  - Tùy chỉnh thông báo lỗi và bản địa hóa
-  - Thiết kế phản hồi lỗi theo trường mà không lộ dữ liệu đầu vào nhạy cảm
-- level1: Xử lý lỗi
+  - Setting Up Bean Validation and spring-boot-starter-validation
+  - '@Valid, @Validated, and Validating Objects Received over HTTP'
+  - Constraining Path Variables, Query Parameters, and Nested Objects
+  - Validation Groups and Differences Between Create and Update Flows
+  - Distinguishing Binding Errors, Bean Validation Errors, and Business Errors
+  - BindingResult in MVC and Controller Handling Conditions
+  - WebExchangeBindException and Validation Errors in WebFlux
+  - Method Validation and Support Changes Across Spring Versions
+  - Customizing Error Messages and Localization
+  - Designing Field-Level Error Responses Without Leaking Sensitive Inputs
+- level1: Error Handling
   level2:
-  - Phân tầng lỗi mạng, máy chủ, bộ lọc, Controller và nghiệp vụ
-  - Cơ chế /error, BasicErrorController và ErrorAttributes trong Servlet
-  - Trang lỗi HTML, whitelabel và phản hồi JSON mặc định
-  - '@ExceptionHandler, @ControllerAdvice và @RestControllerAdvice'
-  - ResponseStatusException, @ResponseStatus và lựa chọn mã HTTP
-  - ProblemDetail, ErrorResponse và cấu hình Problem Details theo web stack
-  - ErrorWebExceptionHandler, DefaultErrorWebExceptionHandler và ErrorAttributes trong WebFlux
-  - Phân biệt lỗi trước handler với lỗi phát sinh khi xử lý kết quả
-  - Cấu hình server.error.* và giới hạn hiển thị message, exception, stack trace
-  - Lỗi khi phản hồi đã commit hoặc luồng dữ liệu đã bắt đầu
-  - Thống nhất cấu trúc lỗi, mã nghiệp vụ và mã tương quan
-- level1: Bộ lọc và interceptor
+  - Layering Network, Server, Filter, Controller, and Business Errors
+  - The /error Endpoint, BasicErrorController, and ErrorAttributes in Servlet
+  - HTML Error Pages, Whitelabel Pages, and Default JSON Responses
+  - '@ExceptionHandler, @ControllerAdvice, and @RestControllerAdvice'
+  - ResponseStatusException, @ResponseStatus, and Choosing HTTP Status Codes
+  - ProblemDetail, ErrorResponse, and Problem Details Configuration per Stack
+  - ErrorWebExceptionHandler, DefaultErrorWebExceptionHandler, and ErrorAttributes in WebFlux
+  - Distinguishing Pre-Handler Errors from Errors During Result Handling
+  - Configuring server.error.* and Restricting Message, Exception, and Stack Trace Output
+  - Errors Occurring After Response Commit or Stream Start
+  - Standardizing Error Payloads, Business Codes, and Correlation IDs
+- level1: Filters and Interceptors
   level2:
-  - Filter của Servlet, HandlerInterceptor của MVC và WebFilter của WebFlux
-  - FilterRegistrationBean, thứ tự bộ lọc và phạm vi URL
-  - OncePerRequestFilter và các kiểu dispatch REQUEST, ASYNC, ERROR
-  - Interceptor trước handler, sau handler và sau khi hoàn tất yêu cầu
-  - Ordered, @Order và kiểm tra thứ tự thực tế
-  - Đọc hoặc bổ sung header mà không tiêu thụ mất request body
-  - ContentCachingRequestWrapper, ContentCachingResponseWrapper và giới hạn sử dụng
-  - ServerHttpRequestDecorator, ServerHttpResponseDecorator và xử lý DataBuffer
-  - Truyền mã tương quan và đo thời gian xử lý theo yêu cầu
-  - Tránh đăng ký bộ lọc hai lần qua Spring Boot và Spring Security
-  - Xử lý lỗi và giải phóng tài nguyên khi chuỗi xử lý bị ngắt
-- level1: Đồng thời Servlet
+  - Servlet Filters, MVC HandlerInterceptors, and WebFlux WebFilters
+  - FilterRegistrationBean, Filter Ordering, and URL Scope
+  - OncePerRequestFilter and REQUEST, ASYNC, and ERROR Dispatches
+  - Interceptors Pre-Handle, Post-Handle, and After Completion
+  - Ordered, @Order, and Verifying Actual Execution Order
+  - Reading or Adding Headers Without Consuming the Request Body
+  - ContentCachingRequestWrapper, ContentCachingResponseWrapper, and Usage Limits
+  - ServerHttpRequestDecorator, ServerHttpResponseDecorator, and DataBuffer Handling
+  - Propagating Correlation IDs and Measuring Per-Request Latency
+  - Avoiding Double Filter Registration Across Spring Boot and Spring Security
+  - Error Handling and Resource Cleanup When Processing Chains Short-Circuit
+- level1: Servlet Concurrency
   level2:
-  - Mô hình luồng tiếp nhận kết nối và luồng xử lý yêu cầu
-  - Servlet async và phân biệt với mã không chặn luồng
-  - Callable, DeferredResult và WebAsyncTask trong Spring MVC
-  - StreamingResponseBody, ResponseBodyEmitter và SseEmitter
-  - Trả về Mono hoặc Flux từ Controller MVC và giới hạn chuyển đổi sang I/O không chặn
-  - Cấu hình bộ thực thi tác vụ cho xử lý bất đồng bộ MVC
-  - Thời gian chờ async, hủy tác vụ và xử lý máy khách ngắt kết nối
-  - Quan hệ giữa nhóm luồng, connection pool và khả năng xử lý đồng thời
-  - Bật luồng ảo bằng spring.threads.virtual.enabled trên Java 21 trở lên
-  - Giới hạn của luồng ảo với CPU, kết nối cơ sở dữ liệu và tác vụ ghim luồng
-  - Giới hạn truyền SecurityContext, MDC và ngữ cảnh giao dịch khi đổi luồng
-  - Đo lường trước khi thay đổi kích thước nhóm luồng hoặc bộ thực thi
-- level1: Thực thi reactive
+  - Connection Acceptor Threads and Request Processing Thread Pools
+  - Async Servlets vs. Non-Blocking I/O Code
+  - Callable, DeferredResult, and WebAsyncTask in Spring MVC
+  - StreamingResponseBody, ResponseBodyEmitter, and SseEmitter
+  - Returning Mono or Flux from MVC Controllers and Limits on Non-Blocking I/O
+  - Configuring Task Executors for Async MVC Processing
+  - Async Timeouts, Task Cancellation, and Client Disconnect Handling
+  - Relationship Between Thread Pools, Connection Pools, and Concurrency
+  - Enabling Virtual Threads via spring.threads.virtual.enabled on Java 21+
+  - Limits of Virtual Threads with CPU Work, Database Connections, and Pinning
+  - Context Propagation Limits for SecurityContext, MDC, and Transactions Across Threads
+  - Benchmarking Before Resizing Thread Pools or Executors
+- level1: Reactive Execution
   level2:
-  - Chuỗi Publisher từ đọc yêu cầu đến ghi phản hồi
-  - Event loop, Scheduler và phân biệt tác vụ I/O với tác vụ CPU
-  - Backpressure và điều kiện áp dụng ở các ranh giới HTTP
-  - Chuyển tác vụ chặn luồng sang Scheduler có giới hạn
-  - Tránh block() và subscribe() thủ công trong luồng xử lý yêu cầu
-  - Reactor Context và dữ liệu gắn với yêu cầu khi đổi luồng
-  - Xử lý lỗi với onErrorResume mà không che lỗi ngoài ý muốn
-  - Giới hạn thời gian, hủy đăng ký và giải phóng tài nguyên
-  - DataBuffer, tham chiếu bộ nhớ và nguy cơ rò rỉ bộ đệm
-  - Tải dữ liệu từ kho không reactive và hệ quả khi tích hợp
-  - Phát hiện chặn luồng và đánh giá khả năng chịu tải thực tế
-- level1: Tài nguyên tĩnh
+  - Publisher Chain from Reading Requests to Writing Responses
+  - Event Loops, Schedulers, and Separating I/O Tasks from CPU Tasks
+  - Backpressure and Where It Applies at HTTP Boundaries
+  - Offloading Blocking Tasks to Bounded Schedulers
+  - Avoiding block() and Manual subscribe() on Request Threads
+  - Reactor Context and Request-Bound Data Across Thread Switches
+  - Handling Errors with onErrorResume Without Swallowing Unexpected Failures
+  - Timeouts, Cancellation, and Resource Release
+  - DataBuffer, Memory References, and Buffer Leak Risks
+  - Reading Data from Non-Reactive Stores and Integration Consequences
+  - Detecting Thread Blocking and Evaluating Real Load Capacity
+- level1: Static Resources
   level2:
-  - Thư mục static, public, resources và META-INF/resources trên classpath
-  - Cơ chế phục vụ tài nguyên tĩnh trong MVC và WebFlux
-  - Welcome page, index.html và thứ tự lựa chọn trang mặc định
-  - Cấu hình spring.web.resources.* và đường dẫn tài nguyên
-  - Tùy chỉnh resource handler và tránh xung đột với API
-  - WebJars và tài nguyên đóng gói trong thư viện
-  - Resource chain, phiên bản theo nội dung và vô hiệu hóa bộ nhớ đệm cũ
-  - Phân biệt tài nguyên trên classpath với tệp bên ngoài ứng dụng
-  - Tài nguyên tĩnh trong executable JAR, WAR và khi chạy từ IDE
-  - Phòng tránh path traversal và chỉ công bố thư mục được cho phép
-- level1: Giao diện máy chủ
+  - static, public, resources, and META-INF/resources on the Classpath
+  - Static Resource Serving Mechanics in MVC and WebFlux
+  - Welcome Pages, index.html, and Default Page Resolution Order
+  - Configuring spring.web.resources.* and Resource Locations
+  - Customizing Resource Handlers Without Conflicting with APIs
+  - WebJars and Library-Packaged Static Assets
+  - Resource Chains, Content Versioning, and Cache Busting
+  - Classpath Resources vs. External Filesystem Assets
+  - Static Resources in Executable JARs, WARs, and IDE Runs
+  - Preventing Path Traversal and Exposing Only Allowed Directories
+- level1: Server-Side Views
   level2:
-  - '@Controller, Model và tên view trong ứng dụng web'
-  - ViewResolver và thứ tự tìm giao diện
-  - Tự cấu hình các template engine được Spring Boot hỗ trợ
-  - Thymeleaf, thư mục templates và cấu hình bộ nhớ đệm mẫu
-  - Phân biệt template engine với tài nguyên HTML tĩnh
-  - Giới hạn JSP theo máy chủ và kiểu đóng gói
-  - Khả năng dựng view của MVC và WebFlux theo template engine
-  - MessageSource, locale và bản địa hóa nội dung giao diện
-  - Escaping dữ liệu, liên kết URL và biểu mẫu an toàn
-  - Chẩn đoán không tìm thấy template và khác biệt thứ tự classpath
-- level1: Tải và nhận tệp
+  - '@Controller, Model, and View Names in Web Applications'
+  - ViewResolver and View Lookup Ordering
+  - Auto-Configuration of Spring Boot Supported Template Engines
+  - Thymeleaf, the templates Directory, and Template Caching Configuration
+  - Distinguishing Template Engines from Static HTML Resources
+  - JSP Limitations by Server and Packaging Format
+  - View Rendering Capabilities in MVC vs. WebFlux per Template Engine
+  - MessageSource, Locale, and UI Content Localization
+  - Output Escaping, URL Linking, and Safe Forms
+  - Diagnosing Missing Templates and Classpath Ordering Differences
+- level1: File Uploads and Downloads
   level2:
-  - Multipart trong HTTP và khác biệt với nội dung JSON
-  - MultipartResolver, MultipartFile và cấu hình multipart của Servlet
-  - 'spring.servlet.multipart.*: kích thước tệp, kích thước yêu cầu và nơi lưu tạm'
-  - FilePart, Part và nhận multipart trong WebFlux
-  - Nhận tệp lớn theo luồng và giới hạn bộ nhớ theo web stack
-  - Xử lý yêu cầu vượt kích thước, sai định dạng hoặc ngắt giữa chừng
-  - Kiểm tra tên tệp, loại nội dung và đường dẫn lưu
-  - Dọn tệp tạm và giải phóng tài nguyên khi yêu cầu lỗi hoặc bị hủy
-  - Trả tệp bằng Resource, Content-Disposition và kiểu nội dung phù hợp
-  - Range request, tải tiếp và giới hạn hỗ trợ theo cách trả tài nguyên
-  - Tách thư mục lưu tệp người dùng khỏi mã nguồn và tài nguyên công khai
-- level1: Phiên và cookie
+  - Multipart in HTTP vs. JSON Payloads
+  - MultipartResolver, MultipartFile, and Servlet Multipart Configuration
+  - 'spring.servlet.multipart.*: File Size, Request Size, and Temp Storage'
+  - FilePart, Part, and Handling Multipart Requests in WebFlux
+  - Streaming Large Uploads and Memory Limits per Web Stack
+  - Handling Oversized Requests, Malformed Payloads, or Aborted Uploads
+  - Validating Filenames, Content Types, and Storage Paths
+  - Cleaning Up Temp Files and Releasing Resources on Error or Cancellation
+  - Serving Files with Resource, Content-Disposition, and Proper Content Types
+  - Range Requests, Resumable Downloads, and Support Limits by Response Approach
+  - Separating User Upload Directories from Source Code and Public Assets
+- level1: Sessions and Cookies
   level2:
-  - HttpSession của Servlet và WebSession của WebFlux
-  - Thời điểm tạo phiên và liên kết phiên bằng cookie
-  - Cấu hình thời hạn phiên và xử lý phiên hết hạn
-  - Cookie Secure, HttpOnly, SameSite, domain và path
-  - Phân biệt cookie do máy chủ quản lý với cookie do ứng dụng tự tạo
-  - Lưu phiên trong bộ nhớ và hệ quả khi khởi động lại máy chủ
-  - Spring Session và lựa chọn kho phiên tương thích từng web stack
-  - Cân bằng tải, giữ phiên trên một nút và kho phiên dùng chung
-  - Tuần tự hóa dữ liệu phiên và rủi ro khi thay phiên bản ứng dụng
-  - Phân biệt trạng thái phiên với dữ liệu gắn riêng cho từng yêu cầu
-  - Giới hạn kích thước cookie và dữ liệu nhạy cảm trong phiên
-- level1: Cache và nén HTTP
+  - Servlet HttpSession and WebFlux WebSession
+  - Session Creation Timing and Cookie-Based Session Binding
+  - Configuring Session Timeouts and Expiration Handling
+  - Secure, HttpOnly, SameSite, Domain, and Path Cookie Attributes
+  - Server-Managed Session Cookies vs. Application-Created Cookies
+  - In-Memory Session Storage and Restart Consequences
+  - Spring Session and Choosing Compatible Session Stores per Web Stack
+  - Load Balancing, Sticky Sessions, and Shared Session Stores
+  - Session Data Serialization and Risks During Application Upgrades
+  - Distinguishing Session State from Per-Request Data
+  - Cookie Size Limits and Sensitive Data in Sessions
+- level1: HTTP Caching and Compression
   level2:
-  - Phân biệt bộ nhớ đệm HTTP với Spring Cache ở tầng nghiệp vụ
-  - Cache-Control, Expires và chính sách cho dữ liệu tĩnh hoặc dữ liệu riêng tư
-  - ETag, Last-Modified và yêu cầu có điều kiện
-  - Phản hồi 304 Not Modified và tránh gửi lại nội dung không đổi
-  - Vary và tính đúng đắn khi phản hồi thay đổi theo header
-  - Cấu hình server.compression.enabled và loại nội dung được nén
-  - Ngưỡng kích thước nén và tác động tới CPU, độ trễ
-  - Phối hợp nén tại ứng dụng, reverse proxy và CDN
-  - Không lưu đệm công khai phản hồi chứa thông tin cá nhân
-  - Kiểm tra cache hoặc nén khi phản hồi được gửi theo luồng
-- level1: TLS và HTTP/2
+  - HTTP Caching vs. Business-Layer Spring Cache
+  - Cache-Control, Expires, and Policies for Static vs. Private Data
+  - ETag, Last-Modified, and Conditional Requests
+  - 304 Not Modified Responses to Avoid Resending Unchanged Content
+  - Vary Header and Correctness When Responses Depend on Request Headers
+  - Configuring server.compression.enabled and Compressible Content Types
+  - Compression Size Thresholds and Impact on CPU and Latency
+  - Coordinating Compression Across the App, Reverse Proxy, and CDN
+  - Preventing Public Caching of Responses Containing Personal Data
+  - Testing Caching and Compression for Streamed Responses
+- level1: TLS and HTTP/2
   level2:
-  - TLS, chứng thư máy chủ, private key và chuỗi chứng thư
-  - Cấu hình server.ssl.* với keystore JKS hoặc PKCS12
-  - SSL bundle và cấu hình vật liệu tin cậy dùng chung trong Spring Boot
-  - Dùng chứng thư PEM và áp dụng bundle cho máy chủ nhúng
-  - Client authentication và truststore khi yêu cầu mTLS
-  - Lựa chọn phiên bản TLS và bộ mã hóa được cho phép
-  - Bật HTTP/2 và kiểm tra điều kiện hỗ trợ của máy chủ
-  - Phân biệt h2, h2c và cơ chế thương lượng giao thức
-  - Kết thúc TLS tại proxy so với kết nối TLS tới ứng dụng
-  - Quản lý bí mật, thời hạn và khả năng nạp lại chứng thư theo máy chủ
-  - Kiểm tra handshake, hostname, truststore và lỗi chuỗi chứng thư
-- level1: Proxy và CORS
+  - TLS, Server Certificates, Private Keys, and Certificate Chains
+  - Configuring server.ssl.* with JKS or PKCS12 Keystores
+  - SSL Bundles and Shared Trust Material Configuration in Spring Boot
+  - Using PEM Certificates and Applying Bundles to Embedded Servers
+  - Client Authentication and Truststores for mTLS
+  - Selecting Allowed TLS Versions and Cipher Suites
+  - Enabling HTTP/2 and Verifying Server Support Requirements
+  - Distinguishing h2, h2c, and Protocol Negotiation Mechanisms
+  - TLS Termination at the Proxy vs. End-to-End TLS to the Application
+  - Secret Management, Expiration, and Certificate Reloading per Server
+  - Debugging Handshakes, Hostnames, Truststores, and Certificate Chain Errors
+- level1: Proxies and CORS
   level2:
-  - Đường dẫn, host và giao thức công khai khi ứng dụng sau reverse proxy
-  - Forwarded, X-Forwarded-* và server.forward-headers-strategy
-  - Phân biệt xử lý header chuyển tiếp tại máy chủ với tại Spring Framework
-  - Chỉ tin thông tin chuyển tiếp từ proxy được kiểm soát
-  - Tạo redirect, liên kết tuyệt đối và cookie đúng địa chỉ công khai
-  - Same-Origin Policy, origin và mục đích của CORS
-  - Cấu hình CORS bằng WebMvcConfigurer hoặc WebFluxConfigurer
-  - Preflight OPTIONS và thứ tự xử lý trước xác thực
-  - Allowed origins, methods, headers và exposed headers
-  - allowCredentials và giới hạn sử dụng origin ký tự đại diện
-  - Phân biệt CORS với CSRF, lỗi định tuyến và lỗi từ proxy
-  - Tránh cấu hình CORS trùng tại ứng dụng, gateway và Spring Security
-- level1: Tích hợp bảo mật
+  - Public Paths, Hosts, and Schemes Behind a Reverse Proxy
+  - Forwarded, X-Forwarded-*, and server.forward-headers-strategy
+  - Server-Level vs. Spring Framework Forwarded Header Handling
+  - Trusting Forwarded Headers Only from Controlled Proxies
+  - Generating Redirects, Absolute Links, and Cookies with the Public Address
+  - Same-Origin Policy, Origins, and Purpose of CORS
+  - Configuring CORS with WebMvcConfigurer or WebFluxConfigurer
+  - Preflight OPTIONS Requests and Processing Order Before Authentication
+  - Allowed Origins, Methods, Headers, and Exposed Headers
+  - allowCredentials and Restrictions on Wildcard Origins
+  - Distinguishing CORS from CSRF, Routing Errors, and Proxy Errors
+  - Avoiding Duplicate CORS Configuration Across the App, Gateway, and Spring Security
+- level1: Security Integration
   level2:
-  - Ảnh hưởng của spring-boot-starter-security tới ứng dụng web
-  - SecurityFilterChain của Servlet và SecurityWebFilterChain của reactive
-  - Phân biệt điểm truy cập công khai, yêu cầu xác thực và yêu cầu quyền
-  - Phân biệt 401, 403 và chuyển hướng đăng nhập trong web runtime
-  - Phối hợp bảo mật với CORS, CSRF và cookie phiên
-  - Xử lý lỗi bảo mật trước Controller và giới hạn của ControllerAdvice
-  - Bảo vệ tài nguyên tĩnh, endpoint quản trị và thông tin chẩn đoán
-  - Header bảo mật, HTTPS và tránh làm lộ dữ liệu qua phản hồi lỗi
-  - Kiểm tra thứ tự bộ lọc để tránh đăng ký hoặc xử lý bảo mật hai lần
-  - Ranh giới giữa cấu hình web runtime và thiết kế cơ chế xác thực chuyên sâu
-- level1: HTTP client
+  - Impact of spring-boot-starter-security on Web Applications
+  - Servlet SecurityFilterChain and Reactive SecurityWebFilterChain
+  - Distinguishing Public Endpoints, Authenticated Routes, and Role-Protected Routes
+  - Distinguishing 401, 403, and Login Redirects in the Web Runtime
+  - Coordinating Security with CORS, CSRF, and Session Cookies
+  - Security Errors Before the Controller and Limits of ControllerAdvice
+  - Securing Static Resources, Management Endpoints, and Diagnostics
+  - Security Headers, HTTPS, and Preventing Data Leaks in Error Responses
+  - Checking Filter Order to Avoid Double Registration or Double Security Processing
+  - Boundary Between Web Runtime Config and Deep Authentication Design
+- level1: HTTP Clients
   level2:
-  - Phân biệt máy chủ nhận yêu cầu với client gọi dịch vụ khác
-  - RestClient, RestTemplate và WebClient theo kiểu ứng dụng
-  - Builder do Spring Boot quản lý và những tùy chỉnh được áp dụng
-  - RestClientCustomizer, RestTemplateCustomizer và WebClientCustomizer
-  - WebClient trong MVC và ảnh hưởng tới lựa chọn web application type
-  - Kết nối HTTP dùng chung, connection pool và vòng đời tài nguyên client
-  - Cấu hình thời gian kết nối, đọc và chờ lấy kết nối
-  - Áp dụng SSL bundle và kiểm tra chứng thư máy chủ đích
-  - Quan sát lời gọi HTTP và truyền trace qua builder được quản lý
-  - Giới hạn kích thước phản hồi, giải phóng nội dung và xử lý lỗi từ dịch vụ đích
-  - Tránh block() trên event loop và thử lại yêu cầu không lũy đẳng
-  - Ranh giới giữa cấu hình client của Boot với tích hợp dịch vụ nghiệp vụ
-- level1: Kết nối dài
+  - Distinguishing Request-Serving Servers from Outbound Service Clients
+  - RestClient, RestTemplate, and WebClient by Application Type
+  - Spring Boot Managed Builders and Applied Customizations
+  - RestClientCustomizer, RestTemplateCustomizer, and WebClientCustomizer
+  - WebClient in MVC and Its Impact on Web Application Type Detection
+  - Shared HTTP Connections, Connection Pools, and Client Resource Lifecycles
+  - Configuring Connect, Read, and Connection Acquisition Timeouts
+  - Applying SSL Bundles and Verifying Target Server Certificates
+  - Observing HTTP Calls and Trace Propagation via Managed Builders
+  - Response Size Limits, Payload Release, and Handling Upstream Errors
+  - Avoiding block() on Event Loops and Retrying Non-Idempotent Requests
+  - Boundary Between Boot Client Config and Business Service Integration
+- level1: Long-Lived Connections
   level2:
-  - Phân biệt streaming HTTP, Server-Sent Events và WebSocket
-  - Phát SSE bằng SseEmitter trong MVC và Flux trong WebFlux
-  - Content-Type, nhịp giữ kết nối và bộ đệm tại proxy
-  - Máy khách ngắt kết nối, hủy đăng ký và dọn tài nguyên
-  - Cấu hình WebSocket trong ứng dụng Servlet
-  - WebSocketHandler và WebSocketSession trong WebFlux
-  - Phân biệt WebSocket thuần với STOMP và phạm vi hỗ trợ từng stack
-  - Origin, bước bắt tay và xác thực kết nối WebSocket
-  - Giới hạn kích thước thông điệp, hàng đợi gửi và máy khách đọc chậm
-  - Tác động của timeout, cân bằng tải và graceful shutdown tới kết nối dài
-  - Giới hạn phiên xác thực hoặc token khi kết nối tồn tại lâu
-- level1: Mở rộng nền tảng web
+  - Comparing HTTP Streaming, Server-Sent Events, and WebSockets
+  - Emitting SSE with SseEmitter in MVC and Flux in WebFlux
+  - Content-Type, Keep-Alive Heartbeats, and Proxy Buffering
+  - Client Disconnects, Unsubscription, and Resource Cleanup
+  - Configuring WebSockets in Servlet Applications
+  - WebSocketHandler and WebSocketSession in WebFlux
+  - Raw WebSockets vs. STOMP and Support Scope per Stack
+  - Origins, Handshake Steps, and Authenticating WebSocket Connections
+  - Message Size Limits, Send Queues, and Slow Consumers
+  - Impact of Timeouts, Load Balancing, and Graceful Shutdown on Long Connections
+  - Session or Token Expiration Limits for Long-Lived Connections
+- level1: Extending the Web Platform
   level2:
-  - Jersey và JAX-RS như lựa chọn xử lý HTTP thay cho Spring MVC
-  - Cấu hình ResourceConfig, Jersey servlet hoặc filter và đường dẫn ứng dụng
-  - Quan hệ giữa Jersey, tài nguyên tĩnh và DispatcherServlet
-  - Hỗ trợ Spring HATEOAS và liên kết tài nguyên trong phản hồi
-  - GraphQL qua HTTP và WebSocket trong ứng dụng Spring Boot
-  - Ranh giới giữa HTTP runtime với schema, resolver và mô hình dữ liệu GraphQL
-  - RSocket và sự khác biệt với mô hình yêu cầu–phản hồi HTTP
-  - RSocket qua TCP hoặc WebSocket và điều kiện dùng chung máy chủ web
-  - Kiểm tra phụ thuộc, ánh xạ URL và phiên bản khi kết hợp nhiều nền tảng
-  - Tránh thêm giao thức hoặc starter không phục vụ nhu cầu ứng dụng
-- level1: Quan sát HTTP
+  - Jersey and JAX-RS as an HTTP Alternative to Spring MVC
+  - Configuring ResourceConfig, Jersey Servlet or Filter, and Application Paths
+  - Interaction Between Jersey, Static Resources, and DispatcherServlet
+  - Spring HATEOAS Support and Hypermedia Links in Responses
+  - GraphQL over HTTP and WebSockets in Spring Boot Applications
+  - Boundary Between the HTTP Runtime and GraphQL Schemas, Resolvers, and Data Models
+  - RSocket and Differences from the HTTP Request-Response Model
+  - RSocket over TCP or WebSockets and Sharing the Web Server
+  - Checking Dependencies, URL Mappings, and Versions When Combining Stacks
+  - Avoiding Unneeded Protocols or Starters That Do Not Serve Application Needs
+- level1: HTTP Observability
   level2:
-  - Access log của máy chủ và log xử lý yêu cầu của ứng dụng
-  - Cấu hình access log theo Tomcat, Jetty, Undertow hoặc Reactor Netty
-  - Mã tương quan, trace ID và liên kết yêu cầu với lời gọi dịch vụ phía sau
-  - HTTP server metrics, thời gian phản hồi và số yêu cầu đang xử lý
-  - Nhãn URI theo mẫu đường dẫn và tránh số lượng giá trị nhãn quá lớn
-  - Quan sát lỗi được xử lý và phân biệt với lỗi đã ghi nhận tự động
-  - Phân biệt log request body với quan sát an toàn metadata
-  - Che Authorization, cookie, dữ liệu cá nhân và nội dung nhạy cảm
-  - Kết nối Actuator, health và readiness với trạng thái web runtime
-  - Tách cổng quản trị và đánh giá quyền truy cập endpoint
-  - Giới hạn log chẩn đoán chi tiết trong môi trường production
-- level1: Hiệu năng và giới hạn
+  - Server Access Logs vs. Application Request Logs
+  - Configuring Access Logs for Tomcat, Jetty, Undertow, or Reactor Netty
+  - Correlation IDs, Trace IDs, and Linking Downstream Service Calls
+  - HTTP Server Metrics, Response Latency, and Active Request Counts
+  - Path-Pattern URI Tags and Avoiding High-Cardinality Tag Explosion
+  - Observing Handled Exceptions vs. Automatically Recorded Errors
+  - Logging Request Bodies vs. Safely Observing Request Metadata
+  - Masking Authorization Headers, Cookies, PII, and Sensitive Payloads
+  - Connecting Actuator, Health, and Readiness to Web Runtime State
+  - Separating the Management Port and Reviewing Endpoint Access Controls
+  - Limiting Verbose Diagnostic Logging in Production
+- level1: Performance and Limits
   level2:
-  - Phân biệt thông lượng, độ trễ, số yêu cầu đồng thời và mức sử dụng tài nguyên
-  - Tìm điểm nghẽn ở luồng xử lý, event loop, connection pool hoặc dịch vụ phụ thuộc
-  - Giới hạn kết nối, hàng đợi và khả năng từ chối khi quá tải
-  - Phối hợp thời gian chờ giữa máy khách, proxy, máy chủ và dịch vụ phía sau
-  - Bộ nhớ heap, direct memory và bộ đệm đọc hoặc ghi HTTP
-  - Giới hạn request body, multipart, header và dữ liệu codec
-  - Tác động của tuần tự hóa JSON, nén và ghi log tới chi phí mỗi yêu cầu
-  - Phân biệt tối ưu luồng nền tảng, luồng ảo và mô hình reactive
-  - Kiểm soát tải từ máy khách chậm hoặc kết nối giữ lâu
-  - Đo tải với dữ liệu, mức đồng thời và thời gian chạy đại diện thực tế
-  - Đọc thread dump, thống kê GC và quan sát event loop để xác minh giả thuyết
-- level1: Dừng có kiểm soát
+  - Distinguishing Throughput, Latency, Concurrency, and Resource Utilization
+  - Pinpointing Bottlenecks in Worker Threads, Event Loops, Connection Pools, or Dependencies
+  - Connection Limits, Queues, and Overload Rejection Behavior
+  - Aligning Timeouts Across Clients, Proxies, Servers, and Downstream Services
+  - Heap Memory, Direct Memory, and HTTP Read/Write Buffers
+  - Request Body, Multipart, Header, and Codec Data Limits
+  - Per-Request Cost of JSON Serialization, Compression, and Logging
+  - Comparing Tuning for Platform Threads, Virtual Threads, and Reactive Models
+  - Mitigating Load from Slow Clients or Long-Held Connections
+  - Load Testing with Representative Payloads, Concurrency, and Duration
+  - Reading Thread Dumps, GC Stats, and Event Loop Metrics to Verify Hypotheses
+- level1: Graceful Shutdown
   level2:
-  - Đóng ApplicationContext và vòng đời SmartLifecycle của máy chủ
-  - server.shutdown và khác biệt mặc định theo phiên bản Spring Boot
-  - Bật graceful shutdown và ngừng tiếp nhận yêu cầu mới
-  - spring.lifecycle.timeout-per-shutdown-phase và thời gian chờ hoàn tất
-  - Khác biệt cách từ chối kết nối giữa các máy chủ nhúng
-  - Xử lý yêu cầu đang chạy, tác vụ bất đồng bộ và lời gọi dịch vụ phía sau
-  - Đóng SSE, WebSocket và các luồng phản hồi dài hạn
-  - Phối hợp readiness, gỡ khỏi cân bằng tải và tín hiệu SIGTERM
-  - Phân biệt dừng từ IDE, tín hiệu hệ điều hành và tiến trình bị buộc kết thúc
-  - Giải phóng bộ thực thi, connection pool, tài nguyên Reactor và tệp tạm
-  - Kiểm chứng không mất yêu cầu khi triển khai thay phiên bản
-- level1: Kiểm thử web runtime
+  - Closing the ApplicationContext and Server SmartLifecycle
+  - server.shutdown and Default Differences Across Spring Boot Versions
+  - Enabling Graceful Shutdown and Stopping New Request Acceptance
+  - spring.lifecycle.timeout-per-shutdown-phase and Completion Grace Periods
+  - Differences in Connection Rejection Across Embedded Servers
+  - Handling In-Flight Requests, Async Tasks, and Downstream Calls
+  - Closing SSE, WebSockets, and Long-Running Response Streams
+  - Coordinating Readiness, Load Balancer Deregistration, and SIGTERM
+  - Distinguishing IDE Stops, OS Signals, and Forced Process Termination
+  - Releasing Executors, Connection Pools, Reactor Resources, and Temp Files
+  - Verifying Zero Dropped Requests During Rolling Deployments
+- level1: Testing the Web Runtime
   level2:
-  - Phân biệt kiểm thử handler không mở cổng với kiểm thử HTTP qua máy chủ thật
-  - '@WebMvcTest, MockMvc và phạm vi kiểm thử MVC'
-  - '@WebFluxTest, WebTestClient và phạm vi kiểm thử reactive'
-  - '@SpringBootTest với MOCK, RANDOM_PORT và DEFINED_PORT'
-  - '@LocalServerPort và khám phá cổng do máy chủ cấp phát'
-  - Kiểm thử mapping, status, header, JSON và content negotiation
-  - Kiểm thử dữ liệu sai, Problem Details và phản hồi lỗi mặc định
-  - Kiểm thử filter, interceptor, CORS và ranh giới Spring Security
-  - Kiểm thử tải tệp, cookie, phiên và tài nguyên tĩnh
-  - Kiểm thử async, streaming và máy khách ngắt kết nối
-  - Kiểm thử cấu hình riêng máy chủ, proxy header, TLS và HTTP/2
-  - Kiểm thử vòng đời khởi động, lỗi cổng và graceful shutdown
-- level1: Triển khai ứng dụng
+  - Portless Handler Testing vs. Full HTTP Testing Against a Real Server
+  - '@WebMvcTest, MockMvc, and MVC Testing Scope'
+  - '@WebFluxTest, WebTestClient, and Reactive Testing Scope'
+  - '@SpringBootTest with MOCK, RANDOM_PORT, and DEFINED_PORT'
+  - '@LocalServerPort and Discovering the Dynamically Allocated Port'
+  - Testing Mappings, Statuses, Headers, JSON, and Content Negotiation
+  - Testing Invalid Inputs, Problem Details, and Default Error Responses
+  - Testing Filters, Interceptors, CORS, and Spring Security Boundaries
+  - Testing File Uploads, Cookies, Sessions, and Static Resources
+  - Testing Async Flows, Streaming, and Client Disconnects
+  - Testing Server-Specific Settings, Proxy Headers, TLS, and HTTP/2
+  - Testing Startup Lifecycle, Port Conflicts, and Graceful Shutdown
+- level1: Application Deployment
   level2:
-  - Chạy executable JAR và phân biệt với triển khai WAR
-  - SpringBootServletInitializer và ứng dụng Servlet trong container bên ngoài
-  - Giới hạn đóng gói hoặc triển khai WebFlux theo máy chủ và phiên bản
-  - Cấu hình cổng, địa chỉ lắng nghe và tài nguyên trong container
-  - Đưa chứng thư, thư mục tạm và cấu hình môi trường ra ngoài gói ứng dụng
-  - Reverse proxy, ingress và đường dẫn công khai khi có context path
-  - Thư mục chỉ đọc, tài khoản tiến trình và quyền ghi tệp tạm
-  - Startup probe, readiness, liveness và ranh giới với Actuator
-  - Thời hạn dừng tiến trình và thời gian rút lưu lượng khỏi cân bằng tải
-  - Giữ tương thích dữ liệu phiên khi nhiều phiên bản ứng dụng cùng tồn tại
-  - Ranh giới giữa yêu cầu runtime với công cụ đóng gói và nền tảng triển khai
-- level1: Gỡ lỗi và nâng cấp
+  - Running Executable JARs vs. WAR Deployments
+  - SpringBootServletInitializer and Servlet Apps in External Containers
+  - Packaging and Deployment Constraints for WebFlux by Server and Version
+  - Configuring Ports, Bind Addresses, and Resources in Containers
+  - Externalizing Certificates, Temp Directories, and Environment Config
+  - Reverse Proxies, Ingress, and Public Paths with a Context Path
+  - Read-Only Filesystems, Process Users, and Temp-File Write Permissions
+  - Startup, Readiness, and Liveness Probes and Actuator Boundaries
+  - Termination Grace Periods and Load Balancer Traffic Draining
+  - Maintaining Session Data Compatibility During Rolling Upgrades
+  - Boundary Between Runtime Requirements, Packaging Tools, and Deployment Platforms
+- level1: Debugging and Upgrades
   level2:
-  - Ứng dụng chọn sai web stack do phụ thuộc bắc cầu
-  - Không tạo được web server hoặc không có bean WebServerFactory
-  - Ứng dụng chạy nhưng không truy cập được do port, address hoặc proxy
-  - 404 do context path, servlet path, base path hoặc mapping sai
-  - 405, 406 và 415 do phương thức hoặc định dạng không khớp
-  - 400, 413 hoặc 431 do dữ liệu đầu vào và giới hạn kích thước
-  - 500 do tuần tự hóa, template hoặc lỗi sau khi phản hồi đã commit
-  - Chẩn đoán treo yêu cầu, cạn luồng, event loop bị chặn và timeout
-  - Chẩn đoán mất phiên, cookie không được gửi và chuyển hướng sai giao thức
-  - Đối chiếu điều kiện tự cấu hình khi thêm bean hoặc @EnableWebMvc/@EnableWebFlux
-  - Rà soát thay đổi mặc định, thuộc tính đổi tên và hỗ trợ máy chủ khi nâng phiên bản
-  - Xác minh bằng kiểm thử qua máy chủ thật sau khi thay web stack hoặc máy chủ
-- level1: Thực hành tổng hợp
+  - Wrong Web Stack Selected Due to Transitive Dependencies
+  - Failure to Create the Web Server or Missing WebServerFactory Bean
+  - App Starts but Is Unreachable Due to Port, Address, or Proxy Settings
+  - 404 Errors from Wrong Context Path, Servlet Path, Base Path, or Mapping
+  - 405, 406, and 415 Errors from Method or Media-Type Mismatches
+  - 400, 413, or 431 Errors from Input Payloads and Size Limits
+  - 500 Errors from Serialization, Templates, or Failures After Response Commit
+  - Diagnosing Hung Requests, Thread Starvation, Blocked Event Loops, and Timeouts
+  - Diagnosing Lost Sessions, Missing Cookies, and Wrong-Scheme Redirects
+  - Checking Auto-Configuration Conditions When Adding Beans or @EnableWebMvc/@EnableWebFlux
+  - Reviewing Changed Defaults, Renamed Properties, and Server Support on Upgrades
+  - Verifying Against a Real Server After Switching Web Stacks or Embedded Servers
+- level1: Capstone Practice
   level2:
-  - Xây dựng REST API MVC với cấu hình máy chủ, validation và lỗi nhất quán
-  - Xây dựng API WebFlux có dữ liệu theo luồng và kiểm soát mã chặn luồng
-  - So sánh cùng một tác vụ trên MVC dùng luồng nền tảng, luồng ảo và WebFlux
-  - Thay Tomcat bằng máy chủ khác và kiểm tra cấu hình thực tế
-  - Phục vụ giao diện, tài nguyên có phiên bản và chính sách cache
-  - Xây dựng luồng nhận tệp lớn với giới hạn kích thước và dọn tài nguyên
-  - Triển khai HTTPS với SSL bundle và kiểm chứng HTTP/2
-  - Đặt ứng dụng sau reverse proxy với chuyển tiếp header và CORS đúng phạm vi
-  - Quan sát yêu cầu đi qua server và HTTP client bằng trace, metrics và log an toàn
-  - Đo tải, điều chỉnh giới hạn tài nguyên và kiểm chứng hành vi quá tải
-  - Triển khai thay phiên bản với graceful shutdown và yêu cầu đang xử lý
-  - Xây dựng bộ kiểm thử tái hiện các lỗi web runtime thường gặp
+  - Building an MVC REST API with Server Config, Validation, and Consistent Errors
+  - Building a Streaming WebFlux API with Blocking-Code Controls
+  - Comparing the Same Workload on Platform-Thread MVC, Virtual-Thread MVC, and WebFlux
+  - Replacing Tomcat with Another Server and Verifying Effective Configuration
+  - Serving Views, Versioned Assets, and Cache Policies
+  - Building a Large-File Upload Flow with Size Limits and Resource Cleanup
+  - Enabling HTTPS with an SSL Bundle and Verifying HTTP/2
+  - Placing an App Behind a Reverse Proxy with Forwarded Headers and Scoped CORS
+  - Observing Requests Across Server and HTTP Client with Traces, Metrics, and Safe Logs
+  - Load Testing, Tuning Resource Limits, and Verifying Overload Behavior
+  - Performing Rolling Deployments with Graceful Shutdown and In-Flight Requests
+  - Building a Test Suite Reproducing Common Web Runtime Failures

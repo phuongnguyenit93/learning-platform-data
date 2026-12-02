@@ -1,0 +1,217 @@
+menu:
+- level1: State Pattern Overview
+  level2:
+  - The Problem of Object Behavior Changing with Internal State
+  - Intent of the State Pattern and Its Role Among Behavioral Patterns
+  - Distinguishing States, Events, Behaviors, and Transitions
+  - Smells Indicating State-Based if/switch Branches Need Refactoring
+  - Behavioral Delegation and Encapsulating What Varies
+  - Benefits for Clarity, Extensibility, and Testability
+  - Class Count Overhead and When State Is Not Yet Warranted
+- level1: Pattern Structure
+  level2:
+  - Context Managing Business Data and Holding the Current State Reference
+  - The State Interface Defining the State-Dependent Behavioral Contract
+  - ConcreteState Implementing Behavior for Each Concrete State
+  - Client Initializing and Using Context Through Its Business Interface
+  - Relationships Between Context, State, and Business Collaborators
+  - UML Class Diagram Showing Structure and Dependency Direction
+  - Object Diagram Illustrating State Replacement Within One Context
+- level1: Execution Flow
+  level2:
+  - Context Receiving Requests and Delegating to the Active State
+  - State Using Context Data to Execute Business Behavior
+  - Evaluating Guard Conditions Before Accepting an Event
+  - Selecting the Target State and Coordinating the Transition
+  - Ordering Behavior Execution, State Update, and Outcome Reporting
+  - Behavior in Terminal States and Requests Arriving After Completion
+  - Sequence Diagrams for Happy Paths and Rejected Requests
+- level1: State Modeling
+  level2:
+  - Capturing the Business Lifecycle and Defining Object Scope
+  - Identifying State Sets by Business Meaning and Behavioral Differences
+  - Building a Table of Source State, Event, Guard, and Target State
+  - Drawing State Transition Diagrams with Actions and Guard Conditions
+  - Identifying Initial States, Terminal States, Cycles, and Reachability
+  - Detecting Illegal Transitions, Dead Ends, and Missing Cases
+  - Distinguishing Lifecycle States from Attributes, Flags, and Derived Statuses
+- level1: Invariants and Contracts
+  level2:
+  - Defining Data Invariants That Must Hold Throughout the Lifecycle
+  - Defining Preconditions and Postconditions for Each Behavior
+  - Designing Clear Guard Conditions Free of Side Effects
+  - Keeping Current State Consistent with Business Data
+  - Preventing Observation or Use of Context During Incomplete Transitions
+  - Checking Invariants After Success, Rejection, and Exceptions
+  - Defining the Source of Truth When In-Memory State and Storage Coexist
+- level1: Context Design
+  level2:
+  - Designing Intent-Driven Business APIs Instead of Arbitrary State Setters
+  - Placing Shared Data and Data Ownership Rules Inside Context
+  - Providing Minimal Internal Operations for State Classes
+  - Restricting State Replacement Rights to Protect the Transition Graph
+  - Splitting Validation Responsibilities Across Context, State, and Domain Services
+  - Providing State Queries and Safe Data Snapshots
+  - Initializing Fresh Contexts and Reconstituting Contexts with Valid State
+- level1: State Class Design
+  level2:
+  - Naming ConcreteState Classes Using the Domain Language of Each State
+  - Choosing an Interface or Abstract Class for the State Contract
+  - Grouping Per-State Behaviors and Keeping Class Responsibilities Clear
+  - Defining Default Behavior for Unsupported Operations
+  - Passing Context as a Parameter vs. Holding a Context Reference in State
+  - Managing Resources and Responsibility Boundaries When a State Becomes Inactive
+  - Sharing Common Logic Without Creating Deep Inheritance Hierarchies
+- level1: Transition Coordination
+  level2:
+  - Choosing Context, State, or a Transition Policy to Decide Transitions
+  - Centralizing Transition Policies and Avoiding Duplicate Rules
+  - Representing Relationships Among Events, Guards, and Target States
+  - Distinguishing Duplicate Events, Self-Transitions, and Idempotent Requests
+  - Controlling Chained Transitions and Finishing One Event Before the Next
+  - Preventing Double Transitions Within a Single Business Operation
+  - Defining Cancellation, Reopening, and Leaving Terminal States per Business Rules
+- level1: Java Implementation
+  level2:
+  - Designing the State Interface with Clear Business Methods
+  - Implementing ConcreteState Classes and Controlling Inter-Class Dependencies
+  - Implementing Context to Delegate Each Operation to the Current State
+  - Using Constructors, Factories, and Package Scope to Control Instantiation
+  - Combining State Code Enums with State Classes and Considering sealed interface
+  - Designing Result Types and Domain Exceptions for State Operations
+  - Comparing if/switch Java Code Against the State Pattern Version
+- level1: Data and Lifecycles
+  level2:
+  - Allocating Data to Context or State Based on Scope and Lifetime
+  - Choosing Immutable States and Limiting Mutable Data
+  - Conditions for Sharing Stateless State Instances as Singletons
+  - Creating States via Factories and Injecting Dependencies Without Cycles
+  - Choosing Instance Lifetimes by Context, Request, or Application Scope
+  - Distinguishing State Identity from Instance Identity and Equality Semantics
+  - Evaluating Allocation Costs, Retained References, and Resource Cleanup
+- level1: Entry and Exit Actions
+  level2:
+  - Determining When State Entry and Exit Actions Are Needed
+  - Ordering exit, State Update, and entry Within a Single Transition
+  - Checking Guards and Preparing Data Before Side Effects
+  - Handling Exceptions in entry or exit and Determining the Effective State
+  - Distinguishing Internal Transitions from Self-Transitions That Re-Run entry/exit
+  - Managing Timers, Event Subscriptions, and Background Tasks per State
+  - Preventing Stale Callbacks and Reentrant Calls from Corrupting Transition Order
+- level1: Errors and Recovery
+  level2:
+  - Classifying Invalid Operations, Unmet Guards, and System Failures
+  - Choosing Between Returning Rejection Results and Throwing Domain Exceptions
+  - Keeping Data and State Valid When an Operation Fails
+  - Recovering or Compensating When Side Effects Partially Complete
+  - Modeling Error, Retry, and Recovery-Wait States When Required by the Business
+  - Limiting Retry Counts and Defining Transitions to Terminal Failure
+  - Designing Error Details and Recovery Guidance Without Hiding Invariant Violations
+- level1: Concurrency and Asynchrony
+  level2:
+  - Identifying Contention When Multiple Threads Read, Process, and Change State
+  - Choosing Serialization, Locking, or Conditional Updates
+  - Using State Versions to Detect Decisions Made on Stale Data
+  - Attaching Task Identifiers to Discard Late or Out-of-Generation Events
+  - Separating Long-Running Work from Locks and Receiving Outcomes via Events
+  - Resolving Races Among Completion, Cancellation, and Timeouts
+  - Controlling Callbacks, Reentrancy, and Cross-Lock Deadlock Risks
+- level1: Persistence and Recovery
+  level2:
+  - Persisting Stable State Codes Instead of Class Names or Object References
+  - Designing Snapshots Containing Business Data, State Code, and Version
+  - Mapping Stored Codes Back to ConcreteState via a Factory or Registry
+  - Saving State and Related Data Within the Same Consistency Boundary
+  - Mapping to Databases and ORMs Without Relying on State Class Serialization
+  - Reconstituting Context Without Re-Executing Entry Side Effects
+  - Migrating Legacy Data and Handling Deprecated State Codes
+- level1: Transactions and Integration
+  level2:
+  - Defining Transaction Boundaries for Event Handling and State Transitions
+  - Controlling Concurrent Updates with Optimistic Locking and Record Versions
+  - Using Idempotency Keys to Handle Re-Sent Requests or Messages
+  - Emitting Events After Commit and Applying Outbox When Durability Is Required
+  - Distinguishing Local State Transitions from Multi-Service Transaction Coordination
+  - Resuming Work After Process Crashes Between Saving State and Emitting Events
+  - Handling Ordering, Duplicates, and Task Handoff Across Workers
+- level1: Observing State
+  level2:
+  - Logging Source State, Event, Target State, and Transition Reason
+  - Persisting State Transition History with Timestamp, Actor, and Outcome
+  - Measuring Transition Counts, Rejection Rates, and Dwell Time per State
+  - Detecting Stuck Objects, Abnormal Transitions, and Repeated Recovery Failures
+  - Correlating Logs and Traces via Context, Request, and Task Identifiers
+  - Protecting Sensitive Data in Transition History and Diagnostic Output
+  - Distinguishing Business Lifecycle States from Technical System Health
+- level1: Behavioral Testing
+  level2:
+  - Unit Testing Each ConcreteState's Behavior with Appropriate Collaborators
+  - Testing That Context Delegates to the Right State and Returns Expected Outcomes
+  - Generating Parameterized Test Cases from the State Transition Table
+  - Testing Guard Conditions at Boundaries and Critical Data Combinations
+  - Verifying Illegal Requests Are Rejected Without Mutating Data
+  - Checking Order and Execution Counts of entry, exit, and Side Effects
+  - Testing Initial States, Terminal States, and Unsupported Events
+- level1: Resilience Testing
+  level2:
+  - Property-Based Testing to Preserve Invariants Across Event Sequences
+  - Assessing State Coverage, Transition Edge Coverage, and Critical Paths
+  - Testing Concurrency with Controlled Execution Schedules Instead of Fixed Sleeps
+  - Injecting Faults at Business Operations, entry, exit, and Event Emission Points
+  - Integration Testing Persistence, Version Conflicts, and Transaction Boundaries
+  - Simulating Restarts, Duplicate Messages, and Late Asynchronous Results
+  - Testing State Snapshot Compatibility Across Application Versions
+- level1: Refactoring if/switch
+  level2:
+  - Finding Repeated Conditional Branches Dispatching on the Same State Variable
+  - Recording Current Behavior with Characterization Tests Before Changing Design
+  - Turning Scattered Conditionals into Behavior and Transition Tables
+  - Extracting the State Contract While Keeping Context's Public API Stable
+  - Moving Behavior into ConcreteState Classes in Small Increments
+  - Consolidating State Assignment Points and Removing Duplicate State Data
+  - Comparing Before/After Behavior and Removing Replaced Conditional Branches
+- level1: Comparison and Selection
+  level2:
+  - How State and Strategy Differ in Intent, Selection, and Lifecycle
+  - Choosing Between Enum Plus switch and ConcreteState Classes
+  - Relationship Between the State Pattern and Finite State Machine Models
+  - Comparing Object-Oriented State with Transition Tables and State Interpreters
+  - Separating Object-Level State Scope from Workflow Engine Scope
+  - Combining Command for Request Representation and Observer for Change Notifications
+  - Weighing Design Cost by State Count, Behaviors, and Change Frequency
+- level1: Extending the Design
+  level2:
+  - Assessing Impact When Adding a New State vs. Adding a New Behavior
+  - Splitting State Contracts When One Interface Accumulates Unrelated Operations
+  - Using Shared Components for Repeated Behavior Across Multiple States
+  - Modeling Hierarchical States When Substates Share Common Rules
+  - Separating Orthogonal State Dimensions to Curb Combinatorial Explosion
+  - Extracting Volatile Policies and Guard Conditions Out of State Classes
+  - Combining Declarative Transition Config with Coded Behavior When Appropriate
+- level1: Common Design Pitfalls
+  level2:
+  - Keeping Complex if/switch Logic Inside Every ConcreteState
+  - Pushing All Logic into Context Until State Becomes Just a Label
+  - Letting States Cross-Depend and Directly Instantiate All Target States
+  - Exposing Public State Setters That Bypass Guard Conditions
+  - Sharing Mutable State Instances and Leaking Data Across Contexts
+  - Re-Running Side Effects During Reconstitution or Duplicate Event Receipt
+  - Creating Overly Fragmented States or Merging States with Different Invariants
+- level1: Order Lifecycle Practice
+  level2:
+  - Defining Order Lifecycle, Event Set, and Valid Transition Table
+  - Designing OrderContext and States for Created, Paid, and Completed
+  - Delegating Confirm, Pay, Ship, and Cancel Operations by Current State
+  - Protecting Amount Invariants, Cancellation Conditions, and Shipping Preconditions
+  - Persisting Order State and Controlling Concurrent Updates
+  - Handling Payment Failures, Duplicate Notifications, and Post-Completion Requests
+  - Testing the Full Lifecycle and Comparing Against an if/switch Version
+- level1: Background Job Practice
+  level2:
+  - Modeling Pending, Running, Succeeded, Failed, and Cancelled Job States
+  - Designing JobContext and States Coordinating Start, Completion, and Retry
+  - Managing Attempt Counts, Timeouts, and Terminal Failure Conditions
+  - Coordinating Cancellation, Timeouts, and Callbacks Using Execution IDs
+  - Persisting Progress and Recovering Jobs After Application Restarts
+  - Handling Late Results and Contention Between Workers
+  - Testing Invariants, Recovery Sequences, and Job Interruption Points

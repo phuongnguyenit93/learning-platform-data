@@ -1,0 +1,349 @@
+menu:
+- level1: Assertions Overview
+  level2:
+  - What assertions are and their role in verifying test outcomes
+  - Expected values, actual values, and test oracles
+  - Distinguishing assertion failures from unexpected runtime test errors
+  - Distinguishing Java's assert keyword from test assertion libraries
+  - Relationships among assertions, test setup, and behavior under test
+  - Role of failure messages and structured diff output
+  - Scope of JUnit Assertions, AssertJ, Hamcrest, and Google Truth
+  - Progression from single-value checks to complex data and behavior assertions
+- level1: Designing Assertions
+  level2:
+  - Translating business requirements into verifiable outcomes
+  - 'Choosing observation points: return values, state, and external effects'
+  - Structuring setup, execution, and verification with Arrange-Act-Assert
+  - 'Choosing the right precision: exact equality, containment, or predicate'
+  - Avoiding recomputing expected values with the same algorithm under test
+  - Choosing specialized assertions over hard-to-diagnose boolean checks
+  - Designing independent assertions without testing unrelated behaviors
+  - Verifying happy paths, boundary cases, and failure conditions
+  - Detecting false-green tests where assertions never execute
+  - Balancing strictness against test resilience to valid refactorings
+- level1: Comparison Semantics
+  level2:
+  - Value equality vs. object reference identity
+  - Roles of equals, hashCode, and Comparator in test checks
+  - Shallow comparison, deep comparison, and recursive comparison
+  - Distinguishing null, empty values, and default values
+  - Primitives, wrapper classes, and autoboxing pitfalls
+  - Comparing BigDecimal by numeric value vs. scale-sensitive representation
+  - Floating-point error, precision, and choosing tolerances
+  - NaN, infinity, and signed zero in floating-point assertions
+  - Element order, multiplicity, and collection equality semantics
+  - Choosing comparison rules based on domain contracts instead of internals
+- level1: Java assert Keyword
+  level2:
+  - Syntax of assert with condition and detail message expressions
+  - Enabling and disabling assertions via JVM flags -ea and -da
+  - Scoping assertion flags by class or package
+  - AssertionError and attached diagnostic information on failure
+  - Checking internal invariants and assumptions in production code
+  - Avoiding side effects inside assert expressions
+  - Limits of Java assert for input validation and automated testing
+- level1: JUnit Jupiter Assertions
+  level2:
+  - Setting up JUnit Jupiter and static-importing Assertions
+  - assertTrue and assertFalse for boolean conditions
+  - assertEquals and assertNotEquals for primitives and objects
+  - assertNull and assertNotNull for presence checks
+  - assertSame and assertNotSame for object identity checks
+  - assertInstanceOf for type checks returning the narrowed value
+  - assertArrayEquals and choosing array comparison strategies
+  - assertIterableEquals for ordered sequence checks
+  - assertLinesMatch for matching lists of text lines
+  - fail for marking unreachable execution branches
+  - Custom failure messages and lazy Suppliers
+  - Expected vs. actual argument order and its effect on diff reports
+- level1: Advanced JUnit Assertions
+  level2:
+  - assertThrows for verifying exceptions matching an expected supertype
+  - assertThrowsExactly for requiring an exact exception class
+  - Inspecting the message, cause, and properties of a thrown exception
+  - assertDoesNotThrow and scoping the verified code block
+  - assertAll for grouping multiple assertions in one execution
+  - Grouping data-dependent checks to prevent cascading errors from hiding causes
+  - assertTimeout for measuring duration on the current thread
+  - assertTimeoutPreemptively and consequences of running on a separate thread
+  - Distinguishing timeout assertions from waiting for asynchronous results
+  - JUnit assumptions and the boundary between skipping tests and failing
+- level1: AssertJ Basics
+  level2:
+  - Setting up AssertJ and starting with assertThat
+  - Selecting the right assertion entry point for the actual type
+  - Fluent method chaining and reading an assertion fluently
+  - isEqualTo, isNotEqualTo, and compared object semantics
+  - isNull, isNotNull, and presence assertions
+  - as and describedAs for adding failure context
+  - withFailMessage for diagnostic custom failure messages
+  - satisfies for grouping related requirements on one value
+  - Condition for named, reusable domain predicates
+  - Static imports, type inference, and resolving ambiguous assertion calls
+- level1: Numbers and Booleans
+  level2:
+  - Asserting booleans and expressing business conditions clearly
+  - Checking positive, negative, zero, and numeric signs
+  - Greater-than, less-than, and inclusive vs. exclusive bounds
+  - Checking values within or outside numeric ranges
+  - Checking floating-point closeness with absolute offsets
+  - Choosing relative percentages/tolerances based on data characteristics
+  - Comparing BigDecimal values according to domain arithmetic rules
+  - Checking special numeric values and non-finite results
+  - Testing numeric types, conversions, and boundary values
+  - Avoiding precision loss when constructing expected numbers
+- level1: Strings and Regular Expressions
+  level2:
+  - Checking null, empty, blank, and exact-length strings
+  - Exact string matching vs. case-insensitive matching
+  - Checking prefixes, suffixes, substrings, and occurrence positions
+  - Checking multiple substrings in order or in any order
+  - Regex pattern matching and bounding match scope
+  - Handling whitespace, line breaks, and OS line-ending differences
+  - Testing Unicode, Vietnamese diacritics, and combining characters
+  - Distinguishing display-string equality from normalized data equality
+  - Asserting lists of lines and multiline text blocks
+  - Formatting readable diffs for long strings or invisible characters
+- level1: Objects and Types
+  level2:
+  - Asserting exact runtime types and inheritance relationships
+  - Asserting records, enums, and value objects
+  - Checking properties via public accessors rather than internal fields
+  - Verifying multiple related properties with satisfies
+  - Extracting a single property and continuing with typed assertions
+  - Checking multiple properties together with tuples
+  - Choosing between equals and asserting individual domain properties
+  - Testing immutable objects and before/after state transitions
+  - Avoiding coupling assertions to toString or private implementation details
+- level1: Collections and Arrays
+  level2:
+  - Checking null, empty, size, and element counts on collections
+  - contains and requiring presence of expected elements
+  - containsExactly for full content and strict ordering checks
+  - containsExactlyInAnyOrder for full content when order is irrelevant
+  - containsOnly and semantics with duplicate elements
+  - Asserting exclusions, no duplicates, and no null elements
+  - Checking first, last, and single elements
+  - Asserting natural or Comparator-based sorting order
+  - allSatisfy, anySatisfy, and element-level predicates
+  - Asserting nested structures and collections of domain objects
+  - Testing primitive arrays, object arrays, and multidimensional arrays
+  - Avoiding relying on unspecified iteration order of Sets or data sources
+- level1: Maps
+  level2:
+  - Checking empty Maps, sizes, and key presence
+  - Checking values and key-value entry pairs
+  - Asserting that a Map contains exact expected entries
+  - Distinguishing absent keys from keys mapped to null
+  - Asserting key sets, value collections, and entry sets
+  - Extracting a Map value and chaining typed assertions
+  - Testing nested Maps and Maps containing collections
+  - Asserting entry order when the contract requires ordering
+  - Producing failure messages highlighting missing keys, wrong values, and extra entries
+- level1: Optional and Streams
+  level2:
+  - Checking empty vs. present Optionals
+  - Asserting the value inside an Optional and chaining property checks
+  - Testing OptionalInt, OptionalLong, and OptionalDouble
+  - Distinguishing Optional.empty from a null Optional reference
+  - Testing Stream contents with direct assertions or collecting to collections
+  - Stream lifecycles and single-use limits after terminal operations
+  - Testing filter, map, and grouping pipeline outputs
+  - Handling Stream ordering and finiteness in tests
+- level1: Dates and Times
+  level2:
+  - Testing LocalDate, LocalTime, and LocalDateTime against expected values
+  - Testing Instant, OffsetDateTime, and ZonedDateTime
+  - Distinguishing same instant in time from identical local fields and zone
+  - Asserting before, after, equal, and within time intervals
+  - Checking closeness between two timestamps with appropriate tolerances
+  - Testing Duration and Period according to each type's semantics
+  - Fixing a Clock to construct reproducible expected timestamps
+  - Testing date boundaries, month ends, and leap years
+  - Testing timezone conversions and daylight saving transitions
+  - Avoiding assertions coupled to current wall-clock time or machine timezone
+- level1: Files and Resources
+  level2:
+  - Checking file or directory existence and expected file kind
+  - Checking Paths, relative paths, and normalized paths
+  - Asserting text file contents with an explicit charset
+  - Asserting binary contents and byte arrays
+  - Checking directory entries and folder layouts against contracts
+  - Checking file sizes and stable file attributes
+  - Comparing InputStream contents and closing streams after reading
+  - Testing classpath resources and handling missing-resource failures
+  - Avoiding dependence on developer-machine absolute paths, separators, and permissions
+- level1: Extracting and Filtering
+  level2:
+  - extracting to project objects into assertable values
+  - Extracting multiple properties and asserting with tuples
+  - flatExtracting and asserting flattened nested data
+  - filteredOn to select elements by property or condition
+  - Filtering with predicates for complex domain rules
+  - Asserting a single matching element after filtering and checking counts
+  - Preserving type context when transitioning across assertion steps
+  - Avoiding filtering out wrong elements before checking result completeness
+  - Separating data transformation from assertions when chains become unreadable
+- level1: Recursive Comparison
+  level2:
+  - usingRecursiveComparison and when structural object comparison is needed
+  - Selecting business fields to compare and fields allowed to ignore
+  - Ignoring auto-generated IDs, timestamps, and unstable metadata
+  - Null-comparison rules and risks of overlooking differences
+  - Comparing nested collections with per-field ordering rules
+  - Registering custom Comparators by type or by field
+  - Impact of custom equals implementations and recursive config options
+  - Comparing cyclic object graphs and shared references
+  - Type-compatibility checks when comparing objects of different classes
+  - Reading field paths in recursive comparison diff reports
+  - Limits of recursive comparison on proxies, lazy-loaded state, or open resources
+- level1: Exceptions in AssertJ
+  level2:
+  - assertThatThrownBy for verifying that an operation throws
+  - assertThatExceptionOfType for expressing the expected exception type
+  - catchThrowable to separate execution from exception verification
+  - Checking exact exception types vs. subtype relationships
+  - Asserting full messages, substrings, or regex patterns
+  - Inspecting cause and root cause across the exception chain
+  - Asserting custom domain properties on thrown exceptions
+  - assertThatCode for asserting a block does not throw
+  - Keeping lambda scopes narrow so exceptions come from the target call only
+  - Avoiding asserting platform- or library-version-dependent messages
+- level1: Soft Assertions
+  level2:
+  - Fail-fast single assertions vs. collecting multiple verification errors
+  - SoftAssertions and the role of assertAll
+  - assertSoftly and scoping error collection cleanly
+  - AutoCloseableSoftAssertions for automatic scope closing
+  - Integrating SoftAssertions with the JUnit Jupiter lifecycle
+  - Verifying multiple properties of the same business outcome
+  - Handling dependent assertions when prerequisite inputs are invalid
+  - Avoiding sharing soft-assertion collectors across threads or tests
+  - Detecting false-green tests caused by forgetting to trigger assertAll
+- level1: Custom Assertions
+  level2:
+  - When to create domain-specific assertion classes
+  - Building custom assertion classes extending AbstractAssert
+  - Designing assertThat entry points for custom domain types
+  - Checking null early and failing with consistent messages
+  - Designing fluent assertion methods for domain properties
+  - Writing clear messages showing expected, actual, and context
+  - Reusing Condition or Comparator instead of unnecessary custom classes
+  - Customizing value representations in failure output
+  - Testing custom assertions with both passing and failing cases
+  - Organizing shared assertion libraries without leaking production logic
+- level1: Hamcrest Basics
+  level2:
+  - What Matchers are and the assertThat structure in Hamcrest
+  - Setting up Hamcrest and managing static import sources
+  - is, equalTo, and writing readable matchers
+  - nullValue, notNullValue, sameInstance, and instanceOf
+  - Combining matchers with not, allOf, and anyOf
+  - String matchers for prefixes, suffixes, and substrings
+  - Numeric matchers and value ranges
+  - hasItem, hasItems, contains, and containsInAnyOrder
+  - Map matchers for keys, values, and entries
+  - Reading expected, but mismatch descriptions
+- level1: Advanced Hamcrest
+  level2:
+  - Composing nested matchers for objects containing collections
+  - hasProperty and JavaBean property matching
+  - Exception matchers and integrating with test-framework execution blocks
+  - Building custom matchers with TypeSafeMatcher
+  - Reporting rich mismatch details with TypeSafeDiagnosingMatcher
+  - FeatureMatcher for asserting a derived feature of an object
+  - Designing composable matchers with focused mismatch messages
+  - Avoiding matchers with side effects or mutating actual values
+  - Testing custom matchers against matching, non-matching, and null inputs
+- level1: Google Truth
+  level2:
+  - Subject structure and reading assertions in Google Truth
+  - Setting up Truth and resolving static-import conflicts with other libraries
+  - Asserting primitives, strings, and objects
+  - Asserting Iterables, element order, and duplicates
+  - Asserting Maps and key-value pairs
+  - Failure output and adding context to Truth assertions
+  - Creating custom Subjects for domain types
+  - Choosing Truth based on project ecosystem and team conventions
+- level1: JSON Assertions
+  level2:
+  - Distinguishing raw JSON string comparison from structural JSON comparison
+  - JSONassert and choosing strict vs. lenient comparison modes
+  - JSONUnit and configuring JSON comparison rules
+  - Checking required fields, unexpected extra fields, and forbidden values
+  - Distinguishing missing properties from properties set to null
+  - Controlling element ordering and duplicates in JSON arrays
+  - Asserting numeric values, tolerances, and representation differences
+  - Ignoring or pattern-matching dynamically generated JSON fields
+  - Asserting document subsets via JSONPath
+  - Comparing JSON trees using Jackson paired with assertion libraries
+  - Reading path-based diff reports without masking domain errors
+- level1: XML Assertions
+  level2:
+  - Distinguishing raw XML text comparison from structural XML comparison
+  - XMLUnit and building comparisons with DiffBuilder
+  - Distinguishing similar vs. identical XML documents per configuration
+  - Controlling whitespace, comments, and data formatting
+  - Checking namespaces, element names, and attributes
+  - NodeMatcher and selecting how elements align across two documents
+  - Asserting node existence or values using XPath
+  - DifferenceEvaluator and scoping acceptable differences
+  - Reading diff lists and locating exact XML element paths
+- level1: HTTP and Data Assertions
+  level2:
+  - Verifying status codes, headers, and response bodies against contracts
+  - Combining Hamcrest matchers with REST Assured assertions
+  - Combining AssertJ with values extracted from MockMvc or WebTestClient
+  - Verifying response structure before asserting business values
+  - Asserting queried datasets with explicit ordering and record counts
+  - Checking currency, timestamps, and nulls after database mapping
+  - Asserting before/after state and important side effects
+  - Distinguishing data-state assertions from mock interaction verifications
+  - Avoiding coupling assertions to auto-generated IDs or unspecified SQL ordering
+- level1: Asynchronous Assertions
+  level2:
+  - Distinguishing immediate assertions from eventual-state waiting
+  - Awaitility untilAsserted and polling assertions within timeouts
+  - Choosing timeouts and poll intervals matched to system behavior
+  - Asserting results, errors, and completion on Future or CompletableFuture
+  - Unwrapping wrapper exceptions when async computations fail
+  - StepVerifier and asserting reactive signal sequences
+  - Asserting element order, completion signals, and error signals
+  - Using virtual time when reactive publishers support deterministic testing
+  - Asserting that an unwanted event does not occur within a time window
+  - Avoiding assertion failures on background threads invisible to the test runner
+- level1: Assertions for Generated Data
+  level2:
+  - Writing assertions in parameterized tests across diverse datasets
+  - Expressing invariants verified across generated inputs
+  - Distinguishing concrete example expectations from universal properties
+  - Testing round-trip inverses, idempotence, and multi-output relations
+  - Including failing input values in messages for reproducibility
+  - Keeping comparison rules consistent during counterexample shrinking
+  - Combining custom assertions with jqwik or property-based tools
+  - Avoiding tautological or overly weak properties that any implementation passes
+- level1: Diagnostics and Maintenance
+  level2:
+  - Reading failure reports by expected, actual, and diff location
+  - Adding transaction IDs, field names, or element indices to messages
+  - Spotting tautological assertions, inverted conditions, and coupled expectations
+  - Avoiding swallowing AssertionError or exceptions that yield false greens
+  - Diagnosing failures caused by equals, Comparators, and comparison configs
+  - Diagnosing flaky assertions caused by time, ordering, or shared state
+  - Avoiding sharing mutable objects between expected and actual fixtures
+  - Reviewing snapshots or golden files before approving updates
+  - Standardizing assertion libraries and static-import conventions across teams
+  - Replacing cryptic assertions with direct checks and clear diagnostics
+  - Auditing test assertions after business contract changes
+- level1: Comprehensive Practice
+  level2:
+  - Writing pricing assertions with BigDecimal and rounding rules
+  - Asserting ordered result lists with duplicates and nested objects
+  - Asserting Maps of Optionals or collections with key-specific failure messages
+  - Comparing domain objects recursively while ignoring auto-generated fields
+  - Testing custom exceptions with message, cause, and domain error codes
+  - Collecting multiple object validation failures using soft assertions
+  - Building a custom fluent assertion class for a domain model
+  - Asserting JSON responses with dynamic fields and unordered arrays
+  - Polling async updates and verifying final state with Awaitility
+  - Refactoring hard-to-diagnose assertions into clear, expressive checks

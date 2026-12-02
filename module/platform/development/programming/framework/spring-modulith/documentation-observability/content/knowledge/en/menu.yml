@@ -1,0 +1,381 @@
+menu:
+- level1: Overview
+  level2:
+  - What Spring Modulith Documentation and Observability Is
+  - How Observability Reveals Runtime Behavior of a Modular Application
+  - Connections Among Module Structure, Actuator, Metrics, and Traces
+  - Distinguishing Architecture Documentation from Runtime Evidence
+  - 'The Three Pillars: Logging, Metrics, and Tracing'
+  - Distinguishing Observation, Meter, Span, and Trace
+  - Limits of Runtime Observability for Business Correctness
+  - Prerequisites in Spring Boot Actuator, Micrometer, and Application Modules
+- level1: Observability Model
+  level2:
+  - Application Modules and Observation Boundaries
+  - Cross-Module Bean Invocations and Interaction Types
+  - Domain Event Publication and Asynchronous Processing
+  - Module Entry Spans as the Starting Point of Interactions
+  - Relationship Between a Single Trace and Multiple Modules
+  - Aggregated Metrics vs. Detailed Distributed Traces
+  - Propagating Context Across Threads, Executors, and Reactive Pipelines
+  - Module Identifiers in Telemetry Data
+  - Flow from Application Invocation to Telemetry Collection Systems
+- level1: Insight Starter
+  level2:
+  - Role of spring-modulith-starter-insight
+  - Actuator Components Pulled In Transitive Dependencies
+  - Observability Components Pulled In Transitive Dependencies
+  - Runtime Scope of the Insight Starter
+  - When to Use the Starter vs. Declaring Individual Artifacts
+  - Integrating with Spring Boot Actuator
+  - Integrating with OpenTelemetry or Brave
+  - Integrating with Zipkin, OTLP, and Observability Platforms
+  - Managing Versions with the Spring Modulith BOM
+  - Inspecting the Dependency Graph After Adding the Starter
+- level1: Module Actuator
+  level2:
+  - What Information the Spring Modulith Actuator Exposes
+  - The modulith Endpoint and Its Place in Spring Boot Actuator
+  - Configuring Exposure of the modulith Endpoint
+  - Reading Module Structure Over HTTP
+  - Distinguishing the health Endpoint from the modulith Endpoint
+  - Access Control and Protecting Architectural Metadata
+  - JSON Output Format of the Module Actuator Endpoint
+  - Endpoint Contract Stability Across Versions
+  - Documenting the Endpoint for Operations Runbooks
+  - Testing the Endpoint in a Live Runtime Environment
+- level1: Module Graph
+  level2:
+  - Technical Name and Display Name of a Module
+  - Base Packages and Their Significance in Telemetry
+  - Parent and Nested Modules in the Module Graph
+  - Dependencies and Target Modules
+  - DEFAULT Dependency Type
+  - USES_COMPONENT Dependency Type
+  - EVENT_LISTENER Dependency Type
+  - Reading Dependency Directions from the Graph
+  - Rendering Module Diagrams from the JSON Endpoint
+  - Comparing the Runtime Graph Against Intended Architecture
+  - Detecting Missing Modules or Unexpected Dependencies
+- level1: Enabling Observability
+  level2:
+  - Adding spring-modulith-observability-core
+  - Adding the Observability API When Customization Is Required
+  - Conditions for Instrumenting Component APIs
+  - Scope of Automatic Observation Generation
+  - Verifying Detected Beans and Application Modules
+  - Distinguishing Enabling Metrics from Enabling Tracing
+  - Configuring Local, Staging, and Production Environments
+  - Verifying Telemetry Emission After Application Startup
+  - Avoiding Duplicate Instrumentation on the Same Entry Point
+  - Identifying Observation Sources When Results Look Anomalous
+- level1: Module Spans
+  level2:
+  - What a Module Entry Span Is
+  - Spans Created for Cross-Module Bean Invocations
+  - Spans Created for Event Listeners
+  - Module Identifier in Span Attributes
+  - Module Name in Span Attributes
+  - Module Invocation Type
+  - Module Method and Executed Target Method
+  - Parent-Child Relationships Between Module Spans
+  - Synchronous Traces Spanning Multiple Modules
+  - Asynchronous Traces Across Application Events
+  - Reading Duration and Errors on Module Spans
+  - Distinguishing Module Spans from HTTP Spans
+- level1: Event Metrics
+  level2:
+  - How Spring Modulith Registers Metrics for Domain Events
+  - The module.events.published Metric
+  - Metrics Scoped by Module Identifier and Event Type
+  - Counting Total Event Publications
+  - Counting Events by Simple Event Type Name
+  - Low-Cardinality Tags on Event Metrics
+  - module.event.type and Its Analytical Meaning
+  - module.identifier and module.name Tags
+  - Reading Metrics Through Micrometer MeterRegistry
+  - Published Event Metrics vs. Event Handling Metrics
+  - Limitations When Events Are Retried or Published Multiple Times
+- level1: Event Customizer
+  level2:
+  - What ModulithEventMetricsCustomizer Is
+  - When to Add Tags Derived from Event Payloads
+  - Customizing Metrics per Event Type
+  - Converting Event Properties into Metric Tags
+  - Selecting Low-Cardinality Tags
+  - Keeping User IDs and Request IDs Out of Metric Tags
+  - Registering Customizers as Spring Beans
+  - Multiple Customizers and Application Ordering
+  - Testing Metrics After Customization
+  - Evaluating Overhead When Adding Business Tags
+- level1: Observation API
+  level2:
+  - Micrometer Observation in Spring Modulith
+  - ObservationRegistry and the Observation Lifecycle
+  - Observation Context and Module Metadata
+  - ObservationConvention and Naming Strategies
+  - ObservationPredicate for Filtering Observations
+  - ObservationFilter for Modifying Observation Contexts
+  - ObservationHandler and Lifecycle Callbacks
+  - ObservationRegistryCustomizer
+  - Low-Cardinality KeyValues vs. High-Cardinality KeyValues
+  - Separating Data Routed to Metrics vs. Distributed Traces
+- level1: Observation Convention
+  level2:
+  - What ModulithObservationConvention Is
+  - Registering a Custom Convention as a Bean
+  - Default Spring Modulith Observation Convention
+  - Delegating to ModulithContext
+  - Customizing Observation Names
+  - Customizing Low-Cardinality KeyValues
+  - Customizing High-Cardinality KeyValues
+  - Keeping Observation Names Stable Across Upgrades
+  - Avoiding Convention Changes That Break Dashboards
+  - Verifying Conventions Across Both Metrics and Traces
+- level1: Cardinality
+  level2:
+  - What Cardinality Means in Telemetry
+  - Low Cardinality and Suitability for Metrics
+  - High Cardinality and Metric Backend Limits
+  - Why User IDs Are Unsuitable as Metric Tags
+  - How Event Types Can Multiply Series Counts
+  - Why Module Identifiers and Names Are Naturally Low-Cardinality
+  - Tagging by Tenant, Request, and Business Attributes
+  - Choosing Aggregations Without Losing Critical Signal
+  - Capping Active Time Series in Metrics Systems
+  - Auditing Tag Cardinality Before Production Rollout
+- level1: Context Propagation
+  level2:
+  - What Context Propagation Is
+  - Propagating Observations Across Threads
+  - Propagating Observations Through Reactor Pipelines
+  - ThreadLocal Mechanics and Default Propagation Limits
+  - spring.reactor.context-propagation Configuration
+  - '@Async and Context Propagation Settings'
+  - ContextPropagatingTaskDecorator
+  - Propagating Trace Context Across Custom Executors
+  - Context Propagation in Asynchronous Application Event Handling
+  - Context Loss and Disconnected Traces
+  - Testing Context Propagation Across Multiple Modules
+- level1: Micrometer Tracing
+  level2:
+  - Role of Micrometer Tracing
+  - Bridging from Observation to Tracer Backends
+  - OpenTelemetry and OTLP
+  - OpenZipkin Brave and Zipkin
+  - Choosing a Tracer Based on Observability Infrastructure
+  - Span Name, Trace ID, and Span ID
+  - Parent Spans and Child Spans
+  - Propagating Context Through HTTP Clients
+  - Propagating Context Across Message and Event Boundaries
+  - Correlating Traces with Log Correlation IDs
+- level1: Exporting Traces
+  level2:
+  - Configuring Exporters for OTLP
+  - OTLP HTTP and gRPC Endpoints
+  - Configuring Zipkin Exporters
+  - Choosing Storage and Trace Visualization Backends
+  - Applying Sampling Before Export
+  - Batching and Retries When Shipping Telemetry
+  - Exporter Timeouts and Resource Limits
+  - Preventing Exporters from Slowing Down Business Logic
+  - Verifying Trace Delivery to the Backend
+  - Handling Disconnections from the Observability Backend
+- level1: Sampling
+  level2:
+  - What Trace Sampling Is
+  - Sampling Probability and Collection Rates
+  - Always-On, Always-Off, and Ratio-Based Samplers
+  - Sampling in Local Development Environments
+  - Sampling in Staging and Production Environments
+  - Retaining Error Traces Despite Low Sampling Rates
+  - Impact of Sampling on Incident Investigation
+  - Aligning Sampling Decisions Across Services
+  - Storage Cost vs. Sampling Rate Trade-offs
+  - Accounting for Missing Traces Caused by Sampling
+- level1: Logging
+  level2:
+  - Correlating Logs with Module Spans
+  - traceId and spanId in MDC
+  - Correlation IDs in Application Logs
+  - logging.pattern.correlation Configuration
+  - Distinguishing Application Name from Module Name
+  - Logging Synchronous Calls vs. Asynchronous Events
+  - Including Module Identifiers in Logs Safely
+  - Excluding Sensitive Payloads from Logs
+  - Synchronizing Timestamps and Timezones
+  - Pivoting from Logs to Traces and Metrics
+- level1: Actuator and Operations
+  level2:
+  - Adding Module Info to Operational Actuator Endpoints
+  - Exposing Endpoints per Environment
+  - Securing Access to the modulith Endpoint
+  - Restricting Endpoint Access to Management Networks
+  - Health Indicators and Module Observability
+  - Readiness, Liveness, and Telemetry Backend Dependencies
+  - Verifying Actuator Endpoints After Deployment
+  - Caching or Snapshotting the Module Graph When Needed
+  - Routing Actuator Traffic Behind Gateways and Reverse Proxies
+  - Monitoring Endpoint Errors and Response Latency
+- level1: Dashboards
+  level2:
+  - Overview Dashboard for Module Interactions
+  - Dashboard for Domain Event Publication Counts
+  - Dashboards Sliced by Module Identifier
+  - Dashboards Sliced by Event Type
+  - Panel for Module Entry Span Duration
+  - Panels for Errors and Error Rates per Module
+  - Panel Linking Traces to Requests
+  - Panel Comparing Event Publications vs. Event Handlings
+  - Drilling Down from Metrics to Traces
+  - Avoiding High-Cardinality Tags in Dashboard Queries
+- level1: Alerting
+  level2:
+  - Alerting on Increased Module Span Duration
+  - Alerting on Errors in Cross-Module API Calls
+  - Alerting on Unusual Spikes in Event Publications
+  - Alerting When an Event Type Stops Being Handled
+  - Alerting When Telemetry Fails to Export
+  - Alerting on Lost Context or Broken Traces
+  - Alerting on Rapid Growth in Metric Time Series
+  - Setting Thresholds from Baselines Rather Than Arbitrary Numbers
+  - Linking Alerts to Operational Runbooks
+  - Distinguishing Application Failures from Observability System Failures
+- level1: Operational Documentation
+  level2:
+  - Documenting the modulith Endpoint for Operators
+  - Documenting Module Identifiers and Display Names
+  - Documenting Dependency Types in the Module Graph
+  - Documenting Key Metric Names and Tags
+  - Documenting Module Spans and Invocation Types
+  - Documenting Sampling Policies and Data Retention Limits
+  - Documenting Dashboards, Alerts, and Runbooks
+  - Documenting Telemetry Changes Across Upgrades
+  - Keeping Documentation Aligned with Production Configs
+  - Avoiding Treating Telemetry Schemas as Immutable Contracts
+- level1: Testing
+  level2:
+  - Testing the Module Actuator Endpoint
+  - Testing the JSON Module Graph Output
+  - Testing Module Entry Observations
+  - Testing Event Publication Metrics
+  - Testing Custom Event Metrics
+  - Testing Observation Conventions
+  - Testing Observation Predicates
+  - Testing Context Propagation
+  - Testing Trace Correlation
+  - Testing That Duplicate Observations Are Not Created
+  - Testing with TestObservationRegistry or Mock Exporters
+- level1: Performance
+  level2:
+  - Overhead of Creating Module Spans
+  - Overhead of Recording Event Metrics
+  - Overhead of Exporting Metrics and Traces
+  - Impact of Sampling on CPU and Memory
+  - Impact of Tag Cardinality on Metrics Backends
+  - Batch Exporting and Backpressure
+  - Bounding Telemetry Export Queues
+  - Preventing Observability from Triggering Business Logic Loops
+  - Measuring Overhead Before and After Enabling Insight
+  - Tuning Telemetry Settings Under Production Load
+- level1: Security
+  level2:
+  - Why the Graph Endpoint Can Reveal Internal System Architecture
+  - Authorizing Access to Module Metadata
+  - Redacting Sensitive Event Payloads and Attributes
+  - Keeping Secrets Out of Tags and Spans
+  - Keeping Personal Data (PII) Out of Metrics
+  - Securing Connections to Telemetry Backends
+  - Managing Exporter Credentials
+  - Restricting Actuator Read Permissions
+  - Auditing for Data Leaks via Log Correlation
+  - Reviewing Telemetry Before Exposing Endpoints
+- level1: Multi-Module Systems
+  level2:
+  - Observing Interactions Across Modules in One Application
+  - Distinguishing Direct Bean Calls from Event Listeners
+  - Tracing a Single Request Flow Across Multiple Modules
+  - Reading Dependency Types from Graphs and Spans
+  - Handling Nested Modules
+  - Handling Open Modules and Named API Packages
+  - Shared Modules and Their Impact on Telemetry
+  - Keeping Module Identifiers Stable During Package Refactoring
+  - Reconciling Runtime Topology with Source Structure
+  - Monitoring Newly Added Modules After Integration
+- level1: Asynchronous Events
+  level2:
+  - Tracing Event Publication and Event Listeners
+  - When Listener Spans Are Created
+  - Time Gap Between Publish and Handle
+  - Event Retries and Their Impact on Metrics
+  - Event Externalization and Trace Boundaries
+  - Context Propagation Through Event Infrastructure
+  - Failing Event Listeners and Span Error Statuses
+  - Distinguishing Published Events from Processed Events
+  - Measuring Queue Backlog or Processing Lag When Supported
+  - Designing Metrics That Do Not Double-Count on Retries
+- level1: Environment Configuration
+  level2:
+  - Local Profile for Easy Observability Inspection
+  - Test Profile with In-Memory Registries and Mock Exporters
+  - Staging Profile for Validating Real Telemetry Backends
+  - Production Profile with Appropriate Sampling Rates
+  - Managing Endpoints, Credentials, and Environment Tags
+  - Overriding Observability Config via Environment Variables
+  - Controlling Drift Between Configuration and Code
+  - Verifying Configuration After Application Packaging
+  - Keeping Metric and Span Names Consistent Across Environments
+  - Avoiding Sensitive Debug Telemetry in Production
+- level1: Troubleshooting
+  level2:
+  - modulith Endpoint Not Visible
+  - Module Graph Missing Expected Dependencies
+  - Module Spans Not Being Created
+  - Event Metrics Not Appearing
+  - Duplicate Metrics Due to Double Instrumentation
+  - Traces Losing Parent Spans or Correlation IDs
+  - Async Events Failing to Link to Upstream Traces
+  - Exporters Failing to Send Telemetry Data
+  - Backend Receives Telemetry but Dashboards Remain Empty
+  - Sudden Cardinality Spikes
+  - Actuator Returning Errors Due to Exposure or Security Config
+  - Distinguishing Code Bugs, Config Errors, and Backend Failures
+- level1: Versions
+  level2:
+  - Reading Spring Boot and Spring Modulith Compatibility Matrices
+  - Managing BOMs and Module Versions
+  - Checking Changes to the Insight Starter Artifact
+  - Checking Changes to the modulith Actuator Endpoint
+  - Checking Changes to the JSON Module Graph
+  - Checking Changes to Metric Names and Tags
+  - Checking Changes to Observation Conventions
+  - Checking Changes to Micrometer or Tracer Bridges
+  - Running Telemetry Regression Tests Before Upgrading
+  - Updating Dashboards and Runbooks per Release
+- level1: Practical Design
+  level2:
+  - Selecting Essential Telemetry for a Modular Monolith
+  - Identifying Module APIs That Need Instrumentation
+  - Choosing Aggregate Metrics for Domain Events
+  - Choosing Which Spans to Retain in Traces
+  - Designing Low-Cardinality Module Tags
+  - Designing Graph Endpoints for Operations
+  - Designing Dashboards Aligned with Business Flows
+  - Designing Alerts by Module and Event
+  - Keeping Telemetry Actionable Without Collecting Noise
+  - Evaluating Trade-offs Between Granularity and Cost
+- level1: Capstone Projects
+  level2:
+  - Adding the Insight Starter to a Spring Modulith Application
+  - Exposing the modulith Endpoint and Reading the Module Graph
+  - Enabling Module Entry Spans
+  - Observing a Cross-Module Bean Invocation
+  - Observing an Asynchronous Domain Event
+  - Reading module.events.published via the Metrics Endpoint
+  - Customizing Tags with ModulithEventMetricsCustomizer
+  - Customizing Conventions with ModulithObservationConvention
+  - Shipping Traces to Zipkin or an OTLP Collector
+  - Correlating Logs, Metrics, and Traces with Correlation IDs
+  - Writing Automated Tests for Endpoints and Telemetry
+  - Building Production Dashboards and Runbooks
+  - Evaluating the Solution by Accuracy, Security, and Overhead

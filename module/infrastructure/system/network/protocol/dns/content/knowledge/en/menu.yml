@@ -1,0 +1,341 @@
+menu:
+- level1: DNS Overview
+  level2:
+  - What Is DNS and Why Networks Need Name Resolution
+  - Human-Readable Names, IP Addresses, and Location Independence
+  - Role of DNS When Loading a Website or Calling an API
+  - How DNS Relates to IP, TCP, UDP, HTTP, and TLS
+  - 'Core Concepts: Domains, Zones, Records, and Name Servers'
+  - Name Resolution, Data Publication, and Service Discovery
+  - Scope of DNS and Problems It Does Not Solve Alone
+- level1: Domain Names
+  level2:
+  - 'Hierarchical Structure: Root, TLDs, and Subdomains'
+  - Domain Labels, Dots, and Length Limits
+  - FQDNs, Relative Names, and the Trailing Dot
+  - Domain Name vs. Hostname vs. URL vs. Email Address
+  - Internationalized Domain Names (IDN), Unicode, and Punycode
+  - Case Insensitivity and Escaping Special Characters
+  - Special-Use Domains, Documentation Names, and Reserved Boundaries
+  - Domain Registration, Ownership Lifecycles, and Registrar Transfers
+- level1: DNS Architecture
+  level2:
+  - Distributed Database Model and Delegated Authority
+  - Stub Resolvers, Recursive Resolvers, and Authoritative Servers
+  - Root Servers, TLD Servers, and the Delegation Chain
+  - 'Recursive vs. Iterative Queries: Who Does What'
+  - Registrars, Registries, and Managed DNS Providers
+  - Public DNS, Private DNS, and Split Views
+  - Anycast Addressing and Serving DNS Globally
+- level1: Resolution Flow
+  level2:
+  - Resolution Flow from App Through OS to Recursive Resolver
+  - Cold-Cache vs. Warm-Cache Resolution
+  - Walking the Delegation Tree from Root to Authoritative
+  - Referrals and the Role of Glue Records
+  - Following CNAME Chains and Detecting Loops
+  - Authoritative Answers vs. Cached Non-Authoritative Answers
+  - Non-Existent Names, Missing Record Types, and Resolution Errors
+  - Parallel Record Lookups and Impact on Connection Latency
+- level1: DNS Records
+  level2:
+  - 'Resource Record Anatomy: Owner, Type, Class, TTL, and RDATA'
+  - 'RRsets: Grouping Records by Owner, Type, and Class'
+  - 'A and AAAA Records: Mapping Names to IPv4 and IPv6'
+  - 'CNAME Records: Aliases, Chaining, and Zone Apex Limits'
+  - 'DNAME Records: Redirecting an Entire Subtree'
+  - 'NS and SOA Records: Name Servers and Zone Authority'
+  - 'MX Records: Mail Exchangers and Preference Priorities'
+  - 'TXT Records: Arbitrary Text, Verification, and Size Limits'
+  - 'SRV Records: Services, Ports, Priorities, and Weights'
+  - 'PTR Records: Hostnames in Reverse DNS Space'
+  - 'CAA Records: Certificate Authority Authorization'
+  - 'SVCB and HTTPS Records: Service Bindings and Parameters'
+  - TLSA Records and DANE with DNSSEC
+  - 'Wildcard Records: Synthesis and Matching Rules'
+- level1: Zones and Delegation
+  level2:
+  - Domain vs. Zone vs. Zone Apex vs. Delegation Cuts
+  - 'Zone Files: $ORIGIN, $TTL Directives, and Relative Names'
+  - 'SOA Record: Serial Numbers and Zone Timers'
+  - SOA Serial Increments and Wraparound Rules
+  - Delegating Subdomains with Parent NS Records
+  - 'Parent vs. Child NS Records: Keeping Delegation Consistent'
+  - In-Bailiwick vs. Out-of-Bailiwick Glue and Cyclic Dependencies
+  - Primary, Secondary, and Hidden Primary Topologies
+  - Misconfigured and Lame Delegations
+  - Migrating Zones Between Providers While Preserving Delegation
+- level1: DNS Wire Format and Messages
+  level2:
+  - 'Message Sections: Header, Question, Answer, Authority, Additional'
+  - Transaction IDs, OPCODEs, and Query-Response Matching
+  - 'DNS Header Flags: QR, AA, TC, RD, RA, AD, and CD'
+  - QNAME, QTYPE, and QCLASS
+  - 'Response Codes: NOERROR, NXDOMAIN, SERVFAIL, REFUSED, and FORMERR'
+  - Wire Name Encoding and DNS Label Compression
+  - Distinguishing Answer, Authority, and Additional Sections
+  - EDNS(0), OPT Pseudo-Records, and UDP Payload Size
+  - 'EDNS Extensions: DNS Cookies, NSID, and ECS'
+  - Extended DNS Errors (EDE) and Diagnostic Interpretation
+  - Malformed Packets, Compression Pointer Loops, and Input Validation
+- level1: UDP and TCP Transport
+  level2:
+  - Why DNS Uses Both UDP and TCP
+  - Port 53 and Client-to-Server Communication Flows
+  - Response Size Limits, the TC Bit, and TCP Fallback
+  - EDNS(0), MTU, and IP Fragmentation Risks
+  - DNS Message Framing Over TCP
+  - TCP Connection Reuse and Pipelining Multiple Queries
+  - Packet Loss, Retries, Timeouts, and Server Failover
+  - Firewalls, NAT, and Broken Partial-Protocol Filtering
+  - Impact of DNSSEC and Large Responses on Transport Choice
+- level1: DNS Caching
+  level2:
+  - Caching Across Applications, Browsers, OS, and Resolvers
+  - Record TTLs and Decrementing Remaining Lifetimes
+  - Negative Caching for NXDOMAIN and NODATA
+  - Lowering and Raising TTLs Around Migrations
+  - Caching CNAMEs, NS Records, Glue, and Delegation Chains
+  - Prefetching and Serving Stale Records
+  - Query Coalescing to Prevent Thundering Herds
+  - Why DNS Changes Appear Differently Across Networks
+  - Flushing Caches at the Right Layer and Verification Limits
+  - Trade-offs Between Update Propagation, Latency, and Query Load
+- level1: Reverse DNS
+  level2:
+  - 'Forward vs. Reverse DNS: Purpose and Independence'
+  - The in-addr.arpa Namespace for IPv4
+  - The ip6.arpa Namespace and Reversed IPv6 Nibbles
+  - Creating PTR Records and Managing Reverse Zones
+  - Classless Reverse DNS Delegation (RFC 2317)
+  - 'Who Controls PTR Records: IP Owners, ISPs, and Cloud Providers'
+  - Forward-Confirmed Reverse DNS (FCrDNS) and Validation Limits
+  - Using Reverse DNS in Logs, Email Deliverability, and Diagnostics
+- level1: Recursive Resolvers
+  level2:
+  - Choosing Recursive Resolvers and Fallback Server Lists
+  - Root Hints and Bootstrapping Resolution from the Root
+  - Full Recursion vs. Forwarding vs. Conditional Forwarding
+  - Internal Domain Policies and Forwarding Boundaries
+  - Bailiwick Checking to Protect Resolver Caches
+  - Query Rate Limits, Chain Depth, and Resolver Resources
+  - DNSSEC Validation on Recursive Resolvers
+  - QNAME Minimization to Reduce Query Leakage
+  - Deploying and Validating a Recursive Resolver with Unbound
+  - Avoiding Forwarding Loops and Open Recursive Resolvers
+- level1: Authoritative Servers
+  level2:
+  - Separating Authoritative Servers from Recursive Resolvers
+  - Loading Zones, Checking Syntax, and Validating Before Serving
+  - Serving Zones with BIND and Verifying Authoritative Responses
+  - Placing Primary and Secondary Servers Across Failure Domains
+  - Hidden Primary Architecture and Public Secondary Servers
+  - Controlling Listen Addresses, ACLs, and Recursion Settings
+  - Updating Zones and Reloading Without Service Disruption
+  - Verifying Zone Consistency Across All NS Servers
+  - Self-Hosted DNS vs. Managed DNS Services
+- level1: Zone Transfers and Synchronization
+  level2:
+  - Full Zone Transfers with AXFR
+  - Incremental Zone Transfers with IXFR
+  - Change Notifications with NOTIFY
+  - SOA Refresh, Retry, Expire, and Secondary Health
+  - Authenticating Transfers with TSIG and Managing Shared Keys
+  - Restricting Hosts Permitted for Zone Transfers and NOTIFY
+  - Troubleshooting Stale Serials, Failed Transfers, and Expired Zones
+  - Backing Up Zone Data and Recovering Authoritative Servers
+- level1: Dynamic DNS
+  level2:
+  - Dynamic DNS UPDATE vs. Manual Zone File Editing
+  - Update Policies by Name, Record Type, and Source
+  - TSIG for Dynamic Updates and Credential Protection
+  - Integrating DHCP with Dynamic DNS Registration
+  - Resolving Conflicts Between Dynamic Updates and Static Edits
+  - Managing Stale Records and Automated Scavenging
+  - Update Journaling, Recovery, and Change Auditing
+- level1: DNSSEC Fundamentals
+  level2:
+  - How DNSSEC Ensures Authenticity and Data Integrity
+  - DNSSEC Limitations for Confidentiality, Privacy, and Availability
+  - DNSKEY, RRSIG, and Verifying RRset Signatures
+  - DS Records and the Chain of Trust from Parent to Child
+  - Trust Anchors and Starting Validation at the Root
+  - Authenticated Denial of Existence with NSEC and NSEC3
+  - 'Validation States: Secure, Insecure, Bogus, and Indeterminate'
+  - AD, CD Flags, the DO Bit, and Component Responsibilities
+  - System Clock Accuracy, Signature Validity Windows, and TTLs
+- level1: DNSSEC Operations
+  level2:
+  - Roles of the Zone Signing Key (ZSK) and Key Signing Key (KSK)
+  - Signing a Zone and Publishing DNSSEC Records
+  - Uploading DS Records to the Parent Zone and Verifying Trust
+  - Key Rollovers and Maintaining Overlap Windows
+  - Re-Signing Zones and Monitoring Signature Expiration
+  - Changing DNS Providers While DNSSEC Is Enabled
+  - Fixing Mismatched DS, Missing Keys, and Expired Signatures
+  - Diagnosing DNSSEC SERVFAIL Errors with Checking Disabled (CD)
+  - Recovering a Broken Chain of Trust After Failed Rollovers
+  - Automating Key Lifecycles and Securing Private Signing Keys
+- level1: Encrypted DNS
+  level2:
+  - Query Paths and Where DNS Traffic Can Be Observed
+  - 'DNS over TLS (DoT): Dedicated TLS Channels for DNS'
+  - 'DNS over HTTPS (DoH): Tunneling DNS Over HTTPS'
+  - 'DNS over QUIC (DoQ): DNS Transport Over QUIC'
+  - Comparing DoT, DoH, and DoQ by Connection, Latency, and Control
+  - Bootstrapping Encrypted Resolvers Without Chicken-and-Egg Loops
+  - Verifying Resolver Identity and Certificate Configuration
+  - Interaction Between Encrypted DNS, DNSSEC, and Resolver Trust
+  - Browser/OS Policies and Risk of Bypassing Internal DNS
+  - 'Privacy Limits: Resolver Logs and Unencrypted Authoritative Queries'
+- level1: Client-Side DNS
+  level2:
+  - Name Resolution Order Across /etc/hosts, NSS, and OS Resolvers
+  - 'Linux DNS Configuration: resolv.conf and systemd-resolved'
+  - Windows DNS Configuration and Inspecting Active Resolvers
+  - Search Domains, Short Names, and the ndots Threshold
+  - DHCP-Provided DNS and Multi-Interface Precedence
+  - VPNs, Split-Tunneling, and Per-Domain Resolution
+  - Unicast DNS vs. mDNS and Local Discovery Protocols
+  - 'Browser DNS: Internal Caches, Custom Resolvers, and Secure DNS'
+  - How Client Settings Cause Divergent Results for the Same Name
+- level1: Internal and Private DNS
+  level2:
+  - Designing Internal Namespaces Without Public Name Collisions
+  - 'Split-Horizon DNS: Different Answers by Network View'
+  - Private Zones, Access Scopes, and Network Boundaries
+  - Conditional Forwarding Across Offices, Data Centers, and Cloud
+  - Resolution Over VPNs and Interconnected Virtual Networks
+  - Internal Names, TLS Certificates, and Service Identity Consistency
+  - Preventing Internal DNS Query Leakage to Public Resolvers
+  - Refactoring Internal Naming Without Breaking Existing Clients
+- level1: DNS in Applications
+  level2:
+  - Name Resolution in libc and the Application Request Lifecycle
+  - Resolving A/AAAA and Address Selection in Dual-Stack Apps
+  - Happy Eyeballs and Coupling Resolution with Connection Setup
+  - JVM DNS Caching and Positive/Negative TTL Policies
+  - Name Resolution with InetAddress in Java
+  - Custom HTTP Client Resolvers vs. Default OS Resolution
+  - HTTP Connection Pools and Why Stale Connections Keep Old IPs
+  - DNS, HTTP Host Headers, SNI, and TLS Certificate Validation
+  - Designing Timeouts, Retries, and Fallbacks for DNS Failures
+  - Service Discovery with SRV Records and Limits of DNS Coupling
+- level1: Cloud and Container DNS
+  level2:
+  - Public and Private Zones in Managed Cloud DNS
+  - Attaching Private Zones to VPCs/VNets and Access Controls
+  - Inbound/Outbound DNS Endpoints for Hybrid Cloud
+  - Provider Alias/ANAME Records vs. Standard CNAME
+  - Managing DNS via Infrastructure as Code and Change Controls
+  - DNS Inside Containers Across Bridge and Host Network Modes
+  - DNS for Services, Pods, and Namespaces in Kubernetes
+  - CoreDNS, Upstream Forwarding, and Cluster Caching
+  - Headless Services, SRV Records, and Endpoint Discovery
+  - search Paths, ndots, and Query Amplification in Kubernetes
+  - Troubleshooting Pod, Service, and External DNS in Kubernetes
+  - Separating DNS Responsibilities from Proxies, LBs, and Service Mesh
+- level1: DNS and Email Authentication
+  level2:
+  - Mail Routing via MX Lookups and Address Resolution
+  - MX Priority Ordering and Backup Mail Exchangers
+  - 'SPF: Publishing Authorized Senders and DNS Lookup Limits'
+  - 'DKIM: Publishing Public Signing Keys in DNS'
+  - 'DMARC: Alignment Policies and Reporting Addresses'
+  - PTR Records, HELO Hostnames, and Forward-Confirmed Verification
+  - Null MX for Domains That Do Not Accept Email
+  - TXT Syntax Pitfalls, Duplicate Records, and TTLs in Mail Migrations
+  - Publishing Policy Records in DNS vs. Mail Server Enforcement
+- level1: DNS Traffic Routing
+  level2:
+  - Multiple Addresses in an RRset and Round-Robin Rotation
+  - DNS Load Balancing vs. Per-Connection Load Balancers
+  - Weighted, Geolocation, and Latency-Based Routing in Managed DNS
+  - Health Checks, Failover, and Cache-Induced Convergence Delay
+  - Resolver Placement and EDNS Client Subnet (ECS)
+  - CDNs, CNAME Chains, and Edge Endpoint Selection
+  - IP-Layer Anycast vs. DNS-Layer Traffic Policies
+  - Session Stickiness, Long-Lived Connections, and What DNS Cannot Guarantee
+  - Planning Traffic Shifts and Safe DNS Rollbacks
+- level1: DNS Security
+  level2:
+  - Attack Surface Across Clients, Resolvers, Servers, and Registrars
+  - Response Spoofing and DNS Cache Poisoning
+  - TXID Randomization, Source Port Randomization, and 0x20 Encoding
+  - Reflection, Amplification Attacks, and Open Resolver Risks
+  - Response Rate Limiting (RRL) and Abuse Mitigation
+  - 'DNS Tunneling: Indicators and Detection Strategies'
+  - DNS Rebinding and Protecting Internal Services
+  - Domain Hijacking, Delegation Tampering, and Registrar Account Security
+  - Dangling Records, Stale CNAMEs, and Subdomain Takeover
+  - Response Policy Zones (RPZ) and Protective DNS Filtering
+  - Securing Dynamic Updates, Zone Transfers, and TSIG Keys
+  - Governing Query Logs by Purpose, Access Control, and Retention
+- level1: Performance and Availability
+  level2:
+  - Measuring Latency Across Cache Hits, Recursion, and Network RTT
+  - Cache Hit Ratios, QPS, and Server Capacity
+  - Latency Cost of Long CNAME Chains and Deep Delegations
+  - Large Responses, Fragmentation, and TCP Fallback Overhead
+  - Concurrency Limits, Query Storms, and Cold-Cache Recovery
+  - Distributing Name Servers Across Networks, Regions, and Fault Domains
+  - Multi-Provider DNS and Keeping Zone Data Synchronized
+  - Choosing TTLs for Change Agility vs. Resilience
+  - Load Testing DNS Infrastructure in Controlled Environments
+  - Defining DNS Latency SLOs, Availability Targets, and Error Budgets
+- level1: Tools and Observability
+  level2:
+  - 'dig: Choosing Servers, Record Types, and Reading Response Sections'
+  - 'dig +trace: Following Delegations and Knowing Its Limits'
+  - dig with TCP, EDNS, DNSSEC, and Query Flags
+  - nslookup, host, and Resolve-DnsName Across Operating Systems
+  - Inspecting Local Resolver State with resolvectl
+  - delv and DNSSEC Trust-Chain Analysis Tools
+  - Matching Queries and Responses with tcpdump and Wireshark
+  - Query Logs, Error Logs, and High-Speed dnstap Telemetry
+  - Monitoring Latency, NXDOMAIN/SERVFAIL Rates, and Timeouts
+  - Active Probing Across Networks and Comparing NS Responses
+  - Redacting Sensitive Query Data in Packet Captures and Shared Logs
+- level1: Troubleshooting DNS
+  level2:
+  - Isolating Failures from Application to Authoritative Server
+  - Distinguishing NXDOMAIN, NODATA, SERVFAIL, REFUSED, and Timeouts
+  - Same Name Returning Different Results Across Hosts or Resolvers
+  - Public Names Resolve While Internal Names Fail
+  - Authoritative Server Updated While Resolvers Return Stale Data
+  - Broken NS, Missing Glue, Lame Delegations, and Delegation Loops
+  - CNAME Loops, Broken Alias Targets, and Unexpected Wildcard Matches
+  - UDP Succeeds While TCP Fails (or Vice Versa)
+  - Blocked EDNS, Dropped Large Responses, and Fragmentation Errors
+  - DNSSEC Failures from DS, Key, Signature, or Clock Skew
+  - IPv4 Works While IPv6 Fails After Resolution
+  - Java App Keeps Old IP Even After dig Shows Updated Record
+  - Slow Container/Kubernetes DNS from search, ndots, and Forwarding
+  - Capturing Evidence, Confirming Root Cause, and Verifying Fixes
+- level1: Hands-On DNS Labs
+  level2:
+  - Building a Lab with Authoritative Server, Resolver, and Client
+  - Creating a Zone and Publishing A, AAAA, CNAME, MX, and TXT Records
+  - Delegating a Subdomain with Glue and Tracing Resolution
+  - Configuring a Reverse Zone and Verifying A, AAAA, and PTR Records
+  - Observing TTL Decay, Negative Caching, and Record Propagation
+  - Packet Capturing Iterative Queries, the TC Flag, and TCP Fallback
+  - Configuring Secondary Servers, TSIG, NOTIFY, and Zone Sync
+  - Signing a DNSSEC Zone, Setting Trust Anchors, and Testing Bogus States
+  - Configuring Encrypted DNS and Verifying Server Identity
+  - Simulating Split-Horizon DNS and Conditional Forwarding
+  - Experimenting with JVM DNS Caching and Connection Pools on IP Changes
+  - Profiling Kubernetes DNS and Reducing Short-Name Query Overhead
+  - Simulating DNS Server Outages, Packet Loss, and Failover
+  - Documenting Lab Findings with Reproducible Queries and Captures
+- level1: DNS Design and Operations
+  level2:
+  - Translating Application Needs into Namespace and Resolution Specs
+  - Choosing Public, Private, or Hybrid DNS by System Boundaries
+  - Inventorying Zones, Record Owners, and Change Permissions
+  - Version-Controlling Zone Configs with CI Validation and Reviews
+  - Planning Domain, Registrar, NS, and DNSSEC Migrations
+  - Planning TTL Lowering, Change Sequence, Verification, and Rollback
+  - Writing DNS Incident Runbooks and Defining Ownership
+  - Periodically Auditing Stale Records, Delegations, and Domain Expiry
+  - Reviewing DNS Architecture Against Failure Modes and Test Evidence

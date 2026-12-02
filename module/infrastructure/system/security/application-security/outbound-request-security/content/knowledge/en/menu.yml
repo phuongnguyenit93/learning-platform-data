@@ -1,0 +1,513 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Outbound Request Security
+  - Why Outbound Requests Need Protection
+  - Inbound vs Outbound Differences
+  - Outbound Requests in Applications
+  - Outcomes of Secure Design
+  - Requests and Trust Boundaries
+  - Limits of Application-Layer Checks
+  - Outbound Security Learning Path
+- level1: Protection Goals
+  level2:
+  - Preventing Internal Resource Access
+  - Preventing Data Exfiltration
+  - Limiting Unintended Connections
+  - Protecting Outbound Credentials
+  - Limiting Resource Consumption
+  - Ensuring Server Authentication
+  - Controlling External Dependencies
+  - Ensuring Traceability
+- level1: Scope and Context
+  level2:
+  - Applications Making HTTP Calls
+  - Applications Making HTTPS Calls
+  - Applications Performing DNS Lookups
+  - Applications Downloading Files
+  - Applications Calling Webhooks
+  - Applications Integrating with SaaS
+  - Workers and Background Jobs
+  - Service-to-Service Requests
+- level1: Threat Model
+  level2:
+  - SSRF Scenarios
+  - DNS Rebinding Scenarios
+  - Exposed Internal Endpoints
+  - Cloud Metadata Access
+  - Credential Exfiltration
+  - Malicious Redirects
+  - Response Abuse
+  - Denial of Service
+- level1: Attack Surface
+  level2:
+  - User-Supplied URLs
+  - User-Controlled Headers
+  - Redirects from External Servers
+  - Webhook Destinations
+  - Import from URL
+  - Image and File URLs
+  - Proxy Configuration
+  - Target Name Resolution
+- level1: SSRF
+  level2:
+  - What Is SSRF
+  - Basic SSRF
+  - Blind SSRF
+  - Second-Order SSRF
+  - SSRF via Redirects
+  - SSRF via Parser Differentials
+  - SSRF via Webhooks
+  - SSRF in Cloud Environments
+- level1: Network Paths
+  level2:
+  - Outbound Network Path
+  - Client and Proxy
+  - Proxy and Internet
+  - Egress via Service Mesh
+  - Egress Firewalls
+  - NAT Gateways
+  - Private Endpoints
+  - Paths to Internal Networks
+- level1: URLs
+  level2:
+  - URL Structure
+  - Scheme
+  - Authority
+  - Host
+  - Port
+  - Path
+  - Query
+  - Fragment
+- level1: URL Parsing
+  level2:
+  - URL Parsers
+  - Canonical URLs
+  - URL Normalization
+  - Single vs Multiple Decoding
+  - Userinfo in URLs
+  - Empty Host
+  - Relative URLs
+  - Parser Differences Across Libraries
+- level1: Schemes and Ports
+  level2:
+  - Allowed Schemes
+  - HTTP and HTTPS
+  - File Scheme
+  - FTP Scheme
+  - Data Scheme
+  - Custom Schemes
+  - Allowed Ports
+  - Blocking Dangerous Ports
+- level1: Hostnames and IP Addresses
+  level2:
+  - Hostname Validation
+  - IP Literals
+  - IPv4 and IPv6
+  - Loopback Addresses
+  - Private Addresses
+  - Link-Local Addresses
+  - Multicast Addresses
+  - Special-Use Addresses
+- level1: DNS
+  level2:
+  - DNS Resolution Mechanics
+  - Forward Lookup
+  - Reverse Lookup
+  - DNS Caching
+  - DNS Rebinding Attacks
+  - Multiple Resolved Addresses
+  - Resolver Trust
+  - DNS Timeouts
+- level1: Internal Addresses
+  level2:
+  - Localhost
+  - Private Networks
+  - Link-Local Networks
+  - Unix Sockets
+  - Container Networks
+  - Service Discovery
+  - Management Endpoints
+  - Internal Admin Interfaces
+- level1: Cloud Metadata
+  level2:
+  - Metadata Services
+  - Instance Identity
+  - Cloud Credential Endpoints
+  - Metadata Hop Limit
+  - Container Metadata
+  - Workload Identity Endpoints
+  - Blocking Metadata Routes
+  - Testing Metadata Exposure
+- level1: Egress Control
+  level2:
+  - Egress Security
+  - Default-Deny Egress
+  - Network Policies
+  - Firewall Rules
+  - Security Groups
+  - Egress Destination Policies
+  - Port Policies
+  - Evaluating Effective Egress
+- level1: Allowlists
+  level2:
+  - What Is an Allowlist
+  - Hostname-Based Allowlists
+  - IP-Based Allowlists
+  - URL-Based Allowlists
+  - Service-Based Allowlists
+  - Tenant-Based Allowlists
+  - Managing Allowlist Changes
+  - Risks of Overly Broad Allowlists
+- level1: Denylists
+  level2:
+  - What Is a Denylist
+  - Denying Private IP Ranges
+  - Denying Loopback Addresses
+  - Denying Metadata Addresses
+  - Denying Dangerous Schemes
+  - Denying Dangerous Ports
+  - Limitations of Denylists
+  - Combining Denylists with Allowlists
+- level1: Proxies and Gateways
+  level2:
+  - Outbound Proxies
+  - Proxy Authentication
+  - Forward Proxies
+  - Reverse Proxies
+  - Egress Gateways
+  - Proxy Headers
+  - Proxy Bypass
+  - Auditing Proxy Requests
+- level1: HTTP Clients
+  level2:
+  - HTTP Client Security
+  - Connection Pools
+  - Host Header
+  - Request Target
+  - Client Configuration
+  - Library Defaults
+  - Client Versions
+  - Avoiding Uncontrolled HTTP Clients
+- level1: Connections
+  level2:
+  - TCP Connections
+  - Connection Timeouts
+  - Connect Open Timeout
+  - Response Read Timeout
+  - Request Write Timeout
+  - Idle Connections
+  - Connection Reuse
+  - Connection Limits
+- level1: TLS
+  level2:
+  - TLS for Outbound Requests
+  - Certificate Validation
+  - Hostname Verification
+  - Trust Stores
+  - Protocol Versions
+  - Cipher Suites
+  - TLS Handshake
+  - Never Disable TLS Validation
+- level1: Certificates
+  level2:
+  - Server Certificates
+  - Certificate Chains
+  - Certificate Expiry
+  - Certificate Pinning
+  - Private CAs
+  - mTLS Certificates
+  - Certificate Rotation
+  - Certificate Errors
+- level1: Authentication
+  level2:
+  - Outbound Authentication
+  - Basic Authentication
+  - Bearer Tokens
+  - API Keys
+  - mTLS Authentication
+  - HMAC Request Signing
+  - Credential Scope
+  - Credential Revocation
+- level1: API Keys and Secrets
+  level2:
+  - API Keys in Headers
+  - Secrets in Configuration
+  - Injecting Secrets into Requests
+  - Key Rotation
+  - Key Leakage via URLs
+  - Key Leakage via Logs
+  - Key Scope
+  - Environment-Scoped Keys
+- level1: OAuth and Tokens
+  level2:
+  - OAuth Outbound Clients
+  - Client Credentials Flow
+  - Access Tokens
+  - Token Audience
+  - Token Scope
+  - Token Expiry
+  - Token Refresh
+  - Preventing Tokens from Being Sent to the Wrong Host
+- level1: Request Headers
+  level2:
+  - Header Allowlists
+  - Forwarded Headers
+  - Authorization Header
+  - Cookie Header
+  - User-Agent
+  - Correlation IDs
+  - Header Injection
+  - Header Size Limits
+- level1: Request Methods and Bodies
+  level2:
+  - GET and POST
+  - PUT and PATCH
+  - DELETE
+  - Request Bodies
+  - Content-Type
+  - Content-Length
+  - Body Size Limits
+  - Method Allowlists
+- level1: Redirects
+  level2:
+  - HTTP Redirects
+  - Redirect Policies
+  - Redirect Count Limits
+  - Cross-Host Redirects
+  - Scheme Downgrades
+  - Credential Forwarding on Redirect
+  - Redirect Loops
+  - Validating Targets After Redirects
+- level1: Responses
+  level2:
+  - Response Status Codes
+  - Response Headers
+  - Response Bodies
+  - Content-Type Validation
+  - Response Size Limits
+  - Response Timeouts
+  - Unexpected Responses
+  - Never Trust Remote Responses
+- level1: Content Parsing
+  level2:
+  - JSON Parsing
+  - XML Parsing
+  - HTML Parsing
+  - CSV Parsing
+  - Content Sniffing
+  - Parser Configuration
+  - Malformed Responses
+  - Parser Resource Limits
+- level1: XML and External Entities
+  level2:
+  - XML External Entities (XXE)
+  - External DTDs
+  - External Schemas
+  - Entity Expansion
+  - XML Parser Hardening
+  - Unintended XML Fetches
+  - XML Content Validation
+  - Testing Malicious XML Payloads
+- level1: JSON and Object Mapping
+  level2:
+  - JSON Schema Validation
+  - Unknown Fields
+  - Polymorphic Mapping
+  - Deserialization Risks
+  - Number and Size Limits
+  - Nesting Depth Limits
+  - Nulls and Default Values
+  - Response Contracts
+- level1: Files and Media
+  level2:
+  - File Downloads
+  - Content-Disposition
+  - Filenames from Responses
+  - Media Types
+  - Archive Responses
+  - Image Fetching
+  - Malware and Virus Scanning
+  - File Size Limits
+- level1: Timeouts
+  level2:
+  - What Is a Timeout
+  - Connect Timeout
+  - Read Timeout
+  - Write Timeout
+  - Total Request Timeout
+  - Deadline Propagation
+  - Per-Endpoint Timeouts
+  - Timeouts and Resource Protection
+- level1: Retries
+  level2:
+  - Retry Policies
+  - Retryable Status Codes
+  - Retryable Exceptions
+  - Exponential Backoff
+  - Jitter
+  - Retry Count Limits
+  - Idempotency
+  - Retry Storms
+- level1: Circuit Breakers
+  level2:
+  - Circuit Breaker States
+  - Closed State
+  - Open State
+  - Half-Open State
+  - Failure Thresholds
+  - Slow Call Thresholds
+  - Fallbacks
+  - Circuit Breaker Auditing
+- level1: Rate Limiting and Concurrency
+  level2:
+  - Outbound Rate Limits
+  - Connection Concurrency
+  - Per-Host Quotas
+  - Per-Tenant Quotas
+  - Queuing Outbound Requests
+  - Bulkhead Isolation
+  - Resource Exhaustion
+  - Backpressure
+- level1: Data Exfiltration
+  level2:
+  - Outbound Data Flows
+  - Payloads Containing Sensitive Data
+  - Data in Query Parameters
+  - Data in Request Headers
+  - Response Callbacks
+  - Destination Tampering
+  - Data Loss Prevention
+  - Auditing Data Egress
+- level1: Secret Leakage
+  level2:
+  - Secrets in URLs
+  - Secrets in Header Logs
+  - Secrets in Exceptions
+  - Secrets in Traces
+  - Secrets in Redirects
+  - Secrets in Responses
+  - Outbound Secret Redaction
+  - Rotating Secrets After Exposure
+- level1: Destination Validation
+  level2:
+  - Destination Validation Basics
+  - Resolve Before Connect
+  - Validate After Each Redirect
+  - Validate Every Resolved Address
+  - Re-Resolution During Request Lifecycle
+  - Host Identity Verification
+  - Destination Validation Policies
+  - Fail-Closed Enforcement
+- level1: Observability
+  level2:
+  - Outbound Request Logs
+  - Outbound Metrics
+  - Outbound Traces
+  - Destination Labels
+  - Latency Metrics
+  - Error Metrics
+  - Blocked Request Metrics
+  - Avoiding Sensitive Data in Telemetry
+- level1: Auditing
+  level2:
+  - Auditing Blocked Requests
+  - Auditing Policy Decisions
+  - Auditing Configuration Changes
+  - Auditing Credential Usage
+  - Auditing Redirects
+  - Auditing Admin Overrides
+  - Audit Log Retention
+  - Audit Evidence
+- level1: Security Testing
+  level2:
+  - Testing SSRF
+  - Testing URL Parsers
+  - Testing DNS Rebinding
+  - Testing Private Address Blocking
+  - Testing Redirect Controls
+  - Testing TLS Validation
+  - Testing Credential Forwarding
+  - Testing Response Limits
+- level1: Resilience and Load Testing
+  level2:
+  - Testing Timeouts
+  - Testing Retry Storms
+  - Testing Slow Responses
+  - Testing Large Responses
+  - Testing Connection Exhaustion
+  - Testing Rate Limits
+  - Testing Circuit Breakers
+  - Testing Dependency Outages
+- level1: Secure Deployment
+  level2:
+  - Secure Client Configuration
+  - Environment-Specific Policies
+  - Immutable Configuration
+  - Injecting Secrets at Deployment
+  - Deploying Network Policies
+  - Change Approval
+  - Safe Defaults
+  - Configuration Rollback
+- level1: Operations
+  level2:
+  - Outbound Failure Runbooks
+  - Managing Allowlists
+  - Managing Certificates
+  - Managing Tokens
+  - Managing Proxies
+  - Reviewing Egress Rules
+  - Reviewing External Dependencies
+  - Periodic Security Reviews
+- level1: Incident Response
+  level2:
+  - Detecting SSRF
+  - Blocking Malicious Destinations
+  - Revoking Compromised Credentials
+  - Analyzing Outbound Logs
+  - Assessing Exfiltrated Data
+  - Network Containment
+  - Restoring Policies
+  - Post-Incident Lessons Learned
+- level1: Compliance
+  level2:
+  - Outbound Security Controls
+  - Data Transfer Requirements
+  - Third-Party Integration Requirements
+  - Evidence Policies
+  - Egress Audits
+  - Log Retention
+  - Exception Management
+  - Regulatory Notifications
+- level1: Architecture
+  level2:
+  - Centralized Egress Service
+  - Per-Service Outbound Policies
+  - Service Mesh Egress Gateways
+  - Dedicated Integration Workers
+  - Isolated Fetchers
+  - Policy Decision Points
+  - Policy Enforcement Points
+  - Architectural Trade-offs
+- level1: Case Studies
+  level2:
+  - SSRF via Image URLs
+  - Webhooks Reaching Internal Networks
+  - Token Leakage via Redirects
+  - Cloud Metadata Exposure
+  - DNS Rebinding Incident
+  - Oversized File Downloads
+  - Cascading Overload from Retries
+  - Credential Leakage via Logs
+- level1: Capstone Labs
+  level2:
+  - Mapping the Outbound Request Flow
+  - Defining Destination Policies
+  - Blocking Private Addresses
+  - Implementing DNS Validation
+  - Configuring TLS and Authentication
+  - Controlling Redirects
+  - Enforcing Timeouts and Response Limits
+  - Configuring Retries and Circuit Breakers
+  - Testing Against SSRF
+  - Finalizing the Outbound Security Profile

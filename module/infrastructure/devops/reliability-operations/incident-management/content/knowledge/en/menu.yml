@@ -1,0 +1,425 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Incident Management and Its Role in Reliable Service Operations
+  - Distinguishing Events, Alerts, Incidents, Problems, and Change Requests
+  - Incident Management vs. Routine Bug Fixing and User Support
+  - Goals of Service Restoration and User Protection During Incidents
+  - Relationships Between DevOps, SRE, ITSM, and Incident Management
+  - Role of SLIs, SLOs, and Error Budgets in Impact Assessment
+  - Incident Response vs. Business Continuity vs. Disaster Recovery
+  - Systems Thinking and Limitations of Blaming Individuals
+  - Balancing Response Speed, Risk Level, and Evidence Quality
+  - Terminology, Roles, and Learning Path for Incident Responders
+- level1: Incident Lifecycle
+  level2:
+  - Stages from Detection to Recovery Verification and Closure
+  - Distinguishing Impact Start Time, Detection Time, and Declaration Time
+  - Designing Incident States and Transition Criteria
+  - Investigating vs. Identified vs. Mitigating vs. Monitoring
+  - Criteria for Reopening an Incident After Confirmed Recovery
+  - Correlating Multiple Alerts into a Single Incident
+  - Managing Related, Duplicate, and Secondary Incidents
+  - Live Incident Logs vs. Post-Incident Reports
+  - Defining Deliverables and Responsibilities at Each Stage
+- level1: Response Readiness
+  level2:
+  - Building a Service Catalog and Assigning Operational Owners
+  - Identifying Critical Services, User Journeys, and Dependencies
+  - Preparing Searchable Architecture Diagrams and Dependency Maps
+  - Establishing Response Policies and Incident Declaration Criteria
+  - Preparing Contacts, On-Call Schedules, and Escalation Paths
+  - Setting Up Coordination Channels, Bridge Calls, and Incident Logs
+  - Preparing Access, Break-Glass Accounts, and Security Controls
+  - Verifying Tool Accessibility When Primary Systems Are Down
+  - Preparing Runbooks, Message Templates, and Checklists
+  - Validating Rollback, Traffic Shifting, and Data Recovery Capabilities
+  - Defining Decision Authority and Risk Acceptance
+- level1: Severity and Prioritization
+  level2:
+  - Impact Severity vs. Remediation Priority
+  - Defining Severity Tiers by Scope and User Consequence
+  - Evaluating Availability, Latency, and Correctness Impact
+  - Assessing Data Loss, Data Corruption, and Exposure Risk
+  - Evaluating Affected Users, Customers, Regions, and Services
+  - Handling Incidents with Low Volume but High Business Severity
+  - Declaring Emergencies When Data Is Still Incomplete
+  - Adjusting Severity as New Evidence Emerges
+  - Avoiding Premature Downgrades Because of Temporary Mitigations
+  - Mapping Severity Levels to Staffing, Communications, and Escalation
+- level1: Incident Command
+  level2:
+  - Incident Commander Role and Coordination Authority
+  - Tech Lead Role and Hands-On Change Executors
+  - Communications Lead Role and Stakeholder Updates
+  - Scribe Role, Timekeeping, and Action Tracking
+  - Responsibilities of Service Owners, Support, and Business Reps
+  - Coordination Authority vs. Technical Decision Authority
+  - Designing Single-Command Coordination Across Multiple Investigation Tracks
+  - Combining Roles in Small Teams Without Losing Clear Ownership
+  - Handing Over Incident Command During Prolonged Incidents
+  - Resolving Technical Disagreements and Approving Risky Decisions
+  - Designating Backups When Assigned Responders Are Unavailable
+- level1: On-Call Operations
+  level2:
+  - Designing Primary, Backup, and Coverage On-Call Schedules
+  - Minimum Readiness Requirements Before Joining an On-Call Rotation
+  - Routing Alerts to the Right Team and Active On-Call Responder
+  - Alert Acknowledgment and Unacknowledged Escalation
+  - Escalating by Time, Impact Severity, and Domain Expertise
+  - Functional Escalation vs. Management Escalation
+  - Shift Handovers Covering System State, Risks, and Open Tasks
+  - Managing Schedule Overrides and Contact Updates
+  - Testing Emergency Paging Paths and Backup Channels
+  - Reducing Alert Fatigue and Protecting On-Call Rest
+  - Coordinating Shift Relief During Extended or Off-Hours Incidents
+  - Evaluating Rotation Sustainability Against Real Workload
+- level1: Incident Detection
+  level2:
+  - Detecting from User-Facing Signals Instead of Only Resource Metrics
+  - Combining Metrics, Logs, Traces, and Synthetic Probes
+  - Detection via Customer Support, Partners, and User Reports
+  - Identifying Partial Outages and Silent Degradation
+  - Linking Alerts to SLOs and Error Budget Burn Rate
+  - Detecting Data Correctness and Freshness Issues
+  - Correlating Multi-Source Signals to Reduce False Positives
+  - Recognizing When Monitoring Infrastructure Itself Is Impaired
+  - Distinguishing Missing Telemetry from Healthy Services
+  - Grouping, Deduplicating, and Reducing Noise in Alert Storms
+  - Recording Detection Timestamp and Initial Signal Source
+- level1: Triage and Assessment
+  level2:
+  - Acknowledging Alerts and Identifying Suspected Services
+  - Confirming Whether Reported Symptoms Are Real
+  - Rapidly Assessing User and Business Impact
+  - Determining Start Time and Blast Radius
+  - Checking Recent Changes and Ongoing Incidents
+  - Distinguishing Local Causes from Shared Dependencies
+  - Gathering Minimum Context Before Escalating
+  - Prioritizing Data-Protection Actions When Integrity Is Suspected
+  - Deciding to Self-Handle, Escalate, or Declare an Incident
+  - Recording Confirmed Facts, Hypotheses, and Unknowns
+  - Avoiding Delayed Activation While Chasing Root Cause Upfront
+- level1: Response Coordination
+  level2:
+  - Declaring an Incident and Creating a Unified Identifier
+  - Activating Coordination Channels and Confirming Active Roles
+  - Establishing a Current Situation Summary and Immediate Goals
+  - Splitting Investigation, Mitigation, and Communication Streams
+  - Assigning Tasks with Owners, Goals, and Check-In Points
+  - Managing the Action Queue and Preventing Conflicting Edits
+  - Setting Update Cadence by Severity and Actual Pace of Change
+  - Synthesizing Progress Without Trapping Everyone in Long Calls
+  - Reassessing Impact and Staffing as Conditions Evolve
+  - Deciding When to Pause Investigation and Execute Mitigation
+  - Managing New Incidents Emerging During an Active Incident
+  - Escalating When Stalled or Beyond Current Authority
+  - Handing Over State, Decisions, and Risks Across Responder Shifts
+  - Maintaining Shared Situational Awareness Across Teams and Time Zones
+- level1: Information and Evidence
+  level2:
+  - Establishing an Incident Document as the Single Source of Truth
+  - Recording Timelines with Consistent Time Zones and Timestamps
+  - Distinguishing Observed Facts from Causal Speculation
+  - Recording Decisions, Rationale, and Accountable Owners
+  - Saving Queries, Charts, Logs, and Traces Linked to Symptoms
+  - Linking Commits, Deployments, Configs, and Infrastructure Changes
+  - Preserving Evidence Before Restarting, Rolling Back, or Replacing Nodes
+  - Accounting for Clock Skew and Timestamp Reliability Limits
+  - Redacting Personal Data, Credentials, and Sensitive Content
+  - Controlling Access and Retention for Incident Records
+  - Documenting Unknowns and Follow-Up Data Needed After Recovery
+- level1: System Diagnostics
+  level2:
+  - Starting from User Journeys and Tracing Dependency Chains
+  - Forming Testable Hypotheses Instead of Guessing Fixes
+  - Prioritizing Checks by Impact, Time Cost, and Safety
+  - Comparing System State Before and After Incident Start
+  - Comparing Affected Cohorts Against Healthy Cohorts
+  - Distinguishing Symptoms, Triggers, and Contributing Factors
+  - Tracing Requests Across Services Using Correlation IDs
+  - Identifying Retries, Timeouts, and Cascading Failures
+  - Checking Resource Limits, Queues, and Bottlenecks
+  - Recognizing Telemetry Limits, Sampling, and Missing Data
+  - Changing One Variable at a Time and Recording Outcomes
+  - Avoiding Confirmation Bias, Recency Anchoring, and Premature Conclusions
+- level1: Impact Mitigation
+  level2:
+  - Temporary Mitigation vs. Long-Term Remediation
+  - Selecting Actions by Blast Radius and Reversibility
+  - Disabling Features via Feature Flags
+  - Isolating Failing Components and Containing Blast Radius
+  - Shifting Traffic Away from Faulty Deployments, Zones, or Clusters
+  - Applying Graceful Degradation to Preserve Core Business Flows
+  - Using Rate Limiting, Load Shedding, and Backpressure Safely
+  - Pausing Background Jobs or Non-Essential Load Sources
+  - Adjusting Timeouts, Retries, and Circuit Breakers Based on Evidence
+  - Evaluating Resource Scaling vs. Risk of Amplifying Bottlenecks
+  - Defining Success Criteria, Stop Conditions, and Rollback Plans
+  - Monitoring Unintended Side Effects After Each Mitigation Step
+- level1: Change-Related Response
+  level2:
+  - Correlating Incidents with Code, Config, and Infrastructure Changes
+  - Freezing Rollouts and Non-Essential Changes
+  - Evaluating Rollback vs. Roll-Forward on Live Versions
+  - Checking Data and Schema Compatibility Before Rolling Back
+  - Reverting Configurations and Verifying Scope of Application
+  - Draining Canary Releases or Narrowing Test Cohorts
+  - Executing Emergency Changes with Approvals and Audit Evidence
+  - Avoiding Stacking Unverified Fixes Before Evaluating Prior Changes
+  - Resuming Normal Deployment Pipelines After Stabilization
+  - Adding Change Controls Driven by Incident Lessons
+- level1: Performance Incidents
+  level2:
+  - Distinguishing Latency Spikes, Throughput Drops, and Error Rate Increases
+  - Analyzing Latency by Percentiles and User Cohorts
+  - Responding to Traffic Spikes and Load Exceeding Forecasts
+  - Identifying CPU, Memory, Connection, and Thread Exhaustion
+  - Analyzing Growing Queues, Backlogs, and Processing Delays
+  - Identifying Retry Storms and Load Amplification Effects
+  - Diagnosing Cache Misses, Cache Stampedes, and Hotspots
+  - Choosing Load Shedding, Scaling, or Feature Shedding by Bottleneck
+  - Verifying Recovery from User Experience Rather Than Resource Metrics Alone
+- level1: Dependency Incidents
+  level2:
+  - Identifying External, Internal, and Shared Dependencies
+  - Distinguishing Vendor Outages from Application Integration Bugs
+  - Checking DNS, TLS, Connectivity, and Timeouts on Call Paths
+  - Assessing Impact When a Dependency Slows Down Instead of Failing Hard
+  - Designing and Activating Bounded Fallbacks
+  - Controlling Retries to Avoid Worsening Dependency Outages
+  - Engaging Vendors with Evidence and Support Ticket IDs
+  - Monitoring Vendor Status Pages While Verifying Real Impact
+  - Restoring Connections and Preventing Thundering Herds on Recovery
+  - Clarifying Ownership When Multiple Vendors Are Involved
+- level1: Data Incidents
+  level2:
+  - Unavailability vs. Data Loss vs. Data Corruption vs. Stale Data
+  - Assessing Corrupt Write Scope and Protecting Untouched Data
+  - Pausing Write Paths or Processing Jobs with Proper Authority
+  - Investigating Slow Queries, Locks, Deadlocks, and Pool Exhaustion
+  - Evaluating Replication Lag and Replica Divergence
+  - Responding to Migration Failures and Incompatible Schema Changes
+  - Handling Connection Loss, Full Disks, and Storage Failures
+  - Choosing Failover with Awareness of Consistency and Split-Brain Risks
+  - Coordinating Backup Restores Against RPO and RTO Targets
+  - Reconciling Data and Verifying Integrity After Recovery
+  - Controlling Replays, Deduplication, and Business Impact During Backfills
+  - Distinguishing Service Restoration from Complete Data Recovery
+- level1: Application Incidents
+  level2:
+  - Handling Process Crashes and CrashLoop Restart Cycles
+  - Diagnosing Memory Leaks, OOM Kills, and Long GC Pauses
+  - Identifying Thread Pool Exhaustion, Deadlocks, and Hung Tasks
+  - Responding to Misconfigurations, Missing Env Vars, and Secret Changes
+  - Troubleshooting Startup Failures, Readiness Probes, and Unready Dependencies
+  - Analyzing Bugs Affecting Only One Version or Account Cohort
+  - Handling Cache Failures and Inconsistent Application State
+  - Checking Expired Certificates, Tokens, and Credentials
+  - Evaluating Restarts as Temporary Relief vs. Evidence Loss
+  - Verifying Business Behavior After Processes Resume
+- level1: Platform Incidents
+  level2:
+  - Responding to Unhealthy Nodes, VMs, or Infrastructure Zones
+  - Separating App Bugs from Network, Storage, and Orchestration Failures
+  - Inspecting Pods, Rollouts, Schedulers, and Services in Kubernetes
+  - Identifying Quotas, API Rate Limits, and Cluster Resource Exhaustion
+  - Handling DNS, Load Balancer, and Routing Misconfigurations
+  - Control Plane Failures vs. Data Plane Failures
+  - Diagnosing Certificate and Time-Synchronization Outages
+  - Coordinating Regional Failover with Infrastructure and Data Teams
+  - Operating When CI/CD or Management Planes Are Also Impaired
+  - Keeping Incident Management Distinct from Deep Infrastructure Design
+- level1: Security Incidents
+  level2:
+  - Recognizing Security Incident Signals During Operations
+  - Activating Coordination Between Operations and Security Response Teams
+  - Service Restoration Goals vs. Containment and Evidence Preservation
+  - Restricting Access and Blast Radius Under Approved Procedures
+  - Managing Credential Rotation and Associated Disruption Risks
+  - Protecting Evidence, Logs, and Incident Record Access
+  - Coordinating External/Internal Messaging with Authorized Owners
+  - Restricting Sensitive Details in General Response Channels
+  - Defining Handoff, Recovery, and Post-Security-Incident Monitoring Criteria
+- level1: Internal Communications
+  level2:
+  - Identifying Who Needs to Know, Decide, and Act
+  - Standardizing Incident Opening Notices with Impact and Next Update Time
+  - Summarizing Current Status Using Verified Facts
+  - Communicating Unknowns Without Creating False Certainty
+  - Technical Coordination Updates vs. Executive Stakeholder Briefings
+  - Updating Severity, Affected Scope, and Active Mitigations
+  - Fielding Leadership Inquiries Without Disrupting Responders
+  - Recording Business Decisions and Risk Acceptances
+  - Synchronizing Information Across Chat, Bridge Calls, and Incident Docs
+- level1: External Communications
+  level2:
+  - Identifying Affected Users and Partners Who Need Notification
+  - Establishing Ownership for Drafting, Verifying, and Approving Notices
+  - Writing Updates Focused on User-Visible Impact
+  - Publishing Updates on Status Pages and Designated Support Channels
+  - Maintaining Committed Update Cadence Even Without New Conclusions
+  - Estimated Recovery Time vs. Evidence-Backed Commitments
+  - Providing Conditional Workarounds with Clear Limitations
+  - Aligning Messaging Across Support, Account Management, and Status Pages
+  - Announcing Recovery Along with Remaining Follow-Up Work
+  - Sharing Post-Incident Reports at Appropriate Detail and Audience Scope
+  - Issuing Corrections When Published Information Becomes Inaccurate
+- level1: Major Incidents
+  level2:
+  - Criteria for Activating Major Incident Mode
+  - Mobilizing Multiple Teams Under Unified Incident Command
+  - Organizing Workstreams and Clear Reporting Lines
+  - Prioritizing Across Simultaneously Impacted Services and Journeys
+  - Managing High-Cost or Hard-to-Reverse Decisions
+  - Activating Business Continuity or Disaster Recovery Plans When Needed
+  - Coordinating Business Owners, Executives, and Vendors
+  - Maintaining Backup Coordination Channels When Internal Tools Fail
+  - Managing Shifts, Rest, and Handovers During Prolonged Outages
+  - Reevaluating Strategy When Initial Mitigations Fail
+  - Preventing Secondary Incidents from Rushed or Uncoordinated Changes
+- level1: Service Restoration
+  level2:
+  - Setting Recovery Criteria Based on Impact and User Metrics
+  - Service Process Up vs. Full Functional Restoration
+  - Verifying Critical Business Journeys and User Roles
+  - Checking Data Correctness, Freshness, and Accessibility
+  - Reconciling State Across Regions, Tenants, and Versions
+  - Restoring Traffic Gradually While Watching for Anomalies
+  - Draining Backlogs Without Triggering Overload Spikes
+  - Handling Replays, Retries, and Interrupted Jobs Safely
+  - Observing Stability for an Incident-Appropriate Soak Window
+  - Defining Criteria to Revert Back to Mitigation
+  - Communicating Recovery Status Along with Residual Limitations
+  - Handing Over Residual Risks and Temporary Mitigations to Operations
+- level1: Incident Closure
+  level2:
+  - Verifying All Incident Closure Criteria
+  - Finalizing the Timeline and Known Impact Scope
+  - Documenting Status of Fixes, Temporary Mitigations, and Residual Risks
+  - Confirming Owners for Every Follow-Up Action Item
+  - Completing Closure Notices to Relevant Teams and Channels
+  - Archiving Records, Evidence, and Links to Remediation Tickets
+  - Scheduling Post-Incident Reviews Based on Severity
+  - Defining Conditions for Reopening or Linking Follow-On Incidents
+- level1: Post-Incident Review
+  level2:
+  - Purpose of Postmortems and Criteria for Holding One
+  - Preparing the Incident Record and Gathering Participant Perspectives
+  - Facilitating Blameless, Fact-Based Discussions
+  - Reconstructing Timelines from Multiple Evidence Sources
+  - Quantifying Impact and Explicitly Noting Unmeasurable Gaps
+  - Distinguishing Triggers, Contributing Factors, and Control Gaps
+  - Analyzing Why Decisions Made Sense Given Information Available Then
+  - Using 5 Whys or Causal Graphs with Awareness of Their Limits
+  - Examining Failures in Defense Layers and Resilience Mechanisms
+  - Capturing What Went Well, Friction Points, and Role of Luck
+  - Proposing Evidence-Linked Actions Instead of 'Be More Careful'
+  - Reviewing Draft Reports with Participants and Accountable Owners
+  - Publishing Learnings Appropriately While Protecting Sensitive Info
+- level1: Preventive Improvements
+  level2:
+  - 'Categorizing Actions: Prevention, Impact Reduction, and Detection'
+  - Prioritizing Improvements by Risk, Cost, and Blast Radius
+  - Converting Lessons into Tracked Tasks with Owners and Due Dates
+  - Setting Verifiable Acceptance Criteria for Remediation Actions
+  - Improving Rollback, Isolation, and Graceful Degradation Capabilities
+  - Adding Regression Tests for Incident-Triggering Conditions
+  - Closing Telemetry and Alerting Gaps Identified During Response
+  - Fixing Missing Runbooks, Access Permissions, and Coordination Flows
+  - Verifying Completed Actions Actually Reduce Risk
+  - Tracking Overdue, Canceled, or Obsolete Action Items
+  - Aggregating Recurring Incidents to Address Systemic Problems
+- level1: Runbooks and Playbooks
+  level2:
+  - Operational Runbooks vs. Response Coordination Playbooks
+  - Defining Target Audience, Scope, and Trigger Conditions
+  - Writing Verification Steps with Inputs and Expected Outputs
+  - Documenting Actions, Required Permissions, and Impact Limits
+  - Specifying Stop Conditions, Escalation Points, and Rollback Steps
+  - Designing Decision Branches When Checks Deviate from Expectations
+  - Embedding Queries, Dashboards, and Direct Reference Links
+  - Keeping Documentation Accessible During Primary System or Network Outages
+  - Validating Runbooks with Responders Who Did Not Build the System
+  - Managing Versioning, Ownership, and Review Cadences
+  - Auditing Outdated Guides and Removing Unsafe Copy-Paste Commands
+- level1: Tooling and Automation
+  level2:
+  - Designing Flows from Alerts to Paging, Incident Creation, and Logging
+  - Linking Incidents to Dashboards, Logs, Traces, and Deploy History
+  - Syncing Incident Management Tools with Issue Trackers
+  - Automating Channel, Document, and Update Template Creation by Policy
+  - Automating Context Collection Without Exposing Sensitive Data
+  - Securing Webhooks and Bots with Auth, RBAC, and Audit Logs
+  - Ensuring Automated Actions Are Idempotent and Prevent Duplicates
+  - Enforcing Approval Gates for Automation That Mutates Systems
+  - Bounding Scope and Stop Conditions for Auto-Remediation
+  - Monitoring Orchestration Tools Themselves and Keeping Manual Fallbacks
+  - Testing Integrations, Event Delivery Failures, and Fallback Modes
+  - Evaluating Automation ROI Using Real Time Saved and Risk
+- level1: Operational Metrics
+  level2:
+  - Defining Start/End Milestones and Data Sources for Each Metric
+  - Measuring Time to Detect and Recognition Latency
+  - Measuring Time to Acknowledge and Response Initiation
+  - Measuring Time to Mitigate and Time to Restore Service
+  - Clarifying Whether MTTR Measures Repair, Recovery, or Full Resolution
+  - Using Distributions and Percentiles Instead of Averages Alone
+  - Tracking Impact Duration and Affected User Counts
+  - Correlating Incidents with SLOs and Error Budget Consumption
+  - Tracking Recurrence Rates and Post-Incident Action Effectiveness
+  - Measuring Paging, Handover, and Status Update Quality
+  - Avoiding Metrics That Incentivize Premature Closure or Underreporting
+  - Explaining Skew from Missing Data, Reclassification, and Small Samples
+- level1: Drills and Training
+  level2:
+  - Designing Exercise Objectives Around Capabilities to Validate
+  - Tabletop Exercises vs. Simulations vs. Controlled Fault Injection
+  - Choosing Scope, Environment, and Allowable Blast Radius
+  - Preparing Scenarios, Facilitators, and Abort Criteria
+  - Drilling Alert Reception, Paging, and Escalation
+  - Drilling Incident Command, Scribing, and Communications
+  - Drilling Loss of Monitoring Tools or Primary Coordination Channels
+  - Drilling Rollback, Failover, and Recovery Verification
+  - Evaluating Outcomes with Evidence Instead of Just Scenario Completion
+  - Updating Docs and Training Plans from Discovered Gaps
+  - Running On-Call Shadowing and Guided Practice
+- level1: Hands-On Practice
+  level2:
+  - Build a Sample Service with Monitoring Signals and Synthetic Traffic
+  - Create a Service Catalog, Ownership Matrix, and Escalation Path
+  - Build a Severity Matrix Based on User Impact
+  - Simulate a Faulty Deployment and Perform Initial Triage
+  - Declare an Incident, Assign Roles, and Start an Incident Log
+  - Investigate Hypotheses Using Metrics, Logs, and Traces
+  - Execute a Mitigation with Stop Conditions and a Rollback Plan
+  - Draft Internal and External Updates Across Incident States
+  - Conduct a Two-Shift Handover While the Incident Remains Open
+  - Verify Recovery, Monitor Stability, and Close the Incident
+  - Write a Postmortem with Verifiable Corrective Actions
+  - Compute Metrics from the Timeline and Assess Data Limitations
+  - Clean Up the Lab Environment and Confirm Zero Residual Impact
+- level1: Coordination Scenarios
+  level2:
+  - Alert Flood Before the Faulty Service Is Identified
+  - Multiple Teams Changing Systems Simultaneously and Obscuring Root Cause
+  - Incident Commander Unavailable or No Team Accepting Ownership
+  - Customers Reporting Errors While Aggregate Dashboards Look Healthy
+  - Effective Mitigation That Introduces Data Risk
+  - Vendor Declares Recovery While Users Remain Impacted
+  - Incident Recurs Immediately After Closure
+  - Incident Spanning Multiple Shifts and Time Zones
+  - Coordination Tool, Directory, or Identity Provider Outage During Response
+  - Pressure for an ETA Before Enough Evidence Exists
+  - Postmortem Completed While Preventive Actions Repeatedly Slip
+  - Concurrent Incidents Competing for the Same Subject-Matter Experts
+- level1: Adoption Roadmap
+  level2:
+  - Assessing Current Processes, Tooling, and Team Capabilities
+  - Selecting Pilot Services and Measurable Success Criteria
+  - Establishing Baseline Ownership, On-Call, Severity, and Channels
+  - Standardizing Incident Lifecycle and Templates Before Heavy Automation
+  - Scaling Command, Communication, and Postmortem Practices
+  - Prioritizing Reduction of Repeat Incidents and Faster Recovery
+  - Aligning Readiness Reviews with Change Velocity and Reliability Targets
+  - Conducting Periodic Reviews via Incident Data, On-Call Feedback, and Drills

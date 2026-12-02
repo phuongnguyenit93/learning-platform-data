@@ -1,0 +1,223 @@
+menu:
+  - level1: Essence and Applicability of the Iterator Pattern
+    level2:
+      - Traversal problem when client code depends on storage structure
+      - Decoupling element-consuming algorithms from traversal mechanics
+      - Concepts of aggregate, iterator, cursor, and current element
+      - Sequential access following the protocol and order defined by an iterator
+      - 'Best-fit scenarios: one traversal protocol across diverse data structures'
+      - Encapsulating representation details and reducing client coupling
+      - Costs of iterator allocation, state tracking, and interface expansion
+      - Recognizing when direct loops already satisfy the requirement
+  - level1: Roles, Collaborations, and Iterator Variants
+    level2:
+      - 'Iterator: declaring the protocol to check for and fetch the next item'
+      - 'ConcreteIterator: holding cursor state and implementing traversal logic'
+      - 'Aggregate and ConcreteAggregate: providing factory points for iterators'
+      - 'Client: relying on the common protocol instead of internal storage'
+      - Collaboration flow from creating an iterator to exhausting traversal
+      - External iterators versus aggregate-controlled internal iteration
+      - Multiple independent iterators over the same collection
+      - Ordering, mutability, and lifecycle as per-iterator design choices
+  - level1: The Java Iterator<E> Contract
+    level2:
+      - Element type E, generics, and type-safe traversal
+      - 'hasNext(): checking remaining elements without advancing the cursor'
+      - 'next(): returning the next element and advancing iteration state'
+      - NoSuchElementException when calling next() past the final element
+      - Distinguishing end of iteration from valid null elements
+      - 'remove(): optional deletion of the last element returned'
+      - IllegalStateException when invoking remove() in an invalid state
+      - UnsupportedOperationException for unsupported mutation operations
+      - 'forEachRemaining(): consuming all remaining items from current cursor'
+      - Exceptions inside forEachRemaining() actions and state-guarantee limits
+  - level1: Designing Custom Collections with Iterator Support
+    level2:
+      - Deriving traversal semantics from domain collection requirements
+      - Separating collection mutation methods from cursor progression
+      - Choosing a default traversal order and documenting ordering guarantees
+      - Specifying rules for nulls, duplicates, and empty collections
+      - Choosing inner iterator classes versus standalone iterator classes
+      - Restricting access to backing arrays, linked nodes, and internal state
+      - Deciding between supporting remove() or publishing a read-only iterator
+      - Defining behavior when the collection changes during iteration
+  - level1: Implementing Array-Backed Iterators
+    level2:
+      - Tracking logical size versus physical capacity of the backing array
+      - Initializing the cursor and bounding iterable elements
+      - Implementing hasNext() against logical element count
+      - Implementing next() with bounds checks and contract exceptions
+      - Separating lastReturned from cursor to track the removable element
+      - Implementing remove() with element shifting and cursor adjustment
+      - Handling backing-array resizing per chosen mutation policy
+      - Ensuring each iterator instantiation allocates independent traversal state
+      - Testing empty collections, single elements, nulls, and duplicates
+  - level1: Implementing Linked-List Iterators
+    level2:
+      - Holding next-node references instead of random-access indices
+      - Implementing hasNext() and next() with tail nodes pointing to null
+      - Tracking last-returned and predecessor nodes in singly linked lists
+      - Implementing remove() at the head, middle, or tail of a list
+      - Handling single-node removal and transitioning to an empty list
+      - Updating links and maintaining head, tail, and size invariants
+      - Designing bidirectional cursors for doubly linked lists
+      - Comparing the uniform Iterator protocol across arrays and linked lists
+  - level1: Iterable<T>, For-Each Loops, and Traversal Reuse
+    level2:
+      - Role of Iterable<T> and the iterator() factory method
+      - Implementing Iterable<T> on custom domain collections
+      - How enhanced for-each desugars Iterable calls to Iterator
+      - Distinguishing array for-each loops from Iterable for-each loops
+      - Returning a fresh Iterator instance on every call to iterator()
+      - Nested iterations where cursors remain mutually independent
+      - Distinguishing re-iterable sources from single-pass iterators
+      - Iterable.forEach() and choosing callbacks versus explicit cursor control
+  - level1: Using Iterator with the Java Collections Framework
+    level2:
+      - Traversing List implementations versus manual index loops
+      - Traversing Set implementations according to their ordering guarantees
+      - Traversing Maps via keySet(), values(), and entrySet() views
+      - Contrasting iteration orders of HashSet, LinkedHashSet, and TreeSet
+      - Contrasting iteration orders of HashMap, LinkedHashMap, and TreeMap
+      - Traversing Queue and Deque per implementation-specific contracts
+      - 'PriorityQueue: contrasting iterator() order with poll() priority order'
+      - Unmodifiable collections, views, and read-only iterator behavior
+      - Choosing Iterator for early termination, held cursors, or safe removal
+  - level1: Bidirectional Traversal and Mutation with ListIterator<E>
+    level2:
+      - How ListIterator extends Iterator for ordered lists
+      - Creating listIterator() and listIterator(index) at valid cursor bounds
+      - Between-element cursor positioning and the size() sentinel index
+      - IndexOutOfBoundsException versus NoSuchElementException per ListIterator operation
+      - Using hasPrevious() and previous() for reverse traversal
+      - Behavior of nextIndex() and previousIndex() at start, middle, and end
+      - Reversing between next() and previous() without element-tracking bugs
+      - 'remove(): deleting the element returned by next() or previous()'
+      - 'set(): replacing the last returned element and state preconditions'
+      - 'add(): inserting at cursor position and updated cursor index'
+      - Interactions among add(), remove(), set(), and IllegalStateException
+      - Optional methods and ListIterator support across List implementations
+  - level1: Modifying Collections During Iteration
+    level2:
+      - Distinguishing structural modifications from in-place element updates
+      - Deleting safely via Iterator.remove() while adhering to cursor state
+      - Hazards of calling collection.remove() while an iterator is active
+      - Collection mutation limitations inside enhanced for-each loops
+      - Using ListIterator for safe insert, delete, and replace during traversal
+      - Choosing removeIf() or deferred batch updates over in-loop mutation
+      - Propagating mutations through subList(), keySet(), and entrySet() views
+      - Scope of Map.Entry.setValue() and value updates during Map iteration
+      - How mutations through one iterator invalidate sibling iterators
+      - Separating single-thread modification bugs from multithreaded data races
+  - level1: Fail-Fast Iterators and Concurrent Modification Detection
+    level2:
+      - Purpose of ConcurrentModificationException in fail-fast iterators
+      - Why fail-fast guarantees only best-effort bug detection
+      - Why ConcurrentModificationException cannot enforce thread synchronization
+      - Designing modCount tracking for structural edits in custom collections
+      - Capturing expectedModCount at iterator instantiation
+      - Choosing modification-check points per custom iterator contract
+      - Synchronizing expectedModCount after valid iterator remove() calls
+      - Handling resizing, clear(), and mutations across alternative entry points
+      - Testing modification detection without assuming exact failure timing
+  - level1: Concurrent Iteration and Consistency Policies
+    level2:
+      - Multiple independent iterators versus sharing one iterator across threads
+      - Shared cursor state and unsynchronized data-race hazards
+      - 'Collections.synchronizedList(): synchronizing the entire traversal loop'
+      - Choosing the right lock monitor when iterating synchronized views
+      - Snapshotting a defensive copy under lock before traversing
+      - 'CopyOnWriteArrayList: snapshot iterators bound to creation state'
+      - Unsupported mutation operations on CopyOnWriteArrayList iterators
+      - 'ConcurrentHashMap: weakly consistent iterators and update visibility'
+      - Contrasting fail-fast, snapshot, and weakly consistent guarantees
+      - Choosing locking, copy-on-iterate, or concurrent collections by read/write ratio
+  - level1: Designing Custom Traversal Strategies
+    level2:
+      - Forward and reverse iterators over the same element type
+      - Index-range iterators with explicit inclusive and exclusive bounds
+      - Lazy filtering iterators without intermediate collection allocation
+      - Lookahead prefetching so hasNext() never drops matching items
+      - Idempotent hasNext() calls and stateful lookahead buffering
+      - Transforming iterators and propagating mapping function exceptions
+      - Chaining multiple iterators into one continuous sequence
+      - Flattening nested iterators safely across empty sub-iterators
+      - Bounding element counts and terminating infinite streams safely
+  - level1: Traversing Trees, Graphs, and Hierarchies
+    level2:
+      - Selecting pre-order, in-order, or post-order tree traversal
+      - Implementing depth-first iterators with an explicit stack
+      - Implementing breadth-first iterators with a queue
+      - Hiding internal node structures and yielding only domain values
+      - Handling empty trees, leaf nodes, and deeply skewed trees
+      - Traversing cyclic graphs using a visited-node set
+      - Distinguishing vertex traversal, edge traversal, and duplicate emission
+      - Specifying traversal order, memory footprint, and structural-change rules
+  - level1: Lazy Iteration and Real-World Data Sources
+    level2:
+      - 'Lazy iterators: computing or loading elements only on demand'
+      - Wrapping paginated data sources behind a flat element Iterator
+      - Distinguishing empty pages, final pages, and fetch failures
+      - Limiting lookahead prefetch costs and side effects inside hasNext()
+      - Error handling, iteration cancellation, and avoiding repeated side effects
+      - Managing resource lifecycles since Iterator lacks AutoCloseable
+      - Designing closeable iterators for files, cursors, or remote streams
+      - Early exit and caller responsibility for releasing resources
+  - level1: Relations to Design Patterns and Java Traversal APIs
+    level2:
+      - Iterator and Composite for traversing hierarchical object trees
+      - Iterator and Strategy for interchangeable traversal orders
+      - Iterator and Visitor for separating operations from element types
+      - Iterator and Adapter for standardizing diverse source interfaces
+      - Iterator versus Enumeration in legacy Java APIs
+      - 'Iterator versus Stream: imperative cursor control versus pipelines'
+      - 'Iterator versus Spliterator: splitting support for parallel execution'
+      - PrimitiveIterator and eliminating boxing overhead for primitives
+  - level1: Complexity, Performance, and API Quality
+    level2:
+      - Measuring iterator instantiation cost versus per-element step cost
+      - Analyzing cumulative cost when hasNext() filters or prefetches
+      - Avoiding O(n^2) LinkedList traversal caused by repeated get(index)
+      - Comparing removal complexity on arrays versus linked nodes
+      - Memory footprint of cursors, stacks, snapshots, and visited sets
+      - Read versus write performance tradeoffs in CopyOnWriteArrayList
+      - Lock hold duration and risks of invoking external callbacks under locks
+      - Documenting ordering guarantees, mutability, and thread-safety limits
+      - Profiling real workloads before optimizing traversal mechanics
+  - level1: Contract Testing and Edge Cases
+    level2:
+      - Building a test matrix for read-only and mutable iterators
+      - Testing empty, single-element, and multi-element collections
+      - Testing nulls, duplicates, and boundary elements at both ends
+      - Testing repeated hasNext() calls for idempotency
+      - Testing direct next() calls and exhaustion past the last element
+      - Testing remove() before next(), consecutive calls, and after advancing
+      - Testing head, middle, and tail removal without skipping or repeating items
+      - Testing forEachRemaining() at start, mid-stream, and after exhaustion
+      - Testing multiple active iterators and nested loops
+      - Testing ListIterator reversals, indices, and add/set/remove sequences
+      - Testing structural edits against documented fail-fast behavior
+      - Testing snapshot and weakly consistent guarantees deterministically
+      - Testing filtering iterators, trees, cyclic graphs, and early exits
+      - Verifying custom iterators against a reference collection oracle
+  - level1: Hands-On Labs and Integration Exercises
+    level2:
+      - Building a read-only Iterable<Book> shelf collection
+      - Swapping bookshelf backing storage while keeping client loops unchanged
+      - Completing a dynamic-array iterator with remove() and fail-fast checks
+      - Completing a linked-list iterator with structural invariant tests
+      - Processing lists bidirectionally using ListIterator mutations
+      - Implementing filtering and chained iterators with contract tests
+      - Implementing DFS and BFS iterators over a mock directory tree
+      - Comparing locked, snapshot, and weakly consistent concurrent traversals
+      - Integrating domain aggregates, clients, and regression suites
+  - level1: Common Pitfalls and Design Review Criteria
+    level2:
+      - Leaking internal arrays or nodes and breaking collection encapsulation
+      - Using null to signal exhaustion or throwing wrong exception types
+      - Advancing the cursor inside hasNext() and skipping elements
+      - Reusing a single-pass iterator instance across independent traversals
+      - Corrupting lastReturned state after remove(), add(), or direction reversal
+      - Confusing fail-fast checks with thread safety or blind retry loops
+      - Promising stronger ordering or snapshot guarantees than the collection provides
+      - Pre-completion checklist for contracts, structure, extensibility, and tests

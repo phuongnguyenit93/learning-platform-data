@@ -1,0 +1,369 @@
+menu:
+- level1: Overview
+  level2:
+  - What reactive programming is and modeling change over time
+  - From manual updates to dependency-driven change propagation
+  - Data streams, events, signals, and foundational terminology
+  - 'Running example: typeahead search suggestions as users type'
+  - Reactive programming vs. reactive systems vs. Reactive Streams
+  - Connections to functional, object-oriented, and event-driven styles
+  - Benefits, costs, and when reactive programming is the wrong fit
+  - Curriculum scope and learning path from fundamentals to apps
+- level1: Asynchrony and Concurrency
+  level2:
+  - Synchronous vs. asynchronous execution in a task lifecycle
+  - Blocking vs. non-blocking and how they differ from sync vs. async
+  - Concurrency vs. parallelism and the role of execution threads
+  - Event loops and notification-driven execution models
+  - 'Callbacks: inversion of control and composition challenges'
+  - 'Future and CompletableFuture: single results vs. multi-item streams'
+  - Push, pull, and hybrid push-pull data exchange mechanics
+  - Latency, throughput, and responsiveness under load
+  - 'Java virtual threads: relationship to blocking I/O and reactive models'
+- level1: Stream Model
+  level2:
+  - Representing a sequence of values arriving over time
+  - Data items and control signals within a stream
+  - Sources, operators, consumers, and processing graphs
+  - Finite, infinite, empty, and never-terminating streams
+  - Zero items vs. empty items vs. null values
+  - Reading marble diagrams for emissions, timing, and termination
+  - Pipeline assembly, subscription, and execution phases
+  - Declarative pipelines, laziness, and when side effects occur
+  - Reactive streams vs. Java Stream and standard collections
+- level1: Signal Contract
+  level2:
+  - Semantics and ordering of onSubscribe, onNext, onError, onComplete
+  - Terminal signals and rules prohibiting emissions after completion
+  - Normal completion vs. error termination vs. cancellation
+  - Signal serialization and thread-safety guarantees
+  - Propagating errors via onError signals vs. throwing exceptions
+  - Non-compliant publishers and consequences for subscribers
+  - Cancellation races while signals or items are in flight
+  - Null prohibition and representing absent values in Reactive Streams
+  - Tracing edge-case signal sequences with marble diagrams
+- level1: Reactive Streams Specification
+  level2:
+  - Goals and scope of the Reactive Streams specification
+  - 'Publisher: producing items and accepting subscriptions'
+  - 'Subscriber: receiving subscription, items, and terminal signals'
+  - 'Subscription: requesting demand with request and stopping with cancel'
+  - 'Processor: acting as both Subscriber and Publisher'
+  - Cumulative demand, invalid request(n), and unbounded demand
+  - Relationship between requested demand and emitted item counts
+  - Memory visibility, happens-before rules, and synchronous recursion
+  - Reactive Streams TCK and pitfalls of custom implementations
+  - Java Flow API and bridging to the Reactive Streams ecosystem
+- level1: Subscriptions and Lifecycle
+  level2:
+  - Subscribing to streams and owning the subscription lifecycle
+  - Per-subscription execution vs. sharing a single upstream source
+  - Nested subscribe calls inside operators and detached lifecycles
+  - Returning reactive pipelines vs. subscribing in business services
+  - Assembly-time side effects vs. subscription-time side effects
+  - Canceling subscriptions on timeouts, HTTP disconnects, or shutdown
+  - Multiple subscribers causing repeated external side effects
+  - Observing lifecycle hooks before and after signal delivery
+  - Tracing relationships across subscriptions, sources, and branches
+- level1: Hot and Cold Sources
+  level2:
+  - 'Cold sources: creating data and work per subscription'
+  - 'Hot sources: emissions occurring independently of subscribers'
+  - Late subscribers and the risk of missing prior items
+  - Multicasting and sharing one upstream across many consumers
+  - Manual connect, auto-connect, and reference-counted sharing
+  - Replaying items, caching, and retention bounds
+  - Reconnecting after all subscribers cancel
+  - Slow consumers in a shared multicast stream
+  - Choosing hot vs. cold sources for events, I/O, and state
+- level1: Backpressure
+  level2:
+  - Producer-consumer rate mismatches and overload failures
+  - Propagating downstream demand upstream to regulate emission
+  - Backpressure vs. rate limiting vs. flow control
+  - Batch requesting, prefetching, and tuning prefetch sizes
+  - How operators translate and forward demand upstream
+  - Queues and async boundaries altering demand batching
+  - Bounded buffers and overflow handling strategies
+  - Dropping items, keeping latest, or failing fast on overflow
+  - Non-pausable sources and the limits of backpressure
+  - Unbounded demand and hidden memory growth risks
+  - Testing backpressure behavior with controlled slow consumers
+- level1: Creating Sources
+  level2:
+  - Creating streams from single values, arrays, collections, and ranges
+  - Creating empty, error-only, and never-ending streams
+  - Deferring source creation until subscription time
+  - Bridging Callable, Supplier, Future, and CompletionStage
+  - Wrapping callback APIs and event listeners into streams
+  - Generating items on demand with stateful synchronous generators
+  - Ingesting data from multiple producers via controlled sinks
+  - Handling concurrent emissions and failed emit results
+  - Unregistering listeners and freeing resources on cancellation
+  - 'Reading files and I/O streams: verifying non-blocking adapters'
+- level1: Transforming Streams
+  level2:
+  - One-to-one element transformation with map
+  - Filtering items by predicate and by type
+  - Deduplicating items globally or consecutively
+  - Taking, skipping, and limiting items by count or predicate
+  - Indexing items and pairing values with sequence positions
+  - Conditional handling when an input yields zero or one item
+  - Separating valid items from validation error representations
+  - Pure data transformation vs. side-effect observation
+  - Packaging operator chains into reusable transformations
+  - Choosing operators by cardinality, state, and completion semantics
+- level1: Combining and Flattening Streams
+  level2:
+  - Flattening nested streams for asynchronous mapping
+  - 'flatMap: concurrent inner streams with interleaved outputs'
+  - 'concatMap: sequential inner streams preserving strict order'
+  - 'flatMapSequential: concurrent execution with ordered emission'
+  - 'switchMap: switching to the latest inner stream and canceling prior'
+  - 'concat vs. merge: sequential concatenation vs. concurrent interleaving'
+  - 'zip vs. combineLatest: pairing by index vs. latest values'
+  - Enriching a primary stream with values from auxiliary streams
+  - Coordinating completion signals when values are unneeded
+  - Concurrency caps, prefetch, and slow inner-stream bottlenecks
+  - Handling empty, failing, and non-terminating streams when combining
+- level1: Time and Timing Operators
+  level2:
+  - Event time, processing time, and the role of clocks
+  - Interval emitters and one-shot timers
+  - Delaying subscriptions, individual elements, and signals
+  - 'debounce: waiting for quiet windows before emitting'
+  - 'throttle and sample: rate-paced value selection'
+  - 'timeout: bounding wait durations and configuring fallbacks'
+  - Measuring elapsed time intervals between emissions
+  - Races among data sources, timers, and cancellation signals
+  - Selecting schedulers for time-based operators
+  - Testing time-dependent behavior with virtual time
+- level1: Aggregation and Windowing
+  level2:
+  - 'reduce: emitting a single aggregate upon stream completion'
+  - 'scan: emitting intermediate accumulated state per item'
+  - 'collect: gathering items into collections with memory bounds'
+  - Counting, existence checks, and stream-wide predicates
+  - 'buffer: batching items by count or time windows'
+  - 'window: splitting a stream into sub-streams'
+  - 'groupBy: keying streams and managing group lifecycles'
+  - Overlapping windows, gaps, and window-closing triggers
+  - Why terminal aggregations cannot complete on infinite streams
+  - High key cardinality, unconsumed groups, and stalling risks
+- level1: Errors and Recovery
+  level2:
+  - Classifying data, domain business, and infrastructure errors
+  - How errors terminate pipelines and scope within inner streams
+  - Mapping exceptions while preserving original root causes
+  - Recovering with fallback values or alternative streams
+  - Isolating per-item failures by placing recovery inside inner streams
+  - Retrying failed sources vs. repeating completed sources
+  - Bounded retries with exponential backoff and jitter
+  - Retrying side-effecting calls and idempotency requirements
+  - Timeouts, cancellation propagation, and recovery policies
+  - Fail-fast vs. delayed error aggregation across combined sources
+  - Undeliverable errors and global error hooks
+  - Limitations and hidden dangers of onErrorContinue in Reactor
+- level1: Resource Management
+  level2:
+  - Binding resource lifecycles to stream subscription lifecycles
+  - Acquiring, using, and closing resources on every termination path
+  - Synchronous vs. asynchronous resource cleanup
+  - Handling completion, error, and cancellation cleanup separately
+  - Cleanup exceptions and preserving primary business errors
+  - Releasing pooled or reference-counted discarded buffered items
+  - Avoiding reference leaks via caches, groups, and shared streams
+  - Canceling long-running upstream work when consumers disconnect
+  - Verifying zero leaks of files, connections, and listeners
+- level1: Schedulers and Threading
+  level2:
+  - Which thread executes a pipeline before switching schedulers
+  - Schedulers and execution boundaries across pipeline segments
+  - 'subscribeOn: moving upstream subscription and source execution'
+  - 'publishOn and observeOn: shifting downstream signal processing'
+  - Multiple scheduler switches and context-switching overhead
+  - CPU-bound computation vs. blocking I/O workloads
+  - Isolating blocking calls onto bounded dedicated thread pools
+  - Asynchronous concurrency vs. parallel data partitioning
+  - Thread limits, task queues, and rejection policies under saturation
+  - Deadlocks, thread starvation, and blocking event loops
+  - Shutting down custom application-created schedulers
+- level1: State and Determinism
+  level2:
+  - Pure functions, immutability, and reasoning about pipelines
+  - Per-subscription state vs. shared cross-subscription state
+  - Mutable variables captured in lambdas and race conditions
+  - Why signal ordering does not replace thread-safe state access
+  - Modeling state with event streams and scan accumulators
+  - Scoping synchronization cleanly around shared resources
+  - Determinism when outputs depend on arrival order or timing
+  - State snapshots, event replay, and reproducible outcomes
+- level1: Context Propagation
+  level2:
+  - Request context and metadata bound to a subscription
+  - Why ThreadLocal fails across asynchronous thread hops
+  - Reactor Context and bottom-up subscription-time propagation
+  - Reading and enriching Context during subscription
+  - Propagating trace IDs across inner streams and scheduler hops
+  - Integrating Context with logging MDC, security, and tracing
+  - Bridging legacy ThreadLocal APIs safely within bounded scopes
+  - Preventing context leakage across requests sharing pooled threads
+- level1: Project Reactor
+  level2:
+  - 'Mono and Flux: 0..1 and 0..N reactive publishers'
+  - Creating, composing, and returning Reactor types in Java
+  - 'defer vs. fromCallable: controlling lazy value evaluation'
+  - BaseSubscriber and custom demand-driven consumption
+  - Sinks.One, Sinks.Many, and choosing emission strategies
+  - ConnectableFlux, share, and cache for shared streams
+  - then, thenReturn, and composing Mono<Void> signals
+  - transform vs. transformDeferred for reusable pipeline operators
+  - publishOn, subscribeOn, and Reactor Schedulers
+  - Bridging Reactor with Java Flow, CompletionStage, and other libs
+- level1: RxJava
+  level2:
+  - Observable, Flowable, Single, Maybe, and Completable
+  - 'Observable vs. Flowable: backpressure support differences'
+  - Disposable and Subscription for cancellation management
+  - Subject vs. Processor for multicasting and forwarding signals
+  - Schedulers, subscribeOn, and observeOn in RxJava
+  - Equivalent operators and semantic differences from Reactor
+  - BackpressureStrategy when converting Observable to Flowable
+  - Undeliverable exceptions and global RxJavaPlugins handlers
+  - Interoperating between RxJava, Reactive Streams, and Reactor
+  - Choosing between Reactor and RxJava for your target stack
+- level1: Functional Reactive Programming
+  level2:
+  - Functional Reactive Programming (FRP) and functional foundations
+  - Discrete event streams vs. time-varying continuous behaviors
+  - Behavior and Signal abstractions for modeling time-varying state
+  - Dependency graphs and reactive change propagation
+  - Glitch prevention when reading multiple dependent signals
+  - Atomic consistency when one input triggers cascading updates
+  - Dynamic switching of dependencies and feedback loops
+  - Classic FRP vs. modern reactive stream libraries
+  - Modeling reactive UIs without conflating FRP with async I/O
+- level1: Non-Blocking I/O Integration
+  level2:
+  - Verifying the entire I/O path is genuinely non-blocking
+  - Reactive HTTP clients and connection pool management
+  - Fanning out independent service calls with bounded concurrency
+  - Adapting async callback APIs into cancelable reactive sources
+  - Integrating message brokers with demand-controlled consumption
+  - Streaming large payloads in chunks instead of full buffering
+  - Isolating legacy JDBC and blocking libraries safely
+  - Bridging CompletableFuture without blocking via .get() or .join()
+  - Propagating cancellation down to underlying I/O operations
+- level1: Reactive Web Applications
+  level2:
+  - Spring WebFlux in the reactive Java ecosystem
+  - Annotated controllers and functional handlers returning Mono/Flux
+  - Event-loop execution and reactive HTTP request lifecycle
+  - 'WebClient: sending requests, streaming responses, and error handling'
+  - Streaming updates with Server-Sent Events (SSE) and WebSockets
+  - Streaming response serialization and codec buffer limits
+  - Client disconnects triggering reactive pipeline cancellation
+  - Backpressure across HTTP boundaries and protocol limits
+  - Error handling, timeouts, and reactive security context
+  - Choosing WebFlux vs. Servlet stacks by workload profile
+- level1: Reactive Data and Transactions
+  level2:
+  - Reactive database drivers vs. wrapped blocking adapters
+  - 'R2DBC: connections, queries, and streaming row mapping'
+  - Managing connection pools and bounding concurrent queries
+  - Transaction boundaries bound to subscriptions and Context
+  - TransactionalOperator and reactive transactions in Spring
+  - Commit, rollback on error, and rollback on stream cancellation
+  - Composing multiple repository operations in one transaction
+  - Avoiding accidental nested transactions on resubscription
+  - Cursor streaming, pagination, and read consistency
+  - Transaction boundaries across multiple datastores and services
+- level1: Reactive Systems Architecture
+  level2:
+  - 'Reactive Manifesto: responsive, resilient, elastic, message-driven'
+  - Using a reactive library vs. designing a reactive architecture
+  - Asynchronous boundaries across components and microservices
+  - Admission control and protecting finite system resources
+  - Failure isolation with bulkheads and circuit breakers
+  - Timeout budgets across multi-hop service call chains
+  - Retry storms, retry budgets, and operation idempotency
+  - Message delivery guarantees, deduplication, and ordering
+  - Bounded queues, rate shaping, and load shedding
+  - Graceful shutdown and draining in-flight reactive pipelines
+- level1: Testing Reactive Pipelines
+  level2:
+  - 'Testing layers: operator logic, components, and integration'
+  - 'StepVerifier: asserting emissions, order, and terminal signals'
+  - Testing empty, failing, and non-terminating streams
+  - Requesting bounded chunks in StepVerifier to verify backpressure
+  - Testing cancellation and verifying resource cleanup
+  - Virtual time testing for delay, debounce, timeout, and retry
+  - 'TestPublisher: emitting signals and testing spec edge cases'
+  - 'PublisherProbe: verifying fallback branches were subscribed'
+  - Testing hot streams, late subscriptions, and replay buffers
+  - Testing concurrent streams without fragile Thread.sleep calls
+  - Detecting accidental blocking calls with BlockHound
+  - Integration testing WebFlux endpoints and R2DBC persistence
+- level1: Diagnostics and Observability
+  level2:
+  - Assembly-time call sites vs. runtime exception stack traces
+  - Logging reactive signals and tracing subscription lifecycles
+  - Using checkpoint() and assembly tracing for debugging
+  - Diagnosing unsubscribed, hanging, or prematurely canceled streams
+  - Monitoring dropped items and undeliverable error signals
+  - Measuring latency, throughput, errors, cancels, and active subs
+  - Monitoring queue depths, demand, pools, and scheduler utilization
+  - Distributed tracing across async scheduler and network hops
+  - Bounding observability overhead and redacting sensitive data
+- level1: Performance Optimization
+  level2:
+  - Workload modeling by arrival rate and service capacity
+  - Bounding inner-stream concurrency instead of unbounded fan-out
+  - Tuning prefetch sizes, batch sizes, and intermediate buffers
+  - Identifying thread, connection pool, CPU, and downstream bottlenecks
+  - Cost of scheduler hops and intermediate ring-buffer queues
+  - Operator overhead and operator fusion concepts
+  - Memory footprint of cache, replay, collect, and groupBy
+  - Benchmarking throughput and tail-latency percentiles under load
+  - Comparing reactive, platform threads, and virtual threads under equal load
+  - Validating optimizations with realistic resource bounds and profiles
+- level1: Application Design
+  level2:
+  - Structuring use cases as pipelines with clear boundaries
+  - Keeping domain logic testable in pure functions
+  - Designing service APIs to return reactive types without subscribing
+  - Representing empty results and domain errors in API contracts
+  - Choosing operators by ordering, cardinality, timing, and demand
+  - Separating side effects, resource management, and orchestration
+  - Designing cancellation, timeouts, and retries from the start
+  - Decomposing long chains into named, readable transformations
+  - Managing boundaries between reactive and blocking codebases
+  - Incremental adoption criteria for existing applications
+- level1: Common Pitfalls
+  level2:
+  - Forgetting to subscribe or ignoring the new stream returned by operators
+  - Nesting subscribe() calls and breaking cancellation/error flow
+  - Calling block() on event loops or inside active reactive chains
+  - Using map instead of flatMap for Publisher-returning calls
+  - Using flatMap when strict sequential ordering is required
+  - Duplicate side effects from multiple subscriptions, retry, or repeat
+  - Sharing mutable state across independent subscriptions
+  - Collecting unbounded streams or creating unlimited buffers
+  - Placing error recovery outside inner streams and killing the outer stream
+  - Accidental cache/share altering subscription lifecycles and freshness
+  - Confusing empty completion, Mono<Void>, and chained values
+  - Swallowing errors or misusing onErrorContinue to drop data silently
+- level1: Hands-on Labs
+  level2:
+  - Implementing a batch-requesting Publisher and Subscriber pair
+  - Building typeahead search with debounce, distinct, and switchMap
+  - Aggregating multiple APIs with concurrency caps and timeouts
+  - Batch-reading records and throttling for a slow consumer
+  - Building a shared multicast event stream with bounded replay
+  - Hardening service calls with bounded retries and fallbacks
+  - Tracking order state transitions with event streams and scan
+  - Building a WebFlux Server-Sent Events streaming endpoint
+  - Implementing reactive R2DBC transactions and testing rollbacks
+  - Load testing, running BlockHound, and comparing threading models
+  - Designing cooperative cancellation and verifying resource cleanup
+  - 'Case study: justifying operators, lifecycles, and load bounds'

@@ -1,0 +1,393 @@
+menu:
+- level1: Mental Model
+  level2:
+  - What is declarative programming and what does the author specify?
+  - From step-by-step instruction sequences to describing desired outcomes
+  - Comparing imperative and declarative solutions for the same requirement
+  - 'Core components: specification, data, execution engine, and result'
+  - What the author decides vs. what is delegated to the runtime engine
+  - Relationships among declarative, functional, logic, and constraint programming
+  - Distinguishing declarative style, declarative languages, and declarative-looking APIs
+  - Why concise syntax, lambdas, or method chaining alone do not make code declarative
+  - Benefits in expressing intent, reuse, and automatic optimization
+  - Trade-offs in control, observability, and tooling dependence
+  - Terminology map and learning path across representative problem families
+- level1: Specifications and Semantics
+  level2:
+  - Specifications and the contract defining valid results
+  - Representational syntax vs. semantics defining program meaning
+  - Result-oriented semantics vs. operational steps to produce results
+  - Inputs, environment, and assumptions of a specification
+  - Unique results, multiple valid results, and empty result sets
+  - Complete specifications, underspecified requirements, and conflicting rules
+  - Determinism and cases where multiple outputs are equally valid
+  - Is ordering part of the contract or an implementation detail?
+  - Observable side effects and limits on equational substitution
+  - Specifying correctness conditions vs. guaranteeing algorithm termination
+  - Distinguishing declarativeness from a language's abstraction level
+  - Reading a specification by inputs, constraints, and output properties
+- level1: Execution Models
+  level2:
+  - Roles of interpreters, compilers, and inference engines
+  - From specification to intermediate representation and execution plan
+  - Logical plans vs. physical execution plans
+  - Eager evaluation, lazy evaluation, and when execution is triggered
+  - Push-based, pull-based, and demand-driven data flow between stages
+  - How solvers choose search strategies and the scope of their discretion
+  - Data dependencies and task graphs instead of explicit statement order
+  - Batch, incremental, and reactive execution when input data changes
+  - Caching, memoization, and materializing intermediate results
+  - Boundaries between validation, planning, and actual execution
+  - Distinguishing invariant specifications from runtime-dependent behavior
+- level1: Data and Relations
+  level2:
+  - Sets, bags (multisets), and ordered sequences
+  - Relations, tuples, attributes, and data domains
+  - Keys, uniqueness, and assumptions about input data
+  - Selection (rows), projection (columns), and value transformation
+  - Relational joins and representing associations across datasets
+  - Union, intersection, difference, and operand compatibility
+  - Grouping, aggregation, and the semantics of empty sets
+  - Missing values, null, and two-valued vs. three-valued logic
+  - Equality semantics, comparisons, ordering, and collation rules
+  - Relational algebra as the foundation for query optimization
+- level1: SQL Queries
+  level2:
+  - SQL describes the target result set rather than a fixed traversal algorithm
+  - SELECT, FROM, and WHERE in terms of logical query semantics
+  - JOINs, join predicates, and optional relationship forms
+  - GROUP BY, HAVING, and filtering before vs. after aggregation
+  - ORDER BY, LIMIT, and requiring deterministic order for partial results
+  - DISTINCT, set operations, and the impact of duplicate rows
+  - NULL and common pitfalls in three-valued logic
+  - Subqueries, EXISTS, and relationships between queries
+  - CTEs and naming intermediate steps of a specification
+  - Recursive queries and termination conditions for result expansion
+  - Window functions and group-aware calculations while preserving rows
+  - Schema constraints vs. query filter predicates
+  - 'INSERT, UPDATE, DELETE: declarative predicates paired with state mutation'
+  - Reading EXPLAIN plans to compare query intent against execution
+- level1: Java Streams
+  level2:
+  - The Stream API as a specification of data transformations
+  - Data sources, intermediate operations, and terminal operations
+  - Using filter, map, and flatMap to express transformation steps
+  - Aggregating with reduce or collect under a clear result contract
+  - Grouping, partitioning, and composing collectors
+  - Laziness, short-circuiting, and when operations actually execute
+  - Encounter order and choosing whether order must be preserved
+  - Behavioral parameters that are non-interfering and avoid shared state
+  - Pipelines with side effects and limits on engine optimizations
+  - Sequential vs. parallel execution and equivalence conditions
+  - Distinguishing in-memory Streams from queries pushed down to a database
+  - When explicit loops express requirements more clearly than Streams
+- level1: Object Queries
+  level2:
+  - Specifying queries over an object model mapped to relational tables
+  - 'JPQL: entities, attributes, and query result semantics'
+  - Criteria API for constructing structured queries in Java
+  - Specifications and composing reusable search predicates
+  - Derived queries from method names and their expressiveness limits
+  - Parameterizing values instead of concatenating predicate strings
+  - Projections, pagination, and return result contracts
+  - Lazy loading, fetch plans, and unexpected extra queries
+  - The N+1 problem and gaps between object intent and SQL execution
+  - Inspecting generated SQL, data types, and mapping correctness
+  - Choosing a query API based on control and maintainability needs
+- level1: Logic and Rules
+  level2:
+  - Facts, relations, and inference rules
+  - Declaring truth conditions using clauses and logic variables
+  - Queries as questions seeking satisfying variable bindings
+  - Unification, variable substitution, and inference results
+  - Recursive rules and reasoning over transitive relations
+  - Negation, closed-world assumption, and unknown data
+  - Monotonicity when adding new input facts
+  - Forward chaining, backward chaining, and strategy effects
+  - Rule ordering, salience, and conflict resolution in business rule engines
+  - Distinguishing relational inference from actions with side effects
+  - Expressiveness, termination, and fit for Prolog, Datalog, or rule engines
+- level1: Constraints and Solvers
+  level2:
+  - Decision variables, value domains, and constraints
+  - Finding one solution vs. all solutions vs. an optimal solution
+  - Feasibility conditions and objective functions
+  - Hard constraints, soft preferences, and trade-offs across objectives
+  - Local constraints, global constraints, and variable relationships
+  - Constraint propagation to prune the search space
+  - Search, backtracking, and solver strategy choices
+  - SAT, SMT, and optimization models at a conceptual level
+  - Unsatisfiable problems, timeouts, and unknown outcomes
+  - Interpreting solver solutions in domain terms and verifying all constraints
+  - When constraint modeling beats writing custom exhaustive search code
+- level1: Grammars and Patterns
+  level2:
+  - Regular expressions as declarative string pattern specifications
+  - Full matching, substring searching, and capturing groups
+  - Alternation order, greediness, and effects on match results
+  - Expressiveness limits and catastrophic backtracking risks
+  - Grammars, terminal symbols, and non-terminal symbols
+  - Production rules and parse trees of a language
+  - Operator precedence, associativity, and resolving ambiguous grammars
+  - 'Parser generators: from formal grammar to executable parser'
+  - Separating syntactic rules from post-parse business semantics
+  - Choosing regex, a parser, or direct parsing based on data structure
+- level1: Desired State
+  level2:
+  - Declaring desired state instead of imperative update scripts
+  - Current state, desired state, and the reconciliation loop
+  - Idempotency when applying the same specification repeatedly
+  - Convergence, lag, and conditions for reaching target state
+  - Resource dependency graphs and derived execution order
+  - Detecting configuration drift caused by external changes
+  - Creating, updating, replacing, and deleting resources
+  - Resource ownership and conflicts across multiple controllers
+  - Change previews (plans) and gaps between plan and reality
+  - Distinguishing declarative infrastructure from one-shot provisioning scripts
+  - Examples from infrastructure-as-code tools to Kubernetes-style controllers
+- level1: Configuration
+  level2:
+  - Distinguishing config data, behavior specifications, and executable code
+  - JSON, YAML, and XML as data formats, not programming paradigms by themselves
+  - Keys, value types, scopes, and semantic meaning of configuration
+  - Defaults, overrides, and precedence order across sources
+  - Environment variables, config files, and startup flags
+  - Value interpolation, cross-references, and dependency cycles
+  - Schema validation and failing fast on bad config before execution
+  - Distinguishing missing keys, null, empty strings, and default values
+  - Environment-specific configuration and reproducible deployments
+  - Dynamic reloading, consistency, and when new values take effect
+  - When configuration grows into a language that needs an explicit contract
+- level1: Declarative UI
+  level2:
+  - Describing a UI tree as a function of application data and state
+  - Distinguishing UI description from imperative widget mutation
+  - Re-rendering and reconciling a new description with the live UI
+  - Component identity, stable keys, and state preservation
+  - One-way vs. two-way data binding
+  - Derived properties and avoiding duplicating a single source of truth
+  - User events and state update boundaries
+  - Side effects, lifecycles, and work outside the render pass
+  - HTML, CSS, and templates as declarative presentation specifications
+  - Comparing declarative UI models independently of a single framework
+  - Testing UI output and consistency between state and display
+- level1: Contracts and Validation
+  level2:
+  - Preconditions, postconditions, and data invariants
+  - How structural schemas differ from business validation rules
+  - Declaring validity constraints on a single field or an entire object
+  - Cross-field constraints and state-dependent validation rules
+  - Nested validation and composing constraint groups
+  - Bean Validation in Java and the validator engine's responsibilities
+  - Validation groups and selecting constraint sets per use case
+  - Violation messages, property paths, and structured error results
+  - Validation ordering, fail-fast, and accumulating multiple errors
+  - Distinguishing input validity checks from executing domain actions
+  - Ensuring critical invariants still hold at the persistence boundary
+- level1: Java Annotations
+  level2:
+  - Annotations store metadata and do not execute behavior on their own
+  - Who reads annotations at compile time, startup, or runtime
+  - Target, retention, and where annotations remain observable
+  - Declaring annotations with clear attribute contracts
+  - Repeatable annotations, inheritance, and metadata propagation limits
+  - Reading metadata via reflection and runtime processing cost
+  - Annotation processors and compile-time code generation
+  - Differences among annotations, config files, and fluent builder APIs
+  - Hidden dependencies when behavior is supplied dynamically by a framework
+  - When annotations clarify intent vs. when they obscure control flow
+- level1: Spring Integration
+  level2:
+  - Declaring components and letting the container manage instantiation
+  - 'Dependency injection: describing dependencies and building the object graph'
+  - Resolving multiple beans of the same type, cycles, and wiring errors
+  - Conditional configuration, profiles, and active component sets
+  - ConfigurationProperties and type-safe configuration binding
+  - Metadata-based HTTP mapping and boundaries with handler logic
+  - Declarative security rules and the role of the filter chain at runtime
+  - 'Declarative transactions, caching, and retries: actual guarantee boundaries'
+  - Proxies, self-invocation, and why declarative behavior fails to apply
+  - Interceptor ordering and interactions across multiple cross-cutting policies
+  - Verifying runtime behavior rather than relying solely on annotations
+  - Separating business rules from framework-managed integration plumbing
+- level1: Builds and Dependencies
+  level2:
+  - Describing build outputs, inputs, and dependency relationships
+  - Task graphs and deriving execution order from dependencies
+  - How build configuration phase differs from task execution phase
+  - Gradle DSL mixing declarative modeling with imperative logic
+  - Lazy configuration and avoiding side effects during configuration
+  - Declaring dependencies and the role of version resolution
+  - Inputs, outputs, and prerequisites for accurate incremental builds
+  - Build caching and output reproducibility
+  - Data dependencies vs. task ordering constraints
+  - Detecting cycles, hidden inputs, and undeclared task dependencies
+  - Choosing what to model declaratively vs. express as explicit tasks
+- level1: Transactions and Side Effects
+  level2:
+  - Read-only query specifications vs. specifications that mutate external state
+  - How evaluation timing can change the semantics of side effects
+  - Transaction boundaries and outcomes when one step fails
+  - Isolation levels and assumptions about observed data
+  - Retries, duplicate execution, and idempotency requirements
+  - Separating pure decisions from database writes or external calls
+  - Reordering permissions when operations have dependencies or side effects
+  - Atomic execution, partial success, and compensating actions
+  - Timeouts, cancellation, and limits on rolling back side effects
+  - Caching over mutable data and cache invalidation conditions
+  - Verifying end-to-end contracts instead of assuming behavior from a keyword
+- level1: Types and Schemas
+  level2:
+  - Choosing a suitable data model for the problem domain
+  - Static types, dynamic types, and when invalid specs are caught
+  - Input schemas, output schemas, and intermediate types
+  - Representing sum types (choices), optional data, and error cases
+  - Type constraints vs. value constraints and business rules
+  - Units of measure, value ranges, and explicit type conversions
+  - Closed schemas, open schemas, and handling unknown attributes
+  - Cross-references within specifications and integrity checks
+  - Encoding execution engine capabilities in the language contract
+  - Catching invalid states before execution begins
+- level1: Composing Specifications
+  level2:
+  - Combining predicates with and, or, and not under domain semantics
+  - Composing transformations when output types match input types
+  - Sub-specifications, modules, and parameterized reuse
+  - Distinguishing semantic composition from string concatenation
+  - Name scoping, aliases, and avoiding collisions during composition
+  - Precedence, override, and merge rules for configurations
+  - Empty values, identity elements, and no-op specifications
+  - Associativity, commutativity, and properties that must be verified
+  - Preserving source locations to trace errors across composed specs
+  - Distinguishing order-independent rules from order-dependent rules
+  - Designing contracted extension points instead of injecting arbitrary code
+- level1: DSL Design
+  level2:
+  - What problem scope does a domain-specific language (DSL) solve?
+  - Choosing vocabulary, concepts, and expressiveness for target users
+  - Internal DSLs, external DSLs, and their trade-offs
+  - Fluent APIs, builders, and conditions for being truly declarative
+  - Designing domain-friendly syntax with exact underlying semantics
+  - Representing a specification as data instead of executing eagerly on build
+  - Parameters, variables, references, and scoping rules
+  - Extensibility with new operators or language constructs
+  - Constraining expressiveness intentionally to enable checks and optimization
+  - Designing error messages that pinpoint location and remediation
+  - Documenting contracts, examples, and unsupported cases
+  - Evaluating the cost of building a DSL vs. using existing APIs or tools
+- level1: DSL Implementation
+  level2:
+  - Tokens, parsers, and Abstract Syntax Trees (ASTs)
+  - Separating the syntax tree from the domain semantic model
+  - Name resolution, references, and variable scoping
+  - Type checking, constraint validation, and semantic errors before execution
+  - Normalizing specifications into an intermediate representation
+  - Interpreters walking an AST to compute results
+  - Compiling specifications into execution plans or a target language
+  - Modeling operators with Java records and sealed interfaces
+  - Traversing expressions with pattern matching or the Visitor pattern
+  - Separating optimizers from executors and integration layers
+  - Tracking source positions across transformation passes
+  - Bounding resources and handling errors in each compiler/interpreter stage
+- level1: Execution Optimization
+  level2:
+  - Equivalence-preserving transformations and the obligation to keep results intact
+  - Predicate pushdown and conditions required for correctness
+  - Eliminating unused columns, data, or redundant computations
+  - Fusing transformation steps and reducing intermediate allocations
+  - Reordering joins or operations based on data dependencies
+  - Data statistics, cardinality estimation, and cost-based choices
+  - Indexes, access paths, and physical operator selection
+  - Materialization, result reuse, and memory trade-offs
+  - Incremental optimization when input datasets mutate
+  - Parallelization requirements around ordering, associativity, and side effects
+  - Measuring latency, throughput, and resources to validate execution plans
+  - Why an equivalent specification can still yield a different execution plan
+- level1: Time and Streams
+  level2:
+  - Specifications over bounded datasets vs. unbounded continuous streams
+  - One-shot results, continuously updated results, and evolving state
+  - Dependency graphs in spreadsheets and reactive recomputation
+  - Stream operators, intermediate state, and composability
+  - Event time, processing time, and window aggregation semantics
+  - Late or out-of-order data and result update policies
+  - Backpressure and bounding downstream intake
+  - Why stream specifications alone do not guarantee durability or exactly-once delivery
+  - Unsubscribing, execution lifecycles, and releasing resources
+  - Distinguishing declarative stream models from underlying event-driven plumbing
+- level1: Testing
+  level2:
+  - Testing specifications via observable outputs and properties
+  - Sample datasets, empty sets, boundary values, duplicates, and nulls
+  - Testing unsatisfiable, multi-solution, and contradictory specifications
+  - Property-based testing instead of relying only on fixed examples
+  - Differential testing against a simple reference implementation
+  - Testing equivalence transformations before and after optimization
+  - Testing idempotency, convergence, and input partitioning
+  - Unit-testing parsers, semantic validators, and executors independently
+  - Contract testing specifications across multiple execution engines
+  - Integration testing persistence, transactions, and framework wiring
+  - Testing changes in environment, time, and external data sources
+  - Evaluating performance with data matching real skew and production scale
+- level1: Debugging and Observability
+  level2:
+  - Reading error messages by parsing, planning, or execution phase
+  - Tracing wrong outputs back to input data and specification predicates
+  - Inspecting execution plans to spot unexpected operations
+  - Observing intermediate values without accidentally re-triggering evaluation
+  - Auditing effective configuration against override sources
+  - Identifying which bean, proxy, handler, or solver actually ran
+  - Tracking side effects, generated queries, and retry counts
+  - Capturing spec versions, data snapshots, and environment details for repro
+  - Distinguishing specification bugs, data issues, engine bugs, and bad assumptions
+  - Designing explainability for why a result or decision was produced
+- level1: Security
+  level2:
+  - Separating untrusted input data from executable specs or rules
+  - Parameterizing queries to prevent SQL injection
+  - Expression, template, and rule injection via untrusted inputs
+  - Restricting operators, extension functions, and engine access rights
+  - Least privilege for data reads, writes, and resource management
+  - Preventing secret leaks in configs, execution plans, error messages, and logs
+  - Bounding specification depth, size, execution time, and memory
+  - Expensive queries, large search spaces, and ReDoS resource exhaustion
+  - Controlling schemas, config sources, and dynamically loaded extensions
+  - Auditing specification changes and tracing business-impacting decisions
+- level1: Evolution and Integration
+  level2:
+  - Drawing boundaries between declarative specs and imperative processing
+  - Integrating declarative specs with OOP models and pure functions
+  - Incrementally migrating existing code into contracted specifications
+  - Versioning schemas, syntax, and DSL semantics
+  - New default values and the risk of breaking legacy behavior
+  - Swapping execution engines or upgrading tools while checking compatibility
+  - Migrating data alongside specifications when contracts change
+  - Deploying specs with preflight validation and rollback capability
+  - Managing ownership, review workflows, and change approvals
+  - Recognizing vendor lock-in costs and preserving exits via clear contracts
+- level1: Hands-On Practice
+  level2:
+  - Converting filtering, sorting, and aggregation from loops to specifications
+  - Comparing SQL, Java Streams, and a reference loop on the same dataset
+  - Building a dynamic search filter using composable Specifications
+  - Modeling business policies as data paired with a rule evaluator
+  - Specifying a scheduling problem with decision variables, domains, and constraints
+  - Designing cross-field validation returning structured violation reports
+  - Building a query expression AST in Java and interpreting it for results
+  - Adding an optimization pass to a DSL and testing semantic preservation
+  - Simulating a reconciler driving current state toward desired state
+  - Designing typed configuration with defaults, overrides, and schema validation
+  - Inspecting transactions and queries generated from Spring declarations
+  - Diagnosing a slow or wrong specification using data, plans, and runtime evidence
+- level1: Design Evaluation
+  level2:
+  - Defining target outcomes before choosing a declarative tool
+  - Selecting sufficient expressiveness for the domain and its users
+  - Making assumptions about ordering, nulls, duplicates, and determinism explicit
+  - Auditing state, side effects, and transaction boundaries
+  - Checking explainability, testability, and result reproducibility
+  - Evaluating optimization freedom vs. control delegated to the engine
+  - Spotting bloated configs, over-extended DSLs, and hidden dependencies
+  - Comparing declarative and imperative solutions by actual engineering cost
+  - Choosing SQL, Streams, rule engines, solvers, or direct code by fit
+  - Self-assessing with clear specifications, verified outputs, and execution metrics

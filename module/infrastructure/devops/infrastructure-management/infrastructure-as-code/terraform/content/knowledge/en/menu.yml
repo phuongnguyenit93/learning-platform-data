@@ -1,0 +1,451 @@
+menu:
+- level1: Terraform Overview
+  level2:
+  - What Terraform Is and How It Solves Infrastructure Management
+  - Declarative Infrastructure vs. Manual Provisioning
+  - Relationship Among Configuration, Desired State, State, and Real Infrastructure
+  - Roles of Terraform Core, Providers, Resources, Data Sources, and Modules
+  - Workflow from Writing Configuration to Plan, Apply, and Change Management
+  - Distinguishing Terraform from Configuration Management and Deployment Orchestrators
+  - Recognizing Terraform Limits in Application and Business Data Management
+  - Prerequisites and Roadmap for Safe Terraform Practice
+- level1: Installation and Getting Started
+  level2:
+  - Installing the Terraform CLI and Checking the Active Version
+  - Preparing Your Editor, HCL Extensions, and CLI Tooling
+  - Selecting a Practice Provider and Preparing Credentials
+  - Creating Your First Configuration with Cleanable Test Resources
+  - Running init, fmt, validate, plan, and apply for the First Time
+  - Inspecting Generated Files and Changes After Running Terraform
+  - Modifying an Attribute and Comparing the Next Plan Output
+  - Destroying Practice Resources and Verifying Zero Billable Leftovers
+- level1: Configuration Structure
+  level2:
+  - Distinguishing Root Modules from Child Modules in a Project
+  - Organizing .tf Files and How Terraform Loads Directory Configurations
+  - Conventional Roles of main.tf, variables.tf, outputs.tf, and versions.tf
+  - Using the terraform Block to Declare Tool and Provider Requirements
+  - Distinguishing .tf Configs, .tfvars Variable Files, and .tf.json Format
+  - Organizing examples, modules, tests, and Documentation Directories
+  - Managing .terraform, .terraform.lock.hcl, State, and Plans in Git
+  - Building a Proper .gitignore and Keeping Secrets Out of Repositories
+- level1: HCL and Data Types
+  level2:
+  - Syntax of Blocks, Arguments, Labels, Comments, and Expressions in HCL
+  - Distinguishing string, number, bool, and null Values
+  - Distinguishing list, set, map, tuple, and object
+  - Declaring Nested Type Constraints for Infrastructure Configs
+  - Understanding Automatic Type Conversions and Unconvertible Cases
+  - Distinguishing Required, Optional, and Defaulted Attributes
+  - Handling Unknown Values Before Apply vs. null
+  - Writing Multi-Line Strings, String Interpolation, and Escaping
+  - Reading Type Errors and Pinpointing Misconfigured Lines
+- level1: Expressions and Functions
+  level2:
+  - Referencing Attributes and Combining Expressions in Configuration
+  - Using Arithmetic, Comparison, Logical, and Conditional Expressions
+  - Using for Expressions to Transform Lists, Sets, and Maps
+  - Using Splat Expressions and Understanding Result Shapes
+  - Combining String, Numeric, and Collection Functions
+  - Using lookup, try, can, and coalesce Appropriately
+  - Transforming Data with jsonencode, jsondecode, yamlencode, and yamldecode
+  - Reading Files and Rendering Templates with file and templatefile
+  - Impact of Time-Dependent or Volatile Functions on Plans
+  - Evaluating Expressions Interactively with terraform console
+- level1: Input Variables
+  level2:
+  - Declaring Variables with type, description, and default
+  - Passing Values via terraform.tfvars and .auto.tfvars Files
+  - Passing Values via -var, -var-file, and TF_VAR Environment Variables
+  - Understanding Variable Value Precedence Order
+  - Designing Object and Map Variables for Multi-Resource Configs
+  - Applying Variable Validation to Catch Invalid Inputs Early
+  - Marking Variables sensitive and Understanding Redaction Limits
+  - Distinguishing nullable from Default Values and Omitted Inputs
+  - Managing Per-Environment Variable Files Without Copying Secrets
+  - Designing Clean Variable Interfaces and Avoiding Sprawling Inputs
+- level1: Locals and Outputs
+  level2:
+  - Using locals to Name Expressions and Reduce Duplication
+  - Distinguishing Local Values from Input Variables and Outputs
+  - Centralizing Naming Rules, Tags, and Shared Settings in locals
+  - Declaring Outputs to Expose Root and Child Module Results
+  - Reading Outputs in Standard, -raw, and -json Formats
+  - Passing One Module's Output as Another Module's Input
+  - Marking Sensitive Outputs and Controlling Where Values Are Recorded
+  - Designing Stable Output Contracts for Module Consumers
+  - Avoiding Exposing Entire Resource Objects When Only Specific Attributes Are Needed
+- level1: Providers and Registry
+  level2:
+  - Understanding Providers as the Bridge Between Terraform and External APIs
+  - Finding Providers in the Terraform Registry and Reviewing Sources
+  - Declaring required_providers with Source and Version Constraints
+  - Configuring Providers and Separating Config from Credentials
+  - Using Multiple Provider Configurations with alias
+  - Passing Providers to Child Modules and Declaring configuration_aliases
+  - Default Providers, Inherited Providers, and Multi-Provider Module Limits
+  - Reading Provider Schemas, Resource Docs, and Data Source Docs
+  - Managing Plugin Caching, Mirrors, and Air-Gapped Environments
+  - Verifying Provider Trust, Checksums, and Usage Policies
+- level1: Resources and Data Sources
+  level2:
+  - Declaring Resources and Identifying Terraform-Managed Infrastructure
+  - Distinguishing Configuration Arguments from Provider-Computed Attributes
+  - Reading Resource Identifiers and Resource Addresses in Config
+  - Using Data Sources to Query Existing Infrastructure
+  - Distinguishing Creating New Resources from Referencing External Ones
+  - When Data Sources Are Read During Plan vs. Apply
+  - Combining Multiple Resources to Model an Infrastructure Component
+  - Identifying In-Place Updatable Attributes vs. Force-New Replacements
+  - Controlling Ownership Boundaries When Multiple Tools Manage Resources
+- level1: Dependency Graph
+  level2:
+  - Understanding the Dependency Graph and Why File Order Does Not Dictate Creation Order
+  - Creating Implicit Dependencies Through Attribute References
+  - Using depends_on for Relationships Not Expressed in Data
+  - Distinguishing Dependencies Across Resources, Data Sources, and Modules
+  - Spotting Over-Broad Dependencies That Make Plan Values Unknown
+  - Reading Dependency Cycle Errors and Breaking Circular References
+  - Parallel Execution and Limits Imposed by APIs or Dependencies
+  - Using terraform graph to Inspect Resource Relationships
+  - Designing Clear Data Flows Instead of Unnecessary Explicit Dependencies
+- level1: Meta-Arguments and Dynamic Config
+  level2:
+  - Using count to Create Multiple Instances of a Resource or Module
+  - Using for_each with Maps or Sets Having Stable Keys
+  - Distinguishing count.index from each.key and each.value
+  - Impact of List Reordering on Count-Indexed Resource Addresses
+  - Designing Stable for_each Keys and Avoiding Unknown Values
+  - Conditional Resource Creation and Handling Non-Existent Outputs
+  - Using dynamic Blocks for Repeating Nested Blocks
+  - Distinguishing dynamic Blocks from Resources or Modules Using for_each
+  - Transforming Nested Data with flatten and for Expressions
+  - Keeping Configurations Readable as Resource Variants Grow
+- level1: Resource Lifecycle
+  level2:
+  - Understanding Create, Update, Replace, and Destroy Actions in Plans
+  - Using create_before_destroy and Checking Name or Capacity Constraints
+  - Using prevent_destroy and Its Limits When Config Blocks Are Removed
+  - Using ignore_changes When External Components Manage Attributes
+  - Risks of Masking Real Drift by Ignoring Too Many Attributes
+  - Declaring replace_triggered_by for Targeted Replacement Conditions
+  - Distinguishing Resource Lifecycle Rules from Execution Dependencies
+  - Forcing Controlled Replacements with the -replace Flag
+  - Assessing Replacement Impact on Data, Connections, and Downtime
+  - Designing Separate Approval Workflows for Destructive Changes
+- level1: Terraform CLI Workflow
+  level2:
+  - Initializing Working Directories and Dependencies with terraform init
+  - Formatting Code with terraform fmt and Checking with terraform validate
+  - Generating Execution Plans with terraform plan
+  - Saving Plans with -out and Applying the Exact Approved Plan File
+  - Inspecting Config, State, and Plans with terraform show
+  - Checking Outputs, Providers, and Workspaces with Appropriate Commands
+  - Distinguishing terraform destroy from Removing Resources in Config
+  - Non-Interactive Mode, -input=false, and Handling Exit Codes
+  - Using -detailed-exitcode to Distinguish Errors, No-Op, and Changes
+  - Purpose and Limits of -target in Exceptional Situations
+  - Managing Working Directories, Environment Variables, and CLI Flags in Scripts
+- level1: Reading and Reviewing Plans
+  level2:
+  - Reading Add, Change, Destroy, and Replace Symbols in Plan Output
+  - Distinguishing Config-Driven Changes from Real-World Drift Detections
+  - Understanding known after apply Values and Pre-Execution Inference Limits
+  - Spotting Unexpected Diffs from Providers, Defaults, or Expressions
+  - Checking Sensitive Attributes and Data Potentially Stored in Plan Files
+  - Assessing Impact on Names, Network Addresses, Data, and Access Control
+  - Reviewing Plans by Environment, Account, Region, and Blast Radius
+  - Reading JSON Plans to Support Automated Policy and Review Tools
+  - Detecting Stale Plans and When Re-Planning Is Required Before Apply
+  - Establishing Plan Approval Criteria and Recording Approver Audit Trails
+- level1: Terraform State
+  level2:
+  - Understanding State as the Mapping Between Config and Real Resources
+  - Distinguishing State, Configuration, and Infrastructure Backups
+  - Reading Resource, Module, and Instance Addresses in State
+  - Listing and Inspecting Objects with terraform state list and state show
+  - Understanding lineage, serial, and State Version Identity
+  - Identifying Sensitive Data Potentially Stored in State
+  - Inspecting State for Troubleshooting Without Editing JSON Directly
+  - Understanding How State Can Change Even When No New Resources Are Created
+  - Managing Each Infrastructure Object Under One Clear Owning Address
+  - Distinguishing Lost State from Deleted Real-World Infrastructure
+- level1: Backends and State Locking
+  level2:
+  - Distinguishing Local Backends from Remote Backends
+  - Choosing Backends by Storage, Locking, and Access Control Capabilities
+  - Declaring Backends and Using Partial Configuration Appropriately
+  - Reinitializing Backends and Distinguishing -reconfigure from -migrate-state
+  - Understanding State Locking and Backend Support Requirements
+  - Handling Lock Contention, Timeouts, and Active Runs
+  - Using force-unlock Only After Verifying No Owning Process Remains
+  - Securing State with Encryption, Access Controls, Versioning, and Retention
+  - Managing Backend Credentials Separately from Provider Credentials
+  - Migrating State Between Backends and Verifying Post-Migration Integrity
+- level1: Team Collaboration
+  level2:
+  - Structuring Git Repositories for Terraform and Contribution Rules
+  - Separating Config Authors, Plan Reviewers, and Apply Operators
+  - Syncing Terraform Versions, Providers, and Lock Files Across Teammates
+  - Preventing Concurrent Applies Against the Same Infrastructure Scope
+  - Linking Pull Requests to Plans, Actual Changes, and Work Items
+  - Separating State Read Permissions from Resource Modification Privileges
+  - Handling Out-of-Band Emergency Changes and Reconciling Them Back
+  - Maintaining Runbooks, Ownership, and Handover Processes
+  - Preventing Conflicts When Multiple Root Modules Touch the Same Resource
+- level1: Building Modules
+  level2:
+  - Deciding When to Extract a Child Module vs. Keeping Inline Config
+  - Designing Modules Around a Cohesive Infrastructure Capability
+  - Declaring Module Inputs, Outputs, and Internal Resources
+  - Calling Modules from Local Paths, Git Repositories, or Registries
+  - Passing Data and Composing Modules via Inputs and Outputs
+  - Designing Module Interfaces with Type Constraints and Validation
+  - Writing READMEs, Examples, and Usage Lifecycle Guides
+  - Setting Terraform/Provider Requirements and Receiving Provider Configs
+  - Packaging an Infrastructure Component into a Reusable Module
+- level1: Advanced Module Design
+  level2:
+  - Distinguishing Base Modules, Composed Modules, and Environment Root Modules
+  - Applying Dependency Inversion by Accepting Inputs Instead of Fetching Everything
+  - Avoiding Over-Parameterized Modules with Excessive Feature Flags
+  - Managing Multiple Accounts or Regions with Provider Aliases and Composition
+  - Designing Stable Outputs and Limiting Exposure of Internal Details
+  - Using count, for_each, and depends_on When Calling Modules
+  - Managing Multi-Provider Modules and configuration_aliases Requirements
+  - Assessing Impact of Changing Structure or Resource Addresses in Modules
+  - Compatibility Testing and Writing Upgrade Guides for Module Consumers
+  - Distributing Internal Modules with Clear Ownership and Quality Standards
+- level1: Environments and Workspaces
+  level2:
+  - Distinguishing Application Environments from Terraform CLI Workspaces
+  - Understanding That Workspaces Separate State but Not Credentials
+  - Creating, Selecting, Listing, and Deleting CLI Workspaces Safely
+  - Using Separate Directories or Root Modules per Environment
+  - Comparing Variable Files, Workspaces, and Separate Accounts for Isolation
+  - Isolating Backends, State, and Execution Permissions Across Dev, Staging, and Prod
+  - Avoiding Deriving All Security Policies Solely from terraform.workspace
+  - Splitting State by Ownership, Lifecycle, and Blast Radius
+  - Exchanging Data Between States via Outputs or Published Artifacts
+  - Evaluating Broad Read Permission Risks of terraform_remote_state
+- level1: Version Management
+  level2:
+  - Declaring required_version for the Terraform CLI
+  - Selecting Provider and Module Version Constraints by Compatibility
+  - Understanding .terraform.lock.hcl Provider Selections and Checksums
+  - Distinguishing Provider Locking from Pinning Module Versions
+  - Pinning Git Module Sources by Appropriate Tags or Commits
+  - Controlled Dependency Updates with terraform init -upgrade
+  - Preparing Lock File Checksums for Multiple Execution Platforms
+  - Reading Terraform Upgrade Guides and Provider Schema Changes
+  - Testing Upgrades on Low-Risk Scopes Before Critical Environments
+  - Preparing Rollback Plans and State Version Downgrade Limits
+- level1: Importing Existing Infrastructure
+  level2:
+  - Evaluating Existing Resource Scope Before Adopting into Terraform
+  - Distinguishing Resource Import from Auto-Discovering Full Architectures
+  - Determining Config Addresses and Import IDs from Provider Docs
+  - Using terraform import and Inspecting State Afterward
+  - Declaring import Blocks to Express Imports in Configuration
+  - Using Config Generation When Appropriate and Reviewing Generated Code
+  - Importing Resources Inside Modules or Using count and for_each
+  - Aligning Configuration so Post-Import Plans Show Zero Unexpected Changes
+  - Clarifying Ownership When Importing Resources Managed by Other Tools
+  - Importing in Small Batches and Recording Reconciliation Evidence
+- level1: Safe Refactoring
+  level2:
+  - Distinguishing Configuration Renames from Real Resource Replacements
+  - Using moved Blocks to Record Resource Address Changes
+  - Moving Resources into Modules While Preserving Mapping to Live Resources
+  - Migrating from count to for_each with Explicit Instance Mapping
+  - Moving Addresses with terraform state mv When Appropriate
+  - Distinguishing Removing from State (state rm / removed) from Destruction
+  - Splitting or Merging State with Locking, Backups, and Stepwise Checks
+  - Updating Provider Addresses and Using state replace-provider
+  - Checking Plans Before and After Refactoring to Catch Destructive Diffs
+  - Maintaining Move History and Upgrade Instructions for Module Users
+- level1: Drift and Synchronization
+  level2:
+  - Understanding Drift When Live Infrastructure Diverges from Config and State
+  - 'Identifying Causes: Manual Edits, External Services, and Automated Policies'
+  - Distinguishing Standard Plans from refresh-only Plans
+  - Impact of -refresh=false on Plan Accuracy and Reliability
+  - Deciding Whether to Revert Drift or Accept External Changes
+  - Updating Config to Capture Valid Changes Without Masking Drift
+  - Distinguishing ignore_changes from Drift Detection Mechanisms
+  - Scheduling Drift Checks and Triaging Severity Levels
+  - Reconciling Out-of-Band Deleted or Modified Resources Before Re-Applying
+- level1: Conditions and Checks
+  level2:
+  - Distinguishing fmt, validate, validation, precondition, postcondition, and check
+  - Writing validation Blocks for Input Constraints
+  - Applying precondition Blocks for Pre-Operation Checks
+  - Applying postcondition Blocks to Verify Read or Created Results
+  - Using check Blocks and Understanding Non-Blocking Warning Behavior
+  - Designing Contextual Error Messages with Actionable Remediation Hints
+  - Handling Conditions Dependent on Values Unknown Before Apply
+  - Distinguishing In-Config Checks from Integration Tests and Org Policies
+  - Avoiding Redundant Checks or Unnecessary Graph Dependencies
+- level1: Testing Terraform
+  level2:
+  - Building a Testing Pyramid from Static Checks to Real Infrastructure
+  - Organizing .tftest.hcl Files and Running terraform test
+  - Distinguishing Plan-Only Tests from Apply-Based Resource Tests
+  - Passing Variables and Writing Assertions for Critical Module Behavior
+  - Testing Invalid Inputs and Expected Failure Cases
+  - Using Mock Providers and Overrides Based on Version Support
+  - Designing Isolated Test Environments with Least-Privilege Credentials
+  - Combining Linting, Config Scanning, and Security Checks When Appropriate
+  - Verifying Cleanup Results and Detecting Leaked Test Resources
+  - Writing Meaningful Tests Instead of Mirroring Config Structure
+- level1: Security and Secrets
+  level2:
+  - Identifying Where Secrets Can Appear in Config, State, Plans, and Logs
+  - Distinguishing sensitive Marking from Real Encryption and Data Protection
+  - Supplying Credentials via Workload Identity or Secret Managers
+  - Preferring Short-Lived Credentials with Scoped Execution Permissions
+  - Designing Least-Privilege Provider Roles and Separate Backend Permissions
+  - Protecting .tfvars Files, Plan Artifacts, Caches, and .terraform Directories
+  - Controlling Access to State and Outputs Shared Across Root Modules
+  - Reviewing Third-Party Modules, Providers, and External Scripts Before Running
+  - Preventing Secret Leakage in Outputs, Provisioners, and Debug Logs
+  - Responding to Leaked Tokens or State and Assessing Blast Radius
+  - Managing Ephemeral Values Based on Terraform and Provider Support
+- level1: CI/CD Integration
+  level2:
+  - Designing Terraform Pipelines from Pull Request to Infrastructure Change
+  - Running fmt, validate, and Tests Before Generating Plans
+  - Generating Plans for the Exact Commit, Inputs, Backend, and Environment
+  - Storing Plan Artifacts with Access Controls and Expiration
+  - Enforcing Approvals and Applying the Exact Approved Plan
+  - Using OIDC or Identity Federation for Short-Lived Credentials
+  - Separating Permissions for Plan Jobs and Apply Jobs When Supported
+  - Preventing Concurrent Runs with State Locking and Pipeline Concurrency
+  - Handling Untrusted Pull Requests Without Exposing Secrets to External Code
+  - Handling Stale Plans, Canceled Jobs, and Mid-Run Apply Failures
+  - Archiving Logs, Exit Codes, and Traceability Links from Commit to Run
+- level1: HCP Terraform and Enterprise
+  level2:
+  - Distinguishing Terraform CLI, HCP Terraform, and Terraform Enterprise
+  - Managed Platform Workspaces vs. Local CLI Workspaces
+  - Choosing VCS-Driven, CLI-Driven, or API-Driven Workflows
+  - Managing Remote State and Selecting Terraform Execution Modes
+  - Configuring Variables, Variable Sets, and Team Access Permissions
+  - Managing Run Lifecycles, Approvals, Cancellations, and Queued Runs
+  - Publishing Internal Modules and Providers via Private Registries
+  - Understanding Agent Roles for Private Network Connectivity
+  - Integrating Policy Checks, Run Tasks, and Cost Estimation When Supported
+  - Verifying Plan Tiers, Feature Scope, and Operational Responsibilities
+- level1: Policy and Cost Controls
+  level2:
+  - Distinguishing Config Validation from Mandatory Organizational Policies
+  - Defining Rules for Allowed Regions, Encryption, Tagging, and Resource Types
+  - Evaluating Policy as Code with Sentinel or Equivalent Tools
+  - Placing Policy Enforcement Before Apply Approval
+  - Managing Policy Exceptions, Expiration, and Approving Owners
+  - Reading Cost Estimates and Limitations Compared to Actual Billing
+  - Enforcing Cost Allocation Tags and Resource Ownership
+  - Controlling Lab Resources, Scheduled Cleanup, and Budgets
+  - Archiving Compliance Evidence Linked to Infrastructure Changes
+- level1: Networking and Connectivity
+  level2:
+  - Modeling Networks, Subnets, Routes, and Zones with Resources
+  - Designing CIDR Inputs and Validating Address Range Relationships
+  - Managing Firewalls and Security Groups with Least Privilege
+  - Referencing Existing Network Resources via Data Sources
+  - Exporting Network Outputs for Compute and Service Modules
+  - Distinguishing Network Resource Provisioning from Connectivity Verification
+  - Recognizing Network Changes That Can Cut Off Terraform Runner Access
+  - Applying Connectivity Rule Changes with Plans and Verification Evidence
+- level1: Compute and Storage
+  level2:
+  - Modeling Compute Instances, Disks, Instance Groups, and Storage Resources
+  - Selecting Images or Templates and Controlling Reproducibility
+  - Separating Ephemeral Compute Configuration from Persistent Data
+  - Managing Access Controls, Service Identities, and Bootstrap Inputs
+  - Designing Disk Lifecycles, Snapshots, and Data Protection on Replacement
+  - Handling Unique Names and Capacity Limits with create_before_destroy
+  - Managing Data Service Config Without Putting Business Data in State
+  - Resizing Instances or Updating Images and Checking Replacement Impact
+  - Verifying Costs, Orphaned Resources, and Destruction Order
+- level1: Machine Bootstrapping and Configuration
+  level2:
+  - Distinguishing Infrastructure Provisioning from In-Guest Configuration
+  - Using User Data or cloud-init for Appropriate Bootstrapping
+  - Rendering Bootstrap Scripts Safely with templatefile
+  - Recognizing Risks of Embedding Secrets in User Data and Templates
+  - Treating Provisioners as a Last Resort Rather Than Default Config Mechanism
+  - Distinguishing local-exec, remote-exec, and connection Blocks
+  - Evaluating Provisioner Timing, Failures, and Idempotency Limits
+  - Combining Terraform with Immutable Images or Configuration Management Tools
+  - Verifying Service Readiness Rather Than Relying Only on Creation Status
+- level1: Kubernetes and Services
+  level2:
+  - Separating Cluster Provisioning in Terraform from App Delivery Tools
+  - Using Providers Appropriately to Manage Kubernetes or External Services
+  - Managing Connection Info, Identities, and API Access Permissions
+  - Separating Cluster Lifecycle from In-Cluster Dependent Resources
+  - Handling Challenges When Providers Connect to Not-Yet-Created Clusters
+  - Integrating Terraform with Helm or GitOps Without Ownership Conflicts
+  - Splitting State or Execution Phases Along Sensible Lifecycle Boundaries
+  - Verifying Destruction Order so APIs Are Not Deleted Before Dependent Resources
+  - Deciding When to Hand Ongoing Management to Dedicated Controllers
+- level1: Observability and Diagnostics
+  level2:
+  - Reading Terraform Diagnostics and Separating Syntax, Type, Provider, and API Errors
+  - Diagnosing init, Provider Download, and Module Fetch Failures
+  - Investigating Auth, Permission, Account, and Region Errors
+  - Handling API Rate Limits, Timeouts, and Eventual Consistency
+  - Investigating Failed Applies After Partial Resource Creation
+  - Using TF_LOG and TF_LOG_PATH While Controlling Sensitive Data
+  - Correlating Resource Addresses in Errors with Configuration and State
+  - Collecting Version Info, Plans, and Logs to Reproduce Issues
+  - Recognizing Valid Configs Hitting Provider Bugs or API Limits
+  - Recording Root Causes, Fixes, and Verifying with a Clean Plan
+- level1: Backup and Recovery
+  level2:
+  - Identifying Artifacts to Back Up Beyond Terraform Config Files
+  - Enabling Backups and Versioning on State Storage Backends
+  - Assessing Corrupted State, Lost State, and Out-of-Sync State
+  - Restoring Verified State Snapshots and Checking lineage and serial
+  - Using state pull and state push in Controlled Recovery Procedures
+  - Cleaning Up Stale Locks Left by Crashed Processes
+  - Reconciling Live Resources and Re-Importing When Full State Cannot Be Restored
+  - Distinguishing Config Rollback from Recovering Destroyed Data and Resources
+  - Rehearsing Recovery Drills and Documenting RTO and Potential Data Loss
+- level1: Performance and Scale
+  level2:
+  - Measuring init, refresh, plan, and apply Timings Before Optimizing
+  - Analyzing Impact of Resource Counts, Data Sources, and Dependency Graphs
+  - Tuning -parallelism for API Rate Limits and Provider Characteristics
+  - Using Plugin Caches and Reliable Dependency Mirrors in CI
+  - Reducing Broad Dependencies and Redundant Data Source Lookups
+  - Splitting State by Ownership and Lifecycle Rather Than Resource Count Alone
+  - Designing Clean Data Contracts Between States to Reduce Tight Coupling
+  - Managing Timeouts, Retries, and Service Quotas per Provider Docs
+  - Evaluating Maintenance Overhead as Modules, Workspaces, and Pipelines Grow
+- level1: Design Patterns and Pitfalls
+  level2:
+  - Applying Module Composition Over Deeply Nested Module Trees
+  - Organizing Shared Infrastructure vs. Per-Environment Resources
+  - Managing Multiple Accounts or Regions with Clear State Boundaries
+  - Avoiding Hardcoded Environment Details, Credentials, and Mutable IDs
+  - Avoiding Monolithic States or Circular Cross-State Dependencies
+  - Avoiding timestamps or Volatile Values That Cause Perpetual Diffs
+  - Avoiding Overuse of -target, -auto-approve, and ignore_changes
+  - Not Treating a Successful Apply as Proof That Services Work Properly
+  - Checking Ownership Boundaries Before Multi-Tool Resource Management
+  - Building Pre-Deploy and Pre-Destroy Review Checklists
+- level1: Capstone Practice
+  level2:
+  - Building Your First Terraform Project with Variables, Locals, Outputs, and Docs
+  - Extracting Repeated Config into a Module with Examples and Tests
+  - Provisioning Networking and Compute and Verifying Live Connectivity
+  - Configuring Remote Backends, State Locking, and Pull-Request Workflows
+  - Organizing Two Environments with Independent State and Execution Permissions
+  - Importing Existing Resources and Converging to a Zero-Diff Plan
+  - Renaming and Moving Resources into Modules Without Recreating Infrastructure
+  - Simulating Drift and Choosing to Revert or Codify Justified Changes
+  - Building a CI/CD Pipeline with Tests, Plan Approvals, and Artifact-Pinned Applies
+  - Simulating Failed Applies, Stale Locks, and Recovering from Backed-Up State
+  - Auditing Secrets, Permissions, Costs, and Tearing Down All Practice Resources

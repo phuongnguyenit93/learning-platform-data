@@ -1,0 +1,317 @@
+menu:
+- level1: Overview
+  level2:
+  - 'Excel in Java: data exchange, reporting, and automation use cases'
+  - 'Workbooks, sheets, rows, columns, and cells: foundational concepts'
+  - Relationship among cell data, cell types, formulas, and visual formatting
+  - 'Import pipelines: receiving files, reading, validating, and converting'
+  - 'Export pipelines: preparing data, building workbooks, and delivering files'
+  - Distinguishing machine-readable data files from human-facing reports
+  - Scope of Excel libraries versus features requiring a spreadsheet application
+- level1: File Formats
+  level2:
+  - 'XLS, XLSX, and XLSM: structure, compatibility, and choosing a format'
+  - 'HSSF, XSSF, and SXSSF in Apache POI: roles and limitations'
+  - 'XLSX internals: ZIP packaging, XML parts, relationships, and shared components'
+  - Row, column, cell length, and styling limits by file format
+  - 'File extensions, MIME types, and magic bytes: identifying formats reliably'
+  - 'Macro-enabled workbooks: content preservation requirements and processing limits'
+  - 'Converting between XLS and XLSX: features that can be lost'
+  - Compatibility with Microsoft Excel, LibreOffice, and online viewers
+- level1: Java Setup
+  level2:
+  - Declaring Apache POI dependencies in Gradle or Maven Java projects
+  - Distinguishing poi from poi-ooxml and related transitive dependencies
+  - Managing library versions and resolving dependency conflicts
+  - Structuring reader, writer, mapper, and validator components
+  - Working with Path, InputStream, OutputStream, and byte arrays
+  - Managing Workbook instances and streams with try-with-resources
+  - Creating a minimal read/write example to verify the environment
+- level1: Excel Object Model
+  level2:
+  - Workbook, Sheet, Row, and Cell in the Apache POI object model
+  - Zero-based row and column indices versus Excel A1 notation
+  - 'CellReference and CellRangeAddress: representing cell addresses and ranges'
+  - Distinguishing non-existent cells, blank cells, and empty string cells
+  - Sparse rows, sparse cells, and limitations of default iterators
+  - 'Last row index versus physical row count: interpreting values accurately'
+  - 'Sheet state: ordering, active sheet, hidden, and visible'
+  - Object lifecycles and safe workbook usage boundaries
+- level1: Reading Workbooks
+  level2:
+  - Opening workbooks from files or streams using WorkbookFactory
+  - Selecting sheets by name or index and handling missing sheets
+  - Iterating rows and cells by index or iterator
+  - MissingCellPolicy options when reading absent cells
+  - Identifying header rows, data regions, and termination conditions
+  - Reading multiple sheets and distinguishing per-sheet structures
+  - Detecting blank rows, hidden rows, and out-of-table cells
+  - 'Reading merged regions: where values are stored and how to interpret them'
+  - Handling malformed, corrupted, and password-protected files
+- level1: Writing Workbooks
+  level2:
+  - Creating new workbooks with HSSFWorkbook or XSSFWorkbook
+  - Creating sheets and naming them according to Excel rules
+  - Creating rows and cells and writing values with appropriate data types
+  - Writing a data table with headers and stable column ordering
+  - Writing multiple sheets and handling duplicate sheet names
+  - Opening existing files to update targeted cells or ranges
+  - Exporting workbooks to files, streams, and in-memory buffers
+  - Writing to a temporary file and replacing the target atomically
+  - Closing resources and verifying generated files reopen cleanly
+- level1: Data Types
+  level2:
+  - 'CellType: STRING, NUMERIC, BOOLEAN, FORMULA, BLANK, and ERROR'
+  - Reading raw values versus formatted display strings with DataFormatter
+  - Locale and number formatting when converting cell values to text
+  - Identifiers, phone numbers, and leading-zero data
+  - Excel numeric precision limits for long and BigDecimal values
+  - Choosing numeric versus string storage for currencies and business codes
+  - Boolean cell values and input conversion rules
+  - Unicode characters, line breaks, and multi-format rich text
+  - 'Error cells and FormulaError: detecting, recording, and reporting'
+- level1: Dates and Times
+  level2:
+  - 'Dates and times in Excel: serial numbers and display formats'
+  - The 1900 date system, 1904 date system, and compatibility edge cases
+  - Detecting date-formatted cells with DateUtil and cell formats
+  - Reading and writing LocalDate, LocalDateTime, and Java time types
+  - Time zones, instants, and zone-less local date-time values
+  - Distinguishing string-stored dates from numeric serial dates
+  - Durations, fractional days, and elapsed time formatting
+  - Validating invalid dates and avoiding speculative date parsing
+- level1: Data Mapping
+  level2:
+  - Designing target DTOs decoupled from workbook layout
+  - Mapping columns by fixed index versus header name
+  - Normalizing headers with whitespace, case differences, or aliases
+  - Detecting missing required columns and duplicate headers
+  - Type converters for numbers, dates, enums, and optional values
+  - Distinguishing missing cell values from business default values
+  - Mapping related data across multiple sheets by key
+  - Managing column schema changes and import template versions
+- level1: Data Validation
+  level2:
+  - Layering file structure, data type, and business rule checks
+  - Validating required fields, lengths, value ranges, and regex patterns
+  - Validating cross-column relationships within the same row
+  - Detecting duplicate keys within the file and against persisted records
+  - Validating cross-sheet references and external lookup tables
+  - Attaching errors with sheet name, row number, column name, and raw value
+  - Choosing fail-fast, error collection, or partial ingestion strategies
+  - Generating downloadable error reports while preserving original input data
+- level1: Cell Styling
+  level2:
+  - 'CellStyle, Font, and DataFormat: core formatting building blocks'
+  - Reusing styles to stay within workbook CellStyle limits
+  - Formatting integers, decimals, percentages, currencies, and plain text
+  - Font families, sizes, colors, and text emphasis
+  - Background colors, fill patterns, and cell borders
+  - Alignment, indentation, text rotation, and text wrapping
+  - Indexed palette colors in HSSF versus RGB colors in XSSF
+  - Cloning styles within a workbook and across workbooks
+  - RichTextString for multiple font styles inside a single cell
+  - Consistent styling conventions for headers, body cells, totals, and alerts
+- level1: Sheet Layout
+  level2:
+  - Column widths, row heights, and readability impact
+  - 'Auto-sizing columns: when to apply, performance cost, and limitations'
+  - Merging cells, unmerging, and avoiding overlapping merged regions
+  - Freezing panes and splitting views
+  - Hiding or showing rows, columns, and gridlines
+  - Grouping rows and columns with outline collapse levels
+  - 'Inserting, shifting, and deleting rows: impact on data and references'
+  - Copying rows or sheets and checking associated metadata
+  - Structuring titles, data sections, footnotes, and summary blocks in reports
+- level1: Formulas
+  level2:
+  - Writing formula expressions with setCellFormula
+  - Relative, absolute, and mixed cell references
+  - Cross-sheet references and sheet names containing special characters
+  - Distinguishing formula expressions, cached results, and recalculated values
+  - 'FormulaEvaluator: evaluating single or multiple cells and updating cached values'
+  - Forcing recalculation on workbook open and limitations of this approach
+  - Common function groups for aggregation, conditionals, text, and lookups
+  - Unsupported functions, external links, and formula evaluation errors
+  - Copying formulas across rows with reference adjustment rules
+  - 'Reading formula cells on import: which value to trust and how to validate'
+- level1: Tables and Ranges
+  level2:
+  - Tracking dynamic data ranges as table row counts grow or shrink
+  - Creating structured tables with XSSFTable
+  - Column headers, totals rows, and table styles
+  - AutoFilter and filter range configuration
+  - 'Named ranges: creating, reading, updating, and scope rules'
+  - Structured table references in formulas and compatibility considerations
+  - Resizing table ranges when appending rows
+  - Distinguishing Excel AutoFilter metadata from filtering data in Java
+- level1: Input Constraints
+  level2:
+  - 'DataValidation: purpose and enforcement limits in spreadsheet applications'
+  - Explicit dropdown lists and lists backed by named ranges
+  - Integer, decimal, date, and text length constraints
+  - Formula-based constraints and cross-cell relationships
+  - Input prompts and validation error alert dialogs
+  - Blank-cell allowance rules and extending validation ranges
+  - Cascading dependent dropdown lists across columns and compatibility issues
+  - Re-validating in Java because in-sheet Excel rules can be bypassed
+- level1: Conditional Formatting
+  level2:
+  - Distinguishing static formatting from conditional formatting
+  - Creating value-based and formula-based conditional rules
+  - Highlighting duplicate values, missing values, or threshold breaches
+  - Color scales, data bars, and icon sets
+  - Rule evaluation priority and stop-if-true behavior
+  - Adjusting conditional formatting ranges as row counts change
+  - Library limitations and verifying rendering in target spreadsheet apps
+- level1: Report Templates
+  level2:
+  - Designing template files with static regions and dynamic data zones
+  - Loading templates and locating target regions via named ranges or placeholders
+  - Replacing header titles, report parameters, and recipient metadata
+  - Repeating detail row sections over data collections
+  - Cloning styles and formulas from template prototype rows
+  - Shifting summary sections dynamically as detail rows expand
+  - Preserving images, charts, named ranges, and print settings from templates
+  - Versioning report templates and detecting incompatible template files
+  - Separating report data preparation from workbook presentation logic
+- level1: Aggregations and Charts
+  level2:
+  - Aggregating data in Java versus using workbook formulas
+  - Group subtotals, grand totals, and handling empty datasets
+  - SUBTOTAL and aggregating dynamically when users filter tables
+  - 'Pivot tables: source ranges, pivot caches, and refresh behavior'
+  - Building charts with XDDF components in XSSF
+  - Chart axes, data series, data labels, and legends
+  - 'Bar, line, and pie charts: choosing the right visual for the report'
+  - Binding chart series to data ranges and updating row counts
+  - Inspecting charts and pivot tables after opening in target spreadsheet apps
+- level1: Objects and Links
+  level2:
+  - Inserting images and choosing suitable image formats
+  - 'Drawing and ClientAnchor: anchoring images by row, column, and dimensions'
+  - Image scaling, file size impact, and layout when column widths change
+  - Creating, reading, and removing cell comments supported by Apache POI
+  - Distinguishing legacy cell notes from threaded modern comments
+  - Hyperlinks to web URLs, email addresses, files, and workbook locations
+  - Document properties such as author, title, and core metadata
+  - 'Embedded objects and external links: detection and preservation limits'
+- level1: Print Setup
+  level2:
+  - Paper size, page orientation, and print scaling
+  - Fit-to-page width and height configuration
+  - Page margins and centering tables on printed pages
+  - Print areas and repeating header rows or columns
+  - Automatic versus manual page breaks
+  - Headers, footers, page numbers, and report metadata
+  - Distinguishing Excel generation from PDF or image rendering
+  - Print-preview verification for wide tables and multi-page reports
+- level1: CSV and TSV
+  level2:
+  - Distinguishing CSV and TSV text files from true Excel workbooks
+  - Choosing delimiters, quote characters, and escaping rules
+  - Handling fields containing delimiters, quotes, or embedded newlines
+  - UTF-8, BOM, and Vietnamese diacritic recognition in target spreadsheet apps
+  - Decimal separators, dates, and regional locale differences
+  - Reading and writing with a proper CSV library instead of manual string splitting
+  - Preserving identifiers and limitations of plain-text tabular formats
+  - Converting CSV to XLSX with explicit cell data types
+  - Preventing formula injection when CSV fields are opened in Excel
+- level1: Reading Large Files
+  level2:
+  - Recognizing out-of-memory risks when loading entire workbooks into memory
+  - 'Event-based reading models: SAX for XLSX and HSSF event API for XLS'
+  - XSSFReader, SharedStrings, and StylesTable in streaming XLSX parsing
+  - Reconstructing column positions from XML cell references
+  - Handling missing cells, shared strings, inline strings, and formula cells
+  - Converting numbers and dates under the event-driven model
+  - Reading row by row, batching records, and handing off downstream
+  - Error handling, cancellation, and resource cleanup on early abort
+  - Weighing implementation complexity against memory savings
+- level1: Writing Large Files
+  level2:
+  - SXSSFWorkbook and its in-memory sliding row window
+  - Configuring window size and flushing rows to temporary disk storage
+  - Limitations on accessing or modifying already-flushed rows
+  - 'SXSSF temporary files: disk footprint, compression, and cleanup'
+  - 'Inline strings versus shared strings table: memory trade-offs'
+  - Tracking columns for auto-sizing during streaming writes
+  - Cost of cell styles, merged regions, comments, and auxiliary objects
+  - Streaming source records in batches instead of materializing full lists
+  - Splitting data across multiple sheets or files when format limits are exceeded
+- level1: Performance
+  level2:
+  - Budgeting heap memory, temporary disk space, and runtime per job
+  - Reusing CellStyle, Font, and DataFormat definitions
+  - Reducing unnecessary auto-sizing, cell merging, and formula recalculations
+  - Fetching source data in batches and avoiding N+1 per-row queries
+  - Bounding concurrency and avoiding sharing workbooks across threads
+  - Benchmarking throughput, memory usage, and output size with realistic data
+  - Load testing scale tiers and pinpointing bottlenecks
+  - Enforcing resource limits and handling threshold breaches gracefully
+- level1: Security
+  level2:
+  - Treating uploaded spreadsheet files as untrusted input
+  - Validating file size, true file signature, and upload origin
+  - ZIP bomb risks in XLSX archives and decompression bounds
+  - Limiting sheet count, row count, column count, cell length, and parse time
+  - Preventing untrusted inputs from becoming active formulas or dangerous links
+  - 'Macros, embedded objects, and external references: acceptance policies'
+  - Distinguishing cell or sheet protection from file encryption
+  - Reading and writing encrypted workbooks within library capabilities
+  - Securing passwords, temporary files, and sensitive data in logs
+  - Updating POI dependencies and scanning for known vulnerabilities
+- level1: Application Integration
+  level2:
+  - Designing Excel import and export services decoupled from transport layers
+  - Receiving uploads via MultipartFile in Spring applications when needed
+  - Returning downloads with Content-Type, Content-Disposition, and Unicode filenames
+  - Choosing byte arrays, file resources, or streaming response bodies
+  - Upload limits, request timeouts, and response size constraints
+  - Synchronous processing versus background jobs for large reports
+  - Storing files locally or in object storage and managing access TTLs
+  - Access control, data scoping, and authorizing report downloads
+  - Cleaning up files upon completion, expiration, or job failure
+- level1: Transactions and Operations
+  level2:
+  - Transaction boundaries when importing data from workbooks
+  - 'All-or-nothing versus chunked batch commits: choosing consistency levels'
+  - Detecting duplicate imports and designing idempotent ingestion
+  - Recording read, valid, succeeded, and failed row counts
+  - Classifying file errors, data errors, system errors, and persistence failures
+  - Retry mechanisms for transient failures without duplicating records
+  - Job IDs, progress tracking, and reconciliation of import/export outcomes
+  - Structured contextual logging and operational metrics for Excel jobs
+- level1: Testing
+  level2:
+  - Unit testing type converters and column mappers with small fixtures
+  - Building in-memory workbooks for read and write tests
+  - Reopening exported workbooks to verify values, cell types, and structure
+  - Testing missing cells, empty rows, Unicode text, and leading-zero codes
+  - Testing dates, large numbers, formulas, and error cells
+  - Testing data validations, named ranges, styles, and print setups
+  - Testing corrupted files, encrypted workbooks, and resource limits
+  - Testing large-file streaming and verifying cleanup after failures
+  - Verifying compatibility and layout in actual spreadsheet applications
+  - Comparing semantic workbook content instead of raw XLSX zip bytes
+- level1: Troubleshooting
+  level2:
+  - File fails to open because content does not match the file extension
+  - Excel repair warnings and isolating the corrupted XML part
+  - Lost leading zeros or precision loss when reading and writing numbers
+  - Incorrect dates caused by format strings, date systems, or time zone shifts
+  - Formulas displaying wrong values or uncalculated cached results
+  - Exceeding style limits or using invalid sheet names
+  - Out-of-memory errors, full temp disks, or leaked temporary files
+  - Missing fonts and auto-size failures in headless environments
+  - Distinguishing source data bugs from library limitations and environment issues
+- level1: Capstone Project
+  level2:
+  - Exporting a typed dataset with headers, styles, and consistent formats
+  - Importing records with row-level validation and a detailed error report
+  - Generating a multi-sheet report from a shared domain data model
+  - Populating a report template with dynamic detail rows, formulas, and totals
+  - Building a workbook with dropdown lists and data input warnings
+  - Reading large files via event streaming and writing outputs with SXSSF
+  - Designing a batch import job with idempotent duplicate handling
+  - Finalizing acceptance criteria for data accuracy, layout, and resource bounds

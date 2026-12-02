@@ -1,0 +1,286 @@
+menu:
+- level1: Overview
+  level2:
+  - What Microkernel architecture is and the core-plus-plugin model
+  - Solving functional variation and product extensibility needs
+  - Core concepts of core, host, plugin, extension point, and contract
+  - Relationship between shared core behavior and replaceable plugins
+  - End-to-end flow from user request through core to plugin execution
+  - Distinguishing application Microkernel architecture from OS kernels
+  - Distinguishing Microkernel architecture from simple add-on hooks
+  - Curriculum roadmap and foundational knowledge prerequisites
+- level1: Applicability and Context
+  level2:
+  - Identifying stable core logic vs variable business axes
+  - Product-line applications and customer-specific feature sets
+  - Developer tools, document processors, and integration platforms
+  - Internal team extensions vs third-party ecosystem plugins
+  - Benefits of substitutability, testability, and independent delivery
+  - Trade-offs in contract complexity, operations, and dependencies
+  - When standard modular design suffices without plugin overhead
+  - Selection criteria grounded in concrete extensibility drivers
+- level1: Architectural Components
+  level2:
+  - The core system and its minimal cohesive capability set
+  - The host application and runtime orchestration responsibilities
+  - Plugins as self-contained units of extended behavior
+  - Extension points where plugins hook into processing flows
+  - The plugin registry and advertised capability metadata
+  - Shared API and SPI contracts between the core and plugins
+  - The plugin manager and its relationship with loaders
+  - Component diagram, dependency direction, and trust boundaries
+- level1: Core Boundaries
+  level2:
+  - Defining core responsibilities aligned with product goals
+  - Separating orchestration policy from plugin implementation mechanics
+  - Foundational host services the core exposes to plugins
+  - Preventing customer-specific logic from leaking into the core
+  - Keeping the core operational without optional plugins loaded
+  - Required baseline plugins and limits of minimalism in the core
+  - Applying dependency inversion across the core-plugin boundary
+  - Structuring packages and modules to encapsulate core internals
+- level1: Extension Points
+  level2:
+  - Analyzing change drivers to identify true extension points
+  - Extension points for operations, formats, and business policies
+  - Single-implementation selection vs multi-plugin composition
+  - Strategy replacement, interceptor chains, and event notification
+  - Lifecycle hooks and bounding how much plugins can alter flows
+  - Granularity of extension points and cost of over-fragmentation
+  - Ordering rules, priority ranking, and conflict resolution
+  - Capability matching predicates before invoking candidate plugins
+  - Adding new extension points while keeping the core stable
+- level1: Plugin Contracts
+  level2:
+  - Distinguishing consumer APIs from provider-implemented SPIs
+  - Designing narrow, single-purpose, easily testable interfaces
+  - Designing request models, result objects, and shared DTOs
+  - Standardizing error conventions, statuses, and unsupported replies
+  - Operation semantics and behavioral guarantees in contracts
+  - Synchronous, asynchronous, and cancellation-aware SPI contracts
+  - Thread-safety expectations and plugin instance reusability
+  - Restricting types, resources, and services passed across boundaries
+  - Contract documentation, minimal examples, and conformance suites
+- level1: Plugin Registry
+  level2:
+  - Unique plugin identifiers and capability descriptors
+  - Plugin manifests covering version, entry points, and host specs
+  - Discovering plugins from config, classpath, or plugin directories
+  - Explicit plugin registration vs automatic classpath discovery
+  - Validating plugin descriptors before admitting entries to registry
+  - Resolving duplicate IDs and multiple providers per capability
+  - Distinguishing installed, loaded, and ready plugin states
+  - Looking up implementations and exposing registry views safely
+- level1: Plugin Dependencies
+  level2:
+  - Distinguishing dependencies on core, contracts, and other plugins
+  - Declaring required dependencies, optional deps, and version ranges
+  - Building the dependency graph and resolving startup order
+  - Detecting missing dependencies, version clashes, and cycles
+  - Depending on published capabilities or SPIs instead of concrete classes
+  - Handling shared library version conflicts across plugins
+  - Cascading impacts when disabling or upgrading dependent plugins
+  - Limiting cross-plugin coupling to preserve substitutability
+- level1: Plugin Lifecycle
+  level2:
+  - Designing lifecycle states from discovery through stop and removal
+  - Initializing plugins and injecting bounded runtime contexts
+  - Running readiness checks before routing live requests to plugins
+  - Enabling, disabling, and draining active traffic cleanly
+  - Completing or canceling in-flight work during plugin shutdown
+  - Reclaiming threads, sockets, file handles, and registered hooks
+  - Handling initialization failures and restoring consistent host state
+  - Prerequisites for safe runtime reload or hot-swapping
+  - Making lifecycle operations idempotent and concurrency-safe
+- level1: Loading and Isolation
+  level2:
+  - Comparing in-process plugins with out-of-process plugins
+  - Static startup loading vs dynamic runtime plugin loading
+  - Isolating namespaces and transitive library dependencies
+  - Per-plugin ClassLoader models and delegation rules in Java
+  - Type identity and class-casting rules across multiple ClassLoaders
+  - Isolating functional errors vs process crashes by deployment model
+  - Communicating over IPC or RPC with out-of-process plugins
+  - Deployment complexity and latency overhead across isolation levels
+  - Unloading caveats, dangling references, and ClassLoader leaks
+- level1: Execution Flow
+  level2:
+  - Receiving requests and resolving the target extension capability
+  - Selecting plugins by format, context, and eligibility rules
+  - Passing scoped request context without exposing host internals
+  - Executing a single plugin, pipeline, or parallel fan-out
+  - Aggregating plugin outputs and short-circuiting execution
+  - Managing thread ownership, executors, and plugin background tasks
+  - Enforcing deadlines, cancellation signals, and cleanup guarantees
+  - Ensuring deterministic execution when multiple plugins match
+- level1: Plugin Configuration
+  level2:
+  - Separating host, plugin-level, and per-request configuration
+  - Declaring config schemas, defaults, and startup validation
+  - Toggling features and selecting active plugins per environment
+  - Managing per-tenant or per-workspace plugin settings
+  - Detecting conflicts when multiple config overrides apply
+  - Providing credentials through controlled host secret services
+  - Conditions for dynamic config reload without full restarts
+  - Tracking config versions for reproducibility and auditing
+- level1: Data and Transactions
+  level2:
+  - Defining data ownership boundaries between the core and plugins
+  - Choosing shared storage vs isolated per-plugin data stores
+  - Accessing data via contracts rather than internal core tables
+  - Managing plugin-specific state and session lifecycles
+  - Transaction boundaries when core and plugins mutate shared data
+  - Maintaining consistency across out-of-process plugin calls
+  - Recovering or compensating after partial multi-plugin failures
+  - Managing plugin schema migrations and rollback compatibility
+  - Backing up, migrating, or purging data on plugin uninstall
+- level1: Versioning and Compatibility
+  level2:
+  - Versioning host, SPI contracts, and plugins independently
+  - Understanding source, binary, and behavioral compatibility
+  - Detecting breaking changes across SPI and DTO contracts
+  - Evolving request schemas, result types, and capability descriptors
+  - Negotiating contract versions and optional capabilities at runtime
+  - Maintaining compatibility matrices and supported-version policies
+  - Phasing out deprecated SPIs with clear migration paths
+  - Running multiple plugin versions side by side when needed
+  - Rolling back plugins safely while preserving data compatibility
+- level1: Plugin Security
+  level2:
+  - Threat modeling for internal vs third-party plugins
+  - Trust boundaries when executing third-party code in-process
+  - Verifying package provenance, signatures, and checksums
+  - Publisher verification and plugin review governance
+  - Least-privilege permissions for files, network, data, and host APIs
+  - OS-level or process sandboxing for untrusted plugin code
+  - Validating inputs and sanitizing outputs across plugin contracts
+  - Protecting secrets, PII access, and security audit logs
+  - Scanning vulnerabilities and revoking compromised plugins quickly
+- level1: Reliability and Fault Isolation
+  level2:
+  - Classifying contract errors, plugin faults, and infra failures
+  - Enforcing execution timeouts appropriate to the isolation model
+  - Bounding plugin resource usage and max concurrent invocations
+  - Applying bulkheads to contain cascading plugin failures
+  - Circuit-breaking failing plugins and defining recovery probes
+  - Providing fallback behavior and graceful degradation modes
+  - Designing safe retries and idempotency for stateful plugins
+  - Recovering cleanly from hung, crashed, or disconnected plugins
+- level1: Performance
+  level2:
+  - Allocating latency budgets across core and plugin boundaries
+  - Measuring discovery, loading, and initialization overhead
+  - Cost of capability lookup, dispatch, and payload mapping
+  - Caching plugin resolution decisions and invalidation rules
+  - Lazy plugin initialization vs first-request cold-start latency
+  - Controlling concurrency, dispatch queues, and backpressure
+  - Evaluating serialization overhead for out-of-process plugins
+  - Profiling per-plugin metrics and fixing measured bottlenecks
+- level1: Testing
+  level2:
+  - Unit testing the core with fake plugins and minimal fixtures
+  - Testing individual plugins in isolation against public contracts
+  - Providing a shared Contract Conformance Kit for plugin authors
+  - Testing discovery, manifest validation, and plugin selection
+  - Testing dependency resolution and ordered lifecycle transitions
+  - Testing cross-version compatibility across host and plugin builds
+  - Testing startup failures, exceptions, hangs, and contract violations
+  - Testing thread safety, task cancellation, and resource cleanup
+  - Testing security boundaries and isolation enforcement
+  - Running end-to-end tests across representative plugin combinations
+- level1: Observability and Operations
+  level2:
+  - Tagging structured logs with plugin ID and active version
+  - Monitoring installed, enabled, and healthy plugin states
+  - Collecting per-plugin latency, error, traffic, and resource metrics
+  - Propagating distributed traces from host core through plugins
+  - Distinguishing core bugs, config issues, and plugin failures
+  - Visualizing dependency graphs and disabled-plugin diagnostics
+  - Alerting, quarantining, and recovering misbehaving plugins
+  - Exporting active plugin snapshots to reproduce incidents
+- level1: Packaging and Release
+  level2:
+  - Structuring plugin archives and bundled runtime resources
+  - Publishing contract artifacts separately from core implementation
+  - Hosting plugin repositories and verifying download integrity
+  - Automating install, upgrade, uninstall, and integrity verification
+  - Building CI verification pipelines for plugin releases
+  - Coordinating lockstep vs independent host and plugin releases
+  - Canary rollouts and phased plugin enablement per tenant
+  - Rolling back plugin versions safely alongside schema changes
+  - Generating SBOMs, license inventories, and release provenance
+- level1: Extensibility Governance
+  level2:
+  - Assigning team ownership across core, contracts, and plugins
+  - Reviewing and approving proposals for new extension points
+  - Providing a plugin SDK, starter templates, and integration guides
+  - Defining acceptance bars for ecosystem plugin certification
+  - Setting support SLAs, maintenance policies, and plugin deprecation
+  - Governing product editions while bounding feature combinations
+  - Recording ADRs and evaluating long-term extensibility cost
+- level1: Java Implementation
+  level2:
+  - Separating contract, core, host, and plugin modules in Java
+  - Designing an SPI for a multi-format document processor example
+  - Implementing the core orchestrator and two swappable plugins
+  - Validating design with explicit wiring before dynamic loading
+  - Discovering service implementations with Java ServiceLoader
+  - Packaging plugins as JARs with manifests and bundled resources
+  - Loading plugin JARs via isolated URLClassLoaders when justified
+  - Sharing SPI classes in the parent loader to avoid ClassCastException
+  - Bridging dynamically loaded plugins into DI containers like Spring
+  - Releasing plugin ClassLoaders and resources on host shutdown
+  - Verifying new plugin drops in without modifying core code
+- level1: Plugin Ecosystems and Tooling
+  level2:
+  - Weighing custom plugin loaders vs adopting a plugin framework
+  - Java ServiceLoader for lightweight provider discovery
+  - PF4J for structured JVM plugin packaging and lifecycle management
+  - OSGi for strict modularity, dynamic services, and bundle lifecycles
+  - Eclipse Equinox for studying declarative extension points
+  - Evaluating frameworks by isolation, lifecycle, and compatibility
+  - Building proof-of-concept spikes before committing to tooling
+- level1: Architectural Comparisons
+  level2:
+  - Microkernel and layered architecture with pluggable layer hooks
+  - Microkernel vs modular monolith boundaries and installability
+  - Microkernel vs microservices in deployment units and isolation
+  - Pairing Microkernel with Hexagonal or Clean Architecture ports
+  - Combining Microkernel with Pipes and Filters for data pipelines
+  - Combining Microkernel with event-driven extension subscribers
+  - Using Strategy, Adapter, and Factory to implement plugin mechanics
+  - Applying dependency inversion and DI inside the host runtime
+  - Avoiding equating a single design pattern with the full architecture
+- level1: Migrating to Microkernel
+  level2:
+  - Auditing the existing codebase and mapping dependency tangles
+  - Picking one high-churn variation axis as a pilot extension point
+  - Extracting the SPI contract and wrapping legacy code via adapters
+  - Introducing controlled plugin dispatch along one execution path
+  - Migrating plugin config, data ownership, and ops responsibilities
+  - Shadow-testing legacy vs plugin paths before cutover
+  - Expanding extension points incrementally backed by metrics and tests
+  - Deciding when to pause extraction or revert to simpler modules
+- level1: Design Anti-Patterns
+  level2:
+  - Bloated core accumulating business rules behind token hooks
+  - Plugins coupling directly to internal host implementation classes
+  - Tangled cross-plugin dependencies defeating independent swaps
+  - Chatty SPI contracts leaking persistence or framework internals
+  - Selecting plugins based on nondeterministic classpath discovery order
+  - Abusing global mutable state and unguarded shared resources
+  - Assuming ClassLoaders or interfaces provide security sandboxing
+  - Forcing hot-reload support before solving cleanup and lifecycles
+  - Adding plugin machinery prematurely without concrete variation needs
+- level1: Case Studies and Labs
+  level2:
+  - Designing a multi-format document converter via plugin SPIs
+  - Building tenant-specific validation rule plugins cleanly
+  - Designing pluggable data-source connectors behind clean contracts
+  - Adding a new plugin and verifying zero core code modifications
+  - Simulating missing deps, duplicate IDs, and version mismatches
+  - Testing plugin crashes, timeouts, and graceful degradation
+  - Upgrading a stateful plugin and rehearsing rollback procedures
+  - Comparing in-process vs out-of-process trade-offs in practice
+  - Producing architecture diagrams, ADRs, and conformance test plans
+  - Microkernel design checklist and system acceptance criteria

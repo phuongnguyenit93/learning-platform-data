@@ -1,0 +1,530 @@
+menu:
+- level1: Introduction
+  level2:
+  - What problem does Spring Modulith Verification Testing solve?
+  - How does module architecture verification differ from behavioral testing?
+  - Which contracts do module boundaries, dependencies, and events represent?
+  - Why are unit tests insufficient to detect module violations?
+  - Relationship between the module model and ApplicationContext
+  - Structural testing, module testing, and system testing
+  - What evidence is required to claim a module is verified?
+  - Role of Spring Modulith in Spring Boot application architecture
+  - Key API classes and annotations used in this module
+  - Roadmap from module discovery to regression testing
+- level1: Module Model
+  level2:
+  - How ApplicationModules represents module structure
+  - How ApplicationModule represents a package region
+  - JavaPackage and inferring module roots
+  - Module base packages and subpackages
+  - Named interfaces and a module's public API
+  - Internal packages and permitted packages
+  - Module dependencies and dependency direction
+  - ApplicationModuleSource for defining structural sources
+  - Scanning packages in a multi-module project
+  - Inferred code model vs. intended architecture model
+  - Keeping the module model aligned with package organization
+- level1: Module Design
+  level2:
+  - Defining business boundaries before organizing packages
+  - Closed modules and access rules
+  - Open modules and when to expose packages
+  - API packages vs. internal packages
+  - Placing facade classes at module boundaries
+  - Keeping implementation details out of the public API
+  - Avoiding modules that are merely technical folder groups
+  - Splitting modules by rate of change and responsibility
+  - Identifying valid dependencies between modules
+  - Module relationships and bounded contexts
+  - Giving each module a clear purpose and communication path
+- level1: ApplicationModules
+  level2:
+  - Creating ApplicationModules from the root package
+  - Discovering modules with ApplicationModules.of
+  - Listing discovered modules
+  - Reading a module's name and base package
+  - Reading dependencies between ApplicationModule instances
+  - Inspecting named interfaces in the model
+  - Printing the model to inspect structure
+  - Identifying packages that belong to no module
+  - Modeling nested packages
+  - Customizing ApplicationModules initialization
+  - Inference limits when packages mix multiple roles
+  - Using the module model as input for other tools
+- level1: ApplicationModules.verify
+  level2:
+  - Purpose of ApplicationModules.verify
+  - How inter-module dependency rules are checked
+  - Detecting direct package dependencies
+  - Detecting dependencies reaching into implementation details
+  - Violations when accessing internal packages
+  - Cycle violations between modules
+  - Checking named interfaces and allowed dependencies
+  - Does verify return results or throw on violations?
+  - Reading violation locations and dependency paths
+  - Running verify in tests or builds
+  - Protecting verify from being skipped
+  - Limits of static verification based on bytecode and packages
+- level1: Dependency Rules
+  level2:
+  - What does a dependency from module A to module B mean?
+  - Dependencies via parameter types, fields, and return types
+  - Dependencies via annotations and metadata
+  - Dependencies from inheritance or interface implementation
+  - Dependencies from static method calls
+  - Hidden dependencies via reflection and configuration
+  - Dependencies via resources or bean names
+  - Dependency cycles and their impact on change
+  - Direct cycles vs. transitive multi-module cycles
+  - Distinguishing real dependencies from plain data links
+  - Clarifying dependencies with facades or events
+  - Declaring allowed dependencies in the module model
+- level1: Named Interfaces
+  level2:
+  - How named interfaces represent a module API
+  - Naming and describing named interfaces
+  - Marking packages as public for other modules
+  - Restricting types exposed through the API
+  - Verifying that other modules only use named interfaces
+  - Exposing packages without making the entire module public
+  - Multiple named interfaces in a single module
+  - Relationship between named interfaces and facades
+  - API changes and their impact on structural tests
+  - Failures when internal types leak into the public API
+  - Testing named interface contracts
+  - Using named interfaces to guide developers
+- level1: Verification in Build
+  level2:
+  - Running verify as an architectural test
+  - Integrating verify into JUnit Platform
+  - Running verify in Gradle or Maven
+  - Failing the build on module structure violations
+  - Compile errors vs. architectural verification errors
+  - Ordering structural tests and behavioral tests
+  - Running verification in CI
+  - Ensuring structural tests are automatically discovered
+  - Handling demo modules, fixtures, and experimental packages
+  - Reading verification output in build logs
+  - Avoiding arbitrary suppression of architectural warnings
+  - Keeping verification results reproducible across environments
+- level1: ApplicationModuleTest
+  level2:
+  - Purpose of @ApplicationModuleTest
+  - Bootstrapper for testing a single module
+  - Selecting the module to bootstrap
+  - Scoping ApplicationContext to the module under test
+  - Bootstrap modes for module tests
+  - DirectBootstrap and direct configuration selection
+  - WebBootstrap for modules with web adapters
+  - UseMainMethod and its impact on configuration
+  - ReplaceWithMocks and isolating module dependencies
+  - ScenarioTestBootstrapper and testing event flows
+  - When to use module tests instead of @SpringBootTest
+  - Limiting auto-configuration in module tests
+- level1: Bootstrap Context
+  level2:
+  - Which ApplicationContext is created in a module test?
+  - Beans inside the target module vs. external beans
+  - Test configuration beans and where to declare them
+  - '@Import in module tests'
+  - '@MockBean and mechanisms for replacing collaborators'
+  - Profiles, property sources, and test configuration
+  - Component scanning and package scope
+  - Enabled and excluded auto-configurations
+  - Web layer, database, and messaging adapters
+  - Handling beans outside the target module
+  - Context caching across module tests
+  - Missing bean errors caused by module boundaries
+  - Keeping the context minimal while preserving tested behavior
+- level1: Test Types
+  level2:
+  - Unit tests for Spring-independent logic
+  - Slice tests for adapter classes inside a module
+  - Application module tests for a complete module
+  - Integration tests across multiple modules
+  - End-to-end tests through application entry points
+  - Architectural tests for dependencies and packages
+  - Contract tests for a module's public API
+  - Event-driven tests for asynchronous communication
+  - Choosing the test type based on required evidence
+  - Context startup cost for each test type
+  - Avoiding relying on a single test type for every risk
+- level1: Scenario
+  level2:
+  - How Scenario models a module test flow
+  - Given in Scenario for preparing data or state
+  - Stimulate for triggering behavior
+  - AndWaitForEvent to wait for published events
+  - AndWaitForStateChange to wait for state transitions
+  - Synchronous event publication in scenarios
+  - Asynchronous event publication and observation timing
+  - Specifying the event type to wait for
+  - Waiting for multiple events in a single flow
+  - Timeouts and causes of scenario failure
+  - Scenario state and isolation across tests
+  - Reading scenario results to write assertions
+  - Designing scenarios independent of arbitrary delays
+- level1: Event Publication
+  level2:
+  - Which module publishes an ApplicationEvent?
+  - Event payloads and module boundaries
+  - Transactional event listeners in module tests
+  - Events published before, during, or after a transaction
+  - EventPublicationRegistry tracking publications
+  - Publication targets and completion states
+  - Verifying an event is published exactly once
+  - Verifying an event is not published on transaction rollback
+  - Errors when a publication listener fails
+  - Retrying event publication and observability
+  - Event externalization and message contracts
+  - Internal events vs. integration events
+- level1: Event Assertions
+  level2:
+  - How PublishedEvents records published events
+  - Querying events by type or predicate
+  - Asserting publication counts
+  - Asserting event ordering when required by contract
+  - Asserting payload contents and source data
+  - Ensuring events do not leak implementation details
+  - Waiting for asynchronous events before asserting
+  - Verifying events are published after commit
+  - Verifying listeners process events
+  - Verifying multiple listeners for the same event
+  - Distinguishing published events from completed listeners
+  - Handling duplicate events in assertions
+  - Writing stable assertions independent of system time
+- level1: State Change
+  level2:
+  - AndWaitForStateChange tracking state transitions
+  - Selecting a repository or aggregate as the state source
+  - Predicates defining expected state
+  - Avoiding immediate state checks after async triggers
+  - Timeouts when state does not change
+  - State changes triggered by event listeners
+  - Transaction visibility while waiting for state
+  - Reading state through the module's public API
+  - Avoiding direct assertions on internal fields
+  - Verifying final state and related invariants
+  - State changes vs. event publications
+  - Resetting state in each scenario
+- level1: Module Boundaries
+  level2:
+  - Can a module test access another module?
+  - Allowed dependencies vs. forbidden dependencies
+  - Mocking out-of-module collaborators
+  - Configuring module tests when a module has many dependencies
+  - Testing the public API rather than implementation packages
+  - Replacing direct calls with events
+  - Checking cycles with verify before behavioral tests
+  - Boundaries between test fixtures and production packages
+  - Do shared test utilities blur module boundaries?
+  - Test packages vs. main packages
+  - Module dependencies vs. bean dependencies
+  - Preventing tests from creating architectural shortcuts
+- level1: Test Configuration
+  level2:
+  - '@TestConfiguration in module tests'
+  - Test beans scoped only to the test ApplicationContext
+  - '@Import and override configurations'
+  - '@ActiveProfiles and configuration data'
+  - '@TestPropertySource and test properties'
+  - DynamicPropertySource for dynamic dependencies
+  - Replacing clocks, ID generators, and external clients
+  - MockBean and limits of mocks in module tests
+  - Configuring test databases and transactions
+  - Configuring message brokers or event infrastructure
+  - Configuring mock web clients and servers
+  - Cleaning up resources from test configurations
+- level1: Database Testing
+  level2:
+  - Module tests with real vs. in-memory databases
+  - Schema creation and seed data setup
+  - Transaction rollbacks between tests
+  - Module constraints when accessing repositories
+  - Verifying events after persisting aggregates
+  - Test transactions vs. production transactions
+  - Testing migrations and schema versions
+  - Database isolation under parallel execution
+  - Creating order-independent test data
+  - Testing optimistic locking and constraints
+  - Waiting for transaction commit before observing events
+  - Cleaning up the database after scenarios
+- level1: Web Module Testing
+  level2:
+  - Testing modules with web adapters using the right bootstrap
+  - Invoking controllers with MockMvc or WebTestClient
+  - Testing endpoints owned by the target module
+  - Verifying responses and input validation errors
+  - Ensuring controllers only call the public application API
+  - Mocking external module dependencies in web tests
+  - Testing transaction boundaries across requests
+  - Authentication and security context in tests
+  - Events emitted after HTTP requests
+  - Avoiding web tests that bypass module rules
+  - Web slice tests vs. module integration tests
+- level1: Messaging Testing
+  level2:
+  - Triggering behavior with application events
+  - Testing listeners inside a module
+  - Testing events over a message broker
+  - Testing consumers and producers across boundaries
+  - Awaitility and condition-based waiting
+  - Avoiding fixed sleeps for test synchronization
+  - Testing retries, error channels, and dead letters
+  - Testing message ordering and duplicates
+  - Testing event payload serialization
+  - Isolating brokers between tests
+  - Verifying message acknowledgments or transactions
+  - Event tests vs. broker contract tests
+- level1: Externalization
+  level2:
+  - Event externalization in Spring Modulith
+  - Selecting events to publish outside a module
+  - Mapping internal events to integration events
+  - Format and versioning of external events
+  - Publication registry and externalization status
+  - Verifying events are externalized after commit
+  - Gateways or channels for sending events
+  - Externalization failures and retries
+  - Idempotency when consumers redeliver events
+  - Preventing internal data from leaking into public events
+  - Testing producers with external events
+  - Testing consumers with contract fixtures
+  - Tracking incomplete publications
+- level1: Observability Tests
+  level2:
+  - ApplicationModules.toString and structure descriptions
+  - Generating module documentation for architecture review
+  - Validating the module model in CI
+  - Logging module test contexts and bean bootstrapping
+  - Tracing event publications in tests
+  - Correlation IDs between stimuli and listeners
+  - Recording scenario execution times
+  - Diagnosing timeouts with thread dumps and logs
+  - Slow tests vs. slow production behavior
+  - Avoiding assertions tied to unstable log output
+  - Structural, behavioral, and operational evidence
+- level1: Test Data
+  level2:
+  - Fixtures accurately representing module state
+  - Builders for aggregates and commands
+  - Minimal data needed for a scenario
+  - Boundary values and invalid inputs
+  - Deterministic identifiers for events and entities
+  - Avoiding mutable shared fixtures
+  - Creating isolated data across scenarios
+  - Test data for rollbacks and retries
+  - Test data for duplicate events
+  - Masking sensitive information in fixtures
+  - Keeping fixtures aligned with schemas and public APIs
+  - Reducing redundant fixtures that hurt readability
+- level1: JUnit Integration
+  level2:
+  - JUnit 5 extensions and Spring TestContext
+  - Configuring test classes for a module
+  - Naming tests after behaviors or architectural rules
+  - Nested tests for grouping scenarios
+  - Parameterized tests across modules or datasets
+  - Test ordering and why order dependencies should be avoided
+  - Context caching and configuration changes
+  - Tags for architectural, module, and integration tests
+  - JUnit timeouts vs. Scenario timeouts
+  - Multi-layered assertions within a test
+  - Separating setup, stimulus, and verification
+  - Ensuring tests fail when verification does not occur
+- level1: Architectural Contracts
+  level2:
+  - Which contracts should be verified at the module level?
+  - Public package and internal package contracts
+  - Allowed dependency contracts
+  - Event name, payload, and version contracts
+  - API contracts between caller and callee modules
+  - Transaction and publication timing contracts
+  - Error and retryability contracts
+  - Externalized event contracts with consumers
+  - Configuration contracts required to bootstrap a module
+  - Compatibility contracts when modules evolve
+  - Turning contracts into automated tests
+  - Contract tests vs. implementation tests
+- level1: Async Verification
+  level2:
+  - Determining completion points of asynchronous flows
+  - How event publication differs from listener execution
+  - Waiting on conditions instead of fixed durations
+  - Choosing timeouts based on the test environment
+  - Handling eventual consistency in assertions
+  - Preventing tests from exiting before background tasks finish
+  - Canceling or cleaning up tasks on test failure
+  - Ensuring executors are cleaned up after tests
+  - Testing races between events and transaction commits
+  - Testing retries without slowing down the full suite
+  - Capturing diagnosable timeout failure reasons
+  - Flaky test failures vs. real production bugs
+- level1: Testcontainers
+  level2:
+  - When to use Testcontainers for module tests
+  - Starting a database container for the target module
+  - Message broker containers for event flows
+  - Container reuse and shared-state risks
+  - DynamicPropertySource with containers
+  - Wait strategies and dependency readiness
+  - Cleaning up containers after tests or suites
+  - Isolating networks and data between tests
+  - Container startup cost in CI
+  - Running tests when Docker is unavailable
+  - Container tests vs. mock tests
+  - Choosing real dependencies based on needed evidence
+- level1: Mocks and Spies
+  level2:
+  - When to mock out-of-module collaborators
+  - Mocking boundaries vs. mocking implementation details
+  - Stubbing failure and success outcomes
+  - Verifying calls when part of a contract
+  - Avoiding verifying unspecified call order
+  - Spy beans and unintended real logic execution
+  - Mocking event publishers and evidence limitations
+  - Mocking repositories and losing persistence evidence
+  - Mocking clocks and time-based data
+  - Mocking external gateways against contracts
+  - Resetting mocks between scenarios
+  - Avoiding mocks that hide bootstrap failures
+- level1: Test Failures
+  level2:
+  - Reading ApplicationContext failure stack traces
+  - BeanDefinitionException in module tests
+  - NoSuchBeanDefinitionException from overly narrow bootstrap
+  - Module dependency failures in ApplicationModules.verify
+  - Named interface mismatches with packages
+  - Scenarios not receiving expected events
+  - State changes failing to satisfy predicates
+  - Timeouts caused by uncommitted transactions
+  - Timeouts caused by missing listeners
+  - Duplicate or missing event errors
+  - Fixtures failing to produce valid state
+  - Test configuration errors vs. production code bugs
+  - Capturing minimal reproduction conditions
+- level1: Test Isolation
+  level2:
+  - Isolating ApplicationContext across module tests
+  - Isolating databases and transactions
+  - Isolating the event publication registry
+  - Isolating executors and message brokers
+  - Isolating clocks, randomness, and identifiers
+  - Isolating environment variables and system properties
+  - Preventing static state leakage across tests
+  - Cleaning up listeners, subscriptions, and resources
+  - Running tests safely in parallel
+  - Detecting order-dependent tests
+  - Cleaning up data after failed tests
+  - Designing repeatable tests
+- level1: Coverage by Module
+  level2:
+  - Tracking which modules have module tests
+  - Tracking which public APIs are tested
+  - Tracking which events have corresponding scenarios
+  - Tracking which architectural rules have tests
+  - Code coverage and its limits for module boundaries
+  - State and business-path coverage
+  - Error, retry, and rollback coverage
+  - External event contract coverage
+  - Identifying modules with heavy code and weak evidence
+  - Avoiding inflating coverage with low-value assertions
+  - Tracking testing gaps by risk
+- level1: CI and Quality Gates
+  level2:
+  - Running ApplicationModules.verify on every pull request
+  - Selecting module test suites in pipelines
+  - Tiering fast tests and infrastructure tests
+  - Caching dependencies and container images
+  - Collecting reports on test failures
+  - Saving scenario logs and bootstrap diagnostics
+  - Bounding flaky test retries with alerts
+  - Never skipping architectural tests for build speed
+  - Quality gates for dependency cycles
+  - Quality gates for module tests and event contracts
+  - Comparing test durations across commits
+  - Ensuring CI and local dev use compatible configurations
+- level1: Refactoring an Existing App
+  level2:
+  - Auditing packages and dependencies before adding module tests
+  - Creating ApplicationModules for existing codebases
+  - Handling packages without clear boundaries
+  - Exposing hidden dependency cycles
+  - Picking a module with easily verifiable boundaries
+  - Writing public API tests before refactoring
+  - Converting direct calls to events when justified
+  - Separating test fixtures from implementation packages
+  - Establishing baselines and resolving violations incrementally
+  - Preserving behavior when moving classes between modules
+  - Adding verify to the build once the module model stabilizes
+  - Measuring verification benefits after refactoring
+- level1: Performance Tests
+  level2:
+  - Cost of creating ApplicationContext per module test
+  - Context caching and configurations that split the cache
+  - Reducing out-of-scope beans
+  - Reducing database setup overhead
+  - Safely reusing containers
+  - Limiting scenario counts per test class
+  - Separating fast structural tests from slow integration tests
+  - Running event flows with minimal data
+  - Measuring event and state-change wait times
+  - Detecting resource-leaking tests
+  - Optimizing tests without losing required evidence
+- level1: Security Testing
+  level2:
+  - Keeping real secrets out of module tests
+  - Testing authorization on public module APIs
+  - Security context in web and event tests
+  - Ensuring events do not expose sensitive data
+  - Testing tenant boundaries between modules
+  - Mocking external identity providers against contracts
+  - Testing failures when permissions are missing
+  - Testing default configurations do not grant unintended access
+  - Cleaning up tokens and credentials after tests
+  - Security tests vs. architectural verification
+  - Keeping sensitive data out of test reports
+- level1: Common Mistakes
+  level2:
+  - Running verify once and disabling it in CI
+  - Treating module tests as unit tests with Spring
+  - Bootstrapping the entire application for every scenario
+  - Mocking every dependency and losing integration value
+  - Using sleep to wait for events
+  - Failing to verify events after transaction commit
+  - Forgetting to clean up executors and containers
+  - Using mutable shared fixtures
+  - Asserting directly against internal packages
+  - Suppressing dependency cycles without justification
+  - Measuring coverage without checking assertion quality
+  - Calling event publishers without verifying listeners
+  - Green tests with no real assertions
+- level1: Choosing a Strategy
+  level2:
+  - Deciding between structural and behavioral verification
+  - Choosing ApplicationModules.verify for architectural rules
+  - Choosing @ApplicationModuleTest for a single module
+  - Choosing @SpringBootTest for cross-module flows
+  - Choosing Scenario for event-driven behavior
+  - Choosing contract tests for public module APIs
+  - Choosing Testcontainers when real dependencies are needed
+  - Choosing mocks when boundaries are well defined
+  - Balancing isolation against integration evidence
+  - Defining timeouts, retries, and observability levels
+  - Documenting what tests do not prove
+- level1: Hands-on Project
+  level2:
+  - Initializing a small three-module Spring Modulith app
+  - Discovering the model with ApplicationModules
+  - Writing tests for dependencies and cycles
+  - Declaring named interfaces for public APIs
+  - Creating ApplicationModuleTest for a business module
+  - Bootstrapping a module with replaced collaborators
+  - Writing a scenario triggering a command and waiting for events
+  - Verifying events emit only after transaction commit
+  - Verifying state changes after asynchronous listeners
+  - Verifying externalized event contracts
+  - Running database tests with Testcontainers
+  - Adding verify and module tests to CI
+  - Capturing reports and diagnosing a failing test
+  - Assessing remaining gaps in the verification suite

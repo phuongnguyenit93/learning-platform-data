@@ -1,0 +1,322 @@
+menu:
+- level1: Overview
+  level2:
+  - What Transactional Outbox is and the problem it solves
+  - Relationship among DB transactions, domain events, and brokers
+  - Why updating state and publishing events easily diverge
+  - Roles of the writer, Outbox table, relay, and consumer
+  - Event recording guarantees vs. business processing guarantees
+  - When to use Outbox, its costs, and architectural limits
+  - Path from local transactions to resilient event streaming
+- level1: The Dual-Write Problem
+  level2:
+  - Analyzing write-to-DB first, then publish-to-broker
+  - Analyzing publish-to-broker first, then write-to-DB
+  - Analyzing publishing while a DB transaction is still open
+  - Failure-mode matrix by crash timing across dual writes
+  - Identifying lost events, phantom events, and duplicate events
+  - Why naive retries fail to provide atomicity
+  - Evaluating post-commit hooks, in-memory queues, and 2PC
+  - Defining business guarantees before selecting a publishing pattern
+- level1: Outbox Architecture
+  level2:
+  - Writing business state and Outbox records in one transaction
+  - Reading committed events and dispatching via a relay
+  - Decoupling business request lifecycles from broker delivery
+  - Sequence diagram of the happy-path Outbox flow
+  - Sequence diagrams for transaction rollbacks and relay failures
+  - Comparing polling publishers vs. transaction-log tailing (CDC)
+  - Splitting responsibilities across app, database, and messaging
+  - Defining per-service Outbox ownership boundaries
+- level1: Consistency Guarantees
+  level2:
+  - Atomicity between domain mutation and event-publishing intent
+  - Ensuring rolled-back transactions never emit events
+  - Liveness conditions guaranteeing committed events are relayed
+  - Safety properties vs. liveness properties in event relay
+  - Understanding eventual consistency across producer and consumer
+  - At-least-once delivery vs. idempotent business processing
+  - Limits of end-to-end exactly-once semantics
+  - Broker acknowledgment vs. downstream consumer completion
+  - Defining durability, retention, and crash-recovery guarantees
+- level1: Event Contracts
+  level2:
+  - Internal domain events vs. external integration events
+  - Naming events after completed past-tense business facts
+  - Designing deterministic or persisted eventId across retries
+  - Specifying aggregateId, aggregateType, and eventType
+  - Business occurrence time vs. DB write time vs. publish time
+  - Designing self-contained payloads for consumer independence
+  - Persisting correlationId, causationId, and trace headers
+  - Selecting partition keys to satisfy ordering requirements
+  - Decoupling public event schemas from ORM entities and tables
+- level1: Outbox Schema Design
+  level2:
+  - Designing the Outbox table in a relational database
+  - Choosing primary keys and unique constraints for events
+  - Storing event payloads as JSON or serialized binary
+  - Adding status, retry count, and next-attempt columns for polling
+  - Storing worker lease owner and lock expiration for multi-relay
+  - Indexing Outbox tables for claim queries and retry schedules
+  - Mutable polling table schemas vs. append-only CDC Outbox tables
+  - Emitting events for business deletes without losing payload context
+  - Trade-offs of a unified Outbox table vs. per-domain tables
+- level1: Local Transactions
+  level2:
+  - Ensuring business and Outbox tables share one DB transaction
+  - Writing domain changes and Outbox rows using JDBC
+  - Writing domain changes and Outbox rows using JPA
+  - Verifying rollback atomicity when either write fails
+  - Flush vs. commit and when Outbox rows become visible
+  - Ensuring serialized Outbox payloads match committed state
+  - Emitting multiple Outbox events within a single transaction
+  - Avoiding building Outbox rows from post-commit reads
+  - API request idempotency vs. event-publishing deduplication
+- level1: Spring Boot Integration
+  level2:
+  - Placing @Transactional on orchestrating application services
+  - Verifying TransactionManager and DataSource alignment
+  - Spotting self-invocation bypassing Spring @Transactional proxies
+  - Configuring rollbackFor rules across checked and runtime errors
+  - Avoiding REQUIRES_NEW splitting Outbox writes from domain work
+  - In-process Spring ApplicationEvents vs. durable Outbox events
+  - Evaluating @TransactionalEventListener phases (BEFORE_COMMIT vs. AFTER_COMMIT)
+  - Why AFTER_COMMIT and @Async alone cannot replace Outbox
+  - Verifying transactional boundaries with integration tests
+- level1: Polling Publisher
+  level2:
+  - Designing the poll, claim, publish, and mark-done loop
+  - Querying due events by status and scheduled retry time
+  - Bounding batch sizes and per-cycle processing duration
+  - Fixed-interval polling vs. adaptive backoff polling
+  - Handling asynchronous broker producer acknowledgments
+  - Holding DB locks during send vs. two-step lease claiming
+  - Managing NEW, PROCESSING, PUBLISHED, and FAILED state transitions
+  - Recovering abandoned in-flight rows on publisher restarts
+  - Preventing background polling from starving OLTP transactions
+- level1: Locking and Claiming
+  level2:
+  - Preventing multiple relays from claiming the same Outbox row
+  - Using SELECT FOR UPDATE SKIP LOCKED in PostgreSQL
+  - Understanding SKIP LOCKED ordering caveats under concurrency
+  - Atomic UPDATE claiming with affected-row count checks
+  - Designing lease timeouts and reclaiming stale claims
+  - Handling zombie workers resuming after lease expiration
+  - Using fencing tokens or lease versions on completion updates
+  - Preventing status overwrites vs. preventing duplicate broker sends
+  - Keeping claim/ack transactions short and monitoring lock contention
+- level1: Broker Publish Confirmation
+  level2:
+  - Defining when a message broker has durably accepted an event
+  - Marking Outbox rows published only after broker confirmation
+  - Crash window after broker ack but before DB status update
+  - Handling publish timeouts with unknown delivery outcome
+  - Tuning producer durability, acks, and retries per broker
+  - Scope and limits of Kafka idempotent producer deduplication
+  - Kafka transactions vs. relational database transactions
+  - Preserving identical eventId and payload across republishes
+  - Never equating PUBLISHED Outbox status with consumer success
+- level1: Change Data Capture (CDC)
+  level2:
+  - What CDC is and how it tails database transaction logs
+  - Streaming committed log entries to relay Outbox events
+  - CDC on domain tables vs. CDC on a dedicated Outbox table
+  - Tracking log offsets and connector resume checkpoints
+  - Role of initial snapshots and pre-existing table rows
+  - Analyzing latency and replay behavior across connector restarts
+  - Configuring DB permissions and transaction log settings for CDC
+  - 'Operational complexity trade-offs: CDC vs. polling publishers'
+- level1: Debezium Outbox Pattern
+  level2:
+  - Wiring PostgreSQL, Debezium, Kafka Connect, and Kafka
+  - Structuring id, aggregateid, aggregatetype, type, and payload columns
+  - Configuring the Debezium Outbox Event Router SMT
+  - Mapping event keys, payloads, headers, and target topics
+  - Filtering transforms strictly to Outbox table capture events
+  - JSON column expansion vs. serialized wire message formats
+  - Keeping Outbox append-only and handling UPDATE/DELETE behavior
+  - Verifying snapshots, offsets, and replay across Debezium versions
+  - Managing PostgreSQL replication slots, WAL retention, and lag
+  - Deleting processed rows safely without losing uncaptured events
+- level1: Event Ordering
+  level2:
+  - Global ordering vs. per-aggregate causal ordering
+  - Generating monotonic sequence numbers or versions per aggregate
+  - Sequence allocation order vs. timestamp vs. DB commit order
+  - Serializing concurrent transactions mutating one aggregate
+  - Routing related events with matching partition keys
+  - Preventing multi-relay concurrency from reordering same-key events
+  - Trade-offs between strict ordering, parallelism, and throughput
+  - Handling late, gap-containing, or out-of-order events
+  - Impact of retries and poison-pill events on partition ordering
+- level1: Idempotency and Deduplication
+  level2:
+  - Duplicate publishing vs. broker redelivery vs. repeated commands
+  - Defining state and side-effect boundaries requiring idempotency
+  - Designing consumers idempotent by eventId
+  - Recording processed event markers inside the consumer transaction
+  - Using unique constraints to guard against concurrent duplicates
+  - Check-then-act races vs. atomic database constraints
+  - Acknowledging messages or committing offsets after DB commit
+  - Designing an Inbox table scoped by consumer and eventId
+  - Limitations of in-memory or cache-based deduplication
+  - Protecting external side effects via idempotency keys or downstream Outbox
+- level1: Retries and Backoff
+  level2:
+  - Classifying transient errors, data errors, and config errors
+  - Exponential backoff with jitter for relay retries
+  - Persisting retry counts and schedules across relay restarts
+  - Aligning publish timeouts with worker lease durations
+  - Preventing nested retry layers from amplifying traffic spikes
+  - Circuit breaking or throttling relays during extended broker outages
+  - Keeping event IDs and payloads immutable across retry attempts
+  - Monitoring delayed retries against business SLA deadlines
+- level1: Poison Events and Dead-Letter Handling
+  level2:
+  - Identifying poison-pill events that persistently fail relay or consume
+  - Pre-broker relay failures vs. downstream consumer failures
+  - Designing FAILED/quarantine states and dead-letter queues (DLQ)
+  - Recording failure diagnostics and metadata for investigation
+  - Skipping poison events vs. halting strictly ordered streams
+  - Building safe workflows for fixing and replaying DLQ events
+  - Replaying the original event vs. emitting a compensating event
+  - Preventing infinite poison-pill reprocessing loops
+- level1: Schema and Contract Evolution
+  level2:
+  - Versioning event contracts and defining compatibility rules
+  - Adding optional fields while remaining backward compatible
+  - Handling field renames, removals, and semantic changes safely
+  - Choosing JSON, Avro, or Protobuf for Outbox payloads
+  - Role of a schema registry in Outbox pipelines
+  - Deploying producers and consumers across rolling versions
+  - Upcasting or reading legacy Outbox events with newer code
+  - Contract testing Outbox event schemas before release
+- level1: Cleanup and Retention
+  level2:
+  - Defining safe criteria for deleting or archiving Outbox rows
+  - Decoupling retention across Outbox, broker logs, and Inbox tables
+  - Cleaning up polling Outbox rows by PUBLISHED status and age
+  - Cleaning up CDC Outbox rows by capture lag and recovery needs
+  - Batch-deleting rows to bound locks, I/O spikes, and transaction time
+  - Table partitioning, index bloat, and vacuum/maintenance planning
+  - Retaining enough audit metadata for investigation and reconciliation
+  - Preventing premature cleanup from breaking required replays
+- level1: Disaster Recovery
+  level2:
+  - Recovering after a business writer process crash
+  - Recovering relays with rows stuck in PROCESSING state
+  - Restarting CDC connectors and verifying stored log offsets
+  - Handling expired WAL logs or invalidated replication offsets
+  - Point-in-time DB restore risks when events were already published
+  - Reconciling domain state, Outbox rows, and downstream state
+  - Scoping post-incident replays and managing duplicate risks
+  - Writing recovery procedures that preserve causal event order
+- level1: Observability
+  level2:
+  - Monitoring pending Outbox row count and oldest unpublished age
+  - Measuring write latency, relay lag, and consumer processing lag
+  - Tracking insert, publish, and consumption throughput rates
+  - Monitoring retry rates, FAILED/DLQ counts, and expired leases
+  - Tracking CDC connector lag, replication slots, and WAL disk usage
+  - Correlating logs and distributed traces via eventId and correlationId
+  - Alerting on lag thresholds and delivery SLO budgets
+  - Building Outbox health dashboards and incident runbooks
+- level1: Performance Tuning
+  level2:
+  - Estimating write amplification from Outbox inserts and indexes
+  - Measuring OLTP transaction latency overhead from Outbox writes
+  - Tuning poll queries with partial indexes and batch limits
+  - Balancing polling interval latency against database CPU load
+  - Tuning concurrent broker sends within producer and broker limits
+  - Handling large event payloads and broker message size caps
+  - Bounding memory for in-flight unacknowledged async sends
+  - Backpressure and throttling when write rates exceed relay capacity
+  - Benchmarking steady-state throughput and backlog drain times
+- level1: Scaling and Distribution
+  level2:
+  - Sharding work across multiple relays by batch or partition
+  - Managing shard ownership during relay scale-out and scale-in
+  - Partitioning by aggregate and handling hot-key aggregates
+  - Designing Outbox across sharded or multi-database topologies
+  - Keeping Outbox writes atomic within each shard's local transaction
+  - Evaluating embedded Outbox arrays in NoSQL document databases
+  - Tenant isolation and noisy-neighbor fairness in multi-tenant Outbox
+  - Architectural limits of Outbox in active-active multi-region setups
+- level1: Security
+  level2:
+  - Minimizing sensitive PII in Outbox payloads and headers
+  - Least-privilege DB roles for app writers, relays, and CDC
+  - Securing TLS connections to databases and message brokers
+  - Managing DB and broker credentials via secret managers
+  - Enforcing ACLs on broker topics, queues, and DLQ stores
+  - Redacting event payloads in logs, metrics, and error records
+  - Validating schemas, payload sizes, and origins at consumers
+- level1: Testing
+  level2:
+  - Unit testing Outbox event mapping and serialization
+  - Testing atomic commit of business state and Outbox records
+  - Testing rollback when either business or Outbox write fails
+  - Testing concurrent polling relays against real PostgreSQL
+  - Integration testing brokers and Debezium CDC via Testcontainers
+  - Testing consumer idempotency under duplicate and concurrent delivery
+  - Testing per-aggregate ordering under concurrent updates
+  - Testing schema backward and forward compatibility
+  - Testing batch cleanup jobs and DLQ replay workflows
+  - Why in-memory fake DBs cannot verify locks or transaction visibility
+- level1: Chaos and Failure Testing
+  level2:
+  - Crashing writers immediately before and after DB commit
+  - Crashing relays after broker ack but before DB status update
+  - Simulating broker publish timeouts with ambiguous outcomes
+  - Triggering lease expiration while a stalled relay resumes
+  - Disconnecting the broker to verify backlog accumulation and drain
+  - Pausing CDC connectors to observe WAL retention growth
+  - Injecting a poison event mid-stream in ordered partitions
+  - Crashing consumers after DB commit but before offset commit
+  - Reconciling final state against consistency invariants post-chaos
+- level1: Deployment and Rollout
+  level2:
+  - Pinning compatible DB, broker, client, and connector versions
+  - Applying backward-compatible Outbox schema migrations during rollouts
+  - Phased activation and shadow validation before cutover
+  - Preventing polling and CDC from double-publishing during migrations
+  - Draining in-flight relay batches gracefully on shutdown
+  - Controlling replays when altering topic names or routing rules
+  - Setting resource limits, alerts, and on-call runbooks before launch
+  - Documenting ordering, retention, and recovery assumptions
+- level1: Related Patterns
+  level2:
+  - 'Outbox and Inbox: producer-side vs. consumer-side guarantees'
+  - 'Outbox and Saga: reliable event dispatch in distributed workflows'
+  - 'Outbox and CQRS: propagating projections to read models'
+  - 'Outbox and Event Sourcing: publishing intent vs. event log as source'
+  - 'Outbox vs. 2PC: local transactions vs. distributed atomic commit'
+  - 'Outbox vs. direct domain-table CDC: explicit contracts vs. raw rows'
+  - 'Outbox vs. job queues: broadcasting facts vs. task orchestration'
+  - 'Outbox vs. synchronous RPC: choosing by latency and coupling needs'
+- level1: Common Anti-Patterns
+  level2:
+  - Writing Outbox rows in a separate transaction from domain state
+  - Marking rows PUBLISHED before receiving broker confirmation
+  - Assuming Spring @Transactional spans both DB and message broker
+  - Assuming Kafka idempotent producer deduplicates Outbox retries
+  - Relying on timestamps or auto-increment IDs for commit order
+  - Assuming Kafka partition keys fix events already sent out of order
+  - Inserting Outbox rows in AFTER_COMMIT listeners with crash loss risk
+  - Regenerating eventId on retry or scoping Inbox deduplication wrongly
+  - Deleting Outbox rows too early or ignoring stuck PROCESSING rows
+  - Mixing polling status UPDATEs into an append-only CDC stream
+  - Ignoring external side effects and claiming end-to-end exactly-once
+- level1: Hands-on Labs
+  level2:
+  - Building an order creation flow writing business state and Outbox atomically
+  - Implementing a polling relay with confirmed broker delivery
+  - Adding lease-based claiming and running concurrent relay instances
+  - Implementing an idempotent consumer backed by an Inbox table
+  - Migrating the pipeline to CDC with Debezium Outbox Event Router
+  - Enforcing and testing per-order causal event ordering
+  - Adding exponential retry, DLQ quarantine, and controlled replay
+  - Exposing lag, backlog age, and retry metrics with alerts
+  - Executing crash drills across dual-write and relay failure windows
+  - Comparing polling vs. CDC on correctness, cost, and operability
+  - Auditing the end-to-end pipeline against consistency invariants

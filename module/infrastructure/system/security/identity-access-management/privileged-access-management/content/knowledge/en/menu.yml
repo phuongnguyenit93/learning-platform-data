@@ -1,0 +1,599 @@
+menu:
+- level1: PAM Concepts
+  level2:
+  - What is Privileged Access Management
+  - Why privileged accounts are high risk
+  - PAM vs. standard IAM
+  - Reducing blast radius
+  - Account privileges and privileged functions
+  - Least privilege in PAM
+  - Just-in-time access
+  - Just-enough access
+  - Accountability for admin actions
+  - PAM in Zero Trust
+- level1: Privileged Identities
+  level2:
+  - Human privileged identity
+  - Workload privileged identity
+  - Emergency privileged identity
+  - Break-glass identity
+  - Root and superuser identity
+  - Database administrator identity
+  - Network administrator identity
+  - Cloud administrator identity
+  - Security administrator identity
+  - Separating standard and privileged identities
+- level1: Privileged Accounts
+  level2:
+  - Privileged account inventory
+  - Named admin account
+  - Shared admin account
+  - Built-in administrator account
+  - Local privileged account
+  - Domain privileged account
+  - Cloud privileged account
+  - Temporary privileged account
+  - Dormant privileged account
+  - Accounts by system tier
+- level1: Least Privilege
+  level2:
+  - Task-based least privilege
+  - Separating read and write permissions
+  - Separating configuration and operational permissions
+  - Separating administrative and audit permissions
+  - Default deny
+  - Resource-based permissions
+  - Action-based permissions
+  - Time-based permissions
+  - Device-based permissions
+  - Reviewing and removing excess permissions
+- level1: JIT and JEA
+  level2:
+  - Provisioning privileges just before task execution
+  - Revoking privileges after task completion
+  - Privileged access TTL
+  - Just-enough commands
+  - Restricting allowed commands
+  - Restricting resource scope
+  - Session-specific privileges
+  - Approval before JIT provisioning
+  - Controlled JIT extension
+  - Measuring standing privilege reduction
+- level1: Discovery
+  level2:
+  - Discovering privileged accounts
+  - Discovering hidden privileges
+  - Discovering nested groups
+  - Discovering local admins
+  - Discovering over-privileged cloud roles
+  - Discovering over-privileged service accounts
+  - Discovering shared credentials
+  - Discovering inherited privileges
+  - Discovering ownerless accounts
+  - Reconciling privileges with directory
+- level1: Inventory and Ownership
+  level2:
+  - Privileged account owner
+  - Business purpose
+  - System scope
+  - Associated asset
+  - Associated group
+  - Associated credential
+  - Allowed use case
+  - Approval owner
+  - Review frequency
+  - Creation and expiration dates
+- level1: Governance
+  level2:
+  - PAM policy
+  - Privileged account standard
+  - Access approval policy
+  - Emergency access policy
+  - Session monitoring policy
+  - Command logging policy
+  - Password rotation policy
+  - Exception policy
+  - Separation of duties
+  - RACI for PAM
+- level1: PAM Architecture
+  level2:
+  - PAM vault
+  - Credential broker
+  - Session proxy
+  - Policy engine
+  - Approval service
+  - Audit service
+  - Discovery connector
+  - Directory integration
+  - PAM high availability
+  - Separating control plane and data plane
+- level1: Onboarding
+  level2:
+  - Onboarding accounts into the vault
+  - Onboarding target systems
+  - Onboarding databases
+  - Onboarding network devices
+  - Onboarding cloud accounts
+  - Onboarding service accounts
+  - Onboarding SSH keys
+  - Onboarding API credentials
+  - Verifying connectivity after onboarding
+  - Rolling back failed onboarding
+- level1: Vault
+  level2:
+  - Vault folders and namespaces
+  - Separating environments in the vault
+  - Separating tenants in the vault
+  - Vault encryption at rest
+  - Vault key hierarchy
+  - Vault access policy
+  - Vault administrator separation
+  - Vault versioning
+  - Vault backup
+  - Vault audit trail
+- level1: Credential Management
+  level2:
+  - Credential checkout
+  - Credential injection
+  - Plaintext-less credential checkout
+  - Credential masking
+  - Credential release after approval
+  - Credential ownership
+  - Credential dependency
+  - Credential validation
+  - Credential reconciliation
+  - Handling invalid credentials
+- level1: Password Rotation
+  level2:
+  - Scheduled rotation
+  - Rotation on suspected compromise
+  - Database password rotation
+  - Local administrator password rotation
+  - Domain administrator password rotation
+  - Network device password rotation
+  - Cloud key rotation
+  - Dual account rotation
+  - Verifying new passwords
+  - Rollback after failed rotation
+- level1: Session Management
+  level2:
+  - Privileged session broker
+  - Session recording
+  - Session metadata
+  - Session timeout
+  - Idle timeout
+  - Concurrent session control
+  - Session termination
+  - Session approval state
+  - Session reconnect
+  - Session evidence retention
+- level1: Remote Access
+  level2:
+  - Remote admin access
+  - Bastion host
+  - Jump server
+  - VPN privileged access
+  - RDP control
+  - SSH proxy
+  - Web console proxy
+  - Remote vendor access
+  - Remote access time window
+  - Network path restriction
+- level1: Approval Workflow
+  level2:
+  - Privileged access request
+  - Business justification
+  - Risk-based approval
+  - Manager approval
+  - System owner approval
+  - Security approval
+  - Multi-person approval
+  - Conditional auto-approval
+  - Rejection and reason
+  - Auditing approval decisions
+- level1: MFA
+  level2:
+  - MFA for PAM portal
+  - MFA for privileged sessions
+  - Phishing-resistant MFA
+  - Hardware security key
+  - Step-up authentication
+  - Risk-based reauthentication
+  - MFA for break-glass
+  - Vendor MFA
+  - MFA recovery
+  - Monitoring MFA bypass
+- level1: Authentication
+  level2:
+  - Directory authentication
+  - Federated authentication
+  - Certificate authentication
+  - SSH key authentication
+  - Cloud workload authentication
+  - Device-bound authentication
+  - Passwordless admin authentication
+  - Authentication context
+  - Authentication failure
+  - Locking identity on anomaly
+- level1: Authorization
+  level2:
+  - RBAC for PAM
+  - ABAC for PAM
+  - Role hierarchy
+  - Resource-based entitlement
+  - Action-based entitlement
+  - Time-based policy conditions
+  - Location-based policy conditions
+  - Device posture policy conditions
+  - Policy conflicts
+  - Policy simulation
+- level1: Admin Workstation
+  level2:
+  - Privileged Access Workstation
+  - Separating admin and standard workstations
+  - Hardening admin workstations
+  - MFA on admin workstations
+  - EDR on admin workstations
+  - No email browsing on PAW
+  - Clipboard control
+  - Screen capture control
+  - Local storage control
+  - Pre-session health check
+- level1: Tiering
+  level2:
+  - Tier 0 identity
+  - Tier 1 server identity
+  - Tier 2 workstation identity
+  - Separating domain admin from server admin
+  - Separating cloud control plane
+  - Separating security tool admin
+  - Separating account management admin
+  - Separating audit admin
+  - Preventing high-tier identity use in lower tiers
+  - Checking escalation paths
+- level1: Break-Glass
+  level2:
+  - Break-glass account
+  - Activation conditions
+  - Emergency approval
+  - Secondary credential storage
+  - Dual control
+  - Usage monitoring
+  - Break-glass session recording
+  - Post-use notification
+  - Post-use rotation
+  - Break-glass drills
+- level1: Service Accounts
+  level2:
+  - Service account inventory
+  - Service account owner
+  - Prohibiting human accounts for services
+  - Static service credentials
+  - Dynamic service credentials
+  - Managed identity
+  - Workload identity
+  - Service account permissions
+  - Service account interactive login
+  - Rotating service credentials
+  - Monitoring atypical usage
+- level1: Application Privileges
+  level2:
+  - Application admin role
+  - API administrative scope
+  - Privileged function
+  - Admin endpoint
+  - Dangerous operation
+  - Impersonation permission
+  - Deploy permission
+  - Configuration write permission
+  - Key management permission
+  - Log management permission
+- level1: Cloud PAM
+  level2:
+  - Cloud root account
+  - Cloud organization administrator
+  - Cloud IAM role
+  - Assume-role workflow
+  - Cloud JIT permissions
+  - Cloud break-glass
+  - Cloud console session
+  - Cloud API session
+  - Cloud permission boundary
+  - Cloud activity audit
+  - Multi-account privileges
+- level1: Kubernetes PAM
+  level2:
+  - Cluster-admin role
+  - Namespace admin role
+  - Kubernetes RBAC
+  - Service account token
+  - Kubernetes exec session
+  - Admission approval
+  - Break-glass cluster access
+  - Auditing Kubernetes privileged verbs
+  - Pod security context
+  - Rotating cluster credentials
+- level1: Database PAM
+  level2:
+  - Database superuser
+  - Schema owner
+  - DDL privilege
+  - DML privilege
+  - Backup administrator
+  - Database console proxy
+  - SQL command recording
+  - Database credential rotation
+  - Temporary database role
+  - Database break-glass
+  - Reviewing query privileges
+- level1: Network PAM
+  level2:
+  - Network device admin
+  - Firewall administrator
+  - Router administrator
+  - Switch administrator
+  - Network configuration proxy
+  - Command allowlist
+  - Command recording
+  - Configuration backup access
+  - Emergency network access
+  - Dual approval for firewall changes
+- level1: Endpoint PAM
+  level2:
+  - Local admin removal
+  - Application elevation
+  - Privilege elevation request
+  - Endpoint elevation policy
+  - Elevation by publisher
+  - Elevation by hash
+  - Elevation by ticket
+  - Temporary admin token
+  - UAC policy
+  - Endpoint admin session
+  - Revoking local admin
+- level1: Windows PAM
+  level2:
+  - Domain Admin separation
+  - Enterprise Admin control
+  - Protected Users
+  - LAPS and local admin passwords
+  - PowerShell transcription
+  - PowerShell Constrained Language Mode
+  - Windows event auditing
+  - Remote PowerShell control
+  - RDP privileged session
+  - Group Policy admin control
+- level1: Linux PAM
+  level2:
+  - sudo policy
+  - sudoers review
+  - Root login restriction
+  - SSH key vaulting
+  - SSH certificate
+  - Command auditing
+  - Shell session recording
+  - Linux PAM modules
+  - Privilege escalation detection
+  - Temporary root access
+- level1: SSH and Keys
+  level2:
+  - SSH key inventory
+  - Private key protection
+  - SSH certificate authority
+  - Key passphrase
+  - Key rotation
+  - Known hosts control
+  - SSH bastion
+  - Agent forwarding risks
+  - Authorized keys review
+  - SSH session recording
+- level1: API and Automation
+  level2:
+  - PAM API authentication
+  - PAM API authorization
+  - Automation identity
+  - Machine-to-machine access
+  - Ephemeral API token
+  - Webhook approval
+  - Rate limiting PAM APIs
+  - Idempotent provisioning
+  - Automation auditing
+  - Rotating integration credentials
+- level1: Secrets Integration
+  level2:
+  - PAM and secrets manager
+  - PAM vault with KMS
+  - PAM with HSM
+  - Secret injection
+  - Secret lease
+  - Secret rotation events
+  - Credential broker integration
+  - Vault-to-application boundary
+  - Preventing secrets in tickets
+  - Handling secrets manager outages
+- level1: Audit Logging
+  level2:
+  - Privileged login logs
+  - Privilege grant logs
+  - Privilege revocation logs
+  - Credential checkout logs
+  - Privileged command logs
+  - Session start and stop logs
+  - Policy change logs
+  - Break-glass logs
+  - PAM admin logs
+  - Preventing subjects from modifying audit logs
+- level1: Command Analytics
+  level2:
+  - Full-text privileged command search
+  - Command allowlist rules
+  - Command denylist
+  - Dangerous command detection
+  - Pattern matching
+  - Heuristic analysis
+  - Command context
+  - User and asset correlation
+  - Detecting after-hours commands
+  - Detecting anomalous commands
+- level1: Monitoring
+  level2:
+  - Privileged access dashboard
+  - Session activity monitoring
+  - Atypical account usage
+  - Atypical location
+  - Atypical time
+  - Failed approval patterns
+  - Credential checkout anomalies
+  - Mass privilege assignment
+  - PAM service health
+  - Alerting to SOC
+- level1: Threat Detection
+  level2:
+  - Credential theft
+  - Pass-the-hash
+  - Pass-the-ticket
+  - Token theft
+  - Privilege escalation
+  - Lateral movement
+  - Service account abuse
+  - Insider misuse
+  - PAM bypass attempts
+  - Audit trail tampering
+- level1: Incident Response
+  level2:
+  - Locking compromised privileged accounts
+  - Terminating privileged sessions
+  - Revoking active tokens
+  - Emergency credential rotation
+  - Isolating admin workstations
+  - Blocking remote access paths
+  - Preserving session evidence
+  - Identifying executed commands
+  - Identifying impacted resources
+  - Post-incident privilege review
+- level1: Backup and Recovery
+  level2:
+  - PAM configuration backup
+  - Vault data backup
+  - Encryption key backup
+  - Immutable backup
+  - Offline recovery credentials
+  - Restore testing
+  - Recovery order
+  - PAM disaster recovery
+  - Credential consistency after restore
+  - Auditing backup access
+- level1: High Availability
+  level2:
+  - PAM cluster
+  - Vault replication
+  - Session proxy failover
+  - Directory dependency
+  - KMS dependency
+  - Network dependency
+  - PAM RTO
+  - PAM RPO
+  - Degraded mode
+  - Failover testing
+- level1: Vendor Access
+  level2:
+  - Vendor privileged account
+  - Vendor approval
+  - Vendor time-boxed access
+  - Vendor MFA
+  - Vendor session recording
+  - Vendor command restrictions
+  - Vendor access review
+  - Vendor offboarding
+  - Third-party evidence
+  - Emergency vendor access
+- level1: DevOps and CI/CD
+  level2:
+  - Deployment privileges
+  - Production deployment approval
+  - Pipeline identity
+  - Short-lived deployment token
+  - PAM for runners
+  - Secret retrieval in pipelines
+  - Break-glass deployment
+  - Auditing deployment actions
+  - Separating build and release permissions
+  - Prohibiting admin keys in CI variables
+- level1: Compliance
+  level2:
+  - Privileged access evidence
+  - Access review evidence
+  - Session recording retention
+  - Command audit evidence
+  - Separation of duties evidence
+  - Emergency access evidence
+  - Policy exception evidence
+  - Control testing
+  - Audit finding remediation
+  - Mapping controls to risks
+- level1: Metrics
+  level2:
+  - Privileged account count
+  - Standing privilege count
+  - JIT adoption
+  - JEA command coverage
+  - MFA coverage
+  - Rotation compliance
+  - Access review completion
+  - Session recording coverage
+  - Time to revoke
+  - Unauthorized attempt count
+  - PAM availability
+- level1: Testing
+  level2:
+  - Testing onboarding
+  - Testing checkout
+  - Testing rotation
+  - Testing revocation
+  - Testing approval workflows
+  - Testing session termination
+  - Testing command blocking
+  - Testing break-glass
+  - Testing vault restore
+  - Testing failover
+  - Testing PAM bypass
+- level1: Migration
+  level2:
+  - Legacy system inventory
+  - Migrating shared accounts
+  - Migrating local admins
+  - Migrating database credentials
+  - Migrating SSH keys
+  - Migrating cloud roles
+  - Grouping migration waves
+  - Dual-run controls
+  - Validating access after migration
+  - Decommissioning legacy credentials
+- level1: Anti-Patterns
+  level2:
+  - Sharing admin accounts
+  - Using root for routine tasks
+  - Storing passwords in spreadsheets
+  - Indefinite standing privileges
+  - No MFA for PAM
+  - Not recording sessions
+  - Not rotating credentials
+  - Granting vendors unlimited privileges
+  - PAM admins auditing themselves
+  - Not testing break-glass
+  - Ignoring service accounts
+- level1: Production Checklist
+  level2:
+  - Privilege inventory completed
+  - Standard and admin accounts separated
+  - MFA enabled
+  - Least privilege enforced
+  - JIT or JEA implemented
+  - Credentials vaulted
+  - Automated rotation enabled
+  - Session and command recording enabled
+  - Break-glass configured
+  - Restore tested
+  - Failover tested
+  - SOC alerting configured
+  - Access review completed

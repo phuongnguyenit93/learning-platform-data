@@ -1,498 +1,498 @@
 menu:
-- level1: Nhập môn
+- level1: Introduction
   level2:
-  - Spring Framework Mail là gì và giải quyết phần việc nào?
-  - Luồng gửi email từ ứng dụng đến máy chủ thư
-  - Vai trò của ứng dụng, mail client, MTA, MDA và mailbox
-  - SMTP, IMAP và POP3 trong hệ sinh thái thư điện tử
-  - Phân biệt gửi thư với đọc, đồng bộ và quản lý hộp thư
-  - Plain text, HTML và thư nhiều phần
-  - Spring hỗ trợ tạo và gửi thư ở lớp trừu tượng nào?
-  - Khi nào dùng JavaMailSender và khi nào cần thư viện chuyên biệt?
-  - Các thành phần sẽ gặp trong một module gửi mail
-  - Giới hạn của việc coi email như một lời gọi đồng bộ đơn giản
-  - Lộ trình từ thư thử nghiệm đến hệ thống gửi thư đáng tin cậy
-- level1: Kiến trúc email
+  - What is Spring Framework Mail and what does it solve?
+  - Email sending flow from application to mail server
+  - Roles of application, mail client, MTA, MDA, and mailbox
+  - SMTP, IMAP, and POP3 in the email ecosystem
+  - Sending email vs. reading, syncing, and managing mailboxes
+  - Plain text, HTML, and multipart emails
+  - At what abstraction layers does Spring support creating and sending email?
+  - When to use JavaMailSender vs. dedicated email libraries
+  - Core components encountered in a mail-sending module
+  - Limits of treating email as a simple synchronous call
+  - Roadmap from a test email to a reliable mail-sending system
+- level1: Email Architecture
   level2:
-  - Message User Agent và nơi người dùng soạn thư
-  - Mail Submission Agent tiếp nhận thư từ ứng dụng
-  - Mail Transfer Agent định tuyến thư giữa các miền
-  - Mail Delivery Agent đưa thư vào mailbox
-  - DNS MX và cách miền nhận thư được tìm thấy
-  - SMTP envelope và phần header, body của message
-  - Đường đi nhiều chặng và các điểm có thể phát sinh lỗi
-  - Queue thư trên máy chủ và thời điểm thư được coi là đã gửi
-  - Reply-To, Return-Path và địa chỉ người nhận thực tế
-  - Bounces, delivery status notification và phản hồi không đồng bộ
-  - Khác biệt giữa accepted, delivered, opened và clicked
+  - Message User Agent and where users compose messages
+  - Mail Submission Agent accepting messages from applications
+  - Mail Transfer Agent routing messages across domains
+  - Mail Delivery Agent delivering messages into mailboxes
+  - DNS MX records and how recipient domains are resolved
+  - SMTP envelope vs. message headers and body
+  - Multi-hop delivery paths and potential failure points
+  - Server mail queues and when a message is considered sent
+  - Reply-To, Return-Path, and actual recipient addresses
+  - Bounces, delivery status notifications, and asynchronous feedback
+  - Differences between accepted, delivered, opened, and clicked
 - level1: SMTP
   level2:
-  - Phiên SMTP từ kết nối đến đóng phiên
-  - EHLO, HELO, MAIL FROM, RCPT TO và DATA
-  - Một message có nhiều người nhận và nhiều lệnh RCPT TO
-  - Mã phản hồi 2xx, 4xx và 5xx
-  - Lỗi tạm thời và chiến lược thử lại
-  - Lỗi vĩnh viễn do địa chỉ, chính sách hoặc nội dung
-  - SMTP relay và giới hạn quyền gửi
-  - Submission port và khác biệt với cổng SMTP truyền thống
-  - STARTTLS và nâng cấp kết nối trong phiên SMTP
-  - SMTP AUTH và các cơ chế xác thực
-  - Envelope sender khác với From hiển thị
-  - Kích thước thư, giới hạn dòng và giới hạn máy chủ
-  - Timeout kết nối, timeout đọc và timeout ghi
+  - SMTP session from connection setup to teardown
+  - EHLO, HELO, MAIL FROM, RCPT TO, and DATA
+  - One message with multiple recipients and multiple RCPT TO commands
+  - Response codes 2xx, 4xx, and 5xx
+  - Transient errors and retry strategies
+  - Permanent errors from address, policy, or content rejections
+  - SMTP relays and sending permission boundaries
+  - Submission ports vs. traditional SMTP ports
+  - STARTTLS and upgrading connections within an SMTP session
+  - SMTP AUTH and authentication mechanisms
+  - Envelope sender vs. displayed From address
+  - Message size limits, line limits, and server restrictions
+  - Connection timeout, read timeout, and write timeout
 - level1: MIME
   level2:
-  - Cấu trúc MIME của một email
-  - Content-Type, charset và Content-Transfer-Encoding
-  - multipart/mixed cho nội dung và tệp đính kèm
-  - multipart/alternative cho plain text và HTML thay thế
-  - multipart/related cho HTML và tài nguyên inline
-  - Boundary và cách các phần được phân tách
-  - Base64, quoted-printable và dữ liệu nhị phân
-  - Filename, tên hiển thị và mã hóa tham số MIME
-  - Content-Disposition inline và attachment
-  - Content-ID và tham chiếu cid trong HTML
-  - Thứ tự các phần và khả năng tương thích mail client
-  - Kích thước MIME sau mã hóa khác với kích thước tệp gốc
-  - Kiểm tra MIME tree khi chẩn đoán thư hiển thị sai
-- level1: Địa chỉ và header
+  - MIME structure of an email
+  - Content-Type, charset, and Content-Transfer-Encoding
+  - multipart/mixed for message body and attachments
+  - multipart/alternative for plain text and HTML alternatives
+  - multipart/related for HTML and inline resources
+  - Boundaries and how MIME parts are separated
+  - Base64, quoted-printable, and binary data
+  - Filenames, display names, and MIME parameter encoding
+  - Content-Disposition inline vs. attachment
+  - Content-ID and cid references in HTML
+  - Part ordering and mail client compatibility
+  - Encoded MIME size vs. original file size
+  - Inspecting the MIME tree when diagnosing rendering issues
+- level1: Addresses and Headers
   level2:
-  - InternetAddress và cú pháp địa chỉ email
-  - Địa chỉ hiển thị tên và mã hóa tên người nhận
-  - From, To, Cc và Bcc
-  - Reply-To và địa chỉ nhận phản hồi
-  - Subject và mã hóa tiêu đề Unicode
-  - Message-ID và định danh message
-  - Date, In-Reply-To và References
-  - Headers do ứng dụng tự đặt và rủi ro xung đột
-  - Header injection và kiểm soát dữ liệu đầu vào
-  - Danh sách người nhận rỗng, trùng hoặc không hợp lệ
-  - Phân biệt địa chỉ phong bì với địa chỉ trong header
-  - Quy tắc header của nhà cung cấp và email gateway
-- level1: API Java Mail
+  - InternetAddress and email address syntax
+  - Display names and recipient name encoding
+  - From, To, Cc, and Bcc
+  - Reply-To and reply destination addresses
+  - Subject and Unicode header encoding
+  - Message-ID and message identifiers
+  - Date, In-Reply-To, and References
+  - Custom application headers and collision risks
+  - Header injection and input validation
+  - Empty, duplicate, or invalid recipient lists
+  - Envelope addresses vs. header addresses
+  - Header rules enforced by providers and email gateways
+- level1: Java Mail API
   level2:
-  - MailSender và hợp đồng gửi thư đơn giản
-  - JavaMailSender và khả năng tạo MimeMessage
-  - MimeMessage và vòng đời tạo message
-  - MimeMessagePreparator để chuẩn bị message
-  - SimpleMailMessage cho thư chỉ có văn bản
-  - MimeMessageHelper như lớp hỗ trợ tạo MIME
-  - Session, Transport và các đối tượng Jakarta Mail liên quan
-  - Kiểm tra trạng thái message trước khi gửi
-  - Gửi nhiều message và tái sử dụng sender
-  - Gửi một message đến nhiều người nhận
-  - MailException và các lỗi Spring thường gặp
-  - Phân biệt MailParseException, MailAuthenticationException và MailSendException
-  - Đọc nguyên nhân gốc từ exception chain
-- level1: Cấu hình sender
+  - MailSender and the simple mail-sending contract
+  - JavaMailSender and MimeMessage creation support
+  - MimeMessage and the message creation lifecycle
+  - MimeMessagePreparator for preparing messages
+  - SimpleMailMessage for plain-text-only emails
+  - MimeMessageHelper as a builder for MIME messages
+  - Session, Transport, and related Jakarta Mail objects
+  - Validating message state before sending
+  - Sending multiple messages and reusing the sender
+  - Sending one message to multiple recipients
+  - MailException and common Spring mail exceptions
+  - MailParseException vs. MailAuthenticationException vs. MailSendException
+  - Extracting root causes from exception chains
+- level1: Sender Configuration
   level2:
-  - Cấu hình host, port và protocol của mail server
-  - Username, password và thông tin xác thực
-  - Default encoding cho message
-  - Default FileTypeMap và xử lý kiểu nội dung
-  - Protocol smtp, smtps và lựa chọn theo môi trường
-  - JavaMailSenderImpl và các thuộc tính cấu hình
-  - JavaMailSender làm bean dùng chung
-  - Cấu hình nhiều sender cho nhiều mục đích
-  - Sender cho email giao dịch và email marketing
-  - Tách cấu hình khỏi mã nguồn và quản lý secret
-  - Profile phát triển, kiểm thử, staging và production
-  - Cấu hình động theo tenant hoặc miền người gửi
-  - Kiểm tra cấu hình sớm khi ứng dụng khởi động
+  - Configuring mail server host, port, and protocol
+  - Username, password, and authentication credentials
+  - Default message encoding
+  - Default FileTypeMap and content-type resolution
+  - smtp vs. smtps protocols and environment selection
+  - JavaMailSenderImpl and its configuration properties
+  - JavaMailSender as a shared Spring bean
+  - Configuring multiple senders for distinct purposes
+  - Senders for transactional vs. marketing emails
+  - Externalizing configuration and managing secrets
+  - Development, test, staging, and production profiles
+  - Dynamic configuration by tenant or sender domain
+  - Validating mail configuration early at application startup
 - level1: Spring Boot
   level2:
-  - Auto-configuration cho mail sender
-  - spring-boot-starter-mail và các dependency liên quan
-  - Các thuộc tính spring.mail.host, port, username và password
-  - spring.mail.properties.* truyền thuộc tính cho Jakarta Mail
+  - Auto-configuration for the mail sender
+  - spring-boot-starter-mail and related dependencies
+  - spring.mail.host, port, username, and password properties
+  - spring.mail.properties.* passing properties to Jakarta Mail
   - spring.mail.default-encoding
-  - spring.mail.protocol và test-connection
-  - Cấu hình timeout qua thuộc tính mail.smtp.*
-  - Cấu hình debug protocol và tác động đến log
-  - Ghi đè auto-config bằng bean JavaMailSender riêng
-  - Tách cấu hình bằng application properties và YAML
-  - Quản lý secret bằng biến môi trường hoặc secret store
-  - Cấu hình sender trong nhiều profile Spring
-  - Kiểm tra điều kiện auto-configuration khi bean không xuất hiện
-  - Giới hạn của cấu hình mặc định trong hệ thống nhiều sender
-- level1: Simple mail
+  - spring.mail.protocol and test-connection
+  - Configuring timeouts via mail.smtp.* properties
+  - Enabling protocol debug mode and its impact on logs
+  - Overriding auto-configuration with a custom JavaMailSender bean
+  - Separating settings across application properties and YAML
+  - Managing secrets via environment variables or secret stores
+  - Configuring senders across multiple Spring profiles
+  - Debugging auto-configuration conditions when a bean is missing
+  - Limits of default auto-configuration in multi-sender systems
+- level1: Simple Mail
   level2:
-  - Khi SimpleMailMessage phù hợp
-  - Đặt From, To, Cc, Bcc và Subject
-  - Thiết lập nội dung văn bản thuần
-  - Tạo message từ dữ liệu nghiệp vụ
-  - Gửi message qua MailSender
-  - Phân biệt setTo với addTo
-  - Một message cho nhiều địa chỉ nhận
-  - Kiểm tra địa chỉ trước khi tạo message
-  - Giữ nội dung không chứa dữ liệu nhạy cảm ngoài ý muốn
-  - Giới hạn của plain text khi cần định dạng
-  - Tách mail service khỏi controller hoặc domain service
-  - Đảm bảo message không bị sửa sau khi đưa vào hàng đợi
+  - When SimpleMailMessage is appropriate
+  - Setting From, To, Cc, Bcc, and Subject
+  - Setting plain-text message bodies
+  - Building messages from business data
+  - Sending messages via MailSender
+  - setTo vs. addTo
+  - One message for multiple recipient addresses
+  - Validating addresses before constructing messages
+  - Keeping unintended sensitive data out of message bodies
+  - Limits of plain text when formatting is required
+  - Decoupling mail services from controllers and domain services
+  - Ensuring messages are immutable once enqueued
 - level1: MimeMessageHelper
   level2:
-  - Khởi tạo MimeMessageHelper với message và encoding
-  - Multipart mode và lựa chọn chế độ phù hợp
-  - Đặt From, To, Cc, Bcc và Reply-To
-  - Đặt subject và text
-  - text plain text và HTML trong cùng message
-  - setText với hai phiên bản nội dung
-  - Thêm attachment từ File, InputStream và Resource
-  - Tên attachment và kiểu nội dung
-  - Thêm inline resource với Content-ID
-  - Tham chiếu inline resource từ HTML bằng cid
-  - Xử lý thứ tự add inline và set text
-  - Đóng InputStream và quyền sở hữu tài nguyên
-  - Kiểm tra MIME tree sau khi helper tạo message
-  - Giới hạn của helper khi cần MIME structure đặc biệt
-- level1: Nội dung HTML
+  - Initializing MimeMessageHelper with message and encoding
+  - Multipart modes and choosing the right mode
+  - Setting From, To, Cc, Bcc, and Reply-To
+  - Setting subject and body text
+  - Plain text and HTML in the same message
+  - setText with two content versions
+  - Adding attachments from File, InputStream, and Resource
+  - Attachment filenames and content types
+  - Adding inline resources with Content-ID
+  - Referencing inline resources from HTML via cid
+  - Ordering addInline and setText calls correctly
+  - Closing InputStream and resource ownership
+  - Inspecting the MIME tree after helper construction
+  - Limits of MimeMessageHelper for custom MIME structures
+- level1: HTML Content
   level2:
-  - HTML email khác HTML của trình duyệt như thế nào?
-  - Mẫu HTML và dữ liệu được chèn từ ứng dụng
-  - Escape dữ liệu người dùng trước khi đưa vào HTML
-  - CSS inline và giới hạn hỗ trợ của mail client
-  - Hình ảnh từ URL công khai và tài nguyên inline
-  - Plain text thay thế cho khả năng truy cập
-  - Liên kết, nút và nội dung có thể đọc trên màn hình nhỏ
-  - Mã hóa ký tự trong subject và body
-  - Template engine và ranh giới giữa dữ liệu với markup
-  - Không đưa script hoặc nội dung động nguy hiểm vào email
-  - Kiểm tra HTML sau khi render bằng dữ liệu biên
-  - Giữ template versioned và theo dõi thay đổi nội dung
-  - Đo kích thước HTML và ảnh trước khi gửi
-- level1: Template email
+  - How HTML emails differ from browser HTML
+  - HTML templates and application-injected data
+  - Escaping user input before rendering into HTML
+  - Inline CSS and mail client support limits
+  - Images from public URLs vs. inline resources
+  - Plain-text alternatives for accessibility
+  - Links, buttons, and readable layouts on small screens
+  - Character encoding in subjects and bodies
+  - Template engines and the boundary between data and markup
+  - Keeping scripts and unsafe dynamic content out of emails
+  - Testing rendered HTML with boundary inputs
+  - Versioning templates and tracking content changes
+  - Measuring HTML and image sizes before sending
+- level1: Email Templates
   level2:
-  - Mô hình dữ liệu cho một email template
-  - Template variable và giá trị mặc định
-  - Template cho subject, plain text và HTML
-  - Phân tách layout chung với nội dung từng loại thư
-  - Thư mục template và cách nạp resource
-  - Thymeleaf, FreeMarker hoặc engine khác trong luồng gửi mail
-  - Render template ngoài transaction nghiệp vụ khi cần
-  - Kiểm soát expression và dữ liệu đầu vào
-  - Escape HTML, URL và text theo ngữ cảnh
-  - Template không tìm thấy và lỗi render
-  - Kiểm thử template với dữ liệu đầy đủ và thiếu
-  - Bản địa hóa subject và nội dung email
-  - Versioning template và khả năng tương thích dữ liệu
-- level1: Đính kèm
+  - Data models for email templates
+  - Template variables and default values
+  - Templates for subjects, plain text, and HTML
+  - Separating shared layouts from per-email content
+  - Template directories and resource loading
+  - Thymeleaf, FreeMarker, or other engines in the mail flow
+  - Rendering templates outside business transactions when needed
+  - Controlling template expressions and input data
+  - Context-aware escaping for HTML, URLs, and plain text
+  - Missing templates and rendering failures
+  - Testing templates with complete and partial data
+  - Localizing email subjects and bodies
+  - Template versioning and data compatibility
+- level1: Attachments
   level2:
-  - Đính kèm tệp từ FileSystemResource
-  - Đính kèm từ ByteArrayResource
-  - Đính kèm từ InputStreamSource
-  - Đính kèm dữ liệu sinh trong bộ nhớ
-  - Tên tệp Unicode và xử lý encoding
-  - Content type của tệp và FileTypeMap
-  - Kích thước tệp và giới hạn message
-  - Không giữ InputStream quá thời gian gửi
-  - Tạo PDF hoặc báo cáo trước khi tạo message
-  - Xử lý tệp không tồn tại hoặc không đọc được
-  - Xóa tệp tạm sau khi gửi hoặc thất bại
-  - Ngăn tệp người dùng tùy ý trở thành attachment
-  - Kiểm tra virus và loại tệp trước khi gửi
-  - Phân biệt attachment với inline resource
-- level1: Inline resource
+  - Attaching files from FileSystemResource
+  - Attaching data from ByteArrayResource
+  - Attaching streams from InputStreamSource
+  - Attaching dynamically generated in-memory data
+  - Unicode filenames and encoding handling
+  - File content types and FileTypeMap
+  - File sizes and message size limits
+  - Avoiding holding an InputStream open past send time
+  - Generating PDFs or reports before constructing messages
+  - Handling missing or unreadable files
+  - Cleaning up temporary files after send or failure
+  - Preventing arbitrary user files from becoming attachments
+  - Virus scanning and file-type validation before sending
+  - Distinguishing attachments from inline resources
+- level1: Inline Resources
   level2:
-  - Mục đích của tài nguyên inline trong email HTML
-  - cid URL và Content-ID
-  - Tạo Content-ID ổn định trong một message
-  - Đặt tên resource và kiểu nội dung
-  - Thứ tự tạo HTML và thêm resource
-  - Một resource dùng cho nhiều vị trí trong HTML
-  - Mail client không hỗ trợ inline và phương án dự phòng
-  - Kích thước ảnh inline và ảnh từ URL
-  - Đường dẫn classpath và resource trong JAR
-  - Không dùng đường dẫn file cục bộ trong HTML gửi đi
-  - Kiểm tra multipart/related và liên kết cid
-  - Loại bỏ resource không được tham chiếu
-  - Bảo vệ resource khỏi dữ liệu ngoài ý muốn
-- level1: Gửi nhiều định dạng
+  - Purpose of inline resources in HTML emails
+  - cid URLs and Content-ID
+  - Generating stable Content-IDs within a message
+  - Setting resource names and content types
+  - Ordering HTML rendering and resource attachment
+  - Reusing one resource across multiple HTML locations
+  - Mail clients lacking inline support and fallback options
+  - Sizing inline images vs. externally hosted URLs
+  - Classpath paths and resources inside JARs
+  - Never referencing local filesystem paths in outgoing HTML
+  - Verifying multipart/related and cid links
+  - Pruning unreferenced resources
+  - Protecting resources from unintended data exposure
+- level1: Multi-Format Emails
   level2:
-  - Thiết kế multipart/alternative cho plain text và HTML
-  - Chọn phần ưu tiên khi mail client hỗ trợ nhiều loại
-  - Nội dung thay thế phải diễn đạt cùng thông tin
-  - Thêm attachment mà không phá alternative
-  - Kết hợp alternative, related và mixed
-  - Cấu trúc MIME lồng nhau cần được xác minh
-  - Thứ tự multipart ảnh hưởng khả năng hiển thị
-  - Kiểm tra trên mail client khác nhau
-  - Xử lý client chỉ đọc plain text
-  - Encoding nhất quán giữa các phần
-  - Rủi ro khi tạo MIME thủ công
-  - Khi dùng helper và khi tạo Multipart trực tiếp
-- level1: Gửi trong ứng dụng
+  - Designing multipart/alternative for plain text and HTML
+  - Preferred part selection when clients support multiple types
+  - Ensuring alternative parts convey identical information
+  - Adding attachments without breaking multipart/alternative
+  - Combining alternative, related, and mixed
+  - Nested MIME structures that must be verified
+  - How multipart ordering affects rendering
+  - Testing across different mail clients
+  - Handling plain-text-only mail clients
+  - Consistent character encoding across MIME parts
+  - Risks of constructing MIME trees manually
+  - When to use MimeMessageHelper vs. building Multipart directly
+- level1: Application Integration
   level2:
-  - Tách use case gửi mail khỏi lớp vận chuyển
-  - Xây MailService với hợp đồng rõ ràng
-  - Dùng command hoặc DTO cho dữ liệu email
-  - Kiểm tra dữ liệu trước khi tạo message
-  - Map dữ liệu nghiệp vụ sang mail model
-  - Không để domain model phụ thuộc MimeMessage
-  - Xử lý email bắt buộc và email tùy chọn
-  - Nội dung email thay đổi theo trạng thái nghiệp vụ
-  - Template subject theo mã sự kiện hoặc loại thông báo
-  - Giữ quy tắc người nhận ngoài controller
-  - Bảo đảm không gửi trùng do một thao tác được gọi lại
-  - Ghi nhận message key để truy nguyên một email
-- level1: Sự kiện và giao dịch
+  - Separating mail-sending use cases from transport layers
+  - Building MailService with a clear contract
+  - Using commands or DTOs for email payloads
+  - Validating inputs before building messages
+  - Mapping business data into the mail model
+  - Keeping domain models decoupled from MimeMessage
+  - Handling mandatory emails vs. optional emails
+  - Adapting email content to business state changes
+  - Templating subjects by event code or notification type
+  - Keeping recipient resolution rules out of controllers
+  - Preventing duplicate sends when an operation is retried
+  - Recording a message key to trace each email
+- level1: Events and Transactions
   level2:
-  - Gửi email trực tiếp trong transaction nghiệp vụ
-  - Rủi ro email đã gửi nhưng transaction bị rollback
-  - Rủi ro transaction commit nhưng gửi mail thất bại
-  - Phát sự kiện sau commit bằng transaction synchronization
-  - Transactional event listener và các phase xử lý
-  - Đưa yêu cầu gửi mail vào outbox
-  - Đảm bảo một sự kiện chỉ tạo một yêu cầu gửi
-  - Đọc outbox và gửi mail ngoài transaction chính
-  - Cập nhật trạng thái outbox sau khi gửi
-  - Khả năng phát lại và xử lý bản ghi lỗi
-  - Tách giao dịch dữ liệu khỏi giao dịch SMTP
-  - Giới hạn của việc gọi SMTP trong transaction
-- level1: Bất đồng bộ
+  - Sending email directly inside a business transaction
+  - Risk of sending email before a transaction rolls back
+  - Risk of transaction committing while mail sending fails
+  - Publishing events after commit with transaction synchronization
+  - Transactional event listeners and execution phases
+  - Persisting email send requests into an outbox
+  - Ensuring a single event creates at most one send request
+  - Reading the outbox and sending email outside the main transaction
+  - Updating outbox status after sending
+  - Replayability and handling failed outbox records
+  - Separating database transactions from SMTP interactions
+  - Limits of invoking SMTP inside a transaction
+- level1: Asynchronous Sending
   level2:
-  - Khi gửi mail đồng bộ phù hợp
-  - Khi tách gửi mail sang tác vụ bất đồng bộ
-  - TaskExecutor và thread pool cho mail
-  - '@Async và ranh giới proxy của lời gọi bất đồng bộ'
-  - Không tự gọi phương thức @Async trong cùng bean
-  - Truyền security context và correlation context
-  - Xử lý exception trong tác vụ bất đồng bộ
-  - Theo dõi queue và số tác vụ chờ
-  - Giới hạn tốc độ để không làm đầy mail server
-  - Executor riêng cho mail và các tác vụ khác
-  - Shutdown có kiểm soát khi ứng dụng dừng
-  - Đảm bảo transaction không bị hiểu nhầm là kéo dài qua task
-- level1: Thử lại và idempotency
+  - When synchronous email sending is appropriate
+  - When to offload email sending to asynchronous tasks
+  - TaskExecutor and thread pools for mail
+  - '@Async and proxy boundaries of async calls'
+  - Avoiding self-invocation of @Async methods within the same bean
+  - Propagating security context and correlation context
+  - Handling exceptions in asynchronous mail tasks
+  - Monitoring queues and pending task counts
+  - Rate limiting to avoid overwhelming the mail server
+  - Isolating mail executors from other application tasks
+  - Graceful shutdown when the application stops
+  - Ensuring transactions are not mistakenly assumed to span async tasks
+- level1: Retries and Idempotency
   level2:
-  - Lỗi tạm thời và điều kiện thử lại
-  - Lỗi xác thực hoặc địa chỉ không nên thử lại mù
-  - Backoff, jitter và số lần thử tối đa
-  - Phân loại exception cho chính sách retry
-  - Retry ở client, queue worker hoặc nhà cung cấp
-  - Message key để nhận diện cùng một yêu cầu gửi
-  - Idempotency khi worker đọc lại outbox
-  - Ngăn gửi trùng sau timeout không rõ kết quả
-  - Trạng thái queued, sending, sent, failed và dead letter
-  - Lưu số lần thử và nguyên nhân thất bại
-  - Thời hạn hết hiệu lực của email
-  - Kiểm tra retry không tạo bão gửi
-- level1: Lỗi và chẩn đoán
+  - Transient errors and retry eligibility
+  - Auth and address errors that must not be retried blindly
+  - Backoff, jitter, and maximum retry attempts
+  - Classifying exceptions for retry policies
+  - Retries in the client, queue worker, or provider
+  - Message keys to identify the same send request
+  - Idempotency when workers re-read the outbox
+  - Preventing duplicate sends after indeterminate timeouts
+  - Queued, sending, sent, failed, and dead-letter states
+  - Recording attempt counts and failure reasons
+  - Expiration deadlines for stale emails
+  - Ensuring retries do not trigger send storms
+- level1: Errors and Diagnostics
   level2:
-  - MailParseException khi tạo message không hợp lệ
-  - MailAuthenticationException khi xác thực thất bại
-  - MailSendException và các failed message
-  - MailConnectException khi không kết nối được máy chủ
-  - MessagingException và nguyên nhân từ Jakarta Mail
-  - Lỗi DNS, timeout và từ chối kết nối
-  - Lỗi TLS, chứng chỉ và handshake
-  - Lỗi recipient bị từ chối từng phần
-  - Xác định message đã được gửi đến server hay chưa
-  - Đọc log SMTP ở mức phù hợp
-  - Không ghi password hoặc nội dung nhạy cảm vào log
-  - Bảo toàn correlation ID qua các lớp gửi mail
-  - Tạo bản sao message hoặc MIME dump an toàn để điều tra
-- level1: Bảo mật SMTP
+  - MailParseException on invalid message construction
+  - MailAuthenticationException on authentication failure
+  - MailSendException and failedMessages inspection
+  - MailConnectException when unable to reach the server
+  - MessagingException and underlying Jakarta Mail causes
+  - DNS failures, timeouts, and connection refusals
+  - TLS, certificate, and handshake failures
+  - Partial recipient rejections
+  - Determining whether a message reached the server
+  - Reading SMTP protocol logs at an appropriate level
+  - Keeping passwords and sensitive content out of logs
+  - Preserving correlation IDs across mail-sending layers
+  - Capturing safe message copies or MIME dumps for investigation
+- level1: SMTP Security
   level2:
-  - TLS trong kết nối tới mail server
-  - STARTTLS và SMTPS
-  - Kiểm tra hostname và chứng chỉ máy chủ
-  - Trust store và cách tránh tắt xác minh TLS
-  - Xác thực username, password và token
-  - OAuth2 hoặc cơ chế xác thực hiện đại của nhà cung cấp
-  - Bảo vệ secret trong cấu hình
-  - Xoay vòng secret và xử lý secret hết hạn
-  - Giới hạn quyền của tài khoản gửi
-  - Tách tài khoản gửi theo môi trường hoặc chức năng
-  - Không tin dữ liệu để tạo header, địa chỉ và template
-  - Chống header injection
-  - Bảo vệ attachment và đường dẫn resource
-  - Đánh giá rủi ro khi log SMTP debug
+  - TLS in mail server connections
+  - STARTTLS vs. SMTPS
+  - Hostname verification and server certificate checks
+  - Trust stores and avoiding disabling TLS verification
+  - Username, password, and token authentication
+  - OAuth2 and modern provider authentication mechanisms
+  - Protecting secrets in configuration
+  - Rotating secrets and handling expired credentials
+  - Least-privilege permissions for sending accounts
+  - Separating sending accounts by environment or function
+  - Untrusted input in headers, addresses, and templates
+  - Preventing header injection
+  - Securing attachments and resource paths
+  - Evaluating security risks of SMTP debug logging
 - level1: Deliverability
   level2:
-  - Envelope sender và địa chỉ nhận bounce
-  - SPF, DKIM và DMARC ở cấp miền
-  - Cấu hình PTR, reverse DNS và uy tín IP
-  - Tách miền gửi giao dịch với miền marketing
-  - Nhà cung cấp giới hạn tốc độ và quota
-  - Thư bị đánh dấu spam dù SMTP trả accepted
-  - Địa chỉ bounce và xử lý phản hồi thất bại
-  - List-Unsubscribe cho email đăng ký
-  - Tần suất gửi và tín hiệu người nhận
-  - Hủy đăng ký và yêu cầu không gửi tiếp
-  - Nội dung, liên kết và hình ảnh ảnh hưởng deliverability
-  - Theo dõi accepted, bounced, deferred và complained
-  - Không suy ra delivery chỉ từ việc send trả thành công
-- level1: Kiểm thử đơn vị
+  - Envelope sender and bounce handling addresses
+  - SPF, DKIM, and DMARC at the domain level
+  - PTR records, reverse DNS, and IP reputation
+  - Separating transactional and marketing sending domains
+  - Provider rate limits and sending quotas
+  - Emails marked as spam despite SMTP acceptance
+  - Bounce addresses and processing delivery failures
+  - List-Unsubscribe headers for subscription emails
+  - Sending frequency and recipient engagement signals
+  - Unsubscribes and suppression lists
+  - How content, links, and images affect deliverability
+  - Tracking accepted, bounced, deferred, and complained outcomes
+  - Never inferring delivery solely from a successful send call
+- level1: Unit Testing
   level2:
-  - Kiểm thử dữ liệu dùng để tạo SimpleMailMessage
-  - Kiểm thử subject, From, To, Cc và Bcc
-  - Kiểm thử nội dung plain text và ký tự Unicode
-  - Kiểm thử MimeMessageHelper với multipart
-  - Mock JavaMailSender đúng hợp đồng cần kiểm tra
-  - ArgumentCaptor để kiểm tra message đã tạo
-  - Đọc MimeMessage trong test và xác minh header
-  - Kiểm tra attachment, inline resource và Content-ID
-  - Kiểm tra template render với dữ liệu biên
-  - Kiểm tra lỗi khi địa chỉ hoặc resource không hợp lệ
-  - Không phụ thuộc mail server thật trong unit test
-  - Tách kiểm thử logic chọn template khỏi kiểm thử transport
-- level1: Kiểm thử tích hợp
+  - Testing inputs used to construct SimpleMailMessage
+  - Testing subject, From, To, Cc, and Bcc
+  - Testing plain-text bodies and Unicode characters
+  - Testing MimeMessageHelper with multipart messages
+  - Mocking JavaMailSender according to the verified contract
+  - Using ArgumentCaptor to inspect constructed messages
+  - Reading MimeMessage in tests and asserting headers
+  - Verifying attachments, inline resources, and Content-IDs
+  - Testing template rendering with boundary data
+  - Testing errors on invalid addresses or resources
+  - Keeping unit tests independent of real mail servers
+  - Separating template-selection tests from transport tests
+- level1: Integration Testing
   level2:
-  - Mail server giả lập hoặc SMTP test container
-  - Cấu hình sender dành riêng cho test
-  - Gửi message qua SMTP và đọc lại message nhận được
-  - Xác minh MIME tree trên server kiểm thử
-  - Kiểm thử TLS và xác thực trong môi trường cô lập
-  - Kiểm thử timeout và server từ chối
-  - Kiểm thử nhiều người nhận và recipient bị lỗi
-  - Kiểm thử transaction với outbox
-  - Kiểm thử retry và dead letter
-  - Dọn message và tài nguyên giữa các test
-  - Tránh test phụ thuộc thứ tự hoặc mailbox dùng chung
-  - Kiểm tra khác biệt giữa JavaMail mock và server thực
-- level1: Quan sát và vận hành
+  - Mock mail servers and SMTP test containers
+  - Dedicated sender configuration for tests
+  - Sending messages over SMTP and reading back received emails
+  - Verifying the MIME tree on the test mail server
+  - Testing TLS and authentication in an isolated environment
+  - Testing timeouts and server rejections
+  - Testing multiple recipients and failing recipients
+  - Testing outbox transactions
+  - Testing retries and dead-letter handling
+  - Cleaning up messages and resources between tests
+  - Avoiding order-dependent tests or shared mailboxes
+  - Differences between mocked JavaMailSender and real SMTP servers
+- level1: Observability and Operations
   level2:
-  - Metric số message tạo, gửi, thành công và thất bại
-  - Đo thời gian tạo message và thời gian chờ SMTP
-  - Theo dõi queue, retry count và dead letter
-  - Log message ID, template ID và correlation ID
-  - Ẩn hoặc băm dữ liệu người nhận trong log
-  - Trace luồng từ sự kiện nghiệp vụ đến mail server
-  - Cảnh báo tỷ lệ lỗi, timeout và bounce tăng
-  - Theo dõi quota và tốc độ nhà cung cấp
-  - Dashboard theo sender, tenant và loại email
-  - Kiểm tra outbox bị tồn đọng
-  - Runbook cho lỗi xác thực, TLS và DNS
-  - Kiểm tra health indicator không gửi email thật ngoài ý muốn
-- level1: Hiệu năng và giới hạn
+  - Metrics for messages created, sent, succeeded, and failed
+  - Measuring message build time and SMTP round-trip time
+  - Monitoring queues, retry counts, and dead letters
+  - Logging message IDs, template IDs, and correlation IDs
+  - Masking or hashing recipient data in logs
+  - Tracing flows from business events to mail servers
+  - Alerting on rising error rates, timeouts, and bounces
+  - Monitoring provider quotas and send rates
+  - Dashboards by sender, tenant, and email type
+  - Detecting backlogged outbox records
+  - Runbooks for authentication, TLS, and DNS failures
+  - Ensuring health indicators never send unintended real emails
+- level1: Performance and Limits
   level2:
-  - Chi phí tạo MIME và mã hóa attachment
-  - Tái sử dụng JavaMailSender và connection configuration
-  - Giới hạn thread pool gửi email
-  - Giới hạn kích thước message và dữ liệu trong bộ nhớ
-  - Streaming attachment khi có thể
-  - Gom hoặc chia lô yêu cầu gửi
-  - Giới hạn tốc độ theo nhà cung cấp
-  - Giảm số lần render template không cần thiết
-  - Tách tác vụ chuẩn bị nội dung khỏi tác vụ gửi
-  - Xử lý nhiều tenant và cô lập quota
-  - Backpressure ở queue gửi mail
-  - Đo throughput, latency và tỷ lệ thành công cùng nhau
-- level1: Nhiều nhà cung cấp
+  - CPU and memory cost of MIME assembly and attachment encoding
+  - Reusing JavaMailSender and connection settings
+  - Sizing email-sending thread pools
+  - Bounding message sizes and in-memory payloads
+  - Streaming attachments where possible
+  - Batching or coalescing send requests
+  - Rate limiting per provider
+  - Avoiding redundant template renders
+  - Separating content preparation from network dispatch
+  - Multi-tenant traffic and quota isolation
+  - Backpressure on mail-sending queues
+  - Measuring throughput, latency, and success rate together
+- level1: Multi-Provider Support
   level2:
-  - Abstraction chung cho nhiều SMTP provider
-  - Cấu hình sender theo tenant hoặc miền
-  - Chọn provider dự phòng khi provider chính lỗi
-  - Khác biệt mã lỗi và giới hạn giữa nhà cung cấp
-  - Định tuyến theo loại email hoặc khu vực
-  - Bảo toàn message key khi chuyển provider
-  - Không thử lại sang provider khác với lỗi không thể gửi
-  - Quản lý credential và quota riêng
-  - Kiểm thử contract của từng provider
-  - Theo dõi deliverability khác nhau giữa các provider
-  - Tránh phụ thuộc tính năng riêng khi không cần
-  - Báo cáo nguồn gửi trong observability
-- level1: Nhận thư và hộp thư
+  - Common abstraction across multiple SMTP providers
+  - Configuring senders per tenant or domain
+  - Selecting fallback providers when the primary fails
+  - Differences in error codes and limits across providers
+  - Routing by email type or geographic region
+  - Preserving message keys across provider failovers
+  - Avoiding retrying non-deliverable errors on another provider
+  - Managing separate credentials and quotas
+  - Testing each provider's contract
+  - Monitoring deliverability differences across providers
+  - Avoiding unnecessary coupling to provider-specific features
+  - Reporting sending source in observability telemetry
+- level1: Receiving Mail and Mailboxes
   level2:
-  - Phạm vi gửi thư của JavaMailSender so với đọc thư
-  - IMAP và POP3 trong các bài toán nhận thư
-  - Session và kết nối đọc mailbox
-  - Mail receiver trong Spring Integration
-  - Inbound channel adapter và polling
-  - Folder, message và đánh dấu đã đọc
-  - Xử lý duplicate khi polling mailbox
-  - Lưu message ID và trạng thái xử lý
-  - Xử lý attachment từ thư đến
-  - Giới hạn quyền và kiểm tra nội dung thư đến
-  - Xử lý lỗi kết nối khi nhận thư
-  - Khi nào tách module nhận mail khỏi module gửi mail
+  - Send-only scope of JavaMailSender vs. reading mail
+  - IMAP and POP3 in mail-receiving use cases
+  - Sessions and connections for reading mailboxes
+  - Mail receivers in Spring Integration
+  - Inbound channel adapters and polling
+  - Folders, messages, and marking messages as read
+  - Handling duplicates when polling mailboxes
+  - Persisting message IDs and processing states
+  - Processing attachments from incoming emails
+  - Restricting permissions and validating incoming content
+  - Handling connection errors during mail reception
+  - When to separate mail-receiving from mail-sending modules
 - level1: Spring Integration Mail
   level2:
-  - Outbound mail adapter và message channel
-  - Chuyển Spring Message thành email
+  - Outbound mail adapters and message channels
+  - Converting Spring Messages into emails
   - MailSendingMessageHandler
-  - Mapping payload và header sang MimeMessage
-  - Định tuyến message theo loại email
-  - Poller, queue channel và lịch gửi
-  - Inbound mail adapter và message source
-  - Lọc thư trước khi đưa vào flow
-  - Chuyển đổi mail message thành domain event
-  - Xử lý lỗi trong Integration flow
-  - Error channel và dead letter flow
-  - Phân biệt Spring Integration Mail với JavaMailSender trực tiếp
-- level1: Lập lịch gửi
+  - Mapping payloads and headers to MimeMessage
+  - Routing messages by email type
+  - Pollers, queue channels, and send schedules
+  - Inbound mail adapters and message sources
+  - Filtering emails before entering the flow
+  - Converting mail messages into domain events
+  - Error handling in Integration flows
+  - Error channels and dead-letter flows
+  - Spring Integration Mail vs. direct JavaMailSender usage
+- level1: Scheduled Sending
   level2:
-  - Gửi ngay và gửi vào thời điểm được yêu cầu
-  - Lưu thời điểm gửi cùng trạng thái message
-  - '@Scheduled và giới hạn của tác vụ định kỳ'
-  - Quartz hoặc scheduler ngoài cho lịch bền vững
-  - Tránh chạy trùng khi có nhiều instance
-  - Distributed lock cho worker gửi mail
-  - Chọn batch size và khoảng polling
-  - Xử lý email quá hạn hoặc bị bỏ qua
-  - Múi giờ của lịch gửi
-  - Thay đổi lịch mà không làm mất yêu cầu đang chờ
-  - Theo dõi job gửi và các lần chạy
-  - Dừng lịch gửi an toàn khi bảo trì
-- level1: Mẫu thiết kế production
+  - Immediate sending vs. scheduled delivery times
+  - Storing scheduled send times alongside message state
+  - '@Scheduled and limits of periodic tasks'
+  - Quartz or external schedulers for durable schedules
+  - Preventing duplicate runs across multiple instances
+  - Distributed locks for mail-sending workers
+  - Choosing batch sizes and polling intervals
+  - Handling overdue or missed scheduled emails
+  - Time zones in send schedules
+  - Updating schedules without losing pending requests
+  - Monitoring send jobs and execution runs
+  - Safely pausing scheduled sends during maintenance
+- level1: Production Patterns
   level2:
-  - Mail command và message key
-  - Outbox pattern cho yêu cầu gửi mail bền vững
-  - Worker gửi mail tách khỏi request thread
-  - Dead letter và quy trình xử lý thủ công
-  - Idempotency key và chống gửi trùng
-  - Template registry và phiên bản nội dung
-  - Provider adapter và chiến lược fallback
-  - Rate limiter theo tài khoản hoặc tenant
-  - Policy xử lý địa chỉ bounce và unsubscribe
-  - Data retention cho nội dung và metadata email
-  - Mã hóa hoặc loại bỏ nội dung nhạy cảm sau khi gửi
-  - Phân quyền thao tác retry và resend
-  - Thiết kế audit trail không lưu quá mức
-- level1: Lỗi thường gặp
+  - Mail commands and message keys
+  - Outbox pattern for durable email send requests
+  - Mail-sending workers decoupled from request threads
+  - Dead-letter queues and manual remediation workflows
+  - Idempotency keys and duplicate-send prevention
+  - Template registries and content versioning
+  - Provider adapters and fallback strategies
+  - Per-account or per-tenant rate limiters
+  - Bounce and unsubscribe handling policies
+  - Data retention for email content and metadata
+  - Encrypting or scrubbing sensitive content after sending
+  - Access control for manual retry and resend actions
+  - Designing audit trails without excessive data storage
+- level1: Common Pitfalls
   level2:
-  - Cấu hình đúng host nhưng quên port hoặc protocol
-  - Dùng password sai nhưng chỉ nhìn exception ngoài cùng
-  - Tắt TLS verification để né lỗi chứng chỉ
-  - Gọi send trong transaction rồi giả định rollback được email
-  - Dùng @Async nhưng gọi nội bộ cùng bean
-  - Không đọc failed message trong MailSendException
-  - Tạo HTML nhưng quên plain text thay thế
-  - Tham chiếu ảnh bằng đường dẫn file cục bộ
-  - Dùng ByteArrayResource nhưng đặt tên attachment không đúng
-  - Đóng InputStream trước khi sender đọc xong
-  - Thử lại mọi exception với cùng một backoff
-  - Log toàn bộ message và dữ liệu người nhận
-  - Gửi lại sau timeout mà không xét khả năng server đã nhận
-  - Dùng mock JavaMailSender rồi kết luận deliverability
-  - Không kiểm tra message ở mail client thật
-- level1: Quyết định kiến trúc
+  - Configuring the right host but forgetting port or protocol
+  - Using wrong credentials while inspecting only the outer exception
+  - Disabling TLS verification to bypass certificate errors
+  - Calling send in a transaction and assuming rollback cancels email
+  - Using @Async with self-invocation inside the same bean
+  - Failing to inspect failedMessages in MailSendException
+  - Sending HTML emails without a plain-text alternative
+  - Referencing images via local filesystem paths
+  - Using ByteArrayResource with an improper attachment name
+  - Closing InputStream before the sender finishes reading it
+  - Retrying every exception with the same backoff policy
+  - Logging entire message bodies and recipient data
+  - Resending after timeout without checking if the server accepted it
+  - Concluding deliverability from mocked JavaMailSender tests
+  - Failing to verify rendering in real mail clients
+- level1: Architecture Decisions
   level2:
-  - Chọn gửi trực tiếp hay qua queue
-  - Chọn SMTP relay hay HTTP email provider
-  - Chọn template engine theo yêu cầu nội dung
-  - Chọn attachment inline hay object storage link
-  - Chọn retry trong ứng dụng hay trong nền tảng gửi
-  - Chọn lưu toàn bộ message hay chỉ lưu metadata
-  - Chọn một sender hay nhiều sender
-  - Chọn đồng bộ hay bất đồng bộ theo trải nghiệm người dùng
-  - Đánh giá yêu cầu giao nhận, bảo mật và kiểm toán
-  - Đánh giá quota, chi phí và khả năng mở rộng
-  - Đặt ranh giới phần Spring Mail trong hệ thống lớn
-  - Ghi lại quyết định, giả thiết và phương án thay thế
-- level1: Dự án thực hành
+  - Direct sending vs. queue-based sending
+  - SMTP relay vs. HTTP email provider
+  - Selecting a template engine for content needs
+  - Inline attachments vs. object storage links
+  - Retrying in the application vs. the sending platform
+  - Storing full message bodies vs. metadata only
+  - Single sender vs. multiple senders
+  - Synchronous vs. asynchronous sending based on UX
+  - Evaluating delivery, security, and audit requirements
+  - Evaluating quotas, costs, and scalability
+  - Defining Spring Mail boundaries inside a larger system
+  - Documenting decisions, assumptions, and alternatives
+- level1: Capstone Project
   level2:
-  - Tạo endpoint yêu cầu gửi email xác nhận
-  - Xây MailService gửi plain text bằng SimpleMailMessage
-  - Tạo email HTML và plain text bằng MimeMessageHelper
-  - Thêm attachment và inline image từ classpath
-  - Render email bằng template engine
-  - Kiểm thử message bằng mock JavaMailSender
-  - Chạy SMTP server kiểm thử và đọc lại MIME
-  - Tạo outbox cho email sau khi transaction commit
-  - Xây worker retry với trạng thái và dead letter
-  - Thêm metric, correlation ID và log an toàn
-  - Cấu hình TLS và secret theo profile
-  - Mô phỏng provider timeout và recipient bị từ chối
-  - Thiết kế flow nhận mail bằng Spring Integration
-  - Đánh giá khả năng mở rộng và giới hạn của dự án
+  - Creating an endpoint to request confirmation emails
+  - Building MailService for plain text with SimpleMailMessage
+  - Building HTML and plain-text emails with MimeMessageHelper
+  - Adding attachments and inline images from the classpath
+  - Rendering emails with a template engine
+  - Testing messages with a mocked JavaMailSender
+  - Running a test SMTP server and reading back MIME output
+  - Implementing an email outbox after transaction commit
+  - Building a retry worker with status tracking and dead letters
+  - Adding metrics, correlation IDs, and safe logging
+  - Configuring TLS and secrets per profile
+  - Simulating provider timeouts and rejected recipients
+  - Designing a mail-receiving flow with Spring Integration
+  - Evaluating scalability and limits of the project

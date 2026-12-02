@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: security-fundamentals-001
     title: 1.1 An toàn thông tin và mật mã giải quyết những vấn đề nào trong ứng dụng Java
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -44,7 +44,7 @@ menu:
       | Dự kiến quản lý khóa | Mô tả nơi lưu, quyền dùng, rotation và xử lý mất/lộ khóa của một nghiệp vụ. |
   - slug: security-fundamentals-002
     title: 1.2 Mô hình đe dọa, tài sản cần bảo vệ và ranh giới tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -90,7 +90,7 @@ menu:
       | Ưu tiên và chứng minh kiểm soát | Ghi owner, residual risk và test âm cho mỗi nguy cơ ưu tiên. |
   - slug: security-fundamentals-003
     title: 1.3 Phân biệt tính bí mật, tính toàn vẹn, xác thực và phân quyền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -135,7 +135,7 @@ menu:
       | Thiết kế kiểm thử âm | Nêu test token sai, đổi ownerId/tenantId và request phát lại để chứng minh các lớp không bị nhầm. |
   - slug: security-fundamentals-004
     title: 1.4 Phân biệt mã hóa, hàm băm, MAC, chữ ký số và mã hóa biểu diễn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
       | Thiết kế định dạng truyền tải | Chỉ ra khi nào byte tag, signature và ciphertext cần Base64 hoặc hex mà không nhầm với encryption. |
   - slug: security-fundamentals-005
     title: 1.5 Quan hệ giữa khóa, thuật toán, tham số, giao thức và danh tính
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -227,7 +227,7 @@ menu:
       | Hoạch định vòng đời khóa | Xác định mục đích, quyền, phiên bản và hậu quả lộ/rotate/thu hồi các loại key. |
   - slug: security-fundamentals-006
     title: 1.6 Bảo vệ dữ liệu khi truyền, khi lưu trữ và trong bộ nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -273,7 +273,7 @@ menu:
       | Đặt phép thử âm | Nêu kiểm tra sai tag, lộ backup, mất KMS và rò plaintext ở log/dump. |
   - slug: security-fundamentals-007
     title: 1.7 Bản đồ JCA, JCE, JSSE, JAAS, PKI và các công cụ của JDK
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -320,7 +320,7 @@ menu:
       | Chẩn đoán đúng tầng | Chọn debug/options thích hợp mà không bỏ qua kiểm chứng certificate và quyền. |
   - slug: security-fundamentals-008
     title: 1.8 Môi trường thực hành Java 21 và cách đối chiếu API với phiên bản JDK
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -369,7 +369,7 @@ menu:
   childs:
   - slug: jca-architecture-001
     title: 2.1 Mô hình engine class, SPI và security provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -412,7 +412,7 @@ menu:
       | Đánh giá an toàn | Giải thích tại sao dịch vụ xuất hiện trong JCA không tự chứng minh thuật toán hoặc cách sử dụng an toàn. |
   - slug: jca-architecture-002
     title: 2.2 Lấy dịch vụ qua getInstance và lựa chọn provider theo thứ tự ưu tiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -459,7 +459,7 @@ menu:
       | Thiết kế fail-closed | Lập quyết định không fallback khi chính sách yêu cầu provider hoặc thiết bị cụ thể. |
   - slug: jca-architecture-003
     title: 2.3 Tra cứu tên thuật toán chuẩn, alias và phạm vi hỗ trợ của từng provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -502,7 +502,7 @@ menu:
       | Chẩn đoán liên môi trường | Liệt kê thông tin JDK/provider/tên thuật toán cần ghi để tái hiện sai lệch. |
   - slug: jca-architecture-004
     title: 2.4 Phân biệt API bắt buộc của Java SE với thuật toán do một JDK cung cấp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -545,7 +545,7 @@ menu:
       | Chọn thuật toán có trách nhiệm | Phân biệt tương thích đặc tả với việc thuật toán như SHA-1 hoặc ECB có phù hợp bảo mật hay không. |
   - slug: jca-architecture-005
     title: 2.5 Khám phá Provider.Service và danh sách thuật toán đang có trong tiến trình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -588,7 +588,7 @@ menu:
       | Đánh giá giới hạn | Giải thích vì sao snapshot, service list hoặc thuật toán cũ có mặt không đủ chứng minh tương thích/an toàn. |
   - slug: jca-architecture-006
     title: 2.6 AlgorithmParameterSpec, AlgorithmParameters và việc lưu tham số thuật toán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -636,7 +636,7 @@ menu:
       | Đánh giá tương thích | Đề xuất test các provider/format và lý do không phụ thuộc `toString` hoặc encoding ngầm định. |
   - slug: jca-architecture-007
     title: 2.7 Vòng đời khởi tạo, cập nhật, kết thúc và tái sử dụng đối tượng mật mã
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -683,7 +683,7 @@ menu:
       | Chẩn đoán vòng đời | Liên hệ `IllegalStateException`, `InvalidKeyException`, tag failure với thao tác/hậu trạng thái tương ứng. |
   - slug: jca-architecture-008
     title: 2.8 Xử lý NoSuchAlgorithmException, NoSuchProviderException và lỗi tham số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -726,7 +726,7 @@ menu:
       | Xây dựng telemetry | Phân tách thông báo lỗi công khai với thông tin chẩn đoán đã lọc ở log tin cậy. |
   - slug: jca-architecture-009
     title: 2.9 Tính tương thích và trạng thái thay đổi khi dùng dịch vụ mật mã đồng thời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -777,7 +777,7 @@ menu:
   childs:
   - slug: data-randomness-001
     title: 3.1 Chuyển String thành byte[] với charset xác định và quy tắc chuẩn hóa dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -817,7 +817,7 @@ menu:
       | Kiểm thử liên hệ thống | Lập golden vector Unicode và giải thích kết quả digest khác nhau khi input byte khác nhau. |
   - slug: data-randomness-002
     title: 3.2 Base64, HexFormat và sự khác biệt giữa biểu diễn dữ liệu với bảo vệ bí mật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -857,7 +857,7 @@ menu:
       | Bảo vệ dữ liệu nhạy cảm | Nhận diện JWT payload, Authorization Basic, token/secret và tránh logging dù đã được encode. |
   - slug: data-randomness-003
     title: 3.3 Phân biệt số bit, số byte, độ dài khóa và độ dài đầu ra
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -897,7 +897,7 @@ menu:
       | Kiểm chứng code | Chạy ví dụ đo AES/HMAC/SHA và giải thích kết quả ổn định theo định dạng. |
   - slug: data-randomness-004
     title: 3.4 Vai trò của entropy; phân biệt SecureRandom với Random và ThreadLocalRandom
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -938,7 +938,7 @@ menu:
       | Kiểm chứng hành vi | Phân biệt assert deterministic sequence của Random với shape/contract của SecureRandom. |
   - slug: data-randomness-005
     title: 3.5 Tạo byte ngẫu nhiên, seed, reseed và tác động của seed có thể dự đoán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -979,7 +979,7 @@ menu:
       | Thiết kế test/triển khai | Đề xuất test vòng đời và xử lý restore VM/entropy theo provider thay vì giả định chung. |
   - slug: data-randomness-006
     title: 3.6 getInstanceStrong, DRBG và khả năng chặn của nguồn ngẫu nhiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1020,7 +1020,7 @@ menu:
       | Xử lý lỗi triển khai | Nêu hành vi khi NoSuchAlgorithmException hoặc capability thiếu mà không fallback sang Random. |
   - slug: data-randomness-007
     title: 3.7 Phân biệt salt, IV, nonce, challenge và token ngẫu nhiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1061,7 +1061,7 @@ menu:
       | Bảo vệ bearer token | Thiết kế token CSPRNG, verifier lưu server-side, thời hạn và thu hồi phù hợp. |
   - slug: data-randomness-008
     title: 3.8 Thiết kế định dạng dữ liệu có phiên bản, độ dài và mã định danh thuật toán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1106,7 +1106,7 @@ menu:
   childs:
   - slug: hash-functions-001
     title: 4.1 Tính một chiều, tiền ảnh và va chạm của hàm băm mật mã
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1151,7 +1151,7 @@ menu:
       | Đánh giá giới hạn bảo mật | Nêu cơ chế bảo vệ nguồn digest và lý do cần password KDF thay SHA-256 trực tiếp cho mật khẩu. |
   - slug: hash-functions-002
     title: 4.2 MessageDigest với SHA-2, SHA-3 và việc kiểm tra khả năng hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1195,7 +1195,7 @@ menu:
       | Quy định dữ liệu đầu vào | Nêu quy tắc UTF-8, byte và algorithm identifier để hai đầu hệ thống tạo cùng digest. |
   - slug: hash-functions-003
     title: 4.3 Chu trình update, digest, reset và xử lý dữ liệu nhiều phần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1239,7 +1239,7 @@ menu:
       | Ngăn state bị trộn | Đề xuất ownership của MessageDigest theo từng task và xác định hậu quả khi digest/reset gọi sai thời điểm. |
   - slug: hash-functions-004
     title: 4.4 Băm file lớn bằng luồng hoặc ByteBuffer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1283,7 +1283,7 @@ menu:
       | Xác minh artifact | So sánh digest file với manifest tin cậy, giải thích khi nào same=true chưa đủ để xác thực phát hành. |
   - slug: hash-functions-005
     title: 4.5 Phân biệt checksum, Object.hashCode và digest mật mã
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1327,7 +1327,7 @@ menu:
       | Xác minh nguồn nội dung | Chỉ ra giới hạn checksum/digest công khai và đề xuất digest có nguồn tin cậy, HMAC hoặc chữ ký. |
   - slug: hash-functions-006
     title: 4.6 So sánh digest bằng MessageDigest.isEqual và phạm vi bảo đảm của API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1371,7 +1371,7 @@ menu:
       | Đánh giá giao thức xác thực | Mô tả nhu cầu key management, canonicalization, anti-replay và authorization ngoài isEqual. |
   - slug: hash-functions-007
     title: 4.7 Giới hạn của digest công khai trước dữ liệu bị thay thế và mật khẩu yếu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1421,7 +1421,7 @@ menu:
   childs:
   - slug: message-authentication-code-001
     title: 5.1 MAC chứng minh điều gì khi hai bên cùng giữ một khóa bí mật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1461,7 +1461,7 @@ menu:
       | Lựa chọn primitive | So sánh HMAC, digest, AEAD, TLS và chữ ký số theo thuộc tính bảo mật. |
   - slug: message-authentication-code-002
     title: 5.2 HMAC và khác biệt với băm dữ liệu có nối thêm khóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1502,7 +1502,7 @@ menu:
       | Giải thích kết quả âm | Dự đoán tag khi message/key bị sửa và khi thay đổi cách chia chunk. |
   - slug: message-authentication-code-003
     title: 5.3 Sử dụng Mac với init, update, doFinal và quản lý trạng thái
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1544,7 +1544,7 @@ menu:
       | Xử lý retry | Loại dữ liệu pending của lần lỗi khỏi lần tính MAC mới. |
   - slug: message-authentication-code-004
     title: 5.4 Sinh, bảo quản và tách khóa HMAC theo mục đích sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1586,7 +1586,7 @@ menu:
       | Quản lý rotation | Thiết kế active, verify-only, retire, revoke và cửa sổ chấp nhận khóa cũ. |
   - slug: message-authentication-code-005
     title: 5.5 Thống nhất dữ liệu đầu vào, thứ tự trường và định dạng tag giữa hai bên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1629,7 +1629,7 @@ menu:
       | Phân biệt quyền và toàn vẹn | Ràng buộc tenant/requestId với MAC và kiểm authorization riêng. |
   - slug: message-authentication-code-006
     title: 5.6 Kiểm tra tag, dữ liệu bị sửa, sai khóa và giới hạn cắt ngắn tag
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1672,7 +1672,7 @@ menu:
       | Phân loại lỗi | Phân biệt false accept, false reject và provider/key mismatch mà không lộ secret. |
   - slug: message-authentication-code-007
     title: 5.7 Phân biệt xác thực thông điệp với chống phát lại bằng nonce hoặc số thứ tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1718,7 +1718,7 @@ menu:
   childs:
   - slug: symmetric-encryption-001
     title: 6.1 Block cipher, stream cipher, mode và padding
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1756,7 +1756,7 @@ menu:
       | Thử Java | Chạy BlockVsStreamDemo, đối chiếu 6 dòng stdout và giải thích lỗi block size. |
   - slug: symmetric-encryption-002
     title: 6.2 Chỉ định đầy đủ transformation thay vì phụ thuộc giá trị mặc định của provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1794,7 +1794,7 @@ menu:
       | Di trú dữ liệu | Lập reader/writer theo version, không thay mode một cách mù quáng. |
   - slug: symmetric-encryption-003
     title: 6.3 Tạo khóa AES bằng KeyGenerator và dựng khóa từ vật liệu hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1832,7 +1832,7 @@ menu:
       | Dẫn xuất an toàn | Chạy PBKDF2 test cùng input/khác salt; xác định thông số phải lưu. |
   - slug: symmetric-encryption-004
     title: 6.4 Chu trình Cipher.init, update, doFinal và tính toán bộ đệm đầu ra
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1870,7 +1870,7 @@ menu:
       | Kiểm chứng streaming | Thử chunk/ByteBuffer và bảo đảm không publish output chưa xác thực. |
   - slug: symmetric-encryption-005
     title: 6.5 Phân biệt ECB, CBC, CTR và yêu cầu bảo vệ tính toàn vẹn của bản mã
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1908,7 +1908,7 @@ menu:
       | Chọn AEAD | Lý giải khi nào thay CBC/CTR thuần bằng GCM thay vì chỉ tăng độ dài khóa. |
   - slug: symmetric-encryption-006
     title: 6.6 AEAD, AES/GCM/NoPadding và vai trò của authentication tag
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1946,7 +1946,7 @@ menu:
       | Giữ giới hạn ứng dụng | Nêu những bước anti-replay, authorization và key management ngoài AEAD. |
   - slug: symmetric-encryption-007
     title: 6.7 GCMParameterSpec, độ dài tag và yêu cầu không lặp IV dưới cùng một khóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1984,7 +1984,7 @@ menu:
       | Thiết kế uniqueness | Đề xuất allocator per key tránh prefix/counter trùng sau crash. |
   - slug: symmetric-encryption-008
     title: 6.8 Truyền AAD trước dữ liệu; phân biệt dữ liệu được xác thực với dữ liệu được mã hóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2022,7 +2022,7 @@ menu:
       | Kiểm thử header | Chạy AadGcmDemo đổi AAD, IV, ciphertext và xác nhận bị từ chối. |
   - slug: symmetric-encryption-009
     title: 6.9 ChaCha20, ChaCha20-Poly1305 và quản lý nonce
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2060,7 +2060,7 @@ menu:
       | Thiết kế vận hành | Vẽ allocator bền vững có key ID, writer prefix, tránh rollback/wrap. |
   - slug: symmetric-encryption-010
     title: 6.10 Xử lý AEADBadTagException, BadPaddingException và bản mã bị cắt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2098,7 +2098,7 @@ menu:
       | Thiết kế fail-closed | Từ chối toàn bộ plaintext và chuẩn hóa lỗi public. |
   - slug: symmetric-encryption-011
     title: 6.11 Giới hạn của CipherInputStream khi cần phát hiện lỗi xác thực AEAD
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2136,7 +2136,7 @@ menu:
       | Staging an toàn | Đề xuất tạm lưu cách ly và commit cuối; chứng minh sink không nhận dữ liệu giả. |
   - slug: symmetric-encryption-012
     title: 6.12 Đóng gói IV, tham số, ciphertext, tag và chỉ sử dụng bản rõ sau khi xác thực thành công
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2177,7 +2177,7 @@ menu:
   childs:
   - slug: password-key-derivation-001
     title: 7.1 Phân biệt lưu bộ kiểm tra mật khẩu với mã hóa dữ liệu bằng khóa từ mật khẩu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2216,7 +2216,7 @@ menu:
       | Lập kế hoạch recovery | Giải thích hệ quả quên hoặc đổi password và lựa chọn direct PBE hay wrapped DEK theo threat model. |
   - slug: password-key-derivation-002
     title: 7.2 Vì sao băm nhanh một lần không đủ cho mật khẩu có entropy thấp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2255,7 +2255,7 @@ menu:
       | Lựa chọn phòng vệ | Đề xuất biện pháp riêng cho tấn công online và offline với lý do có thể kiểm tra. |
   - slug: password-key-derivation-003
     title: 7.3 Vai trò của salt, số vòng lặp, độ dài đầu ra và phiên bản cấu hình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2294,7 +2294,7 @@ menu:
       | Đánh giá vận hành | Chỉ ra rủi ro cost quá lớn, sai đơn vị keyLength và mất khóa khi sửa metadata PBE. |
   - slug: password-key-derivation-004
     title: 7.4 PBKDF2 qua SecretKeyFactory và PBEKeySpec
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2333,7 +2333,7 @@ menu:
       | Quản lý password | Đặt PBEKeySpec.clearPassword trong finally và giải thích giới hạn khi dọn các bản sao char[]. |
   - slug: password-key-derivation-005
     title: 7.5 Tạo, lưu và kiểm tra bản ghi mật khẩu với đầy đủ tham số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2372,7 +2372,7 @@ menu:
       | Nâng cấp record | Giải thích cách rehash sau login đúng bằng salt mới và cập nhật có kiểm soát. |
   - slug: password-key-derivation-006
     title: 7.6 Hiệu chỉnh chi phí tính toán và nâng cấp tham số khi xác thực lại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2411,7 +2411,7 @@ menu:
       | Giảm nguy cơ DoS | Đề xuất giới hạn cost đầu vào, concurrency, rate limit và kế hoạch rollout. |
   - slug: password-key-derivation-007
     title: 7.7 Phân biệt password-based encryption với khóa sinh ngẫu nhiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2450,7 +2450,7 @@ menu:
       | Lập kế hoạch rotation | Đề xuất quy trình rewrap DEK hay giải mã và mã hóa lại khi đổi password hoặc thay khóa. |
   - slug: password-key-derivation-008
     title: 7.8 Xử lý char[], clearPassword và giới hạn của việc xóa dữ liệu nhạy cảm trên JVM
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2489,7 +2489,7 @@ menu:
       | Đánh giá vận hành | Đề xuất nguyên tắc không log secret và giảm lưu giữ password qua framework. |
   - slug: password-key-derivation-009
     title: 7.9 Tương thích charset, Unicode và quy tắc chuyển đổi mật khẩu giữa các hệ thống
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2531,7 +2531,7 @@ menu:
   childs:
   - slug: public-key-cryptography-001
     title: 8.1 Khóa công khai, khóa riêng và quan hệ với mã hóa hoặc chữ ký số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2571,7 +2571,7 @@ menu:
       | Kiểm tra public-key trust | Nêu được cơ chế chứng chỉ, key pinning hoặc trust registry để gắn khóa với identity. |
   - slug: public-key-cryptography-002
     title: 8.2 Tạo cặp khóa bằng KeyPairGenerator với kích thước hoặc bộ tham số rõ ràng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2612,7 +2612,7 @@ menu:
       | Kiểm soát key lifecycle | Phân biệt khả năng sinh khóa với nghĩa vụ bảo vệ, phân phối và xoay vòng khóa. |
   - slug: public-key-cryptography-003
     title: '8.3 RSA, EC, EdDSA và XDH: phân biệt mục đích của từng họ thuật toán'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2653,7 +2653,7 @@ menu:
       | Thiết kế phù hợp hệ sinh thái | Nhận xét về curve, signature encoding, key usage, HSM/provider và giao thức hiện có. |
   - slug: public-key-cryptography-004
     title: 8.4 Chuyển đổi khóa bằng KeyFactory và KeySpec
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2694,7 +2694,7 @@ menu:
       | Xử lý lỗi và opaque key | Nhận diện `InvalidKeySpecException`, provider mismatch và trường hợp khóa không export được. |
   - slug: public-key-cryptography-005
     title: 8.5 Nhập, xuất khóa công khai X.509 SubjectPublicKeyInfo và khóa riêng PKCS#8
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2735,7 +2735,7 @@ menu:
       | Thiết kế nhập/xuất an toàn | Giới hạn tệp, kiểm PEM, bảo vệ private key và xác thực nguồn public key. |
   - slug: public-key-cryptography-006
     title: 8.6 Phân biệt DER, PEM, khóa thô, khóa mã hóa và chứng thư
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2776,7 +2776,7 @@ menu:
       | Phân tích key/cert lifecycle | So sánh PEM, PKCS#12, HSM/KMS về storage, quyền, rotation và trust. |
   - slug: public-key-cryptography-007
     title: 8.7 RSA-OAEP, giới hạn kích thước bản rõ và mô hình mã hóa lai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2817,7 +2817,7 @@ menu:
       | Đánh giá thiết kế ứng dụng | Nêu yêu cầu public-key trust, sender authentication, replay protection và key retention. |
   - slug: public-key-cryptography-008
     title: 8.8 Cấu hình OAEPParameterSpec, digest, MGF1 và label thống nhất giữa hai phía
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2858,7 +2858,7 @@ menu:
       | Chống downgrade/oracle | Đặc tả contract version, key ID, data encoding và lỗi giải mã không tiết lộ chi tiết. |
   - slug: public-key-cryptography-009
     title: 8.9 Giới hạn của việc dùng thuật toán bất đối xứng thay cho mã hóa dữ liệu khối lớn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2902,7 +2902,7 @@ menu:
   childs:
   - slug: digital-signature-001
     title: 9.1 Chữ ký số bảo vệ tính toàn vẹn và xác thực nguồn dữ liệu như thế nào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2943,7 +2943,7 @@ menu:
       | Đánh giá niềm tin với khóa | Chỉ ra vì sao khóa tự khai không đủ và đề xuất cách ràng buộc key ID với nguồn được tin. |
   - slug: digital-signature-002
     title: 9.2 Chu trình Signature.initSign, update, sign và initVerify, verify
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2988,7 +2988,7 @@ menu:
       | Đặt ranh giới API | Chỉ ra trách nhiệm của Signature và trách nhiệm ngoài API về key trust, encoding và replay. |
   - slug: digital-signature-003
     title: 9.3 Phân biệt ký bằng khóa riêng với mã hóa bằng khóa công khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3029,7 +3029,7 @@ menu:
       | Thiết kế luồng an toàn | Phác thảo luồng vừa bảo mật bí mật vừa xác minh nguồn, bao gồm trust của public key. |
   - slug: digital-signature-004
     title: 9.4 RSA PKCS#1 v1.5, RSASSA-PSS, ECDSA và EdDSA
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3075,7 +3075,7 @@ menu:
       | Đánh giá rủi ro triển khai | Chỉ ra tác động của nonce ECDSA, giới hạn provider và việc dùng chung engine có trạng thái. |
   - slug: digital-signature-005
     title: 9.5 PSSParameterSpec, digest, MGF1 và độ dài salt của chữ ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3117,7 +3117,7 @@ menu:
       | Chuẩn hóa liên thông | Viết hồ sơ tham số đầy đủ cho một giao thức ký liên hệ với JWS/OpenSSL. |
   - slug: digital-signature-006
     title: 9.6 Thống nhất dữ liệu ký và tránh băm hai lần khi API đã kết hợp digest
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3163,7 +3163,7 @@ menu:
       | Bảo vệ ngữ cảnh ứng dụng | Đề xuất domain separation, version và chính sách key ID trong định dạng ký. |
   - slug: digital-signature-007
     title: 9.7 Định dạng chữ ký ECDSA DER và P1363 khi trao đổi với hệ thống khác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3209,7 +3209,7 @@ menu:
       | Chẩn đoán lỗi liên thông | Phân biệt sai curve, hash, message bytes và signature encoding. |
   - slug: digital-signature-008
     title: 9.8 Phân biệt chữ ký sai, dữ liệu sai định dạng và ngoại lệ khi xác minh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3251,7 +3251,7 @@ menu:
       | Lập ma trận kiểm thử | Mô tả ca chấp nhận/từ chối và thông tin chẩn đoán an toàn cho API xác minh. |
   - slug: digital-signature-009
     title: 9.9 Giới hạn của verify thành công khi khóa công khai chưa được gắn với danh tính tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3300,7 +3300,7 @@ menu:
   childs:
   - slug: key-establishment-and-wrapping-001
     title: 10.1 Phân biệt trao đổi khóa, thỏa thuận khóa, bọc khóa và đóng gói khóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3348,7 +3348,7 @@ menu:
       | Đánh giá giới hạn | Chỉ ra thiếu peer authentication, KDF, AEAD và chống replay trong một demo primitive đơn lẻ. |
   - slug: key-establishment-and-wrapping-002
     title: 10.2 DH, ECDH, X25519 và X448 trong mô hình KeyAgreement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3396,7 +3396,7 @@ menu:
       | Lựa chọn vận hành | Lập luận lựa chọn nhóm theo provider, interop, độ mạnh và threat model. |
   - slug: key-establishment-and-wrapping-003
     title: 10.3 Chu trình init, doPhase, generateSecret và kiểm tra khóa của đối tác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3444,7 +3444,7 @@ menu:
       | Quản lý key phiên | Quy định engine riêng, private ephemeral mới và KDF trước khi dùng traffic key. |
   - slug: key-establishment-and-wrapping-004
     title: 10.4 Bí mật chung, bước dẫn xuất khóa, ngữ cảnh sử dụng và tách khóa theo mục đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3492,7 +3492,7 @@ menu:
       | Đánh giá lifecycle | Phân tích rekey, nonce uniqueness và lý do KEK lưu trữ dài hạn cần key management riêng. |
   - slug: key-establishment-and-wrapping-005
     title: 10.5 Xác thực đối tác để tránh đánh tráo khóa trong quá trình thỏa thuận
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3541,7 +3541,7 @@ menu:
       | Lập bộ thử nghiệm | Tạo negative tests cho substituted key, wrong identity, replay, downgrade và cert sai SAN. |
   - slug: key-establishment-and-wrapping-006
     title: 10.6 Cipher.WRAP_MODE, UNWRAP_MODE và thuật toán bọc khóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3589,7 +3589,7 @@ menu:
       | Kiểm tra quyền | Phân biệt unwrap success, payload authentication và authorization trước khi cấp plaintext. |
   - slug: key-establishment-and-wrapping-007
     title: 10.7 API KEM từ Java 21 với Encapsulator, Decapsulator và thông điệp đóng gói
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3637,7 +3637,7 @@ menu:
       | Đánh giá bảo mật | Giải thích giới hạn của base KEM về sender identity, replay và HPKE compatibility. |
   - slug: key-establishment-and-wrapping-008
     title: 10.8 Thực nghiệm DHKEM và phân biệt khóa sinh ra với dữ liệu encapsulation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3685,7 +3685,7 @@ menu:
       | Đánh giá giới hạn | Giải thích base mode, giả định private key tĩnh, sender trust và interop vectors. |
   - slug: key-establishment-and-wrapping-009
     title: 10.9 Quan hệ giữa cơ chế nguyên thủy và một giao thức hoàn chỉnh có xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3737,7 +3737,7 @@ menu:
   childs:
   - slug: key-lifecycle-001
     title: 11.1 Phân loại khóa dữ liệu, khóa bọc khóa và khóa ký theo trách nhiệm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3782,7 +3782,7 @@ menu:
       | Phân tích sự cố | Xác định vì sao KEK lộ có thể ảnh hưởng nhiều DEK và vì sao rewrap không xóa được dữ liệu từng bị giải mã. |
   - slug: key-lifecycle-002
     title: 11.2 Sinh khóa, cấp phát, lưu trữ, sử dụng, luân chuyển và thu hồi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3828,7 +3828,7 @@ menu:
       | Xử lý compromise | Phân biệt rút quyền sử dụng với thu hồi key material đã bị sao chép và xác định bước incident response. |
   - slug: key-lifecycle-003
     title: 11.3 Không đặt khóa bí mật trong mã nguồn, bản đóng gói hoặc nhật ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3873,7 +3873,7 @@ menu:
       | Xử lý sự cố | Lập thứ tự revoke, rotate, kiểm tra clone/history và cập nhật consumer mà không phát tán lại secret. |
   - slug: key-lifecycle-004
     title: 11.4 Mã định danh khóa, phiên bản khóa và khả năng giải mã dữ liệu cũ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3919,7 +3919,7 @@ menu:
       | Bảo đảm lịch sử | Kiểm kê key dependencies trong archive/backup và nêu điều kiện chỉ được retire khóa khi không còn dữ liệu cần đọc. |
   - slug: key-lifecycle-005
     title: 11.5 Envelope encryption và tách khóa dữ liệu khỏi khóa bảo vệ khóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3965,7 +3965,7 @@ menu:
       | Đánh giá sự cố | Nêu trường hợp đổi KEK không đủ, cần tạo DEK mới và re-encrypt payload. |
   - slug: key-lifecycle-006
     title: 11.6 Quản lý IV hoặc nonce khi có nhiều luồng, nhiều tiến trình và khởi động lại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4011,7 +4011,7 @@ menu:
       | Xử lý sự cố | Chọn fail-closed hoặc rotation sang key material mới khi không chứng minh được trạng thái nonce. |
   - slug: key-lifecycle-007
     title: 11.7 Khóa có thể xuất so với khóa chỉ được sử dụng thông qua provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4057,7 +4057,7 @@ menu:
       | Thiết kế ít rò khóa | Đề xuất API sign/decrypt dùng key ID hoặc handle thay vì truyền raw private key bytes. |
   - slug: key-lifecycle-008
     title: 11.8 Sao lưu, phục hồi và xử lý sự cố mất hoặc lộ khóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4103,7 +4103,7 @@ menu:
       | Ra quyết định retention | Nêu khi nào được destroy key cũ mà không phá khả năng khôi phục archive/backup hợp lệ. |
   - slug: key-lifecycle-009
     title: 11.9 Giới hạn giữ bí mật trong byte[], String, heap dump và thông báo lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4152,7 +4152,7 @@ menu:
   childs:
   - slug: key-store-001
     title: 12.1 Mô hình KeyStore và phân biệt với truststore hoặc CertStore
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4198,7 +4198,7 @@ menu:
       | Chẩn đoán kết nối | Phân tách nguyên nhân lỗi trust path với lỗi danh tính hostname và quyền nghiệp vụ. |
   - slug: key-store-002
     title: 12.2 PrivateKeyEntry, SecretKeyEntry, TrustedCertificateEntry và alias
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4244,7 +4244,7 @@ menu:
       | Lập kế hoạch rotation | Nêu thao tác kiểm tra/backup/cập nhật alias để tránh mất khóa hoặc ngừng phục vụ. |
   - slug: key-store-003
     title: 12.3 PKCS12, JKS và các loại kho do provider cung cấp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4290,7 +4290,7 @@ menu:
       | Lập kế hoạch migration | Thiết lập inventory, backup, kiểm số lượng entry/chain và phép thử crypto/TLS trước cutover. |
   - slug: key-store-004
     title: 12.4 Tạo kho mới, load, store và kiểm tra đúng kiểu entry
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4336,7 +4336,7 @@ menu:
       | Bảo đảm cập nhật an toàn | Phác thảo temp file, backup, atomic move và kiểm tra reload trước khi thay kho production. |
   - slug: key-store-005
     title: 12.5 Phân biệt mật khẩu kho với thông tin bảo vệ từng khóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4382,7 +4382,7 @@ menu:
       | Thiết kế key lifecycle | Phân biệt password rotation với key rotation và lập kiểm thử backup/restore tương ứng. |
   - slug: key-store-006
     title: 12.6 Đọc khóa cùng chuỗi chứng thư và kiểm tra alias hoặc mật khẩu sai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4428,7 +4428,7 @@ menu:
       | Phân tích PKIX | Giải thích giới hạn của leaf.verify(issuerKey), chain length và sự cần thiết của trust anchor/identity policy. |
   - slug: key-store-007
     title: 12.7 KeyStore.Builder, LoadStoreParameter và bảo vệ mật khẩu trong ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4474,7 +4474,7 @@ menu:
       | Thiết kế reload an toàn | Lập phương án rotate file/key/SSLContext mà không dùng lại state cũ hoặc lộ password. |
   - slug: key-store-008
     title: 12.8 Tạo, liệt kê, nhập, xuất và chuyển đổi kho bằng keytool
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4520,7 +4520,7 @@ menu:
       | Vận hành an toàn | Đặt backup, password input, anti-overwrite và trust-source checks trước thao tác thay keystore. |
   - slug: key-store-009
     title: 12.9 Phạm vi của cacerts, kho tin cậy riêng và tác động khi thay đổi tập CA được tin
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4575,7 +4575,7 @@ menu:
   childs:
   - slug: x509-certificate-001
     title: 13.1 Chứng thư gắn khóa công khai với danh tính và vai trò của CA
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4614,7 +4614,7 @@ menu:
       | Đánh giá rủi ro | Giải thích được vì sao thay SAN sau khi ký, tự tin root lạ hoặc đồng nhất chứng thư với quyền truy cập là sai. |
   - slug: x509-certificate-002
     title: 13.2 Phân biệt root, intermediate, leaf và chứng thư tự ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4653,7 +4653,7 @@ menu:
       | Phân tích trust | Giải thích vì sao root do peer gửi hoặc root tự ký không tự thành trust anchor. |
   - slug: x509-certificate-003
     title: 13.3 Đọc chứng thư bằng CertificateFactory từ DER hoặc PEM
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4692,7 +4692,7 @@ menu:
       | Phân loại lỗi | Phân biệt IOException, CertificateException và lỗi xác minh path mà không tự ý tin chứng thư. |
   - slug: x509-certificate-004
     title: 13.4 Subject, issuer, serial number, thời hạn và X500Principal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4731,7 +4731,7 @@ menu:
       | Tránh suy diễn trust | Chỉ ra giới hạn của subject CN, issuer DN và checkValidity khi xác thực HTTPS. |
   - slug: x509-certificate-005
     title: 13.5 Subject Alternative Name và danh tính DNS hoặc địa chỉ IP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4770,7 +4770,7 @@ menu:
       | Cấu hình TLS | Chỉ ra cách giữ endpoint identification trên JSSE và từ chối cert sai host dù path PKIX hợp lệ. |
   - slug: x509-certificate-006
     title: 13.6 KeyUsage, ExtendedKeyUsage, BasicConstraints và extension critical
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4809,7 +4809,7 @@ menu:
       | Liên hệ protocol | Phân biệt path validation tổng quát với serverAuth/hostname validation thực tế. |
   - slug: x509-certificate-007
     title: 13.7 Phân biệt checkValidity, verify chữ ký chứng thư và kiểm tra độ tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4848,7 +4848,7 @@ menu:
       | Tránh bypass | Phân tích vì sao trust-all, peer-provided TrustAnchor và tắt revocation tùy tiện làm sai mô hình bảo mật. |
   - slug: x509-certificate-008
     title: 13.8 CSR PKCS#10, phản hồi CA và chuỗi chứng thư trong quy trình keytool
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4887,7 +4887,7 @@ menu:
       | Chẩn đoán import | Giải thích lỗi missing intermediate, wrong alias, wrong key pair và nguồn trust anchor không đáng tin. |
   - slug: x509-certificate-009
     title: 13.9 Lập bộ CA thử nghiệm và giữ ranh giới giữa chứng thư thử nghiệm với môi trường thật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4929,7 +4929,7 @@ menu:
   childs:
   - slug: cert-path-001
     title: 14.1 Mô hình CertPath, TrustAnchor và chứng thư trung gian
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4969,7 +4969,7 @@ menu:
       | Nhận diện ranh giới | Giải thích vì sao path hợp lệ vẫn cần kiểm mục đích sử dụng, danh tính endpoint và chính sách ứng dụng. |
   - slug: cert-path-002
     title: 14.2 Phân biệt xây đường dẫn bằng CertPathBuilder với kiểm tra bằng CertPathValidator
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5009,7 +5009,7 @@ menu:
       | Áp dụng chính sách | Nêu lý do không được tự tắt thu hồi hay bỏ xác minh hostname chỉ để làm PKIX pass. |
   - slug: cert-path-003
     title: 14.3 Cấu hình PKIXParameters, PKIXBuilderParameters và X509CertSelector
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5049,7 +5049,7 @@ menu:
       | Rà soát an toàn | Phân biệt root trong truststore với root do peer cung cấp, và giải thích vì sao phải bổ sung revocation/mục đích TLS. |
   - slug: cert-path-004
     title: 14.4 Thu thập chứng thư hoặc CRL qua CertStore
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5089,7 +5089,7 @@ menu:
       | Đánh giá rủi ro dữ liệu ngoài | Liệt kê được kiểm tra cần có cho CRL, caching, LDAP/AIA/CDP và chính sách tài nguyên mạng. |
   - slug: cert-path-005
     title: 14.5 Kiểm tra thời gian, ràng buộc CA, độ dài đường dẫn và mục đích sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5129,7 +5129,7 @@ menu:
       | Tách tầng xác minh | Chỉ ra phần thuộc PKIX validator, phần thuộc JSSE/TLS và phần thuộc chính sách ứng dụng. |
   - slug: cert-path-006
     title: 14.6 Thu hồi bằng CRL, OCSP và PKIXRevocationChecker
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5169,7 +5169,7 @@ menu:
       | Rà soát tích hợp TLS | Giải thích vì sao PKIX thủ công và revocation checking trong TLS/JSSE cần cấu hình/kiểm chứng theo từng môi trường. |
   - slug: cert-path-007
     title: 14.7 Chính sách khi không lấy được trạng thái thu hồi và hệ quả của SOFT_FAIL
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5209,7 +5209,7 @@ menu:
       | Thiết kế kiểm thử | Dự đoán đầu ra các tình huống responder unreachable và CRL đã xác nhận thu hồi trong hai bài lab. |
   - slug: cert-path-008
     title: 14.8 Phân tích CertPathValidatorException theo vị trí chứng thư và nguyên nhân
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5249,7 +5249,7 @@ menu:
       | Kiểm thử và quan sát | Diễn giải các ca lab đối chứng và thiết kế log có cấu trúc, che thông tin nhạy cảm. |
   - slug: cert-path-009
     title: '14.9 Giới hạn của PKIX: kiểm tra danh tính máy chủ là một bước riêng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5292,7 +5292,7 @@ menu:
   childs:
   - slug: tls-foundation-001
     title: 15.1 TLS kết hợp thỏa thuận khóa, chứng thư, chữ ký và mã hóa phiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5336,7 +5336,7 @@ menu:
       | Đọc handshake | Diễn giải ClientHello, ServerHello, CertificateVerify, Finished và record protection. |
   - slug: tls-foundation-002
     title: 15.2 Luồng bắt tay, xác thực máy chủ và xác thực hai chiều mTLS
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5380,7 +5380,7 @@ menu:
       | Chẩn đoán tầng proxy | Xác định khi nào principal do proxy truyền sang cần được xác thực lại. |
   - slug: tls-foundation-003
     title: 15.3 TLS 1.2, TLS 1.3 và cách đọc cấu hình giao thức khả dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5420,7 +5420,7 @@ menu:
       | Điều tra lỗi | Lập thứ tự kiểm tra security policy, peer, cipher, group và certificate. |
   - slug: tls-foundation-004
     title: 15.4 Cipher suite và khác biệt về thành phần thương lượng giữa các phiên bản TLS
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5464,7 +5464,7 @@ menu:
       | Đề xuất test matrix | Thiết kế ca group/suite/certificate mismatch mà không hạ security policy tùy tiện. |
   - slug: tls-foundation-005
     title: 15.5 Khóa tạm thời, forward secrecy và quan hệ với khóa dài hạn của chứng thư
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5508,7 +5508,7 @@ menu:
       | Kiểm toán triển khai | Lựa chọn bằng chứng protocol/mode thực, ticket rotation và secret-lifecycle protections. |
   - slug: tls-foundation-006
     title: 15.6 Phân biệt tin chuỗi chứng thư với xác minh tên máy chủ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5548,7 +5548,7 @@ menu:
       | Thiết kế test âm tính | Lập ma trận trusted/untrusted CA và matching/mismatching SAN, không tắt xác thực. |
   - slug: tls-foundation-007
     title: 15.7 Session, tái sử dụng phiên và vòng đời kết nối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5593,7 +5593,7 @@ menu:
       | Phân tích vận hành | Đọc metrics ở TLS terminator, rotation, pooling và tình huống cache miss. |
   - slug: tls-foundation-008
     title: 15.8 SNI để chọn máy chủ ảo và ALPN để chọn giao thức ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5637,7 +5637,7 @@ menu:
       | Chẩn đoán fallback | Nêu cách xử lý missing SNI, wrong certificate và ALPN mismatch có kiểm soát. |
   - slug: tls-foundation-009
     title: 15.9 Phân biệt TLS trên luồng với DTLS trên datagram
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5684,7 +5684,7 @@ menu:
   childs:
   - slug: jsse-001
     title: 16.1 Vai trò của SSLContext, KeyManagerFactory và TrustManagerFactory
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5723,7 +5723,7 @@ menu:
       | Kiểm tra ranh giới xác minh | Giải thích vì sao tạo SSLContext và cấu hình SSLEngine chưa thay thế handshake, chain validation hay hostname identification. |
   - slug: jsse-002
     title: 16.2 Khởi tạo SSLContext từ khóa riêng, chuỗi chứng thư và tập CA tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5762,7 +5762,7 @@ menu:
       | Khoanh vùng lỗi vật liệu khóa | Phân biệt lỗi load store, recover private key, trust anchor, SAN và certificate rotation trong tình huống thực. |
   - slug: jsse-003
     title: 16.3 SSLParameters cho protocol, cipher suite, SNI, ALPN và endpoint identification
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5801,7 +5801,7 @@ menu:
       | Thiết kế kiểm thử TLS E2E | Nêu ca thành công/thất bại cho cipher, SAN, ALPN và phiên bản sau khi handshake thật. |
   - slug: jsse-004
     title: 16.4 SSLSocket, SSLServerSocket và điều khiển thời điểm handshake
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5840,7 +5840,7 @@ menu:
       | Xử lý lỗi vòng đời | Đề xuất timeout, đóng socket và cách phát hiện deadlock khi hai phía cùng đợi I/O. |
   - slug: jsse-005
     title: 16.5 Yêu cầu hoặc đề nghị chứng thư phía khách bằng needClientAuth và wantClientAuth
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5879,7 +5879,7 @@ menu:
       | Thiết kế mTLS theo rủi ro | Lựa chọn cần/want cho route quản trị hay public route và xây test âm tương ứng. |
   - slug: jsse-006
     title: 16.6 X509ExtendedKeyManager chọn alias và X509ExtendedTrustManager kiểm tra đối tác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5918,7 +5918,7 @@ menu:
       | Kiểm thử quyết định trust | Chạy hoặc thiết kế test mTLS với sai CA, sai SAN, nhiều alias và certificate lifecycle. |
   - slug: jsse-007
     title: 16.7 HttpsURLConnection, HttpClient và ranh giới cấu hình SSLContext hoặc xác minh hostname
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5957,7 +5957,7 @@ menu:
       | Nhận diện ranh giới tầng HTTP | Phân biệt trust, hostname, URL target, redirect và authorization; chỉ ra nơi cần kiểm soát riêng. |
   - slug: jsse-008
     title: 16.8 SSLEngine với wrap, unwrap, delegated task và quản lý trạng thái handshake
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5996,7 +5996,7 @@ menu:
       | Phân tích nonblocking I/O | Thiết kế cách chuyển engine states thành Selector interest ops, delegated task scheduling và backpressure. |
   - slug: jsse-009
     title: 16.9 Xử lý BUFFER_UNDERFLOW, BUFFER_OVERFLOW, đóng kết nối và tài nguyên bộ đệm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6035,7 +6035,7 @@ menu:
       | Lập kế hoạch tài nguyên | Tính tổng buffer per connection, đặt cap/timeout, phân tích pooling và backpressure trên tải cao. |
   - slug: jsse-010
     title: 16.10 Tránh cấu hình tin mọi chứng thư hoặc bỏ qua kiểm tra hostname trong ví dụ ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6074,7 +6074,7 @@ menu:
       | Review thay đổi bảo mật | Đề xuất cách sửa khi handshake fail mà không làm yếu authentication, đồng thời giữ test âm trong CI. |
   - slug: jsse-011
     title: 16.11 Chẩn đoán SSLHandshakeException, lỗi chứng thư và lỗi không có cấu hình chung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6116,7 +6116,7 @@ menu:
   childs:
   - slug: jaas-authentication-001
     title: 17.1 Phân biệt xác thực danh tính với quyết định phân quyền trong ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6156,7 +6156,7 @@ menu:
       | Kiểm thử | Thiết kế ca login sai, đủ/thiếu quyền và truy cập cross-tenant với kết quả dự kiến. |
   - slug: jaas-authentication-002
     title: 17.2 Subject, Principal và public hoặc private credentials
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6196,7 +6196,7 @@ menu:
       | Phân tích commit | So sánh trạng thái Subject trước login, sau commit và logout. |
   - slug: jaas-authentication-003
     title: 17.3 LoginContext, Configuration và mô hình LoginModule có thể thay thế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6236,7 +6236,7 @@ menu:
       | Kiểm thử khả năng thay thế | Đề xuất test module thiếu, callback sai và credential fail mà không cấp identity. |
   - slug: jaas-authentication-004
     title: 17.4 CallbackHandler tách thu thập thông tin đăng nhập khỏi cơ chế xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6276,7 +6276,7 @@ menu:
       | Thử adapter | Đề xuất thay nguồn input trong handler mà không sửa module xác thực. |
   - slug: jaas-authentication-005
     title: 17.5 Vòng đời initialize, login, commit, abort và logout của LoginModule
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6316,7 +6316,7 @@ menu:
       | Thử tình huống biên | Xác định kiểm thử commit một phần, module skipped và Subject read-only. |
   - slug: jaas-authentication-006
     title: 17.6 required, requisite, sufficient, optional và phối hợp nhiều LoginModule
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6356,7 +6356,7 @@ menu:
       | Thiết kế regression | Đặt ma trận test đủ phát hiện thay đổi một flag làm suy yếu policy. |
   - slug: jaas-authentication-007
     title: 17.7 Subject.current, Subject.callAs và cách đọc mã cũ sử dụng doAs
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6396,7 +6396,7 @@ menu:
       | Giữ authZ riêng | Giải thích vì sao callAs không tự làm permission check. |
   - slug: jaas-authentication-008
     title: 17.8 Quản lý credential, Subject chỉ đọc và xử lý LoginException
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6436,7 +6436,7 @@ menu:
       | Thiết kế cleanup | Kiểm thử rollback khi login/commit/logout lỗi và so sánh identity snapshot. |
   - slug: jaas-authentication-009
     title: 17.9 Ranh giới giữa cấu hình JAAS với mô hình security provider của JCA
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6479,7 +6479,7 @@ menu:
   childs:
   - slug: sasl-gss-api-001
     title: 18.1 SASL giải quyết xác thực trong giao thức ứng dụng như thế nào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6520,7 +6520,7 @@ menu:
       | Nhận diện downgrade | Xây checklist yêu cầu TLS, cơ chế được phép, giới hạn token và phản hồi cuối từ server. |
   - slug: sasl-gss-api-002
     title: 18.2 SaslClient, SaslServer và vòng trao đổi challenge-response
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6562,7 +6562,7 @@ menu:
       | Đảm bảo vòng đời phiên | Đề xuất giới hạn rounds, token size, timeout và dispose khi thất bại. |
   - slug: sasl-gss-api-003
     title: 18.3 Thương lượng mechanism, authentication identity và authorization identity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6603,7 +6603,7 @@ menu:
       | Tách xác thực khỏi phân quyền | Lập flow verify credentials → map identity → authorize đại diện → kiểm tra tài nguyên. |
   - slug: sasl-gss-api-004
     title: '18.4 Quality of protection: auth, auth-int, auth-conf và giới hạn tùy mechanism'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6645,7 +6645,7 @@ menu:
       | Chống hiểu nhầm TLS | So sánh bảo vệ SASL security layer với TLS và chỉ rõ phạm vi byte được mỗi lớp bảo vệ. |
   - slug: sasl-gss-api-005
     title: 18.5 GSSManager, GSSName, GSSCredential và GSSContext
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6687,7 +6687,7 @@ menu:
       | Bảo vệ message có điều kiện | Phân biệt MIC với wrap/unwrap và cách kiểm tra getPrivacy()/getIntegState(). |
   - slug: sasl-gss-api-006
     title: 18.6 Kerberos, KDC, service principal, ticket, keytab và quan hệ với Krb5LoginModule
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6730,7 +6730,7 @@ menu:
       | Bảo vệ credential | Nêu các kiểm soát quyền file, rotation và tránh log secret cho keytab/Subject. |
   - slug: sasl-gss-api-007
     title: 18.7 Thiết lập ngữ cảnh GSS, wrap, unwrap, MIC và kiểm tra replay hoặc thứ tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6772,7 +6772,7 @@ menu:
       | Kết hợp idempotency | Đề xuất xử lý request trùng nghiệp vụ ngoài phạm vi replay của context GSS. |
   - slug: sasl-gss-api-008
     title: 18.8 SPNEGO, ủy quyền credential và ranh giới bảo vệ của từng cơ chế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6818,7 +6818,7 @@ menu:
   childs:
   - slug: jar-xml-signatures-001
     title: 19.1 Chữ ký JAR, manifest, digest entry và chuỗi chứng thư của người ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6862,7 +6862,7 @@ menu:
       | Nhận diện thay đổi bất hợp lệ | Dự đoán kết quả khi sửa entry đã ký so với khi thêm entry chưa ký. |
   - slug: jar-xml-signatures-002
     title: 19.2 Dùng jarsigner để ký, xác minh và kiểm tra cảnh báo ở chế độ strict
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''

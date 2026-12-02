@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: java-compilation-overview-001
     title: Biên dịch Java là gì và giải quyết vấn đề nào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: java-compilation-overview-002
     title: Từ mã nguồn đến tệp class và chương trình chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: java-compilation-overview-003
     title: Vai trò của JDK, javac, JVM và JIT
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: java-compilation-overview-004
     title: Phân biệt biên dịch, đóng gói, nạp lớp và thực thi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: java-compilation-overview-005
     title: Đầu vào, cấu hình, chẩn đoán và đầu ra của một lần biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: java-compilation-overview-006
     title: Mã biên dịch thành công chưa bảo đảm chạy đúng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: java-compilation-overview-007
     title: Kiến thức cần có và cách thực hành với một dự án nhỏ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: java-compilation-overview-008
     title: Ranh giới giữa đặc tả Java và chi tiết triển khai javac
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -79,7 +79,7 @@ menu:
   childs:
   - slug: source-organization-001
     title: Tệp nguồn, khai báo kiểu và quy tắc tên lớp public
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
     summary: ''
   - slug: source-organization-002
     title: Package, thư mục gốc và tên kiểu đầy đủ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: source-organization-003
     title: Import, static import và giới hạn của việc nhập tên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: source-organization-004
     title: Tổ chức nhiều tệp có tham chiếu qua lại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: source-organization-005
     title: Tên nhị phân của lớp lồng nhau và các tệp class được sinh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: source-organization-006
     title: Vai trò của package-info.java và module-info.java
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: source-organization-007
     title: Tách mã nguồn chính, kiểm thử và mã được sinh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: source-organization-008
     title: Encoding, ký tự Unicode và khả năng tái lập khi đọc nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -154,7 +154,7 @@ menu:
   childs:
   - slug: javac-usage-001
     title: Kiểm tra JDK và xác định đúng javac đang được gọi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
     summary: ''
   - slug: javac-usage-002
     title: Biên dịch và chạy chương trình đầu tiên ngoài IDE
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: javac-usage-003
     title: Biên dịch nhiều tệp trong một lần gọi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: javac-usage-004
     title: Dùng -d để tổ chức thư mục đầu ra
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: javac-usage-005
     title: Biên dịch chương trình có package từ đúng thư mục gốc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: javac-usage-006
     title: Dùng tệp đối số @argfile cho tập nguồn lớn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: javac-usage-007
     title: Đường dẫn có khoảng trắng và ký hiệu phân cách trên Windows, Linux
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: javac-usage-008
     title: Thư mục làm việc, biến môi trường và cấu hình ngầm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -226,7 +226,7 @@ menu:
     summary: ''
   - slug: javac-usage-009
     title: Phân biệt javac với chế độ chạy trực tiếp tệp nguồn của java
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -238,7 +238,7 @@ menu:
   childs:
   - slug: compilation-configuration-001
     title: Chọn rõ tập nguồn và đường tìm mã nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -247,7 +247,7 @@ menu:
     summary: ''
   - slug: compilation-configuration-002
     title: Biên dịch ngầm phụ thuộc nguồn và tùy chọn -implicit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
     summary: ''
   - slug: compilation-configuration-003
     title: Thiết lập -encoding để tránh phụ thuộc môi trường
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
     summary: ''
   - slug: compilation-configuration-004
     title: Điều khiển thông tin debug bằng -g
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: compilation-configuration-005
     title: Lưu tên tham số bằng -parameters và giới hạn của thông tin này
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: compilation-configuration-006
     title: Phân biệt tùy chọn javac với tùy chọn JVM truyền qua -J
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: compilation-configuration-007
     title: Phân loại tùy chọn chuẩn, mở rộng và nội bộ của javac
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -301,7 +301,7 @@ menu:
     summary: ''
   - slug: compilation-configuration-008
     title: Ghi lại cấu hình thực tế để tái hiện một lần biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -313,7 +313,7 @@ menu:
   childs:
   - slug: compilation-phases-001
     title: Toàn cảnh các giai đoạn xử lý trong javac
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -322,7 +322,7 @@ menu:
     summary: ''
   - slug: compilation-phases-002
     title: Từ ký tự nguồn đến token và cây cú pháp trừu tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -331,7 +331,7 @@ menu:
     summary: ''
   - slug: compilation-phases-003
     title: Ghi nhận khai báo và xây dựng bảng ký hiệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -340,7 +340,7 @@ menu:
     summary: ''
   - slug: compilation-phases-004
     title: Phân giải tên, phạm vi và liên kết tới khai báo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -349,7 +349,7 @@ menu:
     summary: ''
   - slug: compilation-phases-005
     title: Kiểm tra kiểu và gán ý nghĩa cho biểu thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: compilation-phases-006
     title: Phân tích luồng điều khiển và điều kiện hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: compilation-phases-007
     title: Vị trí của annotation processing trong chu trình biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: compilation-phases-008
     title: Hạ cấu trúc ngôn ngữ và sinh tệp class
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -388,7 +388,7 @@ menu:
   childs:
   - slug: semantic-analysis-001
     title: Kiểm tra quyền truy cập và tính hợp lệ của tham chiếu kiểu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -397,7 +397,7 @@ menu:
     summary: ''
   - slug: semantic-analysis-002
     title: Phân giải overload và ảnh hưởng của kiểu tại thời điểm biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -406,7 +406,7 @@ menu:
     summary: ''
   - slug: semantic-analysis-003
     title: Kiểm tra override, kiểu trả về và ngoại lệ khai báo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -415,7 +415,7 @@ menu:
     summary: ''
   - slug: semantic-analysis-004
     title: Chuyển đổi kiểu, boxing, unboxing và lỗi chỉ xuất hiện khi chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -424,7 +424,7 @@ menu:
     summary: ''
   - slug: semantic-analysis-005
     title: Kiểm tra generics, suy luận kiểu và trường hợp không suy luận được
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -433,7 +433,7 @@ menu:
     summary: ''
   - slug: semantic-analysis-006
     title: Raw type, unchecked conversion và ý nghĩa cảnh báo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -442,7 +442,7 @@ menu:
     summary: ''
   - slug: semantic-analysis-007
     title: Kiểm tra definite assignment và biến có thể chưa được gán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -451,7 +451,7 @@ menu:
     summary: ''
   - slug: semantic-analysis-008
     title: Kiểm tra checked exception và các nhánh xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
     summary: ''
   - slug: semantic-analysis-009
     title: Reachability, return và các nhánh điều khiển không hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: semantic-analysis-010
     title: Kiểu đích của lambda, method reference và biểu thức điều kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -481,7 +481,7 @@ menu:
   childs:
   - slug: compiler-transformations-001
     title: Type erasure và sự khác nhau giữa kiểu nguồn với descriptor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -490,7 +490,7 @@ menu:
     summary: ''
   - slug: compiler-transformations-002
     title: Bridge method và synthetic member trong đầu ra biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -499,7 +499,7 @@ menu:
     summary: ''
   - slug: compiler-transformations-003
     title: Biên dịch lớp lồng nhau, lớp cục bộ và lớp vô danh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -508,7 +508,7 @@ menu:
     summary: ''
   - slug: compiler-transformations-004
     title: Biến effectively final và dữ liệu được giữ bởi lambda
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -517,7 +517,7 @@ menu:
     summary: ''
   - slug: compiler-transformations-005
     title: Quan sát lambda và method reference trong bytecode
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -526,7 +526,7 @@ menu:
     summary: ''
   - slug: compiler-transformations-006
     title: Hằng số lúc biên dịch, gấp hằng và nguy cơ dùng giá trị cũ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -535,7 +535,7 @@ menu:
     summary: ''
   - slug: compiler-transformations-007
     title: Quan sát mã được sinh cho record và enum
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -544,7 +544,7 @@ menu:
     summary: ''
   - slug: compiler-transformations-008
     title: Phân biệt biến đổi của javac với tối ưu hóa của JVM
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -556,7 +556,7 @@ menu:
   childs:
   - slug: compiler-classpath-001
     title: Classpath là gì và trình biên dịch tìm kiểu như thế nào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -565,7 +565,7 @@ menu:
     summary: ''
   - slug: compiler-classpath-002
     title: Dùng thư mục class và tệp JAR làm phụ thuộc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -574,7 +574,7 @@ menu:
     summary: ''
   - slug: compiler-classpath-003
     title: Phân biệt import với cấu hình classpath
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -583,7 +583,7 @@ menu:
     summary: ''
   - slug: compiler-classpath-004
     title: Thứ tự tìm kiếm và xung đột khi nhiều thư viện chứa cùng kiểu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -592,7 +592,7 @@ menu:
     summary: ''
   - slug: compiler-classpath-005
     title: Phân biệt phụ thuộc lúc biên dịch với phụ thuộc lúc chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -601,7 +601,7 @@ menu:
     summary: ''
   - slug: compiler-classpath-006
     title: Chọn giữa mã nguồn và class có sẵn khi cùng tìm thấy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -610,7 +610,7 @@ menu:
     summary: ''
   - slug: compiler-classpath-007
     title: Giới hạn của ký tự đại diện trong đường dẫn phụ thuộc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -619,7 +619,7 @@ menu:
     summary: ''
   - slug: compiler-classpath-008
     title: Lỗi cannot find symbol và package does not exist do cấu hình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -628,7 +628,7 @@ menu:
     summary: ''
   - slug: compiler-classpath-009
     title: Cô lập đầu ra và tránh tệp class cũ che lỗi thiếu phụ thuộc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -640,7 +640,7 @@ menu:
   childs:
   - slug: java-modules-compilation-001
     title: Vì sao module path khác classpath
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -649,7 +649,7 @@ menu:
     summary: ''
   - slug: java-modules-compilation-002
     title: Named module, unnamed module và automatic module
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -658,7 +658,7 @@ menu:
     summary: ''
   - slug: java-modules-compilation-003
     title: module-info.java với requires và exports
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -667,7 +667,7 @@ menu:
     summary: ''
   - slug: java-modules-compilation-004
     title: requires transitive, requires static và ảnh hưởng khi biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -676,7 +676,7 @@ menu:
     summary: ''
   - slug: java-modules-compilation-005
     title: Biên dịch một hoặc nhiều mô-đun bằng --module-source-path
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -685,7 +685,7 @@ menu:
     summary: ''
   - slug: java-modules-compilation-006
     title: Khả năng đọc mô-đun, quyền truy cập package và split package
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -694,7 +694,7 @@ menu:
     summary: ''
   - slug: java-modules-compilation-007
     title: Khi nào dùng --add-modules, --add-reads và --add-exports
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
     summary: ''
   - slug: java-modules-compilation-008
     title: Phân biệt quyền truy cập lúc biên dịch với cấu hình phản chiếu lúc chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -712,7 +712,7 @@ menu:
     summary: ''
   - slug: java-modules-compilation-009
     title: Dùng --patch-module trong tình huống có kiểm soát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -724,7 +724,7 @@ menu:
   childs:
   - slug: compilation-version-compatibility-001
     title: Phân biệt phiên bản JDK công cụ, ngôn ngữ nguồn và class đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -733,7 +733,7 @@ menu:
     summary: ''
   - slug: compilation-version-compatibility-002
     title: Ý nghĩa và giới hạn của -source và -target
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -742,7 +742,7 @@ menu:
     summary: ''
   - slug: compilation-version-compatibility-003
     title: Dùng --release để ràng buộc cú pháp, API nền tảng và đầu ra
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -751,7 +751,7 @@ menu:
     summary: ''
   - slug: compilation-version-compatibility-004
     title: Vì sao -target đơn lẻ không bảo đảm dùng được API trên Java cũ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -760,7 +760,7 @@ menu:
     summary: ''
   - slug: compilation-version-compatibility-005
     title: Đọc major, minor version và lỗi UnsupportedClassVersionError
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -769,7 +769,7 @@ menu:
     summary: ''
   - slug: compilation-version-compatibility-006
     title: Biên dịch phụ thuộc đã được tạo bởi JDK mới hơn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -778,7 +778,7 @@ menu:
     summary: ''
   - slug: compilation-version-compatibility-007
     title: Bật preview khi biên dịch và chạy trên phiên bản tương ứng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -787,7 +787,7 @@ menu:
     summary: ''
   - slug: compilation-version-compatibility-008
     title: Ảnh hưởng của API deprecated, forRemoval và tính năng bị loại bỏ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
     summary: ''
   - slug: compilation-version-compatibility-009
     title: Kiểm tra ma trận JDK biên dịch và môi trường Java đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -808,7 +808,7 @@ menu:
   childs:
   - slug: compiler-diagnostics-001
     title: Đọc vị trí, mã lỗi và ngữ cảnh thông báo biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -817,7 +817,7 @@ menu:
     summary: ''
   - slug: compiler-diagnostics-002
     title: Phân biệt lỗi cú pháp, tên, kiểu, truy cập và phụ thuộc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -826,7 +826,7 @@ menu:
     summary: ''
   - slug: compiler-diagnostics-003
     title: Tìm lỗi gốc khi một lỗi tạo ra nhiều thông báo dây chuyền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -835,7 +835,7 @@ menu:
     summary: ''
   - slug: compiler-diagnostics-004
     title: Dùng -Xlint để phát hiện nhóm cảnh báo có ý nghĩa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -844,7 +844,7 @@ menu:
     summary: ''
   - slug: compiler-diagnostics-005
     title: Áp dụng -Werror và xây dựng chính sách cảnh báo phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -853,7 +853,7 @@ menu:
     summary: ''
   - slug: compiler-diagnostics-006
     title: Dùng @SuppressWarnings có phạm vi và căn cứ rõ ràng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -862,7 +862,7 @@ menu:
     summary: ''
   - slug: compiler-diagnostics-007
     title: Điều chỉnh độ chi tiết chẩn đoán mà không dựa vào định dạng cố định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
     summary: ''
   - slug: compiler-diagnostics-008
     title: Thu nhỏ ví dụ lỗi và so sánh cấu hình IDE với dòng lệnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -883,7 +883,7 @@ menu:
   childs:
   - slug: annotation-processing-001
     title: Annotation processing là gì và khi nào nên sinh mã
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -892,7 +892,7 @@ menu:
     summary: ''
   - slug: annotation-processing-002
     title: Phân biệt annotation processing với reflection và biến đổi AST
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -901,7 +901,7 @@ menu:
     summary: ''
   - slug: annotation-processing-003
     title: Vòng xử lý, mã mới sinh và điều kiện kết thúc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -910,7 +910,7 @@ menu:
     summary: ''
   - slug: annotation-processing-004
     title: Processor phát hiện annotation nào và ý nghĩa claim annotation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -919,7 +919,7 @@ menu:
     summary: ''
   - slug: annotation-processing-005
     title: Chọn processor bằng -processor và cấu hình đường tìm processor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -928,7 +928,7 @@ menu:
     summary: ''
   - slug: annotation-processing-006
     title: Tách processor path, processor module path và classpath ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -937,7 +937,7 @@ menu:
     summary: ''
   - slug: annotation-processing-007
     title: Dùng -proc để chọn chế độ xử lý theo JDK đang sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -946,7 +946,7 @@ menu:
     summary: ''
   - slug: annotation-processing-008
     title: Thư mục nguồn sinh -s và quan hệ với thư mục class
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
     summary: ''
   - slug: annotation-processing-009
     title: Theo dõi vòng xử lý và chẩn đoán processor không được gọi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -967,7 +967,7 @@ menu:
   childs:
   - slug: annotation-processor-development-001
     title: Cấu trúc AbstractProcessor và ProcessingEnvironment
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -976,7 +976,7 @@ menu:
     summary: ''
   - slug: annotation-processor-development-002
     title: Khai báo annotation hỗ trợ, tùy chọn và SourceVersion
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -985,7 +985,7 @@ menu:
     summary: ''
   - slug: annotation-processor-development-003
     title: Dùng RoundEnvironment để duyệt phần tử cần xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -994,7 +994,7 @@ menu:
     summary: ''
   - slug: annotation-processor-development-004
     title: Đọc Element, TypeMirror và mô hình ngôn ngữ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1003,7 +1003,7 @@ menu:
     summary: ''
   - slug: annotation-processor-development-005
     title: Dùng Elements, Types thay cho suy đoán từ chuỗi kiểu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1012,7 +1012,7 @@ menu:
     summary: ''
   - slug: annotation-processor-development-006
     title: Sinh nguồn và tài nguyên bằng Filer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1021,7 +1021,7 @@ menu:
     summary: ''
   - slug: annotation-processor-development-007
     title: Gắn lỗi, cảnh báo vào phần tử bằng Messager
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1030,7 +1030,7 @@ menu:
     summary: ''
   - slug: annotation-processor-development-008
     title: Xử lý processingOver, errorRaised và dữ liệu qua nhiều vòng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1039,7 +1039,7 @@ menu:
     summary: ''
   - slug: annotation-processor-development-009
     title: Tránh tạo trùng tệp, xử lý FilerException và ghi nhận phần tử nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1048,7 +1048,7 @@ menu:
     summary: ''
   - slug: annotation-processor-development-010
     title: Đóng gói, đăng ký và kiểm tra processor từ một dự án sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1060,7 +1060,7 @@ menu:
   childs:
   - slug: java-compiler-api-001
     title: JavaCompiler và các thành phần của javax.tools
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1069,7 +1069,7 @@ menu:
     summary: ''
   - slug: java-compiler-api-002
     title: Lấy compiler bằng ToolProvider và xử lý khi compiler không có sẵn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1078,7 +1078,7 @@ menu:
     summary: ''
   - slug: java-compiler-api-003
     title: Phân biệt module java.compiler với triển khai trong jdk.compiler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1087,7 +1087,7 @@ menu:
     summary: ''
   - slug: java-compiler-api-004
     title: Biên dịch tệp bằng StandardJavaFileManager
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1096,7 +1096,7 @@ menu:
     summary: ''
   - slug: java-compiler-api-005
     title: Tạo CompilationTask bằng getTask và truyền tùy chọn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1105,7 +1105,7 @@ menu:
     summary: ''
   - slug: java-compiler-api-006
     title: Thu DiagnosticCollector, vị trí lỗi và mức độ chẩn đoán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1114,7 +1114,7 @@ menu:
     summary: ''
   - slug: java-compiler-api-007
     title: Xử lý kết quả call, đầu ra chẩn đoán và lỗi cấu hình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1123,7 +1123,7 @@ menu:
     summary: ''
   - slug: java-compiler-api-008
     title: Quản lý file manager, tài nguyên và các lần biên dịch kế tiếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1132,7 +1132,7 @@ menu:
     summary: ''
   - slug: java-compiler-api-009
     title: Cấu hình processor và mô-đun cho tác vụ API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1141,7 +1141,7 @@ menu:
     summary: ''
   - slug: java-compiler-api-010
     title: Phân biệt API chuẩn với lớp triển khai nội bộ của javac
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1153,7 +1153,7 @@ menu:
   childs:
   - slug: in-memory-compilation-001
     title: Mô hình JavaFileObject và URI của một đơn vị nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1162,7 +1162,7 @@ menu:
     summary: ''
   - slug: in-memory-compilation-002
     title: Biểu diễn nguồn String bằng SimpleJavaFileObject
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1171,7 +1171,7 @@ menu:
     summary: ''
   - slug: in-memory-compilation-003
     title: Thu bytecode bằng ForwardingJavaFileManager
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1180,7 +1180,7 @@ menu:
     summary: ''
   - slug: in-memory-compilation-004
     title: Lưu nhiều tệp class cho lớp lồng nhau và nguồn được sinh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1189,7 +1189,7 @@ menu:
     summary: ''
   - slug: in-memory-compilation-005
     title: Cấu hình phụ thuộc và vị trí đầu ra cho file manager tùy biến
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1198,7 +1198,7 @@ menu:
     summary: ''
   - slug: in-memory-compilation-006
     title: Ánh xạ chẩn đoán về đúng nguồn và vị trí ban đầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1207,7 +1207,7 @@ menu:
     summary: ''
   - slug: in-memory-compilation-007
     title: Quản lý vòng đời bộ đệm, file manager và kết quả thất bại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1216,7 +1216,7 @@ menu:
     summary: ''
   - slug: in-memory-compilation-008
     title: Ranh giới giữa biên dịch bytecode với nạp hoặc chạy bytecode
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1228,7 +1228,7 @@ menu:
   childs:
   - slug: compiler-tree-api-001
     title: Vai trò của Compiler Tree API trong phân tích mã nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1237,7 +1237,7 @@ menu:
     summary: ''
   - slug: compiler-tree-api-002
     title: Dùng JavacTask để parse, analyze và generate
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1246,7 +1246,7 @@ menu:
     summary: ''
   - slug: compiler-tree-api-003
     title: Duyệt CompilationUnitTree bằng TreeScanner và TreePathScanner
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1255,7 +1255,7 @@ menu:
     summary: ''
   - slug: compiler-tree-api-004
     title: Liên hệ nút Tree với Element và TypeMirror bằng Trees
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1264,7 +1264,7 @@ menu:
     summary: ''
   - slug: compiler-tree-api-005
     title: Xác định vị trí nguồn để báo lỗi hoặc hiển thị kết quả phân tích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1273,7 +1273,7 @@ menu:
     summary: ''
   - slug: compiler-tree-api-006
     title: Quan sát giai đoạn bằng TaskListener mà không sửa nội bộ compiler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1282,7 +1282,7 @@ menu:
     summary: ''
   - slug: compiler-tree-api-007
     title: Giới hạn của cây chỉ mới parse và rủi ro khi phụ thuộc API nội bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1294,7 +1294,7 @@ menu:
   childs:
   - slug: compilation-output-validation-001
     title: Dùng javap để xem khai báo, descriptor và bytecode
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1303,7 +1303,7 @@ menu:
     summary: ''
   - slug: compilation-output-validation-002
     title: Đọc constant pool và thuộc tính class ở mức phục vụ kiểm chứng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1312,7 +1312,7 @@ menu:
     summary: ''
   - slug: compilation-output-validation-003
     title: Quan sát thông tin dòng, biến cục bộ và tên tham số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1321,7 +1321,7 @@ menu:
     summary: ''
   - slug: compilation-output-validation-004
     title: Đối chiếu generics ở Signature với descriptor sau erasure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1330,7 +1330,7 @@ menu:
     summary: ''
   - slug: compilation-output-validation-005
     title: Kiểm tra bridge method, synthetic member và lớp phụ được sinh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1339,7 +1339,7 @@ menu:
     summary: ''
   - slug: compilation-output-validation-006
     title: Phân biệt kiểm tra của compiler với xác minh bytecode của JVM
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1348,7 +1348,7 @@ menu:
     summary: ''
   - slug: compilation-output-validation-007
     title: Phân biệt lỗi biên dịch với lỗi liên kết do thư viện không tương thích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1357,7 +1357,7 @@ menu:
     summary: ''
   - slug: compilation-output-validation-008
     title: Kiểm tra tệp class đúng phiên bản trước khi đóng gói
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1369,7 +1369,7 @@ menu:
   childs:
   - slug: build-tool-integration-001
     title: Vai trò của Gradle hoặc Maven quanh trình biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1378,7 +1378,7 @@ menu:
     summary: ''
   - slug: build-tool-integration-002
     title: Cấu hình toolchain độc lập với JDK chạy công cụ build
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1387,7 +1387,7 @@ menu:
     summary: ''
   - slug: build-tool-integration-003
     title: Tách biên dịch mã chính, mã kiểm thử và nguồn được sinh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1396,7 +1396,7 @@ menu:
     summary: ''
   - slug: build-tool-integration-004
     title: Tách phụ thuộc ứng dụng với phụ thuộc annotation processor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1405,7 +1405,7 @@ menu:
     summary: ''
   - slug: build-tool-integration-005
     title: Biên dịch tăng dần, phụ thuộc thay đổi và khi nào cần build sạch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1414,7 +1414,7 @@ menu:
     summary: ''
   - slug: build-tool-integration-006
     title: Tệp class cũ, hằng số được nhúng và rủi ro của đầu ra thiếu cập nhật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1423,7 +1423,7 @@ menu:
     summary: ''
   - slug: build-tool-integration-007
     title: Xác định đầu vào của build cache và tránh dùng kết quả sai cấu hình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1432,7 +1432,7 @@ menu:
     summary: ''
   - slug: build-tool-integration-008
     title: Kiểm soát JDK, encoding, processor và phụ thuộc để tái lập bản build
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1441,7 +1441,7 @@ menu:
     summary: ''
   - slug: build-tool-integration-009
     title: Tái hiện lệnh biên dịch từ log build và môi trường CI
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1453,7 +1453,7 @@ menu:
   childs:
   - slug: compilation-testing-001
     title: Thiết kế ca phải biên dịch thành công và ca phải bị từ chối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1462,7 +1462,7 @@ menu:
     summary: ''
   - slug: compilation-testing-002
     title: Kiểm tra trạng thái lỗi thay vì chỉ so chuỗi thông báo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1471,7 +1471,7 @@ menu:
     summary: ''
   - slug: compilation-testing-003
     title: Kiểm tra vị trí và mức độ diagnostics qua Compiler API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1480,7 +1480,7 @@ menu:
     summary: ''
   - slug: compilation-testing-004
     title: Kiểm tra cảnh báo, -Werror và phạm vi SuppressWarnings
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1489,7 +1489,7 @@ menu:
     summary: ''
   - slug: compilation-testing-005
     title: Kiểm thử processor với mã sinh đúng và đầu vào không hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1498,7 +1498,7 @@ menu:
     summary: ''
   - slug: compilation-testing-006
     title: Kiểm tra mã sinh bằng một lần biên dịch sử dụng thực tế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1507,7 +1507,7 @@ menu:
     summary: ''
   - slug: compilation-testing-007
     title: Kiểm thử thiếu phụ thuộc, xung đột kiểu và cấu hình mô-đun
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1516,7 +1516,7 @@ menu:
     summary: ''
   - slug: compilation-testing-008
     title: Kiểm thử --release, preview và các phiên bản JDK hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1525,7 +1525,7 @@ menu:
     summary: ''
   - slug: compilation-testing-009
     title: Phân biệt kiểm thử đầu ra bytecode ổn định với chi tiết triển khai dễ đổi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1534,7 +1534,7 @@ menu:
     summary: ''
   - slug: compilation-testing-010
     title: 'Bài thực hành: từ cấu hình javac đến kiểm chứng tự động bản build'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1546,7 +1546,7 @@ menu:
   childs:
   - slug: compilation-safety-limits-001
     title: Vì sao biên dịch thành công không tạo ra môi trường chạy an toàn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1555,7 +1555,7 @@ menu:
     summary: ''
   - slug: compilation-safety-limits-002
     title: Processor và plugin là mã thực thi trong môi trường biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1564,7 +1564,7 @@ menu:
     summary: ''
   - slug: compilation-safety-limits-003
     title: Chỉ cho phép processor, plugin và phụ thuộc có nguồn tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1573,7 +1573,7 @@ menu:
     summary: ''
   - slug: compilation-safety-limits-004
     title: Cô lập nguồn không tin cậy, quyền tệp và tài nguyên tiến trình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1582,7 +1582,7 @@ menu:
     summary: ''
   - slug: compilation-safety-limits-005
     title: Kiểm soát thời gian, bộ nhớ và đường ghi khi cung cấp dịch vụ biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1591,7 +1591,7 @@ menu:
     summary: ''
   - slug: compilation-safety-limits-006
     title: Tránh lộ đường dẫn và dữ liệu nhạy cảm qua diagnostics
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1600,7 +1600,7 @@ menu:
     summary: ''
   - slug: compilation-safety-limits-007
     title: Đánh giá chi phí khởi động compiler và tái sử dụng tài nguyên có giới hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

@@ -1,0 +1,382 @@
+menu:
+- level1: Overview
+  level2:
+  - What a test strategy is and the decisions it guides
+  - Role of testing in surfacing quality and risk information
+  - Linking user needs, technical requirements, and test evidence
+  - Verification vs. validation
+  - Test strategy vs. test approach, test plan, and test cases
+  - Strategies at organization, product, project, and scope levels
+  - 'Core elements: goals, scope, methods, resources, and exit criteria'
+  - Defect detection cost, feedback speed, and maintenance overhead
+  - Limits of testing and communicating confidence accurately
+  - Roadmap from context analysis to release decisions
+- level1: Product Context
+  level2:
+  - Identifying users, business goals, and critical user journeys
+  - Understanding the domain and consequences of product failures
+  - Analyzing system architecture, data flows, and integration points
+  - Assessing product lifecycle, maturity, and rate of change
+  - Identifying development workflows and release cadence
+  - Evaluating team skills, existing tooling, and test debt
+  - Capturing contractual, audit, and data compliance constraints
+  - Assessing external services and components owned by other teams
+  - Documenting assumptions, constraints, and open gaps upfront
+- level1: Quality Objectives
+  level2:
+  - Translating business needs into verifiable quality goals
+  - Testing goals vs. bug fixing or product improvement goals
+  - Defining specific, measurable, time-bound quality objectives
+  - Specifying expected business outcomes and service-level targets
+  - Desired quality targets vs. minimum acceptable thresholds
+  - Prioritizing quality attributes when trade-offs arise
+  - Aligning on test oracles and requirement authorities
+  - Linking objectives to required evidence, metrics, and evaluation rules
+  - Revising quality objectives as users, risks, or architecture evolve
+- level1: Test Scope
+  level2:
+  - 'Defining test items: code, services, data, configs, and artifacts'
+  - Mapping system boundaries and owned components
+  - Selecting features, business flows, and quality attributes in scope
+  - Defining supported versions, platforms, browsers, and configs
+  - Change-specific scope vs. regression scope
+  - Explicitly documenting out-of-scope items, rationale, and impact
+  - Direct testing vs. contract-only verification of external parts
+  - Managing assumptions around external and shared systems
+  - Aligning scope with requirements, risks, and resource budgets
+  - Checking for coverage gaps and overlaps across teams
+- level1: Risk Analysis
+  level2:
+  - Product quality risks vs. project delivery risks
+  - Identifying risks from users, domain, architecture, and incidents
+  - Assessing likelihood and impact using clear rating scales
+  - Accounting for uncertainty and limits of risk scoring
+  - Building a risk register with clear ownership
+  - Calibrating test depth by risk severity and detectability
+  - Focusing effort on critical and high-churn areas
+  - Test-based mitigation vs. design, operational, and preventive controls
+  - Tracking residual risk after verification activities complete
+  - Updating risk assessments as new evidence or scope changes emerge
+  - Communicating accepted risks and risk-signoff authorities
+- level1: Test Approach
+  level2:
+  - Choosing a test approach driven by goals, risks, and context
+  - Requirements-based and acceptance-criteria-driven testing
+  - Risk-based and defect-history-driven testing
+  - Model-based testing using states, rules, and workflows
+  - Experience-based and fault-hypothesis testing
+  - Checklists vs. formal scripted procedures for compliance needs
+  - Combining pre-specified tests with exploratory execution
+  - Combining static analysis, dynamic testing, and production feedback
+  - Comparing approaches by defect-detection yield and cost
+  - Recording approach rationale and triggers for re-evaluation
+- level1: Test Allocation and Layers
+  level2:
+  - Distinguishing test levels, test types, and design techniques
+  - Allocating objectives across unit, integration, system, and UAT
+  - Role of end-to-end (E2E) tests in verifying user journeys
+  - Using the test pyramid to reason about test distribution
+  - Using testing quadrants to balance complementary quality goals
+  - Adapting test shapes to architecture instead of rigid ratios
+  - Combining black-box, white-box, and grey-box perspectives
+  - Eliminating redundant verification across test layers
+  - Spotting risks left uncovered by every layer
+  - Trade-offs among isolation, realism, speed, and diagnosability
+- level1: SDLC Integration
+  level2:
+  - Tailoring test activities for sequential, iterative, and incremental models
+  - Shifting risk analysis and acceptance criteria into refinement
+  - Early verification of requirements, designs, and code
+  - Role of TDD, BDD, and ATDD in fast feedback loops
+  - Coordinating testing across Agile teams and DevOps pipelines
+  - Scheduling security, performance, and reliability evaluations
+  - Production telemetry and post-deployment verification
+  - Embedding test expectations into the Definition of Done
+  - Adapting strategy to release cadence and product evolution
+- level1: Static Testing
+  level2:
+  - Selecting artifacts to review before execution
+  - Risk-based reviews of requirements, criteria, and designs
+  - Combining human code reviews with automated static analysis
+  - Style linting vs. bug patterns vs. architectural checks
+  - Defining blocking rules vs. non-blocking static warnings
+  - Assigning reviewers and required independence levels
+  - Tracking review findings through to resolution
+  - Limits of static analysis compared to runtime verification
+- level1: Unit and Integration Testing
+  level2:
+  - Defining behavioral units and isolation boundaries
+  - Placing fine-grained business rules in fast unit layers
+  - State-based vs. interaction-based verification by risk
+  - Choosing mocks, stubs, fakes, or real dependencies intentionally
+  - Component integration vs. cross-system integration testing
+  - Verifying integration with databases, caches, and queues
+  - Choosing ephemeral containers, emulators, or shared environments
+  - Assessing fidelity gaps between test doubles and production
+  - Assigning failure-mode coverage across integration boundaries
+  - Setting runtime budgets and isolation rules per test suite
+- level1: API and Contract Testing
+  level2:
+  - Defining contracts at service and partner boundaries
+  - Scoping API schema, semantic, and error-handling checks
+  - Coordinating provider-side and consumer-side contract checks
+  - Evaluating backward-compatible vs. breaking contract changes
+  - Applying consumer-driven contract testing where appropriate
+  - Validating contracts for async messages and event schemas
+  - Identifying evidence still needed from live integration or E2E
+  - Versioning contracts and coordinating independent releases
+  - Sharing responsibility when upstream or downstream teams change
+- level1: System and E2E Testing
+  level2:
+  - Defining goals for system-wide and end-to-end verification
+  - Selecting critical flows from user and external actor perspectives
+  - Defining observable entry triggers and completion assertions
+  - Choosing UI, API, or hybrid verification interfaces
+  - Specifying real vs. stubbed subsystems per environment
+  - Testing flows involving auth, persistence, and side effects
+  - Scoping asynchronous and multi-service E2E journeys
+  - Bounding E2E suite size by signal value and maintenance cost
+  - Assessing flakiness and environment cost of broad test suites
+  - Stating explicit limits on what E2E coverage proves
+- level1: Acceptance Testing
+  level2:
+  - Identifying business representatives and signoff authorities
+  - Aligning on acceptance criteria before implementation starts
+  - Connecting concrete business examples to observable behavior
+  - User acceptance vs. technical verification completion
+  - Choosing UAT formats suited to users and target environments
+  - Conducting operational readiness checks with operations teams
+  - Scheduling stakeholder UAT windows and triaging feedback
+  - Resolving ambiguous criteria and missing acceptance evidence
+  - Recording conditional signoffs and tracked follow-up actions
+- level1: Non-Functional Testing
+  level2:
+  - Translating latency and capacity targets into performance scope
+  - Choosing load profiles and datasets matching production usage
+  - Scoping security testing from assets and threat models
+  - Planning fault-tolerance, resilience, and availability evidence
+  - Verifying backups, restores, and RTO/RPO recovery targets
+  - Building compatibility matrices across platforms and configs
+  - Planning usability evaluations with representative users
+  - Defining accessibility requirements and verification scope
+  - Assessing maintainability, deployability, and observability
+  - Allocating specialized environments and expertise
+  - Setting explicit thresholds and test conditions per quality attribute
+- level1: Coverage Design
+  level2:
+  - Tracing requirements, risks, test conditions, and evidence
+  - Defining functional, workflow, and state-transition coverage criteria
+  - Applying equivalence partitioning and boundary value analysis
+  - Using decision tables and state models for business rules
+  - Selecting configuration combinations based on interaction risk
+  - Choosing structural code coverage criteria by criticality
+  - Using mutation testing to assess suite effectiveness when warranted
+  - Mining historical defects to enrich test conditions
+  - Establishing oracles for complex or non-deterministic outputs
+  - Recognizing limits of test counts, pass rates, and code coverage
+  - Reviewing uncovered areas and documenting accepted gaps
+- level1: Manual and Exploratory Testing
+  level2:
+  - Identifying testing tasks requiring human judgment
+  - Defining charters and scope for exploratory testing sessions
+  - Combining domain insight, risk focus, and defect heuristics
+  - Timeboxing exploratory charters within development iterations
+  - Logging hypotheses, actions, evidence, and session findings
+  - Pairing developers, testers, and domain experts effectively
+  - Promoting high-value exploratory findings into regression suites
+  - Reviewing session coverage and remaining blind spots
+  - Balancing scripted checks with adaptive exploratory testing
+- level1: Test Automation
+  level2:
+  - Defining automation goals and target bottlenecks to solve
+  - Selecting candidates by run frequency, stability, and signal
+  - Evaluating authoring, execution, and maintenance total cost
+  - Choosing the optimal automation layer for each behavior
+  - Evaluating tools by integration fit, team skills, and longevity
+  - Running small automation pilots before scaling broadly
+  - Designing maintainable test code, fixtures, and abstractions
+  - Enforcing determinism, test isolation, and clear diagnostics
+  - Managing flaky tests and defining strict rerun policies
+  - Assigning suite ownership and ongoing maintenance budgets
+  - Measuring automation ROI by feedback speed and defects caught
+- level1: Testability
+  level2:
+  - Evaluating controllability of inputs and observability of outputs
+  - Designing seams and interfaces for isolated verification
+  - Injecting clocks, RNGs, and external clients for determinism
+  - Adding logs, metrics, and correlation IDs for diagnosability
+  - Providing clean test-state setup and reset mechanisms
+  - Exposing reliable healthchecks and environment readiness signals
+  - Restricting scope and access to test-support hooks safely
+  - Embedding testability criteria into architecture reviews
+  - Fixing poor product observability instead of writing brittle tests
+- level1: Test Data Management
+  level2:
+  - Identifying required data shapes and states per test goal
+  - Choosing synthetic, curated sample, or anonymized data
+  - Designing datasets for boundaries, error paths, and scale
+  - Managing test accounts, roles, tenants, and entity relations
+  - Isolating data across tests, parallel runners, and environments
+  - Designing seeding, reset, cleanup, and data TTL policies
+  - Controlling timestamps, locales, and seeded randomness
+  - Versioning test datasets alongside schemas and app code
+  - Enforcing access controls and sharing limits on test data
+  - Assessing representativeness and bias in chosen datasets
+- level1: Test Environments
+  level2:
+  - Mapping environment needs per test level and test type
+  - Choosing dedicated, shared, or ephemeral per-run environments
+  - Determining required parity with production infrastructure
+  - Pinning app versions, tools, dependencies, and configurations
+  - Choosing live services, sandboxes, or simulators per objective
+  - Managing networking, TLS certs, secrets, and access controls
+  - Automating provisioning, readiness verification, and teardown
+  - Sizing environment capacity for load and parallel execution
+  - Detecting configuration drift and infrastructure instability
+  - Documenting evidence limits from non-production differences
+  - Planning fallbacks when shared or external services are down
+- level1: Regression Strategy
+  level2:
+  - Fix confirmation testing vs. regression testing
+  - Impact analysis across code, config, data, and dependencies
+  - Structuring smoke, core regression, and extended regression tiers
+  - Prioritizing tests by risk, change churn, and defect history
+  - Change-impact test selection and validating selection safety
+  - Balancing frequent fast runs with scheduled full regression
+  - Adding regression checks for escaped bugs at the lowest viable layer
+  - Pruning redundant or obsolete tests from regression suites
+  - Controlling runtime and data growth as regression suites expand
+  - Tracking deferred regression scope and residual release risk
+- level1: CI/CD Pipeline Integration
+  level2:
+  - Allocating checks across commit, PR, integration, and release stages
+  - Placing fast, high-signal checks in early pipeline gates
+  - Running broader verification against packaged and deployed builds
+  - Designing build/test matrices while bounding combinatorial sprawl
+  - Distinguishing product bugs, test bugs, and infra failures
+  - Parallelizing and sharding test suites within compute budgets
+  - Archiving test artifacts, logs, reports, and commit provenance
+  - Handling timeouts, cancellations, and post-job resource cleanup
+  - Defining ownership for fixing broken builds and failed gates
+  - Keeping local developer runs aligned with CI execution
+- level1: Quality Gates and Criteria
+  level2:
+  - Defining entry criteria for each testing phase or activity
+  - Defining exit criteria tied to quality goals and risk levels
+  - Setting defect thresholds by severity, impact, and workaround
+  - Setting contextual thresholds for performance, reliability, and security
+  - Specifying mandatory evidence and valid measurement conditions
+  - Designing quality gates with clear outcomes and accountable owners
+  - Failed criteria vs. missing or inconclusive evaluation data
+  - Managing time-bound waivers with compensating controls
+  - Defining risk-acceptance and go/no-go decision authorities
+  - Updating quality gates as product goals or constraints evolve
+- level1: Estimation and Resourcing
+  level2:
+  - Breaking down effort across analysis, prep, execution, and maintenance
+  - Estimating via historical data, analogies, and team consensus
+  - Using three-point estimation to communicate uncertainty
+  - Budgeting time for test data, environments, triage, and fixes
+  - Distinguishing active engineering effort from calendar wait time
+  - Identifying specialized skill needs and team capacity gaps
+  - Budgeting for tools, cloud runners, and external sandboxes
+  - Reserving capacity for retesting, regression, and late scope shifts
+  - Negotiating scope vs. capacity while surfacing resulting risks
+- level1: Roles and Responsibilities
+  level2:
+  - Clarifying roles across dev, QA, product, and operations
+  - Assigning ownership for each test suite and evidence artifact
+  - Selecting appropriate tester independence based on risk
+  - Collaborating with security, performance, UX, and third-party teams
+  - Building responsibility matrices and clear handoff protocols
+  - Establishing fast feedback channels for ambiguous specs or results
+  - Sharing testing knowledge to eliminate single-person bottlenecks
+  - Clarifying approval rights for strategy updates and gate waivers
+  - Assessing team capabilities and planning skill growth
+- level1: Defects and Incidents
+  level2:
+  - Standardizing defect logging, triage, and resolution workflows
+  - Technical severity vs. business fix priority
+  - Defining required reproduction steps, logs, and impact context
+  - Running defect triage with empowered decision-makers
+  - Linking defects to requirements, risks, builds, and test evidence
+  - Setting clear verification and closure criteria for fixes
+  - Investigating intermittent and production-only failures
+  - Feeding production incidents back into test strategy updates
+  - Conducting root-cause escapee analysis and preventive actions
+  - Tracking known defect backlogs and accepted release risks
+- level1: Metrics and Evidence
+  level2:
+  - Deriving metrics from concrete goals and decision questions
+  - Tracking coverage across requirements, risks, and critical flows
+  - Measuring feedback latency and test result reliability
+  - Monitoring flakiness rates and rerun overhead
+  - Evaluating early defect detection vs. production defect escape
+  - Measuring triage time, fix turnaround, and pipeline recovery
+  - Tracking suite maintenance effort and CI infrastructure cost
+  - Execution progress counts vs. substantive quality evidence
+  - Analyzing cross-release trends with explicit comparison baselines
+  - Avoiding vanity metrics and Goodhart's Law distortions
+  - Communicating uncertainty, blind spots, and inference limits
+- level1: Release and Post-Deploy
+  level2:
+  - Assembling the release evidence package for a candidate build
+  - Reviewing quality gates alongside active approved waivers
+  - Presenting residual release risks and mitigation plans
+  - Verifying migrations, config changes, and rollout compatibility
+  - Designing post-deploy smoke checks and operational readiness probes
+  - Coordinating phased rollouts, canaries, and feature flags
+  - Defining halt, rollback, and recovery triggers upfront
+  - Post-deployment verification vs. continuous production monitoring
+  - Incorporating user feedback and incident signals into evidence
+  - Documenting release signoff with accountable decision owners
+- level1: Strategy Documentation
+  level2:
+  - Right-sizing documentation for team, risk, and audit needs
+  - Documenting context, quality goals, scope, and assumptions
+  - Recording the risk register and test approach rationale
+  - Capturing allocation across levels, types, and design techniques
+  - Specifying test data, environments, tooling, and ownership
+  - Documenting cadence, resourcing, quality gates, and reporting
+  - Connecting strategy to concrete test plans and execution evidence
+  - Logging key decisions, rejected options, and review triggers
+  - Managing document versions, reviewers, and update cadences
+  - Reviewing the strategy for internal consistency and feasibility
+- level1: Continuous Improvement
+  level2:
+  - Defining triggers that prompt a strategy review
+  - Assessing impact of requirement, architecture, or dependency shifts
+  - Rebalancing risks and test allocation from new evidence
+  - Using retrospectives to uncover bottlenecks and escaped-bug zones
+  - Prioritizing strategy improvements by impact and effort
+  - Piloting process changes in a bounded scope with clear metrics
+  - Measuring before-and-after impact under fair baselines
+  - Tracking test debt and executing long-term paydown plans
+  - Keeping the strategy aligned with the live evolving product
+- level1: Architecture-Specific Strategies
+  level2:
+  - Test strategies for multi-consumer Java libraries
+  - Test strategies for monolithic Spring Boot applications
+  - Distributing evidence across microservices and independent teams
+  - Verifying event-driven systems with eventual consistency
+  - Prioritizing characterization tests for legacy systems without suites
+  - Testing schema migrations, data backfills, and rolling upgrades
+  - Adapting strategy for multi-tenant and highly configurable systems
+  - Selecting device/browser matrices for web and mobile products
+  - Scoping evidence for cloud systems using managed vendor services
+  - Raising verification rigor for high-consequence critical flows
+- level1: Applied Practice
+  level2:
+  - Analyzing product context and defining quality objectives
+  - Building a prioritized risk register with assigned owners
+  - Defining test scope, exclusions, and assumptions to validate
+  - Selecting test approaches and allocating goals across layers
+  - Designing a test strategy for a heavily integrated new feature
+  - Planning test data, environments, and third-party dependencies
+  - Designing feedback cadences and quality gates for a CI pipeline
+  - Estimating testing effort under fixed schedule constraints
+  - Rebalancing an overly E2E-heavy or manual-heavy strategy
+  - Analyzing an escaped defect and proposing evidence-backed fixes
+  - Drafting a concise strategy document with justified decisions
+  - Reviewing a strategy across product, dev, and ops perspectives
+  - Presenting a release recommendation with incomplete evidence

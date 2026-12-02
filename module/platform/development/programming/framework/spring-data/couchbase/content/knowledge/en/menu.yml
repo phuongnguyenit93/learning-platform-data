@@ -1,0 +1,433 @@
+menu:
+- level1: Overview
+  level2:
+  - What Spring Data Couchbase is and which data access problems it solves
+  - Position of Spring Data Couchbase among Spring Data, Spring Boot, and the Java SDK
+  - JSON document model and key-based access
+  - Distinguishing Key-Value access, SQL++ queries, and Full-Text Search
+  - 'Repository, Template, and Java SDK: roles and relationships'
+  - How object mapping differs from ORM and JPA persistence contexts
+  - Choosing synchronous versus reactive access
+  - 'End-to-end example: customer and order management application'
+  - Scope of knowledge, prerequisites, and learning sequence
+- level1: Couchbase Fundamentals
+  level2:
+  - Clusters, nodes, and data, query, and index services
+  - Buckets, scopes, and collections in data organization
+  - Document keys, JSON payloads, and metadata
+  - vBuckets, data partitioning, and key-based request routing
+  - Replicas, failover, and cluster rebalancing
+  - CAS, expiration time, and mutation tokens
+  - Asynchronous index updates and query result freshness
+  - Distinguishing atomicity, consistency, and write durability
+  - Characteristics of self-managed Couchbase Server and Couchbase Capella
+  - Boundary between application developer knowledge and deep cluster administration
+- level1: Environment Setup
+  level2:
+  - Selecting compatible Java, Spring Boot, Spring Data, and Java SDK versions
+  - Verifying Server version requirements for each feature used
+  - Managing dependency versions via Spring Boot and Gradle
+  - Running Couchbase for learning with Docker
+  - Creating buckets, scopes, collections, and application users
+  - Enabling services required for Key-Value and SQL++
+  - Loading sample data and inspecting it via the Admin UI
+  - Connecting from the application host to Docker or Capella environments
+  - Verifying readiness before running the application and tests
+  - Organizing separate configurations for development, testing, and deployment
+- level1: Connection Configuration
+  level2:
+  - Auto-configuration with Spring Boot Couchbase starters
+  - Declaring connection strings, credentials, and buckets
+  - Distinguishing spring.couchbase and spring.data.couchbase property groups
+  - Java configuration via AbstractCouchbaseConfiguration
+  - ClusterEnvironment, Cluster, Bucket, and CouchbaseClientFactory
+  - Lifecycles and shareability of connection objects
+  - Entity scanning scope and repository activation
+  - Connection, Key-Value, and query timeouts
+  - Customizing SDK environments for application needs
+  - Configuring TLS, certificates, and server verification
+  - Closing resources properly with the Spring ApplicationContext lifecycle
+- level1: Document Modeling
+  level2:
+  - Defining aggregate boundaries and data access patterns
+  - Mapping Java classes with @Document and @Id
+  - Mapping field names with @Field and excluding fields with @Transient
+  - Nested objects, lists, sets, and maps
+  - Embedding data versus referencing by document key
+  - Multiple entity types and type discriminator metadata in JSON
+  - Distinguishing the document key from an id field inside the JSON body
+  - Constructors, @PersistenceCreator, and immutable entity instantiation
+  - Java records and limitations to check when entities carry mutable metadata
+  - Distinguishing missing fields, null values, and default values
+  - Designing document sizes and avoiding unbounded growth structures
+  - Legacy documents, new fields, and reading heterogeneous schemas
+- level1: Document Keys
+  level2:
+  - Designing unique keys aligned with access patterns
+  - Natural keys, surrogate keys, and composite keys
+  - Type prefixes, namespaces, and collision-avoidance rules
+  - Generating keys from UUIDs or business attributes
+  - '@GeneratedValue and choosing a key generation strategy'
+  - '@IdPrefix, @IdSuffix, and @IdAttribute in key composition'
+  - Component ordering, delimiters, and key stability
+  - Key byte-length limits and Unicode data
+  - Immutable keys, key renaming, and document migration
+  - Idempotency keys and handling duplicate creation requests
+- level1: Type Conversion
+  level2:
+  - Entity reading and writing mechanism of MappingCouchbaseConverter
+  - Numeric, boolean, string types, and JSON representations
+  - Dates, times, time zones, and choosing storage formats
+  - Enums, business value types, and polymorphic data
+  - Registering read and write converters with CouchbaseCustomConversions
+  - Distinguishing single-field conversion from full-document representation changes
+  - Type metadata, @TypeAlias, and compatibility across package or class renames
+  - Monetary values, precision, and avoiding data loss
+  - Testing round-trip mapping and detecting unconvertible data
+  - Impact of custom converters on queries and indexes
+- level1: Scopes and Collections
+  level2:
+  - Distinguishing the default collection from application-created collections
+  - Selecting a default scope in configuration
+  - '@Scope and @Collection on entities, repositories, and methods'
+  - Selecting scopes and collections via the Template API
+  - DynamicProxyable and switching a repository's target collection
+  - Precedence order across configuration, annotations, and call-time selection
+  - SQL++ query context and fully qualified keyspace names
+  - Organizing multiple data types within a single bucket
+  - Tenant routing and enforcing allowed tenant access
+  - Separating repositories or Templates across multiple buckets
+  - Testing collection targeting and catching namespace mismatches
+- level1: Repositories
+  level2:
+  - Defining CouchbaseRepository and entity key types
+  - Repository proxies, dependency injection, and responsibility scope
+  - Creating, reading, updating, and deleting documents by identifier
+  - Semantics of save and the effect of new state or version fields
+  - Distinguishing key-based operations from SQL++-backed operations
+  - Optional return types, lists, and missing-document results
+  - Multi-document reads and writes and atomicity boundaries
+  - exists, count, and the cost of aggregate operations
+  - Deleting by key, conditional deletion, and affected data scope
+  - Managing multiple Spring Data modules in the same application
+  - Repository limitations and when to switch to Template
+- level1: Template
+  level2:
+  - CouchbaseTemplate and the CouchbaseOperations interface
+  - 'Fluent API: choosing operation, entity, options, and result retrieval'
+  - insertById, upsertById, and replaceById by write intent
+  - findById, existsById, and removeById
+  - Conditional querying and deletion with findByQuery and removeByQuery
+  - Selecting a single result, all results, or paginated results
+  - Specifying scope, collection, timeout, and operation options
+  - Applying CAS, expiration time, and durability requirements
+  - Mapping results to entities or target projections
+  - Composing multiple operations while preserving clear lifecycle ownership
+  - Accessing the Java SDK via client factory for low-level capabilities
+- level1: Derived Queries
+  level2:
+  - Deriving queries from repository method names
+  - Looking up by single fields and combined fields
+  - Comparison, range, and collection operators
+  - String queries and case-insensitive conditions
+  - Conditions on nested data and Java property paths
+  - Null checks, missing fields, and method-name derivation limits
+  - Sorting with OrderBy and Sort parameters
+  - Limiting result counts and choosing return types
+  - Derived count, exists, and delete queries
+  - Verifying keywords actually supported in the target version
+  - Inspecting generated queries and spotting overly complex method names
+- level1: SQL++ and @Query
+  level2:
+  - SQL++ and N1QL naming in Spring Data Couchbase APIs
+  - SELECT, FROM, WHERE, and accessing JSON fields
+  - Arrays, nested objects, and ANY or EVERY expressions
+  - NULL values, MISSING values, and conditional logic
+  - GROUP BY, HAVING, and aggregate functions
+  - Declaring queries with @Query
+  - Positional parameters, named parameters, and @Param
+  - SpEL expressions and distinguishing them from query parameters
+  - '#n1ql.selectEntity, #n1ql.fields, and metadata required for mapping'
+  - '#n1ql.filter and filtering by exact entity type'
+  - '#n1ql.bucket, #n1ql.scope, and #n1ql.collection'
+  - Mutating queries and choosing RETURNING results
+  - Parameter binding and preventing unsafe query string concatenation
+- level1: Dynamic Queries
+  level2:
+  - Building Query and QueryCriteria from input filters
+  - Combining AND, OR, and grouped conditions
+  - Mapping Java property names to stored field names
+  - Nested fields, value sets, and optional conditions
+  - Sorting, limiting, and pagination in dynamic queries
+  - Reusing criteria without sharing mutable state
+  - 'Querydsl: generating query types and configuring the annotation processor'
+  - Verifying Querydsl support scope by dependency version
+  - Comparing derived queries, @Query, QueryCriteria, and direct SDK calls
+  - Testing dynamic filters with null values, missing fields, and empty inputs
+- level1: Projections and Pagination
+  level2:
+  - Fetching only required fields instead of reading entire entities
+  - Interface-based and DTO projections based on actual support
+  - Field aliases and custom SQL++ result mapping
+  - When results must retain the document ID and CAS
+  - Page, Slice, and total count query cost
+  - Pageable, Sort, and deterministic ordering across pages
+  - OFFSET and LIMIT behavior as data volume grows
+  - Keyset pagination using explicit SQL++ conditions
+  - Limitations of pagination over mutating datasets
+  - Paginating in reactive streams without assuming automatic Page support
+  - Aggregate results and non-entity representations
+- level1: Indexes
+  level2:
+  - Role of indexes in repository and SQL++ queries
+  - Primary indexes and secondary indexes
+  - Composite indexes and field ordering
+  - Conditional indexes by entity type or business predicates
+  - Array indexes and querying nested data
+  - Covering indexes and eliminating document fetch steps
+  - '@QueryIndexed and @CompositeQueryIndex where supported'
+  - Auto-index creation configuration and production deployment boundaries
+  - Managing indexes per scope and collection
+  - Reading EXPLAIN plans and aligning plans with query patterns
+  - Building indexes, awaiting readiness, and rolling out changes safely
+  - Write amplification, storage, and maintenance costs of adding indexes
+- level1: Query Consistency
+  level2:
+  - Data freshness in key-based reads versus indexed queries
+  - NOT_BOUNDED and REQUEST_PLUS in SQL++ queries
+  - Configuring @ScanConsistency on repositories
+  - Choosing scan consistency per Template query
+  - Read-your-writes and when mutations become visible to indexes
+  - MutationState and mutation-based consistency in the Java SDK
+  - Tradeoffs among freshness, latency, and index service load
+  - Distinguishing stale index results from stale application caches
+  - Testing index update lag in controlled scenarios
+- level1: Optimistic Locking
+  level2:
+  - CAS as a document version token
+  - Mapping CAS to a @Version property
+  - Distinguishing new entities from persisted entities
+  - Read-modify-write cycles and lost-update risks
+  - OptimisticLockingFailureException and caller handling strategies
+  - Retrying the full cycle against fresh data
+  - Version-checked deletion and verifying API semantics
+  - Retaining CAS in query results used for subsequent updates
+  - Concurrent updates across Repository, Template, and SDK code
+  - Choosing among CAS, sub-document operations, and transactions
+- level1: Expiration and TTL
+  level2:
+  - TTL, expiration timestamps, and non-expiring documents
+  - Configuring expiry on @Document according to library version
+  - Time units and configuring expiry via application properties
+  - Relative TTL versus absolute expiration timestamps
+  - Preserving, replacing, or refreshing expiry on writes
+  - Touch and get-and-touch operations via the SDK
+  - Default bucket or collection TTL and its effect on documents
+  - Expired documents and when reads reflect the new state
+  - Designing login sessions, verification tokens, and ephemeral data
+  - Testing expiration without relying on arbitrary sleeps
+- level1: Write Durability
+  level2:
+  - Write acknowledgment on active nodes, replicas, and persistent storage
+  - DurabilityLevel and supported acknowledgment levels
+  - Configuring durability on entities and per operation
+  - Tradeoffs among data safety, latency, and availability
+  - Replica counts and cluster configurations needed for durability
+  - Timeouts and ambiguous write-outcome scenarios
+  - Distinguishing write durability from query index freshness
+  - Recovery after failover and limits of durability guarantees
+  - Testing node failures in controlled test environments
+- level1: Sub-Document Operations
+  level2:
+  - Reading or modifying part of a document instead of transferring full JSON
+  - Field paths, nested objects, and array elements
+  - lookupIn and mutateIn at the Java SDK layer
+  - Scope of Template sub-document APIs by library version
+  - Combining multiple atomic mutations on the same document
+  - Inserting, replacing, removing fields, and creating parent paths as needed
+  - Updating arrays and counters inside a document
+  - Combining CAS and durability requirements with partial updates
+  - Missing paths, type mismatches, and path errors
+  - Impact of direct SDK updates on mapping, auditing, and metadata
+- level1: Transactions
+  level2:
+  - When business invariants require multi-document transactions
+  - Version requirements, cluster configuration, and entity @Version fields
+  - CouchbaseTransactionManager and enabling transaction management
+  - '@Transactional at service boundaries and Spring proxy mechanics'
+  - Repository and Template operations eligible to join transactions
+  - CouchbaseTransactionalOperator for programmatic transactions
+  - Direct transactions inside Java SDK lambdas
+  - Synchronous transactions versus reactive transactions
+  - Isolation levels and @Transactional attributes requiring support verification
+  - Transaction body retries and controlling side effects
+  - Timeouts, conflicts, and ambiguous commit outcomes
+  - Coordinating Couchbase transactions with HTTP, queues, or other databases
+  - Designing and testing multi-document fund transfers or inventory reservations
+- level1: Reactive Access
+  level2:
+  - ReactiveCouchbaseRepository and ReactiveCouchbaseTemplate
+  - Mono, Flux, and subscription-driven execution lifecycles
+  - Creating, reading, updating, and deleting with reactive chains
+  - Derived queries and @Query with reactive return types
+  - Composing multiple operations with flatMap or concatMap
+  - Bounding concurrency to protect the cluster
+  - Backpressure and limits at SDK or query boundaries
+  - Error recovery, retries, and timeouts in reactive pipelines
+  - Cancellation and aborting in-flight operations
+  - Reactive transactions and propagating context across lifecycles
+  - Reactive auditing and resolving the current auditor from context
+  - WebFlux integration and isolating blocking libraries
+- level1: Relationships and JOINs
+  level2:
+  - Embedding documents, key references, and denormalization by access needs
+  - One-to-one, one-to-many, and many-to-many relationships
+  - JOIN, NEST, and UNNEST in SQL++ queries
+  - ANSI JOIN across collections on data fields
+  - '@N1qlJoin and declaring entity join predicates'
+  - Association loading scope and version-dependent options
+  - Indexes supporting JOIN predicates
+  - Multi-query overhead and detecting N+1 access patterns
+  - Missing, expired, or deleted linked documents
+  - Application-managed referential integrity boundaries
+- level1: Lifecycle and Auditing
+  level2:
+  - Document conversion, reading, and writing phases
+  - Mapping events and callbacks per library version API
+  - Separating data normalization from side effects in callbacks
+  - Validating data with Bean Validation at appropriate boundaries
+  - '@CreatedDate, @LastModifiedDate, @CreatedBy, and @LastModifiedBy'
+  - Enabling @EnableCouchbaseAuditing and providing AuditorAware
+  - Role of @Version in distinguishing inserts from updates
+  - Configuring time providers and auditor resolution sources
+  - EnableReactiveCouchbaseAuditing and ReactiveAuditorAware
+  - Direct SDK or query writes requiring explicit auditing verification
+  - Business events, persistence events, and post-commit reliability
+- level1: Caching
+  level2:
+  - Distinguishing document persistence from Spring Cache abstraction
+  - CouchbaseCacheManager and enabling @EnableCaching
+  - '@Cacheable, @CachePut, and @CacheEvict'
+  - Designing cache keys, cache names, and avoiding collisions
+  - Configuring per-cache expiration policies
+  - Cache value serialization formats and compatibility across app versions
+  - Null values, missing results, and caching policies
+  - Cache invalidation after updates and transaction boundaries
+  - Concurrent requests loading the same key and cache stampede risks
+  - Observing cache hit rates and testing stale data scenarios
+- level1: Extending with the Java SDK
+  level2:
+  - Criteria for using the SDK directly when Repository or Template falls short
+  - Sharing Spring-managed Cluster, Bucket, and Collection instances
+  - Key-based atomic counters and usage scope
+  - Reading from replicas and data freshness tradeoffs
+  - 'Full-Text Search: search indexes and querying via the SDK'
+  - 'Analytics: analytical queries versus operational transactional queries'
+  - Query result metadata, warnings, and execution metrics
+  - Multi-document operations with bounded concurrency
+  - Converting SDK results into application domain models
+  - Keeping encryption, TTL, CAS, and mapping rules consistent across mixed APIs
+- level1: Security
+  level2:
+  - RBAC permissions by bucket, scope, collection, and service
+  - Separating application accounts from administrative accounts
+  - Managing passwords, connection strings, and certificates via secret configuration
+  - TLS-encrypted connections and certificate validation
+  - Parameterizing SQL++ queries and validating dynamic sort fields
+  - Enforcing tenant verification and preventing cross-collection access
+  - Field-Level Encryption and required additional dependencies
+  - '@Encrypted, CryptoManager, and encryption key lifecycles'
+  - Impact of encrypted fields on queries and indexes
+  - Restricting sensitive data in logs, errors, and API responses
+- level1: Application Design
+  level2:
+  - Layering Controllers, Services, Repositories, and DTO mappers
+  - Setting aggregate boundaries, transactions, and update ownership
+  - Decoupling API models from stored document structures
+  - Repository fragments and custom Template-backed queries
+  - Designing idempotent create, update, and delete operations
+  - Business uniqueness constraints and key-based strategies
+  - Soft deletes, filtering active records, and interactions with TTL
+  - Authorization and tenant isolation at service boundaries
+  - Reliably coordinating data updates with external events
+  - Managing multiple buckets or clusters without mixing configurations
+- level1: Testing
+  level2:
+  - Layering business logic, mapping, and data integration tests
+  - Limitations of mocks when verifying Couchbase semantics
+  - '@DataCouchbaseTest and configuring test resources'
+  - Launching CouchbaseContainer with Testcontainers
+  - Providing dynamic connection properties and waiting for cluster readiness
+  - Provisioning scopes, collections, indexes, and repeatable test data
+  - Testing CRUD, derived queries, and @Query against real data
+  - Testing CAS with two concurrent competing updates
+  - Testing transaction commits, rollbacks, and retries
+  - Testing TTL, durability, and index update lag
+  - StepVerifier for reactive Repositories and Templates
+  - Isolating test data across test cases and scoped cleanup
+  - Testing access permissions, misconfigurations, and version compatibility
+- level1: Error Handling
+  level2:
+  - Spring Data exception hierarchy and underlying SDK exceptions
+  - Document not found, duplicate keys, and version conflicts
+  - Mapping errors, conversion failures, and invalid data
+  - Missing bucket, scope, collection, or index errors
+  - Authentication, authorization, DNS, and certificate errors
+  - Distinguishing retryable errors from errors needing input or config fixes
+  - Timeouts with deterministic versus ambiguous outcomes
+  - Verifying idempotency before retrying write operations
+  - Bounding retry attempts, exponential backoff, and total time budgets
+  - Handling transaction errors and checking potential commit outcomes
+  - Translating data errors into appropriate API responses
+  - Capturing diagnostic context without exposing secrets
+- level1: Observability and Operations
+  level2:
+  - Checking application connectivity and readiness status
+  - Distinguishing health checks from individual Couchbase service readiness
+  - SDK logging, diagnostic reports, and endpoint connectivity
+  - Measuring Key-Value latency, query latency, errors, and in-flight operations
+  - Tracking slow queries, request IDs, and trace context
+  - Monitoring index load, memory, disk capacity, and query services
+  - Application behavior during failover, rebalance, or network partitions
+  - Managing startup time and connection recovery
+  - Graceful application shutdown and closing SDK resources
+  - Backups, restores, and verifying application readability of restored data
+- level1: Performance
+  level2:
+  - Preferring key-based access whenever document IDs are known
+  - Establishing baselines for latency, throughput, and payload sizes
+  - Optimizing indexes for filter predicates and sort orders
+  - Reducing returned fields and intermediate documents
+  - Replacing full-document updates with sub-document mutations where appropriate
+  - Controlling page sizes and total count queries
+  - Optimizing parameterized queries and prepared plans per API support
+  - Bounding concurrency and avoiding saturating SDK request queues
+  - Evaluating the cost of REQUEST_PLUS, durability, and transactions
+  - Analyzing large documents, hot keys, and skewed workloads
+  - Benchmarking with representative data and topology before tuning configuration
+- level1: Evolution and Migration
+  level2:
+  - Versioning documents in a schema-flexible database
+  - Backward-compatible reads when adding, renaming, or changing field types
+  - Changing @TypeAlias, type metadata, and Java class names
+  - Batch-migrating documents with progress tracking and re-runnability
+  - Moving data to new scopes, collections, or buckets
+  - Deploying indexes ahead of dependent queries
+  - Concurrent reads and writes during migration windows
+  - Upgrading Spring Boot, Spring Data Couchbase, and Java SDK per compatibility matrices
+  - Recognizing legacy APIs and examples from older SDK and Spring Data generations
+  - Testing legacy data, backups, and rollback plans for failed migrations
+- level1: Hands-On Practice
+  level2:
+  - Building customer CRUD with Repository and Template
+  - Designing order keys and testing duplicate creation requests
+  - Mapping nested documents and currency or date-time converters
+  - Building dynamic filters, sorting, and pagination for order lists
+  - Creating indexes and comparing query plans before and after
+  - Simulating read-your-writes across scan consistency levels
+  - Handling two concurrent update requests with CAS
+  - Storing login sessions with TTL and testing expiration refresh
+  - Implementing multi-document fund transfers with transactions
+  - Building a reactive WebFlux API backed by Couchbase
+  - Testing with Testcontainers and load testing a target access pattern
+  - Migrating documents to a new schema version and verifying converted data

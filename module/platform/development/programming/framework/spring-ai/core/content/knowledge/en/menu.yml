@@ -1,0 +1,332 @@
+menu:
+- level1: Overview
+  level2:
+  - What Spring AI Is and Which Java Application Problems It Solves
+  - Role of Spring AI Between Applications, Models, and Providers
+  - Distinguishing Models, Providers, API Endpoints, and AI Applications
+  - Scope of Spring AI Core and Advanced Extension Areas
+  - 'Core Tasks: Q&A, Summarization, Classification, Extraction, and Generation'
+  - Processing Flow from User Request to Model Output
+  - Limits of Generative AI and Application Verification Responsibilities
+  - Prerequisites and Learning Path for Spring AI Core
+- level1: LLM Foundations
+  level2:
+  - Large Language Models and Conceptual Token Prediction
+  - Tokens, Tokenization, and Impact of Input Language
+  - Context Windows and Input/Output Token Budgets
+  - Distinguishing Model Training, Inference, and Context Provision
+  - Probabilistic Behavior and Reproducibility Limits
+  - Parametric Knowledge, Knowledge Cutoffs, and External Information
+  - Hallucinations and Detecting Ungrounded Responses
+  - Distinguishing Model Capabilities from Framework Features
+  - Trade-offs Among Quality, Latency, Cost, and Privacy
+- level1: Architecture
+  level2:
+  - 'Core Abstractions: Model, ModelRequest, ModelResponse, and ModelOptions'
+  - Relationship Among ChatModel, StreamingChatModel, and ChatClient
+  - Roles of Prompt, Message, Generation, and ChatResponse
+  - Provider Integration Layers and Portability Limits
+  - Starters, Auto-Configuration, and Bean Management
+  - Separating Technical AI Config from Business Logic
+  - Boundaries Among Application Code, Remote Models, and Local Models
+  - Extension Points and the Lifecycle of a Model Call
+- level1: Setup
+  level2:
+  - Selecting Compatible Java, Spring Boot, and Spring AI Versions
+  - Managing Spring AI Versions with the BOM
+  - Adding Provider Starters with Maven or Gradle
+  - Minimal Project Structure for a Spring AI Application
+  - Supplying Credentials and Config via Environment Variables
+  - Initializing ChatClient from Spring's ChatClient.Builder
+  - Making the First Model Call and Verifying Connectivity
+  - Running Experiments Against a Local Model
+  - Inspecting Dependencies and Auto-Configuration on Startup Failures
+- level1: Configuration
+  level2:
+  - 'Configuration Groups: Connection, Model, Inference, and Enabled Capabilities'
+  - Loading Config from application.yml, Env Vars, and Launch Arguments
+  - Separating Environment Configs with Spring Profiles
+  - Managing API Keys, Service Base URLs, and Model Names
+  - Distinguishing Model Names, Aliases, and Provider Deployment Names
+  - Enabling, Disabling, or Overriding Auto-Configuration When Needed
+  - Declaring ChatModel and ChatClient Beans Manually
+  - Default Settings vs. Per-Request Overrides
+  - Validating Required Configuration and Failing Fast on Misconfiguration
+- level1: Providers
+  level2:
+  - Choosing Cloud Model APIs vs. Locally Hosted Models
+  - Connecting to OpenAI Services via Spring AI Integration
+  - Connecting to Local Models via Ollama
+  - Configuration Characteristics for Anthropic, Gemini, and Azure OpenAI
+  - Checking Support for Chat, Streaming, Multimodality, and Structured Output
+  - Using OpenAI-Compatible Endpoints and Verifying Compatibility Levels
+  - Distinguishing Integration Libraries, Provider Services, and Underlying Models
+  - Differences in Authentication, Regions, Quotas, and Access Controls
+  - Switching Providers and Identifying Configs That Must Be Retested
+- level1: Messages
+  level2:
+  - Message Interface and Role of Each Message in a Conversation
+  - SystemMessage and Application-Managed Instructions
+  - UserMessage and User-Supplied Input Payloads
+  - AssistantMessage and Model-Generated Outputs
+  - ToolResponseMessage and Its Role in Tool-Calling Flows
+  - Message Ordering and Its Effect on Conversation Context
+  - Text Content, Metadata, and Multimodal Attachments
+  - Building Explicit Conversation History with a List of Messages
+  - Distinguishing Manual History Resending from Automatic Chat Memory
+- level1: Prompts
+  level2:
+  - Prompt as a Bundle of Messages and Options for One Inference Call
+  - Creating a Prompt from a Plain String
+  - Creating a Prompt from One or More Messages
+  - Combining System Instructions, User Requests, and Extra Context
+  - Attaching ChatOptions to a Prompt
+  - Separating Instructions, Reference Data, and Formatting Requirements
+  - Managing Ordering, Length, and Submitted Context Slices
+  - Inspecting the Effective Prompt Before Calling the Model
+- level1: PromptTemplate
+  level2:
+  - PromptTemplate and Reusable Instruction Patterns
+  - Declaring Variables and Passing Parameters to Templates
+  - Rendering Text, Messages, or Prompts from Templates
+  - Templates for System Messages and User Messages
+  - Loading Templates from Resources and Classpath Files
+  - Using Templates via ChatClient's system and user Builders
+  - TemplateRenderer and Choosing Variable Delimiters
+  - Escaping Braces in JSON, Source Code, and Template Text
+  - Detecting Missing Variables, Empty Values, and Invalid Inputs
+  - Versioning and Testing Prompt Templates
+- level1: Prompt Design
+  level2:
+  - Defining the Task, Target Audience, and Output Criteria
+  - Providing Relevant Context While Trimming Noise
+  - Writing Clear Instructions with Explicit Priority Ordering
+  - Specifying Output Length, Language, and Format Constraints
+  - Providing Examples and Distinguishing Zero-Shot vs. Few-Shot
+  - Separating Untrusted User Data from Application Instructions
+  - Instructing Models to State Limits and Handle Missing Info
+  - Decomposing Complex Tasks into Verifiable Steps
+  - Iterating on Prompt Changes and Comparing Outputs
+- level1: ChatModel
+  level2:
+  - The ChatModel Contract and When to Call It Directly
+  - Calling a Model with a String Input
+  - Calling a Model with a Prompt and Receiving ChatResponse
+  - Reading Generation and AssistantMessage from Responses
+  - Conducting Multi-Turn Conversations with Explicit Messages
+  - Passing Per-Call Options
+  - Using StreamingChatModel for Streaming Outputs
+  - Wrapping ChatModel Behind a Domain Service Layer
+  - Limits of Provider Independence at the ChatModel Level
+- level1: ChatClient
+  level2:
+  - Fluent API and Request-Building Stages
+  - Creating ChatClient via create, builder, or Configured Beans
+  - Starting Requests with prompt and Adding system, user, and messages
+  - Combining Text, Resources, and Parameters in Requests
+  - Configuring defaultSystem, defaultUser, and defaultOptions
+  - Overriding Defaults on Individual Requests
+  - Using call for Synchronous Responses
+  - Extracting Content, ChatResponse, or Java Entities from Responses
+  - Using stream for Streaming Responses
+  - Reusing Client Configs Safely Without Sharing Request State
+- level1: Model Options
+  level2:
+  - Portable ChatOptions vs. Provider-Specific Options
+  - Selecting the Model per Request
+  - Temperature and Sampling Randomness
+  - Top-p and Nucleus Sampling
+  - Max Output Tokens and Provider-Specific Parameter Names
+  - Stop Sequences and Generation Termination Conditions
+  - Extended Options Such as Seed and Repetition Penalties When Supported
+  - Default Settings, Unset Values, and Precedence Order
+  - Unsupported Parameters and Incompatible Option Combinations
+  - Designing Experiments to Measure Parameter Effects
+- level1: Responses
+  level2:
+  - ChatResponse Structure, Generation List, and Primary Result
+  - Reading Text, Metadata, and AssistantMessage Content
+  - Distinguishing a Single Result from Multiple Candidate Generations
+  - Finish Reasons and Detecting Truncated Outputs
+  - Prompt Tokens, Generation Tokens, and Total Token Usage
+  - Model Info, Request IDs, and Provider Metadata
+  - Handling Empty Content, Refusals, and Non-Text Outputs
+  - Mapping Model Responses to Application Response DTOs
+  - Retaining Metadata Needed for Diagnostics and Cost Accounting
+- level1: Structured Output
+  level2:
+  - When Structured Data Is Needed Instead of Free-Form Text
+  - Mapping Outputs to Classes or Records via entity
+  - Representing Lists and Nested Structures with Appropriate Java Types
+  - Using ParameterizedTypeReference for Generic Types
+  - Distinguishing JSON Mode, JSON Schema, and Prompt Format Instructions
+  - Native Provider-Enforced Structured Outputs
+  - StructuredOutputConverter and Its Pre-Call and Post-Call Roles
+  - BeanOutputConverter, ListOutputConverter, and MapOutputConverter
+  - Appending Format Instructions When Using ChatModel Directly
+  - Handling Wrong Types, Missing Fields, Nulls, and Invalid Enums
+  - Validating Schemas and Business Constraints After Conversion
+  - Bounded Recovery When Output Fails Structural Validation
+- level1: Streaming
+  level2:
+  - Full Responses vs. Streaming Responses
+  - Receiving Flux<String> Through ChatClient
+  - Receiving Streams of ChatResponse and Metadata
+  - Understanding Token/Chunk Deltas and Assembling Full Content
+  - Distinguishing Time-to-First-Token from Total Completion Time
+  - Exposing Streaming Results as Server-Sent Events (SSE)
+  - Propagating Errors Before and After Stream Emission Starts
+  - Canceling Requests, Disconnects, and Releasing Resources
+  - Enforcing Stream Timeouts and Handling Interrupted Streams
+  - Managing Buffers and Avoiding Blocking Calls on Reactive Threads
+  - Limits of Object Conversion Before Full JSON Arrives
+- level1: Multimodality
+  level2:
+  - Multimodal Inputs and Model-Specific Capabilities
+  - Media, MIME Types, and Resources in Messages
+  - Sending Images from URLs, Classpath, or Uploaded Bytes
+  - Combining Text Prompts with One or More Images
+  - Validating File Size, Format, and Data Access Permissions
+  - Audio, Video, and Document Input Support by Provider
+  - Distinguishing Image Understanding from Image Generation
+  - Reading Outputs Containing Text or Media Payloads
+  - Context Limits, Reliability, and Privacy of Multimodal Data
+- level1: Image Generation
+  level2:
+  - ImageModel and Scope of Image Generation Tasks
+  - ImagePrompt and Expressing Visual Generation Requests
+  - Count, Size, Quality, and Format Options When Supported
+  - Invoking the Model and Reading ImageResponse
+  - Receiving Images as URLs or Base64 Data by Provider
+  - Storing Outputs, URL Expirations, and Storage Quotas
+  - Handling Errors, Content Policy Refusals, and Portability Limits
+- level1: Audio
+  level2:
+  - Distinguishing Speech Recognition, Speech Synthesis, and Voice Chat
+  - Preparing Audio Resources and Checking Input Formats
+  - Converting Speech to Text with the Transcription API
+  - Language, Output Format, and Metadata Options When Supported
+  - Converting Text to Speech with the Speech API
+  - Selecting Voice, Audio Format, and Speed When Supported
+  - Receiving and Storing Audio Data or Streaming Audio
+  - Chaining Transcription, LLM Processing, and Speech Synthesis
+  - Size Limits, Latency, and Privacy of Audio Data
+- level1: Moderation
+  level2:
+  - Role and Limits of Content Moderation Models
+  - Submitting Content via Spring AI Moderation Integration
+  - Reading Moderation Labels, Flags, and Category Scores
+  - Building Application Policies Around Moderation Results
+  - Moderating Both User Inputs and Model Outputs Before Publication
+  - Handling False Positives, Service Outages, and Appeals
+- level1: Extension Points
+  level2:
+  - Advisors and Interception Points in the ChatClient Flow
+  - Distinguishing Advisors from Domain Business Services
+  - Chat Memory and Limits of Stateless ChatClient Calls
+  - EmbeddingModel, Document, and VectorStore in Spring AI
+  - Augmenting Prompts with Retrieved Data via RAG at Architecture Level
+  - Tool Calling and Application Execution Responsibilities
+  - MCP and Its Relationship to Tools, Models, and Applications
+  - Distinguishing Structured Responses from Tool-Call Requests
+  - Handoff Boundaries to Memory, Advisors, RAG, Tool Calling, and MCP
+- level1: Multiple Models
+  level2:
+  - When an Application Needs Multiple ChatModel Beans
+  - Naming Beans and Resolving Ambiguity with @Qualifier
+  - Building Dedicated ChatClient Instances per Model
+  - Selecting Models by Task, Capability, and Cost Budget
+  - Routing Requests with Explicit, Controllable Application Rules
+  - Model Fallbacks and Safe Switching Conditions
+  - Normalizing Outputs and Testing Differences Across Providers
+  - Limits on Sharing Context, Config, and Data Across Models
+- level1: Application Integration
+  level2:
+  - Designing AI Service Layers with Explicit Input/Output Contracts
+  - Building CLI Commands, Scheduled Jobs, and Background Workers
+  - Synchronous HTTP Integration When Appropriate
+  - Streaming HTTP Integration and Event Contracts
+  - Validating Inputs and Mapping AI Errors to Business Responses
+  - Handling Long-Running AI Tasks with Background Jobs and Clear States
+  - Orchestrating Sequential or Bounded Parallel Model Calls
+  - Managing Database Transaction Boundaries Around AI Calls
+  - Validating AI Results Before Persisting Data or Triggering Actions
+- level1: Error Handling
+  level2:
+  - Classifying Config, Auth, Network, Model, and Conversion Errors
+  - Distinguishing Retryable Errors from Errors Requiring Request Fixes
+  - Handling Rate Limits, Quota Exhaustion, and Transient Outages
+  - Configuring Connection, Read, and Overall Request Timeouts
+  - Retries with Exponential Backoff and Retry Caps
+  - Avoiding Compounded Retries Between Libraries and Application Code
+  - Duplicate Billing and Side-Effect Risks on Retried Calls
+  - Circuit Breakers, Concurrency Limits, and Application Fallbacks
+  - Handling Context-Window Overflows and Truncated Outputs
+  - Designing Helpful Error Messages While Redacting Sensitive Info
+- level1: Security
+  level2:
+  - Secrets Management and Least-Privilege Access
+  - Authenticating Users and Authorizing AI Operations
+  - Separating Trusted Instructions from Untrusted User Inputs
+  - Prompt Injection and Limits of Prompt-Level Defenses
+  - Minimizing PII, Secrets, and Unnecessary Data Sent to Models
+  - Validating Outputs Before Rendering HTML, Running Commands, or Querying
+  - Restricting URLs and Media Resources to Prevent SSRF
+  - Isolating Data and Context Across Users and Tenants
+  - Provider Data Retention Policies and Processing Regions
+  - Enforcing Request, Token, and Cost Quotas Against Abuse
+- level1: Performance
+  level2:
+  - Breaking Down Latency Across Data Prep, Network, and Inference
+  - Measuring Time-to-First-Token vs. Total Completion Latency
+  - Reducing Prompt, Context, and Output Length Intentionally
+  - Selecting Models by Quality and Latency Requirements
+  - Concurrency Limits and Traffic Throttling
+  - Reusing Connection Pools and Avoiding Per-Request Client Creation
+  - Caching Conditions and Cross-User Data Leakage Risks
+  - Calculating Cost from Actual Usage and Provider Pricing
+  - Setting Budgets, Quotas, and Alert Thresholds for Apps
+  - Evaluating Performance Under Realistic Load and Representative Data
+- level1: Testing
+  level2:
+  - Separating Integration Code Tests from Model Quality Evaluation
+  - Unit Testing AI Service Layers with Mocked ChatModels
+  - Asserting Message Roles, Ordering, and Parameters in Prompts
+  - Testing PromptTemplate with Missing Variables and Special Characters
+  - Testing Object Mapping and Malformed Structured Outputs
+  - Testing Streaming with Empty Chunks, Errors, and Cancellation
+  - Testing Timeouts, Retries, and Fallback Behavior
+  - Integration Testing Against Real Providers or Local Models
+  - Designing Scenarios and Acceptance Criteria for Non-Deterministic Outputs
+  - Managing Secrets, Costs, and Execution Gates for AI Tests in CI
+- level1: Diagnostics
+  level2:
+  - Inspecting Dependencies, Beans, and Auto-Configuration Reports
+  - Diagnosing Invalid API Keys, Base URLs, or Model Names
+  - Diagnosing Malformed Prompts, Unrendered Variables, and Lost Context
+  - Diagnosing Empty Responses, Truncated Outputs, and Mapping Failures
+  - Diagnosing Buffered or Mid-Stream Interrupted Streaming Responses
+  - Tracking Request IDs, Processing Durations, and Token Usage
+  - Selective Logging with Sensitive Content Redaction
+  - Distinguishing Basic Technical Logs from Observability and Evaluation
+- level1: Deployment
+  level2:
+  - Preparing Configurations and Secrets per Environment
+  - Verifying Provider Reachability and Network Egress Requirements
+  - Configuring Quotas, Timeouts, and Concurrency Limits
+  - Decoupling App Readiness Probes from External Provider Health
+  - Managing Model Versions and Prompt Template Versions
+  - Upgrading Spring AI and Checking API and Config Compatibility
+  - Controlled Model Rollouts with Safe Rollback Plans
+  - Monitoring Quality, Cost, and Errors Post-Deployment
+- level1: Hands-On Practice
+  level2:
+  - Stateless Q&A App Using ChatClient
+  - Text Summarizer with Length and Language Constraints
+  - Content Classifier Validated Against Allowed Label Sets
+  - Extracting Structured Data into Java Records with Business Validation
+  - Multi-Turn Chat with Explicit Message History Lists
+  - Streaming Responses via Server-Sent Events with Cancellation Handling
+  - Image Q&A with Input File Validation
+  - Switching Between a Local Model and a Remote Provider
+  - End-to-End App with Token Limits, Error Recovery, and Tests

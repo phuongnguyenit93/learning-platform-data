@@ -1,0 +1,241 @@
+menu:
+- level1: Overview
+  level2:
+  - Intent of Template Method and Fixing an Algorithm Skeleton
+  - Identifying Invariant Parts and Customizable Steps
+  - Role of Inheritance and Polymorphism in Behavioral Reuse
+  - The Hollywood Principle and How a Base Class Orchestrates Subclasses
+  - Distinguishing Template Methods, Primitive Operations, and Hooks
+  - Benefits, Costs, and Applicability Conditions
+  - When Not to Use Template Method
+  - Terminology and an Introductory Java Example
+- level1: Pattern Structure
+  level2:
+  - Responsibilities of AbstractClass
+  - Responsibilities of ConcreteClass
+  - The Template Method and Step Invocation Order
+  - Required Abstract Steps vs. Steps with Default Implementations
+  - Optional Hooks Before, After, and Between Steps
+  - How Clients Interact with the Base Class Contract
+  - Class Diagram and Sequence Diagram of One Execution
+  - Data Flow and Result Ownership Within the Pattern Structure
+- level1: Java Foundations
+  level2:
+  - Declaring an abstract class and Abstract Methods
+  - Dynamic Dispatch When the Base Class Calls Overridden Methods
+  - Using final to Protect the Algorithm Skeleton When Needed
+  - Choosing public, protected, and private for Each Kind of Method
+  - Using @Override and Checking Signatures When Implementing Steps
+  - Distinguishing Overriding from Overloading and static Methods
+  - Risks of Calling Overridable Methods from Constructors
+  - Subclass Instantiation and Passing Dependencies via Constructors
+- level1: Algorithm Skeleton
+  level2:
+  - Defining a Single Public Entry Point for the Workflow
+  - Decomposing an Algorithm into Steps with Clear Responsibilities
+  - Ordering Input Validation, Preparation, Processing, and Finalization
+  - Keeping Invariant Business Rules Inside the Base Class
+  - Designing Conditional Branches and Loops Inside the Skeleton
+  - Specifying Early Exit, Step Skipping, and Completion Conditions
+  - Passing Data Between Steps and Producing the Return Result
+  - Avoiding Nested Template Method Calls Causing Unintended Loops or Reentrancy
+- level1: Abstract Steps
+  level2:
+  - Choosing Real Variation Points That Subclasses Must Implement
+  - Specifying Inputs, Outputs, and Semantics of Each Step
+  - Designing Step Granularity for Ease of Implementation and Testing
+  - Separating Shared Validation from Step-Specific Validation
+  - Specifying Nulls, Empty Data, and Invalid Values
+  - Specifying Data Mutation Permissions and Side Effects per Step
+  - Declaring Checked Exceptions and Error Contracts for Steps
+  - Avoiding Implicit Dependencies Between Abstract Methods
+- level1: Extension Hooks
+  level2:
+  - No-Op Default Hooks and Using Them Safely
+  - Hooks Providing Overridable Default Behavior
+  - Boolean Hooks Controlling Whether an Optional Step Runs
+  - Pre-Processing, Post-Success, and Post-Failure Hooks
+  - Distinguishing Optional Hooks from Mandatory Business Steps
+  - Naming Hooks After Timing and Extension Purpose
+  - Specifying When Subclasses Must Call super
+  - Controlling Hook Count and Avoiding Flag-Driven Workflow Explosion
+- level1: Inheritance Contracts
+  level2:
+  - Preconditions and Postconditions of the Template Method
+  - Object Invariants Before, During, and After Execution
+  - Applying the Liskov Substitution Principle to Subclasses
+  - Constraints on Changing Preconditions and Postconditions When Overriding
+  - Specifying Call Order, Call Count, and Re-Invocation of Each Step
+  - Commitments Regarding Exceptions, Resources, and Side Effects on Extension
+  - Documenting Extension Contracts via Javadoc, @implSpec, and Examples
+  - Protecting Contracts with final Methods and private Members
+- level1: API Design
+  level2:
+  - Separating Client API from Subclass Extension API
+  - Encapsulating Fields and Limiting protected Mutable Fields
+  - Injecting Collaborators via Constructors to Support Testing
+  - Using Input Parameters or Configuration Objects Instead of Scattered Setters
+  - Separating Configuration Objects from Per-Run Execution Context
+  - Considering Package Visibility and Cross-Module Extensibility
+  - Using sealed class When Limiting the Set of Subclasses
+  - Designing Minimal Extension Points and Avoiding Implementation Leakage
+- level1: Types and Data
+  level2:
+  - Parameterizing the Base Class by Input and Output Types
+  - Designing Intermediate Types for Processing Stages
+  - Using Bounded Type Parameters When Steps Require a Type Contract
+  - Choosing Class-Level vs. Method-Level Generics
+  - Representing Success, Skipped, and Intentional Failure Results
+  - Using Value Objects or Records for Inter-Step Data Exchange
+  - Specifying Copying, Sharing, and Immutability of Data
+  - Avoiding Unsafe Casts and Coupling to Concrete Subclass Types
+- level1: Execution State
+  level2:
+  - Preferring Local Variables for Single-Run Data
+  - Passing Explicit Context Between Steps When State Sharing Is Needed
+  - Distinguishing One-Shot Instances from Reusable Instances
+  - Initializing and Clearing State When One Instance Runs Repeatedly
+  - Preserving Invariants When an Intermediate Step Throws an Exception
+  - Handling Reentrancy and Subclasses Calling Back Into the Entry Point
+  - Specifying When Results Are Published and Avoiding Partial State Exposure
+  - Evaluating Determinism and Side Effects Across the Whole Workflow
+- level1: Errors and Resources
+  level2:
+  - Determining Which Layer Catches, Translates, and Propagates Exceptions
+  - Designing Error-Reporting Hooks While Preserving Root Causes
+  - Using try, catch, and finally Aligned with the Algorithm Lifecycle
+  - Managing Resources with try-with-resources and AutoCloseable
+  - Defining Who Creates, Owns, and Closes Each Resource
+  - Handling Cleanup Failures and Understanding Suppressed Exceptions
+  - Distinguishing Post-Success Hooks from Always-Run Cleanup Steps
+  - Logging Errors in the Right Place Without Duplicate Handling or Swallowing
+- level1: Transactions and Retries
+  level2:
+  - Placing Transaction Boundaries Around Steps Requiring Atomicity
+  - Specifying Commit and Rollback Points Within the Algorithm Skeleton
+  - Distinguishing Before-Commit Hooks from After-Commit Hooks
+  - Handling Non-Transactional Side Effects and Compensation Needs
+  - Identifying Retryable Operations vs. Non-Retryable Failures
+  - Designing Idempotency to Limit Duplicate Side Effects
+  - Choosing Per-Step Retries vs. Whole-Workflow Retries
+  - Testing Partial Failures, Rollbacks, and Post-Failure Re-Execution
+- level1: Concurrency
+  level2:
+  - Evaluating Thread Safety of the Base Class and Each Subclass
+  - Sharing Instances When Only Immutable Configuration Exists
+  - Isolating Context and Resources per Execution
+  - Limiting Lock Scope When Calling Overridden Subclass Code
+  - Detecting Deadlocks Caused by Hooks Calling Back Into Lock Holders
+  - Controlling Non-Thread-Safe Collaborators Under Multi-Threaded Use
+  - Passing Context Explicitly and Weighing ThreadLocal Lifecycles
+  - Testing Race Conditions, State Leakage, and Concurrent Execution
+- level1: Asynchronous Flows
+  level2:
+  - Distinguishing Synchronous Skeletons from CompletionStage-Returning Skeletons
+  - Preserving Step Order via CompletableFuture Composition
+  - Designing Result and Exception Types for Asynchronous Steps
+  - Managing Resource Lifetimes Until Async Tasks Truly Finish
+  - Specifying the Executor and Where Hooks Execute
+  - Designing Timeouts and Cancellation Contracts Matching Task Capabilities
+  - Propagating Context Without Sharing Mutable State Across Callbacks
+  - Recognizing When Composition or Pipelines Fit Better Than Inheritance
+- level1: Data Ingestion Example
+  level2:
+  - Analyzing Read, Parse, Validate, Transform, and Persist Workflows
+  - Designing AbstractDataImporter with a Shared Algorithm Skeleton
+  - Implementing CsvImporter and JsonImporter Under the Same Contract
+  - Separating File-Level Errors, Record-Level Errors, and Skip Policies
+  - Adding Normalization Hooks and Ingestion Outcome Notifications
+  - Managing Readers, Streams, and Per-Run Statistics Contexts
+  - Testing Step Order, Malformed Data, and Resource Closing
+  - Evaluating Limits When Ingestion Steps Need Dynamic Configuration
+- level1: Business Workflow Example
+  level2:
+  - Building a Report Generation Skeleton with Fetch and Render Steps
+  - Sharing Input Validation and Data Aggregation in the Base Class
+  - Customizing Output Formats via Subclasses
+  - Adding Optional Hooks for Headers, Footers, and Optional Sections
+  - Keeping Authorization Rules and Mandatory Checks Outside Optional Hooks
+  - Injecting Data Sources and Renderers to Avoid Deep Inheritance
+  - Managing Rendering Errors and Incomplete Report Results
+  - Comparing Both Examples to Extract Variation Points and Invariants
+- level1: Testing
+  level2:
+  - Testing Observable Behavior of the Template Method
+  - Creating Test Subclasses to Record Step Execution Order
+  - Writing Contract Test Suites Applicable to Every Subclass
+  - Testing Default Hooks and Overridden Hooks
+  - Testing Optional Branches, Early Stops, and Step Invocation Counts
+  - Injecting Faults at Each Step to Verify Exceptions and Cleanup
+  - Testing Repeated Runs and Context Independence
+  - Using JUnit and Test Doubles Without Locking Down Internal Details
+- level1: Refactoring to Template Method
+  level2:
+  - Spotting Near-Identical Algorithms Across Multiple Classes
+  - Comparing Control Flows Before Extracting a Base Class
+  - Writing Characterization Tests for Existing Behavior
+  - Extracting Invariant Parts into a Template Method in Small Steps
+  - Turning Differences into Abstract Steps or Hooks
+  - Moving Dependencies Without Introducing Unintended Shared Mutable Fields
+  - Checking Compatibility of Outcomes, Exceptions, and Side Effects
+  - Re-Evaluating the Design When Subclasses Repeatedly Demand Exceptions
+- level1: Comparison with Strategy
+  level2:
+  - Comparing Template Method's Inheritance with Strategy's Delegation
+  - Comparing a Fixed Algorithm Skeleton with Swappable Algorithms
+  - Distinguishing Per-Step Customization from Whole-Behavior Replacement
+  - Comparing Runtime Behavior Swapping and Object Lifecycles
+  - Evaluating Coupling, Testability, and Resulting Class Counts
+  - Converting an Abstract Step into an Externally Injected Strategy
+  - Combining Template Method with Strategy at a Varying Step
+  - Choosing Patterns Across Scenarios with One or Multiple Axes of Change
+- level1: Related Patterns
+  level2:
+  - Distinguishing Template Method from Factory Method and Where They Combine
+  - Distinguishing Workflow Structuring from Object Construction via Builder
+  - Comparing Step-Wrapping Hooks with Object-Wrapping Decorators
+  - Comparing Fixed Sequences with Chain of Responsibility
+  - Comparing Orchestrated Workflows with State Transitions in State
+  - Distinguishing Fixed Step Calls from Multi-Subscriber Notification via Observer
+  - Combining Adapter to Integrate Collaborators with Different Interfaces
+  - Recognizing Template Methods in Frameworks and Java Library Lifecycles
+- level1: Alternative Reuse Approaches
+  level2:
+  - Comparing Inheritance with Composition and Delegation
+  - Extracting Shared Functions When Only One Operation Needs Reuse
+  - Using Callbacks or Functional Interfaces for a Single Variation Point
+  - Using Lambdas with Function, Consumer, Supplier, or Predicate
+  - Comparing Abstract Classes with Interfaces Having Default Methods
+  - Organizing Workflows with Step Lists or Configurable Pipelines
+  - Choosing Data Configuration When Differences Do Not Need New Behavior
+  - Defining Selection Criteria by Variation Point Count and Runtime Swapping Needs
+- level1: Common Mistakes
+  level2:
+  - Allowing Subclasses to Override the Skeleton and Break Invariants
+  - Creating Bloated Base Classes or Deep Inheritance Hierarchies
+  - Using Inheritance Merely for Code Reuse Without Valid Substitutability
+  - Relying on protected Fields and Implicit Initialization Order
+  - Forcing Subclasses to Call super Without an Explicit Contract
+  - Adding Hooks Continually Until Execution Flow Becomes Unpredictable
+  - Storing Per-Run State Inside a Shared Instance
+  - Overusing the Pattern for Simple or Frequently Restructured Algorithms
+- level1: Design Evolution
+  level2:
+  - Assessing Impact When Adding a New Abstract Method
+  - Adding Default Hooks and Checking Interactions with Existing Subclasses
+  - Distinguishing Source, Binary, and Behavioral Compatibility
+  - Evaluating Changes to Step Order and Hook Invocation Counts
+  - Managing Changes in Preconditions, Exceptions, and Resource Ownership
+  - Spotting the Fragile Base Class Problem When Editing Base Implementations
+  - Migrating Individual Extension Points from Inheritance to Collaborators
+  - Using Contract Docs and Regression Tests to Protect Extenders
+- level1: Capstone Practice
+  level2:
+  - Implementing a Data Ingestion Pipeline with at Least Two Subclasses
+  - Designing Optional Hooks While Keeping Mandatory Validation Steps Intact
+  - Adding Per-Run Context and Verifying Instance Reusability
+  - Simulating Mid-Workflow Failures and Verifying Resource Release
+  - Designing a Retry Contract for a Step with Side Effects
+  - Refactoring One Variation Point to Strategy and Comparing Outcomes
+  - Writing a Contract Test Suite to Evaluate a New Subclass
+  - Self-Assessing the Design on Invariants, Extensibility, and Inheritance Cost

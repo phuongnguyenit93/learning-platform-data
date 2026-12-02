@@ -1,0 +1,322 @@
+menu:
+- level1: Overview
+  level2:
+  - 'What a Saga is: coordinating multiple local transactions into a business process'
+  - Why a single business workflow can span multiple services and databases
+  - 'Core vocabulary: participant, local transaction, compensation, and coordinator'
+  - Distinguishing step-level success from overall Saga success
+  - 'Big picture: forward execution, error handling, and compensation'
+  - Benefits, costs, and limitations of applying Sagas
+  - Learning path and prerequisites in transactions and messaging
+- level1: Transaction Foundations
+  level2:
+  - ACID boundaries of a local transaction
+  - Why a single database transaction cannot span independent services
+  - Distinguishing distributed transactions, long-running processes, and service call chains
+  - 'Saga and Two-Phase Commit: coordination, guarantees, and tradeoffs'
+  - Eventual consistency and windows of inconsistent data
+  - Lack of global isolation and the impact of already committed steps
+  - Convergence conditions and limits of automatic consistency recovery
+  - When to keep business logic in one local transaction instead of splitting into a Saga
+- level1: Business Modeling
+  level2:
+  - Defining the goal, boundaries, and owner of a Saga
+  - 'End-to-end example: order placement, inventory reservation, payment, and shipping'
+  - Identifying business invariants before splitting execution steps
+  - Partitioning participants by data ownership and business responsibility
+  - Defining success and failure conditions for each step
+  - Separating business state from message transport state
+  - Distinguishing intermediate outcomes, final outcomes, and uncertain outcomes
+  - Setting user expectations while a workflow is still in progress
+- level1: Saga Lifecycle
+  level2:
+  - State model for initialized, running, completed, compensating, and pending states
+  - State transition conditions and invariants to protect
+  - Identifying a Saga instance, individual steps, and execution attempts
+  - Happy path from initial request to terminal state
+  - Failure flow after one or more steps have committed
+  - Completed compensation flow versus incomplete compensation
+  - Distinguishing pause, expiration, cancellation, and failed termination
+  - State diagrams, sequence diagrams, and state transition tables
+- level1: Choreography
+  level2:
+  - Coordinating Sagas via events and participant reactions
+  - Distinguishing business events that occurred from commands requesting work
+  - Designing the event sequence for a successful order flow
+  - Propagating failures and triggering compensation in a decentralized model
+  - Tracking progress without a central orchestrator
+  - Event contract ownership and inter-service coupling
+  - Detecting event loops, implicit dependencies, and hard-to-control cascades
+  - Suitable conditions and limits as step and branch counts grow
+- level1: Orchestration
+  level2:
+  - Role of the orchestrator in deciding the next step
+  - Distinguishing a workflow orchestrator from services owning domain logic
+  - Designing commands, replies, and failure responses across participants
+  - Coordinating the happy path using a state machine
+  - Coordinating compensation based on confirmed execution outcomes
+  - Persisting orchestration state to resume after process restarts
+  - Running multiple orchestrator instances while protecting execution ownership
+  - Benefits of centralized observability and risks of over-coupling to the coordinator
+- level1: Choosing Coordination Style
+  level2:
+  - Comparing choreography and orchestration on workflow clarity
+  - Comparing coupling, ownership, and independent deployability
+  - Comparing error handling, testing, and root-cause traceability
+  - Impact of step count, branching complexity, and workflow lifetime
+  - Combining events with orchestration within clearly bounded architectures
+  - Migrating from choreography to orchestration as workflows grow complex
+  - Recording architectural decisions and criteria for revisiting the choice
+- level1: Compensation
+  level2:
+  - Compensation is a new business transaction, not a remote database rollback
+  - Defining compensating actions for every step with side effects
+  - Distinguishing technical undo from restoring an acceptable business state
+  - Compensating in dependency order rather than blindly reversing every step
+  - Protecting valid intervening changes made after the initial transaction
+  - Designing compensations to be idempotent and resumable after failures
+  - Data required to execute and verify compensations
+  - Handling failed, partially succeeded, or uncertain compensations
+  - Compensation limits for sent notifications or external side effects
+- level1: Pivot Transactions
+  level2:
+  - Classifying compensatable, pivot, and retriable steps
+  - Identifying the point of no return by business semantics
+  - Ordering hard-to-reverse actions after high-failure-risk steps
+  - Distinguishing reservations from final confirmations in inventory and payments
+  - Forward recovery after the pivot point and applicability conditions
+  - Handling cancellation requests arriving before, during, and after the pivot point
+  - Business scenarios where full automatic compensation cannot be guaranteed
+- level1: Message Contracts
+  level2:
+  - Designing command, event, and reply payloads by intent
+  - Distinguishing sagaId, stepId, messageId, correlationId, causationId, and idempotency keys
+  - Carrying contract versions and required context metadata
+  - Defining success, business error, technical error, and uncertain outcomes
+  - Designing compensation contracts referencing the original action
+  - Validating messages before producing side effects
+  - Keeping messages self-sufficient without leaking full internal models
+  - Specifying deadlines, producers, and timestamp semantics
+  - Managing compatibility when producers and consumers upgrade at different times
+- level1: Persistent State
+  level2:
+  - Designing storage for Sagas, steps, outcomes, and state transition history
+  - Distinguishing current operational state from audit logs
+  - Recording participant results within appropriate transaction boundaries
+  - Protecting state updates with optimistic version checks and unique constraints
+  - Scheduling next-action timestamps instead of holding sleeping processes in memory
+  - Recovering in-flight Sagas when a service stops or restarts
+  - Managing retention periods, long-term archival, and safe data deletion
+  - Avoiding conflating Saga state persistence with mandatory event sourcing
+- level1: Reliable Messaging
+  level2:
+  - 'The dual-write problem: database writes and message publishing cannot naively commit together'
+  - Transactional Outbox at participant or orchestrator boundaries
+  - Outbox relaying via polling or CDC and responsibility boundaries
+  - Handling the crash window after publishing a message but before marking it sent
+  - Inbox pattern and deduplicating messages within local transaction boundaries
+  - When to acknowledge messages after durable state persistence
+  - Distinguishing at-least-once delivery from effectively-once business outcomes
+  - Limits of exactly-once promises across multiple systems and external side effects
+  - 'Distinguishing Saga from Outbox: business coordination versus reliable message delivery'
+- level1: Idempotency
+  level2:
+  - What idempotency is and why both forward and compensating steps need it
+  - Designing stable idempotency keys for business operations
+  - Distinguishing retries of the same operation from new business requests
+  - Storing processing state and outcomes to return on duplicate requests
+  - Combining unique constraints with data updates in a single transaction
+  - Handling two duplicate messages arriving concurrently
+  - Validating payloads when identical keys arrive with different parameters
+  - Key retention periods, retry windows, and risks of pruning records too early
+  - Idempotency limits when calling external providers without matching key support
+- level1: Ordering and Correlation
+  level2:
+  - Correlating replies to the exact Saga, step, and execution attempt
+  - Duplicate replies, late replies, and replies no longer valid for current state
+  - Out-of-order messages and acceptance rules per event
+  - Partitioning messages by key and limits of ordering guarantees
+  - Distinguishing entity-level ordering from whole-Saga ordering
+  - Managing versions or sequence numbers to prevent stale results overwriting newer ones
+  - Preventing replayed messages or history from re-triggering side effects
+  - Handling success replies arriving after cancellation or compensation has started
+- level1: Concurrency and Isolation
+  level2:
+  - Interleaved Sagas touching the same entity and the risk of breaking invariants
+  - Identifying unstable intermediate data visible to other workflows
+  - Semantic locks using business states such as pending-confirmation or canceling
+  - Reservations, quotas, and techniques for protecting scarce resources
+  - Optimistic locking, version checks, and handling update conflicts
+  - Avoiding holding database locks across an entire Saga
+  - Commutative operations and update designs that reduce order sensitivity
+  - Re-checking preconditions before critical steps or compensations
+  - Limits of isolation countermeasures and invariants each participant must protect
+- level1: Errors and Timeouts
+  level2:
+  - Classifying business errors, transient errors, permanent errors, and protocol errors
+  - Distinguishing definitive rejections from uncertain timeouts
+  - Failure windows before commit, after commit, and before reply receipt
+  - Designing timeouts per call, per step, and for the overall workflow
+  - Using shared deadlines and remaining time budgets when planning next steps
+  - Polling or reconciling status before concluding an operation failed
+  - Preventing timeouts and late success replies from racing on state transitions
+  - Failures due to unavailable dependencies and their impact on compensation flows
+  - Handling poison messages, corrupted data, and unrecoverable failures
+- level1: Retries and Recovery
+  level2:
+  - Identifying which errors are retryable versus requiring alternative business decisions
+  - Retrying with exponential backoff, jitter, and sensible bounds
+  - Retry budgets to prevent load amplification across service tiers
+  - Persisting retry schedules and resuming after process restarts
+  - Circuit breakers, bulkheads, and rate limiting within participant scope
+  - 'Forward recovery versus backward compensation: choosing by confirmed state'
+  - Dead-letter queues and controlled triage, repair, and replay workflows
+  - Reconciliation jobs to detect stuck Sagas or missing replies
+  - Coordinating multiple recovery workers with leases and version checks
+- level1: Branching and Parallelism
+  level2:
+  - Modeling conditional workflows instead of strictly linear chains
+  - Running independent steps in parallel and defining join conditions
+  - Aggregating outcomes when some parallel branches succeed and others fail
+  - Determining compensation order from the dependency graph
+  - Canceling in-flight branches and handling results arriving post-cancellation
+  - Bounding branch counts, wait times, and resource consumption
+  - Splitting large workflows into sub-Sagas with clear compensation ownership
+  - Avoiding turning nested workflows into implicit distributed transactions
+- level1: Java Implementation
+  level2:
+  - Modeling identifiers, states, commands, and results with explicit types
+  - Separating state transition logic from database access and messaging code
+  - Implementing participants for sample order, inventory, and payment steps
+  - Implementing compensations tied to original business outcomes
+  - Implementing state stores, idempotency keys, and version checks
+  - Injecting clocks and retry schedules via testable components
+  - Classifying exceptions to preserve business versus technical error semantics
+  - Designing restart-safe recovery processors rather than in-memory call chains
+  - Organizing code by business boundary and avoiding shared internal models across services
+- level1: Spring Integration Patterns
+  level2:
+  - '@Transactional boundaries at a participant or single local state transition'
+  - Distinguishing local transaction rollbacks from triggering Saga compensations
+  - Persisting business data and outbox records in the same local transaction
+  - Limits of publishing events after commit without durable delivery mechanisms
+  - Designing listeners handling inbox deduplication, business logic, and acks
+  - Keeping network calls outside unnecessary database locks and transactions
+  - Configuring workers, schedulers, and restarts without losing pending schedules
+  - Controlling proxy and self-invocation effects on transaction boundaries
+  - Building a practice environment with isolated databases and a message broker
+- level1: Operational Observability
+  level2:
+  - Correlating logs, traces, and metrics using Saga and step identifiers
+  - Measuring completion duration, compensation rate, and active Saga counts
+  - Detecting abnormal state age, message backlogs, and prolonged retries
+  - Tracking per-participant progress and slow dependency chains
+  - Distinguishing expected business failures from infrastructure errors requiring alerts
+  - Designing progress dashboards and decision histories for operators
+  - Setting SLOs for both request intake and end-to-end business completion
+  - Preserving traceability while controlling sensitive data and storage costs
+- level1: Manual Intervention
+  level2:
+  - Identifying states requiring operator or user decisions
+  - Reconciling data across the Saga, participants, and external providers
+  - Workflows for manual retry, compensate, skip, or conditional completion
+  - Checking current state preconditions before executing intervention commands
+  - Ensuring idempotency and audit logging for manual operational actions
+  - Enforcing approval permissions for high-impact business decisions
+  - Notifying users of status when automated processing cannot complete
+  - Writing troubleshooting runbooks for common stuck states
+- level1: Security
+  level2:
+  - Authenticating message sources and authorizing each command
+  - Distinguishing the initiating user identity from downstream service privileges
+  - Protecting Saga identifiers to prevent exposing other users' workflow state
+  - Minimizing personal data and secrets in payloads, logs, and history
+  - Preventing unauthorized replays via identifiers, deadlines, and idempotency
+  - Applying least privilege to state stores, outbox, inbox, and messaging systems
+  - Managing audit data, retention periods, and data deletion requirements
+- level1: Testing
+  level2:
+  - Testing state transition tables and business invariants
+  - Testing command, event, reply contracts, and message versions
+  - Testing participants with local transactions and compensating actions
+  - Testing duplicate messages, out-of-order delivery, and late replies
+  - Testing timeouts when external operations actually succeeded
+  - Injecting faults before commit, after commit, and between publish and ack
+  - Testing multiple workers competing on the same step or idempotency key
+  - Testing failed compensations followed by recovery after restarts
+  - Testing invariants when concurrent Sagas contend for the same resource
+  - Model-based and property-based testing to uncover failure sequences
+  - Integration testing with real databases and brokers in isolated environments
+  - End-to-end testing on eventual outcomes with explicit wait bounds
+- level1: Performance
+  level2:
+  - Analyzing end-to-end Saga latency across sequential steps, parallel steps, and wait times
+  - Identifying bottlenecks in state stores, participants, or messaging brokers
+  - Limiting active Saga concurrency and throttling intake rates
+  - Partitioning processing by business ID or entity to reduce contention
+  - Tradeoffs among batch size, outbox relay rate, and latency
+  - Controlling growth of history logs, inbox tables, and idempotency keys
+  - Load testing failure scenarios and retry storms rather than only happy paths
+  - Capacity planning for backlogs and post-outage recovery drains
+- level1: Workflow Evolution
+  level2:
+  - Versioning workflow definitions so in-flight Sagas remain consistently interpretable
+  - Adding, removing, or reordering steps and effects on already processed data
+  - Maintaining contract compatibility across independently deployed participants
+  - Updating compensation policies without breaking older in-flight Sagas
+  - Rolling deployments and coordinating multiple orchestrator versions
+  - Migrating running state when replacing storage or orchestration engines
+  - Setting drain, migration, or version-pinning policies for long-lived workflows
+  - Testing upgrades, downgrades, and historical message replay
+- level1: Related Patterns
+  level2:
+  - 'Saga and Process Manager: business coordination versus long-running progress tracking'
+  - 'Saga and State Machines: relationship between control models and implementations'
+  - 'Saga and CQRS: separating read views from business workflow state'
+  - 'Saga and Event Sourcing: event history does not replace compensation'
+  - 'Saga, Outbox, and Inbox: three complementary responsibilities'
+  - 'Saga and TCC: Try-Confirm-Cancel resource reservation contracts'
+  - 'Saga and Workflow Engines: architectural pattern versus durable execution engine'
+  - 'Saga and Synchronous Call Chains: error handling and recovery boundaries'
+- level1: Common Pitfalls
+  level2:
+  - Treating a Saga like an ACID transaction spanning all services
+  - Equating compensation with restoring raw historical row snapshots
+  - Treating timeouts as definitive failures and overlooking applied side effects
+  - Tracking progress only in memory or chaining CompletableFutures alone
+  - Assuming the message broker eliminates all duplicates and reordering
+  - Retrying infinitely without load caps, observability, or intervention paths
+  - Putting all participant domain logic inside the orchestrator
+  - Publishing events before transaction commit or losing events after commit
+  - Designing forward steps without compensation and reconciliation contracts
+  - Splitting services prematurely and using Sagas to mask poor domain boundaries
+- level1: Real-World Scenarios
+  level2:
+  - Order placement with inventory reservation, payment authorization, and final confirmation
+  - Order cancellation when inventory is reserved but payment outcome is uncertain
+  - Refunding or releasing reservations according to actual business state
+  - Multi-resource booking with partial success and dependency-ordered compensation
+  - Digital resource provisioning with create, confirm, and deprovision steps
+  - Workflows involving human approvals and long wait times
+  - Comparing choreography and orchestration designs for the same business workflow
+- level1: Hands-On Practice
+  level2:
+  - Modeling an order Saga with a step, state, and invariant table
+  - Building an orchestrated Saga with durable state persistence
+  - Building a choreographed Saga with explicit event contracts
+  - Adding outbox, inbox, and idempotency keys to a participant
+  - Designing inventory reservation compensation and testing interleaved updates
+  - Simulating late replies after timeouts and deciding between forward or backward recovery
+  - Stopping processes at each failure window and verifying recovery
+  - Running concurrent Sagas contending for the same resource and checking invariants
+  - Building queries to locate stuck Sagas and audited manual intervention commands
+  - Writing a tradeoff report on complexity, latency, and consistency guarantees
+- level1: Selection Criteria
+  level2:
+  - Verifying whether the workflow truly crosses local transaction boundaries
+  - Verifying each side effect has viable compensation, confirmation, or reconciliation
+  - Assessing consistency levels and wait times acceptable to users
+  - Choosing the coordination model based on complexity and business ownership
+  - Reviewing message contracts, state persistence, and recoverability before launch
+  - Assessing team capability in testing, observability, and incident handling
+  - Summarizing suitable use cases, anti-patterns, and signals to redesign

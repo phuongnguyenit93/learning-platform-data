@@ -1,0 +1,384 @@
+menu:
+- level1: Persistence Overview
+  level2:
+  - What data persistence is and what problems it solves
+  - Distinguishing in-memory data from durable persisted data
+  - Data flow between an application and a storage system
+  - System of record and data ownership responsibilities
+  - 'Core terms: data store, record, schema, query, and transaction'
+  - Distinguishing persistence, serialization, object mapping, and ORM
+  - Distinguishing durable storage from caches, replicas, and backups
+  - Relationships among correctness, durability, performance, and availability
+  - Why application-level save success does not guarantee data safety
+  - Scope of shared persistence fundamentals vs. specific technologies
+  - Learning path from simple saves to failure and concurrency handling
+- level1: Data Lifecycle
+  level2:
+  - Create, read, update, and delete in a record's lifecycle
+  - Determining when data must outlive the application process
+  - Transient data, domain state, and derived data
+  - Distinguishing in-memory object state from persisted state
+  - Identifying and tracking a record across multiple operations
+  - Tracking creation timestamps, update timestamps, and change origins
+  - Business state transitions and persistence preconditions
+  - Distinguishing inserts, overwrites, and append-only log entries
+  - Hard deletes, soft deletes, and cold-archived data
+  - Retention policies and lifecycles of related data
+  - Synchronization responsibilities when data exists in multiple places
+- level1: Storage Requirements
+  level2:
+  - Identifying data types and record sizes
+  - Estimating total storage volume and growth rates
+  - Analyzing read patterns, write patterns, and access frequency
+  - Distinguishing transactional (OLTP) from analytical (OLAP) workloads
+  - Setting latency and throughput requirements
+  - Identifying data needing immediate consistency vs. eventual consistency
+  - Defining update scopes that require atomicity
+  - Durability and recoverability requirements
+  - Defining availability targets and acceptable downtime
+  - Evaluating storage, access, and operational costs
+  - Building data-store selection criteria from real requirements
+- level1: Data Representation
+  level2:
+  - Logical data models vs. physical byte representations
+  - Character encodings, Unicode, and charset selection
+  - Text, binary, and structured record formats
+  - Distinguishing object serialization from storage schema design
+  - Numeric types, decimal precision, and precision-loss risks
+  - Representing money, units of measure, and semantic values
+  - Representing dates, times, timezones, and temporal precision
+  - Distinguishing null, missing fields, empty strings, and defaults
+  - Representing large binary blobs and companion metadata
+  - Format compatibility across application version upgrades
+  - Detecting corrupted data via lengths, formats, and checksums
+  - Compression and encryption from an access-cost perspective
+- level1: Storage Models
+  level2:
+  - Persisting with files and directories
+  - 'Relational model: tables, rows, and columns'
+  - Key-value model and key-based access
+  - Document model and nested data structures
+  - Wide-column model and query-driven data layout
+  - Distinguishing wide-column stores from analytical columnar storage
+  - Graph model and relationship-driven traversal
+  - Object storage and large unstructured payloads
+  - Append-only logs and snapshots from a storage perspective
+  - Distinguishing embedded databases from standalone database servers
+  - Comparing models by queries, transactions, and data structures
+  - Limits of choosing technology based solely on SQL vs. NoSQL labels
+- level1: Identifiers and Relationships
+  level2:
+  - Record identifiers and access keys
+  - Natural keys vs. system-generated surrogate keys
+  - Single-column keys, composite keys, and uniqueness scopes
+  - Business-meaningful identifiers vs. technical identifiers
+  - Trade-offs of auto-incrementing IDs, UUIDs, and distributed IDs
+  - One-to-one, one-to-many, and many-to-many relationships
+  - Key references vs. embedding related data
+  - Referential integrity and handling missing referenced records
+  - Determining ownership when data has multiple associations
+  - Child record lifecycles on parent update or deletion
+  - Preserving identity when passing data across application layers
+- level1: Schemas and Constraints
+  level2:
+  - Data schemas as contracts between applications and storage
+  - Column types, value domains, and non-null requirements
+  - Unique constraints and data integrity protection
+  - Primary keys, foreign keys, and check constraints
+  - Default values in application code vs. in the data store
+  - Distinguishing input validation from storage-level constraints
+  - Why read-before-write checks cannot replace unique constraints
+  - Normalization and reducing data redundancy at a foundational level
+  - Intentional denormalization driven by read access patterns
+  - Preserving invariants spanning multiple fields or records
+  - Documenting business rules that the schema cannot enforce alone
+- level1: Data Operations
+  level2:
+  - Inserting records and retrieving generated identifiers
+  - Reading by key and representing not-found outcomes
+  - Partial updates vs. full record replacements
+  - Distinguishing insert, update, and upsert operations
+  - Deleting a record and handling impacts on related data
+  - Conditional updates guarded by current state
+  - Checking affected row counts
+  - Reading a single record vs. reading result sets
+  - Batch operations and bounding batch sizes
+  - Choosing in-store atomic updates over read-modify-write
+  - Distinguishing omitted fields from explicit null updates
+  - Determining idempotency for each write operation
+- level1: Querying and Pagination
+  level2:
+  - Designing queries from application read requirements
+  - Filtering, sorting, and projecting only needed fields
+  - Deterministic ordering and tie-breaker keys for duplicate sort values
+  - Joining and aggregating data at a conceptual level
+  - Distinguishing store-side filtering from filtering after retrieval
+  - Limiting result sizes to bound memory and latency
+  - Offset pagination and its limits on changing datasets
+  - Keyset (cursor-based) pagination
+  - Page consistency under concurrent writes
+  - Trade-offs between total-count queries and has-next checks
+  - Streaming results and query resource lifecycles
+  - Distinguishing convenient query APIs from actual access costs
+- level1: Indexing
+  level2:
+  - What indexes are and how they reduce lookup costs
+  - Trade-offs among read speed, write speed, and storage space
+  - Full scans vs. indexed lookups
+  - Tree-based indexes vs. hash-based indexes at a conceptual level
+  - Single-column indexes vs. composite indexes
+  - Column order in composite indexes and query predicates
+  - Selectivity and value distribution
+  - Unique indexes and their role in protecting integrity
+  - Indexes supporting sorting and covering queries
+  - Impact of expressions, data types, and implicit casts on index use
+  - Reading execution plans to verify optimization hypotheses
+  - Identifying redundant indexes and their maintenance overhead
+- level1: Transactions
+  level2:
+  - What a transaction is and defining atomic units of work
+  - Atomicity, Consistency, Isolation, and Durability in ACID
+  - Distinguishing invariant consistency from replica consistency
+  - Beginning, committing, and rolling back transactions
+  - Auto-commit mode vs. explicit transactions
+  - Transaction scope and connection ownership
+  - Reading and writing multiple records inside one transaction
+  - Savepoints and limits of partial rollback
+  - Handling errors before commit, during commit, and after commit
+  - Transaction duration and held locks or resources
+  - Distinguishing read-only transactions from actual engine guarantees
+  - Limits of local transactions when external resources are involved
+- level1: Isolation Levels
+  level2:
+  - Why concurrent access produces read anomalies
+  - Dirty reads (reading uncommitted data)
+  - Non-repeatable reads (different values on re-read)
+  - Phantom reads (changing result sets for a predicate)
+  - Lost updates
+  - Write skew across concurrent transactions
+  - READ UNCOMMITTED and risks of reading uncommitted state
+  - READ COMMITTED and changes between statements
+  - REPEATABLE READ and engine-specific guarantee boundaries
+  - SERIALIZABLE and conflict costs to preserve serial equivalence
+  - Role of snapshots and Multi-Version Concurrency Control (MVCC)
+  - Distinguishing snapshot isolation from true serializability
+  - Why identically named isolation levels must be verified per engine
+  - Choosing an isolation level by invariants and access patterns
+  - Testing isolation levels with controlled concurrent schedules
+- level1: Concurrency Control
+  level2:
+  - Distinguishing JVM thread safety from data-store concurrency
+  - Race conditions among read, check, and update steps
+  - Pessimistic locking and locked resource scope
+  - Optimistic locking using version columns
+  - Conditional updates with version comparisons
+  - Atomic increment/decrement operations at the data store
+  - Distinguishing row locks, range locks, and coarser locks
+  - Lock waits, lock timeouts, and deadlocks
+  - Consistent access ordering to reduce deadlock risk
+  - Retrying transactions upon conflict detection
+  - Protecting invariants spanning multiple records
+  - Handling duplicate requests with operation IDs and DB constraints
+- level1: Durability and Recovery Logs
+  level2:
+  - Data path through app buffers, OS page cache, and storage devices
+  - Distinguishing write-call return from durable persistence
+  - Meaning of flush in I/O vs. in ORM frameworks
+  - Syncing data to storage hardware and infrastructure guarantee limits
+  - Write-ahead logging (WAL) principles
+  - Checkpoints and log-based recovery
+  - Append-only writes, overwrites, and partial-write hazards
+  - Atomic file replacement and applicability preconditions
+  - Ordering writes of data and metadata
+  - Handling process crashes, OS crashes, and storage failures
+  - Verifying data integrity after crash recovery
+  - Trade-offs between fast acknowledgments and durability guarantees
+- level1: Connections and Resources
+  level2:
+  - Connection lifecycle from application to data store
+  - Connection creation cost and the role of connection pools
+  - Borrowing, using, and returning connections within tight scopes
+  - Closing connections, statements, and result sets via try-with-resources
+  - Pool sizing and its relationship with server-side capacity
+  - Distinguishing connection wait time, query time, and transaction time
+  - Avoiding holding DB connections while waiting on unrelated external calls
+  - Managing resources when streaming query results
+  - Detecting connection leaks and unreleased resources
+  - Validating broken connections and recovering after outages
+  - Restrictions on sharing data-access resources across threads
+- level1: Errors and Retries
+  level2:
+  - Classifying connection, authentication, query, and data errors
+  - Distinguishing transient errors from non-retryable permanent errors
+  - Preserving root causes and context of storage exceptions
+  - Ambiguous state when connections drop during commit
+  - Why a timeout does not mean a write failed to execute
+  - Designing idempotent writes before enabling automatic retries
+  - 'Choosing retry scope: single statement vs. whole transaction'
+  - Backoff, jitter, and retry limits
+  - Handling duplicate requests with idempotency keys
+  - Reconciling state after ambiguous write outcomes
+  - Isolating failures and avoiding load amplification on slow stores
+  - Surfacing actionable errors to business layers without leaking internals
+- level1: Application Persistence Boundaries
+  level2:
+  - Decoupling domain models from storage technology details
+  - Roles of DAO, Repository, and data-access layers
+  - Distinguishing domain objects, persistence entities, and DTOs
+  - Placing transaction boundaries around business use cases
+  - Unit of work and change tracking
+  - Managed entities vs. entities detached from persistence contexts
+  - Separating read queries from state-mutating commands when needed
+  - Designing Repository contracts around domain needs
+  - Keeping business rules from scattering across data-access code
+  - Distinguishing helpful abstraction from hiding query costs
+  - Managing dependencies between persistence and external services
+  - Controlling side effects before and after transaction commit
+- level1: Java Persistence Ecosystem
+  level2:
+  - Role of Java I/O and NIO in file-based persistence
+  - Role of JDBC in communicating with relational databases
+  - Responsibilities of drivers, DataSource, and connection pools
+  - Distinguishing raw SQL, SQL mappers, and ORMs
+  - Role of MyBatis when applications manage SQL explicitly
+  - Distinguishing the JPA specification from implementations like Hibernate
+  - Object-relational mapping and impedance mismatch challenges
+  - Role of Spring JDBC and Spring Data in data access
+  - Transaction management in Spring at a foundational level
+  - Accessing non-relational stores via dedicated APIs and drivers
+  - Choosing implementation tech by requirements rather than automation level
+- level1: Caching and Consistency
+  level2:
+  - Distinguishing the system of record from cached copies
+  - In-memory state caching and divergence from committed store state
+  - Read-your-own-writes and freshness expectations
+  - Serving stale data within explicit business tolerances
+  - Updating or invalidating caches after successful commits
+  - Race conditions among data loading, source updates, and invalidation
+  - Role of TTLs and limits on correctness guarantees
+  - Distinguishing application caches from internal DB buffer pools
+  - Consistency across primary tables, derived views, and search indexes
+  - Reconciling drift without turning a cache into the system of record
+- level1: Distributed Data Foundations
+  level2:
+  - Why data is replicated or partitioned across nodes
+  - Distinguishing replication, partitioning, and sharding
+  - Distinguishing data partitioning from network partitions
+  - Synchronous vs. asynchronous replication
+  - Replication lag and its effect on read paths
+  - Leader-based writes and failover on node failure
+  - Consistency vs. availability trade-offs during network partitions
+  - Quorum reads and writes and assumptions that must be verified
+  - Single-shard vs. cross-shard transaction scopes
+  - The dual-write problem across two independent systems
+  - Transactional outbox and idempotent consumers for coordination
+  - Boundaries among distributed transactions, compensations, and sagas
+- level1: Schema and Data Evolution
+  level2:
+  - Why schemas and storage formats must evolve over time
+  - Managing migrations with versions and execution histories
+  - Adding fields with defaults alongside existing records
+  - Renaming or changing types while preserving existing data
+  - Introducing new constraints when legacy rows do not yet comply
+  - Populating missing data with controlled backfills
+  - The expand-and-contract migration strategy
+  - Compatibility when multiple application versions run concurrently
+  - Managing indexes and their runtime impact during migrations
+  - Evaluating rollback feasibility for irreversible schema changes
+  - Validating data before, during, and after migrations
+- level1: Performance Optimization
+  level2:
+  - Measuring latency, throughput, and resource utilization
+  - Distinguishing CPU, memory, I/O, network, and lock-wait bottlenecks
+  - Detecting excessive data access beyond business needs
+  - The N+1 query problem and per-item repeated queries
+  - Reducing payload transfer via field projection and result limits
+  - Batching statements and bulk operations where supported
+  - Transaction size trade-offs between throughput and lock duration
+  - Controlling memory usage when reading or writing large datasets
+  - Data skew and hot-spot access patterns
+  - Inspecting query plans before adding caches or scaling hardware
+  - Load testing with representative data volumes and access skew
+  - Evaluating capacity limits and resource headroom
+- level1: Data Security
+  level2:
+  - Authentication and authorization for data-store access
+  - Principle of least privilege for application DB accounts
+  - Isolating data across environments and tenants
+  - Preventing SQL injection with parameterized queries
+  - Validating user-selected sort fields and directions
+  - Managing connection strings and secrets outside source code
+  - Encryption in transit and encryption at rest
+  - Redacting sensitive data in logs, query traces, and error messages
+  - Protecting backups and data copies used for testing
+  - Tracking data changes with audit logs
+  - Data deletion across lifecycles and verifying secondary copies
+- level1: Backup and Restore
+  level2:
+  - Distinguishing backups from active read replicas
+  - Defining Recovery Point Objective (RPO)
+  - Defining Recovery Time Objective (RTO)
+  - Full backups vs. incremental and differential backups
+  - Ensuring data consistency while taking online backups
+  - Point-in-time recovery (PITR) where supported
+  - Tracking schema versions alongside backed-up data
+  - Verifying backup integrity and readability
+  - Practicing restore drills rather than checking backup success alone
+  - Separating backup storage locations and access controls
+  - Documenting restore, reconciliation, and traffic cutover procedures
+- level1: Persistence Testing
+  level2:
+  - Distinguishing business unit tests from persistence integration tests
+  - Limits of mocking Repositories for proving data correctness
+  - Testing create, read, update, and delete contracts
+  - Testing constraints, boundary values, and invalid inputs
+  - Testing commits, rollbacks, and mid-transaction failures
+  - Testing concurrency with controlled execution schedules
+  - Testing lost updates, unique violations, and version conflicts
+  - Testing type mapping, nulls, exact decimals, and timestamps
+  - Using isolated environments with representative storage engines
+  - Managing test fixtures and resetting state between runs
+  - Testing migrations and reading legacy data versions
+  - Simulating connection drops, partial writes, and ambiguous commits
+  - Testing crash recovery and post-incident reconciliation
+- level1: Observability and Operations
+  level2:
+  - Tracking latency, errors, and throughput of data operations
+  - Monitoring active connections, pool wait times, and queue depth
+  - Detecting slow queries, long transactions, and lock contention
+  - Tracking storage usage, growth rates, and remaining capacity
+  - Monitoring replication lag and backup health
+  - Correlating application traces with storage operations
+  - Keeping sensitive data out of logs and metric labels
+  - Alerting based on business impact
+  - Runbooks for pool exhaustion, full disks, and data drift
+  - Managing configuration changes and post-deploy verification
+  - Validating recovery readiness through operational drills
+- level1: Common Anti-Patterns
+  level2:
+  - Treating in-memory object state as already persisted
+  - Confusing flush with commit or hardware durability
+  - Holding database transactions open during external service calls
+  - Relying on check-before-write instead of unique constraints
+  - Performing read-modify-write without concurrency control
+  - Retrying non-idempotent writes blindly after every timeout
+  - Loading full tables to filter or paginate in memory
+  - Assuming ORMs remove the need to understand queries and transactions
+  - Using caches or read replicas as substitutes for backups
+  - Changing schemas without considering rolling multi-version deploys
+  - Testing only happy paths while ignoring crash recovery
+  - Choosing a data store by hype instead of access requirements
+- level1: Comprehensive Practice
+  level2:
+  - Comparing data lost on process crash vs. durably persisted data
+  - Designing a persistence contract for an identifiable catalog
+  - Persisting and reading the same dataset via file and database to compare
+  - Verifying unique constraints under concurrent requests
+  - Implementing a multi-step business workflow with commit and rollback
+  - Reproducing a lost update and fixing it with conditional updates
+  - Comparing offset pagination with keyset pagination
+  - Inspecting query execution plans before and after adding an index
+  - Simulating write timeouts and building idempotent retry logic
+  - Executing a migration with backfill and verifying compatibility
+  - Restoring data from a backup in an isolated environment
+  - Completing technology selection criteria, test suite, and ops runbook

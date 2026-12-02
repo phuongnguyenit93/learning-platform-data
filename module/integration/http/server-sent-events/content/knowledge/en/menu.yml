@@ -1,0 +1,337 @@
+menu:
+- level1: SSE Overview
+  level2:
+  - Unidirectional server-to-client event communication model
+  - How SSE maintains a response stream over an HTTP connection
+  - Roles of the server, browser, and EventSource
+  - Comparing SSE with polling and long polling
+  - Comparing SSE with WebSockets and Fetch API streaming
+  - 'Use cases: notifications, progress tracking, and live data feeds'
+  - SSE limitations for binary data and bidirectional messaging
+  - Distinguishing HTTP connections, event streams, and business sessions
+  - Choosing Spring MVC SseEmitter or Spring WebFlux
+  - Setting up Java, Spring Boot, and HTTP inspection tools
+- level1: HTTP for SSE
+  level2:
+  - Designing a GET endpoint returning a long-lived event stream
+  - Content-Type text/event-stream and UTF-8 encoding
+  - Accept header and content negotiation with clients
+  - Sending headers early and flushing data for timely client delivery
+  - Chunked transfer encoding in HTTP/1.1 vs. streams in HTTP/2
+  - HTTP caching, Cache-Control, and risks of caching event streams
+  - Content-Length, response streaming, and unbounded responses
+  - Impact of content compression on buffering and latency
+  - HTTP status codes before opening a stream and limits after commit
+  - Distinguishing TCP keepalive, HTTP keep-alive, and SSE heartbeats
+- level1: Event-Stream Format
+  level2:
+  - SSE message structure and blank line event delimiter
+  - The data field and joining multi-line payloads with newlines
+  - The event field and default message vs. named events
+  - The id field and last event ID tracking
+  - The retry field and reconnection delay in milliseconds
+  - Colon-prefixed comment lines for sending heartbeats
+  - Colon parsing rules, leading whitespace, and unrecognized fields
+  - Handling LF, CRLF, CR, and messages split across network reads
+  - Empty id fields, NUL characters, and invalid retry values
+  - Encoding JSON, Unicode, and multi-line payloads in SSE messages
+- level1: EventSource Basics
+  level2:
+  - Instantiating EventSource and subscribing to an SSE endpoint
+  - Tracking readyState across CONNECTING, OPEN, and CLOSED
+  - Handling onopen, onmessage, and onerror callbacks
+  - Listening for named events with addEventListener
+  - Reading data, lastEventId, and origin from MessageEvent
+  - Parsing JSON and handling malformed payloads
+  - Actively closing a connection with close
+  - Same-origin connections and withCredentials for cross-origin requests
+  - Native EventSource limitations for HTTP methods, request bodies, and custom headers
+  - Choosing Fetch streaming or alternative clients when request control is needed
+- level1: Client Reconnection
+  level2:
+  - Connection lifecycle on page load, network loss, and recovery
+  - Automatic EventSource reconnection and the retry field effect
+  - Distinguishing connection error events from business error events
+  - Behavior on stream end, invalid Content-Type, or HTTP error responses
+  - Using HTTP 204 to instruct clients to stop reconnecting
+  - Designing backoff and jitter when managing reconnection manually
+  - Avoiding duplicate reconnect loops alongside built-in EventSource behavior
+  - Managing connections on navigation, logout, or component unmount
+  - Recovering after tab sleep, network switches, or back-forward navigation
+  - Displaying connecting, disconnected, and potentially stale data states
+- level1: Event IDs and Replay
+  level2:
+  - Designing unique event IDs and ordering scope per stream or partition
+  - How browsers send Last-Event-ID on EventSource reconnection
+  - Distinguishing reconnection of an EventSource instance from creating a new one
+  - Persisting client-side cursors to resume across page reloads
+  - Defining replay boundaries without gaps between historical and live data
+  - Storing events in a bounded buffer or durable event log
+  - Handling expired, invalid, or out-of-window replay cursors
+  - Combining an initial snapshot with incremental SSE updates
+  - Deduplication and idempotent handling when events are replayed
+  - SSE delivery guarantee limits and designing explicit ack via separate APIs
+- level1: Event Contracts
+  level2:
+  - Naming events around business semantics and resource lifecycles
+  - Designing an event envelope with ID, type, timestamp, version, and payload
+  - Choosing timestamp formats, time zones, and value representations
+  - Distinguishing snapshot, delta, and cache-invalidation events
+  - Designing started, progress, completed, and failed lifecycle events
+  - Distinguishing business completion events from network connection closure
+  - Evolving schemas while maintaining backward compatibility for older clients
+  - Limiting payload sizes and referencing large resources via APIs
+  - Filtering events by topic, resource, and access permissions
+  - Documenting endpoints, schemas, error codes, and reconnection rules
+- level1: Event Stream Architecture
+  level2:
+  - Separating event producers, distribution layers, and the HTTP SSE edge
+  - Mapping users, tenants, and topics to active subscribers
+  - Managing the connection registry and per-connection identifiers
+  - Combining REST APIs for writes with SSE for change notifications
+  - Fan-out distribution of a single event to multiple clients
+  - Publishing events only after database transactions commit
+  - Applying transactional outbox or CDC to close state-sync gaps
+  - Integrating Redis Pub/Sub, Redis Streams, or Kafka for retention and replay
+  - Distinguishing cross-node broadcast from consumer-group load sharing
+  - Decoupling source event ordering from client receipt and application order
+- level1: Spring MVC with SSE
+  level2:
+  - Declaring a controller returning SseEmitter with text/event-stream
+  - Configuring SseEmitter timeouts and async request processing
+  - Sending events via SseEmitter.event with data, name, id, and reconnectTime
+  - Configuring JSON serialization and controlling payload types
+  - Registering emitters by user, tenant, or subscribed topic
+  - Dispatching events from business services to matching emitters
+  - Configuring bounded executors for event dispatch tasks
+  - Synchronizing writes when multiple producers send to one emitter
+  - Configuring Servlet async support and participating Servlet filters
+  - Completing streams with complete and signaling failures via completeWithError
+- level1: SseEmitter Lifecycle
+  level2:
+  - Registering onCompletion, onTimeout, and onError callbacks on emitters
+  - Cleaning up registries, timers, and subscriptions idempotently
+  - Detecting client disconnects during writes or lifecycle callbacks
+  - Handling IOException and preventing writes to closed emitters
+  - Scheduling shared heartbeats and canceling tasks on stream close
+  - Distinguishing Servlet async timeouts from proxy and network timeouts
+  - Handling race conditions between event sends, timeouts, and disconnects
+  - Bounding send queues and isolating slow-client emitters
+  - Propagating logging context and user identity across async tasks
+  - Reclaiming connections and resources on application shutdown or logout
+- level1: Spring WebFlux with SSE
+  level2:
+  - Declaring endpoints returning Flux with text/event-stream
+  - Using ServerSentEvent for data, event, id, retry, and comments
+  - Distinguishing raw payload Flux from Flux of ServerSentEvent
+  - Building streams from business sources, timers, or message brokers
+  - Merging heartbeats with data events in a single response stream
+  - Configuring JSON codecs, payload types, and buffering limits
+  - Designing endpoints with annotated controllers or functional routing
+  - Handling errors before and after the response is committed
+  - Building a reactive Java SSE client with WebClient
+  - Selecting a reactive model based on data sources and resource management
+- level1: Reactive Stream Management
+  level2:
+  - Distinguishing cold and hot publishers across multiple SSE subscribers
+  - Choosing unicast, multicast, or replay Sinks for distribution needs
+  - Handling Sink emit results and concurrent emission scenarios
+  - Managing share, publish, and refCount as subscribers join or leave
+  - Bounding replay memory and event retention windows
+  - Handling cancellation and resource cleanup with doFinally or resource hooks
+  - Offloading blocking work from the event loop and controlling schedulers
+  - Distinguishing Reactive Streams demand from actual browser consumption rate
+  - Preserving order when using map, flatMap, or concatMap
+  - Preventing duplicate subscriptions, source leaks, and cross-tenant data sharing
+- level1: Frontend Integration
+  level2:
+  - Wrapping EventSource in a shared frontend service
+  - Registering and removing listeners aligned with component lifecycles
+  - Combining initial REST data loading with incremental SSE updates
+  - Applying events by ID and preventing duplicate state updates
+  - Batching rapid updates to reduce UI re-renders
+  - Bounding event history and cached state in browser memory
+  - Handling late or out-of-order events against current UI state
+  - Coordinating multiple tabs with BroadcastChannel or SharedWorker when appropriate
+  - Managing connections across authentication state and account switches
+  - Designing error banners, manual retry actions, and UI accessibility
+- level1: Authentication and Authorization
+  level2:
+  - Applying Spring Security to MVC or WebFlux SSE endpoints
+  - Session cookie authentication with same-origin EventSource
+  - Cross-origin connections with cookies, withCredentials, and CORS
+  - Passing Authorization headers with clients supporting custom requests
+  - Using short-lived connection tickets when native EventSource lacks auth support
+  - Assessing token exposure risks in URLs, logs, and monitoring tools
+  - Enforcing authorization by resource, topic, user, and tenant
+  - Handling credential expiration during long-lived connections
+  - Revoking permissions and closing active streams on logout
+  - Re-authorizing replayed events and preventing unauthorized cursor access
+- level1: Application Security
+  level2:
+  - Securing event streams with HTTPS and verifying TLS configuration
+  - Configuring origin allowlists without treating CORS as authentication
+  - Keeping GET endpoints side-effect free and assessing CSRF by auth mechanism
+  - Configuring SameSite, Secure, and HttpOnly attributes on cookies
+  - Rate-limiting connections and reconnects per account or source
+  - Validating inputs to prevent SSE field injection via newline characters
+  - Sanitizing payloads and preventing XSS when rendering event data
+  - Minimizing sensitive data in event payloads, cursors, and logs
+  - Configuring Content Security Policy connect-src for SSE endpoints
+  - Preventing data leaks from shared caches, sinks, or channels across tenants
+- level1: Backpressure and Slow Clients
+  level2:
+  - Identifying speed mismatches across producers, servers, and clients
+  - Distinguishing buffers in the app, HTTP server, proxy, and browser
+  - Enforcing bounded per-connection outbound queues
+  - 'Choosing policies: drop, keep-latest, coalesce updates, or disconnect'
+  - Classifying droppable events vs. events requiring retention for replay
+  - Isolating slow clients so they never block fan-out delivery
+  - Applying Reactor backpressure operators based on source characteristics
+  - Throttling, batching, and sampling to meet latency targets
+  - Bounding message sizes and per-connection memory budgets
+  - Measuring queue lag and building post-overload resynchronization
+- level1: Proxies and Intermediary Networks
+  level2:
+  - Modeling request paths through reverse proxies, ingress, load balancers, and CDNs
+  - Disabling response buffering properly for SSE endpoints in Nginx
+  - Using X-Accel-Buffering based on proxy capabilities and configuration
+  - Tuning idle timeouts, read timeouts, and max connection lifetimes
+  - Designing heartbeat intervals aligned with infrastructure layers
+  - Checking buffering caused by gzip and intermediary compression layers
+  - Configuring cache bypass and preventing event-stream content transformation
+  - Evaluating HTTP/1.1 connection limits vs. HTTP/2 stream multiplexing
+  - Inspecting WAF, API gateway, and CDN behavior on streaming responses
+  - Probing end-to-end proxy delivery with curl and browser dev tools
+- level1: Scaling SSE Systems
+  level2:
+  - Estimating concurrent connections and fan-out load per node
+  - Designing SSE nodes without local durable state
+  - Sharing events across nodes via a message broker or event log
+  - Routing events to the node holding a user's active connection
+  - Evaluating sticky sessions and their limits during node loss
+  - Partitioning streams by tenant, topic, or business key
+  - Coordinating replay when a client reconnects to a different node
+  - Autoscaling on connection count, event rate, and resource pressure
+  - Enforcing per-tenant quotas and fair resource allocation
+  - Preventing reconnect storms during deployments, node loss, or network blips
+- level1: Recovery and Reliability
+  level2:
+  - Building a failure model from data source to client state application
+  - Distinguishing socket write, client receipt, and business processing
+  - Designing replay for at-least-once delivery within retention bounds
+  - Detecting sequence gaps and triggering snapshot resynchronization
+  - Handling broker outages and bounding in-memory buffering
+  - Recovering upstream subscriptions when the event source comes back
+  - Preserving per-key ordering and handling late-arriving data
+  - Isolating malformed payloads so one event cannot break the stream
+  - Designing degraded modes with polling fallback or paused-feed notices
+  - Defining recovery objectives and replay windows aligned with business needs
+- level1: Performance and Resource Sizing
+  level2:
+  - Budgeting memory, sockets, and file descriptors for long-lived connections
+  - Evaluating Servlet async threading vs. reactive event-loop models
+  - Measuring JSON serialization cost and reusing encoded payloads when suitable
+  - Optimizing flushing and batching vs. throughput-latency trade-offs
+  - Estimating bandwidth from event size, publish frequency, and subscriber count
+  - Calculating heartbeat overhead at high concurrent connection counts
+  - Monitoring GC, heap pressure, and buffers retained by long-lived streams
+  - Bounding concurrent send tasks and executor or scheduler pool sizes
+  - Tuning OS and HTTP server limits from benchmark measurements
+  - Benchmarking MVC vs. WebFlux under identical load and data sources
+- level1: Monitoring and Tracing
+  level2:
+  - Measuring active connections, connection rates, and close reasons
+  - Tracking publish throughput, send failures, and dropped events
+  - Measuring end-to-end event creation-to-client latency with auxiliary signals
+  - Monitoring queue depth, slow clients, and memory pressure
+  - Tracking reconnect rates, replays, and snapshot resync requests
+  - Attaching connection ID, event ID, and correlation ID to structured logs
+  - Designing distributed tracing for events inside long-lived responses
+  - Avoiding high-cardinality metric labels per user or connection
+  - Building dashboards and alerts around latency, error, and availability SLOs
+  - Using sampled logging and masking sensitive fields to control costs
+- level1: Protocol Testing
+  level2:
+  - Inspecting raw streams with curl using unbuffered output flags
+  - Verifying response headers, Content-Type, and time to first byte
+  - Testing blank-line event delimiters and multi-line data concatenation
+  - Testing Unicode, JSON payloads, and messages split across byte boundaries
+  - Testing comment heartbeats, named events, and default message events
+  - Testing empty id fields, Last-Event-ID headers, and invalid retry values
+  - Simulating disconnects to verify reconnection and cursor resumption
+  - Testing HTTP 204 responses, error codes, and mismatched Content-Type
+  - Testing cookies, CORS, and origin policies in a real browser
+  - Verifying incomplete events without a trailing blank line are not dispatched early
+- level1: Spring and Load Testing
+  level2:
+  - Testing async MVC controllers and SseEmitter event metadata
+  - Testing WebFlux SSE endpoints with WebTestClient over finite event streams
+  - Using StepVerifier and virtual time for heartbeats and timed streams
+  - Verifying completion, timeout, cancel callbacks, and resource cleanup
+  - Testing user, tenant authorization, and replay access control
+  - Integration testing with message brokers and upstream source disruptions
+  - Load testing concurrent connections, fan-out, and event throughput
+  - Simulating slow-reading clients to verify outbound queue limits
+  - Testing reconnect storms, node failures, and rolling deployments
+  - Running soak tests to detect memory, thread, and subscription leaks
+- level1: Deployment and Operations
+  level2:
+  - Managing timeout, heartbeat, queue, and replay configs per environment
+  - Configuring containers, ingress, and services for long-lived HTTP streams
+  - Designing readiness and liveness probes independent of open streams
+  - Graceful shutdown and rejecting new connections before draining
+  - Aligning drain windows with termination grace periods and load balancers
+  - Rolling out new versions when clients and servers use different schemas
+  - Configuring storage, retention, and capacity for replay logs
+  - Handling certificate, proxy, or broker config updates on live systems
+  - Building runbooks for overload, reconnect spikes, and stream stalls
+  - Estimating infrastructure costs by connection duration and egress traffic
+- level1: Troubleshooting
+  level2:
+  - Server sends events but clients receive them in delayed batches
+  - Connections close automatically after a fixed duration
+  - EventSource reports continuous errors and triggers rapid reconnect loops
+  - Named events fail to trigger the onmessage handler
+  - Clients receive duplicate, out-of-order, or missing events after reconnect
+  - Cookies are omitted or endpoints are rejected due to CORS settings
+  - Emitters remain in the registry after users close the browser tab
+  - Heap growth, thread exhaustion, or blocked event loops under rising load
+  - Only a subset of clients receive events in multi-node deployments
+  - Isolating app, protocol, browser, and infrastructure issues with evidence
+- level1: Spring MVC Practice
+  level2:
+  - Building an SseEmitter endpoint emitting events and heartbeats
+  - Creating an EventSource page displaying notifications and connection status
+  - Streaming background job progress with start, update, and completion events
+  - Managing multiple emitters per user and subscribed topic
+  - Adding event IDs, bounded replay buffer, and Last-Event-ID support
+  - Handling timeouts, disconnects, and registry cleanup via callbacks
+  - Securing the endpoint with Spring Security and session cookies
+  - Implementing bounded send queues and isolating slow-reading clients
+  - Adding integration tests and connection observability metrics
+  - Verifying reconnection, zero resource leaks, and delivery through a proxy
+- level1: Spring WebFlux Practice
+  level2:
+  - Building a continuous Flux ServerSentEvent streaming endpoint
+  - Creating a Sinks-backed event source with multiple subscribers
+  - Combining heartbeats with business events and event IDs
+  - Consuming an upstream SSE stream using WebClient
+  - Configuring backpressure policies and measuring slow-client behavior
+  - Cleaning up subscriptions on cancel and handling source errors
+  - Integrating data sources or brokers without blocking the event loop
+  - Securing endpoints with reactive Spring Security and topic authorization
+  - Testing with WebTestClient, StepVerifier, and disconnect simulations
+  - Benchmarking load and comparing against the equivalent Spring MVC version
+- level1: Capstone Project
+  level2:
+  - Designing a multi-tenant notification or live progress dashboard
+  - Defining event contracts, access permissions, and service SLOs
+  - Combining REST APIs, initial snapshots, and incremental SSE updates
+  - Persisting events durably and supporting cursor-based reconnection
+  - Running multiple nodes and distributing events through a broker
+  - Deploying behind a reverse proxy with tuned heartbeats and timeouts
+  - Adding connection limits, slow-client handling, and resync mechanisms
+  - Building dashboards for connections, latency, replays, and errors
+  - Simulating node failures, broker outages, and rolling deployments
+  - Evaluating results across security, delivery, performance, and operability

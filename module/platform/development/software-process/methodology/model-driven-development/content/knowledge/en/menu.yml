@@ -1,0 +1,317 @@
+menu:
+- level1: Overview
+  level2:
+  - What Model-Driven Development (MDD) Is and Which Problems It Solves
+  - Models as Automatically Processable Inputs in Software Development
+  - Relationships Among Model-Based Development, MDD, MDE, and MDA
+  - Distinguishing Design Models, Illustrative Diagrams, and Executable Models
+  - Roles of Models, Metamodels, Transformations, and Code Generators
+  - Flow from Requirements to Models, Source Code, and Running Software
+  - Expected Benefits and Conditions for Automation to Deliver Value
+  - Applicability Scope and Limitations of Model-Driven Approaches
+  - Prerequisites and Recommended Learning Path for MDD
+- level1: Model Foundations
+  level2:
+  - Models, Systems Under Study, and Representation Purpose
+  - Abstraction, Detail Levels, and Model Scope
+  - Elements, Attributes, Relationships, and Identifiers in Models
+  - Structural, Behavioral, and Data Models
+  - Viewpoints, Views, and Stakeholder Concerns
+  - Abstract Syntax, Concrete Syntax, and Semantics
+  - Distinguishing Syntactic Validity from Business Correctness
+  - Metamodel Conformance vs. System Representation Relationships
+  - Single Source of Truth and Ownership of Each Model Type
+  - Distinguishing Models, Model Instances, and Running Systems
+- level1: Process
+  level2:
+  - Inputs, Outputs, and Roles in an MDD Workflow
+  - Exploring the Domain and Defining Automation Scope
+  - Choosing Abstraction Levels and Technical Artifacts to Model
+  - Building Modeling Languages, Validation Rules, and Tooling Support
+  - Creating and Reviewing Models with Domain Experts
+  - Transforming Models, Generating Code, and Integrating Handwritten Code
+  - Verifying Models and Testing Generated Software
+  - Execution Feedback and Updating Source Models
+  - Organizing Iterative, Incremental, and Slice-by-Slice Delivery
+  - Exit Criteria and Quality Gates at Each Stage
+- level1: Metamodeling
+  level2:
+  - Metamodels and Their Role in Language Definition
+  - Layers M0, M1, M2, and M3 with an End-to-End Example
+  - Distinguishing Instance-Of, Inheritance, and Conformance Relationships
+  - Classes, Data Types, Attributes, and References
+  - Multiplicity, Mandatory Presence, Uniqueness, and Ordering
+  - Containment, Cross-References, and Element Lifecycle Management
+  - Structural Constraints vs. Semantic Constraints
+  - Meta Object Facility (MOF), EMOF, and CMOF Foundations
+  - Ecore and Its Relationship to the EMF Modeling Ecosystem
+  - Designing Small, Consistent, and Extensible Metamodels
+- level1: Modeling Languages
+  level2:
+  - General-Purpose Languages vs. Domain-Specific Languages (DSLs)
+  - Defining Users, Vocabulary, and Boundaries of a DSL
+  - Choosing Textual, Graphical, or Hybrid Notations
+  - Designing Abstract Syntax Before Concrete Presentations
+  - Grammars, Parsing, and Abstract Syntax Trees
+  - Name Resolution, Scoping, and Reference Linking
+  - Defining Semantics via Mapping, Interpretation, or Execution
+  - Error Messages, Quick Fixes, and Editing Experience
+  - Extending, Composing, and Reusing Modeling Languages
+  - Model Interchange and Interoperability Limits Across Tools
+- level1: UML and Profiles
+  level2:
+  - Role of UML in a Model-Driven Process
+  - Class and Relationship Diagrams for Domain Structure
+  - Activity and State Machine Models for Behavior
+  - Interaction Models and Collaboration Scenarios
+  - Package, Component, and Deployment Views in Architecture
+  - Profiles, Stereotypes, Tagged Values, and Extension Constraints
+  - Choosing a UML Profile vs. a Dedicated Metamodel
+  - Modeling Conventions Precise Enough for Transformation and Code Generation
+  - Limits of UML Diagrams Without Formal Semantics or Mapping Rules
+- level1: OCL
+  level2:
+  - Object Constraint Language and Model Constraint Needs
+  - Expression Context, self, and Relationship Navigation
+  - Primitive Types, Operators, and Conditional Expressions
+  - Set, Bag, Sequence, and OrderedSet
+  - Collection Queries with select, collect, exists, and forAll
+  - Invariants, Preconditions, and Postconditions
+  - Derived Properties and Side-Effect-Free Query Operations
+  - Distinguishing null, invalid, and Handling Undefined Expressions
+  - Checking Constraints and Attaching Errors to Related Elements
+  - Organizing, Reusing, and Testing Constraint Suites
+- level1: MDA
+  level2:
+  - Model Driven Architecture and the Role of OMG
+  - Computation-Independent Viewpoint and CIM Models
+  - Platform-Independent Viewpoint and PIM Models
+  - Platform-Specific Viewpoint and PSM Models
+  - Platform Models and Parameterizing Technical Decisions
+  - Mapping from Business Requirements to Design and Implementation
+  - Transformation Chain from PIM to PSM and PSM to Code
+  - Relativity of Platform Independence Across Technology Choices
+  - Distinguishing CIM, PIM, and PSM Viewpoints from M0-M3 Layers
+  - Applying MDA Principles Within Appropriate Project Scope
+- level1: Requirements and Domain
+  level2:
+  - Gathering Concepts, Business Rules, and Domain Terminology
+  - Defining System Boundaries and Stakeholders
+  - Modeling Goals, Scenarios, and Business Processes
+  - Modeling Data, States, and Object Lifecycles
+  - Turning Business Rules into Testable Constraints
+  - Separating Domain Knowledge from Implementation Decisions
+  - Linking Requirements to Model Elements and Acceptance Criteria
+  - Reviewing Models with Domain Experts Using Concrete Examples
+- level1: Architecture
+  level2:
+  - Translating Architectural Concerns into Model Views
+  - Modeling Components, Interfaces, and Dependency Relationships
+  - Expressing Contracts, Exchanged Data, and Collaboration Behavior
+  - Allocating Responsibilities and Boundaries Across Components
+  - Incorporating Non-Functional Requirements into Models and Design Decisions
+  - Mapping Models to Persistence, Communication, and Deployment Tech
+  - Reusing Architectural Patterns in Transformation Rules
+  - Separating Business Models from Platform Models
+  - Documenting Design Decisions and Code Generator Limits
+- level1: Model Transformations
+  level2:
+  - Transformations and Contracts Between Source and Target Models
+  - Model-to-Model (M2M) Transformations
+  - Model-to-Text (M2T) and Text-to-Model (T2M) Transformations
+  - Endogenous, Exogenous, Horizontal, and Vertical Transformations
+  - In-Place Transformations vs. Generating Separate Target Models
+  - Mapping Rules, Matching Conditions, and Target Element Creation
+  - Querying, Navigating, and Resolving Source and Target Relations
+  - Rule Conflicts, Application Order, and Termination Guarantees
+  - Preconditions, Postconditions, and Constraint Preservation
+  - Composing Multiple Transformations into a Controlled Pipeline
+  - Error Handling, Intermediate Outputs, and Transformation Diagnostics
+- level1: Transformation Languages
+  level2:
+  - Declarative, Imperative, and Hybrid Approaches
+  - QVT and the Relations, Core, and Operational Languages
+  - ATL and Structure of a Transformation Module
+  - Matched Rules and Helper Functions in ATL
+  - Graph-Based Transformations and Rewriting Rules
+  - MOFM2T and Template-Based Text Generation Approaches
+  - Querying and Validating Models in the Epsilon Ecosystem
+  - Choosing Transformation Languages by Requirements, Testability, and Tooling
+  - Portability and Lock-In Cost of Transformation Languages
+- level1: Code Generation
+  level2:
+  - Role and Responsibility Boundaries of Code Generators
+  - Designing Generator Input Models and Output Contracts
+  - Organizing Templates, Helper Functions, and Shared Libraries
+  - Generating Multiple Files with Consistent Paths, Names, and Structure
+  - Mapping Types, Relationships, Constraints, and Behavior to Code
+  - Generating Config, Docs, Tests, and Source Code from the Same Model
+  - Separating Auto-Generated Code from Handwritten Extensions
+  - Comparing Protected Regions, Inheritance, Delegation, and Extension Points
+  - Regenerating Safely When Elements Are Renamed, Deleted, or Moved
+  - Formatting, Deterministic Ordering, and Reproducible Outputs
+  - Validating Data Injected into Templates, Paths, and Generated Code
+  - Compiling and Verifying Software After Code Generation
+- level1: Model Execution
+  level2:
+  - Distinguishing Simulation, Model Interpretation, and Executable Code Gen
+  - Conditions for a Model to Have Well-Defined Execution Semantics
+  - Executing State Machines, Activities, and Workflows
+  - Execution Context, Events, Data, and Runtime State
+  - Integrating Executable Models with External Libraries and Services
+  - Observing, Setting Breakpoints, and Debugging at the Model Level
+  - Models at Runtime and Synchronization with Live Systems
+  - Trade-Offs Among Performance, Flexibility, and Deployability
+- level1: Synchronization
+  level2:
+  - Forward Engineering, Reverse Engineering, and Bidirectional Sync
+  - Source of Truth and Change Propagation Direction
+  - Conditions Under Which Mappings Are Invertible
+  - Information Loss and Non-Uniquely Recoverable Relationships
+  - Detecting Conflicts When Both Model and Code Change
+  - Merge Rules and Human Conflict-Resolution Roles
+  - Bidirectional Transformations, Consistency Relations, and Properties to Test
+  - Incremental Updates and Bounding Recomputation Scope
+  - Choosing One-Way Regeneration vs. Sync Based on Practical Needs
+- level1: Traceability
+  level2:
+  - Traceability Goals from Requirements to Models, Code, and Tests
+  - Stable Identifiers for Elements and Trace Links
+  - Manually Authored Traces vs. Tool-Generated Traces
+  - One-to-One, One-to-Many, and Many-to-Many Trace Relationships
+  - Recording Transformation Rule History and Output Provenance
+  - Impact Analysis When Requirements or Models Change
+  - Detecting Broken Links, Stale Outputs, and Uncovered Elements
+  - Using Traceability for Reviews, Diagnostics, and Audits
+- level1: Quality
+  level2:
+  - Criteria for Syntax, Semantics, Consistency, and Usability
+  - Checking Metamodel Conformance and Constraint Satisfaction
+  - Distinguishing Model Verification from Fitness-for-Purpose Validation
+  - Detecting Inconsistencies Across Multiple Views
+  - Assessing Completeness Against Model Goals and Scope
+  - Simulating Behavior with Scenarios and Representative Data
+  - Formal Verification and Model Checking When Semantics Support It
+  - Limits of Finite-State Verification and State-Space Explosion
+  - Combining Manual Reviews with Automated Checks
+  - Classifying Defect Severity and Setting Quality Gates
+- level1: Testing
+  level2:
+  - Testing Layers for Languages, Models, Transformations, and Generated Code
+  - Creating Minimal Input Models and Test Datasets
+  - Testing Syntax, Cross-References, and Constraints
+  - Unit Testing Transformation Rules and Code-Generation Templates
+  - Checking Expected Outputs with Reference Models or Golden Files
+  - Semantic Comparison When File Formatting or Ordering Varies
+  - Property-Based Testing and Automated Valid-Model Generation
+  - Testing Invalid Models and Error Diagnostics
+  - Regression Testing, Idempotency, and Composed Transformations
+  - Model-Based Testing and Its Relationship to MDD
+  - Integration, Acceptance, and Behavioral Testing of Generated Software
+- level1: Configuration Management
+  level2:
+  - 'Identifying Managed Units: Models, Metamodels, Rules, and Templates'
+  - Versioning the Entire Product-Generation Chain
+  - Choosing Storage Formats and Splitting Model Files
+  - Identifiers, Cross-References, and Stability Across File Moves
+  - Structural and Semantic Model Comparison
+  - Branching, Concurrent Editing, and Merging Model Changes
+  - Detecting Conflicts Beyond Plain Text Diffs
+  - Establishing Baselines and Compatible Configurations
+  - Policies on Committing Generated Code to Source Repositories
+  - Managing Access Control, Backups, and Model Repository Recovery
+- level1: Evolution
+  level2:
+  - Requirement Changes and Impact Analysis Across Model Chains
+  - Classifying Breaking vs. Non-Breaking Changes
+  - Metamodel Evolution and Migrating Existing Models
+  - Evolving Modeling Languages, Syntax, and Constraints
+  - Updating Transformation Rules, Templates, and Handwritten Extensions
+  - Preserving Identifiers and Trace Links After Migration
+  - Migrating Persisted Data When Software Structures Change
+  - Checking Compatibility Across Tool and Model Versions
+  - Evaluating Migration Outcomes, Recovery, and Rollback Plans
+  - Controlling Technical Debt in Models and Code Generators
+- level1: Toolchain
+  level2:
+  - Components of a Model-Driven Development Environment
+  - EMF, Ecore, and Modeled Objects
+  - Resource, ResourceSet, Loading, and Saving Models
+  - XMI, URIs, and Reference Resolution
+  - GenModel and Generating Java Infrastructure from Ecore
+  - Xtext for Textual DSLs and Language Editors
+  - Sirius for Graphical Viewpoints and Diagram Editors
+  - ATL, QVT, Epsilon, and Selecting Transformation Tools
+  - Acceleo and Model-to-Text Generation Tools
+  - EMF Compare for Model Diffing and Merging
+  - Integrating Tools via APIs, Interchange Formats, and Headless Execution
+- level1: CI/CD
+  level2:
+  - Building Validation, Transformation, Code Generation, and Packaging Pipelines
+  - Declaring Step Dependencies and Execution Order
+  - Pinning Tool, Library, and Runtime Environment Versions
+  - Reproducing Outputs from Clean Builds
+  - Detecting Generated Code Drift Against Source Models
+  - Archiving Error Reports, Trace Links, and Intermediate Artifacts
+  - Testing Models and Generated Code Inside Pipelines
+  - Bounding Execution Time, Resources, and Optimizing Incremental Builds
+  - Managing Secrets, Licenses, and Tool Component Provenance
+  - Releasing Models, Generators, and Software in Compatible Configurations
+- level1: Product Variants
+  level2:
+  - Product Lines and Systematic Reuse Needs
+  - Feature Models and Variation Points
+  - Selection Constraints and Product Configuration Validity
+  - Domain Engineering Platform vs. Application Engineering
+  - Variability in Models, Transformation Rules, and Templates
+  - Managing Shared Core Assets and Product-Specific Parts
+  - Testing Variant Combinations and Controlling Configuration Explosion
+  - Evolving the Platform While Maintaining Existing Products
+- level1: Legacy Systems
+  level2:
+  - Assessing Architecture, Data, and Documentation of Legacy Systems
+  - Extracting Models from Source Code, Configs, or Data Schemas
+  - Normalizing and Enriching Reverse-Engineered Models
+  - Limits of Recovering Design Intent from Implementations
+  - Reconciling Recovered Models Against Actual Runtime Behavior
+  - Applying MDD Incrementally Around Stable Boundaries
+  - Modernizing Through Intermediate Models and Platform Mappings
+  - Maintaining Interoperability and Regression Tests During Transition
+- level1: Organizational Adoption
+  level2:
+  - Roles of Domain Experts, Modelers, and Tooling Engineers
+  - Dividing Responsibilities Between Platform Teams and Product Teams
+  - Selecting Pilot Problems and Success Criteria
+  - Estimating Effort for Language and Toolchain Development
+  - Organizing Backlogs, Reviews, and Vertical-Slice Delivery
+  - Integrating MDD with Agile, DevOps, and Testing Practices
+  - Training, Documentation, and Supporting Model Authors
+  - Governing Standards, Changes, and Ownership of Technical Assets
+  - Measuring Development Time, Defects, Reuse, and Maintenance Costs
+  - Scaling Adoption Based on Pilot Outcomes and Real Feedback
+- level1: Trade-Offs
+  level2:
+  - Problem Characteristics Suited to MDD vs. Signals to Limit It
+  - Upfront Investment and the Automation Break-Even Point
+  - Over-Abstracted, Under-Abstracted, and Redundant Models
+  - Risks of Models Diverging from Reality and Stale Artifacts
+  - Complexity Shifting from App Code to Metamodels and Generators
+  - Generated Code Quality, Readability, Editability, and Debuggability
+  - Performance on Large Models and Scaling Limits
+  - Vendor Lock-In, Proprietary Formats, and Tool-Migration Strategies
+  - Comparing MDD with Libraries, Frameworks, Configuration, and Low-Code
+  - Avoiding Expecting Full-System Generation Before the Domain Is Understood
+- level1: Hands-On Practice
+  level2:
+  - Scoping an Order Management System as a Running Example
+  - Building Domain Vocabulary, Requirements, and Acceptance Scenarios
+  - Designing a Metamodel for Entities, Attributes, and Relationships
+  - Defining a DSL and Authoring Sample Models
+  - Adding Constraints for Identifiers, Types, and Business Relationships
+  - Transforming the Domain Model to a Java Implementation Model
+  - Generating Java Code and Integrating Handwritten Business Logic
+  - Testing Transformation Rules, Generated Code, and Application Behavior
+  - Tracking Traceability from Requirements to Model Elements and Code
+  - Modifying the Metamodel, Migrating Models, and Regenerating Safely
+  - Wiring the Pipeline into CI and Verifying Reproducibility
+  - Summarizing Costs, Automation Limits, and Scaling Decisions

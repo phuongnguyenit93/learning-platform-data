@@ -1,0 +1,402 @@
+menu:
+- level1: Fundamentals
+  level2:
+  - What serialization is and why data needs a wire or storage representation
+  - Deserialization and reconstructing data in another process
+  - Serialization vs. character encoding, model mapping, and compression
+  - Serialization vs. encryption, hashing, and digital signatures
+  - Marshalling, parsing, binding, and codecs across the pipeline
+  - Wire representations vs. in-memory object layouts
+  - Writers, readers, and shared contracts needed to interpret data
+  - Learning path with an order-exchange example across Java, files, and services
+- level1: Serialization Pipeline
+  level2:
+  - From domain objects to DTOs, data structures, text, and bytes
+  - 'Read path: framing, decoding, parsing, binding, and validation'
+  - Defining responsibilities across each layer of the pipeline
+  - Boundaries between syntax, structural, and business validation
+  - Serializing full objects vs. purpose-built projections
+  - Persisting state vs. behavior or open runtime resources
+  - Conditions for lossless round-trip conversion
+  - Defining equivalence criteria when deserialized objects are new instances
+  - Identifying potential data loss and unintended side effects
+- level1: Bits and Bytes
+  level2:
+  - Bits, bytes, and byte sequences in storage formats
+  - Signed vs. unsigned integers and Java byte limits
+  - Big-endian vs. little-endian byte order agreements
+  - Fixed-width vs. variable-length integer encodings
+  - Varint encoding and ZigZag mapping for signed integers
+  - Floating-point representations and precision pitfalls
+  - Length prefixes, alignment, and control fields in binary layouts
+  - Using ByteBuffer and ByteOrder for structured binary I/O
+  - Inspecting raw byte sequences in hex for diagnostics
+- level1: Text and Unicode
+  level2:
+  - Characters, Unicode code points, code units, and bytes
+  - UTF-8, UTF-16, and explicit charset agreements
+  - String.length() vs. byte count vs. user-perceived graphemes
+  - Specifying Charset explicitly instead of platform defaults
+  - Byte Order Marks (BOM) and format-specific handling
+  - Unmappable characters, malformed bytes, and error/replacement policies
+  - Unicode normalization vs. character encoding
+  - Control characters, escape sequences, and delimiters in text
+  - LF vs. CRLF line endings and record splitting
+  - Repeated byte-to-String conversions and binary corruption risks
+- level1: Types and Values
+  level2:
+  - Mapping wire format data types to Java types
+  - Missing fields, null, empty values, and defaults
+  - Large integers and cross-system precision limits
+  - BigDecimal, decimal representation, and scale preservation
+  - NaN, infinity, and signed zero across serialization formats
+  - Currencies, units of measure, and avoiding implicit assumptions
+  - Dates, local times, instants, and time zones
+  - Enums, codes, and policies for unknown values
+  - Binary payloads in text formats and the role of Base64
+  - Collections, element ordering, map keys, and duplicates
+  - Preserving semantics when mapping strong types to generic trees
+- level1: Object Graphs
+  level2:
+  - Data trees vs. object graphs with shared references
+  - Circular references and infinite recursion risks
+  - Value equality vs. identity equality vs. shared references
+  - Embedding nested objects vs. referencing by identifier
+  - Reference-aware formats vs. strictly hierarchical formats
+  - Polymorphism and type-discriminator mechanisms
+  - Bounding graph depth, node counts, and payload size
+  - Why connections, threads, and locks are not serializable data
+  - Avoiding accidental capture of proxies, internal state, or secrets
+  - Defining serialization boundaries for the object graph
+- level1: Java I/O Streams
+  level2:
+  - Choosing InputStream, OutputStream, Reader, and Writer
+  - Bridging bytes and chars with InputStreamReader and OutputStreamWriter
+  - Buffered streams and the overhead of small unbuffered reads/writes
+  - ByteArrayInputStream and ByteArrayOutputStream for in-memory buffers
+  - DataInputStream and DataOutputStream for typed binary primitives
+  - writeUTF, readUTF, modified UTF-8, and length limits
+  - Short reads, EOF, and detecting truncated records
+  - flush() vs. close() vs. durable storage persistence
+  - try-with-resources and stream ownership boundaries
+  - Chunked streaming I/O to avoid buffering entire payloads in RAM
+- level1: Data Framing
+  level2:
+  - Why raw byte streams need explicit record boundary rules
+  - Fixed-length, length-prefixed, and delimiter-based framing
+  - Escaping delimiters and handling embedded newlines
+  - Why network socket reads do not align with message boundaries
+  - Reading headers first, validating length, and bounded body reads
+  - Headers, magic numbers, version fields, and format flags
+  - Single documents vs. multi-document streams vs. record-oriented formats
+  - JSON Lines (NDJSON) for streaming multi-record payloads
+  - Truncated streams, corrupt records, and resynchronization
+  - Bounding frame byte size, read timeouts, and decompressed limits
+- level1: JSON
+  level2:
+  - 'JSON data model: object, array, string, number, boolean, and null'
+  - JSON string syntax, escape sequences, and Unicode escapes
+  - String property keys and avoiding reliance on key ordering
+  - Missing properties vs. explicit null values
+  - Numeric precision limits across JSON parsers
+  - Duplicate object keys and defining parser rejection/override rules
+  - Conventions for dates, binary data, and polymorphic types
+  - Well-formed JSON vs. schema-valid and business-valid payloads
+  - Compact vs. pretty-printed JSON and payload size impact
+  - Evaluating JSON strengths and trade-offs independently of libraries
+- level1: XML
+  level2:
+  - Elements, attributes, and character text content
+  - Well-formed XML vs. schema-valid XML
+  - XML namespaces, prefixes, and URI identifiers
+  - Entity escaping, CDATA sections, and mixed content
+  - Encoding declarations and matching actual byte encodings
+  - Absent elements, empty elements, and xsi:nil conventions
+  - DTD and XML Schema (XSD) for structural contracts
+  - DOM, SAX, and StAX parsing models and memory footprints
+  - External entities (XXE), external resources, and safe parser limits
+  - Binding XML to Java models while preserving required structure
+- level1: CSV
+  level2:
+  - CSV as a columnar record exchange format and its limitations
+  - Agreeing on delimiters, quote chars, escapes, and line breaks
+  - Fields containing delimiters, quotes, or multiline text
+  - Headers, column order, duplicate names, and missing columns
+  - Parsing untyped CSV text fields into strong types
+  - Ambiguity of empty fields, nulls, and defaults across CSV tools
+  - Decimals, dates, and locale-formatting pitfalls
+  - Character encodings, UTF-8 BOM, and Unicode/Vietnamese text
+  - Reporting logical record numbers vs. physical line numbers
+  - Mitigating CSV formula injection risks in spreadsheets
+- level1: YAML and Configuration
+  level2:
+  - YAML mappings, sequences, and scalar types
+  - Indentation, string quoting, and multiline block scalars
+  - Implicit type coercion of numbers, booleans, and dates across specs
+  - Anchors, aliases, and shared-reference structures
+  - Tags, custom types, and safe loading restrictions on untrusted YAML
+  - TOML as a structured configuration format alternative
+  - Configuration formats vs. wire message interchange formats
+  - Preserving comments and formatting vs. round-tripping values
+  - Enforcing explicit conventions to avoid ambiguous config parsing
+- level1: Binary Formats
+  level2:
+  - Self-describing vs. schema-dependent binary formats
+  - Field tags, wire types, lengths, and framing layouts
+  - 'Protocol Buffers: field numbers and generated code'
+  - 'Apache Avro: writer/reader schemas and schema resolution'
+  - CBOR and MessagePack for typed schemaless binary payloads
+  - Missing values, defaults, and type-metadata fidelity
+  - Why binary wire bytes are not Java Object Serialization
+  - Row-oriented record serialization vs. columnar analytics layouts
+  - Cross-language interoperability and tooling/codegen overhead
+  - Comparing payload size, debuggability, and schema evolution cost
+- level1: Data Schemas
+  level2:
+  - 'What schemas specify: structure, types, and constraints'
+  - External, embedded, and registry-referenced schemas
+  - JSON Schema, XML Schema, and binary IDL type definitions
+  - Required vs. optional fields, nullability, and defaults
+  - Numeric ranges, string patterns, array bounds, and nesting limits
+  - Union types, variants, and type discrimination rules
+  - Schema versioning, registries, and producer/consumer responsibilities
+  - Schema-first code generation vs. code-first schema derivation
+  - Limits of schema validation for semantic business rules
+  - Managing valid and invalid test fixtures alongside schemas
+- level1: Schema and Version Compatibility
+  level2:
+  - Backward, forward, and full compatibility across readers and writers
+  - Wire, structural, type, and semantic compatibility
+  - Adding fields and how older readers ignore unknown fields
+  - Removing or renaming fields and field alias policies
+  - Changing field types, numeric ranges, units, or time formats
+  - Evolving requiredness, nullability, and default values
+  - Adding enum constants or polymorphic subtypes
+  - Field tag numbers and the danger of reusing retired tags
+  - Long-lived stored data, event replay, and multi-version coexistence
+  - Cross-version compatibility test matrix (old/new writers and readers)
+  - Deprecation plans and migrating historical persisted data
+- level1: Exchange Models and DTOs
+  level2:
+  - Designing purpose-built DTOs instead of leaking domain entities
+  - Documenting field names, semantics, and examples unambiguously
+  - Choosing identifiers, embedded summaries, and payload granularity
+  - Representing money, units, timestamps, and optional fields explicitly
+  - Conventions for unknown fields and forward-compatible values
+  - Message versions, content types, and envelope metadata
+  - Separating public contracts from internal state and secrets
+  - Keeping exchange contracts independent of specific Java classes
+  - State snapshots vs. domain events vs. command payloads
+  - Documenting intentionally omitted or rounded fields
+- level1: Mapping and Binding Strategies
+  level2:
+  - Manual mapping vs. reflection-based binding vs. code generation
+  - Streaming token parsing vs. intermediate trees vs. direct binding
+  - Field access, JavaBean properties, constructors, and factories
+  - Immutable objects, Java records, and validated construction
+  - Generic type erasure and passing element type tokens
+  - Custom serializers/deserializers and where to place rules
+  - Resolving polymorphic subtypes using allowlisted type tags
+  - Policies for unknown, missing, or unparseable properties
+  - Convenient implicit coercion vs. silent semantic corruption
+  - Thread-safety contracts and resource management per binding library
+- level1: Java Serialization
+  level2:
+  - Serializable marker interface and scope of native Java Serialization
+  - ObjectOutputStream.writeObject and ObjectInputStream.readObject
+  - Object stream headers, class descriptors, and back-references
+  - Which fields are serialized by default
+  - static and transient fields excluded from default serialization
+  - NotSerializableException when object graphs contain non-Serializable nodes
+  - Preserving shared and circular references in serialized graphs
+  - ObjectOutputStream handle cache and mutating already-written objects
+  - reset(), writeUnshared(), and their trade-offs
+  - Reading values in exact write order and detecting EOF
+  - Why Java's binary stream is not a language-neutral wire contract
+  - Risks of using Java-class-coupled streams for long-term storage
+- level1: Class Identification and serialVersionUID
+  level2:
+  - How serialVersionUID identifies class compatibility in streams
+  - Explicit serialVersionUID vs. compiler-computed default UIDs
+  - serialVersionUID vs. business or schema version numbers
+  - InvalidClassException and common root causes
+  - Compatible vs. incompatible field additions, removals, and edits
+  - Default values for newly added fields absent from old streams
+  - Class renaming, hierarchy shifts, and type-change incompatibilities
+  - ClassLoaders, class names, and runtime classpath requirements
+  - Testing backward compatibility against saved legacy stream fixtures
+  - Why keeping the same UID does not make arbitrary changes compatible
+- level1: Customizing Java Serialization
+  level2:
+  - Implementing private writeObject and readObject methods
+  - Calling defaultWriteObject and defaultReadObject in custom hooks
+  - Writing and reading extra custom data in matching order
+  - PutField and GetField for decoupled field serialization
+  - serialPersistentFields to decouple serialized form from class fields
+  - readObjectNoData for newly inserted superclasses
+  - Validating class invariants in readObject instead of trusting bytes
+  - writeReplace and readResolve for instance substitution
+  - The Serialization Proxy pattern
+  - Avoiding side effects and escaping partially initialized objects
+  - Using @Serial annotation to check serialization method signatures
+- level1: Inheritance and Special Java Types
+  level2:
+  - Serializable subclasses with non-Serializable superclasses
+  - No-arg constructor requirements for non-Serializable superclasses
+  - Per-class state reconstruction across Serializable hierarchies
+  - Special serialization guarantees for Java enums
+  - Java records and canonical-constructor deserialization
+  - Arrays, collections, and element serializability requirements
+  - Inner classes, anonymous classes, and synthetic outer references
+  - Lambdas, dynamic proxies, and fragility across builds
+  - ORM lazy proxies vs. intentional data-transfer representations
+  - Immutable classes and defensive copying during deserialization
+- level1: Externalizable
+  level2:
+  - Externalizable vs. customizing Serializable
+  - writeExternal and readExternal taking full control of format
+  - Public no-arg constructor requirement for Externalizable
+  - Managing format versioning and field ordering manually
+  - Reading and writing primitives and nested objects explicitly
+  - Validating lengths, ranges, and state inside readExternal
+  - Handling superclass fields explicitly in Externalizable hierarchies
+  - Explicit control benefits vs. assuming smaller or faster output
+  - Externalizable vs. custom codecs or schema-based binary formats
+- level1: Deserialization Security
+  level2:
+  - Untrusted input and the true trust boundary of deserializers
+  - How object instantiation can trigger unintended gadget chains
+  - Bounding allowed types, payload size, depth, and object references
+  - Using ObjectInputFilter for native Java deserialization
+  - Filter scopes, JVM-wide vs. stream filters, and verifying enforcement
+  - Never instantiating arbitrary class names from untrusted payloads
+  - Disabling external resource resolution in XML and reference parsers
+  - Alias amplification, deep nesting, and compression bombs (DoS)
+  - Checking invariants post-read and isolating side-effecting logic
+  - Excluding secrets and sensitive runtime state from serialized output
+  - Why type filters do not replace validation, patching, or safe protocols
+- level1: Determinism and Canonicalization
+  level2:
+  - How identical logical data can produce different byte sequences
+  - Impact of field order, map key order, and collection order
+  - Whitespace, escaping choices, and numeric formatting variations
+  - Equivalent timestamp and Unicode forms with differing bytes
+  - Round-trip fidelity vs. deterministic output vs. canonicalization
+  - Canonicalization for byte-level comparison, hashing, and signing
+  - Tool-specific determinism vs. cross-implementation standards
+  - Hashing raw wire bytes vs. canonical representations
+  - Verifying stability across configs, library versions, and languages
+- level1: Compression and Integrity
+  level2:
+  - Compressing after serialization and decompressing before parsing
+  - Trade-offs among payload size, CPU cost, and latency
+  - Compression algorithms vs. container/archive formats
+  - Recording algorithm, size, and version metadata for readers
+  - Checksums for accidental corruption vs. sender authentication
+  - Hashes, MACs, and digital signatures for distinct guarantees
+  - Ordering serialization, compression, and cryptographic protection
+  - Bounding decompressed output size to prevent zip bombs
+  - Detecting truncated, tampered, or length-mismatched payloads
+- level1: Large Payloads and Streaming
+  level2:
+  - Full-document loading vs. token-by-token or record streaming
+  - Choosing processing units and bounding memory buffers
+  - Streaming serialization directly to OutputStream instead of huge Strings
+  - Handling records split across multiple stream reads
+  - Backpressure and flow control between producers and consumers
+  - Multi-record streams and resuming from committed checkpoints
+  - Write order vs. completion order in parallel processing
+  - Cancellation, timeouts, and closing streams on consumer abort
+  - Bounding maximum single-record size in streaming pipelines
+  - Profiling memory and latency with representative data volumes
+- level1: Errors and Recovery
+  level2:
+  - Classifying I/O, decoding, syntax, type, and semantic errors
+  - Reporting byte offsets, line/column numbers, or field paths
+  - Missing classes, UID mismatches, and uninstantiable Java objects
+  - Empty input vs. valid null payload vs. truncated stream
+  - Fail-fast rejection vs. dead-letter quarantine per record boundary
+  - Skipping corrupt records only when frame boundaries remain recoverable
+  - Retrying transient transport errors vs. permanent malformed payloads
+  - Capturing diagnostic payload context without leaking secrets
+  - Handling partial writes and indeterminate state on mid-stream failure
+  - Recovering files or streams per underlying storage contracts
+- level1: Testing Serialization
+  level2:
+  - Round-trip testing against explicit equivalence assertions
+  - Golden-file testing and controlled snapshot updates
+  - Testing numeric edge cases, precision, and rounding rules
+  - Testing Vietnamese text, non-BMP Unicode, escapes, and invalid bytes
+  - Testing nulls, missing fields, defaults, and empty collections
+  - Testing ordering, duplicates, cycles, and polymorphic variants
+  - Cross-version testing between old and new classes or schemas
+  - Interoperability testing between Java and other languages or tools
+  - Testing truncated streams, partial reads, and oversized records
+  - Testing input filters, depth limits, and resource-exhaustion payloads
+  - Property-based testing and seeded fuzzing
+  - Asserting exact bytes when determinism is required
+  - Verifying streams close cleanly on success, error, or cancellation
+- level1: Performance
+  level2:
+  - Measuring output size, throughput, latency, and allocation rate
+  - Separating serialization CPU cost from I/O, compression, and network
+  - Benchmarking write and read paths separately on realistic data
+  - JVM warm-up, JIT compilation, and avoiding benchmark pitfalls
+  - Using JMH for microbenchmarks and load tests for full pipelines
+  - Impact of buffer sizes, record sizes, and intermediate layers
+  - Reusing thread-safe mappers, codecs, and configurations
+  - Overhead of reflection, code generation, and intermediate ASTs
+  - Trading compact wire size against CPU cost and evolvability
+  - Preserving safety limits and correctness during optimization
+- level1: Application Integration
+  level2:
+  - Content-Type media types vs. charset vs. Content-Encoding
+  - HTTP serialization aligned with request and response contracts
+  - 'Message brokers: payload boundaries, headers, and schema IDs'
+  - File storage with format versions and self-describing headers
+  - Serialization completion vs. durable persistence or broker ack
+  - Decoupling exchange DTOs from ORM entities and lazy proxies
+  - Caching serialized objects across rolling multi-version deploys
+  - Snapshots vs. event logs and long-term readability horizons
+  - Placing codecs at architectural boundaries and mapping parse errors
+  - Observing payload sizes and timings without logging sensitive bodies
+- level1: Choosing a Format
+  level2:
+  - 'Clarifying use case: storage, RPC, config, or analytics'
+  - Human readability, compactness, and polyglot requirements
+  - Schema support, code generation, tooling, and governance cost
+  - Support for precise numbers, time, graphs, and polymorphism
+  - Contract longevity when persisted data outlives application code
+  - Streaming, partial random access, and resource constraints
+  - Input hardening capabilities and safe parser defaults
+  - Ecosystem compatibility and migration cost
+  - Evaluating candidates on real data against acceptance criteria
+- level1: Common Pitfalls
+  level2:
+  - Confusing serialization with toString() or display formatting
+  - Confusing character encoding, Base64, compression, and encryption
+  - Converting arbitrary binary bytes to String without Base64 or hex
+  - Hand-building JSON, XML, or CSV strings without proper escaping
+  - Inferring dates, numbers, or nulls differently from the sender
+  - Assuming serialization preserves object behavior and live resources
+  - Leaking ORM entities, cyclic graphs, or secrets into payloads
+  - Exposing internal class names as public polymorphic type tags
+  - Assuming matching serialVersionUID guarantees compatibility
+  - Retrying permanently malformed payloads without fixing root causes
+  - Testing round-trips only within the same JVM process
+  - Picking formats from synthetic benchmarks while ignoring compatibility
+- level1: Capstone Practice
+  level2:
+  - Defining an order exchange contract and designing dedicated DTOs
+  - Specifying types, units, nullability, timestamps, and bounds
+  - Writing and reading UTF-8 Vietnamese text and inspecting raw bytes
+  - Comparing identical payloads across JSON, XML, CSV, and binary
+  - Building a framed multi-record stream with length validation
+  - Serializing a Java object graph to observe back-references and transient
+  - Evolving a Serializable class and testing legacy streams with serialVersionUID
+  - Customizing readObject to enforce and restore class invariants
+  - Applying ObjectInputFilter and size bounds to untrusted inputs
+  - Designing two message versions and a cross-version compatibility matrix
+  - Benchmarking payload size, latency, and memory for reads and writes
+  - Handling mid-stream errors and reconciling completed records
+  - Pre-release checklist for publishing a wire or storage format

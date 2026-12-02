@@ -1,0 +1,398 @@
+menu:
+- level1: Access Control Principles
+  level2:
+  - Distinguishing Identification, Authentication, Authorization, and Auditing
+  - Subjects, Objects, Actions, and Context in Access Decisions
+  - DAC, MAC, and RBAC Models in Operating Systems
+  - Default Deny, Least Privilege, and Separation of Duties
+  - User Accounts vs. System Accounts vs. Service Accounts
+  - Ownership, Granted Permissions, Privileges, and Effective Access
+  - Security Boundaries Across Host, Session, Service, and Container
+  - Mapping Linux vs. Windows Users, Groups, UID/GID, SID, ACLs, and Elevation
+- level1: Linux Identity
+  level2:
+  - UIDs, GIDs, and How the Kernel Identifies Users and Groups
+  - root, Regular Users, and System Account ID Ranges
+  - Primary Groups, Supplementary Groups, and Group Lists
+  - Structure of /etc/passwd, /etc/shadow, /etc/group, and /etc/gshadow
+  - Inspecting Identity with id, whoami, groups, and getent
+  - NSS Resolution Order Across Local Files, LDAP, and Active Directory
+  - Display Usernames vs. Numeric UIDs/GIDs Stored on Filesystems
+  - Risks of Duplicate IDs, Reused IDs, and Orphaned Files
+- level1: Linux User Accounts
+  level2:
+  - Creating Users with useradd vs. adduser Across Distributions
+  - Configuring Home Directories, Login Shells, Primary Groups, and /etc/skel
+  - Modifying Accounts and Identity Attributes with usermod
+  - Managing Passwords, Expiration, and Aging with passwd and chage
+  - Password Locking vs. Account Expiration vs. Disabled Login Shells
+  - Managing Service Accounts with nologin Shells and Appropriate Homes
+  - Changing UIDs/GIDs and Auditing File Ownership Across Filesystems
+  - Deleting Accounts with userdel and Handling Remaining Files and Processes
+  - Inspecting Defaults in /etc/login.defs and useradd Settings
+- level1: Linux Groups
+  level2:
+  - Creating, Renaming, and Deleting Groups with groupadd, groupmod, and groupdel
+  - Adding and Removing Supplementary Groups with usermod and gpasswd
+  - Avoiding Accidental Group Removal with usermod -G vs. -aG
+  - Changing Primary Groups and Impact on Newly Created Files
+  - Group Membership Propagation Across Current Sessions, New Logins, and Running Processes
+  - Switching Active Group Context with newgrp and sg
+  - Designing Role-Based Groups for Shared Directories and Services
+  - 'Auditing Sensitive Groups: sudo, wheel, docker, and Device Groups'
+- level1: Linux Authentication
+  level2:
+  - Login Flow and PAM Roles Across auth, account, password, and session
+  - Distinguishing PAM Policy Decisions from Kernel Permission Checks
+  - Password Policies, Failed-Attempt Limits, and Account Lockout
+  - SSH Password/Key Authentication and .ssh Directory Permissions
+  - Restricting Remote Access with AllowUsers, AllowGroups, and PermitRootLogin
+  - Switching Users with su / su - vs. Running Commands with sudo
+  - Centralized OS Identity Integration via SSSD, LDAP, and Active Directory
+  - Session, Resource, and Login Environment Limits
+  - Revoking Access When Active Sessions, SSH Keys, or Credentials Persist
+- level1: POSIX Permissions
+  level2:
+  - Reading Mode Bits, Owner, Group, and File Type from ls -l and stat
+  - Owner, Group, and Others Classes and Kernel Evaluation Order
+  - Read, Write, and Execute Permissions on Regular Files
+  - Representing Permissions in Symbolic (rwx) and Octal Notation
+  - Evaluating Effective Permissions for Owners, Group Members, and Others
+  - Content Writes vs. Metadata Changes vs. Permission Changes
+  - How Effective UID, Effective GID, and Supplementary Groups Affect Access
+  - Read Permission vs. Execute Permission vs. Executable File Format
+  - Limitations of Owner/Group/Others When Multiple Groups Need Distinct Access
+- level1: Directory Permissions and Traversal
+  level2:
+  - Meaning of Read (r), Write (w), and Execute/Search (x) on Directories
+  - Traversal Permission Requirements Across Every Parent Directory
+  - Conditions Required to Create, Delete, and Rename Files
+  - Why File Deletion Depends on Parent Directory Permissions
+  - Listing Directory Entries vs. Accessing a Known Filename
+  - Permissions for Home, Temporary, and Shared Directories
+  - How Symbolic Links and Hard Links Affect Access, Ownership, and Deletion
+  - Tracing Permissions Along Every Path Component with namei
+  - Designing Drop-Box (Write-Only), Read-Only, and Collaborative Directories
+- level1: Managing Linux Permissions
+  level2:
+  - Changing Permissions with chmod Using Symbolic and Octal Syntax
+  - Changing Ownership and Group with chown and chgrp
+  - Recursive Changes and Differentiating File vs. Directory Permissions
+  - Using Conditional Execute (X) Safely
+  - Symbolic Link Behavior During chmod and chown
+  - umask and How Creation Mode Bits Are Masked
+  - umask Scope Across Shells, Login Sessions, Processes, and Services
+  - Combining Shared Groups, setgid, and umask for Collaboration
+  - Verifying Permissions After Copy, Move, Archive Extraction, and Restore
+  - POSIX Permissions vs. Immutable/Append-Only Attributes and Read-Only Mounts
+- level1: Special Permission Bits
+  level2:
+  - setuid on Executables and Effective UID Transitions
+  - setgid on Executables and Effective GID Transitions
+  - setgid on Directories and Group Inheritance for New Entries
+  - Sticky Bit on Shared Directories and Deletion/Rename Restrictions
+  - Interpreting s, S, t, and T Flags in ls -l Output
+  - Setting, Clearing, and Finding Special Permission Bits
+  - Limits and Security Risks of setuid/setgid Binaries
+  - How nosuid, noexec, and no_new_privs Constrain Privilege Escalation
+  - Auditing Special Bits After Package Installs, Deployments, and Restores
+- level1: POSIX ACLs
+  level2:
+  - Access ACLs for Multi-User and Multi-Group Permission Requirements
+  - Inspecting ACLs with getfacl and Spotting the + Indicator in ls -l
+  - Granting, Modifying, and Removing ACLs with setfacl
+  - The ACL Mask and Computing Effective Rights
+  - Evaluation Order of Owner, Named Users, Groups, and Others in POSIX ACLs
+  - Default ACLs on Directories and Inheritance by New Objects
+  - Interactions Between chmod, ACL Mask, Creation Mode, and Default ACLs
+  - Designing ACLs for Multi-Role Shared Directories
+  - Backing Up, Restoring, and Preserving ACLs During Data Transfers
+  - ACL Support Limits Across Filesystems and Network Protocols
+- level1: sudo Delegation
+  level2:
+  - How sudo Works vs. su and Direct root Logins
+  - Structure of /etc/sudoers, sudoers.d, and Validating with visudo
+  - 'Rule Syntax: Users, Groups, Hosts, Runas Targets, and Commands'
+  - Listing Allowed Commands with sudo -l and Testing Delegated Accounts
+  - Scoping Command Lists, Argument Restrictions, and Absolute Paths
+  - PASSWD, NOPASSWD, Credential Caching, and Invalidating sudo Tickets
+  - Controlling Environment Variables, secure_path, and Working Directories
+  - Risks from Shell Escapes, Editors, Wildcards, and Sub-Command Spawning
+  - Using sudoedit for Scoped Privileged File Editing
+  - Logging sudo Commands, I/O Sessions, and Protecting Audit Logs
+  - Testing Rules and Recovery Procedures for Broken sudoers Configs
+- level1: Linux Capabilities
+  level2:
+  - Splitting root Privileges into Granular Linux Capabilities
+  - Permitted, Effective, Inheritable, Bounding, and Ambient Capability Sets
+  - Inspecting File and Process Capabilities with getcap, getpcaps, and capsh
+  - Setting and Removing File Capabilities with setcap
+  - Use Cases for CAP_NET_BIND_SERVICE, CAP_CHOWN, and CAP_DAC_OVERRIDE
+  - Risks of CAP_SYS_ADMIN and Overly Broad Capabilities
+  - Interactions Among Capabilities, execve, setuid, and no_new_privs
+  - Designing Minimal Capability Sets for Services and Containers
+  - Restricting Capabilities in systemd Units and Container Runtimes
+- level1: SELinux and AppArmor
+  level2:
+  - Role of Mandatory Access Control Beyond POSIX and ACL Checks
+  - SELinux Contexts, Domains, Types, and Type Enforcement
+  - Checking SELinux Enforcing, Permissive, and Disabled Modes
+  - Reading AVC Denials to Identify Blocked Subject, Target, and Action
+  - Restoring Contexts with restorecon and Defining Persistent Labels with semanage
+  - AppArmor Profiles, Enforce vs. Complain Modes, and Denial Logs
+  - Tuning Labels and Policies Safely for Application Needs
+  - Verifying Root Causes Before Modifying SELinux or AppArmor Policies
+- level1: Windows Identity
+  level2:
+  - Local Accounts, Domain Accounts, and Microsoft Accounts
+  - SIDs, RIDs, and How Windows Identifies Users and Groups
+  - Account Name, SAM Logon Name, UPN, and SID
+  - 'Built-in Service Identities: SYSTEM, LOCAL SERVICE, and NETWORK SERVICE'
+  - 'Built-in Groups: Users, Administrators, Authenticated Users, and Everyone'
+  - LSASS, SAM, and Active Directory in Identity and Authentication
+  - Inspecting Current Identity with whoami and PowerShell Cmdlets
+  - Impact of Renaming, Deleting, and Recreating Accounts on SIDs and ACLs
+  - Trust Boundaries and Local vs. Domain Identities
+- level1: Windows Accounts and Groups
+  level2:
+  - Creating, Modifying, and Removing Local Accounts via GUI or PowerShell
+  - Managing Passwords, Account Status, and Expiration
+  - Managing Local Groups with New-LocalGroup and Set-LocalGroup
+  - Adding/Removing Group Members and Inspecting Nested Groups
+  - Disabled Accounts vs. Locked-Out Accounts vs. Expired Passwords
+  - Managing User Profiles, Home Folders, and Data on Deprovisioning
+  - Domain Accounts, Domain Groups, and Active Directory Scope
+  - Local Security Policy, Group Policy, and Policy Precedence
+  - Domain Local, Global, and Universal Groups with the AGDLP Model
+  - Local Logon, Kerberos, NTLM, and Granted Logon Rights
+  - Joiner-Mover-Leaver Account Provisioning and Offboarding Workflows
+- level1: Windows Tokens and Privileges
+  level2:
+  - 'Access Token Anatomy: SIDs, Groups, Privileges, and Integrity Level'
+  - Primary Tokens, Impersonation Tokens, and Thread Security Context
+  - Object Permissions vs. User Rights and Privileges
+  - UAC, Split Tokens, and Standard vs. Elevated Processes
+  - Mandatory Integrity Control (MIC) and Write Restrictions
+  - Inspecting Groups, Privileges, and Tokens with whoami /all, /groups, and /priv
+  - Local, RDP, Batch, and Service Logon Rights and Deny Policies
+  - Disabled Groups and Deny-Only SIDs in Access Tokens
+  - Re-Authenticating and Refreshing Sessions After Group or Policy Changes
+- level1: NTFS Permissions Architecture
+  level2:
+  - 'Security Descriptors: Owner, DACL, and SACL'
+  - Allow ACEs, Deny ACEs, and Security Principal Trustees
+  - Basic Rights (Read, Write, Modify, Full Control) vs. Special Permissions
+  - Permissions Applied to Folders, Files, and Specific Operations
+  - Explicit vs. Inherited Permissions and Canonical ACE Ordering
+  - How Windows Evaluates ACEs Against Requested Access and Tokens
+  - Empty DACL vs. NULL DACL and Access Consequences
+  - Ownership, Change Permissions (WRITE_DAC), and Take Ownership
+  - Delete Permission on Objects vs. Delete Subfolders and Files on Parents
+  - Limits of ACLs on EFS-Encrypted or Externally Protected Files
+- level1: Managing NTFS ACLs
+  level2:
+  - Viewing and Editing Permissions via Security, Advanced Security, and Effective Access
+  - Inspecting Owners, DACLs, and Inheritance with icacls and Get-Acl
+  - Configuring ACLs with icacls and Set-Acl and Verifying Scope
+  - Inheritance Flags (OI, CI, IO, NP) for Files and Subfolders
+  - 'Enabling/Disabling Inheritance: Converting vs. Removing Inherited ACEs'
+  - Changing Ownership with takeown or ACL Management Tools
+  - Group-Based ACL Design, Avoiding Deny ACE Pitfalls and Broad Full Control
+  - Backing Up, Restoring, and Auditing ACLs with icacls
+  - How Same-Volume Moves vs. Cross-Volume Copies Affect ACLs
+  - Preserving Permissions and Ownership During robocopy Syncs and Backups
+- level1: Network File Sharing Permissions
+  level2:
+  - Host Permissions vs. Share Permissions vs. Remote Client Identity
+  - Combining SMB Share Permissions and NTFS Permissions
+  - Identifying Active SMB Sessions, Accounts, and Credentials
+  - Impact of Domain Rights, Nested Groups, and Stale Tokens on Share Access
+  - Designing Group-Based SMB Shares and Testing Client Effective Access
+  - Mapping Windows Identities to Linux Users in Samba
+  - NFS UID/GID Consistency and Client-Server Identity Mapping
+  - root_squash, Read-Only Exports, and Permissions on NFS Shares
+  - POSIX ACLs vs. NFSv4 ACLs vs. Server-Side ACL Models
+  - Diagnosing Local-Allowed but SMB/NFS-Denied Access Failures
+- level1: Process Permissions and Context
+  level2:
+  - Real, Effective, Saved, and Filesystem UIDs/GIDs on Linux
+  - Credential Inheritance Across fork/exec and Privilege Dropping
+  - Supplementary Groups and Why Processes Retain Stale Session Rights
+  - Permissions for Sending Signals, Inspecting Processes, and Reading /proc
+  - Permissions on UNIX Domain Sockets, Named Pipes, and Device Nodes
+  - Access Tokens, Impersonation, and Process/Thread Access Rights on Windows
+  - Permissions to Open Handles, Read Memory, Debug, and Terminate Processes
+  - Launcher User Rights vs. Actual Running Application Identity
+  - How Working Directory, Environment Variables, and Configs Affect Access
+  - Auditing Required Identities and Resources Before Granting Extra Rights
+- level1: Linux Services and Daemons
+  level2:
+  - Choosing Dedicated Service Accounts, Auxiliary Groups, and Data Ownership
+  - Configuring User, Group, and SupplementaryGroups in systemd
+  - Service UMask, WorkingDirectory, and Data Paths
+  - 'DynamicUser and Managed Directories: State, Runtime, and LogsDirectory'
+  - Permissions for Configs, Logs, PID Files, Sockets, and Temp Dirs
+  - Hardening Services with NoNewPrivileges and CapabilityBoundingSet
+  - Sandboxing with ProtectSystem, ProtectHome, PrivateTmp, and ReadWritePaths
+  - Inspecting Sandboxes, Mount Namespaces, and MAC Labels of Daemons
+  - Execution Permissions in cron, systemd Timers, and Non-Login Jobs
+  - Testing Services Under Exact Production Identity, Env, and Config
+- level1: Windows Services and Tasks
+  level2:
+  - Choosing LocalSystem, LocalService, NetworkService, or Dedicated Accounts
+  - Virtual Accounts, Service SIDs, and Managed Service Accounts (MSA)
+  - Group Managed Service Accounts (gMSA) and Automated Password Management
+  - Log On as a Service Rights, Deny Policies, and Group Policy Impact
+  - Permissions on Binaries, Install Dirs, Configs, Logs, and Data
+  - Network Access and Remote Server Identity for Service Accounts
+  - Service Object ACLs vs. Executable File ACLs
+  - Permissions to Start/Stop/Reconfigure Services and Unquoted/Writable Binary Paths
+  - Scheduled Tasks, Batch Logon Rights, and Choosing Execution Context
+  - Inspecting Service Tokens, Events, and Effective Rights vs. Interactive Sessions
+- level1: Linux Container Permissions
+  level2:
+  - Container UID/GID vs. Effective Permissions on Host Filesystems
+  - Dockerfile USER Instruction vs. Runtime --user Override
+  - Aligning UID/GID, Supplementary Groups, and Directory Rights for Bind Mounts
+  - Named Volume Ownership and Initialization Behavior
+  - Root Inside Containers, User Namespaces, and UID/GID Remapping
+  - Rootless Containers, Subordinate IDs (/etc/subuid), and Resource Limits
+  - Default Capabilities, --cap-drop, --cap-add, and no-new-privileges
+  - Risks of --privileged, Host Device Mounts, and the Docker Socket
+  - Read-Only Root Filesystems, tmpfs Mounts, and Writable App Paths
+  - SELinux Labels, AppArmor Profiles, and seccomp Filters for Containers
+  - Preserving Ownership and Modes Across COPY, Archives, and Multi-Stage Builds
+  - Testing Images as Non-Root with Production-Like Volume Mounts
+- level1: Windows Containers and WSL Permissions
+  level2:
+  - ContainerUser vs. ContainerAdministrator in Windows Containers
+  - ACLs on Windows Container Images, Volumes, and Shared Directories
+  - Network Identity and gMSA Integration in Windows Containers
+  - Process Isolation vs. Hyper-V Isolation and Host Permissions
+  - WSL root vs. Windows Administrator Privileges
+  - Linux Permissions in WSL vs. NTFS Permissions on Mounted Windows Drives
+  - DrvFs metadata Mount Options, umask, and Permission Mapping
+  - Troubleshooting Shared Data Permissions Across Windows, WSL, and Docker Desktop
+- level1: Kubernetes Pod and Cluster Permissions
+  level2:
+  - Kubernetes API Identity, ServiceAccounts, and Container Process UID/GID
+  - Kubernetes RBAC vs. In-Container Filesystem Permissions
+  - runAsUser, runAsGroup, and runAsNonRoot in securityContext
+  - fsGroup, supplementalGroups, and Volume Access
+  - fsGroupChangePolicy, CSI Drivers, and Volume Ownership Limits
+  - allowPrivilegeEscalation, Capabilities, and readOnlyRootFilesystem
+  - seccompProfile, SELinux, and AppArmor Support in Clusters
+  - Permissions on Secrets, ConfigMaps, Projected Volumes, and SA Tokens
+  - Init Containers, Persistent Data, and Recursive chown Risks
+  - Verifying Pods via Effective UID/GID, Events, and Admission Policies
+- level1: Least-Privilege Design
+  level2:
+  - Building a Subject-Resource-Action Access Matrix
+  - Separating Personal, Admin, Deployment, and Service Accounts
+  - Role-Based Group Grants and Explicit Resource Ownership
+  - Separating Read, Write, Execute, Delete, and ACL-Management Rights
+  - Task-Scoped Delegation with sudo, Service ACLs, and Equivalents
+  - Scoping Permissions Across Dev, Test, and Production Environments
+  - Time-Bound Elevated Access and Revocation Workflows
+  - Protecting SSH Keys, Service Passwords, Tokens, and Secret Files
+  - Assessing Risks of Writable Code, Config, or Dirs Used by Privileged Processes
+  - Testing Both Allowed Operations and Expected Denials
+- level1: Linux Access Auditing
+  level2:
+  - Inventorying Accounts, Groups, Anomalous UIDs/GIDs, and Stale Users
+  - Auditing UID 0 Accounts, Login Shells, and Expiration Policies
+  - Finding World-Writable Files, Unowned Files, and Risky Directory Modes
+  - Inventorying setuid, setgid, File Capabilities, and Privileged Groups
+  - Reconciling POSIX Modes, ACLs, sudoers Rules, and MAC Policies
+  - Reading Login, Auth, and sudo Logs via journald and Log Files
+  - Configuring auditd Rules for Account, Permission, and Sensitive File Changes
+  - Distinguishing Login UID (auid), Real UID, and Effective UID in Audit Events
+  - Querying Events with ausearch and aureport and Correlating Processes
+  - Securing Audit Logs, Managing Retention, and Flagging Baseline Drift
+- level1: Windows Access Auditing
+  level2:
+  - Inventorying Local Accounts, Groups, Admins, and Service Accounts
+  - Auditing Logon Rights, User Rights Assignments, and Effective GPOs
+  - Configuring Advanced Audit Policy Categories
+  - SACLs and Object Access Audit Event Generation
+  - Investigating Successful/Failed Logons and Logon Types
+  - Tracking Account, Group, ACL Changes, and Privilege Use Events
+  - Correlating SIDs, Logon IDs, Process IDs, and Objects in Security Logs
+  - Collecting Events with Event Viewer, Get-WinEvent, and WEF
+  - Auditing Anomalous ACLs, Unresolved SIDs, and Broken Inheritance
+  - Preserving Audit Evidence, Protecting Logs, and Balancing Signal vs. Volume
+- level1: Troubleshooting Linux Permissions
+  level2:
+  - Distinguishing Permission Denied, Operation Not Permitted, and Read-Only Filesystem
+  - Capturing Failing Command, Errno, Identity, Groups, and Execution Context
+  - Checking Every Path Component with namei, ls, and stat
+  - Inspecting ACLs, Masks, and Effective Permissions with getfacl
+  - Checking Symlinks, Mount Points, noexec/nosuid Flags, and Read-Only State
+  - Checking Immutable/Append-Only Attributes and Filesystem Limits
+  - Reconciling Numeric UIDs/GIDs When Names or NSS Sources Change
+  - Checking Capabilities, Special Bits, and SELinux/AppArmor Policies
+  - Tracing Access Denials with strace, Audit Logs, and Service Logs
+  - Spotting Unlinked Open Files, Stale Process Groups, and Env Differences
+  - 'Diagnosing Unrunnable Scripts: Dir Permissions, Interpreter, or noexec Mounts'
+  - Applying Minimal Fixes, Reproducing, and Retesting Under the Exact Account
+- level1: Troubleshooting Windows Permissions
+  level2:
+  - Capturing Access Is Denied Errors, Error Codes, Paths, and Caller Identity
+  - Inspecting Tokens, UAC, Groups, and Privileges with whoami and Process Tools
+  - Checking Owner, Explicit/Inherited ACEs, and Effective Access
+  - Analyzing Deny ACEs and ACE Evaluation Order in DACLs
+  - Correlating NTFS Permissions, SMB Share Permissions, and Network Sessions
+  - Checking User Rights, Logon Types, GPOs, and Service Permissions
+  - Using Process Monitor to Pinpoint Operation, Target, and ACCESS DENIED
+  - Distinguishing ACCESS DENIED from SHARING VIOLATION, File Locks, and Missing Paths
+  - Spotting EFS, Controlled Folder Access, Integrity Levels, and Endpoint Security
+  - Diagnosing Access Errors on Registry Keys, Named Pipes, Services, and Tasks
+  - Resolving Orphaned SIDs, Stale Tokens, and Interactive vs. Service Contexts
+  - Fixing ACLs or Policy Root Causes and Verifying Access Afterward
+- level1: Troubleshooting Container Permissions
+  level2:
+  - Reconciling Image Identity, Runtime Config, and Running Process UID/GID
+  - Comparing Container UID/GID Against Host Bind-Mount Ownership
+  - Checking User Namespace Remapping, Rootless Mode, and Sub-IDs
+  - Auditing Supplemental Groups, fsGroup, and CSI-Provisioned Volume Rights
+  - Separating Image Build Errors, Volume Init Errors, and App Runtime Errors
+  - Checking Read-Only Root Filesystems, Mount Paths, and Temp Directories
+  - Reading SELinux, AppArmor, and seccomp Denial Logs
+  - Checking Dropped Capabilities, no-new-privileges, and Privileged Calls
+  - Analyzing Permission Differences Across Local, Compose, CI, and Kubernetes
+  - Verifying Fixes with Fresh Containers, Existing Data, and Non-Root Users
+- level1: Linux Hands-On Labs
+  level2:
+  - Provisioning Users, Groups, and Shared Directories from a Role Matrix
+  - Observing UID/GID, Primary Group, and Supplementary Groups Across Logins
+  - Calculating and Verifying Read, Write, and Execute Access on Files and Dirs
+  - Configuring setgid, Sticky Bit, and umask and Inspecting New Files
+  - Designing Multi-Group POSIX ACLs and Verifying Masks and Default ACLs
+  - Delegating a Scoped Administrative Task with sudoers
+  - Running a Hardened systemd Service Under a Dedicated Low-Privilege Account
+  - Reproducing Access Errors and Diagnosing with namei, getfacl, and strace
+  - Running a Non-Root Container App with Properly Permissioned Bind Mounts
+  - Deprovisioning Users, Auditing Residual Rights, and Restoring Baseline Config
+- level1: Windows Hands-On Labs
+  level2:
+  - Creating Users, Groups, and Folder Hierarchies by Job Role
+  - Inspecting SIDs, Tokens, UAC, and Privileges in Standard vs. Elevated Sessions
+  - Designing NTFS ACLs Separating Read, Modify, and ACL Administration
+  - Testing Inheritance, ACE Scope, and Parent Folder Delete Rights
+  - Combining SMB Share and NTFS Permissions and Verifying from a Client
+  - Running a Service or Scheduled Task Under a Least-Privilege Account
+  - Backing Up, Modifying, and Restoring ACLs with icacls or PowerShell
+  - Enabling Audit Policy, Setting a SACL, and Tracing a Denied Access Event
+  - Diagnosing Access Is Denied with Effective Access and Process Monitor
+  - Revoking Group Membership, Refreshing Tokens, and Confirming Access Removal
+- level1: Operations and Incident Response
+  level2:
+  - Baselining Accounts, Groups, ACLs, and Delegation Rules
+  - Preparing Permission Backups, Break-Glass Accounts, and Rollback Plans
+  - Periodic Access Reviews and Post-Change Audits
+  - Detecting Permission Drift After Deploys, Syncs, Restores, and Migrations
+  - Executing Bulk Permission Changes with Scope, Logging, and Checkpoints
+  - Revoking Sessions, Credentials, and Residual Rights on Account Compromise
+  - Collecting Evidence of Identity, Effective Access, and Change History
+  - Recovering Administrative Access After Broken sudoers or ACL Misconfigurations
+  - Handover Checklists and Sign-Off Criteria Across Linux, Windows, and Containers

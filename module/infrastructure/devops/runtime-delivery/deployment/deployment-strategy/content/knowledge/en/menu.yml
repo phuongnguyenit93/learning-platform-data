@@ -1,0 +1,385 @@
+menu:
+- level1: Deployment Strategy Overview
+  level2:
+  - What Is a Deployment Strategy and How It Shapes Operational Risk
+  - Separating Deployment, Feature Release, and Traffic Shifting
+  - Aligning App Versions, Config, Data, and Runtime Environments
+  - Deployment Strategy vs. CI/CD Pipelines and Orchestration Tools
+  - Understanding Blast Radius When Multiple Versions Coexist
+  - Landscape of Recreate, Rolling Update, Blue-Green, Canary, and Techniques
+  - Why Zero-Downtime Must Be Verified Rather Than Assumed
+  - Prerequisites and Roadmap for Selecting Deployment Strategies
+- level1: Strategy Selection Criteria
+  level2:
+  - Defining Downtime Tolerance and Availability Requirements
+  - Evaluating Risk Tolerance, Blast Radius, and Recoverability
+  - Classifying Stateless Apps, Stateful Apps, and Background Workers
+  - Assessing Multi-Version Coexistence Readiness
+  - Evaluating Traffic Routing and Per-Version Observability Capabilities
+  - Balancing Spare Capacity, Cost, and Rollout Duration
+  - Analyzing Compliance, Approvals, and Maintenance Window Constraints
+  - Choosing Strategies by Change Characteristics Rather Than One-Size-Fits-All
+  - Building a Decision Matrix with Assumptions and Exclusions
+- level1: Pre-Deployment Preparation
+  level2:
+  - Defining Deployment Units and Immutable Artifact Identities
+  - Binding Source Revision, Config, and Artifact in a Release Record
+  - Verifying Parity Between Test and Target Environments
+  - Checking Permissions, Connectivity, Quotas, and Headroom
+  - Defining Go, Pause, Abort, and Completion Criteria
+  - Preparing Rollback Targets, Backups, and Data Safeguards
+  - Checking API, Schema, and Dependency Compatibility Ahead of Rollout
+  - Assigning Operators, Approvers, and Incident Responders
+  - Building a Pre-Flight Checklist and Capturing Verification Evidence
+- level1: Recreate Deployment
+  level2:
+  - Stopping Old Instances Before Starting the New Version
+  - Planned Recreate vs. Uncontrolled Simultaneous Replacement
+  - When Downtime Is Acceptable or Coexistence Is Impossible
+  - Planning Maintenance Windows and Communicating User Impact
+  - Estimating Downtime Across Shutdown, Startup, and Readiness
+  - Draining In-Flight Requests and Halting New Work Before Stop
+  - Verifying the New Version Before Reopening Traffic
+  - Preparing Recovery Plans If the New Version Fails to Start
+  - Evaluating Recreate Benefits, Limits, and Data Risks
+- level1: Rolling Update Deployment
+  level2:
+  - Replacing Instances Incrementally with Rolling Updates
+  - Choosing Batch Size and Replacement Order by Blast Radius
+  - Surge Capacity vs. Allowed Unavailable Capacity
+  - Ensuring Old and New Versions Coexist Safely During Rollout
+  - Waiting for Startup, Warm-Up, and Readiness Before Next Batch
+  - Deregistering Instances and Draining Active Connections
+  - Tracking Progress, Pausing, and Resuming Batch Rollouts
+  - Containing a Failed Batch Without Cascading Degradation
+  - Coordinating Rolling Updates with Autoscaling
+  - Evaluating Total Rollout Time and Multi-Batch Rollback Complexity
+- level1: Blue-Green Deployment
+  level2:
+  - 'Blue and Green Environments: Active vs. Idle Roles'
+  - Preparing the Target Environment with Versioned Artifacts and Config
+  - Validating the Standby Environment Before Shifting Production Traffic
+  - 'Choosing the Cutover Layer: Load Balancer, Proxy, or Router'
+  - Fast Traffic Cutover vs. True Atomic Switching
+  - Handling Long-Lived Connections, Caches, and Sessions on Cutover
+  - Shared vs. Separate Databases Between Blue and Green
+  - Switching Back Safely and Verifying Data Compatibility
+  - Deciding How Long to Retain the Previous Environment
+  - Evaluating Cost, Config Drift, and Limits of Blue-Green
+- level1: Canary Deployment
+  level2:
+  - Understanding Canary Releases for a Subset of Traffic or Users
+  - Selecting Meaningful Baseline and Canary Cohorts
+  - Instance Count Ratio vs. Actual Traffic Percentage
+  - Routing by Weight, User, Tenant, or Request Attributes
+  - Choosing Initial Weight, Bake Time, and Promotion Criteria
+  - Minimum Sample Sizes and Handling Low-Traffic Services
+  - Comparing Errors, Latency, Load, and Business Metrics Across Versions
+  - Spotting Shared DB, Cache, and Dependency Interference
+  - Halting Promotion, Isolating Canary, and Draining on Threshold Breach
+  - Promoting Canary to Full Traffic and Retiring the Baseline
+- level1: Progressive Delivery
+  level2:
+  - What Is Evidence-Driven Progressive Delivery
+  - Designing Staged Rollout, Expansion, and Verification Phases
+  - Stepping by Time, Traffic Percentage, or Audience Segment
+  - Combining Automated Metric Analysis with Manual Approval Gates
+  - Defining Hold, Advance, Pause, and Abort Conditions
+  - Handling Conflicting Signals or Missing Telemetry During a Stage
+  - Setting Stage Timeouts and Preventing Stalled Rollouts
+  - Preserving Rollout State Across Controller Restarts
+  - Progressive Delivery vs. A/B Testing and Routine Autoscaling
+- level1: Traffic Management and Routing
+  level2:
+  - 'Traffic Control Points: DNS, Load Balancer, Gateway, and Service Mesh'
+  - Weighted Traffic Splitting vs. Deterministic Cohort Routing
+  - Maintaining Version Stickiness via Cookies, Headers, or Keys
+  - How DNS TTL, Caches, and Resolvers Delay Traffic Shifts
+  - Per-Request vs. Per-Connection Backend Selection
+  - Managing HTTP, gRPC, WebSocket, and Long-Lived Connections
+  - Coordinating Backend Registration, Health Checks, and Draining
+  - Preventing External Users from Spoofing Canary Routing Headers
+  - Verifying Actual Traffic Distribution via Version-Tagged Telemetry
+  - Recovering Routing Rules When the Traffic Controller Fails
+- level1: Shadow Traffic and Mirroring
+  level2:
+  - How Shadow Traffic Mirrors Live Requests to Test Versions
+  - Live User Responses vs. Discarded Evaluation Responses
+  - Choosing the Mirroring Point and Sampling Mirror Rate
+  - Preventing Duplicate Writes, Payments, or Notifications
+  - Masking Sensitive Data and Securing Mirrored Traffic Streams
+  - Diffing Responses Across Timing, State, and Ordering Differences
+  - Isolating Resources So Shadowing Never Overloads Production
+  - Live Traffic Mirroring vs. Recorded Traffic Replay
+  - Limits of Shadow Validation and Moving to Live Serving
+- level1: Feature Flags
+  level2:
+  - Decoupling Feature Activation from Code Deployment with Flags
+  - Release, Ops, Experiment, and Permission Flags
+  - Dark Launch vs. Canary vs. Shadow Traffic Validation Scope
+  - Targeting Rules and Consistent Flag Evaluation
+  - Safe Fallback Defaults When the Flag Service Is Unreachable
+  - Using Kill Switches to Disable Faulty Behavior Instantly
+  - Managing Flag Interactions and Combinatorial Test Scope
+  - Testing Both Flag-On and Flag-Off Paths During Transition
+  - Managing Flag Permissions, Audit History, and Environment Scopes
+  - Assigning Flag Owners, Expiry Dates, and Cleanup Plans
+  - Disabling a Flag vs. Artifact Rollback and Data Undo
+- level1: A/B Testing
+  level2:
+  - Product Experimentation Goals vs. Deployment Risk Mitigation
+  - Defining Hypotheses, Primary Metrics, and Guardrail Metrics
+  - 'Choosing Randomization Units: User, Session, or Tenant'
+  - Ensuring Sticky Assignment Without Cohort Flipping
+  - Evaluating Sample Size, Runtime, and Sample Ratio Mismatch
+  - Accounting for Seasonality, Concurrent Changes, and Spillover
+  - Setting Safety Stop Conditions Before Measuring Business Lift
+  - Combining A/B Testing with Canary or Feature Flags Properly
+  - Concluding Experiments, Recording Decisions, and Cleaning Up
+- level1: Ring Deployment
+  level2:
+  - Understanding Ring Deployment and Graduated Exposure Scopes
+  - Organizing Internal, Opt-In, Representative, and Broad Rings
+  - Selecting Rings to Avoid Testing Only Low-Risk Workloads
+  - Segmenting Rings by Tenant, Customer Tier, or Operational Cluster
+  - Setting Ring Promotion Gates and Soak Intervals
+  - Keeping Tightly Coupled Tenants on Consistent Versions
+  - Handling Customers Requiring Custom Windows or Pinned Versions
+  - Managing Ring Exceptions and Bounding Active Version Spread
+  - Ring Deployment vs. Percentage-Based Canary Releases
+- level1: Multi-Region Deployment
+  level2:
+  - 'Deployment Scopes: Instance, Availability Zone, Region, and Cluster'
+  - Structuring Deployment Waves to Contain Blast Radius
+  - Ordering Regions by Traffic, Criticality, and Observability
+  - Verifying Failover Capacity When a Region Is Drained
+  - Maintaining Cross-Region Compatibility Across Mixed Versions
+  - Coordinating Rollouts with Data Replication and Shared Services
+  - Halting the Global Campaign When One Region Fails
+  - Version Rollback vs. Regional Traffic Failover for Recovery
+  - Monitoring Version Skew and Confirming Post-Rollout Convergence
+- level1: Version Compatibility
+  level2:
+  - Designing Compatibility While Versions N and N+1 Coexist
+  - Maintaining API Compatibility Across Clients, Gateways, and Services
+  - Managing Schema Evolution for Events and Messages
+  - Handling Cache Format, Key Versioning, and TTL Changes
+  - Ensuring Sessions and Tokens Written by N+1 Are Readable by N
+  - Additive Changes vs. Breaking Contract Changes
+  - Sequencing Upgrades Across Producers, Consumers, and Dependencies
+  - Defining Compatibility Windows and Deprecation Criteria
+  - Contract Testing Across Mixed-Version Combinations
+  - Identifying Changes That Cannot Roll Back via Artifact Swap Alone
+- level1: Database Migrations
+  level2:
+  - Separating App Deployment from Schema and Data Migrations
+  - Applying Expand-Migrate-Contract for Zero-Downtime Compatibility
+  - Adding Columns or Tables Before Changing Read/Write Behavior
+  - Running Throttled, Checkpointed, Resumable Data Backfills
+  - Dual Reads, Dual Writes, and Data Inconsistency Risks
+  - Assessing Table Locks, Duration, and Impact of DDL Changes
+  - Ordering Database Migrations Relative to Application Cutovers
+  - Deferring Contract Drops Until the Rollback Window Closes
+  - Handling Failed or Partially Applied Migrations
+  - Code Rollback vs. Down-Migrations vs. Backup Restore
+  - Validating Data Integrity Before Contracting Old Schema
+- level1: Queues and Background Workers
+  level2:
+  - Deploying Queue Consumers vs. HTTP Request Services
+  - Scoping Canary Tests by Consumer Group, Message Type, or Partition
+  - Keeping Message Contracts Compatible Across Producer and Consumer Versions
+  - Stopping Message Polling and Completing In-Flight Jobs Before Exit
+  - Managing Acks, Retries, and Duplicate Task Processing
+  - Designing Idempotent Handlers for Tasks with Side Effects
+  - Monitoring Backlog, Message Age, Throughput, and DLQs
+  - Preventing Two Versions from Running Duplicate Cron or Singleton Jobs
+  - Handling Long-Running Jobs and Checkpoints During Termination
+  - Rolling Back Consumers Without Breaking Processing of Enqueued Messages
+- level1: Sessions and Connections
+  level2:
+  - In-Process State vs. Externalized Session State
+  - Evaluating Sticky Sessions and Cross-Version Session Continuity
+  - Designing Graceful Shutdown and Traffic Draining Order
+  - Configuring Drain Periods, Grace Timeouts, and In-Flight Requests
+  - Aligning Timeouts Across App, Proxy, Load Balancer, and Platform
+  - Protecting Active Transactions When Instances Are Replaced
+  - Handling WebSockets, gRPC Streams, and Persistent Connections on Rollout
+  - Detecting Retry-Induced Duplicates and Using Idempotency Keys
+  - Warming Up Connection Pools, Caches, and JIT Before Serving Load
+- level1: Health Checks and Readiness
+  level2:
+  - Startup, Readiness, Liveness Probes, and Post-Deploy Smoke Tests
+  - Designing Readiness Checks That Reflect True Serving Ability
+  - Avoiding Cascading Outages from Deep Dependency Health Checks
+  - Process Alive vs. Business Capability Operational
+  - Tuning Failure Thresholds, Intervals, and Startup Grace Periods
+  - How Health Check Transitions Trigger Traffic Addition and Removal
+  - Validating Critical Paths with Synthetic Probes
+  - Coordinating Readiness with Warm-Up and Backend Registration
+  - Testing Probe Behavior Under Partial Dependency Degradation
+- level1: Release Observability and Analysis
+  level2:
+  - Tagging Telemetry with Version, Environment, Region, and Cohort
+  - Tracking Error Rate, Latency, Traffic, and Saturation
+  - Selecting Business Indicators Reflecting User Impact
+  - Comparing the New Version Against the Baseline Under Equal Conditions
+  - Analyzing Latency Percentiles Instead of Relying on Averages
+  - Using Logs and Traces to Isolate Version-Specific Regressions
+  - Building Release Dashboards by Stage and Blast Radius
+  - Handling Delayed Telemetry, Missing Labels, and Low Sample Sizes
+  - Filtering Noise from Autoscaling, Traffic Shifts, or Dependencies
+  - Tying Rollout Thresholds to SLOs, Error Budgets, and Risk Tolerance
+- level1: Verification Gates and Promotion
+  level2:
+  - Defining Pre-Deploy, In-Rollout, and Post-Deploy Gates
+  - Absolute Thresholds vs. Baseline-Relative Comparison Gates
+  - Setting Minimum Observation Windows and Sample Thresholds
+  - Distinguishing Warning, Pause, and Auto-Abort Conditions
+  - Handling Insufficient Data Without Defaulting to Pass
+  - Combining Synthetic Tests, System Metrics, and Business Checks
+  - Configuring Approvers, Timeouts, and Approval Audit Evidence
+  - Managing Time-Bounded Gate Overrides with Documented Reasons
+  - Preventing Rollback Flapping from Noisy or Oscillating Metrics
+  - Confirming Post-Rollout Success and Handing Off to Steady-State Ops
+- level1: Rollback and Roll-Forward
+  level2:
+  - Version Rollback vs. Fixing Forward
+  - Defining Rollback Triggers and Decision Authority
+  - Keeping Prior Artifacts, Compatible Config, and Re-Deployability Ready
+  - Rolling Back via Traffic Shift, Instance Replacement, or Config Restore
+  - Assessing Side Effects of Data Written by the New Version
+  - Choosing Roll-Forward When Rollback Is Unsafe or Infeasible
+  - Handling Partial Rollbacks Across Multi-Service or Multi-Region Fleets
+  - Verifying Actual Service Recovery Rather Than Just Command Exit
+  - Preserving Evidence, Blocking Bad Releases, and Communicating Status
+  - Running Rollback Drills and Measuring Actual Recovery Time
+- level1: Configuration and Secrets During Rollout
+  level2:
+  - Distinguishing Artifact Changes from Configuration Changes
+  - Versioning Config Alongside Deployments for Traceability
+  - Startup-Time Configuration vs. Dynamic Runtime Reloading
+  - Keeping Config Compatible While Two App Versions Coexist
+  - Phased Secret Rotation with Dual-Valid Overlap Windows
+  - Coordinating Certificate, Signing Key, and Connection String Updates
+  - Verifying Config Propagation and Catching Partial Updates
+  - Rolling Back Config Safely Without Restoring Revoked Secrets
+  - Keeping Secrets Out of Deploy Logs, Artifacts, and Routing Flags
+- level1: CI/CD and GitOps Delivery
+  level2:
+  - Modeling Strategies as Stages with Explicit Inputs and Transitions
+  - Imperative Pipelines vs. Declarative Reconciliation Controllers
+  - Promoting the Same Verified Artifact Across Environments
+  - Concurrency Locks and Queuing Overlapping Deployments
+  - Cancelling, Resuming, and Re-Running Interrupted Rollouts
+  - Recording Traffic Shift Decisions and Gate Analysis per Release
+  - Combining Human Approvals with Least-Privilege Automation
+  - Accounting for GitOps Reconciliation Overwriting Emergency Edits
+  - Reconciling Hotfix Changes Back into Declarative Source Config
+  - Separating Strategy Principles from Tool-Specific Syntax
+- level1: Kubernetes Deployments
+  level2:
+  - Mapping Recreate and RollingUpdate to Kubernetes Deployments
+  - maxSurge, maxUnavailable, and Actual Pod Scheduling Capacity
+  - Coordinating startupProbe, readinessProbe, and minReadySeconds
+  - Tracking Rollout Status and progressDeadlineSeconds Limits
+  - kubectl rollout history, App Rollback, and Data Rollback
+  - terminationGracePeriodSeconds, preStop Hooks, and Endpoint Removal
+  - PodDisruptionBudget Scope vs. RollingUpdate Constraints
+  - Implementing Blue-Green with Separate Workloads and Service Selectors
+  - Replica-Count Canary vs. Weighted Traffic-Split Canary
+  - When You Need Ingress, Service Mesh, or Rollout Controllers
+  - Update Strategies for StatefulSet, DaemonSet, and Job
+  - Coordinating HPA, the Scheduler, and Cluster Capacity During Rollouts
+- level1: VM and Bare-Metal Deployments
+  level2:
+  - Organizing Old and New Host Groups by Version Identity
+  - Rolling Host Group Updates and Load Balancer Deregistration
+  - Using Immutable VM Images Over Untraceable In-Place Edits
+  - Warming Up and Validating New Hosts Before Taking Traffic
+  - Blue-Green with Two Instance Groups and Cutover Controls
+  - Immutable Instance Replacement vs. In-Place App Updates
+  - Ordering Upgrades for Leader-Elected or Quorum Services
+  - Handling Unreachable Hosts and Split Deployment States
+  - Decommissioning Old Hosts After Connection and Data Verification
+- level1: Serverless Deployments
+  level2:
+  - Function Versions, Aliases/Revisions, and Platform Routing
+  - Progressive Rollouts Using Provider Traffic Splitting
+  - Evaluating Cold Starts, Concurrency, and Execution Quotas
+  - Verifying Compatibility Between Function Code, Config, and Triggers
+  - Synchronous Invocations vs. Asynchronous Event Triggers
+  - Handling Retries, Duplicates, and In-Flight Events on Version Shift
+  - Monitoring Error Rates and Latency per Function Version or Alias
+  - Rolling Back Routing Aliases and Auditing Delivered Events
+  - Checking Platform Limits Before Standardizing Across All Functions
+- level1: Capacity and Cost Management
+  level2:
+  - Calculating Resource Overhead During Coexistence Windows
+  - Assessing Load Redistribution Across Remaining Instances in a Batch
+  - Budgeting CPU, Memory, Connections, IPs, and Cloud Quotas
+  - Costing Blue-Green Standby Environments and Rollback Windows
+  - Estimating Extra Load from Shadow Traffic, Tests, and Cache Warm-Up
+  - Coordinating Autoscaling with Incremental Traffic Increases
+  - Avoiding Scaling Down the Baseline Too Early
+  - Cleaning Up Orphaned Canary/Green Resources After Aborts
+  - Balancing Observation Duration, Risk, and Operational Cost
+- level1: Testing Deployment Strategies
+  level2:
+  - Building Staging Environments That Replicate Rollout Stages
+  - Testing Contracts Across Old, New, and Dependent Services
+  - Load Testing Capacity During Instance Drain and Replacement
+  - Simulating Slow Starts, Readiness Failures, and Load-Only Bugs
+  - Testing In-Flight Requests, Sessions, and Long Streams Across Cutovers
+  - Testing Migrations and Backfills at Production-Like Data Scale
+  - Testing Rollout Analyzers Under Missing Data or Lost Baselines
+  - Drilling Mid-Rollout Pauses, Resumes, and Rollbacks
+  - Verifying Retried Requests Cause No Unintended Side Effects
+  - Defining Acceptance Evidence for Availability Goals
+- level1: Security and Governance
+  level2:
+  - Least-Privilege Access for Deploy, Traffic Shift, and Flag Changes
+  - Verifying Artifact Provenance and Integrity Before Release
+  - Isolating Preview/Canary Environments and Access Scopes
+  - Protecting Canary Cohorts from Unauthorized External Targeting
+  - Protecting PII in Shadow Traffic and Release Analytics
+  - Auditing Approvers, Operator Actions, and Emergency Overrides
+  - Expiring, Monitoring, and Reviewing Break-Glass Exceptions
+  - Expediting Security Hotfixes When Standard Bake Times Cannot Wait
+  - Meeting Compliance Obligations and Retaining Release Evidence
+- level1: Deployment Incidents and Diagnostics
+  level2:
+  - Debugging Stalled Rollouts from Capacity Limits or Unready Pods
+  - Diagnosing Drain Error Spikes from Mismatched Timeouts
+  - Why Users Still Reach Old Versions After Traffic Cutover
+  - Debugging Actual Canary Traffic Skewing from Configured Weights
+  - Detecting Unrepresentative or Traffic-Starved Canary Cohorts
+  - Diagnosing Bugs Triggered Only When Two Versions Coexist
+  - Handling Queue Backlogs After Consumer or Worker Upgrades
+  - When Global Averages Look Green While One Region or Tenant Fails
+  - Handling Failed Rollbacks Due to Incompatible Schema, Config, or Secrets
+  - Documenting Timelines, Root Causes, and Preventive Actions
+- level1: Composing Hybrid Strategies
+  level2:
+  - Combining Blue-Green with Canary Before Full Cutover
+  - Combining Rolling Updates with Feature Flags to Separate Infra and Logic Risk
+  - Running Canaries Inside Each Ring or Region of a Large Rollout
+  - Using Shadow Traffic to Gather Evidence Before Live Serving
+  - Choosing Planned Recreate for Non-Coexistent Changes
+  - Synchronizing App Rollouts with Expand-Migrate-Contract Phases
+  - Tailoring Strategies for Interdependent Multi-Service Systems
+  - Comparing Composite Options by Goals, Constraints, Cost, and Recovery
+  - Spotting Over-Engineered Rollout Designs Beyond Team Capacity
+- level1: Capstone Deployment Strategy Labs
+  level2:
+  - 'Lab: Assessing a Sample Service and Writing a Strategy Selection Record'
+  - 'Lab: Running a Scheduled Recreate Deployment and Measuring Downtime'
+  - 'Lab: Running a Rolling Update Under Load and Measuring Batch Errors'
+  - 'Lab: Building Blue-Green Environments and Drilling Cutover and Rollback'
+  - 'Lab: Running a Canary Rollout with Baseline, Analysis Gates, and Auto-Abort'
+  - 'Lab: Decoupling Feature Release with Flags and Drilling a Kill Switch'
+  - 'Lab: Mirroring Shadow Traffic Without Duplicate Writes or Alerts'
+  - 'Lab: Executing an Expand-Migrate-Contract Schema Change'
+  - 'Lab: Multi-Ring Rollout That Halts Automatically on Ring Failure'
+  - 'Lab: Upgrading Queue Consumers Under Load and Verifying Backlog and Idempotency'
+  - 'Lab: Simulating a Failed Rollout, Capturing Evidence, and Verifying Recovery'
+  - 'Capstone: Finalizing Deployment Report, Cleanup, and Ops Handover'

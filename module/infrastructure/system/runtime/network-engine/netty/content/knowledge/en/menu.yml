@@ -1,0 +1,484 @@
+menu:
+- level1: Netty Overview
+  level2:
+  - What Netty Is and the Network Programming Problems It Solves
+  - Netty in Relation to the JVM, OS, and Applications
+  - Asynchronous and Event-Driven I/O Framework
+  - How Netty Networking Differs from a Servlet Container
+  - Clients, Servers, and Protocols You Can Build with Netty
+  - From Sockets to Channel, EventLoop, Pipeline, and Handler
+  - Distinguishing Netty, Java NIO, and High-Level Protocol Libraries
+  - Distinguishing Netty, Reactor Netty, and Spring WebFlux
+  - Benefits, Costs, and When Not to Use Netty Directly
+  - Choosing Compatible Netty, Java, and Module Versions
+  - Core Terminology and Netty Learning Path
+- level1: Networking Fundamentals
+  level2:
+  - Sockets, Local Addresses, and Remote Addresses
+  - TCP Provides a Byte Stream, Not Message Boundaries
+  - Fragmentation, Coalescing, and Why Reads Differ from Writes
+  - TCP Connections, Half-Close, and Full Close
+  - UDP and Datagram Boundaries
+  - Latency, Throughput, and Concurrent Connections
+  - OS Send and Receive Buffers
+  - How I/O Readiness Differs from Application Message Readiness
+  - Slow Clients, Slow Networks, and Data Buildup
+  - Timeouts, Connection Errors, and Ambiguous Outcome States
+  - Transport Protocols vs. Application Protocols
+- level1: Java I/O and Reactor
+  level2:
+  - Blocking I/O and the Thread-Per-Connection Model
+  - Non-Blocking I/O with Channel, Selector, and SelectionKey
+  - Read, Write, Accept, and Connect in an Event Selector Loop
+  - Partial Reads, Partial Writes, and State Tracking
+  - The Reactor Pattern and Separating Accept from Connection Handling
+  - Single Reactor vs. Multi-Reactor
+  - How Reactor and Proactor Differ in Notification Mechanics
+  - What Netty Handles Instead of Raw Java NIO
+  - How Blocking Business Logic Still Stalls Non-Blocking Systems
+  - Tracing a Connection Across Threads
+- level1: Netty Architecture
+  level2:
+  - Channel as the Connection or Transport Endpoint Abstraction
+  - EventLoop and Channel Execution Scope
+  - EventLoopGroup and Distributing Multiple Channels
+  - ChannelPipeline and Per-Channel Processing Chains
+  - ChannelHandler and ChannelHandlerContext
+  - Bootstrap, ServerBootstrap, and ChannelInitializer
+  - ChannelFuture, ChannelPromise, and Asynchronous Results
+  - ByteBuf and Data Flow Through the Pipeline
+  - Transport, Codecs, and Application Protocol Logic
+  - Component Interactions from Bind to Message Processing
+  - Responsibility Boundaries Between Netty and Application Code
+- level1: Transports
+  level2:
+  - Java NIO Transport and Portability
+  - Epoll on Linux and kqueue on macOS/BSD
+  - Matching EventLoopGroup and Channel Classes to the Same Transport
+  - Checking Native Transport Availability at Runtime
+  - Packaging Native Artifacts by OS and CPU Architecture
+  - TCP Sockets, Datagram Sockets, and Unix Domain Sockets
+  - Configuring Socket Options Supported by Each Transport
+  - Level-Triggered vs. Edge-Triggered Behavior in Native Transports
+  - Context Switches, Syscall Overhead, and Optimization Potential
+  - Transport Fallback and Verifying Behavior
+  - Benchmarking Transports Instead of Assuming Native Is Always Faster
+- level1: EventLoop
+  level2:
+  - How One EventLoop Manages Multiple Channels
+  - Pinning Channels to EventLoops and Ordering Guarantees
+  - I/O Events, Task Queues, and Scheduled Tasks
+  - EventLoop Threads vs. External Caller Threads
+  - Accepting Connections and Processing Child Channels
+  - Sizing EventLoop Count by Workload and Resources
+  - Impact of Long-Running Work on Channels Sharing an EventLoop
+  - Blocking with Sleep, Sync I/O, or Future Waits on the EventLoop
+  - Submitting Tasks to an EventLoop from Other Threads
+  - Scheduling Tasks and Managing Cancellation
+  - Loop Latency and Detecting EventLoop Starvation
+  - Starting, Sharing, and Shutting Down EventLoopGroup
+- level1: Application Bootstrapping
+  level2:
+  - Configuring Bootstrap for Clients
+  - Configuring ServerBootstrap for Servers
+  - Boss and Worker Groups in a TCP Server
+  - Selecting Transport-Compatible Channel Classes
+  - ChannelInitializer and Building Pipelines for New Connections
+  - option vs. childOption by Channel Scope
+  - handler vs. childHandler in ServerBootstrap
+  - Bind Addresses, Remote Addresses, and Name Resolution
+  - ChannelOption, AttributeKey, and Per-Channel Configuration
+  - Handling Bind or Connect Failures
+  - Organizing Bootstrap Configuration by Environment
+  - Cleaning Up Resources on Partial Initialization Failure
+- level1: Channel and Lifecycle
+  level2:
+  - ServerChannel vs. Accepted Child Channels
+  - Open, Registered, Active, and Writable States
+  - channelRegistered and channelUnregistered
+  - channelActive and channelInactive
+  - channelRead and channelReadComplete
+  - bind, connect, disconnect, and close Semantics by Transport
+  - On-Demand Reading and autoRead Mode
+  - write, flush, and writeAndFlush
+  - closeFuture and Tracking Connection Termination
+  - Half-Closed Connections and Handling End-of-Input
+  - ChannelId, Attributes, and Connection Session State
+  - Managing Multiple Channels with ChannelGroup
+- level1: Pipeline
+  level2:
+  - Inbound Event Flow from Head to Tail of the Pipeline
+  - Outbound Operation Flow from Tail to Head of the Pipeline
+  - ChannelInboundHandler and ChannelOutboundHandler
+  - Ordering Codecs, Protocol Handlers, and Business Handlers
+  - ChannelHandlerContext and Event Propagation
+  - How ctx.write Differs from channel.write in Outbound Starting Point
+  - fireChannelRead and Inbound Forwarding Responsibility
+  - Terminal Handlers vs. Observing Handlers
+  - Adding, Replacing, and Removing Handlers Dynamically
+  - User Events and Control Signaling in the Pipeline
+  - Designing Error Handling Paths and Exception Handler Ordering
+  - Tracing a Message Through Both Inbound and Outbound Paths
+- level1: Handler Design
+  level2:
+  - ChannelInboundHandlerAdapter and ChannelDuplexHandler
+  - SimpleChannelInboundHandler and Typed Message Reception
+  - Per-Channel State vs. Shared State
+  - '@Sharable and Safety Conditions for Sharing Handlers Across Pipelines'
+  - handlerAdded, handlerRemoved, and Resource Lifecycle
+  - Thread Safety When Handlers Run Across Multiple Executors
+  - Avoiding Static Fields for Per-Connection Data
+  - Separating Framing, Protocol, and Business Handlers
+  - Forwarding, Transforming, or Consuming Messages
+  - Handling exceptionCaught and Deciding Whether to Keep or Close
+  - Keeping Handlers Focused and Avoiding Cyclic Pipeline Dependencies
+  - Verifying Event Ordering During Dynamic Handler Mutation
+- level1: Futures and Promises
+  level2:
+  - What ChannelFuture Represents in Network Operations
+  - Write Future Completion and Limits on Inferring Peer Receipt
+  - Listeners, Callbacks, and Inspecting Failure Causes
+  - sync, await, and the Impact of Synchronous Blocking
+  - Never Await a Future on the EventLoop Responsible for Completing It
+  - ChannelPromise and Completion Ownership
+  - Propagating Promises Through Outbound Handlers
+  - Composing Multiple Asynchronous Operations and Error Handling
+  - Cancelling Futures and Limits on In-Flight Operations
+  - Wait Timeout vs. Actual Operation Cancellation
+  - Adapting to CompletableFuture While Preserving Threading Clarity
+- level1: ByteBuf
+  level2:
+  - How ByteBuf Differs from NIO ByteBuffer
+  - capacity, maxCapacity, readerIndex, and writerIndex
+  - readableBytes, writableBytes, and Valid Buffer Regions
+  - get/set vs. read/write Index Behavior
+  - Marking, Resetting Indexes, and Peeking Reads
+  - Capacity Expansion and Copy Overhead
+  - Heap Buffers, Direct Buffers, and Backing Array Access
+  - Byte Order, Variable-Length Integers, and Character Encoding
+  - slice, duplicate, and Shared Backing Memory
+  - copy and Independent Memory Snapshots
+  - CompositeByteBuf and Combining Multiple Memory Regions
+  - Interoperating with NIO Buffers and External APIs
+  - Never Accessing ByteBuf After Ownership Ends
+- level1: Reference Counting
+  level2:
+  - Reference Counting and ByteBuf Lifecycle
+  - refCnt, retain, and release
+  - Identifying Buffer Ownership at Each Pipeline Stage
+  - Ownership Transfer on Forwarding or Writing Messages
+  - Derived Buffers, retainedSlice, and retainedDuplicate
+  - SimpleChannelInboundHandler and Automatic Release
+  - MessageToMessageDecoder, Encoders, and Input Buffer Management
+  - ByteBufHolder and Contained Buffer Ownership
+  - Passing Buffers to Asynchronous Tasks
+  - Releasing Buffers on Error Paths, Cancellation, and Channel Close
+  - ReferenceCountUtil and Generic Message Handling
+  - Double Release, Use-After-Release, and IllegalReferenceCountException
+  - Leak Detector, touch(), and Tracking Reference Leaks
+- level1: Memory Allocation
+  level2:
+  - ByteBufAllocator and Allocation Strategies
+  - PooledByteBufAllocator vs. UnpooledByteBufAllocator
+  - Pools, Arenas, Chunks, and Thread-Local Caches
+  - How Pooling Reduces Allocation Overhead and Retains Memory
+  - Heap Memory, Direct Memory, and Process Native Footprint
+  - Active Buffers vs. Pooled Memory Retained for Reuse
+  - Buffer Sizing, Fragmentation, and Cost of Retaining Large Buffers
+  - Zero-Copy at the ByteBuf Level and Practical Limits
+  - Zero-Copy File Transfers with FileRegion and Applicability
+  - Allocator Metrics and Off-Heap Memory Diagnostics
+  - Bounding Memory by Concurrent Load Rather Than Per-Connection Alone
+- level1: Codecs and Framing
+  level2:
+  - Codecs Turning Byte Streams into Application Messages
+  - ByteToMessageDecoder and Cumulating Partial Data
+  - Leaving readerIndex Unchanged Until a Full Frame Arrives
+  - Decoding Multiple Frames from a Single Read
+  - LineBasedFrameDecoder and Line-Delimited Protocols
+  - DelimiterBasedFrameDecoder and Delimiter Limits
+  - FixedLengthFrameDecoder and Fixed-Size Frames
+  - LengthFieldBasedFrameDecoder and Length-Field Parameters
+  - LengthFieldPrepender and Symmetric Encoding
+  - MessageToByteEncoder and Building Outbound Messages
+  - MessageToMessageDecoder and Object-to-Object Transformation
+  - Frame Limits, Malformed Data, and TooLongFrameException
+  - StringEncoder, StringDecoder, and Explicit Charsets
+  - Compression, Serialization, and Codec Ordering
+  - Testing Fragmentation, Frame Coalescing, and Invalid Inputs
+- level1: Application Protocols
+  level2:
+  - Defining Message Boundaries and Protocol Session State
+  - Designing Headers with Magic Bytes, Version, Type, and Length
+  - Validating Size Limits Before Allocating Memory from Input
+  - Request IDs and Request-Response Correlation
+  - Handshakes and Protocol Capability Negotiation
+  - Payload Encoding and Serialization Choices
+  - Checksums, Corruption Detection, and Integrity Limits
+  - State Machines for Valid Message Sequences
+  - Protocol Error Responses and Connection Close Decisions
+  - Version Compatibility and Optional Fields
+  - Designing Timeouts, Cancellation, and Late Responses
+  - Wire Format Documentation and Golden Test Vectors
+- level1: TCP Server
+  level2:
+  - Building a Minimal TCP Server from Bind to Shutdown
+  - Per-Connection Pipelines for Accepted Sockets
+  - Sending Greetings and Initializing Connection State
+  - Receiving, Decoding, and Responding to Messages
+  - One-Way, Request-Response, and Server Push Patterns
+  - Tracking Active Connections and Broadcasting to Clients
+  - Limiting Connections by Host and Identity
+  - Handling Client Disconnects While the Server Is Writing
+  - Enforcing Per-Connection Memory and Work Limits
+  - Decoupling Business Logic from Socket Management
+  - Stopping New Accepts While Draining Active Connections
+- level1: TCP Client
+  level2:
+  - Building a TCP Client and Observing Connect Outcomes
+  - DNS Resolution and Resolver Lifecycle Management
+  - Connect Timeouts and DNS, Routing, or Refusal Errors
+  - Sending Requests After the Channel Becomes Active
+  - Tracking In-Flight Pending Requests
+  - Correlating Responses and Handling Orphaned Replies
+  - Per-Request Timeouts on Shared Connections
+  - Pre-Connect Send Queues and Backlog Limits
+  - Connection Reuse and Connection Pool Design
+  - SimpleChannelPool, FixedChannelPool, and Pool Release Ownership
+  - Socket Health vs. Protocol-Level Readiness
+  - Failing Pending Requests When a Channel Closes
+- level1: UDP
+  level2:
+  - DatagramChannel and Connectionless Messaging
+  - DatagramPacket, Sender Addresses, and Recipient Addresses
+  - Bootstrapping UDP and Selecting Transports
+  - Datagram Boundaries vs. TCP Byte Streams
+  - Datagram Size, MTU, and IP Fragmentation Risks
+  - Packet Loss, Duplication, and Reordering
+  - Broadcast, Multicast, and Network Requirements
+  - Implementing Application-Level Timeouts and Reliability
+  - ByteBuf Management and DatagramPacket Ownership
+  - Rate Limiting and Preventing UDP Amplification
+- level1: HTTP/1.1
+  level2:
+  - HttpServerCodec and HttpClientCodec in the Pipeline
+  - HttpRequest, HttpResponse, and HttpContent Chunks
+  - FullHttpRequest, FullHttpResponse, and HttpObjectAggregator
+  - Streaming Bodies Instead of Buffering Full Payloads
+  - Chunked Transfer Encoding vs. TCP Segmentation
+  - HTTP Keep-Alive and Connection Close Semantics
+  - Request-Response Ordering and HTTP Pipelining
+  - Limiting Initial Line, Header, and Body Sizes
+  - Routing URIs, Methods, and Parameters in a Custom Server
+  - Multipart Uploads, Temp Files, and Cleanup
+  - Static Resources, File Transfers, and ChunkedWriteHandler
+  - Content Compression and Encoding Negotiation
+  - 100 Continue, Parse Errors, and Bad Request Responses
+  - Reference Ownership of HTTP Objects Holding ByteBuf
+- level1: HTTP/2 and Extensions
+  level2:
+  - Connections, Streams, and Frames in HTTP/2
+  - Multiplexing Multiple Streams on One Connection
+  - Http2FrameCodec and the Frame-Based Model
+  - Http2MultiplexHandler and Per-Stream Pipelines
+  - Translating HTTP Objects with Stream Frame Codecs
+  - TLS ALPN and Supported HTTP/2 Negotiation
+  - Concurrent Stream Limits and Stream Lifecycles
+  - Connection-Level and Stream-Level Flow Control
+  - RST_STREAM, GOAWAY, and Graceful Connection Shutdown
+  - Comparing HTTP/2 with HTTP/3 over QUIC
+  - Verifying Modules, Transports, and Support Before Adding Protocol Extensions
+- level1: WebSocket
+  level2:
+  - From HTTP Handshake to WebSocket Connection
+  - WebSocketServerProtocolHandler and WebSocketClientProtocolHandler
+  - Pipeline Reconfiguration After Protocol Upgrade
+  - Text Frames, Binary Frames, and Payload Encoding
+  - Continuation Frames and Fragmented Messages
+  - Ping, Pong, and Detecting Unresponsive Peers
+  - Close Frames and Clean Protocol Shutdown
+  - Limiting Frame and Message Sizes
+  - Origin Checks, Authentication, and Subprotocol Negotiation
+  - WebSocket Compression and Memory Overhead
+  - Throttling Slow Clients During Broadcasts
+  - Reference Counting for WebSocketFrame
+- level1: TLS and Transport Security
+  level2:
+  - SslContext, SslHandler, and Pipeline Placement
+  - TLS Client, TLS Server, and the Handshake Flow
+  - Certificates, Private Keys, and Trust Chains
+  - Client-Side Hostname Verification
+  - mTLS and Mutual Identity Verification
+  - JSSE, OpenSSL, and Native Packaging Requirements
+  - Selecting TLS Versions and Cipher Suites by Compatibility Policy
+  - Handshake Timeouts, Error Reporting, and Connection Close
+  - ALPN and Application Protocol Negotiation
+  - SNI and Serving Multiple Domains
+  - Certificate Rotation and TLS Config Lifecycle
+  - Impact of TLS on File Transfers, Buffering, and Performance
+  - Never Disabling Certificate Verification Outside Controlled Tests
+- level1: Backpressure and Flow Control
+  level2:
+  - What Backpressure Is and Where Data Accumulates
+  - ChannelOutboundBuffer and Pending Outbound Data
+  - WriteBufferWaterMark with High and Low Water Marks
+  - isWritable and channelWritabilityChanged Events
+  - Why Non-Writable Channels Do Not Automatically Block Writes
+  - Pausing and Resuming Reads via autoRead or Explicit read()
+  - Bounding Business Queues and In-Flight Work
+  - Throttling a Bridge or Proxy Between Two Channels
+  - Handling Slow Consumers Without Unbounded Buffering
+  - Batching Writes and Choosing When to Flush
+  - Rate Limiting with Traffic Shaping Handlers
+  - TCP Flow Control vs. Application-Level Load Control
+  - Rejection Policies, Load Shedding, and Work Prioritization
+- level1: Business Logic Offloading
+  level2:
+  - Identifying Work Safe to Run on the EventLoop
+  - Offloading Blocking I/O and Heavy Computation
+  - Binding an EventExecutorGroup to a Handler
+  - Application Executors and Bounded Queue Responsibility
+  - Preserving Message Ordering During Parallel Processing
+  - Writing Results Back to the Channel and Execution Contexts
+  - ByteBuf Ownership Across Thread Boundaries
+  - Cancelling Tasks on Timeout or Channel Close
+  - Propagating User, Logging, and Tracing Context
+  - Avoiding ThreadLocal for Per-Connection State
+  - Bounding Downstream Calls with Semaphores or Finite Pools
+  - Virtual Threads for Business Tasks vs. EventLoop Constraints
+- level1: Connections and Resilience
+  level2:
+  - IdleStateHandler and Idle State Types
+  - ReadTimeoutHandler, WriteTimeoutHandler, and Timeout Scopes
+  - Application Heartbeats vs. TCP Keepalive
+  - Detecting Half-Open Connections and Network Drops
+  - Automatic Reconnect with Backoff, Jitter, and Limits
+  - Connection Retries vs. Business Request Retries
+  - Idempotency When Retrying After Disconnects
+  - Restoring Authentication, Subscriptions, and Session State
+  - Handling In-Flight Requests and Stale Session Responses
+  - Preventing Connection Storms During Mass Reconnects
+  - Max Connection Age and Connection Rotation
+  - Cleaning Up Timers and Callbacks on Session Close
+- level1: Protocol Hardening
+  level2:
+  - Threat Modeling at the Network Ingress Boundary
+  - Authenticating Before Allowing Privileged Operations
+  - Validating Messages Against Protocol Session State
+  - Limiting Length, Element Counts, and Nesting Depth
+  - Unsafe Deserialization and Untrusted Inputs
+  - Decompression Bombs and Expanded Size Limits
+  - Slow Clients, Slowloris Attacks, and Message Completion Deadlines
+  - Per-Client Connection, Request Rate, and Resource Quotas
+  - Hardening HTTP Parsers and Proxy Consistency
+  - Redacting Payloads, Tokens, and PII in Logs
+  - Validating Destination Targets in Proxies and Multi-Target Clients
+  - Tracking Dependencies and Addressing Security Advisories
+- level1: Observability
+  level2:
+  - Logging with ChannelId and Request Correlation IDs
+  - LoggingHandler and Payload Logging Limits
+  - Active Connections, Creation Rate, and Failure Rates
+  - Message Throughput, Byte Rates, and Response Latency
+  - Thread Counts, Queued Tasks, and EventLoop Latency
+  - Writability State and Pending Outbound Bytes
+  - Pooled Allocator Metrics and Direct Memory Usage
+  - Leak Detector Levels and Diagnostic Overhead
+  - Observing Handshakes, DNS, Connect, and Reconnects
+  - Distributed Tracing Across Callbacks and Executor Boundaries
+  - Correlating JVM, Process, and OS TCP Metrics
+  - Alerting on Saturation and User-Facing Impact
+- level1: Performance
+  level2:
+  - Modeling Workload Before Tuning Configuration
+  - Throughput Benchmarks vs. Latency Benchmarks
+  - EventLoop Count, Available CPUs, and Resource Contention
+  - Memory Pooling, Object Allocation, and GC Pressure
+  - Batching, Flushing, and Syscall Reduction
+  - TCP_NODELAY, SO_KEEPALIVE, and Workload-Specific Socket Options
+  - SO_BACKLOG, Socket Buffers, and OS Kernel Limits
+  - Connection Limits, File Descriptors, and Ephemeral Ports
+  - Performance Impact of TLS, Compression, and Serialization
+  - Selecting Transports via Benchmarks on Target Environments
+  - Tail Latency, Slow Consumers, and Queue Buildup
+  - Ramp-Up, Spike, and Soak Load Testing
+  - Avoiding Local Optimizations That Overload Downstream Systems
+- level1: Testing
+  level2:
+  - EmbeddedChannel and Socket-Free Pipeline Testing
+  - Writing Inbound Data and Verifying Decoded Messages
+  - Writing Outbound Messages and Verifying Encoded Bytes
+  - Testing Byte-by-Byte, Split Frames, and Coalesced Frames
+  - Testing Malformed Data, Oversized Frames, and Invalid Protocol States
+  - Testing Future Results, Write Failures, and Channel Close
+  - Testing Scheduled Tasks, Idle Events, and Timeouts
+  - Releasing Test Outputs and Using finishAndReleaseAll
+  - Verifying retain/release Across All Exit Paths
+  - Integration Testing Over Real Sockets and Ephemeral Ports
+  - Testing TLS, HTTP/2, and WebSocket End-to-End
+  - Simulating Slow Networks, Disconnects, and Stalled Readers
+  - Testing Concurrency and Ordering Under Executor Offloading
+  - Testing for Resource Leaks Across Repeated Connection Cycles
+  - Defining Metrics and Pass Criteria for Load Tests
+- level1: Operations and Lifecycle
+  level2:
+  - Ownership of EventLoopGroup, Resolvers, and Connection Pools
+  - Shared Resources vs. Per-Instance Resources
+  - Stopping New Accepts Before Server Shutdown
+  - Rejecting New Work and Draining In-Flight Tasks
+  - Draining Outbound Buffers Within a Bounded Deadline
+  - Closing Channels and Completing Pending Promises
+  - shutdownGracefully, Quiet Period, and Shutdown Timeout
+  - Cleaning Up Executors, Timers, and Native Resources
+  - Readiness, Liveness, and Traffic Draining Order
+  - CPU, Memory, and Socket Limits in Containers
+  - Propagating Shutdown Signals from Containers to the Application
+  - Verifying Zero Leaked Threads, Buffers, or Ports After Shutdown
+- level1: Troubleshooting
+  level2:
+  - Isolating Failures Across DNS, TCP, TLS, Codecs, and Business Logic
+  - BindException and Unavailable Addresses or Ports
+  - Connection Refused, Connect Timeout, and Network Unreachable
+  - Stalled Channel Reads from autoRead, Pipeline, or Decoder Issues
+  - Decoder Hangs from Incorrect Length Fields or readerIndex
+  - Dropped, Duplicate, or Reordered Messages in Application Logic
+  - Uncompleted Futures and Blocked EventLoops
+  - OutOfDirectMemoryError and Off-Heap Memory Pressure
+  - IllegalReferenceCountException and Incorrect Buffer Ownership
+  - Leak Warnings and Tracing Reference Retention Paths
+  - High CPU from Long Tasks, Tight Loops, or Overload
+  - Slow Writes, Non-Writable Channels, and Outbound Queue Growth
+  - SSLException and Handshake or Trust Store Errors
+  - Native Library Errors from Platform, Architecture, or Dependencies
+  - Process Hanging on Exit Due to Unclosed Resources
+  - Collecting Thread Dumps, JFR, and Socket States for Root Cause Analysis
+- level1: Integration and Selection
+  level2:
+  - Netty as the Underlying Transport for High-Level Libraries
+  - What Programming Model Reactor Netty Adds
+  - Reactive Streams vs. Netty I/O Events and Channel Writability
+  - Spring WebFlux with Reactor Netty and Customization Boundaries
+  - RPC Frameworks Built on Netty and What Not to Override
+  - Embedding a Netty TCP Server in a Java Application
+  - Managing Netty Lifecycle in Spring Boot
+  - Sharing vs. Isolating EventLoops Across Components
+  - Resolving Version Conflicts and Aligning Netty Modules
+  - Shading, Classpath, and Native Dependencies in Packaging
+  - When to Choose Raw Netty vs. Higher-Level HTTP Clients/Servers
+- level1: Netty Practice
+  level2:
+  - Building a Minimal TCP Echo Server and Client
+  - Observing EventLoop Assignment and Event Ordering Across Connections
+  - Designing a Versioned Length-Prefixed Binary Protocol
+  - Implementing Codecs with Fragmentation and Coalescing Tests
+  - Building Request-Response with Correlation IDs and Timeouts
+  - Offloading Blocking Work from the EventLoop While Preserving Order
+  - Reproducing a ByteBuf Leak and Fixing Ownership
+  - Simulating Slow Clients and Bounding Outbound Data
+  - Adding Heartbeats, Reconnects, and Pending Request Cleanup
+  - Securing Connections with TLS and Hostname Verification
+  - Building an HTTP Streaming Endpoint or WebSocket Server
+  - Configuring Logging, Metrics, and JVM Diagnostics
+  - Running Load Tests and Controlled Config Comparisons
+  - Executing Graceful Shutdown Under Active Requests
+  - Reviewing Protocols, Resources, and Writing an Operations Runbook

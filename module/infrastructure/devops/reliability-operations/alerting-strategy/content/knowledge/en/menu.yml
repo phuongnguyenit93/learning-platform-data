@@ -1,0 +1,372 @@
+menu:
+- level1: Overview
+  level2:
+  - What an Alerting Strategy Is and the Problems It Solves
+  - Distinguishing Monitoring, Observability, and Alerting
+  - Events, Alert Conditions, Notifications, and Incidents
+  - Flow from Signal to Detection, Notification, and Action
+  - Role of Alerting in Service Reliability and Operations
+  - Symptom-Based vs. Cause-Based Alerting
+  - Relationships Among Alerts, SLIs, SLOs, and Error Budgets
+  - Core Terminology and Alerting Strategy Learning Path
+- level1: Goals and Scope
+  level2:
+  - Identifying Services, User Journeys, and Outcomes to Protect
+  - Translating Business Impact into Detection Requirements
+  - Defining Conditions That Warrant Immediate Paging
+  - Paging Alerts vs. Ticketed Work vs. Informational Signals
+  - Defining Service Ownership and Response Accountability
+  - Cataloging Failure Modes Requiring Detection
+  - Defining Acceptable Time-to-Detect and Response Capacity
+  - Evaluating Missed-Incident Risk vs. False-Positive Cost
+  - Establishing Acceptance Criteria for New Alerts
+- level1: Alerting Signals
+  level2:
+  - Selecting Signals That Reflect User Experience
+  - 'The Four Golden Signals: Latency, Traffic, Errors, and Saturation'
+  - Applying RED for Services and USE for Resources
+  - External Black-Box Probing vs. Internal Telemetry
+  - Using Metrics, Logs, Distributed Traces, and Events
+  - Synthetic Transactions and Active Probing
+  - Combining Technical Signals with Business Metrics
+  - Identifying Leading Indicators vs. Incident Confirmation Signals
+  - Avoiding Alerts on Metric Fluctuations That Require No Action
+- level1: Data Quality
+  level2:
+  - Defining Data Sources and Signal Collection Contracts
+  - Zero Values vs. Missing Time Series vs. Query Errors
+  - Detecting Stale Data, Scrape Gaps, and Ingestion Lag
+  - Impact of Scrape Intervals and Evaluation Intervals
+  - Handling Clock Skew and Late-Arriving Telemetry
+  - Governing Changes to Metric Names, Labels, and Units
+  - Assessing Telemetry Coverage by Service, Region, and Segment
+  - Handling Duplicate Samples and Inconsistent Signals
+  - Designing Behavior When Telemetry Sources Are Unavailable
+  - Distinguishing Service Outages from Telemetry Pipeline Failures
+- level1: Thresholds and Timing
+  level2:
+  - Setting Thresholds by Real Impact and Actionability
+  - Absolute Thresholds vs. Ratios vs. Rate-of-Change
+  - Choosing Evaluation Windows and Pending Durations
+  - Balancing Fast Detection with Tolerance for Brief Spikes
+  - Sliding Windows vs. Calendar-Aligned Windows
+  - Reducing Flapping with Hysteresis (Trigger vs. Recovery Thresholds)
+  - Setting Grace Periods After Restarts or Deployments
+  - Tuning Thresholds by Service Tier and Traffic Scale
+  - Handling Transient Spikes vs. Sustained Failures
+  - Confirming Resolution Conditions Instead of Premature Recovery
+- level1: SLO-Based Alerting
+  level2:
+  - Selecting Alert-Worthy SLIs and SLOs
+  - Computing Good Events, Bad Events, and Valid Total Events
+  - Instant Threshold Breaches vs. Error Budget Burn
+  - Calculating Error Budget Burn Rate
+  - Relating Burn Rate to SLO Windows and Budget Exhaustion Time
+  - Designing Multi-Window, Multi-Burn-Rate Alerts
+  - Pairing Long and Short Windows to Confirm Active Burn
+  - Separating Page-Worthy Burn from Ticket-Worthy Degradation
+  - Handling Low-Traffic or Idle Services in SLO Alerts
+  - Designing Latency Alerts Around Good-Request Ratios
+  - Alerting on Time-Based vs. Request-Based SLOs
+  - Limits of Aggregate SLO Alerts for Localized Subset Failures
+- level1: Alerting Queries
+  level2:
+  - Counters, Gauges, and Histograms in Alert Expressions
+  - Computing Counter Rates and Handling Counter Resets
+  - Aggregating by Service, Region, and Blast Radius
+  - Computing Ratios from Aggregated Numerators and Denominators
+  - Avoiding Unweighted Averages of Unequal Ratios
+  - Choosing Denominators and Guarding Against Division by Zero
+  - Computing Latency Quantiles and Threshold Exceedance from Histograms
+  - Preserving Necessary Label Dimensions to Catch Local Failures
+  - Managing Label Joins Without Cardinality Explosion
+  - Using Recording Rules for Controlled Query Reuse
+  - Validating Query Cost and Accuracy at Scale
+- level1: Alert Lifecycle
+  level2:
+  - Normal, Pending, Firing, and Resolved Alert States
+  - Evaluation State vs. Notification Delivery State
+  - Designing State Transitions on Condition Onset and Clearance
+  - Handling No-Data and Evaluation Error States
+  - Persisting Active Alerts Across Evaluator Restarts
+  - Acknowledging Receipt vs. Resolving the Underlying Incident
+  - Configuring When Resolution Notifications Are Sent
+  - Handling Re-Firing Alerts After Brief Recoveries
+  - Retaining State Transition History for Post-Incident Review
+- level1: Alert Identity
+  level2:
+  - Naming Alert Rules by Service and Actionable Condition
+  - Designing Stable Labels for Service, Environment, and Region
+  - Identifying Labels vs. Descriptive Annotations
+  - Attaching Owner, Severity, and Runbook Identifiers
+  - Choosing the Label Set That Defines an Alert Instance
+  - Keeping Timestamps, Request IDs, and Volatile Errors Out of Labels
+  - Controlling Label Cardinality and Alert Explosion Risks
+  - Keeping Alert Identity Stable Across Replica Scaling
+  - Changing Labels Safely Without Breaking Routing or Deduplication
+- level1: Notification Payloads
+  level2:
+  - Stating Clearly What Is Failing and Who Is Impacted
+  - Including Scope, Start Time, and Severity
+  - Providing Current Values, Thresholds, and Evaluation Windows
+  - Linking Directly to Dashboards and Supporting Queries
+  - Attaching Runbooks and Initial Verification Steps
+  - Separating Observed Facts from Root-Cause Hypotheses
+  - Formatting Templates for Mobile Paging and Chat Channels
+  - Communicating Severity Escalations and Resolutions Clearly
+  - Stripping Secrets, PII, and Sensitive Data from Payloads
+  - Testing Notification Usability Without Prior Context
+- level1: Severity and Prioritization
+  level2:
+  - Distinguishing Impact, Urgency, and Priority
+  - Building a Severity Matrix Based on User Impact
+  - Defining Page-Immediate vs. Ticket-Queue Alerts
+  - Aligning Response Expectations with Business vs. Off-Hours
+  - Handling Redundancy Loss Before User Impact Occurs
+  - Escalating or Downgrading Severity as Scope and Duration Evolve
+  - Preventing Severity Inflation Across Teams
+  - Standardizing Severity Definitions Organization-Wide
+  - Recalibrating Priorities Based on Incident History and Actions
+- level1: Grouping and Deduplication
+  level2:
+  - Grouping vs. Deduplication vs. Event Correlation
+  - Choosing Group Keys by Service, Region, and Failure Mode
+  - Configuring group_wait and group_interval
+  - Configuring repeat_interval by Severity
+  - Deduplicating Alerts Across HA Evaluator Replicas
+  - Correlating Related Alerts While Preserving Impact Scope
+  - Avoiding Over-Grouping That Masks Independent Failures
+  - Avoiding Volatile Grouping Keys That Fragment Notifications
+  - Managing New, Resolved, and Ongoing Alerts Within a Group
+  - Testing Group Key Changes Before Production Rollout
+- level1: Inhibition and Silencing
+  level2:
+  - Dependency Inhibition vs. Time-Bound Silencing
+  - Inhibiting Downstream Symptom Alerts When Root Causes Fire
+  - Scoping Inhibition Label Matchers to Prevent Over-Suppression
+  - Silencing Alerts for Approved Maintenance Windows
+  - Requiring Duration Limits, Ownership, and Reasons for Silences
+  - Governing Silence Permissions and Auditing Silence History
+  - Preserving Detection for Unrelated Failures During Maintenance
+  - Detecting Overly Broad or Stale Silence Rules
+  - Verifying Alerts Resume Properly After Silence Expiration
+  - Preventing Inhibition Chains from Hiding Entire Outages
+- level1: Routing
+  level2:
+  - Designing Routing Trees by Service, Team, and Environment
+  - Mapping Service Catalog Ownership to Receiver Channels
+  - Configuring Fallback Routes for Unowned Alerts
+  - Terminal Routes vs. Continue-Matching Routes
+  - Routing by Severity and Required Response Hours
+  - Routing Shared-Service Alerts Across Multiple Responsible Teams
+  - Defining Escalation Paths When a Target Team Is Decommissioned
+  - Managing Route Ordering and Overlapping Label Matchers
+  - Testing Routing Trees with Representative Label Sets
+  - Auditing Routes When Teams or Service Ownership Change
+- level1: Channels and Escalation
+  level2:
+  - Choosing Phone, Paging App, Chat, or Email Channels
+  - Configuring Escalation Chains for Unacknowledged Alerts
+  - Sent vs. Delivered vs. Acknowledged Delivery States
+  - Designing Independent Backup Channels for Critical Paging
+  - Handling Retries, Rate Limits, and Provider Failures
+  - Handling Duplicate, Delayed, and Out-of-Order Webhooks
+  - Securing Notification Channel Credentials and Webhook Secrets
+  - Ensuring Resolution Notices Reach the Active Incident Thread
+  - Testing End-to-End Delivery from Signal to Responder
+  - Defining Fallback Behavior During Primary Channel Outages
+- level1: On-Call Operations
+  level2:
+  - Defining Primary, Secondary, and Escalation Contacts
+  - Handing Off Active Alerts Across Shift Rotations
+  - Provisioning Required Access and Tools Before Shifts Begin
+  - Setting Ack Timeouts and Escalation SLAs
+  - Executing Clean Handoffs When Alerts Belong to Another Team
+  - Managing Off-Hours Alerts by Strict Actionability
+  - Reducing Alert Fatigue and Protecting Responder Focus
+  - Tracking On-Call Load Across Shifts, Teams, and Time Zones
+  - Collecting Responder Feedback to Improve Alert Quality
+- level1: Context and Runbooks
+  level2:
+  - Authoring Actionable Runbooks Tied to Each Alert Scenario
+  - Listing Impact Verification Steps Before Taking Mitigation Action
+  - Correlating Metrics, Logs, and Traces over the Same Window
+  - Surfacing Recent Deployments and Config Changes in Context
+  - Mitigation Actions vs. Root-Cause Investigation
+  - Defining Safety Checks Before Restarting or Scaling Services
+  - Promoting Alerts into Declared Incidents with Clear Ownership
+  - Maintaining Traceability Across Alerts, Incidents, and Remediation Tasks
+  - Defining Exit Criteria and Post-Recovery Observation
+- level1: Services and APIs
+  level2:
+  - Alerting on Availability from Real User Traffic
+  - Alerting on Error Rates by Outcome Type and Impact
+  - Alerting on Tail Latency and Target Threshold Exceedances
+  - Detecting Failures Isolated to One Route, Region, or Cohort
+  - Handling Dependency Failures, Timeouts, Retries, and Amplifications
+  - Distinguishing Overload, Rate Limiting, and Intentional Shedding
+  - Synthetic Probes for Login and Core Transaction Journeys
+  - Detecting Semantic Failures Despite 200 OK Status Codes
+  - Pairing Service Symptoms with Resource Signals for Diagnosis
+  - Avoiding Paging on Isolated Errors Within Error Budgets
+- level1: Infrastructure and Platforms
+  level2:
+  - Alerting on CPU, Memory, and Resource Saturation by Impact
+  - Predicting Disk Exhaustion Using Time-to-Full Forecasts
+  - Detecting Network, DNS, and Load Balancer Issues Impacting Traffic
+  - Alerting on Capacity Deficits After Redundancy Loss
+  - Planned Restarts vs. Process Crash Loops
+  - Scoping Node, Cluster, and Service Alerts in Kubernetes
+  - Detecting Cloud Quota Exhaustion and Resource Limits
+  - Tracking Expiring Certificates, Domains, and Credentials
+  - Handling Ephemeral Resources and Autoscaling Replica Churn
+  - Preventing Duplicate Alerts Across Platform and Application Layers
+- level1: Data and Background Jobs
+  level2:
+  - Alerting on Database Availability and Query Latency
+  - Detecting Connection Exhaustion, Long Locks, and Blocking Queries
+  - Alerting on Replication Lag Based on Freshness Requirements
+  - Monitoring Queue Depth, Message Age, and Consumer Throughput
+  - Distinguishing Temporary Backlogs from Unrecoverable Queue Stalls
+  - Alerting on Failed Scheduled Jobs and Missed Cron Runs
+  - Using Completion and Freshness Signals Over Process-Alive Checks
+  - Detecting Missing, Corrupted, or Delayed Data Updates
+  - Alerting on Backup Failures and Failed Restore Drills
+  - Managing Dependency Alerts Across Multi-Stage Data Pipelines
+- level1: Multi-Region and Dependencies
+  level2:
+  - Evaluating Alerts by Region, Availability Zone, and Provider
+  - Distinguishing Regional Outages from Global Incidents
+  - Identifying Shared Dependencies and Cascading Failures
+  - Correlating Multi-Vantage Probes to Avoid Single-Probe False Alarms
+  - Alerting When Failover Succeeds but Redundancy Is Depleted
+  - Handling Network Partitions and Conflicting Regional Views
+  - Routing Alerts for Internal vs. Third-Party Dependencies
+  - Preserving Customer-Impact Signals When Suppressing Downstream Noise
+  - Ensuring Alerting Pipelines Survive Primary Region Outages
+  - Testing Simultaneous Service and Notification Channel Failures
+- level1: Alert Storms
+  level2:
+  - Recognizing Alert Storms and Common Root Causes
+  - Throttling Notification Volume While Preserving Critical Signals
+  - Combining Grouping, Deduplication, and Dependency Inhibition
+  - Prioritizing High-Impact Alerts During Widespread Outages
+  - Preventing Alert Instance Explosions from Label Churn
+  - Managing Notification Backlogs and Stale Queues After Recovery
+  - Preventing Feedback Loops Between Auto-Remediation and Alerts
+  - Keeping Emergency Channels Isolated When Primary Channels Saturate
+  - Post-Storm Root-Cause Analysis and Testing Noise Controls
+- level1: Adaptive Thresholds
+  level2:
+  - Identifying Seasonal and Time-of-Day Traffic Patterns
+  - Selecting Appropriate Historical Baselines
+  - Statistical Anomalies vs. Actionable Incidents
+  - Pairing Adaptive Thresholds with Fixed Impact Guardrails
+  - Handling Sparse Data, New Services, and Warm-Up Periods
+  - Adjusting Baselines After Deployments or Organic Growth
+  - Controlling False Positives During Legitimate Traffic Spikes
+  - Providing Clear Trigger Explanations for Responder Verification
+  - Evaluating Forecasting Methods Before Enabling Paging
+  - When Simple Static Rules Outperform Complex Anomaly Models
+- level1: Alerting as Code
+  level2:
+  - Managing Rules, Routing, and Templates in Version Control
+  - Structuring Config Files and Ownership per Service
+  - Separating Shared Policies from Environment Overrides
+  - Enforcing Required Labels and Runbook Links
+  - Peer-Reviewing Changes to Conditions, Severities, and Receivers
+  - Linting Syntax and Validating Label Contracts in CI
+  - Enforcing Policy Checks to Reject Unowned Alert Rules
+  - Detecting Drift Between Deployed Rules and Source Repositories
+  - Managing Receiver Secrets Outside Versioned Alert Configs
+  - Rolling Back Rule Versions and Retaining Audit Trails
+- level1: Prometheus and Alertmanager
+  level2:
+  - Organizing Alerting Rules and Recording Rules
+  - Expressing Alert Conditions in PromQL
+  - Aligning the for Duration with Evaluation Intervals
+  - Distinguishing Rule Labels from Notification Annotations
+  - Unit Testing Rules with Time-Series Fixtures via promtool
+  - Designing Routes, Receivers, and Fallback Trees in Alertmanager
+  - Configuring group_by, group_wait, group_interval, and repeat_interval
+  - Scoping Inhibition Rules and Silences Precisely
+  - Deduplicating Across HA Prometheus and Alertmanager Peers
+  - Monitoring Rule State, Evaluation Errors, and Notification Failures
+  - Testing End-to-End from Metric Ingestion to Resolved Notice
+- level1: Grafana and Cloud Alerting
+  level2:
+  - Grafana-Managed Rules vs. Data-Source-Managed Rules
+  - Choosing Data Sources and Evaluation Expressions
+  - Configuring No-Data and Error-Handling States
+  - Mapping Alert Labels to Notification Policies and Contact Points
+  - Managing Grafana Alerting Configuration as Code
+  - Metric Alerts vs. Log Alerts vs. Cloud Event Rules
+  - Scoping Resources and Aggregation Levels in Cloud Monitors
+  - Integrating Multi-Tool Alerts into a Unified Incident Receiver
+  - Avoiding Duplicate Rules and Split Ownership Across Platforms
+  - Reconciling State Semantics Before Migrating Alerting Tools
+- level1: Testing and Rollout
+  level2:
+  - Building Test Fixtures for Normal, Fault, and Recovery States
+  - Testing Time Windows, Boundary Values, and Missing Series
+  - Testing Counter Resets, Label Churn, and Replica Scaling
+  - Validating Routing Matrices and Automated Escalations
+  - Running Controlled Fault Injection in Permitted Environments
+  - Testing Slow, Failing, or Duplicate Notification Channels
+  - Shadow-Running New Rules Before Enabling Paging
+  - Rolling Out Incrementally and Comparing Against Legacy Rules
+  - Backtesting Alert Rules Against Historical Incident Data
+  - Defining Stop Criteria, Rollbacks, and Post-Deploy Verification
+  - Verifying Alerts Cleanly Resolve Once Faults Clear
+- level1: Alerting Pipeline Reliability
+  level2:
+  - Mapping Dependencies Across Collection, Evaluation, Routing, and Delivery
+  - Setting Latency and Delivery Reliability Targets
+  - Monitoring Query Failures, Eval Duration, and Missed Evaluations
+  - Monitoring Notification Queues, Failure Rates, and Provider Quotas
+  - Running Continuous Dead-Man's-Switch Watchdog Signals
+  - Detecting Missing Watchdog Signals from an Independent Monitor
+  - Designing Redundancy Without Circular Dependencies on Monitored Systems
+  - Backing Up Alerting Configs and Testing Pipeline Recovery
+  - Bounding Costs, Series Cardinality, and Query Load
+  - Testing Network Partitions, Region Outages, and Provider Failures
+  - Suppressing Stale Queued Alerts When Pipelines Recover
+- level1: Security and Governance
+  level2:
+  - Controlling Access to Create Rules, Edit Routes, and Add Silences
+  - Securing Admin Accounts and Receiver Credentials
+  - Authenticating Webhooks and Validating Alert Sources
+  - Preventing Sensitive Data Exposure in Labels and Payloads
+  - Isolating Data, Access, and Receivers Across Tenants
+  - Governing Shared Query Links and Dashboard Access
+  - Auditing Config Changes and Alert Acknowledgments
+  - Managing Retention Policies for Notification History
+  - Governing Auto-Remediation with Rate Limits and Kill Switches
+  - Auditing Silences to Prevent Masking Active Incidents
+- level1: Review and Continuous Improvement
+  level2:
+  - Maintaining an Alert Catalog and Periodic Review Cadence
+  - Measuring Actionable-to-Noise Alert Ratios
+  - Tracking False Positives, Flapping, and Unowned Alerts
+  - Auditing Detection Gaps Against Confirmed Incidents
+  - Measuring MTTD and Time-to-Ack by Incident Type
+  - Analyzing Off-Hours Pages and Notification Volume
+  - Assessing Coverage Across User Journeys and Failure Modes
+  - Distinguishing Beneficial Noise Reduction from Hiding Failures
+  - Updating Alert Rules from Post-Incident Reviews
+  - Retiring Obsolete Alerts Without Losing Detection Coverage
+  - Scaling Alert Quality Standards as Services and Teams Grow
+- level1: Hands-On Labs
+  level2:
+  - Setting Up a Controlled Fault-Injection Lab Environment
+  - Designing an Alerting Strategy for an SLO-Backed Service
+  - Generating Error, Latency, and Scrape-Gap Signals
+  - Writing Error-Ratio Queries and Testing Low-Traffic Edge Cases
+  - Implementing Multi-Window Burn-Rate Alerts
+  - Observing Pending, Firing, and Resolved Lifecycle Transitions
+  - Configuring Grouping, Deduplication, and Dependency Inhibition
+  - Building Routing Trees, Escalations, and Backup Channels
+  - Writing Context-Rich Notifications with Concise Runbooks
+  - Simulating an Alert Storm and Measuring Noise Reduction
+  - Testing Delivery Outages with an Independent Watchdog Signal
+  - Reviewing Outcomes, Tuning Rules, and Finalizing Strategy Docs

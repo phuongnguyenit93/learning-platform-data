@@ -1,0 +1,331 @@
+menu:
+- level1: Big Picture
+  level2:
+  - What constraint programming is
+  - Moving from describing conditions to letting a solver find solutions
+  - Why many choice problems are hard to express with imperative sequences
+  - Decision variables, domains, constraints, solutions, and objectives
+  - Distinguishing feasible solutions from optimal solutions
+  - Relationship to declarative programming and logic programming
+  - Distinguishing constraint solvers from data validators and rule engines
+  - Roles of the modeler, modeling language, and solver
+  - Learning path from small problems to real-world models
+- level1: CSP Model
+  level2:
+  - Constraint Satisfaction Problems (CSPs) and their three core components
+  - Complete assignments, partial assignments, and unassigned domains
+  - Scope and arity of a constraint
+  - Unary, binary, and n-ary constraints
+  - Constraint graphs and constraint hypergraphs
+  - Search spaces and combinatorial explosion
+  - Satisfiable, unsatisfiable, and inconclusive problems
+  - Soundness and completeness of solving methods
+- level1: Variables and Domains
+  level2:
+  - Decision variables and input parameters
+  - Finite domains via integer intervals or discrete value sets
+  - Integer, Boolean, and enumerated variables
+  - Singleton domains, empty domains, and when a variable is fixed
+  - Auxiliary variables and variables derived from other variables
+  - Choosing measurement units, time origins, and value bounds
+  - Narrowing initial domains using problem data and reasoning
+  - Set variables, interval variables, and specialized variable types
+  - Continuous domains and how they differ from discrete domains
+- level1: Constraint Expressions
+  level2:
+  - Equalities, inequalities, and ordering relations
+  - Linear constraints and nonlinear arithmetic relations
+  - Combining conditions with AND, OR, and NOT
+  - Logical implication and logical equivalence
+  - 'Reification: linking a condition to a Boolean variable'
+  - Distinguishing one-way implication from bidirectional equivalence
+  - If-then-else conditions and conditional choices
+  - Sum, count, minimum, and maximum expressions
+  - Quantifier and index scopes when expressing constraints
+- level1: Model Design
+  level2:
+  - Translating prose requirements into variables, domains, and relations
+  - Choosing representations by object, position, or decision matrix
+  - Primal models, dual models, and channeling between representations
+  - Separating mandatory rules from quality evaluation criteria
+  - Representing mutual exclusions and conditional dependencies
+  - Under-constrained models producing invalid solutions
+  - Over-constrained models eliminating valid solutions
+  - Adding implied constraints to assist the solving process
+  - Recording assumptions and proving correspondence between model and problem
+- level1: Global Constraints
+  level2:
+  - Global constraints and the benefits of preserving problem structure
+  - 'AllDifferent: requiring variables to take pairwise distinct values'
+  - 'Global Cardinality: bounding occurrences of each value'
+  - 'Element: indexing into a sequence with a decision variable'
+  - 'Table: specifying allowed or forbidden value tuples'
+  - 'Regular: specifying valid sequences via finite automata'
+  - 'Lexicographic: comparing sequences in dictionary order'
+  - Circuit and path or cycle constraints
+  - NoOverlap and Cumulative in resource-usage modeling
+  - Tradeoffs between one global constraint and many small decomposed constraints
+- level1: Consistency Levels
+  level2:
+  - Supported values and what eliminating a value from a domain means
+  - Node consistency on unary constraints
+  - Arc consistency on binary constraints
+  - Generalized arc consistency for n-ary constraints
+  - Path consistency and the concept of k-consistency
+  - Bounds consistency and domain consistency
+  - Cost of maintaining stronger consistency levels
+  - Why reaching a consistency level does not guarantee a solution exists
+- level1: Constraint Propagation
+  level2:
+  - Constraint propagators and domain narrowing mechanics
+  - Triggering propagation when a variable's domain or bounds change
+  - Event queues and propagating to a fixed point
+  - Detecting failure when a domain becomes empty
+  - AC-3 as an algorithm for maintaining arc consistency
+  - Forward checking after each assignment decision
+  - Maintaining arc consistency during search
+  - Incremental propagation and trailing support metadata
+  - Tracing propagation step by step before branching
+- level1: Search
+  level2:
+  - Exhaustive enumeration and why pruning is necessary
+  - Backtracking search over partial assignments
+  - Interleaving branching decisions, propagation, failure detection, and backtracking
+  - Saving and restoring domain state when leaving a branch
+  - Partitioning domains into branches covering all relevant possibilities
+  - Complete search versus incomplete search strategies
+  - Local search and reducing violations via min-conflicts
+  - Search restarts and the effect of randomization
+  - Time limits, node limits, and termination conditions
+- level1: Branching Strategies
+  level2:
+  - Variable selection heuristics and the fail-first principle
+  - 'MRV: choosing the variable with the fewest remaining values'
+  - Variable degree and tie-breaking strategies
+  - Constraint weights and failure-history-guided selection
+  - Value selection heuristics that constrain other variables least
+  - Choosing boundary values, mid-domain values, or domain splitting
+  - Branching tailored to problem structure and domain semantics
+  - Isolating the effect of modeling from the effect of search heuristics
+- level1: Conflict Learning
+  level2:
+  - Explaining why a value was pruned or why a branch failed
+  - 'Nogoods: recording decision combinations that cannot hold together'
+  - Non-chronological backtracking
+  - Learning constraints from conflicts and reusing them in later branches
+  - 'Lazy Clause Generation: combining constraint propagation with clause learning'
+  - Role of inference explanations in explaining solvers
+  - Memory limits and managing learned nogoods and clauses
+  - Reading conflict and backtrack statistics to understand search behavior
+- level1: Symmetry and Redundancy
+  level2:
+  - Symmetries among variables, values, and interchangeable objects
+  - Why equivalent solutions inflate search effort
+  - Fixing a representative choice when justified by valid reasoning
+  - Ordering interchangeable objects
+  - Breaking symmetry with lexicographic ordering
+  - Risk of inadvertently eliminating valid solutions under false symmetry assumptions
+  - Redundant constraints and their role in strengthening propagation
+  - Combining multiple models using channeling constraints
+- level1: Solutions and Enumeration
+  level2:
+  - Finding one solution, all solutions, or a bounded number of solutions
+  - Reading decision variables to reconstruct the problem result
+  - Excluding a found solution to continue enumerating others
+  - Distinguishing model solutions from business outputs after projecting variables
+  - Eliminating duplicates caused by auxiliary variables or symmetric representations
+  - Checking solution uniqueness
+  - Counting solutions and cost limits when the solution space is huge
+  - Independently verifying every condition on returned solutions
+- level1: Optimization
+  level2:
+  - From CSP to Constraint Optimization Problems (COP)
+  - Minimizing or maximizing an objective function
+  - Incumbent best solution and bounds on optimal value
+  - 'Branch-and-bound: using bounds to prune non-improving branches'
+  - Distinguishing finding a good solution from proving optimality
+  - Optimality gap and reporting results on timeout
+  - Lower bounds, upper bounds, and estimators that guide search
+  - Using warm-start solutions to accelerate optimization
+  - Multi-stage optimization and preserving achieved quality
+- level1: Objectives and Priorities
+  level2:
+  - Optimizing multiple competing criteria
+  - Weighted sums and unit-scale mismatch issues
+  - Lexicographic priority optimization
+  - Pareto dominance and the set of non-dominated solutions
+  - Hard constraints, soft constraints, and violation degrees
+  - Penalty variables and quantifying violation costs
+  - Tiered priorities while keeping mandatory conditions intact
+  - Sensitivity analysis of outcomes across weights and priority levels
+- level1: Arithmetic and Precision
+  level2:
+  - Normalizing units and scaling values to use integer arithmetic
+  - Numeric domain limits, overflow, and boundary data checks
+  - Integer division, modulo, and semantics with negative numbers
+  - Variable products and the cost of nonlinear relations
+  - Absolute values, piecewise functions, and conditional expressions
+  - Counting constraints and conditional sums
+  - Tolerances when validating results with numerical approximations
+  - Why replacing reals with integers requires revisiting problem semantics
+- level1: Sets and Structured Variables
+  level2:
+  - Set variables with required elements and candidate elements
+  - Membership, non-membership, and subset inclusion constraints
+  - Union, intersection, difference, and disjointness among sets
+  - Set cardinality and bounding selected element counts
+  - Partitioning elements into non-overlapping groups
+  - Modeling fixed-length or variable-length sequences
+  - Pattern occurrence and state-transition count constraints in sequences
+  - Choosing set variables versus Boolean matrices based on query needs
+- level1: Continuous Domains
+  level2:
+  - Real-valued variables and representing domains as intervals
+  - Interval arithmetic and enclosing all possible values
+  - Narrowing intervals across arithmetic relations
+  - Nonlinear constraints and disconnected solution intervals
+  - Interval splitting to combine search with propagation
+  - Numerical precision and stopping criteria when intervals cannot shrink to points
+  - Distinguishing candidate intervals from existence or uniqueness certificates
+  - Boundary between continuous constraint solving and continuous numerical optimization
+- level1: Time and Scheduling
+  level2:
+  - Tasks with start times, durations, and end times
+  - Interval conventions and representing contiguous tasks
+  - Precedence relations and delays between tasks
+  - Optional tasks and conditional presence in a schedule
+  - Exclusive resources and non-overlapping constraints
+  - Cumulative resources and aggregate consumption over time
+  - Setup and changeover times and machine selection
+  - Working calendars, breaks, and resource unavailability intervals
+  - Optimizing makespan, tardiness, and resource utilization
+- level1: Assignment and Allocation
+  level2:
+  - Assigning people or machines to required tasks
+  - Representing assignments via a choice variable or a Boolean matrix
+  - Compatibility constraints between agents and tasks
+  - Capacities, quotas, and maximum task limits
+  - Guaranteeing coverage and minimum demand
+  - Load balancing and expressing fairness criteria
+  - Bin packing by capacity and selection within budget
+  - Distinguishing allocation constraints from execution-order constraints
+- level1: Graphs and Paths
+  level2:
+  - Representing vertex, edge, and successor choices with decision variables
+  - In-degree, out-degree, and edge-incidence constraints
+  - Paths, cycles, and visiting required locations
+  - Why degree constraints alone cannot eliminate subtours
+  - Connectivity, reachability, and structural constraints
+  - Combining routes with capacities and time windows
+  - Distinguishing travel costs from mandatory routing constraints
+  - Independently verifying path structure after obtaining a solution
+- level1: Problem Structure
+  level2:
+  - Detecting independent constraint components
+  - Solving subproblems separately and conditions for combining solutions
+  - Tree-structured CSPs and benefits of sparse constraint graphs
+  - Treewidth and the impact of decomposition choices
+  - Special structures admitting faster specialized algorithms
+  - Separating discrete choices from deterministic computations
+  - Fixing a subset of decisions to search over the remainder
+  - 'Large Neighborhood Search: re-solving large neighborhoods of an incumbent solution'
+- level1: Related Paradigms
+  level2:
+  - 'CSP and SAT: multi-valued domains versus Boolean variables'
+  - Encoding finite-domain choices into Boolean clauses
+  - 'SMT: Satisfiability Modulo Theories and connections to constraints'
+  - CP and Mixed-Integer Linear Programming (MIP)
+  - CP-SAT and hybridizing techniques across solver families
+  - Constraint Logic Programming and the role of unification
+  - 'CLP(FD): constraints over finite integer domains'
+  - 'CLP(R): constraints over real numbers'
+  - Distinguishing declarative constraints from inference rules and data validators
+  - Choosing the right representation instead of assuming all solvers share identical strengths
+- level1: Working with Solvers
+  level2:
+  - Separating the modeling layer, programming API, and solver engine
+  - Checking variable types and constraints supported by the solver
+  - Declaring parameters, decision variables, and models
+  - Adding constraints and registering objective functions
+  - Configuring search strategies and resource limits
+  - Reading feasible, optimal, infeasible, and unknown statuses
+  - Retrieving one solution, improving incumbents, or enumerating solutions
+  - Checking support for incrementality, assumptions, and conflict explanations
+  - Exporting models and saving configs to reproduce solver runs
+  - Comparing semantics and expressiveness when switching solvers
+- level1: Application Integration
+  level2:
+  - Separating input data, mathematical models, and business results
+  - Structuring models into components with clear responsibilities
+  - Mapping business identifiers to solver indices and variables
+  - Validating model errors before invoking the solver
+  - Timeouts, cancellation requests, and memory limits
+  - Managing concurrent solve requests and per-session ownership
+  - Handling new-solution callbacks without slowing down solving
+  - Explaining results and quality bounds to end users
+  - Closing resources and logging diagnostic metadata for troubleshooting
+- level1: Data and Dynamic Changes
+  level2:
+  - Normalizing data, units, and domains before building the model
+  - Detecting missing, conflicting, or out-of-bounds input data
+  - Separating input validity from overall problem feasibility
+  - Fixing, adding, or modifying decisions across consecutive solves
+  - Solution hints and limits of reusing prior solutions
+  - Re-optimizing when demand or resources change
+  - 'Rolling horizon: solving over a shifting planning window'
+  - Balancing new solution quality against disruption to published plans
+- level1: Model Diagnosis
+  level2:
+  - Shrinking datasets to reproduce anomalous solver outputs
+  - Separating data-driven infeasibility from modeling bugs
+  - Tagging constraints to trace back conflicting requirements
+  - Finding conflicting constraint sets when supported by the solver
+  - Distinguishing minimal unsatisfiable subsets from smallest subsets
+  - Controlled constraint relaxation to pinpoint infeasibility causes
+  - Inspecting unexpected solutions to catch missing links or missing constraints
+  - Checking overly wide domains, unused variables, and arbitrary bounds
+  - Distinguishing no solution found yet from proven infeasibility
+- level1: Testing
+  level2:
+  - Testing individual rules on satisfying and violating examples
+  - Brute-forcing small instances to cross-check solution sets
+  - Verifying solutions with checker code independent of the solver model
+  - Property-based testing and controlled random instance generation
+  - Cross-checking multiple formulations or multiple solvers on the same problem
+  - Testing empty domains, singleton domains, and zero-object instances
+  - Testing consistency between objective values and returned solutions
+  - Testing timeouts, cancellations, and unproved optimality results
+  - Archiving regression test cases for discovered modeling bugs
+- level1: Performance
+  level2:
+  - Measuring model-building, propagation, and search times separately
+  - Tracking variable counts, constraint counts, search nodes, and conflicts
+  - Evaluating the impact of tighter initial domains
+  - Comparing global constraints against equivalent decompositions
+  - Evaluating auxiliary variables, channeling constraints, and symmetry breaking
+  - Benchmarking branching strategies across representative problem instances
+  - Memory limits and the cost of storing solver state or learned clauses
+  - Parallel solving, randomization, and result reproducibility
+  - Comparing solution quality over time versus time to prove optimality
+- level1: Capstone Practice
+  level2:
+  - 'Sudoku: cell variables, domains, and all-different constraints'
+  - 'N-Queens problem: representation choices and symmetry breaking'
+  - 'Cryptarithmetic puzzles: arithmetic constraints and distinct digits'
+  - 'Timetabling: rooms, participants, and time slots'
+  - 'Staff rostering: coverage requirements, rest rules, and preferences'
+  - 'Job-shop scheduling: task ordering, machines, and makespan'
+  - 'Bin packing: capacities and minimizing bin counts'
+  - Small vehicle routing with capacities and time windows
+  - Schedule repair on data changes with bounded perturbation
+  - 'Complete problem dossier: model, solution verification, and performance report'
+- level1: Design and Solver Selection
+  level2:
+  - Recognizing problems well-suited to constraint programming
+  - When specialized algorithms or simple search suffice
+  - Choosing CP, SAT, SMT, or MIP based on structure and proof requirements
+  - Trading off model readability against solving efficiency
+  - Choosing complete search, near-optimal solutions, or local search
+  - Defining acceptable solve times and solution quality levels
+  - Reviewing permissions for editing conditions, objectives, and input data
+  - Deploying models to production with solution verification and regression tracking

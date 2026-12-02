@@ -1,0 +1,469 @@
+menu:
+- level1: Introduction
+  level2:
+  - What is a bug pattern in static analysis?
+  - From suspicious code to observable failures
+  - Distinguishing correctness bugs, code smells, style violations, and vulnerabilities
+  - Why can a syntactic pattern be valid in one context and buggy in another?
+  - Trigger conditions, consequences, and assumptions of a bug pattern
+  - Common bug categories in Java programs
+  - The role of API contracts and language specifications
+  - How static analysis complements testing and code review
+  - Limitations of treating zero warnings as zero bugs
+  - Workflow for detecting, verifying, fixing, and preventing regressions
+- level1: Reading Warnings
+  level2:
+  - Detection location versus root-cause location
+  - Messages, rule categories, and analysis traces
+  - Severity, confidence, and likelihood
+  - Tracing values from source to use site
+  - Reading control-flow paths leading to a violation
+  - Identifying violated preconditions and contracts
+  - Cross-checking call context and actual input data
+  - Distinguishing duplicate warnings from independent bugs
+  - Minimizing examples to test hypotheses
+  - Documenting evidence instead of repeating tool messages
+- level1: Control Flow
+  level2:
+  - Always-true or always-false conditional branches
+  - Contradictory conditions and unreachable code
+  - Duplicate branches from incomplete copy-paste edits
+  - Using assignment instead of boolean condition checks
+  - Confusing short-circuit operators with eager evaluation operators
+  - Condition check ordering that disables guards
+  - Misplaced semicolons or code blocks
+  - Loops failing to update progress conditions
+  - Incorrect loop bounds and off-by-one errors
+  - return, break, or continue skipping required work
+  - Unintended switch fall-through
+  - Missing default or value-domain cases
+- level1: Data Flow
+  level2:
+  - Reading unready values and compiler check limitations
+  - Assignments overwritten before being read
+  - Self-assignment of variables, fields, or elements due to name mix-ups
+  - Shadowing fields with same-named variables or parameters
+  - Passing wrong same-typed arguments or swapping argument order
+  - Using stale values after state changes
+  - Checking one value while using another
+  - Ignoring return values carrying results or error status
+  - Confusing methods creating new values with in-place mutators
+  - Missing initialization or update on a single path
+  - Keeping aliased references and mutating the wrong object
+  - Passing invalidated data to subsequent processing steps
+- level1: Null and Optional
+  level2:
+  - Definite or possible null dereferences
+  - Null checks placed after object dereference
+  - A single branch returning null violating caller assumptions
+  - Unboxing a wrapper with a null value
+  - Null in method call chains or lookup results
+  - Guards invalidated by updates or intermediate method calls
+  - Nullable and non-null contracts and tool inference limits
+  - Distinguishing valid null values from improper initialization
+  - Calling Optional.get without guaranteeing presence
+  - Returning null instead of Optional.empty
+  - Confusing Optional.of with Optional.ofNullable
+  - Unintended default computation with orElse
+  - Losing error details by converting all failures to Optional.empty
+  - Fixing null bugs at the data source instead of masking symptoms
+- level1: Equality and Identity
+  level2:
+  - Confusing reference equality with value equality
+  - Using == on String or wrapper types
+  - Unintended reliance on wrapper caching
+  - equals violating reflexivity, symmetry, or transitivity
+  - equals failing to handle null per contract
+  - Overriding equals without a matching hashCode
+  - Using inconsistent fields in equals and hashCode
+  - Confusing equals overloading with overriding equals(Object)
+  - Comparing arrays with Object.equals
+  - Confusing Objects.equals with deep array comparison
+  - compareTo or Comparator violating ordering contracts
+  - Using subtraction for comparison and causing overflow
+  - Comparison ordering inconsistent with equals
+  - Comparing BigDecimal by numeric value versus scale
+  - NaN, signed zero, and differences among floating-point comparisons
+- level1: Arithmetic
+  level2:
+  - Integer overflow in addition, subtraction, and multiplication
+  - Widening to a larger type after arithmetic overflow
+  - Integer division unexpectedly truncating fractional parts
+  - Division by zero on reachable execution paths
+  - Narrowing conversions and data truncation
+  - Negation, absolute value, and minimum integer values
+  - Floating-point comparisons and expected tolerances
+  - NaN or infinity breaking algorithm assumptions
+  - Operator precedence mix-ups and missing parentheses
+  - Confusing bitwise operators with logical operators
+  - Bit shifts, sign extension, and effective shift distances
+  - Negative remainders and cyclic index calculations
+  - Constructing BigDecimal from double with unintended representation
+  - Rounding at the wrong time or with the wrong mode
+  - Confusing units, conversion factors, and value bounds
+- level1: Strings and Unicode
+  level2:
+  - Checking prefixes, suffixes, or string patterns inaccurately
+  - Ignoring results of operations on immutable String objects
+  - Confusing empty strings, blank strings, and null
+  - Calling split forgetting the argument is a regular expression
+  - Confusing literal text replacement with replaceAll
+  - Special characters in regex patterns or replacement strings
+  - Incorrect substring bounds and length assumptions
+  - Confusing char, code points, and user-perceived characters
+  - Slicing strings and splitting surrogate pairs or grapheme clusters
+  - Unexpected locale-dependent case conversions
+  - Unicode normalization before comparison or identifier checks
+  - Encoding and decoding with inconsistent charsets
+  - String formatting with mismatched argument counts or types
+- level1: Arrays and Generics
+  level2:
+  - Out-of-bounds access and confusing length with last index
+  - Confusing array copies with shared references
+  - Incomplete copying or unintended region overwrites
+  - Multidimensional arrays and false assumptions about row sizes
+  - Array covariance and ArrayStoreException
+  - Invalid array casts even when elements appear compatible
+  - Using raw types and losing type checks
+  - Unchecked casts and unproven type assumptions
+  - Heap pollution from combining generics with varargs
+  - Applying @SafeVarargs when the method body is unsafe
+  - Confusing compile-time generic types with runtime type information
+  - Distinguishing compiler-rejected type errors from risks needing deeper analysis
+- level1: Collections
+  level2:
+  - Modifying a collection during iteration via an invalid mechanism
+  - Removing elements by index versus by value unintentionally
+  - Assuming every List supports add, remove, or update
+  - Confusing Arrays.asList with an independent resizable list
+  - Confusing read-only wrappers with snapshots or deep immutability
+  - Retaining subList or key-set views while ignoring backing data links
+  - Assuming iteration order not guaranteed by the collection type
+  - Overlooking the null policy of the chosen collection
+  - Passing mismatched element types to contains or remove
+  - Relying on fail-fast behavior as a thread-safety guarantee
+  - Sharing non-thread-safe collections across multiple threads
+  - Assuming copying a collection also copies its elements
+- level1: Map and Set
+  level2:
+  - Mutating fields used in equals or hashCode after inserting a Map key
+  - Equal objects not found due to hash contract violations
+  - Keys compared by different criteria in TreeMap or TreeSet
+  - Unintentionally overwriting existing values on key collisions
+  - Confusing a missing key with a key mapped to null
+  - Check-then-update using non-atomic multi-step operations
+  - Choosing the wrong compute, computeIfAbsent, or merge contract
+  - Mapping functions with side effects or re-entrant structural edits
+  - Using weak-reference maps without understanding key lifecycles
+  - Confusing concurrent collections with whole-workflow atomicity
+  - Assuming iterators or views are independent snapshots
+  - Choosing keys with unstable representations across processing steps
+- level1: Streams and Lambdas
+  level2:
+  - Creating a Stream without a required terminal operation
+  - Reusing an already consumed or closed Stream
+  - Ignoring the returned map, filter, or constructed pipeline
+  - Placing mandatory logic in peek or side effects that may be elided
+  - Modifying the data source while a Stream is executing
+  - Sharing mutable state across lambda invocations
+  - Using reduce or collect with contract-violating combiners
+  - Order dependencies in parallel pipelines
+  - Distinguishing findFirst from findAny for actual requirements
+  - Collecting into a Map with duplicate keys without a merge strategy
+  - Lambdas retaining references to objects longer than intended
+  - Swallowing exceptions or processing errors inside lambdas
+  - Failing to close Streams backed by I/O resources
+  - Confusing a passed function with an already executed operation
+- level1: Exceptions
+  level2:
+  - Catching and ignoring exceptions leaving invalid state
+  - Catching overly broad exceptions and masking programming bugs
+  - Returning default values that hide failure semantics
+  - Throwing a new exception while dropping the root cause
+  - Logging the same error repeatedly or losing diagnostic context
+  - return or throw in finally masking prior results and exceptions
+  - Closing resources and suppressing the original exception
+  - Overlooking suppressed exceptions during diagnosis
+  - Catching InterruptedException without restoring interruption status properly
+  - Throwing the wrong exception type causing faulty caller handling
+  - Matching errors against unstable message text
+  - Performing side effects before completing input validation
+  - Objects left partially updated when an operation fails
+  - Retrying non-idempotent operations across multiple attempts
+- level1: Resources
+  level2:
+  - Opening resources without ensuring closure on all paths
+  - Closing a resource prematurely and continuing to use it
+  - Returning a resource already closed by try-with-resources
+  - Unclear ownership between creator and receiver for closing resources
+  - Confusing resource ownership when closing wrappers
+  - Closing dependent resources in the wrong order
+  - Leaking database connections, statements, or result sets
+  - Forgetting to end transactions or restore connection state
+  - Acquiring locks, semaphore permits, or registrations without release
+  - Leaking Executors, background tasks, or network connections
+  - Implementing AutoCloseable without calling close in the intended lifecycle
+  - Relying on non-deterministic finalization instead of explicit closure
+  - Double-free hazards and idempotency of repeated close calls
+- level1: Initialization
+  level2:
+  - Initialization order of fields, initializer blocks, and constructors
+  - Reading default values before fields are intentionally assigned
+  - Calling overridable methods from a constructor
+  - Letting this escape before object construction completes
+  - Registering listeners or starting tasks too early in constructors
+  - Using constructor arguments while forgetting to assign fields
+  - Circular dependencies across initialization steps
+  - Static initialization order dependencies across classes
+  - Unsafe lazy initialization under multithreaded access
+  - Singletons or caches published before readiness
+  - Throwing exceptions during initialization leaving incomplete objects
+  - Object invariants not enforced across every constructor
+- level1: Immutability and Encapsulation
+  level2:
+  - Directly returning references to mutable internal state
+  - Storing caller-provided references without controlling mutation
+  - Shallow copying when internal data structures need isolation
+  - Confusing a final reference with object immutability
+  - Read-only collections containing mutable elements
+  - Records containing mutable components
+  - Getters or setters breaking cross-field invariants
+  - Seemingly read-only methods that mutate state
+  - Storing or returning values with shorter lifetimes than the owner
+  - Caches returning shared mutable objects to multiple callers
+  - Validating inputs before storing mutable references
+  - Defensive copying boundaries and performance verification
+- level1: Inheritance and Polymorphism
+  level2:
+  - Accidentally overloading a signature instead of overriding a method
+  - Omitting @Override making signature mismatches hard to spot
+  - Subclasses violating superclass preconditions or postconditions
+  - Asymmetric equals across classes in the same inheritance hierarchy
+  - Hiding fields or static methods causing access confusion
+  - Unexpected method dispatch due to declared static types
+  - Subclasses skipping required superclass processing
+  - Adding subclass state without updating copy or comparison contracts
+  - Assuming clone produces a fully independent copy
+  - Preferring composition when inheritance makes contracts fragile
+- level1: Concurrent State
+  level2:
+  - Data races and unsynchronized state access
+  - Missed updates across threads due to visibility issues
+  - Confusing volatile with atomicity of read-modify-write operations
+  - Check-then-act on mutable shared state
+  - Individually safe operations forming a non-atomic sequence
+  - Unsafe object publication
+  - Double-checked locking missing proper guarantees
+  - Mutable static fields unexpectedly shared across threads
+  - Shared formatters or other non-thread-safe utilities
+  - Final references to concurrently mutated internal data
+  - Lost updates on counters or termination flags
+  - ThreadLocal values not cleared per task lifecycle
+  - Using sleep to assume happens-before relationships
+  - Ignoring interruption or stop conditions in background tasks
+- level1: Locks and Conditions
+  level2:
+  - Locking on an object different from the one guarding the state
+  - Locking on String, wrappers, or unexpectedly shared objects
+  - Mutating a reference currently used as a lock
+  - Inconsistent multi-lock acquisition order causing deadlocks
+  - Holding locks during I/O waits or external calls
+  - Missing unlock or release when an exception occurs
+  - Calling wait, notify, or notifyAll without holding the right monitor
+  - Waiting on conditions with if instead of re-checking in a loop
+  - Signaling conditions on the wrong object or at the wrong time
+  - Distinguishing sleep from wait regarding monitor ownership
+  - Ignoring tryLock results or wait timeouts
+  - Improper lock upgrading or lock coordination
+  - Retry loops causing livelock or thread starvation
+- level1: Asynchronous Tasks
+  level2:
+  - Creating a Future and ignoring its result and exceptions
+  - Failing to track failures of tasks submitted to an Executor
+  - Blocking inside the same thread pool needed by dependent tasks
+  - Confusing thenApply with thenCompose
+  - Confusing synchronous and asynchronous variants of CompletionStage
+  - Assuming every stage uses the Executor chosen earlier
+  - Dropping error state unintentionally with exceptionally or handle
+  - Misunderstanding allOf or anyOf results and sibling cancellation
+  - Assuming Future cancellation always stops underlying work
+  - Assuming a timeout means the task has stopped executing
+  - Multiple completions and state update races
+  - Closing resources while asynchronous tasks still use them
+  - Spawning excessive tasks or unbounded queues
+  - Callbacks causing dependency cycles or repeated completions
+  - Losing thread-bound context when switching to another task
+- level1: Date and Time
+  level2:
+  - Confusing absolute instants with local date-times
+  - Using the default time zone when the contract requires an explicit zone
+  - Comparing or converting values after time-zone metadata is lost
+  - Confusing Duration with Period for the problem domain
+  - Adding one day versus fixed hours across daylight saving transitions
+  - Confusing year, month, minute, or week format patterns
+  - Parsing dates under an unexpected locale
+  - Sharing non-thread-safe date formatters
+  - Confusing seconds, milliseconds, and nanoseconds
+  - Measuring durations with wall-clock time instead of a monotonic clock
+  - Omitting Clock making time-dependent behavior hard to reproduce
+  - Precision loss when converting between date-time types
+- level1: I/O and Paths
+  level2:
+  - Assuming a single read returns all available data
+  - Ignoring read byte counts or end-of-stream signals
+  - Using available as total remaining bytes to read
+  - Writing without handling errors or protocol flush requirements
+  - Relying on default charsets causing cross-environment discrepancies
+  - Confusing relative paths with actual resource locations
+  - Concatenating paths as strings instead of preserving path semantics
+  - Check-then-act races on files that may change externally
+  - Ignoring symbolic links and post-normalization path differences
+  - Loading entire payloads into memory without size bounds
+  - ByteBuffer position, limit, or read-write mode errors
+  - Ignoring actual bytes written when APIs allow partial writes
+  - Assuming delete, rename, or directory creation succeeded
+- level1: Serialization
+  level2:
+  - Serialized state versus state restored after deserialization
+  - serialVersionUID and data compatibility assumptions
+  - static and transient fields not persisted as expected
+  - Object graphs containing non-serializable components
+  - readObject or writeObject breaking the serialization protocol
+  - Restored objects missing invariant validation
+  - Losing singleton uniqueness or identity on deserialization
+  - Exposing sensitive data in persisted or transmitted representations
+  - Deserializing untrusted input data
+  - Resources or environment state unrecoverable from data alone
+  - Distinguishing Java serialization from JSON mapping library contracts
+- level1: API Contracts
+  level2:
+  - Preconditions on types, value domains, and object state
+  - Exclusive upper bounds, indexing, and API unit conventions
+  - Ignoring boolean or status codes returned on operation failure
+  - Using results before verifying operation success
+  - Calling APIs incompatible with the current lifecycle state
+  - Confusing operations returning copies with operations returning views
+  - Confusing pure queries with side-effecting operations
+  - Passing same-typed arguments with different semantic meanings
+  - Violating formatting, pattern, or escaping conventions
+  - Callbacks violating thread, invocation-count, or purity requirements
+  - Blocking calls inside non-blocking execution contexts
+  - APIs requiring release, unregistration, or completion acknowledgment
+  - Distinguishing documented guarantees from incidental behavior
+- level1: Security Bug Patterns
+  level2:
+  - Untrusted data reaching sensitive operations
+  - Concatenating untrusted input directly into SQL statements
+  - Passing unvalidated input into OS commands
+  - Accessing file paths outside permitted boundaries
+  - User input controlling network request destinations
+  - Logging sensitive data or log-injection payloads
+  - Using weak randomness sources for security purposes
+  - Embedding secrets in code, constants, or released configs
+  - Ignoring validation results or continuing when checks fail
+  - Assuming one sanitization or escaping routine fits every context
+  - Regular expressions with unbounded cost on large inputs
+  - Distinguishing pattern-based alerts from exploitable paths in real systems
+- level1: Performance and Leaks
+  level2:
+  - Distinguishing functional bugs from unintended resource overhead
+  - Computing values that are never used
+  - Redundant computations or I/O inside loops
+  - Excessive cost from string concatenation or repeated data copying
+  - Boxing, unboxing, and superfluous allocations on hot paths
+  - Repeatedly compiling regexes or heavy objects
+  - Repeated linear scans on unsuitable data structures
+  - Retaining data via listeners, callbacks, or unbounded caches
+  - Holding collection views or large objects longer than necessary
+  - static, ThreadLocal, or ClassLoader references extending lifetimes
+  - Overly coarse locking reducing concurrency
+  - Eagerly computing log or error messages that go unused
+  - Concluding performance impact only with context and measurements
+- level1: Frameworks and Reflection
+  level2:
+  - Members accessed indirectly via reflection or configuration
+  - Annotations affecting contracts without direct call sites
+  - Generated code and how tools map findings to source code
+  - Mismatched signatures, visibility, or arguments in reflective calls
+  - Dropping root causes wrapped inside InvocationTargetException
+  - Casting objects loaded by a different ClassLoader
+  - Self-invocation bypassing proxy behavior unexpectedly
+  - Framework-managed object lifecycles differing from code assumptions
+  - Mutable state inside framework-shared components
+  - Transaction or security boundaries placed outside effective call paths
+  - Confusing unused-member warnings with framework-invoked members
+  - Verifying with real configuration instead of suppressing entire rule groups
+- level1: Warning Reliability
+  level2:
+  - True positives, false positives, and false negatives
+  - Distinguishing analysis confidence from impact severity
+  - Assumptions about control paths, data values, and aliasing
+  - Effects of interprocedural analysis and external summaries
+  - Missing classpath, generated code, or libraries degrading results
+  - Differences between source-code and bytecode analysis
+  - Annotations or API models mismatching actual behavior
+  - Code unreachable under the analyzed configuration
+  - Reflection, native code, and dynamic features causing missing evidence
+  - Limits of detecting schedule-dependent or environment-dependent bugs
+  - Tool-specific coverage differences for the same bug pattern
+  - Verification workflow when a warning cannot be reproduced
+- level1: Fix Strategies
+  level2:
+  - Fixing root causes while preserving valid behavior
+  - Clarifying contracts before adding defensive guards
+  - Fixing at the origin of invalid data or lifecycle violations
+  - Switching APIs to express intent and reduce invalid states
+  - Preferring immutability and clear ownership
+  - Narrowing shared state scope and synchronizing invariants properly
+  - Preserving exception causes and error-handling policies
+  - Using scope-appropriate resource management constructs
+  - Checking side effects before reordering or splitting expressions
+  - Evaluating automated quick fixes before applying them
+  - Never silencing warnings with changes that drop data
+  - Reviewing impacts on callers, persisted data, and compatibility
+- level1: Fix Verification
+  level2:
+  - Writing a failing test before fixing when reproducible
+  - Testing boundary values, null inputs, and conditional branches
+  - Property-based testing for equals, hashCode, and Comparator
+  - Verifying resource handling on both success and exception paths
+  - Testing interruption, timeout, and task cancellation failures
+  - Reproducing race conditions with controlled coordination
+  - Verifying preserved contracts and behavior for valid cases
+  - Using mutation testing to evaluate test fault detection
+  - Re-running the same analyzer to confirm the target warning is resolved
+  - Checking for new warnings introduced by the fix
+  - Measuring performance when fixes affect resource cost
+  - Distinguishing non-reproducibility from proven bug elimination
+  - Documenting regression evidence for reviewers
+- level1: Warning Management
+  level2:
+  - Triaging by impact, likelihood, and confidence
+  - Prioritizing new bugs and issues on critical execution paths
+  - Grouping warnings that share a common root cause
+  - Separating existing backlog from new violations via baselines
+  - Ensuring baselines do not mask new or modified bugs
+  - Scoping suppressions narrowly with verifiable justification
+  - Distinguishing warning suppression from fixing bugs or accepting risk
+  - Setting review expirations for suppressions and context changes
+  - Configuring quality gates by bug category and severity
+  - Mapping bug concepts across tools without rule-ID lock-in
+  - Auditing result shifts after upgrading tools or rule sets
+  - Tracking remediation quality instead of raw remaining warning counts
+  - Recording owner, evidence, and decision for each finding
+- level1: Hands-On Practice
+  level2:
+  - Building bug-pattern pairs with buggy and fixed versions per contract
+  - Analyzing null flow across branches and verifying guards
+  - Fixing mutable Map keys and verifying lookups
+  - Testing comparison contracts with boundary datasets
+  - Reproducing integer overflow, precision loss, and unit mix-ups
+  - Diagnosing Stream bugs from laziness, side effects, or reuse
+  - Investigating resource leaks when a processing step throws
+  - Reproducing object escape from constructors before readiness
+  - Analyzing check-then-act races in multithreaded code
+  - Fixing CompletableFuture graphs that drop errors or deadlock progress
+  - Comparing a single bug pattern across different analyzers
+  - Documenting a false positive with evidence and minimal suppression
+  - Completing an end-to-end review from warning to regression test
+  - Summarizing residual limits after warnings are addressed

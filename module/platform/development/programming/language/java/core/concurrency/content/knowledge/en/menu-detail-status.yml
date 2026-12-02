@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: overview-001
     title: Concurrency, parallelism và asynchronous execution khác nhau thế nào?
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -42,7 +42,7 @@ menu:
       | Lựa chọn cách thực thi | Phân tích task độc lập/phụ thuộc và nêu điều kiện cần đo trước khi tăng parallelism. |
   - slug: overview-002
     title: Process, platform thread, virtual thread và task
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -81,7 +81,7 @@ menu:
       | Giới hạn tài nguyên | Nhận diện giới hạn OS thread, carrier, memory, socket và connection khi tăng task. |
   - slug: overview-003
     title: 'CPU-bound và I/O-bound: chọn cách thực thi'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -120,7 +120,7 @@ menu:
       | Đánh giá thực nghiệm | So sánh CPU, throughput, tail latency và queue khi thay đổi mức concurrency. |
   - slug: overview-004
     title: Latency, throughput, responsiveness và utilization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -159,7 +159,7 @@ menu:
       | Thiết kế phép đo | Nêu cách warm-up, phân phối latency, error rate và kiểm soát coordinated omission. |
   - slug: overview-005
     title: 'Concurrency trong ứng dụng Java: use case và rủi ro'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -198,7 +198,7 @@ menu:
       | Thiết kế ranh giới | Đề xuất queue/connection cap, deadline và chính sách xử lý lỗi cho một use case cụ thể. |
   - slug: overview-006
     title: Shared mutable state, coordination và thread confinement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -242,7 +242,7 @@ menu:
       | Kiểm soát ownership | Thiết kế confinement/immutable handoff và cleanup ThreadLocal khi tái sử dụng worker. |
   - slug: overview-007
     title: Safety, liveness, progress và starvation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -281,7 +281,7 @@ menu:
       | Lựa chọn primitive | Giải thích đánh đổi giữa lock có fairness, CAS và timed waits. |
   - slug: overview-008
     title: 'Race condition, deadlock, livelock: nhận diện ở mức tổng quan'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -320,7 +320,7 @@ menu:
       | Đưa ra biện pháp | Chọn atomic/lock, lock ordering hoặc bounded retry có backoff theo đúng nguyên nhân. |
   - slug: overview-009
     title: 'Concurrency overhead: context switch, contention, scheduling'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -359,7 +359,7 @@ menu:
       | Đề xuất tối ưu | Giảm critical section, phân mảnh state hoặc giới hạn worker kèm phép đo so sánh. |
   - slug: overview-010
     title: Khi nào nên dùng tuần tự thay vì đa luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -401,7 +401,7 @@ menu:
   childs:
   - slug: thread-api-001
     title: Tạo thread bằng Thread và Runnable
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -439,7 +439,7 @@ menu:
       | Quản lý ngắt | Giải thích tình huống sleep ném InterruptedException và khôi phục cờ thích hợp. |
   - slug: thread-api-002
     title: Phân biệt gọi start() và run()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -477,7 +477,7 @@ menu:
       | Giải thích đồng bộ | Chỉ ra thời điểm start/join tạo memory ordering và phần nào vẫn cần lock. |
   - slug: thread-api-003
     title: Đọc thông tin currentThread(), name và ID
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -515,7 +515,7 @@ menu:
       | Đánh giá phiên bản | Giải thích lỗi biên dịch của `threadId()` khi --release 17. |
   - slug: thread-api-004
     title: 'Thread priority: ý nghĩa và giới hạn bảo đảm'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -552,7 +552,7 @@ menu:
       | Đánh giá fairness | Giải thích nguy cơ starvation và cách đo trên môi trường thật. |
   - slug: thread-api-005
     title: Platform thread và chi phí tạo tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -590,7 +590,7 @@ menu:
       | Quan sát hệ thống | Phân biệt heap/native/RSS, số threads và CPU trong báo cáo vận hành. |
   - slug: thread-api-006
     title: Daemon thread và user thread khi JVM kết thúc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -627,7 +627,7 @@ menu:
       | Graceful shutdown | Dùng latch/interrupt/join để hoàn thành cleanup có kiểm soát. |
   - slug: thread-api-007
     title: Đặt tên luồng và thiết lập UncaughtExceptionHandler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -665,7 +665,7 @@ menu:
       | Quan sát task | Đọc Future lỗi thay vì trông chờ mọi lỗi đi tới handler. |
   - slug: thread-api-008
     title: ThreadFactory để chuẩn hóa cách tạo luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
       | Kiểm tra behavior | So sánh exception ở raw thread, execute và submit theo cách quan sát phù hợp. |
   - slug: thread-api-009
     title: Runnable, Callable và cách truyền kết quả tác vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -741,7 +741,7 @@ menu:
       | Timeout/cancellation | Đề xuất cách giới hạn chờ và dừng tác vụ hợp tác. |
   - slug: thread-api-010
     title: sleep(), yield() và các giới hạn khi điều phối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -779,7 +779,7 @@ menu:
       | Xử lý hủy | Cài code bắt InterruptedException và khôi phục flag khi cần. |
   - slug: thread-api-011
     title: join() để chờ kết thúc một thread
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -817,7 +817,7 @@ menu:
       | Phân tích lỗi | Chỉ ra vòng chờ và trường hợp giữ lock khi join gây bế tắc. |
   - slug: thread-api-012
     title: Phân biệt công việc của thread và vòng đời task
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -855,7 +855,7 @@ menu:
       | Thiết kế shutdown | Chọn cancel/get/awaitTermination theo mục tiêu cần chờ. |
   - slug: thread-api-013
     title: 'Thread.Builder: tạo platform thread, virtual thread và ThreadFactory theo cấu hình'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -896,7 +896,7 @@ menu:
   childs:
   - slug: thread-lifecycle-001
     title: Các trạng thái NEW, RUNNABLE và TERMINATED
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -933,7 +933,7 @@ menu:
       | Đọc kết thúc | Giải thích vì sao TERMINATED chưa bảo đảm tác vụ thành công. |
   - slug: thread-lifecycle-002
     title: Các trạng thái BLOCKED, WAITING, TIMED_WAITING
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -970,7 +970,7 @@ menu:
       | Chẩn đoán | Dùng stack/owner phân biệt contention và chờ bình thường. |
   - slug: thread-lifecycle-003
     title: Chuyển trạng thái khi vào monitor hoặc chờ lock
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1007,7 +1007,7 @@ menu:
       | Sửa điều kiện chờ | Dùng while và đúng monitor để tránh mất tín hiệu. |
   - slug: thread-lifecycle-004
     title: Chuyển trạng thái bởi sleep(), join(), wait()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1044,7 +1044,7 @@ menu:
       | Xử lý hạn chờ | Viết timed join và kiểm tra thread vẫn sống hay đã kết thúc. |
   - slug: thread-lifecycle-005
     title: Quan sát trạng thái bằng Thread.getState()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1081,7 +1081,7 @@ menu:
       | Thay polling | Dùng join hoặc Future khi cần chờ kết quả thay vì liên tục đọc getState. |
   - slug: thread-lifecycle-006
     title: Scheduling và sự bất định của thứ tự thực thi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1118,7 +1118,7 @@ menu:
       | Bảo vệ invariant | Thiết kế kết quả không phụ thuộc lịch chạy cụ thể. |
   - slug: thread-lifecycle-007
     title: Ảnh hưởng của blocking I/O và chờ điều kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1155,7 +1155,7 @@ menu:
       | Xử lý hủy | Thiết kế deadline, interruption và resource cleanup. |
   - slug: thread-lifecycle-008
     title: Khởi chạy một lần và lỗi khởi chạy lại thread
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1192,7 +1192,7 @@ menu:
       | Quản lý vòng đời | Phân biệt đối tượng Thread với công việc được chạy. |
   - slug: thread-lifecycle-009
     title: Chờ thread hoàn tất mà không busy waiting
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1229,7 +1229,7 @@ menu:
       | Sửa deadlock | Phân tích vòng chờ khóa/join và đổi thứ tự hợp lý. |
   - slug: thread-lifecycle-010
     title: Vòng đời tài nguyên gắn với thread
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1266,7 +1266,7 @@ menu:
       | Cleanup sau lỗi | Đề xuất try-with-resources và shutdown khi hủy hoặc exception. |
   - slug: thread-lifecycle-011
     title: Phân biệt trạng thái thread và trạng thái nghiệp vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1306,7 +1306,7 @@ menu:
   childs:
   - slug: race-conditions-001
     title: Shared mutable state tạo ra tranh chấp ra sao?
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1343,7 +1343,7 @@ menu:
       | Chọn biện pháp sơ bộ | Giải thích bằng invariant vì sao dùng monitor, atomic counter, immutable snapshot hoặc ownership phù hợp một tình huống. |
   - slug: race-conditions-002
     title: Interleaving và tính không xác định của kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1380,7 +1380,7 @@ menu:
       | Thiết kế thử nghiệm | Dùng checkpoint/barrier để buộc một lịch thực thi then chốt thay cho timing may rủi. |
   - slug: race-conditions-003
     title: Lost update trong thao tác tăng biến đếm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1417,7 +1417,7 @@ menu:
       | Đánh giá primitive | Chọn AtomicInteger hay LongAdder dựa vào yêu cầu cập nhật nguyên tử và độ nhất quán của snapshot. |
   - slug: race-conditions-004
     title: Read-modify-write không phải một thao tác atomic
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1454,7 +1454,7 @@ menu:
       | Kiểm tra giới hạn của atomic | Phát hiện chuỗi get/set và nhiều field atomic riêng lẻ chưa tạo một invariant nguyên tử. |
   - slug: race-conditions-005
     title: Check-then-act và lỗi kiểm tra rồi thao tác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1491,7 +1491,7 @@ menu:
       | Lập test tranh chấp | Dựng lịch hai thread cùng kiểm tra rồi so sánh invariant trước và sau khi sửa. |
   - slug: race-conditions-006
     title: Broken invariant khi cập nhật nhiều biến liên quan
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1528,7 +1528,7 @@ menu:
       | Kiểm tra API công khai | Phát hiện getter riêng lẻ hoặc field atomic riêng làm rò trạng thái chưa nhất quán. |
   - slug: race-conditions-007
     title: TOCTOU và lỗi đồng thời theo thời điểm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1565,7 +1565,7 @@ menu:
       | Đánh giá phạm vi khóa | Phân biệt cơ chế chỉ bảo vệ một JVM với đồng bộ ở filesystem hoặc dịch vụ dùng chung. |
   - slug: race-conditions-008
     title: Không an toàn khi dùng collection thường chung nhiều luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1604,7 +1604,7 @@ menu:
       | Kiểm chứng giới hạn | Phân biệt collection thread-safe với an toàn của phần tử và queue chưa giới hạn capacity. |
   - slug: race-conditions-009
     title: Phân biệt data race, race condition và logic race
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1642,7 +1642,7 @@ menu:
       | Chọn hướng sửa | Đề xuất synchronization/CAS/transaction/ownership theo phạm vi xung đột thực. |
   - slug: race-conditions-010
     title: Minh họa lỗi bằng test điều phối thời điểm thực thi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1681,7 +1681,7 @@ menu:
       | Tách bug khỏi test harness | Giải thích khác biệt giữa test cố ý chứng minh lỗi và test đòi implementation phải đúng. |
   - slug: race-conditions-011
     title: 'Phương án sửa: ownership, locking, atomic, immutable state'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1723,7 +1723,7 @@ menu:
   childs:
   - slug: java-memory-model-001
     title: Atomicity, visibility và ordering trong Java
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1759,7 +1759,7 @@ menu:
       | Lựa chọn primitive | Đề xuất `volatile`, atomic operation hoặc lock theo invariant và lý giải giới hạn từng lựa chọn. |
   - slug: java-memory-model-002
     title: Happens-before và vai trò trong tính đúng đắn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1795,7 +1795,7 @@ menu:
       | Phân biệt safety và liveness | Giải thích vì sao có happens-before không đồng nghĩa tác vụ sẽ hoàn thành đúng hạn. |
   - slug: java-memory-model-003
     title: Program order và các quan hệ happens-before
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1831,7 +1831,7 @@ menu:
       | Sửa chương trình | Chèn primitive thích hợp để tạo cạnh đồng bộ còn thiếu và giải thích kết quả. |
   - slug: java-memory-model-004
     title: Quy tắc lock/unlock của monitor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1867,7 +1867,7 @@ menu:
       | Sửa giao thức chờ | Viết hoặc chỉnh đoạn `wait/notify` dùng vòng lặp điều kiện và giới hạn việc giữ khóa. |
   - slug: java-memory-model-005
     title: Quy tắc write/read của volatile
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1903,7 +1903,7 @@ menu:
       | Thiết kế immutable snapshot | Sử dụng volatile reference đúng cách và tránh đọc nhiều phiên bản trong một thao tác. |
   - slug: java-memory-model-006
     title: Thread.start(), Thread.join() và quan hệ đồng bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1939,7 +1939,7 @@ menu:
       | Phân tích giới hạn | Chỉ ra vì sao join không giải quyết mất cập nhật khi hai worker tranh cùng state. |
   - slug: java-memory-model-007
     title: Safe publication và nguy cơ đọc đối tượng khởi tạo dở
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1975,7 +1975,7 @@ menu:
       | Đánh giá lifecycle | Ngăn `this` escape và bảo vệ dữ liệu mutable sau khi object đã được công bố. |
   - slug: java-memory-model-008
     title: Trường final và bảo đảm khởi tạo đúng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2011,7 +2011,7 @@ menu:
       | Chứng minh giới hạn | Phân biệt bảo đảm final field với safe publication/mutual exclusion cho state mutable. |
   - slug: java-memory-model-009
     title: Data race và hành vi quan sát khó dự đoán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2047,7 +2047,7 @@ menu:
       | Phân loại hệ quả | Phân biệt data race Java với kết luận không đúng về undefined behavior kiểu C/C++. |
   - slug: java-memory-model-010
     title: Reordering của compiler, CPU và bộ nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2083,7 +2083,7 @@ menu:
       | Thiết kế message passing | Chỉ ra sửa đổi đồng bộ cần thiết để reader quan sát payload hợp lệ. |
   - slug: java-memory-model-011
     title: Giới hạn của volatile với compound actions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2119,7 +2119,7 @@ menu:
       | Đánh giá snapshot | Chỉ ra khi nào một immutable aggregate qua AtomicReference bảo toàn nhiều field cùng lúc. |
   - slug: java-memory-model-012
     title: Double-checked locking và điều kiện dùng volatile
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2155,7 +2155,7 @@ menu:
       | Chọn giải pháp đơn giản | Đề xuất holder/static final/enum hoặc synchronized getter theo yêu cầu vòng đời. |
   - slug: java-memory-model-013
     title: Phân biệt tính hiển thị và loại trừ tương hỗ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2194,7 +2194,7 @@ menu:
   childs:
   - slug: thread-safety-001
     title: Thế nào là một class thread-safe?
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2230,7 +2230,7 @@ menu:
       | Đánh giá contract | Giải thích vì sao từng method an toàn vẫn chưa làm workflow của caller nguyên tử. |
   - slug: thread-safety-002
     title: Stateless objects và tránh trạng thái chia sẻ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2266,7 +2266,7 @@ menu:
       | Nêu giới hạn | Giải thích ThreadLocal và external state không biến mọi thao tác thành stateless. |
   - slug: thread-safety-003
     title: Immutability và immutable object graph
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2302,7 +2302,7 @@ menu:
       | Công bố trạng thái | Giải thích cập nhật snapshot qua AtomicReference. |
   - slug: thread-safety-004
     title: Thread confinement và ownership rõ ràng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2338,7 +2338,7 @@ menu:
       | Kiểm thử ownership | Dựng test xác nhận task không cùng sửa một mutable object. |
   - slug: thread-safety-005
     title: Encapsulation của trạng thái cần đồng bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2374,7 +2374,7 @@ menu:
       | Trả dữ liệu an toàn | Đề xuất snapshot không bộc lộ representation nội bộ. |
   - slug: thread-safety-006
     title: Safe publication qua final, volatile và khóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2410,7 +2410,7 @@ menu:
       | Chọn cơ chế | Giải thích lúc nào dùng final, volatile và khóa. |
   - slug: thread-safety-007
     title: Defensive copy và snapshot bất biến
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2446,7 +2446,7 @@ menu:
       | Tạo snapshot | Sao chép trạng thái dưới lock hoặc atomic reference phù hợp. |
   - slug: thread-safety-008
     title: Giữ nhất quán invariant khi nhiều trường liên quan
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2482,7 +2482,7 @@ menu:
       | Kiểm chứng | Dựng phép đo trong lúc nhiều writer chạy để phát hiện snapshot sai. |
   - slug: thread-safety-009
     title: Thread-safe collection và compound action chưa atomic
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2518,7 +2518,7 @@ menu:
       | Đánh giá iteration | Giải thích tính nhất quán của iterator và snapshot theo collection. |
   - slug: thread-safety-010
     title: Document thread-safety contract cho public API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2554,7 +2554,7 @@ menu:
       | Thiết kế test | Dựng tình huống gọi đồng thời để kiểm chứng contract. |
   - slug: thread-safety-011
     title: Nhận diện mutable collaborator làm phá vỡ thread safety
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2593,7 +2593,7 @@ menu:
   childs:
   - slug: synchronization-001
     title: Intrinsic lock và monitor của mọi object
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2629,7 +2629,7 @@ menu:
       | Đọc vòng đời khóa | Dự đoán lock được nhả khi return, exception hoặc Object.wait. |
   - slug: synchronization-002
     title: synchronized method so với synchronized block
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2665,7 +2665,7 @@ menu:
       | Chọn granularity | Đề xuất synchronized block hẹp hơn nhưng vẫn bảo vệ invariant. |
   - slug: synchronization-003
     title: Khóa theo instance và theo class
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2701,7 +2701,7 @@ menu:
       | Kiểm thử cạnh tranh | Giải thích mất cập nhật khi dùng sai lock giữa các instance. |
   - slug: synchronization-004
     title: Reentrant synchronization là gì?
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2737,7 +2737,7 @@ menu:
       | Phân tích callback | Tìm reentry có thể làm lộ trạng thái chưa ổn định. |
   - slug: synchronization-005
     title: Mutual exclusion và memory visibility của monitor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2773,7 +2773,7 @@ menu:
       | Bảo vệ snapshot | Thiết kế đọc và ghi nhiều field theo invariant thống nhất. |
   - slug: synchronization-006
     title: Thiết kế critical section đủ nhỏ và dễ kiểm chứng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2809,7 +2809,7 @@ menu:
       | Đánh giá tradeoff | Kiểm thử interleaving để chứng minh refactor không thêm race. |
   - slug: synchronization-007
     title: Lock ordering để ngăn deadlock
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2845,7 +2845,7 @@ menu:
       | Kiểm thử deadlock | Tái hiện hai luồng đảo chiều rồi chứng minh bản sửa tiến triển. |
   - slug: synchronization-008
     title: Tránh khóa trên String literal hay public object
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2881,7 +2881,7 @@ menu:
       | Chứng minh identity | Giải thích nguy cơ hai luồng đồng bộ trên object khác nhau. |
   - slug: synchronization-009
     title: Đợi monitor bằng wait() và đánh thức bằng notify()/notifyAll()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2917,7 +2917,7 @@ menu:
       | Kiểm thử tín hiệu | Tái hiện producer–consumer để phát hiện race hoặc lost signal. |
   - slug: synchronization-010
     title: Giữ invariant khi chờ và sau khi thức dậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2953,7 +2953,7 @@ menu:
       | Điều phối condition | Phân biệt notFull/notEmpty, timeout và spurious wakeup bằng test. |
   - slug: synchronization-011
     title: Contended monitor và rủi ro giữ khóa quá lâu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2989,7 +2989,7 @@ menu:
       | Đề xuất tối ưu | Thu gọn đoạn khóa và so sánh latency/throughput sau sửa. |
   - slug: synchronization-012
     title: Vấn đề khi gọi callback hoặc blocking I/O trong synchronized
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3028,7 +3028,7 @@ menu:
   childs:
   - slug: locks-and-conditions-001
     title: Lock interface so với intrinsic monitor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3065,7 +3065,7 @@ menu:
       | Chọn API phù hợp | Đưa ra lý do dùng monitor, explicit lock hoặc Condition cho một tình huống cụ thể. |
   - slug: locks-and-conditions-002
     title: 'ReentrantLock: lock(), unlock() và finally'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3102,7 +3102,7 @@ menu:
       | Bảo vệ bất biến | Xác định phạm vi critical section cho thao tác kiểm tra rồi cập nhật trạng thái. |
   - slug: locks-and-conditions-003
     title: tryLock() và timeout khi tranh chấp khóa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3139,7 +3139,7 @@ menu:
       | Thiết kế fallback | Giải thích khi nên retry, trả lỗi hoặc bỏ tác vụ sau khi không lấy được khóa. |
   - slug: locks-and-conditions-004
     title: lockInterruptibly() và hỗ trợ hủy khi chờ lock
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3176,7 +3176,7 @@ menu:
       | Đảm bảo dữ liệu nhất quán | Thiết kế điểm hủy ở ranh giới hợp lệ mà không nhả khóa khi chưa sở hữu. |
   - slug: locks-and-conditions-005
     title: 'Fairness policy: throughput và starvation'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3213,7 +3213,7 @@ menu:
       | Nhận diện giới hạn | Phân biệt starvation, deadlock, lock convoy và chỉ ra điều fairness không tự giải quyết. |
   - slug: locks-and-conditions-006
     title: Condition await(), signal(), signalAll()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3250,7 +3250,7 @@ menu:
       | Xử lý timeout/hủy | Chọn biến thể await và quản lý `InterruptedException` đúng yêu cầu. |
   - slug: locks-and-conditions-007
     title: Vì sao await() luôn cần vòng lặp kiểm tra điều kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3287,7 +3287,7 @@ menu:
       | Đánh giá tình huống đánh thức | Phân tích spurious wakeup, timeout và tranh giành lại lock mà không vi phạm invariant. |
   - slug: locks-and-conditions-008
     title: ReadWriteLock cho read-heavy workload
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3324,7 +3324,7 @@ menu:
       | So sánh hiệu năng | Đề xuất benchmark throughput, contention và tỷ lệ đọc/ghi để đánh giá lợi ích. |
   - slug: locks-and-conditions-009
     title: 'ReentrantReadWriteLock: nâng/hạ cấp khóa và giới hạn'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3361,7 +3361,7 @@ menu:
       | Thiết kế lại upgrade | Áp dụng nhả read, lấy write và recheck predicate để tránh dữ liệu stale. |
   - slug: locks-and-conditions-010
     title: StampedLock với optimistic read
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3399,7 +3399,7 @@ menu:
       | Quyết định áp dụng | Đánh giá read/write ratio, retry rate và độ phức tạp trước khi chọn StampedLock. |
   - slug: locks-and-conditions-011
     title: Chi phí, độ phức tạp và tiêu chí chọn loại lock
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3437,7 +3437,7 @@ menu:
       | Đánh giá độ phức tạp | Chọn phương án ít rủi ro nhất vẫn bảo vệ invariant, giải thích tradeoff có căn cứ. |
   - slug: locks-and-conditions-012
     title: Lock hierarchy và cách tránh thứ tự khóa vòng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3477,7 +3477,7 @@ menu:
   childs:
   - slug: atomic-and-cas-001
     title: AtomicInteger, AtomicLong và AtomicBoolean
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3514,7 +3514,7 @@ menu:
       | Giới hạn bảo đảm | Phân tích check-then-act, overflow và việc phối hợp interrupt. |
   - slug: atomic-and-cas-002
     title: AtomicReference và cập nhật object state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3552,7 +3552,7 @@ menu:
       | Nhận diện giới hạn | Giải thích mutable alias, ABA và side effects bên ngoài. |
   - slug: atomic-and-cas-003
     title: compareAndSet() và nguyên tắc CAS
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3589,7 +3589,7 @@ menu:
       | Đánh giá bảo đảm | Giải thích linearization và giới hạn khi có nhiều state độc lập. |
   - slug: atomic-and-cas-004
     title: CAS loop, retry và contention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3627,7 +3627,7 @@ menu:
       | Lập luận liveness | So sánh spin, backoff và nguy cơ starvation dưới tải. |
   - slug: atomic-and-cas-005
     title: getAndUpdate(), updateAndGet() và accumulator
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3664,7 +3664,7 @@ menu:
       | Đánh giá API | Phân biệt functional atomic với LongAdder hoặc LongAccumulator. |
   - slug: atomic-and-cas-006
     title: Atomic compound reference qua immutable state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3702,7 +3702,7 @@ menu:
       | Biên giới atomicity | Giải thích nested mutable state và giao dịch với tài nguyên khác. |
   - slug: atomic-and-cas-007
     title: AtomicIntegerFieldUpdater và điều kiện áp dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3739,7 +3739,7 @@ menu:
       | Lựa chọn | So sánh AtomicIntegerFieldUpdater, AtomicInteger và VarHandle. |
   - slug: atomic-and-cas-008
     title: ABA problem và AtomicStampedReference
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3777,7 +3777,7 @@ menu:
       | Giới hạn | Phân tích khi nào version có thể bị trùng hoặc bỏ qua. |
   - slug: atomic-and-cas-009
     title: LongAdder và LongAccumulator khi cập nhật cạnh tranh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3814,7 +3814,7 @@ menu:
       | Chọn giải pháp | Giải thích khi nào ưu tiên AtomicLong thay accumulator. |
   - slug: atomic-and-cas-010
     title: 'VarHandle: truy cập atomic và access mode'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3852,7 +3852,7 @@ menu:
       | Atomic access | Thực hiện CAS/getAndAdd trên handle phù hợp kiểu. |
   - slug: atomic-and-cas-011
     title: Atomic không thay thế giao dịch nhiều đối tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3890,7 +3890,7 @@ menu:
       | Phân tích failure | Phân biệt atomic update với crash consistency và rollback. |
   - slug: atomic-and-cas-012
     title: Chọn atomic, lock hay thread confinement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3928,7 +3928,7 @@ menu:
       | Review | Phát hiện check-then-act, lock sai phạm vi và mutable alias. |
   - slug: atomic-and-cas-013
     title: 'AtomicIntegerArray, AtomicLongArray và AtomicReferenceArray: cập nhật từng phần tử'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3966,7 +3966,7 @@ menu:
       | Review invariant | Chỉ ra race khi cập nhật nhiều index liên quan. |
   - slug: atomic-and-cas-014
     title: Hàm updateAndGet, accumulateAndGet và nguy cơ tác dụng phụ khi CAS phải thử lại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4007,7 +4007,7 @@ menu:
   childs:
   - slug: thread-coordination-001
     title: wait(), notify(), notifyAll() hoạt động trong monitor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4042,7 +4042,7 @@ menu:
       | Thiết kế guarded block | Viết synchronized + while + wait/notifyAll để signal sớm hoặc muộn đều đúng. |
   - slug: thread-coordination-002
     title: 'Điều kiện chờ: while thay vì if'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4077,7 +4077,7 @@ menu:
       | Sửa guarded wait | Dùng while và cùng monitor để bảo toàn điều kiện trước xử lý. |
   - slug: thread-coordination-003
     title: Spurious wakeup và kiểm tra lại invariant
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4112,7 +4112,7 @@ menu:
       | Giữ invariant | Tạo while predicate dưới lock và kiểm thử không vượt state sai. |
   - slug: thread-coordination-004
     title: Producer–consumer với hàng đợi giới hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4147,7 +4147,7 @@ menu:
       | Kiểm chứng pipeline | Viết test cho backpressure, nhiều worker và shutdown không mất việc. |
   - slug: thread-coordination-005
     title: 'BlockingQueue: put(), take(), offer(), poll()'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4182,7 +4182,7 @@ menu:
       | Kiểm tra giới hạn | Giải thích visibility, close và khác biệt dequeue so với xử lý xong. |
   - slug: thread-coordination-006
     title: Timeout khi chờ dữ liệu hoặc tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4217,7 +4217,7 @@ menu:
       | Cleanup đúng | Xử lý timeout, interrupt và release theo từng loại tài nguyên. |
   - slug: thread-coordination-007
     title: Lock + Condition cho nhiều điều kiện chờ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4252,7 +4252,7 @@ menu:
       | Đánh giá lifecycle | Kiểm tra correctness khi interrupt, timeout và shutdown nhiều waiter. |
   - slug: thread-coordination-008
     title: LockSupport.park()/unpark() và permit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4287,7 +4287,7 @@ menu:
       | Review synchronizer | Chỉ ra rủi ro visibility, deadlock và spurious return. |
   - slug: thread-coordination-009
     title: 'Missed signal và lost notification: nguyên nhân'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4322,7 +4322,7 @@ menu:
       | Sửa protocol | Cập nhật state rồi notifyAll dưới monitor, kiểm tra while. |
   - slug: thread-coordination-010
     title: Poison pill và kết thúc consumer có trật tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4357,7 +4357,7 @@ menu:
       | Kiểm tra hoàn tất | Mô tả đóng nhận việc → đợi producer → STOP → đợi consumer. |
   - slug: thread-coordination-011
     title: Tránh busy waiting bằng blocking primitives
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4392,7 +4392,7 @@ menu:
       | Sửa busy wait | Chọn primitive blocking và thêm interrupt/timeout cleanup. |
   - slug: thread-coordination-012
     title: So sánh phối hợp bằng shared state và message passing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4430,7 +4430,7 @@ menu:
   childs:
   - slug: interruption-and-cancellation-001
     title: Interrupt là tín hiệu hợp tác, không phải dừng cưỡng bức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4466,7 +4466,7 @@ menu:
       | Kiểm chứng kết thúc | Phân biệt Future canceled với worker/resource terminated. |
   - slug: interruption-and-cancellation-002
     title: interrupt(), isInterrupted() và Thread.interrupted()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4502,7 +4502,7 @@ menu:
       | Kiểm thử hai thread | Giải thích kết quả Java 17 của test-and-clear có đồng bộ xác định. |
   - slug: interruption-and-cancellation-003
     title: InterruptedException và cách xử lý hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4538,7 +4538,7 @@ menu:
       | Chạy ví dụ | Dự đoán nhánh exceptional khi sleep, queue và shutdown. |
   - slug: interruption-and-cancellation-004
     title: Khôi phục interrupt flag khi không thể truyền ngoại lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4574,7 +4574,7 @@ menu:
       | Thiết kế cleanup | Sắp xếp cleanup và tín hiệu lại cho đúng hợp đồng. |
   - slug: interruption-and-cancellation-005
     title: Điểm chặn hỗ trợ và không hỗ trợ interrupt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4610,7 +4610,7 @@ menu:
       | Đọc trạng thái | Giải thích stack và flag khi worker không thoát. |
   - slug: interruption-and-cancellation-006
     title: Thiết kế cancellation flag, volatile và cleanup
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4646,7 +4646,7 @@ menu:
       | Kiểm chứng vòng đời | Thử repeated cancel, cleanup và trạng thái hoàn tất. |
   - slug: interruption-and-cancellation-007
     title: Future.cancel(true) và các giới hạn thực tế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4682,7 +4682,7 @@ menu:
       | Đánh giá giới hạn | Đề xuất deadline hoặc token bổ sung khi cần kiểm soát công việc thật. |
   - slug: interruption-and-cancellation-008
     title: Timeout khác cancellation thế nào?
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4718,7 +4718,7 @@ menu:
       | Chọn API | Đối chiếu timed get, tryLock, queue.poll và orTimeout. |
   - slug: interruption-and-cancellation-009
     title: shutdown(), shutdownNow() và awaitTermination()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4754,7 +4754,7 @@ menu:
       | Quản lý pending tasks | Giải thích cách giữ dữ liệu công việc chưa bắt đầu. |
   - slug: interruption-and-cancellation-010
     title: Đảm bảo finally đóng tài nguyên khi dừng tác vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4790,7 +4790,7 @@ menu:
       | Kiểm thử cleanup | Đo tín hiệu dọn dẹp sau worker exit có điều khiển. |
   - slug: interruption-and-cancellation-011
     title: Phân tầng tín hiệu hủy trong chuỗi xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4826,7 +4826,7 @@ menu:
       | Phân tích partial work | Nhận diện safe point và giới hạn rollback side effect. |
   - slug: interruption-and-cancellation-012
     title: Không nuốt InterruptedException hoặc làm mất tín hiệu hủy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4862,7 +4862,7 @@ menu:
       | Kiểm chứng | Dùng latch xác nhận cancellation được quan sát và cleanup. |
   - slug: interruption-and-cancellation-013
     title: 'Vì sao tránh Thread.stop(), suspend() và resume(): rủi ro khóa và tính nhất quán'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4901,7 +4901,7 @@ menu:
   childs:
   - slug: executor-framework-001
     title: Executor, ExecutorService và ThreadPoolExecutor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4936,7 +4936,7 @@ menu:
       | Thiết kế một pool có kiểm soát | Phác thảo worker, queue, cách nhận Future, xử lý rejection và shutdown cho workload cụ thể |
   - slug: executor-framework-002
     title: execute() so với submit() và xử lý lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4971,7 +4971,7 @@ menu:
       | Xử lý kết quả an toàn | Viết đường xử lý success, failure, cancellation và rejection cho một nhóm Callable |
   - slug: executor-framework-003
     title: Fixed, cached và single-thread executors
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5006,7 +5006,7 @@ menu:
       | Phân tích overload | Dự đoán backlog, worker growth và thứ tự thực hiện khi vượt công suất |
   - slug: executor-framework-004
     title: Đánh giá rủi ro của queue không giới hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5041,7 +5041,7 @@ menu:
       | Đề xuất giới hạn thực dụng | Ước lượng capacity từ throughput, wait budget và retained heap thay vì mặc định queue vô hạn |
   - slug: executor-framework-005
     title: corePoolSize, maximumPoolSize và keepAliveTime
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5076,7 +5076,7 @@ menu:
       | Review cấu hình thật | Chỉ ra trường hợp max vô hiệu do queue lớn và phân biệt idle timeout với task timeout |
   - slug: executor-framework-006
     title: 'Work queue: ArrayBlockingQueue, LinkedBlockingQueue'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5111,7 +5111,7 @@ menu:
       | Cấu hình work queue an toàn | Viết cấu hình queue hữu hạn và dự đoán khi nào extra worker/rejection xuất hiện |
   - slug: executor-framework-007
     title: RejectedExecutionHandler và bốn chính sách từ chối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5146,7 +5146,7 @@ menu:
       | Chọn chính sách theo dữ liệu | Đề xuất fail-fast, caller-runs hay loss-tolerant policy và biện minh theo tính chất công việc |
   - slug: executor-framework-008
     title: ThreadFactory và UncaughtExceptionHandler trong executor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5181,7 +5181,7 @@ menu:
       | Phân loại ngoại lệ | Dự đoán kết quả khác nhau giữa execute, submit và handler cấp thread |
   - slug: executor-framework-009
     title: Lựa chọn pool size cho CPU-bound và I/O-bound
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5216,7 +5216,7 @@ menu:
       | Thiết kế kích thước pool | Đưa ra cấu hình khởi đầu có căn cứ và kế hoạch load test xác nhận |
   - slug: executor-framework-010
     title: submit task độc lập và tránh thread starvation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5251,7 +5251,7 @@ menu:
       | Tái thiết kế tác vụ | Chuyển dependency thành composition hoặc cấu trúc không block để giữ tiến độ |
   - slug: executor-framework-011
     title: Khả năng quan sát active count, queue size, completed tasks
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5286,7 +5286,7 @@ menu:
       | Thiết kế quan sát tải | Lập dashboard gồm active, queue wait, completed, rejected và latency |
   - slug: executor-framework-012
     title: 'Lifecycle: đóng executor và tránh thread leak'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5321,7 +5321,7 @@ menu:
       | Kiểm thử vòng đời | Tái hiện worker chậm, queued task và trường hợp không hợp tác interrupt bằng latch |
   - slug: executor-framework-013
     title: Kiểm soát số task đang chờ và backpressure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5356,7 +5356,7 @@ menu:
       | Phân tích đường lỗi permit | Liệt kê các nhánh cancel/reject/timeout khiến permit có thể bị giữ mãi |
   - slug: executor-framework-014
     title: Phân biệt user task concurrency với thread pool concurrency
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5391,7 +5391,7 @@ menu:
       | Đặt quota phù hợp | Đề xuất business concurrency limiter riêng và kiểm chứng với executor metrics |
   - slug: executor-framework-015
     title: 'Thứ tự tiếp nhận việc của ThreadPoolExecutor: core threads, queue, maximum và rejection'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5426,7 +5426,7 @@ menu:
       | Phân tích race | Dự đoán tương tác queue.offer, shutdown và workerCount khi đọc thuật toán execute |
   - slug: executor-framework-016
     title: 'AbortPolicy, CallerRunsPolicy, DiscardPolicy và DiscardOldestPolicy: hệ quả khi quá tải'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5461,7 +5461,7 @@ menu:
       | Chọn policy an toàn | Phân tích hậu quả mất dữ liệu, độ trễ và thứ tự để chọn policy theo nghiệp vụ |
   - slug: executor-framework-017
     title: 'prestartAllCoreThreads() và allowCoreThreadTimeOut(): quản lý luồng lõi'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5496,7 +5496,7 @@ menu:
       | Kiểm thử điều kiện API | Viết ví dụ xác nhận keepAlive không hợp lệ và giải thích metric pool size theo thời gian |
   - slug: executor-framework-018
     title: beforeExecute(), afterExecute() và cách nhận biết ngoại lệ của tác vụ submit()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5534,7 +5534,7 @@ menu:
   childs:
   - slug: future-and-scheduling-001
     title: 'Future: get(), isDone(), isCancelled()'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5569,7 +5569,7 @@ menu:
       | Xử lý kết quả | Viết đường get có timeout và xử lý các nhánh ngoại lệ riêng biệt. |
   - slug: future-and-scheduling-002
     title: get(timeout) và tránh chờ vô hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5604,7 +5604,7 @@ menu:
       | Phân loại quá hạn | Chọn fallback, retry hoặc cancel và giải thích hệ quả với task đang chạy. |
   - slug: future-and-scheduling-003
     title: Cancellation và trạng thái của Future
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5639,7 +5639,7 @@ menu:
       | Hủy hợp tác | Thiết kế worker phản ứng interrupt và dọn tài nguyên khi hủy. |
   - slug: future-and-scheduling-004
     title: Callable<T> so với Runnable khi cần trả kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5674,7 +5674,7 @@ menu:
       | Nhận kết quả | Viết executor.submit đúng overload và nhận lỗi qua Future.get. |
   - slug: future-and-scheduling-005
     title: ExecutionException và truy nguyên lỗi task
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5709,7 +5709,7 @@ menu:
       | Thiết kế error handling | Phân biệt failure, timeout, interrupt, cancellation và chọn phản ứng không che giấu lỗi. |
   - slug: future-and-scheduling-006
     title: invokeAll() cho nhóm kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5744,7 +5744,7 @@ menu:
       | Kiểm soát thời hạn | Dùng timed invokeAll, phát hiện task canceled và bảo toàn kết quả từng phần khi phù hợp. |
   - slug: future-and-scheduling-007
     title: invokeAny() cho kết quả thành công đầu tiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5779,7 +5779,7 @@ menu:
       | Dọn task thua | Giải thích cancellation, timeout và side effect của các task còn lại. |
   - slug: future-and-scheduling-008
     title: ExecutorCompletionService nhận kết quả theo thứ tự hoàn tất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5814,7 +5814,7 @@ menu:
       | Kiểm soát backlog | Dùng timed poll/cancel, kiểm soát số task in-flight và bảo toàn metadata đầu vào. |
   - slug: future-and-scheduling-009
     title: ScheduledExecutorService cho công việc trì hoãn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5849,7 +5849,7 @@ menu:
       | Đọc lifecycle | Giải thích queued, due, running, done và các chính sách shutdown quan trọng. |
   - slug: future-and-scheduling-010
     title: scheduleAtFixedRate() và scheduleWithFixedDelay()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5884,7 +5884,7 @@ menu:
       | Phân tích tải chậm | Dự đoán trễ lịch, non-overlap và chính sách hủy/exception. |
   - slug: future-and-scheduling-011
     title: Exception trong tác vụ lặp và tác động tới lần chạy sau
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5919,7 +5919,7 @@ menu:
       | Chọn chính sách lỗi | Thiết kế nhánh catch/log/retry hoặc fail-stop có căn cứ và không nuốt interrupt. |
   - slug: future-and-scheduling-012
     title: Thiết kế stop/shutdown cho lịch chạy định kỳ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5954,7 +5954,7 @@ menu:
       | Xử lý quá hạn shutdown | Kiểm soát deadline, interrupt, cleanup và trạng thái termination. |
   - slug: future-and-scheduling-013
     title: 'FutureTask: một tác vụ Runnable có thể được theo dõi bằng Future'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5989,7 +5989,7 @@ menu:
       | Phân tích lifecycle | Chứng minh tính one-shot, cancellation và hook done qua phép thử. |
   - slug: future-and-scheduling-014
     title: Future.State, resultNow() và exceptionNow() từ Java 21
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6024,7 +6024,7 @@ menu:
       | Thiết kế snapshot | Viết collector không chờ để tách result, error, cancellation đúng cách trên Java 21+. |
   - slug: future-and-scheduling-015
     title: 'invokeAll() và invokeAny() có thời hạn: xử lý tác vụ chưa hoàn tất'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6059,7 +6059,7 @@ menu:
       | Thiết kế budget nhóm | Chọn timed invokeAll/invokeAny và giữ overall deadline qua các nhóm phụ thuộc. |
   - slug: future-and-scheduling-016
     title: 'ExecutorService.close() và try-with-resources từ Java 21: điều kiện chờ kết thúc'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6094,7 +6094,7 @@ menu:
       | Đánh giá termination | Phân tích trường hợp interrupt, task không hợp tác và nguy cơ deadlock khi close. |
   - slug: future-and-scheduling-017
     title: ScheduledThreadPoolExecutor.setRemoveOnCancelPolicy() và tác vụ bị hủy trong hàng đợi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6129,7 +6129,7 @@ menu:
       | Đánh giá queue | Quan sát queue/purge và giải thích giới hạn của thống kê pending task. |
   - slug: future-and-scheduling-018
     title: 'Tác vụ định kỳ chạy lâu: fixed rate, fixed delay và việc không chạy chồng chính nó'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6164,7 +6164,7 @@ menu:
       | Giữ an toàn state | Chỉ rõ phạm vi happens-before/non-overlap và thiết kế chống overlap nghiệp vụ khi cần. |
   - slug: future-and-scheduling-019
     title: 'TimeUnit: chuyển đơn vị, độ chính xác và ngân sách thời gian qua nhiều bước'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6202,7 +6202,7 @@ menu:
   childs:
   - slug: fork-join-001
     title: Fork/Join và divide-and-conquer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6238,7 +6238,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp những trường hợp nào Fork/Join thua thực thi tuần tự bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-002
     title: ForkJoinPool và cơ chế work stealing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6274,7 +6274,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp blocking ảnh hưởng việc cân bằng nhánh không đều ra sao bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-003
     title: RecursiveTask<V> so với RecursiveAction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6310,7 +6310,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp cách xử lý lỗi và join có ảnh hưởng dữ liệu thế nào bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-004
     title: compute(), fork() và join()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6346,7 +6346,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp ngoại lệ và dependency cycle ảnh hưởng join ra sao bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-005
     title: Chiến lược chia nhỏ và ngưỡng threshold
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6382,7 +6382,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp làm sao tuning cutoff bằng đo đạc có căn cứ bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-006
     title: Tránh tạo quá nhiều tác vụ nhỏ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6422,7 +6422,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp làm sao kiểm chứng tối ưu task vẫn giữ kết quả đúng bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-007
     title: Phân biệt invoke(), execute() và submit()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6458,7 +6458,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp vì sao submit trước không bảo đảm hoàn tất trước bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-008
     title: ForkJoinPool.commonPool() và tác vụ dùng chung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6494,7 +6494,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp vì sao vòng đời commonPool khác dedicated pool bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-009
     title: Blocking operation trong Fork/Join và ManagedBlocker
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6530,7 +6530,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp cần xử lý timeout, interrupt và liveness thế nào bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-010
     title: Task dependency và nguy cơ chờ vòng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6566,7 +6566,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp làm sao kiểm tra cycle và tránh deadlock bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-011
     title: Benchmark so với thực thi tuần tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6602,7 +6602,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp khi nào cần JMH thay phép đo nanoTime đơn lẻ bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-012
     title: 'Ứng dụng: tổng hợp mảng, cây và tính toán đệ quy'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6641,7 +6641,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp naive parallel Fibonacci có nhược điểm gì bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-013
     title: 'CountedCompleter: mục đích và khác biệt với RecursiveTask, RecursiveAction'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6677,7 +6677,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp khi nào nên dùng completion callback thay cho join từng child bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-014
     title: Quan hệ completer, pending count và cây hoàn tất của CountedCompleter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6713,7 +6713,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp làm sao chứng minh cây completer không báo thiếu tín hiệu bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-015
     title: Thiết lập pending count trước khi fork để tránh hoàn tất sớm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6749,7 +6749,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp kiểm thử completion sớm và pending count sai thế nào bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-016
     title: 'tryComplete(), propagateCompletion() và onCompletion(): cơ chế lan truyền hoàn tất'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6785,7 +6785,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp cách tổng hợp kết quả trong callback bảo đảm visibility ra sao bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-017
     title: Vì sao compute() trả về chưa đồng nghĩa CountedCompleter đã hoàn tất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6821,7 +6821,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp làm sao debug root invoke/join đang kẹt bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-018
     title: 'onExceptionalCompletion(): xử lý và lan truyền ngoại lệ của CountedCompleter'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6857,7 +6857,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp cần phối hợp exception, cancellation và cleanup thế nào bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-019
     title: Ví dụ tìm kiếm không đều và dừng sớm bằng CountedCompleter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6893,7 +6893,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp nếu không tìm được match cần hoàn tất cây thế nào bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-020
     title: 'ForkJoinPool asyncMode: chế độ FIFO cho tác vụ kiểu sự kiện không join'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6934,7 +6934,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp khi nào asyncMode có lợi và cần đo ra sao bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-021
     title: 'Vòng đời commonPool và pool riêng: shutdown, close và awaitTermination'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6970,7 +6970,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp close trên Java 21 cần lưu ý ownership và interrupt thế nào bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-022
     title: ForkJoinTask.cancel() so với adaptInterruptible(Callable) trên Java 21
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7006,7 +7006,7 @@ menu:
       | Kiểm tra giới hạn và lỗi | Đánh giá trường hợp làm sao thiết kế cooperative interruption và cleanup bằng điều kiện và kết quả quan sát được. |
   - slug: fork-join-023
     title: ManagedBlocker.isReleasable(), block() và giới hạn bù luồng khi chặn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7045,7 +7045,7 @@ menu:
   childs:
   - slug: concurrent-collections-001
     title: Vì sao ArrayList và HashMap không an toàn khi truy cập chung?
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7081,7 +7081,7 @@ menu:
       | Kiểm thử | Dùng latch tạo race xác định, kiểm tra kết quả cuối. |
   - slug: concurrent-collections-002
     title: 'ConcurrentHashMap: putIfAbsent(), compute(), merge()'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7117,7 +7117,7 @@ menu:
       | Đọc kết quả | Dự đoán mapping và return value ở nhánh null/exception. |
   - slug: concurrent-collections-003
     title: Atomic compound operations của ConcurrentHashMap
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7153,7 +7153,7 @@ menu:
       | Phân tích counter | Giải thích LongAdder, hot key và giới hạn snapshot. |
   - slug: concurrent-collections-004
     title: Weakly consistent iteration và snapshot semantics
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7189,7 +7189,7 @@ menu:
       | Kiểm chứng | Dựng lịch reader/writer thể hiện kết quả trộn thời điểm. |
   - slug: concurrent-collections-005
     title: 'CopyOnWriteArrayList: ưu và nhược điểm khi ghi nhiều'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7225,7 +7225,7 @@ menu:
       | Chọn giải pháp | Đề xuất thay thế theo read/write ratio. |
   - slug: concurrent-collections-006
     title: ConcurrentLinkedQueue và ConcurrentLinkedDeque
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7261,7 +7261,7 @@ menu:
       | Dừng consumer | Nêu tín hiệu hoàn tất producer và rủi ro unbounded queue. |
   - slug: concurrent-collections-007
     title: ArrayBlockingQueue so với LinkedBlockingQueue
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7297,7 +7297,7 @@ menu:
       | Đọc tài nguyên | Đánh giá tác động memory và queueing tới executor. |
   - slug: concurrent-collections-008
     title: PriorityBlockingQueue, DelayQueue và SynchronousQueue
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7333,7 +7333,7 @@ menu:
       | Giảm starvation | Thiết kế tie-breaker và hạn chế trong executor. |
   - slug: concurrent-collections-009
     title: ConcurrentSkipListMap và ConcurrentSkipListSet
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7369,7 +7369,7 @@ menu:
       | Đánh đổi | Chọn skip list khi cần sorted access thay vì hash map. |
   - slug: concurrent-collections-010
     title: Collections.synchronizedMap/List và yêu cầu khóa khi duyệt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7405,7 +7405,7 @@ menu:
       | Chọn snapshot | Copy dưới khóa và xử lý độc lập sau khi mở khóa. |
   - slug: concurrent-collections-011
     title: Concurrent queue, blocking queue và backpressure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7441,7 +7441,7 @@ menu:
       | Theo dõi | Chọn queue depth, tail latency và rejection metrics. |
   - slug: concurrent-collections-012
     title: Chọn collection theo read/write ratio và ordering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7477,7 +7477,7 @@ menu:
       | Đo hiệu năng | Đề xuất phép đo latency, throughput, memory với JMH. |
   - slug: concurrent-collections-013
     title: 'ConcurrentHashMap: chính sách null, computeIfAbsent() và giới hạn hàm ánh xạ'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7513,7 +7513,7 @@ menu:
       | Counter concurrency | Giải thích LongAdder và remove/replace value. |
   - slug: concurrent-collections-014
     title: Giá trị mutable trong ConcurrentHashMap vẫn cần hợp đồng thread safety riêng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7549,7 +7549,7 @@ menu:
       | Quản lý reference | Phân tích remove/replace và stable value identity. |
   - slug: concurrent-collections-015
     title: CopyOnWriteArraySet và tính chất snapshot của iterator khi có ghi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7585,7 +7585,7 @@ menu:
       | Lựa chọn | Đánh giá read-mostly listener set và write cost. |
   - slug: concurrent-collections-016
     title: 'TransferQueue và BlockingDeque: chuyển giao trực tiếp và thao tác hai đầu'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7624,7 +7624,7 @@ menu:
   childs:
   - slug: synchronizers-001
     title: CountDownLatch chờ một mốc hoàn tất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7660,7 +7660,7 @@ menu:
       | Kiểm tra visibility | Chỉ ra hành động nào được công bố qua countDown/await theo happens-before. |
   - slug: synchronizers-002
     title: CyclicBarrier phối hợp các vòng làm việc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7696,7 +7696,7 @@ menu:
       | Chẩn đoán vòng bị vỡ | Phân biệt timeout, interruption, broken state và cách phục hồi có kiểm soát. |
   - slug: synchronizers-003
     title: Phaser cho số lượng participant linh hoạt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7732,7 +7732,7 @@ menu:
       | Xử lý lỗi phối hợp | Thiết kế timeout, termination và deregistration rõ ràng khi task không hoàn thành. |
   - slug: synchronizers-004
     title: Semaphore giới hạn truy cập tài nguyên hữu hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7768,7 +7768,7 @@ menu:
       | Phân tích tải | Phân biệt hạn chế in-flight bằng semaphore với hàng đợi/backpressure. |
   - slug: synchronizers-005
     title: Exchanger<T> trao đổi dữ liệu giữa hai luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7804,7 +7804,7 @@ menu:
       | So sánh primitive | Lựa chọn Exchanger, SynchronousQueue hoặc queue có buffer theo hướng dữ liệu. |
   - slug: synchronizers-006
     title: Các thao tác timeout và interruption
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7840,7 +7840,7 @@ menu:
       | Phối hợp cancellation | Đặt recovery/cleanup đúng khi worker bị interrupt hoặc timed out. |
   - slug: synchronizers-007
     title: Barrier action, trạng thái broken và reset
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7876,7 +7876,7 @@ menu:
       | Xây chiến lược phục hồi | Quyết định khi nào dừng, dọn, tái tạo hoặc reset barrier cùng toàn nhóm. |
   - slug: synchronizers-008
     title: Đếm permit và phòng tránh permit leak
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7912,7 +7912,7 @@ menu:
       | Kiểm thử bất biến | Tạo test timeout/interrupt/exception kiểm tra giới hạn permit vẫn đúng. |
   - slug: synchronizers-009
     title: Latch dùng một lần so với barrier tái sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7948,7 +7948,7 @@ menu:
       | Phân tích failure | So sánh latch còn count dương với broken barrier khi có timeout. |
   - slug: synchronizers-010
     title: Sử dụng synchronizer trong test concurrency
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7984,7 +7984,7 @@ menu:
       | Đảm bảo liveness của test | Đặt timeout, thu lỗi qua Future và cleanup cả khi assertion thất bại. |
   - slug: synchronizers-011
     title: Khi nên dùng BlockingQueue thay vì tự phối hợp luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8020,7 +8020,7 @@ menu:
       | Thiết kế shutdown | Xác định giao thức dừng, xử lý item đang xử lý và lỗi consumer. |
   - slug: synchronizers-012
     title: Tránh deadlock do thiếu arrive(), countDown() hoặc release()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8059,7 +8059,7 @@ menu:
   childs:
   - slug: completable-future-001
     title: CompletionStage và CompletableFuture khác Future truyền thống
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -8094,7 +8094,7 @@ menu:
       | Phân tích outcome | Dự đoán trạng thái kết quả, lỗi và cancellation. |
   - slug: completable-future-002
     title: completedFuture(), supplyAsync(), runAsync()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -8129,7 +8129,7 @@ menu:
       | Quản lý executor | Sử dụng executor riêng, quan sát lỗi và shutdown đúng. |
   - slug: completable-future-003
     title: thenApply(), thenAccept(), thenRun()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8164,7 +8164,7 @@ menu:
       | Quan sát lỗi | Kiểm tra outcome khi source hoặc action thất bại. |
   - slug: completable-future-004
     title: thenApplyAsync() và ý nghĩa của executor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8199,7 +8199,7 @@ menu:
       | Chẩn đoán rejection | Đọc kết quả khi callback bị từ chối hoặc pool shutdown. |
   - slug: completable-future-005
     title: thenCompose() để nối các tác vụ bất đồng bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8234,7 +8234,7 @@ menu:
       | Tránh block worker | Thay join trong callback bằng composition. |
   - slug: completable-future-006
     title: thenCombine() khi cần phối hợp hai kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8269,7 +8269,7 @@ menu:
       | Quản lý deadline | Nêu ranh giới timeout và cancellation cho từng nguồn. |
   - slug: completable-future-007
     title: allOf(), anyOf() với nhiều tác vụ song song
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8304,7 +8304,7 @@ menu:
       | Xử lý edge cases | Giải thích input rỗng, lỗi và hủy aggregate. |
   - slug: completable-future-008
     title: applyToEither() và acceptEither() khi cạnh tranh kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8339,7 +8339,7 @@ menu:
       | Thiết kế hedging | Đặt deadline, idempotency và cleanup loser. |
   - slug: completable-future-009
     title: handle(), exceptionally(), whenComplete()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8374,7 +8374,7 @@ menu:
       | Đặt recovery | Chọn handler đúng vị trí trong pipeline. |
   - slug: completable-future-010
     title: Khác biệt get() và join() khi xử lý lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8409,7 +8409,7 @@ menu:
       | Phân biệt timeout | Giải thích timeout khi chờ và cancellation riêng. |
   - slug: completable-future-011
     title: orTimeout(), completeOnTimeout() và fallback
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8444,7 +8444,7 @@ menu:
       | Quản lý công việc nền | Tách future completion khỏi worker termination. |
   - slug: completable-future-012
     title: Propagate lỗi trong chuỗi CompletableFuture
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8479,7 +8479,7 @@ menu:
       | Debug cause | Tìm nguồn gốc lỗi và tránh log trùng. |
   - slug: completable-future-013
     title: Chọn custom executor để quản lý tải và tránh tắc nghẽn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8514,7 +8514,7 @@ menu:
       | Tránh starvation | Đổi join phụ thuộc thành composition thích hợp. |
   - slug: completable-future-014
     title: Giới hạn concurrency khi tạo hàng loạt future
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8549,7 +8549,7 @@ menu:
       | Đo overload | Dự đoán in-flight, queue và downstream capacity. |
   - slug: completable-future-015
     title: Cancellation, interrupt và giới hạn của CompletableFuture
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8584,7 +8584,7 @@ menu:
       | Kiểm chứng termination | Quan sát hoàn tất task riêng với trạng thái future. |
   - slug: completable-future-016
     title: Fan-out / fan-in thực hành với nhiều tác vụ I/O
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8619,7 +8619,7 @@ menu:
       | Giới hạn fan-out | Đặt permit, deadline và đo tail latency. |
   - slug: completable-future-017
     title: 'CompletableFuture chưa hoàn tất: complete(), completeExceptionally() và cuộc đua hoàn tất'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8654,7 +8654,7 @@ menu:
       | Phòng rò pending | Thiết kế deadline và cleanup khi producer lỗi. |
   - slug: completable-future-018
     title: 'completedStage(), failedFuture(), failedStage(): kết quả đã có và kết quả lỗi'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8689,7 +8689,7 @@ menu:
       | Thiết kế public API | Tách caller observation khỏi quyền complete. |
   - slug: completable-future-019
     title: 'getNow(): đọc kết quả không chặn và phân biệt null với chưa hoàn tất'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8724,7 +8724,7 @@ menu:
       | Phân tích race | Giải thích trạng thái thay đổi giữa hai lần quan sát. |
   - slug: completable-future-020
     title: 'exceptionallyCompose(): phục hồi bằng một CompletionStage bất đồng bộ'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8759,7 +8759,7 @@ menu:
       | Giới hạn retry | Đặt policy theo lỗi, deadline và executor. |
   - slug: completable-future-021
     title: 'minimalCompletionStage() và copy(): giới hạn quyền hoàn tất future của bên nhận'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8794,7 +8794,7 @@ menu:
       | Kiểm soát payload | Dùng immutable snapshot nếu chia sẻ dữ liệu mutable. |
   - slug: completable-future-022
     title: 'delayedExecutor(): lên lịch khởi chạy mà không chặn luồng chờ'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8829,7 +8829,7 @@ menu:
       | Chọn scheduler | Phân biệt delayedExecutor và ScheduledExecutorService. |
   - slug: completable-future-023
     title: Callback không có hậu tố Async có thể chạy trên luồng hoàn tất hoặc luồng gọi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8864,7 +8864,7 @@ menu:
       | Quản lý context | Truyền context tường minh và test hành vi. |
   - slug: completable-future-024
     title: 'thenAcceptBoth() và runAfterBoth(): phối hợp hai nhánh không cần giá trị trả về'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8899,7 +8899,7 @@ menu:
       | Quản lý side effect | Nêu timeout, idempotency và lỗi callback. |
   - slug: completable-future-025
     title: 'HttpClient.sendAsync(): ghép phản hồi HTTP, lỗi mạng và CompletableFuture'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8934,7 +8934,7 @@ menu:
       | Kiểm chứng loopback | Chạy ví dụ offline và phân tích kết quả. |
   - slug: completable-future-026
     title: Thời hạn HTTP request so với timeout và cancellation của CompletableFuture
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8969,7 +8969,7 @@ menu:
       | Thiết kế deadline | Vẽ request, stage, cancellation và cleanup. |
   - slug: completable-future-027
     title: 'NIO CompletionHandler: chuyển callback completed()/failed() sang CompletionStage'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9007,7 +9007,7 @@ menu:
   childs:
   - slug: virtual-threads-001
     title: Virtual thread trong Java 21 và mục tiêu thiết kế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9042,7 +9042,7 @@ menu:
       | Tạo virtual thread | Chạy ví dụ start/join trên JDK 21 và giải thích kết quả. |
   - slug: virtual-threads-002
     title: Khác biệt virtual thread với platform thread
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9077,7 +9077,7 @@ menu:
       | Đánh giá ứng dụng | Giải thích lựa chọn executor khi có tác vụ CPU hay blocking I/O. |
   - slug: virtual-threads-003
     title: Tạo luồng bằng Thread.ofVirtual() và startVirtualThread()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9112,7 +9112,7 @@ menu:
       | Quản lý lỗi | Dự đoán Runnable thất bại, interrupt và trạng thái kết thúc. |
   - slug: virtual-threads-004
     title: newVirtualThreadPerTaskExecutor()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9147,7 +9147,7 @@ menu:
       | Bảo vệ tài nguyên | Đặt timeout, đóng executor và release permit trong finally. |
   - slug: virtual-threads-005
     title: Thread-per-request cho I/O blocking
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9182,7 +9182,7 @@ menu:
       | Quản trị lifecycle | Theo dõi timeout, interruption và đóng socket đầy đủ. |
   - slug: virtual-threads-006
     title: Carrier threads và scheduling của JVM
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9217,7 +9217,7 @@ menu:
       | Quan sát scheduling | Đọc thread dump/JFR và phân biệt waiting với pinning. |
   - slug: virtual-threads-007
     title: Vì sao không pool virtual threads?
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9252,7 +9252,7 @@ menu:
       | Thiết kế limiter | Dùng virtual per task kèm Semaphore hoặc bounded admission. |
   - slug: virtual-threads-008
     title: Giới hạn tài nguyên ngoài bằng Semaphore/pool kết nối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9287,7 +9287,7 @@ menu:
       | Đo tải thực | Đề xuất metrics in-flight, waiting, failed để chọn pool size. |
   - slug: virtual-threads-009
     title: Pinning với monitor/native code ở Java 21
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9322,7 +9322,7 @@ menu:
       | Chứng minh bằng công cụ | Thu JFR/stack và nêu sửa đổi đúng điểm nghẽn. |
   - slug: virtual-threads-010
     title: ThreadLocal và chi phí dữ liệu theo từng virtual thread
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9357,7 +9357,7 @@ menu:
       | Thiết kế context an toàn | Chọn cleanup và phương thức truyền dữ liệu theo JDK. |
   - slug: virtual-threads-011
     title: CPU-bound workload không tự nhanh hơn nhờ virtual threads
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9392,7 +9392,7 @@ menu:
       | Đánh giá benchmark | Chạy cùng kết quả, warmup và so throughput đa lượt. |
   - slug: virtual-threads-012
     title: Chẩn đoán bằng thread dump và Java Flight Recorder
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9427,7 +9427,7 @@ menu:
       | Điều tra nguyên nhân | Đối chiếu JFR, stack, timing và metrics cùng workload. |
   - slug: virtual-threads-013
     title: 'Structured Concurrency (preview ở Java 21): vai trò và giới hạn'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9462,7 +9462,7 @@ menu:
       | Kiểm tra vòng đời | Dự đoán failure, timeout, close và ảnh hưởng interrupt. |
   - slug: virtual-threads-014
     title: Thread.ofVirtual().unstarted(), ThreadFactory và vòng đời khởi chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9497,7 +9497,7 @@ menu:
       | Chọn factory và executor | Đặt tên Thread và giải thích nơi thu ngoại lệ. |
   - slug: virtual-threads-015
     title: 'JDK 21 so với JDK 24+: synchronized thông thường không còn gây pinning kiểu cũ'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9532,7 +9532,7 @@ menu:
       | Đánh giá vận hành | Dùng JFR để quyết định giữ synchronized hoặc refactor. |
   - slug: virtual-threads-016
     title: 'Native method và foreign function: các trường hợp pinning còn phải đánh giá'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9567,7 +9567,7 @@ menu:
       | Đề xuất offload | Chọn bounded executor, timeout và metrics theo thực tế. |
   - slug: virtual-threads-017
     title: JFR VirtualThreadPinned, VirtualThreadSubmitFailed và ngưỡng ghi sự kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9602,7 +9602,7 @@ menu:
       | Chẩn đoán theo event | Giải thích duration, pinning và submit failures dựa dữ liệu. |
   - slug: virtual-threads-018
     title: Giới hạn ThreadMXBean và cách dùng jcmd Thread.dump_to_file cho virtual threads
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9640,7 +9640,7 @@ menu:
   childs:
   - slug: thread-context-001
     title: 'ThreadLocal: set(), get(), remove()'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9676,7 +9676,7 @@ menu:
       | Kiểm tra cleanup | Tái hiện và sửa lỗi context còn sót qua hai task dùng cùng worker. |
   - slug: thread-context-002
     title: Khởi tạo giá trị với ThreadLocal.withInitial()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9712,7 +9712,7 @@ menu:
       | Đánh giá vòng đời | Giải thích cách worker reuse ảnh hưởng dữ liệu được khởi tạo. |
   - slug: thread-context-003
     title: InheritableThreadLocal và các giới hạn kế thừa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9748,7 +9748,7 @@ menu:
       | Lựa chọn propagation | Đề xuất cơ chế truyền ngữ cảnh theo task thay vì dựa vào pool inheritance. |
   - slug: thread-context-004
     title: Rò rỉ context khi tái sử dụng thread pool
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9784,7 +9784,7 @@ menu:
       | Phân biệt memory leak | Giải thích sự khác nhau giữa nhiễm dữ liệu logic và giữ object lâu trong ThreadLocalMap. |
   - slug: thread-context-005
     title: Truyền context qua Runnable, Callable và executor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9820,7 +9820,7 @@ menu:
       | Kiểm thử isolation | Chạy task có context khác nhau và exception rồi kiểm tra worker không lưu state cũ. |
   - slug: thread-context-006
     title: Context theo request và ranh giới vòng đời task
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9856,7 +9856,7 @@ menu:
       | Thiết kế timeout | Phân biệt hết chờ, yêu cầu hủy và task thực sự dừng. |
   - slug: thread-context-007
     title: ThreadLocal khi chạy hàng nghìn virtual threads
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9892,7 +9892,7 @@ menu:
       | Chọn thay thế | Đề xuất truyền record/ScopedValue khi phù hợp workload. |
   - slug: thread-context-008
     title: Scoped Values (preview ở Java 21) để chia sẻ context bất biến
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9928,7 +9928,7 @@ menu:
       | Đánh giá immutability | Chỉ ra vì sao binding tới mutable object không tự khiến object bất biến. |
   - slug: thread-context-009
     title: Ưu tiên tham số tường minh khi luồng dữ liệu đơn giản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9964,7 +9964,7 @@ menu:
       | Giải thích tradeoff | So sánh tham số tường minh và ambient context qua khả năng test, lifetime. |
   - slug: thread-context-010
     title: Không lưu state nghiệp vụ mutable vào context chung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10003,7 +10003,7 @@ menu:
   childs:
   - slug: parallel-streams-001
     title: Stream.parallel() và parallelStream()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10039,7 +10039,7 @@ menu:
       | Lựa chọn theo dữ liệu | Giải thích vì sao một workload cụ thể có hoặc không hưởng lợi từ parallel. |
   - slug: parallel-streams-002
     title: Spliterator và khả năng chia nguồn dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10075,7 +10075,7 @@ menu:
       | Dự đoán hiệu năng | So sánh nguồn dễ chia với nguồn từ iterator về workload phân phối và overhead. |
   - slug: parallel-streams-003
     title: ForkJoin common pool phía sau parallel streams
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10111,7 +10111,7 @@ menu:
       | Nhận diện chia sẻ pool | Phân tích rủi ro khi nhiều pipeline cùng sử dụng common pool. |
   - slug: parallel-streams-004
     title: Associativity của phép reduce và tính đúng đắn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10147,7 +10147,7 @@ menu:
       | Đánh giá tính tương đương | Giải thích các khác biệt do floating-point grouping và overflow. |
   - slug: parallel-streams-005
     title: Stateless lambda và tránh shared mutable state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10183,7 +10183,7 @@ menu:
       | Kiểm chứng điều kiện an toàn | Giải thích non-interference, statelessness và happens-before ở ranh giới tổng hợp. |
   - slug: parallel-streams-006
     title: 'Ordering: forEachOrdered(), findFirst(), unordered()'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10219,7 +10219,7 @@ menu:
       | Đánh giá tối ưu | Giải thích khi nào bỏ ordering cho phép tăng throughput và khi nào làm sai nghiệp vụ. |
   - slug: parallel-streams-007
     title: Collector concurrent so với collector tuần tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10255,7 +10255,7 @@ menu:
       | Kiểm định collector tự tạo | Kiểm tra characteristics có khớp an toàn của container và kết quả tổng hợp. |
   - slug: parallel-streams-008
     title: Combiner, identity và lỗi reduction khi chạy song song
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10291,7 +10291,7 @@ menu:
       | Sửa reduction | Đổi sang phép reduce đúng luật hoặc collect có accumulator an toàn. |
   - slug: parallel-streams-009
     title: Vì sao blocking I/O có thể làm nghẽn parallel stream?
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10327,7 +10327,7 @@ menu:
       | Kiểm chứng tác động chéo | Thiết kế phép đo hoặc mô phỏng khi nhiều luồng công việc cùng tranh common pool. |
   - slug: parallel-streams-010
     title: Dùng benchmark để xác định ngưỡng có lợi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10363,7 +10363,7 @@ menu:
       | Đặt ngưỡng sử dụng | Giải thích lựa chọn parallel theo CPU budget, p95/p99, GC và tải production. |
   - slug: parallel-streams-011
     title: Tránh nested parallel streams thiếu kiểm soát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10402,7 +10402,7 @@ menu:
   childs:
   - slug: flow-and-backpressure-001
     title: Flow API trong java.util.concurrent
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10440,7 +10440,7 @@ menu:
       | Giới hạn áp dụng | Phân biệt Flow contract với executor, buffer và việc lưu trữ bền vững. |
   - slug: flow-and-backpressure-002
     title: Publisher, Subscriber, Subscription, Processor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10477,7 +10477,7 @@ menu:
       | Phân tích Processor | Giải thích chiều upstream/downstream của một phép biến đổi dữ liệu và trách nhiệm không phát vượt demand. |
   - slug: flow-and-backpressure-003
     title: request(n) và demand-driven consumption
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10516,7 +10516,7 @@ menu:
       | Nhận diện sai protocol | Dự đoán hậu quả của request không dương và phát vượt số yêu cầu. |
   - slug: flow-and-backpressure-004
     title: onSubscribe(), onNext(), onError(), onComplete()
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10553,7 +10553,7 @@ menu:
       | Điều phối demand | Giải thích thời điểm request thêm sau onNext hoặc cancel khi không cần dữ liệu nữa. |
   - slug: flow-and-backpressure-005
     title: SubmissionPublisher và executor sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10592,7 +10592,7 @@ menu:
       | Quản lý vòng đời | Lập thứ tự close publisher, chờ subscriber và shutdown executor theo ownership. |
   - slug: flow-and-backpressure-006
     title: Backpressure khác buffering thế nào?
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10629,7 +10629,7 @@ menu:
       | Lựa chọn phương án | Nêu trường hợp nên dùng queue bounded, request(n) và drop policy khác nhau. |
   - slug: flow-and-backpressure-007
     title: Giới hạn buffer và chính sách xử lý chậm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10668,7 +10668,7 @@ menu:
       | Theo dõi giới hạn | Chọn metric queue lag, drop, timeout, throughput và tài nguyên cho nhiều subscriber. |
   - slug: flow-and-backpressure-008
     title: Hủy subscription và giải phóng tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10706,7 +10706,7 @@ menu:
       | Kiểm chứng cancellation | Tạo phép kiểm tra subscriber dừng nhận và không làm treo thread đợi terminal. |
   - slug: flow-and-backpressure-009
     title: Thread safety trong callback và xử lý lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10745,7 +10745,7 @@ menu:
       | Kiểm thử callback | Chờ tín hiệu kết thúc và kiểm tra kết quả qua cơ chế đồng bộ có timeout. |
   - slug: flow-and-backpressure-010
     title: Flow API của JDK so với blocking queue
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10783,7 +10783,7 @@ menu:
       | Phân tích sự cố | Nêu khác biệt khi nghẽn, hủy, interrupt và cleanup của hai thiết kế. |
   - slug: flow-and-backpressure-011
     title: Khi phù hợp để xây pipeline theo sự kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10821,7 +10821,7 @@ menu:
       | Đề xuất phép đo | Chọn throughput, queue depth, tail latency và tài nguyên để so sánh thiết kế. |
   - slug: flow-and-backpressure-012
     title: 'SubmissionPublisher.submit() so với offer(): xử lý subscriber chậm và buffer đầy'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10860,7 +10860,7 @@ menu:
       | Chọn policy | Biện luận khi nào chờ producer, drop có kiểm soát hoặc chuyển sang cơ chế bền vững. |
   - slug: flow-and-backpressure-013
     title: Đóng SubmissionPublisher, tín hiệu kết thúc và vòng đời executor của publisher
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10902,7 +10902,7 @@ menu:
   childs:
   - slug: concurrency-design-001
     title: Chia nhỏ task theo mức độ độc lập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10939,7 +10939,7 @@ menu:
       | Tổng hợp kết quả an toàn | Chuyển phép cộng dồn chia sẻ sang Future và kiểm tra đầu ra với phiên bản tuần tự. |
   - slug: concurrency-design-002
     title: Producer–consumer và queue có giới hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10976,7 +10976,7 @@ menu:
       | Dựng test quá tải | Tạo queue đầy và chứng minh phản hồi/rejection thay vì làm rơi công việc lặng lẽ. |
   - slug: concurrency-design-003
     title: Work queue, worker pool và task dispatch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11013,7 +11013,7 @@ menu:
       | Phân tích lifecycle | Chỉ ra task chờ, task chạy và tác động của shutdown/shutdownNow. |
   - slug: concurrency-design-004
     title: Fan-out / fan-in và tổng hợp kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11050,7 +11050,7 @@ menu:
       | Kiểm tra thứ tự và deadline | Giải thích input/completion/business order và giới hạn tổng thời gian. |
   - slug: concurrency-design-005
     title: Message passing để giảm shared mutable state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11086,7 +11086,7 @@ menu:
       | Kiểm soát quá tải | Đề xuất queue bounded và đường shutdown/reply/error có thể kiểm chứng. |
   - slug: concurrency-design-006
     title: Ownership và tránh chia sẻ state không cần thiết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11123,7 +11123,7 @@ menu:
       | Kiểm tra giao thức bàn giao | Phân tích queue handoff, publication và shutdown dưới lỗi. |
   - slug: concurrency-design-007
     title: 'Bulkhead: giới hạn tải theo loại tài nguyên'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11159,7 +11159,7 @@ menu:
       | Đặt policy quá tải | Chọn giới hạn wait, reject, timeout và cách trả permit đúng vòng đời. |
   - slug: concurrency-design-008
     title: Rate limiting và giới hạn in-flight requests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11196,7 +11196,7 @@ menu:
       | Kiểm thử permit | Tạo future chưa hoàn thành để chứng minh giới hạn in-flight không bị vượt. |
   - slug: concurrency-design-009
     title: Đảm bảo idempotency khi task có thể được chạy lại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11233,7 +11233,7 @@ menu:
       | Rà soát failure windows | Xử lý tình huống timeout, retry, crash và side effect chưa rõ kết quả. |
   - slug: concurrency-design-010
     title: Timeout budget qua nhiều bước xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11270,7 +11270,7 @@ menu:
       | Kiểm chứng hủy | Phân biệt timeout của waiter với trạng thái thực của worker. |
   - slug: concurrency-design-011
     title: Tránh giữ lock xuyên qua call không kiểm soát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11307,7 +11307,7 @@ menu:
       | Thiết kế claim/commit | Mô tả pha chuẩn bị, side effect và xác nhận kết quả có version. |
   - slug: concurrency-design-012
     title: Phân biệt concurrency control và business transaction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11347,7 +11347,7 @@ menu:
   childs:
   - slug: performance-001
     title: Latency, throughput, utilization và độ ổn định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -11384,7 +11384,7 @@ menu:
       | Thiết kế thí nghiệm tải | Đo cả throughput, utilization, lỗi và độ bền thay vì chỉ so tốc độ tức thời. |
   - slug: performance-002
     title: Amdahl's law và giới hạn speedup
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11421,7 +11421,7 @@ menu:
       | Ra quyết định tối ưu | Đề xuất cải thiện phần tuần tự hoặc loại bỏ contention dựa trên giới hạn tính toán. |
   - slug: performance-003
     title: Đo tác động của thread count và context switching
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11458,7 +11458,7 @@ menu:
       | Chọn pool size | Nhận diện oversubscription và giải thích điểm saturation từ kết quả đo. |
   - slug: performance-004
     title: CPU saturation so với I/O wait
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11495,7 +11495,7 @@ menu:
       | Chọn giải pháp phù hợp | Đề xuất giới hạn worker CPU-bound hoặc giới hạn in-flight/timeout cho I/O-bound theo kết quả đo. |
   - slug: performance-005
     title: Lock contention, starvation và fairness trade-off
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11532,7 +11532,7 @@ menu:
       | Giảm contention | Đề xuất thu hẹp critical section hoặc phân tán state và kiểm chứng lợi ích. |
   - slug: performance-006
     title: Queue length, rejection và hiệu ứng quá tải
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11569,7 +11569,7 @@ menu:
       | Chọn chính sách từ chối | Đánh giá mất dữ liệu, caller blocking và phản hồi quá tải cho từng tình huống nghiệp vụ. |
   - slug: performance-007
     title: Little's Law để liên hệ lượng tác vụ, thời gian chờ và throughput
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11606,7 +11606,7 @@ menu:
       | Phân tích capacity | Dự đoán khi W tăng hoặc throughput không tăng dù L lớn và giải thích hạn chế steady state. |
   - slug: performance-008
     title: False sharing và cache-line contention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11643,7 +11643,7 @@ menu:
       | Chọn biện pháp giảm contention | Ưu tiên phân vùng state, giảm tần suất ghi hoặc padding khi số liệu chứng minh lợi ích. |
   - slug: performance-009
     title: LongAdder so với AtomicLong dưới contention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11680,7 +11680,7 @@ menu:
       | Đo contention | Thiết kế phép đo khi số writer tăng, đối chiếu throughput và tính đúng của kết quả. |
   - slug: performance-010
     title: Benchmark đáng tin cậy với JMH (công cụ ngoài JDK)
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11717,7 +11717,7 @@ menu:
       | Đánh giá kết quả | Giải thích score/đơn vị/fork/độ nhiễu và các giới hạn khi áp dụng. |
   - slug: performance-011
     title: Warming up JVM, JIT và tránh microbenchmark sai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11754,7 +11754,7 @@ menu:
       | Chọn phase cần đo | Tách cold-start, steady-state và tải dài bằng giả thuyết cùng scope rõ ràng. |
   - slug: performance-012
     title: Giới hạn tài nguyên và backpressure để bảo vệ hệ thống
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11791,7 +11791,7 @@ menu:
       | Đánh giá ổn định | Thiết kế load test burst/steady, theo dõi queue, p95, error rate và recovery. |
   - slug: performance-013
     title: 'ThreadLocalRandom.current(): tránh tranh chấp, khả năng tái lập và giới hạn bảo mật'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11831,7 +11831,7 @@ menu:
   childs:
   - slug: testing-and-diagnostics-001
     title: Test tính đúng đắn khi nhiều tác vụ cùng truy cập state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11866,7 +11866,7 @@ menu:
       | Kiểm tra shared state | Tái hiện lịch tranh chấp và giải thích sự khác biệt giữa atomicity, visibility và ordering |
   - slug: testing-and-diagnostics-002
     title: Tái hiện race condition với latch/barrier
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11901,7 +11901,7 @@ menu:
       | Xác minh bản sửa | Đổi cơ chế nguyên tử và chứng minh lịch cũ không còn vi phạm invariant |
   - slug: testing-and-diagnostics-003
     title: Không dùng Thread.sleep() thay cho điều kiện đồng bộ trong test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -11936,7 +11936,7 @@ menu:
       | Loại bỏ flaky timing | Thiết kế checkpoint và timeout để test ổn định dưới tải CI khác nhau |
   - slug: testing-and-diagnostics-004
     title: Test timeout, interruption và cancellation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11971,7 +11971,7 @@ menu:
       | Kiểm thử cancellation | Dùng latch và chờ có hạn để xác nhận interruption, cleanup và đường hoàn tất cạnh tranh |
   - slug: testing-and-diagnostics-005
     title: Test shutdown khi task đang chờ hoặc đang chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12006,7 +12006,7 @@ menu:
       | Đánh giá escalation | Phân biệt requested shutdown, cancelled Future và actual termination trong assertion |
   - slug: testing-and-diagnostics-006
     title: Kiểm tra invariant và lỗi mất dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12041,7 +12041,7 @@ menu:
       | Xây test pipeline | Dùng ID, bộ đếm và điểm hoàn tất để chỉ ra missing/duplicate và phân tích kết quả bất thường |
   - slug: testing-and-diagnostics-007
     title: Kiểm tra contention/stress với jcstress (công cụ ngoài JDK)
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12076,7 +12076,7 @@ menu:
       | Diễn giải stress evidence | Phân loại outcome và chỉ ra giới hạn mẫu chạy/JDK/hardware |
   - slug: testing-and-diagnostics-008
     title: Thread dump và nhận diện RUNNABLE/BLOCKED/WAITING
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12111,7 +12111,7 @@ menu:
       | Lập giả thuyết sự cố | Phối hợp nhiều snapshot và CPU/throughput để phân loại trạng thái bình thường hay tắc nghẽn |
   - slug: testing-and-diagnostics-009
     title: jcmd Thread.print, jstack và ThreadMXBean
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12146,7 +12146,7 @@ menu:
       | Phân tích bằng ThreadMXBean | Truy xuất trạng thái và lock owner, rồi so sánh với thread dump ngoài tiến trình |
   - slug: testing-and-diagnostics-010
     title: Phân tích deadlock với ThreadMXBean
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12181,7 +12181,7 @@ menu:
       | Sửa trật tự lock | Đề xuất lock ordering, mô phỏng trước/sau và kiểm tra tiến triển |
   - slug: testing-and-diagnostics-011
     title: Java Flight Recorder cho thread park, lock và allocation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12216,7 +12216,7 @@ menu:
       | Phân tích recording | Đối chiếu timestamp, duration, stack và threshold để phát biểu giả thuyết có kiểm chứng |
   - slug: testing-and-diagnostics-012
     title: Đọc stack trace khi future và async stage lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12251,7 +12251,7 @@ menu:
       | Chẩn đoán async pipeline | Bổ sung breadcrumb stage, kiểm tra nhiều Future và giữ nguyên tín hiệu lỗi |
   - slug: testing-and-diagnostics-013
     title: Log có thread name, task ID và correlation ID
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12286,7 +12286,7 @@ menu:
       | Kiểm thử propagation | Chứng minh ba task trên một worker không bị lẫn ThreadLocal qua boundary và lỗi |
   - slug: testing-and-diagnostics-014
     title: Xác định nguyên nhân trước khi tinh chỉnh pool/lock
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12324,7 +12324,7 @@ menu:
   childs:
   - slug: practical-exercises-001
     title: Xây counter bị race và lần lượt sửa bằng lock, atomic
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12360,7 +12360,7 @@ menu:
       | Kiểm thử và đánh giá | Chạy Future.get có timeout và assert toàn bộ increment hoàn tất. |
   - slug: practical-exercises-002
     title: Xây bounded producer–consumer bằng BlockingQueue
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12396,7 +12396,7 @@ menu:
       | Kiểm thử và đánh giá | Gửi đủ STOP rồi chờ Future, xác minh 12 work ID đã xử lý. |
   - slug: practical-exercises-003
     title: Xây executor có bounded queue và rejection policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12432,7 +12432,7 @@ menu:
       | Kiểm thử và đánh giá | Đối chiếu overload, latency và chính sách cleanup giữa handlers. |
   - slug: practical-exercises-004
     title: Chạy nhiều Callable, lấy kết quả theo thứ tự hoàn tất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12468,7 +12468,7 @@ menu:
       | Kiểm thử và đánh giá | Dùng poll(timeout) và in-flight window để tránh chờ hoặc backlog vô hạn. |
   - slug: practical-exercises-005
     title: Tính tổng mảng bằng Fork/Join và so benchmark
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12504,7 +12504,7 @@ menu:
       | Kiểm thử và đánh giá | Thiết kế thí nghiệm JMH/warmup với N, threshold và worker count. |
   - slug: practical-exercises-006
     title: Gọi nhiều I/O giả lập bằng CompletableFuture với timeout
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12540,7 +12540,7 @@ menu:
       | Kiểm thử và đánh giá | Kiểm thử timeout/failure và shutdown executor không rò worker. |
   - slug: practical-exercises-007
     title: So sánh platform threads và virtual threads cho tác vụ I/O
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12576,7 +12576,7 @@ menu:
       | Kiểm thử và đánh giá | Giải thích resource saturation và dùng semaphore hạn chế in-flight. |
   - slug: practical-exercises-008
     title: Triển khai Semaphore giới hạn tài nguyên đồng thời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12612,7 +12612,7 @@ menu:
       | Kiểm thử và đánh giá | Chạy nhiều worker, assert peak<=3 và availablePermits phục hồi. |
   - slug: practical-exercises-009
     title: Viết test tái hiện deadlock rồi sửa lock ordering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12648,7 +12648,7 @@ menu:
       | Kiểm thử và đánh giá | Kiểm tra hoàn tất trong timeout và giữ invariant số dư. |
   - slug: practical-exercises-010
     title: Đọc thread dump và tìm vị trí chặn luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12684,7 +12684,7 @@ menu:
       | Kiểm thử và đánh giá | Phân biệt contention hợp lệ, deadlock và starvation bằng bằng chứng. |
   - slug: practical-exercises-011
     title: Thiết kế shutdown có hủy, timeout và đóng tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12720,7 +12720,7 @@ menu:
       | Kiểm thử và đánh giá | Kiểm thử worker không hợp tác và tránh close resource khi còn dùng. |
   - slug: practical-exercises-012
     title: 'Tổng kết checklist: thread safety, cancellation, observability'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''

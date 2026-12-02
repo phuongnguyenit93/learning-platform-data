@@ -1,0 +1,475 @@
+menu:
+- level1: Tomcat Overview
+  level2:
+  - What Is Apache Tomcat and Its Role in Java Web Apps
+  - Servlet Containers, HTTP Servers, and Application Servers
+  - How Tomcat, the JVM, and the OS Work Together
+  - Catalina, Coyote, and Jasper in the Big Picture
+  - What Tomcat Provides vs. Full Jakarta EE
+  - Standalone Tomcat vs. Embedded Tomcat
+  - One Tomcat with Multiple Apps vs. One App Across Multiple Instances
+  - Tomcat vs. Apache HTTP Server, Jetty, and Netty
+  - When to Choose Tomcat and Key Constraints
+  - Core Terminology and Tomcat Learning Roadmap
+- level1: Web Foundations
+  level2:
+  - From Browser URL to Servlet Application
+  - DNS, TCP, TLS, and HTTP in a Web Connection
+  - Network Connections, HTTP Requests, and Processing Tasks
+  - HTTP Keep-Alive and Connection Reuse
+  - HTTP/1.1 vs. HTTP/2 Multiplexing
+  - Requests, Responses, Headers, and Bodies
+  - Bind Addresses, Listening Ports, and Hostnames
+  - Context Path, Servlet Path, and Resource Paths
+  - Blocking I/O, Non-Blocking I/O, and Servlet Processing
+  - Distinguishing Browser, Proxy, Container, and App Errors
+- level1: Internal Architecture
+  level2:
+  - Server and Global Tomcat Scope
+  - Service and the Connector-to-Engine Relationship
+  - Engine and Virtual Host Selection
+  - Host and Applications Under a Virtual Host
+  - Context and a Web Application
+  - Wrapper and Servlet Representation
+  - Connector and Coyote Protocol Handlers
+  - Endpoint, Sockets, and Connection Processors
+  - Mapper and Request Routing to Applications
+  - Pipelines, Valves, and Container Processing Chains
+  - How Filters Differ from Valves in Scope and Lifecycle
+  - Component Hierarchy and Request Flow
+- level1: Installation and Directory Layout
+  level2:
+  - Choosing a Distribution and Checking Java Compatibility
+  - Version Branches, Feature Releases, and Patch Updates
+  - Installing from Binaries and Verifying Downloads
+  - CATALINA_HOME and CATALINA_BASE
+  - Layout of bin, conf, lib, logs, temp, webapps, and work
+  - Separating Shared Binaries from Per-Instance Config
+  - JAVA_HOME, JRE_HOME, and Resolving the Active Java Binary
+  - JAVA_OPTS vs. CATALINA_OPTS in Startup Scripts
+  - setenv.sh, setenv.bat, and Environment Configuration
+  - Running in Foreground to Verify Initial Startup
+  - OS User Accounts, Working Directories, and File Permissions
+  - Running Multiple Instances with Isolated Ports and Directories
+- level1: Configuration System
+  level2:
+  - server.xml and Server Structure Configuration
+  - context.xml and Web Application Configuration
+  - Default web.xml vs. Application web.xml
+  - catalina.properties and Container-Level Properties
+  - logging.properties and JULI Configuration
+  - tomcat-users.xml and Its Intended Scope
+  - META-INF/context.xml and External Context Descriptors
+  - Property Substitution and Environment-Specific Config
+  - Configuration Precedence Across Server and Application Scopes
+  - Changes Requiring Restart vs. Hot Reload
+  - Validating Configuration Before Deployment
+  - Managing Secrets and Avoiding Stale Version Configs
+- level1: Container Lifecycle
+  level2:
+  - Init, Start, Stop, and Destroy Phases of Tomcat Components
+  - Lifecycle Hierarchy Across Server, Service, Engine, Host, and Context
+  - Reading Startup Logs to Identify Lifecycle Phases
+  - LifecycleListener and Extending Lifecycle Behavior
+  - Initialization Order of Applications and Resources
+  - Failed App Startup While the Tomcat Process Keeps Running
+  - Readiness, Liveness, and Request Acceptance State
+  - Graceful Shutdown and In-Flight Requests
+  - Shutdown Timeouts and Non-Terminating Tasks
+  - Shutdown Hooks, OS Signals, and Script-Based Stop
+  - Verifying Processes, Ports, and Resources After Shutdown
+- level1: Connectors
+  level2:
+  - Choosing an HTTP Connector for Your Deployment
+  - 'HTTP/1.1 NIO and NIO2: Processing Models and Support Scope'
+  - Acceptor, Poller, and Protocol Handler Threads
+  - Listening Address, Port, and Access Restrictions
+  - maxConnections, acceptCount, and Connection Queuing
+  - connectionTimeout and Socket Read Timeouts
+  - keepAliveTimeout and Per-Connection Request Limits
+  - Header Size, Body Size, and Request Parsing Limits
+  - HTTP/2, ALPN, and Protocol Upgrade Options
+  - AJP Connector and Web Server Integration
+  - Securing AJP with Network Limits, Secrets, and Allowed Attributes
+  - Native Libraries, OpenSSL, and Version Compatibility
+  - Avoiding Deprecated or Obsolete Connector Attributes
+- level1: Threads and Concurrency
+  level2:
+  - Threading Model from Connection Accept to Servlet Execution
+  - Connector Thread Pools vs. Shared Executors
+  - maxThreads, minSpareThreads, and Where to Configure Them
+  - Open Connections vs. Active In-Flight Requests
+  - Socket Queues, Task Queues, and Resource Limits
+  - Blocking Servlet I/O on a Non-Blocking Connector
+  - Async Servlets and Releasing Container Threads
+  - Non-Blocking Servlet I/O and Read/Write Callbacks
+  - Virtual Threads and Version Support Requirements
+  - Application-Managed Threads and Lifecycle Responsibilities
+  - Shared State, Thread Safety, and Race Conditions
+  - ThreadLocal and Cross-Request Data Leak Risks
+  - Concurrency Throttling and Protecting Downstream Systems
+- level1: HTTP Request Processing
+  level2:
+  - Accepting Sockets and Parsing the Request Line
+  - Parsing Headers, Bodies, and Protocol Limits
+  - Selecting Host, Context, and Wrapper via Mapper
+  - Valve Chain Before Reaching the Application
+  - Filter Chain and Invoking Servlet service()
+  - 'Request Dispatcher: Forward, Include, and Async Dispatch'
+  - Error Handling Chain and Error Pages
+  - Response Buffering, Flushing, and Response Commit
+  - Writing the Response, Finishing the Request, and Reusing Connections
+  - URI, Query String, and Request Body Encoding
+  - Multipart Uploads, Temp Files, and Size Limits
+  - Cookies, Headers, and Redirects in HTTP Processing
+  - Handling Premature Client Disconnections
+  - Connector Timeouts vs. Business Logic Timeouts
+- level1: Servlet Lifecycle
+  level2:
+  - Registering Servlets via Descriptor, Annotation, and API
+  - Servlet Initialization, load-on-startup, and init()
+  - Single Servlet Instance Handling Concurrent Requests
+  - service, doGet, doPost, and HTTP Method Semantics
+  - ServletConfig and ServletContext
+  - Filters, FilterConfig, and Execution Order
+  - Listeners for Application, Request, and Session Lifecycles
+  - ServletContainerInitializer and Component Discovery
+  - AsyncContext, Dispatch, Timeouts, and AsyncListener
+  - Request, Session, and Application Scopes
+  - Application Resources to Release on destroy()
+  - Standard Servlet Spec vs. Tomcat-Specific Mechanisms
+- level1: Application Packaging
+  level2:
+  - WAR Structure and Exploded Application Directories
+  - WEB-INF/classes and WEB-INF/lib
+  - WEB-INF/web.xml and web-fragment.xml
+  - Public Resources vs. Protected Resources Under WEB-INF
+  - META-INF and Application Metadata
+  - Provided Dependencies vs. Packaged Libraries
+  - Servlet API and Risks of Packaging Duplicate Container APIs
+  - Dependency Scanning, Annotation Scanning, and Startup Time
+  - Choosing a Context Path and the ROOT Application
+  - Traditional WAR Packaging vs. Executable JARs
+  - Inspecting Package Contents Before Server Deployment
+- level1: Application Deployment
+  level2:
+  - appBase, docBase, and Application Locations
+  - Deploying WARs, Exploded Directories, and Context Descriptors
+  - deployOnStartup, autoDeploy, and Change Detection
+  - unpackWARs and Managing Exploded Directories
+  - Deploy, Undeploy, Reload, and Redeploy Differences
+  - Context Path, WAR Filenames, and Version Naming Rules
+  - Parallel Deployment and Routing Requests Across Versions
+  - Impact of Redeployment on Sessions and Active Tasks
+  - Avoiding Conflicts Among WARs, Directories, and Descriptors
+  - File Permissions and Access Errors During Deployment
+  - Traffic Shifting, Health Checks, and Rollbacks
+  - Immutable Deployments Over Live File Modification
+  - Verifying the Active Served Application Version
+- level1: Classloaders
+  level2:
+  - JVM and Tomcat Classloader Hierarchy
+  - Bootstrap, System, Common, and Webapp Classloaders
+  - Library Scope in Container lib vs. WEB-INF/lib
+  - Classloading Delegation and Platform API Exceptions
+  - The delegate Flag and Class Lookup Order
+  - Class Isolation Between Web Apps on the Same Tomcat
+  - ClassNotFoundException vs. NoClassDefFoundError Root Causes
+  - ClassCastException from Duplicate Classes Across Loaders
+  - Library Version Conflicts and Linkage Errors
+  - Context ClassLoader and SPI Implementation Discovery
+  - Application Reloads and Webapp Classloader Lifecycle
+  - Classloader Leaks via Threads, ThreadLocals, Drivers, and Shared Libs
+- level1: JSP and Static Resources
+  level2:
+  - Jasper and Compiling JSPs into Servlets
+  - JSP Compilation, Caching, and the work Directory
+  - JSP, EL, Tag Libraries, and Dependency Compatibility
+  - Precompiling JSPs and Catching Errors Before Deployment
+  - Serving Static Resources via DefaultServlet
+  - Welcome Files, MIME Types, and Error Page Mappings
+  - Cache Headers, Conditional Requests, and Static Assets
+  - Response Compression and Eligible Content Types
+  - WebResourceRoot and Application Resource Sources
+  - JAR Scanning, TLD Scanning, and Verified Tuning
+  - Directory Access Controls and Protecting Internal Resources
+- level1: Session Management
+  level2:
+  - HttpSession and Per-User State
+  - JSESSIONID, Cookies, and Session Identification
+  - Creating, Accessing, Invalidating, and Expiring Sessions
+  - Session Cookies with Secure, HttpOnly, and SameSite
+  - URL Rewriting and Session ID Exposure Risks
+  - Session Fixation and Session ID Rotation on Login
+  - Concurrent Requests Accessing the Same Session
+  - Session Payload Size and Memory Pressure
+  - Session Managers and State Storage Strategies
+  - Session Persistence Across Restarts and Practical Limits
+  - Serialization of Session Attributes
+  - Sessions During Parallel Deployment and App Upgrades
+- level1: Authentication and Authorization
+  level2:
+  - Container-Managed Security vs. Application-Managed Security
+  - Security Constraints in web.xml
+  - Realms and User Identity Stores
+  - Roles, Principals, and Servlet-Level Authorization
+  - Configured Authentication Methods
+  - UserDatabaseRealm, JDBCRealm, and DataSourceRealm
+  - JNDIRealm and Directory Service Integration
+  - LockOutRealm and Failed Login Lockout Policies
+  - SingleSignOn Valve in Appropriate Deployments
+  - Protecting Credentials and Choosing Password Hashing
+  - Combining or Separating Container Security and Spring Security
+  - Diagnosing 401 and 403 Responses Across Responsibility Boundaries
+- level1: HTTPS and TLS
+  level2:
+  - Terminating TLS at Tomcat vs. at a Reverse Proxy
+  - SSLHostConfig, Certificates, and Secure Connector Config
+  - Keystores, Truststores, and Certificate Chains
+  - JKS, PKCS12, and Supported Certificate Formats
+  - Domains, SANs, and Server Certificate Validation
+  - SNI and Hosting Multiple Certificates on One Listener
+  - TLS Protocols, Cipher Suites, and Compatibility Policies
+  - Mutual TLS (mTLS) and Client Certificate Verification
+  - ALPN and HTTP/2 Negotiation
+  - JSSE vs. Native TLS Implementations
+  - Certificate Rotation, Renewal, and Verification Plans
+  - Troubleshooting TLS Handshake, Trust, and Hostname Errors
+- level1: Server Hardening
+  level2:
+  - Running Tomcat with a Least-Privilege OS Account
+  - Permissions on conf, webapps, logs, temp, and work
+  - Removing Default Apps and Reducing Admin Attack Surface
+  - Restricting Bind Addresses and Network Segmentation
+  - Limiting Request Size, Uploads, and Resource Consumption
+  - Restricting HTTP Methods and Unwanted Resource Access
+  - HTTP Request Smuggling and Proxy-Tomcat Parsing Alignment
+  - Path Normalization and Preventing Directory Traversal
+  - Reducing Information Leakage in Error Pages and Headers
+  - Securing Temp Files, Logs, and Sensitive Data
+  - Tracking Security Advisories and Patching Supported Branches
+  - Auditing Privileged Configs and Unnecessary Features
+- level1: Remote Administration
+  level2:
+  - Tomcat Manager and Application Management Operations
+  - Host Manager and Virtual Host Administration
+  - Admin Roles, Accounts, and Source IP Restrictions
+  - HTML Interface vs. Management Text API
+  - Deploying via Management API and Protecting Credentials
+  - Exposing Status Endpoints Without Full Admin UIs
+  - JMX and Tomcat Management MBeans
+  - Securing Remote JMX with Auth, TLS, and Network Controls
+  - Managing Deployment Access in CI/CD Pipelines
+  - Auditing Admin Actions and Responding to Compromised Credentials
+- level1: Proxies and Load Balancing
+  level2:
+  - Reverse Proxy Architecture in Front of Tomcat
+  - Forwarding Host, Scheme, Port, and Client IP
+  - RemoteIpValve and Proxy Trust Boundaries
+  - Forwarded, X-Forwarded-*, and Header Spoofing Risks
+  - proxyName, proxyPort, scheme, and secure Configuration
+  - Generating Correct Redirects with Proxy TLS Termination
+  - Aligning Timeouts and Request Limits Across Tiers
+  - HTTP Load Balancing vs. AJP Integration
+  - Health Checks, Draining Failed Instances, and Recovery
+  - Sticky Sessions, jvmRoute, and Session Routing
+  - Application Paths, URL Rewrites, and Context Path Handling
+  - WebSocket Upgrades and Long-Lived Connections Through Proxies
+- level1: WebSockets
+  level2:
+  - Tomcat's Role in WebSocket Support
+  - Handshake, Protocol Upgrade, and Relationship to HTTP
+  - Endpoints, WebSocket Sessions, and Connection Lifecycle
+  - Synchronous vs. Asynchronous Message Delivery
+  - Message Size Limits and Buffer Sizing
+  - Idle Timeouts and Detecting Dead Connections
+  - Thread Safety and Slow Consumer Backpressure
+  - Authentication, Authorization, and Origin Checks
+  - Load Balancing and Long-Lived Connection State
+  - Closing Connections on Redeploy or Instance Shutdown
+- level1: JNDI and Managed Resources
+  level2:
+  - JNDI and the java:comp/env Namespace
+  - Resource, ResourceLink, and Shared Container Resources
+  - Declaring a DataSource in Context
+  - JDBC Connections and Driver Placement
+  - Connection Pools and Choosing an Implementation
+  - Pool Sizing, Wait Timeouts, and Connection Validation
+  - Relationship Between Tomcat Thread Pools and DB Connection Pools
+  - Detecting Leaked Database Connections
+  - Resource Lifecycle on Reload, Redeploy, and Shutdown
+  - Externalizing Connection Details from App Packages
+  - JNDI Lookup Errors and Misconfigured Resource Scopes
+- level1: Logging
+  level2:
+  - JULI and Tomcat's Internal Logging System
+  - catalina, localhost, and Application Logs
+  - Console Output, catalina.out, and Startup Mode Differences
+  - logging.properties, Loggers, Handlers, and Log Levels
+  - AccessLogValve and Access Log Patterns
+  - Logging Processing Time, HTTP Status, and Routing Info
+  - Request Correlation IDs Across Proxy, Tomcat, and App
+  - Log Rotation, Retention, and Collection
+  - Masking Sensitive Data in URLs, Headers, and Error Messages
+  - Choosing Diagnostic Log Levels and Controlling I/O Overhead
+- level1: Monitoring and Observability
+  level2:
+  - Process Up vs. Application Health
+  - Collecting Tomcat Metrics via JMX
+  - Monitoring Connections, Busy Threads, and Queues
+  - Request Throughput, Latency, and Error Rates
+  - Monitoring Sessions, Applications, and Deployment Status
+  - 'JVM Metrics: Heap, GC, Metaspace, and Thread Counts'
+  - 'OS Metrics: CPU, Memory, File Descriptors, and Sockets'
+  - Micrometer and Metrics Integration in Spring Boot
+  - Distributed Tracing and Instrumentation Boundaries
+  - Alerting on Saturation and User-Facing Impact
+  - Unified Dashboards Across Proxy, Tomcat, App, and Database
+  - Capturing Diagnostic Evidence Before Restarting
+- level1: Performance Tuning
+  level2:
+  - Setting Latency, Throughput, and Concurrency Targets
+  - Establishing a Baseline Before Tuning
+  - Distinguishing CPU, I/O, Thread Pool, and DB Pool Bottlenecks
+  - Tuning Thread Counts by Workload Characteristics
+  - Sizing Connection and Queue Limits for Actual Capacity
+  - Keep-Alive, Long-Lived Connections, and Resource Cost
+  - Timeouts and Resilience When Downstream Dependencies Slow Down
+  - Compression, Static Assets, and CPU Overhead
+  - Buffer Sizes, Large Payloads, and Memory Pressure
+  - Performance Impact of Sessions, JSPs, and JAR Scanning
+  - HTTP/2 Performance Trade-Offs Under Real Workloads
+  - Ramp-Up, Spike, and Soak Load Testing
+  - Avoiding Blind Limit Increases That Shift Bottlenecks
+- level1: Memory and JVM Diagnostics
+  level2:
+  - Heap, Metaspace, Direct Memory, and Thread Stacks
+  - Sizing Heap for Process and Container Limits
+  - Garbage Collection, Pause Times, and Request Latency
+  - Diagnosing OutOfMemoryError by Memory Area
+  - Thread Dumps for Detecting Waits, Locks, and Starvation
+  - Heap Dumps and Analyzing Retained Objects
+  - JFR, jcmd, and JVM Diagnostic Tooling
+  - How Sessions, Caches, and Uploads Consume Memory
+  - Memory Leaks Across Repeated Redeployments
+  - Background Threads, ThreadLocals, and Uncleaned Libraries
+  - File Descriptor, Socket, and Native Memory Exhaustion
+  - Verifying Effective JVM Flags at Runtime
+- level1: Clustering and High Availability
+  level2:
+  - Scale Up, Scale Out, and Single-Instance Limits
+  - Running Multiple Tomcat Instances Behind a Load Balancer
+  - Stateless vs. Stateful Session Applications
+  - Sticky Sessions and Failover Conditions
+  - Session Replication in a Tomcat Cluster
+  - DeltaManager vs. BackupManager Selection
+  - The distributable Flag and Serializable Session Data
+  - Network, Memory, and Consistency Costs of Session Replication
+  - Externalizing Session Storage and Trade-Offs
+  - Cluster Membership Discovery and Securing Cluster Traffic
+  - Rolling Deployments and Session Schema Compatibility
+  - Instance Failure Drills and Recovery Verification
+- level1: Embedded Tomcat
+  level2:
+  - How Embedded Tomcat Differs from Standalone
+  - Bootstrapping Tomcat Programmatically with Java APIs
+  - Creating Connectors, Contexts, and Servlets in Code
+  - Configuring Base Directories and Application Resources
+  - Registering Filters, Listeners, and Valves by Lifecycle
+  - Application Classpath and Library Scanning
+  - Starting, Awaiting, and Stopping Tomcat in a Host Process
+  - Passing Configuration and Managing Shared Resources
+  - Packaging Executable JARs with an Embedded Container
+  - Configuration Limitations Without a Standalone Installation
+  - Integration Testing with Embedded Tomcat
+- level1: Tomcat in Spring Boot
+  level2:
+  - Tomcat in the Spring Boot Servlet Stack
+  - spring-boot-starter-web and Container Dependencies
+  - How Spring Boot Creates and Starts the Web Server
+  - Configuring server.* Properties Across Spring Boot Versions
+  - WebServerFactoryCustomizer and Customizing Tomcat
+  - Adding Connectors, Valves, and Session Settings
+  - Context Path, Port, Bind Address, and Error Pages
+  - Graceful Shutdown and Shutdown Grace Periods
+  - Actuator, Readiness Probes, and Tomcat Metrics
+  - Executable JARs vs. WARs Deployed to External Tomcat
+  - SpringBootServletInitializer and Provided Container Dependencies
+  - Managing Tomcat Versions via Dependency Management
+  - Distinguishing Spring Boot Properties from Native Connector Settings
+- level1: OS Services and Containers
+  level2:
+  - Running Tomcat via Scripts, OS Services, and Containers
+  - Configuring systemd Units and Environment Variables
+  - Windows Service Setup and JVM Service Configuration
+  - Running Foreground in Containers and Signal Propagation
+  - Immutable Images, Non-Root Users, and File Permissions
+  - CPU, Memory, and File Descriptor Limits
+  - Externalizing Config, Secrets, and Persistent Data
+  - Logging to Console for Centralized Collection
+  - Liveness, Readiness, and Startup Timing
+  - Temp Directories, Read-Only Root Filesystems, and Writable Paths
+  - 'Ordered Shutdown: Draining Traffic Before Process Exit'
+  - Controlled Restarts Without Masking Crash Loops
+- level1: Testing Tomcat Deployments
+  level2:
+  - Testing Container Configuration and Startup
+  - Testing Servlets with Mocks vs. Real Tomcat
+  - Testing WARs on the Exact Target Tomcat Version
+  - Testing HTTP Headers, Encoding, Cookies, and Redirects
+  - Testing TLS, mTLS, and Reverse Proxy Behavior
+  - Testing Sessions, Timeouts, and Concurrent Logins
+  - Testing Large Uploads, Slow Clients, and Disconnects
+  - Testing Async Servlets and WebSockets
+  - Controlled Load Testing for Connections and Requests
+  - Testing Deploy, Redeploy, Shutdown, and Rollback
+  - Testing Failover and Session Continuity
+  - Creating Reproducible Environments and Saving Config Evidence
+- level1: Troubleshooting Production Issues
+  level2:
+  - Isolating Issues from Network to Application
+  - Startup Failures from Java, Config, or Permissions
+  - Port Already in Use and Incorrect Bind Addresses
+  - Process Running While Application Deployment Failed
+  - 404 Errors from Context Paths, Mappings, or Missing Assets
+  - 400 Errors from Request Parsing, Encoding, or Headers
+  - 413 Errors and Mismatched Upload Size Limits
+  - 500 Application Errors and Stack Trace Analysis
+  - 502, 503, 504 at the Proxy vs. Tomcat Logs
+  - Hung Requests from Thread Starvation, Locks, or DB Waits
+  - Certificate, TLS Handshake, and Protocol Mismatch Errors
+  - Lost Sessions After Load Balancing or Redeployment
+  - Classloader Errors and Library Conflicts
+  - High CPU, Long GC Pauses, and Memory Leaks
+  - Shutdown Hangs from Non-Daemon Threads or Unclosed Resources
+  - Writing Root Cause Reports and Verifying Fixes
+- level1: Upgrades and Maintenance
+  level2:
+  - Building a Tomcat, Java, and Jakarta Servlet Support Matrix
+  - Reading Migration Guides Between Version Branches
+  - javax.servlet vs. jakarta.servlet Compatibility
+  - Auditing JSP, WebSocket, Libraries, and Related APIs
+  - Changed, Removed, or Renamed Configuration Attributes
+  - Verifying Native Libraries and TLS Capabilities
+  - Avoiding Blindly Copying Old conf Directories
+  - Regression Testing on a Clean Distribution
+  - Upgrading Embedded Tomcat Within Framework Compatibility
+  - Canary Rollout, Monitoring, and Rollback Readiness
+  - Patch Schedules and Running Version Inventory
+- level1: Hands-On Tomcat Labs
+  level2:
+  - 'Lab: Setting Up Two Independent Tomcat Instances'
+  - 'Lab: Packaging and Deploying a Minimal Servlet App'
+  - 'Lab: Tracing a Request Through Connector, Valve, Filter, and Servlet'
+  - 'Lab: Testing Concurrent Requests and Shared State'
+  - 'Lab: Observing Thread Pools with Fast vs. Blocking Tasks'
+  - 'Lab: Experimenting with Timeouts and Async Servlets'
+  - 'Lab: Configuring a JNDI DataSource and Observing Pool Exhaustion'
+  - 'Lab: Reverse Proxy Setup and Verifying Scheme, Client IP, and Redirects'
+  - 'Lab: Configuring HTTPS and Verifying Certificate Chains'
+  - 'Lab: Configuring Sessions and Testing Multi-Instance Routing'
+  - 'Lab: Deploying a Spring Boot App as JAR and WAR'
+  - 'Lab: Collecting Access Logs, JMX Metrics, and Thread Dumps Under Load'
+  - 'Lab: Reproducing Classloader Errors and Redeploy Memory Leaks'
+  - 'Lab: Practicing Graceful Shutdown and Traffic Draining'
+  - 'Lab: Security and Performance Review and Writing an Ops Runbook'

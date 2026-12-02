@@ -1,0 +1,376 @@
+menu:
+- level1: Overview
+  level2:
+  - What Error Prone is and catching bugs at Java compile time
+  - Distinguishing compiler errors, checker diagnostics, and runtime bugs
+  - What checkers, bug patterns, severities, and suggested fixes are
+  - Comparing Error Prone scope with PMD, SpotBugs, and Checkstyle
+  - Role of type and semantic information in detecting bugs
+  - Integrating static checks into everyday compilation
+  - Limits of static analysis and what zero warnings actually guarantees
+  - Distinguishing Error Prone core, external checkers, NullAway, and Refaster
+  - Prerequisites and roadmap from usage to writing custom checkers
+- level1: javac Mechanics
+  level2:
+  - Where Error Prone runs inside javac compilation phases
+  - From source code to syntax trees and resolved type information
+  - Trees, symbols, types, and mappings back to original source code
+  - Plugin loading mechanism via -Xplugin:ErrorProne
+  - Distinguishing compiler plugins from annotation processors
+  - Why Error Prone dependencies are still placed on the processor path
+  - How checkers inspect javac ASTs and emit diagnostics
+  - Relationship among app classpath, processor path, and compiler JVM
+  - Limits when code fails to compile or is transformed by other tools
+  - Impact of internal javac APIs on JDK version compatibility
+- level1: Setup
+  level2:
+  - Checking minimum JDK requirements and compatible Error Prone versions
+  - Distinguishing the tool-running JDK from --release target bytecode
+  - Selecting matching versions of core, build plugins, and external checkers
+  - Declaring error_prone_core and error_prone_annotations properly
+  - Preparing a minimal Java project with a reproducible checker finding
+  - Running the first compilation with Error Prone enabled
+  - Reading checker names, source locations, and suggested fixes in output
+  - Fixing the sample, recompiling, and confirming active verification
+  - Pinning versions and documenting a reproducible build command
+- level1: Command Line
+  level2:
+  - Running javac with the Error Prone plugin and required dependencies
+  - Configuring processor path and application classpath
+  - Distinguishing javac flags, compiler JVM flags, and -Xep flags
+  - Compile policy, fail-fast stopping on errors, and version requirements
+  - Passing checker options along with -Xplugin:ErrorProne arguments
+  - Setting --add-exports and --add-opens per JDK compatibility guides
+  - Using --release, source encoding, and classpath aligned with the project
+  - Argument @files and shared option files where supported
+  - Quoting arguments, spaces, and line breaks across Windows, Linux, and macOS
+  - Distinguishing compilation failures from Java errors, checkers, or tooling
+- level1: Maven Integration
+  level2:
+  - Configuring maven-compiler-plugin instead of a separate bytecode step
+  - Declaring Error Prone inside annotationProcessorPaths
+  - Passing -Xplugin:ErrorProne and -Xep flags via compilerArgs
+  - Configuring showWarnings and interactions with WARN-level diagnostics
+  - Compiling in-process in Maven versus forked compiler mode
+  - Placing module-opening flags on the right JVM via .mvn/jvm.config or -J
+  - Combining Maven toolchains with Java source versions and --release
+  - Declaring all other annotation processors explicitly when setting processor paths
+  - Controlling compile, testCompile, and generated-sources scopes
+  - Centralizing configuration via parent POMs and pluginManagement
+  - Inspecting effective POMs and verifying the compiler invocation
+  - Testing multi-line compilerArgs and argument files on Windows
+- level1: Gradle Integration
+  level2:
+  - Applying the net.ltgt.errorprone plugin and checking Gradle compatibility
+  - Declaring error_prone_core in the errorprone configuration
+  - Relationship between errorprone and annotationProcessor per source set
+  - Configuring options.errorprone on JavaCompile tasks
+  - Targeting compileJava, compileTestJava, and custom source sets
+  - Enabling, disabling, or tuning checker severities via DSL
+  - Passing checker options and extra plugin arguments
+  - Configuring test-code checks, excludedPaths, and warnings in generated code
+  - Combining Java toolchains with sourceCompatibility, targetCompatibility, and release
+  - Adding external checkers to the right configuration and source set
+  - Distinguishing source-set JavaCompile tasks from custom JavaCompile tasks
+  - Comparing Groovy DSL, Kotlin DSL, and effective compiler arguments
+- level1: Bazel and IDEs
+  level2:
+  - Checking Error Prone integration inside Bazel's Java toolchain
+  - Configuring Java targets and verifying checkers are actually enabled
+  - Wiring custom checkers into java_plugin and target dependencies
+  - Sharing checker configurations between build tools and IDEs
+  - Distinguishing IDE inspections from Error Prone-enabled builds
+  - Delegating IDE builds to Maven or Gradle for consistent results
+  - Auditing JDK, flags, and processor paths when IDEs diverge from CI
+  - Integrating Ant or direct javac invocations in existing builds
+  - Limits with Android, Kotlin, and tasks not compiled via javac
+- level1: Checker Configuration
+  level2:
+  - Reading the checker catalog and default enablement status by version
+  - Distinguishing ERROR, WARNING, and disabled-by-default checkers
+  - Flag syntax -Xep:CheckName with OFF, WARN, and ERROR
+  - Canonical names, aliases, and handling nonexistent checker names
+  - Flag ordering and last-wins precedence rules
+  - Using -XepDisableAllChecks then explicitly enabling required checkers
+  - Overriding severities globally with AllErrorsAsWarnings and related flags
+  - Evaluating individual checkers before bulk-enabling experimental checks
+  - Passing custom options via -XepOpt:Namespace:Option=Value
+  - Distinguishing checker severity from javac -Werror behavior
+  - Saving project-scoped configs and checking cross-environment drift
+- level1: Reading Diagnostics
+  level2:
+  - 'Message structure: file, line, severity, checker name, and description'
+  - Looking up checker documentation via diagnostic URLs
+  - Distinguishing definite errors, warnings, and improvement suggestions
+  - Reading primary locations alongside type, overload, and generic context
+  - Distinguishing bug detection from automated fix generation support
+  - Verifying warnings with concrete inputs and API contracts
+  - Classifying true positives, false positives, and inconclusive cases
+  - Building minimal reproductions before changing configs or filing bugs
+  - Fixing root causes, adding tests, and recompiling affected scopes
+  - Prioritizing fixes by real impact rather than raw warning counts
+- level1: Comparisons and Types
+  level2:
+  - ReferenceEquality and using == on value-semantic objects
+  - BoxedPrimitiveEquality and boxed numeric comparison traps
+  - EqualsHashCode and consistency between equals and hashCode
+  - EqualsNull, EqualsNaN, and comparisons that fail to express intent
+  - Comparing incompatible types and suspicious equals invocations
+  - CompareToZero and false assumptions about compareTo return values
+  - Type casts, instanceof checks, and inconsistent target types
+  - Comparable contracts, comparators, and ordered collections
+  - Identifying true types semantically rather than by variable names
+  - Writing tests for fixes that alter comparison behavior
+- level1: Collections and Arrays
+  level2:
+  - CollectionIncompatibleType and mismatched collection arguments
+  - ArrayEquals, ArrayHashCode, and array content semantics
+  - ArrayToString and unexpected string representations of arrays
+  - ArraysAsListPrimitiveArray and primitive versus object array differences
+  - Collection.toArray and runtime output array types
+  - Ambiguous List.remove calls between index and element value
+  - DuplicateMapKeys and duplicate keys in Map factory APIs
+  - ModifyingCollectionWithItself and self-mutating collection calls
+  - DoubleBraceInitialization and generated state and anonymous classes
+  - Generics, wildcards, and type-based argument checking
+- level1: Arithmetic and Conditions
+  level2:
+  - ConstantOverflow and integer overflow in constant expressions
+  - BadShiftAmount and valid bit-shift distance bounds
+  - ComparisonOutOfRange and unsatisfiable comparison conditions
+  - Conversions across int, long, float, and double with precision loss
+  - Division, casting, and intermediate expression evaluation order
+  - ConditionalExpressionNumericPromotion and ternary result types
+  - Suspicious bitwise operations confused with boolean conditions
+  - ShortCircuitBoolean and differences between & vs && and | vs ||
+  - LoopConditionChecker and loop condition variables never updated
+  - Self-assignments, duplicate branches, and no-op computations
+- level1: Strings and Date-Time
+  level2:
+  - Printf-style format checkers and mismatched format string arguments
+  - DefaultCharset, StringCharset, and explicit charset selection
+  - StringCaseLocaleUsage and Locale-sensitive case conversions
+  - String.split regex behavior and trailing empty element handling
+  - MisusedWeekYear and confusing week-based year with calendar year
+  - MisusedDayOfYear and confusing day-of-year with day-of-month
+  - Duration, Period, Instant, and unit types accepted by APIs
+  - TimeUnitMismatch and passing values in the wrong time unit
+  - Catching modern Java time API and supported library bugs
+  - Testing Unicode, year-end boundaries, time zones, and edge values after fixes
+- level1: Return Values
+  level2:
+  - CheckReturnValue and version-specific checker name variants
+  - Ignoring return values of methods on immutable objects
+  - '@CheckReturnValue at method, class, and package levels'
+  - '@CanIgnoreReturnValue and methods with primary side effects'
+  - FutureReturnValueIgnored and dropped async task exceptions
+  - Return values of streams, builders, and data transformation APIs
+  - Exception-testing and mock-setup contexts recognized by checkers
+  - Expressing intent clearly when ignoring a return value deliberately
+  - Distinguishing contract-enforced return checks from all-non-void rules
+- level1: Exceptions and Resources
+  level2:
+  - DeadException and exception objects created without being thrown
+  - Finally blocks masking prior return values or thrown exceptions
+  - Preserving original causes when wrapping or rethrowing exceptions
+  - Swallowed InterruptedException and interruption-handling contracts
+  - StreamResourceLeak and streams holding closeable I/O resources
+  - MustBeClosedChecker and the @MustBeClosed contract
+  - Resource ownership between creator and caller sites
+  - Try-with-resources and verifying all critical execution paths
+  - Catch blocks, logging, and technical warnings vs business choices
+- level1: Streams and Optional
+  level2:
+  - Stream laziness and the role of terminal operations
+  - Reusing consumed streams or converting streams into single-use Iterables
+  - OptionalMapToOptional and choosing map versus flatMap
+  - OptionalNotPresent and accessing an Optional known to be empty
+  - UnnecessaryOptionalGet and using lambda parameters directly
+  - Null values inside Optional or async APIs per specific contract
+  - Lambdas, method references, and overloads that alter semantics
+  - Ignoring chained call results and spotting no-op operations
+  - Testing equivalence across evaluation count, exceptions, and side effects
+- level1: Concurrency and Immutability
+  level2:
+  - GuardedBy and requiring lock ownership when accessing fields or methods
+  - Lock expressions, intrinsic locks, and java.util.concurrent.Lock
+  - Analysis limits of lock checks across lambdas, aliases, and helper calls
+  - Locking on boxed primitives, Strings, or mutable-reference fields
+  - DeadThread and Thread instances created but never started
+  - Thread pools, Futures, and completion or cancellation contracts
+  - '@Immutable and deep immutability checks per checker model'
+  - Generic containers, containerOf, and @ImmutableTypeParameter
+  - Distinguishing final references, unmodifiable views, and true immutability
+  - Limits of static analysis for race conditions and deadlocks
+  - Verifying fixes against the Java Memory Model and concurrency tests
+- level1: API Contracts
+  level2:
+  - Role of error_prone_annotations for library authors and callers
+  - '@CompileTimeConstant and values required at compile time'
+  - '@FormatMethod, @FormatString, and custom formatting APIs'
+  - '@DoNotCall and forbidden API calls by contract'
+  - '@DoNotMock and types that must not be mocked'
+  - '@ForOverride and extension points designed for subclasses'
+  - '@RestrictedApi and controlled API usage scopes'
+  - Applicability and inheritance rules for annotations across checkers
+  - Distinguishing Error Prone annotations from same-named third-party ones
+  - Separating compile-time checked contracts from mandatory runtime checks
+- level1: NullAway
+  level2:
+  - NullAway as an external checker vs built-in Error Prone null checks
+  - Selecting a NullAway version compatible with Error Prone and JDK
+  - Adding NullAway to processor paths or build plugin configurations
+  - Enabling package-scoped checks or supported annotation modes
+  - '@Nullable, field initialization, and parameter/return contracts'
+  - JSpecify and configuring nullness modes by supported version
+  - Unannotated dependencies, library models, and generated code
+  - Incremental package rollout, justified suppressions, and CI checks
+  - Null-safety guarantee limits and boundaries with Checker Framework
+- level1: Tests and Frameworks
+  level2:
+  - JUnit4TestNotRun and test methods never executed
+  - Assertions with swapped expected/actual arguments or mismatched equality types
+  - MockitoUsage and incomplete verify or stubbing calls
+  - ExpectedException, assertThrows, and scoped exception assertions
+  - DoNotMock and selecting appropriate test doubles
+  - Framework checkers for Guava, JUnit, Mockito, Guice, or Dagger
+  - Avoiding enabling framework-specific checkers without matching context
+  - Distinguishing compilingTestOnlyCode from disabling all checks on tests
+  - Ensuring tests remain meaningful after applying suggested fixes
+- level1: Analysis Scope
+  level2:
+  - Separating main sources, test sources, generated code, and dependencies
+  - '@SuppressWarnings("CheckName") and nearest appropriate declaration scope'
+  - Choosing the right canonical checker name or supported alias
+  - Distinguishing single-site suppression, disabling a check, and task exclusion
+  - Documenting why a suppressed warning is safe to ignore
+  - -XepExcludedPaths and regex matching against source file paths
+  - Path separator differences across Windows and Unix environments
+  - DisableWarningsInGeneratedCode applying only to appropriate severity levels
+  - Role of @Generated and annotation placement on generated code
+  - Auditing overly broad or obsolete suppressions
+  - Verifying excluded and included files with control test cases
+- level1: Automated Fixes
+  level2:
+  - What a suggested fix is and why not every checker emits one
+  - Distinguishing reading suggestions, generating patches, and in-place edits
+  - Selecting checkers allowed to patch via -XepPatchChecks
+  - Choosing patch root directories with -XepPatchLocation
+  - Reading unified diffs in error-prone.patch
+  - IN_PLACE mode and which source files can actually be modified
+  - Resolving multiple conflicting or overlapping patches
+  - Reviewing imports, expressions, exceptions, and side effects after patching
+  - Recompiling, running tests, and inspecting diffs after each patch batch
+  - Assessing limitations and compatibility of patch mode across versions
+- level1: Refaster
+  level2:
+  - What Refaster is and how it differs from diagnostic checkers
+  - Expressing code transformations with @BeforeTemplate and @AfterTemplate
+  - Parameter types, return types, and template matching rules
+  - Mapping multiple before-templates to a single after-template
+  - Additional annotations such as @AlsoNegation where appropriate
+  - Compiling templates into .refaster files with version-appropriate tooling
+  - Applying compiled templates through Error Prone's patching pipeline
+  - Preserving types, evaluation counts, side effects, and semantics
+  - Testing positive matches, non-matches, and diffs before broad rollout
+- level1: InlineMe
+  level2:
+  - '@InlineMe and migration paths for deprecated APIs'
+  - Declaring replacement expressions, imports, and staticImports
+  - Requiring parameter name retention via -parameters
+  - 'Appropriate API scope: constructors, static methods, and non-overridable methods'
+  - Roles of InlineMeSuggester, InlineMeValidator, and InlineMeInliner
+  - Generating and reviewing inlined fixes at caller sites
+  - Visibility constraints, overload resolution, and source compatibility
+  - Verifying both library and consumers after API migration
+  - Distinguishing InlineMe API migration from general Refaster transforms
+- level1: Custom Checkers
+  level2:
+  - When to write a custom checker instead of configuring built-in checks
+  - Designing bug patterns, counterexamples, and criteria for ERROR enforcement
+  - Setting up a project with error_prone_check_api and compatible dependencies
+  - Extending BugChecker and declaring @BugPattern metadata
+  - Choosing an appropriate TreeMatcher such as MethodInvocationTreeMatcher
+  - Using VisitorState to inspect context and source information
+  - Using ASTHelpers, symbols, types, and semantic matchers
+  - Returning Description.NO_MATCH or diagnostics with helpful source spans
+  - Building SuggestedFix edits with source replacements and import updates
+  - Reading checker flags via ErrorProneFlags
+  - Registering via ServiceLoader using @AutoService(BugChecker.class)
+  - Packaging JARs and loading custom checkers from the processor path
+  - Managing checker statelessness, analysis cost, and javac coupling
+- level1: Testing Checkers
+  level2:
+  - Using error_prone_test_helpers matching the checker version
+  - CompilationTestHelper for positive and negative diagnostic cases
+  - Specifying expected diagnostic locations and messages in test snippets
+  - BugCheckerRefactoringTestHelper for input and post-fix output verification
+  - Testing generics, overloads, nested classes, and colliding type names
+  - Testing imports, static imports, and multi-line expressions
+  - Testing side effects, exceptions, and expression evaluation counts
+  - Testing -XepOpt flags, severity overrides, and suppressions
+  - Adding regression tests for false positives and missed cases
+  - Testing JDK compatibility, classpath, and plugin loading in a real compile
+- level1: CI and Quality Gates
+  level2:
+  - Integrating Error Prone into standard CI compilation steps
+  - Selecting build-blocking checkers versus warning-only checks by risk
+  - Phased adoption for codebases with large existing violation backlogs
+  - Separating checker enablement policies from baselines or debt trackers
+  - Keeping core, build plugin, and custom checker versions aligned
+  - Verifying CI analyzes the intended source files and commit
+  - Archiving diagnostic logs and converting reports when needed
+  - Distinguishing core diagnostic output from build-tool reporting formats
+  - Verifying quality gates actually fail on controlled violations
+  - Separating patch-generation runs from standard verification builds
+  - Keeping CI errors actionable so developers can reproduce locally
+- level1: Multi-Module Projects
+  level2:
+  - Managing shared config via parent POMs or Gradle convention plugins
+  - Choosing appropriate checkers and severities per module and source set
+  - Publishing custom checkers as standalone shared artifacts
+  - Coordinating module dependencies, processor paths, and API annotations
+  - Code generated or transformed by Lombok and other annotation processors
+  - Processing order and compatibility between compiler plugins and codegen
+  - Checking generated-source paths and exclusion patterns
+  - Extra compile tasks, integration tests, and non-javac modules
+  - Keeping checker dependencies from leaking onto runtime classpaths
+  - Verifying every module runs checks instead of trusting skipped tasks
+- level1: Upgrades and Performance
+  level2:
+  - Reading release notes and checking JDK/javac support before upgrading
+  - Distinguishing core upgrades, Gradle plugin updates, and external checkers
+  - New checkers, changed defaults, and renamed or merged checker names
+  - Auditing flags, suppressions, and javac APIs used by custom checkers
+  - Re-validating test helpers, SuggestedFix edits, and Refaster templates
+  - Measuring compile-time overhead added by Error Prone
+  - Distinguishing build incremental compilation from checker analysis scope
+  - Invalidating stale build caches when checker versions or flags change
+  - Tuning compiler heap, parallel compilation workers, and generated-code scope
+  - Comparing pre-upgrade and post-upgrade outputs on identical code and tests
+- level1: Troubleshooting
+  level2:
+  - Plugin not found when Error Prone is missing from the processor path
+  - IllegalAccessError or InaccessibleObjectException from JVM module flags
+  - NoSuchMethodError and internal javac errors from version mismatches
+  - UnsupportedClassVersionError and identifying the active compiler JVM
+  - Invalid checker names or external checkers not loaded via ServiceLoader
+  - Missing diagnostics caused by up-to-date tasks, exclusions, or inactive plugins
+  - Other annotation processors stopping after configuring processor paths
+  - Discrepancies among Maven fork, toolchains, Gradle daemon, and IDEs
+  - Argument quoting, newlines, spaces, and path issues on Windows
+  - Checker crashes, false positives, and creating minimal reproductions
+  - Missing patches when checkers lack fixes or source spans mismatch
+- level1: Hands-On Practice
+  level2:
+  - Initializing a Java project with Error Prone in a build tool
+  - Proving checkers are active with a simple reproducible bug snippet
+  - Fixing comparison, collection, and ignored return-value findings
+  - Fixing exception, resource, date-time, and time-unit bugs
+  - Adding API contract annotations and verifying caller diagnostics
+  - Configuring severities, test-code scope, and narrow suppressions
+  - Enabling NullAway on a small package and resolving key diagnostics
+  - Generating selective patches and verifying code after applying them
+  - Writing a custom checker with both diagnostic and refactoring tests
+  - Testing a Refaster template or InlineMe deprecation migration
+  - Integrating into CI and performing a regression-checked version upgrade

@@ -1,0 +1,374 @@
+menu:
+- level1: Integration Overview
+  level2:
+  - What Integration Testing Is and Which Interaction Bugs It Catches
+  - Components, Modules, Systems, and Integration Boundaries
+  - Distinguishing Unit, Integration, Contract, and E2E Testing
+  - In-Process Integration vs. Over-the-Network Integration
+  - Relationships Among Business Behavior, Adapters, and Infrastructure
+  - Environment Fidelity, Feedback Speed, and Maintenance Cost
+  - What a Passing Integration Test Proves and What It Does Not
+  - Roadmap from a Single Connection to Multi-Component Integration Flows
+- level1: Scope and Objectives
+  level2:
+  - Defining the System Under Test and In-Scope Dependencies
+  - Tracing Call Paths, Data Flows, and Side Effects
+  - Choosing Entry Points and Observable Outcome Boundaries
+  - Distinguishing Component Integration from Cross-System Integration
+  - Prioritizing High-Risk Boundaries and Data-Conversion Points
+  - Defining Functional Requirements and Failure Modes to Verify
+  - Writing Behavioral Acceptance Criteria Beyond Connectivity Checks
+  - Documenting Substituted Dependencies and Evidence Limits
+- level1: Integration Strategies
+  level2:
+  - Big-Bang, Top-Down, Bottom-Up, and Hybrid Approaches
+  - Incremental Integration by Dependency and Business Capability
+  - Testing a Single Adapter vs. Testing an End-to-End Component Flow
+  - Choosing Real Dependencies, Test Doubles, or Sandbox Environments
+  - Connectivity Smoke Tests vs. Behavioral Integration Tests
+  - Separating Fast Tests from Full-Infrastructure Test Suites
+  - Combining Integration Tests with Cross-Team Contract Tests
+  - Sequencing Rollouts When Multiple Components Change Together
+  - Assessing Residual Risk After Each Integration Layer
+- level1: Scenario Design
+  level2:
+  - Translating Interaction Requirements into Inputs and Observable Outcomes
+  - Covering Happy Paths with Realistic Data Flows
+  - Validating Invalid Inputs at the Exact Integration Boundary
+  - Testing Type-Conversion Failures, Missing Fields, and Wrong Defaults
+  - Verifying Intended Side Effects Without Unintended Side Effects
+  - Designing Empty-Data, Duplicate-Data, and Boundary-Value Scenarios
+  - Testing Slow, Unavailable, or Malformed-Response Dependencies
+  - Verifying Business Invariants Across Multiple Components
+  - Keeping Each Scenario Focused Enough to Pinpoint Root Causes
+- level1: Test Code Architecture
+  level2:
+  - Organizing Integration Tests by Boundary and Protected Capability
+  - Separating Test Cases, Fixtures, Support Clients, and Environment Config
+  - Routing Execution Through Public Component Entry Points
+  - Avoiding Shortcut Calls That Bypass the Target Integration Boundary
+  - Designing Test Data Builders Expressing Domain Intent
+  - Separating Action Helpers from Outcome Assertions
+  - Naming Tests to Reflect Conditions, Interactions, and Expected Behavior
+  - Keeping Integration Tests Runnable Both Standalone and as a Full Suite
+  - Managing Shared Helpers Without Hiding Essential Context
+- level1: Environments and Dependencies
+  level2:
+  - Choosing Local, Containerized, Shared, or Ephemeral Environments
+  - Pinning Versions of Databases, Brokers, Caches, and Backing Services
+  - Externalizing Endpoints, Credentials, and Namespaces from Test Code
+  - Checking True Readiness Rather Than Process Launch Alone
+  - Allocating Ports, Paths, and Resources Without Collisions
+  - Distinguishing Infrastructure Startup Failures from App Integration Bugs
+  - Maintaining Config Parity Between Test and Production Environments
+  - Managing Proxies, DNS, TLS, and Inter-Container Networking
+  - Cleaning Up Resources After Success, Failure, or Cancellation
+- level1: Testcontainers
+  level2:
+  - Role of Testcontainers in Testing Against Real Dependencies
+  - Docker Prerequisites and Pre-Flight Environment Checks
+  - GenericContainer and Service-Specific Testcontainers Modules
+  - Container Lifecycles per Test, per Class, and per Test Session
+  - Dynamic Ports, Network Aliases, and Container-to-Container Communication
+  - Wait Strategies, Health Checks, and Dependency Readiness
+  - Loading Init Scripts, Seed Data, and Configs into Containers
+  - Reading Container Logs, Diagnosing Startup Failures, and Saving Evidence
+  - Container Reuse, Startup Speed, and Residual State Risks
+  - Distinguishing Testcontainers, Docker Compose, and Pre-Provisioned Services
+- level1: Data and Fixtures
+  level2:
+  - Distinguishing Reference Data, Test Fixtures, and Output Data
+  - Building Fixtures Representing Target Business States
+  - Relational Data, Foreign Keys, and Initialization Ordering
+  - Generating Unique Values Across Tests and Parallel Workers
+  - Isolating Test-Specific Data from Shared Baseline Data
+  - Resetting State via Cleanup, Transactions, or Fresh Instances
+  - Keeping Fixtures Aligned with Schema and Requirement Versions
+  - Inspecting Residual Data After Mid-Test Failures
+  - Capturing Required Inputs to Reproduce Failed Runs
+- level1: JUnit and Build Tools
+  level2:
+  - Organizing Integration Tests on the JUnit Platform
+  - Tags and Selection Rules for Integration Test Suites
+  - Managing Fixtures with Lifecycle Callbacks and JUnit Extensions
+  - Parameterized Tests for Integration Variants
+  - Maven Failsafe and the integration-test / verify Lifecycle
+  - Gradle Test Tasks and JVM Test Suites for Integration Tests
+  - Separating Classpaths, Test Runtimes, and Infrastructure Configs
+  - Passing Endpoints, System Properties, and JVM Arguments
+  - Running a Single Integration Test in IDE, CLI, and CI
+  - Detecting Skipped Tests or Tests Missed by Build Tool Filters
+- level1: Spring TestContext
+  level2:
+  - Role of ApplicationContext in Spring Integration Testing
+  - Loading Contexts from Scoped Configuration Classes
+  - Profiles, Property Sources, and Test-Specific Overrides
+  - '@DynamicPropertySource for Wiring Dynamic Container Properties'
+  - Injecting Real Beans vs. Deliberately Substituting Dependencies
+  - Context Caching and Changes That Bust Cache Keys
+  - '@DirtiesContext and When Context Reset Is Truly Needed'
+  - Proxies, AOP, and Calling Beans vs. Manual Object Instantiation
+  - Diagnosing Missing Beans, Duplicate Beans, and Config Mismatches
+  - Preventing Mutable Singleton State from Polluting Shared Contexts
+- level1: Spring Boot and Test Slices
+  level2:
+  - '@SpringBootTest and Scope of Loaded Application Configuration'
+  - Mock Web Environments vs. Running on an Embedded Real Port
+  - '@WebMvcTest and Scope of Web-Layer Testing'
+  - '@DataJpaTest, @JdbcTest, and Limits of Data Slices'
+  - '@WebFluxTest for Reactive Web Layers'
+  - Adding Required Config Without Accidentally Loading the Full App
+  - Substituted Dependencies in Slices and Unverified Gaps
+  - '@ServiceConnection with Containers in Supported Spring Boot Versions'
+  - Choosing Slices, Targeted Contexts, or Full Contexts by Goal
+  - Catching Bugs That Pass in Slices but Fail in Full App Assembly
+- level1: HTTP and Spring MVC
+  level2:
+  - Testing Routing, Request Binding, and Controller Deserialization
+  - MockMvc and the Scope of the Simulated HTTP Pipeline
+  - Testing via HTTP Clients Against a Server on a Real Port
+  - Verifying Status Codes, Headers, Content Types, and Bodies
+  - Bean Validation, Exception Handlers, and Error Payload Structure
+  - Filters, Interceptors, Message Converters, and Execution Order
+  - Query Parameters, Path Variables, and Optional Values
+  - Multipart Uploads, Downloads, and Streaming Responses
+  - Verifying Downstream Service or Repository Side Effects After HTTP Calls
+  - Keeping Integration Scope Explicit When Mixing Real and Stubbed Beans
+- level1: WebFlux and Reactive
+  level2:
+  - Integration Boundaries in Reactive Pipelines
+  - WebTestClient Bound to Application Context vs. Live Server
+  - Using StepVerifier to Assert Asynchronous Signals and Outcomes
+  - Testing Completion, Errors, Cancellation, and Timeouts
+  - Distinguishing Subscription Time from Actual Side-Effect Execution
+  - Reactor Context and Propagating Metadata Across Operators
+  - Integrating Reactive Databases, HTTP Clients, and Message Consumers
+  - Detecting Blocking Calls Disrupting Reactive Pipelines
+  - Verifying Streaming Responses with Time and Item Bounds
+- level1: Data and Contracts
+  level2:
+  - Testing Serialization, Deserialization, and DTO Mapping
+  - Nulls, Missing Fields, Default Values, and Unknown Properties
+  - Dates, Timezones, Enums, and Decimals Across Boundaries
+  - Naming Strategies, Content Negotiation, and Character Encoding
+  - Distinguishing Schema Validation from Business Semantics Checks
+  - Backward and Forward Data Compatibility
+  - Aligning Producers, Consumers, and Shared Contracts
+  - Managing Sample Payloads, Snapshots, and Reviewed Golden Files
+  - Verifying Multi-Hop Conversions Preserve Semantic Meaning
+  - Distinguishing Contract Test Evidence from Live Integration Evidence
+- level1: Persistence and ORM
+  level2:
+  - How Repositories, ORMs, JDBC Drivers, and Databases Interact
+  - Verifying Entity, Column, Key, and Relationship Mappings
+  - Testing Repository CRUD Against Real Schemas and Databases
+  - Query Methods, JPQL, Native Queries, and Bound Parameters
+  - Pagination, Sorting, and Deterministic Result Ordering
+  - Constraints, Nullability, and Data Integrity Violations
+  - Flush, Clear, and Avoiding Testing Only Persistence-Context State
+  - Lazy Loading, Cascades, Orphan Removal, and Session Boundaries
+  - Generated Keys, Auditing Fields, and Database-Computed Values
+  - Distinguishing In-Memory Fake Databases from Target Production DBs
+- level1: Transactions
+  level2:
+  - Transaction Boundaries Between Test Methods and App Components
+  - '@Transactional in Tests and Rollback Assumptions'
+  - Testing Real Commits and Post-Commit Side Effects
+  - HTTP Requests, New Threads, and Background Work Outside Test Transactions
+  - Transaction Propagation and Nested Transaction Interactions
+  - Isolation Levels and Read Phenomena Under Concurrent Transactions
+  - Optimistic Locking, Pessimistic Locking, and Update Conflicts
+  - Verifying Rollbacks When Errors Occur After Partial Writes
+  - Transactional Events and Publication/Handling Timing
+  - Avoiding False Positives from Unflushed, Uncommitted, or Cached State
+- level1: Schemas and Migrations
+  level2:
+  - Initializing Databases via Migrations Instead of Pre-Built Schemas
+  - Testing Migration Chains with Flyway or Liquibase
+  - Verifying Upgrades from Older Schemas Containing Existing Data
+  - Constraints, Indexes, Default Values, and Column Type Changes
+  - Separating Test Seed Data from Production Migrations
+  - Testing Application Compatibility During Expand-and-Contract Migrations
+  - Handling Failed Migrations, Partial Runs, and Version Conflicts
+  - Reconciling Actual Database Schemas with ORM Mappings and Queries
+  - Restoring Clean Database State per Scenario Group
+- level1: Caching and Redis
+  level2:
+  - Choosing Integration Boundaries Among App, Cache, and Data Source
+  - Verifying Cache Misses, Cache Hits, and Actual Read Paths
+  - Key/Value Serialization and Environment Key Prefixes
+  - TTL, Expiration, and Synchronizing Wait Windows in Tests
+  - Cache Invalidation When Underlying Source Data Changes
+  - Distinguishing Database Commit Timing from Cache Update Timing
+  - Concurrent Access, Overlapping Updates, and Stale Cache Reads
+  - Unavailable Cache Dependencies and Fallback Behavior
+  - Isolating Keys and Cleaning Up Entries During Parallel Runs
+- level1: HTTP Clients and External Services
+  level2:
+  - Testing HTTP Adapters with Mock Servers at the Network Boundary
+  - Using WireMock or Equivalents for Controlled Requests and Responses
+  - Verifying Target URLs, Methods, Headers, Queries, and Request Bodies
+  - Testing Auth Headers, Token Refresh, and Trace Propagation
+  - Mapping Status Codes and Error Bodies to Application Exceptions
+  - Testing Connection Timeouts, Read Timeouts, and Truncated Responses
+  - Verifying Retries, Backoff, and Actual Invocation Counts
+  - Testing TLS, Redirects, Connection Reuse, and HTTP Client Config
+  - Distinguishing Adapter Tests from Calling Vendor Sandboxes
+  - Preventing Tests from Accidentally Calling Live External Services
+- level1: Service Protocols
+  level2:
+  - Testing GraphQL Queries, Mutations, and Error Payloads
+  - GraphQL Schemas and Wiring Resolvers to Backing Dependencies
+  - gRPC Services, Protobuf, Status Codes, and Metadata Verification
+  - Data Compatibility Across Mismatched Client and Server Versions
+  - WebSocket Handshakes, Connection Sessions, and Message Exchanges
+  - SSE, Long-Lived Streams, and Connection Closure Timing
+  - Testing Timeouts, Cancellations, and Disconnects per Protocol
+  - Choosing Observation Points Distinguishing Transport vs. Business Errors
+- level1: Authentication and Authorization
+  level2:
+  - Defining Test Boundaries Between the App and Identity Providers
+  - Testing Security Filter Chains with Real HTTP Requests
+  - Testing Unauthenticated, Forbidden, and Authorized Requests
+  - Verifying JWT Signatures, Issuers, Audiences, and Expirations
+  - Distinguishing Mocked Users from Tokens Verified by Real Filters
+  - Testing Sessions, Cookies, CSRF, and Request Handling
+  - Integrating OAuth2 or OIDC in Appropriate Test Environments
+  - Testing Resource-, Tenant-, and Owner-Level Authorization
+  - Verifying Error Codes Without Leaking Sensitive Details
+  - Managing Test Accounts, Keys, and Secrets Safely
+- level1: Messaging and Events
+  level2:
+  - Producers, Brokers, Consumers, and Integration Boundaries to Test
+  - Provisioning Topics, Queues, Subscriptions, and Consumer Groups
+  - Testing Message Serialization, Schemas, Headers, and Correlation IDs
+  - Awaiting Message Consumption and Observing Downstream Side Effects
+  - Acknowledgments, Offset Commits, and Completion Semantics
+  - Testing Duplicate Messages, Redeliveries, and Idempotent Consumers
+  - Ordering, Partitioning, and Execution Order Guarantees
+  - Testing Retries, Dead-Letter Queues, and Poison Messages
+  - Testing Broker Disconnections and Consumer Restarts
+  - Isolating Topics/Queues and Purging Messages Between Tests
+- level1: Distributed Consistency
+  level2:
+  - Eventual Consistency and Bounded Await Conditions
+  - Where Combined Database Writes and Message Sends Can Fail
+  - Testing the Transactional Outbox and Broker Relay Flow
+  - Testing Consumer Inbox Deduplication Mechanisms
+  - Verifying Sagas and Compensating Actions on Mid-Flow Failures
+  - Handling Partial Success Across Multiple Services
+  - Testing Late-Arriving and Out-of-Order Events on State Transitions
+  - Testing Restarts and Event Replay After Interruptions
+  - Asserting End-to-End Business Invariants Over Individual Calls
+- level1: Files and Storage
+  level2:
+  - Testing File Create, Read, Update, and Delete Flows Through Adapters
+  - Paths, Encodings, Permissions, and Naming Rules
+  - Large Files, Streaming I/O, and Closing Resources After Processing
+  - Integrating Object Storage with Dedicated Test Buckets or Prefixes
+  - Metadata, Content Types, and Uploaded Payload Integrity
+  - Testing Aborted Uploads, Network Errors, and Cleanup Behavior
+  - Managing Temporary Files Without Collisions Across Concurrent Runs
+  - Verifying Emulator Behavior Parity Against Target Cloud Storage
+- level1: Background and Scheduled Jobs
+  level2:
+  - Boundaries Between Triggering Requests and Background Execution
+  - Triggering Scheduled Jobs Deterministically Instead of Waiting Real Time
+  - Observing Job Start, Completion, and Failure States
+  - Integrating Batch Processing with Databases, Files, and Brokers
+  - Testing Checkpoints, Restarts, and Resumption After Interruptions
+  - Testing Retries, Skips, and Bad-Record Policies per App Spec
+  - Preventing Duplicate Job Runs and Double Side Effects
+  - Propagating User, Tenant, and Trace Context to Background Threads
+  - Cleaning Up Executors, Schedulers, and Job State After Tests
+- level1: Faults and Resilience
+  level2:
+  - Injecting Faults at the Exact Dependency and Timing Under Test
+  - Distinguishing Business Errors, Transport Failures, and Overloaded Deps
+  - Testing Timeouts, Retries, Circuit Breakers, and Fallbacks
+  - Verifying Retry Caps and Total Execution Time Bounds
+  - Testing Backpressure, Full Queues, and Load-Shedding Behavior
+  - Testing Dependency Recovery and Resumption of Normal Processing
+  - Verifying Resource Cleanup and Zero Connection Leaks After Failures
+  - Testing Request Cancellation While Work Is In Progress
+  - Scoping Fault Injection to Keep Root-Cause Diagnosis Clear
+- level1: Concurrency and Resources
+  level2:
+  - Designing Contention Scenarios with Multiple Requests Hitting One Resource
+  - Coordinating Threads with Barriers or Latches Instead of Sleep
+  - Testing Lost Updates, Lock Contention, and Atomic Updates
+  - Testing Idempotency Keys Under Concurrent Duplicate Requests
+  - Testing Connection Pools, Thread Pools, and Concurrency Limits
+  - Detecting Deadlocks, Resource-Wait Timeouts, and Leaks
+  - Observing Individual Task Outcomes Alongside Final Invariants
+  - Separating App Concurrency Bugs from Shared Test-Fixture Collisions
+  - Scope Limits of Integration Tests vs. Dedicated Load Testing
+- level1: Time and Determinism
+  level2:
+  - Injecting Clocks to Test Expirations and Time-Based Rules
+  - Managing Timezones, Locales, and Timestamp Representations
+  - Awaiting State Changes via Bounded Polling with Clear Failure Messages
+  - Controlling Random Seeds and Generated Data for Reproducibility
+  - Handling Unordered Queries, Messages, and Collections Safely
+  - Distinguishing Virtual Clocks from Real Wall-Clock Time in External Deps
+  - Avoiding Overly Tight Duration Assertions That Flake Under Noise
+  - Logging Timestamps, Seeds, and Environment Conditions on Failure
+  - Verifying Tests Remain Repeatable While Catching Real Interaction Bugs
+- level1: Assertions and Evidence
+  level2:
+  - Choosing Observable Outcomes at Public Boundaries
+  - Correlating Responses with Persisted State and Side Effects
+  - Asserting No Unexpected Messages, Rows, or External Calls Occurred
+  - Avoiding Brittle Assertions Coupled to Internal Implementation Details
+  - Collecting Application Logs, Container Logs, and Correlation IDs
+  - Attaching Redacted Requests, Responses, and Messages to Reports
+  - Capturing Database or Resource Snapshots for Failure Diagnosis
+  - Writing Assertion Messages Showing Wait Conditions and Actual Values
+  - Preserving Diagnostic Evidence Even When Setup or Cleanup Fails
+- level1: Isolation and Parallel Execution
+  level2:
+  - Choosing Sharing Scopes for Contexts, Containers, and Data
+  - Creating Isolated Namespaces for Databases, Caches, Brokers, and Files
+  - Distinguishing More Workers from True Parallel Throughput
+  - Locking Resources That Cannot Be Safely Shared
+  - Static State, Singletons, and Cross-Test Contamination Risks
+  - Running Standalone, Full-Suite, and Randomized Orders to Catch Coupling
+  - Cleaning Up Only Resources Owned by the Current Test Run
+  - Balancing Startup Cost Against Execution Independence
+  - Evaluating Parallelization Across Speed, Resource Use, and Stability
+- level1: CI and Reporting
+  level2:
+  - Triggering Integration Tests by Change, Branch, Schedule, or Request
+  - Provisioning Docker, Images, Networks, and Credentials on CI Runners
+  - Separating Fast Checks from Full-Infrastructure Stages
+  - Sharding Suites by Resource Needs and Actual Execution Duration
+  - Reconciling Expected Tests Against Discovered and Executed Tests
+  - Collecting XML/HTML Reports, Logs, and Diagnostic Bundles
+  - Distinguishing Infrastructure Failures from Test Failures in Pipeline Status
+  - Keeping CI Commands Reproducible on Developer Workstations
+  - Managing Job-Level Timeouts and Cleanup on Cancellation
+  - Setting Quality Gates Based on Test Results and Identified Risks
+- level1: Diagnosis and Maintenance
+  level2:
+  - Categorizing Failures by Context, Config, Data, Connectivity, and Behavior
+  - Investigating Tests That Fail Only in CI or Full-Suite Runs
+  - Identifying Flaky Tests Caused by Readiness, Transactions, or Eventual Consistency
+  - Controlled Re-Runs That Preserve First-Failure Evidence
+  - Creating Minimal Reproducers While Keeping Relevant Boundaries Intact
+  - Updating Tests When APIs, Schemas, or Business Rules Change
+  - Upgrading Infrastructure Dependencies, Images, and Frameworks Safely
+  - Pruning Redundant or Obsolete Tests Without Losing Critical Coverage
+  - Optimizing Context Reuse, Fixtures, and Startup Time Using Measurements
+  - Managing Ownership, Quarantined Tests, and Remediation Deadlines
+- level1: Capstone Projects
+  level2:
+  - Verifying JPA Repositories Against a Real DB Container and Migrations
+  - Catching False-Positive Tests Caused by Unflushed or Uncommitted Transactions
+  - Testing an HTTP Flow Across Controller, Service, and Database
+  - Testing an HTTP Adapter with Simulated Timeouts, Retries, and Error Payloads
+  - Comparing Behavior Verified by Slice Tests vs. Full Integration Tests
+  - Verifying Producer, Broker, Consumer, and Final Side Effects
+  - Testing Outbox or Saga Behavior Under Mid-Flow Failures
+  - Reproducing Update Conflicts Using Two Concurrent Transactions
+  - Running Suites in Parallel with Isolated Data, Caches, and Queues
+  - Delivering a Pipeline with Complete Reports, Logs, and Repro Commands

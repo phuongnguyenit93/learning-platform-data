@@ -1,0 +1,351 @@
+menu:
+- level1: Overview
+  level2:
+  - What software maintenance is and why preparation starts before handover
+  - What software evolution is and how it relates to changing needs
+  - Distinguishing greenfield development, maintenance, ops, and user support
+  - Distinguishing bug fixing, enhancements, refactoring, and modernization
+  - 'Artifacts to maintain: source code, data, configs, tests, and docs'
+  - Business value of sustaining an actively used software system
+  - Risks of changes to behavior, data integrity, and service continuity
+  - Lifecycle from system onboarding through evolution, migration, and retirement
+- level1: Maintenance Categories
+  level2:
+  - 'Corrective maintenance: resolving discovered issues'
+  - 'Adaptive maintenance: responding to environment changes'
+  - 'Perfective maintenance: improving quality attributes and usability'
+  - 'Preventive maintenance: addressing latent faults before failure'
+  - Additive maintenance in ISO/IEC/IEEE 14764:2022
+  - Distinguishing repairs from enhancements and multi-purpose changes
+  - Distinguishing proactive maintenance from reactive maintenance
+  - Scheduled, unscheduled, and emergency maintenance
+  - Comparing classifications across classic literature and current standards
+- level1: Laws of Software Evolution
+  level2:
+  - Software embedded in the real world and sources of change pressure
+  - Lehman's S, P, and E classification and scope of E-type systems
+  - Law of continuing change and declining fit to evolving needs
+  - Law of increasing complexity as software is modified over time
+  - Law of self-regulation in the software evolution process
+  - Law of conservation of organizational stability
+  - Law of conservation of familiarity with the system
+  - Law of continuing growth in functional capability
+  - Law of declining quality when environments outpace adaptation
+  - Law of multi-level, multi-agent feedback systems
+  - Limits of empirical evidence and how to apply Lehman's laws
+  - Stages of initial development, evolution, servicing, and phase-out
+- level1: Maintainability
+  level2:
+  - What maintainability is and why it must be specified up front
+  - Analyzability, modifiability, and testability
+  - Modularity, coupling, and change propagation blast radius
+  - Complexity, cohesion, and inter-component dependency density
+  - Build reproducibility and restoring developer environments
+  - Runtime observability to support fault diagnosis
+  - Roles of test suites, documentation, and domain knowledge
+  - Assessing maintainability with multiple evidence sources instead of one metric
+- level1: Maintenance Organization
+  level2:
+  - Assigning product owners and maintenance accountability
+  - Combined build-and-maintain teams versus dedicated maintenance teams
+  - Collaborating across user support, operations, security, and engineering
+  - Request intake through support desks and escalation tiers
+  - Service-level agreements and maintenance response targets
+  - In-house maintenance, outsourcing, and vendor dependencies
+  - Managing team capacity, cross-training, and single-person bus factor
+  - Allocating capacity when multiple products share one maintenance team
+  - Communicating with customers and stakeholders during active changes
+- level1: Maintenance Planning
+  level2:
+  - Defining maintenance scope, support windows, and service levels
+  - Preparing the maintenance strategy during initial development
+  - Inventorying software assets and business criticality tiers
+  - Identifying required environments, tools, access rights, and test data
+  - Allocating capacity across corrective, adaptive, perfective, and preventive work
+  - Planning around change requests, releases, and product portfolios
+  - Forecasting technology obsolescence and staffing risks
+  - Setting criteria to continue maintaining, modernize, or replace a system
+  - Adjusting maintenance plans using actual metrics and usage feedback
+- level1: Transition to Maintenance
+  level2:
+  - Handing over responsibility from development teams to maintenance teams
+  - Inventorying source repositories, branches, releases, and decision records
+  - Transferring architecture, business workflows, and external dependencies
+  - Transferring builds, CI pipelines, environments, and deployment configs
+  - Transferring test suites, sample datasets, and known bug backlogs
+  - Verifying ownership, credentials, access rights, and vendor contacts
+  - Hands-on onboarding by executing a pilot maintenance request
+  - Handover acceptance criteria and handling unmet readiness items
+  - Recording handover evidence and post-transition hypercare support
+- level1: Change Management Workflow
+  level2:
+  - Intake, analysis, approval, implementation, and acceptance workflow
+  - Distinguishing problem reports from software modification requests
+  - Gathering symptoms, version numbers, environments, and expected behavior
+  - Classifying requests by maintenance type and ownership scope
+  - Distinguishing severity, urgency, and business priority
+  - Analyzing candidate options alongside impact, effort, and risk
+  - Deciding to accept, reject, defer, or route to a separate project
+  - Defining acceptance criteria and approval authorities
+  - Tracking request status, rationale, and decision history
+  - Streamlining emergency changes while still preserving audit evidence
+- level1: Program Comprehension
+  level2:
+  - Defining investigation goals before reading a large codebase
+  - Restoring the local environment and reproducing current behavior
+  - Tracing from use cases to entry points, execution paths, and data stores
+  - Reading code along call graphs, control flow, and data flow
+  - Combining static code reading with runtime observation
+  - Reading version-control history to uncover why current behavior exists
+  - Leveraging trustworthy tests, logs, configs, and documentation
+  - Distinguishing intentional behavior, known bugs, and implicit rules
+  - Cross-checking understanding with end users and past maintainers
+  - Documenting component maps, open questions, and confidence levels
+- level1: Impact Analysis
+  level2:
+  - Identifying direct change scope and indirect ripple effects
+  - Analyzing dependencies across source code, data, configs, and APIs
+  - Tracing from change requests through design artifacts to test cases
+  - Discovering related components via call graphs and co-change history
+  - Assessing impact on quality attributes and business constraints
+  - Assessing impact on integrated systems and end users
+  - Identifying regression tests to run and new evidence needed
+  - Evaluating rollback feasibility and hard-to-reverse data mutations
+  - Updating effort estimates and risk ratings as new dependencies surface
+- level1: Diagnosis and Defect Fixing
+  level2:
+  - Distinguishing observable symptoms, code defects, and root causes
+  - Creating minimal reproductions with representative data and environments
+  - Collecting diagnostic evidence before modifying the system
+  - Narrowing scope via hypotheses, logs, debuggers, and version diffs
+  - Using commit history and git bisect to pinpoint defect introduction
+  - Diagnosing time-dependent, data-dependent, and concurrency bugs
+  - Writing a failing reproduction test before fixing when feasible
+  - Choosing root-cause fixes while bounding change blast radius
+  - Distinguishing temporary workarounds from permanent fixes
+  - Verifying the bug is resolved and adding guards against similar defects
+- level1: Feature Enhancements
+  level2:
+  - Distinguishing clarifying legacy behavior from changing requirements
+  - Gathering new needs in the context of an actively used system
+  - Analyzing gaps between existing capabilities and new goals
+  - Delivering enhancements in small, independently verifiable increments
+  - Preserving stability for existing dependent users and integrations
+  - Handling enhancements affecting historical data and live workflows
+  - Balancing new business value against complexity and maintenance cost
+  - Verifying enhancement outcomes after production release
+- level1: Regression Testing
+  level2:
+  - Purpose of regression testing during software maintenance
+  - Distinguishing fix-confirmation testing from regression testing
+  - Capturing existing behavior with characterization tests
+  - Identifying behaviors to preserve versus bugs approved to change
+  - Selecting regression test scope via impact analysis and risk
+  - Combining unit, integration, contract, and end-to-end tests
+  - Testing legacy data, older configs, and coexisting app versions
+  - Running regression checks for performance, security, and resilience
+  - Managing test datasets, environments, and expected outputs
+  - Handling flaky tests and overly slow regression suites
+  - Understanding limits of code coverage and acceptance evidence
+- level1: Code Refactoring
+  level2:
+  - Refactoring and the requirement to preserve external behavior
+  - Distinguishing refactoring from bug fixing, optimization, and rewrites
+  - Spotting signs of rigid code and rising change cost
+  - Introducing dependency seams to add tests around legacy code
+  - Applying small behavior-preserving steps verified after each edit
+  - Renaming, extracting functions, moving responsibilities, and deduplicating
+  - Improving module boundaries and dependency direction
+  - Preparatory refactoring ahead of a targeted feature or fix
+  - Using automated IDE tools while checking non-code side effects
+  - Evaluating refactoring success by how easily the next change lands
+- level1: Technical Debt
+  level2:
+  - What technical debt is and limits of the financial debt metaphor
+  - Distinguishing technical debt from product bugs and unfinished backlog
+  - Debt across architecture, code, data, tests, and delivery infrastructure
+  - Separating deliberate design trade-offs from inadvertently discovered debt
+  - Recording debt items with consequences, rationale, and clear owners
+  - Estimating remediation effort and growing interest from continued delay
+  - Prioritizing debt repayment in high-churn, high-value areas
+  - Combining incremental debt paydown with bug fixes or feature work
+  - Tracking resolved debt, accepted debt, and triggers for re-evaluation
+- level1: Reengineering
+  level2:
+  - Reengineering and its relationship to software maintenance
+  - Distinguishing reverse engineering, design recovery, and forward restructuring
+  - Analyzing systems to build higher-level abstract representations
+  - Recovering architecture, data models, and specs from running systems
+  - Distinguishing redocumentation from modifying the software itself
+  - Choosing scope across code, data, or architectural reengineering
+  - Preserving business rules while transforming implementation structure
+  - Verifying behavioral equivalence and handling intentional differences
+  - Assessing automated translation tools versus remaining manual work
+- level1: Modernization
+  level2:
+  - Defining business objectives for modernizing legacy systems
+  - Assessing both business value and technical quality of legacy assets
+  - Comparing continued maintenance, replatforming, re-architecting, and replacement
+  - Analyzing full-rewrite risks and dual-system maintenance duration
+  - Replacing legacy capabilities incrementally via the Strangler Fig pattern
+  - Building transition boundaries with wrappers and anti-corruption layers
+  - Selecting slices by business capabilities deliverable independently
+  - Managing coexistence between legacy and modernized systems
+  - Measuring progress by migrated capabilities and retired legacy code
+  - Re-evaluating modernization roadmaps as assumptions or needs shift
+- level1: Platform Migration
+  level2:
+  - Distinguishing environment migration from architectural redesign
+  - Inventorying OS, runtime, and backing-service dependencies
+  - Analyzing behavioral differences between source and target platforms
+  - Planning code, configuration, and deployment resource adjustments
+  - Verifying build and runtime execution on the target platform
+  - Running pilot tests, parallel shadow runs, and output comparisons
+  - Preparing cutover criteria and rollback contingency plans
+  - Signing off migration completion with operations and end users
+- level1: Data Evolution
+  level2:
+  - Coupling between software changes and persistent data structure changes
+  - Managing schema versions and ordered migration scripts
+  - Evolving schemas safely via expand, migrate, and contract phases
+  - Maintaining compatibility while old and new app versions coexist
+  - Running batch data migrations and backfills with safe re-entrancy
+  - Verifying data integrity, reconciliation totals, and exception records
+  - Assessing table locks, storage volume, and migration duration
+  - Distinguishing code rollbacks from restoring already-mutated data
+  - Testing backup restoration before executing hard-to-reverse migrations
+  - Dropping legacy columns, tables, and paths only after safe cutover
+- level1: Interface Compatibility
+  level2:
+  - Identifying public contracts and downstream dependent consumers
+  - Distinguishing source, binary, protocol, and behavioral compatibility
+  - Backward and forward compatibility in multi-version deployments
+  - Versioning APIs and communicating breaking changes clearly
+  - Applying Semantic Versioning once public contracts are defined
+  - Marking deprecations and scheduling retirement of legacy interfaces
+  - Adding temporary adapters or compatibility shims during transitions
+  - Running contract tests and validating with real consumer integrations
+  - Managing evolution of events, interchange files, and serialized formats
+- level1: Dependency Maintenance
+  level2:
+  - Inventorying libraries, frameworks, runtimes, and build tools
+  - Distinguishing direct, transitive, and bundled dependencies
+  - Software Bills of Materials (SBOM) and the visibility they provide
+  - Tracking support lifecycles and end-of-life components
+  - Reading release notes and migration guides before upgrading
+  - Upgrading in small increments and testing version combinations
+  - Verifying reproducible builds and artifact provenance
+  - Managing private patches, forks, and upstream contributions
+  - Selecting replacement options when a dependency becomes unmaintained
+- level1: Security Maintenance
+  level2:
+  - Receiving and verifying post-release vulnerability reports
+  - Identifying affected versions, configurations, and customer deployments
+  - Prioritizing remediation by exploitability and real-world impact
+  - Distinguishing temporary mitigations from root-cause security patches
+  - Testing security patches without regressing other security controls
+  - Backporting fixes across all actively supported release branches
+  - Protecting integrity of update packages and distribution channels
+  - Coordinating disclosure and remediation communications with stakeholders
+  - Conducting root-cause analysis to prevent recurring vulnerability classes
+- level1: Configuration and Versioning
+  level2:
+  - Establishing baselines for source code, dependencies, data, and docs
+  - Tracing from change requests through commits to released artifacts
+  - Managing mainlines, maintenance branches, and hotfix branches
+  - Distinguishing active development branches from supported release lines
+  - Backporting fixes to legacy branches and forward-porting to mainline
+  - Resolving conflicts when multiple branches touch the same behavior
+  - Managing environment configurations and preventing configuration drift
+  - Tagging releases and archiving traceable build artifacts
+  - Keeping test suites, docs, and release notes aligned per version
+- level1: Release and Rollout
+  level2:
+  - Scoping release contents from approved and verified change requests
+  - Automating builds, tests, and release readiness checks
+  - Reviewing verification evidence and residual risks before deployment
+  - Planning phased rollouts to contain failure blast radius
+  - Using canary deployments and comparing telemetry against baselines
+  - Managing feature flags and retiring temporary rollout toggles
+  - Defining stop, rollback, or roll-forward criteria on new releases
+  - Coordinating application deployments with schema and data changes
+  - Communicating changes, known limits, and guidance to users
+  - Confirming post-deployment acceptance criteria are satisfied
+- level1: Operational Feedback
+  level2:
+  - Feeding incident reports and user feedback into maintenance backlogs
+  - Distinguishing immediate service restoration from software code changes
+  - Correlating logs, metrics, and traces with deployed release versions
+  - Diagnosing performance regressions or defects after updates
+  - Collecting needed telemetry while protecting sensitive data
+  - Comparing production behavior against change acceptance criteria
+  - Turning post-incident lessons into corrective or preventive actions
+  - Closing feedback loops by confirming outcomes with reporters
+- level1: Documentation and Knowledge
+  level2:
+  - Identifying documentation that still matches the running system
+  - Updating architecture, interface contracts, and data models after edits
+  - Recording decisions with context, alternatives, and rationale
+  - Maintaining bug reproduction guides and local environment setup docs
+  - Maintaining runbooks for releases, incident triage, and recovery
+  - Linking requirements, code, tests, and docs instead of duplicating copies
+  - Transferring knowledge through pairing, code reviews, and cross-training
+  - Preserving institutional knowledge across team or vendor transitions
+- level1: Supporting Tools
+  level2:
+  - Choosing tool capabilities aligned with specific maintenance challenges
+  - Code search, cross-reference navigation, and dependency analysis
+  - Static analysis, clone detection, and complexity tracking
+  - Automating regression test suites and compatibility checks
+  - Tracking dependency versions, CVEs, and end-of-life status
+  - Automated code transformation tools and limits requiring manual review
+  - Using AI assistants to explain legacy code and propose edits
+  - Verifying AI-generated suggestions while protecting sensitive system data
+  - Avoiding building brittle custom tools or single-owner knowledge silos
+- level1: Estimation and Metrics
+  level2:
+  - Separating code-editing effort from total end-to-end maintenance effort
+  - Estimating from historical data, expert judgment, and impact scope
+  - Including comprehension, testing, and release overhead in estimates
+  - Expressing uncertainty and updating forecasts as evidence arrives
+  - Tracking request backlogs, aging items, and lead times
+  - Tracking reopened defects, recurring bugs, and change-induced regressions
+  - Measuring effort distribution across maintenance categories
+  - Tracking product maintenance cost and long-term sustainability trends
+  - Avoiding using lines of code or closed ticket counts as productivity metrics
+  - Improving workflows from causes of delays and escaped defects
+- level1: Retirement and Decommissioning
+  level2:
+  - Identifying triggers for end-of-support or system decommissioning
+  - Distinguishing end-of-support, end-of-life, and actual operational shutdown
+  - Inventorying remaining users, integrations, and dependent workflows
+  - Planning replacement, migration, and stakeholder communication milestones
+  - Migrating, archiving, or purging data per approved retention policies
+  - Preserving access permissions and readability for archived historical data
+  - Revoking integrations, infrastructure resources, and access when eligible
+  - Verifying no active business workflows still depend on the retired system
+  - Archiving closure records and any remaining post-retirement obligations
+- level1: Specialized Contexts
+  level2:
+  - Maintaining off-the-shelf packaged software within buyer constraints
+  - Maintaining open-source software across community and maintainer cycles
+  - Maintaining multi-tenant products while controlling per-customer customizations
+  - Maintaining embedded systems or devices with difficult field updates
+  - Maintaining regulated systems requiring rigorous verification evidence
+  - Maintaining outsourced services or SaaS without direct source ownership
+  - Maintaining long-lived data warehouses and analytical data pipelines
+  - Managing model, dataset, and evaluation changes in AI-enabled systems
+  - Sustaining software lacking documentation or original development teams
+- level1: Hands-On Practice
+  level2:
+  - Onboarding a legacy application and creating a maintenance readiness profile
+  - Classifying a backlog of corrective, adaptive, perfective, and additive items
+  - Recovering behavior via code reading and characterization tests
+  - Performing impact analysis and fixing a domain bug with regression tests
+  - Refactoring a component safely ahead of adding new functionality
+  - Building a technical debt register and prioritizing top items
+  - Upgrading a dependency involving breaking changes
+  - Executing an expand-contract schema change across coexisting app versions
+  - Planning incremental modernization with explicit transition evidence
+  - Preparing release checks, rollback plans, and post-release evaluation
+  - Planning legacy system retirement after completing replacement migration

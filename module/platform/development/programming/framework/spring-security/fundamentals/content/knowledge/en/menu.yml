@@ -1,364 +1,364 @@
 menu:
-- level1: Tổng quan
+- level1: Spring Security Overview
   level2:
-  - Spring Security là gì và giải quyết những vấn đề nào
-  - 'Xác thực, phân quyền và bảo vệ trước tấn công: ba nhóm chức năng chính'
-  - Vì sao ứng dụng cần thư viện bảo mật thay vì tự kiểm tra ở từng Controller
-  - Mối quan hệ giữa Spring Security, Spring Framework và Spring Boot
-  - Từ yêu cầu HTTP đến danh tính, quyết định truy cập và phản hồi
-  - 'Các thuật ngữ đầu tiên: principal, credentials, Authentication và authority'
-  - Phạm vi bảo vệ ứng dụng và những trách nhiệm vẫn thuộc về lập trình viên
-  - Hai mô hình thực thi Servlet và reactive trong cùng hệ sinh thái
-  - Kiến thức đầu vào và trình tự học từ cấu hình nhỏ đến luồng xử lý hoàn chỉnh
-- level1: Tư duy bảo mật
+  - What Spring Security is and what problems it solves
+  - 'Authentication, authorization, and exploit protection: three core pillars'
+  - Why applications need a security framework instead of per-Controller checks
+  - Relationships among Spring Security, Spring Framework, and Spring Boot
+  - From HTTP request to identity, access decision, and response
+  - 'First terms: principal, credentials, Authentication, and authority'
+  - Framework protection scope vs. responsibilities still owned by developers
+  - Servlet and reactive execution models in the same ecosystem
+  - Prerequisites and learning path from minimal config to full security flows
+- level1: Security Mindset
   level2:
-  - Tài sản, chủ thể, tài nguyên và thao tác trong một ứng dụng
-  - Mô hình đe dọa và cách nhận diện bề mặt tấn công
-  - Ranh giới tin cậy giữa trình duyệt, ứng dụng, cơ sở dữ liệu và dịch vụ ngoài
-  - Nguyên tắc quyền tối thiểu và từ chối khi chưa có quy tắc cho phép
-  - Kiểm tra quyền ở máy chủ trên từng yêu cầu và thao tác nhạy cảm
-  - Phòng vệ nhiều lớp và giới hạn của một biện pháp bảo vệ đơn lẻ
-  - Xác thực thành công không đồng nghĩa với được phép truy cập mọi dữ liệu
-  - Phân biệt tính bí mật, tính toàn vẹn và tính sẵn sàng
-  - Xử lý an toàn khi cấu hình thiếu, dịch vụ ngoài lỗi hoặc dữ liệu không hợp lệ
-- level1: Nền tảng HTTP
+  - Assets, subjects, resources, and operations in an application
+  - Threat modeling and identifying the attack surface
+  - Trust boundaries across browser, application, database, and external services
+  - Principle of least privilege and default-deny access control
+  - Enforcing server-side authorization on every request and sensitive action
+  - Defense in depth and limits of any single protective control
+  - Why successful authentication does not grant access to all data
+  - Distinguishing confidentiality, integrity, and availability
+  - Failing closed when config is missing, external services fail, or input is invalid
+- level1: HTTP Security Foundations
   level2:
-  - Request, response, HTTP method và mã trạng thái liên quan tới bảo mật
-  - Header Authorization và các cách truyền thông tin xác thực
-  - Cookie, phiên làm việc và cách trình duyệt tự gửi dữ liệu
-  - Phân biệt origin, site, hostname và đường dẫn
-  - HTTPS, chứng thư TLS và giới hạn của bảo vệ trên đường truyền
-  - Chuyển hướng, URL quay lại sau đăng nhập và rủi ro chuyển hướng không an toàn
-  - Cache trình duyệt, proxy và dữ liệu phản hồi nhạy cảm
-  - REST API không tự quyết định ứng dụng phải dùng phiên hay token
-  - Sự khác nhau khi gọi API từ trình duyệt, curl và một dịch vụ khác
-  - Reverse proxy và ranh giới tin cậy của Forwarded, X-Forwarded-*
-- level1: Bản đồ thành phần
+  - Requests, responses, HTTP methods, and security-relevant status codes
+  - The Authorization header and ways to transmit credentials
+  - Cookies, sessions, and how browsers attach credentials automatically
+  - Distinguishing origin, site, hostname, and path
+  - HTTPS, TLS certificates, and limits of transport-layer security
+  - Redirects, post-login return URLs, and open-redirect risks
+  - Browser caches, proxies, and sensitive response payloads
+  - Why REST APIs do not dictate sessions vs. tokens automatically
+  - Differences when calling APIs from a browser, curl, or another service
+  - Reverse proxies and trust boundaries of Forwarded and X-Forwarded-* headers
+- level1: Component Map
   level2:
-  - SecurityContext chứa Authentication và danh tính hiện tại như thế nào
-  - Principal, credentials và GrantedAuthority trong Authentication
-  - UserDetails và UserDetailsService trong xác thực bằng tài khoản
-  - PasswordEncoder trong quá trình lưu và kiểm tra mật khẩu
-  - AuthenticationManager và AuthenticationProvider trong luồng xác thực Servlet
-  - AuthorizationManager trong quá trình quyết định quyền truy cập
-  - SecurityFilterChain và SecurityWebFilterChain tại biên của ứng dụng web
-  - Thành phần xử lý thành công, thất bại và yêu cầu đăng nhập
-  - Những hợp đồng chung và các API riêng cho mô hình reactive
-- level1: Khởi tạo
+  - How SecurityContext holds Authentication and the current identity
+  - Principal, credentials, and GrantedAuthority inside Authentication
+  - UserDetails and UserDetailsService in account-based authentication
+  - PasswordEncoder during password storage and verification
+  - AuthenticationManager and AuthenticationProvider in Servlet authentication
+  - AuthorizationManager in access-decision evaluation
+  - SecurityFilterChain and SecurityWebFilterChain at the web boundary
+  - Success handlers, failure handlers, and authentication entry points
+  - Shared contracts vs. reactive-specific APIs
+- level1: Getting Started
   level2:
-  - Chọn bộ phiên bản tương thích giữa Java, Spring Boot và Spring Security
-  - Vai trò của các thư viện core, web, config, crypto và test
-  - Thêm spring-boot-starter-security vào ứng dụng web đầu tiên
-  - Tài khoản mặc định, mật khẩu sinh tự động và giới hạn sử dụng khi phát triển
-  - Quan sát trang đăng nhập, HTTP Basic và phản hồi khi chưa đăng nhập
-  - Tạo endpoint công khai và endpoint cần xác thực
-  - Khai báo tài khoản mẫu và PasswordEncoder cho môi trường học tập
-  - Thay cấu hình mặc định bằng bean SecurityFilterChain
-  - Vai trò của cấu hình tự động và các điều kiện để cấu hình riêng có hiệu lực
-  - Thử nghiệm bằng trình duyệt, curl và bộ kiểm thử trước khi mở rộng cấu hình
-- level1: Cấu hình hiện đại
+  - Choosing compatible versions of Java, Spring Boot, and Spring Security
+  - Roles of core, web, config, crypto, and test modules
+  - Adding spring-boot-starter-security to your first web app
+  - Default user, generated password, and limits in development
+  - Observing the default login page, HTTP Basic, and unauthenticated responses
+  - Configuring public endpoints and authenticated endpoints
+  - Declaring sample users and PasswordEncoder for learning
+  - Replacing default security with a custom SecurityFilterChain bean
+  - Role of auto-configuration and conditions for custom configs to apply
+  - Testing with browsers, curl, and automated tests before expanding config
+- level1: Modern Security Configuration
   level2:
-  - Cấu hình bảo mật bằng Spring bean và Lambda DSL
-  - HttpSecurity và bước build SecurityFilterChain trong ứng dụng Servlet
-  - ServerHttpSecurity và SecurityWebFilterChain trong ứng dụng WebFlux
-  - Phân biệt cấu hình xác thực, phân quyền và cơ chế bảo vệ
-  - Phân biệt điều kiện chọn chuỗi với điều kiện chọn quy tắc truy cập
-  - Nhiều chuỗi bảo mật, thứ tự ưu tiên và chuỗi dự phòng
-  - permitAll khác với bỏ qua toàn bộ chuỗi bảo mật
-  - Vai trò của @EnableWebSecurity, @EnableWebFluxSecurity và cấu hình tự động
-  - Đặt cấu hình theo môi trường mà không mở quyền ngoài ý muốn
-  - Nhận diện API cũ trong ví dụ và tra cứu cú pháp đúng phiên bản đang dùng
-- level1: Danh tính
+  - Configuring security with Spring beans and the Lambda DSL
+  - HttpSecurity and building a SecurityFilterChain in Servlet apps
+  - ServerHttpSecurity and SecurityWebFilterChain in WebFlux apps
+  - Separating authentication, authorization, and exploit protection configs
+  - Distinguishing chain selection matchers from access rule matchers
+  - Multiple security filter chains, ordering, and fallback chains
+  - How permitAll differs from bypassing the entire security filter chain
+  - Roles of @EnableWebSecurity, @EnableWebFluxSecurity, and auto-config
+  - Scoping environment configs without accidentally opening permissions
+  - Spotting legacy APIs in examples and checking version-accurate syntax
+- level1: Identity and Authentication Objects
   level2:
-  - Phân biệt tài khoản nghiệp vụ với principal dùng trong bảo mật
-  - Authentication biểu diễn yêu cầu xác thực và kết quả đã xác thực
-  - Ý nghĩa của getPrincipal, getCredentials, getAuthorities và isAuthenticated
-  - UsernamePasswordAuthenticationToken trước và sau xác thực
-  - GrantedAuthority và SimpleGrantedAuthority
-  - 'Vai trò, quyền thao tác và phạm vi token: phân biệt role, permission, scope'
-  - AnonymousAuthenticationToken và trạng thái người dùng chưa đăng nhập
-  - Trạng thái khóa, vô hiệu hóa và hết hạn của tài khoản
-  - Thiết kế principal gọn, không lưu mật khẩu hoặc dữ liệu nhạy cảm không cần thiết
-- level1: Luồng xác thực
+  - Distinguishing a business account from a security principal
+  - Authentication representing both auth requests and verified identities
+  - Meaning of getPrincipal, getCredentials, getAuthorities, and isAuthenticated
+  - UsernamePasswordAuthenticationToken before and after authentication
+  - GrantedAuthority and SimpleGrantedAuthority
+  - 'Roles, permissions, and token scopes: distinguishing role, permission, and scope'
+  - AnonymousAuthenticationToken and unauthenticated user state
+  - Locked, disabled, and expired account statuses
+  - Designing lean principals without storing passwords or unnecessary secrets
+- level1: Authentication Flow
   level2:
-  - Các giai đoạn tiếp nhận thông tin, kiểm tra và thiết lập danh tính
-  - AuthenticationManager nhận và trả về Authentication
-  - ProviderManager chọn AuthenticationProvider phù hợp
-  - AuthenticationProvider.supports và khả năng có nhiều cách xác thực
-  - DaoAuthenticationProvider kết nối UserDetailsService với PasswordEncoder
-  - AuthenticationException và phân biệt thông tin sai với lỗi hệ thống
-  - Xử lý sau xác thực thành công và trách nhiệm lưu ngữ cảnh
-  - Xử lý xác thực thất bại mà không tiết lộ sự tồn tại của tài khoản
-  - Xóa credentials sau xác thực và giới hạn vòng đời thông tin nhạy cảm
-  - Phân biệt xác thực người dùng, xác thực dịch vụ và xác thực nhiều yếu tố
-- level1: Nguồn người dùng
+  - Stages of credential extraction, verification, and establishing identity
+  - AuthenticationManager accepting and returning Authentication
+  - ProviderManager selecting a matching AuthenticationProvider
+  - AuthenticationProvider.supports and supporting multiple auth mechanisms
+  - DaoAuthenticationProvider connecting UserDetailsService and PasswordEncoder
+  - AuthenticationException and separating bad credentials from system errors
+  - Post-authentication handling and responsibility for saving SecurityContext
+  - Handling auth failures without leaking whether an account exists
+  - Erasing credentials after auth and bounding secret lifetimes
+  - Distinguishing user authentication, service auth, and multi-factor auth
+- level1: User Stores and UserDetailsService
   level2:
-  - UserDetailsService tải dữ liệu người dùng và không tự kiểm tra mật khẩu
-  - UserDetails với username, password, authorities và trạng thái tài khoản
-  - InMemoryUserDetailsManager cho học tập và kiểm thử
-  - UserDetailsManager bổ sung các thao tác quản lý tài khoản
-  - Kho người dùng JDBC và kho nghiệp vụ qua UserDetailsService tùy chỉnh
-  - Ánh xạ vai trò, quyền và trạng thái từ cơ sở dữ liệu
-  - ReactiveUserDetailsService và MapReactiveUserDetailsService trong WebFlux
-  - Đăng ký, khôi phục và quản trị tài khoản thuộc vòng đời nghiệp vụ của ứng dụng
-  - Thay đổi quyền hoặc khóa tài khoản khi người dùng đã có phiên đăng nhập
-- level1: Mật khẩu
+  - UserDetailsService loading user data without verifying passwords itself
+  - UserDetails with username, password, authorities, and account flags
+  - InMemoryUserDetailsManager for learning and testing
+  - UserDetailsManager adding account management operations
+  - JDBC user stores and custom domain stores via UserDetailsService
+  - Mapping roles, permissions, and account status from a database
+  - ReactiveUserDetailsService and MapReactiveUserDetailsService in WebFlux
+  - Keeping registration, recovery, and user admin in the business lifecycle
+  - Handling role changes or account locks for users with active sessions
+- level1: Password Encoding
   level2:
-  - Phân biệt băm mật khẩu với mã hóa có thể giải mã
-  - PasswordEncoder.encode và matches
-  - Salt, chi phí tính toán và khả năng chống dò mật khẩu
-  - BCrypt, PBKDF2, SCrypt và Argon2 ở mức lựa chọn thuật toán
-  - DelegatingPasswordEncoder và tiền tố thuật toán trong giá trị đã băm
-  - Không so sánh hai kết quả encode để xác minh cùng một mật khẩu
-  - Nâng cấp giá trị băm và xử lý dữ liệu mật khẩu từ hệ thống cũ
-  - NoOpPasswordEncoder và mật khẩu mẫu không phải cấu hình triển khai
-  - Không ghi mật khẩu vào log, response hoặc dữ liệu kiểm thử được công khai
-  - Đổi mật khẩu, đặt lại mật khẩu và những phiên cần thu hồi
-- level1: Ngữ cảnh bảo mật
+  - Distinguishing password hashing from reversible encryption
+  - PasswordEncoder.encode and matches
+  - Salts, work factors, and resistance to brute-force cracking
+  - BCrypt, PBKDF2, SCrypt, and Argon2 for algorithm selection
+  - DelegatingPasswordEncoder and algorithm ID prefixes in stored hashes
+  - Never comparing two encode() outputs to verify a password
+  - Upgrading hashes and handling legacy password data
+  - Why NoOpPasswordEncoder and sample passwords are never for production
+  - Keeping passwords out of logs, responses, and public test fixtures
+  - Password changes, resets, and invalidating active sessions
+- level1: SecurityContext
   level2:
-  - SecurityContext và vòng đời danh tính trong một yêu cầu
-  - SecurityContextHolder trong mô hình xử lý Servlet
-  - ThreadLocal và yêu cầu dọn ngữ cảnh để tránh rò rỉ danh tính
-  - SecurityContextRepository với việc tải và lưu ngữ cảnh Servlet
-  - Quan hệ giữa ngữ cảnh của yêu cầu hiện tại với dữ liệu lưu trong HttpSession
-  - Tạo Authentication trong bộ nhớ không tự bảo đảm lưu đăng nhập cho yêu cầu sau
-  - ReactiveSecurityContextHolder và Reactor Context
-  - Vì sao không dùng ThreadLocal để suy luận danh tính xuyên chuỗi reactive
-  - Truyền ngữ cảnh khi chuyển luồng, chạy @Async hoặc thực thi tác vụ nền
-  - Đọc danh tính qua API phù hợp thay vì phụ thuộc vào chi tiết lưu trữ
-- level1: Kiến trúc Servlet
+  - SecurityContext and identity lifecycle within a single request
+  - SecurityContextHolder in the Servlet processing model
+  - ThreadLocal storage and clearing context to prevent identity leaks
+  - SecurityContextRepository for loading and persisting Servlet contexts
+  - Relationship between the current request context and HttpSession state
+  - Why creating an in-memory Authentication does not persist across requests
+  - ReactiveSecurityContextHolder and Reactor Context
+  - Why ThreadLocal cannot propagate identity across reactive pipelines
+  - Propagating SecurityContext across threads, @Async, and background tasks
+  - Reading current identity via standard APIs rather than storage internals
+- level1: Servlet Security Architecture
   level2:
-  - Servlet Filter, FilterChain và DispatcherServlet trong luồng yêu cầu
-  - DelegatingFilterProxy nối Servlet Container với Spring bean
-  - FilterChainProxy chọn SecurityFilterChain
-  - 'Thứ tự các nhóm bộ lọc: ngữ cảnh, xác thực, bảo vệ và phân quyền'
-  - Chọn chuỗi đầu tiên khớp yêu cầu và hậu quả khi không chuỗi nào khớp
-  - Quan hệ giữa bộ lọc bảo mật với MVC HandlerInterceptor
-  - ExceptionTranslationFilter và việc chuyển lỗi bảo mật thành phản hồi
-  - Vị trí mở rộng bộ lọc và nguy cơ đăng ký cùng bộ lọc hai lần
-  - Đọc dấu vết một yêu cầu từ bộ lọc đầu tiên tới Controller
-- level1: Kiến trúc reactive
+  - Servlet Filters, FilterChain, and DispatcherServlet in the request flow
+  - DelegatingFilterProxy bridging the Servlet container and Spring beans
+  - FilterChainProxy selecting a SecurityFilterChain
+  - 'Filter group ordering: context, authentication, protection, and authorization'
+  - First-match chain selection and consequences when no chain matches
+  - Relationship between security filters and Spring MVC HandlerInterceptors
+  - ExceptionTranslationFilter converting security exceptions into HTTP responses
+  - Where to register custom filters and avoiding double registration
+  - Tracing a request from the first security filter to the Controller
+- level1: Reactive Security Architecture
   level2:
-  - WebFlux, Mono, Flux và mô hình thực thi không chặn luồng
-  - WebFilter, WebFilterChainProxy và SecurityWebFilterChain
-  - ServerWebExchange trong luồng xử lý yêu cầu
-  - ReactiveAuthenticationManager và các hợp đồng trả về Mono
-  - ReactiveAuthorizationManager và quyết định quyền truy cập bất đồng bộ
-  - Reactor Context thay đổi cách truyền danh tính giữa các bước xử lý
-  - Phân biệt Publisher rỗng, kết quả từ chối và tín hiệu lỗi
-  - Không gọi block hoặc subscribe thủ công trong luồng bảo mật
-  - Lựa chọn Servlet hay reactive theo toàn bộ kiến trúc ứng dụng
-- level1: Phân quyền
+  - WebFlux, Mono, Flux, and the non-blocking execution model
+  - WebFilter, WebFilterChainProxy, and SecurityWebFilterChain
+  - ServerWebExchange in the reactive request pipeline
+  - ReactiveAuthenticationManager and Mono-returning contracts
+  - ReactiveAuthorizationManager and asynchronous access decisions
+  - How Reactor Context changes identity propagation across operators
+  - Distinguishing empty Publishers, denied results, and error signals
+  - Never calling block or manual subscribe inside security pipelines
+  - Choosing Servlet vs. reactive across the overall application architecture
+- level1: Authorization Concepts
   level2:
-  - Phân quyền trả lời ai được thực hiện thao tác nào trên tài nguyên nào
-  - Phân biệt danh tính đã xác thực với tập quyền được cấp
-  - hasRole, hasAuthority và tiền tố ROLE_
-  - authenticated, anonymous, rememberMe và fullyAuthenticated
-  - 'RBAC: phân quyền theo vai trò'
-  - 'ABAC: phân quyền theo thuộc tính người dùng, tài nguyên và ngữ cảnh'
-  - Quyền sở hữu tài nguyên và ngăn truy cập dữ liệu của người khác
-  - AuthorizationManager và mô hình quyết định truy cập
-  - Phân quyền tại HTTP, phương thức và dữ liệu bổ sung cho nhau
-  - Thay đổi chính sách và kiểm tra tính nhất quán giữa các lớp
-- level1: Bảo vệ endpoint
+  - 'Authorization: who may perform which action on which resource'
+  - Distinguishing an authenticated identity from granted permissions
+  - hasRole, hasAuthority, and the ROLE_ prefix
+  - authenticated, anonymous, rememberMe, and fullyAuthenticated
+  - 'RBAC: role-based access control'
+  - 'ABAC: attribute-based access control by user, resource, and context'
+  - Resource ownership and preventing unauthorized access to others' data
+  - AuthorizationManager and the access-decision model
+  - How HTTP, method, and data-layer authorization complement each other
+  - Updating policies and verifying consistency across layers
+- level1: Securing HTTP Endpoints
   level2:
-  - authorizeHttpRequests và authorizeExchange trong hai mô hình web
-  - Cho phép endpoint công khai bằng permitAll
-  - Yêu cầu đăng nhập và yêu cầu quyền cụ thể cho từng nhóm endpoint
-  - Khớp đường dẫn kết hợp HTTP method
-  - Thứ tự quy tắc và nguyên tắc dùng quy tắc khớp đầu tiên
-  - anyRequest, anyExchange và chính sách cho đường dẫn còn lại
-  - Điều kiện chọn chuỗi không thay thế các quy tắc bên trong chuỗi
-  - Tài nguyên tĩnh, trang lỗi và endpoint đăng nhập cũng cần được xét tới
-  - Ma trận truy cập theo endpoint, danh tính, vai trò và thao tác
-  - Kiểm tra đường dẫn ngoài dự kiến để phát hiện khoảng trống bảo vệ
-- level1: Bảo vệ phương thức
+  - authorizeHttpRequests and authorizeExchange across Servlet and WebFlux
+  - Allowing public endpoints with permitAll
+  - Requiring authentication and specific authorities per endpoint group
+  - Matching URL paths combined with HTTP methods
+  - Rule ordering and the first-match-wins evaluation principle
+  - anyRequest, anyExchange, and catch-all fallback rules
+  - Why securityMatcher does not replace authorization rules inside the chain
+  - Accounting for static resources, error pages, and login endpoints
+  - Access matrix by endpoint, identity, role, and operation
+  - Testing unexpected paths to uncover authorization gaps
+- level1: Method Security
   level2:
-  - Vì sao tầng dịch vụ vẫn cần kiểm tra quyền ngoài quy tắc HTTP
-  - '@EnableMethodSecurity và điều kiện để annotation có hiệu lực'
-  - '@PreAuthorize kiểm tra quyền trước khi thực thi'
-  - '@PostAuthorize kiểm tra quyền dựa trên giá trị trả về'
-  - '@Secured, @RolesAllowed và lựa chọn theo cấu hình hỗ trợ'
-  - SpEL với authentication, principal, tham số và bean chính sách
-  - '@PreFilter, @PostFilter và giới hạn của việc lọc sau truy vấn'
-  - Spring AOP proxy và nguy cơ bỏ qua kiểm tra khi tự gọi phương thức
-  - '@EnableReactiveMethodSecurity và yêu cầu riêng của phương thức reactive'
-  - Không dùng kiểm tra sau thực thi để thay thế quyền cho thao tác đã ghi dữ liệu
-- level1: Phiên và cookie
+  - Why the service layer still needs authorization beyond HTTP rules
+  - '@EnableMethodSecurity and preconditions for annotations to take effect'
+  - '@PreAuthorize checking permissions before method execution'
+  - '@PostAuthorize checking permissions against the return value'
+  - '@Secured, @RolesAllowed, and choosing by supported configuration'
+  - SpEL with authentication, principal, arguments, and policy beans
+  - '@PreFilter, @PostFilter, and limits of post-query filtering'
+  - Spring AOP proxies and self-invocation bypassing method checks
+  - '@EnableReactiveMethodSecurity and reactive method requirements'
+  - Never using post-execution checks as a substitute for pre-write authorization
+- level1: Sessions and Cookies
   level2:
-  - Phiên làm việc là gì và vì sao HTTP không tự giữ trạng thái đăng nhập
-  - Session ID, cookie phiên và dữ liệu được lưu phía máy chủ
-  - Phân biệt ngữ cảnh theo yêu cầu với phiên tồn tại qua nhiều yêu cầu
-  - Stateful và stateless là lựa chọn về nơi giữ trạng thái xác thực
-  - SessionCreationPolicy trong Servlet và cách quản lý WebSession của WebFlux
-  - Cookie Secure, HttpOnly và SameSite
-  - Session fixation và lý do đổi định danh phiên sau đăng nhập
-  - Thời gian sống, hết phiên và thao tác đăng xuất
-  - Nhiều phiên, nhiều thiết bị và yêu cầu thu hồi truy cập
-  - Kho phiên chia sẻ khi ứng dụng chạy nhiều nút
-- level1: Đăng nhập và đăng xuất
+  - What sessions are and why HTTP does not retain login state natively
+  - Session IDs, session cookies, and server-side session state
+  - Distinguishing per-request context from multi-request sessions
+  - Stateful vs. stateless as a choice of where auth state lives
+  - SessionCreationPolicy in Servlet vs. WebSession management in WebFlux
+  - Cookie Secure, HttpOnly, and SameSite flags
+  - Session fixation and rotating session IDs upon login
+  - Session lifetimes, expiration, and logout handling
+  - Multiple sessions, multiple devices, and session revocation needs
+  - Shared session stores when running multiple application nodes
+- level1: Login and Logout
   level2:
-  - Đăng nhập bằng biểu mẫu và luồng chuyển hướng của trình duyệt
-  - HTTP Basic và cơ chế gửi username, password qua Authorization header
-  - Phân biệt HTTPS với cách mã hóa dữ liệu trong HTTP Basic
-  - Đăng nhập JSON là cách tiếp nhận thông tin, không tự xác định mô hình phiên hay token
-  - Lưu yêu cầu trước đăng nhập và chọn địa chỉ quay lại an toàn
-  - Phản hồi đăng nhập thất bại và giới hạn tiết lộ thông tin tài khoản
-  - Remember-me khác với kéo dài phiên đăng nhập
-  - Đăng xuất cần xử lý ngữ cảnh, phiên và cookie liên quan
-  - Đăng xuất cục bộ không tự thu hồi mọi token hoặc phiên tại hệ thống danh tính ngoài
-  - Xác thực lại trước thao tác nhạy cảm và khái niệm xác thực nhiều yếu tố
-- level1: Token và giao thức
+  - Form login and browser redirect flows
+  - HTTP Basic and sending username/password in the Authorization header
+  - Distinguishing HTTPS encryption from Base64 encoding in HTTP Basic
+  - JSON login as a credential transport, independent of session vs. token choice
+  - Saving pre-login requests and choosing safe redirect targets
+  - Login failure responses and limiting account enumeration
+  - How remember-me differs from extending login session timeouts
+  - Handling SecurityContext, sessions, and cookies on logout
+  - Why local logout does not revoke external identity provider tokens or sessions
+  - Re-authentication for sensitive actions and multi-factor auth concepts
+- level1: Tokens, OAuth2, and OIDC
   level2:
-  - Token là gì và phân biệt Bearer token với thông tin mật khẩu
-  - Access token, refresh token và vòng đời sử dụng
-  - JWT là định dạng token, không phải toàn bộ giao thức đăng nhập
-  - Cấu trúc JWT, chữ ký và việc nội dung không mặc nhiên được mã hóa
-  - Kiểm tra nguồn cấp, đối tượng sử dụng, thời hạn và chữ ký token
-  - Opaque token và kiểm tra hiệu lực qua introspection
-  - 'OAuth2: resource owner, client, authorization server và resource server'
-  - OpenID Connect bổ sung danh tính và ID token trên nền OAuth2
-  - Phân biệt OAuth2 Login, OAuth2 Client và Resource Server trong Spring Security
-  - Thu hồi token, đánh cắp token và ảnh hưởng của cách lưu, cách gửi token
-  - API key và giới hạn khi dùng một khóa để đại diện cho ứng dụng hoặc người dùng
-- level1: CSRF
+  - What tokens are and distinguishing Bearer tokens from passwords
+  - Access tokens, refresh tokens, and token lifecycles
+  - Why JWT is a token format rather than a full login protocol
+  - JWT structure, signatures, and why payloads are not encrypted by default
+  - Validating issuer, audience, expiration, and token signatures
+  - Opaque tokens and validation via token introspection
+  - 'OAuth2: resource owner, client, authorization server, and resource server'
+  - OpenID Connect adding identity and ID tokens on top of OAuth2
+  - Distinguishing OAuth2 Login, OAuth2 Client, and Resource Server in Spring Security
+  - Token revocation, theft, and impact of storage and transport choices
+  - API keys and limits of a single key representing an app or user
+- level1: CSRF Protection
   level2:
-  - CSRF là gì và vì sao trình duyệt có thể gửi yêu cầu ngoài ý muốn
-  - Điều kiện tấn công khi trình duyệt tự gửi cookie hoặc thông tin xác thực
-  - CSRF token và cách máy chủ kiểm tra yêu cầu thay đổi dữ liệu
-  - Biểu mẫu đăng nhập, đăng xuất và thao tác nghiệp vụ cần được xét tới
-  - Gửi CSRF token trong biểu mẫu hoặc header
-  - Token CSRF khác với cookie phiên và access token
-  - REST API hoặc cấu hình stateless không tự loại bỏ mọi nguy cơ CSRF
-  - Khi nào cân nhắc ngoại lệ và vì sao không tắt CSRF theo thói quen
-  - SameSite hỗ trợ bảo vệ nhưng không thay thế mọi kiểm tra CSRF
-  - Thử nghiệm yêu cầu có token đúng, token sai và thiếu token
-- level1: CORS
+  - What CSRF is and why browsers can send unintended requests
+  - Attack conditions when browsers auto-send cookies or ambient credentials
+  - CSRF tokens and how servers validate state-changing requests
+  - Covering login forms, logout endpoints, and business mutations
+  - Sending CSRF tokens in HTML forms or HTTP headers
+  - How CSRF tokens differ from session cookies and access tokens
+  - Why REST APIs or stateless configs do not eliminate all CSRF risks
+  - When exceptions are justified and why never to disable CSRF habitually
+  - How SameSite helps without replacing all CSRF checks
+  - Testing requests with valid, invalid, and missing CSRF tokens
+- level1: CORS Configuration
   level2:
-  - Same-origin policy và mục đích của CORS
-  - Origin gồm giao thức, hostname và cổng
-  - Phân biệt yêu cầu trực tiếp với preflight OPTIONS
-  - Allowed origins, methods, headers và exposed headers
-  - Credentials, cookie và giới hạn của origin ký tự đại diện
-  - Thứ tự xử lý CORS và yêu cầu xác thực
-  - CORS không cấp quyền nghiệp vụ và không ngăn mọi client ngoài trình duyệt
-  - Phân biệt CORS với CSRF để chọn biện pháp bảo vệ phù hợp
-  - Kiểm thử bằng trình duyệt thay vì chỉ dựa vào kết quả gọi curl
-- level1: Bảo vệ trình duyệt
+  - Same-origin policy and the purpose of CORS
+  - 'Components of an origin: scheme, hostname, and port'
+  - Distinguishing simple requests from OPTIONS preflight requests
+  - Allowed origins, methods, headers, and exposed headers
+  - Credentials, cookies, and wildcard origin restrictions
+  - Ordering between CORS processing and authentication checks
+  - Why CORS does not grant business permissions or block non-browser clients
+  - Distinguishing CORS from CSRF to select the right controls
+  - Testing CORS in a real browser instead of relying solely on curl
+- level1: Browser Protections and Security Headers
   level2:
-  - Security headers và phạm vi giảm thiểu rủi ro
-  - Cache-Control cho nội dung chứa dữ liệu nhạy cảm
-  - HSTS và yêu cầu triển khai HTTPS đúng cách
-  - X-Content-Type-Options và kiểm soát kiểu nội dung
-  - X-Frame-Options, CSP frame-ancestors và chống clickjacking
-  - Content-Security-Policy và giới hạn đối với tấn công XSS
-  - XSS vẫn cần mã hóa đầu ra và xử lý dữ liệu theo ngữ cảnh
-  - Cookie bảo mật và giới hạn của HttpOnly, Secure, SameSite
-  - Chuẩn hóa đường dẫn, firewall yêu cầu và giới hạn dữ liệu đầu vào
-  - Tùy chỉnh cơ chế mặc định dựa trên nhu cầu và kiểm thử cụ thể
-- level1: Lỗi bảo mật
+  - Security response headers and their risk-reduction scope
+  - Cache-Control for responses containing sensitive data
+  - HSTS and prerequisites for proper HTTPS deployment
+  - X-Content-Type-Options and MIME-sniffing prevention
+  - X-Frame-Options, CSP frame-ancestors, and clickjacking defense
+  - Content-Security-Policy and its limits against XSS attacks
+  - Why XSS still requires contextual output encoding and input handling
+  - Secure cookies and limits of HttpOnly, Secure, and SameSite
+  - Path normalization, StrictHttpFirewall, and input bounds
+  - Customizing defaults based on application needs and concrete tests
+- level1: Security Error Handling
   level2:
-  - Phân biệt chưa xác thực, xác thực sai và không đủ quyền
-  - 401 Unauthorized, 403 Forbidden và chuyển hướng tới trang đăng nhập
-  - AuthenticationException và AccessDeniedException
-  - AuthenticationEntryPoint yêu cầu client cung cấp thông tin xác thực
-  - AccessDeniedHandler xử lý quyết định từ chối quyền truy cập
-  - Thành phần xử lý lỗi tương ứng trong ứng dụng reactive
-  - Lỗi phát sinh trong bộ lọc không tự đi qua @ControllerAdvice
-  - Phản hồi JSON cho API và trang lỗi cho ứng dụng trình duyệt
-  - Thông báo nhất quán, mã tương quan và bảo vệ chi tiết nội bộ
-  - Phân biệt lỗi người dùng với sự cố kho tài khoản hoặc dịch vụ danh tính
-- level1: Điểm mở rộng
+  - Distinguishing unauthenticated, invalid credentials, and insufficient permissions
+  - 401 Unauthorized, 403 Forbidden, and redirecting to login pages
+  - AuthenticationException and AccessDeniedException
+  - AuthenticationEntryPoint prompting clients to supply credentials
+  - AccessDeniedHandler handling authorization denials
+  - Corresponding error-handling components in reactive WebFlux apps
+  - Why exceptions inside security filters do not reach @ControllerAdvice automatically
+  - Returning JSON error payloads for APIs vs. error pages for browser apps
+  - Consistent error messages, correlation IDs, and hiding internals
+  - Distinguishing user errors from user-store or identity-provider outages
+- level1: Extension Points
   level2:
-  - Chọn cấu hình có sẵn trước khi viết thành phần bảo mật riêng
-  - Tùy chỉnh nguồn người dùng qua UserDetailsService
-  - Tùy chỉnh kiểm tra thông tin bằng AuthenticationProvider
-  - Chuyển đổi thông tin đầu vào thành Authentication
-  - Xây chính sách quyền riêng bằng AuthorizationManager
-  - Ánh xạ quyền từ cơ sở dữ liệu hoặc claims của hệ thống ngoài
-  - Tùy chỉnh phản hồi thành công, thất bại và đăng xuất
-  - Thêm bộ lọc khi cần và kiểm soát đúng vị trí, phạm vi áp dụng
-  - Tôn trọng hợp đồng reactive và tránh đưa mã chặn luồng vào chuỗi
-  - Giữ logic xác thực, phân quyền và nghiệp vụ ở các thành phần phù hợp
-- level1: Bảo vệ dữ liệu
+  - Preferring built-in configuration before writing custom security components
+  - Customizing user loading via UserDetailsService
+  - Customizing credential verification via AuthenticationProvider
+  - Converting incoming request credentials into Authentication tokens
+  - Building custom authorization policies with AuthorizationManager
+  - Mapping authorities from databases or external identity claims
+  - Customizing authentication success, failure, and logout handlers
+  - Adding custom filters safely with correct ordering and scope
+  - Respecting reactive contracts and avoiding blocking calls in security chains
+  - Keeping authentication, authorization, and business logic in proper layers
+- level1: Data and Ownership Protection
   level2:
-  - Phân quyền theo chủ sở hữu để ngăn truy cập trực tiếp đối tượng không được phép
-  - Giới hạn truy vấn theo người dùng hoặc tổ chức hiện tại
-  - Không lấy user ID do client gửi làm bằng chứng về danh tính
-  - Kiểm tra quyền cho đọc, sửa, xóa và xuất dữ liệu như các thao tác riêng
-  - DTO và giới hạn trường dữ liệu được nhận hoặc trả về
-  - Kiểm tra dữ liệu đầu vào và truy vấn tham số hóa vẫn là trách nhiệm ứng dụng
-  - Không đưa credentials, cookie hoặc token vào URL và thông báo lỗi
-  - Nhật ký kiểm toán phải cân bằng khả năng truy vết với bảo vệ dữ liệu cá nhân
-- level1: Kiểm thử
+  - Ownership-based authorization to prevent Insecure Direct Object References (IDOR)
+  - Scoping queries by the authenticated user or current tenant
+  - Never trusting client-supplied user IDs as proof of identity
+  - Authorizing read, update, delete, and export as distinct operations
+  - DTOs and bounding accepted or returned fields
+  - Input validation and parameterized queries as application responsibilities
+  - Keeping credentials, cookies, and tokens out of URLs and error messages
+  - Balancing audit logging traceability against personal data protection
+- level1: Testing Spring Security
   level2:
-  - Xây ma trận kiểm thử theo tài nguyên, thao tác và nhóm người dùng
-  - Thêm spring-security-test và nạp đúng cấu hình bảo mật
-  - '@WithMockUser, @WithAnonymousUser và danh tính dùng trong kiểm thử'
-  - Giả lập principal không đồng nghĩa với kiểm thử quá trình xác thực thực
-  - MockMvc và tích hợp chuỗi bộ lọc trong ứng dụng Servlet
-  - WebTestClient và tích hợp Spring Security trong ứng dụng reactive
-  - Kiểm thử đăng nhập đúng, thông tin sai và tài khoản không được sử dụng
-  - Kiểm thử cho phép, từ chối và quyền sở hữu tài nguyên
-  - Kiểm thử CSRF, CORS và các header bảo mật
-  - Kiểm thử đăng xuất, hết phiên và truy cập lại bằng thông tin cũ
-  - Kiểm thử endpoint không nằm trong những đường dẫn dự kiến
-  - Phân biệt kiểm thử đơn vị, tích hợp và hành vi thực tế trên trình duyệt
-- level1: Quan sát và gỡ lỗi
+  - Building a security test matrix by resource, action, and user group
+  - Adding spring-security-test and loading real security configuration
+  - '@WithMockUser, @WithAnonymousUser, and test identities'
+  - Why mocking a principal does not test real authentication flows
+  - MockMvc and integrating the security filter chain in Servlet tests
+  - WebTestClient and Spring Security integration in reactive tests
+  - Testing valid logins, wrong credentials, and disabled accounts
+  - Testing allow, deny, and resource-ownership enforcement
+  - Testing CSRF, CORS, and security response headers
+  - Testing logout, session expiration, and replay with old credentials
+  - Testing unexpected endpoints outside intended URL paths
+  - Distinguishing unit tests, integration tests, and real browser behavior
+- level1: Observability and Debugging
   level2:
-  - Đọc log khởi động để hiểu cấu hình và chuỗi bộ lọc được tạo
-  - Xác định chuỗi bảo mật và quy tắc đã áp dụng cho yêu cầu
-  - Bật DEBUG hoặc TRACE có kiểm soát trong môi trường phù hợp
-  - Điều tra 401, 403 và chuyển hướng lặp bằng dấu vết yêu cầu
-  - Kiểm tra quyền ROLE_, authority và scope khi quyết định không như dự kiến
-  - Điều tra mất đăng nhập do cookie, phiên hoặc ngữ cảnh không được lưu
-  - Phân biệt lỗi CORS của trình duyệt với lỗi xác thực phía máy chủ
-  - Kiểm tra mất ngữ cảnh khi chuyển luồng hoặc dùng reactive sai cách
-  - Sự kiện xác thực, phân quyền và nhật ký kiểm toán
-  - Che thông tin mật và liên kết log bằng mã tương quan
-- level1: Thiết kế ứng dụng
+  - Reading startup logs to inspect configured chains and filters
+  - Identifying which SecurityFilterChain and rule matched a request
+  - Enabling DEBUG or TRACE logging safely in appropriate environments
+  - Investigating 401, 403, and redirect loops via request traces
+  - Inspecting ROLE_ prefixes, authorities, and scopes when decisions surprise
+  - Debugging lost logins caused by cookies, sessions, or unsaved contexts
+  - Distinguishing browser CORS blocks from server-side auth failures
+  - Debugging lost SecurityContext across thread switches or reactive misuse
+  - Authentication events, authorization events, and audit logging
+  - Redacting secrets and correlating logs with correlation IDs
+- level1: Application Security Design
   level2:
-  - Chọn mô hình xác thực theo loại client và yêu cầu của sản phẩm
-  - Ứng dụng web dùng phiên, API dùng token và mô hình kết hợp
-  - Phân biệt người dùng tương tác với tài khoản dịch vụ
-  - Tự quản lý tài khoản hay tích hợp nhà cung cấp danh tính
-  - Tách quy tắc endpoint, chính sách nghiệp vụ và quyền đối với dữ liệu
-  - Không coi việc ẩn nút trên giao diện là biện pháp phân quyền
-  - Lập bảng endpoint công khai, endpoint được bảo vệ và thao tác nhạy cảm
-  - Tài liệu hóa những cơ chế được tắt cùng lý do và kiểm thử bù đắp
-  - Rà soát cấu hình khi thêm endpoint, vai trò hoặc phương thức đăng nhập
-- level1: Triển khai
+  - Choosing an authentication model by client type and product requirements
+  - Session-based web apps, token-based APIs, and hybrid architectures
+  - Distinguishing interactive human users from service accounts
+  - Managing accounts in-house vs. integrating an external identity provider
+  - Separating endpoint rules, business policies, and data-layer permissions
+  - Why hiding UI buttons is never an authorization control
+  - Inventorying public endpoints, protected endpoints, and sensitive operations
+  - Documenting disabled protections with rationale and compensating tests
+  - Reviewing security config whenever adding endpoints, roles, or login methods
+- level1: Production Deployment
   level2:
-  - Quản lý mật khẩu, client secret và khóa bằng cấu hình bí mật bên ngoài mã nguồn
-  - Loại bỏ tài khoản, mật khẩu và cấu hình minh họa trước khi triển khai
-  - HTTPS, reverse proxy và URL công khai của ứng dụng
-  - Cấu hình cookie theo tên miền, đường dẫn và chính sách trình duyệt
-  - Bảo vệ Actuator, tài liệu API và các endpoint chẩn đoán
-  - Giới hạn thử đăng nhập và phối hợp chống dò tài khoản với hạ tầng
-  - Thời gian sống phiên, token và quy trình thu hồi truy cập
-  - Hiệu năng băm mật khẩu và độ trễ của các dịch vụ xác thực ngoài
-  - Cập nhật dependency và theo dõi bản vá đúng phiên bản
-  - Xử lý sự cố bảo mật mà không ghi lộ dữ liệu hoặc mở quyền tạm thời
-- level1: Phiên bản và học tiếp
+  - Managing passwords, client secrets, and keys outside source code
+  - Removing sample accounts, default passwords, and demo configs before deploy
+  - HTTPS, reverse proxies, and public application URLs
+  - Configuring cookies by domain, path, and browser policies
+  - Securing Actuator, API documentation, and diagnostic endpoints
+  - Rate-limiting login attempts and coordinating brute-force defenses with infra
+  - Session lifetimes, token TTLs, and access revocation procedures
+  - Performance of password hashing and external auth provider latency
+  - Updating dependencies and tracking version-specific security patches
+  - Responding to security incidents without leaking data or widening access
+- level1: Versions and Next Steps
   level2:
-  - Tra cứu reference, API Javadoc và ví dụ đúng phiên bản đang sử dụng
-  - Quản lý phiên bản qua Spring Boot BOM và kiểm soát ghi đè dependency
-  - Nhận diện javax.servlet, jakarta.servlet và các ví dụ thuộc thế hệ cũ
-  - WebSecurityConfigurerAdapter, API matcher cũ và Lambda DSL hiện đại
-  - Đọc hướng dẫn di chuyển và kiểm thử thay đổi hành vi mặc định
-  - Học sâu xác thực, mật khẩu và tích hợp nguồn tài khoản
-  - Học sâu phân quyền, Servlet hoặc reactive theo kiến trúc ứng dụng
-  - Học tiếp OAuth2, OpenID Connect và liên kết danh tính khi có nhu cầu
-  - Phân biệt tính năng ổn định, tính năng phụ thuộc phiên bản và phần cần tự xây dựng
-- level1: Thực hành tổng hợp
+  - Consulting version-accurate reference docs, Javadoc, and samples
+  - Managing versions via the Spring Boot BOM and controlling overrides
+  - Recognizing javax.servlet, jakarta.servlet, and legacy examples
+  - WebSecurityConfigurerAdapter, legacy matchers, and modern Lambda DSL
+  - Reading migration guides and testing default behavior changes
+  - Going deeper into authentication, passwords, and user-store integration
+  - Going deeper into authorization, Servlet, or reactive per app architecture
+  - Advancing to OAuth2, OpenID Connect, and identity federation when needed
+  - Distinguishing stable features, version-dependent APIs, and custom extensions
+- level1: Comprehensive Practice
   level2:
-  - Từ ứng dụng chưa bảo vệ đến endpoint công khai và endpoint cần đăng nhập
-  - Tạo hai nhóm quyền và kiểm chứng ma trận truy cập
-  - Xây đăng nhập biểu mẫu, phiên và đăng xuất an toàn
-  - Bảo vệ API bằng HTTP Basic và giải thích chính sách CSRF đã chọn
-  - Thay kho tài khoản mẫu bằng nguồn dữ liệu riêng
-  - Bảo vệ phương thức dịch vụ và tài nguyên theo chủ sở hữu
-  - Quan sát, tái hiện và phân biệt lỗi 401, 403, CSRF và CORS
-  - Viết kiểm thử chứng minh endpoint mới không bị bỏ sót
-  - Đánh giá một cấu hình mẫu để phát hiện cấp quyền quá rộng hoặc tắt bảo vệ
-  - Lập bản đồ từ yêu cầu sản phẩm đến cơ chế bảo mật, kiểm thử và vận hành
+  - From an unprotected app to public endpoints and authenticated endpoints
+  - Creating two role groups and verifying the access matrix
+  - Building form login, session management, and secure logout
+  - Protecting an API with HTTP Basic and justifying the chosen CSRF policy
+  - Replacing in-memory sample users with a custom database user store
+  - Securing service methods and resources by owner identity
+  - Observing, reproducing, and distinguishing 401, 403, CSRF, and CORS errors
+  - Writing tests proving newly added endpoints are never left unprotected
+  - Auditing a sample configuration for overly broad permissions or disabled guards
+  - Mapping product requirements to security controls, tests, and operations

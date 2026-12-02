@@ -1,0 +1,385 @@
+menu:
+- level1: Overview
+  level2:
+  - What architecture rules are and why automated checking is needed
+  - Distinguishing intended architecture, actual structure, and architectural drift
+  - Relationship among code quality, maintainability, and module boundaries
+  - Distinguishing architecture rules, code formatting, and bug patterns
+  - Classes, packages, modules, layers, and components in the verification model
+  - Architecture tests as part of the automated test suite
+  - What static analysis can and cannot prove
+  - Prerequisites in Java, bytecode, testing, and graphs
+- level1: Dependency Model
+  level2:
+  - Representing classes, packages, and modules as directed graphs
+  - Dependencies via inheritance, interfaces, and type declarations
+  - Dependencies via fields, parameters, return types, and exceptions
+  - Dependencies via method calls and field accesses
+  - Annotations, generics, and metadata present in bytecode
+  - Distinguishing direct dependencies from transitive dependency paths
+  - Distinguishing source-level dependency direction from runtime call flow
+  - Analysis boundaries and impact of out-of-scope classes
+  - Distinguishing code dependency graphs from build-declared dependencies
+  - Identifying tight coupling, dependency cycles, and dependency hubs
+- level1: Rule Specification
+  level2:
+  - Turning architectural decisions into testable constraints
+  - Defining target scope, conditions, and exclusions
+  - Describing allowed relationships and forbidden relationships
+  - Choosing allowlists versus denylists
+  - Defining public APIs, internal packages, and module ownership
+  - Writing compliant and violating examples before implementation
+  - Distinguishing structural rules, dependency rules, and semantic rules
+  - Attaching business rationale, architectural decisions, and priority levels
+  - Avoiding vague, absolutist, or purely stylistic rules
+- level1: Tool Selection
+  level2:
+  - Comparing source-code, AST, and bytecode analysis
+  - ArchUnit for testing relationships among Java components
+  - jdeps for inspecting class, package, and module dependencies
+  - JPMS for enforcing module readability and package accessibility
+  - Spring Modulith for verifying business modules in Spring applications
+  - Complementary roles of Checkstyle, PMD, Error Prone, and continuous inspection platforms
+  - When build-graph analysis or runtime telemetry is needed
+  - 'Selection criteria: accuracy, scope, cost, and integration fit'
+- level1: ArchUnit Setup
+  level2:
+  - 'ArchUnit library structure: Core, Lang, and Library'
+  - Adding test dependencies in Gradle or Maven
+  - Selecting version-compatible JUnit integration artifacts
+  - Writing the first test with ClassFileImporter and ArchRule
+  - Structuring tests with @AnalyzeClasses and @ArchTest
+  - Distinguishing standard Java tests from the ArchUnit TestEngine
+  - Configuring JUnit Platform to discover and execute rules
+  - Organizing test packages and clear rule names
+  - Reading the first failure and confirming rules are actually executed
+- level1: Analysis Scope
+  level2:
+  - Importing classes by package with ClassFileImporter
+  - Importing classes by path, build output directory, or JAR
+  - '@AnalyzeClasses and selecting packages via marker classes'
+  - Excluding test code with ImportOption
+  - Handling generated code, third-party libraries, and output directories
+  - Missing classpath entries, unimported referenced classes, and resolution mechanics
+  - Distinguishing classes under test from classes needed for metadata resolution
+  - Impact of source sets, test fixtures, and multi-module builds
+  - Cleaning stale bytecode before verifying new structures
+  - Checking for empty scopes to prevent vacuously passing rules
+- level1: Rule Syntax
+  level2:
+  - Structure of target selection, filtering predicates, and assertions
+  - classes, noClasses, and semantics of negative assertions
+  - that, should, and expressing rules as readable sentences
+  - Combining and, or, and grouping conditions
+  - Distinguishing DescribedPredicate from ArchCondition
+  - Rules targeting classes, fields, methods, constructors, and code units
+  - Asserting with check or inspecting results via evaluate
+  - Adding descriptions with as and rationale with because
+  - Priority levels and using them in reports or quality gates
+  - Rules over empty sets and configuring failOnEmptyShould
+- level1: Package Dependencies
+  level2:
+  - Defining boundaries by package and package matching patterns
+  - Meaning of double dots and multi-level package wildcards
+  - Forbidding dependencies from domain packages to infrastructure packages
+  - Restricting a group of packages to depend only on specified packages
+  - Distinguishing dependOnClassesThat from accessClassesThat
+  - Checking outgoing dependencies and allowed incoming callers
+  - Preventing shared packages from becoming arbitrary dependency dumping grounds
+  - Checking transitive dependency paths when required
+  - Detecting new modules not yet classified in architecture rules
+  - Avoiding package patterns that are too broad, too narrow, or mis-matched
+- level1: Class Access
+  level2:
+  - Checking relationships between individual classes or class groups
+  - Restricting access to implementation classes behind public interfaces
+  - Checking inheritance, implementations, and type relationships
+  - Restricting which classes may invoke a component's constructors
+  - Forbidding API calls that cross chosen boundaries
+  - Checking field access and preventing coupling to internal details
+  - Distinguishing the member-declaring class from the call-target class
+  - Handling inherited methods and metadata resolution
+  - Checking specific relationships instead of banning all dependencies
+- level1: Members and Public APIs
+  level2:
+  - Rules for fields, methods, and constructors
+  - Controlling public, protected, and package-private visibility at boundaries
+  - Preventing public APIs from returning internal or infrastructure types
+  - Checking parameters, return types, and exceptions in signatures
+  - Checking generics in API contracts within bytecode analysis limits
+  - Restricting static state and field mutability by design
+  - Controlling constructors and enforcing object creation via factories
+  - Rules for annotations on classes or members
+  - Distinguishing API shape from runtime behavioral correctness
+- level1: Structural Conventions
+  level2:
+  - Naming classes and packages to reflect architectural roles
+  - Matching class name suffixes against packages or annotations
+  - Checking locations of Controllers, Services, Repositories, and Adapters
+  - Limiting naming rules to architecturally meaningful scope
+  - Organizing by feature versus organizing by layer
+  - Distinguishing code placement rules from dependency direction rules
+  - Handling nested classes, anonymous classes, and synthetic members
+  - Custom annotations for marking component roles
+  - Avoiding inferring responsibilities from class names alone
+- level1: Layered Architecture
+  level2:
+  - Defining responsibilities of UI, application, domain, and infrastructure layers
+  - Designing the dependency matrix across layers
+  - Declaring layers with layeredArchitecture
+  - Controlling all dependencies versus only cross-layer dependencies
+  - Distinguishing incoming access rules from outgoing dependency rules
+  - Optional layers and handling classes outside defined layers
+  - Preventing Controllers from directly accessing the persistence layer
+  - Handling configuration components and application wiring points
+  - Shared libraries and explicitly scoped exceptions
+  - Avoiding forcing a single layered model onto every module type
+- level1: Core-Centric Architectures
+  level2:
+  - Dependency rule pointing inward toward business policies
+  - Distinguishing Hexagonal, Onion, and Clean Architecture
+  - Input ports, output ports, and corresponding adapters
+  - Interface placement and dependency inversion
+  - Keeping the business core independent of web, storage, and implementation libraries
+  - Checking Onion Architecture with ArchUnit library rules
+  - Ensuring adapters do not depend directly on one another
+  - Role of the composition root and dependency injection configuration
+  - Preventing transport DTOs and persistence Entities from leaking into the core
+  - Distinguishing source dependency direction from runtime call direction between ports and adapters
+  - Choosing pragmatic constraint levels rather than rigid dogmatism
+- level1: Business Modules
+  level2:
+  - Defining modules by business capability and responsibility
+  - Public API packages and internal packages per module
+  - Allowing cross-module access only through public contracts
+  - Specifying allowed module dependency lists
+  - Distinguishing business modules, Gradle subprojects, and JPMS modules
+  - Sharing data types and bounding the shared kernel
+  - Communicating via events and depending on event contracts
+  - Checking modules with ArchModules where supported by version
+  - Preserving boundaries when adding features or splitting modules
+  - Identifying overly granular modules or excessive cross-module coupling
+- level1: Cycle Detection
+  level2:
+  - What dependency cycles are and how they hinder changeability
+  - Distinguishing cycles at class, package, and module levels
+  - Partitioning code into slices using package patterns
+  - Checking beFreeOfCycles across selected slices
+  - Distinguishing cycle-free slices from forbidden inter-slice dependencies
+  - Customizing slice assignment when package structures are non-uniform
+  - Reading cycle paths and pinpointing the dependency edge to break
+  - Cycles masked by incomplete class import scopes
+  - Bounding reported cycles and detection overhead
+  - Breaking cycles by reassigning responsibilities, extracting interfaces, or using events
+- level1: Spring and JPA Rules
+  level2:
+  - Translating Spring stereotypes into rule class selectors
+  - Checking Controller, Service, and Repository boundaries
+  - Controlling framework dependencies inside domain models per design decisions
+  - Constructor injection rules and applicability scope
+  - Restricting access to EntityManager, JDBC, or Repositories
+  - Preventing persistence Entities from appearing in web contracts when separation is required
+  - Transaction boundary conventions and @Transactional placement
+  - Limits on statically verifying self-invocation, proxies, and transaction annotations
+  - Spring configuration, runtime-selected beans, and static analysis blind spots
+  - Running architecture tests without booting an ApplicationContext
+- level1: Libraries and Platform APIs
+  level2:
+  - Controlling which packages may use external libraries
+  - Preventing dependencies on JDK internal APIs
+  - Restricting logging, HTTP clients, and file access to appropriate layers
+  - Wrapping vendor-specific libraries behind interfaces or adapters
+  - Controlling thread creation and clock access by architecture policy
+  - GeneralCodingRules and selecting relevant built-in rules
+  - Preventing multiple data access styles outside the chosen contract
+  - Distinguishing library usage rules from dependency vulnerability scanning
+  - Evaluating valid exceptions instead of imposing blanket bans
+- level1: Custom Rules
+  level2:
+  - When built-in DSL cannot express an architectural concept
+  - Writing DescribedPredicate for business roles or class groups
+  - Writing ArchCondition and describing required constraints
+  - Traversing JavaClass, JavaMethod, JavaField, and Dependency
+  - Reporting violations via ConditionEvents and SimpleConditionEvent
+  - Combining predicates, conditions, and descriptive metadata
+  - Initializing, collecting, and finalizing evaluation for multi-target rules
+  - Analyzing transitive dependency paths or multi-class relationships
+  - Packaging shared rule libraries and parameterizing scopes
+  - Keeping rules deterministic, testable, and environment-independent
+- level1: Testing Architecture Rules
+  level2:
+  - Why architecture rules themselves can contain bugs
+  - Creating compliant sample classes and intentionally violating fixtures
+  - Asserting specific violations rather than merely checking that any error occurred
+  - Testing package patterns, negations, and and/or combinations
+  - Testing out-of-scope classes and empty selection matches
+  - Testing generics, inheritance, annotations, and nested classes
+  - Evaluating false positives and false negatives with control examples
+  - Adding regression tests when a rule misses a violation
+  - Ensuring adding a new module does not bypass rule coverage
+  - Isolating test fixture classes from application code and normal import scopes
+- level1: Violation Reporting
+  level2:
+  - Reading rule names, descriptions, offending elements, and violation locations
+  - Distinguishing architectural violations from test infrastructure errors
+  - EvaluationResult, FailureReport, and programmatic result processing
+  - Tracing from call sites or signatures back to the offending dependency edge
+  - Grouping violations by rule, module, and root cause
+  - Writing failure messages with rationale, evidence, and actionable fixes
+  - Prioritizing remediation by impact rather than raw violation count
+  - Mapping Priority levels to team reporting and build gate decisions
+  - Storing deterministic results for comparison independent of output ordering
+- level1: Controlled Exceptions
+  level2:
+  - Distinguishing intentional exceptions, false positives, and violations to fix
+  - Excluding via narrowly scoped predicates or ignore APIs
+  - archunit_ignore_patterns.txt and limits of message-based ignores
+  - Why @SuppressWarnings does not automatically disable all ArchUnit rules
+  - Recording rationale, owner, and expiration conditions for exceptions
+  - Avoiding broad wildcards that hide unanalyzed violations
+  - Auditing and pruning obsolete exceptions after refactoring
+  - Tracking exception counts and preventing unbounded ignore-list growth
+  - Separating exceptions for generated code from team-maintained code
+- level1: Adopting on Legacy Code
+  level2:
+  - Surveying current structure before enforcing quality gates
+  - Defining target boundaries from agreed architectural decisions
+  - Classifying existing violations by root cause and severity
+  - Establishing a baseline to block new violations
+  - FreezingArchRule and storing accepted baseline violations
+  - Configuring the violation store and versioning baseline data in Git
+  - Controlling permissions to create or update baselines in CI
+  - Handling false diffs from class renames, line shifts, and rule description edits
+  - Ratcheting down architectural debt under a no-new-violations policy
+  - Never auto-regenerating baselines just to turn a failing build green
+- level1: Gradle and Maven Integration
+  level2:
+  - Organizing architecture tests in dedicated source sets or test suites
+  - Configuring test dependencies and test engines in the right scope
+  - Running architecture tests during test or a separate verification phase
+  - Binding architecture check tasks to Gradle's check lifecycle
+  - Configuring Maven Surefire or Failsafe by test suite type
+  - Compiling required modules before importing bytecode
+  - Distinguishing declared build dependencies from classes present on the classpath
+  - Sharing rule suites across repos via test fixtures or shared test libraries
+  - Separating single-module local checks from system-wide boundary checks
+  - Verifying test discovery so tasks cannot pass with zero executed rules
+- level1: CI and Quality Gates
+  level2:
+  - Deciding when to run rules on pull requests versus main branches
+  - Quality gates for new violations and incremental rollout strategies
+  - Failing builds when agreed architectural contracts are violated
+  - Publishing reports that link cleanly back to offending code
+  - Ensuring CI checks out the right commit, compiled bytecode, and module set
+  - Scoping checks to changed areas while still evaluating cross-module dependencies
+  - Never skipping rules merely because the violating class is in an unchanged file
+  - Managing artifacts, caches, and results across CI runs
+  - Separating dependency-resolution or infra failures from architectural failures
+  - Restricting who can modify rules, exceptions, and baselines
+- level1: JPMS and jdeps
+  level2:
+  - Distinguishing package-private, public, and exported packages
+  - requires, requires transitive, and module readability
+  - exports, opens, and differences between normal access and reflection
+  - uses, provides, and ServiceLoader relationships
+  - Distinguishing named modules, automatic modules, and the unnamed module
+  - Inspecting dependencies with jdeps at class, package, and module levels
+  - Analyzing public APIs, JDK internal APIs, and missing dependencies
+  - Targeting classpath, module path, and multi-release JARs accurately
+  - Exporting DOT graphs and comparing them against architectural boundaries
+  - Combining compile-time module enforcement with ArchUnit tests
+  - Limits of --add-exports, --add-opens, and encapsulation escape hatches
+- level1: Spring Modulith
+  level2:
+  - Application module model and package conventions in Spring Modulith
+  - Discovering modules with ApplicationModules
+  - Verifying module structure with verify
+  - Preventing cycles among business modules
+  - Preventing references to internal packages of other modules
+  - '@ApplicationModule and allowedDependencies'
+  - Named interfaces for exposing partial module contracts
+  - Open modules and tradeoffs of relaxing internal boundaries
+  - Collecting or filtering violations via version-specific APIs
+  - Integrating DDD or architectural rules from jMolecules when needed
+  - Distinguishing static module verification from integration behavioral testing
+- level1: Diagrams and Contracts
+  level2:
+  - Role of architecture diagrams in defining permitted relationships
+  - Translating PlantUML component diagrams into ArchUnit rules
+  - Mapping diagram components to packages
+  - Controlling the dependency scope included in diagram verification
+  - Classes outside any component and the risk of silent omissions
+  - Comparing the actual dependency graph against approved diagrams
+  - Distinguishing prescriptive diagrams used for verification from generated as-is diagrams
+  - Linking rules to recorded Architecture Decision Records (ADRs)
+  - Keeping diagrams, rules, and code synchronized as design evolves
+- level1: Architecture Metrics
+  level2:
+  - Role of metrics in spotting areas needing review
+  - Afferent (incoming) and efferent (outgoing) coupling of a component
+  - Coupling, cohesion, and choosing measurement units
+  - Instability, abstractness, and distance from the main sequence
+  - Analyzing highly coupled components and cycles
+  - Software architecture metrics in the ArchUnit library
+  - Impact of class import scope and generated code on metric values
+  - Tracking trends over time rather than treating a threshold as absolute
+  - Distinguishing advisory warning metrics from build-blocking constraints
+- level1: Analysis Performance
+  level2:
+  - Measuring bytecode import time and rule evaluation time
+  - Reusing JavaClasses and JUnit integration caching
+  - Narrowing scope while preserving sufficient dependency evidence
+  - Configuring referenced class resolution based on rule needs
+  - Cost of cycle checks and custom graph queries
+  - Avoiding rescanning all classes inside every condition
+  - Managing memory when analyzing many JARs or large modules
+  - Running rules in parallel without shared mutable state
+  - Balancing fast local developer feedback with thorough CI verification
+- level1: Limitations and Pitfalls
+  level2:
+  - Differences between bytecode and source code due to compilation
+  - Reflection, string-based class names, and statically invisible relationships
+  - Spring proxies, dependency injection, and runtime-selected beans
+  - Annotation retention policies and metadata absent from bytecode
+  - Generics, bridge methods, lambdas, and compiler-generated members
+  - Generated code, Lombok, and bytecode manipulation tools
+  - Missing classpath entries or stale bytecode causing inaccurate results
+  - HTTP calls, messaging, and cross-process dependencies
+  - Structural rules do not prove business-logic correctness
+  - Combining integration tests, runtime observability, and design reviews
+- level1: Rule Governance
+  level2:
+  - Assigning owners and responsibility scopes for each rule group
+  - Reviewing architecture rules like production code
+  - Versioning shared rule libraries
+  - Assessing impact before adding or tightening a constraint
+  - Upgrading ArchUnit, JUnit, and JDK with regression checks
+  - Documenting compliant examples, violations, and remediation steps
+  - Intentional change process for architectural contracts
+  - Retiring obsolete rules and stale exceptions
+  - Measuring rule effectiveness via caught drift versus maintenance cost
+- level1: Architectural Refactoring
+  level2:
+  - Reading violation evidence before choosing a fix
+  - Moving responsibilities rather than merely renaming packages
+  - Extracting interfaces to invert dependency directions properly
+  - Placing data types in the module that owns the responsibility
+  - Separating DTOs, domain models, and persistence Entities when contracts require
+  - Shrinking shared packages and distinguishing intentional shared kernels
+  - Breaking cycles by splitting modules or communicating via contracts
+  - Executing small incremental steps backed by behavioral and architecture tests
+  - Verifying the refactored structure does not introduce alternative illegal paths
+  - Updating baselines only after verifying targeted violations are resolved
+- level1: Capstone Practice
+  level2:
+  - Writing an architectural contract for a multi-layered Java application
+  - Reproducing a cross-layer Controller violation and observing the rule fail
+  - Shielding the business core from Spring or infrastructure library dependencies
+  - Creating API and internal module packages and testing unauthorized access
+  - Introducing a cross-feature cycle and refactoring to eliminate it
+  - Writing a custom ArchCondition and fixture classes to test the rule itself
+  - Applying FreezingArchRule to legacy code and blocking new violations
+  - Cross-checking dependencies using ArchUnit, jdeps, and JPMS
+  - Verifying a modular monolith with Spring Modulith
+  - Integrating the rule suite into Gradle or Maven and CI
+  - Evaluating outcomes by coverage scope, accuracy, and maintenance cost

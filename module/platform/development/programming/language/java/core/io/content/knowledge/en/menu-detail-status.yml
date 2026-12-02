@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: io-overview-001
     title: I/O là gì và vai trò của nguồn, đích và dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -43,7 +43,7 @@ menu:
       | Đối chiếu kết quả | Chạy ví dụ tệp tạm, đọc lại đích và giải thích vì sao so sánh byte xác nhận dữ liệu đã sao chép. |
   - slug: io-overview-002
     title: Phân biệt dữ liệu nhị phân với văn bản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -82,7 +82,7 @@ menu:
       | Phát hiện charset lỗi | Dự đoán kết quả giải mã dãy byte C3 28 bằng decoder REPORT và chỉ ra lý do lỗi. |
   - slug: io-overview-003
     title: Luồng dữ liệu, tài nguyên hệ điều hành và vòng đời sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -121,7 +121,7 @@ menu:
       | Chẩn đoán resource leak | Đề xuất cách kiểm tra nhánh thiếu close và số handle/descriptor tăng khi tải lặp lại. |
   - slug: io-overview-004
     title: Phân biệt stream I/O với java.util.stream.Stream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -160,7 +160,7 @@ menu:
       | Tránh tái sử dụng stream | Sửa một đoạn code dùng lại Stream đã có terminal operation bằng cách tạo pipeline mới. |
   - slug: io-overview-005
     title: Bản đồ java.io, java.nio và NIO.2
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
       | Đánh giá NIO.2 | Mô tả một phương án duyệt tệp và xử lý overflow của WatchService mà không xem sự kiện là lịch sử đầy đủ. |
   - slug: io-overview-006
     title: Tuần tự, truy cập ngẫu nhiên, blocking và non-blocking
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -238,7 +238,7 @@ menu:
       | Phân tích event loop | Mô tả luồng OP_ACCEPT/OP_READ và cách quản lý buffer, selected key, timeout, EOF trong NonBlockingDemo. |
   - slug: io-overview-007
     title: Kiến thức tiên quyết và trình tự học đề xuất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -277,7 +277,7 @@ menu:
       | Xác định độ sẵn sàng | Chỉ ra các lỗ hổng từ việc xử lý EOF, charset hoặc close và chọn chặng củng cố thích hợp. |
   - slug: io-overview-008
     title: Phạm vi Java Core và khác biệt theo phiên bản JDK
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -319,7 +319,7 @@ menu:
   childs:
   - slug: byte-streams-001
     title: InputStream và OutputStream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -356,7 +356,7 @@ menu:
       | Kiểm soát tài nguyên | Đặt đúng vị trí `try-with-resources` và chỉ ra nơi ngoại lệ có thể phát sinh. |
   - slug: byte-streams-002
     title: read trả về int từ 0 đến 255 và dấu hiệu EOF -1
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -393,7 +393,7 @@ menu:
       | Phân biệt hợp đồng | Giải thích khác nhau giữa một byte, số lượng byte của lần đọc mảng và dấu EOF. |
   - slug: byte-streams-003
     title: Đọc theo byte[], offset và length
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -430,7 +430,7 @@ menu:
       | Viết code đọc vùng | Áp dụng `read(buffer, off, len)` và xử lý EOF/giới hạn chỉ số trong ví dụ độc lập. |
   - slug: byte-streams-004
     title: Một lần read không bảo đảm lấp đầy buffer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -467,7 +467,7 @@ menu:
       | Đọc đủ khung | Xây dựng thuật toán điền đúng N byte và báo thiếu dữ liệu khi gặp EOF trước thời hạn. |
   - slug: byte-streams-005
     title: Ghi đúng số byte thực tế đã đọc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -504,7 +504,7 @@ menu:
       | Kiểm tra dữ liệu | So sánh nội dung và kích thước trước/sau sao chép để chứng minh bảo toàn byte. |
   - slug: byte-streams-006
     title: readNBytes và khác biệt với readAllBytes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -541,7 +541,7 @@ menu:
       | Đánh giá bộ nhớ | Nhận diện nguy cơ cấp phát lớn và đề xuất đọc streaming theo buffer. |
   - slug: byte-streams-007
     title: skip, skipNBytes và giới hạn khi bỏ qua dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -578,7 +578,7 @@ menu:
       | Thiết kế parser | Quy định độ dài header theo byte và xử lý EOF/lỗi khi bước qua payload. |
   - slug: byte-streams-008
     title: available không phải kích thước toàn bộ dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -615,7 +615,7 @@ menu:
       | Chọn giới hạn | Đề xuất buffer cố định và giới hạn kích thước theo yêu cầu nghiệp vụ thay vì theo `available()`. |
   - slug: byte-streams-009
     title: transferTo và quyền sở hữu hai stream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -652,7 +652,7 @@ menu:
       | Phân tích lỗi | Dự đoán output một phần khi copy thất bại và phân biệt flush với close. |
   - slug: byte-streams-010
     title: FileInputStream, FileOutputStream và chế độ append
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -689,7 +689,7 @@ menu:
       | Chọn chính sách ghi | Giải thích rủi ro truncate và chọn chế độ phù hợp khi dữ liệu cần giữ nguyên. |
   - slug: byte-streams-011
     title: nullInputStream, nullOutputStream và tình huống sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -729,7 +729,7 @@ menu:
   childs:
   - slug: character-streams-001
     title: Reader và Writer xử lý đơn vị char
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -766,7 +766,7 @@ menu:
       | Quản lý tài nguyên | Đặt wrapper trong `try-with-resources` và giải thích quyền sở hữu. |
   - slug: character-streams-002
     title: Đọc và ghi char[], String và từng phần dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -804,7 +804,7 @@ menu:
       | Bảo toàn văn bản | Kiểm chứng bản sao chứa emoji, CRLF và LF không bị đổi nội dung ký tự. |
   - slug: character-streams-003
     title: EOF của Reader và số ký tự thực tế đã đọc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -842,7 +842,7 @@ menu:
       | Xử lý dòng trống | Phân biệt `""` và `null` khi đọc với `BufferedReader`. |
   - slug: character-streams-004
     title: InputStreamReader nối luồng byte với ký tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
       | Quản lý vòng đời | Giải thích việc đóng Reader đóng cả InputStream được bọc. |
   - slug: character-streams-005
     title: OutputStreamWriter nối ký tự với luồng byte
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -918,7 +918,7 @@ menu:
       | Phát hiện ký tự không thể mã hóa | Cấu hình US-ASCII encoder REPORT và nêu kết quả khi ghi `é`. |
   - slug: character-streams-006
     title: FileReader, FileWriter và lựa chọn charset
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -956,7 +956,7 @@ menu:
       | Thiết kế chuyển mã | Mô tả pipeline đọc Latin-1, ghi UTF-8 vào đích khác với nguồn. |
   - slug: character-streams-007
     title: Reader.transferTo và giới hạn xử lý dữ liệu lớn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -994,7 +994,7 @@ menu:
       | Xử lý ghi dở | Thiết kế ghi file tạm và chỉ công bố bản đích sau khi xác minh đầy đủ. |
   - slug: character-streams-008
     title: Readable, Appendable và khả năng ghép API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1032,7 +1032,7 @@ menu:
       | Phân biệt ownership | Chỉ ra khả năng close/flush của Reader/Writer và giới hạn của hai interface. |
   - slug: character-streams-009
     title: Vì sao không dùng luồng ký tự để sao chép dữ liệu nhị phân
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1073,7 +1073,7 @@ menu:
   childs:
   - slug: text-encoding-001
     title: Quan hệ giữa byte, char UTF-16, code point và ký tự hiển thị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1109,7 +1109,7 @@ menu:
       | So sánh Unicode | Giải thích kết quả `equals` trước và sau NFC khi hai chuỗi trông giống nhau. |
   - slug: text-encoding-002
     title: Unicode, UTF-8, UTF-16 và các charset thường gặp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1145,7 +1145,7 @@ menu:
       | Chẩn đoán dữ liệu | Phân biệt byte sai, charset sai và chuỗi Unicode khác normalization khi kết quả bất thường. |
   - slug: text-encoding-003
     title: Charset, StandardCharsets và tên charset
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1181,7 +1181,7 @@ menu:
       | Kiểm soát lỗi | Dùng encoder/decoder ở chế độ REPORT để phát hiện dữ liệu không biểu diễn được. |
   - slug: text-encoding-004
     title: Chọn charset tường minh khi đọc và ghi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1217,7 +1217,7 @@ menu:
       | Sửa lỗi văn bản | Dùng byte gốc để xác định và sửa lỗi decode sai charset theo nguồn dữ liệu. |
   - slug: text-encoding-005
     title: Charset mặc định, thay đổi UTF-8 từ JDK 18 và ngoại lệ theo API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1253,7 +1253,7 @@ menu:
       | Kiểm thử migration | Đề xuất fixture có byte ngoài ASCII và đối chiếu kết quả trước/sau nâng JDK. |
   - slug: text-encoding-006
     title: BOM và khác biệt UTF-16, UTF-16BE, UTF-16LE
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1289,7 +1289,7 @@ menu:
       | Thiết kế I/O | Chọn cách ghi UTF-16LE có BOM mà không tạo BOM hai lần. |
   - slug: text-encoding-007
     title: Lỗi mojibake khi encode và decode không cùng charset
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1325,7 +1325,7 @@ menu:
       | Phục hồi an toàn | Lập quy trình giữ bản gốc, kiểm tra charset và chỉ chuyển lại khi đủ căn cứ. |
   - slug: text-encoding-008
     title: Malformed input, unmappable character và chính sách xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1361,7 +1361,7 @@ menu:
       | Thiết kế an toàn | Lựa chọn REPORT cho dữ liệu cần tính toàn vẹn và giải thích lý do. |
   - slug: text-encoding-009
     title: CharsetEncoder, CharsetDecoder và CodingErrorAction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1397,7 +1397,7 @@ menu:
       | Thực thi streaming | Điều chỉnh ByteBuffer/CharBuffer để dữ liệu chia chunk vẫn được khôi phục đầy đủ. |
   - slug: text-encoding-010
     title: Giải mã nhiều khối khi ký tự bị chia giữa hai lần đọc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1433,7 +1433,7 @@ menu:
       | Kiểm thử chia khối | Xác nhận cùng dữ liệu nhận kết quả như nhau dưới nhiều kích thước chunk. |
   - slug: text-encoding-011
     title: Không cắt chuỗi byte hoặc char tùy ý giữa một ký tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1469,7 +1469,7 @@ menu:
       | Tôn trọng byte budget | Xây dựng chiến lược giới hạn byte UTF-8 theo ranh giới code point và kiểm thử. |
   - slug: text-encoding-012
     title: Phân biệt charset với Base64 và nén dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1508,7 +1508,7 @@ menu:
   childs:
   - slug: buffering-and-stream-composition-001
     title: Mục đích của BufferedInputStream và BufferedOutputStream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1545,7 +1545,7 @@ menu:
       | Nhận diện giới hạn | Phân biệt giảm lời gọi tầng dưới với bảo đảm đồng bộ ra đĩa hoặc chuyển đổi charset. |
   - slug: buffering-and-stream-composition-002
     title: BufferedReader và BufferedWriter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1582,7 +1582,7 @@ menu:
       | Giữ định dạng văn bản | Giải thích được vì sao muốn giữ nguyên CRLF/LF phải cân nhắc đọc theo khối ký tự hoặc sao chép byte. |
   - slug: buffering-and-stream-composition-003
     title: 'Decorator: lớp bọc bổ sung hành vi cho stream'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1619,7 +1619,7 @@ menu:
       | Ghép hợp lệ | Chọn cặp wrapper tương thích với byte hoặc char và giải thích thứ tự bọc. |
   - slug: buffering-and-stream-composition-004
     title: Thứ tự ghép stream, buffer, charset và định dạng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1656,7 +1656,7 @@ menu:
       | Kiểm tra thiết kế | Loại bỏ lớp đệm thừa hoặc lớp chuyển đổi sai kiểu, đồng thời giữ đúng hợp đồng dữ liệu. |
   - slug: buffering-and-stream-composition-005
     title: Kích thước bộ đệm và số lần gọi I/O
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1693,7 +1693,7 @@ menu:
       | Chọn cấu hình | Đề xuất kích thước thử nghiệm, kế hoạch benchmark và tiêu chí throughput/latency/memory. |
   - slug: buffering-and-stream-composition-006
     title: flush đẩy bộ đệm phần mềm nhưng không đồng nghĩa dữ liệu bền vững
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1730,7 +1730,7 @@ menu:
       | Phát hiện bảo đảm sai | Bác bỏ phát biểu flush luôn đồng nghĩa fsync, ACK hoặc ghi nguyên tử và nêu chứng cứ API. |
   - slug: buffering-and-stream-composition-007
     title: close lớp ngoài cùng và việc đóng tài nguyên bên dưới
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1767,7 +1767,7 @@ menu:
       | Điều tra lỗi close | Tách primary exception và suppressed exceptions khi nhiều resource hoặc thao tác đóng lỗi. |
   - slug: buffering-and-stream-composition-008
     title: Mark, reset, markSupported và readlimit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1804,7 +1804,7 @@ menu:
       | Lựa chọn cơ chế | Chọn mark/reset, pushback hoặc random access theo độ dài lookahead và loại nguồn. |
   - slug: buffering-and-stream-composition-009
     title: Reader.ready khác kiểm tra EOF như thế nào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1841,7 +1841,7 @@ menu:
       | Phân tích lỗi | Chứng minh bằng trace vì sao ép kết quả read()=-1 thành char hoặc dùng ready làm timeout là sai. |
   - slug: buffering-and-stream-composition-010
     title: Tránh trộn nhiều lớp đọc có bộ đệm trên cùng một nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1881,7 +1881,7 @@ menu:
   childs:
   - slug: lines-and-tokens-001
     title: BufferedReader.readLine và dấu kết thúc dòng bị loại bỏ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1918,7 +1918,7 @@ menu:
       | Đánh giá mất thông tin | Giải thích vì sao đọc rồi ghi bằng `newLine()` không bảo toàn byte. |
   - slug: lines-and-tokens-002
     title: LF, CRLF, CR và quy ước xuống dòng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1955,7 +1955,7 @@ menu:
       | Chọn API | Lựa chọn giữa lines, readAllLines và readString theo yêu cầu bảo toàn. |
   - slug: lines-and-tokens-003
     title: BufferedWriter.newLine và System.lineSeparator
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1992,7 +1992,7 @@ menu:
       | Kiểm soát bộ đệm | Phân biệt tác dụng của write, newLine, flush và close. |
   - slug: lines-and-tokens-004
     title: BufferedReader.lines và quyền đóng Reader
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2029,7 +2029,7 @@ menu:
       | Chẩn đoán lazy I/O | Giải thích UncheckedIOException và hậu quả tiêu thụ sớm/dừng sớm. |
   - slug: lines-and-tokens-005
     title: 'Scanner: nguồn dữ liệu, delimiter và token'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2066,7 +2066,7 @@ menu:
       | Phân loại phạm vi | Chọn Scanner cho dữ liệu token đơn giản và parser khác cho quote/escape. |
   - slug: lines-and-tokens-006
     title: next, nextLine và phần xuống dòng còn lại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2103,7 +2103,7 @@ menu:
       | Bảo vệ nội dung | Chỉ bỏ phần dư dòng khi hợp đồng input cho phép. |
   - slug: lines-and-tokens-007
     title: Đọc số với Scanner theo locale và radix
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2140,7 +2140,7 @@ menu:
       | Phân biệt cấu hình | Giải thích riêng charset, delimiter, locale, radix cho một bản ghi. |
   - slug: lines-and-tokens-008
     title: hasNext, InputMismatchException và token không hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2177,7 +2177,7 @@ menu:
       | Đảm bảo toàn vẹn | Từ chối record sai cấu trúc thay vì im lặng lọc token hợp lệ. |
   - slug: lines-and-tokens-009
     title: Scanner.ioException và đóng nguồn dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2214,7 +2214,7 @@ menu:
       | Phân tích exception | Tách lỗi mở nguồn, token mismatch, EOF và lỗi read/close. |
   - slug: lines-and-tokens-010
     title: StreamTokenizer và lựa chọn công cụ phân tích phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2251,7 +2251,7 @@ menu:
       | Chọn công cụ | So sánh lexer/tokenizer với parser có grammar và validation. |
   - slug: lines-and-tokens-011
     title: Giới hạn dùng tách dòng hoặc split để đọc định dạng có escape phức tạp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2292,7 +2292,7 @@ menu:
   childs:
   - slug: console-and-formatting-001
     title: System.in, System.out và System.err
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2328,7 +2328,7 @@ menu:
       | Thiết kế CLI nhỏ | Viết chương trình đọc một dòng theo charset và xuất kết quả/lỗi riêng mà không đóng các stream chuẩn. |
   - slug: console-and-formatting-002
     title: Chuyển hướng đầu vào, đầu ra và lỗi ở mức tiến trình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2364,7 +2364,7 @@ menu:
       | Ngăn treo tiến trình | Phân tích deadlock do PIPE đầy và chọn giải pháp drain song song, gộp hoặc redirect ra file. |
   - slug: console-and-formatting-003
     title: System.console và trường hợp không có console
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2400,7 +2400,7 @@ menu:
       | Kiểm thử độc lập môi trường | Tách validation khỏi Console và kiểm chứng trường hợp dòng thường, trắng và EOF bằng Reader trong bộ nhớ. |
   - slug: console-and-formatting-004
     title: Console.reader, writer, readLine và readPassword
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2436,7 +2436,7 @@ menu:
       | Phân tích buffering | Chọn một cơ chế đọc ổn định, giải thích rủi ro của nhiều reader/scanner trên cùng nguồn. |
   - slug: console-and-formatting-005
     title: PrintStream khác PrintWriter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2472,7 +2472,7 @@ menu:
       | Kiểm soát lỗi ghi | Mô phỏng đích lỗi, kiểm tra checkError và giải thích giới hạn của trạng thái lỗi. |
   - slug: console-and-formatting-006
     title: print, println, printf và Formatter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2508,7 +2508,7 @@ menu:
       | Lựa chọn nơi tạo văn bản | Tạo chuỗi bằng String.format hoặc ghi qua Formatter vào Appendable phù hợp với hợp đồng caller. |
   - slug: console-and-formatting-007
     title: Locale, mẫu định dạng và dấu phân cách số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2544,7 +2544,7 @@ menu:
       | Kiểm chứng parsing | Nhận chuỗi số theo locale, kiểm tra dữ liệu thừa và giữ BigDecimal không bị sai bởi chuyển đổi double. |
   - slug: console-and-formatting-008
     title: Auto-flush và các thao tác thực sự kích hoạt flush
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2580,7 +2580,7 @@ menu:
       | Thiết kế vòng đời output | Đặt flush ở ranh giới prompt/streaming, vẫn giữ tài nguyên mượn mở để caller sử dụng. |
   - slug: console-and-formatting-009
     title: checkError và các lỗi I/O không được ném trực tiếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2616,7 +2616,7 @@ menu:
       | Thiết kế chính sách ghi | Xác định cách báo lỗi khi xuất dữ liệu quan trọng, bao gồm flush/close và xử lý dữ liệu đã ghi một phần. |
   - slug: console-and-formatting-010
     title: Không vô tình đóng các stream chuẩn dùng chung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2655,7 +2655,7 @@ menu:
   childs:
   - slug: in-memory-io-001
     title: ByteArrayInputStream và ByteArrayOutputStream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2692,7 +2692,7 @@ menu:
       | Quản lý dữ liệu bộ nhớ | Phân biệt mảng nguồn chia sẻ với snapshot độc lập và nêu giới hạn dung lượng. |
   - slug: in-memory-io-002
     title: toByteArray tạo bản sao và writeTo chuyển dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2728,7 +2728,7 @@ menu:
       | Quản lý đích | Xác định ai flush/close OutputStream và cách phản ứng với ghi một phần. |
   - slug: in-memory-io-003
     title: StringReader, StringWriter và các luồng mảng char
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2764,7 +2764,7 @@ menu:
       | Bảo toàn ownership | Dự đoán hiệu ứng clone/snapshot, mark/reset, close và vòng đời luồng ký tự. |
   - slug: in-memory-io-004
     title: Chuyển byte[] sang String bằng charset xác định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2800,7 +2800,7 @@ menu:
       | Xử lý phạm vi byte | Xác định offset/length đúng, tránh giải mã từng mảnh ký tự chưa hoàn chỉnh. |
   - slug: in-memory-io-005
     title: SequenceInputStream nối nhiều nguồn byte
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2836,7 +2836,7 @@ menu:
       | Quản lý tài nguyên | Giải thích close/EOF của stream ghép và khi nào chọn vòng lặp streaming thay thế. |
   - slug: in-memory-io-006
     title: PushbackInputStream và PushbackReader
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2872,7 +2872,7 @@ menu:
       | Quản lý wrapper | Lựa chọn thứ tự bọc stream/reader, phân biệt EOF và đóng luồng nền. |
   - slug: in-memory-io-007
     title: PipedInputStream, PipedOutputStream và giao tiếp giữa luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2908,7 +2908,7 @@ menu:
       | Thiết kế framing | Mô tả giao thức độ dài byte có giới hạn để khôi phục nhiều thông điệp. |
   - slug: in-memory-io-008
     title: PipedReader, PipedWriter và nguy cơ bế tắc khi dùng không đúng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2944,7 +2944,7 @@ menu:
       | Chẩn đoán sự cố | Phân biệt stuck read, stuck write, broken pipe và lỗi producer không được truyền. |
   - slug: in-memory-io-009
     title: Dùng stream bộ nhớ trong kiểm thử và các phép biến đổi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2980,7 +2980,7 @@ menu:
       | Nhận diện giới hạn test | Nêu tình huống cần bổ sung integration test với file, socket hoặc input từng khối. |
   - slug: in-memory-io-010
     title: Giới hạn dung lượng khi tích lũy toàn bộ nội dung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3024,7 +3024,7 @@ menu:
   childs:
   - slug: binary-data-001
     title: DataInput, DataOutput và định dạng dữ liệu nguyên thủy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3064,7 +3064,7 @@ menu:
       | Chẩn đoán đọc thiếu | Giải thích kết quả byte FF và phân biệt dấu EOF với EOFException ở trường cố định. |
   - slug: binary-data-002
     title: DataInputStream và DataOutputStream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3104,7 +3104,7 @@ menu:
       | Quản lý file | Giải thích lựa chọn tạo mới, ghi đè, flush và đóng wrapper theo tình huống lưu file. |
   - slug: binary-data-003
     title: Thứ tự ghi phải tương ứng với thứ tự đọc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3144,7 +3144,7 @@ menu:
       | Định nghĩa framing | Chọn quy ước length prefix cho payload biến độ dài và giải thích cách parser tìm bản ghi kế tiếp. |
   - slug: binary-data-004
     title: Big-endian, signed byte và các thao tác đọc unsigned
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3184,7 +3184,7 @@ menu:
       | Xử lý EOF | Phân biệt InputStream.read() trả -1 với byte dữ liệu FF còn hợp lệ. |
   - slug: binary-data-005
     title: readFully khác read và cách xử lý EOFException
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3224,7 +3224,7 @@ menu:
       | So sánh API | Chọn read, readNBytes hoặc readFully phù hợp với đọc theo khối hay khung cố định. |
   - slug: binary-data-006
     title: readUTF, writeUTF và modified UTF-8
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3264,7 +3264,7 @@ menu:
       | Thiết kế phương án liên thông | Đặc tả chuỗi UTF-8 chuẩn có length prefix riêng với giới hạn đọc. |
   - slug: binary-data-007
     title: Giới hạn độ dài của writeUTF
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3304,7 +3304,7 @@ menu:
       | Đề xuất framing thay thế | Thiết kế writer/reader int32 length + UTF-8 với giới hạn trước cấp phát. |
   - slug: binary-data-008
     title: Thiết kế bản ghi có magic number, version và length
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3345,7 +3345,7 @@ menu:
       | Lập chiến lược tương thích | Đề xuất cách xử lý version mới và giới hạn checksum/xác thực. |
   - slug: binary-data-009
     title: Kiểm tra độ dài trước khi cấp phát hoặc đọc dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3386,7 +3386,7 @@ menu:
       | Phân tích tài nguyên | Liệt kê và kiểm thử các rủi ro từ nén, TOCTOU, timeout, dữ liệu bị cắt và partial output. |
   - slug: binary-data-010
     title: Phân biệt định dạng nhị phân tự thiết kế với Java serialization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3430,7 +3430,7 @@ menu:
   childs:
   - slug: resources-and-errors-001
     title: IOException và các lỗi thường gặp khi mở, đọc hoặc ghi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3466,7 +3466,7 @@ menu:
       | Đề xuất phép thử sao chép có kiểm tra và cleanup | Dựng thử nghiệm sao chép và so sánh số byte cùng nội dung trước/sau khi đóng. |
   - slug: resources-and-errors-002
     title: EOF bình thường khác dữ liệu bị cắt cụt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3502,7 +3502,7 @@ menu:
       | Kiểm thử thiếu header, payload hoặc UTF-8 code point | Tạo đầu vào thiếu header, thiếu payload và UTF-8 để dự đoán kết quả parser. |
   - slug: resources-and-errors-003
     title: Closeable, AutoCloseable và try-with-resources
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3538,7 +3538,7 @@ menu:
       | Dự đoán vòng đời và lỗi đóng của nguồn I/O | Mô phỏng thứ tự close và phát hiện API trả về InputStream đã bị đóng. |
   - slug: resources-and-errors-004
     title: Thứ tự đóng tài nguyên và suppressed exception
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3574,7 +3574,7 @@ menu:
       | Viết test quan sát sự kiện close và getSuppressed() | Viết AutoCloseable giả lập và assert thứ tự close cùng getSuppressed(). |
   - slug: resources-and-errors-005
     title: 'Ai mở, ai đóng: quy tắc sở hữu trong thiết kế API'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3610,7 +3610,7 @@ menu:
       | Kiểm thử tránh đóng tài nguyên mượn | Kiểm thử rằng phương thức mượn không đóng stream của caller khi thành công hay lỗi. |
   - slug: resources-and-errors-006
     title: Đóng stream bọc, tài nguyên chia sẻ và tài nguyên do bên gọi truyền vào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3646,7 +3646,7 @@ menu:
       | Chọn chính sách đóng cho stream chia sẻ | Lựa chọn cách giải phóng System.in, Files.lines và stream có nhiều consumer, kèm lý do. |
   - slug: resources-and-errors-007
     title: Cleanup khi tạo hoặc ghép tài nguyên thất bại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3682,7 +3682,7 @@ menu:
       | Kiểm thử cả lỗi khởi tạo và lỗi close | Dự đoán primary và suppressed khi cả tạo wrapper lẫn cleanup gặp lỗi. |
   - slug: resources-and-errors-008
     title: UncheckedIOException khi kết hợp I/O với Stream API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3718,7 +3718,7 @@ menu:
       | Đóng tài nguyên I/O trong try-with-resources | Đặt Files.lines/Files.walk trong try-with-resources bao trọn việc duyệt stream. |
   - slug: resources-and-errors-009
     title: Đọc hoặc ghi dở dang khi có ngoại lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3754,7 +3754,7 @@ menu:
       | Đánh giá chính sách retry và resume | Lý giải trường hợp retry sẽ nhân đôi dữ liệu và cách tránh bằng idempotency. |
   - slug: resources-and-errors-010
     title: Ngắt, đóng từ luồng khác và hành vi phụ thuộc loại I/O
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3793,7 +3793,7 @@ menu:
   childs:
   - slug: legacy-file-io-001
     title: File là biểu diễn đường dẫn, không phải nội dung tệp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3829,7 +3829,7 @@ menu:
       | Chẩn đoán giả định sai | Phát hiện đoạn mã coi đối tượng `File` hoặc `exists()` là bảo đảm truy cập thành công. |
   - slug: legacy-file-io-002
     title: Tạo File không đồng nghĩa tạo tệp vật lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3865,7 +3865,7 @@ menu:
       | Quản lý luồng ghi | Viết đoạn ghi tệp có thư mục cha hợp lệ và đóng stream bằng try-with-resources. |
   - slug: legacy-file-io-003
     title: Đường dẫn tuyệt đối, tương đối và thư mục làm việc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3901,7 +3901,7 @@ menu:
       | Phân biệt đường dẫn và tài nguyên | Chọn classpath stream cho nội dung nằm trong JAR và nêu giới hạn kiểm tra `normalize` trước path traversal. |
   - slug: legacy-file-io-004
     title: getPath, getAbsolutePath và getCanonicalPath
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3937,7 +3937,7 @@ menu:
       | Đánh giá giới hạn bảo mật | Phát hiện kiểm tra prefix chuỗi hoặc canonical path được sử dụng như biện pháp bảo vệ tuyệt đối. |
   - slug: legacy-file-io-005
     title: Kiểm tra tồn tại, loại tệp, kích thước và quyền truy cập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3973,7 +3973,7 @@ menu:
       | Thiết kế kiểm tra đúng tầng | Đề xuất thao tác I/O thực kèm xử lý exception thay vì dựa hoàn toàn vào check-then-act. |
   - slug: legacy-file-io-006
     title: list, listFiles, FileFilter và FilenameFilter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4009,7 +4009,7 @@ menu:
       | Đối chiếu NIO | Giải thích khi nào chuyển sang `Files.list` và vì sao Stream đó cần đóng. |
   - slug: legacy-file-io-007
     title: mkdir, mkdirs, createNewFile, renameTo và delete
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4045,7 +4045,7 @@ menu:
       | Lựa chọn NIO theo yêu cầu | Chuyển thao tác phù hợp sang `Files.move`, `delete`, `createDirectories` để nhận exception hoặc options rõ ràng. |
   - slug: legacy-file-io-008
     title: Giới hạn thông tin lỗi của API trả về boolean
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4081,7 +4081,7 @@ menu:
       | Đánh giá mã legacy | Phát hiện suy luận sai từ boolean, retry thiếu căn cứ và check-then-act gây race. |
   - slug: legacy-file-io-009
     title: Chuyển đổi File.toPath và Path.toFile
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4117,7 +4117,7 @@ menu:
       | Refactor theo ranh giới | Đề xuất cầu nối `toPath`/`toFile` cho code legacy và dùng `Files` xử lý lỗi I/O. |
   - slug: legacy-file-io-010
     title: Khi nào nên ưu tiên Path và Files
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4156,7 +4156,7 @@ menu:
   childs:
   - slug: path-001
     title: Tạo Path bằng Path.of, Paths.get và FileSystem
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4195,7 +4195,7 @@ menu:
       | Phân biệt Path và I/O | Chỉ ra chính xác lời gọi nào tạo Path và lời gọi `Files` nào mới truy cập đĩa. |
   - slug: path-002
     title: Root, parent, file name và các thành phần đường dẫn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4233,7 +4233,7 @@ menu:
       | Phân biệt tên và thực thể | Giải thích tại sao `getFileName()` không kiểm chứng mục là regular file. |
   - slug: path-003
     title: resolve, resolveSibling và ghép đường dẫn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4272,7 +4272,7 @@ menu:
       | Định ranh giới kiểm tra | Giải thích giới hạn của lexical containment trước thao tác `Files`. |
   - slug: path-004
     title: relativize và điều kiện tương thích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4311,7 +4311,7 @@ menu:
       | Kiểm chứng lexical round-trip | Dùng resolve/normalize kiểm thử kết quả mà không suy ra file tồn tại. |
   - slug: path-005
     title: normalize chỉ xử lý cú pháp đường dẫn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4350,7 +4350,7 @@ menu:
       | Đánh giá kiểm tra truy cập | Nêu các giới hạn của kiểm tra root khi target chưa tồn tại hoặc filesystem thay đổi. |
   - slug: path-006
     title: toAbsolutePath khác toRealPath
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4389,7 +4389,7 @@ menu:
       | Kiểm tra giả định bảo mật | Chỉ ra rủi ro kiểm tra trước rồi dùng sau dù đã lấy real path. |
   - slug: path-007
     title: startsWith, endsWith, equals và so sánh theo thành phần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4428,7 +4428,7 @@ menu:
       | Thiết kế containment | Mô tả phần Path comparison hỗ trợ và phần an toàn symlink/race còn thiếu. |
   - slug: path-008
     title: URI, toUri và giới hạn chuyển đổi giữa các provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4467,7 +4467,7 @@ menu:
       | Xử lý provider errors | Phân loại lỗi scheme không được hỗ trợ, provider không có hoặc filesystem chưa mở. |
   - slug: path-009
     title: Đường dẫn Windows, Unix, dấu phân cách và tính phân biệt hoa thường
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4506,7 +4506,7 @@ menu:
       | Đánh giá case sensitivity | Thiết kế kiểm tra dựa trên Files/Path khi cần identity, không suy từ hệ điều hành. |
   - slug: path-010
     title: Path không bảo đảm đích đang tồn tại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4545,7 +4545,7 @@ menu:
       | Chống giả định TOCTOU | Chỉ ra race khi kiểm tra trước mở và chọn tùy chọn thao tác tại điểm I/O. |
   - slug: path-011
     title: PathMatcher với glob và regex
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4587,7 +4587,7 @@ menu:
   childs:
   - slug: files-read-write-001
     title: readAllBytes và giới hạn bộ nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4623,7 +4623,7 @@ menu:
       | Áp giới hạn khi đọc | Thiết kế hàm đọc tối đa N byte, phát hiện vượt ngưỡng khi nguồn thay đổi và xử lý `IOException`. |
   - slug: files-read-write-002
     title: readString, writeString và charset UTF-8 mặc định của API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4659,7 +4659,7 @@ menu:
       | Tránh ghi đè ngoài ý muốn | Chọn `CREATE_NEW`, `APPEND` hoặc chính sách ghi rõ ràng và dự đoán ảnh hưởng lên tệp hiện có. |
   - slug: files-read-write-003
     title: readAllLines và dữ liệu được đưa toàn bộ vào bộ nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4695,7 +4695,7 @@ menu:
       | Chuyển sang xử lý tuần tự | Viết bộ đếm/lọc dòng không giữ toàn bộ file và kiểm tra bằng dữ liệu mẫu. |
   - slug: files-read-write-004
     title: Files.lines đọc lười và bắt buộc quản lý vòng đời Stream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4731,7 +4731,7 @@ menu:
       | Thiết kế hợp đồng API | Phân biệt `IOException` và `UncheckedIOException`, nêu rõ bên phải đóng stream nếu trả về cho caller. |
   - slug: files-read-write-005
     title: newBufferedReader và newBufferedWriter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4767,7 +4767,7 @@ menu:
       | Bảo toàn nội dung ký tự | Sao chép qua `char[]` và chỉ rõ khi nào việc chuẩn hóa newline được chấp nhận. |
   - slug: files-read-write-006
     title: newInputStream, newOutputStream và các lựa chọn mở tệp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4803,7 +4803,7 @@ menu:
       | Phân tích lỗi I/O | Giải thích tác động của thiếu file, quyền truy cập, parent directory và output bị ghi dở. |
   - slug: files-read-write-007
     title: READ, WRITE, CREATE, CREATE_NEW và TRUNCATE_EXISTING
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4839,7 +4839,7 @@ menu:
       | Thiết kế thay file | Phân biệt truncate trực tiếp với ghi file tạm rồi move khi cần giảm rủi ro bản ghi dở. |
   - slug: files-read-write-008
     title: APPEND và giới hạn kết hợp OpenOption
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4875,7 +4875,7 @@ menu:
       | Phân tích cạnh tranh ghi | Giải thích giới hạn atomic append và đề xuất cơ chế tuần tự hóa writer khi cần bản ghi liền mạch. |
   - slug: files-read-write-009
     title: SYNC, DSYNC, DELETE_ON_CLOSE và tính hỗ trợ của provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4911,7 +4911,7 @@ menu:
       | Xử lý provider | Nhận diện lỗi unsupported option, giải thích lúc nào fail closed thay vì âm thầm hạ yêu cầu durability. |
   - slug: files-read-write-010
     title: Files.copy kết hợp InputStream hoặc OutputStream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4947,7 +4947,7 @@ menu:
       | Kiểm tra sao chép | Đánh giá trạng thái file đích sau lỗi, lựa chọn cơ chế ghi tạm và quy trình xác minh số byte. |
   - slug: files-read-write-011
     title: Files.mismatch và so sánh nội dung hai tệp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4986,7 +4986,7 @@ menu:
   childs:
   - slug: file-operations-001
     title: createFile, createDirectory và createDirectories
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5022,7 +5022,7 @@ menu:
       | Tạo rồi ghi không ghi đè | Viết thao tác với `StandardOpenOption.CREATE_NEW` và giải thích giới hạn của nó. |
   - slug: file-operations-002
     title: createTempFile, createTempDirectory và phạm vi dọn dẹp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5058,7 +5058,7 @@ menu:
       | Giữ lỗi gốc | Mô tả suppressed exception khi xử lý và cleanup cùng thất bại. |
   - slug: file-operations-003
     title: copy tệp với REPLACE_EXISTING và COPY_ATTRIBUTES
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5094,7 +5094,7 @@ menu:
       | Giải thích giới hạn | Phân tích symlink, copy directory nông và file đích có thể dở dang sau lỗi. |
   - slug: file-operations-004
     title: move, đổi tên và lựa chọn ATOMIC_MOVE
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5130,7 +5130,7 @@ menu:
       | Phân tích bảo đảm | Phân biệt atomic namespace, durability và batch nhiều lần move. |
   - slug: file-operations-005
     title: delete khác deleteIfExists
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5166,7 +5166,7 @@ menu:
       | Giữ scope | Giải thích xóa entry link, thư mục rỗng và dọn tạm đúng ownership. |
   - slug: file-operations-006
     title: Xử lý tệp đích đã tồn tại và thư mục không rỗng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5202,7 +5202,7 @@ menu:
       | Dọn cây có kiểm soát | Thiết kế chiến lược xóa con trước cha cho thư mục do tác vụ sở hữu. |
   - slug: file-operations-007
     title: Thao tác xuyên file system và giới hạn provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5238,7 +5238,7 @@ menu:
       | Đánh giá capability | Phân tích atomic move, timestamp, quyền và những thuộc tính provider không hỗ trợ. |
   - slug: file-operations-008
     title: exists, notExists và trường hợp không xác định được trạng thái
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5274,7 +5274,7 @@ menu:
       | Chẩn đoán metadata | Dùng readAttributes và bắt IOException để tách missing khỏi access denied. |
   - slug: file-operations-009
     title: Không kiểm tra trước rồi mặc định thao tác sau sẽ thành công
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5310,7 +5310,7 @@ menu:
       | Phân tích race | Giải thích giới hạn của kiểm tra quyền, path và stream mở trong môi trường đồng thời. |
   - slug: file-operations-010
     title: Xử lý lỗi từng bước trong các thao tác nhiều tệp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5349,7 +5349,7 @@ menu:
   childs:
   - slug: directory-tree-traversal-001
     title: DirectoryStream và đóng handle thư mục
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5385,7 +5385,7 @@ menu:
       | Xử lý lỗi duyệt | Phân biệt lỗi mở, lỗi khi lấy phần tử và lỗi đóng; bảo toàn nguyên nhân ngoại lệ. |
   - slug: directory-tree-traversal-002
     title: Files.list chỉ liệt kê con trực tiếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5421,7 +5421,7 @@ menu:
       | Đóng stream | Dùng `try-with-resources` và chỉ ra trường hợp tiêu thụ có thể phát sinh `UncheckedIOException`. |
   - slug: directory-tree-traversal-003
     title: Files.walk và độ sâu tối đa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5457,7 +5457,7 @@ menu:
       | Quản lý lỗi và tài nguyên | Viết traversal đóng stream, phân biệt lỗi mở và lỗi trong terminal operation. |
   - slug: directory-tree-traversal-004
     title: Files.find kết hợp Path với BasicFileAttributes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5493,7 +5493,7 @@ menu:
       | Kiểm chứng tìm kiếm | Thiết kế bộ cây mẫu, dự đoán kết quả theo maxDepth và link policy. |
   - slug: directory-tree-traversal-005
     title: walkFileTree, FileVisitor và SimpleFileVisitor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5529,7 +5529,7 @@ menu:
       | Định hướng API | Chọn `walkFileTree` thay cho `walk` khi cần điều khiển nhánh hay xử lý lỗi theo node. |
   - slug: directory-tree-traversal-006
     title: preVisitDirectory, visitFile, visitFileFailed và postVisitDirectory
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5565,7 +5565,7 @@ menu:
       | Gắn callback với nghiệp vụ | Ánh xạ việc tạo thư mục, xử lý file và xóa thư mục vào callback thích hợp. |
   - slug: directory-tree-traversal-007
     title: 'FileVisitResult: tiếp tục, bỏ nhánh hoặc kết thúc'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5601,7 +5601,7 @@ menu:
       | Tách lỗi với điều khiển | Phân biệt trả kết quả hợp lệ với ném ngoại lệ khi thao tác thất bại. |
   - slug: directory-tree-traversal-008
     title: FOLLOW_LINKS, vòng liên kết và FileSystemLoopException
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5637,7 +5637,7 @@ menu:
       | Đánh giá an toàn | Đưa ra chính sách no-follow/depth/check path khi duyệt cây do người dùng chỉ định. |
   - slug: directory-tree-traversal-009
     title: Thứ tự duyệt không mặc nhiên là thứ tự mong muốn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5673,7 +5673,7 @@ menu:
       | Ràng buộc thao tác | Giải thích vì sao copy cần tạo cha trước con còn delete cần dọn con trước cha. |
   - slug: directory-tree-traversal-010
     title: Sao chép hoặc xóa cây theo đúng thứ tự xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5709,7 +5709,7 @@ menu:
       | Kiểm soát rủi ro | Nêu điều kiện kiểm tra root/target, link policy và lỗi cần báo trước thao tác thật. |
   - slug: directory-tree-traversal-011
     title: Đóng Stream trả về từ list, walk và find
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5748,7 +5748,7 @@ menu:
   childs:
   - slug: file-attributes-and-permissions-001
     title: BasicFileAttributes và BasicFileAttributeView
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5786,7 +5786,7 @@ menu:
       | Kiểm soát liên kết và cập nhật thời gian | Dự đoán kết quả có hoặc không có `NOFOLLOW_LINKS` và giải thích giới hạn của `setTimes` |
   - slug: file-attributes-and-permissions-002
     title: Thời gian tạo, sửa, truy cập và FileTime
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5824,7 +5824,7 @@ menu:
       | Đánh giá độ tin cậy | Phân tích ảnh hưởng độ phân giải, copy/move, symlink và TOCTOU tới phép so sánh timestamp |
   - slug: file-attributes-and-permissions-003
     title: Kích thước, loại tệp và fileKey
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5862,7 +5862,7 @@ menu:
       | Thiết kế thống kê an toàn | Lựa chọn cách quét metadata và dự liệu I/O errors, race condition trong tập tin đang thay đổi |
   - slug: file-attributes-and-permissions-004
     title: Đọc thuộc tính theo kiểu hoặc theo tên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5900,7 +5900,7 @@ menu:
       | Tự thích nghi với filesystem | Kiểm tra hỗ trợ view, xử lý IOException/UnsupportedOperationException và trường hợp symlink |
   - slug: file-attributes-and-permissions-005
     title: POSIX permission và PosixFileAttributeView
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5938,7 +5938,7 @@ menu:
       | Đánh giá portability | Phân tích giới hạn POSIX trên các provider và tránh đồng nhất bit rwx với quyền hiệu lực |
   - slug: file-attributes-and-permissions-006
     title: Thuộc tính DOS trên Windows
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5976,7 +5976,7 @@ menu:
       | Không nhầm cơ chế phân quyền | Giải thích vì sao DOS flags, POSIX permissions và Windows ACL giải quyết các bài toán khác nhau |
   - slug: file-attributes-and-permissions-007
     title: Owner, UserPrincipal và AclFileAttributeView
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6014,7 +6014,7 @@ menu:
       | Thiết kế cập nhật thận trọng | Lập quy trình backup, kiểm tra trước và sau khi thay owner/ACL, xử lý lỗi quyền hạn |
   - slug: file-attributes-and-permissions-008
     title: UserDefinedFileAttributeView và hỗ trợ theo file system
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6052,7 +6052,7 @@ menu:
       | Thiết kế lưu trữ phù hợp | Chỉ ra trường hợp nên dùng kho dữ liệu khác khi metadata cần portable hoặc bền vững |
   - slug: file-attributes-and-permissions-009
     title: Thiết lập thuộc tính khi tạo tệp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6090,7 +6090,7 @@ menu:
       | Lựa chọn API và xử lý lỗi | Chọn createFile/createTempFile/newByteChannel và xử lý tồn tại sẵn, provider hạn chế, quyền truy cập |
   - slug: file-attributes-and-permissions-010
     title: FileStore, dung lượng và supportedFileAttributeViews
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6128,7 +6128,7 @@ menu:
       | Đánh giá giới hạn tiền kiểm | Giải thích race khi kiểm tra dung lượng hoặc read-only trước thao tác ghi |
   - slug: file-attributes-and-permissions-011
     title: probeContentType và giới hạn suy đoán MIME type
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6169,7 +6169,7 @@ menu:
   childs:
   - slug: file-links-001
     title: Symbolic link và hard link
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6206,7 +6206,7 @@ menu:
       | Chọn API NIO.2 | Dùng đúng createLink/createSymbolicLink và trình bày điều kiện hỗ trợ trên filesystem. |
   - slug: file-links-002
     title: Tạo, đọc và nhận biết symbolic link
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6243,7 +6243,7 @@ menu:
       | Xử lý lỗi môi trường | Nêu được ngoại lệ và điều kiện cấp quyền khi thao tác với symbolic link. |
   - slug: file-links-003
     title: Đường dẫn đích tương đối của symbolic link
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6280,7 +6280,7 @@ menu:
       | Đánh giá khi di chuyển | Dự đoán link còn hợp lệ hay bị đứt sau các phương án di chuyển link và thư mục đích. |
   - slug: file-links-004
     title: Liên kết hỏng và khác biệt khi theo hoặc không theo link
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6317,7 +6317,7 @@ menu:
       | Nhận diện điều kiện bất định | Giải thích vì sao trạng thái kiểm tra không bảo đảm kết quả thao tác file về sau. |
   - slug: file-links-005
     title: NOFOLLOW_LINKS trong đọc thuộc tính và kiểm tra tệp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6354,7 +6354,7 @@ menu:
       | Phân tích giới hạn bảo mật | Chỉ ra ranh giới của preflight metadata và thao tác mở/xóa tệp thực tế. |
   - slug: file-links-006
     title: Files.isSameFile khác Path.equals
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6391,7 +6391,7 @@ menu:
       | Xử lý I/O có điều kiện | Biết khi nào Files.isSameFile có thể ném IOException và không dùng thay thế Files.exists. |
   - slug: file-links-007
     title: Thao tác copy, move, delete tác động vào link hay đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6428,7 +6428,7 @@ menu:
       | Bảo vệ thao tác đích | Giải thích REPLACE_EXISTING và kiểm tra nguy cơ xóa/thay nhầm entry symlink. |
   - slug: file-links-008
     title: Vòng liên kết và giới hạn khi duyệt cây
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6465,7 +6465,7 @@ menu:
       | Thiết kế ranh giới duyệt | Nêu kiểm soát phạm vi, số lượng file, độ sâu và đóng stream khi dùng Files.walk. |
   - slug: file-links-009
     title: Quyền và tính hỗ trợ theo hệ điều hành
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6505,7 +6505,7 @@ menu:
   childs:
   - slug: file-systems-001
     title: FileSystem, FileSystems và FileSystemProvider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6544,7 +6544,7 @@ menu:
       | Chẩn đoán giới hạn | Phân biệt lỗi thiếu provider với lỗi lookup instance hoặc file system đã đóng. |
   - slug: file-systems-002
     title: Default file system và các provider được cài đặt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6583,7 +6583,7 @@ menu:
       | Đánh giá tính khả chuyển | Nêu được nguyên nhân khác biệt các scheme khi chuyển từ JDK đầy đủ sang runtime tối giản. |
   - slug: file-systems-003
     title: Quan hệ giữa Path với FileSystem tạo ra nó
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6622,7 +6622,7 @@ menu:
       | Kiểm tra vòng đời | Dự đoán kết quả đọc ZipFS khi còn mở và sau khi đã đóng. |
   - slug: file-systems-004
     title: newFileSystem, getFileSystem và quyền đóng tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6661,7 +6661,7 @@ menu:
       | Xử lý cạnh tranh | Đề xuất cách quản lý shared ZipFS để tránh mở trùng URI và đóng trước khi hoàn tất I/O. |
   - slug: file-systems-005
     title: 'ZIP file system: thao tác archive bằng Path và Files'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6700,7 +6700,7 @@ menu:
       | Thẩm định ZIP đầu vào | Đề xuất giới hạn giải nén và kiểm soát đường dẫn để giảm ZIP Slip và ZIP bomb. |
   - slug: file-systems-006
     title: Root directories, FileStore và các đặc điểm provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6739,7 +6739,7 @@ menu:
       | Đọc dung lượng có điều kiện | Diễn giải usable/unallocated như thông tin tức thời và nêu ví dụ quota hoặc mount ảnh hưởng. |
   - slug: file-systems-007
     title: ProviderMismatchException, FileSystemNotFoundException và ClosedFileSystemException
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6778,7 +6778,7 @@ menu:
       | Thiết kế vòng đời | Đề xuất chỗ mở/đóng ZIP FS để Path chỉ được dùng khi còn hợp lệ. |
   - slug: file-systems-008
     title: Giới hạn chuyển sang File và giả định về đường dẫn vật lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6817,7 +6817,7 @@ menu:
       | Giải thích path vật lý | Phân biệt thành công chuyển File với kết luận tệp nằm trên ổ đĩa cục bộ. |
   - slug: file-systems-009
     title: Khả năng mở rộng provider và ranh giới của Java API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6859,7 +6859,7 @@ menu:
   childs:
   - slug: random-access-001
     title: RandomAccessFile và các chế độ r, rw, rws, rwd
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6896,7 +6896,7 @@ menu:
       | Đánh giá bảo đảm | Phân biệt durability, atomicity và cách kiểm tra lỗi I/O trong một lần cập nhật tệp. |
   - slug: random-access-002
     title: File pointer, seek và getFilePointer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6933,7 +6933,7 @@ menu:
       | Sửa thao tác sai | Nhận diện lỗi ghi nhầm vị trí hoặc hiểu sai `seek` là thao tác chèn byte. |
   - slug: random-access-003
     title: Đọc ghi dữ liệu nguyên thủy qua DataInput và DataOutput
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6970,7 +6970,7 @@ menu:
       | Lựa chọn mã hóa chuỗi | Giải thích tại sao `writeUTF` không thay thế định dạng UTF-8 chuẩn trong file trao đổi hệ thống. |
   - slug: random-access-004
     title: length, setLength và vùng dữ liệu chưa được ghi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7007,7 +7007,7 @@ menu:
       | Phân tích lỗi | Phân biệt tệp kéo dài hợp lệ về độ dài với dữ liệu vẫn chưa được khởi tạo theo schema. |
   - slug: random-access-005
     title: Thiết kế bản ghi có vị trí và kích thước xác định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7044,7 +7044,7 @@ menu:
       | Kiểm thử tính toàn vẹn | Tạo các ca file bị cắt, ID sai, record thiếu, offset vượt vùng để bảo vệ parser và cập nhật. |
   - slug: random-access-006
     title: getChannel và trạng thái vị trí được chia sẻ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7081,7 +7081,7 @@ menu:
       | Quản lý tài nguyên | Giải thích quan hệ lifecycle giữa RandomAccessFile và channel, tránh giữ handle đã đóng. |
   - slug: random-access-007
     title: Không chia sẻ file pointer giữa nhiều thao tác mà thiếu phối hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7118,7 +7118,7 @@ menu:
       | Kiểm tra concurrent IO | Thiết kế test ghi hai vùng riêng, chờ tác vụ hoàn thành và kiểm tra dữ liệu cùng offset cuối. |
   - slug: random-access-008
     title: Khi nào chọn RandomAccessFile thay FileChannel
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7158,7 +7158,7 @@ menu:
   childs:
   - slug: nio-buffer-001
     title: Buffer, ByteBuffer, CharBuffer và các kiểu buffer khác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7194,7 +7194,7 @@ menu:
       | Chọn đường chuyển đổi | Chỉ ra thời điểm dùng CharsetDecoder thay vì ép byte trực tiếp sang char. |
   - slug: nio-buffer-002
     title: Capacity, position, limit và mark
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7230,7 +7230,7 @@ menu:
       | Sửa thao tác sai | Xác định lỗi đặt limit/position và điều chỉnh để không phát sinh underflow/overflow. |
   - slug: nio-buffer-003
     title: Chu trình ghi vào buffer, flip và đọc khỏi buffer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7266,7 +7266,7 @@ menu:
       | Phân biệt bước chuẩn bị | Giải thích hậu quả dùng `flip`/`clear` sai vị trí trong quy trình. |
   - slug: nio-buffer-004
     title: clear không xóa dữ liệu trong vùng nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7302,7 +7302,7 @@ menu:
       | Thiết kế xử lý nhạy cảm | Giải thích vì sao clear không đủ để xóa nội dung cần bảo mật. |
   - slug: nio-buffer-005
     title: rewind, compact và reset
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7338,7 +7338,7 @@ menu:
       | Kiểm thử mark | Dự đoán khi reset hợp lệ hoặc phát sinh InvalidMarkException. |
   - slug: nio-buffer-006
     title: get, put tương đối và tuyệt đối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7374,7 +7374,7 @@ menu:
       | Bắt lỗi truy cập | Phân biệt index ngoài limit với underflow/overflow từ thao tác tương đối. |
   - slug: nio-buffer-007
     title: remaining, hasRemaining và lỗi tràn hoặc thiếu buffer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7410,7 +7410,7 @@ menu:
       | Thiết kế vòng gửi | Giải thích điều kiện lặp đến khi byte còn lại đã được channel tiêu thụ. |
   - slug: nio-buffer-008
     title: allocate, wrap và vùng dữ liệu được chia sẻ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7446,7 +7446,7 @@ menu:
       | Thiết kế bảo vệ dữ liệu | Chỉ ra rủi ro khi truyền một view read-only của dữ liệu vẫn bị nơi khác sửa. |
   - slug: nio-buffer-009
     title: Heap buffer, direct buffer và chi phí cấp phát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7482,7 +7482,7 @@ menu:
       | Quản lý vòng đời | Mô tả cách hạn chế cấp phát direct lặp lại và phân biệt thu hồi heap/off-heap. |
   - slug: nio-buffer-010
     title: ByteOrder và các view buffer cho kiểu nguyên thủy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7518,7 +7518,7 @@ menu:
       | Chọn đúng decoder | Phân biệt primitive reinterpretation với charset decoding để đọc văn bản. |
   - slug: nio-buffer-011
     title: slice, duplicate, read-only buffer và trạng thái vị trí riêng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7554,7 +7554,7 @@ menu:
       | Thiết kế API | Chọn read-only view hoặc copy theo hợp đồng không ghi hay không đổi dữ liệu. |
   - slug: nio-buffer-012
     title: Buffer không mặc nhiên an toàn cho nhiều luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7593,7 +7593,7 @@ menu:
   childs:
   - slug: nio-channel-001
     title: Channel khác InputStream và OutputStream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7629,7 +7629,7 @@ menu:
       | Phân tích chuyển đổi | Giải thích đường chuyển dữ liệu và trách nhiệm đóng khi bọc stream bằng channel adapter. |
   - slug: nio-channel-002
     title: ReadableByteChannel, WritableByteChannel và ByteChannel
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7665,7 +7665,7 @@ menu:
       | Lập vòng lặp copy | Viết vòng lặp read–flip–write–clear trên channel có quản lý tài nguyên và EOF. |
   - slug: nio-channel-003
     title: SeekableByteChannel và khả năng thay đổi vị trí
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7701,7 +7701,7 @@ menu:
       | Phân tích truy cập đồng thời | Chỉ ra rủi ro seek cộng read khi nhiều thread chia sẻ channel và đề xuất đồng bộ/positional FileChannel. |
   - slug: nio-channel-004
     title: Đọc hoặc ghi không đủ toàn bộ buffer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7737,7 +7737,7 @@ menu:
       | Xử lý readiness | Phân biệt chiến lược blocking với non-blocking để tránh quay CPU và mất frame. |
   - slug: nio-channel-005
     title: Ý nghĩa của kết quả 0 và EOF -1
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7773,7 +7773,7 @@ menu:
       | Thiết kế EOF handling | Tách EOF, zero progress, dữ liệu còn trong buffer và trạng thái ném IOException thành các nhánh xử lý. |
   - slug: nio-channel-006
     title: Vòng lặp đọc ghi dựa trên position và remaining
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7809,7 +7809,7 @@ menu:
       | Giữ dữ liệu dang dở | Giải thích thời điểm dùng compact thay clear và tránh spin khi channel không chặn chưa sẵn sàng. |
   - slug: nio-channel-007
     title: Scattering read và gathering write
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7845,7 +7845,7 @@ menu:
       | Thiết kế frame động | Đọc header trước, giới hạn độ dài và quản lý payload mà không giả định một lần I/O hoàn tất message. |
   - slug: nio-channel-008
     title: Channels.newChannel, newInputStream và newOutputStream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7881,7 +7881,7 @@ menu:
       | Phân tích hợp đồng | Xác định khi adapter có thể đóng underlying stream/channel, phân biệt blocking adapter và non-blocking Selector. |
   - slug: nio-channel-009
     title: Channels.newReader, newWriter và chuyển đổi charset
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7917,7 +7917,7 @@ menu:
       | Thiết kế transcoding | Phân biệt sao chép bytes với decode–encode và bảo toàn ownership của channel nguồn/đích. |
   - slug: nio-channel-010
     title: Đóng channel, khả năng ngắt và tài nguyên bên dưới
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7956,7 +7956,7 @@ menu:
   childs:
   - slug: file-channel-001
     title: Mở FileChannel bằng Path và OpenOption
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7993,7 +7993,7 @@ menu:
       | Quản lý lifecycle | Mở và đóng FileChannel bằng try-with-resources, phân biệt các lỗi mở tệp. |
   - slug: file-channel-002
     title: Đọc ghi theo vị trí hiện tại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -8030,7 +8030,7 @@ menu:
       | Kiểm soát buffer | Đặt limit và flip/clear đúng khi sửa một đoạn của tệp. |
   - slug: file-channel-003
     title: Đọc ghi tại vị trí tuyệt đối mà không đổi position
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8067,7 +8067,7 @@ menu:
       | Chọn concurrency pattern | Đề xuất vùng offset không chồng lấn và buffer riêng cho từng tác vụ. |
   - slug: file-channel-004
     title: size, truncate và giới hạn thay đổi độ dài
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8103,7 +8103,7 @@ menu:
       | Xử lý giới hạn | Liệt kê quyền, quota và ngoại lệ cần xét trước khi đổi size. |
   - slug: file-channel-005
     title: transferTo, transferFrom và xử lý số byte chuyển thực tế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8140,7 +8140,7 @@ menu:
       | Xác minh bản sao | Kiểm tra độ dài, nội dung và trường hợp file đích còn đuôi cũ. |
   - slug: file-channel-006
     title: Zero-copy là khả năng tối ưu, không phải bảo đảm cho mọi tình huống
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8176,7 +8176,7 @@ menu:
       | Đánh giá hiệu năng | Lập phép đo theo tổ hợp source/target và giải thích giới hạn môi trường. |
   - slug: file-channel-007
     title: force và phạm vi bảo đảm với thiết bị lưu trữ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8213,7 +8213,7 @@ menu:
       | Thiết kế phục hồi | Xác định điểm commit, dữ liệu cần kiểm chứng và hạn chế với rename/multi-file. |
   - slug: file-channel-008
     title: Quan hệ với FileInputStream, FileOutputStream và RandomAccessFile
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8249,7 +8249,7 @@ menu:
       | Kiểm soát lifecycle | Thiết kế code đóng tài nguyên tránh dùng lại stream đã đóng. |
   - slug: file-channel-009
     title: 'Dùng đồng thời: vị trí chia sẻ và thao tác có vị trí tường minh'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8286,7 +8286,7 @@ menu:
       | Phân biệt bảo đảm | Giải thích thread-safe, atomic record và file lock là các mức khác nhau. |
   - slug: file-channel-010
     title: Append và các hành vi phụ thuộc hệ điều hành
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8323,7 +8323,7 @@ menu:
       | Thiết kế ghi log | Đề xuất single writer/lock, framing, flush hoặc force tùy yêu cầu. |
   - slug: file-channel-011
     title: FileChannel không phải selectable channel
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8363,7 +8363,7 @@ menu:
   childs:
   - slug: memory-mapping-001
     title: Memory-mapped file và MappedByteBuffer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -8404,7 +8404,7 @@ menu:
       | Nhận diện giới hạn | Phân tích nhu cầu force, quản lý lifetime và tình huống nên chọn I/O thông thường. |
   - slug: memory-mapping-002
     title: MapMode READ_ONLY, READ_WRITE và PRIVATE
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8444,7 +8444,7 @@ menu:
       | Đánh giá giả định sai | Chỉ ra vì sao PRIVATE không thay thế giao dịch, snapshot hoặc commit. |
   - slug: memory-mapping-003
     title: Ánh xạ từng vùng và giới hạn kích thước buffer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8485,7 +8485,7 @@ menu:
       | Chọn ngân sách window | Phân tích tác động của windowSize lên số mapping, địa chỉ ảo, cache và giới hạn tài nguyên. |
   - slug: memory-mapping-004
     title: Đọc ghi dữ liệu qua vùng nhớ đã ánh xạ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8526,7 +8526,7 @@ menu:
       | Đối chiếu file | Ghi sửa file tạm bằng READ_WRITE, force và đọc lại để so sánh byte mong đợi. |
   - slug: memory-mapping-005
     title: load, isLoaded và tác động của page fault
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8567,7 +8567,7 @@ menu:
       | Thiết kế benchmark | Nêu cách đo latency, page faults, page cache và warm-up trước khi kết luận hiệu quả. |
   - slug: memory-mapping-006
     title: force cho thay đổi trên vùng ánh xạ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8609,7 +8609,7 @@ menu:
       | Thiết kế chính sách ghi | Đề xuất flush từng record hay theo batch và chỉ ra rủi ro crash giữa các trường. |
   - slug: memory-mapping-007
     title: Đóng channel không tự kết thúc vòng đời vùng ánh xạ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8650,7 +8650,7 @@ menu:
       | Chọn I/O thay thế | Giải thích khi nào mô hình đọc theo buffer giúp yêu cầu đóng/xóa file dự đoán được hơn. |
   - slug: memory-mapping-008
     title: Giới hạn giải phóng mapping theo phiên bản API và JVM
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8691,7 +8691,7 @@ menu:
       | Lựa chọn triển khai | Đánh giá có nâng JDK, thay I/O hay đổi kiến trúc dữ liệu khi yêu cầu unmap quyết định. |
   - slug: memory-mapping-009
     title: Rủi ro khi tệp bị thay đổi kích thước trong lúc đang ánh xạ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8732,7 +8732,7 @@ menu:
       | Xây dựng kiểm thử an toàn | Kiểm tra giải pháp trên file snapshot riêng mà không cố gây lỗi OS bằng cách truy cập vùng đã truncate. |
   - slug: memory-mapping-010
     title: Khi nào memory mapping có ích và khi nào gây bất lợi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8776,7 +8776,7 @@ menu:
   childs:
   - slug: file-locking-and-durability-001
     title: FileLock, lock và tryLock
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8812,7 +8812,7 @@ menu:
       | Phân định bảo đảm | Nêu giới hạn FileLock về đồng bộ thread, atomicity và durability. |
   - slug: file-locking-and-durability-002
     title: Khóa độc quyền, khóa chia sẻ và vùng byte
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8848,7 +8848,7 @@ menu:
       | Ngăn lost update | Đặt toàn bộ thao tác đọc–sửa–ghi bên trong khoảng giữ khóa. |
   - slug: file-locking-and-durability-003
     title: File lock thuộc phạm vi JVM, không thay thế khóa giữa các luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8884,7 +8884,7 @@ menu:
       | Quản lý channel | Nhận diện mã đóng channel phụ có nguy cơ làm mất lock đang dùng. |
   - slug: file-locking-and-durability-004
     title: OverlappingFileLockException và giới hạn hỗ trợ của hệ điều hành
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8920,7 +8920,7 @@ menu:
       | Đề xuất phản ứng lỗi | Tránh retry mù quáng khi ngoại lệ cho thấy quản lý khóa sai trong JVM. |
   - slug: file-locking-and-durability-005
     title: Giải phóng lock khi đóng tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8956,7 +8956,7 @@ menu:
       | Chẩn đoán vòng đời | Giải thích vì sao channel khác đóng sớm có thể làm mất hiệu lực lock trên một số OS. |
   - slug: file-locking-and-durability-006
     title: Phân biệt flush, FileDescriptor.sync và FileChannel.force
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8992,7 +8992,7 @@ menu:
       | Thiết kế checkpoint | Đề xuất group commit, cờ force và cách xử lý giới hạn provider/storage. |
   - slug: file-locking-and-durability-007
     title: Ghi ra tệp tạm rồi thay thế đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9028,7 +9028,7 @@ menu:
       | Bảo vệ bản cập nhật | Nêu biện pháp tránh hai writer đè nhau và chính sách metadata/cleanup. |
   - slug: file-locking-and-durability-008
     title: ATOMIC_MOVE và khả năng không được hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9064,7 +9064,7 @@ menu:
       | Thiết kế kiểm thử portability | Đề xuất thử move trên đúng file store/provider và điều kiện target hiện hữu. |
   - slug: file-locking-and-durability-009
     title: Tính nguyên tử của đổi tên khác độ bền sau sự cố nguồn điện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9100,7 +9100,7 @@ menu:
       | Thiết kế kiểm chứng | Đề xuất recovery/checksum và thử nghiệm trên đúng OS, filesystem, storage stack. |
   - slug: file-locking-and-durability-010
     title: Giới hạn nhất quán trên network file system
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9139,7 +9139,7 @@ menu:
   childs:
   - slug: nio-networking-001
     title: SocketChannel, ServerSocketChannel và DatagramChannel
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9178,7 +9178,7 @@ menu:
       | Nhận diện giới hạn truyền dữ liệu | Chỉ rõ khác biệt TCP stream/UDP datagram và yêu cầu framing riêng của TCP. |
   - slug: nio-networking-002
     title: Chế độ blocking và non-blocking
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9217,7 +9217,7 @@ menu:
       | Đánh giá đánh đổi | Chọn blocking hoặc non-blocking dựa trên số kết nối, state và chi phí tài nguyên. |
   - slug: nio-networking-003
     title: Connect, finishConnect, accept, read và write
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9256,7 +9256,7 @@ menu:
       | Giải thích lỗi trạng thái | Phân biệt null/0/-1, exception, EOF và timeout cho từng thao tác. |
   - slug: nio-networking-004
     title: TCP là luồng byte, không bảo toàn ranh giới bản tin
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9295,7 +9295,7 @@ menu:
       | Nhận diện ranh giới tầng ứng dụng | Phân biệt TCP transport với acknowledgement hoặc message boundary ở protocol. |
   - slug: nio-networking-005
     title: Thiết kế framing bằng độ dài hoặc dấu phân cách
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9334,7 +9334,7 @@ menu:
       | Giới hạn tài nguyên | Từ chối độ dài âm/quá lớn hoặc dòng thiếu delimiter trước khi cấp phát vô hạn. |
   - slug: nio-networking-006
     title: Partial read, partial write và lưu trạng thái giữa các lần sẵn sàng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9373,7 +9373,7 @@ menu:
       | Áp dụng backpressure | Đưa ra giới hạn hàng đợi và cách ngừng/từ chối input khi peer tiêu thụ chậm. |
   - slug: nio-networking-007
     title: EOF, đóng kết nối và đóng một chiều
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9412,7 +9412,7 @@ menu:
       | Kiểm tra EOF và timeout | Phát hiện frame chưa trọn, vòng chờ EOF và quy trình hủy/đóng tài nguyên. |
   - slug: nio-networking-008
     title: Datagram và khác biệt với luồng TCP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9451,7 +9451,7 @@ menu:
       | Chọn transport hợp lý | So sánh telemetry/game state với tác vụ cần thứ tự và bảo đảm dữ liệu. |
   - slug: nio-networking-009
     title: Phạm vi I/O mạng và các kiến thức giao thức cần học riêng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9493,7 +9493,7 @@ menu:
   childs:
   - slug: selector-001
     title: Selector và mô hình nhiều channel trên một luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9529,7 +9529,7 @@ menu:
       | Nhận diện rủi ro | Đề xuất state riêng cho mỗi connection và tránh blocking event loop. |
   - slug: selector-002
     title: Đăng ký channel ở chế độ non-blocking
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9565,7 +9565,7 @@ menu:
       | Gắn trạng thái | Sử dụng attachment để theo dõi connection mà không tạo key trùng. |
   - slug: selector-003
     title: SelectionKey, interest set và ready set
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9601,7 +9601,7 @@ menu:
       | Thiết kế state | Phác họa connection attachment lưu partial I/O và parser state. |
   - slug: selector-004
     title: OP_ACCEPT, OP_CONNECT, OP_READ và OP_WRITE
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9637,7 +9637,7 @@ menu:
       | Bảo toàn dữ liệu | Thiết kế xử lý read EOF, write từng phần và cập nhật interest. |
   - slug: selector-005
     title: select, selectNow và select có timeout
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9673,7 +9673,7 @@ menu:
       | Thiết kế vòng lặp | Viết vòng select có xử lý task queue và selected keys đúng. |
   - slug: selector-006
     title: Lặp selectedKeys và loại bỏ key đã xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9709,7 +9709,7 @@ menu:
       | Chịu lỗi handler | Bố trí kiểm tra key hợp lệ để tránh lỗi và xử lý trùng. |
   - slug: selector-007
     title: Wakeup, hủy key và đóng selector
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9745,7 +9745,7 @@ menu:
       | Lập shutdown | Đưa ra thứ tự cancel, đóng channel và selector có xử lý lỗi. |
   - slug: selector-008
     title: Sẵn sàng I/O không bảo đảm hoàn tất toàn bộ thao tác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9781,7 +9781,7 @@ menu:
       | Xác nhận completion | Xác định điều kiện protocol frame hoàn chỉnh thay vì dựa vào readiness. |
   - slug: selector-009
     title: Chỉ đăng ký OP_WRITE khi còn dữ liệu cần gửi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9817,7 +9817,7 @@ menu:
       | Giới hạn bộ nhớ | Xây chính sách high/low watermarks cho outbound queue và producer. |
   - slug: selector-010
     title: Tránh busy loop, nghẽn xử lý và dùng chung buffer sai cách
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9861,7 +9861,7 @@ menu:
   childs:
   - slug: asynchronous-io-001
     title: Phân biệt asynchronous I/O với non-blocking I/O
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9899,7 +9899,7 @@ menu:
       | Lựa chọn theo đối tượng | Giải thích khi nào cân nhắc selector cho socket và asynchronous channel cho file/socket |
   - slug: asynchronous-io-002
     title: AsynchronousFileChannel và vị trí thao tác tường minh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9937,7 +9937,7 @@ menu:
       | Thiết kế truy cập file | Giải thích rủi ro ghi đè, buffer pending, close và giới hạn độ bền dữ liệu |
   - slug: asynchronous-io-003
     title: Future và CompletionHandler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9975,7 +9975,7 @@ menu:
       | Quản lý lỗi và hủy | Phân biệt timeout người chờ với kết thúc I/O, bố trí close và cleanup đúng trạng thái |
   - slug: asynchronous-io-004
     title: AsynchronousSocketChannel và AsynchronousServerSocketChannel
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10013,7 +10013,7 @@ menu:
       | Bảo đảm pending constraint | Phát hiện thao tác trùng loại và sắp xếp thứ tự gửi/nhận có kiểm soát |
   - slug: asynchronous-io-005
     title: AsynchronousChannelGroup và nhóm luồng thực thi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10051,7 +10051,7 @@ menu:
       | Dọn tài nguyên | Đề xuất thứ tự close channels, shutdown group/executor và kiểm tra termination |
   - slug: asynchronous-io-006
     title: Không sửa hoặc tái sử dụng buffer khi thao tác chưa hoàn tất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10089,7 +10089,7 @@ menu:
       | Quản lý buffer pool | Xây điều kiện hoàn trả buffer dựa trên lifecycle thực, bao gồm failure/cancellation |
   - slug: asynchronous-io-007
     title: Tiếp tục đọc ghi khi kết quả chỉ hoàn tất một phần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10127,7 +10127,7 @@ menu:
       | Bảo toàn dữ liệu giao thức | Dự đoán các phần còn thiếu của frame hoặc vùng file sau nhiều lần partial read/write |
   - slug: asynchronous-io-008
     title: Xử lý lỗi, ngắt, timeout và đóng channel
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10165,7 +10165,7 @@ menu:
       | Quản lý lifecycle | Viết checklist dọn channel/group và xử lý callback thất bại trong shutdown |
   - slug: asynchronous-io-009
     title: Giới hạn số thao tác đồng thời và áp lực lên tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10203,7 +10203,7 @@ menu:
       | Điều chỉnh qua quan sát | Phân tích queue length, latency, throughput, memory và starvation để đặt backpressure |
   - slug: asynchronous-io-010
     title: Lựa chọn blocking, selector hoặc API bất đồng bộ theo bài toán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10244,7 +10244,7 @@ menu:
   childs:
   - slug: watch-service-001
     title: WatchService, Watchable và đăng ký thư mục
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10282,7 +10282,7 @@ menu:
       | Phân tích phạm vi | Dự đoán event nào có thể quan sát khi chỉ đăng ký thư mục cha. |
   - slug: watch-service-002
     title: ENTRY_CREATE, ENTRY_DELETE và ENTRY_MODIFY
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10320,7 +10320,7 @@ menu:
       | Chọn chính sách đồng bộ | Đề xuất quét đối chiếu sau overflow và ghi nhận event lặp theo nghiệp vụ. |
   - slug: watch-service-003
     title: WatchKey, pollEvents và đường dẫn tương đối của sự kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10358,7 +10358,7 @@ menu:
       | Xử lý event đặc biệt | Chỉ ra trường hợp overflow, context null và race khi file bị xóa/thay thế. |
   - slug: watch-service-004
     title: take, poll và vòng xử lý sự kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10396,7 +10396,7 @@ menu:
       | Thiết kế dừng an toàn | Giải thích phản ứng trước interrupt và `ClosedWatchServiceException`. |
   - slug: watch-service-005
     title: reset key và trạng thái đăng ký không còn hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10434,7 +10434,7 @@ menu:
       | Thiết kế phục hồi | Nêu điều kiện kiểm tra thư mục và đăng ký key mới sau mất registration. |
   - slug: watch-service-006
     title: OVERFLOW và nhu cầu quét lại trạng thái
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10472,7 +10472,7 @@ menu:
       | Xử lý race đồng bộ | Giải thích nguy cơ file biến mất/chỉnh sửa khi rescan và cách kiểm tra lại. |
   - slug: watch-service-007
     title: Đăng ký đệ quy và thư mục được tạo mới
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10510,7 +10510,7 @@ menu:
       | Kiểm soát độ an toàn | Mô tả quy tắc symlink và giới hạn tài nguyên native khi có nhiều thư mục. |
   - slug: watch-service-008
     title: Sự kiện lặp, gộp và thời điểm nội dung tệp chưa hoàn tất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10548,7 +10548,7 @@ menu:
       | Phục hồi dữ liệu | Kết hợp event với rescan và kiểm chứng file tại thời điểm xử lý. |
   - slug: watch-service-009
     title: Giới hạn phụ thuộc nền tảng và network file system
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10586,7 +10586,7 @@ menu:
       | Chọn nguồn dữ liệu sự thật | Phân tích yêu cầu phản hồi nhanh so với yêu cầu không mất giao dịch thay đổi. |
   - slug: watch-service-010
     title: Đóng WatchService và dừng luồng chờ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10627,7 +10627,7 @@ menu:
   childs:
   - slug: compression-and-archives-001
     title: Phân biệt nén GZIP với archive ZIP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10663,7 +10663,7 @@ menu:
       | Nhận diện giới hạn | Phân tích ví dụ zip-slip, decompression bomb và lý do checksum không xác thực nguồn. |
   - slug: compression-and-archives-002
     title: GZIPInputStream và GZIPOutputStream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10699,7 +10699,7 @@ menu:
       | Giải nén có quota | Đếm byte giải nén trong vòng đọc, từ chối vượt ngưỡng và xử lý tệp hỏng. |
   - slug: compression-and-archives-003
     title: ZipInputStream, ZipOutputStream và ZipEntry
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10735,7 +10735,7 @@ menu:
       | Phân tích metadata | Giải thích mức độ tin cậy của tên, size, CRC, charset và khác biệt STORED/DEFLATED. |
   - slug: compression-and-archives-004
     title: putNextEntry, closeEntry và hoàn tất archive
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10771,7 +10771,7 @@ menu:
       | Ghi STORED chính xác | Tính trước byte length và CRC32, khai báo chúng trên ZipEntry và kiểm chứng đọc lại. |
   - slug: compression-and-archives-005
     title: finish khác flush và close
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10807,7 +10807,7 @@ menu:
       | Xử lý lỗi hoàn tất | Nhận biết failure tại `finish`/`close`, từ chối công bố output chưa hoàn chỉnh. |
   - slug: compression-and-archives-006
     title: ZipFile truy cập từng entry và quản lý vòng đời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10843,7 +10843,7 @@ menu:
       | So sánh chiến lược truy cập | Chọn ZipFile hay ZipInputStream dựa trên nguồn file/stream và nhu cầu truy cập ngẫu nhiên. |
   - slug: compression-and-archives-007
     title: Charset tên entry và metadata của archive
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10879,7 +10879,7 @@ menu:
       | Thiết kế tương thích | Đề xuất quy ước UTF-8, dấu phân cách `/`, chính sách tên và kiểm tra khi nhận legacy archive. |
   - slug: compression-and-archives-008
     title: JarFile, JarInputStream và manifest ở mức I/O
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10915,7 +10915,7 @@ menu:
       | Giải thích giới hạn metadata | Nêu ảnh hưởng của vị trí manifest, chữ ký và multi-release JAR tới việc diễn giải archive. |
   - slug: compression-and-archives-009
     title: Deflater, Inflater và phạm vi điều khiển mức nén
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10951,7 +10951,7 @@ menu:
       | Chọn wrapper phù hợp | Giải thích khi cần nowrap/zlib wrapper so với GZIP và ZIP, đồng thời áp quota cho output. |
   - slug: compression-and-archives-010
     title: CRC32, Adler32 và giới hạn của checksum
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10987,7 +10987,7 @@ menu:
       | Gắn checksum với format | Mô tả byte chưa nén cần kiểm tra ở entry ZIP hoặc trailer GZIP theo đúng hợp đồng định dạng. |
   - slug: compression-and-archives-011
     title: Giới hạn dung lượng, số entry và tỷ lệ giải nén
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11023,7 +11023,7 @@ menu:
       | Xử lý archive thất bại | Mô tả cleanup staging, trạng thái lỗi và kiểm thử archive có entry lớn hoặc quá nhiều entry. |
   - slug: compression-and-archives-012
     title: Giải nén đúng thư mục đích và xử lý đường dẫn entry
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11062,7 +11062,7 @@ menu:
   childs:
   - slug: serialization-basics-001
     title: Tuần tự hóa (serialization), Serializable và việc lưu đồ thị đối tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -11098,7 +11098,7 @@ menu:
       | Đánh giá sử dụng | Nêu phạm vi tin cậy và rủi ro khi nhận một object stream bất kỳ. |
   - slug: serialization-basics-002
     title: ObjectOutputStream và ObjectInputStream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11134,7 +11134,7 @@ menu:
       | Xử lý input | Giải thích nơi cấu hình ObjectInputFilter và phân loại lỗi I/O. |
   - slug: serialization-basics-003
     title: writeObject, readObject và định dạng stream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11170,7 +11170,7 @@ menu:
       | Chẩn đoán format | Giải thích lỗi stream corruption và lệch thứ tự đọc ghi. |
   - slug: serialization-basics-004
     title: Tham chiếu dùng chung, vòng tham chiếu và object handle
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11206,7 +11206,7 @@ menu:
       | So sánh giải pháp | Chọn writeObject/reset/writeUnshared theo snapshot và sharing. |
   - slug: serialization-basics-005
     title: Trường transient, static và trạng thái mặc định được lưu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -11242,7 +11242,7 @@ menu:
       | Bảo vệ invariant | Phác thảo hook tái dựng cache transient khi cần. |
   - slug: serialization-basics-006
     title: serialVersionUID và tương thích lớp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11278,7 +11278,7 @@ menu:
       | Kiểm thử compatibility | Thiết kế thao tác write V1, read V2 để xác nhận khả năng khôi phục. |
   - slug: serialization-basics-007
     title: NotSerializableException, InvalidClassException và StreamCorruptedException
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11314,7 +11314,7 @@ menu:
       | Chọn cách sửa | Xác định khi nào sửa graph, thay đổi class hay phục hồi byte stream. |
   - slug: serialization-basics-008
     title: Constructor của lớp Serializable và lớp cha không Serializable
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11350,7 +11350,7 @@ menu:
       | So sánh Externalizable | Phân biệt cơ chế khởi tạo và trách nhiệm lưu state. |
   - slug: serialization-basics-009
     title: Ghi lại đối tượng đã thay đổi, reset và cache handle
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11386,7 +11386,7 @@ menu:
       | Đánh giá unshared | Giải thích giới hạn nested sharing và tính nhất quán graph. |
   - slug: serialization-basics-010
     title: Stream header và lỗi khi nối tùy tiện nhiều object stream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11422,7 +11422,7 @@ menu:
       | Thiết kế framing | Phác họa nhiều segments có độ dài và reader riêng cho mỗi segment. |
   - slug: serialization-basics-011
     title: Khác biệt với định dạng trao đổi có schema độc lập Java
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11461,7 +11461,7 @@ menu:
   childs:
   - slug: advanced-serialization-001
     title: writeObject, readObject và defaultWriteObject, defaultReadObject
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11498,7 +11498,7 @@ menu:
       | Kiểm tra dữ liệu khôi phục | Thiết lập ví dụ serialize–deserialize, so sánh giá trị và phát hiện field hoặc invariant không còn hợp lệ. |
   - slug: advanced-serialization-002
     title: readObjectNoData và thay đổi hệ phân cấp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11535,7 +11535,7 @@ menu:
       | Quản lý bất biến khi nâng phiên bản | Đề xuất trạng thái mặc định hợp lệ hoặc exception thích hợp nếu không thể phục hồi. |
   - slug: advanced-serialization-003
     title: serialPersistentFields và điều khiển dạng lưu trữ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11572,7 +11572,7 @@ menu:
       | Kiểm tra compatibility | So sánh round-trip qua hai phiên bản class và nêu giới hạn của đổi kiểu hoặc UID. |
   - slug: advanced-serialization-004
     title: writeReplace, readResolve và thay thế đối tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11609,7 +11609,7 @@ menu:
       | Phân tích identity | Kiểm tra shared reference và singleton sau deserialize; chỉ ra các giới hạn của thay thế graph. |
   - slug: advanced-serialization-005
     title: Externalizable, writeExternal và readExternal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11647,7 +11647,7 @@ menu:
       | Đánh giá hạn chế | Phân biệt Externalizable với Serializable hooks và chỉ rõ nhiệm vụ bảo mật, validation, compatibility. |
   - slug: advanced-serialization-006
     title: Yêu cầu constructor public không tham số của Externalizable
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11684,7 +11684,7 @@ menu:
       | Sửa lỗi khôi phục | Chỉnh visibility/signature constructor và tách validation state sang readExternal phù hợp. |
   - slug: advanced-serialization-007
     title: Serializable với enum và record
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11721,7 +11721,7 @@ menu:
       | Đánh giá tiến hóa schema | Chỉ ra thay đổi component hoặc hằng enum có thể làm dữ liệu cũ không đọc được. |
   - slug: advanced-serialization-008
     title: '@Serial và kiểm tra khai báo thành viên đặc biệt'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11758,7 +11758,7 @@ menu:
       | Đánh giá phạm vi bảo vệ | Phân biệt kiểm tra khai báo lúc biên dịch với validation runtime hoặc security filtering. |
   - slug: advanced-serialization-009
     title: Kiểm tra bất biến sau khi khôi phục đối tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11796,7 +11796,7 @@ menu:
       | Thiết kế fail-closed | Nêu cách từ chối dữ liệu không hợp lệ với exception thay vì để object sai lọt ra caller. |
   - slug: advanced-serialization-010
     title: 'ObjectInputFilter: giới hạn lớp, độ sâu, số tham chiếu và độ dài mảng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11834,7 +11834,7 @@ menu:
       | Kiểm tra giới hạn phòng vệ | Dựng ví dụ vượt ngưỡng và nêu rõ filter không chứng minh data an toàn tuyệt đối. |
   - slug: advanced-serialization-011
     title: Filter theo stream, cấu hình JVM và phụ thuộc phiên bản JDK
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11872,7 +11872,7 @@ menu:
       | Kiểm chứng cấu hình | Thiết kế thử nghiệm đọc class hợp lệ và không hợp lệ trên từng ObjectInputStream. |
   - slug: advanced-serialization-012
     title: Không khôi phục trực tiếp dữ liệu đối tượng không tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11914,7 +11914,7 @@ menu:
   childs:
   - slug: safe-io-design-001
     title: Giới hạn kích thước đầu vào và lượng bộ nhớ sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11951,7 +11951,7 @@ menu:
       | Lập ngân sách bộ nhớ | Ước tính peak heap khi nhiều request cùng parse và đề xuất backpressure hợp lý. |
   - slug: safe-io-design-002
     title: Path traversal và ranh giới thư mục được phép
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11988,7 +11988,7 @@ menu:
       | Lập test traversal | Tạo các ca thử tên tuyệt đối, parent segment và ZIP Slip nhằm bảo vệ file đích. |
   - slug: safe-io-design-003
     title: Normalize không thay thế việc xử lý symbolic link
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12025,7 +12025,7 @@ menu:
       | Đánh giá rào cản | Nêu điều kiện `NOFOLLOW_LINKS` hữu ích và những lỗ hổng còn lại trước race. |
   - slug: safe-io-design-004
     title: 'TOCTOU: khoảng trống giữa kiểm tra và thao tác'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12062,7 +12062,7 @@ menu:
       | Đánh giá bảo đảm | Giải thích phạm vi atomicity và những rủi ro vẫn cần phòng vệ qua quyền OS. |
   - slug: safe-io-design-005
     title: SecureDirectoryStream và khả năng hỗ trợ của provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12099,7 +12099,7 @@ menu:
       | Đánh giá security boundary | Liệt kê giới hạn provider, symlink, ownership và kiểm thử trên filesystem đích. |
   - slug: safe-io-design-006
     title: Tạo tệp tạm có quyền phù hợp và dọn dẹp có kiểm soát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12136,7 +12136,7 @@ menu:
       | Quản lý cleanup | Xây dựng luồng hoàn thành, hủy, crash và sweeper cho file tạm còn sót. |
   - slug: safe-io-design-007
     title: Không ghi đè dữ liệu ngoài ý muốn khi mở hoặc copy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12173,7 +12173,7 @@ menu:
       | Thiết kế update an toàn | Mô tả tệp tạm, kiểm tra, close và move với điều kiện thay thế có chủ ý. |
   - slug: safe-io-design-008
     title: Kiểm tra tính toàn vẹn bằng hash khi bài toán yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12210,7 +12210,7 @@ menu:
       | Phân loại integrity mechanism | Chọn SHA-256, CRC, HMAC hoặc signature theo threat model có giải thích. |
   - slug: safe-io-design-009
     title: Tránh ghi dữ liệu nhạy cảm và đường dẫn nội bộ vào thông báo công khai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12247,7 +12247,7 @@ menu:
       | Kiểm thử rò rỉ | Tạo file/path mồi có marker nhạy cảm để assert response/log công khai không chứa marker. |
   - slug: safe-io-design-010
     title: Phân biệt quyền hệ điều hành với các cơ chế bảo mật Java lịch sử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12288,7 +12288,7 @@ menu:
   childs:
   - slug: performance-and-large-files-001
     title: Xử lý từng khối thay vì đưa toàn bộ tệp vào bộ nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -12326,7 +12326,7 @@ menu:
       | Giữ giới hạn bộ nhớ | Tính ngân sách buffer theo concurrency, đề xuất quota và tránh tích lũy chunk trong queue vô hạn. |
   - slug: performance-and-large-files-002
     title: Chọn kích thước buffer theo phép đo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12364,7 +12364,7 @@ menu:
       | Kiểm soát công bằng | Giải thích ảnh hưởng page cache, JIT, GC và mức đồng thời khi so sánh. |
   - slug: performance-and-large-files-003
     title: Chi phí syscall, chuyển đổi charset và số lớp bọc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12402,7 +12402,7 @@ menu:
       | Loại công việc thừa | Chọn byte-copy cho copy nguyên dạng và charset-aware Reader cho xử lý text. |
   - slug: performance-and-large-files-004
     title: So sánh stream có bộ đệm, Files.copy và FileChannel
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12440,7 +12440,7 @@ menu:
       | Thiết kế workflow an toàn | Lựa chọn CREATE_NEW/REPLACE_EXISTING, staging, cleanup và kiểm tra filesystem constraints. |
   - slug: performance-and-large-files-005
     title: Heap buffer, direct memory và áp lực bộ nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12478,7 +12478,7 @@ menu:
       | Kiểm tra vòng đời ByteBuffer | Giải thích `position/limit/flip/clear`, pooling và ownership không gây race. |
   - slug: performance-and-large-files-006
     title: Giới hạn đọc song song và thứ tự ghép kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12516,7 +12516,7 @@ menu:
       | Giới hạn concurrency | Thiết kế giới hạn task/FD/buffer và cleanup khi Future thất bại. |
   - slug: performance-and-large-files-007
     title: Đo throughput, latency và mức sử dụng bộ nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12554,7 +12554,7 @@ menu:
       | Đọc kết quả nhiều chiều | Đề xuất phương án tối ưu sau khi cân cả throughput, latency và memory. |
   - slug: performance-and-large-files-008
     title: Ảnh hưởng của cache hệ điều hành khi benchmark
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12592,7 +12592,7 @@ menu:
       | Phân biệt cache/durability | Đặt page cache, Java buffer và write-back vào các tầng đúng. |
   - slug: performance-and-large-files-009
     title: Không mặc định NIO hoặc memory mapping luôn nhanh hơn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12630,7 +12630,7 @@ menu:
       | Thiết kế so sánh đúng | Cân cả correctness, memory, cache state và throughput/latency trước khi kết luận. |
   - slug: performance-and-large-files-010
     title: Giới hạn file descriptor và số tài nguyên đang mở
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12671,7 +12671,7 @@ menu:
   childs:
   - slug: testing-and-diagnostics-001
     title: Kiểm thử bằng stream bộ nhớ trước khi phụ thuộc tệp thật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -12707,7 +12707,7 @@ menu:
       | Tiêm lỗi | Tạo fake stream giới hạn read hoặc ném IOException rồi kiểm tra nhánh lỗi. |
   - slug: testing-and-diagnostics-002
     title: Tạo thư mục tạm riêng cho từng kịch bản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -12743,7 +12743,7 @@ menu:
       | Chạy test độc lập | Giải thích vì sao fixture chạy song song không chia sẻ path dễ gây race. |
   - slug: testing-and-diagnostics-003
     title: Kiểm tra nội dung byte chính xác và round-trip văn bản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12779,7 +12779,7 @@ menu:
       | Chẩn đoán sai khác | Đưa ra báo cáo length, offset và vùng hex an toàn khi fixture không khớp. |
   - slug: testing-and-diagnostics-004
     title: Dữ liệu Unicode, BOM và ký tự bị chia giữa các khối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12815,7 +12815,7 @@ menu:
       | Giải mã streaming | Chọn InputStreamReader hoặc decoder trạng thái và chứng minh kết quả không phụ thuộc kích thước chunk. |
   - slug: testing-and-diagnostics-005
     title: Tệp rỗng, tệp lớn, EOF sớm và bản ghi không hoàn chỉnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12851,7 +12851,7 @@ menu:
       | Thiết kế edge tests | Lập ma trận rỗng, ngắn, file lớn, thiếu header/payload và partial read. |
   - slug: testing-and-diagnostics-006
     title: Mô phỏng partial read, partial write và lỗi giữa chừng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12887,7 +12887,7 @@ menu:
       | Thiết kế recovery | Giải thích khi nào có thể retry an toàn và khi nào phải rollback hoặc ghi file tạm. |
   - slug: testing-and-diagnostics-007
     title: Kiểm tra tài nguyên được đóng khi có lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12923,7 +12923,7 @@ menu:
       | Thiết kế ownership | Quy định ai mở/đóng stream và xác minh không leak file handle sau khi exception. |
   - slug: testing-and-diagnostics-008
     title: Kiểm tra symbolic link, quyền và hành vi theo nền tảng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12959,7 +12959,7 @@ menu:
       | Phân tích race | Giải thích nguy cơ thay đường dẫn giữa check và use và thiết kế thao tác chịu IOException. |
   - slug: testing-and-diagnostics-009
     title: Chẩn đoán sai working directory, charset và đường dẫn resource
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12995,7 +12995,7 @@ menu:
       | Kiểm tra charset | So sánh byte đầu vào và text sau decode với charset được đặc tả. |
   - slug: testing-and-diagnostics-010
     title: Chẩn đoán dữ liệu chưa flush, file handle còn mở và buffer sai trạng thái
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13031,7 +13031,7 @@ menu:
       | Kiểm tra ByteBuffer | Phát hiện position/limit sai và sửa vòng ghi channel với hasRemaining. |
   - slug: testing-and-diagnostics-011
     title: Kiểm tra event, callback và thao tác đồng thời theo cách xác định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13070,7 +13070,7 @@ menu:
   childs:
   - slug: practical-exercises-001
     title: Sao chép tệp nhị phân với buffer giới hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13106,7 +13106,7 @@ menu:
       | Thiết kế chính sách lỗi | Nêu trạng thái đích khi copy dở dang và cách bảo vệ dữ liệu sẵn có. |
   - slug: practical-exercises-002
     title: Chuyển văn bản giữa hai charset có kiểm tra lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13142,7 +13142,7 @@ menu:
       | Chọn chính sách dữ liệu | So sánh `REPORT`, `REPLACE` và `IGNORE` theo mục tiêu bảo toàn văn bản. |
   - slug: practical-exercises-003
     title: Đọc file lớn theo dòng và thống kê dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13178,7 +13178,7 @@ menu:
       | Phân tích giới hạn | Chỉ ra khi nào `Files.lines`/`BufferedReader` vẫn có thể làm tăng RAM và đề xuất ràng buộc hợp lý. |
   - slug: practical-exercises-004
     title: Thiết kế định dạng nhị phân có version và length
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13214,7 +13214,7 @@ menu:
       | Kiểm thử parser phòng vệ | Tạo ca magic sai, version không hỗ trợ, length âm/quá lớn và EOF giữa frame. |
   - slug: practical-exercises-005
     title: Xây dựng công cụ duyệt cây và lọc tệp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13250,7 +13250,7 @@ menu:
       | Đánh giá lỗi/symlink | Thiết kế ca truy cập thất bại, symbolic link và thư mục thay đổi khi duyệt. |
   - slug: practical-exercises-006
     title: Cập nhật tệp bằng ghi tạm và thay thế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13286,7 +13286,7 @@ menu:
       | Chọn bảo đảm | Đánh giá khác biệt giữa atomic visibility, durability và đồng bộ multi-writer. |
   - slug: practical-exercises-007
     title: So sánh RandomAccessFile với FileChannel trên bản ghi cố định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13322,7 +13322,7 @@ menu:
       | Phân tích đánh đổi | Nêu tiêu chí chọn API theo positional I/O, primitive, buffer và pattern truy cập. |
   - slug: practical-exercises-008
     title: Xây dựng vòng selector cho giao tiếp TCP đơn giản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13358,7 +13358,7 @@ menu:
       | Đánh giá backpressure | Phân tích giới hạn queue/output buffer và lý do chỉ bật `OP_WRITE` khi còn pending bytes. |
   - slug: practical-exercises-009
     title: Theo dõi thư mục bằng WatchService có xử lý overflow
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13394,7 +13394,7 @@ menu:
       | Lập chính sách consistency | Nêu giới hạn độ tin cậy event, TOCTOU và chính sách dừng/khôi phục watcher. |
   - slug: practical-exercises-010
     title: Nén, giải nén archive có giới hạn và kiểm tra đường dẫn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13430,7 +13430,7 @@ menu:
       | Đo quota thực tế | Tính tổng byte đã giải nén và số entry để phát hiện vi phạm trong lúc streaming. |
   - slug: practical-exercises-011
     title: Minh họa serialization và cấu hình ObjectInputFilter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13466,7 +13466,7 @@ menu:
       | Đánh giá dữ liệu không tin cậy | Giải thích vì sao cần lựa chọn định dạng khác hoặc giới hạn nguồn, không dựa hoàn toàn vào filter. |
   - slug: practical-exercises-012
     title: Hoàn thiện ví dụ tích hợp với kiểm thử các nhánh thất bại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13505,7 +13505,7 @@ menu:
   childs:
   - slug: reference-tables-001
     title: Bảng chọn InputStream, Reader, Files hoặc Channel
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -13543,7 +13543,7 @@ menu:
       | Phòng tránh chọn nhầm | Nhận diện lỗi đọc byte như ký tự, giữ toàn bộ dữ liệu quá lớn trong RAM và bỏ quên close |
   - slug: reference-tables-002
     title: Bảng charset và quy tắc chuyển byte sang ký tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13581,7 +13581,7 @@ menu:
       | Chẩn đoán mojibake | Kiểm tra bytes gốc, charset ghi/đọc và sửa khâu giải mã không nhất quán |
   - slug: reference-tables-003
     title: Bảng biến đổi trạng thái Buffer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13619,7 +13619,7 @@ menu:
       | Phân tích view và mark | Dự đoán ảnh hưởng của truy cập absolute, duplicate/slice và giảm limit |
   - slug: reference-tables-004
     title: Bảng OpenOption, CopyOption, LinkOption và FileVisitOption
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13657,7 +13657,7 @@ menu:
       | Đánh giá symlink và provider | Thiết kế xử lý follow/nofollow và dự đoán lỗi khi không hỗ trợ atomic move |
   - slug: reference-tables-005
     title: Bảng trách nhiệm đóng tài nguyên theo từng API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13695,7 +13695,7 @@ menu:
       | Chẩn đoán cleanup | Đọc exception và suppressed exceptions khi close xảy ra đồng thời với lỗi xử lý |
   - slug: reference-tables-006
     title: Bảng lỗi I/O thường gặp và thông tin cần kiểm tra
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13733,7 +13733,7 @@ menu:
       | Chọn biện pháp xử lý | Phân biệt sửa input/config/permission với retry có giới hạn hoặc dừng thao tác |
   - slug: reference-tables-007
     title: Bảng API truyền thống, NIO, NIO.2 và các mốc phiên bản
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -13771,7 +13771,7 @@ menu:
       | Chọn đường nâng cấp | Đề xuất API theo nhu cầu và phiên bản Java thực tế của module |
   - slug: reference-tables-008
     title: Tra cứu Javadoc, Serialization Specification và khả năng của provider
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''

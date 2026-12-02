@@ -1,0 +1,352 @@
+menu:
+- level1: ActiveMQ Overview
+  level2:
+  - What ActiveMQ is and the broker's role in application integration
+  - System decoupling, asynchronous processing, and absorbing traffic spikes
+  - Relationship between producer, broker, destination, consumer, and subscription
+  - Lifecycle of a message from send to processing completion
+  - Distinguishing commands, events, and request-reply payloads
+  - Distinguishing JMS/Jakarta Messaging, wire protocols, and broker products
+  - When to use ActiveMQ; when to consider HTTP, RabbitMQ, or Kafka
+  - Prerequisites and learning path from a single broker to multi-broker topologies
+- level1: Classic vs. Artemis
+  level2:
+  - Comparing ActiveMQ Classic and Artemis in architecture, configuration, and ecosystem
+  - Compatibility matrix for broker, client, JDK, and JMS API versions
+  - Distinguishing javax.jms and jakarta.jms namespaces when choosing libraries
+  - Checking support for JMSContext, asynchronous send, and shared subscriptions by version
+  - Limitations of the Classic Jakarta transition client for embedded brokers and VM transport
+  - Distinguishing OpenWire compatibility from feature parity between both brokers
+  - Criteria for choosing a broker for greenfield and existing JMS systems
+- level1: Lab Environment Setup
+  level2:
+  - Preparing JDK, Gradle, Docker, and messaging CLI tools
+  - Running standalone Classic and locating activemq.xml
+  - Creating an Artemis broker instance and locating broker.xml, bootstrap.xml, and management.xml
+  - Running Classic and Artemis with Docker Compose using isolated ports and credentials
+  - Mounting data volumes and distinguishing container restarts from fresh broker initialization
+  - Verifying connectivity via CLI, web console, and a minimal producer-consumer pair
+  - Managing configuration, secrets, and image tags for reproducible environments
+  - Stopping the environment, preserving data, and resetting lab state cleanly
+- level1: Broker Architecture
+  level2:
+  - Components for connection handling, routing, storage, and message dispatch
+  - Processing flow from transport to storage and send acknowledgment
+  - Distinguishing pending, in-flight, and acknowledged messages
+  - Boundaries between broker memory, client memory, and on-disk storage
+  - Relationship between destinations, subscriptions, and message retention lifecycle
+  - Differences between standalone brokers and embedded in-process brokers
+  - Distinguishing consumer scaling, broker scaling, and data redundancy
+- level1: Queues and Topics
+  level2:
+  - Queues and the competing consumers model
+  - Topics and the one-copy-per-subscription broadcast model
+  - Non-durable subscriptions and behavior when consumers go offline
+  - Durable subscriptions, client ID, and subscription names
+  - Shared subscriptions and support limits by broker, client, and version
+  - Distinguishing destination durability, subscription durability, and persistent delivery mode
+  - Temporary queues, temporary topics, and connection lifecycle binding
+  - Destination naming conventions, pre-provisioning, and lifecycle management
+- level1: Classic Routing
+  level2:
+  - Static destination creation vs. auto-creation on client connect
+  - Destination policies and name-based policy matching
+  - Classic wildcards and matching scope
+  - Virtual Topics and independent consumer queues
+  - Composite destinations and sending a message to multiple targets
+  - Advisory messages and tracking broker state changes
+  - Retroactive consumers, subscription recovery, and retention limits
+  - Purging inactive destinations without accidental data loss
+- level1: Artemis Routing
+  level2:
+  - Addresses, queues, bindings, and routing types in the Artemis model
+  - Anycast routing and distributing messages to a queue
+  - Multicast routing and copying messages to subscribed queues
+  - Mapping JMS Queues, Topics, and subscriptions to Artemis addresses and queues
+  - Fully Qualified Queue Names (FQQN) for explicit address::queue targeting
+  - Address settings, wildcards, and policy matching scope
+  - Policy-driven auto-creation and auto-deletion of addresses and queues
+  - Queue-level filters vs. consumer-side selectors
+  - Diverts, transformers, and message stream splitting
+  - 'Ring queues, last-value queues, and non-destructive queues: purpose and limits'
+- level1: Connection Protocols
+  level2:
+  - Distinguishing client messaging APIs from wire protocols
+  - OpenWire in Classic and compatibility in Artemis
+  - Artemis Core protocol and choosing the Core client
+  - AMQP 1.0 and integrating non-Java clients
+  - STOMP, MQTT, and protocol semantic mapping limitations
+  - Classic transport connectors vs. Artemis acceptors and connectors
+  - Configuring URIs, ports, timeouts, and dead-connection detection
+  - 'TCP, TLS, WebSocket, and VM transports: usage scope'
+  - Mapping data types, headers, and acknowledgments across protocols
+- level1: JMS Programming
+  level2:
+  - ConnectionFactory, Connection, Session, and each object's responsibilities
+  - MessageProducer, MessageConsumer, and Destination
+  - 'Connection lifecycle: create, start, stop, and close'
+  - Creating a Session with transaction and acknowledgment modes
+  - Thread-sharing constraints for Sessions, producers, and consumers
+  - Synchronous send and receive with the classic JMS API
+  - MessageListener and asynchronous message consumption
+  - JMSContext, JMSProducer, JMSConsumer, and verifying provider support
+  - ExceptionListener, JMSException, and business errors in handlers
+  - JNDI lookup, programmatic configuration, and safe resource management
+- level1: Message Design
+  level2:
+  - Structure of JMS Message headers, properties, and body
+  - TextMessage, BytesMessage, MapMessage, StreamMessage, and ObjectMessage
+  - JMSMessageID, JMSCorrelationID, JMSReplyTo, and business identifiers
+  - JMSDestination, JMSType, JMSTimestamp, and provider-managed headers
+  - JMSDeliveryMode, JMSPriority, JMSExpiration, and redelivery flags
+  - JSON payloads, character encoding, and cross-application type conversion
+  - Schema design, versioning, and backward-compatible contract evolution
+  - Properties for selectors, routing, and processing trace context
+  - Payload size limits, sensitive data, and Java serialization risks
+- level1: Producers
+  level2:
+  - Sending to a fixed destination vs. dynamically resolved destinations
+  - Configuring persistent, non-persistent, priority, and time-to-live options
+  - Distinguishing synchronous send, asynchronous send, and broker acknowledgment
+  - Boundary between successful send and consumer-side business completion
+  - Send timeouts and indeterminate outcomes after connection loss
+  - Sending multiple messages in one transaction and batch size limits
+  - Reusing connections, sessions, and producers instead of per-message allocation
+  - Managing producer retries without duplicating messages
+- level1: Consumers
+  level2:
+  - Receiving with receive, receiveNoWait, and timeouts
+  - Receiving with MessageListener and consumer lifecycle
+  - Message selectors, expression syntax, and dispatch impact
+  - Using QueueBrowser to inspect queues without consuming messages
+  - Competing consumers and distributing work across processes
+  - Exclusive consumers, consumer priority, and broker-specific limits
+  - Managing durable subscriptions, noLocal, and unsubscribe operations
+  - Pausing intake, draining in-flight work, and shutting down consumers safely
+- level1: Acknowledgments and Transactions
+  level2:
+  - AUTO_ACKNOWLEDGE and acknowledgment timing by receive mode
+  - CLIENT_ACKNOWLEDGE and session-wide acknowledgment scope
+  - DUPS_OK_ACKNOWLEDGE and the trade-off between ack overhead and redelivery
+  - Session.recover and redelivery in non-transacted sessions
+  - 'Transacted Session: commit, rollback, and local transaction boundaries'
+  - Consume-process-produce transactions within a single JMS Session
+  - Distinguishing local JMS transactions from database transactions
+  - XA/JTA distributed transactions and resource coordination overhead
+  - Provider-specific acknowledgment modes and code portability
+- level1: Reliability and Delivery Guarantees
+  level2:
+  - At-most-once, at-least-once, and the scope of each guarantee
+  - Analyzing failure points across send, persist, dispatch, DB update, and ack
+  - Why persistent messages alone do not guarantee exactly-once business processing
+  - Detecting duplicate messages using stable business identifiers
+  - Idempotent consumers with an inbox table, unique constraints, and DB transactions
+  - Transactional outbox for coordinating database updates and message publishing
+  - Artemis duplicate detection vs. application-level business deduplication
+  - Handling indeterminate commit outcomes on connection drop
+  - Distinguishing durability, availability, and recoverability
+- level1: Redelivery and Dead Letter Queues
+  level2:
+  - Distinguishing client retries, broker redelivery, and manual replay
+  - JMSRedelivered, JMSXDeliveryCount, and tracking delivery attempts
+  - Classic client-side redelivery policy vs. broker redelivery plugin
+  - Artemis redelivery delay, backoff multiplier, and max delivery attempts
+  - Distinguishing transient failures, permanent failures, and poison messages
+  - Classic Dead Letter Queue and Individual Dead Letter Strategy
+  - Artemis dead-letter address, expiry address, and associated queues
+  - Designing retry schedules to avoid tight loops and retry storms
+  - Inspecting, fixing, and replaying DLQ messages with duplicate protection
+- level1: Ordering and Scheduling
+  level2:
+  - Ordering guarantees with a single producer, Session, and consumer
+  - How multiple consumers, prefetch, priority, rollback, and failover affect ordering
+  - Message groups with JMSXGroupID and key-based dispatch
+  - Closing groups, group rebalancing, and hot-group bottlenecks
+  - Exclusive consumers or exclusive queues for strict sequential flows
+  - Message priority and starvation risk for low-priority messages
+  - Time-to-live, expiration, and handling stale messages
+  - Classic scheduled messages with schedulerSupport and AMQ_SCHEDULED_*
+  - Artemis scheduled delivery vs. JMS delivery delay
+  - Distinguishing delayed delivery, business job scheduling, and retries
+- level1: Classic Persistence and Storage
+  level2:
+  - KahaDB journal, index, and startup recovery
+  - MultiKahaDB and separating storage by destination
+  - JDBC persistence and database dependencies
+  - Disk sync policies and latency vs. durability trade-offs
+  - Message cursors, pending messages, and temp store spilling under backlog
+  - Journal compaction, open transactions, and subscriptions pinning log files
+  - Consistent backup and restore by persistence adapter type
+- level1: Artemis Persistence and Storage
+  level2:
+  - Bindings journal, message journal, paging, and large-messages directory
+  - NIO and ASYNCIO journals and runtime environment requirements
+  - JDBC store vs. file journal selection criteria
+  - Durability of send and commit with journal sync policies
+  - Message paging when exceeding memory limits
+  - Large messages and streaming body processing
+  - Reclaiming journal files, pages, and unreferenced message data
+  - Offline tools for inspecting, exporting, importing, and recovering store data
+- level1: Flow Control and Backpressure
+  level2:
+  - Backpressure and the relationship between publish rate, consume rate, and backlog
+  - Classic prefetch limits and their impact on load distribution
+  - Classic producer flow control with memoryUsage, storeUsage, and tempUsage
+  - Cursor memory and per-destination limits in Classic
+  - consumerWindowSize, producerWindowSize, and Artemis Core client credit flow
+  - 'Artemis address-full policies: PAGE, BLOCK, FAIL, and DROP'
+  - Global broker limits, address limits, and disk usage thresholds
+  - Detecting slow consumers, rate limiting, and protecting downstream systems
+  - Tuning timeouts, consumer concurrency, and prefetch using measured metrics
+- level1: Spring Boot Integration
+  level2:
+  - Choosing spring-boot-starter-activemq vs. spring-boot-starter-artemis
+  - Managing dependency versions and avoiding mixed javax.jms and jakarta.jms
+  - Configuring Classic via spring.activemq.* and Artemis via spring.artemis.*
+  - Connecting to external brokers vs. embedded broker conditions
+  - Auto-configured ConnectionFactory and when custom beans are needed
+  - Distinguishing CachingConnectionFactory from JmsPoolConnectionFactory
+  - Configuring profiles, credentials, broker URLs, TLS, and timeouts
+  - Configuring multiple brokers or ConnectionFactories in one application
+  - Validating effective configuration and connectivity before running business flows
+- level1: Spring JMS
+  level2:
+  - JmsTemplate and JmsMessagingTemplate in the messaging layer
+  - convertAndSend, receiveAndConvert, and MessagePostProcessor
+  - MessageConverter for JSON, type IDs, and header mapping
+  - DestinationResolver, Queue, Topic, and pubSubDomain
+  - '@JmsListener and DefaultJmsListenerContainerFactory'
+  - Listener concurrency and its relationship with Sessions, ordering, and load
+  - sessionTransacted, JmsTransactionManager, and listener transaction management
+  - ErrorHandler, listener exceptions, and impact on redelivery
+  - Durable subscriptions, shared subscriptions, and provider-aware client identity
+  - '@SendTo, request-reply, and propagating JMSCorrelationID'
+  - Managing listener container startup, shutdown, and connection recovery
+- level1: Messaging Integration Patterns
+  level2:
+  - Work queues and background consumer worker pools
+  - Broadcasting events with Topics, Virtual Topics, or multicast
+  - Request-reply with reply queues, correlation IDs, and timeouts
+  - Message selectors, filters, and property-based routing
+  - Transforming messages across contracts and schema versions
+  - Fan-out, scatter-gather aggregation, and handling missing replies
+  - Integrating ActiveMQ with Apache Camel or Spring Integration
+  - Outbox, inbox, and step-by-step workflow orchestration
+  - Cross-protocol bridging and verifying message integrity
+- level1: Security
+  level2:
+  - Distinguishing connection authentication from destination authorization
+  - Users, JAAS, LDAP, and broker-specific authentication configuration
+  - Classic authorization policies vs. Artemis security settings
+  - Least-privilege permissions for send, consume, create, delete, and admin
+  - TLS, mTLS, keystores, truststores, and hostname verification
+  - Network isolation for protocol ports, web console, JMX, and Jolokia
+  - Secrets management, certificate rotation, and password rollover
+  - Securing ObjectMessage, trusted packages, and deserialization risks
+  - Per-application connection, message size, and resource limits
+  - Tracking patches, security advisories, and administrative audit logs
+- level1: High Availability
+  level2:
+  - Defining RTO, RPO targets, and failure domains
+  - Classic shared-file-system and JDBC master/slave locking
+  - Artemis primary/backup with shared store
+  - Artemis primary/backup with replication
+  - Distinguishing HA, load balancing, network of brokers, and clustering
+  - Split-brain, network partitions, and failover quorum coordination
+  - Classic failover transport vs. Artemis client reconnect configuration
+  - Recovering consumers, subscriptions, and transactions after failover
+  - Failback, controlled restarts, and failure drills
+  - Reconciling persistent data and in-flight messages after broker switchover
+- level1: Multi-Broker Topologies
+  level2:
+  - Classic network of brokers and store-and-forward mechanics
+  - Network connectors, duplex mode, destination filters, and network TTL
+  - Consumer demand, advisories, and messages stranded on intermediate brokers
+  - Ordering and data availability limits in a network of brokers
+  - Artemis cluster connections, node discovery, and load distribution
+  - Artemis message redistribution when consumers move
+  - Artemis Core bridges for reliable broker-to-broker forwarding
+  - Artemis federation and broker mirroring vs. HA replication
+  - Designing cross-region links under latency, packet loss, and bandwidth caps
+- level1: Monitoring and Observability
+  level2:
+  - Classic Web Console, JMX, and per-destination metrics
+  - Artemis Management Console, CLI, JMX, and management API
+  - Queue depth, in-flight count, enqueue, dequeue, and throughput rates
+  - Oldest message age, queue wait time, and end-to-end latency
+  - Consumer count, connection count, and session count
+  - Memory, store, temp, paging, journal, and disk utilization
+  - Tracking redeliveries, DLQ growth, expirations, and auth failures
+  - Collecting metrics, Prometheus integration, and alert design
+  - Correlation IDs, structured logging, and distributed trace propagation
+  - Distinguishing broker liveness, readiness, and active business flow health
+- level1: Performance Tuning
+  level2:
+  - Designing benchmarks around throughput, p95/p99 latency, and error rate
+  - Impact of message size, persistence, TLS, and transactions
+  - Tuning connection, session, producer, and consumer counts
+  - Tuning prefetch, flow-control windows, and transaction batch sizes
+  - Analyzing overhead of selectors, priority, message groups, and topic fan-out
+  - Measuring journal, disk I/O, network, CPU, heap, and GC overhead
+  - Estimating backlog capacity, catch-up rate, and queue drain time
+  - Evaluating steady load, burst spikes, and sustained overload
+  - Benchmarking Classic vs. Artemis under equivalent delivery guarantees
+- level1: Testing
+  level2:
+  - Distinguishing handler logic tests from broker semantic tests
+  - Running real brokers with Testcontainers or test-scoped containers
+  - Testing Queue, Topic, and durable subscription messaging
+  - Testing schemas, converters, headers, and selectors
+  - Testing commit, rollback, recover, and acknowledgment scope
+  - Testing redelivery, DLQ routing, TTL, and scheduled delivery
+  - Testing duplicate messages, idempotent consumers, and outbox flows
+  - Testing crashes after database commit but before broker ack
+  - Testing disconnects, restarts, failover, and subscription recovery
+  - Awaiting async assertions, isolating destinations, and cleaning test state
+- level1: Operations and Maintenance
+  level2:
+  - Packaging standalone broker images, configuration, and data directories
+  - Managing volumes, file permissions, and storage performance requirements
+  - Resource limits, JVM heap sizing, and disk headroom planning
+  - Graceful shutdown, pausing intake, and draining in-flight messages
+  - Safe browse, move, retry, and purge operations with data guardrails
+  - Backing up configuration and store data with restore drills
+  - Upgrading brokers, clients, and config schemas with rollback plans
+  - Deploying single and multi-broker topologies on Kubernetes with stable identity and storage
+  - Managing destinations, orphaned subscriptions, and retention policies
+  - Runbooks for backlog growth, DLQ spikes, and storage exhaustion
+- level1: Troubleshooting
+  level2:
+  - Connection failures from URI, port, DNS, credentials, or TLS mismatches
+  - Blocked producers from flow control, full stores, or missing acks
+  - Consumers receiving nothing due to unstarted Connection, selectors, or wrong destination
+  - Queue vs. Topic mismatches and anycast vs. multicast routing mistakes
+  - Stuck in-flight messages from prefetch, unclosed transactions, or slow consumers
+  - Duplicate processing from timeouts, reconnects, rollbacks, or missing idempotency
+  - Lost or expired messages from delivery mode, subscription state, or DROP policy
+  - Out-of-order messages under concurrency, redelivery, or failover
+  - DLQ buildup from converter, schema, authorization, or business logic errors
+  - javax/jakarta classpath errors and unsupported provider JMS features
+  - Slow broker recovery, non-reclaimed journals, and sustained paging growth
+- level1: Broker Migration
+  level2:
+  - Inventorying active destinations, subscriptions, clients, protocols, and features
+  - Evaluating Classic upgrades vs. migrating from Classic to Artemis
+  - Mapping Queues, Topics, and Virtual Topics to the target broker model
+  - Migrating policies, redelivery, DLQ, expiry, security, and resource limits
+  - Deciding whether to keep OpenWire or switch to the Artemis client
+  - Handling javax/jakarta namespaces and non-equivalent broker features
+  - Planning migration of backlogs, durable subscriptions, and in-flight messages
+  - Running compatibility tests, cutting over traffic, and defining rollback points
+  - Reconciling counts, duplicates, ordering, and latency post-migration
+- level1: Capstone Projects
+  level2:
+  - Building an order-processing queue with a producer and multiple consumers
+  - Comparing fan-out with Classic Topics, Virtual Topics, and Artemis multicast
+  - Practicing message groups to preserve per-order sequencing
+  - Implementing outbox and inbox patterns for database-JMS failure safety
+  - Practicing retries, DLQ routing, and controlled error message replay
+  - Practicing flow control under slow consumers and growing backlogs
+  - Simulating abrupt broker shutdowns and verifying recovery and failover
+  - Measuring throughput and latency before and after configuration tuning
+  - Assembling an operational profile with config, metrics, alerts, and recovery runbooks

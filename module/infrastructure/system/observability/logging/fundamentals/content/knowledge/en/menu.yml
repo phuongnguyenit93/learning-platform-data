@@ -1,0 +1,368 @@
+menu:
+- level1: Overview
+  level2:
+  - What is logging and which system events log records represent
+  - Why logging matters in development, operations, and incident investigation
+  - Relationship between logs, metrics, traces, and system observability
+  - Real-world events vs. log records vs. serialized text lines
+  - End-to-end flow from log statements to search and analysis
+  - Logging vs. console printing, interactive debugging, and metrics
+  - Distinct purposes of application, access, security, and audit logs
+  - 'Limits of logs: missing data, clock skew, dropped records, untrusted inputs'
+  - Foundational scope and the role of dedicated storage and query tools
+  - Learning path from designing a single record to observing full flows
+- level1: Event Design
+  level2:
+  - Starting from the questions operators and investigators need answered
+  - Selecting business milestones, state changes, and integration boundaries
+  - Capturing actor, action, target resource, and outcome
+  - Stable event names and separating event types from descriptive messages
+  - Request, task, entity, and event IDs for distinct correlation purposes
+  - 'Recording outcomes: success, failure, rejection, and indeterminate'
+  - Distinguishing intent, processing start, and operation completion
+  - When to log relative to commits, rollbacks, and side effects
+  - One meaningful event vs. logging every execution step
+  - Assigning logging ownership to prevent missing or duplicate events
+  - Why application logs are not an authoritative business system of record
+- level1: Log Levels
+  level2:
+  - Meanings of TRACE, DEBUG, INFO, WARN, and ERROR
+  - FATAL and ecosystem-specific severity levels
+  - Choosing levels by outcome, recoverability, and operational impact
+  - Severity level vs. message verbosity
+  - Log thresholds and level ordering across logging libraries
+  - Never map HTTP status codes, exceptions, or retries to a fixed level
+  - Actionable alerts vs. harm from noisy, repetitive warnings
+  - Expected errors, unexpected errors, and handler layer responsibilities
+  - Standardizing log level conventions across engineering teams
+  - Mapping log levels when ingesting logs from multiple sources
+  - Unknown levels and preserving original severity during normalization
+  - Adjusting verbosity temporarily with tight scope and time bounds
+- level1: Actionable Messages
+  level2:
+  - Writing clear messages that state the event and its outcome
+  - Including enough context to investigate without reading source code
+  - Keeping message templates static and moving dynamic data to fields
+  - Event codes, error codes, and search-friendly identifiers
+  - Relevant inputs, summarized outputs, and failure causes
+  - Units, data types, and unambiguous field names
+  - Separating observed facts from speculation about root cause
+  - Bounding large payloads, long lists, and object representations
+  - Why standalone messages like started, failed, or unknown lack value
+  - Message language, consistent terminology, and cross-team clarity
+  - Designing log entries that remain intelligible out of sequence
+- level1: Structured Logging
+  level2:
+  - Unstructured text logs vs. semi-structured vs. structured logs
+  - JSON, JSON Lines, and record boundary rules
+  - Valid JSON objects vs. strings containing escaped nested JSON
+  - Common field schemas for time, level, event, service, and message
+  - Strings, numbers, booleans, nulls, and preserving data types
+  - Optional fields, missing values, and empty values
+  - Field naming conventions, nesting, and resolving name collisions
+  - Special characters, newlines, Unicode, and character encoding
+  - Schema versioning and compatibility when adding or changing fields
+  - Checking record sizes and behavior when payloads are truncated
+  - True structured logging vs. manually concatenating key=value pairs
+  - The OpenTelemetry LogRecord model for representing multi-source logs
+- level1: Timestamps and Ordering
+  level2:
+  - Event occurrence time, observation time, and ingestion time
+  - Source Timestamp vs. ObservedTimestamp in unified log models
+  - UTC, time zones, offsets, and unambiguous timestamp formats
+  - Seconds, milliseconds, microseconds, and nanoseconds
+  - Representation precision vs. actual clock accuracy
+  - Clock synchronization and cross-host clock skew impacts
+  - Measuring durations with monotonic clocks vs. wall-clock time
+  - Log ordering within one thread, across threads, and across hosts
+  - Late-arriving, buffered, and out-of-order log entries
+  - IDs, sequence numbers, and causality when timestamps are insufficient
+  - Search time windows and widening bounds during investigations
+- level1: Execution Context
+  level2:
+  - Shared execution context across logs in one request or job
+  - Request ID vs. correlation ID vs. trace ID vs. span ID
+  - Service, environment, release version, and instance attributes
+  - Business context, tenant IDs, and minimizing identifying data
+  - Mapped Diagnostic Context (MDC) and attaching fields to logs
+  - Lifecycle of setting, using, clearing, and restoring context
+  - Context leakage when reusing threads in thread pools
+  - Propagating context across executors, callbacks, and async chains
+  - Limits of thread-local context in reactive and virtual threads
+  - Validating externally supplied IDs before adopting them as context
+  - Execution context for background jobs and non-HTTP events
+- level1: Signal Correlation
+  level2:
+  - Correlating logs with traces via trace ID and span ID
+  - Logs emitted inside an active span vs. outside any span
+  - Distinguishing logger TRACE level from distributed tracing signals
+  - Correlating via resource, service, version, and environment attributes
+  - Spotting symptoms in metrics and querying logs in the matching window
+  - Navigating from failed or slow traces to correlated logs
+  - Correlation limits when traces are sampled or dropped
+  - Standardizing ID formats between applications and analysis backends
+  - Avoiding mechanical replacement of logs with span events
+  - Verifying correlation across services, async tasks, and queues
+- level1: Errors and Exceptions
+  level2:
+  - Logging exceptions alongside messages describing the failed operation
+  - Passing the Throwable object rather than logging getMessage alone
+  - Stack traces, cause chains, and suppressed exceptions
+  - Choosing where to log exceptions and avoiding log-and-rethrow noise
+  - Distinguishing where an error occurs from where it is handled
+  - Logging retries, attempt counts, and final outcomes without log storms
+  - Handled exceptions, translated exceptions, and uncaught errors
+  - Logging timeouts, cancellations, and external dependency failures
+  - Summarizing recurring errors by type, cause, and blast radius
+  - Keeping multiline stack traces as single records during collection
+  - Masking sensitive data that may appear inside exception messages
+- level1: Logging Architecture
+  level2:
+  - Logging API, facade, provider, and implementation roles
+  - Loggers and naming hierarchies by component or package
+  - Root logger, hierarchy relationships, and level inheritance
+  - Appenders or handlers and delivering records to destinations
+  - Layouts and encoders for formatting log records
+  - Filters, appender thresholds, and routing rules
+  - Pipeline from level check to event creation and output emission
+  - Additivity, appender inheritance, and causes of duplicate logs
+  - Logger level vs. appender-level filtering
+  - Initialization, live reconfiguration, and shutdown lifecycles
+  - Library logging practices vs. application-level logging config
+- level1: Logging in Java
+  level2:
+  - Roles of java.util.logging, SLF4J, Logback, and Log4j 2
+  - Selecting a single compatible SLF4J provider
+  - Version compatibility across APIs, providers, and dependencies
+  - Bridging logging APIs and avoiding infinite delegation loops
+  - Declaring loggers with configurable hierarchical names
+  - Parameterized placeholders instead of string concatenation
+  - Why argument evaluation can still run when a log level is disabled
+  - Checking isDebugEnabled or using Suppliers where supported
+  - SLF4J 2 Fluent API and structured key-value pairs
+  - Markers for categorizing logs beyond severity levels
+  - Using the right Throwable overload and verifying stack traces
+  - Limits of System.out, System.err, and printStackTrace in production apps
+- level1: Configuration
+  level2:
+  - Default config vs. application config vs. environment overrides
+  - Root logger levels vs. package- or component-specific levels
+  - Declaring appenders, encoders, filters, and component references
+  - Configuring console, file, and multi-destination outputs
+  - Config file resolution and verifying which config actually loaded
+  - Spring Boot logging and initialization before ApplicationContext
+  - Relationship between logging.level, logging.config, and native configs
+  - Separating development, testing, and production logging configs
+  - Structured formatters and library version capabilities
+  - Runtime log-level changes, authentication, and scope controls
+  - Detecting syntax errors, broken appenders, and ignored configs
+  - Auditable and reversible logging configuration management
+- level1: Outputs and Formats
+  level2:
+  - Console, stdout, stderr, and stream semantics
+  - Local files, systemd journal, and network output destinations
+  - Decoupling log record content from the transport mechanism
+  - Human-readable formats vs. machine-parseable formats
+  - Pattern layouts for timestamps, levels, loggers, threads, and messages
+  - Source location metadata and caller-data extraction overhead
+  - ANSI colors, control characters, and collector compatibility
+  - UTF-8, default charsets, and multibyte Unicode text
+  - Buffering, flushing, and durable disk writes
+  - Output permissions, connection failures, and write-error behavior
+  - Preventing duplicate ingestion across multiple collection paths
+- level1: Synchronous and Asynchronous Logging
+  level2:
+  - Synchronous logging and I/O blocking on application threads
+  - Asynchronous logging with queues and background worker threads
+  - Message parameterization vs. lazy evaluation vs. async output
+  - Queue sizing, event production rate, and consumer drain rate
+  - 'Full queue policies: block, drop, or fallback'
+  - Level-based discarding policies and acceptable record loss
+  - Capturing context, time, mutable data, and caller info before handoff
+  - Record ordering under concurrent multi-threaded logging
+  - Flushing on shutdown, close timeouts, and abrupt process kills
+  - Measuring app throughput/latency alongside log delivery latency
+  - Thread safety vs. zero loss vs. durable persistence
+- level1: Files and Log Rotation
+  level2:
+  - Active log files, archived files, and goals of log rotation
+  - Time-based, size-based, and hybrid rotation policies
+  - Archive naming, compression, and total disk size caps
+  - Open file descriptors after rename and collector interaction
+  - Trade-offs between rename-and-create and copytruncate
+  - Coordinating app-managed rotation with external tools like logrotate
+  - Directory permissions, ownership, and file recreation after rotation
+  - Concurrent processes writing to one file and safety limits
+  - Deleted-but-open files holding unreleased disk space
+  - Disk exhaustion, inode exhaustion, and application impact
+  - Distinguishing rotation, retention, archiving, and backup
+- level1: Collection and Pipelines
+  level2:
+  - 'Pipeline stages: emit, read, parse, process, forward, and store'
+  - Collecting from files, stdout/stderr, journald, or direct protocols
+  - Host agents, sidecars, and centralized gateway collectors
+  - Resuming from offsets or checkpoints on collector restarts
+  - Tracking files across rotations and discovering new files
+  - Reassembling stack traces and multiline logs before parsing
+  - Parsing, normalizing fields, and enriching source metadata
+  - Filtering, redacting sensitive data, and routing by purpose
+  - Batching, compression, queuing, and retry mechanisms
+  - Distinguishing accepted records from stored and searchable records
+  - OTLP Logs, syslog, and schema mapping across protocols
+  - Role of Elasticsearch, Loki, and other backends in the architecture
+  - Pipeline fragility when upstream log formats change
+- level1: Containers and Distributed Systems
+  level2:
+  - Treating logs as event streams under the Twelve-Factor model
+  - Relationship between stdout/stderr, container runtime, and host log files
+  - Node-level collection, sidecar collection, and direct app emission
+  - Attaching cluster, namespace, pod, container, and version metadata
+  - Decoupling log retention from container, pod, and node lifecycles
+  - Inspecting current logs, previous container logs, and retention limits
+  - Container runtime log rotation and component responsibilities
+  - Multiple replicas, ephemeral instance names, and stable identity queries
+  - Ordering, duplicates, and late-arriving logs across services
+  - Buffer limits, node resources, and impact of backend outages
+  - Log access control in multi-team and multi-tenant environments
+- level1: Search and Analysis
+  level2:
+  - Starting queries with time window, environment, and affected service
+  - Structured field queries vs. full-text keyword searches
+  - Combining severity level, event type, error code, and request ID
+  - Regular expressions, special characters, and text search limits
+  - Reconstructing a timeline for a single request or workflow
+  - Grouping events by pattern to identify recurring failures
+  - Counting, computing rates, and comparing trends accurately
+  - Distinguishing log lines, events, retry attempts, and user requests
+  - Filtering by release version to investigate regressions
+  - Checking events before and after failures instead of only ERROR lines
+  - How sampling, dropped logs, and ingestion lag affect conclusions
+  - Documenting queries, timestamps, evidence, and investigation limits
+- level1: Noise Reduction
+  level2:
+  - Identifying low-value, repetitive, and unused logs
+  - Selecting key events to keep instead of raising global verbosity
+  - Filtering by component, event type, and severity level
+  - Rate limiting repetitive log events
+  - Aggregating similar events and reporting suppressed counts
+  - Random, periodic, and request-ID-based sampling
+  - Preserving full request context when sampling correlated records
+  - Prioritizing diagnostic signals and excluding critical events from sampling
+  - Trade-offs between volume reduction and detecting rare failures
+  - Log sampling vs. trace sampling and correlation limits
+  - Validating noise reduction against realistic incident scenarios
+- level1: Performance and Cost
+  level2:
+  - Cost of level checks, record creation, formatting, and transmission
+  - Memory allocations, boxing, toString, and object serialization
+  - Disabled log statements still costing CPU via argument evaluation
+  - Overhead of caller location info, deep stack traces, and large payloads
+  - Synchronous I/O, lock contention, and queue backpressure
+  - Log storms during cascading failures and impact on app latency
+  - Estimating storage volume from event rate, record size, and retention
+  - Ingestion, indexing, storage, and query cost drivers
+  - Field cardinality and cost differences across logging backends
+  - Measuring dropped logs, delivery lag, and app overhead together
+  - Benchmarking configs under realistic load instead of tight loops
+- level1: Data Security and Privacy
+  level2:
+  - Classifying data to log, data to restrict, and data to exclude
+  - Never logging passwords, tokens, secret keys, or auth payloads
+  - Personal data in URLs, headers, payloads, and exception messages
+  - Masking, redacting, truncating, or tokenizing sensitive identifiers
+  - Limits of hashing and encryption against re-identification
+  - Log injection via newlines, control characters, and untrusted input
+  - Preserving record boundaries with structure, escaping, and validation
+  - Handling logs safely in web UIs, CSV exports, and shared reports
+  - Write/read permissions and isolating logs across envs, teams, tenants
+  - Protecting log data in transit and at rest
+  - Least privilege for agents, collectors, and backend accounts
+  - Controlling sensitive data in backups, exports, and incident dumps
+  - Protecting log integrity and detecting unauthorized edits or deletions
+  - Verifying sensitive data stays absent after code or config changes
+- level1: Reliability
+  level2:
+  - Defining acceptable log loss thresholds per use case
+  - Potential data loss points from application to storage backend
+  - In-memory buffers, persistent queues, and practical durability limits
+  - At-most-once vs. at-least-once delivery guarantees
+  - Why retries can introduce duplicate log records
+  - Event identifiers and deduplication when required
+  - Backpressure from slow receivers and application impact
+  - Network partitions, backend outages, and bounded retry policies
+  - Quarantining malformed records instead of stalling the pipeline
+  - Ingested vs. durably written vs. indexed and searchable
+  - Behavior when logging fails per operational or audit requirements
+  - Graceful shutdown, flushing, and unrecoverable crash scenarios
+  - Testing power loss, process kills, and full disks in staging
+- level1: Data Lifecycle
+  level2:
+  - Choosing log retention periods by investigative and compliance needs
+  - Hot searchable logs, long-term archives, and backups
+  - Storage tiering and cost-vs.-retrieval-latency trade-offs
+  - Retention across sources, collectors, central stores, and exports
+  - Why rotation alone does not enforce a full retention policy
+  - Data deletion, expiration, and checking remaining copies
+  - Schema evolution and reading logs from older app versions
+  - Archiving, compressing, and restoring historical logs for audits
+  - Assigning ownership for log schemas, configs, and retention
+  - Monitoring storage growth and verifying cleanup policies run
+  - Controlling evidence sharing, access permissions, and log access audits
+- level1: Testing Logging
+  level2:
+  - Defining log content requirements for critical workflows
+  - Capturing log records in tests with dedicated test appenders
+  - Asserting log levels, logger names, event codes, and context fields
+  - Verifying Throwable presence and full cause chains
+  - Validating JSON structure, field types, and schema compatibility
+  - Avoiding brittle assertions on exact wording, timestamps, or order
+  - Testing that sensitive data never appears in emitted logs
+  - Testing MDC cleanup and propagation across thread pools
+  - Testing rotation, collector restarts, and checkpoint resumption
+  - Testing full queues, backend outages, and process shutdowns
+  - Reconciling emitted source records against end-to-end search results
+  - Evaluating log usefulness through a simulated incident investigation
+- level1: Pipeline Monitoring
+  level2:
+  - Tracking records emitted, collected, rejected, dropped, and stored
+  - Measuring end-to-end latency from event time to searchability
+  - Monitoring queue utilization, backlog size, and drain rate
+  - Tracking parse errors, missing fields, and type conflicts
+  - Monitoring connection errors, retries, and agent/collector resources
+  - Monitoring disk space, inodes, and log file growth on hosts
+  - Tracking log rates by service, severity level, and event type
+  - End-to-end synthetic canary events with known identifiers
+  - Alerting on data-loss symptoms and ingestion delays
+  - Never rely solely on a failing pipeline to alert on itself
+  - Distinguishing a quiet system from a stalled collection pipeline
+- level1: Troubleshooting
+  level2:
+  - 'No logs appearing: checking code paths, effective levels, and loaded config'
+  - Duplicate logs from additivity, multiple appenders, or dual collectors
+  - Missing stack traces from wrong API calls or line-splitting collectors
+  - Missing correlation IDs from unset or unpropagated context
+  - Crossed request contexts from leftover MDC on reused pool threads
+  - Wrong timestamps, units, time zones, or display ordering
+  - Corrupted JSON, garbled UTF-8 characters, and truncated records
+  - Lost logs after rotation, restarts, pod evictions, or abrupt kills
+  - Application slowdowns from synchronous logging or full queues
+  - Sent logs missing in search due to time bounds, filters, RBAC, or lag
+  - Disk exhaustion from deleted files held open by processes
+  - Post-incident log storms and shedding load while keeping evidence
+  - Isolating the failing hop using probe records and comparative counts
+- level1: Capstone Practice
+  level2:
+  - Designing an event catalog to investigate a business workflow
+  - Converting ad-hoc text logs into structured records
+  - Standardizing log levels and eliminating context-free messages
+  - Logging exceptions once at the right layer with full cause chains
+  - Tracing a request across logs using a correlation ID
+  - Propagating and clearing MDC across thread pools under concurrency
+  - Correlating logs with traces and handling unsampled traces
+  - Configuring console and rotating files without duplicate output
+  - Comparing sync vs. async logging and full-queue policies
+  - Building a test pipeline and verifying data after rotation and restarts
+  - Testing payloads with newlines, Unicode, and sensitive fields
+  - Simulating backend outages and measuring loss, duplicates, and lag
+  - Investigating a simulated failure and building an evidenced timeline
+  - Finalizing logging standards, test criteria, and operational ownership

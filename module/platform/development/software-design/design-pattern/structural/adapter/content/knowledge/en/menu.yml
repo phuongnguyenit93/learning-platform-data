@@ -1,0 +1,251 @@
+menu:
+  - level1: Adapter Overview
+    level2:
+      - Purpose of Adapter and bridging incompatible interfaces
+      - Adapter among structural patterns and why it is called a Wrapper
+      - Reusing libraries or legacy systems without modifying client code
+      - Scope of interface, data, and behavior translation in adapters
+      - Signs an Adapter is needed when integrating externally owned components
+      - Benefits, indirection overhead, and limits of introducing an adapter layer
+      - Applicability when an Adapter can be added without modifying the Adaptee
+      - Learning roadmap from minimal examples to SDK and legacy integration
+  - level1: Compatibility Mismatches
+    level2:
+      - Incompatibilities in method names and parameter structures
+      - Incompatibilities in return types and result representations
+      - Incompatibilities in measurement units, formats, and data conventions
+      - Semantic mismatches despite identical method signatures
+      - Incompatibilities in exceptions and failure reporting mechanisms
+      - Incompatibilities in invocation order and object lifecycles
+      - Mismatches between synchronous calls and asynchronous callbacks
+      - Assessing feasibility before committing to preserve the client contract
+  - level1: Adapter Structure
+    level2:
+      - Role of Client and coding against the Target interface
+      - Role of Target in defining the capabilities clients require
+      - Role of Adaptee as the existing interface to integrate
+      - Role of Adapter in implementing Target and delegating to Adaptee
+      - Call flow from Client through Adapter to Adaptee and result return
+      - Class and sequence diagrams for a single adapted operation
+      - Object ownership and dependency direction across participants
+      - Separating Target's public contract from Adaptee's internal details
+  - level1: Interface Contracts
+    level2:
+      - Designing Target around client needs and domain terminology
+      - Specifying preconditions, postconditions, and preserved invariants
+      - Mapping every Target operation to corresponding Adaptee capabilities
+      - Identifying unsupported operations and stating limits explicitly
+      - Preserving success, failure, and observable side-effect semantics
+      - Preserving null handling, empty values, and defaults across contracts
+      - Splitting Target via Interface Segregation to avoid forced methods
+      - Applying Liskov Substitution when substituting adapters for implementations
+  - level1: Object Adapter
+    level2:
+      - Object Adapter structure built on composition and delegation
+      - Implementing Target interfaces while holding an Adaptee reference in Java
+      - Injecting Adaptee via constructor and validating required dependencies
+      - Translating inputs, invoking Adaptee, and mapping return values
+      - Integrating final classes or components that disallow inheritance
+      - Swapping Adaptee implementations via configuration and dependency injection
+      - Separating Adapter state from the wrapped Adaptee's internal state
+      - Evaluating advantages, tradeoffs, and testability of Object Adapter
+  - level1: Class Adapter
+    level2:
+      - Class Adapter structure using inheritance to access Adaptee behavior
+      - Classic multiple-inheritance form versus Java single class inheritance
+      - Implementing Class Adapter via extends Adaptee and implements Target in Java
+      - Requirements that Target be an interface and Adaptee be subclassable
+      - Impact of constructors, visibility modifiers, and final methods
+      - Using super calls and controlled overrides when adjusting behavior
+      - Fragile base-class coupling and leaking inherited methods to callers
+      - Scenarios where Class Adapter is inapplicable or hard to maintain
+  - level1: Adapter Variants
+    level2:
+      - Comparing Object Adapter and Class Adapter by coupling strength
+      - Comparing swappability, reuse, and testability across both approaches
+      - One-way adapters for clients consuming a single direction
+      - Two-way adapters and preserving semantics during bidirectional translation
+      - Pluggable adapters parameterized with injected mapping strategies
+      - Using lambdas or method references for lightweight Java adaptation
+      - Coordinating multiple Adaptees when one Target call spans sources
+      - Criteria for choosing a variant and bounding adapter complexity
+  - level1: Data Translation
+    level2:
+      - Mapping SDK or legacy DTOs to Target domain data types
+      - Translating field names, nested structures, and optional fields
+      - Converting numeric types while guarding against overflow and precision loss
+      - Converting measurement units, currencies, and BigDecimal rounding rules
+      - Converting dates, time zones, and formats with the Java Time API
+      - Mapping enums, status codes, and unknown values safely
+      - Handling nulls, Optional, empty collections, and invalid elements
+      - Protecting data with defensive copies, immutability, and lossy conversion rules
+  - level1: Behavior Adaptation
+    level2:
+      - Normalizing operation semantics when Target and Adaptee conventions differ
+      - Composing multiple Adaptee calls to satisfy one Target method
+      - Splitting coarse Adaptee operations into focused Target capabilities
+      - Adapting offset pagination, page numbers, and cursor models
+      - Accounting for eager loading, lazy loading, and extra call amplification
+      - Preserving result ordering and duplicate-handling guarantees
+      - Defining atomicity bounds and handling partial success in multi-call operations
+      - Recognizing non-lossless behavior translations and updating contracts
+  - level1: Java Implementation Design
+    level2:
+      - Organizing Target, Adapter, Adaptee, and mappers into cohesive packages
+      - Using interfaces and constructor injection so clients depend only on Target
+      - Choosing parameter and return types that hide third-party library classes
+      - Handling generics and wildcards without unsafe type casts
+      - Using Java records or immutable value objects across boundaries
+      - Extracting shared mappers when translation logic grows or spans adapters
+      - Wiring adapters via factories and configuration instead of client new calls
+      - Documenting mapping behavior, limits, and side effects in Javadoc
+  - level1: Errors and Exceptions
+    level2:
+      - Classifying input, domain, infrastructure, and translation failures
+      - Translating checked and unchecked exceptions to match Target contracts
+      - Mapping Adaptee error codes to domain exceptions or result types
+      - Preserving original exception causes when wrapping for diagnostics
+      - Distinguishing not-found, empty results, and external system failures
+      - Handling missing fields, malformed payloads, and out-of-range responses
+      - Defining retryable errors and idempotency prerequisites
+      - Avoiding swallowed errors, misleading defaults, and sensitive-data leaks
+  - level1: Resources and State
+    level2:
+      - Clarifying who creates, owns, and closes Adaptee resources
+      - Implementing AutoCloseable and try-with-resources when adapters own resources
+      - Managing connections, streams, and handles returned across Adapter boundaries
+      - Handling failures while opening, using, and closing wrapped resources
+      - Choosing stateless versus stateful adapters based on integration lifecycle
+      - Evaluating Adaptee thread safety before sharing adapters across threads
+      - Guarding mutable state and isolating per-request data
+      - Managing DI container scopes and graceful shutdown hooks
+  - level1: Sync and Async Adaptation
+    level2:
+      - Adapting callbacks into CompletableFuture with single-completion guarantees
+      - Adapting async results into synchronous contracts with bounded waits
+      - Propagating callback or future failures into Target error contracts
+      - Mapping timeouts and distinguishing caller timeouts from still-running work
+      - Forwarding cancellation signals to Adaptee and documenting limits
+      - Preserving thread interruption signals during blocking Java operations
+      - Managing executors and avoiding blocking event-loop threads inside adapters
+      - Adapting streaming data with backpressure and bounded buffers
+  - level1: SDK Integration
+    level2:
+      - Defining a stable Target independent of vendor-controlled SDK APIs
+      - Wrapping storage, payment, or messaging SDKs with Object Adapters
+      - Mapping SDK requests, responses, and exceptions at the boundary
+      - Injecting configuration, credentials, and endpoints cleanly outside adapters
+      - Defining SDK client ownership and connection-pool reuse rules
+      - Aligning timeouts, retries, and rate limits with built-in SDK policies
+      - Supporting multiple providers through adapters implementing one Target
+      - Isolating changes during SDK upgrades or vendor migrations
+  - level1: Legacy System Integration
+    level2:
+      - Auditing actual legacy APIs, data types, and runtime behavior
+      - Designing Target around new use cases without altering legacy interfaces
+      - Translating character encodings, legacy date formats, and sentinel values
+      - Wrapping procedural, static, or stateful legacy APIs behind replaceable adapters
+      - Normalizing legacy return codes and non-exception error indicators
+      - Capturing legacy behavior with characterization tests before adapting
+      - Containing unchangeable side effects and legacy transaction boundaries
+      - Strangling legacy systems behind Target while preserving client contracts
+  - level1: Architectural Role
+    level2:
+      - Placing adapters at the boundary between application and external systems
+      - Applying Dependency Inversion to decouple domain logic from SDKs
+      - Relating Target to ports and Adapter to driven components in Hexagonal Architecture
+      - Distinguishing driving versus driven adapters by call direction
+      - Connecting Adapter with Anti-Corruption Layers to protect domain semantics
+      - Separating responsibilities across adapters, application services, and domain logic
+      - Wiring multiple adapters cleanly in the composition root by environment
+      - Structuring modules so vendor types cannot leak into application core
+  - level1: Unit Testing
+    level2:
+      - Writing unit tests against the Target contract rather than internals
+      - Using JUnit with stub, fake, or mock Adaptees for deterministic scenarios
+      - Testing input mapping and output translation with concrete examples
+      - Testing boundary values, nulls, empty inputs, and unknown status codes
+      - Testing exception mapping along with root causes and error context
+      - Verifying call ordering and counts when mandated by contract
+      - Using parameterized or property-based tests for data translation rules
+      - Testing resource cleanup, state isolation, and cancellation behavior
+  - level1: Integration Testing
+    level2:
+      - Running shared contract test suites across adapters sharing a Target
+      - Testing against real SDKs, sandboxes, or external test environments
+      - Using recorded fixtures and payloads to reproduce legacy data quirks
+      - Verifying serialization and deserialization across library boundaries
+      - Simulating timeouts, disconnects, transient faults, and malformed responses
+      - Testing side effects, idempotency, and partial-completion outcomes
+      - Testing thread contention and resource lifecycles under integration load
+      - Catching breaking changes during SDK upgrades or service version bumps
+  - level1: Performance and Operations
+    level2:
+      - Measuring mapping overhead, object allocations, and cross-boundary call counts
+      - Identifying N+1 call patterns caused by per-item or naive page adaptation
+      - Batching calls while preserving Target ordering, errors, and side effects
+      - Controlling data copies and memory usage for large payloads
+      - Emitting structured contextual logs with correlation IDs and secret masking
+      - Tracking latency, error rates, and traces at external integration boundaries
+      - Placing retries, circuit breakers, and caches cleanly without policy stacking
+      - Attributing failures accurately across client, adapter, and external system
+  - level1: Refactoring to Adapter
+    level2:
+      - Spotting scattered SDK or legacy calls embedded in client code
+      - Capturing current behavior and defining contracts to keep stable
+      - Extracting a minimal Target interface from real client call sites
+      - Consolidating duplicated translation code into a focused Object Adapter
+      - Moving adapter instantiation and wiring into the composition root
+      - Replacing call sites incrementally and verifying behavior after each step
+      - Switching implementations via configuration with safe rollback toggles
+      - Removing external library dependencies from clients once migration finishes
+  - level1: Comparing Design Patterns
+    level2:
+      - Adapter versus Bridge by design timing and varying-dimension separation
+      - Adapter versus Decorator by interface conversion versus behavior augmentation
+      - Adapter versus Facade by compatibility adaptation versus subsystem simplification
+      - Adapter versus Proxy by contract conversion versus access control
+      - Adapter versus Strategy by external integration versus interchangeable algorithms
+      - Adapter versus Mapper by behavioral delegation versus pure data transformation
+      - Adapter versus Composite when unifying single and group object interfaces
+      - Composing structural wrappers intentionally with clear per-layer roles
+  - level1: Common Pitfalls
+    level2:
+      - Adding an unnecessary Adapter when interfaces are already compatible
+      - Mirroring the entire vendor API in Target instead of client needs
+      - Letting vendor DTOs, exceptions, or config leak into domain logic
+      - Forcing mismatched Adaptees into bloated contracts full of unsupported methods
+      - Embedding domain business rules or long workflows inside adapters
+      - Overusing inheritance so Class Adapters couple to parent internals
+      - Performing silent lossy conversions, rounding, or semantic shifts
+      - Stacking redundant wrappers or leaving obsolete adapters in place
+  - level1: Practical Java Examples
+    level2:
+      - Object Adapter wrapping a legacy printer for a client Printer interface
+      - Class Adapter extending a text utility while implementing TextConverter
+      - Sensor adapter converting Fahrenheit to Celsius with precision rules
+      - Currency adapter mapping integer minor units to BigDecimal safely
+      - Logging adapter translating levels and arguments from a legacy logger
+      - Storage adapter bridging application file operations to an object-storage SDK
+      - Payment adapters normalizing statuses and errors across two gateways to PaymentGateway
+      - Async lookup adapter wrapping library callbacks as CompletableFuture
+  - level1: Hands-On Exercises
+    level2:
+      - Identifying Client, Target, Adaptee, and Adapter in an integration scenario
+      - Drawing class diagrams and building an Object Adapter for a locked library
+      - Implementing a Java Class Adapter and explaining its inheritance limits
+      - Writing a mapper handling nulls, unknown enums, time zones, and exact money
+      - Translating legacy error codes into consistent exceptions preserving causes
+      - Writing a shared contract test suite for two adapters implementing one Target
+      - Swapping an SDK in a sample app while verifying clients stay green
+      - Refactoring legacy integration with timeouts, closeable resources, and partial errors
+  - level1: Design Review
+    level2:
+      - Confirming the compatibility gap and rationale for a dedicated adapter
+      - Reviewing Target cohesion, clarity, and alignment with client needs
+      - Verifying data, behavior, and exception mappings preserve contracts
+      - Verifying unsupported actions, data loss, and side effects are explicit
+      - Reviewing resource ownership, state scope, and thread-safety assumptions
+      - Auditing test coverage for happy paths, failures, and boundary cases
+      - Assessing Adaptee replacement or SDK upgrades without editing client code
+      - Definition of done for a maintainable, observable, replaceable Adapter

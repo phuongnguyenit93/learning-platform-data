@@ -1,0 +1,357 @@
+menu:
+- level1: Overview
+  level2:
+  - 'Domain-Driven Design: core goals and mindset'
+  - 'Domain, domain model, and software: foundational links'
+  - Roles of domain experts and developers in building the model
+  - 'Strategic design and tactical design: two complementary levels'
+  - Essential domain complexity versus accidental technical complexity
+  - When DDD delivers value and when a simpler model suffices
+  - DDD, object-oriented programming, and data-centric design
+  - Distinguishing DDD from microservices, layered architecture, and frameworks
+- level1: Domain Discovery
+  level2:
+  - Defining business objectives, problem scope, and stakeholders
+  - Interviewing domain experts with concrete scenarios and business examples
+  - Gathering rules, exceptions, terminology, and unresolved inconsistencies
+  - Separating current operations from policies and desired outcomes
+  - Uncovering hidden business decisions in spreadsheets, forms, and manual steps
+  - Identifying actors, actions, outcomes, and required information
+  - Recording assumptions, open questions, and model validation evidence
+  - Iterating domain learning as new scenarios emerge
+- level1: Ubiquitous Language
+  level2:
+  - Ubiquitous Language across conversations, source code, and tests
+  - Naming after business meaning instead of database table structures
+  - Distinguishing synonyms, polysemes, and similarly named concepts
+  - Expressing behavior with verbs and rules with concrete examples
+  - Building a context-scoped glossary with usage examples
+  - Embedding domain terms into class names, methods, events, and errors
+  - Resolving terminology conflicts across collaborating teams
+  - Evolving language and source code together as understanding deepens
+- level1: Domains and Subdomains
+  level2:
+  - Business Domains and Subdomains
+  - Core, Supporting, and Generic Subdomains
+  - Identifying competitive differentiators and where to invest in deep models
+  - Assessing complexity, rate of change, and business value
+  - Distinguishing problem-space subdomains from solution-space model boundaries
+  - Deciding to build, buy, or integrate based on subdomain traits
+  - Reclassifying subdomains as business strategy evolves
+- level1: Bounded Contexts
+  level2:
+  - 'Bounded Context: validity boundary of a domain model'
+  - Why the same term can carry different meanings across contexts
+  - Defining boundaries by language, rules, data, and ownership
+  - Distinguishing Bounded Contexts from subdomains, modules, and deployables
+  - Relationship between model boundaries and team ownership
+  - Spotting contexts that are too large, too small, or overlapping
+  - Managing one business concept represented by multiple models
+  - Testing boundaries with cross-context business workflows
+  - Reviewing and refining boundaries using change evidence
+- level1: Context Mapping
+  level2:
+  - Context Maps and inter-context dependency relationships
+  - Upstream, downstream, and influence over integration contracts
+  - 'Partnership: two teams coordinating with shared responsibility'
+  - 'Shared Kernel: sharing a bounded model subset'
+  - 'Customer-Supplier: negotiating needs between provider and consumer'
+  - 'Conformist: adopting the upstream context model'
+  - 'Anti-Corruption Layer: protecting models with a translation layer'
+  - 'Open Host Service and Published Language: publishing integration contracts'
+  - 'Separate Ways: choosing not to integrate when value is lacking'
+  - 'Big Ball of Mud: spotting boundaryless regions and isolation paths'
+  - Documenting coordination cost, contract changes, and cross-team risks
+- level1: EventStorming
+  level2:
+  - EventStorming as collaborative domain exploration
+  - 'Domain Events: expressing what happened in past-tense language'
+  - Distinguishing events, commands, actors, and reactive policies
+  - Building timelines and discovering branches or exception paths
+  - Spotting ambiguities, conflicts, and hotspots needing deeper exploration
+  - Moving from big-picture flows to designing specific processes
+  - Finding candidate aggregates and contexts without treating boards as final code
+  - Converting workshop outputs into examples, terms, and testable hypotheses
+- level1: Domain Modeling
+  level2:
+  - Selecting concepts serving business decisions instead of modeling all reality
+  - 'Domain model and analysis model: alignment with working code'
+  - Modeling behavior and invariants rather than plain attribute bags
+  - Modeling object states and permitted state transitions
+  - Using diagrams, decision tables, and examples to verify understanding
+  - Defining identity, values, and relationships before choosing storage
+  - Choosing appropriate modeling depth for each bounded context
+  - Checking models against both happy paths and exception scenarios
+- level1: Application Architecture
+  level2:
+  - Separating domain, application, interface, and infrastructure layers
+  - Layered architecture and dependency direction rules
+  - 'Hexagonal architecture: ports, adapters, and external system boundaries'
+  - Dependency Inversion to protect the domain model
+  - Placing domain rules and use-case orchestration in their proper layers
+  - Keeping the domain model free of direct HTTP, database, and framework coupling
+  - Packaging code by bounded context and business capability
+  - Choosing just-enough architecture instead of applying every pattern at once
+- level1: Entities
+  level2:
+  - 'Entity: continuous identity across state changes'
+  - Distinguishing business identity from technical database surrogate keys
+  - Generating and assigning identifiers before or after persistence
+  - Entity lifecycles, states, and valid behavioral transitions
+  - Designing intent-revealing business methods instead of arbitrary setters
+  - equals and hashCode rules when identity interacts with persistence
+  - Distinguishing two entities with identical attributes but different identities
+  - Avoiding turning every domain noun into an entity
+- level1: Value Objects
+  level2:
+  - 'Value Object: meaning defined purely by its value'
+  - Distinguishing Value Objects from Entities and primitive types
+  - Immutability, self-validation, and creating valid value objects
+  - Structural value equality and implementing equals and hashCode
+  - Replacing whole values instead of mutating properties in place
+  - Money, quantities, addresses, and value ranges in domain models
+  - Rounding rules, units of measure, and compatibility checks in calculations
+  - Composing multiple value objects while guarding mutable references
+  - Choosing Java records or classes based on model requirements
+- level1: Aggregates
+  level2:
+  - 'Aggregate: a cluster of objects forming a consistency boundary'
+  - Aggregate Roots and controlling internal state mutations
+  - Identifying invariants that must hold within a single transaction
+  - Designing small aggregates driven by true consistency needs
+  - Accessing internal objects strictly through the aggregate root
+  - Referencing other aggregates by identifier
+  - Distinguishing object associations, data links, and lifecycle ownership
+  - Updating collections without exposing mutable internals externally
+  - Handling use cases that span multiple aggregates
+  - Spotting oversized aggregates or boundaries copied from database tables
+- level1: Invariants and Concurrency
+  level2:
+  - Business invariants within single objects versus across an aggregate
+  - Separating pre-action checks from write-time invariant enforcement
+  - Concurrent update contention and lost-update scenarios
+  - Optimistic locking via version fields and conflict handling
+  - 'Pessimistic locking: preconditions and operational costs'
+  - Combining database constraints with domain model invariants
+  - Retrying after conflicts by reloading state and re-evaluating rules
+  - Analyzing booking, inventory, and quota contention under concurrent load
+- level1: Domain Services
+  level2:
+  - Domain Services for behavior not belonging naturally to a single object
+  - Distinguishing Domain Services from Application and infrastructure services
+  - Naming services after meaningful domain activities
+  - Preventing services from absorbing all domain logic into anemic models
+  - Operations spanning multiple entities or aggregates and consistency limits
+  - Injecting domain policies via interfaces when calculations vary
+  - Supplying external data needs without pulling infrastructure into the model
+  - Testing domain services with controlled inputs and test doubles
+- level1: Factories and Lifecycles
+  level2:
+  - 'Factory: creating objects or aggregates in a valid state'
+  - Choosing constructors, static factory methods, or dedicated factories
+  - Distinguishing fresh domain creation from reconstituting stored data
+  - Hiding complex multi-part construction from callers
+  - State transitions, lifecycle completion, and historical retention
+  - Deleting objects according to domain semantics and ownership
+  - Avoiding creating invalid objects and patching them sequentially via setters
+- level1: Repositories
+  level2:
+  - 'Repository: aggregate access interface in domain language'
+  - Distinguishing Repositories from DAOs and table-centric CRUD helpers
+  - Designing lookup contracts by identity and domain criteria
+  - Returning complete aggregates needed to enforce invariants
+  - Transaction ownership and responsibility limits of repositories
+  - Separating read queries for display from loading aggregates for mutation
+  - Pagination, missing records, and repository error policies
+  - In-memory repository implementations for testing and their limits
+  - Avoiding creating repositories for internal non-root entities
+- level1: Domain Events
+  level2:
+  - 'Domain Event: meaningful occurrences within a bounded context'
+  - Naming events after completed facts and business timestamps
+  - 'Event payload: identity, essential data, and immutability'
+  - Recording events from aggregates without coupling to transport mechanisms
+  - Dispatching events before versus after transaction commit
+  - Handling reactions within the same context and bounding side effects
+  - Distinguishing Domain Events from Integration Events
+  - Ordering, versioning, and idempotent handling based on real needs
+  - Never using events to bypass invariants required inside one transaction
+- level1: Policies and Specifications
+  level2:
+  - 'Business Policies: explicitly named decision rules'
+  - 'Specification: expressing criteria and validating business rules'
+  - Composing specifications with AND, OR, and NOT where semantically sound
+  - Distinguishing domain specifications from database query predicates
+  - Rules varying by customer, product, or effective date
+  - Returning explicit rejection reasons instead of bare booleans
+  - Choosing policy or strategy objects over scattered conditional branches
+  - Avoiding building complex rule engines when simple rules suffice
+- level1: Application Use Cases
+  level2:
+  - Application services orchestrating a concrete user goal
+  - Designing inputs, outputs, and boundaries of a use case
+  - Flow of loading an aggregate, invoking behavior, and saving changes
+  - Separating input validation from domain business rule enforcement
+  - Authentication, authorization, and domain-level permission decisions
+  - Managing transaction boundaries in the application layer
+  - Distinguishing business errors, concurrency conflicts, and infra failures
+  - Controlling duplicate requests via idempotency keys when needed
+  - Keeping application services thin while showing orchestration flow clearly
+- level1: Persistence and ORM
+  level2:
+  - 'Domain model and persistence model: when to share or separate'
+  - Mapping aggregates with JPA and Hibernate in Java
+  - Mapping Value Objects with embeddables or custom converters
+  - Ownership relations, cascades, and orphan removal aligned with lifecycles
+  - ORM instantiation requirements and protecting valid object state
+  - Lazy loading, proxies, and effects on equals and hashCode
+  - Persistence context scope and transaction boundaries
+  - N+1 queries, fetch plans, and loading costs of large aggregates
+  - Optimistic lock versions and translating storage errors cleanly
+  - Auditing models ahead of schema changes and legacy data migrations
+- level1: APIs and DTOs
+  level2:
+  - Transport DTOs versus domain Entities and Value Objects
+  - Translating external requests into explicit domain intent
+  - Designing task-based APIs instead of exposing model setters
+  - Avoiding serializing full domain aggregates directly to JSON
+  - Mapping domain errors into clear, actionable API responses
+  - Versioning public contracts while evolving internal models safely
+  - Separating UI read models from state-mutation command models
+- level1: Context Integration
+  level2:
+  - Choosing synchronous or asynchronous integration per business need
+  - Translating terms across contexts without merging underlying models
+  - Designing anti-corruption layers to isolate legacy or vendor systems
+  - Data ownership and avoiding direct access to another context's internals
+  - Published contracts, versioning, and backward compatibility
+  - Separating internal identifiers from externally exchanged identifiers
+  - Managing reference data and local read caches of external information
+  - Deciding what data to replicate and what staleness latency is acceptable
+  - Writing contract tests between provider and consumer contexts
+- level1: Cross-Context Consistency
+  level2:
+  - Strong consistency versus eventual consistency per business requirement
+  - Separating local aggregate invariants from cross-context commitments
+  - Orchestrating long-running workflows with Process Managers when needed
+  - 'Saga and compensating actions: role across multi-transaction boundaries'
+  - 'Transactional Outbox: linking state writes and event publishing'
+  - Handling duplicate, delayed, or out-of-order messages
+  - Intermediate states and how to surface progress to users
+  - Recovery and reconciliation when part of a distributed flow fails
+  - Consistency limits and avoiding assuming free distributed transactions
+- level1: CQRS and Event Sourcing
+  level2:
+  - 'CQRS: separating state-mutation models from query models'
+  - Splitting read and write responsibilities before splitting databases
+  - Designing query projections and embracing eventual consistency lag
+  - 'Event Sourcing: storing event streams to rebuild state'
+  - Distinguishing Event Sourcing from Domain Events and audit logs
+  - Roles of aggregates, event versions, and state snapshots
+  - Costs of evolving event history, rebuilding projections, and operations
+  - Evaluating CQRS and Event Sourcing independently, not as DDD prerequisites
+- level1: Time and History
+  level2:
+  - Separating processing time from business effective time
+  - Modeling time intervals and inclusive/exclusive boundary rules
+  - Time-versioned policies, pricing rules, and contracts
+  - Capturing point-in-time snapshots when transactions occur
+  - Distinguishing business domain history from row-edit audit logs
+  - Retroactive rules and adjusting already-completed events or transactions
+  - Injecting Clock abstractions to control time in models and tests
+  - Time zones and business calendars within domain rules
+- level1: Deep Modeling
+  level2:
+  - Uncovering implicit concepts from recurring rules and exceptions
+  - Turning hidden constraints, processes, and policies into explicit concepts
+  - Prototyping multiple candidate models for the same domain scenarios
+  - Recognizing model breakthroughs that simplify tangled rules
+  - Refactoring names, relations, and boundaries as insights emerge
+  - Pruning model elements that do not serve required decisions
+  - Contrasting deep domain modeling with adding mere technical layers
+  - Keeping business examples as regression proof during model refactors
+- level1: Supple Design
+  level2:
+  - Intention-revealing interfaces expressed in ubiquitous domain language
+  - Separating side-effect-free queries from state-mutating commands
+  - Verifiable preconditions, postconditions, and invariants
+  - Reducing coupling so components can be understood independently
+  - Closure of operations on Value Objects where appropriate
+  - Breaking complex concepts into small models with clear relationships
+  - Cohesive modules with explicit, transparent dependency boundaries
+  - Evaluating designs by the cost of changing a specific business rule
+- level1: Java and Spring
+  level2:
+  - Structuring Java packages by Bounded Context and blocking accidental coupling
+  - Strongly typed IDs to prevent mixing up identifiers across aggregates
+  - Plain Java domain objects and wiring them cleanly with Spring
+  - Repository port interfaces and Spring Data adapter implementations
+  - Placing @Transactional at chosen use-case boundaries
+  - Dispatching domain events in Spring with deterministic transaction timing
+  - Distinguishing Bean Validation from domain-enforced invariants
+  - Controlling configs, time, and external dependencies during model setup
+- level1: Testing
+  level2:
+  - Turning business examples into executable acceptance criteria
+  - Testing Value Objects for validity, equality, and immutability
+  - Testing Entities and permitted state transitions
+  - Testing Aggregates protect invariants across every mutation path
+  - Testing domain policies and domain services with boundary cases
+  - Testing use cases with substituted infrastructure port doubles
+  - Testing repositories and ORM mappings against realistic databases
+  - Testing transactions, concurrency conflicts, and duplicate requests
+  - Testing events and cross-context integration contracts
+  - Writing architecture tests to catch boundary-violating dependencies
+  - Using property-based tests for suitable algebraic domain invariants
+- level1: Modularity and Deployment
+  level2:
+  - How a Bounded Context can live inside a modular monolith
+  - Designing a monolith modularized along domain context boundaries
+  - Controlling internal APIs and visibility across modules
+  - Choosing microservice boundaries based on true deployment independence
+  - Operational and coordination costs of splitting deployments
+  - Avoiding distributed monoliths with chatty cross-service calls
+  - Managing data ownership and incremental context extraction paths
+  - Aligning team ownership with deployment boundaries
+- level1: Legacy Modernization
+  level2:
+  - Surveying legacy models and prioritizing high-value business areas
+  - Identifying anemic models with logic scattered across service layers
+  - Locking down legacy behavior with tests before refactoring
+  - Extracting Value Objects and domain behavior incrementally
+  - Establishing context boundaries and anti-corruption layers around legacy code
+  - Replacing legacy parts step by step via the Strangler pattern
+  - Migrating schemas, transforming data, and running reconciliation checks
+  - Measuring progress by model clarity and reduced business-change cost
+- level1: Collaboration and Documentation
+  level2:
+  - Sustaining continuous dialogue with domain experts
+  - Reviewing models using concrete scenarios instead of class diagrams alone
+  - Recording decisions on boundaries, invariants, and consistency trade-offs
+  - Living Context Maps, glossaries, and examples stored alongside code
+  - Assigning model stewardship and cross-team change intake processes
+  - Detecting when documentation and team mental models drift apart
+  - Establishing continuous domain learning and model refinement cadences
+- level1: Common Anti-Patterns
+  level2:
+  - Renaming classes with DDD terms while keeping all rules outside the model
+  - Designing one canonical enterprise model shared across every context
+  - Splitting Bounded Contexts by database tables or technical layers
+  - Cramming too many entities into a single oversized aggregate
+  - Modifying internal aggregate entities directly through separate repositories
+  - Placing application orchestration logic inside domain entities
+  - Letting JPA, JSON, or frameworks dictate the entire domain model
+  - Adopting microservices, CQRS, and Event Sourcing prematurely
+  - Using domain events instead of enforcing mandatory transaction invariants
+  - Creating excessive classes and concepts lacking real domain meaning
+- level1: Hands-On Practice
+  level2:
+  - Exploring a retail sales domain from scenarios and business rules
+  - Building a Ubiquitous Language and classifying subdomains
+  - Proposing Bounded Contexts and a Context Map for ordering, inventory, and payment
+  - Designing an Order aggregate with Value Objects and invariants
+  - Implementing an order placement use case in Java with repository ports
+  - Testing concurrent update contention and business rule conflicts
+  - Designing integration events and analyzing cross-context failure states
+  - Refactoring the model when rules evolve or edge exceptions appear
+  - Evaluating deliverables via business examples, tests, and architecture decisions

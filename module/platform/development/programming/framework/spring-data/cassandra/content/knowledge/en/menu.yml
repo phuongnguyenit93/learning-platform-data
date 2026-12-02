@@ -1,0 +1,473 @@
+menu:
+- level1: Overview
+  level2:
+  - What Spring Data Cassandra is and which data access problems it solves
+  - Role of Spring Data, Spring Boot, and Java Driver in applications
+  - Wide-column databases and viewing data through CQL tables
+  - 'Core terminology: keyspace, partition, clustering, and replica'
+  - Query-driven data modeling and its impact on application APIs
+  - 'Repository, CassandraTemplate, and CqlTemplate: roles and relationships'
+  - Synchronous, asynchronous, and reactive programming models
+  - Differences from JPA in mapping, relationships, entity lifecycle, and transactions
+  - 'Running example: storing time-series device events'
+  - Curriculum scope, prerequisites, and learning path
+- level1: Cassandra Architecture
+  level2:
+  - Cluster, node, datacenter, and rack
+  - Tokens, partitioners, and data distribution
+  - Coordinator and the read/write request path
+  - Replication factor and datacenter-aware replication strategies
+  - Commit log, memtable, SSTable, and write stages
+  - Bloom filters, caches, and read path components
+  - Gossip, failure detection, and topology changes
+  - Hints, read repair, and anti-entropy repair
+  - Compaction, tombstones, and deleted data lifecycle
+  - Boundary between application-level knowledge and advanced cluster administration
+- level1: Query-Driven Design
+  level2:
+  - Listing read patterns, filter criteria, and sorting requirements
+  - Designing one or more tables for each query pattern
+  - Data denormalization and intentional duplication
+  - Choosing data to write together and read together
+  - Estimating partition size, growth rate, and row count
+  - Trade-offs between partitions read and data per partition
+  - Defining query constraints before creating repositories
+  - Unsuitable queries and when to introduce a dedicated access table
+  - Synchronizing duplicated data across multiple tables
+  - Evaluating business impact when adding a new query pattern
+- level1: Keys and Partitioning
+  level2:
+  - Primary keys with partition keys and clustering columns
+  - Single and composite partition keys
+  - Clustering order and sort scope within a partition
+  - Clustering prefix constraints for range filtering
+  - Static columns and shared data within a partition
+  - Low-cardinality keys and hot partition risks
+  - Time bucketing to bound partition size
+  - Adding shards to keys and the cost of multi-partition reads
+  - Natural keys, UUID, and timeuuid for identification needs
+  - Immutable keys, key changes, and moving data across partitions
+  - Evaluating data distribution with representative sample data and load
+- level1: Environment Setup
+  level2:
+  - Selecting compatible Java, Spring Boot, Spring Data, Driver, and Cassandra versions
+  - Managing dependencies with Spring Boot and Gradle
+  - Running Cassandra with Docker for local development
+  - Creating a keyspace with an environment-appropriate replication strategy
+  - Creating tables and seeding test data with cqlsh
+  - Contact points, ports, and local datacenter
+  - Application accounts, permissions, and credentials
+  - Verifying node readiness before application startup
+  - Distinguishing single-node setups from multi-node clusters
+  - Organizing development, testing, and deployment configurations
+- level1: Connection Configuration
+  level2:
+  - Spring Boot starters for synchronous and reactive Cassandra access
+  - Configuring spring.cassandra properties
+  - Contact points, local datacenter, keyspace, and credentials
+  - CqlSession and connection resource lifecycle
+  - Java configuration with AbstractCassandraConfiguration
+  - SessionFactory, CassandraMappingContext, and MappingCassandraConverter
+  - Entity scanning scope and enabling repositories
+  - Customizing DriverConfigLoader and Java Driver settings
+  - Execution profiles, timeouts, and query options
+  - TLS, truststores, and certificate verification
+  - Multiple keyspaces, multiple sessions, and bean qualification
+  - Closing sessions with the Spring ApplicationContext lifecycle
+- level1: Schema Management
+  level2:
+  - Keyspaces, tables, columns, and primary key constraints
+  - Generating tables from entity mapping metadata
+  - SchemaAction.NONE, CREATE, and CREATE_IF_NOT_EXISTS
+  - RECREATE, RECREATE_DROP_UNUSED, and scope of deleted data
+  - Limitations of automatic schema generation for existing tables
+  - Initializing keyspaces and running CQL scripts
+  - Creation ordering for UDTs, tables, and indexes
+  - Schema agreement and when applications can use new schemas
+  - Dedicated schema migration management for production
+  - Validating live schemas against the application domain model
+- level1: Entity Mapping
+  level2:
+  - '@Table and table name mapping'
+  - '@PrimaryKey for single identifiers or key objects'
+  - '@PrimaryKeyClass and composite key classes'
+  - '@PrimaryKeyColumn: key type, ordinal, and sort direction'
+  - equals, hashCode, and immutability of key classes
+  - '@Column, case-sensitive names, and CqlIdentifier'
+  - '@Transient and @ReadOnlyProperty'
+  - '@Embedded and flattening objects into columns'
+  - Constructors, @PersistenceCreator, and immutable entities
+  - Java records and mapping requirements in the target version stack
+  - MapId and accessing entities with multi-part keys
+  - Missing data, null values, and primitive property limitations
+- level1: Data Types
+  level2:
+  - Mapping numeric, boolean, text, and binary types
+  - UUID, timeuuid, and identifier types
+  - date, time, timestamp, duration, and Java time types
+  - list, set, map, and choosing the right collection structure
+  - Collection size limits and update overhead
+  - User-defined types with @UserDefinedType
+  - Tuples with @Tuple and @Element
+  - Frozen and non-frozen UDTs or collections
+  - '@CassandraType and explicit CQL type control'
+  - Enums, domain value types, and storage representations
+  - Vector types and support requirements across Server, Driver, and Spring Data
+  - Numeric precision, time zones, and data compatibility during conversions
+- level1: Type Conversion
+  level2:
+  - Mapping mechanics of MappingCassandraConverter
+  - Distinguishing Spring Converters from Java Driver TypeCodecs
+  - CassandraCustomConversions and registering converters
+  - '@ReadingConverter and @WritingConverter'
+  - Converting domain value objects to CQL types
+  - Converting Row, UdtValue, and TupleValue
+  - CodecRegistry and driver-level type mapping
+  - Impact of type conversion on query predicates
+  - Null values, conversion errors, and legacy data versions
+  - Verifying lossless round-trip mapping
+- level1: Repositories
+  level2:
+  - Defining CassandraRepository with entity and key types
+  - Repository proxies, dependency injection, and responsibility boundaries
+  - save, insert, and Cassandra upsert semantics
+  - findById, existsById, and lookups with full key components
+  - findAll, count, and the risk of full-table scans
+  - 'Reading and writing multiple entities: operation lifecycle and guarantees'
+  - deleteById, delete, and required key criteria
+  - Optional, lists, and non-existent results
+  - Detecting new entities via keys, @Version, or Persistable
+  - Repository fragments and custom behavior implementations
+  - Repository limitations and criteria for choosing Template
+- level1: CassandraTemplate
+  level2:
+  - CassandraTemplate and the CassandraOperations interface
+  - Entity-based insert, update, delete, and select
+  - selectOneById and composite key lookups
+  - Query, Criteria, and building key-based predicates
+  - Update operations for assignments, increments, decrements, and collections
+  - InsertOptions, UpdateOptions, DeleteOptions, and QueryOptions
+  - Writing nulls, ignoring nulls, and partial updates
+  - FluentCassandraOperations and entity-typed operation chaining
+  - Specifying target tables and result mapping types
+  - Inspecting WriteResult and checking whether writes were applied
+  - slice, stream, and incremental result processing
+  - Combining CassandraTemplate with CqlTemplate or Java Driver when needed
+- level1: CQL and CqlTemplate
+  level2:
+  - CQL and how it differs from relational query languages
+  - Key-based SELECT, INSERT, UPDATE, and DELETE
+  - Valid partition key predicates and clustering range filters
+  - ORDER BY, LIMIT, and PER PARTITION LIMIT
+  - IN, CONTAINS, and data-type or index constraints
+  - CqlTemplate and the CqlOperations interface
+  - Querying with explicit CQL strings or Statements
+  - RowMapper, ResultSetExtractor, and result extraction
+  - Executing update statements and reading conditional results
+  - Sharing the Spring-managed CqlSession
+  - Limitations on JOINs, arbitrary filtering, and broad aggregations
+- level1: Prepared Statements
+  level2:
+  - SimpleStatement, PreparedStatement, and BoundStatement
+  - Binding parameters instead of concatenating values into CQL
+  - Reusing prepared statements across the session lifecycle
+  - Preparing statements via CqlTemplate, CassandraTemplate, and Repositories
+  - Distinguishing null values from UNSET parameters
+  - Table names, column names, and query parameter limitations
+  - Execution profiles per query group
+  - Fetch size, consistency, timeout, and statement idempotence
+  - Token-aware routing and driver key metadata requirements
+  - Statement shape limits and the overhead of preparing too many queries
+- level1: Derived Queries
+  level2:
+  - Generating CQL predicates from repository method names
+  - Querying by single and composite partition keys
+  - Clustering predicates following the designed key order
+  - Range comparisons with GreaterThan, LessThan, and Between
+  - IN, CONTAINS, and supported query keywords
+  - Sorting with OrderBy or Sort within Cassandra constraints
+  - First, Top, and limiting result counts
+  - Single-entity, Optional, List, Stream, and Slice return types
+  - Passing QueryOptions to query methods
+  - '@Consistency for method-level consistency configuration'
+  - '@AllowFiltering and cost evaluation before use'
+  - Inspecting generated CQL and handling key-invalid queries
+- level1: '@Query Queries'
+  level2:
+  - Declaring explicit CQL on repository methods
+  - Positional and named parameter binding syntax
+  - Using SpEL within supported version capabilities
+  - Column selection, aliases, and result mapping
+  - INSERT, UPDATE, and DELETE queries with Cassandra semantics
+  - Passing QueryOptions with declared queries
+  - USING TTL and USING TIMESTAMP in write statements
+  - IF EXISTS, IF NOT EXISTS, and conditional outcomes
+  - Collection parameters, IN clauses, and input size limits
+  - Validating dynamic table or column names with allowlists
+  - Testing queries with composite keys, missing data, and empty results
+- level1: Projections and Paging
+  level2:
+  - Interface and DTO projections for selective column reads
+  - Mapping query results to non-entity types
+  - Default values when projected columns are omitted
+  - Fetch size and rows retrieved per page
+  - PagingState and forward-only continuation
+  - Slice and CassandraPageRequest
+  - Fetching the first page and continuing via nextPageable
+  - Limitations of Page, total counts, and random page jumps
+  - Binding paging state to the original statement, parameters, and predicates
+  - Designing cursor APIs and securing paging tokens
+  - Reading clustering ranges and tracking position with domain keys
+  - CassandraScrollPosition and version support for scrolling
+  - Releasing resources when using Stream or stopping reads early
+- level1: Indexes and Extensions
+  level2:
+  - Key-based queries and the role of secondary indexes
+  - Legacy secondary indexes and suitable access patterns
+  - '@Indexed and managing indexes from mapping metadata'
+  - Value cardinality, result size, and query cost
+  - SASI and version-dependent support scope
+  - Storage-Attached Indexing (SAI) and compatibility requirements
+  - Materialized views vs. application-maintained query tables
+  - Vector search, ANN queries, and version requirements
+  - Spring Data annotations and APIs for advanced search
+  - Deploying indexes, awaiting readiness, and observing load impact
+  - Criteria for creating a new table instead of indexes or ALLOW FILTERING
+- level1: Consistency
+  level2:
+  - Replication factor and operation consistency levels
+  - ONE, QUORUM, ALL, and datacenter-scoped consistency levels
+  - LOCAL_ONE, LOCAL_QUORUM, and the local datacenter role
+  - Combining read and write consistency for data visibility requirements
+  - Eventual consistency and conditions for read-your-writes
+  - Configuring consistency via annotations, QueryOptions, and Driver profiles
+  - Serial consistency vs. standard consistency levels
+  - Trade-offs among freshness, latency, and availability during node failures
+  - Reading from replicas, resolving mismatches, and repair effects
+  - Testing consistency levels on multi-node clusters
+  - Limits of inferring linearizability from quorum arithmetic alone
+- level1: Timestamps and Conflicts
+  level2:
+  - Write timestamps and conflict resolution on concurrent updates
+  - Distinguishing timestamp columns from write operation timestamps
+  - 'Timestamp generation sources: Driver vs. coordinator'
+  - Time units and the risk of confusing milliseconds with microseconds
+  - Impact of clock skew across write sources
+  - Last-write-wins and limits when interpreting business ordering
+  - USING TIMESTAMP and Spring Data write options
+  - Retrying operations while preserving update semantics
+  - Identical timestamps, deletes, and tie-breaking conflicts
+  - When to use LWT or event modeling instead of relying on timestamps
+- level1: TTL and Tombstones
+  level2:
+  - Column-level TTL and table default_time_to_live
+  - Configuring expiration with InsertOptions, UpdateOptions, or CQL
+  - Updating TTL during partial rewrites
+  - Reading TTL and WRITETIME to inspect metadata
+  - Column deletes, row deletes, null values, and tombstone creation
+  - UNSET values and preserving existing data
+  - Expired data, compaction, and when disk space is reclaimed
+  - gc_grace_seconds, repair, and zombie data resurrection risks
+  - Scanning past tombstones and signs of performance degradation
+  - Designing time-windowed data retention
+  - Testing TTL and deletions at column or partition scope
+- level1: LWT and Optimistic Locking
+  level2:
+  - Lightweight transactions and conditional updates
+  - IF NOT EXISTS, IF EXISTS, and predicates on current values
+  - The applied flag and current row data when conditions fail
+  - Choosing consistency and serial consistency for LWT
+  - Mapping @Version and automatic version increments
+  - Detecting new entities with @Version and Persistable
+  - OptimisticLockingFailureException on stale version writes
+  - Re-reading, recomputing, and retrying on conflicts
+  - Single-entity scope of @Version and batch limitations
+  - Consensus overhead and contention on the same partition
+  - Designing reservations or unique key registrations
+  - Distinguishing LWT, batches, and multi-operation relational transactions
+- level1: Batches
+  level2:
+  - Purpose of CQL BATCH and its guarantee boundaries
+  - Logged, unlogged, and counter batches
+  - Single-partition vs. multi-partition mutations
+  - Write atomicity and isolation visibility boundaries
+  - CassandraBatchOperations and Template batchOps
+  - Adding inserts, updates, and deletes and executing a batch
+  - Batch timestamps and mutation observation order
+  - Batch size limits, statement counts, and timeouts
+  - Failed batches, ambiguous outcomes, and retryability
+  - Comparing batches with bounded concurrent async requests
+  - Updating denormalized tables and invariants to verify
+- level1: Counters
+  level2:
+  - The counter type and storing distributed counts
+  - Designing counter tables and column type restrictions
+  - Incrementing and decrementing counters via CQL or Update
+  - Increment semantics vs. setting an explicit value
+  - Non-idempotence when retrying counter updates
+  - Counter batches and restrictions on mixing with regular mutations
+  - Restrictions on TTL, custom timestamps, and conditional updates
+  - Deleting, recreating, and lifecycle of counter data
+  - Choosing event-based aggregation when deduplication is required
+  - Testing duplicate requests, network errors, and post-recovery counts
+- level1: Asynchronous Access
+  level2:
+  - AsyncCassandraTemplate and AsyncCqlTemplate
+  - CompletableFuture in entity-mapped operations
+  - CompletionStage and AsyncResultSet at the Java Driver layer
+  - Composing async tasks with thenCompose and thenCombine
+  - Fetching subsequent result pages asynchronously
+  - Bounding in-flight concurrent requests
+  - Callback execution threads and isolating blocking or CPU-heavy work
+  - Errors, timeouts, and task cancellation
+  - True async I/O vs. wrapping blocking calls with @Async
+  - Bridging CompletableFuture and Reactor at clear boundaries
+- level1: Reactive Access
+  level2:
+  - ReactiveCassandraRepository and ReactiveCassandraTemplate
+  - ReactiveCqlTemplate for low-level CQL
+  - Mono, Flux, and lazy execution on subscription
+  - CRUD, derived queries, and @Query with reactive return types
+  - Coordinating writes with flatMap or concatMap based on ordering needs
+  - Concurrency limits, prefetch, and backpressure demand
+  - Paged streaming and avoiding buffering entire results in memory
+  - Error propagation, recovery, and conditional retry policies
+  - Subscription cancellation and limits on cancelling in-flight queries
+  - LWT, batches, and atomicity boundaries in reactive pipelines
+  - Preserving auditing context and request trace IDs
+  - WebFlux integration and verifying non-blocking execution paths
+- level1: Time-Series Data
+  level2:
+  - Event query patterns by device, user, or tenant
+  - Choosing timestamp vs. timeuuid for required read ordering
+  - Partitioning by time buckets and shards
+  - Estimating bucket sizes from write throughput
+  - Querying multiple time buckets and merging bounded results
+  - Late-arriving events, redeliveries, and deduplication
+  - Retention-based TTL and data with varying lifespans
+  - Pre-aggregating time windows for analytical queries
+  - Relationship between write patterns, TTL, and time-window compaction
+  - Modeling state history and current snapshots in separate tables
+  - Testing load distribution, time zone shifts, and day boundaries
+- level1: Lifecycle and Auditing
+  level2:
+  - Read, entity conversion, and statement construction stages
+  - ApplicationEvent and EntityCallback in the persistence lifecycle
+  - BeforeConvertCallback and BeforeSaveCallback
+  - Mutating entities before conversion and adjusting statements before writes
+  - Callback ordering and keeping logic testable
+  - '@CreatedDate, @LastModifiedDate, @CreatedBy, and @LastModifiedBy'
+  - '@EnableCassandraAuditing and AuditorAware'
+  - Detecting new entities via @Version or Persistable
+  - '@EnableReactiveCassandraAuditing and ReactiveAuditorAware'
+  - Controlling time sources and auditor resolution
+  - Direct CQL write paths and auditing coverage checks
+  - Separating domain events from persistence mapping events
+- level1: Application Design
+  level2:
+  - Layering Controllers, Services, Repositories, and DTO mappers
+  - Designing APIs aligned with query patterns and cursors
+  - Aggregate boundaries and single-partition invariants
+  - Updating multiple denormalized tables and handling drift
+  - Idempotency, deduplication keys, and handling retries
+  - Soft deletes, TTL, and active-record filtering
+  - Tenant isolation in partition keys and access enforcement
+  - Repository fragments backed by Template or Driver
+  - Integrating Cassandra with message queues or other data stores
+  - Scope of @Transactional and choosing consistency mechanisms
+  - Separating pure business logic from persistence side effects
+- level1: Error Handling
+  level2:
+  - Spring Data exception hierarchy and underlying Driver exceptions
+  - Invalid queries by key, index, or data type
+  - Mapping, conversion, and schema mismatch errors
+  - Authentication, authorization, DNS, and TLS failures
+  - Unavailable, read timeout, write timeout, and overload errors
+  - Node failures, dropped connections, and uncertain write outcomes
+  - Classifying retryable operations by idempotence
+  - Driver retry policies vs. application-level retries
+  - Speculative execution and duplicate write risks
+  - Retry caps, exponential backoff, and request budgets
+  - Handling LWT or @Version conflicts at the business layer
+  - Capturing error context and mapping to API responses
+- level1: Testing
+  level2:
+  - Test pyramid for business logic, mapping, and Cassandra integration
+  - Limitations of mocks when verifying CQL and partition models
+  - '@DataCassandraTest and loaded slice configuration'
+  - CassandraContainer with Testcontainers
+  - Dynamic connection properties and waiting for node readiness
+  - Initializing keyspaces, tables, UDTs, and indexes for tests
+  - Testing composite keys, static columns, and nested types
+  - Testing derived queries, @Query, and invalid predicates
+  - Testing paging state across pages and empty results
+  - Testing TTL, timestamps, null, and UNSET
+  - Testing LWT conflicts, @Version, and applied flags
+  - Testing CompletableFuture and reactive streams with StepVerifier
+  - Single-node test evidence vs. multi-node consistency testing
+  - Test data isolation, repeatability, and scoped cleanup
+- level1: Performance
+  level2:
+  - Defining latency, throughput, and resource utilization targets
+  - Benchmarking partition-key operations separately from index queries
+  - Detecting large partitions, hot keys, and skewed distribution
+  - Reducing columns read, payload size, and partitions touched
+  - Tuning fetch size, result limits, and controlled pagination
+  - Reusing prepared statements and verifying token-aware routing
+  - Bounding concurrency with request throttling
+  - Evaluating costs of LWT, multi-partition batches, and consistency levels
+  - Impact of tombstones, large collections, and expired data
+  - Benchmarking with representative data models, topologies, and load shapes
+  - Validating optimizations with metrics and correctness checks
+- level1: Observability and Operations
+  level2:
+  - Session health, node status, and application readiness
+  - Measuring latency, errors, in-flight requests, and connection pool usage
+  - Request tracking, query tracing, and diagnostic logging
+  - Alerting on wide scans, tombstones, and large partitions
+  - Monitoring heap, GC, compaction, and storage pressure
+  - Application behavior during node departures or datacenter outages
+  - Connection recovery, topology changes, and metadata refresh
+  - Impact of repair, backup, and restore on applications
+  - Managing schema agreement across multi-instance deployments
+  - Graceful application shutdown and session closure
+  - Limiting tracing overhead and sensitive data in logs
+- level1: Security
+  level2:
+  - Connection authentication and Cassandra role management
+  - Least-privilege authorization per keyspace, table, and operation
+  - Separating application, test, and schema migration accounts
+  - Storing credentials and certificates in secret management
+  - TLS for application connections and certificate verification
+  - CQL parameter binding and validating dynamic identifiers
+  - Tenant keys and preventing cross-tenant data access
+  - Securing paging tokens and binding them to original queries
+  - Minimizing personal data in query results, events, and logs
+  - Deletion policies, TTL, and residual data in backups
+- level1: Evolution and Migration
+  level2:
+  - Adding, dropping, or repurposing columns and mapping impact
+  - Evolving UDTs, collections, and type converters
+  - Changing primary keys via new tables and migration workflows
+  - Adapting to query pattern changes with new access tables
+  - Dual-writing and handling updates during migration
+  - Rate-limited backfills by token range or partition
+  - Tracking progress, resumability, and verifying migrated data
+  - Deploying schemas compatible with multiple application versions
+  - Upgrading Spring Boot, Spring Data, Java Driver, and Cassandra using compatibility matrices
+  - Identifying legacy Driver examples and deprecated async APIs
+  - Backups, verification, and rollback plans for failed migrations
+- level1: Hands-On Labs
+  level2:
+  - Designing device and time-bucketed event tables from query patterns
+  - Mapping composite keys, static columns, UDTs, and collections
+  - Building CRUD operations with Repository and CassandraTemplate
+  - Implementing parameterized CQL queries with @Query or CqlTemplate
+  - Building a cursor API with Slice and paging state
+  - Inspecting TTL, WRITETIME, and null vs. UNSET updates
+  - Simulating competing reservation requests with LWT
+  - Testing @Version against concurrently modified data
+  - Comparing single-partition batches with bounded async writes
+  - Building a WebFlux pipeline to read and write Cassandra events
+  - Running Testcontainers suites and benchmarking access patterns
+  - Migrating data to a new primary-key table and verifying completeness

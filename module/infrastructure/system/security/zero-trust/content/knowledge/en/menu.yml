@@ -1,0 +1,339 @@
+menu:
+- level1: 1. Zero Trust Overview
+  level2:
+  - 1.1. What Is Zero Trust and Why Network-Location Trust Falls Short
+  - 1.2. Resources, Subjects, Devices, and Sessions in Zero Trust
+  - 1.3. Explicit Verification, Least Privilege, and Assume Breach
+  - 1.4. Trust Boundaries and Per-Resource Access Decisions
+  - 1.5. ZTA, ZTNA, and Commonly Confused Concepts
+  - 1.6. Relationship to Defense in Depth, Identity Security, and Data Security
+  - 1.7. Limits of Zero Trust and Risks It Does Not Solve Automatically
+  - 1.8. Reading Roadmap from Foundations to Design and Operations
+- level1: 2. Context and Threat Model
+  level2:
+  - 2.1. From Centralized Intranets to Remote Work, Cloud, and Distributed Systems
+  - 2.2. Compromised Accounts, Stolen Credentials, and Session Hijacking
+  - 2.3. Compromised Devices, Malware, and Spoofed Posture Signals
+  - 2.4. Lateral Movement, Privilege Escalation, and Blast Radius Expansion
+  - 2.5. Abuse of Valid Privileges, Insider Threats, and Third-Party Accounts
+  - 2.6. Data Exfiltration via Apps, APIs, and Permitted Channels
+  - 2.7. Supply Chain Compromise and Workload Identity Spoofing
+  - 2.8. Modeling Attack Paths and Control Objectives per Scenario
+- level1: 3. Scope and Protect Surface
+  level2:
+  - 3.1. Inventorying Users, Devices, Apps, Services, and Data Stores
+  - 3.2. Classifying Criticality, Sensitivity, and Resource Ownership
+  - 3.3. Defining the Protect Surface and Selecting the Initial Scope
+  - 3.4. Mapping Transactions, Data Flows, and System Dependencies
+  - 3.5. Identifying Direct Access Paths, Shadow Assets, and Unmanaged Systems
+  - 3.6. Defining Organizational, Environment, Zone, and Third-Party Boundaries
+  - 3.7. Distinguishing Human, Machine-to-Machine, and Privileged Access
+  - 3.8. Setting Security, Availability, Performance, and UX Requirements per Flow
+- level1: 4. Reference Architecture
+  level2:
+  - 4.1. Zero Trust Reference Model and Core Architectural Assumptions
+  - 4.2. Policy Engine and Access Decision Inputs
+  - 4.3. Policy Administrator and Access Path Provisioning
+  - 4.4. Policy Enforcement Point (PEP) and Control Placement
+  - 4.5. Policy Information Point (PIP) and Context Quality
+  - 4.6. Separating the Control Plane from the Data Plane
+  - 4.7. Relationship Between Policy Decision Point (PDP) and PEP
+  - 4.8. Request Flow from Verification to Authorization, Monitoring, and Termination
+  - 4.9. Trust Boundaries Between Components and Securing the Control Channel
+  - 4.10. Centralized, Distributed, and Hybrid Architectures
+- level1: 5. Access Lifecycle
+  level2:
+  - 5.1. Authenticating Subjects and Binding Requests to Devices or Workloads
+  - 5.2. Gathering Context, Assessing Risk, and Identifying Target Resources
+  - 5.3. Making Allow, Deny, or Step-Up Verification Decisions
+  - 5.4. Authorizing by Resource, Action, and Access Conditions
+  - 5.5. Establishing Time-Bounded Sessions with Scoped Privileges
+  - 5.6. Event-Driven and Periodic Re-Evaluation
+  - 5.7. Revoking Access, Terminating Sessions, and Propagation Delay
+  - 5.8. Handling Permission Changes During In-Flight Requests or Transactions
+  - 5.9. Continuous Verification vs. Frequent Re-Login Prompts
+- level1: 6. User Identity
+  level2:
+  - 6.1. Unique Identifiers, Directories, and Authoritative Identity Sources
+  - 6.2. Joiner, Mover, and Leaver Lifecycle
+  - 6.3. Initial Identity Proofing and Account Assurance
+  - 6.4. Multi-Factor Authentication and Phishing-Resistant Methods
+  - 6.5. Identity Federation, SSO, and Cross-Domain Trust Boundaries
+  - 6.6. Account Recovery, Factor Re-Enrollment, and Downgrade Prevention
+  - 6.7. Guest, Partner, and Contractor Accounts with Expiration Dates
+  - 6.8. Shared Accounts, Orphaned Accounts, and Exception Controls
+  - 6.9. Separating Standard User Accounts from Privileged Admin Accounts
+- level1: 7. Workload Identity
+  level2:
+  - 7.1. Service Identities, Service Accounts, and Machine Identities
+  - 7.2. Issuing Identities via Runtime Attestation
+  - 7.3. Short-Lived Credentials and Reducing Long-Lived Secrets
+  - 7.4. Mutual Service Authentication and Binding Identity to Connections
+  - 7.5. Federating Workload Identities Across Trust Domains and Clouds
+  - 7.6. Bootstrapping Trust, Provisioning, Renewal, and Revocation
+  - 7.7. Binding Identity to Environment, Workload, and Deployment Version
+  - 7.8. Controlling Identity in Background Jobs, Automation, and CI/CD
+  - 7.9. Trust Limits of Host, Container, and Orchestrator Metadata
+- level1: 8. Device Trust
+  level2:
+  - 8.1. Device Inventory, Enrollment, and Ownership Attribution
+  - 8.2. Device Identity, Device Certificates, and Private Key Protection
+  - 8.3. Patch Posture, Hardening, Disk Encryption, and Endpoint Protection
+  - 8.4. Secure Boot, Hardware Attestation, and Attestation Limits
+  - 8.5. Collecting Device Posture Signals via UEM/MDM and EDR
+  - 8.6. Managed Devices, BYOD, and Agentless Devices
+  - 8.7. Freshness, Integrity, and Reliability of Device Signals
+  - 8.8. Quarantine, Remediation, and Access Restoration After Non-Compliance
+  - 8.9. Privacy Considerations When Collecting Signals from Personal Devices
+- level1: 9. Authorization Policies
+  level2:
+  - 9.1. Default Deny and Task-Based Least Privilege
+  - 9.2. Combining RBAC, ABAC, and Relationship-Based Policies
+  - 9.3. Subject, Resource, Action, Condition, and Obligation Model
+  - 9.4. Enforcing Access at App, Feature, Object, and Field Levels
+  - 9.5. Segregation of Duties and Preventing Toxic Permission Combinations
+  - 9.6. Time-Bounded, Just-Enough, and Just-in-Time Access
+  - 9.7. Precedence, Conflict Resolution, and Explicit Deny Semantics
+  - 9.8. Controlling Delegation, Inheritance, and On-Behalf-Of Call Chains
+  - 9.9. Policy Consistency Across UI, APIs, and Direct Access Paths
+  - 9.10. Entitlement Ownership, Approvals, and Periodic Access Reviews
+- level1: 10. Context and Risk Evaluation
+  level2:
+  - 10.1. Identity Attributes, Authentication Strength, and Activity History
+  - 10.2. Device, Network, Location, Time, and Resource Sensitivity Context
+  - 10.3. Behavioral Anomaly Signals and Limits of Geolocation
+  - 10.4. Correlating Multiple Signals Instead of Relying on a Single Indicator
+  - 10.5. Risk Scoring Models, Decision Thresholds, and Explainability
+  - 10.6. Preventing Spoofing, Poisoning, and Replay of Context Signals
+  - 10.7. Handling Missing, Stale, Conflicting, or Unverifiable Attributes
+  - 10.8. Step-Up Verification, Feature Restriction, and Read-Only Degradation
+  - 10.9. Tuning False Positives, False Negatives, and User Experience
+- level1: 11. Sessions and Credentials
+  level2:
+  - 11.1. User Sessions, Access Tokens, and Network Connections
+  - 11.2. Binding Sessions to Identity, Device, and Target Resource
+  - 11.3. Absolute Lifetimes, Idle Timeouts, and Reauthentication
+  - 11.4. Limiting Scope, Audience, and Token Reusability
+  - 11.5. Revoking Sessions When Account, Device, or Risk Changes
+  - 11.6. Propagating Revocation Events and Managing Remaining Access Windows
+  - 11.7. Mitigating Credential Theft, Replay, and Relay Attacks
+  - 11.8. Secure Storage, Rotation, and Preventing Secret Leakage in Logs
+  - 11.9. Clock Sync and Handling Long Sessions, Connections, or Background Jobs
+- level1: 12. Network Access
+  level2:
+  - 12.1. The Network as Transport Rather Than Proof of Trust
+  - 12.2. User-to-App Traffic vs. Service-to-Service Traffic
+  - 12.3. Per-Application Access with ZTNA Instead of Broad Network Access
+  - 12.4. Access Gateways, Identity-Aware Proxies, and Outbound-Initiated Brokers
+  - 12.5. Comparing VPNs, ZTNA, and Hybrid Access Models
+  - 12.6. DNS, Routing, and Service Discovery in Controlled Access Paths
+  - 12.7. Controlling Egress Traffic and Restricting Exfiltration Channels
+  - 12.8. Securing Admin Access Over SSH, RDP, and Non-HTTP Protocols
+  - 12.9. Preventing Bypass Paths Around Policy Enforcement Points
+  - 12.10. Limitations of IP-Address, VLAN, and Geolocation Filtering
+- level1: 13. Microsegmentation
+  level2:
+  - 13.1. Containing Blast Radius and Limiting Lateral Movement
+  - 13.2. Segmenting by Application, Workload, and Data Sensitivity
+  - 13.3. Discovering Dependencies Before Enforcing Blocking Policies
+  - 13.4. Identity-Based Policies vs. Network-Address-Based Policies
+  - 13.5. Enforcement on Hosts, Network Gear, Hypervisors, or Container Clusters
+  - 13.6. Inter-Zone and Intra-Zone Traffic Policies
+  - 13.7. Moving from Observation to Enforcement Without Breaking Services
+  - 13.8. Handling Shared Services, Ephemeral Resources, and Opaque Dependencies
+  - 13.9. Testing Coverage, Bypass Paths, and Lateral Movement Reduction
+- level1: 14. Applications and APIs
+  level2:
+  - 14.1. Enforcing Authentication and Authorization at Every App and API
+  - 14.2. Combining API Gateways with In-Application Authorization
+  - 14.3. Propagating Identity Across Hops and Re-Verifying at Service Boundaries
+  - 14.4. Never Blindly Trusting Headers, Proxies, or Internal Networks
+  - 14.5. Object-Level Authorization to Prevent Out-of-Scope Access
+  - 14.6. Scoping Service Privileges When Acting on Behalf of Users
+  - 14.7. Securing Synchronous Calls, Queues, Events, and Async Jobs
+  - 14.8. Controlling Requests from Public Clients and External Consumers
+  - 14.9. Separating Zero Trust Controls from Input Validation and AppSec
+  - 14.10. Protecting Administrative Interfaces and Sensitive Workflows
+- level1: 15. Data Protection
+  level2:
+  - 15.1. Discovering, Classifying, and Labeling Sensitive Data
+  - 15.2. Data-Centric Access Policies Across the Data Lifecycle
+  - 15.3. Restricting Read, Write, Export, Share, and Copy Actions
+  - 15.4. Row-, Column-, Field-, and Dataset-Level Access Controls
+  - 15.5. Encryption in Transit, at Rest, and Key Access Governance
+  - 15.6. Data Masking, Tokenization, and Minimizing Exposed Fields
+  - 15.7. Data Loss Prevention and Detecting Anomalous Downloads
+  - 15.8. Securing Backups, Exports, Caches, and Analytics Stores
+  - 15.9. Limits of Encryption Once a Subject Holds Decryption Rights
+  - 15.10. Retention, Deletion, and Governance Obligations
+- level1: 16. Cryptographic Foundations
+  level2:
+  - 16.1. Role of TLS, mTLS, and Certificates in Trust Relationships
+  - 16.2. Verifying Names, Certificate Chains, Validity, and Trust Domains
+  - 16.3. Protecting Root, Signing, and Private Keys at Enforcement Points
+  - 16.4. Automated Issuance, Renewal, and Short-Lived Certificate Rotation
+  - 16.5. Certificate Revocation and Status Checking Limitations
+  - 16.6. Separating Trust Domains for Users, Devices, and Services
+  - 16.7. Integrating Secret Stores, KMS, and HSMs by Protection Tier
+  - 16.8. Rotating Keys Without Disrupting Active Sessions or Services
+  - 16.9. Responding to Key Compromise and Rotating Trust Anchors
+- level1: 17. Privileged Access
+  level2:
+  - 17.1. Identifying Privileged Resources, Actions, and Accounts
+  - 17.2. Just-in-Time (JIT) and Just-Enough-Administration (JEA)
+  - 17.3. Approvals, Time Bounds, and Purpose-Bound Elevation
+  - 17.4. Privileged Access Gateways and Session Controls
+  - 17.5. Isolating Admin Planes from Standard User Access Paths
+  - 17.6. Controlling High-Privilege Service Accounts and Automation
+  - 17.7. Recording Admin Actions with Security and Privacy Safeguards
+  - 17.8. Break-Glass Accounts, Activation Rules, and Post-Use Reviews
+  - 17.9. Eliminating Standing Privileges and Measuring Exposure
+- level1: 18. Cloud and Platforms
+  level2:
+  - 18.1. Mapping Zero Trust to the Cloud Shared Responsibility Model
+  - 18.2. Identity, Access, and Isolating Accounts, Projects, and Environments
+  - 18.3. Securing Cloud Control Plane and Data Plane Access
+  - 18.4. Protecting VMs, Containers, Orchestrators, and Serverless
+  - 18.5. Short-Lived Workload Identities and Eliminating Static Cloud Keys
+  - 18.6. Segmentation and Policy in Ephemeral-IP Environments
+  - 18.7. Securing Managed Services, Object Stores, and Databases
+  - 18.8. Identity Federation and Policy Enforcement in Hybrid and Multi-Cloud
+  - 18.9. Trust Boundaries of CI/CD, Source Repos, and Artifact Registries
+  - 18.10. Preventing Configuration Drift and Enforcing Infrastructure Policy
+- level1: 19. Enforcement Models
+  level2:
+  - 19.1. Agent-Based vs. Agentless Device Enforcement
+  - 19.2. Reverse Proxies, Gateways, and Resource-Adjacent PEPs
+  - 19.3. Service Proxies, Service Meshes, and Machine-to-Machine Control
+  - 19.4. In-App Enforcement, Policy Libraries, and External PDPs
+  - 19.5. Inline Intermediary Routing vs. Distributed Enforcement
+  - 19.6. Centralized Governance with Distributed Decisions or Enforcement
+  - 19.7. Protocol, Device, and Legacy Resource Coverage
+  - 19.8. Comparing Latency, Reliability, Operational Cost, and Control
+  - 19.9. Criteria for PEP Placement and Avoiding Gaps Across Layers
+- level1: 20. Special Environments
+  level2:
+  - 20.1. Remote Work and Personal Device Access
+  - 20.2. SaaS Access and Control Limits on Externally Operated Apps
+  - 20.3. Scoped Access for Vendors, Partners, and Contractors
+  - 20.4. Legacy Apps Lacking Modern Identity or Protocol Support
+  - 20.5. IoT Devices, OT Systems, and Agent-Incapable Assets
+  - 20.6. Edge Environments, Intermittent Links, and Offline Operation
+  - 20.7. Multi-Tenant Systems and Tenant Isolation
+  - 20.8. Post-M&A Environments and Cross-Organization Connectivity
+  - 20.9. Adapting Controls for Safety, Continuity, and Feasibility
+- level1: 21. Policy Engineering
+  level2:
+  - 21.1. Modeling Policies from Business Requirements and Threat Models
+  - 21.2. Managing Attributes, Resource Catalogs, and Unified Policy Vocabulary
+  - 21.3. Policy as Code, Versioning, and Ownership
+  - 21.4. Policy Unit Testing, Deny Cases, and Edge Scenarios
+  - 21.5. Analyzing Over-Privilege, Conflicts, Dead Rules, and Bypasses
+  - 21.6. Simulating Decisions Using Sanitized Production Traffic
+  - 21.7. Audit-Only Mode, Progressive Rollouts, and Change Control
+  - 21.8. Policy Distribution, Integrity Verification, and Version Skew
+  - 21.9. Rollbacks, Exception Expirations, and Security Debt Management
+  - 21.10. Decision Explainability for Audits and Incident Response
+- level1: 22. Availability and Performance
+  level2:
+  - 22.1. Identifying Critical Components and Single Points of Failure
+  - 22.2. Redundancy for PDPs, PEPs, and Identity Sources
+  - 22.3. Choosing Fail-Closed vs. Degraded Modes by Resource Risk
+  - 22.4. Decision Caching and Trade-Offs Between Latency and Freshness
+  - 22.5. Latency Budgets for Auth, Attribute Lookup, and Policy Evaluation
+  - 22.6. Handling Outages of IdPs, Posture Providers, or Policy Stores
+  - 22.7. Disaster Recovery and Protecting Standby Trust Configs
+  - 22.8. Load Testing, Cascading Failures, and Control Plane Resilience
+  - 22.9. Designing Audited, Revocable Emergency Access
+- level1: 23. Observability and Detection
+  level2:
+  - 23.1. Access Decision Logs and Essential Evidence Fields
+  - 23.2. Correlating Identity, Device, Resource, Session, and Trace IDs
+  - 23.3. Collecting Telemetry from IdPs, EDR, Network, Apps, and Data
+  - 23.4. Detecting Lateral Movement, Privilege Abuse, and Data Exfiltration
+  - 23.5. SIEM Integration, Behavioral Analytics, and Response Automation
+  - 23.6. Distinguishing Expected Denials, Infra Errors, and Attack Signals
+  - 23.7. Coverage, Latency, Dropped Events, and Log Integrity
+  - 23.8. Protecting Sensitive Data in Logs and Restricting Log Access
+  - 23.9. Time Synchronization, Retention, and Forensic Chains of Custody
+- level1: 24. Response and Recovery
+  level2:
+  - 24.1. Playbooks for Suspected Account or Device Compromise
+  - 24.2. Session Revocation, Privilege Downgrade, and Isolation by Confidence
+  - 24.3. Containing Resources and Halting Lateral Movement
+  - 24.4. Responding to Compromised IdPs, PDPs, or Policy Engines
+  - 24.5. Rotating Secrets, Certificates, and Keys Post-Incident
+  - 24.6. Investigating Access Decisions and Reconstructing Timelines
+  - 24.7. Bounded Automation, False-Positive Guards, and High-Impact Approvals
+  - 24.8. Safe Access Restoration and Verifying Device Remediation
+  - 24.9. Post-Incident Lessons, Policy Updates, and Control Verification
+- level1: 25. Governance and Privacy
+  level2:
+  - 25.1. Dividing Responsibilities Across Resource Owners, IAM, Network, Platform, and Ops
+  - 25.2. Policy Approval Workflows and Accountability
+  - 25.3. Periodic Access Reviews, Certification, and Pruning Unused Rights
+  - 25.4. Governing Exceptions with Owners, Expirations, and Compensating Controls
+  - 25.5. Audit Evidence and Mapping Controls to Compliance Frameworks
+  - 25.6. Purpose-Limited Signal Collection and Personal Data Minimization
+  - 25.7. Retention, Use, and Sharing Limits for Workforce Telemetry
+  - 25.8. Vendor Governance and Responsibility Boundaries with Managed Services
+  - 25.9. Training Users, Support Desks, and Policy Operations Teams
+- level1: 26. Metrics and Maturity
+  level2:
+  - 26.1. Assessing Posture Across Identity, Device, Network, App, and Data
+  - 26.2. Visibility, Automation, and Governance as Cross-Cutting Capabilities
+  - 26.3. Using Maturity Models to Identify Capability Gaps
+  - 26.4. Measuring MFA Coverage, Short-Lived Identities, and Managed Devices
+  - 26.5. Measuring Standing Privileges, Excess Rights, and Active Exceptions
+  - 26.6. Measuring Bypass Prevention and Blast Radius Reduction
+  - 26.7. Measuring Time to Detect, Revoke, and Restore Access
+  - 26.8. Measuring Latency, False Denials, Availability, and Access UX
+  - 26.9. Tool Deployment Metrics vs. Actual Risk Reduction Outcomes
+  - 26.10. Defining Targets, Baselines, and Phase Acceptance Criteria
+- level1: 27. Transformation Roadmap
+  level2:
+  - 27.1. Setting Risk-Driven Goals and Securing Stakeholder Alignment
+  - 27.2. Selecting High-Value Pilots with Bounded Dependencies
+  - 27.3. Standardizing Identity, Inventorying Devices, and Mapping Flows
+  - 27.4. Designing Target State and Coexistence with Legacy Systems
+  - 27.5. Rolling Out Observability Before Tightening Policies and Privileges
+  - 27.6. Expanding Incrementally by User Cohort, Resource, and Environment
+  - 27.7. Migrating from Network-Wide Access to Per-Application Access
+  - 27.8. Change Management, Communications, Support, and Rollback Criteria
+  - 27.9. Evaluating TCO, Operational Capacity, and Vendor Lock-In
+  - 27.10. Reviewing Outcomes and Updating the Roadmap from Evidence
+- level1: 28. Pitfalls and Trade-Offs
+  level2:
+  - 28.1. Equating Zero Trust with a Product or a VPN Replacement Project
+  - 28.2. Treating Internal Networks, Enrolled Devices, or Valid Tokens as Sufficient
+  - 28.3. Strong Authentication While Neglecting Object- and Data-Level Authorization
+  - 28.4. Overly Broad Policies, Permanent Exceptions, and Standing Privileges
+  - 28.5. Collecting Many Signals Without Ensuring Quality or Freshness
+  - 28.6. Over-Centralizing Decisions Until the Control Plane Becomes a SPOF
+  - 28.7. Segmenting Before Mapping Dependencies and Breaking Production
+  - 28.8. Over-Monitoring, Auth Fatigue, and Incentivizing Control Bypasses
+  - 28.9. Unbounded Automated Revocation Without Recovery Paths
+  - 28.10. Balancing Security, Availability, Performance, and Operability
+- level1: 29. Architecture Scenarios
+  level2:
+  - 29.1. Employee Accessing Internal Apps from a Managed Device
+  - 29.2. Contractor Accessing One Application from an Unmanaged Device
+  - 29.3. Service-to-Service Calls with Short-Lived Identities Across Environments
+  - 29.4. Administrator Accessing Critical Resources with Time-Bounded Privileges
+  - 29.5. Legacy Application Protected Behind an Identity-Aware Proxy
+  - 29.6. Hybrid Architecture Connecting Data Centers with Multiple Clouds
+  - 29.7. IoT or OT Devices Restricted to Communicating Only with Approved Services
+  - 29.8. Detecting a Valid Account Performing Anomalous Data Downloads
+  - 29.9. Comparing Architecture Options by Flow, Risk, and Degraded Mode
+- level1: 30. Practice and Verification
+  level2:
+  - 30.1. Building a Resource Inventory, Protect Surface, and Data Flow Diagram
+  - 30.2. Mapping Trust Boundaries with PDP, PEP, and Attribute Sources
+  - 30.3. Designing a Subject, Resource, Action, and Condition Matrix
+  - 30.4. Simulating Context-Based Allow, Deny, and Step-Up Decisions
+  - 30.5. Verifying Access Revocation After Account or Device Changes
+  - 30.6. Testing Bypass Paths and Simulating Lateral Movement in Test Labs
+  - 30.7. Testing IdP Outages, Stale Policies, and Degraded Operation Modes
+  - 30.8. Evaluating Decision Logs, Explainability, and Traceability
+  - 30.9. Building Acceptance Criteria and Architecture Decision Records
+  - 30.10. Reviewing the Design Across Pre-, During-, and Post-Incident Scenarios

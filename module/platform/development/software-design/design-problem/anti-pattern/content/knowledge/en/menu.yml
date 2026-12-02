@@ -1,0 +1,318 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is a Design Anti-Pattern
+  - Why Familiar Solutions Can Lead to Bad Outcomes
+  - Distinguishing Anti-Patterns, Bugs, Code Smells, and Technical Debt
+  - Relationships Among Anti-Patterns, Design Patterns, and Design Principles
+  - Context, Forces, Consequences, and Refactoring Paths of an Anti-Pattern
+  - Anti-Patterns at Function, Class, Module, and Architecture Levels
+  - Why Bad Design Cannot Be Judged by Technique Name Alone
+  - Learning Path from Symptoms to Evidence and Improvement
+- level1: Design Diagnosis
+  level2:
+  - Identifying Friction in Reading, Testing, and Changing Software
+  - Finding Root Causes Instead of Treating Symptoms
+  - Reading Change History and Co-Changing Areas
+  - Observing Dependency Graphs, Cycles, and Change Hotspots
+  - Evaluating Cohesion, Coupling, and Information Hiding
+  - Using Complexity, Size, and Duplication as Signals
+  - Limits of Static Analysis Tools and Automated Thresholds
+  - Distinguishing Intentional Design from Accidental Accumulation
+  - Recording Evidence and Counterexamples Before Proposing Fixes
+- level1: Responsibility Allocation
+  level2:
+  - Classes Taking On Too Many Responsibilities (God Object or Blob)
+  - Catch-All Services with Unclear Boundaries
+  - Functions Doing Too Much and Mixing Abstraction Levels
+  - A Class Changing for Multiple Reasons (Divergent Change)
+  - Small Changes Spreading Across Many Places (Shotgun Surgery)
+  - Behavior Relying Heavily on Another Class's Data (Feature Envy)
+  - Pass-Through Classes and Middlemen Without Clear Roles
+  - Short-Lived Objects Doing Trivial Coordination (Poltergeists)
+  - Splitting Responsibilities by Reason to Change and Business Rules
+- level1: Dependencies and Coupling
+  level2:
+  - Dependency Cycles Across Classes, Packages, or Modules
+  - Inappropriate Intimacy Between Two Classes
+  - Traversing Long Object Access Chains (Message Chains)
+  - Depending on Data Structures Instead of Behavioral Contracts
+  - Hidden Dependencies via Globals, Configuration, and Environment
+  - Leaking Library Data Types Across the Entire System
+  - Upward Calls and Inverted Layer Dependencies
+  - Using Interfaces While Remaining Tightly Coupled to One Implementation
+  - Reducing Coupling Through Clear Boundaries and Stable Contracts
+- level1: Abstraction Pitfalls
+  level2:
+  - Premature Abstraction Without Real Variations
+  - Generalizing for Unproven Future Needs (Speculative Generality)
+  - The Wrong Abstraction Forcing Special-Case Exceptions
+  - Leaky Abstractions Exposing Implementation Details
+  - Merging Code That Looks Similar but Changes Differently
+  - Over-Engineered Configuration Beyond Product Needs
+  - Accumulating Flags and Conditionals Inside an Abstraction
+  - Excessive Wrapper Layers Obscuring Business Flow
+  - Using Evidence to Decide When to Split or Merge Abstractions
+- level1: Inheritance and Polymorphism
+  level2:
+  - Using Inheritance Just to Reuse a Few Lines of Code
+  - Inheritance Hierarchies Violating Substitutability
+  - Subclasses Disabling Parent Behavior (Refused Bequest)
+  - Fragile Base Classes Breaking Subclasses Unexpectedly
+  - Deep Hierarchies Where Effective Behavior Is Hard to Trace
+  - Bloated Interfaces Forcing Unrelated Method Implementations
+  - Type-Based Branching Instead of Appropriate Polymorphism
+  - Parallel Inheritance Hierarchies Requiring Co-Modifications
+  - Evaluating Shifts from Inheritance to Composition or Delegation
+- level1: Domain Modeling
+  level2:
+  - Data-Only Models with Scattered Business Logic
+  - When Behaviorless Domain Models Become a Problem (Anemic Domain Model)
+  - Distinguishing Appropriate Transaction Scripts from Underspecified Models
+  - Using Primitives Instead of Domain Concepts (Primitive Obsession)
+  - Data Clumps Lacking a Dedicated Domain Type
+  - Conflating DTOs, Persistence Entities, and Domain Objects
+  - Pushing Business Rules into Controllers, Mappers, or Queries
+  - Sharing One Model Across Contexts with Different Meanings
+  - Invariants Checked Inconsistently Across Multiple Places
+  - Restoring Model Boundaries from Ubiquitous Language and Business Rules
+- level1: State and Invariants
+  level2:
+  - Global State Causing Hidden Coupling and Untestable Code
+  - Singletons Holding Per-User or Per-Request Mutable Data
+  - Objects Used Before Initialization Completes
+  - Methods Requiring Implicit Call Ordering
+  - Getters Exposing Mutable Collections or Internal Objects
+  - Setters Allowing Invalid Object States
+  - Duplicating State Across Locations and Syncing by Convention
+  - Temporary Fields and State Flags Obscuring Object Lifecycles
+  - Mixing Data Across Requests in Shared Components
+  - Reducing Shared State and Modeling Explicit State Transitions
+- level1: Control Flow and Execution
+  level2:
+  - Tangled Control Flow That Is Hard to Trace (Spaghetti Code)
+  - Copy-Paste Duplication Causing Business Rules to Diverge
+  - Long Functions with Heavy Branching and Deep Nesting
+  - Flag Parameters Selecting Unrelated Behaviors
+  - Magic Numbers, Special Strings, and Implicit Conventions
+  - Using Reflection or Dynamic Code Where Static Flow Suffices
+  - Programming by Coincidence Without Understanding Invariants
+  - Hiding Side Effects Inside Seemingly Read-Only Functions
+  - Distinguishing Code Golf from Expressing Intent and Behavior
+- level1: API Contracts
+  level2:
+  - Chatty APIs Forcing Callers to Coordinate Steps
+  - Overly Generic APIs Taking Mixed Types and Control Flags
+  - Returning Null, Sentinels, or Inconsistent Error Codes
+  - Contracts Omitting Preconditions, Outcomes, and Side Effects
+  - Letting Callers Depend on Field Ordering or Internal Details
+  - Breaking Behavior Silently Without Changing Method Signatures
+  - Exposing Persistence Entities Through Public Contracts
+  - Long Parameter Lists and Swappable Positional Arguments
+  - Inconsistent Naming for Similar or Divergent Behaviors
+  - Designing Contracts Around Consumer Needs and Compatibility
+- level1: Errors and Resource Management
+  level2:
+  - Swallowing Exceptions and Continuing with Corrupted State
+  - Overly Broad Catch Blocks Losing Root Causes
+  - Log-and-Rethrow Across Every Layer Creating Noise
+  - Using Exceptions for Normal Control Flow Unnecessarily
+  - Masking Failures by Returning Default Values
+  - Per-Layer Retries Without a Shared Budget or Limit
+  - Managing Connections, Files, and Locks Without Clear Lifecycles
+  - Error Paths Failing to Release Acquired Resources
+  - Mixing Business, Validation, and Infrastructure Errors
+  - Defining Resource Ownership and Error-Handling Responsibilities
+- level1: Concurrency Design
+  level2:
+  - Sharing Mutable State Without a Synchronization Model
+  - Using a Global Lock for Independent Workloads
+  - Holding Locks Across I/O or External Service Calls
+  - Nested Locks Acquired in Inconsistent Orders
+  - Unbounded Thread or Task Creation
+  - Unbounded Queues Masking System Overload
+  - Blocking Threads in Non-Blocking Execution Models
+  - Assuming Check-Then-Act Operations Are Atomic
+  - Omitting Cancellation and Deadlines for Concurrent Work
+  - Choosing Clear Data Ownership and Concurrency Bounds
+- level1: Data Access
+  level2:
+  - N+1 Queries Triggered by Object Graph Traversal
+  - Repeated Database Calls Inside Business Loops
+  - Fetching Full Datasets When Only a Subset Is Needed
+  - Holding Transactions Open Too Long or Across Network Calls
+  - Per-Layer Writes Without Coherent Transaction Boundaries
+  - Stuffing Unrelated Logic into a Generic Repository
+  - Overly Generic Attribute Schemas Losing Essential Constraints
+  - Storing Lists or Relations as Strings to Avoid Modeling
+  - Using a Shared Database as an Integration Point
+  - Designing Data Access Around Invariants and Access Patterns
+- level1: Architecture and Layering
+  level2:
+  - Patchwork Architecture Without Clear Boundaries (Big Ball of Mud)
+  - Nominal Layering Where Responsibilities Remain Mixed
+  - Requests Passing Through Pass-Through Layers (Architecture Sinkhole)
+  - Excessive Layers Forcing Redundant Data Mapping per Change
+  - Domain Logic Coupled Directly to UI or Storage Technology
+  - Superficial Module Splits Sharing Implementation Details
+  - Per-Feature Structural Drift Without Shared Conventions
+  - Isolated Hard-to-Integrate Systems (Stovepipe Systems)
+  - Choosing Boundaries by Independent Changeability and Quality Attributes
+- level1: Service Boundaries
+  level2:
+  - Splitting Services Along Database Tables or Technical Layers
+  - Distributed Monoliths with Coupled Deployments
+  - Nanoservices Where Coordination Costs Outweigh Value
+  - A Central Service Accumulating Too Many Responsibilities
+  - Multiple Services Sharing Schemas and Mutating Each Other's Data
+  - Shared Libraries Forcing Lockstep Service Releases
+  - Service Boundaries Misaligned with Business Ownership
+  - Splitting Network Boundaries Before Decoupling Code and Data
+  - Evaluating Service Splits or Merges by Real Cost of Change
+- level1: Distributed Communication
+  level2:
+  - Long Synchronous Call Chains Increasing Latency and Cascading Failures
+  - Multi-Step Chatty RPC Flows Increasing Network Round-Trips
+  - Missing Timeouts Causing Indefinite Resource Waits
+  - Layered Retries Triggering Retry Storms
+  - Retrying Side-Effecting Operations Without Idempotency
+  - Business Workflows Requiring Every Service to Be Up Simultaneously
+  - Fallbacks Returning Semantically Incorrect Data
+  - Assuming Internal Networks Are Always Fast and Reliable
+  - Bounding Dependencies with Deadlines, Isolation, and Failure Contracts
+- level1: Events and Messaging
+  level2:
+  - Naming Commands as Events Directed at a Specific Consumer
+  - Using Events for Every Interaction Without Weighing Complexity
+  - Hard-to-Trace Event Flows with Unclear Ownership
+  - Events Leaking Full Entities or Internal Table Schemas
+  - Assuming Exactly-Once Message Delivery
+  - Mishandling Duplicate or Out-of-Order Messages
+  - Divergent Consumer Interpretations of Event Versions and Semantics
+  - Omitting Poison-Message Handling and Replay Capabilities
+  - Adopting Event Sourcing Without Matching Requirements
+  - Designing Event Contracts Around Domain Facts and Evolution
+- level1: Data Consistency
+  level2:
+  - Dual Writes Assuming Both Systems Always Succeed Together
+  - Wrapping Distributed Workflows in Local Transactions
+  - Demanding Immediate Consistency Everywhere Regardless of Need
+  - Ignoring Intermediate States Under Eventual Consistency
+  - Compensations That Are Semantically Invalid or Unexecutable
+  - Bidirectional Sync Without a Designated Source of Truth
+  - Duplicate Processing Altering Business Outcomes
+  - Using Distributed Locks Instead of Analyzing Invariants and Ownership
+  - Evaluating Transaction Boundaries, Outbox, and Idempotency per Case
+- level1: Performance and Caching
+  level2:
+  - Premature Optimization Without Measuring Bottlenecks
+  - Sacrificing Clarity for Unverified Performance Assumptions
+  - Caching Everything Without an Invalidation Strategy
+  - Caches Becoming a Second Source of Truth with Divergent Rules
+  - Unbounded Data Retention Without Lifecycle Controls
+  - Creating Extra Data Copies to Avoid Designing Access Paths
+  - Oversized Batches or Eager Loading Spiking Memory and Latency
+  - Scaling Infrastructure to Mask Poor Algorithms or Queries
+  - Validating Optimizations with Metrics and Business Correctness
+- level1: Frameworks and Technology
+  level2:
+  - Letting the Framework Dictate the Entire Domain Model
+  - Service Locator Hiding Object Dependencies
+  - Hardcoding Dependency Creation Inside Classes
+  - Excessive Constructor Dependencies Signaling Scattered Responsibilities
+  - Configuration, Annotations, and Conventions Obscuring Key Behavior
+  - Relying on Automation Tools to Replace Design Decisions
+  - Passing Vendor-Specific Data Types Across Every Boundary
+  - When Vendor Lock-In Blocks Necessary Changes
+  - Wrapping Every Library Without a Meaningful Boundary to Protect
+  - Isolating Technology Where Volatility or Replacement Need Exists
+- level1: Pattern Overuse
+  level2:
+  - Applying a Familiar Solution to Every Problem (Golden Hammer)
+  - Adopting Patterns for Their Name Rather Than the Problem
+  - Adding Factories or Abstract Factories for Simple Object Creation
+  - Using Singletons as Disguised Global Variables
+  - Introducing Strategy for Every Conditional Without Variants
+  - Stacking Adapters, Decorators, and Proxies Until Flow Is Obscure
+  - Overusing Observer Until Control Flow Becomes Implicit
+  - Applying CQRS or Multi-Component Architectures Without Real Need
+  - Weighing Pattern Overhead and Reversibility Toward Simplicity
+- level1: Testability Problems
+  level2:
+  - Designs Forcing Full-System Startup for Tests
+  - Tests Coupled to Global State or Execution Order
+  - Over-Mocking That Mirrors Implementation Details
+  - Testing Internal Methods Instead of Observable Contracts
+  - Contorting Production Design Just to Satisfy a Mocking Tool
+  - Code Directly Coupled to Clocks, Randomness, and Environment
+  - Bloated Fixtures Obscuring Scenario-Relevant Data
+  - Relying Only on UI Tests Without Coverage at Key Boundaries
+  - Constantly Fixing Brittle Tests While Missing Business Regressions
+  - Using Testing Friction as Evidence to Revisit Design Boundaries
+- level1: Trust Boundaries
+  level2:
+  - Trusting Internal Data Merely Because It Passed One Check
+  - Scattered Authorization Leading to Inconsistent Enforcement Across Paths
+  - Allowing Input Payloads to Dictate Sensitive Field Updates
+  - Public Data Models Exposing Unnecessary Internal Information
+  - Hiding Security Guards Inside Helpers Omitted from Contracts
+  - Failing Open When Configuration Is Missing or Checks Error Out
+  - Mixing Business Logic with Authentication Details Across Layers
+  - Enforcing Guards at Explicit Boundaries and Verifying Every Entry Path
+- level1: Legacy Systems
+  level2:
+  - Accumulated Mystery Code Nobody Dares Delete (Lava Flow)
+  - Unused Components Kept Around Anyway (Boat Anchor)
+  - Dead Code Paths Still Shaping Design Decisions
+  - Temporary Compatibility Shims Becoming Permanent Dependencies
+  - Old and New Paths Writing Data Under Divergent Rules
+  - Big-Bang System Rewrites Without Incremental Verification
+  - Repeated Local Patches Avoiding Underlying Causes
+  - Obsolete Dependencies Creating Evolvability Dead Ends
+  - Recovering Understanding via History, Characterization Tests, and Seams
+- level1: Design Decision Pitfalls
+  level2:
+  - Hype-Driven Design Over Product Requirements
+  - Resume-Driven Technology Selection
+  - Analysis Paralysis Preventing Testable Decisions
+  - Design by Committee Lacking Coherent Goals
+  - Reinventing Common Solutions Without Evaluating Ownership Cost
+  - Copying Architectures from Different Scales and Contexts
+  - Accepting Workarounds Without Revisit Triggers
+  - Evaluating Decisions by Assumptions, Alternatives, and Consequences
+- level1: Incremental Refactoring
+  level2:
+  - Prioritizing Anti-Patterns by Impact and Change Frequency
+  - Identifying Behavior to Preserve and Non-Negotiable Contracts
+  - Adding Characterization Tests Before Changing Unfamiliar Code
+  - Introducing Seams to Isolate Dependencies
+  - Extracting Functions, Classes, or Modules by Responsibility
+  - Moving Behavior Closer to Related Data and Rules
+  - Replacing Implicit State with Parameters or Explicit Transitions
+  - Migrating Incrementally with Time-Bounded Transition Mechanisms
+  - Verifying Data and Interface Compatibility
+  - Re-Measuring Coupling, Changeability, and Cost After Refactoring
+  - Spotting When Refactoring Introduces New Anti-Patterns
+- level1: Review and Prevention
+  level2:
+  - Reviewing Designs Against Usage and Change Scenarios
+  - Review Checklists Covering Responsibility, Coupling, State, and Contracts
+  - Using Structural and Interaction Diagrams to Test Assumptions
+  - Recording Architectural Decisions and Consequences with ADRs
+  - Verifying Module Boundaries with Architecture Tests
+  - Using Static Analysis to Support Context-Aware Reviews
+  - Detecting Hotspots from Bug History and Co-Change Logs
+  - Setting Criteria for Accepting and Repaying Technical Debt
+  - Avoiding Mechanical Application of Principles, Metrics, or Checklists
+- level1: Case Studies
+  level2:
+  - Analyzing a God Object in an Order Processing Service
+  - Separating the Domain Model from Controllers and Persistence
+  - Fixing a Singleton Holding Per-User State
+  - Refactoring an Inheritance Hierarchy Violating Substitutability
+  - Reducing Shotgun Surgery in a Pricing Policy Change
+  - Diagnosing N+1 Queries and Long-Running Transactions
+  - Evaluating a Distributed Monolith and Re-Slicing Boundaries
+  - Redesigning Duplicate Event Handling and Dual Writes
+  - Removing Redundant Abstractions While Preserving External Behavior
+  - Writing Evidence-Based Before-and-After Refactoring Reports

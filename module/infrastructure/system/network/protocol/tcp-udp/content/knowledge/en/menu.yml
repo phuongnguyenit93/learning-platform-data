@@ -1,0 +1,374 @@
+menu:
+- level1: Overview
+  level2:
+  - What TCP and UDP Are and Which Transport Problems They Solve
+  - Role of the Transport Layer in the TCP/IP Model
+  - Relationship Among Applications, Sockets, TCP/UDP, and IP
+  - Byte Streams, TCP Segments, UDP Datagrams, and IP Packets
+  - Connections, Reliability, Ordering, and Message Boundaries
+  - Bandwidth, Throughput, Latency, RTT, and Jitter
+  - Packet Loss, Duplication, and Reordering in Transit
+  - Distinguishing Error Control, Flow Control, and Congestion Control
+  - Learning Roadmap and IP Prerequisites
+- level1: Addressing and Ports
+  level2:
+  - How IP Addresses and Port Numbers Identify Endpoints
+  - Source Ports, Destination Ports, and Demultiplexing to Processes
+  - Well-Known Ports, Registered Ports, and Ephemeral Ports
+  - Independent Port Spaces for TCP and UDP
+  - The 5-Tuple Identifying Flows and Connections
+  - Wildcard Addresses, Loopback, and Network Interfaces
+  - One Listening Port Serving Multiple TCP Connections
+  - Address Conflicts, Port Contention, and Reuse Rules
+  - IPv4, IPv6, and Dual-Stack Applications
+- level1: Data Framing and MTU
+  level2:
+  - Encapsulating Data from the Application Layer Down to the Link Layer
+  - How TCP Segments a Continuous Byte Stream
+  - How UDP Preserves Message Boundaries
+  - MTU, MSS, Protocol Headers, and Effective Payload
+  - IP Fragmentation vs. TCP Segmentation
+  - Fragmentation Differences Between IPv4 and IPv6
+  - Path MTU Discovery and the Role of ICMP
+  - Packetization Layer PMTU Discovery When ICMP Is Blocked
+  - Packet Size, Framing Overhead, and Whole-Message Loss Risks
+  - Jumbo Frames, Tunnels, and Effective Path MTU
+- level1: TCP Header
+  level2:
+  - TCP Segment Structure and Header Length
+  - Source Port and Destination Port in the TCP Header
+  - Sequence Number and Acknowledgment Number
+  - Data Offset, Reserved Bits, and Locating the Payload
+  - The SYN, ACK, FIN, and RST Flags
+  - The PSH, URG, ECE, and CWR Flags
+  - Window Field and Advertised Receive Window Semantics
+  - TCP Checksum and the IP Pseudo-Header
+  - Urgent Pointer and Limits of Urgent Data
+  - TCP Options Field and Padding
+  - Decoding a TCP Segment from a Packet Capture
+- level1: TCP Connection Setup
+  level2:
+  - Active Open, Passive Open, and Endpoint Roles
+  - 'Three-Way Handshake: SYN, SYN-ACK, and ACK'
+  - Initial Sequence Numbers and Sequence Synchronization
+  - Negotiating MSS, Window Scale, SACK, and Timestamps
+  - Lost SYN, Lost SYN-ACK, and Handshake Retransmissions
+  - Lost Final ACK and How Connection Establishment Recovers
+  - Connection Refused, Filtered Connections, and Handshake Timeouts
+  - SYN Backlog, Accept Queue, and Connection Acceptance Limits
+  - Simultaneous Open and Related State Transitions
+  - 'TCP Fast Open: Goals, Prerequisites, and Limitations'
+- level1: TCP Connection Teardown
+  level2:
+  - Graceful Close with FIN and ACK
+  - Unidirectional Close and Half-Close States
+  - Distinguishing Write-Side Shutdown from Full Socket Close
+  - Active Close, Passive Close, and Simultaneous Close
+  - EOF on Read and Remaining Data in Receive Buffers
+  - RST and Abrupt Connection Termination
+  - Lost FIN, Lost ACK, and Teardown Retransmissions
+  - SO_LINGER and Its Impact on close
+  - Long-Lived Connection Lifecycles and Connection Reuse
+  - Resource Cleanup When Apps Crash or Processes Exit
+- level1: TCP State Machine
+  level2:
+  - TCP State Diagram and Reading State Transitions
+  - CLOSED and LISTEN
+  - SYN-SENT and SYN-RECEIVED
+  - ESTABLISHED
+  - FIN-WAIT-1 and FIN-WAIT-2
+  - CLOSE-WAIT and LAST-ACK
+  - CLOSING
+  - TIME-WAIT, 2MSL, and Preventing Old Segments from Entering New Connections
+  - Distinguishing High TIME-WAIT Counts from CLOSE-WAIT Leaks
+  - Tracking Both Endpoints' States Across a Session
+- level1: Ordering and Acknowledgments
+  level2:
+  - Sequence Numbers Count Bytes Rather Than Packets
+  - SYN and FIN Consume Sequence Number Space
+  - Cumulative ACKs and Next Expected Byte
+  - Relative Sequence Numbers in Packet Analyzers
+  - Sequence Number Wraparound and Modular Arithmetic Comparisons
+  - Receiving Out-of-Order Segments and Reassembling the Stream
+  - Discarding Duplicate Data and Handling Overlapping Segments
+  - Duplicate ACKs and Detecting Data Gaps
+  - SACK Blocks Describing Non-Contiguous Received Data
+  - TCP ACK Confirms Transport Receipt, Not Business Completion
+- level1: Loss Recovery
+  level2:
+  - Distinguishing Lost Data Segments from Lost ACKs
+  - Retransmission Timeout (RTO) Recovery
+  - Fast Retransmit Triggered by Duplicate ACKs
+  - Fast Recovery and Its Relationship to the Congestion Window
+  - Recovering Multiple Lost Segments with SACK
+  - RACK and Time-Based Loss Detection
+  - Tail Loss Probe for Losses at the End of a Burst
+  - Spurious Retransmissions from Reordering or Delay Spikes
+  - DSACK and Identifying Duplicate Segment Reception
+  - Limits of Reliability When Underlying Connectivity Breaks
+- level1: Flow Control
+  level2:
+  - Send Buffers and Receive Buffers
+  - Receive Window Protecting the Receiver
+  - Send Window and Unacknowledged In-Flight Data
+  - How Slow-Reading Applications Throttle a TCP Stream
+  - Window Scaling for High Bandwidth-Delay Product Links
+  - Zero Window, Window Updates, and Zero Window Probes
+  - Persist Timer and Preventing Deadlock on Lost Window Updates
+  - Silly Window Syndrome and Avoiding Tiny Transfers
+  - Backpressure from Sockets Up to Application Processing
+  - Distinguishing Receiver Bottlenecks from Network Congestion
+- level1: Congestion Control
+  level2:
+  - Network Congestion, Queue Buildup, and Loss Signals
+  - Congestion Window, Receive Window, and In-Flight Data
+  - Slow Start and the ssthresh Threshold
+  - Congestion Avoidance and AIMD Principles
+  - Timeout Reaction vs. Fast Loss Detection Reaction
+  - TCP Tahoe, Reno, and NewReno
+  - CUBIC and Time-Based Window Growth
+  - BBR and Path-Model-Based Congestion Control
+  - ECN, ECE, and CWR
+  - Pacing, ACK Clocking, and Traffic Burstiness
+  - Inter-Flow Competition and Fairness
+  - Bufferbloat, AQM, and Limits of Congestion Control
+- level1: TCP Timers
+  level2:
+  - Sample RTT, SRTT, and RTT Variance
+  - Computing RTO and Why RTO Differs from RTT
+  - Karn's Algorithm and RTT Sampling After Retransmissions
+  - Exponential Backoff Across Consecutive Timeouts
+  - Delayed ACK Timer
+  - 'Keepalive: Idle Time, Probe Interval, and Probe Count'
+  - TCP User Timeout and Unacknowledged Data
+  - Distinguishing Application Connect, Read, and Write Timeouts
+  - End-to-End Request Deadlines and Retry Budgets
+- level1: TCP Options
+  level2:
+  - Where MSS Is Advertised and Why It Is Not MTU
+  - Window Scale Option and Post-Handshake Scope
+  - SACK Permitted and SACK Blocks
+  - Timestamps, RTT Measurement, and PAWS
+  - TCP Fast Open Cookie
+  - NOP, End of Option List, and Option Space Limits
+  - Compatibility When Middleboxes Inspect or Strip TCP Options
+  - Inspecting Supported vs. Actually Negotiated Options
+- level1: TCP Stream Behavior
+  level2:
+  - One Write Does Not Equal One Read
+  - Short Reads, Short Writes, and Looping Until Complete
+  - Coalescing and Splitting Data at the Receiver
+  - Head-of-Line Blocking on a Single TCP Stream
+  - Nagle's Algorithm and TCP_NODELAY
+  - Interaction Among Nagle's Algorithm, Small Packets, and Delayed ACKs
+  - PSH Does Not Create Message Boundaries
+  - Urgent Data and Limitations of OOB Data
+  - Half-Open Connections, Silent Drops, and Failure Detection
+  - TCP Keepalive vs. Application-Level Heartbeats
+- level1: UDP Header
+  level2:
+  - UDP Datagram Structure and the 8-Byte Header
+  - Source Port and Destination Port in the UDP Header
+  - Length Field Covering Header and Payload
+  - UDP Checksum and the IP Pseudo-Header
+  - Meaning of a Zero Checksum in IPv4
+  - Checksum Requirements in IPv6 and Narrow Exceptions
+  - Checksums Detect Corruption but Provide No Authentication
+  - Zero-Payload Datagrams and Maximum Length Limits
+  - Practical Payload Limits Based on Path MTU
+- level1: UDP Operation
+  level2:
+  - Sending and Receiving Without a Protocol Handshake
+  - Each Datagram Is an Independent Message
+  - Datagram Loss, Duplication, and Reordering
+  - Datagrams Larger Than the Read Buffer and Truncation Risks
+  - Receive Buffer Overflow and Drops Inside the Destination Host
+  - Connected UDP Sockets vs. TCP Connections
+  - ICMP Error Reports and Asynchronous Delivery to Applications
+  - Unicast, Broadcast, and Multicast
+  - IPv4 Broadcast, IPv6 Multicast, and Delivery Scope
+  - UDP Has No Built-In Flow Control or Congestion Control
+- level1: Reliability Over UDP
+  level2:
+  - Tailoring Reliability to Message Semantics
+  - Session IDs, Sequence Numbers, and Message Identifiers
+  - Application-Layer ACKs, NACKs, and Retransmissions
+  - Deduplication Using Request IDs and Idempotency
+  - Reordering Buffers and Wait Timeouts
+  - Message Fragmentation and Reassembly with Resource Bounds
+  - Pacing Send Rates and Responding to Congestion
+  - Jitter Buffers, Playout Deadlines, and Dropping Stale Data
+  - Forward Error Correction and Bandwidth Trade-offs
+  - When to Adopt Existing Protocols Instead of Building Custom Ones
+- level1: Choosing TCP or UDP
+  level2:
+  - Comparing Connections, Ordering, Reliability, and Message Framing
+  - Comparing Handshake Overhead, Header Size, and Connection State
+  - Why UDP Is Not Automatically Faster Than TCP
+  - Why TCP Does Not Guarantee Delivery Deadlines
+  - File Transfers, Data Queries, and Business Transactions
+  - Real-Time Audio, Video, and Online Gaming
+  - Why DNS Uses UDP and When It Falls Back to TCP
+  - HTTP/1.1 and HTTP/2 Over TCP vs. HTTP/3 Over QUIC on UDP
+  - What QUIC Adds on Top of Raw UDP
+  - Protocol Selection Criteria by Network, Load, and Error Handling
+- level1: Socket Model
+  level2:
+  - Socket API as the Boundary Between Applications and the OS
+  - socket, bind, listen, accept, connect, and close
+  - Listening Sockets vs. Connected Sockets Returned by accept
+  - send, recv, sendto, and recvfrom
+  - Blocking, Non-Blocking, and Error Codes to Handle
+  - Readiness-Based vs. Completion-Based I/O
+  - Conceptual Overview of select, poll, epoll, and kqueue
+  - File Descriptors, Process Limits, and Resource Lifecycles
+  - OS-Dependent Behavior of SO_REUSEADDR and SO_REUSEPORT
+  - Destination Addresses, Source Interfaces, and Ephemeral Port Selection
+- level1: TCP Programming
+  level2:
+  - Designing a Minimal TCP Client and Server
+  - The accept Loop and Per-Connection Handling
+  - Message Framing with Length Prefixes, Delimiters, or Fixed Sizes
+  - Limiting Message Sizes and Validating Untrusted Inputs
+  - Reading Complete Frames, Multi-Frame Reads, and Partial Frames
+  - Character Encoding, Byte Order, and Data Serialization
+  - Managing Timeouts, Cancellation, and Closing Resources
+  - Request IDs, Business Responses, and Retry Boundaries
+  - Connection Pools, Long-Lived Connections, and Detecting Dead Sockets
+  - Socket, ServerSocket, and SocketChannel in Java
+- level1: UDP Programming
+  level2:
+  - Designing a Minimal UDP Sender and Receiver
+  - Binding Receive Ports, Selecting Targets, and Identifying Senders
+  - Sizing Receive Buffers and Detecting Truncated Datagrams
+  - Bounding Payload Sizes Before Sending
+  - Receive Timeouts and Structuring Processing Loops
+  - Managing Sequence Numbers, Duplicates, and Expired Payloads
+  - Joining, Leaving, and Selecting Interfaces for Multicast Groups
+  - TTL / Hop Limit and Multicast Propagation Scope
+  - DatagramSocket, DatagramPacket, and DatagramChannel in Java
+  - Designing Safe Responses and Rate Limiting
+- level1: Concurrency and I/O
+  level2:
+  - Thread-per-Connection Model and Resource Limits
+  - Thread Pools and Bounded Work Queues
+  - Event Loops and Non-Blocking I/O
+  - Selector, SelectionKey, and Read/Write Readiness States
+  - Per-Connection Read/Write Buffers and Partial I/O Handling
+  - Write Queues, Backpressure, and Slow Consumers
+  - Java Virtual Threads and Connection Concurrency Controls
+  - Thread Safety When Multiple Tasks Share a Socket
+  - Graceful Server Shutdown and Draining In-Flight Data
+- level1: Performance
+  level2:
+  - Bandwidth-Delay Product and Required Window Sizing
+  - Measuring Goodput Rather Than Raw Wire Bytes
+  - Average, p95, p99 Latency, and Latency Variance
+  - Socket Buffer Sizes and OS Auto-Tuning Limits
+  - Small Packets, Batching, and Latency-Throughput Trade-offs
+  - Zero-Copy, sendfile, and Applicability Scope
+  - TSO, GSO, GRO, LRO, and Host Capture Artifacts
+  - Checksum Offload and False Bad-Checksum Warnings in Captures
+  - CPU, NIC, IRQ, and Packet Processing Bottlenecks
+  - Ephemeral Ports, conntrack, and Connection Scaling Limits
+  - Testing Before Changing sysctl or Socket Options
+- level1: NAT and Middleboxes
+  level2:
+  - NAT and Rewriting Flow Addresses and Ports
+  - How conntrack Tracks TCP and UDP Differently
+  - Stateful UDP Mappings Despite UDP Being Connectionless
+  - Idle Timeouts in NATs, Firewalls, and Load Balancers
+  - Outbound Connectivity Succeeding While Inbound Connections Fail
+  - UDP Hole Punching and Overview of STUN, TURN, and ICE
+  - TCP-Terminating Proxies Splitting One Path into Multiple Connections
+  - Layer-4 Load Balancers, Session Affinity, and Path Changes
+  - Asymmetric Routing and Its Impact on Stateful Devices
+  - VPNs, Tunnels, and Resulting MTU Issues
+- level1: Security
+  level2:
+  - Threat Model for TCP and UDP Transport
+  - Plain TCP and UDP Do Not Encrypt Payloads
+  - TLS Over TCP, DTLS Over UDP, and QUIC Security
+  - Source IP Spoofing and Identity Trust Limits
+  - SYN Floods, SYN Cookies, and Queue Limits
+  - UDP Floods, Reflection, and Amplification Attacks
+  - RST Spoofing, Data Injection, and Sequence Number Entropy
+  - Slow Clients, Idle Connections, and Resource Exhaustion
+  - Rate, Size, and Session Limits per Source
+  - Message Authentication and Authorization at the Application Layer
+  - Protecting Sensitive Data in Logs and Packet Captures
+- level1: Traffic Observation
+  level2:
+  - Choosing Capture Interfaces, Directions, and Observation Points
+  - Capture Filters vs. Display Filters
+  - 'tcpdump: Filtering by Host, Port, TCP, and UDP'
+  - 'Wireshark: Session Analysis and Follow TCP Stream'
+  - Reading Handshakes, Payloads, ACKs, FINs, and RSTs Over Time
+  - Identifying Retransmissions, Out-of-Order Packets, and Duplicate ACKs
+  - Analyzing Receive Windows, Zero Windows, and RTT
+  - 'UDP Flow Statistics: Rate, Packet Loss, and Jitter'
+  - Limits of Reasoning from Single-Sided Captures
+  - Time Synchronization and Correlating Two-Endpoint Captures
+  - Anonymizing and Storing PCAP Files for Analysis
+- level1: Diagnostic Tools
+  level2:
+  - 'ss and netstat: Ports, Socket States, and Queues'
+  - 'lsof: Mapping Sockets to Processes'
+  - 'nc and socat: Testing Connectivity and Minimal Data Transfers'
+  - curl and Limits of App-Layer Tools for Diagnosing TCP
+  - 'iperf3: Measuring TCP/UDP and Choosing Test Parameters'
+  - ping, traceroute, and Limits for Inferring TCP/UDP Quality
+  - Per-Connection TCP Metrics via TCP_INFO
+  - Network Error Counters, Dropped Packets, and OS Buffers
+  - Distinguishing DNS, IP, Transport, and Application Protocol Failures
+- level1: Troubleshooting
+  level2:
+  - Connection Refused and Checking Listening Sockets
+  - Connect Timeouts, Unanswered SYNs, and Filtered Paths
+  - Handshake Succeeds but No Data Flows
+  - Connection Reset and Identifying Which Side Sent RST
+  - Broken Pipe, EOF, and Writing to Closed Connections
+  - Growing CLOSE-WAIT Counts and Resource Leak Checks
+  - High TIME-WAIT Counts, Ephemeral Port Exhaustion, and Design Limits
+  - Zero Window, Slow-Reading Apps, and Growing Send Queues
+  - Slow Transfers from Packet Loss, High RTT, or Small Windows
+  - Stalled Connections from PMTU Black Holes
+  - UDP Sends Succeed While the Receiver Sees No Data
+  - UDP Truncation, Duplication, Reordering, and Burst Losses
+  - Forming Hypotheses, Gathering Evidence, and Verifying Root Causes
+- level1: Transport Testing
+  level2:
+  - Designing Lab Topologies and Two-Endpoint Testbeds
+  - Injecting Latency, Packet Loss, Duplicates, and Reordering with netem
+  - Testing Bandwidth Throttling and Queue Behavior
+  - Simulating Graceful Close, Resets, and Silent Network Drops
+  - Testing Partial Reads and Multi-Message Reads
+  - Testing Near-MTU UDP Packets and Oversized Datagrams
+  - Load Testing, Soak Testing, and Resource Cleanup
+  - Measuring Controlled Results Without Tooling Artifacts
+  - Defining Pass Criteria for Correctness, Latency, Throughput, and Loss
+  - Archiving Configs, PCAPs, Metrics, and Reproduction Steps
+- level1: Hands-On Labs
+  level2:
+  - Tracing a Full TCP Lifecycle from Handshake to Teardown
+  - Building a Length-Prefixed TCP Request-Response Protocol
+  - Simulating a Slow Receiver to Observe TCP Backpressure
+  - Comparing Small-Packet Latency with TCP_NODELAY On vs. Off
+  - Benchmarking TCP Across Varying RTT, Loss, and Bandwidth
+  - Building a Sequenced UDP Echo Client/Server with Loss Stats
+  - Building a Real-Time UDP Stream with a Simple Jitter Buffer
+  - Testing Retries and Deduplication for UDP Messages
+  - Diagnosing a Broken Transfer Session from PCAPs and Logs
+  - Comparing TCP, Raw UDP, and QUIC Requirements for a Scenario
+- level1: Design and Operations
+  level2:
+  - Translating Business Requirements into Transport Criteria
+  - Selecting Protocols, Message Patterns, and Connection Models
+  - Budgeting Timeouts, Retries, Backoff, and Load Limits
+  - Designing Heartbeats, Reconnects, and Session Recovery
+  - Preserving the Boundary Between Transport ACKs and Business ACKs
+  - Setting Actionable Metrics, Logs, and Alerts
+  - Managing Connection Capacity, Buffers, and OS Resources
+  - Evaluating IPv4, IPv6, NAT, and Firewall Compatibility
+  - Pre-Production Transport Readiness Checklist
+  - Common Transport Misconceptions and Verifying Them Experimentally

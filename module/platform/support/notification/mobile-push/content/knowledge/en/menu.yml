@@ -1,0 +1,273 @@
+menu:
+- level1: Mobile Push Fundamentals
+  level2:
+  - What Mobile Push Notifications Are and Suitable Use Cases
+  - Distinguishing Remote Push, Local Notifications, and In-App Messages
+  - How Servers, Push Providers, Operating Systems, and Apps Coordinate
+  - Journey from Business Event to Notification Tap
+  - Distinguishing Accepted, Delivered, Displayed, Opened, and Read States
+  - Delivery Guarantee Limits When Network, Battery, or OS Permissions Change
+  - Comparing Mobile Push with Web Push, SMS, and Real-Time Connections
+  - Prerequisites and Integration Path from One Device to Production Systems
+- level1: Delivery Architecture
+  level2:
+  - Role of FCM on Android and Relationship Between FCM and APNs on iOS
+  - Choosing Delivery via FCM vs. Direct APNs Integration
+  - Separating Business Events, Notification Content, and Delivery Tasks
+  - Storing Notifications in an In-App Inbox and Using Push to Signal Updates
+  - Designing Provider Adapters for Each Push Backend
+  - Separating Common Payload Data from Android- and iOS-Specific Options
+  - Supporting Devices Without Google Play Services and Additional Providers
+  - Defining Responsibilities Across Backend, Mobile App, and Operations Teams
+- level1: Projects and Environments
+  level2:
+  - Preparing Android Apps, iOS Apps, and Corresponding Firebase Projects
+  - Package Names, Bundle IDs, App IDs, and Configuration Identifiers
+  - Registering Apps with Firebase and Managing Client Configuration Files
+  - Enabling Push Notifications Capability and Configuring Apple App Signing
+  - Configuring APNs Credentials When Relaying Through FCM
+  - Separating Development, Staging, and Production Environments
+  - Isolating Projects, Credentials, and Registration Data Across Environments
+  - Building a Compatibility Matrix of SDK Versions, OS Versions, and Push Features
+- level1: Permissions and Preferences
+  level2:
+  - Distinguishing Display Permission from Message Registration
+  - POST_NOTIFICATIONS Permission and Target SDK Impact on Android
+  - Requesting Permission with UNUserNotificationCenter on iOS
+  - Provisional Authorization and Permission States on iOS
+  - Choosing Prompt Timing and Explaining Notification Value to Users
+  - Handling Denied Permissions, Settings Changes, and Permission Revocation
+  - Notification Preferences by Category and per Account
+  - Quiet Hours, Time Zones, and Frequency Capping
+  - Syncing Preferences Between Devices and Servers on User Updates
+- level1: Identifiers and Registration
+  level2:
+  - Distinguishing Firebase Installation ID, FCM Registration Token, and APNs Device Token
+  - Distinguishing Installation Identifiers from User Accounts and Hardware IDs
+  - Obtaining and Refreshing FCM Registrations by Client SDK Version
+  - Receiving APNs Device Tokens and Linking Them with FCM Registrations on iOS
+  - Modeling Registration Data by App, Platform, Environment, and Identifier Type
+  - Registering and Updating Tokens from Apps via Authenticated APIs
+  - Binding One Account to Multiple App Installations and Devices
+  - Unlinking Accounts on Logout or User Switch on Shared Devices
+  - Tracking Activity Timestamps and Pruning Stale Registrations
+  - Updating Registrations Safely When Stale Error Responses Arrive After Refresh
+- level1: Payload Contracts
+  level2:
+  - Designing Notification IDs, Event Types, and Payload Versions
+  - Titles, Bodies, Custom Data, and Semantics of Each Field
+  - Distinguishing Notification, Data, and Combined Messages in FCM
+  - Value Types, Reserved Keys, and Encoding Custom Payload Data
+  - Payload Size Limits in Bytes and Impact of Unicode Characters
+  - Using Resource Identifiers So Apps Fetch Fresh Data on Receipt
+  - Designing Fallback Content When Older Apps Do Not Understand New Versions
+  - Localization via Server-Side Templates vs. Client Resource Keys
+  - Minimizing Private Data in Notification Content and Lock-Screen Previews
+- level1: FCM HTTP v1
+  level2:
+  - Structure of messages:send and Its Relationship to Firebase Projects
+  - Authenticating with OAuth 2.0 and Application Default Credentials
+  - Server Identity Permissions and Allowed Target Resource Scopes
+  - Selecting FID, Registration Token, Topic, or Condition Targets by Support
+  - Common Message Block and Platform-Specific Overrides
+  - AndroidConfig and Android Delivery Options by API Version
+  - ApnsConfig, aps, and APNs Headers When Targeting iOS via FCM
+  - Validate-Only Mode and Limitations of Dry-Run Validation Results
+  - Reading Message IDs, Error Responses, and Legacy FCM APIs to Migrate
+- level1: Firebase Admin Java SDK
+  level2:
+  - Selecting Compatible Firebase Admin SDK Versions for Java and Features
+  - Initializing FirebaseApp and FirebaseMessaging in Java Applications
+  - Loading Credentials from Environment and Managing FirebaseApp Lifecycle
+  - Building Message, Notification, and Custom Data Payloads
+  - Sending to FIDs or Registration Tokens According to SDK Capabilities
+  - Configuring AndroidConfig, ApnsConfig, and Aps per Target
+  - Sending Asynchronously and Handling Results Without Blocking Request Threads
+  - Using sendEach and sendEachForMulticast Within Version Limits
+  - Correlating BatchResponse and SendResponse Entries with Targets in a Batch
+  - Managing Multiple Firebase Projects and Releasing Resources on Shutdown
+- level1: Direct APNs Integration
+  level2:
+  - APNs Provider Architecture and HTTP/2 Connections Over TLS
+  - Selecting Sandbox vs. Production Endpoints Matching Device Registrations
+  - Authenticating with .p8 Keys, Key IDs, and Team IDs
+  - Generating JWTs, Rotating Tokens, and Controlling Clock Skew
+  - Choosing Certificate-Based Authentication When Required by Configuration
+  - Constructing JSON Payloads with aps and App-Specific Data
+  - apns-topic, Bundle ID, and Usage Scope of Each Push Type
+  - Choosing apns-push-type, apns-priority, apns-expiration, and apns-collapse-id
+  - Sending from Java Using Pooled HTTP/2 Connections and Resource Limits
+  - Reading apns-id, Status Codes, Reasons, and Invalid-Token Responses
+- level1: Receiving on Android
+  level2:
+  - Integrating the FCM SDK, Manifest Entries, and Receiver Services
+  - 'App Lifecycle: Foreground, Background, Terminated, and Force-Stopped'
+  - Routing Notification and Data Messages with Traditional AndroidConfig
+  - FirebaseMessagingService, onMessageReceived, and Execution Time Limits
+  - Registering, Refreshing Identifiers, and Updating the Backend
+  - NotificationChannel, Importance Levels, and User Preferences
+  - Distinguishing FCM Delivery Priority from Notification Channel Importance
+  - Doze Mode, Background Restrictions, and Impact on Non-Urgent Data
+  - Offloading Long Work to WorkManager Without Holding Receiver Callbacks
+  - onDeletedMessages and Recovering State When Queued Messages Are Dropped
+- level1: Receiving on iOS
+  level2:
+  - Registering for Remote Notifications and Handling APNs Token Callbacks
+  - Integrating Firebase Messaging and Mapping APNs Tokens When Using FCM
+  - Handling Foreground Notifications with UNUserNotificationCenterDelegate
+  - Distinguishing Alert Display from Waking the App for Background Sync
+  - content-available, Background Modes, and Limits of Silent Push
+  - Force-Quit Apps, Low Power Mode, and Conditions Affecting Delivery
+  - mutable-content and Notification Service Extensions for Modifying Payloads
+  - Badges, Sounds, thread-id, and Notification Grouping on iOS
+  - Standard Push vs. VoIP, Live Activities, and Specialized Entitlements
+- level1: Targeting and Routing
+  level2:
+  - Targeting a Single Installation, a User Account, or All Valid Devices
+  - Selecting Active Devices and Handling Users with Multiple Sessions
+  - FCM Topics and Interest-Based Subscription Models
+  - Managing Subscriptions, Unsubscriptions, and Topic Recovery After Token Rotation
+  - Topic Conditions and Expression Complexity Limits
+  - Segmenting Audiences by Business Rules on the Backend
+  - Checking Permissions and Sensitive Data Exposure When Using Groups or Topics
+  - Finalizing Recipient Lists and Re-Validating Eligibility at Send Time
+- level1: Delivery Policies
+  level2:
+  - FCM Time-to-Live (TTL) and APNs Expiration Timestamps
+  - Choosing Expiration Windows Based on Business Value and Offline Scenarios
+  - Collapsing Queued Messages with Collapse Keys or apns-collapse-id
+  - Distinguishing Message Collapsing, Display Replacement, and Deduplication
+  - Selecting Delivery Priority by Interface Version and Notification Type
+  - Offline Devices, Pending Storage Limits, and Message Eviction Risks
+  - Out-of-Order Arrival and Handling Late Notifications
+  - Read-on-One-Device Policies and Syncing Read State Across Devices
+  - Delivery Guarantee Limits of Silent vs. Visible Notifications
+  - Combining State Queries to Fill Gaps When Push Messages Do Not Arrive
+- level1: Notification Interactions
+  level2:
+  - Opening the Right Screen via Deep Links and Resource Identifiers
+  - Android App Links, iOS Universal Links, and Route Contracts
+  - Handling Taps While the App Is Running vs. Cold Launching
+  - Checking Authentication and Authorization Before Displaying Target Data
+  - Action Buttons, Categories, and Reporting Interaction Results to the Backend
+  - Images, Icons, Sounds, and Rich Media Notification Content
+  - Grouping, Replacing, Canceling Notifications, and Managing Unread Badges
+  - Preventing Duplicate Opens or Repeated Side Effects on Multiple Taps
+- level1: Java and Spring Backend
+  level2:
+  - Separating Business Services, Delivery Policies, and Provider Adapters
+  - Designing Notification DTOs Independent of Firebase or APNs Classes
+  - Mapping Common Notification Payloads to Android and iOS Configurations
+  - Building Authenticated APIs for Managing Registrations and Preferences
+  - Resolving Recipients from Accounts Rather Than Trusting Client Target Inputs
+  - Managing Configurations, Secrets, and Server Identities Across Environments
+  - Classifying Send Outcomes into Meaningful Business Statuses
+  - Managing Shared Executors, HTTP Connections, and Async Tasks
+  - Designing Extension Points for New Providers and Testing Adapters Independently
+- level1: Queues and Scheduling
+  level2:
+  - Publishing Notification Requests After Business Transactions Commit
+  - Using the Outbox Pattern to Decouple Event Persistence from Provider Calls
+  - Persisting Jobs, Recipients, Expirations, and Delivery States Durably
+  - Batching Tasks and Dispatching Work to Processing Workers
+  - Scheduling by Time Zone and Re-Evaluating Quiet Hours
+  - Canceling or Updating Queued Tasks When Business State Changes
+  - Recovering After Worker Restarts Without Concurrent Processing of One Task
+  - Re-Checking Registration, Preferences, and Expiration Right Before Sending
+  - Preserving Per-Target Status When a Batch Send Partially Succeeds
+- level1: Error Handling and Retries
+  level2:
+  - Distinguishing Authentication, Configuration, Payload, and Quota Errors
+  - Classifying Transient Errors vs. Non-Retryable Failures
+  - Handling UNREGISTERED and Invalid-Token Responses from APNs
+  - Distinguishing INVALID_ARGUMENT from Bad Data vs. Invalid Registrations
+  - Mismatched Firebase Project, Package Name, Bundle ID, or APNs Environment
+  - Handling Quotas, HTTP 429, 5xx Errors, and Retry-After Headers
+  - Retrying with Exponential Backoff, Jitter, and Bounded Attempts
+  - Timeouts After Provider Acceptance and Duplicate Delivery Risks
+  - Stopping Retries on Expiration, Quarantining Failures, and Controlled Replay
+- level1: Deduplication and State Sync
+  level2:
+  - Assigning Stable Business Identifiers per Notification
+  - Idempotency of Task Creation and Worker Execution
+  - Deduplicating Notifications on the Client by Notification ID
+  - Resource Versioning and Handling Out-of-Order Updates
+  - Syncing the In-App Inbox and Unread Counts from the Source of Truth
+  - Tracking Delivered, Opened, and Read Receipts Reported by the App
+  - Limitations of Client-Reported Delivery Receipts and Reporting Timing
+  - Reconciling Data After App Reinstall, Device Change, or Long Disconnection
+- level1: Security
+  level2:
+  - Protecting Service Accounts, APNs Keys, and Provider Credentials
+  - Applying Least-Privilege Server Identities and Rotating Secrets
+  - Verifying Registration Ownership Before Linking Tokens to Accounts
+  - Isolating Registrations, Jobs, and Data Across Tenants
+  - Preventing Send API Abuse and Unauthorized Recipient Enumeration
+  - Minimizing Sensitive Data Sent Through Push Providers and Lock Screens
+  - Distinguishing Transport Encryption from End-to-End Content Encryption
+  - Validating Deep Links, Image URLs, and Custom Data Before Consumption
+  - Redacting Registration Identifiers in Logs and Enforcing Data Retention Limits
+- level1: Quotas and Performance
+  level2:
+  - Distinguishing Project Quotas, Device Rate Limits, Topics, and Connections
+  - Sizing Batches Within API/SDK Limits and Actual Request Payload Budgets
+  - Rate Limiting by Provider and Recipient Segment
+  - Bounding Concurrency, Queue Depth, and Memory Used for Dispatching
+  - Reusing Connections Instead of Initializing SDKs per Notification
+  - Staggering Scheduled Sends to Avoid Synchronized Traffic Spikes
+  - Isolating Failing Providers and Shedding Load During Retry Storms
+  - Capacity Planning by Recipient Volume, Latency Targets, and Operating Cost
+- level1: Metrics and Observability
+  level2:
+  - Modeling Lifecycle States from Task Creation to Open or Read
+  - Measuring Request Volume, Provider Acceptance Rate, and Error Rate
+  - Measuring Queue Wait Time, Send Latency, and Expiration Rate
+  - Tracking Active Registrations, Invalidated Tokens, and Token Churn
+  - Correlating Notification IDs, Task IDs, and Provider Message IDs
+  - Reading FCM Delivery Metrics, Data Exports, and Coverage Limitations
+  - Using APNs Status Tools Based on Supported Capabilities
+  - Distinguishing Server Metrics from On-Device Display and Interaction Signals
+  - Alerting on Configuration Errors, Quotas, Queue Growth, and Delivery Degradation
+- level1: Testing
+  level2:
+  - Testing Payload Templates, Localization, and Platform Configuration Mapping
+  - Testing UTF-8 Byte Sizes, Reserved Keys, and Data Value Serialization
+  - Testing Provider Adapters with Mocked FCM and APNs Responses
+  - Using Validate-Only or Dry-Run Modes and Understanding Unverified Paths
+  - Testing on Real Devices with Matching App Builds, Environments, and Tokens
+  - 'Testing Matrix: App States, Force-Stop, Offline Mode, and Denied Permissions'
+  - Testing Token Refresh, Account Switching, and Multi-Device Scenarios
+  - Testing Deep Links, Actions, Badges, Sounds, and Rich Media
+  - Testing Timeouts, Per-Target Errors, Retries, Duplicates, and Expirations
+  - Load Testing, Worker Recovery Testing, and Cross-Environment Data Isolation
+- level1: Troubleshooting
+  level2:
+  - Provider Accepts Message but Device Never Receives or Displays It
+  - Mismatched Firebase Project, App Identifier, or APNs Credentials
+  - Confusing FID, FCM Registration Token, and APNs Device Token
+  - Android Notification Not Shown Due to Permissions, Channels, or Payload Handling
+  - iOS Notification Not Shown Due to Permissions, Environment, or App Config
+  - Background Data Delayed Due to Expiration, Priority, and OS Policies
+  - Duplicate Notifications from Rendering Alongside System Display Handling
+  - Notification Opens Wrong Screen or Displays Stale Previous-Account Data
+  - Tracing Incidents End-to-End from Business Event to Device Logs
+- level1: Evolution and Operations
+  level2:
+  - Migrating Controlled Registrations from Registration Tokens to FIDs
+  - Previewing AndroidConfigV2 and Checking Per-SDK Support
+  - Distinguishing RemoteNotification from BackgroundSync in AndroidConfigV2
+  - New Receiver Callbacks, Fallback Payloads, and Older Android App Compatibility
+  - Evaluating Impact of Provider API, Quota, or Delivery Policy Changes
+  - Tracking Key Expirations, Certificates, Trust Chains, and Library Versions
+  - Rolling Out Server and App Changes Safely Across Device Cohorts
+  - Preparing Incident Runbooks and Rollback Procedures for Push Configs
+- level1: Capstone Labs
+  level2:
+  - Sending a Personal Notification from Java to a Test Android Device
+  - Sending an iOS Notification Through FCM and Verifying APNs Config
+  - Integrating Direct APNs and Comparing Results with FCM Relay Delivery
+  - Order-Status Notification with Deep Link and Fresh Server Data Fetch
+  - Preferences, Quiet Hours, and Multi-Device Account Delivery
+  - Outbox, Queue Dispatching, and Safe Retries Under Uncertain Outcomes
+  - In-App Inbox with Deduplication and Read-State Synchronization
+  - Evaluating the Full Pipeline Across Device Matrix, Security, and Operational Metrics

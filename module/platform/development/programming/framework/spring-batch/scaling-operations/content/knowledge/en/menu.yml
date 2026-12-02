@@ -1,0 +1,560 @@
+menu:
+- level1: Scaling Overview
+  level2:
+  - Why Scale Spring Batch
+  - Measuring Baseline Before Optimization
+  - Single-Process vs. Multi-Process
+  - Single-Threaded vs. Multi-Threaded
+  - Complexity of Parallel Models
+  - Read and Write Throughput Limits
+  - Worker Coordination Overhead
+  - Principle of Choosing Simple Solutions First
+- level1: Needs Analysis
+  level2:
+  - Identifying Job Bottlenecks
+  - Distinguishing CPU-Bound and IO-Bound Workloads
+  - Measuring Read, Process, and Write Times
+  - Measuring Data Volume and Growth Rate
+  - Defining SLAs and Batch Windows
+  - Assessing Data Partitionability
+  - Estimating Target Throughput
+  - Evaluating Restart and Idempotency Requirements
+  - Analyzing Shared Resource Limits
+- level1: Concurrency Models
+  level2:
+  - TaskExecutor in Spring Batch
+  - Parallel Flows in a Job
+  - Multi-Threaded Step
+  - Local Chunking in a Single JVM
+  - Partitioning Step
+  - Remote Chunking via Middleware
+  - Remote Step Across Processes
+  - Characteristics of Single-Process Multi-Threading
+  - Characteristics of Multi-Process Multi-Node
+- level1: Multi-Threaded Step
+  level2:
+  - Adding TaskExecutor to a Step
+  - How Chunks Are Processed Concurrently
+  - Sequential Reader in the Basic Model
+  - Sequential Writer and Throughput Limits
+  - Running ItemProcessor Across Multiple Threads
+  - SimpleAsyncTaskExecutor and Practical Alternatives
+  - ThreadPoolTaskExecutor for Steady Load
+  - Limiting Concurrency via Pool Size
+  - Evaluating Multi-Threaded Steps for Your Workload
+- level1: Thread Safety
+  level2:
+  - Thread-Safe ItemProcessor
+  - Stateful Processors and Synchronization
+  - Non-Thread-Safe Readers in Multi-Threaded Steps
+  - Non-Thread-Safe Writers in Multi-Threaded Steps
+  - Thread-Bound Transactions in Workers
+  - Transaction Propagation on Worker Threads
+  - Shared Mutable State in a Job
+  - Local Variables and Per-Item Data
+  - Checking Thread Safety of External Libraries
+  - Bean Scopes Under Multi-Threaded Execution
+- level1: Parallel Steps
+  level2:
+  - Split Flows in a Job
+  - Running Two Independent Flows in Parallel
+  - TaskExecutor for Split Flows
+  - Waiting for All Flows to Complete
+  - Aggregating Exit Statuses Across Flows
+  - Next Step After a Split
+  - Data Dependencies Between Flows
+  - Naming Flows and Steps Clearly
+  - Error Handling in a Parallel Branch
+  - Limiting Concurrent Parallel Branches
+- level1: Local Chunking
+  level2:
+  - Local Chunking Concept
+  - ChunkTaskExecutorItemWriter
+  - ChunkProcessor for Local Workers
+  - Each Thread Receives Its Own Chunk
+  - Chunk Processor Transactions
+  - Non-Automatic Retry and Skip in the Writer
+  - TaskExecutor Lifecycle
+  - Rollback When a Chunk Worker Fails
+  - Aggregating Chunk Results
+  - Local Chunking vs. Multi-Threaded Step
+  - Local Chunking Sample and Testing
+- level1: Partitioning
+  level2:
+  - PartitionStep and the Manager Role
+  - Identical Worker Steps per Partition
+  - Local Partitioning with Threads
+  - Remote Partitioning with Services
+  - PartitionHandler in the Architecture
+  - StepExecutionSplitter in the Architecture
+  - gridSize and Partition Count
+  - Worker Executions in JobRepository
+  - Restarting Only Failed Partitions
+  - Partitioning for IO-Intensive Workloads
+- level1: Partitioner
+  level2:
+  - Responsibilities of Partitioner
+  - Mapping Partition Names to ExecutionContext
+  - Unique Partition Keys
+  - Partitioning by Primary Key Range
+  - Partitioning by File or Directory
+  - Partitioning by Data Row Ranges
+  - Partitioning by Tenant or Business Domain
+  - Meaning of gridSize in partition()
+  - PartitionNameProvider on Restart
+  - Avoiding Overly Small Partitions
+  - Ensuring Non-Overlapping Partitions
+- level1: PartitionStep
+  level2:
+  - StepBuilder.partition with Java Config
+  - Manager Step and Worker Step
+  - Partition Worker Step Name
+  - Aliasing Step Names
+  - Registering a Partition Handler
+  - Default TaskExecutorPartitionHandler
+  - Controlling Request Volume with gridSize
+  - Aggregating BatchStatus from Workers
+  - ExitStatus of Each Partition
+  - Late Binding Input from ExecutionContext
+- level1: TaskExecutorPartitionHandler
+  level2:
+  - Configuring TaskExecutorPartitionHandler
+  - Binding taskExecutor to the Worker Step
+  - Binding the Step Delegate
+  - Grid Size vs. Pool Size
+  - Grid Size Larger Than Thread Count
+  - Running the Partition Handler Locally
+  - Proxy Step for Remote Invocation
+  - Partition Handler for Large File Operations
+  - Executor Queue Limits
+  - Handling Worker Timeouts
+- level1: Step Scope
+  level2:
+  - Why Step Scope Is Needed in Partitioning
+  - Stateful Beans per StepExecution
+  - '@StepScope for Partition Readers'
+  - '@StepScope for Partition Processors'
+  - '@StepScope for Partition Writers'
+  - Late Binding with ExecutionContext
+  - The input.fileName Placeholder
+  - Avoiding Singleton Mutable State
+  - Cross-Talk Between Worker Instances
+  - Testing Scope in Partitioning
+- level1: Remote Chunking
+  level2:
+  - Manager and Remote Workers
+  - Manager Reads Items and Sends Chunks
+  - Workers Execute ChunkProcessor
+  - Replacing ItemWriter with a Message Writer
+  - Dynamic Chunk Distribution to Workers
+  - Load Balancing via Eager Consumers
+  - Workload Criteria for Remote Chunking
+  - Manager Bottleneck from Slow Reads
+  - Ensuring Workers Use Standard Components
+  - Remote Chunking vs. Partitioning
+- level1: Remote Chunking Middleware
+  level2:
+  - Middleware for Transporting Chunk Messages
+  - Durable Delivery for Chunks
+  - Single Consumer per Message
+  - JMS as a Remote Chunking Channel
+  - Message Channels and Brokers
+  - Chunk Payload Serializer
+  - Correlating Chunk Requests and Replies
+  - Middleware Backlog
+  - Chunk Redelivery on Worker Failure
+  - Dead-Letter Chunk Messages
+  - Preserving Order When Business Logic Requires It
+- level1: Remote Step
+  level2:
+  - RemoteStep in Spring Batch 6
+  - Sending StepExecution Requests via MessagingTemplate
+  - Remote Step Name vs. Worker Step Name
+  - StepExecutionRequestHandler on Workers
+  - Spring Integration Flow for Workers
+  - Remote Step vs. Remote Chunking
+  - Remote Step vs. Partitioning
+  - Deploying Manager and Workers Independently
+  - Handling Remote Worker Responses
+  - Version Compatibility for RemoteStep
+- level1: Spring Batch Integration
+  level2:
+  - Role of the spring-batch-integration Module
+  - MessageChannelPartitionHandler
+  - Remote Chunking via Spring Integration
+  - Message-Driven Worker Step
+  - StepExecutionRequestHandler
+  - JobLaunchingGateway and Integration Flows
+  - Channel Adapters for Batch Requests
+  - Correlation Headers in Batch Messages
+  - Retrying Message Delivery
+  - Integration Testing Batch and Spring Integration
+- level1: Distributed Messaging
+  level2:
+  - StepExecution Request Message
+  - StepExecution Reply Message
+  - Chunk Request Message
+  - Chunk Response and Acknowledgement
+  - Request Correlation ID
+  - Worker Reply Channel
+  - Headers Carrying Job and Step Identity
+  - ExecutionContext Serialization
+  - Versioning Message Contracts
+  - Avoiding Sensitive Data in Messages
+- level1: Worker Design
+  level2:
+  - Partition-Stateless Workers
+  - Workers Receiving Input via ExecutionContext
+  - Workers Receiving Chunks via Middleware
+  - Workers Processing Only Assigned Scope
+  - Independent Transactional Commits per Worker
+  - Worker Timeouts and Heartbeats
+  - Worker Restart After Process Crash
+  - Worker Concurrency and Resource Pools
+  - Worker Logging by Partition Name
+  - Worker Health and Readiness
+- level1: Data Partitioning Strategies
+  level2:
+  - Partitioning by Primary Key Range
+  - Partitioning by Hash Bucket
+  - Partitioning by Time Range
+  - Partitioning by File or Object
+  - Partitioning by Tenant
+  - Partitioning by Physical Partition
+  - Even Partitioning by Data Size
+  - Handling Newly Arriving Data
+  - Snapshotting Data Scope
+  - Avoiding Missed Boundary Records
+  - Verifying Partition Coverage
+- level1: Transaction Boundaries
+  level2:
+  - Local Chunk Transactions
+  - Transactions in Worker Threads
+  - Partition Worker Transactions
+  - Remote Chunk Worker Transactions
+  - Independent Commits and Consistency
+  - Never Hold Transactions Across Network Calls
+  - Resource-Specific Transaction Managers
+  - Rollback and Retry Within a Partition
+  - Coordinating Transactions with JobRepository
+  - Outbox Pattern for Reliable Messaging
+- level1: Restartability
+  level2:
+  - Restarting a Job After Failure
+  - Restarting Only Failed Partitions
+  - Restarting Remote Workers
+  - Restarting Remote Chunking Jobs
+  - ExecutionContext and Checkpointing
+  - JobInstance and JobExecution
+  - StepExecution Status on Restart
+  - Avoiding Unintended New JobInstances
+  - Distinguishing Restart from Rerun
+  - Verifying Restarts in Distributed Environments
+- level1: JobRepository
+  level2:
+  - JobRepository Metadata
+  - StepExecution per Partition
+  - Commit Interval and Checkpoints
+  - Metadata Optimistic Locking
+  - Concurrent Updates on JobRepository
+  - Database Schema for Batch Metadata
+  - Repository Transaction Isolation
+  - Connection Pool for Metadata
+  - Lock Contention in Large Jobs
+  - Monitoring Metadata Write Latency
+- level1: ExecutionContext
+  level2:
+  - Job ExecutionContext
+  - Step ExecutionContext
+  - Partition ExecutionContext
+  - Setting Input Keys for Workers
+  - Persisting State Between Chunks
+  - Serializing Context Values
+  - Context Compatibility During Upgrades
+  - Avoiding Oversized Objects in Context
+  - Never Storing Credentials in Context
+  - Inspecting Context After Restart
+- level1: Idempotency
+  level2:
+  - Idempotent ItemProcessor
+  - Idempotent ItemWriter
+  - Process Indicator Pattern
+  - Marking Processed Records
+  - Unique Keys to Prevent Duplicate Writes
+  - Message Deduplication
+  - Safe Chunk Replay
+  - Retryable Operations Without Duplicate Side Effects
+  - Per-Partition Idempotency Keys
+  - Testing Duplicate Delivery
+- level1: Retry
+  level2:
+  - Retrying Transient Errors in Workers
+  - Retrying Remote Calls
+  - Retrying Database Deadlocks
+  - Per-Item Retry Limits
+  - Per-Chunk Retry Limits
+  - Backoff Between Retries
+  - Distinguishing Retryable and Non-Retryable Exceptions
+  - Retry in Same vs. New Transaction
+  - Retrying After Network Timeouts
+  - Capping Retries to Prevent Request Storms
+- level1: Skip and Recovery
+  level2:
+  - Skipping Faulty Items in a Chunk
+  - Exception-Based Skip Policy
+  - Skip Limits and Safety Thresholds
+  - Recording Skipped Items with SkipListener
+  - Recoverer After Retry Exhaustion
+  - Dead-Letter Records
+  - Quarantining Invalid Data
+  - Reconciling Skipped Items
+  - Never Arbitrarily Skip Infrastructure Errors
+  - Recovering Failed Partitions
+- level1: Failover
+  level2:
+  - Worker Process Crashes
+  - Node Disconnection from Middleware
+  - Manager Crash Mid-Distribution
+  - Broker Restart and Redelivery
+  - Database Failover
+  - Duplicate Execution After Failover
+  - Timeouts and Dead Worker Detection
+  - Reassigning Incomplete Work
+  - Checkpointing Before Node Loss
+  - Distributed Failure Recovery Runbook
+- level1: Resource Pools
+  level2:
+  - Sizing DataSource Pools by Worker Count
+  - Middleware Connection Pools
+  - Thread Pools and Worker Count
+  - HTTP Client Connection Pools
+  - File Descriptor Limits
+  - CPU and Memory Limits
+  - Executor Queue Capacity
+  - Limiting Connections to External Systems
+  - Pool Exhaustion and Backpressure
+  - Aligning Resource Limits
+- level1: Database Scaling
+  level2:
+  - Parallel Database Reads
+  - Partitioning by Primary Key
+  - Partitioning by Time Range
+  - Connection Pooling with Multiple Workers
+  - Write Lock Contention
+  - Batch Inserts and Batch Updates
+  - Indexing for Partition Queries
+  - Isolation Levels for Parallel Workloads
+  - Deadlocks Under Concurrent Updates
+  - Database Replicas and Consistency Limits
+  - Measuring Database Throughput
+- level1: File Scaling
+  level2:
+  - Partitioning by Directory
+  - Partitioning by File
+  - File Ownership Across Workers
+  - File Locking Across Multiple Processes
+  - Atomic Move After Processing
+  - Process Indicators for Files
+  - Shared Filesystems and Latency
+  - Reading Large Files in Chunks
+  - Object Storage and Remote Workers
+  - Preventing Two Workers from Processing the Same File
+  - Reconciling Input and Output Files
+- level1: Throughput
+  level2:
+  - Chunk Size and Throughput
+  - Performance Impact of Commit Interval
+  - Read Rate vs. Process Rate
+  - Write Rate and Flush Cost
+  - Warm-Up and Startup Time
+  - Per-Step Latency
+  - Sustained Throughput Over Time
+  - Peak Load and Burst Traffic
+  - Queue Depth as a Bottleneck Indicator
+  - Latency vs. Throughput Trade-Offs
+- level1: Backpressure
+  level2:
+  - Why Rate Limiting Producers Matters
+  - Bounded Queues for Workers
+  - Fast Producer, Slow Consumer
+  - Slow Consumers and Backlog Buildup
+  - Limiting In-Flight Chunks
+  - Pausing When Downstream Is Overloaded
+  - Adaptive Concurrency
+  - Rejecting or Delaying New Requests
+  - Avoiding Unbounded Queues
+  - Measuring Queue Wait Time
+- level1: Ordering
+  level2:
+  - Ordering Within a Partition
+  - Ordering Across Partitions
+  - Stable Partition Keys
+  - Order-Sensitive Writers
+  - Sequence Numbers in Messages
+  - Resequencing at the Worker
+  - Eventual Order in Remote Chunking
+  - No Default Ordering in Parallel Steps
+  - Preserving Order When Merging Output
+  - Testing Out-of-Order Completion
+- level1: Scheduling
+  level2:
+  - Scheduling Jobs Within Batch Windows
+  - Preventing Overlapping JobExecutions
+  - JobOperator and Runtime Control
+  - Launchers for Distributed Jobs
+  - Waiting for Resources Before Launching
+  - Graceful Stop Before Window Deadline
+  - Restarting After the Batch Window
+  - Daily Data Backfills
+  - Prioritizing Across Multiple Jobs
+  - Scheduling Worker Capacity
+- level1: Metrics
+  level2:
+  - Job Duration and Step Duration
+  - Read Count and Write Count
+  - Skip Count and Retry Count
+  - Commit Count and Rollback Count
+  - Partition Completion Time
+  - Worker Throughput
+  - Queue Depth and Message Lag
+  - CPU, Memory, and Thread Utilization
+  - Database Connection Usage
+  - Micrometer Metrics for Spring Batch
+  - Baselines and Regression Thresholds
+- level1: Observability
+  level2:
+  - Logging by JobExecution ID
+  - Logging by StepExecution ID
+  - Logging by Partition Name
+  - Tracing Manager-Worker Interactions
+  - Correlation IDs in Distributed Flows
+  - Partition Progress Dashboards
+  - Alerting on Unresponsive Workers
+  - Alerting on Continuously Growing Backlogs
+  - Auditing Restarts and Operator Actions
+  - Masking Sensitive Business Data
+- level1: Testing Concurrency
+  level2:
+  - Testing Multi-Threaded Steps
+  - Testing Parallel Flows
+  - Testing Local Partitioning
+  - Testing Remote Partitioning
+  - Testing Remote Chunking
+  - Testing Duplicate Messages
+  - Testing Worker Restarts
+  - Testing Transaction Rollbacks
+  - Testing Retry Backoff
+  - Testing Concurrent Metadata Updates
+  - Testing Ordering and Race Conditions
+- level1: Performance Testing
+  level2:
+  - Load Testing with Realistic Data
+  - Stress Testing Worker Counts
+  - Benchmarking Chunk Size
+  - Benchmarking gridSize
+  - Benchmarking Queue Capacity
+  - Testing Throughput Under Slow Database Conditions
+  - Testing Middleware Latency
+  - Testing Network Interruptions
+  - Testing Resource Exhaustion
+  - Long-Running Soak Testing
+  - Interpreting Results via Latency Percentiles
+- level1: Configuration Tuning
+  level2:
+  - Sizing Thread Pools for CPU-Bound Work
+  - Sizing Thread Pools for IO-Bound Work
+  - Tuning Chunk Size
+  - Tuning gridSize
+  - Tuning Commit Interval
+  - Tuning Fetch Size
+  - Tuning Queue Capacity
+  - Tuning Batch Insert Size
+  - Tuning Retry Backoff
+  - Avoiding Single-Benchmark Overfitting
+- level1: Deployment
+  level2:
+  - Co-Locating Manager and Worker in One Application
+  - Separating Manager and Worker Deployments
+  - Scaling Workers by Replica Count
+  - Container Resource Requests and Limits
+  - Service Discovery for Remote Workers
+  - Zero-Loss Rolling Deployments
+  - Manager-Worker Compatibility
+  - Versioning Message Schemas
+  - Blue-Green Deployments for Batch Workers
+  - Graceful Shutdown in Containers
+- level1: Security
+  level2:
+  - Worker Database Credentials
+  - Middleware and Broker Credentials
+  - TLS Between Manager and Workers
+  - Mutual TLS for Remote Execution
+  - Secret Rotation Without Stopping Jobs
+  - JobRepository Access Control
+  - Never Logging Tokens
+  - Avoiding PII in Chunk Messages
+  - Network Policies Between Components
+  - Auditing Operator Permissions
+- level1: Operations
+  level2:
+  - Starting, Stopping, Pausing, and Resuming Jobs
+  - Inspecting Running JobExecutions
+  - Viewing Pending Partitions
+  - Identifying Failing Workers
+  - Handling Stuck Executions
+  - Replaying Dead-Letter Messages
+  - Controlled Partition Reruns
+  - Input-Output Reconciliation
+  - Runbook for Slow Jobs
+  - Runbook for Metadata Lock Contention
+  - Post-Incident Postmortems
+- level1: Version Compatibility
+  level2:
+  - Scaling API Changes Across Spring Batch Versions
+  - RemoteStep Version Dependencies
+  - Spring Batch Integration Compatibility
+  - Message Schemas Across Versions
+  - ExecutionContext During Upgrades
+  - JobRepository Migration
+  - Retry Implementation Changes
+  - Transaction Behavior Changes
+  - Testing Manager-First Upgrades
+  - Version Rollback Strategies
+- level1: Anti-Patterns
+  level2:
+  - Adding Threads Without Measuring Bottlenecks
+  - Overlapping Partitions
+  - Sharing Stateful Readers Across Threads
+  - Using Unbounded Queues
+  - Unbounded Retries
+  - Holding Transactions Across Network Calls
+  - Logging Entire Large Payloads
+  - Scaling Workers Beyond Database Limits
+  - Relying on Arbitrary Completion Order
+  - Restarting by Creating a New JobInstance
+- level1: Selection Matrix
+  level2:
+  - When to Use Multi-Threaded Step
+  - When to Use Parallel Steps
+  - When to Use Local Chunking
+  - When to Use Local Partitioning
+  - When to Use Remote Chunking
+  - When to Use Remote Partitioning
+  - When to Use RemoteStep
+  - Choosing Based on CPU vs. IO
+  - Choosing Based on Middleware Reliability
+  - Choosing Based on Restart Requirements
+  - Choosing Based on Operational Complexity
+- level1: Production Checklist
+  level2:
+  - Baseline Measured Before Scaling
+  - Thread Safety Verified
+  - Idempotency Verified
+  - Partition Coverage Verified
+  - Restartability Verified
+  - Retry and Recovery Verified
+  - Resource Pools Verified
+  - Metrics and Alerts Configured
+  - Network and Node Failures Tested
+  - Operational Runbook Ready
+  - SLA and Throughput Confirmed

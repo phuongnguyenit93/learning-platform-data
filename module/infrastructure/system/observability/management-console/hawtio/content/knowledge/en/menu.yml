@@ -1,0 +1,247 @@
+menu:
+- level1: Overview
+  level2:
+  - What Hawtio is and what Java app management needs it addresses
+  - Role of a management console in observability and operations
+  - Distinguishing state inspection, diagnostics, and mutating app state
+  - Distinguishing Hawtio from Actuator, APM tools, and telemetry backends
+  - 'Core components: JVM, JMX, MBeans, Jolokia, and plugins'
+  - Suitable use cases, limitations, and access control requirements
+  - End-to-end flow from browser UI to the managed application
+  - Learning roadmap from JVM connection to controlled operations
+- level1: JMX and Jolokia
+  level2:
+  - JMX, MBeanServer, and the Java resource management model
+  - ObjectName, domains, and MBean key properties
+  - Read-only attributes, writable attributes, and management operations
+  - MBean metadata, parameter signatures, and return types
+  - 'Complex data types: CompositeData and TabularData'
+  - Role of Jolokia in exposing JMX over HTTP
+  - 'Jolokia request types: list, search, read, write, and exec'
+  - Distinguishing HTTP error codes from JMX execution errors inside Jolokia
+  - Boundary between raw MBean data and Hawtio UI presentation
+- level1: Hawtio Architecture
+  level2:
+  - React frontend and Java backend architecture of Hawtio
+  - Role of the @hawtio/react package and console distributions
+  - Embedded in-app console vs remote JVM connection console
+  - Local Jolokia agents vs target application Jolokia agents
+  - ProxyServlet and request paths for remote connections
+  - MBean discovery and plugin activation conditions
+  - Metadata refresh cycles and UI state updates
+  - Responsibility boundaries across console, plugins, and managed apps
+- level1: Installation and Versions
+  level2:
+  - Reading compatibility matrices for Java, Spring Boot, Quarkus, Camel, and Jolokia
+  - Distinguishing Hawtio major generations and their documentation
+  - Selecting compatible versions and pinning dependency versions
+  - Launching Hawtio standalone with JBang
+  - Configuring port, bind address, and context path
+  - Connecting to a Jolokia endpoint from command-line arguments
+  - Launching multiple connections with clear environment labels
+  - Verifying console, endpoint, and target app after installation
+  - Distinguishing local lab setup from shared deployment configuration
+- level1: Spring Boot Integration
+  level2:
+  - Choosing the right Hawtio artifact for each Spring Boot generation
+  - Adding Maven or Gradle dependencies and resolving version conflicts
+  - Enabling JMX and verifying application MBeans
+  - Exposing and registering Hawtio and Jolokia Actuator endpoints
+  - Separating application port, management port, and console URL
+  - Customizing management base path and Hawtio path mappings
+  - Controlling exposed management endpoints per environment
+  - Integrating Camel Management for Apache Camel applications
+  - Configuring Spring Security for the console and management endpoints
+  - Verifying integration with a deterministic sample MBean
+- level1: Other Runtimes
+  level2:
+  - Integrating Hawtio into Quarkus applications
+  - Configuring Hawtio using Quarkus property conventions
+  - Deploying the Hawtio WAR on compatible Servlet containers
+  - Checking compatibility across Java EE, Jakarta EE, and Servlet APIs
+  - Embedding Hawtio in Java apps using supported distributions
+  - Containerizing the console and injecting external configuration
+  - Configuring reverse proxies while preserving endpoint paths
+  - Choosing deployment models by lifecycle and security boundaries
+- level1: Connecting to JVMs
+  level2:
+  - Connect plugin and supported connection types
+  - Discovering local JVMs and dependencies required for Discover
+  - Creating, testing, and using remote Jolokia connections
+  - Hostname, port, context path, and Jolokia agent path
+  - Configuring ProxyServlet and remote host allowlists
+  - Separating console authentication from target application authentication
+  - HTTPS connections, certificate chains, and hostname verification
+  - Browser-stored connection settings and security boundaries
+  - Distinguishing browser, proxy, network, and Jolokia agent errors
+  - Verifying exact target JVM and environment before admin actions
+- level1: Managing MBeans
+  level2:
+  - Browsing the MBean tree by domain and ObjectName
+  - Searching, selecting, and inspecting MBean metadata
+  - Reading scalar attributes and nested composite data
+  - Charting changing attribute values over time
+  - Distinguishing instantaneous gauges, counters, and cumulative stats
+  - Writing mutable attributes and verifying runtime effects
+  - Invoking MBean operations with exact signatures and argument types
+  - Distinguishing read-only operations from state-mutating operations
+  - Handling MBeans dynamically registered, removed, or changed at runtime
+  - Scoping JMX workspaces by domain to reduce noise and overhead
+- level1: Monitoring the JVM
+  level2:
+  - Runtime plugin and conditions for displaying JVM data
+  - Process details, JVM version, and system properties
+  - Heap, non-heap memory, and individual memory pools
+  - Tracking garbage collection and interpreting cumulative counters
+  - Thread counts, thread states, and contention indicators
+  - Class loading and platform metrics exposed via MBeans
+  - Comparing JVM memory metrics against container resource limits
+  - JVM Diagnostics and version-dependent feature support
+  - Java Flight Recorder integration and experimental feature prerequisites
+  - Limits of live console metrics when investigating prolonged incidents
+- level1: Managing Apache Camel
+  level2:
+  - Camel Context and Camel Management prerequisites for plugin activation
+  - Browsing Camel Contexts, routes, and endpoints
+  - Inspecting Camel Context version and lifecycle state
+  - Reading completed, failed, and in-flight exchange statistics
+  - Viewing route diagrams and mapping them to processing steps
+  - Analyzing processing times and identifying slow routes
+  - Starting, stopping, suspending, and resuming routes safely
+  - Inspecting endpoints and sending test messages in non-prod
+  - Monitoring route state transitions after management actions
+  - Impact of route lifecycle changes on live traffic and in-flight messages
+- level1: Camel Diagnostics
+  level2:
+  - Source tab and Camel XML DSL support requirements
+  - Debug tab and Camel Debug dependency requirements
+  - Breakpoints, exchange inspection, and pausing message processing impact
+  - Trace tab and enabling Camel Tracer
+  - Distinguishing Camel message tracing from distributed tracing
+  - Inspecting exchange payloads and protecting sensitive data
+  - Analyzing per-processor execution time breakdowns
+  - Exchanges tab and inspecting inflight exchanges
+  - Endpoint ingress/egress statistics and required management levels
+  - Scoping diagnostics tightly and disabling debug features afterward
+- level1: Application Plugins
+  level2:
+  - Distinguishing bundled plugins from activated runtime capabilities
+  - Logs plugin and required hawtio-log dependencies
+  - Integrating log readers with supported Logback versions
+  - Browsing logs and correlating them with application runtime events
+  - Limits of console log views compared to centralized log platforms
+  - Spring Boot plugin and required Actuator endpoint exposure
+  - Reading Health and Info endpoints while guarding sensitive details
+  - Loggers endpoint and adjusting log levels dynamically during triage
+  - HTTP Exchanges plugin and HTTP trace recording prerequisites
+  - 'Quartz plugin: inspecting schedulers, jobs, and triggers'
+  - Assessing operational impact before editing schedules or triggering jobs
+- level1: Broker Management
+  level2:
+  - Distinguishing external broker plugins from built-in Hawtio plugins
+  - Apache ActiveMQ Artemis console built on Hawtio
+  - Browsing broker resources and operations via the Artemis plugin
+  - Community plugins for Apache ActiveMQ Classic
+  - Inspecting queues, topics, producers, and consumers per plugin scope
+  - Message browsing, management actions, and required permissions
+  - Verifying version compatibility across broker, plugin, and Hawtio
+  - Scoping practice labs to avoid unintended message mutations
+- level1: Console Configuration
+  level2:
+  - Separating backend configuration from frontend configuration
+  - System properties and runtime-specific configuration mechanisms
+  - Configuring Jolokia via properties, env vars, and access policies
+  - Role and structure of hawtconfig.json
+  - Customizing branding, application title, logo, and About details
+  - Customizing login page content and support links
+  - Hiding UI routes vs enforcing backend authorization
+  - Configuring JMX workspaces and workspace-dependent plugins
+  - Placing hawtconfig.json and static assets in deployment artifacts
+  - Managing per-environment config and verifying effective settings
+- level1: User Authentication
+  level2:
+  - Distinguishing user authentication from operation-level authorization
+  - Authentication mechanisms across Spring Boot, Quarkus, and Servlet containers
+  - JAAS authentication and supported runtime scopes
+  - Integrating Spring Security and mapping user identities to Hawtio
+  - OpenID Connect integration with identity providers
+  - Role of Keycloak in centralized single sign-on
+  - Login sessions, expiration timeouts, and logout flows
+  - Managing passwords, tokens, and target connection credentials
+  - Login throttling and authentication failure handling
+  - Testing access to console, Jolokia, and management paths per identity
+- level1: Authorization and Hardening
+  level2:
+  - Principle of least privilege for read-only viewers and operators
+  - Distinguishing Hawtio RBAC, Jolokia policy, and runtime authorization
+  - Checking RBAC support boundaries across runtimes and versions
+  - Restricting read, write, and exec operations by MBean or method
+  - Jolokia access policy XML and policy loading paths
+  - Enforcing HTTPS across browser, console, and target applications
+  - CORS, Origin checks, and CSRF protection for Jolokia endpoints
+  - Proxy allowlists restricting permitted remote connection targets
+  - CSP headers, framing restrictions, and frontend asset hardening
+  - Protecting sensitive data in MBeans, logs, and error responses
+  - Verifying unauthorized users cannot invoke operations directly via API
+- level1: Hawtio Online
+  level2:
+  - Role of Hawtio Online on Kubernetes and OpenShift
+  - Distinguishing embedded Hawtio, remote console, and Hawtio Online
+  - Discovering cluster applications exposing Jolokia endpoints
+  - Namespace-scoped vs cluster-wide Hawtio Online deployments
+  - User identity and Kubernetes resource access permissions
+  - Authentication flows using Kubernetes and OpenShift tokens
+  - Serving certificates and agent mutual-auth certificates
+  - ConfigMaps, Secrets, and environment-specific configuration
+  - 'Hawtio Online RBAC: viewer roles, admin roles, and MBean ACLs'
+  - Restricting app discovery scope and isolating tenants
+  - Testing pod proxy connections across application Pod restarts
+- level1: Extending Hawtio
+  level2:
+  - When to build a custom MBean vs when to build a UI plugin
+  - Designing custom MBeans for business state and operations
+  - Registering MBeans and verifying JMX data before writing UI code
+  - Plugin structure with TypeScript, React, and PatternFly
+  - Declaring plugin ID, title, route, and activation predicate
+  - Synchronous vs asynchronous plugin registration
+  - Initializing services and console bootstrap ordering
+  - Loading external plugins dynamically via Module Federation
+  - Packaging, publishing, and verifying plugin version compatibility
+  - Controlling plugin resources, access rights, and displayed data
+- level1: Production Operations
+  level2:
+  - Separating the management control plane from application traffic
+  - Placing the console behind internal access gateways and reverse proxies
+  - Polling frequency, MBean count, and load from concurrent console sessions
+  - Measuring overhead of charts, tracing, debugging, and live diagnostics
+  - Timeouts, network drops, and indeterminate operation outcomes
+  - Runbooks with pre-check and post-check state verification
+  - Combining console views with external logs, metrics, and traces
+  - Upgrading Hawtio, Jolokia, and plugins per compatibility matrices
+  - Backing up console config and rolling back failed upgrades
+  - Audit logging, operator accountability, and runtime logging limits
+- level1: Testing and Troubleshooting
+  level2:
+  - Building a lab environment with deterministic MBeans and test data
+  - Testing console loading, login flows, and Jolokia agent connections
+  - Testing read, write, and exec permissions across distinct user roles
+  - Debugging HTTP 404 from wrong context path or unexposed endpoints
+  - Debugging HTTP 401/403 and isolating the rejecting security layer
+  - Debugging CORS, Origin, CSRF, and reverse proxy issues
+  - Debugging TLS failures, certificate chains, and hostname mismatches
+  - Debugging missing plugins caused by absent MBeans, libs, or endpoints
+  - Debugging stale charts and changing stats after JVM restarts
+  - Resolving dependency, Java version, and Jakarta EE incompatibilities
+  - Checking actual target state after a timeout before retrying operations
+- level1: Comprehensive Practice
+  level2:
+  - Connecting a standalone console to a Jolokia-enabled JVM
+  - Integrating Hawtio and a custom MBean into a Spring Boot app
+  - Monitoring memory, threads, and business metrics through JMX
+  - Managing a Camel route and verifying state transitions
+  - Diagnosing processing errors with route stats, logs, and exchange data
+  - Configuring authenticated access and testing least-privilege RBAC
+  - Deploying Hawtio Online inside a scoped lab namespace
+  - Building a custom UI plugin to display a bespoke MBean
+  - Reviewing console configuration for compatibility, security, and overhead
+  - Completing operational runbooks and verification evidence for the console

@@ -1,0 +1,406 @@
+menu:
+- level1: Loki Foundations
+  level2:
+  - What Grafana Loki Is and What Log Storage and Analysis Problems It Solves
+  - Roles of Loki, Grafana, and Collectors in a Loki Stack
+  - End-to-End Flow from Application Logs to User Queries
+  - Label-Based Indexing vs. Full-Text Indexing
+  - Strengths, Limitations, and Ideal Use Cases of Loki
+  - Distinguishing Log Storage, Metrics, and Distributed Traces
+  - Self-Hosted Loki vs. Managed Services
+  - Essential Terminology Before Deploying and Querying
+- level1: Loki Architecture
+  level2:
+  - Write Path vs. Read Path
+  - 'Distributor: Ingestion, Validation, and Routing'
+  - 'Ingester: Stream Management, Chunking, and Flushing'
+  - Write-Ahead Log (WAL) and Crash Durability Guarantees
+  - 'Hash Ring: Cluster Membership, Sharding, and Replication'
+  - 'Querier: Reading In-Memory and Stored Data'
+  - 'Query Frontend and Query Scheduler: Splitting, Queuing, and Dispatching'
+  - 'Index Gateway: Serving Index Lookups'
+  - 'Compactor: Index Compaction and Retention Enforcement'
+  - 'Ruler: Evaluating Recording and Alerting Rules'
+  - 'Gateway: Request Routing and Auth Integration Boundary'
+  - Component Interactions and Deployment Modes
+- level1: Data Model
+  level2:
+  - 'Log Entry: Timestamp, Line, and Metadata'
+  - Log Streams and Stream-Defining Label Sets
+  - How Changing a Label Creates a New Stream
+  - Chunks, Compression, and Time Ranges
+  - 'Index: Locating Chunks by Labels and Time'
+  - Event Timestamp vs. Ingestion Timestamp
+  - Late, Out-of-Order, and Same-Timestamp Entries
+  - Duplicates vs. Retried Entries vs. Identical Log Lines
+  - Tenants and Isolated Data Boundaries
+  - How the Data Model Affects Write and Query Costs
+- level1: Label Design
+  level2:
+  - Indexed Labels and Their Purpose
+  - 'Choosing Source Labels: Service, Environment, Cluster, and Region'
+  - Consistent Label Naming and Value Conventions
+  - Label Cardinality and Stream Multiplication
+  - Static Labels vs. Per-Request Dynamic Values
+  - Why trace ID, request ID, and user ID Do Not Belong in Index Labels
+  - Full URLs, Build Hashes, and Stream Explosion Risks
+  - Identifying service_name and Verifying Against Actual Data
+  - Source Labels, Internal Labels, and Query-Time Extracted Fields
+  - Renaming, Keeping, or Dropping Labels via Relabeling
+  - Measuring Active Streams and Label Design Health
+  - Evolving Label Strategies While Retaining Historical Data
+- level1: Structured Metadata
+  level2:
+  - What Structured Metadata Is
+  - Index Labels vs. Structured Metadata vs. Log Line Body
+  - Where to Place Trace IDs, Request IDs, and Build Identifiers
+  - Schema and Index Requirements for Structured Metadata
+  - Attaching Metadata at Collection Time and via OpenTelemetry
+  - Filtering Metadata at Query Time Without Parsing the Line
+  - Field Count, Size Limits, and Storage Overhead
+  - Stored Metadata vs. Query-Time Extracted Labels
+  - Designing a Shared Field Set for Investigation and Correlation
+- level1: Environment Setup
+  level2:
+  - Pinning Loki, Alloy, and Grafana Versions and Matching Docs
+  - Choosing Single-Process Mode for Local Learning
+  - Running Loki, Alloy, and Grafana with Docker Compose
+  - Generating Sample Logs with Normal, Error, and Latency Events
+  - Container Networking, Service Names, and Host Access
+  - Loki Config File Structure and Key Configuration Blocks
+  - Loki YAML Config vs. Alloy Component Config
+  - Data Paths, Write Permissions, and Persistent Volumes Locally
+  - Validating Configs and Catching Unsupported Settings
+  - Checking Readiness and Ingesting the First Log Entry
+  - Connecting the Loki Data Source in Grafana
+  - Restarting Services and Verifying Log Persistence
+- level1: Collecting with Alloy
+  level2:
+  - Component Model and Data Pipelines in Grafana Alloy
+  - Source Discovery, Target Resolution, and Metadata Handling
+  - local.file_match for Selecting Log Files to Tail
+  - loki.source.file and Resuming from Saved Positions
+  - loki.source.docker for Collecting Container Logs
+  - discovery.relabel for Normalizing Source Labels
+  - loki.process and Log Processing Pipelines
+  - loki.write for Sending Logs to Loki
+  - Configuring Endpoints, Tenants, TLS, and Authentication
+  - Read Offsets, Data Directory, and Restart Resilience
+  - Inspecting Alloy Component Graph, Errors, and Metrics
+  - Responsibility Boundary Between Collector and Loki Server
+- level1: Input Processing
+  level2:
+  - Pipeline Stage Ordering and Its Impact on Output
+  - Parsing JSON and logfmt Logs
+  - Regex Extraction for Unstructured Log Sources
+  - Multiline Aggregation and Handling Java Stack Traces
+  - Decoding Docker and CRI Log Formats
+  - Parsing Timestamps, Time Formats, and Timezones
+  - Normalizing Log Levels and Shared Fields
+  - Promoting Extracted Fields to Index Labels or Structured Metadata
+  - Rewriting the Output Log Line After Processing
+  - Conditional Filtering, Dropping Lines, and Tracking Drops
+  - Masking Secrets and PII Before Shipping
+  - Handling Parse Errors, Missing Fields, and Malformed Lines
+  - Testing Pipelines Against Representative Sample Datasets
+- level1: Log Sources
+  level2:
+  - Active Files, File Renames, and Log Rotation
+  - Truncation, Deleted Files, and Lost Read Positions
+  - Collecting Container stdout and stderr
+  - OS Logs via systemd Journal or Syslog
+  - Web Server, Reverse Proxy, and API Gateway Logs
+  - Application, Database, and Background Job Logs
+  - Receiving from Forwarders and Intermediate Protocols
+  - Roles of Fluent Bit, Vector, and OpenTelemetry Collector with Loki
+  - Collecting Near the Source vs. Through a Central Gateway
+  - Duplicate Log Risk When Multiple Collectors Tail the Same Source
+- level1: Java Logging
+  level2:
+  - From SLF4J and Logback to Files or stdout Collected by Alloy
+  - Designing JSON Logging for Spring Boot Applications
+  - Timestamp, Level, Logger, Thread, and Message Fields
+  - Service, Environment, and Application Version Context
+  - Injecting trace ID and span ID via Logging Context (MDC)
+  - Distinguishing Payload Fields from Loki Index Labels
+  - Multiline Exceptions vs. Single Structured JSON Events
+  - Async Context Propagation and Lost Correlation Risks
+  - Controlling Entry Size, Sensitive Data, and Log Volume
+  - End-to-End Verification from HTTP Request to Grafana Query
+- level1: Kubernetes Logging
+  level2:
+  - Log Flow from Containers to Collector and Loki
+  - Node File Tailing vs. Kubernetes API Log Streaming
+  - discovery.kubernetes and Workload Metadata
+  - loki.source.kubernetes and Scoping Collection
+  - Namespace, Cluster, Workload, and Container Labeling Strategy
+  - 'Pod Name and Container ID: Using Structured Metadata'
+  - Deploying Alloy as a DaemonSet or Workload-Appropriate Topology
+  - RBAC, ServiceAccounts, Volumes, and Log Access Permissions
+  - Pod Replacement, Container Restarts, and Read Offsets
+  - Reassembling Split CRI Lines and Multiline App Events
+  - Container Logs vs. Kubernetes Events
+  - Avoiding Gaps or Duplicates During Collector Transitions
+- level1: APIs and OpenTelemetry
+  level2:
+  - Loki Push API and Stream Batch Payload Structure
+  - Timestamps and Data Encoding in the Push API
+  - Sending Direct Test Payloads to Verify Ingestion
+  - Instant and Range Queries via the HTTP API
+  - Result Limits, Sort Direction, and Live Tail WebSockets
+  - 'LogCLI: Querying and Tailing Logs from the Command Line'
+  - Native OTLP over HTTP and the otlphttp Exporter
+  - Mapping LogRecord, Resource, and Scope Attributes to Loki
+  - Choosing OTel Attributes as Index Labels or Structured Metadata
+  - Normalizing Attribute Names for the Loki Data Model
+  - Structured Metadata Requirements for OTLP Ingestion
+  - Tenant Headers and Authentication on Read and Write Requests
+  - Payload Errors, Auth Failures, Rate Limits, and Server Errors
+- level1: Storage and TSDB
+  level2:
+  - Chunk and Index Storage in Loki Architecture
+  - TSDB Index and Its Relationship with Object Storage
+  - 'schema_config: Effective Dates, Schema Versions, and Index Stores'
+  - Matching Schema Versions to Loki Releases and Features
+  - 'Object Storage: Buckets, Endpoints, Regions, and Credentials'
+  - Local Filesystem Storage for Testing and Its Limitations
+  - WAL, Caches, Local Index Directories, and Long-Term Storage
+  - Creating, Closing, Compressing, and Flushing Chunks
+  - Storage Access Permissions and Read/Write Verification
+  - Object Storage Latency, Errors, and Impact on Ingestion and Queries
+  - Adding Dated Schema Transitions While Preserving Old Data Reads
+  - Recognizing Legacy BoltDB or Table Manager Configs During Maintenance
+- level1: Retention and Deletion
+  level2:
+  - Retention Policies and Operational Goals
+  - Role of the Compactor in Enforcing Retention
+  - Global, Per-Tenant, and Per-Stream Retention Periods
+  - Compaction Cycles and Delay Before Actual Deletion
+  - Delete Markers and Persisting State Across Compactor Restarts
+  - Time-Based Retention vs. Conditional Log Deletion Requests
+  - Configuring and Restricting Deletion Request Permissions
+  - Loki Retention vs. Object Storage Bucket Lifecycle Rules
+  - Verifying Retention with Timestamped Test Data
+  - Data Loss Risks from Misconfigured Retention or Bucket Lifecycle
+- level1: LogQL Basics
+  level2:
+  - 'LogQL Query Structure: Stream Selector and Log Pipeline'
+  - Stream Selectors by Label Set
+  - 'Label Matchers: =, !=, =~, and !~'
+  - Regex Matching Semantics for Labels vs. Log Lines
+  - Line Substring Filters with |= and !=
+  - Line Regex Filters with |~ and !~
+  - Pattern Filters with |> and !> Where Supported
+  - Chaining Multiple Line Filters and Ordering Effects
+  - String Literals, Quotes, and Escaping
+  - Selecting Query Time Ranges and Spotting Out-of-Range Data
+  - No Matching Logs vs. Incorrect Label Selectors
+  - Narrowing Stream Scope Before Parsing Lines
+- level1: LogQL Field Parsing
+  level2:
+  - Ingestion-Time Parsing vs. Query-Time Parsing
+  - The json Parser and Selecting Fields to Extract
+  - The logfmt Parser and Heterogeneous Fields
+  - The pattern Parser and Capturing Content
+  - The regexp Parser and Named Capture Groups
+  - Filtering on Extracted Labels After Parsing
+  - Numeric, Duration, and Byte-Size Label Filters
+  - Combining AND, OR Conditions and Precedence
+  - 'line_format: Reformatting Output Log Lines'
+  - 'label_format: Creating or Modifying Labels in Pipelines'
+  - 'drop and keep: Controlling Labels in Query Output'
+  - The __error__ Label for Identifying Parse and Type Errors
+  - Field Name Collisions, Existing Labels, and Missing Values
+- level1: Metrics from Logs
+  level2:
+  - Log Queries vs. Metric Queries
+  - Time Windows and Log Range Vectors in LogQL
+  - 'count_over_time: Counting Log Entries Over a Range'
+  - 'rate: Per-Second Rate of Log Entries'
+  - 'bytes_over_time and bytes_rate: Measuring Log Volume'
+  - absent_over_time for Detecting Silent Sources
+  - Aggregating with sum, avg, min, max, and count
+  - Grouping Results with by and without
+  - topk and bottomk for Finding Top Sources
+  - 'unwrap: Extracting Numeric Values from Parsed Fields'
+  - Aggregating Unwrapped Values with *_over_time
+  - quantile_over_time for Computing Log-Derived Quantiles
+  - Filtering Out __error__ Before Using Unwrapped Values
+  - Log Line Counts vs. Request Counts vs. Business Events
+- level1: Advanced LogQL
+  level2:
+  - Arithmetic, Comparison, and Set Binary Operators
+  - Scalars, Instant Vectors, and Range Vectors
+  - Vector Matching on Labels with on and ignoring
+  - One-to-Many Matching with group_left and group_right
+  - Computing Error Ratios with Aligned Numerator and Denominator Labels
+  - Zero Values, Missing Series, and Invalid Divisions
+  - Using offset to Compare Across Time Periods
+  - Calculation Windows vs. Query Step vs. Display Range
+  - Series Limit Errors After Parsing or Aggregation
+  - Inference Limits When Logs Are Filtered, Sampled, or Dropped
+- level1: Exploring Logs in Grafana
+  level2:
+  - Configuring the Loki Data Source, Endpoint, and Tenant
+  - Grafana Server-Side vs. Browser Access Connections
+  - Testing Connectivity, Permissions, and Required Headers
+  - 'Grafana Explore: Selecting Data Source and Time Range'
+  - Query Builder vs. LogQL Code Editor
+  - Inspecting Fields, Labels, Levels, and Log Details
+  - Viewing Surrounding Log Context
+  - Live Tailing Logs and Usage Constraints
+  - Service-Centric Investigation with Logs Drilldown
+  - Sharing Queries, Permalinks, and Investigation Timestamps
+  - Recognizing Display Limits and Truncated Results
+- level1: Dashboards and Correlation
+  level2:
+  - Choosing Logs, Time Series, Table, and Stat Panels
+  - Dashboard Variables by Environment, Service, and Labels
+  - Chained Variables and Avoiding Overly Broad Queries
+  - Grafana Time Variables, Range Intervals, and Query Step
+  - Visualizing Error Volume, Error Sources, and Trends
+  - UI-Side Filtering vs. Server-Side Query Transformations
+  - Drilling Down from Aggregated Metrics to Matching Logs
+  - Derived Fields and Linking Trace IDs to Tracing Backends
+  - Correlating Logs, Metrics, and Traces in One Investigation
+  - Business Correlation Across Services Without Raising Index Cardinality
+  - Managing Data Sources and Dashboards via Provisioning
+  - Checking Access Permissions When Sharing Dashboards and Links
+- level1: Rules and Alerting
+  level2:
+  - Which Log Conditions Make Good Alerts
+  - Grafana-Managed Alert Rules vs. Loki Ruler Rules
+  - 'Alerting Rules: Expressions, Pending Duration, and Labels'
+  - 'Recording Rules: Precomputing Metrics from Log Queries'
+  - Remote Write and Where Ruler-Generated Metrics Are Stored
+  - Organizing Rule Groups and Evaluation Intervals
+  - Alerting on Error Rates, Error Counts, and Missing Logs
+  - Handling Missing Data, Empty Results, and Query Errors
+  - Routing Rule Evaluations to Alertmanager or Notification Channels
+  - Permissions, Storage, and Managing Rule Configurations
+  - Testing Rules and Controlling Query Cost as Rule Count Grows
+- level1: Security and Multi-Tenancy
+  level2:
+  - Single-Tenant vs. Multi-Tenant Mode in Loki
+  - What auth_enabled Does vs. User Identity Authentication
+  - 'X-Scope-OrgID: Tenant Identification on Writes and Reads'
+  - Authenticating Reverse Proxies as Trusted Tenant Sources
+  - Preventing Client-Side Tenant Header Spoofing
+  - TLS, mTLS, and Securing Inter-Component Communication
+  - Managing Credentials for Alloy, Grafana, and Object Storage
+  - Access Control for Read, Write, Admin, and Delete Operations
+  - Isolating Traffic, Quotas, and Resources Across Tenants
+  - Cross-Tenant Queries and Access Boundaries
+  - Redacting PII, Secrets, and Sensitive URLs or Payloads
+  - Audit Logging and Data-Appropriate Retention Policies
+- level1: Production Deployment
+  level2:
+  - Choosing Monolithic vs. Distributed Mode by Scale and Ops Capacity
+  - 'Simple Scalable Deployment: Recognizing Deprecation and Migration Paths'
+  - Loki Server Config vs. Helm Values vs. Kubernetes Manifests
+  - Pinning Chart and Image Versions from Maintained Sources
+  - Deploying with Helm and External Object Storage
+  - Sizing CPU, Memory, and Disk per Component Role
+  - PersistentVolumes for Stateful Local Component Data
+  - Readiness, Liveness, and Real-Throughput Health Checks
+  - Gateway, Ingress, DNS, and Internal vs. External Routing
+  - Scheduling Components Across Nodes, Failure Zones, and HA Targets
+  - Managing Configs, Secrets, and Deployments in Git
+- level1: High Availability and Scaling
+  level2:
+  - Replication, Quorum, and Trade-Offs During Component Failures
+  - Ring Membership Discovery and Handling Unhealthy Instances
+  - Replication Factor and Replica Sizing for Reliability Targets
+  - Availability Zone Placement and Fault Tolerance Limits
+  - Ingester Restarts, WAL Recovery, and Controlled Flushes
+  - Scaling the Write Path and Balancing Ingester Shards
+  - Scaling the Read Path, Queues, and Query Parallelism
+  - Hot Streams and Per-Stream Rate Limiting
+  - Tenant Load Isolation and Preventing Noisy-Neighbor Exhaustion
+  - Testing Behavior During Object Storage, Network, or Node Outages
+  - Replication vs. Backups vs. Disaster Recovery
+- level1: Performance and Cost
+  level2:
+  - Estimating Ingestion Volume, Active Streams, and Retention Size
+  - Global, Per-Tenant, and Per-Stream Ingestion Limits
+  - Batching, Compression, and Memory vs. Latency Trade-Offs in Alloy
+  - Retries, Backoff, and Handling Loki Rate-Limit Responses
+  - Reducing Active Streams and Avoiding Small Chunks
+  - Filtering by Labels and Time Range Before Line Scanning
+  - Placing Cheap Line Filters Before Expensive Parsers
+  - Selective Extraction and Avoiding Unnecessary Regex
+  - Query Splitting, Sharding, and Parallelism Controls
+  - 'Result Cache and Chunk Cache: Benefits, Limits, and Cost'
+  - 'Bloom Filters: Acceleration Role and Version Requirements'
+  - Enforcing Scan Byte Limits, Timeouts, and Series Caps
+  - Reading Query Statistics to Pinpoint Bottlenecks
+  - Modeling Storage, Object Store Request, and Data Transfer Costs
+- level1: Monitoring the Loki Stack
+  level2:
+  - Monitoring Loki, Alloy, Grafana, and Storage Dependencies
+  - Tracking Lines and Bytes Received, Sent, and Dropped
+  - Tracking Ingestion, Auth, and Rate-Limit Errors
+  - Monitoring Active Streams, Ingester Memory, and WAL Health
+  - Monitoring Chunk Creation, Flush Success, and Failures
+  - Monitoring Query Latency, Error Rate, and Queue Depth
+  - Monitoring Cache Hit Rates and Query Bytes Scanned
+  - Monitoring Compactor Health, Retention, and Ruler Execution
+  - Using Loki Canary to Verify End-to-End Log Delivery
+  - Operational Dashboards, Alerts, and Incident Runbooks
+  - Out-of-Band Health Checks When Logging Is Degraded
+- level1: Troubleshooting
+  level2:
+  - 'Missing Logs: Isolating Faults from Source to Grafana'
+  - Alloy Not Discovering Files, Permission Errors, or Stale Offsets
+  - Broken Multiline Aggregation and Timestamp or Timezone Skew
+  - Missing Tenant Headers, Auth Failures, and TLS Errors
+  - 'Rejected Logs: Too Old, Too Far Ahead, or Outside Ingestion Window'
+  - Oversized Lines and Invalid Labels or Structured Metadata
+  - 'HTTP 429: Distinguishing Per-Tenant vs. Per-Stream Limits'
+  - Duplicate Delivery, Overlapping Collectors, and Timestamp Ordering
+  - Empty Queries from Label, Tenant, or Time-Range Mismatches
+  - __error__ Labels, Type Cast Failures, and Metric Series Limits
+  - Slow, Timed-Out, or Canceled Queries
+  - Ring, Object Storage, Disk Full, and OOM Failures
+  - Data Disappearing After Restarts or Retention Runs
+- level1: Testing and Acceptance
+  level2:
+  - Designing Sample Log Fixtures and Expected Outcomes
+  - Testing Pipelines with JSON, Errors, and Multiline Exceptions
+  - Verifying Index Labels, Structured Metadata, and Lines After Ingestion
+  - Testing LogQL Against Missing Fields, Bad Data, and Empty Results
+  - Validating Log-Derived Metrics with Hand-Calculated Data
+  - Testing Log Rotation, Alloy Restarts, and Offset Resume
+  - Testing Outages, Retries, and Ingestion Limits
+  - Testing Tenant Isolation, Permissions, and PII Redaction
+  - Testing Recent vs. Flushed Data and End-to-End Visibility Lag
+  - Load Testing Write, Read, and Mixed Workloads
+  - Accepting Dashboards, Alerts, Retention, and Runbooks
+- level1: Upgrades and Migrations
+  level2:
+  - Reviewing Breaking Changes and Building a Version Matrix
+  - Backing Up Configs, Rules, Dashboards, and Runbooks
+  - Scoping Object Storage Backups and Local Stateful Data
+  - Testing Restores and Querying Historical Data
+  - Scheduling Schema and Index Type Transitions
+  - Rolling Upgrades and Read/Write Compatibility Checks
+  - Rollback Criteria and Constraints Once New Data Is Written
+  - 'Promtail End-of-Life: Support Status and Migration Path'
+  - Converting Promtail Configs to Alloy and Validating Output
+  - Preserving Read Offsets, Labels, Timestamps, and Parsing Behavior
+  - Comparing Monitoring Metrics and Dashboards After Migration
+  - Migrating Off Simple Scalable Deployment to Supported Topologies
+  - Parallel Validation Before Cutover Without Double Ingestion
+- level1: Hands-On Capstone
+  level2:
+  - Set Up Loki, Alloy, and Grafana for a Java Application
+  - Design Labels and Structured Metadata for Multiple Services
+  - Collect JSON Logs and Stack Traces Without Breaking Event Boundaries
+  - Build Queries for Investigating Errors, Latency, and Business Flows
+  - Build Log Dashboards and Link to Distributed Traces
+  - Alert on Error Rates and Silent Log Sources
+  - Deploy Kubernetes Log Collection with Proper RBAC and Metadata
+  - Diagnose Hot Streams and Excessive-Scan Queries
+  - Rehearse Restarts, Outages, Recovery, and Retention
+  - Migrate a Legacy Promtail Config to Alloy with Verification
+  - Review the Loki Stack Design for Reliability, Security, and Cost

@@ -1,0 +1,414 @@
+menu:
+- level1: Overview
+  level2:
+  - What is HAProxy and the traffic distribution problem
+  - Reverse proxy vs. load balancer vs. API Gateway
+  - Position of HAProxy between clients, networks, and applications
+  - Relationships among frontend, backend, listener, and server
+  - Layer 4 vs. Layer 7 load balancing
+  - Path of a connection and a request through HAProxy
+  - Community vs. Enterprise editions and ecosystem add-ons
+  - Prerequisites and learning roadmap for HAProxy
+- level1: Installation
+  level2:
+  - Choosing a version and consulting version-matched documentation
+  - Installing HAProxy from Linux package repositories
+  - Compiling from source and selecting required build features
+  - Checking version, TLS libraries, and build options with haproxy -vv
+  - Organizing configuration files, certificates, logs, and permissions
+  - Running HAProxy from the CLI and managing it with systemd
+  - Running HAProxy in Docker with externally mounted configuration
+  - Setting up a practice lab with HAProxy and multiple backend servers
+  - Validating configuration with haproxy -c and verifying service startup
+- level1: Configuration
+  level2:
+  - Structure of haproxy.cfg and roles of each section type
+  - 'global section: process-wide settings'
+  - 'defaults section: inheritance, overrides, and scope limits'
+  - 'frontend, backend, and listen sections: organization and selection'
+  - bind, server, default-server, and default_backend directives
+  - Comments, quoting, and character escaping syntax
+  - Time units, size units, and default values to verify
+  - Environment variables, additional config files, and loading order
+  - Stable names and identifiers for proxies, servers, and monitoring
+  - Reading config warnings, deprecated directives, and version differences
+- level1: Processing Flow
+  level2:
+  - Event-driven architecture and non-blocking I/O
+  - Master-worker model and processing threads
+  - Distinguishing connections, sessions, streams, and HTTP transactions
+  - 'Two connection sides: client-to-HAProxy and HAProxy-to-server'
+  - Connection inspection, content inspection, and HTTP processing stages
+  - Execution timing of tcp-request, http-request, and http-response
+  - Rule evaluation order and terminating actions
+  - Buffers, backpressure, and impact of slow senders or receivers
+- level1: TCP Proxy
+  level2:
+  - Configuring mode tcp for frontends and backends
+  - Forwarding TCP streams and application-content inspection limits
+  - Routing by source IP, destination IP, and port
+  - Inspecting connections with tcp-request connection
+  - Inspecting initial payload with tcp-request content and inspect-delay
+  - Routing TLS by SNI without terminating TLS
+  - TLS passthrough vs. TLS termination
+  - Load balancing databases, Redis, and long-lived TCP services
+  - TCP keepalive, half-closed connections, and server failover limits
+  - Testing TCP proxies with nc, openssl s_client, and protocol tools
+- level1: HTTP Proxy
+  level2:
+  - Configuring mode http and the request-response model
+  - Host, path, query, method, and status codes
+  - Distinguishing HTTP transactions from reused TCP connections
+  - Roles of Host and SNI when selecting a service
+  - Configuring a reverse proxy for single and multiple web applications
+  - Default backend and behavior when no route matches
+  - Large requests, file uploads, and streamed responses
+  - 'Handling Expect: 100-continue requests and slow request bodies'
+  - Distinguishing HAProxy-generated responses from application responses
+- level1: Load Balancing
+  level2:
+  - Criteria for choosing algorithms by traffic and application profile
+  - Round-robin load distribution with roundrobin
+  - Preferring least-loaded servers with leastconn
+  - Source-IP-based distribution with source
+  - Distributing by URI, URL parameter, and header
+  - random and first algorithms and when to use them
+  - Server weights and adjusting traffic ratios
+  - Consistent hashing and impact of adding or removing servers
+  - Backup servers and organizing fallback pools
+  - Gradual traffic ramp-up with slowstart
+  - Verifying load distribution and causes of uneven traffic
+- level1: ACLs
+  level2:
+  - What is an ACL and separating conditions from actions
+  - Named ACLs, inline ACLs, and reusability
+  - Extracting values with sample fetches and transforming with converters
+  - Matching strings, numbers, IP addresses, and CIDR ranges
+  - Exact, prefix, suffix, and regular expression matching
+  - if, unless, negation, AND, and OR conditions
+  - Conditions on Host, path, method, and headers
+  - Conditions on client source, TLS, and backend state
+  - Differences between data available at Layer 4 and Layer 7
+  - Pattern files and managing large ACL lists
+  - Evaluation order bugs, missing values, and never-matching rules
+  - Testing ACLs with valid requests and edge cases
+- level1: Routing
+  level2:
+  - Selecting backends conditionally with use_backend
+  - Multi-domain and subdomain routing
+  - Path-based routing for multiple services
+  - Routing by headers, cookies, and request parameters
+  - Combining specific, general, and default routes
+  - use_backend vs. server selection with use-server
+  - Dynamic routing with expressions and validating target names
+  - Canary rollouts by ratio, user group, or request marker
+  - Blue-green switching and rollback to previous versions
+  - Maintenance pages and fallback routes when targets are unavailable
+- level1: Variables and Maps
+  level2:
+  - 'Variable scopes: proc, sess, txn, req, and res'
+  - Setting, reading, and unsetting variables across processing stages
+  - Saving request values for use during response processing
+  - Sample expressions, converters, and dynamic log/format strings
+  - 'Map files: mapping keys to configuration values'
+  - Choosing matching types and fallback values for maps
+  - Multi-domain routing with maps instead of long ACL chains
+  - Normalizing input data before map lookups
+  - Updating maps at runtime and persisting changes
+- level1: HTTP Manipulation
+  level2:
+  - Adding, setting, and deleting request headers
+  - Adding, setting, and deleting response headers
+  - Rewriting paths, URIs, and query strings
+  - Redirecting HTTP to HTTPS and normalizing hostnames
+  - Choosing redirect status codes and preventing redirect loops
+  - Returning direct responses with http-request return
+  - Denying or terminating requests conditionally
+  - Custom error pages with errorfile and http-errors sections
+  - CORS policies and OPTIONS preflight requests through the proxy
+  - Cookies, security attributes, and impact of response rewriting
+  - Limits of body manipulation and backend application responsibilities
+- level1: Client Identity
+  level2:
+  - Why backend servers see HAProxy's IP address
+  - Forwarding client IP with X-Forwarded-For
+  - Forwarding original protocol and port via forwarded headers
+  - Trusted proxy chains and sanitizing client-supplied headers
+  - PROXY protocol v1 and v2 and forwarded connection metadata
+  - Sending PROXY protocol to backends and coordinating health checks
+  - Receiving PROXY protocol with accept-proxy on protected listeners
+  - Correlating client IPs in HAProxy logs and application logs
+  - 'Transparent proxying: routing requirements, OS privileges, and limitations'
+- level1: TLS
+  level2:
+  - 'Three models: TLS termination, TLS passthrough, and re-encryption'
+  - Certificate chains, private keys, and PEM format expected by HAProxy
+  - Configuring frontend HTTPS with bind ssl
+  - Selecting certificates by SNI and managing multiple certs via crt-list
+  - Configuring TLS from HAProxy to backends
+  - Verifying backend CAs, hostnames, and SNI
+  - Mutual TLS client certificate authentication (mTLS)
+  - TLS versions, cipher suites, and compatibility policies
+  - Protocol negotiation via ALPN
+  - TLS session reuse, session tickets, and key management
+  - OCSP stapling, certificate revocation, and support prerequisites
+  - Certificate renewal and automation workflows with ACME
+  - Updating certificates at runtime and syncing configuration on disk
+  - Diagnosing handshake errors, expired certs, and missing CA chains
+- level1: Modern Protocols
+  level2:
+  - HTTP/1.1 keep-alive and effects of connection reuse
+  - Independent client-side and backend-side HTTP/2 configuration
+  - Configuring HTTP/2 over TLS and cleartext HTTP/2 with h2c
+  - 'gRPC: routing, health checks, and timeouts'
+  - 'WebSocket: connection upgrades and tunnel timeouts'
+  - 'Server-Sent Events: long-lived responses and keepalive requirements'
+  - 'HTTP/3 and QUIC: version requirements, TLS libraries, and UDP networking'
+  - Advertising HTTP/3 via Alt-Svc and verifying fallback to HTTP/2
+  - HTTP/3 QUIC support vs. general-purpose UDP proxying
+  - 'FastCGI: scope of use and integration configuration'
+- level1: Health Checks
+  level2:
+  - Active health checks vs. passive observation vs. external checks
+  - TCP port checking with check
+  - HTTP checking with option httpchk and http-check rules
+  - Checking Host, path, status code, and response body
+  - HTTPS health checks with SNI and certificate verification
+  - Multi-step TCP protocol checks with tcp-check sequences
+  - Dedicated checks for Redis, PostgreSQL, MySQL, and SMTP
+  - Check intervals, timeout check, and rise/fall thresholds
+  - Liveness vs. readiness to accept traffic
+  - Agent-based checks with agent-check and app-driven state control
+  - Passive failure observation with observe and on-error actions
+  - UP, DOWN, MAINT, and DRAIN states and their impact on connections
+  - Avoiding overly heavy checks and health check flapping
+- level1: Dynamic DNS
+  level2:
+  - Startup DNS resolution vs. runtime DNS resolution
+  - resolvers sections and DNS server configuration
+  - DNS timeouts, retries, and record hold times
+  - A and AAAA records and address family selection
+  - server-template for discovering multiple backend instances
+  - SRV records, weights, and service ports
+  - Handling startup when backend hostnames fail to resolve
+  - Dynamic backend IP changes in Docker and Kubernetes
+  - Inspecting DNS state and troubleshooting stale or missing records
+  - Coordinating dynamic DNS with health checks and server states
+- level1: Connections and Queues
+  level2:
+  - maxconn limits at global, frontend, and server levels
+  - OS listen backlog vs. HAProxy internal queues
+  - Backend queues, server queues, and maxqueue limits
+  - Dynamic backend scaling limits with minconn, maxconn, and fullconn
+  - Reusing backend connections with http-reuse
+  - HTTP keep-alive vs. TCP keepalive
+  - HTTP/2 multiplexing and concurrent stream limits
+  - Long-lived connections and system capacity impact
+  - Redispatching under overload and effects on session stickiness
+  - Measuring queue time and detecting backpressure
+- level1: Timeouts and Retries
+  level2:
+  - Designing timeout budgets from client to application
+  - timeout connect, timeout client, and timeout server
+  - timeout http-request and protecting against slowloris requests
+  - timeout http-keep-alive and idle connections
+  - timeout queue and wait time before service
+  - timeout tunnel for WebSockets and long-lived TCP streams
+  - Half-closed timeouts and lingering connections
+  - Retry counts with retries and retry-on conditions
+  - Retrying on the same server vs. switching servers with redispatch
+  - Idempotency, POST requests, and duplicate execution risks
+  - Aligning timeouts across CDNs, apps, databases, and clients
+  - Avoiding cascading retries and incident amplification
+- level1: Session Persistence
+  level2:
+  - When users must stick to the same backend server
+  - Connection persistence vs. application session persistence
+  - Cookie-based persistence using HAProxy-inserted cookies
+  - Using existing application cookies and cookie handling modes
+  - Source-IP persistence and limits behind shared NAT
+  - Application-key persistence using stick-tables
+  - Behavior when a stuck server fails or leaves the pool
+  - Keeping server IDs stable across reloads and config changes
+  - Trade-offs among stickiness, load distribution, and external session stores
+- level1: Stick Tables
+  level2:
+  - What is a stick-table and how tracking counters work
+  - Choosing key types, table size, expiration, and eviction policies
+  - Tracking with track-sc and selecting the right tracking key
+  - Storing connection counts, request rates, errors, and byte rates
+  - Rate calculation windows and interpreting metrics
+  - Using general-purpose counters (gpc) to flag and enforce policies
+  - Querying, updating, and clearing entries via the Runtime API
+  - Replicating stick-table state across nodes with peers
+  - Synced data scope and behavior during network partitions
+  - Persisting tables across reloads and sizing memory
+- level1: Rate Limiting
+  level2:
+  - Distinguishing request rate, connection, and bandwidth limits
+  - IP-based request rate limiting with stick-tables and ACLs
+  - Limiting by account, API key, or request path
+  - Returning HTTP 429 with retry guidance for clients
+  - Limiting concurrent connections and TCP connection rates
+  - Bandwidth limiting capabilities by version and filter
+  - Allowlists, blocklists, and trusted exemptions
+  - Handling shared NAT users, IPv6 prefixes, and missing keys
+  - Per-node limits vs. multi-node HAProxy deployments
+  - Evaluating window skew, traffic bursts, and tracking overhead
+- level1: Security
+  level2:
+  - Dropping privileges with user, group, chroot, and Linux capabilities
+  - Securing configuration files, TLS keys, and sensitive data
+  - Protecting Stats, Runtime API, and admin endpoints
+  - HTTP Basic authentication with userlists and its limitations
+  - JWT verification where supported and auth responsibility boundaries
+  - Validating Host, method, sizes, and request structure
+  - URI normalization and preventing routing rule bypasses
+  - HTTP request smuggling and parser consistency across tiers
+  - Handling spoofed forwarded headers and trust boundaries
+  - Mitigating Slowloris, automated scanning, and overload traffic
+  - Integrating a WAF when needed and limits of ACLs vs. WAFs
+  - Patching, security hardening checks, and secret management
+- level1: Caching and Compression
+  level2:
+  - Scope of built-in HTTP caching and suitable use cases
+  - cache sections, cache-use, and cache-store
+  - Cacheability rules, max-age, and object size limits
+  - Cache-Control, Vary, cookies, and private responses
+  - Trade-offs of invalidating or refreshing cached objects
+  - Configuring response compression and Accept-Encoding negotiation
+  - Selecting MIME types and avoiding double-compression
+  - Evaluating CPU, memory, bandwidth, and compression side-channel risks
+  - HAProxy caching vs. CDNs and dedicated cache systems
+- level1: Logging
+  level2:
+  - Log pipelines to syslog, stdout, and centralized collectors
+  - Configuring log directives in global, defaults, and proxies
+  - httplog and tcplog formats and when to use each
+  - Reading frontend, backend, server, status, and byte fields in logs
+  - Timing counters for queues, connections, and responses
+  - Termination state flags and fault isolation
+  - Custom log formats and escaping for structured logging
+  - Selectively capturing headers, cookies, and variables
+  - Request IDs and correlating proxy logs with application logs
+  - Tuning log levels, sampling, and log volume control
+  - Redacting sensitive data, log retention, and detecting dropped logs
+- level1: Monitoring
+  level2:
+  - HAProxy Stats page and restricting access
+  - Reading frontend, backend, and server status
+  - Connection, session rate, queue, and error metrics
+  - Health check metrics and separating server vs. proxy failures
+  - Exposing Prometheus metrics based on build support
+  - Designing dashboards for traffic, latency, errors, and saturation
+  - Alerting on no-healthy-backends, queue growth, and connection limits
+  - Tracking TLS errors, expiring certificates, and DNS anomalies
+  - External synthetic probing to catch issues internal checks miss
+  - Correlating HAProxy metrics with OS and application metrics
+- level1: Runtime API
+  level2:
+  - Stats socket, Runtime API, and Master CLI
+  - Configuring Unix sockets, permissions, and command privilege levels
+  - Connecting with socat and discovering version-specific commands
+  - Reading show info, show stat, and server states
+  - Placing servers in drain or maintenance mode and restoring traffic
+  - Adjusting weights, connection limits, and server parameters dynamically
+  - Updating ACLs, maps, and stick-tables at runtime
+  - Updating certificates with set ssl cert and commit ssl cert
+  - Adding or removing servers dynamically where supported
+  - In-memory runtime changes vs. persistent configuration on disk
+  - Auditing admin actions and building state rollback procedures
+- level1: Configuration Management
+  level2:
+  - Managing configuration as code and change review workflows
+  - Templating configs and separating environment-specific data
+  - Checking syntax, warnings, and references before deployment
+  - Graceful reload, restart, and graceful stop
+  - Listener socket transfer and handling old worker processes
+  - Bounding old connection lifetimes with hard-stop-after
+  - Saving and restoring server state across restarts or reloads
+  - Atomic config deployment and automatic rollback on failed checks
+  - Runtime API vs. Data Plane API
+  - Automating changes with Data Plane API and handling concurrent writes
+  - Version upgrades, compatibility checks, and rollback plans
+- level1: High Availability
+  level2:
+  - Single point of failure when running a single HAProxy node
+  - Active-passive setup with Keepalived, VRRP, and virtual IPs
+  - Checking process, network, and service health before failover
+  - Network requirements for VRRP and preventing split-brain primaries
+  - Active-active with external load balancers, DNS, or network routing
+  - Syncing configs, certificates, and peers state across nodes
+  - Unreplicated state and impact on active connections
+  - Failover, failback, and preventing oscillation
+  - Per-node maintenance and rolling upgrades
+  - Testing process loss, node loss, network loss, and total backend loss
+- level1: Performance
+  level2:
+  - Defining throughput, latency, and concurrency targets
+  - Designing benchmarks with wrk, h2load, and protocol-appropriate tools
+  - Separating load-generator, proxy, and backend bottlenecks
+  - Reading latency percentiles instead of averages
+  - OS file descriptors, backlogs, ephemeral ports, and TCP states
+  - Selecting thread counts, CPU pinning, and NUMA considerations
+  - Sizing memory for connections, buffers, TLS, caches, and stick-tables
+  - Optimizing TLS overhead, handshakes, and connection reuse
+  - CPU cost of regexes, ACLs, logging, compression, and extensions
+  - Tuning HTTP/2, backend connections, and long-lived streams
+  - Re-benchmarking after each change to catch regressions
+- level1: Application Integration
+  level2:
+  - HAProxy in front of Spring Boot and trusting forwarded headers
+  - Checking application readiness with dedicated health endpoints
+  - Aligning timeouts and connection limits with web servers and pools
+  - Draining applications from load before stopping for safe deploys
+  - 'Stateful applications: cookies, Redis, and stateless design patterns'
+  - Pairing HAProxy with CDNs, Nginx, or cloud load balancers
+  - Deploying in Docker Compose and handling service IP updates
+  - Standalone HAProxy vs. HAProxy Kubernetes Ingress Controller
+  - Ingress routing, TLS, and inspecting controller-generated configs
+  - Load balancing database connections and primary/replica awareness
+  - Dividing responsibilities across HAProxy, API Gateways, and service meshes
+- level1: Extensibility
+  level2:
+  - When to extend HAProxy vs. keeping declarative configuration
+  - 'Lua: loading scripts, registering converters, sample fetches, and actions'
+  - Lua services and generating custom responses
+  - Time, memory, and blocking operation limits in Lua
+  - SPOE and SPOA for offloading processing to external services
+  - Designing for slow, failing, or unreachable extension services
+  - Offloading security checks and fail-open vs. fail-closed policies
+  - Propagating trace IDs and integrating within build capabilities
+  - Testing, benchmarking, and managing extension dependencies
+- level1: Troubleshooting
+  level2:
+  - Isolation workflow from DNS, TCP, and TLS to HTTP and applications
+  - 'Startup failures: syntax errors, file permissions, and port conflicts'
+  - 'Connectivity failures: listeners, firewalls, routing, and backlogs'
+  - HTTP 400, 403, 408, and request inspection rule rejections
+  - HTTP 502, 503, 504, and identifying which tier generated the error
+  - Backends marked DOWN even when direct app access works
+  - Certificate selection, SNI, ALPN, and backend TLS verification errors
+  - Redirect loops, wrong URLs, and wrong original scheme
+  - Uneven load, lost sessions, and duplicate transactions from retries
+  - Latency spikes from queueing, connection exhaustion, or slow backends
+  - Periodic disconnects on WebSocket, gRPC, or streaming connections
+  - Dynamic DNS failures, changing container IPs, and stale server entries
+  - Gathering evidence with curl, tcpdump, ss, and the Runtime API
+  - Post-incident analysis, protecting captured data, and updating runbooks
+- level1: Capstone Practice
+  level2:
+  - Building an HTTP reverse proxy with two backends and proving load balancing
+  - Routing multiple domains, multiple services, and a default backend
+  - Configuring HTTPS, mTLS, and backend TLS verification
+  - TCP load balancing and SNI-based TLS routing
+  - Intentionally breaking a backend to verify health checks and failover
+  - Simulating overload to observe queueing, timeouts, and retries
+  - Applying rate limiting and testing clients sharing a source IP
+  - Comparing cookie-based stickiness with externalized application sessions
+  - Executing canary, blue-green, and rollback transitions
+  - Updating maps, weights, and certificates without dropping traffic
+  - Configuring logging, dashboards, alerts, and tracing a failing request
+  - Verifying soft reloads and connection draining during maintenance
+  - Running a two-node HAProxy failover drill and tracking impacted connections
+  - Creating a configuration regression suite and production readiness checklist

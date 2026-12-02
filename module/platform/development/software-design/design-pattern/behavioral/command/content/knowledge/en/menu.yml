@@ -1,0 +1,281 @@
+menu:
+- level1: Command Overview
+  level2:
+  - Intent of the Command Pattern and Its Place Among Behavioral Patterns
+  - Encapsulating a Request as an Object Containing Action and Execution Data
+  - The Direct Coupling Problem Between Request Senders and Handlers
+  - Benefits of Passing, Storing, Composing, and Deferring Operations as Objects
+  - Recognizing Command Use Cases in Editors, Device Control, and Task Processing
+  - Trade-Offs Between Extensibility, Class Proliferation, and Lifecycle Overhead
+  - Distinguishing GoF Command from Application Commands and Distributed Messages
+  - Criteria for Choosing Command vs. When a Direct Method Call Suffices
+- level1: Pattern Structure
+  level2:
+  - Command Defining a Common Execution Contract for Requests
+  - ConcreteCommand Binding an Operation to a Receiver and Storing Parameters
+  - Receiver Providing the Actual Business Behavior Used by a Command
+  - Invoker Holding or Triggering Commands Without Knowing Business Details
+  - Client Creating Receivers, Constructing Commands, and Configuring the Invoker
+  - Class Diagram and Dependency Direction Across Pattern Participants
+  - Interaction Diagram from User Action to Receiver Invocation
+  - Applying Single Responsibility, Dependency Inversion, and Open/Closed Principles
+- level1: Execution Flow
+  level2:
+  - Decoupling Command Creation, Submission, and Execution Time
+  - Collecting Inputs and Resolving the Receiver Before Passing to the Invoker
+  - Validating Input Data and Business Preconditions at the Appropriate Stage
+  - Tracking Created, Queued, Running, Succeeded, Failed, and Canceled States
+  - Propagating Results and Errors from Receiver Through Command to Caller
+  - Defining Side Effects and When an Operation Is Considered Complete
+  - Distinguishing a Command Object from Each Individual Execution Instance
+  - Managing Resources and Cleanup After Completion or Failure
+- level1: Command Contracts
+  level2:
+  - Designing a Minimal Command Interface with an execute Method
+  - Choosing Void Contracts vs. Generic Result-Returning Commands
+  - Separating Input Parameters, Business Results, and Execution Metadata
+  - Designing Error Contracts with Exceptions or Explicit Result Status Objects
+  - Separating Undoable Contracts from Execute-Only Commands
+  - Specifying Reusability, Mutability, and Thread-Safety Guarantees
+  - Designing canExecute for UI Feedback and Re-Validating at Execution Time
+  - Separating Synchronous and Asynchronous Contracts When Result Delivery Differs
+- level1: Java Implementation
+  level2:
+  - Building a Light Control Example Illustrating All Command Roles
+  - Defining the Command Interface and Device Control Receivers
+  - Implementing LightOnCommand and LightOffCommand by Delegating to the Receiver
+  - Designing RemoteControl as an Invoker and Assigning Commands to Slots
+  - Wiring the Client with Constructor Injection to Make Dependencies Explicit
+  - Adding a New Device and Command Without Modifying Invoker Execution Logic
+  - Choosing Between NoOpCommand and Missing-Command Checks by Domain Semantics
+  - Organizing Packages and Class Responsibilities for Extensibility and Testing
+- level1: Data and State
+  level2:
+  - Storing Immutable Parameters So Requests Cannot Drift Before Execution
+  - Copying Mutable Inputs and Avoiding External Collection References
+  - Choosing Between Object Identifiers and Direct Receiver References
+  - Distinguishing Receiver Business State from Execution Lifecycle State
+  - Handling Data or Business Conditions That Changed Between Creation and Run Time
+  - Defining Single-Use vs. Reusable Commands to Prevent Accidental Reuse
+  - Passing User Context, Deadlines, and Trace IDs Without Global Variables
+  - Avoiding Holding Connections, Streams, or Large Objects in Pending Commands
+- level1: Parameterized Commands
+  level2:
+  - Choosing Specialized Command Classes vs. General-Purpose Commands
+  - Designing Constructors, Factories, and Builders for Multi-Parameter Commands
+  - Using Expressive Types to Prevent Parameter Order and Unit Mistakes
+  - Validating Input Constraints and Failing Before Triggering Side Effects
+  - Representing Simple Commands with Java Functional Interfaces, Lambdas, and Method References
+  - Analyzing Captured Variables in Lambdas and Mutable State Risks
+  - Limitations of Lambdas for History, Undo, Identity, and Persistence
+  - Avoiding Large Conditional Chains in Generic Commands
+- level1: Invoker Design
+  level2:
+  - Keeping Invoker Responsibilities Focused on Dispatching and Orchestration
+  - Registering and Looking Up Commands with Typed Keys in Multi-Action UIs
+  - Distinguishing Immediate Dispatch from Queuing Commands for Later Execution
+  - Designing Extension Points for History, Observability, and Execution Policies
+  - Separating Command Data Objects and CommandHandlers When Routing Is Needed
+  - Building a Minimal CommandBus with One Handler per Request Type
+  - Assembling Handler Registries via Dependency Injection and Catching Missing or Duplicate Keys
+  - Handling Nested Calls, Reentrancy, and Dispatch Cycle Risks
+- level1: Receiver Design
+  level2:
+  - Placing Business Rules and Data Invariants in Receivers or Domain Classes
+  - Keeping Commands as Request Descriptors or Coordinators Rather Than Duplicating Logic
+  - Designing Narrow Receiver Interfaces to Minimize Implementation Coupling
+  - Coordinating Multiple Receivers in One Operation with Clear Boundaries
+  - Defining State Ownership When Multiple Commands Target the Same Receiver
+  - Aligning Transaction Boundaries to Protect Business Invariants
+  - Returning Clear Results and Domain Errors for Command Control Flow
+  - Decoupling Infrastructure Access from Domain Behavior for Independent Testing
+- level1: Composite Commands
+  level2:
+  - Using MacroCommand to Represent an Operation Made of Sub-Commands
+  - Combining Command and Composite So Single and Group Commands Share One Contract
+  - Specifying Sub-Command Execution Order and Result Aggregation
+  - Choosing Between Fail-Fast Stopping and Continuing Remaining Sub-Commands
+  - Tracking Exactly Which Sub-Commands Succeeded Before a Failure
+  - Undoing Executed Sub-Commands in Reverse Order When Supported
+  - Distinguishing True Atomicity from Compensating a Sequence of Operations
+  - Controlling Nested Composite Commands, Reference Cycles, and Size Limits
+- level1: Undo Operations
+  level2:
+  - Identifying Undoable Operations and Conditions for Meaningful Restoration
+  - Designing UndoableCommand with Data Required for Both execute and undo
+  - Choosing Between Inverse Operations and Capturing Pre-Change State
+  - Recording Only Commands That Applied Successfully in Undo History
+  - Handling No-Op Mutations and Disallowed Undo Requests
+  - Checking Receiver Version or State to Detect Conflicts During Undo
+  - Coalescing Fine-Grained Edits into a Single User-Meaningful Undo Step
+  - Recognizing Hard-to-Reverse Side Effects Such as Notifications and External Calls
+- level1: Redo and History
+  level2:
+  - Designing UndoManager with Two Stacks or a Cursor in a History List
+  - Modeling History State Transitions on Successful execute, undo, and redo
+  - Clearing the Redo Branch When a New Operation Follows an Undo
+  - Distinguishing Redo from New Requests and Failed-Execution Retries
+  - Capturing Deterministic Data So Redo Does Not Drift on Time, Randomness, or Input
+  - Preserving History Consistency When Undo or Redo Fails Mid-Way
+  - Bounding History Steps, Memory Usage, and Retention Period
+  - Distinguishing User Undo History from Telemetry Logs and Audit Trails
+- level1: Command and Memento
+  level2:
+  - Combining Command with Memento When Inverse Operations Are Too Complex
+  - Assigning Originator, Memento, and Caretaker Roles for Receiver State
+  - Capturing Pre-Mutation Snapshots While Protecting Internal Encapsulation
+  - Choosing Deep Copies, Immutable Structures, or Incremental State Deltas
+  - Comparing Memory Cost and Accuracy Between State Snapshots and Inverse Commands
+  - Combining Periodic Checkpoints with Delta History to Bound Storage
+  - Validating Snapshot Compatibility Across Data Model or Version Changes
+  - Testing Snapshot Isolation and Restoration Across Multi-Step Sequences
+- level1: Errors and Transactions
+  level2:
+  - Classifying Validation, Business, Infrastructure, and Programming Errors
+  - Representing Success, Failure, and Partial Completion Without Hiding Side Effects
+  - Applying Local Transactions for Changes Within a Single Data Boundary
+  - Handling Failures When One Command Touches Multiple Non-Transactional Resources
+  - Distinguishing Rollback, User-Requested Undo, and Business Compensation
+  - Reporting and Recovering When Compensation or Undo Itself Fails
+  - Synchronizing History Updates with Transaction Outcomes and Receiver State
+  - Ensuring Resource Release and Preserving Root Causes When Propagating Errors
+- level1: Command Queues
+  level2:
+  - Decoupling Producers and Consumers Using an In-Memory Queue
+  - Choosing FIFO, Priority Queues, and Ordering Scopes
+  - Implementing Producers, Consumers, and Worker Loops with Java BlockingQueue
+  - Applying Capacity Limits and Backpressure When Submission Outpaces Processing
+  - Tracking Enqueue Time, Wait Time, and State Transitions on Dequeue
+  - Isolating Poison Commands for Re-Queuing or Dead-Letter Handling
+  - Handling Cancellation Requests While Queued vs. Already Executing
+  - Draining Remaining Work and Closing Workers Under Graceful Shutdown Policies
+- level1: Asynchronous Java
+  level2:
+  - Distinguishing Synchronous, Deferred, Asynchronous, and Parallel Execution
+  - Bridging Commands to ExecutorService via Runnable or Callable
+  - Consuming Results and Errors via Future Without Swallowing Task Exceptions
+  - Combining CompletableFuture with Commands for Chaining and Aggregation
+  - Selecting Executors by Workload Type and Avoiding Blocking UI Threads
+  - Propagating Trace and User Context Explicitly Across Thread Boundaries
+  - Distinguishing Result Wait Timeouts from Actual Task Cancellation
+  - Managing Executor Lifecycles and Reclaiming Resources on Shutdown
+- level1: Concurrency and Cancellation
+  level2:
+  - Evaluating Thread Safety Across Command, Invoker, Receiver, and Shared Data
+  - Serializing Execution per Receiver or Business Key to Preserve Ordering
+  - Choosing Locks or Version Control to Prevent Conflicting Updates
+  - Protecting Undo and Redo History Against Interleaved Executions
+  - Implementing Cooperative Cancellation via Cancel Flags and Interruption Contracts
+  - Identifying Points of No Return Once Side Effects Are Committed
+  - Resolving Races Between Completion, Timeout, and Cancellation Requests
+  - Detecting Deadlocks, Contention, and Late Results in Async Flows
+- level1: Retry and Idempotency
+  level2:
+  - Separating Retryable Transient Failures from Non-Retryable Errors
+  - Distinguishing Re-Sending the Same Request from Creating a New Business Request
+  - Designing Idempotency Keys and Stored Outcomes to Detect Duplicates
+  - Ensuring Deduplication and Data Mutations Commit Within the Same Boundary
+  - Applying Backoff, Jitter, and Attempt Limits to Prevent Overload
+  - Integrating Retries with Deadlines, Time Budgets, and Cancellation
+  - Preserving Business Ordering When One Command Retries in a Related Sequence
+  - Understanding Delivery Guarantees and Avoiding Exactly-Once Assumptions
+- level1: Persistence and Recovery
+  level2:
+  - Deciding When a Durable Queue Is Needed Over an In-Memory Queue
+  - Persisting Command Type, Version, Payload, and IDs Instead of Receiver Graphs
+  - Rehydrating Stored Command Data to Handlers and Receivers at Runtime
+  - Designing Schema Compatibility as Command Payloads or Handlers Evolve
+  - Defining Acceptance Acknowledgment vs. Processing Completion on Durable Stores
+  - Recovering Pending or In-Flight Commands After Process Crashes
+  - Using Outbox and Inbox Patterns to Coordinate State Changes and Commands
+  - Distinguishing Command Replay from Event Replay and Controlling Side Effects
+- level1: Scheduling and Priority
+  level2:
+  - Representing Delayed Commands and Determining Execution Eligibility
+  - Distinguishing Fixed-Rate Scheduling from Fixed-Delay Post-Completion Intervals
+  - Generating Distinct Execution Instances and IDs per Recurring Run
+  - Preventing Overlapping Runs When Previous Executions Are Still Active
+  - Designing Priority Levels and Fairness Mechanisms to Prevent Starvation
+  - Handling Expired or Missed Runs After Temporary Worker Outages
+  - Defining Rescheduling, Unscheduling, and Already-Queued Command Policies
+  - Separating Scheduler Responsibilities from Invoker and Command Business Logic
+- level1: Application Integration
+  level2:
+  - Binding UI Buttons, Keyboard Shortcuts, and Menu Items to One Command
+  - Mapping CLI Arguments into Command Objects and Returning Exit Codes
+  - Decoupling HTTP Controllers from Business Logic via Commands and Handlers
+  - Designing Task-Accepted Responses and Status Lookups for Background Work
+  - Wrapping Data Operations in Clear Transaction Boundaries and Error Policies
+  - Orchestrating External Service Calls with Timeouts, Deduplication, and Compensation
+  - Processing Batches as Per-Item Commands with Aggregated Success and Error Reports
+  - Choosing Right-Sized Integration from Single-Process Apps to Multi-Worker Setups
+- level1: Behavior Extension
+  level2:
+  - Using Decorators to Add Logging, Timing, and Authorization Around Execution
+  - Building Pipelines for Input Validation, Context Checks, and Pre-Handler Policies
+  - Ordering Middleware So Transactions, Retries, and Auditing Do Not Conflict
+  - Using Adapter to Wrap Legacy APIs or Operations into the Command Contract
+  - Preserving Undo Semantics When Wrapping an UndoableCommand
+  - Designing Pre- and Post-Hooks So Observability Errors Never Mask Business Errors
+  - Separating Commands and Queries Where Warranted and Scoping CQRS Adoption
+  - Preventing Extensions from Creating Reverse Dependencies on UI or Dispatch Infra
+- level1: Pattern Comparisons
+  level2:
+  - 'Command vs. Strategy: Reified Request Objects vs. Swappable Algorithms'
+  - 'Command and Memento: Complementing Action Logs with State Snapshots'
+  - 'Command and Composite: Modeling Single Actions and Action Trees Uniformly'
+  - 'Command vs. Chain of Responsibility: Handler Routing vs. Execution Contracts'
+  - 'Command vs. Observer: Imperative Action Requests vs. Past-Event Notifications'
+  - 'Command vs. Template Method: Request Encapsulation vs. Algorithm Skeletons'
+  - 'Command Objects vs. Business Services: Request Representation vs. Processing Capability'
+  - GoF Command, Command Messages, and CQRS Across Different Architectural Scopes
+- level1: Testing Commands
+  level2:
+  - Unit Testing Commands with Fake or Mock Receivers and Verifying Delegated Data
+  - Integration Testing Receivers and Transactions via Observable Business State
+  - Testing Invokers and Routing for Missing, Duplicate, or Misordered Dispatches
+  - Testing MacroCommand Success, Failure, and Partial Undo Scenarios
+  - Testing Undo/Redo Invariants Across Operation Sequences, Branching, and Conflicts
+  - Testing Queues for Capacity Bounds, Ordering, Backpressure, and Shutdown
+  - Testing Async Execution with Controlled Executors and Clocks Instead of Thread Sleeps
+  - Testing Concurrency, Timeouts, Cancellation, Retries, Duplicates, and Crash Recovery
+- level1: Observability and Security
+  level2:
+  - Logging Command Lifecycle Events with Request Type, Run ID, and Outcome
+  - Distinguishing Correlation IDs, Command IDs, and Idempotency Keys
+  - Measuring Queue Wait Time, Processing Duration, Queue Depth, and Retry Rates
+  - Propagating Distributed Traces from Sender Through Queue to Handler and Receiver
+  - Re-Checking Authorization at Execution Time for Long-Deferred Commands
+  - Allowlisting Accepted Command Types and Validating External Payloads
+  - Redacting Sensitive Data from Parameters, History, Snapshots, and Audit Logs
+  - Bounding Payload Size, Sub-Command Counts, and Resources to Prevent Abuse
+- level1: Performance and Resources
+  level2:
+  - Evaluating Command Allocation Cost and Retention in Queues or History
+  - Measuring Snapshot Memory Footprint and Choosing Undo History Eviction Policies
+  - Balancing Worker Concurrency, Receiver Capacity, and Shared-Resource Contention
+  - Sizing Queues Based on Ingestion Rate, Processing Time, and Memory Limits
+  - Weighing Batch Processing Against Latency, Ordering, and Per-Item Error Reporting
+  - Reducing Logging and Metrics Overhead on Hot Execution Paths
+  - Avoiding Premature Reuse of Stateful Command Objects Without Benchmarks
+  - Measuring Throughput, Latency Percentiles, and Resource Usage Under Load
+- level1: Common Pitfalls
+  level2:
+  - Creating Excessive Command Classes for Trivial Calls Without Dispatch Needs
+  - Dumping Business Logic into Invokers or Duplicating Rules Across ConcreteCommands
+  - Holding Mutable Parameters That Alter Command Behavior After Creation
+  - Conflating execute, redo, and retry Despite Distinct Semantics
+  - Updating History Before Execution Succeeds or Corrupting It When Undo Fails
+  - Assuming Composite Commands Are Atomic and All Side Effects Are Reversible
+  - Ignoring Background Failures, Retrying Forever, or Equating Timeouts with Non-Execution
+  - Allowing Untrusted Input to Dynamically Select Command Classes, Receivers, or Methods
+- level1: Exercises and Projects
+  level2:
+  - Build a Multi-Device Controller Adding Commands Without Modifying the Invoker
+  - Implement a Text Editor with Insert, Delete, Replace, Undo, Redo, and Branching History
+  - Create a MacroCommand with Injected Faults to Verify Execution Order and Compensation
+  - Build a Bounded Queue with Multiple Producers, Workers, and Controlled Shutdown
+  - Extend Async Java Tasks with Results, Exceptions, Deadlines, and Cooperative Cancel
+  - Design an Idempotent Command API and Test Duplicate Request Submissions
+  - Persist Versioned Command Payloads and Simulate Restarts to Verify Recovery
+  - Complete a Capstone Project with Role Diagrams, Correctness Checks, Fault Tests, and Metrics

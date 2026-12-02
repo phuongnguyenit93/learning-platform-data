@@ -1,0 +1,435 @@
+menu:
+- level1: Overview
+  level2:
+  - What is Istio and which service-to-service challenges it solves
+  - Service mesh in microservices architectures
+  - Service mesh vs. API gateway, ingress controller, and app libraries
+  - East-west internal traffic vs. north-south edge traffic
+  - 'Three core pillars: traffic management, security, and observability'
+  - 'Core terms: workload, service, proxy, control plane, and data plane'
+  - Relationship between Istio, Kubernetes, Envoy, and Gateway API
+  - Comparing sidecar mode and ambient mode
+  - When to adopt Istio and evaluating operational overhead
+  - Learning path from Kubernetes networking to mesh operations
+- level1: Architecture and Traffic Flow
+  level2:
+  - Role of istiod in service discovery and config distribution
+  - Envoy sidecars, ztunnel, waypoints, and gateways
+  - Request flow when applications are outside the mesh
+  - Outbound and inbound traffic flow through a sidecar
+  - Connection flow through ztunnel in ambient mode
+  - Request flow through a destination waypoint
+  - xDS and config synchronization to proxies
+  - Listeners, routes, clusters, and endpoints in Envoy
+  - Desired configuration vs. effective proxy configuration
+  - Impact of control plane or data plane failures
+- level1: Environment and Installation
+  level2:
+  - 'Kubernetes foundations: Pods, Services, EndpointSlices, and DNS'
+  - Choosing compatible Istio and Kubernetes versions
+  - Preparing a lab cluster with kind, minikube, or managed Kubernetes
+  - Checking CNI, CRD permissions, and platform prerequisites
+  - Installing istioctl and managing kubeconfig contexts
+  - Installing Gateway API CRDs from supported channels and versions
+  - Installing Istio with istioctl and choosing profiles
+  - Installing Istio per component with Helm
+  - IstioOperator inputs for istioctl vs. Helm values
+  - Verifying istiod, CNI, ztunnel, and gateways after installation
+- level1: First Service Mesh
+  level2:
+  - Deploying Bookinfo or a minimal multi-service application
+  - Configuring namespaces, ServiceAccounts, and app labels
+  - Enrolling workloads in ambient mode or enabling sidecar injection
+  - Sending internal requests before and after joining the mesh
+  - Exposing a service externally via an ingress gateway
+  - Adding a waypoint for L7 HTTP processing in ambient mode
+  - Observing requests with metrics, access logs, and Kiali
+  - Verifying workload identity and mTLS connections
+  - Distinguishing a healthy mesh install from working app traffic
+- level1: Configuration and APIs
+  level2:
+  - Networking, security, telemetry, and extension API groups
+  - Metadata, namespaces, selectors, and resource scopes
+  - Istio Gateway vs. Kubernetes Gateway API Gateway
+  - VirtualService, DestinationRule, and the Istio API model
+  - GatewayClass, Gateway, HTTPRoute, and the Gateway API model
+  - parentRefs, backendRefs, and targetRefs
+  - Cross-namespace reference rules and ReferenceGrant
+  - MeshConfig, ProxyConfig, and per-workload configuration
+  - Inspecting status, conditions, and ineffective configurations
+  - API stability levels and limits by mode, version, and implementation
+- level1: Sidecar Mode
+  level2:
+  - Automatic webhook injection vs. manual injection
+  - Namespace labels, revision labels, and resolving label conflicts
+  - Roles of istio-proxy and the proxy agent inside a Pod
+  - Traffic interception via init containers or Istio CNI
+  - Inbound, outbound, and reserved proxy ports
+  - Readiness, startup probes, and health probe rewriting
+  - Startup ordering between application containers and the proxy
+  - Graceful shutdown, draining, and open connections
+  - Jobs, CronJobs, init containers, and sidecar lifecycles
+  - IP ranges, excluded ports, and risks of traffic bypassing the proxy
+- level1: Ambient Mode
+  level2:
+  - L4 security layer and L7 processing layer in ambient mode
+  - Role of the Istio CNI node agent
+  - Node-level ztunnel and multi-workload identity handling
+  - HBONE and mTLS-encrypted HTTP CONNECT tunnels
+  - Enrolling namespaces or workloads into ambient mode via labels
+  - Tracing same-node and cross-node traffic flows
+  - Service traffic vs. workload traffic vs. out-of-mesh traffic
+  - Observability and policy enforcement with ztunnel only
+  - Relationship between ambient mode and Kubernetes NetworkPolicy
+  - Testing sidecar interoperability and version constraints
+- level1: Waypoints
+  level2:
+  - When applications need a waypoint for L7 capabilities
+  - Deploying waypoints using the istio-waypoint GatewayClass
+  - Using istioctl waypoint and verifying generated resources
+  - Attaching waypoints to namespaces, Services, or workloads
+  - Distinguishing waypoint-for service, workload, and all
+  - Precedence when multiple waypoint selection labels coexist
+  - Attaching HTTPRoutes and policies to waypoints or Services
+  - Enforcing waypoint traversal via ztunnel policies
+  - Ingress-to-waypoint routing and opt-in conditions
+  - Sharing, scaling, and isolating waypoints by operational boundary
+- level1: Service Discovery and Protocols
+  level2:
+  - Istio service registry and Kubernetes discovery data
+  - Service names, FQDNs, namespaces, and short-name resolution
+  - Service VIPs, Pod IPs, and headless services
+  - Declaring protocols via port names and appProtocol
+  - Detecting HTTP, HTTP/2, gRPC, and TCP traffic
+  - Limitations with server-first and non-TCP protocols
+  - Application TLS vs. HTTPS vs. mesh mTLS
+  - DNS capture, DNS proxying, and allocating VIPs for external services
+  - Registering external endpoints with ServiceEntry
+  - ServiceEntry visibility limits in sidecar and ambient modes
+- level1: HTTP Routing
+  level2:
+  - Choosing HTTPRoute or VirtualService by mode and features
+  - Routing by hostname, URI, method, headers, and query params
+  - Exact, prefix, and regex matching and rule precedence
+  - AND conditions, OR conditions, and default fallback rules
+  - backendRefs and weighted traffic distribution in Gateway API
+  - Version label subsets in DestinationRule
+  - Relationship between VirtualService destinations and DestinationRule
+  - Rewrites, redirects, and mutating request/response headers
+  - Routing gRPC and HTTP/2 traffic to the right backends
+  - Routing TCP or TLS by port, SNI, and API capabilities
+  - Alpha VirtualService support in ambient and mixing with Gateway API
+  - Verifying routes with live traffic and proxy config inspection
+- level1: Load Balancing
+  level2:
+  - Connection-level vs. request-level load balancing
+  - Kubernetes endpoints and mesh backend pools
+  - Round robin, least request, and load-aware selection
+  - Consistent hashing, ring hash, and Maglev
+  - Session affinity and suitability for stateful apps
+  - Configuring trafficPolicy per service, subset, and port
+  - Locality by region, zone, and subzone
+  - Locality weighted distribution
+  - Locality failover and interaction with outlier detection
+  - Effects of connection pools, HTTP/2, and long-lived connections
+- level1: Ingress
+  level2:
+  - Boundary between external load balancers and ingress gateways
+  - Automated gateway provisioning via Gateway API
+  - Deploying gateways with Helm and managing separate lifecycles
+  - Gateway listeners, hostnames, and allowedRoutes
+  - Attaching HTTPRoutes and checking Accepted, Programmed, ResolvedRefs
+  - Configuring ingress with Istio Gateway and VirtualService
+  - LoadBalancer vs. NodePort services and local cluster access
+  - Separating public, private, and service-group gateways
+  - Source IP preservation, X-Forwarded-For, and upstream proxies
+  - Edge gateways vs. internal traffic waypoints
+- level1: TLS at the Gateway
+  level2:
+  - TLS termination, TLS passthrough, and TLS origination
+  - Configuring HTTPS listeners with Kubernetes Secret certificates
+  - certificateRefs vs. credentialName across API models
+  - SNI, hostnames, and trusted certificate chains
+  - HTTP-to-HTTPS redirects
+  - mTLS between external clients and the ingress gateway
+  - Gateway-to-backend TLS and upstream certificate verification
+  - Application-layer encryption vs. in-mesh mTLS
+  - Certificate rotation without service disruption
+  - Diagnosing TLS host, Secret, trust, or double-encryption errors
+- level1: Egress
+  level2:
+  - Traffic flow to services outside the mesh
+  - Declaring hosts, ports, resolution, and endpoints via ServiceEntry
+  - ALLOW_ANY vs. REGISTRY_ONLY in sidecar mode
+  - Limits of REGISTRY_ONLY as a configuration guardrail
+  - Egress gateways and routing outbound traffic
+  - Combining egress gateways with NetworkPolicy for enforcement
+  - TLS origination to external services and SNI/SAN verification
+  - External services using dynamic DNS or wildcards per version support
+  - Egress in ambient mode and waypoint or gateway requirements
+  - Tracking identity, logs, and destinations of egress traffic
+- level1: Timeouts and Retries
+  level2:
+  - Connection timeouts, request timeouts, and idle timeouts
+  - Time budgets across multi-hop service call chains
+  - Configuring route timeouts and application impact
+  - Retry attempts, per-try timeouts, and retry conditions
+  - HTTP and gRPC retries and limits for non-idempotent operations
+  - Interaction between proxy retries and application retries
+  - Risk of retry storms during service degradation
+  - Long-lived connections, streaming, and gRPC deadlines
+  - Verifying timeouts and retries with controlled faults and delays
+- level1: Circuit Breaking
+  level2:
+  - Connection pools and TCP connection limits
+  - Pending request limits and concurrent request limits
+  - Keepalive, connection lifetimes, and max requests per connection
+  - Proxy-level circuit breaking vs. application circuit breakers
+  - Outlier detection and ejecting unhealthy endpoints
+  - Error thresholds, evaluation intervals, ejection time, and max ejection
+  - Connection errors vs. application response errors
+  - Combining outlier detection with locality failover
+  - Per-proxy vs. per-upstream threshold limitations
+  - Evaluating recovery when ejected endpoints become healthy
+- level1: Progressive Delivery
+  level2:
+  - Decoupling workload versions from traffic distribution rules
+  - Weighted traffic splitting for canary deployments
+  - Routing test users by HTTP header or cookie
+  - A/B testing and session consistency requirements
+  - Blue-green deployments and traffic switchover criteria
+  - Monitoring error rates, latency, and resources before shifting weight
+  - Rolling back routes and handling versions that wrote state
+  - Integrating Argo Rollouts or progressive delivery controllers
+  - Route weights vs. application replica counts
+- level1: Fault Injection and Mirroring
+  level2:
+  - Goals and scope of fault injection
+  - Injecting conditional delays per route
+  - Injecting HTTP aborts and setting percentage impact
+  - Proxy-generated faults vs. real backend errors
+  - Limits combining fault injection with timeouts, retries, and APIs
+  - Traffic mirroring and mirror percentages
+  - Response behavior, headers, and side effects of mirrored requests
+  - Using test data and isolating mirror target environments
+  - Measuring impact, halting experiments, and verifying recovery
+- level1: Identity and Certificates
+  level2:
+  - Workload identity and Kubernetes ServiceAccounts
+  - SPIFFE identities, trust domains, and trust boundaries
+  - Workload identity vs. end-user identity
+  - Built-in CA, root CA, and intermediate CAs
+  - Workload certificate signing, issuance, and distribution flow
+  - SDS, proxy agents, and delivering certificates to the data plane
+  - Certificate lifetimes, rotation, and chain validation
+  - Integrating external CAs via supported mechanisms
+  - Managing root trust and planning trust domain migrations
+  - Protecting ServiceAccount tokens, private keys, and control plane channels
+- level1: In-Mesh mTLS
+  level2:
+  - Mutual authentication and encrypted workload-to-workload traffic
+  - Auto mTLS and conditions for upgrading connections to mTLS
+  - PeerAuthentication at mesh, namespace, and workload scopes
+  - PERMISSIVE, STRICT, and policy inheritance in sidecar mode
+  - DestinationRule TLS settings and client-side behavior
+  - 'TLS modes: SIMPLE, MUTUAL, ISTIO_MUTUAL, and DISABLE'
+  - mTLS in ambient mode and PeerAuthentication enforcement limits
+  - Communication between in-mesh and out-of-mesh workloads
+  - Gradually migrating to strict mTLS while verifying compatibility
+  - Verifying mTLS via telemetry, certificates, and test connections
+- level1: JWT and Request Authentication
+  level2:
+  - Peer authentication vs. request authentication
+  - RequestAuthentication, issuers, audiences, and JWKS
+  - JWT locations in headers, cookies, or query parameters
+  - Handling valid tokens, invalid tokens, and missing tokens
+  - Combining RequestAuthentication with AuthorizationPolicy to require JWTs
+  - requestPrincipal, claims, and verified identities
+  - Multiple issuers, key rotation, and JWKS fetch failures
+  - Targeting JWT policies to gateways or waypoints with targetRefs
+  - Boundaries of JWT validation vs. login, OAuth2, and app business logic
+- level1: Authorization
+  level2:
+  - AuthorizationPolicy and the from, to, when model
+  - Mesh, namespace, workload, and targetRefs policy scopes
+  - CUSTOM, DENY, ALLOW, and AUDIT policy actions
+  - Evaluation order and combining multiple policies
+  - Default deny and declaring explicit allow rules
+  - Authorizing by ServiceAccount, namespace, and workload identity
+  - HTTP authorization by method, path, host, and JWT claims
+  - TCP authorization and handling missing HTTP attributes
+  - L4 policies in ztunnel vs. L7 policies in waypoints
+  - Impact of wrong selectors and traffic bypassing enforcement points
+  - Testing allowed, denied, and missing-attribute cases
+  - Dry-run, audit mode, and support limits by component and version
+- level1: Extended Policies
+  level2:
+  - External authorization with the CUSTOM action
+  - Configuring HTTP or gRPC extension providers
+  - Integrating ext_authz services or external policy engines
+  - Timeouts, auth service failures, and fail-open vs. fail-closed
+  - Local rate limiting vs. global rate limiting
+  - Designing descriptors, quotas, and HTTP 429 responses
+  - Deploying rate limits at gateways or supporting proxies
+  - Evaluating latency and dependency risks of external policies
+- level1: Proxy Extensions
+  level2:
+  - When standard APIs cannot satisfy traffic processing needs
+  - Scope and upgrade compatibility risks of EnvoyFilter
+  - EnvoyFilter support limitations on waypoints
+  - WasmPlugin, module sources, and version control
+  - TrafficExtension and Lua based on current support levels
+  - Binding extensions to workloads, gateways, or waypoints
+  - Filter execution order and interaction with security and telemetry
+  - Testing plugin failures, performance impact, and rollback procedures
+- level1: Metrics and Topology
+  level2:
+  - Application metrics vs. proxy metrics vs. control plane metrics
+  - Request rate, error rate, duration, and TCP metrics
+  - source, destination, reporter, and canonical service labels
+  - Differences between L4 telemetry in ztunnel and L7 in waypoints
+  - Telemetry API and extensionProviders
+  - Customizing metric dimensions and controlling cardinality
+  - Scraping metrics with Prometheus and securing scrape endpoints
+  - Grafana dashboards for services, gateways, and control plane
+  - Kiali, service graphs, and limits of traffic-based inference
+  - Designing alerts for connectivity, error rates, latency, and mesh health
+- level1: Access Logs
+  level2:
+  - Application logs vs. proxy access logs vs. control plane logs
+  - Enabling access logging via the Telemetry API
+  - HTTP logs, TCP logs, and ztunnel connection logs
+  - Text vs. JSON log formats and essential fields
+  - Response codes, response flags, and response code details
+  - Filtering access logs with protocol-appropriate expressions
+  - Sending access logs to an OpenTelemetry Collector
+  - Correlating logs with trace IDs, routes, and workload identities
+  - Masking sensitive data and controlling log volume
+- level1: Distributed Tracing
+  level2:
+  - Proxy role in generating spans and observing network hops
+  - Application responsibility for propagating trace context
+  - W3C Trace Context, B3, and propagation compatibility
+  - Declaring tracing providers in MeshConfig
+  - Configuring providers, sampling, and custom tags via Telemetry API
+  - Exporting OTLP to a Collector or compatible backend
+  - Correlating spans across ingress, sidecar, waypoint, and app
+  - Separating network time, proxy overhead, and business logic time
+  - Investigating broken traces, duplicate spans, and inconsistent sampling
+- level1: Java and Spring Boot
+  level2:
+  - Onboarding Spring MVC or WebFlux applications into the mesh
+  - Declaring Service ports, protocols, and canonical services
+  - Coordinating Spring Boot Actuator probes with sidecar or ambient
+  - Observing REST, gRPC, and HTTP clients across Java services
+  - Propagating context with Micrometer Tracing or OpenTelemetry
+  - Aligning HTTP client timeouts and retries with Istio
+  - Aligning Resilience4j with proxy circuit breaking and retries
+  - JDBC, Redis, and Kafka traffic and L4 observability limits
+  - Application TLS alongside mesh-provided mTLS
+  - Validating graceful shutdown, connection pools, and in-flight requests
+- level1: Deployment Topologies
+  level2:
+  - Single cluster, multicluster, and single-mesh boundaries
+  - Single network, multi-network, and Pod IP routability
+  - Primary, remote, and external control plane topologies
+  - Separating control plane, gateway, and application namespaces
+  - Isolating tenants, platform teams, and config permissions
+  - High availability for istiod, gateways, and waypoints
+  - NetworkPolicy, firewalls, and required infrastructure ports
+  - Trade-offs between isolation, resilience, and operational cost
+- level1: Multicluster
+  level2:
+  - Preparing networking, DNS, API server access, and shared trust
+  - Mesh ID, cluster name, and network identity
+  - Multi-primary and primary-remote topologies in sidecar mode
+  - East-west gateways and cross-network connectivity
+  - Endpoint discovery and remote cluster API access
+  - Unified service identity across multiple clusters
+  - Locality load balancing and cross-cluster failover
+  - Ambient multi-primary, multi-network, and current support status
+  - Waypoint limits, service visibility, and sidecar interop in ambient multicluster
+  - Testing cluster loss, gateway loss, and inter-cluster link failures
+- level1: Virtual Machines and Legacy Systems
+  level2:
+  - When to onboard non-Kubernetes workloads into the mesh
+  - VM support limitations by data plane mode
+  - WorkloadGroup, WorkloadEntry, and ServiceEntry
+  - Bootstrapping proxies, trust, tokens, and connecting to istiod
+  - Workload registration, health checks, and endpoint updates
+  - DNS and routing between VMs and Kubernetes workloads
+  - Identity and mTLS for applications running on VMs
+  - Managing proxy lifecycles, certificates, and decommissioned VMs
+- level1: Configuration Management
+  level2:
+  - Organizing manifests by mesh, namespace, and owning team
+  - RBAC for creating routes, gateways, and security policies
+  - Naming conventions, labels, and cross-namespace reference controls
+  - Helm values vs. install configs vs. runtime CRDs
+  - Managing mesh configs with GitOps, Helm, or Kustomize
+  - Schema validation and istioctl analyze in CI pipelines
+  - Testing routes, policies, and telemetry with synthetic traffic
+  - Detecting conflicting rules, unreachable routes, and unused resources
+  - Evaluating canary config changes and keeping rollback plans
+  - Configuration visibility scoping vs. enforcing security boundaries
+- level1: Performance and Scale
+  level2:
+  - Measuring baseline latency, throughput, CPU, and memory before mesh
+  - Resource overhead of per-Pod sidecars vs. per-node ztunnel vs. shared waypoints
+  - Measuring impact of mTLS, HTTP/2, connection reuse, and L7 processing
+  - Scaling service registries, endpoints, and xDS configuration push
+  - Scoping sidecar configs with Sidecar resources and exportTo
+  - Limiting discovered namespaces with discoverySelectors
+  - ServiceEntry visibility and equivalent scoping in ambient mode
+  - Tuning resources, replicas, and autoscaling for mesh components
+  - Optimizing metrics, tracing, access logs, and label cardinality
+  - Load testing, long-lived connections, and limits of generic benchmarks
+- level1: Upgrades and Recovery
+  level2:
+  - Reading release notes, supported versions, and compatibility settings
+  - Checking upgrade readiness with istioctl x precheck
+  - Revisions, revision tags, and namespace enrollment
+  - Canary control plane upgrades and migrating workloads in sidecar mode
+  - Revision-based upgrades for sidecars and gateways
+  - Upgrade order for CRDs, istiod, CNI, ztunnel, and waypoints in ambient
+  - Per-node impact during ztunnel upgrades
+  - Protecting long-lived connections with node draining and upgrade plans
+  - Verifying traffic, security, and telemetry after upgrades
+  - Rollback procedures and safely removing unused revisions
+- level1: Migrating to Ambient Mode
+  level2:
+  - Inventorying existing sidecars, VirtualServices, DestinationRules, and policies
+  - Mapping current features against target ambient capabilities
+  - Deploying required CNI, ztunnel, and waypoint components
+  - Migrating routes to Gateway API where appropriate
+  - Switching selectors to targetRefs for waypoint policies
+  - Testing L4/L7 boundaries and enforcing waypoint traversal
+  - Migrating small workload batches and resolving injection vs. ambient labels
+  - Verifying communication across sidecar, ambient, and out-of-mesh workloads
+  - Comparing telemetry, performance, and rollback readiness
+- level1: Troubleshooting
+  level2:
+  - Systematic tracing across DNS, Service, endpoints, proxy, and app
+  - Checking installation, injection, and CNI via logs and events
+  - Using istioctl analyze and proxy-status
+  - Using proxy-config to inspect listeners, routes, clusters, endpoints, and secrets
+  - Using ztunnel-config to inspect workloads, services, policies, and certificates
+  - Investigating waypoints not receiving traffic or unattached routes
+  - Investigating HTTP 404, 503, timeouts, and Envoy response flags
+  - Investigating mTLS, trust domain, expired cert, and JWKS errors
+  - Investigating denied or mis-scoped AuthorizationPolicies
+  - Investigating DNS capture, headless services, and server-first protocols
+  - Investigating egress, multicluster, and out-of-mesh connectivity
+  - Collecting config dumps, debug logs, and targeted support bundles
+- level1: Capstone Practice
+  level2:
+  - Building a multi-service Spring Boot app and choosing data plane mode
+  - Configuring HTTPS ingress and routing by hostname and path
+  - Executing a weighted canary rollout and measuring results
+  - Enforcing mTLS with ServiceAccount-based authorization
+  - Requiring JWTs for APIs and testing denied requests
+  - Routing external dependencies through controlled egress
+  - Testing timeouts, retries, outlier detection, and recovery
+  - Connecting Prometheus, Grafana, Kiali, and a tracing backend
+  - Practicing an upgrade or migrating from sidecar to ambient mode
+  - Finalizing GitOps manifests, CI checks, and operational runbooks

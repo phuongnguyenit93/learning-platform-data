@@ -1,0 +1,487 @@
+menu:
+- level1: Kubernetes Overview
+  level2:
+  - What is Kubernetes and what container orchestration problems it solves
+  - From a single container to multi-replica applications across nodes
+  - Relationships among container images, containers, Pods, nodes, and clusters
+  - Role of the control plane and workload execution components
+  - Desired state, control loops, and reconciliation
+  - Container restarts vs. Pod replacement vs. autoscaling
+  - Identifying stateless, stateful, and run-to-completion workloads
+  - Responsibility boundaries across Kubernetes, applications, and add-ons
+  - When to use Kubernetes and operational costs to consider
+- level1: Cluster Architecture
+  level2:
+  - Role of kube-apiserver in accessing and mutating cluster state
+  - etcd and control plane state storage
+  - kube-scheduler and Pod placement decisions
+  - kube-controller-manager and resource control loops
+  - kubelet and maintaining containers on each node
+  - Container runtime, CRI, and containerd or CRI-O
+  - kube-proxy and alternative dataplanes for Service traffic
+  - Roles of CNI, CSI, DNS, and infrastructure provider integrations
+  - End-to-end flow from manifest submission to a running Pod serving traffic
+  - Self-managed clusters, managed Kubernetes, and high-availability control planes
+  - Linux vs. Windows nodes and CPU architectures for workload placement
+- level1: Cluster Setup
+  level2:
+  - Linux, container, networking, and YAML prerequisites for labs
+  - Choosing kind, minikube, or managed clusters for learning goals
+  - Creating a local cluster and inspecting nodes and system components
+  - Cluster bootstrapping with kubeadm and operational responsibilities
+  - Selecting Kubernetes versions and verifying runtime, CNI, and CSI compatibility
+  - Configuring registry access and image pulls in practice environments
+  - Installing essential tools and distinguishing core components from add-ons
+  - Verifying Pod networking, DNS, and storage after initialization
+  - Tearing down lab clusters and checking for leftover infrastructure resources
+- level1: API and Objects
+  level2:
+  - Manifest structure with apiVersion, kind, metadata, spec, and status
+  - API groups, resources, subresources, and resource scopes
+  - Declarative desired state vs. observed status
+  - Name, namespace, UID, and object lifecycle
+  - Labels, annotations, and selectors for linking resources
+  - Owner references, garbage collection, and parent-child relationships
+  - Finalizers and why resources can remain terminating
+  - ResourceVersion, generation, and optimistic concurrency control
+  - Discovering supported resources, schemas, and API versions in a cluster
+  - Feature stability stages, feature gates, and risks of alpha or beta APIs
+- level1: kubectl and kubeconfig
+  level2:
+  - 'kubeconfig structure: clusters, users, contexts, and default namespaces'
+  - Selecting contexts safely and verifying the target cluster before changes
+  - Using get, describe, explain, and api-resources to explore the cluster
+  - Creating resources from manifests and declarative vs. imperative operations
+  - Using apply, diff, patch, edit, and delete appropriately
+  - Server-Side Apply, field ownership, and manager conflicts
+  - Tracking changes with watch, wait, and status conditions
+  - Filtering output with label selectors, field selectors, JSONPath, or custom columns
+  - Using logs, exec, attach, port-forward, and cp with appropriate permissions
+  - Restricting privileges and protecting kubeconfig across environments
+- level1: Namespaces and Metadata
+  level2:
+  - Namespaced resources vs. cluster-scoped resources
+  - Creating namespaces to organize environments, teams, or applications
+  - Default namespace and system namespaces
+  - Designing labels for application, version, environment, and owner
+  - Label-based selectors and avoiding unintended Pod selection
+  - Using annotations for metadata and tool integration
+  - Logical namespace separation vs. full security isolation boundaries
+  - Deleting namespaces and handling stuck resources or finalizers
+  - Standardizing metadata for traceability, operations, and cost allocation
+- level1: Pods and Containers
+  level2:
+  - Pod as the smallest deployable unit and how containers share resources
+  - Choosing single-container vs. multi-container Pods
+  - Configuring image, tag, digest, and imagePullPolicy
+  - Configuring command, args, environment variables, and working directory
+  - Declared containerPort vs. actual port listened on by the application
+  - Shared network namespace, Pod IP, and localhost communication
+  - Mounting volumes and sharing data between containers in a Pod
+  - Init containers running to completion before the main application starts
+  - Multi-container sidecar patterns and native Kubernetes sidecar containers
+  - Startup ordering, readiness checks, and termination of init and sidecar containers
+  - Downward API for exposing Pod metadata and resource info to containers
+  - Mutable Pod fields vs. cases requiring Pod replacement
+- level1: Health and Lifecycle
+  level2:
+  - Pod phases, conditions, and per-container states
+  - RestartPolicy, restart counts, and understanding CrashLoopBackOff
+  - Startup probes for slow-starting applications
+  - Readiness probes and controlling Pod inclusion in Service endpoints
+  - Liveness probes and the impact of container restarts
+  - Choosing HTTP, TCP, exec, or gRPC probes for an application
+  - Tuning probe initialDelaySeconds, periodSeconds, timeoutSeconds, and thresholds
+  - Lifecycle hooks and guarantee limits of postStart and preStop
+  - Handling SIGTERM, shutdown windows, and terminationGracePeriodSeconds
+  - Container restarts vs. Pod deletion or controller replacement
+  - Preventing probe-induced restart loops when dependencies fail
+  - Inspecting exit codes, termination reasons, and the PID 1 process
+- level1: ReplicaSets and Deployments
+  level2:
+  - ReplicaSet replica maintenance and selector-to-Pod-template relationship
+  - Deployment managing ReplicaSets and stateless application lifecycles
+  - Creating a Deployment with a Service and verifying running replicas
+  - Pod template changes and conditions that trigger new rollout revisions
+  - RollingUpdate, maxSurge, and maxUnavailable
+  - Recreate strategy and its impact on service availability
+  - Monitoring Deployment rollout status, history, and revisions
+  - Pausing, resuming, and rolling back rollouts
+  - minReadySeconds, progressDeadlineSeconds, and detecting stalled rollouts
+  - Manual scaling and avoiding conflicts with autoscalers
+  - Invalid selector updates and risks of overlapping selectors
+  - Pod config rollback vs. restoring external state or dependencies
+  - Canary and blue-green overview and external orchestration requirements
+- level1: StatefulSets
+  level2:
+  - Stable identity and when workloads require a StatefulSet
+  - Pod ordinals, hostnames, and the role of headless Services
+  - volumeClaimTemplates and per-Pod persistent storage
+  - Pod management policies and ordered creation or termination
+  - RollingUpdate, partitions, and controlled phased updates
+  - Scaling and PVC retention policies across the StatefulSet lifecycle
+  - Handling stuck Pods during updates or node failures
+  - Limitations of StatefulSet for replication, consensus, and application recovery
+  - Choosing Operators or managed data services when requirements exceed StatefulSet
+- level1: DaemonSets
+  level2:
+  - Role of DaemonSets for workloads required on matching nodes
+  - Selecting nodes with labels, nodeAffinity, and tolerations
+  - Use cases in log collection, monitoring, networking, and storage
+  - RollingUpdate and OnDelete update strategies
+  - Managing resources, elevated privileges, and cluster-wide blast radius
+  - Tracking desired, ready, and uncovered nodes
+  - Comparing DaemonSets with Deployments and static Pods
+- level1: Jobs and CronJobs
+  level2:
+  - Jobs for run-to-completion tasks and success criteria
+  - Completions, parallelism, and indexed Jobs
+  - RestartPolicy, backoffLimit, and handling failed executions
+  - Execution time limits and Pod failure policies
+  - Designing idempotent tasks for retries and duplicate executions
+  - Cleaning up completed Jobs with TTL and managing output artifacts
+  - CronJob schedules, syntax, and execution time zones
+  - concurrencyPolicy and the impact of overlapping runs
+  - startingDeadlineSeconds, missed schedules, and suspending CronJobs
+  - Monitoring Job history and preventing unintended impact from scheduled tasks
+- level1: ConfigMaps
+  level2:
+  - Role of ConfigMaps and boundaries with sensitive data
+  - Creating configuration from literals, files, and declarative manifests
+  - Consuming configuration via environment variables, envFrom, or volumes
+  - Selecting keys, mount paths, and file permissions
+  - 'Updating ConfigMaps: environment variables vs. projected volumes'
+  - Update limitations with subPath mounts and application reload requirements
+  - Immutable ConfigMaps and configuration versioning
+  - Linking configuration changes to rollouts and validating config schemas
+- level1: Secrets
+  level2:
+  - Secret types and choosing the right data format
+  - Base64 encoding vs. cryptographic encryption
+  - Creating Secrets with data, stringData, or secret management tools
+  - Injecting Secrets via environment variables or volumes with least privilege
+  - imagePullSecrets for authenticating with private registries
+  - Updating, rotating, and revoking secrets for running applications
+  - Protecting Secrets with RBAC, encryption at rest, and backup controls
+  - Preventing secrets from leaking into Git, logs, rendered manifests, and diagnostics
+  - Integrating external secret stores via CSI drivers or controllers
+  - Risks of users with Pod creation privileges accessing namespace Secrets
+- level1: Compute Resources
+  level2:
+  - CPU and memory requests and limits and their scheduling implications
+  - CPU and memory units and common configuration mistakes
+  - CPU throttling, memory limits, and causes of OOMKilled
+  - Requested, actual usage, and node allocatable capacity
+  - 'Quality of Service classes: Guaranteed, Burstable, and BestEffort'
+  - ephemeral-storage resources and the impact of logs or local writes
+  - Overcommit, system-reserved resources, and associated risks
+  - Measuring actual usage to right-size application resources
+  - Extended resources, GPUs, and specialized resource allocation overview
+  - Pod-level resources and in-place resource resizing support by version
+- level1: Pod Scheduling
+  level2:
+  - Scheduler filtering, scoring, and Pod binding phases
+  - nodeSelector and controlled use of node labels
+  - Node affinity with required and preferred rules
+  - Pod affinity and anti-affinity based on workload relationships
+  - Taints and tolerations for dedicating or repelling nodes
+  - TopologySpreadConstraints for distributing Pods across nodes or zones
+  - PriorityClass, preemption, and guarantee limits for critical workloads
+  - Impact of resource requests, volumes, and topology constraints on scheduling
+  - Pod scheduling gates and identifying unmet scheduling preconditions
+  - Direct nodeName assignment vs. scheduler node selection
+  - Reading FailedScheduling events and resolving conflicting constraints
+- level1: Cluster Networking
+  level2:
+  - Node, Pod, and Service addressing models and traffic flows
+  - Pod connectivity requirements and the role of CNI plugins
+  - Pod network namespaces vs. node networking
+  - Same-node, cross-node, and external Pod communication
+  - Pod and Service CIDR ranges and avoiding infrastructure IP overlap
+  - Overlay vs. direct routing and networking implementation approaches
+  - Role of kube-proxy or alternative dataplanes in Service forwarding
+  - hostNetwork, hostPort, and risks of binding directly to nodes
+  - IPv4, IPv6, and dual-stack overview and infrastructure prerequisites
+  - Responsibilities of CNI, DNS, network policies, and traffic observability tools
+- level1: Services and DNS
+  level2:
+  - Services providing stable endpoints for ephemeral Pods
+  - Selectors, EndpointSlices, and backend Pod discovery
+  - port, targetPort, and nodePort in application routing
+  - ClusterIP Services for internal cluster communication
+  - NodePort Services and node-level exposure scope
+  - LoadBalancer Services and cloud load balancer integration
+  - Headless Services and individual endpoint discovery
+  - Selectorless Services and managing external endpoints
+  - ExternalName Services vs. traffic proxying
+  - Cluster DNS, FQDNs, and namespace search domains
+  - Backend readiness, sessionAffinity, and traffic policies
+  - externalTrafficPolicy, internalTrafficPolicy, and traffic path effects
+  - Troubleshooting Services with missing endpoints, wrong ports, or DNS failures
+- level1: Ingress and Gateway
+  level2:
+  - Service vs. Ingress vs. Gateway for exposing applications
+  - Ingress resources, IngressClass, and ingress controller requirements
+  - Ingress routing by hostname, path, and pathType
+  - TLS termination, certificate Secrets, and renewal responsibilities
+  - Ingress spec limitations and controller-specific annotations
+  - Gateway API and CRD plus controller requirements
+  - Roles of GatewayClass, Gateway, and HTTPRoute
+  - Separating platform administration from application team responsibilities
+  - Binding routes, listeners, backends, and cross-namespace ReferenceGrants
+  - Inspecting conditions to verify Gateway and route acceptance
+  - Weighted traffic splitting overview and implementation-dependent policies
+  - Selecting a maintained controller and planning compatibility-safe migrations
+- level1: NetworkPolicy
+  level2:
+  - Allow-based connectivity model by Pod, namespace, and CIDR
+  - Requirement for a CNI plugin that enforces NetworkPolicy
+  - Ingress vs. egress policies and how Pods become isolated
+  - Additive behavior of allow rules across NetworkPolicies
+  - Default-deny baseline and opening only required traffic flows
+  - Permitting DNS and connectivity to dependent services
+  - podSelector vs. namespaceSelector and combining conditions
+  - Managing ports, protocols, and transport-layer policy limitations
+  - Verifying policies with both allowed and blocked traffic tests
+  - Limitations regarding encryption, application auth, and plugin-specific behavior
+- level1: Ephemeral Volumes
+  level2:
+  - Data lifecycle in container writable layers vs. Pod volumes
+  - emptyDir for temporary shared data and impact of Pod deletion
+  - Memory-backed emptyDir and how it counts toward resource limits
+  - Projected volumes combining ConfigMaps, Secrets, downwardAPI, and tokens
+  - CSI ephemeral volumes and generic ephemeral volumes
+  - mountPath, subPath, and data access permissions across containers
+  - hostPath risks, local data, and criteria for selecting volume types
+- level1: Persistent Storage
+  level2:
+  - Relationship between PersistentVolume, PersistentVolumeClaim, and StorageClass
+  - Static provisioning vs. dynamic provisioning via CSI
+  - 'Access modes: ReadWriteOnce, ReadOnlyMany, ReadWriteMany, and ReadWriteOncePod'
+  - Filesystem volumes vs. raw block volumes
+  - Binding process and default StorageClass selection
+  - VolumeBindingMode, topology, and waiting for Pod scheduling
+  - ReclaimPolicy and consequences of deleting a PVC or PV
+  - PVC expansion and driver plus filesystem prerequisites
+  - Volume attachment, mounting, and impact of Pod rescheduling across nodes
+  - Volume snapshots, cloning, and required add-on components
+  - Configuring file permissions, fsGroup, and application compatibility
+  - Persistent storage vs. data replication vs. recoverable backups
+- level1: Autoscaling
+  level2:
+  - Horizontal Pod scaling vs. vertical Pod resizing vs. node scaling
+  - HorizontalPodAutoscaler and workload eligibility requirements
+  - Resource metrics API and the role of Metrics Server
+  - CPU or memory targets and their relationship to requests
+  - Custom metrics, external metrics, and metric adapter requirements
+  - minReplicas, maxReplicas, control loops, and reaction latency
+  - Stabilization windows and scale-up or scale-down policies
+  - VerticalPodAutoscaler installation and recommendation modes
+  - Signal conflicts when combining HPA and VPA
+  - Node autoscaling with Cluster Autoscaler or Karpenter
+  - Impact of scheduling constraints, volumes, and PDBs during node scale-down
+  - Load testing autoscaling and balancing reliability with cost
+- level1: Identity and Authentication
+  level2:
+  - User identities vs. workload ServiceAccounts
+  - 'API request flow: authentication, authorization, and admission'
+  - Certificates, tokens, and identity provider integration
+  - Default ServiceAccount vs. dedicated per-application ServiceAccounts
+  - Time-bound tokens, projected tokens, and audience scoping
+  - Disabling automountServiceAccountToken when Pods do not call the API
+  - Workload identity and federating identity with cloud services
+  - Managing kubeconfig, admin credentials, and access revocation
+  - Kubernetes API authentication vs. application end-user authentication
+- level1: RBAC Authorization
+  level2:
+  - Role, ClusterRole, RoleBinding, and ClusterRoleBinding
+  - Namespace-scoped permissions vs. cluster-wide permissions
+  - API groups, resources, subresources, and verbs in policy rules
+  - Binding permissions to users, groups, or ServiceAccounts
+  - Reusing ClusterRoles through namespace-scoped RoleBindings
+  - Checking effective permissions with kubectl auth can-i
+  - Designing least-privilege roles and avoiding broad wildcards
+  - Risks of workload creation, exec, Secret read, and binding modification permissions
+  - Impersonate, bind, and escalate verbs and privilege escalation paths
+  - Access reviews, emergency access management, and change evidence
+- level1: Workload Security
+  level2:
+  - Configuring securityContext at the Pod and container levels
+  - Running as non-root and managing UID and GID
+  - readOnlyRootFilesystem, allowPrivilegeEscalation, and Linux capabilities
+  - Seccomp, AppArmor, and SELinux based on platform support
+  - Restricting privileged containers, host namespaces, and hostPath
+  - 'Pod Security Standards: Privileged, Baseline, and Restricted'
+  - 'Pod Security Admission modes: enforce, audit, and warn'
+  - Managing policy versions and controlled exceptions
+  - Securing images with trusted registries, digests, and verification
+  - Evaluating container, node, and cluster isolation for untrusted code
+  - Combining Pod security, RBAC, NetworkPolicy, and data protection
+- level1: Admission and Policies
+  level2:
+  - Mutating admission vs. validating admission
+  - Admission position in the API persistence pipeline
+  - Admission webhooks, TLS configuration, and object scopes
+  - FailurePolicy, timeouts, and risks of disrupting cluster operations
+  - ValidatingAdmissionPolicy, CEL, and supported Kubernetes versions
+  - Enforcing labels, allowed registries, security settings, and required fields
+  - Rolling out policies from audit/warn mode to enforcement
+  - Managing exemptions, testing policies, and avoiding webhook deadlocks
+  - Admission-time checks vs. auditing existing resources
+- level1: Isolation and Quotas
+  level2:
+  - Choosing isolation via namespaces, node pools, or separate clusters
+  - ResourceQuota for limiting aggregate resources and object counts per namespace
+  - LimitRange for setting default requests, limits, and per-object bounds
+  - How quotas interact with requests, limits, and workload admission
+  - Preventing noisy neighbors on shared resources outside compute quotas
+  - Combining RBAC, NetworkPolicy, and storage controls for multi-tenancy
+  - Managing cluster-scoped resources not covered by namespaces
+  - Setting guardrails for preview, sandbox, and untrusted workloads
+  - Reconciling usage, ownership, resource lifecycles, and cost allocation
+- level1: Observability
+  level2:
+  - Monitoring cluster, node, workload, and application health across layers
+  - Collecting container stdout/stderr logs and managing node logs
+  - Using kubectl logs for multi-container Pods and previous instances
+  - Resource metrics vs. object state metrics vs. application metrics
+  - Distinct roles of Metrics Server, kube-state-metrics, and time-series stores
+  - Collecting traces and correlating requests with Pods, namespaces, and versions
+  - Reading events, conditions, and audit logs within cluster capabilities
+  - Designing dashboards and alerts based on service impact
+  - Controlling metric cardinality, retention, and observability costs
+  - Protecting sensitive data in logs, metrics, traces, and dashboards
+- level1: Workload Troubleshooting
+  level2:
+  - Triage workflow from controller to Pod, container, and application
+  - Pod Pending due to insufficient resources, affinity, or unbound PVCs
+  - ErrImagePull, ImagePullBackOff, and registry authentication failures
+  - CreateContainerConfigError from missing ConfigMaps, Secrets, or misconfiguration
+  - CrashLoopBackOff, command errors, and immediate process exits
+  - OOMKilled, CPU throttling, and diagnosing resource limits
+  - Probe failures, slow startup, and restart loops
+  - Stalled Deployments or old Pods failing to terminate
+  - Jobs or CronJobs not running, overlapping, or failing to complete
+  - Using exec and ephemeral debug containers with appropriate permissions
+  - Pods stuck in Terminating and checks before force deletion
+  - Collecting logs, events, manifests, and change timelines to reproduce issues
+- level1: Infrastructure Troubleshooting
+  level2:
+  - Services with empty endpoints due to selectors, readiness, or port mismatches
+  - DNS resolution failures or unexpected lookup results
+  - Connectivity issues between Pods, across nodes, and to external services
+  - Inspecting NetworkPolicies, CNI, and underlying network policies
+  - Ingress or Gateway missing an address or failing to route to backends
+  - Diagnosing TLS, hostnames, route conditions, and controller configuration
+  - PVC Pending, volume attach failures, and mount failures
+  - File permission errors, full filesystems, and storage latency
+  - Node NotReady, lost heartbeats, and system resource exhaustion
+  - Slow API responses, failing webhooks, and control plane overload
+  - Distinguishing workload bugs from add-on or underlying infrastructure failures
+- level1: Availability and Disruptions
+  level2:
+  - Voluntary disruptions vs. involuntary failures
+  - Multi-replica placement across nodes and availability zones
+  - PodDisruptionBudget with minAvailable or maxUnavailable
+  - How PDBs protect voluntary evictions and unprotected scenarios
+  - Coordinating rollouts, readiness, graceful shutdown, and spare capacity
+  - Impact of node failures, zone outages, and failure detection latency
+  - Designing applications resilient to retries, dropped connections, and Pod churn
+  - Preventing overload with resource management, limits, and autoscaling
+  - Multi-zone clusters vs. multi-cluster architectures
+  - Testing Pod deletion, node drains, and dependency failures in staging
+- level1: Node Operations
+  level2:
+  - Node registration, conditions, and allocatable capacity
+  - Cordon and uncordon vs. drain
+  - Drain, Eviction API, and interaction with PodDisruptionBudgets
+  - Handling DaemonSets, static Pods, and local data during node maintenance
+  - Node-pressure eviction, thresholds, and Pod eviction ordering
+  - Managing images, logs, filesystems, and system-reserved resources
+  - Inspecting kubelet, container runtime, and node certificates
+  - Adding, replacing, or removing nodes and underlying machine lifecycles
+  - Planning maintenance with buffer capacity and minimal workload impact
+- level1: Control Plane Operations
+  level2:
+  - High-availability control plane design and API load balancing
+  - etcd quorum and its impact on reads, writes, and fault tolerance
+  - Static Pods, mirror Pods, and managing control plane components
+  - Managing certificates, validity periods, and credential rotation
+  - Securing the API endpoint, etcd access, and administrative accounts
+  - Monitoring API latency, etcd health, and controller activity
+  - API request throttling and API Priority and Fairness overview
+  - Managing add-on configuration, versions, and recoverability
+  - Evaluating remaining operational responsibilities in managed Kubernetes
+  - Managing cluster scale, growth limits, and service quotas
+- level1: Cluster Upgrades
+  level2:
+  - Inventorying Kubernetes, node, runtime, and add-on versions before upgrading
+  - Checking version skew policy and supported upgrade paths
+  - Detecting deprecated APIs and migrating manifests before removal
+  - Checking feature gates, default changes, and webhook compatibility
+  - Testing upgrades in staging with representative workloads
+  - Backing up state and preparing rollback plans before changes
+  - Upgrading the control plane and node pools sequentially
+  - Evaluating PDBs, spare capacity, and disruption risk during node rotation
+  - Verifying networking, storage, autoscaling, and workloads post-upgrade
+- level1: Backup and Recovery
+  level2:
+  - Backing up API objects vs. etcd state vs. application data
+  - Defining RTO, RPO, and backup scope
+  - Creating and securing etcd snapshots in self-managed clusters
+  - Managing manifests, secrets, and configuration required to rebuild a cluster
+  - Backing up volumes alongside consistent application state
+  - Limitations of storage snapshots for application consistency and recovery
+  - Restoring into a test cluster and validating identities, endpoints, and dependencies
+  - 'Ordered recovery: rebuilding infrastructure, restoring workloads, and verifying apps'
+  - Running periodic recovery drills and protecting backups from unauthorized access
+- level1: Extending Kubernetes
+  level2:
+  - CustomResourceDefinitions and adding custom resource types
+  - Schemas, validation, versioning, and custom resource conversion
+  - Controllers and reconciliation loops for desired state
+  - CRDs vs. custom controllers vs. Operators
+  - List, watch, informers, and work queues in a controller
+  - Designing idempotent reconciliation and handling transient errors
+  - Status, conditions, finalizers, and external resource lifecycles
+  - RBAC permissions, leader election, and multi-replica controllers
+  - Evaluating third-party Operators by permissions, upgradability, and dependencies
+  - Managing CRD lifecycles and data loss risks when uninstalling extensions
+- level1: Manifest Management
+  level2:
+  - Organizing manifests by application, environment, and owner
+  - Validating YAML, schemas, and policies before applying
+  - Using Kustomize with bases, overlays, and transformations
+  - Managing generated resources and immutable name suffixes
+  - Helm overview and boundaries between packaging charts and Kubernetes mechanics
+  - Integrating apply or deployment tools into pipelines with least privilege
+  - GitOps, desired state, and reconciling out-of-band drift
+  - Managing resource dependencies by waiting on conditions rather than file order
+  - Tracking image versions, configurations, and deployment evidence
+  - Pruning orphaned resources safely within a verified scope
+- level1: Java Applications
+  level2:
+  - Building container-ready Java images running as non-root
+  - Configuring container-aware JVM memory and balancing heap vs. off-heap
+  - Impact of CPU, threads, and startup time on requests and limits
+  - Externalizing application config and secrets with ConfigMaps and Secrets
+  - Designing startup, readiness, and liveness probes for Java and Spring Boot
+  - Graceful shutdown on SIGTERM and draining active connections
+  - Managing connection pools, sessions, and state across scaled Pods
+  - Collecting logs, metrics, traces, and JVM diagnostics with least privilege
+  - Running database migrations and scheduled jobs without duplicate execution
+  - Deploying, load testing, and verifying resilience of a sample Java app
+- level1: Capstone Practice
+  level2:
+  - Creating a practice cluster and verifying context, nodes, networking, and DNS
+  - Deploying a Java application with a Deployment and internal Service
+  - Providing ConfigMaps and Secrets, resource limits, and health probes
+  - Exposing the application via Ingress or Gateway
+  - Enforcing least-privilege RBAC, Pod Security, and NetworkPolicy
+  - Deploying a stateful workload with PVCs and verifying data across Pod restarts
+  - Running Jobs and CronJobs and testing retries and concurrency policies
+  - Performing a rolling update, monitoring rollout, and rolling back a bad release
+  - Generating load to verify HPA and node capacity limits
+  - Simulating Pod failures, lost endpoints, and node drains with PDBs
+  - Running backup and restore drills and reconciling data and config
+  - Cleaning up lab resources and compiling operational evidence

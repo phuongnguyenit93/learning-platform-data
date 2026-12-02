@@ -1,0 +1,398 @@
+menu:
+- level1: File Persistence Fundamentals
+  level2:
+  - What file-based persistence is and what problems it solves
+  - Distinguishing in-memory data from durable persisted data
+  - Distinguishing file operations, serialization, and storage engines
+  - Distinguishing data files, config files, exports, and application logs
+  - When to persist with files vs. choosing a database
+  - Data lifecycle on files from creation and reads to updates and deletion
+  - Requirements for atomicity, consistency, isolation, and durability
+  - Relationship among data representation, file layout, and recoverability
+  - Guarantee boundaries across application, OS, and storage hardware
+  - Core terminology and learning sequence for File Persistence
+- level1: Filesystem Concepts
+  level2:
+  - Files, directories, paths, and directory entries
+  - File contents vs. file metadata
+  - Distinguishing filenames, file identifiers, and open file descriptors
+  - Regular files, symbolic links, and hard links
+  - Partitions, volumes, mount points, and filesystem boundaries
+  - Permissions, ownership, and read-only attributes
+  - Meaning of file sizes and filesystem timestamps
+  - Application buffers, OS page cache, and device write caches
+  - Effects of renaming or deleting an open file
+  - OS-specific differences to verify when designing storage
+- level1: Storage Models
+  level2:
+  - Defining data units and identifying keys to persist
+  - Choosing a single file for all data vs. one file per entity
+  - Choosing data files and companion metadata files
+  - Choosing overwrite, in-place update, or append-only writes
+  - Defining record ordering and lookup strategies
+  - Designing business invariants preserved across every update
+  - Defining transaction scope and partial-success semantics
+  - Designing deletion records (tombstones) and data lifecycles
+  - Estimating growth rate, file sizes, and file counts
+  - Designing versioning, verification, and recovery policies
+- level1: Paths and Identifiers
+  level2:
+  - Distinguishing absolute paths from relative paths
+  - Determining a storage root directory independent of working directory
+  - Joining and resolving paths with Path
+  - Distinguishing path normalization from real-path resolution
+  - Verifying that a path stays inside an allowed base directory
+  - Mapping business keys to safe filenames
+  - Handling Unicode, case sensitivity, and filename characters
+  - Handling symbolic links when accessing stored data
+  - Distinguishing path string equality from same-file identity checks
+  - Avoiding assumptions about OS separators and path conventions
+  - Handling time-of-check to time-of-use (TOCTOU) file race risks
+- level1: Java File APIs
+  level2:
+  - Roles of File, Path, Files, and FileSystem
+  - Creating directories and files with explicit existence preconditions
+  - Choosing open options for reading, writing, creating, and truncating
+  - Reading and updating file attributes
+  - Traversing directories and closing directory streams properly
+  - Copying, moving, and renaming files
+  - Deleting files and handling non-empty directories
+  - Classifying IOException and common access errors
+  - Checking existence beforehand vs. handling actual operation outcomes
+  - Choosing APIs for memory, performance, and portability needs
+- level1: Streams and Character Encoding
+  level2:
+  - Distinguishing byte streams from character streams
+  - Streaming reads and writes instead of loading entire files into memory
+  - Designing buffers and read/write block sizes
+  - Handling short reads and end-of-stream markers
+  - Choosing explicit character encodings when persisting text
+  - Handling BOM, line endings, and trailing newlines
+  - Distinguishing invalid bytes, invalid characters, and malformed records
+  - Distinguishing flush, close, and durability guarantees
+  - Managing stream resources with try-with-resources
+  - Handling close errors without masking the primary exception
+  - Reading and writing binary data with explicit types and byte order
+- level1: Positional Access and Channels
+  level2:
+  - When random access is needed instead of sequential streaming
+  - Reading and writing with RandomAccessFile and file pointers
+  - Roles of FileChannel and ByteBuffer
+  - Managing buffer position, limit, and capacity
+  - Distinguishing channel position from explicit positional I/O
+  - Handling partial reads/writes and completion loops
+  - Designing record access by byte offset
+  - Resizing files and validating access boundaries
+  - Choosing heap buffers vs. direct buffers
+  - Transferring data via channels and handling per-call transfer limits
+  - Evaluating the role of asynchronous file access
+- level1: Formats and Records
+  level2:
+  - Choosing text, binary, or structured formats
+  - Choosing JSON, CSV, or custom formats by access pattern
+  - Designing file headers with magic numbers and format versions
+  - Framing records with delimiters, length prefixes, or fixed sizes
+  - Designing multi-line records and character escaping rules
+  - Representing keys, null values, and optional fields
+  - Preserving decimals, dates/times, and long identifiers accurately
+  - Bounding record lengths and checking integer overflow in size math
+  - Designing checksums for individual records and data blocks
+  - Detecting partially written records and unused space
+  - Evaluating Java serialization via ObjectOutputStream
+  - Assessing compatibility and security risks when deserializing Java objects
+  - Separating record codecs from file I/O mechanics
+- level1: Directory Layout
+  level2:
+  - Designing directory structures by dataset and entity type
+  - Sharding directories by hash prefix to avoid huge flat folders
+  - Partitioning data by time window or business scope
+  - Naming conventions for data, temp, lock, and index files
+  - Designing manifest files for a data generation
+  - Distinguishing active data from staged pending data
+  - Managing unreferenced and obsolete files
+  - Keeping directory layouts stable as object counts grow
+  - Designing inventory scans without reading full file contents
+  - Verifying consistency between manifests and actual files on disk
+- level1: Safe Atomic Replacement
+  level2:
+  - Risks of truncating an existing file before writing new contents
+  - Writing new versions to a temp file in the same storage directory
+  - Writing complete contents and validating before publishing
+  - Separating content completion from the atomic publish rename
+  - Using atomic move options and checking filesystem support
+  - Handling moves across two different filesystems
+  - Defining fallback policies when atomic move is unsupported
+  - Protecting the previous version when writing the new version fails
+  - Coordinating file replacement with concurrent readers
+  - Cleaning up leftover temp files and identifying the active version
+  - Verifying on-disk state when rename outcome is ambiguous
+- level1: Durability and Sync
+  level2:
+  - Distinguishing visible new data from crash-durable data
+  - Tracing data paths from Java buffers to physical storage
+  - Roles of FileChannel.force and FileDescriptor.sync
+  - Distinguishing content sync from metadata sync
+  - Roles of SYNC and DSYNC open options
+  - Durability of directory entry updates and portable API limits
+  - Deciding when to acknowledge write success to callers
+  - Choosing per-record, per-batch, or periodic sync policies
+  - Distinguishing process crashes, OS crashes, and power loss
+  - Evaluating durability guarantees on real filesystems and hardware
+  - Recording evidence of verified configurations and durability levels
+- level1: In-Process Concurrency
+  level2:
+  - Distinguishing thread safety from durable data consistency
+  - Single-writer thread and write-queue serialization patterns
+  - Synchronizing read-modify-write sequences as atomic business units
+  - Using read-write locks scoped to data partitions
+  - Managing locks by canonical file path or entity key
+  - Avoiding distinct lock objects for the same file via different paths
+  - Coordinating file replacement with in-memory caches and readers
+  - Distinguishing consistent snapshot reads from torn live reads
+  - Enforcing lock acquisition ordering to prevent deadlocks
+  - Handling cancellations, timeouts, and errors while holding locks
+  - Testing concurrent updates to ensure no committed writes are lost
+- level1: Inter-Process Locking
+  level2:
+  - Protection scope of Java locks vs. OS file locks
+  - Using FileLock with FileChannel
+  - Distinguishing shared locks from exclusive locks
+  - Whole-file locks vs. byte-range locks
+  - Distinguishing blocking lock acquisition from non-blocking tryLock
+  - Handling overlapping lock regions within the same JVM
+  - Advisory vs. mandatory lock compliance across processes
+  - Lock lifecycle when closing channels or terminating processes
+  - Designing lockfiles and limits of existence-based locking
+  - Handling renames and replacements on files used as lock targets
+  - Verifying lock behavior on Windows, Linux, and network filesystems
+- level1: Append-Only Logs
+  level2:
+  - Persisting state by appending change records sequentially
+  - Distinguishing data logs from diagnostic application logs
+  - Designing create, update, and delete log records
+  - Assigning sequence numbers and tracking applied records
+  - Writing complete records and marking valid record boundaries
+  - Handling multiple writers without assuming all appends are atomic
+  - Detecting and discarding truncated tail records during recovery
+  - Replaying logs to rebuild in-memory state
+  - Segmenting logs into bounded files
+  - Determining when to roll segments and seal old segments
+  - Designing write acknowledgments matching chosen durability tiers
+- level1: Indexing and Lookups
+  level2:
+  - Distinguishing authoritative source data from rebuildable indexes
+  - Mapping business keys to file, segment, and byte offset
+  - Building in-memory indexes on startup
+  - Persisting indexes to disk to reduce startup time
+  - Point lookups, range scans, and ordered iteration
+  - Updating indexes when records relocate or are deleted
+  - Coordinating data writes with index updates
+  - Detecting stale indexes or generation mismatches
+  - Rebuilding indexes reliably from verified source files
+  - Trade-offs among index size, RAM usage, and disk read amplification
+- level1: Snapshots and Compaction
+  level2:
+  - State snapshots and shortening crash recovery time
+  - Selecting a consistent point in time for snapshotting
+  - Coordinating snapshots with applied log positions
+  - Writing and publishing snapshots as a new data generation
+  - Verifying snapshots before replacing the active version
+  - Compacting data to reclaim obsolete versions and tombstones
+  - Maintaining read availability while building compacted files
+  - Handling new writes arriving during compaction
+  - Updating manifests and switching data generations
+  - Deleting old segments once no readers or backups depend on them
+  - Evaluating rewrite overhead and temporary disk space headroom
+- level1: Multi-File Transactions
+  level2:
+  - Why per-file write success is insufficient for multi-file transactions
+  - Defining change sets that must publish atomically together
+  - Using data generations and manifests to publish a file set
+  - Designing prepare records and commit markers
+  - Write-ahead logging before mutating primary data files
+  - Distinguishing redo recovery from undo recovery
+  - Designing write, sync, and publish state ordering
+  - Detecting incomplete transactions after restart
+  - Ensuring redo and undo recovery steps are idempotent
+  - Coordinating locks across multi-entity updates
+  - Recognizing when transaction complexity exceeds file-based storage
+- level1: Crash Recovery
+  level2:
+  - Enumerating possible disk states after each interruption point
+  - Distinguishing missing, empty, corrupted, and half-written files
+  - Scanning files to identify usable valid data prefixes
+  - Validating snapshots and selecting log ranges to replay
+  - Recovering incomplete transactions per the protocol design
+  - Handling leftover temp files, orphaned files, and unpublished generations
+  - Preserving corruption evidence before attempting repairs
+  - Providing read-only fallback mode when consistency cannot be guaranteed
+  - Making recovery procedures idempotent across repeated runs
+  - Reconciling invariants and indexes before re-enabling writes
+  - Reporting recovered data and unverified gaps clearly
+- level1: Data Integrity
+  level2:
+  - Distinguishing structural, payload, and business-rule corruption
+  - Validating magic headers, format versions, and declared lengths
+  - Using checksums to detect record and segment corruption
+  - Distinguishing accidental corruption detection from tamper resistance
+  - Reconciling record counts and control totals
+  - Checking duplicate keys and cross-entity references
+  - Detecting missing, duplicated, or out-of-order records
+  - Handling undecodable data without silent skipping
+  - Periodic integrity scrubbing for cold data
+  - Designing read-only verification tools before mutating files
+- level1: Data Versioning and Migration
+  level2:
+  - Versioning file headers and record schemas
+  - Distinguishing read compatibility from write compatibility
+  - Adding optional fields and defining defaults
+  - Handling field renames, type changes, and removals
+  - Preserving semantics when changing units or time rules
+  - Designing readers that support multiple format versions
+  - Choosing lazy migration on read vs. eager offline migration
+  - Migrating via new generations instead of unverified in-place edits
+  - Resuming or rolling back interrupted migrations
+  - Planning version downgrades and compatibility constraints
+  - Validating datasets before and after migration
+- level1: Memory-Mapped Files
+  level2:
+  - How memory-mapping projects file regions into process address space
+  - Using MappedByteBuffer to access file data
+  - Choosing read-only, read-write, and copy-on-write (private) mappings
+  - Distinguishing memory writes from durable persistence to disk
+  - Windowed mapping for files exceeding buffer size limits
+  - Coordinating mappings with file resizing and replacement
+  - Managing mapping lifecycles in Java 21
+  - Handling resource limits and faults when accessing mapped regions
+  - Evaluating when memory-mapping outperforms channel I/O
+- level1: Performance and Scale
+  level2:
+  - Measuring latency, throughput, and IOPS
+  - Distinguishing sequential, random, and mixed I/O workloads
+  - Evaluating user-space buffering and OS page-cache effects
+  - Sizing blocks and segments based on empirical benchmarks
+  - Group commit and batching writes to amortize fsync costs
+  - Designing in-memory caches aligned with on-disk file versions
+  - Bounding open file descriptors and managing channel lifecycles
+  - Assessing overhead of many small files or huge directories
+  - Reducing write amplification during updates and compaction
+  - Managing free disk space and headroom for atomic replacement
+  - Measuring performance impact during snapshots, backups, and compaction
+  - Recognizing scale limits that warrant migrating to a database or object store
+- level1: Storage Security
+  level2:
+  - Enforcing read, write, and delete permissions per application user
+  - Separating persistent data directories from binaries and public assets
+  - Preventing path traversal outside allowed storage roots
+  - Controlling symbolic links and unintended path redirection
+  - Creating temporary files with restrictive permissions
+  - Limiting file sizes, file counts, and decoding resource usage
+  - Mitigating risks of untrusted Java object deserialization
+  - Protecting sensitive data on disk and in logs
+  - Managing encryption and encryption keys separately from stored data
+  - Using message authentication when tamper detection is required
+  - Assessing deletion risks across files, copies, and historical backups
+- level1: Lifecycle and Cleanup
+  level2:
+  - Distinguishing active, temporary, and expired data
+  - Designing retention policies and deletion criteria
+  - Logical deletion markers before physical space reclamation
+  - Identifying files still referenced by readers, indexes, or backups
+  - Cleaning up leftover temporary files after abnormal termination
+  - Safely reclaiming obsolete generations and log segments
+  - Preventing accidental deletion when cleanup races with active writes
+  - Handling deletion failures with controlled retry scheduling
+  - Disk space accounting and detecting orphaned files
+  - Designing dry-run inspection modes before executing cleanup
+- level1: Backup and Restore
+  level2:
+  - Distinguishing internal snapshots from independent backups
+  - Defining scope of data, manifests, logs, and keys to back up
+  - Creating consistent backups while the application remains online
+  - Choosing full backups vs. incremental backups
+  - Verifying part counts, file sizes, and backup checksums
+  - Storing backups separately from active production storage
+  - Defining Recovery Point Objective (RPO) and Recovery Time Objective (RTO)
+  - Restoring into staging directories before swapping active data
+  - Reconciling data and checking versions after restore
+  - Running restore drills instead of only checking backup job success
+  - Managing backup retention and access controls
+- level1: Reliability Testing
+  level2:
+  - Testing file I/O using isolated temporary directories per case
+  - Testing round-trip serialization and business invariants
+  - Testing empty, oversized, wrong-length, and checksum-corrupted records
+  - Testing missing files, permission errors, and disk-full conditions
+  - Simulating partial reads/writes and failures at operation boundaries
+  - Testing process crashes before and after atomic publish steps
+  - Testing idempotent recovery across repeated executions
+  - Testing contention across multiple threads and multiple processes
+  - Testing file replacement while concurrent readers remain active
+  - Testing version migrations against historical format fixtures
+  - Testing backup and restore with verified datasets
+  - Distinguishing process-crash simulation from real power-loss verification
+  - Testing across target operating systems and filesystems
+- level1: Operational Monitoring
+  level2:
+  - Logging operations, data keys, and storage generations
+  - Monitoring file counts, disk usage, and growth rates
+  - Measuring read, write, sync, and lock-wait latencies
+  - Tracking unsynced record counts per durability policy
+  - Monitoring snapshot, compaction, and backup progress
+  - Distinguishing data corruption from hardware and permission errors
+  - Alerting early on low disk space and open-file descriptor limits
+  - Alerting on data corruption, failed recovery, and unconfirmed writes
+  - Redacting sensitive data from incident diagnostic bundles
+  - Writing runbooks for investigation and verification before re-enabling writes
+- level1: Application Integration
+  level2:
+  - Defining clean boundaries between business logic and file storage
+  - Designing storage repository interfaces independent of file formats
+  - Configuring storage root paths via external application config
+  - Validating data and running crash recovery during startup
+  - Loading required state before marking the service ready
+  - Managing a shared writer and resource lifecycles
+  - Synchronizing in-memory state after on-disk publication succeeds
+  - Translating storage exceptions into handleable business outcomes
+  - Implementing graceful shutdown with bounded write-drain timeouts
+  - Offloading maintenance tasks from request-handling threads
+  - Sharing format rules across validators, backup tools, and recovery tools
+- level1: Multi-Environment Deployment
+  level2:
+  - Separating persistent data from application installation directories
+  - Handling path and permission differences across environments
+  - Assessing file behavior differences between Windows and Linux
+  - Persisting data in containers and identifying where state lives
+  - Distinguishing ephemeral container writable layers from mounted volumes
+  - Verifying locking and atomic-operation support on storage providers
+  - Evaluating network filesystems before sharing file-based state
+  - Avoiding multi-instance shared file writes without proper coordination
+  - Checking volume quotas, ownership, and mount options
+  - Documenting procedures for migrating data directories across hosts
+  - Verifying actual durability guarantees on target infrastructure
+- level1: File-Backed Repositories
+  level2:
+  - Designing key models and versioned record schemas
+  - Building encoders and decoders with strict format validation
+  - Implementing a one-file-per-entity repository
+  - Implementing atomic replacement with temp files and publish steps
+  - Implementing an append-only log repository with a single writer
+  - Building key indexes and updating in-memory state
+  - Creating snapshots and recovering via log replay
+  - Abstracting sync adapters to test durability policies
+  - Designing fault-injection hooks for testing write protocols
+  - Comparing repository models by correctness guarantees and operational cost
+- level1: Comprehensive Practice
+  level2:
+  - Designing a file-backed record store with explicit persistence requirements
+  - Persisting and reading Unicode text, decimals, and timestamps
+  - Updating records while preserving prior versions on write failures
+  - Detecting concurrent update conflicts on the same entity
+  - Building an append-only key-value store
+  - Simulating a half-written tail record and recovering valid prefixes
+  - Creating snapshots, compacting logs, and verifying active generations
+  - Testing format migration and recovering from mid-migration interruption
+  - Creating a backup and restoring into a clean data directory
+  - Benchmarking performance across sync policies and dataset sizes
+  - Evaluating solution limits and defining criteria to migrate to a DB
+  - Signing off with verified data invariants and recovery evidence

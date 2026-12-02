@@ -1,0 +1,291 @@
+menu:
+- level1: Essence of Design Patterns
+  level2:
+  - 'What a design pattern is: recurring problem, context, and design solution'
+  - 'Four core elements: pattern name, problem, solution, and consequences'
+  - Distinguishing design patterns from algorithms, idioms, libraries, and frameworks
+  - Distinguishing OOP design patterns from architectural and integration patterns
+  - Benefits of a shared design vocabulary when reading code and collaborating
+  - Applicability conditions, competing forces, and limits of a pattern
+  - Costs of intermediate layers, indirection, and premature pattern adoption
+- level1: Object-Oriented Foundations
+  level2:
+  - Objects, state, behavior, and invariants in a domain model
+  - Encapsulating data and protecting business rules through behavior
+  - Abstraction, contracts, and polymorphism in object collaboration
+  - Roles of interfaces, abstract classes, and concrete classes
+  - Inheritance, composition, and delegation for behavior reuse
+  - Distinguishing is-a, has-a, and uses-a relationships with Java examples
+  - Cohesion, coupling, and dependency direction across components
+  - Object identity, equality, mutability, and ownership
+- level1: Identifying Design Problems
+  level2:
+  - Starting from use cases, constraints, and likely axes of change
+  - Separating stable parts from varying parts in requirements
+  - Assigning responsibilities and describing object collaborations
+  - Spotting rigid direct dependencies on concrete classes and instantiation
+  - Spotting conditional branching by type, state, or algorithm
+  - Spotting bloated inheritance hierarchies, code duplication, and god classes
+  - Distinguishing code symptoms from underlying design model causes
+  - Writing a problem statement and success criteria before choosing a pattern
+- level1: Design Principles
+  level2:
+  - 'Program to an interface: depending on well-scoped contracts'
+  - Favoring composition when behavior must vary independently
+  - 'Encapsulate what varies: isolating evidenced axes of change'
+  - 'SRP and OCP: reasons to change and extension mechanisms'
+  - 'LSP and ISP: behavioral substitutability and minimal contracts'
+  - 'DIP and dependency injection: inverting dependencies and passing collaborators'
+  - Law of Demeter and Tell, Don't Ask in object collaboration
+  - Balancing DRY, KISS, and YAGNI to prevent over-abstraction
+- level1: The GoF Pattern Map
+  level2:
+  - 'Three GoF categories: Creational, Structural, and Behavioral'
+  - 'Creational patterns: five ways to govern object creation'
+  - 'Structural patterns: seven ways to organize and compose objects'
+  - 'Behavioral patterns: eleven ways to distribute behavior and responsibilities'
+  - Distinguishing class patterns from object patterns by collaboration mechanism
+  - Reading a pattern via intent, applicability, participants, and collaborations
+  - Connecting structure, call flows, and consequences to the target problem
+- level1: Structural UML
+  level2:
+  - 'Reading class diagrams: class names, attributes, operations, and visibility'
+  - Representing interfaces, abstract classes, and abstract methods
+  - Distinguishing generalization and realization in type hierarchies
+  - Distinguishing dependency and association by how objects hold collaborators
+  - Reading aggregation and composition by ownership and lifecycle
+  - Reading multiplicity, role names, and navigability on relationships
+  - Using object diagrams to inspect runtime instance graphs
+  - Mapping UML roles to Java classes and spotting missing contracts in diagrams
+- level1: Behavioral UML
+  level2:
+  - 'Reading sequence diagrams: lifelines, messages, and interaction order'
+  - Tracing instantiation, delegation, callbacks, and return values
+  - Representing alternative branches, loops, and guard conditions
+  - Using state diagrams to model states and valid state transitions
+  - Reading activity diagrams for workflows and decision points
+  - Linking sequence diagrams with class diagrams and use cases
+  - Validating diagrams against happy paths, failure paths, and edge cases
+- level1: Implementing in Java
+  level2:
+  - Translating design roles into packages, interfaces, and concrete classes
+  - Using constructors to inject dependencies and preserve valid state
+  - Choosing among interfaces, abstract classes, default methods, and composition
+  - Using generics to express contracts and reduce unsafe casts
+  - Using functional interfaces, lambdas, and method references for simple behavior
+  - Managing collections, aliasing, defensive copies, and immutability
+  - Designing exceptions, resource lifecycles, and closing responsibilities
+  - Distinguishing collaboration design from thread-safety guarantees in Java
+- level1: Factory Method and Abstract Factory
+  level2:
+  - 'Factory Method: isolating product creation inside Creator''s workflow'
+  - 'Factory Method: Creator, ConcreteCreator, Product, and ConcreteProduct roles'
+  - 'Factory Method: reading UML and implementing polymorphic creation in Java'
+  - 'Factory Method: testing product extensibility and Creator hierarchy cost'
+  - Distinguishing Factory Method, simple factory, and static factory methods
+  - 'Abstract Factory: creating compatible product families for a context'
+  - 'Abstract Factory: abstract factory and abstract product family roles'
+  - 'Abstract Factory: reading UML and implementing product families in Java'
+  - 'Abstract Factory: adding a new family versus adding a new product kind'
+  - Comparing both patterns via UI themes or connector suite swaps
+- level1: Builder and Prototype
+  level2:
+  - 'Builder: separating multi-step construction from final object representation'
+  - 'Builder: Builder, ConcreteBuilder, Product, and optional Director roles'
+  - 'Builder: reading UML and constructing objects step by step in Java'
+  - 'Builder: validating required fields, invariants, and build-time checks'
+  - Distinguishing GoF Builder, fluent APIs, and optional-parameter builders
+  - 'Prototype: instantiating objects by cloning preconfigured exemplars'
+  - 'Prototype: reading UML and copying via copy constructors or factory methods'
+  - 'Prototype: shallow copy, deep copy, reference graphs, and Object.clone() limits'
+  - Comparing Builder, Prototype, and factories by initialization data source
+- level1: Singleton
+  level2:
+  - Intent of Singleton and defining the exact scope of uniqueness
+  - Roles, UML, and controlling instantiation access in Java
+  - Comparing eager initialization, holder idiom, and enum singletons
+  - Lazy initialization, synchronization, and safe publication requirements
+  - Impact of class loaders, serialization, and reflection by implementation style
+  - Global state, hidden dependencies, and testing difficulties
+  - Comparing Singleton with dependency-injection managed instance scopes
+- level1: Adapter and Facade
+  level2:
+  - 'Adapter: converting an incompatible contract into the interface clients expect'
+  - 'Adapter: Target, Adapter, Adaptee roles and delegation flow in UML'
+  - 'Adapter: implementing object adapters and translating data or errors in Java'
+  - 'Adapter: limits of class adapters and single-inheritance constraints in Java'
+  - 'Facade: providing a simplified entry point to a complex subsystem'
+  - 'Facade: reading UML and orchestrating subsystem components in Java'
+  - 'Facade: respecting subsystem boundaries without turning Facade into a god class'
+  - Comparing Adapter and Facade by compatibility versus simplification goals
+- level1: Bridge and Decorator
+  level2:
+  - 'Bridge: decoupling two independent axes of variation from inheritance'
+  - 'Bridge: Abstraction, RefinedAbstraction, and Implementor roles in UML'
+  - 'Bridge: combining domain variants and platform implementations in Java'
+  - 'Bridge: abstraction overhead and verifying two genuine axes of change'
+  - 'Decorator: layering additional responsibilities via wrapper chains'
+  - 'Decorator: Component, ConcreteComponent, and Decorator roles in UML'
+  - 'Decorator: implementing Java wrappers while preserving Component contracts'
+  - 'Decorator: wrapping order, object identity, and exception propagation'
+  - Comparing Bridge, Decorator, and inheritance by axis of change
+- level1: Composite and Flyweight
+  level2:
+  - 'Composite: uniform operations over single elements and tree hierarchies'
+  - 'Composite: Component, Leaf, and Composite roles in UML'
+  - 'Composite: traversing trees and aggregating results in Java'
+  - 'Composite: balancing uniform interfaces with container-only child operations'
+  - 'Composite: node ownership, cycle prevention, and mutation during traversal'
+  - 'Flyweight: sharing intrinsic state across many logical objects'
+  - 'Flyweight: reading UML and separating intrinsic from extrinsic state'
+  - 'Flyweight: implementing factories, lookup keys, and immutable flyweights in Java'
+  - 'Flyweight: measuring memory savings against lookup, lifecycle, and sync costs'
+- level1: Proxy
+  level2:
+  - Intent of controlling access through a surrogate representative object
+  - Subject, RealSubject, and Proxy roles in UML
+  - Implementing manual proxies in Java while preserving Subject contracts
+  - Virtual, protection, and remote proxies through concrete scenarios
+  - Java dynamic proxies with interfaces and InvocationHandler
+  - Lazy loading, remote failures, identity differences, and indirection cost
+  - Distinguishing Proxy, Decorator, and Adapter by wrapper purpose
+- level1: Strategy and State
+  level2:
+  - 'Strategy: swapping algorithms interchangeably behind a behavior contract'
+  - 'Strategy: Context and strategy hierarchy roles in UML'
+  - 'Strategy: implementing classes or lambdas for pricing policies in Java'
+  - 'Strategy: selecting strategies and managing inputs and collaborator dependencies'
+  - 'State: varying object behavior dynamically based on current internal state'
+  - 'State: Context, State, and ConcreteState roles in UML'
+  - 'State: implementing state transitions and protecting invariants in Java'
+  - 'State: deciding where transition logic lives and handling illegal transitions'
+  - Comparing Strategy, State, enums, and conditionals by complexity
+- level1: Template Method
+  level2:
+  - Intent of fixing an algorithm skeleton while varying individual steps
+  - AbstractClass, ConcreteClass, and call flow in UML
+  - Implementing template methods, primitive operations, and hooks in Java
+  - Specifying mandatory steps, optional hooks, and execution ordering
+  - Protecting invariants and restricting overrides via visibility or final
+  - Inheritance coupling costs and fragile base-class risks
+  - Comparing Template Method with Strategy and callbacks for a workflow
+- level1: Observer and Mediator
+  level2:
+  - 'Observer: broadcasting state change notifications from Subject to Observers'
+  - 'Observer: reading UML for subscription, unsubscription, and notification'
+  - 'Observer: implementing Java listeners with explicit event payloads'
+  - 'Observer: push vs pull, notification order, and collection edits during callbacks'
+  - 'Observer: subscription lifecycles, memory leaks, listener exceptions, and reentrancy'
+  - 'Mediator: centralizing coordination rules among collaborating colleagues'
+  - 'Mediator: reading UML and implementing coordination flows in Java'
+  - 'Mediator: reducing peer coupling while preventing bloated mediator classes'
+  - Comparing Observer, Mediator, and publish-subscribe by relationships and delivery
+- level1: Command and Chain of Responsibility
+  level2:
+  - 'Command: encapsulating requests as objects carrying action and parameters'
+  - 'Command: Invoker, Command, Receiver, and Client roles in UML'
+  - 'Command: implementing invocation, simple queues, and macro commands in Java'
+  - 'Command: designing undo with saved state versus irreversible actions'
+  - 'Command: evaluating command lifecycles, execution errors, and history cost'
+  - 'Chain of Responsibility: passing requests along a handler pipeline'
+  - 'Chain of Responsibility: reading UML and assembling handler chains in Java'
+  - 'Chain of Responsibility: ordering, short-circuiting, and unhandled requests'
+  - Comparing Command, Chain of Responsibility, and pipelines by control flow
+- level1: Iterator and Visitor
+  level2:
+  - 'Iterator: decoupling traversal from underlying collection storage'
+  - 'Iterator: Aggregate, Iterator, and concrete class roles in UML'
+  - 'Iterator: implementing Iterable and Iterator for custom Java collections'
+  - 'Iterator: traversal state, boundaries, and concurrent collection modification'
+  - Distinguishing Iterator, enhanced for-each loops, and Java Streams
+  - 'Visitor: adding operations across object structures with stable element types'
+  - 'Visitor: reading accept/visit UML and simulating double dispatch in Java'
+  - 'Visitor: trade-off between adding new operations versus adding element types'
+  - Combining Composite, Iterator, and Visitor for tree traversal and operations
+- level1: Memento
+  level2:
+  - Intent of capturing and restoring state without violating encapsulation
+  - Originator, Memento, and Caretaker roles in UML
+  - Implementing immutable snapshots and state restoration in Java
+  - Defining snapshot scope, deep copying, and state consistency
+  - Managing snapshot history, memory bounds, and stale states
+  - Comparing Memento, Command undo, and durable persistence
+- level1: Interpreter
+  level2:
+  - Intent of representing a small grammar via composable expression trees
+  - Roles of AbstractExpression, TerminalExpression, NonterminalExpression, and Context
+  - Reading UML and building an expression AST for a small rule language
+  - Implementing evaluation in Java with Context and result contracts
+  - Distinguishing AST construction, parsing, and expression evaluation
+  - Grammar size limits, performance trade-offs, and choosing dedicated parsers
+- level1: Comparing Patterns
+  level2:
+  - Comparing creational patterns by creation timing, configuration, and extensibility
+  - 'Factory Method and Template Method: creation steps inside algorithm skeletons'
+  - 'Adapter, Decorator, and Proxy: similar wrapping mechanics, distinct intents'
+  - 'Facade and Mediator: subsystem entry boundaries versus peer coordination'
+  - 'Bridge and Strategy: two axes of variation versus swappable algorithms'
+  - 'Strategy and State: external selection versus self-driven state transitions'
+  - 'Template Method and Strategy: inheritance hooks versus object composition'
+  - 'Observer and Chain of Responsibility: broadcast notifications versus sequential handling'
+  - 'Visitor and standard polymorphism: where operations live and extension direction'
+- level1: Combining Patterns
+  level2:
+  - Combining Abstract Factory, Factory Method, and Prototype in creation flows
+  - Using Builder to assemble Composite hierarchies
+  - Combining Composite and Decorator when structuring components
+  - Combining Command and Memento for operation history and undo
+  - Combining State and Observer to publish state transition reactions
+  - Using Facade as an entry boundary over multi-pattern subsystems
+  - Tracking responsibilities and dependencies when multiple patterns coexist
+- level1: Selecting a Solution
+  level2:
+  - Translating requirements into selection criteria and change scenarios
+  - Identifying whether variation is creational, structural, or behavioral
+  - Building a simple baseline with functions, conditionals, or plain composition
+  - Comparing candidate patterns by contract fit and domain context
+  - Estimating class count, indirection depth, and cognitive overhead
+  - Evaluating testability, extensibility, and blast radius of future changes
+  - Evaluating runtime performance, memory, lifecycles, and concurrency needs
+  - Timing adoption based on change evidence and refactoring cost
+  - Recording design decisions with considered alternatives and rejection rationale
+- level1: Testing Designs
+  level2:
+  - Writing tests around observable behavior and collaboration contracts
+  - Verifying substitutability across implementations of the same interface
+  - Using fakes, stubs, and mocks at clean dependency boundaries
+  - Testing ordering of decorators, handlers, callbacks, and template steps
+  - Testing state transitions, undo stacks, and snapshots on edge cases
+  - Testing construction validation, immutability, and defensive copying
+  - Verifying listener lifecycles, resource closing, and shared state safety
+  - Using variant-addition scenarios to measure design change impact
+- level1: Refactoring with Patterns
+  level2:
+  - Locking down current behavior with characterization tests before structural edits
+  - Separating responsibilities, naming roles, and clarifying dependencies
+  - Extracting algorithm branches into Strategy when interchangeability is needed
+  - Extracting state-dependent logic into State once transitions stabilize
+  - Introducing factories or Builder strictly where construction complexity warrants
+  - Replacing bloated inheritance hierarchies with composition, Bridge, or Decorator
+  - Isolating external dependencies behind Adapter and Facade boundaries
+  - Refactoring incrementally, running regression suites, and pruning useless abstractions
+- level1: Capstone Practice
+  level2:
+  - Reading requirements and identifying axes of change in a Java ordering system
+  - Drawing class and sequence diagrams for the initial baseline design
+  - Implementing notification channel creation with suitable Creational patterns
+  - Integrating a payment gateway behind an Adapter and subsystem Facade
+  - Implementing pricing policies with Strategy and add-on options with Decorator
+  - Modeling order lifecycles with State and notifications with Observer
+  - Building a mini document editor with Command, Memento, and Composite
+  - Implementing the Java solution, writing tests, and trying extension scenarios
+  - Comparing before and after by edit points, class count, and readability cost
+- level1: Evaluation and Limits
+  level2:
+  - Recognizing patterns by problem and collaboration rather than class names
+  - Analyzing when one structural shape serves multiple design intents
+  - Spotting pattern mania, speculative abstractions, and pass-through middlemen
+  - Recognizing when lambdas, collections, or standard libraries already suffice
+  - Distinguishing GoF patterns from concurrency, transaction, and consistency guarantees
+  - Reviewing UML diagrams, Java contracts, tests, and design consequences
+  - Self-assessing with scenarios to adopt, reject, or defend a pattern choice

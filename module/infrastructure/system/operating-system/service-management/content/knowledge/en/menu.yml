@@ -1,0 +1,374 @@
+menu:
+- level1: Service Overview
+  level2:
+  - Concepts of background services, daemons, and long-running processes
+  - Distinguishing system services, user services, and interactive applications
+  - Role of service managers in operating systems
+  - Distinguishing service management, task scheduling, and container orchestration
+  - 'Anatomy of a service: executable, configuration, account, and data'
+  - Service states, exit codes, and execution outcomes
+  - Comparing terminology across systemd, Windows Services, and launchd
+  - Responsibility boundaries among applications, the OS, and operators
+- level1: Management Architecture
+  level2:
+  - Relationship among init systems, service managers, and child processes
+  - Declarative configuration models versus imperative control models
+  - System-wide, per-user, and login-session scopes
+  - Mechanisms for registering, discovering, and loading service configs
+  - Relationship between service definitions and executable programs
+  - Communication between applications and the service manager
+  - Service execution environments compared to terminals and desktops
+  - Parent processes, child processes, and process groups
+- level1: Service Lifecycle
+  level2:
+  - Registering, installing, and uninstalling services
+  - Loading configurations, validating syntax, and applying changes
+  - Starting, stopping, restarting, and reloading application configs
+  - Distinguishing auto-start enablement from immediate start
+  - Starting, running, stopped, and failed lifecycle states
+  - Distinguishing a running process, a ready service, and a healthy service
+  - Graceful shutdown, resource cleanup, and handling leftover processes
+  - Designing idempotent operational commands and verifying outcomes
+- level1: System Boot
+  level2:
+  - OS boot sequence and when services are launched
+  - Auto-starting on boot, on user login, and on system events
+  - Manual, automatic, delayed-start, and disabled services
+  - Services requiring networking, name resolution, or mounted filesystems
+  - Limits of boot ordering when dependencies are not yet ready
+  - Handling services during logout, shutdown, and OS reboot
+  - Effects of sleep, wake, and network interface transitions
+  - Testing service behavior across a full system reboot
+- level1: Execution Configuration
+  level2:
+  - Executable paths, arguments, and quoting rules
+  - Working directories and absolute paths
+  - Environment variables, PATH, and shell versus service manager differences
+  - Standard input, standard output, and standard error
+  - Permissions on executables, config directories, and data directories
+  - Locations for persistent data, temp files, PID files, and sockets
+  - Configuring locale, time zone, character encoding, and resource limits
+  - Foreground execution, daemonizing processes, and wrapper scripts
+  - Signal handling, stop requests, and termination timeouts
+- level1: Service Dependencies
+  level2:
+  - Distinguishing hard dependencies, soft dependencies, and ordering
+  - Dependencies on services, networks, disks, certs, and external resources
+  - Dependency graphs and cycle detection
+  - Pre-start condition checks
+  - Readiness notification mechanisms and application health checks
+  - Retrying when dependencies are temporarily unavailable
+  - Propagating stop, restart, and dependency failures
+  - Designing applications resilient to transient runtime dependency loss
+- level1: Execution Accounts
+  level2:
+  - Choosing system accounts, dedicated service accounts, and user accounts
+  - UID, GID, supplementary groups, and data ownership on Unix
+  - Security identifiers, groups, and security contexts on Windows
+  - Distinguishing privileges to install a service from privileges to run it
+  - Permissions for accessing local resources and network shares
+  - Disabling interactive login for dedicated service accounts
+  - Account lifecycle management and credential rotation
+  - Changing execution accounts and auditing impact on existing data
+  - Auditing actions and identifying service ownership
+- level1: Least Privilege
+  level2:
+  - Building a minimal privilege set tailored to service duties
+  - Service control permissions and delegating operator privileges
+  - Protecting service definitions, binaries, and parent directories
+  - Privilege escalation risks from writable configs or executables
+  - Separating config-read, data-write, and administrative permissions
+  - Restricting network access, listening ports, and sensitive resources
+  - Isolating services with OS-level sandboxing mechanisms
+  - Impact of SELinux, AppArmor, SIP, and platform security controls
+  - Auditing effective permissions and documenting privilege exceptions
+- level1: Configuration and Secrets
+  level2:
+  - Separating application config from service manager configuration
+  - Managing configs across development, staging, and production
+  - Configuration precedence and avoiding unintended overrides
+  - Storing passwords, API keys, and certificates securely
+  - Risks of exposing secrets via CLI arguments, env vars, and logs
+  - Rotating secrets and certificates with controlled service disruption
+  - Validating configuration before reloading or restarting
+  - Versioning configurations and detecting configuration drift
+- level1: systemd Basics
+  level2:
+  - systemd architecture and the role of systemctl
+  - 'Unit types: service, target, socket, timer, path, and mount'
+  - Listing loaded units and installed unit definitions
+  - Inspecting service status with systemctl status and systemctl show
+  - Controlling start, stop, restart, reload, and reload-or-restart
+  - Distinguishing enable, disable, mask, and unmask
+  - Locations for vendor, local admin, and per-user unit files
+  - Inspecting effective configuration with systemctl cat
+  - Comparing active, inactive, failed, enabled, disabled, and static states
+- level1: systemd Units
+  level2:
+  - Unit file structure with Unit, Service, and Install sections
+  - Choosing Type=simple, exec, forking, oneshot, notify, or dbus
+  - Configuring ExecStart and non-shell argument passing rules
+  - Running setup and cleanup steps with Exec directives
+  - Configuring User, Group, WorkingDirectory, and execution environment
+  - Configuring RuntimeDirectory, StateDirectory, CacheDirectory, and LogsDirectory
+  - Managing PIDFile, RemainAfterExit, and one-shot services
+  - Configuring ExecReload, ExecStop, KillMode, and stop signals
+  - Creating drop-in overrides, resetting values, and override precedence
+  - Validating with systemd-analyze verify and applying with daemon-reload
+- level1: systemd Activation
+  level2:
+  - WantedBy, RequiredBy links, and enabling units at boot
+  - Socket activation and passing listening sockets to services
+  - Timer activation with OnCalendar and monotonic relative timers
+  - Path activation when files or directories change
+  - D-Bus activation and application support requirements
+  - Template units, instance units, and parameterization with specifiers
+  - User services with systemctl --user and the user manager
+  - Keeping user services running after logout with linger
+  - Transient units and running managed tasks with systemd-run
+- level1: systemd Dependencies
+  level2:
+  - Distinguishing Wants, Requires, Requisite, and BindsTo
+  - Before and After ordering independent of activation requirements
+  - PartOf relationships and propagating management actions
+  - Unit conflicts, dependency cycles, and default dependencies
+  - Condition checks, Assert checks, and ExecCondition directives
+  - Distinguishing network.target, network-online.target, and app readiness
+  - Mount dependencies and path access with RequiresMountsFor
+  - Inspecting graphs with list-dependencies and critical-chain
+  - Designing target units to group services and testing stop behavior
+- level1: systemd Recovery
+  level2:
+  - Restart policies and distinguishing clean exits from failures
+  - RestartSec delays and StartLimitIntervalSec/StartLimitBurst caps
+  - Customizing exit codes via SuccessExitStatus and RestartPreventExitStatus
+  - TimeoutStartSec, TimeoutStopSec, and runtime limits
+  - Signaling readiness with sd_notify and Type=notify
+  - WatchdogSec and application watchdog heartbeat requirements
+  - Handling failures with OnFailure and recovery units
+  - Diagnosing restart loops and when to use reset-failed
+  - Testing crashes, hangs, slow shutdowns, and missing dependencies
+- level1: systemd Hardening
+  level2:
+  - DynamicUser and ephemeral execution identities
+  - NoNewPrivileges, CapabilityBoundingSet, and AmbientCapabilities
+  - ProtectSystem, ProtectHome, and writable path allowlists
+  - PrivateTmp, PrivateDevices, and kernel/system resource isolation
+  - RestrictAddressFamilies, IPAddressAllow, and IPAddressDeny
+  - SystemCallFilter and restricting allowed system calls
+  - Passing secrets via LoadCredential and systemd credentials
+  - Limiting CPU, memory, I/O, task counts, and open files
+  - Auditing units with systemd-analyze security and testing compatibility
+- level1: systemd Logging
+  level2:
+  - Reading unit logs with journalctl -u
+  - Filtering by boot session, time range, and priority level
+  - Following live logs and inspecting context before failures
+  - Configuring StandardOutput, StandardError, and syslog identifiers
+  - Persistent journal storage, size caps, and retention limits
+  - Journal read permissions and controlling sensitive log data
+  - Distinguishing application logs, systemd logs, and Linux kernel logs
+  - Collecting core dumps with coredumpctl where supported
+  - Exporting logs, correlating PIDs, and building incident timelines
+- level1: Non-systemd Linux
+  level2:
+  - Identifying the init system and service tooling on a Linux distribution
+  - SysV init, init scripts, and runlevel concepts
+  - Using service, update-rc.d, and chkconfig in matching environments
+  - OpenRC, runlevels, and service dependency declarations
+  - Differences between process supervisors and system init managers
+  - Compatibility limits when converting init scripts to systemd units
+  - Migrating legacy services and verifying start, stop, and logging
+- level1: Windows Services
+  level2:
+  - Service Control Manager architecture and service processes
+  - Distinguishing ServiceName, DisplayName, and executable paths
+  - Inspecting and controlling services with services.msc
+  - PowerShell Get-Service, Start-Service, Stop-Service, and Restart-Service
+  - Using sc.exe and avoiding command-alias confusion in PowerShell
+  - Querying configurations via CIM and the Win32_Service class
+  - Service states and accepted control commands
+  - Creating and deleting services with native administration tools
+  - Distinguishing dedicated processes, shared processes, and svchost
+  - Session 0 isolation and desktop interaction restrictions
+- level1: Windows Configuration
+  level2:
+  - Automatic, Automatic Delayed Start, Manual, and Disabled startup types
+  - Event-driven startup with service triggers
+  - ImagePath, arguments, and handling paths with spaces
+  - Declaring and verifying dependencies between Windows services
+  - Working directories, account profiles, and service environment variables
+  - Permissions for files, Registry keys, certificates, and data folders
+  - Pending states, checkpoints, wait hints, and startup timeouts
+  - Requirements for binaries implementing the Windows Service protocol
+  - Wrapping console apps with a service wrapper and managing wrapper lifecycles
+- level1: Windows Accounts
+  level2:
+  - Comparing LocalSystem, LocalService, and NetworkService
+  - Virtual service accounts and per-service SIDs
+  - Local accounts, domain accounts, and network access identities
+  - Managed service accounts and group managed service accounts
+  - Log on as a service rights and Group Policy overrides
+  - NTFS ACLs, Registry ACLs, and certificate private-key permissions
+  - Delegating service control via security descriptors and SDDL
+  - Unquoted service path risks and writable service binary vulnerabilities
+  - Password rotation, logon auditing, and revoking excess permissions
+- level1: Windows Recovery
+  level2:
+  - Configuring Recovery actions for first, second, and subsequent failures
+  - Restart delays and failure-count reset periods
+  - Distinguishing process crashes, error exits, and requested stops
+  - Configuring failure actions and failureflag with sc.exe
+  - Running recovery programs and securing their execution permissions
+  - Limits and impact of system-reboot recovery actions
+  - Detecting hung services while SCM still reports Running
+  - Testing recovery policies and breaking failure restart loops
+- level1: Windows Logging
+  level2:
+  - Reading Event Viewer across System, Application, and Operational channels
+  - Filtering Service Control Manager events by time and service
+  - Querying service events programmatically with Get-WinEvent
+  - Correlating logon errors, dependency failures, timeouts, and abnormal exits
+  - Collecting application-specific logs and service wrapper logs
+  - Interpreting Win32 error codes, HRESULTs, and service exit codes
+  - Collecting crash dumps, hang dumps, and Windows Error Reporting data
+  - Exporting events, managing retention, and reconstructing incident timelines
+- level1: launchd on macOS
+  level2:
+  - launchd architecture and the role of launchctl
+  - Distinguishing LaunchDaemons from LaunchAgents
+  - system, user, and gui domains in launchctl
+  - System, administrator, and user configuration directories
+  - Identifying jobs by Label and plist file structure
+  - Registering jobs with bootstrap and unloading with bootout
+  - Launching jobs with kickstart and inspecting state with print
+  - Distinguishing enable, disable, and bootstrapped state
+  - Ownership, permissions, and validating plists with plutil
+- level1: launchd Configuration
+  level2:
+  - Configuring Program, ProgramArguments, and argument passing rules
+  - WorkingDirectory, EnvironmentVariables, and minimal launchd environments
+  - RunAtLoad and its effect on launch timing
+  - KeepAlive conditions and risks of tight restart loops
+  - StartInterval, StartCalendarInterval, and behavior during system sleep
+  - WatchPaths, QueueDirectories, and event-triggered launches
+  - Socket activation and application socket adoption requirements
+  - StandardOutPath, StandardErrorPath, and preparing log directories
+  - UserName, GroupName, Umask, and resource limits
+- level1: macOS Operations
+  level2:
+  - Choosing LaunchDaemon for host services and LaunchAgent for user sessions
+  - Pre-login startup and persistence after user logout
+  - Applying plist changes and verifying loaded job configs
+  - Running foreground processes and managing child processes under launchd
+  - Stop requests, exit timeouts, and KeepAlive interactions
+  - Lack of direct dependencies and waiting for external resources
+  - TCC privacy permissions, Keychain access, and service contexts
+  - Migrating legacy launchctl commands to modern domain-scoped subcommands
+- level1: macOS Logging
+  level2:
+  - Inspecting Unified Logging with Console, log show, and log stream
+  - Filtering logs by process, subsystem, and time window
+  - Reading configured stdout and stderr log files for jobs
+  - Diagnosing jobs that fail to load, exit immediately, or report exit codes
+  - Distinguishing plist errors, bad paths, permissions, and environment issues
+  - Collecting crash reports, diagnostic reports, and analytics data
+  - Configuring retention, log rotation, and protecting sensitive log output
+- level1: Monitoring and Alerting
+  level2:
+  - Choosing status, readiness, and functional health metrics
+  - Tracking restart counts, failure rates, and downtime durations
+  - Checking ports, endpoints, and synthetic transactions
+  - Monitoring resource usage across a service and its child processes
+  - Designing thresholds, evaluation windows, and alert severities
+  - Preventing alert storms, flapping, and handling maintenance windows
+  - Centralizing logs, metrics, and events across hosts
+  - Routing alerts to owning teams and operational runbooks
+  - Validating monitoring when services crash, hang, or degrade
+- level1: Resources and Performance
+  level2:
+  - Measuring startup time, time-to-ready, and shutdown duration
+  - Analyzing high CPU, busy loops, and resource contention
+  - Diagnosing memory growth, memory leaks, and out-of-memory kills
+  - Limits on file descriptors, handles, threads, and child processes
+  - Evaluating disk I/O, log volume growth, and data files
+  - Analyzing network connections, DNS, timeouts, and ephemeral port exhaustion
+  - Resource caps with cgroups, Windows Job Objects, and OS controls
+  - Impact of scheduling priority and resource limits on stability
+  - Establishing baselines and comparing before/after changes
+- level1: Troubleshooting Incidents
+  level2:
+  - Workflow for scoping impact and gathering initial evidence
+  - Service runs manually in a shell but fails as a background service
+  - Service fails to auto-start after reboot or login
+  - Access denied due to account, ACL, or OS confinement policies
+  - Failures caused by missing environment variables, working dirs, or paths
+  - Service unready due to DNS, ports, certificates, or dependencies
+  - 'Service starts and exits immediately: analyzing exit codes'
+  - Service hangs, refuses to stop, or leaves orphaned child processes
+  - Service enters a restart loop and isolating the root cause
+  - Correlating logs, effective configs, and recent changes to confirm cause
+- level1: Deployment and Upgrades
+  level2:
+  - Packaging binaries, configurations, and service definitions
+  - 'Ordering installation: accounts, permissions, data dirs, and registration'
+  - Pre-deployment checks and verifying currently running versions
+  - Controlled shutdown and draining in-flight work
+  - Replacing binaries, reloading configs, and post-upgrade health checks
+  - Managing data schema changes and rollback compatibility
+  - Rolling out across multiple hosts while minimizing downtime
+  - Uninstalling services, cleaning up accounts, and data retention policies
+  - Handling OS updates that alter service-manager behavior
+- level1: Operations Automation
+  level2:
+  - Designing idempotent admin commands that verify target state
+  - Automating Linux services with shell scripts and config management
+  - Automating Windows services with PowerShell and CIM
+  - Automating macOS services with launchctl and plist management
+  - Remote execution, authentication, and scoping admin privileges
+  - Managing services across fleets with concurrency limits
+  - Detecting configuration drift against desired baselines
+  - Testing service definitions and lifecycles in CI pipelines
+- level1: Specialized Environments
+  level2:
+  - Managing services inside virtual machines and dev environments
+  - Running systemd in WSL depending on environment configuration
+  - Distinguishing in-container service lifecycles from container lifecycles
+  - PID 1, signal forwarding, and reaping zombie processes in containers
+  - Running services on headless hosts without active desktop logins
+  - Differences across workstations, servers, and domain-joined hosts
+  - Limitations of CI environments when testing OS service managers
+  - Verifying features against exact OS and service-manager versions
+- level1: Backup and Recovery
+  level2:
+  - Identifying configs, service definitions, data, and secrets to protect
+  - Backing up permissions, referenced accounts, and required dependencies
+  - Restoring a service on a new host and remapping execution identities
+  - Restoring configurations and data in a consistent state
+  - Rolling back failed config changes or upgrades
+  - Testing recovery from host loss, disk failure, and config corruption
+  - Validating recovery time objectives and acceptable data loss
+- level1: Operational Procedures
+  level2:
+  - Maintaining a service catalog with purpose, owners, and criticality
+  - Documenting install, start, stop, and health-check procedures
+  - Building symptom-driven troubleshooting runbooks
+  - Managing maintenance windows, change control, and rollback plans
+  - Periodically auditing accounts, permissions, certs, and log usage
+  - Recording operational changes and on-call shift handoffs
+  - Conducting post-incident reviews and tracking action items
+  - Auditing redundant, unowned, or outdated service configurations
+- level1: Hands-On Practice
+  level2:
+  - Running a background app under a dedicated account on all three OSes
+  - Creating a systemd service and configuring auto-start on boot
+  - Practicing drop-ins, dependencies, and user-level systemd services
+  - Creating socket, timer, and template units for concrete scenarios
+  - Simulating crashes, restart limits, watchdogs, and journal logs on Linux
+  - Installing a Windows Service and verifying account and resource ACLs
+  - Configuring Windows Recovery, dependencies, and inspecting SCM events
+  - Creating a LaunchDaemon and LaunchAgent with validated plist files
+  - Diagnosing launchd jobs with bad permissions, env issues, and KeepAlive loops
+  - Building health monitoring and simulating a running but unresponsive service
+  - Performing an upgrade, rollback, and restore onto a replacement host
+  - Documenting an ops profile comparing the same service on Linux, Windows, and macOS

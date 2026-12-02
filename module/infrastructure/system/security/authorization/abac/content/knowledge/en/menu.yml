@@ -1,0 +1,324 @@
+menu:
+- level1: Foundations
+  level2:
+  - What ABAC Is and the Attribute-Based Authorization Problem
+  - Distinguishing Authentication, Authorization, and Policy Evaluation
+  - Why Static Permissions Struggle with Changing Context
+  - Subjects, Resources, Actions, and Environment
+  - How Attributes and Policies Differ
+  - Comparing ABAC with ACL, RBAC, ReBAC, and PBAC
+  - Benefits, Costs, and When ABAC Is Unnecessary
+  - End-to-End Example and Learning Roadmap
+- level1: Decision Model
+  level2:
+  - 'Request Model: Subject-Action-Resource-Context'
+  - Allow, Deny, and Extended Evaluation Outcomes
+  - Default Deny and the Principle of Least Privilege
+  - Distinguishing Having an Attribute from Satisfying a Policy Condition
+  - Applicability Scope and Rule Conditions
+  - Access Rights as a Function of Data and Policy at a Point in Time
+  - Decoupling Access Decisions from Business Operations
+  - Security Invariants and System Trust Boundaries
+- level1: Attribute Design
+  level2:
+  - Naming, Namespaces, and Defining Attribute Semantics
+  - 'Data Types: Strings, Numbers, Timestamps, Booleans, and Identifiers'
+  - Single-Valued, Multi-Valued, and Set Attributes
+  - Distinguishing Missing Attributes, Null Values, and Empty Sets
+  - Canonical Values, Case Sensitivity, and Time Formats
+  - Base Attributes, Derived Attributes, and Dependency Relationships
+  - Attribute Sensitivity, Provenance, and Trust Levels
+  - Schemas, Attribute Dictionaries, and Data Ownership
+  - Attribute Versioning and Policy Compatibility
+- level1: Subject Attributes
+  level2:
+  - Stable Identity, Account Status, and Subject Type
+  - Department, Title, Groups, and Memberships
+  - Roles and Granted Permissions as Inputs to ABAC
+  - Authentication Assurance Level, Device Trust, and Session State
+  - Employment Relationship, Certifications, and Eligibility Criteria
+  - Human Users, Service Accounts, and Workload Identities
+  - Direct Caller vs. Impersonated or Delegated Principal
+  - Trust Limits of Token Claims and Client-Supplied Data
+- level1: Resource Attributes
+  level2:
+  - Identifier, Resource Type, and Organizational Scope
+  - Owner, Managing Unit, and Accountable Party
+  - Data Classification, Sensitivity, and Security Labels
+  - Business State and Resource Lifecycle Stage
+  - Storage Region, Geographic Location, and Usage Scope
+  - Parent-Child Resources and Inherited Attributes
+  - Attributes Derived from Content or Relationships
+  - Preventing Users from Editing Labels to Escalate Privileges
+- level1: Actions and Context
+  level2:
+  - Building a Business-Aligned Action Catalog
+  - Mapping Technical Operations to View, Edit, Share, and Approve Rights
+  - Access Time, Time Zones, and Effective Time Windows
+  - Network Address, Location, and Trust Limits of Network Signals
+  - Device, Access Channel, and Execution Environment
+  - Risk Score and Step-Up Authentication Conditions
+  - Purpose of Use and Transaction Context
+  - Preventing Clients from Spoofing Environmental Attributes
+- level1: Attribute Sources
+  level2:
+  - Authoritative Sources vs. Reference Data Sources
+  - Sourcing Attributes from IdPs, Directories, Databases, and Business Systems
+  - Attributes Carried in Requests vs. Attributes Fetched on Demand
+  - Push, Pull, and Hybrid Attribute Collection Models
+  - Authenticating Issuing Sources and Protecting Integrity in Transit
+  - Resolving Multiple Sources Providing the Same Attribute
+  - Distinguishing Absent Data from Failing Attribute Sources
+  - Freshness, Trustworthiness, and Availability Contracts for Sources
+- level1: Attribute Lifecycle
+  level2:
+  - Provisioning Attributes upon Account or Resource Creation
+  - Updating Attributes on Business Events and Organizational Changes
+  - Revoking, Expiring, and Removing Stale Attributes
+  - Handling Group Transfers, Offboarding, and Locked Accounts
+  - Resource Label Changes and Impact on Existing Access
+  - Data Synchronization, Reconciliation, and Resolving Source Drift
+  - Timestamps, Versioning, and Data Provenance Evidence
+  - Auditing Orphaned, Unused, or Semantically Duplicate Attributes
+- level1: Policy Expressions
+  level2:
+  - Expressing Rules as Conditions over Attributes
+  - Equality, Inequality, Greater-Than, and Ordering Comparisons
+  - Combining AND, OR, NOT and Operator Precedence Rules
+  - Membership, Set Intersection, Subset Checks, and Quantifiers
+  - Date/Time Conditions, Value Ranges, and String Patterns
+  - Comparing Subject Attributes Against Resource Attributes
+  - Type Coercion and Risks of Semantically Invalid Comparisons
+  - Helper Functions, Derived Attributes, and Side-Effect Limits
+  - Writing Readable, Testable Conditions Without Tangled Negations
+- level1: Evaluation Semantics
+  level2:
+  - Matching Applicable Policies to Request and Resource Types
+  - Evaluation Order and Short-Circuiting Conditions
+  - Behavior on Missing Attributes or Type Mismatches
+  - Distinguishing NotApplicable, Explicit Deny, and Evaluation Errors
+  - Translating Decision Outcomes into Fail-Safe Enforcement
+  - Mandatory Obligations and Failure Behavior When Unenforceable
+  - Advisory Information and Additional Requirements Attached to Decisions
+  - Avoiding Mixing Semantics Across Different Policy Languages and Engines
+- level1: Policy Combining
+  level2:
+  - Multiple Rules Applying Simultaneously to a Single Request
+  - 'Deny-Overrides vs. Permit-Overrides: Security Implications'
+  - Ordered Combining and Rule-Ordering Dependency Risks
+  - Baseline Policies, Local Policies, and Bounded Exceptions
+  - Conjunction of Organization-Level and Resource-Level Policies
+  - Resolving Conflicts and Overlapping Policies
+  - Verifying Effective Permissions After Combining Multiple Sources
+- level1: ABAC Architecture
+  level2:
+  - 'PEP: Policy Enforcement Point for Intercepting and Enforcing Decisions'
+  - 'PDP: Policy Decision Point for Evaluating Policies and Returning Decisions'
+  - 'PAP: Policy Administration Point for Authoring, Approving, and Publishing'
+  - 'PIP: Policy Information Point for Supplying Evaluation Attributes'
+  - Separating Responsibilities Between Policy Stores and Attribute Stores
+  - End-to-End Request Lifecycle from Ingestion to Enforcement
+  - Request-Response Contracts Between PEP and PDP
+  - Separating the Administration Plane from the Decision Plane
+- level1: Deployment and Enforcement
+  level2:
+  - Enforcing Checks at API Gateways, Services, and Data Access Layers
+  - Centralized PDP, Embedded PDP, Sidecar, and Hybrid Topologies
+  - Internal Libraries and Risks of Inconsistency Across Applications
+  - Covering Every Access Path, Including Secondary Endpoints and Legacy APIs
+  - Enforcing Obligations for Data Masking, Audit Logging, and Scope Limits
+  - Synchronous Access, Background Jobs, and Event-Driven Flows
+  - Service-to-Service On-Behalf-Of Calls and Preventing Confused Deputy
+  - Subscriptions and Long-Lived Connections When Permissions Change
+  - Limitations of Hiding UI Elements or Client-Side Checks Alone
+- level1: Data Protection
+  level2:
+  - Object-Level Authorization and Record-Filtering Predicates
+  - Field-Level Authorization and Sensitive Data Masking
+  - Pre-Query Filtering vs. Post-Fetch Filtering
+  - Pagination, Search, and Aggregations Within Authorized Scope
+  - Translating Policies to Query Filters and Expressiveness Limits
+  - Permissions for Creation, Updates, and State Transitions
+  - Batch Operations, Data Exports, and Per-Item Authorization
+  - Search Indexes, Reports, and Derived Data Replicas
+- level1: Tenant Isolation
+  level2:
+  - Tenant as a Mandatory Isolation Attribute and Boundary
+  - Binding Tenant Context Across Subject, Resource, and Request
+  - Multi-Tenant Users and Safe Context Switching
+  - Never Trusting Client-Asserted tenant_id Values
+  - Ensuring Baseline Isolation Policies Cannot Be Overridden Locally
+  - Controlled Cross-Tenant Sharing and Platform-Wide Administration
+  - Tenant Isolation in Caches, Logs, and Policy Distribution
+- level1: Hybrid Access Models
+  level2:
+  - RBAC for Baseline Permissions Augmented with ABAC Conditions
+  - Resource-Scoped Roles Instead of Purely Global Roles
+  - Combining ACLs with Dynamic Contextual Conditions
+  - Representing Ownership, Membership, and Collaboration in ABAC
+  - 'ABAC and ReBAC: Attributes Derived from Relationship Graphs'
+  - Mapping Classification Labels and Mandatory Access Controls
+  - Choosing Model Boundaries to Prevent Overly Complex Policies
+- level1: Delegation and Consent
+  level2:
+  - Permissions of the Delegate vs. the Delegating Principal
+  - Scoping Delegation by Resource, Action, and Expiration
+  - Preventing Delegators from Granting Beyond Their Own Rights
+  - User Consent as a Scoped Authorization Condition
+  - Purpose Changes and Consent Validity
+  - Revoking Delegations, Shares, and Temporary Grants
+  - Distinguishing Access Decisions from Consent Lifecycle Management
+- level1: XACML
+  level2:
+  - Role of XACML in Policy Representation and Interchange
+  - Request Context and Attribute Categories
+  - Rule, Policy, PolicySet, and Target
+  - AttributeDesignator, AttributeSelector, and Value Bags
+  - Conditions, Data Types, and Evaluation Functions
+  - Permit, Deny, NotApplicable, and Indeterminate
+  - Rule-Combining and Policy-Combining Algorithms
+  - Obligations and Advice During Enforcement
+  - Profiles, Interoperability, and Practical Limits to Validate
+- level1: Policy Languages
+  level2:
+  - Distinguishing the ABAC Model from Languages and Evaluation Engines
+  - Representing Policies via Configuration Data vs. Purpose-Built DSLs
+  - Rego and the Input-Data-Decision Evaluation Model
+  - Cedar and the Principal-Action-Resource-Context Model
+  - Schemas, Type Checking, and Language Expressiveness Limits
+  - Embedded Policy Languages vs. Standalone Evaluation Engines
+  - Result Conventions, Error Handling, and Engine Contracts
+  - Criteria for Readability, Testability, and Operational Viability
+- level1: Policy Design
+  level2:
+  - Translating Business Requirements into Decision Tables
+  - Starting from Invariants and Explicit Must-Deny Scenarios
+  - Organizing Policies by Business Domain and Resource Type
+  - Reusing Common Rules Without Obscuring Intent
+  - Keeping Policies Concise, Clearly Named, and Traceable to Requirements
+  - Managing Exceptions, Expirations, and Approval Ownership
+  - Documenting Assumptions, Attribute Dependencies, and Edge Cases
+- level1: Policy Distribution
+  level2:
+  - Managing Policies as Versioned Source Code
+  - Review, Approval, and Separation Between Authoring and Publishing
+  - Bundling Policies, Schemas, and Reference Data Synchronously
+  - Source Authentication, Signatures, and Bundle Integrity
+  - Staged Rollouts and Tracking Active Versions per PDP
+  - Atomic Updates, Rollbacks, and Last-Known-Good Policy Bundles
+  - Preventing Version Skew Across Policies, Attributes, and Applications
+- level1: Consistency and Caching
+  level2:
+  - Attribute Freshness vs. Decision Freshness
+  - Including All Decision-Affecting Inputs in Cache Keys
+  - Cache TTLs and Event-Driven Invalidation
+  - Revoking Access While Caches, Replicas, or Tokens Hold Stale State
+  - Synchronizing Policies and Attributes Across Distributed Systems
+  - TOCTOU Gaps Between Evaluation Time and Resource Mutation
+  - Re-Checking Authorization During Transactions and Long-Running Tasks
+  - Distinguishing Policy Caches, Attribute Caches, and Decision Caches
+- level1: Performance
+  level2:
+  - Latency Budgets and Authorization Overhead on Request Paths
+  - Indexing and Selecting Candidate Policies Before Condition Evaluation
+  - Eliminating Repeated Attribute Lookups and the N+1 Problem
+  - Batch Evaluation for Listings and Bulk Operations
+  - Preprocessing, Compilation, and Partial Evaluation
+  - Bounding Expression Complexity, Graph Depth, and Input Size
+  - Benchmarking with Realistic Request Distributions and Data Volumes
+- level1: Failures and Availability
+  level2:
+  - Timeouts and Failures When Calling PDPs or Attribute Sources
+  - Failing Closed Safely When Authorization Cannot Be Determined
+  - Distinguishing System Errors from Policy Denials
+  - PDP Failover and Falling Back to Last-Known-Valid Policies
+  - Retries, Circuit Breakers, and Load Shedding
+  - Explicitly Scoped Degraded Modes That Never Auto-Grant Access
+  - Targets for Latency, Availability, and Revocation Propagation Time
+- level1: Securing the ABAC System
+  level2:
+  - Threat Modeling PEP, PDP, PAP, and PIP Components
+  - Spoofing or Tampering with Attributes to Escalate Privileges
+  - Bypassing the PEP via Direct Data Access Paths
+  - Expression Injection and Executing Untrusted Policies
+  - Crafted Inputs Causing Evaluation Engine Resource Exhaustion
+  - Administrative Takeover, Policy Tampering, and Unauthorized Publishing
+  - Securing Transport, Service Authentication, and Operational Privileges
+  - Break-Glass Emergency Access with Approval, Expiration, and Audit Trails
+- level1: Privacy and Governance
+  level2:
+  - Collecting Only the Minimum Attributes Required for Decisions
+  - Classifying Sensitive Attributes and Restricting Visibility
+  - Avoiding Logging Full Sensitive Values in Logs and Error Messages
+  - Purpose Limitation, Retention Windows, and Data Lifecycle
+  - Inference Risks from Observing Allow/Deny Decisions
+  - Assigning Owners for Attributes, Policies, and Enforcement Points
+  - Periodic Reviews of Access Scope and Attribute Data Quality
+- level1: Testing Strategy
+  level2:
+  - Subject-Resource-Action-Context Test Matrices
+  - Permit, Deny, and NotApplicable Test Cases
+  - Missing, Malformed, Expired Attributes and Failing Data Sources
+  - Time Boundaries, Time Zones, and State Transition Moments
+  - Conflicting Policies, Exceptions, and Combining Algorithms
+  - Testing Tenant Isolation and Attribute-Tampering Escalation Attempts
+  - PEP-PDP-PIP Integration Testing and Obligation Enforcement
+  - Testing Stale Caches, Revocation, and Concurrent Updates
+  - Load, Overload, and Component-Failure Testing
+- level1: Policy Analysis
+  level2:
+  - Pre-Release Schema, Syntax, and Type Validation
+  - Detecting Unreachable, Redundant, and Overlapping Rules
+  - Property-Based Testing for Security Invariants
+  - Mutation Testing to Catch Missing Policy Conditions
+  - Differential Testing Between Old and New Policy Versions
+  - 'Impact Analysis: Who Gains Access and Who Loses Access'
+  - Distinguishing Test Evidence from Formal Verification Guarantees
+- level1: Logging and Explainability
+  level2:
+  - Logging Requests, Outcomes, and Decision Reasons at Appropriate Detail
+  - Tracing Policy Versions and Attribute Sources Used per Decision
+  - Explaining Which Rule Permitted or Denied a Request
+  - Giving User Feedback Without Leaking Sensitive Policy Internals
+  - Correlating Audit Trails Across PEP, PDP, PIP, and Business Actions
+  - Metrics for Latency, Error Rates, and Decision Drift
+  - Detecting Unexpected Permission Shifts After a Policy Release
+  - Protecting Log Integrity, Access Controls, and Retention
+- level1: Operations and Incidents
+  level2:
+  - Inventorying Running Policy Versions, PDPs, and Enforcement Points
+  - Detecting Stale Attributes and Divergent Data Sources
+  - Investigating Over-Permissioning and False-Deny Incidents
+  - Scoping Blast Radius by Policy, Tenant, Subject, and Resource
+  - Rolling Back Policies and Invalidating Affected Caches
+  - Preserving Evidence and Reproducing Historical Decisions
+  - Adding Regression Tests and Fixing Governance After Incidents
+- level1: Migrating to ABAC
+  level2:
+  - Inventorying Existing Permissions and Scattered Application Rules
+  - Building an Attribute Dictionary and Identifying Authoritative Sources
+  - Selecting a Pilot Business Domain and Core Invariants to Protect
+  - Mapping Existing ACLs or RBAC Rules into Governed Policies
+  - Running Shadow Evaluation and Analyzing Decision Diffs
+  - Incrementally Cutting Over Enforcement Points with Monitoring and Rollback
+  - Retiring Legacy Rules Once New Access Paths Are Verified
+- level1: Design Scenarios
+  level2:
+  - 'Human Resources: Departments, Management Chains, and Sensitive Records'
+  - 'Healthcare: Care Relationships, Purpose of Use, and Break-Glass Access'
+  - 'Finance: Transaction Limits, Workflow States, and Separation of Duties'
+  - 'Multi-Tenant SaaS: Subscription Tiers, Memberships, and Shared Resources'
+  - 'Document Repositories: Classification Labels, Ownership, and Sharing Rights'
+  - 'Workloads: Service Identities, Deployment Environments, and Data Sensitivity'
+  - 'Remote Access: Device Posture, Time Windows, and Risk Levels'
+  - Analyzing When to Combine ABAC with RBAC or ReBAC
+- level1: Hands-On Practice
+  level2:
+  - Designing a Data Domain and Permission Matrix for a Document System
+  - Building an Attribute Schema and Test Dataset
+  - Authoring Permit, Deny, and Time-Bounded Exception Policies
+  - Designing Decision Contracts and PEP Placement
+  - Integrating Attribute Sources and Handling Missing or Stale Data
+  - Simulating Permission Revocation, Stale Caches, and Label Changes
+  - Regression Testing and Comparing Impact Across Policy Versions
+  - Reviewing Architecture End-to-End from Requirements to Test Evidence

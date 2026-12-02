@@ -1,0 +1,364 @@
+menu:
+- level1: Big Picture
+  level2:
+  - What Data Integration Is and What Problems It Solves
+  - From Scattered Data to Unified Actionable Information
+  - 'Running Example: Syncing Customers, Orders, and Revenue Reports'
+  - Sources, Targets, Connectors, and Data Pipelines
+  - 'Pipeline Stages: Extract, Transform, Load, and Verify'
+  - Operational Data Integration vs. Analytical Data Integration
+  - Distinguishing Data Integration, Application Integration, and Messaging
+  - Data Freshness, Completeness, Accuracy, and Consistency
+  - When to Integrate Data vs. Querying the Source Directly
+  - Core Terminology Groups and Learning Path for the Module
+- level1: Problem Discovery
+  level2:
+  - Identifying Consumers, Purpose, and Data-Driven Decisions
+  - Inventorying Source Systems, Target Systems, and Data Owners
+  - Identifying Entities, Keys, Relationships, and Business Semantics
+  - Selecting the System of Record for Each Data Domain
+  - Data Scope, Granularity, and Required History Retention
+  - Update Frequency, Acceptable Latency, and Completion Deadlines
+  - Initial Volume, Growth Rate, and Peak Load Characteristics
+  - Retention Policies, Access Controls, and Sensitive Data
+  - Determining Sync Direction and Field-Level Update Ownership
+  - 'Acceptance Criteria: Complete Records, Accurate Values, and Timeliness'
+  - Assessing Dependencies, Source Limits, and Upstream Change Impact
+- level1: Integration Architecture
+  level2:
+  - 'ETL: Extract, Transform, and Load'
+  - 'ELT: Extract, Load, and Transform at the Target'
+  - Comparing ETL and ELT on Processing Power, Governance, and Cost
+  - Batch, Micro-Batch, and Continuous Streaming Processing
+  - One-Way, Two-Way, and Multi-Source Consolidation Patterns
+  - Push-Based vs. Pull-Based Data Ingestion
+  - 'Data Replication vs. Data Federation: Two Approaches'
+  - Data Virtualization and Limitations Without Replication
+  - Data Warehouses, Data Lakes, and Target Storage Roles
+  - 'Reverse ETL: Feeding Analytical Data Back to Operational Systems'
+  - Point-to-Point Integration vs. Hub-and-Spoke Orchestration
+  - Separating Raw, Staging, and Curated Data Zones
+- level1: Sources and Targets
+  level2:
+  - 'Relational Databases: Tables, Keys, and Source Transactions'
+  - 'NoSQL Databases: Flexible Schemas and Access Models'
+  - Local Files, Shared Directories, and Object Storage
+  - APIs, External Services, and SaaS Applications
+  - Queues, Topics, and Event Logs as Data Sources
+  - Targets for Transactions, Analytics, Search, and Caching
+  - Connectors and Responsibility Boundaries with Transformers
+  - 'Reading from Replicas vs. Primary Systems: Latency and Load'
+  - History Access, Replayability, and Change Detection Capabilities
+  - Building a Source-Target Matrix by Format, Velocity, and Guarantees
+- level1: Data Contracts
+  level2:
+  - 'Data Contracts: Structure, Semantics, and Quality Commitments'
+  - Schemas, Data Types, and Validation Constraints
+  - Business Keys, Surrogate Keys, and Cross-System Identifiers
+  - Source-to-Target Field Mapping and Transformation Specifications
+  - Distinguishing Missing Fields, Nulls, Empty Strings, and Defaults
+  - Numeric Precision, Currency, Units of Measure, and Rounding Rules
+  - Timestamps, Time Zones, Effective Times, and Business Dates
+  - Character Encodings, Collation Rules, and Text Normalization
+  - Schema Ownership and Change Approval Workflows
+  - Backward Compatibility, Forward Compatibility, and Multi-Version Coexistence
+  - 'Adding, Renaming, Retyping, and Removing Fields: Impact Analysis'
+  - 'Contract Violations: Reject vs. Quarantine Strategies'
+- level1: Files and Formats
+  level2:
+  - 'CSV: Delimiters, Quotes, Newlines, and Header Rows'
+  - 'JSON: Objects, Arrays, Nested Structures, and Line-Delimited Data'
+  - 'XML: Namespaces, Schemas, and Parsing Strategies'
+  - 'Row-Oriented vs. Columnar Formats: Purpose and Trade-offs'
+  - 'Avro and Parquet: Choosing the Right Integration Format'
+  - Data Compression, File Sizing, and Read Overhead
+  - Directory Partitioning by Date or Business Key
+  - 'In-Progress vs. Completed Files: Signaling Readiness for Ingestion'
+  - Manifests, Record Counts, and Integrity Checksums
+  - File Naming, Export IDs, and Duplicate File Detection
+  - Corrupt Files, Bad Records, and Partial Re-Reading
+- level1: Database Connectivity
+  level2:
+  - 'JDBC: Connecting, Querying, and Reading Results in Java'
+  - Query Parameters and Safe Data Type Mapping
+  - Cursor-Based Streaming Reads and Memory Bounds
+  - Fetch Size and Driver-Specific Behavior
+  - Offset Pagination vs. Keyset Pagination
+  - Column Projection, Filter Predicates, and Indexes for Extraction
+  - Isolation Levels and Consistent Snapshots Under Concurrent Writes
+  - Reading Multiple Related Tables and Point-in-Time Skew Risks
+  - Connection Management, Timeouts, and Query Cancellation
+  - Read-Only Accounts and Limiting Impact on Source Systems
+  - Reading Special Data Types and Verifying Target Representability
+- level1: API Ingestion
+  level2:
+  - Designing API Extractors Aligned with Source Contracts
+  - Page-Number, Offset, and Cursor-Based Pagination
+  - Paginating Safely While Source Data Continues to Change
+  - Filtering by Update Timestamp and Time Windows
+  - Rate Limits, Quotas, and Handling Retry-After Responses
+  - Authentication, Token Refresh, and Secret Management
+  - Timeouts, Retries, and Distinguishing Transient vs. Data Errors
+  - Fetching Related Resources While Avoiding N+1 Query Loops
+  - Receiving Change Notifications via Webhooks and Reconciling with Source
+  - Persisting Cursors, Sync Markers, and Resuming After Interruptions
+  - Handling API Versioning, Field Deprecations, and Source Usage Limits
+- level1: Data Extraction
+  level2:
+  - Full Extraction and When to Use It
+  - Incremental Extraction and Change Tracking Requirements
+  - Selecting Record Sets, Columns, and Time Ranges for a Run
+  - Fixing Data Boundaries for Deterministic Extraction Scope
+  - Splitting Sources into Independent Key Ranges or Partitions
+  - Coordinating Initial Snapshots with Ongoing Changes
+  - Preserving Raw Data for Auditing and Reprocessing
+  - Attaching Lineage, Run IDs, and Extraction Timestamps
+  - Throttling Read Throughput to Protect Source Systems
+  - Distinguishing Read Failures, Missing Data, and Empty Result Sets
+  - Verifying Extraction Completeness Immediately Upon Completion
+- level1: Data Transformation
+  level2:
+  - Direct Field Mapping and Business-Rule Transformations
+  - Safe Type Casting and Detecting Precision Loss
+  - Normalizing Strings, Character Sets, Whitespace, and Casing
+  - Standardizing Timestamps, Currencies, Units, and Reference Codes
+  - Splitting, Merging, Flattening, and Nesting Data Structures
+  - 'Record Filtering: Intentional Exclusion vs. Data Loss'
+  - Data Enrichment Using Lookup Datasets
+  - Joining Datasets and Handling Missing Related Records
+  - Aggregation, Grouping, and Choosing Output Granularity
+  - Deduplication and Selecting the Surviving Record
+  - Entity Resolution and Cross-Source Identity Mapping Tables
+  - Canonical Data Models and Their Usage Boundaries
+  - Deterministic, Versioned, and Testable Transformation Rules
+- level1: Data Quality
+  level2:
+  - 'Quality Dimensions: Accuracy, Completeness, Validity, Uniqueness, and Timeliness'
+  - Data Profiling Before Defining Quality Rules
+  - Checking Required Fields, Value Domains, and Formats
+  - Checking Unique Keys and Referential Integrity
+  - Cross-Field, Cross-Table, and Business Rule Checks
+  - Detecting Anomalies and Distribution Drift
+  - Distinguishing Missing Values, Late Data, and Not-Applicable Fields
+  - Choosing Acceptance Thresholds, Alert Levels, and Pipeline Stop Conditions
+  - Quarantining Invalid Records and Preserving Traceability Evidence
+  - Fixing Data at Source vs. In-Pipeline and Approval Responsibilities
+  - Measuring Data Quality by Source, Partition, and Run
+  - Preventing Bad Data from Propagating to Downstream Consumers
+- level1: Data Loading
+  level2:
+  - Inserts, Updates, Deletes, and Full Table Replacement
+  - 'Upsert: Combining Insert or Update by Defined Keys'
+  - Staging Areas and Pre-Publication Validation
+  - Row-by-Row, Batch, and Bulk Loading Mechanisms
+  - Transaction Boundaries and Commit Batch Sizing
+  - Unique Constraints and Preventing Duplicates During Reloads
+  - Load Ordering for Parent Tables, Child Tables, and Reference Data
+  - Partition Replacement and Atomic Publication of Complete Datasets
+  - Field-Level Updates and Preserving Target-Owned Columns
+  - Handling Soft Deletes, Hard Deletes, and Policy-Driven Deletions
+  - Partial Load Success and Identifying Segments to Reprocess
+  - Verifying Readability and Usability After Loading
+  - Storing Current State vs. Historical Change Logs by Use Case
+  - Overwrites vs. Historical Versioning (SCD Type 1 / Type 2)
+  - Effective Intervals, Current Flags, and Late-Arriving Updates
+- level1: Batch Processing
+  level2:
+  - Jobs, Steps, and Execution Runs
+  - Choosing Schedules, Data Windows, and Completion Deadlines
+  - Run Parameters and Identifying an Input Dataset
+  - Chunk-Oriented Read, Transform, and Write Processing
+  - Commit Checkpoints, Progress Persistence, and Restartability
+  - Sequential Dependencies and Parallelizable Branches
+  - Partitioning Batches by Key, Date, or Data Range
+  - Preventing Overlapping Runs on the Same Data Scope
+  - Handling Empty Batches, Late Files, and Incomplete Inputs
+  - Rerunning a Batch Without Duplicating Results
+  - Tracking Step-Level Status and Summarizing Batch Outcomes
+- level1: Incremental Sync
+  level2:
+  - Updated-At Columns, Sequence Numbers, and Versions as Change Markers
+  - High-Water Marks and Conditions for the Next Sync
+  - Using Tie-Breaker Keys for Records Sharing the Same Timestamp
+  - Capping Upper Bounds to Prevent Window Drift During Reads
+  - Overlapping Time Windows and Deduplication on Re-Read
+  - Long-Running Transactions and Missed Records with Timestamp Polling
+  - Handling Records Modified Multiple Times Between Syncs
+  - Detecting Deletions When Only Incremental Queries Are Available
+  - Persisting Progress Markers by Source, Table, and Partition
+  - Advancing Watermarks Only After Target Writes Are Committed
+  - Backfilling Historical Data Without Corrupting Current Progress
+  - Periodic Reconciliation to Detect Cumulative Drift
+- level1: Change Data Capture
+  level2:
+  - What Change Data Capture (CDC) Is and How It Differs from Polling
+  - Query-Based, Trigger-Based, and Transaction-Log CDC
+  - Insert, Update, Delete Events and Before/After Row Images
+  - Log Positions and Resume Offsets
+  - Initial Snapshots and Seamless Transition to Continuous Streaming
+  - Transaction Boundaries and Multi-Table Change Consistency
+  - Recognizing Deletes, Key Changes, and Tombstone Records
+  - Handling Schema Changes While the CDC Collector Is Running
+  - Log Retention Windows and Recovery When Offsets Expire
+  - Source Database Failover and CDC Collector Recovery
+  - 'Row-Level Change Events vs. Business Events: Different Semantics'
+  - Evaluating Access Permissions, Operational Cost, and Source Impact
+- level1: Stream Integration
+  level2:
+  - Unbounded Data Streams and Continuous Processing Models
+  - Event Time vs. Processing Time
+  - Late Data, Out-of-Order Events, and Clock Skew
+  - Time Windowing for Continuous Stream Aggregations
+  - Event-Time Watermarks and Lateness Bounds
+  - Stateless vs. Stateful Stream Transformations
+  - Stream Lookups, Enrichment, and Stream-to-Stream Joins
+  - Key-Based Partitioning and Ordering Guarantees
+  - Backpressure Handling When Target Systems Slow Down
+  - State Checkpointing, Recovery, and Input Replay
+  - Side-Effecting Replays and Protecting Downstream Targets
+  - Boundaries Between CDC Collectors, Brokers, and Stream Processors
+- level1: Data Consistency
+  level2:
+  - Immediate Consistency vs. Eventual Consistency in Pipelines
+  - Transaction Boundaries Across Source Reads, Target Writes, and Progress State
+  - Delivery Guarantees vs. Data Effect Semantics (At-Least-Once, Exactly-Once)
+  - Idempotency for Safe Reloads Without Duplicate Effects
+  - Lost Progress, Duplicate Deliveries, and Unacknowledged Successful Writes
+  - Multi-Table Snapshots and Cross-Entity Integrity
+  - Update Ordering and Versioning to Prevent Stale Overwrites
+  - Write Conflicts When Two Systems Modify the Same Entity
+  - Source Precedence Rules and Field-Level Ownership
+  - Last-Write-Wins Strategy and Limitations of Timestamps
+  - Preventing Echo Loops in Bidirectional Synchronization
+  - 'Outbox, Inbox, and Distributed Transactions: Handling Atomic Boundaries'
+- level1: Workflow Orchestration
+  level2:
+  - Modeling Task Dependencies as a Directed Acyclic Graph (DAG)
+  - Time-Based, Event-Based, and Data-Availability Scheduling
+  - Start, Completion, and Publication Conditions for Each Step
+  - Passing Parameters, Run IDs, and Data Scopes Across Steps
+  - Parallel Execution of Independent Branches and Join Barriers
+  - Concurrency Limits and Avoiding Resource Contention
+  - 'Step-Level Retries vs. Pipeline-Level Retries: Blast Radius'
+  - Pausing, Canceling, and Resuming Active Workflows
+  - Environment-Specific Configuration and Pipeline Versioning
+  - Distinguishing Orchestrators, Schedulers, and Execution Engines
+- level1: Recovery and Reprocessing
+  level2:
+  - Classifying Connectivity, Format, Quality, and Business Errors
+  - Bounded Retry Policies, Backoff Delays, and Jitter
+  - Checkpoints and Durable State Persistence
+  - Rerun, Resume, Replay, and Historical Backfill Explained
+  - Recovering from Failures Mid-Batch or Mid-Transaction
+  - Quarantining Bad Records While Tracking Output Completeness
+  - Repairing Failed Data and Reintroducing It into the Pipeline
+  - Reprocessing After Transformation Rule Version Changes
+  - Publishing After Verification to Avoid Exposing Partial Data
+  - Rollback or Compensating Actions When Bad Data Is Published
+  - Failure Scenario Matrices and Criteria to Prove Recovery
+- level1: Performance and Scaling
+  level2:
+  - Measuring Throughput, Latency, and End-to-End Duration per Stage
+  - Pinpointing Bottlenecks in Source, Network, Transform, and Target
+  - Sharding Work by Key, Value Range, or Time Partition
+  - Data Skew and Straggler Partitions
+  - Parallelism Limits from Locks, Ordering, and Transactions
+  - Tuning Batch Sizes, Fetch Sizes, and Connection Counts
+  - Streaming Reads to Bound Memory on Large Datasets
+  - Reducing Data Transfer via Source Filtering and Column Projection
+  - Pushdown Processing to Source or Target and Safety Limits
+  - Cached Lookups and Risks of Stale Reference Data
+  - Compression, Network Transfer, Storage, and Query Costs
+  - Load Throttling and Capacity Planning for Data Growth
+- level1: Metadata Management
+  level2:
+  - Technical, Business, and Operational Metadata
+  - Data Catalogs and Dataset Discoverability
+  - Data Dictionaries, Metric Definitions, and Ownership
+  - Data Lineage from Source Columns to Output Fields
+  - Tracking Schema, Transformation Rule, and Configuration Versions
+  - Run IDs and Record-Level or Batch-Level Audit Trails
+  - Impact Analysis for Source Column or Formula Changes
+  - Storing Reconciliation, Quality Evidence, and Error Resolution Decisions
+  - Metadata Retention and Reproducing Historical Results
+- level1: Security and Governance
+  level2:
+  - Data Classification and Defining Trust Boundaries
+  - Least-Privilege Permissions for Source Readers and Target Writers
+  - Secret Management, Credential Rotation, and Environment Isolation
+  - Encryption in Transit and Protection at Rest
+  - Data Masking, Tokenization, and Limiting PII Exposure
+  - Filtering Sensitive Fields Before Transferring to Target Systems
+  - Keeping Secrets Out of Logs, Error Files, and Staging Areas
+  - Access Control for Quarantined Data and Historical Archives
+  - Retention Policies, Data Deletion, and Propagating Erasure Requests
+  - Tenant Isolation and Preventing Cross-Environment Data Mixing
+  - Audit Logs and Approval Accountability for Pipeline Changes
+- level1: Monitoring and Operations
+  level2:
+  - Run Status, Step Status, and Per-Partition Progress
+  - Tracking Records Read, Transformed, Written, Skipped, and Quarantined
+  - Data Freshness and Sync Lag Relative to Source
+  - Change Rate, Sync Latency, and Backlog Drain Time
+  - Detecting Zero-Record Runs and Hung Pipelines
+  - Alerting on Schema Drift, Quality Drops, and Row Count Discrepancies
+  - Measuring Execution Time, Resource Utilization, and Cost
+  - Distinguishing System Reachability from Data Readiness
+  - Service Level Agreements and Indicators Aligned with Business Needs
+  - Incident Response Runbooks, Ownership, and Rerun Conditions
+  - Operational Handover with Source-Target Diagrams and Recovery Guides
+- level1: Testing and Reconciliation
+  level2:
+  - Unit Testing Individual Mapping and Transformation Rules
+  - Contract Testing Between Data Producers and Consumers
+  - Golden Datasets and Verifiable Expected Outputs
+  - 'Boundary Testing: Nulls, Unicode, Time Zones, and High-Precision Numbers'
+  - Integration Testing Against Real Sources, Targets, and Connectors
+  - Testing Restarts, Reruns, and Partial Failure Handling
+  - Testing Duplicates, Late Arrivals, Deletions, and Schema Changes
+  - Reconciling Record Counts by Key, Date, and Partition
+  - Reconciling Monetary Totals, Business Metrics, and Distributions
+  - Row Hashing and Limitations Without Uniform Normalization
+  - Detecting Missing, Extra, and Mismatched Values Between Source and Target
+  - Load Testing, Security Testing, and Run-to-Run Isolation
+- level1: Data Migration
+  level2:
+  - One-Time Migration vs. Ongoing Operational Synchronization
+  - Profiling Legacy Data, Invalid Records, and Keys Requiring Conversion
+  - Designing Identity Mapping and Preserving Business Relationships
+  - Loading Initial Historical Data in Controlled Scopes
+  - Catching Up with Ongoing Changes During Migration
+  - Parallel Run Comparison Between Legacy and New Systems
+  - Choosing Cutover Timing and Write-Freeze Windows
+  - Defining Acceptance Criteria and Rollback Conditions
+  - Redirecting Reads, Writes, and Source Data Ownership
+  - Post-Cutover Verification and Decommissioning Temporary Sync
+  - Archiving Migration Evidence and Handling Legacy Data per Policy
+- level1: Implementation with Java
+  level2:
+  - Separating Source Readers, Transformers, Validators, and Target Writers
+  - Data Transfer Objects and Type Mapping Between Java and External Systems
+  - Choosing Libraries for File Parsing, JSON/XML, and Database Access
+  - JDBC Transaction Management and Handling Commit Failures
+  - 'Spring Batch: Roles of Job, Step, ItemReader, ItemProcessor, and ItemWriter'
+  - JobRepository, Run Parameters, and Restartability in Spring Batch
+  - Configuring Retry, Skip, and Rollback Based on Data Semantics
+  - Bounding Threads, Connections, and Memory in Parallel Execution
+  - Resource Cleanup, Graceful Shutdown, and Recording Final Status
+  - Separating Environment Configuration from Business Transformation Rules
+  - Choosing Off-the-Shelf Integration Tools vs. Custom Java Pipelines
+- level1: Capstone Practice
+  level2:
+  - Scoping the Customer, Order, and Revenue Consolidation Problem
+  - Defining Source-Target Specs, Data Contracts, and Quality Criteria
+  - Ingesting CSV into a Database via Staging and Validating Errors
+  - Batch-Reading Database Tables, Normalizing, and Loading to Target
+  - Ingesting Paginated APIs with Rate Limiting and Resume Checkpoints
+  - Building Incremental Sync with Fixed Boundaries and Deduplication
+  - Testing Deleted Records, Late Updates, and Schema Changes
+  - Experimenting with CDC Initial Snapshots and Continuous Change Streams
+  - Simulating Mid-Run Failures and Proving Recovery
+  - Reconciling Record Counts, Business Values, and Change History
+  - Building a Monitoring Dashboard and Quarantine Resolution Workflow
+  - Rehearsing Historical Load, Catch-Up Sync, and System Cutover
+  - Finalizing Design Docs, Test Suites, and Operational Handover

@@ -1,0 +1,424 @@
+menu:
+- level1: Introduction
+  level2:
+  - What is dataflow programming?
+  - Why express data dependencies instead of statement order?
+  - Computation nodes, data edges, and data units
+  - From simple expressions to data processing networks
+  - When does data readiness trigger a computation?
+  - Role of the runtime executor in orchestrating graphs
+  - Suitable problem domains and limitations of the model
+  - Distinguishing dataflow graphs from control flowcharts and architecture diagrams
+  - Learning roadmap from computation models to real programs
+- level1: Dataflow Graphs
+  level2:
+  - Representing computations as directed graphs
+  - Source nodes, transform nodes, and sink nodes
+  - Input ports, output ports, and connection contracts
+  - Edges representing dependencies and communication channels
+  - Data tokens and the meaning of a node firing
+  - Directed acyclic graphs (DAGs) versus graphs with feedback
+  - Fan-out, fan-in, and multi-input nodes
+  - Static graphs versus runtime-dynamic graphs
+  - Logical graphs versus physical execution plans
+  - Subgraphs, reusable components, and program boundaries
+  - Distinguishing record-level graphs from task-level graphs
+- level1: Execution Semantics
+  level2:
+  - Readiness conditions and node firing rules
+  - Consuming input tokens and emitting output tokens
+  - A single firing and the lifecycle of a node
+  - Dependency order versus actual runtime execution order
+  - Push-based data delivery versus pull-based demand
+  - Eager, lazy, and demand-driven execution
+  - Pure functions, side effects, and determinism
+  - Once-only firing, repeated firing, and duplicate data handling
+  - Ordering within a channel versus ordering across channels
+  - Distinguishing no-data-yet, end-of-stream, and error states
+  - Completing finite graphs versus operating unbounded streams
+  - Semantics of data, errors, cancellation, and channel closure
+- level1: Dataflow Models
+  level2:
+  - Static dataflow versus dynamic dataflow
+  - Task-based models versus token-based models
+  - Kahn Process Networks (KPN)
+  - Synchronous Dataflow (SDF) and fixed firing rates
+  - Cyclo-Static Dataflow (CSDF)
+  - Data-dependent rate models and conditional branching
+  - Tagged-token dataflow for distinguishing computation instances
+  - Iterative models, fixed points, and incremental computation
+  - Contrasting assumptions about channels, state, and schedulers
+  - Choosing a model by analysis and execution requirements
+- level1: Data and Contracts
+  level2:
+  - 'Defining processing units: values, records, micro-batches, or datasets'
+  - Port data types and node composability
+  - Schemas, required fields, and default values
+  - Distinguishing null values, missing fields, and absent tokens
+  - Data ownership and immutable value objects
+  - Copying, sharing, and reusing memory buffers
+  - Attaching keys, tags, and provenance metadata to records
+  - Representing errors as separate signals or typed data values
+  - Schema evolution and input contract validation
+  - Serializing data across process boundaries
+- level1: Transformations
+  level2:
+  - Transforming values with map
+  - Filtering records with filter
+  - Expanding one input into multiple outputs with flatMap
+  - Projecting fields, renaming, and converting data types
+  - Routing records into multiple branches by condition
+  - Broadcasting records to multiple processing branches
+  - Grouping by key and partitioning datasets
+  - Accumulating state with fold, reduce, and aggregate
+  - Emitting intermediate accumulations with scan
+  - Deduplication and bounding memory retention
+  - Sorting, limiting, and operators requiring stream termination
+  - Associativity, commutativity, and conditions for parallel reduction
+- level1: Stream Composition
+  level2:
+  - Merging streams while preserving data origin
+  - Pairing elements positionally with zip
+  - Combining latest values and emission contracts
+  - Joining by key and record matching conditions
+  - Inner joins, outer joins, and unmatched record handling
+  - Waiting for all inputs and handling rate skew
+  - Semantics when one input stream completes early
+  - Scatter-gather branching and result aggregation
+  - Output ordering and determinism requirements
+  - Bounding memory when joining unbounded streams
+- level1: Kahn Process Networks
+  level2:
+  - Sequential processes and FIFO channels in KPN
+  - Blocking reads and non-blocking writes in the theoretical model
+  - Unbounded channels and storage assumptions
+  - Determinism when individual processes are deterministic
+  - Relationship between execution schedules and observed outputs
+  - Modeling networks with feedback loops
+  - Distinguishing waiting for data, deadlock, and non-termination
+  - Impact of replacing unbounded channels with bounded queues
+  - Limits of resource and behavioral analysis for general networks
+  - When KPN is suitable for reasoning about programs
+- level1: Synchronous Dataflow
+  level2:
+  - Single firings and fixed production and consumption rates in SDF
+  - Token rates versus wall-clock throughput rates
+  - Balance equations on each graph edge
+  - Repetition vectors within an iteration cycle
+  - Balance conditions and limits of balance checks alone
+  - Constructing periodic static schedules
+  - Role of initial tokens on feedback cycles
+  - Schedulability, deadlocks, and initial state checks
+  - Computing buffer sizes from a chosen schedule
+  - Optimizing schedules for latency, memory, and parallelism
+  - Multi-rate signal processing network example
+  - Extending SDF to periodically varying rates in CSDF
+- level1: Dynamic Dataflow
+  level2:
+  - Data-dependent production and consumption rates
+  - Conditional branches, routing switches, and merges
+  - Presence or absence of tokens as control signals
+  - Repeated firings and tagging computation iterations
+  - Dynamic task spawning and runtime graph expansion
+  - Routing by key, payload type, or business condition
+  - Orchestrating when output counts are unknown ahead of time
+  - Impact on static scheduling and buffer bounds
+  - Managing resources when structure or volume shifts dynamically
+  - Trading flexibility against predictability
+- level1: Scheduling
+  level2:
+  - Identifying ready nodes from dependency graphs
+  - Static scheduling versus dynamic scheduling
+  - Executing DAGs in topological order
+  - Running independent branches in parallel
+  - Pipeline parallelism versus data-partition parallelism
+  - Task granularity and scheduling overhead
+  - Work distribution, fairness, and preventing starvation
+  - Preserving output order under out-of-order task completion
+  - Bounding active running tasks and queued tasks
+  - Avoiding blocking executor threads needed by dependent tasks
+  - Handling resource dependencies outside the dataflow graph
+  - Coordinating cancellation and whole-graph shutdown
+- level1: Flow Control and Backpressure
+  level2:
+  - Source rates, processing rates, and bottlenecks
+  - Bounded queues, unbounded queues, and resource consequences
+  - Backpressure and downstream demand signaling
+  - Blocking producers, throttling sources, and bounding in-flight work
+  - Policies to block, drop records, keep latest, or fail
+  - Distinguishing backpressure from rate limiting and throttling
+  - Batching, prefetching, and buffer sizing
+  - Slow branches affecting multicast delivery to multiple consumers
+  - Queue cycles and capacity-induced deadlocks
+  - Durable buffers, disk spilling, and usage limits
+  - Propagating backpressure across async or network boundaries
+  - Choosing overload policies when load exceeds sustained capacity
+- level1: Batch and Streaming
+  level2:
+  - Bounded datasets versus unbounded data streams
+  - Batch processing versus stream processing
+  - Per-record processing versus micro-batching
+  - Final results versus continuously updated results
+  - Blocking operators versus early-emitting operators
+  - Reusing graph models across batch and streaming
+  - Replayable sources versus non-replayable sources
+  - End of input, idle streams, and completion signals
+  - Latency, throughput, and result freshness requirements
+  - Limits of global operations on unbounded inputs
+- level1: State and Feedback
+  level2:
+  - Stateless nodes versus stateful nodes
+  - Local state, keyed state, and shared state
+  - Accumulating state across record sequences
+  - Single-assignment variables and data-wait synchronization
+  - Feedback edges, delay elements, and initial tokens
+  - Modeling loops using feedback dataflow edges
+  - Termination conditions, iteration bounds, and convergence criteria
+  - Guaranteeing state update ordering
+  - Determinism when state and side effects coexist
+  - State lifecycles, size limits, and retention TTLs
+  - State ownership when scaling parallelism
+  - Protecting immutability and avoiding shared mutable objects
+- level1: Time and Windows
+  level2:
+  - Event time versus processing time
+  - Timestamps and out-of-order record arrivals
+  - Watermarks and assumptions about stream progress
+  - Tumbling, sliding, and session windows
+  - Count-based windows versus time-based windows
+  - Keyed grouping within individual windows
+  - Result emission triggers
+  - Early firings, on-time results, and late updates
+  - Late-arriving data and allowed lateness bounds
+  - Accumulating, replacing, and retracting emitted results
+  - Timers and window state cleanup
+  - Interval joins and managing buffered pending records
+  - Impact of idle or slow sources on whole-graph progress
+- level1: Incremental Computation
+  level2:
+  - Full recomputation versus updating only affected outputs
+  - Tracking dependencies between inputs and derived outputs
+  - Cache invalidation when input data changes
+  - Propagating deltas through graph nodes
+  - Representing insertions, updates, and deletions
+  - Maintaining aggregations and joins incrementally on changes
+  - Feedback, recursive queries, and fixed points
+  - Monotonicity and convergence conditions in incremental models
+  - Transient values, progress tracking, and finalizing outputs
+  - Dynamic dependency graphs and adapting computation structure
+  - Trading state memory against recomputation cost
+  - Distinguishing incremental computation from general streaming
+- level1: Distributed Execution
+  level2:
+  - Mapping logical graphs onto physical processes and workers
+  - Scaling operators into parallel task instances
+  - Key partitioning, round-robin, and broadcast routing
+  - Shuffling and exchanging data over the network
+  - Keeping data local to compute and minimizing transfers
+  - Local ordering, per-key ordering, and global ordering limits
+  - Key skew, hot partitions, and load rebalancing
+  - Aligning branches running at different speeds or progress
+  - Bounding in-flight data across distributed processes
+  - Scaling resources dynamically and migrating state
+  - Detecting progress and termination in distributed graphs
+  - Boundaries among coordinator, workers, and state backends
+- level1: Faults and Recovery
+  level2:
+  - Classifying record errors, operator failures, and infrastructure faults
+  - Choosing between halting the graph, isolating branches, or dead-lettering
+  - Retries and conditions for safe idempotent re-execution
+  - Backoff, retry limits, and poison-pill records
+  - At-least-once, at-most-once, and exactly-once delivery semantics
+  - Replayable sources, offsets, and recovery checkpoints
+  - State snapshots and consistency between streams and state
+  - Coordinating checkpoints across branches and in-flight channels
+  - Restoring from checkpoints and handling replayed records
+  - Distinguishing consistent internal state from exactly-once external effects
+  - Transactional sinks, idempotent writes, and deduplication
+  - Canceling tasks, closing resources, and controlled shutdown
+  - Trade-offs among recovery time, storage size, and runtime overhead
+- level1: Graph Optimization
+  level2:
+  - Preserving semantics when rewriting graph structures
+  - Eliminating dead nodes and redundant computations
+  - Pushing filters and field projections closer to sources
+  - Operator fusion to reduce serialization and transfer overhead
+  - Splitting operators to increase parallelism and isolate slow stages
+  - Pre-aggregating partial results before network shuffles
+  - Reordering transformations when algebraic conditions hold
+  - Caching intermediate results and choosing materialization points
+  - Choosing join and partitioning strategies
+  - Optimizing with statistics, selectivity, and key distributions
+  - Tensions among fusion, backpressure, and fault recovery
+  - Reading execution plans to verify actual optimizations
+- level1: Program Design
+  level2:
+  - Translating requirements into sources, transformations, and sinks
+  - Defining observable outputs and required invariants
+  - Choosing data granularity, keys, and state boundaries
+  - Designing subgraphs with explicit port contracts
+  - Separating graph topology descriptions from execution engines
+  - Isolating side effects at controlled boundary nodes
+  - Specifying policies for errors, ordering, cancellation, and completion
+  - Designing connectors for databases, files, and external services
+  - Managing configurations, schemas, and graph versioning
+  - Reusing transformations without hiding implicit dependencies
+  - Assessing resource needs and operational constraints before deployment
+  - Documenting assumptions on data, timing, and replayability
+- level1: Dataflow in Java
+  level2:
+  - Expressing transformations with Function, Predicate, and functional interfaces
+  - Immutable data and controlling side effects between nodes
+  - Java Stream pipelines as chained data transformations
+  - Laziness, intermediate operations, and terminal operations
+  - Limits of Java Streams compared to general graph executors
+  - Reduce, collect, and associative combiner requirements
+  - Parallel streams and safety conditions for transformations
+  - Modeling bounded channels with BlockingQueue
+  - Decoupling sources, processors, and sinks with Java contracts
+  - Managing Executors, task queues, and bounded concurrency
+  - Virtual threads in JDK 21 and limits for CPU-bound work
+  - Closing channels, handling interruption, and releasing resources
+  - Distinguishing declarative dataflow descriptions from automatic parallelism
+- level1: CompletableFuture
+  level2:
+  - Future values and dependency graphs between async tasks
+  - CompletableFuture and the CompletionStage contract
+  - Transforming results with thenApply
+  - Chaining dependent async tasks with thenCompose
+  - Combining two independent branches with thenCombine
+  - Fanning out and synchronizing multiple results with allOf
+  - anyOf and first-completed semantics
+  - Synchronous versus async variants and Executor selection
+  - Propagating errors across graphs via exceptionally, handle, and whenComplete
+  - Enforcing deadlines with orTimeout and completeOnTimeout
+  - Canceling futures and limits on stopping underlying work
+  - Avoiding blocking join or get inside the same thread pool
+  - Managing resources across multi-branch CompletableFuture graphs
+  - Limits of single-value futures for multi-record streams
+- level1: Flow and Reactive Streams
+  level2:
+  - Publisher, Subscriber, Subscription, and Processor
+  - Signals for subscription, data, error, and completion
+  - Demand signaling via request and pacing emission rates
+  - Canceling subscriptions and releasing resources
+  - Building a Processor as a transform node chaining stages
+  - Serializing signal delivery across multiple execution threads
+  - SubmissionPublisher, Executors, and subscriber buffers
+  - submit and offer policies for handling slow subscribers
+  - Distinguishing hot streams, cold streams, and replayability in design
+  - Supporting multiple subscribers and branch independence
+  - Boundary between Reactive Streams protocol and dataflow graph semantics
+  - When to adopt a reactive library instead of implementing the protocol manually
+- level1: Tools and Ecosystem
+  level2:
+  - Dataflow languages and visual programming environments
+  - Flow-based programming and port-connected components
+  - Apache NiFi and data routing orchestration models
+  - 'Apache Beam: pipeline model, PCollection, and runners'
+  - Distinguishing the dataflow paradigm from Google Cloud Dataflow
+  - 'Apache Flink: operator graphs, state, and stream processing'
+  - 'Apache Spark: dependency graphs and distributed execution plans'
+  - Computation graphs in machine learning and automatic differentiation
+  - Spreadsheets as everyday dependency and recalculation graphs
+  - Reading the real execution model rather than inferring from pipeline syntax
+  - Limits when porting a graph design across execution platforms
+  - Criteria for evaluating tools by problem domain and environment
+- level1: Testing
+  level2:
+  - Testing individual transformations independently of the runtime engine
+  - Validating type contracts, schemas, and port connections
+  - Comparing graph outputs against a sequential reference implementation
+  - Property-based testing of invariants across diverse inputs
+  - Asserting ordering only where the contract guarantees it
+  - Testing across multiple execution schedules and parallelism levels
+  - Testing fast producers, slow branches, and full buffers
+  - Controlling virtual time to test windows and late arrivals
+  - Injecting faults, replaying data, and verifying recovered state
+  - Testing duplicate records, disconnects, and external side effects
+  - Testing completion, cancellation, resource closure, and deadlocks
+  - Testing finite bounds, empty streams, and very large datasets
+  - Separating correctness tests from performance benchmarks
+- level1: Debugging and Observability
+  level2:
+  - Plotting logical graphs and comparing against physical execution plans
+  - Tracing records with correlation IDs and lineage metadata
+  - Measuring queue depths and in-flight task counts
+  - Monitoring per-node throughput, latency, and wait times
+  - Tracking watermarks, windows, and state sizes
+  - Distinguishing data starvation, resource contention, and deadlock
+  - Pinpointing bottlenecks via branch and partition metrics
+  - Tracing failures across asynchronous boundaries
+  - Inspecting recovery logs, checkpoints, and source replays
+  - Minimizing failing inputs while preserving the graph bug structure
+  - Bounding observability overhead to avoid distorting load or leaking data
+- level1: Performance
+  level2:
+  - Throughput, latency, and processing-time variance
+  - Budgeting latency and memory across pipeline stages
+  - Measuring compute, queuing, and data-transfer costs separately
+  - Tuning batch sizes, buffers, and concurrency levels
+  - Balancing task granularity against scheduling overhead
+  - Reducing unnecessary copies, allocations, and serialization
+  - Optimizing partitioning to minimize shuffles and handle key skew
+  - Caching intermediate results when benchmarks prove real benefit
+  - Impact of checkpointing and state persistence on throughput and latency
+  - Profiling CPU, I/O, memory, and garbage collection pressure
+  - Measuring steady load, burst spikes, and recovery behavior
+  - Using JMH for local operators and load tests for end-to-end pipelines
+  - Verifying optimizations preserve exact graph semantics
+- level1: Security and Resources
+  level2:
+  - Trust boundaries for data sources, configs, and extension nodes
+  - Validating schemas, record sizes, and malformed inputs
+  - Bounding queues, state sizes, and in-flight data volume
+  - Quotas on execution time, retries, and parallelism
+  - Feedback cycles or fan-outs causing unbounded data amplification
+  - Access controls on sources, sinks, and checkpoint storage
+  - Protecting data in transit and in durable state stores
+  - Managing secrets in connectors, logs, and telemetry tools
+  - Sandboxing untrusted transform code or plugins
+  - Data retention limits, state purging, and access audit trails
+- level1: Common Pitfalls
+  level2:
+  - Drawing a control-flow chart and calling it a data dependency graph
+  - Assuming every pipeline engine provides full dataflow semantics
+  - Equating dataflow with reactive, event-driven, or data-driven models
+  - Assuming parallelizable graphs always execute faster
+  - Confusing fixed token rates with fixed execution durations
+  - Treating unbounded queues as a solution for overload
+  - Forgetting initial tokens or termination conditions on feedback loops
+  - Using shared mutable state making results schedule-dependent
+  - Joining unbounded streams without bounding buffered state
+  - Mistaking temporary idle periods for end-of-stream completion
+  - Retrying side effects without duplicate-write safeguards
+  - Claiming exactly-once semantics without verifying external sources and sinks
+  - Blocking dependent tasks inside an exhausted thread pool
+- level1: Hands-On Projects
+  level2:
+  - Modeling an expression as a DAG and executing by dependencies
+  - Building a data-cleaning pipeline with unit tests per transformation
+  - Implementing a small SDF network and verifying token balance
+  - Simulating a process network with bounded queues and studying deadlocks
+  - Fanning out parallel branches and joining them with CompletableFuture
+  - Building a BlockingQueue pipeline with bounded buffers and clean shutdown
+  - Implementing a Flow Processor and testing slow subscribers
+  - Keyed windowed counting with out-of-order event arrivals
+  - Adding stateful processing, checkpointing, and replay after failure
+  - Building an incrementally updated aggregation when inputs change
+  - Comparing partitioning strategies on skewed key distributions
+  - Measuring the same workload sequentially, in parallel, and streaming
+  - Completing documentation on assumptions, limits, and operations
+- level1: Model Selection
+  level2:
+  - Determining whether the problem is data dependencies or business orchestration
+  - Comparing dataflow with imperative control and shared-memory concurrency
+  - Relationship to functional programming, actors, and message passing
+  - Relationship to event-driven architectures, reactive systems, and declarative queries
+  - Distinguishing the dataflow model from data-driven design
+  - Choosing finite DAGs, feedback networks, or continuous streams
+  - Choosing a local executor versus a distributed execution platform
+  - Weighing ordering, timing, recovery, and resource requirements
+  - Starting with a small, verifiable graph design
+  - Assessing operational cost and explainability of the solution
+  - Recording assumptions and triggers for revisiting the chosen model

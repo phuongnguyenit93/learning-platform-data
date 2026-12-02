@@ -1,0 +1,464 @@
+menu:
+- level1: Telegram Notifications Overview
+  level2:
+  - What role Telegram plays in a notification system
+  - Transactional notifications, operational alerts, and periodic digests
+  - Why use a bot instead of manual sending
+  - How users, bots, chats, and application servers interact
+  - Journey from a business event to a Telegram notification
+  - Distinguishing one-way notifications from building a chatbot
+  - 'Telegram, email, SMS, and push notifications: choosing by use case'
+  - Limitations when Telegram is an external communication dependency
+  - Distinguishing API acceptance, recipient acknowledgment, and read status
+  - Learning roadmap and HTTP, JSON, and Java prerequisites
+- level1: Bot API Fundamentals
+  level2:
+  - What the Bot API is and how it differs from Telegram Client API and MTProto
+  - Bot tokens and how Telegram authenticates API callers
+  - HTTPS endpoint structure and Bot API method naming
+  - Sending parameters with JSON, form data, and multipart/form-data
+  - Response structure with ok, result, description, and error_code
+  - ResponseParameters and error-handling guidance fields
+  - Distinguishing outbound API requests from inbound updates
+  - Relationships among User, Chat, Message, and Update
+  - 'BotFather, Bot API, and application server: responsibilities of each party'
+  - Reading method documentation and tracking API version changes
+  - Telegram-hosted Bot API vs. Local Bot API Server
+- level1: Bot Setup and Initialization
+  level2:
+  - Creating a bot via BotFather and choosing a name and username
+  - Obtaining the token and storing it in application secrets
+  - Verifying bot identity with getMe
+  - Configuring display name, description, and about info
+  - Declaring the command list and usage hints
+  - Command scopes by chat and language
+  - Privacy mode and its effect on updates received from groups
+  - Separating practice, testing, and production bots
+  - Starting a conversation with the bot using /start
+  - Adding the bot to a group or channel with required permissions
+  - Revoking, rotating tokens, and verifying the app uses the new token
+- level1: Recipients and Identifiers
+  level2:
+  - Distinguishing user ID, chat ID, message ID, and update ID
+  - Private chats, groups, supergroups, and channels
+  - Why usernames or phone numbers cannot replace every chat ID
+  - Capturing chat IDs from user-initiated updates
+  - Using @username for public targets when supported by the method
+  - Storing IDs as Long or String to avoid overflow and precision loss
+  - Uniqueness scope of message_id within a single chat
+  - getChat and details to verify before sending
+  - Targeting forum topics with message_thread_id
+  - Extended recipient model and parameters dependent on chat type
+  - Group-to-supergroup migration and chat ID changes
+  - Mapping business accounts to verified Telegram recipients
+  - Blocked users, deleted targets, or bots removed from chats
+- level1: Sending Text Notifications
+  level2:
+  - sendMessage and the minimal parameter set
+  - Building UTF-8 content with Vietnamese text, emojis, and line breaks
+  - Sending to private users, groups, and channels
+  - Message response and persisting chat_id and message_id
+  - disable_notification and silent delivery options
+  - protect_content and content-protection limitations
+  - LinkPreviewOptions and controlling link previews
+  - ReplyParameters and replying to a previous message
+  - Checking length before sending and splitting oversized content
+  - HTTP timeouts and ambiguous delivery outcomes
+  - Normalizing delivery results so business logic avoids raw API responses
+  - Controlled test sends to registered test recipients
+- level1: Message Formatting
+  level2:
+  - Plain text, HTML, MarkdownV2, and selection criteria
+  - parse_mode and differences from standard documentation Markdown
+  - Supported HTML tags in Telegram and valid nesting rules
+  - Escaping special HTML characters from user-supplied data
+  - Escaping MarkdownV2 across text, code, and link contexts
+  - Bold, italic, underline, blockquotes, and code blocks
+  - Labeled links and preventing unwanted URL injection
+  - MessageEntity and formatting without relying on parse_mode
+  - UTF-16 offsets and lengths with emojis and combining characters
+  - Splitting messages without breaking entities or formatting tags
+  - Markdown table limitations and alternative data layouts
+  - Testing diacritics, special characters, and long URLs
+  - Handling cannot parse entities errors and plain-text fallbacks
+- level1: Notification Templates
+  level2:
+  - Separating content templates from delivery orchestration code
+  - 'Notification structure: title, severity, body, and actions'
+  - Required template variables, optional fields, and explicit defaults
+  - Validating data and escaping at the proper rendering layer
+  - Templates for transaction confirmations, status changes, and error alerts
+  - Digest templates summarizing multiple events concisely
+  - Personalizing by recipient, locale, and timezone
+  - Formatting timestamps, currencies, quantities, and reference codes
+  - Template versioning and reproducing previously sent content
+  - Linking to business pages with minimal contextual parameters
+  - Truncating content, attaching reports, and avoiding sensitive data leaks
+- level1: Files and Media Content
+  level2:
+  - sendPhoto, sendDocument, and choosing how to deliver reports
+  - Uploading files directly with multipart/form-data
+  - Sending media via public URLs and Telegram accessibility requirements
+  - Re-sending media with file_id and usage scope limits
+  - Distinguishing file_id from file_unique_id
+  - Caption, caption_entities, and caption length limits
+  - sendMediaGroup and relationships among messages in an album
+  - Sending audio and video with appropriate format choices
+  - Setting filenames, MIME types, and validating uploaded content
+  - getFile and downloading files for notification workflows
+  - File size limits by method and Bot API hosting mode
+  - Streaming file uploads to bound Java heap usage
+  - File download URLs containing tokens and preventing log leaks
+  - Using expiring download links when files exceed size limits
+- level1: Managing Sent Messages
+  level2:
+  - Storing Message references to update notifications later
+  - editMessageText for changing business statuses
+  - editMessageCaption and updating media captions
+  - editMessageMedia and conditions for replacing media content
+  - editMessageReplyMarkup to update or disable inline buttons
+  - Choosing between editing a message and sending a follow-up
+  - Handling message is not modified as an expected outcome
+  - deleteMessage permissions and time-window constraints
+  - Pinning and unpinning important notifications and required rights
+  - forwardMessage, copyMessage, and attribution differences
+  - Operation restrictions on protected content
+  - Lifecycle of in-progress, completed, and expired notifications
+- level1: Buttons and Callbacks
+  level2:
+  - InlineKeyboardMarkup and buttons attached to messages
+  - URL buttons and callback_data buttons
+  - Byte limits on callback_data and generating short reference keys
+  - CallbackQuery and its link to clicker, message, and chat
+  - answerCallbackQuery and clearing the client loading indicator
+  - Distinguishing callback acknowledgment from editing message content
+  - Authorizing whether the clicker is allowed to perform the action
+  - Buttons for acknowledgment, approval, and rejection workflows
+  - Preventing double clicks and handling concurrent user actions
+  - Expired buttons, deleted messages, and missing reference records
+  - ReplyKeyboardMarkup, ForceReply, and boundaries for registration flows
+  - Removing keyboards or disabling actions upon completion
+- level1: Update Model
+  level2:
+  - Update types relevant to a notification system
+  - Message, edited_message, channel_post, and callback_query
+  - my_chat_member and bot status changes in a chat
+  - allowed_updates and subscribing only to needed update types
+  - update_id and detecting duplicate updates
+  - Optional fields, missing data, and forward-compatible new fields
+  - Distinguishing Chat.id, User.id, and the acting entity
+  - MessageEntity for bot commands and parsing command arguments
+  - Duplicate or out-of-order updates and per-target handling
+  - Telegram update retention window and impact of extended downtime
+  - Translating raw Updates into validated internal events
+- level1: Receiving Updates via Long Polling
+  level2:
+  - getUpdates and the long-polling wait mechanism
+  - offset, limit, timeout, and update acknowledgment semantics
+  - Persisting polling progress only after safe ingestion
+  - Process restarts without losing or mis-reprocessing updates
+  - Distinguishing polling timeout from HTTP client timeout
+  - Handling empty update arrays and avoiding busy-loop overhead
+  - Backoff on network failures, server errors, and rate limits
+  - Designating a single active poller per bot
+  - Conflicts with active webhooks or multiple getUpdates pollers
+  - Dispatching updates from the poller to an internal processing queue
+  - Stopping the poller gracefully and saving the final offset
+  - When long polling fits development and production
+- level1: Receiving Updates via Webhook
+  level2:
+  - What a Telegram webhook is and the HTTPS POST flow to your app
+  - setWebhook and registering a public endpoint
+  - TLS certificates, ports, and reachability requirements per docs
+  - secret_token and the X-Telegram-Bot-Api-Secret-Token header
+  - Validating the secret header before parsing incoming JSON
+  - Returning HTTP 2xx only after safely accepting the update
+  - Telegram webhook retries on non-success responses
+  - Decoupling fast webhook acknowledgment from slow business work
+  - max_connections and controlling concurrent delivery connections
+  - allowed_updates, drop_pending_updates, and data-loss risks
+  - getWebhookInfo and diagnosing pending updates
+  - deleteWebhook and switching between webhook and polling
+  - Reverse proxies, webhook paths, and forwarding headers
+  - Deploying multiple instances without competing webhook registrations
+  - Deduplicating updates even when using HTTPS webhooks
+- level1: Notification Subscriptions
+  level2:
+  - The /start command and prerequisites for messaging private users
+  - Deep links for initiating account-linking flows
+  - One-time linking tokens with expiration and replay protection
+  - Verifying subscribers in the business system
+  - Commands /subscribe, /unsubscribe, and explicit subscription models
+  - Selecting topics, severity levels, and delivery frequency
+  - Commands /status, /help, and handling invalid arguments
+  - Storing language, timezone, and quiet-hour preferences
+  - Handling users who block or unblock the bot
+  - Halting deliveries to unsubscribed recipients
+  - Re-linking when users change Telegram targets or business accounts
+  - Separating subscription data from bot tokens and configuration
+- level1: Groups, Channels, and Topics
+  level2:
+  - How group notifications differ from private user messaging
+  - Adding the bot to a group and verifying send permissions
+  - Adding the bot to a channel with posting permissions
+  - getChatMember and checking member or administrator status
+  - Privacy mode effects on input updates vs. authorization
+  - Forum topics and routing with message_thread_id
+  - Designing alert routing across groups, channels, and topics
+  - Handling closed topics, deleted topics, or unavailable targets
+  - Group migration and updating migrate_to_chat_id
+  - Bot permission restrictions, removal, or demotion
+  - Notifications for edits, deletions, pins, and required rights
+  - Preventing cross-posting between public and internal groups
+- level1: Java HTTP Integration
+  level2:
+  - Designing TelegramClient with a clean Bot API boundary
+  - Calling the Bot API with java.net.http.HttpClient
+  - Request/response models and JSON mapping with Jackson
+  - Mapping snake_case fields and safe ID data types
+  - Handling optional fields and unknown future JSON fields
+  - Separating connection errors, HTTP errors, and ok=false responses
+  - Configuring connect timeout, request timeout, and cancellation
+  - Connection reuse and concurrency limits
+  - Sending multipart uploads with large files and closing resources
+  - Handling asynchronous responses and managing executors
+  - Masking tokens in URLs, exceptions, and HTTP logs
+  - Testing the HTTP client with a mock server
+- level1: Using a Java SDK
+  level2:
+  - When to choose an SDK over writing a custom HTTP client
+  - Evaluating Bot API coverage and library maintenance health
+  - Managing SDK dependencies in Gradle or Maven
+  - Initializing the sender client and externalizing token config
+  - Building request objects and mapping SDK responses
+  - Integrating polling or webhooks via SDK capabilities
+  - Keeping business logic decoupled from SDK-specific types
+  - Bypassing the SDK for new parameters not yet supported
+  - Reviewing default SDK timeouts, retries, and logging
+  - Upgrading SDK versions with data-contract regression tests
+- level1: Spring Boot Integration
+  level2:
+  - Organizing Telegram settings with @ConfigurationProperties
+  - Validating missing or invalid configuration before enabling integration
+  - Defining the TelegramClient bean and shared HTTP client config
+  - Choosing RestClient vs. WebClient for your application model
+  - Building NotificationService and the Telegram adapter
+  - Creating a REST controller to receive Update webhook payloads
+  - Verifying the webhook secret before dispatching handlers
+  - Managing poller lifecycle with Spring lifecycle hooks
+  - Separating update ingestion, command handling, and notification sending
+  - '@Async, executors, and bounding background tasks'
+  - Configuring per profile, environment variables, and secret stores
+  - Releasing resources, stopping intake, and draining sends on shutdown
+  - Testing configuration and controllers without calling real Telegram
+- level1: Notification Service Architecture
+  level2:
+  - Decoupling business events from Telegram delivery mechanics
+  - Channel-agnostic notification request modeling
+  - Ports and adapters for Telegram, email, and SMS
+  - Pipeline for recipient resolution, subscription checks, and template rendering
+  - Synchronous request sending vs. queue-based delivery trade-offs
+  - Separating notification creation from delivery workers
+  - Transactional outbox for events emitted alongside database writes
+  - Routing by bot, tenant, alert group, and destination
+  - Configuring fallback channels and failover conditions
+  - Avoiding duplicate multi-channel sends when Telegram outcome is unknown
+  - Separating persistence, rate limiting, and retry responsibilities
+  - Designing boundaries to replace Telegram without changing business logic
+- level1: Persistence and State
+  level2:
+  - Data models for bots, recipients, subscriptions, and preferences
+  - Separating business notification records from delivery attempts
+  - 'States: pending, processing, sent, retrying, failed, and canceled'
+  - Storing chat_id, message_id, and rendered content versions
+  - Recording error codes, attempt counts, and next-retry timestamps
+  - Business keys and unique constraints to prevent duplicate records
+  - Claiming work via locks, leases, or conditional updates
+  - Reclaiming work when a worker crashes mid-flight
+  - Polling checkpoints and webhook inbox storage
+  - Delivery history retention and purging for audit needs
+  - Distinguishing delivery success from recipient business confirmation
+  - Audit logs for configuration changes and administrative actions
+- level1: Error Handling and Retries
+  level2:
+  - Classifying configuration, content, permission, and transient errors
+  - Distinguishing HTTP status codes from Bot API error_code
+  - 400 Bad Request and checking parameters, formatting, and targets
+  - 401 Unauthorized and handling invalid bot tokens
+  - 403 Forbidden and marking unreachable recipients
+  - 409 Conflict during update retrieval
+  - 429 Too Many Requests and respecting retry_after
+  - 5xx errors, closed connections, and request timeouts
+  - migrate_to_chat_id and updating targets before retrying
+  - Exponential backoff, jitter, and retry limits
+  - Notification TTL to avoid delivering stale alerts
+  - Circuit breakers and isolating failures from business workflows
+  - Dead-letter queues for notifications that cannot auto-recover
+  - Classifying errors using structured fields rather than description text alone
+  - Controlled replay after fixing root causes
+- level1: Deduplication and Ordering
+  level2:
+  - Distinguishing duplicate updates, duplicate requests, and duplicate sends
+  - Idempotency keys for notification ingestion
+  - Preventing duplicate Update processing with bot ID and update_id
+  - Inbox transactions and business updates before acknowledging input
+  - Failure window when Telegram accepted a message before local commit
+  - Exactly-once delivery limitations of the chosen transport
+  - In-flight markers and conditions for another worker to take over
+  - Preserving ordering per recipient or business entity
+  - Retries causing out-of-order delivery and blocking stale status messages
+  - Preventing duplicate button clicks with idempotent business rules
+  - Multi-part delivery and tracking progress per part
+  - Handling expired alerts when workers recover after outages
+- level1: Rate Limiting
+  level2:
+  - How per-bot, per-chat, and per-group rate limits differ
+  - Checking current Telegram limits instead of hardcoding assumptions
+  - Rate limiters and outbound send queues
+  - Token bucket, leaky bucket, and choosing an algorithm
+  - Coordinating global bot limits with per-target limits
+  - Honoring retry_after without blocking worker threads excessively
+  - Distributing rate limits consistently across multiple workers
+  - Concurrent HTTP request limits vs. messages-per-second limits
+  - Fairness across tenants and preventing one target from starving others
+  - Backpressure when message production outpaces delivery capacity
+  - Estimating campaign completion time from actual rate limits
+  - Paid broadcasts, eligibility, and budget controls when applicable
+  - Measuring 429 rates and tuning limiter settings from telemetry
+- level1: Scheduling and Priorities
+  level2:
+  - Immediate, scheduled, and recurring digests in application systems
+  - Storing send times in UTC and displaying in recipient timezones
+  - Local-time schedules and daylight saving time transitions
+  - Quiet-hour rules and exceptions for critical alerts
+  - Prioritizing urgent alerts without starving normal notifications
+  - Batching events within time windows to reduce message noise
+  - Cooldowns and preventing alert storms for the same root cause
+  - Canceling or replacing queued notifications before delivery
+  - Expiring notifications when underlying business state has changed
+  - Recovering schedules after application restarts
+  - Execution locking to prevent duplicate jobs across schedulers
+  - Bounding batch sizes for scanning, claiming, and dispatching work
+- level1: Bulk Delivery
+  level2:
+  - Separating campaigns from target lists and individual deliveries
+  - Snapshotting recipient lists and handling subscription changes
+  - Pagination and chunking to avoid loading all targets into memory
+  - Personalizing content and validating templates before launch
+  - Coordinating bulk delivery with per-bot and per-target rate limits
+  - Checkpointing and resuming campaigns after worker stops
+  - Tracking successes, transient failures, and unreachable targets
+  - Ensuring a single target failure does not halt the campaign
+  - Controlled pausing, canceling, and resuming of campaigns
+  - Skipping recipients who recently unsubscribed
+  - Canary runs on test targets before rolling out in waves
+  - Delivery reports vs. actual read engagement
+- level1: Security and Privacy
+  level2:
+  - Bot tokens as secrets and their associated permission scope
+  - Keeping tokens out of repositories, screenshots, docs, and messages
+  - Masking tokens in URLs, logs, traces, and monitoring tools
+  - Rotating tokens on suspected exposure and verifying revocation
+  - Securing webhooks with TLS, secret headers, and payload size limits
+  - Why a webhook secret is not a cryptographic payload signature
+  - Verifying user permissions before executing bot-triggered actions
+  - Preventing callback_data tampering, token reuse, and expired links
+  - Validating attachment URLs to mitigate SSRF when fetching content
+  - Scanning inbound files and enforcing processing size limits
+  - Isolating data access across tenants, groups, and environments
+  - Minimizing sensitive data sent to external platforms
+  - Opt-in, opt-out, and transparency around data usage
+  - Distinguishing bot notifications from end-to-end encrypted chats
+  - Data deletion workflows and preventing test messages from reaching real users
+- level1: Testing
+  level2:
+  - Unit testing content templates and recipient selection policies
+  - Testing HTML and MarkdownV2 escaping, emojis, and UTF-16 limits
+  - Testing JSON with unknown fields, missing fields, and large IDs
+  - Mocking the Bot API for success and ok=false responses
+  - Testing 429 retry_after handling without premature retries
+  - Testing 5xx errors, timeouts, and ambiguous delivery states
+  - Testing chat ID migrations and blocked targets
+  - Testing valid, invalid, and missing webhook secrets
+  - Testing duplicate Updates, out-of-order delivery, and worker restarts
+  - Testing polling offsets and switching from polling to webhooks
+  - Testing outbox, work claiming, and atomic state transitions
+  - Testing duplicate callbacks, expired buttons, and unauthorized users
+  - Testing schedules with fake clocks and multiple timezones
+  - Load testing, concurrency limits, and campaign recovery
+  - Integration testing with isolated targets and environment guards
+- level1: Observability
+  level2:
+  - Defining metrics for intake, queuing, and delivery completion
+  - Measuring end-to-end latency from business event to Telegram call
+  - Tracking queue depth and oldest pending job age
+  - Rates of success, retries, permanent errors, and deactivated targets
+  - Counting 429 errors, retry_after waits, and quota utilization
+  - Monitoring webhook pending updates and Telegram-reported errors
+  - Tracking polling progress, last fetch time, and stalled pollers
+  - Attaching notification ID, attempt ID, and update ID to structured logs
+  - Distributed tracing across business logic, outbox, worker, and HTTP client
+  - Protecting tokens, message content, and sensitive IDs in telemetry
+  - Severity-based alerting without alerting through the broken channel
+  - Dashboards for tracing a notification from creation to delivery
+- level1: Deployment and Scaling
+  level2:
+  - Preparing configs, secrets, and targets per environment
+  - Choosing polling vs. webhook based on deployment topology
+  - Running webhooks behind a reverse proxy with domain and valid TLS
+  - Ensuring a single active poller across multiple replicas
+  - Scaling delivery workers independently of update receivers
+  - Using durable databases and queues instead of in-memory state
+  - Sharing rate limiters across replicas using the same bot
+  - Rolling deployments without conflicting webhook registrations
+  - Readiness, liveness, and separating app health from Telegram health
+  - Graceful shutdown for HTTP requests, pollers, and in-flight sends
+  - Resource limits, connection pools, and throughput capacity
+  - 'Local Bot API Server: selection criteria and operational costs'
+  - Post-deployment verification with controlled canary notifications
+- level1: Operations and Maintenance
+  level2:
+  - Runbooks for leaked tokens, broken webhooks, and Telegram outages
+  - Emergency delivery pause by bot, tenant, or campaign
+  - Inspecting getMe, getWebhookInfo, and chat metadata during triage
+  - Rotating tokens, updating targets, and auditing bot rights safely
+  - Backing up subscriptions, delivery states, and recurring schedules
+  - Recovering from checkpoints without uncontrolled replay storms
+  - Purging delivery history, temp files, and stale target records
+  - Tracking Bot API and SDK changes with JSON compatibility
+  - Upgrading libraries using phased rollouts
+  - Managing budgets when using paid broadcast features
+  - Game-day outage drills and measuring recovery time
+- level1: Troubleshooting
+  level2:
+  - Bot cannot send because user never started or blocked the bot
+  - Chat not found caused by wrong ID, missing rights, or invalid target
+  - Bot can message private users but fails to post in a channel
+  - Entity formatting errors from bad escaping or broken string splitting
+  - Wrong topic delivery or failures due to invalid message_thread_id
+  - Missing Updates caused by allowed_updates or privacy mode
+  - Polling returning duplicate updates from unpersisted offsets
+  - 409 Conflict from multiple pollers or an active webhook
+  - Pending webhook updates due to TLS, proxy, or app error responses
+  - Stuck button loading spinner from missing answerCallbackQuery
+  - Duplicate messages after timeouts, retries, or lost worker leases
+  - Slow campaigns due to rate limits and uneven work distribution
+  - Oversized reports or media URL fetch failures
+  - Logs or exceptions accidentally exposing bot tokens in API URLs
+  - Falsely marking sends successful by checking only HTTP status
+- level1: Comprehensive Practice
+  level2:
+  - Creating a practice bot and sending text notifications from Java
+  - Building HTML and MarkdownV2 templates with arbitrary Vietnamese input
+  - Sending report files and reusing file_id
+  - Linking accounts via /start and expiring one-time tokens
+  - Building subscription, topic preference, and opt-out flows
+  - Routing alerts to configured groups, channels, and forum topics
+  - Building alert acknowledgment workflows with authorized inline buttons
+  - Integrating Spring Boot webhooks with secret validation and deduplication
+  - Testing long polling with checkpoints and crash recovery
+  - Building an outbox worker with retries, rate limiting, and dead-letter queue
+  - Implementing resumable bulk campaigns with pause and resume
+  - Scheduling timezone-aware digests and deduplicating correlated alerts
+  - Simulating Telegram outages and verifying delivery states
+  - Completing observability dashboards, runbooks, and integration tests

@@ -1,0 +1,413 @@
+menu:
+- level1: Session Overview
+  level2:
+  - What a session is in a stateful application
+  - Why HTTP requires a mechanism to maintain session state
+  - Relationships among identity, authentication, sessions, and authorization
+  - Distinguishing application sessions, network connections, and OS login sessions
+  - Session identifiers, session secrets, and session state records
+  - Distinguishing anonymous sessions from authenticated sessions
+  - How browser sessions differ from cookie lifecycles
+  - Scope of Session Security across the overall system
+  - 'End-to-end model: login, active use, privilege elevation, and logout'
+  - Roadmap from session mechanics to security testing and safe operations
+- level1: Threat Model
+  level2:
+  - 'Assets to protect: session secrets, state, and access privileges'
+  - Trust boundaries across browsers, network gateways, apps, and session stores
+  - Remote attackers, malware on endpoints, and shared-device users
+  - Session hijacking and replaying stolen session secrets
+  - Session fixation before victim authentication
+  - Guessing session IDs, enumerating valid sessions, and session flooding
+  - Credential theft via XSS, logs, URLs, and transport channels
+  - CSRF exploiting automatically attached session credentials
+  - Abandoned sessions, stale privileges, and incomplete revocation
+  - Trade-offs among user experience, availability, and exposure windows
+- level1: Session Architectures
+  level2:
+  - Server-side sessions with opaque reference identifiers
+  - Signed or encrypted session state carried inside cookies
+  - Distinguishing integrity protection from confidentiality protection
+  - Stateful sessions versus self-contained authentication tokens
+  - Limitations of stateless designs when immediate revocation is needed
+  - Why cookies are a transport mechanism rather than a full session architecture
+  - Backend-for-Frontend (BFF) pattern for browser applications
+  - Separating application sessions from access tokens and refresh tokens
+  - Comparing storage cost, payload size, revocation, and scalability
+  - Choosing a session architecture by threat risk and business needs
+- level1: Session Identifier Design
+  level2:
+  - Cryptographic randomness and unpredictability of session IDs
+  - Entropy, length, and search space of session identifiers
+  - Avoiding sequential IDs, personal data, and predictable structures
+  - Separating public session IDs from secrets used to authenticate sessions
+  - Encoding formats and strict input syntax validation
+  - Generating secrets with a cryptographically secure random source
+  - Avoiding collisions and handling duplicate ID generation
+  - Never embedding privileges or sensitive data in opaque reference IDs
+  - Storing derived hashes of session secrets and lookup trade-offs
+  - Using standard session mechanisms instead of custom cryptography
+- level1: Session State Model
+  level2:
+  - 'State machine: created, anonymous, authenticated, elevated, expired, revoked'
+  - Binding sessions to accounts and security domains
+  - Timestamps for creation, last authentication, last activity, and expiration
+  - Authentication assurance levels and session privilege scopes
+  - Account versions, permission versions, and revocation watermarks
+  - Device metadata for session visibility and risk detection
+  - Separating business workflow data from session security metadata
+  - Bounding payload size and allowed data types stored in sessions
+  - Atomicity of state transitions and invariant enforcement
+  - Never letting caller-supplied data determine authentication state
+- level1: Session Transport
+  level2:
+  - Cookies, headers, and mechanisms for transmitting session credentials
+  - Risks of passing session IDs in URLs, query strings, and fragments
+  - Rejecting multiple unintended session transport channels simultaneously
+  - Enforcing HTTPS across the entire session lifecycle
+  - HSTS and risks on the initial unencrypted request
+  - TLS termination at proxies and trust boundaries with backend apps
+  - Preventing leakage via Referer headers, redirects, and outbound links
+  - Keeping Cookie, Set-Cookie, and session secrets out of logs
+  - Controlling response caching in browsers, CDNs, and shared proxies
+  - Never equating a new TLS connection with a new user session
+- level1: Session Cookies
+  level2:
+  - Set-Cookie and Cookie flows in HTTP responses and requests
+  - The Secure attribute and transmission over encrypted channels
+  - The HttpOnly attribute and its limits against XSS-initiated actions
+  - SameSite=Strict, Lax, None and cookie transmission contexts
+  - Distinguishing same-origin from same-site
+  - Domain attribute, host-only cookies, and subdomain scoping
+  - Path attribute and its limitations as a security boundary
+  - Max-Age, Expires, and non-persistent session cookies
+  - __Host- and __Secure- prefixes and browser acceptance rules
+  - Partitioned cookies and limits in embedded third-party contexts
+  - Duplicate cookie names with different Domain/Path and ambiguity risks
+  - Deleting cookies with the exact name and scope used at creation
+- level1: Client-Side Storage
+  level2:
+  - HttpOnly cookies versus holding secrets in application memory
+  - Risks of storing session secrets in localStorage and sessionStorage
+  - Risks from browser extensions, XSS, and third-party scripts
+  - Auth data in IndexedDB, browser caches, and service workers
+  - Never storing authoritative authentication state solely in the UI
+  - Browser session restore and why closing a window does not end a session
+  - Sensitive data on shared machines and private browsing modes
+  - Limits of client-side deletion once a secret has been copied
+  - Minimizing locally persisted client-side data
+  - Distinguishing secret session tokens from UX device identifiers
+- level1: Session Creation and Login
+  level2:
+  - Creating anonymous sessions on demand rather than on every request
+  - Rate-limiting session creation to prevent resource exhaustion
+  - Strict session management rejecting unrecognized session IDs
+  - Never blindly adopting caller-supplied session identifiers
+  - Rotating session IDs when transitioning from anonymous to authenticated
+  - Binding authentication outcomes to the originating login flow
+  - Preventing login CSRF and post-login account confusion
+  - Migrating anonymous carts or preferences via an explicit allowlist
+  - Granting full authenticated state only after all required factors complete
+  - Handling failed logins, retries, and abandoned authentication flows
+  - Post-login redirects and validating return destinations
+- level1: Lifetimes and Timeouts
+  level2:
+  - Idle timeouts and defining what constitutes valid user activity
+  - Absolute session timeouts
+  - Overall re-authentication windows and resetting timestamps after re-auth
+  - Distinguishing session ID rotation intervals from session timeouts
+  - Enforcing expiration server-side rather than relying on UI timers
+  - Session-store TTLs versus explicit expiration checks on every request
+  - Heartbeats and the risk of keeping sessions alive indefinitely
+  - Background requests, polling, and activity-timestamp update policies
+  - Clock skew and choosing authoritative time sources
+  - Designing timeout durations by sensitivity and usage context
+  - Expiration warnings, draft saving, and resuming work after re-auth
+  - Avoiding extending sessions merely because browsers send cookies repeatedly
+- level1: Session ID Rotation
+  level2:
+  - Rotating IDs on login, privilege changes, and sensitive events
+  - Periodic rotation to limit secret exposure duration
+  - Distinguishing ID rotation, timeout extension, and new session creation
+  - Invalidating old IDs and rules for accepting newly issued IDs
+  - Updating session IDs and session records atomically
+  - Handling concurrent requests during session ID rotation
+  - Multiple tabs receiving Set-Cookie responses out of order
+  - Bounded grace windows and risks of keeping old IDs valid
+  - Preventing reuse of revoked IDs after rotation
+  - Testing race conditions between legitimate users and stale-ID holders
+- level1: Re-Authentication and Elevation
+  level2:
+  - When fresh authentication is required beyond an active session
+  - Recent-auth checks for password changes, payments, and MFA management
+  - Step-up authentication scaled to operation sensitivity
+  - Binding step-up authentication results to specific actions and lifetimes
+  - Rotating session IDs on both privilege elevation and de-escalation
+  - Dedicated administrative sessions and scoping elevated privileges
+  - Distinguishing explicit re-auth from silent SSO session restoration
+  - Risk signals requiring re-authentication or session termination
+  - Preventing step-up bypasses via APIs or alternate flows
+  - Minimizing user friction while preserving security boundaries
+- level1: In-Session Authorization
+  level2:
+  - Why a valid session does not imply authorization for every resource
+  - Checking authorization on every request and every target object
+  - Stale roles or permissions cached inside session records
+  - Reloading permissions, version markers, and invalidating cached grants
+  - Account locks, group changes, and organization status updates
+  - Safe organization switching and account context switching
+  - Restricting support impersonation sessions and auditing real actors
+  - Distinguishing account permissions from session authentication level
+  - Revoking permissions during active transactions or running jobs
+  - Protecting batch operations and background tasks tied to a session
+- level1: Logout and Revocation
+  level2:
+  - Why logout must invalidate the session server-side
+  - Deleting cookies and why client-side removal alone is insufficient
+  - 'Logout scopes: current session, current device, or all sessions'
+  - Revoking sessions by ID, account, and timestamp watermark
+  - Password changes, resets, and policies for remaining active sessions
+  - Account recovery, MFA changes, and revoking high-risk sessions
+  - Immediate revocation versus propagation lag in distributed systems
+  - Handling in-flight requests when a session is revoked
+  - Idempotency of logout operations
+  - Protecting logout endpoints against CSRF and forged requests
+  - Preventing revoked sessions from resurrecting via caches or stale replicas
+- level1: Remember-Me Persistence
+  level2:
+  - Distinguishing active sessions from remember-me persistence
+  - Why long-lived session cookies do not constitute secure remember-me
+  - Dedicated persistent recovery tokens and scoping their privileges
+  - Rotating remember-me tokens on use and detecting token reuse
+  - Absolute lifetimes, idle limits, and per-device revocation
+  - Never storing passwords or password-equivalent secrets in browsers
+  - Requiring re-authentication before sensitive actions after auto-login
+  - Revoking tokens on password change, device loss, or compromise
+  - Managing trusted devices and limits of trust labels
+  - Shared-computer UX and explicit opt-out from persistence
+- level1: Multiple Devices and Tabs
+  level2:
+  - Managing multiple independent sessions for a single account
+  - Concurrent session limits and overflow enforcement policies
+  - Active device lists, activity timestamps, and self-service revocation
+  - Multiple tabs sharing cookies while holding divergent UI states
+  - Synchronizing logout across tabs and reliability limits
+  - Switching accounts within a single browser
+  - Preventing cross-account data leaks after logout and re-login
+  - Policies for shared accounts and audit accountability
+  - Using device fingerprinting as a supportive signal rather than identity proof
+  - Privacy considerations when storing device history and IP addresses
+- level1: CSRF and Sessions
+  level2:
+  - Automatic browser cookie attachment and why CSRF occurs
+  - Keeping state-changing operations out of GET requests
+  - Synchronizer token pattern and binding CSRF tokens to sessions
+  - Signed double-submit cookie pattern and anti-forgery binding
+  - Why SameSite helps defense in depth without replacing CSRF controls
+  - Validating Origin and Referer headers and handling missing headers
+  - Fetch Metadata headers as an additional defense layer
+  - Why CORS is not a substitute for CSRF protection
+  - CSRF risks on login, logout, and account modification flows
+  - Session ID rotation and CSRF token lifecycles
+  - Testing cross-site requests, subdomains, and redirect flows
+- level1: XSS and Session Leakage
+  level2:
+  - How XSS steals secrets and performs actions inside active sessions
+  - How HttpOnly blocks cookie reads without stopping XSS-driven actions
+  - Output encoding, HTML sanitization, and limiting script injection
+  - Content Security Policy (CSP) and complementary mitigations
+  - Controlling third-party scripts and frontend supply-chain risks
+  - Preventing secrets from appearing in HTML, error pages, and analytics
+  - Redacting session data in logs, traces, and crash reports
+  - Screenshots, HAR captures, and support bundles containing credentials
+  - Minimizing leakage via Referrer, browser history, and caches
+  - Protection limits once the client endpoint itself is compromised
+- level1: Session Fixation and Hijacking
+  level2:
+  - Vectors attackers use to plant chosen session IDs in victim browsers
+  - Defeating fixation via ID rotation and rejecting unissued IDs
+  - Stealing cookies over insecure channels and compromised subdomains
+  - Cookie tossing, cookie shadowing, and duplicate-cookie parsing
+  - Risks of overly broad Domain attributes
+  - Replaying copied session secrets from a different environment
+  - Limits of strict IP or User-Agent session binding
+  - Adversary-in-the-middle proxies stealing post-auth sessions despite MFA
+  - Shrinking exploitation windows via timeouts, rotation, and revocation
+  - Layered defenses rather than relying on a single cookie flag
+- level1: Server-Side Session Stores
+  level2:
+  - Choosing in-memory stores, key-value stores, or relational databases
+  - Session record schemas and secondary indexes by account
+  - Protecting store credentials and least-privilege app access
+  - Encryption in transit, encryption at rest, and each layer's limits
+  - Avoiding arbitrary executable objects and unsafe deserialization
+  - Bounding session payload sizes, session counts, and retention
+  - TTLs, expired-session cleanup, and validity checks before use
+  - Backups, restores, and the risk of resurrecting revoked sessions
+  - Handling session-store outages fail-closed
+  - Monitoring store capacity, request rates, and latency
+  - Isolating sessions across dev, test, and production environments
+- level1: Distributed Sessions
+  level2:
+  - Load balancing and limitations of sticky sessions
+  - Shared session stores versus node-to-node state replication
+  - Consistency during session creation, updates, rotation, and deletion
+  - Write contention on activity timestamps and session payloads
+  - Record versioning, optimistic locking, and atomic updates
+  - Local caching and revocation propagation lag
+  - Multi-region deployments, sync latency, and write conflicts
+  - Regional failover and tolerances for stale session data
+  - Broadcasting revocation events and handling duplicates or drops
+  - Restarts, autoscaling, and rolling deployments
+  - Testing network partitions and post-recovery consistency
+- level1: SPAs and API Communication
+  level2:
+  - Choosing session mechanisms when UI and API are same-origin
+  - 'Cross-origin frontends: credentials, CORS, and cookie attributes'
+  - Avoiding wildcard or arbitrary origin reflection with credentials
+  - BFF keeping secrets server-side with cookie sessions to browsers
+  - Distinguishing unauthenticated (401) from unauthorized (403) API responses
+  - Handling session expiration mid-form submission or data fetch
+  - Preventing login redirect loops across parallel API calls
+  - Service workers, caches, and stale data after account switches
+  - Embedded iframe flows and third-party cookie restrictions
+  - Testing real browser behavior, redirects, and domain configs
+- level1: SSO and Federated Sessions
+  level2:
+  - Identity Provider (IdP) sessions versus Relying Party (RP) app sessions
+  - IdP session lifetimes differing from local application lifetimes
+  - Logging in via OIDC or SAML and establishing local app sessions
+  - Binding state, nonce, and login transactions per protocol
+  - SameSite contexts during federated callbacks and login redirects
+  - Local logout, IdP logout, and cross-application single logout
+  - RP-Initiated Logout and validating post-logout redirect targets
+  - Front-channel logout and browser-dependency limitations
+  - Back-channel logout and correlating logout tokens to active sessions
+  - Validating logout notifications, replay protection, and idempotency
+  - Enforcing recent auth without mistaking silent SSO for re-auth
+  - Handling delayed or undelivered revocation notifications
+- level1: Sessions and Tokens
+  level2:
+  - Distinguishing session IDs from access tokens, ID tokens, and refresh tokens
+  - Browser cookie sessions versus backend service-call tokens
+  - Why session lifetimes do not automatically equal access token lifetimes
+  - Storing, rotating, and revoking tokens bound to a session
+  - Why local logout does not automatically revoke all issued tokens
+  - Self-contained tokens and external revocation-state requirements
+  - Information-disclosure limits when embedding full state in tokens
+  - Signing key rotation versus per-session secret rotation
+  - Sender-constraining tokens and scope boundaries of session lessons
+  - Designing clear responsibility boundaries between session and token management
+- level1: Mobile Apps and Long-Lived Connections
+  level2:
+  - Sessions in mobile apps and background lifecycle transitions
+  - Storing secrets in OS secure keychains where appropriate
+  - Never embedding shared long-lived secrets in distributed client binaries
+  - 'WebSocket: authenticating during handshake and validating Origin'
+  - Authorizing individual messages or actions over open connections
+  - Handling session expiration or revocation while WebSockets stay open
+  - SSE, long polling, and reconnecting when session state changes
+  - Keeping session secrets out of connection URLs and logs
+  - Synchronizing logout state when devices go offline
+  - 'Long-running tasks: separating execution time from continued authorization'
+- level1: Secure User Experience
+  level2:
+  - Communicating session status and when re-authentication is needed
+  - Accessible expiration warnings for all users
+  - Saving drafts without persisting sensitive data longer than needed
+  - Resuming workflows after re-auth without replaying risky transactions
+  - Clear logout controls and active-session management UI
+  - Shared devices, screen locks, and explicit re-authentication
+  - Protecting sensitive pages against the Back button, history, and BFCache
+  - Cache-Control, Clear-Site-Data, and browser support caveats
+  - Never relying on beforeunload or tab close to revoke sessions
+  - Notifying users of revoked sessions without leaking internal details
+- level1: Observability and Detection
+  level2:
+  - Logging session creation, auth, rotation, expiration, and termination
+  - Correlation IDs that cannot be reused to authenticate
+  - Never logging raw session secrets
+  - Detecting anomalous session usage across unexpected contexts
+  - Evaluating IP, device, and location changes as risk signals
+  - Indicators of session guessing, fixation, or replay attacks
+  - Metrics for active sessions, rotation failures, slow revocations, and store errors
+  - Risk-based alerting without overreacting to mobile networks or VPNs
+  - Log access controls, retention windows, and PII minimization
+  - Correlating session events with sensitive user actions
+- level1: Incident Response
+  level2:
+  - Scoping blast radius when a session secret is exposed
+  - Revoking individual sessions, account sessions, or all system sessions
+  - Distinguishing leaked session IDs, store breaches, and cookie signing-key leaks
+  - Rotating session-protection keys with a compatibility plan
+  - Closing leakage vectors before re-issuing new sessions
+  - Preserving forensic evidence without duplicating live secrets
+  - Notifying users and guiding structured re-authentication
+  - Auditing associated tokens, SSO sessions, and trusted devices
+  - Restoring session stores without resurrecting revoked sessions
+  - Root-cause analysis and verifying remediation effectiveness
+- level1: Security Testing
+  level2:
+  - Building a test matrix across session states and lifecycle events
+  - Testing randomness and structural properties of session IDs
+  - Testing cookie attributes and domain/path scoping
+  - Testing ID rotation on login, elevation, and de-escalation
+  - Testing session fixation with attacker-chosen and pre-issued IDs
+  - Testing timeouts via direct server requests rather than UI observation
+  - Testing old IDs after logout, expiration, and revocation
+  - Testing CSRF, XSS, and secret leakage paths within authorized scope
+  - Testing multiple tabs, multiple devices, and account switching
+  - Testing rotation race conditions, in-flight requests, and replay
+  - Testing SSO, cross-app logout, and browser cookie policies
+  - Testing store failures, data recovery, and network partitions
+  - Automating regression suites with synthetic data and test environments
+- level1: Operations and Change Management
+  level2:
+  - Secure default configurations separated by environment
+  - Verifying proxies, TLS, domains, and cookies in real deployments
+  - Deploying timeout changes without unintentionally extending old sessions
+  - Migrating session stores and evolving session record schemas
+  - Rotating keys, preserving compatibility, and bounding grace windows
+  - Canary rollouts, post-release monitoring, and rollback triggers
+  - Bounding active session counts, store capacity, and overload protection
+  - Governing operational access to live session data
+  - SLOs for session validation latency and revocation propagation time
+  - Routine data cleanup, backups, and periodic restore drills
+- level1: Troubleshooting
+  level2:
+  - 'Cookie not set: browser policies and invalid cookie attributes'
+  - 'Cookie not sent: Domain, Path, Secure, SameSite, and credentials mode'
+  - Login succeeds then session vanishes on another backend node
+  - Login loops caused by callbacks, clock skew, or blocked cookies
+  - Sessions never expiring due to background traffic or client-only checks
+  - Access persists after logout due to caching or delayed revocation
+  - Multiple tabs overwriting fresh session IDs with stale responses
+  - Stale permissions after role updates or account switching
+  - Mass session invalidation after deployments or key changes
+  - WebSockets remaining active after the parent session is revoked
+  - End-to-end tracing from browser to session store without exposing secrets
+- level1: Capstone Practice
+  level2:
+  - Designing sessions for an application with regular users and admins
+  - Documenting the state diagram and security invariants
+  - Defining session records, timeouts, and revocation policies
+  - Designing secure cookies for a concrete domain topology
+  - Building login with ID rotation and allowlisted anonymous data migration
+  - Adding re-authentication before sensitive operations
+  - Building active-device viewing and session revocation controls
+  - Adding CSRF defenses and auditing for secret leakage
+  - Simulating multiple tabs, concurrent requests, and ID rotation
+  - Simulating session-store outages, slow revocation, and recovery
+  - Integrating SSO with local sessions and cross-app logout
+  - Evaluating against a test matrix and lifecycle evidence
+  - Writing an operational runbook and stolen-session response playbook
+- level1: Reference and Review
+  level2:
+  - Glossary of session, cookie, session secret, and token types
+  - Comparison matrix of idle, absolute, and renewal timeouts
+  - Template lifecycle state diagram and session state specification
+  - Review checklist for cookies, transport, and storage
+  - Review checklist for login, rotation, logout, and revocation
+  - Risk-analysis questions for selecting a session architecture
+  - 'Investigation exercise: a session still valid after expected revocation'
+  - Further reading across OWASP, NIST, and browser/protocol specs

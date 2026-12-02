@@ -1,0 +1,380 @@
+menu:
+- level1: Orientation
+  level2:
+  - Java 11 Capabilities Still Used in Modern Java
+  - HTTP, Data Processing, and Application Observability
+  - Distinguishing API Contracts from JDK Implementation Details
+  - Reading Current Javadoc and Since Metadata
+  - Practicing on Supported JDKs Instead of Legacy Runtimes
+  - Choosing Tools by Functional, Performance, and Operational Goals
+- level1: var in Lambdas
+  level2:
+  - Declaring Lambda Parameters with var
+  - Relationship Between var and Lambda Target Types
+  - Why Type Inference Does Not Make Variables Dynamically Typed
+  - Attaching Annotations to Inferred Lambda Parameters
+  - final, Annotations, and var
+  - Rule Requiring var Across All Parameters of the Same Lambda
+  - Parentheses Requirements and Invalid Declarations
+  - Variable Capture, Effectively Final, and Lexical Scope
+  - Choosing var When It Clarifies Metadata or Intent
+- level1: Single-File Source Programs
+  level2:
+  - Launching Source Files Directly with the java Launcher
+  - Organizing Classes, main, and Helpers in a Single File
+  - Passing Arguments to Single-File Programs
+  - Distinguishing Launcher Options from Application Arguments
+  - Specifying the Classpath for Required Dependencies
+  - Selecting Source Language Level Matching the Compiler
+  - Shebang Support on Compatible Operating Systems
+  - Building CLI Utilities and Small Experiments
+  - When to Graduate from a Single File to a Build Project with Tests
+- level1: Unicode Strings
+  level2:
+  - String.isBlank and Unicode Whitespace
+  - strip, stripLeading, and stripTrailing
+  - Distinguishing Empty Strings, Blank Strings, and null
+  - Character.isWhitespace and Test Inputs to Cover
+  - String.lines and Lazy Line Splitting
+  - LF, CR, CRLF Rules, and Trailing Newlines
+  - String.repeat with Zero, Negative, and Large Counts
+  - Character.toString(int) and Code Points
+  - CharSequence.compare and Lexicographical Order
+  - StringBuilder.compareTo and Limits of Mutable Keys
+  - Text Sanitization Pipelines Without Losing Data Meaning
+  - Testing Vietnamese Text, Supplementary Characters, and Special Whitespace
+- level1: Data Utilities
+  level2:
+  - Predicate.not and Negating Method References
+  - Combining Predicate.not with Stream.filter
+  - Optional.isEmpty and Distinguishing Absence from null
+  - isEmpty on OptionalInt, OptionalLong, and OptionalDouble
+  - Collection.toArray(IntFunction) with Constructor References
+  - Runtime Array Types and ArrayStoreException
+  - toArray Overloads and Ambiguous null Calls
+  - TimeUnit.convert(Duration) and Unit Conversion
+  - Testing Empty Data, Numeric Bounds, and Result Types
+- level1: Text Files
+  level2:
+  - Path.of with Path Strings or URIs
+  - Relative Paths, Absolute Paths, and File System Providers
+  - Files.readString with UTF-8 or Explicit Charsets
+  - Files.writeString with CharSequence
+  - Creating, Overwriting, and Appending with OpenOption
+  - Memory Limits When Reading Entire Files
+  - Choosing Whole-File Reads vs. Chunked Processing by File Size
+  - Handling Encoding Errors, Permission Errors, and Missing Files
+  - Testing Read-Write Round-Trips, Empty Files, and Unicode Data
+- level1: Byte Streams
+  level2:
+  - InputStream.readNBytes(int) and Bounding Bytes Read
+  - Reaching EOF Before the Requested Byte Count
+  - Partial Reads vs. Full Reads per Protocol
+  - ByteArrayOutputStream.writeBytes for Writing Byte Arrays
+  - InputStream.nullInputStream as an Always-Ended Source
+  - OutputStream.nullOutputStream as a Discarding Sink
+  - Reader.nullReader and Writer.nullWriter
+  - Pre-Close and Post-Close Behavior and Resource Contracts
+  - Use Cases in Testing, Adapters, and Optional Payloads
+  - Bounding Memory for Untrusted Input Streams
+- level1: Buffers and Compression
+  level2:
+  - ByteBuffer.mismatch and the First Mismatching Index
+  - Mismatch Across Character and Primitive Numeric Buffers
+  - position, limit, and Remaining Buffer Elements
+  - Empty Buffers, Prefixes, and Differing Lengths
+  - Deflater with ByteBuffer Inputs and Outputs
+  - Inflater with ByteBuffer and Position Updates
+  - Processing Loops When Input or Output Space Is Exhausted
+  - Byte Order, Direct Buffers, and Heap Buffers
+  - Finishing Compression/Decompression and Releasing Resources
+  - Testing Truncated Data, Corrupted Data, and Large Outputs
+- level1: Selector Callbacks
+  level2:
+  - Selector.select with Consumer<SelectionKey>
+  - selectNow for Non-Blocking Selection
+  - Timed select with Callbacks
+  - Differences from Iterating the Selected-Key Set
+  - Synchronization Limits and Allowed Operations Inside Callbacks
+  - SelectionKey.interestOpsOr
+  - SelectionKey.interestOpsAnd
+  - Updating Interest Sets Across Multiple Threads
+  - Testing wakeup, Cancelled Keys, and Closed Connections
+- level1: HTTP Client
+  level2:
+  - java.net.http and the Standard HTTP Client
+  - Roles of HttpClient, HttpRequest, and HttpResponse
+  - Configuring Clients with Builders
+  - Client Immutability and Reuse
+  - Sharing Connection Resources Across Multiple Requests
+  - HTTP/1.1, HTTP/2, and Protocol Negotiation
+  - Sending Synchronous Requests with send
+  - Sending Asynchronous Requests with sendAsync
+  - Separating HTTP Transport from Business Data Mapping
+  - Managing Client Lifecycles in Current JDKs and Applications
+- level1: HTTP Requests
+  level2:
+  - HttpRequest.Builder and Request Construction Flow
+  - URIs, Paths, Queries, and Context-Appropriate Encoding
+  - GET, POST, PUT, DELETE, and Custom HTTP Methods
+  - header, headers, and setHeader
+  - Multi-Valued Headers and Name/Value Rules
+  - Content-Type, Charsets, and Payload Semantics
+  - Per-Request Timeouts
+  - expectContinue and Large Payload Uploads
+  - Choosing HTTP Version at the Client or Request Level
+  - Mutable Builders and Immutable Requests
+  - Testing Invalid URIs, Malformed Headers, and Missing Payloads
+- level1: Request Bodies
+  level2:
+  - BodyPublishers.noBody for Bodyless Requests
+  - ofString with Explicit Charsets
+  - ofByteArray and Array Slices
+  - ofByteArrays for Multi-Part Byte Sequences
+  - ofFile for File Uploads
+  - ofInputStream and Re-Supplying Sources for Retries
+  - fromPublisher with Flow.Publisher<ByteBuffer>
+  - Known vs. Unknown Content Lengths
+  - Separating the Request Body from Content-Describing Headers
+  - Replaying Body Data and Retryable Requests
+  - Limiting Payload Size, Resources, and Emission Rate
+- level1: HTTP Responses
+  level2:
+  - HttpResponse<T> and Response Body Types
+  - statusCode, headers, uri, request, and version
+  - HttpHeaders and Querying Single vs. Multi-Value Headers
+  - Handling Business Status Codes Beyond I/O Errors
+  - BodyHandlers.ofString and Charset Decoding
+  - ofByteArray and discarding
+  - ofFile, ofFileDownload, and Output Paths
+  - Custom BodyHandlers Based on Status and Headers
+  - BodySubscribers.mapping for Transforming Results
+  - Receiving Headers vs. Completing Body Reads
+  - Testing Decoding Errors, Empty Responses, and Malformed Payloads
+- level1: Body Streaming
+  level2:
+  - BodyHandlers.ofInputStream and Stream Closing Responsibility
+  - BodyHandlers.ofLines and Stream Lifecycle Management
+  - BodyHandlers.ofPublisher and Demand-Driven Consumption
+  - BodySubscriber with Flow.Subscription
+  - request(n), cancel, onNext, onError, and onComplete
+  - List<ByteBuffer> and Received Buffer Lifecycles
+  - Backpressure and Bounding Processing Speed
+  - Draining, Cancelling, or Closing Bodies to Release Resources
+  - Avoiding Unbounded In-Memory Buffering
+  - Testing Large Payloads, Slow Consumers, and Mid-Stream Aborts
+- level1: Asynchronous HTTP
+  level2:
+  - CompletableFuture<HttpResponse<T>> from sendAsync
+  - thenApply, thenAccept, and thenCompose
+  - Combining Independent Requests with allOf
+  - Client Executors and Downstream Execution Context
+  - Offloading CPU-Heavy Work from I/O Threads
+  - IOException and Exceptional Completion
+  - HttpTimeoutException and HttpConnectTimeoutException
+  - Distinguishing Connect Timeouts, Request Timeouts, and Business Deadlines
+  - Cancellation, Interruption, and Transport Responsiveness
+  - Bounding Concurrent In-Flight Requests
+  - Retrying Safely Based on Idempotency and Body Replayability
+  - Testing Slow Servers, Dropped Connections, and Partial Failures
+- level1: HTTP Configuration
+  level2:
+  - Redirect.NEVER, NORMAL, and ALWAYS
+  - previousResponse and Redirect Chains
+  - CookieHandler, CookieManager, and Session Scope
+  - Authenticator and Credentials Supply
+  - ProxySelector and Proxy Routing
+  - SSLContext, SSLParameters, and Certificates
+  - Preserving Hostname Verification in HTTPS
+  - HTTP/2 Multiplexing and Connection Resources
+  - Header and Cookie Policies Across Redirect Targets
+  - Controlled Logging Without Exposing Secrets
+  - Testing Proxies, Redirects, and Isolated Sessions
+- level1: WebSocket
+  level2:
+  - The WebSocket Client in java.net.http
+  - Builder, buildAsync, and Connection Handshake
+  - Listener.onOpen, onClose, and onError
+  - Receiving Text and Binary Messages
+  - Fragmentation, the last Flag, and Message Reassembly
+  - sendText, sendBinary, and Send Ordering
+  - Ping, Pong, and Connection Keep-Alive
+  - request(n) and Flow Control on Incoming Frames
+  - CompletionStage from Listeners and Processing Completion Timing
+  - Lifecycles of Callback ByteBuffer and CharSequence Instances
+  - sendClose, abort, and Clean Connection Teardown
+  - Timeouts, Subprotocols, and Handshake Error Handling
+  - Testing Bidirectional Traffic, Large Payloads, and Mid-Stream Closes
+- level1: TLS 1.3
+  level2:
+  - TLS 1.3 and Connection Security Goals
+  - Protocol Versions, Cipher Suites, and Signature Algorithms
+  - SSLContext and SSLParameters
+  - Protocol Negotiation Between Client and Server
+  - Certificates, Truststores, Key Managers, and Trust Managers
+  - Session Resumption and Key Updates
+  - Connection Teardown, close_notify, and Socket Lifecycles
+  - Key, Data, and Policy Limits Across Providers
+  - Selecting Settings Aligned with Current JDK Recommendations
+  - Inspecting Handshakes Without Disabling Certificate Verification
+  - Testing Invalid Certificates, Mismatched Hostnames, and Incompatible Ciphers
+- level1: XDH
+  level2:
+  - X25519, X448, and Key Agreement per RFC 7748
+  - Distinguishing Key Exchange, Signatures, and Data Encryption
+  - KeyPairGenerator and KeyAgreement
+  - NamedParameterSpec for X25519 and X448
+  - XECPublicKey and XECPrivateKey
+  - XECPublicKeySpec, XECPrivateKeySpec, and KeyFactory
+  - Exchanging Public Keys and Deriving Shared Secrets
+  - Protocol Key Derivation Instead of Raw Shared-Secret Bytes
+  - Authenticating Peers and Preventing Identity Confusion
+  - Key Lifecycles, Randomness, and Input Validation
+  - Testing Invalid Keys, Malformed Inputs, and Interoperability
+- level1: ChaCha20
+  level2:
+  - ChaCha20 and the Stream Cipher Model
+  - ChaCha20-Poly1305 and Authenticated Encryption
+  - Cipher, SecretKey, and Provider Selection
+  - ChaCha20ParameterSpec, Nonces, and Counters
+  - Initialization, update, and doFinal
+  - Associated Data and Authentication Tags
+  - Never Reusing a Nonce with the Same Key
+  - Raw ChaCha20 vs. AEAD Mode Configuration
+  - AEADBadTagException and Tampered Ciphertext Detection
+  - Key Management, Message Framing, and Required Metadata
+  - Testing Encryption/Decryption Round-Trips, Wrong Keys, and Nonce Misuse
+- level1: Nest-Based Access
+  level2:
+  - Nest Hosts, Nest Members, and Co-Compiled Class Groups
+  - Private Access Across Classes Within the Same Nest
+  - Relationship to Nested Classes, Inner Classes, and Interfaces
+  - NestHost and NestMembers Attributes in Class Files
+  - Class.getNestHost, getNestMembers, and isNestmateOf
+  - Access Checks in Reflection and MethodHandles.Lookup
+  - Package Boundaries, Class Loaders, and Valid Nests
+  - Distinguishing JVM Nest Mechanics from Language Access Rules
+  - Packaging All Required Nest Hosts and Member Classes
+  - Inspecting Bytecode with javap
+  - Compatibility with Code Generators, Instrumentation, and Artifact Shrinkers
+- level1: Dynamic Constants
+  level2:
+  - CONSTANT_Dynamic and Materializing Class-File Constants
+  - Distinguishing Dynamic Constants from invokedynamic
+  - Bootstrap Methods, Static Arguments, and Result Types
+  - Lazy Resolution and the ldc Instruction
+  - Constant Pool and BootstrapMethods Attributes
+  - ConstantBootstraps and Built-In Bootstrap Methods
+  - nullConstant, primitiveClass, enumConstant, and getStaticFinal
+  - BootstrapMethodError and Diagnosing Resolution Failures
+  - Use Cases in Compilers and Bytecode Generation Libraries
+  - Boundary Between Class-File Capabilities and Java Language Syntax
+  - Testing Bytecode Libraries Against Current Class-File Versions
+- level1: Flight Recorder
+  level2:
+  - Event Model and Continuous Low-Overhead Recording
+  - Distinguishing JFR, Heap Dumps, Thread Dumps, and Sampling Profilers
+  - Events, Recordings, Chunks, and Repositories
+  - Starting Recordings via Launcher Options
+  - jcmd JFR.start, JFR.check, JFR.dump, and JFR.stop
+  - default, profile, and Custom .jfc Configurations
+  - Duration, Max Age, Max Size, and Data Retention
+  - Capturing Recordings from Running Processes
+  - Overhead Bounds, Sensitive Data, and Retention Limits
+  - Reading Recordings with Compatible Analysis Tools
+- level1: JFR API
+  level2:
+  - Recording and Controlling Recordings Programmatically
+  - Configuration and Event Settings
+  - start, stop, dump, copy, and close
+  - Retention Limits, Output Destinations, and Dump on Exit
+  - Custom Events and Data Fields
+  - Name, Label, Description, and Category
+  - Unit, Content-Type, and Stack-Trace Metadata
+  - begin, end, commit, and Business Event Durations
+  - isEnabled, shouldCommit, and Avoiding Unused Field Computation
+  - Thresholds and Controlling Event Granularity
+  - EventFactory, ValueDescriptor, and Dynamic Events
+  - Testing Custom Events for Expected Fields, Timing, and Conditions
+- level1: Reading JFR Recordings
+  level2:
+  - RecordingFile and Iterating Recorded Events
+  - RecordedEvent and Timestamp/Duration Metadata
+  - RecordedThread, RecordedClass, and Stack Traces
+  - Querying Event Fields and Metadata
+  - Filtering by Event Type, Time Range, and Context
+  - Analyzing CPU, Locks, I/O, and GC Events
+  - Correlating Business Events with JVM Events
+  - Limits of Sampled Data and Causal Evidence
+  - Processing Large Recordings Without Loading Everything into Memory
+  - Comparing Before and After Changes Under Identical Load Scenarios
+- level1: Heap Profiling
+  level2:
+  - Allocation Sampling via JVMTI
+  - SampledObjectAlloc and JVM Support
+  - SetHeapSamplingInterval and Sampling Frequency
+  - Allocation Stacks, Object Sizes, and Sampling Error
+  - Distinguishing Allocation Rate from Retained Live Data
+  - Tracking Live and Garbage-Collected Objects
+  - Interaction with GC and Limits of Leak Inference
+  - Managing Agent Lifecycles, Callbacks, and Sample Data
+  - Designing Measurable Allocation-Reduction Experiments
+  - Cross-Checking Sample Data Against Heap, GC, and App Load
+- level1: Low-Latency GC
+  level2:
+  - ZGC and Short-Pause Garbage Collection Goals
+  - Concurrent Marking, Relocation, and Work Running Alongside the App
+  - Impact of Allocation Rate, Live Set, and Heap Headroom
+  - Trade-Offs Among Pause Latency, CPU Usage, and Memory Footprint
+  - Distinguishing GC Pause Time from End-to-End Request Latency
+  - Selecting ZGC Modes Supported by the Target JDK
+  - Verifying Collector Capabilities Against Deployed JDK Documentation
+  - Reading Unified GC Logging
+  - Comparing Collectors Under Identical Load and Hardware
+  - Testing Tail Latency, Throughput, and Allocation Stalls
+- level1: Epsilon and Measurement
+  level2:
+  - No-Op GC and Controlled Measurement Use Cases
+  - Separating Allocation Cost from Collection Cost
+  - Short-Lived Programs or Predictable Allocation Budgets
+  - Sizing the Heap Based on Cumulative Allocation
+  - Out-of-Memory Behavior and Scenario Limits
+  - Limits of Extrapolating Epsilon Measurements to Production Collectors
+  - Enabling Tools with Options Supported by the Current JDK
+  - Comparing Footprint and Management Overhead on Representative Data
+- level1: API Verification
+  level2:
+  - Compiling with Explicit Source, API, and Bytecode Target Levels
+  - Checking Since Metadata to Separate API Origins from Later Enhancements
+  - Auditing Dependencies, Compiler Plugins, and Bytecode Tools
+  - Packaging Required Resources, Service Providers, and Metadata
+  - Running Tests on the Exact Target Deployment JDK
+  - Managing Truststores, Locales, Charsets, and System Resources
+  - Replacing Implementation-Coupled Configs with Supported Contracts
+  - Checking Startup, Linkage, and Resource-Loading Failures
+- level1: Testing and Optimization
+  level2:
+  - Strings, Arrays, Index Ranges, and Empty/Null Edge Cases
+  - Unicode Files, Wrong Encodings, and Oversized Payloads
+  - HTTP Status Codes, Timeouts, Redirects, and Connection Errors
+  - Streaming Bodies with Slow Consumers and Mid-Stream Cancellation
+  - WebSocket Fragmentation, Backpressure, and Connection Closes
+  - TLS, XDH, and ChaCha20 with Bad Inputs and Tampered Data
+  - JFR Events, Metadata, and Incomplete Recordings
+  - Comparing Allocations, Throughput, and Latency After Warm-Up
+  - Keeping Environments, Data, and Measurements Reproducible
+  - Relying on Multiple Evidence Sources Before Concluding Root Causes
+- level1: Hands-On Practice
+  level2:
+  - Single-File Utility for Processing Unicode Text
+  - Reading and Writing Configs with Path.of, Files.readString, and writeString
+  - Reusable HTTP Client with Timeouts and Typed Response Handling
+  - Uploading and Downloading Large Files via Body Streaming
+  - Composing Concurrent Async Requests with Bounded Parallelism
+  - WebSocket Client Handling Fragmentation and Receive Flow Control
+  - HTTPS Connections with Verifiable Certificate Configuration
+  - Key Exchange and Authenticated Encryption in a Test Protocol
+  - Inspecting Nest Structures and Dynamic Constants in Bytecode
+  - Recording Business Events and Analyzing JFR Recordings
+  - Measuring Allocations and Collector Impact Under Representative Load
+  - Capstone Exercise on a Supported JDK Applying Active Java 11 Features

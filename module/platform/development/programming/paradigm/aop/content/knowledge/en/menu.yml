@@ -1,0 +1,347 @@
+menu:
+- level1: AOP Mindset
+  level2:
+  - What Aspect-Oriented Programming (AOP) Is
+  - Core Concerns vs. Cross-Cutting Concerns
+  - Code Scattering and Code Tangling
+  - Why Logging, Timing, and Access Control Easily Repeat
+  - Separating Cross-Cutting Behavior from Business Flows
+  - Relationship Among AOP, Procedural, and Object-Oriented Programming
+  - Comparing AOP with Shared Helpers, Collaborating Objects, and Component Design
+  - Benefits, Trade-offs, and Problems Unsuited for AOP
+  - Roadmap from Core Concepts to Weaving Mechanics and Applications
+- level1: Component Model
+  level2:
+  - Aspects as Units Encapsulating Cross-Cutting Concerns
+  - Join Points as Interceptable Points in the Execution Model
+  - Pointcuts as Predicates Selecting Sets of Join Points
+  - Advice as Behavior Executed at Selected Join Points
+  - Weaving as the Process of Composing Aspects with a Program
+  - Base Program, Weaver, and Woven Output
+  - Distinguishing Location Selection, Context Passing, and Behavior Execution
+  - Interaction Flow Between Business Code and an Aspect
+  - How AOP Model Capabilities Depend on Language and Tooling
+- level1: Join Points
+  level2:
+  - Distinguishing Method Call Sites from Method Execution Sites
+  - Join Points for Object Instantiation and Constructor Execution
+  - Field Read and Write Join Points When Supported by the AOP Model
+  - Class Initialization, Object Initialization, and Execution Order
+  - Exception Handler Join Points and Tool-Specific Limits
+  - Lock and Synchronization Join Points Where Supported
+  - Static Info vs. Dynamic Runtime Context of a Join Point
+  - Distinguishing Source Code Locations from Runtime Execution Points
+  - Operations Excluded from the Active Tool's Join Point Model
+- level1: Basic Pointcuts
+  level2:
+  - Selecting Join Points by Type, Name, and Method Signature
+  - Scoping by Package, Module, or Component Boundaries
+  - Matching Return Types, Parameter Lists, and Visibility Modifiers
+  - Declared Type vs. Runtime Type When Selecting Join Points
+  - Inheritance, Method Overriding, and Polymorphism Effects
+  - Wildcards and Pattern Expressions per Tool Syntax
+  - Combining Predicates with Logical AND, OR, and NOT
+  - Naming Pointcuts for Reuse and Expressing Intent
+  - Distinguishing Inclusion Predicates from Exclusion Predicates
+  - Selecting Overloaded Methods and Avoiding Unintended Matches
+  - Trade-offs Between Concise Expressions and Scope Precision
+  - Generics, Compiler-Generated Code, and Bridge Methods
+- level1: Contextual Pointcuts
+  level2:
+  - Selecting by Executing Object Type and Target Object Type
+  - Selecting by Argument Types or Values When Supported
+  - Selecting by Annotations and Program Metadata
+  - Selecting by Control Flow of an Invocation
+  - Static Conditions vs. Conditions Requiring Runtime Evaluation
+  - Binding Context Variables for Use Inside Advice
+  - Combining Contextual Conditions with Structural Scope
+  - Context Limits When Execution Crosses Threads or Async Tasks
+  - Runtime Overhead and Testability of Dynamic Pointcut Conditions
+- level1: Before and After Advice
+  level2:
+  - Before Advice Executing Prior to a Join Point
+  - After-Returning Advice and Inspecting Return Values
+  - After-Throwing Advice and Failure Context
+  - After (Finally) Advice Running Regardless of Success or Failure
+  - Distinguishing Success-Only Behavior from Always-Run Cleanup
+  - Advice Ordering Across Multiple Interception Layers
+  - Exceptions Thrown from Advice and Impact on the Base Call
+  - Mutation Limits by Advice Kind and AOP Tool
+  - Designing Small, Focused Advice with Minimal Side Effects
+- level1: Around Advice
+  level2:
+  - Around Advice and Full Control Over Execution Flow
+  - Continuing Base Behavior via proceed or Equivalent Mechanisms
+  - Short-Circuiting Without Proceeding and Preserving Contracts
+  - Modifying Arguments or Return Values When Permitted by the Tool
+  - Calling proceed Multiple Times and Risk of Repeated Side Effects
+  - Measuring Elapsed Time with Start Timestamps and Cleanup Blocks
+  - Catching, Transforming, or Rethrowing Exceptions
+  - Return-Type Constraints and Advice Compatibility
+  - Wrapping a Synchronous Call vs. an Entire Asynchronous Operation
+- level1: Data in Advice
+  level2:
+  - Accessing Join Point Signatures and Descriptors
+  - Receiving Arguments, Target Objects, and Executing Objects
+  - Direct Variable Binding vs. Reflective Context Lookup
+  - Null Values, Primitive Types, and Boxing/Type Conversions
+  - Handling Return Values and Void-Returning Methods
+  - Reading Annotations and Associated Configuration Metadata
+  - Avoiding Retaining Object References Longer Than Needed
+  - Limiting Collection of Arguments Containing Sensitive Data
+  - Separating Context Extraction from Aspect Logic
+- level1: Weaving Architecture
+  level2:
+  - How a Weaver Matches Points Against Pointcuts
+  - Injecting Behavior into Source Code, Intermediate Bytecode, or Call Paths
+  - Distinguishing Static Weaving from Dynamic Runtime Interception
+  - Weaver Inputs, Outputs, and Application Timing
+  - Intra-Module Weaving Scope vs. Cross-Module Weaving
+  - Relationship Between Build Order and Weaving Results
+  - Configuring Included and Excluded Weaving Scopes
+  - Woven Code, Debug Line Info, and Stack Trace Readability
+  - Distinguishing Compile Errors, Weaving Errors, and Runtime Errors
+  - Repeated Weaving and Detecting Duplicated Advice Injection
+- level1: Weaving Times
+  level2:
+  - Compile-Time Weaving and Build Pipeline Requirements
+  - Post-Compile (Binary) Weaving on Compiled Bytecode or Libraries
+  - Load-Time Weaving and Interaction with Class or Module Loaders
+  - Runtime Interception and Platform Limitations
+  - Aspect Changes Requiring Rebuilds vs. Restarts
+  - Impact on Packaging, Deployment, and Build Reproducibility
+  - Weaving Third-Party Libraries and Code-Ownership Boundaries
+  - Comparing Coverage, Overhead, and Operational Complexity
+  - Choosing Weaving Time Based on System Requirements
+- level1: Proxy-Based AOP
+  level2:
+  - Intermediary Proxy Pattern Receiving and Forwarding Calls
+  - Interface-Based Delegation vs. Subclass-Based Proxies
+  - Identity Differences Between Proxy Objects and Target Objects
+  - Limitations of Self-Invocation Bypassing the Proxy
+  - Impact of Private, Static, and Non-Overridable Methods
+  - Objects Instantiated Outside Proxy Management
+  - Interceptor Chains and Invocation Proceeding
+  - Scope Differences Between Proxies and Bytecode Transformation
+  - Diagnosing Why a Call Fails to Trigger Advice
+- level1: Aspect Lifecycles
+  level2:
+  - Singleton Shared Aspects vs. Context-Scoped Aspect Instances
+  - Per-Object Aspect Lifecycles When Supported by the Tool
+  - Per-Control-Flow Aspect Lifecycles When Supported by the Tool
+  - Aspect Creation, Initialization, and Disposal Timing
+  - Choosing Stateless vs. Stateful Aspects
+  - Lifecycle Coupling Between Aspects and Advised Objects
+  - Storing Per-Invocation State Instead of Shared Aspect State
+  - Memory Leak Risks and Unintended Object Retention
+- level1: Coordinating Multiple Aspects
+  level2:
+  - Multiple Aspects Matching the Same Join Point
+  - Precedence Ordering and Conflict Resolution Rules
+  - Nested Around Advice Chains and Unwinding Order on Return
+  - Ordering Relationships Among Before, After, and Throwing Advice
+  - Semantic Dependencies Among Security, Transactions, and Logging
+  - Declaring Explicit Ordering Rather Than Relying on Implementation Details
+  - Preventing Circular Precedence Dependencies Among Aspects
+  - Separating Independent Aspects from Aspects Requiring Coordination
+  - Testing Composite Woven Behavior Rather Than Only Isolated Advice
+- level1: Exceptions and Contracts
+  level2:
+  - Preconditions, Postconditions, and Program Invariants
+  - Preserving Return Types and Return-Value Semantics
+  - Preserving or Intentionally Translating Exceptions
+  - Risks of Swallowing Errors and Masking Root Causes
+  - Cleaning Up Resources When Advice or Base Code Fails
+  - Side Effects and Operation Atomicity
+  - Liskov Substitutability of Objects After Applying Aspects
+  - Defining Behavior When Cross-Cutting Infrastructure Is Unavailable
+  - Documenting Aspect Contracts for Callers
+- level1: State and Concurrency
+  level2:
+  - Shared Aspects Under Concurrent Invocations
+  - Mutable Fields, Data Races, and Memory Visibility
+  - Separating Immutable Config from Per-Call State
+  - Thread-Local State and Pitfalls with Thread Pools
+  - Clearing Context Data to Prevent Cross-Request Leakage
+  - Controlled Context Propagation Across Asynchronous Tasks
+  - Locking Inside Advice and Deadlock or Contention Risks
+  - Reentrancy, Nested Invocations, and Aspect Self-Interception
+  - Designing Thread-Safe Aspects for Parallel Execution
+- level1: Advanced Control Flow
+  level2:
+  - Control-Flow Pointcuts and Dynamic Call Scopes
+  - Distinguishing the Entry Join Point from Downstream Calls
+  - Scoping Behavior by Call Chain Rather Than Isolated Code Locations
+  - Excluding the Aspect's Own Code to Prevent Infinite Recursion
+  - Binding Data Across Points Within the Same Call Context
+  - Recursive Calls and Interception Depth Semantics
+  - Async Threads, Callbacks, and Limits of Call-Stack Inference
+  - Overhead of Dynamic Flow Tracking vs. Simpler Alternatives
+  - Designing Examples to Verify Exact Control-Flow Boundaries
+- level1: Structural Changes
+  level2:
+  - Distinguishing Behavioral Crosscutting from Structural Crosscutting
+  - Introducing Methods, Fields, or Interfaces When Supported
+  - Inter-Type Declarations (ITDs) in Supporting AOP Models
+  - Visibility Rules and Name Collisions When Adding Members
+  - Altering Type Hierarchies and Impact on Calling Code
+  - Relationship Among Structural Introductions, Mixins, and Inheritance
+  - Compile/Weave-Time Errors and Warnings for Architecture Rules
+  - Source Compatibility, Binary Compatibility, and Maintenance Cost
+  - When to Refactor Type Design Directly Instead of Extending via Aspects
+- level1: Abstraction and Reuse
+  level2:
+  - Abstract Aspects and Reusable Cross-Cutting Behavior
+  - Abstract Pointcuts as Scope Customization Hooks
+  - Aspect Inheritance Where Supported by the Language Model
+  - Parameterizing Policies Instead of Duplicating Advice
+  - Separating Interception Mechanics from Shared Processing Services
+  - Designing Clear Configuration Interfaces for Aspects
+  - Limiting Coupling to Internal Package Names and Signatures
+  - Cohesive Aspect Packaging Around a Single Clear Responsibility
+  - Balancing Reuse Against Indirection Complexity
+- level1: Annotations and Metadata
+  level2:
+  - Using Annotations to Express Intent for Applying Behavior
+  - Why Annotations Are Metadata and Do Not Implement AOP Themselves
+  - Marking Types, Methods, or Parameters
+  - Retention Policies and Metadata Readability
+  - Annotation Inheritance and Differences Between Declaration and Execution
+  - Reading Configuration Values from Annotations Inside Advice
+  - Combining Explicit Marker Annotations with Structural Scope Limits
+  - Validating Missing, Conflicting, or Misplaced Annotations
+  - Trade-offs Between External Pointcut Config and In-Code Markers
+- level1: Asynchronous Boundaries
+  level2:
+  - Handle/Future Return Time vs. Actual Task Completion Time
+  - Measuring Task Submission Time vs. Task Completion Duration
+  - Synchronous Exceptions vs. Failures Delivered in Callbacks
+  - Capturing and Restoring Observation Context in Async Execution
+  - Avoiding Holding Short-Lived Call Resources Across Long Async Work
+  - Intercepting Event Streams and Risks of Breaking Backpressure
+  - Task Cancellation, Timeouts, and Cleanup Execution
+  - Defining Clear End Boundaries for Around Advice on Async Calls
+  - When to Use Native Async Abstractions Instead of Sync-Style Aspects
+- level1: Program Observability
+  level2:
+  - Logging at Business Boundaries Rather Than Every Method
+  - Generating Correlation IDs and Attaching Call Context
+  - Measuring Invocation Counts, Latency, and Error Rates
+  - Distinguishing Technical Telemetry from Business Events
+  - Redacting Sensitive Data and Bounding Logged Argument Sizes
+  - Sampling, Rate Limiting, and Reducing Telemetry Volume
+  - Preventing Logging Failures from Altering Business Outcomes
+  - Avoiding Double Measurement Across Stacked Aspects or Agents
+  - Benchmarking Observability Overhead Under Realistic Load
+- level1: Execution Policies
+  level2:
+  - Setting Transaction Boundaries via Advice Where Supported
+  - Ordering Among Transactions, Retries, and Result Recording
+  - Retries and Operation Idempotency Requirements
+  - Caching and Conditions Where Advice Skips Base Execution
+  - Designing Cache Keys from Context and Arguments
+  - Timeouts and Limits on Interrupting Running Work
+  - Rate Limiting and Concurrency Throttling
+  - Avoiding Using Aspects to Hide Gaps in Domain Contracts
+  - Evaluating Each Policy's Impact on Errors and Side Effects
+- level1: Access Control
+  level2:
+  - Placing Authorization Checks at Meaningful Operation Boundaries
+  - Binding Caller Identity and Security Context to Invocations
+  - Coarse-Grained Role Checks vs. Fine-Grained Per-Object Checks
+  - Avoiding Inferring Permissions Solely from Method Names or Param Types
+  - Ordering Authorization Relative to Transactions and Caching
+  - Risks of Alternate Call Paths Bypassing Interception
+  - Auditing Access Denials Without Leaking Sensitive Data
+  - Preventing Security Aspects from Being Accidentally Disabled
+  - Testing Multiple Entry Paths Beyond Happy-Path Flows
+- level1: Architectural Design
+  level2:
+  - Selecting Stable Concerns Suitable for Extraction into Aspects
+  - Defining Where Aspects Apply and Where They Must Never Intervene
+  - Single Responsibility and High Cohesion for Aspects
+  - Implicit Coupling Between Business Code and Pointcut Definitions
+  - Fragile Pointcuts Under Method Renames, Moves, and Overloading
+  - Module Boundaries and Code Readability from Source
+  - Comparing AOP with Decorators, Middleware, Interceptors, and Instrumentation
+  - Keeping Core Business Rules Explicit When Clarity Matters
+  - Documenting Scope, Contracts, and Precedence Decisions
+- level1: Illustrating with AspectJ
+  level2:
+  - AspectJ as a Concrete Example of Weaving-Based AOP
+  - Code-Style Aspect Syntax vs. Annotation-Style Aspects
+  - execution, call, and within Pointcut Designators
+  - this, target, args, and Annotation-Based Pointcuts
+  - cflow and cflowbelow for Control-Flow Pointcuts
+  - before, after, around Advice and proceed Calls
+  - Precedence Declarations, Abstract Aspects, and Instantiation Models
+  - singleton, perthis, pertarget, and percflow Aspect Lifecycles
+  - Inter-Type Declarations and Build-Time Architecture Enforcement
+  - Configuring Weaving Scope and Reading Weaver Diagnostics
+  - Distinguishing AspectJ-Specific Features from General AOP Concepts
+- level1: Testing Aspects
+  level2:
+  - Unit Testing Advice Logic Independently of the Weaver
+  - Testing That Pointcuts Match Intended Join Points
+  - Negative Testing to Catch Unintended Over-Matching
+  - Testing Return Types, Exceptions, and Null Values
+  - Testing Multi-Aspect Ordering and Nested Invocations
+  - Testing Self-Invocations, Direct Calls, and Unwoven Code
+  - Testing Shared Aspect State Under Concurrency
+  - Testing Asynchronous Operations and Propagated Context
+  - Regression Testing When Code Structure Evolves
+  - Comparing Behavior with an Aspect Enabled vs. Disabled
+- level1: Debugging and Diagnostics
+  level2:
+  - Confirming Aspects Are Configured and Loaded
+  - Checking Whether Target Code or Modules Are Within Weaving Scope
+  - Reading Weaver Logs for Matched and Unmatched Join Points
+  - Comparing Actual Method Signatures Against Pointcut Expressions
+  - Distinguishing Pointcut Mismatches from Non-Proxied Direct Calls
+  - Reading Stack Traces Containing Advice and Generated Code
+  - Setting Breakpoints in Advice, Base Code, and Proceed Mechanics
+  - Diagnosing Infinite Recursion, Double Advice Execution, and Wrong Ordering
+  - Creating Minimal Reproducers for Aspect Interaction Bugs
+- level1: Performance and Resources
+  level2:
+  - Cost of Pointcut Matching at Weave Time vs. Runtime
+  - Invocation Overhead of Advice, Proxies, and Interceptor Chains
+  - Reflection, Context Packing, and Heap Allocations
+  - Overhead of Parameter Logging and Serialization
+  - Cost of Dynamic Pointcuts and Control-Flow Tracking
+  - Impact on Compiler Optimizations, Startup Time, and Class Loading
+  - Designing Benchmarks with Baselines and Realistic Workloads
+  - Tightening Interception Scope Before Micro-Optimizing Advice
+  - Checking for Memory Leaks, Lock Contention, and Long-Held Resources
+- level1: Integration and Deployment
+  level2:
+  - Configuring Compilers or Weavers in the Build Pipeline
+  - Separating Aspect Code, Configuration, and Shared Libraries
+  - Packaging and Inspecting Woven Build Artifacts
+  - Managing Tool Versions, Bytecode Formats, and Dependencies
+  - Deploying Load-Time Weaving in Multi-ClassLoader Environments
+  - Excluding Generated Code, External Libraries, and Agents When Needed
+  - Checking Compatibility with Test Runners, Code Coverage, and Debuggers
+  - Ensuring Reproducible Builds and Detecting Weaving Diffs
+  - Staged Rollouts, Monitoring, and Rollback Plans
+- level1: Common Pitfalls
+  level2:
+  - Using Aspects for Any Duplicated Code Without Considering Semantics
+  - Overly Broad Pointcuts or Coupling to Volatile Implementation Details
+  - Advice Mutating Outcomes or Swallowing Exceptions Unexpectedly
+  - Calling proceed the Wrong Number of Times or at the Wrong Time
+  - Storing Per-Request State Inside Shared Singleton Aspects
+  - Leaving Ordering Undefined for Interdependent Aspects
+  - Adding Excessive Hidden Behavior That Makes Code Hard to Reason About
+- level1: Capstone Exercises
+  level2:
+  - Identifying Scattering and Tangling in a Sample Codebase
+  - Designing a Logging Aspect with Explicit Include and Exclude Scopes
+  - Measuring Latency While Preserving Return Values and Exceptions
+  - Experimenting with Call-Site vs. Execution-Site Differences
+  - Comparing Proxy-Based Interception Against Bytecode Weaving
+  - Designing Two Ordered Aspects and Verifying the Execution Chain
+  - Building an Aspect with Isolated Per-Call Context Under Concurrency
+  - Demonstrating Control-Flow Pointcuts or Structural Introductions
+  - Refactoring Code Structure to Expose Fragile Pointcuts
+  - Measuring Overhead, Running Regressions, and Explaining When to Drop AOP

@@ -1,0 +1,275 @@
+menu:
+- level1: Redaction Foundations
+  level2:
+  - What Is Redaction and Its Role in Telemetry Governance
+  - Why Logs, Traces, and Metrics Can Leak Sensitive Data
+  - 'Core Components: Input Data, Detectors, Rules, and Outputs'
+  - Data Flow from Applications to Storage Backends and Consumers
+  - Before-and-After Redaction Examples with Fully Synthetic Data
+  - Balancing Data Protection with System Diagnostic Value
+  - Prerequisites and Learning Path from Concepts to Operations
+- level1: Technical Boundaries
+  level2:
+  - Redaction vs. Partial Value Masking
+  - Field Removal vs. Dropping Entire Telemetry Records
+  - Relationship Between Redaction and Collection Minimization
+  - Redaction vs. Hashing, Encryption, and Tokenization
+  - Why Redaction Alone Does Not Guarantee Anonymization
+  - Limits of String Truncation, Sampling, and UI Masking
+  - Scope of Redaction in Data Protection and Compliance
+- level1: Sensitive Data Categories
+  level2:
+  - Direct Identifiers and Combinable Quasi-Identifiers
+  - Passwords, API Keys, Access Tokens, and Credentials
+  - Session Cookies, Password Reset Codes, and Secret Links
+  - Payment, Financial, Health, and Regulated Business Data
+  - IP Addresses, Geolocation, Device IDs, and User Attributes
+  - Sensitive Information Embedded in Field Names, Filenames, and Metadata
+  - Context-Based Data Classification Instead of Pattern Matching Alone
+  - Cataloging Fields to Remove, Replace, or Retain
+- level1: Leakage Mapping
+  level2:
+  - Inventorying Telemetry Emission Points and Source Owners
+  - Mapping Trust Boundaries Across Apps, Agents, Gateways, and Vendors
+  - Tracing Copies Through Stdout, Log Files, Queues, and Stores
+  - Detecting Side Exporters, Debug Modes, and Fallback Bypass Paths
+  - Risks from Auto-Instrumentation, Third-Party Libraries, and Collector Configs
+  - Risks from Dashboards, Alerts, Reports, and Data Exports
+  - Evaluating Inputs Designed to Evade Detection Rules
+  - Prioritizing Remediation Points by Sensitivity and Exposure Scope
+- level1: Redaction Policies
+  level2:
+  - Defining Protection Goals and Minimum Diagnostic Signals to Retain
+  - Specifying Rules by Signal Type, Service, Field, and Exporter
+  - Allowlists vs. Denylists for Telemetry Fields
+  - Choosing Field Deletion vs. Full-Value Replacement per Case
+  - Placeholder Conventions to Distinguish Redacted from Originally Missing Data
+  - Precedence Rules When Multiple Redaction Policies Conflict
+  - Handling Unknown Fields, Dynamic Keys, and Schema Evolution
+  - Managing Exceptions with Owners, Scope, Expiry, and Exit Criteria
+  - Defining Acceptance Criteria and Mandatory Drop Triggers
+- level1: Processing Locations
+  level2:
+  - Preventing Sensitive Writes at Source Code and Instrumentation Points
+  - Redaction in SDKs, Loggers, and Before Async Queueing
+  - Redaction at Local Agents and Centralized Gateways
+  - Redacting Before External Egress or Persistent Disk Buffering
+  - Coordinating Defense-in-Depth Layers and Layer Ownership
+  - Ordering Parsing, Enrichment, Redaction, and Export Steps
+  - Preventing Re-Introduction of Sensitive Data After Enrichment or Routing
+  - Limits of Downstream Storage Processing Once Raw Telemetry Is Collected
+- level1: Sensitive Data Detection
+  level2:
+  - Detecting by Key Name, Field Path, and Payload Structure
+  - Detecting by Value Patterns and Regular Expressions
+  - Combining Data Types, Business Context, and Detection Rules
+  - Detecting Emails, Phone Numbers, and Multi-Format Identifiers
+  - Detecting Unstructured Tokens, Connection Strings, and Free-Form Secrets
+  - False Positives on Safe Values and False Negatives on Sensitive Data
+  - Limits of Format Validation, Checksums, and Entropy Checks
+  - Choosing Purpose-Built Parsers Instead of Universal Regex
+  - Limitations and Evaluation of ML-Based Sensitive Data Detectors
+- level1: Input Normalization
+  level2:
+  - Normalizing Case Sensitivity and Field Name Aliases
+  - Handling Unicode, Diacritics, and Homoglyph Characters
+  - Handling Whitespace, Control Characters, and Delimiters
+  - Detecting Data Inside URL Encoding, JSON Escapes, and Nested Strings
+  - Bounded Decoding for Base64 and Multi-Layer Encodings
+  - Parsing Embedded JSON Strings and Handling Malformed Payloads
+  - Enforcing Depth, Size, and Decoding-Pass Limits
+  - Preserving Input Semantics Without Over-Normalizing Useful Evidence
+- level1: Rule Execution
+  level2:
+  - Deleting Sensitive Fields While Preserving Required Output Schemas
+  - Replacing Full Values or Sensitive Substrings with Fixed Labels
+  - Traversing Nested Objects, Arrays, and Heterogeneous Collections
+  - Handling Sensitive Keys and Key-Collision Resolution After Renaming
+  - Distinguishing Missing Fields, Nulls, Empty Strings, and Invalid Types
+  - Handling Multiple Matches, Overlapping Patterns, and Replacement Order
+  - Ensuring Determinism and Idempotency Across Multiple Redaction Layers
+  - Preventing Shared References or Concurrency from Leaking Raw Values
+- level1: Structured Logs
+  level2:
+  - Redacting Both Log Bodies and Attached Attributes
+  - Selecting Nested JSON Fields by Path
+  - Removing Sensitive Data from MDC and Logging Contexts
+  - Protecting Serialized Objects from DTOs, Maps, and Business Messages
+  - Handling Duplicate JSON Keys, Dynamic Keys, and Varying Schemas
+  - Redacting Error Messages, Validation Failures, and Stack Traces
+  - Preserving Log Levels, Timestamps, Event Codes, and Diagnostic Context
+  - Preventing Secondary Loggers, Appenders, or Fallback Files from Writing Raw Logs
+- level1: Plain-Text Logs
+  level2:
+  - Free-Form Text Processing vs. Structured Log Redaction
+  - Parsing Key-Value Strings, Delimiters, and Escape Sequences
+  - Redacting Multiple Sensitive Data Types Within a Single Message
+  - Handling Multi-Line Logs, Stack Traces, and Record Boundaries
+  - Handling Truncated, Chunked, or Unterminated Log Lines
+  - Regex Limitations When Secrets Span Chunks or Multiple Records
+  - Log Injection Prevention vs. Sensitive Data Redaction
+  - Policies for Unparseable Plain-Text Payloads
+- level1: Traces and Context
+  level2:
+  - Auditing Span Names, Attributes, Events, Links, and Status Messages
+  - Redacting Sensitive Data in Resource and Instrumentation Scope Attributes
+  - Using Route Templates Instead of URLs Containing Specific Identifiers
+  - Handling Exception Events and Business Parameters in Traces
+  - Protecting Baggage and Cross-Service Propagated Context
+  - Distinguishing Trace IDs and Span IDs from User or Session IDs
+  - Keeping Log-Trace Correlation Without Re-Introducing Sensitive Fields
+  - Assessing Redaction Impact on Tail Sampling and Trace Routing
+  - Checking Consistency Across Auto-Instrumentation and Manual Spans
+- level1: Metrics and Profiles
+  level2:
+  - Detecting Sensitive Data in Metric Labels and Data Point Attributes
+  - Avoiding User Data in Metric Names and Label Values
+  - How Label Removal Merges Time Series and Alters Aggregations
+  - Preserving Measurement Semantics When Stripping Sensitive Dimensions
+  - Auditing Exemplars, Resource Attributes, and Trace Links
+  - Identifying Sensitive Information in Profile Labels and File Paths
+  - Verifying Redaction Support by Signal Type and Tool Version
+- level1: HTTP and APIs
+  level2:
+  - Stripping Authorization, Cookie, and Custom Secret-Bearing Headers
+  - Redacting Query Parameters, Path Segments, and Credentialed URLs
+  - Handling Signed URLs, One-Time Links, and Redirect Parameters
+  - Request and Response Body Collection Policies by Content Type
+  - Handling JSON, Form Data, Multipart Payloads, and Uploaded Files
+  - Removing Passwords, OTPs, and Tokens from Auth and Login Logs
+  - Preventing Input Validation Errors from Echoing Secrets into Telemetry
+  - Checking Telemetry Across Reverse Proxies, Access Logs, and Applications
+- level1: Queries and Messaging
+  level2:
+  - Stripping Sensitive Literals and Parameters from SQL Queries
+  - Parameterized Queries vs. Bind-Value Logging
+  - Protecting Connection Strings, Database Names, and Access Credentials
+  - Redacting Redis Commands and Structured Data Queries
+  - Auditing Parameters and Input Variables in RPC and GraphQL Calls
+  - Protecting Message Headers, Keys, and Payloads in Messaging Systems
+  - Handling Telemetry from Retries, Dead-Letter Queues, and Replay Tools
+  - Retaining Operation Types and Error Details Without Business Payloads
+- level1: Java and Spring Boot
+  level2:
+  - Designing Log-Safe Views Instead of Logging Domain Objects Directly
+  - Auditing toString(), Records, and Generated Code for Exposed Fields
+  - Limits of SLF4J Parameterized Logging for Data Protection
+  - Redacting via Logback Encoders, Layouts, and Structured Appenders
+  - Controlling MDC Propagation Across Async Tasks and Thread Handoffs
+  - Stripping Secrets from Exception Messages, Causes, and Validation Errors
+  - Auditing Spring Filters, Interceptors, and HTTP Request/Response Logging
+  - Auditing Java Agent Configurations and Auto-Collected Attributes
+  - Testing Redaction with AsyncAppender, Log Rotation, and Multiple Targets
+  - Testing Log and OTLP Outputs Using Synthetic Fixtures
+- level1: OpenTelemetry Collector
+  level2:
+  - Choosing Redaction Processor, Transform Processor, or Source-Side Handling
+  - Checking Collector Distribution, Version, and Processor Signal Support
+  - Designing Attribute Allowlists and Sensitive-Value Scrubbing Rules
+  - 'Verifying Processing Scope: Attributes, Log Bodies, and Span Names'
+  - Ordering Processors Across Logs, Traces, and Metrics Pipelines
+  - Auditing Fan-Out Pipelines, Connectors, and Direct Export Paths
+  - Preventing Processor Debug Logs and Diagnostics from Leaking Raw Data
+  - Validating Collector Configs with Empirical Test Payloads Before Rollout
+- level1: OTTL Transformations
+  level2:
+  - 'OTTL Contexts: Resource, Scope, Log, Span, SpanEvent, and DataPoint'
+  - Selecting Accurate Paths and Conditions for Target Data Types
+  - Deleting Sensitive Keys or Keeping Only Allowlisted Keys
+  - Replacing Substrings with Appropriate OTTL Transformation Functions
+  - Parsing Embedded JSON Before Modifying Nested Fields
+  - Checking for Nil Values, Types, and Unparseable Payloads
+  - Statement Ordering and Avoiding Unintended Copies in Temporary State
+  - Error Modes and Verifying Behavior When Transformations Fail
+  - Feature Limits, Syntax Constraints, and Cross-Version Compatibility
+- level1: Fail-Safe Behavior
+  level2:
+  - Fail-Closed Drop vs. Fail-Open Forwarding When Redaction Fails
+  - Handling Config Errors, Invalid Regexes, and Unloadable Rule Sets
+  - Handling Timeouts, Out-of-Memory Conditions, and Unavailable Detectors
+  - Eliminating Fallback Routes That Forward Unredacted Telemetry
+  - Controlling Data in Buffers, Persistent Queues, and Quarantine Stores
+  - Handling Malformed Records Without Logging Raw Payloads in Errors
+  - Testing Retries, Replay, and Idempotency After Redaction Incidents
+  - Trade-Offs Between Telemetry Loss and Sensitive Data Exposure
+- level1: Diagnostic Value
+  level2:
+  - Defining Operational Questions Telemetry Must Still Answer Post-Redaction
+  - Preserving Error Codes, Operation Types, and Technical Context
+  - Avoiding Over-Redaction That Breaks Root-Cause Investigation
+  - Distinguishing Originally Missing Fields from Policy-Redacted Values
+  - Assessing Redaction Impact on Queries, Dashboards, Alerts, and SLOs
+  - Evaluating Linkability and Re-Identification Risks in Remaining Data
+  - Designing Safe Correlation Tokens to Trace Business Flows
+- level1: Rule Testing
+  level2:
+  - Building Synthetic Test Datasets with Labeled Secrets and Expected Outputs
+  - Testing True Positives, False Positives, and False Negatives
+  - Testing Unicode, Encodings, Multi-Line Strings, and Obfuscated Patterns
+  - Testing Nested Objects, Arrays, Nulls, and Type Mismatches
+  - Testing Multiple Rules, Overlapping Matches, and Policy Exceptions
+  - Testing Idempotency, Determinism, and Structural Preservation
+  - Property-Based Testing and Fuzzing for Unexpected Inputs
+  - Golden Output Diffing and Negative Assertions That Secrets Are Absent
+  - Governing Test Fixtures to Avoid Real User Data or Live Secrets
+- level1: End-to-End Testing
+  level2:
+  - Building an App-Collector-Backend Test Harness to Inspect Outputs
+  - Injecting Synthetic Canary Tokens Across Every Potential Leak Path
+  - Inspecting Logs, Traces, Metrics, and Intermediate Copies Together
+  - Checking Queues, Local Files, Dead-Letter Queues, and Side Exporters
+  - Simulating Processor Faults, Outages, Restarts, and Config Reloads
+  - Verifying Telemetry After Replay and After Configuration Rollback
+  - Confirming Diagnostic Queries Still Work Under Active Redaction Policies
+  - Adding CI Gates to Catch Regressions and Uncovered Telemetry Paths
+- level1: Performance and Scale
+  level2:
+  - Measuring Latency, Throughput, CPU, and Memory per Redaction Layer
+  - Comparing Structured Parsing Overhead vs. Plain-Text Scanning
+  - Pre-Compiling and Reusing Patterns Where Supported by Tools
+  - Identifying Expensive Regexes and Behavioral Differences Across Engines
+  - Setting Bounds on Record Size, Nesting Depth, and Rule Count
+  - Handling Backpressure, Full Queues, and Traffic Bursts
+  - Evaluating Parallelism, Batching, and Payload Copy Overhead
+  - Benchmarking Pathological Inputs While Maintaining Protection Guarantees
+- level1: Policy Rollout
+  level2:
+  - Versioning Redaction Configs with Review and Change Approval Workflows
+  - Distributing Consistent Policies Across Environments, Services, and Tenants
+  - Pre-Flight Config Validation and Feature Support Checks Before Startup
+  - Canarying New Rules on Narrow Scopes with Controlled Telemetry
+  - Evaluating New Rules Without Exporting Extra Unredacted Copies
+  - Detecting Config Drift, Missing Processors, and Bypassed Pipelines
+  - Rolling Back Configs Without Reintroducing Known Data Leaks
+  - Re-Auditing Rules During Tool Upgrades or Telemetry Schema Changes
+- level1: Redaction Monitoring
+  level2:
+  - Tracking Processed Records, Redacted Fields, and Transformation Errors
+  - Measuring Rule Match Rates Without Putting Sensitive Values in Labels
+  - Limiting Detail in Diagnostic Logs and Audit Trails
+  - Alerting on Sudden Volume Shifts or Rules Stopping Matches
+  - Testing Leak Detection Using Synthetic Canary Payloads
+  - Measuring Miss Rates with Controlled Datasets Instead of Match Counts Alone
+  - Tracking Active Policy Versions and Coverage per Pipeline
+  - Designing Operational Dashboards and Alert Response Workflows
+- level1: Incident Response and Governance
+  level2:
+  - Halting Further Exposure Upon Detecting Sensitive Data in Telemetry
+  - Scoping Affected Timeframes, Services, Exporters, and Data Copies
+  - Revoking or Rotating Exposed Credentials When Required
+  - Remediating Stored Data Across Indexes, Caches, Exports, and Backups
+  - Coordinating Access Controls, Retention, and Deletion Post-Incident
+  - Recording Remediation Evidence Without Duplicating Sensitive Payloads
+  - Assigning Policy Owners, Exception Approvers, and Periodic Reviews
+  - Reporting Protection Coverage, Limits, and Residual Risks
+  - Avoiding Compliance Claims Based Solely on Successful Rule Execution
+- level1: Capstone Labs
+  level2:
+  - Design a Redaction Policy for Login API Telemetry
+  - Build a Safe JSON Logger for a Java/Spring Boot Application
+  - Scrub Sensitive Data from HTTP Payloads, Queries, and Exception Traces
+  - Configure Collector and OTTL Pipelines for Multi-Signal Redaction
+  - Find and Close a Data Leak via Debug Exporters or Disk Queues
+  - Verify How Stripping Metric Labels Impacts Aggregated Results
+  - Drill Redaction Failures, Telemetry Replay, and Safe Config Recovery
+  - Finalize Test Suites, Output Evidence, and Operational Checklists

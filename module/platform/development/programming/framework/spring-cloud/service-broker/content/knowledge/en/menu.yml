@@ -1,0 +1,325 @@
+menu:
+- level1: Overview
+  level2:
+  - Spring Cloud Service Broker and the Spring Cloud Open Service Broker Project
+  - Self-Service Resource Provisioning and the Role of a Service Broker
+  - 'Participants: Platform, Broker, Backing Service Provider, and Applications'
+  - Relationships Among Services, Service Plans, Service Instances, and Bindings
+  - Distinguishing Service Brokers from Service Discovery, API Gateways, and Message Brokers
+  - Framework Responsibilities vs. Broker-Author Business Logic
+  - End-to-End Flow from Catalog Publication to Provisioning, Binding, and Deprovisioning
+  - Applicability Criteria for the OSB API and Broker Model Limitations
+- level1: Architecture
+  level2:
+  - Platform - Broker - Backing Resource Provider Architecture
+  - Separating Control-Plane Lifecycle Flows from Application Data-Plane Traffic
+  - OSB Controllers, Data Models, and Spring Boot Auto-Configuration
+  - Roles and Relationships of CatalogService, ServiceInstanceService, and ServiceInstanceBindingService
+  - Request Flow from HTTP Request to Domain Services and HTTP Response
+  - Decoupling Infrastructure Adapters from the Open Service Broker Contract
+  - Identifying Platforms via platformInstanceId and Path Prefixes
+  - Designing Brokers Serving Multiple Platforms and Multiple Tenants
+- level1: Project Setup
+  level2:
+  - 'Prerequisites: Spring Boot, HTTP, JSON, Security, and Reactor'
+  - Selecting Compatible Java, Spring Boot, and Spring Cloud Open Service Broker Versions
+  - Declaring spring-cloud-starter-open-service-broker in Maven or Gradle
+  - Choosing Spring MVC or Spring WebFlux Web Starters
+  - Bootstrapping the Application and Registering Service Beans
+  - Configuring application.yml and Separating Environment Configs
+  - Customizing Base Paths with spring.cloud.openservicebroker.base-path
+  - Building a Minimal Broker and Calling GET /v2/catalog
+- level1: OSB Protocol
+  level2:
+  - 'Reading the OSB API Spec: Required, Optional, and Platform Capabilities'
+  - 'Endpoint Groups: catalog, service_instances, service_bindings, and last_operation'
+  - HTTP Methods, Resource ID Paths, Query Parameters, and JSON Bodies
+  - X-Broker-API-Version Header and Protocol Version Validation
+  - X-Broker-API-Originating-Identity and Caller Identity
+  - X-Broker-API-Request-Identity and Request Correlation
+  - The context Field and Platform-Specific Metadata
+  - service_id, plan_id, instance_id, and binding_id Across Requests
+  - Synchronous, Asynchronous, and Protocol Error Response Contracts
+  - Distinguishing Released Features from Version-Dependent Extensions
+- level1: Service Catalog
+  level2:
+  - Structure of Catalog, ServiceDefinition, and Plan
+  - Declaring id, name, description, and Identifier Stability
+  - Publishing the Service Catalog via GET /v2/catalog
+  - Building a Catalog Bean Programmatically with Java Builders
+  - Declaring the Catalog via YAML or Properties
+  - Implementing CatalogService for Dynamically Sourced Catalogs
+  - Metadata, Tags, Documentation Links, and Marketplace Display Info
+  - 'Flags: bindable, instances_retrievable, and bindings_retrievable'
+  - Declaring requires Capabilities and Service-Specific Permissions
+  - Keeping the Catalog Synchronized with Actual Provisioning Capabilities
+  - Catalog Caching and Conditional Responses Using ETags Where Supported
+- level1: Service Plans
+  level2:
+  - Service Plan Modeling and Mapping Plans to Infrastructure Resources
+  - Plan Identifiers, Descriptions, free Flag, and Plan Metadata
+  - Inheritance and Override Rules for bindable at the Plan Level
+  - Declaring plan_updateable and Plan Transition Constraints
+  - Separating Pricing Metadata from Actual Billing Mechanisms
+  - Bounding Storage, Quotas, and Compute Resources per Plan
+  - maintenance_info and Version-Dependent Maintenance Requirements
+  - Adding, Deprecating, and Modifying Plans While Managing Existing Instances
+- level1: Input Parameters
+  level2:
+  - Distinguishing parameters, context, metadata, and Protocol Fields
+  - Parameter Schemas for Provisioning, Instance Updates, and Binding
+  - Describing Parameters with JSON Schema in the Service Catalog
+  - Required Fields, Default Values, Data Types, and Value Domains
+  - Validating Parameters in the Broker Rather Than Relying Only on the Platform
+  - Normalizing Parameters and Rejecting Unsupported Fields
+  - Validating Relationships Among Parameters, Service Plans, and Caller Permissions
+  - Handling Sensitive Parameters and Excluding Secrets from Error Messages
+  - Evolving Parameter Schemas While Preserving Compatibility with Existing Requests
+- level1: Service Provisioning
+  level2:
+  - PUT /v2/service_instances/{instance_id} and the Provisioning Contract
+  - CreateServiceInstanceRequest and Pre-Creation Validation Checks
+  - Implementing createServiceInstance() in ServiceInstanceService
+  - Mapping instance_id to Backing Provider Resources
+  - Provisioning Shared vs. Dedicated Backing Resources
+  - CreateServiceInstanceResponse, dashboard_url, and Supported Metadata
+  - Choosing Synchronous Completion vs. Asynchronous Operation Responses
+  - Persisting Provisioning State and Handling Duplicate Creation Requests
+  - Rolling Back Created Resources After Partial Provisioning Failures
+- level1: Retrieving Instances
+  level2:
+  - instances_retrievable and Conditions for Supporting GET Service Instance
+  - Implementing getServiceInstance() and Building GetServiceInstanceResponse
+  - Returning Current Configuration and Permitted Parameters
+  - Distinguishing Instance State from last_operation Status
+  - Metadata, Labels, and Extended Attributes per Supported Version
+  - Handling Non-Existent Instances or Externally Deleted Resources
+  - Reconciling Persisted State Against Actual Provider State
+- level1: Updating Instances
+  level2:
+  - PATCH /v2/service_instances/{instance_id} and plan_updateable Rules
+  - Implementing updateServiceInstance() and Request/Response Models
+  - Distinguishing Plan Changes, Parameter Changes, and Context Updates
+  - previous_values and Validating Prior State Before Applying Changes
+  - Validating Plan Upgrade Paths, Quotas, and Provider Capabilities
+  - In-Place Updates vs. Resource Replacement and Data Migration
+  - Synchronous/Asynchronous Updates and Guarding Against In-Flight Operations
+  - 'Update Failures: Preserving Usability and Safe Retries'
+  - Applying maintenance_info Updates When Supported by Framework and Platform
+- level1: Deprovisioning Instances
+  level2:
+  - DELETE /v2/service_instances/{instance_id} and the Deprovisioning Contract
+  - Implementing deleteServiceInstance() and Request/Response Models
+  - Verifying service_id, plan_id, and Ownership Before Deletion
+  - Handling Existing Bindings and Resource Teardown Ordering
+  - Data Retention, Backups, and Deletion Policies per Service Requirements
+  - Synchronous or Asynchronous Deprovisioning and Confirming Final State
+  - Repeated Deprovisioning, Missing Instances, and Expected Responses
+  - Cleaning Up Orphaned Resources via Orphan Mitigation
+  - Recovering Deprovisioning When the Backing Provider Is Temporarily Unavailable
+- level1: Asynchronous Operations
+  level2:
+  - Why Long-Running Infrastructure Tasks Require the Async Protocol
+  - accepts_incomplete and When to Return AsyncRequired
+  - HTTP 202 Accepted, the operation Field, and Operation Identifiers
+  - 'Operation States: in progress, succeeded, and failed'
+  - Implementing getLastOperation() for Service Instances
+  - Implementing getLastOperation() for Service Bindings
+  - Polling Intervals, Retry-After Headers, and Platform Timeout Limits
+  - Distinguishing Reactive Mono Async in App Code from OSB API Async
+  - Executing Durable Tasks via Broker-Managed Queues or Background Workers
+  - Resuming Operation Tracking After Broker Restarts
+  - Storing Terminal Results, Retention Windows, and Expired Operation IDs
+  - Handling Conflicts Between Running Operations and New Update/Delete Requests
+- level1: Service Bindings
+  level2:
+  - Role of Service Bindings and the bindable Requirement
+  - PUT Service Binding and CreateServiceInstanceBindingRequest
+  - Implementing createServiceInstanceBinding() in ServiceInstanceBindingService
+  - Application Bindings vs. Route Bindings
+  - bind_resource, app_guid, route, and Platform-Specific Context
+  - CreateServiceInstanceAppBindingResponse and Credentials Structure
+  - CreateServiceInstanceRouteBindingResponse and route_service_url
+  - Log Drain and Volume Mount Bindings Based on Platform Capabilities
+  - Issuing Per-Binding Credentials vs. Controlled Credential Sharing
+  - Synchronous/Asynchronous Binding Creation and Duplicate Request Handling
+- level1: Binding Lifecycle
+  level2:
+  - bindings_retrievable and GET Service Binding
+  - Implementing getServiceInstanceBinding() and Returning Permitted Binding Data
+  - DELETE Service Binding and Implementing deleteServiceInstanceBinding()
+  - Revoking Access, Accounts, and Binding-Scoped Resources
+  - Synchronous vs. Asynchronous Unbinding
+  - Non-Existent Bindings and Idempotent Unbinding Responses
+  - Ordering Unbinding Before Instance Deletion and Concurrent Operations
+  - Binding Rotation with predecessor_binding_id When Supported by Version
+  - Binding Expiration, expiresAt, and renewBefore Capabilities
+  - Distributing New Credentials and Safely Ending Transition Periods
+- level1: Data and State
+  level2:
+  - Storage Model for Instances, Bindings, Operations, and External Resources
+  - Keying Records by Platform, Tenant, and OSB Identifiers
+  - Limitations of In-Memory Storage vs. Durable Persistence Stores
+  - Persisting Parameters, Provider IDs, and Reusable Response Payloads
+  - Transaction Boundaries Between the Broker Database and Infra APIs
+  - Operation Logs, Transactional Outbox, and Preventing Lost Tasks
+  - Optimistic Locking, Unique Constraints, and Concurrent Update Control
+  - Periodic State Reconciliation and Detecting Resource Drift
+  - Backups, Recovery, and Broker Schema Evolution
+- level1: Idempotency
+  level2:
+  - Idempotency When the Platform Retries Requests
+  - Same ID and Same Parameters vs. Same ID with Conflicting Parameters
+  - Using Request Fingerprints and Stored Outcomes to Prevent Duplicate Resources
+  - Idempotency for Provisioning, Binding, and Deprovisioning
+  - Correlating Request Identity with Operations Without Replacing instance_id
+  - Handling Two Concurrent Requests Targeting the Same Instance or Binding
+  - Bounded Retries, Exponential Backoff, and Rate Limiting
+  - Compensating Actions When a Multi-Step Provisioning Flow Partially Fails
+  - Crash Recovery Between Calling the Provider and Persisting Broker State
+- level1: Infrastructure Integration
+  level2:
+  - Designing Adapter Interfaces for Each Backing Service Provider
+  - Mapping Service Plans and Parameters to Provider API Calls
+  - Provisioning Databases, Caches, or Messaging Services via a Broker
+  - Managing Provider Credentials and Least-Privilege Service Accounts
+  - Configuring Timeouts, Concurrency Limits, and Provider API Rate Limits
+  - Mapping Provider Errors to Appropriate OSB Protocol Errors
+  - Correlating OSB Operations with Asynchronous Provider Job IDs
+  - Naming, Tagging, and Tracing Broker-Provisioned Resources
+  - Tracking Quotas and Costs Across Multiple Instances and Tenants
+- level1: Framework Extensions
+  level2:
+  - Overriding Default Spring Beans and Auto-Configuration Conditions
+  - Reactor Mono in Framework Service Interfaces
+  - Scheduling Blocking Infrastructure Calls Safely in WebFlux Brokers
+  - Propagating Reactor Errors and Mapping Them to OSB Responses
+  - EventFlowRegistry and Initialization, Completion, and Error Stages
+  - Registering Flows via the Registry or Event Flow Beans
+  - Event Flows for Provisioning, Updating, Deprovisioning, and Last Operation
+  - Event Flows for Binding, Unbinding, and Binding Last Operation
+  - Boundary Between In-App Event Flows and Durable Task Persistence
+  - Adding Dashboards and Admin Endpoints Without Conflicting with OSB Paths
+- level1: Errors and Responses
+  level2:
+  - 'OSB Error Payload Structure: error, description, and Supported Extensions'
+  - Semantics of HTTP 200, 201, 202, 204, and 410 per Endpoint
+  - HTTP 400 Bad Request, 409 Conflict, and 412 Precondition Failed
+  - HTTP 422 Unprocessable Entity for AsyncRequired and Unprocessable Cases
+  - Mapping Framework Exceptions to HTTP Status Codes and Error Bodies
+  - Distinguishing Authentication, Authorization, and Business Errors
+  - Transient Provider Errors vs. Non-Retryable Failures
+  - Writing Diagnostic Error Descriptions Without Leaking Credentials or Tenant Data
+  - Returning Errors When an Operation Has Already Caused Partial Side Effects
+- level1: Security
+  level2:
+  - Trust Boundaries Among Platform, Broker, Applications, and Providers
+  - Authenticating Platforms with HTTP Basic per OSB Spec and Enabling TLS
+  - Configuring Spring Security for Spring MVC or Spring WebFlux Brokers
+  - Separating Security Policies for OSB Endpoints, Dashboards, and Actuator
+  - Choosing Appropriate CSRF Policies for APIs vs. Browser Dashboards
+  - Authorizing Access by Platform, Tenant, Service, and Resource
+  - Validating Originating Identity and Context Within Trust Boundaries
+  - Storing Credentials in Secret Stores and Encrypting Sensitive Data
+  - 'Credential Lifecycle: Issuance, Distribution, Rotation, and Revocation'
+  - Validating dashboard_url, route_service_url, and User-Supplied URLs
+  - Audit Logging, Redacting Sensitive Fields, and Minimizing Attack Surface
+- level1: Cloud Foundry
+  level2:
+  - Roles of the Marketplace, Service Brokers, and Instances in Cloud Foundry
+  - Deploying a Broker and Registering via cf create-service-broker
+  - Platform-Wide Brokers vs. Space-Scoped Brokers
+  - Updating Broker Registrations with cf update-service-broker
+  - Publishing Plans and Managing Access with cf enable-service-access
+  - Creating and Updating Instances with cf create-service and cf update-service
+  - Binding Apps with cf bind-service and Delivering VCAP_SERVICES
+  - Service Keys and Binding Use Cases Outside App Binding Flows
+  - Monitoring Operations, Unbinding, and Deleting Services with CF CLI
+  - Registering One Broker Across Multiple Foundations via platformInstanceId
+  - Mapping Context, Organizations, Spaces, and Service Access Permissions
+  - Dashboard SSO and Securing Service Management Portals
+  - Sharing Service Instances Across Spaces and Authorization Implications
+- level1: Kubernetes and OSB
+  level2:
+  - Prerequisites for OSB Integration and Native Kubernetes Support Limits
+  - Service Catalog Architecture in Legacy Kubernetes OSB Setups
+  - ClusterServiceBroker, ServiceInstance, and ServiceBinding in Service Catalog
+  - Catalog Sync and Lifecycle Management via the OSB Controller
+  - Delivering Credentials via Kubernetes Secrets Mapped to Workloads
+  - Namespaces, ServiceAccounts, RBAC, and Tenant Isolation
+  - Deploying a Broker on Kubernetes Independently of Whether the Platform Uses OSB
+  - Deprecation of Service Catalog and Constraints Operating Legacy Clusters
+  - Comparing OSB with Kubernetes Operators and the Service Binding Spec
+  - Migrating Off Legacy OSB Systems While Preserving Resources and Bindings
+- level1: Testing
+  level2:
+  - Building a Test Matrix from Capabilities Advertised in the Catalog
+  - Unit Testing CatalogService and Service Plan Rules
+  - Unit Testing Instance, Binding, and Operation Lifecycles
+  - HTTP Testing with MockMvc or WebTestClient per Web Stack
+  - Contract Testing JSON Payloads, HTTP Status Codes, and OSB Headers
+  - Testing Protocol Versions, Invalid Parameters, and Capability Flags
+  - Testing Async Flows from HTTP 202 Through Terminal Status
+  - Testing Duplicate Requests, Concurrent Operations, and Broker Restarts
+  - Mocking Provider APIs, Network Faults, and Timeouts
+  - Integration Testing Persistence and Real Backing Services with Testcontainers
+  - Testing Multi-Tenant Authorization and Preventing Credential Leakage
+  - End-to-End Testing Against a Compliant OSB Platform
+- level1: Deployment
+  level2:
+  - Packaging the Broker and Managing Environment-Specific Configs
+  - Configuring TLS, Reverse Proxies, and Public Broker Base Paths
+  - Deploying on Cloud Foundry, VMs, or Kubernetes
+  - Running Multiple Broker Replicas with Shared State
+  - Coordinating Background Workers to Prevent Duplicate Task Execution
+  - Readiness, Liveness, and State-Store Connectivity Probes
+  - Graceful Shutdown While Provisioning Operations Are In Flight
+  - Configuring Resource Limits, Connection Pools, and Load Capacity
+  - Rolling Upgrades and Database Schema Compatibility
+  - Broker Recovery Runbooks and Post-Incident Resource Reconciliation
+- level1: Monitoring
+  level2:
+  - Structured Logging by Platform, Instance, Binding, and Operation
+  - Correlating OSB Requests with Provider Tasks via Trace IDs
+  - Measuring Request Counts, Latency, and Error Rates per Operation
+  - Measuring Provisioning Duration, Queue Depth, and In-Progress Operation Age
+  - Monitoring Quotas, Orphaned Resources, and Reconciliation Mismatches
+  - Actuator, Micrometer, and Exporting Broker Metrics
+  - Capping Metric Tag Cardinality by Avoiding instance_id Labels
+  - Alerting on Sustained Failures, Failed Rotations, and Exhausted Quotas
+- level1: Troubleshooting
+  level2:
+  - Broker Starts Up but /v2/catalog Returns 404
+  - Catalog or Plans Missing from the Platform Marketplace
+  - Requests Rejected Due to Protocol Version, Auth, or Authorization Errors
+  - Duplicate Provisioning Calls Where the Provider Resource Already Exists
+  - Operations Stuck In Progress Too Long or Operation IDs Not Found
+  - Plan Updates Failing While the Instance Is Actively In Use
+  - Binding Succeeds but the Application Cannot Connect to the Service
+  - Credentials Rotated but Applications Still Use Stale Values
+  - Unbinding or Deprovisioning Failures Leaving Orphaned Resources
+  - Broker Restart Losing State or Multiple Replicas Executing Duplicate Work
+  - Evidence-Gathering Workflow Across Platform, Broker, State Store, and Provider
+- level1: Upgrades and Compatibility
+  level2:
+  - Distinguishing Framework, Spring Boot, and OSB API Versions
+  - Building a Compatibility Matrix Across Broker, Spec, and Platforms
+  - Evaluating Java API, Config, and Web Stack Changes on Upgrades
+  - Preserving service_id, plan_id, instance_id, and binding_id Across Upgrades
+  - Evolving Catalogs, Parameter Schemas, and Metadata Without Breaking Old Instances
+  - Rolling Out Optional Capabilities Based on Actual Platform Support
+  - Migrating State Stores and Persisted Credential Records
+  - Regression Testing, Staged Rollouts, and Version Rollback Plans
+  - Decommissioning a Broker and Handing Over Active Backing Resources
+- level1: Capstone Projects
+  level2:
+  - Building a Minimal Broker with a Static Catalog and Simulated Provider
+  - Completing Instance Provision, Retrieve, Update, and Deprovision Lifecycles
+  - Adding Bindings with Dedicated Credentials and Verifying Access Revocation
+  - Converting Provisioning to Asynchronous Mode with Durable State Persistence
+  - Integrating a Real Database or Cache Backing Service
+  - Adding Idempotency and Testing Concurrent Requests
+  - Simulating Mid-Operation Failures, Restarts, and Resource Reconciliation
+  - Registering the Broker with an OSB Platform and Running the Full Lifecycle
+  - Hardening Security, Operational Metrics, and Deployment Readiness
+  - Designing Zero-Downtime Plan Upgrades and Credential Rotation Workflows

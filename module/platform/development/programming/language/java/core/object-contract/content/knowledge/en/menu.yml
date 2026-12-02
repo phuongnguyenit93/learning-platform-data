@@ -1,297 +1,297 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Hợp đồng của đối tượng là gì và vì sao mã gọi cần dựa vào hợp đồng
-  - Object là lớp gốc và các phương thức dùng chung
-  - Phân biệt danh tính, giá trị và thứ tự của đối tượng
-  - Mối liên hệ giữa equals(), hashCode(), compareTo() và Comparator
-  - Vai trò của toString(), getClass() và clone()
-  - Phân biệt yêu cầu bắt buộc, quy ước và chi tiết triển khai
-  - Hậu quả khi một lớp phá vỡ hợp đồng trong thư viện chuẩn
-  - Lộ trình học và ví dụ xuyên suốt với đối tượng giá trị
-- level1: Danh tính đối tượng
+  - What Object Contracts Are and Why Callers Rely on Them
+  - java.lang.Object as Root Class and Its Shared Methods
+  - Distinguishing Object Identity, Value Equality, and Ordering
+  - Relationships Among equals(), hashCode(), compareTo(), and Comparator
+  - Roles of toString(), getClass(), and clone()
+  - Mandatory Requirements vs. Conventions vs. Implementation Details
+  - Consequences of Breaking Object Contracts in the Standard Library
+  - Learning Path and Running Value-Object Example
+- level1: Object Identity
   level2:
-  - Biến tham chiếu khác với đối tượng được tham chiếu
-  - Toán tử == và != trên tham chiếu
-  - Hai đối tượng độc lập có thể biểu diễn cùng giá trị
-  - Phép gán tham chiếu không tạo đối tượng mới
-  - Object.equals() mặc định dựa trên danh tính
-  - System.identityHashCode() bỏ qua hashCode() được ghi đè
-  - Identity hash code có thể trùng và không phải địa chỉ bộ nhớ
-  - Phân biệt danh tính trong bộ nhớ với mã định danh nghiệp vụ
-- level1: Hợp đồng equals
+  - Reference Variables vs. Referenced Objects
+  - The == and != Operators on Object References
+  - How Distinct Instances Can Represent Equal Values
+  - Why Reference Assignment Does Not Copy an Object
+  - Default Identity-Based Object.equals()
+  - System.identityHashCode() Bypassing Overridden hashCode()
+  - Why Identity Hash Codes Can Collide and Are Not Memory Addresses
+  - Memory Identity vs. Domain Business Identifiers
+- level1: The equals() Contract
   level2:
-  - equals() định nghĩa quan hệ tương đương trên tham chiếu khác null
-  - 'Tính phản xạ: đối tượng bằng chính nó'
-  - Tính đối xứng khi đổi vị trí hai đối tượng
-  - Tính bắc cầu giữa ba đối tượng
-  - Tính nhất quán khi dữ liệu dùng để so sánh không thay đổi
-  - So sánh với null phải trả về false
-  - Phân biệt x.equals(null) với gọi equals() trên tham chiếu null
-  - Chia các đối tượng thành những nhóm có cùng giá trị theo hợp đồng
-- level1: Cài đặt equals
+  - equals() as an Equivalence Relation on Non-Null References
+  - 'Reflexivity: An Object Equals Itself'
+  - Symmetry When Swapping Two Objects
+  - Transitivity Across Three Objects
+  - Consistency When Comparison State Is Unchanged
+  - 'Non-Nullity: x.equals(null) Must Return false'
+  - x.equals(null) vs. Calling equals() on a null Reference
+  - Partitioning Objects into Equivalence Classes
+- level1: Implementing equals()
   level2:
-  - Chữ ký public boolean equals(Object) và kiểm tra bằng @Override
-  - Vì sao equals(MyType) là nạp chồng thay vì ghi đè
-  - Kiểm tra cùng tham chiếu trước khi so sánh trường
-  - Kiểm tra null và kiểu đối tượng trước khi đọc dữ liệu
-  - So sánh trường nguyên thủy và trường tham chiếu
-  - Dùng Objects.equals() cho trường có thể null
-  - Kết hợp nhiều trường theo định nghĩa bằng nhau đã chọn
-  - Không thay đổi trạng thái hoặc phụ thuộc thời gian trong equals()
-  - Tránh so sánh qua toString() hoặc hashCode()
-  - Giữ equals() dễ hiểu, không gây tác dụng phụ và không ném lỗi cho dữ liệu thông thường
-- level1: Chọn quan hệ bằng nhau
+  - The public boolean equals(Object) Signature and @Override
+  - Why equals(MyType) Overloads Instead of Overriding
+  - Short-Circuiting with Same-Reference (this == o) Checks
+  - Checking null and Type Compatibility Before Field Access
+  - Comparing Primitive Fields vs. Reference Fields
+  - Using Objects.equals() for Nullable Fields
+  - Combining Multiple Fields According to Value Semantics
+  - Avoiding State Mutation or Time Dependency Inside equals()
+  - Avoiding Comparing via toString() or hashCode()
+  - Keeping equals() Clear, Side-Effect-Free, and Exception-Safe
+- level1: Choosing Equality Semantics
   level2:
-  - Đối tượng giá trị và đối tượng có danh tính nghiệp vụ
-  - Chọn trường thực sự quyết định giá trị của đối tượng
-  - Phân biệt dữ liệu cốt lõi với dữ liệu suy ra hoặc dữ liệu ghi nhớ tạm
-  - Mã định danh chưa được gán và rủi ro thay đổi quan hệ bằng nhau
-  - Chuẩn hóa dữ liệu trước khi so sánh
-  - So sánh không phân biệt hoa thường và quy tắc nghiệp vụ tường minh
-  - Vì sao so sánh số thực bằng một ngưỡng sai số có thể mất tính bắc cầu
-  - Tách phép so khớp gần đúng khỏi equals() khi không tạo quan hệ tương đương
-- level1: Equals và kế thừa
+  - Value Objects vs. Entities with Business Identity
+  - Selecting Fields That Truly Define Object Value
+  - Core State vs. Derived or Cached Fields in Equality
+  - Unassigned Identifiers and Risks of Shifting Equality
+  - Normalizing Data Before Equality Comparison
+  - Case-Insensitive Equality and Explicit Domain Rules
+  - Why Epsilon Float Comparison Breaks Transitivity
+  - Separating Approximate Matching from equals()
+- level1: equals() and Inheritance
   level2:
-  - Mở rộng lớp có equals() và nguy cơ mất đối xứng
-  - Thêm trường giá trị ở lớp con và nguy cơ mất bắc cầu
-  - Kiểm tra kiểu bằng instanceof hoặc getClass()
-  - Ảnh hưởng của lựa chọn kiểm tra kiểu tới quan hệ lớp cha, lớp con
-  - Gọi super.equals() và những điều việc đó không tự bảo đảm
-  - Lớp final hoặc phương thức equals() final để giới hạn thay đổi hợp đồng
-  - Dùng composition khi mở rộng giá trị qua kế thừa làm hợp đồng khó giữ
-  - 'Mẫu canEqual(): mục đích, điều kiện phối hợp và giới hạn'
-  - Kiểm tra các cặp và bộ ba đối tượng ở nhiều mức kế thừa
-- level1: Hợp đồng hashCode
+  - Subclassing a Class with equals() and Symmetry Risks
+  - Adding Value Fields in Subclasses and Transitivity Risks
+  - Type Checking with instanceof vs. getClass()
+  - Impact of Type-Check Choice on Parent-Child Relationships
+  - Calling super.equals() and What It Cannot Guarantee Alone
+  - Using final Classes or final equals() to Lock the Contract
+  - Favoring Composition Over Value-Class Inheritance
+  - 'The canEqual() Pattern: Purpose, Cooperation, and Limits'
+  - Testing Pairs and Triples Across Inheritance Levels
+- level1: The hashCode() Contract
   level2:
-  - hashCode() trả về int để hỗ trợ cấu trúc dữ liệu băm
-  - Hai đối tượng equals() phải có cùng hash code
-  - Cùng hash code không suy ra equals()
-  - Đối tượng không bằng nhau vẫn được phép trùng hash code
-  - Tính ổn định trong một lần chạy khi thông tin dùng trong equals() không đổi
-  - Không có yêu cầu giữ cùng hash code giữa các lần chạy chương trình
-  - Vì sao ghi đè equals() thường phải ghi đè hashCode() cùng lúc
-  - Hash code hằng có thể đúng hợp đồng nhưng phân bố kém
-  - Không dùng hashCode() làm mã định danh duy nhất hoặc mã bảo mật
-- level1: Cài đặt hashCode
+  - hashCode() Returning int for Hash-Based Data Structures
+  - Equal Objects Must Produce Equal Hash Codes
+  - Equal Hash Codes Do Not Imply Equality
+  - Why Unequal Objects May Share the Same Hash Code
+  - Intra-Execution Stability While Equality Fields Remain Unchanged
+  - No Requirement for Cross-Process Hash Code Stability
+  - Why Overriding equals() Requires Overriding hashCode()
+  - Why a Constant hashCode() Is Legal but Degenerate
+  - Never Using hashCode() as a Unique ID or Security Token
+- level1: Implementing hashCode()
   level2:
-  - Chọn dữ liệu băm phù hợp với quan hệ equals()
-  - Không đưa dữ liệu làm phân biệt hai đối tượng đang được coi là bằng nhau
-  - Kết hợp hash của nhiều trường
-  - Dùng phương thức hashCode() của các lớp bao cho kiểu nguyên thủy
-  - Trường null và Objects.hashCode()
-  - Objects.hash() cho nhiều trường và khác biệt với hashCode() của một trường
-  - Dùng Arrays.hashCode() hoặc deepHashCode() theo cách so sánh mảng
-  - Cân nhắc boxing, mảng varargs và chi phí trên đường chạy thường xuyên
-  - Chỉ lưu sẵn hash code khi trạng thái và cơ chế đồng bộ cho phép
-- level1: Cấu trúc dữ liệu băm
+  - Hashing Only Fields Used in equals()
+  - Excluding Fields Ignored by equals()
+  - Combining Hash Codes Across Multiple Fields
+  - Using Wrapper hashCode() Methods for Primitives
+  - Nullable Fields and Objects.hashCode()
+  - Objects.hash() for Multiple Fields vs. Single-Field hashCode()
+  - Matching Arrays.hashCode() or deepHashCode() to Array Equality
+  - Boxing and Varargs Overhead on Hot Paths
+  - Caching hashCode() Only When Immutability and Concurrency Allow
+- level1: Hash-Based Collections
   level2:
-  - HashMap và HashSet phối hợp hashCode() với equals()
-  - Phân biệt băm để định hướng tìm kiếm với xác nhận bằng nhau
-  - Thêm hai đối tượng bằng nhau vào HashSet
-  - Dùng đối tượng mới nhưng bằng nhau để tìm khóa trong HashMap
-  - Khóa trùng và giá trị thay thế khi gọi Map.put()
-  - Va chạm hash không tự nó làm mất tính đúng đắn
-  - Lỗi khi chỉ ghi đè equals() hoặc chỉ thiết kế hash không tương thích
-  - Phân biệt hợp đồng API với cách tổ chức nội bộ của bảng băm
-- level1: Trạng thái thay đổi
+  - How HashMap and HashSet Combine hashCode() and equals()
+  - Bucket Lookup via Hash vs. Equality Confirmation
+  - Adding Two Equal Objects to a HashSet
+  - Looking Up Keys in HashMap Using a New Equal Instance
+  - Duplicate Keys and Value Replacement in Map.put()
+  - Why Hash Collisions Do Not Break Correctness
+  - Bugs from Overriding Only equals() or Mismatched hashCode()
+  - Collection API Contracts vs. Internal Hash Table Mechanics
+- level1: Mutable State Hazards
   level2:
-  - Ảnh hưởng của thay đổi trường tham gia equals() hoặc hashCode()
-  - Vì sao một khóa có thể không tìm lại được sau khi thay đổi
-  - Thay đổi phần tử trong HashSet và khả năng xuất hiện giá trị trùng
-  - Ưu tiên khóa bất biến
-  - Trường final không bảo đảm đối tượng thành phần bất biến
-  - Sao chép phòng vệ để bảo vệ trường mảng hoặc tập hợp
-  - Loại bỏ rồi thêm lại dữ liệu khi nghiệp vụ thật sự cần đổi khóa
-  - Tránh so sánh trạng thái đang bị thay đổi đồng thời mà không có chính sách nhất quán
-- level1: Các kiểu chuẩn
+  - Impact of Mutating Fields Used in equals() or hashCode()
+  - Why Mutating a Map Key Makes It Unreachable
+  - Mutating Elements in a HashSet and Creating Duplicates
+  - Preferring Immutable Keys and Set Elements
+  - Why final Fields Do Not Guarantee Deep Immutability
+  - Defensive Copying for Array and Collection Fields
+  - Remove-Mutate-Reinsert When Keys Must Change
+  - Avoiding Comparing Concurrently Mutated State Without Sync
+- level1: Standard Library Types
   level2:
-  - String.equals() so sánh nội dung và không phụ thuộc danh tính
-  - Lớp bao số nguyên khác kiểu không mặc nhiên bằng nhau
-  - 'Float và Double: NaN, +0.0 và -0.0'
-  - Phân biệt == trên số thực với equals() của lớp bao
-  - BigDecimal.equals() xét cả giá trị và scale
-  - BigDecimal.compareTo() có thể bằng 0 khi equals() là false
-  - Enum giữ danh tính từng hằng và không cho ghi đè equals() hoặc hashCode()
-  - Đối tượng giá trị của java.time và yêu cầu đọc đúng hợp đồng từng kiểu
-  - Không suy rộng quy tắc của một lớp chuẩn cho mọi lớp khác
-- level1: Mảng và cấu trúc lồng
+  - String.equals() Comparing Content Regardless of Identity
+  - Why Different Integral Wrapper Types Are Not Equal
+  - 'Float and Double: NaN, +0.0, and -0.0 Semantics'
+  - Primitive Floating-Point == vs. Wrapper equals()
+  - BigDecimal.equals() Considering Both Value and Scale
+  - Why BigDecimal.compareTo() == 0 Can Differ from equals()
+  - Enum Constant Identity and Final equals()/hashCode()
+  - java.time Value Types and Type-Specific Equality Contracts
+  - Never Generalizing One Standard Class's Rules to Others
+- level1: Arrays and Nested Structures
   level2:
-  - equals() và hashCode() của mảng mặc định dựa trên danh tính
-  - Arrays.equals() và Arrays.hashCode() cho mảng một chiều
-  - Arrays.deepEquals() và Arrays.deepHashCode() cho mảng lồng
-  - Objects.deepEquals() và cách xử lý hai đối số
-  - Mảng nguyên thủy khác mảng lớp bao
-  - Chọn so sánh theo thứ tự hay theo tập giá trị trước khi viết mã
-  - Trường mảng trong lớp tự viết và yêu cầu đồng bộ equals() với hashCode()
-  - Giới hạn khi cấu trúc có tham chiếu vòng
-  - Kiểm tra null, mảng rỗng và phần tử mảng null
-- level1: Giá trị của Collection
+  - Array equals() and hashCode() Defaulting to Identity
+  - Arrays.equals() and Arrays.hashCode() for 1D Arrays
+  - Arrays.deepEquals() and Arrays.deepHashCode() for Nested Arrays
+  - Objects.deepEquals() and How It Handles Both Arguments
+  - Primitive Arrays vs. Boxed Object Arrays
+  - Choosing Ordered vs. Set-Based Equality Before Coding
+  - Array Fields in Custom Classes and Syncing equals()/hashCode()
+  - Limits on Cyclic Object Graphs
+  - Testing null Arrays, Empty Arrays, and null Elements
+- level1: Collection Value Semantics
   level2:
-  - List.equals() xét phần tử theo thứ tự
-  - Set.equals() xét cùng các phần tử và không theo thứ tự duyệt
-  - Map.equals() xét cùng các ánh xạ khóa, giá trị
-  - Hash code của List, Set và Map theo hợp đồng tương ứng
-  - Quan hệ bằng nhau có thể áp dụng giữa các lớp triển khai cùng hợp đồng
-  - Tập hợp lồng nhau phụ thuộc equals() của từng phần tử
-  - Phần tử mảng trong Collection vẫn dùng quan hệ bằng nhau của mảng
-  - Tập hợp không cho sửa cấu trúc không đồng nghĩa với bất biến sâu
-- level1: Hợp đồng record
+  - List.equals() Comparing Elements in Order
+  - Set.equals() Comparing Elements Regardless of Order
+  - Map.equals() Comparing Key-Value Mappings
+  - Hash Code Contracts for List, Set, and Map
+  - Cross-Implementation Equality Within List, Set, or Map
+  - Nested Collections Depending on Element equals()
+  - Why Array Elements Inside Collections Still Use Identity Equality
+  - Unmodifiable Collection Views vs. Deep Immutability
+- level1: Record Contracts
   level2:
-  - equals(), hashCode() và toString() được sinh từ các thành phần
-  - equals() yêu cầu cùng lớp record và các thành phần tương ứng bằng nhau
-  - So sánh thành phần float hoặc double theo quy tắc lớp bao
-  - Thành phần tham chiếu dùng quan hệ bằng nhau của chính kiểu thành phần
-  - Thành phần mảng không tự động được so sánh sâu
-  - Record chỉ bất biến nông và vẫn có thể chứa dữ liệu thay đổi được
-  - Bất biến sao chép qua accessor và hàm khởi tạo chuẩn
-  - Tùy biến accessor, chuẩn hóa hoặc sao chép phòng vệ phải giữ hợp đồng record
-  - Không dựa vào thuật toán hash hoặc định dạng toString() được sinh như một giao thức cố định
-- level1: Thứ tự tự nhiên
+  - Generated equals(), hashCode(), and toString() from Components
+  - Record equals() Requiring Exact Record Class and Equal Components
+  - Comparing float and double Components via Wrapper Rules
+  - Reference Components Delegating to Their Own equals()
+  - Why Array Components Are Not Deep-Compared Automatically
+  - Shallow Immutability of Records with Mutable Components
+  - Defensive Copying in Canonical Constructors and Accessors
+  - Preserving Record Contracts When Customizing Constructors or Accessors
+  - Not Treating Generated Hash Formulas or toString() as Wire Protocols
+- level1: Natural Ordering (Comparable)
   level2:
-  - Comparable<T> và ý nghĩa của thứ tự tự nhiên
-  - compareTo() trả về dấu âm, bằng không hoặc dấu dương
-  - Quy tắc đảo dấu khi đổi vị trí hai đối tượng
-  - Tính bắc cầu của quan hệ thứ tự
-  - Hai giá trị compareTo() bằng 0 phải được so sánh nhất quán với giá trị thứ ba
-  - Khuyến nghị nhất quán giữa compareTo() bằng 0 và equals()
-  - So sánh với null và kiểu không tương thích
-  - Không dùng phép trừ dễ tràn số để cài đặt compareTo()
-  - Viết tài liệu khi thứ tự tự nhiên cố ý không nhất quán với equals()
+  - Comparable<T> and Natural Ordering
+  - Negative, Zero, and Positive Return Semantics of compareTo()
+  - Antisymmetry Rule When Swapping Arguments
+  - Transitivity of the Ordering Relation
+  - 'Congruence: Zero-Comparing Elements Must Order Identically Against Others'
+  - Recommended Consistency Between compareTo() == 0 and equals()
+  - Handling null and Incompatible Types in compareTo()
+  - Avoiding Overflow-Prone Subtraction in compareTo()
+  - Documenting When Natural Ordering Is Inconsistent with equals()
 - level1: Comparator
   level2:
-  - Comparator<T> định nghĩa thứ tự bên ngoài lớp
-  - Hợp đồng dấu, bắc cầu và các nhóm có kết quả so sánh bằng 0
-  - comparing() và các biến thể comparingInt(), comparingLong(), comparingDouble()
-  - thenComparing() để tạo thứ tự theo nhiều khóa
-  - reversed() và vị trí áp dụng trong chuỗi so sánh
-  - nullsFirst() và nullsLast()
-  - Chọn quy tắc so sánh chuỗi theo yêu cầu nghiệp vụ
-  - Phân biệt Comparator dùng cho hiển thị với quan hệ bằng nhau của đối tượng
-  - Trạng thái thay đổi trong Comparator làm kết quả sắp xếp không ổn định
-  - Comparator.equals() khác với việc compare() trả về 0 cho hai phần tử
-- level1: Tập hợp có thứ tự
+  - Comparator<T> for External Ordering Strategies
+  - Sign, Transitivity, and Equivalence Contract of compare()
+  - comparing() and Primitive Variants (comparingInt, comparingLong, comparingDouble)
+  - Chaining Multi-Key Orders with thenComparing()
+  - reversed() and Placement in Comparator Chains
+  - Null-Safe Ordering with nullsFirst() and nullsLast()
+  - Choosing String Comparison Rules by Domain Needs
+  - Display Sorting Comparators vs. Object Equality
+  - Why Mutable State in Comparators Breaks Sorting
+  - Comparator.equals() vs. compare(a, b) == 0
+- level1: Sorted Collections
   level2:
-  - TreeSet và TreeMap dùng phép so sánh để nhận diện khóa tương đương
-  - Hai đối tượng equals() false nhưng Comparator trả về 0
-  - Hai đối tượng equals() true nhưng Comparator phân biệt
-  - Khác biệt kết quả giữa HashSet với TreeSet
-  - Ví dụ BigDecimal có scale khác nhau
-  - Comparator không nhất quán với equals() và hợp đồng Set hoặc Map
-  - Thay đổi trường sắp xếp khi đối tượng đang nằm trong cây
-  - Phân biệt loại phần tử trùng với giữ tất cả phần tử rồi sắp xếp
-- level1: Tiện ích Objects
+  - How TreeSet and TreeMap Use Comparison for Key Equivalence
+  - When equals() Is false but Comparator Returns 0
+  - When equals() Is true but Comparator Distinguishes Elements
+  - Behavioral Differences Between HashSet and TreeSet
+  - The Classic BigDecimal Scale Example in Sets
+  - Inconsistent Comparators vs. General Set and Map Contracts
+  - Mutating Sort Fields While an Object Is Inside a Tree
+  - Deduplicating Sets vs. Sorting Lists Retaining All Elements
+- level1: java.util.Objects Utilities
   level2:
-  - Objects.equals() xử lý null và ủy quyền tới equals()
-  - Objects.deepEquals() khác Objects.equals() ở đối số mảng
-  - Objects.hashCode() cho một đối tượng
-  - Objects.hash() cho nhiều giá trị và tình huống truyền mảng
-  - Objects.toString() với giá trị mặc định khi null
-  - requireNonNull() và thông báo lỗi tường minh
-  - requireNonNullElse() với requireNonNullElseGet()
-  - Objects.compare() với Comparator được cung cấp
-  - Tiện ích không sửa được một equals() hoặc Comparator đã vi phạm hợp đồng
-- level1: Biểu diễn toString
+  - Objects.equals() Null Handling and Delegation
+  - Objects.deepEquals() vs. Objects.equals() for Arrays
+  - Objects.hashCode() for a Single Object
+  - Objects.hash() for Multiple Values and Array Pitfalls
+  - Objects.toString() with Null Fallback Strings
+  - requireNonNull() with Explicit Failure Messages
+  - requireNonNullElse() vs. requireNonNullElseGet()
+  - Objects.compare() with a Supplied Comparator
+  - Why Utilities Cannot Fix a Broken equals() or Comparator
+- level1: toString() Representation
   level2:
-  - Vai trò của toString() trong quan sát và chẩn đoán
-  - Dạng mặc định tên lớp, ký hiệu @ và hash code dạng thập lục phân
-  - Vì sao phần sau @ không được hiểu là địa chỉ bộ nhớ
-  - Thiết kế chuỗi ngắn gọn, có tên trường và đủ thông tin
-  - Không đưa mật khẩu, token hoặc dữ liệu nhạy cảm vào biểu diễn
-  - Phân biệt toString() với tuần tự hóa và định dạng trao đổi ổn định
-  - Không dùng toString() để quyết định equals() hoặc hashCode()
-  - Tránh đệ quy vô hạn trong quan hệ tham chiếu hai chiều
-  - Tránh tính toán nặng hoặc tác dụng phụ khi tạo biểu diễn
-  - Arrays.toString(), deepToString() và biểu diễn thành phần lồng
-- level1: Lớp thực tế
+  - Role of toString() in Observability and Debugging
+  - 'Default Format: Class Name, @, and Hex Hash Code'
+  - Why the Hex Suffix After @ Is Not a Memory Address
+  - Designing Concise, Informative, Field-Labeled Strings
+  - Excluding Passwords, Tokens, and Secrets from toString()
+  - toString() vs. Serialization and Stable Wire Formats
+  - Never Deriving equals() or hashCode() from toString()
+  - Avoiding Infinite Recursion in Bidirectional References
+  - Avoiding Heavy Computation or Side Effects in toString()
+  - Arrays.toString(), deepToString(), and Nested Fields
+- level1: Runtime Class (getClass)
   level2:
-  - getClass() trả về đối tượng Class của lớp thực tế
-  - Phân biệt kiểu khai báo với lớp thực tế
-  - getClass() là final và không thể ghi đè
-  - Class literal Type.class và so sánh với getClass()
-  - So sánh chính xác lớp khác với kiểm tra khả năng là một kiểu con
-  - Cùng tên lớp không bảo đảm cùng lớp khi có class loader khác nhau
-  - Vai trò của getClass() trong equals(), clone() và chẩn đoán
-- level1: Hợp đồng clone
+  - getClass() Returning the Runtime Class Object
+  - Static Declared Type vs. Runtime Class
+  - Why getClass() Is final and Non-Overridable
+  - Class Literals (Type.class) vs. getClass()
+  - Exact Class Matching vs. Subtype Checks
+  - Why Identical Class Names Differ Across ClassLoaders
+  - Roles of getClass() in equals(), clone(), and Diagnostics
+- level1: The clone() Contract
   level2:
-  - clone() tạo bản sao và ý nghĩa sao chép phụ thuộc lớp
-  - Object.clone() có quyền truy cập protected
-  - Cloneable là marker interface và không tự khai báo phương thức clone()
-  - CloneNotSupportedException khi Object.clone() không được phép
-  - super.clone() sao chép nông các trường
-  - Hàm khởi tạo thông thường không được chạy bởi Object.clone()
-  - Quy ước bản sao khác tham chiếu, cùng lớp và thường cùng giá trị
-  - Phân biệt quy ước sao chép với các bảo đảm tuyệt đối của API
-  - Ghi đè clone() public và dùng kiểu trả về cụ thể
-  - Mảng hỗ trợ clone() và mảng nhiều chiều vẫn chia sẻ mảng con
-- level1: Sao chép và độc lập
+  - clone() Semantics and Class-Specific Copy Definitions
+  - Protected Visibility of Object.clone()
+  - Cloneable as a Marker Interface Without a clone() Method
+  - CloneNotSupportedException When Cloneable Is Missing
+  - Field-by-Field Shallow Copying via super.clone()
+  - Why Object.clone() Bypasses Constructors
+  - 'Conventions: Distinct Reference, Same Class, Usually Equal'
+  - Cloning Conventions vs. Hard API Guarantees
+  - Overriding clone() as public with Covariant Return Types
+  - Array clone() and Shared Sub-Arrays in Multidimensional Arrays
+- level1: Copying and Independence
   level2:
-  - Sao chép nông khác với sao chép sâu
-  - Trường trỏ tới đối tượng bất biến có thể chia sẻ an toàn
-  - Sao chép thành phần có thể thay đổi khi cần độc lập
-  - Tham chiếu dùng chung và chu trình trong đồ thị đối tượng
-  - Trường final và giới hạn của cách bổ sung sao chép sau super.clone()
-  - Hàm khởi tạo sao chép và phương thức tạo bản sao có tên
-  - Chọn phạm vi sao chép theo quyền sở hữu dữ liệu
-  - Kiểm tra thay đổi bản sao có ảnh hưởng bản gốc hay không
-  - Không xem serialize rồi deserialize là cách sao chép mặc định cho mọi lớp
-- level1: So sánh theo danh tính
+  - Shallow Copying vs. Deep Copying
+  - Safely Sharing References to Immutable Fields
+  - Cloning Mutable Components for Independence
+  - Shared References and Cycles in Object Graphs
+  - final Fields and Limits of Post-super.clone() Mutation
+  - Copy Constructors and Named Static Copy Factories
+  - Choosing Copy Depth Based on Data Ownership
+  - Testing That Mutating a Copy Does Not Affect the Original
+  - Why Serialization Round-Trips Are Not a Default Copy Strategy
+- level1: Identity-Based Comparison
   level2:
-  - Khi bài toán cần phân biệt từng thể hiện dù giá trị bằng nhau
-  - IdentityHashMap dùng == cho cả khóa và giá trị thay vì equals()
-  - Dùng danh tính khi duyệt và theo dõi đồ thị đối tượng
-  - Phân biệt identity hash code với mã duy nhất
-  - Không thay HashMap bằng IdentityHashMap nếu nghiệp vụ cần bằng nhau theo giá trị
-  - IdentityHashMap cố ý khác hợp đồng Map thông thường ở quan hệ so sánh
-  - Đối tượng value-based và lý do không dựa vào danh tính thể hiện
-- level1: Monitor của Object
+  - When Code Needs Instance Identity Despite Equal Values
+  - IdentityHashMap Using == Instead of equals() for Keys and Values
+  - Using Identity Tracking When Traversing Object Graphs
+  - Identity Hash Code vs. Unique Object Identifiers
+  - Never Substituting IdentityHashMap for Value-Keyed HashMap
+  - How IdentityHashMap Intentionally Breaks the General Map Contract
+  - Value-Based Classes and Why Not to Rely on Their Identity
+- level1: Object Monitors
   level2:
-  - Mỗi đối tượng có monitor phục vụ cơ chế đồng bộ
-  - wait(), notify() và notifyAll() là phương thức final
-  - Điều kiện sở hữu monitor và IllegalMonitorStateException
-  - wait() nhả monitor của đối tượng đang chờ và phải giành lại trước khi trả về
-  - Thức dậy không bảo đảm điều kiện đã đúng
-  - Dùng vòng while kiểm tra điều kiện trước và sau khi chờ
-  - notify() không chuyển khóa ngay cho luồng được đánh thức
-  - Xử lý InterruptedException và thời hạn chờ theo hợp đồng
-- level1: Vòng đời và tài nguyên
+  - Intrinsic Monitors on Every Java Object
+  - final wait(), notify(), and notifyAll() Methods
+  - Monitor Ownership Requirement and IllegalMonitorStateException
+  - How wait() Releases and Reacquires the Monitor
+  - Why Waking Up Does Not Guarantee the Condition Holds
+  - Guarding Conditions with a while Loop Around wait()
+  - Why notify() Does Not Immediately Transfer the Lock
+  - Handling InterruptedException and Timed Waits Properly
+- level1: Lifecycle and Resource Cleanup
   level2:
-  - finalize() trong Object đã bị đánh dấu deprecated for removal
-  - Không bảo đảm thời điểm hoặc việc finalizer sẽ được chạy
-  - Phân biệt final, finally và finalize()
-  - Không dùng finalizer làm cơ chế bắt buộc để giải phóng tài nguyên
-  - AutoCloseable và try-with-resources cho đóng tài nguyên tường minh
-  - Nhận diện Cleaner như cơ chế hỗ trợ có giới hạn
-- level1: Thiết kế hợp đồng
+  - Object.finalize() Deprecation for Removal
+  - No Guarantee on Timing or Execution of Finalizers
+  - Distinguishing final, finally, and finalize()
+  - Never Relying on Finalizers for Resource Cleanup
+  - AutoCloseable and try-with-resources for Explicit Cleanup
+  - java.lang.ref.Cleaner as a Limited Safety Net
+- level1: Contract Design
   level2:
-  - Xác định ý nghĩa bằng nhau trước khi sinh mã
-  - Giữ equals(), hashCode() và thứ tự so sánh cùng một mô hình nghiệp vụ
-  - Chọn thành phần bất biến cho đối tượng giá trị và khóa
-  - Quy định tường minh cách xử lý null, chuẩn hóa và dữ liệu suy ra
-  - Tài liệu hóa trường tham gia so sánh và những ngoại lệ có chủ ý
-  - Đánh giá ảnh hưởng khi thêm trường hoặc thay đổi phiên bản lớp
-  - Rà soát mã được IDE sinh thay vì coi là tự động đúng
-  - Không để định dạng chẩn đoán hoặc thuật toán băm trở thành giao thức ngoài ý muốn
-- level1: Kiểm chứng hợp đồng
+  - Defining Value Equality Semantics Before Writing Code
+  - Aligning equals(), hashCode(), and Ordering to One Domain Model
+  - Choosing Immutable Fields for Value Objects and Keys
+  - Specifying Null Handling, Normalization, and Derived Fields
+  - Documenting Participating Fields and Intentional Exceptions
+  - Evaluating Contract Impact When Adding Fields or Evolving Classes
+  - Reviewing IDE-Generated Code Instead of Trusting It Blindly
+  - Preventing Diagnostic Formats or Hash Codes from Becoming Protocols
+- level1: Contract Verification
   level2:
-  - Tạo các đối tượng cùng tham chiếu, cùng giá trị và khác giá trị
-  - Kiểm thử tính phản xạ, đối xứng và bắc cầu của equals()
-  - Kiểm thử nhất quán, null và đối tượng khác kiểu
-  - Kiểm thử equals() true luôn kéo theo hashCode() bằng nhau
-  - Không viết kiểm thử đòi mọi đối tượng khác nhau phải có hash code khác
-  - Kiểm thử bộ ba cho compareTo() và Comparator
-  - Kiểm thử tra cứu bằng đối tượng bằng nhau trong HashMap và HashSet
-  - Kiểm thử null, NaN, +0.0, -0.0, mảng và cấu trúc lồng
-  - Kiểm thử kế thừa, thay đổi trạng thái và độc lập sau sao chép
-  - Phân biệt kiểm thử tính đúng với đánh giá phân bố hoặc hiệu năng băm
-- level1: Thực hành tổng hợp
+  - Creating Same-Reference, Equal-Value, and Unequal Test Fixtures
+  - Testing Reflexivity, Symmetry, and Transitivity of equals()
+  - Testing Consistency, null, and Unrelated-Type Arguments
+  - Testing That Equal Objects Always Share hashCode()
+  - Never Asserting That Unequal Objects Must Have Distinct Hashes
+  - Testing Antisymmetry and Transitivity Triples for Comparison
+  - Testing Lookup by Equal Keys in HashMap and HashSet
+  - Testing null, NaN, +0.0, -0.0, Arrays, and Nested Structures
+  - Testing Inheritance, Mutation Hazards, and Copy Independence
+  - Contract Correctness Tests vs. Hash Distribution Benchmarks
+- level1: Capstone Practice
   level2:
-  - Xây dựng đối tượng tọa độ bất biến với equals(), hashCode() và toString()
-  - Xây dựng khóa nghiệp vụ có nhiều trường
-  - Sửa lớp có equals(MyType) nhưng chưa ghi đè equals(Object)
-  - Thực nghiệm va chạm hash với các đối tượng không bằng nhau
-  - Tái hiện lỗi thay đổi khóa sau khi đưa vào HashMap
-  - So sánh HashSet và TreeSet với BigDecimal hoặc Comparator theo một khóa
-  - Thiết kế lớp chứa mảng và kiểm tra sao chép phòng vệ
-  - Rà soát một hệ lớp kế thừa làm mất tính đối xứng
-  - Tổng hợp danh sách câu hỏi trước khi công bố một lớp có hợp đồng giá trị
+  - Building an Immutable Coordinate Value Object with Full Contract
+  - Designing a Multi-Field Business Composite Key
+  - Fixing a Class That Overloaded equals(MyType) Instead of Overriding
+  - Experimenting with Hash Collisions Across Unequal Keys
+  - Reproducing Lost Keys After Mutating an Inserted HashMap Key
+  - Comparing HashSet and TreeSet with BigDecimal or Key Comparators
+  - Designing a Class with Array Fields and Testing Defensive Copies
+  - Auditing an Inheritance Hierarchy That Breaks Symmetry
+  - Pre-Release Checklist for Publishing a Value-Contract Class

@@ -1,0 +1,295 @@
+menu:
+- level1: Overview
+  level2:
+  - What Release Management Is and How It Delivers Value to Users
+  - Distinguishing Build, Deployment, and Feature Release
+  - Relationship Among Release Management, CI/CD, and Change Management
+  - Distinguishing Source Version, Artifact Version, and Live Running Version
+  - 'Key Terms: Release Candidate, Environment Promotion, Rollback, and Roll-Forward'
+  - Core Components of a Verifiable Release
+  - Module Scope and End-to-End Release Tracking Roadmap
+- level1: Release Lifecycle
+  level2:
+  - From Change Request to Release Candidate
+  - From Qualified Release Candidate to Target Environment Deployment
+  - From Deployment Completion to Verified User Availability
+  - Defining Queued, Running, Blocked, Canceled, and Completed States
+  - Defining Entry and Exit Criteria for Each Stage
+  - Distinguishing a Pipeline Run from a Release
+  - Preserving Evidence and Outcomes Throughout the Lifecycle
+- level1: Roles and Responsibilities
+  level2:
+  - Assigning Accountability for Release Outcomes
+  - Dividing Responsibilities Across Development, QA, and Operations
+  - Clarifying the Roles of Product Owners and Support Teams
+  - Defining Who Prepares, Approves, Executes, and Verifies
+  - Establishing Backups and Escalation Contacts During Incidents
+  - Governing Authority to Pause or Abort a Release
+  - Preventing Ownership Gaps Across Multi-Team Handoffs
+- level1: Release Policies
+  level2:
+  - Choosing Scheduled Releases vs. On-Demand Releases
+  - Classifying Changes by Blast Radius and Risk Level
+  - Designing Proportional Controls Matching Each Change Class
+  - Defining Release Windows and Change Freeze Periods
+  - Defining Go/No-Go Readiness and Stop Criteria
+  - Establishing Time-Bounded Exception Handling Rules
+  - Managing Support Lifecycles and End-of-Life for Releases
+  - Keeping Policies Clear Without Adding Unnecessary Bureaucracy
+- level1: Change Scope
+  level2:
+  - Cataloging Features, Bug Fixes, and Technical Changes in Scope
+  - Linking Work Items to Pull Requests, Commits, and Output Artifacts
+  - Detecting Unplanned Changes Inside a Release Scope
+  - Identifying Mandatory Dependencies Between Changes
+  - Distinguishing Development-Complete from Release-Ready
+  - Handling Changes Pulled Out of a Release Candidate
+  - Freezing Scope and Controlling Post-Cut Changes
+- level1: Release Planning
+  level2:
+  - Defining Release Goals, Timing, and Target Recipients
+  - Estimating Deployment, Verification, and Recovery Durations
+  - Checking Infrastructure Capacity and Support Staffing Coverage
+  - Sequencing Dependent Steps Across the Plan
+  - Preparing Prerequisites and Named Owners per Step
+  - Planning for Failures and Exceeded Time Windows
+  - Setting Go/No-Go Checkpoints
+  - Rehearsing Plans Ahead of High-Impact Changes
+- level1: Source Control and Versioning
+  level2:
+  - Aligning Development Branching with Release Preparation Strategies
+  - Using Tags and Commits to Pin Exact Built Source Revisions
+  - Choosing Versioning Schemes Appropriate for Product Types
+  - Distinguishing Stable, Pre-Release, and Release Candidate Versions
+  - Managing Versioning Across Multiple Supported Product Lines
+  - Controlling Changes on Maintenance and Release Branches
+  - Preventing Tags or Versions from Being Reused for Different Contents
+  - Reconciling Published Version Labels Against Embedded Artifact Versions
+- level1: Release Candidates
+  level2:
+  - Building Release Candidates from Pinned Sources and Dependencies
+  - Identifying a Candidate by Version, Commit, and Artifact Digest
+  - Attaching Build Metadata and Test Evidence to the Candidate
+  - Promoting the Exact Same Verified Artifact Across Environments
+  - Distinguishing Environment Configuration Changes from Artifact Rebuilds
+  - Cutting a New Release Candidate Whenever Output Content Changes
+  - Defining Retention Windows and Retirement Rules for Candidates
+- level1: Release Packages
+  level2:
+  - Identifying Required Components Inside a Release Package
+  - Organizing JARs, Container Images, Static Assets, and Deployment Manifests
+  - Maintaining a Release Manifest Linking Component Versions
+  - Recording Checksums and Immutable Identifiers for Each Package
+  - Managing Packages in Access-Controlled Artifact Repositories
+  - Retaining Packages and Configurations Needed for Recovery
+  - Defining Retention and Cleanup Rules Without Losing Traceability
+  - Distinguishing Uploaded Packages from User-Facing Live Releases
+- level1: Quality Gates
+  level2:
+  - Defining Required Verification Suites for Each Release Type
+  - Coordinating Unit, Integration, and Acceptance Tests
+  - Verifying Candidate Startup and Running Smoke Checks
+  - Evaluating Performance and Resource Limits for Relevant Changes
+  - Running Regression Checks on Critical Business Flows
+  - Handling Flaky Tests and Incomplete Test Evidence
+  - Preventing Test Results from One Package Being Reused for Another
+  - Archiving Test Results So Release Decisions Remain Auditable
+- level1: Release Risk
+  level2:
+  - Estimating Blast Radius and Potentially Impacted User Cohorts
+  - Evaluating Fault Detectability and Mean Time to Recovery
+  - Identifying Hard-to-Reverse Changes
+  - Analyzing Risks Across Dependencies, Data, and Configuration
+  - Selecting Mitigations Tailored to Specific Changes
+  - Defining Pre-Deployment Stop Signals
+  - Re-Evaluating Risk When Scope or Live Conditions Shift
+- level1: Artifact Provenance
+  level2:
+  - Tracing Output Artifacts Back to Source Code and Build Processes
+  - Verifying Integrity with Checksums and Signatures Where Used
+  - Distinguishing Signature Verification from Signer Trust Evaluation
+  - Tracking Software Components with SBOMs When Required
+  - Matching Dependency Scan Results to the Exact Release Candidate
+  - Protecting Build System Identities and Credentials
+  - Blocking Artifacts of Unknown Provenance from Entering Release Flows
+- level1: Environments and Configuration
+  level2:
+  - Defining Roles of Staging, Pre-Production, and Production Environments
+  - Identifying Environment Differences That Could Invalidate Verification
+  - Separating Deployment Configuration from Package Contents
+  - Versioning Configuration and Reviewing Configuration Changes
+  - Scoping Secrets Properly per Environment and Usage Boundary
+  - Validating Mandatory Configuration Before Startup
+  - Detecting Drift Between Intended and Live Runtime Configuration
+  - Recording Deployment Evidence Without Leaking Secrets
+- level1: Compatibility
+  level2:
+  - Identifying Contracts to Preserve with Consumers and Peer Services
+  - Evaluating API, Data Format, and Configuration Compatibility
+  - Designing Transition Phases Where Old and New Versions Coexist
+  - Testing Backward and Forward Compatibility per Contract
+  - Managing Breaking Changes and Communicating Deprecation Timelines
+  - Sequencing Provider and Consumer Updates Safely
+  - Planning Retirement of Legacy Contracts
+  - Maintaining a Compatibility Matrix of Supported Coexisting Versions
+- level1: Data Changes
+  level2:
+  - Coupling Application Versions with Data Schema Versions
+  - Distinguishing Reversible Changes from Destructive Data Changes
+  - Designing Migrations Using Expand, Migrate, and Contract Phases
+  - Keeping Old and New Applications Compatible During Transitions
+  - Preparing Backups and Testing Restore Procedures
+  - Rehearsing Migrations on Representative Data Volumes
+  - Managing Lock Durations, Execution Time, and Outage Risk
+  - Validating Background Backfills and Reconciling Results
+  - Defining Recovery When Code Rolls Back After Data Has Changed
+- level1: Deployment Strategies
+  level2:
+  - Evaluating Recreate Deployments Against Permitted Downtime
+  - Rolling Updates and Monitoring Old/New Version Coexistence
+  - Blue-Green Deployments and Traffic Cutover Mechanics
+  - Canary Deployments for a Subset of Traffic or User Cohorts
+  - Progressive Rollouts Based on Predefined Health Criteria
+  - Selecting Strategies Based on Architecture, Cost, and Recoverability
+  - Handling Active Sessions and In-Flight Requests During Version Cutover
+  - Distinguishing Shadow/Dark Deployment from Routing Live User Traffic
+- level1: Feature Flags
+  level2:
+  - Decoupling Code Deployment Time from Feature Activation Time
+  - Designing Feature Flags and Safe Default Values
+  - Targeting Specific User Cohorts or Traffic Percentages
+  - Distinguishing Release Flags, Operational Toggles, and Product Config
+  - Testing Supported Combinations of Active Flags
+  - Handling Failures When the Flag Configuration Service Is Unavailable
+  - Assigning Flag Ownership, Expiration, and Cleanup Plans
+  - Distinguishing Turning Off a Feature Flag from Rolling Back a Release
+- level1: Automation
+  level2:
+  - Modeling Release Stages as Pipelines with Clear States
+  - Passing Immutable Candidate Identifiers Between Pipeline Jobs
+  - Automating Prerequisite Checks and Halting on Failure
+  - Making Release Operations Idempotent Without Duplicate Side Effects
+  - Distinguishing Retrying a Failed Step from Starting a New Release
+  - Handling Timeouts, Ambiguous Outcomes, and Interrupted Steps
+  - Collecting Pipeline Evidence Automatically into Release Records
+  - Testing Release Automation Workflows Before Production Use
+- level1: Release Coordination
+  level2:
+  - Preventing Concurrent Deployments from Mutating the Same Target
+  - Distinguishing Locks by Application, Environment, and Shared Resource
+  - Preventing Older Candidates from Finishing After Newer Ones
+  - Managing Pipeline Cancellation Once Deployment Has Started
+  - Determining True Target State After Pipeline Disconnects
+  - Preventing Duplicate Publication Side Effects on Job Retries
+  - Synchronizing Deployment System Outcomes with Release Records
+- level1: Approvals and Permissions
+  level2:
+  - Defining Which Changes Require Formal Approval by Policy
+  - Presenting Candidates, Evidence, and Risks for Informed Approval
+  - Binding Approvals to the Exact Package and Change Scope
+  - Defining When Pending or Granted Approvals Expire
+  - Enforcing Least Privilege for Release Accounts and Automation Systems
+  - Enforcing Separation of Duties When Risk or Compliance Requires It
+  - Managing Time-Bounded Emergency Access with Audit Trails
+- level1: Release Execution
+  level2:
+  - Reviewing Checklists and Confirming Readiness Before Starting
+  - Verifying Target Packages, Environments, Configs, and Schema Versions
+  - Executing Steps in Verified Order
+  - Monitoring Progress Alongside Live Application State
+  - Controlling Scope Changes Arising Mid-Deployment
+  - Halting Safely When Reality Diverges from the Release Plan
+  - Recording Executors, Timestamps, and Outcomes for Each Step
+  - Distinguishing Deployment Job Completion from Release Completion
+- level1: Post-Deployment Verification
+  level2:
+  - Verifying the Exact Version Actually Serving in the Target Environment
+  - Checking Health, Readiness, and Critical Business Flows
+  - Comparing Errors, Latency, and Traffic Before and After Cutover
+  - Tracking Business Metrics to Catch Silent Non-Crashing Failures
+  - Verifying Feature Flag Settings and Intended User Cohort Exposure
+  - Defining Bake/Observation Windows Before Expanding or Closing
+  - Using Predefined Abort Thresholds to Decide Proceed vs. Recover
+  - Recording Verification Results and Confirming Release Status
+- level1: Recovery and Rollback
+  level2:
+  - Distinguishing Rollback, Roll-Forward Fix, and Compensating Actions
+  - Defining Clear Triggers for Activating Recovery Plans
+  - Verifying Compatibility Before Restoring an Older Version
+  - Restoring Packages Alongside Paired Configuration Within Needed Scope
+  - Handling Data or Side Effects That Cannot Simply Be Reversed
+  - Reducing Blast Radius Using Feature Flags or Traffic Shifting
+  - Verifying Service Health and Business Behavior After Recovery
+  - Recording Final Post-Recovery State So Subsequent Runs Have Accurate Context
+  - Drilling Recovery Procedures and Measuring Actual Recovery Time
+- level1: Emergency Hotfixes
+  level2:
+  - Defining Eligibility Criteria for Emergency Release Paths
+  - Cutting Hotfixes from the Exact Running Version Requiring Repair
+  - Keeping Minimal Essential Verification Proportional to Fault Scope
+  - Handling Approvals and Execution Authority Under Emergency Policy
+  - Promoting Hotfixes Through Required Environments with Full Traceability
+  - Merging Hotfix Changes Back into Maintained Branches
+  - Verifying Stability and Conducting Post-Hotfix Review
+  - Preventing Emergency Paths from Becoming Routine Control Bypasses
+- level1: Multi-Component Releases
+  level2:
+  - Building Release Manifests Spanning Backend, Frontend, and Config
+  - Choosing Independent vs. Coordinated Releases Based on Real Coupling
+  - Sequencing Deployment Order Across Dependent Components
+  - Testing Intermediate Version Combinations During Cutover
+  - Handling Partial Rollout Failures When Only Some Components Succeed
+  - Rolling Back the Minimal Scope While Preserving Contract Compatibility
+  - Avoiding Lockstep Versioning Across All Services Without Real Need
+  - Distinguishing Live Service Releases from Library or Installable Distributions
+- level1: Release Notes
+  level2:
+  - Writing Release Notes Focused on Meaningful Impact for Readers
+  - Categorizing Features, Fixes, Breaking Changes, and Deprecations
+  - Linking Notes to Requirements, Issues, and Migration Guides
+  - Distinguishing User-Facing Release Notes from Raw Technical Changelogs
+  - Providing Upgrade Instructions and Required Prerequisites
+  - Documenting Known Issues and Temporary Workarounds
+  - Auto-Generating Draft Notes While Reviewing Content Before Publishing
+  - Tying Release Notes to the Exact Published Version and Package
+- level1: Communication
+  level2:
+  - Identifying Stakeholders to Notify Before, During, and After Releases
+  - Preparing Timing, User Impact, and Required Customer Action Details
+  - Aligning on Status Channels and Named Communication Owners
+  - Communicating Delays, Cancellations, or Rollbacks Transparently
+  - Equipping Support Teams with Release Context and Triage Notes
+  - Closing Communications with Verification Results and Known Follow-Ups
+- level1: Audit Records and Improvement
+  level2:
+  - Structuring Release Records Linking Scope, Candidate, Approvals, and Outcomes
+  - Tracing a Running Production Version Back to Source and Release Evidence
+  - Measuring Lead Time, Execution Duration, and Release Frequency
+  - Tracking Change Failure Rate and Recovery Time Under Consistent Definitions
+  - Distinguishing Metric Correlation from Root Cause in Incidents
+  - Conducting Release Retrospectives and Turning Findings into Improvements
+  - Updating Checklists and Automation Based on Observed Failures
+  - Validating Improvement Impact Across Subsequent Releases
+- level1: Common Pitfalls
+  level2:
+  - Rebuilding Packages per Environment and Treating Them as One Candidate
+  - Using Mutable Tags Like latest as Unique Release Identifiers
+  - Declaring Release Success Solely from Green Pipeline Status
+  - Rolling Back Code While Ignoring Data or Configuration Changes
+  - Approving One Candidate While Deploying a Different Artifact
+  - Re-Running Jobs That Duplicate Publications or Migrations
+  - Allowing Competing Pipelines to Overwrite Versions in the Same Environment
+  - Failing to Retain Prior Packages or Test Rollback Plans
+  - Forgetting to Clean Up Feature Flags or Maintain Required Support Branches
+- level1: Capstone Practice
+  level2:
+  - Planning a Java Application Release with Clear Scope and Criteria
+  - Building a Versioned, Hashed Release Candidate with a Traceable Manifest
+  - Designing a Pipeline Promoting the Exact Same Package Across Staging and Production
+  - Implementing Quality Gates with Archived Verification Evidence
+  - Rehearsing a Dual-Version Compatible Data Schema Migration
+  - Simulating Progressive Rollouts and Go/Stop Threshold Decisions
+  - Decoupling Feature Activation from Deployment Using Owned Feature Flags
+  - Handling Interrupted Runs Without Causing Duplicate Side Effects
+  - Drilling Rollback and Emergency Hotfix Workflows
+  - Completing Release Notes, Checklists, and a Post-Release Report

@@ -1,0 +1,388 @@
+menu:
+- level1: Overview
+  level2:
+  - What an Application Server Is and the Problems It Solves
+  - Providing the Execution Environment and Platform Services
+  - 'Core Concepts: Server, Container, Components, and Resources'
+  - Relationship Between App Code, JVM, Application Server, and OS
+  - Request Flow from User to Business Logic and Database
+  - Application Responsibilities vs. Server Responsibilities
+  - Benefits, Costs, and Limits of Using an Application Server
+  - Learning Path and Prerequisites
+- level1: Runtime Distinctions
+  level2:
+  - Web Servers and Serving HTTP or Static Content
+  - Servlet Containers and Java Web App Scope
+  - Application Servers and Enterprise Service Suites
+  - Software Server vs. Physical Host vs. Running Process
+  - Reverse Proxies and API Gateways in Front of App Servers
+  - Embedded Runtimes vs. Standalone Application Servers
+  - Executable JAR, WAR, and EAR Deployment Models
+  - Distinguishing Spring Boot and Servlet Containers from Full App Servers
+- level1: Server Architecture
+  level2:
+  - Server Kernel, Module System, and Extension Services
+  - Connection Acceptors and Protocol Handlers
+  - Containers Managing Components by Programming Model
+  - Deployment Manager and Application Repository
+  - Transaction, Data, Messaging, and Security Subsystems
+  - JNDI Naming and Resource Lookup System
+  - Configuration, Admin Consoles, and Management Planes
+  - Thread Pools, Connection Pools, and Shared Resources
+  - Server-Wide Configuration vs. Per-Application Configuration
+- level1: Jakarta EE Platform
+  level2:
+  - Specifications, APIs, Implementations, and Server Products
+  - Evolution from J2EE and Java EE to Jakarta EE
+  - Role of Servlet, REST, and Web Technologies
+  - CDI, Enterprise Beans, and Managed Component Models
+  - Persistence, Transactions, and Resource Integration
+  - Messaging and Enterprise Message Processing
+  - Full Platform, Web Profile, and Core Profile Scopes by Version
+  - Reading Specifications and Verifying Product Capabilities
+- level1: Platform Compatibility
+  level2:
+  - Compatibility Matrix Across Java, Jakarta EE, and Servers
+  - Meaning and Limits of Compatibility Certification
+  - javax to jakarta Namespace Migration by API
+  - Not All javax Packages Renamed to jakarta
+  - Library Compatibility with Server-Provided APIs
+  - Standard APIs vs. Vendor-Specific Extensions
+  - Portability Differences Across Code, Config, and Operational Data
+  - Version Support Policies and Pre-Upgrade Verification
+- level1: Administration Domains
+  level2:
+  - Distinguishing Installation, Configuration, Process, and Server Instance
+  - Standalone Server vs. Centralized Multi-Server Management
+  - Domains, Cells, and Server Groups by Product
+  - Role of the Domain Controller and Worker Server Instances
+  - Shared Profiles vs. Per-Instance Overrides
+  - Distributing Applications Across One or Multiple JVMs
+  - Blast Radius When Multiple Apps Share a JVM Process
+  - Structuring Dev, Test, and Production Topologies
+- level1: Deployment Packages
+  level2:
+  - WAR Structure and Web Application Components
+  - EJB JARs and Packaged Component Scope
+  - EAR Archives Grouping Enterprise Modules
+  - Application-Bundled Libraries vs. Server-Wide Modules
+  - Standard Deployment Descriptors vs. Vendor Descriptors
+  - Annotations, Descriptors, and Effective Config Precedence
+  - Provided APIs and Risks of Bundling Duplicate Platform Libraries
+  - Context Roots, App Names, and Module Identifiers
+  - Deploying Archives vs. Exploded Directories
+  - Inspecting Package Contents and Dependencies Before Deployment
+- level1: Class Loading and Isolation
+  level2:
+  - ClassLoader Hierarchies and Class Ownership in Servers
+  - Platform Classes vs. Server Classes vs. Application Classes
+  - Delegation Rules and Product-Specific Class-Loading Models
+  - Cross-App Isolation and Intentional Library Sharing
+  - Type Identity When the Same Class Is Loaded Multiple Times
+  - Version Conflicts and Library Linkage Errors
+  - Resource Lookups and ServiceLoader in Container Environments
+  - Thread Context ClassLoader (TCCL) in Library Integrations
+  - ClassLoader Leaks from Threads, Caches, or Lingering References
+  - Intra-JVM Isolation Limits vs. Process Isolation
+- level1: Application Lifecycle
+  level2:
+  - Receiving, Parsing, and Validating Deployment Archives
+  - Resolving Dependencies and Building the Component Environment
+  - Initializing Components and Binding Resources
+  - Deployed State vs. Ready-to-Serve State
+  - Initialization Ordering and Inter-Module Dependencies
+  - Undeploy, Redeploy, and Impact on In-Flight Requests
+  - Reclaiming Resources on Application Shutdown
+  - Handling Partial Deployment Failures and State Rollback
+  - Hot Deployment and Production Risks
+- level1: Web Request Flow
+  level2:
+  - From Socket, Connector, and Listener to Target Application
+  - Virtual Hosts, Context Roots, and Path Mapping
+  - Filters, Interceptors, and Request Processing Chains
+  - Request, Session, and Application Scopes
+  - Dispatching to Servlets, REST Endpoints, or Business Components
+  - Authentication, Authorization, and Transaction Context Along the Path
+  - Synchronous vs. Asynchronous Processing and Thread Ownership
+  - Size Limits, Timeouts, and Protocol Error Handling
+  - Completing Responses and Releasing Request-Bound Resources
+- level1: Managed Components
+  level2:
+  - Application-Instantiated Objects vs. Container-Managed Components
+  - CDI Discovery, Resolution, and Dependency Injection
+  - Bean Scopes, Contexts, and Lifecycles
+  - Producers, Disposers, and Integrating External Resources
+  - Interceptors, Decorators, and Cross-Cutting Concerns
+  - CDI Events and In-Application Event Scoping
+  - Lifecycle Callbacks for Initialization, Destruction, and Cleanup
+  - Client Proxies, Contextual References, and Invocation Behavior
+  - Unsatisfied, Ambiguous, and Scope-Mismatched Bean Errors
+- level1: Enterprise Beans
+  level2:
+  - Role of Enterprise Beans in Enterprise Applications
+  - Stateless, Stateful, and Singleton Session Beans
+  - Message-Driven Beans for Async Message Processing
+  - Local vs. Remote Interfaces and Remoting Trade-Offs
+  - Instance Lifecycle, Pooling, and Component State
+  - Concurrency Semantics and Singleton Access Control
+  - Transactions, Security, Async Calls, and Timers
+  - When to Use Enterprise Beans vs. Alternative Component Models
+- level1: Data Access
+  level2:
+  - Role of Jakarta Persistence and ORM in Application Servers
+  - Persistence Units and DataSource Configuration
+  - Container-Managed vs. Application-Managed EntityManager
+  - Transaction-Scoped vs. Extended Persistence Contexts
+  - Relationship Between EntityManager, Transactions, and Connections
+  - Lazy Loading, Detached Entities, and Data Access Boundaries
+  - Concurrent Access and Persistence Entity Lifecycles
+  - Schema Migrations and App vs. Ops Responsibilities
+  - Query Observability and Detecting Data Access Issues
+- level1: Resource Connectivity
+  level2:
+  - Configuring DataSources and Binding Them in JNDI
+  - Resource Injection and Programmatic JNDI Lookups
+  - Connection Pools and Connection States
+  - Pool Limits, Wait Timeouts, and Connection Allocation
+  - Connection Validation, Eviction, and Recovery
+  - Connection Leaks and Detecting Unreturned Connections
+  - JDBC Drivers, Credentials, and Server Modules
+  - Jakarta Connectors (JCA) and EIS Integration
+  - Local, Shared, and Transaction-Enlisted Resources
+- level1: Transactions
+  level2:
+  - Jakarta Transactions (JTA) and the Transaction Manager
+  - Transaction Boundaries Across Component Calls
+  - Container-Managed vs. Bean-Managed Transactions
+  - Transaction Propagation Attributes and Nested Calls
+  - Rollback Rules, Timeouts, and Exception Handling
+  - Local One-Resource vs. XA Distributed Transactions
+  - Two-Phase Commit Coordinating Databases and Messaging
+  - Transaction Logs, Node IDs, and Crash Recovery
+  - Heuristic Outcomes and In-Doubt Transactions
+  - Limits of Distributed Transactions vs. Compensation or Outbox
+- level1: Messaging
+  level2:
+  - Jakarta Messaging (JMS) and Broker Providers
+  - Queues, Topics, and Messaging Models
+  - Connection Factories, Destinations, and Resource Definitions
+  - Message-Driven Beans and Message Consumption Lifecycles
+  - Acknowledgments, Transactions, and Processing Completion
+  - Redelivery, Poison Messages, and Dead Letter Queues
+  - Message Persistence, Durable Subscriptions, and Delivery Guarantees
+  - Idempotent Consumers and Ordering Constraints
+  - Monitoring Processing Rates, Backlogs, and Backpressure
+- level1: Application Security
+  level2:
+  - Authentication, Authorization, and Auditing
+  - Security Realms, Identity Stores, and Role Mapping
+  - Application Logical Roles vs. Server-Configured Roles
+  - Declarative Security vs. Programmatic Authorization
+  - Identity Propagation from Web Tier to Business Components
+  - Integrating External Identity Providers and Login Mechanisms
+  - SSO, Tokens, and Auth Session Lifecycles by Server
+  - Securing Communication with TLS and Certificate Management
+  - Securing Data and Messaging Resources
+  - Preventing Sensitive Data Leaks in Errors and Logs
+- level1: Tasks and Concurrency
+  level2:
+  - Thread Ownership Between Container and Application Code
+  - ManagedExecutorService and Container-Managed Tasks
+  - Scheduled Tasks and ManagedScheduledExecutorService
+  - Timer Service vs. Distributed Job Scheduling
+  - Propagating Security, ClassLoader, and App Contexts
+  - Transactions Do Not Automatically Propagate to Async Tasks
+  - Queue Bounds, Thread Limits, and Task Rejection Handling
+  - Virtual Thread Support and Runtime Integration Limits
+  - Cancelling Tasks and Releasing Resources on Undeploy
+- level1: Sessions and State
+  level2:
+  - In-Memory State, Session State, and Persistent State
+  - HTTP Sessions and Single-Server Scope
+  - Sticky Sessions and Consistent Load Balancer Routing
+  - Session Replication and Serialization Requirements
+  - External Session Stores and Latency/Consistency Trade-Offs
+  - Stateful Beans, Passivation, and Activation
+  - Impact of Redeploys and Version Upgrades on Session Data
+  - Data Loss Limits During Sudden Node Failures
+  - Minimizing Local State for Horizontal Scaling
+- level1: Clustering and Load Balancing
+  level2:
+  - Management Clusters vs. Serving Clusters and High Availability
+  - Multi-Instance Distribution Across JVMs and Hosts
+  - Cluster Membership Discovery and Inter-Node Communication
+  - HTTP Load Balancing and Health Check Conditions
+  - Session Routing and Failover on Node Failure
+  - Routing Remote Calls and Messaging Across Cluster Nodes
+  - Preventing Duplicate Singleton Task Execution Across Nodes
+  - Network Partitions, Split-Brain, and Cluster Guarantees
+  - Verifying Failover with Real Faults Instead of Config Checks Alone
+- level1: Server Configuration
+  level2:
+  - Separating Server, Application, and Environment Configuration
+  - Config Files, CLI, Web Console, and Management APIs
+  - System Properties, Env Vars, and Effective Config Resolution
+  - Configuring Listeners, Ports, Virtual Hosts, and Context Roots
+  - Declaring Data, Messaging, and Security Resources
+  - Dynamic Changes vs. Reload or Restart Requirements
+  - Versioning Server Config and Detecting Configuration Drift
+  - Protecting Secrets and Controlling Config Access
+  - Backing Up Configs and Testing Server Rebuilds
+  - Shared Configuration vs. Per-Instance Overrides
+- level1: Production Deployment
+  level2:
+  - Pre-Deploy Checks, Deployment, and Verification Workflows
+  - Deploying via Admin CLI/APIs or Automated Pipelines
+  - Rolling Updates, Blue-Green, and Traffic Shifting
+  - Coexistence of Old and New Versions During Transitions
+  - Draining Requests, Sessions, and Background Tasks Before Stop
+  - Coordinating Database Migrations with App Deployments
+  - Application Rollbacks and Constraints After Schema/Data Changes
+  - Coordinating Maintenance Windows for Shared App Servers
+  - Avoiding Manual Deployments That Cause Node Drift
+- level1: System Observability
+  level2:
+  - Server Logs, Application Logs, and Error Classification
+  - Log Categories, Levels, Rotation, and Retention
+  - JVM, Thread Pool, Connection Pool, and Queue Metrics
+  - JMX and Server-Provided Telemetry Interfaces
+  - Monitoring Deployment Status and Application Readiness
+  - Tracking Transactions, Queries, and Message Processing
+  - Correlating Requests and Distributed Traces Across Components
+  - Capturing Thread Dumps, Heap Dumps, and JFR Recordings
+  - Securing Telemetry Endpoints and Diagnostic Artifacts
+- level1: Performance and Capacity
+  level2:
+  - Defining Throughput, Latency, and Service-Level Targets
+  - Budgeting CPU, Heap, Metaspace, and Native Memory
+  - Tuning Thread Pools by Workload Characteristics
+  - Aligning Connection Pools with Database Capacity Limits
+  - Configuring HTTP Connections, Queues, and Concurrency Limits
+  - Component Pooling and Session State Memory Overhead
+  - Startup Impact of Class Loading, Scanning, and Initialization
+  - Measuring Mixed Workloads in Shared-JVM Deployments
+  - Validating Tuning Changes with Load Tests and Metrics
+- level1: Incident Recovery
+  level2:
+  - Application Errors vs. Resource Exhaustion vs. Process Failures
+  - Containing Blast Radius in Shared-JVM Environments
+  - Recovering Database and Broker Connections After Outages
+  - Recovering In-Doubt Transactions After Server Crashes
+  - Restart Policies and Avoiding Crash Loops on Bad Config
+  - Backing Up Configs, Essential Data, and Recovery Logs
+  - Verifying State Consistency After Failover or Recovery
+  - Running Controlled Node-Stop, Network-Loss, and Recovery Drills
+- level1: Server Hardening
+  level2:
+  - Isolating Management Interfaces from Application Traffic
+  - Administrator Authentication and Role-Based Access Control
+  - Enabling Only Required Subsystems and Protocols
+  - Running the Server Under a Least-Privilege OS Account
+  - Securing Configs, Libraries, Deployments, and Temp Directories
+  - Controlling Artifact Uploads and Verifying Provenance
+  - Patching Java, the Application Server, and Bundled Modules
+  - Why ClassLoaders Are Not a Sandbox for Untrusted Code
+  - Auditing Admin Changes and Responding to Exposed Credentials
+- level1: Testing
+  level2:
+  - Testing Business Logic Independently of the Server
+  - Testing Components Dependent on Container Services
+  - In-Container Testing vs. External Black-Box Testing
+  - Spinning Up Ephemeral Servers with Reproducible Configs
+  - Testing JNDI Lookups, DataSources, and Persistence Units
+  - Testing Transaction Propagation and Rollback Behavior
+  - Testing Authorization Rules and Identity Propagation
+  - Testing Messaging, Redelivery, and Duplicate Handling
+  - Testing Redeploys, Graceful Shutdown, and Failover
+  - Validating Compatibility Matrices Across Java, Server, and Packages
+- level1: Troubleshooting
+  level2:
+  - Debugging Deployment Failures and Root-Cause Exception Chains
+  - Missing APIs, Duplicate Libraries, and Version Conflicts
+  - ClassNotFoundException, NoClassDefFoundError, and LinkageError
+  - Failed JNDI Lookups and Unbound Resources
+  - Missing Beans and Ambiguous Injection Candidates
+  - Connection Pool Exhaustion and Connection Leaks
+  - Transaction Timeouts, Deadlocks, and Unexpected Rollbacks
+  - Authentication Failures, Role Mapping Bugs, and Access Denials
+  - Stalled Messaging, Redelivery Loops, and Growing Backlogs
+  - Blocked Threads, High CPU, and Hung Requests
+  - Metaspace Growth After Redeploys and ClassLoader Leaks
+  - Reproducing Failures Against Exact Server Versions and Packages
+- level1: Containers and Cloud
+  level2:
+  - Packaging the Application Server and App in Container Images
+  - Injecting Configuration or Provisioning Custom Runtimes
+  - Separating Mutable Data from Immutable Image Layers
+  - Running Non-Root and Injecting Secrets at Startup
+  - Startup, Readiness, Liveness Probes, and Container Lifecycle
+  - Aligning Container CPU/Memory Limits with JVM and Pool Sizing
+  - Allowing Sufficient Drain Time on Orchestrator Termination
+  - Evaluating Server Clustering Alongside Container Orchestration
+  - Responsibilities Across App Server, Container Platform, and Managed Services
+- level1: Spring and Application Servers
+  level2:
+  - Spring Apps on External Servers vs. Embedded Runtimes
+  - Packaging Spring Boot as a WAR When Required
+  - Dividing Bean Ownership Between Spring and Jakarta EE
+  - Consuming Server-Managed JNDI DataSources
+  - Choosing a Transaction Manager Without Overlapping Configs
+  - Coordinating Security, Logging, and Platform Libraries
+  - App-Bundled Capabilities vs. Server-Provided Capabilities
+  - Verifying Namespace, Java, and Servlet API Compatibility
+  - Criteria for Choosing External App Servers vs. Executable JARs
+- level1: Product Ecosystem
+  level2:
+  - WildFly and JBoss EAP in the Java Server Ecosystem
+  - GlassFish and Payara in Enterprise Java Deployments
+  - Open Liberty and WebSphere Liberty Runtime Models
+  - Oracle WebLogic Server in Enterprise Environments
+  - Traditional WebSphere Application Server Considerations
+  - Positioning Tomcat and Jetty as Servlet Containers
+  - Comparing Products by Profiles, Features, Admin Tools, and Operations
+  - Verifying Versions, Certifications, and Support Policies from Vendor Docs
+- level1: Upgrades and Migration
+  level2:
+  - Inventorying Used APIs, Libraries, and Server Resources
+  - Upgrading Java Versions Against Server Compatibility Matrices
+  - Migrating Java EE to Jakarta EE and Updating Namespaces
+  - Migrating Descriptors, JNDI Names, and Vendor Configs
+  - Adapting to Class Loading, Security, and Persistence Changes
+  - Migrating Between Server Products and Assessing Vendor Lock-In
+  - Moving from Shared Multi-App Servers to Per-App Runtimes
+  - Validating Sessions, Transactions, and Messages During Transitions
+  - Planning Testing, Traffic Cutover, and Rollback
+- level1: Operations Automation
+  level2:
+  - Provisioning Servers from Version-Controlled Configuration
+  - Building Immutable Server Images and Distributions
+  - Managing Server Resources via CLI or Automation APIs
+  - Validating Configurations and Packages in CI Pipelines
+  - Promoting the Same Artifact Across Environments
+  - Detecting Manual Changes and Configuration Drift Across Nodes
+  - Automating Post-Deployment Health Verification
+  - Archiving Version, Config, and Operational Evidence
+- level1: Architecture Decisions
+  level2:
+  - Shared Application Server vs. Per-Application Runtime
+  - Centralized Governance vs. Team Autonomy
+  - Resource, Licensing, Support, and Operational Costs
+  - Standard API Portability vs. Vendor-Specific Features
+  - Application Servers in Monoliths vs. Microservices
+  - Evaluating Actual Need for CDI, EJB, JTA, and JMS
+  - Complexity Budgets and Team Skill Requirements
+  - Deciding Based on Measurability, Testability, and Maintainability
+- level1: Labs and Scenarios
+  level2:
+  - Diagramming Flow from HTTP Request to Business Logic and Database
+  - Packaging and Deploying a WAR with Environment-Specific Config
+  - Deploying a Multi-Module EAR and Testing Shared Libraries
+  - Configuring a JNDI DataSource and Binding It to a Persistence Unit
+  - Verifying Transaction Commit, Rollback, and Timeout Behavior
+  - Combining Database and Messaging Operations and Testing Failure Cases
+  - Designing Security Roles and Testing Cross-Tier Authorization
+  - Reproducing a Library Conflict and Fixing Class-Loading Boundaries
+  - Running a Two-Node Cluster to Test Sessions and Node Failure
+  - Diagnosing Connection or ClassLoader Leaks from Runtime Evidence
+  - Comparing an External-Server WAR with an Embedded-Runtime App
+  - Deployment, Security, Recovery, and Operations Checklist

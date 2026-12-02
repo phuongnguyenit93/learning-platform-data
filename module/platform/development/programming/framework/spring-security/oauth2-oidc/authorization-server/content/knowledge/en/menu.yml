@@ -1,486 +1,486 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Vai trò của Authorization Server trong hệ sinh thái Spring Security
-  - Phân biệt Authorization Server, Resource Server, OAuth2 Client và OpenID Provider
-  - Quan hệ giữa OAuth 2.0, OAuth 2.1 và OpenID Connect 1.0
-  - Phạm vi tính năng của Spring Authorization Server và phần ứng dụng phải tự xây dựng
-  - Đánh giá lựa chọn tự xây Authorization Server hay sử dụng Identity Provider có sẵn
-  - Các kịch bản đăng nhập tập trung, ủy quyền API và giao tiếp giữa dịch vụ
-  - Ranh giới tin cậy giữa người dùng, client, trình duyệt và máy chủ
-  - Yêu cầu kiến thức về Servlet Security, HTTP, TLS và mật mã
-  - Bản đồ luồng xử lý và các thành phần cần triển khai
-- level1: Giao thức và thuật ngữ
+  - Role of Authorization Server in the Spring Security Ecosystem
+  - Distinguishing Authorization Server, Resource Server, OAuth2 Client, and OpenID Provider
+  - Relationship Between OAuth 2.0, OAuth 2.1, and OpenID Connect 1.0
+  - Feature Scope of Spring Authorization Server vs. Application-Built Components
+  - Evaluating Building a Custom Authorization Server vs. Using an Existing Identity Provider
+  - Scenarios for Centralized Login, API Authorization, and Service-to-Service Communication
+  - Trust Boundaries Among Users, Clients, Browsers, and Servers
+  - Prerequisites in Servlet Security, HTTP, TLS, and Cryptography
+  - Processing Flow Map and Components to Implement
+- level1: Protocols and Terminology
   level2:
-  - Resource Owner, Client, Authorization Server và Resource Server
-  - Authorization Grant, Authorization Request và Token Request
-  - Authorization Code, Access Token, Refresh Token và ID Token
-  - Scope, Claim, Audience, Resource và Subject
-  - Public Client, Confidential Client và mô hình triển khai ứng dụng
-  - Redirect URI, Issuer Identifier và Discovery Document
-  - State, Nonce và PKCE trong các luồng có trình duyệt
-  - Front Channel, Back Channel và điểm truyền dữ liệu nhạy cảm
-  - Vòng đời authorization và mối liên hệ giữa token, consent, session
-  - Các luồng cũ, tính năng không hỗ trợ và ranh giới tương thích giao thức
-- level1: Khởi tạo dự án
+  - Resource Owner, Client, Authorization Server, and Resource Server
+  - Authorization Grant, Authorization Request, and Token Request
+  - Authorization Code, Access Token, Refresh Token, and ID Token
+  - Scope, Claim, Audience, Resource, and Subject
+  - Public Client, Confidential Client, and Application Deployment Models
+  - Redirect URI, Issuer Identifier, and Discovery Document
+  - State, Nonce, and PKCE in Browser-Based Flows
+  - Front Channel, Back Channel, and Sensitive Data Transmission Points
+  - Authorization Lifecycle and Relationships Among Tokens, Consent, and Sessions
+  - Legacy Flows, Unsupported Features, and Protocol Compatibility Boundaries
+- level1: Project Setup
   level2:
-  - Chọn bộ phiên bản tương thích của Java, Spring Boot và Spring Security
-  - Khai báo dependency Authorization Server bằng Maven hoặc Gradle
-  - Tổ chức cấu trúc ứng dụng và các profile môi trường
-  - Cấu hình tối thiểu để khởi chạy Authorization Server
-  - Tạo tài khoản phát triển và client mẫu
-  - Chuẩn bị khóa ký, issuer và cấu hình endpoint cho môi trường local
-  - Chạy một vòng Authorization Code và xác minh token đầu tiên
-  - Phân biệt cấu hình tự động của Spring Boot với các bean khai báo tường minh
-  - Quản lý cấu hình nhạy cảm bằng biến môi trường và secret store
-- level1: Kiến trúc xử lý
+  - Selecting Compatible Versions of Java, Spring Boot, and Spring Security
+  - Declaring Authorization Server Dependencies with Maven or Gradle
+  - Organizing Application Structure and Environment Profiles
+  - Minimal Configuration to Bootstrap an Authorization Server
+  - Creating Development Accounts and Sample Clients
+  - Preparing Signing Keys, Issuer, and Endpoint Configuration for Local Environments
+  - Running an Authorization Code Round Trip and Verifying the First Token
+  - Distinguishing Spring Boot Auto-Configuration from Explicitly Declared Beans
+  - Managing Sensitive Configuration with Environment Variables and Secret Stores
+- level1: Processing Architecture
   level2:
-  - SecurityFilterChain dành cho giao thức và dành cho đăng nhập ứng dụng
-  - Thứ tự filter chain, securityMatcher và requestMatcher
-  - OAuth2AuthorizationServerConfigurer và các điểm cấu hình giao thức
-  - Pipeline Filter, AuthenticationConverter và AuthenticationProvider
-  - AuthenticationManager và các loại AuthenticationToken trong Authorization Server
-  - Xử lý phản hồi thành công, thất bại và OAuth2Error
-  - SecurityContext, principal và thông tin authorization trong mỗi request
-  - Vai trò của AuthorizationServerContext và issuer hiện hành
-  - Quan hệ giữa repository, authorization service, consent service và token generator
-  - Điểm mở rộng chuẩn và giới hạn của việc can thiệp filter nội bộ
-- level1: Cấu hình máy chủ
+  - SecurityFilterChain for Protocol Endpoints vs. Application Login
+  - Filter Chain Ordering, securityMatcher, and requestMatcher
+  - OAuth2AuthorizationServerConfigurer and Protocol Configuration Points
+  - Filter Pipeline, AuthenticationConverter, and AuthenticationProvider
+  - AuthenticationManager and AuthenticationToken Types in Authorization Server
+  - Handling Success Responses, Failure Responses, and OAuth2Error
+  - SecurityContext, Principal, and Authorization Details per Request
+  - Role of AuthorizationServerContext and the Current Issuer
+  - Relationships Among Repository, Authorization Service, Consent Service, and Token Generator
+  - Standard Extension Points and Limits of Intercepting Internal Filters
+- level1: Server Configuration
   level2:
-  - AuthorizationServerSettings và cấu hình issuer tường minh
-  - Tùy chỉnh đường dẫn các endpoint OAuth2
-  - Bật OpenID Connect và cấu hình các endpoint OIDC
-  - Cấu hình theo Java DSL và thuộc tính Spring Boot
-  - Đăng ký các bean hạ tầng bắt buộc và tùy chọn
-  - Cấu hình JwtDecoder phục vụ các chức năng OIDC cần xác minh JWT
-  - Xác định base URL khi có context path, reverse proxy và TLS termination
-  - Cấu hình login entry point và xử lý request chưa xác thực
-  - Kiểm tra cấu hình khởi động và phát hiện bean hoặc endpoint bị thiếu
-- level1: Mô hình dữ liệu
+  - AuthorizationServerSettings and Explicit Issuer Configuration
+  - Customizing OAuth2 Endpoint Paths
+  - Enabling OpenID Connect and Configuring OIDC Endpoints
+  - Configuring via Java DSL and Spring Boot Properties
+  - Registering Required and Optional Infrastructure Beans
+  - Configuring JwtDecoder for OIDC Features Requiring JWT Verification
+  - Resolving Base URLs Behind Context Paths, Reverse Proxies, and TLS Termination
+  - Configuring Login Entry Points and Handling Unauthenticated Requests
+  - Validating Startup Configuration and Detecting Missing Beans or Endpoints
+- level1: Data Model
   level2:
-  - RegisteredClient và quan hệ giữa id nội bộ với client_id
-  - ClientSettings và các chính sách áp dụng cho client
-  - TokenSettings và chính sách phát hành, thời hạn của token
-  - OAuth2Authorization và tập hợp token gắn với một authorization
-  - OAuth2Authorization.Token, metadata và trạng thái hoạt động
-  - OAuth2AuthorizationConsent và các quyền người dùng đã chấp thuận
-  - RegisteredClientRepository và các thao tác tra cứu client
-  - OAuth2AuthorizationService và truy xuất authorization theo token
-  - OAuth2AuthorizationConsentService và vòng đời consent
-- level1: Quản lý client
+  - RegisteredClient and the Relationship Between Internal id and client_id
+  - ClientSettings and Client-Level Policies
+  - TokenSettings and Token Issuance and Expiration Policies
+  - OAuth2Authorization and the Set of Tokens Bound to an Authorization
+  - OAuth2Authorization.Token, Metadata, and Active State
+  - OAuth2AuthorizationConsent and User-Approved Permissions
+  - RegisteredClientRepository and Client Lookup Operations
+  - OAuth2AuthorizationService and Retrieving Authorizations by Token
+  - OAuth2AuthorizationConsentService and Consent Lifecycle
+- level1: Client Management
   level2:
-  - Khai báo client bằng builder và repository
-  - Thiết lập grant type, authentication method và scope cho từng client
-  - Đăng ký redirect URI và post-logout redirect URI bằng danh sách cho phép
-  - Cấu hình yêu cầu PKCE và yêu cầu consent
-  - Cấu hình thời hạn authorization code, access token và refresh token
-  - Chọn access token dạng JWT hoặc reference theo nhu cầu
-  - Quản lý ngày hết hạn client secret và chính sách xoay secret
-  - Tách cấu hình client theo môi trường và chủ sở hữu ứng dụng
-  - Thiết kế quy trình cấp mới, cập nhật, vô hiệu hóa và thu hồi client
-  - Bảo vệ API quản trị client và ghi nhận thay đổi cấu hình
-- level1: Xác thực client
+  - Declaring Clients Using Builders and Repositories
+  - Configuring Grant Types, Authentication Methods, and Scopes per Client
+  - Registering Redirect URIs and Post-Logout Redirect URIs via Allowlists
+  - Configuring PKCE and Consent Requirements
+  - Configuring Authorization Code, Access Token, and Refresh Token Lifetimes
+  - Choosing JWT vs. Reference Access Tokens Based on Requirements
+  - Managing Client Secret Expiration and Secret Rotation Policies
+  - Separating Client Configurations by Environment and Application Owner
+  - Designing Client Provisioning, Update, Disable, and Revocation Workflows
+  - Securing Client Administration APIs and Auditing Configuration Changes
+- level1: Client Authentication
   level2:
-  - Client Authentication Endpoint Filter và quá trình nhận diện client
-  - client_secret_basic và client_secret_post
-  - Mã hóa client secret bằng PasswordEncoder và lựa chọn thuật toán phù hợp
-  - client_secret_jwt và xác minh client assertion
-  - private_key_jwt và phân phối khóa công khai của client
-  - Xác minh issuer, subject, audience, thời hạn và chống phát lại assertion
-  - Client public với authentication method none và yêu cầu PKCE
-  - tls_client_auth và self_signed_tls_client_auth
-  - Tùy chỉnh converter, provider và validator cho xác thực client
-  - Xử lý invalid_client và hạn chế rò rỉ thông tin định danh
-- level1: Đăng nhập người dùng
+  - Client Authentication Endpoint Filter and Client Identification Flow
+  - client_secret_basic and client_secret_post
+  - Hashing Client Secrets with PasswordEncoder and Choosing Suitable Algorithms
+  - client_secret_jwt and Client Assertion Verification
+  - private_key_jwt and Distributing Client Public Keys
+  - Verifying Assertion Issuer, Subject, Audience, Expiration, and Replay Protection
+  - Public Clients with none Authentication Method and PKCE Requirements
+  - tls_client_auth and self_signed_tls_client_auth
+  - Customizing Converters, Providers, and Validators for Client Authentication
+  - Handling invalid_client Errors and Minimizing Identity Leakage
+- level1: User Login
   level2:
-  - Tích hợp form login vào Authorization Server
-  - Kết nối UserDetailsService, AuthenticationProvider và nguồn tài khoản
-  - Khôi phục authorization request sau khi đăng nhập thành công
-  - Xây dựng trang đăng nhập và xử lý lỗi xác thực
-  - Chính sách session, cookie và chống session fixation
-  - Tích hợp MFA và điều kiện hoàn thành xác thực trước khi cấp code
-  - Xử lý tài khoản bị khóa, hết hạn hoặc bị vô hiệu hóa
-  - Phân biệt phiên đăng nhập SSO với vòng đời access token và refresh token
-  - Kiểm soát trải nghiệm đăng nhập lại và bảo vệ dữ liệu trên trang đăng nhập
+  - Integrating Form Login into Authorization Server
+  - Connecting UserDetailsService, AuthenticationProvider, and Account Stores
+  - Restoring the Authorization Request After Successful Login
+  - Building the Login Page and Handling Authentication Errors
+  - Session Policies, Cookies, and Session Fixation Protection
+  - Integrating MFA and Completion Conditions Before Issuing Codes
+  - Handling Locked, Expired, or Disabled Accounts
+  - Distinguishing SSO Login Sessions from Access and Refresh Token Lifecycles
+  - Controlling Re-Authentication UX and Protecting Login Page Data
 - level1: Authorization Endpoint
   level2:
-  - Tham số response_type, client_id, redirect_uri, scope và state
-  - Kiểm tra client đã đăng ký và grant được phép sử dụng
-  - Đối chiếu redirect_uri chính xác và chặn open redirect
-  - Kiểm tra scope yêu cầu so với cấu hình client
-  - Tiếp nhận code_challenge và code_challenge_method
-  - Xử lý người dùng chưa đăng nhập và chuyển hướng đến login
-  - Chuyển tiếp sang consent và xử lý lựa chọn của người dùng
-  - Phát hành authorization code và trả phản hồi về client
-  - Tùy chỉnh OAuth2AuthorizationEndpointConfigurer
-  - Tùy chỉnh validation bằng OAuth2AuthorizationCodeRequestAuthenticationValidator
-  - Trả lỗi đúng ngữ cảnh và tránh redirect về URI không hợp lệ
+  - response_type, client_id, redirect_uri, scope, and state Parameters
+  - Validating Registered Clients and Allowed Grant Types
+  - Exact redirect_uri Matching and Preventing Open Redirects
+  - Validating Requested Scopes Against Client Configuration
+  - Accepting code_challenge and code_challenge_method
+  - Handling Unauthenticated Users and Redirecting to Login
+  - Forwarding to Consent and Processing User Decisions
+  - Issuing Authorization Codes and Returning Responses to Clients
+  - Customizing OAuth2AuthorizationEndpointConfigurer
+  - Customizing Validation with OAuth2AuthorizationCodeRequestAuthenticationValidator
+  - Returning Context-Appropriate Errors Without Redirecting to Invalid URIs
 - level1: Consent
   level2:
-  - Cấu hình requireAuthorizationConsent cho từng client
-  - Mô hình quyền đã cấp trong OAuth2AuthorizationConsent
-  - Tạo giao diện consent hiển thị client và các scope được yêu cầu
-  - Phân biệt scope mới với scope đã được chấp thuận
-  - Xử lý chấp thuận, từ chối và lựa chọn phạm vi quyền
-  - Lưu consent và tra cứu consent trong các lần ủy quyền tiếp theo
-  - Thu hồi consent và xác định tác động đến các authorization hiện có
-  - Bảo vệ form consent, tham số điều hướng và nội dung hiển thị
-- level1: Authorization Code và PKCE
+  - Configuring requireAuthorizationConsent per Client
+  - Granted Authority Model in OAuth2AuthorizationConsent
+  - Building a Consent UI Displaying the Client and Requested Scopes
+  - Distinguishing New Scopes from Previously Approved Scopes
+  - Handling Approval, Denial, and Selective Scope Granting
+  - Persisting Consent and Looking Up Consent on Subsequent Authorizations
+  - Revoking Consent and Assessing Impact on Existing Authorizations
+  - Securing Consent Forms, Navigation Parameters, and Displayed Content
+- level1: Authorization Code and PKCE
   level2:
-  - Toàn bộ chuỗi authorize, login, consent, callback và token
-  - Trao đổi authorization code lấy token tại Token Endpoint
-  - Ràng buộc code với client và redirect_uri
-  - Thời hạn code và nguyên tắc chỉ sử dụng một lần
-  - Tạo code_verifier và code_challenge theo phương thức S256
-  - Xác minh PKCE tại bước đổi code và xử lý verifier không hợp lệ
-  - Áp dụng PKCE cho ứng dụng public và confidential
-  - Client public, khả năng cấp refresh token và giới hạn theo cấu hình, phiên bản
-  - Bảo vệ state, callback và dữ liệu code trong trình duyệt
-  - Phát hiện code interception, code injection và authorization code replay
+  - End-to-End Authorize, Login, Consent, Callback, and Token Flow
+  - Exchanging Authorization Codes for Tokens at the Token Endpoint
+  - Binding Authorization Codes to Client and redirect_uri
+  - Authorization Code Lifetime and Single-Use Semantics
+  - Generating code_verifier and code_challenge with S256
+  - Verifying PKCE During Code Exchange and Handling Invalid Verifiers
+  - Applying PKCE to Public and Confidential Applications
+  - Public Clients, Refresh Token Issuance, and Configuration/Version Constraints
+  - Protecting state, Callback, and Code Data in the Browser
+  - Detecting Code Interception, Code Injection, and Authorization Code Replay
 - level1: Client Credentials
   level2:
-  - Kịch bản cấp quyền cho dịch vụ không có người dùng
-  - Đăng ký confidential client cho grant client_credentials
-  - Xác thực client và gửi yêu cầu cấp access token
-  - Giới hạn scope, audience và quyền của từng service account
-  - Phân biệt subject là client với subject là người dùng
-  - Thiết lập TTL, cache token phía client và chính sách xoay credential
-  - Giới hạn phát hành ID Token và Refresh Token trong luồng này
+  - Authorization Scenarios for Services Without User Context
+  - Registering Confidential Clients for the client_credentials Grant
+  - Authenticating Clients and Requesting Access Tokens
+  - Restricting Scopes, Audiences, and Permissions per Service Account
+  - Distinguishing Client Subjects from User Subjects
+  - Setting Token TTL, Client-Side Token Caching, and Credential Rotation Policies
+  - Restrictions on Issuing ID Tokens and Refresh Tokens in This Flow
 - level1: Refresh Token
   level2:
-  - Điều kiện phát hành refresh token theo grant và loại client
-  - Cấu hình refreshTokenTimeToLive và reuseRefreshTokens
-  - Đổi refresh token để cấp access token mới
-  - Kiểm tra liên kết refresh token với client và authorization
-  - Yêu cầu scope khi refresh và nguyên tắc không mở rộng quyền
-  - Refresh token rotation và hiệu lực của token đã được thay thế
-  - Thiết kế phát hiện tái sử dụng và thu hồi token family khi cần mở rộng
-  - Xử lý đồng thời nhiều yêu cầu refresh và bảo đảm tính nhất quán
-  - Thu hồi refresh token khi tài khoản, client hoặc chính sách thay đổi
+  - Refresh Token Issuance Conditions by Grant and Client Type
+  - Configuring refreshTokenTimeToLive and reuseRefreshTokens
+  - Exchanging a Refresh Token for a New Access Token
+  - Validating Refresh Token Binding to Client and Authorization
+  - Scope Requests During Refresh and the Downscoping Principle
+  - Refresh Token Rotation and Validity of Superseded Tokens
+  - Designing Reuse Detection and Token Family Revocation for Extensions
+  - Handling Concurrent Refresh Requests and Ensuring Consistency
+  - Revoking Refresh Tokens on Account, Client, or Policy Changes
 - level1: Device Authorization
   level2:
-  - Kịch bản thiết bị hạn chế nhập liệu và luồng xác thực trên thiết bị thứ hai
-  - Bật Device Authorization Endpoint và Device Verification Endpoint
-  - Phát hành device_code, user_code, verification_uri và thời hạn
-  - Trang nhập user_code và xác nhận thiết bị cho người dùng
-  - Đăng nhập, consent và phê duyệt hoặc từ chối yêu cầu thiết bị
-  - Polling Token Endpoint bằng device_code
-  - Xử lý authorization_pending, slow_down, access_denied và expired_token
-  - Giới hạn số lần thử user_code, tốc độ polling và chống phishing
-  - Tùy chỉnh converter, provider và response handler cho Device Flow
+  - Input-Constrained Device Scenarios and Secondary-Device Authentication
+  - Enabling Device Authorization Endpoint and Device Verification Endpoint
+  - Issuing device_code, user_code, verification_uri, and Expiration
+  - User Verification Page for Entering user_code and Confirming the Device
+  - Login, Consent, and Approving or Denying Device Requests
+  - Polling the Token Endpoint with device_code
+  - Handling authorization_pending, slow_down, access_denied, and expired_token
+  - Limiting user_code Attempts, Polling Rate, and Preventing Phishing
+  - Customizing Converters, Providers, and Response Handlers for Device Flow
 - level1: Token Exchange
   level2:
-  - Mục đích của OAuth 2.0 Token Exchange và ranh giới tin cậy
-  - Đăng ký grant token-exchange cho client được ủy quyền
-  - Tham số subject_token, subject_token_type và requested_token_type
-  - Đánh giá khả năng hỗ trợ actor_token, resource và audience theo phiên bản
-  - Xác minh subject token, trạng thái token và chính sách đổi token
-  - Giới hạn scope, audience và TTL của token được cấp sau trao đổi
-  - Phân biệt delegation, impersonation và chính sách cho từng trường hợp
-  - Tùy chỉnh provider và token customizer cho yêu cầu Token Exchange
-  - Ngăn mở rộng đặc quyền, lạm dụng token trung gian và vòng lặp trao đổi
+  - Purpose of OAuth 2.0 Token Exchange and Trust Boundaries
+  - Registering the token-exchange Grant for Authorized Clients
+  - subject_token, subject_token_type, and requested_token_type Parameters
+  - Evaluating actor_token, resource, and audience Support by Version
+  - Verifying Subject Tokens, Token Status, and Exchange Policies
+  - Constraining Scope, Audience, and TTL of Exchanged Tokens
+  - Distinguishing Delegation vs. Impersonation and Policies for Each
+  - Customizing Providers and Token Customizers for Token Exchange Requests
+  - Preventing Privilege Escalation, Intermediary Token Abuse, and Exchange Loops
 - level1: Token Endpoint
   level2:
-  - Định dạng yêu cầu và phản hồi OAuth2 Token Endpoint
-  - Điều phối provider theo grant_type
-  - OAuth2TokenEndpointConfigurer và các điểm mở rộng
-  - Tùy chỉnh accessTokenRequestConverter và AuthenticationProvider
-  - Tùy chỉnh phản hồi thành công mà vẫn giữ cấu trúc giao thức
-  - Chuẩn hóa invalid_request, invalid_grant, invalid_scope và unsupported_grant_type
-  - Xử lý cache-control, dữ liệu nhạy cảm và truyền token qua HTTPS
-  - Bảo vệ Token Endpoint bằng giới hạn tốc độ, timeout và chống lạm dụng
+  - OAuth2 Token Endpoint Request and Response Format
+  - Dispatching Providers by grant_type
+  - OAuth2TokenEndpointConfigurer and Extension Points
+  - Customizing accessTokenRequestConverter and AuthenticationProvider
+  - Customizing Success Responses While Preserving Protocol Structure
+  - Standardizing invalid_request, invalid_grant, invalid_scope, and unsupported_grant_type
+  - Handling Cache-Control, Sensitive Data, and Token Transport over HTTPS
+  - Protecting the Token Endpoint with Rate Limiting, Timeouts, and Abuse Controls
 - level1: PAR
   level2:
-  - Mục đích của Pushed Authorization Requests
-  - Cấu hình Pushed Authorization Request Endpoint
-  - Xác thực client và kiểm tra các tham số authorization được đẩy lên
-  - Cấp request_uri và xử lý thời hạn yêu cầu
-  - Sử dụng request_uri tại Authorization Endpoint
-  - Áp dụng chính sách bắt buộc PAR cho từng client
-  - Tùy chỉnh validation, provider và phản hồi lỗi của PAR
-- level1: Token và claims
+  - Purpose of Pushed Authorization Requests
+  - Configuring the Pushed Authorization Request Endpoint
+  - Authenticating Clients and Validating Pushed Authorization Parameters
+  - Issuing request_uri and Managing Request Lifetimes
+  - Using request_uri at the Authorization Endpoint
+  - Enforcing Mandatory PAR Policies per Client
+  - Customizing PAR Validation, Providers, and Error Responses
+- level1: Tokens and Claims
   level2:
-  - OAuth2TokenGenerator và DelegatingOAuth2TokenGenerator
-  - JwtGenerator, OAuth2AccessTokenGenerator và OAuth2RefreshTokenGenerator
-  - OAuth2TokenContext, JwtEncodingContext và OAuth2TokenClaimsContext
-  - OAuth2TokenCustomizer cho JWT và reference access token
-  - Thiết lập iss, sub, aud, iat, exp, nbf, jti và scope
-  - Đưa roles, authorities hoặc thông tin nghiệp vụ vào claims có kiểm soát
-  - Tùy chỉnh claims theo client, grant type, principal và tenant
-  - Áp dụng profile JWT access token phù hợp với Resource Server
-  - Kiểm soát kích thước token, thông tin cá nhân và dữ liệu có thể thay đổi
-  - Phân biệt các claims của access token với claims của ID Token
-- level1: JWK và quản lý khóa
+  - OAuth2TokenGenerator and DelegatingOAuth2TokenGenerator
+  - JwtGenerator, OAuth2AccessTokenGenerator, and OAuth2RefreshTokenGenerator
+  - OAuth2TokenContext, JwtEncodingContext, and OAuth2TokenClaimsContext
+  - OAuth2TokenCustomizer for JWT and Reference Access Tokens
+  - Setting iss, sub, aud, iat, exp, nbf, jti, and scope
+  - Controlled Inclusion of Roles, Authorities, or Business Data in Claims
+  - Customizing Claims by Client, Grant Type, Principal, and Tenant
+  - Applying JWT Access Token Profiles Aligned with Resource Servers
+  - Controlling Token Size, Personal Data, and Mutable Attributes
+  - Distinguishing Access Token Claims from ID Token Claims
+- level1: JWK and Key Management
   level2:
-  - JWK, JWK Set, JWKSource và khóa phục vụ ký token
-  - Lựa chọn RSA, EC và thuật toán ký tương thích với client
-  - JwtEncoder và tích hợp bộ tạo JWT
-  - JWK Set Endpoint và các trường khóa công khai được phép công bố
-  - kid và quá trình Resource Server lựa chọn khóa xác minh
-  - Lưu khóa ổn định qua restart và chia sẻ khóa giữa các instance
-  - Xoay khóa với giai đoạn chồng lấp cho token chưa hết hạn
-  - Kiểm soát cache JWKS và xử lý client chưa cập nhật khóa
-  - Tích hợp keystore, KMS hoặc HSM theo yêu cầu triển khai
-  - Thu hồi khóa bị lộ, khôi phục khẩn cấp và kiểm toán truy cập khóa
+  - JWK, JWK Set, JWKSource, and Token Signing Keys
+  - Choosing RSA, EC, and Client-Compatible Signing Algorithms
+  - JwtEncoder and JWT Generator Integration
+  - JWK Set Endpoint and Permitted Public Key Fields
+  - kid and How Resource Servers Select Verification Keys
+  - Persisting Keys Across Restarts and Sharing Keys Across Instances
+  - Key Rotation with Overlap Windows for Unexpired Tokens
+  - Controlling JWKS Caching and Handling Clients with Stale Keys
+  - Integrating Keystore, KMS, or HSM Based on Deployment Requirements
+  - Revoking Compromised Keys, Emergency Recovery, and Auditing Key Access
 - level1: DPoP
   level2:
-  - Bearer token và DPoP-bound access token
-  - Cấu trúc DPoP proof, khóa của client và public JWK
-  - Xác minh htm, htu, iat, jti và chữ ký của DPoP proof
-  - Ràng buộc access token với khóa bằng cnf.jkt
-  - Cấu hình hỗ trợ DPoP tại Token Endpoint theo phiên bản sử dụng
-  - Nonce, replay cache và giới hạn thời gian chấp nhận proof
-  - Tác động của DPoP đến refresh token và vòng đời khóa client
-  - Phối hợp với Resource Server để xác minh proof và token binding
+  - Bearer Tokens vs. DPoP-Bound Access Tokens
+  - DPoP Proof Structure, Client Keys, and Public JWK
+  - Verifying htm, htu, iat, jti, and Signature of DPoP Proofs
+  - Binding Access Tokens to Keys via cnf.jkt
+  - Configuring DPoP Support at the Token Endpoint by Version
+  - Nonce, Replay Cache, and Proof Acceptance Windows
+  - Impact of DPoP on Refresh Tokens and Client Key Lifecycles
+  - Coordinating with Resource Servers to Verify Proofs and Token Binding
 - level1: mTLS
   level2:
-  - Xác thực client bằng chứng thư X.509
-  - Cấu hình tls_client_auth và self_signed_tls_client_auth
-  - Ràng buộc access token với chứng thư client
-  - Claim cnf.x5t#S256 và kiểm tra certificate binding
-  - Thiết lập truststore, chuỗi chứng thư và chính sách chấp nhận chứng thư
-  - Truyền danh tính chứng thư qua reverse proxy theo mô hình tin cậy
-  - Gia hạn, thu hồi chứng thư và kiểm thử lỗi xác thực mTLS
+  - Client Authentication with X.509 Certificates
+  - Configuring tls_client_auth and self_signed_tls_client_auth
+  - Binding Access Tokens to Client Certificates
+  - cnf.x5t#S256 Claim and Certificate Binding Verification
+  - Configuring Truststores, Certificate Chains, and Acceptance Policies
+  - Forwarding Certificate Identity Through Reverse Proxies Under a Trust Model
+  - Certificate Renewal, Revocation, and Testing mTLS Authentication Failures
 - level1: Introspection
   level2:
-  - Mục đích của OAuth2 Token Introspection
-  - Xác thực và phân quyền client được phép introspect
-  - Ý nghĩa của active và các thông tin trả về
-  - Tra cứu token hết hạn, bị thu hồi hoặc không tồn tại
-  - OAuth2TokenIntrospectionEndpointConfigurer và điểm tùy chỉnh
-  - Lọc claims và hạn chế tiết lộ dữ liệu token cho client gọi introspection
-  - Tích hợp Resource Server sử dụng opaque token
-  - Đánh đổi giữa cache kết quả introspection và độ trễ thu hồi
+  - Purpose of OAuth2 Token Introspection
+  - Authenticating and Authorizing Clients Permitted to Introspect
+  - Meaning of the active Flag and Returned Metadata
+  - Inspecting Expired, Revoked, or Non-Existent Tokens
+  - OAuth2TokenIntrospectionEndpointConfigurer and Customization Points
+  - Filtering Claims and Limiting Token Data Exposure to Introspecting Clients
+  - Integrating Resource Servers Using Opaque Tokens
+  - Trade-offs Between Introspection Caching and Revocation Latency
 - level1: Revocation
   level2:
-  - Mục đích của OAuth2 Token Revocation
-  - Tham số token, token_type_hint và xác thực client
-  - Kiểm tra quyền sở hữu token trước khi thu hồi
-  - Thu hồi access token, refresh token và authorization liên quan
-  - OAuth2TokenRevocationEndpointConfigurer và điểm tùy chỉnh
-  - Phản hồi khi token không tồn tại và tính lặp lại an toàn của thao tác
-  - Giới hạn thu hồi tức thời đối với JWT được Resource Server xác minh cục bộ
-  - Kết hợp TTL, introspection hoặc cơ chế bổ sung để thực thi thu hồi
-- level1: Metadata và Discovery
+  - Purpose of OAuth2 Token Revocation
+  - token, token_type_hint Parameters, and Client Authentication
+  - Verifying Token Ownership Prior to Revocation
+  - Revoking Access Tokens, Refresh Tokens, and Associated Authorizations
+  - OAuth2TokenRevocationEndpointConfigurer and Customization Points
+  - Responses for Non-Existent Tokens and Idempotent Revocation Behavior
+  - Limitations of Immediate Revocation for Locally Verified JWTs
+  - Combining Short TTLs, Introspection, or Auxiliary Mechanisms to Enforce Revocation
+- level1: Metadata and Discovery
   level2:
-  - OAuth2 Authorization Server Metadata theo RFC 8414
-  - OpenID Provider Configuration và OpenID Connect Discovery
-  - Đường dẫn well-known và quan hệ với issuer
-  - Các trường endpoints, grant_types_supported và response_types_supported
-  - Công bố authentication methods, signing algorithms và khả năng PKCE
-  - Tùy chỉnh metadata của Authorization Server và OpenID Provider
-  - Kiểm tra metadata nhất quán với endpoint đã bật và tính năng thực tế
-  - Discovery sau reverse proxy, custom domain và môi trường đa issuer
-- level1: OIDC Core và ID Token
+  - OAuth2 Authorization Server Metadata per RFC 8414
+  - OpenID Provider Configuration and OpenID Connect Discovery
+  - Well-Known Paths and Relationship to the Issuer
+  - Endpoints, grant_types_supported, and response_types_supported Fields
+  - Advertising Authentication Methods, Signing Algorithms, and PKCE Support
+  - Customizing Authorization Server and OpenID Provider Metadata
+  - Verifying Metadata Consistency with Enabled Endpoints and Actual Capabilities
+  - Discovery Behind Reverse Proxies, Custom Domains, and Multi-Issuer Environments
+- level1: OIDC Core and ID Token
   level2:
-  - Bật OIDC và xử lý scope openid
-  - OIDC Authorization Code Flow và bộ token được phát hành
-  - ID Token và các claims iss, sub, aud, exp, iat, auth_time
-  - Nonce và bảo vệ liên kết giữa yêu cầu đăng nhập với ID Token
-  - Ý nghĩa của azp, acr, amr và các claims xác thực mở rộng
-  - Xử lý prompt, max_age, login_hint và các tham số theo mức hỗ trợ thực tế
-  - Phân phối claims theo scope profile, email, address và phone
-  - Định danh subject ổn định và thiết kế pairwise subject khi cần
-  - Tùy chỉnh ID Token bằng OAuth2TokenCustomizer
-  - Chính sách thuật toán ký ID Token theo cấu hình client
-  - Phân biệt khả năng OIDC có sẵn với extension phải tự triển khai
+  - Enabling OIDC and Handling the openid Scope
+  - OIDC Authorization Code Flow and the Issued Token Set
+  - ID Token and iss, sub, aud, exp, iat, auth_time Claims
+  - Nonce and Binding Authentication Requests to ID Tokens
+  - Meaning of azp, acr, amr, and Extended Authentication Claims
+  - Handling prompt, max_age, login_hint, and Parameters by Actual Support Level
+  - Distributing Claims by profile, email, address, and phone Scopes
+  - Stable Subject Identifiers and Designing Pairwise Subjects When Needed
+  - Customizing ID Tokens with OAuth2TokenCustomizer
+  - ID Token Signing Algorithm Policies per Client Configuration
+  - Distinguishing Built-In OIDC Capabilities from Custom Extensions
 - level1: OIDC UserInfo
   level2:
-  - UserInfo Endpoint và yêu cầu access token hợp lệ
-  - Cấu hình Resource Server và JwtDecoder phục vụ UserInfo
-  - Lấy thông tin người dùng và kiểm tra subject của phản hồi
-  - Ánh xạ claims theo scope được cấp
-  - OidcUserInfoEndpointConfigurer và userInfoMapper
-  - Kết nối nguồn hồ sơ người dùng và kiểm soát dữ liệu cá nhân
-  - Tính nhất quán giữa UserInfo, ID Token và định danh tài khoản
-  - Xử lý lỗi token, scope và người dùng không còn khả dụng
+  - UserInfo Endpoint and Valid Access Token Requirements
+  - Configuring Resource Server and JwtDecoder for UserInfo
+  - Retrieving User Claims and Validating the Response Subject
+  - Mapping Claims Based on Granted Scopes
+  - OidcUserInfoEndpointConfigurer and userInfoMapper
+  - Connecting User Profile Sources and Controlling Personal Data Exposure
+  - Consistency Across UserInfo, ID Token, and Account Identifiers
+  - Handling Token, Scope, and Unavailable-User Errors
 - level1: OIDC Logout
   level2:
-  - RP-Initiated Logout và OIDC Logout Endpoint
-  - id_token_hint, client_id, post_logout_redirect_uri và state
-  - Kiểm tra post-logout redirect URI theo đăng ký client
-  - Xác nhận logout và xử lý yêu cầu không đủ thông tin
-  - OidcLogoutEndpointConfigurer và các điểm tùy chỉnh
-  - Kết thúc phiên Authorization Server và dọn SecurityContext
-  - SessionRegistry và theo dõi phiên phục vụ logout
-  - Phân biệt logout phiên SSO, thu hồi token và đăng xuất từng ứng dụng
-  - Đánh giá nhu cầu Front-Channel hoặc Back-Channel Logout và phần cần mở rộng
-- level1: Đăng ký client động
+  - RP-Initiated Logout and the OIDC Logout Endpoint
+  - id_token_hint, client_id, post_logout_redirect_uri, and state
+  - Validating Post-Logout Redirect URIs Against Client Registration
+  - Logout Confirmation and Handling Incomplete Requests
+  - OidcLogoutEndpointConfigurer and Customization Points
+  - Terminating Authorization Server Sessions and Clearing SecurityContext
+  - SessionRegistry and Session Tracking for Logout
+  - Distinguishing SSO Session Logout, Token Revocation, and Per-App Sign-Out
+  - Evaluating Front-Channel vs. Back-Channel Logout Needs and Required Extensions
+- level1: Dynamic Client Registration
   level2:
-  - OAuth 2.0 Dynamic Client Registration và OIDC Client Registration
-  - Bật endpoint đăng ký động theo phạm vi và phiên bản sử dụng
-  - Bảo vệ đăng ký bằng initial access token và quyền đăng ký client
-  - Kiểm tra redirect_uris, grant_types, response_types và authentication method
-  - Kiểm tra jwks, jwks_uri và thuật toán do client khai báo
-  - Cấp client_id, client_secret và metadata đăng ký
-  - Registration access token và endpoint cấu hình client OIDC
-  - Tùy chỉnh metadata converter, provider và chính sách đăng ký
-  - Giới hạn đăng ký, phê duyệt client và phòng chống SSRF từ URL metadata
-  - Quản lý vòng đời client đã đăng ký động và bảo vệ bí mật đăng ký
-- level1: Lưu trữ JDBC
+  - OAuth 2.0 Dynamic Client Registration and OIDC Client Registration
+  - Enabling Dynamic Registration Endpoints by Scope and Version
+  - Securing Registration with Initial Access Tokens and Registration Authorities
+  - Validating redirect_uris, grant_types, response_types, and Authentication Methods
+  - Validating Client-Declared jwks, jwks_uri, and Algorithms
+  - Issuing client_id, client_secret, and Registration Metadata
+  - Registration Access Tokens and the OIDC Client Configuration Endpoint
+  - Customizing Metadata Converters, Providers, and Registration Policies
+  - Rate-Limiting Registration, Client Approval, and Preventing SSRF from Metadata URLs
+  - Managing Dynamically Registered Client Lifecycles and Protecting Registration Secrets
+- level1: JDBC Persistence
   level2:
-  - Chuyển từ các thành phần in-memory sang lưu trữ bền vững
-  - JdbcRegisteredClientRepository và schema client
-  - JdbcOAuth2AuthorizationService và schema authorization
-  - JdbcOAuth2AuthorizationConsentService và schema consent
-  - Khởi tạo schema và quản lý migration bằng Flyway hoặc Liquibase
-  - Tuần tự hóa principal, attributes và metadata của token
-  - Cấu hình Jackson module cần thiết và kiểm soát deserialization
-  - Transaction, connection pool và xử lý lỗi cơ sở dữ liệu
-  - Index, truy vấn theo token và tác động của kích thước dữ liệu
-  - Dọn authorization hết hạn, backup và khôi phục dữ liệu
-- level1: Lưu trữ tùy chỉnh
+  - Migrating from In-Memory Components to Persistent Storage
+  - JdbcRegisteredClientRepository and the Client Schema
+  - JdbcOAuth2AuthorizationService and the Authorization Schema
+  - JdbcOAuth2AuthorizationConsentService and the Consent Schema
+  - Initializing Schemas and Managing Migrations with Flyway or Liquibase
+  - Serializing Principals, Attributes, and Token Metadata
+  - Configuring Required Jackson Modules and Controlling Deserialization
+  - Transactions, Connection Pools, and Database Error Handling
+  - Indexing, Token-Based Lookups, and Data Growth Impact
+  - Cleaning Up Expired Authorizations, Backup, and Data Recovery
+- level1: Custom Persistence
   level2:
-  - Thiết kế RegisteredClientRepository cho nguồn dữ liệu riêng
-  - Triển khai OAuth2AuthorizationService và tra cứu theo từng loại token
-  - Triển khai OAuth2AuthorizationConsentService
-  - Lựa chọn JPA, Redis hoặc kho dữ liệu khác theo yêu cầu nhất quán
-  - TTL, serialization và cập nhật metadata token trong kho tùy chỉnh
-  - Kiểm soát truy cập đồng thời khi đổi code hoặc refresh token
-  - Cache client, authorization và cơ chế vô hiệu hóa cache
-  - Mã hóa dữ liệu nhạy cảm và kiểm thử tính tương thích giữa các instance
-- level1: Mở rộng giao thức
+  - Designing RegisteredClientRepository for Custom Data Sources
+  - Implementing OAuth2AuthorizationService and Lookups by Token Type
+  - Implementing OAuth2AuthorizationConsentService
+  - Choosing JPA, Redis, or Other Stores Based on Consistency Requirements
+  - TTL, Serialization, and Updating Token Metadata in Custom Stores
+  - Concurrency Control During Code Exchange or Refresh Token Rotation
+  - Caching Clients and Authorizations with Cache Invalidation Mechanisms
+  - Encrypting Sensitive Data and Testing Cross-Instance Compatibility
+- level1: Protocol Extensions
   level2:
-  - Đánh giá nhu cầu custom grant và tác động đến chuẩn giao thức
-  - Khai báo AuthorizationGrantType và đăng ký grant cho client
-  - Tạo AuthenticationToken và AuthenticationConverter cho grant mới
-  - Tạo AuthenticationProvider và kiểm tra điều kiện cấp quyền
-  - Tạo, lưu token bằng OAuth2TokenGenerator và OAuth2AuthorizationService
-  - Chuẩn hóa OAuth2Error cho lỗi validation và lỗi cấp token
-  - Đăng ký extension vào Token Endpoint và cập nhật metadata phù hợp
-  - Tùy chỉnh endpoint bằng các extension point công khai
-  - Kiểm thử bảo mật và tương thích của grant hoặc endpoint mở rộng
-- level1: Liên kết danh tính
+  - Evaluating Custom Grant Needs and Standards Compliance Impact
+  - Declaring AuthorizationGrantType and Registering Grants for Clients
+  - Creating AuthenticationToken and AuthenticationConverter for a New Grant
+  - Creating AuthenticationProvider and Validating Grant Conditions
+  - Generating and Storing Tokens with OAuth2TokenGenerator and OAuth2AuthorizationService
+  - Standardizing OAuth2Error for Validation and Token Issuance Errors
+  - Registering Extensions on the Token Endpoint and Updating Metadata
+  - Customizing Endpoints Using Public Extension Points
+  - Security and Compatibility Testing for Custom Grants and Extended Endpoints
+- level1: Identity Federation
   level2:
-  - Authorization Server đồng thời đóng vai trò OAuth2 Client với IdP bên ngoài
-  - Tích hợp đăng nhập OIDC hoặc OAuth2 từ nhà cung cấp danh tính
-  - Ánh xạ external principal sang tài khoản và subject nội bộ
-  - Liên kết tài khoản có xác minh và ngăn account takeover
-  - Cấp claims nội bộ từ danh tính bên ngoài theo chính sách
-  - Truyền mức độ xác thực và yêu cầu MFA theo ngữ cảnh
-  - Phân biệt token của IdP đầu nguồn với token do máy chủ nội bộ phát hành
-  - Xử lý session và logout khi có nhiều miền xác thực
-  - Giới hạn trách nhiệm giữa identity federation và phát hành token
-- level1: Đa tenant
+  - Authorization Server Acting as an OAuth2 Client to External IdPs
+  - Integrating OIDC or OAuth2 Login from External Identity Providers
+  - Mapping External Principals to Internal Accounts and Subjects
+  - Verified Account Linking and Preventing Account Takeover
+  - Issuing Internal Claims from External Identities Under Policy
+  - Propagating Authentication Assurance Levels and Contextual MFA Requirements
+  - Distinguishing Upstream IdP Tokens from Locally Issued Tokens
+  - Handling Sessions and Logout Across Multiple Authentication Domains
+  - Separating Responsibilities Between Identity Federation and Token Issuance
+- level1: Multi-Tenancy
   level2:
-  - Chọn mô hình một issuer hoặc nhiều issuer cho các tenant
-  - Cấu hình và phân giải issuer theo khả năng hỗ trợ đa tenant
-  - Phân giải tenant bằng cơ chế đáng tin cậy và kiểm tra host, path
-  - Tách RegisteredClientRepository theo tenant
-  - Tách authorization service và consent service theo tenant
-  - Cô lập khóa ký, JWKS và chính sách token giữa các tenant
-  - Tùy biến giao diện, consent và claims theo tenant
-  - Quản lý vòng đời tenant và cấu hình domain
-  - Kiểm thử ngăn truy cập chéo tenant, nhầm issuer và nhầm khóa
-- level1: Tích hợp ứng dụng
+  - Choosing Single-Issuer vs. Multi-Issuer Models for Tenants
+  - Configuring and Resolving Issuers for Multi-Tenant Support
+  - Trusted Tenant Resolution and Validating Host and Path
+  - Isolating RegisteredClientRepository per Tenant
+  - Isolating Authorization Service and Consent Service per Tenant
+  - Isolating Signing Keys, JWKS, and Token Policies Across Tenants
+  - Customizing UI, Consent, and Claims per Tenant
+  - Managing Tenant Lifecycles and Domain Configuration
+  - Testing Cross-Tenant Isolation, Issuer Mismatches, and Key Separation
+- level1: Application Integration
   level2:
-  - Tích hợp ứng dụng Spring OAuth2 Client qua issuer discovery
-  - Tích hợp Resource Server xác minh JWT bằng issuer và JWKS
-  - Tích hợp Resource Server qua introspection cho reference token
-  - Thiết kế client SPA với PKCE và cân nhắc mô hình BFF
-  - Đăng ký ứng dụng native với redirect URI và PKCE phù hợp
-  - Tích hợp service-to-service bằng Client Credentials
-  - Cấp audience và scope cho nhiều API hoặc gateway
-  - Thực hiện SSO giữa nhiều client dùng chung Authorization Server
-  - Kiểm tra hợp đồng claims, thuật toán và chính sách clock skew
-  - Ranh giới lưu token, session và trách nhiệm bảo vệ của từng ứng dụng
-- level1: Bảo vệ máy chủ
+  - Integrating Spring OAuth2 Client Applications via Issuer Discovery
+  - Integrating Resource Servers Verifying JWTs via Issuer and JWKS
+  - Integrating Resource Servers via Introspection for Reference Tokens
+  - Designing SPA Clients with PKCE and Evaluating the BFF Pattern
+  - Registering Native Apps with Appropriate Redirect URIs and PKCE
+  - Service-to-Service Integration Using Client Credentials
+  - Issuing Audiences and Scopes for Multiple APIs or Gateways
+  - Implementing SSO Across Multiple Clients Sharing an Authorization Server
+  - Validating Claims Contracts, Algorithms, and Clock Skew Policies
+  - Token Storage Boundaries, Sessions, and Security Responsibilities per Application
+- level1: Server Hardening
   level2:
-  - Mô hình đe dọa và áp dụng OAuth 2.0 Security Best Current Practice
-  - Bắt buộc HTTPS và cấu hình cookie Secure, HttpOnly, SameSite
-  - CSRF theo từng endpoint và bảo vệ các thao tác có người dùng
-  - CORS theo origin cụ thể và giới hạn trên các endpoint giao thức
-  - Ngăn open redirect, authorization response injection và mix-up attack
-  - Chống brute force, credential stuffing và enumeration
-  - Chống phát lại code, client assertion, device code và DPoP proof
-  - Bảo vệ secret, private key, token và thông tin cá nhân
-  - Giới hạn scope, audience và đặc quyền quản trị theo least privilege
-  - Kiểm soát SSRF từ jwks_uri, metadata và URL do client cung cấp
-  - Thiết lập security headers và bảo vệ giao diện login, consent
-  - Chính sách khi tài khoản bị khóa, credential bị lộ hoặc phiên bị xâm phạm
-- level1: Triển khai và mở rộng
+  - Threat Modeling and Applying OAuth 2.0 Security Best Current Practice
+  - Enforcing HTTPS and Configuring Secure, HttpOnly, SameSite Cookies
+  - Per-Endpoint CSRF Configuration and Protecting User-Interactive Flows
+  - Strict Origin-Based CORS and Restrictions on Protocol Endpoints
+  - Preventing Open Redirects, Authorization Response Injection, and Mix-Up Attacks
+  - Defending Against Brute Force, Credential Stuffing, and Enumeration
+  - Replay Protection for Codes, Client Assertions, Device Codes, and DPoP Proofs
+  - Protecting Secrets, Private Keys, Tokens, and Personal Data
+  - Enforcing Least Privilege for Scopes, Audiences, and Admin Permissions
+  - Mitigating SSRF from Client-Provided jwks_uri, Metadata, and URLs
+  - Configuring Security Headers and Hardening Login and Consent UIs
+  - Incident Policies for Locked Accounts, Leaked Credentials, and Compromised Sessions
+- level1: Deployment and Scaling
   level2:
-  - Đóng gói ứng dụng và cấu hình môi trường production
-  - Reverse proxy, load balancer và xác định public issuer ổn định
-  - Tin cậy Forwarded headers từ proxy được phép
-  - HTTPS termination, mTLS và cấu hình chứng thư
-  - Chia sẻ dữ liệu client, authorization và consent giữa các instance
-  - Quản lý session phân tán và tính nhất quán trải nghiệm SSO
-  - Phân phối khóa ký ổn định và đồng bộ thời gian hệ thống
-  - Xử lý cạnh tranh khi redeem code, rotate refresh token và thu hồi token
-  - Scaling, connection pool, cache và giới hạn tài nguyên
-  - Health check, readiness, graceful shutdown và rolling deployment
-  - Kế hoạch backup, disaster recovery và ứng phó sự cố khóa ký
-- level1: Quan sát và kiểm toán
+  - Packaging the Application and Production Environment Configuration
+  - Reverse Proxies, Load Balancers, and Establishing a Stable Public Issuer
+  - Trusting Forwarded Headers from Authorized Proxies
+  - HTTPS Termination, mTLS, and Certificate Configuration
+  - Sharing Client, Authorization, and Consent Data Across Instances
+  - Distributed Session Management and Consistent SSO Experience
+  - Stable Signing Key Distribution and System Clock Synchronization
+  - Handling Race Conditions in Code Redemption, Refresh Rotation, and Revocation
+  - Scaling, Connection Pools, Caching, and Resource Limits
+  - Health Checks, Readiness, Graceful Shutdown, and Rolling Deployments
+  - Backup Plans, Disaster Recovery, and Signing Key Incident Response
+- level1: Observability and Auditing
   level2:
-  - Ghi log sự kiện đăng nhập, consent, phát hành và thu hồi token
-  - Ẩn token, secret, authorization code và dữ liệu cá nhân trong log
-  - Correlation ID và truy vết xuyên Authorization Server, client, API
-  - Metrics theo endpoint, grant type, client và kết quả xử lý
-  - Theo dõi độ trễ, lỗi xác thực và tỷ lệ refresh token thất bại
-  - Theo dõi tải cơ sở dữ liệu, pool kết nối và kho khóa
-  - Audit thay đổi cấu hình client, tenant và chính sách token
-  - Phát hiện bất thường và thiết lập cảnh báo lạm dụng endpoint
-  - Chính sách lưu trữ, phân quyền truy cập và bảo toàn audit trail
-- level1: Kiểm thử chức năng
+  - Logging Login, Consent, Token Issuance, and Revocation Events
+  - Redacting Tokens, Secrets, Authorization Codes, and PII from Logs
+  - Correlation IDs and Distributed Tracing Across Authorization Server, Clients, and APIs
+  - Metrics by Endpoint, Grant Type, Client, and Outcome
+  - Monitoring Latency, Authentication Failures, and Refresh Token Failure Rates
+  - Monitoring Database Load, Connection Pools, and Key Stores
+  - Auditing Changes to Client Configurations, Tenants, and Token Policies
+  - Anomaly Detection and Alerting for Endpoint Abuse
+  - Retention Policies, Access Control, and Audit Trail Integrity
+- level1: Functional Testing
   level2:
-  - Chuẩn bị test profile, client fixture và khóa ký dành cho kiểm thử
-  - Kiểm thử filter chain, endpoint matcher và cấu hình issuer
-  - Kiểm thử Authorization Code, PKCE, login và consent
-  - Kiểm thử Client Credentials, Refresh Token và token rotation
-  - Kiểm thử Device Authorization và các trạng thái polling
-  - Kiểm thử Token Exchange và giới hạn scope, audience
-  - Kiểm thử JWT claims, reference token, introspection và revocation
-  - Kiểm thử OIDC Discovery, ID Token, UserInfo và Logout
-  - Kiểm thử client registration động, PAR và client authentication
-  - Kiểm thử tích hợp bằng MockMvc, client thật và Testcontainers
-  - Kiểm thử lưu trữ bền vững, restart và phối hợp nhiều instance
-- level1: Kiểm thử bảo mật
+  - Preparing Test Profiles, Client Fixtures, and Test Signing Keys
+  - Testing Filter Chains, Endpoint Matchers, and Issuer Configuration
+  - Testing Authorization Code, PKCE, Login, and Consent
+  - Testing Client Credentials, Refresh Token, and Token Rotation
+  - Testing Device Authorization and Polling States
+  - Testing Token Exchange and Scope/Audience Constraints
+  - Testing JWT Claims, Reference Tokens, Introspection, and Revocation
+  - Testing OIDC Discovery, ID Token, UserInfo, and Logout
+  - Testing Dynamic Client Registration, PAR, and Client Authentication
+  - Integration Testing with MockMvc, Real Clients, and Testcontainers
+  - Testing Persistent Storage, Restarts, and Multi-Instance Coordination
+- level1: Security Testing
   level2:
-  - Negative test với redirect URI, scope, issuer và audience không hợp lệ
-  - Kiểm thử PKCE thiếu, sai verifier, downgrade và code replay
-  - Kiểm thử hết hạn code, token, client secret và chứng thư
-  - Kiểm thử client assertion sai chữ ký, sai audience và bị phát lại
-  - Kiểm thử DPoP, mTLS và các trường hợp token binding không khớp
-  - Kiểm thử CSRF, CORS, session fixation và logout redirect
-  - Kiểm thử cô lập tenant và quyền đăng ký, quản trị client
-  - Kiểm thử xoay khóa, JWKS cache và token ký bằng khóa đã loại bỏ
-  - Kiểm thử tải, rate limit và hành vi khi kho dữ liệu gián đoạn
-  - Đánh giá conformance OAuth/OIDC và hồi quy sau thay đổi bảo mật
-- level1: Chẩn đoán lỗi
+  - Negative Tests with Invalid Redirect URIs, Scopes, Issuers, and Audiences
+  - Testing Missing PKCE, Wrong Verifier, Downgrade Attacks, and Code Replay
+  - Testing Expiration of Codes, Tokens, Client Secrets, and Certificates
+  - Testing Client Assertions with Invalid Signatures, Wrong Audiences, and Replays
+  - Testing DPoP, mTLS, and Token Binding Mismatches
+  - Testing CSRF, CORS, Session Fixation, and Logout Redirects
+  - Testing Tenant Isolation and Client Registration/Admin Permissions
+  - Testing Key Rotation, JWKS Caching, and Tokens Signed by Retired Keys
+  - Testing Load, Rate Limiting, and Behavior During Data Store Outages
+  - OAuth/OIDC Conformance Evaluation and Regression Testing After Security Changes
+- level1: Troubleshooting
   level2:
-  - 'invalid_client: secret, authentication method, assertion và chứng thư'
-  - 'invalid_grant: code hết hạn, dùng lại, sai PKCE hoặc refresh token'
-  - invalid_scope, unauthorized_client và unsupported_grant_type
-  - redirect_uri mismatch và lỗi post_logout_redirect_uri
-  - Vòng lặp login, mất authorization request và sai thứ tự filter chain
-  - Lỗi issuer, forwarded headers và discovery sau reverse proxy
-  - Lỗi chữ ký JWT, thiếu kid, sai thuật toán hoặc JWKS không đồng bộ
-  - Lỗi claims, audience và quyền truy cập tại Resource Server
-  - Lỗi OIDC UserInfo, thiếu JwtDecoder và subject không nhất quán
-  - Lỗi JDBC schema, serialization và khôi phục authorization
-  - Lỗi Device Flow, PAR, Token Exchange và token binding
-  - Quy trình tái hiện lỗi bằng log đã che dữ liệu và request tối thiểu
-- level1: Nâng cấp và chuyển đổi
+  - 'invalid_client: Secrets, Authentication Methods, Assertions, and Certificates'
+  - 'invalid_grant: Expired or Reused Codes, Invalid PKCE, or Refresh Tokens'
+  - invalid_scope, unauthorized_client, and unsupported_grant_type
+  - redirect_uri Mismatch and post_logout_redirect_uri Errors
+  - Login Loops, Lost Authorization Requests, and Incorrect Filter Chain Ordering
+  - Issuer, Forwarded Headers, and Discovery Errors Behind Reverse Proxies
+  - JWT Signature Failures, Missing kid, Algorithm Mismatches, and Stale JWKS
+  - Claims, Audience, and Access Control Errors at the Resource Server
+  - OIDC UserInfo Errors, Missing JwtDecoder, and Inconsistent Subjects
+  - JDBC Schema, Serialization, and Authorization Deserialization Errors
+  - Device Flow, PAR, Token Exchange, and Token Binding Errors
+  - Reproducing Issues Using Redacted Logs and Minimal Requests
+- level1: Upgrading and Migration
   level2:
-  - Xác định phiên bản nền và ma trận tương thích dependency
-  - Chuyển từ Spring Security OAuth cũ sang Authorization Server hiện hành
-  - Phân biệt lịch sử Spring Authorization Server độc lập với tích hợp trong Spring Security
-  - Cập nhật Java DSL, API bị deprecated và điểm mở rộng công khai
-  - Chuyển schema, dữ liệu client, consent và authorization
-  - Bảo toàn issuer, subject, khóa và hợp đồng claims khi nâng cấp
-  - Duy trì token đang hoạt động trong giai đoạn chuyển tiếp
-  - Kiểm thử hồi quy luồng OAuth/OIDC và khả năng tương tác client
-  - Triển khai theo giai đoạn, theo dõi sự cố và lập phương án rollback
-- level1: Thực hành tổng hợp
+  - Identifying Baseline Versions and Dependency Compatibility Matrices
+  - Migrating from Legacy Spring Security OAuth to the Current Authorization Server
+  - Distinguishing Standalone Spring Authorization Server History from Spring Security Integration
+  - Updating Java DSL, Deprecated APIs, and Public Extension Points
+  - Migrating Schemas, Client Data, Consents, and Authorizations
+  - Preserving Issuers, Subjects, Keys, and Claims Contracts During Upgrades
+  - Maintaining Active Tokens Throughout the Transition Period
+  - Regression Testing OAuth/OIDC Flows and Client Interoperability
+  - Phased Rollouts, Incident Monitoring, and Rollback Planning
+- level1: Capstone Projects
   level2:
-  - Xây dựng Authorization Server tối thiểu với một OAuth2 Client
-  - Bổ sung JDBC, custom login và consent page
-  - Cấp JWT với roles, audience và chính sách scope cho API
-  - Xây dựng client public dùng PKCE và client dịch vụ dùng Client Credentials
-  - Hoàn thiện OIDC SSO, ID Token, UserInfo và Logout
-  - Triển khai Device Flow, PAR và Token Exchange theo nhu cầu
-  - Thực hành private_key_jwt, mTLS, DPoP và xoay khóa
-  - Mở rộng custom grant hoặc lưu trữ tùy chỉnh có kiểm thử
-  - Triển khai đa instance sau proxy với issuer và session ổn định
-  - Hoàn thiện tài liệu kiến trúc, cấu hình, vận hành và xử lý sự cố
+  - Building a Minimal Authorization Server with an OAuth2 Client
+  - Adding JDBC Persistence, Custom Login, and Consent Pages
+  - Issuing JWTs with Roles, Audience, and API Scope Policies
+  - Building a Public Client with PKCE and a Service Client with Client Credentials
+  - Completing OIDC SSO, ID Token, UserInfo, and Logout
+  - Implementing Device Flow, PAR, and Token Exchange as Needed
+  - Practicing private_key_jwt, mTLS, DPoP, and Key Rotation
+  - Building and Testing a Custom Grant or Custom Persistence Store
+  - Deploying Multiple Instances Behind a Proxy with Stable Issuer and Sessions
+  - Finalizing Architecture, Configuration, Operations, and Troubleshooting Documentation

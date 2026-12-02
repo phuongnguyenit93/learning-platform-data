@@ -1,0 +1,556 @@
+menu:
+- level1: Attack Surface Concepts
+  level2:
+  - What Is an Attack Surface
+  - Attacker Entry Points
+  - Impact Points
+  - Data Extraction Points
+  - Attack Surface vs. Attack Vector
+  - Attack Surface vs. Vulnerability
+  - External Attack Surface
+  - Internal Attack Surface
+  - Environment Attack Surface
+  - How Attack Surfaces Evolve Over Time
+- level1: Scope and Boundaries
+  level2:
+  - System Boundary
+  - Application Boundary
+  - Network Boundary
+  - Trust Boundary
+  - Admin Boundary
+  - Cloud Account Boundary
+  - Tenant Boundary
+  - Third-Party Boundary
+  - Development Boundary
+  - Production Boundary
+  - Authorized Scope
+  - Out-of-Scope Assets
+- level1: Assets and Ownership
+  level2:
+  - Asset Inventory
+  - Application Assets
+  - API Assets
+  - Host Assets
+  - Domain Assets
+  - Cloud Resources
+  - Database Assets
+  - Credential Assets
+  - Data Assets
+  - Build Artifacts
+  - Asset Owners
+  - Asset Criticality
+  - Asset Lifecycle
+- level1: Attack Surface Inventory
+  level2:
+  - Asset Inventory
+  - Service Inventory
+  - Endpoint Inventory
+  - Port Inventory
+  - Protocol Inventory
+  - Certificate Inventory
+  - Dependency Inventory
+  - Identity Inventory
+  - Admin Interface Inventory
+  - Public Storage Inventory
+  - Shadow Assets
+  - Unknown Assets
+  - Inventory Freshness
+- level1: Controlled Discovery
+  level2:
+  - Passive Discovery
+  - Active Discovery
+  - DNS Discovery
+  - Subdomain Discovery
+  - Virtual Host Discovery
+  - Certificate Transparency
+  - IP and Host Mapping
+  - Non-Standard Port Review
+  - Archive URL Review
+  - JavaScript Asset Review
+  - Service Banner Review
+  - Discovery Within Authorized Scope
+  - Discovery Evidence
+- level1: Web Attack Surface
+  level2:
+  - Web Application Entry Points
+  - Public Pages
+  - Authenticated Pages
+  - Admin Pages
+  - Hidden URLs
+  - HTTP Methods
+  - Path Parameters
+  - Query Parameters
+  - Request Headers
+  - Cookies
+  - Upload Endpoints
+  - Download Endpoints
+  - Redirect Endpoints
+  - WebSocket Endpoints
+- level1: API Attack Surface
+  level2:
+  - API Inventory
+  - REST Endpoints
+  - GraphQL Endpoints
+  - gRPC Endpoints
+  - Webhook Endpoints
+  - OpenAPI Contracts
+  - Undocumented Endpoints
+  - Undocumented Parameters
+  - API Versions
+  - API Gateway
+  - API Authentication
+  - API Authorization
+  - API Rate Limits
+  - API Error Responses
+- level1: Identity Attack Surface
+  level2:
+  - Login Endpoints
+  - Registration Endpoints
+  - Password Reset
+  - Account Recovery
+  - MFA Enrollment
+  - MFA Verification
+  - Identity Federation
+  - OAuth Callbacks
+  - SAML Endpoints
+  - Service Accounts
+  - Privileged Accounts
+  - Identity Synchronization
+  - User Enumeration
+- level1: Sessions and Tokens
+  level2:
+  - Session Cookies
+  - Session Identifiers
+  - Session Fixation Points
+  - Session Renewal
+  - Logout Endpoints
+  - Access Tokens
+  - Refresh Tokens
+  - API Keys
+  - Token Introspection
+  - Token Revocation
+  - Token Storage
+  - Token Leakage
+  - Replay Surface
+  - Cross-Device Sessions
+- level1: Input Attack Surface
+  level2:
+  - Form Inputs
+  - JSON Inputs
+  - XML Inputs
+  - CSV Inputs
+  - File Inputs
+  - Header Inputs
+  - Cookie Inputs
+  - Path Inputs
+  - Query Inputs
+  - Message Inputs
+  - Environment Inputs
+  - Configuration Inputs
+  - Untrusted Deserialization
+- level1: Injection Surface
+  level2:
+  - SQL Injection Surface
+  - NoSQL Injection Surface
+  - Command Injection Surface
+  - LDAP Injection Surface
+  - Expression Injection Surface
+  - Template Injection Surface
+  - Header Injection Surface
+  - Path Traversal Surface
+  - XPath Injection Surface
+  - Server-Side Template Surface
+  - Search Query Injection
+  - Injection Through Message Brokers
+- level1: Output and Browser Surface
+  level2:
+  - HTML Responses
+  - JSON Responses
+  - XML Responses
+  - JavaScript Responses
+  - Template Rendering
+  - Reflected Output
+  - Stored Output
+  - DOM Output
+  - Content-Type Handling
+  - CORS Responses
+  - CSP Policy
+  - Clickjacking Surface
+  - Open Redirects
+  - Browser Storage
+- level1: File and Resource Surface
+  level2:
+  - File Uploads
+  - File Downloads
+  - File Previews
+  - Image Processing
+  - Document Processing
+  - Archive Extraction
+  - Temporary Files
+  - Public Object Storage
+  - Static File Servers
+  - Path-Based Resource Lookups
+  - File Parser Dependencies
+  - CDR and Antivirus Boundaries
+  - File Ownership
+- level1: Network Attack Surface
+  level2:
+  - Public Listeners
+  - Internal Listeners
+  - TLS Endpoints
+  - Certificate Endpoints
+  - DNS Resolvers
+  - Proxies
+  - Load Balancers
+  - Service Mesh
+  - Internal APIs
+  - Management Ports
+  - Debug Ports
+  - Health Endpoints
+  - Network Policies
+  - Egress Paths
+- level1: Cloud Attack Surface
+  level2:
+  - Cloud Accounts
+  - Cloud Projects
+  - IAM Roles
+  - Instance Metadata Service
+  - Object Storage Buckets
+  - Managed Databases
+  - Queue Services
+  - Function Endpoints
+  - API Gateway
+  - Load Balancer Rules
+  - Security Groups
+  - Cloud Secrets
+  - Cloud Control Plane
+  - Public Resource Exposure
+- level1: Containers and Kubernetes
+  level2:
+  - Container Images
+  - Image Registries
+  - Container Runtimes
+  - Container Networking
+  - Pods
+  - Services
+  - Ingress
+  - ConfigMaps
+  - Secrets
+  - ServiceAccounts
+  - RBAC Bindings
+  - Admission Controllers
+  - Kubernetes API
+  - Host Mounts
+  - Privileged Containers
+- level1: Data Store Surface
+  level2:
+  - Database Listeners
+  - Database Credentials
+  - Database Admin Consoles
+  - Query Endpoints
+  - Backup Endpoints
+  - Replication Endpoints
+  - Caches
+  - Search Engines
+  - Object Storage
+  - Data Exports
+  - Data Imports
+  - Migration Tools
+  - Database Drivers
+  - Connection Pools
+- level1: Messaging and Integration Surface
+  level2:
+  - Message Producers
+  - Message Consumers
+  - Message Brokers
+  - Topics
+  - Queues
+  - Dead-Letter Queues
+  - Webhook Receivers
+  - Webhook Senders
+  - File Transfers
+  - Email Integrations
+  - Third-Party APIs
+  - Message Serializers
+  - Message Headers
+  - Replay Interfaces
+- level1: Admin and Operations Surface
+  level2:
+  - Admin Consoles
+  - Operations APIs
+  - Actuator Endpoints
+  - Metrics Endpoints
+  - Tracing Endpoints
+  - Log Viewers
+  - Feature Flag Services
+  - Configuration Servers
+  - Secret Managers
+  - Job Schedulers
+  - Batch Triggers
+  - Support Tools
+  - Break-Glass Access
+  - Remote Command Interfaces
+- level1: Development and CI/CD
+  level2:
+  - Source Repositories
+  - Pull Requests
+  - CI Runners
+  - Build Servers
+  - Artifact Repositories
+  - Package Registries
+  - Deployment Pipelines
+  - Infrastructure as Code
+  - Container Builds
+  - Signing Keys
+  - Release Credentials
+  - Preview Environments
+  - Test Environments
+  - Developer Workstations
+- level1: Supply Chain Surface
+  level2:
+  - Direct Dependencies
+  - Transitive Dependencies
+  - Plugins
+  - Build Tools
+  - Base Images
+  - Third-Party SDKs
+  - Generated Code
+  - Code Generators
+  - Package Maintainers
+  - Artifact Provenance
+  - Dependency Confusion
+  - Typosquatting
+  - Vulnerable Components
+  - End-of-Life Components
+- level1: Configuration Surface
+  level2:
+  - Application Properties
+  - Environment Variables
+  - Command-Line Arguments
+  - Secret References
+  - Feature Flags
+  - Debug Settings
+  - Profile Settings
+  - CORS Settings
+  - TLS Settings
+  - Logging Settings
+  - Actuator Exposure
+  - Default Credentials
+  - Configuration Drift
+  - Runtime Overrides
+- level1: Access Control Surface
+  level2:
+  - Unauthenticated Routes
+  - Authenticated Routes
+  - Privileged Routes
+  - Object Identifiers
+  - Resource Ownership
+  - Tenant Identifiers
+  - Role Assignments
+  - Permission Checks
+  - Field-Level Access
+  - Function-Level Access
+  - Batch Authorization
+  - Export Authorization
+  - Administrative Bypass
+  - Authorization Caches
+- level1: Data Flows and Trust
+  level2:
+  - Data Entry Points
+  - Data Exit Points
+  - Trust Levels
+  - Trusted Services
+  - Untrusted Clients
+  - Cross-Boundary Data Flows
+  - Sensitive Data Flows
+  - Credential Flows
+  - Token Flows
+  - Message Flows
+  - Data Transformations
+  - Serialization Boundaries
+  - Third-Party Data Flows
+  - Data Flow Evidence
+- level1: Attack Paths
+  level2:
+  - Entry Point to Asset
+  - Chained Weaknesses
+  - Privilege Escalation Paths
+  - Lateral Movement Paths
+  - Data Exfiltration Paths
+  - Control Plane Paths
+  - Management Paths
+  - Supply Chain Paths
+  - Trust Boundary Crossings
+  - Attack Path Likelihood
+  - Attack Path Impact
+  - Path Mitigation
+  - Path Validation
+- level1: Common Weakness Mapping
+  level2:
+  - Broken Access Control
+  - Authentication Weaknesses
+  - Injection
+  - Cryptographic Failures
+  - Insecure Design
+  - Security Misconfiguration
+  - Vulnerable Components
+  - Identification Failures
+  - Software Integrity Failures
+  - Logging Failures
+  - SSRF
+  - Unsafe Deserialization
+  - Unrestricted File Upload
+  - Business Logic Abuse
+- level1: Attack Surface Reduction
+  level2:
+  - Remove Unused Endpoints
+  - Remove Unused Ports
+  - Remove Unused Dependencies
+  - Disable Debug Interfaces
+  - Close Unused Management Paths
+  - Restrict Network Exposure
+  - Restrict Egress
+  - Minimize Service Privileges
+  - Minimize Data Collection
+  - Minimize Public Metadata
+  - Disable Default Accounts
+  - Reduce Protocol Surface
+  - Reduce Feature Surface
+  - Reduce Trust Boundary Crossings
+- level1: Hardening Controls
+  level2:
+  - Secure Defaults
+  - Deny by Default
+  - Least Privilege
+  - Network Segmentation
+  - Input Validation
+  - Output Encoding
+  - Strong Authentication
+  - Authorization at Boundaries
+  - Encryption in Transit
+  - Encryption at Rest
+  - Rate Limiting
+  - Resource Quotas
+  - Security Headers
+  - Audit Logging
+  - Dependency Patching
+- level1: Validation and Testing
+  level2:
+  - Attack Surface Review
+  - Asset Discovery Verification
+  - Endpoint Enumeration Review
+  - Authenticated Testing
+  - Unauthenticated Testing
+  - Input Fuzz Testing
+  - Authorization Matrix Testing
+  - Configuration Review
+  - Dependency Scanning
+  - Container Scanning
+  - Secret Scanning
+  - Dynamic Application Testing
+  - Penetration Testing
+  - Regression Testing
+- level1: Monitoring the Attack Surface
+  level2:
+  - External Asset Monitoring
+  - DNS Change Monitoring
+  - Certificate Change Monitoring
+  - New Endpoint Monitoring
+  - New Port Monitoring
+  - Cloud Exposure Monitoring
+  - Dependency Change Monitoring
+  - Configuration Drift Monitoring
+  - Vulnerability Monitoring
+  - Credential Exposure Monitoring
+  - Alert Prioritization
+  - False Positive Handling
+  - Evidence Retention
+- level1: Vulnerability Management
+  level2:
+  - Vulnerability Intake
+  - Asset-to-Vulnerability Mapping
+  - Severity
+  - Exploitability
+  - Business Impact
+  - Known Exploited Vulnerabilities
+  - Patch Priority
+  - Temporary Mitigations
+  - Compensating Controls
+  - Exception Approval
+  - Remediation SLAs
+  - Retest After Remediation
+  - Risk Acceptance
+- level1: Change and Lifecycle
+  level2:
+  - Attack Surface Baseline
+  - Change Impact Review
+  - New Service Review
+  - New Endpoint Review
+  - New Dependency Review
+  - New Cloud Resource Review
+  - Release Gates
+  - Service Decommissioning
+  - Domain Retirement
+  - Credential Revocation
+  - Removing Stale DNS Records
+  - Deleting Orphan Resources
+  - Updating Inventory After Changes
+- level1: Incident Response
+  level2:
+  - Attack Surface Incidents
+  - Publicly Exposed Secrets
+  - Unexpected Public Endpoints
+  - Compromised Dependencies
+  - Suspicious Admin Interfaces
+  - Data Exfiltration Paths
+  - Containment
+  - Disabling Exposed Surfaces
+  - Rotating Credentials
+  - Preserving Evidence
+  - Notifying Owners
+  - Post-Incident Attack Surface Review
+  - Updating Controls After Incidents
+- level1: Verification Frameworks
+  level2:
+  - OWASP WSTG Attack Surface Identification
+  - Application Enumeration
+  - Domain and Subdomain Review
+  - Virtual Host Review
+  - Non-Standard Port Review
+  - Entry Point Inventory
+  - API Discovery
+  - Request and Response Mapping
+  - OWASP ASVS Architecture
+  - ASVS API and Web Services
+  - NIST Attack Surface Definition
+  - Mapping Findings to Controls
+  - Testing Scope Boundaries
+- level1: Case Study Design
+  level2:
+  - Map a Web App Attack Surface
+  - Inventory a REST API
+  - Inventory Cloud Services
+  - Inventory a Kubernetes Cluster
+  - Draw Trust Boundaries
+  - Mark Entry Points
+  - Mark Sensitive Assets
+  - Construct Attack Paths
+  - Select Surface-Reduction Controls
+  - Design Monitoring
+  - Write a Remediation Plan
+  - Evaluate Residual Risk
+- level1: Hands-On Practice
+  level2:
+  - Discover Assets Within Authorized Scope
+  - Create an Attack Surface Register
+  - Classify Public and Internal Surfaces
+  - Create a Data Flow Diagram
+  - Build an Endpoint Authorization Matrix
+  - Find Forgotten Surfaces
+  - Assess File Upload Surfaces
+  - Assess SSRF Surfaces
+  - Assess Supply Chain Surfaces
+  - Decommission an Unnecessary Endpoint
+  - Establish an Attack Surface Baseline
+  - Write an Exposure Response Runbook
+  - Pre-Production Review Checklist

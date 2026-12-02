@@ -1,0 +1,414 @@
+menu:
+- level1: Cloud Cost Management Overview
+  level2:
+  - What Is Cloud Cost Management and What Problem Does It Solve?
+  - Cost, Usage, and Business Value
+  - Spending Characteristics of IaaS, PaaS, and SaaS
+  - Cost Accountability in the Shared Responsibility Model
+  - Resource Lifecycle and When Charges Accrue
+  - Common Sources of Cloud Waste
+  - Cost Savings vs. Cost Avoidance
+  - Trade-Offs Among Cost, Performance, Reliability, and Security
+  - The Inform, Optimize, and Operate Cost Cycle
+  - Assessing Current State and Building a Cost Management Roadmap
+- level1: Cloud Economics and Pricing Models
+  level2:
+  - CapEx, OpEx, and Variable Costs
+  - Reading Billing Units and Service Pricing Dimensions
+  - Pay-Per-Use, Tiered, and Bundled Pricing
+  - List Price, Contracted Price, and Effective Cost
+  - On-Demand, Committed, and Interruptible Capacity
+  - Direct, Indirect, Fixed, and Marginal Costs
+  - Total Cost of Ownership and Opportunity Cost
+  - Discounts, Credits, Refunds, and Free-Tier Allowances
+  - Taxes, Exchange Rates, and Cost Recognition Timing
+  - Billed Cost vs. Amortized Commitment Cost
+- level1: Organizing FinOps Practices
+  level2:
+  - FinOps Principles and Shared Cost Accountability
+  - Roles of Engineering, Finance, Product, and Procurement
+  - Building a Central FinOps Team and Practitioner Network
+  - Defining Accountability with a RACI Matrix
+  - Establishing Account and Service Governance Scope
+  - Gathering Requirements and Identifying Report Consumers
+  - Defining FinOps Goals and Success Metrics
+  - Establishing Cadences and Cost Decision Workflows
+  - Awareness Training and a Culture of Cost Ownership
+  - Managing the Optimization Backlog and Prioritization
+- level1: Cost Data Ingestion
+  level2:
+  - Invoice Structure and Service Usage Records
+  - Billing Accounts, Linked Accounts, and Resources
+  - 'Data Sources: Invoices, Cost Exports, and Billing APIs'
+  - Collecting Utilization from Operational Metrics and Inventory
+  - Designing a Centralized Cost Data Store
+  - Choosing Granularity by Time, Service, and Resource
+  - Handling Latency, Retroactive Updates, and Unfinalized Data
+  - Ingesting Rate Cards and Discount Terms
+  - Joining Cost Data with Application Catalogs and Owners
+  - Ingesting Support Fees, Marketplace, and Third-Party Spend
+  - Access Control and Protecting Billing Data
+- level1: Data Normalization and Quality Control
+  level2:
+  - Designing a Unified Cost Data Model
+  - Introduction to FOCUS for Billing Data Normalization
+  - Mapping Billing Fields Across Cloud Providers
+  - Normalizing Currencies, Usage Units, and Time Zones
+  - Categorizing Usage Charges, Recurring Fees, and Adjustments
+  - Amortizing Upfront Fees and Committed Spend
+  - Detecting Duplicate, Missing, and Malformed Records
+  - Handling Late-Arriving Data and Idempotent Re-Ingestion
+  - Reconciling Totals Between Source Billing Data and Reports
+  - Managing Change History and Data Lineage
+  - Implementing Data Quality and Freshness Checks
+- level1: Cost Allocation and Tagging
+  level2:
+  - Designing Account, Project, and Environment Hierarchies
+  - Building a Tagging Taxonomy for Owners and Cost Centers
+  - Tag Naming Conventions and Validation Rules
+  - Mapping Resources to Applications, Products, and Business Units
+  - Allocating Costs for Untagged or Untaggable Resources
+  - Identifying Unallocated and Unowned Spend
+  - Choosing Allocation Keys for Shared Platforms
+  - Splitting Shared Networking, Support, and Security Costs
+  - Allocating Discounts and Credits to Consuming Teams
+  - Updating Tags and Ownership During Reorganizations
+  - Measuring Allocation Coverage and Tag Compliance
+  - Designing Explainable and Auditable Allocation Models
+- level1: Cost Reporting and Visibility
+  level2:
+  - Tailoring Cost Reports to Each Stakeholder Group
+  - Building Organizational and Product Cost Views
+  - Analyzing Spend by Service, Region, and Environment
+  - Tracking Spend Trends and Cost Composition Over Time
+  - Comparing Current Period vs. Prior Period and Plan
+  - Decomposing Variance by Rate, Usage, and Service Mix
+  - Gross Spend vs. Net Spend vs. Allocated Cost
+  - Displaying Unfinalized Costs and Data Confidence Indicators
+  - Building Dashboards for Executives and Engineering Teams
+  - Running Showback so Teams See Their Spend
+  - Communicating Recommendations with Clear Data and Actions
+- level1: Unit Economics and Business Value
+  level2:
+  - Selecting Meaningful Business Units for Cost Measurement
+  - Calculating Cost per Customer, Transaction, and Request
+  - Measuring Cost to Serve by Product Tier and Customer Segment
+  - Correlating Product Telemetry with Infrastructure Spend
+  - Average Cost vs. Marginal Cost at Scale
+  - Evaluating Gross Margin After Cloud Infrastructure Costs
+  - Normalizing Unit Metrics as Volume and Customer Mix Shift
+  - Evaluating Cost Efficiency Alongside Performance and SLOs
+  - Building Optimization Business Cases with ROI and Payback Period
+  - Prioritizing Spend by Business Value and Growth Goals
+- level1: Budgeting and Forecasting
+  level2:
+  - Defining Budget Scope and Ownership
+  - Top-Down vs. Bottom-Up Budgeting
+  - Building Spend Baselines from Historical Data
+  - Forecasting with Trends, Seasonality, and Business Drivers
+  - Estimating Costs for New Products and Features
+  - Modeling Growth, Migrations, and Architecture Changes
+  - Building Baseline, High-Growth, and Cost-Reduction Scenarios
+  - Incorporating Commitments, Credits, and One-Time Charges
+  - Configuring Actual and Forecasted Budget Alert Thresholds
+  - Measuring Forecast Accuracy and Re-Forecasting Periodically
+  - Analyzing Budget Variances and Defining Corrective Actions
+  - Managing Spend Caps and Budget Increase Requests
+- level1: Cost Monitoring and Anomaly Detection
+  level2:
+  - Budget Alerts vs. Cost Anomaly Detection
+  - Establishing Usage-Aware Cost Baselines
+  - Choosing Detection Granularity for Spend Spikes
+  - Setting Absolute, Relative, and Seasonality-Aware Thresholds
+  - Correlating Cost Signals with Config Changes and Deployments
+  - Routing Cost Alerts to the Right Owners
+  - Reducing Alert Noise Without Missing True Anomalies
+  - Investigating Root Cause from Service Down to Resource
+  - Containing Runaway Spend Incidents
+  - Playbooks for Resource Abuse and Compromised Credentials
+  - Measuring Anomaly Detection Latency and Response Effectiveness
+- level1: Cost-Efficient Architecture
+  level2:
+  - Embedding Cost Requirements into Architecture Design
+  - Estimating Total Cost Across Technical Options
+  - Choosing Self-Managed vs. Managed Services
+  - 'Cost Comparison: Monolith, Microservices, and Event-Driven'
+  - Designing Elasticity Aligned with Actual Demand
+  - Quantifying the Cost of SLOs, Redundancy, and DR
+  - Selecting Deployment Regions by Cost and Data Residency
+  - Reducing Redundant Work via Caching, Batching, and Efficiency
+  - Managing Lifecycles of Dev, Test, and Preview Environments
+  - Factoring Licensing, Operations, and Staffing into Tech Choices
+  - Incorporating Resource Footprint and Carbon Impact (GreenOps)
+- level1: Compute Optimization
+  level2:
+  - Understanding VM, CPU, Memory, and Attached Disk Pricing
+  - Measuring Utilization and Identifying Over-Provisioned Compute
+  - Selecting Instance Families and Sizes by Workload Profile
+  - Evaluating CPU Architectures and Application Compatibility
+  - Designing Autoscaling to Eliminate Idle Capacity
+  - Scheduling Start/Stop Windows and Reclaiming Expired Environments
+  - Using Spot and Interruptible Capacity for Suitable Workloads
+  - Optimizing Batch Processing and Job Queues
+  - Finding Zombie Instances, Unattached Disks, and Unused IPs
+  - Optimizing Machine Images, Boot Time, and Standby Buffers
+  - Validating Rightsizing Against Performance and Stability
+- level1: Kubernetes and Container Optimization
+  level2:
+  - Decomposing Cluster, Node, Pod, and Workload Costs
+  - Allocating Costs by Namespace, Labels, and App Groups
+  - Measuring Cluster Idle Capacity and Shared System Overhead
+  - Setting CPU and Memory Requests/Limits from Actual Usage
+  - Coordinating Workload Autoscaling and Node Autoscaling
+  - Optimizing Pod Bin-Packing and Reducing Fragmentation
+  - Designing Node Pools and Mixing Compute Types
+  - Controlling Costs for GPU and Specialized Hardware Workloads
+  - Managing Cluster Volume, Load Balancer, and Traffic Costs
+  - Evaluating Managed Kubernetes vs. Serverless Containers
+  - Using OpenCost or Kubecost for Cost Allocation Analysis
+  - Reclaiming Ephemeral Namespaces and Preview Environments
+- level1: Serverless and Integration Optimization
+  level2:
+  - Understanding Function Invocations, Duration, and Memory Pricing
+  - Tuning Function Memory, CPU, and Execution Duration
+  - Reducing Cold Starts, Idle Wait, and Provisioned Concurrency
+  - Controlling Concurrency and Inbound Work Volume
+  - Optimizing Event Batching and Message Payload Sizes
+  - Reducing Duplicate Invocations with Idempotency and Deduplication
+  - Preventing Event Loops, Infinite Retries, and Load Amplification
+  - Analyzing API Gateway, Queue, and Event Bus Costs
+  - Optimizing Workflow Steps and State Transitions
+  - Comparing Serverless, Containers, and VMs by Traffic Shape
+- level1: Storage and Backup Optimization
+  level2:
+  - Decomposing Storage Capacity, Request, and Transfer Costs
+  - Choosing Object, Block, and File Storage by Access Pattern
+  - Selecting Storage Tiers by Access Frequency and Retention
+  - Calculating Tier Transition, Retrieval, and Early Deletion Fees
+  - Designing Lifecycle Policies and Long-Term Archival
+  - Reducing Footprint with Compression, Deduplication, and Formats
+  - Cleaning Up Object Versions and Incomplete Multipart Uploads
+  - Rightsizing Volume Capacity, IOPS, and Throughput
+  - Removing Orphaned Volumes and Obsolete Snapshots
+  - Designing Backup Policies Aligned with RPO, RTO, and Retention
+  - Evaluating Cross-Region Replication and Data Restore Costs
+  - Controlling Request Costs for Large Numbers of Small Files
+- level1: Database Optimization
+  level2:
+  - Decomposing Database Compute, Storage, I/O, and Backup Costs
+  - Choosing Database Engines by Workload and Access Patterns
+  - Rightsizing Database Instances and Provisioned Capacity
+  - Tuning Queries and Indexes to Lower Resource Consumption
+  - Evaluating Costs of Replicas, High Availability, and Read Scaling
+  - Provisioned vs. On-Demand/Serverless Database Capacity
+  - Mitigating Hot Partitions and Throughput Throttling
+  - Optimizing Connections, Caching, and Repetitive Read Load
+  - Managing Data Growth, Cold Archiving, and Purging
+  - Optimizing Dev and Test Database Environments
+  - Evaluating Database Backup, Restore, and Transfer Costs
+- level1: Data and Analytics Optimization
+  level2:
+  - Decomposing Data Lake, Warehouse, and Analytics Costs
+  - Measuring Cost per Pipeline, Dataset, and Query
+  - Reducing Bytes Scanned with Partitioning, Clustering, and Pruning
+  - Choosing Columnar Formats, Compression, and File Sizes
+  - Tuning Job Schedules, Cluster Sizing, and Idle Auto-Pause
+  - Incremental Processing Instead of Full Reloads
+  - Controlling Ad-Hoc Query and BI Dashboard Costs
+  - Evaluating Streaming vs. Batch Processing Costs
+  - Managing Data Retention and Duplicate Copies
+  - Controlling Retries, Bad Data, and Pipeline Reruns
+  - Setting Budgets and Quotas for Analytics Workloads
+- level1: Networking and Content Delivery Optimization
+  level2:
+  - Classifying Ingress, Egress, and Intra-Region Transfer Costs
+  - Analyzing Cross-AZ and Cross-Region Traffic
+  - Reducing Cross-Zone and Cross-Region Traffic via Placement
+  - Quantifying NAT Gateway and Private Endpoint Costs
+  - Optimizing Load Balancer Costs by Traffic and Connections
+  - Using CDNs and Caching to Reduce Origin Egress
+  - Reducing Data Transfer via Compression and Payload Trimming
+  - Evaluating Private Interconnects, VPNs, and Hybrid Links
+  - Detecting Hairpin Routing and Redundant Data Transfers
+  - Allocating Shared Network Costs by Originating Workload
+  - Evaluating Edge Security and CDN Service Costs
+- level1: Observability and Security Costs
+  level2:
+  - Decomposing Log, Metric, Trace, and Security Event Costs
+  - Aligning Ingestion Levels with Operational and Diagnostic Value
+  - Controlling Metric Cardinality and Dynamic Labels
+  - Optimizing Sampling, Log Filtering, and Duplicate Telemetry
+  - Designing Observability Retention and Storage Tiers
+  - Reducing Telemetry Query and Export Costs
+  - Managing Alerting, Synthetic Checks, and Extended Monitoring Costs
+  - Analyzing KMS Key, Secret, and Certificate Management Fees
+  - Evaluating Vulnerability Scanning, SIEM, and Threat Detection Costs
+  - Balancing Cost Savings with Audit and Forensics Requirements
+- level1: AI and Machine Learning Optimization
+  level2:
+  - Decomposing Data, Training, and Inference Costs
+  - Measuring Cost per Model, Training Run, and Inference Request
+  - Choosing CPUs, GPUs, and Accelerators by Workload
+  - Improving GPU Utilization via Batching and Resource Sharing
+  - Optimizing Training with Checkpointing and Experiment Hygiene
+  - Reclaiming Idle Notebooks, Endpoints, and ML Resources
+  - Understanding Input, Output, and Context Token Pricing in GenAI
+  - Model Selection and Prompt Routing by Quality Targets
+  - Cutting Inference Costs with Caching, Batching, and Quantization
+  - Controlling Embedding, Vector Database, and Retrieval Costs
+  - Preventing Agent Loops and Enforcing Per-User Spend Caps
+  - Evaluating AI Cost Savings Alongside Quality, Latency, and Safety
+- level1: Commitments and Discounts
+  level2:
+  - Usage Optimization vs. Rate Optimization
+  - Identifying Steady-State Usage Eligible for Commitments
+  - Comparing Discounts by Term Length and Payment Option
+  - Measuring Commitment Coverage and Utilization
+  - Calculating Effective Savings Rate and Break-Even Points
+  - Assessing Over-Commitment, Tech Shift, and Migration Risks
+  - Allocating Commitment Benefits Across Teams and Accounts
+  - Designing Staggered Purchase Plans and Renewal Calendars
+  - Coordinating Rightsizing, Autoscaling, and Commitment Portfolios
+  - Monitoring Unused Commitments and Taking Corrective Action
+  - Evaluating Portfolio Performance Including Upfront Fees
+- level1: Contracts, Licensing, and Marketplace
+  level2:
+  - Preparing Spend Data for Vendor Negotiations
+  - Analyzing Enterprise Agreements and Minimum Spend Commitments
+  - Tracking Promotional Credits and Expiration Dates
+  - Evaluating Support Fees and Selecting the Right Support Tier
+  - License-Included Pricing vs. Bring Your Own License (BYOL)
+  - Auditing Software Licenses, Seats, and SaaS Utilization
+  - Analyzing Cloud Marketplace Procurement Costs
+  - Reconciling Private Offers with Billing Terms and Commitments
+  - Managing Renewals, Cancellations, and Duplicate Subscriptions
+  - Assessing Switching Costs and Contract Exit Clauses
+- level1: AWS Cost Management
+  level2:
+  - Designing Consolidated Billing in AWS Organizations
+  - Analyzing Spend with AWS Cost Explorer
+  - Exporting Detailed Billing via AWS Data Exports and CUR
+  - Organizing Allocation with Cost Allocation Tags and Cost Categories
+  - Tracking Budgets with AWS Budgets
+  - Detecting Spend Spikes with AWS Cost Anomaly Detection
+  - Reading Recommendations from Compute Optimizer and Trusted Advisor
+  - Evaluating Savings Plans and Reserved Instances Against Demand
+  - Measuring EC2 Spot Efficiency for Interruptible Workloads
+  - Analyzing EC2, EBS, S3, RDS, and AWS Data Transfer Costs
+  - Reconciling AWS Reports with Invoices and Adjustments
+- level1: Azure Cost Management
+  level2:
+  - Structuring Cost Scopes Across Azure Billing Accounts and Subscriptions
+  - Analyzing Spend in Microsoft Cost Management
+  - Exporting Azure Cost Data for Centralized Reporting
+  - Allocating Costs with Management Groups, Resource Groups, and Tags
+  - Configuring Azure Budgets and Spend Alerts
+  - Evaluating Optimization Recommendations from Azure Advisor
+  - Comparing Azure Reservations and Azure Savings Plan for Compute
+  - Evaluating Azure Hybrid Benefit and Licensing Costs
+  - Managing Azure Commitment Scope and Utilization
+  - Analyzing Azure VM, Disk, Storage, and Networking Costs
+  - Reconciling Azure Costs with Invoices, Credits, and Taxes
+- level1: Google Cloud Cost Management
+  level2:
+  - Structuring Cloud Billing Accounts, Folders, and Projects
+  - Analyzing Spend with Cloud Billing Reports
+  - Exporting Cloud Billing Data to BigQuery
+  - Allocating Google Cloud Costs via Labels, Tags, and Projects
+  - Setting Google Cloud Budgets and Spend Notifications
+  - Leveraging Cost Recommendations from Google Cloud Recommender
+  - Analyzing Committed Use Discounts by Commitment Type
+  - Evaluating Spot VMs and Workload-Applicable Discounts
+  - Analyzing Compute Engine, GKE, and Cloud Storage Costs
+  - Controlling BigQuery Query and Slot Capacity Costs
+  - Reconciling Google Cloud Costs with Invoices and Credits
+- level1: Hybrid and Multi-Cloud Cost Management
+  level2:
+  - Building a Unified Spend View for Hybrid Infrastructure
+  - Normalizing Pricing Comparisons Across Cloud Providers
+  - Including Data Center and Operations Costs in TCO Models
+  - Estimating Application and Data Migration Costs
+  - Accounting for Dual-Run Costs During Migration Cutovers
+  - Evaluating Active Commitment Impact During Migrations
+  - Quantifying Multi-Cloud Interconnect and Transfer Costs
+  - Comparing Portability vs. Managed Proprietary Service Costs
+  - Managing Cross-Platform Replication, Sync, and DR Costs
+  - Validating Post-Migration Savings and Decommissioning Legacy Assets
+- level1: Cost Governance and Controls
+  level2:
+  - Creating Spend Policies and Approved Service Catalogs
+  - Establishing Guardrails by Account, Environment, and Role
+  - Applying Least Privilege to FinOps Data and Actions
+  - Enforcing Required Tags and Owners During Provisioning
+  - Restricting High-Cost Instance Types, Regions, and Configurations
+  - Resource Quotas vs. Budgets vs. Hard Spend Limits
+  - Designing Approval Workflows for Threshold-Exceeding Resources
+  - Managing Cost Exceptions, Expirations, and Accountability
+  - Embedding Cost Reviews into Architecture and Change Gates
+  - Retaining Audit Evidence for Cost Decisions and Optimizations
+  - Protecting Availability and Data During Cost-Cutting Actions
+- level1: FinOps Automation
+  level2:
+  - Designing Automated Cost Ingestion and Processing Pipelines
+  - Integrating Billing APIs with Scheduling and Error Handling
+  - Estimating Costs from Infrastructure as Code
+  - Surfacing Cost Diffs in Pull Requests and CI/CD
+  - Enforcing Cost Controls with Policy as Code
+  - Automating Tagging Reminders and Owner Remediation
+  - Automating Start/Stop Schedules and Expired Resource Cleanup
+  - Integrating Cost Alerts with Ticketing and ChatOps
+  - Adding Dry-Run Modes and Approvals for Sensitive Actions
+  - Building Rollbacks, Audit Logs, and Least-Privilege Automation
+  - Measuring Net Savings After Tooling and Automation Overhead
+- level1: Reconciliation and Internal Billing
+  level2:
+  - Showback vs. Chargeback in Financial Operations
+  - Designing Internal Chargeback Policies and Close Calendars
+  - Mapping Business Units to Accounting Cost Codes
+  - Calculating Internal Unit Rates for Shared Platform Services
+  - Reconciling Allocated Costs with Provider Invoice Totals
+  - Handling Credits, Refunds, and Post-Close Adjustments
+  - Accrual Estimates vs. Finalized Invoices
+  - Building Auditable Internal Billing Statements
+  - Resolving Allocation Disputes and Securing Owner Sign-Off
+  - Integrating Cost Outputs with Accounting and Procurement Systems
+- level1: FinOps Operations and Continuous Improvement
+  level2:
+  - Designing Daily, Weekly, and Monthly FinOps Cadences
+  - Managing Optimization Items from Discovery to Verified Savings
+  - Prioritizing Opportunities by Savings, Effort, and Risk
+  - Establishing a Baseline Before Every Optimization Change
+  - Measuring Realized Savings and Avoiding Double-Counting
+  - Monitoring Cost Regressions After Releases and Growth
+  - Writing Runbooks for Alerts, Optimizations, and Commitment Renewals
+  - Assessing FinOps Maturity and Capability Gaps
+  - Benchmarking Team Cost Efficiency in Context
+  - Evaluating and Selecting Cloud Cost Management Tools
+  - Aligning the FinOps Roadmap with Evolving Business Strategy
+- level1: Scenario-Based Cost Labs
+  level2:
+  - Inspect a Sample Bill and Identify Top Cost Drivers
+  - Design a Multi-Team Tagging Strategy
+  - Allocate Shared Platform Costs Across Products
+  - Forecast Budgets for a Seasonal Workload
+  - Investigate a Sudden Spend Spike After a Deployment
+  - Rightsize a VM Fleet Using Utilization Data
+  - Reduce Idle Capacity in a Kubernetes Cluster
+  - Optimize Storage and Query Costs on a Data Platform
+  - Plan Commitments Across Multiple Demand Scenarios
+  - Resolve a Retry Storm Driving Up Serverless Costs
+  - Reduce Generative AI Costs Within Quality Guardrails
+  - Compare Multi-Region Architectures by Cost and SLO
+- level1: Capstone Cost Management Project
+  level2:
+  - Define Project Scope, Goals, and Acceptance Criteria
+  - Inventory Resources and Establish a Spend Baseline
+  - Design the Cost Data Model and Quality Checks
+  - Build Allocation by Product and Owner
+  - Build Cost Visibility and Unit Economics Dashboards
+  - Set Up Budgets, Forecasts, and Anomaly Alerts
+  - Create a Quantified Optimization Recommendations Backlog
+  - Build a Commitment Plan and Risk Controls
+  - Design Cost Governance Policies and Automation
+  - Evaluate Impact Across Cost, Performance, and Reliability
+  - Finalize Reconciliation, Operations, and Handover

@@ -1,0 +1,221 @@
+menu:
+- level1: Bridge Overview
+  level2:
+  - 'Intent of Bridge: Separating Abstraction and Implementation into Independent Dimensions'
+  - Role of Bridge in Structural Design Patterns
+  - Subclass Explosion Problem When Combining Multiple Dimensions via Inheritance
+  - Composition as the Bridge Between High-Level Behavior and Implementation
+  - Meaning of Abstraction and Implementation in Bridge vs. Java Keywords
+  - Benefits in Extensibility, Substitutability, and Testability
+  - Costs in Component Count, Indirection, and Design Complexity
+  - Signals to Consider Bridge vs. Cases Where Simpler Designs Suffice
+- level1: Two Independent Dimensions
+  level2:
+  - Identifying the High-Level Functional Dimension and Technology Implementation Dimension
+  - Building a Combination Matrix of Abstractions and Implementations from Requirements
+  - Distinguishing Two Dimensions of Variation from Ordinary Configuration Properties
+  - Analyzing Multiplicative Class Growth Under Inheritance Across Two Dimensions
+  - Estimating Class Count and Glue Code When Splitting into Two Hierarchies
+  - Finding Stable Parts, Varying Parts, and Cross-Cutting Dependencies
+  - Evaluating Dimension Independence Through Concrete Change Scenarios
+  - Handling Sparse Matrices Where Only Some Combinations Are Meaningful
+- level1: Bridge Structure
+  level2:
+  - 'Abstraction: Providing High-Level APIs and Holding an Implementor Reference'
+  - 'RefinedAbstraction: Extending High-Level Behavior Over the Same Contract'
+  - 'Implementor: Declaring Primitive Operations Serving the Abstraction Side'
+  - 'ConcreteImplementor: Implementing Operations for Each Backend Variant'
+  - 'Client: Selecting Combinations and Interacting Through the Abstraction'
+  - Inheritance Within Each Dimension and Composition Between Both Dimensions
+  - Reading UML Class Diagrams and Mapping Each Role to Java Code
+  - Distinguishing a True Bridge from Pairing Two Interfaces Without Independent Dimensions
+- level1: Collaboration Flow
+  level2:
+  - Tracing Calls from Client Through Abstraction to Concrete Implementation
+  - Composing Multiple Implementation Operations into One High-Level Behavior
+  - Separating Orchestration and Execution Responsibilities in a Use Case
+  - Keeping Backend Details Behind the Implementation Contract
+  - Modeling Interaction Sequences with Sequence Diagrams
+  - Assigning State Ownership and Avoiding Duplicate State Storage
+  - Designing Return Values and How Errors Cross the Bridge
+  - Verifying Collaboration Flow When Swapping Implementations Without Changing Client Code
+- level1: Implementation Contract
+  level2:
+  - Selecting a Sufficient Set of Primitive Operations for Planned Abstractions
+  - Designing Cohesive Implementor Interfaces with Minimal Dependencies
+  - Separating High-Level Business APIs from Implementation APIs Without Forcing Parity
+  - Representing Inputs and Outputs Using Stable Java Data Types
+  - Defining Preconditions, Postconditions, and Shared Invariants
+  - Standardizing Error Semantics Across Diverse Implementations
+  - Preventing Backend-Specific Types, Exceptions, and Resources from Leaking
+  - Splitting Contracts by Capability When One Interface Forces Empty Methods
+- level1: Abstraction Hierarchy
+  level2:
+  - Defining Client-Facing APIs and High-Level Behavioral Boundaries
+  - Choosing Abstract Class, Interface, or Concrete Class Based on Behavior Sharing
+  - Holding the Implementor Reference at the Appropriate Visibility Scope
+  - Building RefinedAbstractions by Composing Implementation Operations
+  - Preserving Business Invariants When Adding New Abstractions
+  - Applying the Liskov Substitution Principle Within the Abstraction Hierarchy
+  - Avoiding Concrete Implementation Type Checks in High-Level Behavior
+  - Limiting Inheritance Depth and Splitting Responsibilities When Abstractions Grow Too Large
+- level1: Implementation Hierarchy
+  level2:
+  - Implementing ConcreteImplementors for Each Backend or Technology
+  - Encapsulating Library, Protocol, and Data-Format Details Inside Implementations
+  - Ensuring Implementations Uphold Identical Contract Semantics
+  - Reusing Code Across Implementations Without Introducing Back-Dependencies
+  - Distinguishing Backend-Internal State from Abstraction Business State
+  - Designing Stateless vs. Stateful Implementations
+  - Restricting Implementation Dependencies on Clients and RefinedAbstractions
+  - Adding New Implementations with Minimal Impact on Existing Components
+- level1: Java Implementation
+  level2:
+  - Building a Minimal Bridge with an Implementor Interface and Two Concrete Implementations
+  - Declaring Abstraction and RefinedAbstraction with Constructor Injection
+  - Using Composition and Delegation Inside Java Method Bodies
+  - Validating Constructor Arguments and Keeping the Implementation Reference final
+  - Organizing Packages for High-Level APIs, Implementation Contracts, and Backends
+  - Wiring Objects at the Application Composition Point
+  - Running Combinations via Client Code Against the Shared Abstraction API
+  - Reading Complete Java Examples and Mapping Code to Bridge Roles
+- level1: Shape and Renderer Example
+  level2:
+  - Analyzing Requirements for Multiple Shapes and Rendering Engines
+  - Identifying Shape as the Abstraction and Renderer as the Implementation Contract
+  - Designing Primitive Drawing Operations Serving Circle and Rectangle
+  - Implementing VectorRenderer and RasterRenderer Under the Same Contract
+  - Connecting Each Shape to Each Renderer via Constructor Injection
+  - Adding New Shapes Without Modifying Capable Renderers
+  - Adding New Renderers and Verifying Existing Shapes
+  - Analyzing Independence Limits When a New Shape Needs New Rendering Primitives
+- level1: Remote and Device Example
+  level2:
+  - Analyzing Requirements for Multiple Remotes and Device Types
+  - Designing Device with Power, Volume, and State Contracts
+  - Building BasicRemote and AdvancedRemote Over the Same Device Contract
+  - Implementing Television and Radio with Device-Specific State
+  - Implementing Mute by Composing Existing Device Operations
+  - Wiring and Running Remote-Device Combinations in Java
+  - Handling Devices Missing Capabilities Required by a Specific Remote
+  - Comparing Bridge Against Per-Device Remote Subclasses
+- level1: Instantiation and Swapping
+  level2:
+  - Selecting Implementations at the Assembly Point Based on App Configuration
+  - Preferring Constructor Injection When Combinations Stay Fixed per Object Lifecycle
+  - Using Factories to Centralize Backend Selection Logic
+  - Integrating Dependency Injection Without Coupling Bridge to a Framework
+  - Configuration-Time Swapping vs. Live Runtime Implementation Replacement
+  - Designing Setters or Switch Methods Only When Dynamic Swapping Is Truly Needed
+  - Validating Compatibility and Migrating State When Replacing Active Implementations
+  - Defining Ownership and Releasing Old Implementations After Swapping
+- level1: Extensibility and Compatibility
+  level2:
+  - Adding a RefinedAbstraction Using Existing Contract Operations
+  - Adding a ConcreteImplementor Without Modifying Working Abstractions
+  - Analyzing Change Scope When the Implementor Contract Needs Expansion
+  - Designing Capability Contracts to Express Supported Combinations
+  - Validating and Failing Fast on Incompatible Abstraction-Implementation Pairs
+  - Using Generics When Type Constraints Clarify Compatibility
+  - Maintaining Source and Behavioral Compatibility While Evolving Java APIs
+  - Limits of Independent Extension When Both Dimensions Share Business Constraints
+- level1: Refactoring Inheritance
+  level2:
+  - Identifying Inheritance Trees Encoding Two Varying Dimensions Together
+  - Inventorying Combination Classes and Spotting Duplicated Implementation Code
+  - Classifying Methods into High-Level Responsibilities vs. Backend Responsibilities
+  - Choosing the Seam to Extract One Dimension into an Implementor Interface
+  - Establishing Invariants and Behaviors to Preserve Before Moving Code
+  - Mapping Legacy Subclasses to Equivalent Bridge Object Compositions
+  - Sequencing Branch Migrations to Minimize Change Blast Radius
+  - Measuring Refactoring Results by Edit Surface and Duplicate Reduction
+- level1: Refactoring Java Code
+  level2:
+  - Writing Characterization Tests to Lock Down Current Java Behavior
+  - Extracting Implementor from Implementation Operations Embedded in Subclasses
+  - Moving Backend Code into ConcreteImplementor Classes
+  - Replacing Superclass/Subclass Calls with Delegation via an Implementation Reference
+  - Keeping High-Level Behavior in Abstraction and RefinedAbstraction
+  - Updating Constructors, Factories, and Call Sites to the New Assembly
+  - Maintaining Temporary Compatibility Classes When Preserving Legacy Client APIs
+  - Removing Redundant Combination Classes After Regression Testing and Verification
+- level1: Bridge vs. Adapter
+  level2:
+  - Comparing Bridge's Upfront Dimension Separation vs. Adapter's Interface Conversion
+  - Analyzing Proactive Design Context vs. Integrating Incompatible Components
+  - 'Comparing Roles: Abstraction and Implementor vs. Target and Adaptee'
+  - Why Similar Composition Structure Alone Does Not Identify the Same Pattern
+  - Comparing Java Bridge Examples with Adapter API Wrapping Examples
+  - Using an Adapter Inside a ConcreteImplementor to Wrap Existing Libraries
+  - Recognizing Scenarios Needing Adapter Without Two Bridge Hierarchies
+  - Criteria for Choosing Bridge, Adapter, or Combining Both for Real Problems
+- level1: Bridge vs. Strategy
+  level2:
+  - Comparing Abstraction-Implementation Dimensions with Strategy's Interchangeable Algorithms
+  - 'Comparing Roles: Abstraction and Implementor vs. Context and Strategy'
+  - Analyzing Design Intent When Both Patterns Use Interfaces and Delegation
+  - Why Runtime Object Swapping Does Not Uniquely Distinguish Bridge from Strategy
+  - Comparing Java Backend-Separation Examples with Algorithm-Swapping Examples
+  - Recognizing Single-Dimension Algorithm Variations That Need Only Strategy
+  - Using Strategy Inside an Abstraction or Implementation for Internal Algorithms
+  - Evaluating Ambiguous Designs by Change Drivers and Actual Responsibilities
+- level1: Combining with Other Patterns
+  level2:
+  - 'Bridge and Decorator: Separating Implementation While Layering Behaviors via Wrappers'
+  - 'Bridge and Facade: Distinguishing Simplified APIs from Two-Dimension Structures'
+  - 'Bridge and Template Method: Coordinating Behavior via Composition vs. Inheritance'
+  - 'Bridge and Abstract Factory: Creating Compatible Component Families'
+  - 'Bridge and Factory Method: Providing Implementation Creation Hooks for Callers'
+  - 'Bridge and Proxy: Controlling Access to Implementations Behind the Same Contract'
+  - 'Bridge and Composite: Applying Shared Backends to Tree-Structured Objects'
+  - Placing Bridge in Layered Architectures and Boundaries with Ports and Adapters
+- level1: Testing Bridge Designs
+  level2:
+  - Unit Testing Abstractions with Fake or Stub Implementors
+  - Asserting Business Outcomes Instead of Over-Coupling to Internal Call Order
+  - Writing Shared Contract Tests Applied to Every ConcreteImplementor
+  - Using JUnit Parameterized Tests to Cover Valid Combinations
+  - Integration Testing Against Real Backends at the Implementation Boundary
+  - Testing Failures, Incompatible Pairs, and Implementation Swapping
+  - Regression Testing After Refactoring to Confirm Observable Behavior
+  - Balancing Matrix Coverage Against Test Execution Cost as Combinations Grow
+- level1: Safe Operations
+  level2:
+  - Managing Backend Resource Lifecycles with AutoCloseable When Appropriate
+  - Assigning Clear Ownership for Opening, Closing, and Sharing Implementations
+  - Translating Technical Exceptions into Meaningful Abstraction-Level Errors
+  - Placing Retries and Timeouts Correctly Considering Operation Idempotency
+  - Analyzing Thread Safety When Multiple Abstractions Share a Stateful Implementation
+  - Ensuring Consistency When Swapping Implementations Under Concurrency
+  - Logging, Metrics, and Tracing Across the Bridge Without Leaking Backend Details
+  - Handling Partial Failures When One High-Level Action Invokes Multiple Ops
+- level1: Performance and Trade-Offs
+  level2:
+  - Evaluating Delegation and Allocation Overhead in Real Execution Contexts
+  - Choosing Operation Granularity to Avoid Chatty Backend Boundary Calls
+  - Analyzing I/O and Serialization Costs When Implementations Call Remote Services
+  - Placing Caching and Batching Where Contract Semantics Remain Intact
+  - Weighing Shared Implementation Reuse Against Synchronization and Lifecycle Cost
+  - Benchmarking Representative Scenarios Before Optimizing Bridge Structure
+  - Comparing Maintenance Cost of Two Hierarchies vs. Combination Class Reduction
+  - Choosing Simpler Designs When Two Meaningful Dimensions Do Not Yet Exist
+- level1: Common Design Pitfalls
+  level2:
+  - Applying Bridge Simply Because an Interface Has Multiple Implementations
+  - Misaligning Dimensions So Each Abstraction Depends on a Specific ConcreteImpl
+  - Using instanceof or Casting to Backend Types Inside Abstractions
+  - Creating Bloated Implementors with Many Unsupported Operations
+  - Allowing Mutual Callbacks Between Abstraction and Implementation Creating Cycles
+  - Duplicating Business Logic Across Each ConcreteImplementor
+  - Swapping Implementations Arbitrarily and Losing State, Resources, or Invariants
+  - Introducing Unnecessary Indirection When Simple Composition Suffices
+- level1: Capstone Labs
+  level2:
+  - 'Exercise: Identifying Two Varying Dimensions from a Java Requirements Spec'
+  - 'Exercise: Drawing Class Diagrams, Contracts, and Combination Matrices Before Coding'
+  - 'Exercise: Implementing a Shape System with Two Shapes and Two Renderers'
+  - 'Exercise: Extending Remotes and Devices Across Two Independent Hierarchies'
+  - 'Exercise: Refactoring a Combination Inheritance Tree to Bridge with Regression Tests'
+  - 'Exercise: Choosing Bridge, Adapter, or Strategy and Justifying via Design Intent'
+  - Java Review Checklist for Contracts, Composition, Compatibility, Lifecycle, and Tests
+  - Self-Assessment Criteria Using One New Abstraction Request and One New Impl Request

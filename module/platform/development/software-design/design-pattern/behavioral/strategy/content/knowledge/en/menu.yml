@@ -1,0 +1,241 @@
+menu:
+- level1: Overview
+  level2:
+  - 'Intent of Strategy: Encapsulating Interchangeable Algorithms Behind One Contract'
+  - The Behavioral Variants Problem and Bloating if/else or switch Chains
+  - Signals to Extract Strategies in Java Code and Business Requirements
+  - Benefits in Extensibility, Change Isolation, and Independent Testing
+  - Costs of Type Proliferation, Configuration, and Strategy Selection Responsibility
+  - Relation to Open/Closed, Dependency Inversion, and Liskov Substitution
+  - Applicability Criteria and When a Simple Function or Conditional Suffices
+  - Strategy, ConcreteStrategy, Context, and Client Terms in One Example
+- level1: Structure and Execution Flow
+  level2:
+  - Role of Strategy in Defining the Algorithm Substitution Point
+  - Role of ConcreteStrategy in Implementing Each Behavioral Variant
+  - Role of Context in Delegating Processing and Keeping Business Flow Stable
+  - Role of Client in Instantiating Objects, Supplying Dependencies, and Selecting a Strategy
+  - Composition Relationship and Dependency Direction from Context to Strategy
+  - Call Flow from Client Through Context to Strategy and Result Return
+  - Boundary Between Selecting a Strategy and Executing the Selected Algorithm
+  - Class and Sequence Diagrams for a Multi-Strategy Context
+- level1: Strategy Contract
+  level2:
+  - Identifying Truly Varying Behavior Before Designing the Interface
+  - Naming Methods by Business Intent and Expected Caller Outcome
+  - Designing Shared Input and Output Models Across Interchangeable Algorithms
+  - Standardizing Preconditions, Postconditions, and Contract Invariants
+  - Specifying Handling for Null, Empty Data, and Out-of-Range Values
+  - Aligning Exceptions, Side Effects, and Determinism Across Strategies
+  - Avoiding Fat Interfaces and Methods Meaningful to Only One Implementation
+  - Evolving the Contract for New Variants While Controlling Caller Impact
+- level1: Interface Implementation
+  level2:
+  - Designing the ShippingStrategy Interface and Shipping Fee Request Model
+  - Implementing Standard, Express, and Store Pickup Strategies
+  - Encapsulating Variant Formulas and Rules Inside Each ConcreteStrategy
+  - Supplying Dependencies Such as Rate Tables or Distance Services via Constructor
+  - Sharing Pure Calculations via Collaborators Instead of Forced Strategy Inheritance
+  - Organizing Packages for Contracts, Implementations, Context, and Wiring
+  - Choosing Visibility Modifiers to Limit Direct Coupling to Concrete Classes
+  - Running a Complete Java Example and Adding a New Variant Under the Same Interface
+- level1: Context Design
+  level2:
+  - Keeping Business Responsibility in Context While Delegating Varying Algorithms
+  - Requiring Strategy via Constructor Injection to Guarantee a Valid Context
+  - Passing Strategy per Method Call When Selection Varies per Request
+  - Allowing Strategy Swaps via Setter and Clarifying State Mutation Effects
+  - Placing Shared Validation, Normalization, and Finalization Around Strategy Calls
+  - Passing Only Required Data Instead of Exposing the Entire Context to Strategies
+  - Avoiding instanceof, Type Casting, and Concrete-Class Conditionals Inside Context
+  - Designing Context APIs So Callers Remain Decoupled from Algorithm Details
+- level1: Lambdas and Method References
+  level2:
+  - Designing Functional Interfaces for Single-Abstract-Method Strategies
+  - Using Lambdas to Express Concise Strategies Without Extra Classes
+  - Using Method References to Reuse Existing Business Functions
+  - Choosing Function, Predicate, Comparator, or Custom Domain Interfaces
+  - Handling Captured Variables, Effectively Final Rules, and Mutable State
+  - Representing Exceptions and Failure Results with Lambda Strategies
+  - Naming and Registering Lambdas to Keep Active Strategies Traceable
+  - Migrating from Lambdas to Named Classes When Logic, Dependencies, or Tests Grow
+- level1: Enum-Based Strategies
+  level2:
+  - Modeling a Finite Set of Strategies as Enum Constants with Distinct Behavior
+  - Implementing Abstract Methods on Enums via Constant-Specific Class Bodies
+  - Having Enums Implement an Interface So Context Depends on One Contract
+  - Attaching Stable Identifiers and Metadata to Each Enum Strategy
+  - Mapping Input Codes to Enums Safely and Rejecting Unknown Values
+  - Avoiding Per-Request State and Short-Lived Dependencies in Shared Enum Constants
+  - Recognizing Extensibility Limits When Adding Variants Requires Editing the Enum
+  - Comparing Enums, Concrete Classes, and Lambdas on Extensibility and Dependency Control
+- level1: Generics and Data Types
+  level2:
+  - Designing Generic Strategy Interfaces Parameterized by Input and Result Types
+  - Constraining Types Between Context and Strategy to Catch Mismatches at Compile Time
+  - Using Bounded Type Parameters and Wildcards in Generic Strategy APIs
+  - Wrapping Multiple Domain Arguments in Purpose-Built Request Objects
+  - Using Typed Result Objects Instead of Returning Object and Casting
+  - Handling Variant-Specific Extra Inputs Without Corrupting the Shared Contract
+  - Building Type-Safe Registries and Understanding Type Erasure Limits
+  - Keeping Separate Contracts When Algorithms Are Not Semantically Interchangeable
+- level1: State and Lifecycle
+  level2:
+  - Distinguishing Stateless Strategies from Strategies with Internal State
+  - Separating Immutable Configuration from Per-Request Processing Data
+  - Determining When One Strategy Instance Can Be Reused Across Multiple Contexts
+  - Choosing Application, Session, or Request Lifecycles Based on Statefulness
+  - Preventing Data Leakage Between Invocations When Sharing Strategies
+  - Defining Ownership and Closing Responsibilities for Strategy-Held Resources
+  - Managing Internal Caches with Keys, Capacity Bounds, and Eviction Rules
+  - Documenting Reset or Fresh-Instance Requirements for Accumulating Strategies
+- level1: Runtime Selection
+  level2:
+  - Selecting Strategies from User Parameters, Request Types, or Business Context
+  - Decoupling the Strategy Selector from Context to Evolve Selection Independently
+  - Mapping Strategy Keys to Implementations Using a Map Instead of Conditionals
+  - Selecting by Capability and Separating supports Checks from Execution
+  - Defining Explicit Precedence When Multiple Strategies Match Without Order Luck
+  - Handling Missing Strategies or Unrecognized Selection Keys Explicitly
+  - Validating Permissions and Business Constraints Before Executing a Selected Strategy
+  - Pinning the Selected Strategy for a Processing Run to Ensure Consistency
+- level1: Registries and Initialization
+  level2:
+  - Designing a Registry Mapping Stable Keys to Strategy Instances
+  - Initializing and Registering Strategies at the Application Composition Root
+  - Detecting Duplicate Keys, Missing Strategies, and Invalid Config at Startup
+  - Using Factories When Strategies Must Be Created per Request or Lifecycle
+  - Separating Factory Creation Responsibility from Strategy Execution Responsibility
+  - Keeping Registries Read-Only After Startup When Dynamic Updates Are Unneeded
+  - Using Java ServiceLoader for Plugin-Style Strategy Extensions
+  - Controlling Dynamic Registration and Avoiding Global Service-Locator Registries
+- level1: Configuration and Integration
+  level2:
+  - Selecting Strategies from Environment Config and Validating on Load
+  - Integrating Strategies into Services While Keeping Contracts Framework-Free
+  - Injecting Strategy Collections via DI and Indexing Them by Stable Domain Keys
+  - Wiring Strategy Beans in Spring Applications
+  - Defining Default Strategies Without Ambiguous Multi-Bean Resolution
+  - Ensuring Each Strategy Receives Its Own Dependencies and Scoped Lifecycle
+  - Supporting Feature Flags and Experiments with Testable Selection Rules
+  - Hot-Swapping Configuration Using Consistent Snapshots and Rollback Paths
+- level1: Composing Strategies
+  level2:
+  - Chaining Sequential Strategies When One Step Feeds the Next
+  - Combining Predicates or Comparators Using Semantically Clear Combinators
+  - Decorating Strategies for Timing, Logging, or Caching Under the Same Contract
+  - Splitting Orthogonal Variation Axes into Separate Strategies to Avoid Class Explosion
+  - Building Composite Strategies with Clear Aggregation and Error Rules
+  - Controlling Application Order When Algorithm Composition Is Non-Commutative
+  - Distinguishing Single-Strategy Selection from Running Multi-Handler Pipelines
+  - Bounding Composition Depth to Keep Behavior Traceable and Testable
+- level1: Errors and Fallbacks
+  level2:
+  - Classifying Input, Business, and External Dependency Errors in Strategies
+  - Defining Shared Exceptions and Error Details That Context May Handle
+  - Choosing Fail-Fast Exceptions vs. Typed Error Results by Contract Semantics
+  - Using Fallback Strategies When Business Rules Allow and Logging Selection Traces
+  - Avoiding Silent Defaults When No Strategy Matches or Configuration Is Broken
+  - Placing Retries and Timeouts at External Dependency Boundaries
+  - Preserving Idempotency When Retrying or Switching Strategies After Failure
+  - Defining Transaction Boundaries and Handling Side Effects Before Failure
+- level1: Concurrency and Asynchrony
+  level2:
+  - Evaluating Thread Safety of Strategies, Shared State, and Collaborators
+  - Preferring Immutable Strategies and Local Variables Under Concurrent Requests
+  - Identifying Race Conditions When Swapping Strategies on a Shared Context
+  - Publishing Strategy References Safely and Capturing One Snapshot per Run
+  - Avoiding Coarse Locks Around Long-Running Algorithms or I/O Calls
+  - Designing CompletionStage Contracts When All Variants Execute Asynchronously
+  - Standardizing Error Propagation, Timeouts, and Cancellation in Async Strategies
+  - Propagating Trace and Request Context Across Worker Threads
+- level1: Performance and Observability
+  level2:
+  - Separating Selection Cost, Object Allocation Cost, and Algorithm Cost
+  - Benchmarking on Representative Data Before Optimizing Strategy Mechanics
+  - Writing Warmed-Up Java Benchmarks Instead of Naive Manual Timers
+  - Comparing Strategies by Latency, Throughput, and Resource Consumption
+  - Safely Reusing Stateless Strategies vs. Controlling Allocation for Stateful Ones
+  - Attaching Stable Strategy Keys to Logs, Metrics, and Traces
+  - Monitoring Selection Rates, Failures, and Fallback Usage per Strategy
+  - Keeping Metric Labels Bounded in Cardinality and Free of Sensitive Data
+- level1: Code Refactoring
+  level2:
+  - Spotting if/else or switch Blocks Selecting Same-Purpose Algorithms
+  - Capturing Current Behavior with Tests Before Splitting Conditionals
+  - Extracting Common Data and Defining a Minimal Contract for Existing Variants
+  - Extracting Each Branch into a Strategy While Preserving Observable Output
+  - Consolidating Shared Logic in Context and Removing Cross-Variant Duplication
+  - Moving Selection into a Selector or Registry and Updating Wiring
+  - Migrating Call Sites Incrementally and Verifying Behavior at Each Step
+  - Re-Evaluating Design When Branches Differ in Workflow Rather Than Interchangeable Algorithms
+- level1: Pattern Comparisons
+  level2:
+  - 'Strategy vs. State: Algorithm Selection vs. State-Bound Behavior and Transitions'
+  - 'Strategy vs. Template Method: Composition-Based Swapping vs. Inheritance Skeletons'
+  - 'Strategy vs. Command: Interchangeable Algorithms vs. Reified Execution Requests'
+  - 'Strategy vs. Factory Method: Executing Behavior vs. Deciding Object Creation'
+  - 'Strategy vs. Decorator: Swapping Core Algorithms vs. Layering Added Responsibilities'
+  - 'Strategy vs. Chain of Responsibility: Picking One Variant vs. Passing Through Handlers'
+  - 'Strategy vs. Bridge: Swapping One Algorithm Axis vs. Decoupling Two Hierarchies'
+  - 'Strategy vs. Plain Polymorphism: Recognizing Design Intent Beyond Interface Syntax'
+- level1: Testing Individual Strategies
+  level2:
+  - Unit Testing Each ConcreteStrategy with Clear Business Inputs and Outputs
+  - Using Parameterized Tests for Nominal Cases and Boundary Values
+  - Building Shared Contract Test Suites for All Interchangeable Implementations
+  - Testing Nulls, Empty Inputs, Invalid Data, and Documented Exceptions
+  - Verifying Invariants, Determinism, and Side Effects Against the Contract
+  - Using Stubs or Fakes for External Dependencies to Control Data and Faults
+  - Testing Lambdas, Method References, and Enums Through the Same Contract Suite
+  - Verifying Algorithmic Equivalence When Different Strategies Must Match Outputs
+- level1: Testing Context and Selection
+  level2:
+  - Using Fake Strategies to Verify Context Data Forwarding and Result Handling
+  - Verifying Shared Context Steps Run in Correct Order Around Strategy Calls
+  - Testing Key-to-Strategy Mapping, Missing Keys, and Duplicate Registrations
+  - Testing Precedence Rules When Multiple Strategies Match a Request
+  - Testing Strategy Changes Between Calls While Preserving Within-Call Stability
+  - Testing Failures, Fallbacks, and Retries Without Masking Root Causes
+  - Integration Testing Configuration and DI Wiring to Catch Misconfigurations
+  - Testing Concurrent Requests and Adding New Variants Without Editing Context
+- level1: Real-World Scenarios
+  level2:
+  - Shipping Fee Calculation Across Carriers with Unified Inputs and Monetary Units
+  - Applying Customer-Tier Discount Policies with Clear Precedence Rules
+  - Selecting Sorting Algorithms or Comparators for Presentation Needs
+  - Exporting a Shared Data Model to Multiple File Formats via Export Strategies
+  - Selecting Compression Algorithms with Clear Stream Ownership and Output Contracts
+  - Choosing Routing Strategies Based on Time, Distance, or Cost Objectives
+  - Selecting Work Allocation Strategies Based on Load and Resource Capacity
+  - Comparing Scenarios to Separate Algorithm Boundaries from Selector Logic
+- level1: Java Hands-On Labs
+  level2:
+  - Build a Shipping Calculator with an Interface, Three Strategies, and a Context
+  - Convert a Simple Strategy to a Lambda and an Existing Method to a Method Reference
+  - Re-Implement a Finite Strategy Set Using an Enum and Analyze Trade-Offs
+  - Add a Registry to Select Strategies by Input Code Without Changing Context
+  - Add a Strategy Requiring External Dependencies Injected via Constructor
+  - Refactor a switch Implementation to Strategy with Behavior-Preserving Tests
+  - Write Contract Tests, Selector Tests, and Boundary Error Cases
+  - Complete an End-to-End Lab with Config, Runtime Selection, and a New Variant
+- level1: Common Pitfalls
+  level2:
+  - Creating Strategies for Tiny Differences That Overcomplicate Simple Code
+  - Leaking Selection Logic Back into Context via instanceof or Class Names
+  - Designing Overly Generic Contracts Using Object, Untyped Maps, or Control Flags
+  - Using Mode Flags Inside One ConcreteStrategy to Branch Multiple Algorithms
+  - Sharing One Contract Across Strategies with Incompatible Preconditions or Side Effects
+  - Sharing Stateful Instances Across Callers and Corrupting Request State
+  - Relying on Arbitrary Registration Order or Silent Defaults on Bad Configuration
+  - Over-Mocking Internals So Tests Fail to Reflect Actual Business Behavior
+- level1: Design Criteria
+  level2:
+  - Confirming Each Strategy Represents One Cohesive Algorithm with a Clear Contract
+  - Verifying Context Depends Only on the Contract and Coordinates Consistently
+  - Checking That Adding Variants Touches Only New Implementations and Registration
+  - Auditing Selection Rules, Missing-Key Handling, and Decision Traceability
+  - Reviewing Substitutability, Types, Exceptions, and Invariants Across Strategies
+  - Verifying Lifecycle, Thread Safety, and Resource Ownership per Implementation
+  - Evaluating Test Coverage Across Contracts, Variants, and Integration Flows
+  - Justifying Interface, Lambda, or Enum Choices and Knowing When to Simplify

@@ -1,0 +1,395 @@
+menu:
+- level1: Overview
+  level2:
+  - What Linkerd Is and Service-to-Service Communication Challenges
+  - The Service Mesh Model and Sidecar Proxies
+  - Value Across Reliability, Security, and Observability
+  - Distinguishing Service Mesh, App Libraries, API Gateways, and Ingress
+  - Linkerd Characteristics and Comparison Criteria vs. Istio
+  - When to Adopt Linkerd and When Operational Cost Outweighs Benefits
+  - Core Features, Extensions, and External Integration Scope
+  - Learning Roadmap from One Service to Production Mesh Operations
+- level1: Architecture
+  level2:
+  - Distinguishing the Control Plane and Data Plane
+  - Request Flow Through Outbound and Inbound Proxies
+  - Role of the destination Service in Discovery and Target Configuration
+  - Role of the identity Service in Workload Identity and Certificates
+  - Role of the Proxy Injector and Admission Webhooks
+  - Role of the Policy Controller and Policy API
+  - linkerd2-proxy Architecture and Connection Lifecycle
+  - Role of the Linkerd CLI and Extensions
+  - Distinguishing Application Data Plane Traffic from Control Traffic
+  - Proxy Behavior When Disconnected from the Control Plane
+- level1: Kubernetes Foundations
+  level2:
+  - Pods, Deployments, Services, and Internal Traffic Paths
+  - ServiceAccounts, Namespaces, and Workload Identity Boundaries
+  - ClusterIP, Headless Services, and Direct Pod IP Access
+  - DNS, EndpointSlices, and Endpoint List Updates
+  - Distinguishing Regular Containers, Init Containers, and Native Sidecars
+  - Readiness, Liveness, Startup Probes, and Pod Lifecycle
+  - CRDs, Custom Resources, Webhooks, and Reconciliation Loops
+  - CNI, NetworkPolicy, kube-proxy, and Component Responsibilities
+  - RBAC, Secrets, and Privileges Required for Installing Linkerd
+- level1: Preparation
+  level2:
+  - Choosing Edge Releases, Stable Milestones, and Linkerd Distributions
+  - Checking Compatibility Across Kubernetes, Linkerd, CLI, Helm, and Gateway API
+  - Evaluating Node OS, CPU Architecture, and Kubernetes Platforms
+  - Checking CNI Compatibility, iptables Modes, and Pod Security Policies
+  - Preparing a Test Cluster and Multi-Service Sample Application
+  - Preparing DNS, Time Sync, and Image Registry Connectivity
+  - Planning Namespaces, Trust Domains, and Cluster Network CIDRs
+  - Preparing CPU, Memory, and Administrative Privileges
+  - Running linkerd check --pre and Resolving Failing Pre-Checks
+- level1: Installation
+  level2:
+  - Installing the CLI and Verifying the Target Kubernetes Context
+  - Installing CRDs Before Control Plane Components
+  - Installing Linkerd with the CLI and Inspecting Generated Manifests
+  - Installing with Helm Using the CRD and Control Plane Charts
+  - Managing Per-Environment Values and Pinning Image Versions
+  - Preparing the Trust Anchor and Identity Issuer at Install Time
+  - Choosing Between linkerd-init and Linkerd CNI
+  - Installing the viz Extension and Checking Initial Observability
+  - Installing the multicluster Extension When Needed
+  - Verifying Installation with linkerd check and Resource Status
+  - Uninstalling Safely and Assessing Impact on Running Workloads
+- level1: Meshing Workloads
+  level2:
+  - Automatic Proxy Injection Mechanism During Pod Creation
+  - Setting linkerd.io/inject on Namespaces or Pod Templates
+  - Disabling Injection for Excluded Workloads or Pods
+  - Meshing Running Pods via Workload Rollout Restarts
+  - Using linkerd inject and Distinguishing Automatic vs. Manual Modes
+  - Inspecting Containers, Annotations, and Proxy Versions After Injection
+  - Configuring Proxy Settings at Install, Namespace, and Workload Scopes
+  - Native Sidecars and Startup/Shutdown Ordering Differences
+  - Meshing Jobs, CronJobs, and Init Containers That Need Networking
+  - Managing Multi-Container Pods and Shared Ports
+  - Choosing Incremental Rollouts and Identifying Protected Traffic Scope
+  - Unmeshing Workloads and Verifying Connectivity Afterward
+- level1: Traffic Redirection
+  level2:
+  - Connection Interception and Redirection Using iptables
+  - Role of linkerd-init and NET_ADMIN Capability Requirements
+  - Linkerd CNI and Interaction with Existing Cluster CNI Plugins
+  - Choosing iptables-legacy vs. iptables-nft by Node Environment
+  - Inbound, Outbound, and Local Application Traffic Flows
+  - Purpose of Proxy Inbound, Outbound, and Admin Ports
+  - Configuring skip-inbound-ports, skip-outbound-ports, and skip-subnets
+  - Distinguishing Skipped Ports from Opaque Ports
+  - Impact of hostNetwork, Loopback, and Special Connection Patterns
+  - Verifying Coordination Across NetworkPolicy, Service Routing, and Proxy Redirection
+- level1: Protocols
+  level2:
+  - Proxying HTTP/1.1, HTTP/2, and gRPC in Linkerd
+  - Protocol Detection Mechanism and Detection Timeouts
+  - Declaring appProtocol on Service Ports
+  - Declaring opaque-ports on Pods or Related Resources
+  - Handling Server-First Protocols
+  - Collecting TCP Metrics for Protocols Not Detected as HTTP
+  - Application-Terminated TLS and HTTP-Layer Observability Limits
+  - Proxying WebSockets, HTTP Tunneling, and Long-Lived Connections
+  - Handling Databases, Redis, Message Queues, and Connection Pools
+  - Limitations for UDP, QUIC, and Non-TCP Protocols
+  - Testing Protocol Detection with Unmeshed Clients and Headless Services
+- level1: Discovery and Load Balancing
+  level2:
+  - Service Discovery via DNS and the Destination API
+  - EndpointSlice Updates When Pods Become Ready or Terminate
+  - Distinguishing Per-Request HTTP Balancing from Per-Connection TCP Balancing
+  - Latency-Aware Load Balancing with EWMA
+  - Impact of HTTP/2 Multiplexing and Long-Lived gRPC Connections
+  - Balancing Across Endpoints Rather Than Relying on ClusterIP
+  - Limitations with Headless Services or Direct Pod IP Calls
+  - Applying Zone-Aware Routing with Topology-Aware Routing
+  - Handling Endpointless Targets and Failfast States
+  - Rate-Limit-Aware Load Balancing by Version
+  - Verifying Traffic Distribution as Replicas, Latency, or Zones Change
+- level1: Gateway API
+  level2:
+  - Role of Gateway API in Linkerd Configuration
+  - Distinguishing Standard Gateway API Groups from Legacy Linkerd HTTPRoutes
+  - Managing Compatible Gateway API CRD Versions
+  - Structure of HTTPRoute and GRPCRoute
+  - Meaning of parentRefs, matches, filters, and backendRefs
+  - HTTPRoutes Attached to Services for Outbound Behavior
+  - HTTPRoutes Attached to Servers for Inbound Authorization
+  - Distinguishing Producer Routes from Consumer Routes
+  - Namespace Scope and Cross-Namespace Reference Rules
+  - Reading Route Status, Conditions, and Rejection Reasons
+  - Precedence Between HTTPRoutes and ServiceProfiles
+  - Checking Gateway API Features Supported by Linkerd
+- level1: Traffic Routing
+  level2:
+  - HTTP Routing by Hostname, Path, Method, Header, and Query Parameter
+  - gRPC Routing by Service and Method
+  - Match Ordering and Precedence When Multiple Routes Apply
+  - Selecting Backends with backendRefs and Target Ports
+  - Weighted Request Distribution Across Multiple Services
+  - Modifying Headers and Paths with Supported Filters
+  - Designing Default Routes and Handling Unmatched Requests
+  - Separating Provider-Side Rules from Consumer-Side Rules
+  - Checking Enforcement Scope When Clients Are Meshed vs. Unmeshed
+  - Protecting Internal Routing Headers and Untrusted Sources
+  - Verifying Routing Outcomes with Identifiable Test Requests
+- level1: Progressive Delivery
+  level2:
+  - Canary, Blue-Green, and A/B Strategies by Application Needs
+  - Preparing Stable and Canary Services
+  - Weighted Traffic Shifting with HTTPRoute or GRPCRoute
+  - Evaluating Error Rates, Latency, and Sample Size Before Promoting
+  - Automating Rollouts with Flagger via Current Integrations
+  - Integrating Argo Rollouts and the Gateway API Routing Plugin
+  - Rolling Back Traffic When Quality Metrics Degrade
+  - Limits of Weight Changes on TCP Connections or Long-Lived Sessions
+  - Migrating Away from Deprecated TrafficSplit and linkerd-smi
+- level1: Timeouts and Retries
+  level2:
+  - Distinguishing Connect, Request, and Per-Try Timeouts
+  - Configuring Timeouts on Services and Routes via Supported APIs
+  - Coordinating Total Request Timeouts with backendRequest Limits
+  - Configuring Retries by HTTP Status Code and gRPC Status
+  - Setting Retry Attempts and Per-Attempt Deadlines
+  - Retry Limitations with Request Bodies and Payload Replay
+  - Retrying Only Idempotent or Safely Guarded Operations
+  - Preventing Cascading Retries Across Apps, Ingress, and Mesh
+  - Evaluating Added Load and Tail Latency from Retries
+  - Client-Side Enforcement of Retries and Timeouts for Meshed Clients
+  - Limitations with Headless Services and Legacy ServiceProfiles
+  - Verifying End-User Success vs. Actual Downstream Attempt Counts
+- level1: Circuit Breaking
+  level2:
+  - Endpoint-Level Circuit Breaking in Linkerd
+  - Distinguishing Circuit Breaking, Timeouts, Retries, and Failfast
+  - Configuring Failure Accrual by Proxy Version
+  - Ejecting Endpoints After Consecutive Failures
+  - Probation Windows and Endpoint Recovery Conditions
+  - Consistent Failure Evaluation Policies and Overload Responses by Version
+  - Impact When Some or All Endpoints Are Ejected
+  - Coordinating Load Balancing, Retries, and Endpoint Recovery
+  - Distinguishing Network Circuit Breaking from Business Error Handling
+  - Testing with Fast-Failing, Slow, and Recovering Backends
+- level1: Rate Limiting
+  level2:
+  - Role of HTTPLocalRateLimitPolicy and Binding to Servers
+  - Local Rate-Limiting Mechanics in Each Inbound Proxy
+  - Distinguishing Per-Pod Limits from Service-Wide Limits
+  - Configuring Total Requests per Second on a Server
+  - Per-Client Identity Limits and ServiceAccount Overrides
+  - Handling Clients Without Mesh Identity
+  - Relationship Among accessPolicy, AuthorizationPolicy, and Rate Limits
+  - Evaluating Bursts, Rejection Responses, and Replica Scaling Effects
+  - Combining with an API Gateway for Global Shared Quotas
+- level1: Identity and mTLS
+  level2:
+  - Workload Identity Based on Kubernetes ServiceAccounts
+  - Role of the Trust Domain in Identity Names
+  - Trust Chain from Trust Anchor to Issuer to Proxy Certificates
+  - Issuing Workload Certificates and Automatic Renewal
+  - mTLS Handshake Between Source and Destination Proxies
+  - Protection Scope Between Proxies vs. Localhost App Connections
+  - Distinguishing Mesh mTLS from Application-Layer TLS
+  - Verifying mTLS Using Linkerd CLI Tools and Metrics
+  - Identifying Unmeshed Traffic and Skipped Proxy Ports
+  - Distinguishing Workload Identity from End-User Authentication
+  - Evaluating TLS Algorithms and Post-Quantum Key Exchange by Version
+- level1: Certificate Management
+  level2:
+  - Distinguishing Workload, Issuer, Trust Anchor, and Webhook Certificates
+  - Choosing Issuer Backends and Protecting Private Keys
+  - Managing Secrets, Access Controls, and Trust Material Backups
+  - Automating Issuer Renewal with cert-manager
+  - Distributing Trust Bundles with trust-manager or Equivalents
+  - Rotating Trust Anchors with an Overlap Window Accepting Old and New Roots
+  - Syncing Trust Bundles to Control Plane and All Proxies
+  - Rotating Webhook Certificates and Verifying Admission Health
+  - Monitoring Expiration, Certificate Chains, and Clock Skew
+  - Recovering from an Expired Issuer or Trust Anchor
+  - Verifying Connectivity and Identity After Every Certificate Change
+- level1: Authorization
+  level2:
+  - Default Policies at Install, Namespace, and Workload Levels
+  - Choosing all-authenticated, cluster-authenticated, deny, or audit
+  - Declaring Server Resources by Pod Selector, Port, and Protocol
+  - Effect of accessPolicy Once a Port Is Selected by a Server
+  - Authenticating Mesh Peers with MeshTLSAuthentication
+  - Constraining Source Networks with NetworkAuthentication
+  - Binding Targets and Auth Conditions with AuthorizationPolicy
+  - Granting Access by ServiceAccount, Namespace, or Specific Identity
+  - Authorizing Paths and Methods via HTTPRoute
+  - Composing Policies Across Servers, Routes, and Multiple Auth Conditions
+  - Managing Exceptions for Probes, Scrapers, and Unmeshed Clients
+  - Rolling Out audit Mode Before Enforcing and Checking Denied Traffic
+  - Distinguishing Mesh Network Authz from Kubernetes RBAC and App Authz
+  - Reading Legacy ServerAuthorization Configs and Planning Migration
+- level1: Ingress
+  level2:
+  - Role of the Ingress Controller in a Linkerd-Enabled Cluster
+  - Meshing Ingress Controllers per Compatibility Guidelines
+  - Identifying TLS Termination Points and Encrypted Internal Hops
+  - Preserving Host, Authority, and Identity During Forwarding
+  - Managing the l5d-dst-override Header When Integration Requires It
+  - Authorizing Traffic from Ingress to Backend Services
+  - Coordinating Timeouts, Retries, and Rate Limits Between Ingress and Mesh
+  - Verifying Client Source IPs, Health Checks, and External Access Paths
+- level1: Egress
+  level2:
+  - Distinguishing In-Cluster Services, External Services, and Off-Cluster Mesh Workloads
+  - Describing Destination Networks with EgressNetwork
+  - Local Namespace Scope vs. Shared Egress Namespaces
+  - Role of clusterNetworks, CIDRs, and Excluded Ranges
+  - Configuring Allow vs. Deny trafficPolicy
+  - Attaching Routes to EgressNetwork to Permit Specific Traffic
+  - Handling TLS Destinations, SNI, and Opaque Ports as Supported
+  - Observing Egress Traffic and Verifying Active Paths
+  - Coordinating Mesh Egress with NetworkPolicy, Firewalls, and Infra Controls
+  - Evaluating Sidecar Bypass Paths and Egress Policy Guarantees
+- level1: Metrics and Dashboards
+  level2:
+  - Installing viz and Understanding Prometheus, metrics-api, tap, and web
+  - Reading Success Rates, Request Volume, and Latency Distributions
+  - Distinguishing Client-Side (Outbound) from Server-Side (Inbound) Metrics
+  - Observing TCP Traffic, Bytes Transferred, and Connection States
+  - Using linkerd viz stat, top, routes, and Dashboard by Version
+  - Exploring Service Dependency Graphs
+  - Inspecting Metrics by Route, Service, and Source-Destination Pair
+  - Classifying HTTP/gRPC Success/Errors and How Retries Affect Metrics
+  - Integrating External Prometheus for Long-Term Retention
+  - Building Grafana Dashboards for Mesh and Applications
+  - Controlling Label Cardinality and Metric Scraping Costs
+  - Securing Dashboards, Metric Endpoints, and Viz Access
+  - Setting SLIs, SLOs, and Alerts Based on Live Mesh Traffic
+- level1: Logs and Traces
+  level2:
+  - Reading Control Plane and Proxy Logs by Log Level
+  - Enabling HTTP Access Logs and Choosing Logged Fields
+  - Using tap to Inspect Live Requests Traversing the Mesh
+  - Restricting tap Permissions and Protecting Sensitive Payloads
+  - Distinguishing Automatic Metrics, Access Logs, and Distributed Tracing
+  - Propagating Trace Context Across Apps and Downstream Calls
+  - Integrating OpenTelemetry Instrumentation in Applications
+  - Configuring Proxies to Export Spans to an OTLP Collector by Version
+  - Correlating App Spans, Proxy Spans, and Log Correlation IDs
+  - Managing Sampling, Cost, and Sensitive Data in Traces
+  - Following Current Tracing Guides and Migrating Away from linkerd-jaeger
+- level1: Multi-Cluster
+  level2:
+  - Use Cases and Responsibility Boundaries of Multi-Cluster Linkerd
+  - Requirements for Network Connectivity, DNS, and Shared Trust Anchors
+  - Installing the multicluster Extension and Linking Clusters
+  - Service Mirroring Mechanics and Remote Kubernetes API Read Permissions
+  - Selecting Exported Services via Label Selectors
+  - Gateway-Based Communication in the Hierarchical Model
+  - Direct Pod-to-Pod Communication in the Flat Model
+  - Impact of Topology on Client Identity and Authorization Policies
+  - Creating Federated Services Across Matching Names and Namespaces
+  - Distributing Traffic and Handling Single-Cluster Disconnections
+  - Monitoring Gateways, Service Mirrors, and Cross-Cluster Traffic
+  - Managing Link Secrets, Certificates, and Network Changes Across Clusters
+  - Verifying Failover Without Assuming Application Data Replication
+- level1: Off-Cluster Workloads
+  level2:
+  - Mesh Expansion Scope and OS/Network Prerequisites
+  - Role of ExternalWorkload in Service Discovery and Policy
+  - Declaring Addresses, Ports, and Identities of External Workloads
+  - Issuing SPIFFE Identities via SPIRE in Supported Models
+  - Running the Linkerd Proxy and Redirecting Traffic Outside Kubernetes
+  - Connecting ExternalWorkloads with Kubernetes Services and EndpointSlices
+  - Authorizing Bidirectional Traffic Between External Workloads and Pods
+  - Managing Certificate Lifecycles, Readiness, and Address Updates
+  - Verifying Monitoring and Troubleshooting Off-Kubernetes Workloads
+- level1: Java and Spring Boot
+  level2:
+  - Meshing Spring Boot Applications via Kubernetes Manifests
+  - Separating App HTTP Ports, Management Ports, and Probes
+  - Evaluating HTTP Clients, Connection Pools, and HTTP/2 Load Balancing
+  - Coordinating WebClient, RestClient, or HTTP Clients with Mesh Timeouts
+  - Coordinating App Retries and Circuit Breakers with Linkerd
+  - Preserving Transaction Semantics When Requests May Be Retried
+  - Propagating Trace Context, Request IDs, and MDC Data
+  - Evaluating Mesh mTLS Alongside Application-Configured TLS
+  - Handling Graceful Shutdown and In-Flight Connections
+  - Verifying Network Changes with Metrics, Logs, and End-to-End Evidence
+- level1: Operations
+  level2:
+  - Managing Manifests, Helm Values, and Versions in Git
+  - Organizing GitOps with Your Chosen Delivery Tool
+  - Separating Permissions for Control Plane, Data Plane, and Policy Ops
+  - Restricting Linkerd Kubernetes Permissions and Secret Access
+  - Hardening Admission Webhooks and Choosing Failure Policies
+  - Managing Proxy Resource Requests, Limits, and Per-Workload Settings
+  - Managing Registries, Trusted Images, and Security Patches
+  - Tracking Meshed Status, Proxy Versions, and Config Drift
+  - Handling Rollouts, Connection Draining, and Long-Lived Connections
+  - Preparing Incident Runbooks, Config Backups, and Certificate Recovery
+  - Evaluating Operational Overhead and Distribution Feature Limits
+- level1: HA and Performance
+  level2:
+  - Deploying the Control Plane in High-Availability Mode
+  - Spreading Replicas Across Nodes, Zones, and Failure Domains
+  - Designing PodDisruptionBudgets for Cluster Maintenance Resilience
+  - Distinguishing Control Plane HA from Application Fault Tolerance
+  - Measuring Proxy Resource Usage by Traffic and Connection Count
+  - Measuring Added p50, p95, p99 Latency and Throughput
+  - Evaluating CPU, Memory, and Resource Limit Throttling
+  - Scaling Endpoints, Routes, and Policies on the Control Plane
+  - Coordinating HPA, Topology-Aware Routing, and App Capacity
+  - Measuring Resource Impact of Viz, Tap, Access Logs, and Tracing
+  - Measuring Recovery Behavior When Nodes, Zones, or Controllers Fail
+- level1: Upgrades
+  level2:
+  - Building a Compatibility Matrix Across Kubernetes, CLI, Control Plane, Proxy, and Extensions
+  - Reviewing API Changes, Default Shifts, and Deprecated Features
+  - Upgrading CRDs and Gateway API Changes in Proper Order
+  - Upgrading Control Plane First and Rotating Proxies per Version Guide
+  - Managing Mixed Proxy Versions During Transition Windows
+  - Checking Native Sidecar and Annotation Changes by Version
+  - Migrating ServiceProfiles to Routes and Resolving Overlapping Configs
+  - Migrating TrafficSplit, SMI, and Legacy Tracing to Current Mechanisms
+  - Canarying Upgrades, Measuring Quality, and Expanding by Workload Group
+  - Assessing Rollback Feasibility After CRD or Certificate Changes
+  - Verifying linkerd check, Telemetry, and Connectivity Post-Upgrade
+- level1: Troubleshooting
+  level2:
+  - Isolating Faults Across Apps, Proxies, Control Plane, and Network Infra
+  - Diagnosing Injection Failures or Unmeshed Pods
+  - Diagnosing Webhooks, Webhook Certificates, and Admission Permissions
+  - Diagnosing DNS Errors, Missing Endpoints, and Service Mismatches
+  - Fixing Slow Connections Caused by Protocol Detection Delays
+  - Troubleshooting mTLS Failures, Wrong Identities, and Expired Certs
+  - Diagnosing Policy Denials, Unaccepted Routes, and Invalid References
+  - Diagnosing Timeouts, Retry Storms, and Circuit-Broken Endpoints
+  - Fixing Missing Metrics, Viz Errors, and Missing Access Logs or Spans
+  - Resolving iptables, CNI, and NetworkPolicy Conflicts
+  - Fixing Non-Terminating Jobs or Startup Ordering Issues in Pods
+  - Diagnosing Multi-Cluster Gateways, Service Mirrors, and Link Connectivity
+  - Gathering Evidence via check, diagnostics, Logs, and Metrics
+- level1: Verification
+  level2:
+  - Building a Source-Destination, Protocol, and Mesh-Status Test Matrix
+  - Testing HTTP, gRPC, TCP, and App-TLS Connectivity
+  - Testing mTLS, Identities, and Mandatory Denial Cases
+  - Testing Routes by Header, Method, and Backend Weights
+  - Simulating Faults with Error-Injecting Backends Routed via HTTPRoute
+  - Measuring Timeouts, Retry Counts, and Downstream Impact
+  - Testing Rate Limits per Pod and Across Replica Changes
+  - Testing Certificate Rotation, Rollouts, and Partial Upgrades
+  - Simulating Loss of Control Plane, Endpoints, Nodes, and Remote Clusters
+  - Reconciling Proxy Metrics with User-Observed Outcomes
+  - Recording Acceptance Criteria and End-to-End Recovery Evidence
+- level1: Hands-On Labs
+  level2:
+  - Installing Linkerd and Meshing a Multi-Service Application
+  - Observing Golden Metrics and Pinpointing a Failing Service
+  - Enforcing mTLS and Least-Privilege Access Between Two ServiceAccounts
+  - Configuring HTTP/gRPC Routing and Verifying Unmeshed Clients
+  - Executing a Weighted Canary Rollout and Rolling Back on Degradation
+  - Experimenting with Timeouts, Retries, Circuit Breaking, and Rate Limits
+  - Configuring Opaque Ports for Data Services and Verifying Connectivity
+  - Integrating Spring Boot, OpenTelemetry, and Collector for Request Tracing
+  - Setting Up Multi-Cluster Links and Testing Single-Cluster Outages
+  - Automating Issuer Renewal and Rehearsing Trust Anchor Rotation
+  - Designing a Production-Ready Mesh with SLOs, Authz, and Runbooks

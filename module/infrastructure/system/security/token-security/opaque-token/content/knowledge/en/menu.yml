@@ -1,0 +1,574 @@
+menu:
+- level1: Opaque Token Overview
+  level2:
+  - What an Opaque Token Is
+  - Problems Opaque Tokens Solve
+  - Opaque Access Tokens
+  - Reference Tokens
+  - Non-Self-Describing Tokens
+  - Server-Side Token State
+  - Clients Using Bearer Tokens
+  - Advantages of Opaque Tokens
+  - Limitations of Opaque Tokens
+  - Core Terminology
+- level1: OAuth 2.0 Model
+  level2:
+  - Problems OAuth 2.0 Solves
+  - Resource Owner
+  - Client
+  - Authorization Server
+  - Resource Server
+  - Access Token
+  - Refresh Token
+  - Authorization Code
+  - Client Credentials
+  - Authorization Grant Flows
+- level1: Opaque Tokens vs. JWT
+  level2:
+  - Structural Differences
+  - Validation Differences
+  - Statefulness Differences
+  - Revocation Capability Differences
+  - Performance Differences
+  - Privacy Differences
+  - When to Choose Opaque Tokens
+  - When to Choose JWTs
+  - Hybrid Token Models
+  - Migration Strategies
+- level1: Token Lifecycle
+  level2:
+  - Token Generation
+  - Token Issuance
+  - Token Usage
+  - Token Introspection
+  - Token Renewal
+  - Token Revocation
+  - Access Token Expiration
+  - Invalidated Tokens
+  - Token Deletion
+  - Tracking Token State
+- level1: System Components
+  level2:
+  - Client Application
+  - Authorization Server Role in Architecture
+  - Authorization Service
+  - Introspection Endpoint
+  - Resource Server Role in Architecture
+  - Token Store
+  - Identity Provider
+  - API Gateway
+  - Resource API
+  - Cross-Component Interaction Flow
+- level1: Authorization Server
+  level2:
+  - Role of the Authorization Server
+  - User Authentication
+  - Client Authentication
+  - User Consent
+  - Issuing Access Tokens
+  - Issuing Refresh Tokens
+  - Scope Management
+  - Audience Management
+  - Session Management
+  - Issuance Policies
+- level1: Resource Server
+  level2:
+  - Role of the Resource Server
+  - Receiving Bearer Tokens
+  - Calling Introspection
+  - Determining Active Token Status
+  - Building Authentication Objects
+  - Validating Scopes at the API
+  - Validating Audience at the API
+  - Granting Access
+  - Denying Access
+  - Protecting Endpoints
+- level1: Token Issuance
+  level2:
+  - Issuance Prerequisites
+  - Token Endpoint
+  - Client Credentials Grant
+  - Authorization Code Grant
+  - Refresh Token Grant
+  - Server-Granted Scopes
+  - Granted Audience
+  - Granted Lifetime
+  - Token Response
+  - Token Issuance Errors
+- level1: Opaque Token Format
+  level2:
+  - Random Token Strings
+  - Token Entropy
+  - Token Length
+  - Character Set
+  - Token Identifier
+  - Avoiding Embedded Sensitive Data
+  - Avoiding Internal Format Coupling
+  - Storage Efficiency
+  - Constant-Time Token Comparison
+  - Checking Token Well-Formedness
+- level1: Token Introspection
+  level2:
+  - What Introspection Is
+  - RFC 7662
+  - Submitting Tokens for Inspection
+  - Authenticating Introspection Requests
+  - Introspection Responses
+  - Active vs. Inactive Tokens
+  - Resource-Scoped Introspection
+  - Audience-Scoped Introspection
+  - Introspection Limits
+  - Auditing Introspection Calls
+- level1: Introspection Response
+  level2:
+  - The active Field
+  - The scope Field
+  - The client_id Field
+  - The username Field
+  - The token_type Field
+  - The exp Field
+  - The iat Field
+  - The nbf Field
+  - The sub Field
+  - The aud and iss Fields
+- level1: Token Validation
+  level2:
+  - Checking for Empty Tokens
+  - Checking for Malformed Tokens
+  - Checking Active Status
+  - Checking Expiration Time
+  - Checking Not-Before Time
+  - Checking the Issuer
+  - Checking Issuer and Audience Together
+  - Checking Token Type
+  - Validating Effective Scopes
+  - Validation Decision Summary
+- level1: Token State
+  level2:
+  - Active State
+  - Expired State
+  - Revoked State
+  - Unknown State
+  - Suspended State
+  - Client-Disabled State
+  - State Transitions
+  - Source of Truth for Token State
+  - State Synchronization
+  - Handling Unknown States
+- level1: Token Metadata
+  level2:
+  - Token Metadata Overview
+  - Audience Metadata
+  - Client Identifier
+  - Username
+  - Issuer
+  - Audience Field
+  - Issued-At Time
+  - Expiration Time
+  - Not-Before Time
+  - Token Type
+- level1: Scopes
+  level2:
+  - What a Scope Is
+  - Requested Scopes
+  - Granted Scopes
+  - Per-API Scopes
+  - Operation-Level Scopes
+  - Read Scopes
+  - Write Scopes
+  - Default Scopes
+  - Checking Permission Scopes
+  - Validating Scopes
+- level1: Audience
+  level2:
+  - What Audience Means
+  - Resource Identifier
+  - API Audience
+  - Gateway Audience
+  - Tokens Used with the Wrong Audience
+  - Multiple Audiences
+  - Audience vs. Scope
+  - Verifying Audience
+  - Audience Policies
+  - Documenting Audiences
+- level1: Client Authentication
+  level2:
+  - Authenticating Confidential Clients
+  - Client Secret
+  - Private Key JWT
+  - mTLS Client Authentication
+  - Basic Authentication
+  - Form POST Authentication
+  - Credential Rotation
+  - Credential Storage
+  - Untrusted Clients
+  - Client Authentication Failures
+- level1: Bearer Tokens
+  level2:
+  - What a Bearer Token Is
+  - Authorization Header
+  - Tokens in Cookies
+  - Tokens in Query Parameters
+  - Never Sending Tokens in URLs
+  - TLS for Token Transport
+  - Proxies and Headers
+  - Tokens in Logs
+  - Tokens in Browsers
+  - Token Transmission Rules
+- level1: Token Storage
+  level2:
+  - Server-Side Token Storage
+  - Database Token Store
+  - Cache Token Store
+  - Key-Value Token Store
+  - Hashing Tokens Before Storage
+  - Encrypting Stored Data
+  - Record TTL
+  - Token Indexing
+  - Partitioning the Token Store
+  - Backing Up the Token Store
+- level1: Expiration
+  level2:
+  - Access Token Lifetime
+  - Refresh Token Lifetime
+  - Expiring Tokens
+  - Clock Skew
+  - Server Time
+  - Soon-to-Expire Tokens
+  - Proactive Renewal Before Expiration
+  - Rejecting Expired Tokens
+  - Choosing Appropriate Lifetimes
+  - Testing Expiration Behavior
+- level1: Revocation
+  level2:
+  - What Token Revocation Is
+  - Revocation Endpoint
+  - User-Initiated Revocation
+  - Admin-Initiated Revocation
+  - Revocation on Logout
+  - Revocation on Password Change
+  - Revocation on Risk Detection
+  - Revoking Client Tokens
+  - Revocation Propagation
+  - Post-Revocation Verification
+- level1: Rotation
+  level2:
+  - What Token Rotation Is
+  - Refresh Token Rotation
+  - Client Secret Rotation
+  - Signing Key Rotation
+  - Token Store Rotation
+  - Grace Periods
+  - Reuse Detection
+  - Rolling Back Rotation
+  - Rotation Schedules
+  - Testing Rotation
+- level1: Replay Protection
+  level2:
+  - Replay Attacks
+  - Token Reuse
+  - Limiting Usage Windows
+  - Restricting Audience
+  - Nonces
+  - Preventing Replay with Binding
+  - Anomaly Detection
+  - Invalidating Suspected Tokens
+  - Rate-Limiting Validation
+  - Investigating Replay Incidents
+- level1: Token Binding
+  level2:
+  - Token Binding Concepts
+  - mTLS-Bound Tokens
+  - DPoP-Bound Tokens
+  - Client Key Possession
+  - Proof of Possession
+  - Bearer vs. Sender-Constrained Tokens
+  - Verifying Token Binding
+  - Client Compatibility
+  - Implementation Trade-offs
+  - Testing Token Binding
+- level1: Threat Model
+  level2:
+  - Assets to Protect
+  - Potential Attackers
+  - Token Theft
+  - Token Replay
+  - Introspection Abuse
+  - Client Compromise
+  - Resource Server Compromise
+  - Authorization Server Compromise
+  - Trust Boundaries
+  - Risk Matrix
+- level1: Token Leakage
+  level2:
+  - Leakage in Logs
+  - Leakage in URLs
+  - Leakage in Referrers
+  - Leakage in Exceptions
+  - Leakage in Traces
+  - Leakage in Browser History
+  - Leakage Through Proxies
+  - Masking Tokens
+  - Stripping Tokens from Diagnostics
+  - Leakage Incident Response
+- level1: Privacy
+  level2:
+  - Identifying Data in Tokens
+  - Opaque Tokens and Privacy
+  - Introspection Metadata Privacy
+  - Minimizing Responses
+  - Hiding Usernames
+  - Hiding Client Information
+  - Metadata Retention
+  - Audit Access Controls
+  - Policy-Driven Data Deletion
+  - Privacy Impact Assessment
+- level1: Spring Security
+  level2:
+  - Resource Server in Spring Security
+  - Opaque Token Support
+  - SecurityFilterChain
+  - BearerTokenAuthenticationFilter
+  - AuthenticationManager
+  - OpaqueTokenAuthenticationProvider
+  - OAuth2AuthenticatedPrincipal
+  - GrantedAuthority
+  - SecurityContext
+  - Spring Authentication Flow
+- level1: Spring Boot Configuration
+  level2:
+  - Enabling the Opaque Token Resource Server
+  - Introspection URI
+  - Introspection Client ID
+  - Introspection Client Secret
+  - Configuring via Properties
+  - Configuring via YAML
+  - Profile-Specific Configuration
+  - Bean-Based Configuration
+  - Secrets in Environment Variables
+  - Verifying Spring Boot Configuration
+- level1: OpaqueTokenIntrospector
+  level2:
+  - What OpaqueTokenIntrospector Is
+  - Invoking Token Introspection
+  - SpringOpaqueTokenIntrospector
+  - Sending Introspection Requests
+  - Parsing Introspection Responses
+  - Creating Authentication Objects
+  - Handling Inactive Tokens
+  - Customizing the Introspector
+  - Decorating the Introspector
+  - Testing the Introspector
+- level1: Bearer Token Filter
+  level2:
+  - Reading the Authorization Header
+  - BearerTokenResolver
+  - Default Resolver
+  - Custom Resolver
+  - Missing Tokens
+  - Invalid Authentication Schemes
+  - Duplicate Authorization Headers
+  - Filter Chain Order
+  - Anonymous Requests
+  - Diagnosing Filter Failures
+- level1: Principals and Authorities
+  level2:
+  - Authentication Principal
+  - Principal Name
+  - Principal Attributes
+  - Mapping Scopes to Authorities
+  - The SCOPE_ Prefix
+  - Authority Mapping
+  - Custom Authority Converter
+  - Accessing Principal in Controllers
+  - Accessing Principal in Method Security
+  - Testing Authorization Rules
+- level1: Custom Introspector
+  level2:
+  - When a Custom Introspector Is Needed
+  - Calling via HTTP Client
+  - Calling via WebClient
+  - Calling via RestClient
+  - Parsing Custom Responses
+  - Mapping Introspection Errors
+  - Adding Authorities
+  - Adding Principal Attributes
+  - Wrapping the Standard Introspector
+  - Preserving the Custom Contract
+- level1: Remote Call Resilience
+  level2:
+  - Introspection Timeouts
+  - Connection Timeout
+  - Read Timeout
+  - Retrying Introspection
+  - Circuit Breaker
+  - Bulkhead
+  - Safe Fallbacks
+  - Rate-Limiting Introspection
+  - Handling Authorization Server Downtime
+  - Testing Resilience
+- level1: Introspection Caching
+  level2:
+  - Why Caching Is Needed
+  - Caching Active Responses
+  - Caching Inactive Responses
+  - Cache TTL
+  - Invalidation on Revocation
+  - Caching by Token Hash
+  - Distributed Caching
+  - Stale Authorization Risks
+  - Cache Stampede
+  - Measuring Cache Effectiveness
+- level1: Multiple Resource Servers
+  level2:
+  - Multi-API Architecture
+  - Participating Resource Servers
+  - Per-Server Introspection Configuration
+  - Per-API Audiences
+  - Per-API Scopes
+  - Sharing the Token Store
+  - Caching Across Resource Servers
+  - Synchronizing Revocation
+  - Boundaries Between APIs
+  - Testing Multi-Resource Setups
+- level1: Multi-Tenancy
+  level2:
+  - Tenant Context in Tokens
+  - Per-Tenant Issuers
+  - Per-Tenant Clients
+  - Per-Tenant Introspection
+  - Per-Tenant Scopes
+  - Per-Tenant Audiences
+  - Isolating the Token Store
+  - Isolating Caches
+  - Preventing Tenant Confusion
+  - Testing Tenant Isolation
+- level1: Error Semantics
+  level2:
+  - 401 Unauthorized
+  - 403 Forbidden
+  - Missing Bearer Token
+  - Invalid Token
+  - Expired Token
+  - Insufficient Scope
+  - Access Token Past Expiration
+  - Authorization Server Errors
+  - Consistent Error Responses
+  - Avoiding Sensitive Detail Leakage
+- level1: Testing Opaque Tokens
+  level2:
+  - Testing Active Tokens
+  - Testing Inactive Tokens
+  - Testing Expired Tokens
+  - Testing Scopes
+  - Testing Audience
+  - Testing Revocation
+  - Testing Timeouts
+  - Testing Retries
+  - Testing Caching
+  - Testing Error Responses
+- level1: Testing Spring Security
+  level2:
+  - MockMvc with Bearer Tokens
+  - WebTestClient with Bearer Tokens
+  - Mock Introspection Server
+  - TestSecurityContext
+  - Testing Method Security
+  - Testing Authority Mapping
+  - Testing Custom Introspectors
+  - Testing Filter Chains
+  - Testing Multiple Tenants
+  - End-to-End Integration Testing
+- level1: Observability
+  level2:
+  - Introspection Metrics
+  - Active Token Metrics
+  - Inactive Token Metrics
+  - Latency Metrics
+  - Timeout Metrics
+  - Cache Hit Metrics
+  - Tracing Request Validation
+  - Keeping Tokens Out of Logs
+  - Auditing Revocations
+  - Alerting on Authorization Server Health
+- level1: Performance
+  level2:
+  - Remote Introspection Overhead
+  - Request Validation Latency
+  - Resource Server Throughput
+  - Connection Pooling
+  - Cache Hit Ratio
+  - Introspection Payload Size
+  - Why Batching Does Not Fit
+  - Parallel Requests
+  - Load Testing Validation
+  - Optimizing the Token Hot Path
+- level1: Operations
+  level2:
+  - Production Configuration
+  - Secret Management
+  - Certificate Management
+  - Monitoring the Token Store
+  - Monitoring Introspection
+  - Authorization Server Runbook
+  - Resource Server Runbook
+  - Handling Emergency Revocations
+  - Backup and Restore
+  - Post-Deployment Verification
+- level1: Migration
+  level2:
+  - Migrating from JWT to Opaque Tokens
+  - Migrating from Opaque Tokens to JWT
+  - Dual Validation
+  - Dual Issuance
+  - Incremental Client Migration
+  - Migrating Resource Servers
+  - Reconciling Permissions
+  - Rolling Back Migrations
+  - Deprecating Legacy Formats
+  - Compatibility Testing
+- level1: Token Anti-Patterns
+  level2:
+  - Storing Tokens in Plaintext
+  - Sending Tokens in Query Strings
+  - Logging Full Tokens
+  - Caching for Too Long
+  - Skipping Audience Validation
+  - Unbounded Scopes
+  - Unbounded Retries
+  - Accepting Tokens After Revocation
+  - Swallowing Authorization Server Errors
+  - Using Opaque Tokens Without Justification
+- level1: Token Security Design
+  level2:
+  - Identifying Protected Assets
+  - Choosing the Token Type
+  - Choosing Token Lifetimes
+  - Designing Scopes
+  - Designing Audiences
+  - Designing the Introspection Mechanism
+  - Designing Caching
+  - Designing Revocation
+  - Designing Observability
+  - Recording Architecture Decisions
+- level1: Hands-On Project
+  level2:
+  - Building the Authorization Server
+  - Issuing Opaque Tokens
+  - Storing Tokens Securely
+  - Creating the Introspection Endpoint
+  - Configuring the Resource Server
+  - Mapping Scopes to Authorities
+  - Adding Token Revocation
+  - Adding Introspection Caching
+  - Adding Security Tests
+  - Adding Observability
+  - Writing Operational Runbooks
+- level1: Opaque Token Summary
+  level2:
+  - Concept Map
+  - End-to-End Client-to-Resource Flow
+  - Validation Checklist
+  - Security Checklist
+  - Operations Checklist
+  - Next Learning Steps

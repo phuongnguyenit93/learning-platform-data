@@ -1,0 +1,420 @@
+menu:
+- level1: Functional Mental Model
+  level2:
+  - What functional programming is and how it structures programs
+  - Problems of mutable state and hidden dependencies
+  - Viewing a program as data transformations through functions
+  - 'Terminology map: pure functions, immutability, higher-order functions, and composition'
+  - Comparing imperative and functional solutions to the same problem
+  - Relationships among functional, declarative, and object-oriented programming
+  - Distinguishing functional style from merely using lambdas
+  - Purely functional languages vs. multi-paradigm languages
+  - Learning path from simple transformations to application design
+- level1: Functions and Expressions
+  level2:
+  - Domain, codomain, and the meaning of a function signature
+  - Distinguishing mathematical functions, program functions, and methods
+  - Value-producing expressions vs. control-flow statements
+  - Explicit inputs, return values, and external dependencies
+  - Total functions vs. partial functions
+  - Designing input domains to represent valid preconditions
+  - Identity and constant functions and their role in composition
+  - Zero-arg functions, multi-arg functions, and input representations
+  - Anonymous vs. named functions and choosing for readability
+  - Lexical scope and variable resolution
+  - Function values, object identity, and function equality semantics
+- level1: Purity and Referential Transparency
+  level2:
+  - 'Pure functions: output depends only on inputs with no side effects'
+  - Determinism and why consistent output alone is not purity
+  - Referential transparency and expression substitution
+  - Side effects from mutating data, performing I/O, or throwing exceptions
+  - Hidden dependencies on clocks, randomness, config, and globals
+  - Turning hidden dependencies into explicit parameters for control
+  - Controlled local mutation vs. observable external mutation
+  - Side effects from reading mutable state and environment instability
+  - Boundary between conceptual purity and runtime execution
+  - Benefits for reasoning, reuse, and testing
+  - Spotting hidden side effects in getters, callbacks, and pipelines
+- level1: Immutability and Persistent Data
+  level2:
+  - What immutability is and how it differs from single-assignment variables
+  - Shallow immutability, deep immutability, and object graphs
+  - Reference aliasing and unexpected mutation through another handle
+  - Designing value objects and value-based equality rules
+  - Defensive copying when accepting or returning mutable data
+  - Read-only views, unmodifiable collections, and truly immutable data
+  - Creating new data versions instead of mutating in place
+  - Persistent data structures and structural sharing
+  - Cost of copying, structural sharing, and retaining old versions
+  - Updating nested data and the limits of manual copying
+  - Data lenses and get-update composition laws
+  - Choosing full immutability vs. encapsulated local mutation
+- level1: Higher-Order Functions and Closures
+  level2:
+  - What it means for functions to be first-class values
+  - Higher-order functions accepting or returning functions
+  - Passing behavior as parameters instead of hardcoded conditionals
+  - Returning functions to specialize behavior
+  - 'Closures: functions paired with their captured environment'
+  - Capturing values vs. capturing references and mutable-state hazards
+  - Function factories and configuring behavior per context
+  - Higher-order functions in filtering, sorting, validation, and error handling
+  - Distinguishing callbacks from asynchrony and from purity
+  - Avoiding hidden dependencies and unintended object retention in closures
+- level1: Function Composition
+  level2:
+  - Function composition and input-output type alignment
+  - Composition direction and reading a transformation chain
+  - Data pipelines and separating steps by responsibility
+  - Associativity and the role of the identity function
+  - Multi-parameter functions and obstacles to direct composition
+  - 'Currying: representing multi-arg functions as chains of single-arg functions'
+  - Partial application and how it differs from currying
+  - Reordering parameters to ease specialization and reuse
+  - Composing predicates with and, or, and not
+  - Composing projections, comparators, and sorting rules
+  - Fallible composition and chaining results within a context
+  - Balancing small functions, clear names, and pipeline length
+- level1: Types and Data Modeling
+  level2:
+  - Data types as value sets and transformation contracts
+  - Product types for combining multiple data components
+  - Sum types for representing mutually exclusive alternatives
+  - Modeling business states with types instead of multiple boolean flags
+  - Making illegal states unrepresentable through type design
+  - Distinguishing primitives, value objects, and business identifiers
+  - Recursive types for modeling lists, trees, and expressions
+  - Pattern matching and exhaustiveness checking across cases
+  - Parametric polymorphism and generic functions
+  - Function types, variance relationships, and limits of generality
+  - Type classes as type-indexed behavior and encoding options
+  - Explicit data models instead of null, error codes, and sentinel values
+- level1: Recursion
+  level2:
+  - What recursion is and how it mirrors recursive data definitions
+  - Base cases, recursive steps, and termination conditions
+  - Recursion over numbers, lists, trees, and sum types
+  - Proving correctness using invariants and induction
+  - Tail recursion and conditions for tail-call optimization
+  - Stack limits in Java and the risk of StackOverflowError
+  - Converting recursion into iteration with explicit state
+  - Trampolining to drive computation steps without growing the stack
+  - Divide-and-conquer, call trees, and redundant recomputation costs
+  - Memoization for reusing results and when it applies
+  - When recursion, folds, or loops yield clearer code
+- level1: Collection Transformations
+  level2:
+  - Mapping (map) to transform elements while preserving structure
+  - Filtering (filter) by predicate without mutating the source
+  - Flattening (flatten) and flatMap on nested data
+  - Distinguishing one-to-one, one-to-many, and many-to-one transformations
+  - Pairing two sequences positionally with zip and mismatch policies
+  - Taking, dropping, and slicing sequences by count or predicate
+  - Searching elements and checking existence, all, or none predicates
+  - Deduplicating, sorting, and the impact of equality semantics
+  - Grouping, partitioning, and indexing by key
+  - Cartesian products and expanding multi-dimensional combinations
+  - Preserving vs. altering order and its impact on result semantics
+  - Combining transformations into a readable processing flow
+- level1: Folding and Accumulation
+  level2:
+  - Folding (fold) to reduce a data structure to a single result
+  - Left folds, right folds, and element association order
+  - Initial seed values and behavior on empty collections
+  - Distinguishing fold, reduce, and mutable-container accumulation
+  - Designing meaningful accumulator state types
+  - Scan to retain intermediate accumulated results
+  - Expressing count, sum, extrema, and grouping as folds
+  - Associativity and conditions for splitting and merging work
+  - Folding over trees and recursive data types
+  - Side effects inside accumulators and shared-state hazards
+  - Choosing specialized folds over an overloaded multi-purpose accumulator
+- level1: Evaluation Strategies and Laziness
+  level2:
+  - Eager evaluation vs. lazy evaluation
+  - Deferring computation with thunks or lazy data structures
+  - Call-by-value, call-by-name, and call-by-need
+  - When is a deferred computation actually forced?
+  - Short-circuit evaluation and avoiding unnecessary computation
+  - Infinite sequences and finite consumption conditions
+  - Recomputation, memoized thunks, and semantic differences
+  - Deferred side effects and how they alter observable order
+  - Retaining references in lazy chains and memory leak risks
+  - Releasing resources when deferred computations complete or cancel
+  - Choosing eager vs. lazy evaluation based on cost and clarity
+- level1: Formal Foundations
+  level2:
+  - Lambda calculus and modeling computation with functions
+  - Variables, lambda abstractions, and function application
+  - Free variables, bound variables, and lexical scope
+  - Renaming bound variables via alpha-conversion
+  - Substituting expressions via beta-reduction
+  - Eta-conversion and its applicability conditions
+  - Reduction orders, termination, and non-terminating terms
+  - Conceptual encoding of values and choices using functions
+  - Fixed-point combinators and expressing recursion
+  - Connecting untyped lambda calculus to typed lambdas in real languages
+- level1: Algebraic Structures and Laws
+  level2:
+  - Why algebraic laws matter when designing generic transformations
+  - Closure, associativity, commutativity, and idempotence
+  - 'Semigroup: associative combining operations'
+  - 'Monoid: adding an identity element to handle empty cases'
+  - Examples with numbers, strings, lists, and predicate combinators
+  - Non-commutative operations and the need to preserve order
+  - Floating-point arithmetic and limits of relying on associativity
+  - Homomorphisms and preserving structure across transformations
+  - Using laws as a foundation for refactoring and parallelization
+  - Distinguishing algebraic structures, API interfaces, and concrete implementations
+- level1: Functor
+  level2:
+  - The problem of transforming a value inside a context
+  - Functor and structure-preserving map
+  - Identity law and composition law
+  - Mapping over lists, optional values, and fallible results
+  - Distinguishing map from side-effecting loops
+  - Nested functors and transforming across multiple context layers
+  - Distinguishing an API named map from a law-abiding Functor
+  - Practical value of Functor without overusing jargon
+- level1: Applicative
+  level2:
+  - Combining independent computations within the same context
+  - Lifting pure values into a context with pure
+  - Applying functions inside a context and the role of ap
+  - Lifting multi-argument functions with map2 or equivalents
+  - Recognizing the Applicative laws
+  - Accumulating multiple validation errors instead of failing fast
+  - Traverse and sequence for flipping structures and contexts
+  - Data independence and why Applicative does not guarantee parallelism
+  - Relationships among Applicative, Functor, and combining contexts
+- level1: Monad
+  level2:
+  - Chaining computations where the next step depends on the previous result
+  - Monad and sequencing with flatMap or bind
+  - Wrapping values in a context while avoiding redundant nesting
+  - Left identity, right identity, and associativity laws
+  - Distinguishing map, flatMap, and flatten by type signature
+  - Chaining steps that may be absent or fail
+  - Chaining multi-result choices with lists
+  - Reader context for configuration and read-only dependencies
+  - State context for threading state updates explicitly
+  - Writer context for accumulating logs or metadata alongside results
+  - Composing multiple contexts and managing resulting complexity
+  - Distinguishing Monad from asynchrony, side effects, or a specific class
+- level1: Errors and Missing Values
+  level2:
+  - Representing absence with optional types instead of null
+  - Distinguishing empty results, invalid input, and runtime failures
+  - Result or Either models for returning success or failure
+  - Designing structured error types that preserve domain context
+  - Transforming successful outcomes without losing errors
+  - Failing fast on first error vs. accumulating independent errors
+  - Error recovery, default fallbacks, and alternative branches
+  - Lifting throwing functions into result-returning functions
+  - Setting conversion boundaries between error types and exceptions
+  - Collecting outcomes when processing multiple fallible items
+  - Avoiding swallowed errors or collapsing all failures into absence
+- level1: State and Side Effects
+  level2:
+  - Modeling state transitions as functions from old state to new state
+  - Separating business results from updated state
+  - Passing configuration and service dependencies as explicit inputs
+  - Replacing clocks and random sources with controllable dependencies
+  - Describing I/O operations as data before execution
+  - The IO type and building descriptions vs. running effects
+  - Ordering side effects when composing steps
+  - Resource management across acquire, use, and release phases
+  - Handling exceptions and cancellation in resource lifecycles
+  - Encapsulating local mutation behind a pure interface
+  - Distinguishing controlled side effects from eliminating all mutation
+  - Limits of tracking side effects in Java's type system
+- level1: Functional Design
+  level2:
+  - 'Functional core, imperative shell: separating decisions from execution'
+  - Designing use cases as input data, pure decisions, and output actions
+  - Returning lists of actions to execute instead of performing them inline
+  - Keeping business rules independent of databases, networks, and UI
+  - Separating decoding, validation, transformation, and encoding
+  - Composing multi-step flows with meaningful intermediate types
+  - Choosing function boundaries by domain concepts rather than line count
+  - Designing functional APIs with clear names, types, and parameter order
+  - Managing dependencies with functions, objects, or read-only environments
+  - Updating nested data while keeping models easy to understand
+  - Balancing generality against readability and current requirements
+- level1: Lambdas in Java
+  level2:
+  - Lambda syntax with expression bodies vs. block bodies
+  - 'Target typing: how the expected type defines a lambda''s meaning'
+  - Parameter and return type inference and using var in lambdas
+  - Rules for capturing final or effectively final local variables
+  - Why captured objects can still mutate even when references are final
+  - Meaning of this, lexical scope, and differences from anonymous classes
+  - Static, instance, and constructor method references
+  - Bound vs. unbound instance method references
+  - Overload resolution, casting, and ambiguous lambda cases
+  - Checked exceptions and constraints from functional interface signatures
+  - Identity, serialization, and assumptions to avoid on lambda instances
+  - Choosing lambdas, method references, or named methods for readability
+- level1: Java Functional Interfaces
+  level2:
+  - Functional interfaces and Single Abstract Method (SAM) semantics
+  - '@FunctionalInterface and compile-time contract checking'
+  - Function, BiFunction, and input-output transformations
+  - Predicate, BiPredicate, and representing conditions
+  - Supplier for providing values or deferring computation
+  - Consumer, BiConsumer, and void-returning side effects
+  - UnaryOperator and BinaryOperator for same-type operations
+  - Primitive specializations and reducing boxing overhead
+  - compose, andThen, and composition order
+  - and, or, negate, and short-circuiting predicate evaluation
+  - Comparator and composing sorting criteria
+  - Designing domain-specific functional interfaces when standard ones fall short
+  - Exception adapters and preserving root-cause policies
+- level1: Java Data Modeling
+  level2:
+  - Records for data modeling and shallow immutability limits
+  - Validating invariants in value-object compact constructors
+  - Defensive copying for arrays, lists, and nested properties
+  - Sealed classes and interfaces for finite closed alternatives
+  - Pattern matching and switch over data variants
+  - Representing pairs, tuples, and intermediate results with named types
+  - Building Option or Result types with records and sealed interfaces
+  - Generics, wildcards, and PECS rules when accepting or returning functions
+  - Limits of expressing higher-kinded types and type classes in Java
+  - equals, hashCode, and value contracts when used as collection keys
+  - Immutable collections, unmodifiable views, and mutable backing sources
+  - Bridging immutable domain models with mutable library objects
+- level1: Java Stream API
+  level2:
+  - Streams as data-processing pipelines vs. Collections
+  - Data sources, intermediate operations, and terminal operations
+  - Laziness and when element traversal actually begins
+  - map, filter, and decoupling transformation logic from sources
+  - flatMap and mapMulti for one-to-many element expansion
+  - limit, skip, takeWhile, and dropWhile for sequence slicing
+  - sorted, distinct, and the cost of stateful operations
+  - findFirst, findAny, match, and short-circuiting termination
+  - reduce and requirements for associativity and identity elements
+  - collect vs. mutating a shared accumulator
+  - Encounter order, forEach, and forEachOrdered
+  - Non-interference with sources and avoiding stateful behavioral parameters
+  - Single-use Stream limits and closing resource-backed streams
+  - Primitive streams, boxing overhead, and conversions between streams
+  - Appropriate scope for Streams vs. when loops are clearer
+- level1: Collectors
+  level2:
+  - How Collector describes result accumulation and finalization
+  - Supplier, accumulator, combiner, and finisher
+  - 'Characteristics: IDENTITY_FINISH, UNORDERED, and CONCURRENT'
+  - Collecting into lists, sets, or custom containers
+  - 'toMap: handling duplicate keys and choosing map implementations'
+  - groupingBy and downstream collectors
+  - partitioningBy for binary predicate splitting
+  - mapping, flatMapping, filtering, and collectingAndThen
+  - counting, summing, averaging, and summary statistics
+  - teeing to compute two results in a single pass
+  - Building custom Collectors and proving combiner correctness
+  - Equivalence between sequential and parallel collection
+  - Mutability, ordering, and result contracts of collected outputs
+- level1: Optional
+  level2:
+  - Optional for representing potentially absent return values and usage limits
+  - of, ofNullable, empty, and choosing factory methods by contract
+  - map, flatMap, and filter on optional values
+  - orElse vs. orElseGet and evaluation timing differences
+  - or, orElseThrow, and designing fallback or failure paths
+  - ifPresent, ifPresentOrElse, and side-effect boundaries
+  - Combining Optional with Stream without unsafe get calls
+  - Handling multiple dependent or independent Optional values
+  - Null handling quirks and limits against functional laws
+  - Optional values vs. object fields, API contracts, and persistence
+  - Avoiding nested Optionals and distinguishing absence from domain errors
+- level1: Integrating with Object-Oriented Code
+  level2:
+  - Using objects to encapsulate boundaries and functions for transformations
+  - Pure methods inside an object-oriented domain model
+  - Strategy pattern via objects vs. function parameters
+  - Factory, Template Method, and higher-order function alternatives
+  - Dependency injection via constructors, interfaces, or function parameters
+  - Designing value objects instead of unnecessarily stateful entities
+  - Splitting side-effect-heavy services into pure cores and orchestrators
+  - Applying functional techniques in Spring apps while keeping bean lifecycles clear
+  - Wrapping mutable libraries behind immutable data boundaries
+  - Incremental refactoring while preserving existing application behavior
+- level1: Concurrency and Parallelism
+  level2:
+  - Why pure functions and immutable data reduce shared-state hazards
+  - Distinguishing thread safety, determinism, and parallelism
+  - Associative combining operations and data-splitting preconditions
+  - Ordering guarantees and trade-offs in parallel processing
+  - Parallel Streams, work splitting, and the role of Spliterator
+  - Blocking operations, the common ForkJoinPool, and parallelStream limits
+  - Side effects, shared accumulators, and race conditions in pipelines
+  - 'CompletableFuture: thenApply, thenCompose, and combining independent tasks'
+  - Error propagation, timeouts, and canceling asynchronous work
+  - Distinguishing functional, asynchronous, event-driven, and reactive models
+  - Verifying equivalence between sequential and parallel results
+- level1: Testing Functional Code
+  level2:
+  - Testing pure functions with meaningful inputs and expected outputs
+  - Input domain partitioning, boundary values, and empty cases
+  - Property-based testing
+  - Generating valid inputs and shrinking failing counterexamples
+  - Verifying identity, composition, and associativity laws
+  - Testing immutability and detecting source data mutation
+  - Testing Functor, Applicative, and Monad laws for custom types
+  - Metamorphic and relational testing when exact outputs are hard to specify
+  - Controlling time, randomness, and I/O at side-effect boundaries
+  - Contract testing for adapters and integration boundaries
+  - Testing merge operations across different data-splitting patterns
+  - Keeping tests behavior-focused rather than mirroring implementation details
+- level1: Performance and Resources
+  level2:
+  - Trade-offs among immutability, copying, and local mutation
+  - Structural sharing and memory cost of retaining multiple data versions
+  - Lambdas, boxing, temporary objects, and allocation pressure
+  - Stream pipeline overhead vs. loops on realistic datasets
+  - Recursion depth, stack frames, and choosing suitable algorithms
+  - 'Memoization: key design, memory bounds, and cache eviction'
+  - Memoization under multithreading and mutable inputs
+  - Laziness causing reference retention and repeated evaluation
+  - Fusing multiple transformations to avoid intermediate allocations
+  - Evaluating parallel overhead by dataset size and per-element cost
+  - Benchmarking with JMH, JVM warm-up, and avoiding misleading results
+  - Balancing optimizations against data contracts and clarity
+- level1: Debugging and Readability
+  level2:
+  - Naming transformations after domain semantics
+  - Inspecting intermediate values without altering pipeline meaning
+  - Reading lambda stack traces and locating failing transformations
+  - Limitations of peek and diagnostic side effects
+  - Breaking long pipelines into named functions with clear input-output types
+  - Spotting over-abstraction, deeply nested wrappers, and cryptic names
+  - Preserving error context, offending inputs, and failure locations
+  - Assessing maintainability across teams with mixed FP familiarity
+- level1: Hands-On Practice
+  level2:
+  - Refactoring filtering and mapping loops into pure functions
+  - Designing an invoice model with immutable value objects and pricing rules
+  - Composing validation predicates and sorting criteria
+  - Modeling an order workflow with sum types and state transitions
+  - Accumulating multiple form validation errors with Applicative
+  - Chaining dependent calculations with Result and flatMap
+  - Evaluating expression trees with recursion, pattern matching, and folds
+  - Loading external data via adapters while keeping the transformation core pure
+  - Implementing a custom Collector and testing across split boundaries
+  - Refactoring a side-effecting service into functional core and imperative shell
+  - Benchmarking sequential Streams, parallel Streams, and loops
+  - Testing algebraic laws and generators for a custom type or transformation
+- level1: Design Review
+  level2:
+  - From business requirements to data types and function signatures
+  - Mapping transformation flows alongside state and side-effect boundaries
+  - Evaluating totality, purity, and composability
+  - Verifying required laws before refactoring or parallelizing
+  - Spotting side-effecting lambdas, fake map chains, and Optional misuse
+  - When to choose higher-order functions, strategy objects, or loops
+  - When a custom context type or external FP library is justified
+  - Incrementally migrating imperative code while preserving observable behavior
+  - Self-reviewing with explicit models, tests, and runtime measurements

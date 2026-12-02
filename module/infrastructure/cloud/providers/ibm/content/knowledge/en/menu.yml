@@ -1,0 +1,403 @@
+menu:
+- level1: IBM Cloud Fundamentals
+  level2:
+  - What IBM Cloud Is and Core Service Categories
+  - IaaS, PaaS, and Managed Services on IBM Cloud
+  - Shared Responsibility Between IBM Cloud and Customers
+  - Regions, Zones, and Multi-Zone Region Architecture
+  - Global, Regional, and Zonal Resource Scopes
+  - Navigating the IBM Cloud Catalog and Selecting Services
+  - CRNs, Resource Instances, and Resource Relationships
+  - Public Endpoints, Private Endpoints, and Service Access Paths
+  - Building a Learning Roadmap and IBM Cloud Lab Environment
+- level1: Accounts and Organization
+  level2:
+  - Creating an Account and Configuring Billing
+  - Distinguishing Account Tiers, Service Plans, and Trial Limits
+  - Organizing Resources with Resource Groups
+  - IBM Cloud Enterprise and Account Group Hierarchies
+  - Inviting Members and Managing User Lifecycles
+  - Naming Conventions, Tagging, and Environment Isolation
+  - Finding Resources with Resource List and Global Search
+  - Transferring Ownership and Emergency Account Controls
+- level1: Identity and IAM
+  level2:
+  - IBMid Authentication Flow and IBM Cloud IAM
+  - Distinguishing Platform Roles and Service Roles
+  - Designing Resource-Scoped IAM Policies
+  - Managing Users with Access Groups
+  - Service IDs and Application Identities
+  - Creating, Protecting, and Rotating API Keys
+  - Trusted Profiles and Secretless Access Without Long-Lived API Keys
+  - Service-to-Service Authorizations in IBM Cloud
+  - Enterprise Identity Federation and Multi-Factor Authentication
+  - Designing Least-Privilege Access for Dev and Ops Teams
+  - Checking Effective Permissions and Troubleshooting IAM Denials
+- level1: CLI, APIs, and SDKs
+  level2:
+  - Installing the IBM Cloud CLI and Managing Plugins
+  - Logging In via CLI and Targeting Account, Region, and Resource Group
+  - Using IBM Cloud Shell for Administrative Tasks
+  - Calling REST APIs with IAM Access Tokens
+  - Working with the Resource Controller API
+  - Creating Service Credentials and Choosing Auth Methods
+  - Initializing IBM Cloud SDKs in Java Applications
+  - Configuring Endpoints, Timeouts, Retries, and Pagination
+  - Automating CLI Tasks with JSON Output and Exit Codes
+- level1: VPC Networking
+  level2:
+  - Components and Isolation Boundaries of IBM Cloud VPC
+  - Planning IP Addressing and Zonal Subnets
+  - Creating a VPC and Distributing Subnets for Multi-Tier Apps
+  - Security Groups and Network Interface Rules
+  - Network ACLs and Subnet-Level Traffic Controls
+  - Routing Tables and Traffic Path Design
+  - Floating IPs and Inbound VM Access
+  - Public Gateways and Outbound Subnet Connectivity
+  - Virtual Private Endpoints for Private Service Access
+  - Flow Logs and Analyzing VPC Connectivity
+  - Designing Multi-Zone VPCs for Production
+- level1: Classic Infrastructure
+  level2:
+  - IBM Cloud Classic Infrastructure Architecture
+  - Public Networks, Private Networks, and VLANs
+  - Subnets and IP Addressing in Classic Infrastructure
+  - Virtual Servers and Bare Metal in Classic
+  - VRF and Classic Network Segmentation
+  - Managing Classic Infrastructure Permissions and Access
+  - Connecting Classic Resources to VPC Environments
+  - Assessing and Planning Workload Migrations from Classic
+- level1: Connectivity and Traffic Distribution
+  level2:
+  - Managing DNS Records for Applications on IBM Cloud
+  - IBM Cloud DNS Services and Private Name Resolution
+  - IBM Cloud Internet Services for DNS, CDN, and Edge Protection
+  - Choosing Application Load Balancer vs. Network Load Balancer
+  - Configuring Listeners, Backend Pools, and Health Checks
+  - TLS Termination and Traffic Management at the Load Balancer
+  - Site-to-Site VPN Between VPC and Corporate Networks
+  - Client-to-Site VPN for Remote Administrative Access
+  - IBM Cloud Direct Link and Dedicated Network Connectivity
+  - IBM Cloud Transit Gateway and Multi-Network Interconnect
+  - Designing DNS, Routing, and Connectivity for Hybrid Architectures
+  - Diagnosing Name Resolution Failures and Inter-Network Drops
+- level1: VPC Virtual Servers
+  level2:
+  - Choosing Virtual Server Profiles by CPU, RAM, and Workload
+  - OS Images, Custom Images, and Image Lifecycle
+  - SSH Keys and Secure VM Administrative Access
+  - Bootstrapping VMs with User Data and cloud-init
+  - Boot Volumes, Data Volumes, and Network Interfaces
+  - Instance Templates, Instance Groups, and Autoscaling
+  - Distributing Instances Across Zones Behind Load Balancers
+  - Maintaining, Resizing, and Replacing Instances
+  - OS Hardening and Patch Management
+  - Evaluating Performance and Troubleshooting Virtual Servers
+- level1: Bare Metal, Power, and HPC
+  level2:
+  - Choosing Bare Metal for Dedicated Hardware Workloads
+  - Provisioning and Managing Bare Metal Servers
+  - IBM Power Virtual Server Core Concepts
+  - Workspaces, Images, and Virtual Servers in PowerVS
+  - Networking and Storage Connectivity for PowerVS
+  - Planning AIX, IBM i, and Linux Workloads on Power
+  - Selecting Accelerators for GPU Workloads
+  - Designing HPC Clusters and Managing Compute Data
+  - Evaluating Cost, Capacity, and Availability of Specialized Compute
+- level1: Cloud Object Storage
+  level2:
+  - IBM Cloud Object Storage Architecture and Bucket Model
+  - Choosing Storage Locations and Resiliency Tiers
+  - Storage Classes and Access-Frequency Strategies
+  - Creating Buckets and Managing Access with IAM
+  - Selecting Endpoints and S3-Compatible Credentials
+  - Uploads, Downloads, Multipart Uploads, and Integrity Checks
+  - Object Versioning and Restoring Prior Versions
+  - Lifecycle Rules and Automated Data Expiration
+  - Retention Policies and Protecting Data from Accidental Deletion
+  - Data Encryption and Customer-Managed Key Integration
+  - Temporary Access via Presigned URLs
+  - Designing Replication and Recovery for Object Storage
+- level1: Block and File Storage
+  level2:
+  - Distinguishing Block Storage, File Storage, and Object Storage
+  - Creating and Attaching Block Storage for VPC to Virtual Servers
+  - Choosing Capacity, IOPS, and Throughput for Block Volumes
+  - Filesystems, Mounting, and Managing Volumes in the OS
+  - Snapshots and Restoring Block Volumes
+  - File Storage for VPC and NFS Access
+  - Mount Targets, Access Permissions, and Securing File Shares
+  - Shared Storage for Multi-Instance Applications
+  - CSI Integration and Persistent Volumes for Containers
+  - Evaluating Storage Latency, Performance, and Cost
+- level1: Container Registry
+  level2:
+  - IBM Cloud Container Registry and Namespace Structure
+  - Logging Into the Registry via CLI and Service Identities
+  - Building, Tagging, Pushing, and Pulling Container Images
+  - Managing Image Digests and Release Immutability
+  - Sharing Image Access Across Teams and Environments
+  - Scanning Container Images for Vulnerabilities and Remediation
+  - Image Retention Policies and Cleaning Up Old Versions
+  - Connecting Registry to Kubernetes, OpenShift, and Code Engine
+- level1: IBM Kubernetes Service
+  level2:
+  - Control Plane and Worker Architecture of IBM Kubernetes Service
+  - Selecting Cluster Types, Kubernetes Versions, and Networking
+  - Worker Pools and Multi-Zone Worker Distribution
+  - Configuring kubectl and Cluster Access Control
+  - Deploying Deployments, Services, and ConfigMaps
+  - Managing Secrets and Connecting to IBM Cloud Services
+  - Ingress, DNS, and TLS for Cluster Applications
+  - PersistentVolumeClaims and Persistent Storage
+  - Resource Requests, Limits, and Autoscaling Mechanisms
+  - Network Policies and Workload Protection
+  - Upgrading Clusters, Workers, and Add-ons
+  - Checking Cluster Health and Recovering Workloads
+- level1: OpenShift on IBM Cloud
+  level2:
+  - Red Hat OpenShift on IBM Cloud and Selection Criteria
+  - Managed OpenShift Cluster Architecture
+  - Projects, Namespaces, and RBAC Authorization
+  - OpenShift Web Console, oc CLI, and Application Deployment
+  - Routes, Ingress, and TLS in OpenShift
+  - Operators and Operator Lifecycle Manager
+  - Building Applications and Managing Images on OpenShift
+  - Security Context Constraints and Workload Privileges
+  - Integrating IBM Cloud Services with OpenShift Applications
+  - Storage and Data Protection for Stateful Workloads
+  - Upgrading, Scaling, and Operating OpenShift Clusters
+- level1: Serverless with Code Engine
+  level2:
+  - IBM Cloud Code Engine and Workload Execution Model
+  - Projects and Code Engine Resource Boundaries
+  - Deploying Applications from Source Code or Container Images
+  - Building Images and Configuring Registry Access
+  - Running Jobs for Background and Batch Processing
+  - Building Functions and Choosing Between Apps, Jobs, and Functions
+  - Configuring Environment Variables, Secrets, and Service Bindings
+  - Autoscaling, Scale-to-Zero, and Cold Start Impact
+  - Custom Domains, TLS, and Application Access Controls
+  - Monitoring Logs, Handling Errors, and Optimizing Code Engine Resources
+- level1: Managed Databases
+  level2:
+  - Choosing Database Services by Data Model
+  - IBM Cloud Databases and Customer Operational Responsibilities
+  - Provisioning PostgreSQL for Transactional Applications
+  - Using MongoDB for Document Data
+  - Using Redis for Caching and Low-Latency Data
+  - Service Credentials, TLS, and Private Endpoints for Databases
+  - Connection Pooling and Managing Connection Limits
+  - Scaling Resources and Evaluating Database Performance
+  - Backups, Recovery, and Data Loss Targets
+  - Version Upgrades and Maintenance Window Management
+  - Migrating Data into Managed Database Services
+- level1: Db2 and Cloudant
+  level2:
+  - IBM Db2 on Cloud and Suitable Workloads
+  - Provisioning Db2 and Configuring Application Connectivity
+  - Schemas, Indexes, and Query Optimization in Db2
+  - Access Control, Encryption, and Monitoring in Db2
+  - IBM Cloudant and the JSON Document Model
+  - Documents, Databases, and Key Design in Cloudant
+  - Indexes and Querying Data in Cloudant
+  - Replication, Sync, and Conflict Resolution in Cloudant
+  - Choosing Between Cloudant, Db2, and Other Database Services
+- level1: Data Platforms and Analytics
+  level2:
+  - Designing Analytical Data Flows on IBM Cloud
+  - Cloud Object Storage as a Data Lake Foundation
+  - Data Partitioning and Choosing Storage File Formats
+  - Building Data Ingestion, Transformation, and Validation Pipelines
+  - Batch Processing with Spark on IBM Cloud
+  - watsonx.data and the Lakehouse Architecture
+  - Querying Across Multiple Sources and Optimizing Compute Costs
+  - Data Catalogs, Lineage, and Data Access Governance
+  - Designing Near-Real-Time Data Analytics
+- level1: Messaging and Events
+  level2:
+  - Choosing Queues, Event Streams, and Event Notifications
+  - IBM Event Streams and the Apache Kafka Platform
+  - Creating Topics, Partitions, and Retention Policies
+  - Producers, Consumer Groups, and Offset Management
+  - Application Authentication and Authorization with Event Streams
+  - Designing Message Schemas and Version Compatibility
+  - Retries, Dead-Letter Topics, and Idempotent Message Handling
+  - IBM MQ and the Queue Manager Model
+  - Connecting Applications to IBM MQ with TLS and Proper Identity
+  - IBM Cloud Event Notifications and Alert Routing
+  - Designing Event-Driven Architectures on IBM Cloud
+- level1: Integration and API Management
+  level2:
+  - Role of IBM App Connect in Application Integration
+  - Building Integration Flows Across APIs and Enterprise Systems
+  - Data Mapping and Error Handling in Integration Flows
+  - IBM API Connect and the API Management Lifecycle
+  - Designing and Importing OpenAPI Definitions
+  - Catalogs, Products, Plans, and the Developer Portal
+  - OAuth Authentication, API Keys, and Gateway Policies
+  - Rate Limits, Quotas, and Controlling API Consumption
+  - Versioning, Observability, and Safe API Releases
+  - Connecting Cloud Services to On-Premises Systems
+- level1: AI and watsonx
+  level2:
+  - IBM Cloud AI Ecosystem and the Role of watsonx
+  - Setting Up Projects and Access Controls in watsonx.ai
+  - Selecting Models by Task and Deployment Constraints
+  - Calling Inference APIs and Managing Model Endpoints
+  - Prompt Design, Generation Parameters, and Token Limits
+  - Organizing Knowledge Data and Building RAG Workflows
+  - Integrating AI into Java Applications on IBM Cloud
+  - Evaluating Output Quality, Latency, and Inference Cost
+  - Protecting Input Data and Guardrailing Model Outputs
+  - Monitoring Model Lifecycle and Governance with watsonx.governance
+- level1: Keys, Secrets, and Certificates
+  level2:
+  - Data Encryption Strategy on IBM Cloud
+  - IBM Key Protect and Root Key Management
+  - IBM-Managed Keys vs. Customer-Managed Keys
+  - Importing, Rotating, and Controlling Key Lifecycles
+  - Integrating Key Protect with Storage and Data Services
+  - Hyper Protect Crypto Services for Dedicated Key Control
+  - IBM Cloud Secrets Manager and Secret Management Models
+  - Secret Groups, Access Policies, and Secret Issuance
+  - Rotating Credentials and Updating Applications
+  - Managing TLS Certificates and Renewal Workflows
+  - Revoking Keys and Secrets and Responding to Exposure
+- level1: Security and Compliance
+  level2:
+  - Threat Modeling Systems on IBM Cloud
+  - Defense in Depth from Account Layer to Workloads
+  - Network Segmentation and Service Access Restrictions
+  - Hardening VMs, Containers, and the Software Supply Chain
+  - Protecting Applications with WAF and Edge Traffic Controls
+  - Assessing Security Posture and Configuration on IBM Cloud
+  - Selecting Regions for Data Residency and Classification
+  - Collecting Audit Evidence and Mapping Compliance Controls
+  - Vulnerability Scanning and Remediation Planning
+  - Building Security Incident Response Workflows
+- level1: Monitoring, Logs, and Audits
+  level2:
+  - Distinguishing Metrics, Logs, Traces, and Audit Events
+  - Collecting and Analyzing Metrics with IBM Cloud Monitoring
+  - Collecting, Searching, and Analyzing Logs with IBM Cloud Logs
+  - IBM Cloud Activity Tracker Event Routing for Audit Events
+  - Tracking IAM, Configuration, and Resource Lifecycle Changes
+  - Instrumenting Applications with OpenTelemetry
+  - IBM Instana and Distributed Transaction Tracing
+  - Dashboards, SLIs, SLOs, and Error Budgets
+  - Alerts, Notification Channels, and Alert Triage Workflows
+  - Retention, Access Control, and Observability Cost Management
+  - Correlating Logs, Metrics, and Traces During Incident Investigation
+- level1: Terraform and Schematics
+  level2:
+  - IBM Cloud Terraform Provider and Resource Modeling
+  - Authenticating the Provider with Automation Identities
+  - Managing Variables, Outputs, and Sensitive Data
+  - Remote State, State Locking, and Environment Separation
+  - Building Terraform Modules for IBM Cloud Infrastructure
+  - IBM Cloud Schematics and Workspace Management
+  - Planning and Applying Changes with Schematics
+  - Managing Configuration and Tasks with Schematics Actions
+  - Importing Resources, Detecting Drift, and Syncing State
+  - Managing Provider Versions and Upgrading Modules
+  - Reviewing Plans and Reducing Risk on Changes or Destroys
+- level1: CI/CD and DevSecOps
+  level2:
+  - IBM Cloud Continuous Delivery and Toolchain Structure
+  - Connecting Source Repositories and Designing Pipeline Triggers
+  - Building Pipelines with Tekton
+  - Building, Testing, and Publishing Artifacts
+  - Managing Pipeline Credentials and Permissions
+  - Scanning Source Code, Dependencies, and Container Images
+  - Deploying Across Development, Staging, and Production
+  - Rolling Updates, Canary Releases, and Rollback Strategies
+  - Integrating Terraform Infrastructure Changes into Pipelines
+  - Approval Gates and Release Audit Trails
+- level1: Availability and Recovery
+  level2:
+  - Defining SLAs, SLOs, RTO, and RPO for Applications
+  - Analyzing Single Points of Failure in IBM Cloud Architectures
+  - Designing Multi-Zone Applications and Traffic Balancing
+  - Choosing Cross-Region Disaster Recovery Strategies
+  - Defining Backup Policies by Resource Type
+  - Restoring Virtual Servers, Volumes, and Infrastructure Configs
+  - Restoring Databases and Verifying Data Consistency
+  - Protecting and Recovering Object Storage Data
+  - Building Failover and Failback Runbooks
+  - Rehearsing Recovery Drills and Measuring Actual Recovery Time
+- level1: Cost and FinOps
+  level2:
+  - Reading Pricing Models and Estimating Costs on IBM Cloud
+  - Distinguishing Usage, Billing, and Spend Commitments
+  - Tracking Invoices and Analyzing Service Consumption
+  - Setting Spend Alerts and Preventing Budget Overruns
+  - Allocating Costs by Account, Resource Group, and Tags
+  - Optimizing Compute Profiles, Autoscaling, and Runtime Schedules
+  - Optimizing Storage Classes, Capacity, and Data Lifecycles
+  - Evaluating Data Transfer and Network Connectivity Costs
+  - Budget Forecasting and Selecting Appropriate Purchasing Models
+  - Cleaning Up Forgotten Resources and Verifying Post-Lab Costs
+- level1: Enterprise Governance and Platforms
+  level2:
+  - Designing Landing Zones on IBM Cloud
+  - Structuring Accounts for Multiple Business Units and Environments
+  - Standardizing IAM, Networking, and Logging for New Accounts
+  - Managing Private Catalogs and Approved Service Offerings
+  - Deployable Architectures and Reusable Deployment Patterns
+  - IBM Cloud Projects and Deployment Configuration Management
+  - Enforcing Tagging Conventions and Flagging Non-Compliant Resources
+  - Managing Quotas and Planning Service Limit Increases
+  - Building Workflows for Provisioning, Modifying, and Retiring Resources
+  - Designing Platform Operating Models and Responsibility Boundaries
+- level1: Hybrid Cloud and Migration
+  level2:
+  - Assessing Existing Systems and Classifying Workloads
+  - Choosing Rehost, Replatform, and Refactor on IBM Cloud
+  - Dependency Mapping and Hybrid Connectivity Planning
+  - IBM Cloud Satellite and Managing Services Across Locations
+  - OpenShift as a Hybrid Application Platform
+  - Connecting Identity, Secrets, and Observability Across Environments
+  - Planning Application and Data Migrations
+  - Migrating Power Workloads and Enterprise Systems
+  - Testing Cutover, Rollback, and Post-Migration Sign-Off
+  - Unified Operations Across On-Premises and IBM Cloud
+- level1: Java Application Integration
+  level2:
+  - Designing Spring Boot Applications Using IBM Cloud Services
+  - Loading Configuration, Credentials, and IAM Tokens in Java
+  - Reading and Writing Cloud Object Storage with the Java SDK
+  - Connecting to PostgreSQL and Db2 via JDBC with TLS
+  - Integrating Cloudant via APIs and Java Libraries
+  - Building Kafka Producers and Consumers for Event Streams
+  - Sending and Receiving IBM MQ Messages with JMS
+  - Fetching Secrets from Secrets Manager in Applications
+  - Retries, Timeouts, Circuit Breakers, and Idempotency for Service Calls
+  - Packaging and Deploying Java on Code Engine or OpenShift
+  - Monitoring Java Applications with Metrics, Logs, and Distributed Traces
+- level1: Performance and Troubleshooting
+  level2:
+  - Establishing a Systematic Troubleshooting Methodology on IBM Cloud
+  - Analyzing IAM Token, API Key, and Service Authorization Errors
+  - Diagnosing Endpoint, TLS, DNS, and Routing Failures
+  - Analyzing CPU, Memory, and I/O Bottlenecks on Compute
+  - Troubleshooting Pending Pods, CrashLoopBackOff, and Image Pull Errors
+  - Diagnosing Database Latency and Exhausted Connection Pools
+  - Handling Throttling, Quotas, and Retry-Induced Overload
+  - Running Load Tests and Capacity Planning
+  - Reading Service Notifications and Preparing Technical Support Cases
+  - Root Cause Analysis and Tracking Corrective Actions
+- level1: Capstone Practice
+  level2:
+  - Setting Up a Lab Environment with Account, IAM, and Resource Groups
+  - Deploying a Multi-Tier Application on VPC with Terraform
+  - Building a Spring Boot API Using Object Storage and PostgreSQL
+  - Packaging Java, Pushing Images, and Deploying to Code Engine
+  - Deploying Stateful Applications on Kubernetes or OpenShift
+  - Building an Event-Processing Flow with Event Streams and Java
+  - Designing a Release Pipeline with Security Checks
+  - Integrating Key Protect, Secrets Manager, and Least Privilege
+  - Building Dashboards, Alerts, and Distributed Transaction Traces
+  - Rehearsing a Zone Outage and Recovering from Backups
+  - Evaluating Architecture Across Security, Reliability, and Cost
+  - Revoking Credentials and Cleaning Up All Lab Resources

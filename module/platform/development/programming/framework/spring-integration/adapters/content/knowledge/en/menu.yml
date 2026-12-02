@@ -1,359 +1,359 @@
 menu:
-- level1: Khái niệm adapter
+- level1: Adapter Concepts
   level2:
-  - Vai trò của channel adapter trong kiến trúc messaging
-  - Luồng inbound đưa dữ liệu vào MessageChannel
-  - Luồng outbound gửi message đến hệ thống ngoài
-  - Phân biệt adapter một chiều và gateway hai chiều
-  - Adapter so với service activator và transformer
-  - Ánh xạ message với tài nguyên hoặc giao thức bên ngoài
-  - Vòng đời endpoint và trạng thái hoạt động
-  - Tiêu chí chọn adapter cho một integration flow
-- level1: Kiểu endpoint
+  - Role of channel adapters in messaging architecture
+  - Inbound flows ingesting data into MessageChannel
+  - Outbound flows sending messages to external systems
+  - One-way adapters vs. two-way gateways
+  - Adapters vs. service activators and transformers
+  - Mapping messages to external resources or protocols
+  - Endpoint lifecycle and operational states
+  - Criteria for choosing an adapter in an integration flow
+- level1: Endpoint Types
   level2:
-  - MessageSource và MessageHandler trong adapter
-  - Event-driven consumer trên SubscribableChannel
-  - Polling consumer trên PollableChannel
-  - SourcePollingChannelAdapter cho nguồn dữ liệu
-  - ConsumerEndpointFactoryBean và endpoint ẩn
-  - Endpoint ID và tên bean nội bộ
-  - SmartLifecycle và thứ tự khởi động
-  - Endpoint composite và inner bean
-  - Liên kết adapter với channel đầu vào đầu ra
-- level1: Tạo integration flow
+  - MessageSource and MessageHandler in adapters
+  - Event-driven consumers on SubscribableChannel
+  - Polling consumers on PollableChannel
+  - SourcePollingChannelAdapter for data sources
+  - ConsumerEndpointFactoryBean and implicit endpoints
+  - Endpoint IDs and internal bean names
+  - SmartLifecycle and startup ordering
+  - Composite endpoints and inner beans
+  - Wiring adapters to input and output channels
+- level1: Building Integration Flows
   level2:
-  - IntegrationFlow bằng Java DSL
-  - '@InboundChannelAdapter cho nguồn polling'
-  - '@ServiceActivator làm điểm kết thúc outbound'
-  - '@MessagingGateway gọi integration flow'
-  - Cấu hình adapter bằng XML namespace
-  - Đăng ký adapter như một bean độc lập
-  - Bridge giữa adapter và channel khác
-  - Chọn input-channel và output-channel
-  - Định tuyến flow qua nhiều endpoint
-- level1: Poller
+  - IntegrationFlow with Java DSL
+  - '@InboundChannelAdapter for polling sources'
+  - '@ServiceActivator as an outbound endpoint'
+  - '@MessagingGateway invoking integration flows'
+  - Configuring adapters with XML namespaces
+  - Registering an adapter as a standalone bean
+  - Bridging between adapters and other channels
+  - Selecting input-channel and output-channel
+  - Routing flows across multiple endpoints
+- level1: Pollers
   level2:
-  - Trigger fixed-rate cho polling adapter
-  - Trigger fixed-delay và khác biệt với fixed-rate
-  - Trigger cron cho lịch lấy dữ liệu
-  - initial-delay và thời điểm chạy lần đầu
-  - receive-timeout khi nguồn không có dữ liệu
-  - max-messages-per-poll giới hạn một chu kỳ
-  - Long polling cho nguồn có thao tác chờ
-  - task-executor và xử lý polling bất đồng bộ
-  - Poller error-channel khi tác vụ thất bại
-  - Transaction advice trên poller
-  - Thay đổi poller động bằng Control Bus
-- level1: Adapter file
+  - fixed-rate trigger for polling adapters
+  - fixed-delay trigger and differences from fixed-rate
+  - cron trigger for scheduled data polling
+  - initial-delay and first execution timing
+  - receive-timeout when the source has no data
+  - max-messages-per-poll to limit a polling cycle
+  - Long polling for blocking wait sources
+  - task-executor and asynchronous polling execution
+  - Poller error-channel when tasks fail
+  - Transaction advice on pollers
+  - Modifying pollers dynamically with Control Bus
+- level1: File Adapters
   level2:
-  - File inbound channel adapter đọc thư mục
-  - File outbound channel adapter ghi tệp
-  - File tail adapter đọc tệp đang tăng trưởng
-  - File inbound gateway kết hợp đọc và phản hồi
-  - File outbound gateway thao tác hệ thống tệp
-  - FileListFilter theo tên mẫu và phần mở rộng
-  - RecursiveDirectoryScanner cho thư mục lồng nhau
-  - MetadataStore chống đọc lặp cùng một tệp
-  - FileHeaders và đường dẫn tệp trong message
-  - Temporary file suffix và thao tác nguyên tử
-  - File locking khi nhiều tiến trình cùng đọc
-- level1: Adapter FTP
+  - File inbound channel adapter reading directories
+  - File outbound channel adapter writing files
+  - File tail adapter reading growing files
+  - File inbound gateway combining read and reply
+  - File outbound gateway for filesystem operations
+  - FileListFilter by filename pattern and extension
+  - RecursiveDirectoryScanner for nested directories
+  - MetadataStore to prevent duplicate file reads
+  - FileHeaders and file paths in messages
+  - Temporary file suffix and atomic operations
+  - File locking for concurrent multi-process reads
+- level1: FTP Adapters
   level2:
-  - FTP session factory và kết nối máy chủ
-  - FTP inbound adapter lấy tệp từ máy chủ
-  - FTP outbound adapter đẩy tệp lên máy chủ
-  - FTP outbound gateway thao tác request-reply
-  - Thư mục từ xa và thư mục cục bộ
-  - FTP filter và cơ chế đánh dấu tệp đã lấy
-  - Chế độ active passive và yêu cầu mạng
-  - Cache session và quản lý vòng đời kết nối
-  - Retry reconnect và xử lý lỗi FTP
-  - Xóa hoặc giữ tệp từ xa sau khi lấy
-- level1: Adapter SFTP
+  - FTP session factory and server connections
+  - FTP inbound adapter fetching files from servers
+  - FTP outbound adapter uploading files to servers
+  - FTP outbound gateway for request-reply operations
+  - Remote directories and local directories
+  - FTP filters and fetched-file tracking
+  - Active vs. passive mode and network requirements
+  - Session caching and connection lifecycle management
+  - Retry, reconnect, and FTP error handling
+  - Deleting or keeping remote files after retrieval
+- level1: SFTP Adapters
   level2:
-  - SFTP inbound adapter với khóa SSH
-  - SFTP outbound adapter tải tệp lên
-  - SFTP outbound gateway cho thao tác từ xa
-  - Known hosts và xác minh máy chủ
-  - Private key passphrase và xác thực
-  - RemoteFileTemplate thực hiện thao tác SFTP
-  - SFTP streaming để xử lý không lưu tệp
-  - Rename tệp từ xa sau khi tải thành công
-  - ConcurrentMetadataStore cho nhiều consumer
-  - Retry context khi kết nối SFTP gián đoạn
-- level1: Adapter SMB
+  - SFTP inbound adapter with SSH keys
+  - SFTP outbound adapter for file uploads
+  - SFTP outbound gateway for remote operations
+  - Known hosts and server verification
+  - Private key passphrase and authentication
+  - RemoteFileTemplate for SFTP operations
+  - SFTP streaming for in-memory processing without local files
+  - Renaming remote files after successful upload
+  - ConcurrentMetadataStore for multiple consumers
+  - Retry context when SFTP connections drop
+- level1: SMB Adapters
   level2:
-  - SMB inbound adapter đọc thư mục chia sẻ
-  - SMB outbound adapter ghi vào Windows share
-  - SMB outbound gateway thao tác tài nguyên
-  - Xác thực domain user và credential
-  - SMB session factory và cache session
-  - Đường dẫn UNC và ánh xạ thư mục
-  - Streaming file qua SMB
-  - Filter và metadata cho tệp SMB
-  - Xử lý lock và lỗi quyền truy cập
-  - Đảm bảo idempotency khi quét share
-- level1: Adapter HTTP
+  - SMB inbound adapter reading shared folders
+  - SMB outbound adapter writing to Windows shares
+  - SMB outbound gateway for resource operations
+  - Domain user and credential authentication
+  - SMB session factory and session caching
+  - UNC paths and directory mapping
+  - Streaming files over SMB
+  - Filters and metadata for SMB files
+  - Handling file locks and access permission errors
+  - Ensuring idempotency when scanning shares
+- level1: HTTP Adapters
   level2:
-  - HTTP inbound channel adapter nhận request
-  - HTTP outbound channel adapter gửi one-way request
-  - HTTP inbound gateway nhận request-reply
-  - HTTP outbound gateway gọi dịch vụ và nhận reply
-  - HttpRequestHandlingEndpoint và ánh xạ method
-  - HttpMessageHandler và HttpRequestExecutingMessageHandler
-  - Mapping path method query và header
-  - Payload JSON form-data và multipart
-  - HTTP status code và response entity
-  - Timeout retry và circuit breaker cho HTTP
-  - Xác thực TLS OAuth2 và credential
-  - HTTP error channel và xử lý lỗi từ xa
-- level1: Adapter WebFlux
+  - HTTP inbound channel adapter receiving requests
+  - HTTP outbound channel adapter sending one-way requests
+  - HTTP inbound gateway handling request-reply
+  - HTTP outbound gateway calling services and receiving replies
+  - HttpRequestHandlingEndpoint and method mapping
+  - HttpMessageHandler and HttpRequestExecutingMessageHandler
+  - Mapping path, method, query parameters, and headers
+  - JSON, form-data, and multipart payloads
+  - HTTP status codes and response entities
+  - Timeouts, retries, and circuit breakers for HTTP
+  - TLS, OAuth2, and credential authentication
+  - HTTP error channel and remote error handling
+- level1: WebFlux Adapters
   level2:
   - WebFlux inbound channel adapter
   - WebFlux outbound channel adapter
-  - WebFlux inbound gateway cho request-reply
-  - WebFlux outbound gateway gọi reactive service
-  - Reactive types và backpressure
-  - WebClient và cấu hình connection
-  - Ánh xạ request response trong WebFlux
-  - Streaming response bằng Flux
-  - Timeout retry trong reactive flow
-  - Xử lý lỗi không chặn luồng
-- level1: Adapter WebSocket
+  - WebFlux inbound gateway for request-reply
+  - WebFlux outbound gateway calling reactive services
+  - Reactive types and backpressure
+  - WebClient and connection configuration
+  - Request and response mapping in WebFlux
+  - Streaming responses with Flux
+  - Timeouts and retries in reactive flows
+  - Non-blocking error handling
+- level1: WebSocket Adapters
   level2:
   - WebSocket inbound channel adapter
   - WebSocket outbound channel adapter
-  - WebSocket session và connection ID
+  - WebSocket sessions and connection IDs
   - WebSocket message mapper
-  - STOMP over WebSocket và broker relay
-  - Broadcast message đến nhiều session
-  - Đóng session và xử lý disconnect
-  - Heartbeat và phát hiện kết nối hỏng
-  - Kiểm soát kích thước payload
-  - Xác thực người dùng trên WebSocket
-- level1: Adapter TCP
+  - STOMP over WebSocket and broker relay
+  - Broadcasting messages to multiple sessions
+  - Closing sessions and handling disconnects
+  - Heartbeats and broken connection detection
+  - Controlling payload size
+  - User authentication over WebSocket
+- level1: TCP Adapters
   level2:
   - TCP inbound channel adapter
   - TCP outbound channel adapter
-  - TCP inbound gateway request-reply
-  - TCP outbound gateway request-reply
-  - ConnectionFactory và quản lý socket
-  - Serializer và deserializer khung dữ liệu
-  - Length header và delimiter codec
-  - Connection ID và correlation header
-  - Client mode và server mode
-  - Retry reconnect và failover
-  - Single-use connection và shared connection
-  - Xử lý timeout socket và partial message
-- level1: Adapter UDP
+  - TCP inbound gateway for request-reply
+  - TCP outbound gateway for request-reply
+  - ConnectionFactory and socket management
+  - Frame serializers and deserializers
+  - Length header and delimiter codecs
+  - Connection ID and correlation headers
+  - Client mode and server mode
+  - Retry, reconnect, and failover
+  - Single-use connections vs. shared connections
+  - Handling socket timeouts and partial messages
+- level1: UDP Adapters
   level2:
   - UDP inbound channel adapter
   - UDP outbound channel adapter
-  - Unicast và multicast datagram
-  - UDP message header và địa chỉ nguồn
-  - Datagram packet size và giới hạn payload
-  - Socket timeout và lifecycle
-  - Chuyển đổi byte array sang payload
-  - Xử lý mất gói và tính không bảo đảm
-  - Broadcast trên mạng nội bộ
-  - Kiểm thử UDP bằng test channel
-- level1: Adapter JMS
+  - Unicast and multicast datagrams
+  - UDP message headers and source addresses
+  - Datagram packet size and payload limits
+  - Socket timeouts and lifecycle
+  - Converting byte arrays to payloads
+  - Handling packet loss and unreliable delivery
+  - Broadcasting on local networks
+  - Testing UDP with test channels
+- level1: JMS Adapters
   level2:
-  - JMS inbound channel adapter polling
+  - Polling JMS inbound channel adapter
   - JMS message-driven channel adapter
   - JMS outbound channel adapter
-  - JMS inbound gateway request-reply
-  - JMS outbound gateway request-reply
-  - JmsTemplate và ConnectionFactory
-  - Destination queue topic và destination name
-  - Message-driven container và concurrency
-  - JMS message converter
-  - Session acknowledgment và transaction
-  - Temporary reply destination
-  - Redelivery và dead-letter queue
-  - Header mapping giữa JMS và Spring Message
-- level1: Adapter AMQP
+  - JMS inbound gateway for request-reply
+  - JMS outbound gateway for request-reply
+  - JmsTemplate and ConnectionFactory
+  - Queues, topics, and destination names
+  - Message-driven containers and concurrency
+  - JMS message converters
+  - Session acknowledgment and transactions
+  - Temporary reply destinations
+  - Redelivery and dead-letter queues
+  - Header mapping between JMS and Spring Messages
+- level1: AMQP Adapters
   level2:
   - AMQP inbound channel adapter
   - AMQP outbound channel adapter
   - AMQP inbound gateway
   - AMQP outbound gateway
-  - RabbitTemplate và connection factory
-  - Queue exchange binding và routing key
-  - Message-driven container và prefetch
-  - AMQP message converter
-  - Publisher confirms và returns
-  - Manual acknowledgment và retry
-  - Dead-letter exchange và requeue
-  - Header mapping với Rabbit message
-- level1: Adapter Kafka
+  - RabbitTemplate and connection factories
+  - Queues, exchanges, bindings, and routing keys
+  - Message-driven containers and prefetch
+  - AMQP message converters
+  - Publisher confirms and returns
+  - Manual acknowledgment and retries
+  - Dead-letter exchanges and requeuing
+  - Header mapping with RabbitMQ messages
+- level1: Kafka Adapters
   level2:
   - Kafka inbound channel adapter
   - Kafka message-driven channel adapter
   - Kafka outbound channel adapter
-  - Kafka inbound gateway request-reply
-  - Kafka outbound gateway request-reply
-  - Consumer group và partition assignment
+  - Kafka inbound gateway for request-reply
+  - Kafka outbound gateway for request-reply
+  - Consumer groups and partition assignment
   - KafkaMessageDrivenChannelAdapter
-  - KafkaTemplate và producer factory
-  - Record message converter
-  - Offset commit và acknowledgment
-  - Error handler và dead-letter topic
-  - Batch listener và record listener
-  - Concurrency và thứ tự trong partition
-  - Exactly-once và transaction producer
-- level1: Adapter MQTT
+  - KafkaTemplate and producer factories
+  - Record message converters
+  - Offset commits and acknowledgments
+  - Error handlers and dead-letter topics
+  - Batch listeners vs. record listeners
+  - Concurrency and partition ordering
+  - Exactly-once semantics and transactional producers
+- level1: MQTT Adapters
   level2:
   - MQTT inbound message-driven adapter
   - MQTT outbound channel adapter
-  - MQTT client factory và broker URL
-  - Topic expression và topic header
-  - QoS retain và clean session
-  - Automatic reconnect và completion timeout
-  - Last will và keep alive
-  - Payload conversion cho MQTT message
-  - Subscription pattern và wildcard topic
-  - Delivery token và xác nhận publish
-  - Xử lý duplicate message theo QoS
-- level1: Adapter STOMP
+  - MQTT client factories and broker URLs
+  - Topic expressions and topic headers
+  - QoS, retain flags, and clean sessions
+  - Automatic reconnect and completion timeouts
+  - Last will and keep-alive
+  - Payload conversion for MQTT messages
+  - Subscription patterns and wildcard topics
+  - Delivery tokens and publish confirmations
+  - Handling duplicate messages by QoS level
+- level1: STOMP Adapters
   level2:
   - STOMP inbound channel adapter
   - STOMP outbound channel adapter
-  - STOMP client session
-  - Destination prefix và subscription
-  - Message converter cho STOMP
-  - Heart-beat và reconnect
-  - Broker relay và application destination
-  - User destination và session mapping
-  - ACK NACK và subscription mode
-  - Xử lý frame lỗi từ broker
-- level1: Adapter XMPP
+  - STOMP client sessions
+  - Destination prefixes and subscriptions
+  - Message converters for STOMP
+  - Heartbeats and reconnect
+  - Broker relay and application destinations
+  - User destinations and session mapping
+  - ACK, NACK, and subscription modes
+  - Handling error frames from brokers
+- level1: XMPP Adapters
   level2:
   - XMPP message inbound adapter
   - XMPP message outbound adapter
   - XMPP presence inbound adapter
   - XMPP presence outbound adapter
-  - Connection factory và authentication
-  - Chat room và conversation address
-  - Message payload và extension
-  - Presence subscription và trạng thái
-  - Reconnect khi XMPP connection mất
-  - Xử lý stanza lỗi
-- level1: Adapter ZeroMQ
+  - Connection factories and authentication
+  - Chat rooms and conversation addresses
+  - Message payloads and extensions
+  - Presence subscriptions and status
+  - Reconnecting on lost XMPP connections
+  - Handling error stanzas
+- level1: ZeroMQ Adapters
   level2:
   - ZeroMQ inbound channel adapter
   - ZeroMQ outbound channel adapter
-  - ZeroMQ socket type và pattern
-  - Connect bind và endpoint address
-  - Multipart message và frame
-  - Serialization payload
-  - High-water mark và backpressure
-  - Socket lifecycle và thread safety
-  - Timeout retry và reconnect
-  - Đảm bảo thứ tự trong message stream
-- level1: Adapter Mail
+  - ZeroMQ socket types and patterns
+  - Connect, bind, and endpoint addresses
+  - Multipart messages and frames
+  - Payload serialization
+  - High-water mark and backpressure
+  - Socket lifecycle and thread safety
+  - Timeouts, retries, and reconnect
+  - Ensuring ordering in message streams
+- level1: Mail Adapters
   level2:
   - Mail receiving channel adapter
   - Mail sending channel adapter
-  - IMAP và POP3 inbound
-  - SMTP outbound và JavaMailSender
-  - SearchTerm lọc thư đến
-  - Mail headers và cấu trúc MIME
-  - Attachment và multipart message
-  - Mark as read và xóa thư
-  - Polling mail folder
-  - Authentication TLS và connection timeout
-  - Retry khi mail server tạm thời lỗi
-- level1: Adapter Feed
+  - IMAP and POP3 inbound adapters
+  - SMTP outbound and JavaMailSender
+  - SearchTerm for filtering incoming mail
+  - Mail headers and MIME structure
+  - Attachments and multipart messages
+  - Marking as read and deleting messages
+  - Polling mail folders
+  - Authentication, TLS, and connection timeouts
+  - Retrying on transient mail server errors
+- level1: Feed Adapters
   level2:
-  - Feed inbound channel adapter cho RSS
-  - Feed inbound channel adapter cho Atom
-  - Feed đọc định kỳ bằng poller
-  - Feed headers và metadata bài viết
-  - Feed filter theo thời gian hoặc id
-  - Đảm bảo không phát lại bài đã đọc
-  - HTTP client và conditional request
-  - Xử lý feed lỗi hoặc không hợp lệ
-  - Chuẩn hóa entry thành message payload
-- level1: Adapter Syslog
+  - Feed inbound channel adapter for RSS
+  - Feed inbound channel adapter for Atom
+  - Periodic feed reading with a poller
+  - Feed headers and entry metadata
+  - Filtering feeds by timestamp or ID
+  - Preventing replay of already-read entries
+  - HTTP clients and conditional requests
+  - Handling broken or invalid feeds
+  - Normalizing feed entries into message payloads
+- level1: Syslog Adapters
   level2:
   - Syslog inbound channel adapter
-  - UDP TCP và TLS transport cho Syslog
-  - Syslog message payload
-  - Facility severity và priority
-  - Port lắng nghe và bind address
-  - Thread pool cho syslog receiver
-  - Định tuyến log theo header
-  - Giới hạn kích thước datagram
-  - Xử lý malformed syslog message
-  - Đảm bảo an toàn khi nhận log công khai
-- level1: Adapter JDBC
+  - UDP, TCP, and TLS transport for Syslog
+  - Syslog message payloads
+  - Facility, severity, and priority
+  - Listening ports and bind addresses
+  - Thread pools for syslog receivers
+  - Routing logs by headers
+  - Datagram size limits
+  - Handling malformed syslog messages
+  - Securing public syslog ingestion
+- level1: JDBC Adapters
   level2:
-  - JDBC inbound channel adapter chạy SELECT
-  - JDBC outbound channel adapter chạy DML
+  - JDBC inbound channel adapter executing SELECT
+  - JDBC outbound channel adapter executing DML
   - JDBC inbound stored procedure adapter
   - JDBC outbound stored procedure adapter
-  - JDBC outbound gateway trả kết quả
-  - DataSource và JdbcTemplate
-  - RowMapper chuyển ResultSet thành payload
-  - UpdateSqlParameterSource và expression
-  - Polling query và trạng thái đã đọc
-  - MetadataStore cho incremental query
-  - Transaction trên flow JDBC
-  - Locking và tránh lấy trùng bản ghi
-  - Batch update và hiệu năng
-- level1: Adapter JPA
+  - JDBC outbound gateway returning results
+  - DataSource and JdbcTemplate
+  - RowMapper converting ResultSet to payloads
+  - UpdateSqlParameterSource and expressions
+  - Polling queries and read-status tracking
+  - MetadataStore for incremental queries
+  - Transactions in JDBC flows
+  - Locking and preventing duplicate record reads
+  - Batch updates and performance
+- level1: JPA Adapters
   level2:
   - JPA inbound channel adapter
   - JPA outbound channel adapter
   - JPA retrieving outbound gateway
   - JPA updating outbound gateway
-  - EntityManagerFactory và persistence context
-  - JpaExecutor và query expression
-  - Parameter source cho JPA query
-  - Flush clear và transaction boundary
-  - Polling entity theo trạng thái
-  - Optimistic locking khi cập nhật
-  - Lazy loading trong message flow
-  - Xử lý lỗi constraint và rollback
-- level1: Adapter R2DBC
+  - EntityManagerFactory and persistence context
+  - JpaExecutor and query expressions
+  - Parameter sources for JPA queries
+  - Flush, clear, and transaction boundaries
+  - Polling entities by status
+  - Optimistic locking during updates
+  - Lazy loading in message flows
+  - Handling constraint violations and rollbacks
+- level1: R2DBC Adapters
   level2:
   - R2DBC inbound channel adapter
   - R2DBC outbound channel adapter
-  - DatabaseClient và ConnectionFactory
-  - Reactive query trả Flux
-  - Reactive update và affected rows
-  - Row mapping trong R2DBC
-  - Backpressure khi đọc nhiều bản ghi
-  - Transaction reactive
-  - Retry connection và transient error
-  - Commit offset sau khi xử lý thành công
-- level1: Adapter MongoDB
+  - DatabaseClient and ConnectionFactory
+  - Reactive queries returning Flux
+  - Reactive updates and affected rows
+  - Row mapping in R2DBC
+  - Backpressure when reading many records
+  - Reactive transactions
+  - Connection retries and transient errors
+  - Committing offsets after successful processing
+- level1: MongoDB Adapters
   level2:
   - MongoDB inbound channel adapter
   - MongoDB outbound channel adapter
   - MongoDbOutboundGateway
-  - MongoTemplate và MongoDbFactory
-  - Query expression và collection
+  - MongoTemplate and MongoDbFactory
+  - Query expressions and collections
   - MongoDbMessageSource polling
-  - Query fields sort và limit
-  - MetadataStore trong MongoDB
-  - Reactive MongoDB adapter
-  - Write concern và transaction
-  - Xử lý duplicate key và retry
-- level1: Adapter Cassandra
+  - Query fields, sort, and limit
+  - MetadataStore in MongoDB
+  - Reactive MongoDB adapters
+  - Write concern and transactions
+  - Handling duplicate keys and retries
+- level1: Cassandra Adapters
   level2:
   - Cassandra outbound channel adapter
   - CassandraMessageHandler
-  - CqlTemplate và session factory
-  - Prepared statement và parameter binding
-  - Partition key trong message flow
-  - Consistency level và timeout
-  - Batch statement và logged batch
-  - Mapping payload sang row
-  - Retry unavailable và timeout
-  - Thiết kế idempotent khi ghi Cassandra
-- level1: Adapter Redis
+  - CqlTemplate and session factories
+  - Prepared statements and parameter binding
+  - Partition keys in message flows
+  - Consistency levels and timeouts
+  - Batch statements and logged batches
+  - Mapping payloads to rows
+  - Retrying on unavailable nodes and timeouts
+  - Designing idempotent Cassandra writes
+- level1: Redis Adapters
   level2:
   - Redis inbound channel adapter
   - Redis queue inbound adapter
@@ -365,23 +365,23 @@ menu:
   - Redis stream outbound adapter
   - Redis queue inbound gateway
   - Redis outbound command gateway
-  - Redis connection factory và serializer
-  - Consumer group và stream offset
-  - TTL key và metadata
-  - Pub/Sub so với queue và stream
-- level1: Adapter sự kiện
+  - Redis connection factories and serializers
+  - Consumer groups and stream offsets
+  - Key TTL and metadata
+  - Pub/Sub vs. queues and streams
+- level1: Application Event Adapters
   level2:
-  - Nhận Spring ApplicationEvent bằng adapter
-  - Gửi Spring ApplicationEvent từ message
+  - Receiving Spring ApplicationEvent with adapters
+  - Publishing Spring ApplicationEvent from messages
   - ApplicationEventListeningMessageProducer
   - ApplicationEventPublishingMessageHandler
-  - Event type và payload mapping
-  - Event multicaster và thread
-  - Transaction-bound application event
-  - Filter event trước khi đưa vào flow
-  - Tránh vòng lặp event và message
-  - Kiểm thử event adapter
-- level1: Adapter JMX
+  - Event types and payload mapping
+  - Event multicaster and threading
+  - Transaction-bound application events
+  - Filtering events before entering the flow
+  - Avoiding event and message loops
+  - Testing event adapters
+- level1: JMX Adapters
   level2:
   - JMX notification-listening adapter
   - JMX attribute-polling adapter
@@ -389,242 +389,242 @@ menu:
   - JMX notification-publishing adapter
   - JMX operation-invoking adapter
   - JMX outbound gateway
-  - MBeanServer và ObjectName
-  - Attribute expression và type conversion
-  - Notification filter và handback
-  - Remote JMX connection
-  - Quyền truy cập và bảo mật JMX
-- level1: Adapter Resource
+  - MBeanServer and ObjectName
+  - Attribute expressions and type conversion
+  - Notification filters and handback
+  - Remote JMX connections
+  - JMX access control and security
+- level1: Resource Adapters
   level2:
   - Resource inbound channel adapter
-  - Đọc classpath resource theo poller
-  - ResourcePatternResolver và nhiều tài nguyên
-  - Resource object trong message payload
+  - Reading classpath resources with a poller
+  - ResourcePatternResolver and multiple resources
+  - Resource objects in message payloads
   - Resource outbound adapter
-  - Đẩy nội dung message vào resource
-  - Encoding và charset
-  - Đọc stream một lần và đóng resource
-  - Filter resource theo mẫu
-  - Xử lý resource không tồn tại
-- level1: Adapter Stream
+  - Writing message content to resources
+  - Encoding and charsets
+  - Single-read streams and closing resources
+  - Filtering resources by pattern
+  - Handling missing resources
+- level1: Stream Adapters
   level2:
   - Stream inbound channel adapter
   - Stream outbound channel adapter
-  - InputStream làm message source
-  - OutputStream làm message destination
-  - Reader writer và charset
-  - Đóng stream theo lifecycle
-  - Chuyển đổi byte array và text
-  - Backpressure khi đọc stream dài
-  - Buffer size và hiệu năng
-  - Xử lý IOException trong adapter
-- level1: Adapter RSocket
+  - InputStream as a message source
+  - OutputStream as a message destination
+  - Readers, writers, and charsets
+  - Closing streams by lifecycle
+  - Converting between byte arrays and text
+  - Backpressure when reading long streams
+  - Buffer size and performance
+  - Handling IOException in adapters
+- level1: RSocket Adapters
   level2:
   - RSocket inbound gateway
   - RSocket outbound gateway
-  - Request-response qua RSocket
-  - Fire-and-forget qua RSocket
-  - Request-stream và response-stream
-  - Metadata và route
-  - Payload codec và data mime type
-  - Reconnect và resume
-  - Timeout và cancellation
-  - Reactive backpressure trong RSocket
-- level1: Adapter Web Services
+  - Request-response over RSocket
+  - Fire-and-forget over RSocket
+  - Request-stream and response-stream
+  - Metadata and routing
+  - Payload codecs and data MIME types
+  - Reconnect and resume
+  - Timeouts and cancellation
+  - Reactive backpressure in RSocket
+- level1: Web Services Adapters
   level2:
   - Web service inbound gateway
   - Web service outbound gateway
-  - SOAP message và WebServiceTemplate
-  - Marshalling và unmarshalling
-  - SOAP action và header
-  - XSD contract và payload root
-  - HTTP transport và endpoint URI
-  - Fault message và lỗi SOAP
-  - Client interceptor và bảo mật
-  - Retry timeout và correlation
-- level1: Adapter GraphQL
+  - SOAP messages and WebServiceTemplate
+  - Marshalling and unmarshalling
+  - SOAP actions and headers
+  - XSD contracts and payload roots
+  - HTTP transport and endpoint URIs
+  - Fault messages and SOAP errors
+  - Client interceptors and security
+  - Retries, timeouts, and correlation
+- level1: GraphQL Adapters
   level2:
   - GraphQL outbound gateway
-  - GraphQL query và variables
-  - GraphQL mutation từ message
-  - GraphQL response và errors
-  - HTTP transport cho GraphQL
-  - Headers authentication và context
-  - Mapping payload sang request document
-  - Timeout retry và giới hạn truy vấn
-- level1: Adapter Cloud
+  - GraphQL queries and variables
+  - GraphQL mutations from messages
+  - GraphQL responses and errors
+  - HTTP transport for GraphQL
+  - Headers, authentication, and context
+  - Mapping payloads to request documents
+  - Timeouts, retries, and query limits
+- level1: Cloud Adapters
   level2:
   - Apache Camel outbound channel adapter
   - Apache Camel outbound gateway
   - Hazelcast inbound channel adapter
   - Hazelcast outbound channel adapter
-  - Cloud stream bridge trong integration flow
-  - Message broker binder và destination
-  - Distributed metadata store
-  - Cluster membership và topology change
-  - Remote service adapter boundary
-  - Chọn adapter cloud-native phù hợp
-- level1: Adapter Debezium
+  - Cloud stream bridges in integration flows
+  - Message broker binders and destinations
+  - Distributed metadata stores
+  - Cluster membership and topology changes
+  - Remote service adapter boundaries
+  - Choosing the right cloud-native adapter
+- level1: Debezium Adapters
   level2:
   - Debezium inbound channel adapter
-  - Change event payload
-  - Database table và connector configuration
-  - Offset và vị trí log thay đổi
-  - Snapshot so với streaming
-  - Schema change event
-  - Key value và envelope
-  - Error event và dead-letter
-  - Đảm bảo thứ tự theo partition
-  - Idempotency khi phát lại CDC
-- level1: Adapter POJO
+  - Change event payloads
+  - Database tables and connector configuration
+  - Offsets and change log positions
+  - Snapshots vs. streaming
+  - Schema change events
+  - Keys, values, and envelopes
+  - Error events and dead-letter handling
+  - Ensuring ordering by partition
+  - Idempotency during CDC replay
+- level1: POJO Adapters
   level2:
   - POJO inbound channel adapter
   - POJO outbound channel adapter
   - MethodInvokingMessageSource
   - MethodInvokingMessageProcessor
-  - MessageSource polling method
-  - Void method cho outbound handler
-  - Method parameter và payload resolution
-  - Return value và message conversion
-  - Expression adapter
-  - Script adapter
-  - Đăng ký bean nguồn và bean đích
-- level1: Mapping message
+  - MessageSource polling methods
+  - Void methods for outbound handlers
+  - Method parameter and payload resolution
+  - Return values and message conversion
+  - Expression adapters
+  - Script adapters
+  - Registering source and target beans
+- level1: Message Mapping
   level2:
-  - Payload mapping theo loại dữ liệu
-  - Message converter cho adapter
-  - Header mapper theo giao thức
-  - Content-type và MimeType
-  - Reply channel trong gateway
-  - Correlation ID giữa request và reply
-  - Message ID và timestamp
-  - Mapping null payload
-  - Mapping lỗi thành ErrorMessage
-  - Giữ ngữ nghĩa message khi qua adapter
-- level1: Header message
+  - Payload mapping by data type
+  - Message converters for adapters
+  - Protocol-specific header mappers
+  - Content-type and MimeType
+  - Reply channels in gateways
+  - Correlation ID between request and reply
+  - Message ID and timestamps
+  - Mapping null payloads
+  - Mapping errors to ErrorMessage
+  - Preserving message semantics across adapters
+- level1: Message Headers
   level2:
-  - HeaderMapper cho inbound message
-  - HeaderMapper cho outbound message
-  - Header không được truyền qua boundary
-  - StandardHeaders và protocol headers
+  - HeaderMapper for inbound messages
+  - HeaderMapper for outbound messages
+  - Headers not propagated across boundaries
+  - StandardHeaders and protocol headers
   - User-defined headers
-  - MessageHeaders.ID và tính bất biến
-  - Header expression
-  - Header enricher trước adapter
-  - Header filter để loại dữ liệu nhạy cảm
-  - Kiểm tra header khi debug flow
-- level1: Chuyển đổi dữ liệu
+  - MessageHeaders.ID and immutability
+  - Header expressions
+  - Header enrichers before adapters
+  - Header filters to strip sensitive data
+  - Inspecting headers when debugging flows
+- level1: Data Transformation
   level2:
-  - Payload transformer trước outbound adapter
-  - Message converter dựa trên content type
-  - JSON converter và ObjectMapper
-  - XML converter và namespace
-  - Byte array converter
-  - String và charset converter
-  - Data format của adapter giao thức
-  - Chuyển đổi lỗi không làm mất header
-  - Chuyển đổi streaming payload
-  - Kiểm soát kích thước payload sau chuyển đổi
+  - Payload transformers before outbound adapters
+  - Content-type-based message converters
+  - JSON converters and ObjectMapper
+  - XML converters and namespaces
+  - Byte array converters
+  - String and charset converters
+  - Protocol adapter data formats
+  - Error conversion without losing headers
+  - Transforming streaming payloads
+  - Controlling payload size after transformation
 - level1: Reliability
   level2:
-  - Retry advice cho request handler
-  - RetryTemplate và retry policy
-  - BackOffPolicy khi kết nối thất bại
-  - Recoverer sau khi retry hết lượt
+  - Retry advice for request handlers
+  - RetryTemplate and retry policies
+  - BackOffPolicy on connection failures
+  - Recoverers after retry exhaustion
   - RequestHandlerRetryAdvice
-  - Idempotent receiver cho inbound adapter
+  - Idempotent receiver for inbound adapters
   - MetadataStoreSelector
-  - Dead-letter flow cho message lỗi
-  - Resilience khi hệ thống ngoài chậm
-  - Phân biệt retry an toàn và retry gây trùng
-- level1: Error handling
+  - Dead-letter flows for failed messages
+  - Resilience when external systems are slow
+  - Safe retries vs. duplicate-inducing retries
+- level1: Error Handling
   level2:
-  - errorChannel mặc định
-  - Private error channel theo flow
-  - ErrorMessage và MessagingException
-  - failedMessage và failedEndpoint
+  - Default errorChannel
+  - Flow-scoped private error channels
+  - ErrorMessage and MessagingException
+  - failedMessage and failedEndpoint
   - ErrorMessageExceptionTypeRouter
-  - Error flow xử lý bù
-  - Gateway ném lỗi về caller
-  - Poller gửi lỗi đến error-channel
-  - NullChannel để loại bỏ lỗi có chủ đích
-  - Dead-letter channel và quarantine
-  - Logging lỗi không làm mất ngữ cảnh
+  - Compensating error flows
+  - Gateways throwing errors back to callers
+  - Pollers routing errors to error-channel
+  - NullChannel for intentional error discarding
+  - Dead-letter channels and quarantine
+  - Error logging without losing context
 - level1: Transactions
   level2:
-  - Transaction advice cho polling adapter
+  - Transaction advice for polling adapters
   - TransactionSynchronizationFactory
-  - Commit sau khi xử lý outbound thành công
-  - Rollback khi handler downstream thất bại
-  - JMS transaction và acknowledgment
-  - Kafka transaction và offset
-  - JDBC transaction boundary
+  - Committing after successful outbound processing
+  - Rolling back when downstream handlers fail
+  - JMS transactions and acknowledgments
+  - Kafka transactions and offsets
+  - JDBC transaction boundaries
   - Transaction-aware MessageStore
-  - Outbox pattern với adapter
-  - Độc lập transaction giữa các hệ thống
-  - Tránh giữ transaction khi gọi dịch vụ chậm
+  - Outbox pattern with adapters
+  - Transaction isolation across systems
+  - Avoiding long-held transactions on slow service calls
 - level1: Observability
   level2:
-  - Message history qua các endpoint
-  - Wire tap quan sát message
-  - Integration graph của flow
-  - Metrics cho adapter và channel
-  - Tracing message qua transport boundary
-  - Logging payload có kiểm soát
-  - Control Bus điều khiển adapter
-  - JMX quản trị endpoint runtime
-  - Health indicator cho kết nối ngoài
-  - Correlation log giữa inbound và outbound
-  - Ẩn credential và dữ liệu nhạy cảm
+  - Message history across endpoints
+  - Wire taps for observing messages
+  - Integration graph of flows
+  - Metrics for adapters and channels
+  - Tracing messages across transport boundaries
+  - Controlled payload logging
+  - Control Bus for managing adapters
+  - JMX for runtime endpoint management
+  - Health indicators for external connections
+  - Correlating logs between inbound and outbound
+  - Masking credentials and sensitive data
 - level1: Testing
   level2:
-  - Test channel cho adapter
+  - Test channels for adapters
   - Spring Integration test utilities
   - MockIntegrationContext
-  - MessageCollector và kiểm tra output
-  - Testing inbound adapter theo thời gian
-  - Testing outbound adapter bằng mock client
-  - Test gateway request-reply
-  - Kiểm tra header và payload
-  - Test retry và recoverer
-  - Test error flow và dead-letter
-  - Test transaction rollback
-  - Test concurrency và ordering
+  - MessageCollector and output assertions
+  - Time-based testing of inbound adapters
+  - Testing outbound adapters with mock clients
+  - Testing request-reply gateways
+  - Asserting headers and payloads
+  - Testing retries and recoverers
+  - Testing error flows and dead-letter handling
+  - Testing transaction rollbacks
+  - Testing concurrency and ordering
 - level1: Spring Boot
   level2:
-  - Starter dependency cho từng adapter
-  - Auto-configuration và bean override
-  - Properties cho connection factory
-  - IntegrationFlow bean trong Boot
-  - Quản lý credential bằng configuration
-  - Profile cho môi trường adapter
-  - Health endpoint và actuator
-  - Thay đổi polling interval qua properties
-  - Exclude auto-configuration không cần thiết
-  - Kiểm tra dependency version tương thích
-- level1: Design patterns
+  - Starter dependencies for each adapter
+  - Auto-configuration and bean overrides
+  - Properties for connection factories
+  - IntegrationFlow beans in Spring Boot
+  - Managing credentials via configuration
+  - Profiles for adapter environments
+  - Health endpoints and Actuator
+  - Configuring polling intervals via properties
+  - Excluding unnecessary auto-configurations
+  - Verifying compatible dependency versions
+- level1: Design Patterns
   level2:
   - Polling consumer pattern
   - Event-driven consumer pattern
   - Gateway request-reply pattern
   - Competing consumers pattern
-  - Claim check với message store
+  - Claim check with message stores
   - Idempotent receiver pattern
-  - Aggregator sau nhiều adapter
-  - Resequencer cho message đến lệch thứ tự
-  - Router theo protocol hoặc header
-  - Bridge giữa hai broker
-  - Anti-corruption layer ở biên hệ thống
+  - Aggregator across multiple adapters
+  - Resequencer for out-of-order messages
+  - Routing by protocol or header
+  - Bridging between two brokers
+  - Anti-corruption layer at system boundaries
 - level1: Production
   level2:
-  - Checklist cấu hình adapter trước triển khai
-  - Timeout cho mọi kết nối từ xa
-  - Retry và backoff theo loại lỗi
-  - Giới hạn concurrency và connection pool
-  - Đảm bảo idempotency khi restart
-  - Giám sát backlog và độ trễ
-  - Quản lý secret và certificate
-  - Shutdown graceful và draining message
-  - Replay message và vận hành dead-letter
-  - Kiểm tra tương thích khi nâng phiên bản
-  - Runbook cho mất kết nối hệ thống ngoài
+  - Pre-deployment adapter configuration checklist
+  - Timeouts for all remote connections
+  - Retry and backoff by error type
+  - Concurrency limits and connection pooling
+  - Ensuring idempotency across restarts
+  - Monitoring backlog and latency
+  - Managing secrets and certificates
+  - Graceful shutdown and message draining
+  - Message replay and dead-letter operations
+  - Compatibility checks during version upgrades
+  - Runbook for external system disconnections

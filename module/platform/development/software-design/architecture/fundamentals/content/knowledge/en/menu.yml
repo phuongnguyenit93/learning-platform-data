@@ -1,0 +1,438 @@
+menu:
+- level1: Overview
+  level2:
+  - What Software Design and Software Architecture Are
+  - Problems Architecture Solves in a System
+  - Relationship Between Requirements, Structure, Behavior, and Runtime Environment
+  - Distinguishing System Architecture, Application Architecture, and Detailed Design
+  - Relationship Between Architecture, Object-Oriented Design, and Source Code
+  - Distinguishing Components, Modules, Services, and Deployment Units
+  - How Architecture Manifests Through Decisions and Actual Behavior
+  - Benefits and Costs of Investing in Design
+  - Roles of Developers, Architects, and Stakeholders
+  - Foundational Terminology and Learning Path
+- level1: Architectural Thinking
+  level2:
+  - Starting from the Problem and Context Instead of Technology
+  - Systems Thinking and Impact Beyond a Single Component
+  - Distinguishing Goals, Assumptions, Constraints, and Options
+  - Trade-Offs Across Quality Attributes
+  - Reversible Decisions vs. Costly-to-Change Decisions
+  - Just-Enough Design and When to Defer Decisions
+  - Handling Unknowns with Hypotheses and Experiments
+  - Evaluating Options by Evidence and Confidence Level
+  - Recognizing Biases, Past Habits, and Hype-Driven Solutions
+- level1: System Context
+  level2:
+  - Identifying the Business Problem and Target Value
+  - Identifying Users and Stakeholders
+  - System Boundaries and Scope of Responsibility
+  - Actors, External Systems, and Integration Points
+  - Critical Business Flows and User Journeys
+  - Data Ownership and Cross-Team Responsibilities
+  - Regulatory, Organizational, and Deployment Constraints
+  - Legacy System Constraints and External Dependencies
+  - Distinguishing In-Scope Work from Out-of-Scope Items
+  - Recording Assumptions and Design-Changing Conditions
+- level1: Architectural Requirements
+  level2:
+  - Distinguishing Functional Requirements, Quality Requirements, and Constraints
+  - Identifying Architecturally Significant Requirements
+  - Turning Vague Goals into Verifiable Criteria
+  - Describing Use Cases and Core Business Flows
+  - 'Quality Attribute Scenarios: Stimulus, Context, and Measurable Response'
+  - Estimating User Scale, Data Volume, and Traffic
+  - Assessing Importance and Prioritizing Requirements
+  - Analyzing Conflicting Requirements and Trade-Off Negotiation
+  - Distinguishing Current Needs from Projected Growth
+  - Tracing Requirements to Decisions and Verification Evidence
+  - Managing Requirement Changes Across the System Lifecycle
+- level1: Quality Attributes
+  level2:
+  - Functional Correctness and Operational Quality
+  - Modifiability, Maintainability, and Extensibility
+  - Testability and Diagnosability
+  - Performance, Throughput, and Latency
+  - Scalability Under Load and Data Growth
+  - Availability, Reliability, and Resilience
+  - Security and Privacy
+  - Usability and Accessibility
+  - Interoperability, Compatibility, and Portability
+  - Deployability and Operability
+  - Resource Cost and Efficiency
+  - Scenario-Specific Quality Attribute Trade-Offs
+- level1: Abstraction and Decomposition
+  level2:
+  - Abstraction and Choosing the Right Level of Detail
+  - Encapsulation and Hiding Volatility Behind Information Hiding
+  - Separation of Concerns
+  - Domain-Driven vs. Technical Decomposition
+  - Structural Decomposition vs. Behavioral Decomposition
+  - Top-Down Design vs. Bottom-Up Discovery
+  - Assigning Responsibilities and Identifying Collaborators
+  - Keeping Concepts Consistent Across Abstraction Levels
+  - Spotting Leaky Abstractions and Artificial Boundaries
+  - Evaluating Complexity Added by Abstraction
+- level1: Modules and Boundaries
+  level2:
+  - Modules as Units of Responsibility and Information Hiding
+  - Logical Modules vs. Physical Deployment Units
+  - Defining Boundaries Around Independent Change
+  - Public Interfaces vs. Internal Implementation Details
+  - Data and Behavior Ownership Within a Module
+  - Contracts Between Modules
+  - Component Granularity and the Cost of Splitting
+  - Packaging by Feature vs. Packaging by Technical Layer
+  - Enforcing Access Control and Preventing Internal Leakage
+  - Evaluating a Boundary Against Change Scenarios
+- level1: Cohesion and Coupling
+  level2:
+  - Cohesion and the Meaning of a Unified Responsibility
+  - Coupling and the Cost of Cascading Changes
+  - Source, Data, Temporal, and Runtime Dependencies
+  - Explicit Dependencies vs. Implicit Dependencies
+  - Dependency Graphs and Direction of Change
+  - Cyclic Dependencies and Impact on Builds and Testing
+  - Interface Stability and Depending on Volatile Components
+  - Coupling Through Shared Databases and Internal Data Models
+  - Temporal Coupling in Synchronous Call Chains
+  - Dependency Metrics and Limits of Metric-Only Evaluation
+  - Improving Cohesion and Coupling Without Mechanical Splitting
+- level1: Design Principles
+  level2:
+  - Single Responsibility Principle (SRP)
+  - Open/Closed Principle (OCP)
+  - Liskov Substitution Principle (LSP)
+  - Interface Segregation Principle (ISP)
+  - Dependency Inversion Principle (DIP)
+  - Inversion of Control vs. Dependency Injection
+  - Favoring Composition Over Inheritance
+  - 'DRY: Code Duplication vs. Knowledge Duplication'
+  - KISS and Choosing Understandable Designs
+  - YAGNI and Avoiding Speculative Complexity
+  - Design by Contract and Protecting Invariants
+  - Applying Principles Contextually Rather Than as Dogma
+- level1: Domain Modeling
+  level2:
+  - Domain Models and Ubiquitous Language
+  - Distinguishing Domain Concepts from Persistence Schemas
+  - Entities, Value Objects, and Domain Behavior
+  - Invariants and Consistency Boundaries
+  - Aggregates and Update Responsibilities
+  - Domain Services vs. Application Services
+  - Bounded Contexts
+  - Context Relationships and Model Translation
+  - Rich Domain Models vs. Anemic Models
+  - When Heavyweight Domain Modeling Is Overkill
+- level1: Contracts and Communication
+  level2:
+  - Structural, Semantic, and Behavioral Contracts
+  - In-Process Interfaces vs. Networked APIs
+  - Synchronous vs. Asynchronous Communication
+  - Distinguishing Commands, Queries, Events, and Messages
+  - Designing Inputs, Outputs, and Error Contracts
+  - Preconditions, Postconditions, and Resource Limits
+  - Temporal Coupling and Message Redelivery
+  - Idempotency and Repeatable Operations
+  - Contract Versioning and Compatibility
+  - Hiding Internal Models Behind Translation Boundaries
+  - Choosing HTTP, RPC, or Messaging Based on Requirements
+  - Documenting and Testing Contracts Between Components
+- level1: State and Lifecycle
+  level2:
+  - Stateful vs. Stateless Components
+  - Domain State, Session State, and Ephemeral Data
+  - Choosing State Storage Locations and Ownership
+  - Mutable State vs. Immutable Data
+  - Consistency Boundaries During State Transitions
+  - Object, Request, Session, and Process Lifecycles
+  - Managing Connections, Memory, and Bounded Resources
+  - Caching and Its Relationship to the Source of Truth
+  - Isolating State Across Users and Tenants
+  - Startup, Graceful Shutdown, and Resource Cleanup
+- level1: Concurrency and Asynchrony
+  level2:
+  - Distinguishing Concurrency, Parallelism, and Asynchrony
+  - Threads, Processes, and Event Loops
+  - Data Races and Critical Sections
+  - Locks, Deadlocks, and Coordination Overhead
+  - Optimistic vs. Pessimistic Concurrency Control
+  - Data Isolation and State Ownership Models
+  - Blocking vs. Non-Blocking Operations
+  - Bounding In-Flight Work and Backpressure
+  - Timeouts, Cancellation, and Partial Completion
+  - Assessing Concurrency Impact on Correctness and Performance
+- level1: System Structure
+  level2:
+  - Logical Structure vs. Deployment Structure
+  - Single-Process Applications vs. Multi-Process Systems
+  - Monolithic Architecture
+  - Modular Monolith
+  - Client-Server Architecture
+  - Logical Layers vs. Physical Tiers
+  - Service-Oriented Architecture (SOA)
+  - Microservices Architecture and Distributed Overhead
+  - Hybrid System Structures
+  - Choosing a Structure from Domain Boundaries and Quality Attributes
+- level1: Architectural Patterns
+  level2:
+  - Architectural Styles, Patterns, and Quality Tactics
+  - Layered Architecture
+  - Model-View-Controller (MVC) and UI Scope
+  - Hexagonal Architecture (Ports and Adapters)
+  - Onion Architecture and Clean Architecture
+  - Event-Driven Architecture
+  - Pipes and Filters Pattern
+  - Microkernel (Plug-In) Architecture
+  - Separating Read and Write Models with CQRS
+  - Persisting State as Event Streams with Event Sourcing
+  - Event-Driven Architecture vs. Event Sourcing
+  - Combining Patterns Across Levels Without Conflict
+  - Selecting Patterns for the Problem and Documenting Consequences
+- level1: Design Patterns
+  level2:
+  - Design Patterns and Shared Design Vocabulary
+  - 'Pattern Anatomy: Problem, Context, Solution, and Consequences'
+  - Creational, Structural, and Behavioral Pattern Families
+  - Factory Pattern and Managing Object Creation
+  - Strategy Pattern and Isolating Variable Behavior
+  - Adapter, Facade, and Protecting Integration Boundaries
+  - Observer Pattern and Reacting to State Changes
+  - Distinguishing Design Patterns from Principles and Libraries
+  - Avoiding Pattern Overuse and Unnecessary Indirection
+- level1: Data and Storage
+  level2:
+  - Sources of Truth and Data Ownership
+  - Conceptual, Logical, and Physical Data Models
+  - Choosing Storage Engines by Access Patterns and Constraints
+  - Relational Databases and Non-Relational Storage Families
+  - Data Integrity and Update Controls
+  - Decoupling Domain Models from Persistence Models
+  - Data Replication, Derived Data, and Read Replicas
+  - Caching and Cache Invalidation Strategies
+  - Schema Evolution and Data Migrations
+  - Data Lifecycle, Retention, and Deletion
+- level1: Distributed Systems Fundamentals
+  level2:
+  - How Network Boundaries Change Design Assumptions
+  - Latency, Bandwidth, and Communication Overhead
+  - Local Failures vs. Partial Failures
+  - Distinguishing True Failures from Unreceived Responses
+  - Network Partitions and Connectivity Drops
+  - Clocks, Timestamps, and Causal Ordering
+  - Lost, Duplicate, and Out-of-Order Messages
+  - Service Discovery and Dynamic Component Locations
+  - Replication, Partitioning, and Cross-Node Coordination
+  - Scope of the CAP Theorem During Network Partitions
+  - Operational and Diagnostic Overhead of Distributed Systems
+- level1: Consistency and Transactions
+  level2:
+  - Transaction Boundaries and ACID Guarantees
+  - Isolation Levels and Concurrency Anomalies
+  - Strong Consistency vs. Eventual Consistency
+  - Data Consistency vs. the C in ACID
+  - Read-Your-Writes Consistency and User Experience
+  - Local Transactions vs. Distributed Transactions
+  - The Dual-Write Problem Between Databases and Messaging
+  - Transactional Outbox and Event Relay Pipelines
+  - Sagas and Compensating Business Actions
+  - Combining Idempotency, Retries, and Reconciliation
+  - Choosing Consistency Levels Based on Business Invariants
+- level1: Reliability
+  level2:
+  - Distinguishing Faults, Errors, and Service Outages
+  - Single Points of Failure and Fault Domains
+  - Redundancy, Replication, and Failover
+  - Timeouts and Deadline Budgets Across Call Chains
+  - Bounded Retries, Exponential Backoff, and Jitter
+  - Circuit Breakers and Bulkhead Isolation
+  - Graceful Degradation When Dependencies Fail
+  - Load Shedding and Preventing Cascading Failures
+  - Backups, Recovery, and Verifying Restore Readiness
+  - Recovery Time Objectives (RTO) and Recovery Point Objectives (RPO)
+  - Designing and Practicing Failure Recovery Drills
+- level1: Performance and Scalability
+  level2:
+  - Response Time, Throughput, and Resource Utilization
+  - Latency Percentiles and Tail Latency
+  - Estimating Load, Growth, and Capacity Requirements
+  - Identifying Bottlenecks Through Measurement
+  - Vertical Scaling vs. Horizontal Scaling
+  - Load Balancing and Stateful Component Limits
+  - Data Partitioning and Hotspot Mitigation
+  - Caching and Freshness Trade-Offs
+  - Batching, Async Processing, and Queue Management
+  - Resource Limits, Overload, and Backpressure
+  - Load Testing and Performance-vs.-Cost Trade-Offs
+- level1: Security
+  level2:
+  - Protected Assets and Trust Boundaries
+  - Threat Modeling and Attack Surfaces
+  - Authentication and Authorization
+  - Least Privilege and Separation of Duties
+  - Defense in Depth and Secure Defaults
+  - Input Validation and Output Encoding
+  - Encryption in Transit and at Rest
+  - Managing Secrets, Keys, and Certificates
+  - Privacy and Data Minimization
+  - Auditing Sensitive Actions
+  - Risks from Libraries, Dependencies, and the Software Supply Chain
+- level1: Deployment and Infrastructure
+  level2:
+  - Mapping Logical Components to Deployment Units
+  - Processes, VMs, Containers, and Managed Services
+  - Architectural Decisions vs. Deployment Tooling Choices
+  - Development, Staging, and Production Environments
+  - Managing Configuration, Secrets, and Environment Parity
+  - Network Boundaries, Ingress, and Inter-Component Connectivity
+  - Automating Builds, Tests, and Releases
+  - Rolling Updates, Canary Releases, and Traffic Shifting
+  - Cross-Version Compatibility During Rollouts
+  - Rolling Back Code, Configuration, and Schema Changes
+- level1: Observability and Operations
+  level2:
+  - Distinguishing Observability from Traditional Monitoring
+  - Logs, Metrics, and Distributed Traces
+  - Correlation IDs Across Component Boundaries
+  - Service Level Indicators (SLIs) and Objectives (SLOs)
+  - Error Budgets and Release Gate Decisions
+  - Tracking Business Outcomes Alongside Technical Metrics
+  - Actionable Alerting and Reducing Alert Fatigue
+  - Operational Runbooks and Incident Response
+  - Startup, Health Checks, and Graceful Shutdown
+  - Post-Incident Reviews and Updating Architectural Assumptions
+  - Cost and Privacy of Telemetry Data
+- level1: Modeling and Diagramming
+  level2:
+  - Modeling Purpose and Target Audience
+  - Distinguishing Architectural Views from Viewpoints
+  - Choosing Abstraction Level and Scope per Diagram
+  - 'C4 Model: System Context Diagrams'
+  - 'C4 Model: Container Diagrams for Apps and Data Stores'
+  - 'C4 Model: Component and Code Diagrams When Needed'
+  - UML Diagrams for Structure and Relationships
+  - Sequence Diagrams for Runtime Interactions
+  - State Diagrams for Business Lifecycles
+  - Deployment Diagrams and Infrastructure Mapping
+  - Representing Trust Boundaries, Data Flows, and Fault Domains
+  - Keeping Diagrams Aligned with Code and Production Reality
+- level1: Documentation and Decisions
+  level2:
+  - Tailoring Documentation to Each Audience
+  - Summarizing Goals, Context, and Constraints
+  - Documenting Structure, Runtime Behavior, and Deployment
+  - Recording Decisions with Architecture Decision Records (ADRs)
+  - Capturing Chosen Options, Alternatives, and Consequences
+  - Distinguishing Finalized Decisions from Open Assumptions
+  - Tracing Decisions Back to Requirements and Risks
+  - Managing Versions, Ownership, and Review Schedules
+  - Superseding Decisions and Recording Rationale for Change
+  - Preventing Stale Documentation and Redundant Descriptions
+- level1: Architecture Evaluation
+  level2:
+  - Scenario-Based Evaluation Instead of Intuition
+  - Identifying High-Impact Risks and Assumptions
+  - Evaluating Quality Attributes Across Candidate Options
+  - Analyzing Sensitivity Points and Trade-Off Points
+  - Prioritizing Experiments for Key Uncertainties
+  - Distinguishing Prototypes, Spikes, and Production Systems
+  - Designing Benchmarks and Acceptance Criteria
+  - Facilitating Design Reviews with Stakeholders
+  - Limits of Metrics, Diagrams, and Benchmark Results
+  - Evidence-Based Conclusions and Residual Risk Tracking
+- level1: Testing and Verification
+  level2:
+  - Business Correctness vs. Architectural Fitness
+  - Unit Testing at Responsibility Boundaries
+  - Integration Testing with Data Stores and Dependencies
+  - Contract Testing Between Components
+  - End-to-End Testing for Critical Business Flows
+  - Verifying Dependency Rules, Layering, and Architectural Constraints
+  - Verifying Performance, Security, and Resilience
+  - Fault Injection to Validate Operational Assumptions
+  - Architectural Fitness Functions
+  - Integrating Verification Evidence into Release Pipelines
+- level1: Architecture Evolution
+  level2:
+  - How Architecture Evolves with Business, Load, and Organization
+  - Code Refactoring vs. Shifting System Boundaries
+  - Defining Current, Target, and Transitional Architectures
+  - Planning Incremental, Verifiable Migration Steps
+  - Incremental Replacement with the Strangler Fig Pattern
+  - Using an Anti-Corruption Layer When Integrating Legacy Systems
+  - Evolving Contracts with the Expand-and-Contract Pattern
+  - Data Migration and Parallel Runs with Reconciliation
+  - Managing Compatibility During Transition Windows
+  - Rollback Plans and Migration Abort Criteria
+  - Measuring Post-Migration Value and Decommissioning Legacy Parts
+- level1: Technical Debt
+  level2:
+  - Technical Debt and Compounding Cost of Change
+  - Deliberate Debt, Accidental Debt, and Architectural Drift
+  - Architectural Debt in Boundaries, Data, and Dependencies
+  - Signs of Structural Erosion and Ripple-Effect Changes
+  - Tracking Debt Items with Impact and Evidence
+  - Prioritizing Remediation by Risk and Business Value
+  - Balancing Delivery Velocity and System Health
+  - Paying Down Debt Through Everyday Development
+  - Measuring Improvement Outcomes Instead of Refactoring Volume
+- level1: Organization and Collaboration
+  level2:
+  - Relationship Between Organization Structure and System Structure
+  - Conway's Law and Its Practical Limits
+  - Component Ownership and End-to-End Accountability
+  - Delegating Decisions by Scope of Impact
+  - Collaborating Across Product, Engineering, Security, and Ops
+  - Design Reviews as Collaborative Problem Solving
+  - Shared Architectural Principles and Justified Exceptions
+  - Knowledge Sharing and Reducing Single-Person Dependencies
+  - Realigning Team Boundaries as Architecture Evolves
+- level1: Technology Choices and Cost
+  level2:
+  - Separating Architectural Needs from Vendor Product Names
+  - Build vs. Buy vs. Managed Service Decisions
+  - Evaluating Fit, Maturity, and Integration Effort
+  - Assessing Team Capabilities and Developer Experience
+  - Development, Operational, and Maintenance Costs
+  - Switching Costs, Data Migration, and Technology Replacement
+  - Vendor Lock-In and Portability
+  - Risks from End-of-Life or Unmaintained Components
+  - Validating Technology Choices Under Representative Load
+  - Recording Selection Rationale and Re-Evaluation Triggers
+- level1: Common Pitfalls
+  level2:
+  - Equating Architecture with Diagrams or Tech Stacks
+  - Designing Before Clarifying Problems and Requirements
+  - Choosing Microservices or New Tech Driven by Hype
+  - Splitting Components While Keeping Tight Coupling
+  - Premature Abstraction and Designing for Hypothetical Scale
+  - Treating Principles or Patterns as Rigid Rules
+  - Ignoring State, Data Ownership, and Transaction Boundaries
+  - Designing Only for Happy Paths and Ignoring Failure Modes
+  - Optimizing Performance Before Measuring
+  - Detaching Design Decisions from Deployment and Operations
+- level1: End-to-End Case Study
+  level2:
+  - Order Management Case Study and Initial Assumptions
+  - Defining Context, Actors, and Core Business Flows
+  - Prioritizing Requirements and Quality Attribute Scenarios
+  - Decomposing Responsibilities and Defining Module Boundaries
+  - Designing Module Contracts and Data Ownership
+  - Designing the Order Placement Flow and Transaction Boundaries
+  - Choosing the Initial Deployment Topology
+  - Analyzing Failure Modes, Security, and Load Limits
+  - Comparing Options and Recording Architectural Decisions
+  - Validating Assumptions with Prototypes or Tests
+  - Adapting the Architecture as Requirements and Scale Evolve
+- level1: Practice and Self-Assessment
+  level2:
+  - Distinguishing Architectural Decisions from Implementation Details
+  - Drawing a Context Diagram for a Familiar System
+  - Writing Measurable Quality Attribute Scenarios
+  - Decomposing Modules and Critiquing Dependency Direction
+  - Designing a Contract for an Integration Boundary
+  - Comparing Two Options Against the Same Requirement Set
+  - Writing an Architecture Decision Record (ADR)
+  - Designing an Experiment for the Riskiest Assumption
+  - Planning Incremental Improvements for an Existing System
+  - Self-Assessing Alignment Across Requirements, Decisions, and Evidence

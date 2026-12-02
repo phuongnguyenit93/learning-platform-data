@@ -1,0 +1,367 @@
+menu:
+- level1: Overview
+  level2:
+  - What Loose Coupling Is in Software Design
+  - How Coupling Expresses Dependencies Between Parts
+  - Why a Small Change Can Trigger Cascading Changes Elsewhere
+  - Goals of Hiding Details and Reducing Change Coupling
+  - Distinguishing Loose Coupling from Eliminating All Dependencies
+  - Relationship Between Loose Coupling and High Cohesion
+  - Impact on Testability, Replaceability, and Reusability
+  - Coupling at the Function, Object, Module, and Service Levels
+  - Cost of Indirection Layers and Limits of Decoupling
+  - Terminology and Learning Path from Dependency Identification to Design Improvement
+- level1: Forms of Coupling
+  level2:
+  - Content Coupling When Reaching Into Another Component's Internals
+  - Coupling Through Global Data and Shared Resources
+  - External Coupling to Formats, Protocols, and Conventions
+  - Control Coupling via Flags and Processing Directives
+  - Stamp Coupling Through Oversized Data Structures
+  - Data Coupling via Minimal Required Inputs and Outputs
+  - Message Coupling and Interaction Contracts
+  - Temporal Coupling Through Call Ordering and Readiness Timing
+  - Semantic Coupling Through Implicit Meanings of Values and Behaviors
+  - Deployment Coupling When Parts Must Be Released Together
+  - Distinguishing Static, Runtime, and Business Dependencies
+  - Evaluating Each Form of Coupling in Context Rather Than Mechanically
+- level1: Impact Analysis
+  level2:
+  - Inventorying Components, Responsibilities, and Dependencies
+  - Distinguishing Direct Dependencies from Transitive Dependencies
+  - Mapping Dependency Graphs from Imports, Calls, and Data Access
+  - Identifying Hidden Dependencies via Config, Reflection, and Naming Conventions
+  - Identifying Providers and Consumers of Each Contract
+  - Analyzing Change Propagation Across Data Types, Behaviors, and Protocols
+  - Tracking Files or Modules That Frequently Change Together
+  - Distinguishing Essential Dependencies from Implementation-Induced Dependencies
+  - Evaluating Dependency Hubs and High-Blast-Radius Components
+  - Validating Findings Against a Concrete Change Scenario
+  - Documenting Assumptions and Unobserved Dependencies
+- level1: Boundaries and Cohesion
+  level2:
+  - Grouping Responsibilities with Related Reasons to Change
+  - Defining Boundaries by Business Capability and Owned Decisions
+  - Evaluating Whether Reducing Coupling Fragments a Cohesive Responsibility
+  - Keeping Rules and Data That Protect an Invariant Together
+  - Spotting Over-Fragmentation Where One Operation Crosses Too Many Parts
+  - Distinguishing Logical Boundaries from Directory Structure
+  - Choosing Granularity Based on Actual Scope of Change
+  - Placing Public Interfaces at Meaningful Boundaries
+  - Adjusting Boundaries When Parts Consistently Change Together
+  - Balancing Component Autonomy with End-to-End Flow Comprehension
+- level1: Information Hiding
+  level2:
+  - Hiding Volatile Design Decisions Behind Contracts
+  - Distinguishing Data Encapsulation from Implementation Hiding
+  - Restricting Access to Internal State and Structures
+  - Preventing Consumers from Depending on Algorithms or Storage Layouts
+  - Detecting Implementation Types and Internal Exceptions Leaking Through APIs
+  - Reducing Chained Access Traversal Across Multiple Objects
+  - Connecting the Principle of Least Knowledge to the Law of Demeter
+  - Designing Meaningful Operations Instead of Exposing Raw Internals
+  - Verifying Internal Changes Require Zero Consumer Modifications
+  - Avoiding Pass-Through Wrappers That Hide No Design Decisions
+- level1: Contracts and APIs
+  level2:
+  - Distinguishing Syntactic Contracts from Behavioral Contracts
+  - Designing APIs Around Consumer Needs
+  - Minimizing Public Surface Area and Details Consumers Must Know
+  - Defining Preconditions, Postconditions, and Invariants
+  - Segregating Interfaces by Consumer Usage Groups
+  - Choosing Just-Enough Parameters and Return Values for Operations
+  - Clarifying Data Ownership and Mutability Rules
+  - Designing Meaningful Errors and Bounding Caller Error Handling
+  - Documenting Null Rules, Defaults, and Invalid-Input Behavior
+  - Designing Additive Changes While Preserving Committed Behavior
+  - Verifying Contracts with Usage Examples and Failure Cases
+  - Spotting Formally Small Contracts That Carry Hidden Assumptions
+- level1: Data Dependencies
+  level2:
+  - Distinguishing Shared Values from Shared Structures and State
+  - Passing Only Needed Data Instead of Entire Domain Objects
+  - Evaluating Primitives, Value Objects, and DTOs by Contract Semantics
+  - Preventing Persistence Entities from Becoming Multi-Component Contracts
+  - Separating Internal Models from External System Formats
+  - Translating Data at Boundaries Using Appropriate Mappers
+  - Managing Enums, Status Codes, and Special Values Across Contracts
+  - Avoiding Untyped Data That Hides Runtime Constraints
+  - Assessing Coupling from Shared Tables, Schemas, and Queries
+  - Defining Data Ownership and Update Authority
+  - Managing Read Replicas and Consistency Requirements
+  - Trading Off Reduced Structural Coupling Against Mapping and Copying Cost
+- level1: Shared State
+  level2:
+  - Identifying Global Variables, Stateful Singletons, and Shared Memory
+  - Analyzing Indirect Mutations When Multiple Components Edit One Object
+  - Restricting Write Access and Defining State Owners
+  - Using Immutable Data Where Appropriate
+  - Distinguishing Passing References from Granting Mutation Rights
+  - Controlling Shared Caches and Data Freshness Assumptions
+  - Reducing Inter-Test Coupling Caused by Leftover State
+  - Evaluating Synchronization and Shared Resource Contention
+  - Scoping State per Request, Session, or Component When Needed
+  - Identifying Hidden Coupling to Global Configuration and Environment
+- level1: Dependency Direction
+  level2:
+  - Distinguishing Runtime Call Direction from Source Dependency Direction
+  - Organizing Dependency Graphs by Responsibility and Stability
+  - Keeping Business Rules Free from Technical Implementation Details
+  - Detecting Direct Cycles and Multi-Component Dependency Cycles
+  - Breaking Cycles by Shifting Responsibilities or Extracting Coordinators
+  - Placing Contracts with the Owning Side and Consumer Need
+  - Isolating External Dependencies at Application Boundaries
+  - Controlling Transitive Dependency Propagation
+  - Distinguishing Dependency Inversion from Merely Adding Interfaces
+  - Evaluating Dependency Direction When Introducing Abstractions
+  - Governing Architectural Exceptions with Clear Reasons and Scope
+- level1: Dependency Inversion
+  level2:
+  - Problems When High-Level Policies Depend on Low-Level Implementations
+  - Designing Abstractions That Reflect Business Needs
+  - Moving Contracts to the Consumer Side When Appropriate
+  - Implementing Adapters for Databases and External Services
+  - Separating Decision Logic from I/O Operations
+  - Swapping Implementations via Composition at Startup
+  - Testing Logic with Representative Alternative Implementations
+  - Evaluating Single-Implementation Interfaces by Change-Isolation Needs
+  - Detecting Abstractions That Still Leak Provider Details
+  - Relating Dependency Inversion to Ports and Adapters Architecture
+  - Avoiding Dependency Inversion Purely for Formal Rule Compliance
+- level1: Dependency Injection
+  level2:
+  - Separating Dependency Creation from Dependency Use
+  - Injecting Dependencies via Constructors, Methods, and Parameters
+  - Matching Dependency Lifetimes to Consumer Lifetimes
+  - Centralizing Object Wiring in the Composition Root
+  - Distinguishing Dependency Injection, Inversion of Control, and Service Locator
+  - Making Required and Optional Dependencies Explicit
+  - Validating Dependencies at Initialization Time
+  - Avoiding Containers or Global Contexts Inside Business Logic
+  - Treating Constructors with Too Many Dependencies as a Design Signal
+  - Injecting Functions, Strategies, or Data Sources for Small Variation Points
+  - Identifying Semantic Coupling That Persists After Dependency Injection
+- level1: Inheritance and Composition
+  level2:
+  - Coupling of Subclasses to Superclass Contracts and Internals
+  - Recognizing Fragile Base Classes When Implementations Change
+  - Evaluating protected Access and Internal State Exposure
+  - Using Composition and Delegation to Limit Required Knowledge
+  - Distinguishing Type Substitutability from Code Reuse Needs
+  - Preserving Substitutable Behavior Aligned with Committed Contracts
+  - Separating Varying Policies from Shared Mechanics
+  - Evaluating Wrapper Overhead and Delegation Depth
+  - Replacing Inheritance with Composition Incrementally Under Tests
+  - Choosing Inheritance or Composition Based on Relationships and Change Needs
+- level1: Supporting Design Patterns
+  level2:
+  - Adapter to Isolate Application Contracts from External APIs
+  - Facade to Provide a Simple, Stable Entry Point
+  - Strategy to Separate Replaceable Algorithms or Policies
+  - Bridge to Decouple Two Independent Dimensions of Variation
+  - Factory to Isolate Object Creation and Selection Decisions
+  - Observer to Distribute Notifications and Manage Subscription Dependencies
+  - Mediator to Centralize Coordination and Reduce Direct Relationships
+  - Command to Reify Requests and Decouple Invocation from Execution
+  - Decorator to Layer Behavior Around a Stable Contract
+  - Ports and Adapters to Shield Core Logic from External Technologies
+  - Weighing Coupling Reduced Against New Complexity Added per Pattern
+  - Spotting Pattern Usage That Changes Syntax While Keeping Hidden Assumptions
+- level1: Temporal Coupling
+  level2:
+  - Identifying APIs That Require Calling Steps in an Implicit Order
+  - Enforcing Valid State via Constructors or Appropriate Types
+  - Modeling Explicit Lifecycles and State Transitions
+  - Reducing Rigid System-Wide Initialization Sequences
+  - Managing Callback Registration and Event Delivery Start Timing
+  - Distinguishing Ordering Dependencies from Wall-Clock Time Dependencies
+  - Injecting Clocks and Schedulers to Control Time Dependencies
+  - Tying Resource Release to Usage Lifecycles
+  - Assessing Whether Moving to Asynchrony Complicates the Contract
+  - Testing Invalid Call Sequences and Unready States
+- level1: Communication and Events
+  level2:
+  - Choosing Direct Calls, Commands, Queries, and Events by Need
+  - Designing Events That Express What Happened in the Business Domain
+  - Distinguishing Business Events from Implementation Detail Notifications
+  - Identifying Event Producers, Consumers, and Contract Owners
+  - Selecting Just-Enough Event Payloads Without Exposing Internal Models
+  - Evaluating Follow-Up Queries and Coupling Introduced After Receiving Events
+  - Managing Ordering, Duplicates, and Reprocessing Capability
+  - Handling Single-Consumer Failures Without Obscuring End-to-End Outcomes
+  - Centralized Orchestration vs. Event-Driven Choreography
+  - Tracing Execution Flows When Direct Call Paths Disappear
+  - Spotting Global Event Buses That Conceal Dependency Graphs
+  - Counting Shared Assumptions Between Parties Instead of Counting Calls
+- level1: Distributed Systems
+  level2:
+  - Separating Process Boundaries from Contract and Change Autonomy
+  - Identifying Services That Must Be Simultaneously Available
+  - Coupling from Long Synchronous Call Chains and Latency Budgets
+  - Data Coupling When Services Share a Database Schema
+  - Release Coupling When Changes Force Multiple Services to Deploy Together
+  - Designing Evolvable APIs and Message Contracts
+  - Isolating External Models with Semantic Translation Layers
+  - Managing Timeouts, Retries, and Idempotency Across Network Boundaries
+  - Evaluating Data Consistency and Cross-Service Transactions
+  - Reducing Chatty Communication by Adjusting Boundaries and Contracts
+  - Recognizing a Distributed Monolith from Actual Coordination Needs
+  - Choosing Synchronous or Asynchronous Communication by Concrete Trade-Offs
+- level1: Fault Isolation
+  level2:
+  - Analyzing Failure Propagation Through Calls and Shared Resources
+  - Designing Failure Contracts So Consumers Can Decide Appropriately
+  - Bounding Wait Times and Implementing Cancellation
+  - Avoiding Multi-Layer Retries That Amplify Load
+  - Isolating Thread Pools, Connection Pools, and Queues When Needed
+  - Applying Circuit Breakers and Bulkheads to Appropriate Failure Domains
+  - Designing Fallbacks with Explicit Data and Behavior Limits
+  - Distinguishing Design-Time Independence from Runtime Fault Isolation
+  - Managing Resource Cleanup When a Processing Step Fails
+  - Testing Slow, Failing, or Unavailable Dependencies
+  - Assessing Blast Radius Reduction After Each Isolation Measure
+- level1: Java and Spring
+  level2:
+  - Expressing Contracts with Interfaces or Appropriately Scoped Concrete Types
+  - Restricting Access Using Packages and Java Access Modifiers
+  - Separating Public Data Types from Entities and Implementation Classes
+  - Using Constructor Injection in Plain Java Code
+  - Using Functional Interfaces for Simple Strategies When Appropriate
+  - Managing Exceptions Across Boundaries Without Leaking Internal Tech
+  - Structuring the Composition Root and Bean Configuration in Spring
+  - Avoiding ApplicationContext Lookups Inside Business Logic
+  - Detecting Circular Bean Dependencies and Adjusting Responsibilities
+  - Limiting Coupling to Framework Annotations and APIs
+  - Analyzing Application Events, Transactions, and Execution Order
+  - Demonstrating Swapping Storage or Provider Adapters Without Changing Business Logic
+- level1: Libraries and Versions
+  level2:
+  - Distinguishing Public API Dependencies from Implementation Dependencies
+  - Preventing Third-Party Library Types from Spreading Across Layers
+  - Wrapping Third-Party SDKs at Clearly Owned Boundaries
+  - Controlling Transitive Dependencies and Version Conflicts
+  - Evaluating Shared Libraries That Force Coordinated Releases
+  - Distinguishing Source, Binary, and Behavioral Compatibility
+  - Planning Contract Changes and Deprecation Windows
+  - Managing Build Configuration Without Creating Unintended Runtime Coupling
+  - Verifying Library Upgrades with Contract and Usage Scenarios
+  - Weighing Isolation Wrappers Against Using a Stable API Directly
+- level1: Testing Design
+  level2:
+  - Assessing Setup Complexity Required to Test a Single Responsibility
+  - Testing Behavior Through Public Contracts
+  - Replacing Dependencies with Semantically Representative Fakes or Stubs
+  - Behavior Verification vs. Locking In Internal Interaction Sequences
+  - Treating Over-Mocked Tests as a Signal of Scattered Dependencies
+  - Contract Testing Between Providers and Consumers
+  - Swapping Implementations Without Modifying Business Tests
+  - Testing Failures, Timing, and Invalid Inputs at Boundaries
+  - Controlling Clock, Randomness, and Environment Dependencies
+  - Detecting Order-Dependent Tests or Shared-State Leakage
+  - Combining Unit and Integration Tests to Avoid False Decoupling Confidence
+  - Evaluating Which Tests Must Run When Changing a Component
+- level1: Enforcing Boundaries
+  level2:
+  - Turning Dependency Rules into Automated Checks
+  - Checking Imports Across Packages and Modules
+  - Detecting Cycles in the Dependency Graph
+  - Blocking Access to Internal Classes and Data Types
+  - Verifying Dependency Direction Between Business Logic and Infrastructure
+  - Using ArchUnit to Enforce Architectural Rules in Java
+  - Combining Build-Time Checks with Behavioral Contract Reviews
+  - Recognizing Limits of Static Analysis for Hidden Dependencies
+  - Managing Existing Violations While Blocking New Ones
+  - Reviewing Architectural Exceptions by Owner and Justification
+  - Integrating Boundary Checks into Code Reviews and CI
+- level1: Measuring Coupling
+  level2:
+  - Measuring Afferent and Efferent Dependencies by Analysis Level
+  - Counting Referenced Types and Limits of Coupling Metrics
+  - Measuring Transitive Dependencies and Change Propagation Potential
+  - Observing Historical Co-Change Across Files and Modules
+  - Distinguishing Business-Driven Co-Change from Misplaced Boundaries
+  - Assessing How Much Knowledge Consumers Must Hold
+  - Counting Teams, Handoffs, and Releases Required for a Single Change
+  - Evaluating Replaceability Through Controlled Experiments
+  - Correlating Metrics with Modification, Testing, and Debugging Time
+  - Spotting Reduced Imports That Increase Config or Semantic Coupling
+  - Choosing Improvement Targets by Risk Rather Than Optimizing a Single Number
+- level1: Refactoring
+  level2:
+  - Selecting Coupling Hotspots That Impose Clear Change Costs
+  - Adding Characterization Tests Before Changing Structure
+  - Separating Object Creation from Usage Logic
+  - Narrowing Interfaces and Grouping Consumer Needs
+  - Replacing Oversized Data Objects with Just-Enough Contracts
+  - Moving Internal Detail Access Back to the Owning Component
+  - Isolating External Dependencies Behind Adapters
+  - Replacing Inappropriate Inheritance with Composition and Delegation
+  - Eliminating Global State and Controlling Lifecycles
+  - Breaking Cycles by Adjusting Responsibilities or Coordinators
+  - Refactoring Incrementally While Preserving Observable Behavior
+  - Validating Benefits with a Real Change Scenario After Refactoring
+- level1: Common Pitfalls
+  level2:
+  - Adding Interfaces to Every Class Without a Clear Isolation Goal
+  - Creating Pass-Through Layers That Hide No Details
+  - Turning Every Call into an Event and Losing Clear Control Flow
+  - Using a Service Locator to Hide Required Dependencies
+  - Passing Containers, Contexts, or God Objects to Every Component
+  - Using Overly Generic Types That Reduce Contracts to Implicit Conventions
+  - Dumping All Shared Code into One Giant Common Library
+  - Splitting Services While Still Sharing Databases and Release Schedules
+  - Assuming Dependency Injection Alone Guarantees Loose Coupling
+  - Judging Design Quality Solely by Import, Interface, or Module Counts
+  - Mocking Every Dependency and Skipping Real Contract Tests
+  - Prematurely Abstracting Speculative Variation Points
+- level1: Design Trade-Offs
+  level2:
+  - Reducing Coupling vs. Increasing Class Count and Indirection
+  - Balancing Stable Contracts Against Specialized Expressiveness
+  - Accepting Direct Dependencies on Small, Stable Components When Appropriate
+  - Data Copying vs. Shared References
+  - Tolerating Minor Code Duplication to Avoid Wrong Shared Dependencies
+  - Trade-Offs Among Coarse-Grained APIs, Fine-Grained APIs, and Performance
+  - Data Autonomy vs. Consistency and Cross-Component Transactions
+  - Assessing Observability, Debugging, and Operational Costs After Decoupling
+  - Prioritizing Decoupling at High-Risk Change Points
+  - Preserving Readability When Introducing Multiple Abstraction Layers
+- level1: Hands-On Practice
+  level2:
+  - Analyzing an App Where Business Logic Directly Instantiates Tech Dependencies
+  - Mapping the Dependency Graph and Selecting a Change Scenario
+  - Designing a Contract Driven by Consumer Needs
+  - Separating Dependencies with Constructors and Explicit Wiring
+  - Isolating an SDK or Database Behind an Adapter
+  - Narrowing Boundary Payloads and Removing Shared Entities
+  - Replacing Global State with Explicit Ownership
+  - Removing Implicit Call-Ordering Requirements from an API
+  - Swapping Implementations Using Fakes and Alternate Adapters
+  - Writing Contract Tests Including Dependency Failure Scenarios
+  - Adding Architecture Tests for Dependency Direction and Internal Access
+  - Comparing Scope of Change, Clarity, and Cost Before and After
+  - Recording Design Decisions and Remaining Intentional Coupling
+- level1: Design Scenarios
+  level2:
+  - Swapping Payment Providers While Keeping Ordering Rules Stable
+  - Changing Storage Mechanisms When Business Logic Depends on Entities
+  - Adding Notification Channels Without Editing Multiple Business Flows
+  - Separating Time Sources from Expiration-Calculation Rules
+  - Adding Pricing Algorithms Without Spreading Conditional Chains
+  - Resolving Two Mutually Calling Components Sharing One Workflow
+  - Evolving a Schema When Multiple Parties Share the Same Data Type
+  - Choosing Direct Calls vs. Domain Events for Post-Order Processing
+  - Limiting Impact When a Dependent Service Is Slow or Unavailable
+  - Refactoring a Shared Library That Forces Multi-Team Simultaneous Releases
+  - Simplifying an Over-Engineered Design with Excess Interfaces and Wrappers
+- level1: Adoption Workflow
+  level2:
+  - Clarifying the Change, Testing, or Replacement Goal
+  - Auditing Explicit Dependencies, Hidden Dependencies, and Ownership
+  - Choosing Boundaries Aligned with Responsibility Cohesion
+  - Designing Small Contracts and Documenting Behavioral Assumptions
+  - Selecting Decoupling Techniques Matched to Identified Problems
+  - Implementing Minimal Changes Backed by Behavior-Preserving Tests
+  - Testing a Change Scenario and Observing the Impact Radius
+  - Evaluating Added Indirection, Data, and Operational Costs
+  - Maintaining Boundary Rules and Adapting Based on New Evidence

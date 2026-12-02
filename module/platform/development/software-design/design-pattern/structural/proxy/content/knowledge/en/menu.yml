@@ -1,0 +1,277 @@
+menu:
+- level1: Overview
+  level2:
+  - What the Proxy pattern is and its role among structural patterns
+  - The problem of controlling access to an underlying object
+  - A proxy as a surrogate standing in front of a real subject
+  - Core participants of Subject, RealSubject, Proxy, and Client
+  - Benefits for deferred creation, access control, and location hiding
+  - Indirection overhead and limits of proxy transparency
+  - Distinguishing the OO Proxy pattern from network reverse proxies
+  - Learning path from manual proxy classes to dynamic proxy generation
+- level1: Structure and Interactions
+  level2:
+  - Shared interface contract between Proxy and RealSubject
+  - Client responsibilities and where proxies are substituted
+  - Reference ownership and delegation links from Proxy to RealSubject
+  - Class diagram and sequence flow of a proxied invocation
+  - Pre-processing, delegation, and post-processing hooks per call
+  - When the proxy short-circuits calls without reaching RealSubject
+  - Eager vs lazy instantiation of the real subject
+  - Composition root wiring and supplying proxies to clients
+- level1: Behavioral Contracts
+  level2:
+  - Preserving parameter, return value, and side-effect semantics
+  - Honoring preconditions, postconditions, and invariants (LSP)
+  - Maintaining substitutability behind a shared abstraction
+  - Documenting latency differences introduced by proxy behavior
+  - Handling new failure semantics from access checks or remote calls
+  - Thread-safety and idempotency expectations across proxies
+  - Keeping access control separate from modifying business logic
+  - Deciding what stays transparent vs explicit in the contract
+- level1: Manual Proxy
+  level2:
+  - Defining the Subject interface for the target service
+  - Implementing the RealSubject with core business responsibilities
+  - Implementing the Proxy holding a reference to RealSubject
+  - Forwarding methods, arguments, and return values accurately
+  - Adding pre-checks, logging, or guards around delegation
+  - Injecting targets and policies via constructors or factories
+  - Comparing direct invocations against proxied invocations
+  - Boilerplate delegation cost as the Subject interface grows
+  - When a hand-written proxy class is the cleanest practical choice
+- level1: Virtual Proxy
+  level2:
+  - Deferring expensive object creation with Virtual Proxy
+  - Separating lightweight proxy creation from heavy initialization
+  - Choosing which methods trigger lazy initialization of RealSubject
+  - Managing uninitialized, loading, ready, and failed states
+  - Handling failures cleanly during deferred loading or creation
+  - Coalescing concurrent first-access initialization requests
+  - Deciding when to release resources and permit re-initialization
+  - Example loading high-resolution images or documents on demand
+  - Measuring savings when many created objects remain unused
+- level1: Protection Proxy
+  level2:
+  - Enforcing access checks before delegation with Protection Proxy
+  - Distinguishing caller authentication from operation authorization
+  - Resolving user identity context and target resource scope
+  - Applying policies per method signature and input arguments
+  - Preventing callers from bypassing the proxy to reach RealSubject
+  - Defining failure behavior when context is missing or access denied
+  - Propagating security context across asynchronous execution boundaries
+  - Auditing access attempts without leaking sensitive arguments
+  - Limits of protection proxies within defense-in-depth security
+- level1: Remote Proxy
+  level2:
+  - Representing an object in another process or host (Remote Proxy)
+  - Distinguishing local in-memory calls from network RPC calls
+  - Marshaling parameters, results, and errors across processes
+  - Payload serialization and handling contract version drift
+  - Handling timeouts, dropped connections, and uncertain outcomes
+  - Applying safe retries governed by operation idempotency
+  - Latency, network round-trips, and avoiding chatty remote APIs
+  - Managing underlying network connections and client resources
+  - Illustrating client stubs in Java RMI and modern RPC clients
+  - Avoiding hiding distributed failure modes behind fake transparency
+- level1: Caching Proxy
+  level2:
+  - Caching results to reduce calls to RealSubject (Caching Proxy)
+  - Selecting pure, cache-safe methods with predictable outputs
+  - Designing cache keys from arguments, locale, and tenant context
+  - Configuring TTLs, invalidation hooks, and freshness bounds
+  - Distinguishing cached null/empty results from cache misses
+  - Coalescing concurrent requests for the same uncached key
+  - Bounding cache capacity, eviction policies, and memory footprint
+  - Deciding whether negative results or transient errors are cached
+  - Measuring hit ratios and documenting eventual-consistency impacts
+- level1: Smart Reference Proxy
+  level2:
+  - Role of Smart Reference proxies in managing object access
+  - Tracking active usage counts and underlying resource state
+  - Checking readiness or open state before forwarding calls
+  - Managing resource checkout and return lifecycles via handles
+  - Performing housekeeping tasks tied to each object access
+  - Relationship between smart references and resource ownership
+  - Distinguishing logical lease counting from JVM garbage collection
+  - Risks when callers retain or leak raw RealSubject references
+- level1: Method Interception
+  level2:
+  - Wrapping cross-cutting behavior cleanly around target methods
+  - Distinguishing before, after-returning, and after-throwing hooks
+  - Timing total proxied duration vs RealSubject execution time
+  - Logging invocations with correlation IDs and safe redaction
+  - Enforcing transactions or rate limits at service boundaries
+  - Guaranteeing resource cleanup along finally-style exit paths
+  - Distinguishing Proxy from general-purpose method interceptors
+  - Keeping domain rules inside domain objects rather than interceptors
+- level1: Lifecycle and Concurrency
+  level2:
+  - Separating who creates the proxy from who owns RealSubject
+  - Per-request isolated proxies vs shared singleton proxies
+  - Safe memory publication of lazily initialized targets
+  - Preventing duplicate initialization under concurrent access
+  - Avoiding holding synchronization locks across slow calls
+  - Separating per-invocation state from shared proxy state
+  - Ensuring idempotent single-close cleanup across proxy layers
+  - Draining in-flight invocations cleanly during shutdown
+  - Preventing reference retention leaks and stale resource holds
+- level1: Identity and Wrapper Caveats
+  level2:
+  - Distinguishing proxy object identity from target identity
+  - Designing consistent equals and hashCode across proxies
+  - Avoiding unintended lazy loads or RPCs inside toString
+  - Behavior of instanceof and failures when casting to concrete classes
+  - Why self-invocations inside RealSubject bypass the proxy
+  - Risk of methods returning this and leaking raw RealSubject
+  - Guarding exposed mutable collections and nested sub-objects
+  - Serializing proxies safely and reconstructing underlying state
+  - Debugging, reflection, and logging transparency with proxies
+- level1: JDK Dynamic Proxy
+  level2:
+  - Generating runtime proxies dynamically from Java interfaces
+  - Roles of java.lang.reflect.Proxy and InvocationHandler
+  - Selecting the ClassLoader and array of target interfaces
+  - Instantiating dynamic proxies via Proxy.newProxyInstance
+  - Call dispatch from interface methods to InvocationHandler.invoke
+  - Delegating calls to RealSubject using Method.invoke
+  - Detecting proxy instances and retrieving InvocationHandlers
+  - Module accessibility and non-public interface visibility constraints
+  - Limitations when callers require a concrete class type
+  - Comparing JDK dynamic proxy boilerplate vs manual proxies
+- level1: Designing InvocationHandlers
+  level2:
+  - Inspecting Method metadata and annotations to route behavior
+  - Handling null args arrays on zero-parameter methods
+  - Passing varargs and array arguments cleanly via reflection
+  - Handling void, boxed primitive returns, and null safety
+  - Intercepting Object methods equals, hashCode, and toString
+  - Unwrapping InvocationTargetException to preserve domain exceptions
+  - Preventing UndeclaredThrowableException from undeclared checked types
+  - Invoking interface default methods via InvocationHandler.invokeDefault
+  - Resolving identically signed methods across multiple interfaces
+  - Avoiding infinite recursion when handlers invoke the proxy itself
+  - Matching interception rules by contract rather than fragile method names
+- level1: Class-Based Proxies
+  level2:
+  - Proxying concrete classes via dynamically generated subclasses
+  - Role of bytecode generation in CGLIB and Byte Buddy
+  - Why final, private, and static methods cannot be intercepted
+  - Constructor requirements and side effects during subclass creation
+  - Package-private visibility and JPMS module open/export rules
+  - Distinguishing the generated proxy instance from the target bean
+  - Self-invocation behavior across subclassing vs delegation models
+  - Comparing interface-based proxies vs class-based subclass proxies
+  - Bytecode library overhead and generated class loader lifecycles
+- level1: Proxies in Spring
+  level2:
+  - How Spring AOP relies on dynamic proxies at runtime
+  - Key concepts of target object, advice, pointcut, and MethodInterceptor
+  - Inspecting actual proxy types rather than assuming JDK vs CGLIB
+  - Bean invocations through the proxy vs direct target calls
+  - Internal self-invocation bypasses and Spring AOP limitations
+  - Impact of exposed interface vs class types on dependency injection
+  - How @Transactional, @Cacheable, and @Async depend on proxies
+  - Controlling advice ordering when multiple aspects wrap a bean
+  - Creating programmatic proxies with Spring ProxyFactory
+  - Distinguishing Spring proxy-based AOP from AspectJ weaving
+- level1: Proxies in ORM
+  level2:
+  - How ORM frameworks use proxies for lazy entity loading
+  - Which property accesses trigger database initialization queries
+  - Accessing entity IDs cleanly without initializing lazy proxies
+  - Persistence context scope and LazyInitializationException risks
+  - Implementing equals, hashCode, and type checks on entity proxies
+  - Preventing logging or JSON serialization from triggering lazy loads
+  - How proxy traversal triggers N+1 database query storms
+  - Distinguishing subclass proxies from JPA bytecode enhancement
+  - Designing DTO boundaries to avoid leaking uninitialized proxies
+- level1: Chaining Proxies
+  level2:
+  - Composing multiple proxy layers around a single RealSubject
+  - Ordering protection checks ahead of caching and delegation
+  - Ordering retries, transactions, and metrics hooks properly
+  - Distinguishing single logical operations from retry attempts
+  - Preventing accidental double application of cross-cutting policies
+  - Passing shared request context cleanly across interceptor layers
+  - Tracing call execution across multi-layered proxy stacks
+  - Managing construction, disposal, and swaps for full proxy chains
+  - Choosing an explicit interceptor pipeline over nested wrappers
+- level1: Errors and Asynchrony
+  level2:
+  - Preserving original exception causes across proxy delegation
+  - Distinguishing proxy infrastructure errors from RealSubject errors
+  - Preventing duplicate error logging and swallowed exceptions
+  - Defining fallback results consistent with contract guarantees
+  - Timing async completion rather than immediate Future creation
+  - Handling deferred errors inside Future and CompletionStage pipelines
+  - Propagating context, cancellation signals, and async timeouts
+  - Releasing leased resources after async pipelines settle
+  - Controlling retries safely when async completion status is unknown
+- level1: Pattern Comparisons
+  level2:
+  - Proxy vs Decorator sharing structure with distinct intent
+  - Proxy vs Adapter on preserving vs translating interfaces
+  - Proxy vs Facade in scope of controlled subsystem access
+  - Proxy vs Bridge in separating access control from abstraction axes
+  - Proxy vs Strategy on intercepting access vs swapping algorithms
+  - Pairing Proxy with Factory for transparent proxy instantiation
+  - Comparing Proxy stacks with middleware and Chain of Responsibility
+  - Distinguishing generic wrapper classes from intentional Proxies
+  - Classifying structural patterns by design intent and call flow
+- level1: Testing Proxies
+  level2:
+  - Contract testing both Proxy and RealSubject against one suite
+  - Verifying forwarded arguments, return values, and call counts
+  - Testing short-circuit paths handled without touching RealSubject
+  - Testing lazy initialization triggers and creation failures
+  - Testing access enforcement and potential bypass paths
+  - Testing cache hits, TTL expiration, and user-scoped keys
+  - Testing thread safety under concurrent multi-threaded access
+  - Testing reflection exception unwrapping and default interface methods
+  - Testing composed proxy ordering and async Future hooks
+  - Separating InvocationHandler unit tests from framework integration
+- level1: Performance and Diagnostics
+  level2:
+  - Separating one-time proxy creation cost from per-call overhead
+  - Benchmarking direct calls, manual proxies, and dynamic proxies
+  - Measuring cold lazy-init latency vs steady-state throughput
+  - Overhead from reflection calls, boxing allocations, and caching
+  - Designing JMH benchmarks with proper warmup and dead-code safety
+  - Reading stack traces through dynamic and generated proxy frames
+  - Detecting deeply nested proxies and redundant interception
+  - Tracking retained references, resources, and leaked class loaders
+- level1: Design Pitfalls
+  level2:
+  - Introducing proxies prematurely without access-control needs
+  - Polluting proxy classes with unrelated domain business logic
+  - Promising full transparency where remote or lazy semantics leak
+  - Letting callers obtain raw RealSubject references past the proxy
+  - Implementing lazy creation without thread-safe publication
+  - Sharing unkeyed cache entries across distinct user permissions
+  - Retrying side-effecting calls without idempotency guarantees
+  - Downcasting proxies to concrete classes and breaking substitution
+  - Writing fragile rules keyed on method name prefixes
+- level1: Selection and Refactoring
+  level2:
+  - Confirming access-indirection needs vs simple code reuse
+  - Choosing manual proxies, JDK dynamic proxies, or class proxies
+  - Identifying interface methods and semantics that must hold
+  - Writing characterization tests before introducing a proxy layer
+  - Refactoring callers to depend on the shared Subject contract
+  - Separating wiring and interception policies from domain code
+  - Auditing type compatibility, exception mapping, and lifecycles
+  - Rolling out proxies incrementally while monitoring behavior
+  - Removing proxy layers when indirection cost outweighs value
+- level1: Hands-On Practice
+  level2:
+  - Building an access-auditing manual proxy for a document service
+  - Building a Virtual Proxy with thread-safe lazy image loading
+  - Implementing a Protection Proxy enforcing user-resource ACLs
+  - Implementing a user-scoped Caching Proxy without cross-leaks
+  - Writing a JDK Dynamic Proxy that unwraps exceptions cleanly
+  - Verifying equals, hashCode, toString, and default methods
+  - Observing internal self-invocation behavior in a Spring proxy bean
+  - Tracing SQL queries triggered by accessing lazy ORM proxies
+  - Composing protection, caching, and timing proxies in order
+  - Comparing proxy implementations via contract tests and benchmarks

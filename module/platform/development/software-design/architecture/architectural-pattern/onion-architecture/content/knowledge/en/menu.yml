@@ -1,0 +1,362 @@
+menu:
+- level1: Onion Overview
+  level2:
+  - What Onion Architecture Is and Which Problems It Solves
+  - Moving from Database-Centric to Domain-Centric Architecture
+  - Origins, Goals, and Core Philosophy of Onion Architecture
+  - Domain, Application, and Infrastructure Within a Single System
+  - The Concentric Rings Model and Meaning of the Core
+  - Distinguishing Business Policies from Technical Details
+  - Benefits for Testing, Maintenance, and Technology Replacement
+  - Costs of Layering, Abstraction, and Data Mapping
+  - When to Apply Onion vs. When a Simpler Structure Suffices
+  - Core Terminology and Learning Path for Onion Architecture
+- level1: Architectural Rings
+  level2:
+  - The Domain Model at the Center of the Onion
+  - Domain Services and Placement of Business Logic
+  - Application Services and Use Case Execution
+  - User Interfaces in the Outer Ring
+  - Persistence, Networking, and Framework Infrastructure in the Outer Ring
+  - Logical Boundaries vs. Physical Boundaries of Rings
+  - Variations of the Onion Diagram and Intent Over Fixed Layer Counts
+  - Relationship Between Rings, Packages, Modules, and Deployment Units
+  - Identifying a Component's Responsibility Before Choosing Its Ring
+  - Reading an Onion Diagram Through an Order-Processing Example
+- level1: Dependency Direction
+  level2:
+  - The Dependency Rule Pointing from Outer Rings Inward
+  - How Source-Code Dependencies Differ from Runtime Call Flow
+  - Dependency Inversion and Abstraction Ownership
+  - Why Dependency Injection Aids Wiring Without Enforcing Architecture Alone
+  - Interfaces on the Consumer Side and Implementations in Outer Rings
+  - Call Flow from Application to Infrastructure Through Abstractions
+  - Why Data-Type Dependencies Are Also Architectural Dependencies
+  - Keeping Framework and Infrastructure Types Out of the Core
+  - Transitive Dependencies and Shared Libraries Leaking Details
+  - Detecting Dependency Cycles Across Classes and Modules
+  - Distinguishing Dependency Inversion from Creating Interfaces for Every Class
+  - Tracing Dependency Direction Across an Entire Request Flow
+- level1: Design Foundations
+  level2:
+  - Cohesion, Coupling, and Component Responsibilities
+  - Single Responsibility and Reasons to Change per Ring
+  - Open-Closed Principle and Extension Points for Real Needs
+  - Interface Segregation in Use-Case-Facing Contracts
+  - State Encapsulation and Protecting Business Invariants
+  - Composition vs. Inheritance in the Domain Model
+  - Object-Oriented Programming and Rich Behavior-Driven Domain Models
+  - Functional Programming and a Pure Core in Onion Architecture
+  - How DDD Supports Onion Without Being Mandatory
+  - Choosing Abstraction Levels Based on Problem Complexity
+- level1: Domain Model
+  level2:
+  - Discovering Domain Concepts from Requirements and Ubiquitous Language
+  - Entities and Lifecycle Identity
+  - Value Objects and Value-Based Equality
+  - Aggregates and Consistency Boundaries
+  - Aggregate Roots and Controlling Access to Internal State
+  - Business Invariants and Validation Timing
+  - Domain Methods Instead of Arbitrary Data Mutations
+  - Constructors, Factories, and Guaranteeing Valid Initial State
+  - Representing Money, Quantities, and Identifiers with Domain Types
+  - Business States and Valid State Transitions
+  - Immutable Objects and Controlled Updates
+  - Distinguishing Domain Entities from Persistence Entities
+  - Domain Boundaries and Bounded Contexts in Large Systems
+- level1: Domain Services
+  level2:
+  - When a Rule Does Not Naturally Belong to an Entity or Value Object
+  - Domain Services vs. Application Services
+  - Inputs and Outputs Expressed in the Domain Language
+  - Separating Business Calculations from Data Retrieval
+  - Rules Needing External Data via Domain-Owned Abstractions
+  - Policies, Specifications, and Expressing Business Conditions
+  - Rules Coordinating Multiple Objects Within the Same Boundary
+  - Placing Factories in the Domain When Creation Involves Business Rules
+  - Avoiding God Domain Services and Anemic Domain Models
+  - Testing Domain Rules Without Starting Infrastructure
+- level1: Application Services
+  level2:
+  - What a Use Case Is and How to Define Its Boundary
+  - How Application Services Orchestrate the Domain Model
+  - Sequence of Loading Data, Executing Domain Logic, and Saving Results
+  - Commands, Queries, and Use-Case Contracts
+  - Distinguishing Input Validation from Domain Rule Checks
+  - Passing Caller Identity and Required Execution Context
+  - Checking Authorization to Execute a Use Case
+  - Transaction Boundaries at the Use-Case Level
+  - Returning Application Results Without Leaking Infrastructure Objects
+  - Handling Use Cases Involving Multiple External Services
+  - Separating Orchestration from Domain Logic Instead of Moving All Logic to Services
+  - Choosing One Class per Use Case vs. Grouping Related Use Cases
+- level1: Boundary Contracts
+  level2:
+  - Role of Interfaces at Inner and Outer Ring Boundaries
+  - Placing Abstractions in Domain or Application by Responsibility
+  - Input Contracts Between Callers and Use Cases
+  - Output Contracts for Persistence and External Systems
+  - Designing Signatures Using Types Owned by the Defining Ring
+  - Defining Semantics, Failure Modes, and Contract Guarantees
+  - Abstracting Time, Identifiers, and Randomness Sources
+  - Contracts for Emailing, Payments, and File Storage
+  - Synchronous vs. Asynchronous Boundary Contracts
+  - Swapping Implementations While Preserving Business Semantics
+  - Keeping Contracts Small and Avoiding Overly Generic Shared Abstractions
+- level1: Repositories
+  level2:
+  - Repositories in the Domain Model vs. DAOs
+  - Defining Repository Interfaces by Domain or Use-Case Needs
+  - Designing Repositories per Aggregate Instead of per Database Table
+  - Querying and Saving Aggregates with Clear Semantics
+  - Missing-Record States and Representing Search Results
+  - Separating Transactional Domain Queries from Reporting Queries
+  - Pagination and Sorting Without Leaking Spring Data Types
+  - Defining Query Criteria and Limits of Generic Repositories
+  - Saving New Aggregates, Updating, and Optimistic Version Control
+  - Keeping EntityManager, Session, and Specific Queries Out of the Core
+  - In-Memory Repositories and Their Limits in Testing
+  - When a Repository or Extra Interface Is Unnecessary
+- level1: Persistence Infrastructure
+  level2:
+  - Implementing Repositories in the Infrastructure Ring
+  - Dedicated Persistence Models Mapped to Domain Models
+  - 'Sharing the Domain Model with the ORM Model: Benefits and Trade-Offs'
+  - JPA Annotations in the Domain and Actual Independence Trade-Offs
+  - Mapping Entities, Value Objects, and Aggregates with an ORM
+  - Rehydrating Domain Objects While Respecting Invariants
+  - Lazy Loading, Proxies, and Session Boundaries
+  - N+1 Queries and Data-Loading Pattern Impacts
+  - Why Database Relations Do Not Always Mirror Aggregate Boundaries
+  - How Database Constraints and Domain Rules Complement Each Other
+  - Schema Evolution and Compatibility with the Domain Model
+  - Separating SQL, NoSQL, and Caching Details from Core Contracts
+- level1: Transactions and Consistency
+  level2:
+  - Aggregate Boundaries and Transaction Boundaries
+  - Local Transactions Wrapping a Single Use Case
+  - Where Transactions Execute When the Core Must Stay Framework-Independent
+  - Optimistic Locking and Detecting Concurrent Updates
+  - Pessimistic Locking and Scenarios Requiring Locks
+  - Distinguishing Data Conflict Errors from Business Rule Errors
+  - Transaction Retries and Risks of Repeated Side Effects
+  - Use-Case Idempotency and Deduplication Keys
+  - Side Effects Before, During, and After Commit
+  - Transactional Outbox When Coordinating Data and Messages
+  - When Eventual Consistency Across Boundaries Is Needed
+  - Keeping Distributed Coordination Outside a Single Aggregate's Invariants
+- level1: Application Interfaces
+  level2:
+  - HTTP Controllers as Input Adapters
+  - Parsing Requests, Invoking Use Cases, and Building Responses
+  - Distinguishing Transport DTOs from Application Input Models
+  - Validating Payload Shape at the HTTP Boundary
+  - Mapping Application Results and Errors to HTTP Responses
+  - CLI Interfaces, Scheduled Jobs, and Batch Processors
+  - Message Consumers as Application Entry Points
+  - Multiple Interfaces Sharing a Single Use Case
+  - Keeping Business Logic Out of Controllers, Listeners, and Schedulers
+  - Preventing Domain Objects from Escaping via JSON and Implicit Serialization
+  - Keeping Application Boundaries Stable When Swapping Protocols
+- level1: Data Mapping
+  level2:
+  - Distinguishing API DTOs, Application Models, Domain Models, and Persistence Models
+  - Choosing Which Boundaries Need Mapping Instead of Duplicating Every Model
+  - Mapper Dependency Direction and Placement
+  - Manual Mapping vs. Code-Generation Tools
+  - Preserving Value Object Semantics Across Boundaries
+  - Missing Fields, null Values, and Partial-Update Semantics
+  - Mapping Timestamps, Money, and Units of Measure
+  - Avoiding Letting Mappers Replace Domain Validation
+  - Cyclic References and Object-Graph Mapping Overhead
+  - Testing Mappers and Catching Data Loss
+- level1: External Integrations
+  level2:
+  - Treating External Services as Infrastructure Details of Use Cases
+  - Designing Contracts Around Internal Needs Rather Than Vendor SDKs
+  - Adapters for HTTP Clients and Third-Party Libraries
+  - Anti-Corruption Layers Protecting the Domain Language
+  - Mapping Data and Errors from External Systems
+  - Timeouts, Retries, and Circuit Breakers Inside Adapters
+  - Dividing Retry Decisions Between Application and Infrastructure
+  - Isolating Email, File Storage, and Payments from Domain Logic
+  - Controlling Side Effects When External Systems Return Unknown Outcomes
+  - Simulating External Systems and Contract-Testing Adapters
+- level1: Events
+  level2:
+  - Domain Events and Expressing What Happened
+  - How Domain Objects Record Events
+  - Collecting and Dispatching Events Within Application Scope
+  - Distinguishing Domain Events from Integration Events
+  - Translating Domain Events into Public Integration Contracts
+  - Publishing Before vs. After Commit and Consistency Effects
+  - Persisting Outbox Records in the Same Transaction as Business Data
+  - Implementing Publishers and Subscribers in the Outer Ring
+  - Duplicate Messages and Consumer Idempotency
+  - Avoiding Direct Domain Dependencies on Brokers or Event Buses
+  - When Direct Calls Are Clearer Than Event Mechanisms
+- level1: Errors and Outcomes
+  level2:
+  - Categorizing Domain, Application, and Infrastructure Errors
+  - Business Exceptions vs. Explicit Result Types
+  - Representing Not-Found, Conflict, and Business Rejection Outcomes
+  - Translating Infrastructure Failures into Boundary Contract Semantics
+  - Propagating Technical Causes vs. Protecting Internal Details
+  - Never Swallowing Errors or Returning Misleading Defaults
+  - Translating Application Errors into Interface-Specific Responses
+  - Error Codes, Message Localization, and Business Language
+  - Logging Errors at the Right Boundary Without Duplicate Logs
+  - Testing Error Paths, Rollbacks, and Post-Failure State
+- level1: Component Wiring
+  level2:
+  - Composition Root and Where Concrete Implementations Are Chosen
+  - Manual Initialization with Constructor Injection
+  - Separating Wiring Configuration from Business Classes
+  - Managing Component Lifecycles and Scopes
+  - Environment-Specific Config and Adapter Selection
+  - Decorators for Transactions, Metrics, and Cross-Cutting Policies
+  - Distinguishing Framework Proxies from Business Objects
+  - Avoiding Service Locators and Container Access from the Core
+  - Detecting Missing Configs, Conflicts, and Circular Dependencies
+  - Testing Full-Application Wiring
+- level1: Java Code Organization
+  level2:
+  - Organizing Packages by Ring and by Feature
+  - Combining Business Modules with Inner Rings
+  - Public, Package-Private, and Java Visibility Boundaries
+  - Separating domain, application, infrastructure, and bootstrap
+  - Maven or Gradle Modules and Compile-Time Dependency Direction
+  - JPMS When Stronger Java Module-Level Encapsulation Is Needed
+  - Keeping Spring, ORM, and Client SDK Libraries in Appropriate Modules
+  - Naming Classes by Responsibility Rather Than Mechanical Suffixes
+  - Java Records for Boundary Data and Suitable Value Objects
+  - Generics, Optional, and Streams Across Architectural Contracts
+  - Sharing Common Code Without Creating a Giant Common Module
+  - Aligning Package Structure with Dependency Diagrams
+- level1: Spring Boot
+  level2:
+  - Spring Boot in the Outer Ring as Application Bootstrap
+  - Bean Configuration for Domain Objects and Application Services
+  - Constructor Injection and Limits of Component Scanning
+  - Pure Java Core vs. Variants Using Spring Annotations
+  - '@Transactional in the Application Layer and Framework Coupling Trade-Offs'
+  - TransactionTemplate or Decorators for Transactions Outside the Core
+  - Proxies, Self-Invocation, and Spring Transaction Mechanism Limits
+  - Spring MVC Controllers Invoking Use Cases Through Contracts
+  - Wrapping Spring Data JPA Repositories in Infrastructure Adapters
+  - Bean Validation at Boundaries vs. Invariants in the Domain Model
+  - Centralized Exception Handlers and HTTP Error Mapping
+  - Configuration Properties for Adapters and External Services
+  - Spring Application Events and Actual Execution Guarantees
+  - Verifying the Application Still Boots and Wires Correctly
+- level1: Security and Cross-Cutting Concerns
+  level2:
+  - Authenticating at Interfaces and Passing Identity into Use Cases
+  - Application Authorization and Business-Rule Access Checks
+  - Keeping Framework SecurityContext and Principal Out of the Domain
+  - User Context, Tenant Context, and Data-Ownership Requirements
+  - Boundary Validation and Defending Against Untrusted Inputs
+  - Managing Secrets and Connection Config in the Infrastructure Ring
+  - Logging, Metrics, and Tracing via Decorators or Interceptors
+  - Business Auditing vs. Technical Logging
+  - Caching as an Infrastructure Detail and Invalidation Policies
+  - Async Tasks and Propagating Required Context
+  - Preventing Cross-Cutting Layers from Accumulating Business Logic
+- level1: Testing
+  level2:
+  - Testing Strategy Across Architectural Rings
+  - Testing Entities, Value Objects, and Invariants Without Spring
+  - Testing Domain Services and Rule Boundary Data
+  - Testing Use Cases with Fakes, Stubs, or Mocks
+  - Choosing State Verification vs. Interaction Verification
+  - Controlling Time, Identifiers, and Randomness Sources
+  - Shared Contract Tests Across Multiple Implementations
+  - Testing Repositories Against Real Databases with Testcontainers
+  - Testing ORM Mappings and Limits of In-Memory Databases
+  - Testing HTTP and External System Adapters
+  - Testing Controllers and Boundary Error Mapping
+  - Testing Transactions, Concurrency, and Idempotency
+  - Spring Boot Wiring Integration Tests
+  - End-to-End Flow Tests and Choosing Minimum Required Scope
+  - Avoiding Tests That Merely Mirror Implementation Structure
+- level1: Architecture Verification
+  level2:
+  - Turning Onion Rules into Enforceable Constraints
+  - Visualizing Imports and Module Dependencies
+  - Verifying Inner Rings Never Depend on Outer Rings
+  - Verifying Domain Classes Do Not Reference Excluded Frameworks
+  - Detecting Circular Dependencies and Boundary Violations
+  - Using ArchUnit for Package and Layer Rules
+  - Using Build Module Boundaries to Enforce Dependency Direction
+  - Checking Ownership of Interfaces and Contract Data Types
+  - Governing Architectural Exceptions with Reasons and Expiration
+  - Integrating Architecture Checks into CI and Reviewing During Refactoring
+- level1: Performance
+  level2:
+  - Layering Overhead vs. Real I/O Costs
+  - Designing Targeted Queries While Preserving Boundaries
+  - Dedicated Read Models When Queries Do Not Need Aggregate Rehydration
+  - Controlling Repository and External Service Call Counts
+  - Batch Loading and Avoiding N+1 Through Adapters
+  - Caching, Consistency, and Invalidation Ownership
+  - Costs of Mapping, Object Allocation, and Serialization
+  - Measuring Performance Before Relaxing Boundaries
+  - Recording Optimization Exceptions and Verifying Impact
+- level1: Architecture Comparisons
+  level2:
+  - Onion Architecture vs. Traditional Layered Architecture
+  - 'Onion, Hexagonal, and Clean Architecture: Shared Principles'
+  - Concentric Rings in Onion vs. Ports and Adapters in Hexagonal
+  - Recognizing Different Diagrams Expressing the Same Boundaries
+  - 'Onion with MVC: Application Architecture and UI Organization'
+  - 'Onion and DDD: How They Complement Each Other'
+  - 'Onion with CQRS: Separating Read and Write Paths When Needed'
+  - Onion in Monoliths and Modular Monoliths
+  - Onion Inside a Microservice and Its Limits for Distributed Systems
+  - Choosing an Architectural Style Based on Problem Constraints
+- level1: Improving Legacy Code
+  level2:
+  - Assessing Business Logic Trapped in Controllers, Services, and Persistence
+  - Mapping Dependencies Before Making Changes
+  - Writing Characterization Tests Capturing Current Behavior
+  - Selecting One Use Case for Incremental Migration
+  - Extracting Business Rules into a Domain Model
+  - Moving Database Dependencies Behind Contracts
+  - Isolating SDKs and External Services Behind Adapters
+  - Consolidating Wiring into the Composition Root
+  - Preserving API and Data Compatibility During Migration
+  - Refactoring by Vertical Slices Instead of Moving Whole Directories
+  - Evaluating Benefits and Costs After Each Refactoring Step
+  - Stopping Refactoring Once Separation Meets Current Needs
+- level1: Design Pitfalls
+  level2:
+  - Drawing Rings While Still Letting the Core Import Infrastructure
+  - Creating Interfaces for Every Class Without a Real Boundary to Protect
+  - Putting All Business Rules into Application Services
+  - Anemic Domain Models with Only Getters and Setters Protecting No State
+  - Using Transport DTOs or ORM Entities as the Single Model Without Evaluation
+  - Leaking Pageable, ResponseEntity, or SQL Errors Through Core Contracts
+  - Creating Generic Repositories That Obscure Business Semantics
+  - Forcing Every Reporting Query Through Aggregates
+  - Calling Containers or Service Locators Directly from the Domain
+  - Placing Business Logic Inside Mappers, Listeners, or Configuration Classes
+  - Splitting Too Many Layers and Modules for Simple Problems
+  - Equating Onion Architecture with Mandatory DDD or Microservices
+  - Assuming Architecture Alone Guarantees Performance and Correctness
+- level1: Onion Practice
+  level2:
+  - Order Management Problem Statement and Completion Criteria
+  - Defining Domain Scope, Use Cases, and Ubiquitous Terminology
+  - Designing Order Entities, Value Objects, and Aggregates
+  - Implementing Pricing, Status, and Cancellation Rules
+  - Defining Repository and External Service Contracts
+  - Implementing the Place-Order Use Case in Pure Java Core
+  - Writing Domain and Use-Case Tests Before Wiring Infrastructure
+  - Adding In-Memory and JPA Persistence Adapters
+  - Exposing HTTP and Background Job Interfaces for the Same Application
+  - Wiring with Spring Boot and Protecting Transaction Boundaries
+  - Adding a Simulated Payment Adapter with Error Handling and Idempotency
+  - Adding Domain Events and Outbox When Requirements Demand
+  - Writing Contract Tests, Integration Tests, and ArchUnit Rules
+  - Swapping an Adapter to Prove Core Independence
+  - Reviewing the Dependency Graph and Explaining Trade-Offs

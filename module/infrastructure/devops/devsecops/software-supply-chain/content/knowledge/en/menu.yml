@@ -1,0 +1,410 @@
+menu:
+- level1: Supply Chain Overview
+  level2:
+  - What the Software Supply Chain Is and Why It Extends Beyond Source Code
+  - Relationships Between Developers, Suppliers, Build Systems, and Consumers
+  - Identifying Inputs, Transformations, Artifacts, and Consumption Points
+  - Source Code Security vs. End-to-End Build and Delivery Security
+  - Roles of SBOMs, Provenance, Attestations, Signatures, and Verification Policies
+  - Distinguishing Integrity, Authenticity, Provenance, and Security Assurance
+  - Boundaries with Dependency Scanning, Pipeline Security, Containers, and Secrets
+  - Roadmap for Building End-to-End Traceability from Commit to Runtime
+- level1: Asset and Trust Mapping
+  level2:
+  - Inventorying Repositories, Dependencies, Build Tools, and Integrations
+  - Mapping Data Flow from Developer Workstations Through CI to Registries and Runtime
+  - Identifying Owners and Execution Identities at Each Stage
+  - Classifying Direct Inputs, Transitive Dependencies, and Dynamic Resources
+  - Identifying Trust Boundaries Across Organizations, Services, and Environments
+  - Distinguishing Build-Time, Test-Time, and Runtime Components
+  - Linking Artifacts to Applications, Customers, and Active Environments
+  - Identifying Critical Assets, Blast Radius, and Priority Control Points
+  - Inventorying Evidence Data and Storage Locations Across the Lifecycle
+- level1: Threat Modeling
+  level2:
+  - Analyzing Attack Paths from Developer Accounts to Release Artifacts
+  - Detecting Typosquatting, Dependency Confusion, and Namespace Takeovers
+  - Assessing Risks of Compromised Maintainer or Publisher Accounts
+  - Identifying Malware in Updates, Install Scripts, and Build Tools
+  - Analyzing Untrusted Inputs Affecting CI or Build Commands
+  - Detecting Cache Poisoning, Artifact Substitution, and Metadata Tampering
+  - Assessing Risks of Compromised Build Systems or Signing Keys
+  - Distinguishing Rollback, Freeze, and Release Source Spoofing Attacks
+  - Defining Trust Assumptions and Limits of Each Safeguard
+  - Designing Verification Scenarios in Isolated Lab Environments
+- level1: Source Code Protection
+  level2:
+  - Defining Authoritative Repositories and Release-Eligible Change Permissions
+  - Branch Protection, Mandatory Reviews, and Sensitive Change Approvals
+  - Controlling Changes to Build Files, Workflows, and Signing Configs
+  - Signed Commits vs. Reviewed and Approved Commits
+  - Linking Code Changes to Authors, Work Items, and Build Runs
+  - Managing Permissions for Bots, Integrations, and External Collaborators
+  - Protecting Release Tags and References
+  - Detecting Mismatches Between Built Source and Reviewed Source
+  - Managing Submodules, Generated Code, and Vendored Components
+- level1: Dependency Onboarding
+  level2:
+  - Evaluating Need Before Adding External Libraries or Tools
+  - Assessing Release Sources, Maintainers, and Project Maintenance History
+  - Verifying Package Names, Namespaces, and Source Repositories
+  - Reviewing Permissions, Install Scripts, and Execution Hooks
+  - Distinguishing Popularity from Quality and Security Evidence
+  - Evaluating Maintenance Health, Alternatives, and Internal Ownership
+  - Establishing a Risk-Based Package Onboarding Process
+  - Managing Internal Patches, Forks, and Upstream Relationships
+  - Assigning Ownership and Criteria for Retiring Unused Dependencies
+- level1: Identity and Versioning
+  level2:
+  - Package Name, Version, Download Source, and Content Identity
+  - Using Identifiers Like Package URL (PURL) and Matching Scope
+  - Mutable Tags vs. Immutable Content Digests
+  - Pinning Dependency Versions and Controlling Allowed Ranges
+  - Role of Lockfiles in Direct and Transitive Resolution
+  - Version Locking vs. Checksum or Signature Verification
+  - Detecting Artifacts with Matching Versions but Different Contents
+  - Linking Source, Build, Package, and Image Identities in Release Records
+  - Handling Yanked, Deprecated, or End-of-Life Versions
+- level1: Resolution and Package Sources
+  level2:
+  - Understanding Package Manager Resolution Order and Repository Selection
+  - Separating Internal and Public Sources to Prevent Dependency Confusion
+  - Configuring Source Allowlists, Mirrors, and Controlled Proxies
+  - Verifying Checksums and Handling Mismatches Before Building
+  - Controlling Transitive Dependencies and Resolution Graph Changes
+  - Managing Caches to Avoid Poisoned or Unverified Artifacts
+  - Restricting Undeclared Scripts, Binaries, and Tool Downloads
+  - Offline Builds vs. Fully Controlled Input Builds
+  - Retaining Evidence of Fetch Sources and Actual Consumed Contents
+  - Handling Source Outages Without Bypassing Trust Checks
+- level1: Build Platforms
+  level2:
+  - Inventorying Compilers, SDKs, Plugins, Runners, and Build Images
+  - Isolating Build Environments from Workstations and Production
+  - Using Ephemeral Workers or Risk-Based Cleanup
+  - Restricting OS Privileges, Network Access, and Job Resources
+  - Isolating Untrusted Jobs from Signing Keys and Release Credentials
+  - Controlling Runner Images and Build Tool Updates
+  - Separating Inputs, Workspaces, Caches, and Output Artifacts
+  - Collecting Traceable Logs and Metadata Without Exposing Secrets
+  - Evaluating Hosted Build Platforms and Provider Responsibilities
+  - Recognizing Risks of Compromised Compilers or Build Tools
+- level1: Hermetic and Reproducible Builds
+  level2:
+  - Distinguishing Hermetic, Deterministic, and Reproducible Builds
+  - Declaring All Source Code, Dependencies, Tools, and Build Inputs
+  - Blocking Network Access and Undeclared Inputs During Builds
+  - Handling Timestamps, Paths, Locales, File Ordering, and Randomness
+  - Managing OS, Architecture, and Toolchain Differences
+  - Independent Rebuilds and Comparing Artifacts Within Defined Scope
+  - Investigating Content Diffs Beyond Names and Versions
+  - Reproducibility vs. Proof That Software Is Malware-Free
+  - Evaluating Practical Costs and Limits for Each System
+- level1: CI/CD Pipeline Security
+  level2:
+  - Identifying Inputs Controllable via Pull Requests or Event Triggers
+  - Pinning Versions of External Actions, Plugins, and Pipeline Steps
+  - Separating Untrusted PR Testing from Official Builds and Releases
+  - Preventing Untrusted Branch Artifacts or Caches from Reaching Releases
+  - Scoping Tokens, Repo Write Access, and Registry Permissions per Job
+  - Controlling Changes to Workflows and Release Configurations
+  - Binding Approved Artifacts to the Exact Commit and Pipeline Run
+  - Preventing Rebuilds with Different Inputs After Human Approval
+  - Recording Stage Handoff Evidence and Handling Pipeline Reruns
+  - Supply Chain Assurance vs. Deep CI Platform Hardening
+- level1: Identity and Execution Privileges
+  level2:
+  - Distinguishing Human Users, Service Accounts, and Workload Identities
+  - Using Short-Lived Credentials Instead of Long-Lived Secrets
+  - Understanding OIDC Federation and Issuer, Subject, Audience Claims
+  - Binding Release Privileges to Specific Repositories, Branches, and Environments
+  - Separating Artifact Creation, Signing, Approval, and Publishing Rights
+  - Separating Dependency-Fetch Tokens from Release-Publish Tokens
+  - Managing Permissions for Integrations and Automated Update Bots
+  - Rotating, Revoking, and Auditing Credential Usage Trails
+  - Risks When One Identity Can Modify Both Artifacts and Evidence
+- level1: SBOM Fundamentals
+  level2:
+  - Understanding Software Bills of Materials (SBOM) and Their Purpose
+  - Dependency Manifests vs. Lockfiles vs. Release SBOMs
+  - Scoping Source, Build, Package, Container, and Runtime SBOMs
+  - Describing Components, Versions, Identifiers, and Dependency Graphs
+  - Direct, Transitive, Bundled, and System Library Components
+  - Navigating SPDX and CycloneDX Models Without Mixing Schemas
+  - Binding an SBOM to a Specific Artifact via Content Digests
+  - Identifying Missing Data, Unknown Components, and Coverage Gaps
+  - Having an SBOM vs. Verifying Product Quality or Security
+- level1: SBOM Generation and Management
+  level2:
+  - 'Choosing When to Generate SBOMs: Build-Time vs. Artifact Analysis'
+  - Capturing Components from Package Managers and Packaged Outputs
+  - Covering Vendored Code, Embedded Binaries, and Manifestless Components
+  - Modeling Relationships Across Apps, Libraries, OS Packages, and Base Images
+  - Normalizing Names, Versions, and Identifiers to Reduce Duplicates
+  - Adding Supplier, Tooling, Timestamp, and Analysis Scope Metadata
+  - Exporting SBOMs in Schemas and Versions Supported by Consumers
+  - Storing SBOMs with Release Records and Maintaining Artifact Links
+  - Managing Access Controls When SBOMs Contain Sensitive Internal Data
+  - Retaining Historical SBOMs for Deployed Product Lookups
+- level1: SBOM Verification
+  level2:
+  - Validating SBOM Structure, Required Fields, and Cross-References
+  - Reconciling Declared Components Against Actual Artifact Contents
+  - Detecting Wrong Versions, Ambiguous Identifiers, or Omitted Components
+  - Distinguishing Build-Time Dependencies from Shipped Components
+  - Verifying SBOM Digests, Signatures, and Issuing Sources
+  - Diffing Two SBOMs to Spot Unexpected Component Changes
+  - Assessing SBOM Freshness and Generation Reproducibility
+  - Checking for Data Loss During Format Conversions
+  - Defining SBOM Acceptance Criteria by Consumer Requirements
+  - Handling Invalid SBOMs While Preserving Forensic Evidence
+- level1: Vulnerabilities and VEX
+  level2:
+  - Correlating SBOM Components with Vulnerability Advisories
+  - Affected Versions vs. Real-World Exploitability in a Product
+  - Assessing Impact Using Deployment Context, Reachability, and Criticality
+  - Understanding VEX Statements and the Publisher's Role
+  - Interpreting affected, not_affected, fixed, and under_investigation Statuses
+  - Reviewing Justifications and Evidence for not_affected Claims
+  - Binding VEX Statements to Exact Products, Versions, Components, and CVEs
+  - Working with OpenVEX and VEX Representations Across Formats
+  - Managing VEX Freshness, Issuers, and Status Transitions
+  - Preventing Untrusted VEX Documents from Suppressing Automated Alerts
+  - Supply Chain Evidence Management vs. Deep Dependency Scanning
+- level1: Artifact Provenance
+  level2:
+  - Understanding Artifact Provenance and Build History Evidence
+  - Identifying Subjects, Source Repos, Materials, and Builder Identities
+  - Recording Build Parameters and References to Execution Configs
+  - Self-Asserted Job Metadata vs. Platform-Collected Provenance
+  - Binding Provenance to the Exact Output Artifact Digest
+  - Linking Intermediate Artifacts to Final Outputs Across Build Stages
+  - Managing Sensitive Metadata and Published Information Scope
+  - Complete Provenance vs. Trustworthy Provenance
+  - Verifying Provenance Against Approved Sources and Builders
+  - Tracing Running Software Back to Its Commit and Build Run
+- level1: SLSA Assurance Framework
+  level2:
+  - Understanding SLSA Goals for Raising Supply Chain Integrity
+  - Reading SLSA Tracks, Levels, and Assurance Scope by Version
+  - Meeting Build Track Requirements vs. Vulnerability-Free Software
+  - Evaluating Provenance, Build Platform, and Isolation Requirements
+  - Identifying Required Evidence for Each Applicable SLSA Requirement
+  - Self-Assessment Claims vs. Evidence-Backed Verification
+  - Mapping Current Practices to System Integrity Gaps
+  - Planning Level Progression by Risk and Operational Readiness
+  - Revalidating Assurance Scope When Build Platforms or Workflows Change
+- level1: Attestations and in-toto
+  level2:
+  - Understanding Attestations as Structured Statements About Software
+  - Distinguishing Subject, Predicate, and Attester Identity
+  - in-toto Statements and Binding Evidence to Artifacts
+  - Role of DSSE Envelopes in Wrapping and Verifying Signed Claims
+  - Provenance, SBOM, and Test Results as Distinct Predicate Types
+  - Modeling Supply Chain Steps and Authorized Signers per Step
+  - Validating Predicate Types, Schemas, and Matching Trust Policies
+  - Preventing Subject Swapping, Replay, or Missing Required Steps
+  - Managing Multiple Attestations per Artifact and Conflicting Claims
+  - Recognizing Limits When Attesters or Collection Platforms Are Compromised
+- level1: Digests and Signatures
+  level2:
+  - Checksums vs. Cryptographic Hashes vs. Digital Signatures
+  - Using Digests to Verify Content Integrity
+  - How Signatures Bind Data to an Identity or Key
+  - 'Choosing the Signing Target: Artifact, Manifest, or Attestation'
+  - Detached Signatures vs. Embedded Format Signatures
+  - Verifying Trust Chains Instead of Raw Signature Math Alone
+  - Verifying Digests Before and After Copying Across Repositories
+  - Why Valid Signatures Do Not Replace Vulnerability or Source Checks
+  - Preserving Long-Term Verifiability for Released Versions
+  - Handling Invalid Signatures, Digest Mismatches, and Missing Evidence
+- level1: Key and Trust Management
+  level2:
+  - Defining Signing Key Ownership, Purpose, and Usage Scope
+  - Storing Signing Keys in KMS or HSM Backends
+  - Separating Keys by Environment, Product, or Criticality Tier
+  - Managing Signing Authorization and Auditing Usage Trails
+  - Distributing Public Keys and Trust Roots to Verifiers
+  - Rotating Keys While Keeping Historical Releases Verifiable
+  - Evaluating Certificate Lifetimes and Timestamping Evidence
+  - Revoking Compromised Keys and Identifying Impacted Artifacts
+  - Governing Trust Root Changes with Strict Approvals
+  - Maintaining Verification Continuity During Signing or Identity Outages
+- level1: Sigstore and Keyless Signing
+  level2:
+  - Roles of Cosign, Fulcio, and Rekor in the Sigstore Ecosystem
+  - Managed-Key Signing vs. Ephemeral Keyless Signing
+  - Binding Short-Lived Certificates to User or Workload OIDC Identities
+  - Signing Artifacts and Attestations with Appropriate Tooling
+  - Verifying OIDC Issuer, Expected Identity, and Artifact Digest
+  - Role of Transparency Logs and Inclusion Proofs
+  - Assessing Public Metadata Exposure When Using Public Transparency Logs
+  - Managing Verification Bundles for Offline Validation
+  - Validating Expired Certificates via Timestamp Evidence
+  - Trust Limits When an Authorized Identity or Pipeline Is Compromised
+- level1: Registries and Distribution
+  level2:
+  - Defining Authoritative Registries for Packages, Images, and Binaries
+  - Separating Pull, Push, Overwrite, and Delete Permissions
+  - Preventing Release Overwrites and Out-of-Band Tag Mutations
+  - Promoting Artifacts Across Environments While Preserving Digests
+  - Storing and Retrieving Linked SBOMs, Signatures, and Attestations
+  - Auditing Retention, Garbage Collection, and Unreferenced Artifacts
+  - Securing Mirrors, Proxies, and Caches Against Unverified Content
+  - Managing Quarantined, Revoked, or Deprecated Artifacts
+  - Tracing Distributed Artifacts to Customers and Environments
+  - Verifying Integrity After Uploads, Downloads, and Registry Transfers
+- level1: Secure Software Updates
+  level2:
+  - Single-Artifact Verification vs. End-to-End Update System Security
+  - Understanding The Update Framework (TUF) for Trusted Metadata
+  - Roles of Root, Targets, Snapshot, and Timestamp Metadata
+  - Defending Against Arbitrary Content, Rollback, and Freeze Attacks
+  - Managing Metadata Expiration, Version Numbers, and Clock Skew
+  - Evaluating Role Delegation and Threshold Signing Across Teams
+  - Planning Root Key Rotation and Compromise Recovery
+  - Testing That Clients Reject Policy-Violating Updates
+  - Update Security Frameworks vs. Application Deployment Strategies
+- level1: Verification Policies
+  level2:
+  - Defining Policy Enforcement Points at Ingestion, Release, and Deploy
+  - Authoring Policies for Sources, Builders, Signers, and Allowed Artifacts
+  - Binding Policy Decisions to Digests Rather Than Names or Tags
+  - Checking Required Evidence Types and Freshness Thresholds
+  - Schema Validation vs. Signature Verification vs. Claim Evaluation
+  - Choosing Fail-Closed vs. Conditional Allow When Evidence Is Missing
+  - Managing Time-Bound Policy Exceptions with Owners and Scope
+  - Testing Policies in Audit/Dry-Run Mode Before Enforcing
+  - Logging Evaluation Outcomes, Policy Versions, and Decision Reasons
+  - Hardening Verifiers, Policy Sources, and Consumer Trust Roots
+  - Preventing Simultaneous Policy and Artifact Bypass Attacks
+- level1: From Release to Deployment
+  level2:
+  - Linking Commits, Builds, Releases, and Deployment Configs
+  - Promoting the Exact Same Verified Artifact Across Environments
+  - Verifying Evidence at Consumption Time, Not Only at Upload
+  - Ensuring Only Policy-Approved Images or Packages Are Pulled
+  - Assessing Time-of-Check to Time-of-Use (TOCTOU) Risks
+  - Integrating Verification into Pipelines, GitOps, or Admission Controllers
+  - Preventing Automated Rollbacks to Revoked Artifacts
+  - Tracking Running Versions to Scope Newly Disclosed Advisories
+  - Ensuring Rollbacks to Prior Versions Still Satisfy Security Policies
+  - Retaining Release Records for Incident Investigation and Recalls
+- level1: Containers and OCI
+  level2:
+  - Inventorying Base Images, OS Packages, and App Libraries in Images
+  - Distinguishing Image Tags, Manifests, Manifest Indexes, and Digests
+  - Pinning Base Images and Managing Updates from Approved Sources
+  - Choosing Signing Targets for Multi-Arch Images and Referrers
+  - Generating SBOMs for Distributed Container Images
+  - Linking Provenance to Build Contexts, Dockerfiles, and Image Outputs
+  - Base Image Evidence vs. Application Layer Evidence
+  - Storing Signatures and Attestations in OCI Registries
+  - Verifying Image Artifacts After Cross-Registry Replication
+  - Container Supply Chain Security vs. Runtime Security Hardening
+- level1: Java Supply Chain
+  level2:
+  - Inventorying JDKs, Maven, Gradle, Wrappers, and Build Plugins
+  - Verifying Sources and Checksums of Maven and Gradle Wrappers
+  - App Dependencies vs. Plugins, Annotation Processors, and Build Tools
+  - Managing Internal Repositories, Maven Central, and Resolution Order
+  - Applying Dependency Locking and Verification in Maven/Gradle
+  - Assessing Risks of Dynamic Versions, SNAPSHOTs, and Mutable Artifacts
+  - Generating SBOMs from Dependency Graphs and Reconciling Packaged JARs
+  - Covering Shaded, Relocated, and Fat-JAR Embedded Libraries
+  - Capturing Commit, JDK, Build Flags, and JAR Digest in Provenance
+  - Signing, Distributing, and Verifying Java JARs and Container Images
+  - Rebuilding Java Artifacts and Debugging Metadata or Timestamp Diffs
+- level1: Ecosystem Differences
+  level2:
+  - Comparing Package Identity, Lockfiles, and Registries Across Ecosystems
+  - Identifying Lifecycle Scripts and Tooling Dependencies in npm
+  - Source Distributions, Wheels, and Build Isolation in Python
+  - Evaluating Checksum DBs, Proxies, and Modules in Go
+  - Inventorying Native Libraries, Compilers, and Code Generators
+  - Managing OS Packages and Out-of-Band System Dependencies
+  - Detecting Dynamically Downloaded Code and Runtime Plugins
+  - Establishing Common Rules with Ecosystem-Specific Controls
+  - Checking Compatibility of SBOM Formats and Verification Tools
+- level1: Vendors and Open Source
+  level2:
+  - Defining Responsibilities Between Software Vendors and Consumers
+  - Requesting SBOMs, Provenance, and Release Policies from Suppliers
+  - Verifying Supplier Evidence Instead of Accepting Generic Attestations
+  - Evaluating Third-Party Build, Registry, and Integration Services
+  - Managing Proprietary Binaries and Non-Rebuildable Components
+  - Monitoring Single-Maintainer, Vendor, and Platform Concentration Risks
+  - Establishing Vulnerability Disclosure Contacts and Patch Coordination
+  - Supporting Critical Open-Source Projects and Maintaining Fallbacks
+  - Planning Sunset or Migration Triggers on Supply Disruption
+- level1: Licensing and Component Data
+  level2:
+  - Collecting License and Origin Metadata for Each Component
+  - Declared License Metadata vs. Scanned Findings Requiring Review
+  - Standardizing License Expressions with SPDX Identifiers
+  - Detecting Missing or Conflicting License Information
+  - Mapping License Obligations to Product Distribution Models
+  - Managing Copyright Notices, License Files, and Attribution Docs
+  - Separating Technical License Checks from Legal Approval Decisions
+  - Retaining License Evidence, Exceptions, and Component History
+- level1: Observability and Metrics
+  level2:
+  - Tracking Coverage of Verified SBOMs, Provenance, and Signatures
+  - Measuring Evidence Quality, Freshness, and Scope Completeness
+  - Identifying Unowned Dependencies or Unknown Download Sources
+  - Tracking Running Artifacts That Violate Current Policies
+  - Measuring Time-to-Impact Assessment for New Advisories
+  - Monitoring Expired Exceptions and Gate Bypass Reasons
+  - Monitoring Changes to Release Identities, Trust Roots, and Permissions
+  - Correlating Events Across Repos, CI, Signing Services, and Registries
+  - Avoiding Evidence Volume Metrics as a Proxy for Control Effectiveness
+- level1: Supply Chain Incident Response
+  level2:
+  - Triaging Malicious Dependencies, Compromised Builds, and Leaked Keys
+  - Isolating Compromised Release Sources or Identities
+  - Preserving Logs, Artifacts, SBOMs, and Attestations for Forensics
+  - Querying Component Graphs to Scope Affected Products and Environments
+  - Revoking or Quarantining Artifacts to Halt Further Distribution
+  - Handling Compromised Keys and Certificates Under the Trust Model
+  - Rebuilding in Clean Environments from Verified Inputs
+  - Evaluating Patches, Dependency Replacements, and Reinfection Risks
+  - Coordinating Advisories with Suppliers and Downstream Consumers
+  - Verifying Recovery Before Re-Enabling Signing or Publishing Rights
+  - Updating Threat Models and Controls Post-Incident
+- level1: Governance and Adoption Roadmap
+  level2:
+  - Assigning Ownership Across Dev, Platform, Security, and Product Teams
+  - Tiering Controls Based on Software Criticality
+  - Assessing Current State and Prioritizing High-Impact Gaps
+  - Mapping Practices to Frameworks Such as NIST SSDF
+  - Establishing Open-Source, Release, and Third-Party Intake Policies
+  - Creating Exception Workflows, Periodic Reviews, and Evidence Standards
+  - Training Teams to Read SBOMs, Verify Signatures, and Resolve Policy Blocks
+  - Balancing Storage Costs, Build Times, and Operational Complexity
+  - Validating Outcomes with Verification Drills Over Checklists
+  - Managing Schema, Tooling, and Standard Version Transitions
+- level1: Reference Architecture
+  level2:
+  - Designing End-to-End Commit, Isolated Build, Signing, Evidence, and Release Flows
+  - Separating Trust Zones for Pull Requests, Official Builds, and Publishing
+  - Setting Up Internal Artifact Proxies with Source Control Policies
+  - Building an Evidence Store Indexed by Digest and Release Version
+  - Placing Policy Verifiers in Pipelines and Consumption Environments
+  - Designing Rejection, Quarantine, and Time-Bound Exception Flows
+  - Ensuring Mirrors and Replicas Preserve Signature and Attestation Links
+  - Handling Registry, Signing Service, or Verifier Outages Gracefully
+  - Stress-Testing Architecture Against Compromise of Any Single Trusted Component
+- level1: Capstone Practice
+  level2:
+  - Mapping an Application's Supply Chain and Identifying Trust Boundaries
+  - Inventorying Direct, Transitive Dependencies, and Build Tools in a Sample Project
+  - Pinning Inputs with Checksums and Detecting Unexpected Changes
+  - Generating an SBOM and Reconciling It Against Packaged Artifact Contents
+  - Generating Provenance Bound to the Commit, Builder, and Output Digest
+  - Signing an Artifact and Verifying Both Signer Identity and Payload
+  - Creating Attestations and Testing Policy Rejection on Mismatches
+  - Pushing Artifacts and Evidence Through a Registry and Verifying After Pull
+  - Assessing a Component Advisory Impact and Authoring a Justified VEX
+  - Simulating Artifact Tampering in Isolation and Verifying Gate Blocks
+  - Running a Key Revocation, Quarantine, and Clean Rebuild Drill
+  - Delivering a Commit-to-Deploy Traceability Dossier with Maintenance Criteria

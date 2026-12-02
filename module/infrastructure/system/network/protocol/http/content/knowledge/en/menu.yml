@@ -1,0 +1,392 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is HTTP and Its Role in System Communication?
+  - 'Client-Server Model: Requests, Responses, and Resources'
+  - How HTTP, the Web, the Internet, and REST Differ
+  - Statelessness of HTTP vs. Application State
+  - HTTP Semantics and Message Framing as Separate Layers
+  - How DNS, TCP, TLS, and QUIC Participate in a Web Request
+  - Clients, Origin Servers, Proxies, Gateways, and Caches
+  - Evolution from HTTP/1.0 and HTTP/1.1 to HTTP/2 and HTTP/3
+  - Learning Roadmap from Observing a Request to Diagnosing Failures
+- level1: Resources and URIs
+  level2:
+  - 'Resources and Representations: One Resource, Multiple Formats'
+  - 'URI, URL, and URN: Meaning and Scope'
+  - 'URL Structure: Scheme, Authority, Host, Port, Path, Query, and Fragment'
+  - Absolute URLs, Relative References, and Resolving Base URLs
+  - Client-Side Fragments Excluded from HTTP Request Targets
+  - Percent-Encoding, Unicode, and Characters vs. Bytes
+  - Slashes, Path Segments, and URL Normalization
+  - Query Parameters, Repeated Keys, and Application Semantics
+  - Origin (Scheme, Host, Port) vs. Site
+  - Host, :authority, and Identifying Target Services Across HTTP Versions
+- level1: Request-Response Lifecycle
+  level2:
+  - From Entering a URL to DNS Lookup, Connection, and Request
+  - 'Request Lifecycle: Receipt, Processing, and Response Generation'
+  - Independent Requests, Related Requests, and Login Sessions
+  - Requests, Interim Responses, and Final Responses
+  - When Headers, Body, and Trailers Appear
+  - DNS Errors, Connection Errors, TLS Errors, and HTTP Error Responses
+  - What Each Hop Observes When Intermediaries Are Present
+  - Client Cancellation and Ongoing Server-Side Work
+  - Reading Sequence Diagrams to Pinpoint Latency or Failures
+- level1: HTTP Messages
+  level2:
+  - 'HTTP/1.1 Message Structure: Start Line, Headers, Blank Line, and Body'
+  - 'Request Line: Method, Request Target, and Version'
+  - 'Status Line: Version, Status Code, and Reason Phrase'
+  - 'Request Target Forms: origin-form, absolute-form, authority-form, and asterisk-form'
+  - Case-Insensitive Field Names and Rule Boundaries
+  - Repeated Headers, List-Based Values, and Special Cases
+  - Message Framing and When a Message Is Complete
+  - Body vs. Representation Data vs. Wire Bytes
+  - Requests and Responses Without a Body by Context
+  - Why HTTP/2 and HTTP/3 Preserve Semantics While Changing Wire Format
+- level1: HTTP Methods
+  level2:
+  - Method Semantics and Independence from Path Names
+  - 'Safe vs. Idempotent: Two Distinct Method Properties'
+  - 'GET: Retrieving Representations and Misconceptions About Side Effects'
+  - 'HEAD: Fetching Metadata and Relationship to GET'
+  - 'POST: Submitting Data for Processing and Outcome Patterns'
+  - 'PUT: Creating or Replacing State at the Target URI'
+  - 'PATCH: Partial Updates and Operation-Dependent Idempotency'
+  - 'DELETE: Deletion Semantics and Responses When Already Absent'
+  - OPTIONS, Allow, and Discovering Resource Capabilities
+  - 'CONNECT: Establishing a Tunnel Through a Proxy'
+  - 'TRACE: Path Diagnostics and Why It Is Commonly Disabled'
+  - 'Content in GET, HEAD, and DELETE: Semantic and Compatibility Limits'
+  - '405 vs. 501: Method Not Allowed vs. Not Implemented'
+- level1: Status Codes
+  level2:
+  - The Five Classes (1xx-5xx) and How Clients Interpret Them
+  - 100 Continue, 101 Switching Protocols, and 103 Early Hints
+  - 200 OK and Selecting the Returned Representation
+  - 201 Created, Location, and Newly Created Resources
+  - '202 Accepted: Accepted Does Not Mean Completed'
+  - 204 No Content, 205 Reset Content, and Body Rules
+  - 206 Partial Content and 304 Not Modified in Special Flows
+  - '301, 302, 303, 307, and 308: Impact on Method and Target'
+  - '400, 404, 405, and 422: Client Errors for Distinct Causes'
+  - '401, 403, and 407: Authentication, Authorization, and Proxy Auth'
+  - '409, 412, and 428: State Conflicts and Preconditions'
+  - '408, 413, 414, 415, 416, and 431: Request Limits'
+  - 429 Too Many Requests and Retry-After
+  - '500, 501, 502, 503, and 504: Server and Intermediary Errors'
+  - Standard HTTP Codes vs. Business Codes vs. Client-Library Errors
+- level1: HTTP Fields
+  level2:
+  - 'Headers and Trailers: Role of Metadata in HTTP Exchanges'
+  - End-to-End Fields vs. Hop-by-Hop Fields
+  - Host, Date, Server, User-Agent, Via, and Identification Metadata
+  - What Content-Type, Content-Length, and Content-Encoding Describe
+  - Accept and Content Negotiation Request Fields
+  - How Location, Content-Location, and Referer Differ
+  - Connection, Upgrade, and HTTP Version Constraints
+  - Field Count, Size, and Valid Character Limits
+  - Standard Fields, Extensions, and Custom Header Conventions
+  - Choosing Appropriate Metadata and Keeping Sensitive Data Out of Headers
+- level1: Representations
+  level2:
+  - Media Types, Subtypes, and Content-Type Parameters
+  - application/json, text/plain, and text/html in Data Exchange
+  - Character Encodings, Charset, UTF-8, and Mojibake Issues
+  - Binary Content, application/octet-stream, and File Downloads
+  - 'Content-Disposition: inline, attachment, and Filenames'
+  - 'Content-Encoding: gzip, br, and Payload Decompression'
+  - Character Encoding vs. Compression vs. Encryption vs. Base64
+  - Byte Length of Content and Impact of Compression or Unicode
+  - Representation Metadata on Bodyless Responses
+- level1: Content Negotiation
+  level2:
+  - Proactive Negotiation and Server-Side Representation Selection
+  - Accept, Media Ranges, Wildcards, and Quality Values (q)
+  - Accept-Language, Language Tags, and Response Localization
+  - Accept-Encoding and Compression Algorithm Selection
+  - Content-Language and Describing Representation Language
+  - Vary and How Content Negotiation Interacts with Caching
+  - 406 Not Acceptable and Fallback Policies
+  - Header-Based vs. URL-Based vs. Parameter Negotiation Trade-Offs
+  - Testing Negotiation Combinations to Avoid Serving Wrong Representations
+- level1: Request Payloads
+  level2:
+  - Request Bodies and Choosing the Matching Content-Type
+  - 'JSON: Structure, Syntax Errors, and Validation Errors'
+  - application/x-www-form-urlencoded and Form Encoding Rules
+  - 'multipart/form-data: Boundaries, Parts, and Part Metadata'
+  - Multi-File Uploads and Per-Request vs. Per-File Size Limits
+  - Streaming Request Bodies When Length Is Unknown
+  - 'Expect: 100-continue Before Sending Large Payloads'
+  - Unsupported Content-Type and 415 Responses
+  - Distinguishing Data in Path, Query, Headers, and Body
+  - Inspecting Actual Content Instead of Trusting Filename or Content-Type
+- level1: Redirects
+  level2:
+  - HTTP Redirects vs. HTML or JavaScript Navigation
+  - Absolute vs. Relative Location and Resolving the Next Target
+  - Permanent vs. Temporary Redirects
+  - Method Preservation vs. Rewriting on 301, 302, 303, 307, and 308
+  - Post/Redirect/Get and Preventing Duplicate Form Submissions
+  - Redirect Chains, Loops, and Hop Limits
+  - Cookies, Authorization, and Origin Changes Across Redirects
+  - Upgrading HTTP to HTTPS and Downgrade Risks
+  - How Caching Affects Testing and Updating Redirects
+- level1: HTTP Caching
+  level2:
+  - Private Caches, Shared Caches, and Response Storage Locations
+  - Cache Keys and the Role of Method, URI, and Variants
+  - Conditions for Storing vs. Reusing Cached Responses
+  - Freshness, Response Age, and Expiration
+  - Cache-Control max-age, s-maxage, and Expires
+  - Date, Age, and Calculating How Long a Response Was Cached
+  - How no-cache Differs from no-store
+  - private, public, and Responses with Authorization or Cookies
+  - Vary and Preventing Mixing of Different Representations
+  - Revalidation, Stale Responses, and must-revalidate
+  - stale-while-revalidate, stale-if-error, and Controlled Stale Serving
+  - Browser Cache, Proxy Cache, and CDN Are Distinct Layers
+  - Cache Invalidation, Versioned URLs, and Resource Updates
+  - Cache Poisoning, Caching Private Data, and Query String Pitfalls
+- level1: Conditional Requests
+  level2:
+  - 'Validators: What ETag and Last-Modified Represent'
+  - Strong vs. Weak ETags and Comparison Semantics
+  - If-None-Match and Cache Revalidation with 304
+  - If-Modified-Since and Timestamp Granularity Limits
+  - If-Match for Optimistic Concurrency Control
+  - If-Unmodified-Since and Time-Based Preconditions
+  - 412 Precondition Failed and Requiring Preconditions with 428
+  - Evaluation Precedence with Multiple Conditional Headers
+  - Conditional Resource Creation and Concurrent Update Examples
+- level1: Range Requests
+  level2:
+  - Range and Requesting Partial Byte Representations
+  - Accept-Ranges and Advertising Partial Request Support
+  - 206 Partial Content, Content-Range, and Complete Length
+  - Single Ranges, Multi-Ranges, and multipart/byteranges
+  - If-Range to Prevent Mixing Bytes from Different Versions
+  - 416 Range Not Satisfiable and Invalid Byte Ranges
+  - Resuming Downloads, Media Streaming, and Partial Caching
+  - Compressed Representations, Byte Ranges, and Offset Pitfalls
+- level1: Cookies and Sessions
+  level2:
+  - How Cookies Differ from Sessions and Login State
+  - Set-Cookie in Responses and Cookie in Requests
+  - Host-Only Cookies, Domain, Path, and Transmission Scope
+  - Max-Age, Expires, Session Cookies, and Storage Lifetimes
+  - Secure, HttpOnly, and the Protection Limits of Each Attribute
+  - SameSite Strict, Lax, None, and Cross-Site Requests
+  - 'Site vs. Origin: Common Misconceptions When Sending Cookies'
+  - Multiple Set-Cookie Headers, Name Collisions, and Overlapping Scopes
+  - Deleting Cookies with Matching Domain and Path Scope
+  - Session IDs, Session Fixation, and Rotating IDs on Login
+  - 'Blocked or Missing Cookies: Debugging in Browser Context'
+- level1: HTTP Authentication
+  level2:
+  - Authentication, Authorization, and Login State Explained
+  - WWW-Authenticate, Authorization, and Challenge-Response
+  - Basic Authentication and Why Base64 Does Not Protect Passwords
+  - 'Bearer Tokens: Transmission, Protection, and HTTP Limits'
+  - Digest Authentication Overview and Adoption Limits
+  - 401 vs. 403 in Access Control Response Design
+  - 407, Proxy-Authenticate, and Proxy-Authorization
+  - How Session Cookies and Bearer Tokens Differ as Transports
+  - Caches, Logs, URLs, and Credential Leakage Risks
+  - Where OAuth 2.0, OpenID Connect, and JWT Fit Above HTTP
+- level1: Origins and CORS
+  level2:
+  - The Same-Origin Policy and Browser Protection Scope
+  - The Origin Header and Responses Readable by JavaScript
+  - Simple Requests vs. Requests Requiring Preflight
+  - OPTIONS Preflight, Request-Method, and Request-Headers
+  - Access-Control-Allow-Origin, Allow-Methods, and Allow-Headers
+  - Access-Control-Allow-Credentials and Sending Credentials
+  - Wildcards vs. Specific Origins When Using Credentials
+  - Access-Control-Expose-Headers and Readable Response Headers
+  - Access-Control-Max-Age and Preflight Caching
+  - 'Vary: Origin and Shared Cache Correctness'
+  - How CORS Differs from Authentication, Authorization, and CSRF
+  - Why curl Succeeds While Browsers Fail with CORS Errors
+- level1: HTTPS
+  level2:
+  - How HTTPS Combines HTTP with TLS
+  - Server Identity, Certificates, and Trust Chains
+  - SNI, ALPN, and Selecting Hostname or HTTP Version
+  - Transport Encryption Does Not Hide All Metadata
+  - TLS Termination and Encryption Paths Behind Reverse Proxies
+  - HTTPS Over CONNECT and Which Endpoints Perform TLS Handshakes
+  - HSTS and Its Impact on Subsequent HTTP Visits
+  - Mixed Content and HTTP Resources Inside HTTPS Pages
+  - mTLS and Its Relationship to HTTP-Layer Authentication
+  - Scope Boundary Between HTTPS Here and Deep TLS Mechanics
+- level1: HTTP Intermediaries
+  level2:
+  - Forward Proxies, Reverse Proxies, Gateways, and Tunnels
+  - End-to-End Semantics Across Multiple Connection Hops
+  - Via Header and Identifying Intermediaries Along the Path
+  - Forwarded, X-Forwarded-For, and Proxy-Supplied Client Info
+  - Trusted Proxies and Risks of Spoofed Client Headers
+  - Host, Public Scheme, and URL Generation Behind Reverse Proxies
+  - Protocol Version Translation Across Client, Proxy, and Origin
+  - Content Transformation, no-transform, and Payload Integrity
+  - Pinpointing 502, 503, and 504 Errors to the Failing Hop
+  - HTTP Proxies vs. NAT, Load Balancers, and API Gateways
+- level1: HTTP Connections
+  level2:
+  - How Network Connections and HTTP Requests Have Independent Lifecycles
+  - Persistent Connections and Connection Reuse
+  - HTTP/1.0 vs. HTTP/1.1 and Differing Meanings of keep-alive
+  - Connection Pools and Per-Origin Connection Limits
+  - How TCP Keepalive Differs from HTTP Keep-Alive
+  - Graceful Close, Idle Expiration, and Stale Connections
+  - Connect, Read, and Idle Timeouts vs. Overall Deadlines
+  - Client or Server Disconnects Mid-Body
+  - Concurrency, Connections, and Threads Are Not Equivalent
+  - Connection Lifecycle Interactions Across Client, Proxy, and Upstream
+- level1: HTTP/1.1
+  level2:
+  - Textual Wire Format and Message Parsing Order
+  - Mandatory Host Header and Virtual Hosting
+  - Content-Length and Exact Body Byte Counting
+  - 'Transfer-Encoding: chunked, Final Chunk, and Trailers'
+  - Body Length Precedence and Close-Delimited Responses
+  - How Content-Encoding Differs from Transfer-Encoding
+  - Persistent Connections and Draining Remaining Body Bytes
+  - HTTP Pipelining and Head-of-Line Blocking
+  - 'Connection: close, Upgrade, and Protocol Switching'
+  - Message Framing Boundaries and Parser Discrepancies Across Hops
+- level1: HTTP/2
+  level2:
+  - Binary Framing and How HTTP Semantics Remain Unchanged
+  - Connections, Streams, Frames, and Stream IDs
+  - HEADERS, DATA, SETTINGS, RST_STREAM, and GOAWAY
+  - 'Pseudo-Headers: :method, :scheme, :authority, :path, and :status'
+  - HPACK and Header List Compression
+  - Stream Multiplexing and Interleaved Frames on One Connection
+  - Connection-Level and Stream-Level Flow Control
+  - TCP Head-of-Line Blocking Despite HTTP Multiplexing
+  - Max Concurrent Streams, Prioritization, and Resource Allocation
+  - ALPN, h2, h2c, and Connection Setup Differences
+  - Forbidden Hop-by-Hop Fields and Downgrading to HTTP/1.1
+  - Server Push and Real-World Client Support Differences
+- level1: HTTP/3
+  level2:
+  - How HTTP/3 Runs Over QUIC Instead of TCP
+  - Relationship Among QUIC, UDP, TLS, and Reliable Streams
+  - Mapping Requests, Responses, and Control Streams onto QUIC
+  - QPACK and Header Compression Across Independent Streams
+  - Eliminating Cross-Stream Head-of-Line Blocking and Remaining Limits
+  - Handshake Setup, Session Resumption, and 0-RTT Replay Risks
+  - Connection IDs, Network Changes, and Connection Migration
+  - Discovering HTTP/3 Support via Alt-Svc and DNS HTTPS Records
+  - Blocked UDP, Fallback, and Why Connections Stay on HTTP/2
+  - Comparing HTTP/1.1, HTTP/2, and HTTP/3 by Transport and Concurrency
+  - Spec Features vs. Actual Implementation Support
+- level1: Streaming and Real-Time HTTP
+  level2:
+  - Streaming vs. Fixed-Length Responses
+  - TTFB, Flushing, and When Clients Receive Chunks
+  - Buffering in Applications, Libraries, Proxies, and Browsers
+  - Backpressure, Slow Clients, and Resource Limits
+  - 'Server-Sent Events: text/event-stream, Event Format, and Reconnects'
+  - 'WebSocket: HTTP Handshake, Upgrade, and Bidirectional Framing'
+  - WebSocket Across HTTP Versions and Support Dependencies
+  - Long Polling vs. SSE and WebSocket
+  - 'gRPC: HTTP/2, Trailers, Status Codes, and Streaming Modes'
+  - Heartbeats, Idle Timeouts, and Detecting Dead Long-Lived Streams
+  - Large File Transfers and Error Handling After Headers Are Sent
+- level1: HTTP Security
+  level2:
+  - Trust Boundaries of URLs, Headers, Cookies, and Bodies
+  - HTTP Request Smuggling from Framing Discrepancies
+  - Response Splitting, CRLF Injection, and Field Validation
+  - Host Header Injection and Untrusted Link Generation
+  - URL Normalization, Path Traversal, and Double Decoding
+  - Open Redirects and Validating Redirect Targets
+  - CSRF and the Link Between Cookies, SameSite, and State Changes
+  - XSS and the Roles of Content-Type, CSP, and HttpOnly
+  - X-Content-Type-Options and Preventing MIME Sniffing
+  - Clickjacking, frame-ancestors, and X-Frame-Options
+  - Cache Poisoning, Cache Deception, and Private Content
+  - Size Limits, Rate Limits, Timeouts, and Slowloris Defenses
+  - Sensitive Data in URLs, Referer, Logs, and Error Messages
+- level1: HTTP API Design
+  level2:
+  - Mapping Application Actions to HTTP Methods and Resources
+  - Choosing Status Codes Matching Actual Outcomes
+  - Protocol Errors vs. Validation Errors vs. Business Errors
+  - Designing Structured Error Responses with Problem Details
+  - Application-Layer Pagination, Filtering, and Sorting
+  - PUT, PATCH, and Preventing Lost Updates with Preconditions
+  - 202 Accepted, Async Job Tracking, and Polling Limits
+  - Idempotent Operations and Idempotency Keys for Side Effects
+  - API Versioning, Representation Compatibility, and Negotiation
+  - What HTTP Defines vs. What Belongs in the API Contract
+- level1: HTTP Reliability
+  level2:
+  - Allocating Deadlines Across Hops Instead of Arbitrary Timeouts
+  - Retrying Safely by Method, Send State, and Error Type
+  - No Response Does Not Mean the Operation Never Executed
+  - Body Replay, Streaming Requests, and Auto-Retry Limits
+  - Backoff, Jitter, Max Attempts, and Retry Budgets
+  - Retry-After on 429 or 503 and Client Behavior
+  - Multi-Layer Retries and Load Amplification Risks
+  - Request Cancellation, Deadline Propagation, and Resource Cleanup
+  - Mid-Response Disconnects and Recovery Limits
+  - Concurrency Control, Queueing, and Shedding Load
+- level1: HTTP Performance
+  level2:
+  - Breaking Down DNS, TCP, TLS, Request Send, and Wait Times
+  - TTFB, Total Load Time, and User-Perceived Latency
+  - Connection Reuse and Reducing Handshake Overhead
+  - Multiplexing, Connection Count, and Resource Contention
+  - Header Compression, Body Compression, and CPU Cost
+  - Caching, Conditional Requests, and Reducing Bytes Transferred
+  - Request Count, Payload Size, and Bundling Trade-Offs
+  - Impact of Packet Loss, RTT, and Bandwidth Across HTTP Versions
+  - Measuring p50, p95, p99, Error Rate, and Throughput Under Load
+  - Benchmarking Under Equal Conditions Rather Than Protocol Version Alone
+- level1: Observability and Diagnostics
+  level2:
+  - Reading Request Logs by Method, URI, Status, and Timing
+  - Request IDs, Correlation IDs, and Trace Context Across Services
+  - Separating Client, Proxy, and Origin Server Timing
+  - 'Developer Tools: Network, Timing, Initiator, Cookies, and Cache'
+  - 'curl: Inspecting Headers, Body, Methods, Redirects, and Connections'
+  - openssl s_client for Checking TLS and ALPN Before HTTP
+  - 'Wireshark and tcpdump: Plaintext Visibility and HTTPS Limits'
+  - Valid Empty Body vs. Truncated Body from Disconnection
+  - Diagnosing Wrong Content-Type, Charset, Compression, or Length
+  - Diagnosing Redirect Loops, Missing Cookies, and CORS Failures
+  - Diagnosing 502, 503, 504, and Per-Hop Timeouts
+  - Redacting Secrets Before Sharing Logs, HARs, or Repro Commands
+- level1: HTTP Testing
+  level2:
+  - Testing Method Semantics, Status Codes, and Response Headers
+  - Testing Content Negotiation, Unicode, and Binary Payloads
+  - Testing Caching, Validators, and Concurrent Updates
+  - Testing Range Requests, Resumes, and Bodyless Responses
+  - Testing Cookies, Authentication, and CORS in Client Context
+  - Testing HTTP/1.1, HTTP/2, and HTTP/3 Behavior
+  - Simulating Slow Networks, Disconnects, Timeouts, and Retries
+  - Testing Size Limits, Concurrency, and Malformed Messages
+  - Comparing Direct vs. Proxied Behavior to Catch Discrepancies
+- level1: Hands-On Labs
+  level2:
+  - Trace a Full Page Load from URL to Final Response
+  - Send GET, HEAD, POST, PUT, PATCH, and DELETE and Compare Semantics
+  - Inspect 201, 202, and 204 Responses and Their Metadata
+  - Compare 301, 302, 303, 307, and 308 Behavior on POST Requests
+  - Send JSON, Forms, Multipart, and Binary Payloads with Client Tools
+  - Run a Cache HIT, Expiration, and ETag Revalidation Experiment
+  - Simulate Concurrent Updates Between Two Clients Using If-Match
+  - Download Partial Content and Resume with Range and If-Range
+  - Test Cookie Domain, Path, Secure, HttpOnly, and SameSite Rules
+  - Reproduce a CORS Preflight and Explain How It Differs from curl
+  - Compare Connections, Streams, and Wire Data Across HTTP Versions
+  - Observe Streaming, SSE, and the Impact of Proxy Buffering
+  - Trigger a Timeout and Verify Whether Retries Duplicate Side Effects
+  - 'Capstone Exercise: Design, Test, and Diagnose a Complete HTTP Exchange'

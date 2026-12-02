@@ -1,0 +1,303 @@
+menu:
+- level1: Overview
+  level2:
+  - What Mutation Testing Is
+  - Why Tests Still Miss Bugs Despite High Code Coverage
+  - Mutations, Mutants, and Mutation Operators
+  - Killed Mutants, Surviving Mutants, and the Role of Assertions
+  - Relationship to Unit Testing and Regression Testing
+  - Line Coverage vs. Branch Coverage vs. Mutation Coverage
+  - Mutation Testing, Static Analysis, Fuzzing, and Property-Based Testing
+  - Types of Defects Mutation Testing Helps Uncover
+  - Limits of Mutation Testing and What a High Score Actually Means
+  - Prerequisites and Learning Path with a Java Example
+- level1: How Mutation Testing Works
+  level2:
+  - Pipeline from Green Test Suite to Mutation Report
+  - Why the Baseline Test Suite Must Pass First
+  - Source-Level vs. Bytecode-Level Mutation
+  - First-Order Mutants vs. Higher-Order Mutants
+  - Reachability, Infection, and Propagation (RIP) Conditions
+  - Weak Mutation Testing vs. Strong Mutation Testing
+  - How PIT Collects Per-Test Coverage
+  - How PIT Selects and Prioritizes Tests per Mutant
+  - Role of Isolated Child JVMs and ClassLoaders
+  - Why a Single Java Line Produces Multiple Mutants
+  - How Compiler Optimizations Affect Bytecode Mutant Placement
+- level1: Tooling and Selection
+  level2:
+  - PIT (Pitest) in the Java Testing Ecosystem
+  - Roles of PIT Core, Build Tool Plugins, and Test Framework Plugins
+  - Distinguishing PIT from JaCoCo and Static Quality Analyzers
+  - The Stryker Ecosystem for JavaScript, TypeScript, C#, and Scala
+  - Selection Criteria by Language, Framework, and Project Scale
+  - Verifying JDK, PIT, Gradle/Maven, and JUnit Platform Compatibility
+  - Open-Source PIT Features vs. Commercial Arcmutate Extensions
+  - Operational Cost, Licensing, and Tool Maintainability
+- level1: PIT with Gradle
+  level2:
+  - Setting Up a Java Project with JUnit Jupiter
+  - Applying the info.solidsoft.pitest Plugin
+  - Selecting Compatible PIT and pitest-junit5-plugin Versions
+  - Minimal Configuration in build.gradle
+  - Equivalent Configuration in build.gradle.kts
+  - Compiling Code and Running the pitest Task
+  - Scoping with targetClasses and targetTests
+  - Generating HTML and XML Reports
+  - Configuring Report Directories and timestampedReports
+  - Passing System Properties and JVM Args to PIT Workers
+  - Comparing Standard Test Runs Against Your First PIT Run
+- level1: PIT with Maven
+  level2:
+  - Declaring pitest-maven in pom.xml
+  - Placing pitest-junit5-plugin Inside Plugin Dependencies
+  - Running test-compile and the mutationCoverage Goal
+  - Configuring targetClasses, targetTests, and mutators
+  - Isolating Mutation Testing in a Maven Profile
+  - Passing CLI Properties and Inspecting Effective Configuration
+  - Configuring Report Output Locations and Formats
+  - Binding the Goal to Build Lifecycle Phases When Needed
+  - Mapping Equivalent Configurations Between Maven and Gradle
+- level1: Analysis Scope
+  level2:
+  - Prioritizing Core Business Logic for Mutation Testing
+  - Glob Patterns for Packages, Classes, and Nested Classes
+  - Distinguishing targetClasses, targetTests, excludedClasses, and excludedTestClasses
+  - Excluding Specific Methods with excludedMethods
+  - Selecting Main Source Sets and Test Source Sets
+  - Mutable Code Paths vs. Test Execution Classpath
+  - Handling Generated Code, Lombok, Records, and Synthetic Methods
+  - Evaluating Exclusions for DTOs, Config, Logging, and Glue Code
+  - Using PIT Features Supported by Your PIT Version
+  - Catching Empty Scopes and Configuring failWhenNoMutations
+  - Documenting Exclusions to Keep Reports Trustworthy
+- level1: Core Mutators
+  level2:
+  - Mutation Operators and Reading Bytecode Changes in Java
+  - 'CONDITIONALS_BOUNDARY: Mutating Relational Boundaries'
+  - 'NEGATE_CONDITIONALS: Inverting Conditional Branches'
+  - 'MATH: Replacing Arithmetic and Bitwise Operators'
+  - 'INCREMENTS: Modifying Local Variable Increments and Decrements'
+  - 'INVERT_NEGS: Removing Unary Negation'
+  - 'VOID_METHOD_CALLS: Removing Void Method Invocations'
+  - 'TRUE_RETURNS and FALSE_RETURNS: Mutating Boolean Return Values'
+  - 'NULL_RETURNS and EMPTY_RETURNS: Mutating Reference Return Values'
+  - 'PRIMITIVE_RETURNS: Mutating Primitive Return Values'
+  - Choosing Test Inputs to Distinguish Original Code from Each Mutator
+- level1: Extended Mutators
+  level2:
+  - DEFAULTS, STRONGER, and ALL Mutator Groups by PIT Version
+  - 'REMOVE_CONDITIONALS: Forcing Single Conditional Branches'
+  - 'INLINE_CONSTS: Mutating Inline Constants'
+  - 'NON_VOID_METHOD_CALLS: Removing Non-Void Method Calls'
+  - 'CONSTRUCTOR_CALLS: Replacing Constructor Calls with null'
+  - 'REMOVE_INCREMENTS: Removing Local Variable Increments'
+  - Switch Mutators and Experimental Operator Caveats
+  - Extended Operator Families for Math, Relational, and Bitwise Ops
+  - Mutation Limits for BigDecimal, BigInteger, and External APIs
+  - Trade-Offs Between Mutator Count, Signal Quality, and Runtime
+  - Aligning Mutator Sets Before Comparing Runs
+- level1: Reports and Metrics
+  level2:
+  - 'Report Hierarchy: Project, Package, Class, and Line Views'
+  - Reading Mutant Locations, Descriptions, and Killing Tests
+  - Meaning of the KILLED Status
+  - Distinguishing SURVIVED from NO_COVERAGE
+  - Meaning of TIMED_OUT and Infinite Loop Risks
+  - Distinguishing NON_VIABLE, MEMORY_ERROR, and RUN_ERROR
+  - Line Coverage Within the PIT-Analyzed Scope
+  - Mutation Coverage (Score) and Denominator Calculation
+  - Test Strength vs. Overall Mutation Coverage
+  - How Errors, Timeouts, and Small Sample Sizes Skew Metrics
+  - Parsing mutations.xml for Traceability and Automation
+  - Comparing Reports Only Under Matching Scope, Mutators, and Environment
+- level1: Analyzing Surviving Mutants
+  level2:
+  - Workflow for Triaging an Unkilled Mutant
+  - Comparing Original Behavior, Mutant Behavior, and Business Rules
+  - Missing Boundary Inputs or Unexercised Conditional Branches
+  - Executed Code with Missing Assertions
+  - Weak Assertions, Wrong Targets, or Wrong Timing
+  - State Differences Masked Before Reaching Observable Outputs
+  - Mutants Dropping Side Effects When Tests Only Check Return Values
+  - Over-Mocking That Bypasses Real Production Logic
+  - Distinguishing Test Gaps, Dead Code, and Ambiguous Requirements
+  - Reproducing a Mutant with a Controlled Manual Code Change
+  - Prioritizing Mutants by Risk and Re-Running After Adding Tests
+- level1: Equivalent Mutants
+  level2:
+  - What Equivalent Mutants Are and Why They Are Hard to Detect
+  - Equivalent Mutants vs. Stubborn (Hard-to-Kill) Mutants
+  - True Equivalence vs. Unenforced Input Assumptions
+  - Examples of Equivalence from Invariants and Guarded Conditions
+  - Unreachable Paths and Redundant Code
+  - Duplicate Mutants and Subsumption Relationships
+  - Built-In Tool Filtering vs. Human Judgment
+  - Documenting Rationale and Evidence When Accepting a Survivor
+  - Choosing Between Refactoring, Adding Tests, or Justified Exclusions
+  - Limits of Inferring Real Bug-Finding Power from Mutation Score Alone
+- level1: Test Design for Mutation Strength
+  level2:
+  - Designing Tests Around Behavior and Business Contracts
+  - Writing Assertions Sensitive to Observable Behavioral Changes
+  - Equivalence Partitioning and Boundary Value Analysis
+  - Decision Tables for Combined Conditions
+  - Parameterized Tests with JUnit Jupiter
+  - Asserting Exceptions, Error Details, and Failure Side Effects
+  - Asserting Complete Return Values and Post-Execution State
+  - Verifying Collaborator Interactions When Part of the Contract
+  - Using Property-Based Testing to Find Mutant-Killing Inputs
+  - Using Metamorphic Relations When Exact Oracles Are Hard
+  - Avoiding Replicating Production Logic in Test Expected Values
+  - Keeping Tests Readable and Decoupled from Implementation Details
+- level1: Java-Specific Scenarios
+  level2:
+  - Comparison Boundaries and Interval Rules
+  - Integer Arithmetic, Modulo, and Overflow
+  - Floating-Point Math, Tolerances, and Special Values
+  - Empty Strings, Whitespace, null, and Normalization Rules
+  - Empty Collections, Duplicates, and Output Ordering
+  - Optional, Default Fallbacks, and Absent-Value Branches
+  - Streams, Lambdas, and Observing Pipeline Outputs
+  - equals, hashCode, and Value Object Consistency
+  - Comparators, Tie-Breaking, and Sort Order
+  - Dates, Times, Time Zones, and Deadline Boundaries
+  - Loops, Termination Conditions, and Iteration Counts
+  - State Machines and Per-Transition Side Effects
+- level1: Mockito and Collaborators
+  level2:
+  - Roles of Mocks, Stubs, and Fakes in Mutation Analysis
+  - Keeping the Class Under Test Real
+  - Using Realistic Stub Data Aligned with Business Scenarios
+  - Asserting Business Outcomes Alongside Interaction Verification
+  - Using ArgumentCaptor to Assert Outgoing Collaborator Payloads
+  - Spotting Overly Broad Matchers and Masking Stub Return Values
+  - Detecting Missing, Extra, or Wrong-Count Interactions
+  - Verifying Behavior When Collaborators Throw Exceptions
+  - Trade-Offs of Spies, Static Mocks, and Constructor Mocks
+  - Mockito Inline, Java Agent, and JDK Version Compatibility Limits
+- level1: Spring Boot Integration
+  level2:
+  - Selecting Core Business Logic to Target First in Spring Boot Apps
+  - Preferring Plain Service Tests Without Starting ApplicationContext
+  - Unit Tests vs. Slice Tests vs. Full Context Tests Under PIT
+  - Evaluating the Runtime Cost of @SpringBootTest Under PIT
+  - MockMvc and WebTestClient Within Mutation Scope
+  - Proxies, AOP, Transactions, and Direct Object Invocation Differences
+  - Configuring Profiles, App Properties, and Env Vars for PIT
+  - Testing Repositories with Isolated Database State
+  - Testcontainers and External Resource Startup Overhead
+  - Mutation Limits on Bean Validation, Annotations, and Derived Queries
+  - Separating Java Business Logic Tests from Framework Behavior Tests
+- level1: Test Stability and Determinism
+  level2:
+  - Identifying Flaky Tests Before Evaluating Mutants
+  - Execution-Order Dependencies and Shared Static State
+  - Setup, Teardown, and Cache Isolation Between Tests
+  - Isolating Time with Clock and Deterministic Randomness
+  - Isolating Files, Ports, Env Vars, and System Properties
+  - Database State and Shared Resources Across Parallel Workers
+  - Async Tests and Observing Results Deterministically
+  - Distinguishing Mutant Infinite Loops from Overloaded Runner Timeouts
+  - Aligning Locale, Time Zone, and Local-vs.-CI Environments
+  - Verifying Repeatability Before Counting a Mutant as Killed
+- level1: Performance
+  level2:
+  - Timing the Baseline Test Suite and Each PIT Phase
+  - Estimating Cost from Mutant Count and Test Execution Speed
+  - Scoping Runs by Class, Package, and Change Risk
+  - Tuning Worker threads for Available CPU and Memory
+  - Coordinator JVM Options vs. Child Test Worker jvmArgs
+  - Tuning timeoutFactor and timeoutConstant with Measurements
+  - Excluding Slow Tests from Targeted Mutation Runs
+  - Reducing Fixture Setup and External Resource Overhead
+  - Capping Mutant Counts and Tracking Coverage Trade-Offs
+  - Measuring Speedups Alongside Result Reliability
+- level1: Incremental Analysis
+  level2:
+  - What Incremental Analysis Is and When to Use It
+  - Storing History Files and Conditions for Reuse
+  - Configuring withHistory in Maven
+  - Configuring History Input and Output Files in Maven and Gradle
+  - How Code, Test, and Dependency Changes Affect History
+  - Invalidating History When Upgrading PIT or Changing Mutators
+  - Managing History Cache Keys and Artifacts in CI
+  - PIT History vs. Changed-Files-Only Analysis
+  - Limits of Git-Diff Scoping and Cross-Class Impacts
+  - Running Periodic Full Scans to Audit Incremental Results
+- level1: Multi-Module Projects
+  level2:
+  - Mapping Which Module Owns Production Code vs. Tests
+  - Sharing Base Configuration and Per-Module Overrides
+  - Running PIT on a Single Module or Module Subset
+  - Configuring Source Sets and Mutable Code Paths in Gradle
+  - Mutating Dependency Modules with additionalMutableCodePaths
+  - Cross-Module Analysis in Maven and PIT Version Support
+  - JAR Classpaths and Risks of Mutating Stale Compiled Artifacts
+  - Avoiding Duplicate Analysis of the Same Class Across Modules
+  - Aggregating Reports and Checking Denominators Before Merging Scores
+  - Enforcing Per-Module Quality Gates Instead of Global Averages
+- level1: CI and Quality Gates
+  level2:
+  - Separating Standard Test Runs from Mutation Runs in CI
+  - Designing PIT Jobs in GitHub Actions or Jenkins
+  - Running on Pull Requests, Nightly Schedules, and High-Risk Changes
+  - Pinning JDK, Build Tool, and Plugin Versions
+  - Configuring mutationThreshold and coverageThreshold
+  - Test Strength Thresholds per Supported PIT Version
+  - Absolute Minimum Thresholds vs. No-Regression Ratchet Policies
+  - Baselining Legacy Code and Stricter Rules for New Code
+  - Archiving HTML/XML Reports, Configs, and Commit SHAs
+  - Caching Dependencies, History Files, and Setting Job Timeouts
+  - Distinguishing Quality Gate Failures from CI Infrastructure Errors
+  - Exception Approval Workflows, Ownership, and Review Expiry
+- level1: Troubleshooting
+  level2:
+  - No Target Classes Found to Mutate
+  - No Tests Found or JUnit Test Engine Not Detected
+  - Normal Build Passes but PIT Sanity Check Fails
+  - All Mutants Reported as NO_COVERAGE
+  - Zero or Unexpectedly Low Mutant Counts
+  - NoSuchMethodError from JUnit Platform Version Mismatches
+  - Unsupported Bytecode Class Version After JDK Upgrades
+  - Classpath Failures and Long Path Issues on Windows
+  - Worker JVM Crashes or OutOfMemoryError
+  - High Rates of TIMED_OUT, NON_VIABLE, or RUN_ERROR
+  - Missing Source Code or Mismatched Line Numbers in Reports
+  - Conflicts with Coverage Agents, Instrumentation, or Mocking Agents
+  - Different Results Across Machines or Runs
+  - Enabling Verbose Logs and Creating Minimal Reproducers
+- level1: Extending PIT
+  level2:
+  - PIT Plugin Architecture and Extension Points
+  - Test Framework Integration Plugins
+  - Custom Mutator and Mutation Engine Plugins
+  - Mutant Interceptor Filters for Suppressing Noise
+  - Custom Report Listeners and External Tool Integrations
+  - Managing Classpaths and Packaging PIT Extensions
+  - Testing Custom Extensions and Upgrade Compatibility
+  - Criteria for Built-In Configuration vs. Custom Plugins
+- level1: Capstone Labs
+  level2:
+  - Building a Suite with High Line Coverage but Weak Assertions
+  - Catching Off-by-One Boundary Gaps in Validation Logic
+  - Strengthening Tests for Discount and Rounding Calculations
+  - Detecting Removed Notification Void Method Calls
+  - Testing Order State Transition Rules
+  - Analyzing a Surviving Mutant with an Equivalence Proof
+  - Measuring the Impact of Parameterized Tests on Mutants
+  - Optimizing PIT Runtime on a Multi-Package Project
+  - Integrating Reports and Quality Gates into a Pull Request
+  - 'Documenting Before/After Profiles: Config, Mutants, Tests, and Scores'
+- level1: Practical Adoption
+  level2:
+  - Selecting a Pilot Scope Based on Business Risk
+  - Assessing Test Suite Readiness and Feedback Time
+  - Maintaining a Prioritized Backlog of Surviving Mutants
+  - Integrating Mutant Analysis into Code Reviews and Refactoring
+  - 'Evaluating ROI: Bugs Caught vs. Compute and Maintenance Cost'
+  - Avoiding Gaming Scores with Exclusions or Trivial Tests
+  - Evaluating AI-Generated Tests Against Requirements and Mutants
+  - Tracking Score Trends as Codebase and Mutator Sets Evolve
+  - Upgrading PIT and Re-Baselining Benchmarks
+  - Adoption Checklist and Long-Term Maintenance Plan

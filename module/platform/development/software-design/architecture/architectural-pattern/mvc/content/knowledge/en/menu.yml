@@ -1,0 +1,320 @@
+menu:
+- level1: MVC Overview
+  level2:
+  - What MVC (Model-View-Controller) is
+  - Problems when UI, input handling, and business logic are mixed
+  - Separation-of-concerns goals in MVC
+  - End-to-end picture from user action to UI response
+  - Origins of MVC and how it adapted for the web
+  - Distinguishing UI architectural patterns from system-wide architecture
+  - Benefits for modifiability, reuse, and testability
+  - Coordination overhead and limits of splitting into three components
+  - When MVC fits well and when it is unnecessary
+- level1: Structure and Relationships
+  level2:
+  - Core responsibilities of Model, View, and Controller
+  - Distinguishing business state from presentation state
+  - Data flow, control flow, and dependency direction
+  - Relationship between View and Model across MVC variants
+  - Relationship between View and Controller when capturing input
+  - Relationship between Controller and Model when executing actions
+  - One Model serving multiple Views
+  - One screen coordinating multiple Models and Controllers
+  - Distinguishing abstract interfaces from concrete implementations
+  - Criteria for spotting boundary violations
+- level1: Model
+  level2:
+  - Model representing data, state, and business behavior
+  - Why a Model is not synonymous with a database table or entity
+  - Domain objects, value objects, and invariant rules
+  - Co-locating behavior with the data it manages
+  - Distinguishing business Models from presentation data models
+  - Query operations vs. state-mutating operations
+  - Checking business preconditions before updating state
+  - Encapsulating data and controlling mutation rights
+  - Notifying interested components of Model changes
+  - Designing Models independent of UI and transport protocols
+  - Boundaries among Models, application services, and persistence
+  - Overloaded Models vs. anemic data-only Models
+- level1: View
+  level2:
+  - View representing rendered information and user affordances
+  - Receiving presentation data and producing UI output
+  - Distinguishing display formatting from business calculations
+  - Pull-based View querying the Model vs. push-based prepared data
+  - Templates, layouts, and reusable UI components
+  - Rendering lists, detail views, and empty states
+  - Loading, success, and failure states in the View
+  - Formatting dates, numbers, and text by locale
+  - Accessibility and user interaction feedback
+  - Bounding conditional and loop logic inside Views
+  - Boundaries among View, ViewModel, and data mappers
+  - Keeping Views replaceable without altering business rules
+- level1: Controller
+  level2:
+  - Controller interpreting user intent from raw input
+  - Mapping user actions or HTTP requests to controller actions
+  - Reading inputs and converting them into typed data
+  - Coordinating application services or Model operations
+  - Selecting outcomes, response payloads, and target Views
+  - Distinguishing orchestration from executing business rules
+  - Distinguishing input validation from domain decisions
+  - Managing navigation and post-action outcomes
+  - Handling invalid requests or unsupported actions
+  - Designing small, focused, testable Controllers
+  - Avoiding direct coupling to UI details or database internals
+  - Limits of the thin-Controller guideline
+- level1: Interaction Flows
+  level2:
+  - Read and display flow
+  - Create and update flow for domain objects
+  - Delete and confirmation flow
+  - Sequence of receiving input, mutating state, and updating the View
+  - Synchronizing multiple Views reflecting a single Model
+  - Feedback flow when input data is invalid
+  - Feedback flow when business rules reject an action
+  - Navigating among list, detail, and form screens
+  - Preventing update loops between Model and View
+  - Representing flows with component and sequence diagrams
+- level1: Interactive Desktop MVC
+  level2:
+  - Characteristics of MVC in long-lived interactive UIs
+  - Active Model vs. passive Model
+  - Change notifications via the Observer pattern and subscriptions
+  - Combining Observer, Strategy, and Composite in UI design
+  - Handling keyboard, mouse, and selection events
+  - Distinguishing UI events from domain events
+  - Event loops and UI thread constraints
+  - Updating the UI safely after background work
+  - Managing observer registrations and releasing resources
+  - Keeping selections and state consistent across multiple Views
+- level1: Web MVC
+  level2:
+  - Differences between Web MVC and classic interactive MVC
+  - HTTP request and response lifecycle
+  - Routing and resolving the handling Controller
+  - The Front Controller pattern and centralized request intake
+  - The Page Controller pattern and when it applies
+  - Dispatchers, handler mappings, and action invocation mechanics
+  - Packaging display data and selecting templates
+  - View resolution and server-side HTML rendering
+  - Redirecting after writes with Post/Redirect/Get
+  - Distinguishing internal forwards from browser redirects
+  - Returning data representations and relationship to APIs
+  - Statelessness of HTTP and its impact on MVC
+- level1: Code Organization
+  level2:
+  - Organizing by technical role vs. by business feature
+  - Package boundaries for Models, Views, and Controllers
+  - Separating UI modules from business domain modules
+  - Placing application services, repositories, and mappers
+  - Naming conventions for actions, input models, and view models
+  - Managing dependencies with interfaces and dependency injection
+  - Reusing components without introducing circular dependencies
+  - Appropriate scope for base classes and shared helpers
+  - Keeping framework configuration out of domain code
+  - Verifying structure via dependency graphs and architecture rules
+- level1: Data Contracts
+  level2:
+  - Distinguishing domain objects, DTOs, form models, and ViewModels
+  - Designing input contracts tailored to each action
+  - Designing presentation models tailored to each View
+  - Mapping data at Controller and service boundaries
+  - Distinguishing type conversion, formatting, and validation
+  - Restricting bindable fields accepted from users
+  - Handling missing fields, null values, and defaults
+  - Passing lists, pagination metadata, and navigation links
+  - Keeping UI contracts stable when storage schemas evolve
+  - Preventing internal details from leaking through response data
+- level1: Forms and Validation
+  level2:
+  - Form lifecycle from initial display to submission handling
+  - Data binding and type-conversion errors
+  - Validating data structure at the UI boundary
+  - Enforcing business rules inside the Model or service
+  - Single-field, cross-field, and conditional validation
+  - Distinguishing client-side validation from server-side validation
+  - Preserving user-entered form inputs when reporting errors
+  - Mapping errors to specific fields and global messages
+  - Preventing double submissions vs. idempotent operation controls
+  - Multi-step forms and intermediate state lifetimes
+  - Designing clear, localizable validation error messages
+- level1: State and Lifecycle
+  level2:
+  - Classifying business state, session state, and UI state
+  - Lifetimes of Model, View, and Controller instances
+  - Shared singleton components vs. per-request data
+  - Thread safety when Controllers handle concurrent requests
+  - Preserving form state, active filters, and current selections
+  - Cookies, sessions, and flash attributes across redirects
+  - Distinguishing browser-stored state from server-stored state
+  - Update conflicts and optimistic version control
+  - Preventing one user's data from leaking to another user
+  - Session expiration, page reloads, and browser back navigation
+  - Cleaning up resources and ending component lifecycles
+- level1: Services and Persistence
+  level2:
+  - Role of application services in executing a use case
+  - Distinguishing application services from domain services
+  - Controllers orchestrating use cases rather than calling storage directly
+  - Repositories and data-access layers
+  - Defining transaction boundaries
+  - Business invariants that must be guarded inside a transaction
+  - Querying data shaped for display and avoiding redundant fetches
+  - Lazy loading and risks of database access from the View
+  - Mapping business results into presentation models
+  - Integrating external services behind clean boundaries
+  - Moving long-running work outside the UI request lifecycle
+- level1: Error Handling
+  level2:
+  - Classifying input errors, business errors, and infrastructure failures
+  - Representing failures via return types or exceptions
+  - Translating business errors into meaningful user responses
+  - Mapping errors to HTTP status codes in web applications
+  - Centralized error handling vs. per-Controller overrides
+  - Designing error pages and component-level error states
+  - Distinguishing user-facing messages from internal diagnostics
+  - Preventing technical stack traces from leaking in error responses
+  - Ensuring failed transactions leave no partial state behind
+  - Recovering the UI and guiding users on next steps
+- level1: MVC Security
+  level2:
+  - Trust boundaries from incoming input to rendered View output
+  - Authenticating users and propagating user identity context
+  - Authorizing by action and by domain resource ownership
+  - Placing authorization checks to protect multiple UI channels
+  - Restricting data binding to prevent mass assignment
+  - Output encoding and preventing XSS inside Views
+  - Protecting forms against CSRF attacks
+  - Query safety and responsibilities of the data-access layer
+  - Protecting sessions, cookies, and sensitive payloads
+  - Handling untrusted file uploads and open redirect URLs
+  - Testing unauthorized access and sensitive data leaks
+- level1: Performance
+  level2:
+  - Measuring latency across each stage of MVC processing
+  - Eliminating repeated queries and the N+1 query problem
+  - Performing pagination, filtering, and sorting at the proper layer
+  - Fetching only the data needed for each screen
+  - Caching business data and rendered presentation fragments
+  - Correctness and authorization checks when using caches
+  - Template rendering cost and component reuse
+  - Asynchronous tasks and reporting progress to the UI
+  - Avoiding blocking UI threads or holding HTTP requests too long
+  - Load testing and identifying real performance bottlenecks
+- level1: Testing MVC Applications
+  level2:
+  - Testing strategy aligned with each MVC component's responsibility
+  - Unit testing business rules in the Model
+  - Testing Controllers with test doubles for dependencies
+  - Testing presentation data and View selection decisions
+  - Testing templates, rendered content, and error states
+  - Testing routing, data binding, and input validation
+  - Integration testing transactions and persistence layers
+  - End-to-end testing across complete user journeys
+  - Testing authorization, sessions, and user isolation
+  - Testing concurrent updates and duplicate submissions
+  - Testing accessibility and UI localization
+  - Reducing brittle tests coupled to internal rendering details
+- level1: Observability and Operations
+  level2:
+  - Structured logging for incoming requests and controller actions
+  - Propagating correlation IDs from UI to downstream services
+  - Measuring routing, business logic, query, and rendering timings
+  - Tracking technical error rates vs. business rejection rates
+  - Preventing personal data and raw form contents from entering logs
+  - Managing environment configurations and View static assets
+  - Deploying code and template updates consistently together
+  - Tracing defects along a single user interaction path
+- level1: MVC and System Architecture
+  level2:
+  - MVC inside a layered architecture
+  - MVC in monoliths and modular monoliths
+  - MVC at the boundary of a microservice
+  - Relationship between MVC and Hexagonal Architecture
+  - Relationship between MVC and Clean Architecture
+  - Domain Models in Domain-Driven Design (DDD)
+  - Distinguishing the three MVC roles from presentation, business, and data tiers
+  - Multiple UIs sharing one set of application use cases
+  - Limits of MVC regarding deployment and integration decisions
+- level1: Related UI Patterns
+  level2:
+  - Comparing MVC and MVP by presentation coordination responsibility
+  - Passive View and Supervising Controller in MVP
+  - Comparing MVC and MVVM by presentation state and data binding
+  - Role of the Presentation Model pattern
+  - Comparing MVC with unidirectional data flow
+  - Relationship between MVC and component-based UI architectures
+  - Distinguishing MVC, three-tier architecture, and REST
+  - Server-side rendering, SPAs, and the UI-API boundary
+  - Criteria for selecting a UI pattern by interaction complexity
+  - Avoiding labeling an app MVC based solely on folder or class names
+- level1: Framework Mappings
+  level2:
+  - Reading any framework through Model, View, and Controller roles
+  - Organizing MVC in Java Swing applications
+  - Applying MVC with JavaFX and the boundary of FXML
+  - Mapping the Front Controller in Spring MVC
+  - Distinguishing Controllers, Model data, and ViewResolvers in Spring MVC
+  - Template rendering in Spring MVC applications
+  - Distinguishing HTML-rendering apps from JSON APIs in the same framework
+  - Corresponding roles in Rails, Django, and ASP.NET Core MVC
+  - Responsibilities provided by frameworks vs. boundaries you must design
+- level1: Common Pitfalls
+  level2:
+  - Controllers stuffed with all business rules
+  - Models reduced to anemic database entities
+  - Views executing database queries or state mutations
+  - Exposing persistence entities directly to the UI unchecked
+  - Splitting into three folders while keeping cross-dependencies everywhere
+  - Overusing base classes and generic shared utilities
+  - Storing per-user state in shared singleton objects
+  - Duplicating validation and mapping logic across Controllers
+  - Using thin Controllers as an excuse for pointless pass-through layers
+  - Forcing the exact same MVC variant onto every type of UI
+- level1: Refactoring Legacy Code to MVC
+  level2:
+  - Identifying code where UI and business logic are tangled
+  - Protecting existing behavior with characterization tests
+  - Separating input parsing and response formatting from business logic
+  - Extracting use cases into application services
+  - Separating form input models from presentation ViewModels
+  - Moving data access into dedicated repository classes
+  - Replacing direct coupling with targeted abstraction boundaries
+  - Refactoring one user flow at a time instead of a big-bang rewrite
+  - Evaluating class count, coupling, and readability after refactoring
+  - Verifying behavior and removing obsolete legacy structures
+- level1: 'Case Study: Book Management'
+  level2:
+  - Requirements for listing, viewing details, creating, and editing books
+  - Defining the Book Model and business invariants
+  - Defining Views, form models, and presentation ViewModels
+  - Designing the Controller and its actions
+  - Organizing the application service and repository
+  - Paginated and filtered list display flow
+  - Form submission, validation, and error-reporting flow
+  - Update flow with optimistic concurrency control
+  - Operation authorization and missing-resource handling
+  - Testing and tracing a complete end-to-end use case
+- level1: Hands-On Practice
+  level2:
+  - Building a minimal framework-free MVC application
+  - Creating two Views observing the same Model
+  - Swapping the persistence implementation while keeping UI behavior intact
+  - Adding a form and separating structural vs. business validation
+  - Converting an interactive desktop MVC flow to a Web MVC flow
+  - Designing UI responses for failed operations
+  - Splitting a bloated Controller in an existing sample
+  - Adding tests to enforce MVC architectural boundaries
+  - Comparing two MVC design options and explaining trade-offs
+- level1: Design Review
+  level2:
+  - Auditing responsibilities of Model, View, and Controller
+  - Checking dependency directions and independent modifiability
+  - Checking data contracts and business boundaries
+  - Checking state placement, lifetimes, and concurrency safety
+  - Checking error handling, security, and response UX
+  - Checking behavioral test coverage across layers
+  - Evaluating runtime performance and diagnosability
+  - Stress-testing the design with hypothetical change scenarios
+  - Documenting decisions, known limits, and acceptance criteria

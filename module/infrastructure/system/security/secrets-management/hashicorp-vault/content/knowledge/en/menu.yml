@@ -1,0 +1,440 @@
+menu:
+- level1: Vault Overview
+  level2:
+  - What Vault Is and the Centralized Secrets Management Problem
+  - Static Secrets, Dynamic Secrets, and Encryption as a Service
+  - Risks of Secrets in Source Code, Config Files, and Environment Variables
+  - Role of Vault in the Secret Lifecycle and Zero Trust Model
+  - What Problems Vault Solves and Does Not Solve
+  - Comparing Vault with Password Managers, KMS, and Config Stores
+  - Self-Managed Vault vs. Managed Cloud Vault Services
+  - Distinguishing Versions, Licenses, and Edition Feature Scopes
+  - Learning Roadmap from Lab Environments to Production Operations
+- level1: Core Concepts
+  level2:
+  - Secrets, Secrets Engines, and Mount Paths
+  - Auth Methods and How They Differ from Secrets Engines
+  - Tokens, Policies, Capabilities, and Identity
+  - Leases, TTLs, Renewal, and Revocation
+  - Seal, Unseal, Key Shares, and Recovery Keys
+  - Storage Backends and the Security Barrier
+  - Clusters, Active Nodes, Standby Nodes, and Leaders
+  - Requests, Responses, and Audit Events
+  - Relationships Among Callers, Tokens, Policies, Paths, and Secrets
+- level1: Architecture
+  level2:
+  - Request Flow from Client Through Authentication to Secrets Engines
+  - 'Core Components: Server, Storage, Security Barrier, and Audit'
+  - Encrypted Storage Data vs. In-Memory Plaintext
+  - Lifecycle of a Secret Read or Issuance Request
+  - System Paths, Auth Mounts, and Secrets Mounts
+  - Trust Boundaries Across Vault, Identity Providers, and Target Systems
+  - Infrastructure Dependencies and Single Points of Outage
+  - Single-Cluster vs. Multi-Cluster Architectures
+- level1: Lab Environment
+  level2:
+  - Installing the Vault Binary and Checking CLI/Server Versions
+  - Running Dev Mode and Its Security Limitations
+  - Running the Server with an HCL Configuration File
+  - Data Directories, OS Permissions, and Service Accounts
+  - 'Environment Variables: VAULT_ADDR, VAULT_CACERT, and VAULT_TOKEN'
+  - Avoiding Saving Root Tokens in Shell History and Shared Files
+  - Dummy Data, Test Accounts, and Isolated Environments
+  - Transitioning from Dev Mode to Persistent Storage Environments
+- level1: TLS and Networking
+  level2:
+  - Configuring HTTPS Listeners and Certificate Chains
+  - Hostname Verification, Trusted CAs, and Avoiding TLS Skip Flags
+  - TLS Across Clients, Vault, and Target Systems
+  - api_addr, cluster_addr, and Address Advertisement
+  - API Ports, Cluster Traffic, and Firewall Rules
+  - Load Balancers, Reverse Proxies, and Request Forwarding
+  - Transport-Layer mTLS vs. Certificate Auth Methods
+  - Rotating Certificates Without Disrupting Access
+  - Separating Administrative Access from Application Access
+- level1: Initialization and Sealing
+  level2:
+  - Initial Cluster Initialization and Distributing Recovery Material
+  - Shamir Secret Sharing and Unseal Thresholds
+  - Manual Unseal Workflows and Key Custodian Responsibilities
+  - Auto-Unseal with Supported KMS or HSM Services
+  - Distinguishing Unseal Keys from Recovery Keys
+  - Initial Root Tokens and Retiring Routine Root Usage
+  - Rekeying, Rotating Keys, and Key Types to Distinguish
+  - Losing Key Shares, Recovery Keys, or KMS Access
+  - Changing Seal Mechanisms and Seal Migration Planning
+  - Rehearsing Sealing, Restarts, and Controlled Recovery
+- level1: Storage and High Availability
+  level2:
+  - Integrated Storage with Raft and the Role of Quorum
+  - Choosing Storage Backends by Support and Operational Needs
+  - Voters, Non-Voters, and Raft Membership Configuration
+  - Sizing Node Counts and Distributing Across Failure Domains
+  - Active Nodes, Standby Nodes, and Request Forwarding
+  - Leader Election, Node Loss, and Network Partition Impact
+  - Adding Nodes with raft join and Verifying Membership
+  - Removing or Replacing Nodes Without Losing Quorum
+  - Autopilot and Version/Edition Support Conditions
+  - Intra-Cluster HA vs. Cross-Cluster Replication
+- level1: CLI and HTTP API
+  level2:
+  - vault CLI Command Structure and Mapping to HTTP APIs
+  - Reading, Writing, Listing, and Deleting Data by Path
+  - JSON Output Formatting and Parsing with CLI Tools
+  - Auth Headers and Specifying Namespaces When Supported
+  - HTTP Status Codes and Structured Error Handling
+  - Health Endpoints, Sealed Status, and Standby Status
+  - Distinguishing CLI Paths, API Paths, and Policy Paths
+  - Timeouts, Retries, and Operation Idempotency
+  - Preventing Secret Leakage via Arguments, History, and Output
+- level1: Authentication
+  level2:
+  - How Auth Methods Exchange Identity for a Vault Token
+  - Enabling Auth Mounts and Per-Environment Configuration
+  - Human Logins vs. Workload Authentication
+  - Token Auth, Userpass, and Usage Limitations
+  - LDAP and Directory Service Integration
+  - OIDC for Interactive Logins and JWT for Workloads
+  - TLS Certificate Authentication and Identity Constraints
+  - Cloud IAM Auth and Infrastructure Identities
+  - Choosing Auth Methods by Identity Source and Operability
+  - Modifying Auth Mounts and Impact on Identity Bindings
+- level1: Tokens
+  level2:
+  - Service Tokens vs. Batch Tokens and Selection Criteria
+  - Token Accessors and Administrative Actions Without Raw Tokens
+  - TTL, Max TTL, Explicit Max TTL, and Periodic Tokens
+  - Renewable Tokens and Renewal Limits
+  - Parent-Child Relationships, Orphan Tokens, and Tree Revocation
+  - Use Limits and Integration Side Effects
+  - Token Roles and Token Creation Policies
+  - Default Policies, Directly Attached Policies, and Identity Policies
+  - Lookup, Renew, Revoke, and Verifying Outcomes
+  - Root Tokens, generate-root Workflows, and Break-Glass Access
+  - Client-Side Token Storage and Responding to Token Exposure
+- level1: ACL Policies
+  level2:
+  - HCL Policy Syntax and Path-Based Rules
+  - 'Capabilities: create, read, update, delete, list, patch, sudo, and deny'
+  - Wildcards, Globs, and Path-Matching Precedence
+  - List Permissions and Information Exposed via Key Names
+  - 'Parameter Constraints: required_parameters and allowed_parameters'
+  - Permissions on Auth Mounts, Secrets Mounts, and System Endpoints
+  - Designing Least-Privilege Policies per Application and Environment
+  - Inspecting Token Capabilities and Diagnosing Permission Denied
+  - Identity-Templated Policies
+  - Policy Change Control and Access Regression Testing
+  - ACL Limitations and Additional Edition-Based Policy Controls
+- level1: Identity
+  level2:
+  - Entities and Representing a Principal in Vault
+  - Entity Aliases and Linking to Mount Accessors
+  - Internal Groups, External Groups, and Group Aliases
+  - Policies Attached to Entities and Groups
+  - Logging In Across Multiple Auth Methods into One Unified Identity
+  - Identity Metadata and Using It in Policy Templates
+  - External Group Changes and When Updates Take Effect
+  - Handling Duplicate Entities, Merging Identities, and Unlinking
+  - Employee and Workload Lifecycle and Access Revocation
+- level1: AppRole
+  level2:
+  - RoleID, SecretID, and the Role of Each Component
+  - Designing Policies and TTLs for AppRole
+  - SecretID TTL, Usage Limits, and CIDR Network Constraints
+  - Delivering SecretIDs via Push vs. Pull Models
+  - Response Wrapping When Handing Off SecretIDs
+  - SecretID Accessors, Inventory, and Revocation
+  - Bootstrapping Workloads Without Putting Secrets in Source Code
+  - AppRole with Vault Agent and Token Renewal
+  - Rotating SecretIDs, Lost Tokens, and Recovering Authentication
+- level1: KV Secrets Engine
+  level2:
+  - KV v1 vs. KV v2 Data Models
+  - Enabling Mounts and Selecting Versions
+  - Reading, Writing, and Listing Secrets
+  - Versions, Metadata, and Change History in KV v2
+  - Soft Delete, Undelete, and Destroy
+  - Check-and-Set (CAS) for Concurrent Write Control
+  - Max Versions and Automated Deletion Windows
+  - Data, Metadata, Delete, Undelete, and Destroy Paths in Policies
+  - Patching Secrets and API Support Requirements
+  - Updating Values in KV vs. Rotating Secrets at Source Systems
+  - Designing Path Structures to Avoid Leaking Sensitive Metadata
+- level1: Dynamic Secrets
+  level2:
+  - How Dynamic Secrets Differ from Static Secrets
+  - Secrets Engine Roles and Target System Privileges
+  - On-Demand Issuance Bound to Caller Identity
+  - Lease ID, Lease Duration, and Renewability
+  - Token, Mount, Role, and Target System TTL Interactions
+  - Renewing Leases and When Re-Issuance Is Required
+  - Revoking Leases and Deprovisioning at Target Systems
+  - Orphaned Credentials When Revocation Fails
+  - Managing Credential Volume and Target Load Limits
+  - Designing Applications Resilient to Expiration and Rotation
+- level1: Database Engine
+  level2:
+  - Connecting Vault to Databases and Choosing Plugins
+  - Root Connection Credentials and Least Required Privileges
+  - Dynamic Roles and Creation/Revocation Statements
+  - Static Roles and Rotating Existing Accounts
+  - Rotating Root Credentials vs. Rotating Application Credentials
+  - Issuing Credentials and Updating Connection Pools
+  - TTLs, Renewal, Open Sessions, and Revocation Timing
+  - Securing TLS Connections to Databases
+  - Handling Plugin Errors, Disconnections, and Insufficient Permissions
+  - Testing Actual Account Revocation on the Database
+- level1: Cloud Secrets Engines
+  level2:
+  - Role of Cloud Secrets Engines in Credential Issuance
+  - 'AWS: Credential Types and IAM Constraints'
+  - 'Azure: Identities, Roles, and Supported Engine Credentials'
+  - 'Google Cloud: Service Accounts and Supported Credential Types'
+  - Cloud Auth Methods vs. Cloud Secrets Engines
+  - Least Privilege for Identities Used by Vault
+  - Vault TTLs vs. Cloud Provider Credential Expiration
+  - Revocation, Rotation, and External Eventual Consistency Limits
+  - Avoiding Circular Dependencies Between Vault and Cloud Infrastructure
+  - Evaluating Short-Lived Credentials vs. Direct Workload Identity
+- level1: PKI Engine
+  level2:
+  - The PKI Engine and Certificate Lifecycle
+  - Designing Offline Root CAs and Intermediate CAs
+  - Initializing Issuers and Signing Intermediate CA CSRs
+  - Issuance Roles and Restricting Domains, SANs, and TTLs
+  - Client-Generated Private Keys vs. Engine-Generated Keys
+  - Issuing Certificates, Renewing in Apps, and Re-Issuing Before Expiry
+  - Certificate Chains, AIA, CRL, and OCSP Configuration
+  - Revoking Certificates and Relying-Party Enforcement Limits
+  - Rotating Issuers and Transitioning Trust Chains
+  - Protecting CA Keys and Delegating PKI Admin Privileges
+  - Tidying Expired Data and Controlling Storage Growth
+- level1: Transit Engine
+  level2:
+  - Encryption as a Service and Transit Data Boundaries
+  - Creating Keys and Selecting Key Types for Use Cases
+  - Encrypt, Decrypt, and Vault Ciphertext Format
+  - Key Versions, Rotation, and Rewrapping
+  - Derived Keys, Context, and Convergent Encryption
+  - Data Keys and the Envelope Encryption Pattern
+  - Signing, Signature Verification, HMAC, and HMAC Verification
+  - Restricting Encrypt/Decrypt Operations by Key Version
+  - Exportable Keys, allow_plaintext_backup, and Export Risks
+  - Performance, Batch APIs, and Payload Size Limits
+  - Key Rotation vs. Re-Encrypting Application Data
+- level1: SSH Engine
+  level2:
+  - SSH Secrets Engine and Host Access Challenges
+  - SSH Certificates vs. One-Time Password Modes
+  - Setting Up the CA and Configuring Trusted Hosts
+  - Roles, Principals, Critical Options, and Extensions
+  - Issuing Short-Lived Certificates for Users and Workloads
+  - Restricting OS Accounts and Target Host Scope
+  - TTLs, Revocation, and Limits of Invalidating Issued Certificates
+  - Rotating SSH CAs and Managing Trust Chains
+  - Session Auditing and Responsibilities Outside Vault
+- level1: Kubernetes
+  level2:
+  - Kubernetes Auth and Verifying Service Account Identities
+  - Auth Roles, Bound Service Accounts, and Kubernetes Namespaces
+  - TokenReview, Reviewer Credentials, and Token Rotation
+  - Audience, Issuer, and Service Account Token Restrictions
+  - Distinguishing Kubernetes Namespaces from Vault Namespaces
+  - Vault Agent Injector and the Sidecar Pattern
+  - Secrets Store CSI Driver with the Vault Provider
+  - Vault Secrets Operator and Syncing to Kubernetes Secrets
+  - Comparing Rendered Files, Volumes, and Kubernetes Secrets
+  - Kubernetes Secrets Engine and Credential Issuance Support
+  - RBAC, Network Policies, and Cluster-to-Vault Boundaries
+  - Secret Changes, App Reloads, and Handling Vault Outages
+- level1: JWT and OIDC
+  level2:
+  - OIDC Discovery, JWKS, and Signature Verification
+  - Bound Issuers, Audiences, and Claims
+  - JWT Roles vs. OIDC Roles
+  - User Claims, Groups Claims, and Identity Mapping
+  - Redirect URIs and Interactive Login Flows
+  - Workload Tokens from CI/CD and Federated Identities
+  - Binding Repository, Branch, Environment, and Subject Claims
+  - Issuer Key Rotation and JWKS Caching
+  - Preventing Valid-Signature Wrong-Purpose Token Acceptance
+- level1: Vault Agent
+  level2:
+  - Role of Vault Agent in Authentication and Secret Delivery
+  - Configuring Auto-Auth and Selecting Auth Methods
+  - Token Sinks and Protecting File Access Permissions
+  - Token Renewal and Re-Authentication When Needed
+  - Templates and Rendering Secrets to Files
+  - File Permissions, Atomic Writes, and Post-Render Commands
+  - Secret Updates and Application Reload Mechanisms
+  - Exit Behavior, Retries, Backoff, and Prolonged Error Handling
+  - Preventing Templates or Logs from Leaking Secrets
+  - Designing Agent Lifecycles Around Processes or Workloads
+- level1: Proxy and Caching
+  level2:
+  - Vault Proxy, Vault Agent, and Version Differences
+  - API Proxy Mode and How Applications Send Requests
+  - Caching Tokens, Leases, and What Data Is Cacheable
+  - Persistent Caching and Support Conditions
+  - Distinguishing Caches from Long-Term Secret Stores
+  - Revocation, Stale Data, and Consistency with Caching
+  - Security Boundaries of Local Listeners
+  - Vault Disconnections and Limits of Serving from Cache
+  - Evaluating Usage Against Threat Models and Availability Needs
+- level1: Application Integration
+  level2:
+  - Direct API Calls vs. Receiving Secrets via Agent
+  - Application Bootstrapping and Avoiding Circular Dependencies
+  - Delivering Secrets via Files, Sockets, or Memory by Environment
+  - Environment Variables and Refresh Limits in Running Processes
+  - Managing Leases in Applications and Handling Expired Credentials
+  - Connection Pools and Transitioning to Rotated Credentials
+  - Bounded Retries, Jitter, and Avoiding Thundering Herds
+  - Fail-Closed Behavior, Graceful Degradation, and Outage Policies
+  - Minimizing Plaintext Copies and In-Memory Exposure Duration
+  - Designing for Linux Services, Windows Services, and Containers
+  - Keeping Tokens and Secrets Out of Logs, Exceptions, and Telemetry
+- level1: CI/CD and IaC
+  level2:
+  - Authenticating Jobs with Short-Lived Identities Instead of Static Tokens
+  - Scoped Policies per Pipeline and Deployment Environment
+  - Binding Identities to Repository, Branch, and Environment
+  - Preventing Secret Leakage in Pipeline Logs, Artifacts, and Caches
+  - Build-Time Secrets vs. Runtime Application Secrets
+  - Terraform Vault Provider and Managing Vault Configuration
+  - Sensitive Data Risks in Terraform State and Plan Files
+  - Initial Bootstrapping and Separating Config Permissions from Secret Reads
+  - Validating Policy and Config Changes Before Deployment
+  - Handling Failed Jobs, Canceled Runs, and Credential Revocation
+- level1: Secret Lifecycle
+  level2:
+  - Discovering, Classifying, and Inventorying Secrets
+  - Owners, Consumers, and Source Systems
+  - Provisioning, Distribution, Usage, Rotation, and Destruction
+  - Response Wrapping, Wrapping Tokens, and Usage Limits
+  - Rotating Static Secrets vs. Re-Issuing Dynamic Secrets
+  - Coordinating Secret Changes with Consuming Applications
+  - Revoking Vault Access vs. Disabling Source Credentials
+  - Residual Secrets in Old Versions, Caches, and Backups
+  - Responding to Compromised Secrets, Tokens, or Source Credentials
+  - Proving Revocation by Verifying at Target Systems
+- level1: Audit
+  level2:
+  - Audit Devices and Recorded Event Data
+  - Enabling Multiple Audit Devices and Impact of Write Failures
+  - Requests, Responses, Request IDs, and Event Correlation
+  - HMACing Sensitive Data and Audit Hashes
+  - Limitations of Data Masking in Audit Logs
+  - Access Controls, Retention, and Forwarding Logs Centrally
+  - Log Rotation and Preventing Disk Exhaustion
+  - Analyzing Logins, Token Issuance, and Secret Reads
+  - Alerting on Policy, Mount, Seal, and Privileged Changes
+  - Distinguishing Audit Logs, Operational Logs, and Metrics
+- level1: Namespaces
+  level2:
+  - Vault Namespaces and Administrative Isolation Goals
+  - Licensing Requirements and Edition Support
+  - Parent-Child Namespaces and Path Scoping
+  - Auth Mounts, Secrets Mounts, and Identity Within Namespaces
+  - Delegated Administration and Cross-Team Permissions
+  - Namespace Headers and Client Configuration
+  - Distinguishing Namespaces from Independent Cluster Boundaries
+  - Designing Multi-Team, Multi-Environment, and Multi-Tenant Layouts
+  - Isolation Limits to Verify Against Your Threat Model
+- level1: Replication
+  level2:
+  - Performance Replication vs. Disaster Recovery Replication
+  - License, Version, and Supported Topology Conditions
+  - Primary and Secondary Cluster Roles
+  - Data and State Types Replicated by Each Mechanism
+  - Auth, Tokens, and Leases in Multi-Cluster Architectures
+  - Replication Lag, Disconnections, and Consistency
+  - Promotion, Failover, and Failback
+  - Distinguishing Replication from Backups
+  - Planning RPO, RTO, and Testing Failover Drills
+- level1: Backup and Recovery
+  level2:
+  - Backup Scope for Each Storage Backend
+  - Raft Snapshots and Least-Privilege Backup Permissions
+  - Encryption, Retention, and Access Control for Backups
+  - Dependencies on Seals, Recovery Keys, and KMS/HSM Services
+  - Restoring into an Isolated Recovery Environment
+  - Reconciling Versions, Configuration, and Cluster State
+  - Risks of Stale Tokens, Leases, and Credentials After Restore
+  - Verifying Data and Access Permissions Post-Restore
+  - Backing Up Configs, Policies, and External Integration Settings
+  - Rehearsing Node Loss, Cluster Loss, and Seal Infrastructure Outages
+- level1: Upgrades and Changes
+  level2:
+  - Reading Release Notes, Behavior Changes, and Compatibility Matrix
+  - Selecting Supported Upgrade Paths
+  - Backing Up and Verifying Recovery Before Changes
+  - Rolling Upgrades in HA Clusters
+  - Compatibility Across Server, CLI, Agent, and Plugins
+  - Upgrading Storage, Seals, and OS Configurations
+  - Verifying Auth, Leases, and Engines After Upgrades
+  - Rollback Limitations After Storage Format Changes
+  - Managing License Changes and Feature Dependencies
+- level1: Operations
+  level2:
+  - Running Vault as an OS Service or Container
+  - Process Privileges, mlock, and Resource Limits
+  - Disk Capacity, I/O Latency, and Persistent Storage Requirements
+  - Time Synchronization and Impact on TTLs, TLS, and JWTs
+  - Tuning Auth Mounts and Secrets Mounts
+  - Managing Plugins, Catalogs, and Checksums
+  - Quotas, Rate Limits, and Abuse Prevention by Feature Support
+  - Lease Cleanup, Expired Data, and Storage Growth
+  - Break-Glass Procedures with Authorization and Audit Trails
+  - Runbooks for Sealing, Quorum Loss, Audit Failures, and KMS Loss
+- level1: Monitoring and Diagnostics
+  level2:
+  - Health Checks, Readiness, and Sealed State
+  - Request, Latency, Error, and Resource Metrics
+  - Monitoring Raft, Quorum, and Leader Changes
+  - Monitoring Token Counts, Leases, and Revocation Errors
+  - Diagnosing Permission Denied Across Tokens, Policies, and Paths
+  - Diagnosing AppRole, JWT, and Kubernetes Auth Failures
+  - Diagnosing TLS, DNS, Proxies, and Cluster Addresses
+  - Renewal Errors, Expired Leases, and Unavailable Targets
+  - Audit Device Failures, Disk Full, and Storage Write Errors
+  - Collecting Support Bundles Without Leaking Secrets
+- level1: Threat Model
+  level2:
+  - Protected Assets and Privileged Actors
+  - Compromised Application Tokens and Limiting Blast Radius
+  - Vault Host Compromise and In-Memory Plaintext Exposure
+  - Exposed Storage Snapshots, Recovery Keys, or KMS Access
+  - Admin Accounts, Root Tokens, and Privilege Abuse Risks
+  - Overly Broad Policies and Crossing Environment Boundaries
+  - Plugin and Supply-Chain Risks
+  - Secrets After Leaving Vault and Downstream Control Limits
+  - Limitations When Vault or the Identity Provider Is Compromised
+  - Defense in Depth and Incident Response Procedures
+- level1: Testing
+  level2:
+  - End-to-End Testing from Authentication to Revocation
+  - Testing Allow and Deny Behavior per Policy
+  - Testing Token Expiration, Renewal, and Parent-Child Trees
+  - Testing Lease Expiration and Target-System Revocation
+  - Testing Live Credential Rotation in Running Applications
+  - Testing Failover, Node Loss, and Network Partitions
+  - Testing Audit Failures and Read-Only Storage Conditions
+  - Testing Restarts, Sealing, and Auto-Unseal
+  - Testing Snapshot Restores and DR Failover
+  - Load Testing, Retries, and Resource Limits
+  - Production Readiness Acceptance Criteria
+- level1: Hands-On Labs
+  level2:
+  - Setting Up Vault with TLS and Raft Storage in a Lab
+  - Initializing, Unsealing, and Separating Day-to-Day Admin Access
+  - Designing Scoped Policies for Two Applications and Two Environments
+  - Managing KV v2 with Versioning, CAS, Delete, and Destroy
+  - Issuing Dynamic Database Credentials and Verifying Revocation
+  - Configuring AppRole with Response Wrapping and Vault Agent
+  - Authenticating Workloads with JWT or Kubernetes Auth
+  - Issuing Short-Lived Certificates with the PKI Engine
+  - Envelope Encryption and Key Rotation with the Transit Engine
+  - Building a CI/CD Pipeline Receiving Short-Lived Credentials
+  - Backing Up, Restoring, and Rehearsing Controlled Failures
+  - Finalizing Architecture Diagrams, Threat Models, and Runbooks

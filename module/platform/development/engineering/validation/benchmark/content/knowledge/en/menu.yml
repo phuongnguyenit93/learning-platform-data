@@ -1,0 +1,371 @@
+menu:
+- level1: Benchmark Overview
+  level2:
+  - What a benchmark is and which performance questions it helps answer
+  - Relationship among benchmarking, performance testing, profiling, and monitoring
+  - Distinguishing functional correctness from performance measurement quality
+  - Microbenchmarks, component benchmarks, and full-system benchmarks
+  - Synthetic benchmarks versus workloads derived from real usage
+  - Tradeoffs among speed, memory, cost, and stability
+  - Why a faster result alone is not enough to conclude a solution is better
+  - Roadmap from measurement question to evidence-backed engineering decisions
+- level1: Goals and Scope
+  level2:
+  - Turning a performance problem into a testable question
+  - Defining the target under test, version, and responsibility boundaries
+  - Formulating a hypothesis before running benchmarks
+  - Choosing primary metrics and guardrail metrics
+  - Setting a user-meaningful improvement threshold
+  - Defining applicability conditions and out-of-scope cases
+  - Selecting an appropriate baseline for the comparison goal
+  - Defining completion criteria and insufficient-evidence criteria
+- level1: Correctness and Fairness
+  level2:
+  - Verifying computation results before measuring performance
+  - Ensuring compared alternatives perform the same work and produce equivalent outputs
+  - Comparing under identical semantics for ordering, precision, and error handling
+  - Balancing setup, data conversion, and resource cleanup costs
+  - Distinguishing algorithm runtime from full-function invocation time
+  - Handling approximate results and intentional numerical error
+  - Fairness when comparing default configurations against tuned configurations
+  - Detecting alternatives that appear faster by skipping work or shifting it outside the timed region
+  - Building equivalence checks to catch behavioral changes across runs
+- level1: Experimental Design
+  level2:
+  - Independent variables, dependent variables, and confounding factors
+  - Selecting a control group and controlled variation rules
+  - Distinguishing operation counts, sample counts, and independent runs
+  - Randomizing or interleaving the execution order of alternatives
+  - Designing paired comparisons under identical environmental conditions
+  - Sweeping parameter ranges instead of measuring a single favorable case
+  - Controlling interactions among multiple configuration factors
+  - Running pilot trials to estimate variance and plan sample sizes
+  - Pre-specifying outlier exclusion, stopping rules, and failed-run handling
+- level1: Input Data
+  level2:
+  - Choosing data sizes representative of real usage
+  - Value distributions, skewness, and edge cases
+  - Generating seeded random data for reproducibility
+  - Duplication, sequentiality, and compressibility of input data
+  - Relationship between working set size and CPU cache levels
+  - Distinguishing shared data, per-thread data, and per-operation data
+  - Preparing data outside the measured region without distorting realistic state
+  - Anonymizing production data while preserving performance-relevant traits
+  - Versioning datasets, generators, and generation parameters
+- level1: Workloads and Load Models
+  level2:
+  - Defining a unit of work and operation mix
+  - Read, write, search, and update ratios and message sizes
+  - How open-loop and closed-loop load models differ
+  - Distinguishing concurrent users, threads, and request arrival rates
+  - Think time, wait intervals, and load pacing
+  - Steady, ramp-up, and spike workloads and their comparison goals
+  - Queueing behavior, backpressure, and concurrency limits
+  - Coordinated omission and the risk of masking tail latency under slowdowns
+  - Verifying the executed workload matches the designed workload
+- level1: Performance Metrics
+  level2:
+  - Latency, response time, and service time by measurement boundary
+  - Throughput, goodput, and successfully completed operations
+  - Mean, median, percentiles, and tail latency
+  - Error rates, timeouts, and rejected requests
+  - CPU time, wall-clock time, and CPU utilization
+  - Allocation rate, live memory, peak memory, and RSS
+  - GC pauses, wait times, and auxiliary resource metrics
+  - Normalizing per operation, CPU core, capacity, or cost
+  - Selecting appropriate units, significant digits, and error representations
+  - Reading speed, errors, and resource metrics together to avoid incomplete conclusions
+- level1: Clocks and Measurement Boundaries
+  level2:
+  - Monotonic clocks versus wall-clock calendars for different purposes
+  - System.nanoTime and limitations of hand-rolled timing loops
+  - Clock resolution, accuracy, and reading overhead
+  - Defining start points, end points, and work inside the measured region
+  - Batching short operations and the risk of altering execution behavior
+  - Overhead of instrumentation, logging, and metric collection
+  - 'Asynchronous measurement: submission time is not completion time'
+  - Clock synchronization and limits when measuring across multiple hosts
+  - Distinguishing client-observed latency from server processing time
+- level1: Execution Environment
+  level2:
+  - Recording CPU model, core count, SMT, RAM, and architecture
+  - Impact of operating system, kernel, filesystem, and drivers
+  - CPU frequency scaling, turbo boost, thermals, and power-saving states
+  - Background tasks, resource noise, and run isolation techniques
+  - CPU affinity, NUMA, and when to pin execution placement
+  - Container CPU quotas, memory limits, and cgroup constraints
+  - VMs, cloud instances, shared hardware, and noisy neighbors
+  - Disk, network, deployment topology, and inter-component latency
+  - Defining cold environments, warm environments, and state reset rules
+  - Saving environment configuration alongside every result set
+- level1: JVM and JIT Compilation
+  level2:
+  - Execution progression from bytecode to optimized machine code
+  - JVM startup, class loading, class initialization, and measurement impact
+  - Warmup and transitioning into steady-state execution
+  - Tiered compilation, inlining, and execution path changes
+  - JIT profiling, polymorphism, and input-data effects
+  - Deoptimization and variance when optimization assumptions break
+  - Escape analysis, allocation elimination, and benchmark implications
+  - Impact of JDK version, distribution, and JVM flags
+  - Distinguishing startup measurement goals from steady-state goals
+  - Observing stability rather than picking warmup durations by intuition
+- level1: Memory and Garbage Collection
+  level2:
+  - Heap, non-heap, native memory, and process memory
+  - Allocation rate and per-operation allocation cost
+  - Short-lived objects, retained objects, and GC pressure
+  - Selecting collectors, heap sizes, and fairness in comparisons
+  - Effects of heap occupancy, background GC, and full GCs
+  - Reading GC logs to explain result variance
+  - Distinguishing application latency from GC pause latency
+  - Why arbitrary System.gc calls can skew experiments
+  - Designing memory measurements alongside speed measurements
+- level1: Measurement Bias and Pitfalls
+  level2:
+  - Dead-code elimination when computed results go unused
+  - Constant folding and overly predictable input data
+  - Loop hoisting, unrolling, and pitfalls of hand-written loops
+  - Confusing fixture overhead with the target operation cost
+  - Effects of CPU caches, branch prediction, and execution order
+  - State contamination across benchmarks or alternatives
+  - Sample bias, cherry-picking favorable runs, and arbitrary outlier removal
+  - Observer effect from logs, profilers, and collection agents
+  - Collecting many samples in one process while lacking independent runs
+  - Building control benchmarks to detect untrustworthy results
+- level1: JMH Setup
+  level2:
+  - Which JVM microbenchmarking problems JMH solves
+  - Role of benchmark methods, generated harnesses, and annotation processing
+  - Separating benchmark projects from application source code
+  - Integrating JMH into Maven or Gradle with the right configuration
+  - Declaring @Benchmark and writing the first benchmark
+  - Packaging, running from CLI, and selecting benchmarks to execute
+  - Checking dependencies, classpath, JDK, and JVM arguments
+  - Distinguishing IDE trial runs from conclusive benchmark sessions
+  - Persisting raw results and invocation commands
+- level1: State Management in JMH
+  level2:
+  - '@State and Scope.Thread, Scope.Benchmark, and Scope.Group'
+  - '@Setup, @TearDown, and Level.Trial, Iteration, and Invocation'
+  - Choosing data-creation timing aligned with the benchmark question
+  - '@Param and designing input parameter matrices'
+  - Returning results or using Blackhole to preserve measured work
+  - Intentionally sharing state and avoiding race conditions in fixtures
+  - Designing mutating benchmarks without exhausting test data
+  - Separating mutable state from read-only inputs
+  - Verifying fixtures do not grant hidden advantages to one alternative
+- level1: JMH Benchmark Modes
+  level2:
+  - 'BenchmarkMode: Throughput, AverageTime, SampleTime, and SingleShotTime'
+  - OutputTimeUnit and reading result units accurately
+  - Warmup iterations, measurement iterations, and iteration duration
+  - Forks and the role of independent JVM processes
+  - Threads and shared resource scope
+  - OperationsPerInvocation and normalizing work units
+  - Group benchmarks for modeling concurrent operation mixes
+  - Batch size and limits when measuring ultra-short operations
+  - Interpreting score, score error, and statistical parameters
+  - Verifying result stability across changes in fork, warmup, and measurement counts
+- level1: JMH Diagnostics and Profilers
+  level2:
+  - Choosing a profiler suited to the question and environment
+  - GC profiler for observing allocations and collector activity
+  - Reading CPU profiles and distinguishing hot CPU from wait time
+  - Inspecting generated machine code or JIT behavior on unexpected results
+  - Detecting benchmarks not performing the expected amount of work
+  - Measuring profiler overhead with controls instead of arbitrary subtraction
+  - Comparing profiled runs against unprofiled baseline measurements
+  - Exporting JSON or CSV while preserving per-run details
+  - Creating minimal reproductions for anomalous benchmarks
+- level1: Algorithms and Data Structures
+  level2:
+  - Distinguishing theoretical complexity from actual execution time
+  - Searching and sorting across data sizes and distributions
+  - Collections across access, update, and key-collision ratios
+  - Arrays, collections, boxing, and data locality
+  - Strings, parsing, formatting, and data conversion
+  - Loops, Stream API, and parallel streams under equivalent workloads
+  - Costs of hashing, comparators, and user-supplied callbacks
+  - Identifying crossover points between alternatives by input size
+  - Interpreting optimizations per workload rather than absolute API rankings
+- level1: Concurrency and Scalability
+  level2:
+  - Designing workloads by thread count, sharing ratio, and contention level
+  - Locks, atomic operations, and concurrent data structures
+  - Contention, false sharing, and cache coherence effects
+  - Thread pools, task queues, and scheduling overhead
+  - Distinguishing thread count from actual hardware parallelism
+  - Comparing platform threads and virtual threads for matching workloads
+  - Measuring scaling by core count, thread count, and work volume
+  - Speedup, parallel efficiency, and limits from serial fractions
+  - Verifying concurrent correctness before interpreting throughput
+  - Reading tail latency and fairness near system saturation
+- level1: I/O and Storage
+  level2:
+  - Separating application cost, OS page cache, and storage device latency
+  - Sequential and random reads and writes by block size
+  - Buffering, batch I/O, and in-flight operation counts
+  - Cold cache, warm cache, and data preparation rules
+  - Buffered writes, flush, fsync, and durability requirements
+  - Comparing files, streams, channels, and memory-mapped files under equal semantics
+  - Isolating serialization, compression, and data transfer time
+  - Impact of filesystem, free space, and storage tiers
+  - Measuring throughput alongside latency and handling I/O errors
+- level1: Databases
+  level2:
+  - Defining measurement boundaries from application call to query result
+  - Designing representative schemas, datasets, and access distributions
+  - Query plans, indexes, statistics, and cache state
+  - Connection pools, prepared statements, and connection setup costs
+  - Transactions, isolation levels, commits, and durability
+  - Batching, pagination, and result set sizes
+  - Read, write, and mixed workloads and data contention levels
+  - Resetting database state between runs without distorting realism
+  - Comparing direct access, ORM, and alternative configs under identical requirements
+  - Collecting client latency alongside database metrics to explain bottlenecks
+- level1: APIs and Services
+  level2:
+  - Defining benchmark boundaries for endpoints or business workflows
+  - Payloads, serialization, authentication, and downstream dependencies
+  - HTTP connection reuse, TLS, keep-alive, and connection pools
+  - Effects of network, DNS, proxies, gateways, and load generator placement
+  - Verifying response correctness alongside throughput and latency
+  - Application warmup, caches, and dependent services
+  - How timeouts, retries, and circuit breakers alter actual work performed
+  - Distinguishing successful completions from fast error responses
+  - Measuring saturation points and recovery after load drops
+  - Comparing two versions under identical configuration and workload
+- level1: Load Generation Tools
+  level2:
+  - Choosing between JMH and load generators by system layer
+  - Role of JMeter, Gatling, k6, and equivalent tools
+  - Scenario modeling, parameterized data, and response assertions
+  - Designing load pacing, concurrency, and run duration
+  - Load generator capacity and signs the generator itself is the bottleneck
+  - Separating the load generator host from the system under test when needed
+  - Distributed load generation and aggregating metrics across nodes
+  - Archiving scripts, tool versions, parameters, and raw outputs
+  - Reconciling requests sent, received, and completed
+- level1: Profiling and Observability
+  level2:
+  - When to use profilers to explain behavior rather than rank alternatives
+  - CPU, wall-clock, and allocation sampling by analysis goal
+  - Java Flight Recorder and Java Mission Control in performance investigations
+  - Async-profiler and environment preconditions to check
+  - Reading flame graphs, call trees, and hot paths
+  - Thread dumps, lock contention, and I/O wait times
+  - Combining application metrics with operating system metrics
+  - Correlating latency spikes with GC, CPU, queues, and dependencies
+  - Collecting telemetry carefully to minimize measurement perturbation
+- level1: Descriptive Statistics
+  level2:
+  - Distinguishing single observations, samples, and distributions
+  - Mean, median, and when each summary statistic is appropriate
+  - Standard deviation, IQR, and result dispersion
+  - Histograms, ECDFs, and latency distribution shapes
+  - Sample-count-based percentiles and limitations for rare tail events
+  - Time series for spotting warmup, drift, and periodic cycles
+  - Identifying outliers and investigating root causes before excluding them
+  - Distinguishing display precision from actual measurement accuracy
+  - Aggregating across forks without ignoring per-run structure
+- level1: Statistical Inference
+  level2:
+  - Random variation and estimator uncertainty
+  - Confidence intervals and proper interpretation
+  - Effect size and practically meaningful improvements
+  - Choosing independent sampling units and avoiding pseudoreplication
+  - Paired comparisons and accounting for environmental shifts
+  - Bootstrapping and assumptions to verify before use
+  - Hypothesis testing and limitations of p-values
+  - Multiple comparisons and the risk of false-positive improvements
+  - Sizing run counts based on variance and required sensitivity
+  - Concluding insufficient evidence versus proving two alternatives equal
+- level1: Comparing Results
+  level2:
+  - Computing absolute differences, percentages, and speedup ratios
+  - Reversing interpretation between lower-is-better and higher-is-better metrics
+  - Comparing across multiple input sizes and environments
+  - Avoiding combining metrics with incompatible units into arbitrary scores
+  - Arithmetic mean, geometric mean, and conditions for aggregating ratios
+  - Reading throughput, latency, and resource curves together
+  - Identifying breakeven points, saturation points, and generalization limits
+  - Recognizing local optimizations that degrade end-to-end performance
+  - Incorporating uncertainty and tradeoffs into technical conclusions
+- level1: Baselines and Regressions
+  level2:
+  - Selecting baselines from verified commits, versions, or artifacts
+  - Tying results to source revisions, binaries, and effective configurations
+  - Establishing normal noise bands for the measurement environment
+  - Setting absolute, relative, and combined regression thresholds
+  - Handling cases where primary metrics improve while guardrail metrics regress
+  - Structured re-runs on alerts to filter out environmental noise
+  - Bisecting commits or config changes causing regressions
+  - Updating baselines with evidence and audit trails
+  - Distinguishing measurement-environment incidents from product regressions
+- level1: Benchmark Automation
+  level2:
+  - Organizing benchmark code, datasets, configs, and analysis scripts
+  - Creating uniform run commands for local machines and dedicated hosts
+  - Integrating with Maven or Gradle without triggering benchmarks accidentally
+  - Managing JDK, parameter, and version comparison matrices
+  - Explicit lifecycle for fixture setup, validation, and teardown
+  - Collecting logs, metadata, and artifacts tagged by run ID
+  - Handling timeouts, partial runs, and invalid states
+  - Separating data collection from aggregation, analysis, and reporting
+  - Testing analysis scripts to prevent unit errors or inverted comparisons
+- level1: Benchmarking in CI
+  level2:
+  - Choosing scheduled, on-demand, or change-triggered execution
+  - Shared CI runners and limits on performance conclusions
+  - Dedicated runners and keeping hardware/OS configuration stable
+  - Separating fast sanity benchmarks from release-gating benchmark suites
+  - Managing run duration, parallelism, and resource contention
+  - Retaining long-term historical results beyond ephemeral CI artifacts
+  - Designing regression alerts with supporting evidence and rerun capability
+  - Access controls for execution, artifacts, and environment configs
+  - Blocking pipelines only when results meet defined confidence criteria
+- level1: Reproducibility
+  level2:
+  - Building a manifest with source, binary, tooling, JDK, and OS metadata
+  - Recording full JVM flags, app settings, and exact invocation commands
+  - Pinning dataset versions, seeds, and initial state
+  - Recording hardware specs, container settings, and external dependencies
+  - Archiving raw data prior to filtering, aggregation, or normalization
+  - Distinguishing repeatability on the same host from reproducibility across environments
+  - Packaging instructions and scripts for independent verification
+  - Verifying artifact integrity, checksums, and change history
+  - Disclosing uncontrolled conditions and reproducibility limits
+- level1: Reporting and Visualization
+  level2:
+  - Structuring reports from question and methodology to results and limits
+  - Result tables with units, configurations, run counts, and uncertainty
+  - Charts over input size and scalability curves
+  - Distribution charts, percentile plots, and time-series views
+  - Error bars, logarithmic axes, and interpretation caveats
+  - Avoiding truncated axes, cherry-picked baselines, and misleading visuals
+  - Separating observed measurements from causal hypotheses
+  - Linking Markdown reports to raw data and run artifacts
+  - Writing conclusions tied to applicability scope and concrete decisions
+- level1: Tradeoffs and Decision Making
+  level2:
+  - Evaluating speed alongside memory, operational cost, and complexity
+  - Distinguishing hot-path wins from optimizations with negligible system impact
+  - Estimating end-to-end impact weighted by real workload mix
+  - Weighing tail latency, stability, and resilience
+  - Normalizing cost per successfully completed unit of work
+  - Evaluating the cost of building, running, and maintaining benchmark suites
+  - Deciding whether to adopt, measure further, or keep the current solution
+  - Verifying post-deployment impact and updating hypotheses as workloads shift
+- level1: Capstone Practice
+  level2:
+  - Designing a benchmark comparing collections across varying sizes and access patterns
+  - Detecting and fixing a broken microbenchmark caused by dead-code elimination
+  - Comparing loops, Stream API, and parallel streams under identical semantics
+  - Measuring allocation and GC behavior across two Java data-processing approaches
+  - Measuring scalability of lock-based versus concurrent data structures
+  - Comparing queries before and after adding indexes on representative data
+  - Benchmarking an API while tracking errors, tail latency, and saturation points
+  - Producing a statistical report from multiple runs and explaining uncertainty
+  - Setting up baselines, regression alerts, and CI verification workflows
+  - Delivering a reproducible experiment suite with conclusions and applicability limits

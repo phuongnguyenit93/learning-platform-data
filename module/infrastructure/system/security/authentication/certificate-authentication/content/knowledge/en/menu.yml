@@ -1,0 +1,226 @@
+menu:
+- level1: Foundations of Certificate Authentication
+  level2:
+  - How Digital Certificates Solve the Authentication Problem
+  - Distinguishing Identification, Authentication, and Authorization
+  - Proof of Private Key Possession vs. Merely Presenting a Certificate
+  - One-Way Authentication, Mutual Authentication, and Trust Boundaries
+  - Comparing Certificates with Passwords, Raw Public Keys, and Tokens
+  - Threat Model and Conditions Required to Trust an Identity
+  - Distinguishing Principal Authentication from Channel Encryption and Access Control
+  - 'Authenticated Principals: Users, Devices, Servers, and Services'
+  - When a Device Certificate Alone Is Insufficient to Authenticate a Human User
+  - Relationships Among Certificates, Public Keys, Private Keys, CAs, and Relying Parties
+- level1: Cryptographic Foundations
+  level2:
+  - Asymmetric Key Pairs and Binding Keys to Identities
+  - Hash Functions, Digital Signatures, and Tamper Detection
+  - Distinguishing Signing, Encryption, and Key Agreement
+  - Entropy Sources and Secure Key Generation Requirements
+  - Algorithm Selection, Key Lengths, and Cryptographic Agility
+  - Distinguishing Digital Signatures from MACs and Authenticated Messages
+  - Challenges, Nonces, and Anti-Replay Proofs
+  - Distinguishing a Certificate-Signing CA from a Proof-of-Possession Verifier
+- level1: X.509 Certificate Structure
+  level2:
+  - Version, Serial Number, Subject, Issuer, and Validity Period Fields
+  - Subject Public Key Info and Issuer Signature
+  - Extensions and the Meaning of the critical Flag
+  - Basic Constraints and Certificate Path Length Limits
+  - Key Usage and Extended Key Usage
+  - Subject Alternative Name and Limitations of Common Name
+  - Subject Key Identifier and Authority Key Identifier
+  - PEM, DER, and PKCS#12 Certificate-and-Key Bundles
+  - Serial Number Uniqueness Scoped Within an Issuing CA
+  - 'SAN Identity Types: DNS, IP, URI, and Email Addresses'
+  - Interpreting Not Before, Not After, and Certificate Validity Boundaries
+  - Distinguishing the Subject Public Key Algorithm from the CA Signing Algorithm
+- level1: PKI and Trust Models
+  level2:
+  - Roles of CAs, RAs, Repositories, and Verifiers
+  - Root Certificates, Intermediate Certificates, and End-Entity Certificates
+  - Trust Anchors and Trust Stores
+  - Valid Signature Chains and Trust Decisions
+  - Public PKI, Private/Internal PKI, and Self-Signed Certificates
+  - CA Hierarchies, Cross-Signing, and Multiple Certification Paths
+  - CA Duty Separation and Keeping Root CAs Offline
+  - Distinguishing Path Building from Path Validation
+  - Client-Supplied Chains vs. Verifier-Managed Trust Anchors
+  - Why Self-Signed Certificates Do Not Automatically Become Trust Anchors
+  - Certificate or Public Key Pinning and Rollover Risks When Keys or CAs Change
+- level1: Identity and Issuance Policies
+  level2:
+  - Identity Models for Users, Devices, and Workloads
+  - Identity Vetting and Authorization to Request Certificates
+  - Rules for Naming Subjects, SANs, and Verifying Identifier Ownership
+  - Certificate Profiles Scoped by Usage Purpose and Trust Domain
+  - Choosing Certificate Lifetimes Based on Risk and Operational Agility
+  - Approval Workflows, Accountability, and Audit Evidence
+  - Determining Owner, Purpose, and Identity Authority Before Issuance
+  - Distinguishing Authority to Claim an Identity from Proof of Key Possession
+  - Binding Certificate Profiles to SAN, Key Usage, and Extended Key Usage
+  - Recording Certificates, Keys, Owners, and Deployment Locations by Role
+- level1: Provisioning and Certificate Lifecycle
+  level2:
+  - Generating CSRs and Verifying Proof of Possession on Requested Keys
+  - Establishing Initial Trust During Enrollment
+  - Issuing, Distributing, and Matching Certificates Against Keys and CA Chains
+  - Automating Enrollment and Renewal via Standard Protocols
+  - Distinguishing Certificate Renewal from Key Pair Rotation
+  - Rotating Certificates with Transition Windows and Rollback Plans
+  - Revoking, Retiring, and Destroying Certificates and Associated Keys
+  - Certificate Inventory, Ownership Tracking, and Expiration Alerting
+  - Validating SANs, EKU, and Usage Policies Before Signing a CSR
+  - Authenticating Devices or Services During Initial Automated Bootstrap
+  - Certificate Overlap Windows for Zero-Downtime Key Rollovers
+  - Updating Trust Stores When Rotating Root or Intermediate CAs
+  - Preserving Identity Mappings Across Multiple Renewals and Key Rotations
+  - Certificate Revocation, Account Disabling, and Existing Active Connections
+  - Procedures for Decommissioning Old Certificates, Lost Devices, and Owner Transfers
+- level1: Private Key Protection
+  level2:
+  - Protecting Private Keys at Rest, in Transit, and in Use
+  - OS Key Stores, HSMs, and TPMs
+  - Least Privilege, Non-Exportable Keys, and Auditing Key Operations
+  - Backup, Recovery, and Restrictions Applicable to Signing Keys
+  - Handling Lost Keys, Suspected Compromises, and Host Compromises
+  - File Permissions and Process Accounts When Keys Are Stored on Disk
+  - Passphrase-Protected Keys and Providing Passphrases at Service Startup
+  - Differences Between PKCS#8, PKCS#1 Private Keys, and X.509 Certificate Files
+  - Preventing Key Leaks via Repos, Logs, Builds, and Deployment Artifacts
+  - Limits of Non-Exportable Keys When a Compromised Host Can Still Trigger Signing
+- level1: Certificate Verification
+  level2:
+  - Ingesting and Parsing Certificates from Untrusted Sources
+  - Building a Certification Path to an Accepted Trust Anchor
+  - Checking Signatures, Validity Periods, and Clocks Along the Chain
+  - Enforcing CA Constraints, Path Length, Name Constraints, and Critical Extensions
+  - Validating Intended Purpose and Cryptographic Algorithm Policies
+  - Matching Expected Identities Against SAN According to Protocol Rules
+  - Rejecting Untrusted Chains and Handling Verification Errors Safely
+  - Matching DNS Names, IP Addresses, and Wildcards per Protocol Rules
+  - Distinguishing a Valid Chain, Expected Identity, and Account Status
+  - Checking Name Constraints and Organizational Identity Boundaries
+  - Rejection Points When Certificates Have Wrong EKU or Key Usage
+  - Bounding Clock Skew Tolerances When Validating Validity Windows
+  - Distinguishing Checking the critical Flag from Implementing the Extension
+- level1: Revocation and Certificate Status
+  level2:
+  - Distinguishing Expiration, Revocation, and Status Effective Time
+  - Certificate Revocation Lists (CRLs), Delta CRLs, and Caching
+  - OCSP and Meanings of good, revoked, and unknown Statuses
+  - OCSP Stapling and Protocol Support Requirements
+  - Status Freshness and Risks of Replaying Stale Status Responses
+  - Fail-Open vs. Fail-Closed Policies When Status Cannot Be Checked
+  - Checking Status in Isolated Networks and Limits of Short-Lived Certificates
+  - Verifying Origin, Signature, and Validity Window of OCSP Responses
+  - Caching, Update Intervals, and Propagation Delay After Revocation
+  - SSRF/Fetching Risks When Auto-Fetching AIA, CRL, or OCSP URLs from Untrusted Certs
+  - OCSP Stapling Support Limits Across Different TLS Protocol Roles
+- level1: Authentication in TLS
+  level2:
+  - Server Authentication with Certificates in the TLS Handshake
+  - Proof of Key Possession and Binding Signatures to the Handshake Session
+  - Session Resumption, Connection Reuse, and Impact of Certificate Changes
+  - TLS Version, Cipher Suite, and Authentication Policy Configuration
+  - TLS Protection Scope Across Multi-Hop Network Paths
+  - CertificateRequest and Client Certificate Prompts in the TLS Handshake
+  - CertificateVerify and Proof of Private Key Use Over the Handshake Transcript
+  - Finished Messages and Handshake Integrity Verification
+  - Key Differences Between TLS 1.2 and TLS 1.3 Handshake Mechanics
+  - Distinguishing Session Keys, Key Agreement, and Forward Secrecy from Cert Signing
+  - TLS 0-RTT Data and Application-Layer Anti-Replay Responsibilities
+- level1: Deploying mTLS
+  level2:
+  - Requesting, Selecting, and Validating Client Certificates
+  - Establishing Bidirectional Trust Across Administrative Domains
+  - Required vs. Optional Client Certificate Modes
+  - Comparing One-Way TLS Authentication with Mutual Certificate Authentication
+  - Configuring Server Chains and Client-Accepting CA Trust Stores
+  - Why Server-Advertised CA Hint Lists Do Not Replace Authorization Policies
+  - Configuring Client Certificate Selection and Private Key Access
+  - Rejecting Clients Missing Certificates, Using Wrong EKU, or Incompatible Certs
+  - Distinguishing mTLS Handshake Authentication from Resource Authorization
+  - Trust Boundaries Across Environments, Organizations, and mTLS Services
+- level1: Identity Mapping
+  level2:
+  - Translating Verified Certificates into Authenticated Identities
+  - Selecting Stable Identifiers and Avoiding Principal Mis-Mapping
+  - Acceptance Policies by Issuing CA, Identity Namespace, and Cert Purpose
+  - Using Governed SAN Attributes as Stable Identifiers
+  - Limitations of Subject DN and CN as Account Lookup Keys
+  - Normalizing, Comparing, and Preventing Collisions During Identity Mapping
+  - Distinguishing Certificate Serial Numbers from Authenticated Principal IDs
+  - Allowing Multiple Distinct Certificates and Keys to Represent One Principal
+  - Isolating Organizations, Environments, and Namespaces During Mapping
+  - Handling Owner Changes, Locked Accounts, and Invalidated Identities
+- level1: Access Control and Authorization
+  level2:
+  - Binding Least-Privilege Permissions to Certificate-Derived Identities
+  - Changing Roles and Disabling Accounts Independently of Cert Revocation
+  - Conditions Under Which Certificate Auth Satisfies Multi-Factor Requirements
+  - Mapping Certificate Identities to Groups, Roles, and Least-Privilege Policies
+  - Enforcing Authorization at Operation and Per-Resource Granularity
+  - Trust Limits of Attributes Embedded Directly Inside Certificates
+  - Handling Valid Certificates Tied to Locked or Unauthorized Accounts
+  - Adjusting Permissions While Existing TLS Sessions or Connections Persist
+  - Auditing Caller Identity, Mapped Principal, and Authorization Decisions
+- level1: Applications and Deployment Architectures
+  level2:
+  - Service-to-Service mTLS and Workload Identity Management
+  - User Authentication with Client Certificates and Smart Cards
+  - Certificates in EAP-TLS Network Access and VPNs
+  - Provisioning, Authenticating, and Rotating Certificates for IoT Devices
+  - Terminating TLS at Proxies, Load Balancers, and API Gateways
+  - Forwarding Identity Across Trusted Infrastructure and Preventing Header Spoofing
+  - SSH Certificates, Principals, and Differences from X.509 Certificates
+  - Stripping Untrusted Client-Supplied Certificate Headers at Proxies
+  - Blocking Direct Connections That Bypass Gateway or Proxy Authentication
+  - Re-Encrypting Connections Between Proxies and Backend Services
+  - Service Meshes, Workload Identities, and Limits of Infrastructure-Layer Auth
+  - Certificate Selection in Browsers, OS Keychains, and CLI Tools
+  - Smart Cards, PINs, and User Authentication Experience
+  - Distinguishing IKE VPN, EAP-TLS, and SSH Certificate Authentication
+- level1: Attacks and Defenses
+  level2:
+  - Private Key Theft and Impersonating Legitimate Principals
+  - Certificate Mis-Issuance and CA Compromise
+  - Chain Spoofing and Exploiting Certificate Verification Flaws
+  - Man-in-the-Middle Attacks When Hostname Checks Are Skipped or Anchors Altered
+  - Certificate/Signature Replay and Role of Challenges and Session Binding
+  - Resource Exhaustion Attacks During Handshakes and Chain Verification
+  - Identity Information Leakage Through Certificate Contents and Handshakes
+  - Abusing Valid Certificates When Permissions Are Misconfigured or Accounts Locked
+  - Confusing User, Device, and Service Identities During Permission Mapping
+  - Header Spoofing at Proxies or Trusting Out-of-Scope CA Certificates
+  - Message Replay Outside TLS Without Challenges and Transaction Binding
+- level1: Operations and Troubleshooting
+  level2:
+  - Secure Defaults and Separating Trust Stores Across Environments
+  - Controlled Distribution, Updates, and Migration of Root CAs
+  - Time Synchronization and Operational Readiness Ahead of Expirations
+  - Monitoring Auth Failures, Handshake Latency, and Cert Lifecycle Events
+  - Forensic Logging Without Exposing Private Keys or Sensitive Data
+  - Diagnosing Missing Intermediates, Broken Chains, and Untrusted CAs
+  - Diagnosing Identity, Purpose, Validity Window, and Revocation Errors
+  - Responding to CA Compromises and Restoring Trust at Scale
+  - Triaging Network, Handshake, Verification, Mapping, and Authorization Failures
+  - Diagnosing Algorithm Mismatches and Unselected Client Certificates
+  - Collecting Correlated Evidence Across Clients, Proxies, and Servers
+  - Chain Verification Cost, Caching, and Impact of Session Resumption
+  - Documenting Configuration, Operational Ownership, and Periodic Audits
+- level1: Hands-On Practice and Design Review
+  level2:
+  - Designing an Internal PKI with Root CA, Intermediate CA, and Cert Profiles
+  - Practicing CSR Creation, Issuance, and Full-Chain Installation with Language-Agnostic Tools
+  - Inspecting and Comparing One-Way TLS vs. mTLS Handshakes
+  - Testing Rejection of Expired, Revoked, Wrong-Identity, Wrong-CA, and Wrong-Purpose Certs
+  - Simulating Renewals, Key Rotations, and Trust Anchor Migrations
+  - Testing Identity-to-Permission Mapping and Preventing Gateway Auth Bypass
+  - Evaluating Designs Against Threat Models and Operational Requirements
+  - Inspecting CSRs, Certificates, and CA Chains with OpenSSL
+  - Testing Handshakes Using openssl s_client and curl
+  - Testing Missing Certificates, Wrong CAs, and Missing Intermediates
+  - Testing Invalid SAN, Invalid EKU, Expired, and Not-Yet-Valid Certs
+  - Testing Revoked Certificates When Revocation Services Are Temporarily Unavailable
+  - Testing Proxy Access, Header Spoofing Attempts, and Direct-to-Backend Bypass

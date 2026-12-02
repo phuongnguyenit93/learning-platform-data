@@ -1,0 +1,494 @@
+menu:
+- level1: Overview
+  level2:
+  - What Maven Is and the Java Build Problems It Solves
+  - 'Mental Model: POM, Lifecycle, Plugins, Dependencies, and Artifact Repositories'
+  - Convention Over Configuration in Maven Project Design
+  - Role of Maven Alongside JDK, IDE, Git, and CI Systems
+  - Distinguishing Source Code, Compiled Output, and Deliverable Artifacts
+  - Relationship Between Compilation, Testing, Packaging, and Publishing
+  - Core Differences Between Maven, Ant, and Gradle
+  - Distinguishing Maven Version, POM Version, and Plugin Versions
+  - Learning Roadmap from a Single Project to a Multi-Module System
+- level1: Installation and Wrapper
+  level2:
+  - Preparing the JDK and Checking Compatibility with Maven Versions
+  - Installing Maven and Configuring JAVA_HOME and PATH on Windows, Linux, and macOS
+  - Reading mvn --version to Verify Maven, Java, and the Active Environment
+  - Maven Home, User Directory, and Configuration Locations
+  - 'Maven Wrapper: Purpose and Relationship to Local Maven Installations'
+  - Generating the Wrapper with wrapper:wrapper and Managing Generated Files
+  - Running mvnw or mvnw.cmd Consistently Across Environments
+  - Pinning the Distribution with maven-wrapper.properties
+  - Wrapper Types and Startup Download Requirements
+  - Verifying Download Sources, Checksums, and Wrapper Executable Permissions
+  - Troubleshooting Network, Proxy, or JDK Errors During Wrapper Startup
+- level1: First Project
+  level2:
+  - Creating a Minimal Java Project with pom.xml
+  - Generating a Project from an Archetype and Understanding Scaffolding
+  - Choosing Coordinates, Packages, and Versions for a New Project
+  - Writing Source Code and Tests Following Maven Directory Layout
+  - Running compile, test, and package and Observing the Output
+  - Inspecting the target Directory and Running the Packaged Artifact
+  - Reading Logs of a Successful Build and Diagnosing the First Failure
+  - Committing the Project to Git with Required Configuration and Wrapper
+- level1: Project Structure
+  level2:
+  - pom.xml and the Root Directory of a Maven Project
+  - src/main/java and Main Source Package Organization
+  - src/main/resources and Application Resources
+  - src/test/java, src/test/resources, and Test Code Isolation
+  - target/classes, target/test-classes, and Intermediate Build Outputs
+  - generated-sources, generated-test-sources, and Generated Code
+  - The .mvn Directory and Project-Scoped Configuration Files
+  - Report Directories and Attached Build Artifacts
+  - Overriding Default Directory Layout for Legacy Source Integration
+  - Tracking Source Files and Ignoring Build Outputs in Git
+- level1: POM and Coordinates
+  level2:
+  - Project Object Model and Basic XML Structure of pom.xml
+  - project, Namespace, Schema, and modelVersion
+  - groupId, artifactId, version, and Full Artifact Coordinates
+  - packaging and Its Relationship to Output Types and Default Lifecycle
+  - Distinguishing JAR, WAR, and POM at the Project Model Level
+  - type, classifier, and Artifact File Extensions
+  - name, description, url, and Descriptive Project Metadata
+  - licenses, developers, scm, and Publishing Metadata
+  - Reading a Minimal POM and Identifying Inheritable Elements
+  - Validating POM Syntax and Detecting Duplicate Declarations
+- level1: Command Line Interface
+  level2:
+  - mvn Syntax with Phases, Plugin Goals, and Options
+  - Running Maven from the Right Directory and Specifying a POM with -f
+  - Passing Properties with -D and Handling Shell Quoting
+  - Invoking Plugins by Prefix or Full Versioned Coordinates
+  - Selecting Custom Settings with -s and a Dedicated Local Repository
+  - Batch Mode, Reducing Download Logs, and Saving Output to a File
+  - Offline Mode -o and Required Cached Dependencies and Plugins
+  - Forcing Dependency Update Checks with -U and Its Limitations
+  - Using -e and -X for Detailed Errors While Protecting Log Secrets
+  - Checking Exit Codes Instead of Relying Only on BUILD SUCCESS
+- level1: Build Lifecycle
+  level2:
+  - 'Lifecycle, Phase, and Goal: Distinguishing the Three Concepts'
+  - 'The Three Built-In Lifecycles: clean, default, and site'
+  - validate, initialize, and Preparing Build Inputs
+  - generate-sources, process-sources, and Source Processing Steps
+  - process-resources, compile, and process-classes
+  - Phases for Preparing, Compiling, and Executing Unit Tests
+  - prepare-package, package, and Produced Artifacts
+  - pre-integration-test, integration-test, and post-integration-test
+  - verify and Quality Verification Steps Before Publishing
+  - install, deploy, and Local vs. Remote Repositories
+  - Sequential Phase Execution When Invoking a Later Phase
+  - Default Lifecycle Bindings by Packaging and Active Phase Conditions
+  - Running mvn clean verify vs. Invoking a Standalone Plugin Goal
+  - Risks of Calling integration-test Without Reaching Cleanup Phases
+- level1: POM Inheritance
+  level2:
+  - Super POM and the Source of Default Configuration Values
+  - Parent POMs and Elements Child Projects Can Inherit
+  - Inheriting groupId and version While Keeping a Distinct artifactId
+  - relativePath and Parent Resolution from Filesystem or Repository
+  - Distinguishing Configuration Inheritance from Module Aggregation
+  - Override and Merge Rules Between Parent and Child POMs
+  - inherited Flag and Controlling Plugin Configuration Propagation
+  - Organization-Wide Parent POMs and Change Impact on Child Projects
+  - Risks of Circular References Across Parent, BOM, and Modules
+  - Inspecting the Effective POM to Verify Inherited Configuration
+- level1: Properties and Model
+  level2:
+  - Declaring properties and Reusing Values with ${...} Expressions
+  - Project Properties, Settings Properties, and env Environment Variables
+  - project.basedir, build.directory, and Output Paths
+  - Command-Line Properties and Configuration Overrides
+  - Property Interpolation and Building the Effective Model
+  - Using help:evaluate to Inspect Resolved Property Values
+  - Using help:effective-pom to Trace Configuration Sources
+  - Declared Properties vs. Supported Plugin Parameters
+  - Avoiding Circular References and Machine-Specific Values
+  - Project-Scoped Options in .mvn/maven.config and .mvn/jvm.config
+  - MAVEN_OPTS vs. Maven CLI Options vs. Forked Test JVM Options
+- level1: Settings
+  level2:
+  - Role of settings.xml and Its Boundary with pom.xml
+  - Installation-Level, User-Level, and Merged Settings
+  - localRepository and Changing the Local Repository Location
+  - servers and Linking Credentials by Server ID
+  - mirrors, mirrorOf, and Redirecting Repository Access
+  - proxies, nonProxyHosts, and Corporate Network Access
+  - profiles and activeProfiles in settings.xml
+  - Limiting What Belongs in Profiles Inside settings.xml
+  - Using help:effective-settings Without Exposing Secrets
+  - Supplying Credentials from CI Environment Instead of Git
+  - Comparing Developer Workstation Settings with Build Agent Settings
+- level1: Profiles
+  level2:
+  - What Profiles Are and When Build Variants Are Needed
+  - Profiles in POM vs. Settings and Their Scope of Impact
+  - Explicit Activation with -P and Checking Active Profiles
+  - Activation by JDK, OS, Property, or File Existence
+  - activeByDefault and How Other Active Profiles Affect It
+  - Multiple Active Profiles and Configuration Conflicts
+  - How Profiles Behave Under Project Model Inheritance
+  - Diagnosing Profiles with help:active-profiles and Effective POM
+  - Designing Profiles for Optional Checks or Verification Tools
+  - Build-Time Configuration vs. Application Runtime Configuration
+  - Avoiding Untraceable Artifacts Caused by Machine-Dependent Profiles
+- level1: Dependency Declaration
+  level2:
+  - dependencies and the Anatomy of a Dependency Declaration
+  - Direct Dependencies, Transitive Dependencies, and the Dependency Graph
+  - Reading a Library's POM to Understand Its Transitive Dependencies
+  - External Library Dependencies vs. Inter-Module Dependencies
+  - Declaring Direct Dependencies for APIs Used in Source Code
+  - optional Flag and Its Impact on Downstream Consumers
+  - exclusions and Scoping Exclusions to Specific Dependency Paths
+  - Dependencies with Classifiers and Attached Test Artifacts
+  - 'Local JARs: Limits of systemPath and Managing via Repositories'
+  - Detecting Unused or Undeclared Dependencies with dependency:analyze
+  - Using dependency:list, dependency:tree, and dependency:build-classpath
+- level1: Scopes and Classpath
+  level2:
+  - How Scopes Control Classpaths and Transitivity
+  - compile Scope for Compilation and Standard Execution
+  - provided Scope and Runtime Environment Responsibility
+  - runtime Scope for Execution-Only Libraries
+  - test Scope and Isolating Test Dependencies
+  - system Scope, Local Paths, and Portability Limitations
+  - import Scope in dependencyManagement and BOM Usage
+  - Reading the Scope Transitivity Propagation Table
+  - Main Classpath vs. Test Classpath vs. Plugin Classpath
+  - Why a Library Is Available at Compile Time but Missing at Runtime
+  - Classpath Resources and Duplicate Class Names Across JARs
+- level1: Version Resolution
+  level2:
+  - Dependency Mediation and Version Selection in the Graph
+  - Nearest-Definition Rule and Declaration Order Tie-Breaking
+  - Reading Omitted Conflict Branches in dependency:tree
+  - Version Conflicts vs. Class or Resource Collisions
+  - How dependencyManagement Influences Transitive Versions
+  - Overriding Versions via Direct Declarations or Centralized Management
+  - Version Ranges and Risks of Non-Deterministic Graphs Over Time
+  - Maven Version Comparison Rules and Limits of SemVer Assumptions
+  - Diagnosing NoSuchMethodError and NoClassDefFoundError from Version Skew
+  - Re-Verifying Tests and Classpaths After Resolving Conflicts
+- level1: BOM and Centralized Management
+  level2:
+  - Distinguishing dependencies from dependencyManagement
+  - Managing Versions, Scopes, and Exclusions for Child Modules
+  - Why Managing a Dependency Does Not Add It to a Project
+  - What a BOM Is and Importing It with type=pom and scope=import
+  - Using a POM as a Parent vs. Importing It as a BOM
+  - Precedence Order When Multiple BOMs Manage the Same Library
+  - Intentional Version Overrides and Checking the Effective POM
+  - Designing an Internal BOM for Synchronized Library Versions
+  - Limits of dependencyManagement for Plugin Dependencies
+  - Eliminating Duplicate Declarations and Centralizing Version Updates
+- level1: Repositories and Metadata
+  level2:
+  - Local Repository, Remote Repositories, and Maven Central
+  - Repository Directory Layout by groupId, artifactId, and version
+  - POM Files, Artifacts, Checksums, and maven-metadata.xml
+  - 'repositories and pluginRepositories: Two Distinct Purposes'
+  - Release Policies, Snapshot Policies, and updatePolicy
+  - SNAPSHOTs, Metadata, and Timestamped Artifacts
+  - checksumPolicy and Handling Integrity Errors During Downloads
+  - Repository Managers, Proxy Caches, and Organization Mirrors
+  - Repository Search Order and Diagnosing Artifact-Not-Found Errors
+  - .lastUpdated Files and Locally Cached Download Failures
+  - Preparing dependency:go-offline and Verifying Offline Builds
+  - Targeted Cache Refresh Instead of Deleting the Entire .m2 Repository
+- level1: Plugins and Goals
+  level2:
+  - Build Plugins, Reporting Plugins, and Their Responsibilities
+  - Mojos, Goals, and Plugin Descriptors in Maven Execution
+  - Declaring Plugins with groupId, artifactId, and version
+  - Plugin Prefixes and How Maven Resolves Matching Plugins
+  - Directly Invoked Goals vs. Lifecycle-Bound Goals
+  - Pinning Plugin Versions to Control Build Changes
+  - Using help:describe to Inspect Goals, Parameters, and Requirements
+  - Plugin Dependencies and Classloader Isolation from Application Code
+  - Per-Module Goals vs. Aggregator Goals Across a Project
+  - Reading Plugin Validation Warnings and Checking Maven Compatibility
+- level1: Plugin Configuration
+  level2:
+  - 'build/plugins and build/pluginManagement: Roles and Application'
+  - configuration Elements and Mapping XML to Plugin Parameters
+  - executions, execution id, phase, and Goal Lists
+  - Shared Plugin Configuration vs. Execution-Specific Configuration
+  - Default Bindings, Additional Executions, and Duplicate Execution Risks
+  - Merging Execution Configurations Under Parent Inheritance
+  - Controlling Configuration Merging with combine.self and combine.children
+  - Passing Values via User Properties When Supported by a Plugin
+  - Required Parameters, Default Values, and Read-Only Parameters
+  - Configuring Plugin-Specific Dependencies When Needed
+  - Verifying Effective Plugin Configuration Before Running Goals
+  - Choosing the Appropriate Phase for a New Automation Step
+- level1: Compilation and JDK
+  level2:
+  - Maven Compiler Plugin and the compile and testCompile Goals
+  - Configuring Java Version with maven.compiler.release
+  - Distinguishing source, target, and release When Targeting Java Versions
+  - JDK Running Maven vs. JDK Used for Compilation
+  - Maven Toolchains Plugin and toolchains.xml
+  - Selecting Toolchains for Compilation, Testing, and Related Tools
+  - Encoding, javac Arguments, and Compiler Warning Policies
+  - Annotation Processors and Configuring Annotation Processor Paths
+  - Generated Code, Compilation Order, and Additional Source Directories
+  - Compiling JPMS Projects with module-info.java
+  - Module Path vs. Classpath and Maven Modules vs. JPMS Modules
+  - Diagnosing Invalid Target Release and Incompatible Bytecode Errors
+- level1: Resources and Code Generation
+  level2:
+  - Maven Resources Plugin and the resources and testResources Goals
+  - includes, excludes, and Selecting Resources to Copy
+  - Resource Filtering and Property Placeholder Substitution
+  - Delimiters, Escaping, and Conflicts with Application Config Syntax
+  - Avoiding Filtering Binary Files or Bundling Secrets
+  - Separating Resources by Purpose and Verifying Output
+  - Binding Code Generators to generate-sources or generate-test-sources
+  - Registering Additional Source Roots with Appropriate Plugins
+  - 'Build Helper, Exec, and Antrun: Usage Boundaries for Custom Tasks'
+  - Controlling Working Directory, Environment, and Exit Codes of External Tools
+- level1: Unit Testing
+  level2:
+  - Maven Surefire Plugin and Its Relationship to the test Phase
+  - JUnit Platform, Test Engines, and Required Test Dependencies
+  - Test Class Naming Conventions and Risk of Running Zero Tests
+  - Selecting Test Classes or Methods with -Dtest
+  - Filtering by includes, excludes, Tags, or Test Groups
+  - Passing System Properties, Environment Variables, and Test JVM Args
+  - Forking JVMs, Process Reuse, and Test State Isolation
+  - Parallel Test Execution and Managing Shared Resources
+  - XML Reports, Log Files, and the surefire-reports Directory
+  - Test Failures, Flaky Tests, and Failure Policies
+  - Distinguishing skipTests from maven.test.skip
+  - Checking Surefire/Failsafe Versions Before Relying on Skip Options
+- level1: Integration Testing
+  level2:
+  - Maven Failsafe Plugin and Its Boundary with Surefire
+  - Integration Test Naming Conventions and Discovery Configuration
+  - integration-test Goal, verify Goal, and Failure Reporting
+  - Binding Failsafe Goals to the Proper Phases in POM
+  - Starting Resources in pre-integration-test and Cleaning Up in post-integration-test
+  - Why Verification Flows Should End with the verify Phase
+  - Passing Environment Configuration to Integration Tests
+  - Selecting Tests with -Dit.test and Proper Use of skipITs
+  - Reading failsafe-reports and Comparing Results with Unit Tests
+  - Managing Ports, Databases, and External Resources in CI
+- level1: JAR and Manifest
+  level2:
+  - Maven JAR Plugin and the Primary Artifact for packaging=jar
+  - JAR Structure and Inspecting Packaged Classes and Resources
+  - Maven Archiver and Manifest Configuration
+  - Main-Class, Class-Path, and Requirements for Running java -jar
+  - finalName and How It Differs from Artifact Coordinates
+  - Packaging Libraries vs. Packaging Standalone Executable Applications
+  - Attaching Test JARs or Other Artifacts with Classifiers
+  - Attaching Sources with the Maven Source Plugin
+  - Attaching API Docs with the Maven Javadoc Plugin
+  - Verifying Packaged Artifacts Outside the IDE
+- level1: Shade and Assembly
+  level2:
+  - Thin JARs and Distributing External Library Dependencies
+  - Uber JARs and When Dependencies Must Be Bundled into One Artifact
+  - Maven Shade Plugin and Configuring Included Artifact Scope
+  - Package Relocation for Avoiding Classpath Collisions
+  - Resource Transformers and Merging META-INF/services Files
+  - Handling Manifests, Duplicate Resources, and Source JAR Signatures
+  - Dependency-Reduced POM and Its Impact on Consumers
+  - Maven Assembly Plugin for ZIP, TAR, and Distribution Bundles
+  - Primary Artifacts vs. Attached Classifier Artifacts
+  - Verifying Application Behavior and Metadata After Shading or Assembly
+- level1: WAR and Spring Boot
+  level2:
+  - Maven WAR Plugin and Web Application Archive Structure
+  - provided Dependencies When the Servlet Container Supplies Libraries
+  - Web Resources, WAR Configuration, and Inspecting Deliverables
+  - Spring Boot Maven Plugin and the Purpose of repackage
+  - Standard JARs vs. Spring Boot Executable JAR Structure
+  - Spring Boot Parent POM vs. Importing the Dependency Management BOM
+  - Configuring the Plugin Without Inheriting the Spring Boot Parent
+  - Boundaries Between Packaging, Running Apps, and Building Container Images
+- level1: Multi-Module Reactor
+  level2:
+  - Aggregator POMs, packaging=pom, and Declaring modules
+  - Co-Locating vs. Separating Parent and Aggregator POMs
+  - How the Reactor Collects, Orders, and Builds Modules
+  - Internal Dependencies and Relationships Affecting Reactor Order
+  - Why dependencyManagement Does Not Create Execution Ordering Edges
+  - Selecting Modules with -pl and Distinguishing Paths from :artifactId
+  - Using -am to Also Build Upstream Dependency Modules
+  - Using -amd to Also Build Dependent Downstream Modules
+  - Resuming from a Module with -rf and Required Prior Outputs
+  - Reactor Failure Policies -ff, -fae, -fn, and Exit Code Impact
+  - Limiting Recursive Builds with -N
+  - Detecting Dependency Cycles and Refactoring Module Boundaries
+  - Reactor Builds vs. Consuming Previously Installed Artifacts
+  - Aggregating Test and Quality Reports Across Multiple Modules
+- level1: Version Management
+  level2:
+  - Release and SNAPSHOT Versions in Multi-Module Development
+  - Centralizing Project and Library Versions with Properties
+  - Maven Versions Plugin and Checking Available Updates
+  - Updating Project, Parent, or Dependency Versions Safely
+  - Reviewing POM Diffs After Automated Version Updates
+  - CI-Friendly Versions with revision, sha1, and changelist
+  - Interpolated Versions and Requirements for Published POMs
+  - Role of the Flatten Maven Plugin for Consumer-Ready POMs
+  - Synchronizing Module Versions Without Breaking Dependency Contracts
+- level1: Quality Gates
+  level2:
+  - Maven Enforcer Plugin and Defining Acceptable Build Conditions
+  - Enforcing Maven, Java, and Environment Requirements
+  - Dependency Convergence, Banned Versions, and Duplicate Dependencies
+  - Integrating Code Formatting and Style Checks via Plugins
+  - Integrating Static Analysis and Separating Reports from Build-Blocking Gates
+  - 'JaCoCo: Collecting Code Coverage Data and Generating Reports'
+  - Setting Coverage Thresholds and Understanding Percentage Limits
+  - Binding Quality Gates to Phases Before install or deploy
+  - Sharing Policies via a Parent POM and Managing Explicit Exceptions
+  - Distinguishing Build Checks from Designing Meaningful Test Cases
+- level1: Documentation and Site
+  level2:
+  - Build Plugins and Reporting Plugins in Documentation Generation
+  - Maven Site Plugin and the site Lifecycle
+  - Configuring Project Name, Navigation, and Site Pages
+  - Generating Project Info, Dependency, and Test Result Reports
+  - Javadoc Generation and Linking Dependencies' API Docs
+  - Aggregating Documentation for Multi-Module Projects
+  - Generating the Site Locally vs. Publishing via site-deploy
+  - Pinning Reporting Plugin Versions and Troubleshooting Report Failures
+- level1: Install and Deploy
+  level2:
+  - 'install: Placing Artifacts and POMs into the Local Repository'
+  - 'deploy: Publishing Artifacts for Other Projects, Machines, or Teams'
+  - distributionManagement and Target Repository URLs
+  - repository, snapshotRepository, and Separation Policies
+  - Linking Repository IDs to Server Credentials in settings.xml
+  - Attaching and Publishing Sources, Javadocs, and Classifiers
+  - install-file and deploy-file for Libraries Without Standard Builds
+  - Published POM Metadata and Consumer Transitive Dependencies
+  - Deferring install or deploy Until the End of the Reactor When Appropriate
+  - Verifying Published Artifacts with an Independent Consumer Project
+  - Distinguishing Maven deploy from Server Application Deployment
+- level1: Release Process
+  level2:
+  - Preparing Versions, Tests, and Repository State Before a Release
+  - Linking Released Artifacts to Commits, Tags, and Build Results
+  - 'Maven Release Plugin: Roles of release:prepare and release:perform'
+  - Configuring SCM and Access Permissions for Release Workflows
+  - Staging, Verifying, and Promoting Artifacts in Target Repositories
+  - Signing Artifacts and Configuring the GPG/Signing Plugin
+  - Keeping Signing Keys and Credentials Out of Source Control
+  - Immutability Policies for Published Release Artifacts
+  - Recovering from Failed Releases or Re-Releasing with a New Version
+  - Verifying POMs, Checksums, and Attached Files After Publishing
+- level1: Reproducible Builds
+  level2:
+  - Repeatable Build Success vs. Byte-for-Byte Identical Artifacts
+  - Pinning the Wrapper, JDK, Plugin Versions, and Dependency Graph
+  - Risks from SNAPSHOTs, Version Ranges, and Mutable Download Sources
+  - project.build.outputTimestamp and Archive Timestamp Metadata
+  - File Ordering, Encoding, Locale, and Path Effects on Build Output
+  - Checking Reproducibility Support of Build Plugins
+  - Using the Maven Artifact Plugin to Inspect and Compare Artifacts
+  - Rebuilding from a Clean Checkout in an Independent Environment
+  - Tracing Inputs to Artifacts via Checksums and Version Metadata
+  - Limits of Comparing Two Builds on the Same Machine
+- level1: Dependency Security
+  level2:
+  - Execution Risks from Plugins, Extensions, and Build Scripts
+  - Controlling Artifact Sources, Mirrors, and Trusted Internal Repositories
+  - Preventing Dependency Confusion from Unintended Repositories
+  - Checksum Verification and Integrity vs. Authenticity
+  - Monitoring Library Vulnerabilities and Upgrade Policies
+  - Generating a Software Bill of Materials (SBOM) from the Dependency Graph
+  - Auditing Licenses and Distribution Obligations for Bundled Libraries
+  - Restricting Read, Publish, and Artifact Signing Permissions
+  - Avoiding Leaking Tokens or Passwords via POMs, Logs, and Reports
+  - Building Untrusted Source Code in Appropriately Sandboxed Environments
+- level1: IDE and CI
+  level2:
+  - Importing Maven Projects into IDEs from POM Instead of Manual Classpaths
+  - Syncing JDK, Maven, Settings, and Profiles Between IDE and Terminal
+  - IDE Incremental Compilation vs. Actual Maven Builds
+  - CI Pipeline Flow from Checkout to verify and Result Collection
+  - Using the Wrapper, Batch Mode, and Machine-Independent Configuration
+  - Providing settings.xml and Secrets to CI Scoped by Job
+  - Caching the Local Repository with Proper Keys and Stale-Data Controls
+  - Distinguishing Dependency Caches from Deliverable Artifacts
+  - Archiving Surefire, Failsafe, Quality Reports, and Diagnostic Logs
+  - Building Once and Promoting Verified Artifacts Through Release Stages
+  - Testing Across Multiple JDK Versions with Explicit Configuration
+  - Permissions of Pull Request Pipelines vs. Publishing Pipelines
+- level1: Performance
+  level2:
+  - Profiling Module and Phase Timings Before Optimizing
+  - Startup Overhead vs. Dependency Resolution vs. Plugin Execution
+  - Cold Builds vs. Warm Builds with a Populated Local Repository
+  - Parallel Builds with -T and Reactor Graph Dependencies
+  - Checking Thread Safety of Plugins Under Parallel Execution
+  - Test Forking, JVM Memory, and CI Resource Limits
+  - Selecting Target Modules and Understanding Reduced Verification Scope
+  - Avoiding Unnecessary clean Invocations and Checking Stale Outputs
+  - Incremental Plugin Compilation vs. Build Output Caching
+  - Build Cache Extensions and Accurate Input Declarations
+  - Maven Daemon (mvnd) and Evaluating Gains in Specific Environments
+- level1: Troubleshooting
+  level2:
+  - Tracing from Failed Goal to Execution, Module, and Root Cause
+  - Malformed POMs, modelVersion Errors, and Invalid Project Models
+  - Non-Resolvable Parent POMs and Incorrect relativePath
+  - Could Not Resolve Dependencies or Unreachable Plugins
+  - Authentication, Proxy, TLS, and Mirror Access Errors
+  - Cached Not-Found Artifacts and Inspecting .lastUpdated Files
+  - Compilation Errors from Missing Libraries or JDK Misconfiguration
+  - Build Succeeding with Zero Tests Executed
+  - Packaged Applications Missing Classes, Resources, or Valid Manifests
+  - Plugin Classloader Conflicts vs. Application Classpath
+  - Builds Passing in the Reactor but Failing When Building a Module Alone
+  - Differences Across Workstation, IDE, and CI from Settings or Profiles
+  - Reproducing Issues with a Minimal POM and Saving Evidence Before Fixing
+  - Testing Hypotheses Before Clearing Caches or Skipping Failing Steps
+- level1: Extending Maven
+  level2:
+  - When a Custom Plugin Is Needed Instead of Configuring Existing Plugins
+  - Plugin Project Structure and packaging=maven-plugin
+  - Creating a Mojo, Declaring Goals, and Receiving Configuration Parameters
+  - Accessing MavenProject, MavenSession, and the Project Model
+  - Declaring Goal Dependency Resolution Requirements
+  - Designing Goals with Clear Inputs, Outputs, and Error Messages
+  - Thread Safety Considerations for Goals in Parallel Reactor Builds
+  - Testing Plugins with Sample Projects and Invoker Verification
+  - Build Extensions vs. Core Extensions vs. Standard Plugins
+  - Registering Extensions Properly and Managing Their Versions
+  - Maintenance Cost, Compatibility, and Trust Scope of Extensions
+- level1: Upgrading Maven
+  level2:
+  - Inventorying Active Maven, JDK, Plugin, and Extension Versions
+  - Reading Compatibility Warnings and Release Notes Before Upgrading
+  - Upgrading Plugins, Running Verification, and Comparing Before/After Artifacts
+  - Upgrading the Maven Runtime vs. Upgrading the POM Model
+  - Approaching Maven 4 Through Preparation, Trial Runs, and Migration
+  - POM Model 4.0.0 vs. Model 4.1.0 and Compatibility Boundaries
+  - Build POM vs. Consumer POM in Maven 4
+  - Reviewing Changes in Profiles, Reactor, and install/deploy Behavior
+  - Using Upgrade Tools and Reviewing Every Generated Change
+  - Preparing Rollback Plans Before Broad Adoption
+- level1: Integrated Practice
+  level2:
+  - Creating a Java Library with POM, Wrapper, and Automated Tests
+  - Adding a Transitive Dependency and Explaining the Resulting Classpath
+  - Introducing a Version Conflict and Resolving It via Dependency Management
+  - Designing a Parent POM, BOM, and Multi-Module Application
+  - Binding Unit Tests, Integration Tests, and Quality Gates to verify
+  - Packaging a Standalone Application and Verifying It Outside the IDE
+  - Publishing a Library to a Staging Repository and Consuming It Elsewhere
+  - Designing a CI Pipeline with Caching, Reports, and Traceable Artifacts
+  - Diagnosing Failures Caused by Settings, Profiles, JDK, or Repository Metadata
+  - Comparing Artifact Checksums Across Two Independent Build Environments
+  - Upgrading Maven or Plugins and Verifying Compatibility
+  - Navigating an Unfamiliar Maven Project Using POMs and Help Goals

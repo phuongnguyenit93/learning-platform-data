@@ -1,0 +1,327 @@
+menu:
+- level1: Java 27 Overview
+  level2:
+  - Java SE, JDK, JVM, and the Java ecosystem
+  - Reading JDK versions, build numbers, and vendor support policies
+  - Understanding Java 27 release status and feature scope
+  - Reading release notes, specs, and JEPs for your target JDK
+  - Final, preview, incubator, and experimental JDK features
+  - Path from source code to production Java applications
+- level1: Development Environment
+  level2:
+  - Choosing a JDK distribution and installing Java 27
+  - Configuring JAVA_HOME, PATH, and verifying java and javac
+  - Managing multiple JDK versions on a development machine
+  - Configuring JDK, language level, and build tools in IDEs
+  - Compiling and running Java programs from the command line
+  - Exploring expressions and APIs interactively with JShell
+  - Reproducing environments via toolchains and project configuration
+- level1: Modern Java Programs
+  level2:
+  - Program structure and JDK-supported main method signatures
+  - Compact source files and instance main methods for small programs
+  - Launching single-file and multi-file source code directly
+  - Packages, type imports, and naming conventions
+  - Organizing source files, resources, and test directories
+  - Command-line arguments, environment variables, and exit codes
+  - Reading compiler errors, stack traces, and debugging in IDEs
+- level1: Data Types and Expressions
+  level2:
+  - Variables, scope, initialization, and final assignment rules
+  - Primitive types, literals, and representation ranges
+  - Reference types, null, and values vs. heap objects
+  - Local variable type inference with var
+  - Arithmetic, logical, and bitwise operators with precedence
+  - Type conversions, narrowing casts, and data loss risks
+  - Wrapper classes, autoboxing, and safe unboxing
+  - Single- and multi-dimensional arrays with java.util.Arrays
+  - Floating-point precision, overflow, and Math.addExact operations
+- level1: Control Flow
+  level2:
+  - if statements and structuring clear conditional branches
+  - for, while, do-while, and enhanced for-each loops
+  - break, continue, and loop termination conditions
+  - Switch statements vs. switch expressions
+  - yield, arrow case labels, and switch exhaustiveness
+  - Short-circuit evaluation and side effects in conditions
+  - Simplifying nested logic with guard clauses
+- level1: Methods and Parameters
+  level2:
+  - Method declarations, return types, and access modifiers
+  - Pass-by-value semantics and mutating object state
+  - Method overloading and overload resolution rules
+  - Varargs, array parameters, and ambiguous invocations
+  - Recursion, base cases, and call-stack depth limits
+  - Designing method contracts and validating input arguments
+- level1: Classes and Objects
+  level2:
+  - Declaring classes, instantiating objects, and member access
+  - Fields, instance methods, and static members
+  - Constructors, this, and object initialization order
+  - Encapsulating state and controlling member visibility
+  - Designing immutable classes with defensive copies
+  - Contracts for equals, hashCode, and toString
+  - Enums with fields, methods, and finite state modeling
+  - Nested, local, and anonymous classes
+- level1: Inheritance and Object-Oriented Design
+  level2:
+  - Class inheritance, java.lang.Object, and subtyping
+  - Method overriding, polymorphism, and dynamic dispatch
+  - Abstract classes vs. interfaces for contract design
+  - Default, static, and private methods in interfaces
+  - super, constructor chaining, and flexible constructor bodies
+  - Composition and delegation over implementation inheritance
+  - Liskov substitution and separation of responsibilities
+  - Designing minimal, consistent, extensible APIs
+- level1: Records and Sealed Hierarchies
+  level2:
+  - Records, components, and compiler-generated members
+  - Canonical and compact constructors in records
+  - Validating invariants and defending mutable record components
+  - Sealed classes, sealed interfaces, and permits clauses
+  - final, sealed, and non-sealed subtype modifiers
+  - Algebraic data modeling with records and sealed hierarchies
+- level1: Pattern Matching
+  level2:
+  - Type patterns with instanceof and pattern variable scoping
+  - Pattern matching in switch expressions and statements
+  - Record patterns and nested deconstruction
+  - Guarded patterns with when and case dominance rules
+  - Null handling, exhaustiveness, and unreachable branches
+  - Combining sealed types and patterns for domain processing
+- level1: Strings and Text Data
+  level2:
+  - Immutable Strings, value equality, and the string pool
+  - Text blocks, escape sequences, and string formatting
+  - StringBuilder and choosing concatenation strategies
+  - Unicode, code points, and limits of 16-bit char
+  - Charset, UTF-8, and converting between bytes and text
+  - Regular expressions with Pattern and Matcher
+  - ResourceBundle, Locale, and locale-sensitive formatting
+  - Reading/writing JSON with external libraries and mapping to records
+- level1: Generics and Type System
+  level2:
+  - Generic classes, interfaces, and methods
+  - Type bounds and multiple bounds with extends
+  - Wildcards, PECS, and variance in generic APIs
+  - Type inference, diamond operator, and type witnesses
+  - Type erasure and runtime type-inspection limits
+  - Raw types, unchecked warnings, and heap pollution
+  - Designing generic APIs and annotating with @SafeVarargs
+- level1: Modern Collections
+  level2:
+  - Collection, List, Set, Queue, Deque, and Map overview
+  - ArrayList vs. ArrayDeque by access and insertion pattern
+  - HashSet, HashMap, and equals/hashCode contract impact
+  - TreeSet, TreeMap, Comparable, and Comparator ordering
+  - SequencedCollection, SequencedSet, and SequencedMap
+  - Unmodifiable collections via .of() and .copyOf()
+  - Collection views, defensive copies, and safe data sharing
+  - Iterator, Spliterator, and avoiding concurrent modification
+  - PriorityQueue for priority-ordered processing
+  - Time complexity, memory footprint, and practical selection
+- level1: Lambdas and Functional Interfaces
+  level2:
+  - Functional interfaces and the @FunctionalInterface annotation
+  - Lambda syntax, target typing, and effectively final variables
+  - Method references and constructor references
+  - Predicate, Function, Consumer, Supplier, and primitive variants
+  - Composing functions and comparators while avoiding side effects
+  - Using Optional for absent return values
+- level1: Stream Data Processing
+  level2:
+  - Stream sources, pipelines, and lazy evaluation
+  - map, filter, flatMap, and mapMulti operations
+  - sorted, distinct, limit, and stateful stream operations
+  - reduce vs. collect for stream reductions
+  - Collectors for grouping, partitioning, and nested aggregation
+  - Primitive streams to eliminate autoboxing overhead
+  - Stream Gatherers for custom intermediate operations
+  - Parallel streams, encounter order, and safe-usage conditions
+- level1: Exceptions and Resource Lifecycles
+  level2:
+  - Checked exceptions, RuntimeException, Error, and handling strategy
+  - try, catch, finally, and multi-catch blocks
+  - try-with-resources and the AutoCloseable contract
+  - Exception causes, suppressed exceptions, and context retention
+  - Domain exceptions and translating errors at layer boundaries
+  - Choosing Optional, result types, or exceptions semantically
+  - Explicit resource lifecycle management and leak detection
+- level1: Files and I/O
+  level2:
+  - Path, Files, and NIO.2 filesystem operations
+  - Buffered text and binary file I/O
+  - Walking directory trees and closing directory streams safely
+  - Copying, atomic moves, and file attributes
+  - FileChannel, ByteBuffer, and random-access file I/O
+  - Monitoring directory changes with WatchService
+  - Reading/writing ZIP archives and the ZIP FileSystem
+  - Path traversal safety, symlinks, and bounded file reads
+- level1: Date, Time, and Exact Arithmetic
+  level2:
+  - Instant, LocalDate, LocalTime, and LocalDateTime
+  - ZoneId, ZonedDateTime, OffsetDateTime, and DST transitions
+  - Duration vs. Period and temporal arithmetic
+  - DateTimeFormatter and strict temporal parsing
+  - Injecting java.time.Clock for testable time logic
+  - BigDecimal, scale management, and RoundingMode policies
+  - BigInteger, Math helpers, and RandomGenerator choices
+- level1: Modules and Packaging
+  level2:
+  - Classpath vs. module path dependency resolution
+  - module-info.java with requires, exports, and opens
+  - requires transitive, requires static, and API boundaries
+  - Named, unnamed, and automatic modules
+  - Module import declarations and imported package scope
+  - ServiceLoader, uses, and provides for extensible plugins
+  - Building JARs, manifests, and executable JARs
+  - Analyzing dependencies with jdeps and avoiding split packages
+- level1: Annotations and Dynamic Access
+  level2:
+  - Built-in annotations, @Retention, and @Target
+  - Defining custom annotations and reading metadata
+  - Annotation processing and explicit compiler processor config
+  - Reflection on classes, record components, and generic types
+  - Strong module encapsulation and deep reflection restrictions
+  - MethodHandle, VarHandle, and Lookup alternatives to reflection
+  - Dynamic proxies and controlled extension hooks
+- level1: Concurrency Fundamentals
+  level2:
+  - Threads, tasks, thread states, and thread safety
+  - Java Memory Model, memory visibility, and happens-before
+  - synchronized, intrinsic monitors, and protecting invariants
+  - volatile, atomic classes, and lock-free updates
+  - ReentrantLock, Condition, and ReadWriteLock
+  - ConcurrentHashMap, concurrent collections, and blocking queues
+  - CountDownLatch, Semaphore, and CyclicBarrier/Phaser coordination
+  - ExecutorService, Future, and ScheduledExecutorService
+  - Interruption, cancellation, deadlocks, livelocks, and starvation
+- level1: Virtual Threads and Scoped Values
+  level2:
+  - Virtual threads, platform threads, and thread-per-task scaling
+  - Creating virtual threads with builders and per-task executors
+  - I/O-bound workloads vs. CPU-bound computation
+  - Bounding external resources with semaphores and connection pools
+  - ThreadLocal on virtual threads and per-thread memory overhead
+  - ScopedValue for immutable, lexically scoped context
+  - Timeouts, interruption, and closing executors per request
+  - Diagnosing carrier-thread pinning and blocking in your JDK
+- level1: Asynchronous Programming
+  level2:
+  - CompletableFuture and deferred completion pipelines
+  - thenApply, thenCompose, and combining independent futures
+  - Error handling, timeouts, and cancellation limits
+  - Supplying explicit executors to avoid blocking ForkJoinPool.commonPool
+  - java.util.concurrent.Flow, publishers, subscribers, and backpressure
+  - Choosing between callbacks, CompletableFuture, and virtual threads
+- level1: Networking and HTTP
+  level2:
+  - URI, InetAddress, and DNS name resolution
+  - TCP sockets, SocketChannel, and connection lifecycles
+  - java.net.http.HttpClient, HttpRequest, and HttpResponse
+  - Synchronous vs. async HTTP calls and BodyHandlers
+  - Timeouts, redirects, proxies, and HTTP connection reuse
+  - WebSocket client and demand-controlled message handling
+  - Retries, backoff, and idempotency for external calls
+- level1: Database Access with JDBC
+  level2:
+  - JDBC architecture, drivers, and DataSource
+  - PreparedStatement, bound parameters, and preventing SQL injection
+  - ResultSet traversal and mapping rows to Java records/models
+  - Transactions, commit, rollback, and savepoints
+  - Isolation levels, row locking, and update conflict handling
+  - Batching, fetch size tuning, and minimizing round trips
+  - Connection pools, timeouts, and virtual thread interactions
+- level1: Java Application Security
+  level2:
+  - Trust boundaries, input validation, and resource bounds
+  - SecureRandom for cryptographic random generation
+  - MessageDigest, MAC, and digital signatures by use case
+  - Authenticated encryption (AEAD) and nonce management in JCA/JCE
+  - KeyStore, X.509 certificates, TLS, and hostname verification
+  - Managing keys, passphrases, and secrets outside source code
+  - Preventing path traversal, XXE, and unsafe deserialization
+  - JDK patching, dependency auditing, and supply-chain security
+- level1: Off-Heap Memory and Native Interop
+  level2:
+  - Foreign Function and Memory (FFM) API and use cases
+  - Arena, MemorySegment, and deterministic memory lifetimes
+  - MemoryLayout, ValueLayout, and struct alignment
+  - Reading/writing native memory with spatial and temporal bounds checks
+  - Linker, SymbolLookup, and calling native C functions
+  - Upcalls, native callbacks, and stub lifetimes
+  - Enabling native access, portability, and packaging native libs
+- level1: JVM Internals, Memory, and GC
+  level2:
+  - Bytecode, class file structure, and inspection with javap
+  - Class loading, linking, initialization, and ClassLoaders
+  - Interpreter, JIT, tiered compilation, and deoptimization
+  - JVM heap, thread stacks, metaspace, and native memory
+  - Reachability, weak/soft/phantom references, and object lifecycles
+  - 'GC fundamentals: pause time, throughput, and allocation rate'
+  - G1 GC and tuning flags for application goals
+  - Evaluating ZGC, Shenandoah, and collectors in your JDK
+  - Container memory limits and sizing total JVM memory budgets
+- level1: Diagnostics and Performance
+  level2:
+  - Defining latency, throughput, and resource targets
+  - JVM Unified Logging (-Xlog) and runtime telemetry
+  - jcmd, thread dumps, and analyzing blocked tasks
+  - JDK Flight Recorder (JFR) and Java Mission Control
+  - Heap dumps, allocation profiling, and hunting memory leaks
+  - Writing accurate JMH microbenchmarks without pitfalls
+  - Data-driven optimization of CPU, allocations, and I/O
+  - Class Data Sharing (CDS) and JDK-supported AOT startup optimizations
+- level1: Builds and Dependency Management
+  level2:
+  - Maven, Gradle, and standard build lifecycles
+  - Configuring Java toolchains and --release for Java 27
+  - Build-runner JDK vs. target compile and runtime JDKs
+  - Dependency scopes, graphs, and resolving version conflicts
+  - Dependency locking, checksum verification, and reproducible builds
+  - Compiler warnings, -Xlint, formatting, and static analysis
+  - Javadoc, Markdown doc comments, and API doc checks
+- level1: Testing and Quality
+  level2:
+  - Designing unit tests around contracts and observable behavior
+  - JUnit 5, assertions, and test fixture lifecycles
+  - Parameterized tests, boundaries, and property-based testing
+  - Test doubles and isolating external dependencies
+  - Integration testing HTTP clients, databases, and filesystems
+  - Deterministic testing of clocks, cancellation, and concurrency
+  - Code coverage, mutation testing, and evaluating suite strength
+- level1: Packaging and Deployment
+  level2:
+  - Creating custom modular runtime images with jlink
+  - Packaging self-contained desktop installers with jpackage
+  - Building lean, non-root container images with custom runtimes
+  - Configuring structured logging, health checks, and graceful shutdown
+  - Setting CPU, memory, and connection limits in production
+  - CI/CD pipelines, artifact verification, and reproducible releases
+  - Post-deploy monitoring, rollouts, and version rollbacks
+- level1: Upgrading and Java 27 Compatibility
+  level2:
+  - Inventorying JDK, library, framework, and build-tool compatibility
+  - Source vs. binary vs. behavioral runtime compatibility
+  - Comparing Java 27 changes against your current baseline JDK
+  - Scanning with jdeps, jdeprscan, and compiler warnings
+  - Replacing deprecated-for-removal APIs with supported alternatives
+  - Addressing strong encapsulation and removing JDK internal API usage
+  - Auditing bytecode libraries, Java agents, and instrumentation tools
+  - Running build matrices, regression suites, and benchmarks before cutover
+- level1: Controlled Preview and Incubator Adoption
+  level2:
+  - Verifying exact preview and incubator features in your Java 27 build
+  - Enabling --enable-preview across compile, test, run, and Javadoc
+  - Class-file version lock-in and preview feature evolution
+  - Adding incubator modules and checking platform support
+  - Evaluating Structured Concurrency per your target JDK status/API
+  - Isolating experiments and setting criteria for final adoption
+- level1: Capstone Integration Projects
+  level2:
+  - Building a file-processing CLI with records and collections
+  - Designing a domain library with sealed types and pattern matching
+  - Building an aggregating HTTP client with virtual threads and ScopedValue
+  - Implementing a JDBC layer with transactions, timeouts, and integration tests
+  - Packaging a release with CI, jlink runtime image, and runbooks
+  - Executing a Java 27 upgrade with compatibility and benchmark reports

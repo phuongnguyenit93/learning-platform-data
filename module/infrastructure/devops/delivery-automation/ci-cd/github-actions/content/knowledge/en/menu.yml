@@ -1,0 +1,345 @@
+menu:
+- level1: Overview
+  level2:
+  - What GitHub Actions Is and Its Role in Software Delivery Automation
+  - Distinguishing Continuous Integration, Delivery, and Deployment
+  - How Repositories, Events, and Automated Workflows Connect
+  - 'Core Terminology: workflow, run, job, step, action, and runner'
+  - Flow from a Commit to Testing, Packaging, and Deployment
+  - Distinguishing GitHub Actions from Build Tools and Deployment Platforms
+  - Benefits, Limits, and Ownership When Automating in CI/CD
+  - Learning Path from Your First Workflow to Controlled Delivery
+- level1: Execution Model
+  level2:
+  - Workflows as Definitions vs Runs as Individual Executions
+  - Jobs as the Unit Scheduled onto Runners
+  - Steps as Shell Commands or Actions Within a Job
+  - Sequential Steps vs Parallel Job Execution
+  - Workspace, Working Directories, and File Persistence Scope
+  - Environment Isolation Boundaries Across Jobs and Runs
+  - Run Lifecycle from Event Trigger and Queuing to Completion or Cancel
+  - Distinguishing In-Progress State, Final Conclusion, and Re-Runs
+- level1: Workflow Syntax
+  level2:
+  - Organizing YAML Files Under .github/workflows
+  - Structure of name, run-name, on, and jobs
+  - Job IDs and Step IDs for Stable References
+  - Distinguishing run, uses, and with in a Step
+  - Declaring runs-on, needs, env, and defaults
+  - Indentation, Types, Quoting, and Multiline Blocks in YAML
+  - Distinguishing YAML Syntax Errors from Schema or Runtime Errors
+  - Writing Clear Display Names and Comments for Workflow Maintainability
+- level1: Trigger Events
+  level2:
+  - push and pull_request for Validating Code Changes
+  - workflow_dispatch for Parameterized Manual Runs
+  - schedule, Cron Syntax, and Scheduling Precision Limits
+  - release and Release Lifecycle Activity Triggers
+  - repository_dispatch for External Webhook Triggers
+  - workflow_run for Chaining Dependent Workflows
+  - workflow_call for Reusable Called Workflows
+  - merge_group and Checks in Merge Queue Workflows
+  - Filtering with branches, tags, paths, and Event Activity Types
+  - Relationship Between Event, Workflow File Branch, and Checked-Out Ref
+  - Avoiding Duplicate Triggers or Missed Runs Across Multiple Events
+- level1: Branches and Pull Requests
+  level2:
+  - Identifying Code Under Test in push, pull_request, and Merge Commits
+  - Source Branch, Target Branch, Ref, and Commit SHA per Event
+  - pull_request_target and Its Trust Boundary vs pull_request
+  - 'Fork Pull Requests: Permissions, Secrets, and Approval Rules'
+  - Linking CI Results to Branch Protection Required Status Checks
+  - How Path Filters and Job Names Affect Required Status Checks
+  - Isolating Untrusted PR Checks from Release and Deploy Privileges
+  - Designing Check, Merge, and Release Flows for Protected Branches
+- level1: Runners
+  level2:
+  - GitHub-Hosted Runners vs Self-Hosted Runners
+  - Choosing OS, Architecture, and Runner Labels
+  - Runner Images, Preinstalled Tools, and Environment Stability
+  - Runner Lifecycle and Post-Job State Persistence
+  - Installing, Registering, Updating, and Removing Self-Hosted Runners
+  - Runner Groups and Repository Access Controls
+  - Ephemeral Runners and Post-Execution Cleanup
+  - Autoscaling, Resource Limits, and Job Queueing
+  - Risks of Running Untrusted Code on Privileged Internal Runners
+- level1: Steps and Shells
+  level2:
+  - Selecting Shells Across Linux, macOS, and Windows
+  - working-directory and Cross-Platform File Paths
+  - Exit Codes, Command Failures, and Step Status Determination
+  - Error-Handling Modes and Shell Pipeline Behavior
+  - Distinguishing Workflow Expression Interpolation from Shell Expansion
+  - Argument Passing, Quoting, and Special Characters
+  - Why Shell Variables and Subshells Do Not Persist Across Steps
+  - Cleaning Up Resources and Limits of Background Processes in CI
+- level1: Contexts and Expressions
+  level2:
+  - Roles of github, runner, job, steps, needs, matrix, env, vars, and secrets
+  - Expression Evaluation Timing vs Runner Command Execution
+  - Property Dereference Syntax and Expression Operators
+  - String, Number, Boolean, Null Types, and Coercion
+  - Using contains, startsWith, endsWith, and format in Workflows
+  - toJSON and fromJSON for Structured Payloads and Dynamic Matrices
+  - hashFiles for Cache Keys and Input Change Detection
+  - Context Availability Across Different Workflow YAML Keys
+  - Avoiding Secret Exposure When Debugging Context Values
+- level1: Passing Data
+  level2:
+  - Distinguishing Env Vars, Inputs, Outputs, and Artifacts
+  - env Scope at Workflow, Job, and Step Levels
+  - Writing to GITHUB_ENV for Subsequent Steps in a Job
+  - GITHUB_OUTPUT and Step IDs for Exporting Step Outputs
+  - Job Outputs and Reading Upstream Values via needs
+  - GITHUB_PATH for Prepending Tool Directories to PATH
+  - Passing Multiline Strings and Structured Data Safely
+  - Boolean Inputs vs String Values in github.event.inputs
+  - Output Size Limits, Secret Hygiene, and Missing Value Handling
+  - GITHUB_STEP_SUMMARY for Writing Markdown Run Summaries
+- level1: Conditions and Dependencies
+  level2:
+  - needs and Job Dependency Graphs (DAGs)
+  - Job-Level and Step-Level if Conditionals
+  - 'Status Functions: success(), failure(), cancelled(), and always()'
+  - Distinguishing Skipped, Cancelled, and Failed Jobs
+  - continue-on-error and Its Effect on Downstream Decisions
+  - Distinguishing Step outcome from conclusion
+  - Designing Aggregator Jobs Across Mixed Upstream Outcomes
+  - Conditioning Reporting, Notifications, and Cleanup Without Masking Failures
+- level1: Matrix Builds
+  level2:
+  - Expanding Test Configurations Across Tool Versions and Operating Systems
+  - Matrix Dimensions and Combinatorial Expansion
+  - Using include and exclude to Add or Prune Combinations
+  - fail-fast and How One Failure Affects Sibling Matrix Jobs
+  - max-parallel for Controlling Concurrency Across Matrix Jobs
+  - Dynamic Matrices Generated from Upstream JSON Outputs
+  - Naming Jobs, Artifacts, and Outputs to Avoid Matrix Collisions
+  - Balancing Matrix Coverage Against CI Duration and Runner Minutes
+- level1: Toolchains and Dependencies
+  level2:
+  - Checking Out Code and Choosing the Required Fetch Depth
+  - Specifying Explicit Refs for Cross-Repo or Cross-Run Checkouts
+  - Setting Up JDK, Node.js, Python, or Project Toolchains
+  - Using Wrappers and Lockfiles for Local-CI Reproducibility
+  - Pinning Build Inputs and Controlling External Dependency Sources
+  - Authenticating to Package Registries Without Storing Secrets in Git
+  - Preinstalled Runner Image Tools vs Workflow-Installed Toolchains
+  - Verifying Tool Versions and Diagnosing Environment Errors Pre-Build
+- level1: Quality Checks
+  level2:
+  - Running Linters, Formatters, Static Analysis, and Type Checks
+  - Separating Unit, Integration, and End-to-End Tests by Purpose
+  - Provisioning Isolated Test Data, Services, and State
+  - Publishing Test Reports and Coverage Summaries on Pull Requests
+  - Retaining Failure Logs and Diagnostic Artifacts
+  - Distinguishing Product Bugs from Flaky Tests and Infra Failures
+  - Designing Quality Gates Before Packaging, Release, and Deployment
+  - Verifying Build Outputs Rather Than Relying Solely on Exit Codes
+- level1: Artifacts
+  level2:
+  - Role of Artifacts in Sharing Files Across Jobs and Retaining Evidence
+  - Distinguishing Run Artifacts from Release Assets and Package Registries
+  - Selecting Upload Paths and Excluding Secrets or Extraneous Files
+  - Naming Artifacts by Module, Platform, or Matrix Dimension
+  - Downloading the Right Artifact by Run ID and Access Scope
+  - Verifying Artifact Contents and Digests Before Downstream Use
+  - Retention Windows, Storage Quotas, and Checking Active Limits
+  - Linking Artifacts to Commit SHAs, Build Metadata, and Test Results
+  - Build Once and Promote the Exact Verified Artifact
+  - GitHub Artifact Attestations for Provenance Generation and Verification
+- level1: Caching
+  level2:
+  - Purpose of Caching vs Official Build Artifacts
+  - Designing Cache Keys from OS, Toolchain, and Dependency Lockfiles
+  - restore-keys Fallbacks and Risks of Stale Cache Restoration
+  - Cache Scope Isolation by Repository, Branch, and Event Context
+  - Distinguishing Exact Cache Hits, Misses, and Partial Restores
+  - Caching Dependencies Without Persisting Secrets or Corrupted State
+  - Measuring Cache Effectiveness and Managing Size, Eviction, and Keys
+  - Never Treating Cache as Authoritative Storage for Release Artifacts
+- level1: Variables and Secrets
+  level2:
+  - Distinguishing Non-Sensitive Variables from Secrets
+  - 'Variable and Secret Scopes: Organization, Repository, and Environment'
+  - Precedence Rules and Avoiding Shadowed Variable Names
+  - Scoping Secrets Strictly to the Jobs and Actions That Need Them
+  - Limits of Log Masking and Leakage Through Transformed Values
+  - Handling Multiline Secrets and Credential Files Without Leaving Artifacts
+  - Rotating, Revoking, and Auditing Secret Access
+  - Validating Inputs Before Selecting Environment Names or Deploy Targets
+  - Secret Storage Security vs Trusting the Executed Workflow Code
+- level1: Tokens and Permissions
+  level2:
+  - GITHUB_TOKEN and the Per-Run Ephemeral Identity
+  - Least-Privilege permissions at Workflow and Job Levels
+  - Distinguishing contents, actions, packages, and Other Permission Scopes
+  - Default Token Permissions, Org Policies, and Explicit Declarations
+  - Limits on Accessing Other Repositories or External Resources
+  - When to Use GitHub App Installation Tokens vs Personal Access Tokens
+  - Expiration, Scope, and Ownership for Automated CI Tokens
+  - Workflow Trigger Rules for Actions Performed with GITHUB_TOKEN
+  - Token Permissions vs Triggering Actor Rights vs Runner OS Privileges
+- level1: OIDC
+  level2:
+  - Problems with Long-Lived Cloud Credentials Stored in CI/CD
+  - 'OpenID Connect: Exchanging Workflow Identity for Short-Lived Cloud Tokens'
+  - 'Role of id-token: write in Requesting OIDC Identity Tokens'
+  - Issuing an OIDC Token vs Being Authorized by Cloud IAM
+  - Restricting Cloud Trust Policies by Repository, Ref, Environment, and Audience
+  - Scoping Cloud IAM Roles Strictly to Deployment Tasks
+  - Troubleshooting OIDC Claim Mismatches, Trust Policies, and IAM Denials
+- level1: Workflow Security
+  level2:
+  - Mapping Trust Boundaries Across Events, Source, Actions, and Runners
+  - Preventing Script Injection from PR Titles, Branch Names, or Bodies
+  - Passing Untrusted Input via env Vars Instead of Inline Interpolation
+  - Risks of Checking Out PR Code in Privileged Workflow Contexts
+  - Privilege Boundaries When workflow_run Consumes Untrusted Artifacts
+  - Pinning Third-Party Actions to Full Commit SHAs and Updating Safely
+  - Auditing Third-Party Actions and Exposed Tokens or Secrets
+  - Preventing Cache, Artifact, or Output Poisoning Across Trust Levels
+  - Protecting Checkout Credentials and Runner Network Egress
+  - Evaluating Risks from Forks, External Contributors, and Self-Hosted Runners
+- level1: Containers and Services
+  level2:
+  - Jobs Running Directly on the Runner vs Inside a Job Container
+  - Configuring Service Containers for Databases and Test Dependencies
+  - 'Networking Differences: Localhost on Runner vs Service Hostname in Containers'
+  - Health Checks and Waiting for Services Before Running Tests
+  - Passing Env Vars, Ports, and Volumes with Minimal Exposure
+  - Registry Authentication for Private Images and Image Pinning
+  - Platform Constraints, User Permissions, and Runner Docker Support
+- level1: Reusable Workflows
+  level2:
+  - workflow_call and Designing a Clean Caller Contract
+  - Declaring Typed Inputs with Explicit Defaults
+  - Explicit Secret Passing vs Inherited Secrets Scope
+  - Returning Outputs from a Called Workflow to the Caller
+  - Token Permissions and Trust Boundaries Across Repositories
+  - Referencing Reusable Workflows by Tag, Branch, or Commit SHA
+  - Combining Reusable Workflows with Matrix Strategies and Outputs
+  - Nesting Limits and Complexity Management in Workflow Chains
+  - Separating Shared Templates from Repo-Specific or Env-Specific Policy
+- level1: Custom Actions
+  level2:
+  - Distinguishing Reusable Workflows from Custom Actions
+  - Composite Actions for Packaging Reusable Step Sequences
+  - JavaScript Actions and Runner Node Runtime Alignment
+  - Docker Container Actions and Linux Runner Requirements
+  - 'Authoring action.yml: Inputs, Outputs, and Runs Metadata'
+  - Managing Dependencies, Bundled Dist Files, and Pre-Release Tests
+  - Designing Clear Error Contracts and Clean Logs for Callers
+  - Action Versioning, Major Tags, and Preserving Traceability
+  - Choosing Local Repo Actions vs Shared Multi-Repo Actions
+- level1: Deployment Environments
+  level2:
+  - Environments as Configuration and Deployment Protection Boundaries
+  - Environment Secrets and Job-Scoped Access Control
+  - Required Reviewers, Wait Timers, and Supported Protection Rules
+  - Restricting Deployment Branches and Tags
+  - Linking Environments to GitHub Deployments and Live URLs
+  - Structuring Dev, Staging, and Production Environments
+  - Handling Expired Approvals, Rejections, and Cancelled Runs
+  - Checking Environment Feature Availability by GitHub Plan and Policy
+- level1: Deployments
+  level2:
+  - Separating Verification, Artifact Creation, and Deployment Stages
+  - Deploying the Exact Verified Artifact and Commit SHA
+  - Externalizing Environment Config from Immutable Build Artifacts
+  - Authenticating to Target Platforms with Scoped Identities
+  - Pre-Deployment Checks and Post-Deployment Health Verification
+  - Distinguishing a Green Deploy Job from Healthy Production Service
+  - Rolling Back Using Retained Artifacts and Assessing Data Compatibility
+  - Choosing Rolling, Blue-Green, or Canary Strategies per Target Platform
+- level1: Releases and Versioning
+  level2:
+  - Linking Git Tags, Software Versions, Commits, and Release Notes
+  - Designing Manual vs Automated Version-Based Release Flows
+  - Generating Release Notes from Verified Commits and PR Metadata
+  - Publishing Release Assets and Packages with Least Privilege
+  - Ensuring All Assets Are Attached Before Publishing a Release
+  - Generating Checksums, SBOMs, and Provenance Attestations
+  - Preventing Duplicate Releases and Unsafe Overwrites on Re-Runs
+  - Yanking Faulty Releases and Issuing Traceable Patch Releases
+  - Building, Tagging, and Pushing Container Images to GHCR or Registries
+- level1: Concurrency and Cancellation
+  level2:
+  - Concurrency Groups at Workflow and Job Levels
+  - Keying Concurrency Groups by Branch, Environment, Module, or Resource
+  - cancel-in-progress and When Cancelling Superseded Runs Is Safe
+  - Queuing Semantics and Ordering Limits of Concurrency Groups
+  - Distinguishing Concurrency Limits from Deduplication and Job Queues
+  - Setting timeout-minutes on Jobs and Steps Appropriately
+  - Consequences of Mid-Flight Cancellation During Uploads or Deploys
+  - Designing Idempotent, Restart-Safe Tasks After Interruption
+- level1: Monorepos and Cross-Repo Flows
+  level2:
+  - Detecting Affected Modules in a Multi-Module Repository
+  - Generating Dynamic Matrices for Affected Modules
+  - Using Path Filters Without Deadlocking Required Status Checks
+  - Sharing Workflows Across Repositories with Different Owners
+  - Connecting Repositories via repository_dispatch with Verified Payloads
+  - Passing Commit SHAs, Versions, and Digests to Prevent Artifact Mismatches
+  - Designing Traceable, Idempotent, and Recoverable Cross-Repo Pipelines
+- level1: Debugging Workflows
+  level2:
+  - Reading the Workflow Graph and Locating the First Failing Job
+  - Inspecting Logs by Group, Step, and Timestamp
+  - Creating Workflow Annotations and Job Summaries for Diagnostics
+  - Enabling Step/Runner Debug Logging Safely Without Leaking Secrets
+  - Distinguishing Trigger, Scheduling, Permission, and Command Errors
+  - Debugging Empty Contexts, Missing Outputs, and Skipped Jobs
+  - Re-Running All, Failed, or Individual Jobs and Assessing Side Effects
+  - Tracing Artifacts, Caches, and Refs for a Specific Run
+  - Checking GitHub Status or External Dependency Outages
+- level1: Cost and Performance
+  level2:
+  - Measuring Total Pipeline Duration, Queue Time, and Critical Path
+  - Optimizing Checkout Depth, Dependency Install, and Setup Steps
+  - Balancing Job Parallelism Against Repeated Runner Boot Overhead
+  - Measuring Cache Hit Savings Instead of Guessing
+  - Bounding Matrix Size, Timeouts, and Redundant Workflow Runs
+  - Managing Artifact Storage, Cache Quotas, and Data Transfer
+  - Checking Billing Multipliers, Quotas, and Account Limits
+  - Tracking Run Trends to Catch Regressions and Unintended Triggers
+- level1: Workflow Governance
+  level2:
+  - Standardizing Shared Workflows and Assigning Maintainers
+  - Governing .github/workflows Changes with CODEOWNERS and Reviews
+  - Allowlisting Approved Actions and Reusable Workflow Sources
+  - Managing Updates to Actions, Runtimes, and Runner Images
+  - Separating Admin Privileges for Runners, Secrets, and Prod Deploys
+  - Retaining Change Logs and Approval Evidence for Audits
+  - Handling Exceptions Without Making Workflows Unmaintainable
+- level1: Testing Workflows
+  level2:
+  - Linting Syntax, Schema, and Context References Before Execution
+  - Unit Testing Scripts and Actions Outside Workflow Runners
+  - Testing Triggers and Permissions in Sandbox Branches or Repos
+  - Limitations of Local Workflow Emulators vs Real GitHub Runners
+  - Testing Malformed, Missing, and Special-Character Inputs
+  - Testing Re-Runs, Mid-Flight Cancellations, and Concurrent Runs
+  - Testing Failure Paths to Ensure Downstream Releases Are Blocked
+- level1: Hands-On Labs
+  level2:
+  - Building a CI Workflow for push and pull_request Events
+  - Adding a Matrix Across Tool Versions and Operating Systems
+  - Splitting Build, Test, and Package Jobs with Outputs and Artifacts
+  - Optimizing Dependency Caching and Benchmarking Run Duration
+  - Adding Service Containers for Integration Tests
+  - Extracting Shared Logic into a Composite Action and Reusable Workflow
+  - Setting Up Manual Releases with Inputs, Permissions, and Concurrency
+  - Building a Staging-to-Production Flow with Approvals and Smoke Checks
+  - Simulating Untrusted Inputs, Timeouts, and Cancellations
+  - Building a Cross-Repo Pipeline Passing Commit SHA and Artifact Digest
+  - Writing a Failure Investigation Guide Backed by Run Logs and Evidence
+- level1: Design Review Criteria
+  level2:
+  - Verifying Triggers Match Intent and Permitted Code Sources
+  - Keeping Contracts Between Jobs, Workflows, and Artifacts Explicit
+  - Auditing Permissions, Secrets, and Trust Boundaries Before Scaling
+  - Evaluating Re-Run Safety, Cancellation, and Recovery for Side Effects
+  - Balancing Reuse Against Readability and Debuggability
+  - Verifying Actual Test and Deploy Evidence Beyond Green Checkmarks
+  - Checklist for Maintainable Pipelines and Next Topics to Explore

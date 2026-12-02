@@ -1,0 +1,359 @@
+menu:
+- level1: Overview
+  level2:
+  - What is contract testing?
+  - Why do services still fail integration even when isolated unit tests pass?
+  - Consumer and provider roles
+  - Contracts, interactions, and verification evidence
+  - Where contract testing fits in a testing strategy
+  - Distinguishing contract testing, integration testing, and end-to-end testing
+  - Distinguishing integration contracts from Design by Contract in code
+  - Distinguishing contracts, API documentation, and data schemas
+  - Risks contract testing catches and the limits of its guarantees
+  - Prerequisites and learning journey with two Java applications
+- level1: Contract Strategies
+  level2:
+  - Consumer-driven contracts
+  - Provider-driven contracts
+  - Bi-directional contract testing
+  - Contract authorship vs. contract storage location as two separate decisions
+  - Contracts for synchronous HTTP vs. asynchronous messaging
+  - Choosing a strategy for internal, public, and third-party APIs
+  - Per-integration-pair contracts when one provider serves multiple consumers
+  - Combining contract tests with business logic and infrastructure tests
+  - Criteria for selecting an integration point for a pilot
+- level1: Contract Design
+  level2:
+  - Identifying the exact interface surface the consumer code actually uses
+  - Designing interactions around independent scenarios
+  - Distinguishing concrete examples from data acceptance matchers
+  - Choosing enough detail to protect integration needs
+  - Fixed values, data types, and format constraints
+  - Success, empty/not-found, and error cases meaningful to the consumer
+  - Distinguishing missing fields, null values, and empty values
+  - Semantic commitments that cannot be inferred from data types alone
+  - Naming consumers, providers, and interaction descriptions
+  - Defining testing responsibilities for both sides
+  - Spotting overly rigid or overly loose contracts
+- level1: HTTP Contracts
+  level2:
+  - HTTP methods, paths, and path parameters
+  - Query parameters, repeated parameters, and encoding rules
+  - Headers, Content-Type, and content negotiation
+  - JSON objects, nested properties, and unexpected extra fields
+  - Arrays, element counts, and ordering requirements
+  - Numeric types, precision, and monetary representations
+  - UUIDs, date-times, time zones, and dynamically generated values
+  - Status codes and success response structures
+  - Error payloads, error codes, and fields consumers depend on
+  - Pagination, filtering, and sorting metadata
+  - Contracts for responses without a body
+  - XML, multipart, and binary payloads within tool support
+  - Scope of testing timeouts, retries, caching, and idempotency
+- level1: Tooling and Setup
+  level2:
+  - Overview of Pact JVM and components of the Pact ecosystem
+  - Overview of Spring Cloud Contract Verifier and Stub Runner
+  - Role of WireMock in contract workflows
+  - Roles of OpenAPI, JSON Schema, AsyncAPI, and spec validators
+  - Comparing the Pact workflow with Spring Cloud Contract
+  - Checking Java, Spring Boot, Spring Cloud, and JUnit compatibility
+  - Declaring test dependencies in Maven or Gradle
+  - Separating consumer code, provider code, and contract artifacts
+  - Preparing a local runtime environment with Docker when needed
+  - Pinning tool versions and matching reference documentation
+- level1: Pact Consumer
+  level2:
+  - Consumer test flow and how pact files are generated
+  - Configuring Pact JVM consumer tests with JUnit Jupiter
+  - Roles of @PactConsumerTest, @Pact, and @PactTestFor
+  - Describing HTTP interactions with the Pact Java DSL
+  - Receiving MockServer and binding its dynamic URL to the real client
+  - Testing real client code, serializers, and deserializers
+  - Asserting the data the client parsed from the response
+  - Testing how the client sends request bodies, query params, and headers
+  - Testing error status handling and empty-body responses
+  - Detecting mismatched requests and unexecuted interactions
+  - Generating, inspecting, and managing the pact output directory
+  - Avoiding hand-writing pact files or mocking out the real HTTP client
+- level1: Pact Matchers
+  level2:
+  - Matchers and example values in Pact
+  - Matching by exact value vs. by data type
+  - Regular expressions for paths, headers, and bodies
+  - Matching nested objects and handling unexpected fields
+  - Matching arrays element by element and bounding array sizes
+  - Empty arrays, ordering, and structural variations
+  - Distinguishing absent fields from fields with null values
+  - Date-time formats and specially structured values
+  - Distinguishing request matchers from response matchers
+  - Dynamic generators and provider-state-injected value expressions
+  - Matching message metadata
+  - Feature limits by Pact Specification version and library
+  - Reading matcher failures to adjust contracts with evidence
+- level1: Pact Provider
+  level2:
+  - Provider verification flow from a pact file
+  - Configuring Pact JVM provider verification with JUnit Jupiter
+  - Roles of @Provider, @TestTemplate, and PactVerificationContext
+  - Loading contracts from a local directory or Pact Broker
+  - Configuring HttpTestTarget and HttpsTestTarget
+  - Running the real provider on a dynamic port during verification
+  - Executing each interaction via verifyInteraction
+  - Comparing actual provider responses against consumer contracts
+  - Acceptable boundaries when stubbing downstream provider dependencies
+  - Tagging the provider version and publishing verification results
+  - Distinguishing local verification passes from evidence stored in the Broker
+- level1: Provider States
+  level2:
+  - What is a provider state precondition?
+  - Declaring given() on the consumer and handling @State on the provider
+  - Naming states after preparable data and scenarios
+  - Passing parameters to provider states
+  - Preparing existing, missing, and invalid data scenarios
+  - Generating dynamic IDs and returning values for provider-state expressions
+  - Configuring dependencies to trigger expected error responses
+  - Isolating data and cleaning up after each interaction
+  - Avoiding interaction chains that depend on execution order
+  - Restricting access to state setup endpoints or hooks
+- level1: Pact with Spring
+  level2:
+  - Choosing the right Pact integration for Spring Framework and Spring Boot
+  - Verifying over real HTTP in a Spring Boot application
+  - Verifying controllers with MockMvc when appropriate
+  - WebFlux and WebTestClient support scope by Pact version
+  - Choosing ApplicationContext scope in provider tests
+  - Wiring provider states into Spring test configuration
+  - Preserving production Jackson configuration and DTO mapping rules
+  - Testing consumers using RestClient, WebClient, or OpenFeign
+  - Handling test authentication and Spring Security filters
+  - Limits of verifying only controllers with mocked services
+- level1: Pact Messaging
+  level2:
+  - Producer and consumer roles in event contracts
+  - Asynchronous message contracts in Pact
+  - Defining message payloads, metadata, and matchers
+  - Feeding sample messages into the consumer's real message handler
+  - Verifying message-producing functions on the producer side
+  - Configuring MessageTestTarget and message provider methods
+  - Distinguishing payload contracts from Kafka or RabbitMQ integration tests
+  - Limits on guarantees for ordering, retries, acknowledgments, and delivery
+  - Synchronous request-response messages in Pact Specification V4
+  - Publishing and verifying message contracts in the same Broker lifecycle
+- level1: Pact Broker
+  level2:
+  - What evidence does Pact Broker store and link together?
+  - Distinguishing open-source Pact Broker from PactFlow
+  - Running a local Pact Broker and database with Docker
+  - Pacticipants, application versions, and contract content
+  - Publishing consumer pacts via build plugins or the Broker CLI
+  - Fetching contracts due for verification from the Broker
+  - Publishing verification results tied to the exact provider version
+  - Reading the Pact Matrix and integration dependency graph
+  - Distinguishing contract content changes from application version changes
+  - Webhooks triggering verification when contracts need checking
+  - Access authentication and permissions for publish, read, and admin
+- level1: Versions and Branches
+  level2:
+  - Identifying application versions with immutable commit hashes or build IDs
+  - Distinguishing app versions, contract versions, and Pact Specification versions
+  - Attaching branch names when publishing pacts and verification results
+  - Declaring the main branch for each pacticipant
+  - Development workflow on feature branches
+  - Distinguishing branches, tags, and environments in Pact Broker
+  - Risks of using 'latest' or non-unique version identifiers
+  - Reusing verification results when contract content has not changed
+  - Versioning rules when rebuilding the same source commit
+  - Managing older consumer versions still deployed or supported
+- level1: Contract Selection
+  level2:
+  - How consumer version selectors determine which contracts to verify
+  - Selecting contracts on the main branch
+  - Selecting deployed or released consumer versions
+  - Verifying feature branches without masking main-branch compatibility
+  - Pending pacts and their effect on provider build outcomes
+  - Work In Progress (WIP) pacts and includeWipPactsSince
+  - Relationship among pending pacts, WIP pacts, and provider branches
+  - Distinguishing regular verification runs from webhook-triggered runs
+  - Detecting empty selector sets or missed active consumers
+- level1: Safe Deployment Checks
+  level2:
+  - Why green tests alone still require a pre-deployment check
+  - can-i-deploy and the compatibility matrix of versions that will actually talk
+  - Checking a consumer before deploying to an environment
+  - Checking a provider against currently deployed consumers
+  - Distinguishing compatible, incompatible, and insufficient-evidence outcomes
+  - Recording record-deployment after a successful deployment
+  - Distinguishing deployments from releases with multiple supported versions
+  - Timing deployment recording during rolling deployments
+  - Rollbacks and recording the actual version running in an environment
+  - Managing multiple application instances or shared environments
+  - Waiting for fresh verification results without bypassing the deployment gate
+  - Limits of can-i-deploy when Broker deployment metadata is incomplete
+- level1: Spring Cloud Contract
+  level2:
+  - Workflow of contracts, generated verifier tests, and verified stubs
+  - Consumer-driven workflow with contracts stored in the provider repo
+  - Producer-driven workflow and aligning requirements with consumers
+  - Storing contracts inside the provider repo vs. a dedicated repository
+  - Configuring the Spring Cloud Contract Gradle plugin
+  - Configuring the Spring Cloud Contract Maven plugin
+  - Role of Contract Verifier and test dependencies
+  - Contract directory layout and naming conventions
+  - Running a minimal workflow from contract to passing test suite
+  - Comparing Spring Cloud Contract evidence against the Pact model
+- level1: HTTP Contract DSL
+  level2:
+  - Choosing Groovy DSL, YAML, or Java DSL by tooling support
+  - Declaring contract name, description, and grouping
+  - 'Describing requests: method, URL, query params, headers, and body'
+  - 'Describing responses: status, headers, and body'
+  - Consumer-side vs. producer-side values in the same contract
+  - Dynamic rules with regular expressions
+  - Body matchers and JSON assertion conditions
+  - Using external template files for request or response bodies
+  - Referencing request data in responses where supported
+  - Contracts for error responses and bodyless responses
+  - Arrays, nested elements, and optional fields in the DSL
+  - Assessing risks of ignored or in-progress contracts
+- level1: Generating Provider Tests
+  level2:
+  - How contracts are compiled into generated test classes
+  - Choosing the target test framework and test mode
+  - Setting up base test classes for generated tests
+  - Mapping contract directories to base test classes
+  - Configuring MockMvc and REST Assured in base classes
+  - Running against real HTTP vs. limits of mocked servlet mode
+  - Preparing domain fixtures for auto-generated tests
+  - Keeping contract logic intact instead of replacing it with disconnected manual assertions
+  - Inspecting generated test code without editing it manually
+  - Verifying the provider before publishing the stubs artifact
+- level1: Stub Runner
+  level2:
+  - How verified stubs differ from hand-written mocks
+  - Packaging contracts and WireMock mappings into a stubs JAR
+  - 'Stub coordinates: group, artifact, version, and classifier'
+  - Distinguishing CLASSPATH, LOCAL, and REMOTE stub modes
+  - Configuring @AutoConfigureStubRunner
+  - Fetching stubs from Maven repositories, Nexus, or Artifactory
+  - Binding dynamic ports and pointing clients to the running stub
+  - Testing consumers against provider-verified stubs
+  - Pinning stub versions and the risks of using '+' or latest
+  - Distinguishing standalone WireMock mocks from a full contract workflow
+  - Diagnosing missing, mismatched, or unverified stubs
+- level1: Messaging with Spring
+  level2:
+  - Input, output, and label model in messaging contracts
+  - Triggering output messages via method invocations
+  - Verifying an application receives a message and emits a reply
+  - Declaring destination, headers, and payload
+  - Setting up message verifiers in base test classes
+  - Integrating Spring Cloud Stream and test binder mechanisms
+  - Integrating Spring Integration when used by the application
+  - Checking Spring AMQP or JMS support by version
+  - Triggering labeled messages via Stub Runner
+  - Distinguishing messaging stubs from a real message broker
+  - Combining contract tests with transport tests using Testcontainers
+- level1: Specifications and Schemas
+  level2:
+  - OpenAPI for describing HTTP contracts and the need to verify implementations
+  - Validating actual requests and responses against a specification
+  - Detecting drift between an OpenAPI spec and a running service
+  - Limits of merely generating clients or servers from OpenAPI
+  - Checking OpenAPI changes for potential breaking incompatibilities
+  - JSON Schema for types, required fields, and nullability
+  - AsyncAPI for channels, operations, and message structures
+  - Avro and compatibility policies in Schema Registry
+  - Protobuf, gRPC, and the role of compatible contract plugins
+  - Bi-directional workflows with provider specs and separate test evidence
+  - Distinguishing schema compatibility from actual runtime integration compatibility
+- level1: Contract Evolution
+  level2:
+  - Backward compatibility and forward compatibility per communication direction
+  - Adding response fields and consumer deserializer tolerance
+  - Removing, renaming, or changing the type of a field
+  - Changing required fields, defaults, or nullability
+  - Extending enums and how consumers handle unknown values
+  - Changing status codes, headers, or error structures
+  - Changing units, formats, or semantics while the schema stays identical
+  - Changing pagination structure and result ordering
+  - Evolving event payloads while older consumers remain active
+  - Expand-migrate-contract evolution strategy
+  - Deployment ordering of consumers and providers in coordinated changes
+  - Retiring old contracts after confirming legacy consumers are decommissioned
+- level1: Test Data and Isolation
+  level2:
+  - Choosing sample data representative of real integration needs
+  - Using deterministic example values so contracts are reproducible and reviewable
+  - Isolating database and application state across interactions
+  - Controlling clocks, IDs, and random generators
+  - Avoiding dependencies on shared environments or production data
+  - Separating contract failures from network and external resource errors
+  - Handling short-lived tokens without altering communication contracts
+  - Keeping PII and real credentials out of contract artifacts
+  - Running tests in parallel with isolated ports, files, and fixtures
+- level1: CI/CD Pipelines
+  level2:
+  - 'Consumer pipeline: test, generate contracts, and publish with exact version'
+  - 'Provider pipeline: fetch contracts, verify, and publish results'
+  - Separating contract tests into a Gradle task or test suite
+  - Separating contract tests in the Maven lifecycle as needed
+  - Passing configuration and system properties to the right test JVM
+  - Designing webhooks while avoiding infinite build-trigger loops
+  - Attaching commit metadata and build URLs to verification evidence
+  - Placing can-i-deploy before actual deployment steps
+  - Recording deployments or releases after verified rollouts
+  - Managing CI secrets, Broker credentials, and artifact repository access
+  - Policies when the Broker is unreachable or evidence is missing
+  - Archiving reports, logs, and configs sufficient to reproduce failures
+- level1: Multi-Project Integration
+  level2:
+  - Organizing consumer and provider in a Gradle multi-project build
+  - Organizing contract modules and services in a Maven reactor
+  - Sharing build config while keeping consumer and provider identities separate
+  - Distributing stubs and contracts across independent repositories
+  - Checking Pact Specification compatibility across multiple languages
+  - Preventing shared DTO modules from hiding wire-format breaking changes
+  - Constraints when one consumer depends on many providers
+  - Contracts at API gateways and pass-through proxies
+  - Adoption plans for legacy systems and third-party services
+- level1: Troubleshooting
+  level2:
+  - Request mismatches on method, path, query params, or headers
+  - JSON payloads that look identical but differ in type, nullability, or structure
+  - Consumer test passes while the real HTTP client was never invoked
+  - Pact file not found or zero interactions found to verify
+  - Missing, misnamed, or improperly prepared provider states
+  - Dynamic port, base URL, or HTTP connection-reuse bugs
+  - Local verification succeeds but publishing results to Broker fails
+  - Selectors picking the wrong branch or missing deployed contracts
+  - can-i-deploy returning unknown or checking the wrong app version
+  - Misreading pending and WIP pact statuses
+  - Spring Cloud Contract failing to generate tests or matching the wrong base class
+  - Failing to resolve stubs artifact or using the wrong classifier
+  - Discrepancies between local workstation and CI from versions, classpath, or properties
+  - Collecting matcher reports and building a minimal reproduction
+- level1: Capstone Practice
+  level2:
+  - Building an order service and product catalog service pair
+  - Writing a Pact consumer test exercising the real client code
+  - Verifying the provider for existing and not-found data states
+  - Publishing both services and contracts to a local Pact Broker
+  - Simulating a breaking change and reading the matrix failure
+  - Executing a backward-compatible change across staged deployments
+  - Implementing the same HTTP scenario with Spring Cloud Contract
+  - Packaging and consuming stubs from an artifact repository
+  - Testing order-created events with messaging contracts
+  - Integrating pre-deployment verification into a test pipeline
+  - Assembling a dossier with contracts, versions, verification results, and matrix
+- level1: Operations and Governance
+  level2:
+  - Aligning on contract ownership across consumer and provider teams
+  - Reviewing contract changes alongside consumer and provider code changes
+  - Managing lifecycle, deprecation, and cleanup of obsolete contracts
+  - Operating Pact Broker with persistent storage, backups, and recovery
+  - Tracking unverified integrations and stale evidence
+  - Evaluating feedback speed, test stability, and maintenance cost
+  - Avoiding vanity metrics such as raw contract counts or pass rates
+  - Upgrading contract tools and verifying artifact compatibility
+  - Readiness checklist and roadmap for scaling contract testing adoption

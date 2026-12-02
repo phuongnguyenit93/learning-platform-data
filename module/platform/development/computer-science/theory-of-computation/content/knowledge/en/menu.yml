@@ -1,0 +1,376 @@
+menu:
+- level1: Overview
+  level2:
+  - 'What Theory of Computation Is and Its Three Questions: Representation, Solvability, Efficiency'
+  - Problems, Algorithms, Programs, and Models of Computation
+  - Formal Languages as Descriptions of Decision Problems
+  - Distinguishing Decision, Search, Optimization, and Counting Problems
+  - 'Three Pillars: Automata, Computability, and Complexity'
+  - Roles of State, Memory, and Computational Resources
+  - 'Terminology Map: Recognition, Decidability, Derivation, and Reduction'
+  - Theoretical Limits vs. Practical Limits of Computers
+  - Connections to Compilers, Verification, and Algorithm Design
+  - Learning Path and Mathematical Prerequisites
+- level1: Proof and Reasoning Tools
+  level2:
+  - Sets, Relations, Functions, and Composition in Computation Models
+  - Equivalence Relations, Equivalence Classes, and Partitions
+  - Propositions, Quantifiers, and Negating Statements
+  - Direct Proof, Proof by Contradiction, and Contrapositive
+  - Mathematical, String-Length, and Structural Induction
+  - Invariants and Proving Correctness of Computations
+  - Graphs, Paths, and Reachability Between Configurations
+  - Countable Sets, Enumerations, and Diagonalization
+  - Distinguishing Examples, Counterexamples, and General Proofs
+  - Reading Definitions, Theorems, and Applicability Conditions
+- level1: Strings and Languages
+  level2:
+  - Alphabets, Symbols, the Empty String, and String Length
+  - Prefixes, Suffixes, Substrings, Reversal, and String Powers
+  - String Concatenation and Fundamental Algebraic Laws
+  - The Set of All Strings Sigma*, Sigma+, and Canonical Ordering
+  - Finite, Infinite, Empty, and Empty-String-Containing Languages
+  - Union, Intersection, Difference, and Alphabet Complement
+  - Language Concatenation, Kleene Closure, and Positive Closure
+  - Language Reversal, Homomorphisms, and Inverse Homomorphisms
+  - Encoding Data as Strings and Representation Validity
+  - Describing Languages by Predicates, Grammars, and Recognizers
+- level1: Formal Grammars
+  level2:
+  - 'Grammar Components: Terminals, Variables, Productions, and Start Symbol'
+  - Derivation Steps, Multi-Step Derivations, and Generated Language
+  - Distinguishing Generated Languages from Sentential Forms
+  - Designing Productions from Recursive Language Structure
+  - The Chomsky Hierarchy and Production Rules per Type
+  - Regular Grammars and Finite Memory
+  - Context-Free Grammars and Nested Structure
+  - Context-Sensitive Grammars and Linear Bounded Automata
+  - Unrestricted Grammars and Turing Machines
+  - Strict Inclusions and Where Decidable Languages Sit
+  - Empty Strings and Conventions in the Chomsky Hierarchy
+- level1: Finite Automata
+  level2:
+  - Intuition for States and Bounded Memory
+  - 'DFA Definition: States, Alphabet, and Transition Function'
+  - Start State, Accepting States, and Trap States
+  - Representing DFAs with State Diagrams and Transition Tables
+  - Extended Transition Function and Whole-String Acceptance
+  - Designing DFAs for Prefixes, Suffixes, and Substrings
+  - Designing DFAs for Modular Counting and Parity
+  - Product Construction for Combining Multiple Conditions
+  - Completing the Transition Function Before Complementing
+  - Proving DFA Correctness with State Invariants
+  - Unreachable States and Common DFA Design Mistakes
+- level1: Nondeterministic Finite Automata
+  level2:
+  - Nondeterminism as Existence of an Accepting Path
+  - NFA Definition and Set-Valued Transition Functions
+  - Dead Branches, Multiple Branches, and Acceptance Criteria
+  - Epsilon Transitions and Computing Epsilon-Closure
+  - Simulating NFAs via Active State Sets
+  - Converting NFA to DFA via Subset Construction
+  - Converting Epsilon-NFA to DFA and Handling Empty Sets
+  - Proving Equivalence of DFAs and NFAs
+  - Exponential State Blowup During Determinization
+  - Designing NFAs by Composing Smaller Automata
+  - Distinguishing Formal Nondeterminism from Randomness and Parallelism
+- level1: Regular Expressions
+  level2:
+  - Regular Expression Syntax and Meaning of Empty Set, Epsilon, and Symbols
+  - 'Operator Precedence: Union, Concatenation, and Kleene Star'
+  - Interpreting Regular Expressions as Languages
+  - Algebraic Identities and Expression Simplification
+  - Building Epsilon-NFAs from Regexes with Thompson's Construction
+  - Converting Automata to Regexes via State Elimination
+  - Generalized NFAs (GNFA) and Updating Transition Labels
+  - Arden's Lemma and Language Equations
+  - Kleene's Theorem Unifying DFAs, NFAs, and Regular Expressions
+  - Formal Regular Expressions vs. Extended Library Regex Syntax
+  - Why Backreferences Exceed Regular Language Expressiveness
+- level1: Regular Languages
+  level2:
+  - Closure Under Union, Intersection, and Complement
+  - Closure Under Difference, Reversal, Concatenation, and Kleene Star
+  - Closure Under Homomorphism and Inverse Homomorphism
+  - Deciding Membership via Automaton Simulation
+  - Testing Emptiness via Reachability
+  - Testing Finiteness and Infiniteness via Useful Cycles
+  - Testing Equivalence, Inclusion, and Universality
+  - Finding Distinguishing Strings Between Two Automata
+  - The Pumping Lemma for Regular Languages and Quantifier Order
+  - Choosing Strings and Covering All Splits in Non-Regularity Proofs
+  - Using Closure Properties to Prove Non-Regularity
+  - Why Satisfying the Pumping Condition Does Not Imply Regularity
+- level1: DFA Minimization
+  level2:
+  - Distinguishable States and Suffix Languages
+  - The Myhill-Nerode Relation on Prefixes
+  - The Myhill-Nerode Theorem and Equivalence Class Counts
+  - Proving Lower Bounds on Required State Counts
+  - Removing Unreachable States Before Minimization
+  - The Table-Filling (Pair-Marking) Algorithm
+  - Partition Refinement and Hopcroft's Algorithm
+  - Constructing the Quotient DFA from Equivalence Classes
+  - Uniqueness of the Minimal DFA Up to State Renaming
+  - Using Infinitely Many Distinguishable Prefixes to Prove Non-Regularity
+  - Comparing the Pumping Lemma with the Myhill-Nerode Method
+- level1: Applied Finite-State Models
+  level2:
+  - Modeling Protocols and Object Lifecycles with States
+  - Mealy Machines, Moore Machines, and Transition vs. State Outputs
+  - Mealy-Moore Conversion and Output Timing Conventions
+  - 'Lexical Analysis: Token Recognition and Longest-Match Rules'
+  - Resolving Priority Across Competing Token Patterns
+  - State-Set Simulation vs. Backtracking in Pattern Matching
+  - Why Finite Memory Cannot Count Arbitrarily Deep Nesting
+  - Reachability, Error States, and Finite-State Model Checking
+  - State Products and the State-Space Explosion Problem
+  - Choosing DFA, NFA, or Regex for a Given Requirement
+- level1: Context-Free Grammars
+  level2:
+  - CFG Definition and Single-Variable Left-Hand Sides
+  - Designing CFGs for Balance, Nesting, and Symmetry
+  - Leftmost, Rightmost Derivations, and Parse Trees
+  - Relationship Between Parse Trees and Derived Strings
+  - Ambiguous Grammars and Multiple Parse Trees
+  - Precedence, Associativity, and Disambiguating Expressions
+  - Inherently Ambiguous Languages and Grammar Rewrite Limits
+  - Left Recursion and Its Impact on Parsing Strategies
+  - Generating Symbols, Reachable Symbols, and Useless Symbols
+  - Epsilon Productions, Nullable Variables, and Preserving Empty Strings
+  - Unit Productions and Grammar Simplification
+- level1: Normal Forms and Parsing
+  level2:
+  - Chomsky Normal Form (CNF) and the Empty-String Exception
+  - Steps to Convert a CFG to Chomsky Normal Form
+  - Greibach Normal Form (GNF) and Leading Terminals
+  - The CYK Algorithm and Dynamic Programming Tables
+  - Proving CYK Correctness and Time Complexity Analysis
+  - Reconstructing Parse Trees from a CYK Table
+  - Earley Parsing Intuition for Arbitrary CFGs
+  - FIRST, FOLLOW Sets, and LL(1) Prediction Conditions
+  - Eliminating Left Recursion, Left Factoring, and Transformation Limits
+  - LR Parsing Intuition and Shift-Reduce / Reduce-Reduce Conflicts
+  - Distinguishing Context-Freeness from Parser-Specific Determinism
+- level1: Pushdown Automata
+  level2:
+  - Why a Stack Matches Nested Structures
+  - 'PDA Definition: States, Input, Stack, and Transitions'
+  - Instantaneous Descriptions and Tracing Executions
+  - Epsilon Transitions, Bottom-of-Stack Markers, and Push/Pop
+  - Acceptance by Final State vs. Empty Stack
+  - Equivalence of Both Acceptance Modes for Nondeterministic PDAs
+  - Building PDAs for Balanced Parentheses and a^n b^n
+  - Building PDAs for Palindromes and Nondeterministic Midpoint Guessing
+  - Converting CFGs to PDAs by Simulating Derivations
+  - Idea Behind Converting PDAs to CFGs
+  - 'DPDA vs. NPDA: How Nondeterminism Increases Power'
+  - Why Acceptance Conventions Matter for Deterministic PDAs
+- level1: Context-Free Languages
+  level2:
+  - Closure of CFLs Under Union, Concatenation, Kleene Star, and Reversal
+  - Closure of CFLs Under Homomorphism and Inverse Homomorphism
+  - Intersection with Regular Languages via PDA-DFA Product
+  - Non-Closure of CFLs Under General Intersection and Complement
+  - The Pumping Lemma for CFLs and the Five-Part Split
+  - Choosing Strings and Analyzing Both Pumped Segments
+  - Proving a^n b^n c^n Is Not Context-Free
+  - Ogden's Lemma and Distinguishing Marked Positions
+  - Deciding Emptiness, Finiteness, and Membership for CFLs
+  - Undecidability of CFG Equivalence, Inclusion, and Universality
+  - Undecidability of Checking CFG Ambiguity
+  - Deterministic Context-Free Languages (DCFL) and Boundaries
+- level1: Turing Machines
+  level2:
+  - From Finite Memory and Stacks to a Read-Write Tape
+  - Turing Machine Definition and Component Roles
+  - Tape Head, Blank Symbols, State Transitions, and Head Movement
+  - Configurations, Single Computation Steps, and Computation Histories
+  - Accepting, Rejecting, and Looping Forever
+  - High-Level Descriptions vs. Low-Level Transition Tables
+  - 'Tape Techniques: Marking, Scanning, Copying, and Matching'
+  - A Turing Machine for a^n b^n c^n
+  - Subroutines and Composing Multi-Phase Computations
+  - Proving Termination and Language Correctness
+  - Distinguishing Language Recognition from Function Computation
+- level1: Models of Computation
+  level2:
+  - Multi-Tape Turing Machines and Single-Tape Simulation
+  - Doubly-Infinite Tapes, Multi-Track Tapes, and Equivalent Variants
+  - Nondeterministic Turing Machines and Breadth-First Simulation
+  - Enumerators and Equivalence to Turing-Recognizable Languages
+  - Universal Turing Machines and Programs as Data
+  - The Church-Turing Thesis and Why It Differs from a Theorem
+  - Primitive Recursive Functions, Minimization, and Partial Computable Functions
+  - Introduction to Lambda Calculus, Substitution, and Beta-Reduction
+  - Register Machines, RAM Models, and Mutual Simulation
+  - Equal Computability Power vs. Different Simulation Costs
+  - Linear Bounded Automata (LBA) and Context-Sensitive Languages
+- level1: Decidability
+  level2:
+  - Decidable Languages and Total Halting Deciders
+  - Turing-Recognizable Languages and Non-Termination Outside the Language
+  - Co-Turing-Recognizable Languages and the Role of Complements
+  - 'Theorem: Decidable If and Only If Recognizable and Co-Recognizable'
+  - 'Dovetailing: Interleaving Multiple Simulations'
+  - Closure Properties of Decidable Languages
+  - Closure Properties and Limits of Recognizable Languages
+  - Encodings <M>, <M, w>, and Handling Malformed Encodings
+  - Deciding Membership, Emptiness, and Equivalence for DFAs
+  - Deciding Membership and Emptiness for CFGs
+  - Problems About Program Descriptions vs. Running a Fixed Input
+- level1: Undecidability
+  level2:
+  - Counting Programs and Why Unrecognizable Languages Exist
+  - The Acceptance Problem A_TM and Proving Recognizability
+  - Self-Referential Proof That A_TM Is Undecidable
+  - The Halting Problem HALT_TM vs. the Acceptance Problem
+  - The Diagonal Language and Diagonalization Technique
+  - Why the Complement of A_TM Is Not Turing-Recognizable
+  - The Emptiness Problem E_TM and Equivalence Problem EQ_TM
+  - The All-Inputs Halting Problem (ALL_TM)
+  - Post Correspondence Problem (PCP) and Encoding Computation Histories
+  - Undecidability Results for CFGs via Reduction from PCP
+  - Distinguishing Undecidable Problems from Unknown Algorithms
+  - Fundamental Limits of Automated Testing and Program Analysis
+- level1: Computability Reductions
+  level2:
+  - Reduction as Transforming a Known Problem into a Target Problem
+  - Mapping Reducibility via Total Computable Functions
+  - Correct Reduction Direction in Undecidability Proofs
+  - Proving the Biconditional Membership Equivalence
+  - Constructing a New Machine from a Given Machine-Input Pair
+  - Propagating Decidability and Recognizability via Reductions
+  - Proving Unrecognizability Using Complements
+  - Turing Reductions and Oracle Turing Machines
+  - Comparing Mapping Reductions with Turing Reductions
+  - 'Pitfall: Calling a Non-Existent Decider Inside the Reduction Function'
+  - 'Pitfall: Confusing Correct Encoding with Halting of the Transformation'
+- level1: Theorems and Limits
+  level2:
+  - Semantic Properties of Languages Recognized by Machines
+  - Rice's Theorem and the Non-Triviality Condition
+  - Applying Rice's Theorem to Emptiness, Finiteness, and Regularity
+  - Why Rice's Theorem Does Not Apply to Syntactic or Runtime Properties
+  - Limits of Rice's Theorem for Classifying Recognizability
+  - The Recursion Theorem and Fixed Points of Program Transformations
+  - Self-Reference, Quines, and Theoretical Implications
+  - The Busy Beaver Function and Uncomputable Growth
+  - Relativized Problems with Oracles and the Turing Jump
+  - The Arithmetical Hierarchy via Quantifiers over Decidable Predicates
+  - Connections and Differences Between Undecidability and Incompleteness
+  - What Undecidability Results Do Not Claim About Fixed Instances
+- level1: Measuring Complexity
+  level2:
+  - From Solvability to Resource Requirements
+  - Input Size and Data Encoding Costs
+  - Binary Encoding, Unary Encoding, and Pseudo-Polynomial Algorithms
+  - Time Functions, Space Functions, and Worst-Case Analysis
+  - Big-O, Big-Omega, Big-Theta Notation, and Common Growth Rates
+  - Turing Machine Costs vs. RAM Model Assumptions
+  - TIME, NTIME, SPACE, and NSPACE
+  - Determinization Overhead and Cross-Model Simulation Costs
+  - Algorithm Complexity vs. Problem Complexity
+  - Upper Bounds, Lower Bounds, and the Role of Reductions
+  - Numeric Parameters, Bit Length, and Value Magnitude
+  - Constructibility Conditions in Hierarchy Theorems
+- level1: P, NP, and Certificates
+  level2:
+  - Class P and the Significance of Polynomial Time
+  - Class NP via Nondeterministic Turing Machines
+  - Defining NP via Polynomial-Time Verifiers and Certificates
+  - Proving Equivalence of the Two Definitions of NP
+  - Why Verifiers Must Run in Polynomial Time in Original Input Size
+  - 'SAT, CNF, and 3-SAT: Variables, Literals, Clauses, and Assignments'
+  - Certificate Examples for SAT, Hamiltonian Path, and Graph Coloring
+  - Why Finding a Solution Differs from Verifying a Solution
+  - P Subset of NP and the P vs. NP Question
+  - Class coNP and Certificates for No-Instances
+  - Open Questions Relating P, NP, and coNP
+  - Search-to-Decision Self-Reduction
+  - Distinguishing Theoretical Nondeterminism from Random Guessing
+- level1: NP-Completeness
+  level2:
+  - Polynomial-Time Many-One Reductions
+  - NP-Hard, NP-Complete, and the NP Membership Requirement
+  - Correct Reduction Direction for Proving NP-Hardness
+  - Preserving Answers and Bounding Output Size Polynomially
+  - Transitivity of Reductions and Building Proof Chains
+  - The Cook-Levin Theorem and Encoding Computation Tableaus
+  - Reducing SAT to 3-SAT with Auxiliary Variables
+  - Reducing 3-SAT to CLIQUE via Compatible Literal Gadgets
+  - Reductions Among CLIQUE, Independent Set, and Vertex Cover
+  - 'Hamiltonian Path and TSP: Decision vs. Optimization'
+  - SUBSET SUM, KNAPSACK, and Weak vs. Strong NP-Completeness
+  - 3-PARTITION and the Role of Encoding in Strong NP-Completeness
+  - 'Pitfall: Assuming NP-Completeness Just Because No Fast Algorithm Is Known'
+  - Why NP-Hard Does Not Imply NP-Complete or Undecidable
+- level1: Space Complexity
+  level2:
+  - Classes L, NL, PSPACE, and NPSPACE
+  - Read-Only Input Tapes, Work Tapes, and Measuring Space
+  - Memory Reuse and Time-Space Relationships
+  - Space-Bounded Configurations and Configuration Graphs
+  - Directed Path Reachability and NL-Completeness
+  - Log-Space Reductions and Why Logarithmic Space Is Used
+  - 'Savitch''s Theorem: Simulating Nondeterministic Space Deterministically'
+  - 'The Immerman-Szelepcsenyi Theorem: NL Equals coNL'
+  - PSPACE Equals NPSPACE and Its Consequences
+  - Quantified Boolean Formulas (TQBF) and PSPACE-Completeness
+  - Alternating Games and Polynomial-Space Evaluation
+  - Known Relationships Among P, NP, and PSPACE
+- level1: Complexity Hierarchies
+  level2:
+  - EXPTIME, NEXPTIME, and EXPSPACE
+  - Time Hierarchy Theorems and Known Separation Results
+  - Space Hierarchy Theorems and Technical Constructibility Conditions
+  - Why P != EXPTIME Does Not Resolve P vs. NP
+  - The Polynomial Hierarchy via Existential and Universal Quantifiers
+  - Levels Sigma_k^P, Pi_k^P, and Polynomial Hierarchy Collapse
+  - Alternation and Its Equivalence to PSPACE
+  - Ladner's Theorem and NP-Intermediate Problems If P != NP
+  - Oracle Worlds and Limits of Relativizing Proofs
+  - 'Proof Barriers: Natural Proofs and Algebrization Overview'
+  - Reading Inclusion Diagrams Without Treating Open Problems as Theorems
+- level1: Randomized Computation
+  level2:
+  - Probabilistic Turing Machines and Branching Probabilities
+  - Monte Carlo vs. Las Vegas Algorithms and Guarantee Types
+  - RP, coRP, and One-Sided Error
+  - BPP and Bounded Two-Sided Error
+  - ZPP and Expected Polynomial Time
+  - Probability Amplification via Independent Repetition
+  - Majority Voting, Union Rules, and Choosing Amplification Methods
+  - Why Nondeterminism Does Not Imply High Success Probability
+  - Polynomial Identity Testing as a Randomized Example
+  - Known and Open Relationships Among P, BPP, and NP
+  - Derandomization and Pseudorandom Generators
+- level1: Advanced Topics
+  level2:
+  - Boolean Circuits, Circuit Size, and Circuit Depth
+  - Uniform vs. Non-Uniform Circuit Families and Class P/poly
+  - 'Counting Problems, #P, and Counting Satisfying Assignments'
+  - Decision Existence Checks vs. Counting Solutions
+  - Optimization Problems, Approximation Ratios, and Guarantees
+  - The PCP Theorem Idea and Hardness of Approximation
+  - 'Parameterized Complexity: Parameter k, FPT, and XP'
+  - Exponential in Parameter k vs. Exponential in Input Size
+  - Quantum Computing, Qubits, and Class BQP Overview
+  - Why Quantum Computers Do Not Make the Halting Problem Decidable
+  - Distinguishing Proven Results, Conjectures, and Open Research
+- level1: Practice and Synthesis
+  level2:
+  - Selecting the Weakest Model Sufficient for a Language
+  - Translating a Text Specification into Strings, Languages, and Decision Problems
+  - Designing a DFA, Converting an NFA, and Testing on Shared Strings
+  - Minimizing a DFA and Finding Counterexamples Between Different Models
+  - Designing Both a CFG and a PDA for a Nested Language
+  - Running the CYK Table and Reconstructing a Parse Tree
+  - Proving Non-Regularity or Non-Context-Freeness with the Right Tool
+  - Designing a Turing Machine and Checking Its Termination Argument
+  - Constructing a Complete Undecidability Proof by Reduction
+  - Constructing a Complete NP-Completeness Proof Including NP Membership
+  - Classifying Problems by Decidability, Time, and Space Bounds
+  - Spotting Quantifier Errors, Reversed Reductions, and Overclaims
+  - Cross-Referencing Models, Language Classes, and Complexity Classes
+  - End-to-End Synthesis Exercise from Problem Spec to Formal Bounds

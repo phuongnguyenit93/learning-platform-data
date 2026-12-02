@@ -1,0 +1,383 @@
+menu:
+- level1: Flyway Overview
+  level2:
+  - What Flyway Is and Database Schema Change Management
+  - Relationship Between Migrations, Application Code, and Database State
+  - From Manual SQL Scripts to Controlled Migration Workflows
+  - 'Core Components: Migrations, Runner, and Schema History Table'
+  - 'Learning Path: Authoring, Validating, Deploying, and Troubleshooting'
+  - Flyway Scope vs. ORMs, Schema Diff Tools, and Backups
+  - 'Execution Models: App Startup, Standalone Jobs, and CI/CD'
+  - Choosing Versions, Editions, and License-Gated Features
+- level1: Database Schema Foundations
+  level2:
+  - Databases, Schemas, Catalogs, and Managed Objects
+  - DDL, DML, and How Schema Changes Impact Existing Data
+  - Locks, Transactions, and DDL Rollback Limits by Database Engine
+  - Primary Keys, Foreign Keys, Indexes, and Integrity Constraints
+  - Object Ownership, Migration Accounts, and Application Accounts
+  - Dependency Ordering Across Tables, Views, Functions, and Procedures
+  - Baselines, Schema Drift, and Environment Reproducibility
+  - Preconditions Before Applying Migrations to Production Data
+- level1: Lab Environment Setup
+  level2:
+  - Selecting a Database Engine and Pinning Versions for Practice
+  - Provisioning an Isolated Database with Docker Compose
+  - Preparing JDBC Drivers and Database Support Modules
+  - Installing and Verifying the Flyway CLI
+  - Connecting via JDBC URL, Username, and Credentials
+  - Organizing Migration Directories and Initial Configuration Files
+  - Isolating Lab Databases from Protected Environments
+  - Verifying Connectivity, Target Schema, and Privileges Before First Run
+- level1: Your First Migration
+  level2:
+  - Creating Your First Table-Creation Migration
+  - Inspecting Discovered Migrations Before Execution
+  - Running migrate and Observing Database Changes
+  - Inspecting the Schema History Table After the First Run
+  - Re-Running migrate When No Pending Migrations Exist
+  - Adding an Alter-Table Migration and Observing Execution Order
+  - Rebuilding a Clean Database from the Same Migration Set
+  - Reconciling Source Scripts, Execution Logs, and Live Schema
+- level1: Migration Types
+  level2:
+  - 'Versioned Migrations: Purpose and Lifecycle'
+  - 'Repeatable Migrations: Purpose and Re-Execution Triggers'
+  - 'Undo Migrations: Purpose and Edition Requirements'
+  - 'Baseline Migrations: Purpose and Edition Requirements'
+  - Distinguishing the baseline Command from Baseline Migrations
+  - 'SQL vs. Java Migrations: Selection Criteria'
+  - Dependencies and Execution Order Across Migration Types
+  - Choosing Migration Types for Tables, Reference Data, Views, and Routines
+- level1: Naming Conventions
+  level2:
+  - 'Filename Structure: Prefix, Version, Separator, and Description'
+  - Numeric Multi-Part Versions and Comparison Rules
+  - Sequential Numbering vs. Timestamp Versioning Strategies
+  - Prefixes and Suffixes for SQL Migrations
+  - Naming Repeatable Migrations Without Version Numbers
+  - Naming Undo Migrations Corresponding to Forward Migrations
+  - Java Migration Naming and Class Discovery Rules
+  - Handling Duplicate Versions, Invalid Names, and Ignored Files
+  - Writing Readable, Stable Descriptions Friendly to Git History
+- level1: Locations and Resource Resolution
+  level2:
+  - Configuring Filesystem and Classpath Locations
+  - Organizing Multiple Directories and Controlling Scan Scope
+  - Packaging Migrations in Application Resources and JARs
+  - File Encoding, Unicode Characters, and Line Endings
+  - Ensuring Execution Order Is Independent of Filesystem Listing
+  - Separating Engine-Specific Migrations Without Accidental Loading
+  - Packaging Migrations Together with Application Releases
+  - Diagnosing Missing Migrations in Deployed Environments
+- level1: Schema History Table
+  level2:
+  - Role and Schema of flyway_schema_history
+  - Meaning of version, description, type, and script Columns
+  - checksum, installed_by, installed_on, and success Columns
+  - installed_rank and Its Relationship to Migration Versions
+  - Reading Migration States via the info Command
+  - Distinguishing Pending, Success, Failed, and Anomalous States
+  - Missing, Future, Out of Order, and Outdated Repeatable States
+  - Customizing the History Table Name and Target Schema
+  - Limits of the History Table in Verifying Actual Database Schema
+- level1: Core Flyway Commands
+  level2:
+  - 'info: Inspecting Migrations and Database State'
+  - 'migrate: Applying Pending Migrations per Configuration'
+  - 'validate: Verifying Local Migrations Against Recorded History'
+  - 'baseline: Recording an Initial Marker for Existing Databases'
+  - 'repair: Fixing Schema History Metadata Within Allowed Scope'
+  - 'clean: Dropping Objects in Configured Schemas'
+  - 'undo: Reverting Migrations Where Version and Edition Support It'
+  - Inspecting Command Arguments, Output Formats, and Exit Codes
+  - Designing Check-and-Execute Command Sequences for Operations
+- level1: Flyway Configuration
+  level2:
+  - Configuration Sources and Precedence Order by Tool
+  - TOML vs. Properties Configuration Files by Flyway Version
+  - Environment Variables, CLI Flags, and Default Values
+  - url, user, password, and JDBC Connection Settings
+  - schemas, defaultSchema, createSchemas, and table Settings
+  - locations, encoding, and Migration Naming Options
+  - target, outOfOrder, baselineVersion, and baselineDescription
+  - validateOnMigrate, cleanDisabled, and Safety Flags
+  - Managing Shared Configs vs. Environment-Specific Overrides
+  - Inspecting Effective Config Without Leaking Credentials
+- level1: Designing SQL Migrations
+  level2:
+  - Scoping Each Migration to One Clear, Cohesive Change
+  - Creating and Altering Tables in Dependency Order
+  - Adding Columns, Default Values, and NOT NULL Constraints
+  - Renaming Columns, Changing Data Types, and Checking Compatibility
+  - Adding Foreign Keys, Unique Constraints, and Check Constraints
+  - Creating, Altering, and Dropping Indexes
+  - Managing Views, Functions, Procedures, and Triggers
+  - Separating DDL, Data Backfills, and Operational Scripts
+  - Limits of IF EXISTS / IF NOT EXISTS for Detecting Schema Drift
+  - Reviewing Scripts for Determinism, Lock Impact, and Recoverability
+- level1: Transactions and Locking
+  level2:
+  - Transaction Boundaries During Flyway Execution
+  - Transactional DDL vs. Implicit Auto-Commit by Database Engine
+  - Mixing Transactional and Non-Transactional Statements
+  - Configuring executeInTransaction by Scope and Version
+  - 'group and mixed Settings: Purpose, Conditions, and Limits'
+  - Distributed Locking Across Concurrent Flyway Processes
+  - DDL Locks and Impact on Live Application Queries
+  - Lock Timeouts, Statement Timeouts, and Connection Timeouts
+  - Transaction Rollback vs. Post-Deployment Data Recovery
+- level1: Validation and Checksums
+  level2:
+  - How Checksums Detect Edits to Applied Migrations
+  - Immutability Rule for Released Migrations
+  - Editing Pending Migrations vs. Already-Applied Migrations
+  - Checksum Mismatch Errors and Tracing the Source of Change
+  - Missing, Renamed, and Duplicate-Version Migrations
+  - Validation Behavior for Repeatable Migrations and Placeholders
+  - Configuring ignoreMigrationPatterns for Permitted Exceptions
+  - Enabling validateMigrationNaming to Catch Invalid Filenames
+  - Comparing Schema History Across Environments Before Remediating
+  - History Validation vs. True Schema Drift Detection
+- level1: Baselining Existing Databases
+  level2:
+  - Assessing an Existing Database Before Adopting Flyway
+  - Inventorying Existing Schemas, Data, and Unmanaged Changes
+  - Choosing baselineVersion and Subsequent Versioning Conventions
+  - Running an Explicit baseline and Inspecting History
+  - 'baselineOnMigrate: Behavior, Conditions, and Misconfiguration Risks'
+  - Generating Initial Migration Scripts for Empty Environments
+  - Baseline Migrations for Collapsing Long Migration Chains
+  - Reconciling Baselined Environments with Freshly Built Databases
+  - Onboarding Legacy Databases While Preserving Data and Auditability
+- level1: Repeatable Migrations
+  level2:
+  - When to Use Repeatable Instead of Versioned Migrations
+  - Execution Order of Repeatables After Pending Versioned Migrations
+  - Ordering Between Repeatable Migrations and Object Dependencies
+  - Checksum Changes and Re-Execution Triggers
+  - Writing Idempotent Scripts Safe for Repeated Execution
+  - Managing Views, Functions, and Procedures as Repeatable Migrations
+  - Reference Data and Risks of Overwriting Valid Runtime Changes
+  - Using Placeholders to Intentionally Force Repeatable Re-Runs
+  - Troubleshooting Unexpected Repeatable Re-Executions
+- level1: Placeholders and Script Parameterization
+  level2:
+  - How Placeholder Replacement Works in SQL Migrations
+  - Shared Placeholders vs. Environment-Specific Values
+  - Prefixes, Suffixes, and Toggling Placeholder Replacement
+  - Built-in Flyway Default Placeholders and Support Scope
+  - Distinguishing Flyway Placeholders from JDBC Bind Parameters
+  - Quoting Rules for Identifiers, Literals, and Special Values
+  - Avoiding Secrets or Untrusted Input in Migration Scripts
+  - Per-Script Configuration Files (.conf) in Supported Versions
+  - Preserving Auditability and Reproducibility with Parameterized Scripts
+- level1: Java-Based Migrations
+  level2:
+  - When to Choose Java Migrations for Complex Data Transformations
+  - Implementing BaseJavaMigration and migrate(Context)
+  - Using the Flyway-Provided JDBC Connection
+  - Connection Lifecycle, JDBC Resources, and Transaction Control
+  - Batch Reading and Updating Within Bounded Memory
+  - Determinism and External Dependencies in Java Migrations
+  - Checksums for Java Migrations and Change-Detection Strategies
+  - Packaging, Class Discovery, and Dependency Management
+  - Testing Java Migrations Against the Target Database
+  - Risks of Calling External Services or Reusing App Domain Logic
+- level1: Callbacks and Extensibility
+  level2:
+  - What Callbacks Are and Flyway Lifecycle Events
+  - SQL Callbacks and Event-Based Naming Conventions
+  - Java Callbacks and Programmatic Registration
+  - Execution Order, Transaction Scope, and Callback Failure Impact
+  - Distinguishing Callbacks from Versioned Migrations
+  - Using Callbacks for Pre-Flight Checks and Post-Run Auditing
+  - Avoiding Hidden Schema or Data Mutations in Callbacks
+  - 'Custom Migration Resolvers and Executors: Use Cases and Support'
+  - Testing Custom Extensions Across Flyway Upgrades
+- level1: Build Tools and Execution Integrations
+  level2:
+  - Running Migrations with the Flyway CLI
+  - Integrating the Flyway Maven Plugin with Maven Lifecycles
+  - Integrating the Flyway Gradle Plugin and Task Configuration
+  - 'Using the Flyway Java API: configure, load, and migrate'
+  - Inspecting info, validate, and migrate Results via Java API
+  - Running Flyway in Containers with Mounted Migration Scripts
+  - Separating Build Plugin Classpaths from Application Classpaths
+  - Keeping Flyway Versions and Configs Consistent Across Tools
+  - Choosing a Single Execution Owner to Avoid Duplicate Runs
+- level1: Spring Boot Integration
+  level2:
+  - How Spring Boot Auto-Configures Flyway by Version
+  - Declaring Flyway Dependencies, JDBC Drivers, and DB Modules
+  - Configuring spring.flyway Properties and Target DataSource
+  - Classpath Migrations Under db/migration
+  - Separating Flyway Migration Credentials from Runtime App Credentials
+  - Interaction Between Flyway, JPA, and Hibernate ddl-auto
+  - Interaction with schema.sql, data.sql, and Initialization Order
+  - Profile-Specific Configuration for Dev, Test, and Production
+  - Customizing Startup Execution with FlywayMigrationStrategy
+  - Coordinating Migrations Across Multiple App Instances at Startup
+  - When to Move Migrations Out of Application Startup
+- level1: Database Engine Specifics
+  level2:
+  - Database Engine, Driver, and Flyway Version Compatibility Matrix
+  - 'PostgreSQL: Schemas, search_path, and Non-Transactional Statements'
+  - 'MySQL and MariaDB: Implicit DDL Commits, Identifiers, and Syntax'
+  - 'SQL Server: Schemas, GO Batch Separators, and Dependencies'
+  - 'Oracle: Schemas, Privileges, Sequences, and PL/SQL Blocks'
+  - H2 in Tests vs. Production Database Engine Differences
+  - Case Sensitivity, Identifier Quoting, and Name Length Limits
+  - Collation, Timezone, and Data Type Differences
+  - Organizing Multi-Database Migrations Cleanly
+  - Verifying Behavior Against the Exact Target Engine Version
+- level1: Multi-Schema and Multi-Tenant Migrations
+  level2:
+  - Managing Multiple Schemas Within a Single Database
+  - Choosing defaultSchema and History Table Placement
+  - Shared History Table vs. Per-Schema History Tables
+  - Schema Creation and Privileges for Migration Accounts
+  - Schema-per-Tenant vs. Database-per-Tenant Migration Models
+  - Orchestrating Migration Rollouts Across Many Tenants
+  - Detecting Lagging Tenants and Partial Fleet Rollout States
+  - Controlling Concurrency, Locks, and Load Across Tenant Migrations
+  - Multi-Tenancy vs. Multiple Application DataSources
+  - Guards to Prevent Migrating the Wrong Schema or Tenant
+- level1: Data Migrations and Backfills
+  level2:
+  - Reference Data vs. Seed/Sample Data vs. Transactional Data
+  - Environment-Specific Seed Data and Avoiding Test Data Leaks
+  - Backfilling New Columns While Keeping the App Online
+  - Batching Updates to Avoid Long-Running Transactions and Locks
+  - Deciding Between Flyway Backfills vs. Out-of-Band Batch Jobs
+  - Designing Resumable Data Migration Tasks
+  - Reconciling Row Counts, Completeness, and Constraints Post-Migration
+  - Protecting User-Generated Data from Overwrites
+  - Handling Sensitive Data in Migrations and Test Fixtures
+- level1: Branching and Release Workflows
+  level2:
+  - Coordinating Concurrent Migration Authoring Across Teams
+  - Resolving Version Collisions When Merging Branches
+  - Renumbering Rules for Unreleased Migrations
+  - Long-Lived Branches and Late-Arriving Migrations
+  - 'outOfOrder: Purpose, Enabling Conditions, and History Impact'
+  - 'target: Controlling the Target Migration Version per Release'
+  - Database Hotfixes and Back-Porting to Main Branches
+  - Keeping Migration Sets Consistent Across Release Branches
+  - Pull Request Review Checklist for Database Migrations
+  - Retiring Old Migrations Without Breaking History Validation
+- level1: Testing Migrations
+  level2:
+  - Testing Fresh Database Provisioning from All Migrations
+  - Testing Incremental Upgrades from Previous Release Versions
+  - Testing Against Representative Datasets and Real Constraints
+  - JUnit and Testcontainers for Testing Against the Target Engine
+  - Asserting Tables, Columns, Indexes, and Constraints Post-Migration
+  - Testing Repeatable Migrations, Java Migrations, and Callbacks
+  - Testing Mid-Migration Failures and DDL Rollback Behavior
+  - Testing Concurrent Execution and Lock Contention
+  - Testing Application Compatibility Before and After Schema Changes
+  - Keeping Migration Test Environments Isolated and Reproducible
+- level1: CI/CD Pipelines
+  level2:
+  - Linting Migration Names, Versions, and SQL in CI
+  - Spinning Up Ephemeral Databases to Run Migrations in CI
+  - Packaging an Immutable Migration Artifact per Release
+  - Promoting the Identical Migration Artifact Across Environments
+  - Separating validate, Approval, migrate, and Post-Check Stages
+  - Choosing CI Steps, Dedicated Jobs, or Kubernetes Init Containers
+  - Running a Single Migration Job for Multi-Replica Applications
+  - Managing Database Secrets and Network Access in Pipelines
+  - Exit Codes, Structured Logs, and Pipeline Failure Gates
+  - Blocking Deployments on History, Checksum, or Target Anomalies
+- level1: Zero-Downtime and Safe Deployments
+  level2:
+  - Assessing DDL Lock and Performance Impact Before Production
+  - Expand-and-Contract Pattern for Multi-Phase Schema Changes
+  - Maintaining N-1/N Compatibility Across Transitional Schemas
+  - Adding Nullable Columns and Backfilling Before Tightening Constraints
+  - Renaming Columns or Changing Types Across Dual-Write Phases
+  - Creating Indexes Online/Concurrently to Minimize Blocking
+  - Blue-Green, Rolling Deployments, and Schema Change Ordering
+  - Decoupling Breaking Cleanup Changes from Feature Releases
+  - Maintenance Windows, Lock Timeouts, and Abort Criteria
+  - Post-Deploy Verification Before Dropping Legacy Columns or Tables
+- level1: Failure Handling and Recovery
+  level2:
+  - Classifying Config, Connectivity, Auth, and Privilege Errors
+  - SQL Syntax Errors, Missing Dependencies, and Constraint Violations
+  - Failed Migrations on Engines Supporting Transactional DDL
+  - Failed Migrations When Non-Transactional DDL Partially Applied
+  - Reconciling Actual Schema State Against History Before Intervening
+  - Deciding Between Forward-Fix, Re-Run, or Backup Restore
+  - What repair Changes in History and What It Does Not Undo
+  - Pre-Checks and Governance Before Running repair
+  - Handling Killed Processes, Dropped Connections, and Lock Timeouts
+  - Documenting Root Causes, Evidence, and Recovery Runbooks
+- level1: Rollbacks and clean Safety
+  level2:
+  - Application Rollback vs. Transaction Rollback vs. Schema Rollback
+  - Forward-Fix with New Migrations Instead of Mutating Released Scripts
+  - 'Undo Migrations: Support Scope and Data-Loss Limitations'
+  - Irreversible Changes and Destructive Data Operations
+  - Backups, Point-in-Time Recovery, and Verified Restore Plans
+  - Rollback Planning While Supporting Previous Application Versions
+  - What clean Destroys Within Configured Schemas
+  - cleanDisabled and Blocking Destructive Commands in Production
+  - Using clean Safely in Ephemeral Dev/Test Environments
+  - Rehearsing Recovery Procedures Before High-Risk Migrations
+- level1: Security and Auditing
+  level2:
+  - Least-Privilege Principle for Migration Service Accounts
+  - Separating Deployment DDL Privileges from Runtime App DML Privileges
+  - Managing Passwords, Env Vars, and Secrets Managers
+  - TLS Encryption, Certificates, and Server Host Verification
+  - Preventing Secrets and Sensitive Data Leakage in Logs
+  - Peer Review and Supply-Chain Integrity for Migration Scripts
+  - Tracing Migrations to Git Commits, Approvers, and Releases
+  - Protecting the Schema History Table and Controlling Manual DDL
+  - Audit Evidence from Flyway History and Deployment Pipelines
+- level1: Monitoring and Performance
+  level2:
+  - Parsing Logs to Identify Applied Migrations, Timings, and Errors
+  - Tracking Migration Duration and Spotting Anomalous Slowdowns
+  - Monitoring Locks, Blocked Queries, and Database Load During Runs
+  - Setting Timeouts by Operation Type and Table Size
+  - Estimating Impact of Backfills, Index Builds, and Large Table Alters
+  - Reducing Lock Hold Time by Splitting Migrations Appropriately
+  - Post-Deploy Health Checks via info and Schema Verification
+  - Alerting on Failed Migrations and Blocked Releases
+  - Capturing Operational Telemetry to Compare Across Environments
+- level1: Upgrading Flyway
+  level2:
+  - Selecting and Pinning Flyway Versions in Apps and Pipelines
+  - Reading Upgrade Guides and Breaking Changes
+  - Checking Java, Spring Boot, JDBC Driver, and DB Compatibility
+  - Handling Config, Database Module, and Packaging Changes
+  - Auditing Edition- or License-Dependent Features
+  - Testing Upgrades Against a Cloned Database with Real History
+  - Verifying validate, info, Checksums, and Callbacks Post-Upgrade
+  - Rollout and Rollback Plans for Flyway Version Upgrades
+- level1: Common Troubleshooting Scenarios
+  level2:
+  - Migrations Not Discovered Due to Locations, Filenames, or Classpath
+  - Migrations Skipped Due to target, baseline, or Current Version
+  - Checksum Mismatches from File Edits, Placeholders, or Build Packaging
+  - History Table Found in an Unexpected Schema
+  - Migration Succeeds but Objects Land in the Wrong Schema
+  - Discrepancies Across CLI, Maven, Gradle, and Spring Boot Runs
+  - Migrations Passing Locally but Failing in Containers or CI
+  - Long Lock Waits or Concurrent Startup Races
+  - Collecting Redacted Config, History, and Logs for Root-Cause Analysis
+- level1: Capstone Labs
+  level2:
+  - Building a Schema and Reference-Data Migration Suite
+  - Writing Repeatable Migrations for Dependent Views
+  - Onboarding a Legacy Database with a Verified Baseline
+  - Resolving Version Conflicts When Merging Two Feature Branches
+  - Simulating Mid-Migration Failures and Recovering by DDL Behavior
+  - Executing an Expand-and-Contract Column Migration with Backfill
+  - Integrating Spring Boot, Testcontainers, and a CI Migration Pipeline
+  - Deploying Multi-Schema or Multi-Tenant Migrations with Clear History
+  - Rehearsing Releases, Failure Observation, and Data Recovery
+  - End-to-End Production Readiness Checklist for Flyway

@@ -1,0 +1,373 @@
+menu:
+- level1: Operational Readiness
+  level2:
+  - What Is Operational Readiness and Why It Must Be Assessed
+  - Distinguishing Working Software from Sustainably Operable Services
+  - Relationship Between Operational Readiness, Reliability, and User Experience
+  - Release Readiness vs. Production Readiness vs. Operational Readiness
+  - Role of the Operational Readiness Review (ORR)
+  - Identifying People, Process, Technical, and Evidence Requirements
+  - Review Checkpoints from Design to Launch and Post-Handover
+  - Treating Readiness as a State Maintained Across Changes
+  - Terminology Map and Learning Path Along the Service Lifecycle
+- level1: Service Profile
+  level2:
+  - Defining Service Purpose, Users, and Business Value
+  - Scoping Components Under the Team's Operational Responsibility
+  - Cataloging Entry Points, APIs, Data Flows, and Background Jobs
+  - Determining Criticality and Business Impact of Service Outages
+  - Identifying Technical Owners, Business Owners, and Support Contacts
+  - Documenting Environments, Deployment Regions, and Data Stores
+  - Inventorying Internal, External, and Shared Dependencies
+  - Characterizing Traffic Patterns, Peak Hours, and Business Cycles
+  - Recording Assumptions, Usage Limits, and Unsupported Scenarios
+  - Maintaining the Service Profile as the Starting Point for Reviews and Handovers
+- level1: Process and Responsibilities
+  level2:
+  - Splitting Responsibilities Across Dev, Ops, Platform, Security, and Product
+  - Identifying Proposers, Reviewers, and Go-Live Decision Makers
+  - Scoping Reviews for New Services, Major Changes, and Ownership Transfers
+  - Setting Review Milestones and Entry Criteria per Gate
+  - Gathering Evidence Before the Review and Flagging Open Gaps
+  - Self-Assessment vs. Peer Review vs. Independent Sign-Off
+  - Tracking Remediation Action Items with Owners and Due Dates
+  - Resolving Disagreements Over Risk or Operational Ownership
+  - Defining Triggers for Re-Evaluation When Systems Change
+  - Right-Sizing Reviews to Risk Without Empty Checkbox Bureaucracy
+- level1: Quality Objectives
+  level2:
+  - Selecting Critical User Journeys and Functions to Protect
+  - Defining Service Level Indicators (SLIs) Aligned with Real Behavior
+  - Setting Service Level Objectives (SLOs) and Measurement Windows
+  - Internal SLOs vs. External Service Level Agreements (SLAs)
+  - Defining Latency, Availability, Throughput, and Correctness Requirements
+  - Defining Recovery Time Objective (RTO) and Recovery Point Objective (RPO)
+  - Linking Error Budgets to Change Velocity and Release Decisions
+  - Specifying Measurement Sources, Limitations, and Objective Owners
+  - Translating Quality Goals into Verifiable Acceptance Criteria
+- level1: Architecture and Dependencies
+  level2:
+  - Diagramming Deployment Architecture and Critical Processing Flows
+  - Identifying Failure Domains and Single Points of Failure
+  - Classifying Hard Dependencies vs. Gracefully Degradable Features
+  - Assessing Cascading Impact When a Component Slows or Disconnects
+  - Identifying State in Processes, Caches, and Data Stores
+  - Defining Synchronous, Asynchronous, and Transaction Boundaries
+  - Evaluating Shared Components That Affect Multiple Services
+  - Documenting Scaling Limits and Startup Ordering Assumptions
+  - Validating Architecture Against Quality Goals and Recovery Targets
+  - Recording Design Decisions Alongside Unmitigated Risks
+- level1: Infrastructure and Environments
+  level2:
+  - Inventorying Compute, Storage, and Platform Services
+  - Comparing Test Environments Against Critical Production Characteristics
+  - Managing Infrastructure as Code with Change History
+  - Verifying Quotas, Provisioning Capacity, and Required Permissions
+  - Distributing Resources Across Failure Domains per Service Needs
+  - Checking Disk Capacity, Inodes, and Shared Resource Limits
+  - Verifying Startup Conditions, Readiness Probes, and Graceful Shutdown
+  - Detecting Drift Between Desired Config and Live Infrastructure
+  - Preparing Procedures for Updating, Replacing, and Decommissioning Resources
+  - Verifying Environment Rebuild Capability from Managed Config
+- level1: Networking and Connectivity
+  level2:
+  - Mapping Connection Flows, Ports, and Network Access Rules
+  - Verifying DNS Resolution and Behavior on Record Changes
+  - Checking TLS Certificates, Trust Chains, and Renewal Processes
+  - Evaluating Load Balancing, Routing, and Target Health Checks
+  - Verifying Firewalls, Proxies, and Outbound Egress Controls
+  - Checking Connection Timeouts, Connection Limits, and Socket Backlogs
+  - Assessing Impact of Latency, Packet Loss, and Network Partitions
+  - Verifying Time Synchronization for Logs, Auth, and Scheduled Jobs
+  - Preparing Diagnostics and Recovery for Common Connectivity Failures
+- level1: Configuration and Secrets
+  level2:
+  - Separating App Configuration, Runtime Parameters, and Secrets
+  - Establishing Authoritative Config Sources and Precedence Order
+  - Validating Required Configuration and Catching Invalid Values
+  - Isolating Configs Across Environments to Prevent Cross-Env Copy Errors
+  - Provisioning Secrets via Managed Vaults with Least-Privilege Read Access
+  - Verifying Credential Rotation Without Unintended Outages
+  - Tracking Config Changes and Ensuring Fast Rollback Capability
+  - Identifying Hot-Reloadable Parameters vs. Restart-Required Parameters
+  - Managing Feature Flags with Owners, Expiration, and Kill Switches
+  - Preventing Secret Leaks in Logs, Diagnostic Views, and Packages
+- level1: Capacity and Performance
+  level2:
+  - Building Traffic Models from Usage Patterns and Growth Forecasts
+  - Establishing Baselines for Latency, Throughput, and Resource Utilization
+  - Running Normal Load, Peak Load, and Spike Tests
+  - Running Soak Tests to Uncover Memory Leaks and Cumulative Degradation
+  - Identifying Bottlenecks and Capacity Ceilings per Component
+  - Evaluating Connection Pools, Thread Counts, and Resource Contention
+  - Verifying Horizontal/Vertical Scaling and Provisioning Lag
+  - Setting Headroom Reserves Based on Risk and Response Time
+  - Defining Overload Behavior, Rate Limits, and Priority Shedding
+  - Reconciling Verified Capacity Against Cost and Service Targets
+- level1: Fault Tolerance
+  level2:
+  - Setting Call-Chain Timeouts and Processing Time Budgets
+  - Designing Bounded Retries with Appropriate Backoff and Jitter
+  - Preventing Retries from Amplifying Load During Degradation
+  - Applying Circuit Breakers When Dependencies Become Unresponsive
+  - Bulkheading Resources Across Execution Flows to Limit Blast Radius
+  - Designing Graceful Degradation and Explicitly Bounded Fallbacks
+  - Ensuring Idempotency to Prevent Unintended Side Effects on Retries
+  - Testing Behavior When Losing a Process, Host, or Failure Domain
+  - Verifying Clean Recovery After a Dependency Returns to Health
+  - Evaluating Scenarios Where Fallback Mechanisms Also Fail
+- level1: Data and Consistency
+  level2:
+  - Inventorying Critical Data, Systems of Record, and Owners
+  - Defining Consistency Requirements and Staleness Tolerance
+  - Checking Transaction Boundaries and Mid-Flight Failure Behavior
+  - Enforcing Data Constraints and Drift Detection Mechanisms
+  - Managing Data Lifecycles, Retention Windows, and Deletion
+  - Evaluating Replication Impact and Replica Lag
+  - Designing Caches with Expiration and Refresh Rules
+  - Testing Behavior When Caches Lose Data or Become Unavailable
+  - Preparing Auditable Data Reconciliation and Repair Procedures
+  - Defining Limits and Risks of Manual Data Interventions
+- level1: Backup and Recovery
+  level2:
+  - Identifying Data, Configs, and Evidence Requiring Backups
+  - Choosing Backup Schedules and Retention Aligned with RPO
+  - Distinguishing Completed Backups from Usable Restores
+  - Verifying Recovery Capability Through Realistic Drills
+  - Protecting Backups with Appropriate Access Controls and Encryption
+  - Isolating Backup Failure Domains from Protected Systems
+  - Verifying Decryption Keys and Access During Emergencies
+  - Measuring End-to-End Restore Time Across the Full Dependency Chain
+  - Validating Data Integrity and Service Functionality Post-Restore
+  - Monitoring Backup Failures, Missed Runs, and Remediation Ownership
+- level1: Data Changes
+  level2:
+  - Assessing Risks of Schema Changes and Data Migrations
+  - Verifying Compatibility Across Coexisting Application Versions
+  - Separating Expand, Migrate/Dual-Write, and Contract Phases
+  - Estimating Duration, Locks, and Load During Migrations
+  - Testing Migrations at Production-Representative Data Scale
+  - Designing Idempotent, Resumable, and Reconcilable Migration Jobs
+  - Preparing Backups, Checkpoints, and Abort Conditions
+  - Application Code Rollback vs. Reversing Data Changes
+  - Verifying Migration Outcomes Before Ending Observation Windows
+- level1: Releases and Rollbacks
+  level2:
+  - Enforcing Immutable Artifacts and Approved Deployable Versions
+  - Tracing Source Code, Test Results, and Released Artifacts
+  - Validating Deployment Pipelines and Per-Environment Access Controls
+  - Choosing Rolling, Canary, or Blue-Green Strategies by Context
+  - Defining Health Checks and Traffic Shifting Criteria
+  - Checking Compatibility Across New Versions, Old Versions, and Dependencies
+  - Setting Release Stop Signals and Rollback Thresholds
+  - Drilling Rollbacks Before They Are Needed in an Incident
+  - Verifying Artifacts, Configs, and Data State After Rollback
+  - Preparing Emergency Hotfix Releases with Controls and Audit Evidence
+  - Recording Running Versions and Post-Release Monitoring Owners
+- level1: System Observability
+  level2:
+  - Defining Operational Questions Telemetry Must Answer
+  - Designing Metrics from Both User and System Resource Perspectives
+  - Standardizing Structured Logs and Diagnostic Context
+  - Correlating Logs, Metrics, and Distributed Traces
+  - Propagating Correlation IDs Across Sync and Async Boundaries
+  - Building Health and Critical Business Journey Dashboards
+  - Controlling Label Cardinality and Telemetry Ingestion Costs
+  - Setting Retention Periods, Sampling Rates, and Telemetry Access Controls
+  - Redacting Sensitive Data in Logs and Traces
+  - Validating Telemetry Latency, Completeness, and Queryability
+  - Planning Diagnostics When the Observability Platform Itself Is Down
+- level1: Alerting and Detection
+  level2:
+  - Distinguishing Page-Worthy Conditions from Passive Observations
+  - Designing Alerts Around User Impact and Service Objectives
+  - Choosing Thresholds, Evaluation Windows, and Recovery Conditions
+  - Detecting Missing Telemetry Instead of Assuming Health
+  - Routing Alerts to the Right Service Owners
+  - Linking Alerts Directly to Dashboards and Runbooks
+  - Reducing Duplicate, Noisy, and Cascading Downstream Alerts
+  - Testing Alert Delivery Paths to Actual On-Call Responders
+  - Managing Time-Bound Alert Silences with Recorded Justification
+  - Pruning Unactionable or Obsolete Alerts
+- level1: Async Workloads
+  level2:
+  - Inventorying Queues, Event Streams, and Scheduled Jobs
+  - Defining Ordering, Deadline, and Idempotency Requirements
+  - Testing Behavior on Duplicate, Delayed, or Malformed Messages
+  - Configuring Retries and Dead-Letter Isolation for Poison Messages
+  - Monitoring Processing Lag, Backlog Depth, and Queue Growth
+  - Applying Backpressure When Consumers Fall Behind
+  - Preparing Controlled Message Replays and Reconciliation
+  - Preventing Overlapping Executions or Missed Scheduled Jobs
+  - Checking Time Zones, DST/Schedule Changes, and Catch-Up Logic
+  - Defining Safe Pause, Resume, and Job Cancellation Procedures
+- level1: Operational Security
+  level2:
+  - Verifying Least Privilege for Users, Services, and Ops Tooling
+  - Controlling Production Access and Auditing Privileged Actions
+  - Preparing Time-Bound Break-Glass Access with Post-Use Reviews
+  - Checking Patches, Hardened Configs, and End-of-Life Components
+  - Protecting Sensitive Data During Diagnostics and User Support
+  - Validating Audit Logs and Change Traceability
+  - Defining Workflows for Vulnerabilities and Exposed Credentials
+  - Verifying Network Controls, Artifact Provenance, and Deploy Identities
+  - Mapping Security, Privacy, and Regulatory Obligations in Scope
+  - Documenting Security Exceptions with Risk Owners and Expirations
+- level1: Operational Procedures
+  level2:
+  - Operational Runbooks vs. Incident Playbooks
+  - Documenting Prerequisites, Required Permissions, and Blast Radius
+  - Providing Symptom- and Evidence-Driven Diagnostic Steps
+  - Specifying Commands or Actions with Clear Parameters and Checks
+  - Setting Stop Conditions and Handling Unexpected Outputs
+  - Preparing Rollback Steps for State-Mutating Operations
+  - Validating Procedures Using Responders Who Did Not Author Them
+  - Linking Dashboards, Logs, Configs, and Support Contacts
+  - Managing Versioning, Ownership, and Verification Dates for Docs
+  - Converting Repetitive Manual Procedures into Guarded Automation
+- level1: On-Call and Support
+  level2:
+  - Defining Support Hours Aligned with Service Commitments
+  - Establishing Primary/Backup Rotations and Shift Handovers
+  - Ensuring On-Call Responders Have Required Access, Tools, and Hardware
+  - Setting Up Escalation Paths by Domain Expertise and Severity
+  - Defining Response SLAs and Unacknowledged Escalation Handling
+  - Training Responders via Shadowing and Simulated Scenarios
+  - Evaluating Workload, Backup Coverage, and Rotation Sustainability
+  - Coordinating User Support Teams with Engineering Responders
+  - Verifying Contact Directories and Emergency Paging Channels
+  - Confirming Support Ownership After Handovers or Team Transfers
+- level1: Incident Response Readiness
+  level2:
+  - Standardizing Severity Classification and Declaration Criteria
+  - Defining Incident Commander, Responders, and Communications Lead Roles
+  - Preparing Coordination Channels, Timelines, and Decision Logs
+  - Creating Realistic Scenarios to Drill Response Workflows
+  - Verifying Evidence Collection and Blast-Radius Assessment
+  - Preparing Isolation and Mitigation Controls Ahead of Root Fixes
+  - Checking Triggers for Engaging Dependent Teams and Vendors
+  - Validating Recovery and Incident Closure Criteria
+  - Preparing Post-Incident Reviews and Remediation Tracking
+  - Mapping Drill Findings to Gaps in Tools, Access, and Skills
+- level1: Service Continuity
+  level2:
+  - Selecting Major Disruption Scenarios Requiring Continuity Plans
+  - Component Recovery vs. End-to-End Business Journey Recovery
+  - Determining Recovery Sequencing Across Dependency Chains
+  - Preparing Failover Runbooks and Activation Authority
+  - Evaluating Standby Environment Capacity for Live Traffic and Data
+  - Verifying Identity, DNS, and Ops Tooling Availability During Disasters
+  - Preparing Degraded Operations or Manual Workarounds During Outages
+  - Measuring Actual RTO and RPO and Documenting Gaps
+  - Defining Safe Failback Criteria to the Primary Environment
+  - Maintaining Drill Schedules and Plan Update Ownership
+- level1: Vendors and Integrations
+  level2:
+  - Inventorying Third-Party Providers, Products, and Support Contacts
+  - Aligning Dependency SLAs with Your Service Objectives
+  - Verifying Rate Limits, Quotas, and Throttling Behavior
+  - Tracking Certificates, Credentials, and Contract Renewal Dates
+  - Planning for Slow, Failing, or Breaking Dependency Changes
+  - Defining Emergency Vendor Escalation Paths and Required Context
+  - Evaluating Fallbacks, Provider Failover, or Decoupling Options
+  - Auditing Outbound Data Flows and Required Protection Controls
+  - Tracking Deprecation, End-of-Support, and Version Upgrade Notices
+  - Recording Residual Risk Where Dependencies Are Outside Team Control
+- level1: Routine Operations
+  level2:
+  - Scheduling Maintenance Tasks and Assigning Clear Owners
+  - Managing Patch Rollouts and Verified Resource Replacements
+  - Tracking Expiring Certificates, Licenses, and Credentials
+  - Monitoring Disk Capacity, Backlogs, and Cleanup Jobs
+  - Maintaining Access Grant, Role Change, and Revocation Workflows
+  - Governing High-Impact Admin or Data-Mutation Operations
+  - Managing Maintenance Windows and Cross-Team Coordination
+  - Monitoring Costs and Unexpected Resource Usage Spikes
+  - Assessing Automation Risks and Emergency Stop Controls
+  - Eliminating Toil While Preserving Verification Visibility
+- level1: End-to-End Verification
+  level2:
+  - Building a Verification Plan Driven by Criteria and Risk Level
+  - Selecting Production-Representative Data, Traffic, and Environments
+  - Combining Functional, Performance, Security, and Resilience Tests
+  - Testing Startup, Shutdown, Restarts, and Connection Loss
+  - Running Bounded Fault Injection with Safe Abort Conditions
+  - Verifying End-to-End Paths from Fault to Alert to Responder Action
+  - Drilling Deployments, Rollbacks, Data Restores, and Failovers
+  - Confirming Business Capabilities Post-Recovery via Active Checks
+  - Recording Results, Deviations, Test Limits, and Follow-Ups
+  - Re-Validating When Evidence Relies on Stale Environments or Assumptions
+- level1: Records and Evidence
+  level2:
+  - Tailoring Checklists to Service Characteristics and Criticality
+  - Linking Every Criterion to Verifiable Evidence and an Owner
+  - Distinguishing Planned Designs from Verified Test Evidence
+  - Recording Versions, Timestamps, and Environments Behind Evidence
+  - Reconciling Architecture, Configs, and Artifacts with Release Candidates
+  - Documenting Not-Applicable Criteria with Specific Rationale
+  - Tracking Open Gaps, Residual Risks, and Remediation Plans
+  - Protecting Sensitive Data Inside Readiness Records
+  - Establishing a Single Source of Truth to Avoid Conflicting Docs
+  - Defining Evidence Expiration and Refresh Triggers
+- level1: Risk and Decisions
+  level2:
+  - Classifying Open Gaps by Impact and Likelihood
+  - Launch-Blocking Requirements vs. Post-Launch Tracked Improvements
+  - Evaluating Compensating Controls and Their Limitations
+  - Identifying Authority Required to Accept Residual Risk
+  - Issuing Time-Bound Exceptions with Owners and Revocation Triggers
+  - Setting Explicit Go/No-Go Criteria Before Decision Gates
+  - Validating Support Capacity Against Expected Launch Traffic and Scope
+  - Recording Decisions, Supporting Evidence, and Follow-Up Accountability
+  - Handling Missing Evidence or Unresolved Cross-Team Disagreements
+  - Reassessing Decisions When Pre-Launch Conditions Change
+- level1: Launch Plan
+  level2:
+  - Sequencing Cutover Steps with Timelines and Executors
+  - Confirming On-Call Staffing, Dependency Contacts, and Bridge Channels
+  - Verifying Launch Prerequisites for Artifacts, Configs, Data, and Access
+  - Preparing Traffic Shifting, Data Seeding, and Step-by-Step Checks
+  - Defining Pause, Abort, and Rollback Triggers for the Launch Plan
+  - Communicating Maintenance Windows and Expected Impact to Stakeholders
+  - Scheduling Active Synthetic Checks and Heightened Monitoring at Launch
+  - Comparing Live Launch Results Against Acceptance Criteria
+  - Recording Cutover Completion and Transitioning Monitoring Ownership
+  - Preparing Contingency Paths for Unplanned Launch Scenarios
+- level1: Handover and Follow-Up
+  level2:
+  - Defining the Exact Operational Scope Transferred Between Teams
+  - Handing Over Service Profiles, Architecture Docs, Access, and Tools
+  - Walking Receiving Teams Through Routine Ops and Typical Incidents
+  - Verifying Receiving Teams Can Locate Evidence and Self-Diagnose
+  - Establishing a Post-Launch Hypercare Support Period
+  - Monitoring Live Traffic, Errors, Costs, and Real Support Tickets
+  - Tracking Open Backlog Items and Owners Post-Handover
+  - Setting Exit Criteria for Ending Hypercare
+  - Obtaining Formal Ownership Sign-Off Based on Verified Capability
+  - Updating Docs from Discrepancies Found in Early Operations
+- level1: Sustaining and Improving
+  level2:
+  - Selecting Metrics Reflecting Review Quality and Operational Outcomes
+  - Tracking Open Gaps, Overdue Exceptions, and Expired Evidence
+  - Reviewing Early Post-Launch Incidents That Bypassed Readiness Checks
+  - Measuring Gap Remediation Time and Operational Toil Load
+  - Analyzing Noisy Alerts, Manual Workarounds, and Coordination Bottlenecks
+  - Automating Evidence Collection from CI/CD and Ops Platforms
+  - Triggering Re-Reviews on Architecture, Load, Ownership, or Dependency Shifts
+  - Refining Checklists from Incidents and Drill Outcomes
+  - Avoiding Using Checkbox Completion Rates as a Proxy for Operability
+  - Managing Operational Readiness Through Decommissioning or Migration
+- level1: Scenarios and Practice
+  level2:
+  - Build an Operational Readiness Profile for a New Service
+  - Adapt Readiness Criteria for Legacy Apps Lacking Docs and Tests
+  - Assess a Synchronous API with Dependency Limits and Latency SLOs
+  - Assess a Batch Job with Schedules, Deadlines, and Re-Run Safety
+  - Assess an Event-Driven System for Lag, Backlogs, and Idempotency
+  - Assess a System Migration to New Infrastructure or Cloud Providers
+  - Run Load Tests and Establish Safe Serving Limits
+  - Drill Dependency Failure, Alerting, Triage, and Mitigation
+  - Drill a Version Rollback Involving Data Schema Changes
+  - Restore a Backup and Measure Actual Outcomes Against RTO and RPO
+  - Run a Review Meeting with Open Gaps and a Conditional Go Decision
+  - Hand Over Docs, Runbooks, and Improvement Plans to Receiving Ops

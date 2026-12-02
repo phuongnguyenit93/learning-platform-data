@@ -1,0 +1,397 @@
+menu:
+- level1: Docker Compose Overview
+  level2:
+  - What Is Docker Compose and How It Solves Multi-Container Workflows
+  - Docker Engine vs. Docker CLI vs. Dockerfile vs. Docker Compose
+  - Relationship Between Project, Service, Container, Image, Network, and Volume
+  - Declarative Configuration and Reconciliation to Desired State
+  - Multiple docker run Commands vs. Managing an App with Compose
+  - Development, Testing, and Single-Host Deployment Scope
+  - Docker Compose vs. Docker Swarm vs. Kubernetes
+  - Prerequisites and Practical Learning Path for Compose
+- level1: Installation and Environment
+  level2:
+  - Setting Up Docker Engine or Docker Desktop and Checking the Daemon
+  - Installing the Compose CLI Plugin and Verifying docker compose version
+  - docker compose V2 vs. Legacy docker-compose
+  - Checking Docker Socket Permissions and Execution Identity
+  - Identifying the Active Docker Context and Target Host
+  - Preparing Project Directories, YAML Tooling, and CLI Utilities
+  - Checking Ports, Memory, Disk Space, and Registry Connectivity
+  - Verifying Feature Support by Compose Version and Platform
+- level1: Your First Compose Application
+  level2:
+  - Creating compose.yaml for a Single Service
+  - Running the Stack with docker compose up and Detached Mode
+  - Inspecting Containers, Networks, and Resources Created by Compose
+  - Verifying Services with ps, logs, and Live Requests
+  - Modifying Config and Running up to Observe Update Behavior
+  - Adding a Second Service and Connecting by Service Name
+  - 'Stopping the App: Keeping Containers vs. Removing Resources'
+  - Cleaning Up the Lab Environment While Preserving Data
+- level1: Compose YAML Structure
+  level2:
+  - Reading the Compose Specification and Top-Level Elements
+  - Roles of services, networks, volumes, configs, and secrets
+  - Service Names vs. Service Configuration Attributes
+  - Using YAML Strings, Numbers, Booleans, Lists, and Mappings
+  - Impact of Indentation, Quoting, and Special Characters
+  - Short Syntax vs. Long Syntax for Compose Attributes
+  - Using YAML Anchors, Aliases, and x-* Extension Fields
+  - Legacy version Field vs. Modern Compose CLI Behavior
+  - Validating and Inspecting Effective Config with docker compose config
+  - Reading Schema Errors and Handling Unsupported Fields
+- level1: Projects and Naming
+  level2:
+  - Understanding a Project as the Resource Grouping Boundary
+  - Determining Project Name via -p, COMPOSE_PROJECT_NAME, name, and Directory
+  - Working Directory vs. Project Directory vs. Compose File Path
+  - Selecting Files with -f and Managing COMPOSE_FILE
+  - Recognizing Generated Container, Network, and Volume Names
+  - Using Labels to Trace Project-Owned Resources
+  - Running Multiple Stack Instances Without Project Collisions
+  - Impact of Hardcoded Resource Names on Isolation
+  - Detecting Orphan Containers When Service Definitions Change
+- level1: Service Definitions
+  level2:
+  - Choosing image or build as the Container Source
+  - Configuring command and entrypoint vs. Image Defaults
+  - Exec Form Lists vs. Shell Form Commands
+  - Setting working_dir, user, and init for Process Needs
+  - container_name vs. hostname vs. Service Name
+  - Configuring labels, stdin_open, and tty Appropriately
+  - Managing Devices, Capabilities, and Privileged Options Safely
+  - Declared Service Config vs. In-Container App Behavior
+  - Inspecting Effective Config for Unintended Default Overrides
+- level1: Lifecycle and CLI Commands
+  level2:
+  - up vs. create vs. start in the Stack Lifecycle
+  - stop, restart, down, and rm by Affected Resources
+  - When up Recreates Containers on Config or Image Changes
+  - Using --build, --no-deps, and --force-recreate Appropriately
+  - One-Off Containers with run vs. Running in Existing Containers with exec
+  - Managing Ports and Cleanup with run --service-ports and --rm
+  - Targeting a Single Service and Dependency Scope
+  - Managing Exit Codes of Processes, Services, and Compose Commands
+  - Waiting for Container Exit with wait vs. Readiness Checks
+  - Evaluating --remove-orphans Before Cleaning Containers
+  - Verifying Project Scope Before Any Stop or Removal
+- level1: Building Images
+  level2:
+  - Declaring Build Context and Dockerfile Path
+  - Dockerfile Location vs. Build Context Scope
+  - Passing Build Args vs. Runtime Environment Variables
+  - Targeting Stages in Multi-Stage Dockerfiles
+  - Combining build and image and Resulting Image Names
+  - Configuring Build and Pull Policies
+  - Using Build Cache and Knowing When to Rebuild
+  - Passing Build Secrets and SSH Agent Forwarding
+  - Keeping Secrets Out of ARG, Image Layers, and Build Context
+  - Target Platforms and Reproducible Builds Between Local and CI
+- level1: Images and Registries
+  level2:
+  - Pinning Images by Tag or Digest for Reproducibility
+  - Local Image Names vs. Remote Registry References
+  - Pulling Images and Service pull_policy Options
+  - Authenticating to Registries Without Storing Credentials in YAML
+  - Tagging Built Images for Pushing and Sharing
+  - Pushing Service Images with docker compose push
+  - Handling Missing Images, Auth Denials, and Network Errors
+  - Managing Local Image Cache and Pruning Intentionally
+  - Updated Registry Tags vs. Running Containers on Stale Images
+- level1: Configuration Interpolation
+  level2:
+  - How Variable Interpolation Runs When Parsing Compose Config
+  - Using Shell, .env, and --env-file Variables for Interpolation
+  - Precedence Order Across Interpolation Variable Sources
+  - Declaring Default Values and Required Variables
+  - Unset Variables vs. Empty String Variables
+  - Escaping with $$ for Runtime Evaluation Inside Containers
+  - Handling Quotes, Special Characters, and Paths in Variable Values
+  - Inspecting Resolved Interpolation with docker compose config
+  - Why .env Does Not Automatically Inject Variables into Containers
+  - Preventing Sensitive Value Leaks When Printing Configs or Logs
+- level1: Container Environment Variables
+  level2:
+  - Defining environment as a Mapping or a List
+  - Passing Variables via env_file vs. .env Interpolation
+  - Precedence Across CLI Flags, environment, env_file, and Image ENV
+  - Combining Multiple env_file Entries and Override Order
+  - Handling Empty Values, Unset Pass-Through, and Literal Characters
+  - Build-Time Configuration vs. Container Runtime Configuration
+  - Inspecting Effective Container Env Vars Without Leaking Secrets
+  - Managing .env.example Templates and Environment-Specific Files
+  - Why Env Changes Require Container Recreation Instead of restart
+- level1: Networking and Name Resolution
+  level2:
+  - Default Network and Service-to-Service Connectivity
+  - Using Service Names Instead of Ephemeral IP Addresses
+  - Container localhost vs. Host and Other Containers
+  - Declaring Multiple Networks to Isolate Service Tiers
+  - Setting Network Aliases and DNS Resolution Scope
+  - Connecting to Pre-Existing External Networks
+  - Using Internal Networks and Verifying Egress Isolation
+  - Evaluating network_mode and Platform Limitations
+  - Reaching Host Services Appropriately per Runtime Platform
+  - Troubleshooting DNS, Routing, and Connectivity Between Services
+  - Avoiding Static Container IPs When Service DNS Suffices
+- level1: Ports and Access
+  level2:
+  - Container Application Ports vs. Published Host Ports
+  - Declaring ports in Short and Long Syntax
+  - Binding Host Interfaces to Limit Exposure Scope
+  - expose vs. ports and Internal Network Connectivity
+  - Why expose Does Not Replace Firewalls or Network Segmentation
+  - Handling Host Port Conflicts Across Projects and Replicas
+  - Checking Mapped Ports with docker compose port
+  - Binding 127.0.0.1 vs. 0.0.0.0 Inside a Container
+  - Using a Reverse Proxy as a Single Entry Point for Services
+  - Testing Reachability from Host, Other Containers, and External Hosts
+- level1: Volumes and Persistence
+  level2:
+  - Container Writable Layer vs. Persistent Volumes
+  - Declaring Named Volumes and Mounting Target Paths
+  - Named Volumes vs. Anonymous Volumes vs. External Volumes
+  - Project-Prefixed Volume Names and Impact of Project Renames
+  - Checking Ownership, UID, GID, and Container Write Permissions
+  - Initial Volume Population from Existing Image Directories
+  - Inspecting Volumes and Verifying Data Across Container Recreation
+  - docker compose down vs. down --volumes
+  - External Volume Lifecycle and Cleanup Responsibility
+  - Why Persistent Volumes Are Not a Backup Strategy
+- level1: Bind Mounts and tmpfs
+  level2:
+  - Bind Mounts vs. Docker-Managed Volumes
+  - Mounting Host Source Code or Config Files into Containers
+  - Relative Paths, Absolute Paths, and Resolution Base Directory
+  - Mounting a Single File vs. Mounting a Directory
+  - Image Directory Shadowing When Mounting Over Existing Paths
+  - Using Read-Only Mounts for Immutable Container Inputs
+  - Handling File Permissions and Mount Performance Across OSes
+  - Using tmpfs Mounts for Ephemeral In-Memory Data
+  - Risks of Auto-Created Host Directories and Unintended Writes
+- level1: Configs and Secrets
+  level2:
+  - Non-Sensitive Configuration vs. Secret Data
+  - Declaring configs and Granting Per-Service Access
+  - Declaring secrets from Supported Sources and Service Scoping
+  - Reading Secrets from Mounted Files Instead of Embedding in YAML
+  - Verifying Target Paths, File Modes, and UID/GID Support
+  - Compose Secrets vs. Centralized Encrypted Secret Managers
+  - Keeping Secret Files Out of Git, Images, and Shared Artifacts
+  - Detecting When Config/Secret Changes Require Recreation or Reload
+  - Designing Secret Rotation and Revoking Old Values
+  - Validating Missing Config or Secret Files Before Startup
+- level1: Dependencies and Startup Order
+  level2:
+  - How depends_on Models Service Relationships
+  - Container Started vs. Service Ready
+  - Using service_started and Understanding Its Limits
+  - Combining healthcheck with service_healthy
+  - Using service_completed_successfully for One-Shot Init Tasks
+  - depends_on.restart vs. Container Restart Policies
+  - Shutdown Order and Dependency Behavior on Single-Service Commands
+  - Avoiding Circular Dependencies and YAML Ordering Assumptions
+  - Building App-Level Retries When Dependencies Drop After Startup
+  - Limits of depends_on for Ongoing Service Availability
+- level1: Healthchecks and Restarts
+  level2:
+  - Defining healthcheck Commands Appropriate for the Image
+  - CMD vs. CMD-SHELL in Healthcheck Probes
+  - Tuning interval, timeout, retries, and start_period
+  - Running Process vs. Functional Application Health
+  - Inspecting healthy, unhealthy Status, and Probe History
+  - Using up --wait in the Compose CLI
+  - Failed Healthchecks vs. Automatic Container Restart Triggers
+  - Choosing restart Policies and Manual Stop Behavior
+  - Diagnosing Restart Loops Before Increasing Retry Counts
+  - Designing Lightweight Healthchecks Without Exposing Secrets
+- level1: Processes and Graceful Shutdown
+  level2:
+  - Role of PID 1 and Signal Handling Inside Containers
+  - Coordinating entrypoint, command, and App Signal Forwarding
+  - Using init for Zombie Reaping and Signal Forwarding
+  - Configuring stop_signal and stop_grace_period
+  - Draining New Requests Before Process Exit
+  - Completing In-Flight Transactions Within the Grace Period
+  - Graceful Termination vs. Forced SIGKILL
+  - Inspecting Exit Codes and Container Termination Reasons
+  - Running stop, restart, and down Without Data Corruption
+- level1: Merging and Reusing Configs
+  level2:
+  - Combining Multiple Compose Files with -f in Explicit Order
+  - Default Compose Files and Auto-Loaded Override Files
+  - Merge Semantics for Mappings, Lists, and Scalar Values
+  - Relative Path Resolution When Merging Multiple Files
+  - Using Extension Fields and YAML Anchors for Repeated Blocks
+  - YAML-Level Merging vs. Compose Model Merging
+  - Reusing Services with extends and Checking Referenced Resources
+  - Modularizing Stacks with include
+  - Spotting Unintended Inherited Ports, Volumes, or Env Vars
+  - Verifying Merged Output with config Instead of Guessing
+- level1: Profiles and Optional Services
+  level2:
+  - Using Profiles to Selectively Enable Service Groups
+  - Assigning Profiles to Admin, Testing, and Diagnostic Tools
+  - Activating Profiles via CLI Flags or COMPOSE_PROFILES
+  - Default Unprofiled Services vs. Optional Profiled Services
+  - Behavior When Targeting a Profiled Service Directly
+  - Checking Dependencies Across Services in Different Profiles
+  - Why Profiles Are Not Access Control or Security Isolation
+  - Designing Clean Dev, Test, and Ops Profile Sets
+  - Verifying Profile Combinations Do Not Break Dependencies
+- level1: Development Workflows
+  level2:
+  - Combining Host Source Code with Containerized Runtimes
+  - Bind Mounts vs. File Sync vs. Image Rebuilds
+  - Using Compose Watch for Live Development
+  - Configuring sync, restart, and rebuild Watch Actions
+  - Ignoring Dependency Folders, Build Artifacts, and Secrets
+  - Avoiding Host vs. Container Dependency Directory Conflicts
+  - Exposing Debugger Ports Safely with Loopback Binding
+  - Using exec, run, and cp in Daily Development
+  - Standardizing Onboarding Start, Check, and Clean Commands
+  - Evaluating Edit-Run Loop Speed and Cross-Machine Reproducibility
+- level1: Databases and Initialization
+  level2:
+  - Configuring Database Services with Pinned Images and Volumes
+  - Passing Connection Strings Using Service Names and Internal Ports
+  - Database Container Running vs. Ready for Queries
+  - Understanding Image-Specific Init Script Execution Rules
+  - Separating Schema Migrations into One-Off Services
+  - Gating App Startup on Successful Migration Completion
+  - Managing Seed Data Idempotently Without Duplicate Inserts
+  - Changing Credentials or Config Without Re-Running Init Scripts
+  - Evaluating Database Image Upgrades and Data Format Compatibility
+  - Backing Up Before Changes and Verifying Recovery
+- level1: Multi-Tier Applications
+  level2:
+  - Modeling Frontend, API, Database, Cache, and Queue Services
+  - Separating Public-Facing and Internal Backend Networks
+  - Browser-Facing API URLs vs. Container-to-Container URLs
+  - Routing Traffic Across Components with a Reverse Proxy
+  - Wiring App Connections to Caches and Message Brokers
+  - Separating Workers and Scheduled Jobs from HTTP Services
+  - Coordinating Healthchecks, Dependencies, and Retries End to End
+  - Managing Separate Persistent Storage per Stateful Component
+  - Verifying End-to-End Business Flows Beyond Container Status
+- level1: Testing and CI
+  level2:
+  - Building Integration Test Environments with Compose
+  - Separating CI Test Configs from Local Dev Overrides
+  - Using Unique Project Names per CI Run
+  - Waiting for Service Readiness Before Running Tests
+  - Running Tests via Dedicated Services or One-Off Containers
+  - Using --abort-on-container-exit and --exit-code-from
+  - Collecting Logs, Test Reports, and Container State on Failure
+  - Managing Image Caching and Registry Auth in CI
+  - Cleaning Up Stack Resources Even on Failure or Cancellation
+  - Preventing Tests from Reaching Real External Data or Services
+- level1: Scaling and Resource Limits
+  level2:
+  - Scaling Service Replicas with --scale
+  - Why Hardcoded container_name Breaks Scaling
+  - Handling Host Port Conflicts Across Multiple Replicas
+  - Adding Load Balancing Instead of Expecting Built-In Routing
+  - Volume Sharing and Write Contention Across Replicas
+  - Setting CPU, Memory, and PID Limits
+  - Service Resource Fields vs. Supported deploy.resources
+  - Detecting Memory Exhaustion and OOM-Killed Containers
+  - Assessing Aggregate Resource Usage of a Stack on One Host
+  - Manual Replica Scaling vs. Multi-Node Autoscaling and Self-Healing
+- level1: Securing Compose Stacks
+  level2:
+  - Running Processes as Non-Root Users
+  - Using Read-Only Root Filesystems with Writable Temp Mounts
+  - Dropping Linux Capabilities and Avoiding privileged Mode
+  - Risks of Mounting the Docker Socket or Sensitive Host Paths
+  - Minimizing Published Ports and Isolating Tiers with Networks
+  - Managing Secrets Outside Git and Securing File Permissions
+  - Selecting Trusted Base Images and Tracking Security Updates
+  - Restricting Docker Daemon Access and Registry Credentials
+  - Keeping Debug Tools and Admin UIs Off Public Interfaces
+  - Auditing Resolved Compose Configs Before Critical Deployments
+- level1: Observability and Troubleshooting
+  level2:
+  - Checking Stack Status with ps, ls, and Container Inspect
+  - Filtering Logs by Service, Time Window, and Tail Lines
+  - Using events and top to Trace Container Lifecycles
+  - Inspecting Effective Config and Runtime Env Vars for Debugging
+  - Troubleshooting YAML Syntax, Interpolation, and File Paths
+  - Fixing Port Conflicts, Wrong Bind Addresses, and DNS Failures
+  - Debugging Empty Volumes and Permission Denied Errors
+  - Fixing Premature Startups and Persistently Failing Healthchecks
+  - Investigating Crash Loops, Exit Codes, and OOM Kills
+  - Separating Compose Errors from Engine, Image, and App Bugs
+  - Configuring Log Rotation to Prevent Host Disk Exhaustion
+- level1: Multi-Environment Management
+  level2:
+  - Separating Base Configuration from Environment Overrides
+  - Combining Override Files, Env Vars, and Profiles Cleanly
+  - Isolating Project Names, Ports, and Data per Environment
+  - Promoting Verified Images Instead of Rebuilding per Environment
+  - Distributing Environment-Specific Configs and Secrets
+  - Validating Rendered Configs Before Deploying to Target Hosts
+  - Managing Remote Docker Contexts and Verifying Targets
+  - Understanding Bind Mounts Resolve on the Docker Daemon Host
+  - Blocking Dev Mounts and Debug Flags from Production Configs
+  - Documenting Usage and Env Var Contracts per Environment
+- level1: Single-Host Deployment
+  level2:
+  - Evaluating When Compose Fits a Single-Host Deployment
+  - Preparing the Host, Engine, Registry Access, and Permissions
+  - Configuring a Reverse Proxy, TLS, and Admin Access
+  - Handling Restarts After Process Crashes or Host Reboots
+  - Updating Images and Configs and Tracking Container Recreation
+  - Planning Maintenance Windows Instead of Assuming Zero-Downtime up
+  - Keeping Previous Image Tags and Compatible Configs for Rollback
+  - Setting Up Backups, Monitoring, Log Rotation, and Disk Checks
+  - Single Points of Failure and Multi-Host Recovery Limits
+  - Recognizing When to Graduate to an Orchestrator
+- level1: Backup and Recovery
+  level2:
+  - Inventorying Stateful Data in Volumes, Bind Mounts, and External Services
+  - Raw File Backups vs. Consistent Database Backups
+  - Defining Backup Schedules, Scope, and Access Controls
+  - Backing Up Compose Configs Without Uncontrolled Secret Copies
+  - Restoring Backups into an Isolated Environment to Verify
+  - Matching Image Versions with Restored Data Formats
+  - Recovering from Deleted Volumes, Project Renames, or Wrong Mounts
+  - Rolling Back Images vs. Restoring Data After Schema Migrations
+  - Running Full-Stack Recovery Drills and Verifying Flows
+- level1: Cross-Platform Differences
+  level2:
+  - Native Linux Engine vs. Docker Desktop on Windows and macOS
+  - Handling Paths, Line Endings, and Shell Syntax Across OSes
+  - File Permissions, UID/GID Mapping, and Host File Sharing
+  - Impact of WSL and Host Filesystems on Bind Mount Performance
+  - Host Networking Connectivity and Platform Mode Support
+  - amd64 vs. arm64 Architectures When Pulling or Building Images
+  - Device Passthrough, GPUs, and OS-Specific Features
+  - Aligning Compose Versions Across Teams on Shared Configs
+  - Checking Platform Support Instead of Assuming Identical Behavior
+- level1: Maintenance and Upgrades
+  level2:
+  - Managing compose.yaml, Templates, and Runbooks in Git
+  - Pinning Image Versions for Reproducible Environments
+  - Upgrading the Compose CLI and Reviewing Behavioral Changes
+  - Auditing Legacy Configs When Migrating to Compose V2
+  - Reviewing Merged Configs and Removing Deprecated Fields
+  - Cleaning Orphan Containers, Images, Networks, and Volumes Safely
+  - Project-Scoped Cleanup vs. Host-Wide docker system prune
+  - Periodically Reviewing Disk Usage, Logs, and Build Cache
+  - Updating Runbooks, Ownership, and Handover Procedures
+- level1: Capstone Labs
+  level2:
+  - Building an API and Database Stack with Networks and Named Volumes
+  - Adding Cache, Message Broker, and Worker Services
+  - Configuring Healthchecks and One-Shot Migrations Before App Start
+  - Separating Dev, Test, and Single-Host Deployment Configs
+  - Setting Up a Live Dev Loop with Bind Mounts or Compose Watch
+  - Running Integration Tests in CI with Proper Exit Codes
+  - Running Two Isolated Projects Without Port or Volume Collisions
+  - Scaling API Replicas and Verifying Routing and Resource Limits
+  - Troubleshooting Simulated DNS, Port, Permission, and Startup Failures
+  - Updating Images, Verifying Data, and Executing a Controlled Rollback
+  - Backing Up and Restoring a Database into a Fresh Project
+  - Auditing Security, Cleaning Lab Resources, and Writing Ops Handoff

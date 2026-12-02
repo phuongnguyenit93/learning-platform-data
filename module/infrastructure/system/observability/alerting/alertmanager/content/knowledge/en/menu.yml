@@ -1,0 +1,325 @@
+menu:
+- level1: Overview
+  level2:
+  - What Alertmanager Is and Which Observability Problems It Solves
+  - Alertmanager's Position Between Alert Sources, Channels, and On-Call Engineers
+  - Distinguishing Alerts, Alert Groups, Notifications, and Incidents
+  - Roles of Routing, Grouping, Deduplication, Inhibition, and Silencing
+  - Responsibility Boundaries Across Prometheus, Alertmanager, and Incident Platforms
+  - Distinguishing Prometheus Alertmanager from Grafana's Built-In Alertmanager
+  - Prerequisites and Learning Path from Single Node to High-Availability Cluster
+- level1: Alert Data Model
+  level2:
+  - 'Alert Structure: labels, annotations, startsAt, endsAt, and generatorURL'
+  - Identifying Labels and Alert Fingerprints
+  - Descriptions, Runbook Links, and Context in annotations
+  - Designing alertname, severity, team, service, environment, and cluster Labels
+  - Impact of Changing Labels vs. Updating Annotations on Alert Identity
+  - RFC3339 Timestamps, Time Zones, and Clock Synchronization
+  - Firing and Resolved States from Alertmanager's Perspective
+  - High-Cardinality Labels and the Risk of Alert Explosion
+  - Standardizing Payloads Across Sources and Enforcing Required Labels at Senders
+- level1: Processing Pipeline
+  level2:
+  - Tracing an Alert from Ingestion to Notification Channel
+  - Relationship Between the Router, Aggregation Groups, and Notification Pipeline
+  - Distinguishing Alert Ingestion Deduplication from Notification Deduplication
+  - Wait Stages, Inhibition Checks, Silence Checks, and Dispatch Decisions
+  - Why a Firing Alert Might Not Produce a Notification Yet
+  - Group Lifecycle When New Alerts Arrive, Resolve, or Both Occur
+  - Role of Notification Log History in Repeat Notification Decisions
+  - Delivery Guarantees and Limits Under Network Errors, Restarts, and Channel Outages
+- level1: Running Alertmanager
+  level2:
+  - Selecting a Release and Checking Compatibility Between Alertmanager and amtool
+  - Running as a Binary Executable and Managing the Process with systemd
+  - Running in Docker with Mounted Configs, Templates, and Storage
+  - Building a Docker Compose Lab with Prometheus, Alertmanager, and a Test Webhook
+  - HTTP Port, Cluster Communication Port, and Listen Addresses
+  - Startup Flags for Config File, Data Directory, and Logging
+  - Verifying the Web UI, Readiness Status, and First Notification
+  - Separating Lab/Test Configs from Production Operations Configs
+- level1: Prometheus Integration
+  level2:
+  - Declaring alerting.alertmanagers in Prometheus Configuration
+  - Configuring Static Targets vs. Service Discovery for Alertmanager Instances
+  - Distinguishing Rule Evaluation Interval, for, keep_firing_for, and Dispatch Time
+  - Role of external_labels and alert_relabel_configs Before Dispatch
+  - Normalizing Replica Labels for Deduplication Across Redundant Prometheus Servers
+  - Sending Alerts to All Alertmanager Members Instead of Load Balancing
+  - Configuring Paths, TLS, and Auth for Prometheus-to-Alertmanager Connections
+  - Inspecting Firing Alerts, Target Endpoints, and Delivery Errors in Prometheus
+  - Verifying the End-to-End Path with a Controlled Test Alert Rule
+- level1: Configuration
+  level2:
+  - Layout of alertmanager.yml and Roles of Top-Level Configuration Blocks
+  - Distinguishing CLI Flags, Reloadable Config, and Web Config
+  - Default Settings in global vs. Per-Integration Receiver Settings
+  - Connecting route, receivers, inhibit_rules, time_intervals, and templates
+  - Duration Types, Strings, Lists, and Common YAML Indentation Pitfalls
+  - Relative Paths, Secret Files, and Process File Permissions
+  - Scope of resolve_timeout for Senders That Omit endsAt
+  - Validating Config Before Reloading and Behavior When Invalid Config Is Rejected
+  - Checking Version Compatibility, Deprecated Fields, and Feature Flags
+- level1: Matchers
+  level2:
+  - Label Matchers in Routing, Silences, and Inhibition Rules
+  - Equality, Inequality, Regex Match, and Regex Non-Match Operators
+  - Combining Multiple Conditions with AND and Expressing OR Choices
+  - RE2 Regular Expressions and Implicit Full-Value Anchoring
+  - Missing Labels, Empty Values, and Their Effect on Matcher Evaluation
+  - Distinguishing YAML-Level Quoting from Matcher-Level Quoting
+  - Special Characters, Backslashes, and Unicode Values in Matchers
+  - Migrating from Deprecated match and match_re to matchers Lists
+  - Verifying UTF-8 Parser Compatibility and Version-Supported Matcher Modes
+- level1: Routing
+  level2:
+  - Routing Tree Structure and Requirement for the Root Route to Match Everything
+  - Child Route Evaluation Order and Branch Selection by Label Set
+  - Inheriting receiver, group_by, and Timers from Parent Routes
+  - Fallback Routing When No Child Route Matches
+  - How continue Works to Keep Evaluating Sibling Routes
+  - Notifying Multiple Teams or Channels While Controlling Duplicate Messages
+  - Routing by Owning Team, Service, Environment, and Severity
+  - Distinguishing One Receiver with Multiple Integrations from Multiple Matching Routes
+  - Nested Routes and Catch-All Routes Shadowing Specific Routes
+  - Time-Muted Routes and Their Impact on Subsequent Routes
+  - Designing Intentional Drop Routes While Controlling Silent-Loss Risk
+  - Simulating the Routing Tree with Sample Label Sets and Expected Receivers
+- level1: Grouping and Timers
+  level2:
+  - How Aggregation Groups Form from Routes and group_by Labels
+  - Choosing Grouping Keys to Balance Incident Context and Notification Volume
+  - Difference Between an Empty group_by and the Special Ellipsis ('...') Value
+  - group_wait and When a Group Sends Its Initial Notification
+  - group_interval and Update Evaluation Cycles for Existing Groups
+  - repeat_interval and Re-Notifying When the Firing Set Is Unchanged
+  - Timelines When New Alerts Arrive Before vs. After the First Notification
+  - Timelines When Some or All Alerts Transition to Resolved
+  - Alerts Resolving Before group_wait and the Effect of Flapping Alerts
+  - Relationship Between group_interval, repeat_interval, and Retention Time
+  - Channel Latency, Notification Deadlines, and Risk of Canceled Dispatches
+  - Choosing Timer Values by Urgency and Verifying Behavior on a Timeline
+- level1: Receivers
+  level2:
+  - What a Receiver Is and How Routes Reference Receiver Names
+  - Receivers Containing One or Multiple Integration Configs
+  - Per-Integration Settings and the Scope of send_resolved
+  - Separating Recipient Targets, Credentials, and Notification Content
+  - Inheriting Shared HTTP Settings and Overriding Per Integration
+  - Behavior When One Integration Fails While Another Succeeds
+  - Rate Limits, Timeouts, and Retry Semantics Across Integration Types
+  - Using a Safe Test Receiver to Verify Routing Without Paging On-Call
+- level1: Notification Channels
+  level2:
+  - 'Sending Email via SMTP: Server, Sender, Recipients, and TLS'
+  - SMTP Authentication and Designing Subjects and HTML or Text Bodies
+  - Configuring Slack Integrations Using Version-Supported Settings
+  - 'Telegram Integration: Bot Token, chat_id, and Message Formatting'
+  - PagerDuty Integration and Connecting to On-Call Escalation Workflows
+  - Microsoft Teams Integration and Verifying Webhook Format Compatibility
+  - Checking Additional Integrations by Alertmanager Version and Org Needs
+  - Payload Size Limits, Truncation, and Formatting Differences Across Channels
+  - Verifying Both Firing and Resolved Notifications on Each Selected Channel
+- level1: Webhooks
+  level2:
+  - Role of Generic Webhooks in Integrating Custom Notification Systems
+  - Webhook JSON Payload Structure and the Group Alert List
+  - Distinguishing groupLabels, commonLabels, commonAnnotations, and Alert Labels
+  - Group Key (groupKey), Group Status, and Receiver Context Fields
+  - The max_alerts Limit and Handling Truncated Alert Lists
+  - HTTP Status Codes, Transient Failures, and Retry Behavior to Verify
+  - Designing Idempotent Webhook Consumers for Redelivered Notifications
+  - Persisting Payloads Durably Before Returning HTTP Success
+  - TLS, Authentication, Timeouts, and Data Protection in Webhooks
+  - Simulating Slow, Failing, or Unavailable Receivers with a Mock Service
+- level1: Notification Templates
+  level2:
+  - Role of Go Templates in Alertmanager Notification Content
+  - Distinguishing Alertmanager Notification Templates from Prometheus Rule Templates
+  - 'Template Data Context: Receiver, Status, Alerts, and ExternalURL'
+  - Using GroupLabels, CommonLabels, and CommonAnnotations in Shared Text
+  - Iterating Alerts.Firing and Alerts.Resolved and Reading Per-Alert Fields
+  - Variables, Conditionals, Loops, Pipelines, and Reusable Template Definitions
+  - Sorting Labels and Using Built-In String and Time Helper Functions
+  - Handling Missing Labels or Annotations and Avoiding Blank Output
+  - Escaping HTML, Markdown, and Plain Text for Target Channels
+  - Including Dashboard Links, Source URLs, and Runbook Guidance in Notifications
+  - Organizing Template Files and Testing Rendered Output Against Sample Data
+- level1: Inhibition
+  level2:
+  - What Inhibition Is and When to Model Cause-and-Effect Relationships
+  - Identifying Source Alerts and Target Alerts in an Inhibition Rule
+  - source_matchers, target_matchers, and the Scope of equal Labels
+  - Effect of Missing or Empty Labels in equal Label Comparisons
+  - Handling Cases Where One Alert Matches Both Source and Target
+  - Inhibiting Lower-Severity Alerts When a Critical Alert Fires in the Same Scope
+  - Inhibiting by Cluster, Service, or Dependency Without Hiding Independent Failures
+  - Interaction Between Source Alert Arrival Time and Target Group group_wait
+  - Verifying That Target Alerts Resume Notifying Once the Source Resolves
+- level1: Silences
+  level2:
+  - What Silences Are and How They Differ from Inhibition and Time Intervals
+  - Matcher Scope and Safety Guardrails When Creating a Silence
+  - Start Time, End Time, and pending, active, and expired States
+  - Creating Silences from Alert Label Sets in the Web UI
+  - Author, Comment Reason, Change Ticket, and Duration for Auditability
+  - Previewing Affected Alerts to Prevent Overly Broad Silences
+  - Updating, Extending, and Expiring a Silence Early
+  - Silence Expiration While Alerts Remain Firing and Notification Resumption Timing
+  - Using Silences During Maintenance vs. Incident Acknowledgment
+- level1: Time Intervals
+  level2:
+  - Defining time_intervals to Represent Active or Muted Windows
+  - Applying mute_time_intervals and active_time_intervals on Routes
+  - Root Route Restrictions and Non-Inherited Time Interval Fields
+  - Specifying Times of Day, Weekdays, Days of Month, Months, and Years
+  - IANA Time Zones, Daylight Saving Transitions, and On-Call Shift Alignment
+  - Expressing Overnight Windows, Holidays, and Recurring Maintenance Schedules
+  - Combining Multiple Time Intervals and Handling Inactive Routes
+  - Verifying continue and Fallback Routes Outside Working Hours
+- level1: Web UI and API
+  level2:
+  - Reading Active Alerts, Alert Groups, and Suppressed Notification States
+  - Filtering Alerts by Labels, Receivers, and Status in the Web UI
+  - Inspecting Instance Status, Cluster Peers, and Active Configuration
+  - API v2 Scope and Looking Up Version-Specific OpenAPI Contracts
+  - Querying Alerts and Groups via /api/v2/alerts and /api/v2/alerts/groups
+  - Reading Instance Status and Receiver Lists via API v2
+  - Creating, Reading, Updating, and Expiring Silences via API
+  - Submitting Test Alerts via POST /api/v2/alerts
+  - Periodic Resend and Resolve Responsibilities for Custom Alert Senders
+  - Checking /-/healthy, /-/ready, and Reloading Config via POST /-/reload
+  - Handling Request Errors, Route Prefixes, and Access Controls in Automation
+- level1: amtool CLI
+  level2:
+  - Installing amtool and Selecting a Version Compatible with Alertmanager
+  - Configuring Target Server URL, Author, and Output Formats
+  - Querying Alerts with Matchers and Inspecting Alert Status
+  - Creating, Querying, Updating, and Expiring Silences Safely
+  - Validating alertmanager.yml with amtool check-config
+  - Displaying the Routing Tree with amtool config routes
+  - Testing Expected Receivers with amtool config routes test
+  - Previewing Rendered Notifications with amtool template render
+  - Using Exit Codes and Structured Output in Automation Pipelines
+- level1: High Availability
+  level2:
+  - Multi-Instance Alertmanager Architecture and Fault-Tolerant Delivery Goals
+  - Cluster Membership, Gossip Protocol, and Eventual State Convergence
+  - 'Shared Cluster State: Silences and Notification Logs'
+  - Distinguishing Cluster State Sync from Incoming Alert Distribution
+  - Configuring cluster.listen-address, cluster.peer, and cluster.advertise-address
+  - Peer-to-Peer Connectivity Across Cluster Ports and Configured Protocols
+  - Per-Member Peer Wait Delay and Coordinated Notification Deduplication
+  - Waiting for Cluster Settle Time on Startup or Rejoin
+  - Network Partitions and Favoring Duplicate Delivery Over Dropped Alerts
+  - Limits of Deduplication and Scenarios Where Duplicate Notifications Still Occur
+  - Keeping Configs, Templates, and Clocks Consistent Across Cluster Nodes
+  - Choosing Cluster Size, Failure Domains, and Practicing Single-Node Loss Drills
+- level1: Storage and State
+  level2:
+  - 'Data Classification: In-Memory Alerts, Silences, and Notification Logs'
+  - Data Directory, State Files, and Recovery Mechanics After Restart
+  - Impact of Disk Loss, Full Cluster Loss, or Alert Source Outage
+  - State Retention Windows and Effects on Repeat Intervals or Expired Silences
+  - Disk Sizing, Write Permissions, and Dedicated Storage per Node
+  - Backup Design, Recovery Testing, and Snapshot Limitations
+  - Recovering Replaced Nodes and Re-Syncing State from Surviving Peers
+  - Version Limits on Alert or Silence Counts and How to Test Their Impact
+- level1: Security
+  level2:
+  - 'Attack Surface: Web UI, API, Config Reloads, and Cluster Gossip Ports'
+  - Configuring HTTPS and Basic Authentication via Web Config Files
+  - Securing Access with Reverse Proxies and Network Policies
+  - Client-Side TLS When Sending to Receivers and Connecting from Prometheus
+  - Storing Tokens, Passwords, and Keys via Secret Files or Secret Managers
+  - Rotating Credentials and Verifying Dynamic Config Reloads
+  - Controlling Permissions for Routing Changes, Silences, and Config Admin
+  - Preventing Sensitive Data Leaks in Labels, Annotations, Logs, and Notifications
+  - Controlling Destination Endpoints, Proxies, and Egress Network Connections
+  - Securing Inter-Node Cluster Traffic Within Version Capabilities
+- level1: Kubernetes
+  level2:
+  - Deploying Alertmanager as a StatefulSet with Persistent Volumes
+  - Peer Discovery Services, Advertise Addresses, and Cluster Ports
+  - Readiness Probes, Liveness Probes, Resources, and Failure-Domain Pod Spread
+  - Managing Alertmanager with Prometheus Operator and Alertmanager CRDs
+  - Supplying alertmanager.yaml via Kubernetes Secrets
+  - AlertmanagerConfig CRDs and Selecting Configs by Labels or Namespaces
+  - Namespace Boundaries and How the Operator Merges Routing Trees
+  - Reloading Configs, Templates, and Mounted Secrets in Pods
+  - Distinguishing PrometheusRule Resources from Notification Routing Configs
+  - Rolling Upgrades and Verifying Continuity During Pod Replacement
+- level1: Self-Monitoring
+  level2:
+  - Scraping /metrics from Every Alertmanager Instance with Prometheus
+  - Monitoring Active Alerts, Groups, and Incoming Ingestion Rates
+  - Monitoring Notification Dispatches, Errors, and Latency per Integration
+  - Monitoring Cluster Membership and Unstable Peer Connection Signals
+  - Monitoring Config Reload Outcomes and Detecting Unapplied Configurations
+  - Monitoring Process Resources, Storage Usage, and State Persistence Errors
+  - Designing Dashboards Tracing Alerts from Ingestion to Delivery Channels
+  - Alerting on Alertmanager Health via an Independent Notification Path
+  - Monitoring Watchdog Alerts to Detect Broken Alerting Pipelines
+  - Setting Notification Latency Targets and Measuring Limits Inside Alertmanager
+  - Reading Component Logs and Enabling Temporary Debug Diagnostics
+- level1: Testing
+  level2:
+  - Building Test Matrices of Input Labels, Routes, Receivers, and Expected Targets
+  - Running Static Config Checks and Matcher Compatibility Validation in CI
+  - Testing Matching, Non-Matching, Multi-Branch, and Fallback Routes
+  - Testing Templates with Missing Labels, Unicode, and Large Alert Groups
+  - Testing group_wait, group_interval, and repeat_interval on a Simulated Timeline
+  - Testing Firing, Resolved, and Mixed Alert States Within One Group
+  - Testing Inhibition Rules and Silence Scopes with Negative Control Cases
+  - Testing Time Intervals Across Midnight Boundaries, Time Zones, and Off-Hours
+  - Testing Channel Errors, Timeouts, and Retries Against a Mock Webhook
+  - Rehearsing Cluster Restarts, Node Loss, and Network Partitions
+  - Capturing Inputs, API States, Logs, and Delivered Payloads as Test Evidence
+- level1: Troubleshooting
+  level2:
+  - Diagnostic Tree When Alerts Fire in Prometheus Without Notifications Arriving
+  - Missed Alerts Caused by Target Configs, Labels, or Ingestion Connectivity
+  - Wrong Receiver Selected Due to Matchers, Route Order, Inheritance, or continue
+  - Delayed Notifications Caused by Grouping, Time Intervals, or Cluster Peer Delay
+  - Suppressed Notifications from Unexpected Silences or Inhibition Rules
+  - Duplicate Notifications from Replica Labels, Unstable Groups, or Split Clusters
+  - Missing Resolved Notifications Due to Senders, send_resolved, or Timing
+  - Template Rendering Errors, Missing Fields, and Channel Length Truncation
+  - SMTP Failures, TLS Certificate Errors, Auth Rejections, or Rate Limiting
+  - Cluster Join Failures from Advertise Addresses, DNS, or Network Policies
+  - Failed Reloads, Wrong File Mounts, and Config Drift Across Cluster Nodes
+  - State Loss After Restarts and Recovery from Local Storage or Peers
+- level1: Change Management
+  level2:
+  - Managing Configs and Templates in Git with Clear Ownership
+  - Separating Environment-Specific Values and Secrets from Versioned Config
+  - Assessing Blast Radius When Changing Labels, group_by, Routes, or Receivers
+  - 'Automated Check Pipeline: Config Lint, Route Tests, Template Render, and Review'
+  - Deploying Uniform Configs and Verifying Successful Reload on Every Instance
+  - Preparing Rollback Plans for Misrouted or Halted Notifications
+  - Upgrading Versions, Migrating Deprecated Fields, and Verifying Channel Compatibility
+  - Recording Change History and Verifying Post-Deploy Behavior with Test Alerts
+- level1: Operational Design
+  level2:
+  - Designing Notifications Around Actionable Next Steps and Owning Teams
+  - Standardizing Severity Conventions and Mapping Them to Notification Channels
+  - Reducing Noise via Stable Labels, Grouping, and Well-Scoped Inhibition
+  - Aligning On-Call Rotations, Time Intervals, and Incident Dispatch Platforms
+  - Distinguishing Repeat Notifications from Incident Escalation Policies
+  - Standardizing Runbook Links and Triage Context Needed to Start Investigation
+  - Maintenance Workflows with Bounded Silences and Post-Maintenance Checks
+  - Evaluating Quality by Actionable Signal Rate, Duplicates, and Missed Incidents
+- level1: Capstone Practice
+  level2:
+  - Build a Prometheus-to-Alertmanager-to-Webhook Pipeline in Docker Compose
+  - Route Two Services by Owning Team and Severity Level
+  - Group a Multi-Host Failure Burst into Contextual Incident Notifications
+  - Observe Initial Send, Group Update, and Repeat Notification Timelines
+  - Inhibit Downstream Symptom Alerts When a Shared Dependency Fails
+  - Create a Maintenance Silence and Verify Notification Resumption on Expiry
+  - Configure Business-Hours, Off-Hours, and Fallback Routing Schedules
+  - Author Templates Listing Firing Alerts, Resolved Alerts, and Runbook Links
+  - Deploy a Multi-Node Cluster and Drill Member Loss and Channel Failures
+  - Apply Config Changes via Automated Validation, Safe Reload, and Rollback
+  - Deliver a Production-Ready Config with Test Matrix and Diagnostic Runbook

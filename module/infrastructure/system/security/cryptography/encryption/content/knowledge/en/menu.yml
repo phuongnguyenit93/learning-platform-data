@@ -1,0 +1,363 @@
+menu:
+- level1: Encryption Concepts
+  level2:
+  - How Encryption Transforms Plaintext into Decryptable Ciphertext
+  - Confidentiality Goals and Limitations of Encryption
+  - Distinguishing Encryption from Hashing, MACs, and Digital Signatures
+  - Symmetric vs Asymmetric Encryption
+  - Encryption at Rest vs Encryption in Transit
+  - Why Key Management Determines Real-World Security
+- level1: Threat Model
+  level2:
+  - Attacker Reads Ciphertext Without the Key
+  - Attacker Modifies Ciphertext or Metadata
+  - Attacker Steals Keys from Application Memory or Backups
+  - Attacker Observes Errors, Timing, and Payload Size
+  - Attacker Replays or Swaps Ciphertext Across Contexts
+  - Risks That Encryption Alone Cannot Mitigate
+- level1: Protection Requirements
+  level2:
+  - Which Data Requires Confidentiality and for How Long
+  - Integrity and Authenticity Guarantees Alongside Ciphertext
+  - Availability, Recovery, and Key Loss Impact
+  - Data Classification Before Choosing Algorithms
+  - Regulatory Constraints, Data Residency, and Audit Requirements
+  - Balancing Security, Performance, and Operational Complexity
+- level1: Symmetric Encryption
+  level2:
+  - Shared Secret Key for Both Encryption and Decryption
+  - Advantages in Throughput and Ciphertext Overhead
+  - Key Distribution Challenges Across Multiple Parties
+  - Separating Keys by Purpose and Trust Boundary
+  - AES and Key Length Requirements
+  - When Not to Use a Single Key System-Wide
+- level1: Asymmetric Encryption
+  level2:
+  - Public Key and Private Key Pairs
+  - Encrypting with a Public Key and Decrypting with a Private Key
+  - Broad Distribution of Public Keys
+  - Computational Cost and Plaintext Size Limits
+  - Role of Asymmetric Cryptography in Key Establishment
+  - Why Public-Key Encryption Does Not Replace Bulk Symmetric Encryption
+- level1: Hybrid Encryption
+  level2:
+  - Using Asymmetric Crypto to Establish or Protect Session Keys
+  - Using Symmetric Crypto to Encrypt Large Payloads
+  - Envelopes Containing a Wrapped Key and Ciphertext
+  - Binding Session Keys to Intended Recipients and Context
+  - Hybrid Public Key Encryption (HPKE)
+  - Designing for Crypto Agility Across Component Algorithms
+- level1: Block Ciphers
+  level2:
+  - Block Size, Key Size, and Transformation Rounds
+  - AES and Its Role in Modern Systems
+  - Why Raw Block Encryption Is Insufficient for Multi-Block Messages
+  - Modes of Operation Extending Block Ciphers
+  - Never Using a Raw Block Cipher Primitive Directly
+  - Verifying Approved Crypto Providers and Implementations
+- level1: Stream Ciphers
+  level2:
+  - Keystream Generation and XOR with Plaintext
+  - Nonces and the Strict Non-Reuse Requirement
+  - ChaCha20 and Suitable Deployment Environments
+  - Differences Between Stream Ciphers and Block Cipher Modes
+  - Catastrophic Risks of Reusing a Keystream
+  - AEAD Combining Stream Encryption with an Authentication Tag
+- level1: ECB Mode
+  level2:
+  - Each Plaintext Block Encrypted Independently
+  - Plaintext Patterns Leaking Through Identical Ciphertext Blocks
+  - Why ECB Is Insecure for General-Purpose Data
+  - Narrow Exceptions for Single Fixed-Size Random Blocks
+  - Never Using ECB to Encrypt Files or Records
+  - Detecting ECB Usage in Code Reviews and Configurations
+- level1: CBC Mode
+  level2:
+  - Cipher Block Chaining and Initialization Vectors (IVs)
+  - Padding Plaintext to Block Boundaries
+  - Why CBC Alone Provides No Integrity Protection
+  - Encrypt-then-MAC When Legacy Confidentiality-Only Modes Are Required
+  - Padding Oracles and Avoiding Distinguishable Error Responses
+  - Why AEAD Modes Are Preferred Over CBC
+- level1: CTR Mode
+  level2:
+  - Turning a Block Cipher into a Keystream with Counters
+  - Non-Repeating Nonce and Counter Pairs Under One Key
+  - Why CTR Provides No Ciphertext Authenticity
+  - Bit-Flipping Attacks When MAC Verification Is Missing
+  - Preventing Counter Overflow and Keystream Reuse
+  - When to Choose AEAD Over Standalone CTR Mode
+- level1: GCM Mode
+  level2:
+  - Authenticated Encryption with Associated Data in GCM
+  - Ciphertext Paired with a GMAC Authentication Tag
+  - 'Additional Authenticated Data (AAD): Authenticated Without Encryption'
+  - Strict Nonce Uniqueness per Encryption Key
+  - Data Volume and Invocation Limits per Nonce and Key
+  - Rejecting Tag Verification Failures Before Using Plaintext
+  - GMAC for Authentication-Only Use Cases
+- level1: CCM and XTS Modes
+  level2:
+  - CCM Combining Counter Mode with CBC-MAC
+  - Comparing Support and Constraints of CCM vs GCM
+  - XTS for Disk Sector Encryption Rather Than Message APIs
+  - Why XTS Does Not Replace Integrity Authentication
+  - Selecting Cipher Modes by Data Type and System Layer
+  - Verifying Library Support for Safe Cipher Modes
+- level1: AEAD
+  level2:
+  - A Single Primitive for Confidentiality and Integrity
+  - 'Inputs and Outputs: Plaintext, Ciphertext, Tag, and AAD'
+  - AEAD Encrypt and Decrypt Flows with Tag Verification
+  - Never Returning Plaintext Before Tag Validation Succeeds
+  - Binding Context, Tenant, and Record Identity via AAD
+  - Avoiding Homegrown MAC-then-Encrypt or Encrypt-and-MAC Mistakes
+- level1: Padding and Block Formatting
+  level2:
+  - Padding Plaintext to Required Block Sizes
+  - PKCS#7 Padding and Unpadding Rules
+  - Padding Oracle Vulnerabilities in Decryption APIs
+  - Distinguishing Block Cipher Padding from RSA Padding
+  - Avoiding Custom Padding Implementations
+  - Testing Empty Inputs, Misaligned Lengths, and Invalid Padding
+- level1: Nonces and IVs
+  level2:
+  - How IVs and Nonces Randomize Ciphertext Across Encryptions
+  - Distinguishing Unpredictability Requirements from Uniqueness Requirements
+  - Generating Nonces with SecureRandom or Monotonic Counters
+  - Storing Public Nonces Alongside Ciphertext
+  - Preventing Nonce Collisions Across Distributed Instances
+  - Recovering Nonce Counters Safely After Restarts or Failover
+  - Detecting Nonce Reuse in Production Monitoring
+- level1: AAD and Context Binding
+  level2:
+  - Using AAD to Authenticate Unencrypted Metadata
+  - Binding Tenant ID, Record ID, and Schema Version in AAD
+  - Binding HTTP Method, Path, and Audience in AAD
+  - Ensuring Swapped AAD Causes Tag Verification Failure
+  - Canonicalizing AAD Deterministically Before Encryption
+  - Never Placing Confidential Secrets Inside Cleartext AAD
+- level1: Key Material
+  level2:
+  - Data Encryption Keys (DEKs) vs Key Encryption Keys (KEKs)
+  - Session Keys, Long-Lived Keys, and Derived Keys
+  - Key IDs, Key Versions, and Key Aliases
+  - Isolating Keys by Tenant, Environment, and Purpose
+  - Never Reusing the Same Key for Encryption and Signing
+  - Inventorying Where Keys Are Created, Used, Stored, and Destroyed
+- level1: Key Generation and Storage
+  level2:
+  - Generating Keys with Cryptographically Secure RNGs
+  - Never Deriving Encryption Keys from Weak Passwords or Predictable Strings
+  - Storing Keys in KMS, HSMs, or Dedicated Secret Vaults
+  - Separating Key Storage from Encrypted Data
+  - Minimizing Plaintext Key Lifetime in Memory
+  - Never Hardcoding or Committing Keys to Source Repositories
+- level1: Key Distribution and Usage
+  level2:
+  - Authenticating Workloads Before Granting Decrypt Permissions
+  - Never Logging Plaintext Private Keys or KEKs
+  - Scoping IAM Permissions for Encrypt, Decrypt, and Unwrap
+  - Establishing a Trusted Channel for Initial Key Bootstrap
+  - Caching Keys with Bounded TTLs and Clear Scope
+  - Failing Closed When Key State Cannot Be Verified
+- level1: Envelope Encryption
+  level2:
+  - DEKs Encrypting Payloads While KEKs Wrap DEKs
+  - Generate-DEK, Encrypt, and Wrap Workflow
+  - Storing Wrapped DEKs Alongside Ciphertext Metadata
+  - Unwrapping DEKs Only After Authorization Checks Pass
+  - Rewrapping DEKs Without Re-Encrypting Data on KEK Rotation
+  - Why Master Keys Should Not Directly Encrypt All Records
+  - Latency Impact of Per-Record KMS Calls
+- level1: RSA Encryption
+  level2:
+  - RSA-OAEP for Encryption Instead of Legacy PKCS#1 v1.5
+  - Plaintext Size Limits Determined by Modulus and Hash Size
+  - Wrapping a Symmetric Session Key for Large Payloads
+  - Never Using Textbook or Unpadded RSA
+  - Matching OAEP Label, Hash, and MGF Parameters on Both Sides
+  - Protecting RSA Private Keys and Verifying Provider Behavior
+  - Planning Migration Away from RSA for Long-Term Agility
+- level1: Modern Key Establishment
+  level2:
+  - Key Agreement and Deriving a Shared Secret
+  - X25519 for Key Agreement Rather Than Direct Data Encryption
+  - KDFs Binding Transcript, Context, and Participating Identities
+  - Forward Secrecy with Ephemeral Keys
+  - HPKE and Sender-Authenticated Modes
+  - Preventing Downgrade Attacks During Algorithm Negotiation
+  - Avoiding Custom Key-Exchange Protocols
+- level1: Encryption at Rest
+  level2:
+  - Full-Disk, Volume, and File-Level Encryption
+  - Transparent Data Encryption (TDE) in Databases
+  - Column-Level and Field-Level Encryption
+  - Encrypting Object Storage, Snapshots, and Replicas
+  - Encrypting Backups and Temporary Working Files
+  - Limits of Encryption at Rest When the Application Runtime Is Compromised
+- level1: Encryption in Transit
+  level2:
+  - Why TLS Protects the Transport Channel but Not Stored Data
+  - Payload-Level Encryption Beyond the Transport Layer
+  - End-to-End Encryption Across Untrusted Intermediaries
+  - Choosing Session Keys and Lifetimes Appropriately
+  - Binding Identity, Audience, and Endpoint in Transport/Payload Crypto
+  - Not Confusing HTTPS with End-to-End Lifecycle Data Protection
+- level1: Database Encryption
+  level2:
+  - TDE Protecting Datafiles and Underlying Storage
+  - How Field-Level Encryption Affects Search and Indexing
+  - Encrypting Transaction Logs, Exports, and Query Results
+  - Protecting Sensitive Data in Caches and Temp Tables
+  - Separating Database Read Access from Key Decryption Privileges
+  - Testing Encrypted Database Restores in Isolated Environments
+  - Designing Key Versioning for Historical Database Rows
+- level1: File and Object Encryption
+  level2:
+  - Envelope Headers for Large Files and Objects
+  - Chunked Streaming Encryption with Per-Chunk Authentication Tags
+  - Encrypting Metadata, Filenames, and Paths When Sensitive
+  - Handling Copy, Append, Range Reads, and Partial Updates
+  - Why Pre-Signed URLs Do Not Replace Encryption
+  - Verifying Encryption Across Replicas and Object Versions
+  - Cleaning Up Temporary Plaintext Files After Upload or Download
+- level1: Secrets and Passwords
+  level2:
+  - Reversible Secret Encryption vs One-Way Password Hashing
+  - Never Using Reversible Encryption for User Passwords
+  - Protecting Application Secrets with a Vault or KMS
+  - Separating Application Credentials from Data Encryption Keys
+  - Secret Rotation and Retiring Previous Versions
+  - Keeping Secrets Out of Images, Logs, and Uncontrolled Env Vars
+  - Choosing the Right Cryptographic Primitive per Data Type
+- level1: Encryption Performance
+  level2:
+  - CPU Cost of Symmetric vs Asymmetric Operations
+  - Throughput, Latency, and Payload Expansion Overhead
+  - Tuning Chunk Size and Streaming for Large Payloads
+  - Batching Unwrap Operations and Reducing KMS Round Trips
+  - Caching Key Metadata Without Weakening Access Checks
+  - Benchmarking Under Realistic Workloads Beyond Microbenchmarks
+  - Never Dropping Authentication Tags for Throughput
+- level1: Key Rotation
+  level2:
+  - Time-Based, Usage-Based, and Event-Driven Key Rotation
+  - KEK Rotation via Rewrap vs DEK Rotation via Re-Encryption
+  - Embedding Key Version Identifiers in Ciphertext Envelopes
+  - Dual-Read and New-Write Transitions During Rotation
+  - Retaining Old Keys for Backups and Valid Historical Data
+  - Verifying Re-Encryption Coverage Before Retiring Old Key Versions
+  - Designing Idempotent, Rollback-Safe Rotation Jobs
+- level1: Algorithm Migration
+  level2:
+  - Migrating Cipher Modes or Providers Without Data Loss
+  - Migrating from Legacy Ciphers to AEAD
+  - Background Worker Re-Encryption with Checkpoints
+  - Supporting Dual Formats and Versioned Ciphertext Envelopes
+  - Verifying Plaintext Parity, Tags, and Record Counts
+  - Handling Partial Migrations and Mid-Flight Failures
+  - Decommissioning Legacy Formats and Old Keys After Sign-Off
+- level1: Key Revocation and Destruction
+  level2:
+  - Distinguishing Suspend, Deactivate, Revoke, and Destroy
+  - Suspending Keys Suspected of Compromise
+  - Auditing Data Still Requiring Decryption Before Destruction
+  - Accounting for Backups, Replicas, Caches, and Copies
+  - Crypto-Shredding and Its Practical Limitations
+  - Destruction Evidence and Dual-Approval Controls
+  - Never Destroying Shared Keys While Dependencies Remain
+- level1: Error Handling and Side-Channels
+  level2:
+  - Returning Uniform Errors Across Decryption Stages
+  - Preventing Plaintext or Key Leaks in Exceptions
+  - Constant-Time Comparisons for Tags and Sensitive Data
+  - Mitigating Timing Leaks, Padding Oracles, and Format Oracles
+  - Validating and Bounding Input Sizes Before Processing
+  - Rate-Limiting Repeated Failed Decryption Attempts
+  - Evaluating Crypto Libraries Against Known Side-Channel Flaws
+- level1: Java JCA/JCE
+  level2:
+  - Cipher Class and Explicit Transformation Strings in Java
+  - AES/GCM/NoPadding and Managing GCMParameterSpec
+  - Configuring OAEPParameterSpec for RSA-OAEP
+  - SecretKey, PublicKey, PrivateKey, and KeyStore
+  - Using SecureRandom for Keys, IVs, and Nonces
+  - JCA Providers and Behavioral Differences Across Runtimes
+  - Avoiding ECB and Ambiguous Default Cipher Transformations
+  - Decoupling Crypto Adapters from Business Logic for Testability
+- level1: Designing Encryption APIs
+  level2:
+  - Accepting Explicit Bytes Instead of Ambiguous Encoded Strings
+  - Returning Envelopes with Version, Key ID, Nonce, Ciphertext, and Tag
+  - Preventing Callers from Bypassing Tag or Integrity Checks
+  - Enforcing Algorithm Allowlists and Rejecting Downgrades
+  - Handling Idempotency and Re-Encryption of the Same Record
+  - Preventing Logs from Capturing Plaintext or Key Material
+  - Swapping Crypto Providers Without Changing Business Contracts
+- level1: Testing Encryption
+  level2:
+  - Known-Answer Tests (KAT) with Standard Test Vectors
+  - Round-Trip Encryption and Decryption Verification
+  - Testing Single-Bit Ciphertext Tampering Detection
+  - Testing Duplicate Nonces, Invalid Tags, and Mismatched AAD
+  - Testing Empty Inputs, Large Payloads, and Unicode Data
+  - Testing Key Rotation, Algorithm Migration, and Rollback
+  - Cross-Language and Cross-Provider Interoperability Tests
+  - Testing KMS Outages, Timeouts, and Regional Failover
+- level1: Operational Monitoring
+  level2:
+  - Tracking Encrypt, Decrypt, Unwrap, and Verification Error Rates
+  - Detecting Anomalous Spikes in Decryption Volume
+  - Alerting on Stale Key Versions or Unowned Keys
+  - Monitoring KMS Quotas, Latency, and Provider Errors
+  - Reconciling Encrypted Data Inventory Against Key Inventory
+  - Auditing Actor, Resource, Key ID, and Timestamp
+  - Keeping Plaintext and Key Material Out of Telemetry
+- level1: Cryptographic Incident Response
+  level2:
+  - Responding to Compromised Keys, Reused Nonces, or Exposed Ciphertext
+  - Containment via Key Suspension and Blocking New Operations
+  - Scoping Data Potentially Decrypted or Exfiltrated
+  - Generating Replacement Keys and Re-Encrypting Affected Data
+  - Preserving Logs, Audit Trails, and Forensic Evidence
+  - Breach Notification Under Policy and Compliance Mandates
+  - Post-Incident Review and Updating Crypto Runbooks
+- level1: Governance and Compliance
+  level2:
+  - Cryptographic Standards for Algorithms, Key Lengths, and Modes
+  - Validated Crypto Modules and Approved Providers
+  - Separation of Duties in Key Administration
+  - Exception Process and Mandatory Review Deadlines
+  - Evaluating KMS, HSM, and Cloud Key Management Providers
+  - Audit Evidence for Key Rotation and Recovery Testing
+  - Deprecation and Transition Plans for Weakening Algorithms
+- level1: Cryptographic Anti-Patterns
+  level2:
+  - Using ECB Mode on Structured Data
+  - Using Unauthenticated CBC or CTR Modes
+  - Reusing a Nonce Under the Same Key in GCM
+  - Encrypting Large Payloads Directly with RSA
+  - Hardcoding Keys or Committing Them to Repositories
+  - Storing Keys Next to Ciphertext in the Same Trust Boundary
+  - Enabling TDE Alone While Leaving Backups and Exports Exposed
+  - Rolling Custom Ciphers, Padding Schemes, or Protocols
+  - Ignoring Authentication Tag Failures and Using Plaintext Anyway
+- level1: Reference Architecture
+  level2:
+  - End-to-End Encryption and Decryption Data Flow
+  - Trust Boundaries Among Applications, KMS, and Storage
+  - Envelope Encryption for Databases and Object Storage
+  - Tenant and Environment Key Isolation
+  - 'Integrated Lifecycle: Rotation, Migration, Restore, and Destruction'
+  - Authorization, Audit, and Monitoring Checkpoints
+  - Runbooks for Routine Operations and Key Emergencies
+- level1: Implementation Checklists
+  level2:
+  - Threat Model and Data Classification Checklist
+  - Algorithm, Mode, Nonce, and AAD Checklist
+  - Key Generation, Storage, and Access Control Checklist
+  - Envelope Format, Versioning, and Interoperability Checklist
+  - Backup, Restore, Rotation, and Migration Checklist
+  - Testing, Monitoring, Incident, and Audit Checklist
+  - Legacy Cipher Decommissioning and Code Cleanup Checklist

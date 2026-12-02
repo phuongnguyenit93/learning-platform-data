@@ -1,0 +1,378 @@
+menu:
+- level1: Functional Testing Overview
+  level2:
+  - What Functional Testing Is and Which Behavioral Questions It Answers
+  - Completeness, Correctness, and Fitness for Use
+  - Inputs, State, Actions, Outputs, and Side Effects
+  - Distinguishing Functional Testing from Performance, Security, and Usability
+  - Distinguishing Test Types from Unit, Integration, System, and Acceptance Levels
+  - Specification-Based Testing and Limits When Requirements Are Unclear
+  - How Manual and Automated Testing Together Protect Product Behavior
+  - Path from Business Requirements to Verified Functional Evidence
+- level1: Requirements and Scope
+  level2:
+  - Deriving Functional Requirements from Specs, User Stories, and Business Rules
+  - Turning Acceptance Criteria into Testable Conditions
+  - Distinguishing Mandatory Behavior from Test Designer Assumptions
+  - Identifying Users, Roles, and Usage Contexts
+  - Separating Preconditions, Postconditions, and Business Invariants
+  - Spotting Missing, Contradictory, or Unobservable Requirements
+  - Defining Feature Boundaries and Collaborating Dependencies
+  - Scoping Test Coverage Along with Open Questions to Clarify
+  - Prioritizing Features by Business Impact and Usage Risk
+- level1: Outcomes and Invariants
+  level2:
+  - Sources for Expected Results and Test Oracles
+  - Comparing Return Values Against Post-Operation System State
+  - Verifying Created Records, Events, Files, or Notifications
+  - Verifying No Side Effects Occur When Operations Are Rejected
+  - Data Invariants That Must Hold Across Multi-Step Flows
+  - Independent Oracles and the Risk of Mirroring Production Bugs
+  - Handling Outcomes with Multiple Valid Values or Unordered Collections
+  - Precision, Tolerances, and Acceptance Rules for Results
+  - Distinguishing Wrong Results, Missing Results, and Unspecified Behavior
+- level1: Choosing Test Levels
+  level2:
+  - Testing Pure Business Rules at the Unit Level
+  - Testing Component Interactions at the Integration Level
+  - Testing End-to-End Product Capabilities at the System Level
+  - Testing Acceptance Criteria from a Business Perspective
+  - How the Same Behavior Can Be Verified at Multiple Levels
+  - Choosing Entry and Observation Points Suited to Target Defects
+  - Distinguishing Functional API Tests from UI Tests
+  - Balancing Behavioral Coverage, Execution Speed, and Diagnosability
+  - Avoiding E2E Tests for Every Rule Testable at a Narrower Level
+- level1: Scenario Design
+  level2:
+  - Partitioning Valid and Invalid Inputs per Feature
+  - Selecting Boundary Values Driven by Business Rules
+  - Decision Tables for Multi-Condition Combinations
+  - State Transitions for Business Entity Lifecycles
+  - Main Flows, Alternate Flows, and Exception Paths
+  - Empty Data, Duplicate Inputs, and Repeated Operations
+  - Risk-Based Parameter Combinations Instead of Exhaustive Grids
+  - Parameterized Tests for Examples Illustrating the Same Behavior
+  - Documenting Why Each Scenario Exists and Remaining Gaps
+- level1: Test Data
+  level2:
+  - Creating Minimal Data That Clearly Expresses Business Conditions
+  - Distinguishing Reference Data, Input Data, and Output Data
+  - Record Relationships and Initial Setup Preconditions
+  - Empty, Missing, Malformed, and Expired Data
+  - Unique Values, Duplicate Keys, and Historical Records
+  - Data Scoped by User, Role, and Tenant
+  - Reproducible Data Generation and Persisting Failing Cases
+  - Isolating Data Across Tests and Executions
+  - Cleaning Up Data Without Destroying Evidence Needed for Investigation
+- level1: Input Validation
+  level2:
+  - Required Fields, Optional Fields, and Default Values
+  - Distinguishing Null, Omitted Fields, Empty Strings, and Whitespace
+  - Data Types, Formats, Value Ranges, and Length Limits
+  - Cross-Field Constraints and Conditional Dependencies
+  - Normalization, Whitespace Trimming, and Case Conversion
+  - Unicode, Combining Characters, and Multilingual Inputs
+  - Aligning Client-Side UI Validation with Server-Side Validation
+  - Error Reporting Precedence When Multiple Fields Are Invalid
+  - Verifying Rejected Requests Leave System State Unchanged
+- level1: Business Rules
+  level2:
+  - Identifying Rules, Precedence Order, and Exceptions
+  - Testing Pricing, Fee, Promotion, and Eligibility Policies
+  - Time-, Region-, and User-Segment-Scoped Rules
+  - Handling Overlapping or Conflicting Business Rules
+  - Quantity Limits, Quotas, and Qualification Thresholds
+  - Verifying Formulas Against Agreed Business Examples
+  - Checking Data Changes Between Display Time and Confirmation Time
+  - Verifying Rules Apply Consistently Across All Entry Points
+  - Retaining Audit Evidence for Automated Business Decisions
+- level1: States and Workflows
+  level2:
+  - Modeling States and Events of Business Entities
+  - Valid State Transitions and Guard Conditions
+  - Rejecting Invalid Actions in Each State
+  - Multi-Step, Multi-Role Approval Workflows
+  - Canceling, Undoing, Reopening, and Resuming Work
+  - Terminal States and Post-Completion Action Restrictions
+  - Verifying Step Ordering and Side Effects at Each Milestone
+  - Interrupting and Resuming Workflows from Saved State
+  - Change History and Actor Auditability
+- level1: CRUD and Persistence
+  level2:
+  - Creation with Default Values and Generated Identifiers
+  - Reading Existing, Non-Existent, and Deleted Records
+  - Full Updates, Partial Updates, and Immutable Fields
+  - Soft Deletes, Hard Deletes, and Restoration Rules
+  - Parent-Child Relationships, Cascades, and Referential Constraints
+  - Uniqueness, Not-Null, and Data Integrity Constraints
+  - Verifying Data After Reloading from Persistent Storage
+  - Distinguishing Not Found from Forbidden Access
+  - Comparing Displayed State Against Persisted Storage State
+- level1: Transactions and Data Integrity
+  level2:
+  - Atomicity of Multi-Change Operations
+  - Committing on Success and Rolling Back on Failure
+  - Mid-Operation Failures After Partial Data Updates
+  - Invariants on Total Quantities, Balances, and Business Links
+  - Version Conflicts and Stale-Data Updates
+  - External Side Effects That Do Not Roll Back with the Database
+  - Timing of Publishing Events or Notifications After Commit
+  - Verifying Business State Beyond In-Memory Objects
+  - Verifying Final State After Retries or Compensating Actions
+- level1: Search and Listings
+  level2:
+  - Exact Search, Fuzzy Search, and Supported Query Operators
+  - Combining Filters and Handling Invalid Filter Values
+  - Case Sensitivity, Diacritics, and Text Normalization Rules
+  - Ascending/Descending Sorting, Multi-Key Sorts, and Tie-Breaking
+  - Page-Based, Offset-Based, and Cursor-Based Pagination
+  - Empty Pages, Final Pages, Out-of-Range Pages, and Page-Size Limits
+  - Total Result Counts and Consistency with Returned Items
+  - Effects of Concurrent Data Changes During List Traversal
+  - Enforcing Access Permissions During Search and Filtering
+  - Result Synchronization When Search Indexes or Caches Are Used
+- level1: Calculations and Currency
+  level2:
+  - Verifying Calculations Against Business Formulas and Rules
+  - Rounding Modes, Decimal Precision, and Rounding Timing
+  - Negative Numbers, Zero, Large Values, and Valid Bounds
+  - Units of Measurement, Conversions, and Cross-Step Consistency
+  - Currencies and Monetary Formatting Rules
+  - Reconciling Line-Item Totals with Invoice or Report Summaries
+  - Allocating Discounts, Surcharges, and Rounding Remainders
+  - Checking Quantity and Amount Invariants After Updates
+  - Decoupling Input Exchange Rates from External Rate Lookups
+- level1: Dates, Times, and Localization
+  level2:
+  - Effective Dates, Expiration Dates, and Exact Boundary Instants
+  - Distinguishing Instants, Calendar Dates, and Durations
+  - User Time Zones, Storage Time Zones, and Display Conversions
+  - Leap Years, Month Ends, and Daylight Saving Transitions
+  - Formatting Dates, Numbers, and Currencies by Locale
+  - Language of Labels, Messages, and Generated Content
+  - Fallbacks for Missing Translations or Unsupported Locales
+  - Sorting, Searching, and Inputting Multilingual Content
+  - Controlling Clocks in Tests Instead of Depending on Wall Time
+- level1: Login and Sessions
+  level2:
+  - Successful Login and Invalid Credential Handling
+  - Unactivated, Locked, and Deactivated Accounts
+  - Registration, Account Verification, and Duplicate Account Handling
+  - Password Changes, Password Resets, and Expired Links
+  - New Sessions, Expired Sessions, and Logout
+  - Token Refresh and State When Refresh Fails
+  - Multi-Device Login Under Product Policies
+  - Preserving or Clearing User Context Across Session Changes
+  - Distinguishing Functional Auth Verification from Security Penetration Testing
+- level1: Permissions and Data Scope
+  level2:
+  - Role, Action, and Resource-Type Authorization Matrices
+  - View, Create, Edit, Delete, and Approve Permissions
+  - Authorization by Resource Owner or Object State
+  - Tenant, Organization, and User-Group Boundaries
+  - Permission Changes While a User Holds an Active Session
+  - Verifying Server-Side Enforcement Even When UI Hides Actions
+  - Permissions on Fields, Attachments, and Exported Reports
+  - Comparing Returned Data When a User Switches Roles
+  - Verifying Denied Actions Produce Zero Side Effects
+- level1: User Interface Behavior
+  level2:
+  - Input Forms and Required Validation Messages
+  - Buttons, Links, and Action Enable/Disable Conditions
+  - Navigation, URL Parameters, and Page State
+  - Rendering Empty, Loading, Error, and Success States
+  - Preserving User Input When Validation or Server Calls Fail
+  - Preventing Duplicate Submissions According to Specified Behavior
+  - Canceling Edits, Leaving Pages, and Unsaved-Changes Prompts
+  - Checking Data Persistence After Refresh, Back Navigation, or New Sessions
+  - Distinguishing Functional Correctness from Usability or Visual Aesthetics
+- level1: APIs and Responses
+  level2:
+  - Methods, Routes, Query Parameters, and Path Variables
+  - Request Bodies, Headers, Content Types, and Encodings
+  - Status Codes and Response Structures per Scenario
+  - Required, Optional, Read-Only Fields, and Default Values
+  - Validation Errors, Business Errors, and Missing Resources
+  - Pagination, Filtering, and Sorting per API Contract
+  - Consistency Between Response Payloads and Actual State Changes
+  - Verifying the Same Feature Through Both API and UI
+  - Distinguishing Accepted-for-Processing Responses from Business Completion
+  - Checking Schema Contracts Without Replacing Behavioral Verification
+- level1: External Integrations
+  level2:
+  - Identifying Features Dependent on External Services, Databases, or Vendors
+  - Mapping Requests, Responses, and Semantics Across Systems
+  - Dependencies Returning Success, Business Errors, or Malformed Data
+  - Handling Not-Found Responses and Missing Payload Fields
+  - Timeouts, Connection Drops, and Product-Side Handling Policies
+  - Comparing Behavior Between Test Doubles and Real Dependencies
+  - Sandbox Environments and What They Can and Cannot Verify
+  - Handling Dependency Contract or Version Changes
+  - Verifying Fallbacks Do Not Corrupt Business Outcomes
+- level1: Events and Asynchronous Flows
+  level2:
+  - Features That Trigger Background Jobs or Emit Events
+  - Distinguishing Request Acceptance from Successful Completion
+  - Verifying Event Payloads and Consumer Side Effects
+  - Waiting for Outcomes Using Bounded Observable Conditions
+  - Duplicate, Late, and Out-of-Order Messages
+  - Retries, Dead-Letter Queues, and Incomplete Job States
+  - Eventual Consistency Between Stored Data and UI Displays
+  - Canceling Jobs and Behavior of In-Progress Processing
+  - Verifying Final State After Service Restarts
+- level1: Duplicates and Concurrency
+  level2:
+  - Intentional Repeated Requests vs. Duplicate Retries
+  - Idempotency Keys and Scope of Identifying the Same Operation
+  - Concurrent Updates or Processing by Two Users on One Entity
+  - Contention Over Inventory, Quotas, or Bounded Resources
+  - Version Conflicts and Stale-Data Notifications
+  - Verifying No Duplicate Records, Transactions, or Notifications Are Created
+  - Atomicity of Check-Then-Act State Transitions
+  - Preserving Invariants When Multiple Valid Outcomes Exist
+  - Coordinating Test Steps to Reproduce Concurrent Conflicts
+- level1: Files, Imports, and Exports
+  level2:
+  - Uploading Files of Supported Types, Sizes, and Structures
+  - Empty Files, Corrupted Files, and Format Mismatches
+  - Record-by-Record Imports with Valid, Invalid, and Duplicate Rows
+  - All-or-Nothing Rollback vs. Partial Acceptance Policies
+  - Column Mapping, Character Encodings, and Data Transformation Rules
+  - Exporting Data Respecting Active Filters and Access Permissions
+  - Reconciling Record Counts, Totals, and Exported File Contents
+  - Filenames, Metadata, and Re-Downloading Exported Results
+  - Handling Cancellations, Mid-Stream Errors, and Temp File Cleanup
+- level1: Reporting and Aggregations
+  level2:
+  - Identifying Data Sources and Reporting Cutoff Times
+  - Aggregating, Grouping, and Categorizing per Business Rules
+  - Filters, Date Ranges, and Inclusive/Exclusive Boundaries
+  - Reconciling Detail Records Against Aggregate Summaries
+  - Empty, Missing, Duplicate, or Late-Arriving Data
+  - Consistency Between On-Screen Reports and Exported Files
+  - Permissions for Viewing Details, Summaries, and Tenant Data
+  - Distinguishing Calculation Bugs from Unrefreshed Data
+  - Maintaining Traceability from Report Figures Back to Source Inputs
+- level1: Background and Scheduled Jobs
+  level2:
+  - Trigger Conditions and Target Records Eligible for Processing
+  - Schedules, Time Zones, and Boundary-Time Rules
+  - Pending, Running, Completed, Failed, and Canceled States
+  - Batch Processing, Checkpoints, and Resuming Interrupted Runs
+  - Retry Policies and Skipping Faulty Records
+  - Re-Running the Same Job Without Unintended Duplicate Side Effects
+  - Preventing Two Concurrent Runs from Processing the Same Data Slice
+  - Reconciling Succeeded, Failed, and Unprocessed Item Counts
+  - Observing Business Outcomes Instead of Only Checking Job Execution
+- level1: Notifications and Messaging
+  level2:
+  - Which Events Must Send or Must Not Send Notifications
+  - Selecting the Right Recipients, Channels, and Languages
+  - Message Content, Template Variables, Links, and Displayed Data
+  - Immediate Delivery, Scheduled Delivery, and Digests
+  - User Notification Preferences and Preference Changes
+  - Preventing Duplicate Sends on Retries or Event Reprocessing
+  - Delivery Failures and Status Reflected Back to Business Logic
+  - Distinguishing Accepted Send Requests from Actual Delivery
+  - Mocking Delivery Channels to Verify Payloads and Side Effects
+- level1: Configuration and Feature Variants
+  level2:
+  - Features Toggled by Configuration and Feature Flags
+  - Default Behavior When Configuration Is Omitted
+  - Invalid, Missing, or Conflicting Configuration Values
+  - Variants by Subscription Tier, Role, or Tenant
+  - Configuration Changes and When They Take Effect
+  - Testing Old and New Behavior During Transition Windows
+  - Preserving Business State When Toggling Features On or Off
+  - Selecting Risky Config Combinations Instead of Exhaustive Matrices
+  - Removing Dead Behavior Branches and Tests When Variants Retire
+- level1: Errors and Recovery
+  level2:
+  - Distinguishing Validation Errors, Business Errors, and Technical Errors
+  - Error Messages, Error Codes, and Actionable User Guidance
+  - Preventing Unintended Partial State or Data Mutations
+  - Retrying Previously Failed Operations
+  - Cancellation, Rollback, and Compensation per Product Rules
+  - Completing Workflows After Dependency Recovery
+  - Resuming User Workflows After Disconnects or Expired Sessions
+  - Preserving Audit History and Outcomes of Failed Operations
+  - Verifying Post-Recovery State Against Business Invariants
+- level1: Acceptance and Examples
+  level2:
+  - Designing Functional Examples Collaboratively with Domain Experts
+  - Given, When, Then for Single Observable Behaviors
+  - Happy Paths, Exceptions, and Counterexamples of Rules
+  - Scenario Outlines for Variants of the Same Behavior
+  - Distinguishing Acceptance Criteria from Detailed UI Click Steps
+  - UAT with Representative Roles, Data, and End-to-End Workflows
+  - Resolving Discrepancies Between Specs and Actual Stakeholder Expectations
+  - Recording Acceptance Conditions, Unverified Areas, and Sign-Off Decisions
+  - Keeping Business Examples Aligned as the Product Evolves
+- level1: Test Automation with Java
+  level2:
+  - Mapping Functional Test Cases to Arrange, Act, Assert
+  - JUnit for Business Rules, Parameterized Examples, and Exceptions
+  - Assertions for Return Values, Persisted State, and Side Effects
+  - Using Test Doubles to Control Conditions Without Losing Functional Focus
+  - Spring Test with MockMvc or WebTestClient by Target Boundary
+  - Using Testcontainers When Real Infrastructure Behavior Must Be Verified
+  - API Clients and UI Automation Tools for Appropriate Flows
+  - Injecting Clocks, Fixing Seeds, and Generating Isolated Test Data
+  - Separating Test Setup Helpers from Pass/Fail Oracles
+  - Keeping Test Names and Failure Messages Expressive of Business Intent
+- level1: Test Suites and Regression
+  level2:
+  - Organizing Tests by Feature, Risk, and Test Level
+  - Smoke Suites for Verifying Essential Product Capabilities
+  - Regression Suites for Protecting Previously Verified Behavior
+  - Distinguishing Bug-Fix Verification from Regression Checking
+  - Scoping Test Selection by Affected Components and Business Flows
+  - Adding Regression Cases from Escaped or Discovered Bugs
+  - Distributing Tests Across Unit, Integration, and System Levels
+  - Defining Pre-Release Gate Suites vs. Scheduled Suites
+  - Avoiding Missed Features When Selecting Tests by Code Changes
+- level1: Execution and Evidence
+  level2:
+  - Verifying Build Version, Config, Environment, and Data Before Running
+  - Executing Manual or Automated Tests Against the Same Expected Outcomes
+  - Distinguishing Pass, Fail, Blocked, Skipped, and Not Executed
+  - Capturing Requests, Responses, Data State, and Relevant Artifacts
+  - Linking Test Runs to Releases, Test Cases, and Datasets
+  - Triaging Product Bugs, Test Bugs, and Environment Failures
+  - Reproducing Failures Using Recorded Conditions
+  - Reporting Actual Results Alongside Untested Coverage
+  - Resolving Flaky Outcomes Before Signing Off on Functionality
+- level1: Coverage and Quality
+  level2:
+  - Tracing Requirements, Rules, Scenarios, and Execution Outcomes
+  - Comparing Specified Features Against Tested Features
+  - Coverage Across Roles, States, Data Partitions, and Paths
+  - Distinguishing Code Coverage from Behavioral Coverage
+  - Evaluating Whether Oracles and Assertions Catch Wrong Results
+  - Auditing Duplicate, Missing, or Low-Value Scenarios
+  - Prioritizing Coverage Gaps by Impact and Likelihood
+  - Analyzing Escaped Defects to Strengthen the Test Suite
+  - Reporting Residual Risk Instead of Inferring Quality from Pass Rates Alone
+- level1: Test Maintenance
+  level2:
+  - Updating Tests When Requirements or Business Rules Change
+  - Distinguishing Outdated Test Expectations from Product Bugs
+  - Versioning Test Data, Fixtures, and Business Examples
+  - Reducing Coupling to Fragile Implementation or UI Details
+  - Fixing Flaky Tests at Root Cause Instead of Adding Blind Retries
+  - Removing or Consolidating Tests While Preserving Behavioral Protection
+  - Auditing Disabled and Long-Quarantined Tests
+  - Recording Ownership and Rationale for Expectation Changes
+  - Keeping Functional Specs, Test Code, and Evidence Synchronized
+- level1: Capstone Practice
+  level2:
+  - Designing a Test Suite for Registration, Login, and Session Lifecycles
+  - Verifying Pricing Policies with Decision Tables and Boundary Examples
+  - Testing an Order Lifecycle Across Approval, Cancellation, and Completion
+  - Verifying CRUD with Data Constraints and Error Rollbacks
+  - Testing Search, Pagination, and Access-Control Scoping
+  - Cross-Checking a Feature Across API, UI, and Persisted Storage
+  - Reproducing Duplicate Requests and Concurrent User Updates
+  - Testing Partial Data Imports with Error Row Reporting
+  - Verifying Async Jobs and Duplicate-Free Notifications
+  - Delivering a Traceable Regression Suite with Clear Expected Outcomes

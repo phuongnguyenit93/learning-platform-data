@@ -1,0 +1,331 @@
+menu:
+- level1: Foundations
+  level2:
+  - What Data Semantics Is and Why One Value Can Carry Multiple Meanings
+  - Distinguishing Data, Information, Representation, and Meaning in Context
+  - Distinguishing Valid Syntax, Proper Structure, and Accurate Meaning
+  - 'Units of Meaning: Values, Attributes, Records, Relationships, and Datasets'
+  - Roles of Business Context, Time, Source, and Consumers
+  - Distinguishing Data Semantics from Data Modeling, Data Quality, and Data Contracts
+  - 'Running Example: Customers, Orders, Payments, and Misinterpretations'
+  - Path from Defining Terminology to Representing, Processing, and Verifying Meaning
+- level1: Context and Terminology
+  level2:
+  - Defining Business Questions Before Naming Data Fields
+  - Defining Terms with Meaning, Applicability Scope, and Counterexamples
+  - Synonyms, Polysemes, and Misleading Field Names
+  - Distinguishing Users, Accounts, Customers, and Payers
+  - Bounded Contexts and One Term Across Multiple Domains
+  - Separating Business Meaning from Table, Column, and Implementation Names
+  - Building a Shared Business Glossary and Assigning Ownership
+  - Managing Abbreviations, Aliases, and Term Translations
+  - Uncovering Hidden Assumptions in Names Like active, total, latest, and valid
+- level1: Semantic Modeling
+  level2:
+  - Concepts, Attributes, Relationships, and Rules Shaping Data Meaning
+  - Distinguishing Entities, Value Objects, and Events
+  - Distinguishing Raw Values, Derived Values, and Aggregated Values
+  - Meaning of Value Domains and Limits of Technical Data Types
+  - 'Grain: What a Single Record Represents'
+  - Distinguishing State Snapshots, Change History, and Occurred Events
+  - Mandatory Presence, Uniqueness, and Cardinality by Context
+  - Expressing Model Assumptions, Limits, and Exceptions
+  - Detecting Information Loss When Multiple Concepts Collapse into One Field
+- level1: Identity
+  level2:
+  - Distinguishing Identity, Display Names, and Attribute Values
+  - 'Uniqueness Scope: Within a Table, Domain, Organization, or Whole System'
+  - Natural Keys, Surrogate Keys, and Identity Stability
+  - External Identifiers, Internal Identifiers, and Cross-Source Mapping Tables
+  - Namespaces and Composite Identifiers to Prevent Entity Confusion
+  - Leading Zeros and Why Identifier Codes Are Not Arithmetic Numbers
+  - Meaning of UUIDs and Limits of Inferring Business Facts from an Identifier
+  - Merging, Splitting, and Superseding Identifiers When Subjects Change
+  - Distinguishing Duplicate Records from Two Distinct Subjects Sharing Attributes
+  - Referencing the Current Subject vs. a Specific Historical Version
+- level1: Value Domains
+  level2:
+  - Classifying Data by Meaning Rather Than Only String or Numeric Types
+  - Nominal, Ordinal, Interval, and Ratio Measurement Scales
+  - Which Operations Make Sense on Each Measurement Scale
+  - 'Codes, Labels, and Descriptions: Stored Values vs. Display Content'
+  - Discrete vs. Continuous Values and Computer Representation Assumptions
+  - Closed Domains, Open Domains, and Emergence of New Values
+  - Structurally Valid Values That Are Meaningless in a Specific Domain
+  - Semantic Types Like CustomerId, Quantity, Money, and EmailAddress
+  - Avoiding Sharing String or Integer Types Across Non-Interchangeable Concepts
+- level1: Missing Values
+  level2:
+  - Distinguishing Unknown, Not Collected, Not Applicable, and Undetermined
+  - Distinguishing Masked, Deleted, and Unauthorized Data
+  - Absent Fields, null, Empty Strings, Empty Collections, and Whitespace
+  - Why 0 or false Does Not Implicitly Mean Missing Data
+  - Sentinel Values Like -1, N/A, and Fake Dates and Misinterpretation Risks
+  - Default Values Losing the Distinction Between User Input and System Assignment
+  - Representing Optional Values with Optional and Its Usage Boundaries
+  - Three-Valued Logic in SQL and Impact of NULL on Filtering and Comparisons
+  - Propagating Missing Values Across Calculations, Joins, and Aggregations
+  - Designing Missing-Value Reasons and Translation Rules Across Systems
+- level1: Values in Java
+  level2:
+  - Primitive Types, Reference Types, and Default Initialization Semantics
+  - Wrapper Types and Risks of Meaning Loss When Unboxing null
+  - Immutable Objects and Preserving Stable Meaning After Construction
+  - Designing Value Objects to Represent Only Meaningful States
+  - Java Records and Limits of Immutability When Fields Hold Mutable Objects
+  - Defensive Copying for Collections, Arrays, and Legacy Date/Time Types
+  - Distinguishing Reference Equality, Value Equality, and Business Subject Identity
+  - Separating DTO Representations from Domain Model Semantics
+  - Limits of Annotations and Type Names When Domain Rules Are Not Enforced
+- level1: Equality and Ordering
+  level2:
+  - 'Three Distinct Questions: Same Instance, Same Value, and Business Equivalence'
+  - Distinguishing == and equals Across Java Data Types
+  - equals and hashCode Contracts for Values and Entities
+  - Unassigned Identifiers, Inheritance, and Entity Comparison Pitfalls
+  - Mutable Attributes and Risks in HashMap Keys or HashSet Elements
+  - Comparable, Comparator, and Domain-Meaningful Ordering Criteria
+  - Consistency Between Ordering Comparisons and equals in Sorted Collections
+  - Ordering with Missing Values, Multi-Criteria Keys, and Precedence Rules
+  - Equivalence Relations, Transitivity, and Risks of Tolerance-Based equals
+  - Verifying Behavior with HashSet, TreeSet, HashMap, and TreeMap
+- level1: Numbers and Precision
+  level2:
+  - Distinct Semantics of Counts, Measured Quantities, and Numeric Codes
+  - Representation Ranges, Overflow, and Information Loss on Narrowing Conversions
+  - Binary Floating-Point vs. Exact Mathematical Values
+  - Absolute Error, Relative Error, and Choosing Near-Equality Criteria
+  - NaN, Infinity, and Signed Zero in Arithmetic and Comparisons
+  - 'BigDecimal: Numeric Value, Precision, and Scale'
+  - How BigDecimal.equals and compareTo Represent Two Different Equality Rules
+  - Creating BigDecimal from Strings, Integers, or doubles and Value Impacts
+  - Rounding, When to Round, and RoundingMode Semantics
+  - Division, Non-Terminating Values, and Error-Tolerance Policies
+  - Preserving Original Values When Formatting or Rounding for Display
+- level1: Units and Currencies
+  level2:
+  - Quantities, Units, and Physical Dimensions in Data Descriptions
+  - Unit-Tagged Values and Risks of Adding or Comparing Mismatched Units
+  - Ratio-Based vs. Offset-Based Unit Conversions
+  - Distinguishing Counts, Ratios, Percentages, and Percentage Points
+  - Money as Currency-Tagged Values with Rounding Rules
+  - Unit Price, Totals, Taxes, Discounts, and Calculation Timing
+  - Currency Conversion by Exchange-Rate Source, Timestamp, and Rate Type
+  - Allocating Rounding Remainders When Splitting Money Across Line Items
+  - Minor Currency Units and Limits of Assuming Two Decimal Places
+  - Designing Money and Quantity Types to Prevent Meaningless Operations
+- level1: Text and Unicode
+  level2:
+  - Strings as Content, Technical Codes, Names, and Identifiers
+  - Bytes, UTF-16 Code Units, Unicode Code Points, and User-Perceived Characters
+  - Java String Length and Choosing Counting Units by Business Need
+  - Unicode Normalization Forms and Visually Identical Yet Differently Stored Text
+  - Case Sensitivity, Vietnamese Diacritics, and Context-Dependent Comparison Rules
+  - Whitespace, Invisible Characters, and Meaning-Change Risks When Trimming
+  - Code-Unit String Comparison vs. Linguistic Collation
+  - Sorting and Searching with Collator in Clear Scopes
+  - Normalizing Person Names and Addresses Without Dropping Meaningful Parts
+  - Distinguishing Character Encoding, Decoding, and Content Normalization
+  - Defining Canonical Formats for Technical Codes Without Imposing on All Text
+- level1: Time
+  level2:
+  - Distinguishing Instants, Calendar Dates, Local Times, and Durations
+  - Choosing Instant, LocalDate, LocalTime, LocalDateTime, OffsetDateTime, or ZonedDateTime
+  - Time-Zone Regions vs. UTC Offsets and Why Neither Fully Replaces the Other
+  - Missing or Repeated Local Times During Seasonal Daylight Saving Transitions
+  - Meanings of Event Time, Ingestion Time, and Processing Time
+  - Epoch Seconds vs. Milliseconds and Unit-Confusion Risks
+  - Time Precision and Information Loss Across Systems or Formats
+  - Duration vs. Period for Two Different Models of Elapsed Time
+  - Why Birthdays, Transaction Dates, and Work Schedules Are Not Implicitly UTC Instants
+  - Comparing Simultaneous Instants vs. Same Local Wall-Clock Representations
+  - Clock and Decoupling Current Time from Reproducible Rules
+- level1: Intervals and Validity
+  level2:
+  - Closed, Open, and Half-Open Interval Conventions
+  - Meaning of Missing Bounds, Empty Intervals, and Unbounded Intervals
+  - Overlap, Containment, Adjacency, and Gap Relationships
+  - Effective-From and Effective-To Dates and Exact Boundary Rules
+  - Valid Time in Business vs. System Transaction Time
+  - Bitemporal Data and Asking What Was True When
+  - Time-Varying Prices, Addresses, and Statuses
+  - Retroactive Adjustments and Preserving Historical Beliefs
+  - Querying Current State, Point-in-Time State, and Change History
+- level1: Codes and States
+  level2:
+  - Distinguishing Stable Codes, Display Names, and Translatable Descriptions
+  - Java Enums for Closed Domains and Limits with External Inputs
+  - Unrecognized Values and Preserving Raw Codes Instead of Dropping Them
+  - Risks of Using Ordinals or Display Labels as Interchange Values
+  - Reference Code Tables, Code Versions, and Effective Windows
+  - Statuses, Boolean Flags, and Risks of Nonsensical Combinations
+  - Current Status vs. the Event That Caused That Status
+  - Valid State Transitions and Semantics of Terminal States
+  - Deprecating, Renaming, and Replacing Codes While Understanding Legacy Data
+  - Relationship Between Business Status and Technical Processing Status
+- level1: Collections and Relationships
+  level2:
+  - Meanings of Lists, Sets, Multisets, and Maps
+  - Whether Ordering Has Business Meaning or Is Storage-Induced
+  - Duplicates, Duplicate Definitions, and Deduplication Criteria
+  - Empty Collections vs. Unprovided Collections
+  - One-to-One, One-to-Many, and Many-to-Many Relationships
+  - Directed vs. Symmetric Relationships and Endpoint Role Semantics
+  - Priority Ordering and Tie-Breaking Stability
+  - Point-in-Time Relationship Snapshots vs. Time-Varying Relationships
+  - Referential Integrity and Limits of Checking Only ID Existence
+- level1: Data Operations
+  level2:
+  - Filtering by Predicates and Effects of Missing Values
+  - Projections, Renaming, and Dropping Fields That Lose Context
+  - Joining by Keys and Conditions Ensuring Two Keys Mean the Same Subject
+  - One-to-Many Joins and Double-Counting Magnitude Risks
+  - Union, Intersection, Difference, and Duplicate-Retention Policies
+  - Grouping by Raw Values, Normalized Values, or Buckets
+  - Underspecified Sorting and Unstable First-Record Selection
+  - Semantics of distinct Across Full Records vs. Business Keys
+  - Paginating Changing Data and Limits of Completeness Assumptions
+  - Meaning-Preserving Transformations vs. Intentional Information-Altering Transforms
+- level1: Events and Changes
+  level2:
+  - Events as Statements About Past Occurrences
+  - Distinguishing Commands, Events, State Snapshots, and Technical Notifications
+  - Event IDs, Subject IDs, and Processing-Attempt IDs
+  - Late-Arriving Events, Out-of-Order Events, and Version Semantics
+  - Duplicate Message Deliveries vs. Two Similar Business Events Occurring
+  - Idempotency and Criteria for Identifying the Same Operation
+  - Event Time, Receipt Time, and Processing Window Rules
+  - Correction, Reversal, and Compensation Events vs. Mutating History Directly
+  - Semantics of Soft Deletes, Hard Deletes, Tombstones, and Delete Events
+  - Limits of Inferring Causality from Arrival Order or Timestamps
+- level1: Updates and Merging
+  level2:
+  - Full Replacement, Partial Update, and Additive Appends
+  - Omitted Fields, Explicit null Assignments, and Field-Deletion Requests
+  - Current Values, Previous Values, and Context Required to Interpret Updates
+  - Source-Precedence Policies When Multiple Systems Supply Conflicting Values
+  - Latest Value by Which Clock and Cases Where Clocks Are Untrustworthy
+  - Merging Collections via Add, Remove, Overwrite, or Full Replacement
+  - Commutativity, Associativity, and Idempotency of Merge Rules
+  - Separating Data-Error Fixes, Business Changes, and Representation Conversions
+  - Retaining Merge Decision History and Result Explainability
+- level1: Metrics and Aggregations
+  level2:
+  - Defining Metrics with Business Questions, Formulas, Scope, and Units
+  - Input Data Grain vs. Aggregated Output Grain
+  - Distinguishing Record Counts, Subject Counts, and Business Event Counts
+  - COUNT, SUM, and AVG Under nulls or Zero Matching Rows
+  - Sums, Averages, Weighted Averages, and Risks of Averaging Averages
+  - Additive, Semi-Additive, and Non-Additive Measures
+  - Ratios Requiring Consistent Numerator, Denominator, and Population Definitions
+  - Time Windows, Time Zones, Business Dates, and Late-Arriving Data
+  - Point-in-Time Balances vs. Period Flow Metrics
+  - How Duplicates, Joins, and Filters Corrupt Metrics While Source Data Is Valid
+  - Exact vs. Approximate Values and Communicating Result Bounds
+- level1: Provenance and Trust
+  level2:
+  - Distinguishing Declared, Measured, Inferred, and Predicted Data
+  - Recording Source, Collection Method, and Observation Conditions
+  - Authoritative Sources and Tie-Breaking Rules Across Conflicting Sources
+  - Data Lineage Across Transformation and Aggregation Steps
+  - Value, Unit, Measurement Error, and Uncertainty Intervals
+  - Source Reliability vs. Probability That a Statement Is True
+  - Data Freshness and Reference Timestamps Used for Evaluation
+  - Unverified Information and Verification Statuses Changing Over Time
+  - Inference Limits When Provenance or Generation Method Is Missing
+- level1: Cross-System Exchange
+  level2:
+  - Why Matching Field Names and Types Do Not Guarantee Matching Meaning
+  - Aligning Concepts Across Contexts Before Mapping Attributes
+  - One-to-One, Many-to-One Mappings, and Information-Loss Cases
+  - Converting Codes, Units, Time Zones, and Missing Values Between Source and Target
+  - Translation Layers Protecting Domain Models from External Interpretations
+  - Documenting Assumptions, Unrepresentable Values, and Rejection Cases
+  - Round-Trip Testing and Limits When Conversions Are Irreversible
+  - How Serialization and Deserialization Lose Scale, Type, or Precision
+  - Semantics of null, Large Numbers, and Dates in JSON Between Java and Other Systems
+  - Syncing Reference Data So Parties Share Code and Version Meanings
+- level1: Vocabularies and Graphs
+  level2:
+  - Controlled Vocabularies, Taxonomies, and Concept Schemes
+  - Broader, Narrower, Related, and Equivalent Concept Relationships
+  - Ontologies and Scope in Describing Domain Knowledge
+  - Subject-Predicate-Object Statements in RDF
+  - IRIs, Resource Identifiers, and Separating Resources from Text Labels
+  - Datatypes, Language Tags, and Literal Values in Graphs
+  - RDFS, OWL, and Semantics of Classes, Properties, and Inference
+  - Open-World Assumption and Why Absent Statements Are Not False
+  - Distinguishing Semantic Reasoning from Constraint Validation with SHACL
+  - Role of a Semantic Layer in Unifying Concepts and Analytics Metrics
+  - When a Glossary Suffices vs. When a Knowledge Graph Is Needed
+- level1: Semantic Specifications
+  level2:
+  - Writing Field Definitions Including Meaning, Units, Scope, and Source
+  - Specifying Missing Values, Defaults, Precision, and Effective Timing
+  - Documenting Relationships, Grain, and Applicability Conditions
+  - Using Positive Examples, Counterexamples, and Boundary Cases to Eliminate Ambiguity
+  - Embedding Semantics into Schemas and Contracts Beyond Field Names
+  - Linking Business Terms to Java Types, Database Columns, and Wire Fields
+  - Separating Meaning-Definition Rules from Data-Quality Rules
+  - Tracking Open Questions and Recording Interpretation Decisions
+  - Minimum Information Checklist for New Consumers to Read a Dataset Correctly
+- level1: Semantic Evolution
+  level2:
+  - Representation Changes vs. Meaning Changes
+  - Unit, Denominator, and Time-Zone Changes Hard to Catch via Schemas
+  - Expanding Code Lists, Redefining Statuses, and Impact on Historical Data
+  - Versioning Business Definitions and Effective Dates
+  - Preserving Metric Comparability Before and After Changes
+  - Backfilling Legacy Data, Recomputing Derived Values, and Version-Tagging Results
+  - Running Two Interpretations in Parallel to Reconcile Before Cutover
+  - Assessing Impacted Consumers and Publishing Migration Guides
+  - Detecting Semantic Drift Between Documentation, Code, and Actual Data
+- level1: Verifying Meaning
+  level2:
+  - Turning Business Definitions into Testable Examples
+  - Testing Value Object Invariants and Nonsensical Combinations
+  - Testing equals, hashCode, Ordering, and Java Collection Behavior
+  - Testing Unit Conversions, Money, Rounding, and Precision Preservation
+  - Testing null, Absent Data, Defaults, and Deletion Requests
+  - Testing Unicode, Languages, Time Zones, and Temporal Boundaries
+  - Property-Based Testing for Normalization, Round-Trips, and Merging
+  - Testing Metrics on Small Hand-Verified Datasets with Duplicates
+  - Cross-Checking the Same Concept Across APIs, Events, Storage, and Reports
+  - Regression Testing Across Definition Changes and Version Transitions
+  - Combining Domain Expert Reviews with Execution Evidence
+- level1: Semantic Governance
+  level2:
+  - Assigning Owners for Concepts, Data Assets, and Metric Definitions
+  - Workflows for Proposing, Reviewing, and Approving New Terms
+  - Looking Up Definitions, Provenance, and Usage Scope in Data Catalogs
+  - Tracking Differing Interpretations Across Teams and Resolving Conflicts
+  - Classifying Personal Data, Derived Data, and Re-Identifiable Data
+  - Meanings of Anonymization, Pseudonymization, and Data Masking
+  - Attaching Usage Purpose, Permitted Scope, and Retention Limits to Data
+  - Gating Semantic Changes in Release Workflows
+  - Identifying Semantic Data Incidents and Recording Remediation Decisions
+- level1: Common Mistakes
+  level2:
+  - Overloading One Field with Multiple Meanings Depending on Record Type
+  - Good Field Names with Undocumented Units, Time Zones, or Grain
+  - Using 0, Empty Strings, or Defaults to Hide Unknown Data
+  - Sharing One Model Across Contexts with Divergent Meanings
+  - Comparing Formatted or Rounded Display Values Instead of Business Values
+  - Deduplicating Before Defining What Constitutes the Same Event or Subject
+  - Summing Metrics Across Incompatible Units, Currencies, or Validity Periods
+  - Changing a Field's Meaning While Keeping the Same Name and Contract Version
+  - Silently Coercing Invalid Data and Destroying Original Information
+  - Assuming Passing Structural Validation Means Data Is Semantically Understood
+- level1: Capstone Practice
+  level2:
+  - Building a Glossary for Customers, Orders, Payments, and Revenue
+  - Defining Identity, Grain, and Validity Scope for Each Record Type
+  - Designing Java Types for CustomerId, Money, Quantity, and Time Intervals
+  - Representing Unknown, Unprovided, and Delete-Field Requests in Updates
+  - Normalizing Text with Separate Rules for Display Names and Technical Codes
+  - Transforming Multi-Source Data with Differing Units, Time Zones, and Code Lists
+  - Designing Payment Events with Deduplication and Correction Policies
+  - Computing Revenue and Customer Counts with Testable Metric Definitions
+  - Upgrading a Metric Definition and Reconciling Before-and-After Results
+  - Building a Semantic Test Suite and Decision Rationale Documentation
+  - Auditing an End-to-End Data Pipeline with a Meaning-Preservation Checklist

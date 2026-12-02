@@ -1,0 +1,270 @@
+menu:
+- level1: Spring AI MCP Overview and Architecture
+  level2:
+  - How MCP Solves Connecting AI Applications to External Systems
+  - Roles of Host, Client, and Server in an MCP Flow
+  - Distinguishing MCP from REST APIs, Direct Tool Calling, and Direct Integration
+  - Tools, Resources, and Prompts in a Unified MCP Contract
+  - Position of Spring AI, the MCP Java SDK, and Spring Boot Starters
+  - Request Flow from User Through `ChatClient` to Business Services
+  - Trust Boundaries and Responsibilities of Each Component
+  - MCP Use Cases in Spring Applications
+- level1: Protocol Contract and Version Compatibility
+  level2:
+  - 'JSON-RPC Messages: Requests, Responses, Notifications, and Request IDs'
+  - Server Discovery and Capability Negotiation by Protocol Version
+  - '`initialize` and `initialized` Lifecycle in Session-Based Protocol Versions'
+  - Comparing `server/discover` and Request-Based Capabilities in Newer Specs
+  - Reading the Compatibility Matrix Across Spring AI, MCP Java SDK, and MCP Spec
+  - Catalog Pagination and Cursor Handling When Listing Server Capabilities
+  - Distinguishing Protocol Errors, Transport Errors, and Tool Execution Errors
+  - Checking Optional Features Before Invoking or Registering Handlers
+  - Managing Contract Evolution so Older Clients Keep Working
+- level1: Environment Setup and Project Configuration
+  level2:
+  - Selecting Compatible Java, Spring Boot, and Spring AI Versions
+  - Managing Dependencies via the Spring AI BOM with Maven or Gradle
+  - Separating the MCP Server, MCP Client, and Business Service Layers
+  - Choosing Starters for STDIO, WebMVC, and WebFlux
+  - Organizing `spring.ai.mcp.server` and `spring.ai.mcp.client` Configuration
+  - Separating Development, Testing, and Production Profiles
+  - Preparing AI Models and Externalizing Connection Credentials
+  - Setting Up Sample Data and Completion Criteria for Exercises
+- level1: Transport Selection and Execution Models
+  level2:
+  - Comparing STDIO, Streamable HTTP, and Legacy HTTP SSE
+  - STDIO Between a Client and a Local Server Process
+  - Streamable HTTP with HTTP Requests and Optional SSE Streams
+  - Distinguishing SSE in Streamable HTTP from the Legacy HTTP SSE Transport
+  - Choosing Stateful vs. Stateless Servers According to SDK Support
+  - Choosing WebMVC vs. WebFlux Based on Load and Business Libraries
+  - Choosing Sync vs. Async APIs and Constraints When Mixing Them
+  - Evaluating Transports by Security, Networking, Latency, and Operations
+  - Building a Supported-Capabilities Matrix per Transport
+- level1: Building Your First STDIO MCP Server
+  level2:
+  - Bootstrapping a Minimal MCP Server with the Spring Boot Starter
+  - Declaring Server Name, Version, and Capabilities
+  - Creating a Sample Data Lookup Tool Backed by a Spring Service
+  - Packaging the Server as an Executable JAR for Client Launch
+  - Configuring Command, Arguments, Environment Variables, and Working Directory
+  - Routing Logs Away from `stdout` to Preserve the STDIO Message Stream
+  - Inspecting and Invoking Tools with a Compatible MCP Inspector
+  - Shutting Down the Server Process and Releasing Resources Safely
+- level1: Deploying HTTP MCP Servers
+  level2:
+  - Configuring a Streamable HTTP Server with WebMVC
+  - Configuring a Streamable HTTP Server with WebFlux
+  - Routing the MCP Endpoint and Validating `Content-Type` and `Accept` Headers
+  - Managing Session IDs and Protocol Versions When Required by the Spec
+  - Implementing Stateless Mode and Identifying Unavailable Features
+  - Handling Dropped Connections and Stream Resumability When Supported
+  - Configuring Reverse Proxies for Streaming and Appropriate Timeouts
+  - Distinguishing CORS, Origin Validation, and Server-Side Authentication
+  - Migrating from the Legacy HTTP SSE Transport and Verifying Compatibility
+- level1: Tool Contracts and JSON Schema Design
+  level2:
+  - Choosing Domain Boundaries and Appropriate Granularity for Each Tool
+  - Writing Clear Names and Descriptions so Models Understand Tool Capabilities
+  - Designing `inputSchema` with Data Types and Required Fields
+  - Representing Enums, Lists, Nested Objects, and Optional Values
+  - Validating Inputs at Both the Schema Layer and Business Layer
+  - Designing Text Results, Structured Data, and Resource Links
+  - Declaring `outputSchema` and Validating `structuredContent`
+  - Using `readOnlyHint`, `destructiveHint`, and `idempotentHint` Accurately
+  - Designing Size Limits, Pagination, and Business Error Formats
+  - Maintaining Compatibility When Changing Tool Names, Parameters, and Results
+- level1: Implementing and Registering Server Tools
+  level2:
+  - Declaring Tools with `@McpTool` and Parameters with `@McpToolParam`
+  - Connecting Tools to Spring Beans and Domain Service Classes
+  - Reusing `@Tool` and `ToolCallback` via Supported Conversion Mechanisms
+  - Registering Tools Programmatically with the MCP Java SDK API
+  - Returning `CallToolResult` and Signaling Execution Errors via `isError`
+  - Handling Sync and Async Return Types Appropriate to the Server Mode
+  - Accessing Request Context and Metadata Using the Version's API
+  - Controlling Annotation Scan Scope and Preventing Duplicate Registrations
+  - Managing Dynamic Registration and Catalog Change Notifications When Supported
+- level1: Providing and Managing MCP Resources
+  level2:
+  - Distinguishing Data-Reading Resources from Action-Performing Tools
+  - Designing Resource URIs, MIME Types, and Metadata
+  - Serving Text Resources and Binary Resources
+  - Declaring `@McpResource` with Fixed URIs
+  - Designing Resource Templates and Validating URI Variables
+  - Listing Resources and Resource Templates with Pagination
+  - Reading Resources from Repositories, Files, or External Services
+  - Subscribing to Resource Updates When Supported by Capabilities
+  - Handling Missing Resources, Oversized Payloads, and Read Permissions
+  - Controlling Caching, Data Freshness, and Content Versioning
+- level1: Providing MCP Prompts and Argument Completion
+  level2:
+  - Distinguishing MCP Prompts from System Prompts and User Messages
+  - Declaring `@McpPrompt` and Defining Parameter Contracts
+  - Constructing Role-Based Messages in Prompt Responses
+  - Listing Prompts and Retrieving a Prompt by Name with Arguments
+  - Combining Resource Data with Prompt Templates in a Controlled Way
+  - Using `@McpComplete` for Prompt Arguments and Resource Templates
+  - Validating Missing Values, Invalid Arguments, and Unknown Prompts
+  - Managing Prompt Versions and Change Notifications When Supported
+- level1: Building MCP Clients and Managing Lifecycles
+  level2:
+  - Configuring the Client Starter and Named Connections
+  - Connecting to STDIO Processes via Direct Configuration or JSON
+  - Connecting to Streamable HTTP Servers with the Right Endpoint
+  - Connecting to Legacy HTTP SSE Servers When Systems Still Require It
+  - Injecting `McpSyncClient` or `McpAsyncClient` via Unified Configuration
+  - Initializing the Client and Inspecting Server Info and Capabilities
+  - Listing Tools and Invoking `tools/call` with Valid Arguments
+  - Customizing Clients per Connection Using Customizers
+  - Configuring Timeouts and Behavior When a Server Is Unavailable
+  - Closing Clients, Sessions, and Child Processes on Application Shutdown
+- level1: Integrating MCP Tools with Spring AI ChatClient
+  level2:
+  - Converting MCP Tools into a `ToolCallbackProvider` for Spring AI
+  - Registering Tool Callbacks with `ChatClient` Using Version-Supported APIs
+  - Tracing the Loop of Model Tool Selection, Execution, and Answer Synthesis
+  - Distinguishing Direct Tool Invocation from Model-Driven Tool Selection
+  - Combining Local Tools and MCP Tools Without Name Collisions
+  - Limiting Tool-Call Iterations and Per-Turn Budgets in Conversations
+  - Providing `ToolContext` and Forwarding Metadata via an Allowlist
+  - Controlling Sensitive Data When Returning Tool Results to the Model
+  - Handling Tool Failures or Empty Results in Conversational Responses
+  - Grounding and Verifying Model Answers Against MCP Server Outputs
+- level1: Injecting Resources and Prompts into Conversation Context
+  level2:
+  - Reading Resources via MCP Client Before Building `ChatClient` Requests
+  - Fetching MCP Prompts and Mapping Messages into the Chat Model
+  - Distinguishing Automatic Tool Integration from Proactive Resource and Prompt Handling
+  - Selecting Resources Based on User Requests and Authorization
+  - Combining Resources, Prompts, and Tool Results in a Single Flow
+  - Bounding Token Counts, Chunking Content, and Preserving Source Citations
+  - Combining MCP with Retrieval and RAG According to Application Needs
+  - Handling Stale Data and Conflicts Across Multiple Context Sources
+- level1: Multi-Server Connections and Tool Catalog Management
+  level2:
+  - Organizing Multi-Server MCP Configurations by Business Domain
+  - Distinguishing Connection Names, Server Names, and Tool Names
+  - Filtering Tools Exposed to `ChatClient` Using `McpToolFilter`
+  - Resolving Name Collisions with `McpToolNamePrefixGenerator`
+  - Selecting Task-Specific Tool Subsets Within Model Context Limits
+  - Refreshing Catalogs When Servers Update Capabilities or Tools
+  - Isolating Failing Servers to Keep Remaining Connections Healthy
+  - Managing Reliability and Contract Versions per Server
+- level1: Request Context and Optional MCP Features
+  level2:
+  - Reading Request Context and Metadata Without Exposing Them in Model Arguments
+  - Handling Logging, Progress, and Catalog Change Notifications via Annotations
+  - Binding Client Handlers to the Right Connection Name
+  - Reporting Progress and Handling Cancellation Requests When Supported
+  - Roots and Boundaries of Declaring Accessible Resource Scopes
+  - Sampling and Client-Side Model Governance When Supported
+  - Elicitation for Requesting Controlled User Input Mid-Flow
+  - Distinguishing Accepted, Declined, and Cancelled Elicitation Responses
+  - Evaluating Tasks and Extensions Against the SDK's Actual Support Matrix
+- level1: Securing and Authenticating MCP Connections
+  level2:
+  - Mapping the Attack Surface of STDIO Servers and HTTP Servers
+  - Establishing Authentication Boundaries for MCP Endpoints with Spring Security
+  - Securing HTTP Servers as an OAuth 2.0 Resource Server
+  - Validating Issuer, Audience, Token Expiration, and Scopes
+  - Discovering Authorization Metadata per Supported Spec Version
+  - Configuring Client-Side OAuth and Managing Access Token Lifecycles
+  - Evaluating Internal API Keys vs. Standard MCP Authorization
+  - Enforcing TLS, Origin Validation, and Listening Address Restrictions
+  - Preventing Token Passthrough and Confused Deputy Vulnerabilities
+  - Evaluating Community MCP Security Libraries by Version Support
+- level1: Tool Authorization and Action Governance
+  level2:
+  - Separating Catalog Discovery Permissions from Tool Execution Permissions
+  - Mapping Roles and Scopes to Tools, Resources, and Prompts
+  - Enforcing Server-Side Authorization Checks on Every Domain Call
+  - Distinguishing Client-Side Tool Filtering from Server-Side Access Control
+  - Passing Verified Identity Through a Trusted Request Context
+  - Isolating Tenants and Enforcing Object Ownership in Data Queries
+  - Designing User Confirmation Before High-Impact Actions
+  - Managing Approval States and Denials When Permissions Change
+  - Auditing Actors, Tools, Authorization Decisions, and Outcomes
+- level1: Data Safety and Preventing Tool Abuse
+  level2:
+  - Detecting Prompt Injection in Tool Descriptions, Resources, and Tool Results
+  - Maintaining Boundaries Between External Data and Application Instructions
+  - Controlling Dangerous Parameters, Path Traversal, and SSRF
+  - Restricting Commands, Files, and Environment Variables on STDIO Servers
+  - Masking Personal Data and Secrets in Responses
+  - Preventing Cross-Tenant Data Leakage in Caches or Conversation Contexts
+  - Applying Quotas, Rate Limits, and Payload Size Caps
+  - Vetting External Servers and Unexpected Tool Catalog Changes
+- level1: Error Handling and Tool-Call Reliability
+  level2:
+  - Classifying Validation, Business, Auth, Protocol, and Network Errors
+  - Mapping Exceptions to MCP Results Without Leaking Internal Details
+  - Handling Missing Tools and Incompatible Schemas
+  - Coordinating Timeouts Across Model, Client, Server, and Downstream Services
+  - Bounded Retries with Exponential Backoff, Jitter, and Safe Conditions
+  - Preventing Duplicate Execution Using Idempotency Keys on Mutating Tools
+  - Handling Ambiguous Outcomes After Connection Loss Post-Request
+  - Applying Circuit Breakers, Bulkheads, and Concurrency Limits
+  - Propagating Cancellation and Releasing In-Flight Work
+  - Designing Fallbacks and Actionable Error Messages for Users
+  - Recovering Clients After Server Restarts Without Replaying Business Actions
+- level1: Unit and Contract Testing for MCP
+  level2:
+  - Designing a Test Matrix by Capability, Transport, and Access Permissions
+  - Testing the Business Layer Independently of Protocol and AI Models
+  - Validating Each Tool's `inputSchema` and `outputSchema`
+  - Testing Serialization for Unicode, Date-Time, and Nested Objects
+  - Verifying `CallToolResult` Success Payloads and `isError` Responses
+  - Testing URI Templates, MIME Types, and Resource Contents
+  - Testing Prompt Arguments and Returned Message Structures
+  - Catalog and Contract Testing to Catch Breaking Changes
+  - Testing Authorization by Role, Tenant, and Data Ownership
+- level1: Integration Testing and Failure Scenarios
+  level2:
+  - Running Real MCP Servers in Spring Boot Integration Tests
+  - Testing STDIO with Subprocesses and Unpolluted `stdout`
+  - Testing Streamable HTTP for Both WebMVC and WebFlux
+  - Using MCP Inspector for Independent Verification Without `ChatClient`
+  - Testing Initialization, Discovery, and Session Shutdown by Protocol Version
+  - 'Injecting Faults: Mismatched Argument Types, Missing Fields, and Unknown Tools'
+  - Simulating Timeouts, Network Drops, Corrupted Responses, and Server Crashes
+  - Testing Missing Tokens, Expired Tokens, Wrong Audiences, and Insufficient Scopes
+  - Testing Concurrency, Retries, and Idempotency on Mutating Tools
+  - Testing `ChatClient` with Mock Models for Deterministic Verification
+  - End-to-End Testing with Live Models and Evaluating Tool Selection
+- level1: Observability and Performance Optimization
+  level2:
+  - Correlating Conversations, MCP Requests, and Service Calls via Correlation IDs
+  - Designing Structured Logs with Sensitive Data Redaction
+  - Tracking Invocation Counts, Latency, Error Rates, and Timeouts per Tool
+  - Distinguishing MCP Protocol Logging from Application Operational Logs
+  - Distributed Tracing Across `ChatClient`, MCP Client, and MCP Server
+  - Measuring Token Costs and the Impact of Tool Catalog Size
+  - Optimizing Catalog and Resource Caching with Permission-Aware Scopes
+  - Load Testing Sync, Async, and Streaming Execution Models
+  - Identifying Bottlenecks in Thread Pools, Network Connections, and Dependencies
+- level1: Deployment, Operations, and Upgrades
+  level2:
+  - Packaging STDIO and HTTP Servers for Target Runtime Environments
+  - Configuring Secrets, Service Accounts, and Least-Privilege OS Permissions
+  - Setting Up Health Checks and Readiness Probes per Transport
+  - Deploying Behind Streaming-Capable Gateways or Load Balancers
+  - Scaling Horizontally According to Protocol Session Requirements
+  - Designing Graceful Shutdown and Draining Active Connections
+  - Monitoring Quotas, Alerting, and Incident Response Runbooks
+  - Troubleshooting Wrong Endpoints, Capabilities, STDIO Configs, and Permissions
+  - Upgrading Spring AI and MCP Java SDK Using BOMs and Release Notes
+  - Auditing Package, Starter, Annotation, and Transport Changes on Upgrade
+  - Pre-Release Compatibility Testing and Preparing Rollback Plans
+- level1: 'Capstone: Building an MCP-Powered Business Assistant'
+  level2:
+  - Designing a Documentation Lookup and Support Ticket Assistant
+  - Defining Contracts for Tools, Resources, and Prompts
+  - Building an MCP Server for Looking Up and Creating Support Tickets
+  - Exposing Documentation as Resources and Handling Workflows as Prompts
+  - Building an MCP Client Integrating `ChatClient` and Multiple Tools
+  - Migrating from STDIO to Streamable HTTP
+  - Adding Authentication, Per-User Authorization, and Action Confirmation
+  - Testing Malformed Inputs, Disconnections, Expired Tokens, and Duplicate Calls
+  - Measuring Latency, Model Call Cost, and Result Accuracy
+  - Evaluating the Solution Against Contracts, Security, and Resilience Criteria

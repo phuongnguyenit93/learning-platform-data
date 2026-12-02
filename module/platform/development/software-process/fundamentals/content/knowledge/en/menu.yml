@@ -1,0 +1,297 @@
+menu:
+- level1: Software Development Process Foundations
+  level2:
+  - Software processes, activities, tasks, and workflows
+  - Distinguishing processes, methodologies, lifecycle models, and tools
+  - Business goals, user value, and development outcomes
+  - Inputs, outputs, and exit criteria of a process activity
+  - Deliverables and verifiable evidence of process execution
+  - Distinguishing product lifecycle, project lifecycle, and SDLC
+  - Stages from intake through maintenance and retirement
+  - Feedback loops and iterative overlap across development activities
+  - Trade-offs among scope, schedule, cost, quality, and risk
+  - Signs of an under-controlled or wasteful process
+- level1: Lifecycle Models and Work Organization
+  level2:
+  - Sequential (Waterfall) model and when it applies
+  - V-Model and the link between development and testing levels
+  - Iterative development for learning and reducing uncertainty
+  - Incremental development for delivering value in slices
+  - Risk-driven development and exploratory prototyping
+  - Organizing work in fixed iterations vs. continuous flow
+  - Connecting Agile, Lean, and DevOps thinking to software processes
+  - Control gates and approvals across lifecycle models
+  - Distinguishing internal iterations from external user releases
+  - Comparing models by requirement stability, feedback speed, and change cost
+  - Combining lifecycle models when projects face mixed constraints
+- level1: Roles, Responsibilities, and Decision Governance
+  level2:
+  - Identifying stakeholders and assessing their influence
+  - Roles of sponsor, customer, and end-user representatives
+  - Responsibilities of product management and value prioritization
+  - Responsibilities of business analysis and requirement clarification
+  - Responsibilities of UX design and technical design
+  - Responsibilities of implementation, code review, and integration
+  - Responsibilities of testing and quality assurance
+  - Responsibilities of operations, support, and maintenance
+  - Responsibilities of project coordination and team facilitation
+  - Building a RACI matrix for activities and deliverables
+  - Defining decision authority, approvals, and conflict resolution
+  - Sharing roles in small teams while managing conflicts of interest
+- level1: Intake and Problem Definition
+  level2:
+  - Sources of business needs, service requests, and product ideas
+  - Capturing incoming requests and minimum required intake info
+  - Distinguishing the underlying problem from a proposed solution
+  - Exploring usage context and end-to-end user journeys
+  - Defining objectives, expected outcomes, and success criteria
+  - Defining initial scope and explicit out-of-scope boundaries
+  - Identifying initial assumptions, constraints, and dependencies
+  - Preliminary assessment of technical, operational, and resource feasibility
+  - Comparing build, buy, and reuse options
+  - Drafting an initiation proposal with go/no-go criteria
+  - Handing off the problem brief into requirements analysis
+- level1: Requirements Elicitation and Analysis
+  level2:
+  - Planning elicitation activities tailored to each stakeholder group
+  - Interviews, observation, workshops, and document analysis
+  - Modeling current-state (as-is) and target-state (to-be) workflows
+  - Identifying actors, usage scenarios, and system interactions
+  - Analyzing business rules, data models, and exception cases
+  - Distinguishing functional requirements, quality attributes, and constraints
+  - Clarifying performance, reliability, usability, and maintainability needs
+  - Clarifying security, access control, and sensitive-data requirements
+  - Analyzing integration interfaces and external system dependencies
+  - Decomposing requirements into verifiable work items
+  - Prioritizing requirements by value, risk, dependencies, and effort
+  - Resolving ambiguous, conflicting, or unowned requirements
+- level1: Specification, Validation, and Traceability
+  level2:
+  - Choosing the right specification depth for project context
+  - Writing clear, consistent, and testable requirements
+  - Expressing requirements via use cases and user stories
+  - Defining acceptance criteria and behavior-driven examples
+  - Using diagrams, data models, and prototypes to validate shared understanding
+  - Reviewing requirements across business, dev, QA, and ops
+  - Distinguishing specification verification from stakeholder validation
+  - Baselining agreed requirements with formal sign-off ownership
+  - Tracing from goals to requirements, design, code, and tests
+  - Managing open questions, unverified assumptions, and requirement changes
+  - Handing off requirements and readiness checks to design and implementation
+- level1: Scoping, Estimation, and Execution Planning
+  level2:
+  - Decomposing scope into deliverables and concrete tasks
+  - Identifying dependencies, sequencing, and parallelizable work
+  - Distinguishing effort, calendar duration, and team capacity
+  - Estimating via decomposition, analogy, and expert judgment
+  - Expressing estimate ranges, confidence levels, and assumptions
+  - Accounting for testing, integration, handoffs, and rework
+  - Setting milestones tied to verifiable deliverables
+  - Planning releases and iteration goals
+  - Allocating contingency buffers based on uncertainty and risk
+  - Balancing staffing, skills, and stakeholder availability
+  - Updating plans when new evidence or schedule variance emerges
+- level1: Solution Design and Implementation Readiness
+  level2:
+  - Translating requirements into design goals and constraints
+  - Distinguishing architectural design from detailed component design
+  - Partitioning components, responsibilities, and system boundaries
+  - Designing data schemas, interfaces, and integration contracts
+  - Designing interaction flows, error handling, and edge cases
+  - Evaluating design alternatives against quality attributes
+  - Designing in security, testability, and operability up front
+  - Running technical spikes to validate critical assumptions
+  - Recording design decisions and trade-off rationales
+  - Reviewing designs with development, testing, and operations
+  - Handing off design artifacts and readiness criteria for implementation
+- level1: Implementation, Code Review, and Integration
+  level2:
+  - Breaking implementation work into small, verifiable changes
+  - Agreeing on coding standards and team working conventions
+  - Preparing development environments and reproducible builds
+  - Managing branches and coordinating concurrent code changes
+  - Implementing features alongside acceptance criteria and unit tests
+  - Self-reviewing changes before requesting peer review
+  - Reviewing code for correctness, maintainability, and risk
+  - Integrating early and resolving cross-component conflicts
+  - Organizing automated verification pipelines on code integration
+  - Managing technical debt and scheduled refactoring
+  - Delivering builds, configs, and test evidence to QA
+- level1: Test Strategy and Test Design
+  level2:
+  - Defining test objectives driven by requirements and risk
+  - Distinguishing static testing, dynamic testing, and reviews
+  - Distinguishing test levels from test types
+  - Coordinating unit, integration, system, and acceptance testing
+  - Selecting functional tests and non-functional quality checks
+  - Planning test effort around resources and delivery milestones
+  - Designing test cases from requirements and acceptance criteria
+  - Applying equivalence partitioning, boundary values, and decision tables
+  - Preparing test data, environments, and test access credentials
+  - Scoping automated testing vs. manual exploratory testing
+  - Defining test entry criteria, exit criteria, and reporting formats
+- level1: Test Execution and Defect Management
+  level2:
+  - Accepting builds and verifying test-readiness gates
+  - Running smoke checks to reject unusable builds early
+  - Recording test outcomes and reproducible evidence
+  - Running exploratory testing in high-uncertainty areas
+  - Writing defect reports with reproduction steps and expected results
+  - Distinguishing defect severity from fix priority
+  - Triaging, confirming, and assigning defects
+  - Tracking defect lifecycles from discovery through closure
+  - Verifying defect fixes and running regression suites
+  - Handling non-reproducible, duplicate, and accepted-risk defects
+  - Summarizing residual risks and issuing release-readiness recommendations
+- level1: Quality Assurance and Control Gates
+  level2:
+  - Distinguishing process quality assurance from product quality control
+  - Establishing quality standards and execution accountability
+  - Aligning on Definition of Ready and Definition of Done
+  - Peer reviews, checklist inspections, and evidence audits
+  - Establishing control gates at critical handoff milestones
+  - Handling deliverables that fail gate criteria
+  - Managing quality waivers and formal risk acceptance decisions
+  - Root-cause analysis and preventing recurring defects
+  - Archiving approval evidence and auditing process compliance
+  - Balancing control rigor against feedback speed and process cost
+- level1: Configuration, Versioning, and Deliverable Management
+  level2:
+  - Identifying configuration items across docs, code, and environments
+  - Versioning requirements, designs, and project documentation
+  - Establishing baselines and configuration change rules
+  - Distinguishing source versions, build numbers, and release versions
+  - Managing third-party dependencies and components in builds
+  - Managing environment-specific configurations and sensitive secrets
+  - Ensuring traceability and reproducibility of deliverables
+  - Verifying completeness, consistency, and integrity of release packages
+  - Archiving artifacts, access permissions, and change audit trails
+  - Resolving drift among docs, source code, and live configs
+- level1: Change Management and Scope Control
+  level2:
+  - Detecting changes across requirements, design, plans, and configs
+  - Logging change requests with rationale and expected value
+  - Distinguishing clarifications, bug fixes, and scope additions
+  - Analyzing impact on cost, schedule, quality, and operations
+  - Analyzing dependency impacts and re-testing scope
+  - Defining change approval authority by impact tier
+  - Approving, deferring, or rejecting changes with documented reasons
+  - Updating requirements, plans, baselines, and traceability links
+  - Communicating approved changes to builders and downstream receivers
+  - Handling emergency changes with post-implementation review
+  - Preventing uncontrolled scope creep
+- level1: Work Coordination and Progress Tracking
+  level2:
+  - Modeling work flow from intake to completion
+  - Defining work-item states and transition rules
+  - Visualizing work on shared tracking boards
+  - Limiting work in progress (WIP) and spotting bottlenecks
+  - Coordinating handoffs across business, dev, QA, and ops
+  - Managing dependencies across internal teams and external vendors
+  - Running syncs, deliverable demos, and feedback reviews
+  - Tracking progress via completed deliverables rather than effort spent
+  - Managing issues, action items, and open decisions
+  - Unblocking impeded work and escalating beyond team authority
+  - Keeping distributed teams aligned with shared documentation
+- level1: Risk Management and Issue Resolution
+  level2:
+  - Distinguishing future risks, active issues, and assumptions
+  - Identifying business, technical, staffing, and dependency risks
+  - Assessing probability, impact, and mitigation priority
+  - Maintaining a risk register with clear risk owners
+  - Choosing to avoid, mitigate, transfer, or accept risks
+  - Using prototypes and early increments to burn down uncertainty
+  - Defining risk triggers, contingency plans, and stop-loss thresholds
+  - Monitoring residual risks and new risks after changes
+  - Converting materialized risks into tracked issue action plans
+  - Scaling documentation, review depth, and testing rigor to risk
+- level1: Release Preparation and Deployment
+  level2:
+  - Planning releases around business value and readiness
+  - Defining release scope, version tags, and release ownership
+  - Packaging releases with runbooks, release notes, and changelogs
+  - Verifying target environments, permissions, and deployment configs
+  - Preparing data migrations and post-migration consistency checks
+  - Distinguishing technical deployment from user-facing feature activation
+  - Selecting deployment strategies based on blast radius and recoverability
+  - Preparing rollback and incident recovery procedures
+  - Conducting go/no-go release readiness reviews
+  - Running post-deployment smoke checks and early-life hypercare
+  - Recording deployment outcomes and follow-up remediation items
+- level1: Acceptance, Handover, and Project Closure
+  level2:
+  - Agreeing on acceptance scope and sign-off authority
+  - Preparing acceptance scenarios aligned with business objectives
+  - Coordinating User Acceptance Testing (UAT)
+  - Mapping acceptance criteria against execution evidence
+  - Handling unmet criteria and conditional acceptance waivers
+  - Preparing user guides, operations manuals, and maintenance docs
+  - Training end users and transferring knowledge to receiving teams
+  - Handing over source code, build artifacts, configs, and access rights
+  - Establishing support, warranty, and backlog handoff ownership
+  - Recording formal handover sign-off and closing project execution
+  - Archiving project records and conducting post-project retrospectives
+- level1: Operations, Support, and Post-Handover Feedback
+  level2:
+  - Establishing support tiers and user feedback intake channels
+  - Triaging support tickets, incidents, defects, and enhancement requests
+  - Monitoring availability, errors, and live quality signals
+  - Setting support response targets and Service Level Agreements
+  - Assigning incident response roles and coordinating service restoration
+  - Communicating incident status and workarounds to users
+  - Conducting post-incident reviews and feeding preventive actions into plans
+  - Converting operational feedback into prioritized backlog items
+  - Testing backups, restore drills, and business continuity readiness
+  - Transitioning ownership from project delivery teams to product ops teams
+- level1: Maintenance, Evolution, and Retirement
+  level2:
+  - Distinguishing corrective, adaptive, perfective, and preventive maintenance
+  - Evaluating maintenance requests by business value and risk
+  - Running impact analysis before modifying live production systems
+  - Rebuilding system understanding when docs are missing or stale
+  - Planning bug fixes, dependency upgrades, and tech-debt reduction
+  - Running regression testing and releasing maintenance updates safely
+  - Tracking total maintenance cost and long-term product health
+  - Evaluating options to enhance, refactor, replace, or retire a system
+  - Planning data migration and user transition during replacement
+  - Decommissioning retired systems and completing archival and handoff duties
+- level1: Process Measurement and Continuous Improvement
+  level2:
+  - Defining improvement questions before selecting process metrics
+  - Measuring lead time from intake to delivery and active cycle time
+  - Tracking throughput, work in progress, and blocked work
+  - Tracking escaped defects, reopened defects, and rework volume
+  - Evaluating schedule predictability and workflow stability
+  - Evaluating product adoption outcomes and stakeholder satisfaction
+  - Spotting metric distortion and Goodhart's Law gaming behaviors
+  - Running evidence-based process retrospectives
+  - Selecting improvement experiments, owners, and evaluation criteria
+  - Measuring experiment impact and standardizing proven improvements
+  - Building an organizational knowledge base for continuous improvement
+- level1: Tailoring Processes to Context and Team Scale
+  level2:
+  - Assessing project context by uncertainty, risk, and criticality
+  - Defining the minimal viable set of activities and deliverables
+  - Structuring lightweight processes for individuals and small teams
+  - Structuring processes for cross-functional autonomous teams
+  - Coordinating multiple teams building a single product
+  - Adapting processes for distributed teams and shared part-time roles
+  - Tailoring processes for stable requirements vs. rapidly changing domains
+  - Tailoring processes for greenfield products vs. live legacy systems
+  - Tailoring processes when working with external clients or vendors
+  - Strengthening controls for high-impact or regulated software
+  - Trimming documentation and approvals to match real audience needs
+  - Re-evaluating process fit as team size, risk, or goals evolve
+- level1: End-to-End Process Modeling and Review (Lab)
+  level2:
+  - Diagramming the lifecycle and workflow for a sample software product
+  - Specifying inputs, roles, outputs, and exit criteria for each activity
+  - Building a RACI matrix and deliverables catalog
+  - Constructing an end-to-end traceability chain from need to acceptance
+  - Simulating the process from initial intake through the first release
+  - Handling a mid-flight scope change after baseline sign-off
+  - Handling a critical defect discovered right before handover
+  - Handling a post-release incident and feeding lessons into maintenance
+  - Designing a lean process for a small resource-constrained team
+  - Scaling coordination across multiple teams and external dependencies
+  - Auditing completeness, bottlenecks, and risks in your proposed process

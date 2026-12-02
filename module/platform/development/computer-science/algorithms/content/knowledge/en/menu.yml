@@ -1,0 +1,586 @@
+menu:
+- level1: Algorithm Map
+  level2:
+  - What Is an Algorithm and Its Relationship to Problems, Programs, and Data
+  - Inputs, Outputs, Processing Steps, and Termination Conditions
+  - Decision, Search, Enumeration, Counting, and Optimization Problems
+  - From Concrete Examples to General Solving Rules
+  - Role of Data Representation in Solution Design
+  - Correctness, Efficiency, and Resource Limits
+  - Algorithm Design Paradigms and How to Recognize Them
+  - Distinguishing Algorithms, Data Structures, and Algorithm Analysis
+  - Path from Direct Solutions to Choosing an Appropriate Approach
+- level1: Modeling and Specification
+  level2:
+  - Turning Requirements into an Input–Output Contract
+  - Preconditions, Postconditions, and Invalid Cases
+  - Value Domains, Input Sizes, and Resource Constraints
+  - Modeling States and Transitions
+  - Feasible Solutions, Objective Functions, and Optimality Criteria
+  - Distinguishing Any Valid Solution from All Solutions
+  - Specifying Order, Uniqueness, and Tie-Breaking Rules
+  - Pseudocode and Language-Independent Expression
+  - Separating Mathematical Models from Machine Storage
+  - Building a Brute-Force Solution as a Baseline Reference
+  - Choosing Small Examples, Counterexamples, and Edge Cases
+- level1: Correctness and Cost
+  level2:
+  - Loop Invariants and Step-by-Step Proofs
+  - Induction on Input Size and Solution Structure
+  - Proving Termination with a Decreasing Variant
+  - Proving Completeness and Avoiding Duplicate Results
+  - Proving Optimality via Bounds and Solution Comparison
+  - Partial Correctness vs. Total Correctness
+  - Cost Models and Elementary Operations
+  - Time, Auxiliary Space, and Output Storage Cost
+  - Big-O, Ω, and Θ Notation in Algorithm Analysis
+  - Best, Worst, Average, and Expected Cases
+  - Amortized Cost and Operation Sequences
+  - Theoretical Bounds vs. Empirical Measurements on a Dataset
+- level1: Supporting Data Structures
+  level2:
+  - Choosing Data Structures Based on Required Operations
+  - Arrays, Lists, and Trade-offs in Access, Insertion, and Deletion
+  - Stacks for Pending Processing States
+  - Queues and Deques in Data Traversal
+  - Hash Tables, Sets, and Maps for Lookup
+  - Ordered Search Trees and Range Queries
+  - Heaps and Priority Queues for Selecting the Best Element
+  - Disjoint Set Union (DSU) and Union Operations
+  - Bitsets and Bit-Level Set Representation
+  - Graph Representation with Adjacency Lists or Matrices
+  - Tries and Prefix Indexing Structures
+  - Immutability, Mutability, and Impact on Solutions
+- level1: Sequence Processing
+  level2:
+  - Single-Pass Traversal with Accumulated State
+  - Tracking Extrema, Frequencies, and Simple Statistics
+  - Prefix Sums and Range Sum Queries
+  - Multidimensional Prefix Sums
+  - Difference Arrays and Batch Range Updates
+  - Same-Direction and Opposite-Direction Two Pointers
+  - Fixed-Length Sliding Window
+  - Variable-Length Sliding Window and Monotonicity Conditions
+  - Monotonic Stack and Nearest Qualifying Element
+  - Monotonic Queue and Sliding Window Extrema
+  - Sequence Partitioning and In-Place Grouping
+  - Merging Sorted Sequences
+  - Majority Element Selection with Boyer–Moore and Verification
+- level1: Searching
+  level2:
+  - Linear Search and Early-Stopping Conditions
+  - Searching Ordered vs. Unordered Data
+  - Binary Search with Interval Invariants
+  - Closed vs. Half-Open Intervals and Boundary Updates
+  - Finding First and Last Occurrences
+  - Lower Bound and Upper Bound
+  - Finding Insertion Positions and Handling Duplicates
+  - Searching Over a Monotonic Predicate
+  - Binary Search on the Answer
+  - Finding Search Bounds via Exponential Search
+  - Searching in a Rotated Sorted Array and Underlying Assumptions
+  - Searching in Ordered Matrices
+  - Avoiding Midpoint Overflow and Off-by-One Errors
+- level1: Comparison-Based Sorting
+  level2:
+  - Sort Keys, Comparators, and Strict Weak Ordering
+  - Stability, In-Place Execution, and Adaptivity
+  - Selection Sort
+  - Insertion Sort
+  - Bubble Sort and Early Termination
+  - Shell Sort and the Role of Gap Sequences
+  - Merge Sort
+  - Quicksort and Partitioning Schemes
+  - Three-Way Partitioning for Duplicate Keys
+  - Heapsort and Heap-Based Selection
+  - Introsort and Hybrid Sorting Strategies
+  - Natural Merge Sort, Timsort, and Exploiting Existing Runs
+  - Multi-Key Sorting and Handling Equal Elements
+  - Choosing a Sorting Algorithm by Data, Memory, and Stability
+- level1: Distribution-Based Sorting
+  level2:
+  - Exploiting Key Structure Beyond the Comparison Model
+  - Counting Sort and Finite Integer Key Domains
+  - Preserving Stability When Building Counting Sort Output
+  - Least-Significant-Digit (LSD) Radix Sort
+  - Most-Significant-Digit (MSD) Radix Sort
+  - Choosing the Radix and Number of Passes
+  - Bucket Sort and Data Distribution Assumptions
+  - Handling Negative Numbers, Variable Key Lengths, and Character Order
+  - Memory Overhead and Very Large Key Ranges
+  - Choosing Between Distribution Sort and Comparison Sort
+- level1: Selection and Order Statistics
+  level2:
+  - Finding Minimum, Maximum, and Both Simultaneously
+  - The k-th Smallest Element Problem and Indexing Conventions
+  - Quickselect and Recursing on a Single Partition
+  - Randomized Pivot Selection and Expected Guarantees
+  - Median of Medians and Deterministic Pivot Guarantees
+  - Top-k Selection with a Bounded-Size Heap
+  - Top-k Selection via Partitioning and Partial Sorting
+  - Medians, Quantiles, and Handling Duplicate Values
+  - k-Way Merging of Sorted Sequences Using a Priority Queue
+  - Partial Selection vs. Full Sorting Trade-offs
+- level1: Divide and Conquer
+  level2:
+  - Identifying Subproblems, Divide Steps, and Combine Steps
+  - Base Cases and Ensuring Subproblem Size Reduction
+  - Independent Subproblems vs. Overlapping Subproblems
+  - Designing Return Values to Carry Sufficient Combine Information
+  - Counting Inversions via Merge Sort
+  - Maximum Subarray Sum via Divide and Conquer
+  - Finding the Majority Element by Combining Candidates
+  - Balanced Splits and the Impact of Uneven Partitioning
+  - Expressing Cost with Recurrence Relations
+  - Reducing Combine Overhead and Reusing Memory Buffers
+  - Converting Recursive Solutions to Iterative Stack Processing
+- level1: Transformation and Preprocessing
+  level2:
+  - Reducing a Problem to a Known Solved Problem
+  - Pre-Sorting to Simplify Subsequent Processing
+  - Coordinate Compression While Preserving Order
+  - Hash Indexing to Eliminate Repeated Lookups
+  - Preprocess Once for Multiple Queries
+  - Caching Intermediate Results and Time–Space Trade-offs
+  - Separating Static Data from Dynamic Data
+  - Ordered Event Processing and Tie-Breaking Rules
+  - Transforming Intervals, Value Domains, and Input Structures
+  - Data Fingerprinting, Hash Collisions, and Verification
+  - Evaluating When Preprocessing Cost Outweighs Query Count
+- level1: Greedy Algorithms
+  level2:
+  - Local Choices and Global Optimality Requirements
+  - Greedy Choice Property and Optimal Substructure
+  - Proof by Exchange Argument
+  - Proof by Staying Ahead
+  - Interval Scheduling for Maximum Non-Overlapping Intervals
+  - Interval Partitioning for Overlapping Intervals
+  - Scheduling to Minimize Maximum Lateness
+  - Fractional Knapsack and Limits of Ratio-Based Selection
+  - Greedy Coin Change and Denomination Counterexamples
+  - Optimal Merging and Huffman Coding
+  - Greedy Selection on Matroids and Applicability Conditions
+  - Provable Optimality vs. Greedy Heuristics
+- level1: Dynamic Programming
+  level2:
+  - Overlapping Subproblems and Optimal Substructure
+  - Defining States with Sufficient Information for Future Decisions
+  - Designing Transition Relations and Base Cases
+  - Top-Down Memoization
+  - Bottom-Up Tabulation
+  - Choosing Evaluation Order from Dependency Graphs
+  - Unreachable States and Initialization Values
+  - Existence, Counting, Minimization, and Maximization Problems
+  - Backtracking Decisions to Reconstruct a Solution
+  - Counting Optimal Solutions and Handling Ties
+  - Space-Dimension Reduction and Correctness Conditions
+  - Analyzing State Count and Transition Cost
+  - Checking Redundant States, Missing States, and Cyclic Dependencies
+- level1: Sequence Dynamic Programming
+  level2:
+  - Longest Increasing Subsequence and Non-Decreasing Variants
+  - Optimizing Longest Increasing Subsequence with Binary Search
+  - Longest Common Subsequence and Reconstruction
+  - Edit Distance Between Two Strings
+  - Longest Common Substring vs. Subsequence
+  - Longest Palindromic Subsequence
+  - Counting Ways to Form a Target Subsequence
+  - Dictionary-Based Word Break
+  - Interleaving Two Strings to Form a Target
+  - Wildcard String Matching and Pattern Semantics
+  - Grid Paths with Blocked Cells
+  - State Design by Last Element and Previous State
+- level1: Resource Dynamic Programming
+  level2:
+  - 0/1 Knapsack and Take-or-Leave Decisions
+  - Unbounded Knapsack and Update Order
+  - Bounded Knapsack
+  - Minimum Coin Change
+  - Counting Combinations vs. Permutations in Coin Change
+  - Subset Sum and Bitset State Compression
+  - Set Partitioning by Sum or Difference
+  - Capacity-Indexed vs. Value-Indexed DP States
+  - Multiple Resources and State Dimensionality Growth
+  - Managing Memory Limits and Reconstruction in Space-Optimized DP
+- level1: Structural Dynamic Programming
+  level2:
+  - Dynamic Programming on Directed Acyclic Graphs (DAGs)
+  - Tree DP with Subtree-Root States
+  - Rerooting DP for All-Roots Results
+  - Interval DP and Split-Point Selection
+  - Matrix Chain Multiplication with Minimum Cost
+  - Optimal Binary Search Trees
+  - Bitmask Dynamic Programming for Subset States
+  - Traveling Salesperson Problem on Small Vertex Sets
+  - Digit DP and Prefix Constraints
+  - Broken-Profile DP on Narrow Grids
+  - Separating Structural State from Resource State
+  - Reconstructing Solutions When Transitions Combine Multiple Subproblems
+- level1: Dynamic Programming Optimizations
+  level2:
+  - Eliminating Equivalent and Dominated States
+  - Prefix Sums to Aggregate Range Transitions
+  - Monotonic Queue Optimization for Sliding Transition Windows
+  - Binary Splitting for Bounded Knapsack Quantities
+  - Algebraic Separation of Index-Dependent Terms
+  - Divide-and-Conquer DP Optimization for Monotonic Optimal Splits
+  - Knuth Optimization and Required Conditions
+  - Convex Hull Trick for Linear Transitions
+  - Li Chao Tree and Line Query Domains
+  - Aliens Trick (Penalty Search) and Convexity Conditions
+  - Verifying Optimization Assumptions with Counterexamples and Baseline DP
+- level1: Backtracking
+  level2:
+  - Search Trees and Representing Partial Solutions
+  - Generating Choices, Checking Validity, and Undoing State
+  - Enumerating Subsets, Combinations, and Permutations
+  - Avoiding Duplicates with Repeated Input Elements
+  - Variable Ordering and Value Ordering Heuristics
+  - Early Constraint Checking for Branch Pruning
+  - The N-Queens Problem
+  - Graph Coloring with Limited Colors
+  - Constraint-Based Grid Filling and Sudoku
+  - Word and Path Search on a Grid
+  - Symmetry Breaking in Search States
+  - Memoizing Failed States and Its Limitations
+  - Exhaustive Enumeration vs. Stopping at the First Solution
+- level1: Branch and Bound
+  level2:
+  - Incumbent Feasible Solutions and Bounds for Unexplored Branches
+  - Lower Bounds, Upper Bounds, and Optimization Direction
+  - Constructing Bounds via Constraint Relaxation
+  - Depth-First, Breadth-First, and Best-First Branch Selection
+  - Updating the Best Solution and Pruning Conditions
+  - Branch and Bound for 0/1 Knapsack
+  - Branch and Bound for the Traveling Salesperson Problem
+  - Impact of Traversal Order and Bound Tightness
+  - Proving Optimal Solutions Are Never Pruned
+  - Branch and Bound vs. Feasibility-Only Backtracking
+- level1: Graph Traversal
+  level2:
+  - Initializing State and Traversing All Components
+  - Breadth-First Search (BFS)
+  - Depth-First Search (DFS)
+  - Recursive DFS vs. Iterative Stack-Based DFS
+  - When to Mark Visited to Prevent Duplicate Enqueuing
+  - Traversal Trees, Parent Pointers, and Path Reconstruction
+  - Multi-Source BFS
+  - Hop-Count Distances in Unweighted Graphs
+  - Bipartiteness Checking via Two-Coloring
+  - Cycle Detection in Undirected Graphs
+  - Cycle Detection in Directed Graphs
+  - Entry/Exit Timestamps and DFS Edge Classification
+  - Traversing Grids and Implicit Graphs
+- level1: Graph Structure
+  level2:
+  - Topological Sorting via In-Degrees (Kahn's Algorithm)
+  - Topological Sorting via DFS Finish Order
+  - Detecting When No Topological Order Exists
+  - Strongly Connected Components and Condensation Graphs
+  - Kosaraju's Algorithm
+  - Tarjan's Algorithm for Strongly Connected Components
+  - Low-Link Values for Articulation Points and Bridges
+  - Biconnected Components
+  - Finding Eulerian Paths with Hierholzer's Algorithm
+  - Degree and Connectivity Conditions for Eulerian Paths
+  - Using Graph Structure to Reduce Problem Size
+  - Solving 2-SAT via Implication Graphs and SCCs
+- level1: Shortest Paths
+  level2:
+  - Edge Relaxation and Distance Invariants
+  - Shortest Paths in Directed Acyclic Graphs (DAGs)
+  - Dijkstra's Algorithm and the Non-Negative Weight Assumption
+  - Dijkstra with Priority Queues and Stale Entries
+  - Bellman–Ford Algorithm
+  - Detecting Reachable Negative-Weight Cycles
+  - Unreachable Vertices vs. Unbounded Negative Distances
+  - Floyd–Warshall Algorithm and Loop Ordering
+  - Johnson's Algorithm and Edge Reweighting
+  - 0–1 BFS for Zero and Unit Edge Weights
+  - Multi-Source, Multi-Target, and All-Pairs Queries
+  - Path Reconstruction and Tie-Breaking Among Equal Shortest Paths
+  - Longest Paths in Directed Acyclic Graphs
+  - Preventing Overflow, Infinity Sentinels, and Weight Precision Errors
+- level1: Spanning Trees
+  level2:
+  - Minimum Spanning Trees, Spanning Forests, and Connectivity
+  - The Cut Property and Safe Edges
+  - The Cycle Property and Removable Edges
+  - Kruskal's Algorithm with Disjoint Set Union
+  - Prim's Algorithm and Edge Selection Variants
+  - Borůvka's Algorithm and Component Merging
+  - Negative Weights, Parallel Edges, and Equal-Weight Edges
+  - Uniqueness and Multiple Minimum Spanning Trees
+  - Maximum Spanning Trees and Altered Selection Criteria
+  - Second-Best Spanning Trees via Edge Replacement and Equal Weights
+  - Choosing an MST Algorithm by Graph Density and Memory
+- level1: Tree Algorithms
+  level2:
+  - Rooting Trees and Pre-Order / Post-Order Traversal
+  - Subtree Sizes, Depths, and Root-to-Node Distances
+  - Euler Tour Flattening to Map Subtrees to Ranges
+  - k-th Ancestor Queries via Binary Lifting
+  - Lowest Common Ancestor (LCA)
+  - LCA via Euler Tour and Range Minimum Queries
+  - Path Distances and Weighted Path Sums
+  - Finding Tree Diameter Under Appropriate Weight Assumptions
+  - Tree Centers, Centroids, and Balance Criteria
+  - Centroid Decomposition for Distance Queries
+  - Heavy–Light Decomposition (HLD) for Path Queries
+  - Subtree Merging and Small-to-Large (DSU on Tree)
+  - Building Virtual (Auxiliary) Trees for Subset Queries
+- level1: Network Flow
+  level2:
+  - Flow Networks, Capacities, and Flow Conservation
+  - Residual Networks, Reverse Edges, and Augmenting Paths
+  - Max-Flow Min-Cut Theorem
+  - Ford–Fulkerson Method and Path Selection Impact
+  - Edmonds–Karp Algorithm
+  - Dinic's Algorithm with Level Graphs and Blocking Flows
+  - Push–Relabel Method
+  - Recovering a Minimum Cut from the Residual Graph
+  - Multi-Source, Multi-Sink, and Super-Source/Super-Sink Modeling
+  - Vertex Capacity Constraints and Vertex Splitting
+  - Flows with Lower Bounds and Circulation Problems
+  - Minimum-Cost Flow with Augmenting Paths
+  - Johnson Potentials and Edge Reweighting in Min-Cost Flow
+  - Verifying Feasibility, Flow Value, and Total Cost
+- level1: Matching and Assignment
+  level2:
+  - Maximal Matching vs. Maximum-Cardinality Matching
+  - Augmenting Paths and Matching Improvement Conditions
+  - Bipartite Matching via Augmenting Paths
+  - Hopcroft–Karp Algorithm
+  - Reducing Bipartite Matching to Network Flow
+  - Minimum Vertex Cover in Bipartite Graphs from Maximum Matching
+  - Weighted Matching and the Assignment Problem
+  - The Hungarian Algorithm
+  - General Graph Matching and Blossom Contraction
+  - Modeling One-to-One, Capacity-Limited, and Forbidden Pair Constraints
+- level1: State-Space Search
+  level2:
+  - State, Action, and Transition-Cost Models
+  - State Representation and Visited-State Checking
+  - Breadth-First Search for Uniform Step Costs
+  - Iterative Deepening Search
+  - Uniform-Cost Search and Its Connection to Dijkstra
+  - Heuristics and Bounds on Remaining Cost
+  - A* Search with Admissible and Consistent Heuristics
+  - State Reopening and Termination Conditions in A*
+  - IDA* and Memory vs. Re-Expansion Trade-offs
+  - Bidirectional Search and Frontier-Meeting Conditions
+  - Beam Search and Optimality Trade-offs
+  - Grid Pathfinding with Obstacles and Movement Rules
+- level1: String Searching
+  level2:
+  - Strings, Patterns, Alphabets, and Matching Units
+  - Naive String Matching and Worst-Case Scenarios
+  - Prefix Function and the KMP Algorithm
+  - Z-Function and Concatenated String Matching
+  - Rolling Hash and the Rabin–Karp Algorithm
+  - Hash Collisions, Double Hashing, and Result Verification
+  - Boyer–Moore and Pattern Shift Rules
+  - Multi-Pattern Matching with Aho–Corasick
+  - Failure Links and Reporting Overlapping Pattern Matches
+  - Counting Overlapping vs. Non-Overlapping Occurrences
+  - Streaming Pattern Matching on Chunked Input
+  - Unicode Normalization and Character vs. Code-Unit Matching
+- level1: Advanced String Processing
+  level2:
+  - Prefix and Dictionary Queries with Tries
+  - Suffix Arrays and Lexicographical Suffix Ordering
+  - Suffix Array Construction via Prefix Doubling
+  - LCP Arrays and Kasai's Algorithm
+  - Longest Common Prefix Queries via LCP Range Minimum
+  - Suffix Automata and Substring Representation
+  - Counting Distinct Substrings and Substring Occurrences
+  - Suffix Trees and String Indexing Concepts
+  - Manacher's Algorithm for Palindromic Substrings
+  - Lexicographically Minimal Rotation and Booth's Algorithm
+  - Substring Comparison Using Indices and Fingerprints
+  - Choosing a String Index by Query Volume and Text Size
+- level1: Number-Theoretic Algorithms
+  level2:
+  - Euclidean Algorithm for Greatest Common Divisor
+  - Extended Euclidean Algorithm and Bezout Coefficients
+  - Fast Exponentiation via Exponentiation by Squaring
+  - Modular Multiplication and Exponentiation Without Overflow
+  - Modular Multiplicative Inverse and Existence Conditions
+  - Solving Congruences with the Chinese Remainder Theorem
+  - Sieve of Eratosthenes and Multiple Marking
+  - Segmented Sieve for Large Number Ranges
+  - Precomputing Smallest Prime Factors
+  - Integer Factorization via Trial Division
+  - Miller–Rabin Primality Testing and Base Selection
+  - Integer Factorization with Pollard's Rho
+  - Modular Combinatorics and Modulus Assumptions
+  - Arbitrary-Precision Integer Representation and Arithmetic
+- level1: Polynomials and Transforms
+  level2:
+  - Polynomial Representation and Evaluation with Horner's Method
+  - Polynomial Addition, Multiplication, and Direct Convolution
+  - Karatsuba Divide-and-Conquer Multiplication
+  - Discrete Fourier Transform and Point-Value Representation
+  - Cooley–Tukey FFT via Even–Odd Splitting
+  - Inverse Transform and Recovering Product Coefficients
+  - Length Selection, Zero-Padding, and Avoiding Circular Wrap-Around
+  - Number Theoretic Transform (NTT), Moduli, and Roots of Unity
+  - Rounding Errors and Integer Coefficient Recovery
+  - Applying Convolution to Pair Counting and Sum Distributions
+- level1: Computational Geometry
+  level2:
+  - Points, Vectors, and Fundamental Geometric Predicates
+  - Cross Product and Orientation of Three Points
+  - Collinearity, Betweenness, and Point-on-Segment Checks
+  - Line Segment Intersection
+  - Point-in-Polygon Tests and Boundary Cases
+  - Polygon Area via the Shoelace Formula
+  - Convex Hull via Graham Scan
+  - Convex Hull via Andrew's Monotone Chain
+  - Closest Pair of Points via Divide and Conquer
+  - Sweep-Line Algorithms and Geometric Event Management
+  - Rotating Calipers and Convex Hull Diameter
+  - 'Degenerate Cases: Duplicate Points, Collinearity, and Overlapping Edges'
+  - Predicate Precision and Integer vs. Floating-Point Arithmetic
+  - Testing Geometric Code via Symmetry and Invariant Transformations
+- level1: Numerical Algorithms
+  level2:
+  - Approximate Roots, Tolerance, and Stopping Criteria
+  - Bisection Method and Bracketing Conditions
+  - Ternary Search on Unimodal Functions and Its Limitations
+  - Newton's Method for Nonlinear Equations
+  - Solving Linear Systems via Gaussian Elimination and Pivoting
+  - Matrix Factorizations for Solving Multiple Related Systems
+  - Iterative Methods and Convergence Checks
+  - Numerical Integration with Trapezoidal and Simpson's Rules
+  - Polynomial Interpolation and Error Analysis
+  - Gradient Descent for Differentiable Optimization
+  - Truncation Error vs. Floating-Point Rounding Error
+  - Checking Residuals, Conditioning, and False Convergence
+- level1: Randomized Algorithms
+  level2:
+  - Sources of Randomness and Their Role in Algorithm Design
+  - Las Vegas vs. Monte Carlo Algorithms
+  - Expected Running Time vs. Error Probability
+  - Uniform Shuffling with Fisher–Yates
+  - Sampling With and Without Replacement
+  - Weighted Sampling via Prefix Sums
+  - Randomizing Pivot Selection and Key Distributions
+  - Karger's Algorithm for Minimum Cut
+  - Independent Trials for Success Amplification
+  - Seed Selection, Reproducibility, and Biased Distribution Risks
+  - Random Inputs vs. Randomized Algorithms
+  - Distribution Testing Rather Than Single-Run Assertions
+- level1: Problem Hardness
+  level2:
+  - Problem Complexity vs. Specific Algorithm Cost
+  - Bit-Length Input Size and Limits of Value-Based Counting
+  - Polynomial, Pseudo-Polynomial, and Exponential Algorithms
+  - Decision Problems, Certificates, and Verification
+  - Reductions and the Direction of Hardness Arguments
+  - P, NP, NP-Hard, and NP-Complete in Solution Selection
+  - 'Recognizing Canonical Models: SAT, Clique, and Set Cover'
+  - Parameterized Algorithms and Fixed-Parameter Tractability
+  - Exploiting Special Cases for Efficient Solutions
+  - Choosing Between Exact, Approximation, and Heuristic Solutions
+- level1: Approximation and Heuristics
+  level2:
+  - Feasible Solutions, Optimal Values, and Approximation Ratios
+  - Approximation Guarantees for Minimization and Maximization
+  - 2-Approximation for Vertex Cover via Maximal Matching
+  - Greedy Set Cover and Logarithmic Approximation Bounds
+  - Metric TSP Approximation under the Triangle Inequality
+  - Value Scaling for Knapsack FPTAS
+  - LP Relaxation and Rounding Techniques
+  - Local Search and Neighborhood Design
+  - Simulated Annealing and Cooling Schedules
+  - Multi-Start Restarts and Best-Solution Selection
+  - Evaluating Solution Quality Against Dual Bounds
+  - Mathematical Guarantees vs. Empirical Performance
+- level1: Online and Streaming Algorithms
+  level2:
+  - Online Algorithms Under Unknown Future Inputs
+  - Competitive Ratio and the Offline Optimal Benchmark
+  - The Ski Rental Problem
+  - Paging and Cache Replacement Policies
+  - Single-Pass Processing with Bounded Memory
+  - Stream Sampling with Reservoir Sampling
+  - Tracking Majority Candidates and Heavy Hitters
+  - Misra–Gries Summary and Frequency Verification
+  - Count-Min Sketch on Non-Negative Update Streams
+  - Bloom Filters and False-Positive Probability
+  - Cardinality Estimation with HyperLogLog
+  - Approximate Order Statistics and Accuracy–Memory Trade-offs
+  - Mergeable Summaries for Distributed Stream Processing
+- level1: Queries and Offline Processing
+  level2:
+  - Online Query Processing vs. Offline Query Reordering
+  - Static Prefix Sums and Update Limitations
+  - Point Updates, Range Updates, and Aggregate Queries
+  - Fenwick Trees (BIT) for Prefix Sums and Query Transformations
+  - Segment Trees and Associative Merge Conditions
+  - Lazy Propagation for Range Updates
+  - Sparse Tables for Static Idempotent Range Queries
+  - Square Root Decomposition and Block Processing
+  - Mo's Algorithm and Endpoint Movement Cost
+  - Sweep-Line Events with Coordinate Compression and Query Structures
+  - Offline DSU and Dynamic Connectivity Queries
+  - Preserving Update History with Persistent Data Structures
+  - Checking Segment Boundaries, Event Ordering, and Post-Query State
+- level1: External Memory Algorithms
+  level2:
+  - External Block Model and I/O Read/Write Cost
+  - Choosing Batch Sizes Based on Available Memory
+  - External Merge Sort
+  - k-Way Merging with Heap-Based Selection
+  - Generating Initial Sorted Runs
+  - Union, Intersection, and Join of Sorted External Data
+  - Hash Partitioning for Out-of-Core Data
+  - Cache-Oblivious and Blocked Matrix/Array Processing
+  - Minimizing Random Disk Access and Pass Counts
+  - Managing Intermediate Runs and Verifying Completeness
+- level1: Parallel Algorithms
+  level2:
+  - Work, Span (Critical Path), and Parallel Speedup
+  - Task Parallelism vs. Data Parallelism
+  - Parallel Reduction and Associativity Requirements
+  - Parallel Prefix Sum (Parallel Scan)
+  - Parallel Sorting via Merging and Partitioning
+  - Parallel Graph Traversal and Visited-State Coordination
+  - Load Balancing for Uneven Subproblem Sizes
+  - Synchronization, Communication, and Task-Spawning Overhead
+  - Data Races and Result Correctness
+  - Determinism and Floating-Point Operation Reordering
+  - Shared-Memory vs. Distributed-Memory Parallel Models
+  - Choosing Sequential Cutoff Thresholds
+- level1: Implementation and Testing
+  level2:
+  - Mapping Pseudocode to Concrete Types and Function Interfaces
+  - Indexing, Half-Open Ranges, and Boundary Rules
+  - Integer Overflow, Infinity Sentinels, and Modular Arithmetic
+  - Floating-Point Precision and Problem-Specific Comparisons
+  - Reusable State, Input Mutation, and Reentrancy
+  - Recursion Depth, Stack Limits, and Iterative Conversion
+  - Tracing Execution with State Tables
+  - Testing Empty, Minimal, Maximal, and Duplicate Inputs
+  - Adversarial Testing with Sorted or Unbalanced Inputs
+  - Stress-Testing Optimal Solutions Against Brute Force
+  - Property-Based Testing and Answer-Preserving Transformations
+  - Controlled Test Generation and Counterexample Shrinking
+  - Benchmarking Time, Memory, and Isolating Setup Cost
+  - Documenting Assumptions, Invariants, and Solution Limits
+- level1: Integrated Practice
+  level2:
+  - Classifying Problems Before Selecting a Technique
+  - From Brute Force to Preprocessing, Greedy, or Dynamic Programming
+  - Combining Binary Search on the Answer with Feasibility Checks
+  - Combining Sorting, Two Pointers, and Sweep-Line Events
+  - Scheduling and Resource Allocation Under Diverse Constraints
+  - Modeling Paths and Costs on Networks
+  - Modeling Assignment via Matching or Network Flow
+  - Text Search for Single Patterns, Multiple Patterns, and Multiple Queries
+  - Solving Number-Theoretic Problems with Large Value Ranges
+  - Choosing Solutions When Data Exceeds Main Memory
+  - Evaluating Randomized or Approximate Solutions with Appropriate Criteria
+  - Finalizing Solutions with Proofs, Complexity Analysis, and Testing
+  - Comparing Multiple Solutions Under the Same Input–Output Contract

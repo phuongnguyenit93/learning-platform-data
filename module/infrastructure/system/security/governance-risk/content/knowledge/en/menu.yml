@@ -1,0 +1,553 @@
+menu:
+- level1: Governance and Risk Overview
+  level2:
+  - What Is Security Governance?
+  - Role of Governance in Security
+  - Governance vs. Management
+  - Relationship Between Risk and Security
+  - Governance Across the Enterprise Lifecycle
+  - Outputs of a Governance Program
+  - Common Governance Failures
+  - Governance and Risk Learning Roadmap
+- level1: Governance Objectives
+  level2:
+  - Protecting Business Objectives
+  - Directing Security Accountability
+  - Risk-Based Decision-Making
+  - Ensuring Required Compliance
+  - Allocating Security Resources
+  - Measuring Program Effectiveness
+  - Transparency with Stakeholders
+  - Maintaining Resilience
+- level1: Governance Scope
+  level2:
+  - Defining Program Scope
+  - In-Scope Business Units
+  - In-Scope Systems and Data
+  - In-Scope Vendors
+  - Jurisdictional Scope
+  - Scope by Criticality
+  - Handling Shared Scope
+  - Managing Scope Exceptions
+- level1: Governance Principles
+  level2:
+  - Accountability
+  - Transparency
+  - Proportionality
+  - Consistency
+  - Independence
+  - Risk-Based Decisions
+  - Continuous Improvement
+  - Evidence-Based Governance
+- level1: Security Strategy
+  level2:
+  - Aligning Security with Business Strategy
+  - Defining Security Objectives
+  - Security Roadmap
+  - Prioritizing Security Initiatives
+  - Risk-Based Investment
+  - Security Capability Strategy
+  - Technology and Data Strategy
+  - Periodic Strategy Reviews
+- level1: Roles and Responsibilities
+  level2:
+  - Board and Executive Sponsor
+  - Chief Information Security Officer
+  - Risk Owner
+  - Control Owner
+  - System Owner
+  - Data Owner
+  - Process Owner
+  - Operators vs. Reviewers
+- level1: Three Lines Model
+  level2:
+  - The Three Lines Model
+  - First Line in Operations
+  - Second Line in Risk and Compliance
+  - Third Line in Internal Audit
+  - Independence Across Lines
+  - Responsibility Boundaries
+  - Coordination Flows Across Lines
+  - Evaluating Model Effectiveness
+- level1: Committees and Decision-Making
+  level2:
+  - Security Steering Committee
+  - Risk Committee
+  - Committee Decision Authority
+  - Preparing the Risk Agenda
+  - Escalation to Governance Leadership
+  - Minutes and Recorded Decisions
+  - Tracking Action Items
+  - Evaluating Committee Effectiveness
+- level1: Security Policies
+  level2:
+  - What Is a Security Policy?
+  - Policy Hierarchy
+  - Enterprise Security Policy
+  - Acceptable Use Policy
+  - Access Control Policy
+  - Data Protection Policy
+  - Incident Response Policy
+  - Policy Approval and Publication
+- level1: Standards and Guidelines
+  level2:
+  - Standards vs. Policies
+  - Baselines and Guidelines
+  - Procedures and Work Instructions
+  - Control Statements
+  - Internal Standards
+  - Industry Frameworks
+  - Defining Shared Terminology
+  - Managing Document Conflicts
+- level1: Policy Lifecycle
+  level2:
+  - Drafting Policies
+  - Reviewing Policies
+  - Approving Policies
+  - Communicating Policies
+  - Policy-Based Training
+  - Measuring Compliance
+  - Handling Policy Violations
+  - Review and Retirement
+- level1: Governance Processes
+  level2:
+  - Request and Approval Workflows
+  - Risk Assessment Process
+  - Exception Process
+  - Control Review Process
+  - Audit Evidence Process
+  - Escalation Process
+  - Policy Change Process
+  - Standardizing Workflows
+- level1: Assets and Ownership
+  level2:
+  - Asset Governance
+  - Asset Inventory
+  - Asset Owner
+  - Information Owner
+  - Critical Assets
+  - Asset Classification
+  - Asset Lifecycle
+  - Orphaned Assets Without Owners
+- level1: What Is Risk?
+  level2:
+  - Information Security Risk
+  - Risk Sources and Risk Events
+  - Threats, Vulnerabilities, and Risk
+  - Risk Causes and Consequences
+  - Risk Scenarios
+  - Risk Exposure
+  - Risk Accountability
+  - Risk Statements
+- level1: Risk Appetite
+  level2:
+  - What Is Risk Appetite?
+  - Risk Tolerance
+  - Risk Capacity
+  - Setting Risk Thresholds
+  - Appetite by Risk Category
+  - Appetite by Business Unit
+  - Appetite and Investment Decisions
+  - Reviewing Risk Appetite
+- level1: Risk Taxonomy
+  level2:
+  - What Is a Risk Taxonomy?
+  - Strategic Risk
+  - Operational Risk
+  - Technology Risk
+  - Cybersecurity Risk
+  - Third-Party Risk
+  - Compliance Risk
+  - Emerging Risk
+- level1: Risk Identification
+  level2:
+  - Identifying Risk Sources
+  - Stakeholder Interviews
+  - Risk Identification Workshops
+  - Process Analysis
+  - Asset Analysis
+  - Dependency Analysis
+  - Threat Intelligence
+  - Checking for Overlooked Risks
+- level1: Risk Assessment
+  level2:
+  - What Is Risk Assessment?
+  - Establishing Context
+  - Evaluating Existing Controls
+  - Determining Likelihood
+  - Determining Impact
+  - Determining Inherent Risk
+  - Determining Residual Risk
+  - Validating Assessment Results
+- level1: Qualitative Risk Analysis
+  level2:
+  - Qualitative Risk Assessment
+  - Likelihood Scales
+  - Impact Scales
+  - Risk Matrices
+  - Rating Criteria
+  - Calibration Across Teams
+  - Strengths of Qualitative Analysis
+  - Limitations of Qualitative Analysis
+- level1: Quantitative Risk Analysis
+  level2:
+  - Quantitative Risk Assessment
+  - Frequency and Magnitude
+  - Single Loss Expectancy
+  - Annualized Loss Expectancy
+  - Monte Carlo Simulation
+  - Confidence Intervals
+  - Quantitative Input Data
+  - Limitations of Quantitative Analysis
+- level1: Likelihood
+  level2:
+  - Likelihood in Risk Analysis
+  - Exposure Frequency
+  - Exploitability
+  - Threat Actor Capability
+  - Degree of Exposure
+  - Detection Capability
+  - Prevention Capability
+  - Avoiding Subjective Scoring
+- level1: Impact
+  level2:
+  - Confidentiality Impact
+  - Integrity Impact
+  - Availability Impact
+  - Safety Impact
+  - Financial Impact
+  - Legal and Regulatory Impact
+  - Reputational Impact
+  - Cascading Impact
+- level1: Inherent and Residual Risk
+  level2:
+  - Inherent Risk
+  - Control Effectiveness Impact
+  - Residual Risk
+  - Risk Before and After Controls
+  - Gap Between Target and Actual Risk
+  - Acceptable Residual Risk
+  - Reviewing Residual Risk
+  - Never Equate Controls with Risk
+- level1: Risk Treatment
+  level2:
+  - What Is Risk Treatment?
+  - Risk Mitigation
+  - Risk Avoidance
+  - Risk Transfer
+  - Risk Acceptance
+  - Selecting Treatment by Objective
+  - Treatment Cost and Effectiveness
+  - Treatment Plans
+- level1: Risk Register
+  level2:
+  - What Is a Risk Register?
+  - Risk Record Fields
+  - Risk IDs and Classification
+  - Risk Owners and Action Owners
+  - Open Dates and Review Dates
+  - Linking Risks to Controls
+  - Treatment Status
+  - Risk Register Data Quality
+- level1: Risk Acceptance
+  level2:
+  - Risk Acceptance Criteria
+  - Acceptance Authority
+  - Justifying Risk Acceptance
+  - Acceptance Expiration
+  - Re-Evaluation Conditions
+  - Accepting Residual Risk
+  - Escalating When Exceeding Appetite
+  - Decision Evidence
+- level1: Risk Exceptions
+  level2:
+  - What Is a Risk Exception?
+  - Exception Justification
+  - Evaluating Compensating Controls
+  - Exception Duration
+  - Exception Approval
+  - Tracking Exceptions
+  - Expiration and Renewal
+  - Closing Exceptions
+- level1: Risk Aggregation
+  level2:
+  - What Is Risk Aggregation?
+  - Risk Interdependency
+  - Concentration Risk
+  - Risk Propagation
+  - Risk Portfolio
+  - Risk by Business Unit
+  - Risk by System
+  - Avoiding Double-Counting Risks
+- level1: Control Frameworks
+  level2:
+  - What Is a Control Framework?
+  - Control Objectives
+  - Preventive Controls
+  - Detective Controls
+  - Corrective Controls
+  - Compensating Controls
+  - Manual vs. Automated Controls
+  - Mapping Across Frameworks
+- level1: Control Design
+  level2:
+  - Principles of Control Design
+  - Assigning Control Owners
+  - Control Frequency
+  - Control Population
+  - Control Evidence
+  - Control Dependencies
+  - Segregation of Duties
+  - Evaluating Control Design
+- level1: Control Operations
+  level2:
+  - Operating Controls
+  - Executing at the Required Frequency
+  - Handling Control Failures
+  - Ensuring Operator Readiness
+  - Monitoring Controls
+  - Evaluating Control Exceptions
+  - Control Effectiveness
+  - Improving Controls
+- level1: Control Evidence
+  level2:
+  - What Is Control Evidence?
+  - Sufficient and Appropriate Evidence
+  - Evidence Sources
+  - Evidence Timestamps
+  - Evidence Integrity
+  - Evidence Retention
+  - Evidence Sampling
+  - Preparing Evidence for Audits
+- level1: Assurance
+  level2:
+  - Security Assurance
+  - Assurance Objectives
+  - Assurance Scope
+  - Independent Assurance
+  - Management Assurance
+  - Evidence-Based Conclusions
+  - Assurance Findings
+  - Tracking Assurance Actions
+- level1: Internal Audit
+  level2:
+  - Role of Internal Audit
+  - Audit Universe
+  - Audit Risk Assessment
+  - Audit Planning
+  - Audit Fieldwork
+  - Audit Sampling
+  - Audit Findings
+  - Audit Follow-Up
+- level1: External Audit
+  level2:
+  - Objectives of External Audits
+  - Audit Requests
+  - Audit Scope and Criteria
+  - Preparing for Audit Interviews
+  - Managing Submitted Evidence
+  - Audit Observations
+  - Management Responses
+  - Tracking Audit Conclusions
+- level1: Compliance
+  level2:
+  - Compliance Governance
+  - Identifying Compliance Obligations
+  - Compliance Obligations
+  - Legal and Regulatory Requirements
+  - Contractual Requirements
+  - Compliance Controls
+  - Compliance Monitoring
+  - Handling Non-Compliance
+- level1: Regulatory Mapping
+  level2:
+  - What Is Regulatory Mapping?
+  - Requirements and Controls
+  - Control Crosswalks
+  - Gap Analysis
+  - Regional Requirements
+  - Industry-Specific Requirements
+  - Conflicting Obligations
+  - Updating When Regulations Change
+- level1: Privacy Governance
+  level2:
+  - Privacy Risk
+  - Data Protection Governance
+  - Data Controllers and Processors
+  - Privacy Principles
+  - Data Inventory
+  - Privacy Impact Assessments
+  - Consent and Lawful Basis
+  - Data Subject Rights
+- level1: Third-Party Governance
+  level2:
+  - Third-Party Risk Governance
+  - Identifying Third Parties
+  - Tiering by Criticality
+  - Due Diligence
+  - Contractual Security Requirements
+  - Right to Audit
+  - Monitoring Third Parties
+  - Offboarding Third Parties
+- level1: Vendor Risk
+  level2:
+  - Vendor Risk Assessment
+  - Vendor Security Questionnaires
+  - Evaluating Vendor Evidence
+  - Cloud Service Provider Risk
+  - Subcontractor Risk
+  - Vendor Concentration
+  - Vendor Incident Notification
+  - Vendor Exit Plans
+- level1: Projects and Products
+  level2:
+  - Project Risk Governance
+  - Product Security Risk
+  - Project Risk Gates
+  - Security Review Milestones
+  - Assessing Scope Changes
+  - Legacy System Risk
+  - Risk in Commercial Software Acquisition
+  - Closing Risks After Go-Live
+- level1: Change Governance
+  level2:
+  - Change Risk
+  - Change Advisory Board
+  - Security Impact Assessment
+  - Emergency Changes
+  - Standard Changes
+  - Segregation of Duties in Changes
+  - Rollback and Recovery
+  - Post-Change Reviews
+- level1: Secure SDLC Governance
+  level2:
+  - Security in Planning
+  - Security Requirements
+  - Threat Modeling Gates
+  - Code Review Policy
+  - Security Testing Gates
+  - Release Approval
+  - Vulnerability Exceptions
+  - Post-Release Risk
+- level1: Data Governance
+  level2:
+  - Data Governance Objectives
+  - Data Owners and Stewards
+  - Data Classification
+  - Data Quality and Integrity
+  - Data Lifecycle
+  - Data Retention
+  - Data Access Reviews
+  - Data Sharing Governance
+- level1: IAM Governance
+  level2:
+  - Identity Governance
+  - Access Requests
+  - Access Approvals
+  - Joiner, Mover, Leaver
+  - Privileged Access Reviews
+  - Periodic Access Certification
+  - Segregation of Duties in IAM
+  - Access Exceptions
+- level1: Cloud and Platform Governance
+  level2:
+  - Cloud Governance
+  - Account and Subscription Policies
+  - Resource Ownership
+  - Cloud Security Baselines
+  - Configuration Compliance
+  - Cloud Risk Assessment
+  - Platform Controls
+  - Cloud Exceptions
+- level1: Incident Governance
+  level2:
+  - Incident Governance Scope
+  - Incident Severity
+  - Incident Commander
+  - Escalation Policy
+  - Regulatory Notification
+  - Executive Communication
+  - Post-Incident Reviews
+  - Updating the Risk Register After an Incident
+- level1: Business Continuity
+  level2:
+  - Business Continuity Governance
+  - Business Impact Analysis
+  - Critical Business Services
+  - Recovery Objectives
+  - Continuity Strategy
+  - Exercises and Testing
+  - Recovery Dependencies
+  - Board Reporting on Continuity
+- level1: Resilience
+  level2:
+  - Operational Resilience
+  - Important Business Services
+  - Impact Tolerance for Disruption
+  - Scenario Testing
+  - Single Points of Failure
+  - Dependency Concentration
+  - Resilience Investment
+  - Post-Disruption Reviews
+- level1: Metrics and Reporting
+  level2:
+  - Security Metrics
+  - Key Risk Indicators
+  - Key Performance Indicators
+  - Key Control Indicators
+  - Leading vs. Lagging Indicators
+  - Metric Definitions
+  - Metric Data Quality
+  - Avoiding Perverse Incentives in Metrics
+- level1: Governance Reporting
+  level2:
+  - Board Security Reports
+  - Executive Risk Dashboards
+  - Risk Trends
+  - Top Risks
+  - Risk Appetite Breaches
+  - Control Health
+  - Overdue Actions
+  - Tailoring Messages by Audience
+- level1: GRC and Automation
+  level2:
+  - GRC Platforms
+  - Risk Workflows
+  - Control Libraries
+  - Evidence Automation
+  - Compliance Mapping
+  - Exception Workflows
+  - Dashboards and Reporting
+  - Limitations of Automation
+- level1: Culture and Training
+  level2:
+  - Security Culture
+  - Role-Based Training
+  - Awareness Programs
+  - Phishing Simulations
+  - Employee Responsibilities
+  - Management Responsibilities
+  - Measuring Security Awareness
+  - Driving Behavioral Change
+- level1: Case Studies
+  level2:
+  - Governance for Small Enterprises
+  - Governance for Large Enterprises
+  - Governing Cloud Risk
+  - Governing Third-Party Risk
+  - Managing Legacy System Risk
+  - Building a Compliance Program
+  - Effective Board Reporting
+  - Responding to Audit Gaps
+- level1: Capstone Practice
+  level2:
+  - Define Governance Scope
+  - Build a Risk Taxonomy
+  - Create a Risk Register
+  - Set Risk Appetite
+  - Assess Likelihood and Impact
+  - Select Risk Treatments
+  - Design a Control Framework
+  - Collect Control Evidence
+  - Build a Governance Dashboard
+  - Finalize an Improvement Plan

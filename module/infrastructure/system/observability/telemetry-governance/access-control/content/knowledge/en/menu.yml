@@ -1,0 +1,346 @@
+menu:
+- level1: Foundations
+  level2:
+  - What access control means in observability data governance
+  - Why logs, metrics, traces, and profiles require protection
+  - Distinguishing identity, authentication, authorization, and auditing
+  - Access control vs. data classification, filtering, masking, and retention
+  - Subject, resource, action, and context of a telemetry request
+  - Principles of least privilege, deny by default, and need-to-know
+  - Separation of duties and avoiding shared accounts
+  - Applying Zero Trust across telemetry collection and consumption
+  - Module scope and path from policy design to enforcement verification
+- level1: Access Surface
+  level2:
+  - Mapping data flows from applications to end users
+  - Separating data paths from configuration and admin planes
+  - Inventorying ingestion, query, admin, and diagnostic endpoints
+  - Identifying API, UI, CLI, and direct storage access paths
+  - Defining trust boundaries across apps, collectors, gateways, and backends
+  - Identifying data copies in buffers, queues, caches, backups, and exports
+  - Assigning data owners, system owners, and access approvers
+  - Threat modeling unauthorized reads, forged writes, edits, and deletions
+  - Analyzing privilege escalation and cross-team or cross-tenant access
+  - Defining evidence required to verify each access control measure
+- level1: Identities
+  level2:
+  - Users, service accounts, and running workload identities
+  - Choosing stable identifiers instead of mutable display names
+  - Integrating identity providers and HR directory sources
+  - Organizing groups by team, project, responsibility, and environment
+  - Managing external identities, contractors, and partners
+  - Mapping claims and group memberships into granted scopes
+  - Controlling attribute sources used in authorization decisions
+  - Distinguishing original caller identity from delegated or proxy identities
+  - Handling nested groups, multi-group memberships, and expired memberships
+  - Assessing risks when user identity is lost across intermediate hops
+- level1: Authentication
+  level2:
+  - Centralized login with SSO and OpenID Connect
+  - OIDC role in authentication vs. OAuth 2.0 role in authorization
+  - Enforcing MFA and step-up authentication for sensitive actions
+  - Verifying token signatures, issuer, audience, and expiration
+  - Managing login sessions, logout, and active sessions
+  - Authenticating applications with client credentials or federated identities
+  - mTLS certificate authentication and mapping certificates to identities
+  - Restricting use of Basic Auth, API keys, and bearer tokens
+  - Handling expired tokens, wrong audiences, and signing key rotation
+  - Controlling anonymous access and unauthenticated endpoints
+- level1: Authorization Models
+  level2:
+  - Role-based access control (RBAC)
+  - Attribute-based access control (ABAC)
+  - Relationship-based access control (ReBAC)
+  - Label-based access control (LBAC) and when it applies
+  - Distinguishing roles, permissions, scopes, and resource constraints
+  - Building role hierarchies and controlling permission inheritance
+  - Combining roles with service, environment, and sensitivity attributes
+  - Analyzing role explosion and policy expression complexity
+  - Quotas and rate limits vs. access allow/deny decisions
+  - Selecting a model suited to your organization and platform capabilities
+- level1: Policy Design
+  level2:
+  - Translating business requirements into a subject-action-resource matrix
+  - Separating ingest, read, query, export, modify, delete, and admin rights
+  - Defining permissions by service group and production/staging/dev envs
+  - Separating permission grantors, implementers, and auditors
+  - Designing conditions by time, purpose, and assurance level
+  - Defining precedence rules when multiple policies match
+  - Handling missing or undefined attributes and default decisions
+  - Restricting wildcards, global permissions, and re-delegation
+  - Designing exceptions with an owner, justification, and expiration date
+  - Managing policy versions and decision explainability
+  - Declared permissions vs. effective runtime permissions
+- level1: Enforcement Architecture
+  level2:
+  - Roles of PEP, PDP, PIP, and PAP in authorization architecture
+  - Choosing enforcement at the gateway, backend, or multiple layers
+  - Propagating caller identity and permission context across services
+  - Preventing intermediaries from using their own rights instead of the caller's
+  - Shared service-account proxy model vs. user impersonation model
+  - Designing policies and attribute data for Open Policy Agent
+  - Allow/deny decisions vs. obligations to filter or mask telemetry
+  - Query rewriting via AST parsing instead of string concatenation
+  - Synchronizing policy decisions across access paths and cluster deployments
+  - Defining mandatory backend defenses when a gateway fails
+- level1: Data Scoping
+  level2:
+  - 'Choosing resource boundaries: organization, tenant, project, service, env'
+  - Scoping permissions by index, stream, dataset, or storage namespace
+  - Record-level and field-level controls where backends support them
+  - Write-time access controls vs. read-time access controls
+  - Using data classification levels in authorization conditions
+  - Controlling metadata, field names, labels, and autocomplete hints
+  - Permissions on aggregated data and derived telemetry datasets
+  - Managing access to historical data after org or ownership changes
+  - Limitations of queries augmented with mandatory injected filters
+  - Placing enforcement close to data and auditing alternate access paths
+- level1: Tenant Isolation
+  level2:
+  - What is a tenant vs. a team, namespace, or folder
+  - Logical isolation vs. process isolation vs. infrastructure isolation
+  - Deriving tenant identity from authenticated credentials
+  - Preventing tenant spoofing via headers, tags, and resource attributes
+  - Overwriting or stripping untrusted tenant headers at the gateway
+  - Preserving tenant context across routing, queues, and exporters
+  - Restricting cross-tenant queries and required approval workflows
+  - Isolating caches, temporary files, and query results per tenant
+  - Separating access permissions from per-tenant resource quotas
+  - Verifying isolation across ingest, query, and administrative paths
+  - Managing tenant onboarding, migration, and decommissioning
+- level1: Ingestion Permissions
+  level2:
+  - Granting write permissions by application, signal type, and environment
+  - Designing write-only credentials and restricting allowed destinations
+  - Binding source identity to service.name, namespace, and tenant
+  - Preventing sources from impersonating other services' identities
+  - Authorizing OTLP over HTTP and gRPC per component capabilities
+  - Securing scrape endpoints and metric collector read permissions
+  - Controlling remote write and other metric ingestion protocols
+  - Limiting file, journal, and metadata read rights on host agents
+  - Issuing distinct credentials per source or source group
+  - Handling revoked sources that still hold buffered data to send
+  - Verifying rejection of wrong tenant, wrong scope, and wrong environment data
+- level1: Collectors and Gateways
+  level2:
+  - Role of enforcing authentication and authorization at the gateway
+  - Attaching authenticator extensions to OpenTelemetry Collector receivers/exporters
+  - Verifying extensions exist in the distribution and match the protocol
+  - Connection-level authentication vs. telemetry content authorization
+  - Mapping authenticated identities to permitted processing pipelines
+  - Preserving auth context across batching, queuing, and multi-hop forwarding
+  - Separating outbound exporter credentials from inbound client tokens
+  - Preventing clients from bypassing the gateway directly to backends
+  - Securing health check, pprof, zPages, and admin endpoints
+  - Restricting config reads, Secret access, and pipeline modifications
+  - Risks of collectors sharing a single overly broad backend credential
+- level1: Log Access Control
+  level2:
+  - Partitioning read permissions by service, stream, index, and environment
+  - Separating log search rights from bulk log download rights
+  - Controlling sensitive fields and privileged records per backend support
+  - Separating permissions for security, audit, and application logs
+  - Securing live tail queries and continuous log streaming
+  - Restricting access to log metadata, labels, and source statistics
+  - Designing an auth proxy in front of Loki with trusted tenant mapping
+  - Distinguishing Loki's X-Scope-OrgID header from authentication proof
+  - Evaluating index, document, and field security in Elasticsearch/OpenSearch
+  - Separating query rights from index schema changes, deletion, and replay
+- level1: Metric Access Control
+  level2:
+  - Protecting business metrics and infra details in names, labels, values
+  - Restricting access to metrics endpoints and exporters
+  - Evaluating Prometheus security assumptions on open query endpoints
+  - Adding an authorization proxy or multi-tenant metric store when needed
+  - Dashboard label filters vs. enforced backend access policies
+  - Controlling remote read, federation, and historical metric queries
+  - Authorizing recording rules and newly generated metric series
+  - Controlling exemplars and metric-to-trace navigation links
+  - Separating query rights from scrape target and relabeling changes
+  - Securing admin APIs, series deletion, and config reload endpoints
+- level1: Traces and Profiles
+  level2:
+  - Scoping trace permissions by tenant, service, and environment
+  - Controlling direct lookups by trace ID
+  - Controlling span search, attributes, and trace metadata queries
+  - Handling traces spanning multiple services with different access scopes
+  - Restricting service graphs, dependency maps, and derived statistics
+  - Re-checking permissions when pivoting from logs or metrics to traces
+  - Designing an auth/authz gateway in front of trace storage
+  - Evaluating tenant isolation in Tempo, Jaeger, or chosen platforms
+  - Controlling access to profiles, stack traces, and source-code details
+  - Separating trace viewing from sampling or instrumentation config changes
+- level1: Querying and Exports
+  level2:
+  - Enforcing consistent permissions across UI, APIs, and direct query tools
+  - Controlling ad-hoc queries, time-range bounds, and global searches
+  - Limiting metadata, autocomplete, and error messages that leak resources
+  - Authorizing CSV, JSON, image, report, and search result downloads
+  - Enforcing permissions on background queries and async export jobs
+  - Scoping caches by user identity and policy version when needed
+  - Handling in-progress downloads if permissions are revoked mid-flight
+  - Managing temporary export files, download URLs, and expiration
+  - Assessing aggregation queries that could infer out-of-scope data
+  - Controlling external tools and AI assistants querying on a user's behalf
+- level1: Observability Dashboards
+  level2:
+  - Distinguishing organization, team, folder, and dashboard roles
+  - Evaluating effective permissions from multiple sources and inheritance
+  - Dashboard viewing rights vs. data source query permissions
+  - Separating data source configuration rights from data query rights
+  - Managing service accounts and tokens for dashboarding platforms
+  - Evaluating RBAC, data source permissions, and LBAC by product version
+  - Checking feature boundaries across OSS, Enterprise, and Cloud tiers
+  - Authorizing Explore views, annotations, panel libraries, and plugins
+  - Controlling access to shared credentials stored inside data sources
+  - Mapping teams from SSO and verifying effective permissions after sync
+- level1: Alerting and Sharing
+  level2:
+  - Separating alert rule creation rights from query execution identity
+  - Separating view, edit rule, create silence, and notification route rights
+  - Securing contact points, webhooks, and notification delivery credentials
+  - Limiting sensitive data inside alert payloads sent externally
+  - Authorizing alert rules managed in UI vs. backend rule evaluators
+  - Evaluating Alertmanager permissions independently from Prometheus
+  - Controlling public dashboards, snapshots, and shareable links
+  - Managing embedded dashboards and viewer permissions
+  - Authorizing scheduled reports and recipient distribution lists
+  - Revoking shared access and assessing already downloaded copies
+- level1: Machine Identities
+  level2:
+  - Separating service accounts by ingest, query, and admin functions
+  - Issuing distinct credentials for agents, collectors, exporters, and automation
+  - Using workload identity or federation when infrastructure supports it
+  - Evaluating Kubernetes ServiceAccounts and collector RBAC permissions
+  - Kubernetes API permissions vs. backend telemetry read permissions
+  - Managing Secrets with a secrets vault and restricting retrieval
+  - Preferring short-lived credentials with automated renewal
+  - Rotating tokens, passwords, and certificates without widening scope
+  - Preventing credentials from leaking into logs, labels, or trace attributes
+  - Inventorying owner, last use, and scope of every machine credential
+  - Revoking unused or suspected-compromised machine identities
+- level1: Privileged Access
+  level2:
+  - Separating identity admins, system admins, and sensitive data readers
+  - Separating routine operator accounts from privileged admin accounts
+  - Granting just-in-time, time-bound privileged access
+  - Designing break-glass procedures for emergency incident response
+  - Requiring justification, approver, and scope for privileged sessions
+  - Enforcing two-person approval for high-impact changes
+  - Restricting user impersonation and permission re-delegation
+  - Controlling edits to policies, exporters, routing, and data destinations
+  - Monitoring privileged sessions and auto-expiring temporary grants
+  - Post-incident reviews and revoking all temporary emergency rights
+- level1: Networking and Storage
+  level2:
+  - Segmenting networks across sources, collectors, gateways, query, and admin
+  - Combining mTLS, firewalls, and NetworkPolicy with app-layer authz
+  - Blocking direct paths to databases, object storage, and message queues
+  - Granting distinct read, write, list, and delete rights on storage buckets
+  - Scoping storage backend accounts by dataset or tenant
+  - Protecting buffer files, spool directories, and shared volumes
+  - Controlling access to backups, snapshots, and recovery environments
+  - Separating encryption key usage rights from key management rights
+  - Managing vendor support accounts and remote admin access
+  - Auditing data egress paths via exporters, proxies, and external integrations
+- level1: Policy as Code
+  level2:
+  - Modeling roles, bindings, scopes, and exceptions in config files
+  - Storing policies in Git and restricting who can modify them
+  - Reviewing policies via pull requests with separated approval rights
+  - Authoring transparent authorization logic in a suitable policy language
+  - Validating policy syntax, data types, and input attributes
+  - Building test suites covering both allow and deny decisions
+  - Testing policies pre-deploy against sanitized non-sensitive fixtures
+  - Releasing versioned policy bundles and protecting distribution integrity
+  - Detecting drift between declared policies and live runtime state
+  - Rolling back policies and controlling permission changes during deploys
+- level1: Permission Lifecycle
+  level2:
+  - Intake of access requests with clear purpose, resource, and duration
+  - Approvals aligned to data ownership and sensitivity classification
+  - Provisioning access for onboarding, team transfers, and offboarding
+  - Revoking permissions for users, groups, and service accounts
+  - Invalidating active sessions, tokens, and connections after revocation
+  - Periodic access reviews and recertifying ongoing business need
+  - Detecting privilege creep, orphaned accounts, and unused permissions
+  - Managing time-bound partner and vendor support access
+  - Setting SLAs for provisioning, revocation, and exception handling
+  - Retaining approval trails and proving point-in-time access state
+- level1: Access Auditing
+  level2:
+  - 'Events to audit: logins, queries, exports, and permission changes'
+  - Recording actor, resource, action, decision, and decision reason
+  - Recording policy version, tenant scope, and request correlation ID
+  - Authentication logs vs. authorization decision logs vs. data access logs
+  - Tracing original caller identity across delegations and service proxies
+  - Limiting logging of sensitive query strings and returned data
+  - Protecting audit trails against tampering, deletion, and disabling
+  - Separating audit log read access from admins of monitored systems
+  - Managing audit retention periods and evidence access permissions
+  - Handling dropped audit logs, duplicate events, and clock skew
+  - Evaluating audit logging capabilities by product, version, and license tier
+- level1: Access Monitoring
+  level2:
+  - Tracking authentication failure rates and authorization denials
+  - Detecting cross-tenant queries and out-of-scope access attempts
+  - Detecting bulk data downloads and anomalous export activity
+  - Alerting on admin role changes, policy edits, and new egress paths
+  - Monitoring break-glass usage and overdue temporary permissions
+  - Detecting overly broad service accounts or usage from unexpected sources
+  - Measuring policy decision latency and attribute sync failures
+  - Tracking end-to-end revocation propagation time across components
+  - Building dashboards for effective permissions and open exceptions
+  - Securing access to the authorization monitoring system itself
+- level1: Availability and Performance
+  level2:
+  - Choosing fail-closed behavior when a PDP or attribute store is unavailable
+  - Distinguishing authn failures, authz denials, and policy infra errors
+  - Caching decisions keyed by identity, resource, tenant, and policy version
+  - Bounding cache TTLs to meet permission revocation SLAs
+  - Maintaining permission consistency across nodes and regions
+  - Latency trade-offs of enforcing authorization at multiple layers
+  - Protecting policy decision services against overload traffic
+  - Designing fallbacks without accidentally bypassing authorization
+  - Handling active streams and long-lived connections during outages
+  - Maintaining controlled emergency workflows during identity provider outages
+- level1: Verification and Testing
+  level2:
+  - Building a test matrix by identity, action, resource, and context
+  - Testing both expected permits and mandatory deny cases
+  - Testing horizontal cross-access and vertical privilege escalation
+  - Testing spoofing of tenant headers, labels, and source attributes
+  - Testing direct APIs, internal endpoints, and storage access paths
+  - Testing metadata, caches, background queries, and exported files
+  - Testing correlation boundaries across logs, metrics, traces, and profiles
+  - Testing expired tokens, wrong audiences, and revoked identities
+  - Testing permissions after group changes, policy updates, and rollbacks
+  - Simulating PDP failures, IdP disconnects, and stale permission caches
+  - Reconciling gateway decisions with actual backend enforcement
+  - Defining acceptance criteria and retaining access isolation evidence
+- level1: Troubleshooting
+  level2:
+  - Distinguishing 401, 403, empty results, and connection errors
+  - Diagnosing incorrect claims, groups, scopes, or tenant mappings
+  - Diagnosing inherited permissions and unexpectedly broad roles
+  - Diagnosing queries allowed in the UI but denied by the backend
+  - Diagnosing hidden dashboards whose underlying data remains queryable
+  - Diagnosing lost identity or tenant context across proxies and collectors
+  - Diagnosing slow permission revocation due to sessions, tokens, and caches
+  - Containing leaks caused by data sources sharing broad credentials
+  - Responding to exposed credentials and bounding blast radius
+  - Preserving forensic evidence during unauthorized access incidents
+  - Restoring least-privilege scopes and conducting root cause reviews
+- level1: Hands-on Labs
+  level2:
+  - Building an access matrix for dev, SRE, and audit teams
+  - Designing RBAC combined with service and environment attributes
+  - Securing OTLP at the collector with source identities and write-only rights
+  - Building a gateway mapping identities to tenants and blocking spoofed headers
+  - Implementing two-tenant isolation on log ingestion and query paths
+  - Verifying dashboard and data source permission boundaries in Grafana
+  - Protecting metric queries and exemplar-to-trace links
+  - Authoring policy as code with automated allow and deny tests
+  - Drilling account revocation, token rotation, and permission cache invalidation
+  - Drilling break-glass access with auto-revocation and audit review
+  - Designing a complete architecture with isolation, HA, and least-privilege evidence

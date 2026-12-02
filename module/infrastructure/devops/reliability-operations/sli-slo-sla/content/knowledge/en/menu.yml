@@ -1,0 +1,321 @@
+menu:
+- level1: Overview
+  level2:
+  - What Service Reliability Means from the User's Perspective
+  - Distinguishing SLIs, SLOs, and SLAs
+  - Connecting User Experience, Measurement, Targets, and Commitments
+  - SLOs vs. Business KPIs, Infra Metrics, and Alert Thresholds
+  - Why Reliability Targets Must Balance Cost and Velocity
+  - Role of Error Budgets in Balancing Reliability and Delivery
+  - Lifecycle from Service Scoping to Measurement, Review, and Iteration
+- level1: User Experience
+  level2:
+  - Identifying Services, Users, and Critical User Journeys
+  - Choosing Journeys to Protect Instead of Measuring Everything Equally
+  - Defining Success Outcomes from the User's Point of View
+  - End-to-End Experience vs. Individual Component Health
+  - Detecting Partial Degradation and Per-Cohort Impact
+  - Scoping by Environment, Region, Customer Tier, and Operation
+  - Assigning Owners and Aligning Stakeholders on Targets
+  - Prioritizing User Journeys for SLI Implementation
+- level1: SLI Specification
+  level2:
+  - Separating SLI Specification (What) from Implementation (How)
+  - Defining Valid Events, Good Events, and Bad Events
+  - Aligning Numerator and Denominator Scope Consistently
+  - When to Use Event-Based SLIs vs. Time-Based SLIs
+  - Specifying Measurement Points, Data Sources, and Dimensions
+  - Defining Success Thresholds and Edge-Case Handling
+  - Documenting Exclusions and Insufficient-Data States
+  - Specifying Units, Update Cadence, and Reporting Latency
+  - Validating That an SLI Reflects Real User Experience
+- level1: Availability SLIs
+  level2:
+  - Defining Availability Using Valid Requests and Serving Outcomes
+  - Classifying HTTP Status Codes by Service Semantics
+  - Handling Application Errors Embedded in HTTP 200 Responses
+  - Classifying RPC and gRPC Outcomes by Operation Contract
+  - Accounting for Timeouts, Drops, and Unreached Requests
+  - Handling Client Cancellations, Rate Limits, and Input Errors
+  - Measuring Functional Degradation When Services Still Respond
+  - Health-Check Availability vs. Real User-Traffic Availability
+  - Verifying Maintenance Windows and Exclusion Rules
+- level1: Latency SLIs
+  level2:
+  - Defining Start and End Points for Response Time
+  - Server-Side vs. Client-Side vs. End-to-End Latency
+  - Measuring the Proportion of Requests Within a Latency Threshold
+  - Threshold-Based Latency SLIs vs. Tracking p50, p95, and p99
+  - Interpreting Latency Distributions and Tail Behavior
+  - Why Percentiles Must Never Be Averaged Across Hosts or Regions
+  - Designing Histogram Buckets Aligned with SLO Thresholds
+  - Measuring Latency per Operation Type Instead of Mixing Endpoints
+  - Handling Timeouts, Errors, and In-Flight Requests in Latency SLIs
+  - Measuring Time-to-First-Byte and Full Completion for Streams
+- level1: Data SLIs
+  level2:
+  - Measuring Correctness Against Verifiable Invariants
+  - Measuring Data Freshness from Event Time to Consumption Time
+  - Measuring Data Completeness Against Expected Coverage
+  - Distinguishing Data Loss, Duplicates, and Out-of-Order Processing
+  - Defining Durability SLIs and Limits of Measurement Evidence
+  - Measuring Consistency via Observed Lag or Divergence
+  - Defining Reference Datasets and Tolerable Error Bounds
+  - Handling Late-Arriving Data and Retroactive Reconciliation Changes
+  - Data Quality SLIs vs. Storage System Availability
+- level1: Asynchronous Workflows
+  level2:
+  - Choosing Units of Measurement for Messages, Tasks, and Job Runs
+  - Measuring Processing Success Within Committed Deadlines
+  - Measuring End-to-End Latency from Enqueue to Usable Output
+  - Message Age and Queue Latency vs. Backlog Depth
+  - Handling Retries, Duplicate Messages, and Job Reruns
+  - Defining Terminal Failures and Dead-Letter Queue Outcomes
+  - Designing SLIs for Scheduled Jobs and Batch Completion Deadlines
+  - Tracking Streaming Pipeline Progress and Stall Risks
+- level1: Measurement Quality
+  level2:
+  - Comparing Logs, Metrics, Traces, and Synthetic Probes as SLI Sources
+  - External Synthetic Probing vs. Internal Server Telemetry
+  - Assessing Telemetry Coverage and Unrecorded Failures
+  - Impact of Sampling on Numerators, Denominators, and Rare Errors
+  - Controlling Clock Skew and Timestamp Accuracy
+  - Handling Duplicate Events, Late Telemetry, and Dropped Samples
+  - Reconciling Measurements Across Gateways, Services, and Clients
+  - Validating Telemetry Trustworthiness Before Publishing Metrics
+  - Protecting Sensitive Data in Metric Labels, Logs, and Queries
+- level1: Metric Instrumentation
+  level2:
+  - Designing Counters for Total Valid Events and Good Events
+  - Designing Histograms to Measure Latency Threshold Compliance
+  - Selecting Classification Labels and Controlling Cardinality
+  - Keeping Metric Semantics Stable Across Application Releases
+  - Handling Counter Resets Across Process Restarts
+  - Integrating OpenTelemetry with Metrics Backends
+  - Monitoring the SLI Collection and Storage Pipeline Itself
+  - Verifying Metric Completeness Before Enforcing SLOs
+- level1: Compliance Windows
+  level2:
+  - Rolling Windows vs. Calendar-Aligned Windows
+  - Choosing Window Lengths by Service Behavior and Review Cadence
+  - Scrape Intervals vs. Query Steps vs. SLO Compliance Windows
+  - Handling Time Zones, Period Boundaries, and Varying Month Lengths
+  - Ratio of Totals vs. Unweighted Averages of Period Ratios
+  - Computing Good-Time Ratios for Time-Based SLIs
+  - Handling Partial Windows and Initial Rollout Periods
+  - Defining Backfill and Revision Rules for Late Data
+- level1: SLO Design
+  level2:
+  - Setting Targets from User Expectations and Journey Criticality
+  - Using Historical Baselines to Validate Target Feasibility
+  - Separating SLI Threshold Selection from Target Percentage
+  - Grouping SLO Targets by Operation Class or Service Tier
+  - Evaluating Trade-Offs Across Reliability, Latency, Cost, and Ops Load
+  - Why 100 Percent Reliability Targets Are Usually Counterproductive
+  - Avoiding Overly Loose Targets That Fail to Protect Users
+  - Avoiding Targets Beyond What the Team Can Measure or Control
+  - 'Writing Complete SLO Specs: Scope, SLI, Window, and Owner'
+  - Agreeing on Trial SLOs Before Enforcing Governance Policies
+- level1: Error Budgets
+  level2:
+  - Deriving Allowed Error Ratios from SLO Targets
+  - Calculating Event-Based Error Budgets Over a Window
+  - Calculating Time-Based Error Budgets for Time-Based SLIs
+  - Why Request-Based Budgets Cannot Be Converted Directly to Downtime Minutes
+  - Computing Consumed and Remaining Error Budgets
+  - Interpreting Negative Error Budgets When Errors Exceed Allowance
+  - How Traffic Volume Fluctuations Affect Event-Based Budgets
+  - How Expiring Events in Rolling Windows Affect Remaining Budget
+  - Managing Multiple SLOs Without Merging Incompatible Budgets
+  - Worked Calculations with Sample Event Sets and Time Intervals
+- level1: Burn Rate
+  level2:
+  - Defining Error Budget Burn Rate
+  - Calculating Burn Rate from Observed vs. Allowed Error Rates
+  - Interpreting Burn Rates Equal to, Below, and Above One
+  - Instantaneous Burn Rate vs. Cumulative Period Budget Consumption
+  - Estimating Time to Budget Exhaustion Under Constant Burn
+  - Effect of Traffic Volume and Window Length on Burn Rate
+  - Calculating Burn Rate for Availability and Latency SLIs
+  - Handling Zero Denominators and Low-Event Windows
+- level1: Error Budget Policies
+  level2:
+  - Defining Actions for Healthy, Low, and Exhausted Budgets
+  - Prioritizing Reliability Engineering Work by Budget Burn
+  - Setting Release Gates and Risky-Change Freezes
+  - Distinguishing Feature Launches from Hotfixes and Security Patches
+  - Assigning Decision Makers and Exception Approvers
+  - Requiring Time Bounds, Evidence, and Reviews for Exceptions
+  - Using Error Budgets for Decisions, Not Blaming Individuals
+  - Calibrating Policies Based on Real User Impact
+- level1: SLO-Based Alerting
+  level2:
+  - Moving from Static Metric Alerts to SLO Violation Risk Alerts
+  - Designing Multi-Window, Multi-Burn-Rate Alert Rules
+  - Pairing Long Windows for Impact with Short Windows for Active Faults
+  - Mapping Alert Thresholds to Budget Share and Exhaustion Time
+  - Paging Alerts vs. Ticket-Severity Burn Alerts
+  - Tuning Alerts for Sudden Spikes vs. Slow Sustained Burn
+  - Designing Trigger, Recovery, and Anti-Flapping Behavior
+  - Handling Minimum Event Thresholds and Missing Data
+  - Attaching User Journey Context, Owners, and Runbooks to Alerts
+  - Testing SLO Alerts Before On-Call Production Rollout
+- level1: Prometheus and PromQL
+  level2:
+  - Mapping SLI Specs to Prometheus Counters and Histograms
+  - Computing Rates and Handling Counter Resets with rate()/increase()
+  - Aggregating Numerators and Denominators Over Matching Labels
+  - Computing Event-Based Success and Error Ratios in PromQL
+  - Computing Threshold Latency Ratios from Histogram Buckets
+  - histogram_quantile() vs. Exact Threshold-Based Latency SLIs
+  - Handling Missing Series, Zero Denominators, and Staleness
+  - Creating Recording Rules for Reusable Error Rates and Burn Rates
+  - Authoring Multi-Window Alerting Rules in Prometheus
+  - Unit Testing PromQL Rules Against Known Sample Series
+- level1: SLO Automation
+  level2:
+  - Managing SLO Specifications as Version-Controlled Code
+  - Separating Service Definitions from Query/Alert Generation Templates
+  - Evaluating OpenSLO as a Vendor-Neutral Spec Format
+  - Evaluating Sloth and Pyrra for Automated SLO Deployment
+  - Validating SLO Schemas, Labels, and Spec Consistency in CI
+  - Reviewing SLO, Rule, and Dashboard Changes via Pull Requests
+  - Detecting Drift Between Desired SLO Specs and Live Rules
+  - Versioning and Rolling Back Faulty SLO Configurations
+- level1: Dashboards
+  level2:
+  - Displaying Targets, Attainment, and Evaluation Window Status
+  - Visualizing Remaining Budget, Consumed Budget, and Burn Rate
+  - Surfacing Telemetry Completeness and Ingestion Lag
+  - Breaking Down by Journey, Region, and Cohort to Spot Hidden Issues
+  - Overlaying Deployments and Incidents on SLO Timelines
+  - Operational Debugging Dashboards vs. Stakeholder Reports
+  - Avoiding Misleading Averages That Mask User Degradation
+- level1: SLA Design
+  level2:
+  - Defining Provider, Customer, and Covered Services in an Agreement
+  - Specifying Auditable Targets, Measurement Methods, and Review Periods
+  - Defining Valid Request Criteria and Counted Failures
+  - Clarifying Maintenance Windows, Exclusions, and Customer Obligations
+  - Specifying Evidence Sources and Dispute Reconciliation Workflows
+  - Defining Outage Notification and Attainment Reporting Commitments
+  - Defining Service Credit Claims and Approval Accountability
+  - External Customer SLAs vs. Internal Operational Agreements
+  - Reviewing Technical Feasibility with Engineering and Legal Owners
+  - Managing SLA Versions, Effective Dates, and Amendment Rules
+- level1: Relating SLOs and SLAs
+  level2:
+  - Mapping SLA Commitments to Operational SLIs and SLOs
+  - Setting Safety Margins Between Internal SLOs and External SLAs
+  - Reconciling Scope, Window, and Exclusion Differences
+  - SLO Burn Alerts vs. Formal SLA Breach Determinations
+  - Avoiding Same-Ratio Assumptions When Denominators Differ
+  - Factoring Third-Party Vendor SLAs into Service Targets
+  - Preparing Evidence for SLA Audits and Metric Discrepancies
+  - Re-Evaluating SLOs When Commitments or Service Tiers Change
+- level1: Service Dependencies
+  level2:
+  - Mapping Dependencies Along Critical User Journeys
+  - End-to-End Journey SLOs vs. Supporting Component SLOs
+  - Serial Dependency Math and Limits of Independence Assumptions
+  - Parallel Redundancy and Common-Cause Failure Risks
+  - Uncovering Hidden Dependencies in DNS, Identity, and Control Planes
+  - How Retries, Timeouts, and Circuit Breakers Shape End-to-End SLIs
+  - Allocating Component Budgets from End-to-End Requirements
+  - Managing Control Boundaries with Third-Party Dependencies
+- level1: Distributed Systems
+  level2:
+  - Designing Per-Region SLOs vs. Global Service SLOs
+  - Why Global Traffic Aggregation Masks Small-Region Outages
+  - System-Wide Aggregates vs. Per-Customer Experience
+  - Measuring Impact During Failover and Service Recovery
+  - Measuring Degradation Under Stale Caches or Fallback Modes
+  - Availability vs. Correctness in Distributed Architectures
+  - Measuring Multi-Request Journeys Without Distorting User Experience
+  - Keeping SLI Definitions Consistent Across Clusters and Environments
+- level1: Low Traffic and Missing Data
+  level2:
+  - Zero Requests vs. Zero Errors vs. Missing Telemetry
+  - Interpreting Ratios with Very Small Event Counts
+  - Defining Minimum Sample Thresholds for Evaluation and Alerting
+  - Combining Synthetic Probes with Real User Traffic
+  - Handling Newly Launched Services and Cold-Start Windows
+  - Impact of Diurnal, Seasonal, and Campaign Traffic Swings
+  - Reporting Unknown States Instead of Assuming Compliance
+  - Reporting Data Gaps and Their Impact on Confidence
+- level1: Operations and Releases
+  level2:
+  - Using SLOs and Error Budgets in Release Decisions
+  - Comparing Canary and Baseline Releases Using Key SLIs
+  - Defining Rollout Abort and Rollback Criteria
+  - Monitoring Budget Burn During and After Deployments
+  - Linking Incidents to User Impact and Budget Spent
+  - Using Post-Incident Reviews to Close SLI Measurement Gaps
+  - Prioritizing Reliability Investments by Top Burn Sources
+  - Limits of SLOs for Security Incidents and Data Loss
+- level1: Testing SLOs
+  level2:
+  - Creating Expected-Output Datasets for Numerators and Denominators
+  - Testing Exact Latency Boundary Conditions
+  - Testing Aggregation Across Hosts, Regions, and Operations
+  - Testing Counter Resets, Missing Data, and Late Events
+  - Testing Rolling Windows and Calendar Period Boundaries
+  - Testing Error Budget and Burn Rate Calculations
+  - Simulating Spikes, Sustained Burn, and Localized Failures
+  - Testing Multi-Window Alert Triggering and Resolution
+  - Regression Testing After Config or Instrumentation Changes
+- level1: Organizational Adoption
+  level2:
+  - Inventorying Services and Selecting Pilot Journeys
+  - Baselining Current Behavior Before Enabling Policies or Alerts
+  - Aligning Product, Engineering, and Operations Roles
+  - Standardizing SLO Templates While Allowing Service Context
+  - Graduating from Experimental SLOs to Production Accountability
+  - Training Teams to Interpret Error Budgets and Burn Alerts
+  - Evaluating Telemetry Collection, Storage, and Maintenance Costs
+  - Tracking SLO Coverage and Unowned Services
+- level1: Change Governance
+  level2:
+  - Reviewing SLOs on Schedule and After Major Service Changes
+  - Target Revisions vs. Fixing Broken SLI Instrumentation
+  - Assessing Impact Before Changing Thresholds, Denominators, or Exclusions
+  - Preserving Historical Definitions for Cross-Period Comparison
+  - Shadow-Running Old and New SLIs During Transitions
+  - Preventing Target Lowering or Metric Gaming to Hide Issues
+  - Retiring Obsolete SLOs That No Longer Reflect User Value
+  - Publishing SLO Changes and Retaining Approval Records
+- level1: Common Pitfalls
+  level2:
+  - Using CPU or Memory Utilization as the Sole Proxy for UX
+  - Measuring Only Health-Check Endpoints Instead of Real Traffic
+  - Excluding Failures, Retries, or Timeouts That Skew Denominators
+  - Unweighted Averaging of Ratios or Invalid Percentile Math
+  - Swapping Threshold Ratios for Percentiles Without Redefining SLOs
+  - Confusing Remaining Error Budget with Current Burn Rate
+  - Reporting SLO Attainment Despite Incomplete Telemetry
+  - Creating Too Many SLOs Without Clear Owners or Actions
+  - Equating Met SLOs with Zero Incidents or Zero Risk
+  - Alerting Too Noisily or Too Slowly Relative to Budget Burn
+- level1: Guided Labs
+  level2:
+  - Specifying Journeys and SLIs for a User-Facing API
+  - Building an Availability SLI from Sample Request Counters
+  - Building a Latency SLI from Histograms and Chosen Thresholds
+  - Computing Event-Based and Time-Based SLOs and Error Budgets
+  - Calculating Burn Rates Against a Sample Incident Timeline
+  - Writing and Testing PromQL Recording and Alerting Rules
+  - Building a Dashboard for SLO Attainment and Telemetry Quality
+  - Specifying Freshness and Deadline SLIs for Async Pipelines
+  - Reconciling an Internal SLO with a Scoped Mock SLA
+  - Drafting an Error Budget Policy and Testing Scenario Decisions
+- level1: Capstone Scenarios
+  level2:
+  - Availability Meets SLO While Users Experience Severe Latency
+  - Traffic Surge Shifts Request-Based Error Budget Allowance
+  - Single Region or Cohort Fails While Global SLO Appears Green
+  - Data Pipeline Remains Up While Freshness Violates Targets
+  - Telemetry Pipeline Outage Mistaken for Zero Service Errors
+  - Error Budget Nearly Exhausted Ahead of a Major Release
+  - Internal SLO Passes While External SLA Reconciliation Diverges
+  - Evolving SLI Definitions When Splitting a Monolith into Services
+  - Operational Readiness Checklist for SLI, SLO, and SLA Specs

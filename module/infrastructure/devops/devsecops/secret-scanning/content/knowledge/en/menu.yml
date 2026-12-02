@@ -1,0 +1,309 @@
+menu:
+- level1: Overview
+  level2:
+  - What Authentication Secrets Are and Why They Must Not Live in Code
+  - What Secret Scanning Solves in DevSecOps
+  - Secrets vs. Sensitive Data, Public Identifiers, and Config
+  - Secret Scanning vs. SAST, SCA, and Secrets Management
+  - Lifecycle from Creation to Use, Detection, Revocation, and Rotation
+  - Roles of Developers, Platform, Security, and Secret Owners
+  - Limits of Scanning Tools and Human Responsibility
+- level1: Risk Model
+  level2:
+  - Assets at Risk and Blast Radius of Exposed Credentials
+  - How Secrets Travel from Workstations to Repos and Runtime
+  - Exposure Scenarios via Commits, Pull Requests, Forks, and Clones
+  - Exposure Scenarios via Logs, Release Artifacts, and Container Images
+  - How Private Repositories Can Still Leak Secrets
+  - Exposed vs. Actively Exploited vs. Unverified Secrets
+  - Defining Scan Boundaries, Data Sources, and Remediation Ownership
+- level1: Identifying Secrets
+  level2:
+  - Passwords and Database Connection Strings with Credentials
+  - API Keys, Personal Access Tokens, and Service Tokens
+  - Cloud Credentials and Temporary Session Credentials
+  - SSH, TLS, and Signing Private Keys
+  - Registry, Package Repository, and CI/CD Credentials
+  - Webhooks, Authenticated URLs, and Pre-Signed URLs
+  - Session Cookies, Session Tokens, and App Login Credentials
+  - Secrets in Test Configs, Sample Data, and Backups
+  - Certificates, Public Keys, and Hashes vs. Private Keys
+- level1: Scanning Surface
+  level2:
+  - Source Code, Hidden Files, Configs, and Untracked Directories
+  - .env Files, App Configs, and Per-Environment Settings
+  - Dockerfiles, Compose, Kubernetes Manifests, and Helm Values
+  - Infrastructure Code, Variable Files, and Terraform State
+  - Automation Scripts, Notebooks, and API Request Collections
+  - Documentation, CLI Examples, Issues, and Technical Discussions
+  - Build Logs, Test Outputs, Reports, and Temp Files
+  - Release Packages, Internal Dependencies, and Archives
+  - Container Images, Image Layers, and Build-Time Artifacts
+- level1: Git History
+  level2:
+  - Scanning Working Trees vs. Scanning Commit History
+  - Commits, Branches, Tags, and Refs in Scan Scope
+  - Secrets Removed from HEAD but Still Present in History
+  - How Shallow Clones and Missing Refs Reduce Coverage
+  - Incremental Diff Scanning vs. Full Repository Scanning
+  - Handling Merge Commits, Rebases, and File Renames
+  - Submodules, Git LFS, and External Content Boundaries
+  - Forks, Mirrors, and Unmanaged Clones
+  - Managing Scan Progress on Large or Rewritten Histories
+- level1: Detection Mechanisms
+  level2:
+  - Pattern Matching and Regular Expressions
+  - Provider Prefixes, Lengths, and Structural Signatures
+  - String Entropy and Its False-Positive Limits
+  - Combining Keywords, Line Context, and Filenames for Precision
+  - Detecting Paired or Co-Located Credentials
+  - Detecting Multiline Key Blocks and Private Key Formats
+  - Encoded or Split Strings and Decoding Limitations
+  - Pattern Matches vs. Active Valid Secrets
+  - Blind Spots of Known-Pattern and Entropy-Only Detection
+- level1: Custom Rules
+  level2:
+  - Identifying When Custom Rules Are Needed for Internal Secrets
+  - Gathering Representative Synthetic Samples and Format Specs
+  - Designing Regexes with Clear Boundaries and Context
+  - Choosing Capture Groups and Secret Masking Ranges
+  - Combining Keywords, Entropy, and Controlled Exclusions
+  - Building True-Positive and True-Negative Test Suites
+  - Benchmarking Rule Performance and Avoiding ReDoS
+  - Rule Versioning, Ownership, and Change Approval
+  - Measuring New Rule Noise Before Enabling Blocking
+- level1: Tool Selection
+  level2:
+  - Local Scanners vs. CI Scanners vs. Native Platform Services
+  - Evaluating Rule Sets, History Depth, and Customizability
+  - Evaluating Live Verification, Redaction, and Report Formats
+  - Evaluating Monorepo, Multi-Repo, and Incremental Support
+  - Evaluating Access Permissions and Outbound Data Exposure
+  - Evaluating Cost, Licensing, Operations, and Portability
+  - Building a Benchmark Corpus to Compare Coverage
+  - Combining Multiple Scanners and Deduplicating Findings
+- level1: Gitleaks
+  level2:
+  - Role of Gitleaks in Repository and CI Scanning
+  - Installing, Pinning Versions, and Verifying Releases
+  - Scanning Working Trees vs. Git History by Use Case
+  - Reading Reports for Rule IDs, File Paths, and Line Locations
+  - Configuring Rules, Scan Scope, and Secret Redaction
+  - Managing Baselines and Allowlists Without Hiding New Leaks
+  - Integrating into Local Checks and CI Gates
+  - Verifying Behavior After Tool or Config Upgrades
+- level1: TruffleHog
+  level2:
+  - Role of TruffleHog and Supported Scan Sources
+  - Installing, Pinning Versions, and Granting Least Privilege
+  - Scanning Authorized Sources Within Approved Scope
+  - Detector Matches vs. Verification Results
+  - Controlling Egress and Authorization for Live Verification
+  - Reading Structured Output and Redacting Sensitive Values
+  - Handling Rate Limits, Source Errors, and Unknown States
+  - Integrating into CI and Testing Configs with Synthetic Secrets
+- level1: detect-secrets
+  level2:
+  - Role of detect-secrets in Project Secret Hygiene
+  - Installing and Pinning Versions and Detector Plugins
+  - Generating an Initial Baseline and What It Stores
+  - Auditing Findings to Separate Real Secrets from False Positives
+  - Configuring Plugins, Filters, and File Exclusions
+  - Integrating Pre-Commit Checks into Team Workflows
+  - Updating Baselines via Review Instead of Bulk Acceptance
+  - Limitations of Baseline Workflows for Git History Scans
+- level1: Repository Platforms
+  level2:
+  - Scope of GitHub Secret Scanning and Push Protection
+  - Scope of GitLab Secret Detection and Push Rules
+  - Verifying Plan Tier, Permissions, and Feature Prerequisites
+  - Configuring Enablement Across Orgs, Groups, and Repos
+  - Push-Blocking Policies and Approved Bypass Workflows
+  - Alert Triage, Assignment, and Audit History
+  - Integrating APIs, Webhooks, and Alerting Systems
+  - Comparing Native Platform Coverage vs. Standalone Scanners
+- level1: Local Checks
+  level2:
+  - Scanning Before Commit and Before Push
+  - Scanning Staged Changes vs. the Full Working Tree
+  - Integrating Pre-Commit Hooks and Shared Configs
+  - Clear Developer Feedback Without Printing Raw Secrets
+  - Bootstrapping Tooling for New Repos and Dev Environments
+  - Detecting Bypassed or Uninstalled Local Hooks
+  - IDE Extensions and Limits of Client-Side Enforcement
+  - Fixing Staged Changes Before Secrets Enter History
+- level1: CI/CD Integration
+  level2:
+  - Scheduling Scans on Pull Requests, Main, and Cron
+  - Combining Incremental PR Scans with Periodic Full Scans
+  - Fetching Proper History, Base Branches, and Diff Ranges in CI
+  - Running Scanners with Least Privilege and Locked Configs
+  - Securing Pipelines Scanning Untrusted Fork Pull Requests
+  - Preventing PRs from Modifying Rules or Bypassing Gates
+  - Distinguishing Secret Findings from Scanner or Infra Errors
+  - Designing Exit Codes, Failure Conditions, and Timeouts
+  - Storing Reports Securely and Enforcing Retention Limits
+  - Integration Patterns for GitHub Actions, GitLab CI, and Jenkins
+- level1: Scanning Beyond Git Repositories
+  level2:
+  - Scanning Build Artifacts Before Release
+  - Scanning Extracted Archives with Resource Bounds
+  - Scanning Container Images and Underlying Layers
+  - Scanning Logs and Reports Without Duplicating Sensitive Data
+  - Handling Binaries, Encrypted Files, and Unsupported Formats
+  - Scanning Internal Artifact Stores with Scoped Read-Only Access
+  - Flagging Unscanned Surfaces in Coverage Reports
+  - Rescheduling Scans When Sources or Rules Change
+- level1: Validity Verification
+  level2:
+  - Format Checks vs. Live Verification vs. Privilege Assessment
+  - Authorization Rules for Sending Verification Requests
+  - Side-Effect Risks When Probing Discovered Credentials
+  - Controlling Egress, Rate Limits, and Verification Audit Logs
+  - Handling Active, Inactive, and Inconclusive Results
+  - Why Revoked Secrets Can Still Leak Sensitive Metadata
+  - Never Assuming a Secret Is Safe Because Verification Failed
+  - Recording Minimal Evidence Without Storing Raw Secrets
+- level1: Secure Reporting
+  level2:
+  - Minimum Fields for an Actionable Finding
+  - Recording Repo, Commit, File, Line, and Rule Metadata
+  - Masking Secret Values in Terminals, Reports, and CI UIs
+  - Generating Fingerprints for Deduplication Without Exposure
+  - Exporting JSON, CSV, or SARIF Reports
+  - Normalizing Findings Across Multiple Scanners
+  - Protecting Paths, Code Snippets, and Sensitive Context
+  - Controlling Report Access, Retention, and Purging
+- level1: Alert Triage
+  level2:
+  - True Positives vs. False Positives vs. Intentional Test Fixtures
+  - Scoring Severity by Privilege, Environment, and Exposure
+  - Prioritizing Production, Admin, and Public Repo Leaks
+  - Handling Ephemeral or Unowned Credentials
+  - Deduplicating Alerts by Secret, Location, and Event Chain
+  - Assigning Owners and Remediation SLAs
+  - Tracking Status from Detection Through Verified Remediation
+  - Reopening Criteria and Handling Recurring Leaks
+- level1: Baselines and Exceptions
+  level2:
+  - Purpose of Baselines When Onboarding Existing Repos
+  - Backlog Tracking vs. Formal Risk Acceptance
+  - Preventing Baselines from Masking New Leaks
+  - Scoping Allowlists by Fingerprint, Rule, or Narrow Path
+  - Risks of Broad Exceptions and Whole-Directory Ignores
+  - Requiring Justification, Owner, and Expiration on Exceptions
+  - Periodically Reviewing Baselines, Fixtures, and Expired Exceptions
+  - Impact of Path Refactors or History Rewrites on Baselines
+- level1: Exposure Incident Response
+  level2:
+  - Receiving Alerts and Scoping Exposure Without Spreading Secrets
+  - Prioritizing Immediate Revocation or Disablement
+  - Rotating Secrets and Updating Dependent Consumers
+  - Auditing Access Logs for Abuse and Affected Privileges
+  - Preserving Minimal Investigation Evidence
+  - Coordinating with Service Owners, Vendors, and IR Teams
+  - Verifying Service Health After Credential Replacement
+  - Closing Incidents with Revocation Proof, Rescans, and Monitoring
+  - Post-Mortems and Preventive Control Updates
+- level1: History Cleanup
+  level2:
+  - Why Deleting Files or Adding New Commits Does Not Revoke Secrets
+  - Prerequisites and Risks Before Rewriting Git History
+  - Planning Cleanup Across Branches, Tags, and Refs
+  - Using git-filter-repo Safely in Authorized Repositories
+  - Coordinating Developer Re-Clones After History Rewrites
+  - Handling Forks, Mirrors, Caches, Releases, and Backups
+  - Rescanning and Verifying Cleaned History
+  - Limits of History Cleanup and Mandatory Credential Revocation
+- level1: Preventing Recurrence
+  level2:
+  - Replacing Hardcoded Secrets with Secure Config References
+  - Secret Scanning vs. Dedicated Secret Management Systems
+  - Using Workload Identity and Short-Lived Credentials
+  - Reducing Privilege and Scope to Bound Blast Radius
+  - Protecting .env Files and Understanding .gitignore Limits
+  - Using Clearly Synthetic Placeholders in Docs and Tests
+  - Passing Build Secrets Without Baking Into Image Layers or Logs
+  - Auditing Project Templates, Scripts, and Workflows Causing Repeats
+- level1: Securing the Scanner
+  level2:
+  - Scoping Scanner Read Permissions Across Repos and Sources
+  - Protecting Credentials Used to Run the Scanner
+  - Process Isolation and Filesystem Restrictions on Runners
+  - Verifying Scanner Configs, Plugins, and Binary Integrity
+  - Preventing Leaks in Debug Logs, Caches, and Temp Dirs
+  - Securing Reports Sent to External Aggregation Systems
+  - Data Residency and Third-Party Scanning Service Rules
+  - Incident Response When Runners or Scanner Tokens Are Compromised
+- level1: Control Policies
+  level2:
+  - Defining Standards for Prohibited Secrets in Code and Docs
+  - Choosing Warn, Block, and Manual Review Thresholds
+  - Enforcing Gates by Finding Severity and Context
+  - Separating Exception Approvers from Code Authors
+  - Emergency Override Workflows and Post-Bypass Audits
+  - Defining Remediation SLAs and Owner Accountability
+  - Logging Policy Decisions for Audit and Investigation
+  - Managing Policy Rollouts, Notifications, and Grace Periods
+- level1: Organization-Wide Rollout
+  level2:
+  - Inventorying Repositories, Sources, and Rollout Priorities
+  - Initial Backlog Discovery Before Enabling Blocking
+  - Pilot Rollouts and Readiness-Based Expansion
+  - Shared Org Configs vs. Per-Project Overrides
+  - Handling Monorepos, Archived Repos, and Unowned Repos
+  - Staffing Backlog Remediation and Developer Support
+  - Synchronizing Permissions, Configs, and Enablement Across Repos
+  - Detecting Config Drift and Unprotected Repositories
+- level1: Performance and Reliability
+  level2:
+  - Benchmarking Scan Time by Repo Size and History Depth
+  - Combining Incremental Scans with Periodic Full Sweeps
+  - Parallelizing Scan Jobs Without Missing Sources
+  - Bounding File Size, Archive Depth, and Process Resources
+  - Handling Timeouts, Network Errors, and Source Rate Limits
+  - Flagging Incomplete Scans Instead of Reporting Clean
+  - Tracking Failed Jobs and Resuming Scans Safely
+  - Stale-Result Risks When Using Caches or Checkpoints
+- level1: Testing and Metrics
+  level2:
+  - Building Safe Test Repos with Synthetic Secrets
+  - Test Cases for History, Branches, Deleted Files, and Encodings
+  - Testing Rules with Positive, Negative, and Edge Cases
+  - Measuring Precision, Recall, and Benchmark Limits
+  - Tracking Repo, Source, and History Scan Coverage
+  - Tracking Mean Time to Detect, Respond, and Revoke
+  - Measuring False Positive, Exception, and Recurrence Rates
+  - Regression Testing After Scanner or Rule Upgrades
+  - End-to-End Alert-to-Remediation Drills Without Production Secrets
+- level1: Troubleshooting
+  level2:
+  - Zero Findings from Wrong Scope or Missing Git History
+  - Skipped Files from Ignore Rules, Allowlists, or Size Limits
+  - Noisy Alerts from Hashes, Random Strings, and Public Keys
+  - Missed Leaks from Unsupported Patterns or Missing Context
+  - Verification Failures from Auth, Network, or Rate Limits
+  - Pipelines Passing Despite Scanner Crashes or Partial Runs
+  - Recurring Alerts After Fixes from Branches, Caches, or Copies
+  - Scanner Reports Leaking Secrets and Containment Steps
+- level1: Guided Hands-On Practice
+  level2:
+  - Set Up a Scoped Test Repo with Synthetic Credentials
+  - Detect Secrets in Working Files and Deleted Commits
+  - Integrate Pre-Commit and Pull Request Checks
+  - Write Custom Rules for Synthetic Internal Secret Formats
+  - Create a Baseline, Triage False Positives, and Scope Exceptions
+  - Scan Release Artifacts and Container Images in a Sandbox
+  - Simulate Revocation, Rotation, and Post-Fix Rescanning
+  - Compare Two Scanners on the Same Test Corpus
+  - Collect Completion Evidence Without Storing Real Secrets
+- level1: Capstone Scenarios
+  level2:
+  - Onboarding a Legacy Repo with Heavy Secret Debt
+  - Preventing New Leaks on Main from External Contributions
+  - Responding to a Synthetic Cloud Key Exposed in CI Logs
+  - Remediating Secrets Removed from Code but Left in Image Layers
+  - Rolling Out a New Rule That Causes a False-Positive Spike
+  - Designing a Multi-Team Secret Scanning Program
+  - Balancing Coverage, Signal-to-Noise, and Feedback Speed
+  - Self-Assessment Checklist and Program Completion Criteria

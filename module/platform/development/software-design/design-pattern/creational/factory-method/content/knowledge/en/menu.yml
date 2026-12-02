@@ -1,0 +1,241 @@
+menu:
+- level1: Overview
+  level2:
+  - Purpose of Factory Method in the GoF Creational Patterns
+  - Decoupling Product Usage Logic from Concrete Class Instantiation
+  - Role of Inheritance and Polymorphism in Swapping Products
+  - Meaning of the Factory Method in the Context of Creator
+  - When Workflows Stay Stable While Product Variants Multiply
+  - Benefits, Costs, and Limits of Adding a Creator Hierarchy
+  - Distinguishing the Factory Method Pattern from Arbitrary Creation Methods
+  - Learning Path from the Creation Problem to Extensibility Testing
+- level1: The Creation Problem
+  level2:
+  - Handling Road and Sea Delivery Within a Single Workflow
+  - Initial Code When Delivery Logic Directly Instantiates Truck
+  - Impact of Adding Ship to Existing Conditional Branches
+  - Identifying Concrete Class Dependencies in Business Logic
+  - Separating Common Workflow Logic from Product Selection and Creation
+  - Identifying Variation Points from Real Extension Requirements
+  - Setting Design Criteria for Delivery Behavior and Product Substitutability
+  - When a Constructor or Simple Creation Function Already Suffices
+- level1: Pattern Components
+  level2:
+  - Product Defining the Common Contract Used by Business Logic
+  - ConcreteProduct Implementing Product-Specific Behavior
+  - Creator Declaring the Factory Method and Containing Product-Using Operations
+  - ConcreteCreator Deciding Which Product Class to Instantiate via Overriding
+  - Client Selecting a Creator and Invoking Workflows Through the Abstract Type
+  - Inheritance Among Creators vs. Implementation Among Products
+  - Dependency Relationship from Creator to Product in UML Class Diagrams
+  - Mapping Logistics, RoadLogistics, SeaLogistics, Transport, Truck, and Ship Roles
+- level1: Execution Flow
+  level2:
+  - Instantiating a ConcreteCreator at the Application Composition Root
+  - Calling Business Operations Defined on Creator
+  - Creator Invoking the Factory Method via Java Dynamic Dispatch
+  - ConcreteCreator Returning a Product Compatible with the Product Contract
+  - Common Workflow Operating on the Product Without Checking Concrete Classes
+  - Illustrating the Sequence Diagram from Client to Creator and Product
+  - Distinguishing Creator Selection Time from Product Creation Time
+  - Tracing Execution Flow When Replacing RoadLogistics with SeaLogistics
+- level1: Product Contract
+  level2:
+  - Designing the Transport Interface Around Real Delivery Workflow Needs
+  - Choosing an Interface vs. an Abstract Class for Product in Java
+  - Defining Input Parameters, Return Values, and Side Effects of Product
+  - Keeping Behavioral Contracts Consistent Between Truck and Ship
+  - Extracting Non-Shared Capabilities into Separate Interfaces When Needed
+  - Preventing Product Methods from Leaking Concrete Implementation Details
+  - Enforcing Invariants and Validity Conditions on Products at Construction
+  - Keeping Product Small Enough to Replace Easily with Fakes in Tests
+- level1: Designing the Creator
+  level2:
+  - Placing Common Business Operations and the Factory Method in Their Rightful Roles
+  - Choosing an Abstract Factory Method vs. Providing a Default Implementation
+  - Choosing protected or public Visibility Based on Client Needs
+  - Defining the Factory Method Signature Around the Product Contract
+  - Keeping Business Workflows Dependent on Product Instead of ConcreteProduct
+  - Marking Workflow Methods final to Protect Processing Order When Needed
+  - Avoiding Calling Overridable Factory Methods Inside Constructors
+  - Clarifying Responsibilities Across Product Creation, Usage, and Creator Selection
+- level1: Java Implementation
+  level2:
+  - Creating the Transport Interface and Truck and Ship Classes with Sample Behavior
+  - Building the Abstract Logistics Class with createTransport
+  - Implementing planDelivery Using the Product Through the Transport Interface
+  - Implementing RoadLogistics by Overriding createTransport
+  - Implementing SeaLogistics and Reusing the Workflow in Logistics
+  - Assembling a Complete Runnable Example Where the Client Only Accepts Logistics
+  - Organizing Packages for Contracts, Products, Creators, and Startup Code
+  - Reading Execution Output and Mapping Each Class to the Factory Method Diagram
+- level1: Extending Products
+  level2:
+  - Adding AirTransport and AirLogistics Following the Designed Contract
+  - Reusing the Delivery Workflow Without Modifying Transport-Using Logic
+  - Updating the Composition Root to Select the New Creator
+  - Supplying Product-Specific Dependencies via the Creator Constructor
+  - Evaluating Whether the New Product Is Truly Substitutable for Existing Ones
+  - Handling New Requirements That Do Not Fit the Current Product Contract
+  - Distinguishing Adding Product Variants from Changing the Business Workflow
+  - Monitoring Class Growth and Thresholds for Considering Alternative Designs
+- level1: Implementation Variants
+  level2:
+  - Abstract Factory Methods Forcing Subclasses to Supply a Product
+  - Factory Methods with a Default Product Overridden by Subclasses
+  - Covariant Return Types When ConcreteCreator Returns ConcreteProduct
+  - Parameterized Factory Methods Taking Creation Arguments
+  - Evaluating Trade-Offs When One Factory Method Chooses Among Multiple Products
+  - Creators with Multiple Factory Methods and the Boundary with Abstract Factory
+  - Returning Fresh Instances vs. Reusing Products Under Public Contracts
+  - Replacing Inheritance Extension Points with Supplier or Composition When Appropriate
+- level1: Configuration and Integration
+  level2:
+  - Placing ConcreteCreator Selection at the Composition Root
+  - Mapping Delivery Configuration to Supported Creators
+  - Confining Selection Switches to Assembly Points Instead of Business Logic
+  - Using a Creator Registry When the Number of Variants Grows
+  - Passing Validated Dependencies and Configuration into Creator Constructors
+  - Combining Dependency Injection with Factory Method Dispatch
+  - Distinguishing Creator Lifecycle from Product Lifecycle in Applications
+  - Handling Invalid Configuration Values and Unregistered Creators
+- level1: Errors and Contracts
+  level2:
+  - Distinguishing Configuration Errors, Creation Errors, and Product Usage Errors
+  - Specifying Whether the Factory Method Returns a Valid Product or Throws
+  - Avoiding Returning null and Deferring Creation Failures to Later Business Steps
+  - Choosing Checked vs. Unchecked Exceptions Based on the API Contract
+  - Preserving Root Causes When Translating Exceptions at Creation Boundaries
+  - Cleaning Up Resources When Product Creation Only Partially Completes
+  - Designing Explicit Fallbacks When a Preferred Product Fails to Instantiate
+  - Deciding Where to Log and Avoiding Duplicate Logging Across Layers
+- level1: Resource Lifecycle
+  level2:
+  - Defining Who Owns and Who Closes or Releases a Product
+  - Setting Contracts for AutoCloseable Products and try-with-resources
+  - Distinguishing Per-Call Fresh Products from Shared Products
+  - Designing Lazy Initialization When Product Creation Is Expensive
+  - Evaluating Caching in Creator Based on Product State and Lifetime
+  - Limits on Reusing Products That Hold Per-Request State
+  - Integrating Object Pools When Products Are Expensive and Safely Reusable
+  - Clarifying That Factory Method Does Not Guarantee Fresh Instances or Singletons
+- level1: Types and Generics
+  level2:
+  - Using Product as the Return Type to Constrain Client Coupling
+  - Applying Type Parameters to Creator When Preserving Product Type Relationships
+  - Using extends Product Upper Bounds in Generic Declarations
+  - Distinguishing Generics from Covariant Return Types in Method Overriding
+  - Explaining Why Java Cannot Directly Instantiate new T
+  - Passing a Supplier or Creation Function Instead of Unsafe Casts
+  - Avoiding Downcasts and instanceof to Invoke Subtype Behavior After Creation
+  - Weighing Generic Complexity Against Actual Design Needs
+- level1: Concurrency and Performance
+  level2:
+  - Evaluating Thread Safety Separately for Creator and Product
+  - Designing Stateless Creators to Simplify Sharing Across Threads
+  - Protecting Shared State When a Factory Method Uses Caching or Lazy Init
+  - Ensuring Safe Publication for Shared Product Instances Across Threads
+  - Avoiding Sharing Per-Request Stateful Products Across Threads
+  - Distinguishing Polymorphic Dispatch Cost from Construction and External I/O Cost
+  - Measuring Product Creation Cost Before Adding Caching or Pooling
+  - Evaluating Limits When a Factory Method Performs Blocking Operations or I/O
+- level1: Unit Testing
+  level2:
+  - Testing Truck and Ship Behavior Independently from Creator Using JUnit
+  - Verifying Each ConcreteCreator Returns a Contract-Compliant Product
+  - Using a Test Creator to Supply a Fake Product to the Shared Workflow
+  - Verifying the Workflow Calls Expected Behavior and Passes Correct Data to Product
+  - Testing Business Branches with Stub Products Returning Controlled Results
+  - Choosing Fakes, Stubs, or Mocks Based on What Needs Observation
+  - Testing Creation Failures and Product Usage Failures Against the Contract
+  - Avoiding Testing Private Methods or Coupling Tests to Internal Constructor Details
+- level1: Extensibility Testing
+  level2:
+  - Building a Shared Contract Test Suite for All Product Implementations
+  - Using Parameterized Tests for Corresponding Creator and Product Pairs
+  - Verifying the Workflow Continues to Work When AirLogistics Is Added
+  - Testing Configuration-to-Creator Mapping at the Integration Layer
+  - Testing Missing Configuration, Unsupported Options, and Invalid Dependencies
+  - Verifying Resource Cleanup in Both Success and Failure Paths
+  - Testing State Isolation or Shared Product Behavior According to Chosen Lifecycle
+  - Establishing Regression Criteria for Existing Behavior When Adding Product Variants
+- level1: Refactoring
+  level2:
+  - Identifying new Expressions Embedded in Workflows That Need Extension
+  - Writing Characterization Tests for Existing Behavior Before Restructuring
+  - Extracting the Product Contract from Operations Used by Business Logic
+  - Moving Product Instantiation into a Factory Method on Creator
+  - Creating ConcreteCreators and Moving Each Product Choice to Its Subclass
+  - Moving Creator Selection Out to the Application Composition Root
+  - Removing Duplicate Conditional Branches and Casts While Preserving Behavior
+  - Comparing Coupling, Change Points, and Complexity Before and After Refactoring
+- level1: Design Principles
+  level2:
+  - Open/Closed Principle When Adding Products and Scoping Registration Points
+  - Dependency Inversion When Business Logic Depends on the Product Contract
+  - Single Responsibility in Separating Workflow Logic from Creation Decisions
+  - Liskov Substitution for Both the Product Hierarchy and Creator Hierarchy
+  - Interface Segregation to Avoid Bloated Product Contracts
+  - Relationship Between Factory Method, Cohesion, and Coupling
+  - Trade-Offs Between Inheritance Extension Points and Composition-Based Designs
+  - Avoiding Applying the Pattern Just to Replace Every new in a Program
+- level1: Comparing Factory Approaches
+  level2:
+  - 'Factory Method vs. Simple Factory: Where Creation Decisions Live'
+  - Factory Method vs. Static Factory Methods in Java APIs
+  - 'Factory Method vs. Abstract Factory: Single Product vs. Product Families'
+  - 'Factory Method vs. Constructors: Flexibility to Vary Product Classes'
+  - 'Factory Method vs. Supplier: Inheritance Extension vs. Passing Behavior'
+  - 'Factory Method vs. Dependency Injection: Creation vs. Dependency Wiring'
+  - Distinguishing the Factory Method Design Pattern from Library Factory Terminology
+  - Building a Selection Matrix by Variant Count, Extension Needs, and Class Cost
+- level1: Combining Patterns
+  level2:
+  - Combining with Template Method When a Shared Algorithm Calls Overridable Creation Hooks
+  - Combining with Strategy When a Product Needs Swappable Algorithms After Creation
+  - Combining with Adapter to Bring External Library Objects Under the Product Contract
+  - Combining with Decorator to Layer Behavior onto Returned Products
+  - Combining with Builder When a Product Has Complex Construction Configuration
+  - 'Comparing Prototype vs. Factory Method: Cloning vs. Subclass Creation'
+  - Recognizing How Abstract Factory Often Uses Factory Methods Internally
+  - Evaluating When Pattern Combinations Increase Comprehension and Testing Cost
+- level1: Application Scenarios
+  level2:
+  - Creating PDF and CSV Report Exporters Within a Unified Export Workflow
+  - Creating Email and SMS Notification Channels Under a Unified Sender Contract
+  - Creating Parsers for Multiple Formats in a Data Ingestion Pipeline
+  - Creating Protocol Adapters for Partners with Different APIs
+  - Providing Object-Creation Extension Points in Frameworks or Libraries
+  - Evaluating Fit When Product Choice Comes from Startup Configuration
+  - Evaluating Fit When Product Types Vary Continuously Per Request
+  - Identifying When Simple Factory, Supplier, or Dependency Injection Suffices
+- level1: Common Mistakes
+  level2:
+  - Calling Any Static Factory or Creation Switch a GoF Factory Method
+  - Creating a Standalone Factory Class Without a Creator Role or Override Point
+  - Duplicating the Entire Business Workflow Inside Each ConcreteCreator
+  - Using ConcreteProduct Types or Downcasting in Client Code
+  - Calling Overridable Methods Before Subclass Initialization Completes
+  - Confusing Polymorphism with Automatic Discovery or Registration of New Products
+  - Mixing Configuration Parsing, I/O, and Business Logic Inside One Factory Method
+  - Creating Excessive Creator Subclasses Without Matching Extension Needs
+- level1: Hands-On Exercises
+  level2:
+  - Building a Complete Logistics Example with Truck and Ship in Java
+  - Adding AirTransport and Proving the Shared Workflow Is Reused
+  - Refactoring a Program with a Creation Switch to Factory Method
+  - Designing a Creator with a Default Factory Method and an Overriding Subclass
+  - Supplying Dependencies to Products and Handling Creation Errors Intentionally
+  - Testing the Workflow with a Fake Product and Shared Contract Tests
+  - Implementing the Same Problem with Simple Factory and Supplier to Compare
+  - Completing a Report Export Exercise with UML Diagram, Java Code, and Tests
+- level1: Design Evaluation
+  level2:
+  - Checking Presence of Product, ConcreteProduct, Creator, and ConcreteCreator Roles
+  - Verifying Business Logic Calls the Factory Method and Uses Only the Product Contract
+  - Inspecting Creator Selection Placement and Files Changed When Adding Variants
+  - Checking Consistency of Contracts, Error Handling, and Product Lifecycles
+  - Verifying Behavioral Coverage, Substitutability, and Regression Safety on Extension
+  - Evaluating Class Count, Coupling Level, and Necessity of Inheritance
+  - Review Questions on Dynamic Dispatch, Extension Points, and Factory Variants
+  - 'Completion Checklist: Role Diagram, Runnable Example, and Design Tests'

@@ -1,532 +1,532 @@
 menu:
-- level1: Nền tảng GraphQL
+- level1: GraphQL Fundamentals
   level2:
-  - GraphQL là gì
-  - GraphQL giải quyết vấn đề nào
-  - Schema và operation
-  - Query, mutation và subscription
-  - Client chọn đúng dữ liệu cần nhận
-  - Một endpoint cho nhiều use case
-  - GraphQL type system
-  - Resolver và data fetcher
-  - GraphQL request và response
-  - Khi dùng GraphQL thay cho REST
-  - Giới hạn của GraphQL
+  - What GraphQL Is
+  - Problems GraphQL Solves
+  - Schemas and Operations
+  - Queries, Mutations, and Subscriptions
+  - Client-Driven Data Selection
+  - Single Endpoint for Multiple Use Cases
+  - GraphQL Type System
+  - Resolvers and Data Fetchers
+  - GraphQL Requests and Responses
+  - When to Use GraphQL Over REST
+  - Limitations of GraphQL
 - level1: Spring for GraphQL
   level2:
-  - Spring for GraphQL là gì
-  - Quan hệ với GraphQL Java
-  - Các lớp trong kiến trúc Spring GraphQL
+  - What Spring for GraphQL Is
+  - Relationship with GraphQL Java
+  - Spring GraphQL Architectural Layers
   - GraphQlSource
   - ExecutionGraphQlService
   - WebGraphQlHandler
-  - GraphQL schema trong ứng dụng Spring
-  - Annotated controller
-  - Transport và execution tách biệt
-  - Blocking và reactive application
-  - Spring Boot integration
-- level1: Spring Boot starter
+  - GraphQL Schemas in Spring Applications
+  - Annotated Controllers
+  - Decoupling Transport from Execution
+  - Blocking vs. Reactive Applications
+  - Spring Boot Integration
+- level1: Spring Boot Starters
   level2:
   - spring-boot-starter-graphql
-  - Starter cho Spring MVC
-  - Starter cho Spring WebFlux
-  - Classpath schema locations
+  - Starter for Spring MVC
+  - Starter for Spring WebFlux
+  - Classpath Schema Locations
   - spring.graphql.schema.locations
-  - GraphQL HTTP endpoint
-  - GraphQL WebSocket endpoint
-  - GraphQL RSocket transport
-  - Auto-configuration của Boot
+  - GraphQL HTTP Endpoint
+  - GraphQL WebSocket Endpoint
+  - GraphQL RSocket Transport
+  - Boot Auto-Configuration
   - GraphQlSourceBuilderCustomizer
   - GraphQlWebMvcAutoConfiguration
   - GraphQlWebFluxAutoConfiguration
-  - Cấu hình bằng application properties
+  - Configuration via Application Properties
 - level1: Schema SDL
   level2:
   - Schema Definition Language
   - type Query
   - type Mutation
   - type Subscription
-  - Object type
-  - Field definition
-  - Non-null type
-  - List type
-  - Schema root operation
-  - Schema-first development
-  - Đặt tên type và field
-  - Tổ chức nhiều file schema
-  - Schema documentation bằng mô tả
-- level1: GraphQL type system
+  - Object Types
+  - Field Definitions
+  - Non-Null Types
+  - List Types
+  - Schema Root Operations
+  - Schema-First Development
+  - Naming Types and Fields
+  - Organizing Multiple Schema Files
+  - Schema Documentation with Descriptions
+- level1: GraphQL Type System
   level2:
-  - Scalar type
-  - Object type
-  - Enum type
-  - Input object type
-  - Interface type
-  - Union type
-  - Custom scalar
-  - Type extension
-  - Schema directive
-  - Nullable và non-null
-  - Nested list type
-  - Type compatibility khi mapping Java
-- level1: Field và argument
+  - Scalar Types
+  - Object Types
+  - Enum Types
+  - Input Object Types
+  - Interface Types
+  - Union Types
+  - Custom Scalars
+  - Type Extensions
+  - Schema Directives
+  - Nullable vs. Non-Null Types
+  - Nested List Types
+  - Type Compatibility When Mapping to Java
+- level1: Fields and Arguments
   level2:
-  - Field argument
-  - Argument bắt buộc
-  - Argument mặc định
-  - Argument nullable
-  - Input object cho mutation
-  - Field selection
-  - Nested field selection
-  - Alias
-  - Fragment
-  - Inline fragment
-  - Directive trên field
-  - Field resolver và parent source
-- level1: Scalar và input
+  - Field Arguments
+  - Required Arguments
+  - Default Arguments
+  - Nullable Arguments
+  - Input Objects for Mutations
+  - Field Selection
+  - Nested Field Selection
+  - Aliases
+  - Fragments
+  - Inline Fragments
+  - Directives on Fields
+  - Field Resolvers and Parent Sources
+- level1: Scalars and Inputs
   level2:
-  - String, Int, Float và Boolean
-  - ID scalar
-  - Date và DateTime scalar
-  - UUID scalar
-  - Custom scalar wiring
+  - String, Int, Float, and Boolean
+  - ID Scalar
+  - Date and DateTime Scalars
+  - UUID Scalar
+  - Custom Scalar Wiring
   - GraphQLScalarType
-  - Input object binding
-  - Nested input object
-  - List input
-  - Enum input
-  - Input validation
-  - Chuyển đổi scalar sang Java type
-- level1: Interface và union
+  - Input Object Binding
+  - Nested Input Objects
+  - List Inputs
+  - Enum Inputs
+  - Input Validation
+  - Converting Scalars to Java Types
+- level1: Interfaces and Unions
   level2:
-  - Interface trong schema
-  - Object implements interface
-  - Union type
+  - Interfaces in Schemas
+  - Objects Implementing Interfaces
+  - Union Types
   - TypeResolver
-  - GraphQL type resolution
-  - Interface mapping trong controller
-  - Union mapping trong controller
-  - Inline fragment khi query
-  - Interface batch mapping
-  - Schema evolution với interface
-  - Khi dùng interface hay union
-- level1: Directive và introspection
+  - GraphQL Type Resolution
+  - Interface Mapping in Controllers
+  - Union Mapping in Controllers
+  - Inline Fragments in Queries
+  - Interface Batch Mapping
+  - Schema Evolution with Interfaces
+  - Choosing Between Interfaces and Unions
+- level1: Directives and Introspection
   level2:
-  - Directive là gì
+  - What Directives Are
   - Built-in @skip
   - Built-in @include
-  - Deprecated field
-  - Custom schema directive
-  - Directive wiring
-  - Introspection query
-  - Schema introspection trong production
-  - Ẩn metadata nhạy cảm
-  - GraphQL documentation trong schema
-  - Directive và authorization
-- level1: Schema loading
+  - Deprecated Fields
+  - Custom Schema Directives
+  - Directive Wiring
+  - Introspection Queries
+  - Schema Introspection in Production
+  - Hiding Sensitive Metadata
+  - GraphQL Documentation in Schemas
+  - Directives and Authorization
+- level1: Schema Loading
   level2:
   - SchemaResourceBuilder
-  - Schema file trong classpath
+  - Schema Files on the Classpath
   - schema.graphqls
-  - Nhiều schema resource
-  - Schema location pattern
-  - Schema parse lỗi
-  - Schema validation khi startup
-  - Schema trùng type
-  - Schema thiếu root operation
-  - Reload schema trong development
-  - Schema inspection trước khi chạy
-- level1: Runtime wiring
+  - Multiple Schema Resources
+  - Schema Location Patterns
+  - Schema Parse Errors
+  - Schema Validation at Startup
+  - Duplicate Type Definitions in Schemas
+  - Missing Root Operations in Schemas
+  - Reloading Schemas in Development
+  - Schema Inspection Before Execution
+- level1: Runtime Wiring
   level2:
   - RuntimeWiring.Builder
-  - DataFetcher registration
+  - DataFetcher Registration
   - RuntimeWiringConfigurer
   - GraphQlSourceBuilder
   - GraphQlSourceBuilderCustomizer
-  - RuntimeWiringConfigurer trong Boot
-  - Custom scalar wiring
-  - Directive wiring
-  - TypeResolver wiring
-  - Code registry
+  - RuntimeWiringConfigurer in Boot
+  - Custom Scalar Wiring
+  - Directive Wiring
+  - TypeResolver Wiring
+  - Code Registry
   - AnnotatedControllerConfigurer
-  - Khi dùng wiring thủ công
-- level1: Annotated controller
+  - When to Use Manual Wiring
+- level1: Annotated Controllers
   level2:
-  - '@Controller trong Spring GraphQL'
+  - '@Controller in Spring GraphQL'
   - '@SchemaMapping'
   - '@QueryMapping'
   - '@MutationMapping'
   - '@SubscriptionMapping'
-  - Tên field mặc định từ method
-  - typeName mặc định từ source type
-  - Schema mapping ở cấp class
-  - Controller scan
-  - Nhiều controller cho một schema
-  - DataFetcher từ handler method
-  - Controller và service boundary
-- level1: Query mapping
+  - Default Field Names from Methods
+  - Default typeName from Source Types
+  - Class-Level Schema Mapping
+  - Controller Scanning
+  - Multiple Controllers for a Single Schema
+  - DataFetchers from Handler Methods
+  - Controller and Service Boundaries
+- level1: Query Mapping
   level2:
-  - '@QueryMapping cho Query field'
-  - Query trả về object
-  - Query trả về list
-  - Query có argument
-  - Query với nhiều field
-  - Query mapping theo tên tùy chỉnh
-  - Query mapping với root source
-  - Query blocking
-  - Query reactive
-  - Query và authorization
-  - Query và pagination
-- level1: Mutation mapping
+  - '@QueryMapping for Query Fields'
+  - Queries Returning Objects
+  - Queries Returning Lists
+  - Queries with Arguments
+  - Queries with Multiple Fields
+  - Query Mapping with Custom Names
+  - Query Mapping with Root Sources
+  - Blocking Queries
+  - Reactive Queries
+  - Queries and Authorization
+  - Queries and Pagination
+- level1: Mutation Mapping
   level2:
-  - '@MutationMapping cho Mutation field'
-  - Mutation input object
-  - Mutation trả về payload object
-  - Mutation tạo resource
-  - Mutation cập nhật resource
-  - Mutation xóa resource
-  - Mutation validation
-  - Mutation transaction
-  - Mutation idempotency
-  - Mutation error response
-  - Thiết kế mutation theo nghiệp vụ
-- level1: Schema mapping
+  - '@MutationMapping for Mutation Fields'
+  - Mutation Input Objects
+  - Mutations Returning Payload Objects
+  - Mutations for Creating Resources
+  - Mutations for Updating Resources
+  - Mutations for Deleting Resources
+  - Mutation Validation
+  - Mutation Transactions
+  - Mutation Idempotency
+  - Mutation Error Responses
+  - Designing Domain-Oriented Mutations
+- level1: Schema Mapping
   level2:
-  - Field mapping bằng @SchemaMapping
-  - Parent source object
-  - Mapping field của nested type
-  - typeName và field
-  - Source parameter
-  - Method return value
-  - Method argument resolution
-  - Mapping interface field
-  - Mapping field có argument
-  - Class-level @SchemaMapping
-  - Tránh resolver lặp lại
-- level1: Argument binding
+  - Field Mapping with @SchemaMapping
+  - Parent Source Objects
+  - Mapping Fields of Nested Types
+  - typeName and field Attributes
+  - Source Parameters
+  - Method Return Values
+  - Method Argument Resolution
+  - Mapping Interface Fields
+  - Mapping Fields with Arguments
+  - Class-Level @SchemaMapping
+  - Avoiding Redundant Resolvers
+- level1: Argument Binding
   level2:
   - '@Argument'
   - '@Arguments'
   - ArgumentValue
-  - Argument name và parameter name
-  - Binding scalar argument
-  - Binding input object
-  - Binding nested input
-  - Map arguments
-  - Constructor binding
-  - Setter binding
-  - Direct field access
-  - Argument omitted và null
-  - Lỗi BindException
-- level1: Return type và reactive
+  - Argument Names and Parameter Names
+  - Binding Scalar Arguments
+  - Binding Input Objects
+  - Binding Nested Inputs
+  - Mapping Arguments to Maps
+  - Constructor Binding
+  - Setter Binding
+  - Direct Field Access
+  - Omitted vs. Null Arguments
+  - Handling BindException Errors
+- level1: Return Types and Reactive Support
   level2:
-  - Java object làm GraphQL result
-  - Optional return type
-  - Collection return type
+  - Java Objects as GraphQL Results
+  - Optional Return Types
+  - Collection Return Types
   - CompletableFuture
   - Mono
   - Flux
-  - Kotlin suspend function
-  - Reactive data fetcher
-  - Blocking method
-  - Executor cho blocking controller
-  - Async return và error
-  - Mapping null result
+  - Kotlin Suspend Functions
+  - Reactive Data Fetchers
+  - Blocking Methods
+  - Executors for Blocking Controllers
+  - Async Returns and Error Handling
+  - Mapping Null Results
 - level1: DataLoader
   level2:
-  - N+1 select problem
-  - DataLoader là gì
+  - The N+1 Select Problem
+  - What DataLoader Is
   - BatchLoaderRegistry
-  - Register batch loader
-  - Mapped batch loader
-  - DataLoader key và value
+  - Registering Batch Loaders
+  - Mapped Batch Loaders
+  - DataLoader Keys and Values
   - DataLoaderRegistry
-  - DataLoader method argument
-  - DataLoader context
-  - Batch loader trả về CompletableFuture
-  - Batch loader trả về Mono
-  - Phạm vi DataLoader theo request
-  - Tránh DataLoader dùng state toàn cục
-- level1: Batch mapping
+  - DataLoader Method Arguments
+  - DataLoader Context
+  - Batch Loaders Returning CompletableFuture
+  - Batch Loaders Returning Mono
+  - Request-Scoped DataLoaders
+  - Avoiding Global State in DataLoaders
+- level1: Batch Mapping
   level2:
   - '@BatchMapping'
-  - Batch mapping cho nested field
-  - List source objects
-  - Map source sang target
-  - Batch mapping field name
-  - Batch mapping type name
-  - Batch mapping bằng Mono
-  - Batch mapping trên interface
-  - Khi cần BatchLoaderRegistry thay vì @BatchMapping
-  - equals và hashCode của source key
-  - Batch loading có argument
-  - Đo hiệu quả chống N+1
-- level1: Context và request state
+  - Batch Mapping for Nested Fields
+  - List of Source Objects
+  - Mapping Sources to Targets
+  - Batch Mapping Field Names
+  - Batch Mapping Type Names
+  - Batch Mapping with Mono
+  - Batch Mapping on Interfaces
+  - When to Use BatchLoaderRegistry Instead of @BatchMapping
+  - equals and hashCode on Source Keys
+  - Batch Loading with Arguments
+  - Measuring N+1 Mitigation Effectiveness
+- level1: Context and Request State
   level2:
   - GraphQLContext
   - LocalGraphQlContext
   - '@ContextValue'
   - '@LocalContextValue'
-  - GraphQLContext trong controller
-  - Request metadata
-  - SecurityContext trong GraphQL context
-  - Locale và timezone
-  - Correlation ID
-  - Context propagation sang DataLoader
-  - Context không dùng làm shared mutable state
-  - WebGraphQlRequest và context
-- level1: Interceptor
+  - GraphQLContext in Controllers
+  - Request Metadata
+  - SecurityContext in GraphQL Context
+  - Locale and Timezone
+  - Correlation IDs
+  - Propagating Context to DataLoaders
+  - Avoiding Shared Mutable State in Context
+  - WebGraphQlRequest and Context
+- level1: Interceptors
   level2:
   - WebGraphQlInterceptor
-  - Interceptor chain
+  - Interceptor Chains
   - WebGraphQlRequest
   - WebGraphQlResponse
   - GraphQlInterceptor
   - ExecutionGraphQlRequest
-  - Thêm header vào response
-  - Correlation ID trong interceptor
-  - Authentication trong interceptor
-  - Rate limit trong interceptor
-  - Logging request metadata
-  - Interceptor blocking và reactive
-- level1: GraphQL error
+  - Adding Headers to Responses
+  - Correlation IDs in Interceptors
+  - Authentication in Interceptors
+  - Rate Limiting in Interceptors
+  - Logging Request Metadata
+  - Blocking vs. Reactive Interceptors
+- level1: GraphQL Errors
   level2:
   - GraphQLError
-  - errors trong response
+  - errors in Responses
   - DataFetchingEnvironment
   - DataFetchingException
   - GraphQlExceptionHandler
   - '@GraphQlExceptionHandler'
-  - Exception ở controller
-  - Exception ở DataFetcher
-  - Error classification
-  - Error extensions
-  - Path của field bị lỗi
-  - Partial data và errors
-  - Ẩn stack trace khỏi client
+  - Exceptions in Controllers
+  - Exceptions in DataFetchers
+  - Error Classification
+  - Error Extensions
+  - Failed Field Paths
+  - Partial Data and Errors
+  - Hiding Stack Traces from Clients
 - level1: Validation
   level2:
-  - Bean Validation trong controller
+  - Bean Validation in Controllers
   - '@Valid'
   - '@Validated'
   - ConstraintViolationException
-  - Validation trên @Argument
-  - Validation trên @Arguments
-  - Validation trên input object
-  - Validation groups
-  - Binding error theo field path
-  - GraphQL schema validation
-  - Validation trước khi gọi service
-  - Thông báo lỗi an toàn
-- level1: Subscription
+  - Validation on @Argument
+  - Validation on @Arguments
+  - Validation on Input Objects
+  - Validation Groups
+  - Field-Path Binding Errors
+  - GraphQL Schema Validation
+  - Validating Before Invoking Services
+  - Safe Validation Error Messages
+- level1: Subscriptions
   level2:
-  - Subscription operation
+  - Subscription Operations
   - '@SubscriptionMapping'
-  - Flux cho subscription
-  - Publisher và subscription
-  - Subscription event source
-  - Backpressure trong subscription
-  - Hủy subscription
-  - Subscription error
-  - Subscription lifecycle
-  - Authorization cho subscription
-  - Subscription với WebSocket
-  - Subscription với SSE
-  - Subscription với RSocket
-- level1: Server transport
+  - Flux for Subscriptions
+  - Publishers and Subscriptions
+  - Subscription Event Sources
+  - Backpressure in Subscriptions
+  - Cancelling Subscriptions
+  - Subscription Errors
+  - Subscription Lifecycles
+  - Authorization for Subscriptions
+  - Subscriptions over WebSocket
+  - Subscriptions over SSE
+  - Subscriptions over RSocket
+- level1: Server Transport
   level2:
-  - HTTP GraphQL transport
-  - Spring MVC transport
-  - Spring WebFlux transport
-  - WebSocket transport
-  - RSocket transport
-  - GraphQL HTTP request
-  - GraphQL response content type
+  - HTTP GraphQL Transport
+  - Spring MVC Transport
+  - Spring WebFlux Transport
+  - WebSocket Transport
+  - RSocket Transport
+  - GraphQL HTTP Requests
+  - GraphQL Response Content Types
   - application/graphql-response+json
-  - HTTP status cho lỗi transport
+  - HTTP Status Codes for Transport Errors
   - WebSocketGraphQlHandler
   - WebGraphQlHandler
-  - Transport và execution service
-  - CORS và transport
+  - Transport and Execution Services
+  - CORS and Transport
 - level1: Security
   level2:
-  - Spring Security với GraphQL
-  - Authentication trước execution
-  - Authorization ở controller
-  - Method security
-  - '@PreAuthorize trên resolver'
-  - Authorization theo field
-  - Authorization theo argument
-  - Tenant context
-  - SecurityContext trong DataLoader
-  - Bảo vệ introspection
-  - Giới hạn query depth
-  - Giới hạn query complexity
-  - Bảo vệ subscription connection
-  - Không log token và secret
-- level1: GraphQL client
+  - Spring Security with GraphQL
+  - Authentication Before Execution
+  - Authorization at the Controller Layer
+  - Method Security
+  - '@PreAuthorize on Resolvers'
+  - Field-Level Authorization
+  - Argument-Level Authorization
+  - Tenant Context
+  - SecurityContext in DataLoaders
+  - Protecting Introspection
+  - Limiting Query Depth
+  - Limiting Query Complexity
+  - Securing Subscription Connections
+  - Avoiding Logging Tokens and Secrets
+- level1: GraphQL Clients
   level2:
   - GraphQlClient
   - HttpGraphQlClient
   - WebSocketGraphQlClient
   - RSocketGraphQlClient
-  - Client document
+  - Client Documents
   - DocumentSource
-  - Retrieve một field
-  - Decode response
-  - Client variables
-  - Client error handling
-  - Subscription bằng retrieveSubscription
+  - Retrieving a Single Field
+  - Decoding Responses
+  - Client Variables
+  - Client Error Handling
+  - Subscriptions with retrieveSubscription
   - SubscriptionErrorException
   - GraphQlTransportException
   - WebSocketDisconnectedException
-  - Client interceptor
-- level1: Testing cơ bản
+  - Client Interceptors
+- level1: Basic Testing
   level2:
   - GraphQlTester
   - HttpGraphQlTester
   - WebGraphQlTester
   - ExecutionGraphQlServiceTester
-  - GraphQlTester document
-  - Execute query
-  - Execute mutation
-  - JSONPath response
-  - Assert data
-  - Assert errors
-  - Error filter
-  - Test schema mapping
-  - Test argument binding
-- level1: Testing nâng cao
+  - GraphQlTester Documents
+  - Executing Queries
+  - Executing Mutations
+  - JSONPath Response Assertions
+  - Asserting Data
+  - Asserting Errors
+  - Error Filters
+  - Testing Schema Mappings
+  - Testing Argument Binding
+- level1: Advanced Testing
   level2:
   - '@GraphQlTest'
-  - Test controller slice
-  - Test không cần live server
-  - WebTestClient với GraphQL
-  - Test WebGraphQlInterceptor
-  - Test DataLoader
-  - Test batch mapping
-  - Test validation
-  - Test authorization
-  - Test subscription bằng StepVerifier
-  - Test WebSocket subscription
-  - Test reactive resolver
-  - Test timeout và transport error
+  - Testing Controller Slices
+  - Testing Without a Live Server
+  - WebTestClient with GraphQL
+  - Testing WebGraphQlInterceptor
+  - Testing DataLoaders
+  - Testing Batch Mappings
+  - Testing Validation
+  - Testing Authorization
+  - Testing Subscriptions with StepVerifier
+  - Testing WebSocket Subscriptions
+  - Testing Reactive Resolvers
+  - Testing Timeouts and Transport Errors
 - level1: Observability
   level2:
-  - Micrometer trong Spring GraphQL
+  - Micrometer in Spring GraphQL
   - ObservationRegistry
-  - graphql.request observation
-  - graphql.dataloader observation
+  - graphql.request Observation
+  - graphql.dataloader Observation
   - graphql.operation.type
   - graphql.outcome
   - graphql.field.path
   - graphql.error.type
   - graphql.loader.name
-  - GraphQL observation convention
-  - Metrics cho data fetching
-  - Trace request và resolver
-  - High-cardinality key
-  - Không đưa query nhạy cảm vào trace
-- level1: Hiệu năng
+  - GraphQL Observation Conventions
+  - Metrics for Data Fetching
+  - Tracing Requests and Resolvers
+  - High-Cardinality Keys
+  - Excluding Sensitive Queries from Traces
+- level1: Performance
   level2:
-  - Chi phí query execution
-  - N+1 và batch loading
-  - DataLoader cache theo request
-  - Query depth limit
-  - Query complexity limit
+  - Query Execution Overhead
+  - N+1 Queries and Batch Loading
+  - Per-Request DataLoader Caching
+  - Query Depth Limits
+  - Query Complexity Limits
   - Pagination
-  - Cursor pagination
-  - Offset pagination
-  - Giới hạn kích thước query
-  - Timeout execution
-  - Blocking resolver và thread pool
-  - Reactive resolver và backpressure
-  - Cache schema và metadata
-  - Đo latency theo field
-- level1: Transaction và nghiệp vụ
+  - Cursor Pagination
+  - Offset Pagination
+  - Query Size Limits
+  - Execution Timeouts
+  - Blocking Resolvers and Thread Pools
+  - Reactive Resolvers and Backpressure
+  - Caching Schemas and Metadata
+  - Measuring Per-Field Latency
+- level1: Transactions and Business Logic
   level2:
-  - Transaction trong query
-  - Transaction trong mutation
-  - Transaction boundary của resolver
-  - Mutation gọi service transaction
-  - Lazy loading trong resolver
-  - Persistence context và nested field
-  - DataLoader sau commit
-  - Exception và rollback
-  - Subscription không giữ transaction dài
-  - Idempotent mutation
-  - Domain event sau mutation
-  - Không đặt nghiệp vụ trong resolver
-- level1: Federation và mở rộng
+  - Transactions in Queries
+  - Transactions in Mutations
+  - Resolver Transaction Boundaries
+  - Calling Transactional Services from Mutations
+  - Lazy Loading in Resolvers
+  - Persistence Context and Nested Fields
+  - DataLoaders After Transaction Commit
+  - Exceptions and Rollbacks
+  - Avoiding Long-Lived Transactions in Subscriptions
+  - Idempotent Mutations
+  - Domain Events After Mutations
+  - Keeping Business Logic Out of Resolvers
+- level1: Federation and Scaling
   level2:
-  - GraphQL federation là gì
+  - What GraphQL Federation Is
   - FederationSchemaFactory
-  - Entity mapping
+  - Entity Mapping
   - '@EntityMapping'
-  - Federated type
-  - Federated key
-  - Resolver cho entity
-  - Schema composition
-  - Gateway và subgraph
-  - Spring GraphQL trong kiến trúc nhiều service
-  - Authorization giữa các subgraph
-  - Observability xuyên federation
-- level1: Tùy biến GraphQL Java
+  - Federated Types
+  - Federated Keys
+  - Entity Resolvers
+  - Schema Composition
+  - Gateways and Subgraphs
+  - Spring GraphQL in Multi-Service Architectures
+  - Authorization Across Subgraphs
+  - Observability Across Federation
+- level1: Customizing GraphQL Java
   level2:
-  - Custom DataFetcher
+  - Custom DataFetchers
   - GraphQL Java Instrumentation
-  - Instrumentation chain
+  - Instrumentation Chains
   - ExecutionId
   - ExecutionInput
   - ExecutionResult
   - DataFetcherExceptionHandler
   - PreparsedDocumentProvider
   - ExecutionStrategy
-  - GraphQLContext customization
-  - Configurer và builder customization
-  - Khi dùng GraphQL Java trực tiếp
-- level1: API design và tiến hóa
+  - GraphQLContext Customization
+  - Configurer and Builder Customization
+  - When to Use GraphQL Java Directly
+- level1: API Design and Evolution
   level2:
-  - Thiết kế schema theo domain
-  - Tên field ổn định
-  - Backward compatibility
-  - Deprecate field
-  - Thêm field không phá client
-  - Thay đổi nullability
-  - Versioning bằng schema evolution
-  - Input type và output type tách biệt
-  - Error contract
-  - Pagination contract
-  - Mutation payload contract
-  - Namespacing query
-  - Tránh schema quá rộng
-- level1: Vận hành và triển khai
+  - Domain-Driven Schema Design
+  - Stable Field Naming
+  - Backward Compatibility
+  - Deprecating Fields
+  - Adding Fields Without Breaking Clients
+  - Changing Nullability
+  - Versioning Through Schema Evolution
+  - Separating Input and Output Types
+  - Error Contracts
+  - Pagination Contracts
+  - Mutation Payload Contracts
+  - Namespacing Queries
+  - Avoiding Overly Broad Schemas
+- level1: Operations and Deployment
   level2:
-  - Schema validation trong CI
-  - GraphQL endpoint readiness
-  - Health check cho transport
-  - Cấu hình timeout
-  - Giới hạn request body
-  - CORS và CSRF
-  - Log request an toàn
-  - Metrics và alert GraphQL
-  - Theo dõi lỗi theo operation
-  - Triển khai schema nhiều module
-  - Kiểm tra compatibility trước release
-  - Canary schema change
-  - Runbook khi resolver chậm
-- level1: Thực hành tổng hợp
+  - Schema Validation in CI
+  - GraphQL Endpoint Readiness
+  - Transport Health Checks
+  - Configuring Timeouts
+  - Request Body Size Limits
+  - CORS and CSRF
+  - Safe Request Logging
+  - GraphQL Metrics and Alerting
+  - Tracking Errors per Operation
+  - Deploying Multi-Module Schemas
+  - Pre-Release Compatibility Checks
+  - Canary Schema Changes
+  - Runbook for Slow Resolvers
+- level1: Capstone Labs
   level2:
-  - Xây query và @QueryMapping
-  - Xây mutation có input validation
-  - Xây nested field bằng @SchemaMapping
-  - Sửa N+1 bằng @BatchMapping
-  - Thêm custom scalar
-  - Thêm GraphQL error handler
-  - Bảo vệ resolver bằng Spring Security
-  - Tạo subscription bằng Flux
-  - Viết GraphQlTester cho query
-  - Đo observation của DataLoader
-  - Giới hạn query depth và complexity
-  - Thiết kế schema tiến hóa
-  - Checklist production readiness
+  - Building Queries with @QueryMapping
+  - Building Mutations with Input Validation
+  - Building Nested Fields with @SchemaMapping
+  - Fixing N+1 Queries with @BatchMapping
+  - Adding a Custom Scalar
+  - Adding a GraphQL Error Handler
+  - Securing Resolvers with Spring Security
+  - Creating Subscriptions with Flux
+  - Writing GraphQlTester Tests for Queries
+  - Measuring DataLoader Observations
+  - Enforcing Query Depth and Complexity Limits
+  - Designing an Evolving Schema
+  - Production Readiness Checklist

@@ -1,0 +1,336 @@
+menu:
+- level1: Overview
+  level2:
+  - What an API gateway is and what problems it solves when exposing services
+  - The client-gateway-upstream model and core terminology
+  - Benefits, costs, and when an API gateway is unnecessary
+  - Distinguishing an API gateway from reverse proxies, load balancers, and firewalls
+  - Distinguishing an API gateway, API management, and a developer portal
+  - Relationship among gateways, ingress controllers, and service meshes
+  - North-south ingress, egress, and east-west service-to-service traffic
+  - Cross-cutting gateway concerns versus application business logic
+  - Learning path from tracing one request to operating a gateway in production
+- level1: Prerequisites
+  level2:
+  - 'HTTP essentials: methods, URIs, headers, bodies, and status codes'
+  - Distinguishing network connections, HTTP requests, and user sessions
+  - DNS, IP addresses, ports, and resolving target services
+  - TLS, certificates, HTTPS, and server identity verification
+  - Reverse proxies and two independent connection hops
+  - Statelessness of HTTP versus state held in applications
+  - Trust boundaries across the Internet, gateway, and service network
+- level1: Gateway Architecture
+  level2:
+  - 'Data plane: where live API traffic is received and processed'
+  - 'Control plane: where configuration is managed and distributed'
+  - Decoupling the control plane from the data plane to contain blast radius
+  - What listeners, routes, upstreams, consumers, and policies represent
+  - Mapping conceptual models to differing product terminology
+  - Single gateway, gateway clusters, and domain-scoped gateways
+  - 'Centralized versus federated gateways: ownership trade-offs'
+  - Local state, shared distributed state, and external dependencies
+  - Static config, dynamic config, and when changes take effect
+  - Limits of the gateway within overall system architecture
+- level1: Request Lifecycle
+  level2:
+  - Accepting connections and selecting a listener or virtual host
+  - Normalizing requests, matching routes, and resolving applicable policies
+  - Checking identity, access authorization, and traffic limits
+  - Transforming requests before selecting or calling an upstream
+  - Opening connections and forwarding requests to target services
+  - Receiving responses, applying response policies, and replying to clients
+  - Logging, metrics, tracing, and closing out the request lifecycle
+  - Gateway-generated responses versus upstream-generated responses
+  - Product-dependent execution order and verifying it empirically
+- level1: Routing
+  level2:
+  - Routing by host, path, and HTTP method
+  - Routing by headers, query parameters, and additional predicates
+  - Exact, prefix, and regex matching and evaluation precedence
+  - Default routes, unmatched routes, and expected error responses
+  - Overlapping routes and the risk of hitting the wrong security policy
+  - Path rewriting, prefix stripping, and preserving query strings
+  - Trailing slashes, percent-encoding, and normalization before matching
+  - Public Host, upstream Host headers, and constructing accurate URLs
+  - Routing by API version and maintaining client compatibility
+  - Separating public, internal, and administrative routes
+  - Detecting routing loops when a gateway routes back to itself
+- level1: Upstream Services
+  level2:
+  - How services, upstreams, targets, and endpoints differ
+  - Static targets, DNS resolution, and service discovery
+  - DNS TTLs, caching, and stale service IP addresses
+  - Round-robin, weighted, and least-connections load balancing
+  - Session affinity and trade-offs of pinning clients to one backend
+  - Active vs. passive health checks and criteria for ejecting unhealthy hosts
+  - Why service readiness differs from an open TCP port
+  - Connection pools, connection reuse, and upstream connection limits
+  - Re-introducing recovered targets gradually without thundering herds
+  - Role of service discovery and limits during network or DNS outages
+- level1: Protocols and TLS
+  level2:
+  - Forwarding HTTP/1.1, HTTP/2, and protocol translation across hops
+  - 'HTTP/3: verifying client-side and upstream-side support'
+  - TLS termination, passthrough, and re-encryption to upstreams
+  - TLS passthrough and limits on HTTP policies without decryption
+  - SNI, ALPN, and selecting certificates or negotiated protocols
+  - Verifying upstream certificates, hostnames, and trust chains
+  - mTLS on client-to-gateway and gateway-to-upstream hops
+  - Forwarded, X-Forwarded-For, X-Forwarded-Proto, and client origin metadata
+  - Trusted proxies and stripping client-spoofed forwarding headers
+  - Hop-by-hop HTTP headers that must not be forwarded blindly
+  - Renewing, rotating certificates, and protecting private keys
+- level1: Transformations
+  level2:
+  - Adding, removing, and rewriting request headers by policy
+  - Rewriting URIs, query params, and Host before calling upstreams
+  - Transforming response headers, status codes, and bodies
+  - Handling Content-Type, Content-Encoding, and Content-Length after transforms
+  - Body size limits, buffering, and memory costs of full-body inspection
+  - Normalizing technical errors while preserving upstream semantics
+  - Avoiding overwriting trace context, signatures, or required metadata
+  - Transforming sensitive fields and preventing log leakage
+  - Boundary between protocol transformation and business logic
+  - Backward compatibility and contract testing when modifying transforms
+- level1: Authentication
+  level2:
+  - How authentication, authorization, and client app identity differ
+  - 'API keys: purpose, scope, and security limitations'
+  - Basic Authentication and transport encryption requirements
+  - Bearer tokens and distinguishing JWTs from opaque tokens
+  - 'Validating JWTs: signatures, algorithms, issuer, audience, and expiry'
+  - JWKS endpoints, key caching, and handling key rotation
+  - Opaque token introspection and dependency on the auth server
+  - OAuth 2.0, OpenID Connect, and gateway roles in each flow
+  - mTLS authentication and mapping client certificates to trusted identities
+  - Expired or revoked tokens and trade-offs of caching auth results
+  - User identity, client app identity, and forwarding context to upstreams
+  - '401, 403, and 407: distinguishing API auth from proxy auth'
+  - Anonymous access, auth bypasses, and auditing route exceptions
+- level1: Authorization
+  level2:
+  - Authorizing access by route and HTTP method
+  - Using roles, scopes, and claims as access conditions
+  - Distinguishing coarse gateway authorization from object-level business auth
+  - Why a gateway cannot replace resource-ownership checks in services
+  - Extracting tenant identity from trusted sources and enforcing tenant isolation
+  - Deny-by-default policies and explicit exception management
+  - Integrating external policy engines and handling dependency failures
+  - Propagating verified identity to upstreams over protected channels
+  - Auditing all network paths to prevent bypassing the gateway
+  - Auditing permission changes and tracing access denials
+- level1: API Protection
+  level2:
+  - Protection boundaries among gateways, WAFs, and application code
+  - Request schema validation and what validation cannot catch
+  - Enforcing limits on headers, URIs, body sizes, and content types
+  - IP allowlists/denylists and resolving true client IPs behind proxies
+  - CORS, preflight requests, and why CORS is not an auth control
+  - Preventing spoofing of identity headers and gateway-managed headers
+  - SSRF risks and validating destinations under dynamic routing
+  - HTTP request smuggling and consistent framing across hops
+  - Path normalization to prevent access-rule bypasses
+  - Open redirects, Host header injection, and unsafe rewrites
+  - Blocking unintended exposure of admin, debug, and internal endpoints
+  - Redacting sensitive details from error payloads, logs, and responses
+- level1: Traffic Limiting
+  level2:
+  - Differences among rate limits, quotas, throttling, and concurrency caps
+  - Fixed window, sliding window, token bucket, and leaky bucket algorithms
+  - Selecting limit keys by IP, user, client app, or tenant
+  - Scoping limits per route, per consumer, and globally
+  - Burst capacity, sustained rates, and over-limit response behavior
+  - HTTP 429, Retry-After headers, and client response contracts
+  - Local in-memory counters versus distributed counters across replicas
+  - Accuracy, latency, and availability trade-offs of shared counter stores
+  - Periodic quotas and handling resets, clock skew, and race conditions
+  - Connection limits, queue depths, and payload size caps
+  - Distinguishing API rate limiting from infrastructure-layer DDoS defense
+  - Choosing fail-open vs. fail-closed behavior when counter stores fail
+- level1: Reliability
+  level2:
+  - Connect timeouts, TLS timeouts, read timeouts, and overall deadlines
+  - Allocating timeout budgets across clients, gateways, and services
+  - Retry criteria by error type, HTTP method, and request send state
+  - Idempotency and the risk of repeating side-effecting operations
+  - Body replay and retry limits on streaming requests
+  - Exponential backoff, jitter, retry caps, and retry budgets
+  - Multi-layer retries and the hazard of retry amplification
+  - Circuit breakers, passive outlier detection, and mechanism limits
+  - Isolating routes or upstreams when one dependency slows down
+  - Fallbacks, fail-open, and fail-closed choices per policy type
+  - Canceling upstream work when clients disconnect and freeing resources
+  - Limits on recovery once response headers or partial bodies are sent
+- level1: Caching
+  level2:
+  - When caching responses at the gateway is appropriate
+  - Building cache keys from route, query, headers, identity, and tenant
+  - Cache-Control, TTLs, and respecting HTTP caching semantics
+  - Vary headers, content negotiation, and representation variants
+  - Handling responses involving Authorization, Cookies, and personal data
+  - Cache HIT, MISS, BYPASS headers and measuring real cache effectiveness
+  - ETag, Last-Modified, and conditional revalidation of cached items
+  - Invalidating caches when underlying data or API configs change
+  - Cache stampedes and collapsing concurrent requests for the same key
+  - Serving stale responses in a controlled way during upstream outages
+  - Local vs. shared caches and consistency across gateway replicas
+- level1: Long-Lived Connections
+  level2:
+  - How standard requests differ from long-lived connections and streams
+  - 'WebSockets: handshake, protocol upgrade, and bidirectional framing'
+  - 'Server-Sent Events: buffering, flushing, heartbeats, and reconnects'
+  - 'gRPC: HTTP/2 framing, trailers, status codes, and deadlines'
+  - gRPC streaming and per-stream policy support
+  - Large file uploads, downloads, and backpressure handling
+  - Idle timeouts and maximum connection lifetimes
+  - Limits on retries, body logging, and transforms during streaming
+  - Draining long-lived connections during reloads or new deployments
+- level1: Integration Patterns
+  level2:
+  - Shared enterprise gateways versus domain-specific gateways
+  - Backend for Frontend (BFF) and tailoring APIs per client type
+  - 'Response aggregation: combining multiple upstreams at the right layer'
+  - Fan-out, partial failures, and timeout budgets in aggregated calls
+  - Why complex business orchestration should not live in the gateway
+  - Protocol translation and evaluating product support
+  - Canary routing and traffic splitting by weights or client cohorts
+  - Blue-green routing and switching traffic across service versions
+  - Traffic mirroring, sensitive data handling, and duplicate side-effect risks
+  - Strangler fig pattern for incrementally migrating off legacy systems
+- level1: Extending the Gateway
+  level2:
+  - Policies, filters, middleware, and plugins in the execution chain
+  - Extension hooks across request, upstream, response, and logging phases
+  - Policy ordering and effects on auth, rate limiting, and caching
+  - Combining global, per-route, and per-consumer policies
+  - Config conflicts, overrides, and product-specific inheritance rules
+  - Plugins calling external services and inline latency overhead
+  - CPU, memory, I/O caps, and fault isolation for custom extensions
+  - Version compatibility, testing, and dependency management for plugins
+  - When built-in policies suffice versus when custom extensions are justified
+- level1: Observability
+  level2:
+  - Access logs, error logs, and policy-decision audit traces
+  - Distinguishing gateway-originated status codes from upstream codes
+  - Request IDs, correlation IDs, and trace context propagation
+  - Separating gateway overhead, upstream wait time, and total latency
+  - Traffic, error-rate, latency, and saturation metrics
+  - p50, p95, p99 percentiles by route, upstream service, and region
+  - Tracking auth failures, access denials, and rate-limit rejections
+  - Monitoring connection pools, queues, retries, caches, and target health
+  - Bounding metric label cardinality to avoid time-series explosion
+  - Trace sampling, secret redaction, and log retention controls
+  - SLOs and alerts combining client-impact symptoms with root-cause signals
+- level1: Configuration Management
+  level2:
+  - Declarative configuration versus imperative admin API configuration
+  - 'Gateway as Code: version control, peer review, and reproducibility'
+  - Separating environment configs from secrets and signing keys
+  - Validating schemas, references, route overlaps, and missing policies
+  - Idempotent config application without creating duplicate resources
+  - Distributing configs to multiple data planes and tracking convergence
+  - Detecting drift between declared config sources and live runtime state
+  - Config snapshots, versioning, rollbacks, and change attribution
+  - Atomic updates versus partial updates and intermediate-state hazards
+  - Access controls for the control plane and securing admin APIs
+  - CI/CD pipelines for gateway config and promotion gates
+- level1: API Governance
+  level2:
+  - 'API lifecycle: publishing, consumption, versioning, and retirement'
+  - OpenAPI specs and machine-readable contracts usable by gateways
+  - How schema validation differs from business-correctness validation
+  - Managing API consumers, credentials, and subscription permissions
+  - Usage plans, quotas, and boundaries with billing systems
+  - Developer portals, API docs, onboarding, and API management scope
+  - API versioning, backward compatibility, and breaking-change notices
+  - Deprecation policies, sunset windows, and retiring legacy routes
+  - Audit logs and team-scoped administrative permissions
+  - Clarifying ownership boundaries between platform and service teams
+- level1: Deployment
+  level2:
+  - Deploying gateways at the network edge, private subnets, and trust borders
+  - Deploying on VMs, containers, and orchestration platforms
+  - Gateways, ingress controllers, and service meshes on the same request path
+  - Public listeners, internal listeners, and isolated admin ports
+  - Firewalls, security groups, and blocking direct bypass access to upstreams
+  - Multi-region, multi-cluster gateways, and cross-region dependencies
+  - Self-managed data planes, centralized control planes, and hybrid topologies
+  - Readiness probes, liveness probes, and traffic admission readiness
+  - Rotating secrets, TLS certificates, and admin credentials
+  - Upgrading gateway versions, compatibility checks, and rollback prep
+- level1: High Availability
+  level2:
+  - Situations where a gateway becomes a single point of failure
+  - Multiple replicas, active-active, and active-passive topologies
+  - Upstream load balancers in front of gateways and health-check probes
+  - Isolating data-plane availability from control-plane outages
+  - Operating from last-known-good config when control-plane links drop
+  - Dependencies on DNS, IdPs, key stores, counter stores, and policy engines
+  - Shared state, session affinity, and consistency across replicas
+  - Graceful shutdown, connection draining, and zero-downtime rollouts
+  - Recovering from single-node, cluster, or regional outages
+  - Game-day incident drills and verifying recovery objectives
+- level1: Performance
+  level2:
+  - Added gateway latency and breaking down overhead per policy
+  - Throughput, concurrent requests, and open connection counts
+  - Overhead of TLS, token verification, compression, body transforms, and logging
+  - Connection pooling, keep-alive, and TLS session resumption
+  - Buffering, streaming, body sizes, and RAM or temp-disk usage
+  - Bottlenecks in CPU, memory, network bandwidth, and external dependencies
+  - Designing realistic benchmarks with equivalent baseline comparisons
+  - Interpreting latency percentiles, error rates, and queuing under load
+  - Horizontal scaling and bottlenecks from shared state or global counters
+  - Capacity planning with headroom for failover and traffic spikes
+- level1: Testing
+  level2:
+  - Testing route matching, predicates, and unexpected fallback routes
+  - Testing policy ordering, inheritance, and config overrides
+  - Testing authentication, authorization, and tenant isolation
+  - Testing rate limits, bursts, quotas, and multi-replica enforcement
+  - Testing request/response transformations and contract compatibility
+  - Testing caching across public, private, and Vary-keyed responses
+  - Simulating slow upstreams, network errors, DNS failures, and IdP outages
+  - Testing timeouts, retries, circuit breakers, and duplicate execution risks
+  - Testing WebSockets, SSE, gRPC, and large file transfers
+  - Testing load handling, config reloads, upgrades, and rollbacks
+- level1: Troubleshooting
+  level2:
+  - Isolating faults across client, gateway, policy, network, or upstream
+  - 404 and 405 from route mismatches vs. upstream application errors
+  - 401, 403, and JWT errors from issuer, audience, clock skew, or keys
+  - 429 rejections and identifying the exact limit key, counter, or quota
+  - 502, 503, 504 errors and correlating evidence across each hop
+  - Certificate, SNI, ALPN, or mTLS errors on upstream connections
+  - Broken paths, Host headers, redirects, or cookies after transforms
+  - CORS failures even when direct CLI tool calls succeed
+  - Dropped long-lived connections, buffered streams, and truncated responses
+  - Single-replica anomalies caused by config drift or divergent state
+  - Collecting logs, traces, metrics, and minimal repros before fixing
+- level1: Solution Selection
+  level2:
+  - Criteria for deciding whether an API gateway is warranted
+  - Selecting by required protocols, mandatory policies, and deployment model
+  - Evaluating security controls, tenant isolation, and config governance
+  - Comparing operational overhead, latency, and platform lock-in
+  - Assessing API management needs beyond core request proxying
+  - Avoiding centralizing business logic or replacing all defense-in-depth layers
+  - Config portability, custom extensibility, and vendor lock-in risks
+  - Building foundational readiness for Kong or specific gateway tools
+  - Architecture decision checklists and assumptions requiring validation
+- level1: Hands-On Practice
+  level2:
+  - Diagramming a topology and mapping responsibilities across the API path
+  - Setting up a lab gateway with multiple upstreams and tracing the lifecycle
+  - Designing host/path/method routes and testing overlapping match cases
+  - Verifying TLS termination, upstream cert checks, and mTLS
+  - Validating API keys or tokens and passing trusted identity to services
+  - Testing scope and tenant authorization and blocking gateway bypasses
+  - Measuring rate limits under bursts, multiple clients, and multiple replicas
+  - Simulating slow upstreams to verify timeouts, retries, and idempotency risks
+  - Testing cache variants and proving private data is never shared
+  - Observing buffering, streaming, and timeouts on long-lived connections
+  - Executing canary or blue-green cutovers and verifying rollbacks
+  - Tracing one request end-to-end through the gateway via logs, metrics, and traces
+  - Simulating IdP, counter-store, or control-plane loss to evaluate resilience
+  - 'Capstone: designing and defending a gateway architecture with test evidence'

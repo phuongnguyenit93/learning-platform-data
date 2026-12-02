@@ -1,0 +1,281 @@
+menu:
+- level1: Java 24 Overview
+  level2:
+  - Java 24 in the Java SE Roadmap and Non-LTS Release Cadence
+  - Distinguishing Java SE 24, JDK 24, OpenJDK, and JDK Distributions
+  - Mapping JDK 24's 24 JEPs Across Language, Libraries, and JVM
+  - Classifying Standardized, Preview, Incubator, and Experimental Features
+  - Core Java Knowledge Needed Before Learning Java 24 Changes
+  - Reading Specifications, Javadoc, and Release Notes for Version 24
+- level1: JDK 24 Environment
+  level2:
+  - Choosing Supported Distributions, Operating Systems, and Architectures for JDK 24
+  - Installing JDK 24 and Managing Multiple JDK Versions Side by Side
+  - Configuring JAVA_HOME and PATH and Verifying java and javac from JDK 24
+  - Configuring Java 24 SDK, Language Level, and Runtime in Your IDE
+  - Compiling and Running Your First Program with javac and java
+  - Running Source Files Directly and Testing Expressions with JDK 24 JShell
+  - Organizing Examples with Classpath and Module Path
+- level1: Feature Flags and Compatibility
+  level2:
+  - Enabling Preview with javac --enable-preview --release 24 and java --enable-preview
+  - Enabling Preview in Source-File Mode and JShell
+  - Reading Preview, Deprecation, and Internal API Warnings with javac -Xlint
+  - Loading Incubator Modules with --add-modules jdk.incubator.vector
+  - Unlocking Experimental Options with -XX:+UnlockExperimentalVMOptions
+  - Class-File Major Version 68 and Preview Bytecode Markers
+  - Limits of --release, Runtime, and Cross-Version Execution of Preview Bytecode
+- level1: Simple Source Files
+  level2:
+  - 'JEP 495: Simple Source Files and Instance Main Methods (Fourth Preview)'
+  - Writing void main() and Choosing Valid main Signatures in Java 24
+  - Fields, Methods, and Implicitly Declared Classes in Simple Source Files
+  - Automatic Import of java.base and Static Methods of java.io.IO
+  - Console I/O with print, println, and readln in the Preview API
+  - Instantiation Rules and main Method Selection at Startup
+  - Promoting a Small Program into an Explicit Class with a Package
+- level1: Module Imports
+  level2:
+  - 'JEP 494: Module Import Declarations (Second Preview)'
+  - Module Import Syntax and Scope of Exported Packages
+  - Relationship Between import module, requires, and Module Readability
+  - Using Module Imports in Code Belonging to the Unnamed Module
+  - Resolving Ambiguous Type Names and Precedence of Single-Type, On-Demand, and Module Imports
+  - requires transitive java.base and Effects of import module java.se
+  - Applying Module Imports Across Multiple Modules While Preserving Encapsulation
+- level1: Primitive Types in Patterns
+  level2:
+  - 'JEP 488: Primitive Types in Patterns, instanceof, and switch (Second Preview)'
+  - Comparing Primitive Type Patterns with Reference Type Patterns
+  - Checking Exact Conversions with instanceof on Primitive Values
+  - Primitive Patterns Inside Record Patterns and Data Deconstruction
+  - Extending switch to long, float, double, and boolean
+  - Numeric Precision, Narrowing Conversions, and Boundary Values
+  - Dominance Rules, Exhaustiveness, and Valid case Labels
+  - Effects of Boxing, Unboxing, and null in Pattern Matching
+  - Building a Numeric Data Classifier with Primitive Patterns
+- level1: Flexible Constructor Bodies
+  level2:
+  - 'JEP 492: Flexible Constructor Bodies (Third Preview)'
+  - Splitting a Constructor into Prologue, super or this Call, and Epilogue
+  - Validating and Transforming Arguments Before super(...)
+  - Field Assignment in Early Construction Context and this Access Restrictions
+  - Constructor Delegation with this(...) and Definite Assignment Rules
+  - Avoiding Uninitialized State When a Superclass Calls Overridden Methods
+  - Diagnosing Statements Prohibited Before Explicit Constructor Invocation
+- level1: Stream Gatherers
+  level2:
+  - 'JEP 485: Stream Gatherers Finalized as a Standard API in Java 24'
+  - Stream.gather and Choosing Between Gatherer, Collector, or Built-In Intermediate Operations
+  - The Gatherer<T,A,R> Model with Initializer, Integrator, Combiner, and Finisher
+  - Batching and Sliding Windows with windowFixed and windowSliding
+  - Accumulating Results with scan and fold
+  - mapConcurrent with Virtual Threads, Concurrency Limits, and Result Ordering
+  - Creating Gatherers with of, ofSequential, and Integrator
+  - Downstream.push, Short-Circuiting, and Handling Infinite Streams
+  - Composing Gatherers with andThen and Managing Per-Pipeline State
+  - Parallel Execution Conditions and Combiner Correctness
+- level1: Class-File API
+  level2:
+  - 'JEP 484: Class-File API Finalized as a Standard API in Java 24'
+  - Class File Structure and the java.lang.classfile Packages
+  - Reading ClassModel, FieldModel, MethodModel, and CodeModel
+  - Lazy Parsing, Immutable Modeling, and Handling Malformed Class Files
+  - Generating Classes with ClassFile, ClassBuilder, MethodBuilder, and CodeBuilder
+  - Transforming Bytecode with ClassTransform, MethodTransform, and CodeTransform
+  - Working with the Constant Pool, Descriptors, and Symbolic References
+  - Managing Labels, Control-Flow Branches, Stack Maps, and Exception Handlers
+  - Preserving or Processing Attributes During Class Transformation
+  - Verifying Bytecode and Evaluating Integration with Instrumentation or Bytecode Libraries
+- level1: Virtual Threads and synchronized
+  level2:
+  - 'JEP 491: Synchronize Virtual Threads Without Pinning'
+  - Reviewing Carrier, Mount, Unmount, and Causes of Pinning Before Java 24
+  - Behavior of synchronized and Monitors When a Virtual Thread Blocks in JDK 24
+  - Object.wait, Monitor Contention, and Scalability Impact
+  - Remaining Pinning Cases Involving Native Code and Callbacks
+  - Re-Evaluating synchronized vs. ReentrantLock Based on Locking Needs
+  - Reading JFR Pinning Events and Diagnostic Changes to jdk.tracePinnedThreads
+  - Designing Benchmarks for Locked I/O Workloads to Compare Behavior
+- level1: Structured Concurrency
+  level2:
+  - 'JEP 499: Structured Concurrency (Fourth Preview)'
+  - StructuredTaskScope Lifecycle Within try-with-resources
+  - Forking Subtasks, Calling join, and Reading Subtask State at the Right Time
+  - ShutdownOnFailure and Propagating Errors with throwIfFailed
+  - ShutdownOnSuccess and Obtaining the First Successful Result
+  - joinUntil, Deadlines, Interruption, and Coordinated Task Cancellation
+  - Owner Thread Rules, Scope Closing, and StructureViolationException
+  - Comparing Scope-Based Concurrency with ExecutorService and CompletableFuture
+- level1: Scoped Values
+  level2:
+  - 'JEP 487: Scoped Values (Fourth Preview)'
+  - Creating ScopedValue and Binding via where(...).run(...)
+  - Returning Results with Carrier.call and ScopedValue.CallableOp
+  - Reading Bindings with get, isBound, orElse, and orElseThrow
+  - Nested Scopes, Rebinding, and Restoring Context on Exceptions
+  - Binding Inheritance Across StructuredTaskScope and Cross-Thread Limits
+  - Choosing ScopedValue or ThreadLocal by Propagation Direction and Data Lifetime
+  - Designing Immutable Request Contexts and Controlling Key Access
+- level1: Vector API
+  level2:
+  - 'JEP 489: Vector API (Ninth Incubator)'
+  - The jdk.incubator.vector Module and CPU SIMD Support Requirements
+  - VectorSpecies, Lane Counts, and Choosing an Appropriate Species
+  - Loads, Stores, and Operations with IntVector, FloatVector, and DoubleVector
+  - Masks, Tail Loops, and Handling Non-Divisible Array Lengths
+  - Reductions, Evaluation Order, and Floating-Point Differences
+  - Comparing Scalar and Vector Code and Verifying Real Gains
+- level1: Ahead-of-Time Class Loading and Linking
+  level2:
+  - 'JEP 483: Ahead-of-Time Class Loading and Linking'
+  - Relationship Between AOT Cache, CDS, JIT, and Startup Flow
+  - Recording Workloads with -XX:AOTMode=record and -XX:AOTConfiguration
+  - Creating the Cache with -XX:AOTMode=create and -XX:AOTCache
+  - Running Applications with the AOT Cache and Verifying Cache Usage
+  - Consistency Constraints on JDK, Classpath, OS, and Architecture
+  - Impact of Class Loaders, Agents, and JVM Options on the AOT Cache
+  - Measuring Startup Time and Building a Cache Regeneration Workflow
+- level1: Linking Run-Time Images
+  level2:
+  - 'JEP 493: Linking Run-Time Images Without JMODs'
+  - Distinguishing JMOD, Modular JAR, jimage, and Run-Time Images
+  - JDK Build Prerequisites Supporting --enable-linkable-runtime
+  - Using jlink from a Linkable Run-Time Image Without a jmods Directory
+  - Selecting Root Modules, Module Paths, and Services to Include in the Image
+  - Platform Compatibility Limits and Configuration of Linked Images
+  - Comparing Size, Portability, and Runtime Update Responsibilities
+- level1: Compact Object Headers
+  level2:
+  - 'JEP 450: Compact Object Headers (Experimental)'
+  - Mark Word, Class Pointer, Alignment, and Object Header Size
+  - Enabling -XX:+UseCompactObjectHeaders on Supported Configurations
+  - Interactions with Locking, Identity Hash Codes, and Garbage Collectors
+  - Evaluating Impact on Heap Usage, Cache Locality, and Deployment Density
+  - Designing Footprint Benchmarks and Identifying Compatibility Limits
+- level1: G1 Barrier Optimization
+  level2:
+  - 'JEP 475: Late Barrier Expansion for G1'
+  - G1 Write Barriers, Card Table, and Remembered Sets
+  - When Barriers Expand in the C2 Pipeline Before and After the Change
+  - Impact on Machine Code, Compile Time, and Optimization Opportunities
+  - Evaluating G1 Workloads via GC Logs and Performance Metrics
+- level1: Generational Shenandoah
+  level2:
+  - 'JEP 404: Generational Shenandoah (Experimental)'
+  - Generational Design and the Weak Generational Hypothesis
+  - Young Generation, Old Generation, and Concurrent Collection Cycles
+  - Enabling -XX:+UseShenandoahGC and -XX:ShenandoahGCMode=generational When Supported
+  - Comparing Generational and Non-Generational Shenandoah Modes in JDK 24
+  - Reading GC Logs and Evaluating Pause Times, Throughput, and Memory Footprint
+- level1: Generational-Only ZGC
+  level2:
+  - 'JEP 490: Removing the Non-Generational ZGC Mode'
+  - Selecting ZGC with -XX:+UseZGC and Understanding the Remaining Mode in Java 24
+  - Impact of the Change on the Legacy ZGenerational Flag
+  - Auditing Startup Scripts and GC Configurations After Upgrading
+  - Comparing ZGC, Shenandoah, and G1 Characteristics by Workload
+- level1: Key Derivation Function API
+  level2:
+  - 'JEP 478: Key Derivation Function API in Preview'
+  - Role of KDF in Key Derivation vs. Encryption or Password Hashing
+  - Instantiating javax.crypto.KDF and Choosing Algorithms and Providers
+  - Configuring HKDF via HKDFParameterSpec with Extract and Expand
+  - Deriving SecretKey or Key Material of the Required Length
+  - Managing Input Keying Material, Salt, Info, and Key Usage Boundaries
+  - Validating Parameters, Handling Exceptions, and Checking Test Vectors
+- level1: ML-KEM Key Exchange
+  level2:
+  - 'JEP 496: Quantum-Resistant ML-KEM Implementation in JDK 24'
+  - Distinguishing Key Encapsulation Mechanisms from Key Agreement and Encryption
+  - Parameter Sets ML-KEM-512, ML-KEM-768, and ML-KEM-1024
+  - Generating ML-KEM Key Pairs and Selecting Providers via JCA
+  - Encapsulation, Decapsulation, and Verifying Shared Secrets with javax.crypto.KEM
+  - Key Encodings, Encapsulation Data, and Protocol Integration Limits
+- level1: ML-DSA Digital Signatures
+  level2:
+  - 'JEP 497: Quantum-Resistant ML-DSA Digital Signatures'
+  - Parameter Sets ML-DSA-44, ML-DSA-65, and ML-DSA-87
+  - Generating and Converting ML-DSA Keys via KeyPairGenerator and KeyFactory
+  - Signing and Verifying Data with java.security.Signature
+  - Handling Tampered Data, Invalid Signatures, and Key Formats
+  - Evaluating Key Sizes, Signature Sizes, and System Compatibility Requirements
+- level1: Native Access Restrictions
+  level2:
+  - 'JEP 472: Preparing to Restrict the Use of JNI'
+  - Native Access Warnings When Loading Libraries and Binding Native Methods
+  - Unifying JNI Warnings with Restricted Operations of the FFM API
+  - Granting Access via --enable-native-access for Named Modules or ALL-UNNAMED
+  - Enable-Native-Access in JAR Manifests and Application Limits When Running JARs
+  - Choosing --illegal-native-access Modes and Understanding JDK 24 Default Behavior
+  - Inventorying Native Libraries and Planning Access Configuration for Upgrades
+- level1: sun.misc.Unsafe Warnings
+  level2:
+  - 'JEP 498: Warning Upon Use of Memory-Access Methods in sun.misc.Unsafe'
+  - Distinguishing Terminally Deprecated APIs from Removed APIs
+  - Runtime Warning Behavior and Identifying Call Sites in Dependencies
+  - Controlling allow, warn, debug, and deny via --sun-misc-unsafe-memory-access
+  - Replacing Field, Array, and Atomic Accesses with VarHandle
+  - Replacing Off-Heap Memory Access with the Foreign Function and Memory API
+  - Using JFR and Runtime Diagnostics to Prioritize Unsafe Migration
+- level1: Security Manager Permanently Disabled
+  level2:
+  - 'JEP 486: Permanently Disable the Security Manager in Java 24'
+  - Behavior When Passing -Djava.security.manager at Startup
+  - Behavior of System.getSecurityManager and System.setSecurityManager
+  - Impact on AccessController, Policy Files, and Permission-Checking Code
+  - Distinguishing Mechanism Removal from Full Deletion of Security Manager APIs
+  - Shifting Isolation Requirements to Processes, Containers, and OS Permissions
+- level1: 32-Bit Platform Changes
+  level2:
+  - 'JEP 479: Removing the Windows 32-Bit x86 Port'
+  - 'JEP 501: Deprecating the Remaining 32-Bit x86 Port for Removal'
+  - Distinguishing Windows x86 Removal from Linux x86 Deprecation in JDK 24
+  - Checking Bitness of the JDK, Launchers, and Native Libraries
+  - Planning Migration to x64 or Vendor-Supported Architectures
+- level1: Standard Library Additions
+  level2:
+  - Reader.of(CharSequence) and Choosing Character Input Sources
+  - Process.waitFor(Duration), Timeouts, and Interruption
+  - Unicode 16.0 in Character, Text Normalization, and Regular Expressions
+  - Assessing New Unicode Impact on Character Classification and String Processing
+  - Reviewing Added, Deprecated, and Removed APIs in JDK 24 Javadoc
+  - Identifying Locale, Time Zone, and Formatting Behavior Changes from Release Notes
+- level1: JDK 24 Security Configuration
+  level2:
+  - Sharing java.security Configuration via the include Directive
+  - Customizing TLS 1.3 Session Ticket Counts via jdk.tls.server.newSessionTicketCount
+  - Disabling TLS Cipher Suites via Patterns in jdk.tls.disabledAlgorithms
+  - Configuring AES-CTS Variants for SunPKCS11 When Supported by Native Providers
+  - Inspecting Algorithm Lists, Providers, and Security Compatibility Changes in JDK 24
+  - Testing TLS Configurations and Certificates When Switching Runtimes
+- level1: Tooling and Runtime Observability
+  level2:
+  - Monitoring the Scheduler via JDK 24's New VirtualThreadSchedulerMXBean
+  - Reading Carrier Thread Counts, Mounted Virtual Threads, and Scheduler Queues
+  - Diagnosing with jcmd Thread.vthread_scheduler and Thread.vthread_pollers
+  - Combining Thread Dumps, JFR, and Unified Logging to Locate Bottlenecks
+  - Extracting JARs with --keep-old-files and --dir in JDK 24's jar Tool
+  - Packaging Windows Applications via jpackage with WiX 4 or WiX 5
+  - Browsing External Specifications in Javadoc Generated by JDK 24
+- level1: Upgrading Applications to Java 24
+  level2:
+  - Building a Source, Binary, and Behavioral Compatibility Matrix from Java 21 or Java 23
+  - Inventorying Internal APIs with jdeps and Deprecations with jdeprscan
+  - Verifying Frameworks, Libraries, Annotation Processors, and Agents Support Class-File 68
+  - Auditing Removed, Obsolete, or Default-Changed JVM Flags
+  - Assessing Impact of Security Manager, JNI, Unsafe, and Platform Transitions
+  - Reviewing GTK2 Removal and Legacy Time Zone Identifier Changes
+  - Designing Regression Tests for Locale, TLS, Serialization, and Exception Handling
+  - Establishing Startup, Latency, Throughput, and Footprint Baselines Before Upgrading
+  - Rolling Out Incrementally, Monitoring Metrics, and Preparing Rollback
+- level1: Java 24 Capstone Practice
+  level2:
+  - Building a Console Utility Using Simple Source Files and Module Import Preview
+  - Building a Data Processing Pipeline with Built-In and Custom Gatherers
+  - Writing a Tool to Read, Generate, and Transform Class Files Using the Standard API
+  - Organizing I/O Tasks with Virtual Threads, StructuredTaskScope, and ScopedValue
+  - Experimenting with KDF, ML-KEM, and ML-DSA Using Sample Data and Verification Checks
+  - Designing Startup Experiments with AOT Cache and jlink-Linked Images
+  - Comparing GC Configurations with Compact Object Headers on Controlled Workloads
+  - Self-Assessing Decisions Across Standard, Preview, Incubator, and Experimental Features

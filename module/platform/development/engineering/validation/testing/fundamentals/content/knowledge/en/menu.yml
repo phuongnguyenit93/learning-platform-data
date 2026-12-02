@@ -1,0 +1,342 @@
+menu:
+- level1: Testing Landscape
+  level2:
+  - What Software Testing Is and Why Software Needs Verification
+  - From User Needs to Actual Product Behavior
+  - 'Mental Model: Subject, Conditions, Actions, Observations, and Conclusions'
+  - Goals of Testing Across Development and Operations
+  - Distinguishing Testing from Merely Running a Program
+  - What Evidence Testing Provides for Decision Makers
+  - Relationship Among Requirements, Source Code, Tests, and Deliverables
+  - Inherent Limits of a Finite Set of Test Cases
+  - Learning Path from Terminology to Writing Your Own Tests
+- level1: Quality and Risk
+  level2:
+  - Software Quality from User, Business, and Engineering Perspectives
+  - Functional Correctness and Non-Functional Quality Attributes
+  - Distinguishing Quality Assurance, Quality Control, and Testing
+  - 'Product Risk: Likelihood and Impact'
+  - Project Risk and How It Differs from Product Risk
+  - Linking Risk Areas to Testing Objectives and Scope
+  - Costs of Defect Detection, Defect Fixing, and Defect Prevention
+  - Residual Risk After Testing and Communicating Uncertainty
+- level1: Errors and Defects
+  level2:
+  - Distinguishing Human Error, Software Defect, and Observed Failure
+  - Root Causes and Causal Chains from Mistake to Failure
+  - Defects in Requirements, Design, Source Code, and Configuration
+  - Why a Defect May Not Manifest on Every Execution
+  - Data, State, and Environment Conditions That Trigger Failures
+  - Separating Product Defects from Bugs in Test Code or Test Data
+  - Distinguishing Testing, Root-Cause Debugging, and Bug Fixing
+  - Role of Confirmation Testing and Recurrence Prevention
+- level1: Verification and Validation
+  level2:
+  - 'Verification: Checking the Product Against Specifications'
+  - 'Validation: Checking Fitness for Intended Use'
+  - How a Spec-Compliant Feature Can Still Miss User Needs
+  - Evidence of Technical Conformance vs. Evidence of User Value
+  - Stakeholder Roles in Validating Outcomes
+  - Relationship Between Acceptance Testing and Validation Goals
+  - Distinguishing Product Validation from Input Data Validation
+  - Combining Verification and Validation Within the Same Feedback Loop
+- level1: Testing Principles
+  level2:
+  - Testing Shows the Presence of Defects, Not Their Absence
+  - Why Exhaustive Testing of All Combinations Is Usually Impossible
+  - Early Testing and Fast Feedback in the Development Lifecycle
+  - Defect Clustering and Observing High-Risk Hotspots
+  - Why Test Suites Must Evolve as Products and Knowledge Change
+  - Context-Dependent Testing Driven by Purpose
+  - Absence-of-Errors Fallacy When a Bug-Free Product Misses Needs
+  - Applying Testing Principles When Designing and Interpreting Tests
+- level1: Test Subjects and Basis
+  level2:
+  - 'Test Subject: Function, Component, Service, System, or Product'
+  - Defining Boundaries of the System Under Test
+  - 'Test Basis: Requirements, Contracts, Models, and Documentation'
+  - Distinguishing Test Conditions, Test Cases, and Test Procedures
+  - Inputs, Outputs, State, and Side Effects to Observe
+  - Internal Dependencies, External Systems, and Touchpoints
+  - Spotting Unverified Assumptions in the Test Basis
+  - Defining In-Scope and Out-of-Scope Testing Boundaries
+- level1: Requirements and Criteria
+  level2:
+  - Reading Requirements from a Verifiable-Behavior Perspective
+  - Detecting Ambiguous, Incomplete, or Conflicting Requirements
+  - Concrete Examples for Shared Requirement Understanding
+  - Acceptance Criteria and Their Link to Expected Results
+  - Preconditions, Postconditions, and Business Rules
+  - Happy Paths, Alternative Flows, and Invalid Input Scenarios
+  - Ensuring Quality Requirements Have Measurable or Observable Criteria
+  - Distinguishing Feature Acceptance Criteria from Test Exit Criteria
+  - Tracing Requirements to Test Conditions and Verification Evidence
+  - Clarifying Requirements Before Guessing Expected Outcomes
+- level1: Testing Process
+  level2:
+  - Overview of Activities and Artifacts in a Testing Process
+  - Planning Around Objectives, Scope, and Resources
+  - Monitoring, Comparing Progress, and Adapting Test Activities
+  - Analyzing the Test Basis to Identify What to Verify
+  - Designing Test Cases and Determining Expected Outcomes
+  - Preparing Test Data, Procedures, Tools, and Environments
+  - Executing Tests, Recording Outcomes, and Collecting Evidence
+  - Analyzing Discrepancies, Reporting Issues, and Communicating Conclusions
+  - Completing Testing, Archiving Outputs, and Capturing Lessons Learned
+  - Iterating or Running Test Activities in Parallel Based on Context
+- level1: Roles and Collaboration
+  level2:
+  - Testing Responsibilities of Developers, Testers, and Business Stakeholders
+  - Quality as a Shared Responsibility Across the Team
+  - 'Independence in Testing: Benefits and Limitations'
+  - Critical Thinking, Questioning, and Avoiding Confirmation Bias
+  - Discussing Defects Using Concrete Evidence and Product Behavior
+  - Collaborating to Clarify Requirements Before Writing Code and Tests
+  - Sharing Understanding of Risk, Scope, and Verification Limits
+  - Incorporating User and Operational Feedback into Improvement Loops
+- level1: Testing in the SDLC
+  level2:
+  - Relationship Between Development Activities and Testing Activities
+  - Testing in Sequential and V-Model Lifecycles
+  - Testing in Iterative and Incremental Development
+  - Testing in Agile and the Role of Short Feedback Loops
+  - Shifting Left and What Can Be Verified Before Running Code
+  - Learning from Operations and Post-Deployment Feedback
+  - Distinguishing Pre-Release Testing from Production Observability
+  - 'TDD, ATDD, and BDD: Foundational Goals and Relationships'
+  - The Cycle of Coding, Getting Feedback, and Improving Design
+- level1: Static and Dynamic Testing
+  level2:
+  - 'Static Testing vs. Dynamic Testing: Executing vs. Inspecting Artifacts'
+  - Reviewing Requirements, Designs, Source Code, and Test Cases
+  - Issues Detectable Before Running the Program
+  - Informal Reviews, Walkthroughs, Technical Reviews, and Inspections
+  - Preparation, Independent Reading, Discussion, and Follow-Up in Reviews
+  - Automated Static Analysis and Limits of Rule-Based Checks
+  - Dynamic Testing and Observing Behavior Under Concrete Conditions
+  - Combining Static Evidence with Execution Evidence
+  - Separating Syntax Checks and Tool Warnings from Fitness Conclusions
+- level1: Test Levels and Scope
+  level2:
+  - Distinguishing Test Levels, Scope, and Objectives
+  - Component/Unit Testing and Unit Boundaries
+  - Component Integration Testing and Internal Interactions
+  - System Testing for Whole-Product Behavior
+  - System Integration Testing with External Systems
+  - Acceptance Testing from Stakeholder Perspectives
+  - End-to-End (E2E) Testing Across Full User Journeys
+  - Separating Functional Scope from Test Resource Footprint
+  - How Entry Criteria, Subjects, and Environments Shift Across Levels
+  - Combining Test Levels to Gather Complementary Evidence for One Requirement
+  - Avoiding Equating Every HTTP or Database Test with One Fixed Level
+- level1: Test Types
+  level2:
+  - Test Types and How They Differ from Test Levels
+  - 'Functional Testing: Behaviors and Business Rules'
+  - 'Non-Functional Testing: Quality Characteristics to Evaluate'
+  - Performance Testing for Speed, Load, and Resource Usage
+  - Reliability Testing for Resilience, Availability, and Recovery
+  - Security Testing and Protected Access Behaviors
+  - Usability and Accessibility Testing for Users
+  - Compatibility Testing Across Environments, Versions, and Platforms
+  - Contract Testing Between Providers and Consumers
+  - How One Scenario Can Provide Evidence for Multiple Quality Attributes
+  - Limits of Inferring One Quality Characteristic from Another Test Type
+- level1: Test Run Purposes
+  level2:
+  - Confirmation Testing vs. Regression Testing
+  - Change-Impact Analysis to Identify Potentially Affected Areas
+  - Smoke Testing to Quickly Verify Build Usability
+  - Aligning on the Definition of Sanity Testing Within Each Team
+  - Verifying New Features Alongside Preserved Existing Behavior
+  - Maintenance Testing When Configurations, Environments, or Libraries Change
+  - Re-Running a Test Case and the Role of Reproduction Conditions
+  - Why Legacy Regression Suites Must Be Reviewed and Augmented
+- level1: Test Cases and Suites
+  level2:
+  - A Test Case as a Targeted Verification Check
+  - Naming, Identifiers, and Traceability of Test Cases
+  - Preconditions and Required Initial State
+  - Input Data and Execution Steps
+  - Expected Results, Actual Results, and Comparison Basis
+  - Postconditions and Checking Side Effects
+  - Abstract Test Cases vs. Concrete Data-Populated Test Cases
+  - Test Procedures, Scenarios, and Test Suites
+  - Grouping Cases by Objective, Scope, or Quality Attribute
+  - Writing Just-Enough Detail for Others to Understand and Reproduce
+- level1: Test Oracles
+  level2:
+  - 'Test Oracle: Deciding Whether an Observed Result Is Right or Wrong'
+  - Using Specs, Approved Examples, and Business Rules as Oracles
+  - Reference Models or Calculations Independent of the Code Under Test
+  - Domain Experts and User Feedback When Specifications Are Incomplete
+  - Comparing Against Prior Versions and Limits of Golden-Master Approaches
+  - Checking Invariant Properties When Enumerating Exact Outputs Is Hard
+  - Distinguishing Unknown Expected Results from Actual Product Bugs
+  - Avoiding Copying the Algorithm Under Test to Compute Expected Results
+  - False Positives and Real Bugs Missed by Weak Oracles
+  - Sufficient Evidence for a Conclusion vs. Unobserved Behavior
+- level1: Test Design Thinking
+  level2:
+  - Designing from External Behavior, Code Structure, and Experience
+  - Equivalence Partitioning to Select Representative Inputs
+  - Boundary Value Analysis for Edge-Case Bugs
+  - Decision Tables for Rules Combining Multiple Conditions
+  - State Transition Models and Allowed vs. Forbidden Transitions
+  - Testing Normal Flows, Exception Flows, and Recovery Paths
+  - 'Statements, Branches, and Paths: White-Box Code Structure Views'
+  - Error Guessing from Experience and Product History
+  - 'Exploratory Testing: Combining Learning, Design, and Execution'
+  - Checklists and Guiding Questions Organized by Risk Area
+  - Bounding Test Counts via Justified Representatives Instead of Arbitrary Picks
+  - Identifying Untested Combinations
+- level1: Test Data
+  level2:
+  - Role of Data in Triggering and Observing Behavior
+  - Valid, Invalid, Missing, and Excessive Inputs
+  - Empty Values, null, Extremes, and Data-Type Boundaries
+  - Cross-Field Relationships and Business Constraints
+  - Data for Pre-Existing States and Multi-Step Workflows
+  - Generating Synthetic Data Instead of Depending on Production Copies
+  - Masking Sensitive Data and Restricting Access
+  - Static Data, Generated Data, and Reproducibility
+  - Isolating Per-Test Data and Planning Cleanup
+  - Saving Seeds or Failing Inputs for Re-Execution
+- level1: Environments and Isolation
+  level2:
+  - 'Test Environment Components: Software, Configuration, and Resources'
+  - Differences Across Development, Test, and Production Environments
+  - Choosing Necessary Fidelity Based on Test Objectives
+  - Setting Up Initial State and Restoring After Execution
+  - Shared Resources and Execution-Order Dependency Risks
+  - Isolating Files, Data, Network Ports, and Test Accounts
+  - Network Dependencies, External Services, and Uncontrolled Factors
+  - Environment Readiness vs. Product Acceptance
+  - Separating Infrastructure Failures from Behavioral Failures Under Test
+  - Recording Configuration So Others Can Reproduce Outcomes
+- level1: Test Doubles
+  level2:
+  - What Test Doubles Are and Why Real Dependencies Are Sometimes Substituted
+  - 'Dummy: Objects Passed Solely to Satisfy Signatures'
+  - 'Stub: Returning Pre-Configured Responses'
+  - 'Fake: Simplified Working Implementations for Testing'
+  - 'Spy and Mock: Observing or Verifying Interactions'
+  - State Verification vs. Interaction Verification
+  - Choosing Real Dependencies vs. Test Doubles Based on Objectives
+  - Risks of Simulations Diverging from Real Contracts or Coupling to Internals
+  - Identifying Missing Evidence When Tests Rely on Test Doubles
+- level1: Assertions and Observation
+  level2:
+  - What Assertions Are and How They Connect to Expected Results
+  - Executing a Code Path vs. Verifying Its Behavior
+  - Comparing Values, Collections, and Data Structures Meaningfully
+  - Asserting Expected Exceptions and Observable Error Details
+  - Verifying State Changes, Side Effects, and Meaningful Interactions
+  - Floating-Point Tolerances and Time Comparison Rules
+  - Writing Assertions Clear Enough to Pinpoint Failures
+  - Framework Assertions vs. the Java assert Keyword
+  - Assumptions and Conditions Under Which a Test Cannot Proceed
+  - Avoiding Conclusive-Looking Tests with No Assertions or Always-Passing Checks
+- level1: Test Structure
+  level2:
+  - Arrange-Act-Assert for Separating Setup, Execution, and Verification
+  - Given-When-Then for Expressing Behavior-Driven Scenarios
+  - Focused Verification Goals with Appropriate Assertion Counts
+  - Naming Tests to Express Preconditions and Expected Outcomes
+  - Fixtures, Setup Steps, and Teardown Steps
+  - Keeping Tests Independent of Execution Order and Other Tests
+  - Parameterizing Cases Sharing the Same Behavioral Structure
+  - Balancing Test Helper Reuse Against Readability
+  - Avoiding Complex Conditional Logic That Obscures What Is Being Verified
+  - Separating Public Behavior from Volatile Implementation Details
+- level1: Manual and Automated Testing
+  level2:
+  - How Manual Testing and Automated Testing Serve Different Goals
+  - Automating Execution vs. Automating Judgment
+  - Repetitive Scenarios That Benefit Most from Automation
+  - Human Strengths in Exploration, Learning, and UX Evaluation
+  - Costs of Building, Running, and Maintaining Automated Tests
+  - Reusing Test Data, Environments, and Evidence
+  - Why Automation Cannot Turn a Poorly Designed Test into a Valuable One
+  - Choosing Automation Depth Based on Risk and Observability
+- level1: Testability
+  level2:
+  - Testability and Its Relationship to Software Design
+  - Controllability of Inputs, Time, and Internal State
+  - Observability of Outcomes, Side Effects, and Errors
+  - Explicit Dependencies for Defining Clear Test Boundaries
+  - Separating Pure Business Logic from I/O and External Resources
+  - Dependency Seams and Limits of Relying Only on Mocks
+  - Designing for Observable Behavior Without Exposing Arbitrary Internals
+  - Using Hard-to-Write Tests as Feedback to Revisit Design
+- level1: Stability and Reliability
+  level2:
+  - Determinism and Repeatability of Tests
+  - 'Flaky Tests: Outcomes Changing When Relevant Conditions Are Uncontrolled'
+  - Clocks, Time Zones, Locales, and Time-Sensitive Data
+  - Randomness, Seeds, and Preserving Failing Inputs
+  - Shared State and Execution-Order Dependencies
+  - Threads, Async Tasks, and False Assumptions About Completion Timing
+  - Networks, External Resources, and Limits of Fixed Sleeps
+  - Why Passing on Retry Does Not Explain the Prior Failure
+  - Separating Test Flakiness Debugging from Product Defect Triage
+- level1: Results and Defect Reporting
+  level2:
+  - Distinguishing Passed, Failed, Blocked, and Not Run Statuses
+  - Why Skipped or Aborted Tests Do Not Provide Passing Evidence
+  - Comparing Actual Results Against Expected Results and Assumptions
+  - Separating Assertion Failures, Setup Errors, and Tool Failures
+  - Recording Reproduction Steps, Data, Versions, and Environments
+  - Writing Bug Titles That Describe Observed Behavior
+  - Expected Results, Actual Results, and Supporting Evidence
+  - Why Severity and Priority Represent Two Different Dimensions
+  - Defect Lifecycle and Post-Fix Confirmation
+  - Communicating Non-Reproducible Bugs or Unsettled Requirements
+  - Distinguishing Evidence-Backed Conclusions from Root-Cause Hypotheses
+- level1: Coverage and Metrics
+  level2:
+  - Tying Coverage Metrics to Specific Artifacts or Criteria
+  - Requirements Coverage, Business Rule Coverage, and Risk Coverage
+  - Statement Coverage and Branch Coverage
+  - Why Executing Code Lines Does Not Guarantee Correctness Verification
+  - Pass Rates and Limits of Interpreting Raw Percentages
+  - Escaped Defects, Feedback Time, and Suite Stability
+  - Mutation Testing for Evaluating Test Defect-Detection Strength
+  - Tracing Uncovered or Unexecuted Requirements
+  - Avoiding Using Test Counts, Assertion Counts, or Coverage as Sole Targets
+  - Reporting What Was Verified Alongside What Remains Unknown
+- level1: Balancing Scope
+  level2:
+  - Prioritizing Scenarios by Impact, Likelihood, and Recent Changes
+  - Fast Feedback vs. Execution Environment Fidelity
+  - The Test Pyramid as a Reference Model
+  - Why a Fixed Unit/Integration/E2E Ratio Does Not Fit Every System
+  - Blind Spots When Relying Only on Tiny Unit Tests or Only on E2E Tests
+  - Combining Test Scopes to Catch Bugs and Pinpoint Root Causes
+  - Prioritizing Cases vs. Claiming Unprioritized Areas Are Safe
+  - Entry Criteria, Exit Criteria, and Risk-Acceptance Decisions
+  - Knowing When to Deepen Strategy, Design, or Specialized Testing Skills
+- level1: Tools and Integration
+  level2:
+  - Distinguishing Test Frameworks, Runners, Assertion Libraries, and Reporters
+  - Moving from Small Java Checks to JUnit Tests
+  - Role of Build Tools in Compiling and Executing Tests
+  - Test Discovery and the Risk of Green Builds Running Zero Tests
+  - Integrating Tests into Rapid Feedback on Code Changes
+  - Logs, Stack Traces, and Reports for Reproduction and Localization
+  - Versioning Test Code Alongside Product Code
+  - Roles of IDEs, CI, and Runtime Environments in Interpreting Results
+  - Limits of Tooling When Requirements, Oracles, or Scope Are Wrong
+- level1: Capstone Practice
+  level2:
+  - Turning a Simple Pricing Requirement into Testable Acceptance Criteria
+  - Finding Missing or Conflicting Conditions in a Specification
+  - Distinguishing Error, Defect, and Failure Through a Concrete Example
+  - Designing Representative Cases for Normal, Boundary, and Invalid Data
+  - Determining Expected Results via an Implementation-Independent Oracle
+  - Structuring a Test Using Arrange-Act-Assert
+  - Comparing Tests with Real Dependencies vs. Test Doubles
+  - Creating a False-Pass or Missed-Bug Scenario to Audit Assertions
+  - Writing a Reproducible Bug Report and Confirming the Fix
+  - Interpreting Reports of Passed, Skipped, and Unverified Scope
+  - Explaining Coverage, Residual Risk, and Limits of the Built Test Suite

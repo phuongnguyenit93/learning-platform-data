@@ -1,0 +1,288 @@
+menu:
+- level1: Overview
+  level2:
+  - What a Domain Model Is and Which Problems It Solves
+  - How the Business Domain, Model, and Software Relate to Each Other
+  - Why a Model Is Always Selective Rather Than a Full Copy of Reality
+  - Distinguishing the Domain Model from Screens, APIs, and Databases
+  - Distinguishing Conceptual, Software Design, and Persistence Perspectives
+  - Foundational Terminology Introduced During Modeling
+  - Learning Path Through a Scoped Ordering Problem
+- level1: Understanding the Domain
+  level2:
+  - Identifying the Problem to Solve and Desired Outcomes
+  - Identifying Users, Domain Experts, and Stakeholders
+  - Learning Current Workflows Before Proposing Software Structure
+  - Gathering Goals, Policies, Exceptions, and Operational Limits
+  - Distinguishing Real Needs from Pre-Proposed Solutions
+  - Distinguishing Observed Facts from Unverified Assumptions
+  - Preparing Clarifying Questions for Ambiguous Situations
+  - Validating Understanding with Authoritative Domain Stakeholders
+- level1: Model Scope
+  level2:
+  - Determining What Is In Scope and Out of Scope for the Problem
+  - Choosing a Modeling Perspective Based on Intended Use
+  - Limiting Detail to What Is Needed for a Design Decision
+  - Identifying Inputs, Outputs, and External Systems
+  - Distinguishing System Boundaries from a Domain Concept Boundary
+  - Documenting Assumptions, Applicability Conditions, and Open Questions
+  - Preventing the Model from Expanding into Unrequested Workflows
+- level1: Domain Language
+  level2:
+  - Building a Glossary from How Domain Practitioners Communicate
+  - Naming Concepts by Meaning Rather Than Data Type
+  - Identifying Synonyms and Overloaded Terms
+  - Distinguishing Roles, States, and Object Types in Naming
+  - Defining Terms with Concrete Examples and Counterexamples
+  - Keeping Names Consistent Across Docs, Diagrams, Code, and Tests
+  - Resolving Terminology Differences Across Departments
+- level1: Domain Discovery
+  level2:
+  - Interviewing with Concrete Scenarios Instead of Asking Only for Data Lists
+  - Observing Workflows and Collecting Forms and Sample Data
+  - Tracing a Case from Start to Completion
+  - Finding Edge Cases, Rejected Cases, and Manual Workarounds
+  - Comparing Described Policies Against Actual Operations
+  - Facilitating Joint Workshops to Resolve Disagreements
+  - Synthesizing Evidence and Tracing Sources for Each Conclusion
+- level1: Usage Scenarios
+  level2:
+  - Describing Actors, Goals, and Preconditions of a Scenario
+  - Writing the Happy Path with Observable Steps
+  - Adding Alternative Flows and Failure Cases
+  - Distinguishing User Actions from Business Decisions
+  - Specifying Preconditions and Postconditions After an Operation
+  - Using Concrete Data Examples to Clarify Requirements
+  - Linking Scenarios to Acceptance Criteria and Open Questions
+- level1: Domain Concepts
+  level2:
+  - Finding Candidate Concepts from Scenarios, Data, and Rules
+  - Distinguishing Domain Concepts from UI or Technical Details
+  - Defining the Meaning and Responsibility of Each Concept
+  - Distinguishing Attributes, Separate Objects, and Derived Values
+  - Choosing an Appropriate Level of Abstraction for the Problem
+  - Classifying Objects with Identity vs. Objects Distinguished by Value
+  - Eliminating Duplicate Concepts or Concepts Without a Clear Role
+  - Testing the Model Against Realistic Domain Stories
+- level1: Identity
+  level2:
+  - Identifying Objects That Must Be Tracked Over Time
+  - Distinguishing Business Identifiers from Technical Identifiers
+  - Distinguishing Stable Identity from Mutable Attributes
+  - Defining the Uniqueness Scope of an Identifier
+  - Clarifying Whether Two Records Represent the Same Object
+  - Handling Creation, Re-Identification, Merging, and Retirement of Objects
+  - Preserving Identity Semantics When Data Crosses Multiple Systems
+- level1: Value Objects
+  level2:
+  - Recognizing Values That Do Not Need a Separate Identity Lifecycle
+  - Grouping Attributes That Together Express One Business Meaning
+  - Defining Equality Based on Component Values
+  - Keeping Value Objects Valid from the Moment of Creation
+  - Preferring Immutability When Appropriate for Usage
+  - Replacing the Whole Value Instead of Mutating Individual Parts
+  - Distinguishing Normalized Values from Raw Input That Must Be Kept
+  - Avoiding Raw Strings or Primitives for Every Important Concept
+- level1: Attributes and Data
+  level2:
+  - Selecting Attributes Based on Business Questions to Answer
+  - Distinguishing Required, Optional, Unknown, and Not-Applicable Data
+  - Distinguishing Entered, Computed, and Copied Values
+  - Defining Units of Measure, Value Domains, and Precision
+  - Specifying Default Values and the Meaning of Missing Data
+  - Avoiding Multiple Representations of the Same Fact Without Sync Rules
+  - Identifying the Authoritative Source When Data Is Aggregated from Multiple Places
+- level1: Relationships
+  level2:
+  - Defining the Meaning of Relationships Between Concepts
+  - Specifying Cardinality and Optionality at Each End
+  - Distinguishing Ownership Relationships from Reference Associations
+  - Modeling Relationships with Their Own Attributes via Intermediate Concepts
+  - Defining the Lifecycle of Component Objects
+  - Evaluating Navigation Direction Instead of Defaulting to Bidirectional Links
+  - Distinguishing Type Inheritance from Business Classification
+  - Choosing Object Composition When Inheritance Is Unsuitable
+- level1: Behavior and Responsibilities
+  level2:
+  - Finding Behaviors from Verbs and Decisions in Domain Scenarios
+  - Placing Behavior Close to the Data and Rules It Must Protect
+  - Distinguishing Domain Behavior from Plain Attribute Reads and Writes
+  - Designing Intent-Revealing Operations Like Confirm, Cancel, or Change Address
+  - Identifying Collaborating Objects to Complete an Operation
+  - Distinguishing Workflow Coordination from Business Decisions
+  - Avoiding God Manager Objects That Hold Every Behavior
+  - Keeping Object Interfaces Small and Meaningful to Callers
+- level1: Rules and Invariants
+  level2:
+  - Distinguishing Business Rules, Data Constraints, and Technical Requirements
+  - Expressing Rules with Clear Condition-and-Outcome Statements
+  - Identifying Invariants That Must Hold Throughout an Object's Lifecycle
+  - Distinguishing General Invariants from Single-Operation Preconditions
+  - Determining Where Each Rule Is Checked and Enforced
+  - Building Decision Tables for Rules with Multiple Conditions
+  - Clarifying Precedence When Multiple Policies Apply Simultaneously
+  - Validating Rules Using Valid Examples and Counterexamples
+  - Managing Rules That Change by Version or Effective Period
+- level1: State and Lifecycle
+  level2:
+  - Identifying States Based on Differences in Business Behavior
+  - Distinguishing States, Technical Flags, and Derived Outcomes
+  - Describing Initial States, Terminal States, and Valid Transitions
+  - Attaching Trigger Events and Guard Conditions to Each Transition
+  - Clarifying Behavior When an Operation Is Invalid in the Current State
+  - Distinguishing Cancellation, Deletion, Archival, and Deactivation
+  - Handling Reversible States and Irreversible Terminal States
+  - Avoiding Multiple Flags That Create Nonsensical State Combinations
+- level1: Business Time
+  level2:
+  - Distinguishing Instants, Business Dates, Durations, and Effective Intervals
+  - Identifying the Meaningful Time Zone for Each Rule
+  - Distinguishing When an Event Occurred from When the System Recorded It
+  - Defining Inclusive or Exclusive Boundaries of Time Intervals
+  - Handling Expiration, Scheduling, and Future-Effective Changes
+  - Preserving History When Business Data Changes Over Time
+  - Modeling Current Time as a Controllable Input
+- level1: Money and Quantities
+  level2:
+  - Pairing Monetary Amounts with Currency Units
+  - Choosing Precision and Rounding Rules According to Business Policy
+  - Distinguishing Unit Price, Line Total, Discount, Tax, and Grand Total
+  - Defining Calculation Order When Operation Sequence Affects Results
+  - Representing Quantities Together with Their Units of Measure
+  - Handling Unit Conversions and Values That Cannot Be Directly Compared
+  - Distinguishing Frozen Transaction Prices from Current Catalog Prices
+  - Checking Discrepancies Caused by Rounding and Allocation
+- level1: Domain Events
+  level2:
+  - Recognizing Occurrences That Matter to the Business
+  - Distinguishing Action Requests from Completed Events
+  - Naming Events After What Has Already Happened
+  - Selecting Data to Record So the Event Is Self-Explanatory
+  - Linking Events to State Transitions and Business Decisions
+  - Distinguishing Business History from Technical Logs
+  - Keeping the Event Model Independent of Messaging Transport Choices
+- level1: Boundaries and Ownership
+  level2:
+  - Determining Who Has Authority to Mutate Business Data
+  - Grouping Data and Behavior Needed Together to Protect an Invariant
+  - Keeping External Callers Interacting Through Valid Operations of the Owner
+  - Distinguishing Object References from Permission to Modify That Object
+  - Identifying Rules Inside vs. Outside a Consistency Boundary
+  - Clarifying When the Same Term Carries Different Meanings Across Scopes
+  - Protecting the Internal Model from Being Dictated by External System Structures
+  - Identifying Points Needing Further Discussion Before Splitting a Model
+- level1: Representing the Model
+  level2:
+  - Choosing Diagrams Based on the Question to Clarify
+  - Drawing Conceptual Diagrams with Names, Attributes, and Relationships
+  - Representing Multiplicity, Ownership, and Inheritance in UML When Appropriate
+  - Drawing State Diagrams to Verify Lifecycles
+  - Drawing Sequence Diagrams to Verify Responsibility Allocation
+  - Using Decision Tables for Multi-Branch Policies
+  - Distinguishing Class Diagrams, Process Diagrams, and Data Diagrams
+  - Keeping Diagrams Small Enough for Discussion Without Showing Every Code Detail
+- level1: From Model to Java
+  level2:
+  - Mapping Concepts to Meaningful Classes or Data Types
+  - Representing Entities and Value Objects in Java
+  - Using Constructors or Factory Methods to Guarantee Valid Data
+  - Choosing Enums for Closed Value Sets When Appropriate
+  - Using Records for Value Data and Understanding Shallow Immutability Limits
+  - Defining equals and hashCode According to Each Object Kind's Semantics
+  - Controlling Mutability and Not Exposing Internal Collections
+  - Writing Methods Around Domain Behavior Instead of Exposing Arbitrary Setters
+- level1: Model Separation
+  level2:
+  - Distinguishing the Domain Model from API Exchange Data
+  - Distinguishing the Domain Model from Persistence Structures
+  - Distinguishing the Domain Model from Screen and Reporting Data
+  - Mapping External Data into Domain-Meaningful Types
+  - Keeping Business Rules Free of Direct Dependencies on Controllers and UI
+  - Separating Use-Case Orchestration from Core Behavior When Needed
+  - Evaluating When a Simple Representation Can Be Shared
+- level1: Persistence
+  level2:
+  - Translating a Conceptual Model into Data Design Without Conflating the Two
+  - Mapping Identities, Value Objects, and Relationships into Storage
+  - Distinguishing Database Constraints from Rules in the Model
+  - Reconstituting Objects from Stored Data While Preserving Invariants
+  - Handling Legacy Data That No Longer Satisfies New Rules
+  - Distinguishing Current-State Storage from Change History Storage
+  - Keeping the Model Testable Without Requiring a Database Connection
+- level1: Data Consistency
+  level2:
+  - Identifying Data That Must Change Together to Stay Business-Valid
+  - Choosing Transaction Boundaries from Invariants Requiring Protection
+  - Identifying Contention When Concurrent Requests Modify the Same Object
+  - Distinguishing Pre-Operation Checks from Write-Time Correctness Guarantees
+  - Recognizing the Need for Version Control and Conflict Handling
+  - Defining How Duplicate Requests Are Handled by Business Semantics
+  - Clarifying Cases Where Sync Latency Across Model Parts Is Acceptable
+  - Recognizing Limits of an Object Model Under Distributed Requirements
+- level1: Business Errors
+  level2:
+  - Distinguishing Invalid Input, Rejected Operations, and Technical Failures
+  - Naming Errors After the Violated Rule
+  - Choosing Return Results or Exceptions Matching the Operation Contract
+  - Keeping Objects in a Valid State When an Operation Fails
+  - Determining Information to Return So Users Can Correct Their Request
+  - Avoiding UI Validation as the Sole Enforcer of Business Rules
+  - Distinguishing Retryable Errors from Requests Requiring Data Changes
+- level1: Model Validation
+  level2:
+  - Walking Through Scenarios with Domain-Knowledgeable Stakeholders
+  - Checking Valid Examples, Exceptions, and Boundary Values
+  - Checking the Model Against Agreed Terminology and Rules
+  - Testing Domain Behavior with Small Data Independently of Infrastructure
+  - Testing Invariants Across Operation Sequences Instead of Single Methods Alone
+  - Testing Equality and Normalization of Value Objects
+  - Checking Lifecycles with an Operation-and-State Matrix
+  - Identifying Unknowns Instead of Treating Drawn Diagrams as Final Truth
+- level1: Evolving the Model
+  level2:
+  - Recognizing Signals That the Model No Longer Reflects the Business Accurately
+  - Clarifying Terminology Changes Before Changing Code Structure
+  - Splitting or Merging Concepts by Responsibility and Lifecycle
+  - Assessing Impact on Rules, Scenarios, Data, and Interfaces
+  - Preserving Verified Behavior with Tests During Refactoring
+  - Planning Data Migration and Compatibility When Needed
+  - Recording Decisions and Reviewing the Model After Each Significant Change
+- level1: Design Choices
+  level2:
+  - Comparing Data-Centric Models with Behavioral Models
+  - Recognizing When Simple Procedural Logic Fits the Problem
+  - Evaluating Abstraction Cost Against Domain Complexity
+  - Avoiding Classes or Patterns Added Merely for Architectural Form
+  - Evaluating Understandability, Testability, and Changeability of the Model
+  - Distinguishing Domain Modeling Fundamentals from Full Domain-Driven Design
+  - Recognizing When to Study Subdomains, Bounded Contexts, and Aggregates Further
+- level1: Common Pitfalls
+  level2:
+  - Starting from Database Tables and Treating Them as the Entire Domain Model
+  - Turning Every Noun in Requirements into a Class
+  - Using Generic Technical Names That Lose Business Meaning
+  - Merging Different Meanings into One Shared Object
+  - Letting Public Setters and Exposed Collections Break Invariants
+  - Modeling Every Real-World Detail Even When Unused by the Problem
+  - Using Inheritance Merely to Reuse Attributes
+  - Keeping the Same Concept in Multiple Places Without Clear Ownership
+  - Ignoring Exceptions and Modeling Only the Happy Path
+- level1: Model Documentation
+  level2:
+  - Organizing the Model's Glossary, Scope, and Assumptions
+  - Linking Concepts to Corresponding Scenarios and Rules
+  - Recording Decisions, Rationale, and Considered Alternatives
+  - Storing Diagrams Together with Verifiable Examples
+  - Marking Confidence Levels and Open Questions for Domain Stakeholders
+  - Updating Documentation Alongside Changes to Code and Rules
+- level1: Capstone Practice
+  level2:
+  - Gathering Requirements for a Clearly Scoped Ordering Problem
+  - Building a Glossary and Describing Place, Confirm, and Cancel Order Scenarios
+  - Identifying Order, Order Line, Product ID, and Shipping Address
+  - Modeling Frozen Prices, Quantities, and Total Calculation Rules
+  - Designing the Order Lifecycle and Valid Operations Matrix
+  - Allocating Responsibilities to Protect Agreed Invariants
+  - Writing the Java Model and a Framework-Independent Test Suite
+  - Introducing a Business Change to Test Model Adaptability
+  - Reviewing the Model Using Diagrams, Code, Examples, and Domain Feedback

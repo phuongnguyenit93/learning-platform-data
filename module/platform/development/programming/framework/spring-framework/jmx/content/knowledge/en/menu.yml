@@ -1,391 +1,391 @@
 menu:
-- level1: Mô hình tư duy
+- level1: JMX Mental Model
   level2:
-  - JMX giải quyết bài toán quản trị, giám sát và điều khiển ứng dụng Java như thế nào?
-  - Spring Framework bổ sung những khả năng gì trên nền JMX?
-  - 'Bốn năng lực chính: đăng ký MBean, kiểm soát giao diện, truy cập từ xa và tạo proxy'
-  - Luồng từ bean Spring đến MBeanServer và công cụ quản trị
-  - Phân biệt MBean, bean Spring, endpoint và chỉ số ứng dụng
-  - Quản trị trạng thái với đọc thuộc tính, ghi thuộc tính và gọi operation
-  - Đưa khả năng quản trị ra ngoài ứng dụng mà không làm mã miền phụ thuộc JMX
-  - Khi nào JMX phù hợp hơn HTTP endpoint hoặc hệ thống metrics?
-  - Ranh giới giữa quan sát, chẩn đoán và điều khiển thay đổi trạng thái
-  - Lộ trình học từ JMX nền tảng đến cấu hình Spring và truy cập từ xa
-- level1: JMX nền tảng
+  - How JMX solves management, monitoring, and control of Java applications
+  - What capabilities Spring Framework adds on top of JMX
+  - 'Four core capabilities: MBean registration, interface control, remote access, and proxying'
+  - Flow from Spring beans to MBeanServer and management tools
+  - Distinguishing MBeans, Spring beans, endpoints, and application metrics
+  - Managing state via reading attributes, writing attributes, and invoking operations
+  - Exposing management controls outside the app without coupling domain code to JMX
+  - When JMX fits better than HTTP endpoints or metrics systems
+  - Boundary between observation, diagnostics, and state-mutating control
+  - Learning path from JMX fundamentals to Spring configuration and remote access
+- level1: JMX Fundamentals
   level2:
-  - Java Management Extensions gồm những thành phần nào?
-  - MBeanServer như một registry và điểm thực thi quản trị
-  - ObjectName, domain, key property và định danh MBean
-  - Attribute, operation, constructor và notification trong MBeanInfo
-  - Standard MBean và quy ước tên giao diện quản lý
-  - MXBean và cách ánh xạ kiểu dữ liệu mở rộng
-  - DynamicMBean và mô tả giao diện được tạo lúc chạy
-  - Model MBean và metadata cho khả năng quản trị nâng cao
-  - Open MBean và các kiểu dữ liệu mở rộng chuẩn
-  - Phân biệt management interface với lớp cài đặt
-  - Giới hạn kiểu dữ liệu khi giao tiếp qua JMX
+  - Core components of Java Management Extensions
+  - MBeanServer as a registry and management execution point
+  - ObjectName, domain, key properties, and MBean identity
+  - Attributes, operations, constructors, and notifications in MBeanInfo
+  - Standard MBeans and management interface naming conventions
+  - MXBeans and mapping extended data types
+  - DynamicMBean and runtime-described management interfaces
+  - Model MBeans and metadata for advanced manageability
+  - Open MBeans and standard open data types
+  - Distinguishing a management interface from its implementation class
+  - Data-type limitations when communicating over JMX
 - level1: MBeanServer
   level2:
-  - Đăng ký và hủy đăng ký MBean trong MBeanServer
-  - Tra cứu MBean bằng ObjectName
-  - Đọc và ghi attribute qua MBeanServer
-  - Gọi operation với chữ ký và tham số
-  - Lấy MBeanInfo để biết giao diện đang được phơi bày
-  - Phân biệt lỗi tên, lỗi kiểu và lỗi thực thi operation
-  - MBeanServer nền tảng và MBeanServer do ứng dụng tạo
-  - Đăng ký MBean ở JVM local và khả năng truy cập của tiến trình khác
-  - Quản lý vòng đời MBeanServer trong ứng dụng
-  - Kiểm tra registry bằng JConsole hoặc công cụ JMX tương đương
+  - Registering and unregistering MBeans in an MBeanServer
+  - Looking up MBeans by ObjectName
+  - Reading and writing attributes via MBeanServer
+  - Invoking operations with signatures and arguments
+  - Retrieving MBeanInfo to inspect the exposed management interface
+  - Distinguishing naming errors, type errors, and operation execution failures
+  - Platform MBeanServer vs. application-created MBeanServers
+  - Registering MBeans in a local JVM and cross-process access rules
+  - Managing the MBeanServer lifecycle in an application
+  - Inspecting the registry with JConsole or equivalent JMX tools
 - level1: ObjectName
   level2:
-  - Cấu trúc domain:key=value của ObjectName
-  - Tên thuộc tính, giá trị thuộc tính và ký tự cần escape
-  - ObjectName cụ thể và mẫu ObjectName có wildcard
-  - Tránh xung đột tên giữa nhiều bean hoặc nhiều ứng dụng
-  - Chọn domain theo sản phẩm, mô-đun và môi trường
-  - Định danh ổn định qua các lần khởi động
-  - ObjectName trong truy vấn, listener và proxy
-  - Đọc tên hiển thị khác với tên dùng để định tuyến
-  - Kiểm tra ObjectName bằng API thay vì ghép chuỗi tùy tiện
-  - Chiến lược đặt tên khi triển khai nhiều instance
-- level1: MBean giao diện
+  - The domain:key=value structure of ObjectName
+  - Property keys, property values, and characters requiring escaping
+  - Concrete ObjectNames vs. ObjectName wildcard patterns
+  - Avoiding name collisions across multiple beans or applications
+  - Choosing domains by product, module, and environment
+  - Maintaining stable identifiers across application restarts
+  - ObjectName in queries, listeners, and proxies
+  - Display names vs. routing ObjectNames
+  - Validating ObjectNames via API instead of ad-hoc string concatenation
+  - Naming strategies when deploying multiple instances
+- level1: Interface-Based MBeans
   level2:
-  - Quy ước tên Interface và MBean cho Standard MBean
-  - Thuộc tính chỉ đọc, chỉ ghi và đọc–ghi
-  - Operation có tham số, kiểu trả về và overload
-  - Kiểm soát điều gì được public nhưng không được phơi bày
-  - MXBean và quy tắc chuyển đổi kiểu dữ liệu
-  - Thiết kế management interface nhỏ và ổn định
-  - Tách interface quản trị khỏi interface nghiệp vụ
-  - Ảnh hưởng của proxy hoặc decorator tới việc nhận diện MBean
-  - Kiểm thử giao diện quản trị như một hợp đồng công khai
-  - Khi nào interface-based MBean phù hợp hơn annotation
-- level1: Notification
+  - Interface and MBean naming conventions for Standard MBeans
+  - Read-only, write-only, and read-write attributes
+  - Operations with parameters, return types, and overloading
+  - Controlling what stays public in Java without being exposed via JMX
+  - MXBeans and data-type conversion rules
+  - Designing small and stable management interfaces
+  - Separating management interfaces from business interfaces
+  - Impact of proxies and decorators on MBean recognition
+  - Testing management interfaces as public contracts
+  - When interface-based MBeans fit better than annotations
+- level1: JMX Notifications
   level2:
-  - Notification là gì và khác với đọc metric định kỳ ra sao?
-  - NotificationBroadcaster và NotificationEmitter
-  - Notification type, source, sequence number và timestamp
-  - AttributeChangeNotification cho thay đổi thuộc tính
-  - NotificationListener, NotificationFilter và handback
-  - Đăng ký listener và hủy đăng ký listener
-  - Lọc notification ở phía phát hay phía nhận
-  - Thứ tự, mất notification và giới hạn bảo đảm chuyển giao
-  - Phát sự kiện quản trị từ MBean an toàn
-  - Kiểm thử notification bằng listener quan sát được
-- level1: Công cụ JMX
+  - What JMX notifications are and how they differ from periodic metric polling
+  - NotificationBroadcaster and NotificationEmitter
+  - Notification type, source, sequence number, and timestamp
+  - AttributeChangeNotification for attribute updates
+  - NotificationListener, NotificationFilter, and handback objects
+  - Registering and unregistering notification listeners
+  - Filtering notifications on the broadcaster side vs. listener side
+  - Ordering, dropped notifications, and delivery guarantee limits
+  - Emitting management events safely from an MBean
+  - Testing notifications with an observable listener
+- level1: JMX Tools
   level2:
-  - JConsole kết nối tới MBeanServer local và remote
-  - Java Mission Control và cách quan sát thông tin quản trị
-  - jcmd, JVM flags và quan hệ với JMX
-  - Đọc cây domain, thuộc tính và operation trong công cụ
-  - Gọi operation có tác dụng phụ từ công cụ quản trị
-  - Kiểm tra notification trong công cụ JMX
-  - Phân biệt dữ liệu JMX với logs, traces và metrics
-  - Quyền truy cập của công cụ đối với JMX connector
-  - Chẩn đoán lỗi không thấy MBean trong giao diện
-  - Thực hành quan sát một ứng dụng Java nhỏ
-- level1: Exporting trong Spring
+  - Connecting JConsole to local and remote MBeanServers
+  - Java Mission Control and observing management information
+  - jcmd, JVM flags, and their relationship with JMX
+  - Browsing domain trees, attributes, and operations in JMX tools
+  - Invoking state-mutating operations from management tools
+  - Inspecting notifications inside JMX tools
+  - Distinguishing JMX data from logs, traces, and metrics
+  - Tool access permissions against JMX connectors
+  - Diagnosing missing MBeans in tool interfaces
+  - 'Practice: inspecting a small Java application via JMX tools'
+- level1: Exporting MBeans in Spring
   level2:
-  - MBeanExporter là trung tâm xuất bean Spring sang MBeanServer
-  - Xuất bean đã là MBean và bean thường qua assembler
-  - Cấu hình map beans giữa ObjectName và bean
-  - Đăng ký exporter như một bean trong ApplicationContext
-  - Spring bean không cần phụ thuộc trực tiếp vào API JMX
-  - Phân biệt exporter với MBeanServerFactoryBean
-  - Chọn server JMX đã có hoặc tạo server riêng
-  - Vòng đời export và unexport khi context khởi động, dừng
-  - Exporter listener theo dõi đăng ký và hủy đăng ký
-  - Đọc lỗi exporter trong giai đoạn khởi động
+  - MBeanExporter as the central hub for exporting Spring beans to MBeanServer
+  - Exporting existing MBeans vs. standard beans via an assembler
+  - Configuring the beans map between ObjectNames and beans
+  - Registering the exporter as an ApplicationContext bean
+  - Keeping Spring beans free of direct JMX API dependencies
+  - Distinguishing MBeanExporter from MBeanServerFactoryBean
+  - Targeting an existing JMX server or creating a dedicated one
+  - Export and unexport lifecycles on context startup and shutdown
+  - Exporter listeners for tracking registration and unregistration
+  - Interpreting exporter errors during application startup
 - level1: AnnotationMBeanExporter
   level2:
-  - AnnotationMBeanExporter và lý do dùng annotation-based export
-  - '@EnableMBeanExport để bật cấu hình Java'
-  - Thuộc tính server và defaultDomain của exporter
-  - Liên hệ với phần tử context:mbean-export trong XML
-  - Autodetection và cách exporter chọn bean cần phơi bày
-  - Kiểm tra bean được scan có đúng phạm vi không
-  - Phân biệt cấu hình exporter tường minh và tự động
-  - Thứ tự khởi tạo exporter với các bean phụ thuộc
-  - Tùy biến exporter khi có nhiều ApplicationContext
-  - Giới hạn khi dùng annotation nhưng proxy che khuất target class
+  - AnnotationMBeanExporter and why to use annotation-based export
+  - '@EnableMBeanExport to enable Java configuration'
+  - The exporter's server and defaultDomain properties
+  - Relationship to context:mbean-export in XML configuration
+  - Autodetection and how the exporter selects beans to expose
+  - Verifying that scanned beans match the intended scope
+  - Explicit exporter configuration vs. automatic detection
+  - Initialization order between the exporter and dependent beans
+  - Customizing exporters across multiple ApplicationContexts
+  - Limitations when proxies obscure the annotated target class
 - level1: ManagedResource
   level2:
-  - '@ManagedResource đánh dấu bean được quản lý qua JMX'
-  - ObjectName, description và class-level metadata
-  - Autodetect bean có @ManagedResource
-  - Thuộc tính currencyTimeLimit và persistence metadata ở đâu còn phù hợp
-  - Phạm vi annotation trên class proxy và target class
-  - Bean prototype, singleton và tính phù hợp để quản trị
-  - Không phơi bày nhầm service nội bộ qua annotation
-  - Tài liệu hóa mục đích của resource quản trị
-  - Kiểm thử scan annotation trong ApplicationContext
-  - Khi nên chọn interface thay cho @ManagedResource
+  - '@ManagedResource for marking beans managed via JMX'
+  - ObjectName, description, and class-level metadata
+  - Autodetecting beans annotated with @ManagedResource
+  - currencyTimeLimit and persistence metadata where still applicable
+  - Annotation visibility on proxy classes vs. target classes
+  - Prototype vs. singleton beans and suitability for management
+  - Avoiding accidental exposure of internal services via annotations
+  - Documenting the purpose of managed resources
+  - Testing annotation scanning inside ApplicationContext
+  - When to choose an interface instead of @ManagedResource
 - level1: ManagedAttribute
   level2:
-  - '@ManagedAttribute và cách phơi bày property'
-  - Getter tạo attribute chỉ đọc
-  - Getter và setter tạo attribute đọc–ghi
-  - Description, default descriptor và metadata
-  - Kiểu property được JMX hỗ trợ
-  - Đặt tên attribute ổn định khi refactor phương thức
-  - Không dùng attribute để lộ dữ liệu nhạy cảm
-  - Kiểm tra getter có gây truy vấn hoặc tác dụng phụ không
-  - Phân biệt attribute quản trị với field nội bộ
-  - Thiết kế API đọc trạng thái có chi phí chấp nhận được
+  - '@ManagedAttribute and exposing bean properties'
+  - Getters creating read-only attributes
+  - Getters and setters creating read-write attributes
+  - Description, default values, and attribute metadata
+  - Property types supported over JMX
+  - Keeping attribute names stable across method refactorings
+  - Preventing attributes from leaking sensitive data
+  - Checking whether getters trigger queries or side effects
+  - Distinguishing managed attributes from internal fields
+  - Designing state-read APIs with acceptable runtime cost
 - level1: ManagedOperation
   level2:
-  - '@ManagedOperation và cách phơi bày phương thức'
-  - Description và metadata cho operation
-  - Tham số operation và @ManagedOperationParameter
-  - Kiểu tham số, kiểu trả về và tương thích JMX
-  - Operation có tác dụng phụ và yêu cầu xác nhận
-  - Tránh overload gây khó chọn chữ ký từ công cụ
-  - Ném exception từ operation và cách người gọi nhìn thấy
-  - Phân biệt operation điều khiển với endpoint nghiệp vụ
-  - Kiểm thử gọi operation qua MBeanServer
-  - Thiết kế operation an toàn khi gọi nhiều lần
-- level1: Management interface
+  - '@ManagedOperation and exposing management methods'
+  - Description and metadata for operations
+  - Operation parameters and @ManagedOperationParameter
+  - Parameter types, return types, and JMX compatibility
+  - Side-effecting operations and confirmation requirements
+  - Avoiding overloaded methods that confuse tool signature selection
+  - Throwing exceptions from operations and how callers observe them
+  - Distinguishing control operations from business endpoints
+  - Testing operation invocations through MBeanServer
+  - Designing operations to be safe under repeated invocations
+- level1: Management Interfaces and Assemblers
   level2:
-  - Management interface mặc định và mức độ phơi bày public
+  - Default management interfaces and public exposure levels
   - SimpleReflectiveMBeanInfoAssembler
-  - MetadataMBeanInfoAssembler và nguồn metadata annotation
+  - MetadataMBeanInfoAssembler and annotation metadata sources
   - InterfaceBasedMBeanInfoAssembler
   - MethodNameBasedMBeanInfoAssembler
-  - Đăng ký assembler trong MBeanExporter
-  - Chọn một nguồn metadata duy nhất để tránh khó đoán
-  - Kiểm tra MBeanInfo thực tế sau khi export
-  - Ẩn phương thức không thuộc giao diện quản trị
-  - So sánh assembler với @ManagedAttribute và @ManagedOperation
-- level1: Naming strategy
+  - Registering an assembler on MBeanExporter
+  - Choosing a single metadata source to avoid unpredictable behavior
+  - Inspecting the actual MBeanInfo after export
+  - Hiding methods that do not belong on the management interface
+  - Comparing assemblers with @ManagedAttribute and @ManagedOperation
+- level1: Naming Strategies
   level2:
-  - ObjectNamingStrategy và vai trò trong MBeanExporter
-  - KeyNamingStrategy dùng key của map bean
-  - IdentityNamingStrategy và định danh theo identity
-  - MetadataNamingStrategy lấy tên từ metadata nguồn
-  - '@ManagedResource đặt ObjectName cho bean'
-  - defaultDomain và namespace của ứng dụng
-  - Đảm bảo tên nhất quán giữa local và remote
-  - Xử lý nhiều instance cùng một loại bean
-  - Kiểm thử tên bằng ObjectName và MBeanServer
-  - Không để tên lớp Java làm hợp đồng quản trị duy nhất
+  - ObjectNamingStrategy and its role in MBeanExporter
+  - KeyNamingStrategy using the beans map keys
+  - IdentityNamingStrategy and identity-based naming
+  - MetadataNamingStrategy reading names from metadata sources
+  - Setting a bean's ObjectName via @ManagedResource
+  - defaultDomain and application namespaces
+  - Ensuring consistent naming across local and remote access
+  - Handling multiple instances of the same bean type
+  - Testing generated names with ObjectName and MBeanServer
+  - Avoiding Java class names as the sole management contract
 - level1: Autodetection
   level2:
-  - Autodetect MBean đã triển khai giao diện JMX
-  - Autodetect resource dựa trên assembler
-  - AutodetectCapableMBeanInfoAssembler và cơ chế vote
-  - Phân biệt bean được phát hiện với bean được khai báo trong map
-  - Autodetection trên bean proxied
-  - Proxy interface che annotation và vì sao có thể bị bỏ qua
-  - Target-class proxy khi cần giữ metadata JMX
-  - Giới hạn phạm vi autodetection trong context lớn
-  - Chẩn đoán MBean biến mất sau khi bật AOP hoặc transaction
-  - Chọn autodetection hay đăng ký tường minh theo rủi ro
-- level1: Registration policy
+  - Autodetecting beans that already implement JMX MBean interfaces
+  - Autodetecting managed resources via the configured assembler
+  - AutodetectCapableMBeanInfoAssembler and the voting mechanism
+  - Distinguishing autodetected beans from map-declared beans
+  - Autodetection on proxied beans
+  - How interface proxies hide annotations and cause skipped exports
+  - Target-class proxies when preserving JMX metadata is required
+  - Scoping autodetection in large ApplicationContexts
+  - Diagnosing disappearing MBeans after enabling AOP or transactions
+  - Choosing autodetection vs. explicit registration by risk
+- level1: Registration Policies
   level2:
-  - Lỗi trùng ObjectName khi đăng ký mặc định
+  - Duplicate ObjectName errors under default registration
   - RegistrationPolicy.FAIL_ON_EXISTING
   - RegistrationPolicy.IGNORE_EXISTING
   - RegistrationPolicy.REPLACE_EXISTING
-  - Đánh đổi khi thay thế MBean đang được sử dụng
-  - Ảnh hưởng của thứ tự khởi tạo nhiều context
-  - Tránh hai ứng dụng cùng chiếm một ObjectName
-  - Kiểm thử khởi động lại và redeploy
-  - Giám sát log khi đăng ký thất bại
-  - Chọn chính sách theo môi trường và mức an toàn
-- level1: MBeanServer tùy biến
+  - Trade-offs of replacing an MBean currently in use
+  - Impact of initialization order across multiple contexts
+  - Preventing two applications from claiming the same ObjectName
+  - Testing application restarts and redeployments
+  - Monitoring logs for registration failures
+  - Selecting a registration policy by environment and safety tier
+- level1: Custom MBeanServer Configuration
   level2:
-  - Chọn MBeanServer bằng thuộc tính server
-  - MBeanServerFactoryBean và exposePlatformMBeanServer
-  - PlatformMBeanServer của JVM
-  - Đăng ký bean vào server đã tồn tại
-  - Chia sẻ server giữa nhiều context Spring
-  - Domain riêng và tránh trộn MBean không cùng ứng dụng
-  - Quản lý vòng đời server trong container
-  - Kiểm tra server đang được exporter dùng thực tế
-  - Ảnh hưởng của classloader và nhiều ứng dụng trong một JVM
-- level1: Proxy MBean local
+  - Selecting an MBeanServer via the server property
+  - MBeanServerFactoryBean and exposePlatformMBeanServer
+  - The JVM PlatformMBeanServer
+  - Registering beans into an already-running server
+  - Sharing an MBeanServer across multiple Spring contexts
+  - Dedicated domains to avoid mixing MBeans from different apps
+  - Managing server lifecycles inside servlet or app containers
+  - Verifying which MBeanServer the exporter actually uses
+  - Impact of classloaders and multiple apps within one JVM
+- level1: Local MBean Proxies
   level2:
-  - MBeanProxyFactoryBean dùng để tạo proxy typed
-  - ProxyInterface và hợp đồng Java phía người gọi
-  - ObjectName của MBean mục tiêu
-  - MBeanServerConnection local và lời gọi qua proxy
-  - Đọc attribute như lời gọi phương thức Java
-  - Gọi operation và xử lý lỗi từ MBeanServer
-  - Proxy động và giới hạn của kiểu trả về
-  - Phân biệt proxy local với gọi trực tiếp bean Spring
-  - Kiểm thử proxy bằng MBeanServer giả hoặc thật
-  - Chọn proxy khi muốn tách client khỏi implementation
-- level1: Remote connector
+  - MBeanProxyFactoryBean for creating typed JMX proxies
+  - ProxyInterface and the caller-side Java contract
+  - Target MBean ObjectName configuration
+  - Local MBeanServerConnection and calls routed through a proxy
+  - Reading attributes as standard Java method calls
+  - Invoking operations and handling errors from MBeanServer
+  - Dynamic proxies and return-type constraints
+  - Distinguishing local JMX proxies from direct Spring bean calls
+  - Testing proxies against a mock or real MBeanServer
+  - Choosing proxies to decouple clients from implementations
+- level1: Remote Connectors
   level2:
-  - JSR-160 và mô hình kết nối JMX từ xa
-  - MBeanServerConnectionFactoryBean trong Spring
-  - Service URL và cấu hình connector client
-  - RMI connector và các thành phần liên quan
-  - Xác thực, TLS và quyền truy cập connector
-  - MBeanProxyFactoryBean với server connection từ xa
-  - Độ trễ, timeout và lỗi mạng khi gọi operation
-  - Khác biệt giữa local ObjectName và server từ xa
-  - Kiểm tra phiên bản, firewall và port cần mở
-  - Không coi remote JMX là kênh không cần bảo vệ
-- level1: Spring configuration
+  - JSR-160 and the remote JMX connection model
+  - MBeanServerConnectionFactoryBean in Spring
+  - Service URLs and connector client configuration
+  - RMI connectors and their underlying components
+  - Authentication, TLS, and connector access controls
+  - MBeanProxyFactoryBean with a remote server connection
+  - Latency, timeouts, and network failures during operation calls
+  - Differences between local ObjectNames and remote servers
+  - Checking versions, firewalls, and required open ports
+  - Why remote JMX must never be left unprotected
+- level1: Spring JMX Configuration
   level2:
-  - Cấu hình JMX bằng Java Config
-  - Cấu hình JMX bằng XML namespace context
-  - '@EnableMBeanExport trong nhiều profile'
-  - Đặt defaultDomain theo môi trường triển khai
-  - Kết hợp exporter với bean configuration hiện có
-  - Giải quyết bean name, ObjectName và tên hiển thị
-  - Không tạo exporter trùng trong cùng ApplicationContext
-  - Kiểm tra cấu hình hiệu lực từ ApplicationContext
-  - Giữ cấu hình quản trị tách khỏi nghiệp vụ
-  - Migration từ XML exporter sang Java Config
-- level1: Spring Boot integration
+  - Configuring JMX with Java Config
+  - Configuring JMX with the XML context namespace
+  - '@EnableMBeanExport across multiple profiles'
+  - Setting defaultDomain per deployment environment
+  - Combining MBeanExporter with existing bean configurations
+  - Resolving bean names, ObjectNames, and display names
+  - Avoiding duplicate exporters in the same ApplicationContext
+  - Verifying effective JMX config from ApplicationContext
+  - Keeping management configuration separate from business code
+  - Migrating from XML exporters to Java Config
+- level1: Spring Boot Integration
   level2:
-  - Spring Boot Actuator và quan hệ với JMX
+  - Spring Boot Actuator and its relationship with JMX
   - management.endpoints.jmx.exposure.include
-  - Phân biệt endpoint Actuator với MBean tự định nghĩa
-  - Định danh endpoint JMX và domain mặc định
-  - Chọn endpoint được phép expose theo môi trường
-  - JMX trong ứng dụng chạy embedded server
-  - Kiểm tra MBean Actuator bằng JConsole
-  - Tránh expose endpoint nhạy cảm cho môi trường production
-  - Kết hợp MBean tự định nghĩa với endpoint framework
-  - Phân biệt JMX exposure với HTTP exposure
-- level1: JMX và AOP
+  - Distinguishing Actuator endpoints from custom MBeans
+  - JMX endpoint identifiers and default domains
+  - Selecting allowed endpoints to expose per environment
+  - JMX in embedded-server applications
+  - Inspecting Actuator MBeans with JConsole
+  - Avoiding exposure of sensitive endpoints in production
+  - Combining custom MBeans with framework endpoints
+  - Distinguishing JMX exposure from HTTP exposure
+- level1: JMX and AOP Proxies
   level2:
-  - Ảnh hưởng của proxy Spring tới việc nhận diện annotation JMX
-  - Interface-based proxy che target class
-  - Target-class proxy và cờ proxy-target-class
-  - Thứ tự tạo proxy, exporter và metadata assembler
-  - Transaction proxy trên bean có @ManagedResource
-  - Security proxy và quyền gọi operation
-  - Đọc MBeanInfo sau khi bean đã qua nhiều interceptor
-  - Tránh export proxy thay vì target khi hợp đồng cần ổn định
-  - Kiểm thử JMX cùng AOP, transaction và async
-  - Chẩn đoán bean bị bỏ qua sau khi bật auto-proxy
-- level1: Notification trong Spring
+  - How Spring proxies affect JMX annotation discovery
+  - Interface-based proxies obscuring target classes
+  - Target-class proxies and the proxy-target-class flag
+  - Ordering of proxy creation, exporter, and metadata assemblers
+  - Transaction proxies on beans annotated with @ManagedResource
+  - Security proxies and permission checks on operations
+  - Inspecting MBeanInfo after beans pass through multiple interceptors
+  - Avoiding exporting proxies when stable management contracts matter
+  - Testing JMX alongside AOP, transactions, and @Async
+  - Diagnosing skipped beans after enabling auto-proxying
+- level1: Notifications in Spring
   level2:
-  - notificationListenerMappings của MBeanExporter
-  - Đăng ký một listener cho một MBean cụ thể
-  - Đăng ký listener cho nhiều MBean
-  - Wildcard listener cho các MBean exporter quản lý
-  - notificationListeners và NotificationListenerBean
-  - Mapped ObjectNames, NotificationFilter và handback
-  - Phát notification từ MBean được export
-  - AttributeChangeNotification và thay đổi attribute
-  - Đồng bộ, bất đồng bộ và thread khi xử lý listener
-  - Tháo listener khi context dừng
-  - Kiểm thử notification và chống xử lý trùng
-- level1: Security và vận hành
+  - notificationListenerMappings on MBeanExporter
+  - Registering a listener for a specific MBean
+  - Registering a listener for multiple MBeans
+  - Wildcard listeners for exporter-managed MBeans
+  - notificationListeners and NotificationListenerBean
+  - Mapped ObjectNames, NotificationFilter, and handback objects
+  - Emitting notifications from Spring-exported MBeans
+  - AttributeChangeNotification on attribute changes
+  - Synchronous, asynchronous, and threading behavior in listeners
+  - Detaching listeners when ApplicationContext shuts down
+  - Testing notifications and preventing duplicate handling
+- level1: Security and Operations
   level2:
-  - Rủi ro của JMX remote không xác thực
-  - Phân quyền đọc attribute và gọi operation
-  - Bảo vệ connector bằng xác thực và TLS
-  - Giảm surface area bằng cách chỉ export MBean cần thiết
-  - Không phơi bày bí mật, token hoặc dữ liệu cá nhân
-  - Operation có thể thay đổi cấu hình, cache hoặc luồng xử lý
-  - Audit lời gọi quản trị và người thực hiện
-  - Đặt tên để phân biệt production, staging và local
-  - Giám sát lỗi connector và đăng nhập thất bại
-  - Quy trình tắt hoặc thu hồi remote JMX
-- level1: Hiệu năng và ổn định
+  - Risks of unauthenticated remote JMX
+  - Authorizing attribute reads and operation invocations
+  - Protecting JMX connectors with authentication and TLS
+  - Reducing attack surface by exporting only necessary MBeans
+  - Never exposing secrets, tokens, or personal data via MBeans
+  - Operations that mutate config, caches, or processing threads
+  - Auditing management invocations and operator identities
+  - Naming conventions to distinguish production, staging, and local
+  - Monitoring connector errors and failed login attempts
+  - Procedures for disabling or revoking remote JMX
+- level1: Performance and Stability
   level2:
-  - Chi phí đọc attribute và gọi operation qua JMX
-  - Attribute có tính toán nặng hoặc truy cập I/O
-  - Notification dồn dập và áp lực lên listener
-  - Giới hạn tần suất phát notification
-  - Không chạy công việc dài trực tiếp trên thread quản trị
-  - Snapshot trạng thái thay cho đọc nhiều attribute rời rạc
-  - Ảnh hưởng của remote latency đến thao tác quản trị
-  - Đảm bảo operation quản trị có timeout và phản hồi rõ
-  - Xử lý lỗi listener để không làm hỏng nguồn phát
-  - Đo chi phí JMX trong môi trường gần production
-- level1: Kiểm thử
+  - Runtime cost of reading attributes and invoking operations over JMX
+  - Attributes backed by heavy computation or I/O
+  - Notification bursts and backpressure on listeners
+  - Rate-limiting notification emission
+  - Avoiding long-running work directly on management threads
+  - State snapshots instead of reading many separate attributes
+  - Impact of remote latency on management operations
+  - Ensuring management operations have timeouts and clear responses
+  - Isolating listener errors so they do not break broadcasters
+  - Measuring JMX overhead in production-like environments
+- level1: Testing Spring JMX
   level2:
-  - Kiểm thử bean có metadata JMX trong context
-  - Kiểm tra ObjectName đã đăng ký
-  - Đọc MBeanInfo và xác nhận attribute mong đợi
-  - Gọi attribute read-only, read–write và operation
-  - Kiểm thử duplicate registration theo từng policy
-  - Kiểm thử exporter start và stop
-  - Kiểm thử notification listener và filter
-  - Kiểm thử proxy local qua MBeanServerConnection
-  - Kiểm thử connector remote trong môi trường cô lập
-  - Kiểm thử proxy hoặc AOP không làm mất metadata
-  - Kiểm thử quyền truy cập và lỗi xác thực
-- level1: Chẩn đoán sự cố
+  - Testing beans with JMX metadata inside ApplicationContext
+  - Verifying registered ObjectNames
+  - Reading MBeanInfo and asserting expected attributes
+  - Invoking read-only attributes, read-write attributes, and operations
+  - Testing duplicate registration under each RegistrationPolicy
+  - Testing exporter startup and shutdown lifecycles
+  - Testing notification listeners and filters
+  - Testing local proxies over MBeanServerConnection
+  - Testing remote connectors in an isolated test environment
+  - Testing that proxies and AOP do not strip JMX metadata
+  - Testing access control and authentication failures
+- level1: Troubleshooting
   level2:
-  - Bean không xuất hiện trong MBeanServer
-  - ObjectName khác với tên dự kiến
-  - Trùng tên khi khởi động hoặc redeploy
-  - Annotation không được nhận diện do proxy interface
-  - Attribute hoặc operation không xuất hiện trong MBeanInfo
-  - Không gọi được operation do sai chữ ký hoặc kiểu tham số
-  - Notification không đến listener
-  - JConsole không kết nối được tới remote server
-  - Connector kết nối được nhưng proxy gọi thất bại
-  - Phân biệt lỗi Spring context với lỗi JMX runtime
-  - Đọc log exporter, MBeanServer và connector để khoanh vùng
-- level1: Thiết kế management API
+  - Bean missing from MBeanServer
+  - Actual ObjectName differs from the expected name
+  - Name collisions on startup or redeployment
+  - Annotations ignored due to interface-based proxies
+  - Attributes or operations missing from MBeanInfo
+  - Operation invocation failing due to signature or argument type mismatches
+  - Notifications not reaching registered listeners
+  - JConsole failing to connect to a remote server
+  - Connector connects successfully but proxy calls fail
+  - Distinguishing Spring context startup errors from JMX runtime errors
+  - Reading exporter, MBeanServer, and connector logs to isolate faults
+- level1: Designing Management APIs
   level2:
-  - Chọn thông tin quản trị có ích cho vận hành
-  - Đặt tên attribute và operation theo ý nghĩa ổn định
-  - Giữ management interface tương thích khi nâng phiên bản
-  - Thiết kế operation an toàn khi gọi lặp lại
-  - Trả về kiểu dữ liệu nhỏ, rõ và dễ quan sát
-  - Tách lệnh chẩn đoán khỏi lệnh thay đổi trạng thái
-  - Đặt mô tả và ví dụ sử dụng cho người vận hành
-  - Không biến JMX thành API nghiệp vụ thay thế
-  - Quản lý quyền theo mức tác động của từng operation
-  - Rà soát management surface trước khi phát hành
-- level1: Tiến hóa và tương thích
+  - Choosing management metrics and controls useful for operations
+  - Naming attributes and operations with stable semantics
+  - Keeping management interfaces backward-compatible across releases
+  - Designing operations to be safe under repeated calls
+  - Returning small, clear, and observable data types
+  - Separating diagnostic commands from state-mutating commands
+  - Writing clear descriptions and usage examples for operators
+  - Avoiding turning JMX into a substitute for business APIs
+  - Scoping permissions by the blast radius of each operation
+  - Reviewing the exposed management surface prior to release
+- level1: Evolution and Compatibility
   level2:
-  - Thêm attribute mới mà không phá client hiện có
-  - Đổi ObjectName và tác động tới dashboard hoặc script
-  - Đổi kiểu attribute và tương thích với proxy
-  - Xóa operation đang được gọi từ công cụ quản trị
-  - Phiên bản hóa management interface
-  - Migration từ interface MBean sang annotation metadata
-  - Thay đổi domain khi tách mô-đun
-  - Đồng bộ cấu hình giữa Spring Framework và Spring Boot
-  - Kiểm tra thay đổi JDK hoặc framework ảnh hưởng JMX
-  - Giữ tài liệu và kiểm thử hợp đồng sau nâng cấp
-- level1: Quan sát và tự động hóa
+  - Adding new attributes without breaking existing JMX clients
+  - Renaming ObjectNames and impact on dashboards or scripts
+  - Changing attribute types and proxy compatibility
+  - Removing operations actively called by management tools
+  - Versioning management interfaces
+  - Migrating from MBean interfaces to annotation metadata
+  - Updating domains when splitting modules
+  - Aligning configurations between Spring Framework and Spring Boot
+  - Checking JDK or framework upgrades that affect JMX
+  - Updating documentation and contract tests after upgrades
+- level1: Observability and Automation
   level2:
-  - Đọc MBean bằng script hoặc Web API trung gian
-  - Kết hợp JMX với metrics registry
-  - Đồng bộ giá trị JMX vào hệ thống giám sát
-  - Đẩy notification thành sự kiện vận hành
-  - Job định kỳ gọi operation và kiểm tra điều kiện
-  - Idempotency khi tự động hóa thao tác quản trị
-  - Giới hạn quyền của tài khoản tự động hóa
-  - Đối chiếu dữ liệu JMX với logs và traces
-  - Xử lý server không phản hồi hoặc dữ liệu cũ
-  - Thiết kế cảnh báo dựa trên ngưỡng và xu hướng
-- level1: Thực hành
+  - Reading MBeans via scripts or HTTP bridge APIs
+  - Combining JMX data with metrics registries
+  - Syncing JMX values into monitoring systems
+  - Turning JMX notifications into operational alerts
+  - Scheduled jobs invoking operations and checking health conditions
+  - Idempotency when automating management operations
+  - Least-privilege permissions for automation accounts
+  - Correlating JMX readings with logs and traces
+  - Handling unresponsive servers and stale readings
+  - Designing alerts based on thresholds and trends
+- level1: Hands-On Practice
   level2:
-  - Export một bean Spring bằng MBeanExporter
-  - Phơi bày resource bằng @ManagedResource
-  - Tạo attribute đọc–ghi bằng @ManagedAttribute
-  - Phơi bày operation có tham số bằng @ManagedOperation
-  - Đặt ObjectName bằng naming strategy
-  - Kiểm tra registration policy với hai bean trùng tên
-  - Phát và nhận AttributeChangeNotification
-  - Tạo proxy local để đọc và gọi MBean
-  - Kết nối remote qua JSR-160 trong môi trường thử nghiệm
-  - Kết hợp JMX với Spring Boot Actuator
-  - Thử lỗi proxy AOP và khắc phục bằng target-class proxy
-  - Viết kiểm thử xác nhận management interface
-  - Thiết lập checklist bảo mật cho remote JMX
-- level1: Đánh giá thiết kế
+  - Exporting a Spring bean using MBeanExporter
+  - Exposing a resource with @ManagedResource
+  - Creating a read-write attribute with @ManagedAttribute
+  - Exposing a parameterized operation with @ManagedOperation
+  - Assigning ObjectNames with a naming strategy
+  - Testing registration policies with two beans sharing a name
+  - Emitting and receiving AttributeChangeNotification
+  - Creating a local proxy to read attributes and invoke an MBean
+  - Connecting remotely via JSR-160 in a test environment
+  - Combining custom JMX MBeans with Spring Boot Actuator
+  - Reproducing an AOP proxy issue and fixing it with target-class proxying
+  - Writing tests to verify the exposed management interface
+  - Building a security checklist for remote JMX
+- level1: Design Review
   level2:
-  - Xác định mục tiêu quản trị trước khi tạo MBean
-  - Chọn Standard MBean, MXBean, annotation hay assembler
-  - Kiểm tra ObjectName, quyền, vòng đời và registration policy
-  - Đánh giá attribute, operation và notification theo tác động
-  - Xác minh exporter thực sự dùng đúng MBeanServer
-  - Kiểm tra hành vi local, remote, proxy và lỗi mạng
-  - Rà soát ảnh hưởng của AOP, transaction và proxy
-  - Đánh giá khả năng kiểm thử, quan sát và tự động hóa
-  - Kiểm tra tương thích khi thay đổi management interface
-  - Tự đánh giá bằng bằng chứng từ MBeanInfo, tool và test
+  - Defining operational goals before creating an MBean
+  - Choosing Standard MBean, MXBean, annotations, or assemblers
+  - Reviewing ObjectNames, permissions, lifecycles, and registration policies
+  - Evaluating attributes, operations, and notifications by impact
+  - Verifying the exporter binds to the intended MBeanServer
+  - Checking local, remote, proxy, and network-failure behavior
+  - Reviewing interactions with AOP, transactions, and proxies
+  - Assessing testability, observability, and automation readiness
+  - Checking backward compatibility when changing management interfaces
+  - Self-reviewing with evidence from MBeanInfo, JMX tools, and tests

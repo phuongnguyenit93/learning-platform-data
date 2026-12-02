@@ -1,0 +1,423 @@
+menu:
+- level1: Overview
+  level2:
+  - What Microservices Architecture Is
+  - Change and Deployment Challenges in Systems with Multiple Business Capabilities
+  - 'Core Concepts: Services, Running Instances, Contracts, and Boundaries'
+  - Autonomy, Independent Deployment, and Business-Capability Ownership
+  - Illustrative Flow for Ordering, Payment, and Shipping
+  - Distinguishing Microservices from Simply Splitting Apps or Creating Many APIs
+  - Capabilities Required Before Operating a Distributed System
+  - Learning Path and Relationships Between Topics
+- level1: Choosing the Architecture
+  level2:
+  - Comparing Monoliths, Modular Monoliths, and Microservices
+  - Drivers of Change Velocity, Team Size, and Scalability
+  - Evaluating Independent Deployment Needs per Capability
+  - Network, Data, Testing, and Operational Overhead
+  - Conditions Under Which to Keep a Monolithic Architecture
+  - Assessing Organizational and Technical Platform Readiness
+  - Defining Measurable Goals Before Migrating to Microservices
+  - Making Architecture Decisions Based on Context Rather Than Hype
+- level1: Distributed Systems Foundations
+  level2:
+  - Latency, Packet Loss, and Network Reliability Limits
+  - Partial Failures and Non-Simultaneous Failure States
+  - Distinguishing a Logical Service from Multiple Running Instances
+  - Semantics and Limits of Timeouts, Retries, and Cancellation Signals
+  - Clocks, Event Ordering, and Causal Relationships
+  - Data Consistency Levels and Eventual Consistency
+  - CAP During Network Partitions and Common Misinterpretations
+  - Trade-Offs Between Latency and Consistency Under Normal Operation
+  - Latency and Availability Budgets Across Dependency Chains
+- level1: Business Decomposition
+  level2:
+  - Decomposing by Business Capability Instead of Technical Layer
+  - Exploring Processes, Actors, and Domain Language
+  - Subdomains and Bounded Contexts
+  - Event Storming as a Tool for Discovering Behaviors and Events
+  - Context Mapping and Relationships Between Owning Teams
+  - Identifying Aggregates and Invariants Requiring Local Protection
+  - Analyzing Concurrent Changes to Find Tightly Coupled Parts
+  - Analyzing Data Flows and Transactions to Evaluate Cut Points
+  - Distinguishing a Bounded Context from a Service Deployment Unit
+  - Designing Initial Boundaries and a Plan to Validate in Practice
+- level1: Service Boundaries
+  level2:
+  - Criteria for Internal Cohesion and External Coupling
+  - Service Granularity and Why It Is Not Measured in Lines of Code
+  - Ownership of Behavior, Data, and Contracts
+  - Distinguishing Business Autonomy from Infrastructure Independence
+  - Detecting Deployment Coupling and Coordinated Releases
+  - Evaluating Excessive Chatter Between Related Services
+  - Splitting a Service When Evidence Shows Independent Change Needs
+  - Merging Services When Boundaries Add Unnecessary Cost
+  - Recording and Governing Boundary Evolution Over Time
+- level1: Service Design
+  level2:
+  - Separating Protocols, Use Cases, Domain Logic, and External Integrations
+  - Applying Layered Architecture or Ports and Adapters Inside Each Service
+  - Designing APIs Around Business Behaviors and Responsibilities
+  - Managing Business State and Session State
+  - Designing Stateless Services for Horizontal Replication
+  - Limiting Shared Libraries and Shared Domain Models
+  - Invariants That Must Be Enforced Inside the Owning Service
+  - Documenting Service Inputs, Outputs, and Guarantees
+- level1: Communication Models
+  level2:
+  - Distinguishing Request-Response, Command, and Event Interactions
+  - Synchronous, Asynchronous, and Hybrid Communication Patterns
+  - Choosing Protocols by Latency, Consistency, and Coupling Level
+  - Centralized Orchestration vs. Event-Driven Choreography
+  - Interactive User Flows vs. Background Processing
+  - Ownership of Processing Deadlines and Final Outcomes
+  - Analyzing Call Graphs and Circular Dependency Risks
+  - Avoiding Assuming Every Interaction Needs a Broker or REST
+- level1: Synchronous Communication
+  level2:
+  - Designing Resources and HTTP Semantics in REST APIs
+  - RPC and gRPC for Inter-Service Communication
+  - Status Codes, Structured Errors, and Diagnostic Context
+  - Propagating Deadlines Across Call Chains
+  - Connect Timeouts, Response Timeouts, and Server-Side Cancellation Limits
+  - Connection Management, Connection Pools, and Client Reuse
+  - Size Limits, Pagination, and Streaming Data Transfers
+  - Avoiding Deep Call Chains and Unnecessary Sequential Calls
+  - Request Aggregation and Bounded Parallel Execution
+  - Handling Indeterminate Outcomes After Network Failures
+- level1: Asynchronous Communication
+  level2:
+  - Roles of Queues, Topics, and Event Logs
+  - Distinguishing Brokers, Producers, Consumers, and Consumer Groups
+  - At-Most-Once and At-Least-Once Delivery Semantics
+  - Scope and Limits of Exactly-Once Processing Guarantees
+  - Partitions, Message Keys, and Ordering Guarantee Boundaries
+  - Acknowledgments, Redelivery, and Consumer Offset Management
+  - Poison Messages, Dead-Letter Queues, and Retry Policies
+  - Rate Limiting and Backpressure When Consumers Are Slow
+  - Retention Windows, Replay, and Side Effects During Reprocessing
+  - Choosing Business Messages Instead of Replicating Full Internal Data
+- level1: Contracts and Versioning
+  level2:
+  - API and Message Contracts as Coordination Boundaries Between Teams
+  - Contract-First vs. Code-First Design Based on Practical Needs
+  - OpenAPI, Protocol Buffers, and Event Schemas
+  - Backward Compatibility, Forward Compatibility, and Breaking Changes
+  - Evolving Data Fields, Enums, and Operation Semantics
+  - API Versioning and Deprecation Lifecycles
+  - Governing Message Schemas and the Role of a Schema Registry
+  - Deploying When Multiple Producer and Consumer Versions Coexist
+  - Automated Contract Verification in Release Pipelines
+- level1: Discovery and Routing
+  level2:
+  - Logical Service Names and Resolving Running Instance Addresses
+  - Client-Side vs. Server-Side Service Discovery
+  - DNS, Service Registries, and Endpoint Updates
+  - Load Balancing and Distributing Traffic to Healthy Instances
+  - Health Checks and Avoiding Routing to Unready Instances
+  - Routing by Version, Region, or User Cohort
+  - 'Service Mesh: Capabilities, Cost, and Adoption Criteria'
+  - Separating External Traffic from Internal Service Traffic
+- level1: API Gateway
+  level2:
+  - API Gateways and Their Role at the System Edge
+  - Centralizing Authentication, Routing, and Rate Limiting
+  - Backends for Frontends for Distinct Client Experiences
+  - Data Aggregation and Limiting Business Logic in the Gateway
+  - Error Formatting and Protecting Public Contracts
+  - Managing Timeouts and Graceful Degradation at the Edge
+  - Preventing the Gateway from Becoming a Bottleneck or Single Point of Failure
+  - Distinguishing an API Gateway from Ingress, Load Balancers, and Service Meshes
+- level1: Data Ownership
+  level2:
+  - Data Belonging to the Service That Owns the Business Capability
+  - Database per Service and Logical Isolation vs. Dedicated Physical Servers
+  - Prohibiting Direct Cross-Service Table Access Through Design Constraints
+  - Polyglot Persistence Based on Needs and Operational Cost
+  - Local Transaction Boundaries and Invariant Rules
+  - Cross-Service Identifiers and Object References
+  - Intentional Data Replication and Update Responsibilities
+  - Evolving Schemas Without Forcing Coordinated Releases
+  - Managing Shared Data and Reference Data
+  - Incremental Steps to Break Apart Shared Databases in Legacy Systems
+- level1: Cross-Service Queries
+  level2:
+  - Identifying Needs to Read Data Across Multiple Services
+  - API Composition and Aggregating Results at Request Time
+  - Dedicated Read Models and Event-Driven Projections
+  - CQRS When Read and Write Workloads Have Different Shapes
+  - Update Lag, Stale Data, and Communicating Freshness to Users
+  - Pagination, Sorting, and Filtering Across Multiple Data Sources
+  - Handling Unavailable Data Sources and Partial Results
+  - Separating Analytical Queries from Online Transaction Flows
+- level1: Distributed Transactions
+  level2:
+  - Why Local ACID Transactions Cannot Span Multiple Services
+  - Two-Phase Commit (2PC), Applicability Conditions, and Trade-Offs
+  - Sagas as Sequences of Local Transactions and Compensating Actions
+  - Orchestrated Sagas vs. Choreographed Sagas
+  - Designing Compensating Actions Around Business Semantics
+  - Intermediate States and Invariants That Cannot Be Held Immediately
+  - Resource Reservations, Expiration, and Final Confirmation
+  - Recovering Sagas After Failures and Managing Long-Running Processes
+  - Reconciliation, Remediation, and Manual Intervention When Auto-Recovery Fails
+  - Comparing Approaches by Consistency Level and User Experience
+- level1: Reliable Event Publishing
+  level2:
+  - The Non-Atomic Database Write and Message Publish Problem
+  - Transactional Outbox and Shared Transaction Boundaries with Business Data
+  - Relaying Outbox Records via Polling or Change Data Capture (CDC)
+  - Handling Duplicate Publishes and Preserving Required Ordering
+  - Inbox Pattern and Message Deduplication Logs on the Receiving Side
+  - Message Acknowledgment Timing vs. Transaction Commit Timing
+  - Monitoring Relay Lag, Stuck Records, and Forwarding Failures
+  - Pruning Outbox and Inbox Tables While Preserving Replayability
+  - Reconciling Data When Event Sources and Projections Diverge
+- level1: Concurrency and Idempotency
+  level2:
+  - Distinguishing Idempotency, Deduplication, and Exactly-Once Processing
+  - Idempotency Keys for Operations with Side Effects
+  - Storing Results and Handling Concurrent Duplicate Requests
+  - Key Retention Windows and Handling Reused Keys with Different Payloads
+  - Optimistic Locking, Record Versioning, and Conditional Updates
+  - Resource Contention in Ordering, Inventory, and Payments
+  - Ordering by Business Key and Limits of Global Ordering Guarantees
+  - Distributed Locks, Leases, and the Role of Fencing Tokens
+  - Handling Unknown Outcomes and Reconciling Before Retrying
+- level1: Resilience and Fault Tolerance
+  level2:
+  - Cascading Failures and Limiting Blast Radius
+  - Designing Timeout Budgets Along the Request Path
+  - Bounded Retries, Exponential Backoff, and Jitter
+  - Preventing Retry Storms and Multi-Tier Load Amplification
+  - Circuit Breakers and Recovery Probing Conditions
+  - Bulkheads and Isolating Resources Across Dependencies
+  - Rate Limiting, Admission Control, and Intentional Load Shedding
+  - Fallbacks and Acceptable Feature Degradation
+  - Backpressure and Queue Control Under System Overload
+  - Testing Resilience Through Targeted Fault Injection
+- level1: Security
+  level2:
+  - Threat Models and Trust Boundaries in Multi-Service Systems
+  - User Authentication and Distinguishing OAuth 2.0 from OpenID Connect
+  - Access Tokens, Sessions, and Credential Lifecycles
+  - Service-to-Service Authentication Using Workload Identity or mTLS
+  - Enforcing Authorization at the Service Owning the Data and Behavior
+  - Propagating User Identity and Preventing Confused Deputy Abuse
+  - Input Validation and Securing API Communication
+  - Securing Brokers, Queues, and Publish/Subscribe Permissions
+  - Encryption in Transit, Encryption at Rest, and Key Management
+  - Managing Vulnerabilities, Dependencies, and Artifact Provenance
+  - Audit Logging and Incident Response for Compromised Credentials
+- level1: Configuration and Secrets
+  level2:
+  - Separating Application Configuration from Source Code and Release Artifacts
+  - Managing Configuration Across Environments and Versions
+  - Centralized Config Distribution and Limiting Startup Dependencies
+  - Defaults, Validation, and Detecting Misconfigurations
+  - Secrets Management and Per-Service Read Permissions
+  - Rotating Secrets, Certificates, and Connection Credentials
+  - Feature Flags and Changing Behavior Independently of Deployments
+  - Dynamic Configuration Updates and Rollback Capability
+- level1: Observability
+  level2:
+  - Distinguishing Logs, Metrics, and Distributed Traces
+  - Structured Logging and Consistent Request Identifiers
+  - Propagating Trace Context Across HTTP, RPC, and Messaging
+  - Analyzing Traces, Spans, and Request Critical Paths
+  - Traffic, Error, Latency, and Saturation Metrics
+  - Business Metrics and Measuring Cross-Service Workflow Outcomes
+  - Controlling Cardinality, Sampling, and Storage Costs
+  - Monitoring Queue Lag, Projection Delay, and Saga Progress
+  - Avoiding Sensitive Data in Logs, Traces, or Baggage
+  - Correlating Deployment Versions with Incidents and Behavior Changes
+- level1: Testing Strategy
+  level2:
+  - Dividing Unit, Component, Integration, and End-to-End Tests
+  - Testing Services Independently with Controlled Dependencies
+  - Consumer-Driven Contract Testing
+  - Schema Compatibility and Message Evolution Testing
+  - Integration Testing with Real Databases and Message Brokers
+  - Testing Cross-Service Flows Without Depending on Shared Environments
+  - Testing Timeouts, Retries, Duplicate Messages, and Out-of-Order Delivery
+  - Load, Contention, and Endurance Testing
+  - Managing Test Data and Ephemeral Environments
+  - Limiting End-to-End Tests and Reducing Flakiness
+- level1: Integration and Delivery
+  level2:
+  - Independent Pipelines per Service and Autonomous Release Criteria
+  - Choosing Monorepo vs. Polyrepo Based on Collaboration Models
+  - Building Immutable Artifacts and Recording Build Provenance
+  - Running Quality, Contract, Security, and Architecture Checks in CI
+  - Managing Shared Library Versions and Avoiding Lockstep Upgrades
+  - Verifying Compatibility Matrices Across Service Versions
+  - Expand-and-Contract Database Migrations
+  - Decoupling Deployment Time from Feature Activation Time
+  - Release Automation and Progressive Rollout Gates
+  - Rolling Back Code, Configuration, and Handling Hard-to-Reverse Data Changes
+- level1: Service Deployment
+  level2:
+  - Choosing Virtual Machines, Containers, Managed Platforms, or Serverless
+  - Multiple Instances, Availability Zones, and Traffic Distribution
+  - Rolling Updates, Blue-Green, and Canary Deployments
+  - Readiness, Liveness, and Startup Times
+  - Stopping New Traffic and Draining In-Flight Work Before Shutdown
+  - Deploying While Old and New Contracts Coexist
+  - Managing Scheduled Jobs and Preventing Duplicate Execution
+  - Managing Test, Staging, and Production Environments
+  - Distinguishing Independent Deployment from Zero-Dependency Operations
+- level1: Containers and Orchestration
+  level2:
+  - Packaging Services and Managing Container Images
+  - Resource Requests, CPU Limits, and Memory Limits
+  - Pods, Workloads, Services, and Routing in Kubernetes
+  - Injecting Config, Secrets, and Service Accounts
+  - Health Probes and Application Lifecycle Integration
+  - Autoscaling on Load Using Appropriate Signals
+  - Persistent Storage and Operational Responsibility for Stateful Components
+  - Network Policies, Authorization, and Workload Isolation
+  - Evaluating When Simpler Platforms Than Kubernetes Are Sufficient
+- level1: Scalability
+  level2:
+  - Vertical Scaling vs. Horizontal Scaling
+  - Replicating Services Based on Individual Load Profiles
+  - Measuring Throughput, Latency, and Resource Utilization
+  - Identifying Scaling Limits Imposed by Databases and Dependencies
+  - Scaling Consumers by Partitions and Workload Characteristics
+  - Handling Hot Spots and Skewed Distribution by Business Key
+  - Autoscaling Lag and Pre-Warming for Traffic Spikes
+  - Isolating Load by Tenant or Business Segment
+  - Bounding Concurrency to Avoid Overloading Downstream Systems
+- level1: Performance and Caching
+  level2:
+  - Defining Latency Budgets for User Journeys
+  - Tail Latency and the Impact of Fan-Out Calls
+  - Reducing Network Round Trips and Avoiding Chatty APIs
+  - Compression, Serialization, and Message Payload Sizing
+  - Caching at the Client, Gateway, Service, and Data Layers
+  - TTLs, Invalidation, and Acceptable Staleness Levels
+  - Cache Stampedes, Refresh Locks, and Preventing Concurrent Reloads
+  - Trade-Offs Between Local Caching and Distributed Caching
+  - Measuring End-to-End Performance Before Optimizing Individual Components
+- level1: Operations and SLOs
+  level2:
+  - SLIs, SLOs, and Their Link to User Experience
+  - Error Budgets and Governing Change Velocity
+  - Designing Impact-Based Alerts Instead of Resource-Only Alerts
+  - Runbooks, On-Call Rotations, and Ownership Assignment
+  - Incident Diagnosis Along the Dependency Graph
+  - Limiting Blast Radius with Partitioning or Cell-Based Architectures
+  - Capacity Management and Forecasting Resource Needs
+  - Controlled Operational Changes and Game-Day Drills
+  - Post-Incident Reviews and Tracking Remediation Actions
+  - Measuring Detection Time, Recovery Time, and Operational Effectiveness
+- level1: Disaster Recovery
+  level2:
+  - High Availability vs. Disaster Recovery
+  - Defining Recovery Time Objectives (RTO) and Recovery Point Objectives (RPO)
+  - Backups, Restores, and Verifying Backup Usability
+  - Recovering Databases, Brokers, and Service Configurations
+  - Restoring Consistency Across Multiple Data Sources
+  - Regional Failover and Split-Brain Write Risks
+  - Replaying Events to Rebuild Derived Data
+  - Recovery Drills and Measuring Results Against Targets
+- level1: Data Governance
+  level2:
+  - Mapping Data Assets and Owning Services
+  - Classifying Sensitive Data and Restricting Replication
+  - Data Retention, Deletion, and Handling Derived Copies
+  - Audit Logs and Change Provenance Tracking
+  - Decoupling Analytics Pipelines and Data Platforms from Transactional Databases
+  - Multi-Tenant Architectures and Choosing Data Isolation Levels
+  - Migrating Data Between Services When Business Boundaries Shift
+  - Data Quality Reconciliation and Remediation Ownership
+- level1: Team Organization
+  level2:
+  - Teams Owning Services Across Development and Operations
+  - Relationship Between Organizational Communication Structure and Architecture
+  - Aligning Around Value Streams and Business Capabilities
+  - Distinguishing Team Autonomy from Ignoring Shared Contracts
+  - Reducing Handoff Dependencies and Synchronized Release Schedules
+  - Ownership Models When One Team Manages Multiple Services
+  - Coordinating Contract Changes Across Teams
+  - Measuring Cognitive Load and Avoiding Decomposition Beyond Team Capacity
+- level1: Platform and Governance
+  level2:
+  - Role of Platform Teams in Enabling Self-Service Development
+  - Service Templates and Essential Golden Defaults
+  - Service Catalogs, Owners, and Operational Metadata
+  - Shared Standards for Identity, Observability, and Contracts
+  - Automated Policy Enforcement Instead of Manual Change Review Gates
+  - Shared Libraries and Version Lock-In Risks
+  - Distinguishing Platform Capabilities from Shared Business Logic
+  - Recording Architecture Decisions and Managing Exceptions
+  - Measuring Maturity by Outcomes Rather Than Service Count
+- level1: Cost and Trade-Offs
+  level2:
+  - Baseline Infrastructure Cost Across Many Services
+  - Network, Broker, Storage, and Replicated Data Costs
+  - Observability, Environment, and Delivery Pipeline Costs
+  - Team Coordination and Incident Response Overhead
+  - Cost Attribution by Service and Business Journey
+  - Balancing Technology Diversity Against Maintainability
+  - Weighing Independent Deployment Benefits Against Total Cost of Ownership
+- level1: Architectural Migration
+  level2:
+  - Assessing Existing Architecture, Databases, and Change Flows
+  - Modularizing Before Splitting Processes When Appropriate
+  - Selecting the First Service by Value, Risk, and Extractability
+  - Strangler Fig Pattern and Gradually Shifting Traffic
+  - Anti-Corruption Layers to Shield New Models from Legacy Systems
+  - Separating Data Ownership and Reducing Shared Database Access
+  - Migrating Data, Reconciling Results, and Controlling Dual-Run Phases
+  - Replacing In-Process Calls with Contracts and Resilience Mechanisms
+  - Cutover, Rollback, and Decommissioning Criteria for Legacy Components
+  - Evaluating When Services Should Be Consolidated Back Together
+- level1: Java and Spring
+  level2:
+  - Designing an Ordering, Inventory, and Payment Example with Clear Boundaries
+  - Creating Spring Boot Applications with Independent Build Pipelines
+  - Building REST APIs and HTTP Clients with Explicit Timeouts
+  - Managing Local Data and Transactions Within Each Service
+  - Integrating a Message Broker for Business Events
+  - Implementing the Transactional Outbox and Idempotent Consumers
+  - Propagating Observability Context and Measuring Per-Service Metrics
+  - Integration Testing with JUnit and Testcontainers
+  - Running a Multi-Service Learning Environment with Docker Compose
+  - Packaging and Proving a Service Can Be Released Independently
+- level1: Architectural Relationships
+  level2:
+  - 'Microservices and SOA: Comparing Goals and Integration Mechanisms'
+  - Microservices and Event-Driven Architecture
+  - Microservices with DDD for Designing Business Boundaries
+  - CQRS and Event Sourcing as Optional Patterns Based on Need
+  - Hexagonal, Clean, or Onion Architecture Inside Individual Services
+  - Modular Monoliths and Microservices in Hybrid Architectures
+  - Using Serverless to Deploy Selected System Capabilities
+  - Distinguishing Architectural Decisions from Framework and Platform Choices
+- level1: Design Pitfalls
+  level2:
+  - Distributed Monoliths and Lockstep Multi-Service Releases
+  - Splitting Services by Database Table or Technical Layer
+  - Overly Broad Shared Domain Models and Business Libraries
+  - Long Synchronous Call Chains Degrading Availability
+  - Sharing Databases and Ignoring Data Ownership
+  - Assuming Asynchronous Messaging Automatically Solves Consistency
+  - Assuming Brokers Guarantee Every Side Effect Happens Only Once
+  - Unbounded Retries Duplicating Business Operations
+  - Adopting Complex Platforms Without Operational Readiness
+  - Optimizing for Service Count Instead of Adaptability and Product Value
+- level1: Exercises and Scenarios
+  level2:
+  - Decomposing an E-Commerce System and Defending Boundary Choices
+  - Comparing a Modular Monolith and Microservices for the Same Requirement
+  - Designing Ordering, Inventory Reservation, and Payment Flows with a Saga
+  - Preventing Duplicate Notifications with Outbox and Idempotent Consumers
+  - Simulating a Timeout After the Payment Gateway Accepts a Transaction
+  - Handling Late, Duplicate, or Out-of-Order Inventory Events
+  - Evolving a Contract When Consumers Cannot Upgrade Simultaneously
+  - Designing a Projection Serving a Multi-Service Summary Screen
+  - Practicing Overload, Dependency Failure, and Controlled Recovery Drills
+  - Planning the Extraction of a Capability from a Legacy System
+  - Building SLOs, Dashboards, and Incident Runbooks for a User Journey
+  - Checklist for Boundaries, Data Ownership, Delivery, and Operability

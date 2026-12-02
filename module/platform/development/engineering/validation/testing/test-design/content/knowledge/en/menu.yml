@@ -1,0 +1,390 @@
+menu:
+- level1: Test Design Overview
+  level2:
+  - What test design is and the problem of selecting scenarios to verify
+  - Relationship among test analysis, test design, and test implementation
+  - Distinguishing test condition, test scenario, test case, and test procedure
+  - How test basis, behavioral models, and expected results connect
+  - Distinguishing test levels, test types, and test design techniques
+  - Black-box, white-box, and experience-based test design
+  - Why exhaustive testing of every combination is usually infeasible
+  - Roadmap from requirements to purposeful test suites and coverage evidence
+- level1: Requirements Analysis
+  level2:
+  - Identifying test bases from requirements, specs, contracts, and models
+  - Separating observable behavior from implementation descriptions
+  - Identifying business rules, constraints, and hidden assumptions
+  - Turning acceptance criteria into testable conditions
+  - Finding missing, contradictory, or untestable requirements
+  - Analyzing preconditions, postconditions, and invariants
+  - Identifying target users, roles, and operational contexts
+  - Enumerating inputs, outputs, states, and side effects
+  - Recording clarification questions instead of inventing expected results
+- level1: Behavior Modeling
+  level2:
+  - Choosing a model matching the rules or interactions under test
+  - Modeling data domains, value ranges, and cross-field relationships
+  - Modeling decisions from conditions and resulting actions
+  - Modeling states, events, guards, and transitions
+  - Modeling business flows, alternative branches, and exception paths
+  - Modeling interactions among users, systems, and dependencies
+  - Distinguishing test models from detailed copies of implementation code
+  - Documenting assumptions, boundaries, and unmodeled behavior
+  - Keeping models and requirements consistent as specifications evolve
+- level1: Risk and Prioritization
+  level2:
+  - Identifying product risks from failure impact and likelihood
+  - Prioritizing critical workflows, sensitive data, and integration points
+  - Selecting test design techniques matching the defect types to uncover
+  - Balancing common flows with rare high-impact edge scenarios
+  - Distinguishing test execution priority from defect severity
+  - Setting target coverage levels based on risk exposure
+  - Selecting test subsets under strict time or resource constraints
+  - Recording residual risks and why certain tests were deferred
+- level1: Test Oracles and Expected Results
+  level2:
+  - What a test oracle is and authoritative sources of correctness
+  - Using specifications, business rules, or invariants as test oracles
+  - Observable return values, state changes, and side effects
+  - Defining expected outcomes for invalid inputs and error conditions
+  - Verifying the absence of unintended side effects
+  - Avoiding computing expected results with the exact algorithm under test
+  - Independent oracles, differential cross-checking, and trust limits
+  - Numerical tolerances, arithmetic precision, and acceptance bounds
+  - Non-deterministic outputs or problems without a single unique answer
+  - Distinguishing weak oracles, buggy oracles, and unspecified behavior
+- level1: Specification by Example
+  level2:
+  - Discovering business rules through concrete examples
+  - Aligning business, development, and testing perspectives
+  - Given, When, Then and the distinct purpose of each clause
+  - Choosing examples that express rules rather than fine-grained UI clicks
+  - Scenario outlines and data tables for shared behavioral rules
+  - Counterexamples for probing the limits of a business rule
+  - Relationship among BDD, ATDD, and executable specifications
+  - Keeping scenarios readable instead of turning them into mini scripts
+  - Updating examples when requirements or domain understanding change
+- level1: Test Case Structure
+  level2:
+  - Defining goals and test names expressing the protected behavior
+  - Recording preconditions and minimal required initial state
+  - Specifying inputs, actions, and unambiguous expected outcomes
+  - Distinguishing a single behavioral focus from one or many assertions
+  - Identifying required fixtures, dependencies, and configuration
+  - Defining postconditions and resource cleanup requirements
+  - Separating abstract test cases from concrete execution data
+  - Tagging, prioritizing, and linking test cases to requirements
+  - Keeping test cases independently understandable and executable
+  - Avoiding sprawling tests that check unrelated behaviors together
+- level1: Equivalence Partitioning
+  level2:
+  - Basis of equivalence partitioning and the equivalence assumption
+  - Identifying valid and invalid equivalence partitions
+  - Partitioning by input domains, output ranges, or internal states
+  - Selecting representative values per partition and justifying choices
+  - Checking for empty, overlapping, or missed partitions
+  - Distinguishing single-partition coverage from multi-field combinations
+  - Handling null, missing fields, empty strings, and whitespace
+  - Partitioning ordered domains versus unordered discrete domains
+  - Limits of partitioning when behavior diverges inside a partition
+- level1: Boundary Value Analysis
+  level2:
+  - Why defects cluster near data domain boundaries
+  - Identifying inclusive bounds, exclusive bounds, and gaps between ranges
+  - Two-value versus three-value boundary analysis around transitions
+  - Selecting values just below, directly on, and just above boundaries
+  - Boundaries of integers, floating-point numbers, and representation precision
+  - Boundaries of lengths, element counts, capacities, and payload sizes
+  - Boundaries of dates, times, deadlines, and calendar cycles
+  - Multi-dimensional boundaries when inputs share coupled constraints
+  - Distinguishing valid domain bounds from technical implementation limits
+  - Combining boundary analysis with equivalence partitioning to avoid duplicates
+- level1: Decision Tables
+  level2:
+  - Choosing decision tables for multi-condition business rules
+  - Enumerating conditions, value domains, and corresponding actions
+  - Building the complete decision table before collapsing rules
+  - Distinguishing don't-care conditions from infeasible combinations
+  - Detecting contradictions, missing rules, and ambiguous precedence
+  - Translating each feasible rule into one or more test cases
+  - Rule coverage and the risks of testing only common paths
+  - Cause-effect modeling and logical input constraints
+  - Testing discount, fee, or authorization policies with decision tables
+- level1: State Transitions
+  level2:
+  - Identifying observable states and triggering events
+  - Distinguishing lifecycle states from ordinary data attributes
+  - Guards, actions, and resulting states of a transition
+  - Representing behavior via state diagrams or state transition tables
+  - Achieving state coverage and valid transition coverage
+  - Designing negative tests for invalid events in each state
+  - Testing transition sequences and history-dependent behavior
+  - Initialization, reset, and terminal state transitions
+  - Handling error, cancellation, expiration, and recovery states
+  - Model limits when systems maintain concurrent orthogonal states
+- level1: Business Scenarios
+  level2:
+  - Designing tests from use cases, user stories, and user journeys
+  - Main flows, alternative branches, and exception scenarios
+  - Inputs, roles, and preconditions for each scenario
+  - Decision points and steps producing external side effects
+  - Testing interruptions, backtracking, and repeated actions
+  - Multi-user or multi-system collaborative workflows
+  - Choosing observation checkpoints at key workflow milestones
+  - Distinguishing single-workflow tests from full end-to-end system tests
+  - Avoiding covering only happy paths from start to finish
+- level1: Data Domains and Syntax
+  level2:
+  - Designing tests from input formats, structures, and grammars
+  - Numbers, dates, identifiers, and pattern-constrained strings
+  - Unicode, combining characters, encodings, and normalization
+  - JSON, XML, or structured files with required and optional fields
+  - Syntactically invalid inputs versus syntactically valid semantic errors
+  - Nested payloads, depth bounds, and maximum structure sizes
+  - Cross-field constraints and holistic payload invariants
+  - Designing parser tests and verifying semantic preservation across transforms
+- level1: Combinatorial Testing
+  level2:
+  - Recognizing combinatorial explosion with multiple interacting parameters
+  - Selecting factors, representative values, and abstraction levels
+  - Pairwise testing and the meaning of 2-way coverage
+  - T-way testing for higher-order parameter interactions
+  - Modeling constraints to exclude invalid combinations
+  - Distinguishing invalid combinations from negative error cases to test
+  - Verifying generated test suites actually satisfy the target coverage
+  - Combining combinatorial suites with risk priority and boundary values
+  - Inference limits when replacing full combinations with pairwise suites
+  - Designing configuration, platform, or permission test matrices
+- level1: Model-Based Testing
+  level2:
+  - Model-based testing and generating test suites from models
+  - Choosing state, flow, or data-relation models
+  - Defining start points, end points, and coverage criteria
+  - Bounded path generation to avoid test-count explosion
+  - Mapping abstract model actions to concrete executable steps
+  - Deriving test oracles from model states and invariants
+  - Auditing models against requirements instead of assuming models are infallible
+  - Versioning models and maintaining traceability to generated tests
+- level1: Structural Coverage
+  level2:
+  - White-box test design from code control-flow structure
+  - Statement coverage and behaviors left unverified by line hits alone
+  - Branch coverage and outcomes of every decision
+  - Distinguishing coverage attainment from fault-detecting assertions
+  - Infeasible branches and unreachable code paths
+  - Effects of exceptions, early returns, and default branches
+  - Combining structural coverage feedback with black-box techniques
+  - Using coverage reports to uncover test design blind spots
+  - Avoiding writing assertion-free tests merely to inflate coverage metrics
+- level1: Logical Conditions
+  level2:
+  - Atomic conditions versus compound multi-condition decisions
+  - How condition coverage differs from decision coverage
+  - Condition/decision coverage and its remaining blind spots
+  - Multiple condition coverage and exponential combination growth
+  - MC/DC and proving independent effect of each condition
+  - Short-circuit evaluation in boolean AND and OR expressions
+  - Dependencies rendering certain logical combinations infeasible
+  - Designing tests for nested expressions and negated conditions
+  - Keeping clear justification for why each test case exists
+- level1: Paths and Data Flow
+  level2:
+  - Control-flow graph models and execution paths through code
+  - Basis paths and the practical limits of cyclomatic complexity
+  - Loop testing for zero, one, many, and boundary iterations
+  - Infeasible paths and unbounded path counts
+  - Variable definitions, uses, and updates in data-flow analysis
+  - Def-use pairs and selecting paths to verify data lifecycles
+  - Uninitialized variables, stale values, and overwritten updates
+  - Paths through exception handlers, finally blocks, and cleanup logic
+  - Combining code structure with domain invariants to design assertions
+- level1: Experience-Based and Exploratory
+  level2:
+  - Error guessing from defect history and domain intuition
+  - Using checklists to recall risk areas without replacing test design
+  - Heuristics for asking probing questions and uncovering edge cases
+  - Exploratory testing and the interplay of learning, design, and execution
+  - Test charters, session goals, and timeboxed exploration boundaries
+  - Recording hypotheses, test inputs, observations, and follow-up questions
+  - Using counterexamples or varying single factors to investigate behavior
+  - Turning valuable exploratory findings into automated regression tests
+  - Recognizing cognitive bias when relying only on familiar experience
+- level1: Property-Based Testing
+  level2:
+  - Property-based testing versus fixed example-based tests
+  - Translating domain invariants and algebraic laws into properties
+  - Designing generators covering both typical inputs and edge values
+  - Input validity constraints and the risk of over-filtering samples
+  - Shrinking counterexamples to minimal failing inputs
+  - Persisting seeds and failing inputs for deterministic reproduction
+  - Testing stateful operation sequences on mutable models
+  - Avoiding tautological properties or duplicating production algorithms
+  - Combining property-based tests with concrete domain examples
+  - Selecting Java property-based testing tools aligned with design needs
+- level1: Metamorphic Testing
+  level2:
+  - Metamorphic testing when exact expected outputs are hard to compute
+  - Designing relations between original inputs and transformed inputs
+  - Invariance under permutation, scaling, or conditional re-encoding
+  - Monotonicity, proportionality, and domain validity limits
+  - Round-trip relations and lossy transformation cases
+  - Selecting source inputs so metamorphic relations remain meaningful
+  - Distinguishing verified expected relations from unvalidated assumptions
+  - Combining partial oracles with metamorphic relations to catch more bugs
+- level1: Fuzzing and Random Inputs
+  level2:
+  - Distinguishing random testing, fuzzing, and property-based testing
+  - Selecting target inputs and failure detection signals
+  - Building initial seed corpora from valid and boundary samples
+  - Raw byte mutation versus grammar-aware structured generation
+  - Using coverage feedback to guide discovery of new inputs
+  - Bounding input size, nesting depth, and per-input execution time
+  - Detecting crashes, hangs, resource leaks, and invariant violations
+  - Minimizing, triaging, and archiving crash-inducing inputs
+  - Converting discovered fuzz findings into deterministic regression tests
+- level1: Mutation Testing
+  level2:
+  - How mutation testing evaluates a test suite's fault-detection power
+  - Mutation operators and synthetic faults injected into code
+  - Distinguishing killed mutants, survived mutants, and non-viable mutants
+  - Equivalent mutants and challenges in interpreting results
+  - Mutation score and the scope of code evaluated
+  - Identifying tests that execute code without asserting outcomes
+  - Using surviving mutants to strengthen test data and assertions
+  - Prioritizing mutation targets by risk and execution cost
+  - Limitations of mutation testing compared to formal correctness proofs
+- level1: Boundaries and Test Doubles
+  level2:
+  - Choosing the behavioral unit and isolation boundary for each test
+  - Distinguishing real dependencies, dummies, stubs, fakes, spies, and mocks
+  - Designing state-based verification versus interaction verification
+  - When call counts, call ordering, or arguments are true requirements
+  - Avoiding over-mocking that disconnects tests from real behavior
+  - Designing test doubles faithful to dependency contracts
+  - Identifying behaviors that must be re-verified against real dependencies
+  - Separating fixtures from expected results to avoid tautological checks
+  - Keeping internal refactoring safe without breaking test validity
+- level1: APIs and Contracts
+  level2:
+  - Designing tests around endpoints, operations, and business rules
+  - HTTP methods, routes, parameters, headers, and payloads
+  - Status codes, error schemas, and observable side effects
+  - Required fields, optional fields, nulls, and default values
+  - User roles, access permissions, and resource scope boundaries
+  - Pagination, sorting, filtering, and result stability
+  - Idempotency, duplicate requests, and retried operations
+  - Backward compatibility when producer and consumer versions differ
+  - Distinguishing schema validation from semantic contract verification
+  - Choosing unit, integration, or contract tests for each condition
+- level1: Data and Transactions
+  level2:
+  - Designing tests for database constraints, relations, and invariants
+  - Distinguishing in-memory state from persisted database state
+  - Commits, rollbacks, and partial updates on failure
+  - Duplicate inputs, lost updates, and optimistic version conflicts
+  - Designing datasets for query predicates, pagination, and sorting
+  - Designing tests for schema migrations and legacy-version records
+  - Defining data isolation guarantees across concurrent or sequential tests
+  - Verifying no side effects remain after rolled-back transactions
+- level1: Time and Asynchrony
+  level2:
+  - Modeling events occurring before, exactly on, or after deadlines
+  - Using simulated time and Clock abstractions for time-dependent logic
+  - Time zones, DST transitions, calendars, and date boundaries
+  - Distinguishing accepted async tasks from completed work
+  - Designing test oracles for eventual consistency
+  - Bounded condition polling instead of arbitrary fixed sleeps
+  - Timeouts, cancellations, and background work continuing after abandonment
+  - Late, out-of-order, or replayed asynchronous events
+  - Defining logs and telemetry needed to reproduce async failures
+- level1: Concurrency
+  level2:
+  - Identifying shared state and invariants requiring concurrent protection
+  - Designing scenarios where competing operations contend on shared resources
+  - Coordinating execution schedules with latches or barriers
+  - Race conditions, lost updates, and check-then-act hazards
+  - Lock contention, deadlocks, and progress guarantees
+  - Duplicate concurrent requests and idempotency atomicity
+  - Distinguishing multiple valid interleavings from contract violations
+  - Limits of drawing conclusions from a single schedule or single pass
+  - Separating test-harness bugs from real product concurrency bugs
+- level1: Exceptions and Recovery
+  level2:
+  - Enumerating potential failure points across a processing workflow
+  - Designing input errors, business rule failures, and dependency faults
+  - Timeouts, retries, fallbacks, and behavior after retry exhaustion
+  - Failures occurring after partial side effects have been emitted
+  - Resource cleanup under exceptions and task cancellations
+  - Compensation, recovery, and resuming interrupted workflows
+  - Distinguishing clear error reporting from accidental error masking
+  - Verifying final system state after recovery completes
+  - Injecting controlled faults to verify individual resilience hypotheses
+- level1: Non-Functional Requirements
+  level2:
+  - Translating quality attributes into testable conditions and metrics
+  - Designing workloads for latency, throughput, and resource consumption
+  - Selecting thresholds, durations, and environments matching test goals
+  - Designing security test cases from threat models and trust boundaries
+  - Testing authorization, sensitive data handling, and untrusted inputs
+  - Designing reliability, fault-injection, and recovery scenarios
+  - Building platform, version, and config matrices for compatibility
+  - Defining user tasks and measurable usability criteria
+  - Designing accessibility checks for keyboard and assistive technologies
+  - Distinguishing functional tests from quantitative quality-attribute evidence
+- level1: Designing for Automation
+  level2:
+  - Choosing stable entry points and observation points for automated tests
+  - Arrange, Act, Assert and separating each section's responsibility
+  - Mapping Given, When, Then into executable test structures
+  - Parameterizing tests while keeping case names and failure output clear
+  - Designing minimal, self-contained fixtures with explicit cleanup
+  - Controlling time, randomness, and external dependencies deterministically
+  - Writing specific assertions with diagnostic failure messages
+  - Avoiding order-dependent tests or shared mutable test state
+  - Deciding what to automate versus what needs human evaluation
+  - Preserving business intent when translating test designs into code
+- level1: Coverage and Traceability
+  level2:
+  - Defining coverage items corresponding to each design technique
+  - Linking requirements, risks, test conditions, and test cases
+  - Traceability matrices and spotting uncovered requirements
+  - Cross-checking partition, boundary, rule, state, and code coverage
+  - Distinguishing designed coverage from actually executed tests
+  - Documenting exclusion rationales for infeasible combinations
+  - Identifying tests unlinked to any clear requirement or risk
+  - Evaluating assertion depth alongside raw coverage breadth
+  - Reporting coverage gaps and residual untested risks
+- level1: Review and Minimization
+  level2:
+  - Reviewing tests for clear objectives, sufficient data, and reliable oracles
+  - Detecting duplicate, missing, or contradictory test cases
+  - Auditing unrepresented partitions, boundaries, and interactions
+  - Cross-checking tests against behavioral models and business rules
+  - Minimizing test suites while preserving coverage and defect protection
+  - Distinguishing redundant tests from similar tests catching different bugs
+  - Estimating execution, triage, and maintenance costs
+  - Peer-reviewing designs with domain experts and implementers
+  - Evaluating test design quality against real defects or suitable mutants
+- level1: Designing for Change
+  level2:
+  - Analyzing impact when requirements, APIs, or data models change
+  - Identifying tests to add, update, retain, or retire
+  - Recording history and rationale for expected-result changes
+  - Adding regression tests from escaped bugs without overfitting one case
+  - Updating models, fixtures, and traceability alongside test cases
+  - Distinguishing adapting to new specs from weakening assertions
+  - TDD and designing observable behavior prior to implementation
+  - Maintaining specifications by example across collaborating teams
+  - Verifying updated suites still protect critical invariants
+- level1: Hands-On Practice
+  level2:
+  - Designing form validation tests with partitions and boundary values
+  - Translating a discount or authorization policy into a decision table
+  - Modeling an order lifecycle and generating state-transition tests
+  - Building a constrained pairwise configuration test suite
+  - Designing tests for compound logic expressions and explaining coverage
+  - Writing properties and generators for collections or data transformations
+  - Finding a parser bug via fuzzing and writing a minimal regression test
+  - Strengthening test oracles based on surviving mutants
+  - Designing test scenarios for timeouts, duplicates, and concurrency races
+  - Delivering a test suite with models, traceability, priorities, and oracles

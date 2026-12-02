@@ -1,0 +1,383 @@
+menu:
+- level1: HTTP Client Overview
+  level2:
+  - What an HTTP Client Is and Its Role in Request-Response Integration
+  - Calling External Services and Network Dependencies
+  - Relationship Between Caller Application, Client, Target Server, and Intermediaries
+  - Distinguishing HTTP Client, REST Client, SDK, and API Gateway
+  - Distinguishing Success at Network, HTTP, and Business Levels
+  - Choosing Synchronous, Asynchronous, and Messaging Models by Processing Needs
+  - Essential HTTP Fundamentals Before Writing a Client
+  - Learning Progression from a Single Call to Production-Ready Integration
+- level1: Library Selection
+  level2:
+  - Distinguishing High-Level Client APIs from Underlying Transport Libraries
+  - Comparing JDK HttpClient, Apache HttpClient, and OkHttp
+  - Comparing RestTemplate, RestClient, WebClient, and Declarative Clients
+  - Distinguishing Blocking, Non-Blocking, Asynchronous, and Reactive Models
+  - Selecting a Client for Spring MVC, WebFlux, or Standalone Java Applications
+  - Aligning APIs with Java 21, Spring Framework 6.1, and Spring Boot 3.3
+  - Auditing Features and API Changes Before Upgrading Versions
+  - Dependency, Configuration, Testing, and Maintenance Trade-Offs
+- level1: Request Lifecycle
+  level2:
+  - From URI Resolution to DNS, TCP Connection, TLS, and Request Transmission
+  - Connection Reuse and Distinguishing a Request from a Connection
+  - Receiving Status, Headers, and Body Before Releasing Resources
+  - Relationship Between Application, Thread Pools, Event Loops, and Connection Pools
+  - HTTP/1.1 Keep-Alive Connections and HTTP/2 Stream Multiplexing
+  - Protocol Negotiation, Support Limits, and Fallback Behavior
+  - Role and Placement of Proxies, Load Balancers, and Service Meshes
+  - Identifying Each Lifecycle Stage for Timeouts and Latency Measurement
+- level1: URIs and Parameters
+  level2:
+  - Building Safe Base URLs, Paths, and Path Variables
+  - Distinguishing Already-Encoded URIs from Values Requiring Encoding
+  - Query Parameters, Repeated Values, Lists, and Absent Values
+  - Unicode, Whitespace, and Special Characters in Paths
+  - Distinguishing Query Strings from application/x-www-form-urlencoded
+  - Handling Slashes, Relative URIs, and Path Joining
+  - Default Value Rules and Parameter Validation Before Sending
+  - URL Redirects and Re-Validating the Target Host
+- level1: HTTP Requests
+  level2:
+  - Choosing GET, HEAD, POST, PUT, PATCH, and DELETE by Contract
+  - Content-Type, Accept, and Content Negotiation
+  - Default Headers, Per-Request Headers, and Multi-Value Headers
+  - Authorization, User-Agent, Correlation ID, and Custom Headers
+  - JSON, Plain Text, Binary Data, and Character Encodings
+  - Form URL-Encoded and multipart/form-data
+  - Empty Bodies, Null Fields, and Omitted Properties
+  - Content-Length, Chunked Transfer Encoding, and Library Limits
+  - Request Compression and Server Support Conditions
+  - Distinguishing Safe, Idempotent, and Replayable Request Bodies
+- level1: Responses and Errors
+  level2:
+  - Reading Status, Headers, and Body Instead of Only the Payload
+  - Responses 200, 201, 202, and 204 and Processing Outcome Differences
+  - Redirects 301, 302, 303, 307, and 308 and Impact on Method and Body
+  - Handling 400, 401, 403, 404, 409, 412, and 422 by Contract
+  - Handling 408, 429, 5xx, and Retry-After Directives
+  - Distinguishing HTTP Errors, Connection Errors, Timeouts, and Decoding Errors
+  - Parsing Problem Details or Provider-Specific Error Structures
+  - Empty Responses, Mismatched Content-Type, and Invalid Bodies
+  - Preserving Bounded Diagnostic Context When Mapping Exceptions
+  - Distinguishing Missing Responses from Unknown Business Outcomes
+- level1: JDK HttpClient
+  level2:
+  - HttpClient, HttpRequest, HttpResponse, and Their Builders
+  - Creating and Reusing HttpClient Per Target System Configuration
+  - Building Requests with Method, Headers, and BodyPublisher
+  - Synchronous Sending with send and Handling InterruptedException
+  - Asynchronous Sending with sendAsync and CompletableFuture
+  - BodyHandlers for String, Byte Array, File, InputStream, and Publisher
+  - BodySubscriber and Incremental Body Processing
+  - Configuring Connect Timeout, Request Timeout, and Scope Boundaries
+  - Configuring HTTP Version, Redirects, Proxy, Cookies, and Authenticator
+  - Configuring SSLContext, SSLParameters, and Executor
+  - Closing Streams, Cancelling Calls, and HttpClient Lifecycle in Java 21
+  - Limitations of HttpURLConnection and Migrating to java.net.http
+- level1: Apache HttpClient 5
+  level2:
+  - Distinguishing Classic Client, Async Client, and I/O Processing Models
+  - CloseableHttpClient, Requests, and Response Handlers
+  - PoolingHttpClientConnectionManager and Total vs. Per-Route Limits
+  - Distinguishing Connection, Request, and Socket Configurations
+  - Connection Request Timeout, Connect Timeout, and Response Timeout
+  - Releasing Response Entities and Managing Connection Manager Lifecycle
+  - Keep-Alive, Time-to-Live, Idle Connections, and Stale Connection Validation
+  - Configuring Redirects, Authentication, Proxy, and TLS
+  - Controlling Automatic Retries and Entity Replay Conditions
+  - Integrating HttpComponentsClientHttpRequestFactory with Spring
+- level1: OkHttp
+  level2:
+  - OkHttpClient, Request, Response, Call, and Call Lifecycle
+  - execute, enqueue, and Handling Callbacks in Java
+  - RequestBody, ResponseBody, and Closing Bodies Properly
+  - ConnectionPool, Dispatcher, and Concurrent Call Limits
+  - Application Interceptors and Network Interceptors
+  - Connect, Read, Write, and Call Timeouts and Cancelling Calls
+  - Authenticator, Expired Tokens, and Preventing Infinite Auth Loops
+  - CookieJar, Cache, Redirects, and Connection Recovery Behavior
+  - EventListener and MockWebServer for Observability and Testing
+- level1: Spring RestTemplate
+  level2:
+  - RestTemplate, RestTemplateBuilder, and Spring Boot Configuration
+  - getForObject, getForEntity, postForEntity, and Convenience Methods
+  - exchange with HttpEntity, ResponseEntity, and Custom Methods
+  - ParameterizedTypeReference for Generic Return Types
+  - HttpMessageConverter and Payload Serialization
+  - ResponseErrorHandler and Error Mapping
+  - ClientHttpRequestInterceptor and Request Factory Configuration
+  - execute, RequestCallback, and ResponseExtractor for Large Payloads
+  - Object Reuse Scope and Avoiding Runtime Configuration Mutation
+  - Evaluating Migration to RestClient by Version and Requirements
+- level1: Spring RestClient
+  level2:
+  - RestClient.Builder and Spring Boot Managed Configuration
+  - Base URL, URI Variables, Default Headers, and Per-Target Configuration
+  - Fluent API for GET, POST, PUT, PATCH, and DELETE
+  - retrieve, body, toEntity, and toBodilessEntity
+  - onStatus and defaultStatusHandler for Error Handling
+  - Using exchange for Response Control and Differences from retrieve
+  - HttpMessageConverter and ParameterizedTypeReference
+  - Interceptors, Initializers, and ClientHttpRequestFactory
+  - SSL Bundles, Timeouts, and Transport Configured via Builder
+  - Creating RestClient from RestTemplate While Preserving Behavior
+- level1: Spring WebClient
+  level2:
+  - WebClient.Builder, ClientHttpConnector, and Spring Boot Configuration
+  - Mono, Flux, and How Subscription Triggers Request Execution
+  - Building URIs, Headers, bodyValue, and BodyInserter
+  - retrieve, onStatus, and WebClientResponseException
+  - exchangeToMono, exchangeToFlux, and Releasing Response Bodies
+  - bodyToMono, bodyToFlux, and Generic Types
+  - ExchangeFilterFunction and Cross-Cutting Call Processing
+  - Reactor Netty HttpClient and Customizing ConnectionProvider
+  - Codec Memory Limits and DataBuffer for Large Payloads
+  - block, Event Loops, and Risks of Blocking I/O Threads
+  - Cancellation, Reactor Context, and Context Propagation
+  - Reusing Clients, Builders, and Network Resources Across Application Lifecycle
+- level1: HTTP Interface
+  level2:
+  - Declaring Client Contracts with @HttpExchange and HTTP Method Annotations
+  - Mapping Path, Query, Header, Cookie, and Request Body
+  - Synchronous, ResponseEntity, Mono, and Flux Return Types by Adapter
+  - Creating Proxies with HttpServiceProxyFactory
+  - RestClientAdapter, WebClientAdapter, and Version Capability Checks
+  - Decoupling Integration Interfaces from Transport Configuration
+  - Error Handling, Timeouts, and Observability via the Underlying Client
+  - Testing Proxies and Trade-Offs vs. OpenAPI-Generated Clients
+- level1: Spring Cloud OpenFeign
+  level2:
+  - '@EnableFeignClients, @FeignClient, name, contextId, and Target URL'
+  - Spring Cloud Release Train and Spring Boot Compatibility
+  - Mapping HTTP Methods, Paths, Parameters, Headers, and Body via Spring MVC Contract
+  - Encoder, Decoder, and Return Type Handling
+  - RequestInterceptor and Per-Client Configuration
+  - ErrorDecoder and Mapping Errors from Target Services
+  - Connect Timeout, Read Timeout, and Underlying Transport
+  - Retryer and Differences Between Core Feign and Spring Cloud OpenFeign
+  - Circuit Breaker Integration, Fallbacks, and Fallback Limitations
+  - LoadBalancer, Service Discovery, and Endpoint Selection
+  - Blocking Constraints and Avoiding Direct Use on Event Loops
+- level1: Connections and Pooling
+  level2:
+  - Why Reusing Clients and Connections Beats Per-Request Creation
+  - Total, Per-Host, and Per-Route Connection Limits
+  - Connection Leasing, Acquisition Queues, and Wait Limits
+  - Distinguishing Active, Idle, and Pending Connections
+  - HTTP/2 Stream Concurrency vs. Physical Connection Count
+  - Keep-Alive, Idle Timeout, Time-to-Live, and Server-Initiated Close
+  - Evicting Expired Connections and Handling Stale Connections
+  - DNS Caching, Endpoint IP Changes, and Long-Lived Connections
+  - Isolating Pools per Target System to Prevent Resource Starvation
+  - Closing Bodies and Releasing Connections on Both Success and Error Paths
+- level1: Timeouts and Cancellation
+  level2:
+  - Distinguishing DNS, Pool Acquire, Connect, and TLS Handshake Timeouts
+  - Distinguishing Response Timeout, Read Timeout, and Overall Call Deadline
+  - Comparing Timeout Semantics Across JDK, Apache, OkHttp, and Reactor Netty
+  - Propagating and Budgeting Deadlines Across Multiple Calls and Retries
+  - Header Response Timeout vs. Streaming Body Read Timeout
+  - Cancelling CompletableFuture, Call, or Subscription and Effective Scope
+  - Preserving Interrupted Status and Stopping Blocking Tasks Cleanly
+  - Distinguishing Client Abandonment from Server Processing Termination
+  - Preventing Expired Calls from Holding Connections or Threads
+  - Testing Timeouts with Staged Slow Server Responses
+- level1: Safe Retries
+  level2:
+  - Classifying Retryable Errors by Semantics and Processing State
+  - Idempotent Methods and Request-Specific Retry Conditions
+  - Idempotency Keys for Write Operations and Server Agreements
+  - Risk of Duplicate Side Effects When Timing Out After Server Execution
+  - Replayable Bodies vs. Single-Use InputStream Limitations
+  - Exponential Backoff, Jitter, and Attempt Limits
+  - Respecting Retry-After, Rate Limits, and Remaining Deadline
+  - Distinguishing Transport, Framework, Resilience, and Application Retries
+  - Preventing Nested Retries from Amplifying Traffic
+  - Recording Each Attempt and Stopping Retries on Cancellation
+- level1: Circuit Breaking and Isolation
+  level2:
+  - Circuit Breakers and Closed, Open, and Half-Open States
+  - Distinguishing Timeout, Retry, Circuit Breaker, Bulkhead, and Rate Limiter
+  - Isolating Concurrent Calls per Downstream Dependency
+  - Queue Bounds and Fail-Fast Rejection Under Overload
+  - Ordering Resilience Policies Effectively
+  - Fallbacks, Stale Data, and Conditions for Degraded Responses
+  - Distinguishing Input Errors, Business Errors, and Circuit Breaker Failures
+  - Controlled Recovery to Avoid Traffic Surges When Services Recover
+  - Integrating Resilience4j with Synchronous and Reactive Clients
+- level1: Concurrency and Load
+  level2:
+  - Sequential Calls, Parallel Calls, and Bounded Fan-Out
+  - Combining CompletableFuture and Handling Errors Across Multiple Calls
+  - flatMap, concatMap, and Concurrency Limits in Reactor
+  - Java 21 Virtual Threads and Blocking HTTP Calls
+  - Decoupling Thread, Connection, and In-Flight Request Limits
+  - Response Read Backpressure and Server-Side Protection Limits
+  - Cancelling Remaining Branches When the Overall Request Deadline Expires
+  - Propagating Context Across Threads, Reactor Context, and Callbacks
+  - Avoiding Creating Executors, Schedulers, or Clients Inside Loops
+- level1: Authentication
+  level2:
+  - Basic Authentication and Transport Security Requirements
+  - Header-Based API Keys and Secret Configuration Management
+  - Bearer Tokens and Distinguishing Access Tokens from Credentials
+  - OAuth 2.0 Client Credentials for Service-to-Service Calls
+  - OAuth2AuthorizedClientManager and Reactive Authorized Client Managers
+  - Refresh Tokens and Renewing Access Tokens by OAuth Flow
+  - Coordinating Token Refresh Under Concurrent Expiration
+  - Distinguishing 401 and 403 and Deciding Whether to Retry
+  - Isolating Accounts, Scopes, and Tokens per Provider
+  - HMAC Request Signing, Timestamps, and Canonical Payload Consistency
+- level1: TLS and Proxies
+  level2:
+  - HTTPS, Server Certificates, and Trust Chains
+  - Truststore, SSLContext, and Hostname Verification
+  - mTLS, Keystore, and Client Certificate Selection
+  - SNI, ALPN, and HTTP/2 Negotiation
+  - Configuring SSL Bundles in Spring Boot
+  - HTTP Proxies, HTTPS Tunneling, and ProxySelector
+  - Proxy Authentication, Bypass Lists, and Environment Configuration
+  - Distinguishing TLS Errors, Proxy Errors, and Application Errors
+  - Certificate Rotation and Runtime Truststore Updates
+- level1: Egress Security
+  level2:
+  - SSRF Risks When Accepting URLs from External Input
+  - Restricting Allowed Schemes, Hosts, Ports, and Paths
+  - Validating Target IP Addresses, DNS Rebinding, and Internal Networks
+  - Validating Every Redirect Hop Instead of Only the Initial URL
+  - Preventing Authorization, Cookies, and Secrets from Leaking Across Hosts
+  - Avoiding Disabling Certificate or Hostname Verification to Fix Errors
+  - Limiting Body Size, Read Duration, and Decompressed Payload Size
+  - Redacting Tokens, Passwords, and Sensitive Data in Logs
+  - Isolating Data Across Users, Tenants, and Auth Sessions
+  - Dependency Updates, Egress Controls, and Least-Privilege Principles
+- level1: Files and Streaming
+  level2:
+  - Streaming File Downloads Instead of Buffering Full Content in Memory
+  - Uploading Files, Form Fields, and Multipart Payloads
+  - Buffering vs. Streaming Across Clients, Converters, and Codecs
+  - Size Limits, Content-Type Validation, and Server Filename Safety
+  - Closing Resources, Cleaning Temp Files, and Handling Partial Transfers
+  - Range Requests, Resumable Downloads, and Resource Version Checks
+  - Verifying Checksums on Downloaded Content
+  - NDJSON and Streaming Bodies Within a Single HTTP Response
+  - Retrying Uploads, Body Replay, and Single-Use Stream Limitations
+- level1: Cookies and Caching
+  level2:
+  - Cookies, Sessions, and Browser vs. Java Client Behavior
+  - CookieManager, CookieStore, and CookieJar by Library
+  - Cookie Domain, Path, Secure Attributes, and Expiration
+  - Isolating Cookies per User to Avoid Unintended Session Sharing
+  - Cache-Control, Expires, Age, and Response Caching Rules
+  - ETag, Last-Modified, and Conditional GET Requests
+  - Handling 304 Not Modified with Cached Data
+  - Vary, Authorization, and Preventing Improper Cache Sharing
+  - If-Match, 412 Precondition Failed, and Optimistic Concurrency Control
+  - Distinguishing HTTP Cache, Application Cache, and Client Support
+- level1: Pagination and Aggregation
+  level2:
+  - Offset Pagination, Cursor Pagination, and Link Headers
+  - Termination Conditions, Empty Pages, and Total Page Limits
+  - Data Shifts Between Pages and Handling Duplicate Records
+  - Throttling Fetch Rates to Respect Provider Quotas
+  - Sequential vs. Bounded Parallel Fetching
+  - Aggregating Multiple Services with Full, Partial, or Failed Outcomes
+  - Preventing N+1 Calls and Evaluating Batch APIs
+  - Saving Checkpoints to Resume Long-Running Jobs After Failures
+- level1: Contracts and Data
+  level2:
+  - Integration DTOs and Separation from Entities or Domain Models
+  - JSON Field Naming, Unknown Fields, Missing Fields, and Nulls
+  - Dates, Time Zones, Numeric Precision, and Unknown Enum Values
+  - Generic Responses, Envelopes, and Nested Lists
+  - Validating Decoded Data Before Business Processing
+  - API Versioning, Media Types, and Backward-Compatible Schema Changes
+  - Mapping Provider Error Codes to Application Errors
+  - OpenAPI-Generated Clients and Customizing Generated Code
+  - Distinguishing Browser CORS from Server-Side Java Calls
+- level1: Integration Layer Design
+  level2:
+  - Separating Transport Config, Client Communication, and Business Orchestration
+  - Designing Ports and Adapters to Swap Libraries While Keeping Contracts
+  - Configuring Base URL, Timeouts, and Credentials per Provider
+  - Interceptors, Filters, and Responsibilities of Extension Layers
+  - Avoiding Overly Generic Shared Utility Integration Clients
+  - Risks of Holding Database Transactions or Locks During HTTP Calls
+  - Coordinating Local Writes with HTTP Without Distributed Atomicity
+  - Managing Beans, Stateful Builders, and Resource Lifecycles
+  - Criteria for Offloading Long Calls to Background Processing
+- level1: Call Observability
+  level2:
+  - Measuring Request Count, Error Rate, and p50/p95/p99 Latency per Target
+  - Breaking Down DNS, Connect, TLS, Pool Wait, and Body Transfer Times
+  - Micrometer Observation and Spring Boot Configured Client Builders
+  - Propagating traceparent, Correlation ID, and Context Across Calls
+  - Distinguishing a Business Operation from Underlying Retry Attempts
+  - Bounding Metric Cardinality Using URI Templates Instead of Dynamic URLs
+  - Logging Method, Host, Status, Duration, and Redacted Errors
+  - Monitoring Connection Pools, Thread Pools, Event Loops, and Queues
+  - Alerting on Timeouts, Connection Errors, and Dependency Latency
+- level1: Client Testing
+  level2:
+  - Distinguishing Serialization Unit Tests from Real HTTP Tests
+  - MockRestServiceServer and @RestClientTest for Supported Spring Clients
+  - Using WireMock or MockWebServer to Simulate Target Servers
+  - Asserting Request Method, Path, Query, Headers, and Body
+  - Testing JSON, Generic Types, Missing Fields, and Schema Drift
+  - Testing Error Statuses, Empty Bodies, and Malformed Payloads
+  - Simulating Connection Failures, Slow Responses, Drops, and Truncated Bodies
+  - Testing Retries, Retry-After, Idempotency Keys, and Attempt Counts
+  - Testing Redirects, Authentication, and Sensitive Header Redaction
+  - Testing Cancellation, Body Release, and Connection Pool Exhaustion
+  - Testing TLS with Test Certificates and Custom Truststores
+  - Isolating Test Data, Ports, Timeouts, and Asynchronous Assertions
+- level1: Performance
+  level2:
+  - Designing Load Profiles by Request Rate, Concurrency, and Payload Size
+  - Benchmarking Clients Under Identical Timeout, Pool, TLS, and Retry Settings
+  - Distinguishing Cold Calls, Warm Connections, and TLS Handshakes
+  - Measuring Impact of HTTP/1.1, HTTP/2, and Concurrent Streams
+  - Measuring Serialization, Deserialization, Compression, and Memory Copy Overhead
+  - Estimating In-Flight Requests from Throughput and Latency
+  - Evaluating Blocking, Virtual Threads, and Reactive Models on the Same Workload
+  - Identifying Bottlenecks in CPU, Heap, GC, Pools, or Target Systems
+  - Evaluating Traffic Spikes and Post-Overload Recovery Time
+- level1: Operations and Troubleshooting
+  level2:
+  - DNS Resolution Failures and Connecting to the Wrong Endpoint
+  - Connection Refused, Connection Reset, and Broken Pipe
+  - PKIX Path Building Failed, Hostname Mismatch, and Expired Certificates
+  - Pool Acquire Timeouts, Thread Starvation, and Blocked Event Loops
+  - Read Timeouts, Response Timeouts, and Uncancelled Requests
+  - Too Many Open Files, Socket Leaks, and Unclosed Response Bodies
+  - Oversized Bodies, Codec Memory Limits, and Decompressed Data Explosions
+  - Differences Between curl, Postman, and App Behavior from Proxy, TLS, or Headers
+  - Repeated 401 Errors, Concurrent Token Refreshes, and Invalid Credentials
+  - Retry Storms, Open Circuit Breakers, and Provider Rate Limiting
+  - Using curl, Controlled Logs, and Network Metrics to Isolate Failure Stages
+  - Graceful Shutdown, Library Upgrades, and Verifying Effective Configuration
+- level1: Client Migration
+  level2:
+  - Inventorying Dependent Transport, Converter, Error, and Observability Behavior
+  - Migrating from HttpURLConnection to JDK HttpClient
+  - Migrating Apache HttpClient 4 to 5 and Auditing Configuration Changes
+  - Migrating from RestTemplate to RestClient in Synchronous Applications
+  - Adopting WebClient for Reactive Needs and Managing Blocking Bridges
+  - Migrating Hand-Written Clients to HTTP Interface or OpenFeign
+  - Regression Testing Timeouts, Retries, Redirects, Cookies, and Resource Release
+  - Gradual Rollout, Metric Monitoring, and Rollback Readiness
+- level1: Capstone Exercises
+  level2:
+  - Building a Profile Client with Error Mapping Using JDK HttpClient
+  - Calling Synchronous APIs with RestClient Using Per-Provider Configuration
+  - Aggregating Multiple Services with WebClient Under Concurrency Limits
+  - Defining a Client Contract with HTTP Interface and Testing the Proxy
+  - Integrating an OAuth 2.0 API with Coordinated Token Refresh
+  - Practicing Retries on Write Operations with Idempotency Keys
+  - Uploading and Downloading Large Files While Verifying Memory Limits
+  - Fetching Paginated Data with Quota Throttling and Resumability
+  - Simulating Slow, Failing, and Overloaded Services to Verify Resilience
+  - Completing Metrics, Tracing, Testing, and Diagnostics for a Client

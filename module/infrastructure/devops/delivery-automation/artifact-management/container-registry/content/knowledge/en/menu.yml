@@ -1,0 +1,317 @@
+menu:
+- level1: Overview
+  level2:
+  - 'Container Registry: its role in the software delivery chain'
+  - Distinguishing a registry, repository, image, and running container
+  - Public, private, self-hosted, and managed container registries
+  - Relationship among source code, builds, container images, and releases
+  - 'End-to-end flow: build, push, verify, and pull for deployment'
+  - Responsibilities of a registry versus image builders and runtimes
+  - 'Core terminology: tag, digest, manifest, layer, and namespace'
+- level1: OCI Model
+  level2:
+  - Roles of the OCI Image and OCI Distribution specifications
+  - 'Image manifest: configuration and ordered layer list for an image'
+  - 'Image configuration: runtime metadata and execution defaults'
+  - 'Layers and blobs: content-addressed storage and deduplicated sharing'
+  - 'Descriptors: media type, size, and digest of referenced content'
+  - OCI image indexes and Docker manifest lists for multi-platform images
+  - Distinguishing manifest digests, config digests, and individual blob digests
+  - Compressed layer digests versus uncompressed DiffIDs
+  - Impact of compression formats and serialization on content digests
+  - Compatibility between Docker image formats and OCI formats
+- level1: Identifiers and Versioning
+  level2:
+  - 'Image reference anatomy: registry host, port, namespace, repository, and tag'
+  - Fully qualified names and default resolution when host or tag is omitted
+  - Tags as mutable pointers reassignable per policy
+  - Digests and pinning immutable content with sha256
+  - Distinguishing tags, local image IDs, and registry manifest digests
+  - Tagging conventions by version, commit SHA, and build number
+  - Immutable tags and protecting published release names
+  - Risks of relying on latest or reusing tags across environments
+- level1: Push and Pull Flows
+  level2:
+  - Step-by-step flow for pushing an image to a target repository
+  - Checking existing blobs to skip redundant uploads
+  - Uploading all blobs before publishing the referencing manifest
+  - Step-by-step flow for pulling an image and verifying received content
+  - Selecting the matching child manifest for the host platform
+  - Resuming interrupted transfers and client/server prerequisites
+  - Impact of mutating a tag while multiple hosts pull concurrently
+  - Distinguishing locally cached images from images still reachable in a registry
+- level1: Distribution Protocol
+  level2:
+  - Operation groups in Registry HTTP API V2 and OCI Distribution
+  - Fetching manifests, blobs, and existence checks via GET or HEAD
+  - Initiating upload sessions, streaming chunks, and finalizing blobs
+  - Reading media types and negotiating manifest formats
+  - Listing tags, pagination, and access-permission boundaries
+  - Distinguishing deleting a manifest from deleting blobs or tag names
+  - HTTP status codes, protocol errors, and retry policies
+  - Redirects to object storage or time-bounded signed download URLs
+  - 'Compatibility caveats: never assuming every registry supports every feature'
+- level1: Client Tooling
+  level2:
+  - 'Docker CLI: logging in, tagging, pushing, pulling, and inspecting refs'
+  - 'Podman: interacting with registries and auth configuration'
+  - Buildx and BuildKit in combined build-and-publish workflows
+  - Skopeo for remote inspection and copying images across registries
+  - Crane or similar tools for direct manifest and digest manipulation
+  - ORAS for packaging and distributing generic OCI artifacts
+  - Distinguishing remote metadata inspection from pulling full images
+  - Choosing tools based on artifact format and metadata preservation needs
+- level1: Registry Deployment
+  level2:
+  - Sizing storage capacity, user concurrency, and availability targets
+  - Standing up a local registry for hands-on practice
+  - Configuring persistent storage rather than relying on container writable layers
+  - Domain names, ports, service configs, and process lifecycle management
+  - Placing a registry behind a reverse proxy or load balancer
+  - Separating configuration, secrets, and stored blob/metadata state
+  - Health checks, restarts, and resource limits
+  - Boundary between lab test setups and production registry deployments
+- level1: TLS and Connectivity
+  level2:
+  - HTTPS and verifying registry server identity
+  - Public certificates, internal CAs, and certificate chains
+  - Configuring trust stores on dev workstations, CI runners, and cluster nodes
+  - Certificate SANs and resolving hostname mismatch errors
+  - 'Reverse proxies: path routing, headers, and request body size limits'
+  - Timeouts, long-lived uploads, and transferring large image layers
+  - DNS, outbound HTTP proxies, and reaching backing object storage
+  - Restricting insecure plaintext registries to isolated lab environments
+- level1: Authentication
+  level2:
+  - Distinguishing identity authentication from repository authorization
+  - Signing in with human user accounts versus automation accounts
+  - 'Bearer token flow: WWW-Authenticate challenge, token minting, and access'
+  - Token scopes for pull, push, and administrative operations
+  - Credential helpers and client-side credential storage locations
+  - Supplying CI credentials without leaking them in logs or source code
+  - Short-lived tokens and workload identity federation where supported
+  - Token expiration, revocation, and credential rotation
+  - Distinguishing local logout from server-side token revocation
+- level1: Authorization
+  level2:
+  - Designing namespaces and repository ownership models
+  - Read, write, delete, and admin permissions following least privilege
+  - Separating permissions for developers, build runners, and deploy systems
+  - Robot accounts, service accounts, and scoped automation tokens
+  - Public repositories, private repositories, and anonymous pull behavior
+  - Permissions for protected tags and immutable release artifacts
+  - Isolating projects or tenants inside a shared registry
+  - Auditing permission changes and anomalous repository access
+- level1: Repository Conventions
+  level2:
+  - Organizing repositories by product, service, and owning team
+  - Distinguishing separate repositories from tag-prefix conventions
+  - Naming conventions for images, tags, and owner contact metadata
+  - Applying OCI labels for source repo, version, license, and build ID
+  - Linking commits, CI runs, digests, and published releases
+  - Defining approved base images and trusted upstream sources
+  - Classifying dev builds, release candidates, and production images
+  - Managing repository retirement when a project is decommissioned
+- level1: Building and Publishing Images
+  level2:
+  - Preparing clean build contexts and excluding unnecessary files
+  - Base images, dependencies, and build reproducibility levels
+  - Multi-stage builds to isolate build toolchains from runtime images
+  - Optimizing image layers to reduce size and maximize cache reuse
+  - Keeping secrets out of image layers and persisted build arguments
+  - Labeling, tagging, and pushing from a repeatable pipeline
+  - Capturing published digests for downstream deployment handoff
+  - Verifying published images by pulling or inspecting back from the registry
+  - 'Connecting Java apps: JAR packaging, JRE selection, and image builders'
+- level1: Multi-Platform Images
+  level2:
+  - OS, CPU architecture, and variant in platform identifiers
+  - Distinguishing a single-arch manifest from a multi-platform image index
+  - Native builds versus emulated multi-arch builds
+  - Publishing per-platform images and assembling the shared index
+  - Tagging the image index and how clients select matching manifests
+  - Pinning index digests versus child manifest digests in deployments
+  - Verifying platform completeness prior to release
+  - Preserving child manifests and referrers when copying or deleting
+- level1: CI/CD Integration
+  level2:
+  - Designing pipeline stages to build, scan, publish, and output digests
+  - Scoping registry write permissions per CI workflow
+  - Separating workflows for feature branches, pull requests, and releases
+  - Protecting registry credentials when building untrusted pull requests
+  - Preventing concurrent builds from overwriting tags or racing releases
+  - Push retry policies and resolving outcomes on interrupted responses
+  - Recording build metadata and image digest references as CI outputs
+  - Quality and security gates blocking publication or promotion
+  - Cleaning up temporary runner artifacts and revoking short-lived credentials
+- level1: Releases and Promotion
+  level2:
+  - Build once and promote the exact same image content across environments
+  - Distinguishing promotion by re-tagging vs. copying across repositories
+  - Verifying digests before and after promoting or copying images
+  - Preserving indexes, child manifests, and attached artifacts when copying
+  - Approval gates, provenance, and test evidence required for release
+  - Deploying strictly by immutable digest
+  - Rolling back via references to retained known-good digests
+  - Preventing cleanup policies from deleting active or rollback-critical images
+- level1: Pulling Images at Deployment
+  level2:
+  - Configuring registry credentials on container hosts
+  - Kubernetes imagePullSecrets and namespace scoping
+  - Node or workload identity integration with cloud container registries
+  - imagePullPolicy and its interaction with tags, digests, and node caches
+  - Pre-checking image availability before rolling out large deployments
+  - Troubleshooting ImagePullBackOff, ErrImagePull, and node events
+  - New cluster nodes, autoscaling, and registry availability dependencies
+  - Handling pull rate limits during simultaneous multi-node startups
+  - Distinguishing successful image pulls from successful app startup
+- level1: Signing and Verification
+  level2:
+  - Goals of container image signing and trust models
+  - Distinguishing digest verification from signer identity verification
+  - Signing immutable digests instead of mutable tag names
+  - Key-managed signing versus keyless identity-based signing
+  - Using Cosign or equivalent tools in signing and verification workflows
+  - Storing, discovering, and copying signatures alongside images
+  - Defining acceptance policies for signer identity, issuer, and signatures
+  - Pre-deployment verification and Kubernetes admission controllers
+  - Key rotation, certificate expiration, and verifying older signed images
+- level1: SBOM and Provenance
+  level2:
+  - Software Bill of Materials (SBOM) and what inventory data it provides
+  - SPDX and CycloneDX formats and SBOM generation tools
+  - Attaching SBOMs to the exact digest of published images
+  - 'Build provenance: source, build environment, and build process metadata'
+  - 'Attestations: verifiable signed statements about a build'
+  - Distinguishing provenance proof from zero-vulnerability claims
+  - Storing, retrieving, and verifying attestations at release time
+  - Preserving provenance metadata across image copies and long-term archives
+- level1: Vulnerability Scanning and Security Policies
+  level2:
+  - Scanning OS packages and application libraries inside images
+  - Pre-push scanning, registry-side scanning, and continuous re-scanning
+  - Connecting SBOMs, vulnerability databases, and scan timestamps
+  - Evaluating severity, exploitability, and runtime deployment context
+  - Handling false positives, time-bounded exceptions, and risk owners
+  - Detecting leaked secrets or prohibited files inside image layers
+  - Quarantining suspect images and blocking promotion or deployment
+  - Remediating findings by rebuilding, re-verifying, and issuing new digests
+  - Tracking running images when newly disclosed CVEs emerge
+- level1: OCI Artifacts
+  level2:
+  - Distributing non-container packages via OCI-compliant registries
+  - Artifact types and content representation per registry capabilities
+  - Linking artifacts to subjects and discovering via the Referrers API
+  - Fallback tag schemas when registries or tools lack Referrers support
+  - Storing Helm charts in OCI registries versus classic chart repositories
+  - Managing signatures, SBOMs, and attestations as linked artifacts
+  - Testing end-to-end support across push tools, registries, and pull tools
+  - Independent lifecycles and cleanup coupling between images and referrers
+- level1: Caching and Proxies
+  level2:
+  - Distinguishing build caches, node image caches, and registry caches
+  - Pull-through caches and proxy repositories for external registries
+  - Cache hits, cache misses, and upstream registry availability
+  - Mutable tags and cache freshness or revalidation policies
+  - Authenticating to upstream registries and scoping cached-content access
+  - Mitigating rate limits and egress bandwidth with internal mirror caches
+  - Limits of proxy caches when upstreams go offline or rewrite tags
+  - Pushing and pulling BuildKit build caches via registries with separate lifecycles
+- level1: Retention and Garbage Collection
+  level2:
+  - Retention policies based on age, version count, and image classification
+  - Tagged images, untagged manifests, and still-referenced content
+  - Distinguishing untagging, manifest deletion, and blob reclamation
+  - Reference graphs across indexes, manifests, and attached artifacts
+  - 'Garbage collection: identifying unreferenced blobs safely'
+  - Hazards of running GC concurrently with pushes and coordination needs
+  - Protecting actively deployed images, releases, and rollback targets
+  - Dry-run simulations, scope checks, and approving deletion policies
+  - Post-deletion recovery limits across registry platforms
+  - Measuring actual storage reclaimed after cleanup runs
+- level1: Storage and Performance
+  level2:
+  - Local filesystem storage versus cloud object storage backends
+  - Relationship among blobs, metadata databases, and durable state
+  - Content-addressable deduplication and cross-repo sharing scopes
+  - Network bandwidth, connection concurrency, and layer size trade-offs
+  - Impact of geographic distance on push and pull latency
+  - Concurrency caps, timeouts, and traffic throttling
+  - Storage footprint, storage cost, and egress transfer costs
+  - Benchmarking push/pull performance under cold-cache vs. warm-cache runs
+  - Scaling multiple registry replicas with supported shared backends
+- level1: Replication and Recovery
+  level2:
+  - Distinguishing ad-hoc image copying, geo-replication, and system backups
+  - Push/pull replication policies and resolving tag conflicts
+  - Monitoring replication lag and verifying completeness at targets
+  - Backing up blobs, metadata databases, configs, and required secrets
+  - Backup consistency while the registry accepts live writes
+  - RPO/RTO targets and documented restore procedures
+  - Running restore drills and verifying pulls by immutable digest
+  - Distributing images into air-gapped or network-isolated environments
+  - Resynchronizing after outages and reconciling missing blobs or manifests
+- level1: Observability and Operations
+  level2:
+  - Monitoring availability, latency, and error rates for push and pull
+  - Tracking storage usage, growth rates, blob counts, and untagged manifests
+  - Monitoring authentication failures, permission denials, and expired tokens
+  - Access logging and correlating requests with users or CI jobs
+  - Alerting on rate limits, backend storage errors, and disk exhaustion
+  - Audit logging for permission changes, deletions, and config updates
+  - Registry webhooks/events and handling duplicate deliveries
+  - Upgrades, config changes, and post-maintenance compatibility checks
+- level1: Platform Selection
+  level2:
+  - Criteria for selecting a registry by access control, scale, and ops needs
+  - Docker Hub and public vs. private distribution models
+  - GitHub Container Registry and GitLab Container Registry in CI ecosystems
+  - Amazon ECR, Azure Container Registry, and Google Artifact Registry
+  - Harbor and self-hosted open-source registry options
+  - Registries inside universal artifact managers like Nexus or Artifactory
+  - Comparing OCI support, RBAC, scanning, replication, and retention
+  - Evaluating total cost, service quotas, and vendor lock-in risks
+- level1: Registry Migrations
+  level2:
+  - Inventorying repositories, tags, digests, and active consumers
+  - Checking media-type compatibility and copy tooling capabilities
+  - Migrating full indexes, child manifests, signatures, and attestations
+  - Mapping namespaces, permissions, and automation identities
+  - Reconciling copied content before updating CI and deployment configs
+  - Phased cutover, dual-write controls, and rollback planning
+  - Handling tools that rewrite manifest formats during migration
+  - Decommissioning the legacy registry after verification and retention windows
+- level1: Testing and Acceptance
+  level2:
+  - Testing login and pull/push/delete permissions across each role
+  - Testing push-then-pull flows by both tag and immutable digest
+  - Testing immutable tag rules and blocking release overwrites
+  - Testing multi-platform images and correct child manifest selection
+  - Testing signature, SBOM, and admission policies rejecting invalid images
+  - Testing dropped connections, expired tokens, and ambiguous responses
+  - Testing retention cleanup without deleting protected images
+  - Testing concurrent pull load and autoscaling node dependencies
+  - Testing backup restoration against verifiable content digests
+- level1: Troubleshooting
+  level2:
+  - Distinguishing 401, 403, and insufficient token scope errors
+  - Invalid repository names, missing tags, and manifest unknown errors
+  - Blob unknown, interrupted uploads, and incomplete layer transfers
+  - Digest mismatches and isolating where content diverged
+  - No matching manifest errors due to missing target platforms
+  - TLS errors, untrusted CAs, and certificate hostname mismatches
+  - Rate-limit rejections, timeouts, and reverse-proxy body limits
+  - Push succeeds locally but deployment clusters fail to pull
+  - Missing signatures or referrers after copying images across registries
+  - Storage usage not shrinking after deleting tags or manifests
+- level1: Capstone Practice
+  level2:
+  - Deploying a lab registry with persistent storage and authentication
+  - Building a Java app image, pushing, pulling, and running it cleanly
+  - Configuring separate least-privilege roles for CI writers and deploy readers
+  - Publishing a multi-platform image and inspecting its index and digests
+  - Building a CI workflow publishing versioned tags and outputting digests
+  - Adding vulnerability scanning, SBOMs, signing, and promotion gates
+  - Promoting identical content across environments and executing a rollback
+  - Testing retention policies, garbage collection, and active-image protection
+  - Drilling backup/restore and diagnosing simulated image-pull failures

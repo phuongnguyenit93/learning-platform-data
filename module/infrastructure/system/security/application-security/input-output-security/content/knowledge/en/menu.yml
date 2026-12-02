@@ -1,0 +1,389 @@
+menu:
+- level1: Input/Output Security Model
+  level2:
+  - Which Boundaries Data Crosses Entering an Application
+  - In Which Contexts Outbound Data Is Interpreted
+  - How Input Validation and Output Encoding Solve Different Problems
+  - Untrusted Data Coming from Requests, Databases, and Other Services
+  - 'Goal: Keeping Data as Data Rather Than Executable Code'
+  - Defense Must Cover the Entire Data Flow
+- level1: Untrusted Data Sources
+  level2:
+  - Query Parameters, Path Parameters, and URL Fragments
+  - Request Bodies, Form Fields, and Multipart Uploads
+  - Headers, Cookies, and Client-Supplied Values
+  - User-Supplied Data Already Stored in the Database
+  - Responses from Third Parties, Webhooks, and Message Queues
+  - Environment Variables, Config Files, and Runtime Metadata
+  - Internal Data Still Requires Checks When Crossing Trust Boundaries
+- level1: Threat Model
+  level2:
+  - Malicious Input Used as Business Data
+  - Input Breaking Parsers or Exhausting Resources
+  - Input Escaping Its Context to Become Executable Code
+  - Output Misinterpreted by Browsers, Template Engines, or Clients
+  - Attackers Exploiting Differentials Between Parsing Layers
+  - Assessing Impact, Exploitability, and Detectability
+- level1: Input Validation
+  level2:
+  - Syntactic Validation vs. Semantic Validation
+  - Allowlisting Permitted Formats
+  - Validating Length, Type, Range, and Precision
+  - Cross-Field Relationship Validation
+  - Rejecting Early at Boundaries While Validating at the Business Layer
+  - Safe and Informative Validation Error Messages
+  - Never Treating Validation as a Replacement for Output Encoding
+- level1: Allowlists and Blocklists
+  level2:
+  - Allowlists Suit Fields with Well-Defined Value Domains
+  - Blocklists Easily Miss Variants and Alternate Encodings
+  - When to Combine Allowlists with Threat Signals
+  - Never Using Regex Blocklists to Prevent All XSS
+  - Updating Lists as Business Rules Evolve
+  - Testing Bypasses via Unicode, Case Folding, and Normalization
+- level1: Data Types and Constraints
+  level2:
+  - Distinguishing String, Number, Boolean, Date, and Enum Types
+  - Bounding Min, Max, and Cardinality
+  - Nullability, Default Values, and Required Fields
+  - Precision, Scale, and Numeric Overflow
+  - UUIDs, Integers, and Opaque Identifiers
+  - Preventing Silent Type Coercion That Changes Meaning
+  - Aligning Validation Across API Contracts and Domain Models
+- level1: Size and Resource Limits
+  level2:
+  - Limiting Request Body and Field Lengths
+  - Limiting Element Counts in Arrays and Objects
+  - Limiting JSON Depth and Nested Structures
+  - Limiting File Counts, Line Counts, and Upload Sizes
+  - Defending Against Parser Bombs and CPU-Exhausting Inputs
+  - Timeouts, Memory Limits, and Concurrency Limits
+  - Measuring Impact When Rejecting Oversized Inputs
+- level1: Canonicalization
+  level2:
+  - Canonicalizing Before Comparisons or Policy Decisions
+  - Unicode Normalization and Equivalent Characters
+  - Case Folding, Whitespace, and Newline Normalization
+  - Path Normalization and OS Separator Differences
+  - URL Normalization and Percent Encoding
+  - Avoiding Double Decoding and Inconsistent Decoding
+  - Validating After Canonicalization While Encoding for the Final Context
+- level1: Unicode and Character Encoding
+  level2:
+  - UTF-8 and Handling Invalid Byte Sequences
+  - Confusable Characters and Mixed-Script Inputs
+  - Null Bytes, Control Characters, and Bidi Control Marks
+  - Decoding Exactly Once at the Boundary
+  - Never Truncating Strings Mid-Code-Point
+  - Byte Length vs. Character Length
+  - Testing Locales and Unicode Normalization Forms
+- level1: Output Encoding
+  level2:
+  - Encoding Turns Untrusted Data into Safe Text
+  - Encoding Must Match the Exact Target Context
+  - Avoid Encoding Too Early and Storing Pre-Encoded Data
+  - Avoiding Double Encoding Across Multiple Layers
+  - Placing Encoders Directly at Output Sinks
+  - Framework Auto-Escaping and Bypass Surfaces
+  - Encoding Does Not Replace Sanitization When Rich HTML Is Needed
+- level1: HTML Context
+  level2:
+  - HTML Body Text and Entity Encoding
+  - Quoted Attributes and Attribute Encoding
+  - Avoiding Inserting Data into Raw HTML Unless Necessary
+  - Safe DOM APIs Instead of innerHTML
+  - Event Handler Attributes as Dangerous Code Contexts
+  - Tag Names, Attribute Names, and URLs Are Not Plain String Contexts
+  - Testing Quotes, Angle Brackets, and Ampersands
+- level1: JavaScript Context
+  level2:
+  - Never Injecting Untrusted Input into Inline Scripts
+  - Serializing Data as Script-Safe JSON
+  - Never Concatenating Strings into Code or Expressions
+  - Avoiding eval, Function, and String-Based Timers
+  - Using Trusted Functions with addEventListener
+  - Context Encoders Must Fit Both Script and Surrounding HTML
+  - Testing Quotes, Newlines, Slashes, and Closing Script Tags
+- level1: CSS Context
+  level2:
+  - Never Interpolating Data Directly into CSS Source
+  - Property Values vs. Selectors and Property Names
+  - Style Attributes and Dynamic Stylesheets
+  - Never Letting Input Dictate CSS Syntax
+  - Using Predefined Classes or Normalized Values Instead of Building CSS
+  - Validating Schemes and Context for URLs Inside CSS
+  - Testing Escapes and Browser CSS Parser Differences
+- level1: URL Context
+  level2:
+  - Percent-Encoding Query Parameter Values
+  - Never Blindly Encoding an Entire URL
+  - Allowlisting Schemes, Hosts, and Ports When Accepting URLs
+  - Blocking javascript:, data:, and Dangerous Schemes When Appropriate
+  - Distinguishing Path, Query, Fragment, and Authority
+  - Preventing Open Redirects and Safe Link Generation
+  - Decoding Before Making Security Policy Decisions
+- level1: JSON Context
+  level2:
+  - Proper Content-Type application/json and Charset
+  - Serializing with Libraries Instead of String Concatenation
+  - Never Serving JSON with text/html Content-Type
+  - Preventing JSON Hijacking and Content Misinterpretation
+  - Limiting Depth, Payload Size, and Element Counts
+  - Never Trusting Field Types Solely Because the Client Declared Them
+  - Checking Unknown Fields Against API Contracts
+- level1: XML Context
+  level2:
+  - Parsing XML with Secure Parser Configuration
+  - Disabling External Entities (XXE) When Not Needed
+  - Limiting Entity Expansion and Document Size
+  - Namespaces and Canonicalization in XML Data
+  - Encoding, DTDs, and Schema Validation
+  - Never Serializing XML via String Concatenation
+  - Separating Schema Validation from Business Authorization
+- level1: Template Engines
+  level2:
+  - Context-Aware Auto-Escaping in Template Engines
+  - Distinguishing Plain Text Rendering from Trusted HTML Rendering
+  - Never Passing Untrusted Input into Template Source Strings
+  - Server-Side Template Injection and Expression Evaluation
+  - Safe Helpers for URLs, Attributes, and JSON
+  - Strictly Controlling Explicit Trusted-Content Markers
+  - Testing Template Escaping and Bypass Vectors
+- level1: HTML Sanitization
+  level2:
+  - When Users Are Permitted to Author HTML
+  - Sanitizing with Maintained Libraries and Strict Allowlists
+  - Never Modifying Content After Sanitization in Unsafe Ways
+  - Sanitizing URLs, Styles, Attributes, and Embedded Content
+  - Patching Sanitizer Libraries When Bypasses Are Disclosed
+  - Deciding Whether to Store Sanitized Content or Raw Content
+  - Testing Payloads Against Real Browsers and Parsers
+- level1: Cross-Site Scripting
+  level2:
+  - Reflected XSS from Request Directly to Response
+  - Stored XSS via Persisted Data
+  - DOM XSS from Client Sources Flowing into Unsafe Sinks
+  - Context-Sensitive Output Encoding
+  - Safe Sinks, Framework Escaping, and Sanitizers
+  - How XSS Leads to Session Theft and Actions on Behalf of Users
+  - Coverage of Every Output Point Matters More Than One Global Filter
+- level1: DOM Security
+  level2:
+  - DOM Sources Such as URLs, Storage, and postMessage
+  - Dangerous Sinks Such as innerHTML, document.write, and eval
+  - 'Safer Alternatives: textContent, setAttribute, and createElement'
+  - Keeping Attribute Names and Event Handlers Static
+  - Verifying postMessage Origin Before Using Data
+  - Never Trusting Pre-Encoded Values When Moved to Another Context
+  - Testing Client-Side Routes and Production Bundles
+- level1: HTTP Request Security
+  level2:
+  - Parsing Method, Path, Query, and Headers Consistently
+  - Limiting Header Counts, Lengths, and Duplicate Headers
+  - Content-Length, Transfer-Encoding, and Request Smuggling
+  - Content-Type and Matching Body Parsers
+  - Rejecting Unsupported Methods and Protocol Versions
+  - Timeouts for Headers, Bodies, and Idle Connections
+  - Aligning Request Parsing Between Proxies and Origins
+- level1: HTTP Response Security
+  level2:
+  - Accurate Content-Type and X-Content-Type-Options
+  - Cache-Control for Sensitive Responses
+  - Safe Content-Disposition for File Downloads
+  - Never Reflecting Input into Response Headers Unchecked
+  - Response Splitting and CRLF Injection
+  - Status Codes Without Leaking Excessive Details
+  - Consistent Error Handling Across JSON and HTML Responses
+- level1: Headers and Cookies
+  level2:
+  - Validating Header Values Before Building Responses
+  - Never Placing Untrusted Input into Set-Cookie or Arbitrary Location Headers
+  - 'Cookie Attributes: HttpOnly, Secure, and SameSite'
+  - Limiting Cookie Size and Cookie Counts
+  - Avoid Using Cookies to Store Arbitrary JSON
+  - Decoding Cookies Exactly Once
+  - Testing Proxy and Browser Cookie Behavior
+- level1: File and Path Inputs
+  level2:
+  - Allowlisting Filenames and Extensions per Business Rules
+  - Path Traversal and Path Canonicalization
+  - Never Using User-Supplied Filenames Directly as Filesystem Paths
+  - Separating Internal Storage Keys from Display Filenames
+  - Limiting File Size, File Count, and Storage Quotas
+  - Never Trusting Client-Declared Content-Type Alone
+  - Cleaning Up Temporary Files and Partial Outputs on Error
+- level1: HTML Uploads and Rich Content
+  level2:
+  - Distinguishing Plain Text from User-Authored HTML
+  - Sanitizing Rich Text Before Rendering
+  - Blocking Scripts, Event Handlers, and Dangerous URLs
+  - Handling Images, Iframes, and Embedded Objects
+  - Disallowing Post-Sanitization Modifications Without Re-Checking
+  - CSP Supplements but Never Replaces Sanitizers
+  - Testing Editors, Previews, and Export Flows
+- level1: API Data
+  level2:
+  - Schema Validation for Requests and Responses
+  - Unknown Fields, Mass Assignment, and Field Overposting
+  - Framework Type Coercion That Can Create Validation Bypasses
+  - Response Filtering to Avoid Returning Internal Fields
+  - Versioning Contracts and Validation Rules
+  - Validating Pagination, Sorting, and Filter Inputs
+  - Never Treating Responses from Peer Services as Unconditionally Trusted
+- level1: Output to Databases
+  level2:
+  - Parameterized Queries for Data Sent to SQL
+  - Never Concatenating Input into Queries
+  - Encoding Does Not Replace Query Parameterization
+  - Validating Dynamic Identifiers with Allowlists
+  - Stored Procedures and ORMs Are Not Automatically Safe Everywhere
+  - Normalizing Data Types Before Querying
+  - Auditing Inputs and Query Errors Without Leaking SQL Statements
+- level1: Output to Shells and OS
+  level2:
+  - Never Passing Untrusted Input Directly to Shell Commands
+  - Preferring Non-Shell Process Execution APIs
+  - Allowlisting Commands, Flags, and Paths
+  - Passing Separate Arguments Instead of Building Command Strings
+  - Restricting Process Privileges and Working Directories
+  - Never Returning stdout, stderr, or Internal Paths to Clients
+  - Testing Metacharacters, Whitespace, and Null Bytes
+- level1: Output to Logs
+  level2:
+  - Sanitizing Data Before Writing Logs
+  - Preventing Log Injection and Log Line Forgery
+  - Never Logging Passwords, Tokens, Secrets, or Sensitive Data
+  - Limiting Log Message and Field Lengths
+  - Structured Logging with Explicit Field Types
+  - Escaping When Log Viewers Render HTML
+  - Keeping Correlation IDs Free of Dangerous Input
+- level1: Output to Messaging
+  level2:
+  - Validating Message Schemas Before Processing
+  - Canonicalization Between Producers and Consumers
+  - Never Implicitly Trusting Producer Headers or Metadata
+  - Limiting Size, Depth, and Poison-Message Retries
+  - Encoding Payloads with Maintained Serializers
+  - Preventing Sensitive Data Leakage in Dead-Letter Queues
+  - Checking Replay and Idempotency at Consumers
+- level1: Serialization and Deserialization
+  level2:
+  - Choosing Data Formats with Explicit Schemas
+  - Never Deserializing Arbitrary Untrusted Objects
+  - Allowlisting Types and Classes When Object Support Is Mandatory
+  - Limiting Depth, Size, and Deserialization Time
+  - Validating After Deserialization Before Business Logic
+  - Checking Polymorphic Types and Type Confusion
+  - Separating Client Payloads from Direct Domain Objects
+- level1: Error Handling
+  level2:
+  - Safe Error Messages for Clients
+  - Detailed Server-Side Logs After Sensitive Data Redaction
+  - Never Exposing Stack Traces, File Paths, or Dependency Versions
+  - Never Reflecting Raw Input in Error Responses
+  - Consistent Status Codes by Error Category
+  - Centralized and Tested Exception Mapping
+  - Fallbacks Must Never Bypass Validation or Encoding
+- level1: CORS and Cross-Origin Output
+  level2:
+  - Allowlisting Origins Instead of Reflecting Arbitrary Origins
+  - Never Combining Credentials with Wildcard Origins
+  - Preflight Methods, Headers, and Caching
+  - Never Returning Sensitive Data to Untrusted Origins
+  - Verifying Response Headers in Real Browsers
+  - Distinguishing CORS from Authentication and CSRF
+  - Never Using CORS as a Substitute for Authorization
+- level1: Content Security Policy
+  level2:
+  - How CSP Mitigates the Impact of Certain XSS Bugs
+  - Nonces or Hashes for Necessary Inline Scripts
+  - Avoiding Arbitrary unsafe-inline and unsafe-eval
+  - Using Report-Only Mode Before Enforcing
+  - Auditing Third-Party Scripts and Allowed Sources
+  - CSP Does Not Replace Output Encoding
+  - Monitoring CSP Violations to Detect Regressions
+- level1: Browser Output Security
+  level2:
+  - 'MIME Sniffing and X-Content-Type-Options: nosniff'
+  - Frame Embedding and Output-Related Clickjacking Controls
+  - Requiring Safe Content-Disposition for File Downloads
+  - Trusted Types for DOM Sinks When Available
+  - Referrer Headers and Source Maps That May Leak Data
+  - Never Rendering Secrets in HTML or Client State
+  - Testing Browser Parsers Rather Than Server Unit Tests Alone
+- level1: Java in Practice
+  level2:
+  - Bean Validation for Syntactic Constraints
+  - Configuring Jackson Type Allowlists and Input Limits
+  - Spring MVC Data Binding and Unknown Fields
+  - HtmlUtils and Context-Appropriate Encoders
+  - Thymeleaf Auto-Escaping and Raw HTML Attributes
+  - Content-Type, Response Headers, and Exception Handlers
+  - Parameterized Queries with JDBC and JPA
+  - Never Passing Input into Runtime.exec or Template Sources
+- level1: Input Testing
+  level2:
+  - Testing Allowlists and Boundary Values
+  - Testing Unicode, Encodings, and Normalization
+  - Testing Oversized, Deeply Nested, and Malformed Payloads
+  - Testing Type Confusion and Unknown Fields
+  - Testing Parser Differentials Between Proxies and Applications
+  - Testing Paths, URLs, Headers, and Multipart Uploads
+  - Fuzzing Inputs by Schema and Context
+- level1: Output Testing
+  level2:
+  - Testing Reflected, Stored, and DOM XSS
+  - Testing HTML, Attribute, JavaScript, CSS, and URL Contexts
+  - Testing JSON, XML, and Content-Type Handling
+  - Testing Log Injection and Header Injection
+  - Testing Error Responses for Information Disclosure
+  - Testing CORS, CSP, and Browser Rendering
+  - Testing Double Encoding and Canonicalization Mismatches
+  - Testing Outputs Sourced from Databases and External Services
+- level1: Monitoring and Auditing
+  level2:
+  - Logging Validation Failures by Type and Endpoint
+  - Monitoring Parser Errors, Response Errors, and XSS Signals
+  - Detecting Anomalous Inputs Without Logging Sensitive Payloads
+  - Correlating Request IDs with Downstream Outputs
+  - Auditing Schema, Sanitizer, and Policy Changes
+  - Alerting on Spikes in Rejections or 5xx Responses
+  - Protecting Logs from Attacker-Controlled Data
+- level1: Governance and Compliance
+  level2:
+  - Defining Input Contracts for Every Endpoint
+  - Cataloging Trusted Sinks and Dangerous Sinks
+  - Reviewing Encoder, Sanitizer, and Parser Libraries
+  - Update Processes When Browsers or Frameworks Evolve
+  - Security Exceptions with Owners, Expiration, and Evidence
+  - Security Reviews for New Outputs and New Integrations
+  - Training Engineering Teams on Context-Specific Defenses
+- level1: Anti-Patterns
+  level2:
+  - Using One Global Regex Filter to Block All Injections
+  - HTML-Encoding Data Then Placing It in JavaScript or URLs
+  - Assuming Input Validation Eliminates Output Encoding
+  - Using innerHTML, eval, or String-Based Event Handlers
+  - Concatenating SQL, Shell Commands, or Template Sources
+  - Rendering User HTML Without Sanitization
+  - Reflecting Unchecked Input into Headers or Error Responses
+  - Relying on Framework Auto-Escaping While Abusing Raw APIs
+  - Returning Wrong Content-Type Allowing Browser Sniffing
+- level1: Reference Architecture
+  level2:
+  - Validation at Both API Boundaries and Domain Boundaries
+  - Single Canonicalization Pass Before Policy Decisions
+  - Context-Specific Output Encoders Directly at Every Sink
+  - Isolated Parsers, Sanitizers, and Serializers
+  - Centralized Schemas, Error Handlers, and Security Headers
+  - Log and Monitoring Pipelines That Prevent Input Leakage
+  - Control Checkpoints Across Browser, API, and Service-to-Service Flows
+- level1: Deployment Checklist
+  level2:
+  - 'Checklist: Input Sources, Schemas, Sizes, and Normalization'
+  - 'Checklist: Output Contexts and Matching Encoders'
+  - 'Checklist: HTML, JS, CSS, URL, JSON, and XML'
+  - 'Checklist: Parsers, Serializers, Files, Logs, and Headers'
+  - 'Checklist: CORS, CSP, Browser Controls, and Error Handling'
+  - 'Checklist: Fuzz Testing, XSS Testing, and Regressions'
+  - 'Checklist: Libraries, Policy Owners, Monitoring, and Audits'

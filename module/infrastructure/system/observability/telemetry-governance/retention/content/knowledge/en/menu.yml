@@ -1,0 +1,286 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Data Retention in Observability Systems
+  - Why Telemetry Data Requires Clear Retention Periods
+  - 'Core Components: Data, Policies, Clocks, Storage, and Expiration Jobs'
+  - Retention Period vs. Queryable Window
+  - Retention vs. Backups, Archival, and Disaster Recovery
+  - Relationships Between Retention, Data Minimization, and Data Protection
+  - Balancing Diagnostic Value, Storage Cost, and Data Holding Risk
+  - Lifecycle from Usage Requirements to Verified Expiration
+- level1: Usage Requirements
+  level2:
+  - Determining Lookback Windows Needed for Incident Investigation
+  - Accounting for Detection Latency and Investigation Duration
+  - Supporting Periodic, Seasonal, and Release-Over-Release Comparisons
+  - Operational Troubleshooting vs. Trend Analysis vs. Audit Needs
+  - Defining Minimum Retention Floors and Maximum Retention Caps
+  - Translating Contractual and Organizational Mandates into Verified Inputs
+  - Defining Required Resolution, Retrieval Speed, and Completeness
+  - Documenting Owners, Intended Purpose, and Review Criteria
+- level1: Data Inventory
+  level2:
+  - Mapping Logs, Metrics, Traces, and Performance Profiles
+  - Raw Telemetry vs. Aggregated Data vs. Derived Signals
+  - Inventorying Data Across Applications, Agents, Collectors, and Backends
+  - Inventorying Copies Across Regions, Clusters, Accounts, and Providers
+  - Identifying Telemetry in Indexes, Caches, and Temporary Files
+  - Inventorying Snapshots, Backups, Exports, and Support Bundles
+  - Grouping Telemetry by Service, Environment, Tenant, and Sensitivity
+  - Mapping Dependencies Between Telemetry Streams, Dashboards, and Alerts
+- level1: Policy Design
+  level2:
+  - Building a Retention Matrix by Signal Type and Purpose
+  - Setting Distinct Retention Periods for Dev, Test, and Production
+  - Designing Default Retention Policies for New Services and Tenants
+  - Scoping Policies by Label, Stream, Index, or Storage Bucket
+  - Defining Precedence Rules When Multiple Policies Match
+  - Time-Based Expiration vs. Size-Based Eviction
+  - Evaluating Semantics of Zero, Empty, and Unlimited Values per System
+  - Defining Allowable Deletion Latency Past Expiration
+  - Handling Unlabeled, Unclassified, or Unowned Telemetry
+  - Versioning Policies with Effective Dates and Approval Ownership
+- level1: Retention Timestamps
+  level2:
+  - Event Time vs. Ingestion Time vs. Write Time vs. Object Creation Time
+  - Determining Retention Start Timestamps for Records, Partitions, and Blocks
+  - Handling UTC, Time Zones, Time Units, and Rounding
+  - Impact of Clock Skew and Future-Dated Timestamps
+  - Handling Late-Arriving, Out-of-Order, and Retried Telemetry
+  - Backfilling Historical Data Without Resetting Data Age
+  - Evaluating Timestamp Behavior During Rollover, Compaction, and Replication
+  - Deletion Eligibility Time vs. Deletion Completion Time
+  - Preserving Original Timestamps During Restore or System Migration
+- level1: Lifecycle and Tiering
+  level2:
+  - 'Lifecycle Stages: Active Write, Frequent Query, Cold Storage, and Expiration'
+  - Designing Hot, Warm, and Cold Tiers Based on Access Patterns
+  - Storage Tier Transitions vs. Shortening Retention Periods
+  - Stored Data vs. Directly Searchable Data
+  - Choosing Formats and Compression Levels for Each Lifecycle Stage
+  - Evaluating Restore Time and Retrieval Cost from Long-Term Archives
+  - Designing Aggregated Datasets with Separate Retention from Raw Data
+  - Preserving Metadata Needed to Read and Interpret Historical Data
+  - Defining End-of-Lifecycle Criteria for Every Data Copy
+- level1: Logs
+  level2:
+  - Selecting Retention by Purpose for Application, Access, and Audit Logs
+  - Diagnostic Value of Debug Logs vs. Security Events
+  - Setting Retention by Log Stream Rather Than Blindly by Log Level
+  - Impact of File, Chunk, and Index Granularity on Deletion Timing
+  - Log Rotation vs. Data Deletion Policies
+  - Managing Compressed Logs, Container Logs, and Host-Local Copies
+  - Preserving Event Context When Partial Logs Have Expired
+  - Verifying Investigation Capabilities Across Retained Time Windows
+- level1: Metrics
+  level2:
+  - Scrape Interval, Resolution, and Metric Retention Periods
+  - Setting Retention for Raw Samples vs. Recording-Rule Series
+  - Aggregation and Downsampling in Supported Metric Backends
+  - Choosing Appropriate Aggregation Functions for Counters, Gauges, and Histograms
+  - Limits of Deriving Quantiles or Extrema from Downsampled Data
+  - Relationship Between Active Series, Cardinality, and Storage Footprint
+  - Handling Data Gaps in Queries and Historical Comparisons
+  - Local Prometheus Retention vs. Remote-Write Backend Retention
+  - Managing Exemplars and Links to Traces with Different Retention
+- level1: Traces and Profiles
+  level2:
+  - Selecting Trace Retention for Transaction Debugging and Performance Analysis
+  - Trace Sampling Rate vs. Retention Duration for Ingested Traces
+  - Impact of Late Spans and Incomplete Traces Near Expiration
+  - Determining Block Granularity and Trace Deletion Timing
+  - Aligning Retention Across Traces, Logs, and Correlation IDs
+  - Decoupling Trace Lifecycle from Span-Derived Metrics
+  - Designing Retention for Raw Profiles and Aggregated Profile Data
+  - Retaining Debug Symbols and Metadata Required for Historical Profiles
+  - Assessing Risks When Profiles or Diagnostic Data Contain Sensitive Fields
+- level1: Storage and Partitioning
+  level2:
+  - Designing Time-Based Partitions Aligned with Policy Scopes
+  - Choosing Granularity Across Records, Files, Chunks, Blocks, and Indexes
+  - Handling Storage Objects Mixing Data with Different Expiration Dates
+  - Trade-Offs Between Small Partitions, Object Counts, and Management Overhead
+  - Relationship Between Compaction, Data Age, and Temporary Scratch Space
+  - Maintaining Consistency Between Lookup Indexes and Underlying Data
+  - Role of Labels, Key Prefixes, and Object Metadata
+  - Data Compression vs. Reducing Retention Duration
+  - Preventing Underlying Storage Policies from Deleting Data Before the Backend
+- level1: Queues and Buffers
+  level2:
+  - Forwarding Buffers vs. Long-Term Telemetry Stores
+  - Managing Data in Exporter Queues and Disk-Backed Buffers
+  - Configuring Queue Age Limits, Capacity, and Overflow Behavior
+  - Handling Backlogs During Prolonged Backend Outages
+  - Controlling Retried Telemetry That Exceeds Allowed Retention Age
+  - Managing Dead-Letter Queues and Retry Copies
+  - Defining Ownership Boundaries Across Applications, Collectors, and Backends
+  - Checking Leftover Volume Data After Service Shutdown
+- level1: Expiration Mechanisms
+  level2:
+  - Designing TTL Mechanisms Aligned with Storage Engine Capabilities
+  - Logical Hiding vs. Tombstone Marking vs. Physical Deletion
+  - Periodic Scans, Deletion Queues, and Asynchronous Sweeper Jobs
+  - Partition or Block Drops vs. Per-Record Deletion
+  - Coordinating Index Removal and Payload Deletion Without Breaking Queries
+  - Designing Idempotent Deletion Operations with Safe Retries
+  - Throttling Cleanup Rate, Background I/O Load, and Deletion Lag
+  - Handling Interrupted Jobs, Distributed Locks, and Concurrent Runs
+  - Deletion Eligibility Time vs. Hard Deletion SLA Deadlines
+- level1: Deletion and Verification
+  level2:
+  - Planning Deletion with Defined Scope, Timeframe, and Target Datasets
+  - Scheduled Expiration vs. Targeted Selective Deletion Requests
+  - Inspecting Data Across Query Layer, Index Layer, and Underlying Storage
+  - Verifying Deletion Across Replicas, Object Versions, and Exports
+  - Limits of Empty Query Results as Proof of Deletion
+  - Recording Deletion Execution Evidence Without Retaining Deleted Content
+  - Service-Level Deletion vs. Physical Media Erasure Guarantees
+  - Defining Completion Criteria, Partial States, and Unverifiable Scopes
+- level1: Replicas and Backups
+  level2:
+  - High-Availability Replication vs. Backups for Recovery
+  - Designing Independent Retention for Snapshots and Backups
+  - Managing Copies Across Regions, Accounts, and Cloud Providers
+  - Handling Incremental Backups and Cross-Generation Dependencies
+  - Keeping Backup Data Consistent with Retention Policy Metadata
+  - Preventing Restores from Resurrecting Expired or Deleted Telemetry
+  - Reapplying Retention Rules Based on Original Timestamps After Restore
+  - Validating Restore Procedures and Actual Retained Data Scope
+  - Managing Ad-Hoc Exports, Support Dumps, and Local Workstation Copies
+- level1: Retention Exceptions
+  level2:
+  - Operational Extensions vs. Investigative Legal Holds
+  - Defining Hold Scope, Justification, and Authorized Approvers
+  - Setting Review Expirations on Exceptions Instead of Indefinite Holds
+  - Coordinating Minimum Retention, Maximum Caps, and Hold Orders
+  - Role and Limitations of Immutable Storage (WORM)
+  - Preventing Expiration Jobs from Deleting Held Telemetry
+  - Releasing Holds and Recalculating Expiration from Defined Baselines
+  - Auditing Approvals, Modifications, and Closure of Exceptions
+- level1: Permissions and Sensitive Data
+  level2:
+  - Applying Data Classification to Select Appropriate Retention Periods
+  - Combining Retention with Masking and Collection Minimization
+  - Separating Permissions for Data Viewing, Policy Editing, and Deletion Execution
+  - Restricting Authority to Shorten Retention or Disable Cleanup
+  - Managing Encryption Key Lifecycles Aligned with Data Readability Needs
+  - Limitations of Crypto-Shredding When Copies or Other Keys Remain
+  - Retaining Policy Audit Logs Without Storing Unnecessary Sensitive Payloads
+- level1: Prometheus
+  level2:
+  - Scope of Local TSDB Retention vs. Long-Term Storage Backends
+  - Configuring Time-Based and Size-Based Retention per Version
+  - Determining Effective Behavior When Both Time and Size Limits Are Set
+  - Role of Head Block, WAL, and TSDB Blocks in Actual Disk Usage
+  - Impact of Block Boundaries and Compaction on Old Data Removal
+  - Reserving Disk Headroom for WAL, Head, and Compaction Beyond Block Limits
+  - Automatic Expiration vs. Delete Series Admin API and Tombstone Cleanup
+  - Verifying Queryable Data and Independent Retention at Remote-Write Targets
+- level1: Loki
+  level2:
+  - Verifying Loki Version, Index Schema, and Retention Support Prerequisites
+  - Role of the Compactor in Enforcing Retention Policies
+  - Designing Global, Per-Tenant, and Per-Stream Retention Policies
+  - Determining Stream Selector Precedence and Override Values
+  - Index Reference Removal vs. Asynchronous Chunk Deletion
+  - Managing Delete Markers and Persistent State Across Restarts
+  - Coordinating Loki Retention with Object Store Lifecycle Policies
+  - Historical Query Window Limits vs. Physical Data Deletion
+  - Assessing Policy Change Impact on Already-Ingested Log Data
+- level1: Tempo
+  level2:
+  - Identifying Architecture and Retention Components by Tempo Version
+  - Configuring Block Retention and Per-Tenant Overrides
+  - Active Block Retention vs. Compacted Block Retention
+  - Impact of Blocklist Polling Updates on Trace Queryability
+  - Coordinating Metadata, Data Blocks, and Object Store Lifecycle Policies
+  - Separating Trace Retention from Metrics-Generator Outputs
+  - Verifying Expired Traces, Late Spans, and Cross-Signal Links
+- level1: Elasticsearch
+  level2:
+  - Index Lifecycle Management (ILM) vs. Data Stream Lifecycle by Deployment Model
+  - Attaching Policies to Data Streams, Index Templates, and Indices
+  - Configuring Rollover by Index Age, Size, and Document Count
+  - Calculating Phase Age Relative to Rollover and Origination Date Settings
+  - Selecting Hot, Warm, Cold, Frozen, and Delete Phases by Workload
+  - Tier Migration vs. Searchable Snapshots vs. Index Deletion
+  - Managing Snapshot Lifecycles Independently from Index Lifecycles
+  - Resolving Stuck Policies Caused by Missing Privileges, Phase Errors, or Unmet Conditions
+  - Verifying Policy Application on New Indices and Existing Data
+- level1: Object Storage
+  level2:
+  - Using S3 Lifecycle Rules to Distinguish Storage Class Transitions from Expiration
+  - Selecting Target Buckets, Prefixes, Tags, and Version Scopes
+  - Deleting Current Versions vs. Creating Delete Markers
+  - Managing Lifecycle of Noncurrent Versions and Expired Delete Markers
+  - Handling Interactions Between Object Lock, Legal Hold, and Expiration Rules
+  - Accounting for Asynchronous Execution Lag Past Eligibility Time
+  - Coordinating Cross-Region Replication, Failures, and Destination Cleanup
+  - Verifying Deletions with Storage Inventory, Metadata, and Lifecycle Events
+  - Preventing Bucket Rules from Prematurely Deleting Backend-Managed Data or Indexes
+- level1: Capacity and Cost
+  level2:
+  - Estimating Daily Ingestion Volume Across Each Telemetry Signal
+  - Calculating Storage Footprint from Write Rate, Retention, and Compression Ratio
+  - Accounting for Index, Metadata, Replica, and Object Version Overhead
+  - Sizing for Traffic Spikes and Compaction Scratch Space
+  - Modeling Storage Capacity Across Multiple Tiers and Resolutions
+  - Evaluating Query, Restore, Storage API Request, and Egress Costs
+  - Accounting for Minimum Billable Storage Duration per Storage Class
+  - Comparing Cost Savings from Shorter Retention vs. Reducing Ingestion Volume
+  - Setting Budgets, Quotas, and Operational Safety Buffers
+- level1: Change Management
+  level2:
+  - Storing Retention Policies as Versioned Configuration with Clear Ownership
+  - Validating Syntax, Time Units, and Target Scopes in CI/CD
+  - Previewing Affected Data Before Shortening Retention Periods
+  - Distinguishing Effects on Existing Data vs. New Data per Backend
+  - Canarying Policy Changes on Controlled Tenants or Synthetic Datasets
+  - Synchronizing Configs Across Backends, Object Stores, and Backup Systems
+  - Understanding Rollback Limits Once Data Has Been Deleted
+  - Migrating Backends While Preserving Original Data Ages and Policies
+  - Auditing Configuration Drift, Stale Exceptions, and Unused Policies
+- level1: Operations Monitoring
+  level2:
+  - Tracking Oldest Retained Timestamp and Queryable Time Window
+  - Measuring Deletion Lag from Eligibility to Physical Completion
+  - Monitoring Cleanup Backlogs and Deletion Throughput
+  - Detecting Permission Errors, Storage API Failures, and Stalled Compactors
+  - Monitoring Footprint Across Raw Data, Indexes, Replicas, and Old Versions
+  - Alerting on Early Data Loss Before Committed Retention Windows
+  - Monitoring Effective Policies and Drift Across Tenants
+  - Building Retention Dashboards and Periodic Compliance Evidence
+- level1: Testing
+  level2:
+  - Generating Synthetic Telemetry with Known Timestamps and Lifecycles
+  - Testing Boundaries Before, At, and Past Expiration
+  - Testing Time Units, Rounding Behavior, and Clock Skew
+  - Testing Late-Arriving, Retried, and Backfilled Telemetry
+  - Testing Policy Precedence Rules and Tenant Isolation Boundaries
+  - Testing Cleanup Failures, Process Restarts, and Idempotent Retries
+  - Testing Versioned Objects, Replicas, and Legal Hold Exceptions
+  - Testing Restores to Ensure Previously Purged Data Does Not Reappear
+  - Reconciling Query Results Against Underlying Storage and Indexes
+  - Load Testing Cleanup Under Concurrent Ingestion and Query Traffic
+  - Defining Pass Criteria for Retention Accuracy, Deletion Lag, and Diagnostics
+- level1: Troubleshooting
+  level2:
+  - Investigating Premature Data Loss from Size Caps or Misconfigured Policies
+  - Investigating Expired Data Persisting Due to Stalled or Slow Cleanup
+  - Distinguishing Query Errors, Ingestion Lag, and Deleted Data
+  - Fixing Growing Object Storage Usage Despite Configured Expiration Rules
+  - Resolving Indexes Still Referencing Deleted Storage Chunks or Blocks
+  - Scoping Blast Radius When Time Units or Selectors Are Misconfigured
+  - Containing Misconfigurations and Documenting Unrecoverable Data Gaps
+  - Adding Regression Tests and Updating Runbooks Post-Incident
+- level1: Capstone Labs
+  level2:
+  - Build a Retention Matrix for a Multi-Service Spring Boot System
+  - Design Log, Metric, and Trace Lifecycles for Real Investigation Needs
+  - Compare Retention Options Using a Capacity and Cost Model
+  - Configure Retention on a Chosen Backend Using Synthetic Telemetry
+  - Verify Pre-Expiration Queryability and Post-Expiration Cleanup
+  - Simulate Interrupted Cleanup and Verify Safe Resumption
+  - Drill Backup Restoration and Reapply Expiration Policies
+  - Finalize Policy Checklists, Deletion Evidence, and Operations Runbooks

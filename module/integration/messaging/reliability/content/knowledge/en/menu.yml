@@ -1,0 +1,285 @@
+menu:
+- level1: Reliability Overview
+  level2:
+  - 'Reliability in Messaging: Goals, Benefits, and Limitations'
+  - Roles of Producers, Brokers, Consumers, and Storage Systems
+  - Message Lifecycle from Business Intent to Final Side Effect
+  - Distinguishing Send Success, Durable Storage, Delivery, and Processing Success
+  - 'Queues vs. Event Streams: Differences Affecting Reliability'
+  - Trade-offs Between Correctness, Latency, Throughput, and Availability
+  - 'Guarantee Scopes: Single Process, Single Broker, and Multi-System'
+  - Learning Roadmap and Core Terminology
+- level1: Failure Models
+  level2:
+  - Transient Errors, Permanent Errors, and Data-Induced Failures
+  - Connection Drops, Timeouts, and Ambiguous Send Outcomes
+  - Abrupt Producer, Broker, or Consumer Crashes
+  - Message Loss Windows and Duplicate Generation Windows
+  - Network Partitions, Quorum Loss, and Leader Failover
+  - Successful Processing with Lost Acknowledgements
+  - Delayed, Out-of-Order, or Stale Messages
+  - Poison Messages and Deterministic Repeated Failures
+  - Correlated Failures, Cascading Outages, and Blast Radius
+  - Building a Failure Matrix Across System Boundaries
+- level1: Delivery Guarantees
+  level2:
+  - 'At-Most-Once: Accepting Loss to Avoid Redelivery'
+  - 'At-Least-Once: Redelivery and the Responsibility for Deduplication'
+  - 'Exactly-Once: Defining Boundaries and Guarantee Preconditions'
+  - Distinguishing Delivery, Processing, and Business Effects
+  - Safety and Liveness Properties in Message Flows
+  - Confirmation Points and Component Responsibilities
+  - Protocol Guarantees vs. Application-Level Guarantees
+  - Designing Delivery Contracts per Business Use Case
+- level1: Identifiers and Contracts
+  level2:
+  - Message ID, Event ID, Business Key, and Idempotency Key
+  - Correlation ID, Causation ID, and Linking Processing Chains
+  - Uniqueness Scope, Lifetimes, and Identifier Reuse Rules
+  - Designing Envelopes with Event Type, Version, Timestamp, and Source
+  - Distinguishing Occurrence Time, Publish Time, and Processing Time
+  - Schema Validation and Rules for Rejecting Invalid Messages
+  - Schema Compatibility Across Producers, Consumers, and Long-Lived Messages
+  - Preserving Identifiers and Metadata Across Retries and Replays
+- level1: Durable Storage
+  level2:
+  - Persistent Messages and Destination Storage Configuration
+  - Buffering, Disk Writes, Flushing, and Data Loss Boundaries
+  - Replication, Quorums, and Write Acknowledgement Levels
+  - Persisting Messages, Metadata, and Consumption State
+  - Retention Policies, Compaction, and Re-Readability
+  - Disk Capacity, Storage Quotas, and Full-Storage Behavior
+  - Detecting Data Corruption and Integrity Verification
+  - Practical Guarantees During Broker Restarts or Failover
+- level1: Reliable Publishing
+  level2:
+  - Distinguishing Pre-Send, In-Flight, and Post-Broker-Receipt Failures
+  - Publisher Confirmations and Producer Acknowledgement Levels
+  - Unroutable Messages and Undeliverable Routing Detection
+  - Send Timeouts and Retry Decisions Under Unknown Outcomes
+  - Bounding In-Flight Unconfirmed Sends
+  - 'Batch Publishing: Throughput Trade-offs and Failure Blast Radius'
+  - Producer Idempotence and Session-Scoped Deduplication Limits
+  - Retaining Pending Outbound Data When Producer Processes Stop
+  - Graceful Producer Shutdown and Draining In-Flight Sends
+- level1: Consumption and Acknowledgement
+  level2:
+  - Auto Acknowledgement vs. Manual Acknowledgement
+  - Timing of Acknowledgement Relative to Business Effect Completion
+  - Nack, Reject, Requeue, and Redelivery Options
+  - In-Flight Messages, Visibility Timeouts, and Lease Renewal
+  - Consumer Disconnections Before or After Acknowledgement
+  - Prefetching and Bounding Unacknowledged Messages
+  - Batch Consumption and Partial Acknowledgement on Errors
+  - Offsets, Checkpoints, and Commit Boundaries in Event Streams
+  - Consumer Groups, Rebalancing, and Partition Ownership
+  - 'Graceful Shutdown: Stopping New Fetches and Finishing In-Flight Work'
+- level1: Transaction Boundaries
+  level2:
+  - 'Writing to Both Database and Broker: The Dual-Write Problem'
+  - Failure Windows When Writing to Database First vs. Broker First
+  - Local Transactions and Which Resources Actually Participate
+  - Commits, Rollbacks, and Reverting External Side Effects
+  - Independent Broker Transactions and Database Transactions
+  - 'XA and Two-Phase Commit: Preconditions, Overhead, and Limitations'
+  - Consume-Process-Produce Flows Within a Single Messaging Platform
+  - HTTP, Email, and Payment Side Effects and Non-Rollbackable Boundaries
+  - Choosing Guarantees Based on Business Consistency Requirements
+- level1: Transactional Outbox
+  level2:
+  - 'The Outbox Pattern: Storing Business State and Publish Intent in One Transaction'
+  - Designing the Outbox Table with Identifiers, Ordering Keys, and Status
+  - Generating Events from Business Mutations Without Gaps
+  - 'Polling Relay: Querying, Locking, and Claiming Records'
+  - 'CDC Relay: Reading Committed Changes and Tracking Log Positions'
+  - Failure Window Between Relay Publish Success and Completion Marking
+  - 'Multiple Relays: Work Partitioning, Leases, and Ownership Recovery'
+  - Preserving Event Ordering per Business Entity
+  - Retries, Error Isolation, and Monitoring Outbox Lag
+  - Outbox Cleanup, Archiving, and Reconciliation
+- level1: Idempotent Processing
+  level2:
+  - 'Idempotency: Repeated Processing with Equivalent Business Effects'
+  - Distinguishing Naturally Idempotent Operations from Operations Needing Guards
+  - Choosing Deduplication Keys by Event vs. by Business Intent
+  - Unique Constraints and Atomic Writes Instead of Check-Then-Act
+  - Recording Deduplication Keys Alongside Business Updates in One Transaction
+  - Handling Two Consumers Receiving the Same Message Concurrently
+  - Persisting and Replaying Stored Results for Duplicate Requests
+  - Deduplication Record TTLs and Late-Arriving Duplicates
+  - Idempotency When Calling External Systems
+  - Distinguishing Duplicate Events from Legitimate Repeated Business Requests
+- level1: Inbox and State Management
+  level2:
+  - 'Transactional Inbox: Recording Receipt Before Processing'
+  - Coordinating the Inbox, Business Data, and Acknowledgements
+  - State Machine with RECEIVED, PROCESSING, SUCCEEDED, and FAILED
+  - Recovering In-Progress Messages After Process Crashes
+  - Leases, Fencing Tokens, and Preventing Stale Workers from Writing
+  - Optimistic Locking and Entity Version Checks
+  - Valid State Transitions to Prevent Duplicate or Out-of-Order Effects
+  - Combining Outbox and Inbox Across Multi-Service Workflows
+  - Cleaning Up Inbox History While Retaining Audit Evidence
+- level1: Controlled Retries
+  level2:
+  - Classifying Retryable vs. Non-Retryable Failures
+  - Immediate, Delayed, and Manual Retries
+  - Exponential Backoff, Maximum Delay Caps, and Jitter
+  - Bounding Attempt Counts, Total Duration, and Retry Budgets
+  - 'Producer, Broker, and Consumer Retries: Avoiding Multiplicative Retries'
+  - 'Blocking vs. Non-Blocking Retries: Impact on Ordering'
+  - Designing Retry Queues or Topics and Attempt Metadata
+  - Preventing Requeue Loops and Retry Storms
+  - Respecting Business Deadlines When Deciding to Retry
+  - Preserving Identifiers and Preventing Duplicate Effects Across Retries
+- level1: Dead Lettering and Isolation
+  level2:
+  - 'Dead Letter Queues: Purpose and Routing Criteria'
+  - Distinguishing Dead Letter Queues, Parking Lots, and Quarantine Stores
+  - Preserving Original Payload, Identifiers, Source, and Failure Reason
+  - 'Deserialization and Schema Errors: Isolating Before Business Processing'
+  - Handling Failures When Routing to the DLQ Itself Fails
+  - Triaging, Assigning, and Setting SLAs for Dead-Lettered Messages
+  - Fixing Root Causes Before Redriving Messages
+  - Rate-Limited Redrive with Deduplication Checks
+  - Preventing Loops Between Main Flows, Retries, and DLQs
+  - DLQ Retention, Access Control, and Operation Auditing
+- level1: Ordering and Concurrency
+  level2:
+  - Global, Per-Partition, and Per-Entity Ordering
+  - Choosing Message Keys to Preserve Ordering Within the Right Scope
+  - Multiple Producers and Limits of Inferring Causality from Arrival Order
+  - Increasing Consumer Concurrency and Out-of-Order Completion Risks
+  - How Retries, DLQs, and Rebalances Disrupt Processing Order
+  - Sequence Numbers and Detecting Missing or Late Events
+  - Resequencing Buffers and Wait Timeouts for Missing Predecessors
+  - Version Checks and Rejecting Updates from Stale Events
+  - Repartitioning or Key Redistribution and Its Impact on Ordering
+- level1: Practical Exactly-Once
+  level2:
+  - Distinguishing Exactly-Once Delivery, Processing, and Side Effects
+  - Why Producer Idempotence Does Not Replace Consumer Idempotency
+  - Transactional Messaging and Offset Commits in One Boundary
+  - Read-Committed Isolation and Handling Aborted Transactions
+  - 'Retrying After Timeouts: Proving Outcomes When State Is Unknown'
+  - Broker-Internal Exactly-Once vs. Effects on External Databases
+  - Combining Transactions, Deduplication, and Reconciliation for Business Correctness
+  - Verifying Exactly-Once Claims Against Specific Failure Windows
+- level1: Business Consistency
+  level2:
+  - Eventual Consistency and When Users Observe Outcomes
+  - Designing Pending States Instead of Assuming Immediate Completion
+  - Business Invariants and State Transition Guardrails
+  - Sagas and Multi-Step Orchestration or Choreography via Messaging
+  - Business Compensation vs. Technical Rollback
+  - Business Timeouts, Late Replies, and Task Cancellation
+  - Asynchronous Request-Reply and Response Correlation
+  - Reconciling Authoritative Sources with Downstream Systems
+  - Detecting, Repairing, and Auditing Cross-System Drift
+- level1: Backpressure and Load Management
+  level2:
+  - 'Backpressure: Balancing Production, Consumption, and Processing Rates'
+  - Queue Depth, Consumer Lag, and Oldest Message Age
+  - Prefetch, Batch Size, Concurrency, and Resource Bounds
+  - Bounded Buffers and Overflow Behavior
+  - Rate Limiting by Service, Tenant, or Message Type
+  - Circuit Breakers When Downstream Dependencies Fail
+  - Bulkheads and Isolating Priority Flows or Heavy Tenants
+  - Autoscaling Consumers Within Partition and Database Limits
+  - Intentional Load Shedding by Business Criticality
+  - Estimating Backlog Drain Time and Recovery Capacity
+- level1: Expiration and Lifecycle
+  level2:
+  - Technical TTL vs. Business Validity Windows
+  - 'Late and Expired Messages: Skipping vs. Compensating'
+  - Clock Skew and Limits of Cross-System Timestamp Comparisons
+  - Message Retention vs. Deduplication Key Retention Windows
+  - Long-Term Storage, Sensitive Data, and Deletion Policies
+  - Historical Replay vs. Retrying a Single Failure
+  - Rebuilding Projections via Replay Without Repeating External Side Effects
+  - Replaying Old Schemas Against New Processors and Reference Data
+  - Checkpointing and Rate-Limiting Replay Jobs
+- level1: Availability and Recovery
+  level2:
+  - Replication, Failover, and Quorum Maintenance Conditions
+  - Consistency vs. Availability Trade-offs During Network Partitions
+  - Reconnecting, Restoring Subscriptions, and Rebuilding Consumers
+  - Multi-AZ Deployment and Correlated Infrastructure Failures
+  - RPO and RTO Targets for Brokers, Databases, Outbox, and Inbox
+  - Backing Up Data, Configurations, Offsets, and Deduplication State
+  - Disaster Recovery and Preventing Split-Brain Duplicate Effects
+  - Reconciling Lost, Duplicate, or Ambiguous Data After Recovery
+  - Recovery Drills and Measuring Time to Steady State
+- level1: Securing Message Pipelines
+  level2:
+  - Authenticating and Authorizing Producers, Consumers, Relays, and Redrive Tools
+  - Encrypting Connections and Handling Certificate Failures
+  - Rotating Credentials Without Disrupting Processing
+  - Enforcing Payload Size Limits and Hardening Deserialization
+  - Isolating Untrusted Messages and Validating Metadata
+  - Protecting Sensitive Data in Logs, Retries, and DLQs
+  - Preventing a Single Tenant or Failing Stream from Exhausting Resources
+  - Auditing Configuration Changes, Replays, and Recovery Operations
+- level1: Java and Spring Implementation
+  level2:
+  - Mapping Producer Confirmations and Async Send Futures in Java
+  - Choosing Acknowledgement Modes and Handling Exceptions in Listeners
+  - Scope of @Transactional and Transaction-Manager-Bound Resources
+  - Durability Limits of afterCommit Callbacks and @TransactionalEventListener
+  - Implementing the Outbox with JDBC or JPA Under Local Transactions
+  - Implementing Idempotent Consumers with Unique Constraints and Transactions
+  - 'Spring AMQP: Publisher Confirms, Returns, and Redelivery Handling'
+  - 'Spring Kafka: Offsets, Error Handling, and Transaction Boundaries'
+  - 'JMS and Spring JMS: Acknowledgements, Session Transactions, and Redelivery'
+  - Preserving Correlation Context Across Threads and Executors
+  - Managing Thread Pools, Connection Pools, and Graceful Shutdown
+  - Avoiding Listener Thread Blocking and Controlling Timeout Effects
+- level1: Observability and SLOs
+  level2:
+  - Defining SLIs and SLOs for Delivery and Business Completion
+  - Measuring End-to-End Latency Across Message Lifecycle Milestones
+  - Metrics for Publish Failures, Timeouts, Retries, Redeliveries, and Duplicates
+  - Metrics for Backlog, Lag, DLQ Depth, and Unpublished Outbox Rows
+  - Structured Logging Keyed by Message ID and Correlation ID
+  - Distributed Tracing Across Producers, Brokers, Consumers, and Retries
+  - Alerting on Business Impact and Deadline Breach Risk
+  - Dashboards Distinguishing Under-Scaled Consumers, Dependency Errors, and Broker Bottlenecks
+  - Metric Reconciliation and Limitations of Aggregated Counters
+  - Preventing Data Leaks and Unbounded Label Cardinality in Logs and Metrics
+- level1: Reliability Testing
+  level2:
+  - Translating Business Invariants and Delivery Guarantees into Test Assertions
+  - Unit Testing Error Classification, Retry Policies, and State Transitions
+  - Integration Testing Against Real Brokers and Databases with Testcontainers
+  - Testing Duplicate, Late-Arriving, and Out-of-Order Messages
+  - Crashing Processes Before and After Commit, Send, and Ack
+  - Simulating Timeouts, Network Drops, Failovers, and Rebalances
+  - Testing Relay Failures, Outbox Locking, and Inbox Contention
+  - Testing Poison Messages, Deserialization Errors, and Unavailable DLQs
+  - Load Testing, Soak Testing, and Measuring Backlog Drain Time
+  - Testing Replay, Schema Evolution, and Backup Restoration
+  - Verifying Zero Lost Valid Effects and Zero Spurious Side Effects
+- level1: Operations and Change Management
+  level2:
+  - Runbooks for Growing Backlogs, Retry Storms, and DLQ Spikes
+  - Diagnosing Lost, Duplicate, or Ambiguous Messages
+  - Pausing Publishers, Suspending Consumers, and Containing Incidents
+  - Rolling Deployments with Mixed Producer and Consumer Versions
+  - Changing Schemas, Routing, and Partitions While Preserving Guarantees
+  - Migrating Brokers or Data Streams with Explicit Checkpoints
+  - Rolling Back Deployments After New-Format Messages Exist
+  - Tuning Retention, Concurrency, and Timeouts Based on Telemetry
+  - Controlled Redrive and Replay with Approvals, Audit Logs, and Stop Points
+  - Post-Incident Reviews and Updating Evidence of Actual Guarantees
+- level1: Capstone Practice
+  level2:
+  - Building an Order Pipeline with Outbox and Idempotent Consumers
+  - Handling Ambiguous Payment Outcomes and State Reconciliation
+  - Delivering Notifications with Bounded Retries, DLQ, and Safe Redrive
+  - Preserving Inventory Update Order per Product SKU
+  - Rebuilding Projections via Replay Without Repeating External Side Effects
+  - Experimenting with Consumer Crashes After Commit and Before Acknowledgement
+  - Experimenting with Duplicate Relay Sends After Broker Confirmation
+  - Simulating Overload and Verifying Backpressure
+  - Designing a Failure Matrix and Measuring SLOs Across Multi-Service Flows
+  - Evaluating Architecture by Data Loss, Duplication, Latency, and Operational Cost

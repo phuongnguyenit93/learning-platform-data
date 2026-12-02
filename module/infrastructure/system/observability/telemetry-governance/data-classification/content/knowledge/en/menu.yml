@@ -1,0 +1,271 @@
+menu:
+- level1: Telemetry Data Classification Overview
+  level2:
+  - What Data Classification Means in Observability Systems
+  - Why Technical Telemetry Data Can Still Require Protection
+  - 'Core Elements: Data Assets, Categories, Sensitivity Tiers, Labels, and Policies'
+  - Distinguishing Data Detection, Classification Decisions, and Tagging
+  - Protection-Driven Classification vs. Business Domain Grouping
+  - Sensitivity Tiers vs. Log Levels and Incident Severity
+  - How Classification Drives Access Control, Redaction, and Retention
+  - 'End-to-End Example: Classifying a Synthetic Record from Fields to Handling Rules'
+  - Roadmap from Telemetry Inventory to Pipeline-Wide Policy Verification
+- level1: Inventory and Data Lineage
+  level2:
+  - Mapping Logs, Metrics, Traces, and Profiles Across the Stack
+  - Inventorying Telemetry Producers, Collectors, Processors, and Stores
+  - Identifying Raw Events, Aggregations, and Replicated Copies
+  - Inventorying Data in Indexes, Buffers, Queues, and Temp Files
+  - Tracking Exports, Alerts, Dashboards, and Third-Party Forwarding
+  - Recording Service, Environment, Tenant, and Data Owner Metadata
+  - Cataloging Schemas, Field Paths, and Intended Usage
+  - Tracking Telemetry Data Lineage and Transformations
+  - Discovering Uncataloged Telemetry Sources and Shadow Streams
+- level1: Data Categories
+  level2:
+  - 'Direct Identifiers: Names, Emails, and Phone Numbers'
+  - Indirect Identifiers and Quasi-Identifiers That Enable Re-Identification
+  - 'Credentials: Passwords, API Keys, Tokens, Cookies, and Session IDs'
+  - Financial, Health, and Regulated Special-Category Data
+  - 'Business-Confidential Data: Transactions, Pricing, Contracts, and Behavior'
+  - 'Infrastructure Metadata: IPs, Topology, and Internal Resource Names'
+  - Code Snippets, SQL Queries, File Paths, and Error Details
+  - Masked, Hashed, or Tokenized Data and Residual Risk
+  - Synthetic Test Data and Explicitly Public Telemetry
+  - Defining Custom Data Categories for Your Organization
+- level1: Sensitivity Tiers
+  level2:
+  - Designing a Sensitivity Scale Around Organizational Protection Needs
+  - 'Sample Tiering: Public, Internal, Confidential, and Restricted'
+  - Defining Criteria, Examples, and Handling Controls per Tier
+  - Distinguishing Data Category from Assigned Sensitivity Tier
+  - Sensitivity Level vs. Detection Confidence vs. Exposure Risk
+  - Handling Unknown, Unassessed, and Unclassifiable States
+  - Defining Criteria for Escalating or Downgrading Sensitivity
+  - Avoiding Treating One Vendor's Label Names as a Universal Taxonomy
+- level1: Context and Impact Assessment
+  level2:
+  - Assessing Impact of Disclosure, Tampering, or Loss of Availability
+  - Confidentiality, Integrity, and Availability (CIA) in Telemetry
+  - Evaluating the Same Value Across Different Contexts and Uses
+  - Relationship Between Identifiability, Linkability, and Sensitivity
+  - Analyzing Mosaic/Linkage Risk Across Combined Fields and Signals
+  - Factoring Dataset Scale, Frequency, and Temporal Granularity
+  - Translating Verified Policy and Contractual Rules into Classification Criteria
+  - Assessing Residual Risk Without Mistaking Labels for Enforcement
+- level1: Classification Granularity
+  level2:
+  - 'Choosing Classification Scope: Value, Field, Record, Stream, or Dataset'
+  - Schema-Based Classification vs. Value-Level Content Inspection
+  - Classifying Nested Objects, Arrays, Maps, and Dynamic Keys
+  - Handling Records Containing Mixed Categories and Sensitivity Tiers
+  - Designing High-Water-Mark Inheritance from Fields to Records and Streams
+  - Handling Missing Values, null, Empty Strings, and Unknown Fields
+  - Evaluating Fields Whose Sensitivity Varies per Event
+  - Preserving Decision Provenance Without Copying Sensitive Values
+- level1: Labeling and Taxonomy Design
+  level2:
+  - Designing a Controlled Vocabulary for Categories and Sensitivity Tiers
+  - Separating Labels for Owner, Purpose, Tenant, and Sharing Scope
+  - Defining Stable Machine Codes vs. Localized Display Names
+  - Representing Classification Decisions in Structured Metadata
+  - Recording Decision Source, Rule Version, and Evaluation Timestamp
+  - Self-Asserted Producer Labels vs. Verified Classification Labels
+  - Handling Multiple Labels, Conflicts, and Precedence Rules
+  - Preventing Classification Labels or Keys from Leaking Sensitive Data
+  - Handling Invalid, Unsupported, and Deprecated Labels
+- level1: Sensitive Data Detection
+  level2:
+  - Detection by Field Name, Path, and Schema Metadata
+  - Pattern-Based Detection and Regular Expressions
+  - Dictionaries, Term Lists, and Domain-Specific Recognizers
+  - Combining Surrounding Context with Data Type and Producer Source
+  - Role and Limits of Format Validation and Checksum Algorithms
+  - Role and Limits of Entropy Scoring for Secret Detection
+  - Normalizing Unicode, Casing, and Encodings Before Scanning
+  - Handling Free Text, Multiline Logs, and Embedded Structured Strings
+  - Manual, Rule-Based, and Model-Assisted Classification Approaches
+  - Inline Stream Detection vs. Post-Ingestion Storage Scanning
+- level1: Detection Quality and Evaluation
+  level2:
+  - Distinguishing False Positives from False Negatives
+  - Evaluating Precision, Recall, and Coverage per Data Category
+  - Interpreting Confidence Scores Without Treating Them as Calibrated Probabilities
+  - Tuning Detection Thresholds by Misclassification Impact
+  - Zero Detections vs. Proven Absence of Sensitive Data
+  - Sampling Limitations When Auditing Large Telemetry Volumes
+  - Building Synthetic Labeled Benchmark Datasets for Evaluation
+  - Reviewing Ambiguous Cases Without Broadening Raw Data Access
+  - Handling Parser Failures, Timeouts, and Partially Scanned Payloads
+- level1: Classifying Logs
+  level2:
+  - Classifying Log Body, Attributes, and Resource Metadata
+  - Decoupling Sensitivity Tier from Log Severity and Event Type
+  - Detecting Sensitive Values in Message Templates and Concatenated Strings
+  - Classifying Stack Traces, Exception Messages, and Cause Chains
+  - Auditing Mapped Diagnostic Context (MDC) and Custom Log Fields
+  - Handling Structured Logs, Nested JSON, and Escaped JSON Strings
+  - Differentiating Application Logs, Access Logs, and Audit Logs
+  - Inspecting stdout, Rotating Log Files, and Third-Party Library Logs
+  - Governing Classification Across Multiple Appenders and Log Sinks
+- level1: Classifying Metrics
+  level2:
+  - Classifying Metric Names, Descriptions, and Datapoint Attributes
+  - Detecting User or Transaction Identifiers in Metric Labels
+  - Separating Data Exposure Risk from Label Cardinality Risk
+  - Assessing Business Information Inference from Aggregate Metrics
+  - Small-Group (Singling-Out) Risks in Fine-Grained Metric Breakdowns
+  - Classifying Metric Exemplars and Links to Trace Contexts
+  - Classifying Derived Series from Recording Rules and Rollups
+  - Preventing Classification Metadata from Exploding Metric Cardinality
+- level1: Classifying Traces and Profiles
+  level2:
+  - Classifying Span Names, Attributes, Events, and Exception Payloads
+  - Evaluating Trace IDs, Span IDs, and Business Keys for Linkability
+  - Auditing HTTP, DB, and Messaging Fields Captured by Instrumentation
+  - Classifying Baggage and Cross-Service Propagated Context
+  - Exported Span Attributes vs. Wire-Propagated Request Baggage
+  - Handling Traces Spanning Multiple Services and Protection Zones
+  - Classifying Profiles, Thread Labels, and Process Metadata
+  - Reviewing Symbol Names, Source Paths, and Debug Symbol Metadata
+  - Evaluating Variable Snapshots and Deep Diagnostics Before Capture
+- level1: Protocol and Payload Inspection
+  level2:
+  - Detecting Sensitive Data in HTTP Headers, Cookies, and Auth Tokens
+  - Classifying URL Path Parameters, Query Strings, and Pre-Signed URLs
+  - Evaluating Request and Response Bodies by Content-Type
+  - Classifying SQL Statements, Bind Parameters, and Connection Strings
+  - Inspecting Message Broker Headers, Metadata, and Payloads
+  - Handling gRPC Metadata and Rich Error Status Details
+  - Classifying Hostnames, IPs, Container Labels, and Kubernetes Metadata
+  - Handling Encrypted, Compressed, or Unparseable Telemetry Payloads
+- level1: Classification Pipeline Architecture
+  level2:
+  - Assigning Detection and Tagging Across Apps, Agents, and Gateways
+  - Classifying Before Telemetry Crosses Trust Boundaries
+  - Pre-Export Enforcement vs. Post-Storage Discovery Scanning
+  - 'Ordering Stages: Parse, Normalize, Classify, Protect, and Export'
+  - Separating Audit Decision Evidence from Redacted Raw Payloads
+  - Resolving Disagreements Across Multiple Label Sources or Scanners
+  - Handling Unclassified Data via Block, Quarantine, or Safe Defaults
+  - Preventing Side Exports, Debug Logs, and Retries from Bypassing Policy
+  - Defining Fail-Closed vs. Fallback Behavior on Classifier Errors
+- level1: OpenTelemetry Classification Practices
+  level2:
+  - OTel Semantic Conventions vs. Custom Governance Attributes
+  - Designing Private Attribute Namespaces and Versioned Label Schemas
+  - Placing Labels at Resource, Log, Span, or Datapoint Scope
+  - Using Transform Processor and OTTL for Rule-Based Tagging
+  - Collector OTTL Rules vs. External DLP/Classification Services
+  - Checking OTel Collector Distro Versions and Processor Capabilities
+  - Combining Classification Labels with Filtering, Redaction, and Routing
+  - Configuring error_mode and Guarding Unprocessed Telemetry Paths
+  - Verifying Labels and Protections Across Every Configured Exporter
+- level1: Java and Spring Boot Practices
+  level2:
+  - Defining Telemetry Contracts and Field Classifications at Design Time
+  - Designing Log DTOs That Only Expose Approved Fields
+  - Role and Limits of Custom Classification Annotations in Java
+  - Controlling Jackson Serialization, toString, and Alternate Formatters
+  - Propagating Classification Metadata via SLF4J, MDC, and Async Context
+  - Classifying Data in Servlet Filters, Interceptors, Clients, and Advice
+  - App-Emitted Telemetry vs. Java Agent Auto-Instrumentation Data
+  - Keeping Classification Metadata Decoupled from Business Logic
+  - Auditing New Fields, Dependency Upgrades, and Auto-Capture Defaults
+- level1: Policy Enforcement by Classification
+  level2:
+  - Mapping Category and Sensitivity Matrices to Handling Requirements
+  - Deciding What to Never Collect, Drop, Redact, or Retain
+  - Enforcing Masking, Field Removal, and Event Filtering by Label
+  - Enforcing Storage Isolation and RBAC by Sensitivity Tier
+  - Enforcing Retention Periods and Deletion Schedules by Tier
+  - Restricting Export Destinations, Sharing Scopes, and Processing Regions
+  - Pairing Encryption in Transit/Rest with Authorized Read Scopes
+  - Building Active Enforcement Gates Instead of Passive Labels
+  - Resolving Policy Conflicts and Destinations Lacking Required Controls
+  - Verifying Enforcement Outcomes After Classification Tags Are Applied
+- level1: Derived Telemetry and Re-Evaluation
+  level2:
+  - Propagating Classifications on Copy, Extraction, and Reformatting
+  - Re-Evaluating Sensitivity After Masking, Dropping, Hashing, or Tokenizing
+  - Pseudonymized Data vs. Truly Anonymized Data
+  - Assessing Sensitivity After Aggregation, Sampling, or Downsampling
+  - Detecting Risk Escalation When Joining Multiple Datasets
+  - Classifying Derived Reports, Dashboards, and Alert Payloads
+  - Conditions and Authority Required to Downgrade Derived Data
+  - Maintaining Lineage, Rule Version, and Proof for Updated Decisions
+- level1: Multi-Tenancy and External Sharing
+  level2:
+  - Separating Tenant Identity from Data Sensitivity Tier
+  - Establishing Authoritative Sources for Tenant and Governance Tags
+  - Preventing Producers from Spoofing Lower-Sensitivity Labels
+  - Handling Stripped, Mutated, or Missing Labels Across Hops
+  - Restricting Cross-Tenant Queries, Exports, and Joins
+  - Governing Telemetry Shared with SaaS Vendors and Support Teams
+  - Assessing Risks of Sending Raw Telemetry to External Classifiers
+  - Protecting Classification Metadata When Tags Reveal Business Context
+- level1: Performance and Operational Limits
+  level2:
+  - Measuring Latency, Throughput, CPU, and Memory of Detection
+  - Scoping Recognizer Sets Instead of Scanning Every Field with Every Rule
+  - Capping Payload Size, Nesting Depth, and Per-Event Scan Time
+  - Deterministic Local Matching vs. Remote Classification Calls
+  - 'Cost Trade-Offs: Inline Pipeline Scanning vs. Batch Storage Audits'
+  - Using Bounded Caches Without Persisting Sensitive Values
+  - Quantifying Unscanned Telemetry When Sampling or Truncating
+  - Designing Safe Unknown States and Overload Shedding Behavior
+- level1: Testing Classification and Policies
+  level2:
+  - Building Synthetic Ground-Truth Datasets for Every Category
+  - Testing Identical Value Formats Across Different Sensitivity Contexts
+  - Testing Unicode, Multiline Payloads, Nested Fields, and Encodings
+  - Measuring False Positives, False Negatives, and Signal Coverage
+  - Testing Missing, Invalid, Spoofed, and Conflicting Labels
+  - Testing Label Inheritance Across Copies, Rollups, and Joins
+  - Verifying Policy Enforcement Across All Export Paths
+  - Testing Tenant Isolation and Unauthorized Query/Export Attempts
+  - Testing Classifier Crashes, Oversized Payloads, and Timeouts
+  - Regression Testing Across Schema, Rule, and Instrumentation Changes
+  - Verifying Audit Output Never Stores Unneeded Raw Sensitive Data
+- level1: Change Management
+  level2:
+  - Version-Controlling Label Schemas and Classification Rules
+  - Impact Analysis Before Adding or Modifying Recognizers
+  - Checking Compatibility Across Producers, Collectors, and Backends
+  - Shadow/Canary Rollouts Using Synthetic Data or Scoped Traffic
+  - Coordinating Label Updates with RBAC, Routing, and Retention
+  - Reclassifying Historical Data When Criteria or Purpose Changes
+  - Migrating Legacy Labels to New Schemas Without Protection Gaps
+  - Rollback Plans and Recording Applied Rule Versions
+  - Detecting New Fields and Telemetry Schema Drift Post-Release
+- level1: Monitoring and Incident Handling
+  level2:
+  - Tracking Classified, Unknown, and Unprocessable Telemetry Ratios
+  - Monitoring Classification Coverage by Service, Signal, Env, and Tenant
+  - Detecting Anomalous Spikes in Sensitive Categories or Tiers
+  - Monitoring Classifier Errors and Policy Enforcement Latency
+  - Building Safe Governance Metrics and Alerts Without Raw Samples
+  - Investigating Misrouted Data Despite Correct Classification Labels
+  - Scoping Blast Radius After Misclassification or Detection Misses
+  - Re-Classifying, Purging Affected Copies, and Adding Regression Tests
+- level1: Classification Governance
+  level2:
+  - Defining Data Owners, Taxonomy Stewards, and Platform Operators
+  - Setting Approval Authority for Criteria, Exceptions, and Downgrades
+  - Recording Rationale, Evidence, and Audit History of Decisions
+  - Periodic Reviews of Catalogs, Recognizers, and Handling Controls
+  - Governing Time-Bound Exceptions with Scope and Review Dates
+  - Developer Guidelines for Classifying New Telemetry Fields
+  - Internal Classification Labels vs. Formal Legal Compliance Determinations
+  - Measuring Governance Effectiveness by Accuracy and Enforcement Rate
+- level1: Capstone Labs
+  level2:
+  - Inventorying Telemetry Streams in a Multi-Service Spring Boot App
+  - Designing a Data Category Table, Sensitivity Tiers, and Tagging Criteria
+  - Classifying Synthetic Logs, Metrics, and Traces with Ambiguous Cases
+  - Authoring a Label Schema and Telemetry Contract for Classified Fields
+  - Applying Tagging and Enforcement Rules in an OpenTelemetry Pipeline
+  - Evaluating Precision, Recall, and Unscanned Coverage Gaps
+  - Testing Label Spoofing, Classifier Failures, and Tenant Isolation
+  - Re-Evaluating Dashboards and Datasets After Aggregation and Joins
+  - Finalizing the Catalog, Handling Matrix, and Operational Runbook

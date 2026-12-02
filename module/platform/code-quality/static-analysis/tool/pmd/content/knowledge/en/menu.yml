@@ -1,0 +1,380 @@
+menu:
+- level1: Overview
+  level2:
+  - What PMD is and how it addresses source code quality control
+  - Distinguishing rules, violations, and rulesets
+  - How PMD source analysis differs from compilers and bytecode analyzers
+  - Role of PMD in development workflows and code reviews
+  - Distinguishing PMD rule analysis from CPD copy-paste detection
+  - Comparing PMD scope with Checkstyle, SpotBugs, and Error Prone
+  - Relationship among technical rules, team conventions, and business risk
+  - Detection limits and what a zero-violation report actually guarantees
+  - Prerequisites and learning path from basic PMD usage to custom rules
+- level1: Analysis Mechanics
+  level2:
+  - From source code to tokens, syntax, and Abstract Syntax Trees (AST)
+  - Distinguishing the AST from raw source text and compiled bytecode
+  - Symbols, declaration scopes, and name resolution in Java code
+  - Type resolution, loading dependency info, and resolving method calls
+  - Role of the auxiliary classpath in rule accuracy
+  - How rules traverse or select AST nodes for inspection
+  - Source location metadata and how violations are reported
+  - Limitations when encountering reflection, dependency injection, and generated code
+  - Distinguishing syntactic rules, type-aware rules, and structural code metrics
+  - 'Execution pipeline: loading config, parsing, running rules, and reporting'
+- level1: Getting Started
+  level2:
+  - Checking the JVM running PMD vs. the Java source version being analyzed
+  - Distinguishing PMD core, language modules, and build-tool plugins
+  - Downloading PMD distributions and checking version compatibility
+  - Installing and setting up PMD on Windows, Linux, and macOS
+  - Distribution layout and the pmd command-line interface
+  - Creating a sample project containing both valid code and violations
+  - Running pmd check with your first ruleset
+  - Reading reports, fixing violations, and re-running analysis
+  - When compiled outputs or dependencies are needed for type resolution
+  - Pinning PMD tool versions and storing rulesets alongside the repository
+- level1: Source Scope
+  level2:
+  - Selecting input files, directories, and source file lists
+  - Detecting languages by file extension vs. explicit language configuration
+  - Distinguishing language support in PMD vs. CPD
+  - Selecting the target Java language version with --use-version
+  - Handling records, sealed classes, pattern matching, and preview syntax
+  - Specifying input encoding and handling Vietnamese source text
+  - Separating main code, test code, generated code, and external libraries
+  - Applying include-pattern, exclude-pattern, and build plugin source filters
+  - Providing application dependencies and Java runtime on the auxiliary classpath
+  - Verifying the exact list of scanned files before evaluating results
+- level1: Rulesets
+  level2:
+  - XML ruleset structure, namespaces, names, and descriptions
+  - Referencing individual rules via category/java/...xml/RuleName
+  - The eight Java rule categories and the purpose of each
+  - Distinguishing categories, built-in rulesets, and project rulesets
+  - Using quickstart as a reference to select rules suited to your codebase
+  - Referencing an entire category and excluding specific rules
+  - Organizing shared baseline rulesets and specialized rulesets
+  - Loading rulesets from filesystem paths vs. the classpath
+  - Impact of newly added rules when referencing an entire category
+  - Verifying loaded rules and detecting invalid rule references
+  - Documenting why each rule is enabled, excluded, or customized
+- level1: Rule Configuration
+  level2:
+  - 'Reading rule documentation: rationale, examples, priority, and properties'
+  - Distinguishing bug-finding rules from style-preference rules
+  - The 1-to-5 priority scale and severity semantics
+  - Overriding rule priority inside a ruleset
+  - The minimum-priority threshold and which rules actually execute
+  - Configuring numeric, boolean, string, list, and regex rule properties
+  - Tuning thresholds for complexity, parameter counts, and structural sizes
+  - Configuring naming patterns, target scopes, and intentional exceptions
+  - Distinguishing rule priority, confidence, and business impact
+  - Testing configuration changes with positive and negative code examples
+- level1: Command Line
+  level2:
+  - Structure of pmd check and reading --help for your PMD version
+  - Specifying sources, rulesets, report formats, and output files
+  - Configuring --aux-classpath and OS path-separator differences
+  - Using --use-version, --force-language, and encoding flags properly
+  - Setting --minimum-priority and verifying active rule scope
+  - Distinguishing renderer --property flags from rule properties
+  - Configuring --threads and JVM memory flags
+  - Enabling --cache, disabling cache, and running baseline comparisons
+  - Monitoring progress, debug logs, and performance benchmarks
+  - Distinguishing exit codes for violations, config errors, and parse errors
+  - Controlling --fail-on-violation, --fail-on-error, and saving reports on failure
+- level1: Maven Integration
+  level2:
+  - Declaring org.apache.maven.plugins:maven-pmd-plugin
+  - Distinguishing the Maven PMD Plugin version from the embedded PMD version
+  - Goals pmd:pmd for generating reports and pmd:check for enforcing checks
+  - Goals pmd:cpd and pmd:cpd-check for copy-paste detection
+  - Binding checks to the build lifecycle and verifying execution phases
+  - Distinguishing build plugin config from Maven Site reporting config
+  - Configuring rulesets, source encoding, and target Java version
+  - Analyzing main vs. test code with distinct rulesets when appropriate
+  - Configuring failure thresholds, failOnViolation, and maxAllowedViolations
+  - Excluding approved violations using plugin exclusion files
+  - Sharing configuration via parent POM inheritance and pluginManagement
+  - Inspecting the effective POM and generated PMD and CPD reports
+- level1: Gradle Integration
+  level2:
+  - Applying Gradle's built-in pmd plugin
+  - The pmdMain and pmdTest tasks and their wiring to check
+  - Configuring PmdExtension and overriding individual Pmd tasks
+  - Selecting a toolVersion compatible with Gradle and your Java source
+  - Using ruleSets, ruleSetFiles, and controlling default rulesets
+  - Configuring rulesMinimumPriority, consoleOutput, and ignoreFailures
+  - Distinguishing the pmd configuration from pmdAux for type resolution
+  - Configuring source sets and dependencies on the analysis classpath
+  - Generating XML and HTML reports per Gradle version conventions
+  - Distinguishing the Gradle JVM, PMD JVM, and target Java language level
+  - Integrating CPD via dedicated tasks or plugins rather than assuming pmdMain runs it
+  - Comparing Groovy DSL, Kotlin DSL, and effective task configurations
+- level1: IDE Integration
+  level2:
+  - Choosing IDE plugins and verifying supported PMD versions
+  - Loading the project ruleset instead of relying on IDE default rules
+  - Running PMD on individual files, packages, or entire projects
+  - Reading violation messages and navigating to source locations
+  - Checking classpaths and Java versions when IDE results differ from CLI
+  - Syncing thresholds, properties, and suppressions between IDE and CI
+  - Using the IDE for fast feedback and the build tool for authoritative checks
+  - Using Ant tasks or the Java API when workflows sit outside Maven and Gradle
+- level1: Error-Prone Rules
+  level2:
+  - The Error Prone category and verifying potentially buggy code
+  - EmptyCatchBlock and the risk of silently swallowing exceptions
+  - BrokenNullCheck, MisplacedNullCheck, and null-check ordering
+  - UseEqualsToCompareStrings vs. reference equality on Strings
+  - OverrideBothEqualsAndHashcode and the equality contract
+  - CollectionTypeMismatch and incompatible element types in collections
+  - CloseResource and execution paths that leak resources
+  - ImplicitSwitchFallThrough and unintended switch case fall-through
+  - UnusedReturnValue and ignored method results
+  - ReturnFromFinallyBlock and masking return values or exceptions
+  - ConstructorCallsOverridableMethod and partially initialized object state
+  - Pairing each rule with minimal reproductions and regression tests
+- level1: Best Practices Rules
+  level2:
+  - The Best Practices category and aligning rules with team conventions
+  - UnusedLocalVariable, UnusedPrivateField, and UnusedPrivateMethod
+  - UnusedFormalParameter, UnusedAssignment, and dead stores
+  - UseTryWithResources and deterministic resource ownership
+  - PreserveStackTrace when wrapping or rethrowing exceptions
+  - MissingOverride and explicitly declaring inheritance contracts
+  - LooseCoupling and programming to interfaces instead of concrete classes
+  - ArrayIsStoredDirectly, MethodReturnsInternalArray, and defensive copying
+  - RelianceOnDefaultCharset, UseStandardCharsets, and platform-dependent behavior
+  - GuardLogStatement, SystemPrintln, and intentional logging practices
+  - Rules for test assertions, test lifecycles, and test clarity
+  - Recognizing framework access to fields or methods via reflection
+- level1: Code Style and Documentation
+  level2:
+  - Distinguishing Code Style and Documentation rules from auto-formatters
+  - Naming conventions for classes, methods, variables, parameters, and type params
+  - LinguisticNaming and identifiers that contradict method behavior
+  - Modifier ordering, variable declarations, and unnecessary imports
+  - Control blocks, braces, and redundant expressions
+  - Lambdas, method references, and limits of shortening code purely for brevity
+  - Final modifiers, single-exit rules, and team style trade-offs
+  - Distinguishing malformed Javadoc, missing descriptions, and low-value comments
+  - DanglingJavadoc and comments detached from declarations
+  - Documenting empty constructors or method bodies to clarify intent
+  - Scoping documentation rules separately for public APIs vs. internal code
+  - Avoiding overlap among PMD, Checkstyle, and code formatters
+- level1: Design and Complexity
+  level2:
+  - The Design category and interpreting metrics in code context
+  - CyclomaticComplexity and counting decision branches
+  - CognitiveComplexity and measuring control-flow readability
+  - NPathComplexity and execution path counts through methods
+  - Nesting depth, method length, and cohesion of responsibilities
+  - ExcessiveParameterList and designing cleaner method inputs
+  - CouplingBetweenObjects, ExcessiveImports, and type dependencies
+  - GodClass, DataClass, and caveats when applied to DTOs or entities
+  - LawOfDemeter and long method-call chains
+  - Designing utility classes, public scope, and single-use helpers
+  - Refactoring to reduce complexity while preserving behavior
+  - Calibrating thresholds by code role and validating via design review
+- level1: Concurrency Rules
+  level2:
+  - The Multithreading category and static analysis limits for concurrency bugs
+  - DontCallThreadRun and the difference between run() and start()
+  - DoubleCheckedLocking and valid conditions under the Java Memory Model
+  - NonThreadSafeSingleton and shared mutable initialization
+  - UnsynchronizedStaticFormatter and non-thread-safe shared formatters
+  - UseNotifyAllInsteadOfNotify and wait-condition assumptions
+  - Context for rules restricting volatile, synchronized, or manual thread creation
+  - Evaluating concurrency rules against virtual threads, JDK versions, and runtimes
+  - Verifying concurrency warnings with concurrency models and runtime tests
+- level1: Code Performance Rules
+  level2:
+  - The Performance category vs. measured runtime bottlenecks
+  - Unnecessary object allocations, boxing, and string conversions
+  - String concatenation inside loops and choosing appropriate builders
+  - Array copying, collection iteration, and standard library APIs
+  - Avoiding unnecessary heavy objects like Calendar
+  - Collection sizing, StringBuilder usage, and configurable rule thresholds
+  - Re-evaluating legacy micro-optimizations against modern JIT compilers and Java APIs
+  - Using profilers or benchmarks to verify real performance impact
+- level1: Security Rules
+  level2:
+  - Actual scope of the Java Security category in PMD
+  - HardCodedCryptoKey and hardcoded cryptographic keys in source code
+  - InsecureCryptoIv and unsafe initialization vectors
+  - Inspecting rule descriptions, matched APIs, and inference limits
+  - Distinguishing Java security rules from rules for other languages in PMD
+  - Why enabling the Security category does not replace comprehensive security testing
+  - Combining PMD with data-flow analysis, dependency scanning, and config reviews
+  - Verifying security fixes in realistic application contexts
+- level1: Triaging and Fixing Violations
+  level2:
+  - Reading rule names, rulesets, priorities, messages, and line ranges
+  - Distinguishing rule violations from parse, processing, and config errors
+  - Looking up rule documentation and active property values
+  - Tracing data flow, API contracts, and original design intent
+  - Classifying true positives, false positives, and insufficient-evidence cases
+  - Creating minimal reproductions before attributing a flaw to a rule
+  - Choosing between fixing root causes, tuning properties, or documented suppressions
+  - Running regression tests and re-scanning after code fixes
+  - Checking for newly introduced violations and preserved behavior
+  - Prioritizing fixes by risk and context rather than raw warning counts
+- level1: Suppressing Warnings
+  level2:
+  - When suppression is justified vs. when code should be fixed
+  - Using @SuppressWarnings("PMD.RuleName") with narrow scope
+  - Risks of broad @SuppressWarnings("PMD") on entire classes or methods
+  - NOPMD markers, reported line placement, and inline justification
+  - Customizing --suppress-marker when needed
+  - Message-based suppression with violationSuppressRegex
+  - AST-context suppression with violationSuppressXPath
+  - Context nodes and the risk of overly broad XPath suppressions
+  - Distinguishing suppressions, file exclusions, and removing rules from rulesets
+  - Inspecting suppressed violations in supported report formats
+  - Detecting obsolete suppressions as rules and code evolve
+  - Recording rationale, evidence, and periodic review ownership for exceptions
+- level1: Copy-Paste Detector (CPD)
+  level2:
+  - What CPD is and distinguishing token duplication from semantic duplication
+  - Running pmd cpd and selecting target source languages
+  - How --minimum-tokens differs from duplicated line counts
+  - Choosing single-module vs. cross-module comparison scopes
+  - Ignoring identifiers, literals, or annotations and sensitivity trade-offs
+  - Reading duplication groups, file locations, line counts, and token counts
+  - Excluding files, generated code, and intentional duplicates
+  - CPD-OFF and CPD-ON markers vs. PMD rule suppressions
+  - Generating reports and enforcing CPD checks via Maven or Gradle
+  - Refactoring duplicates via method extraction, shared components, or parameterization
+  - Avoiding premature abstraction of code that only looks superficially similar
+  - Testing behavior after deduplication and re-running CPD
+- level1: Custom XPath Rules
+  level2:
+  - When to write an XPath rule instead of enabling or tuning built-in rules
+  - Using Rule Designer to inspect ASTs and prototype XPath expressions
+  - Setting up JavaFX for Rule Designer per PMD version requirements
+  - Nodes, attributes, axes, and context in the AST XPath model
+  - XPath 3.1 in PMD 7 vs. legacy PMD XPath examples
+  - Writing predicates to match target code structures
+  - Using PMD extension functions for types, methods, and semantic info
+  - Distinguishing string type-name matching from true resolved type checks
+  - Declaring XPathRule, messages, priorities, and properties in rulesets
+  - Selecting the right AST node so violation line numbers are actionable
+  - Expression performance and avoiding unnecessarily wide AST scans
+  - Validating XPath rules against violating code and valid counterexamples
+- level1: Custom Java Rules
+  level2:
+  - When a Java rule is a better fit than an XPath rule
+  - Setting up pmd-core, pmd-java, and a custom rule project
+  - Extending AbstractJavaRule and using the visitor pattern
+  - Selecting target node types and controlling AST traversal scope
+  - Using symbol, type, and method APIs for semantic analysis
+  - Declaring rule properties with version-appropriate PropertyFactory APIs
+  - Reading rule configuration and validating property values
+  - Reporting violations through RuleContext with accurate source locations
+  - Targeting specific nodes via RuleTargetSelector per PMD version APIs
+  - Managing rule state safely across multiple files and threads
+  - Packaging custom rule JARs and rulesets onto PMD's execution classpath
+  - Distinguishing the custom rule classpath from the scanned code's aux classpath
+- level1: Testing Custom Rules
+  level2:
+  - Designing positive test cases (must report) and negative cases (must not report)
+  - Using PMD's JUnit rule testing harness for your PMD version
+  - Organizing XML test descriptors and sample code snippets
+  - Asserting violation counts, source line/column locations, and messages
+  - Testing property combinations and boundary values
+  - Testing overloads, generics, inheritance, and external dependencies
+  - Testing across Java language versions, modern syntax, and AST structures
+  - Adding regression tests for false positives and missed detections
+  - Testing suppressions and rule-supported exceptions
+  - Running rule test suites in CI and benchmarking on large inputs
+- level1: Reporting and Policies
+  level2:
+  - Choosing text, XML, HTML, CSV, or SARIF output formats by use case
+  - Identifying fields omitted across different report formats
+  - Configuring renderer properties and output file paths
+  - Distinguishing rule priority from build-failing policy gates
+  - Setting violation thresholds for new code and legacy backlog burn-down
+  - Distinguishing plugin exclusion files, baselines, and external report diffing
+  - Keeping inputs, rulesets, and PMD versions consistent when comparing reports
+  - Handling shifting identifiers, line numbers, and messages after refactoring
+  - Tracking resolved, newly introduced, and accepted violations
+  - Recording commit hashes, configs, and PMD versions for report traceability
+  - Ensuring reports are written even when checks fail the build
+- level1: CI Integration
+  level2:
+  - Integrating PMD and CPD into CI pipelines with distinct quality goals
+  - Running identical check commands locally and in CI
+  - Pinning tool versions, rulesets, and custom rule artifacts
+  - Distinguishing quality violations from analysis infrastructure errors
+  - Scanning the exact source revision of a commit or pull request
+  - Archiving reports and annotating violations with source locations
+  - Uploading SARIF reports to supported platforms with proper config and permissions
+  - Separating fast PR checks from full scheduled analysis by policy
+  - Scoping changed-file runs carefully so dependency impacts are not missed
+  - Verifying quality gates block merges using controlled test violations
+  - Managing CI caches without letting stale results pass new commits
+- level1: Multi-Module Projects
+  level2:
+  - Selecting rule scopes and source sets per module
+  - Sharing rulesets and configs via artifacts or convention plugins
+  - Supplying inter-module dependencies for accurate type resolution
+  - Per-module analysis vs. aggregated multi-module reporting
+  - Configuring multi-module Maven builds and aggregated site reports
+  - Organizing multi-project Gradle tasks with isolated outputs
+  - Applying tailored rules for test code, DTOs, entities, and generated code
+  - Aligning PMD source roots with annotation-processor generated code
+  - Configuring cross-module CPD scopes to catch meaningful duplication
+  - Preventing duplicate scans, mixed reports, or overwritten outputs across tasks
+- level1: Optimizing Analysis
+  level2:
+  - Enabling incremental analysis and choosing cache locations
+  - Distinguishing unchanged-file caching from violation-ignoring baselines
+  - Ensuring cached runs still report violations across the full input scope
+  - Verifying cache invalidation when PMD versions, rules, or dependencies change
+  - Measuring analysis duration with benchmarks and debug logging
+  - Tuning --threads, JVM heap, and task-level parallelism
+  - Profiling expensive rules and slow XPath expressions
+  - Trimming auxiliary classpaths and source scopes without losing accuracy
+  - Isolating caches by module, configuration, and execution environment
+  - Running uncached reference scans when investigating anomalous results
+- level1: Upgrading PMD
+  level2:
+  - Checking JDK, source language, and plugin compatibility before upgrading
+  - Migrating from PMD 6 to PMD 7 following official migration guides
+  - Replacing deprecated CLI flags and obsolete ruleset references
+  - Tracking renamed, recategorized, removed, and default-changed rules
+  - Reviewing AST, property, and XPath changes across major upgrades
+  - Migrating custom Java rules to updated APIs and violation reporting
+  - Checking XPath versions and removing unsupported configurations
+  - Re-running rule tests, suppressions, and before/after comparison reports
+  - Separating new violations caused by expanded rules from code changes
+  - Updating baselines or suppressions after review with documented rationale
+  - Documenting verified tool versions and reproducible commands
+- level1: Troubleshooting
+  level2:
+  - Parse errors from mismatched Java versions or unsupported syntax
+  - Missing types and methods caused by incomplete auxiliary classpaths
+  - JVM mismatches across PMD core, language modules, and custom rules
+  - Rulesets failing to load, missing rule refs, or malformed XML
+  - Unrecognized properties, type mismatches, or version-specific rule changes
+  - Zero violations due to empty source sets, filtered rules, or overly broad suppressions
+  - False positives when code relies on reflection, frameworks, or code generation
+  - Discrepancies among IDE, CLI, Maven, and Gradle results
+  - Broken source navigation caused by mismatched report or workspace paths
+  - OutOfMemoryError, slow scans, and resource contention across parallel tasks
+  - Collecting logs, effective configs, and minimal reproductions before reporting bugs
+- level1: Capstone Labs
+  level2:
+  - Bootstrapping a sample Java project and representative ruleset
+  - Running PMD via CLI and a build tool against the same source inputs
+  - Fixing violations for exceptions, resources, dead code, and API contracts
+  - Tuning design rules on an overly complex method example
+  - Adding a narrow suppression and verifying other violations still report
+  - Running CPD, evaluating duplicates, and refactoring safely with tests
+  - Writing a custom XPath rule for a project-specific convention
+  - Writing a type-aware custom Java rule with an automated test suite
+  - Integrating PMD and CPD into CI, archiving reports, and testing quality gates
+  - Comparing cached runs, uncached runs, and ruleset modifications
+  - Performing a PMD version upgrade with a full regression comparison report

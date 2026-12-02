@@ -1,0 +1,574 @@
+menu:
+- level1: Cryptography Overview
+  level2:
+  - What Is Cryptography?
+  - Problems Solved by Cryptography
+  - Confidentiality
+  - Integrity
+  - Authentication
+  - Non-Repudiation
+  - Cryptography and Security
+  - Cryptography and Privacy
+  - Modern Cryptography
+  - Core Terminology
+- level1: Security Goals
+  level2:
+  - Data Confidentiality
+  - Data Integrity
+  - Origin Authentication
+  - Forgery Resistance
+  - Replay Protection
+  - Access Control
+  - Secret Protection
+  - Secure Recovery
+  - Security Assurance Levels
+  - Security Trade-Offs
+- level1: Cryptographic Threat Model
+  level2:
+  - Eavesdropping Adversary
+  - Data-Tampering Adversary
+  - Key-Guessing Adversary
+  - Replay Adversary
+  - Key-Theft Adversary
+  - Untrusted Channels
+  - Compromised Devices
+  - Leaked Secrets
+  - Trust Boundaries
+  - Threat Model Assumptions
+- level1: Random vs. Secure Random
+  level2:
+  - Standard Randomness
+  - What Is Secure Randomness?
+  - Pseudo-Randomness
+  - Cryptographically Secure Generation
+  - Seed
+  - Entropy Requirements
+  - Unpredictability
+  - Reproducibility
+  - When Secure Randomness Is Required
+  - Never Misuse Non-Secure Random
+- level1: Entropy
+  level2:
+  - What Is Entropy?
+  - Entropy Sources
+  - Entropy Pool
+  - Entropy Estimation
+  - Low Entropy
+  - Predictable Entropy
+  - Entropy at Boot Time
+  - Entropy in Containers
+  - Entropy in Virtual Machines
+  - Checking Entropy Quality
+- level1: CSPRNG
+  level2:
+  - What Is a CSPRNG?
+  - Initial Seeding
+  - Reseeding
+  - Forward State Protection
+  - Backtracking Resistance
+  - Deterministic Generators
+  - Nondeterministic Generators
+  - Output Limits
+  - Stream Independence
+  - Testing CSPRNGs
+- level1: SecureRandom in Java
+  level2:
+  - java.security.SecureRandom
+  - Creating a SecureRandom Instance
+  - nextBytes
+  - nextInt
+  - nextLong
+  - generateSeed
+  - setSeed
+  - getInstance
+  - Default SecureRandom
+  - Managing Lifecycle
+- level1: SecureRandom Algorithms
+  level2:
+  - Default Algorithm
+  - NativePRNG
+  - DRBG
+  - Hash_DRBG
+  - HMAC_DRBG
+  - CTR_DRBG
+  - Non-Blocking Random
+  - Blocking Random
+  - Choosing an Algorithm
+  - Checking Provider Support
+- level1: Seeding and Reseeding
+  level2:
+  - What Is a Seed?
+  - Seeding from the Operating System
+  - Seeding from Entropy Sources
+  - Risks of Manual Seeding
+  - Time-Based Reseeding
+  - Byte-Count Reseeding
+  - Seeding in Tests
+  - Seeding in Production
+  - Never Log Seeds
+  - Testing Reseeding
+- level1: JCA and JCE
+  level2:
+  - Java Cryptography Architecture
+  - Java Cryptography Extension
+  - Provider Architecture
+  - Service Types
+  - Algorithm Names
+  - Transformations
+  - Factory API
+  - Cryptographic Exceptions
+  - Default Provider
+  - Choosing the Right API
+- level1: Providers
+  level2:
+  - What Is a Provider?
+  - Listing Providers
+  - Registering Providers
+  - Provider Precedence
+  - Provider Versions
+  - Provider Algorithms
+  - Third-Party Providers
+  - FIPS Providers
+  - Trusting Providers
+  - Testing Providers
+- level1: Keys and Secrets
+  level2:
+  - What Is a Key?
+  - Secret Keys
+  - Public Keys
+  - Private Keys
+  - Key Material
+  - Key Identifiers
+  - Key Metadata
+  - Key Usage Purposes
+  - Key Ownership
+  - Protecting Secrets
+- level1: Key Generation
+  level2:
+  - Generating Symmetric Keys
+  - Generating Key Pairs
+  - KeyGenerator
+  - KeyPairGenerator
+  - Key Size
+  - Generated Key Length
+  - SecureRandom for Key Generation
+  - Key Generation Failures
+  - Validating Keys
+  - Storing Keys Securely
+- level1: Symmetric Cryptography
+  level2:
+  - What Is Symmetric Cryptography?
+  - One Key for Encryption and Decryption
+  - Symmetric Cryptography Performance
+  - AES
+  - ChaCha20
+  - Block Ciphers
+  - Stream Ciphers
+  - Modes of Operation
+  - Symmetric Key Sizes
+  - When to Use Symmetric Encryption
+- level1: AEAD
+  level2:
+  - What Is AEAD?
+  - Authenticated Encryption
+  - AES-GCM
+  - ChaCha20-Poly1305
+  - Ciphertext
+  - Authentication Tag
+  - Associated Data
+  - Tag Verification
+  - Ciphertext Authentication Failures
+  - Choosing an AEAD Cipher
+- level1: IV and Nonce
+  level2:
+  - What Is an IV?
+  - What Is a Nonce?
+  - Nonce Uniqueness
+  - Random Nonces
+  - Counter-Based Nonces
+  - Nonce Reuse
+  - Storing the IV with Ciphertext
+  - IV Length
+  - IVs in AES-GCM
+  - Validating Nonces
+- level1: Padding and Modes
+  level2:
+  - What Is Padding?
+  - PKCS Padding
+  - NoPadding
+  - ECB Mode
+  - CBC Mode
+  - CTR Mode
+  - GCM Mode
+  - Padding Oracle Attacks
+  - Choosing a Secure Mode
+  - Testing Cipher Modes
+- level1: Hash Functions
+  level2:
+  - What Is a Hash Function?
+  - One-Wayness
+  - Collision Resistance
+  - Preimage Resistance
+  - Second-Preimage Resistance
+  - SHA-256
+  - SHA-3
+  - Digest Output
+  - Hashing vs. Encryption
+  - Choosing a Hash Function
+- level1: Password Hashing
+  level2:
+  - What Is Password Hashing?
+  - Salt
+  - Work Factor
+  - PBKDF2
+  - PBKDF2 for Passwords
+  - scrypt
+  - Argon2
+  - Offline Cracking
+  - Increasing the Work Factor
+  - Testing Password Hashing
+- level1: HMAC
+  level2:
+  - What Is HMAC?
+  - Secret Keys in HMAC
+  - HMAC and Integrity
+  - HMAC and Authentication
+  - HMAC-SHA256
+  - Verifying HMACs
+  - Timing-Safe Comparison
+  - HMAC Key Rotation
+  - HMAC vs. Password Hashing
+  - When to Use HMAC
+- level1: Digital Signatures
+  level2:
+  - What Is a Digital Signature?
+  - Signing
+  - Verification
+  - Signing with the Private Key
+  - Verifying with the Public Key
+  - Signature Algorithms
+  - Signature Encoding
+  - Signature Failures
+  - Hashing and Signatures
+  - When to Use Digital Signatures
+- level1: RSA
+  level2:
+  - What Is RSA?
+  - RSA Key Pairs
+  - RSA Encryption
+  - RSA Signatures
+  - OAEP
+  - PSS
+  - RSA Padding
+  - RSA Key Sizes
+  - RSA Limitations
+  - Migrating Away from Legacy RSA
+- level1: Elliptic Curve Cryptography
+  level2:
+  - What Is Elliptic Curve Cryptography?
+  - EC Key Pairs
+  - Curve Selection
+  - ECDSA
+  - EdDSA
+  - ECDH
+  - EC Signature Formats
+  - EC Key Encoding
+  - Unsupported Curve Errors
+  - When to Use Elliptic Curves
+- level1: Key Exchange
+  level2:
+  - What Is Key Exchange?
+  - Diffie-Hellman
+  - Elliptic Curve Diffie-Hellman
+  - Shared Secrets
+  - Forward Secrecy
+  - Ephemeral Keys
+  - Key Confirmation
+  - Man-in-the-Middle Attacks
+  - Combining with Authentication
+  - Testing Key Exchange
+- level1: Key Derivation
+  level2:
+  - What Is a KDF?
+  - Input Key Material
+  - Salt in KDFs
+  - Context in KDFs
+  - HKDF
+  - PBKDF2 as a KDF
+  - Output Key Length
+  - Deriving Multiple Keys
+  - Domain Separation
+  - Testing KDFs
+- level1: Encoding and Serialization
+  level2:
+  - Encoding vs. Encryption
+  - Base64
+  - Hex Encoding
+  - Binary Key Formats
+  - DER
+  - PEM
+  - Key Serialization
+  - Ciphertext Serialization
+  - Canonical Encoding
+  - Encoding Errors
+- level1: Certificates
+  level2:
+  - What Is a Certificate?
+  - X.509
+  - Subject
+  - Issuer
+  - Validity Period
+  - Subject Alternative Name
+  - Certificate Key Usage
+  - Extended Key Usage
+  - Certificate Chains
+  - Certificate Validation
+- level1: PKI
+  level2:
+  - What Is PKI?
+  - Root CA
+  - Intermediate CA
+  - Trust Anchors
+  - Certificate Issuance
+  - Certificate Renewal
+  - Certificate Revocation
+  - CRL
+  - OCSP
+  - PKI Governance
+- level1: TLS
+  level2:
+  - What Is TLS?
+  - TLS Handshake
+  - Certificate Authentication
+  - Cipher Suites
+  - TLS Versions
+  - Server Authentication
+  - Client Authentication
+  - Hostname Verification
+  - Truststores
+  - Testing TLS
+- level1: Keystores and Truststores
+  level2:
+  - What Is a Keystore?
+  - What Is a Truststore?
+  - PKCS12
+  - JKS
+  - KeyStore API
+  - Key Aliases
+  - Key Entries
+  - Trusted Certificate Entries
+  - Keystore Passwords
+  - Managing Keystores
+- level1: Key Lifecycle
+  level2:
+  - Key Creation
+  - Key Distribution
+  - Key Activation
+  - Key Usage
+  - Key Rotation
+  - Key Suspension
+  - Key Revocation
+  - Key Archiving
+  - Key Destruction
+  - Tracking Key State
+- level1: Key Rotation
+  level2:
+  - Why Key Rotation Matters
+  - Scheduled Rotation
+  - Emergency Rotation
+  - Dual-Key Period
+  - Key Versioning
+  - Re-Encryption
+  - Backward Decryption
+  - Client Coordination
+  - Rolling Back Rotation
+  - Testing Rotation
+- level1: Key Management
+  level2:
+  - Key Management Systems
+  - KMS
+  - HSM
+  - Key Access Policies
+  - Key Usage Audits
+  - Key Backup
+  - Key Recovery
+  - Key Escrow
+  - Separation of Duties
+  - Evaluating a KMS
+- level1: Tokens and Identifiers
+  level2:
+  - Random Tokens
+  - Session Identifiers
+  - Password Reset Tokens
+  - Invitation Tokens
+  - API Key Identifiers
+  - Application Nonces
+  - Correlation Identifiers
+  - Identifier Length
+  - Identifier Expiration
+  - Never Misuse UUIDs for Security
+- level1: Randomness in Applications
+  level2:
+  - Randomness for Security Tokens
+  - Randomness for Salts
+  - Randomness for Nonces
+  - Randomness for Boundary Values
+  - Randomness for Tests
+  - Randomness for Sampling
+  - Isolating Security Randomness
+  - Isolating Simulation Randomness
+  - Verifying Randomness Sources
+  - Reviewing Randomness Usage
+- level1: Crypto-Agility
+  level2:
+  - What Is Crypto-Agility?
+  - Swapping Algorithms
+  - Changing Key Sizes
+  - Changing Providers
+  - Versioning Crypto Metadata
+  - Algorithm Registries
+  - Deprecating Algorithms
+  - Ciphertext Migration
+  - Compatibility Testing
+  - Crypto-Agility Planning
+- level1: Secure Cryptographic Coding
+  level2:
+  - Choosing Standard Primitives
+  - Never Roll Your Own Crypto
+  - Never Hard-Code Keys
+  - Never Hard-Code Seeds
+  - Never Use ECB Mode
+  - Never Reuse Nonces
+  - Constant-Time Comparison
+  - Zeroizing Secrets in Memory
+  - Handling Cryptographic Exceptions
+  - Cryptographic Code Review
+- level1: Side-Channel Attacks
+  level2:
+  - What Is a Side-Channel Attack?
+  - Timing Attacks
+  - Cache Attacks
+  - Power Analysis
+  - Error Oracles
+  - Constant-Time Operations
+  - Reducing Information Leakage
+  - Blinding
+  - Side-Channel Threat Model
+  - Side-Channel Testing
+- level1: Cryptographic Testing
+  level2:
+  - Known-Answer Tests
+  - Test Vectors
+  - Round-Trip Tests
+  - Tamper Tests
+  - Wrong-Key Tests
+  - Wrong-Nonce Tests
+  - Invalid-Signature Tests
+  - Property-Based Crypto Tests
+  - Randomness Tests
+  - Cryptographic Regression Tests
+- level1: Cryptographic Compliance
+  level2:
+  - Cryptographic Policies
+  - Algorithm Allowlists
+  - Algorithm Denylists
+  - Key Length Policies
+  - FIPS Mode
+  - Certificate Policies
+  - Password Policies
+  - Auditing Cryptographic Usage
+  - Compliance Evidence
+  - Periodic Reviews
+- level1: Cryptographic Performance
+  level2:
+  - Encryption Overhead
+  - Decryption Overhead
+  - Hashing Overhead
+  - Signing Overhead
+  - Verification Overhead
+  - SecureRandom Overhead
+  - Hardware Acceleration
+  - Batch Cryptography
+  - Measuring Throughput
+  - Measuring Latency
+- level1: Cryptographic Observability
+  level2:
+  - Logging Cryptographic Events
+  - Never Log Secrets
+  - Cryptographic Error Metrics
+  - Key Rotation Metrics
+  - Certificate Expiration Metrics
+  - Entropy Metrics
+  - Tracing Cryptographic Operations
+  - Alerting on Expiring Certificates
+  - Key Usage Auditing
+  - Cryptographic Dashboards
+- level1: Cryptographic Incident Response
+  level2:
+  - Key Compromise
+  - Certificate Compromise
+  - Secret Leakage
+  - Emergency Key Revocation
+  - Certificate Revocation
+  - System-Wide Rotation
+  - Re-Encrypting Data
+  - Investigating Cryptographic Logs
+  - Incident Notification
+  - Post-Incident Lessons Learned
+- level1: Cryptographic Migration
+  level2:
+  - Algorithm Migration
+  - Provider Migration
+  - Keystore Migration
+  - Certificate Migration
+  - Ciphertext Migration
+  - Dual Decryption
+  - Dual Signing
+  - Post-Migration Verification
+  - Migration Rollback
+  - Retiring Legacy Formats
+- level1: Cryptographic Anti-Patterns
+  level2:
+  - Inventing Custom Algorithms
+  - Using Math.random for Secrets
+  - Using Fixed Seeds in Production
+  - Using ECB Mode
+  - Reusing Nonces
+  - Insufficient Key Lengths
+  - Hard-Coding Secrets
+  - Logging Sensitive Plaintext
+  - Skipping Certificate Validation
+  - Failing to Rotate Keys
+- level1: Designing Cryptographic Systems
+  level2:
+  - Identifying Protected Data
+  - Defining the Threat Model
+  - Selecting Primitives
+  - Designing the Key Lifecycle
+  - Selecting Storage
+  - Planning Rotation
+  - Selecting a Provider
+  - Designing Observability
+  - Planning Testing
+  - Documenting Decisions
+- level1: Hands-On Project
+  level2:
+  - Generate Tokens with SecureRandom
+  - Generate Salts for Passwords
+  - Encrypt Data with AEAD
+  - Verify HMACs
+  - Sign and Verify Data
+  - Create and Read a Keystore
+  - Configure TLS
+  - Perform Key Rotation
+  - Write Test Vectors
+  - Monitor Certificates
+  - Build a Cryptographic Runbook
+- level1: Cryptography Summary
+  level2:
+  - Concept Map
+  - Flow from Entropy to Keys
+  - Primitive Selection Checklist
+  - Key Lifecycle Checklist
+  - Secure Coding Checklist
+  - Next Learning Steps

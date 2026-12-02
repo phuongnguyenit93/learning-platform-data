@@ -1,0 +1,311 @@
+menu:
+- level1: Configuration Management Overview
+  level2:
+  - What Configuration Management Is and the Infrastructure Problems It Solves
+  - From Manual Server Configuration to Controlled Automation
+  - 'Concept Map: Resource, Target Node, Configuration, Policy, and Run'
+  - 'Configuration Lifecycle: Declare, Check, Apply, Verify, and Monitor'
+  - Infrastructure Config Management vs. App Config vs. Source Control
+  - Relationship to Infrastructure Provisioning, App Deployment, and Environments
+  - Role of Baselines, Versioning, and Execution Evidence
+  - OS, Networking, Git, and Access Control Prerequisites
+- level1: Desired State and Convergence
+  level2:
+  - Desired State vs. Actual State vs. Observed State
+  - Describing Resources via Properties and Target Assertions
+  - Diffing Current vs. Desired State to Determine Actions
+  - 'Limits of Observed State: Freshness, Completeness, and Read Access'
+  - Configuration Convergence and Conditions for Reaching Desired State
+  - Idempotency and the Meaning of Safe Repeated Execution
+  - Distinguishing Idempotency, Determinism, Reproducibility, and Side-Effect Freedom
+  - Spotting Non-Convergent, Always-Changing, or Time-Dependent Actions
+  - Verifying Post-Run State Instead of Trusting Exit Codes Alone
+- level1: Management Scope and Ownership
+  level2:
+  - Separating Managed Resources from Read-Only Referenced Resources
+  - Declared Configuration vs. Total Host State
+  - 'Choosing Granularity: Files, Packages, Services, Accounts, and Policies'
+  - Setting Boundaries Across OS, Runtime Platform, and Application
+  - Splitting Ownership Across Infrastructure, Development, and Security Teams
+  - Governing Shared Resources to Prevent Conflicting Edits
+  - Defining the Authoritative Source of Truth per Config Type
+  - Protecting Business and User Data from Unintended Overwrites
+- level1: Execution Architectures
+  level2:
+  - Push-Based vs. Pull-Based Configuration Delivery
+  - Agent-Based vs. Agentless Architectures
+  - Roles of Control Node, Target Nodes, and Configuration Repository
+  - On-Demand Runs vs. Periodic Convergence Runs
+  - Evaluating Network Connectivity, Latency, Firewalls, and Directionality
+  - Handling Offline Nodes, Dropped Connections, and Unknown Outcomes
+  - Separating Config Distribution, Authentication, and Reporting Channels
+  - Assessing Central Single Points of Failure, Scale, and Blast Radius
+- level1: Declarative vs. Imperative Modeling
+  level2:
+  - Imperative Procedures vs. Declarative Desired-State Definitions
+  - Ad-Hoc Scripts vs. State-Aware Resource Providers
+  - Designing Guards So Actions Run Only When State Differs
+  - State Declarations vs. One-Shot Commands vs. Workflow Orchestration
+  - Modeling Present, Absent, Enabled, Disabled, and Running States
+  - Controlling Execution Order with Explicit Resource Dependencies
+  - Limits of Arbitrary Shell Commands for Idempotency and Diff Reporting
+  - Choosing the Right Abstraction for Each Resource and Tool
+- level1: Target Inventory
+  level2:
+  - What an Inventory Is vs. Static Host Lists and CMDBs
+  - Identifying Nodes by Hostname, Address, and Stable Attributes
+  - Grouping Nodes by Environment, Role, Region, and Ownership
+  - Static Inventory vs. Dynamic Inventory vs. Discovery Data
+  - Syncing Inventory with Cloud/Infra Sources and Purging Stale Hosts
+  - Designing Target Selectors to Prevent Unintended Scope Expansion
+  - Handling Newly Provisioned, Re-IPed, Replaced, and Retired Nodes
+  - Previewing the Resolved Target Host List Before Applying Changes
+- level1: System Discovery and Facts
+  level2:
+  - Collecting OS, Architecture, Network, and Hardware Facts
+  - Input Config Data vs. Runtime Discovered Host Facts
+  - Evaluating Trustworthiness and Privileges of Discovery Data
+  - Using Facts to Branch Configuration Safely per Node Profile
+  - Managing Fact Refresh Intervals and Caching
+  - Handling Missing Facts, OS Key Differences, and Invalid Values
+  - Reducing Fact-Gathering Overhead Across Large Fleets
+  - Avoiding Unnecessary Collection or Logging of Sensitive Fact Data
+- level1: Configuration Data Management
+  level2:
+  - Separating Configuration Data from Execution Logic
+  - 'Choosing Formats: YAML, JSON, Properties Files, and Env Vars'
+  - Controlling Types, Empty Strings, null Values, and Defaults
+  - Layering Global, Group, Environment, and Host-Level Data
+  - Defining Clear Precedence and Merge Semantics
+  - Scalar Overrides vs. Map Deep-Merging vs. List Replacement
+  - Validating Config Data with Schemas and Domain Constraints
+  - Managing Computed Values Without Hidden Implicit Coupling
+  - Tracing Where an Effective Configuration Value Originated
+  - Evolving Config Schemas While Maintaining Backward Compatibility
+- level1: Templating
+  level2:
+  - Generating Config Files from Templates and Input Data
+  - Using Variables, Conditionals, and Bounded Loops Safely
+  - Controlling Quotes, Escapes, Whitespace, and Line Endings
+  - Template Syntax Checks vs. Rendered Output Validation
+  - Designing Deterministic Templates to Avoid Noisy Diffs
+  - Failing Fast on Missing Variables Instead of Rendering Broken Configs
+  - Preventing Injection Risks in Shells, Commands, and Config Files
+  - Keeping Business Logic Out of Templates for Readability and Testing
+  - Protecting Rendered Files and Diffs Containing Sensitive Values
+- level1: Files and Directories
+  level2:
+  - Managing Directory Presence and Hierarchy on Target Nodes
+  - Setting File Ownership, Groups, and Permission Modes
+  - Managing Whole Files vs. Targeted Line/Block Edits
+  - Static File Copy vs. Template Rendering vs. Pattern Edits
+  - Verifying Checksums, Character Encoding, and Line Endings
+  - Applying Atomic File Replacements Where Supported
+  - Managing Symbolic Links and OS-Specific Paths
+  - Creating Pre-Change Backups with Secure Permissions
+  - Preventing Accidental Deletion of Unmanaged Files
+- level1: Package Management
+  level2:
+  - 'Managing Package Presence: Present, Held, or Absent'
+  - Pinning Explicit Versions vs. Risks of Always-Latest
+  - Managing Package Repositories, Internal Mirrors, and Source Trust
+  - Verifying GPG Signatures and Checksums on Packages
+  - Handling Dependencies and Package Manager Differences Across OSes
+  - Assessing Service Impact and Restart Needs on Package Upgrades
+  - Version Pinning/Holds, Security Patching, and Maintenance Windows
+  - OS Package Installation vs. Application Release Deployment
+  - Handling Package Lock Contention, Repo Outages, and Yanked Versions
+- level1: Service Management
+  level2:
+  - Distinguishing Installed, Enabled-at-Boot, and Running States
+  - Ensuring Prerequisites Before Starting a Service
+  - Choosing Reload, Restart, or No-Op on Config Changes
+  - Triggering Service Actions Only on Actual Changes
+  - Coalescing Notifications to Avoid Repeated Service Restarts
+  - Validating Config Syntax Before Reloading or Restarting
+  - Running Process vs. Healthy, Ready-to-Serve Service
+  - Managing Scheduled Tasks Without Duplicate Executions
+  - Orchestrating OS Reboots and Verifying Post-Reboot Recovery
+- level1: System Baseline Configuration
+  level2:
+  - Managing Users, Groups, and System Resource Ownership
+  - Configuring Least-Privilege Elevation Rules (sudoers)
+  - Configuring SSH Hardening After Verifying Access Paths
+  - Configuring Hostnames, DNS Resolution, and Network Prerequisites
+  - Managing Firewall Rules While Preserving Control and Recovery Channels
+  - Configuring Timezones and NTP Clock Synchronization
+  - Managing Certificates, Trust Stores, and Private Key Permissions
+  - 'Managing Kernel/OS Parameters: Live vs. Persistent Settings'
+  - Standardizing OS Baselines and Documenting Cross-OS Differences
+- level1: Dependencies and Ordering
+  level2:
+  - Modeling Dependencies Across Packages, Files, Accounts, and Services
+  - Declaration Order vs. Graph-Resolved Execution Order
+  - Detecting Circular Dependencies and Ambiguous Ordering
+  - Designing Pre-Condition Checks Before Mutating Resources
+  - Managing Handlers, Notifiers, and Change-Triggered Actions
+  - Node-Local Dependencies vs. Cross-Node Coordination
+  - Transaction Limits When Multiple Resources Change Together
+  - Handling Partial Failures Without Assuming Automatic Rollback
+- level1: Modularity and Reuse
+  level2:
+  - Structuring Config Units by Responsibility and Change Cadence
+  - Designing Roles/Modules with Explicit Inputs and Outputs
+  - Separating Shared Platform Baselines from App-Specific Config
+  - Defining Data Contracts and Safe Defaults for Shared Modules
+  - Managing Dependencies Across Configuration Modules
+  - Avoiding Copy-Paste, Premature Abstraction, and Hidden Coupling
+  - Establishing Naming, Directory, and Documentation Conventions
+  - Versioning Shared Modules and Managing Breaking Changes
+  - Vetting, Pinning, and Updating Third-Party Roles/Modules
+- level1: Environments and Variants
+  level2:
+  - Isolating Dev, Staging, and Production Configuration Boundaries
+  - Reusing Identical Automation Logic Across Environment Data
+  - Handling OS, Region, and App-Tier Variants Cleanly
+  - Avoiding Tangled Conditional Overrides That Obscure Behavior
+  - Tracking Exceptions with Rationale, Owners, and Review Dates
+  - Promoting Immutable Config Releases Across Environments
+  - Verifying Effective Variables and Target Hosts Before Switching Envs
+  - Environment Parity vs. Copying Production Data
+  - Controlling Unintended Skew While Preserving Intentional Differences
+- level1: Secrets and Access Security
+  level2:
+  - Classifying Secrets, Sensitive Metadata, and Public Config
+  - Selecting Secret Stores and Scoping Retrieval Permissions
+  - Issuing Least-Privilege Credentials for Control and Target Nodes
+  - Encryption at Rest, in Transit, and Runtime Read Access
+  - Injecting Secrets Without Storing Plaintext in Git or Artifacts
+  - Masking Secrets in Logs, Diffs, Error Reports, and Dry Runs
+  - Rotating Secrets and Coordinating Producer/Consumer Updates
+  - Securing Temp Files, Backups, and Fact Caches Holding Secrets
+  - Revoking Access and Responding to Credential Exposure
+  - Mitigating Risks of Config Automation as a Fleet-Wide Execution Vector
+- level1: Versioning and Change Traceability
+  level2:
+  - Storing Definitions, Templates, and Non-Secret Data in Git
+  - Distinguishing Config Versions, Tool Versions, and Package Versions
+  - Reviewing Changes via Diffs and Estimating Fleet Impact
+  - Linking Config Commits to Tickets, Incidents, and ADRs
+  - Pinning Dependencies and Lockfiles for Reproducible Runs
+  - Tagging Tested Config Releases and Promoting by Version
+  - Tracking Which Config Version Is Active on Each Target Node
+  - Managing Emergency Hotfixes and Reconciling Back to Git
+  - Reverting Declarative Config vs. Restoring Live System State
+- level1: Testing Configuration Code
+  level2:
+  - Linting, Syntax Checks, and Style Validation
+  - Validating Data Schemas and Input Variable Combinations
+  - Unit-Testing Selection Logic and Rendered Template Output
+  - Integration Testing in Ephemeral Containers or VMs
+  - Testing Convergence from Clean and Mutated Starting States
+  - Verifying Idempotency via Second-Run Zero-Change Checks
+  - Asserting Service State, File Permissions, and Post-Run Behavior
+  - Check Mode, Dry Run, Diff Previews, and Real Execution Limits
+  - Simulation Blind Spots for Custom Commands, Network, and Secrets
+  - Testing Failures, Network Drops, and Partial-Run Recovery
+  - Building Test Matrices Across Supported OSes and Versions
+- level1: Safe Execution and Rollouts
+  level2:
+  - Confirming Target Scope, Caller Identity, and Privileges
+  - Running Pre-Flight Connectivity, Precondition, and Recovery Checks
+  - Previewing Changes to Flag Destructive or Disruptive Actions
+  - Canarying Changes on a Small Subset Before Fleet Rollout
+  - Batching Rollouts and Bounding Concurrent Node Mutations
+  - Configuring Timeouts, Error Thresholds, and Bounded Retries
+  - Preventing Concurrent Runs from Racing on the Same Targets
+  - Transient Errors vs. Deterministic Config Defects
+  - Handling Unreachable Nodes and Verifying Before Proceeding
+  - Recording Per-Node Outcomes and Detecting Partial Success
+- level1: Change Management and Recovery
+  level2:
+  - Assessing Risk Level and Blast Radius of Config Changes
+  - Scheduling Maintenance Windows and Coordinating Service Owners
+  - Defining Backups, Restore Points, and Rollback Triggers
+  - Phased Compatible Changes Across Coupled Components
+  - Reverting Config Files and Package Versions Within Supported Bounds
+  - Recognizing Irreversible Side Effects Old Config Cannot Undo
+  - Rollback vs. Roll-Forward vs. Manual State Remediation
+  - Preserving Break-Glass Access During Network or Auth Changes
+  - Verifying Service Health and Data Consistency Post-Recovery
+  - Capturing Recovery Drill Outcomes to Refine Runbooks
+- level1: Configuration Drift
+  level2:
+  - Understanding Configuration Drift and How It Occurs
+  - Unintended Drift vs. Approved Temporary Exceptions
+  - Detecting Manual Edits, Auto-Updates, and Conflicting Agents
+  - Semantic State Comparison vs. Checksum or Text Diffing
+  - Reducing False Positives from Dynamic Fields and Ordering
+  - Alert-Only vs. Approval-Gated vs. Auto-Remediating Drift
+  - Tuning Drift Check Frequency Around Risk and Fleet Load
+  - Resolving Config Thrashing Between Competing Controllers
+  - Codifying Valid Emergency Fixes Back into Source Control
+  - Verifying Post-Fix Convergence and Tracking Recurring Drift
+- level1: Observability and Auditing
+  level2:
+  - 'Interpreting Per-Resource Outcomes: Unchanged, Changed, Skipped, Failed'
+  - Change Reports vs. Independent Verification of Desired State
+  - Logging Config Version, Inputs, Operator Identity, and Timestamp
+  - Tracking Run Duration, Failure Rates, Churn, and Unconverged Nodes
+  - Correlating Config Run Logs with Service Alerts and Change Tickets
+  - Defining Security Baselines and Scoped Compliance Checks
+  - Governing Policy Waivers with Approvals, Rationale, and Expiry
+  - Protecting Audit Evidence Integrity, Access, and Retention
+  - Generating Compliance Reports Without Exposing Secrets
+- level1: Infrastructure Operating Models
+  level2:
+  - In-Place Mutation vs. Immutable Image Replacement
+  - Bake-Time vs. Boot-Time vs. Runtime Configuration
+  - Splitting Responsibilities Between IaC Provisioners and Config Management
+  - Designing Inventory and Metadata Handoffs After Provisioning
+  - Image-Baked Defaults vs. Externalized Container Configuration
+  - Host Management vs. Orchestrator Resource Management
+  - Connecting GitOps Principles to Declarative Reconciliation
+  - Preventing Split Ownership of the Same Resource Property
+  - Choosing Hybrid Models Aligned with Reproducibility and Service Needs
+- level1: CI/CD and Workflow Integration
+  level2:
+  - Structuring Propose, Review, Test, Approve, and Apply Workflows
+  - Running Automated Linting and Tests in CI Before Apply
+  - Separating Unprivileged Validation from Privileged Apply Jobs
+  - Securing Runners and Control Nodes as High-Privilege Assets
+  - Passing Versioned Configs and Environment Contexts in Pipelines
+  - Archiving Test Reports and Artifacts Without Bundling Secrets
+  - Adding Manual Approval Gates for High-Risk Changes
+  - Tracing Automated Runs Back to Git Commits and Target Scopes
+  - Handling Pipeline Re-Runs Without Repeating Dangerous Side Effects
+- level1: Tool Selection Criteria
+  level2:
+  - Defining Criteria Around Fleet Size, OS Mix, and Connectivity
+  - Comparing Ansible, Puppet, Chef, and Salt Architectural Models
+  - Evaluating Declarative Fidelity, Idempotency, and State Checks
+  - Comparing Modularity, Data Layering, and Reporting Capabilities
+  - Evaluating Access Control, Secrets Integration, and Tool Ops Overhead
+  - Assessing Ecosystem Support, Compatibility, and Maintenance Cost
+  - Benchmarking Tools Against a Common Pilot Workload and Rubric
+  - Separating Core Principles from Tool-Specific Implementation Guides
+- level1: Troubleshooting
+  level2:
+  - 'Unreachable Targets: Checking Host Identity, Network, and Credentials'
+  - 'Permission Failures: Login vs. Elevation vs. Target Resource Rights'
+  - Misconfigurations from Variable Precedence, Type Mismatches, or Stale Facts
+  - Perpetual Changed Status Despite Unchanged Desired State
+  - Broken Ordering Causing Files, Packages, or Services to Fail
+  - Valid Template Rendering Rejected by the Target Service
+  - 'Partial Fleet Divergence: Succeeding on Some Nodes and Failing on Others'
+  - Inconsistent Behavior from OS, Package, or Tool Version Skew
+  - Persistent Drift from Manual Edits or Competing Automation
+  - 'Interrupted Runs: Assessing Actual Host State Before Re-Running'
+  - Gathering Minimal Diagnostic Evidence While Protecting Secrets
+- level1: Capstone Labs
+  level2:
+  - Designing a Baseline Desired State for a Homogeneous Service Group
+  - Building an Inventory, Ownership Boundaries, and Layered Config Data
+  - Managing Accounts, Packages, Config Files, and Services Declaratively
+  - Rendering Configs from Templates with Schema-Validated Inputs
+  - Verifying First-Run Convergence and Zero-Change Second-Run Idempotency
+  - Simulating Controlled Drift and Comparing Alert-Only vs. Auto-Fix
+  - Integrating Linting, Reviews, and Batched Rollouts into CI/CD
+  - Rehearsing Mid-Run Failures, Safe Retries, and Service Recovery
+  - Rotating Secrets and Verifying Zero Leakage in Logs or Artifacts
+  - Auditing Final State Against Desired State with Per-Node Evidence

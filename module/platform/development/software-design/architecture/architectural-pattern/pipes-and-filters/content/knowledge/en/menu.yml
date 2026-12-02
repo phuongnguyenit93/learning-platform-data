@@ -1,0 +1,311 @@
+menu:
+  - level1: Overview
+    level2:
+      - Pipes and Filters concept and data-processing flow decomposition goals
+      - Origins of pipeline thinking and composing independent transformation steps
+      - Data flow across sources, filters, pipes, and sinks
+      - Distinguishing the Pipes and Filters architecture from code-level pipelines
+      - 'Core properties: composability, independence, and replaceability'
+      - Benefits for reuse, testing, maintenance, and incremental evolution
+      - Coordination, data-transfer, and observability overhead as steps grow
+      - 'Foundational terminology: record, message, stream, stage, and pipeline'
+  - level1: Core Components
+    level2:
+      - 'Source: ingesting data, defining input boundaries, and signaling completion'
+      - 'Filter: receiving data, performing a single responsibility, and honoring output contracts'
+      - 'Pipe: transferring data and decoupling transport mechanisms from transformations'
+      - 'Sink: consuming results and determining processing completion'
+      - 'Orchestrator: managing pipeline lifecycle, dependencies, and outcomes'
+      - 'Data plane and control signals: errors, cancellation, demand, and completion'
+      - Data ownership, resource ownership, and cleanup responsibilities across components
+      - Boundaries between business logic, input/output adapters, and execution infrastructure
+  - level1: Applicability Boundaries
+    level2:
+      - Identifying problems expressible as chains of independent data transformations
+      - Suitability criteria for ETL, file, log, message, and multimedia processing
+      - Evaluating independence, composability, and reuse potential of each step
+      - Limitations when bidirectional interaction, shared state, or cross-step transactions are required
+      - Comparing with Layered Architecture by data flow and dependency direction
+      - Comparing with Chain of Responsibility by handling authority and request forwarding
+      - Comparing with middleware and workflows by step semantics
+      - Weighing operational complexity before choosing a distributed pipeline
+  - level1: Filter Design
+    level2:
+      - Splitting filters around single business responsibilities with explicit inputs and outputs
+      - Designing Filter<I, O> interfaces and type-safe composition
+      - Distinguishing pure filters, stateful filters, and side-effecting filters
+      - Designing one-to-one, one-to-many, many-to-one, and filtering mappings
+      - Keeping filters decoupled from downstream filters and transport mechanisms
+      - Separating configuration, external dependencies, and processing context from business data
+      - Choosing filter granularity to balance reusability and connection overhead
+      - Defining determinism, idempotency, and transformation invariants
+  - level1: Data Contracts
+    level2:
+      - Defining schemas, data types, required fields, and optional fields at each boundary
+      - Documenting semantics, units, value domains, and normalization conventions
+      - Specifying preconditions, postconditions, and invariants between filters
+      - Distinguishing missing, null, empty, invalid data, and default values
+      - Separating payload from metadata such as correlation IDs, versions, and timestamps
+      - Standardizing error formats and representing succeeded, dropped, or failed outcomes
+      - Defining data mutation rights and immutability policies
+      - Designing serialization, character encoding, and record-size contracts
+      - Declaring output cardinality, end-of-stream signals, and empty-input behavior
+      - Verifying compatibility between upstream filter outputs and downstream filter inputs
+  - level1: Pipe Design
+    level2:
+      - Synchronous pipes via direct calls and in-memory value passing
+      - Asynchronous pipes via queues and rate decoupling between steps
+      - Inter-process or networked pipes and data-transfer overhead
+      - Choosing ephemeral or durable storage based on recovery requirements
+      - Defining pipe capacity, full-queue policies, and wait timeouts
+      - Specifying ordering, ownership, and handoff guarantees
+      - Designing pipe closure, error propagation, and resource cleanup on shutdown
+      - Selecting transport mechanisms by latency, throughput, durability, and coupling
+  - level1: Pipeline Topology
+    level2:
+      - Linear pipelines and sequential filter composition conditions
+      - Content-based conditional routing and invalid-data stream splitting
+      - 'Fan-out: duplicating data or partitioning data across multiple branches'
+      - 'Fan-in: merging branches and defining output ordering semantics'
+      - 'Splitter and aggregator: splitting records and reassembling results by key'
+      - Joining multiple sources and managing data wait deadlines
+      - Directed acyclic graphs, step dependencies, and misconfiguration detection
+      - Feedback loops and bounding retries to prevent infinite cycles
+  - level1: Execution Orchestration
+    level2:
+      - Distinguishing data flow from orchestrator control flow
+      - Building execution plans from configuration and validating connections before startup
+      - Managing component initialization, readiness, execution, completion, and shutdown
+      - Scheduling steps according to dependencies and resource budgets
+      - Propagating processing context, deadlines, and cancellation signals across pipelines
+      - Designing per-step timeouts and end-to-end processing deadlines
+      - Coordinating completion across multiple sources, branches, and empty outputs
+      - 'Graceful shutdown: stopping new intake, draining in-flight work, and closing sinks'
+      - Supervising subtask failures and preventing orphaned tasks on pipeline termination
+      - Choosing between centralized orchestration and message-driven choreography
+  - level1: Processing Models
+    level2:
+      - 'Push model: source-driven emission and rate-control responsibilities'
+      - 'Pull model: downstream-driven requests and demand-based evaluation'
+      - Batch processing with bounded datasets and explicit completion conditions
+      - Continuous stream processing with unbounded sources and incremental results
+      - Per-record versus micro-batch processing tradeoffs in latency and throughput
+      - Synchronous versus asynchronous execution by step coupling level
+      - Lazy versus eager execution by when work is triggered
+      - Evaluating intermediate data materialization versus continuous streaming
+  - level1: State Management
+    level2:
+      - Identifying local state, keyed state, and shared state
+      - Choosing stateless filters when transformations need no processing history
+      - Designing state lifetime scope and ownership inside filters
+      - Partitioning state by key and co-locating related data with processing
+      - Storing state in memory or external stores by latency and durability needs
+      - Bounding state size with TTLs, windows, and eviction policies
+      - Taking snapshots, creating checkpoints, and recovering state after failures
+      - Coordinating state with source read offsets and committed outputs
+      - Migrating state when changing partition counts or worker counts
+      - 'Managing in-filter caches: freshness, invalidation, and consistency'
+  - level1: Ordering and Time
+    level2:
+      - Distinguishing global order, per-source order, and per-key order
+      - Effects of parallelism, retries, and branching on result ordering
+      - Sequence numbers, reordering buffers, and missing-element wait limits
+      - Distinguishing event time, ingestion time, and processing time
+      - Tumbling, sliding, and session windows for stream aggregations
+      - Watermarks, late-arriving data, and window completion lateness bounds
+      - Policies to drop, update, or emit retractions and corrections for late data
+      - Time synchronization and determinism for testing and replay
+  - level1: Error Classification
+    level2:
+      - Distinguishing data errors, business errors, infrastructure errors, and programming bugs
+      - Identifying transient errors, permanent errors, and retry eligibility
+      - Failure scopes at record, micro-batch, filter, and full-pipeline levels
+      - Choosing fail-fast, controlled continuation, or partial completion by contract
+      - Designing error channels preserving provenance, root cause, and failing step
+      - Isolating bad records with quarantine stores or dead-letter queues
+      - Representing partial outcomes and avoiding swallowed errors or silent drops
+      - Isolating failing branches and defining cancellation rules for sibling branches
+  - level1: Recovery and Retries
+    level2:
+      - Designing bounded retries by attempt count, duration, and processing budget
+      - Exponential backoff and jitter to reduce load during dependency outages
+      - Choosing retry placement at the source, per filter, or full pipeline
+      - Preventing nested retries, retry storms, and dependency call amplification
+      - Circuit breakers and suspending calls to failing dependencies
+      - Detecting poison messages and routing to traceable manual remediation channels
+      - Recovering from checkpoints and replaying within bounded data ranges
+      - Designing data repair, reprocessing, and post-recovery reconciliation workflows
+  - level1: Delivery Guarantees
+    level2:
+      - At-most-once delivery and tradeoffs between duplicates and data-loss risk
+      - At-least-once delivery and deduplication requirements at receiving steps
+      - 'Exactly-once: guarantee scope, assumptions, and external-system limits'
+      - Timing of acknowledgments, offset commits, and output write confirmations
+      - Idempotency keys, record identifiers, and deduplication strategies
+      - Processed-marker stores, retention windows, and identifier collision handling
+      - Crash windows between receiving data, updating state, and emitting outputs
+      - Verifying end-to-end delivery guarantees across every boundary
+  - level1: Transactions and Side Effects
+    level2:
+      - Separating pure transformations from database writes, API calls, and message publishing
+      - Choosing transaction boundaries at filters or sinks around business units
+      - Designing idempotent sinks and conditional write operations
+      - Transactional outbox for coordinating data updates and event publication
+      - Inbox pattern and deduplication to guard receiver-side side effects
+      - Distributed transactions and limits when resources lack shared commit protocols
+      - Compensation and Saga patterns when side-effect chains cannot roll back atomically
+      - Reconciling side effects when timeouts leave actual outcomes indeterminate
+  - level1: Backpressure
+    level2:
+      - Identifying throughput mismatches between sources, filters, and sinks
+      - Distinguishing backpressure, buffering, throttling, and rate limiting
+      - Demand-driven regulation from downstream stages in pull or demand models
+      - Propagating backpressure via write blocking or bounded asynchronous waiting
+      - High-water marks, low-water marks, and source pause-resume policies
+      - Choosing wait, reject, drop, or spill policies based on data semantics
+      - Handling slow branches in fan-out and isolating impact on healthy branches
+      - Propagating backpressure across processes, networks, and brokers
+      - Admission control and load shedding when input rates exceed sustainable capacity
+      - Observing rates, queue depths, and wait times to verify flow regulation
+  - level1: Buffering and Resources
+    level2:
+      - Sizing queue capacity from arrival rates, wait times, and record sizes
+      - Bounding both item counts and byte sizes to control actual memory usage
+      - Choosing in-memory buffers, disk buffers, or load-based spill mechanisms
+      - Managing buffer, connection, reader-stream, and temporary-file lifecycles
+      - Balancing data copying, object sharing, and buffer transfer optimization
+      - Applying quotas to connections, in-flight tasks, and staging storage
+      - Preventing resource leaks during errors, timeouts, cancellations, and mid-run stops
+      - Provisioning headroom for traffic spikes and capping backlog retention duration
+  - level1: Concurrency and Parallelism
+    level2:
+      - Distinguishing pipeline parallelism across steps from data parallelism within a step
+      - Choosing worker counts for CPU-bound versus I/O-bound workloads
+      - Partitioning work by record, batch, or key to avoid contention
+      - Designing thread-safe filters and isolating mutable state
+      - Coordinating executors, worker pools, and bounded pending-task queues
+      - Restoring output order and identifying head-of-line blocking
+      - Preventing deadlocks when bounded pipes block simultaneously on reads or writes
+      - Evaluating fairness, lock contention, and cancellation responsiveness under concurrency
+  - level1: Performance Optimization
+    level2:
+      - Measuring throughput, end-to-end latency, and tail latency percentiles
+      - Breaking down processing time, queueing time, and data-transfer time
+      - Pinpointing bottlenecks through per-step instrumentation under representative load
+      - Applying Little's Law to relate concurrency in flight, throughput, and latency
+      - Tuning batch sizes against fixed overhead, memory footprint, and wait latency
+      - Reducing serialization, copying, object allocation, and context switches
+      - Fusing or splitting filters by balancing execution cost against independence
+      - Benchmarking with warm-up, steady-state load, and apples-to-apples comparisons
+  - level1: System Scaling
+    level2:
+      - Vertical and horizontal scaling based on individual step characteristics
+      - Scaling slow filters independently within pipe and infrastructure limits
+      - Designing partitions and partition keys for even work distribution
+      - Detecting data skew, hot keys, and uneven load distribution
+      - Worker rebalancing and its impact on ordering and state
+      - Autoscaling from backlog depth, arrival rates, and processing duration
+      - Accounting for sink limits, downstream dependencies, bandwidth, and storage
+      - Balancing availability, operational cost, and capacity headroom
+  - level1: Data Security
+    level2:
+      - Authenticating and authorizing sources, pipes, filters, and sinks
+      - Validating untrusted inputs, payload sizes, and input formats
+      - Encrypting data in transit, in transient buffers, and at rest
+      - Managing secrets, connection credentials, and credential rotation lifecycles
+      - Masking sensitive fields in logs, traces, and error records
+      - Isolating data, resources, and access rights across tenants
+      - Retention limits, data deletion, and purging copies across queues
+      - Audit logging for pipeline changes, replays, and administrative actions
+  - level1: Pipeline Observability
+    level2:
+      - Propagating correlation IDs and tracing record journeys across filters
+      - Collecting counts for ingested, emitted, dropped, failed, and retried records
+      - Measuring queue depth, oldest backlog age, consumer lag, and resource utilization
+      - Designing distributed tracing across asynchronous processing, fan-out, and fan-in
+      - Structured logging, sampling, and label cardinality management
+      - Tracking data lineage and transformation version metadata
+      - Defining SLIs, SLOs, and alerts on latency, completeness, and data freshness
+      - Diagnosing stalled pipelines, slow sinks, broken connections, and data-quality degradation
+  - level1: Testing Filters
+    level2:
+      - Unit testing pure filters with explicit inputs and outputs
+      - Testing required fields, boundary values, nulls, and malformed inputs
+      - Verifying transformation preconditions, postconditions, and invariants
+      - Property-based testing with controlled generated input domains
+      - Testing determinism, idempotency, and behavior with duplicate records
+      - Testing stateful filters with event sequences and expected states
+      - Replacing external dependencies with contract-compliant fakes or stubs
+      - Testing filter errors, timeouts, cancellation, and resource cleanup
+  - level1: Integration Testing
+    level2:
+      - Contract testing between upstream filter outputs and downstream filter inputs
+      - Testing pipes with serialization, capacity bounds, and completion signals
+      - Integration testing against real brokers, state stores, and sinks
+      - End-to-end testing from source to sink using golden reference datasets
+      - Testing fan-out, fan-in, routing, and record-count conservation
+      - Testing per-key ordering, time windows, and late-arriving data
+      - Testing retries, deduplication, and side effects at transaction boundaries
+      - Generating reproducible test data and controlling time and async schedules
+  - level1: Resilience Testing
+    level2:
+      - Testing steady-state load, ramp-up load, and traffic spikes
+      - Slowing sinks to verify backpressure and bounded buffer capacities
+      - Soak testing to detect memory leaks, connection leaks, and unbounded state growth
+      - Killing workers mid-receive, mid-state-write, and mid-ack to verify recovery
+      - Simulating network partitions, timeouts, and unavailable dependencies
+      - Restarting from checkpoints and reconciling missing or duplicate records
+      - Testing for deadlocks, contention, starvation, and shutdown behavior under load
+      - Defining acceptance criteria for latency, completeness, and recovery time
+  - level1: Configuration and Deployment
+    level2:
+      - Representing topology, contracts, and filter parameters in validated configuration
+      - Verifying dependencies, permissions, and resources before admitting data
+      - Managing environment-specific config and separating secrets from pipeline config
+      - Deploying in-process, multi-process, or across multiple services
+      - Designing health checks, readiness, and liveness around real processing progress
+      - Rolling or canary deployments with compatible filter versions
+      - Graceful stopping, draining queues, and handling in-flight data during upgrades
+      - Preparing rollbacks, incident runbooks, and restart verification
+  - level1: Contract Evolution
+    level2:
+      - Distinguishing backward compatibility, forward compatibility, and breaking changes
+      - Adding fields, changing types, evolving semantics, and managing defaults
+      - Versioning schemas, filters, and topologies with independent lifecycles
+      - Using translation adapters during multi-version coexistence periods
+      - Adding, removing, or reordering filters while preserving business invariants
+      - Migrating state and checkpoints when logic or partitioning changes
+      - Running parallel, shadow, or replay comparisons before cutover
+      - Defining contract ownership, deprecation timelines, and architecture decision records
+  - level1: Architectural Integration
+    level2:
+      - Pipes and Filters in ETL and ELT based on where transformations execute
+      - Combining with Messaging to decouple data transport from business processing
+      - Combining with Event-Driven Architecture and distinguishing pipelines from event broadcast
+      - Combining with microservices and deciding when a filter warrants its own service
+      - Combining with Hexagonal Architecture to isolate source and sink adapters
+      - Using pipelines to build CQRS projections and handle event replay
+      - Applying Reactive Streams for demand signaling and backpressure protocols
+      - Combining with batch schedulers or workflows for job-dependency orchestration
+  - level1: Practical Scenarios
+    level2:
+      - 'CSV pipeline: reading, normalizing, validating, enriching, and writing results'
+      - 'Order pipeline: separating pure transformations from service-call side effects'
+      - 'Event pipeline: key partitioning, window aggregation, and late-data handling'
+      - 'Large-file pipeline: streaming reads, bounded memory, and early termination'
+      - Synchronous Java pipeline with Filter<I, O> and explicit type contracts
+      - Asynchronous Java pipeline with bounded queues, timeouts, and task cancellation
+      - 'Failure lab: retries, data quarantine, checkpoints, and safe replay'
+      - 'Load lab: latency measurement, backpressure observation, and concurrency tuning'
+  - level1: Anti-Patterns and Evaluation
+    level2:
+      - Filters with bloated responsibilities or direct coupling to the next step
+      - Passing shared mutable objects and hidden global state
+      - Unbounded queues, unbounded task spawning, and missing admission control
+      - Retrying every failure or claiming exactly-once beyond actual guarantee boundaries
+      - Swallowing errors, lacking quarantine channels, and uncontrolled data replay
+      - Over-fragmenting steps or distributing pipelines when overhead outweighs benefits
+      - Evaluating contract completeness, ownership, and side-effect boundaries
+      - Evaluating resilience, data durability, and resource bounds
+      - Evaluating performance, scalability, and operability with concrete metrics
+      - Recording assumptions, tradeoffs, and selection criteria in architecture decisions

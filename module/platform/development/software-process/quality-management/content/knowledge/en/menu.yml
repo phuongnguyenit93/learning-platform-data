@@ -1,0 +1,288 @@
+menu:
+- level1: Quality Foundations
+  level2:
+  - What Software Quality Is and Who Defines It
+  - Product, Service, and Process Quality Across the SDLC
+  - Distinguishing QM, QA, QC, and Software Testing
+  - Human Errors, Product Defects, and Runtime Failures
+  - Conformance to Requirements vs. Fitness for Purpose
+  - Balancing Quality, Business Value, Risk, Schedule, and Cost
+  - Terminology Map from Quality Goals to Acceptance Evidence
+  - Scope of Quality Management Alongside Project and Process Management
+- level1: Quality Models
+  level2:
+  - Role of Quality Models and the SQuaRE Standards Family
+  - ISO/IEC 25010:2023 Product Quality vs. the 2011 Edition
+  - 'Functional Suitability: Completeness, Correctness, and Appropriateness'
+  - Performance Efficiency and Resource Bounds
+  - Compatibility Across Systems and Components
+  - Interaction Capability and Usability
+  - Reliability, Fault Tolerance, and Recoverability
+  - Security, Data Protection, and Access Control
+  - Maintainability and Change Impact
+  - Flexibility and Adaptability to New Contexts
+  - Safety and Mitigating System-Induced Harm
+  - Quality in Use (ISO/IEC 25019) and Context of Use
+  - Translating Quality Attributes into Criteria and Navigating Trade-Offs
+- level1: Quality Principles
+  level2:
+  - Customer and Affected-Stakeholder Focus
+  - Leadership Commitment and Cross-Role Engagement
+  - Process Approach and Inter-Process Interactions
+  - Defect Prevention and Building Quality In Early
+  - Evidence-Based Decisions and Explicit Uncertainty
+  - Risk-Based Thinking and Improvement Opportunities
+  - The Plan-Do-Check-Act (PDCA) Cycle and Quality Feedback Loops
+  - Supplier Relationship Management and End-to-End Accountability
+- level1: Quality Management Systems
+  level2:
+  - Quality Management System (QMS) Scope in Software Organizations
+  - Quality Policies, Organizational Goals, and Project Objectives
+  - Hierarchy of Policies, Processes, Procedures, Guidelines, and Records
+  - Role of ISO 9001 and Verifying the Applicable Standard Edition
+  - ISO/IEC/IEEE 90003 and Its Referenced ISO 9001 Scope
+  - Positioning SWEBOK, IEEE 730, and Lifecycle Standards in QM
+  - Tailoring Requirements from Standards, Contracts, and Regulations
+  - Process Tailoring and Governing Deviations with Justified Approvals
+  - Compliance vs. Process Capability Appraisal vs. QMS Certification
+- level1: Quality Organization and Roles
+  level2:
+  - Dividing Responsibilities Across Leadership, PM, Dev, QA, and Ops
+  - Role of Quality Assurance and Required Independence
+  - RACI Matrices for Quality Activities and Decisions
+  - Authority for Risk Acceptance, Waivers, and Release Holds
+  - Competency, Training, and Quality Knowledge Management
+  - Blameless Learning Culture and Early Issue Reporting
+  - Professional Ethics and Integrity of Reports and Evidence
+  - Cross-Team Coordination and Resolving Competing Goals
+- level1: Quality Planning
+  level2:
+  - Purpose and Structure of a Software Quality Plan
+  - Defining Scope, Deliverables, Assumptions, and Constraints
+  - Setting Measurable Quality Objectives Tied to Stakeholder Needs
+  - Mapping Standards, Activities, Owners, and Output Evidence
+  - Scheduling Reviews, Testing, Audits, and Quality Milestones
+  - Estimating Effort, Budget, Tooling, and Environments
+  - Defining Entry, Exit, and Phase-Gate Criteria
+  - Establishing Reporting, Issue Handling, Waivers, and Escalation Paths
+  - Approving, Versioning, and Updating Plans on Scope Changes
+- level1: Quality Risk Management
+  level2:
+  - Product Quality Risks vs. Process Execution Risks
+  - Identifying Risks from Domain, Architecture, Data, and Dependencies
+  - Estimating Likelihood, Impact, and Detectability
+  - Maintaining a Risk Register with Owners, Mitigations, and Triggers
+  - Applying Failure Mode and Effects Analysis (FMEA) Where Appropriate
+  - Prioritizing QA and QC Effort by Risk Exposure
+  - Evaluating Residual Risk and Acceptance Authority
+  - Monitoring Emerging Risks as Requirements or Environments Change
+- level1: Quality Requirements
+  level2:
+  - Eliciting Quality Needs from Users, Customers, and Operations
+  - Writing Testable Quality Requirements Instead of Vague Adjectives
+  - 'Quality Attribute Scenarios: Stimulus, Environment, Response, Measure'
+  - Defining Acceptance Thresholds, Reference Loads, and Measurement Conditions
+  - Reviewing Completeness, Consistency, Feasibility, and Verifiability
+  - Tracing Requirements to Risks, Design, Verification, and Results
+  - Managing Requirement Changes and Quality Commitment Impact
+  - Aligning Quality Requirements with Customers Before Acceptance
+- level1: Process Assurance (SQA)
+  level2:
+  - Goals of SQA and Building Evidence-Based Confidence
+  - Selecting Processes to Assure by Plan and Risk Level
+  - Quality Assurance in Requirements and Design Activities
+  - Quality Assurance in Coding, Integration, and Testing
+  - Quality Assurance in Delivery, Operations, Maintenance, and Retirement
+  - Verifying Process Adherence and Assessing Real Effectiveness
+  - Recording Non-Conformances and Tracking Corrective Actions
+  - Independent SQA Reporting Separate from Schedule Status
+- level1: Technical Reviews
+  level2:
+  - Role of Static Reviews vs. Dynamic Execution Testing
+  - Choosing Peer Review, Walkthrough, or Formal Inspection by Goal
+  - Preparing Artifacts, Entry Criteria, and Review Checklists
+  - Assigning Author, Moderator, Reviewer, and Scribe Roles
+  - Reviewing Requirements, Design, Code, Test Plans, and Docs
+  - Logging, Classifying, and Writing Actionable Review Findings
+  - Tracking Fixes and Verifying Finding Closure
+  - Measuring Review Effectiveness and Avoiding Rubber-Stamp Meetings
+- level1: Verification and Validation
+  level2:
+  - Distinguishing Verification from Validation (V&V)
+  - Selecting Inspection, Analysis, Simulation, Demo, or Testing
+  - Planning V&V Proportional to Risk and Lifecycle Model
+  - Verifying Intermediate Artifacts Against Agreed Specs and Design
+  - Validating Solutions with Users in Realistic Contexts
+  - Independent Verification and Managing Conflicts of Interest
+  - Consolidating Evidence, Scope Limits, and Unverified Gaps
+  - Connecting V&V Outcomes to Product Acceptance Decisions
+- level1: Test Management
+  level2:
+  - Building a Test Strategy from Requirements and Quality Risks
+  - Allocating Unit, Integration, System, and Acceptance Testing
+  - Balancing Functional Testing with Non-Functional Quality Checks
+  - Selecting Test Design Techniques and Target Coverage
+  - Managing Test Environments, Data, and Production Realism
+  - Regression Testing and Scoping Suites After Changes
+  - Combining Exploratory, Manual, and Automated Testing
+  - Controlling Flaky Tests, Non-Reproducibility, and Missing Evidence
+  - Tracking Test Progress, Risk Coverage, and Exit Criteria
+  - Interpreting Test Reports Beyond Raw Pass-Rate Percentages
+- level1: Technical Quality
+  level2:
+  - Linking Architecture Decisions to Quality Goals and Risks
+  - Coding Standards, Design Structure, and Code Understandability
+  - Static Analysis, Complexity Metrics, and Maintainability
+  - Controlling Duplication, Coupling, and Component Boundaries
+  - Assessing Technical Debt and Prioritizing Remediation by Impact
+  - Managing Security Requirements and Vulnerability Evidence
+  - Evaluating Performance, Load, Endurance, and Resilience
+  - Evaluating User Experience and Accessibility
+  - Quality of Data, Documentation, and APIs in Deliverables
+- level1: Quality Automation and Gates
+  level2:
+  - Role of Tooling in Quality Management and Automation Limits
+  - Integrating Automated Checks into Code Change Workflows
+  - Designing Risk-Calibrated Quality Gates
+  - Combining Tests, Static Analysis, and Dependency Scans in CI/CD
+  - Gating Releases Justifiably and Governing Gate Overrides
+  - Evaluating Tool Precision, False Positives, and Missed Defects
+  - Versioning Rule Sets, Tool Configs, and Threshold Policies
+  - Ensuring Reproducible Automated Check Environments and Results
+  - Archiving Pipeline Evidence and Tracking Automation Maintenance
+- level1: Defect Management
+  level2:
+  - Defects vs. Non-Conformances vs. Change Requests vs. Incidents
+  - 'Defect Reports: Reproduction Steps, Expected, Actual, and Evidence'
+  - Distinguishing Defect Severity from Priority
+  - Designing the Defect Lifecycle and State Transition Ownership
+  - Triaging, Deduplicating, and Routing Defects
+  - Identifying Affected Versions, Blast Radius, and Related Artifacts
+  - Verifying Fixes, Regression Checks, and Closure Criteria
+  - Managing Reopened, Aging, Deferred, and Waived Defects
+  - Communicating Critical Defects and Tracking Remediation Commitments
+- level1: Quality Metrics
+  level2:
+  - Defining Metrics with the Goal-Question-Metric (GQM) Approach
+  - Raw Data vs. Measures vs. Indicators vs. Decision Criteria
+  - Specifying Formulas, Units, Data Sources, and Cadence
+  - Selecting Leading vs. Lagging Indicators per Goal
+  - Defect Density and Limits Across Different Scales or Languages
+  - Defect Escape Rate and Defect Detection Efficiency
+  - Requirement, Risk, and Code Coverage and Interpretation Limits
+  - Defect Detection, Resolution, and Closure Cycle Times by Impact
+  - Measuring Operational Quality via Availability, Errors, and MTTR
+  - Measuring User Satisfaction, Task Completion, and Delivered Value
+  - Ensuring Measurement Data Integrity and Avoiding Goodhart's Law
+- level1: Quality Data Analysis
+  level2:
+  - Establishing Quality Baselines and Segmenting Data by Context
+  - Analyzing Trends, Distributions, and Anomalies
+  - Using Pareto Analysis to Prioritize High-Impact Issue Categories
+  - Common-Cause vs. Special-Cause Variation
+  - Control Charts and Applicability to Software Process Data
+  - Sampling, Data Bias, and Uncertainty in Conclusions
+  - Correlation vs. Causation When Interpreting Quality Metrics
+  - Designing Dashboards, Alert Thresholds, and Role-Specific Reports
+- level1: Cost of Quality
+  level2:
+  - Prevention, Appraisal, Internal Failure, and External Failure Costs
+  - Estimating Rework, Incident, Support, and Opportunity Costs
+  - Evaluating ROI of Early Reviews and Targeted Automation
+  - Balancing Quality Investment Against Acceptable Risk
+  - Making the Business Case for Paying Down Technical Debt
+  - Comparing Quality Options with Explicit Assumptions and Uncertainty
+  - Why Cutting Verification Rarely Reduces Total Cost
+- level1: Quality Evidence and Traceability
+  level2:
+  - Defining Required Records and Evidence per Quality Activity
+  - Versioning Requirements, Design, Code, and Verification Results
+  - Establishing Baselines and Exact Build Identifiers Under Test
+  - Bidirectional Traceability Across Requirements, Changes, Defects, and Evidence
+  - Ensuring Record Integrity, Access Control, and Retention
+  - Linking Automated Pipeline Evidence to Reports and Sign-Offs
+  - Demonstrating Reproducibility of Builds and Verification Runs
+  - 'Structuring Assurance Cases: Claims, Arguments, and Evidence'
+- level1: Quality Audits
+  level2:
+  - Distinguishing Audits, Technical Reviews, and Management Reviews
+  - Planning Internal Audit Programs by Scope and Risk
+  - Defining Audit Criteria, Auditors, and Required Independence
+  - Gathering Objective Evidence via Records, Interviews, and Sampling
+  - Writing Audit Findings Tied to Criteria and Objective Evidence
+  - Classifying Non-Conformities and Agreeing on Corrective Actions
+  - Tracking Due Dates, Verifying Effectiveness, and Closing Findings
+  - 'Preparing for External Audits: Paperwork vs. Real Effectiveness'
+- level1: Acceptance and Release Readiness
+  level2:
+  - Dev-Complete vs. Accepted vs. Release-Ready
+  - Consolidating Acceptance Criteria and Release Quality Evidence
+  - Reviewing Open Defects, Vulnerabilities, Known Limits, and Residual Risk
+  - Running Go/No-Go Release Decisions with Authorized Approvers
+  - Managing Waivers, Conditional Releases, and Remediation Deadlines
+  - Verifying Docs, Configs, Cutover Plans, and Rollback Readiness
+  - Handing Over Support Runbooks and Post-Release Ownership
+  - Recording Formal Acceptance, Decisions, and Follow-Up Actions
+- level1: Operational Quality
+  level2:
+  - Gathering Quality Signals from Users, Support, and Production
+  - Defining SLIs, SLOs, and Relating Them to SLAs
+  - Monitoring Post-Release Defects, User Impact, and Reliability
+  - Observing Logs, Metrics, and Traces While Protecting Sensitive Data
+  - Validating Quality During Progressive Rollouts and Canary Stages
+  - Managing Incidents, Service Recovery, and Evidence Preservation
+  - Post-Incident Reviews and Feeding Learnings into Prevention
+  - Monitoring Quality Regressions Across Upgrades and Config Changes
+  - Quality Management During Data Migration and System Decommissioning
+- level1: Supplier and Third-Party Quality
+  level2:
+  - Assessing Supplier Capability and Quality Risk
+  - Agreeing on Requirements, Acceptance Criteria, and Responsibilities
+  - Requiring Quality Evidence for Outsourced Software and Vendors
+  - Evaluating Open-Source Components and Commercial Dependencies
+  - Tracking Version Changes, CVEs, and End-of-Life Policies
+  - Integration Verification and Handling Supplier Non-Conformances
+  - Managing Vendor Transitions and Continuity of Quality
+- level1: Continuous Quality Improvement
+  level2:
+  - Selecting Improvement Targets from Recurring Defects, Data, and Feedback
+  - Immediate Fixes vs. Corrective Actions vs. Preventive Actions
+  - Root-Cause Analysis with 5 Whys and Fishbone Diagrams
+  - Validating Root-Cause Hypotheses with Objective Evidence
+  - Defining Actions with Owners, Deadlines, and Effectiveness Criteria
+  - Piloting Changes at Small Scale and Watching for Side Effects
+  - Measuring Impact Against Baselines and Updating Standard Processes
+  - Confirming Non-Recurrence and Sharing Lessons Learned
+  - Escalating Systemic Improvements to Organizational Process Programs
+- level1: Adapting to Context
+  level2:
+  - Quality Management in Plan-Driven and Milestone-Based Lifecycles
+  - Quality Management in Agile via Acceptance Criteria and DoD
+  - Quality Management in DevOps with Continuous Feedback and Shared Ownership
+  - Lightweight Quality Planning for Small Teams
+  - Coordinating Quality Across Distributed Teams and Integrated Systems
+  - Scaling Independence and Evidence for High-Criticality Systems
+  - Managing Quality in Legacy Systems Lacking Tests and Specs
+  - Adapting Quality Evaluation for AI and Probabilistic Systems
+  - Re-Evaluating Quality Practices as Scale, Context, or Risk Shifts
+- level1: Common Pitfalls
+  level2:
+  - Equating QA with a Late-Stage Testing Team
+  - Judging Quality Solely by Bug Counts, Coverage, or Test Counts
+  - Copy-Pasting Quality Thresholds Across Unrelated Contexts
+  - Declaring Zero-Defect Targets Without Scope or Evidence
+  - Chasing Compliance Certificates Without Improving Real Outcomes
+  - Bypassing Quality Gates Without Recording Risk or Authority
+  - Blaming Individuals or Closing Actions Without Effectiveness Checks
+  - Over-Automating While Ignoring False Positives, Flakes, and Maintenance
+- level1: Capstone Practice
+  level2:
+  - Analyzing Context and Stakeholders for a Sample Product
+  - Defining Quality Goals, Models, and Measurable Requirements
+  - Drafting a Quality Plan and RACI Matrix
+  - Building a Risk Register and Selecting QA/QC Controls
+  - Designing Technical Reviews, Test Strategy, and Quality Gates
+  - Producing Defect Reports, Traceability Evidence, and Dashboards
+  - Conducting an Internal Audit and Defining Corrective Actions
+  - Making a Release Decision Based on Open Defects, Evidence, and Risk
+  - Analyzing Post-Release Feedback and Verifying an Improvement Action

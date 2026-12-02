@@ -1,0 +1,397 @@
+menu:
+- level1: Overview
+  level2:
+  - What end-to-end (E2E) testing is and which problems it solves
+  - Flow from triggering actor to final business outcome
+  - 'Anatomy of an E2E test: preconditions, actions, evidence, and assertions'
+  - Roles of UI, APIs, databases, and downstream services in E2E flows
+  - Distinguishing E2E tests, unit tests, and integration tests
+  - Relationship of E2E scope to functional and non-functional testing
+  - Benefits, execution cost, and diagnostic limitations of E2E tests
+  - Running example of a user journey spanning multiple components
+  - Learning path from identifying flows to operating a test suite
+- level1: E2E Boundaries
+  level2:
+  - Defining the system under test and journey start/end boundaries
+  - Distinguishing UI-driven E2E tests from API-driven E2E tests
+  - Identifying real deployed components inside the verification scope
+  - Single-service testing vs. multi-service journey testing
+  - Impact of mocks, stubs, simulators, and sandboxes on test conclusions
+  - Contract testing vs. verifying a complete end-to-end execution flow
+  - Relationship among E2E, system testing, and acceptance testing
+  - Fidelity between the test environment and production
+  - Documenting assumptions, substituted components, and verification gaps
+  - Defining the limits of conclusions drawn from a passing E2E test
+- level1: Strategy
+  level2:
+  - Selecting E2E journeys based on business value and risk
+  - Allocating test responsibility across layers of the test pyramid
+  - Choosing representative test counts by defect-detection value and maintenance cost
+  - Structuring smoke suites, core journeys, and extended regression suites
+  - Exploratory manual testing vs. automated E2E testing
+  - Choosing UI or API entry points based on the risk being observed
+  - 'Deciding execution cadence: per-change, scheduled, and release gates'
+  - Defining readiness, completion, and execution-stop criteria
+  - Assigning ownership across development, QA, and operations
+- level1: Business Flows
+  level2:
+  - Identifying actors, goals, and preconditions for a user journey
+  - Mapping interaction sequences across UI, services, and data stores
+  - Identifying inputs, outputs, and business state milestones
+  - Mapping happy paths, alternative paths, and failure paths
+  - Identifying synchronous steps, asynchronous steps, and wait points
+  - Identifying user roles and authorization transitions
+  - Tracing requirements, acceptance criteria, and test cases
+  - Pinpointing where outcomes are observed by users or external systems
+  - Analyzing the impact of dependencies and configuration on each journey
+  - Prioritizing integration boundaries prone to cross-component drift
+- level1: Scenario Design
+  level2:
+  - Structuring scenarios with initial state, actions, and expected outcomes
+  - Using Given-When-Then to express verifiable behavior
+  - Designing each test case with a single clear goal and end point
+  - Selecting representative data using equivalence partitioning and boundary values
+  - Testing valid state transitions and rejected operations
+  - Testing invalid inputs, missing data, and dependency failures
+  - Testing cancellation, retries, page reloads, and journey resumption
+  - Testing duplicate submissions and concurrent requests for business risks
+  - Reducing combinatorial explosion deliberately while tracking coverage gaps
+  - Keeping test cases independent and free from execution-order coupling
+- level1: Verifying Outcomes
+  level2:
+  - Determining authoritative verification sources for each scenario
+  - Asserting business outcomes rather than merely confirming actions ran
+  - Checking state, content, persisted data, and required side effects
+  - Public interface verification vs. supplemental internal state checks
+  - Verifying consistency across UI, API responses, and persisted records
+  - Detecting discrepancies in counts, values, identifiers, and relationships
+  - Handling dynamic values such as timestamps, UUIDs, and non-guaranteed ordering
+  - Verifying forbidden side effects do not occur within a defined window
+  - Avoiding duplicating application logic to compute expected results
+  - Writing contextual assertion messages that pinpoint the failing step
+- level1: Test Environments
+  level2:
+  - Designing dedicated, shared, and ephemeral per-run environments
+  - Deploying the application alongside databases and supporting services
+  - Pinning application versions, container images, migrations, and configs
+  - Using Docker Compose to spin up multi-component test systems
+  - Using Testcontainers to manage dependencies in Java test suites
+  - Distinguishing started processes from truly ready services
+  - Checking health endpoints, connectivity, and business readiness before running
+  - Managing networks, service hostnames, dynamic ports, and access URLs
+  - Keeping environment parity between local workstations and CI
+  - Capturing environment state and tearing down resources after runs
+- level1: Test Data Management
+  level2:
+  - Designing test data to satisfy each scenario's business preconditions
+  - Provisioning data via UI, APIs, fixtures, or controlled seed scripts
+  - Separating data setup from the action under test
+  - Generating unique identifiers per run, worker, and test case
+  - Managing shared accounts, roles, tenants, and pooled resources
+  - Resetting data with mechanisms aligned to transaction boundaries
+  - Cleaning up data across passing, failing, and cancelled runs
+  - Handling leftover data and expired resources from prior runs
+  - Controlling clocks, time zones, locales, and randomized inputs
+  - Preparing data for long journeys with multiple intermediate states
+  - Using synthetic or anonymized data free of real PII
+  - Logging enough data identifiers to reproduce failures
+- level1: Configuration
+  level2:
+  - Externalizing base URLs, ports, and environment settings from test code
+  - Loading configuration from build parameters, environment variables, and files
+  - Defining precedence rules and validating required settings at startup
+  - Managing credentials, tokens, and certificates for test accounts
+  - Configuring timeouts at action, business-step, and whole-test levels
+  - Configuring proxies, TLS, and external service endpoints
+  - Choosing headless vs. headed modes and browser launch options
+  - Tagging test runs with application version, suite ID, and config metadata
+  - Detecting misconfigured target environments before mutating data
+- level1: External Dependencies
+  level2:
+  - Classifying team-owned dependencies vs. third-party services
+  - Choosing live connections, sandboxes, or test doubles by verification goal
+  - Documenting clear boundaries when E2E suites rely on test doubles
+  - Using vendor sandboxes for external payments and identity providers
+  - Managing rate limits, response latency, and third-party service availability
+  - Simulating controlled boundary failures and scoping test conclusions
+  - Validating simulated behavior against real contracts and configurations
+  - Scheduling separate smoke checks against real external services when needed
+  - Preventing unintended notifications, live transactions, or stray resources
+- level1: Test Suite Organization
+  level2:
+  - Separating scenario specs, business actions, and automation tool details
+  - Organizing directory structures by user journey or business domain
+  - Applying Page Object and Component Object patterns for UI layers
+  - Encapsulating API clients, fixtures, and test data builders
+  - Building well-scoped reusable business action layers
+  - Managing resource lifecycles with setup and teardown hooks
+  - Naming scenarios, steps, and tags for easy search and triage
+  - Using Cucumber when executable behavior specifications are needed
+  - Avoiding bloated base classes, global state, and deep inheritance hierarchies
+  - Keeping abstractions thin so failures point directly to the broken action
+- level1: E2E with Java
+  level2:
+  - Setting up a test project with JUnit Jupiter and build tools
+  - Managing Java, browser, and automation driver dependencies
+  - Designing suite, class, method, and shared-resource lifecycles
+  - Categorizing tests with tags and selecting targeted test subsets
+  - Supplying test variations with parameterized tests
+  - Capturing evidence through framework extensions and lifecycle hooks
+  - Separating E2E tasks from unit tests in Maven or Gradle
+  - Passing timeouts, environment configs, and exit codes to build tools
+  - Ensuring reliable cleanup when assertions, setup, or teardown fail
+- level1: Selenium
+  level2:
+  - Architecture of WebDriver, browser drivers, and browsers
+  - Setting up Selenium Java and managing drivers via Selenium Manager
+  - Configuring browser options and initializing WebDriver sessions
+  - Navigating, locating elements, and performing interactions
+  - Reading element state, attributes, and text content
+  - Waiting for conditions with WebDriverWait and ExpectedConditions
+  - Implicit waits vs. explicit waits and hazards of mixing them
+  - Handling cookies, windows, tabs, iframes, and browser dialogs
+  - Capturing screenshots, collecting logs, and handling crashed sessions
+  - Running RemoteWebDriver or Selenium Grid for distributed execution
+  - Closing sessions properly and isolating state between tests
+- level1: Playwright Java
+  level2:
+  - Architecture of Playwright, Browser, BrowserContext, and Page
+  - Configuring Java dependencies and compatible browser binaries
+  - Managing Playwright lifecycles with Java test runners
+  - Creating an isolated BrowserContext per test case
+  - Selecting elements with Locators and auto-retrying assertions
+  - Understanding auto-waiting and actionability checks
+  - Observing navigations, network responses, and browser events
+  - Preparing data or verifying APIs with APIRequestContext
+  - Managing authenticated sessions with storage state files
+  - Recording traces, screenshots, and videos for failure analysis
+  - Managing thread-confined Playwright instances during parallel runs
+  - Distinguishing Playwright Java APIs from Node.js Playwright Test runner features
+- level1: UI Element Location
+  level2:
+  - Choosing locators by ARIA role, accessible name, label, and text
+  - Designing stable test IDs as a shared contract with frontend developers
+  - Scoping locators to pages, components, and business context
+  - Handling duplicate labels, dynamic lists, and data tables
+  - Falling back to CSS or XPath when semantic locators are insufficient
+  - Spotting brittle locators coupled to DOM hierarchy or positional indices
+  - Locating elements inside iframes and Shadow DOM per tool support
+  - Handling re-rendered elements and stale element references
+  - Validating locator uniqueness and clear error messages when missing
+- level1: UI Interactions
+  level2:
+  - Navigating between pages and asserting meaningful business URLs
+  - Filling forms, selecting options, and verifying validation feedback
+  - Keyboard, pointer, drag-and-drop, and custom widget interactions
+  - Handling dialogs, popups, multiple tabs, and windows
+  - Interacting with tables, pagination, search, and filters
+  - Verifying loading states, empty states, and error banners
+  - Testing page refreshes, browser back navigation, and deep links
+  - Uploading files and verifying server-side processing outcomes
+  - Downloading files and inspecting contents with appropriate utilities
+  - Testing real user behavior rather than mutating the DOM to bypass bugs
+- level1: Synchronization and Waiting
+  level2:
+  - Identifying race conditions between test actions and app state
+  - Waiting on observable conditions instead of fixed sleeps
+  - Distinguishing page load completion from business data readiness
+  - Choosing visibility, actionability, or content-match wait conditions
+  - Waiting on HTTP requests, responses, events, or business states
+  - Designing bounded polling with explicit timeouts and intervals
+  - Using Awaitility for asynchronous conditions in Java
+  - Handling transient exceptions vs. terminal failures during polling
+  - Distinguishing passive result polling from re-sending side-effecting actions
+  - Capturing final state and polling history on timeout
+- level1: End-to-End API Flows
+  level2:
+  - Mapping request chains spanning an entire business workflow
+  - Sending requests to deployed systems over real HTTP
+  - Using REST Assured or suitable Java HTTP clients
+  - Managing base URIs, headers, cookies, tokens, and request specs
+  - Correlating IDs and response payloads across sequential steps
+  - Asserting status codes, headers, payloads, and resulting business state
+  - 'Testing full resource lifecycles: create, query, update, and retire'
+  - Validating response schemas as part of end-to-end verification
+  - Testing invalid inputs and error propagation across service layers
+  - Verifying side effects via read APIs, events, or secondary evidence
+  - Logging requests, responses, and correlation IDs with secrets redacted
+- level1: Spring Boot E2E
+  level2:
+  - Running the app in-process vs. deploying as a standalone target system
+  - Using @SpringBootTest with RANDOM_PORT for a real embedded HTTP server
+  - Distinguishing MockMvc and mock environments from real HTTP server calls
+  - Providing dependency configuration via environment properties or containers
+  - Managing database migrations and seed data on application startup
+  - Understanding transaction boundaries between HTTP clients and servers
+  - Designing cleanup when test transactions do not roll back server work
+  - Verifying real authentication, serialization, and loaded runtime profiles
+  - Running E2E suites against packaged JARs or container images
+  - Documenting scope gaps when booting only a single Spring Boot application
+- level1: Identity and Authorization
+  level2:
+  - Designing test accounts across roles and tenants
+  - Testing sign-up, login, logout, and post-logout access denial
+  - Testing session expiration, token refresh, and re-authentication prompts
+  - Verifying role-based access to features and resources
+  - Testing role or permission changes mid-journey
+  - Managing cookies, local storage, and auth state across test cases
+  - Reusing authentication state while keeping data and roles isolated
+  - Testing redirects through identity providers in controlled environments
+  - Designing test strategies for MFA or CAPTCHA in test environments
+  - Verifying access denials across both UI and underlying APIs
+- level1: Asynchronous Flows
+  level2:
+  - Identifying request acceptance points vs. business completion points
+  - Tracking async progress via status APIs, events, or user-visible results
+  - Verifying message publishing, consumption, and downstream data updates
+  - Distinguishing successful message enqueueing from completed business work
+  - Waiting for eventual consistency within bounded SLAs
+  - Correlating request IDs, correlation IDs, and business identifiers
+  - Testing duplicate delivery handling and journey idempotence
+  - Testing late-arriving or out-of-order messages per contract
+  - Observing retries, dead-letter queues, and terminal failure states
+  - Isolating topics, queues, consumer groups, or data per test run
+  - Verifying scheduled jobs and background workers with controllable clocks
+- level1: Multi-Service Journeys
+  level2:
+  - Designing tests traversing API gateways and participating services
+  - Verifying propagation of identity, headers, and correlation IDs
+  - Verifying data consistency across multiple stores and read models
+  - Testing partial-success states and final business outcomes
+  - Testing compensating actions when a distributed step fails
+  - Testing cross-service timeouts and retry policies
+  - Testing repeated requests without duplicating downstream side effects
+  - Verifying compatible service versions and contracts in test environments
+  - Collecting distributed traces to pinpoint failing service hops
+- level1: Files and Notifications
+  level2:
+  - Testing file upload, background processing, and result download journeys
+  - Verifying file types, contents, access permissions, and storage lifecycles
+  - Validating exported files by inspecting data contents, not just filenames
+  - Verifying emails via test inboxes or controllable capture services
+  - Testing confirmation links, password-reset links, and link expiration
+  - Testing webhook delivery, reception, and business processing
+  - Testing duplicate notifications, delivery failures, and retry behavior
+  - Correlating generated files and notifications with per-test identifiers
+  - Cleaning up stored files and notification artifacts after runs
+- level1: Browsers and Devices
+  level2:
+  - Selecting browser and OS combinations from real user analytics
+  - Distinguishing browser engines, branded browsers, and versions
+  - Testing viewports, device emulation, and limits compared to physical devices
+  - Testing locales, time zones, and formatting conventions in journeys
+  - Integrating accessibility checks into core user journeys
+  - Combining visual checks with behavioral assertions
+  - Managing visual baselines, dynamic regions, and rendering stability
+  - Selecting representative matrix tests to control execution cost
+  - Scoping native mobile devices separately with dedicated tools and plans
+- level1: Execution Evidence
+  level2:
+  - Tagging all test artifacts with case ID, run ID, and app version
+  - Logging executed steps, input data, and failed assertions
+  - Capturing screenshots, videos, and browser execution traces
+  - Collecting browser console logs, JavaScript errors, and network activity
+  - Linking backend logs and distributed traces via correlation IDs
+  - Capturing database, queue, and dependency state when deeper diagnosis is needed
+  - Collecting evidence even when setup or teardown fails
+  - Structuring XML/HTML reports and test aggregation dashboards
+  - Redacting credentials, tokens, and PII from test artifacts
+  - Defining artifact retention periods and access controls
+- level1: Flaky Tests
+  level2:
+  - Defining flaky tests vs. intermittent product bugs
+  - Classifying flakiness by synchronization, data, environment, and tooling
+  - Identifying order-dependent tests and shared mutable state
+  - Diagnosing unstable locators, animations, and interaction timing
+  - Evaluating CPU contention, network jitter, and external dependency flakiness
+  - Using controlled repeat runs to gather diagnostic evidence
+  - Configuring bounded retries while preserving first-failure records
+  - Managing temporary quarantine with clear owners and resolution deadlines
+  - Verifying fixes by reproducing the original failure conditions
+  - Tracking recurring flakes and fixing root causes instead of inflating timeouts
+- level1: Parallel Execution
+  level2:
+  - Distinguishing in-JVM parallelism, multi-process, and multi-machine runs
+  - Splitting suites into balanced shards by group or historical duration
+  - Isolating browser contexts, driver sessions, and temp dirs per worker
+  - Respecting thread-safety rules of browser automation libraries
+  - Isolating test accounts, tenants, data, and system resources
+  - Preventing collisions on ports, download folders, and artifact filenames
+  - Handling tests requiring exclusive resources or sequential execution
+  - Sizing worker concurrency to CPU, RAM, and target environment capacity
+  - Diagnosing race conditions that surface only under concurrent runs
+  - Aggregating shard results, cleanup steps, and unified reports
+- level1: CI/CD Integration
+  level2:
+  - Designing pipelines for provisioning, deployment, E2E execution, and cleanup
+  - Installing compatible OS libraries, browsers, and runtime dependencies
+  - Running smoke suites on pull requests and extended regression on schedules
+  - Waiting for system health and readiness before starting test execution
+  - Injecting environment config and secrets securely via CI mechanisms
+  - Caching build dependencies and versioned browser binaries
+  - Running shards and browser matrices with bounded concurrency
+  - Publishing reports, screenshots, traces, and logs on job failure
+  - Distinguishing infrastructure failures from product test failures in CI status
+  - Guaranteeing environment cleanup on timeouts, cancellations, or failures
+  - Defining risk-based merge and release blocking policies
+- level1: Failure Analysis
+  level2:
+  - Triaging failures top-down from business goal to failing step
+  - Verifying deployed build version, configuration, and environment health
+  - Separating product bugs, test bugs, data issues, and infra failures
+  - Correlating screenshots, traces, HTTP traffic, and backend logs
+  - Identifying the first point of divergence rather than only the final error
+  - Reproducing failures with matching data, browser, and timing conditions
+  - Minimizing failing scenarios while preserving the failure boundary
+  - Filing actionable bug reports with steps, expected outcomes, and evidence
+  - Checking cleanup and cascade effects of a failure on subsequent tests
+  - Verifying fixes and adding lower-level regression tests where appropriate
+- level1: Maintenance
+  level2:
+  - Reviewing test suites alongside evolving requirements and user journeys
+  - Updating locators and abstractions to match UI contracts
+  - Retiring redundant or low-value E2E tests
+  - Pushing detailed checks down to lower test layers while preserving journey coverage
+  - Managing upgrades of test libraries, WebDriver, and browser binaries
+  - Auditing shared data, cleanup routines, and orphaned test resources
+  - Refactoring test scripts, assertions, and wait helpers
+  - Documenting assumptions, boundaries, and suite design decisions
+  - Assigning clear maintenance ownership per journey group
+- level1: Metrics and Measurement
+  level2:
+  - Measuring coverage by user journey, requirement, and business risk
+  - Distinguishing test pass rates from actual product reliability
+  - Tracking flake rates and rerun frequency
+  - Measuring suite feedback time and identifying slow tests
+  - Tracking defects caught in E2E vs. escaped production defects
+  - Measuring time to diagnose, fix broken tests, and restore CI
+  - Evaluating infrastructure, artifact storage, and maintenance costs
+  - Using metrics to rebalance test scope and check placement
+  - Recognizing the limits of raw test counts and coverage percentages
+- level1: Deployment Verification
+  level2:
+  - Selecting smoke journeys that prove a deployment can serve traffic
+  - Verifying routing, TLS, static assets, and supporting services
+  - Confirming deployed application version and completed migrations beforehand
+  - Designing dedicated verification data in staging and production-like environments
+  - Post-deployment verification vs. continuous synthetic monitoring
+  - Choosing safe, non-destructive journeys for production verification
+  - Managing side effects, cleanup, and idempotent smoke retries
+  - Linking verification outcomes to release promotion or rollback decisions
+  - Documenting verification scope and handing off evidence to release owners
+- level1: Capstone Labs
+  level2:
+  - Defining E2E boundaries and mapping a complete business journey
+  - Writing happy, alternative, and failure scenarios from acceptance criteria
+  - Provisioning a Java test environment with databases and supporting services
+  - Building an API E2E test chaining multiple requests to final state
+  - Building a UI E2E test using Selenium or Playwright Java
+  - Preparing isolated data and cleanup for write-heavy scenarios
+  - Testing login, role-authorized actions, and logout end to end
+  - Testing asynchronous workflows with bounded conditional polling
+  - Testing mid-workflow multi-service failures and compensating outcomes
+  - Collecting traces, screenshots, and logs to diagnose a failing test
+  - Reproducing and fixing a flaky test caused by shared data or bad waits
+  - Running tests in parallel with isolated data, accounts, and artifacts
+  - Integrating smoke and regression suites into CI with failure artifacts
+  - Evaluating coverage, conclusion limits, and ongoing maintenance cost

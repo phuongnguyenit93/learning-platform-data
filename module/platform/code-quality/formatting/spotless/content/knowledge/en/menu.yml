@@ -1,0 +1,256 @@
+menu:
+- level1: Overview of Spotless and Java Formatting Standards
+  level2:
+  - What Spotless Is and Its Role in Code Quality Workflows
+  - Problems Caused by Inconsistent Formatting in Team Collaboration
+  - Distinguishing Spotless from Formatter Engines, Checkstyle, PMD, and SpotBugs
+  - Scope of Format Checking and Limits Regarding Program Correctness
+  - Choosing Gradle or Maven to Bring Formatting Standards into Builds
+  - Establishing a Single Shared Configuration for Developers, IDEs, and CI
+  - Completion Criteria for Adopting Spotless in a Java Project
+- level1: Environment Setup and Version Selection
+  level2:
+  - Inspecting Project Structure, Build Tools, and Source Directories
+  - Distinguishing the Build-Tool JDK from Java Toolchains and Source Levels
+  - Checking Compatibility Across Spotless, Formatter Engines, JDK, and Build Tools
+  - Using Gradle Wrapper or Maven Wrapper to Standardize Commands
+  - Pinning Spotless Plugin Versions and Formatter Engine Versions Separately
+  - Preparing Plugin and Formatter Repositories and Proxy Access Settings
+  - Checking Wrapper Permissions, Paths with Spaces, and Windows Shells
+  - Recording Git State Before the First Formatting Run
+- level1: How Spotless Works and the Check-Apply Loop
+  level2:
+  - Format Model, Target File Sets, and the FormatterStep Pipeline
+  - Impact of Step Ordering on Formatting Results
+  - Distinguishing check and apply Actions and Their Effect on Source Files
+  - Reading Violation Messages, File Paths, and Diffs Provided by Spotless
+  - Check, Apply, Diff-Review, and Re-Check Workflow Before Committing
+  - Determinism When Running the Same Configuration on Different Machines
+  - Idempotency and Detecting Formatters That Mutate Files Across Runs
+  - Distinguishing Style Violations, Configuration Errors, and Formatter Failures
+- level1: Configuring Spotless for Gradle
+  level2:
+  - Declaring the com.diffplug.spotless Plugin in build.gradle
+  - Declaring the Spotless Plugin with Kotlin DSL in build.gradle.kts
+  - Configuring the spotless and java Blocks with a Minimal Formatter
+  - Running spotlessCheck and spotlessApply via Gradle Wrapper
+  - Running spotlessJavaCheck and spotlessJavaApply Specifically for Java Code
+  - Checking Relationships Among spotlessCheck, check, and build with the Java Plugin
+  - Managing Plugin Versions via pluginManagement or Version Catalogs
+  - Placing Formatter Config in the Right Project and Resolving Config Paths
+  - Using tasks and Gradle Diagnostics to Confirm Plugin Application
+  - Understanding the Impact of enforceCheck Before Altering Check Bindings
+- level1: Configuring Spotless for Maven
+  level2:
+  - Declaring com.diffplug.spotless:spotless-maven-plugin in pom.xml
+  - Configuring the java Block and Minimal Formatter in XML
+  - Running spotless:check and spotless:apply via Maven Wrapper
+  - Binding a check Goal Execution to Participate in the Lifecycle
+  - Understanding the Default verify Phase of check and Choosing Appropriate Phases
+  - Distinguishing plugins Declarations from pluginManagement Defaults
+  - Managing Spotless and Formatter Versions Using Maven Properties
+  - Distinguishing Plugin-Level configuration from Per-Execution configuration
+  - Verifying Effective Configuration with effective-pom and Maven Logs
+  - Impact of Profiles and Skip Flags on Formatting Checks
+- level1: Choosing and Configuring a Java Formatter
+  level2:
+  - Comparing google-java-format, Eclipse JDT, and Palantir Java Format by Team Needs
+  - Configuring googleJavaFormat in Gradle and Maven
+  - Choosing Google Style vs. AOSP Style Where Supported
+  - Checking Line-Wrapping and Line-Length Options by Formatter Version
+  - Configuring Eclipse JDT from an XML File Tracked in the Repository
+  - Exporting an Eclipse Profile and Checking JDT Version Compatibility
+  - Configuring palantirJavaFormat and Verifying Output on Sample Code
+  - Evaluating Java Version and New Syntax Support Across Engines
+  - Choosing One Primary Formatter per File Set and Avoiding Conflicting Rules
+  - Distinguishing Formatting Changes from Source Refactoring with Cleanthat
+- level1: Import Management and Java Step Ordering
+  level2:
+  - Configuring importOrder by Project Package Groups
+  - Sorting Static Imports Separately from Regular Imports
+  - Handling Import Groups Not Explicitly Listed in Ordering Rules
+  - Using an Import Order File Exported from Eclipse
+  - Removing Unused Imports with removeUnusedImports
+  - Defining Wildcard Import Policies and Checking Spotless Version Support
+  - Distinguishing Blocking Wildcard Imports from Auto-Expanding Wildcards
+  - Checking Interactions Between Formatter Engines and Import Ordering Rules
+  - Ordering the Formatter, importOrder, and removeUnusedImports by Observed Output
+  - Aligning Import Policies Between Spotless and IDE Optimize Imports
+- level1: File Scoping and Exclusions
+  level2:
+  - Understanding Default Java Scopes in the Gradle and Maven Plugins
+  - Specifying target and targetExclude in Gradle
+  - Declaring Java includes and excludes in Maven
+  - Adding Integration-Test Source Sets and Custom Java Directories
+  - Excluding Generated Code, build Directories, and target Directories
+  - Protecting Third-Party Code, Golden Fixtures, and Whitespace-Sensitive Test Data
+  - Distinguishing Config Globs from Regex Patterns in spotlessFiles
+  - Limiting a Single Gradle Run with -PspotlessFiles
+  - Limiting a Single Maven Run with -DspotlessFiles
+  - Verifying Absolute Paths, Path Separators, and Shell Quoting for File Patterns
+- level1: Whitespace, Encoding, and Line Endings
+  level2:
+  - Configuring Unified Encoding and Preserving Vietnamese Characters in Source
+  - Recognizing UTF-8, BOM, and Wrong-Encoding Read Errors
+  - Removing Trailing Spaces with trimTrailingWhitespace
+  - Ensuring Final Newlines with endWithNewline
+  - Standardizing Tabs and Spaces by Formatter and Project Conventions
+  - Distinguishing LF and CRLF and Collaboration Across Windows and Linux
+  - Coordinating lineEndings with .gitattributes and Local Git Settings
+  - Understanding the Limits of .editorconfig Across Tools and Formatters
+- level1: Formatting Java Constructs, Comments, and Javadoc
+  level2:
+  - Inspecting Layout of Package Declarations, Imports, Classes, and Members
+  - Observing How Formatters Wrap Long Method Calls and Expressions
+  - Formatting Generics, Lambdas, Stream Chains, and Annotations on Sample Code
+  - Evaluating Support for Records, Sealed Classes, Switch Expressions, and Newer Java
+  - Checking Behavior on Text Blocks and Multi-Line Strings
+  - Configuring Javadoc Formatting Within Formatter Capabilities
+  - Evaluating formatAnnotations and Step Ordering with Java Formatters
+  - Protecting Comment Contents and Doc Examples from Text-Replacement Steps
+- level1: License Header Management
+  level2:
+  - Adding licenseHeader or licenseHeaderFile in Gradle Configuration
+  - Declaring licenseHeader Inline or from a File in Maven
+  - Managing Shared Header Templates and Per-Module Paths
+  - Understanding Copyright Year Variables and Year Update Policies
+  - Choosing Header Insertion Markers Matching Java File Structure
+  - Handling package-info.java, module-info.java, and Files with Existing Headers
+  - Checking Interactions Among Headers, Formatters, and Generated Files
+- level1: Formatting Supporting Files in Java Projects
+  level2:
+  - Creating Separate format Blocks for Non-Java Text Files
+  - Limiting Whitespace Steps for .gitignore and .gitattributes
+  - Choosing Appropriate Formatters for build.gradle and build.gradle.kts
+  - Configuring pom.xml Formatting and Assessing Element Reordering Impact
+  - Adding JSON, YAML, or Markdown Formats Only with Explicit Engines
+  - Preventing Two format Blocks from Managing the Same Files
+  - Checking Extra Dependencies and Runtime Overhead When Expanding File Types
+- level1: Formatting Exceptions and Custom Steps
+  level2:
+  - Identifying Genuine Exception Cases with Minimal Scopes
+  - Enabling toggleOffOn and Using spotless:off and spotless:on Markers
+  - Distinguishing Spotless Markers from Formatter-Specific Markers
+  - Auditing Disabled Formatting Regions and Complete Marker Pairing
+  - Using replace or replaceRegex for Scoped Text Transformations
+  - Writing a Custom Step in Gradle and Declaring Inputs and Outputs
+  - Assessing Custom Step Impact on Idempotency and Build Caching
+  - Distinguishing File Exclusions, Error Ignoring, and Check Skipping
+  - Tracking Rationale, Ownership, and Review Deadlines for Each Exception
+- level1: Sharing Configuration in Multi-Module Gradle Projects
+  level2:
+  - Distinguishing Root Project Configuration from Subproject Configuration
+  - Applying Spotless Selectively to Modules Containing Java Code
+  - Building Convention Plugins to Reuse Formatting Standards
+  - Managing Formatter Profiles and Import Order in One Shared Location
+  - Resolving Config Paths Relative to the Root Project vs. Current Project
+  - Running Tasks for One Subproject and Coordinating Multi-Module Checks
+  - Allowing Module Overrides While Keeping Core Standards Unified
+  - Checking Compatibility with Configuration Cache and Isolated Projects
+- level1: Inheriting Configuration in Multi-Module Maven Projects
+  level2:
+  - Distinguishing Parent POMs from Aggregator POMs in a Reactor
+  - Defining Versions and Standard Configs in the Parent POM
+  - Activating the Plugin in Child Modules When Configured via pluginManagement
+  - Controlling Inheritance of Executions and Configuration Across POM Levels
+  - Managing Formatter Profile and License Header Paths Across Subdirectories
+  - Running Spotless Across the Whole Reactor or Selected Modules with -pl
+  - Handling pom-Packaged Modules and Non-Java Modules
+  - Packaging Shared Config Resources When Multiple Repositories Share Standards
+- level1: Syncing Spotless with IDEs
+  level2:
+  - Treating Build Configuration as the Source of Truth for IDE Formatting
+  - Configuring IntelliJ IDEA to Run Spotless Tasks or Goals
+  - Aligning IntelliJ Built-In Formatting with the Chosen Formatter Engine
+  - Syncing Eclipse Formatter Profiles and Import Order with Build Config
+  - Configuring Java Formatting Actions in Visual Studio Code
+  - Aligning JDKs and Tool Versions When IDEs Differ from CLI Environments
+  - Configuring Format on Save and Optimize Imports Without Formatting Ping-Pong
+  - Checking Code After IDE Code Generation, Quick Fixes, or Refactors
+  - Onboarding Developers to Verify IDE Settings with the check Command
+- level1: Git Workflows, Hooks, and Change Reviews
+  level2:
+  - Separating Bulk Formatting Commits from Business Logic Changes
+  - Inspecting Diffs to Confirm Changed File Scopes and Contents
+  - Choosing Between pre-commit and pre-push Checks for Team Workflows
+  - Understanding Behavior of Spotless Hooks Installed by Each Plugin
+  - Handling Partially Staged Files When Hooks Invoke apply
+  - Preventing Hooks from Silently Modifying Uncommitted Changes
+  - Coordinating Formatting with Rebase, Merge, and Conflict Resolution
+  - Using Code Review Conventions to Turn Style Debates into Automated Checks
+- level1: CI Integration and Formatting Gates
+  level2:
+  - Designing a CI Job That Runs check and Fails on Violations
+  - Invoking Gradle Wrapper with spotlessCheck in Pipelines
+  - Invoking Maven Wrapper with spotless:check or Lifecycle-Bound Executions
+  - Building a Spotless Check Workflow on GitHub Actions
+  - Applying the Same Principles on GitLab CI or Jenkins
+  - Syncing JDKs, Formatter Versions, and Config Files Across Local Machines and Runners
+  - Preparing Git Checkouts and References When Pipelines Use ratchetFrom
+  - Caching Build Tool Dependencies While Reflecting Configuration Changes
+  - Surfacing Logs, Diffs, and the apply Command for Self-Service Fixes
+  - Verifying the Gate Job Using an Intentional Formatting Violation
+- level1: Incremental Rollout on Existing Codebases
+  level2:
+  - Auditing Violating File Counts and Estimating Initial Diff Scope
+  - Choosing Big-Bang Reformatting vs. Incremental Adoption by Change
+  - Configuring ratchetFrom in Gradle and Maven
+  - Selecting Remote Branch or Tag Baselines Instead of Shifting Local Refs
+  - Understanding That Ratchet Operates per Changed File Rather Than per Line
+  - Handling Shallow Clones, Missing References, and Baseline Updates
+  - Coordinating Rollout Across Active Feature Branches
+  - Setting Completion Criteria to End Incremental Mode and Check Everything
+- level1: Performance and Reproducibility
+  level2:
+  - Separating Formatter Download Cost, Build Startup, and File Processing
+  - Leveraging Gradle Up-to-Date Checks and Build Caching
+  - Understanding Incremental Up-to-Date Checking and Indexing in the Maven Plugin
+  - Measuring Impact of clean, Config Changes, and Engine Upgrades
+  - Narrowing target Scopes Appropriately Before Adding Other Optimizations
+  - Validating Custom Step Inputs to Prevent Stale or Invalid Caches
+  - Preparing Dependencies for Offline Environments and Internal Repositories
+  - Comparing Results on Clean Checkouts and Isolated CI Environments
+- level1: Troubleshooting Spotless Errors
+  level2:
+  - Distinguishing Format Violations from Formatter Execution Failures
+  - Resolving Missing Plugin, Gradle Task, or Maven Goal Errors
+  - Investigating check Succeeding While Checking Zero Files
+  - Diagnosing Violations Remaining After Running apply
+  - Finding Conflict Sources When IDEs and Spotless Repeatedly Reformat One File
+  - Handling Parser Failures on Unsupported Java Syntax or Language Levels
+  - Diagnosing JDK Runtime, Module Access, and Formatter Dependency Errors
+  - Resolving Artifact Download, Proxy, TLS Certificate, and Repository Errors
+  - Investigating Full-File Diffs Caused by Encoding, BOM, or Line Endings
+  - Diagnosing License Header and Profile Path Errors in Multi-Module Builds
+  - Fixing Missing Git Reference Errors When Using ratchetFrom in CI
+  - Minimizing Reproducer Files and Isolating Unstable Formatter Steps
+- level1: Maintaining and Upgrading Formatting Standards
+  level2:
+  - Reviewing Spotless and Formatter Engine Changelogs Before Upgrading
+  - Testing New Versions Against Representative Java Syntax in Your Project
+  - Comparing Diffs Before and After Plugin or Formatter Upgrades
+  - Re-Verifying check, apply, and Idempotency After Config Changes
+  - Evaluating Shared Inheritance, Caches, and IDEs When Updating Standards
+  - Planning Config Releases and Coordinating Updates Across Repositories
+  - Assigning Ownership and Change-Approval Workflows for Style Updates
+  - Preparing Version and Config Rollback Steps When Upgrades Cause Issues
+- level1: Hands-On Practice Integrating Spotless with Gradle
+  level2:
+  - Initializing a Java Exercise with Misformatted Code, Unused Imports, and Missing Newlines
+  - Configuring Spotless with Groovy DSL and Translating to Kotlin DSL
+  - Selecting Formatter, Import Rules, and main and test Scopes
+  - Running check for Violation Evidence, apply to Fix, and Reviewing Diffs
+  - Excluding Generated Code and Verifying Those Files Remain Untouched
+  - Sharing Configuration Across Two Java Modules Using a Convention Plugin
+  - Connecting IDE Tasks and a CI Job to the Same Check Task
+  - Accepting Results with a Passing check and Zero Diff on Re-Running apply
+- level1: Hands-On Practice Integrating Spotless with Maven
+  level2:
+  - Preparing a Maven Exercise with Unformatted Java Code and Inconsistent Config
+  - Declaring the Plugin, Formatter Version, and Import Order Rules
+  - Binding the check Goal to the Lifecycle and Verifying with Maven verify
+  - Testing includes, excludes, and File Scoping with spotlessFiles
+  - Sharing One Formatter Profile Across a Parent POM and Child Modules
+  - Reproducing a JDK or Git Reference Error and Applying Diagnostic Steps
+  - Combining IDE Actions, Hooks, and a Check Pipeline for Maven Projects
+  - Accepting Results via apply, check, verify, and Clean-Checkout Diff Comparison

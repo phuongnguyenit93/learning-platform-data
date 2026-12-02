@@ -1,0 +1,241 @@
+menu:
+- level1: ADR Overview
+  level2:
+  - What an Architecture Decision Record is and the value of capturing rationale
+  - Role of ADRs in preserving shared understanding and architectural memory
+  - Distinguishing ADRs from design docs, RFCs, meeting notes, and runbooks
+  - Relationship among ADRs, architecture docs, and source code in a repository
+  - 'Core ADR elements: context, decision, trade-offs, and consequences'
+  - Who writes, reads, and uses ADRs across system development phases
+  - When an ADR adds clear value versus when a short note suffices
+  - Reading a complete sample ADR from initial problem to accepted choice
+- level1: Decision Scope
+  level2:
+  - Identifying architecturally significant decisions by impact and cost of change
+  - Categorizing structural, data, integration, deployment, and operational decisions
+  - Defining applicability scope at system, service, module, or org level
+  - Choosing the right granularity and keeping each ADR focused on one decision
+  - Splitting large decisions into linked ADRs while preserving the overall argument
+  - Distinguishing architectural decisions from implementation details and routine tasks
+  - Assessing reversibility to calibrate documentation investment
+  - Prioritizing which decisions to capture first when seeding an existing system's ADR log
+- level1: Context and Drivers
+  level2:
+  - Describing current architecture state and the problem with concrete facts
+  - Identifying stakeholders, usage needs, and business objectives
+  - Translating quality attributes into observable or measurable criteria
+  - Recording schedule, budget, team capability, and existing technology constraints
+  - Listing assumptions, prerequisites, and scope boundaries of the decision
+  - Identifying decision drivers and prioritizing conflicting goals
+  - Capturing decision urgency and the cost of continued deferral
+  - Framing the decision question so readers know exactly what is being decided
+- level1: Evidence and Uncertainty
+  level2:
+  - Gathering evidence from requirements, incidents, telemetry, and reference docs
+  - Distinguishing verified facts, working assumptions, and personal opinions
+  - Using technical spikes and proofs of concept to test critical assumptions
+  - Recording experiment conditions, benchmark metrics, and comparison limits
+  - Evaluating credibility, collection time, and applicability of reference sources
+  - Stating known unknowns and residual uncertainty at decision time
+  - Linking evidence directly to evaluation criteria and option rationale
+  - Defining what new evidence would force the team to revisit the decision
+- level1: Decision Options
+  level2:
+  - Building a list of viable options addressing the same decision question
+  - Including status quo or do-nothing options in comparisons when appropriate
+  - Describing each option at comparable depth to avoid biased comparisons
+  - Clarifying applicability conditions, dependencies, and technical limits per option
+  - Distinguishing independent options, composite options, and mutually exclusive choices
+  - Filtering out options violating hard constraints early and recording why
+  - Recording considered but unchosen options to prevent relitigating settled debates
+  - Bounding the option count so analysis stays thorough yet finishable
+- level1: Trade-Off Analysis
+  level2:
+  - Evaluating options against decision drivers and agreed criteria
+  - Analyzing trade-offs across performance, reliability, security, and maintainability
+  - Assessing build, operational, migration, and total ownership costs
+  - Weighing complexity, team skill, learning curve, and long-term supportability
+  - Analyzing vendor lock-in, portability, and ease of reversal
+  - Using comparison tables or weighted matrices while stating scoring limits
+  - Sensitivity-checking the choice when assumptions or driver weights shift
+  - Documenting sacrificed benefits and accepted constraints transparently
+- level1: Decision and Rationale
+  level2:
+  - Writing a clear decision statement covering choice, scope, and applicability conditions
+  - Connecting the chosen option to the most critical drivers and evidence
+  - Explaining why the selected option fits better within the current context
+  - Recording why rejected options lost using verifiable criteria
+  - Clarifying permitted exceptions and handling cases outside scope
+  - Defining the boundary between settled architecture and implementation discretion
+  - Recording validity conditions, trial periods, or scheduled review milestones
+  - Avoiding post-hoc rationalization lacking evidence or denying trade-offs
+- level1: Consequences and Risks
+  level2:
+  - Recording positive, negative, and neutral consequences of the decision
+  - Analyzing impacts on related teams, services, datasets, and operational workflows
+  - Separating certain outcomes, probable risks, and unresolved open issues
+  - Logging accepted technical debt along with rationale and payoff conditions
+  - Defining risk mitigations and assigning owners to monitor them
+  - Describing impact on future evolvability, scalability, and maintainability
+  - Linking actionable consequences to implementation tasks and completion criteria
+  - Specifying rollback or pivot triggers if negative impacts exceed tolerance
+- level1: Record Structure
+  level2:
+  - Crafting search-friendly titles that state the essence of the decision
+  - Recording ID, date, authors, owners, and status consistently
+  - Structuring context to cover the problem, drivers, constraints, and assumptions
+  - Presenting options and comparisons before stating the selection rationale
+  - Writing a concise, decisive outcome with unambiguous scope
+  - Structuring consequences to surface benefits, costs, risks, and follow-up actions
+  - Adding links, related ADRs, and evidence without diluting the main narrative
+  - Separating mandatory fields from optional metadata such as confidence or changelog
+- level1: Templates and Conventions
+  level2:
+  - Comparing minimal ADR, Nygard, and MADR templates against team needs
+  - Selecting a shared template aligned with decision complexity and team maturity
+  - Designing Markdown templates with brief guidance and prompts per section
+  - Standardizing terminology, date formats, status labels, and writing language
+  - Conventions for presenting comparison tables, diagrams, and citations
+  - Designing extra sections for cross-team decisions or audit requirements
+  - Providing completed exemplar ADRs so authors see how to apply the template
+  - Versioning templates and evolving conventions while keeping old ADRs readable
+- level1: ADR Writing Techniques
+  level2:
+  - Writing concisely while keeping enough context for readers outside the team
+  - Using neutral language describing options rather than critiquing people or teams
+  - Separating problem statements, empirical facts, and reasoning to prevent confusion
+  - Writing from decision-time context and defining necessary domain terms
+  - Using concise examples and diagrams to clarify scope or interaction flows
+  - Avoiding generic titles, boilerplate filler, and unsupported assertions
+  - Handling overly long ADRs via summaries, linked artifacts, or splitting decisions
+  - Self-reviewing clarity, consistency, and standalone readability before review
+- level1: Proposals and Discussion
+  level2:
+  - Initiating an ADR when architectural questions arise and assigning a decision driver
+  - Preparing a draft with context, candidate options, and open questions
+  - Identifying the right stakeholder groups and domain experts to consult
+  - Organizing asynchronous feedback using repository issues and pull requests
+  - Setting response deadlines and closure criteria proportional to impact
+  - Escalating to synchronous discussion when written disagreement stalls
+  - Synthesizing feedback, noting dissenting views, and updating draft rationale
+  - Writing ADRs after emergency decisions and distinguishing retrospective records
+- level1: Reviewing ADRs
+  level2:
+  - Checking whether the ADR accurately frames the problem, scope, and affected parties
+  - Reviewing completeness and fairness of options and comparison criteria
+  - Auditing evidence quality, assumptions, and conclusion confidence
+  - Evaluating logical consistency across drivers, decision, trade-offs, and impacts
+  - Detecting conflicts with active ADRs, architectural principles, and constraints
+  - Reviewing implementability, operability, reversibility, and post-decision checks
+  - Distinguishing blocking pre-approval feedback from optional polish
+  - Closing the feedback loop by updating records and confirming resolved threads
+- level1: Approval and Accountability
+  level2:
+  - Clarifying roles of proposer, consulted advisor, decider, and implementer
+  - Choosing decision mechanisms matching impact scope and system ownership
+  - Defining required reviewer counts and expertise per ADR category
+  - Distinguishing consensus, delegated authority approval, and pull request merges
+  - Recording approvers, approval timestamps, and acceptance basis
+  - Resolving deadlocks through clear escalation paths and timeboxes
+  - Governing exceptions to standing decisions and scheduling exception reviews
+  - Keeping approval overhead proportional to risk to avoid checkbox bureaucracy
+- level1: Status and Lifecycle
+  level2:
+  - Defining the agreed set of ADR statuses and state transition rules
+  - Managing drafts and the Proposed state during active consultation
+  - Transitioning to Accepted upon approval and noting effective dates
+  - Using Rejected to preserve declined proposals together with rationale
+  - Distinguishing Withdrawn proposals from formally Rejected proposals
+  - Distinguishing Deprecated from Superseded with explicit applicability guidance
+  - Separating decision status from implementation tracking in issue trackers
+  - Validating state transitions and retaining evidence for each status change
+- level1: Changes and Superseding
+  level2:
+  - Distinguishing editorial fixes, clarifications, and substantive decision changes
+  - Preserving historical context of accepted ADRs when editing documentation
+  - Recognizing triggers to open a new ADR when requirements or evidence shift
+  - Authoring superseding ADRs explaining revisit rationale and comparison to prior choices
+  - Maintaining bidirectional links between superseded and superseding ADRs
+  - Handling partial supersession by specifying remaining valid scope of prior ADRs
+  - Recording rollbacks, failed trials, and lessons without erasing history
+  - Resolving conflicting ADRs and clarifying which decision currently governs
+- level1: Repository Organization
+  level2:
+  - Choosing between colocating ADRs in code repos versus a shared docs repo
+  - Structuring ADR folders for monorepos, polyrepos, and cross-team decisions
+  - Designing stable IDs and numbering rules when branches create ADRs concurrently
+  - Consistent Markdown filenames and durable reference paths
+  - Maintaining an index page searchable by ID, topic, status, and scope
+  - Placing templates and contribution guides where authors find them effortlessly
+  - Managing accompanying diagrams, images, and evidence artifacts sustainably
+  - Establishing the canonical source of truth when publishing ADRs to doc portals
+- level1: Linking and Traceability
+  level2:
+  - Linking ADRs to requirements, issues, and quality goals motivating the choice
+  - Linking ADRs to pull requests, commits, and implementing source code
+  - Connecting ADRs with related architecture diagrams, design docs, and runbooks
+  - Expressing dependency, complementary, conflict, and supersession links across ADRs
+  - Referencing ADR IDs in code comments or technical docs to explain why
+  - Using immutable permalinks for evidence versus live links for evolving docs
+  - Checking broken links, missing references, and path impacts on renames or moves
+  - Tracing both from system behavior back to decisions and from decisions to code
+- level1: Git and Pull Requests
+  level2:
+  - Applying docs-as-code workflows to propose, review, and version ADRs in Git
+  - Bundling ADRs with implementation PRs versus opening dedicated ADR PRs
+  - Writing PR descriptions highlighting the decision question, blast radius, and asks
+  - Configuring CODEOWNERS and reviewers for ADR directories by team ownership
+  - Resolving merge conflicts, duplicate ADR IDs, and parallel branch edits
+  - Adding CI checks for required sections, valid links, unique IDs, and valid statuses
+  - Evaluating ADR CLI tools, Markdown linters, and index generators per repo needs
+  - Using Git diffs and history to inspect how rationale, status, and evidence evolved
+- level1: Implementation and Verification
+  level2:
+  - Translating ADR consequences into owned implementation tasks and done criteria
+  - Defining verification criteria tied to quality attributes and initial assumptions
+  - Connecting decisions to automated tests, runtime metrics, and rollout evidence
+  - Recording migration, compatibility, and rollback plans for live systems
+  - Monitoring architectural drift between decided ADRs and code or infrastructure
+  - Distinguishing implementation drift needing fixes from context shifts needing new ADRs
+  - Conducting post-rollout reviews and documenting unexpected consequences
+  - Closing verification loops by updating evidence or proposing a superseding ADR
+- level1: Maintaining the ADR Repository
+  level2:
+  - Assigning stewards and review cadences for critical decision areas
+  - Triggering reviews after incidents, requirement shifts, tech changes, or reorgs
+  - Auditing unowned, overdue, or out-of-sync ADRs
+  - Curating indices, statuses, and supersession chains so readers find active rules
+  - Backfilling retrospective ADRs from code and history without guessing lost intent
+  - Detecting duplicate records, missing options, missing impacts, or conclusion-only docs
+  - Archiving retired ADRs while keeping history and permalinks accessible
+  - Measuring ADR log health by findability, explanatory clarity, and reuse
+- level1: Collaboration and Adoption
+  level2:
+  - Bootstrapping an ADR habit with a small group on genuine current decisions
+  - Integrating ADRs into design reviews, code reviews, and definition of done
+  - Using ADRs during onboarding to explain why the system looks the way it does
+  - Broadcasting cross-team decisions and agreeing where feedback is collected
+  - Hosting ADR reading sessions to refresh shared context and spot stale assumptions
+  - Lowering writing friction with right-sized templates, exemplars, and clear roles
+  - 'Spotting anti-patterns: abandoned logs, quota writing, and approval bottlenecks'
+  - Measuring impact via faster rationale discovery, review quality, and fewer re-debates
+- level1: Security and Compliance
+  level2:
+  - Identifying sensitive details in ADR context, options, and supporting evidence
+  - Keeping credentials, PII, and exploit details out of inappropriate repositories
+  - Restricting ADR read and review access by sensitivity and need-to-know
+  - Separating restricted appendices while keeping core rationale in shared logs
+  - Citing compliance sources and sign-offs rather than claiming compliance prematurely
+  - Linking security decisions to threat models, controls, and verification evidence
+  - Maintaining audit-ready traceability from requirement to approval and rollout
+  - Remediating leaked secrets in ADRs via incident workflows and Git history cleanup
+- level1: ADR Practice
+  level2:
+  - Dissecting a complete ADR across context, options, trade-offs, and consequences
+  - Writing a database selection ADR balancing consistency, queries, and ops capability
+  - Writing a sync-versus-async messaging ADR around latency and fault tolerance
+  - Writing a modular boundary and dependency-rule ADR driven by change coupling
+  - Writing a system migration ADR detailing rollout phases and rollback triggers
+  - Reviewing and fixing a weak ADR missing evidence, alternatives, or negative impacts
+  - Practicing accepting, rejecting, and superseding ADRs when new evidence emerges
+  - Completing a sample ADR repository with index, PR workflow, code links, and QA checklist

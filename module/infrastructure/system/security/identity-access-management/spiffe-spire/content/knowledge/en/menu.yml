@@ -1,0 +1,390 @@
+menu:
+- level1: Overview
+  level2:
+  - Identity challenges for services, containers, and ephemeral workloads
+  - What is SPIFFE and the role of a workload identity standard
+  - What is SPIRE and how it relates to SPIFFE specifications
+  - Limitations of IP addresses, hostnames, and static secrets as identity
+  - Cryptographic identity and execution environment verification
+  - Workload authentication vs. user authentication
+  - SPIFFE and SPIRE in Zero Trust architecture
+  - Problems SPIFFE and SPIRE solve and responsibility boundaries
+  - Terminology map and learning roadmap from principles to operations
+- level1: Trust Model
+  level2:
+  - Workloads, nodes, agents, and identity-issuing servers
+  - Trust domains and identity governance boundaries
+  - SPIFFE ID, SVID, and trust bundle
+  - Attestation and identity evidence from the runtime environment
+  - Relationship between logical identity and workload execution instances
+  - Identity issuers vs. verifiers
+  - Authentication vs. resource authorization
+  - Bootstrapping trust and initial trust anchors
+  - Boundary between cryptographic security and host security
+- level1: SPIFFE ID
+  level2:
+  - URI structure spiffe://trust-domain/path
+  - Syntax rules and disallowed URI components
+  - Meaning of trust domain and identity path
+  - Why domains in SPIFFE IDs differ from workload network addresses
+  - Designing identities by service, environment, and tenant
+  - Stable identities vs. mutable deployment attributes
+  - Risks of overly broad or overly granular identities
+  - Renaming, name reuse, and identity lifecycles
+  - Safely parsing, normalizing, and comparing SPIFFE IDs
+- level1: X.509-SVID
+  level2:
+  - X.509-SVID and the role of short-lived certificates
+  - SPIFFE ID in the URI Subject Alternative Name
+  - Private keys, certificate chains, and trust anchors
+  - Certificate profiles and constraints to validate
+  - Workload SVIDs vs. traditional server certificates
+  - When a workload receives multiple SVIDs
+  - TTL, reissuance, and SVID rotation
+  - Certificate chain validation vs. identity acceptance
+  - Limits when a private key or workload process is compromised
+- level1: JWT-SVID
+  level2:
+  - JWT-SVID and applicable use cases
+  - Subject, audience, expiration, and profile claims
+  - Signatures, key IDs, and JWT verification keys
+  - Specifying audience when requesting a JWT-SVID
+  - Verifying JWT-SVID trust domain and intended purpose
+  - Differences among JWT-SVID, access tokens, and OIDC ID tokens
+  - Bearer tokens, token copying, and replay risks
+  - Issuing fresh tokens and revocation limitations
+  - Choosing between JWT-SVID and X.509-SVID
+- level1: Trust Bundles
+  level2:
+  - Verification material contained in a trust bundle
+  - X.509 bundles and JWT verification keys
+  - SPIFFE bundle format and related representations
+  - Local trust domain bundles vs. federated trust domain bundles
+  - Distributing bundles to agents and workloads
+  - Adding, replacing, and removing trust anchors
+  - Overlap windows during CA or JWT key rotation
+  - Protecting the integrity of bundle sources
+  - Handling stale bundles, missing bundles, and update failures
+- level1: SPIRE Architecture
+  level2:
+  - SPIRE Server, SPIRE Agent, and client workloads
+  - Node attestation flow and issuing agent identities
+  - Workload attestation flow and selecting registration entries
+  - Issuing SVIDs and delivering trust material to workloads
+  - Datastore and identity management records
+  - Key manager, CA, and supported extension points
+  - Server-side plugins and agent-side plugins
+  - Administrative APIs vs. the Workload API
+  - Startup flow, steady-state operation, and restart recovery
+- level1: Practice Environment
+  level2:
+  - Choosing a SPIRE version and checking the support matrix
+  - Preparing test server, agent, and sample workloads
+  - Configuration file structure and data directories
+  - OS privileges for SPIRE processes
+  - Running server and agent in an isolated environment
+  - Inspecting status and startup logs
+  - Generating test data and avoiding production material
+  - Distinguishing lab configurations from production deployments
+  - Managing binaries, checksums, and distribution sources
+- level1: Node Attestation
+  level2:
+  - Purpose of verifying nodes before trusting agents
+  - Infrastructure-sourced evidence vs. agent self-assertions
+  - Join tokens and limits in manual bootstrapping
+  - Attestation based on cloud VM identities
+  - Kubernetes node attestation via supported mechanisms
+  - Hardware-backed or certificate-based attestation where supported
+  - Configuring matching server and agent attestors
+  - Constraining accounts, projects, clusters, or infrastructure domains
+  - Agent identity and agent certificate lifecycles
+  - Re-attestation, node replacement, and stateless agent recovery
+  - Risks of overly broad attestation evidence or policies
+- level1: Workload Attestation
+  level2:
+  - How agents identify processes calling the Workload API
+  - PID, UID, GID, and process metadata
+  - Selectors from Unix, containers, and Kubernetes
+  - Trusted kernel/platform attributes vs. workload-mutable attributes
+  - Namespaces, cgroups, and container boundaries
+  - Rules matching selectors to identity registrations
+  - Parent IDs and agent-based issuance hierarchies
+  - Child processes, user switching, and impact on identity
+  - Risks of weak selectors or shared OS accounts
+  - Node attestation vs. workload attestation
+  - Verifying real selectors before granting access
+- level1: Identity Registration
+  level2:
+  - Registration entries and configuration fields
+  - SPIFFE ID, parent ID, and selectors
+  - SVID TTL and entry expiration
+  - Creating, viewing, updating, and deleting entries via API or CLI
+  - One entry serving multiple workload instances
+  - Multiple entries matching one workload and how to manage them
+  - Managing entries by service and environment
+  - Aliases and identity linking mechanisms where supported
+  - Controlling who can create entries or modify selectors
+  - Deleting entries vs. invalidating already-issued SVIDs
+  - Managing registrations with reviewed, versioned configuration
+- level1: Workload API
+  level2:
+  - Role of the Workload Endpoint
+  - gRPC and local sockets across supported platforms
+  - Endpoint attestation replacing application login secrets
+  - Receiving X.509-SVIDs, private keys, and bundles
+  - Fetching JWT-SVIDs for a requested audience
+  - Fetching bundles and verifying JWTs via the appropriate API
+  - Streaming updates and notifications when identity material changes
+  - Multiple identities and selecting the appropriate SVID
+  - Reconnects, retries, and handling endpoint unavailability
+  - Trust boundary between the agent and calling process
+  - Avoiding writing key material to files outside controlled cases
+- level1: Sockets and Privileges
+  level2:
+  - Workload API socket access permissions
+  - Unix domain sockets and process privileges
+  - Mounting the socket into containers with minimal scope
+  - Risks of sharing a socket across untrusted tenants
+  - Symlinks, socket replacement, and path protection
+  - SELinux, AppArmor, and mandatory access controls
+  - Root privileges, node compromise, and isolation limits
+  - Protecting server and agent administrative sockets
+  - Separating operational privileges from identity issuance rights
+  - Testing access denial for ineligible workloads
+- level1: mTLS
+  level2:
+  - mTLS and mutual authentication between workloads
+  - Using X.509-SVIDs for client and server connections
+  - Verifying certificate chains against the matching trust bundle
+  - Extracting SPIFFE IDs from URI SANs per specification
+  - Authorizing the expected peer identity after TLS handshake
+  - SPIFFE ID vs. DNS names and selecting verification logic
+  - Risks of checking only the CA without checking the peer identity
+  - Rotating SVIDs without restarting services
+  - Long-lived connections and mid-connection permission changes
+  - Proxy TLS termination vs. end-to-end workload authentication
+- level1: Authorization
+  level2:
+  - SPIFFE provides identity while application systems enforce authorization
+  - Policies based on SPIFFE IDs and service relationships
+  - Minimal allowlists instead of trusting an entire trust domain
+  - Combining identity with resources, actions, and request context
+  - RBAC, ABAC, and external policy engines when needed
+  - Authorization at proxies vs. authorization inside applications
+  - Avoiding inferring permissions solely from ID path structures
+  - Managing policy changes when services rename or change environments
+  - Tenant boundaries and preventing cross-environment access
+  - Testing cases where authentication succeeds but authorization denies
+- level1: Application Integration
+  level2:
+  - Client libraries and ecosystem support levels
+  - Consuming identity directly from the Workload API
+  - Integrating TLS contexts with protocol libraries
+  - Watching for SVID, key, and bundle updates
+  - Selecting an identity when multiple SVIDs are returned
+  - Protecting private keys and minimizing in-memory copies
+  - Making HTTP, gRPC, and other protocol calls over mTLS
+  - Using JWT-SVIDs for token-based APIs
+  - Handling identity errors at startup and runtime
+  - Avoiding statically caching certificates or bundles for app lifetime
+- level1: Proxies and Service Mesh
+  level2:
+  - Proxies obtaining identities on behalf of applications
+  - Envoy SDS and TLS material delivery flows
+  - SVIDs, validation contexts, and URI SAN verification
+  - Binding proxy identities to represented workloads
+  - TLS termination and application-to-proxy trust boundaries
+  - Sidecars, shared proxies, and multi-tenant models
+  - Integrating service meshes with SPIFFE support
+  - Mesh-native identities vs. SPIRE-issued identities
+  - Keeping authentication and authorization policies consistent
+  - Troubleshooting handshakes and secret updates at proxies
+- level1: Kubernetes
+  level2:
+  - SPIRE Server and Agent architecture on Kubernetes
+  - DaemonSets, StatefulSets, and persistent storage design
+  - Kubernetes-based node attestation
+  - Workload attestors and Pod, namespace, and service account selectors
+  - Required RBAC permissions for SPIRE components
+  - SPIFFE CSI Driver and distributing Workload API sockets
+  - SPIRE Controller Manager and CRD-based identity registration
+  - Managing SPIFFE ID and federation resources via supported CRDs
+  - Kubernetes namespaces vs. SPIFFE trust domains
+  - Pod creation rights, service account selection, and identity spoofing risks
+  - Node churn, Pod restarts, and identity lifecycles
+  - NetworkPolicy, Pod Security, and environment isolation
+- level1: Cloud and On-Premises
+  level2:
+  - Deploying agents on cloud virtual machines
+  - Choosing node attestors for supported environments
+  - Bare metal servers and node identity bootstrapping
+  - Traditional non-containerized workloads
+  - Connectivity between on-premises hosts and SPIRE Server
+  - Restricting cloud metadata services and cloud identity evidence
+  - Multi-account, multi-project, and multi-environment topologies
+  - OS, runtime, and practical support constraints
+  - Designing unified identities without widening trust boundaries
+  - Ensuring infrastructure changes do not arbitrarily alter logical identities
+- level1: Federation
+  level2:
+  - Trust domain federation and cross-domain communication
+  - Exchanging bundles vs. delegating administrative control
+  - Bundle endpoints and endpoint authentication mechanisms
+  - Bootstrap profiles and initial trust requirements
+  - Establishing, updating, and removing federation relationships
+  - Configuring registration entries for federated trust domains
+  - Verifying identities from external trust domains
+  - Avoiding transitive permissions or implicit transitive trust
+  - CA rotation, endpoint changes, and stale bundle handling
+  - Federation outages and limits of relying on cached bundles
+  - Testing rejection of unauthorized trust domains or SPIFFE IDs
+- level1: Federated Integrations
+  level2:
+  - SPIFFE federation vs. cloud workload identity federation
+  - JWT-SVIDs and conditions for exchanging with target systems
+  - Verifying claim profiles, issuers, and audiences instead of assuming compatibility
+  - SPIRE OIDC Discovery Provider in supported integrations
+  - Exchanging SPIFFE identities through an identity broker
+  - Vault and secret managers accepting workload identities
+  - Federating into cloud IAM roles or service accounts
+  - Mapping SPIFFE IDs to principals while preserving source auditability
+  - Limiting broker privileges and impersonation chains
+  - Avoiding turning federation into a source of new long-lived secrets
+- level1: CAs and Signing Keys
+  level2:
+  - SPIRE internal CA and issuance hierarchy
+  - Root CAs, intermediate CAs, and certificate lifetimes
+  - Upstream authorities and external PKI integration
+  - Key managers and choosing where keys reside
+  - KMS or HSM integration based on plugin support
+  - X.509 signing keys vs. JWT signing keys
+  - Key rotation and distributing trust anchors before cutover
+  - Overlap windows and retiring old CAs
+  - Protecting key material, admin access, and backups
+  - Responding to compromised CA keys or JWT signing keys
+- level1: SVID Lifecycle
+  level2:
+  - Initial SVID issuance and eligibility conditions
+  - SVID TTL, entry TTL, and CA certificate lifetime
+  - Automatic reissuance and live updates in workloads
+  - Overlap windows between old and new identity material
+  - Deleting entries or banning agents and impact on future issuance
+  - Revocation limits of issued SVIDs across usage patterns
+  - Expired certificates vs. already-established connections
+  - Stopping workloads and handling keys remaining in memory
+  - Clock synchronization and not-before or expiration errors
+  - Choosing TTLs to balance blast radius and availability
+- level1: HA and Scaling
+  level2:
+  - Multiple SPIRE Servers and high-availability design
+  - Shared datastores across supported topologies
+  - Managing CA material and keys in multi-server deployments
+  - Load balancers, agent endpoints, and server failover
+  - Scaling agents, workloads, and SVID issuance rates
+  - Agent caching and limits during server outages
+  - Nested SPIRE and hierarchical topologies where supported
+  - Separating clusters, regions, and trust domains
+  - Managing connections, retries, and thundering herds on mass restarts
+  - Testing server loss, datastore loss, and network partitions
+- level1: Secure Deployment
+  level2:
+  - Separating staging and production environments
+  - Least-privilege OS permissions and config protection
+  - Authenticating server endpoints and bootstrap bundles
+  - Managing plugins, versions, and binary provenance
+  - Securing administrative APIs and registration change workflows
+  - Network restrictions across servers, agents, and external infrastructure
+  - Treating selectors as part of security policy
+  - Avoiding join tokens or overly broad entries as permanent solutions
+  - Securing access to datastores, CA keys, and snapshots
+  - Pre-production readiness checklist
+- level1: Observability and Auditing
+  level2:
+  - Server logs, agent logs, and workload-side errors
+  - Metrics for attestation, SVID issuance, and renewal
+  - Monitoring SVID, CA, and bundle expiration times
+  - Tracking agent counts, registration entries, and workloads
+  - Correlating SPIFFE IDs to nodes, Pods, or processes
+  - Auditing entry, federation, and trust configuration changes
+  - Alerting on attestation failures or anomalous selectors
+  - Detecting workloads receiving unintended identities
+  - Never logging private keys, JWT-SVIDs, or sensitive evidence
+  - Default logging limits and integrating with audit systems
+- level1: Diagnostics
+  level2:
+  - Distinguishing node attestation errors from workload attestation errors
+  - Agent failing to reach server or verify certificate chains
+  - Selector mismatches and registration entries with wrong parent IDs
+  - Workloads unable to access the Workload API socket
+  - Workloads receiving missing or multiple identities
+  - mTLS failures from bundles, URI SANs, or peer policies
+  - JWT-SVID wrong audience, expiration, or missing verification keys
+  - SVIDs not refreshing and workloads holding stale TLS contexts
+  - Federation endpoint errors or unupdated bundles
+  - Datastore, plugin, DNS, network, and clock issues
+  - Collecting diagnostic evidence without exposing identity material
+- level1: Threat Model
+  level2:
+  - Assets, adversaries, and trust boundaries
+  - Compromised workloads using valid SVIDs within their lifetime
+  - Compromised agents, nodes, or privileged accounts
+  - Spoofable selectors and overly broad identity registrations
+  - Abuse of administrative APIs or registration controllers
+  - Exposed CA keys, JWT keys, and backup data
+  - Replacing sockets, bundles, or bootstrap endpoints
+  - Federating with inadequately controlled external domains
+  - Eavesdropping, stream tampering, and JWT-SVID replay
+  - Supply chain risks in plugins, images, and client libraries
+  - Reducing blast radius via trust domain separation and least privilege
+- level1: Incidents and Recovery
+  level2:
+  - Isolating compromised workloads or nodes
+  - Halting identity issuance for affected agents or entries
+  - Blocking SPIFFE IDs at the authorization layer
+  - Assessing already-issued SVIDs and active connections
+  - Rotating CA keys or JWT keys after a compromise
+  - Updating bundles and removing compromised trust anchors
+  - Backing up datastores, configurations, and required material
+  - Recovering servers and re-establishing agents safely
+  - Verifying identities, policies, and federation post-recovery
+  - Drilling key loss, data loss, and total server loss
+- level1: Upgrades and Operations
+  level2:
+  - Compatibility matrix across server, agent, plugins, and clients
+  - Reviewing specification changes and release notes before upgrading
+  - Backing up and testing restore before changes
+  - Rolling upgrades along supported upgrade paths
+  - Rollback limitations after datastore schema changes
+  - Managing config, registrations, and federation as code
+  - Reviewing orphaned identities without owners
+  - Managing selector changes when applications move environments
+  - Runbooks for restarts, disconnects, and renewal failures
+  - Periodically auditing admin privileges and trust boundaries
+- level1: Testing
+  level2:
+  - End-to-end path from attestation to mTLS
+  - Valid nodes, spoofed nodes, and expired evidence
+  - Matching workload selectors vs. near-miss invalid workloads
+  - Valid certificate with wrong SPIFFE ID
+  - Valid JWT signature with wrong audience or trust domain
+  - Rotating SVIDs and bundles while applications are running
+  - CA rotation with overlap windows
+  - Server outages, agent restarts, and workload restarts
+  - Deleting entries, blocking permissions, and measuring real revocation windows
+  - Valid federation vs. unauthorized trust domains
+  - Load, concurrency, and infrastructure disruption testing
+  - Verifying logs, files, and snapshots never leak private keys
+- level1: Practice
+  level2:
+  - Standing up a SPIRE Server and Agent in a test environment
+  - Bootstrapping an agent and observing node attestation
+  - Creating selector-based entries for two distinct workloads
+  - Fetching an X.509-SVID and inspecting the SPIFFE ID in the URI SAN
+  - Establishing mTLS and authorizing only the exact peer workload
+  - Fetching a JWT-SVID with a specific audience and testing rejection
+  - Observing live SVID reissuance without restarting applications
+  - Exposing the Workload API socket to Kubernetes workloads
+  - Testing scoped automatic registration via controller
+  - Federating two trust domains and enforcing cross-domain authorization
+  - Simulating workload compromise, blocking access, and recovering
+  - Completing architecture diagrams, selector tables, threat models, and runbooks

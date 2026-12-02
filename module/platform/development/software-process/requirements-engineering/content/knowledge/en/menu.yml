@@ -1,0 +1,359 @@
+menu:
+- level1: Overview
+  level2:
+  - What requirements engineering is and what problems it solves
+  - Why misunderstanding needs can derail the entire product
+  - Relationships among needs, requirements, design, build, and test
+  - Distinguishing RE from requirements management and business analysis
+  - 'Core activities: elicitation, analysis, specification, validation, and management'
+  - Key work artifacts and how they connect
+  - Role of requirements engineering across the software lifecycle
+  - Prerequisites and learning path from problem to accepted requirements
+- level1: Core Concepts and Taxonomy
+  level2:
+  - Distinguishing wants, needs, requirements, and solution proposals
+  - Business, stakeholder, and user requirements
+  - System requirements vs. software requirements
+  - Functional requirements, quality requirements, and constraints
+  - Domain requirements and business rules
+  - Product requirements vs. project and process requirements
+  - Explicit requirements, tacit needs, and unverified assumptions
+  - Derived requirements and documenting their rationale
+  - Distinguishing features, use cases, user stories, and dev tasks
+- level1: Requirements Process
+  level2:
+  - Requirements lifecycle from discovery to replacement or retirement
+  - Iterative feedback loops across RE activities
+  - Inputs, outputs, and transition criteria per activity
+  - Assigning responsibilities among analysts, customers, and dev teams
+  - Collaborating with architecture, UX, QA, and operations
+  - Requirements engineering in plan-driven vs. agile processes
+  - Tailoring detail and formality to project risk
+  - Tracking unresolved items without assuming premature sign-off
+- level1: Scope and Context
+  level2:
+  - Defining the problem, opportunity, and desired business outcomes
+  - Business objectives vs. a proposed feature wish list
+  - Identifying the system subject and scope boundaries
+  - Operational context, usage environment, and external systems
+  - System scope vs. broader context scope to investigate
+  - Context diagrams and boundary-crossing interactions
+  - In-scope items, out-of-scope items, and explicit exclusions
+  - Assumptions, dependencies, and constraints shaping scope
+  - Aligning on product vision and initial success criteria
+- level1: Stakeholders
+  level2:
+  - Identifying stakeholders across dev, usage, ops, and maintenance
+  - Distinguishing customers, sponsors, buyers, and end users
+  - Segmenting user groups and identifying distinct needs
+  - Analyzing influence, interests, and decision authority
+  - Spotting proxy representatives and missing real user voices
+  - Capturing knowledge from domain experts and system owners
+  - Mapping providers, reviewers, and approvers per requirement type
+  - Planning stakeholder communication and engagement
+  - Handling stakeholder turnover and preserving agreed decisions
+- level1: Planning Requirements Work
+  level2:
+  - Defining goals, scope, and deliverables for requirements work
+  - Inventorying sources across people, documents, and legacy systems
+  - Selecting elicitation techniques by source, time, and uncertainty
+  - Scheduling sessions and preparing participants effectively
+  - Choosing specification formats, models, and repositories
+  - Agreeing on terminology, templates, and ID conventions
+  - Establishing quality criteria, review gates, and sign-off authority
+  - Anticipating source access risks and managing open questions
+- level1: Elicitation
+  level2:
+  - Elicitation vs. transcribing raw customer feature requests
+  - Preparing and conducting structured or semi-structured interviews
+  - Asking open-ended, clarifying, and probing questions
+  - Job shadowing, observation, and uncovering tacit workflows
+  - Facilitating workshops to co-discover and clarify needs
+  - Brainstorming and ideation when needs are ambiguous
+  - Using surveys and recognizing response-bias limitations
+  - Analyzing existing docs, forms, datasets, and legacy systems
+  - Eliciting from scenarios, user journeys, and exception paths
+  - Using prototypes to surface feedback and validate understanding
+  - Recording findings, sources, rationale, and open uncertainties
+  - Spotting cognitive bias, leading questions, and missing sources
+- level1: Requirements Analysis
+  level2:
+  - Structuring raw findings into coherent need and requirement groups
+  - Clarifying terms and building a domain glossary
+  - Decomposing requirements across levels while preserving intent
+  - Analyzing dependencies, overlaps, and contradictions
+  - Detecting missing, redundant, and unjustified requirements
+  - Analyzing boundary conditions, empty states, and failure modes
+  - Separating business rules from software processing behavior
+  - Assessing the impact of assumptions and uncertainty
+  - Allocating requirements across software, people, and external systems
+  - Preserving rationale and evidence behind analysis decisions
+- level1: Conflict Resolution
+  level2:
+  - Identifying fact, interest, value, and interpretation conflicts
+  - True requirement conflicts vs. disagreements over solutions
+  - Identifying affected parties and root causes of conflict
+  - Preparing negotiation options and shared evaluation criteria
+  - Analyzing trade-offs among scope, quality, cost, and schedule
+  - Facilitating discussions toward mutually acceptable agreements
+  - Escalating decisions when the team lacks authority
+  - Recording agreements, conditions, and remaining dissent
+- level1: Goal Modeling
+  level2:
+  - Modeling goals and linking them to product value
+  - Decomposing goals into subgoals and supporting requirements
+  - Hard goals vs. soft quality goals requiring trade-offs
+  - Contribution, conflict, and dependency links between goals
+  - Identifying obstacles, assumptions, and risks threatening goals
+  - Linking goals to outcome metrics and accountable owners
+  - Reviewing goal models to avoid building low-value features
+- level1: Business Process Modeling
+  level2:
+  - As-is vs. to-be business process modeling
+  - Modeling processes, activities, roles, and handoffs
+  - Activity diagrams and BPMN at requirements-level abstraction
+  - Data flow diagrams and external sources or sinks
+  - Spotting bottlenecks, rework loops, and process exceptions
+  - Representing complex branching logic with decision tables
+  - Documenting business rules and their effective scope
+  - Mapping business steps to supporting software requirements
+  - Keeping process diagrams consistent with textual specifications
+- level1: Domain Data Modeling
+  level2:
+  - Identifying domain entities, concepts, and relationships
+  - Conceptual data models vs. physical database design
+  - ER diagrams and analysis-level class models
+  - Attributes, identifiers, and relationship cardinalities
+  - Data dictionaries and defining semantic meaning per field
+  - Integrity constraints, uniqueness, and field validation rules
+  - Data lifecycles and information ownership
+  - Cross-checking data models against use cases and business rules
+- level1: Behavioral Modeling
+  level2:
+  - Choosing the behavioral viewpoint before selecting a notation
+  - State models, trigger events, and transition guards
+  - Business lifecycle states vs. internal technical states
+  - Normal, alternative, and exception behavioral flows
+  - Interaction ordering and messages via sequence diagrams
+  - Behavior under concurrency, timeouts, and interruptions
+  - Invariants, preconditions, and postconditions of behavior
+  - Detecting missing states, invalid transitions, and uncovered paths
+  - Combining models without turning specs into low-level design
+- level1: Use Cases
+  level2:
+  - What a use case is and when to specify with it
+  - Primary actors, secondary actors, and user goals
+  - Scope, goal level, and naming of a use case
+  - Preconditions, triggers, and postconditions or guarantees
+  - Writing the main success scenario in observable interactions
+  - Documenting alternative flows, exceptions, and failure handling
+  - Use case diagrams and include, extend, and generalization
+  - Attaching quality requirements and business rules to use cases
+  - Use cases vs. scenarios, user stories, and UI screens
+  - Reviewing use cases with concrete examples and edge cases
+- level1: User Stories and Acceptance Criteria
+  level2:
+  - What a user story is and its role in requirements conversation
+  - 'The 3C model: Card, Conversation, and Confirmation'
+  - Writing stories around role, capability, and delivered value
+  - Distinguishing epics, features, user stories, and technical tasks
+  - Evaluating story quality with INVEST criteria
+  - Splitting stories into thin, testable vertical value slices
+  - User story mapping and spotting gaps in end-to-end journeys
+  - Writing acceptance criteria as observable outcomes
+  - Using Given-When-Then examples to clarify conditions and behavior
+  - Acceptance criteria vs. Definition of Done
+  - Limits of story templates and requirements better expressed otherwise
+- level1: Quality Requirements
+  level2:
+  - Role of quality requirements and limits of the "non-functional" label
+  - Using the ISO/IEC 25010 quality model as an elicitation checklist
+  - Writing quality scenarios with context, stimulus, and measurable response
+  - Specifying latency, throughput, and workload targets
+  - Specifying availability, reliability, and recoverability
+  - Specifying usability and accessibility requirements
+  - Specifying security and personal data protection requirements
+  - Specifying interoperability and compatibility requirements
+  - Specifying maintainability, deployability, and adaptability
+  - Defining measurement conditions, units, thresholds, and verification
+  - Analyzing trade-offs and priorities across quality attributes
+  - System-wide quality requirements vs. feature-specific qualities
+- level1: Data and Interface Requirements
+  level2:
+  - Specifying inputs, outputs, and data validation rules
+  - Data quality, lineage, and consistency requirements
+  - Data retention, archiving, deletion, and recovery requirements
+  - Reporting, querying, and data reconciliation requirements
+  - Specifying user-interface behavior rather than mockups alone
+  - Specifying external system interfaces and boundary responsibilities
+  - Formatting, units, timezones, and localization requirements
+  - Error handling, retries, idempotency, and message ordering
+  - Defining compatibility rules and interface contract change conditions
+  - Linking interface requirements to integration scenarios and acceptance
+- level1: Constraints and Transition
+  level2:
+  - Identifying business, technical, and operational constraints
+  - Justified constraints vs. arbitrary implementation preferences
+  - Translating standards and policies into traceable requirements
+  - Compatibility requirements with existing systems and platforms
+  - Data migration requirements and post-migration verification
+  - Training, support, and operational readiness requirements
+  - Parallel-run, cutover, and legacy decommissioning requirements
+  - Time-bound transition requirements vs. steady-state requirements
+- level1: Writing Clear Requirements
+  level2:
+  - Writing statements with clear actor, behavior, and condition
+  - Keeping each statement focused on one verifiable obligation
+  - Expressing mandatory, desirable, and optional levels consistently
+  - Replacing vague adjectives with concrete, measurable criteria
+  - Clarifying quantifiers, pronouns, negations, and logical connectors
+  - Separating core requirement text from rationale and examples
+  - Sentence patterns (EARS) for events, states, and unwanted behavior
+  - Handling TBDs and assumptions requiring confirmation
+  - Staying solution-neutral unless a design constraint is justified
+  - Editing clear technical prose and consistent domain terminology
+- level1: Requirements Specifications
+  level2:
+  - Choosing prose, tables, models, or hybrids by audience
+  - Purpose and structure of a Software Requirements Specification (SRS)
+  - Distinguishing BRD, stakeholder specs, and the SRS
+  - Structuring scope, context, assumptions, and dependencies
+  - Organizing functional, quality, data, and interface sections
+  - 'Requirement attributes: ID, source, rationale, and priority'
+  - Cross-referencing text, diagrams, glossary, and examples
+  - Separating normative requirements from informative background
+  - Applying ISO/IEC/IEEE 29148 pragmatically by project scope
+  - Generating tailored document views from a single source of truth
+- level1: Requirements Verification
+  level2:
+  - Verifying specification quality vs. validating stakeholder needs
+  - Checking clarity, unambiguity, and completeness per statement
+  - Checking internal consistency and completeness of the full set
+  - Checking necessity, feasibility, and testability
+  - Checklist-based and perspective-based requirements reviews
+  - Running walkthroughs, peer reviews, and formal inspections
+  - Cross-checking consistency across text, decision tables, and models
+  - Logging requirement defects by severity and root cause
+  - Fixing defects, re-reviewing, and tracking closure
+- level1: Requirements Validation
+  level2:
+  - Validating requirements against real user goals and context
+  - Selecting representative stakeholders for validation
+  - Scenario walkthroughs to catch misunderstandings and omissions
+  - Validating with prototypes matched to the right fidelity
+  - Validating via simulations, sample data, and process dry runs
+  - Deriving acceptance tests early to expose ambiguity
+  - Evaluating quality targets under realistic usage conditions
+  - Consensus, formal sign-off, and recorded validation evidence
+  - Addressing feedback, conditional approvals, and open disagreements
+- level1: Prioritization and Feasibility
+  level2:
+  - 'Defining prioritization criteria: value, risk, and urgency'
+  - Distinguishing priority, severity, and implementation sequence
+  - MoSCoW prioritization and preventing Must-have inflation
+  - Pairwise comparison and weighted scoring matrices
+  - Analyzing satisfaction drivers with the Kano model
+  - Accounting for dependencies when slicing an MVP scope
+  - Assessing technical, operational, and resource feasibility
+  - Running technical spikes and PoCs to reduce uncertainty
+  - Negotiating scope using hard constraints and evidence
+  - Re-evaluating priorities when assumptions or goals shift
+- level1: Requirements Management
+  level2:
+  - Requirements information model and managed link types
+  - Stable requirement IDs and hierarchical structuring rules
+  - Managing attributes, owners, and origin metadata
+  - Requirement states and lifecycle transition rules
+  - Versioning individual requirements and specification sets
+  - Requirements baselines and contents of an approved snapshot
+  - Working drafts vs. released baselines vs. historical archives
+  - Managing shared requirements, variants, and product configurations
+  - Access control for editing, approving, and viewing requirements
+- level1: Traceability
+  level2:
+  - Bidirectional traceability from goals and sources to detailed specs
+  - Tracing requirements to models, design decisions, and code
+  - Tracing requirements to acceptance criteria and test evidence
+  - Requirements traceability matrices (RTM) and coverage analysis
+  - Distinguishing origin, decomposition, dependency, and satisfaction links
+  - Detecting orphan requirements and unmotivated features
+  - Auditing trace link validity instead of counting raw links
+  - Using traceability for change impact analysis
+  - Maintaining trace links when splitting, merging, or retiring items
+- level1: Change Management
+  level2:
+  - Clarifications vs. defect fixes vs. scope changes
+  - Capturing change requests with rationale and origin
+  - Analyzing impact on related requirements, design, and tests
+  - Evaluating cost, schedule, and risk impacts of changes
+  - Defining decision authority to approve or reject changes
+  - Updating versions, baselines, and decision audit trails
+  - Communicating approved changes to all impacted teams
+  - Handling emergency changes and withdrawn requirements
+  - Preventing scope creep while welcoming validated learning
+- level1: Agile Requirements
+  level2:
+  - Agile requirements discipline vs. skipping specs and control
+  - Continuous discovery and just-in-time elaboration
+  - Aligning product goals with the Product Backlog
+  - Three Amigos refinement across product, dev, and QA
+  - Backlog refinement and decomposition ahead of implementation
+  - Using a Definition of Ready without creating rigid gates
+  - Sustaining quality requirements across iterative releases
+  - Incorporating live product feedback to refine needs
+  - Keeping living product docs current across iterations
+- level1: Handoff and Acceptance
+  level2:
+  - Confirming shared understanding during developer handoff
+  - Translating requirements into verifiable criteria without dictating design
+  - Acceptance criteria vs. test cases vs. acceptance procedures
+  - Linking requirements to UAT plans and representative datasets
+  - Verifying spec conformance vs. validating fitness for use
+  - Gathering acceptance evidence for functional and quality criteria
+  - Handling deviations, waivers, and unmet requirements
+  - Separating implementation bugs from flawed or missing requirements
+  - Updating requirements and docs after UAT and operational feedback
+- level1: Tooling Support
+  level2:
+  - Selecting tooling from information model and collaboration needs
+  - Document wikis vs. RM tools vs. issue trackers
+  - Managing requirements in Markdown/Git vs. dedicated RM tools
+  - Linting formatting, mandatory attributes, and broken links
+  - Searching, filtering, and generating role-based views
+  - Exchanging requirements across tools while preserving IDs
+  - Using AI to suggest questions, flag ambiguity, and assist drafting
+  - Verifying AI suggestions and protecting sensitive source data
+  - Preserving edit history and avoiding conflicting duplicate copies
+- level1: Measurement and Improvement
+  level2:
+  - Choosing RE metrics tied to concrete decisions
+  - Tracking requirement defects and phase of detection
+  - Monitoring requirements volatility and change drivers
+  - Measuring source coverage, traceability, and acceptance readiness
+  - Tracking clarification lead time and open-question backlog
+  - Avoiding equating requirement count or page volume with quality
+  - Root-cause analysis of missed, misunderstood, or reworked items
+  - Improving elicitation and templates from delivery feedback
+- level1: Specialized Contexts
+  level2:
+  - Eliciting requirements for legacy replacement and modernization
+  - Existing legacy behavior vs. behavior actually worth preserving
+  - Fit-gap analysis for COTS and SaaS procurement
+  - Managing requirements across multiple vendors and dev teams
+  - Requirements for multi-tenant, multi-customer products
+  - Requirements in safety-critical and high-assurance domains
+  - Eliciting and validating requirements for AI-enabled systems
+  - Data quality, output thresholds, and monitoring for AI systems
+  - Adapting collaboration for distributed or hard-to-reach stakeholders
+- level1: Integrated Practice
+  level2:
+  - Moving from problem statement to order-management system scope
+  - Mapping stakeholders, sources, and an elicitation plan
+  - Turning interview notes into sourced, justified needs
+  - Building process, data, and behavioral models for order flows
+  - Specifying one capability as both a use case and user stories
+  - Refining vague performance or security goals into measurable targets
+  - Compiling an SRS with a glossary and requirement attributes
+  - Running peer review and prototype validation with sample data
+  - Building a traceability matrix and assessing an order-policy change
+  - Preparing UAT evidence and auditing final specification quality

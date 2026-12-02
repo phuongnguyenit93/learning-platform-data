@@ -1,0 +1,316 @@
+menu:
+- level1: Overview
+  level2:
+  - What Password Authentication Is and What Problems It Solves
+  - How Identification, Authentication, and Authorization Differ
+  - Passwords as a Knowledge Factor and Limits of Identity Proof
+  - Credentials, Verifiers, and Authenticated Sessions
+  - Distinguishing Passwords from PINs, API Keys, Access Tokens, and Cryptographic Keys
+  - Lifecycle from Password Creation to Access Revocation
+  - Role of MFA, SSO, Passkeys, and Password Managers
+  - Reference System Model and Learning Roadmap
+- level1: Threat Model
+  level2:
+  - 'Assets to Protect: Accounts, Passwords, Verifiers, and Recovery Flows'
+  - Online Attacks vs. Offline Attacks
+  - Brute Force, Dictionary Attacks, Password Spraying, and Credential Stuffing
+  - Password Reuse and Cross-Account Compromise Chains
+  - Phishing, Fake Login UIs, and Credential Harvesting
+  - Leaks from Databases, Backups, Logs, and Source Code
+  - Attacks via Registration, Password Change, and Account Recovery
+  - Trust Boundaries Across Browser, Auth Service, and Data Store
+- level1: Account Identifiers
+  level2:
+  - Choosing Username, Email, or Phone Number as a Login Identifier
+  - Decoupling Stable Account IDs from Mutable Contact Info
+  - Identifier Normalization and Intentional Case Handling
+  - Duplicate Accounts, Aliases, and Per-Tenant Uniqueness
+  - Why Verifying Email Control Does Not Prove Real-World Identity
+  - Changing Email or Phone Numbers Without Creating Takeover Paths
+  - Unactivated, Locked, Disabled, and Deleted Accounts
+- level1: User Experience
+  level2:
+  - Designing Clear Login, Registration, and Password Change Forms
+  - Supporting Password Managers and Auto-Generated Passwords
+  - Allowing Paste, Autofill, and Long Passphrase Entry
+  - Using autocomplete Attributes for username, current-password, and new-password
+  - Password Visibility Toggles and Protecting Users in Public Spaces
+  - Helpful Error Messages Without Leaking Account Existence
+  - Accessibility for Keyboards, Screen Readers, and Mobile Devices
+  - Strength Meters and Limits of Client-Side Feedback
+- level1: Password Policy
+  level2:
+  - Minimum Length, Maximum Length, and Rationale for Choosing Bounds
+  - How Length, Predictability, and Entropy Differ
+  - Common, Breached, and Context-Specific Password Blocklists
+  - Character Composition Rules and Their Effect on Password Choice
+  - Passphrases and Random Manager-Generated Passwords
+  - Password History and Reuse Prevention Limits
+  - Periodic Rotation vs. Changing Passwords on Compromise Signals
+  - Tailored Policies for Privileged Accounts and Initial Passwords
+  - Aligning Server-Side Validation with UI Feedback
+- level1: Character Handling
+  level2:
+  - Unicode Strings, Code Points, Grapheme Clusters, and Byte Length
+  - Choosing Unicode Normalization and Maintaining Consistency Across the Lifecycle
+  - Leading/Trailing Whitespace and Risks of Silently Trimming Passwords
+  - Avoiding Unintended Case Folding or Password Transformations
+  - Combining Characters, Emoji, and Diverse Input Methods
+  - Enforcing Length Limits Before Resource-Intensive Processing
+  - Truncation Risks, Null Bytes, and Library Limitations
+  - Testing Consistency Across Web, Mobile Apps, and Backend Services
+- level1: Registration Flow
+  level2:
+  - Receiving Registration Submissions Over Protected Channels
+  - Enforcing Password Policies on the Server
+  - Checking Breached Passwords Without Exposing User Passwords
+  - Hashing and Storing Verifiers Before Account Activation
+  - Verifying Contact Details with Time-Bounded Activation Tokens
+  - Preventing Automated Sign-Ups and Email Sending Abuse
+  - Handling Duplicate Registrations, Retries, and Interrupted Transactions
+- level1: Login Flow
+  level2:
+  - Receiving Identifiers and Passwords Without Logging Sensitive Values
+  - Looking Up Accounts and Checking Login Eligibility
+  - Verifying Passwords with an Appropriate Library
+  - Applying Rate Limits Before and During Verification
+  - Integrating MFA Challenges When Required by Account or Context
+  - Creating Sessions Only After All Authentication Steps Complete
+  - Rotating Session Identifiers and Preventing Session Fixation
+  - Uniform Error Responses for Invalid Credentials
+  - Handling Concurrent Login Requests and Replayed Submissions
+- level1: Storage Fundamentals
+  level2:
+  - Why Passwords Must Never Be Stored in Plaintext or Decryptable Ciphertext
+  - Fast Hash Functions vs. Password Key Derivation Functions
+  - Password Verifiers and Associated Metadata to Store
+  - Unique Random Salt per Password Record
+  - Time Cost, Memory Cost, and Attack Parallelizability
+  - Dictionary Attacks, Precomputed Tables, and Protection Limits of Salts
+  - Why Salts Are Not Secrets and Do Not Replace Strong Passwords
+  - Never Using Client-Side Hashing as a Substitute for Server-Side Protection
+  - Separating User Passwords from Secrets That Require Decryption
+- level1: Hashing Algorithms
+  level2:
+  - Argon2 and Its Variants for Password Storage
+  - Argon2id and Memory, Iteration, and Parallelism Parameters
+  - scrypt and Memory-Hard Cost Models
+  - bcrypt, Work Factors, and Byte-Length Input Limits
+  - PBKDF2, PRFs, and Iteration Counts
+  - Comparing Deployability, Performance, and Environment Constraints
+  - Encoding Algorithm, Version, and Parameters in Hash Strings
+  - Choosing Maintained Libraries and Avoiding Custom Algorithms
+- level1: Configuration and Performance
+  level2:
+  - Defining Latency Budgets for Login and Password Changes
+  - Calibrating Hashing Costs on Actual Production Infrastructure
+  - Measuring Concurrent Load Instead of Single-Hash Latency
+  - Bounding Concurrent Hashing Tasks and Processing Queues
+  - Protecting CPU and Memory Against Resource-Exhaustion Login Floods
+  - Balancing Defense Cost, Availability, and User Experience
+  - Planning Cost Upgrades as Hardware Capabilities Evolve
+- level1: Salt and Pepper
+  level2:
+  - Generating Salts with a CSPRNG and Avoiding Reuse
+  - Storing Salts Alongside Hash Records and Validating Input Format
+  - Pepper as an Additional Secret Outside the Password Database
+  - Isolating Peppers from Hash Records and Restricting Access
+  - Patterns for Combining Peppers with Hash Functions and Security Assumptions
+  - Using Secret Managers, KMS, or HSMs to Manage Peppers
+  - Pepper Versioning, Rotation, and Impact on Existing Passwords
+  - Responding When a Pepper Is Compromised or Unavailable
+- level1: Password Verification
+  level2:
+  - Decoding Stored Verifier Formats and Selecting the Right Algorithm
+  - Using Library verify Functions Instead of Hand-Rolled Pipelines
+  - Constant-Time Comparison and Reducing Timing Side Channels
+  - Handling Non-Existent Accounts Without Leaking via Verification Cost
+  - Rejecting Corrupted Hashes, Unreasonable Parameters, and Unsupported Algorithms
+  - Enforcing Input Limits to Reject Extremely Long or Malformed Strings
+  - Avoiding Direct Comparison of Newly Hashed Strings When Salts Vary
+  - Minimizing Plaintext Password Lifetime in Memory
+- level1: Upgrading Stored Hashes
+  level2:
+  - Identifying Legacy Algorithms and Parameters Needing Upgrades
+  - Rehashing Automatically Upon Successful Login
+  - Per-Account Migration Without Knowing Original Plaintext Passwords
+  - Forcing Password Resets When Safe In-Place Upgrades Are Impossible
+  - Handling Accounts That Have Not Logged In for Extended Periods
+  - Preventing Algorithm Downgrades During Mixed-Version Deployments
+  - Atomic Verifier Updates and Concurrent Login Handling
+  - Tracking Migration Progress and Retiring Legacy Format Support
+- level1: Account Enumeration Defense
+  level2:
+  - Account Enumeration via Login, Registration, and Forgot-Password Flows
+  - Leaks Through Status Codes, Messages, and Response Structures
+  - Leaks Through Processing Time and Notification Dispatches
+  - Uniform External Responses While Retaining Internal Operational Reasons
+  - Balancing User Helpfulness with Privacy Requirements
+  - Rate-Limiting Lookups and Handling Malformed Identifiers
+  - Testing Enumeration Resistance Across All Relevant Flows
+- level1: Login Attack Defenses
+  level2:
+  - Detecting Single-Account Brute Force Attacks
+  - Recognizing Broad Password Spraying Campaigns
+  - Recognizing Credential Stuffing from Breached Datasets
+  - Throttling by Account, Network Address, Device, and Composite Signals
+  - Progressive Delays, Temporary Lockouts, and Denial-of-Service Risks
+  - CAPTCHAs or Step-Up Challenges and Their Protective Limits
+  - Preventing Abuse of Reset Flows to Bypass Login Rate Limits
+  - Handling Shared Networks, Distributed Bots, and IPv6 Addresses
+  - Risk Alerting and Context-Aware Additional Verification
+- level1: Password Changes
+  level2:
+  - Distinguishing Voluntary Password Changes from Forgotten-Password Recovery
+  - Requiring the Current Password or Appropriate Step-Up Verification
+  - Checking Policy and Breached Password Lists for the New Value
+  - Preventing CSRF and Protecting the Password-Change Session
+  - Atomically Updating Verifiers and Credential Versions
+  - Revoking or Retaining Other Sessions per Published Policy
+  - Notifying Users of Changes Without Sending Passwords in Email
+  - Handling Concurrent Changes, Retries, and Partial Failures
+- level1: Password Recovery
+  level2:
+  - Treating Recovery Flows as First-Class Authentication Surface
+  - Responding to Recovery Requests Without Confirming Account Existence
+  - Selecting Recovery Channels and Assessing Email or Phone Risks
+  - Rate-Limiting Requests, Outbound Notifications, and Token Attempts
+  - Verifying Tokens Before Allowing a New Password to Be Set
+  - Validating the New Password and Invalidating Used Recovery Grants
+  - Avoiding Security Questions as a Sole Strong Proof
+  - Post-Reset Session Policies and Authentication Requirements
+  - Supporting Users Who Lose Both Their Password and Recovery Channels
+- level1: Recovery Tokens
+  level2:
+  - Generating Unpredictable Tokens with a CSPRNG
+  - Binding Tokens to Account, Purpose, and Specific Request
+  - Expiration Windows and Single-Use Enforcement
+  - Storing Token Verifiers Instead of Plaintext Tokens
+  - Atomically Verifying and Consuming Tokens to Prevent Reuse
+  - Recovery URLs, Trusted Domains, and Host Header Poisoning Risks
+  - Token Leakage via Referer, Browser History, Logs, and Analytics
+  - Self-Contained vs. Lookup Tokens and Revocation Capabilities
+- level1: Sessions and Re-Authentication
+  level2:
+  - Initial Password Authentication vs. Session Persistence
+  - Session Cookies and Remember-Me Persistence Mechanisms
+  - Re-Authenticating Before Sensitive Actions
+  - Choosing Validity Windows for Recent Password Verification
+  - Revoking Sessions on Password Change, Reset, or Account Takeover
+  - Single-Device Logout vs. Logout Across All Devices
+  - Credential Versioning to Invalidate Stale Sessions
+  - 'Scope Boundary: Session Management Does Not Replace Password Verification'
+- level1: MFA and Recovery
+  level2:
+  - Why a Correct Password Is Insufficient When MFA Is Required
+  - Linking Password Login State to Subsequent Verification Steps
+  - Preventing MFA Bypasses via Secondary APIs, Resets, or Remembered Devices
+  - Requiring Additional Verification When Changing Passwords or Recovery Info
+  - Lost Password vs. Lost MFA Factor and Proportional Recovery Proof
+  - Backup Codes and Limitations of Manual Support Recovery
+  - Distinguishing Multi-Step Authentication from Independent Factors
+- level1: Transport Protection
+  level2:
+  - TLS for Login, Registration, Password Changes, and Entire Sessions
+  - Never Passing Passwords in URLs, Query Strings, or Links
+  - HTTP Basic Auth and Requirements for Repeatedly Transmitted Credentials
+  - Proxies, Load Balancers, and Trust Boundaries After TLS Termination
+  - Preventing Redirects That Send Credentials to Untrusted Domains
+  - Caching Policies for Sensitive Responses and Authentication Pages
+  - Preventing Request-Body Logging in APMs, Traces, and Intermediaries
+- level1: Client-Side Security
+  level2:
+  - Protection Limits of JavaScript and Client-Side Input Validation
+  - How XSS Can Steal Passwords Before Submission
+  - Minimizing Third-Party Scripts on Login and Recovery Pages
+  - CSRF in Login, Password Change, and Contact Update Flows
+  - Never Storing Passwords in localStorage, URLs, or Persistent Client State
+  - Sanitizing Sensitive Data in Crash Reports and Session Replay Tools
+  - Password Managers, Phishing, and Limits of Origin-Bound Protections
+- level1: Password Protocols
+  level2:
+  - Sending Passwords Inside TLS vs. Challenge-Response Mechanisms
+  - Replay Attacks and Limits of Sending a Fixed Hash Value
+  - SCRAM and Verifiers for Challenge-Response Protocols
+  - PAKE and Password-Authenticated Key Exchange Concepts
+  - SRP and OPAQUE in the Password Protocol Ecosystem
+  - Trust Models and Brute-Force Resistance Limits of Each Protocol
+  - Centralized Directory Authentication and Connection Protection Boundaries
+  - Never Designing Custom Protocols or Ad-Hoc Cryptographic Flows
+- level1: Distributed Systems
+  level2:
+  - Centralizing Authentication Instead of Replicating Passwords Across Services
+  - Consistency When Changing Passwords Across Multiple Deployment Regions
+  - Distributed Rate Limiting and Bypass Risks Across Multiple Servers
+  - Account Status Caching and Credential Invalidation Propagation Delay
+  - Retries and Idempotency in Password Changes, Activations, and Resets
+  - Email Jobs and Queues Without Plaintext Passwords in Payloads
+  - Offline Authentication and Revocation Limits When Disconnected
+- level1: Storage and Operations
+  level2:
+  - Credential Record Schemas and Separation from User Profile Data
+  - Least Privilege for Password Tables, Secret Stores, and Backups
+  - Encryption at Rest as an Additional Defense Layer
+  - Preventing Verifiers from Appearing in APIs, Reports, and Analytics
+  - Managing Connection Secrets and Operational Credentials of Auth Services
+  - Backups, Restores, and Risks of Reintroducing Old Verifiers
+  - Ensuring Test Environments Never Use Real User Passwords
+  - Managing Default Accounts, Temporary Passwords, and Privileged Accounts
+- level1: Logging and Monitoring
+  level2:
+  - Logging Login Successes, Failures, and Internal Reasons
+  - Tracking Password Changes, Resets, and Recovery Channel Modifications
+  - Never Logging Passwords, Recovery Tokens, or Full Verifiers
+  - Correlating Events by Account and Request While Preserving Privacy
+  - Detecting Login Failure Spikes and Password Spraying Campaigns
+  - Alerting on Anomalous Activity Following Successful Login
+  - Access Controls, Retention Limits, and Integrity Protection for Audit Logs
+- level1: Testing
+  level2:
+  - Testing Policies with Common, Long, and Breached Passwords
+  - Testing Unicode, Whitespace, Null Characters, and Byte-Length Limits
+  - Testing Unique Salts, Hash Formats, and Positive/Negative Verification
+  - Testing Algorithm Upgrades and Concurrent Verifier Updates
+  - Testing Account Enumeration via Response Content and Timing
+  - Testing Rate Limits, Lockouts, and CPU/Memory Exhaustion Attacks
+  - Testing Expired, Reused, Leaked Reset Tokens and Race Conditions
+  - Testing MFA, Session Revocation, and Authentication Bypass Paths
+  - Auditing Logs, Traces, Backups, and Analytics Tools for Secret Leakage
+- level1: Password Breach Response
+  level2:
+  - Distinguishing Plaintext Password, Verifier, and Pepper Exposures
+  - Scoping Affected Accounts, Algorithms, and Exposed Data
+  - Blocking Unauthorized Access and Preserving Forensic Evidence
+  - Enforcing Risk-Based Password Resets
+  - Revoking Sessions, Recovery Tokens, and Related Credentials
+  - Rotating Peppers or System Secrets Upon Credible Compromise
+  - Notifying Users with Guidance Against Password Reuse
+  - Remediating Root Causes and Adding Regression Tests
+- level1: Standards and Governance
+  level2:
+  - Consulting Current NIST and OWASP Password Guidelines
+  - Distinguishing Mandatory Requirements, Recommendations, and Risk-Based Choices
+  - Documenting Rationale for Length Rules, Blocklists, and Hashing Costs
+  - Managing Policy Changes and Their Impact on Existing Accounts
+  - Periodically Reviewing Libraries, Algorithms, and Parameters
+  - Responsibilities of Product Owners, Security Teams, and Operations
+  - Audit Evidence Without Storing Passwords or Sensitive Tokens
+- level1: Authentication Modernization
+  level2:
+  - When to Keep Passwords vs. Reducing Password Dependency
+  - Integrating SSO Without Creating Unverified Account Links
+  - Adding Passkeys as an Option and Evaluating Fallback Flows
+  - Risks of Keeping Passwords as a Weaker Recovery Fallback
+  - Migrating User Cohorts Gradually and Measuring Login Completion
+  - Handling Legacy Accounts, Privileged Accounts, and Lost Devices
+  - Retiring Password Verifiers When Discontinuing Password Support
+- level1: Hands-On Practice
+  level2:
+  - Designing Registration and Login Flows for a Sample Application
+  - Building a Password Policy and Input Validation Test Suite
+  - Integrating Hashing, Verification, and Rehashing Using Maintained Libraries
+  - Benchmarking Hashing Cost and Simulating Concurrent Login Load
+  - Designing Credential-Stuffing Defenses While Minimizing False Lockouts
+  - Building Password Change, Single-Use Reset, and Session Revocation Flows
+  - Migrating Legacy Verifiers Without Ever Storing Plaintext Passwords
+  - Running a Data-Breach Tabletop Drill and Auditing the Full Lifecycle

@@ -1,0 +1,462 @@
+menu:
+- level1: Overview
+  level2:
+  - What Threat Modeling Is and the Value It Creates
+  - Why Model Threats Before Implementation
+  - Threat vs. Vulnerability vs. Risk
+  - Threat Modeling in the SDLC
+  - Relationship Between Architecture and Threats
+  - Expected Outputs of a Threat Modeling Session
+  - Limitations of Threat Modeling
+  - Learning Path from Scope to Verification
+- level1: Objectives and Scope
+  level2:
+  - Defining System Security Objectives
+  - Selecting Products, Services, or Features to Model
+  - Scoping Versions and Environments
+  - Defining Out-of-Scope Boundaries
+  - Framing Analysis Questions Around Objectives
+  - Business Scope vs. Technical Scope
+  - Handling Evolving Systems
+  - Exit Criteria for an Analysis Session
+- level1: Threat Thinking
+  level2:
+  - Viewing the System as an Attacker
+  - Asking What Can Go Wrong
+  - Events vs. Attack Scenarios
+  - Distinguishing Bugs from Threats
+  - Finding Attack Paths Instead of Listing Bugs
+  - Validating Assumptions with Evidence
+  - Avoiding Context-Free Speculation
+  - Balancing Completeness and Feasibility
+- level1: Assets to Protect
+  level2:
+  - Identifying High-Value Assets
+  - Classifying Data and Secrets
+  - Identifying Logical and Physical Assets
+  - Valuing Confidentiality, Integrity, and Availability
+  - Linking Assets to Owners
+  - Identifying Data Copies and Derivatives
+  - Analyzing Ephemeral and In-Memory Assets
+  - Defining Asset Loss Criteria
+- level1: Threat Actors
+  level2:
+  - Identifying Legitimate Users and Systems
+  - Classifying Insiders and Outsiders
+  - Anonymous Visitors and Unauthenticated Identities
+  - Vendors and Integration Partners
+  - Administrators and Privileged Accounts
+  - Automated Actors and Bots
+  - Attacker Motivation, Capability, and Resources
+  - Assumptions About Untrusted Actors
+- level1: Attack Surface
+  level2:
+  - What Is an Attack Surface
+  - Enumerating System Entry Points
+  - APIs, User Interfaces, and Admin Portals
+  - Integration Flows and Webhooks
+  - Storage, Queues, and File Transfers
+  - Operational Endpoints and Health Checks
+  - Are Internal Channels Truly Trusted
+  - Assessing Attack Surface by Environment
+- level1: System Components
+  level2:
+  - Inventorying Services, Modules, and Libraries
+  - Processing vs. Storage Components
+  - Identifying Shared Components
+  - Defining Component Privileges and Responsibilities
+  - Flagging Third-Party Components
+  - Locating Control Plane and Data Plane
+  - Assessing Ephemeral Components
+  - Managing Versions in the Model
+- level1: Trust Boundaries
+  level2:
+  - What Is a Trust Boundary
+  - Identifying Where Trust Levels Change
+  - Client-to-Server Boundary
+  - Service-to-Database Boundary
+  - Tenant-to-Tenant Boundary
+  - Internal Network-to-Internet Boundary
+  - Workload-to-Control-Plane Boundary
+  - Implicit Boundaries Not Shown on Diagrams
+- level1: Data Flows
+  level2:
+  - Identifying Data Moving Through the System
+  - Tracing Data from Source to Destination
+  - Distinguishing Input and Output Data
+  - Synchronous and Asynchronous Data Flows
+  - Data Transfer via Message Brokers
+  - Data Flowing Through Caches and Logs
+  - Data Crossing Organizational Boundaries
+  - Checking for Unintended Paths
+- level1: Dependencies and Integrations
+  level2:
+  - Identifying Direct Dependencies
+  - Infrastructure and Platform Dependencies
+  - External Identity Dependencies
+  - Cloud Provider Dependencies
+  - Runtime and Build-Time Dependencies
+  - Callbacks and Reverse Flows
+  - Weaknesses from Shared Dependencies
+  - Managing Changes from Connected Systems
+- level1: Security Assumptions
+  level2:
+  - Documenting Environmental Assumptions
+  - Assumptions About Identity and Permissions
+  - Assumptions About Networking and Encryption
+  - Assumptions About Vendors
+  - Assumptions About Input Data
+  - Distinguishing Assumptions from Controls
+  - Gathering Evidence for Each Assumption
+  - Handling Broken Assumptions
+- level1: Evidence Gathering
+  level2:
+  - Reviewing Requirements and Business Goals
+  - Reviewing Current Architecture Diagrams
+  - Reviewing Deployment Configurations
+  - Reviewing API Contracts and Data Schemas
+  - Reviewing Authentication and Authorization Flows
+  - Reviewing Logs, Metrics, and Audit Trails
+  - Interviewing System Owners
+  - Flagging Missing or Stale Evidence
+- level1: DFDs and Modeling
+  level2:
+  - What a Data Flow Diagram Is Used For
+  - Choosing DFD Granularity
+  - Drawing External Entities and Processes
+  - Drawing Data Stores and Data Flows
+  - Placing Trust Boundaries on a DFD
+  - Reading DFDs to Find Analysis Targets
+  - Verifying No Flows Are Missed in DFDs
+  - Limitations of DFDs in Complex Systems
+- level1: Asset Modeling
+  level2:
+  - Representing Assets on Diagrams
+  - Linking Assets to Data Flows
+  - Linking Assets to Components
+  - Mapping Storage and Processing Locations
+  - Highlighting Privileged Assets
+  - Representing Sensitive Data
+  - Checking for Unowned Assets
+  - Updating the Model When Assets Change
+- level1: STRIDE
+  level2:
+  - STRIDE and Classification Goals
+  - Spoofing and Identity Impersonation
+  - Tampering and Data Modification
+  - Repudiation and Deniability
+  - Information Disclosure and Data Leaks
+  - Denial of Service and Availability Loss
+  - Elevation of Privilege
+  - Applying STRIDE per Component
+- level1: LINDDUN and Privacy
+  level2:
+  - LINDDUN for Privacy Threat Modeling
+  - Linkability
+  - Identifiability
+  - Non-Repudiation in Privacy Contexts
+  - Detectability
+  - Disclosure of Information
+  - Unawareness
+  - Non-Compliance
+- level1: Attack Trees
+  level2:
+  - What Is an Attack Tree
+  - Defining the Root Attack Goal
+  - Decomposing Goals into Steps
+  - AND and OR Nodes in Attack Trees
+  - Attaching Conditions and Attack Costs
+  - Identifying Shortest Attack Paths
+  - Attack Trees vs. DFDs
+  - Limitations of Attack Trees
+- level1: Abuse Cases
+  level2:
+  - Abuse Cases vs. Misuse Cases
+  - Writing Abuse Stories
+  - Identifying Actors and Goals
+  - Abuse Case Preconditions
+  - Main and Alternative Flows
+  - Linking Abuse Cases to Requirements
+  - Turning Abuse Cases into Test Scenarios
+  - Avoiding Vague Abuse Cases
+- level1: Kill Chain
+  level2:
+  - The Cyber Kill Chain and Its Purpose
+  - Reconnaissance
+  - Weaponization and Delivery
+  - Exploitation and Installation
+  - Command and Control
+  - Actions on Objectives
+  - Mapping the Kill Chain to Controls
+  - Limitations of Linear Models
+- level1: Attack Paths
+  level2:
+  - What Is an Attack Path
+  - Initial Access and Final Target
+  - Lateral Movement
+  - Privilege Escalation Along the Path
+  - Paths Crossing Multiple Trust Boundaries
+  - Paths Through External Dependencies
+  - Identifying Choke Points
+  - Prioritizing High-Risk Attack Paths
+- level1: Threat Scenarios
+  level2:
+  - Anatomy of a Threat Scenario
+  - Actor, Goal, and Asset
+  - Preconditions and Assumptions
+  - Attacker Action Sequence
+  - Attack Success Conditions
+  - Detection and Response in Scenarios
+  - Writing Verifiable Scenarios
+  - Avoiding Duplicate Scenarios
+- level1: Vulnerabilities and Threats
+  level2:
+  - Vulnerabilities as Exploitable Weaknesses
+  - Threat Events and Threat Sources
+  - Exploitability
+  - Exposure
+  - Misconfigurations and Design Flaws
+  - Zero-Days in Threat Modeling
+  - Linking Vulnerabilities to Attack Paths
+  - CVE Lists Are Not a Threat Model
+- level1: Authentication
+  level2:
+  - Threat Modeling Login Flows
+  - Passwords and Credentials
+  - Multi-Factor Authentication
+  - Sessions and Tokens
+  - Federated Identity
+  - Account Recovery and Credential Reset
+  - Brute Force and Credential Stuffing
+  - Replay and Credential Theft
+- level1: Authorization
+  level2:
+  - Threat Modeling Authorization
+  - Role-Based Access Control
+  - Attribute-Based Access Control
+  - Object-Level Authorization
+  - Function-Level Authorization
+  - Tenant Isolation
+  - Privilege Escalation
+  - Enforcing Deny by Default
+- level1: Data and Secrets
+  level2:
+  - Data Classification in Scenarios
+  - Encryption in Transit and at Rest
+  - Cryptographic Key Management
+  - Secrets in Configuration and Environment
+  - Sensitive Data in Logs
+  - Backups and Data Copies
+  - Data Deletion and Retention Lifecycle
+  - Leaks via Errors and Notifications
+- level1: APIs
+  level2:
+  - Threat Modeling APIs
+  - API Gateways and Reverse Proxies
+  - Input Validation and Schemas
+  - Rate Limiting and Quotas
+  - Pagination and Resource Exhaustion
+  - Webhook and Callback Verification
+  - API Versioning and Compatibility
+  - Error Responses and Information Disclosure
+- level1: Web Applications
+  level2:
+  - Threat Modeling Web Applications
+  - Cross-Site Scripting
+  - Cross-Site Request Forgery
+  - Injection and Interpreter Boundaries
+  - File Uploads and Content Processing
+  - Redirects and URL Handling
+  - Browser Storage and Cookies
+  - Security Headers and Policies
+- level1: Services and Messaging
+  level2:
+  - Threat Modeling Service-to-Service Calls
+  - Message Brokers and Queues
+  - Message Authentication
+  - Duplicate and Replayed Messages
+  - Dead Letters and Poison Messages
+  - Timeouts, Retries, and Circuit Breakers
+  - Command and Event Boundaries
+  - Sensitive Data in Payloads
+- level1: Networking and Protocols
+  level2:
+  - Network Segmentation and Trust Boundaries
+  - TLS and Endpoint Authentication
+  - DNS and Service Discovery
+  - Firewalls and Security Groups
+  - Proxies, Load Balancers, and Ingress
+  - Internal Networks Are Not Trusted by Default
+  - Network Egress and Data Exfiltration
+  - Management Paths and Operations Channels
+- level1: Containers
+  level2:
+  - Threat Modeling Containers
+  - Image Provenance and Base Images
+  - Container Privileges and Capabilities
+  - Filesystems and Secret Mounts
+  - Container Escapes
+  - Network Namespaces and Service Boundaries
+  - Runtime Policies and Admission Control
+  - Ephemeral Workloads and Evidence
+- level1: Cloud
+  level2:
+  - Threat Modeling Cloud Workloads
+  - Shared Responsibility Model
+  - Identity and IAM Policies
+  - Cloud Storage and Public Exposure
+  - Metadata Service
+  - Control Plane and Data Plane
+  - Multi-Account and Cross-Account Access
+  - Regions, Backups, and Disaster Recovery
+- level1: Supply Chain
+  level2:
+  - Threat Modeling the Software Supply Chain
+  - Dependency Confusion
+  - Typosquatting and Package Impersonation
+  - Build Pipelines and Artifacts
+  - CI Runners and Credentials
+  - Code Signing and Provenance
+  - Third-Party Services and SaaS
+  - SBOMs and Traceability
+- level1: Risk
+  level2:
+  - What Risk Means in Threat Modeling
+  - Risk by Asset and Scenario
+  - Inherent vs. Residual Risk
+  - Risk Acceptance
+  - Risk Transfer and Avoidance
+  - Risk Reduction
+  - Risk Owners and Timelines
+  - Linking Risk to Decisions
+- level1: Likelihood
+  level2:
+  - Likelihood in Risk Assessment
+  - Target Accessibility
+  - Actor Capability and Motivation
+  - Exploitation Complexity
+  - Detection and Prevention Strength
+  - Exposure Frequency
+  - Qualitative vs. Quantitative Scoring
+  - Avoiding False Precision in Scoring
+- level1: Impact
+  level2:
+  - Confidentiality Impact
+  - Integrity Impact
+  - Availability Impact
+  - User Safety Impact
+  - Financial Impact
+  - Legal and Compliance Impact
+  - Reputational Impact
+  - Impact Propagation Through Dependencies
+- level1: Prioritization
+  level2:
+  - Likelihood and Impact Matrix
+  - Ranking by Attack Path
+  - Prioritizing Choke Points
+  - Prioritizing Broadly Effective Controls
+  - Prioritizing by Release Timeline
+  - Handling Acceptable Risk
+  - Residual Risk After Mitigation
+  - Justifying Priority Order
+- level1: Security Requirements
+  level2:
+  - Translating Threats into Security Requirements
+  - Testable Requirements
+  - Control Acceptance Criteria
+  - Non-Functional Security Requirements
+  - Data and Permission Requirements
+  - Audit and Monitoring Requirements
+  - Resilience Requirements
+  - Avoiding Vague Requirements
+- level1: Mitigations
+  level2:
+  - Preventive Measures
+  - Detective Measures
+  - Responsive Measures
+  - Recovery Measures
+  - Defense in Depth
+  - Fail Secure and Secure Defaults
+  - Least Privilege
+  - Design vs. Operational Mitigations
+- level1: Defensive Architecture
+  level2:
+  - Security Controls and Placement
+  - Preventive Controls
+  - Detective Controls
+  - Corrective Controls
+  - Compensating Controls
+  - Control Plane and Policy Enforcement
+  - Isolation and Segmentation
+  - Security vs. Usability Trade-Offs
+- level1: Control Verification
+  level2:
+  - Confirming Controls Are Implemented
+  - Testing Attack Paths After Mitigation
+  - Negative Path Testing
+  - Checking for Bypasses and Misconfigurations
+  - Evidence from Tests and Runtime
+  - Linking Controls to Requirements
+  - Evaluating False Positives and False Negatives
+  - Criteria for Accepting Residual Risk
+- level1: DevSecOps
+  level2:
+  - Threat Modeling in the Backlog
+  - Security Champions and Team Roles
+  - Reviewing Threats Before Coding
+  - Bringing Threats into Pull Requests
+  - Security Gates in CI
+  - Checking IaC and Configurations
+  - Linking Threats to Issues
+  - Measuring Remediation Progress
+- level1: Tooling and Automation
+  level2:
+  - DFD Diagramming Tools
+  - Threat and Requirement Repositories
+  - Automated Component Discovery
+  - Automated Dependency Graphing
+  - Analysis Rules and Templates
+  - Syncing Models with Source Code
+  - Limitations of Automated Tools
+  - Managing Sensitive Data in Tools
+- level1: Maintaining the Model
+  level2:
+  - The Threat Model as a Living Document
+  - Triggers for Re-Analysis
+  - Architecture and Dependency Changes
+  - Threat Landscape Shifts
+  - Post-Incident Reviews
+  - Model Versioning
+  - Retiring Obsolete Scenarios
+  - Periodically Revalidating Assumptions
+- level1: Reporting and Communication
+  level2:
+  - Writing Threat Models for Multiple Audiences
+  - Executive Risk Summaries
+  - Technical Details for Engineering Teams
+  - Surfacing Priorities and Owners
+  - Distinguishing Claims from Evidence
+  - Presenting Trade-Offs
+  - Avoiding Alarmist Language
+  - Recording Decisions and Exceptions
+- level1: Case Studies
+  level2:
+  - Threat Modeling a Web Application
+  - Threat Modeling a REST API
+  - Threat Modeling a Microservices System
+  - Threat Modeling a Payment System
+  - Threat Modeling a Multi-Tenant Platform
+  - Threat Modeling a CI/CD Pipeline
+  - Threat Modeling a Cloud Workload
+  - Threat Modeling a Legacy System
+- level1: Hands-On Practice
+  level2:
+  - Define Scope and Assets
+  - Draw a DFD and Trust Boundaries
+  - List Actors and Entry Points
+  - Apply STRIDE to Each Flow
+  - Write Abuse Cases and Attack Paths
+  - Assess Likelihood and Impact
+  - Select Controls and Security Requirements
+  - Verify with Tests and Evidence
+  - Write the Report and Follow-Up Plan

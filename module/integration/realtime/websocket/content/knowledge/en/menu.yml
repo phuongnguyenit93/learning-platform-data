@@ -1,0 +1,323 @@
+menu:
+- level1: Overview
+  level2:
+  - What WebSocket Is and Real-Time Bidirectional Communication
+  - 'Connections, Sessions, Frames, Messages, and Subscriptions: Core Concepts'
+  - Relationship Between TCP, TLS, HTTP, WebSocket, and Application Protocols
+  - Comparing WebSocket with Polling, Long Polling, and Server-Sent Events
+  - Distinguishing WebSocket, STOMP, Socket.IO, RSocket, and WebRTC
+  - Appropriate Use Cases and Limitations of WebSocket
+  - Prerequisites and Roadmap from First Connection to Multi-Node Systems
+  - Roles of Java, Jakarta WebSocket, Spring MVC, and Spring WebFlux
+- level1: Architecture
+  level2:
+  - Client-Server Model and Full-Duplex Channels
+  - Data Flow from Business Events to Connection Messages
+  - Boundaries Between Transport Layer, Messaging Protocol, and Business Logic
+  - Separating Persistent State from Ephemeral Connection State
+  - Combining HTTP for Queries and Uploads with WebSocket for Live Updates
+  - Unicast, Group Multicast, and Global Broadcast
+  - Latency, Throughput, Connection Scale, and Recovery Requirements
+  - Choosing Raw WebSocket vs. Subprotocols by Application Needs
+- level1: Handshake
+  level2:
+  - 'ws and wss URI Structure: Host, Port, Path, and Query Parameters'
+  - Sequence of DNS, TCP, TLS, and WebSocket Handshake
+  - HTTP/1.1 Upgrade Request with Upgrade and Connection Headers
+  - Sec-WebSocket-Key, Sec-WebSocket-Accept, and Verifying 101 Responses
+  - Role of Sec-WebSocket-Version and Handling Version Mismatches
+  - Origin Header in Handshake and Limitations for Authentication
+  - Subprotocol Negotiation with Sec-WebSocket-Protocol
+  - Extension Negotiation with Sec-WebSocket-Extensions
+  - WebSocket over HTTP/2 with Extended CONNECT and Support Conditions
+  - 'Handshake Rejections: HTTP Status Codes, Timeouts, and Misconfigurations'
+- level1: Frames and Messages
+  level2:
+  - Distinguishing Transport Frames, WebSocket Messages, and Business Events
+  - 'Frame Structure: FIN, RSV, Opcode, Payload Length, and Data'
+  - Text Frames, UTF-8, and Invalid String Handling
+  - Binary Frames and Choosing Payload Representations
+  - Client-Side Masking vs. TLS Encryption
+  - Message Fragmentation and Reassembling Continuation Frames
+  - Control Frames (Ping, Pong, Close) and Interleaving Across Fragments
+  - Message Ordering on a Connection and Parallel Processing Limits
+  - Frame Size, Message Size, and Receive Buffer Limits
+  - permessage-deflate Compression and CPU, Memory, and Bandwidth Trade-Offs
+- level1: Connection Lifecycle
+  level2:
+  - Connection Setup, Active, Closing, and Cleanup Phases
+  - Graceful Close with Close Frames and Two-Way Close Handshake
+  - Common Close Codes and Selecting Codes by Cause
+  - 'Codes 1005, 1006, and 1015: Reserved Statuses and Sending Restrictions'
+  - Detecting Network Drops, Half-Open Connections, and Dead Sessions
+  - Protocol Ping/Pong vs. Application-Level Heartbeats
+  - Distinguishing Handshake Timeout, Idle Timeout, and Send Timeout
+  - Releasing Sessions, Buffers, Timers, and Subscriptions on Disconnect
+  - State Machine and Race Conditions Between Send, Error, and Close
+- level1: Browser Clients
+  level2:
+  - Creating a WebSocket and Registering open, message, error, and close Events
+  - Checking readyState and Sending Messages at the Right Time
+  - Receiving Text, Blob, and ArrayBuffer and Configuring binaryType
+  - send, bufferedAmount, and Browser API Flow-Control Limits
+  - close, code, reason, wasClean, and Limited Error Details
+  - Lack of Ping/Pong API Access and Application-Level Heartbeats
+  - Cookies, Subprotocols, and Custom Header Limitations in JavaScript
+  - Managing a Shared Connection and View-Scoped Subscriptions
+  - Cleaning Up Connections on Navigation, Component Unmount, and Logout
+  - Handling Background Tabs, Device Sleep, Network Changes, and Multi-Tab Users
+  - Displaying Connection State and Avoiding Premature Send Confirmation
+- level1: Java Clients
+  level2:
+  - Creating WebSockets with HttpClient and WebSocket.Builder in JDK 21
+  - Configuring URI, Headers, Subprotocols, and Connect Timeouts
+  - WebSocket.Listener and Open, Message, Error, and Close Callbacks
+  - request(n) and Controlling Receive Callback Backpressure
+  - Reassembling Partial Data Using the last Flag in onText and onBinary
+  - Asynchronous Sending with CompletableFuture and Completion Error Handling
+  - Managing ByteBuffer Lifecycles and Serializing Send Operations
+  - sendPing, sendPong, sendClose, and abort
+  - Choosing Between JDK WebSocket, Jakarta Client, and Spring WebSocketClient
+- level1: Jakarta WebSocket
+  level2:
+  - Server and Client Endpoint Models and Container Roles
+  - Creating Endpoints with @ServerEndpoint and @ClientEndpoint
+  - '@OnOpen, @OnMessage, @OnClose, @OnError, and Callback Parameters'
+  - Session, PathParam, userProperties, and Per-Connection Data
+  - RemoteEndpoint.Basic, RemoteEndpoint.Async, and Send Outcomes
+  - MessageHandler.Whole, MessageHandler.Partial, and Fragment Handling
+  - Encoder, Decoder, and Converting Messages to Java Objects
+  - Programmatic Endpoints, Configurator, and Customizing Handshakes
+  - Endpoint Lifecycle, Thread Safety, and Dependency Injection Integration
+  - Container Deployment and Migrating from javax.websocket to jakarta.websocket
+- level1: Spring WebSocket
+  level2:
+  - Bootstrapping Servlet WebSockets with Spring Boot and Core Components
+  - '@EnableWebSocket, WebSocketConfigurer, and Registering Handler Paths'
+  - TextWebSocketHandler, BinaryWebSocketHandler, and Message Types
+  - WebSocketSession and Connection, Message, Error, and Close Callbacks
+  - HandshakeInterceptor and Sharing Attributes from HTTP Sessions
+  - DefaultHandshakeHandler, Principal, and Subprotocol Negotiation
+  - Configuring Allowed Origins and Message Size Limits
+  - Registering Sessions and Sending Messages from Service Layers
+  - ConcurrentWebSocketSessionDecorator and Controlling Concurrent Sends
+  - StandardWebSocketClient and Testing Bidirectional Exchanges
+- level1: Spring WebFlux
+  level2:
+  - Reactive WebSockets and Differences from the Servlet Stack
+  - WebSocketHandler, WebSocketSession, and Path Mapping
+  - receive, send, and Binding Session Lifecycles with Mono
+  - Transforming, Filtering, and Composing Message Flux Streams
+  - Managing DataBuffer and Releasing Memory Properly
+  - Multicasting Events with Sinks and Choosing Buffer Policies
+  - Propagating Cancellation, Errors, and Close Signals in Reactive Chains
+  - Offloading Blocking Work from I/O Event Loop Threads
+  - ReactorNettyWebSocketClient and Testing Asynchronous Exchanges
+- level1: Application Messaging
+  level2:
+  - Designing Contracts for Commands, Events, Responses, and Errors
+  - Message Envelopes with type, version, messageId, correlationId, and payload
+  - Choosing JSON, Plain Text, or Binary Formats
+  - Event Naming Conventions and Distinguishing Commands from Events
+  - Validating Schemas, Required Fields, and Input Bounds
+  - Version Compatibility Between Older Clients and Newer Servers
+  - Designing Structured Errors and Separating Message Errors from Connection Errors
+  - Request-Response Correlation, Timeouts, and Operation Cancellation
+  - Timestamp Conventions, Sequence Numbers, and Message ID Scopes
+- level1: STOMP
+  level2:
+  - Purpose of STOMP and Relationship Between STOMP Frames and WebSocket Messages
+  - Command, Headers, Body, and Null-Octet Frame Termination
+  - CONNECT, STOMP, CONNECTED, and Version Negotiation
+  - SEND, SUBSCRIBE, UNSUBSCRIBE, and Subscription Identifiers
+  - MESSAGE, Destination, and Server-Defined Routing Semantics
+  - content-type, content-length, and Header Escaping
+  - ACK, NACK, and auto, client, and client-individual Modes
+  - RECEIPT and Limits of Frame Processing Acknowledgments
+  - BEGIN, COMMIT, ABORT, and STOMP Transaction Scope
+  - Heart-Beat, ERROR, DISCONNECT, and Session Termination
+- level1: Spring STOMP
+  level2:
+  - '@EnableWebSocketMessageBroker and WebSocketMessageBrokerConfigurer'
+  - Registering STOMP Endpoints and Distinguishing Endpoints from Destinations
+  - /app, /topic, /queue Prefixes and Application Conventions
+  - clientInboundChannel, brokerChannel, and clientOutboundChannel Flows
+  - '@MessageMapping, @DestinationVariable, @Header, and @Payload'
+  - JSON Conversion, @Valid Validation, and Payload Error Reporting
+  - '@SendTo, @SendToUser, and Targeting the Right Recipients'
+  - SimpMessagingTemplate and Sending Events Outside Controllers
+  - ChannelInterceptor and Connect, Subscribe, and Disconnect Events
+  - '@MessageExceptionHandler and Separating Business Errors from Transport Errors'
+  - WebSocketStompClient, StompSessionHandler, and Browser STOMP Clients
+- level1: Routing and Groups
+  level2:
+  - Designing Destinations by User, Group, Resource, and Tenant
+  - User Destination /user and Mapping Users to Multiple Sessions
+  - SimpUserRegistry and Inspecting Active Users, Sessions, and Subscriptions
+  - Managing Room Joins, Leaves, and Duplicate Subscriptions
+  - Sending to a Specific Session vs. All Devices of a User
+  - Distinguishing Broadcast Subscriptions from Competing Consumers
+  - Online Presence with Heartbeats and Expiration Timeouts
+  - Typing, Delivered, and Read Events and Update Scopes
+  - Cleaning Up Group Members on Disconnect and Avoiding Stale Presence
+- level1: Message Brokers
+  level2:
+  - Spring Simple Broker and Single-Process Scope
+  - Configuring Broker Relay to External Message Brokers
+  - RabbitMQ and ActiveMQ Destination Semantics with STOMP
+  - Heartbeats and Availability of Broker Relay Connections
+  - Queues, Temporary Subscriptions, and Broker Resource Cleanup
+  - ACK, RECEIPT, and Transaction Limitations by Broker
+  - Authenticating System and Client Connections and Securing Brokers
+  - Choosing Simple Broker vs. Broker Relay by Load and Reliability Needs
+- level1: SockJS
+  level2:
+  - Compatibility Problems SockJS Solves and When to Use It
+  - Distinguishing Native WebSocket from SockJS Endpoints and Clients
+  - Transport Negotiation, HTTP Streaming, and Long Polling
+  - Configuring withSockJS and Connecting with SockJS Clients
+  - Heartbeats, Sessions, and Proxy Requirements
+  - Cookies, CORS, CSRF, and Load Balancing for Fallback Transports
+  - Operational Overhead, Limitations, and Criteria to Deprecate Fallbacks
+- level1: Authentication
+  level2:
+  - Reusing Identity from HTTP Login Sessions During Handshake
+  - Attaching Principal to Sessions and Retaining Server-Side Identity
+  - Authorization Header Limitations in Browser Clients
+  - Comparing Session Cookies, Short-Lived Tickets, and Message Tokens
+  - Preventing Token Leaks in URLs, History, Logs, and Telemetry
+  - Authenticating STOMP CONNECT with Interceptors and Security Ordering
+  - Token Expiration, Renewal, and Re-Authenticating Long-Lived Connections
+  - Logout, Permission Revocation, and Closing Associated Sessions
+  - Binding Identity, Device, and Tenant Scope by Application Policy
+- level1: Security
+  level2:
+  - Threat Model and Trust Boundaries of Bidirectional Connections
+  - WSS, Certificate Validation, and TLS Termination
+  - Origin Validation and Preventing Cross-Site WebSocket Hijacking
+  - Distinguishing WebSocket Origin Checks from HTTP CORS
+  - CSRF for Cookie-Based Apps and STOMP CONNECT in Spring Security
+  - AuthorizationManager and Authorization by Message Type and Destination
+  - Authorizing SEND and SUBSCRIBE and Protecting Server-Published Destinations
+  - Verifying Ownership of Rooms, Resources, and Tenant Scopes
+  - Rate Limiting, Connection Quotas, Message Size, and Processing Cost
+  - Preventing Malicious Payloads, Injection, and Compression Abuse
+  - Protecting Sensitive Data in Messages, Logs, and Error Responses
+- level1: Reliability and Recovery
+  level2:
+  - Distinguishing Buffered Sends, Wire Delivery, and Business Processing
+  - Guarantee Boundaries of TCP and WebSocket Across Network Drops
+  - Application-Level Acknowledgments vs. STOMP ACK and RECEIPT
+  - Timeouts, Retries, and Idempotency Keys
+  - At-Most-Once, At-Least-Once, and Exactly-Once Delivery Limits
+  - Event Ordering, Per-Stream Sequence Numbers, and Gap Detection
+  - Reconnecting with Exponential Backoff, Jitter, and Attempt Limits
+  - Classifying Retryable Errors vs. Errors Requiring User Action
+  - Resubscribing After Reconnect and Preventing Duplicate Connections
+  - Recovering via Cursors, Event Replay, or State Snapshots
+  - Syncing Snapshots with Live Streams and Handling Event Gaps
+  - Offline Message Buffering, Retention Limits, and Unrecoverable States
+- level1: Flow Control and Performance
+  level2:
+  - Distinguishing Connection Count, Message Rate, Throughput, and Latency
+  - Estimating Memory, File Descriptors, and Per-Connection Overhead
+  - Bounded Send Buffers and Policies for Slow Consumers
+  - Throttling, Dropping, Coalescing, or Conflating Events by Type
+  - Application-Level Flow Control and bufferedAmount Limits
+  - Size Limits, Send Timeouts, and Protection Against Oversized Messages
+  - Trade-Offs of Batching, Compression, and Binary Encoding
+  - Tuning Executors, Thread Counts, and Queues in Spring Messaging
+  - Measuring Impact of Blocking Work, Serialization, and Garbage Collection
+  - Designing Benchmarks for Idle Connections, Steady Load, and Traffic Spikes
+- level1: Concurrency and State
+  level2:
+  - Handler and Endpoint Lifecycles and Cross-User State Leaks
+  - WebSocket Scope in Spring STOMP and Session-Scoped Bean Lifecycles
+  - Organizing Session Registries with Thread-Safe Data Structures
+  - Serializing Send Operations on the Same Session
+  - Preserving Processing and Delivery Order in Spring STOMP Pipelines
+  - Contention Between Subscribe, Broadcast, Leave, and Session Close
+  - Sharding Work by User or Room to Limit Contention
+  - Separating Node-Local State from Cluster-Shared State
+  - Cleaning Up Background Tasks, Resources, and References to Prevent Leaks
+  - Propagating User Context, Trace IDs, and Asynchronous Execution
+- level1: Event Integration
+  level2:
+  - Bridging Business Events from Application Services to WebSocket Channels
+  - Publishing Events Only After Database Transaction Commit
+  - Outbox Pattern for Events Requiring Durable Storage Before Delivery
+  - Connecting Kafka, RabbitMQ, or Redis to the WebSocket Fan-Out Layer
+  - Distinguishing Event Storage, Internal Distribution, and Client Delivery
+  - Transforming Domain Events into Per-Recipient Messages
+  - Permission-Based Filtering and Avoiding Data Leaks in Broadcasts
+  - Handling Duplicates, Event Source Failures, and Per-Layer Retries
+- level1: Scaling Systems
+  level2:
+  - Distributing Long-Lived Connections Across Multiple WebSocket Nodes
+  - Role and Limitations of Sticky Session Routing
+  - Locating Users, Sessions, and Groups Across a Cluster
+  - Cross-Node Messaging via Brokers or Shared Pub/Sub Channels
+  - Multi-Node User Destinations and Forwarding Unresolved Destinations
+  - Sharding by Room, User, or Tenant
+  - Reducing Broadcast Cost and Avoiding Message Amplification
+  - Autoscaling by Connections, Memory, Queues, and Throughput
+  - Node Failures, Broker Failures, and Presence State Consistency
+  - Recovery Boundaries in Multi-Region Deployments
+- level1: Deployment
+  level2:
+  - Configuring Reverse Proxies to Forward WebSocket Handshakes
+  - NGINX, Upgrade and Connection Headers, and Proxy Timeouts
+  - Load Balancers, Ingress Controllers, and WebSocket Support Requirements
+  - TLS Termination, Forwarded Headers, and Public Endpoints
+  - Aligning Timeouts Across Clients, Proxies, Servers, and Heartbeats
+  - Connection, Port, File Descriptor, and Container Resource Limits
+  - Kubernetes Readiness, Stopping New Connections, and Termination Grace Periods
+  - Graceful Shutdown, Connection Draining, and Rolling Deployments
+  - Message Version Compatibility During Mixed-Version Rollouts
+  - Verifying HTTP/1.1 and HTTP/2 Paths Across Infrastructure Hops
+- level1: Observability
+  level2:
+  - Metrics for Open Connections, Successful Handshakes, and Reconnect Rates
+  - Counting Close Codes and Categorizing Disconnect Reasons
+  - Measuring End-to-End Latency, Processing Time, and Queue Delay
+  - Tracking Failed Messages, Dropped Messages, and Slow Consumers
+  - WebSocketMessageBrokerStats and Spring STOMP Component Metrics
+  - Structured Logging with sessionId, messageId, and correlationId
+  - Per-Message Tracing Instead of Holding a Single Span for the Whole Connection
+  - Controlling Sensitive Data and Metric Label Cardinality
+  - Defining SLOs, Dashboards, and Actionable Alerts
+- level1: Testing
+  level2:
+  - Unit Testing Message Handlers and Routing Rules
+  - Testing Schema Contracts and Version Compatibility
+  - Testing Handshakes, Subprotocols, Origin Checks, and Access Denials
+  - Integration Testing with Java Clients and Real Server Ports
+  - 'Testing Spring STOMP: Send, Subscribe, Receive, Errors, and User Destinations'
+  - Testing WebFlux with StepVerifier and Virtual Time Control
+  - Testing Broker Relay and Multi-Node Setups with Containers
+  - Testing Network Drops, Reconnects, Replay, and Deduplication
+  - Testing Slow Consumers, Buffer Overflow, and Concurrent Sends
+  - Testing Soak Loads, Reconnect Storms, and Server Restarts
+  - Security Testing Across Different Users, Groups, and Tenants
+- level1: Troubleshooting
+  level2:
+  - Inspecting Handshakes and Frames in Browser DevTools
+  - Using CLI Clients and Server Logs to Reproduce Failures
+  - 400, 401, 403, 404, and 426 Errors and Missing 101 Upgrade Responses
+  - 'Connected Without Messages: Path, Destination, and Subscription Mismatches'
+  - Periodic Disconnects from Proxy Timeouts or Misconfigured Heartbeats
+  - Close Code 1006 and Investigating Missing Close Frames
+  - UTF-8 Errors, Size Limits, Fragmentation, and Subprotocol Mismatches
+  - Duplicate, Out-of-Order, or Missing Messages After Reconnect
+  - Issues Appearing Only Under Multi-Node or Multi-Device Setups
+  - Growing Memory, High CPU, Stale Sessions, and Slow Consumers
+- level1: Hands-On Labs
+  level2:
+  - Building an Echo App to Observe Handshake, Send, and Close
+  - Building a Chat Room with Group Membership and Authorization
+  - Building Personal Notifications Across Multiple User Devices
+  - Building a Live Dashboard with Data Coalescing Policies
+  - Adding Acknowledgments, Deduplication, and Recovery on Disconnect
+  - Scaling the Application Across Multiple Nodes via External Broker
+  - Testing Rolling Deployments and Controlled Reconnect Storms
+  - Evaluating Design with Message Contracts, Load Metrics, and Failure Scenarios

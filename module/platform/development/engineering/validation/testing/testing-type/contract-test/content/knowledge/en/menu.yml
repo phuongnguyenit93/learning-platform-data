@@ -1,0 +1,370 @@
+menu:
+- level1: Overview
+  level2:
+  - What contract testing is and which integration problems it solves
+  - Contracts at communication boundaries between services
+  - Consumers, providers, and compatibility commitments
+  - Relationship among specs, implementation, payloads, and verification proof
+  - Distinguishing contract testing from schema validation and mocking
+  - Relationship to unit, integration, and end-to-end testing
+  - Catching integration drift without synchronized deployments
+  - Limits of contracts for business logic, infra, and non-functional traits
+  - Running example of an app calling another team's service
+  - Roadmap from contract design to independent deployments
+- level1: Communication Models
+  level2:
+  - Consumer and provider roles in synchronous HTTP
+  - Producer and consumer roles in asynchronous messaging
+  - Interactions, requests, responses, and initial preconditions
+  - Structural contracts vs. semantic data agreements
+  - Documentation specs vs. example payloads vs. executable contracts
+  - Provider state and preconditions for replaying interactions
+  - Application versions, spec versions, and contract revisions
+  - 'Lifecycle: authoring, sharing, verifying, and gating on results'
+- level1: Scope and Approaches
+  level2:
+  - Identifying API boundaries and messaging channels to cover
+  - Inventorying known consumers and actual field usage
+  - Provider-driven vs. consumer-driven contract approaches
+  - Spec-first, code-derived, and hybrid contract workflows
+  - Choosing schema-based, example-based, or interaction-based verification
+  - Selecting tools by protocol, language stack, and release model
+  - Defining which dependencies are stubbed on each side of a test
+  - Allocating real integration tests to cover contract blind spots
+  - Documenting verification scope and shared team responsibilities
+- level1: Contract Design
+  level2:
+  - Deriving contracts from what consumer code actually uses
+  - Scoping each interaction with clear intent and preconditions
+  - Defining valid inputs and meaningful response variants
+  - Specifying minimal required fields and essential constraints
+  - Separating success, empty-result, and error interactions
+  - Designing concrete, representative examples per data case
+  - Avoiding coupling contracts to internal provider implementation details
+  - Independent contract interactions vs. multi-step workflow tests
+  - Naming contracts, interactions, and states for traceability
+  - Reviewing shared assumptions with both consumer and provider teams
+- level1: HTTP Contracts
+  level2:
+  - Specifying HTTP methods, paths, and path parameters
+  - Specifying query parameters, repeated keys, and encoding
+  - Specifying required headers, values, and matching rules
+  - Checking Content-Type, Accept, and content negotiation
+  - Defining request bodies for JSON, form, and multipart payloads
+  - Specifying status codes and matching response structures
+  - Distinguishing no-body responses from empty or null bodies
+  - Validating error payloads, stable error codes, and details
+  - Modeling pagination, filtering, sorting, and defaults
+  - Capturing auth, permissions, and identity headers in contracts
+  - Modeling idempotency keys and concurrency preconditions
+  - Accounting for redirects, encoding, and proxy-injected headers
+- level1: Data Modeling
+  level2:
+  - Schemas, data types, and accepted value domains
+  - Distinguishing required fields, optional fields, and null values
+  - Absent fields vs. empty strings, empty arrays, and empty objects
+  - Modeling integers, decimals, and numeric precision
+  - Specifying timestamps, timezones, date formats, and units
+  - Modeling enums and unknown-value tolerance
+  - Modeling nested objects, arrays, sets, and dynamic maps
+  - Specifying element order when ordering is part of the contract
+  - Defining policies for unexpected additional properties
+  - Modeling polymorphism and type discriminators
+  - Ensuring domain semantics match chosen wire types
+- level1: Data Matching Rules
+  level2:
+  - Distinguishing concrete example values from matchers
+  - Choosing exact equality, type-based, or pattern matchers
+  - Matching strings with well-scoped regular expressions
+  - Matching date, timestamp, and identifier formats
+  - Matching arrays by element shape, size bounds, and order
+  - Handling optional fields and union branches within tool limits
+  - Calibrating strictness differently for requests vs. responses
+  - Handling dynamic generated values with matchers and generators
+  - Catching overly permissive matchers that hide breaking changes
+  - Catching overly strict matchers that break on valid changes
+  - Testing matchers against both valid and invalid samples
+- level1: Specifications and Schemas
+  level2:
+  - Role of OpenAPI in HTTP contract definition
+  - Reading operations, parameters, request bodies, and responses in OpenAPI
+  - Modeling schemas, examples, and reusable $ref components
+  - Validating payloads with JSON Schema and target dialects
+  - Specifying required, nullable, and additionalProperties by spec version
+  - Syntactic validity vs. schema validity vs. semantic correctness
+  - Validating live implementations against the OpenAPI spec
+  - Analyzing spec diffs and limits of automated schema diff tools
+  - Preventing drift among docs, generated code, and runtime behavior
+  - Gathering extra verification proof for consumer-specific needs
+- level1: Consumer-Side Testing
+  level2:
+  - Selecting real client and response-handling code to exercise
+  - Registering expected interactions on a contract mock server
+  - Pointing the client at the allocated mock server host and port
+  - Verifying the actual HTTP requests emitted by the client
+  - Testing deserialization, mapping, and downstream response usage
+  - Verifying client handling of contracted error responses
+  - Testing real client code vs. making raw HTTP calls in tests
+  - Asserting all expected interactions were exercised
+  - Generating contract files from passing consumer test runs
+  - Understanding limits before provider verification has run
+- level1: Provider Verification
+  level2:
+  - Selecting target contracts and consumer versions to verify
+  - Booting the real provider implementation within verification scope
+  - Configuring target endpoints, properties, and test dependencies
+  - Setting up initial state before each interaction runs
+  - Replaying contract requests and asserting provider responses
+  - Handling authentication without altering contracted request semantics
+  - Verifying actual serialization, status codes, headers, and errors
+  - Publishing verification results tagged to the provider version
+  - Separating real contract mismatches from test setup errors
+  - Assessing gaps when using mock web layers instead of a live HTTP server
+- level1: Provider States
+  level2:
+  - Role of provider states as interaction preconditions
+  - Naming states after reproducible data or system conditions
+  - Decoupling test state setup from sequential API call chains
+  - Passing state parameters and seeding matching fixtures
+  - Preparing state via fixtures, repositories, or setup hooks
+  - Managing generated IDs and state-injected values where supported
+  - Resetting state cleanly for independent interaction runs
+  - Cleaning up test data on both pass and fail outcomes
+  - Avoiding mocking the very endpoint logic under verification
+  - Restricting access and scope of state-setup endpoints
+- level1: Compatibility Rules
+  level2:
+  - Determining compatibility by request vs. response direction
+  - Backward, forward, and multi-version compatibility
+  - Evaluating added, removed, or renamed request fields
+  - Evaluating added, removed, or renamed response fields
+  - Evaluating requiredness, optionality, nullability, and defaults
+  - Evaluating type, precision, and value-range changes
+  - Evaluating enum additions against client unknown-value handling
+  - Evaluating status code, header, and error-format changes
+  - Spotting semantic or unit changes under identical schemas
+  - Evaluating changes to sorting, pagination, and default behavior
+  - Validating compatibility against live supported client versions
+  - Documenting limits of generic rules vs. team-specific assumptions
+- level1: Java Client Considerations
+  level2:
+  - Testing real HTTP clients used in Java applications
+  - JSON binding with DTOs, Java records, and Jackson settings
+  - Handling missing fields, nulls, and Java defaults
+  - Testing unknown fields and unknown enum values in client config
+  - Testing BigDecimal, large numbers, and numeric type differences
+  - Testing date-time formats and configured Jackson modules
+  - Verifying query, header, and request body encoding
+  - Comparing OpenAPI-generated clients against actual serialization
+  - Isolating client configs to expose unverified cross-team assumptions
+  - Linking SDK and client library versions to verified contracts
+- level1: Pact Consumer Testing
+  level2:
+  - Setting up Pact JVM consumer tests with JUnit Jupiter
+  - Choosing compatible Pact JVM and Pact specification versions
+  - Defining consumer, provider, and interactions with Pact DSL
+  - Defining requests, responses, and provider states
+  - Using PactConsumerTest or JUnit extensions for your version
+  - Binding interactions to test methods with @PactTestFor
+  - Obtaining the mock server URL and calling real client code
+  - Declaring matchers and example values in Pact DSL
+  - Asserting how the client parses and consumes responses
+  - Generating pact files and configuring output directories
+  - Managing stale pact files, merged interactions, and clean runs
+- level1: Pact Provider Verification
+  level2:
+  - Setting up Pact JVM provider verification with JUnit Jupiter
+  - Naming the provider and loading pacts from files or a Broker
+  - Running interactions via @TestTemplate and PactVerificationContext
+  - Configuring HttpTestTarget, HttpsTestTarget, or MessageTestTarget
+  - Implementing provider state callbacks with @State
+  - Integrating Pact verification with Spring Boot test slices
+  - Selecting contracts with consumer version selectors
+  - Running verification and reading per-interaction diffs
+  - Publishing verification results with provider version and branch
+  - Passing verification properties to the right Maven/Gradle test JVM
+  - Validating clean conditions before publishing verification results
+- level1: Pact Broker
+  level2:
+  - Role of the Pact Broker in storing pacts and verification results
+  - Participant names, immutable versions, and VCS metadata
+  - Publishing pacts with consumer versions and branch names
+  - Fetching pacts by main branch, feature branch, or deployed versions
+  - Distinguishing branches, environments, and legacy tags
+  - Recording deployed and released versions in the Broker
+  - Reading the compatibility matrix across application versions
+  - Gating deployments with can-i-deploy checks
+  - Handling missing verifications and unknown deployment states
+  - Triggering provider verification via Broker webhooks on pact changes
+  - Pending pacts, WIP pacts, and their impact on build status
+  - Managing Broker auth, tokens, and contract data retention
+- level1: Spring Cloud Contract
+  level2:
+  - Contract DSL, generated tests, and stubs in Spring Cloud Contract
+  - Aligning Spring Boot, Spring Cloud, and contract plugin versions
+  - Organizing contract files by API, consumer, or business domain
+  - Defining HTTP contracts using Groovy DSL or YAML
+  - Distinguishing consumer-side vs. producer-side properties in DSL
+  - Declaring dynamic values, regex matchers, and examples
+  - Generating producer verification tests from contracts
+  - Configuring base test classes and setup fixtures for generated tests
+  - Choosing MockMvc, WebTestClient, or live HTTP verification modes
+  - Generating WireMock stubs and packaging stub JAR artifacts
+  - Defining messaging contracts for asynchronous flows
+  - Collaborating on contract PRs between consumer and producer teams
+- level1: Stub Runner
+  level2:
+  - Role of Stub Runner in consuming verified provider stubs
+  - Addressing stub artifacts by group, artifact, version, and classifier
+  - Loading stubs from local Maven cache or remote repositories
+  - Starting stub servers and injecting dynamic URLs into clients
+  - Managing random ports and multiple mocked services
+  - Selecting stub versions aligned with verified provider releases
+  - Inspecting unmatched requests and underlying WireMock mappings
+  - Recognizing stub limits regarding state, persistence, and real infra
+  - Preventing stale stub usage when contracts or deployments change
+- level1: Messaging Contracts
+  level2:
+  - Identifying producer, consumer, and message boundaries
+  - Specifying payload fields, headers, and metadata required by consumers
+  - Testing real consumer message handlers with contracted payloads
+  - Verifying messages actually produced by the publisher
+  - Managing serialization and wire format before transport delivery
+  - Using Pact or Spring Cloud Contract messaging support
+  - Separating message payload contracts from broker integration tests
+  - Clarifying scope around topics, routing, ordering, and delivery semantics
+  - Modeling message IDs, event types, versions, and correlation IDs
+  - Testing malformed messages and contract violations
+  - Supplementing contracts with tests for duplicates, retries, and DLQs
+- level1: Event Schema Evolution
+  level2:
+  - Choosing event formats and schema management tooling
+  - Schema validity vs. satisfying specific consumer expectations
+  - Evaluating added, removed, or renamed fields in events
+  - Managing optional fields, defaults, and new enum values
+  - Evaluating compatibility modes in your schema registry
+  - Testing old consumers with new events and new consumers with old events
+  - Handling historical events during log replay and reprocessing
+  - Coexisting multiple event versions during migrations
+  - Retiring old event versions after verifying consumer migration
+- level1: gRPC and Protobuf Contracts
+  level2:
+  - Roles of services, RPC methods, and messages in gRPC contracts
+  - Aligning .proto definitions, generated stubs, and service code
+  - Wire binary compatibility vs. Protobuf-to-JSON compatibility
+  - Managing field numbers and reserved tags during message edits
+  - Checking field presence, default values, and enum evolution
+  - Evaluating field type changes under Protobuf compatibility rules
+  - Verifying gRPC requests, responses, status codes, and metadata
+  - Scoping contract verification for unary vs. streaming RPCs
+  - Choosing verification tools or plugins supporting gRPC
+  - Exercising generated clients to catch spec-vs.-usage drift
+- level1: GraphQL Contracts
+  level2:
+  - Roles of schema, operations, and client field selections
+  - Validating client queries and mutations against provider schemas
+  - Managing arguments, input objects, and default values
+  - Evaluating nullability changes on inputs vs. outputs
+  - Evaluating enum, scalar, and used-field changes
+  - Verifying response payloads and partial GraphQL errors
+  - Schema checks vs. runtime resolver verification
+  - Tracking active client operations and @deprecated fields
+  - Checking compatibility while legacy GraphQL clients remain active
+- level1: Test Data and Environments
+  level2:
+  - Creating minimal test data per contract precondition
+  - Isolating data across interactions, runs, and concurrent builds
+  - Controlling clocks, IDs, randomness, and locale in tests
+  - Choosing real dependencies vs. test doubles by test scope
+  - Using containers to provision backing services when required
+  - Verifying readiness of the app and backing services
+  - Managing URLs, ports, TLS certs, and test credentials
+  - Keeping contracts and stubs free of secrets and PII
+  - Cleaning up resources and capturing logs on setup failures
+- level1: CI/CD Integration
+  level2:
+  - Separating consumer test jobs from provider verification jobs
+  - Generating contracts from exact source commits in pipelines
+  - Publishing contracts only after consumer tests pass
+  - Triggering verification on contract changes or provider commits
+  - Selecting target versions to verify per branch and environment
+  - Publishing verification results tied to exact commits and builds
+  - Distinguishing contract failures, env errors, and Broker outages
+  - Blocking deployments when required checks fail or are missing
+  - Archiving reports, pacts, stubs, and build metadata
+  - Designing safe reruns without publishing stale verification data
+- level1: Release Management
+  level2:
+  - Maintaining a version matrix of active consumers and providers
+  - Sequencing releases when introducing new API capabilities
+  - Applying expand-migrate-contract rollouts safely
+  - Preserving compatibility while multiple versions run concurrently
+  - Distinguishing development branches from actually deployed versions
+  - Recording deployments and releases only after rollout succeeds
+  - Checking rollback version compatibility against live peers
+  - Managing deprecation of endpoints, fields, and message versions
+  - Coordinating breaking changes with all impacted consumer teams
+  - Documenting residual risks outside contract verification coverage
+- level1: Contract Quality
+  level2:
+  - Auditing whether contracts reflect real consumer needs
+  - Checking representativeness of interactions, data, and error cases
+  - Spotting tests that merely assert their own mock setup
+  - Catching providers accidentally mocked at the boundary under test
+  - Verifying independence across interactions and provider states
+  - Injecting intentional breaking mutations to test contract sensitivity
+  - Reviewing overly brittle constraints and overly broad matchers
+  - Detecting orphaned or unverified contracts
+  - Cross-checking contract coverage against integration bugs and incidents
+  - Measuring coverage by critical interactions rather than raw count
+- level1: Troubleshooting Failures
+  level2:
+  - Reading diff reports across method, path, header, status, and body
+  - Distinguishing unmatched requests from response mismatches
+  - Diagnosing type mismatches, missing fields, nulls, and matchers
+  - Diagnosing encoding, numeric, timestamp, and serialization diffs
+  - Debugging missing or misconfigured provider state fixtures
+  - Detecting mismatched pact, stub, or running service versions
+  - Debugging version selectors, pending pacts, and unselected results
+  - Troubleshooting auth, TLS, port, and target URL errors
+  - Reproducing an isolated interaction with exact state and contract
+  - Capturing scrubbed request, response, and verification logs
+- level1: Contract Maintenance
+  level2:
+  - Co-evolving contracts alongside owning service code changes
+  - Pruning interactions that no longer match consumer usage
+  - Reducing example duplication without losing boundary coverage
+  - Upgrading contract libraries, Pact spec versions, and stub formats
+  - Reconciling auto-generated schemas against active contracts
+  - Auditing provider state setups, fixtures, and cleanup hooks
+  - Enforcing version retention and pruning expired Broker artifacts
+  - Tracking escaped integration bugs and closing contract gaps
+  - Documenting contract assumptions, limits, and design decisions
+- level1: Team Collaboration
+  level2:
+  - Defining clear ownership for APIs, contracts, and test suites
+  - Aligning on minimal expectations per consumer team
+  - Reviewing contract changes before requesting new capabilities
+  - Handling new consumer pacts before provider implementation lands
+  - Agreeing on compatibility guarantees and deprecation windows
+  - Managing contracts for external or third-party consumers
+  - Sharing verification status and triage ownership on failures
+  - Tracking feedback speed, suite stability, and maintenance cost
+  - Pairing contract tests with API docs and domain discussions
+- level1: Integrated Practice
+  level2:
+  - Mapping integration boundaries and assumptions between two Java services
+  - Designing HTTP contracts for success, empty results, and errors
+  - Writing a consumer test through real client code to emit a pact
+  - Implementing provider verification with isolated provider states
+  - Breaking a required field and inspecting the caught mismatch
+  - Adding a field or enum value and testing across client versions
+  - Publishing pacts, results, and metadata to a test Broker
+  - Evaluating can-i-deploy against a prepared version matrix
+  - Generating producer tests and stubs with Spring Cloud Contract
+  - Running consumer tests against packaged stubs via Stub Runner
+  - Verifying an async message from publisher code to consumer handler
+  - Analyzing Protobuf or GraphQL schema diffs against client usage
+  - Wiring contract generation and verification into separate CI pipelines
+  - Simulating multi-step expand-contract rollouts and rollbacks
+  - Assessing remaining gaps requiring integration or E2E tests

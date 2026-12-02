@@ -1,0 +1,319 @@
+menu:
+- level1: Fundamentals
+  level2:
+  - What Service Discovery Is and Which Distributed Systems Problems It Solves
+  - Why Logical Service Names Stay Stable While Instance Addresses Change
+  - 'Core Components: Providers, Consumers, Registry, and Resolvers'
+  - End-to-End Flow from Service Registration to Endpoint Selection and Connection
+  - Distinguishing Service Discovery from DNS, Load Balancing, and Routing
+  - Distinguishing Service Record Existence from Actual Reachability and Readiness
+  - Role of Discovery During Scaling, Redeployments, and Instance Replacement
+  - Prerequisites and Learning Path from Architecture Models to Operations
+- level1: Service Identity
+  level2:
+  - Distinguishing Logical Service Name, Instance ID, Hostname, and IP Address
+  - Designing Namespaces by Environment, Owning Team, and Deployment Scope
+  - Describing Endpoints with Address, Port, Protocol, and Port Name
+  - Distinguishing Service Discovery Names from Authentication Identities
+  - Defining Instance ID Lifecycles and Uniqueness Guarantees
+  - Representing Multiple Addresses or Multiple Ports for a Single Instance
+  - Managing Aliases and Renames Without Confusing Consumers
+  - Designing Minimal Metadata and Keeping Secrets Out of Registration Records
+- level1: Architecture Patterns
+  level2:
+  - Comparing Static Address Configuration with Dynamic Discovery
+  - Client-Side Discovery and Calling Application Responsibilities
+  - Server-Side Discovery via Load Balancers or Proxies
+  - Discovery via DNS vs. Registry APIs
+  - Self-Registration vs. Agent-Based or Orchestrator-Managed Registration
+  - Separating the Discovery Control Plane from the Traffic Data Path
+  - Identifying Where Endpoint Lists Are Stored vs. Where Endpoints Are Selected
+  - Evaluating Application Coupling to Discovery SDKs and Platforms
+- level1: Registry Models
+  level2:
+  - 'Registry Data Model: Services, Instances, Endpoints, Metadata, and Health State'
+  - Distinguishing TTL-Based Registrations, Leases, and Durable Records
+  - Designing Record Versioning and Handling Concurrent Updates
+  - Distinguishing Desired Registry Entries from Actual Instance State
+  - Lookup Indexes by Service Name, Namespace, Labels, and Locality
+  - Handling Duplicate Records, Address Changes, and Vanished Instances
+  - Designing Idempotent Registrations and Record Ownership
+  - Distinguishing Purpose-Built Registries from Underlying Key-Value Stores
+  - Boundary Between Storing Discovery Data and Application Configuration
+- level1: Registration and Lifecycle
+  level2:
+  - Determining Registration Timing During Application Startup
+  - Advertising Reachable Addresses and Ports Usable by Consumers
+  - Renewing Registrations via Heartbeats or Leases per Platform Model
+  - Updating Metadata and Status When Instance State Changes
+  - Handling Registration Failures, Retries, and Process Restarts
+  - Detecting Stale Records After Abrupt Process Termination
+  - Stopping New Request Acceptance Before Deregistering or Shutting Down
+  - Coordinating Deregistration, Propagation Delay, and Connection Draining
+  - Verifying Lifecycle Behavior During Scale-Out, Scale-In, and Rolling Updates
+- level1: Service Health
+  level2:
+  - Distinguishing Process Liveness, Startup Completion, and Serving Readiness
+  - Active Probes, Heartbeats, and Passive Failure Observation from Live Traffic
+  - Choosing TCP, HTTP, or Application-Protocol Health Checks
+  - Designing Health Checks That Reflect True Request-Serving Readiness
+  - Configuring Check Intervals, Timeouts, and State-Transition Thresholds
+  - Preventing Status Flapping During Transient Errors or Network Jitter
+  - Avoiding Deep Dependency Checks That Trigger Cascading Instance Eviction
+  - Distinguishing Registry-Observed Health from Client-Side Reachability
+  - Limitations of Point-in-Time Health Checks and Delayed Health Data
+  - Defining Fallback Policy When All Endpoints Are Marked Unhealthy
+- level1: Lookup and Watching
+  level2:
+  - Translating Service Name Queries into Eligible Endpoint Sets
+  - Fetching Full Lists, Paginated Results, or Incremental Change Sets
+  - Comparing Polling, Long Polling, and Watch Mechanisms
+  - Using Resource Versions or Progress Tokens for Continuous Updates
+  - Resuming Watches After Disconnects or Missed Events
+  - Running Full Resynchronizations to Reconcile Client and Registry Drift
+  - Distinguishing Empty Results, Missing Services, and Query Failures
+  - Rate-Limiting Queries, Adding Jitter, and Preventing Thundering-Herd Refreshes
+- level1: Data Consistency
+  level2:
+  - Distinguishing Consistent Registry State from Updated Client Views
+  - Measuring Convergence Time from Instance Change to Connection Decision
+  - Strong Consistency, Eventual Consistency, and Scenario Requirements
+  - Availability vs. Freshness Trade-Offs During Network Partitions
+  - Role of Replication, Leaders, and Quorums Across Registry Engines
+  - Handling Stale Replica Reads and Out-of-Order Updates
+  - Detecting Split-Brain States and Conflicting Records Across Zones
+  - Defining Stale-Endpoint Tolerance Criteria Rather Than Assuming Instant Updates
+- level1: Caching and Freshness
+  level2:
+  - 'Caching Layers: Registry, Agent, Resolver, SDK, and Application'
+  - Choosing TTLs and Refresh Intervals Based on Instance Churn
+  - Handling Negative Caching and New Service Visibility Delay
+  - Distinguishing Address Caching from Reusing Connections to Old Endpoints
+  - Retaining Last-Known-Good Data When the Registry Is Unreachable
+  - Defining Maximum Staleness Bounds and When to Stop Serving Stale Data
+  - Reducing Refresh Load with Background Updates, Jitter, and Request Coalescing
+  - Measuring End-to-End Stale Endpoint Eviction Time Across All Cache Layers
+- level1: Load Balancing
+  level2:
+  - Separating Candidate Discovery from Per-Request Endpoint Selection
+  - Why Per-Connection vs. Per-Request Balancing Produces Different Distributions
+  - Applying Round-Robin, Random, or Weighted Algorithms in Client Balancing
+  - Filtering Endpoints by Health, Locality, and Compatibility Constraints
+  - Distinguishing DNS Response Ordering from Load-Balancing Algorithms
+  - Evaluating Session Affinity and Impact When Endpoints Disappear
+  - Spotting Load Skew Caused by Long-Lived Connections or Sticky Clients
+  - Coordinating Endpoint Lists with Temporary Outlier Ejection
+  - Scope of Discovery vs. Advanced Traffic-Management Policies
+- level1: Failure Resilience
+  level2:
+  - Distinguishing Registry, Resolution, Connection, and Target-Service Failures
+  - Setting Lookup and Service Call Timeouts Within an Overall Latency Budget
+  - Bounded Retries with Backoff to Avoid Registry Query Storms
+  - Choosing Stale Cache, Fallback Endpoints, or Fail-Closed on Discovery Errors
+  - Handling Cold Starts When No Prior Cache Exists
+  - Preventing Fallbacks from Routing Across Environments or Tenant Boundaries
+  - Limiting Blast Radius of Registry Outages on Existing Active Connections
+  - Evaluating Cross-Instance Retries for Non-Idempotent Operations
+- level1: DNS-Based Discovery
+  level2:
+  - Roles of A, AAAA, CNAME, and SRV Records in Finding Services
+  - Distinguishing Address Resolution from Port and Protocol Lookup
+  - Designing Service Domain Hierarchies and Internal DNS Boundaries
+  - TTL, Resolver Caching, and Endpoint Update Propagation Delay
+  - Distinguishing NXDOMAIN, Empty NODATA Answers, and DNS Server Errors
+  - Impact of Negative Caching When Newly Created Services Spin Up
+  - Limitations Around Health Signals, Metadata, and Push Updates over DNS
+  - Checking Address Ordering and Selection Behavior Across Client Libraries
+  - Auditing DNS Response Sizes and UDP-to-TCP Fallback Behavior
+  - Limits of DNS When Connections Outlive Record TTLs
+- level1: Kubernetes Services
+  level2:
+  - Relationship Among Pods, Services, Selectors, and Endpoint Sets
+  - How ClusterIP Provides a Stable Virtual Service Address
+  - Distinguishing Service Name Resolution from Traffic Forwarding to Pods
+  - Choosing Services With Selectors vs. Selectorless Services
+  - Headless Services and Returning Pod Endpoint Addresses Directly to Clients
+  - ExternalName as a DNS Alias and Application-Level Limitations
+  - Distinguishing Internal Discovery from Exposure via NodePort or LoadBalancer
+  - Managing port, targetPort, and Named Ports
+  - Platform vs. Client Responsibilities When Pods Are Replaced
+- level1: EndpointSlice
+  level2:
+  - Role of EndpointSlice in Representing Service Endpoint Sets
+  - How Services, EndpointSlices, Pods, and Controllers Connect
+  - Merging Endpoints Across Multiple Slices and Handling Duplicate Addresses
+  - Reading Addresses, Ports, Address Types, and Topology Metadata
+  - Distinguishing ready, serving, and terminating Endpoint Conditions
+  - Impact of publishNotReadyAddresses on Endpoint Publication
+  - Watching EndpointSlice Changes and Resynchronizing After Interruptions
+  - Manually Managing Endpoints for Selectorless Services
+  - Measuring Delay from Readiness Changes to Clients or the Data Plane
+  - Verifying EndpointSlice APIs and Feature Support Across Kubernetes Versions
+- level1: DNS in Kubernetes
+  level2:
+  - Service Naming Structure by Namespace and Cluster Domain
+  - Distinguishing Short Names, Relative Names, and Fully Qualified Domain Names
+  - DNS Records for Standard ClusterIP Services vs. Headless Services
+  - Querying SRV Records for Named Ports When Applications Support Them
+  - Relationship Among StatefulSets, Stable Hostnames, and Headless Services
+  - Effects of Search Domains, ndots, and Pod DNS Policies
+  - Isolating CoreDNS Issues, Pod Resolver Behavior, and Client-Side Caches
+  - Testing Cross-Namespace Resolution and External DNS Forwarding
+- level1: Consul
+  level2:
+  - Roles of Servers, Agents, and the Service Catalog in Discovery
+  - Registering Service Names, Instances, Addresses, Ports, and Metadata
+  - Attaching Health Checks and Filtering Instances by Health Status
+  - Discovering Services via DNS and Health Query HTTP APIs
+  - Distinguishing Raw Catalog Data from Traffic-Eligible Healthy Endpoints
+  - Watching Changes with Blocking Queries and Handling Resynchronization
+  - Controlling Caching, Query Consistency Modes, and Stale Reads
+  - Managing Deregistration, Critical Instances, and Zombie Reaping
+  - Enforcing Read/Write ACLs and Datacenter Boundaries per Deployment
+- level1: Eureka
+  level2:
+  - Roles of Eureka Server, Eureka Client, and Client-Side Registry Copies
+  - Registering Service IDs, Instance IDs, and Reachable Endpoints
+  - Distinguishing Lease Renewal Heartbeats from Application Readiness Checks
+  - Fetching Registry Deltas and Understanding Client Refresh Latency
+  - Instance Status Transitions and Integration with Spring Boot Lifecycle
+  - Handling Lease Expiration, Server Eviction, and Self-Preservation Mode
+  - Deploying Peer-Replicated Servers and Assessing Split-Brain Behavior
+  - Distinguishing Eureka Discovery from Client-Side Load Balancing
+  - Checking Security Configs, Server URLs, and Version Compatibility
+- level1: Other Platforms
+  level2:
+  - Using etcd as a Registry Foundation with Leases and Watches
+  - Using ZooKeeper with Ephemeral Nodes, Sessions, and Change Watches
+  - Evaluating Discovery Logic You Must Build Yourself on Generic Key-Value Stores
+  - Discovery Provided by Container Orchestrators or VM Infrastructure
+  - Managed Cloud Discovery Services and Integrated Cloud DNS or APIs
+  - Evaluating Query Limits, Regional Scope, and Access Control Models
+  - Avoiding Treating Every Registry as Having Identical Consistency or Records
+- level1: Java and Spring
+  level2:
+  - Roles of DiscoveryClient, ReactiveDiscoveryClient, and ServiceInstance
+  - Distinguishing Registry Queries from Registration via ServiceRegistry
+  - Selecting Platform Implementations and Managing Versions with Compatible BOMs
+  - Configuring Application Names, Instance IDs, and Advertised Addresses
+  - Integrating Spring Cloud LoadBalancer to Select Instances by Service Name
+  - Applying Discovery to Synchronous and Reactive HTTP Clients
+  - Controlling Auto-Registration and Application Startup Ordering
+  - Auditing JVM DNS Caching Alongside Discovery Client Caches
+  - Testing Implementation Swaps or Static Instance Lists in Test Environments
+- level1: HTTP and gRPC
+  level2:
+  - Binding Service Names to Authority, Port, and Protocol at Client Construction
+  - HTTP Connection Pools and Connections Persisting to Retired Endpoints
+  - Impact of HTTP/2 and Multiplexed Connections on Traffic Distribution
+  - Role of gRPC NameResolver in Returning Resolved Address Sets
+  - Coordinating NameResolver with gRPC Load-Balancing Policies
+  - Watching Endpoint Updates and Managing Channel and Subchannel Lifecycles
+  - Distinguishing Discovery Failures from TLS, Host Header, or SNI Mismatches
+  - Testing Refresh Behavior When Endpoints Are Removed or Connections Fail
+- level1: Networking and Addressing
+  level2:
+  - Distinguishing Bind Address, Advertised Address, and Client-Target Address
+  - Registering Correct Endpoints Behind NAT, Proxies, or Port Mapping
+  - Cross-Boundary Discovery Across Hosts, Containers, and External Networks
+  - Handling Multi-Homed Hosts, IPv4, IPv6, and Dual-Stack Environments
+  - Distinguishing Successful Resolution from Network Reachability and Policy Allowance
+  - Auditing Firewalls, NetworkPolicies, and Access Rules Across Client Groups
+  - Avoiding Advertising localhost, Unreachable Internal IPs, or Non-Listening Ports
+- level1: Proxies and Service Mesh
+  level2:
+  - Role of Reverse Proxies and Gateways in Server-Side Discovery
+  - How Proxies Fetch and Update Upstream Pools from Discovery Sources
+  - Distinguishing Discovery Endpoint Data from Proxy Routing Rules
+  - Roles of the Control Plane and Data Plane in a Service Mesh
+  - Overview of xDS and Dynamic Endpoint Configuration Distribution
+  - Evaluating Config Caches and Behavior When the Control Plane Disconnects
+  - Identifying When Apps Can Use Service Names Without Dedicated Registry SDKs
+- level1: Metadata and Selection
+  level2:
+  - Classifying Descriptive Metadata, Routing Metadata, and Health Signals
+  - Selecting Instances by Protocol Version or Compatibility Attributes
+  - Filtering by Environment, Namespace, and Owning Team
+  - Preferring Same-Zone Endpoints While Retaining Cross-Zone Fallback
+  - Coordinating Discovery with Canary or Blue-Green Deployments
+  - Controlling Traffic Weights, Maintenance Mode, and Connection Draining States
+  - Handling Missing Metadata or Unrecognized Attribute Values
+  - Distinguishing Self-Reported Service Labels from Verified Platform Claims
+- level1: Multi-Region Deployments
+  level2:
+  - Scoping Discovery Across Clusters, Availability Zones, and Regions
+  - Choosing Local Discovery, Federated Registries, or Cross-Region Queries
+  - Distinguishing Catalog Replication from Cross-Region Data-Plane Connectivity
+  - Defining Failover Ordering and Cross-Region Spillover Criteria
+  - Handling Name Collisions, Duplicate Instance IDs, and Environment Isolation
+  - Evaluating Convergence Delay and Health Accuracy from Remote Regions
+  - Preventing Mass Failover from Overloading Remaining Healthy Regions
+  - Verifying Behavior During Inter-Region Partitioning and Recovery
+- level1: Discovery Security
+  level2:
+  - Authenticating Registrars, Consumers, and Registry Administrators
+  - Authorizing Read, Register, Update, and Deregister Operations by Scope
+  - Preventing Service Spoofing and Unauthorized Endpoint Hijacking
+  - Securing Registry Connections with TLS and Certificate Verification
+  - Managing Tokens, Certificates, and Credential Rotation Windows
+  - Isolating Namespaces and Access Permissions Across Environments or Tenants
+  - Validating Advertised Addresses, Metadata, and Registry API Inputs
+  - Restricting Service Enumeration and Internal Topology Exposure
+  - Logging Audit Trails for Catalog Changes Without Leaking Secrets
+- level1: Observing Discovery
+  level2:
+  - Measuring Lookup Latency, Error Rates, and Empty-Result Rates
+  - Tracking Instance Counts, Health States, and Endpoint Churn Rates
+  - Measuring Registration, Convergence, and Stale-Endpoint Eviction Times
+  - Tracking Cache Age, Failed Refreshes, and Clients Using Stale Views
+  - Monitoring Heartbeats, Expired Leases, and Flapping Health Checks
+  - Correlating Registry Changes with Application Connection Errors
+  - Distinguishing a Healthy Registry from End-to-End Service Call Health
+  - Designing Correlated Logs for Registrations, Endpoint Updates, and Selection
+  - Building Dashboards, Alerts, and SLIs for Service Discovery
+- level1: Testing Discovery
+  level2:
+  - Setting Up Multi-Instance Environments with Controlled Endpoint Changes
+  - Testing Registration, Querying, Renewal, Deregistration, and Re-Registration
+  - Testing Non-Existent Services, Empty Pools, and Invalid Metadata
+  - Measuring Propagation Delay Across Registry, Resolver, and Client
+  - Simulating Abrupt Crashes, Missed Heartbeats, and Flapping Health Checks
+  - Simulating Registry Loss, Quorum Loss, or Network Partitions per Platform
+  - Simulating Dropped Watches, Duplicate Events, and Full Resynchronization
+  - Testing Long-Lived Connections During Scale-Out and Endpoint Removal
+  - Testing Access Controls, Spoofed Registrations, and Cross-Environment Scope
+  - Load-Testing Client Startup Storms and Rapid Instance Churn
+- level1: Registry Operations
+  level2:
+  - Designing High Availability According to Your Chosen Registry Architecture
+  - Sizing Service Counts, Instance Counts, Client Counts, and Query Load
+  - Controlling Heartbeat, Watch, and Full-Catalog Snapshot Overhead
+  - Managing Rolling Upgrades and Maintenance of Registry Nodes
+  - Backing Up, Restoring, and Assessing Stale Data After Registry Recovery
+  - Upgrading Servers, Agents, and Clients Using Compatibility Matrices
+  - Rotating Certificates, Tokens, and Configs Without Disrupting Discovery
+  - Cleaning Up Orphaned Records, Bad Endpoints, and Corrupt State
+  - Preparing Runbooks for Registry Outages, DNS Failures, and Missing Services
+- level1: Selection and Migration
+  level2:
+  - Assessing Needs by Deployment Environment, Protocols, and Instance Churn
+  - Comparing DNS, Platform-Native Discovery, and Dedicated Registries
+  - Evaluating Freshness, Endpoint Health, Metadata, and Watch Capabilities
+  - Assessing Operational Overhead, Platform Limits, and SDK Coupling
+  - Recognizing When an External Registry Adds Unnecessary Complexity
+  - Migrating Incrementally from Static Addresses to Logical Service Names
+  - Running Dual Discovery Sources in Parallel and Resolving Conflicts
+  - Preserving Naming, Metadata, and Client Semantics Across Platform Changes
+  - Defining Cutover, Rollback, and Decommissioning Criteria for Legacy Registries
+- level1: Capstone Practice
+  level2:
+  - Build a Client Calling Services by Logical Name Across Dynamic Instances
+  - Compare Client-Side, Proxy-Based, and DNS-Based Service Discovery
+  - Register Services in Consul and Observe Health-State Transitions
+  - Integrate Eureka with Spring Cloud DiscoveryClient and LoadBalancer
+  - Discover Standard ClusterIP Services and Headless Services in Kubernetes
+  - Watch EndpointSlice Updates as Pod Readiness Changes or Pods Terminate
+  - Measure How DNS Caches and Connection Pools Delay Stale-Endpoint Eviction
+  - Simulate Registry Disconnects, Stale Caching, and Fallback Policies
+  - Troubleshoot Faults Caused by Wrong Advertised IPs, Namespaces, or Certs
+  - Deliver a Lifecycle Test Suite, Discovery Dashboard, and Ops Runbook

@@ -1,0 +1,365 @@
+menu:
+- level1: Big Picture
+  level2:
+  - What LDAP is and why it fits hierarchical directory data
+  - How directory services, entries, attributes, and object classes relate
+  - Which JNDI pain points Spring LDAP solves
+  - Roles of ContextSource, LdapTemplate, and object mapping
+  - Distinguishing LDAP from relational databases and authentication systems
+  - Reading directory data, modifying entries, and searching subtrees
+  - Boundaries among Spring LDAP core, Spring Data LDAP, and Spring Security LDAP
+  - Learning roadmap from DNs and filters to operating directory integrations
+- level1: LDAP Fundamentals
+  level2:
+  - Directory Information Tree (DIT) and hierarchical tree structure
+  - Entries, Distinguished Names (DN), and Relative Distinguished Names (RDN)
+  - Attributes, attribute values, and multi-valued attributes
+  - Object classes and required versus optional attributes
+  - Schemas, syntaxes, matching rules, and data validity rules
+  - Root DSE, naming contexts, and base DNs
+  - Leaf entries, container entries, and branches in the DIT
+  - Aliases, referrals, and local data versus referenced entries
+- level1: DNs and Names
+  level2:
+  - Multi-component DN structure and RDN ordering
+  - Escaping special characters inside DNs
+  - Distinguishing RDN delimiter commas from commas inside values
+  - Case sensitivity, whitespace, and DN comparison rules
+  - LdapName and Rdn in Java
+  - Constructing DNs with builders instead of manual string concatenation
+  - Relative DNs with respect to the base context
+  - Renaming entries and changing RDN components
+  - Validating DNs before bind, lookup, or delete calls
+- level1: Attributes and Schema
+  level2:
+  - Single-valued and multi-valued attributes
+  - Mandatory attributes required by object classes
+  - Binary attributes and handling byte array payloads
+  - Operational attributes versus business user attributes
+  - Attribute aliases, display names, and canonical identifiers
+  - Schema violations when adding or modifying entries
+  - Case-insensitive attribute names and matching rules
+  - Selecting returning attributes to reduce payload size
+  - Aligning LDAP schemas with Java domain models
+- level1: LDAP Filters
+  level2:
+  - Search filters and LDAP filter expression syntax
+  - Equality, presence, and substring filters
+  - AND, OR, and NOT filter combinations
+  - Greater-than-or-equal and less-than-or-equal filters
+  - Escaping user-supplied values inside filters
+  - Wildcards, substring matching, and search indexing cost
+  - Filtering on multi-valued attributes
+  - Distinguishing server-side filters from in-memory Java filtering after read
+  - Never building filter strings from unencoded user input
+- level1: Search Scope
+  level2:
+  - Base-object search targeting the base entry itself
+  - One-level search covering immediate children
+  - Subtree search covering the entire branch underneath
+  - Search bases relative to the configured context source
+  - SearchControls and selecting the search scope
+  - Bounding result counts and search time limits
+  - Selecting returned attributes in search operations
+  - Distinguishing client-side limits from server-enforced limits
+  - Assessing search scope before querying large DITs
+- level1: JNDI and Spring
+  level2:
+  - DirContext, InitialDirContext, and core JNDI interfaces
+  - Why raw JNDI APIs are cumbersome directly in applications
+  - How ContextSource creates and manages LDAP connections
+  - LdapContextSource and configuring URL, base, user, and password
+  - BaseLdapPathContextSource and base-path-relative operations
+  - ObjectFactory and directory object conversion
+  - JNDI exceptions versus Spring LDAP's exception hierarchy
+  - Closing contexts properly and managing resource lifecycles
+  - Separating directory configuration from domain business logic
+- level1: Configuring ContextSource
+  level2:
+  - Server URLs, base DNs, and base packages
+  - Bind DN, bind password, and authenticating context creation
+  - Anonymous binds and when they are permitted
+  - Default context factory and required classpath setup
+  - ContextSource proxies and lazy context acquisition
+  - Multiple LDAP servers and failover configuration
+  - Separating read-only contexts from write-capable contexts
+  - Externalized configuration and secret management
+  - Detecting connectivity and configuration errors at startup
+- level1: LdapTemplate
+  level2:
+  - Role of LdapTemplate in Spring LDAP
+  - Looking up entries by DN
+  - Searching entries using queries or filters
+  - Bind, rebind, and unbind operations
+  - Renaming entries and changing DNs
+  - Modifying attributes with ModificationItem
+  - Listing child contexts and reading entry names
+  - Authenticating users and comparing attributes
+  - Callback APIs when lower-level control is required
+  - Selecting template operations matching business contracts
+- level1: Query Builder
+  level2:
+  - LdapQuery and declarative query specification
+  - LdapQueryBuilder with base, scope, and returned attributes
+  - Combining conditions with where, and, and or
+  - Criteria for equality and attribute matching
+  - Using like, is, gte, and lte predicates
+  - Custom expressions via hardcoded filters
+  - Query builders and automatic value escaping
+  - Comparing query builders against raw string filters
+  - Inspecting built queries to verify scope and conditions
+- level1: Result Mapping
+  level2:
+  - ContextMapper and mapping entries to domain objects
+  - AttributesMapper and mapping raw Attributes
+  - NameClassPairMapper and search result entries
+  - DirContextOperations and DirContextAdapter
+  - AbstractContextMapper and the template method pattern
+  - Reading both DNs and attributes during mapping
+  - Handling missing attributes and multi-valued attributes
+  - Mapping binary attributes and null values
+  - Separating directory mapping from business rules
+- level1: DirContextAdapter
+  level2:
+  - How DirContextAdapter tracks DNs and attribute modifications
+  - getStringAttribute and reading single-valued attributes
+  - getStringAttributes and reading multi-valued attributes
+  - Setting values with setAttributeValue and setAttributeValues
+  - Modifying values with addAttributeValue, removeAttributeValue, and replaceAttributeValue
+  - ModificationItem lists generated from adapter changes
+  - Preserving unmodified attributes during updates
+  - Distinguishing adapter mapping from DTO mapping
+  - Testing adapter state prior to committing updates
+- level1: Binding and Creating Entries
+  level2:
+  - Preparing new DNs and required object classes
+  - Binding entries using Attributes
+  - Binding entries using DirContextAdapter
+  - Populating mandatory attributes before bind
+  - Binding child entries after creating parent containers
+  - Existing entries and NameAlreadyBoundException errors
+  - Generated attributes and server-side defaults
+  - Validating input data before creating entries
+  - Idempotent creation patterns and retry handling
+- level1: Modifying and Deleting
+  level2:
+  - ModifyAttributes and the three core modification kinds
+  - ADD_ATTRIBUTE, REPLACE_ATTRIBUTE, and REMOVE_ATTRIBUTE
+  - Updating multi-valued attributes without wiping sibling values
+  - Deleting leaf entries versus branches with child entries
+  - Recursive subtree deletion and LDAP server limits
+  - Handling nonexistent entries cleanly
+  - Preconditions before updating or deleting entries
+  - Reading entries back after modification to verify state
+  - Ensuring failed operations do not leave partial state
+- level1: Renaming and Moving
+  level2:
+  - Renaming an entry with a new RDN
+  - Keeping versus removing the old RDN attribute value
+  - Moving an entry under a different parent DN
+  - Distinguishing rename operations from attribute updates
+  - Changing parents and required directory permissions
+  - DNs containing multi-valued RDNs
+  - Impact of referrals and server capabilities
+  - Checking conflicts when the target DN already exists
+  - Designing safe, traceable rename APIs
+- level1: Advanced Search
+  level2:
+  - SearchControls and key search parameters
+  - Search result iteration and callback handlers
+  - Streaming large result sets instead of buffering full lists
+  - Paged results controls for LDAP pagination
+  - Sort controls and server-side sorting
+  - Virtual list views and server support requirements
+  - Count limits, time limits, and size limits
+  - Search continuations, referrals, and partial results
+  - Choosing search strategies by DIT size
+- level1: Pagination and Sorting
+  level2:
+  - PagedResultsDirContextProcessor and pagination cookies
+  - Preserving the cookie accurately across all pages
+  - Page sizes and server-enforced page limits
+  - Avoiding SQL-style offset pagination on LDAP subtrees
+  - SortControlDirContextProcessor and sort keys
+  - Matching rules applied when sorting attributes
+  - Lack of ordering guarantees when servers lack sort support
+  - Detecting end of pagination and cleaning up cookies
+  - Testing for missing, duplicate, or mutated entries across pages
+- level1: Resolvers and Accessors
+  level2:
+  - PropertyAccessor in mapping and expression evaluation
+  - Using DirContextAdapter as a property source
+  - MethodResolver when invoking custom logic
+  - NameAwareAttributeMapper and DN-aware mapping
+  - Custom ContextMapper implementations for domain models
+  - Registering resolvers in the appropriate context
+  - Restricting read and write access on accessors
+  - Distinguishing Spring LDAP accessors from SpEL accessors
+  - Testing resolvers when attributes are missing or mistyped
+- level1: ODM
+  level2:
+  - What Object Directory Mapping (ODM) is
+  - '@Entry and object classes of a domain object'
+  - '@Id and the object DN'
+  - '@Attribute and LDAP attribute names'
+  - '@DnAttribute and DN components'
+  - '@Transient and attributes not persisted in the directory'
+  - '@Transient annotation for derived properties'
+  - Mapping lists, sets, and multi-valued attributes
+  - Limitations of ODM compared to manual mapping
+- level1: ODM Operations
+  level2:
+  - Reading objects via LdapTemplate and ODM mapping
+  - Searching domain objects with LdapQuery
+  - Creating objects and binding entries
+  - Updating objects and detecting attribute diffs
+  - Deleting objects and verifying DNs
+  - Translating between object models and directory models
+  - Handling object classes when domain types use inheritance
+  - Domain objects missing mandatory directory attributes
+  - Testing object lifecycles against the directory
+- level1: Repositories
+  level2:
+  - Spring Data LDAP repositories and their relationship to Spring LDAP core
+  - CrudRepository for LDAP entities
+  - Repository query method naming conventions
+  - Finding by attributes and derived query limitations
+  - Custom repository fragments when query methods fall short
+  - Repository pagination and server limits
+  - Transaction boundaries in repository operations
+  - Avoiding hiding search scope inside repository abstractions
+  - When to choose LdapTemplate over repositories
+- level1: Authentication
+  level2:
+  - How LDAP bind authentication works
+  - User DN patterns versus searching for a DN before binding
+  - Searching users with injection-safe filters
+  - Password compare versus bind authentication
+  - Pre-auth anonymous searches and associated security risks
+  - Dedicated admin bind DNs with least-privilege search permissions
+  - Handling passwords without logging credentials
+  - Distinguishing authentication from authorization
+  - Integrating Spring LDAP with Spring Security LDAP
+- level1: TLS and Connection Security
+  level2:
+  - Unencrypted LDAP and credential exposure risks
+  - LDAPS versus StartTLS
+  - Truststores, certificate chains, and hostname verification
+  - Configuring TLS inside ContextSource
+  - Verifying server certificates on directory connections
+  - External TLS authentication strategies
+  - Never disabling certificate validation as a temporary fix
+  - Certificate and bind-secret rotation workflows
+  - Testing TLS connections in production-like environments
+- level1: Pooling
+  level2:
+  - Why LDAP context pooling reduces connection overhead
+  - PoolingContextSource and context lifecycles
+  - Pool sizing, idle contexts, and connection validation
+  - Invalidating contexts that cannot be reused after errors
+  - Pooling with per-user authentication
+  - Risks of retaining user credentials inside pooled contexts
+  - Preventing closed contexts from returning to the pool
+  - Benchmarking pooling impact before and after configuration
+  - Diagnosing connection leaks and pool exhaustion under load
+- level1: Transactions
+  level2:
+  - How LDAP transactional capabilities differ from relational databases
+  - ContextSourceTransactionManager and transaction boundaries
+  - Enlisting LDAP operations into a single transaction
+  - Rolling back across multiple modifications in one workflow
+  - Compensating transactions when servers lack full rollback support
+  - Transaction synchronization with Spring
+  - Consistency limits across multiple LDAP servers
+  - Never promising atomicity beyond directory server capabilities
+  - Testing failures mid-way through bind, modify, and delete sequences
+- level1: Exceptions
+  level2:
+  - NamingException and common LDAP error categories
+  - DataAccessException hierarchy in Spring LDAP
+  - AuthenticationException, InvalidDataAccessApiUsageException, and bind failures
+  - NameNotFoundException and missing entries
+  - NameAlreadyBoundException and creation conflicts
+  - AttributeInUseException and schema violations
+  - CommunicationException, timeouts, and network failures
+  - PartialResultException, referrals, and incomplete search results
+  - Capturing DN, filter, and operation context in error logs
+- level1: Validation
+  level2:
+  - Validating DNs and attributes before calling the directory server
+  - Checking object classes and mandatory attributes
+  - Business input validation versus directory schema validation
+  - Distinguishing caller input errors from directory server errors
+  - Never relying on filter escaping as full input validation
+  - Validating multi-valued attributes and size limits
+  - Checking character encoding and binary attribute payloads
+  - Returning contract-compliant errors without leaking LDAP topology
+  - Testing boundary values and special characters
+- level1: Testing
+  level2:
+  - Testing mappers without a live directory server
+  - Testing LdapTemplate with mocked context sources
+  - Embedded LDAP servers for integration testing
+  - UnboundID and LDAP-compliant test servers
+  - Seeding DIT structures and test data per scenario
+  - Testing search scopes, filters, and DNs
+  - Testing bind, modify, rename, and delete operations
+  - Testing authentication and access permissions
+  - Testing TLS, timeouts, referrals, and network faults
+  - Cleaning up test entries and isolating parallel tests
+- level1: Debugging
+  level2:
+  - Checking DNs, base DNs, and search scopes when queries fail
+  - Logging encoded filters while redacting sensitive values
+  - Isolating failures across ContextSource, template, and mappers
+  - Checking returned attributes versus requested attributes
+  - Diagnosing schema errors using object classes and server logs
+  - Diagnosing missing entries caused by wrong base or scope
+  - Diagnosing syntactically valid filters with flawed logic
+  - Distinguishing mapping failures from search failures
+  - Building minimal DITs to reproduce bugs deterministically
+- level1: Performance
+  level2:
+  - Cost of bind, search, and context creation operations
+  - Choosing selective base DNs and indexed search filters
+  - Reducing unnecessary returned attributes
+  - Bounding result counts and paginating large queries
+  - Connection pooling and context reuse
+  - Streaming callback mappers versus buffering entire result lists
+  - LDAP server attribute indexing and query latency impact
+  - Measuring latency, throughput, and error rates
+  - Never optimizing by disabling security checks or correctness guards
+- level1: Operations
+  level2:
+  - LDAP connectivity health checks and least-privilege checks
+  - Connect, read, and response timeouts
+  - Conditional retries for transient network errors
+  - Backoff and load shedding to protect directory servers
+  - Metrics for search, bind, modify, and pool health
+  - Tracing requests across services and LDAP operations
+  - Redacting DNs, filters, and credentials in logs
+  - Rotating TLS certificates and bind passwords
+  - Runbooks for LDAP unavailable or schema mismatch incidents
+- level1: Application Design
+  level2:
+  - Separating LDAP gateways from domain services
+  - Choosing aggregates and data boundaries when backed by directories
+  - Translating DNs and attributes inside one explicit boundary layer
+  - Preventing NamingException from leaking into business APIs
+  - Designing idempotent commands for bind and modify operations
+  - Controlling directory data caching and expiration TTLs
+  - Synchronizing LDAP data with external systems
+  - Handling eventual consistency and external directory mutations
+  - Documenting LDAP server capabilities in integration contracts
+- level1: Hands-On Practice
+  level2:
+  - Configuring ContextSource with a base DN and bind account
+  - Searching users with LdapQueryBuilder and mapping domain objects
+  - Creating entries with object classes and mandatory attributes
+  - Updating multi-valued attributes using DirContextAdapter
+  - Renaming and moving entries safely
+  - Paginating subtree searches with server-side controls
+  - Applying ODM and repositories to a directory contact model
+  - Writing integration tests with an isolated LDAP server
+  - Adding TLS, pooling, timeouts, and operational metrics
+  - 'Complete dossier: DIT model, queries, security, testing, and operations'

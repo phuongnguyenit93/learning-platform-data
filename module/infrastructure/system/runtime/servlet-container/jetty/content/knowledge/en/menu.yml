@@ -1,0 +1,357 @@
+menu:
+- level1: Jetty Overview
+  level2:
+  - What is Eclipse Jetty and its role in Java applications
+  - HTTP server, Servlet container, and limits vs. full application servers
+  - Why Jetty fits embedded applications and web services
+  - Distinguishing Jetty Core, Servlet environments, and Jetty HttpClient
+  - Big picture from network connections to application handler code
+  - Standalone deployment vs. embedding inside an application process
+  - 'Core terms: Server, Connector, Handler, context, and web application'
+  - Prerequisites and learning path from a minimal server to operations
+- level1: Versions and Dependencies
+  level2:
+  - Reading the Jetty, JDK, Servlet, and Jakarta EE compatibility matrix
+  - Distinguishing Jetty 9, 10, 11, 12.0, and 12.1 when reading docs
+  - Distinguishing javax.servlet from jakarta.servlet namespaces
+  - ee8, ee9, ee10, and ee11 environments and version support scopes
+  - Selecting the right artifact coordinates and packages for your app
+  - Aligning dependency versions with the Jetty BOM or framework BOM
+  - Container-provided Servlet APIs vs. application-bundled libraries
+  - Checking support lifecycles, patches, and release notes before upgrading
+  - Avoiding mixing examples, APIs, and configs across Jetty major lines
+- level1: Core Architecture
+  level2:
+  - Server and the component graph of a Jetty instance
+  - Connector, ConnectionFactory, Connection, and EndPoint
+  - Acceptors, selectors, and application execution threads
+  - The Handler tree and request delegation across components
+  - ContextHandler, ServletContextHandler, and WebAppContext
+  - QueuedThreadPool, Scheduler, and ByteBufferPool
+  - Roles of Request, Response, Content, and Callback in Jetty Core
+  - Boundary between the Servlet-agnostic HTTP core and Servlet layers
+  - Tracing a request through connector, handler, servlet, and response
+- level1: Server Lifecycle
+  level2:
+  - 'The LifeCycle model: starting, started, stopping, stopped, and failed'
+  - ContainerLifeCycle and parent-child bean management
+  - Resource ownership and managed vs. unmanaged components
+  - Configuration, startup, and shutdown ordering of dependent beans
+  - Roles of Server.start(), join(), stop(), and destroy()
+  - Handling startup failures and releasing allocated resources
+  - Graceful shutdown and draining in-flight requests
+  - Shutdown hooks and lifecycle integration with processes or frameworks
+  - Checking for thread, port, and resource leaks after server stop
+- level1: Standalone Jetty
+  level2:
+  - Installing the distribution and verifying the Java environment
+  - Separating immutable JETTY_HOME from configurable JETTY_BASE
+  - Initializing a minimal JETTY_BASE and enabling HTTP
+  - Role of start.jar and assembling the JVM launch command
+  - 'Directory layout: start.d, etc, resources, lib, modules, and webapps'
+  - Inspecting enabled modules, classpath, and effective config before start
+  - Configuring listen address, ports, directories, and runtime properties
+  - Running multiple Jetty instances from a single shared distribution
+  - Development-oriented setups vs. production deployment configurations
+- level1: Modules and Configuration
+  level2:
+  - What Jetty modules are vs. Maven/Gradle dependencies or JPMS modules
+  - Structure of .mod files and module dependency graphs
+  - Enabling modules temporarily vs. persisting with --add-modules
+  - start.d/*.ini files and passing or overriding properties
+  - Precedence across CLI flags, JETTY_BASE, and JETTY_HOME
+  - Jetty XML syntax for instantiating, referencing, and wiring beans
+  - Selecting Servlet, deployment, and protocol modules for your environment
+  - Creating custom modules in JETTY_BASE without editing JETTY_HOME
+  - Managing external libraries, config resources, and sensitive properties
+- level1: Embedded Jetty
+  level2:
+  - Building a minimal HTTP server using Java and Jetty libraries
+  - Initializing Server with an explicit thread pool and owned resources
+  - Creating a ServerConnector and reading the bound ephemeral port
+  - Assembling the Handler tree in code instead of start.jar
+  - Registering contexts, servlets, filters, and listeners via API
+  - Embedding a WAR application with WebAppContext
+  - Separating Jetty bootstrap configuration from business logic
+  - Packaging self-contained runnable apps and managing runtime deps
+  - Coordinating startup, readiness checks, and embedded server shutdown
+- level1: Connectors and HTTP
+  level2:
+  - ServerConnector and the boundary between sockets and HTTP parsing
+  - Designing ConnectionFactory chains per protocol
+  - HttpConfiguration and tuning HTTP protocol attributes
+  - Configuring HTTP/1.1 and managing persistent connections
+  - HTTP/2 multiplexing and concurrent stream limits
+  - HTTP/3, QUIC, and native library requirements by version and OS
+  - ALPN and protocol negotiation over TLS connections
+  - Configuring multiple connectors for public and admin ports
+  - Idle timeouts, accept queues, and connection limits
+  - HTTP compliance, URI normalization, and rejecting malformed requests
+- level1: TLS and Proxies
+  level2:
+  - Configuring HTTPS with SslContextFactory.Server
+  - Keystores, truststores, certificate chains, and hostnames
+  - Selecting TLS protocols, cipher suites, and certificate reloading
+  - Mutual TLS authentication when verifying client certificates
+  - Terminating TLS at Jetty vs. terminating at a reverse proxy
+  - ForwardedRequestCustomizer and preserving original protocol and client IP
+  - Defining trusted proxies and preventing forwarded header spoofing
+  - Scheme, host, port, and impacts on redirects, cookies, and URLs
+  - PROXY protocol and requirements on dedicated connectors
+  - Aligning timeouts, request sizes, and connections between proxy and Jetty
+- level1: Handler Tree
+  level2:
+  - The Handler.handle(Request, Response, Callback) contract in Jetty 12
+  - Acceptance vs. rejection semantics via true/false return values
+  - Responsibility to complete the Callback when handling a request
+  - Handler.Abstract and declaring blocking vs. non-blocking invocation
+  - Handler.Wrapper for intercepting requests, responses, and callbacks
+  - Handler.Sequence and ordered handler selection
+  - ContextHandlerCollection and routing across multiple contexts
+  - PathMappingsHandler and path-based request dispatch
+  - Ordering handlers for logging, security, compression, and app logic
+  - Static vs. runtime-mutable handler trees and execution impact
+  - Handling not-found resources, errors, and request completion
+- level1: Requests and Responses
+  level2:
+  - Reading HTTP method, HttpURI, headers, and remote address from Request
+  - Context path vs. path-in-context vs. query string
+  - Accessing query params, cookies, forms, and request attributes properly
+  - Setting response status, headers, cookies, and body content
+  - When a response commits and limits on mutations afterward
+  - Character encoding, content types, and response representations
+  - Redirects, error responses, and conditional HTTP requests
+  - Tracking request completion to release application resources
+  - Handling client disconnects and mid-response write failures
+  - Jetty Core Request/Response vs. HttpServletRequest/HttpServletResponse
+- level1: Content and Callbacks
+  level2:
+  - Content.Source, Content.Sink, and Content.Chunk model
+  - Streaming content chunk by chunk instead of buffering all in memory
+  - Request.read(), Request.demand(), and callback invocation rules
+  - Distinguishing no data available, last chunk, and error chunks
+  - Chunk ownership, retaining, and releasing content buffers
+  - Writing responses asynchronously and awaiting prior write callbacks
+  - Completing success or failure callbacks exactly once
+  - Backpressure when consumers or downstream writers are slow
+  - Coordinating multiple async steps without dropping request completion
+  - Handling timeouts, cancellations, and errors during active I/O
+- level1: Servlet Container
+  level2:
+  - Role of the Servlet environment layer in Jetty
+  - ServletContextHandler and enabling session and security support
+  - Registering Servlets with ServletHolder and URL mappings
+  - Registering Filters and scoping them by DispatcherType
+  - Listeners for application, request, and session lifecycle events
+  - Servlet initialization, load-on-startup, and init parameters
+  - Default, path, extension mappings, and matching precedence
+  - Forward, include, error dispatches vs. HTTP redirects
+  - Combining programmatic config, web.xml, and annotations in order
+  - Thread safety when concurrent requests share a Servlet or Filter
+  - Boundary between Jetty responsibilities and higher-level web frameworks
+- level1: WAR Packaging and Deployment
+  level2:
+  - WAR layout with WEB-INF/classes, WEB-INF/lib, and web.xml
+  - WebAppContext and web application initialization steps
+  - Context paths, virtual hosts, and hosting multiple apps on one Server
+  - Deploying packed WAR archives vs. exploded directories
+  - Selecting the eeN-deploy module matching your Servlet environment
+  - Application scanning and deployment across Jetty version lines
+  - Jetty context XML, deploy properties, and externalizing config
+  - Temporary directories, WAR extraction, and required write permissions
+  - Starting, stopping, redeploying, and risks of hot-swapping live files
+  - Multi-environment deployment vs. OS-process-level isolation
+- level1: Classloading and Resources
+  level2:
+  - WebAppClassLoader and its relationship to the server classloader
+  - WEB-INF/classes, WEB-INF/lib, and classloading delegation order
+  - Protected classes that web applications cannot override
+  - Hidden classes hiding internal container implementation classes
+  - Shared server libraries vs. per-application bundled libraries
+  - Causes of ClassNotFoundException, NoClassDefFoundError, and LinkageError
+  - Annotation scanning, ServletContainerInitializer, and JAR scan scope
+  - Classloader leaks on redeploy from lingering threads or caches
+  - Resource ownership and closing open resources on app shutdown
+- level1: Threads and I/O
+  level2:
+  - Roles of acceptors, selectors, and application worker tasks
+  - QueuedThreadPool, minThreads, maxThreads, and elastic scaling
+  - Thread budgeting, leased threads, and reserved threads
+  - Internal task queues and risk of starving I/O-critical tasks
+  - AdaptiveExecutionStrategy and choosing produce-execute modes
+  - InvocationType and BLOCKING vs. NON_BLOCKING app contracts
+  - How the entire Handler tree determines effective execution strategy
+  - Never blocking selectors or non-blocking callbacks
+  - Virtual thread integration and JDK/Jetty version prerequisites
+  - Non-CPU resource limits as concurrency scales
+  - Distinguishing connections, HTTP/2 streams, requests, and Java threads
+- level1: Async Servlets
+  level2:
+  - Servlet async vs. Handler Callback vs. reactive APIs
+  - Enabling asyncSupported across Servlets and Filter chains
+  - Starting AsyncContext and offloading work from container threads
+  - AsyncContext.start(), dispatch(), and complete()
+  - AsyncListener for completion, timeouts, errors, and async cycles
+  - Managing timeouts when background work continues past expiry
+  - Request/Response lifecycle across thread handoffs
+  - ServletInputStream, ServletOutputStream, and non-blocking I/O
+  - ReadListener, WriteListener, and readiness notifications
+  - Preventing double completion, post-complete writes, and leaked async requests
+- level1: Sessions and Cookies
+  level2:
+  - SessionIdManager, SessionHandler, and session management scopes
+  - Distinguishing SessionCache from SessionDataStore
+  - In-memory sessions and limitations across server restarts
+  - Choosing file, JDBC, or distributed session stores
+  - Session retention, eviction, and write-through policies
+  - Session expiration, HouseKeeper, and scavenging stale sessions
+  - 'Session cookies: path, domain, Secure, HttpOnly, and SameSite'
+  - Regenerating session IDs on login to prevent session fixation
+  - Worker names, sticky sessions, and sharing sessions across nodes
+  - Concurrent session updates and consistency limits in clusters
+  - Expiration vs. invalidation vs. cache eviction
+- level1: Web Resources
+  level2:
+  - Serving static content with ResourceHandler
+  - Serving static assets in Servlet apps with DefaultServlet
+  - Resource bases, classpath resources, and paths inside WARs
+  - Welcome files, directory listings, and controlling exposed assets
+  - MIME types, HTTP caching, ETags, and conditional requests
+  - File downloads, byte-range requests, and large payloads
+  - 'Response compression: GzipHandler vs. CompressionHandler by version'
+  - Enabling JSP, JSTL, or Jakarta Tags per deployment environment
+  - JSP compilation, work directories, and packaging dependency errors
+  - Symlinks, anomalous paths, and filesystem access controls
+- level1: WebSocket and SSE
+  level2:
+  - Jetty native WebSocket API vs. Jakarta WebSocket API
+  - Selecting libraries, environments, and HTTP upgrade mechanisms
+  - Registering endpoints in embedded servers and Servlet apps
+  - 'Connection lifecycle: onOpen, onMessage, onError, and onClose'
+  - Messages, frames, fragmentation, and max message size limits
+  - Asynchronous sends, callbacks, and managing send backpressure
+  - Demand and backpressure in WebSocket APIs across Jetty versions
+  - Idle timeouts, ping/pong heartbeats, and abrupt disconnects
+  - Building Server-Sent Events streams with continuous responses
+  - Coordinating long-lived connections with proxies, LBs, and shutdowns
+- level1: Application Integration
+  level2:
+  - Integrating web frameworks at the Servlet Container boundary
+  - Spring Boot with Jetty and selecting aligned dependency versions
+  - Swapping the default container and excluding conflicting starters
+  - Framework server.* properties vs. Jetty customization APIs
+  - Customizing connectors, Handlers, and lifecycles via framework hooks
+  - Deploying WARs to standalone Jetty vs. running embedded fat JARs
+  - JNDI, DataSources, and container-owned vs. app-owned resources
+  - Annotations, ServletContainerInitializer, and web framework bootstrap
+  - Composing security, transaction, and background filters cleanly
+  - Server-side resources vs. Jetty HttpClient for outbound calls
+- level1: Security
+  level2:
+  - Mapping the exposed surface of connectors, contexts, and admin endpoints
+  - Authentication and authorization mechanisms provided by Jetty
+  - URL security constraints, roles, and transport-guarantee rules
+  - LoginService, identity stores, and integrating app authentication
+  - Choosing container-level vs. framework-level security and combining both
+  - Configuring CORS separately from authentication and authorization
+  - Blocking malformed URIs, path traversal, and sensitive internal files
+  - Controlling headers, cookies, and data leaked in error responses
+  - Configuring abuse protection with DoSHandler or version equivalents
+  - Tracking security advisories and verifying patches before rollout
+- level1: Resource Limits
+  level2:
+  - Separating budgets for connections, requests, threads, and memory
+  - Limiting header sizes, form parameters, and upload payloads
+  - Limiting parameter counts, multipart parts, and temp file sizes
+  - Idle timeouts, async timeouts, and business processing deadlines
+  - QoSHandler and bounding concurrent requests at the right layer
+  - Rate limiting, slowloris connections, and overload traffic
+  - Throttling blocking tasks to match downstream resource pools
+  - ByteBufferPool, direct memory, and buffer lifecycle ownership
+  - Backpressure while reading request bodies and writing responses
+  - Aligning Jetty limits with database pools and downstream services
+  - Shedding load gracefully and recovering service health
+- level1: Performance
+  level2:
+  - Characterizing workload mix, payload sizes, and blocking ratios
+  - Measuring throughput alongside median, p95, and p99 latency
+  - Tuning thread pools based on thread budgets and real bottlenecks
+  - Evaluating acceptor counts, selector counts, and connector tuning
+  - Measuring gains from connection reuse and HTTP/2 multiplexing
+  - Selecting buffer sizes, streaming modes, and compression levels
+  - Profiling CPU, heap allocations, GC pauses, and off-heap memory
+  - Evaluating virtual threads under realistic load instead of guessing
+  - Isolating Jetty limits from database, proxy, and network limits
+  - Designing benchmarks with proper warm-up and fair comparisons
+- level1: Observability and Administration
+  level2:
+  - Jetty internal diagnostic logs vs. HTTP access logs
+  - Configuring RequestLog, CustomRequestLog, and logged fields
+  - Correlating request IDs, user context, and distributed traces safely
+  - Tracking HTTP status codes, processing latency, and bytes transferred
+  - StatisticsHandler and scoping metrics across the Handler tree
+  - JMX, MBeanContainer, and securing management access
+  - Monitoring threads, queues, connections, buffer pools, and sessions
+  - Dumpable, Server.dump(), and reading the live component graph
+  - Liveness checks vs. readiness checks vs. real user experience
+  - Setting alerts tied to latency, error rates, and resource saturation
+- level1: Testing
+  level2:
+  - Testing Jetty Core Handlers and Servlet apps in matching environments
+  - LocalConnector for fast in-memory HTTP testing without open sockets
+  - HttpTester for crafting requests and asserting raw HTTP responses
+  - Booting servers on ephemeral ports and cleaning up after tests
+  - Testing real connectors, TLS, and HTTP/2 when integration demands
+  - Testing Servlet mappings, Filter ordering, and error pages
+  - Testing callbacks, timeouts, and bounded async request lifecycles
+  - Testing sessions, cookies, and multi-node behavior
+  - Testing WebSocket, streaming responses, and client disconnects
+  - Load testing, version compatibility testing, and deployment configs
+- level1: Troubleshooting
+  level2:
+  - Startup failures from port conflicts, permissions, or bad configs
+  - 404 responses caused by context paths, mappings, or Handler order
+  - 400, 413, and 431 errors and matching protocol/header limits
+  - '500 errors: separating application, container, and config causes'
+  - TLS, certificate, ALPN, and protocol negotiation failures
+  - Hung requests from uncompleted callbacks or forgotten AsyncContext
+  - StateTrackingHandler for catching async contract violations
+  - Thread pool exhaustion, queue backups, and misplaced blocking code
+  - Leaks of ByteBuffers, file descriptors, sessions, and classloaders
+  - Wrong redirects, missing cookies, or wrong client IP behind proxies
+  - Combining thread dumps, JFR, logs, and Server.dump() to isolate faults
+- level1: Operations and Scaling
+  level2:
+  - Packaging reproducible Jetty runtimes and configurations
+  - Running Jetty under systemd service managers or containers
+  - Configuring OS users, file permissions, temp dirs, and ulimits
+  - Sizing CPU, JVM heap, direct memory, and container limits
+  - Deploying behind reverse proxies and load balancing multiple replicas
+  - Choosing session and shared-state strategies for horizontal scaling
+  - Draining nodes from traffic before shutting down instances
+  - Aligning Jetty stop timeouts with orchestrator termination grace periods
+  - Managing configs, certificates, and secrets outside app artifacts
+  - Rollbacks, recovery, and post-deployment verification
+- level1: Upgrades and Migration
+  level2:
+  - Inventorying JDK, Servlet API, app libraries, and current Jetty version
+  - Migrating javax.servlet to jakarta.servlet for target environments
+  - Migrating Jetty 11 Handlers to the Jetty 12 async Handler contract
+  - Updating artifacts, packages, and Servlet modules to target eeN
+  - Reviewing deployment changes between Jetty 12.0 and Jetty 12.1
+  - Auditing compression, WebSocket, and callback configs across upgrades
+  - Checking changed defaults, deprecated APIs, and removed classes
+  - Re-running functional, security, load, and graceful-shutdown tests
+  - Planning phased rollouts and clear rollback criteria
+- level1: Capstone Practice
+  level2:
+  - Building a Jetty Core HTTP server and inspecting its Handler tree
+  - Adding contexts, Servlets, Filters, and sessions to embedded Jetty
+  - Deploying the same app as a WAR on standalone Jetty
+  - Creating a clean JETTY_BASE with explicit modules and connectors
+  - Enabling HTTPS and HTTP/2 and verifying headers behind a reverse proxy
+  - Streaming large payloads with backpressure and mid-stream aborts
+  - Simulating thread exhaustion, forgotten callbacks, and load limits
+  - Running two Jetty nodes to observe sticky and shared sessions
+  - Profiling a bottleneck and verifying the configuration fix
+  - Evaluating Jetty vs. Tomcat or alternatives by requirements and cost

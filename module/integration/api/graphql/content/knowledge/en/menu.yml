@@ -1,0 +1,281 @@
+menu:
+- level1: GraphQL Model
+  level2:
+  - 'What Is GraphQL: A Query Language and Execution Engine for APIs'
+  - Over-Fetching, Under-Fetching, and Multiple API Round Trips
+  - Schema, Types, Fields, Operations, and Resolvers
+  - Lifecycle from Client Request to Response Data
+  - API Data Graph vs. Graph Databases
+  - Comparing GraphQL, REST, and RPC by Integration Needs
+  - Roles of the Client, GraphQL Server, and Data Sources
+  - Prerequisites and Roadmap for Building a Complete GraphQL API
+- level1: Query Basics
+  level2:
+  - Writing Queries with Selection Sets
+  - Querying Nested Fields and Object Lists
+  - Passing Arguments to Fields for Data Retrieval
+  - Naming Operations and Selecting operationName with Multiple Operations
+  - Aliases for Querying the Same Field with Different Arguments
+  - Declaring Variables and Separating Data from Query Documents
+  - Default Values, Required Variables, and Unused Variables
+  - The __typename Field and Identifying Returned Object Types
+  - Reading Response Shapes by Requested Selection Sets and Aliases
+- level1: Schema and Types
+  level2:
+  - Schema Definition Language (SDL) and Schema File Structure
+  - Root Types Query, Mutation, Subscription, and schema Declarations
+  - Object Types, Fields, and Field Arguments
+  - 'Built-in Scalars: Int, Float, String, Boolean, and ID'
+  - Int Value Bounds, Numeric Precision, and ID Semantics
+  - Enums and Allowed Value Sets in the Contract
+  - 'List, Non-Null, and Combinations: [T], [T!], [T]!, and [T!]!'
+  - Interfaces and Shared Contracts Across Object Types
+  - Unions and Multi-Type Results
+  - Custom Scalars for Dates, Currency, and Identifiers
+  - Schema Descriptions, Type Extensions, and Reserved Naming Rules
+- level1: Input Data
+  level2:
+  - Input Objects vs. Output Object Types
+  - Combining Scalars, Enums, Lists, and Nested Inputs
+  - Distinguishing Omitted Fields, Explicit null, and Default Values
+  - Value Coercion Rules for Literals and Variables
+  - Compatibility Between Variable Types and Argument Types
+  - Designing Inputs for Create, Full Update, and Partial Update
+  - GraphQL Structural Validation vs. Business Constraint Validation
+  - OneOf Input Objects, @oneOf, and Implementation Support Conditions
+  - Limiting Input Depth, Element Counts, and Payload Size
+- level1: Fragments and Directives
+  level2:
+  - Named Fragments and Reusing Selection Sets
+  - Fragment Type Conditions on Object, Interface, and Union Types
+  - Inline Fragments for Selecting Fields by Concrete Type
+  - Variable Scoping Inside Fragments
+  - Detecting Unused Fragments, Unknown References, and Fragment Cycles
+  - Controlling Field Inclusion with @skip and @include
+  - Operation Directives vs. Schema Directives
+  - Defining Custom Directives and Implementing Their Behavior
+- level1: Execution Engine
+  level2:
+  - Parsing, Validation, and Execution Phases
+  - Validating Field Existence, Arguments, and Required Selections
+  - Field Conflict Validation and Merging Compatible Selections
+  - Resolvers Receiving Parent Object, Arguments, Context, and Field Info
+  - Default Resolvers and Extracting Values from Source Objects
+  - Completing Results for Scalars, Objects, and Lists
+  - Query Execution Strategy vs. Serial Root Mutation Execution
+  - Asynchronous Resolvers and Coordinating Multiple Data Sources
+  - Per-Request Context and Passing Metadata to Child Resolvers
+  - Execution Deadlines, Cancellation, and Downstream Cutoff Limits
+- level1: Responses and Errors
+  level2:
+  - Structure of data, errors, and extensions in GraphQL Responses
+  - Syntax, Document Validation, and Variable Coercion Errors Before Execution
+  - Resolver Errors and Partial Data Responses
+  - Reading Error message, locations, path, and extensions
+  - Error Paths with Aliases and List Element Indices
+  - Null Bubbling When a Non-Null Field Fails to Complete
+  - Distinguishing Transport Errors, GraphQL Errors, and Business Error Results
+  - Stable Error Code Conventions and Protecting Internal Details
+  - Client Policies When Responses Contain Both Data and Errors
+- level1: Mutations
+  level2:
+  - Designing Mutations Around Actions and Business Goals
+  - Separating Input Types from Mutation Payload Objects
+  - Returning Updated State and Data Needed for Client Synchronization
+  - Representing Business Errors with Structured Payload Types
+  - Serial Execution at Mutation Roots and Transaction Guarantee Limits
+  - Defining Transaction Boundaries at the Service Layer
+  - Preventing Lost Updates with Versioning and Conflict Checks
+  - Mutation Retries, Idempotency Keys, and Preventing Duplicate Side Effects
+  - Publishing Events After Transaction Commit and Syncing Subscriptions
+- level1: Schema Design
+  level2:
+  - Designing from Business Needs and Data Access Journeys
+  - Consistent Naming for Types, Fields, Arguments, and Operations
+  - Choosing Query Entry Points and Modeling Object Relationships
+  - Decoupling Schema Models from Database Tables and Entities
+  - Choosing Nullability Based on Business Guarantees and Failure Modes
+  - Designing Interfaces, Unions, and Polymorphic Result Models
+  - Object Identification, Global IDs, and the Relay Node Pattern
+  - Keeping Queries Side-Effect-Free Without Mutating Business State
+  - Balancing Reusability with Graph Depth and Execution Cost
+- level1: Pagination and Filtering
+  level2:
+  - Designing Filter Arguments Around Use Cases and Access Control
+  - Stable Sorting, Tie-Breaker Keys, and Allowed Sort Fields
+  - Offset-Limit Pagination and Limitations Under Concurrent Data Changes
+  - Cursor-Based Pagination and Choosing Continuation Keys
+  - Relay Connection Model with edges, node, cursor, and pageInfo
+  - Forward Pagination, Backward Pagination, and Corresponding Arguments
+  - Designing totalCount and Total-Count Computation Trade-offs
+  - Limiting Page Sizes and Nested Lists
+  - Validating Cursors, Combining Filters, and Avoiding Skipped or Duplicate Items
+- level1: GraphQL over HTTP
+  level2:
+  - Distinguishing the Core GraphQL Spec from the GraphQL over HTTP Spec
+  - Request Structure with query, operationName, variables, and extensions
+  - POST, GET, and Restrictions on Executing Mutations via GET
+  - Content-Type, Accept, and application/graphql-response+json
+  - HTTP Status Codes by Error Category, Media Type, and Implementation
+  - Multiple Operations in One Document vs. Batched HTTP Requests
+  - Headers, Cookies, CORS, and Request Authentication Context
+  - Timeouts, Request Size Limits, and Proxies in Front of GraphQL Endpoints
+  - File Uploads via Pre-Signed URLs and Scope of Multipart Extensions
+- level1: GraphQL Java
+  level2:
+  - Role of GraphQL Java and Relationship to Spring for GraphQL
+  - Building Schemas from SDL with SchemaParser and SchemaGenerator
+  - Wiring Schemas to DataFetchers with RuntimeWiring
+  - Reading Arguments, Source Objects, and Context from DataFetchingEnvironment
+  - Preparing ExecutionInput and Reading ExecutionResult
+  - Resolving Interfaces and Unions with TypeResolver
+  - Implementing Custom Scalars and Bidirectional Coercion
+  - Asynchronous Results with CompletionStage and Executor Management
+  - Instrumentation and Extension Hooks in the Execution Lifecycle
+- level1: Spring for GraphQL
+  level2:
+  - Setting Up Spring Boot and Choosing the Right Web Stack
+  - Loading Schema Files, Configuring Endpoints, and Startup Schema Verification
+  - Mapping Root Fields with @QueryMapping and @MutationMapping
+  - Mapping Child Fields with @SchemaMapping Using typeName and field
+  - Receiving Arguments with @Argument and Binding Inputs to Java Objects
+  - Detecting Omitted Arguments with ArgumentValue
+  - Validating Inputs with Bean Validation and Custom Constraints
+  - Accessing GraphQLContext and Per-Request Values
+  - Using WebGraphQlInterceptor for Context Enrichment and Request Handling
+  - Registering Scalars, TypeResolvers, and Wiring with RuntimeWiringConfigurer
+  - Mapping Exceptions with DataFetcherExceptionResolver and @GraphQlExceptionHandler
+  - Using GraphiQL in Development and Managing Access
+- level1: Data Access
+  level2:
+  - Separating Resolvers, Business Services, and Data Access Layers
+  - Combining Databases, REST APIs, and External Services in One Graph
+  - Designing Data Queries by Filters, Pagination, and Selected Fields
+  - Integrating Spring Data and Choosing Appropriate Query Patterns
+  - Lazy-Loaded Associations, Session Lifecycles, and Transaction Boundaries
+  - Avoiding Direct Exposure of Persistence Entities as Public Contracts
+  - Propagating Authentication Context to Downstream Data Sources
+  - Setting Timeouts, Isolating Resources, and Handling Per-Source Errors
+  - Coordinating Blocking and Non-Blocking Calls Without Starving Threads
+- level1: DataLoader
+  level2:
+  - Identifying the N+1 Problem in Relationship Resolvers
+  - Batching Keys and Caching Loaded Results Within a Single Request
+  - Roles of DataLoader, BatchLoader, and DataLoaderRegistry
+  - Per-Request Scoping and Preventing Cross-User Data Leaks
+  - Result Ordering, Missing Keys, and Per-Item Errors
+  - Registering Batch Loaders with BatchLoaderRegistry in Spring
+  - Using @BatchMapping vs. Injecting DataLoader Directly
+  - Designing Loader Keys with Arguments, Permissions, and Data Context
+  - Dispatching Batches, Async Calls, and Library Version Differences
+  - Clearing or Priming Cached Entries After Mutations and Measuring Query Counts
+- level1: Subscriptions
+  level2:
+  - Event Subscription Model vs. Polling and Live Queries
+  - The Single Root Field Rule for Each Subscription Operation
+  - Creating Event Streams and Selecting Data per Notification
+  - Choosing WebSocket, SSE, or RSocket Based on Stack Support
+  - The graphql-transport-ws Protocol and Session Handshake
+  - Building @SubscriptionMapping with Publisher or Flux
+  - Filtering Events by User, Subscription Arguments, and Permissions
+  - Unsubscribing, Handling Errors, and Cleaning Up Resources on Disconnect
+  - Reconnection, State Synchronization, and Replay Guarantee Limits
+  - Slow Consumers, Bounded Buffers, and Multi-Instance Event Fan-Out
+- level1: GraphQL Clients
+  level2:
+  - Sending Queries and Variables with HTTP Tools or GraphQL Libraries
+  - Using HttpGraphQlClient and Extracting Data by Path
+  - Handling Transport Errors, GraphQL Errors, and Incomplete Data
+  - Using WebSocket or RSocket Clients for Subscriptions
+  - Organizing Operation and Fragment Files by Feature
+  - Generating Types and Client Code from Schema and Operation Documents
+  - Mapping Custom Scalars Across Java, JSON, and Frontend Clients
+  - Managing Cancellation, Timeouts, and Safe Retries by Operation Type
+  - UI States for Loading, Partial Errors, and Optimistic Updates
+- level1: Caching
+  level2:
+  - Distinguishing Parsed Document, Resolver Result, and Operation Response Caching
+  - Cache Keys by Operation, Variables, and Authorization Scope
+  - Normalized Client-Side Entity Caching by Type and ID
+  - Updating Cached Data After Mutations or Subscription Events
+  - Per-Request DataLoader Cache vs. Cross-Request Shared Caches
+  - Persisted Queries, Automatic Persisted Queries, and Payload Overhead
+  - Conditions for Using HTTP or CDN Caching for Queries
+  - TTL, Cache Invalidation, and Preventing Private Response Leakage
+- level1: Security and Authorization
+  level2:
+  - Authenticating Requests Before GraphQL Execution
+  - Enforcing Authorization at the Service Layer and Protecting Objects
+  - Controlling Field-Level Read Access and Mutation Permissions
+  - Isolating Data by User and Tenant
+  - Consistent Authorization Across Resolvers, DataLoaders, and Caches
+  - Preventing Forgery with Cookies and Configuring CORS and CSRF
+  - Validating Inputs Before Calling Databases or External Services
+  - Redacting Error Details, Sensitive Data, and Variables in Logs
+  - Controlling Introspection, GraphiQL, and Schema Exposure
+  - Authenticating Subscriptions, Session Expiration, and Revocation on Open Connections
+- level1: Query Limiting
+  level2:
+  - Estimating Cost by Field Complexity, Depth, and List Multipliers
+  - Limiting Depth, Breadth, Aliases, and Expanded Fragments
+  - Limiting Operation Counts or Batched Requests When Supported
+  - Enforcing Per-User Quotas and Actual Execution Cost
+  - Limiting Execution Time, Data Calls, and Response Size
+  - Capping Page Sizes, Expensive Filters, and Nested List Loading
+  - Trusted Document Allowlists vs. Hash-Only Persisted Queries
+  - Combining Early Rejection, Rate Limiting, and Downstream Protection
+- level1: Schema Governance
+  level2:
+  - Introspection with __schema, __type, and Contract Discovery Tools
+  - Documenting Types, Fields, Arguments, and Usage Examples
+  - Classifying Backward-Compatible vs. Breaking Schema Changes
+  - Changing Nullability, Enums, Argument Types, and Default Values
+  - Deprecating Fields with @deprecated and Planning Removal
+  - Tracking Active Operations Before Modifying the Schema
+  - Validating Schemas Against Client Operations in CI Pipelines
+  - Splitting Schema Ownership and Organizing Multi-File Schemas
+  - Managing Spec Versions, Libraries, and Features Like @oneOf
+- level1: GraphQL Testing
+  level2:
+  - Testing Resolvers, Business Services, and Data Mappers
+  - Testing Operations with GraphQlTester and ExecutionGraphQlServiceTester
+  - Testing HTTP Transport with HttpGraphQlTester
+  - Testing Context Propagation, Authentication, and Data Authorization
+  - Testing Missing Input Fields, null, Invalid Enums, and Invalid Scalars
+  - Testing Fragments, Aliases, and Invalid Query Documents
+  - Testing Partial Responses, Error Paths, and Null Bubbling
+  - Testing Mutations, Update Conflicts, and Idempotency
+  - Testing DataLoader Batching, Query Counts, and N+1 Prevention
+  - Testing Subscriptions with Finite Streams, Cancellation, and Timeouts
+  - Testing Schema Compatibility, Cost Limits, and Realistic Load
+- level1: Observability and Operations
+  level2:
+  - Measuring Latency by Operation, Resolver, and Data Source
+  - Distinguishing HTTP Success from GraphQL Errors or Missing Data
+  - Tracking operationName, Operation Type, and Correlation IDs
+  - Correlating Distributed Traces Across Resolvers and Downstream Calls
+  - Measuring Batching Efficiency, Cache Hit Rates, and N+1 Queries
+  - Controlling Metric Label Cardinality and Scrubbing Recorded Data
+  - Monitoring Open Subscriptions, Event Rates, and Held Resources
+  - Configuring Limits, Graceful Shutdown, and Controlled Rollouts
+  - Diagnosing Hanging Queries, Null Resolver Results, and Missing Schema Mappings
+- level1: Architectural Scaling
+  level2:
+  - Positioning GraphQL as a BFF or API Aggregation Layer
+  - Combining Multiple Data Sources and Domain Ownership Boundaries
+  - Distinguishing Schema Stitching from Federation
+  - Roles of Subgraphs, Supergraph Schemas, and Federation Routers
+  - Entity Resolution, Query Planning, and Cross-Service Error Handling
+  - Performance, Authorization, and Operational Trade-offs in Unified Schemas
+  - Incremental Delivery with @defer, @stream, and Experimental Support
+  - Subscriptions, Live Queries, and Non-Core Spec Extensions
+- level1: Capstone Practice
+  level2:
+  - Book Catalog API with Authors, Nested Relations, and Parameterized Queries
+  - Designing Schema, Inputs, and Error Contracts for Order Management
+  - Connection Pagination, Filtering, and Verifying Stable Ordering
+  - Reproducing N+1 and Comparing Query Counts Before and After DataLoader
+  - Transactional Mutations, Version Checks, and Client Cache Sync
+  - Status Notification Subscriptions with Authorization and Disconnect Handling
+  - Aggregating External Services and Handling Partial Errors
+  - Completing Tests, Query Limits, and Operational Monitoring Dashboards

@@ -1,390 +1,390 @@
 menu:
-- level1: Định hướng
+- level1: Orientation
   level2:
-  - Tích hợp nhà cung cấp đám mây là gì và giải quyết vấn đề nào
-  - Vị trí của tích hợp nhà cung cấp trong hệ sinh thái Spring Cloud
-  - Phân biệt nhà cung cấp, dịch vụ được quản lý, SDK, starter và adapter
-  - Bản đồ AWS, Azure, Google Cloud, OCI và Alibaba Cloud
-  - Từ yêu cầu nghiệp vụ đến lựa chọn dịch vụ và cách tích hợp
-  - Kiến thức cần có về Spring Boot, cấu hình, HTTP và xử lý bất đồng bộ
-  - Lộ trình học từ kết nối đầu tiên đến tích hợp có thể vận hành
-- level1: Nền tảng đám mây
+  - What cloud provider integration is and which problems it solves
+  - Role of provider integrations within the Spring Cloud ecosystem
+  - Distinguishing providers, managed services, SDKs, starters, and adapters
+  - Landscape of AWS, Azure, Google Cloud, OCI, and Alibaba Cloud
+  - From business requirements to choosing services and integration approaches
+  - Prerequisites in Spring Boot, configuration, HTTP, and async processing
+  - Learning path from first connection to production-ready integration
+- level1: Cloud Foundations
   level2:
-  - Tài khoản, subscription, project, tenancy và ranh giới tài nguyên
-  - Region, availability zone, endpoint và vị trí lưu trữ dữ liệu
-  - Phân biệt API quản lý tài nguyên và API truy cập dữ liệu
-  - Mô hình trách nhiệm chia sẻ giữa ứng dụng và nhà cung cấp
-  - Tính nhất quán, độ trễ và sự cố từng phần khi gọi dịch vụ từ xa
-  - Hạn ngạch, giới hạn tốc độ và mô hình tính phí theo mức sử dụng
-  - Phân tách tài nguyên phát triển, kiểm thử và sản xuất
-- level1: Kiến trúc tích hợp
+  - Accounts, subscriptions, projects, tenancy, and resource boundaries
+  - Regions, availability zones, endpoints, and data residency
+  - Distinguishing control-plane management APIs from data-plane APIs
+  - Shared responsibility model between application and cloud provider
+  - Consistency, latency, and partial failures in remote service calls
+  - Quotas, rate limits, and usage-based billing models
+  - Separating development, testing, and production cloud resources
+- level1: Integration Architecture
   level2:
-  - Luồng xử lý từ mã nghiệp vụ qua Spring đến SDK và dịch vụ
-  - Auto-configuration, điều kiện tạo bean và cơ chế tùy chỉnh client
-  - Chọn starter, template, repository hay SDK trực tiếp theo nhu cầu
-  - Phân biệt client đồng bộ, bất đồng bộ và mô hình reactive
-  - Đặt giao diện nghiệp vụ và adapter nhà cung cấp ở ranh giới phù hợp
-  - Vòng đời client, khả năng dùng chung và đóng tài nguyên
-  - Chuyển đổi dữ liệu, ngoại lệ và thông tin yêu cầu tại ranh giới tích hợp
-  - Giới hạn của tính di động giữa các nhà cung cấp
-- level1: Khởi tạo dự án
+  - Request flow from business code through Spring to cloud SDKs and services
+  - Auto-configuration, bean conditions, and client customization hooks
+  - Choosing between starters, templates, repositories, and direct SDKs
+  - Distinguishing synchronous, asynchronous, and reactive clients
+  - Placing business interfaces and provider adapters at clean boundaries
+  - Client lifecycles, reuse, and resource cleanup
+  - Translating data, exceptions, and request context at integration boundaries
+  - Limits of portability across cloud providers
+- level1: Project Setup
   level2:
-  - Chọn tổ hợp Java, Spring Boot, Spring Cloud và thư viện nhà cung cấp
-  - Đọc ma trận tương thích và xác định đơn vị bảo trì từng dự án
-  - Quản lý phiên bản bằng BOM trong Maven và Gradle
-  - Phân tích dependency tree và xử lý xung đột SDK, HTTP client, Netty
-  - Thêm đúng starter và giới hạn các tích hợp được kích hoạt
-  - Tổ chức cấu hình và adapter theo từng môi trường
-  - Thực hiện kết nối tối thiểu và xác minh danh tính đang sử dụng
-  - Ghi lại phiên bản, tài nguyên và điều kiện chạy ví dụ có thể tái lập
-- level1: Cấu hình ứng dụng
+  - Selecting compatible Java, Spring Boot, Spring Cloud, and provider library versions
+  - Reading compatibility matrices and identifying project maintainers
+  - Managing versions with BOMs in Maven and Gradle
+  - Analyzing dependency trees and resolving SDK, HTTP client, and Netty conflicts
+  - Adding only needed starters and scoping active integrations
+  - Organizing configuration and adapters per deployment environment
+  - Establishing a minimal connection and verifying the active identity
+  - Documenting versions, resources, and prerequisites for reproducible setups
+- level1: Application Configuration
   level2:
-  - Binding cấu hình dịch vụ bằng ConfigurationProperties
-  - Thứ tự ưu tiên giữa tệp cấu hình, biến môi trường và nguồn từ xa
-  - Nạp cấu hình bằng Config Data và spring.config.import khi được hỗ trợ
-  - Phân biệt tham số cấu hình, bí mật và định danh tài nguyên
-  - Chọn hành vi khi nguồn cấu hình bắt buộc hoặc tùy chọn bị lỗi
-  - Kiểm tra giá trị cấu hình và phát hiện sai endpoint từ lúc khởi động
-  - Tách cấu hình toàn cục với cấu hình riêng của từng dịch vụ
-  - Nạp lại cấu hình, xoay vòng bí mật và giới hạn cập nhật bean đang chạy
-- level1: Danh tính và quyền
+  - Binding cloud service settings with @ConfigurationProperties
+  - Precedence across config files, environment variables, and remote sources
+  - Loading configuration via Config Data and spring.config.import
+  - Distinguishing config parameters, secrets, and resource identifiers
+  - Configuring failure behavior for required vs. optional config sources
+  - Validating configuration values and catching bad endpoints at startup
+  - Separating global settings from per-service configurations
+  - Refreshing config, rotating secrets, and update limits on running beans
+- level1: Identity and Permissions
   level2:
-  - Phân biệt xác thực ứng dụng và phân quyền truy cập tài nguyên
-  - Chuỗi tìm thông tin xác thực và thứ tự lựa chọn danh tính
-  - Danh tính người phát triển tại máy cục bộ và danh tính ứng dụng khi triển khai
-  - Danh tính được quản lý, vai trò và token ngắn hạn
-  - Liên kết danh tính OIDC cho CI/CD và workload identity
-  - Thiết kế quyền tối thiểu theo hành động và phạm vi tài nguyên
-  - Truy cập khác tài khoản, subscription hoặc project
-  - Hết hạn token, làm mới thông tin xác thực và thời gian hệ thống
-  - Giữ khóa bí mật ngoài mã nguồn, ảnh container và nhật ký
-- level1: Nền tảng AWS
+  - Distinguishing application authentication from resource authorization
+  - Credential provider chains and identity resolution order
+  - Local developer identities vs. runtime application identities
+  - Managed identities, IAM roles, and short-lived tokens
+  - OIDC identity federation for CI/CD and workload identity
+  - Designing least-privilege permissions by action and resource scope
+  - Cross-account, cross-subscription, and cross-project access
+  - Token expiration, credential refresh, and system clock sensitivity
+  - Keeping secrets out of source code, container images, and logs
+- level1: AWS Foundations
   level2:
-  - Spring Cloud AWS của AWSpring và ranh giới với AWS SDK for Java
-  - Chọn BOM, starter và thế hệ AWS SDK phù hợp
-  - DefaultCredentialsProvider và chuỗi tìm region
-  - Hồ sơ AWS CLI, AWS IAM Identity Center và phát triển cục bộ
-  - Vai trò IAM cho EC2, ECS và EKS theo môi trường triển khai
-  - STS AssumeRole và truy cập tài nguyên khác tài khoản
-  - Tùy chỉnh client theo dịch vụ, HTTP transport và endpoint
-  - Thiết lập kết nối AWS giả lập bằng LocalStack
-- level1: Cấu hình AWS
+  - Spring Cloud AWS (awspring) and its boundary with the AWS SDK for Java
+  - Selecting compatible BOMs, starters, and AWS SDK generations
+  - DefaultCredentialsProvider and the region provider chain
+  - AWS CLI profiles, IAM Identity Center, and local development
+  - IAM roles for EC2, ECS, and EKS across deployment environments
+  - STS AssumeRole and cross-account resource access
+  - Customizing service clients, HTTP transports, and endpoints
+  - Setting up local AWS emulation with LocalStack
+- level1: AWS Configuration
   level2:
-  - Chọn Parameter Store hay Secrets Manager theo loại dữ liệu
-  - Nạp Parameter Store bằng Config Data
-  - Nạp Secrets Manager bằng Config Data
-  - Ánh xạ đường dẫn, tiền tố và khóa bí mật vào thuộc tính Spring
-  - Phân quyền đọc tham số, bí mật và khóa KMS liên quan
-  - Nguồn cấu hình bắt buộc, optional và lỗi lúc khởi động
-  - Nạp lại cấu hình và xoay vòng bí mật theo khả năng phiên bản
-  - Kiểm thử quyền truy cập và xử lý cấu hình bị thiếu
+  - Choosing Parameter Store vs. Secrets Manager by data type
+  - Loading Parameter Store via Config Data
+  - Loading Secrets Manager via Config Data
+  - Mapping parameter paths, prefixes, and secret keys to Spring properties
+  - Granting permissions for parameters, secrets, and associated KMS keys
+  - Required vs. optional config sources and startup failure handling
+  - Configuration refresh and secret rotation within version capabilities
+  - Testing access permissions and handling missing configuration keys
 - level1: Amazon S3
   level2:
-  - Bucket, object key, metadata và mô hình truy cập đối tượng
-  - Cấu hình S3 client, S3Template và Spring Resource
-  - Thao tác tải lên, tải xuống, liệt kê và xóa đối tượng S3
-  - Truyền dữ liệu dạng luồng và tải lên nhiều phần
-  - Tạo URL ký sẵn và giới hạn quyền truy cập theo thời gian
-  - Phân trang, điều kiện ghi và kiểm soát ghi đè
-  - Mã hóa, versioning và vòng đời đối tượng
-  - S3-compatible endpoint, path-style access và khác biệt với AWS S3
-  - Sự kiện S3 và phối hợp xử lý tệp qua hàng đợi
+  - Buckets, object keys, metadata, and object access models
+  - Configuring the S3 client, S3Template, and Spring Resource integration
+  - Uploading, downloading, listing, and deleting S3 objects
+  - Streaming payloads and multipart uploads
+  - Generating presigned URLs and bounding temporary access
+  - Pagination, conditional writes, and overwrite protection
+  - Encryption, versioning, and object lifecycle policies
+  - S3-compatible endpoints, path-style access, and differences from AWS S3
+  - S3 event notifications and coordinating file processing via queues
 - level1: Amazon SQS
   level2:
-  - Standard queue, FIFO queue và phạm vi bảo đảm thứ tự
-  - Gửi và nhận thông điệp bằng SqsTemplate
-  - Xử lý thông điệp bằng SqsListener và listener container
-  - Ánh xạ payload, header và chuyển đổi JSON
-  - Visibility timeout, long polling và gia hạn thời gian xử lý
-  - Chế độ xác nhận và thời điểm xóa thông điệp
-  - Xử lý trùng lặp, message group và deduplication
-  - Retry, dead-letter queue và phát lại thông điệp lỗi
-  - Batch, mức song song, backpressure và dừng listener an toàn
-- level1: Amazon SNS và SES
+  - Standard queues, FIFO queues, and ordering guarantee boundaries
+  - Sending and receiving messages with SqsTemplate
+  - Processing messages with @SqsListener and listener containers
+  - Payload mapping, headers, and JSON conversion
+  - Visibility timeout, long polling, and extending processing time
+  - Acknowledgment modes and when messages are deleted
+  - Handling duplicates, message groups, and deduplication
+  - Retries, dead-letter queues, and redriving failed messages
+  - Batching, concurrency, backpressure, and graceful listener shutdown
+- level1: Amazon SNS and SES
   level2:
-  - Topic, subscription và mô hình phân phối thông báo SNS
-  - Phát thông báo bằng SnsTemplate và thuộc tính thông điệp
-  - Lọc subscription và phân phối SNS đến nhiều SQS queue
-  - Xác minh chữ ký, xác nhận subscription và xử lý thông báo HTTP
-  - Phân quyền publish, subscribe và phối hợp topic policy với queue policy
-  - Tích hợp Amazon SES với cơ chế gửi thư của Spring
-  - Danh tính gửi thư, sandbox và xử lý lỗi chuyển phát
-  - Chọn SNS, SQS hay SES theo mục đích giao tiếp
-- level1: Dữ liệu AWS
+  - Topics, subscriptions, and SNS notification fan-out models
+  - Publishing notifications with SnsTemplate and message attributes
+  - Subscription filtering and fanning out SNS to multiple SQS queues
+  - Signature verification, subscription confirmation, and HTTP notification handling
+  - Publish/subscribe permissions and aligning topic and queue policies
+  - Integrating Amazon SES with Spring's mail abstractions
+  - Sending identities, SES sandbox limits, and handling bounce/delivery errors
+  - Choosing SNS, SQS, or SES for each communication pattern
+- level1: AWS Data Services
   level2:
-  - Tích hợp DynamoDB bằng starter và DynamoDbTemplate khi phiên bản hỗ trợ
-  - Thiết kế partition key, sort key và ánh xạ đối tượng DynamoDB
-  - Đọc ghi dữ liệu, truy vấn chỉ mục và phân trang
-  - Phân biệt Query và Scan khi thiết kế truy cập
-  - Ghi có điều kiện, khóa lạc quan và lựa chọn tính nhất quán
-  - Giới hạn giao dịch, dung lượng và xử lý throttling
-  - Kết nối RDS qua JDBC và quản lý pool kết nối
-  - Xác thực RDS bằng IAM khi được hỗ trợ và làm mới kết nối
-  - Tích hợp dịch vụ AWS chưa có starter bằng SDK trong adapter riêng
-- level1: Nền tảng Azure
+  - Integrating DynamoDB with starters and DynamoDbTemplate where supported
+  - Designing partition keys, sort keys, and DynamoDB object mappings
+  - Reading, writing, querying indexes, and paginating results
+  - Distinguishing Query from Scan in access design
+  - Conditional writes, optimistic locking, and read consistency options
+  - Transaction limits, capacity units, and handling throttling
+  - Connecting to Amazon RDS over JDBC and managing connection pools
+  - IAM database authentication for RDS and credential refresh
+  - Integrating AWS services without starters using SDK adapters
+- level1: Azure Foundations
   level2:
-  - Spring Cloud Azure, Azure SDK for Java và phạm vi các starter
-  - BOM Azure và ma trận tương thích Spring Boot
-  - Subscription, resource group, tenant và endpoint dịch vụ
-  - DefaultAzureCredential và lựa chọn danh tính trong từng môi trường
-  - Azure CLI, managed identity và workload identity
-  - Phân biệt quyền quản lý tài nguyên và quyền truy cập dữ liệu bằng Azure RBAC
-  - Tùy chỉnh Azure client builder, HTTP pipeline và proxy
-  - Phân biệt tích hợp thư viện Azure với nền tảng lưu trú ứng dụng
-- level1: Cấu hình Azure
+  - Spring Cloud Azure, Azure SDK for Java, and starter scope
+  - Azure BOMs and Spring Boot compatibility matrices
+  - Subscriptions, resource groups, tenants, and service endpoints
+  - DefaultAzureCredential and identity selection per environment
+  - Azure CLI, managed identities, and workload identity
+  - Distinguishing control-plane permissions from data-plane Azure RBAC
+  - Customizing Azure client builders, HTTP pipelines, and proxies
+  - Distinguishing Azure library integration from Azure hosting platforms
+- level1: Azure Configuration
   level2:
-  - Phân biệt Azure App Configuration và Azure Key Vault
-  - Nạp App Configuration vào môi trường cấu hình Spring
-  - Key, label, bộ lọc và ánh xạ cấu hình theo môi trường
-  - Cờ tính năng và ranh giới với cấu hình thông thường
-  - Tích hợp Key Vault Secrets và ánh xạ bí mật vào thuộc tính
-  - Tham chiếu Key Vault trong App Configuration
-  - Làm mới cấu hình, bộ nhớ đệm và xoay vòng bí mật
-  - Quyền truy cập, hành vi khi nguồn từ xa lỗi và kiểm thử cấu hình
+  - Distinguishing Azure App Configuration from Azure Key Vault
+  - Loading App Configuration into the Spring Environment
+  - Keys, labels, filters, and environment-specific config mapping
+  - Feature flags vs. standard configuration settings
+  - Integrating Key Vault Secrets and binding secrets to properties
+  - Key Vault references inside App Configuration
+  - Config refresh, caching, and secret rotation
+  - Permissions, remote source failure behavior, and testing configuration
 - level1: Azure Storage
   level2:
-  - Phân biệt Blob Storage, File Share và Storage Queue
-  - Cấu hình Blob client và thao tác container, blob
-  - Tải lên, tải xuống và xử lý tệp lớn theo dạng luồng
-  - Managed identity, SAS và quyền truy cập Storage
-  - ETag, điều kiện ghi và kiểm soát cập nhật đồng thời
-  - Metadata, phiên bản, tầng lưu trữ và vòng đời dữ liệu
-  - Tích hợp File Share theo khả năng starter
-  - Gửi nhận Storage Queue và giới hạn so với Service Bus
-  - Dùng Azurite để kiểm thử các khả năng được giả lập
+  - Distinguishing Blob Storage, File Shares, and Storage Queues
+  - Configuring Blob clients and container/blob operations
+  - Uploading, downloading, and streaming large files
+  - Managed identity, SAS tokens, and Storage access permissions
+  - ETags, conditional writes, and optimistic concurrency control
+  - Metadata, versioning, access tiers, and data lifecycle rules
+  - Integrating Azure File Shares according to starter support
+  - Sending and receiving Storage Queue messages vs. Service Bus
+  - Using Azurite to test supported emulated capabilities
 - level1: Azure Service Bus
   level2:
-  - Queue, topic, subscription và mô hình xử lý thông điệp
-  - Tạo sender, receiver và processor qua Spring Cloud Azure
-  - Chuyển đổi payload và truyền thuộc tính thông điệp
-  - Peek-lock, complete, abandon, defer và dead-letter
-  - Gia hạn khóa và xử lý tác vụ kéo dài
-  - Sessions, thứ tự thông điệp và phát hiện trùng lặp
-  - Retry, số lần giao lại và phát lại dead-letter
-  - JMS, Spring Integration và Stream binder khi phù hợp
-  - Giới hạn giao dịch và ranh giới với giao dịch cơ sở dữ liệu
-- level1: Sự kiện Azure
+  - Queues, topics, subscriptions, and messaging patterns
+  - Creating senders, receivers, and processors via Spring Cloud Azure
+  - Payload serialization and propagating message properties
+  - Peek-lock, complete, abandon, defer, and dead-lettering
+  - Lock renewal for long-running message processing
+  - Sessions, message ordering, and duplicate detection
+  - Retries, delivery counts, and dead-letter reprocessing
+  - JMS, Spring Integration, and Stream binders where appropriate
+  - Transaction limits and boundaries with database transactions
+- level1: Azure Events
   level2:
-  - Phân biệt Event Hubs, Event Grid và Service Bus
-  - Partition, consumer group và thứ tự trong Event Hubs
-  - Gửi sự kiện và vận hành Event Hubs processor
-  - Checkpoint, quyền sở hữu partition và khôi phục consumer
-  - Tích hợp Event Hubs với Spring Integration hoặc Stream binder
-  - Điều tiết tốc độ nhận và xử lý lại sự kiện
-  - Phát và nhận Event Grid theo khả năng SDK hoặc starter
-  - Xác minh điểm nhận sự kiện và xử lý sự kiện trùng lặp
-- level1: Dữ liệu Azure
+  - Distinguishing Event Hubs, Event Grid, and Service Bus
+  - Partitions, consumer groups, and ordering in Event Hubs
+  - Publishing events and operating Event Hubs processors
+  - Checkpointing, partition ownership, and consumer recovery
+  - Integrating Event Hubs with Spring Integration or Stream binders
+  - Throttling consumption rates and replaying events
+  - Publishing and consuming Event Grid events via SDK or starters
+  - Validating event endpoints and handling duplicate event delivery
+- level1: Azure Data Services
   level2:
-  - Tích hợp Azure Cosmos DB bằng Spring Data Cosmos
-  - Partition key, ánh xạ tài liệu và repository
-  - Truy vấn, phân trang và kiểm soát request units
-  - ETag, optimistic locking và lựa chọn mức nhất quán
-  - Ranh giới giao dịch và cách xử lý cập nhật nhiều partition
-  - Kết nối Azure Database for MySQL hoặc PostgreSQL qua JDBC
-  - Xác thực Microsoft Entra cho cơ sở dữ liệu khi được hỗ trợ
-  - Tích hợp Redis qua Spring Data và kiểm tra vòng đời dịch vụ
-  - Chọn API dữ liệu đồng bộ hoặc reactive theo luồng xử lý
+  - Integrating Azure Cosmos DB with Spring Data Cosmos
+  - Partition keys, document mapping, and repositories
+  - Querying, pagination, and managing Request Units (RUs)
+  - ETags, optimistic locking, and consistency level selection
+  - Transaction boundaries and handling cross-partition updates
+  - Connecting to Azure Database for MySQL or PostgreSQL over JDBC
+  - Microsoft Entra authentication for managed databases where supported
+  - Integrating Azure Cache for Redis via Spring Data and lifecycle checks
+  - Choosing synchronous vs. reactive data APIs by workload flow
 - level1: Microsoft Entra ID
   level2:
-  - Phân biệt danh tính ứng dụng gọi Azure và danh tính người dùng đăng nhập
-  - App registration, tenant, application ID và đối tượng dịch vụ
-  - Tích hợp đăng nhập OIDC với Spring Security
-  - Bảo vệ API bằng OAuth2 resource server
-  - Scope, application role và kiểm tra quyền trong ứng dụng
-  - Lấy token gọi API phía sau theo luồng phù hợp
-  - Xác minh issuer, audience và ranh giới tin cậy nhiều tenant
-- level1: Nền tảng Google Cloud
+  - Application identity calling Azure vs. end-user sign-in identity
+  - App registrations, tenants, application IDs, and service principals
+  - Integrating OIDC sign-in with Spring Security
+  - Protecting APIs as an OAuth2 Resource Server
+  - Scopes, app roles, and authorization checks in applications
+  - Acquiring downstream API tokens using appropriate OAuth2 flows
+  - Validating issuers, audiences, and multi-tenant trust boundaries
+- level1: Google Cloud Foundations
   level2:
-  - Spring Cloud GCP và tên dự án Spring Framework on Google Cloud
-  - BOM, starter và ma trận tương thích Spring Boot
-  - Project ID, region, API cần bật và phạm vi tài nguyên
-  - Application Default Credentials và thứ tự chọn danh tính
-  - Phân biệt đăng nhập gcloud với thông tin xác thực ADC
-  - Service account, impersonation và quyền IAM tối thiểu
-  - Workload Identity Federation và danh tính ứng dụng khi triển khai
-  - Tùy chỉnh client, credentials provider và project ID theo dịch vụ
-- level1: Cấu hình Google Cloud
+  - Spring Cloud GCP and the Spring Framework on Google Cloud project
+  - BOMs, starters, and Spring Boot compatibility matrices
+  - Project IDs, regions, required API enablement, and resource scopes
+  - Application Default Credentials (ADC) and credential lookup order
+  - Distinguishing gcloud user login from ADC runtime credentials
+  - Service accounts, impersonation, and least-privilege IAM roles
+  - Workload Identity Federation and runtime application identities
+  - Customizing clients, credentials providers, and project IDs per service
+- level1: Google Cloud Configuration
   level2:
-  - Nạp Secret Manager vào cấu hình Spring theo phiên bản thư viện
-  - Tham chiếu tên bí mật, project và phiên bản bí mật
-  - Chọn bí mật bắt buộc hoặc tùy chọn trong Config Data
-  - Phân quyền đọc bí mật và truy cập khác project
-  - Phiên bản bí mật, bộ nhớ đệm và cập nhật ứng dụng sau xoay vòng
-  - Phân biệt Secret Manager, biến môi trường và tệp cấu hình
-  - Xử lý thiếu quyền, API chưa bật và bí mật không tồn tại
+  - Loading Secret Manager into Spring configuration by library version
+  - Referencing secret names, projects, and secret versions
+  - Required vs. optional secrets in Config Data
+  - Granting secret access permissions and cross-project reads
+  - Secret versions, caching, and refreshing apps after rotation
+  - Distinguishing Secret Manager, environment variables, and config files
+  - Handling missing permissions, disabled APIs, and missing secrets
 - level1: Google Cloud Storage
   level2:
-  - Bucket, object name, generation và metadata trên Google Cloud
-  - Tích hợp Cloud Storage bằng client và Spring Resource
-  - Thao tác tải lên, tải xuống, liệt kê và xóa đối tượng Google Cloud Storage
-  - Truyền dữ liệu lớn và lựa chọn cách tải có thể tiếp tục
-  - Signed URL và quyền của danh tính thực hiện ký
-  - Generation precondition và ngăn ghi đè ngoài ý muốn
-  - Mã hóa, versioning, retention và vòng đời đối tượng
-  - Kết nối Storage với Spring Integration và thông báo thay đổi đối tượng
+  - Buckets, object names, generations, and metadata in Google Cloud
+  - Integrating Cloud Storage with clients and Spring Resource
+  - Uploading, downloading, listing, and deleting Cloud Storage objects
+  - Streaming large objects and resumable upload strategies
+  - Signed URLs and permissions of the signing identity
+  - Generation preconditions to prevent unintended overwrites
+  - Encryption, versioning, retention policies, and object lifecycles
+  - Connecting Cloud Storage with Spring Integration and object change notifications
 - level1: Google Cloud Pub/Sub
   level2:
-  - Topic, subscription, publisher và subscriber trong Pub/Sub
-  - Gửi nhận thông điệp bằng PubSubTemplate
-  - Chuyển đổi payload, thuộc tính và ordering key
-  - Ack, nack, ack deadline và gia hạn thời gian xử lý
-  - Điều tiết luồng nhận, batching và mức song song
-  - Retry policy, dead-letter topic và phát lại thông điệp
-  - Phạm vi hỗ trợ exactly-once và tính lũy đẳng của xử lý nghiệp vụ
-  - Push subscription, xác minh token và bảo vệ điểm nhận
-  - Tích hợp Spring Integration và Spring Cloud Stream theo nhu cầu
-  - Pub/Sub emulator và khác biệt với dịch vụ thật
-- level1: Dữ liệu Google Cloud
+  - Topics, subscriptions, publishers, and subscribers in Pub/Sub
+  - Publishing and receiving messages with PubSubTemplate
+  - Payload conversion, attributes, and ordering keys
+  - Ack, nack, ack deadlines, and lease extension during processing
+  - Flow control, batching, and subscriber concurrency
+  - Retry policies, dead-letter topics, and message replay
+  - Exactly-once delivery scope vs. idempotent business processing
+  - Push subscriptions, token verification, and securing push endpoints
+  - Integrating Spring Integration and Spring Cloud Stream as needed
+  - Pub/Sub emulator and behavioral differences from the managed service
+- level1: Google Cloud Data Services
   level2:
-  - Kết nối Cloud SQL bằng JDBC và Cloud SQL Connector
-  - Pool kết nối, private IP và IAM database authentication khi hỗ trợ
-  - Ánh xạ dữ liệu và truy vấn với Spring Data Spanner
-  - Giao dịch Spanner và lựa chọn cách đọc dữ liệu
-  - Phân biệt Datastore và Firestore khi chọn mô hình lưu trữ
-  - Repository Firestore reactive và truy cập Datastore theo thư viện tương ứng
-  - Tích hợp BigQuery bằng client, template và tải dữ liệu theo lô
-  - Phân biệt cơ sở dữ liệu phục vụ giao dịch và kho phân tích BigQuery
-  - Kiểm soát chi phí truy vấn, hạn ngạch và tài nguyên kết nối
-- level1: Oracle Cloud
+  - Connecting to Cloud SQL via JDBC and the Cloud SQL Java Connector
+  - Connection pooling, private IP, and IAM database authentication
+  - Entity mapping and querying with Spring Data Spanner
+  - Spanner transactions and choosing read modes
+  - Distinguishing Datastore and Firestore when selecting a storage model
+  - Reactive Firestore repositories and Datastore access via matching libraries
+  - Integrating BigQuery with clients, templates, and batch loads
+  - Transactional databases vs. BigQuery analytical data warehouses
+  - Controlling query costs, quotas, and connection resources
+- level1: Oracle Cloud (OCI)
   level2:
-  - Spring Cloud Oracle, Spring Cloud OCI và ranh giới các dự án con
-  - Chọn phiên bản tương thích trước khi thêm OCI starter
-  - Tenancy, compartment, OCID, region và OCI IAM policy
-  - Xác thực bằng tệp cấu hình, instance principal hoặc resource principal
-  - Tích hợp OCI Object Storage với tài nguyên Spring
-  - Tích hợp OCI Vault và nguồn cấu hình bí mật
-  - Phân biệt OCI Queue, Streaming và Notifications
-  - Phân biệt quản lý Autonomous Database và kết nối JDBC đến cơ sở dữ liệu
-  - Tích hợp Logging, Email Delivery và gọi Functions theo nhu cầu
-  - Dùng OCI Java SDK cho chức năng ngoài phạm vi starter
+  - Spring Cloud Oracle, Spring Cloud OCI, and subproject boundaries
+  - Checking compatibility matrices before adding OCI starters
+  - Tenancy, compartments, OCIDs, regions, and OCI IAM policies
+  - Authenticating via config files, instance principals, or resource principals
+  - Integrating OCI Object Storage with Spring Resources
+  - Integrating OCI Vault and secret config sources
+  - Distinguishing OCI Queue, Streaming, and Notifications
+  - Managing Autonomous Database wallets and JDBC database connections
+  - Integrating OCI Logging, Email Delivery, and invoking Functions
+  - Using the OCI Java SDK for capabilities outside starter coverage
 - level1: Alibaba Cloud
   level2:
-  - Phân biệt Spring Cloud Alibaba và starter dịch vụ Alibaba Cloud
-  - Kiểm tra đơn vị bảo trì, BOM và khả năng tương thích hiện tại
-  - Region, endpoint, RAM role và thông tin xác thực STS
-  - Tích hợp Object Storage Service qua SDK hoặc starter còn phù hợp
-  - Tích hợp SMS với mẫu thông báo và xử lý kết quả gửi
-  - Kết nối RDS hoặc Redis qua thư viện dữ liệu tương ứng
-  - Ranh giới với Nacos, Sentinel, Seata và RocketMQ
-  - Thay thế starter cũ khi không có phiên bản tương thích
-  - Bọc SDK Alibaba Cloud trong adapter và kiểm thử hợp đồng
-- level1: Kết nối hệ sinh thái
+  - Distinguishing Spring Cloud Alibaba from Alibaba Cloud service starters
+  - Checking maintainers, BOMs, and current version compatibility
+  - Regions, endpoints, RAM roles, and STS credentials
+  - Integrating Object Storage Service (OSS) via supported SDKs or starters
+  - Integrating SMS notifications and handling delivery outcomes
+  - Connecting to RDS or Redis with standard data access libraries
+  - Boundaries with Nacos, Sentinel, Seata, and RocketMQ
+  - Replacing unmaintained starters when compatible releases are unavailable
+  - Wrapping Alibaba Cloud SDKs in adapters with contract tests
+- level1: Spring Ecosystem Integration
   level2:
-  - Ánh xạ tài nguyên đám mây vào Spring Resource
-  - Chọn Spring Integration cho luồng tích hợp hướng thông điệp
-  - Chọn Spring Cloud Stream binder và nhận biết khác biệt ngữ nghĩa nhà cung cấp
-  - Ranh giới giữa cấu hình nhà cung cấp và Spring Cloud Config
-  - Service binding và ánh xạ thông tin kết nối do nền tảng cung cấp
-  - Ranh giới với Service Discovery, Kubernetes và Service Broker
-  - Ranh giới giữa gọi dịch vụ serverless và triển khai Spring Cloud Function
-  - Phối hợp lưu trữ đối tượng, hàng đợi và cơ sở dữ liệu trong một luồng
-- level1: Độ tin cậy
+  - Mapping cloud storage locations to Spring Resource abstractions
+  - Using Spring Integration for message-driven cloud pipelines
+  - Choosing Spring Cloud Stream binders and recognizing provider semantic gaps
+  - Boundary between provider config stores and Spring Cloud Config
+  - Service bindings and mapping platform-injected connection metadata
+  - Boundaries with Service Discovery, Kubernetes, and Service Brokers
+  - Invoking serverless functions vs. deploying Spring Cloud Function
+  - Coordinating object storage, queues, and databases in one workflow
+- level1: Reliability and Resilience
   level2:
-  - Đặt thời hạn toàn thao tác và timeout cho từng lần gọi
-  - Phân công retry giữa SDK, thư viện Spring và mã nghiệp vụ
-  - Exponential backoff, jitter và xử lý giới hạn tốc độ
-  - Thiết kế thao tác lũy đẳng và khóa chống xử lý trùng
-  - Phân biệt bảo đảm giao nhận với bảo đảm tác động nghiệp vụ
-  - Phạm vi thứ tự thông điệp và xử lý sự kiện đến muộn
-  - Dead-letter, phát lại có kiểm soát và khôi phục sau sự cố
-  - Transactional outbox và bù trừ khi không có giao dịch xuyên dịch vụ
-  - Circuit breaker, giới hạn đồng thời và suy giảm chức năng
-  - Dừng ứng dụng an toàn khi còn thông điệp hoặc yêu cầu đang xử lý
-- level1: Bảo vệ dữ liệu
+  - Setting end-to-end operation deadlines and per-attempt call timeouts
+  - Coordinating retries across SDKs, Spring libraries, and business code
+  - Exponential backoff, jitter, and handling provider rate limits
+  - Designing idempotent operations and deduplication keys
+  - Distinguishing message delivery guarantees from business effect guarantees
+  - Message ordering scopes and handling late-arriving events
+  - Dead-letter queues, controlled replay, and incident recovery
+  - Transactional outbox and compensating actions without distributed transactions
+  - Circuit breakers, concurrency limits, and graceful degradation
+  - Graceful shutdown while messages or remote requests are in flight
+- level1: Data Protection
   level2:
-  - TLS, xác minh chứng chỉ và kết nối qua proxy
-  - Private endpoint, DNS riêng và đường mạng tới dịch vụ
-  - Mã hóa phía máy chủ, phía ứng dụng và quản lý khóa
-  - Phân loại dữ liệu, giới hạn quyền đọc và che thông tin nhạy cảm
-  - Giới hạn thời gian, phạm vi và quyền của URL hoặc token chia sẻ
-  - Kiểm tra chữ ký webhook, token sự kiện và chống phát lại
-  - Xoay vòng khóa, thu hồi quyền và ứng phó khi lộ thông tin xác thực
-  - Lưu vết truy cập, vị trí dữ liệu và chính sách lưu giữ
-- level1: Quan sát hệ thống
+  - TLS, certificate validation, and outbound proxy connections
+  - Private endpoints, private DNS, and network paths to managed services
+  - Server-side encryption, client-side encryption, and key management
+  - Data classification, least-privilege reads, and redacting sensitive fields
+  - Bounding lifetime, scope, and permissions on signed URLs and shared tokens
+  - Verifying webhook signatures, event tokens, and replay protection
+  - Key rotation, permission revocation, and leaked-credential response
+  - Access audit trails, data residency, and retention policies
+- level1: Observability
   level2:
-  - Health indicator, readiness và liveness cho phụ thuộc đám mây
-  - Đo độ trễ, tỷ lệ lỗi, throttling và số lần retry
-  - Theo dõi tuổi thông điệp, lượng tồn đọng và dead-letter và thời gian xử lý
-  - Liên kết trace qua HTTP, hàng đợi và xử lý nền
-  - Nhật ký có cấu trúc, correlation ID và request ID của nhà cung cấp
-  - Tích hợp CloudWatch, Azure Monitor hoặc Google Cloud Observability theo thư viện phù hợp
-  - Giới hạn số giá trị nhãn metric và chi phí dữ liệu quan sát
-  - Thiết kế cảnh báo gắn với chất lượng phục vụ và cách xử lý
-- level1: Kiểm thử tích hợp
+  - Health indicators, readiness, and liveness probes for cloud dependencies
+  - Measuring latency, error rates, throttling, and retry counts
+  - Monitoring message age, queue depth, dead-letter counts, and processing time
+  - Correlating distributed traces across HTTP, queues, and background workers
+  - Structured logging with correlation IDs and cloud provider request IDs
+  - Integrating CloudWatch, Azure Monitor, or Google Cloud Observability
+  - Bounding metric label cardinality and observability ingestion costs
+  - Designing actionable alerts tied to SLOs and runbooks
+- level1: Integration Testing
   level2:
-  - Phân biệt unit test, kiểm thử hợp đồng và kiểm thử trên dịch vụ thật
-  - Mock giao diện nghiệp vụ và giả lập client ở ranh giới thích hợp
-  - Dùng Testcontainers để quản lý dịch vụ hoặc môi trường giả lập
-  - LocalStack cho những API AWS được hỗ trợ
-  - Azurite cho Storage và giới hạn các dịch vụ Azure được giả lập
-  - Emulator Google Cloud và cấu hình endpoint theo từng dịch vụ
-  - Chờ điều kiện bất đồng bộ và kiểm thử timeout có tính xác định
-  - Kiểm thử thiếu quyền, token hết hạn, throttling và đứt kết nối
-  - Kiểm thử gửi trùng, xử lý lại và tương thích schema thông điệp
-  - Tạo tài nguyên kiểm thử biệt lập và dọn dẹp sau mỗi lần chạy
-- level1: Triển khai ứng dụng
+  - Distinguishing unit tests, contract tests, and tests against live services
+  - Mocking business ports and stubbing clients at clean boundaries
+  - Using Testcontainers to manage emulators and test dependencies
+  - Using LocalStack for supported AWS service APIs
+  - Using Azurite for Storage and understanding Azure emulation limits
+  - Using Google Cloud emulators and per-service endpoint overrides
+  - Waiting deterministically on async conditions and testing timeouts
+  - Testing missing permissions, expired tokens, throttling, and dropped connections
+  - Testing duplicate deliveries, retries, and message schema compatibility
+  - Provisioning isolated test resources and cleaning up after each run
+- level1: Application Deployment
   level2:
-  - Tách việc cấp phát tài nguyên khỏi thao tác xử lý nghiệp vụ
-  - Mô tả hạ tầng bằng mã và truyền đầu ra cấu hình cho ứng dụng
-  - Đóng gói JAR hoặc container và kiểm tra điều kiện môi trường chạy
-  - Cấp danh tính cho ứng dụng trên máy ảo, container và Kubernetes
-  - Cấp quyền CI/CD bằng liên kết danh tính thay cho khóa dài hạn
-  - Cấu hình mạng, DNS, egress và endpoint riêng khi triển khai
-  - Thứ tự khởi tạo tài nguyên, cấp quyền và đưa ứng dụng vào phục vụ
-  - Triển khai thử, kiểm tra kết nối và rollback thay đổi tích hợp
-  - Đóng listener và client đúng vòng đời khi ứng dụng dừng
-- level1: Hiệu năng và chi phí
+  - Separating infrastructure provisioning from runtime application operations
+  - Defining infrastructure as code and passing outputs to app config
+  - Packaging JARs or containers and verifying runtime prerequisites
+  - Assigning workload identities on VMs, containers, and Kubernetes
+  - Granting CI/CD permissions via identity federation instead of static keys
+  - Configuring networking, DNS, egress, and private endpoints at deploy time
+  - Ordering resource creation, IAM grants, and application rollout
+  - Canary deployments, connectivity checks, and rolling back integration changes
+  - Closing listeners and clients cleanly on application shutdown
+- level1: Performance and Cost
   level2:
-  - Tái sử dụng client, connection pool và HTTP transport
-  - Giới hạn thread, kết nối và bộ đệm trong luồng bất đồng bộ
-  - Batching, prefetch và điều tiết tốc độ theo tài nguyên xử lý
-  - Truyền dữ liệu dạng luồng để giới hạn bộ nhớ
-  - Phân trang, bộ nhớ đệm và giảm số lần gọi dịch vụ
-  - Lựa chọn region và đánh giá độ trễ, lưu lượng liên vùng
-  - Ước lượng chi phí theo thao tác, dung lượng và truyền dữ liệu
-  - Giám sát hạn ngạch, đặt ngân sách và phát hiện tăng chi phí
-  - Đo tải bằng dịch vụ thật trước khi điều chỉnh cấu hình sản xuất
-- level1: Đa đám mây
+  - Reusing cloud clients, connection pools, and HTTP transports
+  - Bounding threads, connections, and buffers in async flows
+  - Batching, prefetching, and rate-tuning to match downstream capacity
+  - Streaming payloads to bound memory consumption
+  - Pagination, caching, and minimizing unnecessary remote calls
+  - Selecting regions and evaluating cross-region latency and egress traffic
+  - Estimating costs across API operations, storage, and data transfer
+  - Monitoring quotas, setting budgets, and detecting cost anomalies
+  - Load testing against real managed services before tuning production settings
+- level1: Multi-Cloud
   level2:
-  - Phân biệt dùng nhiều nhà cung cấp và khả năng chuyển đổi nhà cung cấp
-  - So sánh mô hình lưu trữ đối tượng, thông điệp, bí mật và dữ liệu
-  - Định nghĩa hợp đồng theo nhu cầu nghiệp vụ thay vì tên SDK
-  - Lựa chọn cấu hình và adapter bằng profile hoặc điều kiện bean
-  - Bảo toàn tính năng riêng khi một abstraction chung không đủ
-  - Chuyển dữ liệu, danh tính, endpoint và quy trình vận hành
-  - Kiểm thử cùng hợp đồng trên nhiều adapter
-  - Đánh giá chi phí di chuyển, độ nhất quán và kế hoạch chuyển đổi
-- level1: Xử lý sự cố
+  - Multi-cloud usage vs. cloud portability across providers
+  - Comparing object storage, messaging, secret, and database models
+  - Defining business-centric contracts instead of SDK-coupled interfaces
+  - Selecting configurations and adapters via Spring profiles or conditional beans
+  - Preserving provider-specific capabilities when generic abstractions fall short
+  - Migrating data, identities, endpoints, and operational runbooks
+  - Running shared contract test suites across multiple provider adapters
+  - Evaluating migration costs, consistency trade-offs, and cutover plans
+- level1: Troubleshooting
   level2:
-  - Không tạo được bean do điều kiện auto-configuration hoặc dependency thiếu
-  - Không tìm thấy danh tính hoặc chọn nhầm tài khoản, tenant, project
-  - Phân biệt lỗi xác thực, thiếu quyền và tài nguyên không tồn tại
-  - Sai region, endpoint, DNS hoặc kết nối private network
-  - Lỗi timeout, TLS, proxy và cạn connection pool
-  - Nguồn cấu hình không nạp hoặc bí mật xoay vòng chưa có hiệu lực
-  - Thông điệp không được nhận, không được xác nhận hoặc bị xử lý lặp
-  - Throttling, vượt hạn ngạch và điểm nóng trên partition
-  - Lỗi tương thích SDK, classpath, Netty hoặc mô hình blocking/reactive
-  - Khoanh vùng bằng request ID và thu thập bằng chứng đã che bí mật
-- level1: Nâng cấp tích hợp
+  - Beans failing to create due to auto-configuration conditions or missing deps
+  - Missing credentials or resolving the wrong account, tenant, or project
+  - Distinguishing authentication errors, permission denials, and missing resources
+  - Misconfigured regions, endpoints, DNS, or private network routes
+  - Timeouts, TLS handshake errors, proxies, and connection pool exhaustion
+  - Remote config failing to load or rotated secrets not yet taking effect
+  - Messages not received, unacknowledged, or reprocessed repeatedly
+  - Throttling, quota exhaustion, and hot-partition bottlenecks
+  - SDK, classpath, Netty, or blocking-vs-reactive incompatibility errors
+  - Triaging with provider request IDs and gathering redacted diagnostics
+- level1: Upgrading Integrations
   level2:
-  - Theo dõi vòng đời Spring Boot, Spring Cloud và thư viện nhà cung cấp
-  - Đọc release note, migration guide và thay đổi cấu hình trước nâng cấp
-  - Phân biệt thay đổi artifact, package và API công khai
-  - Chuyển từ bootstrap hoặc cơ chế cấu hình cũ khi phiên bản yêu cầu
-  - Thay thế thư viện hoặc connector đã ngừng bảo trì
-  - Xác minh thay đổi mặc định của danh tính, retry và listener
-  - Kiểm thử hồi quy hành vi và tương thích dữ liệu đang lưu
-  - Nâng cấp theo giai đoạn và chuẩn bị phương án quay lại
-- level1: Thực hành tổng hợp
+  - Tracking lifecycles of Spring Boot, Spring Cloud, and provider SDKs
+  - Reading release notes, migration guides, and property changes before upgrading
+  - Distinguishing artifact, package, and public API changes
+  - Migrating off legacy bootstrap configs when newer versions require Config Data
+  - Replacing deprecated or unmaintained starters and connectors
+  - Verifying changes to default credential, retry, and listener behavior
+  - Running behavioral and stored-data compatibility regression tests
+  - Upgrading in phases with a verified rollback plan
+- level1: Capstone Labs
   level2:
-  - Kết nối đầu tiên tới một dịch vụ bằng danh tính có quyền tối thiểu
-  - Xây dựng kho tài liệu với lưu trữ đối tượng và URL truy cập tạm thời
-  - Xử lý tệp bất đồng bộ qua sự kiện, hàng đợi và tiến trình xử lý
-  - Nạp cấu hình và xoay vòng bí mật mà không ghi khóa vào mã
-  - Phối hợp cơ sở dữ liệu với hàng đợi bằng outbox và xử lý lũy đẳng
-  - Mô phỏng lỗi quyền, timeout, thông điệp trùng và phục hồi
-  - Thay adapter nhà cung cấp và kiểm thử lại hợp đồng nghiệp vụ
-  - Triển khai môi trường thử, đo tải và quan sát toàn bộ luồng
-  - Viết hướng dẫn chạy, sơ đồ tài nguyên và quy trình xử lý sự cố
-  - Đánh giá kết quả tích hợp và dọn dẹp toàn bộ tài nguyên thực hành
+  - Connecting to a managed service using a least-privilege identity
+  - Building a document repository with object storage and temporary signed URLs
+  - Processing files asynchronously via storage events, queues, and workers
+  - Loading configuration and rotating secrets without hardcoding credentials
+  - Coordinating database writes and queues with an outbox and idempotent consumers
+  - Simulating permission failures, timeouts, and duplicate messages with recovery
+  - Swapping provider adapters and re-verifying the business contract suite
+  - Deploying a test environment, running load tests, and observing end-to-end traces
+  - Writing runbooks, resource diagrams, and incident troubleshooting guides
+  - Reviewing integration outcomes and tearing down all lab resources

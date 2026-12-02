@@ -1,0 +1,313 @@
+menu:
+- level1: Foundations and Scope of Modular Monoliths
+  level2:
+  - One deployment unit divided into multiple business modules
+  - Distinguishing business modules, packages, libraries, and services
+  - High internal cohesion and low coupling across modules
+  - Logical boundaries within a single running process
+  - Comparing layered monoliths, big-ball-of-mud monoliths, and Modular Monoliths
+  - Comparing Modular Monoliths, microservices, and distributed monoliths
+  - Coordination, operational, and architectural change costs
+  - When Modular Monolith fits well and its practical limits
+  - Quality attributes and success criteria for modular design
+- level1: Domain Discovery and Module Boundaries
+  level2:
+  - Mapping business capabilities and value streams
+  - Exploring business workflows via Event Storming
+  - Distinguishing subdomains, bounded contexts, and deployable modules
+  - Establishing ubiquitous language inside each bounded context
+  - Assigning clear ownership of business rules, data, and decisions
+  - Grouping code by reason to change rather than technical layers
+  - Choosing module granularity and avoiding premature splitting
+  - Analyzing integration seams between bounded contexts
+  - Refining boundaries from real feature changes and team feedback
+  - Designing a module map for catalog, ordering, inventory, payment, and shipping
+- level1: Domain Models and Internal Invariants
+  level2:
+  - Designing aggregates and consistency boundaries
+  - Distinguishing entities, value objects, and data transfer objects
+  - Placing business invariants with the right owning object
+  - Separating domain services from application services
+  - Modeling business lifecycles via explicit states and transitions
+  - Applying rich domain models where business complexity warrants it
+  - Using transaction scripts for simpler CRUD-heavy modules
+  - Avoiding shared entities across modules
+  - Distinguishing internal domain events from integration events
+  - Keeping domain models independent of frameworks and persistence tech
+- level1: Internal Structure and Source Organization
+  level2:
+  - Organizing packages by feature and business module
+  - Layering API, application, domain, and infrastructure inside a module
+  - Applying Ports and Adapters inside module boundaries
+  - Distinguishing public module APIs from internal implementation details
+  - Choosing single-build-module vs. multi-build-module project layouts
+  - Structuring modules in Maven or Gradle
+  - Managing generated code, resources, and configuration per module
+  - Co-locating tests, database migrations, and docs with their owning module
+  - Governing shared code inside a minimal, controlled shared kernel
+  - Spotting utility packages that become dependency magnets
+- level1: Inter-Module Contracts and APIs
+  level2:
+  - Defining the public capabilities exposed by each module
+  - Designing commands, queries, and structured return models
+  - Designing DTOs, identifiers, and value objects at module boundaries
+  - Preventing ORM entities, repositories, and persistence proxies from leaking
+  - Specifying contract preconditions, postconditions, and invariants
+  - Designing error codes and separating business rejections from technical errors
+  - Specifying idempotency contracts for retryable module operations
+  - Transaction contracts, completion semantics, and side-effect boundaries
+  - Evolving contracts and managing breaking changes safely
+  - Documenting module APIs with concrete business scenario examples
+- level1: Dependency Graphs and Interaction Rules
+  level2:
+  - Representing module dependencies as a directed graph
+  - Distinguishing source-code, data, and runtime dependencies
+  - Aligning dependency direction with business capability dependencies
+  - Detecting dependency cycles and analyzing their domain root causes
+  - Inverting dependencies via ports and adapters
+  - Breaking dependency cycles by rebalancing responsibilities and contracts
+  - Using events where semantics and consistency requirements fit
+  - Distinguishing explicit orchestration from event-based collaboration
+  - Controlling call-chain depth and transitive coupling
+  - Preventing central orchestrator services or shared kernels from coupling everything
+- level1: Application Assembly and Boundary Enforcement
+  level2:
+  - Role of the composition root in assembling the application
+  - Wiring modules and supplying dependencies via explicit contracts
+  - Managing module lifecycles, configuration, and conditional activation
+  - Enforcing encapsulation via package-private and Java visibility modifiers
+  - Enforcing compile-time dependency boundaries via multi-module builds
+  - Evaluating JPMS modules for stronger encapsulation and access control
+  - Preventing component scanning and auto-configuration from crossing boundaries
+  - Blocking direct injection of another module's internals or repositories
+  - Risks of bypassing boundaries via reflection, serialization, or static state
+  - Validating startup wiring, missing dependencies, and invalid configurations
+- level1: Data Ownership and Storage Design
+  level2:
+  - Giving each dataset a single owning module responsible for mutations
+  - Shared database server with strictly separated table ownership
+  - Comparing shared schema, separate schemas, and separate databases
+  - Encapsulating repositories so all data access flows through module APIs
+  - Designing identifiers and cross-module references without direct joins
+  - Evaluating cross-module foreign keys and data-coupling trade-offs
+  - Preventing cross-module ORM mappings and lazy-loading leaks
+  - Managing schema migrations and database privileges per owning module
+  - Authoring backward-compatible schema changes for rolling deployments
+  - Handling deletions, historical archiving, and dangling cross-module IDs
+- level1: Intra-Module Transactions and Consistency
+  level2:
+  - Scoping transactions around application use cases
+  - Relationship among aggregates, units of work, and database transactions
+  - Framework transaction proxies and the self-invocation pitfall
+  - Isolation levels and concurrency anomalies under load
+  - Optimistic locking, version columns, and conflict handling
+  - Pessimistic locking, lock ordering, and deadlock prevention
+  - Keeping transactions short and avoiding slow queries inside locks
+  - Rollbacks, exceptions, and classifying retryable operations
+  - Idempotency keys and database uniqueness constraints
+  - Testing concurrency contention during order placement and stock holds
+- level1: Cross-Module Transaction Coordination
+  level2:
+  - Identifying invariants that require immediate cross-module consistency
+  - Shared ACID transactions when modules share the same transactional resource
+  - Transaction participation rules and limits of propagation settings
+  - Coupling introduced by spanning one transaction across multiple modules
+  - Limits of local transactions across multiple databases or external systems
+  - Decomposing workflows into steps with explicit business states
+  - Designing process managers for long-running multi-module workflows
+  - Business compensation vs. technical database rollbacks
+  - Implementing reservations, confirmations, expirations, and resource release
+  - Handling partial failures, timeouts, and uncertain outcomes
+  - Reconciling and recovering interrupted cross-module workflows
+- level1: Event Communication and Reliability
+  level2:
+  - Synchronous in-process events and their impact on the publisher
+  - Asynchronous in-process events and data-loss risks on shutdown
+  - Publishing events before commit vs. after commit
+  - Distinguishing post-commit listeners from durable delivery guarantees
+  - Transactional outbox for atomic business state and event persistence
+  - Outbox relays, sent markers, and duplicate-publish handling
+  - Inbox tables, deduplication, and idempotent event consumers
+  - Designing event payloads, metadata, and schema versions
+  - Per-aggregate event ordering and handling late-arriving events
+  - Bounded retries, backoff, and dead-letter storage for failed events
+  - Replaying events safely with legacy compatibility and controlled side effects
+  - Deciding when an external message broker becomes necessary
+- level1: Cross-Module Queries and Read Models
+  level2:
+  - Querying via the owning module's public API
+  - Composing cross-module views in a dedicated query orchestration service
+  - Separating write models and read models following CQRS principles
+  - Building event-driven projections and materialized read replicas
+  - Staleness budgets and consistency expectations on UI screens
+  - Evaluating governed cross-schema joins and reporting views
+  - Avoiding coupling read queries to another module's internal tables
+  - Controlling N+1 calls, fan-out latency, and pagination during composition
+  - Designing read caches with explicit invalidation strategies
+  - Rebuilding projections and reconciling read-model drift
+  - Enforcing query authorization and scoping aggregated data
+- level1: External System Integration
+  level2:
+  - Placing integration adapters inside the owning business module
+  - Using anti-corruption layers to protect internal domain models
+  - Translating between internal contracts and third-party partner schemas
+  - Configuring timeouts and end-to-end use-case time budgets
+  - Safe retry conditions for external calls with side effects
+  - Circuit breakers and bulkheads for outbound integrations
+  - Never holding database transactions open while waiting on external APIs
+  - Handling incoming webhooks, signature verification, and duplicate deliveries
+  - Managing ambiguous payment outcomes and external reconciliation
+  - Stubbing external partners and running integration contract tests
+- level1: Module Security and Access Governance
+  level2:
+  - Authenticating at entry points and propagating identity context
+  - Enforcing domain authorization inside the module owning the action
+  - Checking resource-level permissions and preventing IDOR tampering
+  - Distinguishing logical module boundaries from OS process security boundaries
+  - Restricting access to sensitive data and privileged fields across modules
+  - Enforcing tenant isolation across queries, caches, and background jobs
+  - Propagating SecurityContext across asynchronous execution paths
+  - Scoping secrets and sensitive configuration by module ownership
+  - Recording business audit trails while redacting secrets in logs
+  - Testing privilege escalation and cross-tenant access attempts
+- level1: Functional and Integration Testing
+  level2:
+  - Building a risk matrix by module and end-to-end business flow
+  - Unit testing domain invariants and state transitions
+  - Testing application services through ports and controlled fakes
+  - Running isolated integration tests per module
+  - Testing repositories and migrations against real databases
+  - Contract testing between provider modules and consumer modules
+  - Testing domain events, outbox relays, and async handlers
+  - Testing concurrency, transactions, and duplicate request handling
+  - End-to-end cross-module tests for critical business journeys
+  - Managing test data, fixtures, and test case independence
+  - Choosing appropriate mocking boundaries without coupling to internals
+- level1: Architecture Testing and Preventing Erosion
+  level2:
+  - Turning architectural decisions into automated executable rules
+  - Declaring modules and explicitly permitted public API surfaces
+  - Verifying package dependencies with ArchUnit
+  - Verifying module structure and dependency rules with Spring Modulith
+  - Asserting zero dependency cycles across modules
+  - Blocking references to internal packages and other modules' repositories
+  - Enforcing layering rules and framework dependency constraints
+  - Distinguishing static structural checks from runtime boundary violations
+  - Reviewing native SQL, reflection, and events beyond static analysis reach
+  - Running architecture tests in CI to block new boundary violations
+  - Managing baselines, temporary waivers, and remediation deadlines
+- level1: Observability and Diagnostics
+  level2:
+  - Tagging structured logs with module and use-case identifiers
+  - Propagating correlation IDs and trace context across calls and events
+  - Modeling spans for in-process module boundaries
+  - Measuring latency, error rates, and throughput per module
+  - Monitoring internal queues, outbox backlogs, and retry workers
+  - Monitoring lock contention, connection pools, and long transactions
+  - Building dashboards for cross-module business workflows
+  - Distinguishing business audit logs, technical logs, and event history
+  - Designing health and readiness checks reflecting dependency criticality
+  - Investigating cascading failures and stalled multi-module workflows
+- level1: Performance, Concurrency, and Isolation Limits
+  level2:
+  - Defining latency budgets for each business workflow
+  - Measuring direct calls, serialization, and event-dispatch overhead
+  - Optimizing queries and transaction scopes from telemetry
+  - Managing thread pools and isolating resources for background jobs
+  - Bounding concurrency, queues, and backpressure
+  - Designing caches aligned with data ownership and lifecycles
+  - Sharing connection pools and preventing noisy-neighbor module exhaustion
+  - Fault and memory isolation limits within a single JVM process
+  - Horizontally scaling the monolith and coordinating singleton scheduled tasks
+  - Load testing hotspots and failure resilience
+  - Identifying scaling bottlenecks solvable inside a Modular Monolith
+- level1: Single-Artifact Build, Deployment, and Operations
+  level2:
+  - Packaging all modules into a single deployable application
+  - Managing unified dependency versions and reproducible builds
+  - Structuring CI pipelines around the module dependency graph
+  - Verifying cross-module flows before cutting releases
+  - Managing environment configuration and startup validation
+  - Coordinating database migrations in data-dependency order
+  - Applying expand-contract schema changes with rolling deployments
+  - Maintaining compatibility across concurrently running app versions
+  - Using feature flags for rollouts while bounding config combinations
+  - Graceful shutdown and draining in-flight tasks
+  - Rolling back deployments safely after data or event mutations
+- level1: Architecture Governance and Team Collaboration
+  level2:
+  - Assigning module ownership and contract stewardship to teams
+  - Rules for cross-module edits and collaborative code reviews
+  - Recording Architecture Decision Records (ADRs) for key trade-offs
+  - Maintaining context maps and C4 architecture diagrams
+  - Cataloging public APIs, events, and data ownership
+  - Assessing change impact using the module dependency graph
+  - Tracking dependency counts and change propagation metrics
+  - Managing architectural debt prioritized by business risk
+  - Proposing, experimenting with, and executing boundary adjustments
+  - Preserving team autonomy within a shared release cadence
+- level1: Anti-Patterns and Signs of Modular Erosion
+  level2:
+  - Packaging by business feature while allowing unrestricted cross-access
+  - Sharing a single database model and repository layer across all modules
+  - Bloated shared kernels and utility libs accumulating business rules
+  - Dependency cycles and excessively deep cross-module call chains
+  - Ambiguous events and untraceable asynchronous communication
+  - God orchestrator services absorbing the entire system's business logic
+  - Using cross-module transactions to mask poorly drawn boundaries
+  - Reporting queries coupling directly to internal storage schemas
+  - Test suites requiring full-application boot for every minor change
+  - Splitting into microservices before resolving data and domain coupling
+- level1: Migrating from a Legacy Monolith
+  level2:
+  - Auditing dependencies, data coupling, and change hotspots in legacy code
+  - Selecting a pilot module based on business value and risk
+  - Writing characterization tests to lock down existing behavior
+  - Creating seams with facades and branch by abstraction
+  - Migrating direct internal calls incrementally to public contracts
+  - Moving repositories and business rules back to their owning modules
+  - Separating write ownership before splitting database schemas
+  - Breaking dependency cycles in small, verified increments
+  - Adding architecture tests to protect progress during migration
+  - Rolling out incrementally, measuring outcomes, and keeping rollback paths
+  - Defining completion criteria and preventing regression to old coupling
+- level1: Evaluating and Preparing for Microservices
+  level2:
+  - Grounding extraction drivers in business, team scale, and ops needs
+  - Distinguishing independent deployment needs from independent scaling needs
+  - Evaluating fault isolation, security, and compliance requirements
+  - Using change-frequency, hotspot, and incident metrics to guide decisions
+  - Assessing contract readiness and clean data ownership
+  - Identifying invariants impacted by moving to distributed transactions
+  - Pricing network latency, observability, and operational overhead
+  - Selecting candidate modules carefully and avoiding big-bang splits
+  - Preparing remote contracts and partial-failure handling
+  - Migrating data, syncing changes, and reconciling before cutover
+  - Applying Strangler Fig routing, traffic shifting, and rollback plans
+  - Retaining Modular Monolith when extraction costs outweigh benefits
+- level1: Designing a Modular Commerce System (Lab)
+  level2:
+  - Defining scope, assumptions, and acceptance criteria for the case study
+  - Analyzing order placement, inventory holds, payment, and shipping flows
+  - Designing Catalog, Ordering, Inventory, Payment, and Shipping modules
+  - Assigning database tables, aggregates, and invariant owners
+  - Building the module dependency matrix and public contract map
+  - Choosing transaction boundaries and consistency policies per step
+  - Designing commands, queries, events, and error codes
+  - Specifying handling for payment failures, stockouts, and cancellations
+  - Designing access control, tenant isolation, and auditing across operations
+  - Writing ADRs and a test plan prior to implementation
+- level1: Implementing, Verifying, and Reviewing (Lab)
+  level2:
+  - Bootstrapping the Java application skeleton and module layout
+  - Implementing public APIs and inter-module adapters
+  - Encapsulating persistence and migrations per owning module
+  - Completing the happy-path order flow with cross-module tests
+  - Adding inventory reservations and concurrent order contention handling
+  - Implementing the outbox and verifying duplicate-event scenarios
+  - Adding compensation, retries, and recovery for interrupted payment flows
+  - Blocking internal access and cycles with automated architecture tests
+  - Instrumenting business flows and profiling hotspots under load
+  - Practicing migrations and rolling deployment with a single release artifact
+  - Rehearsing contract evolution and adjusting module boundaries
+  - Evaluating extraction candidates and authoring an architecture review report

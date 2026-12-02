@@ -1,0 +1,586 @@
+menu:
+- level1: Security Assurance Overview
+  level2:
+  - What Is Security Assurance
+  - Problems Assurance Solves
+  - Justified Confidence
+  - Security Evidence
+  - Assurance and Security
+  - Assurance and Compliance
+  - Assurance and Risk
+  - Assurance Lifecycle
+  - Benefits of Assurance
+  - Core Terminology
+- level1: Security Objectives
+  level2:
+  - Confidentiality
+  - Integrity
+  - Availability
+  - Authenticity
+  - Non-Repudiation
+  - Privacy
+  - Operational Security
+  - Target Assurance Level
+  - Prioritizing Objectives
+  - Objective Trade-offs
+- level1: Security Governance
+  level2:
+  - What Is Security Governance
+  - Leadership Role
+  - Security Committee
+  - Risk Owner
+  - Control Owner
+  - Development Team Responsibilities
+  - Operations Team Responsibilities
+  - Reporting Lines
+  - Risk-Based Decision-Making
+  - Governance Review
+- level1: Roles and Responsibilities
+  level2:
+  - CISO
+  - Security Architect
+  - System Owner
+  - Data Owner
+  - Control Owner
+  - Auditor
+  - Developer
+  - Operator
+  - Third-Party Owner
+  - RACI Matrix
+- level1: Risk Management
+  level2:
+  - What Is Risk
+  - Assets to Protect
+  - Threat
+  - Vulnerability
+  - Likelihood
+  - Impact
+  - Risk Score
+  - Risk Appetite
+  - Risk Register
+  - Risk Acceptance
+- level1: Risk Assessment
+  level2:
+  - Risk Assessment
+  - Assessment Scope
+  - Qualitative Methods
+  - Quantitative Methods
+  - Risk Scenarios
+  - Residual Risk
+  - Aggregate Risk
+  - Change-Driven Assessment
+  - Periodic Assessment
+  - Risk Reporting
+- level1: Threat Modeling
+  level2:
+  - What Is Threat Modeling
+  - Identifying Trust Boundaries
+  - Data Flow Diagram
+  - Assets in the Model
+  - STRIDE
+  - Attack Surface
+  - Abuse Cases
+  - Threat Ranking
+  - Threat Mitigations
+  - Updating the Model
+- level1: Security Policy
+  level2:
+  - What Is a Security Policy
+  - Access Control Policy
+  - Password Policy
+  - Encryption Policy
+  - Logging Policy
+  - Retention Policy
+  - Vendor Policy
+  - Development Policy
+  - Policy Exceptions
+  - Policy Review
+- level1: Security Standards
+  level2:
+  - Standards and Guidelines
+  - Control Objectives
+  - Security Baseline
+  - System-Specific Standards
+  - Data-Specific Standards
+  - Environment-Specific Standards
+  - Configuration Standards
+  - Operational Standards
+  - Evidence Standards
+  - Standard Versioning
+- level1: Security Controls
+  level2:
+  - What Is a Control
+  - Preventive Controls
+  - Detective Controls
+  - Corrective Controls
+  - Compensating Controls
+  - Manual Controls
+  - Automated Controls
+  - Control Design
+  - Control Effectiveness
+  - Control Mapping
+- level1: Control Frameworks
+  level2:
+  - What Is a Control Framework
+  - Control Families
+  - Control Statements
+  - Control Procedures
+  - Control Evidence
+  - Control Frequency
+  - Control Ownership
+  - Control Dependencies
+  - Control Gaps
+  - Framework Review
+- level1: Access Control
+  level2:
+  - Access Control Assurance
+  - Least Privilege
+  - Need to Know
+  - Separation of Duties
+  - Role Review
+  - Permission Review
+  - Privileged Access
+  - Access Recertification
+  - Dormant Accounts
+  - Access Review Evidence
+- level1: Identity Assurance
+  level2:
+  - Identity Proofing
+  - Identity Lifecycle
+  - Authentication Assurance
+  - MFA
+  - Federation
+  - Service Identity
+  - Workload Identity
+  - Identity Provider
+  - Identity Recovery
+  - Evaluating Identity Trust
+- level1: Data Protection
+  level2:
+  - Data Classification
+  - Data Ownership
+  - Data Inventory
+  - Data Flow
+  - Data Minimization
+  - Data Retention
+  - Data Disposal
+  - Data Masking
+  - Data Loss Prevention
+  - Data Protection Evidence
+- level1: Privacy Assurance
+  level2:
+  - Privacy Risk
+  - Personal Data
+  - Sensitive Data
+  - Privacy Impact Assessment
+  - Consent
+  - Purpose Limitation
+  - Data Subject Rights
+  - Cross-Border Data Transfers
+  - Privacy Incidents
+  - Testing Privacy Controls
+- level1: Encryption and Key Management
+  level2:
+  - Encryption Assurance
+  - Encryption in Transit
+  - Encryption at Rest
+  - Key Management
+  - Key Rotation
+  - Certificate Management
+  - Secret Management
+  - HSM
+  - Algorithm Baseline
+  - Cryptography Evidence
+- level1: Secure Architecture
+  level2:
+  - Security Architecture Review
+  - Defense in Depth
+  - Trust Boundaries
+  - Network Segmentation
+  - Secure Defaults
+  - Fail Secure
+  - Isolation Boundaries
+  - Resilience Boundaries
+  - Architecture Decisions
+  - Periodic Architecture Review
+- level1: Zero Trust Assurance
+  level2:
+  - What Is Zero Trust
+  - Verify Explicitly
+  - Use Least Privilege
+  - Assume Breach
+  - Continuous Verification
+  - Device Trust
+  - Workload Trust
+  - Micro-Segmentation
+  - Policy Decision Point
+  - Measuring Zero Trust
+- level1: Secure Development
+  level2:
+  - Secure SDLC
+  - Security Requirements
+  - Security Design Review
+  - Secure Coding
+  - Dependency Review
+  - Code Review
+  - Security Testing
+  - Release Gates
+  - Developer Training
+  - SDLC Evidence
+- level1: Security Requirements
+  level2:
+  - Writing Security Requirements
+  - Testable Requirements
+  - Authentication Requirements
+  - Authorization Requirements
+  - Encryption Requirements
+  - Audit Requirements
+  - Logging Requirements
+  - Availability Requirements
+  - Requirement Traceability
+  - Requirement Sign-Off
+- level1: Security Design Review
+  level2:
+  - Design Review Objectives
+  - Architecture Review
+  - Data Flow Review
+  - Trust Boundary Review
+  - API Review
+  - Error Handling Review
+  - Secret Usage Review
+  - Logging Review
+  - Threat Model Review
+  - Design Review Outcomes
+- level1: Supply Chain Security
+  level2:
+  - Software Supply Chain
+  - Dependency Inventory
+  - SBOM
+  - Dependency Pinning
+  - Artifact Provenance
+  - Package Integrity
+  - Build Isolation
+  - Repository Trust
+  - Dependency Vulnerabilities
+  - Software Vendor Assessment
+- level1: Vulnerability Management
+  level2:
+  - What Is a Vulnerability
+  - Asset Discovery
+  - Vulnerability Scanning
+  - Severity
+  - Exploitability
+  - Prioritization
+  - Remediation SLA
+  - Vulnerability Exceptions
+  - Post-Fix Rescanning
+  - Vulnerability Reporting
+- level1: Patch Management
+  level2:
+  - What Is a Patch
+  - OS Patching
+  - Runtime Patching
+  - Dependency Patching
+  - Emergency Patching
+  - Patch Testing
+  - Patch Deployment
+  - Patch Rollback
+  - Tracking Patch Coverage
+  - Patch Evidence
+- level1: Static Analysis
+  level2:
+  - What Is SAST
+  - Static Analysis Rules
+  - False Positives
+  - Security Hotspots
+  - Data Flow Analysis
+  - IDE Integration
+  - CI Integration
+  - Quality Gates
+  - Reviewing Scan Results
+  - Trend Tracking
+- level1: Dynamic Testing
+  level2:
+  - What Is DAST
+  - API Security Testing
+  - Web Security Scanning
+  - Authenticated Scanning
+  - Test Environment
+  - Handling False Positives
+  - Triaging Findings
+  - Security Regression Testing
+  - Pipeline Integration
+  - DAST Evidence
+- level1: Penetration Testing
+  level2:
+  - What Is Penetration Testing
+  - Pentest Scope
+  - Black Box
+  - Gray Box
+  - White Box
+  - Rules of Engagement
+  - Controlled Exploitation
+  - Pentest Report
+  - Post-Pentest Remediation
+  - Retesting
+- level1: Configuration Assurance
+  level2:
+  - Secure Configuration
+  - Configuration Baseline
+  - OS Configuration
+  - Runtime Configuration
+  - Database Configuration
+  - Network Configuration
+  - Cloud Configuration
+  - Drift Detection
+  - Configuration Remediation
+  - Configuration Evidence
+- level1: Cloud Assurance
+  level2:
+  - Cloud Security Assurance
+  - Shared Responsibility
+  - Cloud Accounts
+  - Cloud Identity
+  - Cloud Networking
+  - Cloud Storage
+  - Cloud Logging
+  - Cloud Key Management
+  - Cloud Configuration Review
+  - Cloud Control Evidence
+- level1: Platform Assurance
+  level2:
+  - Platform Security
+  - Host Security
+  - Container Security
+  - Cluster Security
+  - Runtime Isolation
+  - Image Security
+  - Orchestration Policies
+  - Platform Patching
+  - Platform Monitoring
+  - Platform Review
+- level1: Logging and Monitoring
+  level2:
+  - Security Logging
+  - Audit Events
+  - Log Integrity
+  - Log Retention
+  - Centralized Logging
+  - Security Monitoring
+  - Alert Rules
+  - Detection Coverage
+  - Monitoring Gaps
+  - Monitoring Evidence
+- level1: Detection Engineering
+  level2:
+  - What Is Detection
+  - Detection Use Cases
+  - Signal and Noise
+  - Detection Rules
+  - Correlation Rules
+  - Alert Tuning
+  - Detection Testing
+  - Detection Coverage
+  - Detection Blind Spots
+  - Measuring Detection Effectiveness
+- level1: Incident Response
+  level2:
+  - What Is Incident Response
+  - Incident Classification
+  - Triage
+  - Containment
+  - Eradication
+  - Recovery
+  - Evidence Preservation
+  - Communication
+  - Lessons Learned
+  - Incident Report
+- level1: Business Continuity
+  level2:
+  - What Is Business Continuity
+  - Critical Services
+  - Business Impact Analysis
+  - Recovery Strategy
+  - Continuity Plan
+  - Dependency Mapping
+  - Manual Fallback
+  - Continuity Exercises
+  - RTO
+  - RPO
+- level1: Disaster Recovery
+  level2:
+  - What Is Disaster Recovery
+  - DR Architecture
+  - Backup Strategy
+  - Restore Testing
+  - Failover
+  - Failback
+  - Recovery Runbooks
+  - DR Exercises
+  - Recovery Evidence
+  - DR Improvement
+- level1: Third-Party Assurance
+  level2:
+  - Third-Party Risk
+  - Vendor Inventory
+  - Due Diligence
+  - Security Questionnaires
+  - Contractual Controls
+  - Security SLA
+  - Vendor Monitoring
+  - Subprocessors
+  - Vendor Incidents
+  - Vendor Reassessment
+- level1: Audit and Evidence
+  level2:
+  - What Is an Audit
+  - Audit Scope
+  - Audit Criteria
+  - Evidence Requests
+  - Evidence Quality
+  - Evidence Freshness
+  - Chain of Evidence
+  - Audit Findings
+  - Management Response
+  - Audit Tracking
+- level1: Compliance Assurance
+  level2:
+  - Compliance Obligations
+  - Control Requirements
+  - Compliance Mapping
+  - Applicable Regulations
+  - Internal Compliance
+  - External Assessments
+  - Compliance Gaps
+  - Compliance Exceptions
+  - Compliance Reporting
+  - Maintaining Compliance
+- level1: Assurance Cases
+  level2:
+  - What Is an Assurance Case
+  - Claim
+  - Argument
+  - Evidence
+  - Context
+  - Assumption
+  - Warrant
+  - Claim Hierarchy
+  - Assessing Confidence
+  - Updating the Assurance Case
+- level1: Metrics and Reporting
+  level2:
+  - Security Metrics
+  - Security KPIs
+  - KRIs
+  - Control Coverage
+  - Control Effectiveness
+  - Remediation Aging
+  - Mean Time to Detect
+  - Mean Time to Respond
+  - Risk Trends
+  - Executive Reporting
+- level1: Remediation
+  level2:
+  - What Is Remediation
+  - Finding Owner
+  - Action Plan
+  - Remediation Prioritization
+  - Remediation Deadlines
+  - Risk Acceptance
+  - Compensating Measures
+  - Fix Verification
+  - Closing Findings
+  - Overdue Tracking
+- level1: Exception Management
+  level2:
+  - Security Exceptions
+  - Exception Justification
+  - Exception Scope
+  - Exception Expiration
+  - Risk Owner Approval
+  - Compensating Measures
+  - Exception Tracking
+  - Exception Reassessment
+  - Closing Exceptions
+  - Preventing Exception Abuse
+- level1: Change Assurance
+  level2:
+  - Security Change Review
+  - Change Risk
+  - Change Approval
+  - Pre-Change Evidence
+  - Security Regression
+  - Emergency Changes
+  - Post-Change Review
+  - Configuration Updates
+  - Change Traceability
+  - Change Rollback
+- level1: Release Assurance
+  level2:
+  - Security Release Gates
+  - Release Risk
+  - Release Evidence
+  - Dependency Snapshot
+  - Test Results
+  - Approval Records
+  - Deployment Verification
+  - Rollback Readiness
+  - Post-Release Monitoring
+  - Release Sign-Off
+- level1: Continuous Assurance
+  level2:
+  - What Is Continuous Assurance
+  - Continuous Controls
+  - Automated Evidence Collection
+  - Continuous Compliance
+  - Drift Monitoring
+  - Risk Signals
+  - Feedback Loops
+  - Event-Driven Review
+  - Control Improvement
+  - Maturity Measurement
+- level1: Assurance Anti-Patterns
+  level2:
+  - Pre-Audit-Only Assurance
+  - Checkbox Evidence Collection
+  - Ownerless Controls
+  - Ignoring Control Effectiveness
+  - Ignoring Residual Risk
+  - Overusing Checklists
+  - Unbounded Exceptions
+  - Unverified Remediation
+  - Stale Threat Models
+  - Inaccurate Reporting
+- level1: Designing an Assurance Program
+  level2:
+  - Defining Scope
+  - Identifying Assets
+  - Selecting Controls
+  - Defining Evidence
+  - Setting Cadence
+  - Assigning Owners
+  - Defining Metrics
+  - Defining Escalation Paths
+  - Planning Improvements
+  - Documenting Decisions
+- level1: Hands-On Project
+  level2:
+  - Build a Risk Register
+  - Build a Control Framework
+  - Write a Security Baseline
+  - Create a Threat Model
+  - Design an Evidence Catalog
+  - Conduct a Security Review
+  - Run a Vulnerability Cycle
+  - Build an Incident Runbook
+  - Establish Security Metrics
+  - Run an Assurance Assessment
+  - Create an Improvement Plan
+- level1: Security Assurance Summary
+  level2:
+  - Concept Map
+  - Flow from Risk to Evidence
+  - Control Checklist
+  - Audit Checklist
+  - Operations Checklist
+  - Next Steps

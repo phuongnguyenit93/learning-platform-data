@@ -1,0 +1,358 @@
+menu:
+- level1: Overview
+  level2:
+  - What Usability Testing Is and What Problems It Solves
+  - Users, Goals, Tasks, and Context of Use
+  - Effectiveness, Efficiency, and User Satisfaction
+  - Relationship Between Usability and User Experience (UX)
+  - Distinguishing Usability Testing from Functional Testing
+  - Distinguishing Usability Testing, User Research, and Acceptance Testing
+  - Formative Testing During Design vs. Summative Evaluation Before Release
+  - 'End-to-End Example: Testing a Registration and Checkout Flow'
+  - Learning Path from Identifying Friction to Verifying Improvements
+- level1: Goals and Scope
+  level2:
+  - Turning Product Problems into Testable Research Questions
+  - Defining Target User Groups, Critical Flows, and Out-of-Scope Areas
+  - Prioritizing by Risk, Usage Frequency, and Error Consequences
+  - Formulating Friction Hypotheses and Required Evidence
+  - Defining Success Criteria Before Observing Users
+  - Choosing Product Stage, Prototype Fidelity, and Testing Timing
+  - Aligning Business Objectives with Real User Needs
+  - Identifying Time, Budget, Staffing, and Sample-Access Constraints
+  - Limits of Inference and Questions a Single Study Cannot Answer
+- level1: Study Design
+  level2:
+  - Choosing Exploratory vs. Evaluative Studies Based on Defined Goals
+  - Comparing Qualitative, Quantitative, and Mixed-Methods Approaches
+  - Choosing Moderated Sessions vs. Unmoderated Sessions
+  - Choosing In-Person, Remote, and Contextual Field Testing
+  - Behavioral Observation and Think-Aloud Protocols
+  - Between-Subjects vs. Within-Subjects Design Comparisons
+  - Designing Comparative Benchmarks Against Versions or Competitors
+  - Complementary Role of Heuristic Evaluation and Cognitive Walkthroughs
+  - Tree Testing, First-Click Testing, and Information Comprehension
+  - Distinguishing Usability Testing from A/B Testing and Web Analytics
+  - Combining Evidence Sources While Preserving Each Method's Scope
+- level1: Test Planning
+  level2:
+  - 'Plan Structure: Goals, Participants, Methods, Tasks, and Outputs'
+  - Mapping Research Questions to Tasks, Metrics, and Evidence
+  - Assigning Moderator, Notetaker, Observer, and Product Owner Roles
+  - Scheduling Sessions, Buffers, and No-Show Contingency Plans
+  - Estimating Effort and Resource Needs for the Full Study
+  - Defining Start, Completion, and Early-Termination Criteria for Sessions
+  - Protocols for Technical Glitches, Interruptions, and Off-Script Moments
+  - Planning Data Storage, Analysis, Reporting, and Retesting
+  - Reviewing and Aligning the Test Plan with Stakeholders
+  - Managing Plan Changes While Preserving Cross-Session Comparability
+- level1: Participants and Recruiting
+  level2:
+  - Defining Recruitment Criteria from Real Users and Contexts of Use
+  - Segmenting by Experience, Role, Goals, and Product Familiarity
+  - Writing Screening Questionnaires with Neutral, Non-Leading Questions
+  - Selecting Recruiting Channels, Invitations, and Session Confirmations
+  - Determining Participant Counts Based on Study Goals and Group Diversity
+  - Sample-Size Rationale for Qualitative vs. Quantitative Studies
+  - Limits of Mechanically Applying the Five-User Rule
+  - Recruiting Novices, Power Users, and Competitor-Product Users
+  - Recruiting People with Disabilities, Assistive Tech Users, and Underrepresented Groups
+  - Designing Fair Incentives Without Biasing Participant Feedback
+  - Handling Mismatched Participants, Dropouts, and Repeat Testers
+  - Tracking Sample Coverage and Disclosing Recruitment Bias
+- level1: Ethics and Privacy
+  level2:
+  - Explaining Study Purpose and Obtaining Informed Consent
+  - Right to Decline, Skip Tasks, and Withdraw at Any Time
+  - Consent for Audio, Video, Screen Recording, and Live Observers
+  - Using Test Accounts, Synthetic Identities, and Dummy Data Instead of Real Data
+  - Minimizing Collection of Personal and Sensitive Data
+  - Anonymizing Recordings, Quotes, Screenshots, and Reports
+  - Access Controls, Retention Periods, and Research Data Deletion
+  - Protecting Participants from Pressure, Distress, and Feeling Tested
+  - Handling Studies Involving Minors or Vulnerable Populations
+  - Vetting Recording, Transcription, and AI Tools Before Uploading Data
+  - Handling Data Withdrawal Requests and Privacy Incidents
+- level1: Task Design
+  level2:
+  - Translating User Goals into Realistic Scenarios and Tasks
+  - Writing Goal-Oriented Tasks Instead of Step-by-Step Instructions
+  - Avoiding UI Labels, Navigation Paths, and Hints in Task Prompts
+  - Specifying Starting State, Input Data, and Completion Outcomes
+  - Covering Happy Paths, Alternate Flows, Error Handling, and Recovery
+  - Designing Tasks for First-Time Users and Experienced Users
+  - Calibrating Task Difficulty, Duration, and Cognitive Load
+  - Ordering or Counterbalancing Tasks to Control Learning and Fatigue Effects
+  - Decoupling Independent Tasks and Managing Task Dependencies
+  - Designing Tasks Around Incomplete Prototypes
+  - Standardizing Stop, Assistance, and Abandonment Rules per Task
+  - Reviewing Task Wording with Target User Audiences
+- level1: Prototypes and Environments
+  level2:
+  - Choosing Sketches, Interactive Prototypes, or Live Products
+  - Defining Prototype Fidelity Limits Relative to Research Questions
+  - Preparing Consistent Accounts, Permissions, and Test Data Across Sessions
+  - Setting Initial State and Resetting the Product Between Sessions
+  - Checking Devices, Browsers, Displays, Audio, and Network Connectivity
+  - Setting Up Screen Recording, Audio Capture, and Timestamps for Evidence
+  - Separating Prototype, Environment, and Functional Bugs from Usability Issues
+  - Simulating Slow Networks, Interruptions, and Real-World Conditions When Needed
+  - Providing Safe Sandboxes for Tasks Involving Transactions or Data Edits
+  - Checking for Accidental Hints in Sample Data, Labels, and Test Screens
+  - Fallback Plans When Systems, Accounts, or Recording Tools Fail
+- level1: Moderator Guides and Forms
+  level2:
+  - 'Writing the Opening Script: Testing the Product, Not the User'
+  - Preparing Pre-Session Questions on Experience and Context
+  - Writing Think-Aloud Instructions with Neutral Examples
+  - Drafting Task Prompts and Non-Leading Follow-Up Probes
+  - Establishing Rules for Intervening, Assisting, and Moving On
+  - Designing Notetaking Sheets Organized by Participant, Task, and Timestamp
+  - Preparing Forms for Success, Failure, Errors, Assistance, and Abandonment
+  - Timing Post-Task and Post-Session Perception Questions
+  - Drafting Debrief Questions on Expectations, Pain Points, and Suggestions
+  - Standardizing Participant IDs, Task IDs, and Recording Naming Rules
+- level1: Pilot Testing
+  level2:
+  - Purpose of Pilot Sessions Before Full Study Launch
+  - Selecting Pilot Testers and Assessing Match with Target Users
+  - Checking Task Comprehension, Timing, and Difficulty
+  - Testing the Moderator Guide, Forms, and Evidence Capture
+  - Catching Prototype, Account, and Device Bugs That Skew Observations
+  - Calibrating Completion Criteria, Assistance Rules, and Error Taxonomies
+  - Deciding Whether to Include Pilot Data in Final Analysis
+  - Freezing the Study Plan and Logging Post-Pilot Adjustments
+- level1: Moderated Sessions
+  level2:
+  - Opening the Session, Building Rapport, and Reconfirming Consent
+  - Observing Actions, Speech, and Hesitation Without Guessing Intent
+  - Prompting Participants to Think Aloud Without Interrupting Flow
+  - Staying Neutral When Participants Ask for Help or Validation
+  - Choosing When to Stay Silent, Probe Deeper, or Offer Assistance
+  - Using Retrospective Probing to Clarify Decisions and Expectations
+  - Handling Quiet, Talkative, or Overly Eager-to-Please Participants
+  - Handling Task Failure, Frustration, Fatigue, and Session Withdrawal
+  - Managing Observers and Preventing Side Talk from Influencing Sessions
+  - Logging Every Intervention and Level of Assistance Provided
+  - Closing the Session, Answering Questions, and Verifying Recording Integrity
+- level1: Remote Testing
+  level2:
+  - Choosing Synchronous vs. Asynchronous Remote Testing by User and Task
+  - Preparing Connection Guides, Screen-Sharing Steps, and Device Checks
+  - Evaluating Distractions and Constraints in Home or Workplace Settings
+  - Observing Real Devices While Protecting Private Notifications and Data
+  - Moderating Through Latency, Audio Dropouts, and Disconnects
+  - Capturing Off-Screen Context and Recognizing Observation Limits
+  - Running Sessions on Phones, Tablets, and Multi-Monitor Setups
+  - Coordinating Interpreters or Accessibility Assistants Without Leading
+  - Planning Resumption or Rescheduling When Remote Sessions Drop
+  - Disclosing Environmental Differences When Comparing Remote Cohorts
+- level1: Unmoderated Sessions
+  level2:
+  - Determining When Unmoderated Testing Is Appropriate
+  - Writing Clear Self-Guided Instructions and Checking Comprehension
+  - Configuring Screeners, Tasks, and Exit Logic in Testing Platforms
+  - Designing Pre-Session Technical Checks Before Recording Starts
+  - Capturing Voice, Clicks, and Feedback Without a Live Moderator
+  - Detecting Speeding, Fraudulent Recruits, and Unusable Recordings
+  - Defining Data Exclusion Criteria Before Collection Begins
+  - Handling Drop-Offs, Unsubmitted Sessions, and Partial Data
+  - Maintaining Quality Control When Recruiting Larger or Multi-Segment Cohorts
+  - Identifying Unanswered Questions to Follow Up with Moderated Sessions
+- level1: Behavioral Metrics
+  level2:
+  - Task Completion Rate and Defining the Proper Denominator
+  - Classifying Unassisted Success, Assisted Success, and Failure
+  - 'Time on Task: Start Markers, End Markers, and Interruption Gaps'
+  - Handling Task Times for Failed or Abandoned Tasks
+  - Error Frequency, Error Types, and User Error Rates
+  - Assistance Counts and Moderator Intervention Frequency
+  - Path Length, Redundant Steps, and Backtracking Actions
+  - Findability and First-Click Success Outcomes
+  - Measuring Learnability Across Repeated Trials and Learning Costs
+  - Measuring Memorability After an Idle Period
+  - Distinguishing Lab Session Metrics from Production Behavioral Telemetry
+  - Selecting Metrics That Answer Research Questions Without Over-Measuring
+- level1: Attitudinal and Perception Metrics
+  level2:
+  - Distinguishing Subjective Perceptions from Observed Task Performance
+  - Post-Task Questions and Measuring Perceived Ease with SEQ
+  - Evaluating Overall System Usability with SUS
+  - Choosing UMUX or UMUX-LITE Based on Study Objectives
+  - Role of UEQ When Assessing Broader Experience Beyond Usability
+  - Measuring Perceived Workload with NASA-TLX When Appropriate
+  - Measuring Confidence, Satisfaction, Trust, and Perceived Control
+  - Question Timing and Avoiding Biasing Ongoing Behavior
+  - Preserving Standardized Wording, Scales, and Scoring Rules
+  - Using Validated Translations and Checking Questionnaire Comprehension
+  - Limits of Using NPS or Liking as Proxies for Usability
+  - Cross-Checking Positive Comments Against Observed Errors and Failures
+- level1: Qualitative Analysis
+  level2:
+  - Organizing Recordings, Notes, Timestamps, and Context Metadata
+  - Separating Raw Observations, Quotes, Interpretations, and Recommendations
+  - Building a Coding Scheme for Behaviors, Friction, Expectations, and Recovery
+  - Coding Data by Task and by Emerging Theme
+  - Grouping Observations with Affinity Mapping
+  - Consolidating Multiple Symptoms of One Root Issue Without Double-Counting
+  - Analyzing Probable Root Causes While Stating Confidence Levels
+  - Checking Disconfirming Evidence and Observations That Challenge Hypotheses
+  - Linking Findings Back to Participants, Tasks, and Source Clips
+  - Collaborating Across Multiple Analysts and Resolving Coding Disagreements
+  - Distinguishing Widespread Patterns, Isolated Cases, and Insufficient Evidence
+- level1: Quantitative Analysis
+  level2:
+  - Cleaning Data Using Predefined Rules and Logging Excluded Records
+  - Summarizing Completion Rates by Task and User Segment
+  - Choosing Mean, Median, and Spread Measures for Time-on-Task Data
+  - Reporting Confidence Intervals and Uncertainty for Rates and Scores
+  - Handling Missing Data, Outliers, and Incomplete Tasks
+  - Applying Questionnaire Scoring Rules and Reverse-Coded Items
+  - Comparing Versions with Paired vs. Independent-Group Designs
+  - Sizing Samples for Target Precision or Detectable Differences
+  - Distinguishing Statistical Significance from Practical UX Significance
+  - Controlling Order, Experience, and Test-Condition Effects
+  - Avoiding Over-Generalizing from Small Samples, Convenience Recruits, or Many Comparisons
+  - Visualizing Results Without Hiding Sample Sizes or Uncertainty
+- level1: Issue Classification and Prioritization
+  level2:
+  - Writing Clear Issue Statements with Context, Action, Barrier, and Impact
+  - Distinguishing Symptoms, Hypothesized Causes, and Proposed Solutions
+  - Grouping Issues by Navigation, Content, Interaction, Feedback, and Recovery
+  - Rating Severity by Impact, Frequency, and Recoverability
+  - Distinguishing Issue Severity from Implementation Priority
+  - Handling Rare Issues with Severe Consequences or Group Exclusion
+  - Rating Finding Confidence Based on Evidence Quality
+  - Handling Issues Caused by Functional Bugs, Prototype Limits, or Environment
+  - Deduplicating Issues While Preserving Differences Across User Groups
+  - Building a Prioritized Backlog by Impact, Effort, and Residual Risk
+  - Identifying Issues Requiring Follow-Up Research Before Redesign
+- level1: Reporting Results
+  level2:
+  - 'Tailoring Reports by Audience: Product, Design, Engineering, and Leadership'
+  - Presenting Goals, Methods, Participant Sample, and Study Limitations
+  - Summarizing Outcomes by Task and Research Question
+  - Writing Findings with Supporting Evidence, Impact, and Severity
+  - Selecting Privacy-Redacted Screenshots, Video Clips, and Quotes
+  - Presenting Metrics Alongside Sample Sizes, Definitions, and Uncertainty
+  - Separating Observed Findings from Unverified Recommendations
+  - Proposing Concrete Actions, Owners, and Acceptance Criteria
+  - Facilitating Evidence Review Workshops to Align Priorities
+  - Converting Findings into Actionable Tickets Linked to Source Evidence
+  - Reporting Inconclusive Results and Next-Step Research Plans
+- level1: Iteration and Retesting
+  level2:
+  - Turning Issues into Evaluable Improvement Hypotheses
+  - Choosing Quick Fixes, Alternative Designs, and Structural Redesigns
+  - Defining Acceptance Criteria Before Testing a Revised Version
+  - Maintaining Comparable Goals, Tasks, Samples, and Environments Across Rounds
+  - Choosing Fresh vs. Returning Participants Based on Validation Goals
+  - Evaluating Improvements Without Confusing Familiarity Effects for Gains
+  - Checking Whether Fixing One Group's Issue Harms Another Group
+  - Tracking Open, Fixed, Regressed, and Unverified Issues
+  - Correlating Lab Findings with Support Tickets and Post-Release Feedback
+  - Deciding When to Retest After Content, UI, or Workflow Changes
+- level1: Flows and Interactions
+  level2:
+  - Testing Sign-Up, Login, Authentication, and Account Recovery
+  - Testing Feature Discovery, Onboarding, and First-Time Use
+  - Testing Information Architecture, Navigation, Search, and Filters
+  - Testing Forms, Input Controls, Validation, and Error Messages
+  - Testing Multi-Step Wizards, Progress Saving, and Resuming Tasks
+  - 'Testing Critical Actions: Confirmations, Undo, and Data-Loss Prevention'
+  - Testing System Feedback, Loading States, and Long-Running Operations
+  - Testing Empty States, Offline States, and Service Failures
+  - Testing Microcopy, Labels, Guidance, and Decision-Support Messages
+  - Testing Notifications, Permission Prompts, and Mid-Flow Interruptions
+  - Testing Data Tables, Dashboards, and High-Density Screens
+  - Testing Consistency Across Touchpoints in the Same User Journey
+- level1: Devices and Platforms
+  level2:
+  - Selecting Devices Based on Usage Context and Target User Groups
+  - Testing Responsive Interfaces Across Screen Sizes and Orientations
+  - Observing Touch Gestures, Tap Targets, and Mobile Text Entry
+  - Testing Mouse, Keyboard, Shortcuts, and Multi-Input Workflows
+  - Testing One-Handed Usability and On-the-Go Contexts
+  - Testing Differences Across Web, Native Mobile, and Desktop Apps
+  - Testing Cross-Device Switching, Syncing, and Task Continuity
+  - Evaluating Effects of Poor Networks, Latency, and Responsiveness on Usage
+  - Distinguishing Technical Compatibility Bugs from Usability Friction
+  - Building a Practical Test Condition Matrix Within Session Budgets
+- level1: Inclusive Usability and Accessibility
+  level2:
+  - Relationship and Differences Between Usability and Accessibility
+  - Combining Accessibility Compliance Checks with Real-User Testing
+  - Preparing Sessions with Screen-Reader and Keyboard-Only Users
+  - Observing Focus Order, Navigation, and State Comprehension
+  - Testing Zoom, Large Text, Contrast, and Non-Color-Dependent Cues
+  - Testing with Motor, Hearing, and Visual Impairments
+  - Evaluating Plain Language, Cognitive Load, and Memory Demands
+  - Supporting Older Adults and Users with Lower Digital Literacy
+  - Evaluating Language, Localization, and Cultural Differences in Tasks
+  - Adapting Session Duration, Tools, and Communication to Participant Needs
+  - Reporting Group-Specific Barriers Without Speaking on Behalf of Users
+- level1: Specialized Contexts
+  level2:
+  - Testing Internal Enterprise Tools with Roles, Permissions, and Workflows
+  - Testing Expert Tools with Steep Learning Curves and Power Users
+  - 'Testing E-Commerce: Product Discovery, Purchase Decisions, and Checkout'
+  - Testing Public Services Involving Complex Forms and Document Requirements
+  - Testing Financial Apps Requiring Clarity, Trust, and Mistake Prevention
+  - Testing Learning Platforms Focused on Content Discovery and Progress Tracking
+  - Testing Command-Line Interfaces and Developer Tools
+  - Testing Conversational Interfaces and AI-Generated Responses
+  - Evaluating Error Recognition, Prompt Repair, and Regaining User Control
+  - Knowing When Domain Experts and Risk-Free Simulation Environments Are Needed
+- level1: Tools and Automation
+  level2:
+  - Choosing Tools for Recruiting, Moderation, Recording, Surveys, and Analysis
+  - Designing a Searchable Evidence Repository with Finding Traceability
+  - Using Spreadsheets or Analysis Scripts for Reproducible Metric Summaries
+  - Using Transcription, Timestamps, and Video Clips to Accelerate Analysis
+  - Scope and Limitations of Heatmaps and Session Replays
+  - Limits of Automated Analytics Without User Goals and Context
+  - Combining Automated UI, Accessibility, and Performance Checks with Observation
+  - Distinguishing Automated UI Testing from Human Usability Testing
+  - Using AI Responsibly for Coding, Summarization, and Draft Reporting
+  - Auditing Transcription Errors, AI Hallucinations, and Evidence Traceability
+  - Evaluating Tool Costs, Data Exportability, Access Controls, and Lock-In
+- level1: Integrating into Development
+  level2:
+  - Embedding Usability Testing into Discovery and Iterative Delivery
+  - Collaborating Across Researchers, Designers, QA Engineers, and Developers
+  - Running Lightweight Cadenced Studies Driven by Risk and Decisions
+  - Linking Findings to Requirements, Design Specs, Tickets, and Acceptance Criteria
+  - Defining Release Readiness Using Residual Usability Risk
+  - Managing Waivers When Critical Usability Issues Cannot Be Fixed Immediately
+  - Combining Support Feedback, Product Analytics, and Usability Research
+  - Tracking Usability Metrics Across Releases with Consistent Methodology
+  - Building a Shared Learnings Library to Prevent Recurring Friction
+  - Maintaining Tests When Shared Design Systems or Components Evolve
+- level1: Biases and Limitations
+  level2:
+  - Confirmation Bias When Seeking Evidence That Validates a Design
+  - Impact of Leading Questions, Premature Hints, and Praise During Sessions
+  - Social Desirability Bias When Participants Try to Please the Product Team
+  - Hawthorne Effect and Reactivity from Observation and Think-Aloud
+  - Order, Familiarity, Fatigue, and Carryover Effects
+  - Sampling Bias from Convenience Recruiting or Testing Colleagues
+  - Artificiality Bias from Incomplete Prototypes and Contextless Tasks
+  - Confusing Stated Preferences with Observed Usability
+  - Counting Issues or Participants While Ignoring Impact Severity
+  - Claiming Causality from Uncontrolled Observational Studies
+  - Hiding Contradictory Data, Task Failures, or Uncertainty
+  - Recognizing When to Switch Methods or Gather Additional Evidence
+- level1: Capstone Practice
+  level2:
+  - Creating a Usability Test Plan for Registration and Checkout Flows
+  - Drafting a Screener, Consent Form, and Recruitment Schedule
+  - Writing Neutral Tasks and Observable Completion Criteria
+  - Preparing the Prototype, Accounts, and Test Data Before a Pilot
+  - Moderating and Taking Structured Notes for a Complete Session
+  - Building a Task Results Dataset and Computing Selected Metrics
+  - Coding Observations, Grouping Issues, and Linking to Recordings
+  - Analyzing a Case Where Positive Praise Contradicts Task Performance
+  - Prioritizing Findings and Recommending Evidence-Backed Fixes
+  - Writing a Report with Actionable Tickets and Acceptance Criteria
+  - Designing a Retest Round and Comparing Before-and-After Outcomes
+  - Self-Assessing Plan, Moderation, Analysis, and Reporting Quality

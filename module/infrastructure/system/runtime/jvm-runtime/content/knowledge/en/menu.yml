@@ -1,0 +1,433 @@
+menu:
+- level1: JVM Overview
+  level2:
+  - What Is the JVM and Its Role in Running Java Programs
+  - JDK vs. Runtime Environment vs. JVM vs. Standard Library
+  - From Source Code and Class Files to OS Execution
+  - Platform Independence and Compatibility Limits
+  - JVM Specification vs. HotSpot and Other Implementations
+  - Relationship Between the JVM, Processes, Threads, and Machine Resources
+  - 'Core Terminology: Bytecode, Class Loading, JIT, Heap, and GC'
+  - Prerequisites and Learning Path from Execution to Diagnostics
+- level1: Core Architecture
+  level2:
+  - Class Loader, Runtime Data Areas, and Execution Engine
+  - Lifecycle of a Class from Discovery to Method Invocation
+  - Bytecode Interpretation and Native Code Compilation
+  - Role of the Garbage Collector and Automatic Memory Management
+  - Bridge Between Java Code, Native Libraries, and the OS
+  - Shared Runtime Components vs. Per-Thread Components
+  - JVMS Logical Model vs. Physical Memory Layout
+  - Observing a Running JVM to Connect Architecture with Evidence
+- level1: Startup and Configuration
+  level2:
+  - The Java Launcher and Steps to Start a JVM Process
+  - JVM Options vs. System Properties vs. Application Arguments
+  - Running Main Classes, Executable JARs, Modules, and Source Files
+  - Classpath, Module Path, Working Directory, and Resource Lookup
+  - JAVA_HOME, PATH, JDK_JAVA_OPTIONS, and JAVA_TOOL_OPTIONS
+  - Standard, -X, and -XX Options and Implementation Support
+  - Reading Version, Vendor, CPU Architecture, and Effective Flags
+  - Ergonomics and How the JVM Selects Initial Defaults
+  - Handling Invalid, Renamed, or Removed JVM Flags
+  - Maintaining Reproducible Startup Configurations Across Environments
+- level1: Process Lifecycle
+  level2:
+  - Phases from JVM Startup to Application Entry Point
+  - Main Thread, Non-Daemon Threads, and Daemon Threads
+  - JVM Termination When No Non-Daemon Threads Remain
+  - System.exit(), Runtime.halt(), and Exit Codes
+  - Shutdown Hooks, Non-Deterministic Order, and Shutdown Timeouts
+  - Handling SIGTERM and OS Signals for Graceful Shutdown
+  - Graceful Exit vs. Forced Termination vs. Native Crash
+  - Releasing Connections, Threads, and Files Before JVM Exit
+  - Diagnosing Processes That Hang on Exit Due to Lingering Threads
+- level1: Class Files and Bytecode
+  level2:
+  - Class File Structure, Major/Minor Versions, and Compatibility
+  - Constant Pool, Class Names, Fields, Methods, and Descriptors
+  - Code Attribute, Exception Tables, and Debug Information
+  - Local Variables, Operand Stack, and Bytecode Data Manipulation
+  - Object Creation, Field Access, and Control Flow Instructions
+  - invokevirtual, invokeinterface, invokestatic, and invokespecial
+  - invokedynamic, Bootstrap Methods, and Dynamic Call Site Linkage
+  - Bytecode for synchronized, Exceptions, and finally Blocks
+  - Type Erasure, Bridge Methods, and Language Artifacts in Class Files
+  - Reading javap Output to Match Source Code with Execution Behavior
+- level1: Execution Frames
+  level2:
+  - Creating and Destroying Stack Frames Across Method Calls
+  - Local Variable Slots, Operand Stack, and Per-Invocation Data
+  - Passing Arguments, the this Reference, and Return Values
+  - Linking Frames to the Runtime Constant Pool
+  - Normal Method Completion vs. Abrupt Completion via Exceptions
+  - Exception Handler Lookup and Stack Unwinding
+  - Logical Stack Traces vs. Optimized Native Frames
+  - Impact of Inlining and Deoptimization on Stack Inspection
+  - Recursion, Stack Size, and Causes of StackOverflowError
+  - Inspecting Frame Details with javap, StackWalker, and Diagnostic Tools
+- level1: Class Loading and Linking
+  level2:
+  - Finding Class Representations and Defining Classes in the JVM
+  - Verification and Bytecode Structural and Type Safety Checks
+  - Preparation and Allocating Static Fields with Default Values
+  - 'Resolution: Turning Symbolic References into Runtime Links'
+  - Eager vs. Lazy Resolution and When Linkage Errors Surface
+  - Loading vs. Linking vs. Initialization
+  - Loading Constraints Across Inheritance and Call Dependencies
+  - ClassNotFoundException vs. NoClassDefFoundError
+  - LinkageError, NoSuchMethodError, and Incompatible Library Errors
+  - Observing Class Loading, Linking, and Unloading at Runtime
+- level1: Class Initialization
+  level2:
+  - Actions That Trigger Class or Interface Initialization
+  - Class Literals, Compile-Time Constants, and Regular Static Field Access
+  - Initialization Order of Superclasses, Static Fields, and Static Blocks
+  - Special Methods <clinit> vs. <init>
+  - Class Initialization Locks Under Concurrent Thread Access
+  - Cyclic Initialization and Observing Default Field Values
+  - ExceptionInInitializerError and Erroneous Class State After Failure
+  - Object Initialization, Constructor Execution, and Reference Publication
+  - Designing Lazy Initialization and Diagnosing Startup Deadlocks
+- level1: Class Loaders
+  level2:
+  - Bootstrap, Platform, and Application Class Loaders
+  - Runtime Type Identity by Binary Name and Defining Loader
+  - Parent Delegation Model and Custom Loading Strategies
+  - Defining Loader, Initiating Loader, and Visibility Boundaries
+  - Thread Context Class Loader and Framework Integration
+  - Loading Resources, ServiceLoader, and Service Discovery
+  - Custom Class Loaders, Plugins, and Library Version Isolation
+  - Why Two Classes with the Same Name May Still Fail Casting
+  - Class Unloading Conditions and Class Loader Reclamation
+  - Class Loader Leaks via Statics, ThreadLocals, Threads, and Caches
+- level1: Modules and Access Control
+  level2:
+  - Runtime Modules vs. Traditional Classpath
+  - Named Modules, Unnamed Modules, and Automatic Modules
+  - Readability, exports, and opens in Access Control
+  - Module Graph Resolution and Module Layers at Startup
+  - Strong Encapsulation and Internal API Access Errors
+  - Reflection, MethodHandle, and Runtime Access Checks
+  - --add-reads, --add-exports, --add-opens, and Their Scope
+  - Split Packages, Missing Modules, and Incompatible Libraries
+  - Separating Module Encapsulation from OS Security Boundaries
+- level1: Runtime Data Areas
+  level2:
+  - The Heap and Data Shared Across Threads
+  - JVM Stacks, Frames, and Method-Invocation Lifetimes
+  - Program Counter Register and Per-Thread Execution State
+  - Method Area and Runtime Constant Pool in the Specification
+  - Native Method Stacks and Implementation-Specific Details
+  - Metaspace, Compressed Class Space, and Metadata in HotSpot
+  - Code Cache and Storage for JIT-Compiled Native Code
+  - Location of Reference Variables vs. Object Instances
+  - JVM Runtime Data Areas vs. the Java Memory Model (JMM)
+  - Limits of Simplified Heap/Stack Diagrams When Explaining Execution
+- level1: Objects and References
+  level2:
+  - HotSpot Object Header, Field Layout, and Padding
+  - Mark Word, Klass Pointer, and Changes Across Versions and Flags
+  - Object Alignment and Overhead of Primitives, Arrays, and Boxing
+  - Compressed OOPs and Compressed Class Pointers
+  - Java References vs. Native Addresses vs. Object Identity
+  - Comparing ==, equals(), and identityHashCode() at Runtime
+  - String Pool, intern(), and the Class File Constant Pool
+  - Compact Strings and Impact on String Representation
+  - Shallow Size, Retained Size, and Object Graph Footprint
+  - Inspecting Object Layout with JVM-Appropriate Tools
+- level1: Object Allocation
+  level2:
+  - Path of the new Operation from Class Check to Initialization
+  - Thread-Local Allocation Buffers (TLABs) and Bump-the-Pointer Allocation
+  - Slow-Path Allocations and Large Objects Across Collectors
+  - Zero-Initialization and Memory Visibility Guarantees
+  - Allocation Rate vs. Live Data Set Size
+  - Short-Lived Objects, Long-Lived Objects, and GC Pressure
+  - Escape Analysis, Scalar Replacement, and Allocation Elimination
+  - Scalar Replacement vs. Assuming General Stack Allocation
+  - Cost of Copying, Boxing, and String Allocation on Hot Paths
+  - Measuring Actual Allocation Rates Before Optimizing Data Structures
+- level1: Interpretation and JIT Compilation
+  level2:
+  - Role of the Interpreter in Startup and Profiling
+  - Method and Loop Invocation Thresholds and Compilation Triggers
+  - C1, C2, and Compilation Tiers in HotSpot
+  - Tiered Compilation and Reaching Steady-State Performance
+  - On-Stack Replacement (OSR) for Active Loops
+  - Compile Queues, Compiler Threads, and CPU Contention
+  - Code Cache, Replaced Code, and Code Sweeping
+  - Impact of Warm-Up on Latency and Throughput
+  - Comparing Interpretation, JIT, and Ahead-of-Time Compilation
+  - Observing JIT Compilation Decisions via Logs, JFR, and Tools
+- level1: JIT Optimizations and Deoptimization
+  level2:
+  - Inlining and Reducing Call Overhead
+  - Devirtualization and Type-Profile-Guided Call Optimization
+  - Dead Code Elimination, Constant Folding, and Loop Optimizations
+  - Bounds-Check Elimination, Allocation Removal, and Lock Elision
+  - Intrinsics, Vectorization, and CPU/JVM Dependencies
+  - Speculative Assumptions and When They Break
+  - Deoptimization and Reconstructing Interpreter State
+  - Effects of Dynamic Class Loading, Profile Shifts, and Uncommon Traps
+  - Guaranteed Java Semantics vs. Opportunistic JIT Optimizations
+  - Interpreting Benchmarks Without Guessing from Source Shape
+- level1: Java Threads
+  level2:
+  - Java Platform Threads, OS Threads, and Execution Model
+  - 'Thread States: NEW, RUNNABLE, BLOCKED, WAITING, TIMED_WAITING, TERMINATED'
+  - Java Thread State vs. OS Scheduling State
+  - Per-Thread Stacks, Execution Context, and Context-Switch Cost
+  - Monitors, wait/notify, and Thread Wakeup Mechanics
+  - park/unpark, interrupt, and Cooperative Cancellation
+  - ThreadLocal Scoping and Risks of Long-Lived References
+  - Thread Count, OS Limits, and Thread Creation Failures
+  - Daemon Threads and Impact on Process Shutdown
+  - Reading Thread Dumps to Map Thread States to Application Code
+- level1: Java Memory Model and Synchronization
+  level2:
+  - Atomicity, Visibility, and Ordering
+  - Happens-Before Relationships and Reasoning About Thread Communication
+  - Data Races, Reordering, and Why Stress Testing Is Not Proof
+  - volatile Visibility Guarantees vs. Compound Operations
+  - synchronized, Monitors, and Entry/Exit Memory Guarantees
+  - final Fields, Immutability, and Safe Object Publication
+  - CAS, VarHandle, and Memory Access Modes
+  - HotSpot Lock Implementations and Evolution Across JDK Versions
+  - Deadlock, Livelock, Starvation, and Resource Contention
+  - JMM Visibility vs. CPU Caches, GC Barriers, and Safepoints
+  - Why sleep(), yield(), and Logging Do Not Prove Concurrency Safety
+- level1: Virtual Threads
+  level2:
+  - What Are Virtual Threads and Scaling I/O-Bound Concurrency
+  - Virtual Threads, Carrier Threads, and the Scheduler
+  - Mounting and Unmounting on Blocking Operations
+  - Stack Chunk Storage and Memory Footprint
+  - Pinning and synchronized Behavior Across JDK Versions
+  - Native Calls, Long CPU Tasks, and Measurable Limits
+  - ThreadLocal and Context Management at High Task Counts
+  - Bounded Downstream Resources Despite High Thread Counts
+  - Observing Virtual Threads with JFR and Structured Thread Dumps
+  - Choosing Platform Threads vs. Virtual Threads by Workload
+- level1: Safepoints and Handshakes
+  level2:
+  - What Is a Safepoint and Why the JVM Coordinates Threads
+  - Time-to-Safepoint (TTSP) vs. Safepoint Pause Duration
+  - VM Operations Requiring Global Thread Coordination
+  - Safepoint Polling in Interpreted and JIT-Compiled Code
+  - Native Execution State and Impact on JVM Operations
+  - Thread-Local Handshakes for Targeted Thread Operations
+  - Relationship Between Safepoints, GC, and Stack Sampling
+  - Reading Safepoint Logs to Identify Latency Sources
+  - Distinguishing GC Pauses from Non-GC Runtime Pauses
+- level1: Garbage Collection Fundamentals
+  level2:
+  - Object Reachability and GC Root Categories
+  - Reference Graphs, Unreachable Objects, and Reference Cycles
+  - Strong, Soft, Weak, and Phantom References with ReferenceQueue
+  - Mark, Sweep, Copy, and Compact Algorithms
+  - Parallel vs. Concurrent vs. Stop-the-World Collection
+  - The Generational Hypothesis and Object Promotion
+  - Read Barriers, Write Barriers, Card Tables, and Remembered Sets
+  - Maintaining Marking Consistency During Concurrent Mutation
+  - Reclaimed Heap Memory vs. Memory Returned to the OS
+  - 'GC Cost Drivers: Allocation Rate, Live Set, and CPU/RAM'
+  - Limits of System.gc() and Misconceptions About Collection Timing
+- level1: Garbage Collectors
+  level2:
+  - Choosing a Collector by Latency, Throughput, Memory, and CPU
+  - Serial GC and Single-Threaded Collection Characteristics
+  - Parallel GC and Throughput Optimization
+  - 'G1 GC: Regions, Collection Sets, and Pause-Time Goals'
+  - G1 Marking Cycles, Young Collections, and Mixed Collections
+  - Humongous Objects and Region Pressure in G1
+  - ZGC and Low-Latency Concurrent Collection
+  - Generational ZGC and Mode Changes Across JDK Versions
+  - Shenandoah GC and Distribution/Platform Availability
+  - Epsilon GC for Zero-Collection Allocation Experiments
+  - Recognizing CMS and Legacy Flags in Older Documentation
+  - Checking the Active Collector and Actual Default Settings
+  - Collector Switching Trade-offs and Re-Benchmarking Under Load
+- level1: Heap Sizing and GC Tuning
+  level2:
+  - -Xms, -Xmx, and Initial vs. Maximum Heap Capacity
+  - Used, Committed, Reserved, and Reading Heap Metrics
+  - Sizing Headroom for Live Data and Allocation Bursts
+  - Pause-Time Goals and Collector Best-Effort Limits
+  - GC Ergonomics and Parameters Best Left to the JVM
+  - Reading Unified GC Logs (-Xlog) by Tag, Level, and Timing
+  - GC Phases, Trigger Causes, and Post-Collection Occupancy
+  - Identifying Allocation Pressure, Premature Promotion, and Evacuation Failure
+  - Evaluating Full GCs by Collector and Specific Cause
+  - Single-Hypothesis Tuning, Re-Measurement, and Rollback
+  - Avoiding Copy-Pasted GC Flags from Different JDKs or Workloads
+- level1: Off-Heap and Native Memory
+  level2:
+  - Java Heap vs. Total Process Memory Footprint
+  - Metaspace, Code Cache, Thread Stacks, and GC Overhead
+  - DirectByteBuffer, Mapped Files, and Off-Heap Lifecycles
+  - Reserved, Committed, Resident Memory, and OS RSS
+  - Native Memory Tracking (NMT) and Startup Flag Requirements
+  - Reading NMT Summary, Detail, Baselines, and Diffs
+  - NMT Limitations for Native Libraries and Untracked Allocations
+  - Direct Memory Limits and Unbounded Native Allocations
+  - Impact of Thread Count, Native Libraries, and Fragmentation
+  - Reconciling JVM and OS Memory Metrics Before Declaring a Leak
+- level1: JNI and Native Code
+  level2:
+  - What Is JNI and the Boundary Between Java and Native Code
+  - 'Loading Native Libraries: java.library.path vs. Classpath'
+  - Native Method Binding and Causes of UnsatisfiedLinkError
+  - JNI Local/Global References and GC Reachability
+  - Thread Transitions Across Java, VM, and Native States
+  - Buffer Passing, Data Copying, and Memory Ownership
+  - Native Crashes, Invalid Memory Access, and Process-Wide Impact
+  - Foreign Function & Memory API Across JDK Versions
+  - JNI vs. Wrapper Libraries vs. Standard Native APIs
+  - Diagnosing Native Integration Issues with JVM and OS Tools
+- level1: Resource Lifecycles
+  level2:
+  - Garbage Collection vs. Closing Files, Sockets, and Connections
+  - AutoCloseable, try-with-resources, and Suppressed Exceptions
+  - Resource Ownership Across Call Chains and Thread Handoffs
+  - Cleaner, PhantomReference, and Limits of Fallback Cleanup
+  - Finalization and Its Deprecation Roadmap Across JDKs
+  - Shutting Down Executors, Pools, and Background Tasks
+  - ThreadLocal and Resources Attached to Pooled Threads
+  - File Descriptor, Socket, and OS Resource Limits
+  - Verifying Resource Cleanup Over Repeated Operational Cycles
+- level1: Runtime APIs
+  level2:
+  - Runtime.getRuntime() for Process Inspection and Control
+  - Interpreting totalMemory(), freeMemory(), and maxMemory()
+  - availableProcessors() and JVM-Observed Resources
+  - System Properties vs. Environment Variables and Scope
+  - ManagementFactory and MXBeans for Memory, Threads, Classes, JIT, and GC
+  - ProcessHandle, Process Metadata, and Child Process Inspection
+  - ProcessBuilder and Managing Standard Streams for Subprocesses
+  - Shutdown Hooks and Coordinating Resource Cleanup
+  - Limits of Point-in-Time Snapshots and MXBean Overhead
+- level1: Diagnostic Tools
+  level2:
+  - Identifying the Target PID, JVM Version, and Process
+  - jcmd and Discovering Supported Diagnostic Commands
+  - Inspecting Command Line, Effective Flags, Properties, and Uptime
+  - jps, jinfo, jstat, jstack, jmap, and JDK Support Scope
+  - Class Histograms vs. Heap Dumps vs. Thread Dumps vs. JFR Recordings
+  - Unified Logging Tags for Class Loading, GC, and Safepoints
+  - JMX, JConsole, and External Monitoring Tools
+  - 'Attach Prerequisites: User, Permissions, and Namespaces'
+  - Evaluating Pause Impact, File Size, and Capture Overhead
+  - Capturing Minimum Diagnostic Evidence Before Restarting or Tuning
+- level1: JFR and Execution Profiling
+  level2:
+  - Java Flight Recorder (JFR) and Event-Driven Runtime Recording
+  - Starting, Dumping, and Stopping Recordings with Supported Tools
+  - Selecting Configurations, Thresholds, Duration, and Size Limits
+  - JDK Mission Control (JMC) and Timeline-Based Analysis
+  - Analyzing CPU, Allocation, Lock, I/O, and GC Events
+  - Statistical Sampling vs. Exact Event Counts
+  - Correlating Application Latency Spikes with Runtime Events
+  - Writing Custom JFR Events for Business Operations
+  - Accuracy Limits, Sampling Bias, and Profiler Overhead
+  - Storing, Sharing, and Sanitizing Sensitive Diagnostic Recordings
+- level1: Memory Leak Analysis
+  level2:
+  - Normal Growth vs. Valid Retention vs. Memory Leaks
+  - Tracking Post-GC Live Set Size Over Load Cycles
+  - Class Histograms and Limits of Counts and Shallow Size
+  - Heap Dumps, Paths to GC Roots, and Dominator Trees
+  - Retained Size and Identifying Owners of Object Graphs
+  - Leaks from Caches, Collections, Listeners, and Static References
+  - Leaks from ThreadLocals, Stalled Tasks, and Unbounded Queues
+  - Class Loader Leaks and Metaspace Growth During Dynamic Loading
+  - Comparing Heap with NMT When RSS Grows Despite Stable Heap
+  - Verifying Fixes Under Repeated Load with Consistent Metrics
+- level1: Thread and CPU Analysis
+  level2:
+  - Mapping Process CPU Usage to Individual Running Threads
+  - Analyzing Multiple Thread Dumps Over Time Instead of One Snapshot
+  - Distinguishing CPU Computation, Busy Loops, and I/O Blocking
+  - Identifying BLOCKED, park, wait, and Lock Contention
+  - Detecting Deadlocks and Identifying Lock-Holding Threads
+  - Thread Contention vs. Pool Exhaustion vs. Downstream Bottlenecks
+  - Evaluating Parallelism, Context Switching, and CPU Throttling
+  - Inspecting Virtual Threads with JDK-Appropriate Tools
+  - Correlating CPU Profiles Across JIT, GC, and Application Work
+  - Forming Root-Cause Hypotheses and Verifying with Load and Timestamps
+- level1: JVM Errors and Crashes
+  level2:
+  - Application Exceptions vs. VirtualMachineError vs. Process Crashes
+  - StackOverflowError and Stack Depth Limits
+  - Heap OutOfMemoryError vs. Memory Leaks
+  - Metaspace and Compressed Class Space OutOfMemoryError
+  - Exhausting Direct Memory, Native Memory, or Thread Limits
+  - Full Code Cache and Impact on Ongoing JIT Compilation
+  - Capturing Heap Dumps, Logs, and Evidence on OOM
+  - JVM OOM Errors vs. OS OOM Killer or Platform Termination
+  - Fatal Errors, hs_err_pid Logs, and Locating Faulting Threads
+  - Core Dumps, Native Libraries, and Deep Crash Analysis
+  - Post-Error Behavior and When Controlled Restarts Are Required
+- level1: JVM in Containers
+  level2:
+  - Cgroups, CPU Quotas, and JVM-Detected Resource Limits
+  - Container Awareness Across JDK Versions and Operating Systems
+  - Percentage-Based Heap Sizing and Verifying Effective Limits
+  - Budgeting for Stacks, Metaspace, Code Cache, and Native Memory
+  - availableProcessors(), ActiveProcessorCount, and Background Pools
+  - CPU Throttling Impact on GC, JIT, and Response Latency
+  - Running Multiple JVMs on One Host and Resource Contention
+  - Container Memory Limit vs. Working Set, RSS, and JVM Metrics
+  - Readiness, Warm-Up, and Graceful Termination in Orchestrators
+  - Collecting Diagnostic Evidence Before Container Kills or Restarts
+- level1: Startup and Packaging
+  level2:
+  - 'Breaking Down Startup Time: JVM, Class Loading, and App Init'
+  - Class Data Sharing (CDS) and Preprocessed Metadata
+  - AppCDS, Class Archives, and Compatibility Constraints
+  - Trade-offs Between Footprint, Startup Cost, and Peak Throughput
+  - jlink and Building Custom Minimal Runtime Images
+  - Packaging Applications, Runtime Images, and Environment Configs
+  - HotSpot JIT vs. GraalVM Native Image
+  - OS, CPU Architecture, and Native Library Compatibility
+  - Evaluating Short-Lived Jobs, Long-Running Services, and Autoscaling
+  - Validating Startup Gains with Before-and-After Measurements
+- level1: Performance Benchmarking
+  level2:
+  - Defining Latency, Throughput, Memory, and CPU Targets
+  - Defining Representative Workloads, Inputs, and Steady State
+  - Microbenchmarking vs. End-to-End Application Testing
+  - JMH, Warm-Up Iterations, Measurement, and Process Forking
+  - Avoiding Dead-Code Elimination, Constant Folding, and Unused Results
+  - Measuring Allocation Rates Alongside Execution Speed
+  - Limitations of Manual Timing Loops Using nanoTime()
+  - Measurement Noise from GC, JIT, OS Jitter, and Shared Hosts
+  - Reading Variance, Percentiles, and Pitfalls of Averages
+  - Controlling JDK Version, JVM Flags, and Hardware Configuration
+  - Testing One Optimization Hypothesis and Measuring Gains vs. Costs
+- level1: Compatibility and Security
+  level2:
+  - Checking Bytecode, Library, Module, and Native Compatibility on Upgrades
+  - Comparing JVM Flags, Collectors, and Defaults Across Releases
+  - Standard vs. Preview vs. Experimental Features and Internal APIs
+  - Java Agents, Instrumentation, and Load-Time Bytecode Transformation
+  - Dynamic Attach Permissions, Agent Loading, and JDK Policy Changes
+  - Strong Encapsulation and Migrating Off Unsupported Internal APIs
+  - Security Manager Removal Roadmap and OS-Level Isolation
+  - Limits of Bytecode Verification and Class Loaders for Isolation
+  - Securing JMX Endpoints, Dumps, Recordings, and Secret Configs
+  - Functional, Performance, and Resource Regression Testing Before Upgrades
+  - Planning Migrations, Rollbacks, and Post-Deployment Verification
+- level1: Capstone Labs
+  level2:
+  - Tracing a Program from javac and javap to JVM Execution
+  - Experimenting with Class Loading, Linking, and Static Initialization Timing
+  - Loading Same-Named Classes in Separate Class Loaders to Observe Identity
+  - Observing Warm-Up, JIT Compilation, and Throughput Over Time
+  - Comparing Allocation Rates, Live Data Sets, and GC Phases
+  - Reconciling Heap, Metaspace, Direct Memory, and RSS on One Process
+  - Reproducing Heap, ThreadLocal, and Class Loader Leaks with Metrics
+  - Reproducing Lock Contention, Deadlocks, and Blocked Threads
+  - Comparing Platform Threads vs. Virtual Threads Under Resource Limits
+  - Testing Container Limits, Graceful Shutdown, and Evidence Capture
+  - Selecting Runtime Settings from Service Targets and Benchmark Evidence

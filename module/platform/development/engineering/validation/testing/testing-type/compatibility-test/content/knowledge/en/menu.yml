@@ -1,0 +1,390 @@
+menu:
+- level1: Overview
+  level2:
+  - What Compatibility Testing Is and What Issues It Detects
+  - 'Mental Model: Product, Version, Environment, Counterpart, and Behavior'
+  - Why Functionality Working on One Configuration Can Fail on Another
+  - Goal of Preserving Behavior Across Platform or Component Changes
+  - Coexistence and the Ability to Exchange and Use Information
+  - Relationship to Functional, Contract, Regression, and Integration Testing
+  - Distinguishing Compatibility from Portability or Adaptability
+  - Limits of Conclusions Drawn from Testing Only a Few Combinations
+  - Path from Support Commitments to Compatibility Evidence
+- level1: Types of Compatibility
+  level2:
+  - 'Backward Compatibility: New Components Working with Old Peers or Data'
+  - 'Forward Compatibility: Old Components Accepting Changes from New Peers'
+  - Determining Old-vs-New Direction by Sender, Receiver, or Consumer Role
+  - Bidirectional Compatibility and Additional Conditions to Verify
+  - Source Compatibility Upon Recompilation
+  - Binary Compatibility When Reusing Compiled Programs
+  - Behavioral and Semantic Compatibility of Outcomes
+  - Data Format and Wire Protocol Compatibility
+  - Interoperability Across Systems with Different Implementations
+  - Coexistence in Resource-Shared Environments
+  - Distinguishing Breaking Contract Changes from Out-of-Scope Changes
+- level1: Support Scope
+  level2:
+  - 'Defining the Subject: Library, Application, Service, or End-User Product'
+  - Identifying Providers, Consumers, and Integration Touchpoints
+  - Committed List of Operating Systems, Runtimes, Devices, and Versions
+  - Full Support, Conditional Support, and Out-of-Scope Tiers
+  - Minimum Supported Versions, Target Versions, and Support Windows
+  - Behavior Guaranteed Stable vs. Approved Breaking Changes
+  - Documenting Assumptions About Configuration or Usage Explicitly
+  - Verification Boundaries Between Engineering Teams and External Partners
+  - Criteria for Deprecating or Dropping Support for a Platform or Version
+- level1: Compatibility Matrix
+  level2:
+  - 'Dimensions of Variation: Product, Runtime, Platform, and Dependencies'
+  - Building a Provider-by-Consumer Version Matrix
+  - Distinguishing Valid, Invalid, and Untested Combinations
+  - Cross-Dimension Constraints to Avoid Impossible Combinations
+  - Representative Configurations and Reference Baselines
+  - Minimum Supported Combinations and Most Common Combinations
+  - Tightly Coupled Dimensions That Must Be Tested Together
+  - Linking Each Matrix Cell to Test Cases and Execution Evidence
+  - Recording Exact Resolved Versions Instead of Ambiguous Labels Like latest
+  - Distinguishing the Published Support Matrix from the Executed Test Matrix
+- level1: Risk-Based Prioritization
+  level2:
+  - Collecting Usage Telemetry to Select Critical Configurations
+  - Business Impact When an Entire Environment Cohort Fails
+  - Risks from Upgrading Runtimes, Libraries, or Interchange Formats
+  - Prioritizing Version Boundaries and Major Transition Steps
+  - Selecting Representatives Across Platform Equivalence Classes
+  - Pairwise Testing and Its Limits for Three-Way or Higher Interactions
+  - Combining High-Usage Configurations with High-Risk Niche Configurations
+  - Untested Coverage Gaps and Communicating Residual Risk
+- level1: Criteria and Oracles
+  level2:
+  - From Support Commitments to Observable Behavior
+  - Defining Pass Criteria for Each Compatibility Type
+  - API Contracts, Format Specifications, and Business Rules as Oracles
+  - Comparing Against a Reference Baseline and Its Limitations
+  - Distinguishing Acceptable Variance from Requirement-Breaking Drift
+  - Evaluating Data Loss, Semantic Shifts, or Rounding During Exchange
+  - Clear Rejection Criteria for Unsupported Configurations
+  - Agreeing on Acceptable Tolerance Thresholds Before Execution
+  - Tracing from Compatibility Requirements to Verification Conclusions
+- level1: Verification Environments
+  level2:
+  - Cataloging Runtimes, System Software, and Effective Configuration
+  - Pinning the Artifact Under Test and Recording Checksums
+  - Preparing Clean or Resettable Test Environments
+  - 'Recording Baseline State: Locale, Timezone, Encoding, and Permissions'
+  - What Evidence Containers, Virtual Machines, and Bare-Metal Provide
+  - Distinguishing Device Emulation from Real-Device Testing
+  - Changing One Controlled Variable When Comparing Two Environments
+  - Detecting Configuration Drift Between Matrix Specs and Live Runners
+  - Capturing Logs, Configs, and Artifacts for Reproducibility
+- level1: Operating Systems
+  level2:
+  - File Paths, Path Separators, and Working Directories
+  - Filename Case Sensitivity and Impact on Resource Resolution
+  - File Permissions, Execute Bits, and Service User Accounts
+  - Line Endings, Shells, and Command-Line Argument Parsing
+  - Filenames, Unicode, and Special Characters Across Systems
+  - File Locking, Renaming, Deletion, and Filesystem Assumptions
+  - Temp Directories, User Home Directories, and Config Locations
+  - Environment Variables, System Services, and Startup Behavior
+  - Verifying the Same Artifact Across All Committed Operating Systems
+- level1: CPU Architecture and Hardware
+  level2:
+  - CPU Architectures and Machine-Code-Dependent Components
+  - x86-64, ARM64, and Selecting Platform-Matched Artifacts
+  - Memory or Resource Constraints Affecting Operability
+  - Data-Width Differences and Assumptions in Native Code
+  - External Devices or Drivers Required by the Product
+  - Impact of Instruction Sets or Mandatory System Libraries
+  - Distinguishing Emulated Execution from Native Architecture Support
+  - Designing Tests for Each Released Architecture Combination
+- level1: JDK and JVM
+  level2:
+  - Distinguishing Compile JDK, Build-Tool JDK, and Execution JVM
+  - Supported Java Version Matrix for a Single Application
+  - Class File Versions and UnsupportedClassVersionError
+  - javac --release and Targeting API and Bytecode Levels
+  - Running Old Artifacts on Newer Runtimes Before Recompiling
+  - Libraries or Tools Not Yet Supporting the Target JDK
+  - Removed APIs, Internal APIs, and Warnings Requiring Review
+  - jdeps, jdeprscan, and Limits of Static Analysis
+  - Reflection, Strong Module Encapsulation, and Changed Access Rules
+  - Removed or Changed JVM Flags and Options
+  - JVM Vendors and Application-Specific Runtime Assumptions
+  - Verifying Runtime Behavior Beyond Successful Application Startup
+- level1: Java Library APIs
+  level2:
+  - Identifying Public APIs Depended Upon by Consumers
+  - Compiling Old Consumer Source Against New Libraries for Source Compatibility
+  - Running Old Consumer Binaries Against New Libraries Without Recompiling
+  - Adding, Removing, or Changing Method and Constructor Signatures
+  - Changing Visibility Modifiers, Superclasses, or Interfaces
+  - Overloading, Overriding, and Compile-Time vs. Runtime Resolution Differences
+  - Generics, Type Erasure, and Call-Site Assumptions
+  - Enums, Records, and Impact of Public Member Changes
+  - Compile-Time Constants Inlined into Consumer Bytecode
+  - NoSuchMethodError, NoSuchFieldError, and IllegalAccessError
+  - Comparing APIs with Tools Like japicmp or Revapi
+  - Verifying Behavioral Compatibility Even When Binary Checks Pass
+- level1: Dependencies and Versioning
+  level2:
+  - Effective Dependency Graphs and Resolved Versions
+  - Conflicts Between Direct and Transitive Dependency Versions
+  - Aligned Library Suites via BOMs or Version Platforms
+  - Distinguishing Compile, Test, and Runtime Dependency Scopes
+  - Duplicate Classes, Split Packages, and Classpath Ordering
+  - ClassLoaders, Plugins, and Isolated Class-Loading Zones
+  - Limits of Semantic Versioning Guarantees When Selecting Upgrades
+  - Testing Minimum Supported and Target Dependency Versions
+  - Preserving Resolved Dependency Graphs and Checksums for Reproduction
+  - Distinguishing Pairwise Compatibility from Full-Combination Compatibility
+- level1: Packaging and Distribution
+  level2:
+  - How Different Artifacts Built from Identical Source Can Behave Differently
+  - JAR, WAR, and Runtime Environment Requirements
+  - Manifests, Entry Points, and Library Provisioning Mechanisms
+  - Fat JARs, Shading, and Duplicate Resources During Packaging
+  - Multi-Release JARs and Runtime-Selected Implementations
+  - JPMS, Module Path, and Classpath Across Launch Modes
+  - Trimmed Custom Runtime Images and Missing System Modules
+  - Architecture-Specific Container Images and Base OS Libraries
+  - Testing Packaged Distribution Artifacts Instead of IDE Runs Only
+- level1: Frameworks and Application Servers
+  level2:
+  - Matrix of JDK, Framework, Application Server, and Core Libraries
+  - Limits of Java SE Compatibility Guarantees for Specific Frameworks
+  - Migrating Between javax and jakarta Namespaces Across Related APIs
+  - Servlet Versions and Deployment Container Contracts
+  - Changed Configuration Properties or Defaults After Framework Upgrades
+  - Reflection, Proxies, Agents, and Runtime Instrumentation Mechanisms
+  - Plugins or Extensions with Independent Upgrade Lifecycles
+  - Testing Startup, Config Loading, and Representative Business Flows
+  - Distinguishing Config Integration Errors from New-Version Business Bugs
+- level1: Native Code and ABI
+  level2:
+  - How JNI or Native Libraries Alter Cross-Platform Assumptions
+  - Library Naming, Search Paths, and Dynamic Loading Rules
+  - ABI, CPU Architecture, and System Library Versions
+  - glibc, musl, and Linux Distribution Differences
+  - Transitive Native Dependencies and Missing Shared Libraries
+  - Verifying Data Types, Encoding, and Resource Lifetimes Across Native Boundaries
+  - UnsatisfiedLinkError and Symptoms of Mismatched Combinations
+  - Limits of Containers When Testing Kernel- or Hardware-Dependent Code
+- level1: Databases and JDBC
+  level2:
+  - Matrix of Application, JDBC Driver, and Database Server Versions
+  - JDBC Specification Contracts vs. Vendor-Specific Behavior
+  - Numeric, String, Temporal Types, and Null Handling
+  - SQL Dialects and Limits of ORM-Generated Queries
+  - Collation, Case Sensitivity, and Result Ordering
+  - Auto-Generated Keys, Sequences, and Reading Returned Keys
+  - Transaction Isolation, Auto-Commit, and Business Assumptions
+  - Time Zones Across Application, Driver, and Database Server
+  - Authentication Mechanisms and TLS Across Different Server Versions
+  - Limits of In-Memory or Mock Databases vs. Target Database Engines
+  - Recording Driver Versions and Connection Config Alongside Test Results
+- level1: Schema Evolution
+  level2:
+  - Coexistence of Old Apps, New Apps, and Multiple Schema Versions
+  - Adding Columns, Defaults, and Backward Readability for Old Code
+  - Renaming, Dropping Columns, or Changing Data Types
+  - New Constraints and Legacy Data Violations
+  - Expand-Contract Pattern and Deployment Sequencing
+  - Backfilling and Data Semantics During Transition Windows
+  - Verifying Reads and Writes Across Mixed Application Versions
+  - Rolling Back to Old App Versions After New Data Has Been Written
+  - Verifying Data Integrity Instead of Merely Checking Migration Exit Codes
+  - Distinguishing Schema Compatibility from End-to-End Business Correctness
+- level1: External APIs and Interfaces
+  level2:
+  - Matrix of Old/New Clients Against Old/New Servers
+  - Contracted Paths, Methods, Parameters, and Headers
+  - Adding Optional Fields and Unknown-Field Handling by Older Clients
+  - Removing, Renaming, or Changing Field Types
+  - Distinguishing Absent Fields, Nulls, and Default Values
+  - Extending Enums When Clients Expect Fixed Value Lists
+  - Status Codes, Error Payloads, and Error Semantics
+  - Pagination, Sorting, and Changed Default Behaviors
+  - API Versioning and Concurrent Multi-Version Support Windows
+  - Consumer-Driven Contracts and Limits of Contract Verification
+  - Testing Generated SDKs Alongside Previously Released Clients
+  - Syntactically Readable Changes That Alter Business Semantics
+- level1: Data Formats and Serialization
+  level2:
+  - Writer-by-Reader Matrix Across Format Versions
+  - JSON, XML, CSV, and Structural Data Assumptions
+  - Encoding, BOMs, and Characters Outside Normal Datasets
+  - Large Numbers, Decimal Precision, and Lossy Conversions
+  - Rules for Unknown Fields, Missing Fields, and Default Values
+  - 'Protobuf: Field Numbers, Enum Values, and Unknown Fields'
+  - Distinguishing Binary Protobuf Compatibility Rules from ProtoJSON
+  - 'Avro: Writer Schema, Reader Schema, and Schema Resolution'
+  - Java Serialization and Contracts of Persisted Objects
+  - Legacy Golden Files and Cross-Version Read/Write Tests
+  - Semantic Comparison vs. Byte-for-Byte Comparison Across Equivalent Encodings
+- level1: Messaging and Events
+  level2:
+  - Independent Upgrades Across Producers, Consumers, and Brokers
+  - Message Version Matrix Across Consumers
+  - Legacy Events Still Sitting in Queues or Event Stores
+  - New Consumers Replaying Historical Event Streams
+  - Old Consumers Receiving Events Emitted by New Producers
+  - Schema Changes vs. Semantic Meaning Changes in Events
+  - Metadata, Content Types, and Identifying Payload Versions
+  - Event Replay and Retries Across Version Transition Windows
+  - Verifying Translation Adapters Without Information Loss
+  - Limits of Schema Validation for Guaranteeing Consumer Behavior
+- level1: Protocols and Infrastructure
+  level2:
+  - HTTP and TLS Versions and Cross-Party Negotiation
+  - Supported Protocols and Cipher Suites Under Security Policies
+  - Certificates, Trust Stores, and Runtime Authentication Mechanisms
+  - Proxies, Reverse Proxies, and In-Transit Header Modifications
+  - Content Negotiation, Compression, and Charsets
+  - WebSockets and Long-Lived Connections Across Versions
+  - Timeouts, Redirects, and Request Size Limits Between Components
+  - Distinguishing Handshake/Negotiation Failures from Payload Errors
+  - Verifying Network Paths Representative of Committed Environments
+- level1: Mixed-Version Deployments
+  level2:
+  - Mixed-Version Deployments and Required Coexistence Windows
+  - Upgrade Ordering Between Providers and Consumers
+  - Rolling Upgrades and Version Pairs Active During Transitions
+  - Sessions, Caches, and Ephemeral State Created by Old or New Versions
+  - Bidirectional Communication Between Nodes on Different Versions
+  - Feature Flags and Gating New Behavior Until All Peers Support It
+  - Reading New Data Formats Before Cluster-Wide Upgrade Completes
+  - Rolling Back Application Versions After Schema or Data Changes
+  - Asynchronous Cutovers and Bugs Triggered Only During Upgrade Windows
+  - Criteria for Ending Mixed-Version Support Windows
+- level1: Cross-Browser Compatibility
+  level2:
+  - Browser, Version, and Operating System Matrix
+  - Browser Engines vs. Commercial Browser Product Names
+  - HTML, CSS, JavaScript, and Web APIs Requiring Verification
+  - MDN Baseline and Limitations of Feature Support Tables
+  - Feature Detection and Graceful Fallbacks When Capabilities Are Missing
+  - Cookies, Storage, Caching, and Browser Policy Differences
+  - Rendering, Fonts, Forms, and Interactions Across Configurations
+  - Verifying End-to-End User Flows Instead of Pixel Screenshots Alone
+  - Playwright with Chromium, Firefox, WebKit, and Supported Channels
+  - Limits of Experimental WebKit vs. Real Safari on Target Platforms
+  - Selecting Browser Versions According to Agreed Support Policies
+- level1: Devices and Viewports
+  level2:
+  - Viewport Dimensions, Pixel Density, and Rendering Fidelity
+  - Touch, Mouse, Keyboard, and Input Modalities
+  - Screen Orientation, Safe Areas, and Responsive Layouts
+  - Mobile Browsers, WebViews, and Embedded App Containers
+  - Device OS Differences vs. Browser Viewport Emulation
+  - Camera, Location, and Device Permission Flows Where Needed
+  - Emulators, Simulators, and Physical Devices in the Evidence Matrix
+  - Verifying Critical Journeys on Committed Target Devices
+  - Distinguishing Device Compatibility from Full Usability or Accessibility Audits
+- level1: Localization and Regional Settings
+  level2:
+  - Locales and Environment-Dependent Defaults
+  - UTF-8, Default Charsets, and Legacy-Encoded Data
+  - Unicode Normalization and Cross-Platform String Comparison
+  - Number Formatting, Decimal Separators, and Grouping Symbols
+  - Dates, Times, Calendars, Time Zones, and tzdata Updates
+  - Sorting and Text Matching Under Different Collations
+  - Fonts, Non-ASCII Characters, and Multilingual Text
+  - Right-to-Left (RTL) Text and String Expansion Effects
+  - Importing, Exporting, and Round-Tripping Data Across Locales
+  - Separating Canonical Interchange Formats from User-Facing Display Formats
+- level1: Application Coexistence
+  level2:
+  - Running Two Applications in the Same Environment Without Unintended Interference
+  - Port Conflicts, Service Names, and Resource Address Collisions
+  - Shared Install Directories, Config Files, and Environment Variables
+  - Shared Libraries, Shared Runtimes, and Upgrade Side Effects
+  - CPU, Memory, File Descriptors, and Bounded System Resources
+  - Temp Files, Caches, File Locks, and Colliding Resource Names
+  - Impact of Starting, Stopping, or Uninstalling One App on Another
+  - File Permissions and OS Account Boundaries Between Processes
+  - Distinguishing Coexistence Testing from Dedicated Performance Benchmarking
+- level1: Installation and Upgrades
+  level2:
+  - Platform Prerequisites and Dependencies Before Installation
+  - Fresh Installs, In-Place Upgrades, and Side-by-Side Installations
+  - Detecting Unsupported Versions or Invalid Configurations
+  - Preserving User Configurations and Data Across Version Changes
+  - Configuration Format Changes and Reading Legacy Configs
+  - New Application Versions Consuming Old Data After Upgrade
+  - Downgrade Capabilities and Constraint Boundaries
+  - Uninstalling Cleanly Without Breaking Shared Components or Data
+  - Recovering State After Interrupted Upgrades
+  - Distinguishing Successful Installation from Working Business Flows
+- level1: Test Case Design
+  level2:
+  - Linking Each Test Case to Requirements, Matrix Cells, and Direction
+  - Reusing Core Behavioral Tests Across Parameterized Environments
+  - Differential Tests Comparing Reference Baselines Against Target Versions
+  - Boundary Tests at Minimum Supported Versions or Contract Cutoffs
+  - Cross-Version Data Read/Write Tests
+  - Running Multiple Versions Concurrently in Transition Scenarios
+  - Negative Tests for Intentionally Rejected Combinations
+  - Pairwise Testing, Multi-Dimensional Grids, and Explicit Edge Cases
+  - Minimizing Test Data While Preserving Failure-Triggering Characteristics
+  - Defining Postconditions for Data, Config, and System Resources
+- level1: Automation and CI
+  level2:
+  - Expressing Environment Matrices as Versioned Configuration
+  - Distinguishing Fast Smoke Checks from Broad Matrix Sweeps
+  - Running the Same Artifact Across Multiple Runtimes or Platforms
+  - Compiling Old Clients and Running Old Binaries in Library Compatibility Checks
+  - Golden Files, Contract Tests, and Business Scenarios for Cross-Version Data
+  - Playwright Projects or Equivalent Runners for Browser Matrices
+  - Provisioning Version-Matched Backing Services per Matrix Job
+  - Isolating Data and Resources During Parallel Matrix Execution
+  - Archiving Image Digests, Tool Versions, and Reports with Artifacts
+  - Distinguishing Infrastructure Failures, Skipped Tests, and Compatibility Bugs
+  - Limits of Automation for Configurations Requiring Real Devices or Manual Steps
+- level1: Diagnosing Discrepancies
+  level2:
+  - Pinpointing Failures in Artifact Loading, Startup, Linking, or Business Logic
+  - Narrowing Combinations by Varying One Dimension Under Control
+  - Comparing Actual Runtime Versions Against Matrix Specifications
+  - Bytecode, Class-Linking, and Native Library Failures
+  - Payloads That Parse Successfully but Lose or Alter Meaning
+  - Discrepancies in Encoding, Time Zones, Locales, or Collations
+  - Discrepancies by Browser, Device, or Emulation Mode
+  - Collecting Logs, Stack Traces, Screenshots, and Minimal Reproducers
+  - Distinguishing Product Regressions from Unsupported-Platform Behavior
+  - Avoiding Treating Passing Retries as Proof That Root Causes Are Resolved
+- level1: Reporting and Sign-Off
+  level2:
+  - Presenting Results by Matrix Combination and Verified Requirement
+  - Distinguishing Pass, Fail, Blocked, and Not Run Statuses
+  - Attaching Effective Configurations, Artifacts, and Reproduction Evidence
+  - Assessing Impact Across User Cohorts or Integration Partners
+  - Documenting Known Limitations, Exemptions, and Mitigations
+  - Conditional Acceptance and Decision Ownership
+  - Updating Published Support Catalogs Based on Verified Evidence
+  - Avoiding Extrapolating One Combination's Result to the Entire Matrix
+- level1: Maintaining Support Commitments
+  level2:
+  - Tracking Platform Lifecycles and Upstream Dependency Changes
+  - Adding Tests When New Versions or Supported Combinations Arrive
+  - Preserving Sample Data, Legacy Client Binaries, and Environment Docs
+  - Removing Tests Only When a Support Commitment Is Explicitly Retired
+  - Deprecation Notices and Migration Plans for Consumers
+  - Re-Evaluating the Matrix After Architecture or Usage Shifts
+  - Feeding Production Compatibility Incidents Back into Test Prioritization
+  - Distinguishing Incompatibility Discovery from Product Upgrade Decisions
+- level1: Capstone Practice
+  level2:
+  - Building a Support Matrix for a Java Library or Service
+  - Testing Legacy Client Source Code Against a New Library API
+  - Running Legacy Client Binaries Against a New Library and Diagnosing Linkage Errors
+  - Running One Artifact Across Selected JDKs and Comparing Behavior
+  - Testing JSON or Protobuf Exchange Across Mismatched Sender/Receiver Versions
+  - Reading Legacy Golden Files with a New Reader and Verifying Semantics
+  - Verifying Old and New App Versions Sharing a Migrating Schema
+  - Running Representative Web Flows Across Multiple Engines and a Real Device
+  - Reproducing Discrepancies Caused by Paths, Encoding, or Time Zones
+  - Testing Coexistence of Two Applications Without Resource Conflicts
+  - Simulating Rolling Upgrades and Evaluating Rollback Conditions
+  - Writing a Support Sign-Off Report Including Unverified Scope

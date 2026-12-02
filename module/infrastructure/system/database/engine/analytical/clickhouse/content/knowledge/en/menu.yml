@@ -1,0 +1,409 @@
+menu:
+- level1: ClickHouse Overview
+  level2:
+  - What Is ClickHouse and What Analytical Workloads It Solves
+  - 'OLAP Mindset: Analytical Workloads vs. OLTP Transactions'
+  - Columnar Storage and Benefits for Scans, Filters, and Aggregations
+  - Immutable Part-Based Storage and Background Updates
+  - ClickHouse in Data Warehouses and Real-Time Analytics
+  - When to Choose ClickHouse vs. Other Database Engines
+  - 'Core Terminology: Database, Table, Engine, Part, Granule, Block'
+  - Learning Roadmap from Single Node to Distributed Cluster
+- level1: Getting Started
+  level2:
+  - Installing ClickHouse and Setting Up a Lab Environment
+  - Running ClickHouse in Docker with Persistent Volumes
+  - Connecting via clickhouse-client, Native Protocol, and HTTP
+  - Creating Your First Database, Table, and Loading Sample Data
+  - Running Your First Filter, Group, and Aggregation Queries
+  - Server Config, User Config, and Data Directory Layout
+  - 'Configuration Scopes: Server, User, Session, and Query'
+  - Checking Versions, Feature Support, and Matching Docs
+  - Organizing Datasets and Reproducible Test Scripts
+- level1: Architecture
+  level2:
+  - Components of a ClickHouse Server
+  - Data Flow from INSERT to On-Disk Parts
+  - SELECT Execution Flow from SQL Parsing to Result Return
+  - Block-Based Processing and Vectorized Execution
+  - Parts, Marks, Granules, and How Reads Work
+  - Wide vs. Compact Part Formats
+  - 'Background Threads: Merges, Mutations, TTL, and Replication Fetches'
+  - Metadata, Table Data, Caches, and Temporary Files
+  - Boundaries Between a Server, a Shard, and a Replica
+- level1: Data Types
+  level2:
+  - 'Choosing Integer Types: Signedness, Ranges, and Overflow'
+  - Float vs. Decimal for Approximate and Exact Arithmetic
+  - String, FixedString, and String Storage Overhead
+  - Bool and Enum in Domain Data Modeling
+  - Date, Date32, DateTime, DateTime64, and Time Precision
+  - Time Zones in Data Types, Sessions, and Query Output
+  - Nullable and Impact of NULL on Storage, Filters, and Aggregations
+  - LowCardinality and Optimizing Repeated-Value Columns
+  - UUID, IPv4, and IPv6 in Event Data
+  - Array, Tuple, Map, and Nested Types
+  - JSON Type vs. Explicit Typed Columns
+  - Type Casting, Inference, and Handling Invalid Inputs
+- level1: Table Design
+  level2:
+  - From Query Requirements to Analytical Table Models
+  - Choosing Row Granularity and Defining Record Semantics
+  - Event Tables, Rollup Tables, and Dimension Tables
+  - Denormalization vs. JOINs and Dictionaries
+  - Designing Columns Around Common Filters, Groupings, and Aggregates
+  - DEFAULT, MATERIALIZED, and ALIAS Computed Columns
+  - CHECK Constraints and Data Validation Limits
+  - CREATE TABLE, CREATE AS, and Managing Table Schemas
+  - Schema Evolution with ALTER and Impact on Existing Data
+  - Validating Table Design Against Representative Queries
+- level1: Sorting Keys and Partitioning
+  level2:
+  - ORDER BY as the Physical Sorting Key in MergeTree
+  - PRIMARY KEY as a Non-Unique Sparse Index
+  - Relationship Between ORDER BY and PRIMARY KEY
+  - Ordering Key Columns by Filters, Cardinality, and Locality
+  - PARTITION BY and Data Lifecycle Management
+  - Over-Partitioning, Partition Explosion, and Operational Cost
+  - Designing Time-Based Partitions for Event Data
+  - SAMPLE BY and Table Requirements for Sampling
+  - Measuring Read Amplification from Mismatched Sorting Keys
+  - Changing Keys by Rebuilding and Swapping Tables Safely
+- level1: MergeTree Engine Family
+  level2:
+  - MergeTree Table Structure and Part Lifecycle
+  - Background Merges and Choosing INSERT Batch Sizes
+  - Sparse Indexes, index_granularity, and Adaptive Granules
+  - Why Small, Frequent INSERTs Cause Too Many Parts
+  - MergeTree vs. ReplacingMergeTree for Versioned Data
+  - 'ReplacingMergeTree: Version Columns, Soft Deletes, and Dedup Limits'
+  - SummingMergeTree and Conditions for Accurate Pre-Summation
+  - AggregatingMergeTree and Storing Aggregate States
+  - CollapsingMergeTree, Sign Columns, and Balancing State Rows
+  - VersionedCollapsingMergeTree and Out-of-Order Updates
+  - 'FINAL: Read-Time Merge Semantics and Execution Cost'
+  - Choosing a MergeTree Engine by Data Semantics, Not Just Speed
+- level1: Other Table and Database Engines
+  level2:
+  - Classifying Table Engines vs. Database Engines
+  - Memory, Log, TinyLog, and StripeLog Use Cases
+  - Null Engine for Stateless Ingestion Pipelines
+  - Buffer Engine and Trade-Offs Before Using It
+  - Merge Engine for Querying Multiple Compatible Tables
+  - File and URL Engines for Data Exchange
+  - 'Kafka Engine: Streaming Ingestion vs. Durable Storage'
+  - S3 Engine vs. the s3 Table Function
+  - Atomic Database Engine and Metadata Lifecycle
+  - Engine Selection Criteria for Testing vs. Production
+- level1: Data Ingestion
+  level2:
+  - INSERT VALUES, INSERT SELECT, and Client Ingestion
+  - CSV, TSV, JSONEachRow, Native, and Format Selection
+  - Parquet and Arrow for Analytical Data Exchange
+  - Column Mapping, Defaults, and Type Conversion Errors on Ingest
+  - Batch Size, INSERT Frequency, and Part Generation
+  - Parallel Ingestion and Controlling Server Resource Pressure
+  - 'Asynchronous INSERT: Buffering, Acks, and Durability Boundaries'
+  - Retrying INSERTs, Deduplication Windows, and Idempotent Ingestion
+  - Malformed Rows, Rejected Records, and Dead-Letter Reprocessing
+  - Row Count Reconciliation, Checksums, and Post-Load Completeness
+  - Backfilling Historical Data Alongside Live Streaming Ingestion
+- level1: Data Integration
+  level2:
+  - Table Functions and Querying External Data Sources
+  - Reading Data from Files, HTTP Endpoints, and S3
+  - Integrating with MySQL, PostgreSQL, and Upstream Systems
+  - Kafka Consumer Groups and Materialized View Ingestion
+  - Designing CDC Pipelines for Inserts, Updates, and Deletes
+  - Mapping CDC Streams to Versioned Models in ClickHouse
+  - Ingestion Lag, Duplicates, and Late-Arriving Events
+  - ETL vs. ELT and Transformation Boundaries in ClickHouse
+  - Handling Upstream Schema Drift and Integration Errors
+- level1: SQL Fundamentals
+  level2:
+  - SELECT, FROM, WHERE, ORDER BY, and LIMIT
+  - WITH, CTEs, and Expression Reuse Scope
+  - Subqueries and Structuring Multi-Step Queries
+  - GROUP BY, HAVING, and Logical Query Evaluation Order
+  - DISTINCT and Choosing Keys for Uniqueness
+  - UNION ALL, UNION DISTINCT, and Type Compatibility
+  - Column Aliases, Scoping Rules, and Common Pitfalls
+  - NULL Handling, Default Values, and Conditional Logic
+  - Parameterized Queries and Preventing SQL Injection
+  - Output Formats and CLI Query Processing
+- level1: Functions and Expressions
+  level2:
+  - Arithmetic, Comparison, Logical Operators, and Type Promotion
+  - if, multiIf, CASE, and Conditional Branching
+  - String Functions, Search, and UTF-8 Text Processing
+  - Regular Expressions and String Processing Cost
+  - Type Conversion Functions, OrNull, and OrZero Variants
+  - Hash Functions for Bucketing, Routing, and Reconciliation
+  - Lambdas and Higher-Order Array Functions
+  - Functions for UUIDs, IP Addresses, and Geo Data
+  - Creating Reusable SQL UDFs and Managing Shared Expressions
+- level1: Data Aggregation
+  level2:
+  - count, sum, avg, min, max, and Choosing Aggregate Functions
+  - Exact vs. Approximate Distinct Counts with the uniq Family
+  - Quantiles, Medians, and Choosing quantile Precision
+  - argMin, argMax, and Selecting Values by Extremum
+  - Conditional Aggregation with the -If Combinator
+  - Aggregate States with -State, -Merge, and SimpleAggregateFunction
+  - Array Aggregation with groupArray and Memory Limits
+  - GROUPING SETS, ROLLUP, and CUBE
+  - Choosing GROUP BY Keys and High-Cardinality Grouping
+  - Floating-Point Error, Missing Values, and Verifying Aggregate Accuracy
+- level1: JOIN Operations
+  level2:
+  - Role of JOINs in Columnar Analytical Models
+  - INNER, LEFT, RIGHT, and FULL JOINs
+  - ALL, ANY, SEMI, and ANTI Strictness and Row Multiplicity
+  - ASOF JOIN for Time-Series Correlation
+  - Duplicate Join Keys, Many-to-Many Joins, and Row Multiplication
+  - NULLs, Defaults, and the join_use_nulls Setting
+  - Hash, Parallel Hash, and Grace Hash Joins with Memory Limits
+  - Full Sorting Merge Join, Partial Merge Join, and Sorted Data
+  - Direct Join and Lookups from Dictionaries or Keyed Engines
+  - Choosing Join Algorithms, Table Order, and Pre-Join Filtering
+  - Distributed JOINs, GLOBAL JOIN, and Network Transfer Cost
+- level1: Advanced Analytics
+  level2:
+  - 'Window Functions: PARTITION BY, ORDER BY, and Window Frames'
+  - row_number, rank, dense_rank, and Per-Group Ranking
+  - lag, lead, and Comparing Adjacent Rows
+  - Running Totals, Moving Averages, and Time Windows
+  - LIMIT BY and Top-N Per Group Queries
+  - WITH FILL, INTERPOLATE, and Gap-Filling Time Series
+  - Building Funnel Reports and Event Sequence Analysis
+  - Retention and Cohort Analysis from Activity Data
+  - Decomposing Complex Analytical Queries to Verify Correctness
+- level1: Complex and Semi-Structured Data
+  level2:
+  - Arrays vs. Multi-Row Representations
+  - ARRAY JOIN and Its Impact on Row Counts and Aggregations
+  - Tuples, Named Tuples, and Element Access
+  - Map Type, Key Lookups, and Limits vs. Explicit Columns
+  - Nested Data Structures and Parallel Array Relationships
+  - Extracting JSON Fields from String Columns
+  - The JSON Data Type, Paths, and Controlling Schema Drift
+  - When to Flatten Semi-Structured Data
+  - Comparing JSON Parsing Cost at Ingest vs. Query Time
+- level1: Time-Series and Event Processing
+  level2:
+  - Normalizing Event Time, Ingestion Time, and Time Zones
+  - Time Conversions, Rounding, and Interval Bucketing
+  - Day Boundaries, Local Time Zones, and DST Shifts
+  - DateTime64 and Choosing Sub-Second Event Precision
+  - Late and Out-of-Order Events and Report Reconciliation
+  - Multi-Resolution Time-Series Rollups and Sampling
+  - Detecting Time Gaps and Joining Time-Aligned Streams
+  - Data Retention Windows vs. Query Lookback Windows
+- level1: Materialized Views
+  level2:
+  - Regular Views vs. Materialized Views in ClickHouse
+  - Incremental Materialized Views and Insert-Block Triggers
+  - Target Tables (TO) and Choosing the Storage Engine
+  - Designing Incremental Aggregations with AggregatingMergeTree
+  - Choosing Grouping Keys and Merging States at Read Time
+  - JOINs in Materialized Views and Dimension Update Limits
+  - Source UPDATE/DELETE Behavior and Target Propagation Limits
+  - Backfilling Historical Data Without Gaps or Duplicates
+  - Cascading Materialized Views and Dependency Tracking
+  - Refreshable Materialized Views and Version Considerations
+  - Reconciling Source and Target Tables and Recovering Failed Flows
+- level1: Dictionaries
+  level2:
+  - What Are Dictionaries and Their Role in Dimension Lookups
+  - Dictionary Data Sources and Connection Management
+  - Choosing Dictionary Layouts by Key Domain, Size, and Memory
+  - dictGet, dictHas, and Handling Missing Keys
+  - Simple Keys, Complex Keys, and Range Lookups
+  - LIFETIME, Reloads, and Lookup Data Freshness
+  - Dictionaries in JOINs vs. Regular Dimension Tables
+  - Monitoring Dictionary Status, Load Errors, and Memory Usage
+- level1: Data Lifecycle and Mutations
+  level2:
+  - ALTER UPDATE, ALTER DELETE, and the Mutation Mechanism
+  - Lightweight DELETE vs. Immediate Physical Deletion
+  - Append-Only Versioned Models Over Row-Level Updates
+  - Monitoring Mutations, Failures, and Resource Impact
+  - TTL for Data Expiration, Tiered Moves, and Rollups
+  - TTL Execution Timing and Background Merge Dependencies
+  - DROP, DETACH, ATTACH, and REPLACE PARTITION
+  - Expired Data, Recovery Needs, and Controlled Deletion Workflows
+  - OPTIMIZE and Why OPTIMIZE FINAL Requires Caution
+  - Running Schema Changes Alongside Active Reads and Writes
+- level1: Data Skipping Indexes and Projections
+  level2:
+  - Sparse Primary Indexes vs. Data Skipping Indexes vs. Projections
+  - Conditions Required for Skipping Indexes to Prune Granules
+  - minmax Indexes for Locally Ordered Data
+  - set Indexes for Low-Cardinality Columns per Granule Block
+  - Bloom Filter Indexes and Variants for Strings and Tokens
+  - Selectivity, Cardinality, and Correlation with Sort Order
+  - Creating, Materializing, Testing, and Dropping Ineffective Indexes
+  - Projections for Alternate Sort Orders and Pre-Aggregations
+  - Write, Storage, and Maintenance Overhead of Projections
+  - Verifying Index and Projection Usage via EXPLAIN and Read Metrics
+- level1: Query Execution
+  level2:
+  - SQL Parsing, Semantic Analysis, and Query Planning
+  - 'EXPLAIN SYNTAX, PLAN, and PIPELINE: What to Inspect'
+  - Predicate Pushdown and Early Data Pruning
+  - PREWHERE Optimization and Reducing Column Reads
+  - Partition Pruning, Primary Key Pruning, and Data Skipping
+  - Parallel Execution, Pipeline Threads, and max_threads
+  - Local Aggregation, State Merging, and Two-Level Aggregation
+  - Sorting, Top-N Limits, and Exploiting Physical Sort Order
+  - External Sorting/Aggregation and Disk Spilling
+  - Query-Level Tuning vs. Table Schema Redesign
+- level1: Query Optimization
+  level2:
+  - Establishing Baselines with Latency, Rows Read, and Bytes Read
+  - Selecting Needed Columns and Avoiding Unnecessary Reads
+  - Writing Index-Friendly Time Filters, Types, and Predicates
+  - Pruning Rows and Columns Before JOIN, GROUP BY, and ORDER BY
+  - Choosing Exact vs. Approximate Aggregations by Business Need
+  - Controlling High-Cardinality GROUP BY and DISTINCT Memory
+  - Addressing Slow Queries Caused by FINAL and Versioned Models
+  - Comparing Materialized Views, Projections, and Rollup Tables
+  - Query Cache Conditions and Data Freshness Requirements
+  - Benchmarking Changes Under Cold and Warm Cache Conditions
+  - Verifying Result Equivalence Before Accepting Optimizations
+- level1: Resources and Storage
+  level2:
+  - Sizing CPU, RAM, Disk, and Network for Workload Profiles
+  - 'Compression Codecs: Space Savings vs. Decompression CPU'
+  - Delta, DoubleDelta, and Gorilla Codecs by Data Distribution
+  - Storage Policies, Disks, Volumes, and Data Tiering
+  - Storing Data on Object Storage and Local Cache Role
+  - Mark Cache, Uncompressed Cache, and Related Memory Caches
+  - Memory Limits, Concurrency Caps, and Workload Control
+  - Resource Contention Among Ingestion, Merges, and Queries
+  - Capacity Forecasting, Free Disk Headroom, and Growth Rates
+  - Distinguishing CPU, Disk I/O, Memory, and Network Bottlenecks
+- level1: Replication
+  level2:
+  - ReplicatedMergeTree and Table-Level Replication Scope
+  - ClickHouse Keeper and Metadata Coordination
+  - ZooKeeper Paths, Replica Names, and Cluster Macros
+  - Part Transfers, Replication Queues, and Replication Lag
+  - Multi-Replica Topology and Fault Domain Placement
+  - 'INSERT Quorum: Availability vs. Write Acknowledgment'
+  - Read Replica Selection and Impact of Lagging Replicas
+  - Insert Deduplication and Deduplication Window Limits
+  - Recovering Failed Replicas, Adding Replicas, and Sync Checks
+  - Monitoring Keeper, Sessions, and Quorum Loss Incidents
+- level1: Sharding and Distributed Queries
+  level2:
+  - Shards, Replicas, and Dividing Storage Responsibilities
+  - The Distributed Engine and Underlying Local Tables
+  - Choosing a Sharding Key for Query Patterns and Data Balance
+  - Writing Directly to Shards vs. via Distributed Tables
+  - Distributed Write Queues, Acks, and Error Detection
+  - Cross-Shard Aggregation and Coordinator State Merging
+  - Local JOIN vs. GLOBAL JOIN and Data Colocation
+  - ON CLUSTER and Distributed DDL Execution
+  - Adding Shards, Resharding, and Limits of Auto-Rebalancing
+  - Detecting Skewed Shards, Slow Distributed Queries, and Hot Coordinators
+- level1: Correctness and Durability
+  level2:
+  - Write Acknowledgment Semantics Across Ingestion Paths
+  - Atomicity, Isolation, and Transaction Boundaries to Verify
+  - Read Consistency Across Single Replica, Multi-Replica, and Shards
+  - Designing Event IDs for Duplicate Detection
+  - Handling Ambiguous Outcomes After Write Disconnects
+  - Correctness with ReplacingMergeTree, FINAL, and Multi-Version Rollups
+  - Late Data, Soft Deletes, and Final State Reconciliation
+  - Distinguishing Fault Tolerance, Replication, and Backups
+  - Building Data Invariant Checks for Business Reporting
+- level1: Security
+  level2:
+  - Managing Users, Roles, and Least-Privilege Access
+  - GRANT, REVOKE, and Database, Table, and Column Privileges
+  - Row Policies and Row-Level Access Restrictions
+  - Settings Profiles, Quotas, and Per-User Resource Limits
+  - Authentication, Password Management, and Network Access Controls
+  - TLS for Client Connections and Inter-Node Traffic
+  - Managing Credentials for External Data Sources
+  - Auditing Query Activity and Protecting Sensitive Data in Logs
+  - Designing Multi-Tenant Data, Privilege, and Resource Isolation
+- level1: System Observability
+  level2:
+  - The system Database and Querying Operational Metadata
+  - system.query_log, query_id, and Slow Query Analysis
+  - system.processes and Managing Active Queries
+  - system.parts, system.part_log, and Tracking Part Counts and Merges
+  - system.merges, system.mutations, and Background Operations
+  - system.replicas, system.replication_queue, and Replication Health
+  - system.distribution_queue and Distributed Write Troubleshooting
+  - system.metrics, system.events, asynchronous_metrics, and ProfileEvents
+  - Designing Dashboards for Ingest, Queries, Storage, and Keeper
+  - Alerting on Symptoms, Thresholds, and Service Objectives
+- level1: Backup and Recovery
+  level2:
+  - Defining RPO, RTO, and Data Protection Scope
+  - BACKUP, RESTORE, and Choosing Storage Destinations
+  - Full vs. Incremental Backups and Dependency Chains
+  - Backing Up Metadata, Configs, and Cluster Topology Info
+  - Restoring Tables and Databases and Checking Schema Compatibility
+  - Recovering from Node Loss, Disk Failure, or Accidental Drops
+  - Validating Row Counts, Queries, and Completeness After Restore
+  - Running Periodic Recovery Drills and Measuring Actual RTO
+- level1: Deployment and Upgrades
+  level2:
+  - Choosing Single-Node, Self-Managed Cluster, or Managed Service
+  - ClickHouse Cloud vs. Self-Managed Operational Differences
+  - Designing Dev, Staging, and Production Environments
+  - Version-Controlling Configuration and Separating Secrets
+  - Deploying on Containers and Kubernetes with Persistent Storage
+  - Health Checks, Readiness Probes, and Graceful Shutdown
+  - Planning Upgrades, Changelogs, and Compatibility Checks
+  - Rolling Upgrades, Cluster Health Verification, and Rollback Plans
+  - Migrating Data Between Environments and Pre-Cutover Validation
+- level1: ClickHouse in Java Applications
+  level2:
+  - Choosing the Right ClickHouse Java Client and JDBC Driver
+  - Configuring Connections, TLS, Timeouts, and Client Lifecycles
+  - Mapping Java Types to Decimal, DateTime64, Nullable, and Array
+  - Parameterized Queries and Streaming Result Sets
+  - Batch INSERTs, Wire Formats, and Batch Sizing
+  - Bounded Retries, Operation IDs, and Duplicate Prevention
+  - Spring Boot Integration, Config, and Credential Management
+  - Designing Analytical APIs with Pagination, Timeouts, and Cancellation
+  - Integration Testing with Real ClickHouse and Deterministic Datasets
+  - Propagating query_id from Applications for Tracing and Debugging
+- level1: Testing and Benchmarking
+  level2:
+  - Designing Datasets Representing Real Distributions and Skew
+  - Testing Correctness of Filters, JOINs, Aggregations, and Windows
+  - Testing Duplicates, NULLs, Time Zones, and Late Events
+  - Benchmarking Ingestion, Query, and Mixed Workloads
+  - clickhouse-benchmark and Reproducible Benchmark Suites
+  - Measuring p50/p95/p99 Latency, Throughput, and Error Rates
+  - Comparing Keys, Codecs, Indexes, and Materialized Views
+  - Testing Network Faults, Lagging Replicas, Disk Full, and OOM Limits
+  - Setting Acceptance Thresholds and Catching Performance Regressions
+- level1: Troubleshooting
+  level2:
+  - 'Too Many Parts: Root Causes and Throttling Part Creation'
+  - Memory Limit Exceeded Errors and Reading Query Traces
+  - Slow INSERTs, Queue Backups, and Background Merge Pressure
+  - Long-Running Merges or Mutations and Resource Contention
+  - Read-Only Replicas, Keeper Disconnects, and Stuck Replication Queues
+  - Distributed INSERTs Missing Local Tables and Reconciliation
+  - Missing or Duplicate Results from JOIN, FINAL, or MV Pitfalls
+  - Disk Nearly Full, Corrupted Parts, and Recovery Procedures
+  - 'Diagnostic Workflow: Symptoms to Evidence, Fix, and Verification'
+- level1: Capstone ClickHouse Labs
+  level2:
+  - 'Lab: Building a Clickstream Analytics Pipeline from Raw Events to Dashboards'
+  - 'Lab: Designing an Order Warehouse with Versioning and Soft Deletes'
+  - 'Lab: Kafka Event Ingestion, Incremental Rollups, and Late Data'
+  - 'Lab: Application Log Analytics with Semi-Structured Data and TTL'
+  - 'Lab: Multi-Resolution Time-Series Analysis with Gap Filling'
+  - 'Lab: Optimizing a Slow Query via Keys, Indexes, Projections, and MVs'
+  - 'Lab: Operating a Multi-Shard, Multi-Replica Cluster with Node Failover'
+  - 'Lab: Java Application Querying ClickHouse with Tests and Tracing'
+  - 'Capstone: Evaluating Design by Correctness, Latency, Cost, and Resilience'

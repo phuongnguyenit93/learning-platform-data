@@ -1,0 +1,358 @@
+menu:
+- level1: Java 14 Overview
+  level2:
+  - Improvements introduced in Java 14 still used in modern Java
+  - Relationships among the Java language, standard library, tools, and JVM
+  - Distinguishing Java 14 introduction milestones from finalization milestones
+  - Prerequisites in data types, exceptions, strings, and resource management
+  - Selecting a supported JDK to practice finalized language syntax
+  - Checking API contracts and platform support scopes
+  - Verifying behavior with small examples and boundary inputs
+- level1: Switch Expressions
+  level2:
+  - Distinguishing action-oriented switch statements from value-producing switch expressions
+  - Structure of switch expressions in assignments and return statements
+  - Selector types and case constants supported in Java 14 switch
+  - Multi-constant case labels separated by commas
+  - Rules preventing duplicate case constants
+  - The default branch and policies for unexpected values
+  - Exhaustiveness checking when switching over enums
+  - Null values, unboxing, and when exceptions are thrown
+  - Choosing switch expressions based on classification semantics
+- level1: Switch Branches and yield
+  level2:
+  - Arrow labels case ... -> with a single direct result
+  - Block bodies after arrows and the yield statement
+  - Branches throwing exceptions instead of returning a value
+  - Colon labels inside switch expressions
+  - Preventing fall-through when using colon labels
+  - Variable scoping across individual branch blocks
+  - Rule that every normal completion path must produce a value
+  - Distinguishing yield, break, and return
+  - Restrictions on control-flow transfers across switch expression boundaries
+  - yield as a contextually restricted identifier
+- level1: Switch Result Types
+  level2:
+  - Standalone expressions vs. poly expressions typed from context
+  - Target types in assignments, method calls, and return statements
+  - Combining numeric branch results and type conversions
+  - Boxing, unboxing, and reference result types
+  - Branches returning null and their effect on type inference
+  - Using var with switch results and type-inference limits
+  - How throw branches interact with result type inference
+  - Definite assignment and variables initialized across branches
+  - Refactoring long switches while preserving side-effect order
+- level1: Record Fundamentals
+  level2:
+  - Records as nominal carriers for immutable data tuples
+  - From Java 14 preview to finalized records in Java 16
+  - Record header, components, and body declaration
+  - Private final fields and generated component accessors
+  - The canonical constructor derived from the record header
+  - Generated equals, hashCode, and toString methods
+  - Relationship to java.lang.Record and implicit class finality
+  - Inheritance restrictions and implementing interfaces
+  - Distinguishing records from JavaBeans and identity-bearing classes
+  - Choosing records for query results, parameters, and intermediate data
+- level1: Record Construction
+  level2:
+  - Explicit canonical constructors
+  - Compact constructors and when component fields are assigned
+  - Validating input preconditions inside constructors
+  - Normalizing constructor parameters before initialization finishes
+  - Defensive copying for mutable arrays and collections
+  - Additional constructors and delegating to the canonical constructor
+  - Constructor visibility rules in finalized records
+  - Restrictions on assigning component fields in compact constructors
+  - Throwing exceptions during construction and preserving invariants
+  - Static factory methods for clearly named construction variants
+  - Testing null inputs, invalid data, and normalized values
+- level1: Record Value Semantics
+  level2:
+  - Shallow immutability of component references vs. deep immutability limits
+  - The equals contract across record type and components
+  - HashCode and using records as Map keys or Set elements
+  - Array components and limits of default reference equality
+  - When mutable component objects change after record creation
+  - Customizing accessors while staying consistent with constructors
+  - Customizing equals, hashCode, and toString under one contract
+  - Avoiding exposing sensitive data via toString representations
+  - Testing value-equal copies and nested component data
+- level1: Organizing Records
+  level2:
+  - Generic records and type parameter bounds
+  - Nested records and implicit static context
+  - Local records for intermediate data inside methods
+  - Static fields, static methods, and static factories in records
+  - Additional instance methods for behavior tied to record data
+  - Restrictions on extra instance fields and instance initializers
+  - Annotations on records, components, and component types
+  - Rules for propagating annotations to fields, accessors, and constructors
+  - Using records with Streams and record-aware libraries
+- level1: Record Reflection
+  level2:
+  - Identifying records via Class.isRecord
+  - Retrieving ordered components with getRecordComponents
+  - Component names, types, and accessors on RecordComponent
+  - Generic types and AnnotatedType on record components
+  - Inspecting annotations present directly on record components
+  - Finding the canonical constructor from component type arrays
+  - Distinguishing reflection metadata from public library contracts
+  - Module access permissions when records live in JPMS modules
+  - Verifying data-mapping library support for finalized records
+- level1: Pattern Matching for instanceof
+  level2:
+  - Combining type test, cast, and pattern variable declaration
+  - From Java 14 preview to finalized type patterns in Java 16
+  - Syntax of instanceof with a type and pattern variable
+  - Behavior when the tested value is null
+  - Static type of the pattern variable upon matching
+  - Interactions with inheritance, interfaces, and casts
+  - Limitations with generic types erased at runtime
+  - Refactoring repetitive type-check-and-cast blocks
+  - Writing concise, contract-compliant equals with pattern matching
+- level1: Pattern Variable Scope
+  level2:
+  - Flow-sensitive scoping driven by condition outcomes
+  - Using the pattern variable inside the matching if branch
+  - Negated conditions and early-return guard clauses
+  - Combining pattern checks with && under short-circuit evaluation
+  - Restrictions on using pattern variables with ||
+  - Definite matching after return or throw statements
+  - Name shadowing and pattern declarations across independent branches
+  - Reassigning pattern variables under finalized Java rules
+  - Keeping conditions readable when combining multiple checks
+- level1: Text Blocks
+  level2:
+  - Multiline strings and reducing manual escaping
+  - Java 14 additions retained in finalized Java 15 text blocks
+  - Triple double-quote delimiters
+  - Mandatory newline after the opening delimiter
+  - Closing delimiter placement and trailing newlines
+  - Why text blocks have the exact same String type as standard literals
+  - Embedding double quotes or delimiter sequences inside content
+  - Authoring SQL, JSON, HTML, and message templates cleanly
+  - Verifying exact string content by length and character codes
+- level1: Text Block Whitespace
+  level2:
+  - Line-ending normalization inside text blocks
+  - Distinguishing incidental indentation from essential indentation
+  - Determining the common whitespace prefix stripped by the compiler
+  - Role of the closing delimiter line in indentation calculation
+  - Blank lines, tabs, and trailing line whitespace
+  - Preserving trailing whitespace using explicit escape sequences
+  - Impact when code formatters shift the closing delimiter
+  - Testing string content across different operating systems
+  - Distinguishing text normalization from file charset encoding
+- level1: Escape Sequences and String Methods
+  level2:
+  - The \s escape sequence to preserve trailing spaces
+  - Line-continuation escape \ to suppress newlines
+  - Processing order of line normalization, indentation stripping, and escapes
+  - Distinguishing text blocks from raw strings without escape processing
+  - String.stripIndent for processing multiline strings
+  - String.translateEscapes for strings containing escape sequences
+  - String.formatted for positional format placeholders
+  - Distinguishing string formatting from automatic variable interpolation
+  - Never treating text blocks or formatted() as injection defenses
+- level1: Helpful NullPointerExceptions
+  level2:
+  - Purpose of detailed NullPointerException diagnostic messages
+  - Pinpointing the exact failing access inside a chained expression
+  - Distinguishing a null target from field reads vs. method calls
+  - Array element access, array length, and unboxing NPE details
+  - How messages are computed from bytecode and debug metadata
+  - JVM-thrown NPEs vs. explicitly constructed NPEs
+  - Why messages do not reveal where the null value originated
+  - ShowCodeDetailsInExceptionMessages and modern JVM defaults
+  - Logging stack traces alongside root causes
+  - Avoiding asserting exact NPE message text in test contracts
+  - Controlling internal details when errors are exposed outside the app
+- level1: JFR Event Streaming Fundamentals
+  level2:
+  - JFR events and observing JVM runtime behavior
+  - Distinguishing disk recordings from continuous event streaming
+  - Recordings, disk repositories, and data chunk files
+  - Using jdk.jfr and jdk.jfr.consumer in modular apps
+  - Selecting event types relevant to the measurement question
+  - Periods, thresholds, and stack traces in EventSettings
+  - Collection overhead and potentially sensitive event payloads
+  - Correlating JFR observations with application metrics
+- level1: RecordingStream
+  level2:
+  - Creating a live event stream from the current JVM
+  - Enabling or disabling events by name and class
+  - Replacing event configurations via setSettings
+  - Registering onEvent handlers for specific or all events
+  - Starting streams synchronously with start
+  - Starting streams asynchronously with startAsync
+  - Awaiting stream termination with interrupts or timeouts
+  - Bounding retained data with setMaxAge and setMaxSize
+  - Closing RecordingStream with try-with-resources
+  - Preventing the application from exiting before async streaming completes
+- level1: EventStream
+  level2:
+  - Opening a stream from the current JVM repository
+  - Reading an external repository by directory path
+  - Reading events from a recording file via openFile
+  - Default start-position differences between files and repositories
+  - Setting time windows with setStartTime and setEndTime
+  - Data flush timing and observation latency
+  - File/directory existence and permission requirements
+  - Handling end-of-stream and I/O errors cleanly
+  - Opening JFR files and repositories only from trusted sources
+- level1: Handling JFR Events
+  level2:
+  - RecordedEvent, EventType, and typed event fields
+  - Reading start times, durations, and thread metadata
+  - Checking field presence before reading dynamic event fields
+  - Event ordering and the setOrdered option
+  - Reusing event objects via setReuse
+  - Capturing needed fields before handing off to another thread
+  - onFlush, onError, onClose, and removing callbacks
+  - Avoiding blocking calls or heavy work inside event callbacks
+  - Aggregating metrics by time window and event type
+  - Testing missing events caused by config, thresholds, or timing
+  - Consuming custom JFR events via the same streaming API
+- level1: Packaging Applications with jpackage
+  level2:
+  - Goal of bundling Java applications with a self-contained runtime
+  - From the Java 14 incubator tool to finalized jpackage in Java 16
+  - Distinguishing an app image from a native OS installer
+  - Inputs for modular vs. classpath-based applications
+  - Matching JDK and platform packaging tools per target OS
+  - Host platform constraints for building native installers
+  - Distinguishing jpackage bundling from ahead-of-time native compilation
+  - Planning runtime updates alongside application versioning
+- level1: Application Images
+  level2:
+  - Building an application image with --type app-image
+  - Selecting input directories, main JAR, and main class
+  - Selecting the main module and entry class for modular apps
+  - Configuring app name, version, vendor, and icon metadata
+  - Passing application arguments and JVM options to the launcher
+  - Adding secondary launchers for multiple entry points
+  - Using jlink-generated or pre-built custom runtimes
+  - Verifying modules loaded dynamically via services or reflection
+  - Organizing resources, native libraries, and paths for distribution
+  - Smoke-testing on a machine without a preinstalled JDK
+- level1: Native Installers
+  level2:
+  - Choosing supported installer formats for each target OS
+  - Building installers from a verified app image
+  - Install directories, shortcuts, and OS desktop integration
+  - Registering file-type associations with the application
+  - Per-user vs. system-wide installation options where supported
+  - Code signing and verification per target platform rules
+  - Supplying custom packaging resources for installers
+  - Testing fresh installs, upgrades, uninstalls, and user data preservation
+  - Handling paths with spaces, permissions, and launcher logs
+  - Rebuilding installers when libraries or runtimes need patches
+  - Checking jpackage flags for the exact JDK version in use
+- level1: NUMA-Aware G1 Allocation
+  level2:
+  - Non-Uniform Memory Access (NUMA) hardware architecture
+  - NUMA nodes and local vs. remote memory access latency
+  - Region-based memory allocation in G1 GC
+  - Goal of NUMA-aware allocation introduced in Java 14
+  - OS, hardware, and JVM prerequisites
+  - Enabling UseNUMA and verifying active JVM flags
+  - Effects of thread placement, CPU limits, and memory binding
+  - Measuring throughput, latency, pause times, and allocation locality
+  - Limits when hardware topology or workload does not benefit
+- level1: Non-Volatile Memory Mapping
+  level2:
+  - Non-volatile memory (NVM) and memory-mapped files
+  - The jdk.nio.mapmode module and ExtendedMapMode
+  - READ_ONLY_SYNC and READ_WRITE_SYNC mapping modes
+  - Supported hardware, filesystem, and OS prerequisites
+  - Creating a MappedByteBuffer via FileChannel.map
+  - Calling force() to flush writes to persistent NVM storage
+  - Distinguishing durability from atomicity and cross-thread synchronization
+  - UnsupportedOperationException when the platform lacks NVM sync support
+  - Managing channel lifecycles, mapped regions, and resource limits
+  - Verifying durability under the target environment's failure model
+- level1: Lookup Access Privileges
+  level2:
+  - Lookup as a capability object carrying member access rights
+  - hasFullPrivilegeAccess with PRIVATE and MODULE access
+  - previousLookupClass when transferring Lookup across modules
+  - Access checks based on current lookup class and previous lookup class
+  - Relationships among in(), privateLookupIn(), and dropLookupMode()
+  - Restrictions on non-exported and non-open packages
+  - Granting minimal lookup privileges to trusted code
+  - Testing lookup access within the same module and across modules
+- level1: Overflow-Checked Math
+  level2:
+  - StrictMath.incrementExact additions
+  - StrictMath.decrementExact additions
+  - StrictMath.negateExact additions
+  - int and long overloads and MIN_VALUE/MAX_VALUE boundaries
+  - Throwing ArithmeticException instead of silent wrap-around
+  - Relationship with corresponding Math methods
+  - Choosing overflow-checked math to enforce domain invariants
+  - Testing boundary values and avoiding overflow before method calls
+- level1: Convenient PrintStream Byte Writing
+  level2:
+  - PrintStream.writeBytes for writing a complete byte array
+  - Distinguishing raw byte writes from character printing
+  - Relationship with write(byte[], int, int)
+  - Behavior of autoFlush when writing byte arrays
+  - Error flags and checking failures with checkError()
+  - Choosing an explicit charset before encoding bytes
+  - Ownership rules before closing a PrintStream wrapping a shared stream
+- level1: The @Serial Annotation
+  level2:
+  - Compile-time declaration checking with java.io.Serial
+  - Applying @Serial to serialization-related fields and methods
+  - Annotation retention and compiler validation behavior
+  - Required signatures for annotated serialization members
+  - Distinguishing @Serial checks from runtime serialization behavior
+  - Catching misspelled names or wrong signatures via tooling
+  - Applying @Serial where libraries maintain Serializable contracts
+  - Limits of @Serial regarding untrusted deserialization security
+- level1: Operating System Metrics
+  level2:
+  - Extended OperatingSystemMXBean in the jdk.management module
+  - Obtaining the OS MXBean and checking supported subtypes
+  - getCpuLoad for measuring host/environment CPU usage
+  - getFreeMemorySize and getTotalMemorySize
+  - Distinguishing OS memory metrics from Java heap metrics
+  - Host-wide CPU load vs. process CPU load
+  - Sampling intervals and sentinel values when metrics are unavailable
+  - Impact of container resource limits on reported OS metrics
+  - Cross-checking MXBean readings with JFR and OS tools
+- level1: Java Compiler AST APIs
+  level2:
+  - SwitchExpressionTree for representing switch expressions
+  - YieldTree for branch result yield statements
+  - Distinguishing RULE vs. STATEMENT CaseTree kinds
+  - Inspecting case bodies and case label expressions
+  - TreeVisitor and TreeScanner support for switch expressions and yield
+  - Analyzing nested switches while preserving control-flow context
+  - Reporting source positions and diagnostics via supported compiler APIs
+  - Verifying static analysis, formatting, and test tools support new syntax
+- level1: Compatibility Testing
+  level2:
+  - Setting language levels based on finalized features actually used
+  - Distinguishing compile-time target from minimum runtime JDK version
+  - Verifying libraries and build tools support records and text blocks
+  - Comparing behavior before and after switch or instanceof refactorings
+  - Testing strings character-by-character for line endings and whitespace
+  - Testing jpackage outputs on target platforms
+  - Measuring JFR overhead and JVM flags under representative load
+  - Checking deprecated or removed APIs in the target JDK
+- level1: Comprehensive Practice
+  level2:
+  - Building value-returning classification logic with switch expressions
+  - Testing yield statements, throw branches, and mixed result types
+  - Modeling validated data with records and defensive copies
+  - Testing equals, hashCode, and using records as map keys
+  - Refactoring type checks using pattern matching for instanceof
+  - Writing multiline text block templates with whitespace tests
+  - Diagnosing NPEs across field reads, arrays, and unboxing
+  - Monitoring tasks using RecordingStream and custom JFR events
+  - Aggregating metrics from a JFR repository or recording file
+  - Building an app image and testing the native installer on a target host
+  - Verifying new library APIs with invalid and boundary inputs
+  - Evaluating G1 NUMA or NVM mapping when suitable hardware is available

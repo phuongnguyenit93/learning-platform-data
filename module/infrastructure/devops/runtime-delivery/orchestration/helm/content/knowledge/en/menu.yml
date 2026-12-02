@@ -1,0 +1,333 @@
+menu:
+- level1: Helm Overview
+  level2:
+  - What Is Helm and Packaging Kubernetes Applications
+  - Why Managing Raw Manifests Manually Becomes Hard to Maintain
+  - 'Concept Map: Chart, Values, Template, Manifest, and Release'
+  - Workflow from Chart and Values to Cluster Resources
+  - Distinguishing a Chart, Container Image, and Running Application
+  - Responsibility Boundaries Across Helm, K8s Controllers, and IaC
+  - 'Roles: Chart Consumers, Chart Authors, and Release Operators'
+  - Learning Path from Installing Charts to Authoring and Delivery
+- level1: Prerequisites and Setup
+  level2:
+  - 'Kubernetes Prerequisites: Pod, Deployment, Service, and Namespace'
+  - YAML and CLI Essentials for Helm Practice
+  - Installing the Helm CLI and Verifying the Active Version
+  - Setting Up a Test Cluster and Required RBAC Access
+  - Kubeconfig, Contexts, and Target Namespaces
+  - Verifying Cluster Connectivity with Helm and kubectl
+  - Reading CLI Help and Environment Settings via helm env
+  - Isolating Lab Environments from Production Workloads
+- level1: Versions and Compatibility
+  level2:
+  - Helm CLI Version, Chart API Version, and Kubernetes Compatibility
+  - Following Helm 3 vs. Helm 4 Documentation for Your Environment
+  - Recognizing Legacy Helm 2 and Tiller Patterns in Old Guides
+  - Chart Compatibility Checks When Upgrading Helm Versions
+  - 'Flag Renaming: --atomic in Helm 3 vs. --rollback-on-failure in Helm 4'
+  - Resource Wait Mechanisms and Differences Across Helm Versions
+  - Client-Side Apply, Server-Side Apply, and Field Ownership
+  - Plugin and Post-Renderer Changes When Moving to Helm 4
+  - Pinning Tool Versions and Validating Workflows Before Upgrading
+- level1: Discovering and Inspecting Charts
+  level2:
+  - Chart Discovery Hubs vs. Distribution Repositories
+  - Searching Charts with helm search hub and helm search repo
+  - Inspecting README, Chart.yaml, and Defaults with helm show
+  - Checking Chart Provenance, Maintainers, and Version History
+  - Reviewing Kubernetes Requirements, Dependencies, and RBAC Needs
+  - Evaluating Compute, Network, and Storage Config Before Install
+  - Pinning Explicit Chart Versions Instead of Tracking Latest
+  - Pulling and Unpacking Charts to Inspect Rendered Templates
+- level1: Release Lifecycle
+  level2:
+  - What Is a Release and Tracking Multiple Installs of a Chart
+  - Naming Releases and Scoping Managing Namespaces
+  - Installing Charts from Local Directories, Archives, or Registries
+  - Passing Values on Install and Recording Applied Configuration
+  - Tracking Releases with helm list and helm status
+  - Inspecting Values, Manifests, Hooks, and Notes with helm get
+  - Reading Revisions and Statuses with helm history
+  - Helm Release Success vs. Actual Application Readiness
+  - Lifecycle Flow Across install, upgrade, rollback, and uninstall
+- level1: Chart Structure
+  level2:
+  - Scaffolding a Chart Skeleton with helm create
+  - Roles of Chart.yaml, values.yaml, and templates/
+  - The charts/ Directory and Chart Dependencies
+  - The crds/ Directory vs. Regular Templates
+  - values.schema.json and the Input Configuration Contract
+  - _helpers.tpl, NOTES.txt, README, and Chart Documentation
+  - .helmignore and Controlling Packaged Files
+  - Organizing Template Files by Resource for Maintainability
+- level1: Chart Metadata
+  level2:
+  - Identity, Description, and Maintainer Fields in Chart.yaml
+  - Chart apiVersion vs. Kubernetes Resource apiVersion
+  - Chart version, appVersion, and Container Image Tags
+  - Semantic Versioning and Compatibility Guarantees
+  - kubeVersion Constraints and Cluster Compatibility
+  - Application Charts vs. Library Charts
+  - Annotations, Source Links, and Discovery Metadata
+  - Bumping Chart Versions on Template or Values Contract Changes
+- level1: Values and Configuration
+  level2:
+  - Default values.yaml vs. User-Supplied Overrides
+  - Structuring Clear Keys and Avoiding Excessive Nesting
+  - 'Precedence Order: Defaults, -f Files, and CLI Flags'
+  - Merging Multiple Values Files and File Ordering Effects
+  - Comparing --set, --set-string, --set-file, and --set-json
+  - Strings, Numbers, Booleans, and YAML Type Coercion Pitfalls
+  - Map Merging, List Replacement, and Handling null Values
+  - Missing Keys vs. Empty Strings vs. Boolean false
+  - Inspecting User-Supplied Values vs. Computed Values
+  - Designing Safe Defaults and Documenting Every Option
+- level1: Values Schema Validation
+  level2:
+  - When values.schema.json Is Needed Beyond README Docs
+  - Declaring Types, Required Fields, and Value Constraints
+  - Validating Object Shapes and Array Item Schemas
+  - Rejecting Unknown Keys and Unsupported Configuration
+  - Validating Conditional Fields and Property Dependencies
+  - Validation Scope Over Merged Values and Subchart Schemas
+  - Schema Validation vs. Template Rendering vs. K8s API Validation
+  - Maintaining Schema Compatibility Across Chart Releases
+- level1: Go Templates in Helm
+  level2:
+  - How Templates Render Manifests from Values and Metadata
+  - Template Delimiters and Value Injection in YAML
+  - 'Built-In Objects: .Values, .Release, .Chart, .Capabilities, .Template'
+  - Field Access, Function Calls, and Template Pipelines
+  - Whitespace Control, Newlines, and YAML Document Breaks
+  - Using quote, indent, and nindent to Structure YAML Safely
+  - YAML Comments vs. Stripped Template Comments
+  - Rendering Manifests Locally with helm template
+  - Limitations of Offline Local Rendering Without Cluster Access
+- level1: Template Scoping and Control Flow
+  level2:
+  - The Dot Current Context and the Root $ Variable
+  - if/else Conditionals and Truthiness Evaluation Rules
+  - Changing Scope with the with Block
+  - Iterating Lists and Maps with range
+  - Declaring Variables and Lexical Variable Scope
+  - Passing Context Explicitly to Named Templates
+  - Accessing Root Data ($) Inside range and with Blocks
+  - Avoiding Nil Pointer Errors on Missing Nested Keys
+- level1: Template Functions and Data Handling
+  level2:
+  - String Functions and Generating Valid Kubernetes Resource Names
+  - default, coalesce, and Pitfalls with false or Zero
+  - Enforcing Constraints with required and fail
+  - Building and Manipulating dict and list Structures
+  - Type Conversion and Type Inspection Functions
+  - toYaml, fromYaml, and toJson for Structured Manifest Output
+  - Merging and Cloning Maps Without Mutating Shared State
+  - Evaluating Versions with semverCompare
+  - Checking Cluster APIs and Versions via .Capabilities
+  - The lookup Function and Offline Render vs. Live Cluster Behavior
+- level1: Reusable Templates and Helpers
+  level2:
+  - Extracting Repeated Snippets into _helpers.tpl Named Templates
+  - Differences Among define, template, and include
+  - Helper Naming Conventions to Avoid Cross-Chart Collisions
+  - Passing Multiple Arguments to Helpers via dict
+  - Standard Helpers for Fullnames, Labels, and Annotations
+  - Combining include with Pipelines and nindent
+  - Dynamic Evaluation with tpl and Input Trust Boundaries
+  - Balancing Template Reuse with Manifest Readability
+- level1: Chart Files and Release Notes
+  level2:
+  - Reading Bundled Non-Template Files via .Files
+  - Selecting Files with .Files.Glob for ConfigMaps
+  - AsConfig, AsSecrets, and Data Formatting Requirements
+  - Accessible File Scope and .helmignore Exclusions
+  - Embedding Multi-Line Config Files Safely in YAML
+  - Authoring NOTES.txt with Post-Install Verification Steps
+  - Avoiding Sensitive Values in Release Notes and Rendered Output
+- level1: Application Kubernetes Resources
+  level2:
+  - Templating Deployment or StatefulSet by Workload Needs
+  - Configuring Image Repository, Tag, Digest, and Pull Policy
+  - Keeping Labels and Match Selectors Consistent Across Resources
+  - Templating Services, Ports, and Optional Ingress Resources
+  - Injecting Env Vars, ConfigMaps, and Existing Secret References
+  - Configuring Readiness, Liveness, and Startup Probes
+  - Resource Requests, Limits, and Replica Configuration
+  - ServiceAccount, securityContext, and Pod Security Settings
+  - Configurable Scheduling, Node Affinity, and Tolerations
+  - Optional HPA, PodDisruptionBudget, and NetworkPolicy Templates
+  - Config Checksum Annotations to Trigger Rollouts on Change
+- level1: Chart Dependencies
+  level2:
+  - Declaring Dependencies in Chart.yaml
+  - Version Constraints and Dependency Repository Sources
+  - helm dependency update vs. helm dependency build
+  - Chart.lock and Reproducible Dependency Resolution
+  - Subchart Encapsulation and Values Visibility Scope
+  - Overriding Subchart Values from the Parent Chart
+  - Global Values and Cross-Chart Data Sharing Limits
+  - Using condition, tags, alias, and import-values
+  - Library Charts for Sharing Templates Without Standalone Install
+  - Umbrella Charts vs. Independently Managed Releases
+- level1: Multi-Environment Configuration
+  level2:
+  - Separating Shared Defaults from Per-Environment Overrides
+  - Structuring Values Files for Dev, Staging, and Production
+  - Distinguishing Namespace, Release Name, and Environment Isolation
+  - Deploying the Same Chart Version Across Approved Configs
+  - Isolating Endpoints, Sizing, Storage, and Ingress per Environment
+  - Diffing Effective Manifests Before Deployment
+  - Delivering Secrets Outside Plaintext Values Files
+  - Avoiding Duplicating Entire Charts per Environment
+- level1: Upgrading Releases
+  level2:
+  - Chart Version Upgrades vs. Image Tag Updates vs. Values Changes
+  - Reviewing Schema Changes and Release Notes Before Upgrading
+  - helm upgrade and Idempotent upgrade --install
+  - Reusing, Resetting, or Merging Values Across Helm Versions
+  - Template Render vs. Client Dry-Run vs. Server Dry-Run
+  - Handling Immutable Field Changes and Resource Replacement
+  - Waiting for Readiness, Jobs, and Upgrade Timeouts
+  - Handling Failed Upgrades, Cleanup, and Rollback Policies
+  - Preventing Concurrent Upgrades to the Same Release
+  - Verifying Revision, Resource State, and App Health Post-Upgrade
+- level1: Rollbacks and Uninstallation
+  level2:
+  - Selecting a Target Revision from Release History
+  - helm rollback and Why It Creates a New Revision
+  - How Values, Manifests, and Hooks Behave During Rollback
+  - Rollback Limits for Persistent Data and External State
+  - Verifying App Compatibility with Old and New Data Schemas
+  - Removing Releases with helm uninstall and --keep-history
+  - 'Retained Resources (resource-policy: keep) and Manual Cleanup'
+  - Auditing PVCs, Hooks, CRDs, and Shared Resources After Uninstall
+  - Planning Reinstalls Without Assuming Data Was Wiped
+- level1: Helm Hooks
+  level2:
+  - What Are Helm Hooks and Lifecycle Intervention Points
+  - pre-install, post-install, pre-upgrade, and post-upgrade Hooks
+  - Hooks for Rollback, Delete, and Helm Test
+  - Hook Annotations and Execution Ordering via hook-weight
+  - Using Hook Jobs for Migrations, Pre-Checks, and Seeding
+  - Completion Conditions, Timeouts, and Failing Hook Halts
+  - hook-delete-policy and Managing Hook Resource Lifecycles
+  - Subchart Hooks and Parent Control Limits
+  - Idempotency and Risks of Re-Running Hooks After Failures
+  - Ordering Hook Tasks vs. Runtime Dependency Wait Patterns
+- level1: Testing Helm Charts
+  level2:
+  - Testing Pyramid from Templates to Live Deployed Releases
+  - helm lint and the Limits of Static Linting
+  - Rendering Multiple Values Scenarios and Inspecting YAML
+  - Testing values.schema.json with Valid and Invalid Inputs
+  - Validating Rendered Manifests Against Target K8s API Schemas
+  - Unit Testing Template Logic with External Chart Test Tools
+  - Authoring Test Pods/Jobs and Running helm test
+  - Inspecting Test Results, Logs, and Cleaning Up Test Pods
+  - Testing Install, Upgrade, Rollback, and Uninstall Lifecycles
+  - Re-Testing After Dependency or Kubernetes Version Upgrades
+- level1: Custom Resource Definitions (CRDs)
+  level2:
+  - CustomResourceDefinitions vs. Custom Resource Instances
+  - Ordering CRD Registration Before Creating Custom Resources
+  - The crds/ Directory and Why Templating Is Unsupported There
+  - Helm Limitations on Upgrading and Deleting CRDs
+  - Pre-Existing Cluster CRDs Shared Across Multiple Releases
+  - Separating CRD Lifecycle Charts from Application Charts
+  - Dry-Run Limitations When Custom APIs Are Not Yet Registered
+  - Coordinating with Operators and Custom Resource Ownership
+  - Planning CRD API Version Migrations and Protecting Stored CRs
+- level1: Storage and Stateful Data
+  level2:
+  - Designing Persistence as a Clear Chart Configuration Contract
+  - Creating Dynamic PVCs vs. Referencing Existing Volumes
+  - StorageClass, Access Modes, and Environment Constraints
+  - Release Lifecycle vs. Persistent Data Lifecycle
+  - Impact of Renaming Releases or Volumes on Stateful Data
+  - Managing Data Schema Changes During Chart Upgrades
+  - Backing Up and Verifying Recovery Before Risky Operations
+  - Data Cleanup Responsibility on Uninstall or Env Teardown
+- level1: Chart Repositories and OCI Registries
+  level2:
+  - Packaging Charts into Archives with helm package
+  - HTTP Chart Repositories, index.yaml, and Package Versions
+  - Managing Chart Repos with helm repo add, update, list, remove
+  - helm repo update vs. Upgrading Active Releases
+  - OCI Registries and Referencing Charts via oci://
+  - Authenticating to OCI Registries with helm registry login
+  - Pushing, Pulling, and Installing Charts from OCI Registries
+  - Pinning Chart Versions or Immutable Digests
+  - Promoting the Same Packaged Chart Across Environments
+  - Private Registries, TLS Config, and Air-Gapped Distribution
+- level1: Helm Chart Security
+  level2:
+  - Auditing Templates and Resources Before Running Third-Party Charts
+  - Verifying Chart Sources, Dependencies, and Approved Versions
+  - Chart Provenance (.prov), Signing, and Integrity Verification
+  - Content Digests vs. Trustworthiness Verification
+  - Helm CLI Permissions in Kubernetes and Namespace Scoping
+  - Chart-Created Workload ServiceAccounts vs. Installer RBAC
+  - How Secrets Leak into Manifests, Logs, and Release Secrets
+  - Why Base64 in K8s Secrets Is Not Encryption or Access Control
+  - Referencing External Secret Managers Instead of Embedding Secrets
+  - Reviewing Executable Code in Plugins, Hooks, and Post-Renderers
+- level1: Troubleshooting Helm
+  level2:
+  - Categorizing Fetch, Dependency, Values, Render, and K8s API Errors
+  - Diagnosing with helm status, helm history, and helm get
+  - Isolating Template Errors with helm template --debug
+  - Comparing Computed Values Against Stored Release Manifests
+  - Debugging YAML Indentation, Type Mismatches, and Missing Keys
+  - RBAC Errors, Field Ownership Conflicts, and Already-Exists Errors
+  - Deprecated K8s API Errors and Cluster Incompatibility
+  - Unready Pods, Failed Hook Jobs, and Exceeded Timeouts
+  - Investigating with kubectl describe, Events, and Pod Logs
+  - Resolving Releases Stuck in pending-install or pending-upgrade
+  - Capturing Evidence Before Editing or Deleting Release Metadata
+- level1: CI/CD Delivery Automation
+  level2:
+  - Chart Delivery Pipeline from Repo Change to Published Package
+  - Pinning Helm CLI, Chart, Dependency, and Image Versions
+  - Running Lint, Render, Schema, and Tests Before Publish
+  - Publishing Chart Packages with Source Commit Provenance
+  - Authenticating to Registries and Clusters with Scoped Credentials
+  - Approving Values and Target Environments Before Apply
+  - Serializing Concurrent Deploys per Release to Avoid Collisions
+  - Post-Deploy Verification and Automated Failure Handling
+  - Recording Deployment Evidence Without Leaking Secrets
+- level1: GitOps and Extensibility
+  level2:
+  - Imperative Helm CLI vs. GitOps Controllers Consuming Charts
+  - Sources of Truth for Chart Versions and Values in GitOps
+  - Helm as a Manifest Renderer vs. Stateful Release Manager
+  - Configuration Drift and Reconciliation Responsibility
+  - Post-Renderers for Transforming Rendered Manifests
+  - Keeping Post-Render Transformations Deterministic Across Deploys
+  - Helm CLI Plugins for Custom Protocols and Manifest Handling
+  - Managing Plugin Sources, Versions, and Execution Trust
+  - Helm Go SDK Overview and Boundaries for Custom Tooling
+- level1: Release Governance
+  level2:
+  - Release Naming, Namespace, Labeling, and Ownership Conventions
+  - Release Storage Backends (Secrets) and Read Access Controls
+  - Configuring max-history Limits vs. Audit Retention Needs
+  - Shared Resources and Ownership Boundaries Across Releases
+  - Detecting Out-of-Band Manual Edits and Reconciling Drift
+  - Adopting Existing Cluster Resources via Ownership Annotations
+  - Auditing Deprecated Kubernetes APIs Before Cluster Upgrades
+  - Chart Maintenance Policies and Periodic Compatibility Checks
+  - Runbooks, Handover Responsibilities, and Release Retirement
+- level1: Capstone Helm Labs
+  level2:
+  - 'Lab: Installing a Third-Party Chart with Custom Values and Verification'
+  - 'Lab: Authoring a Service Chart with Deployment, Service, and ConfigMap'
+  - 'Lab: Adding values.schema.json to Reject Invalid Configs'
+  - 'Lab: Extracting _helpers.tpl Templates to Remove Duplication'
+  - 'Lab: Integrating a Subchart with Toggles and Locked Versions'
+  - 'Lab: Deploying One Chart to Two Environments with Separate Values'
+  - 'Lab: Simulating a Failed Upgrade and Executing a Verified Rollback'
+  - 'Lab: Testing a Migration Hook Job and Data Rollback Limits'
+  - 'Lab: Packaging, Signing, and Distributing a Chart via OCI Registry'
+  - 'Lab: Automating Lint, Test, Publish, and Post-Deploy Verification'
+  - 'Capstone: Debugging a Broken Release and Safely Retaining State on Uninstall'

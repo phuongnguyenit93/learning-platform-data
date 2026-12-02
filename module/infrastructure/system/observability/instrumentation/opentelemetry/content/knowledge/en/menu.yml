@@ -1,0 +1,440 @@
+menu:
+- level1: OpenTelemetry Foundations
+  level2:
+  - What OpenTelemetry (OTel) Is and the Instrumentation Problem It Solves
+  - Telemetry Data and Its Role in Understanding System Behavior
+  - Traces, Metrics, and Logs
+  - From Business Actions to Actionable Diagnostic Data
+  - Vendor Neutrality and Limits of Interoperability
+  - Separating Generation, Collection, Processing, Storage, and Visualization
+  - Why OpenTelemetry Does Not Replace Storage or Analysis Backends
+  - How Shared Context Correlates Telemetry Signals
+  - Maturity Levels Across Signals and Implementations
+- level1: OpenTelemetry Architecture
+  level2:
+  - Specification, API, SDK, and Language Implementations
+  - 'API: Contract for Applications and Libraries to Record Telemetry'
+  - 'SDK: Implementation for Recording, Processing, and Exporting Data'
+  - 'Instrumentation: Code Connecting Observed Operations to the API'
+  - 'Exporter: Sending Telemetry from the SDK to a Destination'
+  - 'Collector: Receiving, Transforming, and Forwarding Signals'
+  - Storage and Analysis Backends in the Overall Architecture
+  - OpenTelemetry Protocol (OTLP) and Data Transport Boundaries
+  - Exporting Directly to Backends vs Via the Collector
+  - Separating Application, SDK, Instrumentation, and Collector Config
+- level1: Java Ecosystem
+  level2:
+  - OpenTelemetry Java and the Java Instrumentation Project
+  - Zero-Code Instrumentation with the Java Agent
+  - Spring Boot Starter and Library-Integrated Instrumentation
+  - Manual Instrumentation Using the OpenTelemetry API
+  - Built-In Library Instrumentation, Bridges, and Shims
+  - Choosing an Integration Approach by Application Goals and Constraints
+  - Supported Libraries and Version Coverage
+  - Managing Versions with API/SDK and Instrumentation BOMs
+  - Distinguishing Stable, Experimental, and Incubating Modules
+  - Relationship Between OTel, Micrometer, and Spring Observation
+- level1: Resources and Semantic Conventions
+  level2:
+  - 'Resource: Identity of the Telemetry Source'
+  - Distinguishing Resource Attributes from Signal-Level Attributes
+  - Identifying Services with service.name and service.namespace
+  - Application Version, Deployment Environment, and Runtime Instance
+  - Process, Host, Container, and Kubernetes Attributes
+  - Resource Detectors and Environment-Discovered Metadata
+  - Merging Resources and Handling Attribute Precedence
+  - 'Instrumentation Scope: Name, Version, and Purpose'
+  - Semantic Conventions for Common Operations
+  - Attribute Types, Units, and Naming Conventions
+  - Convention Stability and Managing Attribute Renames
+  - Schema URLs and Schema Transformation Limits
+- level1: SDK Initialization
+  level2:
+  - Preparing a Java Application and Local Telemetry Sink
+  - Selecting API, SDK, Exporter, and Autoconfigure Dependencies
+  - OpenTelemetry and OpenTelemetrySdk in Application Code
+  - SdkTracerProvider, SdkMeterProvider, and SdkLoggerProvider
+  - Creating a Tracer or Meter by Instrumentation Scope
+  - Configuring a Shared Resource Across All Signals
+  - GlobalOpenTelemetry, Dependency Injection, and SDK Ownership
+  - No-Op Implementation Behavior When No SDK Is Installed
+  - Single Initialization and Avoiding Competing SDK Instances
+  - forceFlush, Shutdown, and Graceful Termination Order
+  - Managing the SDK in Standalone vs Framework-Managed Apps
+  - Verifying Initial Telemetry at the Receiver
+- level1: SDK Configuration
+  level2:
+  - Programmatic Configuration vs SDK Autoconfigure
+  - OTEL_* Environment Variables and otel.* System Properties
+  - Configuration Precedence and Effective Resolved Values
+  - OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES
+  - Enabling or Disabling Traces, Metrics, and Logs Exporters Independently
+  - Shared vs Signal-Specific OTLP Endpoints
+  - Choosing OTLP Protocols and Checking Integration Defaults
+  - Configuring Propagators, Samplers, and Sampling Arguments
+  - Span, Log, and Attribute Count/Length Limits
+  - Metric Collection Intervals, Batching, and Export Timeouts
+  - Declarative YAML Configuration and Version Support
+  - Separating Config by Environment and Protecting Credentials
+- level1: Tracing API
+  level2:
+  - TracerProvider, Tracer, and SpanBuilder
+  - Creating Root Spans and Child Spans from Current Context
+  - Setting Explicit Parents and Starting New Traces with setNoParent
+  - Activating Spans with makeCurrent and Closing Scope
+  - Distinguishing Exiting Scope from Ending a Span
+  - Span Naming, SpanKind, and Start Attributes
+  - Recording Typed Attributes with AttributeKey
+  - Recording Milestones with addEvent
+  - Adding Links with addLink and Choosing When to Link
+  - recordException and Setting Span StatusCode
+  - Ending Spans Safely on Success and Failure Paths
+  - isRecording, Non-Recording Spans, and Continued Context Propagation
+  - Span Ownership Alongside Automatic Instrumentation
+- level1: Span Design
+  level2:
+  - Choosing Span Boundaries Around Meaningful Operations
+  - Distinguishing Technical Spans from Business Spans
+  - Using Low-Cardinality Span Names Instead of Dynamic Values
+  - INTERNAL, SERVER, CLIENT, PRODUCER, and CONSUMER SpanKinds
+  - Parent-Child Relationships vs When to Use Span Links
+  - Choosing Between Attributes, Events, and Child Spans
+  - UNSET, OK, and ERROR Status Codes and Outcome Semantics
+  - Handled Exceptions, Fallbacks, and End-to-End Status
+  - 'Retries: Distinguishing Logical Operations from Individual Attempts'
+  - Wall-Clock Timestamps and Duration Measurement
+  - Avoiding Over-Granular, Duplicate, and Unclosed Spans
+- level1: In-Process Context
+  level2:
+  - 'Context: Immutable Key-Value Carrier for Execution Flow'
+  - Context.current and Resolving the Active Span
+  - ContextKey and Custom Context Data
+  - Scope and Restoring the Previous Context
+  - Closing Scope on the Same Thread in LIFO Order
+  - Thread-Bound Context and ThreadLocal Limitations
+  - Capturing Context Before Handing Off Work Across Threads
+  - Explicit Context Passing vs Implicit Activation
+  - Decoupling Activation Scope from Task Lifetime
+  - Context Leaks Across Pooled Threads Serving Requests
+  - Detecting and Diagnosing Misused Scopes
+- level1: Context Propagation
+  level2:
+  - ContextPropagators and TextMapPropagator
+  - Carriers, TextMapGetter, and TextMapSetter
+  - Injecting and Extracting Context Across Process Boundaries
+  - 'W3C Trace Context: traceparent and tracestate'
+  - 'SpanContext: Trace ID, Span ID, Trace Flags, and Remote Flag'
+  - Propagating Context Over HTTP, gRPC, and Message Headers
+  - 'Baggage: Propagated Key-Value Data and Use Cases'
+  - Distinguishing Baggage, ContextKey, and Span Attributes
+  - Choosing Compatible Propagators for Legacy Systems
+  - Missing, Malformed, or Untrusted Incoming Context
+  - Proxies, API Gateways, and Boundaries That Strip Headers
+  - Size Limits and Filtering Data Propagated Across Services
+- level1: Asynchronous JVM Workloads
+  level2:
+  - Executors and Wrapping Runnable or Callable with Context
+  - Thread Pools and Restoring Context After Task Execution
+  - CompletableFuture and Async Completion Stages
+  - Callbacks and Ending Spans Upon Async Completion
+  - Virtual Threads and Task Context Boundaries
+  - Spring @Async and Scheduled Background Tasks
+  - Reactor Context vs ThreadLocal-Bound Context
+  - Assembly, Subscription, and Completion Timing in Reactive Pipelines
+  - Fan-Out, Fan-In, and Linking Parallel Async Branches
+  - Fire-and-Forget Tasks, Batching, and Starting New Traces
+  - Cancellations, Timeouts, and In-Flight Background Work
+  - Combining Manual Context Propagation with Automatic Instrumentation
+- level1: Trace Sampling
+  level2:
+  - Head Sampling vs Tail Sampling
+  - Role of the SDK Sampler at Span Creation Time
+  - AlwaysOn, AlwaysOff, and TraceIdRatioBased Samplers
+  - ParentBased Sampler and Parent-Consistent Decisions
+  - Distinguishing DROP, RECORD_ONLY, and RECORD_AND_SAMPLE
+  - Why the Sampled Flag Differs from isRecording
+  - Maintaining Trace Context Continuity When Spans Are Dropped
+  - Policies Prioritizing Errors, High Latency, or Key Business Flows
+  - Trace Affinity Requirements for Tail Sampling in the Collector
+  - Late-Arriving Spans, Incomplete Traces, and Decision Wait Time
+  - Multi-Tier Sampling and Premature Span Dropping Risks
+  - Sampling Bias and Limits of Extrapolating Rates or Distributions
+- level1: Metrics API
+  level2:
+  - MeterProvider, Meter, and Instruments
+  - Choosing Instruments from Measurement Semantics
+  - 'Counter: Recording Monotonically Increasing Values'
+  - 'UpDownCounter: Recording Additive Up-and-Down Deltas'
+  - 'Histogram: Recording Measurement Distributions'
+  - 'Gauge: Recording Non-Additive Point-in-Time Values'
+  - ObservableCounter, ObservableUpDownCounter, and ObservableGauge
+  - Recording Synchronous Deltas vs Observing Cumulative Totals in Callbacks
+  - Instrument Naming, Descriptions, Units, and long vs double Types
+  - Attributes and Context When Recording Measurements
+  - Callback Lifecycle and Closing Observable Instruments
+  - Keeping Metric Callbacks Fast, Safe, and Exception-Free
+- level1: Metrics SDK
+  level2:
+  - SdkMeterProvider and the Pipeline from Measurement to Export
+  - 'Views: Selecting Instruments and Configuring Metric Streams'
+  - Renaming, Describing, and Filtering Attributes with Views
+  - 'Aggregations: Sum, Last Value, Histogram, and Selection Criteria'
+  - Explicit Bucket Boundaries and Latency Measurement Goals
+  - Exponential Histograms and Backend Compatibility
+  - Cumulative vs Delta Temporality
+  - Monotonicity, Start Timestamps, and Counter Resets
+  - MetricReader, PeriodicMetricReader, and Collection Intervals
+  - Push Export vs Pull Scrape Models
+  - Attribute Cardinality and Metric Series Limits
+  - Exemplars and Their Tie to Measurement Context
+  - Avoiding Double-Counting Across Overlapping Instrumentations
+  - Verifying Metrics After Aggregation and Format Conversion
+- level1: OpenTelemetry Logs
+  level2:
+  - 'LogRecord Model: Timestamps, Severity, Body, and Attributes'
+  - Timestamp vs Observed Timestamp
+  - Resource and Instrumentation Scope on Log Records
+  - Correlating Logs with Trace ID, Span ID, and Trace Flags
+  - Role of the Log Bridge API Alongside Existing Logging Frameworks
+  - LoggerProvider and SdkLoggerProvider in Log Integration
+  - Logback and Log4j Appenders Forwarding Records to OpenTelemetry
+  - Exporting Logs via OTLP vs Injecting Trace IDs into MDC
+  - SimpleLogRecordProcessor, BatchLogRecordProcessor, and Export
+  - Exceptions, Structured Bodies, and Severity Mapping
+  - Preventing Duplicate Logs When Combining Appenders and File Collectors
+  - Log Record Limits, Attributes, and Sensitive Data Protection
+- level1: Java Agent
+  level2:
+  - How Bytecode Manipulation Instruments Applications
+  - Launching Applications with the -javaagent Flag
+  - Checking Agent-Supported Libraries and Versions
+  - Configuring the Agent via Environment Variables or System Properties
+  - Enabling or Disabling Specific Instrumentation Modules
+  - Service Identity and Telemetry Export from the Agent
+  - Automatic Instrumentation for HTTP, JDBC, and Messaging
+  - Adding Business Spans via API When the Agent Owns the SDK
+  - Annotations and Method-Level Instrumentation Options
+  - Classloaders, Multiple Agents, and Integration Conflicts
+  - Startup Overhead and Limitations in Native Image Environments
+  - Debugging the Agent and Verifying No Duplicate Telemetry
+- level1: Spring Boot Integration
+  level2:
+  - 'Java Agent vs OpenTelemetry Spring Boot Starter: How They Differ'
+  - Choosing One SDK Initialization Mechanism for the Application
+  - Managing Starter Dependencies and Version Alignment
+  - Configuring the Starter via application.properties or application.yml
+  - Agent Configuration and Why It Ignores Spring-Specific Properties
+  - Instrumenting HTTP Servers and Clients in Spring Boot
+  - Creating Business Spans with an Application-Injected Tracer
+  - Recording Business Metrics with Lifecycle-Managed Meters
+  - Integrating Logging Frameworks and Context Correlation
+  - Relationship with Spring Observation and Micrometer Tracing
+  - Risk of Duplicate SDKs, Spans, or Metrics When Mixing Mechanisms
+  - Validating Servlet, Reactive, and Native Apps by Support Level
+- level1: Library Instrumentation
+  level2:
+  - Separating Library Responsibilities from Application SDK Ownership
+  - Depending Only on the API and No-Op Behavior Without an SDK
+  - Accepting OpenTelemetry or Tracer/Meter via Explicit Injection
+  - Instrumentation Scope Name and Version for Libraries
+  - Choosing Extension Points, Wrappers, or Interceptors
+  - Instrumenting HTTP, RPC, and Service Call Boundaries
+  - Instrumenting Database Access and Cache Operations
+  - Instrumenting Message Publish, Receive, and Process Steps
+  - Batch Operations, Multiple Producers, and Span Links
+  - Preserving Return Values, Exceptions, Cancellation, and Behavior
+  - Avoiding Dependencies on Unstable Semantic Convention Constants
+- level1: OTLP and Exporters
+  level2:
+  - 'OTLP: Data Format, Transport, and Telemetry Exchange Protocol'
+  - OTLP/gRPC and OTLP/HTTP with Protobuf
+  - Base Endpoints, Per-Signal Endpoints, and HTTP URL Paths
+  - Ports, DNS, Proxies, and Container Networking
+  - TLS, mTLS, Custom Headers, and Authentication
+  - Payload Compression, Message Size, and Receiver Limits
+  - Timeouts, Retries, and Retryable Responses
+  - Partial Success, Rejected Data, and Delivery Guarantees
+  - SpanExporter, MetricExporter, and LogRecordExporter
+  - Simple vs Batch Span Processing Before Export
+  - Choosing Exporters Based on Collector or Backend Capabilities
+  - Distinguishing OTLP Metrics from Prometheus Exposition Format
+  - Multi-Destination Export and Load or Duplication Risks
+- level1: Collector Configuration
+  level2:
+  - Collector as a Standalone Process Separate from the App SDK
+  - Core vs Contrib Distributions and Components Included in the Binary
+  - 'YAML Structure: receivers, processors, exporters, connectors, and extensions'
+  - Receivers and Distinguishing Push vs Pull Ingestion
+  - Processors and Execution Order Within a Pipeline
+  - Exporters and Destination Configuration
+  - Connectors Linking Pipelines as Both Exporter and Receiver
+  - Extensions for Auxiliary Capabilities Outside Data Pipelines
+  - 'service.pipelines: Declaring Traces, Metrics, and Logs Pipelines'
+  - Declared Components Left Inactive Unless Wired into service
+  - Multiple Pipelines of the Same Type and type/name Syntax
+  - Environment Variables, Config Sources, and Effective Merged Config
+  - Validating Config, Unsupported Components, and Startup Errors
+- level1: Collector Processing
+  level2:
+  - memory_limiter and Controlling Memory Pressure
+  - batch Processor and Batch Size vs Latency Trade-offs
+  - attributes Processor and resource Processor
+  - Enriching Telemetry with Host, Service, and Kubernetes Metadata
+  - filter Processor and Dropping Unwanted Telemetry
+  - transform Processor and OpenTelemetry Transformation Language (OTTL)
+  - Distinguishing Span, Datapoint, and Log Record Contexts in OTTL
+  - Normalizing Names, Attributes, and Severity by Policy
+  - Redacting or Removing Sensitive Data Before Export
+  - Tail Sampling and Per-Trace Statefulness Requirements
+  - Converting Temporality or Aggregating Metrics with Processors
+  - Processor Ordering, Error Handling, and Data Impact
+  - Verifying Transformations with Input-Output Test Cases
+- level1: Connecting and Routing Telemetry
+  level2:
+  - Distinguishing Receivers, Processors, and Connectors in Pipeline Design
+  - Fanning Out a Signal to Multiple Exporters
+  - Routing by Resource, Attributes, or Tenant
+  - Deriving Metrics from Traces with the spanmetrics Connector
+  - Span-Derived Metrics vs Directly Instrumented Metrics
+  - Generating Service Topology Metrics with the servicegraph Connector
+  - Ingesting External Data with Prometheus and filelog Receivers
+  - Signal Limitations and Stability Levels of Contrib Components
+  - Trace-Consistent Routing Across Tail-Sampling Collector Pools
+  - Avoiding Pipeline Loops, Duplicate Sends, and Dead-End Branches
+- level1: Collector Deployment
+  level2:
+  - Agent (Local) vs Gateway (Centralized) Deployment Models
+  - Deploying on Hosts, Containers, and Kubernetes
+  - DaemonSet, Deployment, and Sidecar Responsibilities
+  - Binding Listening Endpoints and Limiting Network Exposure
+  - Sizing CPU, Memory, and Disk by Processing Workload
+  - Load Balancing Stateless Collector Pipelines
+  - Trace-ID Routing for Stateful Pipelines
+  - Cumulative Metrics and Statefulness When Splitting Load
+  - 'Health Checks: Liveness, Readiness, and Pipeline Health'
+  - Restarts, Rolling Upgrades, and Graceful Shutdown
+  - OpenTelemetry Operator and Auto-Injection When Appropriate
+  - Separating Environments and Managing Deployment Configs
+- level1: Export Pipeline Reliability
+  level2:
+  - Potential Data Loss Points from SDK to Backend
+  - SDK Buffers and Limits Before Exporter Dispatch
+  - Collector Exporter Sending Queues
+  - Exponential Backoff Retries, Max Elapsed Time, and Drop Conditions
+  - Persistent Queuing with Storage Extensions When Supported
+  - In-Memory Buffers vs Persistent Disk Queues vs Message Brokers
+  - Backpressure and Rejection Behavior
+  - Behavior Under Slow, Unavailable, or Rate-Limiting Backends
+  - Duplicate Delivery and Limits of Exactly-Once Guarantees
+  - Interaction Between Batching, Queues, Retries, and Shutdown Timeouts
+  - Testing Recovery After Network Outages or Collector Restarts
+  - Defining Acceptable Data Loss Budgets per Signal
+- level1: Signal Correlation
+  level2:
+  - Using Shared Resource Attributes to Correlate Traces, Metrics, and Logs
+  - Correlating Log Records with the Active Span
+  - MDC Correlation vs Cross-Service Context Propagation
+  - Exemplars Linking Metric Data Points to Representative Traces
+  - Operation Identifiers and Conventions for Cross-Signal Pivoting
+  - Different Roles of Trace ID, Span ID, and Business IDs
+  - Avoiding Request IDs or User IDs in Metric Attributes
+  - Impact of Trace Sampling on Exemplars and Derived Metrics
+  - Pivoting from Alerts or Anomalous Metrics to Traces and Logs
+  - Verifying Correlation in the Backend Without Assuming UI Parity
+- level1: Telemetry Data Security
+  level2:
+  - Classifying Data Permitted for Recording and Transmission
+  - Sanitizing URLs, Headers, Queries, and Exception Messages
+  - Baggage and the Risk of Leaking Secrets Across Services
+  - External Incoming Context and Trust Boundaries
+  - Filtering and Redacting Data at the Source and in the Collector
+  - TLS, mTLS, and Authenticating Telemetry Receivers
+  - Managing Certificates, Tokens, and Credential Lifecycles
+  - Config Access Control and Restricting Admin Endpoints
+  - Isolating Telemetry Across Environments, Teams, and Tenants
+  - Rate Limits Against Receiver Abuse and Resource Exhaustion
+  - Sensitive Data Exposure in Debug Logs or Diagnostic Tools
+  - Retention Policies and Downstream Backend Responsibilities
+- level1: Performance and Cost
+  level2:
+  - CPU, Memory, and Allocation Overhead of Instrumentation
+  - Spans per Request and Choosing the Right Granularity
+  - Attribute Counts, Value Lengths, Events, and Links
+  - Metric Cardinality and Attribute Combinations
+  - Histogram Bucket Selection and Export Volume Impact
+  - Callback Overhead, Synchronization, and Metric Source Access
+  - Trace Sampling and Controlling Log Volume
+  - Overhead of Batching, Compression, Queuing, and Retries
+  - Separating Application, Collector, and Backend Costs
+  - Traffic Spikes and Self-Protection in Telemetry Pipelines
+  - Benchmarking With Instrumentation Enabled vs Disabled
+  - Telemetry Budgets and Controlled Detail Reduction
+- level1: Monitoring and Diagnostics
+  level2:
+  - Internal Telemetry of the SDK, Java Agent, and Collector
+  - Using the debug Exporter to Inspect Pipeline Data
+  - Internal Logs and Diagnostic Flags of the Java Agent
+  - Counters for Accepted, Refused, Processed, and Failed Exports
+  - Queue Depth, Memory Usage, and Backpressure Indicators
+  - Isolating Missing Data from Application to Backend
+  - Distinguishing Endpoint, Protocol, TLS, and Auth Failures
+  - Wrong Scopes, Broken Traces, and Lost Async Context
+  - Duplicate Spans or Metrics from Overlapping Instrumentations
+  - Missing Metrics Due to Readers, Intervals, or Callbacks
+  - Logs Missing Trace IDs or Collected Twice
+  - Health Checks Passing While Telemetry Is Still Dropped
+  - Diagnostic Extensions Like pprof or zPages and Access Controls
+- level1: Testing Instrumentation
+  level2:
+  - Acceptance Criteria for Telemetry Structure and Semantics
+  - Using sdk-testing and In-Memory Exporters
+  - Asserting Span Names, Parents, Kinds, Attributes, and Status
+  - Asserting Events, Exceptions, Links, and Span Completion
+  - Testing Context Propagation Over HTTP, RPC, and Messaging
+  - Testing Async Flows, Cancellations, and Scope Leaks
+  - Deterministic Metric Collection to Test Instruments and Views
+  - Testing Callbacks, Temporality, Histograms, and Attribute Sets
+  - Testing Log Bridges, Severity, and Trace Correlation
+  - Testing Collector Pipelines with Deterministic Inputs
+  - Testing Sampling, Network Failures, and Export Recovery
+  - Verifying Application Behavior Before and After Instrumentation
+  - End-to-End Tests and Sensitive Data Leak Checks
+- level1: Governance and Upgrades
+  level2:
+  - Compatibility Matrix Across JDK, SDK, Agent, Starter, and Collector
+  - Specification Versions vs Library and Distribution Versions
+  - Managing Dependencies and Preventing Version Conflicts
+  - Tracking Stability of Signals, Instrumentations, and Collector Modules
+  - Telemetry Schemas and Checking Attribute or Unit Changes
+  - Upgrading Semantic Conventions Without Breaking Existing Queries
+  - Canary Rollouts on Subset Services and Telemetry Comparison
+  - Validated Migrations of Protocol, Endpoints, or Backends
+  - Ownership of Config, Resource Standards, and Data Policies
+  - Rollback Procedures for SDK, Agent, or Collector Upgrades
+  - Boundaries for Piloting Emerging Signals Such as Profiles
+  - Documenting Uninstrumented Gaps and Data Quality Limits
+- level1: Ecosystem Interoperability
+  level2:
+  - Native OTLP Ingestion vs Vendor-Specific Exporters
+  - Integrating Tracing Backends Like Jaeger or Tempo via OTLP
+  - Integrating Prometheus and Data Model Differences
+  - Integrating Log Backends Like Loki via OTLP
+  - Micrometer, the OpenTelemetry Bridge, and Metric Ownership
+  - 'Deprecated OpenTracing/OpenCensus Shims: Identifying and Migrating Legacy Code'
+  - Backend Support for Attributes, Histograms, and Exemplars
+  - Protocol Compatibility vs Preserving Telemetry Semantics
+  - Switching Vendors and Verifying Signal Correlation Post-Migration
+- level1: Capstone Labs
+  level2:
+  - Attaching the Java Agent and Verifying Telemetry Through the Collector
+  - Initializing the SDK Manually in a Standalone Java App
+  - Adding Business Spans Alongside Automatic Instrumentation
+  - Designing Metrics for Transactions, Queues, and Processing Latency
+  - Exporting Logs via the Log Bridge with Trace Correlation
+  - Propagating Context Across Service Calls and Async Tasks
+  - Designing Trace Relationships for Messaging and Batch Processing
+  - Building a Collector Pipeline to Normalize, Filter, and Redact Data
+  - Applying Sampling Policies and Verifying Retained Telemetry
+  - Drilling Backend Outages, Queue Saturation, and Pipeline Recovery
+  - Investigating Dropped or Duplicate Telemetry Across Integration Layers
+  - Reviewing an OTel Design for Quality, Performance, and Security

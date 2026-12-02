@@ -1,546 +1,546 @@
 menu:
-- level1: Nhập môn
+- level1: Introduction
   level2:
-  - Spring Batch giải quyết bài toán xử lý dữ liệu nào?
-  - Batch processing khác xử lý request trực tuyến ra sao?
-  - Job, Step và flow thực thi trong Spring Batch
-  - Dữ liệu đầu vào, xử lý và đầu ra
-  - Đặc điểm của một batch job đáng tin cậy
-  - Định danh lần chạy và khả năng khởi động lại
-  - Transaction, checkpoint và trạng thái tiến độ
-  - Khi dùng chunk processing và khi dùng tasklet
-  - Vai trò của metadata repository
-  - Các thành phần sẽ gặp trong một ứng dụng Spring Batch
-  - Lộ trình từ job đơn giản đến pipeline production
+  - What data processing problems does Spring Batch solve?
+  - How batch processing differs from online request processing
+  - Job, Step, and execution flow in Spring Batch
+  - Input, processing, and output data
+  - Characteristics of a reliable batch job
+  - Execution identity and restartability
+  - Transactions, checkpoints, and progress state
+  - When to use chunk processing vs. tasklets
+  - Role of the metadata repository
+  - Key components in a Spring Batch application
+  - Roadmap from a simple job to a production pipeline
 - level1: Job
   level2:
-  - Job biểu diễn một quy trình batch như thế nào?
-  - JobInstance và nhận diện một logical job
-  - JobExecution đại diện cho một lần chạy
-  - JobParameters tham gia xác định instance
-  - Job chưa chạy, đang chạy, hoàn tất và thất bại
-  - Job có thể chạy lại hay không?
-  - Job với một step và nhiều step
-  - Job flow tuần tự và flow có điều kiện
-  - Job name và job registry
-  - Job restart từ execution thất bại
-  - Job kết thúc với COMPLETED hoặc FAILED
-  - JobExecution metadata cần được lưu ở đâu?
-  - Phân biệt job definition với job execution
+  - How a Job models a batch process
+  - JobInstance and identifying a logical job
+  - JobExecution representing a single run
+  - How JobParameters participate in instance identification
+  - 'Job states: unstarted, running, completed, and failed'
+  - Can a job be re-run?
+  - Single-step and multi-step jobs
+  - Sequential and conditional job flows
+  - Job name and JobRegistry
+  - Restarting a job from a failed execution
+  - Job completion with COMPLETED or FAILED status
+  - Where should JobExecution metadata be stored?
+  - Distinguishing job definition from job execution
 - level1: Step
   level2:
-  - Step là đơn vị xử lý trong Job
-  - StepExecution và trạng thái thực thi
-  - Step contribution và số lượng đọc, ghi, bỏ qua
-  - TaskletStep và chunk-oriented step
-  - Step bắt đầu, đang chạy, hoàn tất và thất bại
-  - Step có thể restart từ checkpoint nào?
-  - StepExecutionContext lưu trạng thái gì?
-  - Step name phải ổn định như thế nào?
-  - Một job có nhiều step phụ thuộc nhau
-  - Step flow và điều kiện chuyển tiếp
-  - Giới hạn của việc nhồi quá nhiều logic vào một step
+  - Step as a unit of processing in a Job
+  - StepExecution and execution state
+  - StepContribution and read, write, and skip counts
+  - TaskletStep and chunk-oriented steps
+  - 'Step states: started, running, completed, and failed'
+  - From which checkpoint can a step restart?
+  - What state does StepExecutionContext store?
+  - Why step names must remain stable
+  - A job with multiple dependent steps
+  - Step flow and transition conditions
+  - Limits of packing too much logic into a single step
 - level1: JobRepository
   level2:
-  - JobRepository lưu metadata batch như thế nào?
-  - JobInstance, JobExecution và StepExecution
-  - ExecutionContext của job và step
-  - Schema repository và bảng metadata
-  - Transaction khi cập nhật batch metadata
-  - JobRepository trong môi trường single instance
-  - JobRepository dùng database ngoài
-  - Isolation khi khởi động cùng job
-  - Chọn database và datasource cho metadata
-  - Lỗi metadata không nhất quán
-  - Dọn metadata cũ và retention
-  - Không coi metadata repository là dữ liệu nghiệp vụ
+  - How JobRepository persists batch metadata
+  - JobInstance, JobExecution, and StepExecution
+  - Job and step ExecutionContext
+  - Repository schema and metadata tables
+  - Transactions when updating batch metadata
+  - JobRepository in a single-instance environment
+  - JobRepository with an external database
+  - Isolation when launching the same job concurrently
+  - Choosing a database and DataSource for metadata
+  - Metadata inconsistency errors
+  - Purging old metadata and retention policies
+  - Do not treat the metadata repository as business data
 - level1: JobLauncher
   level2:
-  - JobLauncher khởi chạy JobExecution
-  - Khởi chạy đồng bộ và bất đồng bộ
-  - JobLauncher với TaskExecutor
-  - JobParameters khi launch
-  - Job đã hoàn tất và hành vi launch lại
-  - Job đang chạy và duplicate launch
-  - Launch exception và lỗi validation
-  - Theo dõi kết quả từ job launcher
-  - Không giữ request thread cho job dài
-  - Quyền gọi job launcher
-  - Kiểm thử launcher với job test
+  - Launching a JobExecution with JobLauncher
+  - Synchronous and asynchronous job launching
+  - JobLauncher with TaskExecutor
+  - JobParameters at launch time
+  - Completed jobs and relaunch behavior
+  - Running jobs and duplicate launches
+  - Launch exceptions and validation errors
+  - Tracking results from JobLauncher
+  - Avoiding holding request threads for long-running jobs
+  - Authorization for invoking JobLauncher
+  - Testing JobLauncher with a test job
 - level1: JobParameters
   level2:
-  - JobParameters xác định JobInstance
-  - String, Long, Double và Date parameter
-  - Parameter identifying và non-identifying
-  - Tham số đầu vào từ command line
-  - Tham số mặc định và tính xác định
-  - Parameter converter
+  - How JobParameters identify a JobInstance
+  - String, Long, Double, and Date parameters
+  - Identifying vs. non-identifying parameters
+  - Passing input parameters from the command line
+  - Default parameters and determinism
+  - Parameter converters
   - Parameter validation
-  - Thời gian hiện tại làm parameter có ổn định không?
-  - Tránh tạo instance mới ngoài ý muốn
+  - Is using the current timestamp as a parameter stable?
+  - Avoiding unintended new JobInstance creation
   - JobParametersIncrementer
-  - Hiển thị parameters trong metadata
-  - Bảo vệ secret không lưu trực tiếp vào metadata
+  - Inspecting parameters in metadata
+  - Protecting secrets from being stored directly in metadata
 - level1: Chunk processing
   level2:
-  - Chunk-oriented processing là gì?
-  - ItemReader, ItemProcessor và ItemWriter
-  - Commit interval và kích thước chunk
-  - Đọc, xử lý và ghi trong một transaction
-  - Checkpoint sau mỗi chunk
-  - Chunk rỗng và kết thúc input
-  - Chunk có ít item hơn commit interval
-  - Lỗi giữa chunk và rollback
-  - Chunk size ảnh hưởng throughput và memory
-  - Tách input, transformation và output
-  - Khi chunk processing phù hợp hơn tasklet
-  - Đảm bảo reader, processor và writer cùng hợp đồng
+  - What is chunk-oriented processing?
+  - ItemReader, ItemProcessor, and ItemWriter
+  - Commit interval and chunk size
+  - Reading, processing, and writing within a transaction
+  - Checkpointing after each chunk
+  - Empty chunks and end of input
+  - Chunks with fewer items than the commit interval
+  - Mid-chunk failures and rollback
+  - How chunk size affects throughput and memory
+  - Separating input, transformation, and output
+  - When chunk processing fits better than a tasklet
+  - Ensuring reader, processor, and writer share the same contract
 - level1: ItemReader
   level2:
-  - ItemReader đọc một item mỗi lần
-  - read trả null để báo hết input
-  - Reader state và current item
-  - Reader restartable và save state
-  - open, update và close trong ItemStream
-  - Reader từ file, database và resource
-  - Reader xử lý input rỗng
-  - Reader lỗi giữa chừng
-  - Reader không được bỏ qua item ngoài ý muốn
+  - ItemReader reads one item at a time
+  - Returning null from read to signal end of input
+  - Reader state and current item
+  - Restartable readers and saving state
+  - open, update, and close in ItemStream
+  - Readers for files, databases, and resources
+  - Handling empty input in a reader
+  - Mid-stream reader failures
+  - Preventing unintended item skips in a reader
   - Reader thread safety
-  - Đọc theo thứ tự và ý nghĩa của order
-  - Kiểm thử reader với input biên
+  - Ordered reading and why ordering matters
+  - Testing readers with boundary inputs
 - level1: ItemProcessor
   level2:
-  - ItemProcessor biến đổi hoặc kiểm tra item
-  - Processor trả null để filter item
-  - Processor ném exception khi item sai
-  - Processor stateless và stateful
-  - Chain nhiều processor
-  - Validate trước khi transform
-  - Mapping input model sang output model
-  - Không để processor thực hiện side effect khó retry
-  - Processor idempotent
-  - Processor dùng service ngoài
-  - Kiểm thử processor với item hợp lệ và không hợp lệ
-  - Phân biệt filter với skip
+  - ItemProcessor transforms or validates items
+  - Returning null from a processor to filter items
+  - Throwing exceptions from a processor on invalid items
+  - Stateless vs. stateful processors
+  - Chaining multiple processors
+  - Validating before transforming
+  - Mapping an input model to an output model
+  - Avoiding hard-to-retry side effects in processors
+  - Idempotent processors
+  - Processors calling external services
+  - Testing processors with valid and invalid items
+  - Distinguishing filtering from skipping
 - level1: ItemWriter
   level2:
-  - ItemWriter ghi một chunk item
-  - Write nhận danh sách item
-  - Write transaction và commit
-  - Writer ghi file, database hoặc message
-  - Writer xử lý partial failure
-  - Writer idempotency khi retry
-  - Writer flush và close resource
-  - Writer thứ tự item
-  - Writer không được sửa input sau khi nhận
-  - Writer lỗi và rollback
+  - ItemWriter writes a chunk of items
+  - Receiving a list of items in write
+  - Write transactions and commits
+  - Writing to files, databases, or message brokers
+  - Handling partial failures in a writer
+  - Writer idempotency on retry
+  - Flushing and closing writer resources
+  - Item ordering in a writer
+  - Writers must not mutate received input items
+  - Writer failures and rollback
   - Writer restart state
-  - Kiểm thử writer với chunk rỗng và nhiều item
+  - Testing writers with empty chunks and multiple items
 - level1: Tasklet
   level2:
-  - Tasklet thực hiện một tác vụ trong Step
-  - RepeatStatus.FINISHED và CONTINUABLE
-  - Tasklet cho thao tác một lần
-  - Tasklet đọc ExecutionContext
-  - Tasklet transaction boundary
-  - Tasklet xử lý file hoặc gọi thủ tục
-  - Tasklet idempotency khi restart
-  - Tasklet ném exception
-  - Tasklet cleanup sau xử lý
-  - Khi tasklet đơn giản hơn chunk
-  - Không đưa pipeline item vào tasklet quá lớn
-  - Kiểm thử tasklet với step contribution
+  - Tasklet executes a single task in a Step
+  - RepeatStatus.FINISHED and CONTINUABLE
+  - Tasklets for one-off operations
+  - Reading ExecutionContext in a tasklet
+  - Tasklet transaction boundaries
+  - Using tasklets for file operations or stored procedures
+  - Tasklet idempotency on restart
+  - Throwing exceptions from a tasklet
+  - Post-processing cleanup with a tasklet
+  - When a tasklet is simpler than chunk processing
+  - Avoiding putting large item pipelines into a tasklet
+  - Testing a tasklet with StepContribution
 - level1: Transactions
   level2:
-  - Transaction boundary của chunk step
-  - Transaction bắt đầu và commit ở đâu?
-  - Rollback khi reader, processor hoặc writer lỗi
-  - Transaction propagation trong service được gọi
-  - Transaction manager cho database
-  - Transaction metadata và business data
-  - Writer nhiều resource và giới hạn atomicity
-  - Isolation level của batch transaction
-  - Deadlock và retry transaction
-  - Transaction timeout
-  - Không mở transaction kéo dài qua toàn bộ job
-  - Kiểm thử commit và rollback
+  - Transaction boundaries of a chunk step
+  - Where transactions begin and commit
+  - Rollback when a reader, processor, or writer fails
+  - Transaction propagation in invoked services
+  - Transaction managers for databases
+  - Metadata transactions vs. business data transactions
+  - Multi-resource writers and atomicity limits
+  - Isolation levels of batch transactions
+  - Deadlocks and transaction retries
+  - Transaction timeouts
+  - Avoiding a single transaction spanning the entire job
+  - Testing commit and rollback behavior
 - level1: Commit policy
   level2:
-  - Commit interval và số item mỗi transaction
+  - Commit interval and items per transaction
   - CompletionPolicy
-  - Commit theo kích thước dữ liệu
-  - Commit theo thời gian
-  - Chunk completion khi reader kết thúc
-  - Trade-off giữa commit nhỏ và commit lớn
-  - Commit nhỏ giảm rollback scope
-  - Commit lớn giảm transaction overhead
-  - Memory của item trong một chunk
-  - Commit policy và restart checkpoint
-  - Chọn policy theo latency, throughput và độ tin cậy
+  - Committing by data size
+  - Committing by elapsed time
+  - Chunk completion when the reader finishes
+  - Trade-offs between small and large commit intervals
+  - Smaller commits reduce rollback scope
+  - Larger commits reduce transaction overhead
+  - Memory footprint of items in a chunk
+  - Commit policy and restart checkpoints
+  - Choosing a policy based on latency, throughput, and reliability
 - level1: ExecutionContext
   level2:
-  - ExecutionContext lưu trạng thái restart
-  - JobExecutionContext và StepExecutionContext
-  - Key ổn định cho reader state
-  - Serialize context vào repository
-  - Cập nhật context trước commit
-  - State không serialize được
-  - Context quá lớn và chi phí metadata
-  - Không lưu dữ liệu nhạy cảm tùy ý
-  - Context khi step thất bại
-  - Context khi job restart
-  - Phân biệt context với job parameters
-  - Kiểm tra state sau một lần chạy
+  - ExecutionContext stores restart state
+  - JobExecutionContext and StepExecutionContext
+  - Stable keys for reader state
+  - Serializing context into the repository
+  - Updating context before commit
+  - Non-serializable state
+  - Oversized contexts and metadata overhead
+  - Avoiding storing sensitive data arbitrarily
+  - Context state when a step fails
+  - Context state when a job restarts
+  - Distinguishing ExecutionContext from JobParameters
+  - Inspecting context state after a run
 - level1: Listeners
   level2:
-  - JobExecutionListener trước và sau job
-  - StepExecutionListener trước và sau step
-  - ChunkListener trước và sau chunk
+  - JobExecutionListener before and after a job
+  - StepExecutionListener before and after a step
+  - ChunkListener before and after a chunk
   - ItemReadListener
   - ItemProcessListener
   - ItemWriteListener
   - SkipListener
   - RetryListener
-  - Listener order
-  - Listener không được che lỗi chính
-  - Dùng listener cho metric và audit
-  - Listener và transaction callback
-  - Kiểm thử listener với execution status
+  - Listener ordering
+  - Listeners must not mask primary errors
+  - Using listeners for metrics and auditing
+  - Listeners and transaction callbacks
+  - Testing listeners against execution status
 - level1: Flow
   level2:
-  - Sequential flow giữa các step
-  - Start, next và end
-  - Conditional transition theo ExitStatus
-  - BatchStatus và ExitStatus
-  - Flow không có nhánh
-  - Flow có điều kiện thành công
-  - Flow có điều kiện thất bại
-  - Skip step và stop job
-  - Decider quyết định bước tiếp theo
-  - JobExecutionDecider và trạng thái quyết định
-  - Restart flow sau step thất bại
-  - Không tạo flow khó theo dõi từ quá nhiều nhánh
+  - Sequential flow between steps
+  - Start, next, and end transitions
+  - Conditional transitions based on ExitStatus
+  - BatchStatus and ExitStatus
+  - Unbranched flows
+  - Conditional flow on success
+  - Conditional flow on failure
+  - Skipping a step and stopping a job
+  - Using a decider to determine the next step
+  - JobExecutionDecider and decision statuses
+  - Restarting a flow after a failed step
+  - Avoiding hard-to-follow flows with excessive branching
 - level1: JobStep
   level2:
-  - JobStep chạy một Job con trong một Step
-  - Parent job và child job
-  - JobParameters truyền vào job con
+  - JobStep runs a child Job inside a Step
+  - Parent job and child job
+  - Passing JobParameters into a child job
   - JobStep execution context
-  - Transaction boundary của JobStep
-  - Restart job con
-  - Phân biệt JobStep với flow lồng nhau
-  - Theo dõi status của job con
-  - Lỗi job con ảnh hưởng parent thế nào?
-  - Dùng JobStep cho quy trình độc lập
-  - Kiểm thử parent và child job
+  - Transaction boundary of a JobStep
+  - Restarting a child job
+  - Distinguishing JobStep from nested flows
+  - Tracking child job status
+  - How child job failures affect the parent job
+  - Using JobStep for independent workflows
+  - Testing parent and child jobs
 - level1: Partitioning
   level2:
-  - Partitioning chia dữ liệu thành nhiều step execution
-  - Partitioner tạo ExecutionContext cho từng partition
-  - Partition name và step execution
-  - Partition handler
-  - Worker step xử lý partition
-  - Master step điều phối partition
+  - Partitioning splits data across multiple step executions
+  - Partitioner creates ExecutionContext for each partition
+  - Partition names and step executions
+  - PartitionHandler
+  - Worker steps processing partitions
+  - Master step coordinating partitions
   - Range partitioning
   - Key partitioning
-  - Restart partition
-  - Partition context và metadata
-  - Phân biệt partitioning với chunk processing
-  - Giới hạn partitioning trong module core
+  - Restarting partitions
+  - Partition context and metadata
+  - Distinguishing partitioning from chunk processing
+  - Limits of partitioning in the core module
 - level1: Parallel flow
   level2:
-  - Chạy nhiều flow song song trong một job
-  - Flow split và join
-  - Executor cho parallel flow
-  - Đồng bộ khi các flow hoàn tất
-  - Lỗi một flow ảnh hưởng job thế nào?
-  - Tài nguyên dùng chung giữa các flow
-  - Thứ tự kết quả của parallel flow
-  - ExecutionContext trong flow song song
-  - Deadlock khi flow chia sẻ resource
-  - Kiểm thử parallel flow
-  - Khi dùng scaling module thay vì core flow
+  - Running multiple flows in parallel within a job
+  - Flow split and join
+  - Executors for parallel flows
+  - Synchronizing when parallel flows complete
+  - How one flow failure affects the job
+  - Shared resources across parallel flows
+  - Result ordering in parallel flows
+  - ExecutionContext in parallel flows
+  - Deadlocks when flows share resources
+  - Testing parallel flows
+  - When to use scaling modules instead of core parallel flows
 - level1: Skip
   level2:
-  - Skip item không xử lý được
+  - Skipping unprocessable items
   - Skip limit
   - SkipPolicy
-  - Skippable exception
-  - Skip trong read, process và write
-  - SkipListener ghi nhận item bị bỏ qua
-  - Skip item và rollback chunk
-  - Giới hạn skip để không che lỗi hàng loạt
-  - Skip với output có thể gây thiếu dữ liệu
-  - Skip count trong StepExecution
-  - Skip khi restart
-  - Kiểm thử skip allowed và skip limit exceeded
+  - Skippable exceptions
+  - Skipping during read, process, and write
+  - SkipListener for recording skipped items
+  - Item skipping and chunk rollback
+  - Limiting skips to avoid masking systemic errors
+  - Output skips and potential data loss
+  - Skip counts in StepExecution
+  - Skip behavior on restart
+  - Testing skip allowed vs. skip limit exceeded
 - level1: Retry
   level2:
-  - Retry item bị lỗi tạm thời
+  - Retrying items with transient errors
   - RetryPolicy
-  - Retryable exception
+  - Retryable exceptions
   - Retry limit
   - BackoffPolicy
-  - Retry trong read, process và write
-  - Retry state và item identity
-  - Retry listener
-  - Retry cùng transaction rollback
-  - Retry không an toàn với side effect
-  - Recovery sau retry hết
-  - Phân biệt retry với skip
+  - Retrying during read, process, and write
+  - Retry state and item identity
+  - RetryListener
+  - Retry with transaction rollback
+  - Unsafe retries with side effects
+  - Recovery after retries are exhausted
+  - Distinguishing retry from skip
 - level1: Fault tolerance
   level2:
   - FaultTolerantStepBuilder
-  - Kết hợp skip và retry
-  - Exception classifier
-  - Skip limit và retry limit
-  - No rollback exception
-  - Phân loại rollback cho fault-tolerant step
-  - Transactional reader
-  - Non-transactional reader
-  - Fault-tolerant chunk và checkpoint
-  - Xử lý lỗi khi writer ghi một phần
-  - Đảm bảo dữ liệu không bị nhân đôi
-  - Kiểm thử nhiều loại lỗi
+  - Combining skip and retry
+  - Exception classifiers
+  - Skip limit and retry limit
+  - No-rollback exceptions
+  - Rollback classification for fault-tolerant steps
+  - Transactional readers
+  - Non-transactional readers
+  - Fault-tolerant chunks and checkpoints
+  - Handling errors on partial writer commits
+  - Preventing duplicate data
+  - Testing multiple failure types
 - level1: Rollback
   level2:
-  - Rollback chunk khi processor ném exception
-  - Rollback khi writer thất bại
-  - Item đã đọc trước rollback
-  - Reader transactional queue
+  - Chunk rollback when a processor throws an exception
+  - Rollback when a writer fails
+  - Items already read before rollback
+  - Transactional reader queues
   - NoRollbackExceptionClasses
-  - Chính sách rollback cho step có classifier
-  - Rollback và retry
-  - Rollback và skip
-  - Rollback side effect ngoài database
-  - Cleanup sau rollback
-  - Kiểm tra trạng thái metadata sau rollback
+  - Rollback policies for steps with classifiers
+  - Rollback and retry
+  - Rollback and skip
+  - Rolling back side effects outside the database
+  - Cleanup after rollback
+  - Inspecting metadata state after rollback
 - level1: Restart
   level2:
-  - Restartable job là gì?
-  - Điều kiện job có thể restart
-  - Restart từ step thất bại
-  - Restart từ chunk checkpoint
-  - Restart với reader state
-  - Restart với writer state
-  - Restart sau process bị kill
-  - JobInstance không restart được khi COMPLETED
-  - startLimit của step
+  - What is a restartable job?
+  - Conditions for a job to be restartable
+  - Restarting from a failed step
+  - Restarting from a chunk checkpoint
+  - Restarting with reader state
+  - Restarting with writer state
+  - Restarting after a killed process
+  - Completed JobInstances cannot be restarted
+  - Step startLimit
   - allowStartIfComplete
-  - JobParameters mới và instance mới
-  - Thiết kế restart không tạo duplicate output
+  - New JobParameters vs. new JobInstance
+  - Designing restarts without duplicate output
 - level1: Job execution status
   level2:
-  - BatchStatus của JobExecution
-  - ExitStatus của StepExecution
-  - Exit code cho scheduler
+  - BatchStatus of a JobExecution
+  - ExitStatus of a StepExecution
+  - Exit codes for schedulers
   - Custom ExitStatus
-  - Status khi skip vẫn hoàn tất
-  - Status khi retry recovery
-  - Status khi job dừng có chủ đích
-  - Status khi operator stop job
-  - Mapping status sang monitoring
-  - Không dùng message status thay cho BatchStatus
-  - Kiểm thử trạng thái cuối
+  - Status when a step completes with skips
+  - Status on retry recovery
+  - Status when a job stops intentionally
+  - Status when an operator stops a job
+  - Mapping statuses to monitoring systems
+  - Do not replace BatchStatus with status messages
+  - Testing final execution statuses
 - level1: Scope
   level2:
-  - JobScope và step scope
-  - Late binding từ JobParameters
-  - Late binding từ ExecutionContext
-  - Bean scoped theo job
-  - Bean scoped theo step
-  - Proxy của scoped bean
-  - Reader hoặc writer cần step scope
-  - Scope khi test job
-  - Scope trong multi-thread execution
-  - Lỗi bean ngoài scope
-  - Không dùng scoped bean cho state toàn cục
+  - JobScope and StepScope
+  - Late binding from JobParameters
+  - Late binding from ExecutionContext
+  - Job-scoped beans
+  - Step-scoped beans
+  - Proxies for scoped beans
+  - Readers or writers requiring step scope
+  - Scoping when testing jobs
+  - Scopes in multi-threaded execution
+  - Out-of-scope bean errors
+  - Avoiding scoped beans for global state
 - level1: Parameter injection
   level2:
-  - '@Value từ jobParameters'
-  - '@Value từ jobExecutionContext'
-  - '@Value từ stepExecutionContext'
-  - Tên key và kiểu dữ liệu
-  - Late binding expression
-  - Parameter không tồn tại
-  - Default parameter
-  - Validation trước khi tạo step
-  - Truyền parameter vào reader và writer
-  - Không ghép chuỗi expression quá phức tạp
-  - Kiểm thử parameter binding
+  - '@Value from jobParameters'
+  - '@Value from jobExecutionContext'
+  - '@Value from stepExecutionContext'
+  - Key names and data types
+  - Late-binding expressions
+  - Missing parameters
+  - Default parameters
+  - Validating parameters before step creation
+  - Passing parameters to readers and writers
+  - Avoiding overly complex expression strings
+  - Testing parameter binding
 - level1: Resource management
   level2:
-  - Mở file input và output trong reader, writer
-  - ItemStream open và close
-  - Đóng resource khi job thất bại
-  - Tệp tạm và cleanup
-  - Resource từ classpath và filesystem
-  - Encoding file
-  - File lock và file đang được sử dụng
-  - Tên output theo job instance
-  - Không ghi đè output của lần chạy trước
-  - Quyền filesystem
-  - Kiểm thử resource leak
+  - Opening input and output files in readers and writers
+  - ItemStream open and close
+  - Closing resources when a job fails
+  - Temporary files and cleanup
+  - Resources from classpath and filesystem
+  - File encoding
+  - File locks and files in use
+  - Output filenames per JobInstance
+  - Avoiding overwriting previous run outputs
+  - Filesystem permissions
+  - Testing for resource leaks
 - level1: Flat file
   level2:
   - FlatFileItemReader
-  - LineMapper và FieldSetMapper
+  - LineMapper and FieldSetMapper
   - DelimitedLineTokenizer
   - FixedLengthTokenizer
-  - FieldSet và kiểu dữ liệu
+  - FieldSet and data types
   - BeanWrapperFieldSetMapper
   - LineCallbackHandler
   - RecordSeparatorPolicy
-  - Header và footer callback
-  - Bỏ qua dòng header
-  - Tệp có dòng lỗi và skip
-  - Encoding và newline
+  - Header and footer callbacks
+  - Skipping header lines
+  - Files with malformed lines and skipping
+  - Encoding and newlines
   - FlatFileItemWriter
   - LineAggregator
-  - HeaderCallback và FooterCallback
-  - Append hay overwrite output
+  - HeaderCallback and FooterCallback
+  - Appending vs. overwriting output
 - level1: Database
   level2:
   - JdbcCursorItemReader
   - JdbcPagingItemReader
-  - RowMapper và mapper domain
-  - Paging query và sort key
-  - Cursor transaction
-  - Page size và fetch size
+  - RowMapper and domain mappers
+  - Paging queries and sort keys
+  - Cursor transactions
+  - Page size and fetch size
   - JdbcBatchItemWriter
   - ItemPreparedStatementSetter
   - SqlParameterSourceProvider
   - DataSourceTransactionManager
-  - Nhiều datasource trong batch
-  - Restart reader database
-  - Đọc và ghi cùng database
+  - Multiple DataSources in batch jobs
+  - Restarting database readers
+  - Reading from and writing to the same database
 - level1: XML
   level2:
   - StaxEventItemReader
-  - JAXB hoặc marshaller trong XML processing
-  - Fragment root và item boundary
-  - Resource XML lớn và streaming
-  - Validation XML schema
-  - Namespace và mapping
-  - Restart vị trí trong XML
+  - JAXB or marshallers in XML processing
+  - Fragment root elements and item boundaries
+  - Large XML resources and streaming
+  - XML schema validation
+  - Namespaces and mapping
+  - Restarting at a position in XML
   - StaxEventItemWriter
-  - Root tag và fragment
-  - Marshaller trong writer
-  - Encoding XML
-  - XML lỗi giữa chừng
-  - Kiểm thử XML reader và writer
+  - Root tags and fragments
+  - Marshallers in XML writers
+  - XML encoding
+  - Malformed XML mid-stream
+  - Testing XML readers and writers
 - level1: JSON
   level2:
   - JsonItemReader
-  - JsonObject và Jackson mapping
-  - JSON array lớn và streaming
+  - JsonObject and Jackson mapping
+  - Large JSON arrays and streaming
   - JsonItemWriter
-  - Root array và item separator
+  - Root arrays and item separators
   - ObjectMapper configuration
-  - Unknown field và schema evolution
-  - Null field và default mapping
-  - Encoding JSON
-  - Restart JSON reader
-  - Lỗi parse JSON và skip
-  - Kiểm thử JSON input và output
+  - Unknown fields and schema evolution
+  - Null fields and default mapping
+  - JSON encoding
+  - Restarting a JSON reader
+  - JSON parse errors and skipping
+  - Testing JSON input and output
 - level1: Custom components
   level2:
-  - Tự viết ItemReader
-  - Tự viết ItemProcessor
-  - Tự viết ItemWriter
-  - Implement ItemStream cho component có state
-  - Save state bằng ExecutionContext
-  - Open và close resource
-  - Xử lý null và end of input
-  - Thread safety của custom component
-  - Exception contract
-  - Idempotency của custom writer
-  - Kiểm thử custom component độc lập
-  - Đăng ký component trong step
+  - Writing a custom ItemReader
+  - Writing a custom ItemProcessor
+  - Writing a custom ItemWriter
+  - Implementing ItemStream for stateful components
+  - Saving state with ExecutionContext
+  - Opening and closing resources
+  - Handling null and end of input
+  - Thread safety of custom components
+  - Exception contracts
+  - Idempotency of custom writers
+  - Unit testing custom components independently
+  - Registering custom components in a step
 - level1: Composite
   level2:
   - CompositeItemProcessor
-  - Chain processor theo thứ tự
-  - Processor trả null giữa chain
+  - Chaining processors in order
+  - Processor returning null mid-chain
   - CompositeItemWriter
-  - Ghi cùng item đến nhiều writer
-  - Thứ tự writer và lỗi một writer
-  - Processor composite chọn theo classifier
-  - Writer composite chọn theo classifier
-  - Route item theo loại
-  - Output nhất quán giữa nhiều writer
-  - Rollback composite operation
-  - Kiểm thử từng nhánh composite
+  - Writing the same item to multiple writers
+  - Writer ordering and single-writer failures
+  - Classifier-based composite processors
+  - Classifier-based composite writers
+  - Routing items by type
+  - Consistent output across multiple writers
+  - Rolling back composite operations
+  - Testing each composite branch
 - level1: Classifier
   level2:
-  - Classifier xác định processor hoặc writer
-  - Phân loại theo payload type
-  - Phân loại theo field hoặc business state
+  - Using a Classifier to select a processor or writer
+  - Classifying by payload type
+  - Classifying by field or business state
   - ClassifierCompositeItemProcessor
   - ClassifierCompositeItemWriter
-  - Default classifier
-  - Item không khớp classifier
-  - Classifier có state
-  - Classifier và deterministic routing
-  - Lỗi phân loại và skip
-  - Kiểm thử mọi nhánh classifier
+  - Default classifiers
+  - Unmatched items in a classifier
+  - Stateful classifiers
+  - Classifiers and deterministic routing
+  - Classification errors and skipping
+  - Testing all classifier branches
 - level1: Multi-resource
   level2:
   - MultiResourceItemReader
-  - Đọc nhiều file theo thứ tự resource
-  - Comparator cho resource
-  - Lưu resource hiện tại trong checkpoint
-  - File mới xuất hiện khi job chạy
+  - Reading multiple files in resource order
+  - Resource comparators
+  - Persisting the current resource in checkpoints
+  - New files arriving while a job is running
   - MultiResourceItemWriter
-  - Phân chia output theo số item
-  - Tên file suffix
-  - Restart với nhiều output file
-  - Resource bị thiếu hoặc đổi tên
-  - Quản lý output cũ
-  - Kiểm thử danh sách resource
-- level1: Jdbc processing
+  - Splitting output by item count
+  - Output filename suffixes
+  - Restarting with multiple output files
+  - Missing or renamed resources
+  - Managing old output files
+  - Testing resource lists
+- level1: JDBC processing
   level2:
-  - Đọc theo cursor và transaction
-  - Đọc theo page và sort ổn định
-  - Paging khi dữ liệu thay đổi
-  - Parameter trong query
-  - RowMapper bất biến
-  - Batch update writer
-  - Generated key và output mapping
-  - Deadlock khi đọc ghi cùng bảng
-  - Isolation level và repeatable read
-  - Restart sau khi commit database
-  - Skip duplicate key
-  - Kiểm thử database reader writer
+  - Cursor-based reading and transactions
+  - Paged reading and stable sorting
+  - Paging while data changes
+  - Query parameters
+  - Immutable RowMappers
+  - Batch update writers
+  - Generated keys and output mapping
+  - Deadlocks when reading and writing the same table
+  - Isolation levels and repeatable reads
+  - Restarting after a database commit
+  - Skipping duplicate keys
+  - Testing database readers and writers
 - level1: JPA processing
   level2:
   - JpaPagingItemReader
-  - EntityManager và persistence context
-  - Clear persistence context theo chunk
-  - Flush trước commit
-  - Lazy relation trong processor
+  - EntityManager and the persistence context
+  - Clearing the persistence context per chunk
+  - Flushing before commit
+  - Lazy relationships in processors
   - JpaItemWriter
-  - Transaction manager cho JPA
+  - Transaction managers for JPA
   - Optimistic locking
-  - N+1 query trong processor
-  - Restart với database item
-  - Entity state sau rollback
-  - Kiểm thử JPA batch
+  - N+1 queries in processors
+  - Restarting with database items
+  - Entity state after rollback
+  - Testing JPA batch jobs
 - level1: Message processing
   level2:
-  - ItemReader đọc message từ queue
-  - ItemWriter gửi message
-  - Transaction với broker
-  - Acknowledgement theo chunk
-  - Redelivery và duplicate item
-  - Message key và correlation
-  - Retry message processing
-  - Dead-letter message
-  - Serialization payload
-  - Batch commit và broker commit
-  - Không mất message khi writer lỗi
-  - Kiểm thử message reader writer
+  - ItemReader reading messages from a queue
+  - ItemWriter sending messages
+  - Transactions with a message broker
+  - Chunk-based acknowledgements
+  - Redelivery and duplicate items
+  - Message keys and correlation
+  - Retrying message processing
+  - Dead-letter messages
+  - Payload serialization
+  - Batch commits and broker commits
+  - Preventing message loss on writer failure
+  - Testing message readers and writers
 - level1: Processor patterns
   level2:
   - Validation processor
@@ -550,216 +550,216 @@ menu:
   - Composite processor
   - Classifier processor
   - Caching processor
-  - Processor gọi remote service
-  - Processor timeout
-  - Processor retry và idempotency
-  - Processor side effect và rollback
-  - Kiểm thử processor chain
+  - Processor calling a remote service
+  - Processor timeouts
+  - Processor retries and idempotency
+  - Processor side effects and rollback
+  - Testing processor chains
 - level1: Output consistency
   level2:
-  - Output được tạo một lần hay nhiều lần
-  - File output và restart safety
-  - Database output và unique constraint
-  - Message output và duplicate delivery
-  - Transactional writer
-  - Write-ahead hoặc outbox output
-  - Atomic rename file
-  - Temporary output và commit marker
-  - Kiểm tra output sau job complete
-  - Dọn output sau job failed
-  - Đối chiếu input, skipped và output counts
+  - Exactly-once vs. at-least-once output generation
+  - File output and restart safety
+  - Database output and unique constraints
+  - Message output and duplicate delivery
+  - Transactional writers
+  - Write-ahead or outbox output
+  - Atomic file renames
+  - Temporary output and commit markers
+  - Verifying output after job completion
+  - Cleaning up output after job failure
+  - Reconciling input, skipped, and output counts
 - level1: Testing batch
   level2:
   - JobLauncherTestUtils
   - JobRepositoryTestUtils
-  - Chạy job test với JobParameters
+  - Running test jobs with JobParameters
   - JobScopeTestUtils
-  - Kiểm thử job instance
-  - Kiểm thử step riêng
+  - Testing a JobInstance
+  - Testing individual steps
   - MetaDataInstanceFactory
-  - Assert JobExecution status
-  - Assert StepExecution counts
-  - Assert ExecutionContext
-  - Kiểm thử restart
-  - Kiểm thử skip và retry
-  - Kiểm thử listener
-  - Kiểm thử input output resource
+  - Asserting JobExecution status
+  - Asserting StepExecution counts
+  - Asserting ExecutionContext
+  - Testing job restarts
+  - Testing skip and retry behavior
+  - Testing listeners
+  - Testing input and output resources
 - level1: Test data
   level2:
-  - Tạo JobParameters ổn định trong test
-  - Database test schema
-  - Dữ liệu file test nhỏ và rõ
-  - Dữ liệu lỗi cho skip
-  - Dữ liệu lỗi cho retry
-  - Dữ liệu để kiểm tra restart
-  - Dữ liệu duplicate
-  - Dữ liệu rỗng và giới hạn
-  - Dọn metadata sau test
-  - Dọn output file sau test
-  - Không để test phụ thuộc thời gian thật
+  - Creating deterministic JobParameters in tests
+  - Test database schemas
+  - Small and clear test input files
+  - Faulty data for skip tests
+  - Faulty data for retry tests
+  - Data for testing restarts
+  - Duplicate data sets
+  - Empty and boundary data sets
+  - Cleaning up metadata after tests
+  - Cleaning up output files after tests
+  - Avoiding real-time dependencies in tests
 - level1: Test infrastructure
   level2:
-  - JobRepository dành cho test
-  - Embedded database cho metadata
-  - Transaction manager trong test
+  - JobRepository for testing
+  - Embedded databases for metadata
+  - Transaction managers in tests
   - TestExecutionListener
   - Spring TestContext
-  - Context cache
-  - Test profile
-  - Mock external service
-  - Clock và thời gian kiểm thử
-  - Executor test
-  - Chạy test song song an toàn
-  - Phân biệt unit test và batch integration test
+  - Context caching
+  - Test profiles
+  - Mocking external services
+  - Clocks and test time control
+  - Test executors
+  - Running tests safely in parallel
+  - Distinguishing unit tests from batch integration tests
 - level1: Execution control
   level2:
-  - Start job từ command line
-  - Start job từ scheduler
-  - Stop job đang chạy
-  - Abandon job execution
-  - Operator restart job failed
-  - JobOperator và thao tác điều khiển
-  - JobExplorer đọc metadata
-  - JobRegistry tìm job
+  - Starting jobs from the command line
+  - Starting jobs from a scheduler
+  - Stopping a running job
+  - Abandoning a job execution
+  - Operator restart of a failed job
+  - JobOperator and control operations
+  - Reading metadata with JobExplorer
+  - Looking up jobs with JobRegistry
   - Duplicate launch protection
-  - Graceful stop tại checkpoint
-  - Không kill process giữa critical write
+  - Graceful stop at checkpoints
+  - Avoiding killing processes during critical writes
 - level1: Scheduling
   level2:
-  - Lịch chạy batch
-  - JobParameters từ scheduler
-  - Prevent overlapping execution
-  - Lock khi nhiều scheduler instance
-  - Misfire và missed schedule
-  - Chạy lại sau failure
-  - Dependency giữa các job
-  - Job completion signal
-  - Time zone của schedule
-  - Run window và deadline
-  - Audit lần launch
+  - Batch job schedules
+  - JobParameters from a scheduler
+  - Preventing overlapping executions
+  - Locking across multiple scheduler instances
+  - Misfires and missed schedules
+  - Re-running after failure
+  - Dependencies between jobs
+  - Job completion signals
+  - Schedule time zones
+  - Run windows and deadlines
+  - Auditing job launches
 - level1: Monitoring
   level2:
-  - Đếm read, write, filter và skip
-  - Theo dõi commit count
-  - Theo dõi retry count
-  - Theo dõi thời gian mỗi chunk
-  - Theo dõi step duration
-  - Theo dõi job duration
-  - Tỷ lệ failure theo job
-  - Metadata cho audit
-  - Log job instance và execution
-  - Correlation với request hoặc scheduler
-  - Alert job không tiến triển
-  - Dashboard batch operational
+  - Counting read, write, filter, and skip items
+  - Tracking commit counts
+  - Tracking retry counts
+  - Tracking per-chunk duration
+  - Tracking step duration
+  - Tracking job duration
+  - Failure rate per job
+  - Metadata for auditing
+  - Logging JobInstance and JobExecution
+  - Correlating with requests or schedulers
+  - Alerting on stalled jobs
+  - Batch operational dashboards
 - level1: Logging
   level2:
-  - Log ở job listener
-  - Log ở step listener
-  - Log item lỗi an toàn
-  - Không log toàn bộ dữ liệu nhạy cảm
-  - Gắn job execution ID
-  - Gắn step execution ID
-  - Gắn chunk hoặc item key
-  - Structured log cho batch
-  - Log retry và recovery
-  - Log restart point
-  - Giảm log trên job lớn
-  - Đối chiếu log với metadata
+  - Logging in job listeners
+  - Logging in step listeners
+  - Safely logging failed items
+  - Avoiding logging full sensitive records
+  - Attaching job execution IDs
+  - Attaching step execution IDs
+  - Attaching chunk or item keys
+  - Structured logging for batch jobs
+  - Logging retries and recovery
+  - Logging restart points
+  - Reducing log volume on large jobs
+  - Correlating logs with metadata
 - level1: Performance
   level2:
-  - Throughput theo chunk
-  - Latency của reader processor writer
-  - Commit interval tuning
-  - Fetch size và page size
+  - Throughput per chunk
+  - Reader, processor, and writer latency
+  - Tuning commit intervals
+  - Fetch size and page size
   - Batch update size
-  - Memory của chunk
-  - CPU trong processor
-  - I/O của reader và writer
-  - Connection pool
-  - GC và object allocation
-  - Tối ưu mà không phá restart
-  - Benchmark dữ liệu đại diện
+  - Chunk memory usage
+  - CPU usage in processors
+  - Reader and writer I/O
+  - Connection pools
+  - GC and object allocation
+  - Optimizing without breaking restartability
+  - Benchmarking with representative data
 - level1: Failure recovery
   level2:
-  - Failure ở reader
-  - Failure ở processor
-  - Failure ở writer
-  - Failure khi commit
-  - Failure khi cập nhật metadata
-  - Process bị kill
-  - Database mất kết nối
-  - File system đầy
-  - Remote service timeout
-  - Dữ liệu lỗi hàng loạt
-  - Recovery bằng retry hoặc restart
-  - Runbook xử lý failure
+  - Reader failures
+  - Processor failures
+  - Writer failures
+  - Commit failures
+  - Metadata update failures
+  - Process termination (SIGKILL)
+  - Database connection loss
+  - Full filesystem errors
+  - Remote service timeouts
+  - Widespread malformed data
+  - Recovery via retry or restart
+  - Failure handling runbooks
 - level1: Data quality
   level2:
-  - Validate đầu vào trước batch
-  - Quarantine item lỗi
-  - Skip và báo cáo rejected item
-  - Đối chiếu tổng input và output
-  - Reconciliation sau job
+  - Pre-batch input validation
+  - Quarantining invalid items
+  - Skipping and reporting rejected items
+  - Reconciling total input and output counts
+  - Post-job reconciliation
   - Duplicate detection
   - Missing record detection
-  - Data type và format validation
-  - Schema version của input
-  - Business rule trong processor
-  - Báo cáo chất lượng dữ liệu
-  - Không biến skip thành mất dữ liệu im lặng
+  - Data type and format validation
+  - Input schema versioning
+  - Business rules in processors
+  - Data quality reporting
+  - Avoiding turning skips into silent data loss
 - level1: Security
   level2:
-  - Secret trong JobParameters
-  - Không ghi credential vào ExecutionContext
-  - Quyền đọc input resource
-  - Quyền ghi output resource
-  - Database credential
-  - Mã hóa file nhạy cảm
-  - Mask dữ liệu trong log
-  - Phân quyền launch và stop job
-  - Audit operator action
-  - Validate input tránh injection
-  - Bảo vệ metadata repository
-- level1: Lỗi thường gặp
+  - Secrets in JobParameters
+  - Avoiding credentials in ExecutionContext
+  - Read permissions on input resources
+  - Write permissions on output resources
+  - Database credentials
+  - Encrypting sensitive files
+  - Masking sensitive data in logs
+  - Authorizing job launch and stop actions
+  - Auditing operator actions
+  - Input validation against injection
+  - Protecting the metadata repository
+- level1: Common pitfalls
   level2:
-  - Dùng thời gian hiện tại để luôn tạo JobInstance mới
-  - Chạy lại job COMPLETED như restart
-  - Không lưu reader state
-  - Reader không restartable nhưng job cần restart
-  - Writer tạo duplicate output
-  - Skip quá rộng che lỗi dữ liệu
-  - Retry lỗi vĩnh viễn
-  - Chunk quá lớn gây thiếu bộ nhớ
-  - Chunk quá nhỏ làm throughput thấp
-  - Gọi remote service trong transaction dài
-  - Không dọn file tạm sau failure
-  - Test chỉ kiểm tra exit code
-  - Không kiểm tra ExecutionContext
-- level1: Quyết định thiết kế
+  - Using the current timestamp to always create a new JobInstance
+  - Re-running a COMPLETED job as a restart
+  - Failing to persist reader state
+  - Non-restartable readers in jobs that require restarts
+  - Writers producing duplicate output
+  - Overly broad skip policies masking data errors
+  - Retrying permanent errors
+  - Oversized chunks causing out-of-memory errors
+  - Undersized chunks causing low throughput
+  - Calling remote services inside long transactions
+  - Failing to clean up temporary files after failures
+  - Testing only exit codes
+  - Failing to verify ExecutionContext
+- level1: Design decisions
   level2:
-  - Chọn chunk hay tasklet
-  - Chọn reader database hay file
-  - Chọn cursor hay paging
-  - Chọn skip hay fail fast
-  - Chọn retry hay restart
-  - Chọn metadata database hay cơ chế khác
-  - Chọn synchronous hay asynchronous launch
-  - Chọn một job lớn hay nhiều job nhỏ
-  - Chọn output transaction hay outbox
-  - Đánh đổi throughput với khả năng phục hồi
-  - Ghi giả thiết và giới hạn của job
-- level1: Dự án thực hành
+  - Choosing chunk processing vs. tasklet
+  - Choosing database vs. file readers
+  - Choosing cursor vs. paging readers
+  - Choosing skip vs. fail fast
+  - Choosing retry vs. restart
+  - Choosing a metadata database vs. alternatives
+  - Choosing synchronous vs. asynchronous launches
+  - Choosing one large job vs. multiple smaller jobs
+  - Choosing transactional output vs. outbox patterns
+  - Trading off throughput vs. recoverability
+  - Documenting job assumptions and limits
+- level1: Hands-on project
   level2:
-  - Tạo job đọc file CSV và ghi database
-  - Thêm processor validate và map dữ liệu
-  - Cấu hình JobRepository và JobLauncher
-  - Thiết kế JobParameters định danh lần chạy
-  - Thêm chunk transaction và checkpoint
-  - Xử lý skip dữ liệu lỗi với báo cáo
-  - Thêm retry lỗi tạm thời
-  - Kiểm tra restart sau khi process bị dừng
-  - Tạo job flow nhiều step
-  - Thêm listener và metric
-  - Viết unit và integration test
-  - Đưa job vào scheduler
-  - Tạo runbook cho failure và recovery
+  - Building a job to read CSV files and write to a database
+  - Adding a processor to validate and map data
+  - Configuring JobRepository and JobLauncher
+  - Designing JobParameters to identify runs
+  - Adding chunk transactions and checkpoints
+  - Handling skippable invalid data with reporting
+  - Adding retries for transient errors
+  - Verifying restarts after process termination
+  - Building a multi-step job flow
+  - Adding listeners and metrics
+  - Writing unit and integration tests
+  - Integrating the job with a scheduler
+  - Creating a runbook for failure and recovery

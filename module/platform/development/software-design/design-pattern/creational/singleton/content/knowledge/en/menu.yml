@@ -1,0 +1,247 @@
+menu:
+- level1: Singleton Essence
+  level2:
+  - 'Intent of Singleton and Its Dual Roles: Instantiation Control and Access Point'
+  - Distinguishing a Guaranteed Single Instance from Single-Instance Usage by Convention
+  - Instance Uniqueness Scoped by Class Definition and Defining ClassLoader
+  - Why Singleton Does Not Guarantee Uniqueness Across JVMs, Processes, or Servers
+  - Distinguishing Singleton from Static Variables, Utility Classes, Immutables, and Shared Resources
+  - Cost of Global Access Points on Dependencies, Mutability, and Testability
+  - Invariants to Define Before Selecting a Singleton Variant
+- level1: Evaluating Need and Scope
+  level2:
+  - Distinguishing a Strict Single-Instance Requirement from Instance Reuse
+  - 'Identifying Sharing Scope: Application, Tenant, Request, Thread, or Session'
+  - Evaluating Initialization Cost, Access Frequency, and Startup Requirements
+  - Identifying Ownership of Config, Dependencies, and Resources Used by a Singleton
+  - Recognizing User Data and Business State Unsuitable for Global Singletons
+  - Evaluating the Impact of Multiple App Deployments on Uniqueness Requirements
+  - Criteria for Choosing Singleton vs. Managing Instances at the Composition Root
+- level1: Core Structure
+  level2:
+  - Role of the Private Constructor, Instance Field, and Accessor Method
+  - Preventing Arbitrary Instantiation via Access Control and Non-Inheritable Class Design
+  - Exposing a Public Instance Field vs. Providing a getInstance Method
+  - Separating Business APIs from Instance Lookup to Reduce Static Coupling
+  - Keeping Constructors Simple and Preventing this Escape Before Initialization Finishes
+  - Distinguishing Instance Uniqueness from Business Behavior Correctness
+  - Defining Behavior on Initialization Failure, Re-Access, and Closed Resources
+- level1: Eager Initialization
+  level2:
+  - Implementing Singleton with a private static final Field Assigned at Class Init
+  - Guaranteeing Safe Publication Through JVM Class Initialization Mechanics
+  - Distinguishing Class Loading Time from Class Initialization and Instantiation
+  - Using Static Initialization Blocks for Multi-Step Setup
+  - Handling Errors in Static Initializers and Their Effect on Subsequent Class Uses
+  - Evaluating Eager Startup Cost, Memory, and Potentially Unused Resources
+  - When Eager Fits Best and Signals to Consider Lazy Initialization
+- level1: Lazy Initialization
+  level2:
+  - Implementing Simple Lazy Initialization and Tracing the First Access
+  - Simulating Two Threads Both Observing null and Creating Multiple Instances
+  - Distinguishing Duplicate Creation Bugs from Unsafe Publication Visibility Bugs
+  - Why Null Checks or Adding volatile Alone Do Not Make Instantiation Atomic
+  - Scope Limits of Unsynchronized Lazy Init in Truly Single-Threaded Programs
+  - Trade-Off Between Reduced Startup Cost and First-Access Latency
+  - Specifying Retry vs. Sticky Failure State When Instance Creation Fails
+- level1: Synchronized Initialization
+  level2:
+  - Guarding the Entire getInstance Method with synchronized for Correct Lazy Init
+  - Identifying the Monitor Used by a static synchronized Method
+  - Mutual Exclusion and Data Visibility After Releasing and Acquiring a Monitor
+  - Choosing a Private Lock vs. Locking on Public or Mutable Objects
+  - Synchronization Overhead on Every Access and How to Evaluate It Realistically
+  - Risks When a Constructor Holds a Lock and Calls Locked Dependencies or Callbacks
+  - Comparing Synchronized Getters Against Eager, Holder, and Double-Checked Locking
+- level1: Double-Checked Locking
+  level2:
+  - Structure of Two Null Checks and the synchronized Block in Double-Checked Locking
+  - Mandatory Role of volatile on the Instance Field in Standard DCL
+  - Why DCL Without volatile Fails to Guarantee Safe Object Publication
+  - Why the Second Null Check Is Still Necessary After Acquiring the Lock
+  - Using a Local Variable to Reduce volatile Reads and Keep Code Auditable
+  - Limitations of DCL When Initialization Depends on First-Call Parameters
+  - Java Memory Model Guarantees Since Java 5 and Risks of Copying Legacy DCL Code
+  - When DCL Flexibility Justifies Its Complexity Over the Holder Idiom
+- level1: Lazy Holder Idiom
+  level2:
+  - Implementing the Initialization-on-Demand Holder with a Static Nested Class
+  - Why Calling getInstance Triggers Holder Class Initialization in Standard Designs
+  - JVM Serialization of Class Initialization and Safe Instance Publication
+  - Separating the Outer Class, Holder Class, and API for Clear Initialization Flow
+  - Impact of Holder Initialization Errors on Class Reuse Within the Same ClassLoader
+  - Holder Limits with Runtime Parameters, Controlled Retries, and Re-Creation
+  - Comparing Simplicity, Laziness, and Lifecycle Management Against DCL
+- level1: Enum Singleton
+  level2:
+  - Implementing a Single-Constant Enum Singleton and Placing Behavior Inside the Enum
+  - Enum Initialization Timing and Uniqueness Scoped to the Loaded Enum Class
+  - Preserving Enum Constant Identity Under Standard Java Serialization
+  - Why Standard Reflection Prevents Enum Creation via Constructor.newInstance
+  - Inheritance Limits and Implementing Interfaces on Enums to Define Contracts
+  - Why Mutable State Inside an Enum Still Requires Explicit Thread-Safety Policies
+  - Evaluating Enums When Dependency Injection, Test Doubles, or Resource Closing Is Needed
+- level1: Choosing an Implementation
+  level2:
+  - Comparison Matrix of Eager, Synchronized Lazy, DCL, Holder, and Enum Variants
+  - Comparing Initialization Timing, Publication Guarantees, and Post-Init Access Cost
+  - Comparing Runtime Configuration Support, Error Reporting, and Retry Capabilities
+  - Comparing Behavior Against Reflection, Serialization, and Mechanism Limits
+  - Selecting a Variant by Testability, Resource Management, and Maintainability
+  - Questions to Answer Before Optimizing a Getter or Choosing DCL
+  - Documenting Design Rationale and Triggers for Revisiting a Singleton Choice
+- level1: Java Memory Model
+  level2:
+  - Visibility, Atomicity, and Ordering Concepts When Sharing an Object
+  - Happens-Before Relations of Class Init, Monitors, and volatile Reads/Writes
+  - Analyzing Object Construction, Reference Assignment, and Unsafe Publication Risks
+  - Guarantees of final Fields and Preventing this Escape Inside Constructors
+  - Why static or final on a Reference Does Not Automatically Protect Internal State
+  - Distinguishing Safe Instance Publication from Synchronizing Subsequent Mutations
+  - Using Interleaving Analysis Instead of Inferring Safety from One Passing Run
+- level1: Shared State Management
+  level2:
+  - Preferring Stateless or Immutable-Data Singletons Whenever Appropriate
+  - Designing Immutability and Defensive Copies to Avoid Exposing Mutable Internals
+  - Protecting Read-Modify-Write Operations and Multi-Field Invariants
+  - Choosing synchronized, Locks, Atomics, or Concurrent Collections by Operation Type
+  - Why Concurrent Collections Do Not Make Multi-Step Business Flows Atomic
+  - Updating Configuration via Immutable Snapshots and Safe Reference Publication
+  - Avoiding Request Context, User Info, or Tenant Data in Global Fields
+  - Bounding Cache Size, Entry Expiration, and Reference Reclaimability
+  - Identifying Race Conditions, Contention, Deadlocks, and Centralized Bottlenecks
+- level1: Configuration and Dependencies
+  level2:
+  - Decoupling Configuration Loading and Dependency Creation from Singleton Constructors
+  - Designing Parameterized Initialization and Resolving Conflicting Call Configurations
+  - Why First-Call-Wins Configuration Rules Lead to Unpredictable Behavior
+  - Distinguishing Immutable Startup Config from Runtime-Reloaded Config
+  - Handling Circular Dependencies, Recursive Init, and Re-Entrant getInstance Callbacks
+  - Supplying Clocks, Random Sources, and External Clients via Interfaces for Testability
+  - Defining Initialization Order and Policies When a Dependency Is Unavailable
+- level1: Resource Lifecycle
+  level2:
+  - Distinguishing Static Reference, Singleton Object, and External Resource Lifecycles
+  - Assigning Clear Ownership for Opening, Using, and Closing Resources
+  - Implementing AutoCloseable and Idempotent close Methods When Needed
+  - Coordinating Initialization, Usage, and Closing to Prevent Use-After-Close
+  - Managing Executors, Background Threads, Sockets, and Connection Pools Owned by Singletons
+  - Choosing Resource Acquisition at Startup vs. First Use per Operational Needs
+  - Limitations of Shutdown Hooks and Why Explicit Application Shutdown Is Needed
+  - Defining Post-Close Behavior, Re-Creation Capability, and Stale Reference Risks
+  - Preventing Resource Leaks When Initialization Succeeds Only Partially
+- level1: ClassLoader Scope
+  level2:
+  - How JVM Class Identity Is Defined by Class Name and Defining ClassLoader
+  - How Two ClassLoaders Defining the Same Class Create Two Independent Singletons
+  - Impact of Class-Loading Delegation Models on Singleton Sharing
+  - Analyzing Singletons in Plugin Systems, Application Servers, and Test Runners
+  - Effects of Reload and Redeploy on Instances, Resources, and Static Data
+  - ClassLoader Leaks Caused by Background Threads, ThreadLocals, Registries, or Statics
+  - Singleton Limits Across Multiple JVMs and Distributed Coordination Needs
+  - Choosing Explicit Ownership Scopes Instead of Assuming System-Wide Uniqueness
+- level1: Alternative Instantiation Paths
+  level2:
+  - Why Private Constructors Restrict Normal Access but Are Not a Security Boundary
+  - How Reflection Can Affect Class-Based Singletons When Access Checks Allow
+  - Limits of Constructor Guard Flags Against Reflection and Varied Init Orders
+  - How Java Serialization Creates New Objects and readResolve Preserves Identity
+  - Distinguishing Identity Preservation via readResolve from State or Resource Recovery
+  - Preventing Accidental Cloning and Understanding When Object.clone Can Run
+  - Evaluating Whether Serialization Is Truly Needed Instead of Implementing Serializable Blindly
+  - Defining Threat Models and Guarantees Against Unsafe or Constructor-Bypassing Mechanisms
+- level1: Testing Singletons
+  level2:
+  - Verifying Reference Equality Instead of Relying Only on equals
+  - Designing Concurrency Tests with Barriers or Latches to Align Threads
+  - Verifying Initialization Execution Counts and Consistency of Observed State
+  - Testing Init Failures, Re-Access, Shutdown, and Access After Resource Close
+  - Testing Mutable State Under Contention Scenarios and Concrete Business Invariants
+  - Isolating Shared Data to Avoid Order-Dependent or Parallel-Run Test Flakiness
+  - Using Isolated ClassLoaders or Separate JVMs to Re-Test Class Initialization
+  - Limits of resetForTest, Reflection, and Static Mocking on Test Reliability
+  - Combining Java Memory Model Reasoning with Stress Tests Since Tests Miss Interleavings
+- level1: Dependency Injection
+  level2:
+  - Modeling Dependencies as Interfaces and Injecting Them via Constructors
+  - Creating One Instance at the Composition Root and Sharing It Explicitly
+  - Distinguishing Shared Instance Scope from Global Static Access Mechanisms
+  - Passing Required Configuration and Dependencies During Object Assembly
+  - Swapping Implementations with Fakes or Stubs in Tests Without Static State
+  - Centralizing Startup and Shutdown at the Lifecycle-Owning Component
+  - Preferring DI When Singletons Cause Hidden Dependencies, Hard Testing, or Wrong Scope
+  - Evaluating Removed Complexity vs. Remaining Responsibilities After Migrating to DI
+- level1: Container-Managed Singletons
+  level2:
+  - Distinguishing GoF Singleton from DI Container Singleton Scope
+  - Understanding Spring Singleton Scope per Bean Definition and Container
+  - Why Multiple Bean Definitions or Application Contexts Yield Distinct Instances
+  - Why Singleton Beans Still Require Thread-Safe Design Under Concurrent Access
+  - Injecting Short-Lived Dependencies into Singleton Beans and Scoped Lookups
+  - Letting the Container Manage Lifecycle Instead of Adding getInstance to Beans
+  - Distinguishing Injected Proxies from Target Objects When Checking Identity and Scope
+- level1: Alternatives to Singleton
+  level2:
+  - Using Regular Objects and Factories to Control Creation Without Enforcing Uniqueness
+  - Using Static Utilities for Pure Functions Without State or Resource Lifecycles
+  - Using Shared Immutable Objects When Only Data Reuse Is Needed
+  - Using Keyed Registries When Each Tenant or Config Needs Its Own Instance
+  - Using Object Pools to Manage Finite Reusable Resources
+  - Using Request Scope or Session Scope for Per-Scope State
+  - Using Out-of-Process Coordination When One Authority Is Needed Across Machines
+- level1: Real-World Use Cases
+  level2:
+  - Analyzing Shared Immutable Config Stores and Dynamic Reload Requirements
+  - Evaluating Shared Caches by Capacity Bounds, Consistency, and Data Scope
+  - Analyzing Shared Clients by Library Thread-Safety Guarantees and Lifecycle
+  - Distinguishing a Single Connection Pool Manager from Using One Database Connection
+  - Evaluating Logging or Metrics Services by Injectability and Lifecycle Policy
+  - Recognizing Global Counters, IDs, and Locks Not Guaranteed Across JVMs
+  - Removing Shopping Cart, Login Session, and Transaction Data from Global Singletons
+- level1: Failures and Diagnostics
+  level2:
+  - Diagnosing Multiple Instances by Tracing Init Paths and Defining ClassLoaders
+  - Analyzing DCL Missing volatile and Improperly Synchronized Lazy Getters
+  - Detecting this Escape, Circular Dependencies, and Recursive Constructor Init
+  - Distinguishing Initial Class Init Errors from Erroneous Class State Errors
+  - Investigating Deadlocks, Contention, and I/O Calls Inside Synchronized Blocks
+  - Tracking Memory or Thread Leaks After Redeploy and Application Shutdown
+  - Diagnosing Flaky Tests Caused by Leftover Static State Across Runs
+  - Adding Useful Logs and Metrics for Init, Errors, and Closing Without Cycles
+- level1: Performance Evaluation
+  level2:
+  - Separating Instance Lookup Cost from Actual Work and Shared-State Access
+  - Measuring First-Access Initialization Latency Separately from Steady-State Access
+  - Using JMH with Warmup, Forks, and Proper Result Consumption to Compare Variants
+  - Avoiding Bias from Dead-Code Elimination, Constant Folding, and Artificial Contention
+  - Evaluating Throughput and Latency as Thread Count or Lock Hold Time Grows
+  - Observing Memory, Resources, and Startup Impact Before Switching Eager to Lazy
+  - Optimizing Access Mechanisms Only When Profiling Proves a Meaningful Bottleneck
+- level1: Refactoring Legacy Code
+  level2:
+  - Inventorying getInstance Call Sites and Hidden Global Dependencies
+  - Introducing Interfaces at Usage Boundaries and Migrating to Constructor Injection
+  - Wrapping Static APIs with Compatibility Adapters for Incremental Migration
+  - Moving Instance Creation and Config Ownership to the Composition Root or DI Container
+  - Transferring Resource Closing and Error Handling to the New Lifecycle Owner
+  - Verifying State, Identity, and Sharing-Scope Compatibility During Transition
+  - Removing Adapters, Reset Hooks, and Static Accessors Once Callers Are Migrated
+- level1: Hands-On Exercises
+  level2:
+  - Implementing the Same Service with Eager, Synchronized Lazy, Holder, Enum, and DCL
+  - Reproducing Unsynchronized Lazy Race Conditions with Coordinated Threads
+  - Explaining Each Happens-Before Relation in Safely Published Variants
+  - Using Two Separate ClassLoaders to Observe Two Instances of the Same Class Code
+  - Comparing Serialization Behavior of Plain Classes, readResolve Classes, and Enums
+  - Building a Resource-Owning Singleton Tested for Repeated Close, Init Error, and Close Races
+  - Migrating a Stateful Singleton Cache to an Injected Service Tested in Isolation
+  - Documenting a Design Decision by Uniqueness Scope, Cost, Lifecycle, and Testability
+- level1: Design Review
+  level2:
+  - Confirming Single-Instance Requirements and Exact Uniqueness Scope
+  - Auditing Every Instantiation Path and Cross-Thread Publication Mechanism
+  - Auditing Business Invariants, Mutable Data, and User/Tenant Isolation
+  - Confirming Config Policy, Init Failures, Retries, Shutdown, and Post-Close Behavior
+  - Evaluating Impact of ClassLoaders, Redeploys, and Multiple JVMs on the Design
+  - Confirming Dependency Substitutability and Isolated Parallel Test Execution
+  - Documenting Rationale for Keeping Singleton or Choosing DI with Test and Benchmark Evidence

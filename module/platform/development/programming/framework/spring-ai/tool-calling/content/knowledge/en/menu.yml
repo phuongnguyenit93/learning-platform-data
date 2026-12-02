@@ -1,0 +1,345 @@
+menu:
+- level1: Overview
+  level2:
+  - What tool calling is and what problem it solves
+  - Distinguishing model-knowledge answers from live data access
+  - Responsibilities of the model, Spring AI, and tool execution code
+  - Distinguishing tool calling, function calling, structured output, and agents
+  - Relationship to RAG, conversation memory, and MCP
+  - When to use tools versus calling business services directly
+  - Prerequisites and roadmap from the first tool to production operations
+- level1: Tool Calling Flow
+  level2:
+  - Tool definitions comprising name, description, and parameter schema
+  - How the model selects tools and generates arguments instead of running code
+  - Tool call IDs and correlating invocation requests with tool results
+  - Roles of ChatClient, ChatModel, ToolCallback, and ToolCallingManager
+  - Flow of sending definitions, receiving calls, executing, and returning results
+  - Multi-turn execution loops and termination conditions
+  - Distinguishing assistant tool-call messages from the final user answer
+  - Changes in loop orchestration placement between Spring AI 1.x and 2.x
+- level1: Project Setup
+  level2:
+  - Selecting compatible Java, Spring Boot, and Spring AI versions
+  - Managing dependencies with the Spring AI BOM in Maven and Gradle
+  - Selecting starters and models that support tool calling
+  - Configuring credentials, endpoints, and model names
+  - Organizing ChatClient, tool classes, and domain services
+  - Separating test environments from production resources
+  - Recording versions and reproducibility conditions for examples
+- level1: First Tool
+  level2:
+  - Building a read-only tool with simple inputs and outputs
+  - Declaring a tool method with @Tool
+  - Registering the tool in a ChatClient request
+  - Asking a question requiring tool data and observing the execution flow
+  - Inspecting results when the model chooses not to invoke a tool
+  - Distinguishing verified execution results from model-interpreted prose
+- level1: '@Tool and @ToolParam'
+  level2:
+  - Choosing clear, unique tool names within the provided toolset
+  - Writing descriptions covering purpose, usage conditions, and limits
+  - Documenting parameters with @ToolParam
+  - Required, optional, and nullable parameters
+  - Instance methods, static methods, and supported visibility scopes
+  - Dependency injection in tool-containing classes
+  - Interaction among bean invocation, Spring proxies, and business logic
+  - Configuring returnDirect and custom result converters
+- level1: Input Schemas
+  level2:
+  - Role of JSON Schema in tool-calling contracts
+  - Generating schemas from Java parameters and input types
+  - Modeling tool arguments with Java records or DTOs
+  - Primitive types, strings, enums, and structured fields
+  - Lists, nested objects, and generics per supported capabilities
+  - Representing required, optional, and nullable fields
+  - Documenting units, time zones, date-time formats, and resource IDs
+  - Customizing schemas with Spring AI, Jackson, or Swagger annotations
+  - Separating schema constraints from runtime input validation
+  - Limits on Optional, async, and reactive types in method-based tools
+  - Inspecting generated schemas and compatibility across model providers
+- level1: MethodToolCallback
+  level2:
+  - When to build callbacks programmatically instead of direct annotations
+  - Selecting the target Method and backing object instance
+  - Constructing ToolDefinition and method metadata
+  - Converting JSON arguments into typed Java parameters
+  - Passing ToolContext into the method when needed
+  - Selecting result converters and configuring error handling
+  - Evaluating reflection, proxies, and AOT compilation readiness
+- level1: FunctionToolCallback
+  level2:
+  - Choosing Function, Supplier, Consumer, or BiFunction for the use case
+  - Defining explicit input and output types
+  - Creating FunctionToolCallback from lambdas or method references
+  - Supplying tool name, description, and input schema
+  - Receiving ToolContext via BiFunction signatures
+  - Distinguishing no-input suppliers from void-returning consumers
+  - Packaging as reusable ToolCallback beans
+- level1: Custom ToolCallback
+  level2:
+  - Contract of ToolCallback and responsibilities of custom implementations
+  - Building a ToolDefinition with a custom JSON Schema
+  - Parsing and validating arguments before calling backend systems
+  - Passing context and enforcing policies at execution time
+  - Serializing outputs into protocol-compatible representations
+  - Wrapping failures in ToolExecutionException per contract
+  - Wrapping callbacks with decorators for control and observability
+- level1: Tool Registration
+  level2:
+  - Distinguishing bean creation, name resolution, and request-level registration
+  - Providing tools per individual ChatClient call
+  - Setting default tools and evaluating shared scope risks
+  - Mixing POJOs, ToolCallbacks, and ToolCallbackProviders by version API
+  - Converting annotated objects into callbacks and grouping toolsets
+  - Rules for merging or overriding defaults with per-call configs
+  - Detecting name collisions across multiple tool sources
+  - Selecting toolsets based on feature needs and user permissions
+  - Ensuring beans registered in the app are not auto-exposed for execution
+- level1: Dynamic Resolution
+  level2:
+  - Role of ToolCallbackResolver
+  - Static resolution from a known set of ToolCallbacks
+  - Implementing custom resolvers for dynamic tool catalogs
+  - Distinguishing resolving by name from advertising definitions to the model
+  - Restricting executable tools within an individual request
+  - Evaluating resolution fallback behavior across Spring AI versions
+  - Handling missing tool names, duplicate names, and revoked tools
+  - Managing catalog updates without breaking active contracts
+- level1: ToolContext
+  level2:
+  - Separating model-generated arguments from app-supplied context
+  - Passing user identity, tenant ID, and request correlation metadata
+  - Reading ToolContext inside tool methods or callbacks
+  - Precedence rules merging default context with per-call context
+  - Keeping credentials and permissions out of schemas sent to models
+  - Enforcing authorization from trusted context sources at execution time
+  - Preventing context leaks into tool outputs or logs
+  - Isolating context across concurrent conversations and requests
+- level1: Automatic Loop
+  level2:
+  - ToolCallingAdvisor and loop architecture in Spring AI 2.x
+  - Auto-registration mechanics for advisors on ChatClient by version
+  - ToolCallingManager and discovering, invoking, and collecting tool results
+  - Maintaining message history across iterative model calls
+  - Distinguishing responses requiring tool execution from completed answers
+  - Advisor ordering and components running inside versus outside the loop
+  - Single-ToolAdvisor chain constraints across versions
+  - Customizing continuation rules with ToolExecutionEligibilityChecker
+  - Comparing ChatClient flows against direct ChatModel invocations
+- level1: Manual Orchestration
+  level2:
+  - When applications need step-by-step control over tool execution loops
+  - Disabling automatic execution using version-appropriate mechanisms
+  - Reading tool calls from ChatResponse and preparing execution context
+  - Executing via ToolCallingManager and handling ToolExecutionResult
+  - Constructing the next turn from updated conversation history
+  - Preserving exact tool call IDs, message ordering, and results
+  - Inserting policy checks or human-in-the-loop confirmation steps
+  - Pausing, suspending, or canceling workflows by application state
+  - Avoiding double execution when combining manual loops with advisors
+- level1: Execution Limits
+  level2:
+  - Distinguishing model-turn counts from total tool-invocation counts
+  - Bounding invocations per tool and per conversation turn
+  - Configuring global limits and per-tool exceptions by version support
+  - Setting timeouts for individual tools and whole requests
+  - Detecting repetitive loops calling the same tool with identical arguments
+  - Choosing between throwing errors or notifying the model when limits hit
+  - Preserving completed results when partial execution hits a limit
+  - Designing domain stop conditions and cost budgets
+- level1: Tool Results
+  level2:
+  - Designing structured result DTOs with clear domain semantics
+  - Converting results with DefaultToolCallResultConverter
+  - Customizing ToolCallResultConverter
+  - Handling empty results, nulls, and void-returning tools
+  - Bounding payload sizes, paginating, and truncating returned data
+  - Return direct mode and skipping the model's follow-up interpretation turn
+  - Coordinating returnDirect when a single response requests multiple tools
+  - Distinguishing tool results from structured output of the final answer
+  - Recording data sources and read timestamps to support verification
+- level1: Error Handling
+  level2:
+  - Classifying schema, argument, resolution, execution, and downstream errors
+  - ToolExecutionException and ToolExecutionExceptionProcessor
+  - Returning recoverable errors to the model vs throwing to the app
+  - Testing behavior across checked exceptions, runtime exceptions, and Errors
+  - Designing error codes, actionable recovery hints, and safe messages
+  - Asking the model to supply missing facts instead of guessing arguments
+  - Bounded retries for transient downstream failures
+  - Handling multi-tool turns when one tool call fails
+  - Avoiding infinite argument-retry loops and secret leaks in error messages
+- level1: Streaming and Concurrency
+  level2:
+  - Separating model token streams from tool execution progress
+  - Accumulating tool names and partial argument chunks before execution
+  - Streaming tool loops through ChatClient and advisors by version
+  - Emitting tool execution status updates over SSE or WebSocket
+  - Distinguishing multiple calls in one turn from parallel execution
+  - Checking data dependencies before executing tools concurrently
+  - Bounding concurrent tasks, threads, and outbound service connections
+  - Preserving result correlation when concurrent tools finish out of order
+  - Never blocking reactive threads with slow synchronous tool calls
+  - Separating chat streaming from tools returning Mono, Flux, or Future
+  - Canceling streams and handling in-flight or side-effecting tool work
+- level1: Conversation History
+  level2:
+  - Separating intra-turn loop history from multi-turn conversation memory
+  - Keeping tool request and tool response pairs valid in chat history
+  - Impact of ChatMemory advisor ordering on persisted messages
+  - Preventing duplicate history entries across multiple managing components
+  - Tool-message persistence capabilities across ChatMemory repositories
+  - Trimming history windows without splitting call-and-response pairs
+  - Isolating conversation IDs and tenant scopes
+  - Distinguishing replaying history from re-authorizing action execution
+- level1: Security
+  level2:
+  - Model proposes actions while the application enforces execution authority
+  - Enforcing identity and authorization checks on every business resource
+  - Building allowlisted toolsets scoped to request and user role
+  - Separating untrusted inputs from authorized execution instructions
+  - Prompt injection via user queries, retrieved docs, and tool outputs
+  - Preventing out-of-scope URL, file, or query access
+  - Protecting API keys, PII, and cross-tenant data
+  - Assessing risks of default tools and fallback resolvers
+  - Requiring explicit user confirmation with verifiable action details
+  - Writing audit logs with appropriate sensitive-data redaction
+- level1: Business Side Effects
+  level2:
+  - Distinguishing read-only tools from state-mutating tools
+  - Separating preparation, validation, and action execution phases
+  - Designing idempotency keys to prevent duplicate side effects
+  - Transaction boundaries within a single tool invocation
+  - Coordinating multi-system actions via outbox or compensation when needed
+  - Retrying after timeouts when completion status is unknown
+  - Checking for state changes between action proposal and execution
+  - Managing pending confirmation states and long-running operations
+  - Recovering gracefully if the app stops mid-way through action chains
+- level1: Service Integration
+  level2:
+  - Wrapping REST APIs or SDKs in tool services with explicit contracts
+  - Querying databases through bounded domain operations
+  - Combining tool data lookup with RAG without replacing retrieval pipelines
+  - Distinguishing local Java tools from remote MCP server tools
+  - Adapting MCP tools into ToolCallbacks via integration support
+  - Prefixing names and resolving collisions between local and remote tools
+  - Timeouts, permissions, and validation of external service responses
+  - Boundaries between Tool Calling, MCP, and Memory Advisor modules
+- level1: Large Tool Catalogs
+  level2:
+  - Impact of tool counts and schema length on model tool selection
+  - Grouping tools by business domain and task
+  - Supplying only tools relevant to the active request
+  - Progressive tool disclosure and on-demand definition search
+  - ToolSearchToolCallingAdvisor and version-specific support conditions
+  - Selecting indexing strategies and measuring tool retrieval quality
+  - Filtering permissions both before and after tool search steps
+  - Updating catalogs, caches, and testing easily confused tools
+- level1: Extending Advisors
+  level2:
+  - When to extend the advisor loop rather than rewriting orchestration
+  - Creating a ToolAdvisor or extending ToolCallingAdvisor by version
+  - Hooking loop initialization, pre-call, post-call, and completion phases
+  - Supporting both synchronous and streaming execution paths
+  - Injecting policies, telemetry, or dynamic toolsets between turns
+  - Augmenting schemas with AugmentedToolCallbackProvider where supported
+  - Handling extra metadata without breaking original tool contracts
+  - Testing interactions among custom advisors, memory, and execution limits
+- level1: Observability
+  level2:
+  - Tracing a request across model turns and tool invocations
+  - Metrics for call counts, latency, errors, and completion rates
+  - Correlating traces across ChatClient, tool callbacks, and backend APIs
+  - Recording selected tools and data sources for auditability
+  - Separating token usage, model cost, and downstream system cost
+  - Redacting arguments, outputs, and sensitive fields in logs and spans
+  - Monitoring terminated loops, exceeded limits, and denied tool calls
+  - Building dashboards and alerts tied to business operations
+- level1: Testing
+  level2:
+  - Unit testing tool business logic independently of the model
+  - Testing schemas, required fields, and argument type conversions
+  - Testing ToolCallback and ToolContext directly
+  - Mocking ChatModel with responses containing or omitting tool calls
+  - Testing multi-turn chains and multiple tool calls in one response
+  - Testing tool call IDs, conversation history, and returnDirect
+  - Testing error handling, retries, limits, and stop conditions
+  - Testing authorization, tenant isolation, and prompt injection defenses
+  - Testing idempotency when duplicate tool requests arrive
+  - Running controlled integration tests with real models and services
+- level1: Quality Evaluation
+  level2:
+  - Building evaluation sets covering should-call and should-not-call cases
+  - Measuring tool selection accuracy
+  - Measuring argument correctness and completeness
+  - Evaluating multi-step action sequences and final business outcomes
+  - Checking model ability to ask clarifying questions on ambiguous inputs
+  - Evaluating effectiveness of tool descriptions and parameter schemas
+  - Comparing models on identical tool contracts and evaluation datasets
+  - Separating LLM-as-judge commentary from deterministic execution evidence
+- level1: Model Differences
+  level2:
+  - Checking tool-calling support across models and providers
+  - Differences in accepted tool names, schemas, and data types
+  - Auto, required, and forced specific-tool modes where APIs support them
+  - Multi-tool call support, streaming behavior, and result handling
+  - Strict schema limits and formatting constraints by provider
+  - Influence of system prompts and sampling params on tool-calling decisions
+  - Verifying real capabilities of local models and compatible endpoints
+  - Re-testing tool contracts before switching models or providers
+- level1: Performance and Cost
+  level2:
+  - Estimating model round-trips for multi-tool workflows
+  - Reducing token usage with concise descriptions and scoped toolsets
+  - Bounding result sizes and conversation history sent back to models
+  - Caching read-only tool outputs keyed by input, identity, and TTL
+  - Reusing HTTP clients and managing connection pools
+  - Executing independent tool calls concurrently when architecture allows
+  - Setting budgets for latency, tokens, and action counts
+  - Measuring quality alongside latency before optimizing or switching models
+- level1: Operations
+  level2:
+  - Managing tool configs and permissions per environment
+  - Ensuring shared callbacks are thread-safe across concurrent requests
+  - Setting timeouts, quotas, and limits on external dependencies
+  - Testing reflection, AOT, and native images per Spring AI version
+  - Rolling out schema updates alongside backward-compatible tool code
+  - Feature-flagging or revoking misbehaving tools at runtime
+  - Recording executed actions to support incident recovery
+  - Building incident response runbooks and temporary data cleanup procedures
+- level1: Troubleshooting
+  level2:
+  - Model does not invoke a declared tool
+  - Model picks the wrong tool or hallucinates a nonexistent tool name
+  - Tool exists as a Spring bean but is missing from the request
+  - Schema errors, required fields, nulls, and argument conversion failures
+  - Tools running repeatedly due to loop settings or overlapping retries
+  - Missing tool responses, mismatched IDs, or out-of-order messages
+  - returnDirect failing to bypass the final model turn as expected
+  - Streaming hanging, losing context, or blocking reactive threads
+  - Missing permissions, timeouts, and actions executed with lost responses
+  - Duplicate tool names across sources or resolvers returning wrong callbacks
+  - Tool returns accurate domain data while the final answer misinterprets it
+- level1: Upgrades
+  level2:
+  - Reading migration guides and checking exact Spring AI version APIs
+  - Distinguishing legacy FunctionCallback APIs from ToolCallback
+  - Migrating from ChatModel 1.x internal loops to 2.x mechanisms
+  - Distinguishing earlier ToolCallAdvisor from ToolCallingAdvisor
+  - Auditing changed mechanisms and properties for disabling auto-execution
+  - Migrating name-resolved function beans to explicit callback registration
+  - Checking changes to toolset merging, fallbacks, and history handling
+  - Regression-testing schemas, errors, streaming, and auth before deployment
+- level1: Hands-On Practice
+  level2:
+  - Building a data-lookup assistant backed by read-only tools
+  - Designing search and detail tools that chain outputs cleanly
+  - Adding ToolContext to isolate data per user and tenant
+  - Implementing state-mutating actions with confirmation and idempotency keys
+  - Manually orchestrating a bounded workflow with explicit stop conditions
+  - Combining local tools with an external service or MCP server
+  - Streaming execution progress updates and handling request cancellation
+  - Simulating bad arguments, timeouts, duplicate requests, and recovery
+  - Comparing quality, latency, and cost across a fixed evaluation suite
+  - Writing reproducible setup guides with execution proof and ops runbooks

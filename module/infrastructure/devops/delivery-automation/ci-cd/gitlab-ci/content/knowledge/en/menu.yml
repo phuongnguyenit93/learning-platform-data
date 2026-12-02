@@ -1,0 +1,369 @@
+menu:
+- level1: GitLab CI/CD Overview
+  level2:
+  - What GitLab CI/CD Is and Its Role in Software Delivery
+  - Relationships Among Project, Repository, Pipeline, Job, and Runner
+  - Flow from Code Change to Testing, Packaging, and Deployment
+  - Distinguishing CI, Continuous Delivery, and Continuous Deployment in GitLab
+  - GitLab.com vs. GitLab Self-Managed Operational Responsibilities
+  - 'Execution Model: GitLab Orchestration and Runner Job Execution'
+  - Checking Versions, Feature Tiers, and Permissions Before Adoption
+- level1: Your First Pipeline
+  level2:
+  - Preparing a Project, Sample Code, and Available Runner
+  - Creating .gitlab-ci.yml in the Repository
+  - Defining Your First Job with script and stage
+  - Committing the Config and Observing the Triggered Pipeline
+  - Reading Pipeline Status, Job Status, and Execution Logs
+  - Intentionally Triggering a Failure to Understand Success/Failure Criteria
+  - Validating Syntax with CI Lint and the Pipeline Editor
+  - Extending the Example to Run Tests and Produce a Build Artifact
+- level1: YAML Structure
+  level2:
+  - Structure of .gitlab-ci.yml and Top-Level Keywords
+  - stages, default, and variables in Global Configuration
+  - Defining Jobs and Avoiding Reserved Keyword Collisions
+  - Indentation, Lists, Strings, and Special Characters in YAML
+  - Multiline Strings with | and >
+  - YAML Values vs. Shell-Interpreted Expressions
+  - Hidden Jobs as Reusable Configuration Templates
+  - Controlling Default Config Inheritance with inherit
+  - Inspecting Merged Config and Tracing Setting Origins
+- level1: Jobs and Scripts
+  level2:
+  - before_script, script, and after_script in the Job Lifecycle
+  - Working Directory and Checked-Out Repository Files
+  - Environment Variables, Shell Commands, and Quoting Rules
+  - Command Exit Codes and Failing Jobs Accurately
+  - Command Chains, Shell Pipelines, and Masked Failures
+  - State-Sharing Limits Between script and after_script
+  - Writing Scripts Runnable Locally Outside CI
+  - Logging Useful Diagnostics Without Printing Secrets
+  - Handling Cleanup on Script Failure or Job Cancellation
+  - Differences Across Linux Shells, PowerShell, and Preinstalled Tools
+- level1: Stages and Dependency Graphs (DAG)
+  level2:
+  - Stage Execution Order and Parallel Jobs
+  - Using needs for DAG Dependencies Instead of Waiting on Full Stages
+  - 'Starting Jobs Immediately with Empty needs: []'
+  - Execution Dependencies vs. Artifact Downloads
+  - needs:artifacts and dependencies in Artifact Passing
+  - 'Depending on Conditional Jobs with optional: true'
+  - Special Stages .pre and .post and Their Scope
+  - Identifying the Critical Path and Avoiding Unnecessary Serialization
+  - Validating the Graph for Missing or Conflicting Dependencies
+- level1: Pipeline Sources
+  level2:
+  - Pipelines Triggered by Branch Pushes and Tags
+  - Merge Request Pipelines and Source-Specific Context
+  - Manually Triggered Pipelines from the Web UI
+  - Scheduled Pipelines and Owner Identity Context
+  - Pipelines via API, Trigger Tokens, and Downstream Triggers
+  - Using CI_PIPELINE_SOURCE in Conditional Rules
+  - Branch Pipelines vs. Merge Request Pipelines vs. Post-Merge Pipelines
+  - Evaluating Trigger Events Before Creating a Pipeline
+- level1: workflow and rules
+  level2:
+  - Controlling Pipeline Creation with workflow:rules
+  - Controlling Job Inclusion with Job-Level rules
+  - Rule Evaluation Order and First-Match Semantics
+  - rules:if with Variables, Logical Operators, and Regex
+  - rules:changes and Diff Comparison Scope
+  - rules:exists and File Presence Checks
+  - Combining if, changes, and exists to Scope Execution
+  - Setting when, allow_failure, and variables per Rule
+  - Preventing Duplicate Branch and Merge Request Pipelines
+  - Modern rules vs. Legacy only/except Syntax
+- level1: GitLab Runners
+  level2:
+  - What a Runner Is and How the GitLab Runner Agent Works
+  - Instance, Group, and Project Runner Scopes
+  - Registering Runners with Version-Appropriate Tokens and Flows
+  - Using Runner Tags to Route Jobs to Matching Capabilities
+  - Untagged Jobs and Runner Job-Pickup Policies
+  - Protected Runners and Branch/Tag Execution Boundaries
+  - Online, Paused, and Pending States and Diagnosing Stuck Jobs
+  - Concurrency Limits and Capacity Sharing Across Projects
+  - Decommissioning Runners and Revoking Authentication Tokens
+- level1: Executors and Isolation
+  level2:
+  - How Executors Determine the Job Runtime Environment
+  - Shell Executor and Shared-Host Implications
+  - Docker Executor and Per-Job Container Lifecycle
+  - Kubernetes Executor and Pod Resource Management
+  - Choosing Executors by OS, Tooling, and Isolation Needs
+  - Execution User, Filesystem Permissions, and Elevated Privileges
+  - Isolating Untrusted Code and Avoiding Shared Secrets
+  - Workspaces, Volumes, and Residual State Between Runs
+  - 'Ephemeral vs. Long-Lived Runners: Operational Trade-offs'
+- level1: Images and Services
+  level2:
+  - Specifying Job Runtime Environments with image
+  - Pinning CI Image Versions and Digests
+  - How Image Entrypoints Affect CI Script Execution
+  - Using services for Databases and Auxiliary Containers
+  - Service Aliases, DNS, and Connecting from Jobs
+  - Waiting for Service Readiness Instead of Container Start
+  - Service Configuration Variables, Credentials, and Test Data
+  - Resource Limits and Inspecting Service Logs on Integration Failures
+- level1: Variables and Inputs
+  level2:
+  - GitLab Predefined CI/CD Variables and Contexts
+  - Instance, Group, Project, Pipeline, and Job-Level Variables
+  - Variable Precedence and Tracing Effective Values
+  - 'Variable Types: Env Var vs. File'
+  - Protected, Masked, and Environment-Scoped Variables
+  - Variable Expansion Across YAML, GitLab, and Shell
+  - Typed Pipeline/Component inputs in Supported Versions
+  - Config Inputs vs. Runtime-Generated Variables
+  - Passing Dynamic Variables Between Jobs via dotenv Reports
+  - Validating Inputs Before Using Them in Commands or Paths
+- level1: Secrets and Workload Identity
+  level2:
+  - Keeping Secrets Out of the Git Repository
+  - Limits of Variable Masking Against Untrusted Job Code
+  - 'CI_JOB_TOKEN: Permission Scope and Job-Scoped Lifetime'
+  - Configuring Cross-Project CI_JOB_TOKEN Allowlists
+  - Job Tokens vs. Deploy Tokens vs. Project Access Tokens vs. PATs
+  - ID Tokens and OIDC Federation with External Cloud/Secret Providers
+  - Integrating External Secret Managers with GitLab CI/CD
+  - Rotating, Revoking, and Responding to Leaked Secrets
+  - Least-Privilege Permissions for Publishing and Deployment
+  - Preventing Secrets from Leaking into Logs, Artifacts, Caches, and Images
+- level1: Artifacts and Reports
+  level2:
+  - Artifacts as Deliverable or Retained Job Outputs
+  - Selecting Files to Collect with artifacts:paths
+  - Artifact Naming, expire_in, and Download Policies
+  - Collecting Artifacts on Success or Failure with artifacts:when
+  - Passing Artifacts Between Jobs and Limiting Unneeded Downloads
+  - JUnit Test Reports for GitLab UI Integration
+  - Coverage, Code Quality, and Supported Report Types
+  - Regular Job Artifacts vs. Parsed GitLab Reports
+  - Tracing Artifact Provenance to Commit, Pipeline, and Job
+  - Handling Expired, Missing, or Mismatched Build Artifacts
+- level1: Caching
+  level2:
+  - Cache as a Speed Optimization, Not an Artifact Replacement
+  - Choosing Cache Paths for Dependencies and Build Tools
+  - Designing Cache Keys by Branch, Lockfile, OS, and Tool Version
+  - Fallback Keys and Cache-Miss Behavior
+  - Cache Policies (pull, push, pull-push) and Avoiding Write Races
+  - Local Runner Cache vs. Distributed Shared Cache
+  - Separating Caches for Protected Branches and Untrusted Code
+  - Invalidating Stale Caches When Old Data Causes Bugs
+  - Measuring Cache Hit Ratios and Save/Restore Overhead
+- level1: Configuration Reuse
+  level2:
+  - YAML Anchors and Single-File Scope
+  - Job Inheritance and Merging Rules with extends
+  - Reusing Configuration Snippets with !reference
+  - Including Configs from Local Files, Other Projects, and Remote Sources
+  - Merge Precedence and How Maps vs. Arrays Override
+  - Conditional Configuration Loading with include:rules
+  - CI/CD Components and Parameterized Inputs
+  - Pinning Versions or Commits of Shared Pipeline Templates
+  - Designing Pipeline Libraries with Clear Input Contracts
+  - Validating Merged YAML to Catch Unintended Inheritance
+- level1: Building Java Applications
+  level2:
+  - Selecting the Right JDK and CI Base Image
+  - Using Gradle Wrapper or Maven Wrapper in Pipelines
+  - Building, Testing, and Packaging via Build Tool Lifecycles
+  - Caching Dependencies Separately from Build Outputs
+  - Publishing Traceable JAR/WAR Job Artifacts
+  - Wrapper Execute Permissions Across Linux and Windows
+  - Running Integration Tests Against Database Services
+  - Ensuring Deployment Consumes the Exact Tested Build Artifact
+  - JVM Flags, Memory Limits, and Diagnostics on Build Failures
+- level1: Testing and Code Quality
+  level2:
+  - Splitting Unit, Integration, and E2E Tests into Separate Jobs
+  - Publishing JUnit Results and Retaining Failure Evidence
+  - Collecting Code Coverage and Enforcing Thresholds
+  - Running Formatting, Linting, and Static Analysis
+  - Isolating Test Data and Cleaning Up Test Resources
+  - Parallelizing Test Suites and Merging Reports
+  - Distinguishing Real Product Bugs from Flaky Tests
+  - Controlled Test Retries Without Masking Real Failures
+  - Enforcing Quality Gates Before Publishing or Deploying
+- level1: Packaging and Publishing
+  level2:
+  - Job Artifacts vs. Published Packages in Registries
+  - Publishing Java Libraries to a Maven Registry
+  - Building Container Images in GitLab CI
+  - Docker-in-Docker (DinD) Isolation and Privileged Mode Requirements
+  - Rootless and Unprivileged Container Image Builders
+  - Authenticating to GitLab Container Registry in CI
+  - Tagging by Commit/Version and Recording Image Digests
+  - Promoting Built Images Instead of Rebuilding per Environment
+  - Verifying Published Packages and Images Can Be Pulled Remotely
+- level1: Merge Request Pipelines
+  level2:
+  - Designing Checks Specific to Merge Requests
+  - Git Refs and Variables in Merge Request Contexts
+  - Testing Source Branch vs. Merged Result State
+  - Merged Results Pipelines and Merge Trains
+  - Blocking Merges Until Required Pipeline Checks Pass
+  - Variable and Runner Access Rules for Fork Merge Requests
+  - Skipping Unrelated Jobs Using Path-Based Change Rules
+  - Surfacing Test and Quality Reports Directly in the MR Widget
+  - Handling Target-Branch Updates, Stale Pipelines, and Outdated Statuses
+- level1: Parent-Child and Multi-Project Pipelines
+  level2:
+  - Parent-Child Pipelines for Modular Configs in One Project
+  - Trigger Jobs and Launching Downstream Pipelines
+  - Dynamic Child Pipelines Generated from Job Artifacts
+  - Multi-Project Pipelines for Cross-Repository Workflows
+  - Passing Inputs, Variables, and Refs Across Pipeline Boundaries
+  - Propagating Success/Failure Status Between Pipelines
+  - Fetching Artifacts Across Pipelines Within Permission Boundaries
+  - Handling Cancellation, Retries, and Partial Failures Across Pipelines
+  - Avoiding Circular Triggers and Overly Opaque Pipeline Chains
+- level1: Monorepos and Matrix Builds
+  level2:
+  - Detecting Affected Modules in Large Repositories
+  - Splitting Pipeline Configs by Service or Module Group
+  - rules:changes and Limits in Detecting Transitive Impacts
+  - Conditional Includes and Per-Component Child Pipelines
+  - Splitting Workloads Across Jobs with parallel
+  - parallel:matrix for Version, Platform, and Config Combinations
+  - Naming and Tracing Individual Matrix Job Results
+  - Managing Dependencies, Artifacts, and Job Limits at Scale
+  - Balancing Feedback Speed Against Test Coverage
+- level1: Schedules and Triggers
+  level2:
+  - Running Manual Pipelines with Controlled Inputs
+  - Cron Schedules, Timezones, and Scheduled Pipeline Ownership
+  - Triggering Pipelines via API with Appropriate Identity
+  - Pipeline Trigger Tokens and Their Scope
+  - Triggering from Downstream Pipelines or External Systems
+  - Creating a New Pipeline vs. Retrying an Existing Job
+  - Validating External Trigger Payloads Before Passing to Scripts
+  - Preventing Self-Trigger Loops and Duplicate Runs
+  - Revoking Schedules and Tokens on Owner Offboarding
+- level1: Job Control and Execution State
+  level2:
+  - 'when: on_success, on_failure, always, and Execution Scope'
+  - 'Manual Jobs: Optional vs. Blocking Pipeline Gates'
+  - allow_failure and Its Effect on Overall Pipeline Status
+  - Configuring retry by Failure Reason and Max Attempts
+  - Project, Runner, and Job-Level Timeouts
+  - interruptible and Auto-Cancelling Redundant Pipelines
+  - Delayed Jobs with when:delayed and start_in
+  - Serializing Shared-Resource Jobs with resource_group
+  - Handling Cancellation Without Relying on Guaranteed Cleanup
+  - Retrying a Job vs. Starting a New Pipeline After Config Edits
+- level1: Environments and Deployments
+  level2:
+  - Linking Jobs to Environments and Deployment URLs
+  - Static vs. Dynamic Environment Names
+  - Ephemeral Review Apps per Branch or Merge Request
+  - Tearing Down Ephemeral Environments with on_stop and auto_stop_in
+  - Environment-Scoped Variables and Deployment Credentials
+  - Protected Environments and Deployment Approvals
+  - Preventing Concurrent Competing Deployments to the Same Environment
+  - Tracking Deployed Versions by Commit SHA and Image Digest
+  - Post-Deployment Health Verification Before Marking Success
+- level1: Releases and Rollbacks
+  level2:
+  - Decoupling Build, Deployment, and Release Publication
+  - Tag Pipelines Aligned with Project Versioning Conventions
+  - Creating GitLab Releases Linked to Verified Artifacts
+  - Promoting the Same Immutable Artifact from Staging to Production
+  - Rolling, Blue-Green, and Canary Rollouts with Target Platforms
+  - Coordinating Backward-Compatible Database Schema Changes
+  - Rolling Back to Known-Good Artifacts Instead of Rebuilding
+  - Verifying System Health After a Rollback
+  - Preventing Older Pipelines from Overwriting Newer Deployments
+- level1: Pipeline Security
+  level2:
+  - Defining Trust Boundaries Across Code, CI Config, and Runners
+  - Reviewing .gitlab-ci.yml Changes as Privileged Executable Code
+  - Protected Branches, Protected Tags, and Sensitive Job Access
+  - Risks from Unpinned Includes, Remote Scripts, and Mutable Images
+  - Never Running Fork Code on Runners with Production Access
+  - Isolating Docker Sockets, Host Resources, and Internal Networks
+  - Preventing Command Injection via Variables, Branch Names, and Inputs
+  - Restricting Access to Artifacts, Caches, and Sensitive Reports
+  - Auditing Sensitive Pipeline Actions and Secret Leak Response
+- level1: Supply Chain Security
+  level2:
+  - Integrating SAST, Dependency Scanning, and Secret Detection
+  - Container Image Vulnerability Scanning and Triage
+  - Generating Software Bills of Materials (SBOM) for Releases
+  - Recording Build Provenance from Commit to Artifact or Image
+  - Signing Artifacts/Images and Verifying Signatures Before Deploy
+  - Blocking Releases on Policy Violations and Time-Bound Exceptions
+  - Scanner Execution vs. Native GitLab Security Dashboard Reporting
+  - Re-Evaluating Artifacts When Vulnerability Databases Update
+  - Why a Green Pipeline Is Not Absolute Proof of Security
+- level1: Performance and Cost Optimization
+  level2:
+  - Measuring Runner Queue Time, Job Duration, and Critical Path
+  - Optimizing the Pipeline DAG Before Scaling Runner Hardware
+  - Leveraging Dependency Caches and Trimming Unneeded Artifacts
+  - Speeding Up Checkouts with Appropriate Git Strategies
+  - GIT_DEPTH, Tags, and History Needs of Versioning Tools
+  - Right-Sizing CPU, RAM, and Disk per Job Profile
+  - Cancelling Stale Pipelines and Avoiding Duplicate Builds
+  - Capping Concurrency to Protect Downstream Environments
+  - Tracking Compute Minutes, Storage Quotas, and Runner Costs
+- level1: Operating GitLab Runners
+  level2:
+  - Managing config.toml and Controlled Runner Configuration Changes
+  - Runner Versions, Executors, and GitLab Server Compatibility
+  - Collecting Runner Logs, Metrics, and Job-Pickup Health
+  - Managing Distributed Cache, Workspaces, and Disk Cleanup
+  - Runner Networking, Proxies, DNS, and Internal CA Certificates
+  - Running Autoscaling Runners on Demand
+  - Patching Runner OS, Agents, and Executor Base Images
+  - Draining and Maintaining Runners Without Aborting Active Jobs
+  - Recovering from Runner Loss and Handling Stuck Jobs
+  - Auditing for Residual Data or Credentials After Job Completion
+- level1: API and Pipeline Observability
+  level2:
+  - Querying Pipelines, Jobs, and Statuses via UI and API
+  - Correlating Commits, MRs, Pipelines, Jobs, and Deployments
+  - Reading Job Trace Logs to Pinpoint the First Failing Step
+  - Configuring Webhooks for Pipeline and Job Events
+  - Handling Duplicate Webhooks and Verifying Webhook Signatures/Tokens
+  - Reporting Pipeline Reliability, Lead Time, and Failure Rates
+  - Alerting on Production Pipeline Failures
+  - Designing Auditable Logs Without Exposing Secrets
+- level1: Troubleshooting
+  level2:
+  - Valid YAML Syntax vs. Invalid GitLab CI Schema
+  - Missing Pipelines or Dropped Jobs Due to workflow and rules
+  - Jobs Stuck Pending Due to Runner Tags, State, or Scope Mismatch
+  - Commands Working Locally but Failing in the CI Executor
+  - Image/Service Startup Failures, DNS Errors, and Readiness Races
+  - Missing Variables Due to Scope, Source, or Unprotected Branches
+  - Missing Artifacts from Wrong Paths, Dependencies, or Expiration
+  - Stale, Unshared, or Overwritten Caches Across Runners
+  - Permission Denied on Repositories, Registries, or Cross-Project Access
+  - Job Timeouts, OOM Kills, Disk Exhaustion, and Unexpected Cancellations
+  - Green Pipeline Deploying the Wrong Artifact Version
+- level1: Pipeline Design and Maintenance
+  level2:
+  - Keeping Pipelines Readable with Single-Responsibility Jobs
+  - Extracting Long Logic Out of YAML into Testable Scripts
+  - Defining Clear Contracts for Shared Templates and Components
+  - Testing Pipeline Changes on Feature Branches Before Broad Rollout
+  - Incrementally Migrating Sequential Pipelines to DAGs
+  - Replacing Deprecated Keywords Based on Your GitLab Version
+  - Managing Pipeline Ownership, Docs, and Change Reviews
+  - Eliminating Duplication Without Creating Deeply Nested Inheritance
+  - Reviewing Pipelines Against Execution Metrics and Delivery Goals
+- level1: Capstone Labs
+  level2:
+  - Building a Java Pipeline Running Tests and Exporting a JAR
+  - Adding a Database Service and Integration Test Reporting
+  - Separating Artifacts from Caches and Measuring Speedups
+  - Configuring Non-Duplicating rules for Push, MR, and Tag Events
+  - Building and Publishing a Container Image with Traceable Digest Output
+  - Deploying to Staging Using the Exact Verified Build Artifact
+  - Adding a Protected Production Deploy with Resource Locking
+  - Structuring a Monorepo with Child Pipelines or Matrix Builds
+  - Simulating Failures, Cancellations, Retries, and Rollbacks
+  - Finalizing Acceptance Criteria for Quality, Security, and Operability

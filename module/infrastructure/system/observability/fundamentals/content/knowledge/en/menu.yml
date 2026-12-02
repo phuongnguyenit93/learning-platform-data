@@ -1,0 +1,346 @@
+menu:
+- level1: Observability Overview
+  level2:
+  - What Observability Is and Why Modern Systems Need It
+  - Inferring Internal System State from External Telemetry Outputs
+  - Distinguishing Observability, Monitoring, and Telemetry
+  - Why More Logs and Dashboards Do Not Guarantee System Understanding
+  - Relationship Between Observability, Reliability, and User Experience
+  - Hard-to-Reproduce Failures in Multi-Component Systems
+  - Core Observability Terminology and How Concepts Connect
+  - Foundational Scope and Learning Path Before Tool Deep Dives
+- level1: Investigative Thinking
+  level2:
+  - Starting from Operational Questions Instead of Telemetry Shopping Lists
+  - Distinguishing Symptoms, Impact, Causes, and Contributing Factors
+  - Separating Observed Facts from Hypotheses and Conclusions
+  - Identifying Which Signals Confirm or Falsify a Hypothesis
+  - Known-Unknown Questions vs. Emergent Questions During Incidents
+  - Slicing Analysis by Time, Service, Version, and Request Cohort
+  - Why Correlation Does Not Prove Causation
+  - Recognizing Telemetry Blind Spots and Limits of Conclusions
+  - Choosing the Next Verification Step from Available Evidence
+- level1: User-Centric Perspective
+  level2:
+  - Identifying Critical User Journeys and Key Operations
+  - System Up vs. Users Successfully Completing Tasks
+  - Defining Success, Failure, and Latency in Business Terms
+  - Client-Side Measurement vs. Server-Side Measurement
+  - How Black-Box and White-Box Monitoring Complement Each Other
+  - Real User Monitoring (RUM) vs. Synthetic Monitoring
+  - Business Outcomes vs. Supporting Technical Indicators
+  - Placing Probes at Boundaries That Reflect Real User Experience
+  - Mapping Service Dependencies to Locate Potential Journey Failures
+- level1: Telemetry Signal Map
+  level2:
+  - 'Metrics: Quantitative Aggregations Over Time'
+  - 'Logs: Discrete Event Records with Descriptive Context'
+  - 'Traces: Linking Operations Across a Request Workflow'
+  - 'Profiles: Resource Cost Distribution Inside Running Code'
+  - Deploy, Config, and Infrastructure Change Events as Context
+  - Matching Telemetry Signal Types to Investigation Questions
+  - Correlating Signals Together Instead of Treating Them as Silos
+  - Information Lost When Retaining Only Aggregated Data
+  - Selecting Signal Types by Granularity, Retention, and Cost
+- level1: Metrics
+  level2:
+  - Measurements, Instruments, and Time Series Explained
+  - Metric Names, Units, Timestamps, and Identifying Attributes
+  - Counters and Interpreting Rate of Change
+  - Gauges for Observing Point-in-Time Values
+  - Duration Distributions, Histograms, and Bucket Boundaries
+  - Mean, Median, and Tail Percentiles Describe Different Realities
+  - Why You Cannot Average Precomputed Percentiles Across Instances
+  - How Time and Service Aggregation Can Mask Anomalies
+  - Counter Resets, Missing Samples, and Scrape Intervals
+  - Distinguishing Attempts, Requests, and Completed Work in Counters
+- level1: Event Logging
+  level2:
+  - 'Anatomy of a Useful Log Event: Timestamp, Level, Source, and Message'
+  - Unstructured Text Logs vs. Structured Logs
+  - Operational Meaning of DEBUG, INFO, WARN, and ERROR Levels
+  - Logging Business Decisions and State Transitions at Key Boundaries
+  - Request, Service, and Error Identifiers for Fast Context Lookup
+  - Keeping Exceptions and Stack Traces in Single Cohesive Events
+  - Event Generation Time vs. Log Ingestion Time
+  - Duplicate, Dropped, and Out-of-Order Log Events
+  - 'Operational Logs vs. Audit Logs: Purpose and Retention Requirements'
+  - Controlling Sensitive Data, Payload Size, and Log Verbosity
+- level1: Distributed Tracing
+  level2:
+  - Traces, Spans, and End-to-End Request Hierarchy
+  - Trace IDs, Span IDs, and Parent-Child Relationships
+  - Span Start Time, Duration, Attributes, and Span Events
+  - Client Spans, Server Spans, and Communication Boundaries
+  - Reading Sequential, Parallel, and Asynchronous Span Timelines
+  - Parent Span Duration vs. Sum of Child Span Durations
+  - Identifying the Critical Path Driving End-to-End Latency
+  - 'Recording Errors: Origin Span vs. Propagated Failure Spans'
+  - Incomplete Traces, Late Spans, and Uninstrumented Gaps
+  - What Tracing Reveals That Per-Service Logs Miss
+- level1: Profiling
+  level2:
+  - How Profiling Reveals Which Code Consumes Resources
+  - CPU Time vs. Wall Time vs. Memory Allocation vs. Wait Time
+  - Call Stacks and Reading Flame Graphs
+  - Self Time vs. Total (Inclusive) Time
+  - Sampling Profilers vs. Full Method Instrumentation
+  - Continuous Profiling vs. Targeted On-Demand Profiling
+  - Correlating Profiles with Versions, Time Windows, and Request Context
+  - Inference Limits and Overhead of Execution Profiling
+- level1: Identity and Context Propagation
+  level2:
+  - Identifying Service, Instance, Version, and Deployment Environment
+  - Business Correlation IDs vs. Trace IDs and Span IDs
+  - Propagating Context Across In-Process Calls and Network Boundaries
+  - Context Injection, Extraction, and Scope Lifecycle
+  - traceparent, tracestate, and the W3C Trace Context Standard
+  - Recognizing Alternative Propagation Formats Such as B3
+  - Thread Switches, Reactive Streams, and Queues Breaking Context
+  - Baggage vs. Span Attributes and Sensitive Data Restrictions
+  - Restoring Context Scopes Cleanly to Prevent Cross-Request Leakage
+  - Trust Boundaries for Externally Supplied Trace Headers and Metadata
+- level1: Instrumentation Design
+  level2:
+  - Instrumenting Ingress, Egress, and Resource Boundaries
+  - Automatic Instrumentation vs. Manual Code Instrumentation
+  - Roles of Telemetry APIs, SDKs, Agents, and Library Integrations
+  - Instrumenting Business Workflows Alongside Infrastructure Calls
+  - Choosing Whether to Record Events at Start or Completion
+  - Closing Spans, Timers, and Scopes Across All Exit Paths
+  - Preventing Double Counting and Duplicate Spans Across Layers
+  - Ensuring Telemetry Failures Never Break Core Application Logic
+  - Bounding Buffers, Export Timeouts, and Overload Drop Behavior
+  - Designing Testable, Versioned Instrumentation Contracts
+- level1: Telemetry Conventions and Cardinality
+  level2:
+  - Naming Metrics, Events, and Operations with Stable Semantics
+  - Standardizing Units Without Mixing Seconds, Millis, Bytes, or Ratios
+  - Grouping Dimensions vs. Per-Request Detail Fields
+  - Attribute Cardinality and Time-Series Combinatorial Explosion
+  - Why User IDs, Request IDs, and Raw URLs Blow Up Metric Costs
+  - Using Parameterized Route Templates Instead of Raw URLs
+  - Resource Attributes vs. Operation Attributes
+  - Shared Semantic Conventions Across Services and Languages
+  - Compatibility Plans When Renaming or Changing Telemetry Fields
+  - Governing Custom Attributes and Telemetry Schema Ownership
+- level1: Telemetry Pipelines
+  level2:
+  - 'End-to-End Flow: Emission, Collection, Processing, Storage, and Query'
+  - 'Pull vs. Push Collection: Operational Models and Trade-offs'
+  - Local Agents vs. Centralized Collectors and Gateways
+  - Roles of Receivers, Processors, and Exporters in Pipelines
+  - Batching, Compression, and Buffering to Optimize Transport
+  - Persistent Queues, Acknowledgments, and Replay Capability
+  - Retries, Timeouts, and Data Loss vs. Duplication Risks
+  - Backpressure Handling When Downstream Backends Slow Down
+  - Routing Telemetry by Signal Type, Environment, and Destination
+  - Separating Telemetry Ingestion Paths from Query and UI Paths
+  - Delivery Guarantee Limits from Source Emission to Query Results
+- level1: Time and Data Quality
+  level2:
+  - Wall Clocks vs. Monotonic Clocks for Duration Measurement
+  - Timezones, UTC Normalization, Precision, and Timestamp Conventions
+  - Clock Skew Across Hosts and Event Ordering Challenges
+  - Event Time, Ingestion Time, and Query-Visible Time
+  - Ingestion Lag and Incomplete Recent Observation Windows
+  - Distinguishing Missing Data from Zero Values
+  - Completeness, Validity, Consistency, and Lineage of Telemetry
+  - Detecting Missing Labels, Wrong Units, Unstable IDs, and Schema Drift
+  - Counting Records Across Pipeline Stages to Locate Drops
+  - Reasoning Limits Under Missing, Late, or Duplicated Telemetry
+- level1: Sampling and Aggregation
+  level2:
+  - What Information Sampling, Filtering, and Aggregation Discard
+  - Head-Based Sampling vs. Tail-Based Sampling
+  - Keeping Sampling Decisions Consistent Across Distributed Calls
+  - Retaining Error/Slow Traces and Sample Bias Risks
+  - Trace Sampling Rates vs. Independent Event Sampling
+  - Histograms, Rollups, and Historical Downsampling
+  - Short Windows for Fast Detection vs. Long Windows for Noise Stability
+  - Never Inferring Global Error Rates from Error-Biased Samples
+  - Tiering Retention Windows by Granularity and Diagnostic Value
+  - Verifying Reduced Telemetry Still Answers Key Questions
+- level1: Operational Golden Signals
+  level2:
+  - 'The Four Golden Signals: Latency, Traffic, Errors, and Saturation'
+  - 'RED Method for Request Services: Rate, Errors, and Duration'
+  - 'USE Method for Resources: Utilization, Saturation, and Errors'
+  - High Utilization vs. Contended Resource Saturation
+  - Queue Wait Time vs. Active Processing Time
+  - Matching Error Rates with Accurate Denominators and Scopes
+  - Measuring Both Caller and Callee Perspectives to Spot Discrepancies
+  - Freshness, Backlog Depth, and Drain Rate for Async Workers
+  - Last Success Time, Duration, and Outcome for Batch Jobs
+  - Business Metrics Confirming Users Achieved Desired Outcomes
+- level1: Reliability Targets (SLIs and SLOs)
+  level2:
+  - 'SLIs, SLOs, and SLAs: Indicators, Objectives, and Agreements'
+  - Selecting SLIs from Critical User Journeys
+  - Defining Good Events, Valid Events, and Exclusions
+  - Request-Based Availability vs. Time-Window Availability
+  - Setting Latency SLOs by Percentage of Requests Meeting Thresholds
+  - Freshness, Correctness, and Completeness SLIs for Data Pipelines
+  - Calendar (Fixed) vs. Rolling Compliance Windows
+  - Segmenting SLOs by Region, Endpoint, or User Tier
+  - Avoiding Infrastructure-Only Targets That Miss User Experience
+  - Handling Low Traffic, Missing Telemetry, and Retry Distortion
+  - Aligning SLO Ownership, Data Sources, and Calculation Formulas
+- level1: Error Budgets
+  level2:
+  - Error Budgets as Allowable Unreliability Over a Window
+  - Relating SLO Targets, Valid Event Volume, and Remaining Budget
+  - Error Budget Burn Rate Explained
+  - Instantaneous Error Rate vs. Cumulative Budget Consumption
+  - Balancing Reliability, Release Velocity, and Cost
+  - Using Error Budget Policies to Prioritize Reliability Work
+  - Impact of Changing Denominators, Scopes, or Good-Event Definitions
+  - Limits of Rolling Diverse User Journeys into One Aggregate Budget
+- level1: Alerting Design
+  level2:
+  - Ensuring Every Alert Signals Real Impact and Clear Next Actions
+  - Paging Alerts vs. Ticket/Async Follow-Up Notifications
+  - Symptom-Based Alerting vs. Cause-Based Alerting
+  - Static Thresholds, Contextual Thresholds, and Anomaly Detection Limits
+  - Evaluation Windows, Pending Durations, and Resolution Criteria
+  - Multi-Window, Multi-Burn-Rate SLO Alerting
+  - Handling Low Traffic, Missing Metrics, and Zero-Request Periods
+  - Grouping, Deduplication, Silencing, and Dependency Inhibition
+  - Routing Alerts to Owners and Defining Escalation Paths
+  - 'Alert Payloads: Scope, Time, Severity, Links, and Runbook Guidance'
+  - Measuring Alert Precision, Recall, Time-to-Detect, and Noise
+- level1: Dashboards and Visualization
+  level2:
+  - Designing Every Dashboard for a Specific Audience and Question
+  - Separating Experience Overviews, Service Health, and Resource Views
+  - Choosing Charts for Trends, Distributions, Comparisons, and Correlations
+  - Using Consistent Units, Scales, Labels, and Time Windows
+  - How Rollups and Resolution Settings Hide Brief Outages
+  - Showing Request Rate Alongside Error Rate and Latency Percentiles
+  - Annotating Deployments, Config Changes, and Operational Events
+  - Drilling Down from Aggregate Metrics to Traces, Logs, and Profiles
+  - Visually Distinguishing Zero, No Data, and Stale Data
+  - Validating Dashboards Against Live Incident Data
+- level1: Correlation and Incident Investigation
+  level2:
+  - 'Triaging Symptoms: Pinpointing Timeframe, Scope, and Impact'
+  - Checking Service Context, Deployed Versions, and Recent Changes
+  - Starting from High-Level Signals and Filtering by Attributes
+  - Jumping from Metric Spikes to Representative Traces via Exemplars
+  - Pivoting from Traces to Logs for Decisions and Stack Traces
+  - Pivoting from Slow Spans to Profiles for Code-Level Hotspots
+  - Comparing Healthy vs. Failing Requests Under Identical Conditions
+  - Forming Hypotheses, Seeking Counter-Evidence, and Verifying
+  - Restoring Service Health vs. Confirming Root Cause
+  - Recording Timelines, Evidence, and Confidence Levels
+  - Acknowledging Unknowns Instead of Over-Claiming from One Signal
+- level1: Observing Distributed Systems
+  level2:
+  - Network Boundaries, Partial Failures, and Observability Challenges
+  - How Timeouts, Retries, and Cancellations Skew Different Views
+  - One Logical Business Operation vs. Multiple Technical Attempts
+  - Fan-Out, Fan-In, and Parallel Branches Shaping Tail Latency
+  - Message Queues Decoupling Enqueue, Wait, and Consumer Execution
+  - Span Links and Multi-Producer Workflows Beyond Simple Parent-Child
+  - Clock Skew Making Timestamps Disagree with Causal Order
+  - Missing Spans and Uninstrumented Hops Creating Blind Spots
+  - Service-Level vs. Container, Node, and End-to-End Views
+  - Limits of Auto-Generated Service Maps and Observed Call Graphs
+  - Spotting Cascading Overload via Errors, Queue Depth, and Wait Times
+- level1: Java and JVM Observability
+  level2:
+  - Distinguishing JVM Process, Application, and Deployed Service
+  - CPU, Heap, GC Pauses, Threads, and Off-Heap Memory Signals
+  - 'Thread Pools and Connection Pools: Active, Queued, and Wait Time'
+  - Instrumenting HTTP Ingress, Outbound Clients, and Database Calls
+  - Structured Logging with MDC and Request Identifiers
+  - Where Micrometer, Observation API, and OpenTelemetry Fit
+  - Java Agents vs. Library Integrations vs. Custom Manual Telemetry
+  - What JFR, Thread Dumps, and Heap Dumps Add to Telemetry
+  - Tracing Async Java Without Assuming Thread-Local Request Binding
+  - Liveness/Readiness Probes vs. Proof of Meeting SLOs
+- level1: Observability Tooling Ecosystem
+  level2:
+  - Separating Data Standards, SDKs, Collectors, Backends, and UIs
+  - OpenTelemetry for Emission/Collection vs. Backends for Storage/Query
+  - Micrometer and Tracing Bridges in the Java Ecosystem
+  - Prometheus for Scraping, Storing, and Querying Metrics
+  - Loki vs. Elasticsearch in Log Storage and Search Architectures
+  - Jaeger, Zipkin, and Tempo in Distributed Tracing Architectures
+  - Grafana and Kibana for Cross-Signal Exploration and Dashboards
+  - Choosing Tools by Questions, Integration Fit, and Ops Capacity
+  - Why Standard Protocols Do Not Guarantee Identical Tool Semantics
+  - Self-Hosted Observability Stacks vs. Managed SaaS Platforms
+- level1: Performance and Telemetry Cost
+  level2:
+  - In-App Instrumentation Overhead vs. Transport, Storage, and Query Costs
+  - Estimating Telemetry Volume from RPS, Event Counts, and Payload Size
+  - How Label Cardinality Drives Memory, Series Count, and Storage
+  - Span Granularity, Log Level, and Metric Resolution vs. Diagnostic Value
+  - Trading Off Completeness, Ingestion Latency, Retention, and Budget
+  - Filtering at the Source vs. Dropping After Transport and Storage
+  - Controlling Costs of Broad Queries and Frequent Scheduled Scans
+  - Per-Service Telemetry Budgets and Clear Cost Ownership
+  - Benchmarking Telemetry Overhead Under Load Before Broadening
+  - Trimming Unused Telemetry Without Losing Critical Answers
+- level1: Security and Privacy
+  level2:
+  - Identifying Passwords, Tokens, Payloads, and PII in Telemetry
+  - Avoiding Collection, Redacting, or Scrubbing Sensitive Data at Boundaries
+  - Access Control for Ingesting, Reading, Querying, and Administering Telemetry
+  - TLS Encryption and Credential Management Across Telemetry Components
+  - Tenant and Environment Isolation for Telemetry Data
+  - Preventing Network Metadata Headers from Crossing Trust Boundaries
+  - Payload Limits and Sanitizing Telemetry from Untrusted Sources
+  - Retention Limits, Deletion Policies, and Export Access Controls
+  - Audit Logging and Governance for the Observability Platform
+- level1: Testing Observability
+  level2:
+  - Defining Expected Telemetry as Acceptance Criteria for Features
+  - Asserting Metric Names, Units, Attributes, and Recording Counts
+  - Testing Context Propagation Across HTTP, Thread Switches, and Messaging
+  - Verifying Errors Include Context Without Leaking Sensitive Fields
+  - End-to-End Tests from Emission to Queryable Backend Retrieval
+  - Measuring Pipeline Latency and Completeness Under Representative Load
+  - Simulating Slow Collectors, Backend Outages, and Full Queues
+  - Testing Alert Rules with Good, Bad, Missing, and Low-Traffic Data
+  - Running Chaos/Fault Drills to Expose Observability Blind Spots
+  - Preventing Telemetry Regressions Across Library or App Upgrades
+- level1: Operating Observability Platforms
+  level2:
+  - 'Meta-Monitoring: Observing the Observability Stack Independently'
+  - Tracking Accepted, Processed, Exported, Dropped, and Queued Items
+  - Monitoring Ingestion Freshness to Catch Broken Pipelines
+  - Capacity, Scaling, and Fault Domains of Collectors and Backends
+  - Recovering from Outages and Reconciling Gaps or Replays
+  - Version-Controlling Collector Configs, Alerts, Dashboards, and Schemas
+  - Canarying Observability Pipeline Changes Before Broad Rollout
+  - Maintaining Fallback Diagnostics When Primary UIs/Backends Are Down
+  - Periodic Audits of Access Controls, Storage, and Retention Policies
+  - Tracking MTTD, MTTC, and MTTR and Limitations of Averages
+- level1: Team Practices and Continuous Improvement
+  level2:
+  - Shared Responsibilities Between Product Teams and Platform Teams
+  - Assigning Clear Ownership for Service Telemetry, SLOs, and Alerts
+  - Production Readiness Reviews for New Services
+  - Linking Every Alert to an Actionable Diagnostic Runbook
+  - Using Postmortems to Close Telemetry and Alerting Gaps
+  - Evaluating Telemetry by Questions Answered and Time to Evidence
+  - Pruning Noisy Alerts, Stale Dashboards, and Unused Attributes
+  - Scaling Maturity Incrementally from One Critical Journey
+  - Why Metric, Log, or Dashboard Counts Do Not Measure Maturity
+- level1: Capstone Labs
+  level2:
+  - Mapping a User Journey and Service Dependency Graph
+  - Translating Operational Questions into a Multi-Signal Telemetry Plan
+  - Designing Rate, Error, and Latency Metrics for an API
+  - Comparing Averages vs. Tail Percentiles During Partial Slowdowns
+  - Correlating Logs and Traces Across Two Services via Trace ID
+  - Reproducing Context Loss Across Async Threads and Fixing Propagation
+  - Defining SLIs, SLOs, and Error Budgets from Experience Targets
+  - Authoring Alerts with Clear Impact, Scope, and Remediation Steps
+  - Injecting Latency, Errors, and Queue Backlogs for Hypothesis Investigation
+  - Comparing Full Telemetry vs. Sampled and Aggregated Views
+  - Breaking Ingestion to Distinguish Healthy Services from Lost Telemetry
+  - Reviewing Cardinality, Cost, and PII Risks in a Telemetry Design
+  - Writing an Evidence-Backed Incident Report with Next Improvements

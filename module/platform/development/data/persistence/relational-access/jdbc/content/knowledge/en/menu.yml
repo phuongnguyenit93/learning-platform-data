@@ -1,0 +1,455 @@
+menu:
+- level1: Fundamentals
+  level2:
+  - What JDBC is and which data access problems it solves
+  - Role of JDBC between Java code and relational databases
+  - Distinguishing JDBC, SQL, drivers, and database management systems
+  - Comparing plain JDBC, Spring JDBC, MyBatis, and ORM
+  - End-to-end flow from opening connections to reading results and closing resources
+  - SQL and transaction prerequisites before learning JDBC
+  - Mapping between tables, rows, columns, and Java objects
+  - Distinguishing queries, updates, and database administration operations
+  - Responsibility boundaries across application, driver, and database
+  - Core terminology and JDBC learning path
+- level1: JDBC Architecture
+  level2:
+  - Roles of the java.sql and javax.sql packages
+  - Relationships among Connection, Statement, and ResultSet
+  - Roles of Driver and DriverManager
+  - Role of DataSource and connection allocation mechanics
+  - Physical connections vs. logical connections
+  - Standard DataSource vs. pooled DataSource vs. XA DataSource
+  - JDBC specification scope vs. vendor-specific driver extensions
+  - Checking feature support before using optional capabilities
+  - Using Wrapper, isWrapperFor, and unwrap only when necessary
+  - Separating data access layer boundaries from business logic
+- level1: Drivers and Configuration
+  level2:
+  - Choosing the right driver for the DBMS and Java version
+  - Declaring driver dependencies and managing version conflicts
+  - Driver discovery mechanics and legacy Class.forName usage
+  - JDBC URL structure and connection properties
+  - Passing connection settings via configuration and Properties
+  - Distinguishing missing driver errors from server connection failures
+  - Configuring authentication, transport encryption, and certificate verification
+  - Configuring catalog, schema, and session parameters
+  - Verifying driver versions and database server compatibility
+  - Managing drivers in multi-classloader environments
+- level1: Connection Management
+  level2:
+  - Opening connections with DriverManager
+  - Obtaining connections through DataSource
+  - Choosing Connection ownership and lifetime scope
+  - Using isClosed and isValid for their intended purposes
+  - Reading and changing autoCommit
+  - Configuring readOnly, catalog, and schema
+  - Setting isolation levels and verifying the effective value
+  - Managing session state when reusing connections
+  - Distinguishing close, abort, and unexpected connection drops
+  - Thread-safety boundaries when sharing a Connection
+  - Managing session metadata and request-scoped access context
+- level1: Resource Lifecycle
+  level2:
+  - Dependency hierarchy across Connection, Statement, and ResultSet
+  - Closing resources with try-with-resources
+  - Scoping resources to a single business operation
+  - Distinguishing method-owned resources from caller-provided resources
+  - ResultSet behavior when its Statement is re-executed or closed
+  - Closing data streams and releasing LOB resources
+  - Handling exceptions thrown while closing resources
+  - Inspecting suppressed exceptions via getSuppressed
+  - Connection close behavior when a transaction is still active
+  - Detecting Connection, Statement, and ResultSet leaks
+  - Designing APIs that never return closed or invalid resources
+- level1: Executing SQL
+  level2:
+  - Role and valid use cases of Statement
+  - Distinguishing executeQuery, executeUpdate, and execute
+  - Reading affected row counts vs. result row counts
+  - Handling mixed results of ResultSets and update counts
+  - Iterating over multiple results with getMoreResults
+  - Using executeLargeUpdate when large row counts are needed
+  - Executing DDL and checking DBMS-specific transaction effects
+  - Limiting row counts and field sizes to retrieve
+  - Configuring fetchSize vs. limiting total result rows
+  - Evaluating SQL portability and JDBC escape syntax
+  - Separating SQL structure from user-supplied data values
+- level1: Parameterized Queries
+  level2:
+  - Role of PreparedStatement and parameterized SQL
+  - Parameter indexing and binding values to the right positions
+  - Distinguishing value parameters from SQL structure
+  - Choosing between typed setXxx methods and setObject
+  - Binding SQL NULL with the appropriate SQL type
+  - Handling implicit type conversions across Java, driver, and database
+  - Reusing PreparedStatement and clearing or overwriting prior parameters
+  - Building optional predicates without string concatenation
+  - Handling empty IN lists and variable-length parameter lists
+  - Handling wildcard characters in LIKE predicates
+  - Client-side vs. server-side statement preparation
+  - Evaluating PreparedStatement limits for security and performance
+- level1: Reading ResultSet
+  level2:
+  - Cursor model and initial position before the first row
+  - Iterating rows with next and handling empty result sets
+  - Reading columns by column index vs. column label
+  - Using column aliases to avoid name collisions in joins
+  - Choosing between getXxx and getObject for the target type
+  - Distinguishing SQL NULL from primitive default values
+  - Calling wasNull immediately after reading a column
+  - Handling missing columns, invalid labels, and illegal conversions
+  - SQL-guaranteed ordering vs. accidental row order
+  - Enforcing single-row expectations when at most one row is valid
+  - Managing stream lifetimes when reading streaming columns
+- level1: Data Types and NULL
+  level2:
+  - Relationship among Java types, SQL types, and vendor-specific types
+  - Roles of Types, JDBCType, and SQLType
+  - Choosing between Java primitives and wrapper types
+  - Distinguishing NULL, empty strings, zero, and default values
+  - Passing explicit NULL vs. omitting columns to trigger table defaults
+  - Handling booleans and driver-supported representations
+  - Binding and reading binary data
+  - Specifying explicit SQL types when drivers cannot infer them
+  - Using getObject with a target class and checking driver support
+  - Checking for data loss during type conversions
+  - Establishing consistent null conventions at the data access boundary
+- level1: Numbers and Text
+  level2:
+  - Choosing integer types based on value ranges
+  - Handling overflow and numeric type conversions
+  - Preserving exact precision with BigDecimal
+  - Managing precision, scale, and rounding rules
+  - Exact decimal numbers vs. floating-point numbers
+  - Reading and writing Unicode strings and national character types
+  - Distinguishing character length from column byte size
+  - Handling whitespace padding, truncation, and conversion warnings
+  - Evaluating collation impact on string comparisons and sorting
+  - Preserving string identifiers with leading zeros
+- level1: Date, Time, and Time Zones
+  level2:
+  - Distinguishing calendar dates, times of day, and timeline instants
+  - Mapping DATE, TIME, and TIMESTAMP according to data semantics
+  - Using LocalDate, LocalTime, and LocalDateTime with JDBC
+  - Using OffsetTime and OffsetDateTime when driver support is available
+  - Distinguishing Instant from timezone-less date-time types
+  - Working with legacy java.sql.Date, Time, and Timestamp
+  - Impact of JVM, connection session, and database server time zones
+  - Handling conversions via Calendar for legacy API compatibility
+  - Checking fractional-second precision and rounding loss
+  - Testing daylight saving time transitions and day boundaries
+  - Establishing consistent storage and querying conventions for time data
+- level1: Result Mapping
+  level2:
+  - Separating ResultSet extraction from SQL execution logic
+  - Mapping a row to an immutable object or Java record
+  - Mapping result rows into domain objects
+  - Handling nullable columns and optional properties
+  - Mapping join results when child records are absent
+  - Aggregating multiple rows into one-to-many relationships
+  - Avoiding duplicate parent instances from JOIN row multiplication
+  - Reading aggregated projections that do not match base table schemas
+  - Detecting mismatches between Java models and query schemas
+  - Designing informative mapping errors without leaking sensitive data
+  - Comparing manual mapping vs. metadata-driven mapping
+- level1: CRUD and Generated Keys
+  level2:
+  - Designing create, read, update, and delete operations with JDBC
+  - Checking affected row counts to verify business preconditions
+  - Full-row updates vs. partial updates
+  - Using RETURN_GENERATED_KEYS on record insertion
+  - Retrieving generated keys via getGeneratedKeys
+  - Requesting specific key columns and verifying driver support
+  - Handling composite keys and application-generated keys
+  - Saving parent-child records using generated keys in one transaction
+  - Generated-key APIs vs. vendor-specific RETURNING clauses
+  - Designing conditional updates using record versions
+  - Physical deletes vs. soft deletes and query implications
+- level1: Basic Transactions
+  level2:
+  - Transaction boundaries and the single-Connection requirement
+  - Distinguishing autoCommit mode from application-managed transactions
+  - Starting a unit of work by setting autoCommit appropriately
+  - Committing changes with commit
+  - Rolling back changes with rollback
+  - Designing error handling blocks that preserve the primary exception
+  - Handling rollback failures after business or SQL exceptions
+  - Restoring Connection state before returning or closing it
+  - Coordinating multiple statements as a single atomic unit
+  - Handling read-only transactions and limits of the readOnly hint
+  - Distinguishing confirmed commit, failed commit, and uncertain outcomes
+  - Keeping transactions short to reduce connection and lock hold times
+- level1: Advanced Transactions
+  level2:
+  - Creating named and unnamed savepoints
+  - Rolling back to a savepoint and tracking surviving changes
+  - Releasing savepoints and verifying driver support
+  - Distinguishing savepoints from true nested transactions
+  - Designing transaction ownership across multiple collaborating DAOs
+  - Passing Connection explicitly through a transaction context
+  - Handling transaction state after a failed SQL statement
+  - Evaluating DDL and vendor-specific effects on transaction boundaries
+  - Single-connection transactions vs. multi-datasource changes
+  - Roles of XADataSource, XAConnection, and transaction coordinators
+  - Handling external side effects with appropriate consistency patterns
+- level1: Isolation and Locking
+  level2:
+  - Dirty reads, non-repeatable reads, and phantom reads
+  - Reading and setting isolation levels via Connection
+  - Checking isolation levels supported by the driver and DBMS
+  - Distinguishing standard isolation names from actual DBMS behavior
+  - Identifying lost updates in read-modify-write flows
+  - Optimistic concurrency control with version columns
+  - Pessimistic locking using DBMS-appropriate SQL
+  - Database locks vs. JVM synchronization locks
+  - Detecting deadlocks and transaction serialization failures
+  - Designing consistent update ordering to reduce lock contention
+  - Retrying entire transactions when safety preconditions hold
+  - Verifying isolation guarantees with multiple independent connections
+- level1: Errors and Warnings
+  level2:
+  - Reading exception messages, SQLState, and vendor error codes
+  - Traversing SQLException chains with getNextException
+  - Distinguishing root causes from cleanup failures
+  - Classifying connection, syntax, constraint, and conversion errors
+  - Transient errors vs. non-transient errors vs. broken connections
+  - Handling SQLTimeoutException and SQLFeatureNotSupportedException
+  - Handling BatchUpdateException and per-statement update counts
+  - Reading SQLWarning on Connection, Statement, and ResultSet
+  - Capturing SQL context and parameter types without logging secrets
+  - Translating SQLException into data access layer exceptions
+  - Designing retry policies based on transaction state and idempotence
+- level1: Batch Processing
+  level2:
+  - When to group multiple statements into a batch
+  - Queueing SQL statements with Statement.addBatch
+  - Queueing parameter sets with PreparedStatement.addBatch
+  - Executing batches and managing clearBatch
+  - Interpreting update counts and special status constants
+  - Handling partial execution when a batch command fails
+  - Combining batch execution with commit and rollback
+  - Choosing batch sizes based on memory and driver limits
+  - Reusing parameter setters without corrupting per-row data
+  - Combining batches with generated keys and checking portability
+  - Using large update count batch APIs
+  - JDBC batches vs. DBMS-native bulk load mechanisms
+- level1: Stored Procedures
+  level2:
+  - Role of CallableStatement
+  - JDBC escape syntax for calling procedures and functions
+  - Setting IN parameters and registering OUT parameters
+  - Handling INOUT parameters and return values
+  - Choosing SQL types when registering output parameters
+  - Reading multiple ResultSets and update counts from procedures
+  - Working with returned ref cursors when supported by the driver
+  - Positional parameters vs. named parameters
+  - Integrating stored procedures with application-managed transactions
+  - Evaluating side effects and internal transactions inside procedures
+  - Assessing portability and maintenance trade-offs of stored procedures
+- level1: Metadata
+  level2:
+  - Discovering database capabilities with DatabaseMetaData
+  - Querying catalogs, schemas, tables, and columns within scope
+  - Inspecting primary keys, foreign keys, and indexes
+  - Reading supported data types and published DBMS limits
+  - Checking support for transactions, batching, and generated keys
+  - Checking ResultSet type, concurrency, and holdability support
+  - Reading column labels and types via ResultSetMetaData
+  - Distinguishing base column names, aliases, and result positions
+  - Using ParameterMetaData and understanding driver limitations
+  - Handling search patterns and escape characters in metadata queries
+  - Avoiding brittle runtime assumptions based solely on metadata
+- level1: Large Objects (LOBs)
+  level2:
+  - Distinguishing byte arrays, binary streams, and BLOBs
+  - Distinguishing Strings, character streams, CLOBs, and NCLOBs
+  - Binding large data using input streams
+  - Streaming large values without loading them fully into memory
+  - Handling known vs. unknown stream lengths
+  - Managing LOB locator lifetimes and associated connections
+  - Releasing LOB resources with free when appropriate
+  - Handling mid-stream failures during data transfer
+  - Checking size limits and character encoding conversions
+  - Coordinating LOB operations with transactions and connection hold times
+  - Evaluating in-database storage vs. external object storage with references
+- level1: Advanced SQL Types
+  level2:
+  - Working with SQL Array and Java arrays
+  - Reading and writing SQLXML and managing its resources
+  - Working with Struct and structured database types
+  - Roles of SQLData, SQLInput, and SQLOutput
+  - Custom type mapping via the Connection type map
+  - Understanding Ref and RowId where supported by the DBMS
+  - Handling UUID, JSON, and vendor types via driver mechanisms
+  - Distinguishing standard JDBC types from driver-specific classes
+  - Checking support before using nested structures or custom types
+  - Designing adapter layers to isolate vendor type dependencies
+- level1: Advanced ResultSet
+  level2:
+  - Forward-only cursors vs. scrollable cursors
+  - Requesting ResultSet type and concurrency on Statement creation
+  - Navigating to first, last, previous, and absolute row positions
+  - Scroll-sensitive vs. scroll-insensitive result sets
+  - Evaluating memory cost and portability of scrollable cursors
+  - Updating rows through an updatable ResultSet
+  - Inserting, deleting, and refreshing rows via the ResultSet API
+  - Checking preconditions for a ResultSet to be updatable
+  - ResultSet updates vs. explicit SQL UPDATE statements
+  - Managing ResultSet lifetime across commits with holdability
+  - Verifying requested ResultSet settings against granted capabilities
+- level1: Disconnected RowSets
+  level2:
+  - Connected ResultSets vs. disconnected row data
+  - Roles of RowSet and RowSetProvider
+  - Using JdbcRowSet for connected rowset workflows
+  - Using CachedRowSet for offline data manipulation
+  - Handling changes and conflicts when synchronizing back to the database
+  - Roles of FilteredRowSet and JoinRowSet
+  - Role of WebRowSet for XML representation
+  - Evaluating memory overhead and limits of disconnected RowSets
+  - Choosing between RowSet and mapping directly to application objects
+- level1: Connection Pooling
+  level2:
+  - Why opening a new connection per operation is expensive
+  - Borrow, use, logical close, and reuse lifecycle
+  - JDBC connection pools vs. application-supplied DataSources
+  - Sizing a connection pool to database capacity
+  - Connection borrow timeout vs. physical connect timeout
+  - Health validation and evicting broken connections
+  - Managing max lifetime, idle timeout, and keepalive checks
+  - Resetting transaction and session state before reuse
+  - Detecting connection leaks and overly long borrows
+  - Managing PreparedStatement caches and resource bounds
+  - Coordinating Java 21 virtual threads with physical pool limits
+  - Shutting down connection pools gracefully on application exit
+- level1: Timeouts and Cancellation
+  level2:
+  - Distinguishing connect, pool borrow, query, and network timeouts
+  - Configuring DataSource login timeouts appropriately
+  - Setting query timeouts on Statement
+  - Setting network timeouts on Connection
+  - Cancelling statements with Statement.cancel and checking support
+  - Java thread interruption vs. JDBC operation cancellation
+  - Determining Connection and transaction state after a timeout
+  - Handling hung or unusable connections
+  - Propagating request deadlines to individual database operations
+  - Retrying after timeouts when write outcomes are unknown
+  - Testing timeout behavior against real drivers and environments
+- level1: Large-Scale Queries
+  level2:
+  - Distinguishing pagination, row limits, and chunked streaming
+  - Offset-based pagination vs. keyset pagination
+  - Designing deterministic ORDER BY clauses with unique tie-breakers
+  - Streaming result sets and meeting driver-specific prerequisites
+  - Tuning fetchSize for data characteristics and network latency
+  - Holding connections and transactions open during result consumption
+  - Handling slow consumers and backpressure
+  - Avoiding loading entire ResultSets into large in-memory lists
+  - Handling concurrent data mutations during multi-page reads
+  - Cancelling reads and closing resources when callers stop early
+  - Reconciling extracted chunks across multi-part reads
+- level1: Performance
+  level2:
+  - Measuring connection borrow, execution, and result mapping times
+  - Isolating SQL, network, driver, and Java bottlenecks
+  - Reducing network round-trips with targeted queries and batching
+  - Selecting only required columns instead of unused data
+  - Eliminating N+1 query patterns in DAOs
+  - Evaluating database indexes and execution plans
+  - Statement reuse vs. database execution plan caching
+  - Understanding how parameter types affect query plans
+  - Measuring mapping, type conversion, and object allocation costs
+  - Limiting transaction and connection hold durations
+  - Benchmarking with representative data instead of toy or mocked databases
+- level1: Access Security
+  level2:
+  - Preventing SQL injection with parameterized values
+  - Validating table names, column names, and sort directions via allowlists
+  - Designing least-privilege database roles and permissions
+  - Managing passwords and credentials outside source code
+  - Securing transport channels and verifying database server identity
+  - Preventing sensitive data leaks in SQL logs and parameters
+  - Isolating schemas or datasources by user or tenant scope
+  - Enforcing authorization predicates consistently in queries
+  - Enforcing query timeouts, row limits, and resource quotas
+  - Evaluating risks of dynamic SQL and privileged stored procedures
+  - Validating JDBC URLs and connection properties from untrusted sources
+- level1: Testing JDBC
+  level2:
+  - Distinguishing mapping unit tests from driver integration tests
+  - Provisioning test databases with deterministic schemas
+  - Managing test fixtures and isolation between test cases
+  - Testing CRUD, generated keys, and affected row counts
+  - Testing NULLs, Unicode text, decimals, and date-time values
+  - Testing commit, rollback, and savepoint behavior
+  - Testing isolation and concurrency conflicts with multiple Connections
+  - Testing batch failures and partial updates
+  - Testing timeouts, cancellation, and dropped connections
+  - Testing for resource leaks on failure paths
+  - Using real containerized databases for integration tests
+  - Evaluating differences between embedded databases and target DBMS
+  - Running compatibility tests when upgrading drivers or DBMS versions
+- level1: DAO and Repository Design
+  level2:
+  - Distinguishing DAOs, Repositories, and service layers
+  - Designing contracts for single, collection, and missing results
+  - Separating SQL definitions, parameter binding, and result mapping
+  - Designing Connection ownership and transaction boundaries
+  - Coordinating multiple DAOs within a single business operation
+  - Representing not-found, duplicate-key, and update-conflict errors
+  - Never returning live ResultSets or disconnected streams from DAOs
+  - Designing structured dynamic queries with explicit parameters
+  - Isolating vendor-specific SQL dialects
+  - Keeping business rules separate from JDBC resource management
+  - Writing contract test suites for data access implementations
+- level1: Spring Integration
+  level2:
+  - Role of Spring JDBC on top of the standard JDBC API
+  - Using Spring-configured DataSources
+  - Executing queries and mapping rows with JdbcTemplate
+  - Named parameter queries with NamedParameterJdbcTemplate
+  - Manual connection handling vs. Spring transaction-bound connections
+  - Role of DataSourceUtils for low-level JDBC access
+  - Integrating JDBC DAOs with Spring-managed transactions
+  - Translating SQLException into Spring's DataAccessException hierarchy
+  - Avoiding manual commits or closing framework-managed connections
+  - Choosing between plain JDBC and Spring JDBC abstractions
+- level1: Observability and Operations
+  level2:
+  - Monitoring active, idle, and waiting pool connections
+  - Tracking query latency distributions and execution times
+  - Correlating requests, transactions, and SQL operations
+  - Logging SQL and parameters under data privacy policies
+  - Detecting slow queries and long-running lock-holding transactions
+  - Monitoring timeouts, deadlocks, and connection errors
+  - Distinguishing pool exhaustion from database unavailability
+  - Collecting SQLWarnings and error codes for incident investigation
+  - Diagnosing resource leaks without excessive runtime overhead
+  - Verifying recovery behavior after database restarts
+- level1: Multi-DBMS Portability
+  level2:
+  - JDBC API portability vs. SQL dialect portability
+  - Checking identifier rules, case sensitivity, and schema behavior
+  - Comparing boolean, numeric, text, and temporal data types
+  - Comparing generated keys, sequences, and RETURNING syntax
+  - Comparing pagination, upsert, and pessimistic locking syntax
+  - Comparing NULL, empty string, and string comparison semantics
+  - Checking isolation level behavior and DDL transactionality
+  - Checking driver differences in fetchSize, batching, and multi-results
+  - Building a capability matrix across drivers and target databases
+  - Running contract test suites before migrating database engines
+- level1: Capstone Labs
+  level2:
+  - Building a customer DAO with plain JDBC
+  - Implementing CRUD with parameterized queries and generated keys
+  - Mapping orders and line items from JOIN query results
+  - Transferring funds between two accounts in a single transaction
+  - Reproducing lost updates and applying optimistic version control
+  - Importing batch data with an explicit rollback policy
+  - Streaming large lists incrementally without leaking connections
+  - Writing and reading large documents via streams
+  - Calling stored procedures with IN, OUT, and multiple result sets
+  - Simulating query timeouts and ambiguous commit outcomes
+  - Configuring a connection pool and diagnosing pool exhaustion
+  - Integrating the DAO into a Spring application with proper transaction boundaries
+  - Verifying correctness, security, and performance with automated tests

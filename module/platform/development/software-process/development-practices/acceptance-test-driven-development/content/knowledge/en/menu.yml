@@ -1,0 +1,313 @@
+menu:
+- level1: Overview
+  level2:
+  - What Acceptance Test-Driven Development (ATDD) Is
+  - Why Aligning on Expected Behavior Before Coding Matters
+  - Roles of Conversation, Examples, and Tests in ATDD
+  - Business Goals, Rules, Acceptance Criteria, and Observable Outcomes
+  - Acceptance Tests as User-Perspective Requirements
+  - Building the Right Thing vs. Verifying Written Code
+  - Expected Benefits and Prerequisites for ATDD Value
+  - Limits of Finite Examples and Complementary Testing Techniques
+  - Prerequisites and ATDD Practice Roadmap
+- level1: Related Practices
+  level2:
+  - Comparing ATDD with Test-Driven Development (TDD)
+  - Relationship and Overlap Between ATDD and BDD
+  - Relationship Between ATDD and Specification by Example
+  - Acceptance Tests vs. Unit, Integration, and System Tests
+  - Test-First Specifications vs. Post-Implementation Test Automation
+  - ATDD vs. User Acceptance Testing (UAT)
+  - Separating ATDD Practice from Specific Frameworks or Tools
+  - Why ATDD Does Not Require Driving Every Test Through the UI
+- level1: The ATDD Cycle
+  level2:
+  - Discussing Needs and Behavior Before Implementation
+  - Clarifying Rules with Representative Examples and Open Questions
+  - Distilling Agreed Examples into Executable Specifications
+  - Deciding Which Checks to Automate and When
+  - Implementing Features Against Agreed Criteria and Tests
+  - Running Tests, Gathering Feedback, and Adjusting Design
+  - Demonstrating Outcomes to Confirm Shared Understanding with Stakeholders
+  - Updating Specifications and Tests as Behavior Evolves
+  - Applying the Cycle Incrementally Rather Than Specifying Upfront
+- level1: Roles and Collaboration
+  level2:
+  - Business, Development, and Testing Perspectives in Three Amigos
+  - Responsibilities of Business Representatives and Domain Experts
+  - Developer Responsibilities for Feasibility and Testability
+  - Tester Responsibilities for Exploring Risks and Missing Cases
+  - Roles of Business Analysts and Product Owners
+  - Three Perspectives vs. Requiring Exactly Three Attendees
+  - Preparing, Facilitating, and Timeboxing Refinement Workshops
+  - Resolving Ambiguity and Misunderstandings with Concrete Examples
+  - Assigning Owners and Decision-Makers to Open Questions
+  - Remote Collaboration and Maintaining a Ubiquitous Language
+- level1: Requirements Discovery
+  level2:
+  - Starting from the Problem, Users, and Business Outcomes
+  - Defining Feature Scope and Explicit Non-Goals
+  - Extracting Business Rules from User Stories and Descriptions
+  - Using Example Mapping to Structure Rules, Examples, and Questions
+  - Agreed Rules vs. Unvalidated Assumptions
+  - Surfacing Gaps and Contradictions While Discussing Examples
+  - Splitting Oversized Stories by Rules and User Value
+  - Reconciling Terms, Data, and States Interpreted Differently
+  - Concluding Discovery with Clear Scope, Examples, and Open Items
+  - Recognizing When to Spike Instead of Writing Tests Immediately
+- level1: Acceptance Criteria
+  level2:
+  - What Acceptance Criteria Are and How They Relate to Requirements
+  - Feature Acceptance Criteria vs. Team Definition of Done
+  - Writing Criteria Around Observable Behavior, Not Implementation
+  - General Rules vs. Illustrative Examples vs. Test Cases
+  - Specifying Preconditions, Actions, and Expected Outcomes
+  - Clarifying Criteria for Happy Paths, Rejections, and Edge Cases
+  - Turning Vague Words Like Fast or Valid into Testable Conditions
+  - Defining Expected Outcomes When Multiple Rules Interact
+  - Documenting Exceptions, Precedence, and Scope Boundaries
+  - Reviewing Consistency and Verifiability Before Implementation
+- level1: Selecting Examples
+  level2:
+  - Choosing Examples That Illustrate Rules Clearly for Stakeholders
+  - Picking Examples for Normal, Exception, and Rejection Paths
+  - Selecting Values Just Below, At, and Above Business Thresholds
+  - Using Equivalence Partitioning to Avoid Redundant Examples
+  - Choosing Examples That Expose Rule Conflicts or Gaps
+  - Key Discussion Examples vs. Expanded Regression Datasets
+  - Using Minimal, Readable Data Sufficient to Prove Behavior
+  - Deriving Expected Outcomes from Agreed Business Rules
+  - Avoiding Circular Oracles That Reuse the Implementation Logic
+  - Limits of Representative Examples and Risk-Based Follow-Up Tests
+- level1: Tables and Business Rules
+  level2:
+  - Expressing Condition Combinations with Decision Tables
+  - Defining Condition, Action, and Expected Outcome Columns
+  - Clarifying Rule Precedence When Conditions Overlap
+  - Identifying Missing or Impossible Combinations
+  - Expressing Calculations, Fees, or Discounts with Example Tables
+  - Using State Transition Tables for History-Dependent Behavior
+  - Specification Tables vs. Rule-Free Data Dumps
+  - Condensing Tables While Preserving Essential Business Distinctions
+- level1: Scenario Design
+  level2:
+  - Focusing Each Acceptance Scenario on One Clear Behavior
+  - Structuring Context, Event, and Outcome with Given-When-Then
+  - Naming Scenarios After Business Rules or Outcomes
+  - Keeping Scenarios Declarative Rather Than Imperative UI Clicks
+  - Separating Setup Preconditions from the Action Under Test
+  - Asserting Business-Meaningful Outputs and Observable Effects
+  - Specifying Prohibited Outcomes in Rejection Scenarios
+  - Designing Independent, Isolated, Repeatable Scenarios
+  - Splitting Long Journeys into Focused Scenarios with Necessary Context
+  - Choosing Prose or Tables When Given-When-Then Is Not Clearest
+- level1: Gherkin
+  level2:
+  - Role of Gherkin for Structured Plain-Text Specifications
+  - Organizing Feature, Rule, and Scenario by Capability and Rule
+  - Semantics of Given, When, Then, And, and But
+  - Reusing Context with Background Without Hiding Key Preconditions
+  - Parameterizing Scenarios with Scenario Outline and Examples
+  - Representing Structured Inputs with Data Tables
+  - Representing Multi-Line Payloads with Doc Strings
+  - Categorizing Scenarios with Purposeful Tags
+  - Choosing Language and Terminology Accessible to Reviewers
+  - Valid Gherkin Syntax vs. Valuable Specifications and Real ATDD
+- level1: Specification Review
+  level2:
+  - Verifying Examples Match Business Rules and Goals
+  - Reviewing Terminology Alignment Across Business, Dev, and QA
+  - Detecting Missing, Ambiguous, or Contradictory Expected Outcomes
+  - Checking Scenario Independence and Implicit State Assumptions
+  - Removing UI, Database, or Algorithmic Details from Behavioral Specs
+  - Deciding Which Open Questions Must Be Resolved Before Coding
+  - Capturing Agreement Without Heavyweight Sign-Off Gates
+  - Incorporating New Findings Discovered During Implementation
+- level1: Test-First Development
+  level2:
+  - Translating Agreed Examples into Manual or Automated Checks
+  - Writing an Acceptance Test for a Small Slice Before Coding It
+  - Running and Confirming the Expected Failure Reason First
+  - Distinguishing Missing Behavior from Test Harness or Syntax Errors
+  - Implementing Just Enough Functionality to Satisfy the Contract
+  - Nesting Inner TDD Unit Loops Inside the Outer ATDD Loop
+  - Refactoring Design While Keeping Acceptance Behavior Green
+  - Re-Running Related Scenarios and Regression Suites
+  - Discussing Edge Discoveries with Stakeholders Instead of Bending Assertions
+  - Demonstrating Passing Results, Gathering Feedback, and Closing Scope
+- level1: Automation Architecture
+  level2:
+  - Separating Business Specification, Test Driver, and System Interface
+  - Choosing Domain, API, or UI Execution Layers by Goal
+  - Acceptance Intent vs. Technical Execution Layer
+  - Designing Glue Code and Fixtures Decoupled from Implementation
+  - Mapping Gherkin Steps to Step Definitions
+  - Structuring Arrange, Act, Assert, and Teardown Phases
+  - Reusing Domain Actions Without Cryptic Generic Step Chains
+  - Test Helpers vs. Duplicating Business Logic in Test Code
+  - Designing Testable Seams and Entry Points Aligned with Architecture
+  - Keeping UI-Level Acceptance Tests Proportional to UI Risk
+  - Ensuring Assertions Actually Verify Outcomes and Fail on Bugs
+  - Separating Business-Readable Reports from Diagnostic Stack Traces
+- level1: Tool Selection
+  level2:
+  - Choosing Spec Formats Based on Stakeholder Readability
+  - Comparing Table-Based, Scenario-Text, and Code-First Tools
+  - Roles of Cucumber, FitNesse, and Robot Framework in ATDD
+  - Evaluating Domain, API, and UI Integration Support
+  - Evaluating Data Management, Filtering, and CI Integration
+  - Evaluating Reporting, Traceability, and Living Doc Publishing
+  - Weighing Team Skills, Maintenance Cost, and Scalability
+  - Piloting a Tool on One Business Rule Before Broad Adoption
+  - Tool Switching vs. Improving Collaboration and Spec Quality
+- level1: Test Data and Environments
+  level2:
+  - Crafting Test Data That Highlights the Rule Under Test
+  - Establishing Explicit and Minimal Initial State
+  - Using Readable Test Data Builders and Fixtures
+  - Managing IDs, Money, Rounding, Dates, and Time Zones
+  - Isolating Data So Scenarios Are Order-Independent
+  - Resetting or Cleaning Up Data After Both Passes and Failures
+  - Maintaining Versioned, Reproducible Test Environments
+  - Synthetic Data vs. Anonymized Production-Derived Data
+  - Keeping Secrets and Sensitive Data Out of Specs and Reports
+  - Running Scenarios in Parallel Once Data and Resources Are Isolated
+  - Assessing How Representative the Test Environment Is
+- level1: Dependencies and Integration
+  level2:
+  - Defining Which Systems and Interfaces Are Inside Test Scope
+  - Choosing Real Systems, Sandboxes, or Test Doubles
+  - Stubs, Fakes, and Mocks in Acceptance Testing
+  - Placing Doubles at External Boundaries and Asserting Business Outcomes
+  - Risk of Testing Mock Assumptions Instead of Real Integration
+  - Complementing with Contract and Integration Tests at Boundaries
+  - Testing External Outages, Timeouts, and Invalid Responses
+  - 'Verifying Side Effects: Persistence, Notifications, and Events'
+  - Managing Dependency Versions and Cross-Team Contract Changes
+- level1: Asynchrony and Time
+  level2:
+  - Specifying Completion Conditions for Asynchronous Workflows
+  - Request Acknowledgment vs. Final Outcome Completion
+  - Asserting Eventual Consistency Within an Allowed Window
+  - Bounded Condition Polling Instead of Fixed Sleep Delays
+  - Controlling Clocks for Expiration and Scheduled Rules
+  - Testing Duplicate Delivery and Business Idempotency
+  - Testing Late, Out-of-Order, and Retried Events
+  - Setting Timeouts and Observability Hooks to Prevent Flakiness
+- level1: Quality Attributes
+  level2:
+  - Capturing Relevant Quality Requirements in Acceptance Criteria
+  - Expressing Response-Time Bounds with Explicit Load Conditions
+  - Specifying Authentication and Authorization Rules as Testable Cases
+  - Testing Data Protection and Information Disclosure Limits
+  - Defining Acceptance Criteria for Accessibility and Usability
+  - Illustrating Failure and Recovery Behavior with Business Examples
+  - Representative Acceptance Checks vs. Deep Performance/Security Audits
+  - Combining Automated Checks with Exploratory or Specialist Reviews
+  - Recognizing Qualities That Single Scenarios Cannot Fully Prove
+- level1: CI/CD Integration
+  level2:
+  - Keeping Specifications and Automation Code Under Version Control
+  - Curating Fast-Feedback vs. Pre-Release Acceptance Suites
+  - Running Acceptance Tests in Continuous Integration Pipelines
+  - Filtering Scenarios by Purpose Instead of Ad-Hoc Skipping
+  - Provisioning Environments and Seed Data Automatically
+  - Managing Environment Configs and Secrets Outside Specifications
+  - Collecting Test Results, Artifacts, and Traces per Run
+  - Linking Test Outcomes to Exact Feature Versions and Environments
+  - Placing Release Gates Based on Risk and Suite Reliability
+  - Coordinating Automated Suites, Demos, and Release Decisions
+- level1: Failure Diagnosis
+  level2:
+  - 'Classifying Failures: Product Bug, Spec, Automation, Data, or Env'
+  - Inspecting Diffs Between Expected and Actual Outcomes
+  - Writing Failure Messages Tied to Violated Business Rules
+  - Distinguishing Intentional Behavior Changes from Regressions
+  - Capturing Logs, State, and Evidence to Reproduce Failures
+  - Investigating Flaky Tests Across Data, Timing, and Dependencies
+  - Limiting Auto-Retries So Flaky Defects Are Not Masked
+  - Quarantining Broken Tests with Owners and Fix Deadlines
+  - Auditing False Greens from Missing Assertions or Skipped Scenarios
+- level1: Living Documentation
+  level2:
+  - What Living Documentation Is and How It Connects to ATDD
+  - Organizing Specifications by Business Capabilities and Rules
+  - Maintaining Consistent Terminology Across Specs, Examples, and Reports
+  - Linking Requirements, Criteria, Scenarios, and Execution Results
+  - Separating Current System Behavior from Future Backlog Plans
+  - Publishing Readable Reports for Business and Engineering Teams
+  - Displaying Build Version, Run Timestamp, and Target Environment
+  - Limits of Green Reports When Examples or Assertions Are Incomplete
+  - Using Living Documentation for Knowledge Transfer and Onboarding
+- level1: Evolution and Maintenance
+  level2:
+  - Updating Rules and Examples Before Changing Product Behavior
+  - Analyzing Impact of Requirement Changes on Existing Scenarios
+  - Business Changes vs. Behavior-Preserving Technical Refactorings
+  - Refactoring Specs, Step Definitions, and Fixtures to Reduce Duplication
+  - Keeping Scenario Language Stable When Technical Interfaces Change
+  - Retiring or Archiving Scenarios When Business Rules Expire
+  - Managing Effective Dates and Multiple Active Rule Versions
+  - Curating a High-Value Regression Suite Instead of Mere Test Count
+  - Monitoring Maintenance Cost and Paying Down Automation Debt
+- level1: Workflow Integration
+  level2:
+  - Embedding ATDD Conversations into Backlog Refinement and Splitting
+  - Planning Business Analysis, Implementation, and Automation Together
+  - Using Clear Criteria as Part of the Definition of Ready
+  - Combining Passing Tests, Stakeholder Feedback, and Definition of Done
+  - Aligning Three Amigos Workshops with Sprint Reviews and Demos
+  - Aligning Shared Rules Across Multiple Teams or Systems
+  - Clarifying Decision Authority When Stakeholder Needs Conflict
+  - Keeping Shared Ownership Instead of Handing Specs Off to QA Alone
+  - Applying ATDD to Legacy Changes with Incomplete Domain Knowledge
+- level1: Adopting ATDD
+  level2:
+  - 'Diagnosing Current Pain: Misunderstandings, Rework, and Late Feedback'
+  - Selecting a High-Value, Manageable Pilot Feature
+  - Starting with Conversations and Examples Before Tooling Investments
+  - Coaching Teams to Write Clear Criteria, Examples, and Assertions
+  - Establishing Spec Organization and Maintenance Ownership
+  - Adding Automation Incrementally by Run Frequency and Cost
+  - Gathering Stakeholder Feedback on Spec Readability and Value
+  - Scaling Based on Measured Outcomes and Refining Collaboration
+  - Knowing When to Use Exploratory Testing or Spikes Instead of More Specs
+- level1: Common Pitfalls
+  level2:
+  - Writing Tests After Implementation and Calling It ATDD
+  - Having One Person Write All Criteria Without Multi-Role Input
+  - Confusing Acceptance Criteria with UI Click Scripts
+  - Writing Only Happy Paths and Ignoring Rejections or Edge Cases
+  - Using Gherkin as a Macro Recorder Instead of Behavioral Specs
+  - Equating ATDD with Cucumber or Full Browser Automation
+  - Adding Redundant Examples While Missing Key Business Variations
+  - Copying Production Logic into Expected-Outcome Calculations
+  - Tweaking Assertions to Pass Without Confirming Business Changes
+  - Assuming All-Green Acceptance Tests Mean Zero Bugs or Auto-Release
+  - Over-Specifying Upfront and Delaying Development Feedback
+  - Maintaining Slow, Flaky Suites That Stakeholders Never Read
+- level1: Measuring Effectiveness
+  level2:
+  - Tracking Reductions in Rework and Requirement Misunderstandings
+  - Measuring Time from Open Question to Behavioral Agreement
+  - Monitoring Feedback Speed and Automated Suite Reliability
+  - Evaluating Rule Coverage Rather Than Raw Scenario Counts
+  - Tracking Escaped Business Defects and Missing Examples
+  - Assessing Stakeholder Engagement and Spec Readability
+  - Weighing Authoring, Execution, and Maintenance Cost Against Feedback Value
+  - Separating ATDD Impact from Tooling or Organizational Changes
+  - Using Metrics to Tune Specification Scope and Automation Depth
+- level1: Capstone Practice
+  level2:
+  - Running a Three Amigos Session for Order Fee or Discount Rules
+  - Turning Vague Requirements into Rules, Examples, and Questions via Example Mapping
+  - Building a Decision Table for Overlapping Promotion Conditions
+  - Designing Boundary Examples Below, At, and Above Business Thresholds
+  - Writing Acceptance Scenarios for Access Control and Rejected Actions
+  - Choosing Tables vs. Given-When-Then for the Same Business Rule
+  - Automating a Scenario at the Domain or API Layer and Justifying Scope
+  - Developing a Feature from Red Acceptance Test to Green
+  - Designing Data and Wait Conditions for an Asynchronous Workflow
+  - Diagnosing and Fixing an Order-Dependent or Flaky Test Suite
+  - Updating Specs and Regression Suites After a Business Rule Change
+  - Publishing Living Documentation and Defending Release Readiness with Evidence

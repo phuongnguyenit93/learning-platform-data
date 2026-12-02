@@ -1,0 +1,311 @@
+menu:
+- level1: Overview
+  level2:
+  - What a test environment is and why test outcomes depend on the environment
+  - 'Components: application, dependent services, configuration, data, and resources'
+  - Relationship among development, testing, staging, and production environments
+  - Distinguishing test environments from test frameworks, mocks, and stubs
+  - Environment scope for unit, integration, and end-to-end testing
+  - Isolation, reproducibility, and production parity
+  - Distinguishing application bugs, test data bugs, and test infrastructure failures
+  - Workflow for provisioning, readiness verification, test execution, and teardown
+  - Prerequisites in Java, JDBC, networking, and Docker
+- level1: Environment Design
+  level2:
+  - Listing application dependencies and connection contracts
+  - Defining minimum versions, configurations, and datasets per scenario
+  - Choosing embedded, local container, or remote services
+  - Choosing dedicated resources per test case, test class, or test suite
+  - Distinguishing shared environments from ephemeral disposable environments
+  - Designing startup ordering based on dependency graphs
+  - Assigning ownership for creating, managing, and cleaning up each resource
+  - Setting acceptance criteria for isolation, startup time, and cost
+  - Building a configuration contract so one test suite runs across multiple environments
+- level1: Tool Selection
+  level2:
+  - 'Tooling landscape: H2, Testcontainers, Docker Compose, and CI services'
+  - Comparing embedded databases with real databases running in containers
+  - Comparing programmatic Java container definitions with Compose service descriptors
+  - When to use service emulators versus real services
+  - Distinguishing test-environment services from HTTP stubbing and mocking tools
+  - Evaluating built-in CI services, remote environments, and ephemeral Kubernetes environments
+  - Checking operational requirements, licenses, and resources before selecting tools
+  - Selecting compatible library, container image, and Java versions
+- level1: Container Fundamentals
+  level2:
+  - Container images, containers, registries, and the Docker daemon
+  - Relationship among the Java process, Docker client, and container runtime
+  - Verifying Docker availability and daemon permissions
+  - Distinguishing container ports from host-published ports
+  - Distinguishing container networks, volumes, bind mounts, and tmpfs
+  - Tags, digests, and container image immutability
+  - Differences across Linux, Windows, WSL2, and macOS for test containers
+  - amd64 vs. arm64 architectures and risks of CPU emulation
+  - Support conditions and limits when using alternative Docker runtimes
+- level1: Getting Started with Testcontainers
+  level2:
+  - Role of Testcontainers in provisioning dependencies for Java tests
+  - Managing versions via BOM and declaring test-scoped dependencies
+  - Distinguishing core library, JUnit integration, and service modules
+  - Creating the first container with GenericContainer and DockerImageName
+  - Starting containers and retrieving connection details post-startup
+  - Connecting with a Java client and verifying minimal service behavior
+  - Managing start, stop, and resource cleanup with try-with-resources
+  - Reading test outputs and confirming resource reclamation
+  - Configuring Testcontainers for local machines and CI environments
+- level1: Container Configuration
+  level2:
+  - Declaring environment variables, startup commands, and service arguments
+  - Exposing ports with withExposedPorts without hardcoding host ports
+  - Choosing a prebuilt module versus GenericContainer for a service
+  - Using alternative images and verifying module compatibility
+  - Building custom images from a Dockerfile and managing build context
+  - Copying initial configuration into containers before startup
+  - Executing commands with execInContainer and checking exit codes
+  - Separating reusable configuration from scenario-specific data
+  - Applying resource limits and tuning container parameters safely
+- level1: Readiness and Lifecycle
+  level2:
+  - Distinguishing a running container from a service ready to accept requests
+  - Distinguishing startup check strategies from wait strategies
+  - Waiting on listening ports and limits of TCP port checks
+  - Waiting on HTTP endpoints by status, response body, and TLS
+  - Waiting on logs, Docker healthchecks, or custom service commands
+  - Combining wait conditions for multi-stage initialization services
+  - Setting appropriate startup timeouts and diagnosing timeout causes
+  - Running one-time initialization tasks with one-shot containers
+  - Coordinating dependent services with dependsOn and readiness conditions
+  - Choosing per-test, per-class, or suite-wide container lifecycles
+  - Role of Ryuk and cleanup when tests fail or are interrupted
+  - Handling partial initialization failures and tearing down in reverse order
+- level1: Networking and Connectivity
+  level2:
+  - Using getHost and getMappedPort to construct dynamic connection endpoints
+  - Distinguishing addresses for host-side Java code versus in-container apps
+  - Creating isolated networks with Network and assigning network aliases
+  - Connecting multiple containers using service names and internal ports
+  - Allowing containers to reach host services with exposeHostPorts
+  - Why localhost means different things on the host versus inside a container
+  - Handling remote Docker daemons and access addresses in CI
+  - Diagnosing DNS failures, connection refused errors, and port mapping mismatches
+  - Configuring proxies, outbound routing, and Internet access dependencies
+  - Cleaning up networks after tests and avoiding name collisions across runs
+- level1: Files and Storage
+  level2:
+  - Copying files from classpath or host with MountableFile
+  - Choosing among file copy, bind mount, volume, and tmpfs
+  - Limitations of bind mounts when the Docker daemon runs on a remote host
+  - File permissions, container user UIDs, and read-only mounts
+  - Path, line-ending, and executable-bit differences across operating systems
+  - Initializing working directories and file fixtures per test scenario
+  - Collecting output files and diagnostic artifacts before container removal
+  - Managing volume lifecycles so stale data never leaks into new runs
+- level1: Embedded Databases
+  level2:
+  - In-memory, file-based, and server-mode database topologies
+  - Initializing H2 via JDBC and distinguishing named from unnamed databases
+  - H2 connection lifecycles and the effect of DB_CLOSE_DELAY
+  - Managing schemas, init scripts, and state reset after each test
+  - H2 compatibility modes and limits when emulating other DBMSs
+  - Differences in data types, SQL dialects, identifiers, and default values
+  - Transaction, locking, and constraint differences requiring real DBMS verification
+  - Role of HSQLDB and Derby in embedded Java environments
+  - Detecting tests that pass on H2 but fail on production databases
+  - Criteria for upgrading from embedded databases to containers
+- level1: Containerized Databases
+  level2:
+  - Initializing PostgreSQLContainer and configuring database, user, and password
+  - Initializing MySQL or MariaDB matching the target DBMS
+  - Matching image versions and engine parameters to production
+  - Retrieving JDBC URLs, credentials, and constructing DataSources
+  - 'Initializing databases via JDBC URLs using jdbc:tc:'
+  - Using TC_INITSCRIPT and TC_INITFUNCTION appropriately
+  - JDBC container lifecycle on connection close and meaning of TC_DAEMON
+  - Provisioning multiple databases or schemas for isolated scenarios
+  - Configuring database time zones, encodings, and collations
+  - Preparing JDBC and R2DBC environments per application connection model
+- level1: Test Data Management
+  level2:
+  - Distinguishing schema migrations, baseline seed data, and per-test data
+  - Running Flyway or Liquibase against freshly provisioned databases
+  - Ordering migrations, data seeding, and application startup
+  - Designing minimal seed datasets with deterministic outcomes
+  - Choosing among transaction rollback, truncate, key-based delete, or database recreation
+  - Limits of rollback cleanup when apps use separate threads or HTTP calls
+  - Cleaning up tables with foreign keys, sequences, and auto-increment counters
+  - Isolating data between synchronous tests and asynchronous background jobs
+  - Anonymizing test data and avoiding uncontrolled copies of production data
+  - Ensuring seed scripts are idempotent without duplicating state
+- level1: NoSQL and Caching Services
+  level2:
+  - Provisioning MongoDB in a container and retrieving the connection string
+  - Role of replica sets when provisioning MongoDB transaction environments
+  - Isolating MongoDB databases, collections, indexes, and documents across tests
+  - Provisioning Redis in a container and configuring Java clients
+  - Isolating keys with run-specific prefixes and managing TTLs in tests
+  - Handling Redis authentication, configuration, and data cleanup
+  - Provisioning Elasticsearch or OpenSearch and waiting for query readiness
+  - Selecting versions, resource allocations, and feature scopes for NoSQL services
+- level1: Queues and Event Brokers
+  level2:
+  - Provisioning Kafka with version-compatible Testcontainers modules
+  - Retrieving bootstrap servers and distinguishing internal vs. external listeners
+  - Creating topics and isolating consumer groups per test run
+  - Provisioning RabbitMQ and retrieving AMQP connection details
+  - Pre-creating exchanges, queues, and bindings before starting the application
+  - Isolating topics, queues, subscriptions, and leftover messages
+  - Confirming brokers and consumers are ready before publishing events
+  - Cleaning up data after asynchronous consumption completes
+  - Limitations of single-node test brokers compared to production clusters
+- level1: Emulated and Local Services
+  level2:
+  - Distinguishing real services, protocol-compatible services, and emulators
+  - Provisioning LocalStack for the target AWS service scope
+  - Configuring endpoints, regions, and credentials specifically for emulators
+  - Creating buckets or queues and isolating resources per test run
+  - Provisioning MinIO for S3 compatibility and recognizing compatibility limits
+  - Provisioning Keycloak with realms, clients, and test users
+  - Using local test mail servers like Mailpit to capture outbound emails
+  - Running HTTP mock servers inside the environment without expanding into stub design
+  - Identifying features requiring supplemental verification against real services
+  - Managing versions, permissions, and usage constraints for emulators
+- level1: Docker Compose
+  level2:
+  - When a multi-service environment should be described with Compose
+  - Separating test Compose configurations from development Compose files
+  - Declaring required services, networks, volumes, and environment variables
+  - Selecting ComposeContainer per supported Testcontainers and Compose versions
+  - Distinguishing ComposeContainer from legacy DockerComposeContainer
+  - Exposing services and retrieving endpoints with getServiceHost and getServicePort
+  - Configuring wait conditions and timeouts for each Compose service
+  - Distinguishing local Compose execution from Compose running inside a container
+  - Managing build contexts, config files, and registry credentials
+  - Isolating project names, cleaning volumes, and tearing down the entire Compose stack
+- level1: JUnit 5 and Gradle
+  level2:
+  - Integrating @Testcontainers and @Container with JUnit Jupiter lifecycles
+  - Distinguishing static container fields from instance container fields
+  - Preparing test data in @BeforeEach after infrastructure is ready
+  - Avoiding mixing manual lifecycle management with JUnit extensions
+  - Designing shared container setups via base classes or custom extensions
+  - Separating infrastructure-dependent test suites with JUnit tags and Gradle tasks
+  - Managing test source sets, dependencies, and configuration resources
+  - Passing environment configuration into Gradle test worker processes
+  - Choosing explicit failure versus intentional skip when a container runtime is absent
+  - Parallel execution limitations of the Testcontainers JUnit extension
+- level1: Spring Boot Integration
+  level2:
+  - Separating application-test configs and @ActiveProfiles from production configs
+  - Registering dynamic container addresses with @DynamicPropertySource
+  - Using @ServiceConnection with spring-boot-testcontainers
+  - Choosing automatic service connections versus dynamic properties by service type
+  - Managing containers via @TestConfiguration and @Bean
+  - Distinguishing Spring-managed container lifecycles from JUnit-managed ones
+  - Configuring @DataJpaTest and controlling DataSource replacement
+  - Configuring @SpringBootTest with random HTTP ports
+  - Impact of ApplicationContext caching on container addresses and lifecycles
+  - Using @DirtiesContext deliberately and spotting prematurely stopped containers
+  - Wiring JDBC, Redis, and broker connections for the same application
+  - Distinguishing Spring Boot Docker Compose support from ComposeContainer
+- level1: Determinism
+  level2:
+  - Controlling time zones, locales, charsets, and JVM settings
+  - Injecting a Clock into the application to control time in tests
+  - Distinguishing application clocks from clocks inside external service containers
+  - Fixing seeds when generating randomized test data
+  - Provisioning isolated directories with @TempDir and cleaning up files
+  - Using dynamic ports and avoiding hardcoded resource names
+  - Restoring system properties and global state after each test scope
+  - Waiting on conditions with bounded timeouts instead of fixed sleeps
+  - Preventing test-order dependencies and leftover state from previous runs
+- level1: Parallel Isolation
+  level2:
+  - Distinguishing parallelism by test method, class, Gradle fork, and CI job
+  - Matching container isolation granularity to the parallelism level
+  - Isolating databases, schemas, keys, topics, and directories via run IDs
+  - Avoiding port collisions, container name collisions, and shared resources
+  - Managing connections and data when multiple tests share one service
+  - Synchronizing one-time startup and avoiding stopping containers still in use
+  - Distinguishing parallel container startup from parallel test execution
+  - Bounding concurrency by CPU, RAM, and target service capacity
+  - Verifying test independence by running solo, shuffling order, and repeating suites
+- level1: Fault Injection
+  level2:
+  - Scope of infrastructure fault injection and its relation to resilience testing
+  - Placing Toxiproxy between the application and dependent services
+  - Injecting network latency, bandwidth caps, and controlled disconnects
+  - Distinguishing connect timeouts, read timeouts, and environment wait timeouts
+  - Stopping or restarting services after the readiness phase
+  - Resetting proxies, connections, and state after each fault scenario
+  - Recording fault parameters to reproduce exact failure scenarios
+  - Limitations of local fault simulation compared to real distributed outages
+- level1: Resource Optimization
+  level2:
+  - Measuring image pull, container startup, data seeding, and test execution separately
+  - Balancing container restarts against data cleanup costs
+  - Sharing containers within a single run and state cleanup responsibilities
+  - Distinguishing singleton containers from cross-run reusable containers
+  - Experimental status of reusable containers and intentional opt-in conditions
+  - Cleanup, networking, and CI suitability limits of reusable containers
+  - Pre-pulling images, using registry mirrors, and controlling image caches
+  - Starting independent services in parallel within resource budgets
+  - Detecting out-of-memory conditions, disk exhaustion, and resource leaks
+- level1: CI Environments
+  level2:
+  - Verifying container runtime availability and permissions before running tests
+  - Comparing CI service containers with containers managed by Testcontainers
+  - Running tests directly on CI runner hosts
+  - 'Running tests inside containers: Docker socket mounting versus Docker-in-Docker'
+  - Mount path and network addressing differences across CI topologies
+  - Configuring GitHub Actions or GitLab CI runners for container environments
+  - Managing image pulls, private registries, and registry rate limits
+  - Separating resource namespaces across concurrent jobs and reruns
+  - Capturing logs, redacted configs, and failure reports
+  - Reclaiming resources when CI jobs are canceled or time out
+  - Managing service version matrices and reproducing CI failures locally
+- level1: Environment Security
+  level2:
+  - Separating test accounts, credentials, and endpoints from production
+  - Blocking accidental misconfiguration pointing to production services or data
+  - Granting least privilege to test service accounts
+  - Injecting secrets via configuration and redacting them from logs and reports
+  - Restricting exposed ports and preventing public access to test services
+  - Recognizing Docker socket privileges and privileged container risks
+  - Preparing test TLS certificates and isolated truststores
+  - Avoiding disabling TLS verification to mask environment config bugs
+  - Controlling image provenance, pinned versions, and sensitive data in volumes
+- level1: Observability and Diagnostics
+  level2:
+  - Capturing container logs via log consumers tagged with run IDs
+  - Analyzing logs across image pull, startup, and connection phases
+  - Diagnosing missing Docker runtimes or insufficient daemon permissions
+  - Diagnosing image pull failures, registry auth errors, and architecture mismatches
+  - Diagnosing wait strategy timeouts even when the container is running
+  - Diagnosing wrong hosts, ports, DNS resolution, and TLS configurations
+  - Diagnosing migration errors, seed data issues, and leftover state
+  - Diagnosing premature container shutdown caused by JUnit or Spring lifecycles
+  - Diagnosing flaky failures from asynchronicity, test ordering, and contention
+  - Collecting diagnostic evidence before cleanup without leaving environments dangling forever
+  - Reproducing failures using the exact same image, config, dataset, and seed
+- level1: Standardizing Environments
+  level2:
+  - Packaging environment configurations into reusable test support components
+  - Separating shared service setup from per-test business data
+  - Documenting runtime prerequisites, initialization steps, and cleanup procedures
+  - Managing image versions and auditing Testcontainers library upgrades
+  - Auditing configuration drift across local machines, CI, and production
+  - Eliminating hardcoded ports, fixed sleeps, and hidden environment dependencies
+  - Avoiding mixing long-lived dev environments with isolated test environments
+  - Verifying reproducibility on a clean machine with no cached state
+- level1: Capstone Practice
+  level2:
+  - Building a Java and PostgreSQL environment with clean data per test case
+  - Comparing H2 and PostgreSQL execution results across the same SQL test suite
+  - Setting up Spring Boot with PostgreSQL and Redis using dynamic connection configs
+  - Setting up Kafka or RabbitMQ environments with isolated messaging resources
+  - Running a multi-service application with Docker Compose and readiness verification
+  - Provisioning an object-storage emulator and verifying test endpoints
+  - Simulating network faults with Toxiproxy and recovering the environment post-test
+  - Running two test suites concurrently and proving zero data interference
+  - Running the environment in CI and reproducing a failure from archived evidence
+  - Evaluating test environments on isolation, reproducibility, and cleanup reliability

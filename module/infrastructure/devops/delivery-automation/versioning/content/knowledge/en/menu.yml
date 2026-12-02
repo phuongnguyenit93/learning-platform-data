@@ -1,0 +1,292 @@
+menu:
+- level1: Versioning Overview
+  level2:
+  - Role of Versioning in Software Development, Delivery, and Operations
+  - Distinguishing Product, API, Source, Build, Artifact, and Config Versions
+  - Commits, Git Tags, Releases, Builds, and Deployments
+  - Relationship Between Version Numbers, Compatibility Contracts, and User Expectations
+  - Establishing the Version Source of Truth and Release Authority
+  - Immutability of Released Versions and Never Reusing Identifiers
+  - Lifecycle from Code Change to Running Version per Environment
+  - Risks of Inferring Compatibility or Build Contents from Version Numbers Alone
+- level1: Versioning Schemes
+  level2:
+  - Comparing SemVer, CalVer, Incremental Build Numbers, and Commit Versions
+  - Choosing Schemes for Libraries, Applications, Services, and Internal Tools
+  - Standardizing Canonical Formats and Ecosystem Conversions
+  - SemVer Strings vs. v-Prefixes, Branch Names, and Git Tags
+  - Aligning Product Names, Package Scopes, Channels, and Version IDs
+  - Standardizing Casing, Allowed Characters, and Identifier Length
+  - Handling Legacy Versions and Migrating Schemes While Preserving History
+  - Documenting Versioning Policies Across Dev and Ops Teams
+- level1: SemVer Core
+  level2:
+  - MAJOR.MINOR.PATCH Structure and Prerequisites for Semantic Versioning
+  - Defining the Public API Before Committing to Compatibility
+  - Incrementing MAJOR for Breaking Public Contract Changes
+  - Incrementing MINOR for Backward-Compatible Features and Deprecations
+  - Incrementing PATCH for Backward-Compatible Bug Fixes
+  - Resetting MINOR and PATCH on Higher-Order Increments
+  - 0.y.z Initial Development and Graduating to Stable 1.0.0
+  - Non-Negative Integers, Separators, and No Leading Zeros
+  - Numeric Precedence Comparison vs. Lexicographic Sorting
+  - Limits of SemVer for Assessing Quality, Security, or Fitness
+- level1: Prerelease Versions
+  level2:
+  - Purpose and Syntax of Prerelease Identifiers in SemVer
+  - Designing alpha, beta, and rc Conventions by Readiness Stage
+  - Precedence of Prereleases vs. Final Releases with Matching X.Y.Z
+  - Comparing Numeric, Alphanumeric, and Unequal-Length Prerelease Fields
+  - Allowed Characters and Leading-Zero Rules for Numeric Identifiers
+  - Managing Prerelease Progression and Promoting RCs to Final Releases
+  - Distributing Prereleases via Separate Channels and Opt-In Audiences
+  - Valid SemVer Prereleases vs. Tool-Specific SNAPSHOT Labels
+- level1: Build Metadata
+  level2:
+  - Build Metadata Syntax After + and Permitted Characters
+  - Embedding Commit SHAs, Pipeline IDs, and Build Numbers
+  - Ignoring Build Metadata in SemVer Precedence Comparisons
+  - Distinguishing Two Builds That Share Equal SemVer Precedence
+  - Choosing What Goes into Version Strings vs. Manifests and Release Records
+  - Support Limits for Build Metadata Across Package Managers and Registries
+  - Preserving Traceability When Artifact Formats Strip Build Metadata
+  - Keeping Secrets, PII, and Unstable Data Out of Build Metadata
+- level1: Compatibility Contracts
+  level2:
+  - Source, Binary, Wire Protocol, Data, and Behavioral Compatibility
+  - Defining Providers, Consumers, and Stabilized Contract Boundaries
+  - Backward Compatibility vs. Forward Compatibility During Upgrades
+  - Assessing Impact of Additions, Removals, Renames, and Semantic Shifts
+  - Handling Changes to Defaults, Configs, Permissions, and Runtime Behavior
+  - Designing Deprecation Policies, Grace Windows, and Removal Timelines
+  - Maintaining Compatibility Matrices Across Interdependent Components
+  - Determining Version Bumps When a Release Bundles Mixed Changes
+  - Planning Breaking-Change Migrations and Communicating to Consumers
+- level1: Change Detection
+  level2:
+  - Categorizing Feature, Fix, Docs, Refactor, and Security Changes
+  - Detecting Breaking Changes from Contracts Rather Than Commit Prefixes Alone
+  - Evaluating Impact of Direct and Transitive Dependency Changes
+  - Detecting API Changes via Signature Diffs, Schemas, and Contract Tests
+  - Catching Behavioral Regressions Missed by Static API Diff Tools
+  - Recording Changes in PRs via Labels, Changesets, or Structured Notes
+  - Defining Reviewers and Evidence for Version Bump Decisions
+  - Resolving Discrepancies Between Automated Bump Suggestions and Team Review
+- level1: APIs and Services
+  level2:
+  - Public API Version vs. Service Deployment Version
+  - Managing Endpoint, Parameter, Status Code, and Payload Changes
+  - Compatibility Impact of New Fields, Expanded Enums, and Stricter Validation
+  - API Versioning via URL Paths, Headers, or Content Negotiation
+  - Maintaining Multiple API Versions and Sunsetting Older Generations
+  - Versioning Client SDKs Alongside Service APIs
+  - Ensuring Compatibility During Rolling Deployments with Mixed Versions
+  - Consumer-Driven Contract Testing Before Release
+- level1: Data and Messaging
+  level2:
+  - Application Version vs. Database and Event Schema Versions
+  - Classifying Schema Changes by Old/New Reader and Writer Compatibility
+  - Applying Expand, Migrate, and Contract for Safe Schema Evolution
+  - Versioning Messages, Events, and Asynchronous Contracts
+  - Enforcing Backward, Forward, and Full Compatibility in Schema Registries
+  - Handling Optional Fields, Defaults, and Unknown Fields Across Formats
+  - Coordinating Upgrade Order Across Producers, Consumers, and DB Services
+  - Rollback Limits After Non-Reversible Migrations or New Data Formats
+- level1: Dependency Versioning
+  level2:
+  - Exact Versions vs. Version Ranges vs. Floating Version Tags
+  - Interpreting Range Syntax Across Different Package Managers
+  - Caret, Tilde, Open Ranges, and Prerelease Matching in npm
+  - Managing Release, SNAPSHOT, and Dynamic Versions in Maven and Gradle
+  - Role of Lockfiles, Dependency Locking, and Checksum Verification
+  - Using BOMs, Platforms, and Constraints to Align Versions
+  - Controlling Transitive Conflicts, Unexpected Upgrades, and Version Skew
+  - Automating Dependency Update PRs and Evaluating Compatibility Pre-Merge
+  - Balancing Security Patching with Regression Tests and Reproducible Builds
+- level1: Git Tags
+  level2:
+  - Lightweight Tags vs. Annotated Tags vs. Signed Tags
+  - Designing Tag Naming for Single-Repo, Multi-Module, and Multi-Track Repos
+  - Binding Tags to Release Commits and Verifying Target Objects
+  - Creating, Listing, Inspecting, and Pushing Tags by Project Policy
+  - Git Tags vs. Platform Releases vs. Published Artifacts
+  - Protecting Tag Namespaces and Restricting Create, Delete, and Force-Push
+  - Verifying Tag Signatures and Release Signer Identities
+  - Preventing Tag Rewriting and Remediating Bad Tags Traceably
+  - Handling Shallow Clones and Missing Tags in Version-Computing Pipelines
+- level1: Release Branching
+  level2:
+  - Choosing Trunk-Based Development, Release Branches, or GitFlow
+  - Mapping Main, Pre-Release, and Maintenance Branches to Channels
+  - Maintaining Multiple Concurrent MAJOR Lines and Supported Releases
+  - Backporting Fixes via Cherry-Pick and Linking Original Commits
+  - Shipping Hotfixes When Main Has Moved Ahead to Next-Version Work
+  - Freezing Release Candidate Scope and Controlling Late Changes
+  - Preventing Version Collisions Across Branches and Concurrent Pipelines
+  - Keeping Merge History, Changelogs, and Release Commit Sets Consistent
+- level1: Artifact Versioning
+  level2:
+  - Identifying Artifacts by Coordinates, Version, and Repository
+  - Mapping Git Tags and Commits to Maven, Gradle, and npm Versions
+  - Release vs. SNAPSHOT vs. Dev Build Artifacts in Repositories
+  - Managing Classifiers, Platform Variants, and Multi-Output Releases
+  - Embedding Version Metadata into Manifests, Packages, and App Output
+  - Handling Ecosystem-Specific Normalization and Version Ordering Rules
+  - Content Identity via Checksums, Hashes, and Digests Alongside Versions
+  - Ensuring Published Artifacts Cannot Be Overwritten on Pipeline Reruns
+  - Linking Artifacts, Docs, Signatures, and Provenance in Release Records
+- level1: Container Images
+  level2:
+  - Mutable Image Tags vs. Immutable Content-Addressed Digests
+  - Designing SemVer, Commit, and Channel Tags (latest, stable, canary)
+  - Handling Invalid Build Metadata Characters (+) in Container Tags
+  - Adding OCI Image Labels for Version, Revision, Source, and Build Info
+  - Pinning Deployments by Digest and Verifying Running Images
+  - Managing Multi-Arch Image Indexes and Platform-Specific Digests
+  - Enforcing Tag Immutability, Retention, and Cleanup Policies in Registries
+  - Tracing Base Images and Impact of Rebuilding Identical App Source
+- level1: Changelogs
+  level2:
+  - Changelogs vs. Release Notes, Commit Logs, and Upgrade Guides
+  - Structuring Unreleased Sections, Versions, Dates, and Diff Links
+  - Categorizing Added, Changed, Deprecated, Removed, Fixed, and Security
+  - Documenting User Impact and Required Upgrade Actions
+  - Highlighting Breaking Changes, Migrations, and Mandatory Config Updates
+  - Linking Entries to Issues, Pull Requests, Commits, and Artifacts
+  - Maintaining Changelogs for Prereleases, Maintenance Branches, and Backports
+  - Generating Automated Changelog Drafts and Reviewing Before Publishing
+- level1: Release Policy
+  level2:
+  - Defining Scheduled, On-Demand, and Emergency Release Cadences
+  - Setting Readiness Criteria and Quality Gates per Release Channel
+  - Assigning Release Approvers, Executors, and Failure Accountability
+  - Defining Support Windows, LTS Tracks, and End-of-Life Criteria
+  - Establishing Processes for Announcements, Deprecations, and Breaking Changes
+  - Handling Defective Releases, Yanking, and Deprecation Notices
+  - Enforcing No Version Reuse Even After Yanking a Release
+  - Compiling Release Dossiers with Scope, Test Evidence, and Recovery Steps
+- level1: Automated Versioning
+  level2:
+  - Computing the Next Version from the Latest Release Baseline
+  - Applying Conventional Commits with Scopes and Breaking Change Markers
+  - Using Changesets or Structured Changelogs for Per-Package Bumps
+  - Handling Squash Merges, Reverts, Cherry-Picks, and Non-Releasing Commits
+  - Combining Automated Rules with Auditable Manual Overrides
+  - Generating Deterministic Prereleases for Branches, PRs, and RCs
+  - Handling Untagged Repos, Initial Versions, and Non-Linear History
+  - Preventing Duplicate Versions via Locking, Remote Checks, and Serialization
+  - Running Dry Runs to Preview Version, Changelog, and Artifacts
+- level1: Release Pipelines
+  level2:
+  - Designing Check, Version, Build, Test, Package, and Publish Stages
+  - PR Verification Pipelines vs. Privileged Release Pipelines
+  - 'Validating Pipeline Triggers: Tags, Branches, Schedules, and Manual Runs'
+  - Pinning Commit SHA and Version Before Building Release Artifacts
+  - Verifying Consistency Across Tag, Build Config, Manifests, and Coordinates
+  - Generating and Verifying Checksums, Signatures, and Provenance
+  - Ordering Tagging, Artifact Push, and Release Creation for Partial Failure Recovery
+  - Ensuring Idempotent Pipeline Retries Without Duplicate Versions
+  - Preventing Infinite Loops from Automated Version/Changelog Commits
+  - Archiving Release Results and Evidence for Audits and Traceability
+- level1: Release Automation Tools
+  level2:
+  - Release-PR Workflows vs. Direct-on-Merge Releases
+  - Using semantic-release for Commit Analysis, Bumping, and Publishing
+  - Using release-please to Manage Release PRs and Changelogs
+  - Using Changesets for Packages, Internal Deps, and Monorepos
+  - Integrating Versioning Workflows into Maven and Gradle for Java
+  - Connecting Release Tools to CI and Registries with Least Privilege
+  - Pinning Versions of Release Tools, Plugins, and Configs
+  - Selecting Tools by Repo Structure, Artifact Ecosystem, and Maintenance Needs
+- level1: Artifact Repositories
+  level2:
+  - Structuring Release, Snapshot, and Staging Repositories with Access Controls
+  - Publishing Packages Alongside Resolution Metadata
+  - Checking Existing Artifacts and Digests Before Skipping or Retrying
+  - Enforcing Version Immutability Policies in Artifact Repositories
+  - Managing Staging, Promotion Gates, and Official Release Channels
+  - Handling Caches, Mirrors, and Replication Lag for New Versions
+  - Configuring Retention, Archival, and Old Version Availability
+  - Yanking or Deprecating Faulty Versions While Preserving Audit Trails
+- level1: Deployment and Promotion
+  level2:
+  - Decoupling Artifact Release from Environment Deployment
+  - Build Once and Promote the Exact Same Artifact Across Environments
+  - Recording Mappings Across Version, Digest, Environment, and Deployment
+  - Versioning Manifests, Helm Charts, and Configs Independently of App Code
+  - Updating Deployed Versions via GitOps with Auditable History
+  - Canary, Blue-Green, and Rolling Updates with Compatibility Guards
+  - Controlling Feature Flags and Configs That Alter Behavior Within One Version
+  - Post-Deploy Verification Using Runtime Version, Digest, and Smoke Tests
+- level1: Version Traceability
+  level2:
+  - Linking Change Requests to Commits, Tags, Builds, Artifacts, and Deploys
+  - Generating Release Manifests and Bills of Materials for Deployments
+  - Exposing Version Endpoints and CLI Version Commands
+  - Tagging Logs, Traces, and Telemetry with Version, Revision, and Env
+  - Managing Version Labels in Metrics Without Cardinality Explosion
+  - Reconciling Declared Versions Against Live Process Digests and Commits
+  - Detecting Version Drift Across Pods, Instances, Regions, and Environments
+  - Tracing Incidents from Deployment Time Back to Source and Dependency Diffs
+  - Retaining Deployment History, Actors, and Verification Evidence for Audits
+- level1: Rollback and Hotfix
+  level2:
+  - Deployment Rollback vs. Git Revert vs. Forward Hotfix Release
+  - Evaluating Rollback Safety Across Data, Config, and Dependency Compatibility
+  - Selecting Verified Artifacts by Both Version and Digest on Rollback
+  - Branching Hotfixes from Supported Releases and Assigning Next Versions
+  - Porting Hotfixes Back to Main and Relevant Maintenance Branches
+  - Remediating Botched Releases Without Mutating Artifacts or Moving Tags
+  - Updating Changelogs, Release Status, and Advisories for Affected Users
+  - Practicing Recovery Drills and Verifying Live Versions Post-Rollback
+- level1: Monorepos and Multi-Module
+  level2:
+  - Fixed/Lockstep vs. Independent Module Versioning Strategies
+  - Determining Changed Scope and Impacted Packages in Dependency Graphs
+  - Propagating Version Bumps Across Internal and Dependent Packages
+  - Designing Per-Package Git Tag Namespaces and Changelogs
+  - Orchestrating Build Order, Package Publishing, and Release Sets
+  - Managing Product BOMs and Version Manifests Across Multi-Artifact Suites
+  - Handling Shared Changes, Private Packages, and Unreleased Modules
+  - Recovering When Only a Subset of Monorepo Packages Publishes
+- level1: Release Security
+  level2:
+  - Role-Based Access Control for Tagging, Publishing, and Approving Releases
+  - Managing Short-Lived Tokens, Workload Identities, and Pipeline Secrets
+  - Signing Tags, Artifacts, and Container Images for Origin Verification
+  - Binding SBOMs to Exact Artifact Versions and Resolved Dependencies
+  - Attaching Provenance and Attestations to Commits, Tools, and Builders
+  - Verifying Hashes, Signatures, and Provenance Policies Before Deploy
+  - Responding to Compromised Tokens, Signing Keys, or Release Accounts
+  - Shipping Security Patches and Tracking Affected Versions Under Disclosure Policy
+- level1: Testing Versioning
+  level2:
+  - Validating Version Syntax, Tag Rules, and Artifact Format Mappings
+  - Testing SemVer Precedence Including Prereleases and Build Metadata
+  - Testing MAJOR, MINOR, and PATCH Bump Decisions on Sample Changes
+  - Testing API, Binary, Schema, and Behavioral Compatibility Across Versions
+  - Checking Version Consistency Across Packages, Manifests, and Changelogs
+  - Testing Dry Runs, Concurrency, Retries, and Partial Release Failures
+  - Verifying Build Reproducibility and Digest Integrity During Promotion
+  - Testing End-to-End Traceability from Runtime Back to Artifact and Commit
+- level1: Troubleshooting
+  level2:
+  - Diagnosing Invalid Versions or Unexpected Precedence Ordering
+  - Fixing Missing Tags in CI from Shallow Clones, Permissions, or Unfetched Refs
+  - Investigating Version Mismatches Across Tags, Changelogs, and Artifacts
+  - Resolving Version Collisions from Concurrent Pipelines or Branches
+  - Fixing Prereleases Leaking into Stable Channels or Range Resolutions
+  - Investigating Identical Version Tags with Different Digests or Contents
+  - Recovering Half-Completed Releases Between Registries and Git Platforms
+  - Debugging Stale Deployments Caused by Caches, Mutable Tags, or Configs
+  - Reconstructing Traceability When Manifests, Metadata, or History Are Missing
+- level1: Capstone Practice
+  level2:
+  - Designing a SemVer Policy and Compatibility Contract for a Java Library
+  - Classifying a Change Set and Justifying the Next Version Bump
+  - Publishing an Alpha, Beta, RC, and Final Release Chain with Changelogs
+  - Building a Pipeline Releasing Java Artifacts and Container Images from One Commit
+  - Automating Version Calculation, Release Notes, and Gated Publishing
+  - Promoting Artifacts Across Environments and Proving Live Running Versions
+  - Executing Hotfix, Backport, and Rollback Drills for a Faulty Release
+  - Designing a Multi-Module Release with Manifests, Provenance, and Traceability Reports

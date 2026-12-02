@@ -1,0 +1,522 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Datadog and What Observability Problems Does It Solve
+  - Role of Datadog in Application and Infrastructure Architecture
+  - Metrics, Logs, Traces, Profiles, and Change Events
+  - Monitoring vs. Observability and Incident Investigation Workflows
+  - Relationship Between Agent, SDK, Integrations, and the SaaS Platform
+  - Data Flow from Emission to Querying and Alerting
+  - Observing Infrastructure, Services, and User Experience
+  - Boundary Between Observability and Extended Security Products
+  - Learning Path and Prerequisites in OS, Networking, JVM, and Cloud
+- level1: Organizations and Environments
+  level2:
+  - Datadog Sites, Organizations, and Selecting the Right Endpoint
+  - Data Scope Across Sites, Organizations, and Environments
+  - Structuring Accounts for Development, Staging, and Production
+  - API Keys vs. Application Keys vs. Client Tokens
+  - User Roles, Teams, and Service Accounts
+  - Checking Product Entitlements and Regional Site Availability
+  - UI Navigation, Global Search, and Time Frame Selector
+  - Preparing a Sandbox Environment and Non-Sensitive Test Data
+- level1: Datadog Agent
+  level2:
+  - Architecture of Core Agent, Trace Agent, Process Agent, and system-probe
+  - Installing the Agent on Linux, Windows, and macOS
+  - Structuring datadog.yaml, conf.d, and Integration Configs
+  - Configuring API Key, DD_SITE, and Environment Variables
+  - Managing the Agent Service and Resource Permissions
+  - Connecting via Proxy, TLS, and Intake Endpoints
+  - Reading Agent Status and Running Checks
+  - Verifying Configuration with status, configcheck, and check
+  - Version Management, Upgrades, and Fleet Automation
+- level1: First Telemetry Collection
+  level2:
+  - Setting Up a Sample Application and Agent Locally
+  - Verifying Host and System Metrics in Datadog
+  - Sending a Custom Metric with DogStatsD
+  - Collecting JSON Logs from an Application File
+  - Sending an HTTP Request Trace from a Java Application
+  - Finding the Same Service Across Metrics, Logs, and Traces
+  - Creating a Sample Dashboard and Monitor for the Data Stream
+  - Distinguishing Missing, Delayed, and Failed Telemetry Collection
+- level1: Tags and Identity
+  level2:
+  - Key-Value Tags and Their Role in Filtering, Aggregation, and RBAC
+  - Unified Service Tagging with env, service, and version
+  - Tags at Host, Container, Pod, Integration, and Application Levels
+  - Mapping Kubernetes Labels and Docker Labels to Tags
+  - Hostname, Host Aliases, and Avoiding Duplicate Hosts
+  - Identifying Service, Resource, Operation, and Deployment Version
+  - Conventions for team, region, cluster, and namespace
+  - Avoiding Tag Conflicts, Missing Tags, and Inconsistent Values
+  - Cardinality and Impact of user_id or request_id on Metrics
+- level1: Integrations
+  level2:
+  - Agent-Based, API-Based, and Cloud Integrations
+  - Enabling Integrations and Verifying Data Ingestion
+  - Structure of init_config, instances, and Service Permissions
+  - Autodiscovery and Container or Workload Configuration
+  - Collecting Prometheus/OpenMetrics via the Integration
+  - Collecting JMX Metrics with JMXFetch
+  - Integrating MySQL, PostgreSQL, Redis, Kafka, and NGINX
+  - Writing a Custom Agent Check When No Built-In Integration Fits
+  - Controlling Collection Intervals, Timeouts, and Instance Counts
+  - Evaluating Community Integrations, Versions, and Operational Ownership
+- level1: Metrics Model
+  level2:
+  - Metric Name, Data Points, Timestamps, Tags, and Time Series
+  - Submission Types vs. In-App Metric Types
+  - Gauge, Count, and Rate in Metric Measurements
+  - Agent-Side Histograms vs. Server-Side Distributions
+  - Sets, Timers, and Mapping from StatsD/DogStatsD
+  - Units, Metadata, and Metric Semantics
+  - Infrastructure, Integration, and Custom Metrics
+  - Distinguishing Missing Data, Zero Values, and Delayed Data
+  - Resolution, Retention, and Time-Based Rollups
+- level1: Custom Metrics
+  level2:
+  - Designing Metrics from Business or Operational Questions
+  - Sending Metrics via DogStatsD over UDP
+  - Using Unix Domain Sockets and Origin Detection
+  - Namespaces, Tags, Sample Rates, and Client-Side Aggregation
+  - Choosing Count, Gauge, Histogram, or Distribution Semantically
+  - Submitting Metrics via HTTP API and Aggregation Responsibilities
+  - Collecting Micrometer Metrics with DogStatsD or Datadog Registry
+  - Scraping Application OpenMetrics Endpoints
+  - Generating Metrics from Logs or Spans and Understanding Input Scope
+  - Checking Packet Drops, Full Queues, and Cardinality Costs
+- level1: Querying Metrics
+  level2:
+  - Metric Query Structure and Tag Filters
+  - Space Aggregation and Grouping by host, service, and region
+  - Time Aggregation and Rollup Selection
+  - Understanding as_count, as_rate, rate, and derivative
+  - Multi-Query Formulas and Computing Error Rates with Correct Denominators
+  - Distribution Percentiles and Limits of Averaging Percentiles
+  - Handling Interpolation, fill, default_zero, and Sparse Data
+  - Top Lists, Ranking, and Group Comparisons
+  - Timeshift, Smoothing, Anomaly, and Forecast Functions
+  - Investigating Discrepancies Between Dashboards and Monitors
+- level1: Log Collection
+  level2:
+  - Choosing Agent, Cloud Forwarder, HTTP API, or Intermediate Collector
+  - Enabling Log Collection and Configuring File Sources
+  - Assigning service, source, status, host, and Tags to Logs
+  - Collecting stdout, stderr, and Container Logs
+  - Multi-Line Aggregation and Java Stack Traces at the Source
+  - Tracking File Offsets, Log Rotation, and Truncated Files
+  - Include/Exclude Filtering and Redacting Content Before Shipping
+  - Collecting Kubernetes Logs by Workload
+  - Ingesting Logs from AWS, Azure, and Google Cloud
+  - Checking Timestamps, Encoding, and Log Event Size Limits
+- level1: Log Processing
+  level2:
+  - Lifecycle of Ingestion, Pipelines, Processors, and Indexing
+  - Pipeline Order and Filter Matching
+  - Automatic JSON Parsing and Grok for Unstructured Logs
+  - Writing, Testing, and Maintaining Grok Rules with Sample Data
+  - Standardizing Timestamps with the Date Remapper
+  - Remapping service, status, message, and trace ID
+  - Extracting Attributes, Renaming Fields, and Casting Types
+  - Enriching Logs with Lookups and Reference Tables
+  - Processing at Agent vs. Observability Pipelines vs. Datadog Intake
+  - Validating Logs Before and After Processing Without Dropping Key Fields
+- level1: Log Analysis
+  level2:
+  - Live Tail vs. Log Explorer
+  - Searching Full Text, Attributes, Tags, and Boolean Syntax
+  - Using Facets and Measures Appropriately
+  - Filtering by Time, Service, Environment, and Error Level
+  - Aggregating Logs into Timeseries, Top Lists, and Tables
+  - Detecting Recurring Log Formats with Patterns
+  - Creating Saved Views and Sharing Query Context
+  - Pivoting from Logs to Traces, Hosts, Containers, and Source Code
+  - Creating Log-Based Metrics, Dashboards, and Monitors from Queries
+  - Investigating Missing Logs Even When Sent by the Agent
+- level1: Log Storage and Retention
+  level2:
+  - Ingested vs. Indexed vs. Archived Logs
+  - Designing Indexes, Routing Order, and Retention Periods
+  - Exclusion Filters, Sampling, and Per-Index Quotas
+  - Evaluating Standard Indexing vs. Flex Logs by Workload
+  - Archiving Logs to Cloud Object Storage
+  - Querying Directly with Archive Search When Available
+  - Rehydrating Logs and Using Historical Views
+  - Permissions for Archives, Historical Views, and Rehydrated Data
+  - Trade-offs Between Searchability, Access Latency, and Usage
+  - Verifying Retention Changes Without Assuming Existing Data Persistence
+- level1: Observability Pipelines
+  level2:
+  - When to Process Telemetry Within Your Own Infrastructure
+  - Role of the Control Plane and Observability Pipelines Worker
+  - Connecting Supported Sources, Processors, and Destinations
+  - Parsing, Enriching, Filtering, and Redacting Data in the Worker
+  - Routing to Datadog, Archives, and Other Destinations
+  - Processing Logs and Metrics Based on Worker Capabilities
+  - Memory Buffers, Disk Buffers, and Backpressure
+  - Behavior During Slow Destinations, Full Buffers, or Worker Restarts
+  - Deploying, Upgrading, and Monitoring Pipeline Health
+- level1: Trace Collection
+  level2:
+  - Trace, Span, Parent Span, Service, Resource, and Operation
+  - Automatic vs. Manual Instrumentation
+  - Installing the Datadog SDK by Language and Runtime
+  - Connecting Applications to the Trace Agent
+  - Propagating Context Over HTTP and W3C Trace Context
+  - Propagating Context Across Queues and Async Tasks
+  - Adding Spans, Tags, Errors, and Events at Business Boundaries
+  - Normalizing Resource Names and Avoiding High-Cardinality URLs
+  - Correlating Traces with Logs and Runtime Metrics
+  - Auditing Headers, Tags, and Payloads for Sensitive Data
+- level1: APM Analysis
+  level2:
+  - Reading the Service Page and Request, Error, and Duration Metrics
+  - Analyzing High-Latency Endpoints and Resources
+  - Reading Flame Graphs, Waterfalls, and Span Trees
+  - Span Duration vs. Wait Time vs. Self Time
+  - Searching Spans with Trace Explorer
+  - Live Search vs. Indexed Spans
+  - Aggregating Spans by Attributes for Analytics
+  - Querying Traces by Multi-Span Relationships
+  - Monitoring Dependency Maps and Downstream Service Impact
+  - Analyzing Deployment Versions and Performance Regressions
+- level1: Sampling and Retention
+  level2:
+  - Collection vs. Ingestion Sampling vs. Retention Filtering
+  - Controlling Ingestion at SDK, Agent, and Per-Service Levels
+  - Head-Based Sampling vs. Tail-Based Retention
+  - Retaining Error Traces, Slow Traces, and Critical Flows
+  - Whole-Trace Sampling vs. Individual Span Retention
+  - Custom Retention Filters and Intelligent Retention
+  - Filter Evaluation Order and Individual Span Searchability
+  - Trace Metrics, Span-Based Metrics, and Sampling Impact
+  - Impact of Sampling on Log, RUM, and Trace Correlation
+  - Measuring Volume, Data Quality, and Post-Change Impact
+- level1: Java and Spring Boot
+  level2:
+  - Checking JDK, Framework, and Java Library Compatibility
+  - Launching the JVM with dd-java-agent.jar
+  - Configuring DD_SERVICE, DD_ENV, DD_VERSION, and Agent Host
+  - Tracing Spring MVC, WebFlux, and HTTP Client Calls
+  - Tracing JDBC, Connection Pools, Redis, and Kafka
+  - JVM Runtime Metrics, Heap, GC, and Thread Pools
+  - Correlating Logback or Log4j2 Logs with Traces
+  - Custom Spans and OpenTelemetry API with the Datadog SDK
+  - Tracing Executors, CompletableFuture, and Reactive Contexts
+  - Combining Micrometer, JMX, and Tracing Without Duplicate Data
+  - Diagnosing a Slow Request from HTTP Entry to SQL Query
+- level1: Continuous Profiling
+  level2:
+  - What Continuous Profiler Adds to APM and Metrics
+  - Language, Platform, and Version Support Requirements
+  - Enabling Profiling in Java Applications
+  - CPU Time, Wall-Clock Time, and Profile Types
+  - Investigating Allocations, Lock Contention, and Hot Methods
+  - Reading Flame Graphs and Comparing Profiles Over Time
+  - Linking Profiles to Service, Version, and Traces
+  - Datadog Profiler vs. JFR by Platform
+  - Evaluating Collection Overhead and Application Impact
+- level1: Application Debugging
+  level2:
+  - Error Tracking and Stack-Trace Issue Grouping
+  - Tracking New, Regressed, and Version-Specific Errors
+  - Linking Errors to Logs, Traces, RUM, and Source Code
+  - Dynamic Instrumentation and Enablement Prerequisites
+  - Adding Log, Metric, and Span Probes Where Supported
+  - Trigger Conditions, Rate Limits, and Capture Expiration
+  - Controlling Local Variables, Sensitive Data, and Debug Permissions
+  - Exception Replay and Runtime State at Failure
+  - Removing Probes After Investigation and Verifying Resource Usage
+- level1: OpenTelemetry
+  level2:
+  - OTel API, SDK, Collector, and Datadog SDK Comparison
+  - Choosing an Integration Path by Feature Compatibility
+  - Datadog Distribution of OpenTelemetry Collector and DDOT
+  - Ingesting OTLP via the Datadog Agent
+  - Exporting Telemetry from Upstream Collector to Datadog
+  - Sending Directly to OTLP Intake When Appropriate
+  - Endpoints, Protocols, and Authentication Across Ingestion Paths
+  - Mapping Resource Attributes to Host, Service, and Tags
+  - Mapping OTel Metrics, Histograms, and Temporality
+  - Generating Pre-Sampling Trace Metrics and Validating Data
+  - Migrating Instrumentation Without Overlapping SDKs
+- level1: Infrastructure and Containers
+  level2:
+  - Host Map, Host List, and Per-Host Data Scope
+  - Monitoring CPU, Memory, Disk I/O, Network, and Filesystems
+  - Live Processes and Resource-Heavy Process Analysis
+  - Running the Datadog Agent in Docker
+  - Collecting Container Metrics and Metadata
+  - Autodiscovery via Docker Labels
+  - Filtering Collection by Container and Image
+  - Configuring Volumes, Sockets, and Host Access Permissions
+  - Distinguishing Host, Container, and Application Resource Usage
+  - Monitoring Disconnected Agents and Stale Hosts
+- level1: Kubernetes
+  level2:
+  - Architecture of Node Agent, Cluster Agent, and Cluster Check Runners
+  - Deploying with the Datadog Operator or Helm
+  - DatadogAgent Resource, values.yaml, and Kubernetes Secrets
+  - Cluster Naming and Mapping Namespace, Pod, and Workload to Tags
+  - Autodiscovery via Annotations and DatadogInstrumentation
+  - Collecting Kubelet Metrics, Workload Status, and Events
+  - Collecting Logs and APM Traces from Application Pods
+  - Admission Controller and Automatic Instrumentation Options
+  - Cluster Checks, Endpoint Checks, and Check Dispatching
+  - Kubernetes Explorer and Troubleshooting Restarts, Pending, and OOMKilled
+  - RBAC Permissions, Security Context, and Agent Resource Limits
+  - Monitoring Fargate, Autopilot, and Managed Environment Limits
+- level1: Cloud and Serverless
+  level2:
+  - Integrating AWS, Azure, and Google Cloud by Observation Scope
+  - Cloud API Integrations vs. Host-Based Agents
+  - IAM Roles, Service Accounts, and Least-Privilege Access
+  - Collecting Cloud Metrics, Events, Tags, and Logs
+  - Avoiding Duplicate Hosts and Data Across Collection Paths
+  - Observing AWS Lambda with the Extension, SDK, and Forwarder
+  - Investigating Cold Starts, Timeouts, Errors, and Duration
+  - Monitoring ECS Fargate, Azure Functions, and Cloud Run
+  - Correlating Serverless Requests with Downstream Services and Queues
+  - Accounting for Cloud Metric Delay in Queries and Monitors
+- level1: Databases
+  level2:
+  - Integration Metrics vs. Database Monitoring
+  - Configuring PostgreSQL, MySQL, or Supported Databases
+  - Least-Privilege Database Permissions and Connection Sources
+  - Tracking Query Metrics, Normalized Queries, and Query Samples
+  - Reading Explain Plans and Identifying Slow Queries
+  - Investigating Locks, Waits, Connections, and Resource Limits
+  - Correlating APM Traces with SQL Queries in DBM
+  - Tracking Execution Plan Changes and Post-Deployment Performance
+  - Obfuscating SQL Statements, Bind Parameters, and Query Data
+  - Building Dashboards and Monitors for Database Health
+- level1: Network and Dependencies
+  level2:
+  - Cloud Network Monitoring vs. Network Device Monitoring
+  - Network Flows, Connections, and Client-Server Relationships
+  - system-probe, eBPF Requirements, and OS Permissions
+  - Analyzing Traffic by Service, Pod, Host, and Availability Zone
+  - Investigating Latency, Retransmissions, and Failed Connections
+  - DNS Monitoring and Distinguishing Timeouts from Resolution Errors
+  - Network Map and Discovering Uninstrumented Dependencies
+  - Monitoring Network Devices via SNMP When Needed
+  - Correlating Network Telemetry with APM, Logs, and Infrastructure
+- level1: Data Streams
+  level2:
+  - Data Streams Monitoring for Event-Driven Applications
+  - Broker Metrics vs. Consumer Lag vs. End-to-End Latency
+  - Instrumenting Java Producers and Consumers
+  - Propagating Context Through Message Headers
+  - Reading Topology, Pathways, Throughput, and Payload Size
+  - Investigating Slow Consumers, Backlogs, and Propagation Latency
+  - Linking Kafka, RabbitMQ, and SQS to Services and Owning Teams
+  - Kafka Console and Relationships Between Topics, Brokers, Schemas, and Services
+  - Jobs Monitoring in Data Observability for Data Pipelines
+- level1: RUM and Session Replay
+  level2:
+  - Real User Monitoring vs. Synthetic Testing
+  - Initializing the Browser RUM SDK with a Scoped Client Token
+  - Views, Actions, Resources, Errors, and Sessions
+  - Tracking Core Web Vitals and Navigation Performance
+  - Collecting Frontend Errors and Uploading Source Maps
+  - Measuring User Actions and Critical User Journeys
+  - Connecting Browser Requests to Backend Traces
+  - Configuring Sampling for RUM and Session Replay
+  - Masking Content, Limiting Data Collection, and Handling Consent
+  - Using Session Replay to Reproduce User Issues
+  - Monitoring Mobile Apps by Supported SDK and Platform
+- level1: Synthetic Monitoring
+  level2:
+  - API Tests for HTTP, DNS, TCP, SSL, and gRPC
+  - Designing Assertions for Status, Body, and Response Time
+  - Multistep API Tests and Authenticated Workflows
+  - Browser Tests for End-to-End User Journeys
+  - Managing Variables, Test Accounts, and Secrets
+  - Choosing Managed Locations vs. Private Locations
+  - Deploying and Monitoring Private Location Workers
+  - Test Schedules, Retries, and Alerting Conditions
+  - Correlating Synthetic Tests with APM Traces
+  - Integrating Continuous Testing into CI/CD
+  - Distinguishing App Failures, Test Environment Issues, and Flaky Tests
+- level1: LLM and AI Observability
+  level2:
+  - LLM Observability for LLM Apps and AI Agents
+  - Monitoring LLM Workflows vs. AI Infrastructure
+  - Tracing Model Calls, Tools, Retrieval, and Chains
+  - Tracking Latency, Errors, Tokens, and Cost by Model
+  - Linking Prompts, Versions, and Execution Outputs
+  - Evaluating Quality with Evaluators and User Feedback
+  - Redacting Sensitive Data in Prompts, Inputs, and Outputs
+  - SDK Requirements, Site Availability, and Integration Limits
+- level1: Dashboards and Notebooks
+  level2:
+  - Designing Dashboards Around Operational Questions and Audiences
+  - Choosing Timeseries, Query Value, Table, Top List, and Heatmap Widgets
+  - Combining Metrics, Logs, Traces, and SLOs in One Context
+  - Using Template Variables and Shared Filters
+  - Formulas, Units, Axes, and Visual Thresholds
+  - Overlaying Deployments and Events on Graphs
+  - Organizing Widgets, Investigation Links, and Dashboard Templates
+  - View Permissions, Edit Permissions, and Sharing Controls
+  - Using Notebooks to Document Hypotheses, Evidence, and Findings
+  - Managing JSON Definitions, Versioning, and Reusable Dashboards
+- level1: Monitor Fundamentals
+  level2:
+  - Analytical Graphs vs. Monitor Evaluation Conditions
+  - Choosing Metric, Service Check, Log, or APM Monitors
+  - Warning, Alert, and Recovery Thresholds
+  - Evaluation Windows, Aggregation, and Evaluation Frequency
+  - Simple Alerts vs. Grouped Multi Alerts
+  - Behavior on Missing, Zero, or Delayed Data
+  - Evaluation Delay, New Group Delay, and Require Full Window
+  - OK, WARN, ALERT, and NO DATA States
+  - Testing Monitors Against Historical and Live Data
+- level1: Advanced Alerting
+  level2:
+  - Change Alerts and Time-Over-Time Comparisons
+  - Anomaly Monitors and Historical Data Requirements
+  - Outlier Monitors and Peer Group Comparisons
+  - Forecast Monitors and Predictive Thresholding
+  - Composite Monitors and Boolean Logic Across Sub-Monitors
+  - Error Rate Alerting with as_count and Proper Aggregation Order
+  - Alerting on Latency Distributions with Percentiles
+  - RUM, Synthetics, Database, and Network Monitors by Source
+  - Reducing Flapping with Recovery Thresholds and Evaluation Windows
+  - Evaluating False Positives, False Negatives, and Sparse Data
+- level1: Notification Routing
+  level2:
+  - Designing Actionable Notifications with Impact, Evidence, and Runbooks
+  - Template Variables by State and Affected Group
+  - Routing by Team, Service, Environment, and Priority
+  - Integrating Email, Slack, Microsoft Teams, and On-Call Tools
+  - Renotify, Escalation, and Limiting Repeated Alerts
+  - Downtimes, Maintenance Windows, and Mute Scopes
+  - Managing Monitor Ownership, Tags, and Edit Permissions
+  - Verifying Notification Channels in Staging
+  - Measuring Alert Quality and Retiring Noisy Monitors
+- level1: SLOs and Error Budgets
+  level2:
+  - SLIs, SLOs, and Service Reliability Targets
+  - Selecting Indicators Aligned with User Journeys
+  - Metric-Based SLOs and Good-to-Total Event Ratios
+  - Monitor-Based SLOs and Compliant Uptime Windows
+  - Time-Slice SLOs and Defining Good Time Slices
+  - Targets, Time Windows, and Low-Traffic Effects
+  - Calculating Error Budgets and Burn Rates
+  - Multi-Window Burn-Rate Alerts
+  - Handling Missing Data, Maintenance, and Status Corrections
+  - Using SLOs to Prioritize Reliability Work and Gate Changes
+- level1: Software Catalog and Change Tracking
+  level2:
+  - Software Catalog in the Internal Developer Portal and Entity Model
+  - Defining Services, Systems, APIs, and Dependencies via Schema
+  - Attaching Owners, Repositories, Docs, and On-Call Contacts
+  - Discovering Entities from Telemetry and Enriching Metadata
+  - Connecting the Catalog to APM, SLOs, Monitors, and Incidents
+  - Scorecards and Tracking Operational Standards
+  - Ingesting Events from Infrastructure, CI/CD, and Applications
+  - Tracking Deployments by service, version, and environment
+  - Change Tracking and Correlating Changes with Anomalies
+- level1: Incident Response
+  level2:
+  - Monitor Alerts vs. Cases vs. Incidents
+  - Declaring Incidents, Severity Levels, and Impact Scope
+  - Assigning the Incident Commander and Responders
+  - Attaching Graphs, Logs, Traces, and Changes to the Timeline
+  - Datadog On-Call and Alert Acknowledgment, Handoff, and Escalation
+  - Coordinating Investigation and Recording Evidence-Backed Timestamps
+  - Verifying Recovery with Telemetry and User Outcomes
+  - Writing Postmortems and Separating Root Cause from Correlation
+  - Tracking Follow-Up Action Items and Accountable Teams
+  - Workflow Automation for Repetitive Tasks with Scoped Permissions
+- level1: CI/CD and Code Quality
+  level2:
+  - CI/CD Optimization and Relationship to CI Visibility and Test Optimization
+  - Collecting Pipeline, Job, Stage, and Execution Status
+  - Integrating GitHub Actions or Supported CI Platforms
+  - Analyzing Queue Time, Duration, and Pipeline Failures
+  - Ingesting JUnit Results and Git Metadata for Tests
+  - Detecting Flaky Tests and Slow Pipeline Bottlenecks
+  - Linking Commits, Deployments, and Production Regressions
+  - Source Code Integration and Navigating from Telemetry to Code
+  - Relationship to Code Security, SAST, and SCA
+- level1: Correlation and Investigation
+  level2:
+  - Aligning Time Windows and Scope Before Comparing Signals
+  - Tracing from User Symptoms to Affected Services
+  - Using Metrics to Determine Onset Time and Blast Radius
+  - Using Traces to Isolate Slow Calls or Dependencies
+  - Using Logs to Inspect Specific Errors and Execution Context
+  - Using Profiles, Database, and Network Telemetry to Test Hypotheses
+  - Using Watchdog to Surface Anomalies
+  - Using Bits AI Investigations and Evaluating Provided Evidence
+  - Distinguishing Correlation, Hypotheses, and Verified Causes
+  - Documenting Queries, Timestamps, and Data Limitations
+- level1: Telemetry Data Security
+  level2:
+  - Inventorying Telemetry and Potential Sensitive Data Exposure
+  - RBAC Permissions and Product-Level Data Scoping
+  - Controlling Log Access with Organization-Appropriate Policies
+  - Managing API Keys, Scoped Application Keys, and Client Tokens
+  - SSO, Service Accounts, and Access Lifecycle Management
+  - Redacting or Dropping Data at Application, Agent, and Pipeline Levels
+  - Sensitive Data Scanner and Scanning Placement
+  - Protecting Secrets, Debug Snapshots, and Session Replay Data
+  - Controlling Sharing of Dashboards, Notebooks, and Snapshots
+  - Audit Trail and Reviewing Configuration Changes
+  - Extended Security Products vs. Telemetry Protection Policies
+- level1: API and Terraform
+  level2:
+  - Choosing Datadog API v1/v2 and Site-Specific Endpoints
+  - Authentication, Scopes, and API Caller Permissions
+  - Pagination, Rate Limits, Retries, and Error Handling
+  - Querying and Submitting Metrics, Logs, and Events via API
+  - Managing Monitors, Dashboards, SLOs, and Log Configurations
+  - Using Official SDKs and Pinning Versions
+  - Managing Resources with the Datadog Terraform Provider
+  - Importing Existing Resources and Handling Configuration Drift
+  - Separating Environment Configs and Securing Credentials and State
+  - Review, Plan, Apply, and Post-Change Verification
+- level1: Cost Management and Governance
+  level2:
+  - Identifying Usage Units for Each Enabled Product
+  - Ingestion vs. Indexing vs. Retention vs. Queryability
+  - Tracking Usage and Estimated Usage by Data Source
+  - Metrics without Limits and Custom Metric Tag Indexing
+  - Cardinality Explorer and Controlling High-Cardinality Tags
+  - Tuning Log Indexing, Archiving, and Quotas by Value
+  - Tuning APM Ingestion and Retention with Quality Checks
+  - Controlling RUM, Session Replay, and Synthetic Test Volume
+  - Allocating Usage by Team, Service, and Environment
+  - Setting Usage Spike Alerts and Pruning Unused Telemetry
+  - Verifying Feature Availability, Plan Tiers, and Current Docs Before Rollout
+- level1: Operations and Troubleshooting
+  level2:
+  - Monitoring Agents, Integrations, and Telemetry Pipelines
+  - Troubleshooting Wrong API Key, Wrong Site, DNS, Proxy, and TLS
+  - Troubleshooting Missing Metrics, Wrong Units, Bad Tags, or Duplicates
+  - Troubleshooting Logs Visible in Live Tail but Missing from Explorer
+  - Troubleshooting Parsing, Timestamp, and Log Rotation Issues
+  - Troubleshooting Broken Trace Context, Missing Spans, and Unexpected Sampling
+  - Investigating Data Mismatches Across Dashboards, Monitors, and SLOs
+  - Troubleshooting Missing Kubernetes, Cloud, and Database Telemetry
+  - Measuring Overhead of the Agent, SDK, Profiler, and Pipeline
+  - Building Canary Upgrade, Rollback, and Compatibility Workflows
+  - Collecting Diagnostics and Agent Flares After Redacting Sensitive Data
+  - Writing Operational Runbooks and Testing Telemetry Recovery
+- level1: Capstone Labs
+  level2:
+  - Observing a Spring Boot App with PostgreSQL, Redis, and Kafka
+  - Standardizing Tags and Correlating Metrics, Logs, Traces, and Profiles
+  - Designing Dashboards Using RED, USE, and User Journeys
+  - Detecting and Investigating Slow APIs Caused by SQL Queries
+  - Investigating GC, Memory Pressure, and Regressing Application Errors
+  - Monitoring Consumer Lag and End-to-End Message Latency
+  - Deploying the Agent and APM for Kubernetes Workloads
+  - Combining RUM, Synthetic Tests, and Traces to Debug Frontend Errors
+  - Building SLOs, Burn-Rate Alerts, and Incident Drills
+  - Managing Dashboards, Monitors, and SLOs with Terraform
+  - Reducing Volume and Cardinality While Verifying Debuggability
+  - Integrating an OpenTelemetry Service and Reconciling Telemetry

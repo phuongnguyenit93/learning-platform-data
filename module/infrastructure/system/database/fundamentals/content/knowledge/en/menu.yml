@@ -1,0 +1,330 @@
+menu:
+- level1: Big Picture
+  level2:
+  - 'Data, information, and databases: concepts and relationships'
+  - Why databases are needed even when files and spreadsheets exist
+  - 'Core problems: storing, searching, updating, and sharing data'
+  - 'Database, DBMS, and application: distinguishing the three roles'
+  - Foundational terms and links among data, models, schemas, and queries
+  - From business requirements to stored data and queried outputs
+  - Scope of foundational knowledge and learning order from modeling to operations
+  - 'Running scenario: managing customers, products, orders, and payments'
+- level1: Database Management Systems
+  level2:
+  - What is a DBMS and which responsibilities it owns
+  - RDBMS and the relationship between relational systems and SQL
+  - 'Core components: query processor, storage manager, and transaction manager'
+  - Metadata, data dictionaries, and system catalogs
+  - 'Data independence: separating usage from physical organization and storage'
+  - Database server, running instance, and databases inside
+  - Roles of designers, developers, DBAs, and end users
+  - Distinguishing standards from DBMS-specific features and naming
+- level1: Data Models
+  level2:
+  - What is a data model and why choosing the right representation matters
+  - 'Hierarchical, network, and object-oriented models: overview'
+  - 'Relational model: tables, relationships, and constraints'
+  - 'Key-value model: key-based access and representational limits'
+  - 'Document model: nested structures, embedding, and references'
+  - 'Wide-column family model: organizing data around access patterns'
+  - 'Graph model: vertices, edges, and multi-hop relationships'
+  - Wide-column stores vs. columnar storage for analytics
+  - 'SQL and NoSQL: model classification, query power, and common myths'
+  - Structured, semi-structured, and unstructured data
+- level1: Database Architecture
+  level2:
+  - 'Three-schema architecture: external views, conceptual schema, and internal storage'
+  - Conceptual, logical, and physical models in the design process
+  - 'Embedded vs. client-server systems: execution location and access paths'
+  - 'Centralized vs. distributed databases: responsibility boundaries'
+  - 'OLTP vs. OLAP: differences between transaction processing and analytics'
+  - 'Operational databases, data warehouses, and data lakes: overview'
+  - 'In-memory vs. durable storage: fundamental trade-offs'
+  - 'Single-node vs. multi-node: introducing replication, sharding, and trade-offs'
+  - Distinguishing databases from caches and dedicated search engines
+- level1: Relational Model
+  level2:
+  - 'Relations, tuples, and attributes: theoretical basis of tables, rows, and columns'
+  - Value domains and relation schemas
+  - Database schema vs. database state at a point in time
+  - Degree of a relation and cardinality of tuples
+  - Value atomicity with respect to the chosen domain
+  - Sets in relational theory vs. duplicate rows in SQL results
+  - Why row order is not guaranteed without explicit sorting
+  - Relationships across tables and representing business events
+  - Base tables vs. derived tables vs. query results
+- level1: Data Types
+  level2:
+  - Choosing data types from business meaning, domains, and usage
+  - 'Integers: representation ranges and overflow risks'
+  - Exact decimal numbers vs. floating-point numbers
+  - Currency, units of measure, and rules for storing numeric values
+  - Fixed-length and variable-length strings
+  - Unicode, character sets, and string collation rules
+  - Dates, times, timestamps, and time zones
+  - Boolean values and enumerated category sets
+  - Binary data and deciding when to store files outside the database
+  - JSON and semi-structured data in relational databases
+  - Explicit casting, implicit type conversion, and precision loss
+  - 'Default values and computed columns: roles and limitations'
+- level1: NULL and Comparisons
+  level2:
+  - What NULL represents and when missing values should be allowed
+  - Distinguishing NULL, empty strings, zero, and unassigned values
+  - 'Three-valued logic: TRUE, FALSE, and UNKNOWN'
+  - Why comparing with NULL differs from checking IS NULL
+  - NULL in arithmetic expressions and string concatenation
+  - NULL in filter predicates, negation, and NOT IN
+  - NULL in aggregate functions and row counting
+  - NULL in keys, unique constraints, and differences across DBMSs
+  - Designing data to distinguish unknown, not applicable, and not provided
+- level1: Keys and Identifiers
+  level2:
+  - Superkeys, candidate keys, primary keys, and alternate keys
+  - 'Simple keys and composite keys: uniquely identifying a row'
+  - 'Natural keys vs. surrogate keys: selection criteria'
+  - Foreign keys and the link between identifiers and references
+  - Business keys vs. technical identifiers for the same entity
+  - 'Auto-increment integers, sequences, and UUIDs: overview'
+  - Key stability, storage size, and mutability
+  - 'Uniqueness scope: system-wide, per-organization, or per-relation'
+  - Why display sequence numbers are not true identifiers
+- level1: Integrity Constraints
+  level2:
+  - Domain integrity, entity integrity, and referential integrity
+  - NOT NULL and enforcing required data
+  - 'PRIMARY KEY and UNIQUE: guaranteeing uniqueness by purpose'
+  - FOREIGN KEY and existence requirements for referenced records
+  - CHECK constraints and limits of row-level data checks
+  - How DEFAULT differs from a check constraint
+  - 'Update and delete actions: restrict, cascade, and set NULL'
+  - Single-column, multi-column constraints, and business rules
+  - 'Application-level checks vs. database-enforced constraints: dividing duties'
+  - Constraint evaluation timing and DBMS-dependent limits
+- level1: Entity-Relationship Modeling
+  level2:
+  - Gathering requirements from business stories and use cases
+  - Identifying entities, attributes, and identifiers
+  - Distinguishing entities, descriptive values, and business events
+  - Simple, composite, multivalued, and derived attributes
+  - One-to-one, one-to-many, and many-to-many relationships
+  - Mandatory and optional participation on each side of a relationship
+  - Weak entities and dependence on owner entities
+  - Self-referencing, hierarchical, and attributed relationships
+  - Ternary relationships and meaning loss when splitting into binary ones
+  - Inheritance and specialization in conceptual models
+  - Reading ER diagrams and crow's foot notation
+  - Validating diagrams with sample data and edge cases
+- level1: Relational Design
+  level2:
+  - Mapping entities and attributes to tables and columns
+  - Mapping one-to-many relationships with foreign keys
+  - Mapping one-to-one relationships while enforcing uniqueness
+  - Mapping many-to-many relationships with junction tables
+  - Designing junction tables with their own attributes and lifecycles
+  - Extracting multivalued attributes and repeating groups into child tables
+  - Mapping weak entities and self-referencing relationships
+  - Options for mapping supertype-subtype hierarchies into tables
+  - Naming tables, columns, keys, and constraints consistently
+  - Designing reference data, statuses, and units of measure
+  - Documenting business rules in a data dictionary
+  - Reviewing logical designs against expected read and write workloads
+- level1: Data Normalization
+  level2:
+  - Data redundancy and insertion, update, and deletion anomalies
+  - Functional dependencies and deriving them from business rules
+  - Full, partial, and transitive functional dependencies
+  - Attribute closure and finding candidate keys in small examples
+  - First Normal Form (1NF) and eliminating repeating groups
+  - Second Normal Form (2NF) and partial key dependencies
+  - Third Normal Form (3NF) and transitive dependencies
+  - Boyce-Codd Normal Form (BCNF) and candidate key determinants
+  - Lossless-join decomposition and dependency preservation
+  - Multivalued dependencies and introduction to Fourth Normal Form (4NF)
+  - Join dependencies and introduction to Fifth Normal Form (5NF)
+  - Step-by-step normalization of an orders table and verifying decomposed data
+- level1: Denormalization
+  level2:
+  - What is denormalization and when to consider it
+  - Intentional denormalization vs. poor schema design
+  - Controlled duplication of descriptive data to reduce read work
+  - Aggregated data, counters, and precomputed values
+  - Point-in-time snapshots of prices, addresses, and transaction details
+  - Identifying the system of record when multiple representations exist
+  - Drift risks, synchronization strategies, and update overhead
+  - Evaluating designs with consistency requirements and measured metrics
+- level1: Relational Algebra
+  level2:
+  - Relational algebra and its foundational role in querying
+  - Selection of rows and projection of attributes
+  - Rename operation and using the same relation multiple times
+  - Union, intersection, difference, and union compatibility
+  - Cartesian product and risks of combinatorial explosion
+  - Theta joins and equijoins
+  - 'Natural join: theoretical meaning and attribute-name coupling'
+  - Conceptual overview of outer joins, semijoins, and antijoins
+  - Division operation and finding entities matching all conditions
+  - Translating natural-language requirements into relational algebra expressions
+- level1: SQL Foundations
+  level2:
+  - SQL as a declarative language and expressing desired results
+  - DDL, DQL, DML, DCL, and TCL command categories
+  - 'CREATE, ALTER, and DROP: defining and modifying structures'
+  - 'INSERT, UPDATE, and DELETE: conditional data mutations'
+  - 'SELECT, FROM, and WHERE: choosing data to read'
+  - Expressions, aliases, and type conversions in queries
+  - JOINs and how matching row counts affect result sets
+  - GROUP BY, aggregate functions, and HAVING
+  - ORDER BY, result limits, and deterministic sort requirements
+  - 'Subqueries, EXISTS, and Common Table Expressions (CTEs): introduction'
+  - Set operations and handling duplicate rows
+  - Logical query processing order vs. SQL clause writing order
+  - Query parameterization and separating data values from SQL syntax
+  - SQL standards, dialects, and portability limits
+- level1: Schema Objects
+  level2:
+  - 'Database, catalog, and schema: naming organization and DBMS differences'
+  - Regular tables, temporary tables, and data lifetime scope
+  - 'Views: encapsulating queries and updatability limits'
+  - Materialized views and data refresh requirements
+  - Sequences and identifier generation mechanisms
+  - 'Stored functions and procedures: foundational use cases'
+  - 'Triggers: execution timing, benefits, and hidden logic risks'
+  - System catalogs and inspecting database structure
+  - Lifecycles and dependencies among schema objects
+- level1: Transactions
+  level2:
+  - Why a business operation may require multiple data statements
+  - Transaction boundaries, begin, commit, and rollback
+  - Atomicity illustrated with a funds transfer example
+  - Consistency and business invariants
+  - Isolation and concurrent transaction execution
+  - Durability once a transaction commits
+  - Autocommit mode vs. explicit transactions
+  - Savepoints and partial rollbacks
+  - Mid-transaction failures and application state handling
+  - Database transactions and limits with external system side effects
+- level1: Concurrency Control
+  level2:
+  - Interleaving anomalies when multiple users read and write shared data
+  - Lost updates and read-then-write race conditions
+  - Dirty reads, non-repeatable reads, and phantom reads
+  - Isolation levels and differences between standard guarantees and implementations
+  - 'Shared locks, exclusive locks, and lock granularity: core concepts'
+  - 'Multi-Version Concurrency Control (MVCC) and snapshots: intuitive model'
+  - Lock waits, lock timeouts, and deadlocks
+  - Pessimistic locking vs. application-level optimistic concurrency control
+  - Retrying transactions and idempotency requirements
+  - Two-session hands-on lab to observe concurrent data visibility
+- level1: Data Storage Internals
+  level2:
+  - From logical tables to files, data pages, and physical records
+  - 'Row-oriented vs. column-oriented storage: differing access needs'
+  - Buffer pools and the relationship between memory and storage devices
+  - Sequential reads, random reads, and I/O costs
+  - Heap-organized tables vs. index-organized data
+  - Write-ahead logging (WAL), transaction commits, and crash recovery
+  - Checkpoints and high-level crash recovery overview
+  - Internal logical deletion, stale versions, and space reclamation
+  - Boundary between general storage models and DBMS-specific internals
+- level1: Indexing
+  level2:
+  - How indexes solve the data lookup problem
+  - 'Table scans vs. index lookups: basic cost models'
+  - 'B-trees and B+ trees: ordered search tree concepts'
+  - Hash indexes and matching lookup patterns
+  - Single-column and composite indexes
+  - Column order, leftmost prefixes, and filter predicates in composite indexes
+  - Unique indexes and their relationship to unique constraints
+  - 'Clustered indexes vs. secondary indexes: differences across DBMSs'
+  - Selectivity, statistics, and why the planner may still choose a table scan
+  - Insert, update, delete, and storage overhead of maintaining indexes
+  - Introductory execution plan reading before tuning queries
+- level1: Data Security
+  level2:
+  - Identity authentication and access authorization
+  - Accounts, roles, and the principle of least privilege
+  - Privileges on databases, schemas, tables, and operations
+  - Object owners vs. application service accounts
+  - SQL injection and the role of parameterized queries
+  - Protecting passwords, connection strings, and secrets
+  - Encryption in transit, encryption at rest, and protection limits
+  - Sensitive data, data masking, and testing environments
+  - Access logging, audit trails, and data usage accountability
+  - Data deletion vs. retention policy compliance and privacy
+- level1: Application Connectivity
+  level2:
+  - Drivers, protocols, and database connection strings
+  - Connections, sessions, and server-side resources
+  - Sending queries, reading result sets, and releasing resources
+  - 'Connection pools: reusing connections and bounding pool size'
+  - Session state, transaction settings, and connection reuse hazards
+  - Mapping types, NULL, dates, times, and precision between app and DB
+  - JDBC, ORMs, and database-side responsibilities
+  - 'Connect, query, and lock timeouts: distinguishing purposes'
+  - 'Connection, constraint, and transaction errors: classifying for handling'
+  - Bounding pagination, result set sizes, and data transfer volume
+  - Managing transaction boundaries and avoiding holding connections across slow work
+- level1: Data Lifecycle
+  level2:
+  - Current data, historical data, and derived data
+  - Creation time, update time, and business effective dates
+  - Hard delete vs. soft delete and impacts on queries
+  - Storing change history and auditability requirements
+  - Retention policies, long-term archival, and data purging
+  - 'Importing and exporting data: formats, encodings, and type conversions'
+  - 'Data quality: validity, completeness, consistency, and duplicates'
+  - Reconciling and cleansing data without losing business meaning
+  - Schema changes, data changes, and application compatibility
+  - Distinguishing migrations, backups, and seed data
+- level1: Basic Operations
+  level2:
+  - Isolated learning environments and never testing on live production data
+  - CLI tools, admin UIs, and verifying connectivity
+  - Creating test databases, accounts, and sample datasets
+  - 'Logical backups vs. physical backups: scope and purpose'
+  - Restoring data and why recoverability must be verified
+  - 'Recovery objectives: RPO and RTO'
+  - Distinguishing backups, data replication, and high availability
+  - Monitoring connections, storage capacity, errors, and long-running queries
+  - 'Data, index, and statistics maintenance: high-level roles'
+  - 'Basic troubleshooting: permissions, misconfiguration, full disks, and lock waits'
+- level1: Choosing a Solution
+  level2:
+  - Deriving requirements from data shape and business relationships
+  - Characterizing read/write patterns, data scale, and concurrency
+  - Transaction, consistency, and latency tolerance requirements
+  - Choosing relational, document, key-value, or graph models
+  - Availability, scalability, recovery, and distribution scope
+  - Deployment cost, operational effort, and team skills
+  - 'Managed services vs. self-hosted databases: dividing responsibilities'
+  - Data portability, vendor lock-in, and migration paths
+  - Prototyping with realistic data and workloads before committing
+- level1: Common Design Mistakes
+  level2:
+  - Packing multiple values or ID lists into a single column
+  - Designing overly wide tables or splitting tables without justification
+  - Duplicating business data without a single source of truth
+  - Using mutable names or display sequence numbers as identifiers
+  - Dropping database constraints and relying solely on app-level checks
+  - Storing numbers, dates, or categories in inappropriate data types
+  - Misusing NULL and magic placeholder values that obscure meaning
+  - Confusing historical snapshots with redundant data to delete
+  - Indexing every column or tuning prematurely without metrics
+  - Assuming every DBMS shares identical behavior, syntax, and naming
+- level1: Capstone Practice
+  level2:
+  - Analyzing requirements and invariants of an order management system
+  - Drawing an ER diagram and defining relationships and optionality
+  - Translating the ER model into table schemas, keys, and constraints
+  - Choosing data types for IDs, currency, quantities, and timestamps
+  - Normalizing the design and justifying required historical snapshots
+  - Creating the schema, loading sample data, and testing constraint violations
+  - Writing read, join, and aggregate queries and verifying outputs
+  - Executing order creation, line-item inserts, and inventory updates in a transaction
+  - Simulating mid-transaction failures and two concurrent update sessions
+  - Inspecting execution plans and proposing justified indexes
+  - Granting least-privilege app permissions and testing denied access
+  - Backing up, restoring, and reconciling the test dataset
+  - Completing a data dictionary and documenting design decisions
+  - Self-assessing foundational mastery and planning specialized study paths

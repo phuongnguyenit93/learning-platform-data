@@ -1,0 +1,361 @@
+menu:
+- level1: Java 21 Overview
+  level2:
+  - Position of Java 21 in actively maintained Java platforms today
+  - Scope of language, standard library, JVM, and tools in JDK 21
+  - Map of finalized features ready for use without preview flags
+  - Distinguishing language level, API version, bytecode version, and JDK updates
+  - Defining compatibility requirements when apps still run on Java 21
+  - Reading the official Java SE Specification, API Specification, and release notes
+  - Choosing features for problem fit rather than rewriting code for new syntax
+- level1: Environment and Toolchains
+  level2:
+  - Installing an actively maintained JDK 21 distribution
+  - Verifying java, javac, JAVA_HOME, and active runtime JVM version
+  - Managing multiple JDKs on developer machines and in CI environments
+  - Configuring Java toolchains in Maven and Gradle
+  - Setting javac --release 21 to control language, bytecode, and API targets
+  - Aligning JDK versions across IDEs, build tools, test runners, and production
+  - Creating a Java 21 project with an appropriate classpath or module path
+  - Configuring consistent source code, resource, and encoding settings
+  - Checking JDK 21 support in plugins, libraries, and annotation processors
+- level1: Data Modeling
+  level2:
+  - Reviewing Java records as the foundation for Record Patterns
+  - How record components, accessors, and constructors affect deconstruction
+  - Designing validated records that enforce data invariants
+  - Distinguishing shallow record immutability from deep immutability
+  - Sealed classes, sealed interfaces, and permitted subtype sets
+  - Combining sealed hierarchies with records to model data variants
+  - Type patterns with instanceof and flow-scoped pattern variables
+  - Boundary between record data models and objects with behavior and lifecycles
+- level1: Record Patterns
+  level2:
+  - Finalized Record Patterns syntax in Java 21
+  - Type checking and extracting components in a single match operation
+  - Comparing type patterns against record patterns on the same record
+  - Using record patterns inside instanceof expressions
+  - Using record patterns inside switch case labels
+  - Declaring component patterns with explicit types or var inference
+  - Nested record patterns for traversing multi-level data structures
+  - Handling null records and nullable record components
+  - Variable scope, naming, and usage rules after pattern matching
+  - Accessors invoked during deconstruction and custom accessor effects
+  - Handling MatchException when deconstruction does not complete normally
+- level1: Generics and Patterns
+  level2:
+  - Generic records and component types inside patterns
+  - Explicit type arguments in record patterns
+  - Inferring type arguments from selector or instanceof expression types
+  - Type inference with var inside nested record patterns
+  - Type erasure limits and patterns requiring unchecked conversions
+  - Relationship among static types, runtime types, and pattern validity
+  - Combining generic records with sealed hierarchies
+  - Diagnosing compile errors from failed type inference or incompatible patterns
+- level1: Pattern Matching for switch
+  level2:
+  - Finalized Pattern Matching for switch in Java 21
+  - Switch statements versus switch expressions with patterns
+  - Reference-type selectors and type constraints in Java 21
+  - Type patterns for classes, interfaces, records, and arrays
+  - Combining constant cases and pattern cases in one switch
+  - Guarding cases with when clauses for business conditions
+  - Evaluation order of patterns and when guards
+  - Handling case null and case null, default explicitly
+  - Qualified enum constants in applicable switch constructs
+  - Scope of pattern variables across guards, branches, and blocks
+  - Migrating instanceof or if-else chains to pattern switch safely
+- level1: Switch Exhaustiveness
+  level2:
+  - Type coverage and exhaustiveness conditions for pattern switches
+  - Comparing exhaustiveness rules for switch statements versus expressions
+  - Covering sealed hierarchies without hiding unhandled subtypes
+  - Exhaustiveness with enums and qualified enum constants
+  - Exhaustiveness with nested record patterns and generic records
+  - Pattern dominance and unreachable case branches
+  - Effect of when guards on dominance and type coverage analysis
+  - Distinguishing default, catch-all type patterns, and null handling
+  - MatchException when sealed hierarchies change without recompiling callers
+  - Choosing between compile-time exhaustiveness checks and business fallbacks
+- level1: Sequenced Collections
+  level2:
+  - Encounter order and the need for two-ended collection access
+  - SequencedCollection, SequencedSet, and SequencedMap in Java 21
+  - Relationship of List and Deque to SequencedCollection
+  - getFirst, getLast, and behavior on empty collections
+  - addFirst, addLast, removeFirst, and removeLast operations
+  - reversed as a reverse-ordered view
+  - Impact of reversed on iterators, streams, and two-ended operations
+  - Optional operations and UnsupportedOperationException contracts
+  - Choosing ArrayList, ArrayDeque, or LinkedList by operation profile
+  - Replacing manual first/last indexing with intent-revealing APIs
+- level1: SequencedSet
+  level2:
+  - SequencedSet combining element uniqueness with encounter order
+  - LinkedHashSet and element insertion ordering
+  - addFirst, addLast, and repositioning already-present elements
+  - Accessing or removing elements at both ends of a set
+  - Reversed views of SequencedSet
+  - SortedSet, NavigableSet, and comparator-defined ordering
+  - Restrictions on addFirst and addLast for sorted set implementations
+  - Designing APIs accepting SequencedSet when order is part of the contract
+- level1: SequencedMap
+  level2:
+  - SequencedMap and encounter order of map entries
+  - LinkedHashMap in insertion-order versus access-order mode
+  - firstEntry, lastEntry, and results on empty maps
+  - pollFirstEntry, pollLastEntry, and atomic retrieve-and-remove operations
+  - putFirst, putLast, and repositioning existing entries
+  - sequencedKeySet, sequencedValues, and sequencedEntrySet views
+  - Reversed views and ordering relationships between a map and its views
+  - Impact of reads and updates on access-ordered LinkedHashMap
+  - SortedMap, NavigableMap, and limits on explicit entry positioning
+  - Entry snapshots from two-ended methods versus entry value mutation
+  - Applying ordered maps to access histories, queues, and caches
+- level1: Views and Immutability
+  level2:
+  - Distinguishing views, copies, snapshots, and immutable collections
+  - Mutations through reversed views and effects on backing collections
+  - Calling reversed twice and verifying contracted ordering
+  - Creating unmodifiableSequencedCollection, Set, and Map wrappers
+  - Limits of unmodifiable views when backing collections remain mutable
+  - Creating sequenced sets via Collections.newSequencedSetFromMap
+  - Equality, hashCode, and ordering rules across List, Set, and Map
+  - Working with immutable collections supporting two-ended reads and reversed
+  - Assessing thread safety and concurrent modification by implementation
+- level1: Virtual Threads
+  level2:
+  - Virtual thread, platform thread, and carrier thread execution model
+  - Scaling concurrency for I/O-bound waiting workloads
+  - Mount, unmount, and continuation lifecycle of virtual threads
+  - Relationship between virtual thread counts and OS thread counts
+  - Compatibility with existing Thread APIs and blocking Java code
+  - Limitations of virtual threads for CPU-bound workloads
+  - Daemon status and impact on JVM shutdown timing
+  - Stack memory, thread object footprint, and live task counts
+  - Why virtual threads must never be pooled like platform threads
+  - Distinguishing concurrency, parallelism, throughput, and latency
+  - Criteria for adopting virtual threads on a specific execution path
+- level1: Thread API
+  level2:
+  - Creating and starting threads with Thread.startVirtualThread
+  - Thread.ofVirtual and virtual thread builders
+  - Creating unstarted threads and launching explicitly with start
+  - Configuring thread names, numbering, and ThreadFactory instances
+  - Using Thread.ofPlatform when configuring OS platform threads
+  - Checking Thread.isVirtual and identifying threads in diagnostics
+  - Thread.currentThread and distinguishing virtual thread identity from carriers
+  - Joining, interrupting, and coordinating thread completion
+  - Setting UncaughtExceptionHandler and observing unhandled exceptions
+  - Controlling InheritableThreadLocal inheritance via thread builders
+- level1: Executors and Tasks
+  level2:
+  - Executors.newVirtualThreadPerTaskExecutor and the thread-per-task model
+  - Executors.newThreadPerTaskExecutor with custom ThreadFactory
+  - Managing ExecutorService lifecycles with try-with-resources
+  - Submitting Runnable and Callable tasks and retrieving Future results
+  - Distinguishing Future-captured failures from uncaught exception handlers
+  - Waiting for results with timeouts and handling ExecutionException
+  - Canceling tasks with Future.cancel and interruption limits
+  - Managing shutdown, shutdownNow, and awaiting executor termination
+  - Fanning out concurrent tasks using stable ExecutorService APIs
+  - Combining virtual threads with CompletableFuture via explicit executors
+  - Bounding task lifecycles so background work does not outlive requests
+- level1: Blocking I/O
+  level2:
+  - How virtual threads handle socket I/O and blocking waits
+  - Distinguishing unmount-friendly I/O from carrier-pinning ops in JDK 21
+  - Writing sequential request-handling logic with blocking APIs
+  - Integrating JDBC and verifying driver compatibility with virtual threads
+  - Integrating HTTP clients, file I/O, and external service calls
+  - Setting connect timeouts, read timeouts, and business deadlines
+  - Propagating cancellation across interrupt-aware blocking I/O calls
+  - Closing streams, sockets, connections, and resources when tasks fail
+  - Avoiding accidentally blocking event loops when mixing async libraries
+  - Analyzing downstream bottlenecks when raising service concurrency
+- level1: Synchronization and Pinning
+  level2:
+  - Thread safety and the Java Memory Model still apply to virtual threads
+  - Distinguishing lock contention, blocking, and carrier thread pinning
+  - Carrier pinning when blocking inside synchronized blocks on JDK 21
+  - Native-call pinning and diagnostic limitations
+  - Identifying long-held monitors and I/O executed inside synchronized blocks
+  - Evaluating ReentrantLock for measured pinning bottlenecks on JDK 21
+  - Keeping synchronized for short critical sections instead of blind rewrites
+  - Distinguishing JDK 21 pinning limits from synchronized improvements in JDK 24
+  - Condition, Semaphore, and virtual-thread-friendly sync primitives
+  - Checking deadlocks, starvation, and non-thread resource contention
+- level1: Context and ThreadLocal
+  level2:
+  - ThreadLocal on virtual threads and per-task data scoping
+  - Memory footprint when millions of virtual threads hold ThreadLocal copies
+  - Limits of caching expensive resources inside ThreadLocal pools
+  - Cleaning up via remove in finally blocks when ThreadLocal is needed
+  - InheritableThreadLocal and unintended context-copying hazards
+  - Passing request context explicitly via parameters or wrapper objects
+  - Propagating MDC, tracing, and security contexts across executors
+  - Integrating libraries requiring thread affinity and recognizing limits
+  - Preventing sensitive data leaks via thread contexts, logs, and background tasks
+- level1: Concurrency Limits
+  level2:
+  - Separating virtual thread task counts from bounded resource limits
+  - Using Semaphore to bound concurrency per protected resource
+  - Sizing database connection pools when using virtual threads
+  - Rate limits, bulkheads, and outbound dependency concurrency caps
+  - Applying backpressure at work admission boundaries
+  - Bounding queues, memory, and pending in-flight requests
+  - Propagating timeout budgets across multi-step request flows
+  - Handling overload and recovering when downstream dependencies slow down
+  - Offloading CPU-bound work to appropriately sized parallel executors
+- level1: HttpClient
+  level2:
+  - HttpClient implementing AutoCloseable in Java 21
+  - Choosing client lifetimes and reusing HTTP connection pools
+  - close semantics and waiting for in-flight requests to complete
+  - shutdown, shutdownNow, awaitTermination, and isTerminated methods
+  - Streaming BodyHandlers and the requirement to consume or close bodies
+  - Blocking send on virtual threads versus sendAsync for async pipelines
+  - Timeouts, interruption, and canceling HTTP requests
+  - Closing HttpClient in the right order during graceful shutdown
+  - Testing incomplete requests, network faults, and resource leaks
+- level1: Strings and Unicode
+  level2:
+  - String.indexOf with beginIndex and endIndex bounds
+  - String.splitWithDelimiters to retain matched delimiters
+  - Pattern.splitWithDelimiters and reusing compiled regex Patterns
+  - Effects of limit parameters and trailing empty results when splitting
+  - StringBuilder.repeat with code points or CharSequences
+  - StringBuffer.repeat and selecting the right mutable string builder
+  - Unicode 15.0 in Java 21 and limits of char-by-char processing
+  - Character.isEmoji and related emoji property checks
+  - Testing supplementary code points, empty strings, and Unicode edge data
+- level1: Math and Utilities
+  level2:
+  - Math.clamp and StrictMath.clamp for bounding values within ranges
+  - Choosing clamp overloads for integer and floating-point types
+  - NaN, signed zero, and min/max boundary validation in clamp
+  - Collections.shuffle with RandomGenerator
+  - Selecting deterministic random sources for reproducible tests
+  - Distinguishing simulation PRNGs from SecureRandom for security uses
+  - Checking since tags, exception contracts, and specs before replacing helpers
+- level1: KEM
+  level2:
+  - Key Encapsulation Mechanisms and symmetric key establishment
+  - Distinguishing KEM, key agreement, and application data encryption
+  - javax.crypto.KEM and security provider selection
+  - KEM.getInstance with provider-supported algorithms
+  - DHKEM and preparing compatible key pairs
+  - Creating an Encapsulator from a public key and generating encapsulations
+  - KEM.Encapsulated containing secret key, encapsulation bytes, and params
+  - Creating a Decapsulator from a private key to recover the shared secret
+  - Selecting algorithms, key sizes, and handling invalid inputs
+  - Managing SecureRandom, private keys, and secrets in tests
+  - Distinguishing the KEM API from post-quantum resistance of chosen algorithms
+  - Combining KEM with authenticated protocols and AEAD ciphers per design
+- level1: Generational ZGC
+  level2:
+  - Low-latency goals and the young/old generational heap model
+  - Allocation rates, live sets, and why generational collection helps
+  - Concurrent GC phases and application impact
+  - Enabling Generational ZGC on JDK 21
+  - Verifying the active collector via startup flags and GC logs
+  - Sizing heap headroom for concurrent garbage collection
+  - Evaluating pause times, allocation stalls, CPU cost, and throughput
+  - Analyzing object promotion, lifetimes, and allocation pressure
+  - Comparing G1 against Generational ZGC on representative workloads
+  - Measuring before tuning GC threads or advanced collector flags
+  - Checking GC flag changes when upgrading from JDK 21 to newer JDKs
+- level1: Runtime Observability
+  level2:
+  - Capturing Java Flight Recorder (JFR) profiles on Java 21 apps
+  - Virtual thread start, end, pinned, and submit-failed JFR events
+  - Reading virtual-thread-aware thread dumps with JDK 21 tools
+  - Thread.dump_to_file via jcmd and choosing dump formats
+  - Separating virtual thread counts from platform thread counts in metrics
+  - Limitations of ThreadMXBean when observing virtual threads
+  - Correlating request IDs, trace IDs, and task names instead of carriers
+  - Reading GC logs, heap usage, and allocation telemetry
+  - Analyzing JFR recordings with JDK 21-compatible tooling
+  - jfr view and built-in event summary tables
+  - Protecting sensitive data and bounding diagnostic collection overhead
+- level1: Agents and Instrumentation
+  level2:
+  - Purpose behind tightening dynamic agent loading policies in JDK 21
+  - Distinguishing startup-loaded agents from dynamic runtime attach
+  - Configuring -javaagent or -agentlib flags per tool guidance
+  - Identifying test or observability libraries that self-attach agents
+  - Using jdk.instrument.traceUsage to trace Instrumentation usage
+  - Testing applications with dynamic agent loading disabled
+  - Checking compatibility of mocking, coverage, profiling, and APM agents
+  - Governing agent permissions with explicit per-environment configuration
+- level1: Testing Java 21
+  level2:
+  - Configuring test runners and dependencies compatible with Java 21
+  - Testing record patterns with nested, generic, and null inputs
+  - Testing exhaustive switches, when guards, and business branches
+  - Verifying encounter order and write-through semantics of reversed views
+  - Testing empty collections, immutability, and unsupported operations
+  - Testing virtual-thread tasks against required behavioral contracts
+  - Testing timeouts, cancellations, interruptions, and resource cleanup
+  - Testing concurrency without relying on sleeps or specific schedules
+  - Testing connection limits, semaphores, and overload responses
+  - Testing HttpClient lifecycles, Unicode edges, and new API boundaries
+  - Testing KEM shared-secret agreement and invalid encapsulation rejection
+- level1: Performance Benchmarking
+  level2:
+  - Establishing baselines before changing language features, executors, or GCs
+  - Classifying CPU-bound, I/O-bound, and mixed workloads
+  - Measuring throughput alongside tail latency percentiles and error rates
+  - Modeling arrival rates, concurrency, and downstream wait times
+  - Using JMH for microbenchmarking APIs and data transformations
+  - End-to-end load testing for virtual threads and resource limits
+  - Warmup, JIT compilation, GC, and common benchmarking pitfalls
+  - Comparing CPU usage, heap, native memory, and OS thread counts
+  - Analyzing pinning, lock contention, and connection pool saturation
+  - Setting acceptance criteria and automated performance regression gates in CI
+- level1: Upgrading to Java 21
+  level2:
+  - Inventorying applications, dependencies, plugins, and agents to upgrade
+  - Distinguishing running existing jars on JDK 21 vs compiling with --release 21
+  - Upgrading from Java 17 to Java 21 in small verifiable steps
+  - Auditing dependencies with jdeps and deprecated APIs with jdeprscan
+  - Replacing internal JDK API access with supported public APIs
+  - Auditing reflection, annotation processing, and bytecode generation
+  - Checking default UTF-8, locales, time zones, and environment defaults
+  - Checking source conflicts where custom classes collide with new collection methods
+  - Separating runtime JDK upgrades from adopting patterns or virtual threads
+  - Preserving data contracts, serialization, and external integrations
+  - Phased rollouts, regression monitoring, and rollback readiness
+- level1: Build and CI
+  level2:
+  - Declaring reproducible JDK versions and build toolchains
+  - Aligning compile, unit test, integration test, and packaging on Java 21
+  - Running CI matrices across supported runtime versions
+  - Verifying compiled artifacts do not reference APIs beyond Java 21
+  - Configuring annotation processors and static analysis plugins
+  - Compiling documentation samples using finalized Java 21 syntax
+  - Structuring tests for bytecode tools, agents, and integrated libraries
+  - Managing dependency locks, provenance, and JDK security updates
+- level1: Production Deployment
+  level2:
+  - Choosing JDK 21 runtime images and patch cadences per ops policy
+  - Configuring container CPU, memory limits, and JVM heap sizing
+  - Sizing connection pools and downstream limits with virtual threads enabled
+  - Monitoring native memory, file descriptors, and open sockets
+  - Graceful shutdown across executors, HTTP clients, and active tasks
+  - Tuning GC and observability for measured production workloads
+  - Configuring health checks and resource-exhaustion alerts
+  - Canary deployments, compatibility checks, and rollback procedures
+  - Runbooks for capturing thread dumps, JFR profiles, and GC logs on incidents
+- level1: Hands-On Practice
+  level2:
+  - Modeling a domain with records and sealed interfaces
+  - Building data processors using nested record patterns and pattern switch
+  - Designing two-ended APIs with SequencedCollection, Set, and Map
+  - Verifying reversed views and immutability contracts
+  - Building a fan-out service using virtual threads and ExecutorService
+  - Adding timeouts, cancellation, semaphores, and request context propagation
+  - Integrating HttpClient with explicit resource lifecycle management
+  - Practicing KEM with supported providers and key pairs in Java 21
+  - Comparing G1 and Generational ZGC under representative load
+  - Delivering JFR reports, regression tests, and operational runbooks

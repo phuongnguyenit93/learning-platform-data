@@ -1,0 +1,412 @@
+menu:
+- level1: PBAC Overview
+  level2:
+  - What Policy-Based Access Control (PBAC) Is
+  - Managing Changing Access Rules When Logic Is Scattered in Code
+  - Security Policies vs Business Rules and Where to Draw the Boundary
+  - Subject, Resource, Action, and Context in an Access Decision
+  - Distinguishing Authentication from Authorization Decisions
+  - PBAC Within Identity and Access Management (IAM) Architecture
+  - Distinguishing Policy-Based vs Permission-Based Access Control (PBAC)
+  - Decoupling Authorization Decisions from Enforcement
+  - Benefits, Costs, and When PBAC Is the Right Fit
+  - 'Running Example: Document Access by Organization, Role, and Sensitivity'
+  - Learning Path from Business Requirements to Operational Policy Systems
+- level1: Access Control Models
+  level2:
+  - Comparing PBAC with Access Control Lists (ACLs)
+  - Role of RBAC Within a Policy-Based System
+  - Role of Attributes and ABAC Within a Policy-Based System
+  - Ownership, Membership, and Relationship-Based Access Control (ReBAC)
+  - Rule-Based Policies and Terminology Pitfalls
+  - Combining Roles, Attributes, and Relationships Without Mixing Concerns
+  - Least Privilege, Default Deny, and Separation of Duties
+  - 'PBAC in Zero Trust: Contextual Evaluation and Narrowing Trust Scope'
+  - When Simpler Models Suffice vs When a Policy Engine Is Needed
+- level1: Requirements Analysis
+  level2:
+  - Identifying Protected Assets, Actors, and Actions
+  - Gathering Access Rules from Data Owners and Business Workflows
+  - Translating Natural-Language Requirements into Testable Conditions
+  - Building a Subject-Resource-Action-Context Matrix
+  - Distinguishing Mandatory Rules, Exceptions, and Assumptions
+  - Defining Default Access and Risk Tolerance per Operation
+  - Modeling Time, Geolocation, Device, and Auth Assurance Constraints
+  - Assigning Policy Owners and Approval Authorities
+  - Acceptance Criteria for Allowed and Denied Access
+  - Standardizing Domain Glossary to Avoid Policy Ambiguity
+- level1: Access Request Modeling
+  level2:
+  - 'Subject Identifiers: Users, Services, and Automated Jobs'
+  - Stable Resource Identifiers and Action Scopes
+  - Subject, Resource, Action, and Environment Attributes
+  - Distinguishing Direct Caller Identity from Delegated User Identity
+  - Standardizing Attribute Names, Types, and Allowed Values
+  - Authorization Request Schemas and Version Compatibility
+  - Handling Missing, Null, Empty, and Invalid Attributes
+  - Binding Requests to Tenant, Session, and Evaluation Time
+  - Correlation IDs Linking Business Requests to Policy Decisions
+- level1: Policy Architecture
+  level2:
+  - Policy Enforcement Point (PEP) and Access Interception
+  - Policy Decision Point (PDP) and Policy Evaluation
+  - Policy Administration Point (PAP) and Authoring Lifecycle
+  - Policy Information Point (PIP) and Attribute Sources
+  - Separating the Policy Store from Attribute Data Stores
+  - 'End-to-End Flow: Request, Context, Decision, Enforcement, Logging'
+  - Control Plane vs Data Plane Responsibilities
+  - Centralized Policy Governance with Distributed Decision Evaluation
+  - Embedded Library, Sidecar, and Shared Decision Service Topologies
+  - Trust Boundaries and Authentication Between Components
+  - Responsibility Split Between Platform Teams and Application Teams
+- level1: Policy Structure
+  level2:
+  - Policy ID, Name, Description, Owner, and Version
+  - Policy Scope by Subject, Resource, and Action
+  - Applicability Conditions and Logical Expressions
+  - Allow vs Deny Effects Across Policy Languages
+  - Rules, Policies, and Policy Sets
+  - Effective Dates, Expiration, and Publication Status
+  - Parameterized Policies and Reusable Templates
+  - Shared Condition Helpers and Dependency Control
+  - Obligations and Advice in Supporting Policy Models
+  - 'Decision Result Schema: Verdict, Reasons, Version, and Metadata'
+- level1: Decision Semantics
+  level2:
+  - Distinguishing Condition Match, Applicable Policy, and Final Verdict
+  - Default Deny When No Permit Rule Matches
+  - NotApplicable and Evaluation Errors vs Explicit Deny
+  - Handling Missing Attributes and Type Mismatches
+  - Negation Rules, Empty Sets, and Closed-World Assumptions
+  - Limits of Three-Valued Logic Across Policy Engines
+  - Mapping Engine Decisions to PEP Enforcement Behavior
+  - Separating Infrastructure Errors from Valid Policy Denials
+  - Avoiding Assumptions About Error Handling Across Different Engines
+  - Determinism and Reproducibility of Policy Decisions
+- level1: Policy Combination
+  level2:
+  - Conflicts When Multiple Applicable Rules Match
+  - Deny-Overrides and Permit-Overrides Combining Algorithms
+  - First-Applicable Rules and Order-Dependence Implications
+  - Only-One-Applicable Semantics in Supporting Engines
+  - Distinguishing Deny-Unless-Permit from Permit-Unless-Deny
+  - Rule-Level vs Policy-Set-Level Combination Scope
+  - How Evaluation Errors Affect Combining Results
+  - 'Global, Tenant, and Resource Policies: Designing Guardrail Layers'
+  - Time-Bound Exceptions Without Weakening Mandatory Guardrails
+  - Detecting Shadowed, Redundant, or Unreachable Rules
+  - Building Decision Tables to Verify All Conflict Combinations
+- level1: Data and Context
+  level2:
+  - Choosing Authoritative Sources for Each Attribute
+  - Server-Verified Attributes vs Caller-Asserted Claims
+  - Attribute Freshness, Provenance, and Trust Levels
+  - On-Demand Attribute Lookups vs Pre-Synchronized Data
+  - 'Claims from Tokens: Verification, Limits, and Stale-Privilege Risks'
+  - Normalizing Data from Identity Directories and Business Systems
+  - Reconciling Conflicting Attributes Across Multiple Sources
+  - Time Zones, Clocks, and Clock-Skew Tolerance
+  - Data Minimization and Protecting Personal Information
+  - Handling Slow, Failing, or Unavailable Attribute Sources
+  - Managing Schema and Attribute Source Evolution
+- level1: Access Conditions
+  level2:
+  - Conditions by Role, Group, and Membership
+  - Conditions by Owner, Assignee, and Resource Lifecycle State
+  - Conditions by Data Sensitivity and Classification Level
+  - Conditions by Time Window, Business Hours, and Grant Expiry
+  - Conditions by Network, Location, and Device Posture
+  - Conditions by Auth Assurance Level and Step-Up Requirements
+  - Risk-Based Conditions and Signal Input Limits
+  - Static and Dynamic Separation of Duties in Approval Workflows
+  - Transaction Limits, Quotas, and Dynamic Business State
+  - Writing Explainable Conditions Without Overly Complex Expressions
+- level1: Resource Modeling
+  level2:
+  - Designing a Resource Catalog and Standard Action Vocabulary
+  - Resource-Type Permissions vs Per-Instance Permissions
+  - Parent-Child Hierarchies and Permission Inheritance Scope
+  - Ownership, Sharing, and Ownership Transfer Rules
+  - Deleted, Locked, or Non-Existent Resources
+  - Renaming, Moving Resources, and Identifier Stability
+  - Wildcards, Path Patterns, and Unintended Scope Expansion
+  - Mapping Business Operations to Actions Without Coupling to URLs
+  - Semantics of Create, Update, Delete, and Bulk Actions
+  - Collection-Level Permissions vs Item-Level Permissions
+- level1: Authorization Enforcement
+  level2:
+  - Placing PEPs at API Gateways, Services, Data Stores, and Workers
+  - Enforcing Across All Paths Including Admin UIs and Internal APIs
+  - Limitations of Client-Side UI Authorization Checks
+  - Constructing Trusted Context Before Calling the PDP
+  - Binding Decisions to the Exact Subject, Action, and Resource
+  - Preventing PEP Bypass and Direct Backend Access
+  - Pre-Operation Checks vs Transactional Enforcement Guards
+  - Time-of-Check to Time-of-Use (TOCTOU) Gaps Under Concurrency
+  - Enforcing Mandatory Obligations Before Completing Access
+  - Handling Async Operations, Queues, and Re-Evaluation
+  - Returning Consistent Denial Responses Without Leaking Sensitive Info
+- level1: Data-Level Authorization
+  level2:
+  - Per-Object Checks to Prevent Horizontal Privilege Escalation
+  - Filtering Lists by Permission and Post-Pagination Pitfalls
+  - Row-Level, Column-Level, and Field-Level Read Restrictions
+  - Data Masking vs Access Denial
+  - Controlling Downloads, Exports, and Aggregate Queries
+  - Read Permission vs Search and Existence-Inference Risks
+  - 'Bulk Operation Authorization: All-or-Nothing vs Partial Success'
+  - Batch Policy Evaluation and Context Consistency
+  - Pushing Policy Predicates into Queries and Engine Limits
+  - Preventing Leaks via Result Counts, Errors, and Cached Responses
+- level1: Multi-Tenancy
+  level2:
+  - Partitioning Identities, Resources, and Policies by Tenant
+  - Resolving Tenant Identity from Authoritative Sources
+  - Mandatory Tenant Guardrails Against Cross-Tenant Access
+  - Platform Baseline Policies vs Tenant-Specific Overrides
+  - Scoping Tenant Administrator Privileges
+  - Controlled Cross-Tenant Resource Sharing
+  - Isolating Attribute Stores, Caches, and Decision Logs per Tenant
+  - Testing Policies When Local Identifiers Collide Across Tenants
+  - Transferring Resources Across Tenants and Revoking Prior Access
+  - Preventing Noisy-Neighbor Policy Evaluation Across Tenants
+- level1: Administrative Access Control
+  level2:
+  - Meta-Policies for Managing Policies and Self-Escalation Risks
+  - Separating Policy Authors, Reviewers, and Publishers
+  - Scoped and Time-Bounded Delegation
+  - Privileges of Service Identities Within the Policy System
+  - Separating Infrastructure Admin Access from Business Data Access
+  - Dual Approval for High-Risk Policy Changes
+  - Break-Glass Access, Expiry, and Post-Incident Review
+  - Revoking Delegations and Handling Delegation Chains
+  - Protecting Write Access to Attribute Sources and Ownership Links
+  - Auditing Administrative Changes to the PBAC System Itself
+- level1: Policy Distribution
+  level2:
+  - Source Repositories, Policy Bundles, and Immutable Releases
+  - Packaging Policies Together with Dependent Reference Data
+  - Signing, Verifying, and Integrity Checking Policy Bundles
+  - Pull, Push, and Hybrid Distribution Models
+  - Atomic Activation to Avoid Split-Version Policy States
+  - Aligning Policy, Data Schema, and Engine Versions
+  - Multi-Region Rollouts and Tracking Convergence Lag
+  - PDP Startup Behavior Before Policies Are Loaded
+  - Last-Known-Good Policy Fallback and Staleness Limits
+  - Rollbacks, Downgrades, and Rollback/Replay Protection
+- level1: Caching and Revocation
+  level2:
+  - Caching Decisions vs Attributes vs Policy Bundles
+  - Ensuring Cache Keys Capture Full Authorization Context
+  - Cache TTLs and Acceptable Stale-Grant Windows
+  - Cache Invalidation by Policy Version and Data Version
+  - Revoking Access on Account Lock, Group Change, or Role Removal
+  - Revoking Access When Resource Ownership or Sensitivity Changes
+  - Event-Driven Invalidation and Handling Missed Events
+  - In-Flight Requests and Long-Running Tasks After Revocation
+  - Token Lifetime vs Authorization Decision Lifetime
+  - Measuring Effective Revocation Latency and Testing Expiry Boundaries
+- level1: Availability and Performance
+  level2:
+  - Latency Budgets for Authorization Checks
+  - Choosing Local Embedded vs Remote PDP Topologies
+  - Timeouts, Connection Limits, and Avoiding Retry Storms
+  - Choosing Fail-Closed vs Fail-Open Behavior by Risk
+  - Limits of Serving Stale Policies During Outages
+  - Redundancy, Health Checks, and Load Balancing
+  - Bounding Expression Complexity and Input Data Size
+  - Batch Evaluation, Query Optimization, and Avoiding Repeated Lookups
+  - Measuring Peak Load, Cold-Start Time, and Policy Reload Cost
+  - SLOs for Latency, Availability, Freshness, and Revocation
+  - Trade-Offs Between Consistency, Freshness, and Availability
+- level1: Policy as Code
+  level2:
+  - Policy as Code and Benefits of Version Control
+  - Separating Policy Logic, Policy Data, and Deployment Config
+  - Directory Layout and Naming Conventions by Business Domain
+  - Policy Templates and Controlling Abstraction Reuse
+  - Automated Linting, Formatting, and Static Quality Checks
+  - Reviewing Policy Pull Requests by Access Impact
+  - Documenting Rationale, Exceptions, and Assumptions in Policies
+  - Managing Dependencies, Tool Versions, and Reproducible Builds
+  - Keeping Secrets and Real PII Out of Policy Repositories
+  - Restricting Arbitrary Execution and Securing Policy Sources
+- level1: XACML
+  level2:
+  - Role of the XACML Standard for Policy Representation and Exchange
+  - PAP, PDP, PEP, and PIP Architecture in XACML
+  - Rule, Policy, and PolicySet Structure
+  - Target, Condition, AttributeDesignator, and Data Types
+  - Requests and Responses in the XACML Context Model
+  - Permit, Deny, NotApplicable, and Indeterminate Decisions
+  - Rule-Combining and Policy-Combining Algorithms
+  - Obligations, Advice, and PEP Enforcement Responsibilities
+  - MustBePresent Attributes and Errors from Missing Data
+  - Document Access Policy Example and Expected Truth Table
+  - Interoperability, Profiles, and Integration Overhead of XACML
+- level1: OPA and Rego
+  level2:
+  - Open Policy Agent (OPA) as a General-Purpose Policy Engine
+  - The input, data, and Query Result Model
+  - Core Rego Syntax for Expressing Access Conditions
+  - Rules, Sets, Objects, and Comprehensions
+  - Default Values, Undefined Results, and Evaluation Semantics
+  - Designing Structured allow/deny Outputs with Denial Reasons
+  - Responsibility Boundary Between OPA and the PEP
+  - Supplying External Data to Decisions and Sync Options
+  - Bundles, Status Updates, and Decision Logs in OPA Operations
+  - Unit Testing and Coverage Reporting with OPA Tooling
+  - Tracing, Explaining, and Profiling Rego Evaluation
+  - Partial Evaluation and Data-Filtering Capabilities
+  - Evaluating the Same Request Suite via CLI and HTTP API
+  - 'Scope Limits of OPA: Decision Engine vs Management Control Plane'
+- level1: Cedar
+  level2:
+  - Cedar's Principal, Action, Resource, and Context Model
+  - Entities, Parent Hierarchies, and Cedar Schemas
+  - Structure of permit and forbid Policies
+  - Policy Scope, when, and unless Clauses
+  - Default-Deny Semantics and forbid Overriding permit
+  - Evaluation Errors, Skip-on-Error Semantics, and Diagnostics
+  - Schema Validation and Static Analysis Capabilities
+  - Policy Templates and Template-Linked Policies
+  - Constructing Complete Entity Sets and Attributes for Requests
+  - Document Access Example with Roles, Ownership, and Context
+  - Integrating the Cedar Engine and External Enforcement Duties
+- level1: Choosing a Policy Engine
+  level2:
+  - Comparing Expressiveness of XACML, Rego, and Cedar
+  - Comparing Denial, Conflict, Missing-Data, and Error Semantics
+  - Static Validation, Explainability, and Testing Tooling
+  - Performance, Deployment Footprint, and Data Distribution Models
+  - Integration Ecosystem, Request Formats, and Version Stability
+  - Self-Hosted Engines vs Managed Authorization Services
+  - Evaluating Switching Costs and Vendor Lock-In Risks
+  - Running a Bake-Off Using Identical Requirements and Test Cases
+- level1: Policy Testing
+  level2:
+  - Converting an Access Matrix into Expected Test Cases
+  - Testing Both Expected Permits and Expected Denials
+  - Boundary Testing for Time Windows, Quotas, and Resource States
+  - Testing Missing Attributes, Nulls, Wrong Types, and Edge Values
+  - Testing Rule Conflicts, Exceptions, and Non-Applicable Policies
+  - Testing Tenant Isolation and Ownership Transitions
+  - Policy Unit Tests vs PEP-PDP Integration Tests
+  - End-to-End Tests to Catch PEP Bypass Paths
+  - Property-Based Testing for Security Invariants
+  - Mutation Testing to Catch Weak Policy Test Suites
+  - Testing Timeouts, Missing Data, Bad Updates, and Stale Policies
+  - Testing Revocation, Caching, and Concurrent State Changes
+  - Synthetic Test Fixtures, Determinism, and Protecting Test Data
+- level1: Policy Analysis and Verification
+  level2:
+  - Policy Code Coverage vs Business Requirement Coverage
+  - Detecting Over-Privileged and Under-Privileged Access vs Matrix
+  - Detecting Redundant, Contradictory, and Unsatisfiable Rules
+  - Blast-Radius Impact Analysis Before Editing or Deleting Policies
+  - Differential Testing Between Two Policy Versions
+  - 'Checking Invariants: No Cross-Tenant Access, No Self-Approval'
+  - Modeling Data Assumptions and Static Analysis Limits
+  - Formal Verification and Automated Reasoning Tools
+  - Limits of Automated Reasoning on Dynamic Distributed State
+  - Why Proving Policy Correctness Does Not Prove PEP Enforcement
+- level1: Rollout and Migration
+  level2:
+  - Inventorying Existing Scattered Authorization Checks
+  - Migrating Inline Permission Logic to Explicit Policies
+  - Phased Migration Roadmap by Resource and Risk
+  - Shadow Mode Evaluation Without Enforcing Decisions
+  - Diffing Legacy vs Policy Decisions and Resolving Discrepancies
+  - Canary Rollouts and Progressive Exposure by Cohort
+  - Release Gates Blocking Rollout on Test or Verification Failure
+  - Coordinated Rollback of Compatible Policy and App Versions
+  - Retiring Legacy Checks to Avoid Dual Competing Authorities
+  - Post-Rollout Monitoring and Confirming Business Behavior
+- level1: Observability and Forensics
+  level2:
+  - 'Decision Logs: Who, What Action, Which Resource, and Outcome'
+  - Logging Policy Version, Data Version, and Correlation IDs
+  - Separating User-Facing Reasons from Internal Diagnostics
+  - Tracing Requests from PEP Through PDP to Attribute Sources
+  - Metrics for Permits, Denials, Errors, Latency, and Freshness
+  - Alerting on Sudden Denial Spikes or Anomalous Permits
+  - Redacting Sensitive Fields and Enforcing Log Retention Limits
+  - Replaying Historical Decisions with Exact Policy and Context
+  - Investigating Policy Changes That Caused Incorrect Access
+  - Reconciling Decision Logs Against Actual Executed Operations
+- level1: Securing the PBAC System
+  level2:
+  - Threat Modeling PEP, PDP, PAP, PIP, and Policy Stores
+  - Component Authentication, Transport Security, and Caller AuthZ
+  - Preventing Attribute Spoofing and Resource ID Tampering
+  - Preventing Privilege Escalation via Policy or Attribute Edits
+  - Mitigating the Confused Deputy Problem
+  - Preventing Decision Replay with Time and Scope Binding
+  - Securing the Policy Bundle Supply Chain and Signing Keys
+  - Resource Limits Against Expensive Policy Evaluation DoS
+  - Minimizing Information Leakage in Errors, Reasons, and Logs
+  - Incident Response for Unauthorized or Faulty Policy Releases
+  - Periodic Security Assessments and Engine Vulnerability Management
+- level1: Governance and Auditing
+  level2:
+  - Assigning Ownership for Policies and Attribute Sources
+  - 'Lifecycle Workflow: Proposal, Approval, Release, and Retirement'
+  - Tracing Compliance Controls to Policies and Test Evidence
+  - Periodic Access Reviews and Pruning Obsolete Policies
+  - Managing Exceptions, Expiry Dates, and Risk Sign-Offs
+  - Immutable Change Audit Trails and Accountability
+  - End-to-End Audit Evidence from Config to Decision to Action
+  - Data Minimization, Retention Periods, and Audit Log Access Control
+  - Assessing Readability and Maintainability of the Policy Catalog
+  - Measuring Governance via Excess Access, Incidents, and Revocation Time
+- level1: Application Scenarios
+  level2:
+  - 'API Gateways: Route Decisions and Limits of Edge Enforcement'
+  - 'Business Services: Transaction Approval and Separation of Duties'
+  - 'Document Management: Classification, Ownership, and Expiring Shares'
+  - 'SaaS Platforms: Baseline Policies and Tenant Customization'
+  - 'Internal Services: Workload Identities and Service-to-Service AuthZ'
+  - 'Analytics Data: Row Filtering, Field Masking, and Export Controls'
+  - 'Cloud Infrastructure: Permission Policies and Guardrail Layers'
+  - 'Kubernetes Admission: Config Guardrails vs User RBAC Boundaries'
+  - 'CI/CD and IaC: Pre-Deploy Checks vs Runtime Authorization'
+  - 'Collaboration Systems: Combining Sharing Graphs with Policy Conditions'
+- level1: Capstone Labs
+  level2:
+  - Authoring an Access Spec for a Multi-Tenant Document System
+  - Cataloging Subjects, Resources, Actions, and Attributes
+  - Writing a Decision Matrix and Security Invariants
+  - Designing a Platform-Neutral PEP-PDP-PIP Message Flow
+  - Writing Policy Sets for Read, Edit, Share, and Approve
+  - Adding Tenant, Sensitivity, and Separation-of-Duties Guardrails
+  - Designing Decision Outputs and Obligation Enforcement
+  - Implementing the Policy Suite in a Chosen Policy Engine
+  - Building Tests for Valid Permits, Denials, and Malformed Inputs
+  - Testing Policy Updates, Access Revocation, and Cache Invalidation
+  - Simulating PDP or Attribute Source Outages
+  - Running Shadow Rollouts, Version Diffs, and Rollback Drills
+  - Analyzing Decision Logs to Explain an Unexpected Denial
+  - Evaluating Results Against Requirements, Latency, and Operability
+- level1: Troubleshooting
+  level2:
+  - 'Authorized User Denied: Checking Scope, Attributes, and Version'
+  - 'Revoked User Still Has Access: Cache, Tokens, and Enforcement Gaps'
+  - Inconsistent Decisions Across PDP Replicas or Regions
+  - Rule Never Fires Due to Target, Condition, or Combining Order
+  - Indeterminate or Undefined Verdicts from Missing or Mismatched Data
+  - Unintended Privilege Creep via Wildcards, Inheritance, or Exceptions
+  - Single-Item Policy Works While List or Bulk Actions Leak Data
+  - Permit Returned While Mandatory Obligations Fail to Execute
+  - Latency Spikes from Repeated PIP Attribute Lookups
+  - Rollout Failures from Incompatible Bundles, Signatures, or Schemas
+  - Systematic Isolation from Incoming Request to Executed Action
+- level1: Reference and Review
+  level2:
+  - Glossary of PBAC, PAP, PDP, PEP, PIP, and Related Models
+  - Comparison Table of XACML, OPA, and Cedar Decision Semantics
+  - Policy Specification and Decision Matrix Templates
+  - Checklist for PEP Design and Trust Boundaries
+  - Checklist for Policy Testing, Rollout, and Revocation
+  - Self-Check Questions on Architecture and Conflict Resolution
+  - Exercises on Diagnosing Access Bugs and Choosing Implementations
+  - Guide to Reading Official Standards and Engine Documentation

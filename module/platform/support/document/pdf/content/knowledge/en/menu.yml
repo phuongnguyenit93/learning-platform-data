@@ -1,0 +1,595 @@
+menu:
+- level1: PDF Overview
+  level2:
+  - What Is PDF and Preserving Document Layout
+  - PDF in Document Generation, Exchange, and Archiving
+  - Comparing PDF, Word Documents, HTML, and Images
+  - Born-Digital, Scanned, and Hybrid PDFs
+  - PDF 1.7, PDF 2.0, and Viewer Compatibility
+  - 'Core Components: Pages, Objects, Fonts, Content, and Resources'
+  - Visual Appearance vs. Semantic Structure
+  - 'Operations Map: Creation, Transformation, Extraction, and Verification'
+  - Limits of Editing, Conversion, and Layout Recovery
+  - Learning Path from Single-Page Documents to Full Pipelines
+- level1: Processing Workflow
+  level2:
+  - Defining Inputs, Outputs, and Document Quality Criteria
+  - Coordinate-Based vs. Flow-Based PDF Generation
+  - Choosing Between Java APIs, HTML Templates, and XSL-FO
+  - Modifying Existing PDFs vs. Rebuilding from Source
+  - Ordering Content Generation, Form Filling, Stamping, and Signing
+  - Defining Viewing, Search, Printing, and Archiving Requirements
+  - PDF/A, PDF/UA, and PDF/X Standards and Use Cases
+  - Designing Sample Document Sets for Normal and Edge-Case Data
+  - Defining Verification Evidence Before PDF Delivery
+- level1: Java Tooling
+  level2:
+  - Role of Apache PDFBox in Reading and Manipulating PDFs
+  - Role of iText in Layout Generation and Document Processing
+  - Role of OpenPDF and Its Extensions
+  - Role of OpenHTMLtoPDF and HTML Converters
+  - Role of Apache FOP in XML and XSL-FO Pipelines
+  - Distinguishing PDF Libraries, Renderers, OCR, and Viewers
+  - Evaluating Features by Java and Library Versions
+  - Auditing Licenses for Libraries, Fonts, and Add-ons
+  - Managing Dependencies and Avoiding Cross-Version API Mixing
+  - Reading API Docs, Official Examples, and Upgrade Guides
+- level1: PDFBox Setup
+  level2:
+  - Setting Up a Java Project and Apache PDFBox 3 Dependencies
+  - Creating a PDDocument and Adding the First PDPage
+  - Writing Basic Content with PDPageContentStream
+  - Saving PDFs to Path, File, and OutputStream
+  - Opening Existing Documents with Loader in PDFBox 3
+  - Choosing Read Sources and Memory Caching for Large Files
+  - Managing Resources with try-with-resources
+  - Stream Ownership and Closing Input and Output Streams
+  - Separating Source and Target Paths When Saving Documents
+  - 'Lab: Creating, Reopening, and Verifying Your First PDF'
+- level1: PDF Structure
+  level2:
+  - Header, Body, Cross-Reference, and Trailer
+  - Direct Objects and Indirect References
+  - 'COS Data Types: Numbers, Strings, Arrays, and Dictionaries'
+  - Streams, Filters, and Decompression Mechanisms
+  - Document Catalog and Page Tree
+  - Page Resources and Resource Reuse Scope
+  - Content Streams and Drawing Operators
+  - Cross-Reference Tables, Cross-Reference Streams, and Object Streams
+  - Full Saves vs. Incremental Updates
+  - Revisions and Residual Data in File History
+  - Inspecting Structure with the COS API and PDFDebugger
+- level1: Pages and Coordinates
+  level2:
+  - Points and Conversion from Millimeters and Inches
+  - A4, Letter, and Custom Page Sizes
+  - MediaBox, CropBox, BleedBox, TrimBox, and ArtBox
+  - Coordinate Origin, Axis Direction, and Display Coordinates
+  - Converting Top-Left Coordinates to PDF Coordinates
+  - Page Rotation and Its Impact on Content Placement
+  - 'Transformation Matrices: Translation, Scaling, and Rotation'
+  - Saving and Restoring Graphics State
+  - Page Margins, Content Area, and Safe Zones
+  - Documents with Mixed Page Sizes and Orientations
+  - Mapping Coordinates Across PDF Pages, Rendered Images, and UI Selections
+- level1: Fonts and Unicode
+  level2:
+  - Relationship Between Unicode, Character Codes, and Glyphs
+  - Standard, TrueType, and OpenType Fonts and Library Support
+  - Loading Fonts from Classpath, Files, and Packaged Resources
+  - Full Font Embedding vs. Subsetting
+  - Type 0 Fonts, CIDFonts, and the Role of ToUnicode
+  - Rendering Vietnamese Text and Verifying Diacritics
+  - Unicode Normalization for Composed and Decomposed Text
+  - Detecting Missing Glyphs and Selecting Fallback Fonts
+  - Bold, Italic, and Font Style Variants
+  - Measuring Text Width, Baseline, and Line Height
+  - Complex Scripts, Ligatures, and Right-to-Left Text
+  - Ensuring Font Consistency Between Dev Machines and Servers
+- level1: Text Rendering
+  level2:
+  - Text Blocks and the beginText/endText Lifecycle
+  - Setting Font, Size, Color, and Starting Position
+  - Moving the Text Cursor and Advancing Lines
+  - Character Spacing, Word Spacing, and Leading
+  - Left, Right, Center, and Justified Alignment
+  - Line Wrapping Based on Actual Font Metrics
+  - Handling Long Words, URLs, and Unbroken Strings
+  - Mixing Multiple Font Styles on a Single Line
+  - Rotated, Vertical, and Matrix-Transformed Text
+  - Text Rendering Modes and Invisible Text
+  - 'Lab: Formatting Multi-Line Vietnamese Paragraphs'
+- level1: Page Layout
+  level2:
+  - Content Model vs. Layout Model
+  - Measuring Elements Before Placing Them on a Page
+  - Automatic Pagination Based on Remaining Height
+  - Paragraph Spacing, Indentation, and Lists
+  - Headings, Hierarchy Levels, and Styling Systems
+  - Keeping Headings Together with Following Paragraphs
+  - Handling Widows and Orphans
+  - Multi-Column Layouts and Fixed Content Regions
+  - Headers, Footers, and Page Backgrounds
+  - Current Page, Total Pages, and Two-Pass Rendering
+  - Footnotes and Cross-References
+  - 'Lab: Multi-Page Documents with Variable-Length Content'
+- level1: Tables
+  level2:
+  - Table, Column, Row, and Cell Models
+  - Calculating Column Widths from Content and Page Size
+  - Measuring Cell Height for Wrapped Text
+  - Cell Content Alignment and Padding
+  - Borders, Background Colors, and Zebra Striping
+  - Rowspan and Colspan Cell Merging
+  - Repeating Table Headers Across Page Breaks
+  - Keeping Rows Intact or Splitting Rows Cleanly
+  - Handling Cells Taller Than the Page Content Area
+  - Summary Rows, Data Groups, and Group Headers
+  - Formatting Numbers, Currencies, and Dates in Tables
+  - 'Lab: Long Tables with Empty Values and Oversized Strings'
+- level1: Images
+  level2:
+  - Raster, Vector, and Embedded Images in PDFs
+  - Loading PNG, JPEG, and Supported Image Formats
+  - Embedding Images with PDImageXObject
+  - Calculating Display Size from Pixels and DPI
+  - Scaling Images to Fit Frames While Preserving Aspect Ratio
+  - Cropping Images and Trimming Excess Margins
+  - Image Transparency, Masks, and Backgrounds
+  - Choosing Lossless vs. Lossy Compression
+  - Reading EXIF Orientation and Fixing Color Shifts
+  - Reusing Shared Images to Minimize File Size
+  - Creating PDFs from Multiple Images and Multi-Page TIFFs
+  - Checking Image Sharpness for Screen and Print
+- level1: Vector Graphics
+  level2:
+  - Lines, Rectangles, and Bezier Curves
+  - Fill Color, Stroke Color, Line Width, and Dash Patterns
+  - Paths, Fill Rules, and Clipping Regions
+  - Grayscale, RGB, CMYK, and ICC Color Spaces
+  - Transparency and Blend Modes
+  - Form XObjects and Reusable Graphic Blocks
+  - Optional Content Groups and Visibility States
+  - Embedding SVG in PDF and Conversion Limits
+  - Inserting Java Charts as Vector or Raster Graphics
+  - Generating and Placing Scannable Barcodes and QR Codes
+  - 'Lab: Combining Shapes, Text, and Charts on One Page'
+- level1: Document Navigation
+  level2:
+  - Creating Bookmarks and Outline Trees
+  - Page Destinations and Named Destinations
+  - Internal Links Across Document Sections
+  - URL Links and Clickable Page Regions
+  - Table of Contents with Page Numbers and Links
+  - Page Labels vs. Physical Page Indices
+  - Open Actions and Viewer Preferences
+  - Syncing Bookmarks and Links After Page Changes
+  - 'Lab: Document with Cover, Table of Contents, and Appendix'
+- level1: Generating PDFs with iText
+  level2:
+  - Kernel, Layout Modules, and Object Models
+  - PdfWriter, PdfDocument, and Document Lifecycle
+  - Creating Paragraphs, Lists, and Layout Elements
+  - Building Tables with Column Widths and Pagination
+  - Managing Shared Fonts, Images, and Resources
+  - Canvas, Renderers, and Custom Layout Extensions
+  - Page Events for Headers, Footers, and Page Numbers
+  - Reading, Modifying, and Saving Existing PDFs
+  - Core Functionality vs. Add-on Modules
+  - 'Lab: Building the Same Document with PDFBox and iText'
+- level1: Generating PDFs with OpenPDF
+  level2:
+  - Choosing a Java-Compatible OpenPDF Version
+  - Identifying Package and API Changes Across Versions
+  - Document Lifecycle, Writer, and Output Streams
+  - Creating Text, Lists, Tables, and Images
+  - Configuring Embedded Fonts and Vietnamese Content
+  - Page Events and Reusable Page Components
+  - Reading, Merging, and Stamping Existing PDFs
+  - Distinct Roles of openpdf-html and openpdf-renderer
+  - Checking Differences When Migrating from Legacy iText
+  - 'Lab: Creating a Document Form with OpenPDF'
+- level1: HTML to PDF
+  level2:
+  - Data, HTML, CSS, and PDF Pipeline
+  - Choosing a Converter Based on HTML and CSS Features
+  - Generating HTML with Thymeleaf or FreeMarker
+  - Normalizing HTML, XHTML, and Input Character Encoding
+  - Configuring Base URI and Resource Resolvers
+  - Embedding Fonts, CSS, and Images from Controlled Sources
+  - 'Print CSS: Page Size, Margins, and Page Breaks'
+  - Running Headers, Footers, and Page Counters
+  - Multi-Page Tables and Keep-Together Rules
+  - JavaScript, Flexbox, and Grid Limits by Converter
+  - Java Converters vs. Headless Browsers
+  - Waiting for Fonts, Images, and Dynamic Content Before Printing
+  - 'Lab: Comparing Browser HTML Preview with Exported PDF'
+- level1: Markdown to PDF
+  level2:
+  - Markdown, AST, HTML, and PDF Pipeline
+  - Choosing a Markdown Parser and Supported Flavors
+  - Mapping Headings, Paragraphs, Lists, and Blockquotes
+  - Formatting Code Blocks, Inline Code, and Special Characters
+  - Converting Markdown Tables and Wide Columns
+  - Resolving Images, Relative Paths, and Local Assets
+  - Generating a Table of Contents and Internal Anchor Links
+  - Sanitizing Embedded HTML and Validating Markdown URLs
+  - Designing Print Stylesheets for Technical Documentation
+  - Checking Page Breaks and Layout for Long Markdown Files
+- level1: XML to PDF
+  level2:
+  - Roles of XML, XSLT, XSL-FO, and Apache FOP
+  - Configuring FopFactory and Per-Render Settings
+  - Transforming XML to XSL-FO with JAXP
+  - Streaming via SAX to Avoid Intermediate Documents
+  - Page Masters, Page Regions, and Content Flows
+  - Tables, Fonts, Images, and SVG in XSL-FO
+  - Capturing FOP Warning Events and Layout Errors
+  - Controlling URIs and External Resources in XML Pipelines
+  - 'Lab: Exporting Multi-Page Records from XML Data'
+- level1: Document Templates
+  level2:
+  - Layout Templates, PDF Templates, and Interactive Forms
+  - Separating Business Data from Presentation Structure
+  - Designing Input Data with Immutable DTOs
+  - Validating Required Fields and Invalid Data
+  - Locale, Time Zone, and Currency Formatting
+  - Conditional Layouts and Repeating Sections
+  - Versioning Templates, Fonts, and Bundled Assets
+  - Defining Shared Branding and Header Components
+  - Testing Templates with Empty, Long, and Multilingual Data
+  - Reproducing Documents from Saved Template Versions and Data
+- level1: Merging and Splitting
+  level2:
+  - Merging Multiple PDFs in Input Order
+  - Splitting Single Pages and Page Ranges
+  - Selecting Pages by Index, Label, or Bookmark
+  - Inserting, Deleting, Duplicating, and Reordering Pages
+  - Handling Pages with Mixed Sizes and Rotations
+  - Managing Resources When Importing External Pages
+  - Preserving or Rebuilding Bookmarks and Links
+  - Resolving Duplicate Form Field Names During Merges
+  - Impact on Tagging, PDF/A Compliance, and Digital Signatures
+  - 'Lab: Merging Dossiers and Splitting by Outline'
+- level1: Editing and Stamping
+  level2:
+  - Limits of Direct Text Replacement in Content Streams
+  - Editing Original Content vs. Overlaying New Content
+  - Drawing Content Over or Under Existing Content
+  - Stamping Text and Images Across Multiple Pages
+  - Diagonal Watermarks, Opacity, and Page-Adaptive Placement
+  - Sequential Bates Numbering Across Dossiers
+  - Adding Export Dates, Version Numbers, and Lookup Codes
+  - Handling Page Rotation and CropBox When Stamping
+  - Choosing Full Save vs. Incremental Save
+  - 'Lab: Stamping While Verifying Original Content Preservation'
+- level1: Text Extraction
+  level2:
+  - Text Extraction Mechanics and Semantic Inference Limits
+  - Extracting Full Text with PDFTextStripper
+  - Restricting Extraction to a Page Range
+  - Stream Storage Order vs. Visual Reading Order
+  - Tracking Character Coordinates with TextPosition
+  - Extracting Text Within Rectangular Regions
+  - Handling Multi-Column Layouts, Headers, and Footers
+  - Reconstructing Spaces, Lines, and Paragraphs
+  - Missing ToUnicode Maps, Custom Encodings, and Garbled Diacritics
+  - Distinguishing Image-Only Pages from Extraction Failures
+  - Detecting Duplicate Text and OCR Text Layers
+  - 'Lab: Comparing Extracted Text Against Rendered Pages'
+- level1: Data Extraction
+  level2:
+  - Raw Text Extraction vs. Structured Field Recognition
+  - Locating Key-Value Pairs by Page Position
+  - Detecting Ruled and Borderless Tables
+  - Inferring Rows, Columns, and Merged Cells from Coordinates
+  - Handling Multi-Page Spanning Tables
+  - Extracting Image XObjects and Inline Images
+  - Inspecting Font Metadata, Page Dimensions, and Resources
+  - Exporting Extracted Data to JSON, CSV, or Java Models
+  - Recording Page, Region, and Source Provenance
+  - Evaluating Accuracy and Handling Low-Confidence Fields
+- level1: Rendering and Printing
+  level2:
+  - Rendering Pages with PDFRenderer
+  - Choosing DPI, Color Mode, and Output Dimensions
+  - Generating Page Previews and Thumbnails
+  - Rendering Single Pages or Page Ranges
+  - Handling CropBox, Rotation, and Transparent Backgrounds
+  - Anti-Aliasing and Render Quality Settings
+  - Visual Differences Across PDF Viewers
+  - Estimating Memory Usage by Image Size and Page Count
+  - Printing via Java Print Service and PDFPrintable
+  - Print Scaling, Alignment, Paper Size, and Printable Margins
+  - Inspecting Fonts and Colors on Rendered Output Before Printing
+- level1: OCR Processing
+  level2:
+  - When Optical Character Recognition Is Needed
+  - Detecting Scanned Pages in Hybrid PDFs
+  - Rasterizing PDF Pages Before Recognition
+  - Integrating Tesseract via Tess4J or External Processes
+  - Installing Vietnamese and English Language Data
+  - Choosing DPI, Denoising, and Contrast Enhancement
+  - Deskewing, Orientation Detection, and Page Segmentation
+  - Selecting Page Segmentation Modes for Layout Types
+  - Reading Text, Bounding Boxes, and Confidence Scores
+  - Building Searchable PDFs with Aligned Text Layers
+  - Avoiding Re-OCR and Overlapping Text Layers
+  - Evaluating Character, Word, and Business Data Accuracy
+  - 'Lab: Processing Multi-Page Scanned Dossiers'
+- level1: PDF Forms
+  level2:
+  - AcroForm, Data Fields, and Widget Annotations
+  - AcroForm vs. XFA and Library Support
+  - Traversing the Field Tree and Fully Qualified Names
+  - Reading, Filling, and Validating Vietnamese Text Fields
+  - Checkboxes, Radio Buttons, Choice Lists, and Push Buttons
+  - Multi-Line Fields, Max Length, and Data Formatting
+  - Default Fonts, Resources, and Appearance Streams
+  - NeedAppearances and Viewer Rendering Differences
+  - Required, Read-Only, Hidden Flags, and Tab Order
+  - Importing and Exporting Form Data with FDF or XFDF
+  - Flattening Forms and Loss of Interactivity
+  - Signature Fields vs. Cryptographic Signing
+  - 'Lab: Batch Form Filling and Reopening for Verification'
+- level1: Annotations
+  level2:
+  - Annotations vs. Page Content and Form Fields
+  - Creating Text Notes and FreeText Callouts
+  - Highlight, Underline, and Strikeout Markup
+  - QuadPoints Coordinates and Rotated-Page Annotations
+  - Shape, Ink, and Stamp Annotations
+  - Appearance Streams and Display/Print Flags
+  - Reading Author, Timestamps, and Reply Threads
+  - Importing and Exporting Annotations with XFDF
+  - Hiding, Removing, and Flattening Annotations
+  - Checking Annotations After Merging, Cropping, or Rotating
+- level1: Metadata and Attachments
+  level2:
+  - Document Information Dictionary Properties
+  - XMP Metadata and Sync with Traditional Info
+  - Reading, Writing, and Syncing Title, Author, and Subject
+  - Creation/Modification Dates and Time Zone Formats
+  - Document Language and Custom Properties
+  - Document Identifiers and Producer Provenance
+  - Embedding Files, MIME Types, and Unicode Filenames
+  - Associated Files and Document or Object Relationships
+  - Extracting Attachments into Controlled Storage
+  - Handling Attachment Sizes, Filenames, and Untrusted Payloads
+  - 'Lab: Auditing Metadata and Embedded Attachments'
+- level1: PDF Encryption
+  level2:
+  - User Passwords vs. Owner Passwords
+  - Encryption, Usage Permissions, and Digital Signatures
+  - Security Handlers and Algorithms by PDF Version
+  - Configuring Encryption via Library APIs
+  - Opening Protected PDFs and Handling Invalid Passwords
+  - Print, Copy, Annotation, and Modification Permissions
+  - Permission Enforcement Limits Across PDF Viewers
+  - Managing Secrets and Avoiding Password Leakage in Logs
+  - Authorized Decryption and Protection Updates
+  - Impact of Encryption on Storage, Access, and Downstream Processing
+- level1: Digital Signatures
+  level2:
+  - Signature Images, Electronic Signatures, and PDF Digital Signatures
+  - Hashes, Digital Certificates, and Signing Keys in PDF
+  - Signature Fields, ByteRange, and Contents Containers
+  - CMS Signatures and PAdES Profiles
+  - Loading Keys and Certificates from PKCS#12
+  - Signing with Bouncy Castle and PDF Library APIs
+  - External Signing with HSM, PKCS#11, or Signing Services
+  - Reserving Signature Space Before Finalizing the File
+  - Visual Signature Appearances vs. Cryptographic Evidence
+  - Approval Signatures vs. Certification Signatures
+  - DocMDP, FieldMDP, and Permitted Changes
+  - Multiple Signatures via Incremental Updates
+  - Trusted Timestamps vs. Self-Declared Signing Time
+  - 'Lab: Signing a Document After Finalizing Content'
+- level1: Signature Verification
+  level2:
+  - Verifying Integrity of Signed Byte Ranges
+  - Inspecting the Revision Covered by Each Signature
+  - Detecting and Classifying Post-Signing Modifications
+  - Validating Certificate Chains Against Trust Stores
+  - Cryptographic Validity vs. Trusted Signer Identity
+  - Checking Certificate Validity at Verification Time
+  - Revocation Checking via OCSP and CRL
+  - Verifying Timestamps and TSA Certificates
+  - Long-Term Validation, DSS, and PAdES LT/LTA
+  - Handling Indeterminate Results When Evidence Is Missing
+  - Cross-Checking Results Across Libraries and Viewers
+  - 'Lab: Detecting Post-Signing PDF Tampering'
+- level1: Redaction
+  level2:
+  - Visual Masking, Redaction Annotations, and True Removal
+  - Locating Sensitive Data in Text, Images, and Metadata
+  - Finding Redaction Regions from Coordinates and Text Matches
+  - Removing or Rebuilding Content Streams Safely
+  - Handling Text Inside Form XObjects and Shared Resources
+  - Redacting Sensitive Data in Images and OCR Text Layers
+  - Scrubbing Form Fields, Annotations, and Attachments
+  - Purging Residual Data from Incremental Updates
+  - Evaluating Rasterization Trade-Offs and Lost Metadata
+  - Verifying Redaction via Extraction, Object Inspection, and Rendering
+  - 'Lab: Producing a Public Release from a Confidential Dossier'
+- level1: Accessibility
+  level2:
+  - Purpose of Tagged PDF and PDF/UA
+  - Logical Structure and Reading Order vs. Visual Layout
+  - Structure Tree, Marked Content, and MCID
+  - Tagging Headings, Paragraphs, and Lists
+  - Tagging Tables with Header Cells and Scope
+  - Alternative Text for Images, Charts, and Formulas
+  - Document-Level and Span-Level Language Tags
+  - ActualText, Unicode, and Spoken Replacement Text
+  - Marking Decorative Content as Artifacts
+  - Accessible Links, Form Labels, and Tab Order
+  - Preserving Accessibility Tags During PDF Transformations
+  - Automated Checks and Manual Audits with Assistive Tools
+  - 'Lab: Testing a Document with a Screen Reader'
+- level1: Archiving with PDF/A
+  level2:
+  - Long-Term Archiving Goals and PDF/A Constraints
+  - PDF/A-1, PDF/A-2, PDF/A-3, and PDF/A-4 Families
+  - Choosing a Conformance Level for Content and Ingestion Systems
+  - Font Embedding Requirements and Visual Reproducibility
+  - ICC Output Intent and Color Management for Archives
+  - XMP Metadata and Conformance Declarations
+  - Restrictions on Encryption, Dynamic Content, and External Links
+  - Embedded Files and Relationships Under PDF/A Profiles
+  - Claimed Conformance vs. Validated PDF/A Compliance
+  - Validating with veraPDF and Analyzing Failed Rules
+  - Re-Validating After Merging, Stamping, or Signing
+  - 'Lab: Generating a PDF/A File with a Validation Report'
+- level1: Print Production with PDF/X
+  level2:
+  - Purpose of PDF/X in Prepress File Exchange
+  - Selecting a PDF/X Standard for Print Vendors
+  - Trim Size, Bleed Area, and Crop Marks
+  - CMYK, Spot Colors, and Output Color Profiles
+  - Image Resolution, Embedded Fonts, and Print Quality
+  - Transparency, Overprint, and Print Workflow Differences
+  - Preflight Checking with Print Validation Tools
+  - 'Lab: Exporting a Document with Target Print Specifications'
+- level1: File Optimization
+  level2:
+  - Profiling File Size Breakdown by Images, Fonts, and Streams
+  - Compressing Content Streams and Object Streams
+  - Downsampling Images for Target Use Cases
+  - Selecting Image Formats and Compression Quality
+  - Removing Unused Resources and Deduplicating Shared Objects
+  - Subsetting Embedded Fonts Without Losing Glyphs
+  - Impact of Incremental Updates on File Size
+  - Full Rewrite and Verifying Preserved Data
+  - Linearization and Fast Web View Requirements
+  - Size Reduction vs. Processing Speed Improvements
+  - Measuring Quality Before and After Optimization
+  - 'Lab: Optimizing Image-Heavy and Repetitive Dossiers'
+- level1: Service Design
+  level2:
+  - Decoupling Business Logic from PDF Libraries
+  - Defining Contracts for Generation, Transformation, and Extraction
+  - Input Models, Processing Options, and Structured Results
+  - Organizing Adapters for Multiple PDF Libraries
+  - Managing Shared Fonts, Templates, and Static Assets
+  - Immutable Configuration vs. Stateful Document Handles
+  - Pipeline Steps with Explicit Pre- and Post-Conditions
+  - Classifying Data, Library, and Infrastructure Errors
+  - Preserving Source Files and Atomic Output Writes
+  - Auditing Data Sources, Template Versions, and Processing Traces
+  - 'Lab: Designing a Transport-Agnostic PdfService'
+- level1: Spring Boot Integration
+  level2:
+  - Configuring PDF Services and Resources in Spring
+  - Receiving Uploads with MultipartFile and Size Limits
+  - Validating PDF Content After Upload
+  - Returning application/pdf with Proper Content-Disposition
+  - Unicode Filenames and Inline vs. Attachment Modes
+  - Choosing byte[], Resource, or StreamingResponseBody
+  - Bounding Memory During PDF Generation Before Responding
+  - Handling Client Disconnects and Errors After Headers Are Sent
+  - Serving Partial PDFs with HTTP Range Requests
+  - Enforcing Per-Document Access Authorization
+  - Cache Control and Temporary Storage for Sensitive PDFs
+  - 'Lab: Building APIs to Generate, Preview, and Download PDFs'
+- level1: Batch Processing
+  level2:
+  - Synchronous Requests vs. Background Jobs
+  - Batch Chunking and Concurrency Limits
+  - Job Status, Progress Tracking, and Per-File Outcomes
+  - Idempotency via Request Keys and Input Fingerprints
+  - Retrying Transient Failures Without Reprocessing Completed Files
+  - Task Cancellation and Per-Document Timeouts
+  - Handling Partial Success and Recording Failed Items
+  - Storing Large Outputs Outside Process Memory
+  - Packaging Multiple PDFs into Structured ZIP Archives
+  - Cleaning Up Intermediate Files on Completion, Error, or Cancel
+  - 'Lab: Exporting Thousands of Documents in Small Batches'
+- level1: Input Security
+  level2:
+  - Validating File Signatures Instead of Extensions or MIME Types
+  - Limiting Page Counts, Image Dimensions, and Decompressed Size
+  - Handling Malformed, Truncated, or Circular-Reference PDFs
+  - Enforcing CPU, Memory, and Time Budgets on Untrusted Files
+  - Sandboxing Parsers, OCR Engines, and External Converters
+  - Restricting JavaScript, Actions, Links, and Active Content
+  - Preventing SSRF When HTML, SVG, or CSS Fetches URLs
+  - Preventing XXE and External Access in XML and XSLT
+  - Preventing Path Traversal via Attachment Filenames
+  - Invoking External Processes Without Command Injection
+  - Sanitizing User Input in HTML and Markdown Templates
+  - Securing Temp Files and Preventing Cross-Tenant Leakage
+  - 'Lab: Testing Adversarial PDFs in an Isolated Environment'
+- level1: Performance
+  level2:
+  - Modeling Cost by Pages, Images, Fonts, and Operations
+  - Benchmarking Parsing, Layout, Rendering, and Saving
+  - Profiling Heap, Off-Heap Memory, and Temp Disk Usage
+  - Choosing File, Byte Array, or Random-Access Sources
+  - Stream Caching Strategies in PDFBox 3
+  - Streaming Page by Page to Avoid Retaining Rendered Images
+  - Reusing Thread-Safe Configs and Heavy Resources
+  - Avoiding Cross-Thread Sharing of Document Objects
+  - Sizing Concurrency to Available Memory and CPU
+  - Evaluating GC Pressure When Generating and Rendering Large PDFs
+  - Load Testing with Representative Document Sizes and Data
+  - 'Lab: Identifying Bottlenecks and Verifying Speedups'
+- level1: Testing
+  level2:
+  - 'Layered Checks: Structure, Content, Visuals, and Standards'
+  - Reopening Output PDFs to Verify Page Count and Dimensions
+  - Verifying Vietnamese Text, Reading Order, and Special Characters
+  - Asserting Embedded Fonts, Images, Links, and Bookmarks
+  - Checking Form Field Values and Appearances After Save
+  - Verifying Redacted Content Across Independent Readers
+  - Visual Regression Testing Against Reference Page Renders
+  - Setting Tolerances for Anti-Aliasing and Environment Drift
+  - Excluding Dynamic Metadata Like Timestamps from Assertions
+  - Why Raw Byte Comparison Alone Is Unreliable
+  - Automating PDF/A and Machine-Checkable PDF/UA Tests
+  - Testing Signatures on Intact, Tampered, and Incomplete Files
+  - Test Suites for Corrupt, Encrypted, and Oversized PDFs
+  - End-to-End Tests for Generation, Download, and Viewer Opening
+  - 'Lab: Building a PDF Regression Suite with JUnit'
+- level1: Troubleshooting
+  level2:
+  - Missing Fonts and Missing Glyph Errors
+  - Corrupted Vietnamese Diacritics and Garbled Text Extraction
+  - Clipped Content, Margin Overflow, and Lost Bottom Lines
+  - Blank Pages and Invisible Content Streams
+  - Rotated Images, Lost Transparency, and Color Distortion
+  - Form Values Present in Data but Invisible When Opened
+  - Broken Bookmarks and Links After Merging or Reordering
+  - Signatures Invalidated After Stamping or Optimization
+  - Readable PDFs Failing Target Standard Validation
+  - Cross-Reference, Trailer, and Trailing Byte Errors
+  - OutOfMemoryError When Rendering Images or Merging Large Files
+  - Prematurely Closed Streams, File Locks, and Truncated Output
+  - Font, Resource, and Path Differences on Linux
+  - Minimizing Failing PDFs and Inspecting with PDFDebugger
+  - Creating Sanitized Reproducible Bug Reports
+- level1: Operations
+  level2:
+  - Packaging Fonts, Templates, and Configs in the Application
+  - Headless Java Environments and OS-Level Dependencies
+  - Installing OCR, Font Packs, and Language Data in Containers
+  - Temp Directory Permissions and Disk Quotas
+  - Configuring Memory, CPU, and Process Limits
+  - Monitoring Processing Latency, Output Size, and Error Rates
+  - Logging Document and Job IDs Without Leaking Private Content
+  - Tracking Library Versions and Security Advisories
+  - Upgrading PDF Libraries Using a Regression Corpus
+  - Retention, Cleanup, and Output Traceability Policies
+  - 'Lab: Deploying a Metered, Resource-Bounded PDF Service'
+- level1: Capstone Projects
+  level2:
+  - Technical Documentation from Markdown with TOC and Code Blocks
+  - Vietnamese Invoices with Multi-Page Tables and QR Codes
+  - Reports with Charts, Images, and Automatic Pagination
+  - Filling, Flattening, and Digitally Signing Contracts in Order
+  - Merging Dossiers with Bookmarks and Bates Numbering
+  - Converting Scanned Dossiers to Searchable PDFs and Auditing OCR
+  - Extracting Invoice Data with Page Coordinate Provenance
+  - Creating Verified Public Releases After Redacting Sensitive Data
+  - Preparing PDF/A Packages with Independent Validation Reports
+  - Building a Resource-Bounded Batch PDF Export Service

@@ -1,0 +1,322 @@
+menu:
+- level1: Orientation
+  level2:
+  - What centralized configuration is and what problems it solves
+  - Why configuration should be externalized from code and artifacts
+  - 'Core concepts: config sources, environments, profiles, labels, and secrets'
+  - Where Spring Cloud Config sits in the Spring Cloud ecosystem
+  - Distinguishing app config, Service Discovery, and secret management
+  - Startup loading vs. runtime refresh vs. full redeployment
+  - Prerequisites and learning path from local to distributed config
+- level1: Spring Configuration Foundations
+  level2:
+  - Spring Environment and the PropertySource hierarchy
+  - Reading config via Environment, @Value, and @ConfigurationProperties
+  - Type-safe binding for Duration, lists, maps, and nested objects
+  - Relaxed binding and mapping property keys to env vars
+  - Default values, placeholders, and cross-property references
+  - Validating bound configuration with Bean Validation
+  - Multi-document YAML and spring.config.activate.on-profile
+  - Shared config, environment overrides, and domain data
+  - Missing keys vs. empty values vs. fallback defaults
+- level1: Spring Cloud Config Architecture
+  level2:
+  - Roles of Config Server, Config Client, and config repositories
+  - Configuration loading flow from repository to Spring Environment
+  - The application, profile, and label coordinates in config queries
+  - EnvironmentRepository and the server-side Environment model
+  - Config Server's own settings vs. client-served properties
+  - Boot-time loading vs. detecting and applying runtime updates
+  - Failure points across client, Config Server, and backing store
+  - Choosing Config Server vs. direct Consul, Zookeeper, or Vault
+- level1: Environment Setup
+  level2:
+  - Selecting compatible Java, Spring Boot, and Spring Cloud trains
+  - Managing versions via Spring Cloud BOM in Maven and Gradle
+  - Adding Config Server, Config Client, and Actuator starters
+  - Setting up a sample Git config repo and minimal client app
+  - Separating local, test, and production execution profiles
+  - Running multiple clients and backing infra via Docker Compose
+  - Verifying dependencies, auto-config, and repeatable setups
+- level1: Repository Layout and Design
+  level2:
+  - Naming conventions for application.yml and service-specific files
+  - Organizing config files by application, profile, and directory
+  - Choosing YAML vs. properties and standardizing key naming
+  - Splitting shared defaults from service-specific overrides
+  - Structuring repositories across multiple teams and environments
+  - Single monorepo vs. multi-repo Git config by team ownership
+  - Keeping secrets, binaries, and large blobs out of config repos
+  - Setting safe defaults and documenting parameter units explicitly
+  - Documenting configuration keys and maintenance ownership
+- level1: Profiles and Labels
+  level2:
+  - Distinguishing Spring profiles from Git branches, tags, and commits
+  - Activating one or multiple profiles on the client
+  - Merging rules for default and profile-specific properties
+  - Selecting labels and configuring the server default-label
+  - Pinning configuration versions using Git tags or commit SHAs
+  - Handling slash characters in labels via Config Server API
+  - 'Multiple labels: fallback behavior and version support'
+  - Decoupling deployment environments from app code branching
+- level1: Config Server Setup
+  level2:
+  - Enabling the server with @EnableConfigServer
+  - Configuring port, context path, and server prefix
+  - Connecting a Git repository via spring.cloud.config.server.git.uri
+  - Inspecting resolved config via your first HTTP request
+  - Configuring accept-empty and missing-application behavior
+  - Enforcing server-side overrides with server.overrides
+  - Evaluating embedded Config Server vs. standalone deployment
+  - Checking server health and verifying repository connectivity
+- level1: Config Server HTTP API
+  level2:
+  - Querying Environments via /{application}/{profile}/{label}
+  - Reading propertySources, profiles, label, version, and state JSON
+  - Response propertySource ordering vs. effective client value
+  - Fetching resolved configuration as YAML or properties
+  - Serving plain-text config files and usage constraints
+  - Placeholders and property resolution in served responses
+  - Inspecting HTTP status codes for missing resources, auth, or repo errors
+  - Testing the API with curl without leaking secret values
+- level1: Git Backend
+  level2:
+  - Connecting local, HTTPS, and SSH Git repositories
+  - Authenticating private repos with tokens, SSH keys, and external creds
+  - JGit, known_hosts, and SSH host-key verification
+  - Clone-on-start vs. lazy cloning on first request
+  - Clone directory, basedir, and write permissions in containers
+  - search-paths and placeholders for application, profile, and label
+  - Mapping multiple repositories by app name and profile patterns
+  - refresh-rate and freshness vs. Git fetch overhead
+  - Handling dirty local Git clones and the force-pull option
+  - Pruning deleted branches and stale remote references
+  - Testing behavior when upstream Git is down with a local clone
+- level1: Alternative Backends
+  level2:
+  - Native backend using classpath and local filesystem
+  - Configuring search-locations and file URIs on Windows and Linux
+  - 'Native backend vs. Git backend with a file: URI'
+  - Bundling configs inside the app vs. volume-mounting into containers
+  - 'JDBC backend: key-value table model by app, profile, and label'
+  - Redis backend and organizing hash-based configuration keys
+  - Vault, CredHub, and secret stores as Config Server backends
+  - 'Object stores and cloud parameter services: version support'
+  - Evaluating durability, access control, and backups per backend
+- level1: Composite Repositories
+  level2:
+  - When to combine multiple EnvironmentRepository backends
+  - Enabling the composite profile and declaring repository lists
+  - Repository ordering and resolving key collisions with order
+  - Combining Git for standard config with a secret backend
+  - How application, profile, and label apply per composite backend
+  - failOnCompositeError and partial-backend-failure trade-offs
+  - Verifying winning property sources after composite merging
+- level1: Config Client
+  level2:
+  - 'Connecting with spring.config.import=configserver:'
+  - 'optional:configserver: and behavior when the server is unreachable'
+  - URLs inside spring.config.import vs. spring.cloud.config.uri
+  - Mapping spring.application.name and client name, profile, and label
+  - Loading default properties followed by active profiles
+  - Declaring multiple config imports and precedence ordering
+  - Configuring connect and read timeouts on client requests
+  - Fail-fast mode, spring-retry, and backoff policies
+  - Retry behavior when import is placed in profile-specific files
+  - Disabling Config Client cleanly for standalone runs
+- level1: Property Precedence
+  level2:
+  - Property source precedence under Spring Boot Config Data
+  - Precedence among local files, imported config, and profile files
+  - Comparing env vars, JVM system properties, and CLI arguments
+  - Server-side source precedence vs. client-side override precedence
+  - Impact of server.overrides on resolved client values
+  - allowOverride, overrideNone, and overrideSystemProperties in legacy bootstrap
+  - Explaining resolved values by PropertySource instead of guessing
+  - Key collisions across multiple repositories and config systems
+  - Designing clear override rules and testing conflict cases
+- level1: Legacy Bootstrap Migration
+  level2:
+  - Roles of the legacy bootstrap context and application context
+  - When bootstrap.yml is read and enabling legacy bootstrap
+  - Distinguishing bootstrap.yml, application.yml, and spring.config.import
+  - Config-first vs. discovery-first in the bootstrap model
+  - Discovering Config Server via Eureka/Discovery and startup cost
+  - Circular dependencies among Config Server, Discovery, and clients
+  - Migrating to Config Data without loading duplicate sources
+- level1: Dynamic Configuration Refresh
+  level2:
+  - 'Cycle: repo edit, Environment reload, and bean rebinding'
+  - Calling POST /actuator/refresh and inspecting changed keys
+  - Updating the Git repo vs. triggering refresh on clients
+  - EnvironmentChangeEvent and @ConfigurationProperties rebinding
+  - '@Value on plain singletons and already-initialized fields'
+  - Dynamic logging level updates and runtime limitations
+  - Deleted keys, empty values, and unexpected refresh gaps
+  - 'Restart-only properties: ports, @Conditional beans, and infra'
+  - Handling invalid refreshed config without breaking live traffic
+  - Ephemeral Actuator env overrides vs. durable source updates
+- level1: RefreshScope Mechanics
+  level2:
+  - '@RefreshScope, scoped proxies, and lazy bean re-creation'
+  - Invalidating the scope cache and when beans are recreated
+  - Placing @RefreshScope on @Bean methods vs. @Configuration classes
+  - Dependent beans holding stale references and how to test
+  - Destroying and closing old resources upon bean recreation
+  - Limits with constructor binding, records, and non-refreshable beans
+  - DataSource, connection pools, and never-refreshable beans
+  - Thread consistency while concurrent requests read refreshed beans
+  - Refresh limits in Spring AOT and native images
+- level1: Spring Cloud Bus
+  level2:
+  - Role of Spring Cloud Bus in broadcasting config changes
+  - Choosing Bus starters for RabbitMQ or Kafka
+  - Configuring broker connections on Config Server and clients
+  - POST /actuator/busrefresh and remote refresh propagation
+  - spring.cloud.bus.id and duplicate ID collisions across instances
+  - 'Targeting destinations: all services, one service, or one instance'
+  - busrefresh vs. busenv and persistence of runtime changes
+  - Delayed, duplicate, or missed Bus events and state auditing
+  - 'Limits of Bus: no atomic synchronous update across all instances'
+  - Securing Bus endpoints, broker links, and event payloads
+- level1: Config Webhooks and Monitor
+  level2:
+  - Flow from Git push to /monitor and Bus refresh broadcast
+  - Enabling spring-cloud-config-monitor and Bus prerequisites
+  - Mapping changed repository file paths to affected services
+  - Changes to application.yml and fleet-wide refresh blast radius
+  - Integrating GitHub or GitLab webhooks and signature verification
+  - Handling duplicate deliveries, source allowlists, and path filters
+  - Webhook 200 OK acceptance vs. confirmed client config rollout
+- level1: Encryption and Decryption
+  level2:
+  - Encryption at rest vs. TLS in transit vs. access control
+  - Using the {cipher} prefix in property values
+  - Calling /encrypt and /decrypt with properly encoded payloads
+  - Symmetric encryption with encrypt.key
+  - Asymmetric encryption with keystores, aliases, and key pairs
+  - Server-side decryption vs. client-side decryption
+  - Handling corrupt ciphertext, missing keys, and invalid values
+  - Key rotation and decrypting legacy values during transitions
+  - Keeping decryption keys out of Git and securing crypto endpoints
+- level1: Security and Secrets Hygiene
+  level2:
+  - Trust boundaries across client, Config Server, Git, and broker
+  - Securing Config Server access with Spring Security
+  - Authorizing config reads per application and environment
+  - Never treating app name, profile, or label as access control
+  - TLS, mTLS, truststores, and server certificate verification
+  - Managing Git tokens, broker credentials, and client auth
+  - Restricting exposure, roles, and CSRF per management endpoint
+  - Masking secrets in Actuator env, configprops, logs, and errors
+  - Auditing Git history and rotating secrets after accidental commits
+- level1: Spring Cloud Vault
+  level2:
+  - Direct Spring Cloud Vault vs. Config Server Vault backend
+  - Importing secrets via spring.config.import=vault://
+  - KV v1 vs. KV v2 and context mapping by app and profile
+  - Explicit secret paths and prefixes to prevent key collisions
+  - Authenticating with tokens, AppRole, or workload identity
+  - Least-privilege policies, namespaces, and secret boundaries
+  - Token lifetimes, secret leases, and dynamic credentials
+  - Renewing secret leases vs. refreshing beans holding credentials
+- level1: Spring Cloud Consul Config
+  level2:
+  - Importing configuration from Consul KV via spring.config.import
+  - Shared, application-specific, and profile-specific Consul contexts
+  - Configuring prefix, default-context, and profile-separator
+  - Individual KV keys vs. YAML or properties blobs
+  - Using data-key and structuring multi-document config blobs
+  - Config Watch, blocking queries, and refresh triggers
+  - ACL tokens, TLS connections, and Consul outage behavior
+  - Separating Consul Config from Consul Service Discovery
+- level1: Spring Cloud Zookeeper Config
+  level2:
+  - Importing configuration from Zookeeper via spring.config.import
+  - znode hierarchy for shared, app, and profile configuration
+  - Configuring root, default-context, and profile-separator
+  - Explicit context paths and property source ordering
+  - Watching config namespaces and triggering client refreshes
+  - Curator sessions, reconnection, and read failure handling
+  - Zookeeper ACLs, auth, and separation from Service Discovery
+- level1: High Availability and Resilience
+  level2:
+  - Running multiple Config Server replicas over shared config sources
+  - Load balancing, stable URLs, and discovery-first trade-offs
+  - Multiple URIs in Config Client vs. multiple Config Data imports
+  - Failover on timeouts vs. failing fast on 401/403/400 errors
+  - Impact of Git, Vault, or broker outages on startup and refresh
+  - Running instances vs. cold-starting instances during config outages
+  - Preventing retry and refresh thundering herds on recovery
+  - Keeping config commits synchronized across Config Server nodes
+  - Setting recovery targets and validating with fault injection
+- level1: Configuration Governance
+  level2:
+  - Config key ownership and pull-request review workflows
+  - Linting syntax, types, and schemas before merging PRs
+  - Maintaining config compatibility across old and new app releases
+  - Phased key additions, renames, and safe deprecations
+  - Releasing config via traceable commits and version tags
+  - Canary config rollouts on a subset of clients before fleet-wide
+  - Coordinating multi-key changes and distributed atomicity limits
+  - Rolling back config commits and verifying live client state
+  - Distinguishing dynamic config from dedicated feature-flag systems
+- level1: Observability and Auditing
+  level2:
+  - Monitoring Config Server and repository health indicators
+  - Distinguishing process liveness from successful config loading
+  - Measuring config fetch latency, errors, and request rates
+  - Tracking Git fetch durations, backend calls, and client retries
+  - Logging active config commit/version and refresh time safely
+  - Comparing Environment, configprops, and live bean values
+  - Monitoring Bus events, webhooks, and clients missing updates
+  - Alerting on config load failures, version skew, and drift
+- level1: Testing Configuration Flows
+  level2:
+  - Testing property binding and validation with ApplicationContextRunner
+  - Testing precedence rules across multiple PropertySources
+  - Building temporary Git repos with branches, tags, and profiles
+  - Testing Config Server HTTP endpoints against known fixtures
+  - Testing Config Client against a live server or WireMock
+  - Testing /refresh, rebinding, and @RefreshScope bean lifecycles
+  - Testing Spring Cloud Bus across multiple instances and targets
+  - Using Testcontainers for RabbitMQ, Kafka, Vault, Consul, or Zookeeper
+  - Testing timeouts, 401/403, missing labels, and invalid ciphertexts
+  - Keeping tests isolated, scrubbing secrets, and cleaning resources
+- level1: Troubleshooting
+  level2:
+  - Missing spring.config.import or Config Client not activated
+  - Mismatched application name, profile, label, or search-paths
+  - Server returns config yet client resolves an unexpected value
+  - Git clone/fetch errors from tokens, SSH keys, proxies, or permissions
+  - Stale config from dirty local clones or refresh-rate caching
+  - Startup failures caused by optional, fail-fast, retry, or timeouts
+  - POST /refresh succeeds but beans still hold old values
+  - Bus events not propagating due to duplicate IDs, destinations, or broker
+  - Webhook received but failing to map to target applications
+  - Decryption, keystore, TLS cert, and secret-permission failures
+  - Consul Watch, Zookeeper watcher, or Vault lease malfunctions
+  - Tracing property provenance and isolating failures stage by stage
+- level1: Extensibility and Upgrades
+  level2:
+  - When to implement a custom EnvironmentRepository
+  - Implementing findOne() and mapping Environment and PropertySources
+  - Registering custom repositories in composite mode and Ordered
+  - Extending change detection via PropertyPathNotificationExtractor
+  - Customizing ConfigDataLocationResolver and ConfigDataLoader
+  - Auditing behavior changes across Config Server and Client versions
+  - Removing legacy bootstrap dependencies and deprecated Actuator paths
+  - 'ConfigMap, Secret, and configtree: boundary with Spring Cloud Kubernetes'
+  - Planning upgrades, regression tests, and rollback strategies
+- level1: Integrated Practice
+  level2:
+  - Building a Config Server with two clients sharing common and per-app config
+  - Testing multiple profiles and labels and tracing winning values
+  - Creating overrides across Git, environment variables, and CLI args
+  - Updating config and comparing /refresh, @RefreshScope, and restart
+  - Broadcasting changes with Bus to a single service or instance
+  - Automating config refresh from a Git repository webhook
+  - Combining Git with a secret store and testing access control
+  - Injecting Config Server, repo, and broker faults and testing recovery
+  - Running a config rollout, rollback, and verifying fleet convergence
+  - Writing an ops runbook with secret-free config verification evidence

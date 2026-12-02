@@ -1,82 +1,82 @@
 menu:
-- level1: Phạm vi vận hành
+- level1: Operational Scope
   level2:
-  - Reliability Operations trong Spring Kafka
-  - Mục tiêu sẵn sàng, bền vững và khôi phục
-  - Luồng producer, broker, consumer và listener
-  - Điểm kiểm soát trong vòng đời message
-  - Failure domain của ứng dụng và Kafka
-  - SLO, SLA và chỉ số vận hành
-  - Khi nào dùng Spring Kafka thay cho client thuần
-  - Ranh giới trách nhiệm giữa ứng dụng và broker
-- level1: Mô hình tin cậy
+  - Reliability Operations in Spring Kafka
+  - Availability, Durability, and Recovery Goals
+  - Producer, Broker, Consumer, and Listener Flow
+  - Control Points in the Message Lifecycle
+  - Application and Kafka Failure Domains
+  - SLOs, SLAs, and Operational Metrics
+  - When to Use Spring Kafka Over Raw Kafka Clients
+  - Responsibility Boundaries Between Application and Broker
+- level1: Reliability Model
   level2:
-  - At most once, at least once và exactly once
-  - Delivery guarantee của producer
-  - Delivery guarantee của consumer
-  - Read, process và write trong một luồng
-  - Mất message, duplicate và retry
-  - Offset như mốc tiến độ xử lý
-  - Transaction boundary của Kafka
-  - Đánh đổi giữa độ trễ và độ bền
-  - Không đồng nhất exactly once với không duplicate tuyệt đối
-- level1: Producer bền vững
+  - At-Most-Once, At-Least-Once, and Exactly-Once
+  - Producer Delivery Guarantees
+  - Consumer Delivery Guarantees
+  - Read, Process, and Write in One Flow
+  - Message Loss, Duplicates, and Retries
+  - Offsets as Processing Progress Checkpoints
+  - Kafka Transaction Boundaries
+  - Trade-Offs Between Latency and Durability
+  - Not Confusing Exactly-Once with Zero Duplicates
+- level1: Resilient Producer
   level2:
-  - KafkaTemplate và đường đi của send
-  - ProducerFactory và vòng đời producer
-  - acks và mức xác nhận ghi
+  - KafkaTemplate and the Send Path
+  - ProducerFactory and Producer Lifecycle
+  - acks and Write Acknowledgment Levels
   - enable.idempotence
-  - retries và retry backoff
+  - retries and Retry Backoff
   - delivery.timeout.ms
   - request.timeout.ms
   - max.in.flight.requests.per.connection
-  - linger.ms và batch.size
-  - compression.type và áp lực CPU
-  - send callback và CompletableFuture
-  - Xác nhận kết quả gửi trước khi hoàn tất use case
-  - Producer exception và cách phân loại
-- level1: Producer vận hành
+  - linger.ms and batch.size
+  - compression.type and CPU Pressure
+  - Send Callbacks and CompletableFuture
+  - Confirming Send Results Before Completing the Use Case
+  - Producer Exceptions and How to Classify Them
+- level1: Producer Operations
   level2:
-  - KafkaTemplate metrics
-  - Producer interceptor
+  - KafkaTemplate Metrics
+  - Producer Interceptors
   - ProducerListener
-  - Xử lý send timeout
-  - Xử lý unknown topic hoặc partition
-  - Xử lý NotEnoughReplicas
-  - Xử lý RecordTooLarge
-  - Xử lý AuthorizationException
-  - Kiểm soát retry vô hạn
-  - Đặt client.id có thể truy vết
-  - Đặt transactionIdPrefix duy nhất theo instance
-  - Producer fencing và zombie instance
-- level1: Consumer bền vững
+  - Handling Send Timeouts
+  - Handling Unknown Topic or Partition
+  - Handling NotEnoughReplicas
+  - Handling RecordTooLarge
+  - Handling AuthorizationException
+  - Preventing Unbounded Retries
+  - Setting a Traceable client.id
+  - Setting a Unique transactionIdPrefix per Instance
+  - Producer Fencing and Zombie Instances
+- level1: Resilient Consumer
   level2:
-  - ConsumerFactory và listener container
-  - poll loop và giới hạn max.poll.interval.ms
-  - max.poll.records và thời gian xử lý
-  - session.timeout.ms và heartbeat
-  - consumer group và committed offset
+  - ConsumerFactory and Listener Containers
+  - The Poll Loop and max.poll.interval.ms Limits
+  - max.poll.records and Processing Time
+  - session.timeout.ms and Heartbeats
+  - Consumer Groups and Committed Offsets
   - auto.offset.reset
   - enable.auto.commit
-  - isolation.level và read_committed
-  - fetch.min.bytes và fetch.max.wait.ms
+  - isolation.level and read_committed
+  - fetch.min.bytes and fetch.max.wait.ms
   - max.partition.fetch.bytes
   - ConsumerRebalanceListener
-  - Consumer exception và vòng đời container
-- level1: Consumer group
+  - Consumer Exceptions and Container Lifecycle
+- level1: Consumer Group
   level2:
-  - Partition assignment và ownership
-  - Một partition chỉ có một consumer trong group
-  - Concurrency và số partition
-  - Group id ổn định theo nghiệp vụ
-  - Nhiều instance cùng một group
-  - Consumer group lag
-  - Rebalance khi scale out
-  - Rebalance khi consumer chết
-  - Cooperative và eager rebalancing
-  - Static membership
-  - Tránh group id thay đổi ngoài ý muốn
-- level1: Offset và ack
+  - Partition Assignment and Ownership
+  - One Partition per Consumer Within a Group
+  - Concurrency and Partition Count
+  - Business-Stable Group IDs
+  - Multiple Instances in the Same Group
+  - Consumer Group Lag
+  - Rebalancing During Scale-Out
+  - Rebalancing When a Consumer Dies
+  - Cooperative vs. Eager Rebalancing
+  - Static Membership
+  - Avoiding Unintended Group ID Changes
+- level1: Offsets and Acknowledgments
   level2:
   - AckMode BATCH
   - AckMode RECORD
@@ -85,209 +85,209 @@ menu:
   - AckMode COUNT_TIME
   - AckMode MANUAL
   - AckMode MANUAL_IMMEDIATE
-  - Sync commit và async commit
+  - Sync Commit vs. Async Commit
   - commitCallback
   - commitRetries
-  - AsyncAcks và commit lệch thứ tự
-  - commitRecovered sau khi recover
-  - Commit offset trước và sau listener
-  - Offset commit khi listener ném exception
-- level1: Listener container
+  - AsyncAcks and Out-of-Order Commits
+  - commitRecovered After Recovery
+  - Committing Offsets Before vs. After the Listener
+  - Offset Commits When a Listener Throws an Exception
+- level1: Listener Container
   level2:
   - KafkaMessageListenerContainer
   - ConcurrentMessageListenerContainer
   - ContainerProperties
   - ConcurrentKafkaListenerContainerFactory
-  - Listener task executor
-  - Consumer thread naming
-  - Container start và stop
+  - Listener Task Executor
+  - Consumer Thread Naming
+  - Container Start and Stop
   - shutdownTimeout
   - stopImmediate
   - stopContainerWhenFenced
   - missingTopicsFatal
   - logContainerConfig
-  - Container factory dùng chung và cô lập cấu hình
-- level1: Concurrency và partition
+  - Shared vs. Isolated Container Factory Configurations
+- level1: Concurrency and Partitions
   level2:
-  - Chọn concurrency theo số partition
-  - Một consumer thread xử lý partition
-  - Child container trong concurrent container
+  - Choosing Concurrency Based on Partition Count
+  - Single Consumer Thread Processing Partitions
+  - Child Containers Inside a Concurrent Container
   - clientIdSuffix
   - alwaysClientIdSuffix
   - subBatchPerPartition
-  - Batch listener và record listener
-  - Giới hạn của tăng concurrency
-  - Executor thiếu thread làm consumer không start
-  - Phân bổ partition không đều
-  - Scale consumer theo lag
-  - Kiểm tra assignment sau deployment
-- level1: Phân loại lỗi
+  - Batch Listeners vs. Record Listeners
+  - Limits of Increasing Concurrency
+  - Thread Starvation Preventing Consumers from Starting
+  - Uneven Partition Distribution
+  - Scaling Consumers by Lag
+  - Verifying Partition Assignments After Deployment
+- level1: Error Classification
   level2:
-  - Transient exception và permanent exception
-  - Retryable exception
-  - Not-retryable exception
+  - Transient vs. Permanent Exceptions
+  - Retryable Exceptions
+  - Non-Retryable Exceptions
   - DeserializationException
-  - Business validation failure
-  - Network timeout
-  - Authorization failure
-  - Producer fencing
-  - Database deadlock
-  - Lỗi do dữ liệu độc hại
-  - Exception thay đổi giữa các lần retry
-  - Chính sách lỗi theo loại record
+  - Business Validation Failures
+  - Network Timeouts
+  - Authorization Failures
+  - Producer Fencing
+  - Database Deadlocks
+  - Errors Caused by Poison Pill Data
+  - Exceptions Changing Across Retries
+  - Error Policies by Record Type
 - level1: DefaultErrorHandler
   level2:
-  - Vai trò của DefaultErrorHandler
-  - Cấu hình CommonErrorHandler
+  - Role of DefaultErrorHandler
+  - Configuring CommonErrorHandler
   - FixedBackOff
   - ExponentialBackOff
-  - Seek sau lỗi
+  - Seeking After an Error
   - seekAfterError=false
-  - Retain và resubmit record
-  - Retry record theo partition
-  - Retry batch listener
+  - Retaining and Resubmitting Records
+  - Retrying Records per Partition
+  - Retrying Batch Listeners
   - BatchListenerFailedException
-  - DefaultErrorHandler và Boot auto-configuration
-  - RetryListener theo dõi delivery attempt
-  - BackOffHandler và thời gian chờ dài
-- level1: Retry và backoff
+  - DefaultErrorHandler and Spring Boot Auto-Configuration
+  - RetryListener Tracking Delivery Attempts
+  - BackOffHandler and Long Wait Durations
+- level1: Retry and Backoff
   level2:
-  - Blocking retry
-  - Backoff cố định
-  - Backoff tăng dần
-  - Jitter chống retry đồng loạt
-  - Số lần giao tối đa
-  - UNLIMITED_ATTEMPTS và rủi ro
-  - Delivery attempts header
-  - Reset state khi exception thay đổi
-  - Reset state khi recovery thất bại
-  - Retry không làm vượt max.poll.interval.ms
-  - Retry theo từng record
-  - Retry theo batch
-  - Theo dõi retry latency
-- level1: Non-blocking retry
+  - Blocking Retry
+  - Fixed Backoff
+  - Exponential Backoff
+  - Jitter to Prevent Thundering Herd Retries
+  - Maximum Delivery Attempts
+  - UNLIMITED_ATTEMPTS and Associated Risks
+  - Delivery Attempts Header
+  - Resetting State When the Exception Changes
+  - Resetting State When Recovery Fails
+  - Ensuring Retries Do Not Exceed max.poll.interval.ms
+  - Per-Record Retries
+  - Per-Batch Retries
+  - Monitoring Retry Latency
+- level1: Non-Blocking Retry
   level2:
   - '@RetryableTopic'
   - RetryTopicConfiguration
-  - Cách retry topic hoạt động
-  - Topic retry theo delay
-  - Topic naming
+  - How Retry Topics Work
+  - Delay-Based Retry Topics
+  - Topic Naming
   - DltStrategy
-  - DeadLetterPublishingRecoverer cho retry topic
-  - Kết hợp blocking và non-blocking retry
-  - Delivery attempt trong retry topic
-  - Nhiều listener dùng cùng retry topic
-  - Non-blocking retry không hỗ trợ batch listener
-  - Non-blocking retry không kết hợp container transaction
-  - Độ chính xác của backoff delay
-- level1: Dead letter và recovery
+  - DeadLetterPublishingRecoverer for Retry Topics
+  - Combining Blocking and Non-Blocking Retries
+  - Delivery Attempts in Retry Topics
+  - Multiple Listeners Sharing Retry Topics
+  - Non-Blocking Retry Does Not Support Batch Listeners
+  - Non-Blocking Retry Cannot Combine with Container Transactions
+  - Accuracy of Backoff Delays
+- level1: Dead Letter and Recovery
   level2:
-  - Dead Letter Topic và mục đích
+  - Dead Letter Topic and Its Purpose
   - DeadLetterPublishingRecoverer
-  - Destination resolver
-  - Chọn DLT theo topic và partition
-  - Giữ original topic và offset
-  - Dead-letter headers
-  - Failure headers tích lũy
-  - Strip exception headers
-  - Recovery record và logRecoveryRecord
-  - Fail khi DLT publish thất bại
+  - Destination Resolvers
+  - Selecting DLT by Topic and Partition
+  - Preserving Original Topic and Offset
+  - Dead-Letter Headers
+  - Accumulated Failure Headers
+  - Stripping Exception Headers
+  - Recovery Records and logRecoveryRecord
+  - Failing When DLT Publishing Fails
   - DltHandler
-  - Replay từ DLT về topic gốc
-  - Xác nhận record đã được recover
-  - Chính sách lưu giữ DLT
-- level1: Deserialization và schema
+  - Replaying from DLT to the Original Topic
+  - Verifying That a Record Was Recovered
+  - DLT Retention Policies
+- level1: Deserialization and Schema
   level2:
   - ErrorHandlingDeserializer
-  - DeserializationException trong header
-  - Lỗi deserialize key
-  - Lỗi deserialize value
-  - Record bị lỗi trước khi vào listener
-  - Khôi phục original value vào DLT
-  - Serializer và deserializer không tương thích
-  - Schema evolution
-  - Unknown field và missing field
-  - Schema Registry trong vận hành
-  - Poison pill message
-  - Kiểm tra dữ liệu trước khi deserialize
-  - Dead letter cho lỗi định dạng
-- level1: Transaction Kafka
+  - DeserializationException in Headers
+  - Key Deserialization Errors
+  - Value Deserialization Errors
+  - Records Failing Before Reaching the Listener
+  - Restoring Original Values into the DLT
+  - Incompatible Serializers and Deserializers
+  - Schema Evolution
+  - Unknown Fields and Missing Fields
+  - Schema Registry in Operations
+  - Poison Pill Messages
+  - Inspecting Data Before Deserialization
+  - Dead-Lettering Format Errors
+- level1: Kafka Transactions
   level2:
   - KafkaTransactionManager
   - transactionIdPrefix
-  - ProducerFactory transaction capable
-  - KafkaTemplate trong transaction
+  - Transaction-Capable ProducerFactory
+  - KafkaTemplate in Transactions
   - executeInTransaction
-  - Commit transaction
-  - Rollback transaction
-  - Consumer-initiated transaction
-  - Listener container transaction
+  - Committing Transactions
+  - Rolling Back Transactions
+  - Consumer-Initiated Transactions
+  - Listener Container Transactions
   - AfterRollbackProcessor
-  - Redelivery sau rollback
-  - Producer transaction cache
-  - Transaction timeout
-  - Producer fencing trong transaction
-- level1: Exactly once
+  - Redelivery After Rollback
+  - Producer Transaction Cache
+  - Transaction Timeouts
+  - Producer Fencing in Transactions
+- level1: Exactly-Once Semantics
   level2:
-  - EOS trong Spring Kafka
+  - EOS in Spring Kafka
   - EOSMode.V2
-  - read-process-write exactly once
-  - Read và process vẫn có at-least-once
+  - Read-Process-Write Exactly-Once
+  - Read and Process Remain At-Least-Once
   - sendOffsetsToTransaction
-  - Offset và output cùng transaction
-  - read_committed consumer
-  - Transactional producer và isolation
-  - Transaction id duy nhất theo instance
-  - Zombie fencing
-  - EOS và retry topic
-  - EOS và batch listener
-  - Giới hạn của exactly once ngoài Kafka
-- level1: Kafka và database
+  - Offsets and Outputs in the Same Transaction
+  - read_committed Consumers
+  - Transactional Producers and Isolation
+  - Unique Transaction IDs per Instance
+  - Zombie Fencing
+  - EOS and Retry Topics
+  - EOS and Batch Listeners
+  - Limits of Exactly-Once Outside Kafka
+- level1: Kafka and Databases
   level2:
-  - Đồng bộ Kafka transaction với DB transaction
-  - DB-first commit order
-  - Kafka-first commit order
+  - Coordinating Kafka Transactions with DB Transactions
+  - DB-First Commit Order
+  - Kafka-First Commit Order
   - DataSourceTransactionManager
-  - KafkaTransactionManager cùng @Transactional
-  - Nested @Transactional cho thứ tự commit
-  - Commit transaction thứ hai thất bại
-  - Compensation sau primary commit
-  - Outbox pattern
-  - Inbox pattern
-  - Idempotency key cho DB write
-  - Không phụ thuộc vào ChainedKafkaTransactionManager
-  - Kiểm thử failure giữa hai hệ thống
-- level1: Rebalance và lifecycle
+  - KafkaTransactionManager with @Transactional
+  - Nested @Transactional for Commit Ordering
+  - When the Second Transaction Commit Fails
+  - Compensation After Primary Commit
+  - Outbox Pattern
+  - Inbox Pattern
+  - Idempotency Keys for DB Writes
+  - Not Relying on ChainedKafkaTransactionManager
+  - Testing Failures Between Two Systems
+- level1: Rebalancing and Lifecycle
   level2:
-  - Partition assignment event
+  - Partition Assignment Events
   - onPartitionsAssigned
   - onPartitionsRevoked
   - onPartitionsLost
-  - Commit trước rebalance
-  - Xử lý công việc đang chạy khi revoke
-  - Rebalance do poll chậm
-  - Rebalance do session timeout
-  - Graceful shutdown
+  - Committing Before Rebalance
+  - Handling In-Flight Work on Revoke
+  - Rebalances Caused by Slow Polls
+  - Rebalances Caused by Session Timeouts
+  - Graceful Shutdown
   - ContainerStoppedEvent
   - ConsumerStoppedEvent
-  - Reason FENCED
-  - Restart container sau lỗi
-- level1: Pause và backpressure
+  - FENCED Stop Reason
+  - Restarting Containers After Failures
+- level1: Pause and Backpressure
   level2:
-  - Pause listener container
-  - Resume listener container
-  - Pause từng partition
+  - Pausing Listener Containers
+  - Resuming Listener Containers
+  - Pausing Individual Partitions
   - PauseImmediate
-  - Poll khi container đang pause
-  - Backpressure từ downstream
-  - Giới hạn tốc độ xử lý
-  - Tạm dừng khi database quá tải
-  - Tạm dừng khi DLT không khả dụng
-  - Không gọi stop trên consumer thread
-  - Container pause event
-  - Theo dõi thời gian paused
-  - Resume an toàn sau incident
-- level1: Application events
+  - Polling While the Container Is Paused
+  - Downstream Backpressure
+  - Throttling Processing Rates
+  - Pausing When the Database Is Overloaded
+  - Pausing When the DLT Is Unavailable
+  - Never Calling Stop on the Consumer Thread
+  - Container Pause Events
+  - Monitoring Paused Duration
+  - Safely Resuming After an Incident
+- level1: Application Events
   level2:
   - ConsumerStartingEvent
   - ConsumerStartedEvent
@@ -301,202 +301,202 @@ menu:
   - ListenerContainerNoLongerIdleEvent
   - ListenerContainerPartitionIdleEvent
   - NonResponsiveConsumerEvent
-  - ConsumerPausedEvent và ConsumerResumedEvent
-  - Event listener của tất cả container
-  - Listener ID và condition để lọc event
-- level1: Idle và non-responsive
+  - ConsumerPausedEvent and ConsumerResumedEvent
+  - Event Listeners for All Containers
+  - Filtering Events with Listener ID and Conditions
+- level1: Idle and Non-Responsive Consumers
   level2:
   - idleEventInterval
   - idlePartitionEventInterval
   - idleBeforeDataMultiplier
-  - Phát hiện container không có message
-  - Phát hiện partition không có message
+  - Detecting Containers with No Messages
+  - Detecting Partitions with No Messages
   - monitorInterval
   - noPollThreshold
   - pollTimeout
   - NonResponsiveConsumerEvent
-  - Consumer bị kẹt trong poll
-  - Lấy current position khi idle
+  - Consumers Stuck in Poll
+  - Reading Current Position When Idle
   - ConsumerSeekAware.onIdleContainer
-  - Hành động khi consumer không phản hồi
-- level1: Monitoring và metrics
+  - Actions When a Consumer Is Non-Responsive
+- level1: Monitoring and Metrics
   level2:
-  - Micrometer consumer timers
+  - Micrometer Consumer Timers
   - micrometerEnabled
   - micrometerTags
   - micrometerTagsProvider
-  - Consumer lag và tốc độ tiêu thụ
-  - Records processed và records failed
-  - Retry count và recovery count
-  - DLT publish success và failure
-  - Producer send latency
-  - Producer error rate
-  - Commit latency
-  - Rebalance count
-  - Consumer idle time
-  - Metric cardinality và tag hygiene
-- level1: Observation và tracing
+  - Consumer Lag and Consumption Rate
+  - Records Processed and Records Failed
+  - Retry Count and Recovery Count
+  - DLT Publish Success and Failure
+  - Producer Send Latency
+  - Producer Error Rate
+  - Commit Latency
+  - Rebalance Count
+  - Consumer Idle Time
+  - Metric Cardinality and Tag Hygiene
+- level1: Observation and Tracing
   level2:
   - observationEnabled
   - ObservationConvention
-  - Dynamic tags từ ConsumerRecord
-  - Trace context của producer
-  - Trace context của consumer
-  - Liên kết trace giữa topic và listener
-  - Span cho send và receive
-  - Correlation ID trong header
-  - Trace khi retry topic
-  - Trace khi publish DLT
-  - Không đưa payload nhạy cảm vào span
-  - Sampling cho lưu lượng lớn
-  - Phân biệt metric, log và trace
-- level1: Logging và chẩn đoán
+  - Dynamic Tags from ConsumerRecord
+  - Producer Trace Context
+  - Consumer Trace Context
+  - Linking Traces Across Topics and Listeners
+  - Spans for Send and Receive
+  - Correlation IDs in Headers
+  - Tracing Across Retry Topics
+  - Tracing When Publishing to DLT
+  - Keeping Sensitive Payloads Out of Spans
+  - Sampling for High-Throughput Traffic
+  - Distinguishing Metrics, Logs, and Traces
+- level1: Logging and Diagnostics
   level2:
-  - Log container config
-  - Commit log level
-  - Log delivery attempt
-  - Log exception chain
-  - Log topic, partition và offset
-  - Log group id và listener id
-  - Log transaction id
-  - Log DLT destination
-  - Correlation ID trong MDC
-  - Structured logging
-  - Giảm log noise khi retry
-  - Đối chiếu log với broker metric
-  - Chẩn đoán duplicate từ log
-- level1: Health và readiness
+  - Logging Container Configuration
+  - Commit Log Level
+  - Logging Delivery Attempts
+  - Logging Exception Chains
+  - Logging Topic, Partition, and Offset
+  - Logging Group ID and Listener ID
+  - Logging Transaction ID
+  - Logging DLT Destinations
+  - Correlation IDs in MDC
+  - Structured Logging
+  - Reducing Log Noise During Retries
+  - Correlating Logs with Broker Metrics
+  - Diagnosing Duplicates from Logs
+- level1: Health and Readiness
   level2:
-  - Health indicator cho Kafka connection
-  - Readiness khi broker chưa sẵn sàng
-  - Liveness của consumer thread
-  - Trạng thái listener container
-  - Topic không tồn tại
-  - Authentication failure
-  - Authorization failure
-  - Consumer group không nhận partition
-  - Lag vượt ngưỡng
-  - DLT producer không gửi được
-  - Tách readiness và liveness
-  - Không restart loop khi broker tạm thời lỗi
-- level1: Bảo mật vận hành
+  - Health Indicator for Kafka Connections
+  - Readiness When Brokers Are Unavailable
+  - Liveness of Consumer Threads
+  - Listener Container Status
+  - Missing Topics
+  - Authentication Failures
+  - Authorization Failures
+  - Consumer Group Receiving No Partitions
+  - Lag Exceeding Thresholds
+  - DLT Producer Unable to Send
+  - Separating Readiness from Liveness
+  - Avoiding Restart Loops on Transient Broker Errors
+- level1: Operational Security
   level2:
-  - SASL và TLS
-  - JAAS configuration
+  - SASL and TLS
+  - JAAS Configuration
   - AuthenticationException
   - AuthorizationException
-  - ACL cho producer
-  - ACL cho consumer
-  - ACL cho DLT
-  - Bảo vệ secret và certificate
-  - Rotate credential không downtime
-  - Kiểm tra hostname verification
-  - Không log password hoặc token
-  - Phân quyền theo topic và group
-- level1: Hiệu năng và capacity
+  - ACLs for Producers
+  - ACLs for Consumers
+  - ACLs for DLTs
+  - Protecting Secrets and Certificates
+  - Zero-Downtime Credential Rotation
+  - Checking Hostname Verification
+  - Never Logging Passwords or Tokens
+  - Authorization by Topic and Consumer Group
+- level1: Performance and Capacity
   level2:
-  - Throughput và latency
-  - Batch size và max.poll.records
-  - Listener processing time
-  - Producer batching
-  - Consumer fetch sizing
-  - Concurrency theo partition
-  - Executor capacity
-  - CPU, heap và network
-  - Memory khi giữ record để retry
-  - Nghẽn do DLT publish
-  - Backpressure khi downstream chậm
-  - Capacity planning theo peak traffic
-  - Load test với partition thực tế
-- level1: Tính đúng và idempotency
+  - Throughput and Latency
+  - Batch Size and max.poll.records
+  - Listener Processing Time
+  - Producer Batching
+  - Consumer Fetch Sizing
+  - Concurrency by Partition
+  - Executor Capacity
+  - CPU, Heap, and Network
+  - Memory Usage While Retaining Records for Retry
+  - Bottlenecks from DLT Publishing
+  - Backpressure When Downstream Is Slow
+  - Capacity Planning for Peak Traffic
+  - Load Testing with Realistic Partition Counts
+- level1: Correctness and Idempotency
   level2:
-  - Duplicate delivery
-  - Idempotent consumer
-  - Idempotency key
-  - Deduplication store
-  - Unique constraint trong database
-  - Tác vụ ngoài transaction
-  - Side effect không thể rollback
-  - Business key và message key
-  - Ordering theo partition
-  - Out-of-order event
-  - Tác vụ bù khi xử lý lặp
-  - Kiểm tra replay an toàn
-  - Exactly once processing và idempotent side effect
-- level1: Incident response
+  - Duplicate Deliveries
+  - Idempotent Consumers
+  - Idempotency Keys
+  - Deduplication Stores
+  - Database Unique Constraints
+  - Operations Outside Transactions
+  - Non-Rollbackable Side Effects
+  - Business Keys and Message Keys
+  - Per-Partition Ordering
+  - Out-of-Order Events
+  - Compensating Actions for Repeated Processing
+  - Verifying Safe Replays
+  - Exactly-Once Processing vs. Idempotent Side Effects
+- level1: Incident Response
   level2:
-  - Runbook khi consumer lag tăng
-  - Runbook khi producer send thất bại
-  - Runbook khi DLT tăng đột biến
-  - Runbook khi rebalance liên tục
-  - Runbook khi consumer không start
-  - Runbook khi consumer bị fenced
-  - Runbook khi authentication lỗi
-  - Runbook khi topic mất dữ liệu
-  - Khoanh vùng theo topic và partition
-  - Pause trước khi sửa dữ liệu
-  - Replay có kiểm soát
-  - Rollback deployment
-  - Postmortem và hành động phòng ngừa
-- level1: Kiểm thử tin cậy
+  - Runbook for Rising Consumer Lag
+  - Runbook for Producer Send Failures
+  - Runbook for Sudden DLT Spikes
+  - Runbook for Continuous Rebalancing
+  - Runbook for Consumers Failing to Start
+  - Runbook for Fenced Consumers
+  - Runbook for Authentication Failures
+  - Runbook for Topic Data Loss
+  - Isolating Incidents by Topic and Partition
+  - Pausing Before Fixing Data
+  - Controlled Replays
+  - Deployment Rollback
+  - Postmortems and Preventive Actions
+- level1: Reliability Testing
   level2:
-  - Test producer send thành công
-  - Test producer send failure
-  - Test consumer retry
-  - Test recover về DLT
-  - Test deserialization failure
-  - Test transaction commit
-  - Test transaction rollback
-  - Test after-rollback redelivery
-  - Test exactly once flow
-  - Test rebalance
-  - Test pause và resume
-  - Test consumer idle event
-  - Test non-responsive consumer
-  - Test duplicate và idempotency
-  - Embedded Kafka và Testcontainers
-- level1: Deployment và cấu hình
+  - Testing Successful Producer Sends
+  - Testing Producer Send Failures
+  - Testing Consumer Retries
+  - Testing Recovery to DLT
+  - Testing Deserialization Failures
+  - Testing Transaction Commits
+  - Testing Transaction Rollbacks
+  - Testing After-Rollback Redelivery
+  - Testing Exactly-Once Flows
+  - Testing Rebalancing
+  - Testing Pause and Resume
+  - Testing Consumer Idle Events
+  - Testing Non-Responsive Consumers
+  - Testing Duplicates and Idempotency
+  - Embedded Kafka and Testcontainers
+- level1: Deployment and Configuration
   level2:
-  - Externalized Kafka configuration
-  - Profile theo môi trường
-  - Cấu hình producer và consumer tách biệt
-  - Cấu hình listener container factory
-  - Cấu hình transactionIdPrefix theo instance
-  - Cấu hình topic và partition
-  - Cấu hình retry topic
-  - Cấu hình DLT
-  - Cấu hình security
-  - Cấu hình metrics và observation
-  - Kiểm tra configuration drift
-  - Canary consumer instance
-  - Graceful rolling deployment
-- level1: Nâng cấp và tương thích
+  - Externalized Kafka Configuration
+  - Environment-Specific Profiles
+  - Separating Producer and Consumer Configurations
+  - Configuring Listener Container Factories
+  - Configuring transactionIdPrefix per Instance
+  - Configuring Topics and Partitions
+  - Configuring Retry Topics
+  - Configuring DLTs
+  - Configuring Security
+  - Configuring Metrics and Observation
+  - Detecting Configuration Drift
+  - Canary Consumer Instances
+  - Graceful Rolling Deployments
+- level1: Upgrades and Compatibility
   level2:
-  - Tương thích Spring Kafka và Kafka client
-  - Tương thích Spring Boot
-  - Thay đổi DefaultErrorHandler
-  - EOSMode.V2 và phiên bản framework
-  - Deprecation của transaction manager cũ
-  - Thay đổi retry topic infrastructure
-  - Thay đổi header và record metadata
-  - Kiểm tra compatibility của serializer
-  - Upgrade broker và client độc lập
-  - Smoke test sau upgrade
-  - Rollback version an toàn
-  - Theo dõi release notes
-- level1: Thực hành vận hành
+  - Spring Kafka and Kafka Client Compatibility
+  - Spring Boot Compatibility
+  - DefaultErrorHandler Changes
+  - EOSMode.V2 and Framework Versions
+  - Deprecation of Legacy Transaction Managers
+  - Retry Topic Infrastructure Changes
+  - Header and Record Metadata Changes
+  - Checking Serializer Compatibility
+  - Upgrading Brokers and Clients Independently
+  - Post-Upgrade Smoke Testing
+  - Safe Version Rollbacks
+  - Monitoring Release Notes
+- level1: Operational Labs
   level2:
-  - Xây consumer có retry và DLT
-  - Xây producer idempotent
-  - Thêm transaction cho read-process-write
-  - Đồng bộ Kafka với database
-  - Mô phỏng poison pill
-  - Mô phỏng broker mất kết nối
-  - Mô phỏng consumer lag
-  - Mô phỏng rebalance
-  - Mô phỏng producer fencing
-  - Thiết lập metric và alert
-  - Viết runbook replay DLT
-  - Thiết kế dashboard reliability
-  - Checklist production readiness
-  - Bài tập xử lý incident tổng hợp
+  - Building a Consumer with Retry and DLT
+  - Building an Idempotent Producer
+  - Adding Transactions to Read-Process-Write
+  - Coordinating Kafka with a Database
+  - Simulating a Poison Pill
+  - Simulating Broker Disconnection
+  - Simulating Consumer Lag
+  - Simulating a Rebalance
+  - Simulating Producer Fencing
+  - Setting Up Metrics and Alerts
+  - Writing a DLT Replay Runbook
+  - Designing a Reliability Dashboard
+  - Production Readiness Checklist
+  - Comprehensive Incident Handling Exercise

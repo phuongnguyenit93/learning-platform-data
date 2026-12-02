@@ -1,0 +1,666 @@
+menu:
+- level1: Java 5 in Modern Java
+  level2:
+  - Role of Java 5 in the Java Language and Standard Library
+  - Java Prerequisites Before Learning Java 5 Features
+  - Relationship Between Generics, Collections, Boxing, and the for-each Loop
+  - Relationship Between Enums, Annotations, and Runtime Type Information
+  - Overview of java.util.concurrent
+  - Distinguishing Java 5 Origins from Later API Additions
+  - Checking Language Specifications and API Status on Your Active JDK
+  - Compiling and Practicing Java 5 Features on Supported JDKs
+- level1: Generic Types
+  level2:
+  - Generics and Type Safety in Code Reuse
+  - Declaring Generic Classes and Type Parameters T, E, K, V
+  - Declaring Generic Interfaces and Implementing Classes
+  - Parameterized Types and Concrete Type Arguments
+  - Multiple Type Parameters and Parameter Relationships
+  - Nested Generic Types in List and Map
+  - Type Parameters in Fields, Constructors, and Methods
+  - Type Parameter Scope and Restrictions in Static Contexts
+  - Inheriting Generic Classes with Fixed or Forwarded Type Arguments
+  - Distinguishing List<Object> from List<String>
+  - Restrictions on Primitive Types as Type Arguments
+  - Compile-Time Type Error Checking
+- level1: Generic Methods
+  level2:
+  - Syntax for Declaring Method Type Parameters
+  - Static Generic Methods vs. Instance Methods of Generic Classes
+  - Generic Constructors and Independent Type Parameter Scope
+  - Type Argument Inference from Method Calls
+  - Explicit Type Witnesses in Method Calls
+  - Upper Bounds with extends for Type Parameters
+  - Multiple Bounds and Class/Interface Ordering in Intersection Bounds
+  - Recursive Type Bounds with Comparable<T>
+  - Relationship Between Input Types and Return Types
+  - Distinguishing Generic Methods from Methods Accepting Object
+  - Overloading Generic Methods and Ambiguous Call Errors
+- level1: Wildcards
+  level2:
+  - Unbounded Wildcards with ?
+  - Upper-Bounded Wildcards with ? extends T
+  - Lower-Bounded Wildcards with ? super T
+  - Invariance of Generic Types
+  - Reading and Adding Element Rules for Each Wildcard Kind
+  - Producer Extends, Consumer Super (PECS) Principle
+  - Distinguishing List<?> from List<Object>
+  - Subtyping and Compatibility Between Wildcard Types
+  - Wildcard Capture Conversion and Compiler-Inferred Type Variables
+  - Helper Methods for Wildcard Capture
+  - Combining Wildcards with Multiple Type Parameters
+  - Choosing Wildcards vs. Named Type Parameters in API Signatures
+- level1: Type Erasure
+  level2:
+  - Type Erasure Mechanism and Post-Compilation Type Representation
+  - Erasure of Unbounded and Bounded Type Parameters
+  - Compiler-Inserted Casts After Erasure
+  - Bridge Methods in Generic Inheritance and Overriding
+  - Method Signature Collisions After Type Erasure
+  - Reifiable Types and Runtime-Checkable Type Information
+  - Restrictions on Instantiating Objects with new T()
+  - Restrictions on Creating Arrays of Parameterized Types
+  - Restrictions on instanceof Checks with Type Arguments
+  - Restrictions on Generic Classes Extending Throwable
+  - Heap Pollution and Unchecked Warnings
+  - Distinguishing Runtime Object Type Info from Class File Generic Signatures
+- level1: Designing Generic APIs
+  level2:
+  - Modeling Type Relationships Instead of Call-Site Casting
+  - Designing Generic Container Classes
+  - Designing Generic Collection Copy Methods
+  - Comparable and Comparator Constraints in Generic Algorithms
+  - Passing Class<T> Type Tokens for Runtime Type Checks
+  - Designing Typesafe Heterogeneous Containers with Class<T>
+  - Avoiding Wildcard Return Types That Hinder API Usability
+  - Preserving Type Safety at Reflection Boundaries
+  - Documenting Type Parameters and Bounds with Javadoc
+  - Testing Generic Signatures with Valid and Invalid Compilation Cases
+- level1: The for-each Loop
+  level2:
+  - Enhanced for-each Syntax for Arrays and Iterable
+  - Loop Variable Types and Element Type Conversions
+  - Roles of Iterable<T> and Iterator<T>
+  - Array Iteration vs. Iterable Iteration Mechanics
+  - Implementing Custom Classes Usable in for-each Loops
+  - Iteration Order Dependencies on Data Structures
+  - Effects of Reassigning the Loop Variable
+  - Mutating Elements vs. Replacing Collection Entries
+  - Limitations When Needing Indices, Reverse Traversal, or Element Removal
+  - ConcurrentModificationException and Structural Modification During Iteration
+  - Nested Loops and Flow Control with break and continue
+- level1: Autoboxing and Unboxing
+  level2:
+  - Automatic Conversion Between Primitives and Wrapper Classes
+  - Boxing in Assignments, Method Arguments, and Collections
+  - Unboxing in Arithmetic, Comparisons, and Conditions
+  - NullPointerException When Unboxing null Values
+  - Value Comparison with equals vs. Reference Comparison with ==
+  - Wrapper Caching and Identity Guarantee Limits
+  - Interaction Between Boxing, Unboxing, and Primitive Widening
+  - Boxing in Overload Resolution
+  - Type Conversion in Ternary Conditional Expressions
+  - Wrapper Immutability and Increment/Decrement Operations
+  - Risks of Using Wrapper Objects as Synchronization Locks
+  - Allocation and Unboxing Overhead in Loops
+  - Distinguishing remove(int) from remove(Object) on List<Integer>
+  - Choosing Primitives vs. Wrappers Based on Data Contracts
+- level1: Enums
+  level2:
+  - Enumerated Types and Modeling Finite Value Sets
+  - Declaring Enums and Enum Constants
+  - Fields, Constructors, and Methods in Enums
+  - Initialization Rules and Static Field References in Enums
+  - Constant-Specific Class Bodies
+  - Abstract Methods Implemented per Enum Constant
+  - Enums Implementing Interfaces
+  - Distinguishing name(), toString(), and ordinal()
+  - Looking Up Constants with values() and valueOf()
+  - Comparing Enum Constants and Natural Ordering
+  - Using Enums in switch Statements
+  - Inheritance and Instantiation Restrictions on Enums
+  - Using Stable Identifiers Instead of ordinal() in Data Exchange
+- level1: EnumSet and EnumMap
+  level2:
+  - Purpose and Bit-Vector Representation of EnumSet
+  - Creating EnumSets with noneOf, allOf, of, and range
+  - Copying and Complementing EnumSets
+  - Union, Intersection, and Difference Operations on EnumSet
+  - Iteration Order and Null Rules of EnumSet
+  - Modeling Permissions and Option Flags with EnumSet
+  - Purpose and Key Type Constraints of EnumMap
+  - Creating, Accessing, and Updating EnumMap
+  - Iteration Order and Null Rules of EnumMap
+  - Performance Characteristics and Choosing EnumMap over General Maps
+  - Safely Sharing EnumSet and EnumMap Across Threads
+- level1: Varargs
+  level2:
+  - Variable-Arity Parameters and Ellipsis Syntax
+  - Trailing Position Requirement for Varargs Parameters
+  - Implicit Array Packing of Varargs Arguments
+  - Invocations with Zero, One, or Multiple Arguments
+  - Passing an Existing Array to a Varargs Method
+  - Distinguishing a null Array from a null Element
+  - Varargs and Overload Resolution
+  - Varargs Combined with Primitives and Autoboxing
+  - Generic Varargs, Non-Reifiable Types, and Type Safety Warnings
+  - Consequences of Mutating or Exposing the Varargs Array
+  - Allocation Overhead and When to Prefer Fixed-Arity Signatures
+- level1: Static Imports
+  level2:
+  - Static Import Syntax for Fields and Methods
+  - Importing a Single Static Member
+  - Wildcard Static Imports
+  - Distinguishing Static Imports from Type Imports
+  - Accessibility Rules and Name Resolution
+  - Name Collisions Among Imported Static Members
+  - Interaction with Overloaded Methods
+  - Guidelines for Readable Test and Math Code
+- level1: Annotations
+  level2:
+  - Annotations and the Role of Program Metadata
+  - Syntax for Applying and Declaring Annotation Types
+  - Marker, Single-Element, and Multi-Element Annotations
+  - Valid Return Types for Annotation Elements
+  - Default Values and Compile-Time Constant Rules
+  - Array Annotation Elements and Nested Annotations
+  - '@Retention with SOURCE, CLASS, and RUNTIME'
+  - '@Target and Restricting Declaration Targets'
+  - '@Documented and API Documentation'
+  - '@Inherited and Superclass Inheritance Limits'
+  - '@Override and Verifying Method Overriding'
+  - '@Deprecated and Signaling API Lifecycle'
+  - '@SuppressWarnings and Scoping Compiler Warning Suppression'
+  - Package-Level Annotations via package-info.java
+- level1: Runtime Annotations
+  level2:
+  - Retention Requirements for Reflective Annotation Access
+  - Reading Annotations on Classes, Methods, Constructors, and Fields
+  - Reading Annotations on Method Parameters
+  - Distinguishing Directly Declared Annotations from Inherited Ones
+  - Reading Annotation Element Values and Defaults
+  - Contracts of equals, hashCode, and annotationType
+  - Errors When Annotation Types or Referenced Values Become Incompatible
+  - Building an Annotation-Driven Data Validator
+  - Building an Annotation-Driven Handler Registry
+  - Separating Declarative Metadata from Business Execution Logic
+  - Lookup Overhead and Caching Annotation Metadata
+- level1: Generic Reflection
+  level2:
+  - Class<T> and the Relationship Between Class and Instances
+  - Type Checking and Casting with Class.cast and Class.asSubclass
+  - Inspecting Generic Superclass and Interface Signatures
+  - Inspecting Generic Types of Fields, Parameters, and Return Values
+  - Role of the Type Interface in the Reflection Model
+  - ParameterizedType and Actual Type Arguments
+  - TypeVariable and Type Bounds
+  - WildcardType and Upper/Lower Bounds
+  - GenericArrayType and Generic Component Types
+  - Distinguishing getType() from getGenericType()
+  - Identifying Bridge, Synthetic, and Varargs Methods
+  - Identifying Enum Classes and Retrieving Enum Constants
+  - Limitations in Inferring Type Arguments of Arbitrary Instances
+- level1: Covariant Return Types
+  level2:
+  - Overriding Methods with More Specific Reference Return Types
+  - Subtyping Relationships in Method Return Types
+  - Distinguishing Method Overriding from Overloading
+  - Static Type vs. Actual Runtime Type at Call Sites
+  - Combining Covariant Return Types with Interfaces
+  - Interaction Between Generic Overriding and Bridge Methods
+  - Restrictions Regarding Primitive Types and Checked Exceptions
+  - Designing Ergonomic Inheritance APIs with Narrowed Return Types
+- level1: Queue and PriorityQueue
+  level2:
+  - The Queue Contract and Element Ordering Strategies
+  - Distinguishing add from offer and Failure Semantics
+  - Distinguishing remove, poll, element, and peek
+  - Null Element Rules Across Queue Implementations
+  - PriorityQueue and the Binary Heap Structure
+  - Natural Ordering vs. Custom Comparators
+  - Iteration Order vs. Polling Order
+  - Equal-Priority Elements and Ordering Stability
+  - Time Complexity of Insertion, Polling, and Lookup
+  - Risks of Mutating Comparison Keys After Insertion
+  - Thread-Safety Limitations of PriorityQueue
+  - Priority-Based Task Processing Use Cases
+- level1: Collection and Array Utilities
+  level2:
+  - Combining Generics, Boxing, and for-each with Collections
+  - Arrays.toString and Arrays.deepToString
+  - Arrays.hashCode and Arrays.deepHashCode
+  - Arrays.equals and Arrays.deepEquals
+  - Comparing Single-Dimensional vs. Nested Arrays
+  - Collections.addAll with Varargs
+  - Counting Equal Elements with Collections.frequency
+  - Checking Disjoint Collections with Collections.disjoint
+  - Reversing Comparators with Collections.reverseOrder
+  - Dynamic Type Safety with Collections.checkedCollection Wrappers
+  - Wrapper Limitations When the Backing Collection Remains Directly Mutable
+- level1: Java Memory Model
+  level2:
+  - Atomicity, Visibility, and Execution Ordering Across Threads
+  - Data Races vs. Race Conditions
+  - The happens-before Ordering in the Java Memory Model
+  - Monitor Lock happens-before Guarantees
+  - Read and Write Semantics of volatile Fields
+  - Limitations of volatile for Read-Modify-Write Operations
+  - Final Field Semantics After Constructor Completion
+  - Risks of Escaping this During Construction
+  - Safe Object Publication Using Synchronization Mechanisms
+  - Memory Visibility on Thread Start and Join
+  - Transitivity of happens-before
+  - Memory Guarantees Provided by Executors, Futures, and Concurrent Collections
+  - Verifying Concurrency Assumptions Instead of Relying on Delays or Log Order
+- level1: Executors
+  level2:
+  - Decoupling Task Submission from Execution with Executor
+  - Distinguishing Runnable from Callable
+  - ExecutorService and Executor Lifecycle
+  - execute vs. submit
+  - Factory Executors Provided by Executors
+  - Single-Thread and Fixed-Thread-Pool Executor Characteristics
+  - Cached Thread Pool Characteristics and On-Demand Thread Reuse
+  - Queue and Thread Bounds When Choosing Pool Configurations
+  - ThreadFactory and Custom Thread Naming
+  - shutdown, shutdownNow, and awaitTermination
+  - Queued vs. Running Tasks During Executor Shutdown
+  - Ownership and Responsibility for Closing ExecutorService
+- level1: Callable and Future
+  level2:
+  - Callable<V>, Return Values, and Checked Exceptions
+  - Future and Tracking Asynchronous Results
+  - Waiting for Results with get and Timed get
+  - ExecutionException and Unwrapping the Root Cause
+  - InterruptedException and Handling Thread Interruption
+  - TimeoutException and Distinguishing Wait Timeouts from Cancellation
+  - cancel, isCancelled, and isDone
+  - Limitations of Cooperative Task Cancellation via Interruption
+  - FutureTask Combining Runnable and Future
+  - invokeAll and Waiting for a Batch of Tasks
+  - invokeAny and Obtaining the First Successful Result
+  - ExecutorCompletionService and Collecting Results in Completion Order
+  - Memory Visibility Guarantees After Future.get Completes
+- level1: ThreadPoolExecutor
+  level2:
+  - Core Components of a Thread Pool
+  - corePoolSize, maximumPoolSize, and Task Acceptance Rules
+  - Role of workQueue in Thread Creation Decisions
+  - Bounded Queues, Unbounded Queues, and SynchronousQueue
+  - keepAliveTime and Idle Thread Lifecycle
+  - ThreadFactory in Custom Thread Pools
+  - RejectedExecutionHandler and Task Rejection Scenarios
+  - AbortPolicy, CallerRunsPolicy, and Discard Policies
+  - Impact of Discard Policies on Futures and Waiting Callers
+  - Resource Limits and Backpressure Control
+  - Task Exception Handling in execute vs. submit
+  - 'Extension Hooks: beforeExecute, afterExecute, and terminated'
+  - Monitoring Pool Size, Active Count, and Queue Metrics
+  - Thread Starvation Deadlock from Interdependent Tasks
+  - Sizing Thread Pools Based on Workload Characteristics
+- level1: Task Scheduling
+  level2:
+  - ScheduledExecutorService and Delayed Task Execution
+  - One-Shot Scheduling with Runnable or Callable
+  - scheduleAtFixedRate and Fixed-Rate Period Calculation
+  - scheduleWithFixedDelay and Post-Completion Delay
+  - Tasks Exceeding Their Period and Non-Overlapping Execution
+  - Impact of Uncaught Exceptions on Subsequent Scheduled Runs
+  - ScheduledFuture and Canceling Scheduled Tasks
+  - TimeUnit and Time Duration Representation
+  - Scheduling Precision Limits and OS Timer Behavior
+  - ScheduledThreadPoolExecutor Lifecycle During Application Shutdown
+  - Distinguishing Interval-Based Scheduling from Calendar Scheduling
+- level1: BlockingQueue
+  level2:
+  - BlockingQueue in the Producer-Consumer Pattern
+  - Comparing add, offer, put, and Timed offer
+  - Comparing remove, poll, take, and Timed poll
+  - Interrupting Blocked Threads and Timeout Handling
+  - ArrayBlockingQueue and Fixed-Capacity Ring Buffers
+  - LinkedBlockingQueue and Capacity Bounding Choices
+  - PriorityBlockingQueue and Priority Ordering
+  - DelayQueue, Delayed, and Element Expiration Timing
+  - SynchronousQueue and Direct Thread-to-Thread Handoff
+  - drainTo and Batch Processing
+  - Null Prohibition and Poison-Pill Shutdown Signals
+  - Coordinating Shutdown with Multiple Producers or Consumers
+  - Memory Visibility Guarantees When Passing Elements via Queues
+  - Choosing a Queue by Ordering, Capacity, and Waiting Strategy
+- level1: Concurrent Collections
+  level2:
+  - ConcurrentMap and Atomic Update Operations
+  - ConcurrentHashMap Under Multi-Threaded Access
+  - Conditional putIfAbsent, replace, and remove
+  - Single Atomic Operations vs. Compound Check-Then-Act Sequences
+  - Null Key and Value Restrictions in ConcurrentHashMap
+  - Weakly Consistent Iterators and Snapshot Limitations
+  - ConcurrentLinkedQueue and Non-Blocking Queues
+  - CopyOnWriteArrayList and Write-Time Copying Overhead
+  - CopyOnWriteArraySet for Rarely Modified Sets
+  - Snapshot Iterators in Copy-on-Write Collections
+  - Thread Safety of Elements Stored Inside Concurrent Collections
+  - Selecting Concurrent Collections by Read/Write Ratio and Ordering
+  - Safe Publication When Inserting Elements into Concurrent Collections
+- level1: Lock and Condition
+  level2:
+  - 'Lock vs. synchronized: Explicit Control Differences'
+  - ReentrantLock and Reentrancy Semantics
+  - Safe Locking and Unlocking with try-finally
+  - tryLock and Timed Lock Acquisition
+  - lockInterruptibly and Interruptible Lock Waiting
+  - Fairness Policies and Scheduling Guarantee Limits
+  - Condition Objects and Per-Condition Wait Queues
+  - await, signal, and signalAll
+  - Releasing the Lock on await and Reacquiring Before Resuming
+  - Spurious Wakeups and Checking Conditions in a Loop
+  - Multiple Condition Instances Sharing One Lock
+  - Lock Ordering Strategies to Prevent Deadlock
+  - Documenting State and Invariants Guarded by Each Lock
+- level1: ReadWriteLock
+  level2:
+  - Purpose of Separating Read and Write Locks
+  - ReentrantReadWriteLock and Concurrent Read Access
+  - Exclusivity Rules for the Write Lock
+  - Reentrancy of Read and Write Locks
+  - Fairness Policies and Writer/Reader Starvation Risks
+  - Downgrading from a Write Lock to a Read Lock
+  - Why Upgrading a Read Lock to a Write Lock Is Disallowed
+  - Condition Support on the Write Lock
+  - Benchmarking Lock Overhead Before Choosing ReadWriteLock
+  - Protecting Shared Data in Read-Heavy Caches
+- level1: Atomic Variables
+  level2:
+  - Atomic Variables and Read-Modify-Write Operations
+  - AtomicBoolean, AtomicInteger, and AtomicLong
+  - AtomicReference and Atomic Reference Updates
+  - get, set, getAndSet, and compareAndSet
+  - Distinguishing incrementAndGet from getAndIncrement
+  - Compare-and-Set Loops and Recomputing Under Contention
+  - AtomicIntegerArray, AtomicLongArray, and AtomicReferenceArray
+  - Per-Element Atomicity vs. Whole-Array Atomicity
+  - The ABA Problem in Reference Comparisons
+  - AtomicStampedReference and AtomicMarkableReference
+  - Limitations of Atomics for Multi-Field Invariants
+  - Performance Impact of High Contention and CAS Retry Loops
+  - Choosing Between Locks and Atomics by Update Scope
+- level1: Synchronizers and Task Coordination
+  level2:
+  - Distinguishing Completion Latches, Permits, and Phased Barriers
+  - CountDownLatch and One-Shot Completion Counters
+  - await, countDown, and Latch Memory Guarantees
+  - CyclicBarrier and Reusable Rendezvous Points
+  - Barrier Actions and Phase Completion
+  - BrokenBarrierException, Interruption, and Timeouts
+  - Semaphore and Resource Access Permits
+  - acquire, tryAcquire, release, and Permit Balancing
+  - Semaphore Fairness Policies
+  - Exchanger and Bidirectional Data Handoff Between Two Threads
+  - Bounded Waits to Prevent Indefinite Blocking
+  - Selecting Coordination Utilities Based on Task Relationships
+  - Designing Cancellation and Failure Paths for Task Groups
+- level1: AQS and LockSupport
+  level2:
+  - Role of AbstractQueuedSynchronizer in Java Synchronizers
+  - Synchronization State and FIFO Wait Queues
+  - Exclusive and Shared Acquisition Modes
+  - 'Template Methods: tryAcquire, tryRelease, and Shared Variants'
+  - Tracking Exclusive Ownership in Custom Synchronizers
+  - ConditionObject and Synchronizer Condition Support
+  - LockSupport.park, unpark, and Per-Thread Permits
+  - Non-Cumulative Permits and Calling unpark Before park
+  - Spurious Wakeups, Interrupts, and Re-Checking Conditions
+  - When to Use Built-In Synchronizers vs. Writing Custom Ones
+  - Verifying Memory Contracts, Liveness, and Wait Cancellation
+- level1: Thread Diagnostics
+  level2:
+  - Thread.State and Thread Lifecycle States
+  - Distinguishing BLOCKED, WAITING, and TIMED_WAITING
+  - Limitations of Point-in-Time Thread State Snapshots
+  - Reading Thread Stack Traces to Locate Blocking Points
+  - Thread.getStackTrace and Thread.getAllStackTraces
+  - Thread.UncaughtExceptionHandler and Default Exception Handling
+  - Distinguishing Uncaught Thread Exceptions from Future Failures
+  - Naming Threads to Trace Tasks and Executors
+  - Diagnosing Deadlocks, Contention, and Thread Starvation
+  - Correlating Thread States with Queue and Lock Metrics
+  - Testing Task Shutdown via Interruption
+- level1: Formatter and printf
+  level2:
+  - Format String Syntax and Conversion Specifiers
+  - String.format, PrintStream.printf, and Formatter
+  - Argument Indices and Reusing Arguments
+  - Field Width, Precision, and Alignment
+  - Numeric and String Format Flags
+  - Formatting Integers, Floating-Point Numbers, and BigDecimal
+  - Formatting Booleans, Characters, and Strings
+  - Locale Effects and Grouping Separators
+  - Platform Line Separators with %n and Literal Percent Signs
+  - Handling null Values and Mismatched Arguments
+  - Subclasses of IllegalFormatException
+  - Formattable and Custom Object Formatting
+  - Managing Formatter Destinations, Resources, and I/O Errors
+- level1: Scanner
+  level2:
+  - Scanner and Tokenizing Text Input
+  - 'Input Sources: String, Readable, InputStream, and File'
+  - Specifying Character Encodings When Reading Input
+  - Configuring Regex Delimiters
+  - next, hasNext, and Typed Numeric Readers
+  - Distinguishing nextLine from Token Reading
+  - Mixing nextInt and nextLine Safely
+  - Locale and Radix Settings for Number Parsing
+  - InputMismatchException and Handling Invalid Tokens
+  - NoSuchElementException and End-of-Input Handling
+  - Pattern Matching with findInLine, findWithinHorizon, and skip
+  - Blocking Behavior While Waiting for Input
+  - Checking Underlying Read Errors with ioException
+  - Closing Scanner and Underlying Stream Ownership
+  - Performance Limits and Unsuitability for Complex Format Parsing
+- level1: StringBuilder
+  level2:
+  - Mutable Character Sequences and the Role of StringBuilder
+  - Initializing with Initial Content or Capacity
+  - append for Strings, Primitives, and Objects
+  - insert, delete, deleteCharAt, and replace
+  - length, capacity, and ensureCapacity
+  - setLength and Zero-Padded Expansion
+  - charAt, setCharAt, substring, and subSequence
+  - reverse and Handling Surrogate Pairs
+  - appendCodePoint and Non-BMP Unicode Data
+  - Converting the Result to a String
+  - Single-Thread Confinement and Sharing Risks
+  - Loop String Concatenation Costs and Proper Benchmarking
+- level1: Unicode and Supplementary Characters
+  level2:
+  - Distinguishing Graphemes, Code Points, and UTF-16 Code Units
+  - The Basic Multilingual Plane (BMP) and Supplementary Code Points
+  - High and Low Surrogate Pairs
+  - Limitations of char and String.length()
+  - Character.isValidCodePoint, isSupplementaryCodePoint, and charCount
+  - Character.toChars and Character.toCodePoint
+  - String.codePointAt and String.codePointBefore
+  - String.codePointCount and String.offsetByCodePoints
+  - Iterating Strings by Code Point Without Splitting Surrogate Pairs
+  - Character Methods Accepting int Code Points
+  - Checking Letter and Digit Categories by Code Point
+  - Code Point Processing vs. User-Perceived Character Segmentation
+  - Independence of In-Memory UTF-16 from External File Encodings
+- level1: Decimal Arithmetic and BigDecimal
+  level2:
+  - MathContext and Precision-Bounded Arithmetic
+  - Distinguishing precision from scale in BigDecimal
+  - Rounding Modes with RoundingMode
+  - Semantics of UP, DOWN, CEILING, and FLOOR
+  - Semantics of HALF_UP, HALF_DOWN, and HALF_EVEN
+  - UNNECESSARY and When ArithmeticException Is Thrown
+  - Constructing BigDecimal from Strings vs. BigDecimal.valueOf
+  - Addition, Subtraction, Multiplication, and Division with MathContext
+  - Non-Terminating Division and Choosing Rounding Policies
+  - setScale vs. round
+  - MathContext.UNLIMITED, DECIMAL32, DECIMAL64, and DECIMAL128
+  - Distinguishing equals from compareTo in BigDecimal
+  - Impact of Intermediate Rounding on Final Results
+  - Decimal Precision Policies in Monetary Calculations and Aggregations
+- level1: Math and Bitwise Operations
+  level2:
+  - Math.log10 and Cube Roots with Math.cbrt
+  - Math.sinh, cosh, and tanh
+  - Math.expm1 and log1p for Values Near Zero
+  - Math.hypot and Avoiding Intermediate Overflow/Underflow
+  - Math.ulp, signum, and Floating-Point Precision Limits
+  - Choosing Math vs. StrictMath for Cross-Platform Reproducibility
+  - Hexadecimal Floating-Point Literals and Exact Binary Representation
+  - 'Integer and Long: highestOneBit and lowestOneBit'
+  - 'Integer and Long: numberOfLeadingZeros and numberOfTrailingZeros'
+  - 'Integer and Long: bitCount, rotateLeft, and rotateRight'
+  - Bit Reversal and Byte Order Reversal
+  - Testing NaN, Infinity, Signed Zero, and Boundary Values
+- level1: UUID
+  level2:
+  - Structure of a 128-Bit UUID
+  - UUID Version and Variant Fields
+  - Generating Random UUIDs with randomUUID
+  - Converting with fromString and toString
+  - Accessing the Two 64-Bit Halves of a UUID
+  - Comparison, equals, and hashCode in UUID
+  - Collision Probability and Uniqueness Guarantees
+  - Distinguishing UUID Identifiers from Authentication Secrets
+  - Choosing UUID Representations for Storage and Serialization
+- level1: ProcessBuilder
+  level2:
+  - ProcessBuilder and Subprocess Creation Model
+  - Separating Command and Arguments as a List
+  - Impact of Shells, Spaces, and Special Characters
+  - Configuring the Working Directory
+  - Reading and Modifying Subprocess Environment Variables
+  - System.getenv and the Current Process Environment
+  - Starting Processes with start and Handling Launch Failures
+  - Managing Process stdin, stdout, and stderr Streams
+  - redirectErrorStream and Merging Error Output
+  - Buffer Full Deadlocks When Subprocess Output Is Not Consumed
+  - waitFor, exitValue, and Process Exit Codes
+  - destroy and Subprocess Lifecycle Management
+  - Stream Ownership and Closing Subprocess I/O Streams
+  - Sanitizing External Input When Constructing Commands
+- level1: XPath
+  level2:
+  - XPath in JAXP for Querying XML Documents
+  - Paths, Axes, Attributes, and XML Node Selection
+  - Predicates and Positional Filtering in XPath Expressions
+  - String, Numeric, and Boolean Functions in XPath
+  - XPathFactory, XPath, and XPathExpression
+  - Compiling XPath Expressions for Reuse
+  - Evaluation Contexts and Input Source Types
+  - Result Types via XPathConstants
+  - NamespaceContext and Prefix Mapping
+  - Default XML Namespaces and Prefixes in Queries
+  - XPath Variables via XPathVariableResolver
+  - Extension Functions via XPathFunctionResolver
+  - XPathExpressionException and Evaluation Errors
+  - Thread-Safety Limitations of XPath Objects
+  - Variable Binding vs. Concatenating Untrusted Input into Expressions
+  - Controlling XML Parsing, External Entities, and Resource Access
+  - Resource Limits When Processing Untrusted XML
+- level1: XML Schema Validation
+  level2:
+  - Role of Schemas in XML Validation
+  - SchemaFactory and Selecting a Schema Language
+  - Compiling XSD Documents into Schema Objects
+  - Creating Validator Instances Safely per Validation
+  - Source Inputs and Result Outputs
+  - 'ErrorHandler: Warnings, Errors, and Fatal Errors'
+  - LSResourceResolver and External Resource Resolution
+  - Thread-Safe Schema Sharing vs. Non-Thread-Safe Validator
+  - ValidatorHandler in SAX Processing Pipelines
+  - Restricting External DTDs and Schemas for Secure Validation
+  - Bounding Size, Complexity, and External Resource Access
+  - Designing Tests for Valid, Malformed, and External-Entity XML
+- level1: SSLEngine
+  level2:
+  - SSLEngine and Transport-Independent TLS
+  - Creating SSLEngine from SSLContext and Client/Server Modes
+  - Application and Network ByteBuffers
+  - wrap, unwrap, and SSLEngineResult
+  - Engine Status and Handshake Status States
+  - NEED_WRAP, NEED_UNWRAP, and NEED_TASK
+  - BUFFER_UNDERFLOW, BUFFER_OVERFLOW, and Buffer Resizing
+  - SSLEngineResult.HandshakeStatus.FINISHED and Handshake Completion
+  - Running getDelegatedTask Work with Non-Blocking I/O
+  - Closing Inbound/Outbound Streams and TLS Session Teardown
+  - Verifying Peer Identity, Certificates, and TLS Parameters
+  - Selecting Protocols and Cipher Suites per Modern Security Policies
+  - Scope of SSLEngine Responsibilities vs. Connection Management
+- level1: SASL
+  level2:
+  - SASL and Protocol-Independent Authentication
+  - Roles of SaslClient and SaslServer
+  - Challenge-Response Exchanges and Completion State
+  - CallbackHandler and Supplying Credentials
+  - Distinguishing Authentication ID from Authorization ID
+  - Selecting Mechanisms from Providers and Security Policies
+  - Negotiating Quality of Protection (QoP) in SASL
+  - wrap and unwrap When a Security Layer Is Negotiated
+  - Combining Transport Security with Credential Protection
+  - Disposing Contexts and Handling Authentication Failures
+- level1: JVM Monitoring and Management
+  level2:
+  - java.lang.management and the Platform MXBean Model
+  - ManagementFactory and Accessing Platform MXBeans
+  - MemoryMXBean and Heap/Non-Heap Metrics
+  - MemoryPoolMXBean and Memory Pools
+  - GarbageCollectorMXBean and GC Counts and Timings
+  - ThreadMXBean, ThreadInfo, and Thread Inspection
+  - Detecting Lock Contention and Deadlocks Where Supported
+  - ClassLoadingMXBean and Loaded Class Counts
+  - RuntimeMXBean, CompilationMXBean, and JVM Characteristics
+  - OperatingSystemMXBean and Limits of OS Metric Interpretation
+  - MemoryNotificationInfo and Memory Usage Thresholds
+  - MBeanServer, ObjectName, and Registering Standard MBeans
+  - Attributes, Operations, and Notifications in Application MBeans
+  - Observing Applications with JConsole Over Secured Connections
+  - Monitoring Overhead and Per-JVM Measurement Limitations
+- level1: Java Agents and Instrumentation
+  level2:
+  - java.lang.instrument for Observation and Bytecode Transformation
+  - Agent JAR Structure and the Premain-Class Manifest Attribute
+  - premain Entry Point and Launching with -javaagent
+  - The Instrumentation Interface and JVM Capabilities
+  - ClassFileTransformer and Load-Time Class Transformation
+  - Transformer Return Values and Chained Execution Order
+  - Registering, Removing, and Handling Errors in Transformers
+  - ClassDefinition and redefineClasses Where Supported
+  - Structural Change Restrictions During Class Redefinition
+  - Class Loader Scope and Visibility of Supporting Classes
+  - getObjectSize and Shallow Size Estimates
+  - Impact on Performance, Correctness, and Class Loading
+  - Validating Agent Reliability Before Deployment
+- level1: JVM Ergonomics and Performance
+  level2:
+  - Class Data Sharing (CDS) and Shared Class Metadata
+  - CDS Benefits and Limits for Startup Time and Memory Footprint
+  - Shared Class Metadata vs. Application Instance State
+  - JVM Ergonomics and Environment-Based Auto-Configuration
+  - Trade-Offs Among Throughput, Latency, and Heap Size
+  - System.nanoTime for Measuring Elapsed Time
+  - Distinguishing System.nanoTime from Wall-Clock Time
+  - Nanosecond Precision vs. Actual Timer Resolution
+  - Effects of JVM Warmup, JIT Compilation, and Background Load on Measurements
+  - Data-Driven Tuning Instead of Legacy JDK Defaults
+- level1: Comprehensive Practice
+  level2:
+  - Building a Generic API with Type Bounds and Wildcards
+  - Inspecting Type Erasure and Bridge Methods with javap
+  - Modeling Domain States with Enum and EnumMap
+  - Building Option Flag Sets with EnumSet
+  - Validating Configuration with Runtime Annotations
+  - Parsing Text with Scanner and Generating Reports with Formatter
+  - Processing Strings Containing Non-BMP Code Points
+  - Performing Decimal Arithmetic with Explicit Rounding Policies
+  - Building a Processing Pipeline with BlockingQueue and ExecutorService
+  - Collecting Results in Completion Order and Handling Timeouts
+  - Testing Task Cancellation, Executor Shutdown, and Rejection Handling
+  - Comparing Data Protection with Locks, Atomics, and Concurrent Collections
+  - Diagnosing Lock Contention with Thread Info and MXBeans
+  - Validating and Querying XML Safely with XPath and Schema
+  - Summary Criteria for Applying Java 5 Features in Modern Java

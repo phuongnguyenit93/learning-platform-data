@@ -1,0 +1,405 @@
+menu:
+- level1: Contract Overview
+  level2:
+  - What an integration contract is and why systems need explicit agreements
+  - Relationship between provider, consumer, and integration boundary
+  - Distinguishing contracts, documentation, schemas, protocols, and implementation code
+  - Distinguishing HTTP, RPC, event, and batch data contracts
+  - Risks of implicit assumptions when teams develop independently
+  - Layers of data structure, semantics, behavior, and quality of service
+  - Limits of Java types in guaranteeing wire-level compatibility
+  - Learning path from defining agreements to verification and change management
+- level1: Contract Components
+  level2:
+  - Service, operation, message, and version identifiers
+  - Endpoints, protocols, and content formats
+  - Inputs, outputs, metadata, and constraints
+  - Preconditions, postconditions, and invariants
+  - Success outcomes, errors, and in-progress states
+  - Authentication, authorization, and data protection requirements
+  - Timeouts, quotas, size limits, and quality-of-service targets
+  - Ownership, consumers, lifecycle, and verification evidence
+- level1: Business Semantics
+  level2:
+  - Defining domain terms and business boundaries across systems
+  - Units of measure, currencies, exchange rates, and rounding rules
+  - Occurrence time, recording time, and time zones
+  - Meaning of absent fields, null, empty values, and defaults
+  - Distinguishing create, full replacement, and partial update requests
+  - Defining valid states and allowed state transitions
+  - Distinguishing request acceptance from business processing completion
+  - Identifier rules, data references, and authoritative data sources
+  - Consistency, data freshness, and read-after-write visibility
+- level1: Contract Design
+  level2:
+  - Contract-first vs. code-first and controlling the source of truth
+  - Designing from use cases and consumer needs
+  - Distinguishing provider-driven and consumer-driven contracts
+  - Decoupling integration models from internal entities and storage structures
+  - Choosing sufficient detail for verification without over-constraining implementation
+  - Naming conventions and component reuse boundaries
+  - Designing valid examples, error examples, and boundary cases
+  - Distinguishing machine-checkable rules from commitments requiring additional evidence
+  - Reviewing contracts before implementation and agreeing on acceptance criteria
+- level1: Data Modeling
+  level2:
+  - Primitive types, objects, arrays, maps, and nested structures
+  - Required fields, optional fields, and nullability
+  - String limits, character patterns, and normalization rules
+  - Numeric bounds, decimal precision, and range overflow
+  - Date-times, durations, UUIDs, and structured identifiers
+  - Closed enums, extensible enums, and unrecognized values
+  - Cross-field relationships and dependency constraints
+  - Polymorphism, data variants, and type discrimination
+  - Binary data, large payloads, and external resource references
+  - Element ordering rules, unique sets, and map key constraints
+- level1: JSON Schema
+  level2:
+  - Role of JSON Schema and selecting a dialect with $schema
+  - $id, $ref, $defs, and organizing reusable schemas
+  - type, properties, required, and validating object structure
+  - additionalProperties, unevaluatedProperties, and unknown-field policies
+  - items, prefixItems, uniqueItems, and array constraints
+  - enum, const, minimum, maximum, length, and pattern
+  - anyOf, oneOf, allOf, not, and differences from class inheritance
+  - if, then, else, dependentRequired, and conditional constraints
+  - Distinguishing null from an omitted property
+  - format as annotation vs. assertion depending on dialect and validator
+  - Why default and examples do not automatically populate application data
+  - Error messages, invalid field paths, and standalone schema testing
+- level1: HTTP Contracts
+  level2:
+  - Methods, paths, parameters, and operation semantics
+  - Path, query, header, cookie, and parameter encoding rules
+  - Request bodies, media types, and content negotiation
+  - Status codes, response headers, and response payloads
+  - Contracts for resource creation, async processing, and empty bodies
+  - Pagination, filtering, sorting, and result limits
+  - ETag, conditional updates, and concurrency conflicts
+  - Idempotency keys, correlation IDs, and cross-call metadata
+  - Rate limits, Retry-After, timeouts, and input limits
+  - Callbacks, webhooks, and receipt acknowledgment conditions
+- level1: OpenAPI
+  level2:
+  - Structure of info, servers, paths, operations, and components
+  - Distinguishing OpenAPI specification version from API version in info.version
+  - operationId, tags, and stable identifiers for code generators
+  - Parameters, requestBody, responses, and multiple media types
+  - Schema Object and differences between OpenAPI 3.0 and 3.1
+  - required, nullable, and representing null across OpenAPI versions
+  - Reusing components with $ref and managing multi-file documents
+  - oneOf, allOf, discriminator, and limits of polymorphic inference
+  - Security schemes and security requirements per API or operation
+  - Examples, links, callbacks, and webhooks
+  - Validation, linting, bundling, and detecting broken references
+  - Limits of OpenAPI in describing cross-field rules and business behavior
+- level1: Event Contracts
+  level2:
+  - Distinguishing commands, domain events, and change notifications
+  - Event IDs, event types, and payload versions
+  - Message payloads, envelopes, headers, and metadata
+  - Correlation ID, causation ID, and tracing processing chains
+  - Partition or processing group keys and ordering guarantee scope
+  - Business time, emission time, and late-arriving event policies
+  - Duplicate messages, replays, and idempotent consumer requirements
+  - Snapshots, partial deltas, and tombstones by agreement
+  - CloudEvents and separating the envelope standard from the data schema
+  - Retention period, useful lifetime, and historical event readability
+  - Application contract limits vs. broker or protocol guarantees
+- level1: AsyncAPI
+  level2:
+  - Role of AsyncAPI in describing asynchronous communication
+  - Servers, channels, messages, operations, and components
+  - Distinguishing channel addresses from document identifiers
+  - send, receive, and the perspective of the described application
+  - Payload, headers, correlationId, and contentType
+  - Protocol bindings and Kafka-, AMQP-, or MQTT-specific properties
+  - Referencing external schemas and reusing messages
+  - Replies, request-reply patterns, and specification version limits
+  - Security, examples, and connection environment details
+  - Differences between AsyncAPI 2.x and 3.x and tooling support
+- level1: Avro
+  level2:
+  - Record schemas, fields, namespaces, and complex types
+  - Writer schema, reader schema, and schema resolution mechanics
+  - Nullable unions and distinguishing nullability from default values
+  - How default values are applied when reading records with missing fields
+  - Aliases and conditions for applying them on renames
+  - Enum, fixed types, and constraints on additions or type changes
+  - Logical types for decimal, date, and timestamp
+  - Embedded schemas, schema IDs, and wire framing formats
+  - SpecificRecord, GenericRecord, and Java mapping choices
+  - Cross-reading old and new data before schema registration
+- level1: Protobuf and gRPC
+  level2:
+  - Messages, field numbers, packages, and service declarations in .proto
+  - Distinguishing proto2, proto3, and Protobuf Editions syntax
+  - Field presence, optional fields, default values, and partial updates
+  - repeated, map, oneof, and representing data variants
+  - Default enum values and handling unrecognized enum values
+  - Removing fields with reserved and never reusing field numbers
+  - Binary wire compatibility vs. ProtoJSON and generated code compatibility
+  - Changing field types, moving oneof fields, and assessing data loss
+  - gRPC interface contracts for unary and streaming calls
+  - gRPC status codes, metadata, deadlines, and error structures
+  - Detecting schema breaking changes with tools and compatibility tests
+- level1: XML and SOAP
+  level2:
+  - Namespaces, QNames, and XML element identification
+  - XSD elements, attributes, simpleType, and complexType
+  - minOccurs, maxOccurs, nillable, and distinguishing omitted elements from xsi:nil
+  - sequence, choice, enums, and value restrictions
+  - import, include, and managing multiple schema versions
+  - WSDL types, messages, operations, bindings, and services
+  - SOAP Faults and error contracts
+  - Impact of namespaces, element order, and schema-generated Java code
+- level1: GraphQL SDL
+  level2:
+  - Schemas, types, fields, and operations in GraphQL contracts
+  - Input types, arguments, enums, and custom scalars
+  - Nullable, non-null, lists, and input vs. output differences
+  - Interfaces, unions, and their impact on consumers
+  - Adding, removing, or renaming fields or arguments and compatibility impact
+  - '@deprecated and planning client query migrations'
+  - data and errors responses and partial success results
+  - Schema limits in expressing authorization, query cost, and semantics
+- level1: Data Contracts
+  level2:
+  - Dataset scope, records, and producer-consumer boundaries
+  - File formats, encoding, delimiters, and header conventions
+  - Column order, column names, value types, and empty-value representation
+  - Record keys, partition keys, and batch data scope
+  - Completeness, uniqueness, and data quality constraints
+  - Delivery timing, freshness, and batch completion signals
+  - Distinguishing file schemas from semantics, ownership, and operational SLAs
+  - Column, format, or schedule changes and consumer impact assessment
+- level1: Errors and Statuses
+  level2:
+  - Distinguishing protocol, authentication, validation, and business errors
+  - Designing stable error codes separate from display messages
+  - Problem Details and custom error structures
+  - Reporting multiple field errors and invalid data locations
+  - In-progress, partial success, and terminal failure states
+  - Retryable flags, retry timing, and indeterminate outcomes
+  - Trace IDs, correlation IDs, and data permitted in error responses
+  - Changing error codes, statuses, or semantics and client impact
+- level1: Processing Guarantees
+  level2:
+  - Distinguishing delivery guarantees from business completion
+  - Defining idempotency keys, uniqueness scope, and retention windows
+  - Retries, timeouts, and request replay conditions
+  - Ordering guarantees per key, session, or full stream
+  - Duplicates, idempotent processing, and limits of exactly-once claims
+  - Rules for handling late or out-of-order events
+  - DLQs, poison messages, and replay procedures
+  - Quotas, maximum payload sizes, retention, and latency targets
+  - Verifying behavioral guarantees beyond the data schema
+- level1: Contract Security
+  level2:
+  - Declaring authentication schemes, scopes, and per-operation permissions
+  - Distinguishing security scheme declarations from authorization enforcement
+  - Classifying sensitive data and limiting exchanged fields
+  - Data masking rules for examples, logs, stubs, and test suites
+  - Tenant identification and preventing cross-tenant data leakage
+  - Size, nesting depth, and format constraints to protect parsers
+  - Message signatures, timestamps, and replay-protection conditions
+  - Treating authentication or scope changes as contract changes
+  - Controlling read, edit, and publishing permissions for contract artifacts
+- level1: Contract Compatibility
+  level2:
+  - Distinguishing source, binary, wire-format, and semantic compatibility
+  - 'Backward compatibility: new readers accepting data from old writers'
+  - 'Forward compatibility: old readers accepting data from new writers'
+  - Full compatibility and conditions for satisfying both directions
+  - Transitive compatibility and checking all relevant versions
+  - Distinguishing compatibility direction for requests vs. responses
+  - Structurally valid changes that break business assumptions
+  - Adding, removing, renaming fields, and making optional fields required
+  - Adding enum values, changing bounds, and altering default values
+  - Unknown-field acceptance policies and limits of the tolerant reader pattern
+  - Provider, consumer, version, and deployment environment matrix
+  - Verifying historical data readability alongside rollback safety
+- level1: Schema Evolution
+  level2:
+  - Classifying additive, conditional, and breaking changes
+  - Adding optional fields with safe semantics for legacy data
+  - Renaming fields via a dual-support phase for old and new names
+  - Changing numeric types, precision, units of measure, or time zones
+  - Evolving a scalar field into a collection or nested structure
+  - Evolving enums, unions, oneof, and polymorphic models
+  - Preserving compatibility when tightening validation rules
+  - Changing event envelopes, headers, or routing keys
+  - Upcasters, adapters, and separating data transformation from schema changes
+  - Testing representative production-like data and edge cases before release
+- level1: Versioning and Lifecycle
+  level2:
+  - Distinguishing specification, schema, API, artifact, and application versions
+  - Semantic Versioning and limits of version labels in guaranteeing compatibility
+  - Versioning in URLs, headers, media types, or message payloads
+  - When a new version is needed vs. when backward-compatible evolution suffices
+  - Managing multiple active versions and support matrices
+  - Deprecation, Sunset headers, and agreed migration windows
+  - Change notices, migration guides, and identifying affected consumers
+  - Retiring versions based on usage telemetry and migration completion
+  - Immutable version archiving and retrieving contracts from past deployments
+- level1: Schema Registry
+  level2:
+  - Role of a schema registry vs. Git, documentation, and message brokers
+  - Distinguishing schema IDs, subjects, versions, and data resources
+  - Subject naming strategies and compatibility check scope
+  - Registering schemas, looking up schemas, and reusing schema references
+  - BACKWARD, FORWARD, FULL, and TRANSITIVE compatibility modes
+  - Compatibility rule differences across Avro, Protobuf, and JSON Schema
+  - Auto-registering schemas at runtime vs. pre-registering via CI/CD
+  - Serializers, deserializers, schema caches, and resilience when the registry is down
+  - Access control, environments, deletion policies, and schema recovery
+  - Distinguishing registration-time checks from per-message runtime validation
+- level1: Java Mapping
+  level2:
+  - DTOs, records, enums, and boundaries with domain models
+  - Jackson property naming, unknown fields, and null handling
+  - Primitives vs. wrappers and distinguishing omitted fields from defaults
+  - BigDecimal, java.time, UUID, and wire representation rules
+  - Jakarta Bean Validation and its limits compared to JSON Schema
+  - Validation groups, cross-field constraints, and validation placement
+  - Mapping deserialization, validation, and business errors
+  - Avro and Protobuf generated types and mapping to domain models
+  - 'Polyglot alignment: reconciling numeric, date-time, and enum types across clients'
+  - Round-trip serialize-deserialize tests and runtime configuration consistency
+- level1: Code Generation and Stubs
+  level2:
+  - Generating server interfaces, client SDKs, and models from contracts
+  - Distinguishing generated clients, mock servers, and test stubs
+  - OpenAPI Generator, protoc, and Avro code generation tools
+  - Pinning generator versions, templates, and input configurations
+  - Separating generated code from custom logic for safe regeneration
+  - Controlling packages, type names, and API signature changes
+  - Packaging contracts, schemas, SDKs, and stubs into versioned artifacts
+  - Verifying generated code compiles and behaves accurately over the wire
+  - Limits of code generation in guaranteeing semantics and business compatibility
+- level1: Contract Testing
+  level2:
+  - Distinguishing schema validation, contract, integration, and end-to-end tests
+  - Provider-side vs. consumer-side testing
+  - Consumer-driven contracts and verifying actively used expectations
+  - Provider-driven contracts and validating implementation against the spec
+  - Interactions, provider states, fixtures, and deterministic test data
+  - Type, regex, and value matchers while avoiding brittle assertions
+  - Assertion scope for requests, responses, headers, and errors
+  - Limits of mocks and stubs before provider verification
+  - Negative testing to prove invalid changes are caught
+  - 'Contract aspects needing dedicated tests: security, performance, and workflows'
+- level1: Spring Cloud Contract
+  level2:
+  - Contract DSL, Contract Verifier, and Stub Runner
+  - Writing HTTP contracts in Groovy DSL or YAML
+  - Requests, responses, headers, bodies, and dynamic matchers
+  - Distinguishing consumer-side and producer-side values in the DSL
+  - Generating producer tests and configuring base test classes
+  - Preparing test data, mocking dependencies, and preserving verified logic
+  - Generating and packaging WireMock stubs into artifacts
+  - Running Stub Runner on the consumer with pinned stub versions
+  - Messaging contracts and MessageVerifier across supported brokers
+  - Gradle integration, versioning, and publishing stub artifacts
+  - Limits of static stubs for multi-step flows and complex state
+- level1: Pact
+  level2:
+  - Roles of consumer, provider, pact files, and Pact Broker
+  - Writing consumer tests against a mock provider and generating pacts
+  - Matchers, generators, and sample data free of flaky randomness
+  - Provider states and setting up data during verification
+  - Verifying pacts against the real provider at the right integration boundary
+  - Publishing pacts and verification results tied to application versions
+  - Branches, environments, and deployed version tracking
+  - Compatibility matrix and can-i-deploy for verified versions
+  - Pending pacts, WIP pacts, and interpreting verification results
+  - Message pacts and boundaries for verifying message producers and consumers
+  - Tooling limits, specification versions, and unregistered consumers
+- level1: Message Testing
+  level2:
+  - Verifying payloads, headers, schema IDs, and envelopes
+  - Testing message producers and consumers independently
+  - Reading messages produced by old and new versions
+  - Testing missing fields, new enum values, and historical payloads
+  - Distinguishing message contract tests from broker, routing, and delivery tests
+  - Aligning wire formats across serializer, schema registry, and consumer
+  - Testing error messages, tombstones, and special payload variants
+  - Separating ordering, duplicate, and retry tests from schema assumptions
+- level1: CI/CD for Contracts
+  level2:
+  - Syntax validation, linting, and reference checks on every pull request
+  - Comparing contracts against released and currently deployed versions
+  - Detecting breaking changes via schema diff or API diff
+  - Generating code, compiling, and testing affected producers and consumers
+  - Running provider verification before publishing compatibility status
+  - Packaging immutable artifacts tagged with commit, checksum, and version
+  - Registering schemas or publishing stubs after quality gates pass
+  - Blocking deployment when required version-matrix verifications are missing
+  - Managing secrets and execution environments for contract test suites
+  - Archiving verification evidence and restoring release contract versions
+- level1: Change Governance
+  level2:
+  - Identifying contract owners and points of contact for each consumer
+  - Proposal, review, and approval workflows scaled to blast radius
+  - Style guides, naming conventions, and automated review checklists
+  - Classifying internal, partner, and public contracts
+  - Dependency inventory and impact radius assessment
+  - Selective schema reuse to avoid tight cross-service coupling
+  - Changelogs, design decisions, and rationale behind changes
+  - Managing time-bound exceptions and migration completion evidence
+  - Avoiding shared DTO libraries that force lockstep service releases
+- level1: Documentation and Examples
+  level2:
+  - Structuring overview, operation, schema, and behavioral rule documentation
+  - Examples for success, errors, boundary values, and partial outcomes
+  - Machine-verifiable HTTP request, message, and data-file samples
+  - Keeping examples synchronized with schemas and contract tests
+  - Documenting domain glossary, units of measure, and time conventions
+  - Publishing versioned documentation with appropriate access controls
+  - Contract catalog, ownership metadata, and links to canonical artifacts
+  - Migration guides with concrete diffs and consumer action items
+- level1: Compliance Monitoring
+  level2:
+  - Distinguishing build-time checks from runtime contract drift detection
+  - Tracking deserialization errors, validation failures, and unknown enum values
+  - Detecting undocumented status codes, headers, or message types
+  - Measuring version adoption and consumers still pinned to legacy versions
+  - Monitoring quotas, latency, freshness, and operational SLAs
+  - Collecting bounded, redacted payload samples safely
+  - Owner-routed alerts and contract violation remediation workflows
+  - Limits of runtime schema validation for semantics and behavior
+- level1: Contract Migration
+  level2:
+  - Inventorying producers, consumers, and historical data to support
+  - Multi-phase expand-migrate-contract rollouts
+  - Deciding whether to upgrade readers or writers first by compatibility direction
+  - Dual reads, dual writes, and data reconciliation during transitions
+  - Using adapters or upcasters to isolate legacy format impact
+  - Backfilling, replaying, and handling data stored under prior schemas
+  - Canary rollouts, version-matrix checks, and rollback criteria
+  - Completing migrations based on usage telemetry and compatibility evidence
+  - Migrating from code-first to contract-first with a single source of truth
+- level1: Diagnosing Mismatches
+  level2:
+  - Valid schema but mismatched units, time zones, or business meaning
+  - Adding an optional field rejected by strict consumers
+  - New enum values breaking consumers despite valid schema updates
+  - Default, nullability, or validation changes invalidating legacy data
+  - Broken dialect, nullable, or $ref behavior across OpenAPI and JSON Schema versions
+  - Protobuf binary compatible while ProtoJSON or generated code breaks
+  - Mismatched schema IDs, subjects, versions, or stub artifacts
+  - Stub tests passing while provider verification or live environments fail
+  - Drift between contracts in Git, published artifacts, and running services
+  - Overly strict, overly loose, or blind-spot contract tests missing consumers
+- level1: Capstone Exercises
+  level2:
+  - Designing an order contract with currency, date-time, and state semantics
+  - Authoring OpenAPI and JSON Schema specs with valid and error examples
+  - Describing order events with AsyncAPI and explicit metadata envelopes
+  - Evolving an Avro schema and testing cross-version data reads
+  - Modifying Protobuf with reserved fields and testing binary and JSON compatibility
+  - Building HTTP contract tests with Spring Cloud Contract
+  - Building Pact consumer tests, provider verification, and compatibility matrices
+  - Configuring CI to catch breaking changes before publishing artifacts
+  - Rehearsing multi-version migration with adapters and rollback triggers
+  - Finalizing contract catalog, migration docs, and verification evidence

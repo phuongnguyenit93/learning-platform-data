@@ -1,0 +1,311 @@
+menu:
+- level1: Lifecycle Model
+  level2:
+  - Key Lifecycle from Planning Through Destruction
+  - State Transition Points and Transition Conditions
+  - Assets, Data, and Services Protected by Cryptographic Keys
+  - Distinguishing Key Material, Key Objects, and Key Versions
+  - 'Control Flow: Generation, Usage, Rotation, Revocation, and Destruction'
+- level1: Protection Goals
+  level2:
+  - Confidentiality, Integrity, Authentication, and Non-Repudiation
+  - Security Requirements by Data Classification and Business Needs
+  - Balancing Availability, Recoverability, and Exposure Limits
+  - Least Privilege and Separation of Duties
+  - Auditability and Demonstrating Control Effectiveness
+- level1: Key Scope and Types
+  level2:
+  - Data Encryption Keys (DEKs) and Key Encryption Keys (KEKs)
+  - Signing Keys, Verification Keys, and Authentication Keys
+  - Symmetric Keys and Asymmetric Key Pairs
+  - Static Keys, Session Keys, and Derived Keys
+  - Boundary Between Cryptographic Keys, Secrets, and Credentials
+  - Relationships with KMS, HSM, PKI, and Secrets Managers
+- level1: Threat Model
+  level2:
+  - Assets to Protect and Consequences of Key Loss
+  - Threat Actors, Access Capabilities, and Attack Paths
+  - Risks of Key Compromise, Tampering, or Unavailability
+  - Insider, Vendor, and Supply-Chain Risks
+  - Online vs. Offline Requirements and Trust Boundary Limits
+  - Using Risk Assessments to Select Key Controls
+- level1: Roles and Responsibilities
+  level2:
+  - Key Owners, Custodians, and Operators
+  - Key-Consuming Services and Auditors
+  - Separation of Duties Across Key Creation, Approval, and Destruction
+  - Approval Workflows and Emergency Break-Glass Privileges
+  - Linking Keys to Owners, Systems, and Environments
+  - Revoking Access When Personnel or Services Leave the System
+- level1: Key States
+  level2:
+  - Pre-Activation and Prerequisites Before Key Usage
+  - Active State and Permitted Cryptographic Operations
+  - Suspended State for Reversible Temporary Halts
+  - Deactivated State When Stopping Protection of New Data
+  - Compromised State Upon Suspected or Confirmed Exposure
+  - Destroyed State and End-of-Lifecycle Evidence
+  - Archived State When Retaining Decryption or Verification Capability
+- level1: Lifecycle Policy
+  level2:
+  - Permitted Key Usage Purposes and Approved Algorithms
+  - Protection Levels, Storage Locations, and Distribution Methods
+  - Cryptoperiods, Usage Limits, and Rotation Criteria
+  - Conditions for Suspension, Revocation, Decommissioning, and Destruction
+  - Backup, Recovery, and Incident Response Requirements
+  - Policy Exceptions, Approvers, and Review Expiration Dates
+- level1: Key Generation
+  level2:
+  - Generating Keys with Cryptographically Secure Random Sources
+  - Selecting Appropriate Algorithms, Key Lengths, and Parameters
+  - Generating Keys Inside a KMS or HSM to Keep Material Within Boundaries
+  - Entropy, DRBGs, and Output Quality Checks
+  - Never Hardcoding Keys or Deriving Keys from Arbitrary Passwords
+  - Separating Independent Keys for Distinct Purposes
+  - Domain Separation for Derived Keys and Multiple Contexts
+- level1: Metadata Registration
+  level2:
+  - Unique Identifiers, Aliases, and Version Numbers
+  - Owner, Purpose, Environment, and Data Classification
+  - Algorithm, Key Length, Creation Date, and Activation Date
+  - State, Cryptoperiod, and Expiration Date
+  - Dependency Relationships Among DEKs, KEKs, and Data
+  - Labels, Tenant, Deployment Region, and Search Attributes
+  - Immutable Metadata That Must Be Logged
+- level1: Storage and Protection
+  level2:
+  - KMS, HSM, Vaults, and Key Protection Boundaries
+  - Minimizing the Time Keys Exist in Plaintext
+  - Separating Key Storage from Encrypted Data Storage
+  - Protecting Keys in Memory, Caches, and Running Processes
+  - Controlling Key Export and Copying of Key Material
+  - Protecting Backups, Copies, Replicas, and Standby Environments
+  - Keeping Keys Out of Logs, Exceptions, Metrics, and Traces
+- level1: Key Distribution
+  level2:
+  - Distinguishing Key Transport, Key Wrapping, and Key Agreement
+  - Requiring Authenticated and Integrity-Protected Distribution Channels
+  - Verifying Recipient Identity and Intended Key Purpose
+  - Trust Bootstrapping and Handling Initial Root Keys
+  - Dual Control and Split Knowledge for Sensitive Distribution
+  - Verifying Received Keys Before Activation
+  - Preferring Session Keys Over Distributing Long-Term Keys
+- level1: Activation and Usage
+  level2:
+  - Activation Approval and Checking Current Key State
+  - Separate Authorization for Encrypt, Decrypt, and Sign Operations
+  - Binding Purpose, Resource, Tenant, and Environment Constraints
+  - Rate Limits, Usage Counts, and Data Volume Caps
+  - Using Encryption Context or AAD to Bind Ciphertext to Context
+  - Managing Nonces, IVs, and Uniqueness Guarantees
+  - Separating Signing Permissions from Decryption Permissions
+  - Handling Errors Without Creating Oracles or Leaking Key Material
+- level1: Cryptoperiod
+  level2:
+  - Time-Based and Usage-Count-Based Cryptoperiods
+  - Event-Driven Cryptoperiods from Personnel or Environment Changes
+  - Impact of Algorithm Choice, Key Strength, and Data Sensitivity
+  - Limiting Total Data Volume Protected Under a Single Key
+  - Distinguishing Originator Usage Period from Recipient Usage Period
+  - Criteria for Shortening Cryptoperiods When Risk Signals Emerge
+  - Documenting Risk Rationale Instead of Picking Arbitrary Rotation Schedules
+- level1: Key Rotation
+  level2:
+  - Scheduled, Usage-Based, and Event-Triggered Key Rotation
+  - Manual, Automated, and Approval-Gated Rotation
+  - Generating New Key Material Instead of Merely Renaming Aliases
+  - Dual-Read and New-Write Behavior During Transition Windows
+  - How Rewrapping DEKs Differs from Re-Encrypting Data
+  - Safe Rollback When a Newly Rotated Version Fails
+  - Idempotent Rotation Jobs Resilient to Repeated Execution
+  - Verifying Coverage Before Retiring Older Key Versions
+- level1: Versioning and Compatibility
+  level2:
+  - Distinguishing Key ID, Key Version, and Stable Alias
+  - Embedding Key Version in Ciphertext Metadata
+  - Restricting Older Versions to Decryption or Verification Only When Needed
+  - Backward Compatibility Across Rolling Deployments
+  - API Contracts for Key Resolvers and Key Providers
+  - Handling Caching, Stale Keys, and Version Synchronization
+  - Avoiding Ambiguity When Multiple Keys Share the Same Alias
+- level1: Backup and Recovery
+  level2:
+  - Key Material Backup Policy and Permitted Conditions
+  - Requiring Encrypted Backups and Integrity Verification
+  - Split Knowledge, Quorum, and Dual Control for Sensitive Operations
+  - Restore Approvals and Limiting Recovery Scope
+  - Inventorying Key Copies Before and After Recovery
+  - Testing Restores Periodically Instead of Only Checking Backup Success
+  - RPO, RTO, and Their Impact on Data Decryption Availability
+  - Never Creating Unencrypted or Unbounded-Lifetime Key Backups
+- level1: Access Control
+  level2:
+  - IAM Policies by Role, Resource, and Specific Operation
+  - Least Privilege for Services Calling KMS or HSM
+  - Access Conditions by Tenant, Region, and Environment
+  - Separating Control-Plane Admin Rights from Data-Plane Usage Rights
+  - Just-in-Time Access and Controlled Break-Glass Privileges
+  - Periodic Access Recertification for Users and Service Identities
+  - Banning Shared Accounts and Global Admin Privileges
+- level1: Logging and Auditing
+  level2:
+  - Logging Key Creation, Activation, Usage, Rotation, and Destruction
+  - Recording Actor, Target, Timestamp, Reason, and Request ID
+  - Centralized, Tamper-Evident Logs with Restricted Read Access
+  - Correlating Key Service Events with Application Logs
+  - Retention Policies, Querying, and Protection of Audit Data
+  - Auditing Both Successful and Failed Key Operations
+  - Linking Approval and Exception Evidence to Lifecycle Events
+- level1: Operational Monitoring
+  level2:
+  - Baselining Key Usage Frequency and Calling Locations
+  - Detecting Anomalous Regions, Services, or Tenants Using Keys
+  - Alerting on Spikes in Decryption, Signing, or Key Export
+  - Detecting Usage of Suspended or Past-Cryptoperiod Keys
+  - Tracking Errors, Latency, Quotas, and Dependency Health
+  - Detecting Ownership Drift and Missing Metadata
+  - Dashboards, SLOs, and Alert Response Runbooks
+- level1: Compromise Response
+  level2:
+  - Indicators of Key Compromise or Unauthorized Key Usage
+  - 'Containment: Isolating, Suspending, and Blocking New Operations'
+  - Preserving Forensic Evidence and Determining Blast Radius
+  - Assessing Affected Ciphertexts, Signatures, and Data
+  - Generating Replacement Keys and Migrating Affected Data
+  - Notifying Stakeholders Under Incident Response Policies
+  - Post-Incident Review and Updating Key Lifecycle Controls
+- level1: Suspension and Revocation
+  level2:
+  - Differences Between Suspend, Revoke, and Deactivate
+  - Emergency Kill Switches to Halt Key Usage
+  - Propagation Latency Across Caches and Replicas
+  - Preserving Old Data Read Access After Blocking New Writes
+  - Conditions and Approval Tiers for Re-Enabling a Suspended Key
+  - Verifying All Consumers Have Received Updated Key State
+  - Recording Reason, Timestamp, and Revocation Evidence
+- level1: Decommissioning
+  level2:
+  - Blocking Keys from Protecting New Data
+  - Permitting Decryption or Verification During Transition Periods
+  - Inventorying Remaining Consumers and Dependencies
+  - Migrating Data Before the Retirement Date
+  - Retaining Necessary Public Keys to Verify Archived Data
+  - Criteria for Ending the Backward-Compatibility Window
+  - End-of-Life Notifications and Cleanup Plans
+- level1: Destruction and Zeroization
+  level2:
+  - Destruction Approvals and Legal Hold Checks Before Deletion
+  - Zeroizing Key Material in KMS, HSM, and Memory
+  - Handling Backups, Replicas, Caches, Escrow, and Copies
+  - Limits of Cryptographic Erasure
+  - HSM Destruction Commands and Verifying Actual Erasure
+  - Destruction Proof, Executing Operator, and Timestamp
+  - Evaluating Post-Destruction Recoverability Risks
+  - Never Destroying Keys While Decryption Obligations Remain
+- level1: Migration and Transition
+  level2:
+  - Migrating to New Algorithms, Key Lengths, or Providers
+  - Migrating Across KMS Instances, HSMs, and Deployment Regions
+  - Re-Encryption vs. Rewrapping Strategies by Data Type
+  - Staged Rollout, Dual Compatibility, and Cutover
+  - Verifying Data Integrity After Key Migration
+  - Rollback, Retries, and Handling Partially Migrated Data
+  - Cleaning Up Legacy Keys After Confirming Full Coverage
+- level1: KMS and HSM
+  level2:
+  - Capabilities and Limits of Managed KMS Services
+  - When Dedicated HSMs and Hardware Control Are Required
+  - Separating the Control Plane from the Data Plane
+  - Key Import, Export, and Policies Keeping Keys Within Trust Boundaries
+  - Quorum, Dual Control, and Sensitive Admin Operations
+  - High Availability, Multi-Region Support, and Vendor Dependencies
+  - Evaluating Lock-In, Portability, and Exit Strategies
+- level1: Envelope Encryption
+  level2:
+  - DEKs Encrypting Data and KEKs Protecting DEKs
+  - Flow for Generating, Encrypting, Wrapping, and Storing Wrapped DEKs
+  - Controlled Flow for Fetching, Unwrapping, and Using DEKs to Decrypt
+  - Rewrapping DEKs When Rotating KEKs
+  - AAD Binding Ciphertext to Tenant, Record, and Version
+  - Why Master Keys Must Not Encrypt Bulk Data Directly
+  - Performance Impact, Batching, and Service Rate Limits
+  - Designing Records Containing Multiple Key Versions
+- level1: Application Design
+  level2:
+  - Key Provider Abstraction and Key Resolver Interfaces
+  - Storing Key Version in Metadata Instead of Guessing
+  - Key Caching Policies and In-Memory Lifetime Bounds
+  - Failing Closed When Key State Cannot Be Verified
+  - Timeouts, Retries, Circuit Breakers, and Service Call Limits
+  - Zero-Downtime Rotation Preserving Valid Data Reads
+  - Idempotency for Key Provisioning and Migration Operations
+  - Preventing Key Material in Logs, Exceptions, and Traces
+- level1: CI/CD and Deployment
+  level2:
+  - Keeping Keys and Secrets Out of Source Repositories
+  - Using Workload Identity Instead of Static Credentials
+  - Isolating Keys Across Local, Test, Staging, and Production Environments
+  - Scoping Deploy, Migrate, and Rotate Permissions per Pipeline
+  - Approval Gates Before Sensitive Lifecycle State Changes
+  - Verifying Key Health and State After Deployment
+  - Ensuring Application Rollbacks Do Not Break Data Decryption
+  - Full Audit Logging of Automation-Triggered Key Operations
+- level1: Java Implementation
+  level2:
+  - JCA/JCE Architecture and Provider Roles
+  - SecureRandom and Safe Key Generation in Applications
+  - SecretKey, PrivateKey, PublicKey, and Object Lifecycles
+  - KeyStore, PKCS#12, and Protecting Local Key Material
+  - AES-GCM, Nonce Uniqueness, and Proper AAD Management
+  - RSA-OAEP, Digital Signatures, and Purpose Binding
+  - Minimizing Sensitive Copies in Strings, Byte Arrays, and the Heap
+  - Integrating KMS or HSM Clients Behind Clean Abstractions
+- level1: Testing and Drills
+  level2:
+  - Unit Tests for Key States and Transition Rules
+  - Integration Tests Against KMS, HSM, or Mock Key Providers
+  - Testing Rotation, DEK Rewrapping, and Legacy Data Decryption
+  - Testing Backups, Restores, and Dependency Outages
+  - Testing Suspension, Revocation, and Compromise Scenarios
+  - Testing Race Conditions During Concurrent Multi-Instance Rotation
+  - Negative Tests for Wrong Permissions, Bad Versions, and Reused Nonces
+  - Running Incident Drills and Measuring Recovery Times
+- level1: Governance and Compliance
+  level2:
+  - Maintaining Inventories of Keys, Owners, Purposes, and States
+  - Periodic Reviews of Policies and Cryptoperiods
+  - Mapping Control Requirements to Operational Evidence
+  - Managing Policy Exceptions, Deadlines, and Accountable Approvers
+  - Evaluating Providers and Recovery SLA Commitments
+  - Recertifying Access Permissions and Service Dependencies
+  - 'Quality Metrics: Orphaned, Expired, and Unowned Keys'
+  - Preparing Evidence Packages for Audits and Investigations
+- level1: Reference Architecture
+  level2:
+  - Centralized Key Management Service and Consumer Topology
+  - Trust Boundaries Across Applications, KMS, and Data Stores
+  - Multi-Tenant Architecture and Tenant Isolation Controls
+  - Multi-Region Topology, Failover, and Usage Rights During Outages
+  - End-to-End Diagrams of Generation, Usage, Rotation, and Destruction
+  - Routine Operations and Emergency Incident Runbooks
+  - Telemetry Checkpoints to Prove Lifecycle Compliance
+- level1: Anti-Patterns
+  level2:
+  - Hardcoding Keys in Source Code or Configuration Files
+  - Reusing the Same Key Across All Environments and Purposes
+  - Unbounded Cryptoperiods or Lacking Rotation Criteria
+  - Renaming Aliases Without Replacing Key Material
+  - Deleting Keys Before Completing Data Migration
+  - Storing Unencrypted Key Backups Alongside Encrypted Data
+  - Logging Requests, Exceptions, or Dumps Containing Key Material
+  - Allowing Arbitrary Services to Export or Decrypt Keys Unrestrictedly
+  - Omitting Key Version from Ciphertext or Storage Metadata
+- level1: Implementation Checklists
+  level2:
+  - 'Design Checklist: Purpose, Owner, Algorithm, and Lifecycle States'
+  - 'Deployment Checklist: Permissions, Metadata, Auditing, and Alerting'
+  - 'Operations Checklist: Rotation, Backup, Restore, and Recertification'
+  - 'Incident Checklist: Containment, Replacement, and Blast-Radius Assessment'
+  - 'Retirement Checklist: Migration, Compatibility Window, and Destruction'
+  - 'Evidence Checklist: Logs, Approvals, Test Results, and Destruction Records'
+  - Pre-Production Review Questions Before Promoting Keys

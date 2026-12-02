@@ -1,0 +1,322 @@
+menu:
+- level1: 1. KMS and HSM Overview
+  level2:
+  - 1.1. What Is Key Management and Why Strong Algorithms Still Need Key Protection
+  - 1.2. Key Management Service (KMS) vs. Hardware Security Module (HSM)
+  - 1.3. Roles of KMS, HSM, Secret Managers, and PKI
+  - 1.4. Keys, Key Material, Key Objects, and Management Metadata
+  - 1.5. Storing Keys vs. Executing Crypto Operations Without Exporting Keys
+  - 1.6. Relationship Among Apps, Caller Identities, Policies, and Crypto Boundaries
+  - '1.7. Models: HSM-Backed KMS, Dedicated HSMs, and Cloud HSM Services'
+  - 1.8. Protection Limits and Risks KMS/HSM Do Not Solve Alone
+  - 1.9. Learning Roadmap from Key Foundations to Design, Integration, and Ops
+- level1: 2. Cryptographic Foundations
+  level2:
+  - 2.1. Symmetric Keys, Asymmetric Key Pairs, and Intended Purposes
+  - 2.2. Encryption, Decryption, Signing, Verification, and MACs
+  - 2.3. Hash Functions, HMAC Keys, and Hashing vs. Encryption
+  - 2.4. Key Strength, Algorithms, Parameters, and Data Protection Lifetimes
+  - 2.5. Cryptographic Randomness (CSPRNG) and Key Generation Requirements
+  - 2.6. Nonces, IVs, Salts, and Public Parameters in Crypto Operations
+  - 2.7. Authenticated Encryption (AEAD) and Additional Authenticated Data (AAD)
+  - 2.8. Key Separation by Purpose and Avoiding Cross-Protocol Reuse
+  - 2.9. Key Derivation, Key Agreement, and Key Transport Differences
+- level1: 3. Threat Modeling
+  level2:
+  - 3.1. Key Theft from Source Code, Config Files, Memory, and Backups
+  - 3.2. Abusing Decrypt or Sign Permissions Without Extracting Key Material
+  - 3.3. Admin Compromise, Policy Tampering, and Indirect Escalation
+  - 3.4. Key Substitution, Metadata Swapping, and Integration Boundary Attacks
+  - 3.5. Physical Tampering, Side-Channel, and Device Spoofing Threats to HSMs
+  - 3.6. Key Loss, Accidental Destruction, and Permanent Data Lockout
+  - 3.7. Supply Chain, Firmware, and Admin Tooling Compromise
+  - 3.8. Impact Assessment by Key Type, System, and Data Scope
+  - 3.9. Protecting Key Confidentiality vs. Validating Request Legitimacy
+- level1: 4. Key Hierarchies
+  level2:
+  - 4.1. Root of Trust Keys and Layered Key Protection
+  - 4.2. Data Encryption Keys (DEKs) and Key Encryption Keys (KEKs)
+  - 4.3. Logical Master Keys and Underlying Key Material Versions
+  - 4.4. Signing Keys, HMAC Keys, Wrapping Keys, and Derived Keys
+  - 4.5. Key IDs, Aliases, Versions, and Stable References
+  - 4.6. Partitioning Keys by Tenant, App, Environment, and Data Class
+  - 4.7. Limiting Blast Radius When a Key or Permission Is Compromised
+  - 4.8. Aligning Key Hierarchies with Organizational Structure
+  - 4.9. Trade-Offs Among Key Count, Manageability, and Isolation
+- level1: 5. KMS Architecture
+  level2:
+  - 5.1. Key Management Control Plane vs. Cryptographic Data Plane
+  - 5.2. Metadata Store, Crypto Execution Engine, and Audit Pipeline
+  - 5.3. Request Flow from AuthN to AuthZ to Cryptographic Execution
+  - 5.4. Boundary Between the KMS Service Layer and Underlying HSMs
+  - 5.5. On-Premises KMS, Cloud KMS, and Hybrid Architectures
+  - 5.6. Multi-Tenant KMS Architecture and Isolation Mechanisms
+  - 5.7. Regional, Multi-Region, Account, and Organization Scopes
+  - 5.8. Consistency of Key State and Policies Across Components
+  - 5.9. Dependencies on Networking, Identity, and Runtime Platforms
+- level1: 6. HSM Architecture
+  level2:
+  - 6.1. Cryptographic Boundary and Protected Internal Components
+  - 6.2. Network Appliances, PCIe Cards, Local Tokens, and Cloud HSMs
+  - 6.3. Crypto Processor, Hardware RNG, and Secure Key Storage
+  - 6.4. Key Objects, Usage Attributes, and Exportability Flags
+  - 6.5. Logical Partitions and Application or Tenant Isolation
+  - '6.6. Roles: Security Officer, Crypto Officer, and Crypto User'
+  - 6.7. Session Authentication and Encrypted Client-to-HSM Channels
+  - '6.8. Operational States: Uninitialized, Active, Locked, and Zeroized'
+  - 6.9. Throughput Limits and Hardware-Specific Differences to Verify
+- level1: 7. Hardware Protection
+  level2:
+  - 7.1. Tamper Resistance, Tamper Detection, and Zeroization Response
+  - 7.2. Protecting Key Material in Volatile Memory and Internal Storage
+  - 7.3. Secure Boot, Signed Firmware, and Controlled Updates
+  - 7.4. Securing Management Ports, Maintenance Interfaces, and Diagnostics
+  - 7.5. Side-Channel Risks and Physical Deployment Safeguards
+  - 7.6. Verifying Device Provenance, Commissioning, and Chain of Custody
+  - 7.7. FIPS/Approved Modes and Configs Affecting Assurance Scope
+  - 7.8. Algorithm Validation vs. Full Cryptographic Module Certification
+  - 7.9. Checking Certificate Scope, Firmware Versions, and Security Policies
+- level1: 8. Key Lifecycle
+  level2:
+  - '8.1. States: Pre-Activation, Active, Deactivated, and Destroyed'
+  - 8.2. Cryptoperiod for Protection vs. Retention for Historical Data
+  - 8.3. Key Owners, Administrators, and Responsibilities per Stage
+  - 8.4. Metadata for Origin, Purpose, Algorithm, and Expiration
+  - 8.5. Disabling, Revocation, Expiration, and Key Material Destruction
+  - 8.6. Relating Key Lifecycle to Stored Data, Signatures, and Backups
+  - 8.7. State Transition Rules and Change Control
+  - 8.8. Key Inventory, Detecting Orphaned Keys, and Unowned Dependencies
+  - 8.9. Capturing Lifecycle Evidence Without Exposing Key Material
+- level1: 9. Key Generation and Import
+  level2:
+  - 9.1. Generating Keys Inside the KMS or HSM Boundary
+  - 9.2. Selecting Algorithm, Key Size, and Attributes at Creation
+  - 9.3. Non-Exportable Keys and Exceptions Requiring Review
+  - 9.4. Importing External Keys via Secure Key Wrapping
+  - 9.5. Verifying Origin, Integrity, and Target Binding on Import
+  - 9.6. Protecting Ephemeral Key Material During Generation and Import
+  - 9.7. Expiration of Imported Keys and Re-Import Requirements
+  - 9.8. Handling Partial Creation, Duplicate Requests, and Stray Keys
+  - 9.9. Validating New Keys with Non-Sensitive Test Data
+- level1: 10. Key Ownership and Control
+  level2:
+  - 10.1. Provider-Managed Keys vs. Customer-Managed Keys (CMK/CMEK)
+  - 10.2. Bring Your Own Key (BYOK) and Control Boundaries
+  - 10.3. Hold Your Own Key (HYOK) and External Key Managers
+  - 10.4. Key Material Ownership vs. Operational Approval Control
+  - 10.5. Visibility, Disabling, Export, and Destruction Across Models
+  - 10.6. Limits of Cloud Independence When Data and Keys Meet in the Cloud
+  - 10.7. Data Sovereignty, Key Residency, and Jurisdictional Scope
+  - 10.8. Trade-Offs in Availability, Latency, Cost, and Operational Burden
+  - 10.9. Model Selection Criteria by Sensitivity and Resilience Needs
+- level1: 11. Identity and Access Control
+  level2:
+  - 11.1. Authenticating Applications, Administrators, and Automation
+  - 11.2. Separating Key Administration from Cryptographic Usage Rights
+  - 11.3. Key Policies by Principal, Action, and Context Conditions
+  - 11.4. Granting Services Key Access and Scoping Delegated Grants
+  - 11.5. Temporary Grants, Grant Lifetimes, and Permission Revocation
+  - 11.6. Policy Conditions by Environment, Resource, and Encryption Context
+  - 11.7. Preventing Cross-Tenant Access and Shared Role Abuse
+  - 11.8. Blocking Privilege Escalation via Policy Edits or Grant Creation
+  - 11.9. Separation of Duties, Dual Control, and Break-Glass Access
+  - 11.10. Access Reviews and Verifying Expected Permission Denials
+- level1: 12. Envelope Encryption
+  level2:
+  - '12.1. Flow: Generating a DEK, Encrypting Data, and Wrapping with a KEK'
+  - 12.2. Why Bulk Data Encryption Belongs Outside the KMS
+  - 12.3. Storing Ciphertext, Wrapped DEK, Key ID, and Crypto Metadata
+  - 12.4. Unwrapping DEKs and Decrypting Data at Authorized Consumers
+  - 12.5. Binding Encryption Context to Object, Tenant, and Purpose
+  - 12.6. Integrity Protection of Context and AAD Even When Non-Secret
+  - 12.7. Preventing Wrapped DEK or Ciphertext Swapping Across Resources
+  - 12.8. Re-Wrapping DEKs vs. Re-Encrypting Full Data Payloads
+  - 12.9. DEK Caching, TTL Limits, and Reuse Boundaries
+  - 12.10. Protection Boundaries Once the App Holds a Plaintext DEK
+- level1: 13. Direct Encryption and Authentication
+  level2:
+  - 13.1. Choosing Compatible Operations and Key Types for Requirements
+  - 13.2. Direct Encryption via KMS APIs and Payload Size Limits
+  - 13.3. Managing Nonces, IVs, Auth Tags, and Algorithm Metadata
+  - 13.4. Binding Decryption Context to Authorized Target Resources
+  - 13.5. Handling Tampered Ciphertext, Missing Metadata, or Wrong Key Version
+  - 13.6. Distinguishing Access Denied from Invalid Ciphertext Errors
+  - 13.7. Preventing Decryption Endpoints from Acting as Padding Oracles
+  - 13.8. HMAC in KMS/HSM and Limits of Sharing Verification Rights
+  - 13.9. Designing Upgradable and Portable Ciphertext Envelope Formats
+- level1: 14. Signing and Verification
+  level2:
+  - 14.1. Signing Private Keys in KMS/HSM and Public Key Distribution
+  - 14.2. Signing Raw Payloads vs. Signing Precomputed Digests
+  - 14.3. Selecting Algorithms, Signature Formats, and Compatible Parameters
+  - 14.4. Canonicalizing Signed Data to Prevent Interpretation Ambiguity
+  - 14.5. Controlling Who Can Sign, What Content, and for Which Purpose
+  - 14.6. Blast Radius of Signing Privileges If the Caller Is Compromised
+  - 14.7. Embedding Key Version, Certificate, or Key ID with Signatures
+  - 14.8. Rotating Signing Keys While Verifying Historical Signatures
+  - 14.9. Timestamping, Audit Evidence, and Long-Term Verification Needs
+  - 14.10. Signing Artifacts, Documents, Tokens, and Software Updates
+- level1: 15. Integration Interfaces
+  level2:
+  - 15.1. Remote KMS APIs and Provider Client SDKs
+  - '15.2. PKCS #11 Objects, Sessions, and Cryptographic Mechanisms'
+  - 15.3. KMIP Key Management Protocol and Interoperability Realities
+  - 15.4. Integrating via OS Cryptographic Providers and Keyrings
+  - 15.5. Agents, Proxies, and HSM Connection Gateways
+  - 15.6. Connection Auth, Client Certificates, and Credential Management
+  - 15.7. Algorithm, Key Type, and Feature Limits Across Interfaces
+  - 15.8. Error Mapping, Timeouts, and Safe Request Retries
+  - 15.9. Testing Interoperability Instead of Assuming Provider Parity
+- level1: 16. Application Integration
+  level2:
+  - 16.1. Designing Provider-Agnostic Crypto Abstraction Interfaces
+  - 16.2. Referencing Keys by Immutable ID and Handling Alias Changes
+  - 16.3. Controlling Payload Size, Format, and Data Classification Sent to KMS
+  - 16.4. Protecting Plaintext DEKs, Caches, and Decrypted Data in Memory
+  - 16.5. Isolating Keys Across Dev, Staging, and Production
+  - 16.6. Using Workload Identities Instead of Static Credentials
+  - 16.7. Connection Pools, HSM Sessions, and Process Restart Handling
+  - 16.8. Logging Crypto Errors Without Leaking Plaintext or Key Material
+  - 16.9. Testing Against Both Mocks and Real Cryptographic Environments
+  - 16.10. Authorizing Sign or Decrypt Calls by Business Purpose
+- level1: 17. Infrastructure Integration
+  level2:
+  - 17.1. Encrypting Object Storage, Volumes, Databases, and Backups
+  - 17.2. Application-Side Encryption vs. Storage-Service Encryption
+  - 17.3. Trust Boundaries When Managed Services Call KMS on Your Behalf
+  - 17.4. Per-Tenant or Multi-Organization Key Isolation Patterns
+  - 17.5. Integrating Certificate Authorities and Protecting CA Private Keys
+  - 17.6. Integrating Code-Signing Pipelines and Artifact Verification
+  - 17.7. KMS/HSM in On-Premises, Cloud, and Hybrid Topologies
+  - 17.8. Bootstrapping Dependencies When Startup Requires Decryption
+  - 17.9. Limits of Storage Encryption Against Abused Valid Credentials
+- level1: 18. HSM Key Ceremonies and Quorum
+  level2:
+  - 18.1. Initializing Devices, Security Domains, and Partitions
+  - 18.2. Configuring Roles, Credentials, and Separation of Duties
+  - 18.3. Dual Control and M-of-N Quorum Authorization
+  - 18.4. Secret Sharing for Recovery vs. Threshold Signatures and MPC
+  - 18.5. Running Key Ceremonies for Root and High-Value Keys
+  - 18.6. Recording Participants, Devices, Steps, and Ceremony Evidence
+  - 18.7. Physical Custody of Smart Cards, Tokens, and Recovery Shares
+  - 18.8. Handling Custodian Role Changes or Unavailable Share Holders
+  - 18.9. Controlled Recovery Drills Without Exposing Admin Secrets
+  - 18.10. Ceremony Sign-Off and Post-Ceremony Security State Checks
+- level1: 19. Key Rotation and Versioning
+  level2:
+  - 19.1. Master Key Rotation, New Key Versions, and New Key IDs
+  - 19.2. Rotating KEKs vs. DEKs vs. Signing Keys
+  - 19.3. Retaining Decryption Capability for Older Data Within Retention
+  - 19.4. Re-Wrapping DEKs Without Re-Encrypting Bulk Data
+  - 19.5. Re-Encrypting Data on Algorithm, DEK, or Trust Scope Changes
+  - 19.6. Scheduled Rotation vs. Emergency Compromise-Driven Rotation
+  - 19.7. Switching Active Keys via Aliases Under Concurrent Traffic
+  - 19.8. Overlap Windows for Old and New Signing Keys
+  - 19.9. Tracking Rotation Progress and Finding Data Still Using Old Keys
+  - 19.10. Safe Rollback vs. Limits When Old Keys Are Untrusted
+- level1: 20. Key Disabling and Destruction
+  level2:
+  - 20.1. Halting New Encrypt/Sign Operations While Serving Historical Decrypts
+  - 20.2. Disabling Keys and Flushing Cached Plaintext Key Material
+  - 20.3. Revoking Key Usage Grants vs. Destroying Key Material
+  - 20.4. Scheduled Deletion Waiting Windows, Approvals, and Cancelation
+  - 20.5. Verifying No Data, Signatures, or Backups Still Need the Key
+  - 20.6. Destroying Keys Across Replicas, Partitions, and Regions
+  - 20.7. Cryptographic Erasure by Key Destruction and Its Limits
+  - 20.8. Decommissioning HSMs, Zeroizing Material, and Hardware Disposal
+  - 20.9. Retaining Destruction Evidence and Verifying Denied Operations
+- level1: 21. Backup and Recovery
+  level2:
+  - 21.1. Backing Up Key Material, Metadata, Policies, and HSM Config
+  - 21.2. Wrapping Key Backups and Protecting Recovery Domain Keys
+  - 21.3. Separating Locations, Custodians, and Access to Recovery Material
+  - 21.4. Compatibility Constraints Between Source and Target HSMs
+  - 21.5. Recovering from Device Loss, Cluster Failure, or Regional Outage
+  - 21.6. Live Replication vs. Immutable Backups Against Accidental Deletion
+  - 21.7. Avoiding Restoring Revoked Grants or Retired Key Versions
+  - 21.8. Verifying Decryption and Signing Integrity After Recovery
+  - 21.9. Defining RPO/RTO and Running Regular Recovery Drills
+  - 21.10. Handling Simultaneous Loss of Data Keys and Recovery Material
+- level1: 22. Availability and Performance
+  level2:
+  - 22.1. HSM Clustering, KMS Redundancy, and Load Balancing
+  - 22.2. Replicating Keys, Policies, and State Across Endpoints
+  - '22.3. Latency Factors: Network, Algorithm, Payload Size, and Op Type'
+  - 22.4. API Quotas, Hardware Throughput Caps, and Session Contention
+  - 22.5. Bounded Retries, Rate Limiting, and Throttling Traffic Spikes
+  - '22.6. Caching Keys or Results: Performance Gains vs. Security Risk'
+  - 22.7. Fail-Closed Decisions When the Key System Is Unreachable
+  - 22.8. Load Testing, Failover Drills, and Component Fault Injection
+  - '22.9. Multi-Region Trade-Offs: Sovereignty, Consistency, and Cost'
+  - 22.10. Monitoring Usage and Capacity Planning for Growth
+- level1: 23. Auditing and Monitoring
+  level2:
+  - 23.1. Logging Key Create, Import, Policy Edits, Use, Rotate, and Destroy
+  - 23.2. Correlating Caller Identity, Key ID, Resource, and Context
+  - 23.3. Detecting Bulk Decrypts, Anomalous Signing, and Out-of-Context Use
+  - 23.4. Monitoring Permission Changes, Security Modes, and Firmware
+  - 23.5. Detecting Orphaned Keys, Overdue Rotations, and Odd Deletions
+  - 23.6. Log Integrity Protection, Time Sync, and Audit Retention
+  - 23.7. Keeping Key Material, Plaintext, and Sensitive Context Out of Logs
+  - 23.8. Separating Audit Log Read Access from Key Usage Rights
+  - 23.9. Reconciling Application Requests with KMS and HSM Audit Trails
+  - '23.10. Operational Metrics: Errors, Latency, Quotas, and Audit Health'
+- level1: 24. Incident Response
+  level2:
+  - 24.1. Key Material Compromise vs. Permission Abuse vs. Device Breach
+  - 24.2. Scoping Affected Principals, Policies, Keys, and Data
+  - 24.3. Halting Unauthorized Signing/Decryption While Containing Outage
+  - 24.4. Choosing Rotation, Re-Wrapping, or Re-Encryption by Incident Type
+  - 24.5. Handling Suspect Signatures and Distributing Revocation Notices
+  - 24.6. Replacing Compromised HSMs or Re-Establishing Trust Domains
+  - 24.7. Preserving Forensic Evidence Before Wiping or Retiring Devices
+  - 24.8. Recovering from Accidental Deletion, Key Loss, or Admin Error
+  - 24.9. Confirming Compromised Access Is Blocked While Valid Traffic Works
+  - 24.10. Post-Incident Lessons Learned and Policy/Architecture Hardening
+- level1: 25. Compliance and Governance
+  level2:
+  - 25.1. Key Management Policy and Organizational Accountability
+  - 25.2. Mapping Business, Contractual, and Regulatory Rules to Key Controls
+  - 25.3. Evaluating Module Certifications by Active Config and Scope
+  - 25.4. Key Residency, Data Residency, and Operational Evidence
+  - 25.5. Managing Approved Firmware, Algorithm, and Config Changes
+  - 25.6. Reviewing Cloud/HSM Vendors, Admin Access, and Support Boundaries
+  - 25.7. Managing Policy Exceptions, Risk Acceptance, and Remediation Dates
+  - 25.8. Audit Readiness with Lifecycle Records and Live Evidence
+  - 25.9. Assessing Total Cost of Ownership (TCO) and Operational Staffing
+- level1: 26. Migration and Crypto Agility
+  level2:
+  - 26.1. Inventorying Ciphertext Formats, Keys, and Vendor Lock-In
+  - 26.2. Evaluating Key Exportability and Hardware Protection Limits
+  - 26.3. Migrating Between HSMs, KMS Providers, Cloud, and On-Premises
+  - 26.4. Re-Wrapping or Re-Encrypting When Keys Are Non-Exportable
+  - 26.5. Algorithm Upgrades and Designing for Crypto Agility
+  - 26.6. Migrating Signing Keys, Verification Chains, and Certificates
+  - 26.7. Dual-Running Systems, Legacy Verification, and Transition Windows
+  - 26.8. Preventing Alias or Format Changes from Breaking Decryption
+  - 26.9. Retiring Legacy KMS/HSMs After Full Data and Replica Reconciliation
+  - 26.10. Long-Term Planning for Emerging Algorithms and Standards
+- level1: 27. Common Mistakes and Trade-Offs
+  level2:
+  - 27.1. Assuming an HSM Protects Against Compromised Caller Accounts
+  - 27.2. Combining Key Admin and Key Usage Privileges in One Role
+  - 27.3. Sharing One Key Across Multiple Tenants, Environments, or Purposes
+  - 27.4. Sending Bulk Payloads Through KMS Without Envelope Encryption
+  - 27.5. Reusing Nonces or Omitting Resource-Bound Encryption Context
+  - 27.6. Deleting Keys by Age Without Checking Dependent Data
+  - 27.7. Assuming Automatic Key Rotation Re-Encrypts Existing Data
+  - 27.8. Relying Only on Cluster Replication Without Deletion Safeguards
+  - 27.9. Trusting Certification Badges While Ignoring Active Config Scope
+  - 27.10. Trade-Offs Among Non-Exportability, Portability, and Recovery
+- level1: 28. Testing and Hands-On Labs
+  level2:
+  - '28.1. Lab: Mapping Resources, Trust Boundaries, and Key Hierarchies'
+  - '28.2. Lab: Designing an AuthZ Matrix for Admin, Encrypt, Decrypt, and Sign'
+  - '28.3. Lab: Implementing Envelope Encryption with Metadata and AAD'
+  - '28.4. Lab: Verifying Cross-Tenant Access and Bad Context Are Rejected'
+  - '28.5. Lab: Signing, Rotating Keys, and Verifying Prior Signatures'
+  - '28.6. Lab: Rotating a KEK, Re-Wrapping DEKs, and Reading Legacy Data'
+  - '28.7. Lab: Simulating KMS Outages, Expired HSM Sessions, and Quotas'
+  - '28.8. Lab: Running Backup, Restore, and Failover Drills'
+  - '28.9. Lab: Responding to Decrypt Exposure or Unexpected Key Deletion'
+  - '28.10. Capstone: Acceptance Criteria and Key Management ADR'

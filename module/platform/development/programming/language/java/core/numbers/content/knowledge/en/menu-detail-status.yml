@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: overview-001
     title: Số trong Java là gì và những bài toán cần biểu diễn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -42,7 +42,7 @@ menu:
       | Đặt câu hỏi đúng | Lập checklist về miền giá trị, đơn vị, precision và rounding trước khi xử lý dữ liệu số. |
   - slug: overview-002
     title: Phân biệt giá trị toán học, kiểu dữ liệu và cách lưu trữ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -81,7 +81,7 @@ menu:
       | Phân tích ranh giới hệ thống | Chỉ ra đường truyền JSON hoặc CSV có nguy cơ đổi kiểu hay mất precision và đề xuất cách bảo toàn. |
   - slug: overview-003
     title: Số nguyên, số dấu phẩy động và số thập phân chính xác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -120,7 +120,7 @@ menu:
       | Chọn quan hệ so sánh | Minh họa sự khác nhau của equals và compareTo trên 2.0 và 2.00, giải thích ảnh hưởng tới collections. |
   - slug: overview-004
     title: Phạm vi giá trị khác độ chính xác như thế nào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -159,7 +159,7 @@ menu:
       | Đối chiếu decimal | Tính precision và scale của BigDecimal rồi chọn rounding khi phép chia cần giới hạn chữ số. |
   - slug: overview-005
     title: Bản đồ primitive, wrapper, Number, BigInteger và BigDecimal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -198,7 +198,7 @@ menu:
       | Chuyển đổi an toàn | Đối chiếu longValue và longValueExact trên BigInteger lớn, giải thích nơi cần kiểm soát mất dữ liệu. |
   - slug: overview-006
     title: Chọn kiểu theo ý nghĩa dữ liệu và yêu cầu tính toán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -237,7 +237,7 @@ menu:
       | Lập bộ kiểm thử | Đề xuất trường hợp biên cho tràn số, NaN, rounding, unboxing null và sai đơn vị. |
   - slug: overview-007
     title: Kiến thức tiên quyết và trình tự học đề xuất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -275,7 +275,7 @@ menu:
       | Chứng minh sẵn sàng | Hoàn thành checklist năng lực bằng ví dụ tự chạy và giải thích kết quả. |
   - slug: overview-008
     title: Phạm vi Java Core và cách đối chiếu phiên bản JDK
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -317,7 +317,7 @@ menu:
   childs:
   - slug: integer-types-001
     title: byte, short, int và long
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
       | Xử lý tràn/chuyển hẹp | Tính kết quả cast ngoài miền và sửa đoạn tính toán bằng promotion hoặc Math.*Exact phù hợp. |
   - slug: integer-types-002
     title: Kích thước bit và miền giá trị của từng kiểu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -399,7 +399,7 @@ menu:
       | Đối chiếu char/short | So sánh signedness, phạm vi số và mục đích UTF-16 dù cùng rộng 16 bit. |
   - slug: integer-types-003
     title: Biểu diễn số âm bằng bù hai
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -440,7 +440,7 @@ menu:
       | Giải thích dịch bit | Dự đoán kết quả >>, >>> với số âm sau khi xét numeric promotion và độ rộng int/long. |
   - slug: integer-types-004
     title: MIN_VALUE, MAX_VALUE, SIZE và BYTES
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -481,7 +481,7 @@ menu:
       | Mô tả định dạng nhị phân | Tính số byte phần dữ liệu int+long và nêu endianness, overhead ngoài BYTES. |
   - slug: integer-types-005
     title: char là số nguyên không dấu biểu diễn đơn vị mã UTF-16
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -522,7 +522,7 @@ menu:
       | Phát hiện rủi ro văn bản | Phân biệt surrogate lẻ, code point và grapheme khi kiểm tra/giới hạn chuỗi. |
   - slug: integer-types-006
     title: Phân biệt char số với giá trị chữ số được viết dưới dạng ký tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -563,7 +563,7 @@ menu:
       | Phân tích số dạng text | Chọn API parse chuỗi nhiều chữ số, xử lý giá trị lỗi và phân biệt số với mã ký tự. |
   - slug: integer-types-007
     title: Giá trị mặc định của field và yêu cầu gán biến cục bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -604,7 +604,7 @@ menu:
       | Phân tích initialization order | Dự đoán observed=0/later=5 trong ví dụ khởi tạo và phát hiện nguy cơ unboxing null. |
   - slug: integer-types-008
     title: Vì sao boolean không phải kiểu số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -645,7 +645,7 @@ menu:
       | Mã hóa dữ liệu logic | Thiết kế decodeZeroOne chỉ chấp nhận 0/1 và mô tả cách xử lý input khác. |
   - slug: integer-types-009
     title: Chọn int hay long cho số đếm, chỉ số và kích thước
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -686,7 +686,7 @@ menu:
       | Thiết kế chuyển đổi an toàn | Kết hợp Math.toIntExact với kiểm tra index, hoặc chia xử lý tệp lớn thành nhiều chunk. |
   - slug: integer-types-010
     title: Giới hạn của kiểu cố định so với số nguyên toán học
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
   childs:
   - slug: numeric-literals-001
     title: Literal số nguyên và kiểu int mặc định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -771,7 +771,7 @@ menu:
       | Dự đoán giá trị biểu thức | So sánh giá trị 0xFFFF_FFFF với dạng L và phân biệt promotion trước/sau phép cộng. |
   - slug: numeric-literals-002
     title: Hậu tố L cho long và thời điểm literal vượt phạm vi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -812,7 +812,7 @@ menu:
       | Chọn giải pháp biên | Dùng Math.*Exact hoặc BigInteger khi giới hạn long không đáp ứng yêu cầu. |
   - slug: numeric-literals-003
     title: Thập phân, nhị phân, bát phân và thập lục phân
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -853,7 +853,7 @@ menu:
       | Parse/format đúng radix | Dùng parseInt với radix, toBinaryString/toHexString và đối chiếu với decode. |
   - slug: numeric-literals-004
     title: Bẫy số 0 ở đầu literal bát phân
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -894,7 +894,7 @@ menu:
       | Thiết kế parser đầu vào | Dùng parseInt radix 10 hoặc validation canonical theo hợp đồng và kiểm thử mốc 08/09. |
   - slug: numeric-literals-005
     title: Dấu gạch dưới trong literal và các vị trí không hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -935,7 +935,7 @@ menu:
       | Tách source khỏi input | Thiết kế regex giới hạn dấu phân nhóm rồi parse số thập phân đã chuẩn hóa. |
   - slug: numeric-literals-006
     title: Literal số thực, ký hiệu mũ và hậu tố F, D
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -976,7 +976,7 @@ menu:
       | Phân tích biên | Phân biệt literal overflow/underflow, Infinity/NaN runtime và zero có dấu. |
   - slug: numeric-literals-007
     title: Literal dấu phẩy động thập lục phân
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1017,7 +1017,7 @@ menu:
       | Kiểm tra ranh giới precision | Đối chiếu MIN_NORMAL/MIN_VALUE, giá trị double 0.1 và output hex tương ứng. |
   - slug: numeric-literals-008
     title: Dấu âm là toán tử chứ không phải một phần của literal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1058,7 +1058,7 @@ menu:
       | Phủ định an toàn | Áp dụng Math.negateExact, -(long) Integer.MIN_VALUE hoặc BigInteger.negate đúng trường hợp. |
   - slug: numeric-literals-009
     title: Literal, biểu thức hằng và khác biệt với phân tích String
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1099,7 +1099,7 @@ menu:
       | Thiết kế parser | Chọn parseInt/decode/parseUnsignedInt theo hợp đồng radix và xử lý số vượt miền. |
   - slug: numeric-literals-010
     title: Đọc mẫu bit của literal hex có bit dấu được bật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1143,7 +1143,7 @@ menu:
   childs:
   - slug: integer-arithmetic-001
     title: Cộng, trừ, nhân và kiểu của kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1180,7 +1180,7 @@ menu:
       | Tổ chức phép tính an toàn | Viết phép toán có cast sớm hoặc `Math.*Exact` theo hợp đồng xử lý overflow. |
   - slug: integer-arithmetic-002
     title: Chia số nguyên và việc cắt phần thập phân về phía 0
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1217,7 +1217,7 @@ menu:
       | Giải bài toán chia nhóm | Viết công thức số nhóm có xử lý số dư và giới hạn miền đầu vào. |
   - slug: integer-arithmetic-003
     title: Toán tử % và dấu của số dư
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1254,7 +1254,7 @@ menu:
       | Phân biệt API số lớn | Giải thích khác biệt giữa `BigInteger.remainder` và `BigInteger.mod` với số âm. |
   - slug: integer-arithmetic-004
     title: Chia hoặc lấy dư cho 0 với số nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1291,7 +1291,7 @@ menu:
       | Phân biệt số nguyên với số thực | Giải thích vì sao chia số thực cho 0 có `Infinity`/`NaN` mà phép chia nguyên không có. |
   - slug: integer-arithmetic-005
     title: Phép toán đơn ngôi, tiền tố và hậu tố ++, --
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1329,7 +1329,7 @@ menu:
       | Tái cấu trúc side effect | Viết lại biểu thức tăng giảm lồng nhau thành nhiều câu lệnh dễ kiểm chứng. |
   - slug: integer-arithmetic-006
     title: Độ ưu tiên, tính kết hợp và thứ tự đánh giá toán hạng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1367,7 +1367,7 @@ menu:
       | Đọc mã an toàn | Phát hiện và sửa biểu thức shift, bitwise hoặc compound assignment dễ gây hiểu nhầm. |
   - slug: integer-arithmetic-007
     title: Dấu ngoặc và tác động tới giá trị trung gian
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1404,7 +1404,7 @@ menu:
       | Giải thích phạm vi ngoặc | Phân biệt thay nhóm phép tính với thay kiểu bằng cast và thay thứ tự side effect. |
   - slug: integer-arithmetic-008
     title: floorDiv, floorMod và khác biệt với /, %
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1441,7 +1441,7 @@ menu:
       | Kiểm tra ranh giới API | Chỉ ra lỗi chia 0, mẫu âm và overflow mà floor methods không tự loại bỏ. |
   - slug: integer-arithmetic-009
     title: Trường hợp MIN_VALUE chia cho -1
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1478,7 +1478,7 @@ menu:
       | Chọn kiểu biểu diễn chính xác | Tính thương rộng hơn `int` bằng `long`, rộng hơn `long` bằng `BigInteger` và kiểm tra thu hẹp. |
   - slug: integer-arithmetic-010
     title: Nối chuỗi bằng + khác phép cộng như thế nào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1518,7 +1518,7 @@ menu:
   childs:
   - slug: integer-overflow-001
     title: Overflow số nguyên và hiện tượng quay vòng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1554,7 +1554,7 @@ menu:
       | Chọn chính sách bảo toàn giá trị | Nêu được tình huống cần `Math.*Exact`, kiểu rộng hơn hoặc `BigInteger` thay vì cho phép wraparound. |
   - slug: integer-overflow-002
     title: Vì sao phép cộng hoặc nhân tràn không tự ném ngoại lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1590,7 +1590,7 @@ menu:
       | Thiết kế xử lý lỗi | Đề xuất cơ chế kiểm tra số học và validation nghiệp vụ riêng cho một phép tính tiền hoặc kích thước. |
   - slug: integer-overflow-003
     title: Kiểu của phép tính được xác định trước khi gán kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1626,7 +1626,7 @@ menu:
       | Nhận diện chuyển kiểu hẹp | Giải thích sự khác biệt giữa gán thường, biểu thức hằng và gán ghép với `byte`/`short`. |
   - slug: integer-overflow-004
     title: Nâng kiểu toán hạng trước phép nhân thay vì ép kiểu sau
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1662,7 +1662,7 @@ menu:
       | Kiểm chứng biên tích | Đề xuất trường hợp thử khi tích tràn `int` và khi cả `long` không đủ. |
   - slug: integer-overflow-005
     title: Math.addExact, subtractExact và multiplyExact
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1698,7 +1698,7 @@ menu:
       | Xử lý chính sách lỗi | Thiết kế `try/catch` hoặc lan truyền lỗi mà không tráo kết quả tràn thành giá trị hợp lệ giả. |
   - slug: integer-overflow-006
     title: incrementExact, decrementExact, negateExact và toIntExact
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1734,7 +1734,7 @@ menu:
       | Đánh giá ranh giới lỗi | Giải thích việc kiểm tra overflow chưa bảo đảm điều kiện không âm hoặc tính nguyên tử của cập nhật. |
   - slug: integer-overflow-007
     title: Phép chia exact và các API bổ sung theo phiên bản JDK
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1770,7 +1770,7 @@ menu:
       | Thiết kế chia có kiểm tra | Viết phương thức Java 17 bắt trường hợp chia 0 và `MIN_VALUE / -1` trước khi tính thương. |
   - slug: integer-overflow-008
     title: Math.abs với MIN_VALUE và lựa chọn absExact
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1806,7 +1806,7 @@ menu:
       | Tạo chỉ số hợp lệ | Giải thích điều kiện `capacity > 0` và kết quả modulo không âm với `floorMod`. |
   - slug: integer-overflow-009
     title: Kiểm tra giới hạn trước khi cấp phát hoặc tính kích thước
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1842,7 +1842,7 @@ menu:
       | Thiết lập quota | Phân biệt giới hạn phần tử, payload, heap và chi phí cấp phát trong một API mẫu. |
   - slug: integer-overflow-010
     title: Dùng BigInteger khi miền giá trị không có giới hạn phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1881,7 +1881,7 @@ menu:
   childs:
   - slug: bits-and-unsigned-001
     title: Các toán tử &, |, ^ và ~
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1917,7 +1917,7 @@ menu:
       | Phát hiện lỗi | Chỉ ra nhầm lẫn ^ với lũy thừa, &/&& và độ ưu tiên trong điều kiện. |
   - slug: bits-and-unsigned-002
     title: Dịch trái <<, dịch phải >> và dịch phải không dấu >>>
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1953,7 +1953,7 @@ menu:
       | Tách trường bit | Viết biểu thức shift và mask lấy từng byte từ một int. |
   - slug: bits-and-unsigned-003
     title: Khoảng dịch được rút gọn theo kiểu int hoặc long
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1989,7 +1989,7 @@ menu:
       | Xử lý biên | Giải thích kết quả 1 << -1, 1L << 64 và byte << 32. |
   - slug: bits-and-unsigned-004
     title: Mở rộng dấu khi nâng kiểu byte hoặc short
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2025,7 +2025,7 @@ menu:
       | Ghép byte | Tạo unsigned 16 bit từ hai byte bằng mask, shift và OR. |
   - slug: bits-and-unsigned-005
     title: Mặt nạ bit và chuyển byte sang giá trị 0 đến 255
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2061,7 +2061,7 @@ menu:
       | Tách/ghép dữ liệu | Tạo nibble và số 16 bit có kiểm tra miền khi cast ngược. |
   - slug: bits-and-unsigned-006
     title: Byte.toUnsignedInt, Short.toUnsignedInt và Integer.toUnsignedLong
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2097,7 +2097,7 @@ menu:
       | Giải mã ID | Ghép bốn byte big-endian và đọc raw int bằng Integer.toUnsignedLong. |
   - slug: bits-and-unsigned-007
     title: compareUnsigned, divideUnsigned và remainderUnsigned
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2133,7 +2133,7 @@ menu:
       | Đối chiếu số học | Kiểm chứng A = B*Q + R cho unsigned 32 bit bằng long dương. |
   - slug: bits-and-unsigned-008
     title: parseUnsignedInt, parseUnsignedLong và toUnsignedString
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2169,7 +2169,7 @@ menu:
       | Chọn kiểu rộng | Dùng Integer.toUnsignedLong hoặc BigInteger khi miền kết quả yêu cầu. |
   - slug: bits-and-unsigned-009
     title: bitCount, leading zeros, trailing zeros và one-bit helpers
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2205,7 +2205,7 @@ menu:
       | Xử lý zero | Chặn tình huống shift count 32 và phân biệt power-of-two dương. |
   - slug: bits-and-unsigned-010
     title: rotateLeft, rotateRight, reverse và reverseBytes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2241,7 +2241,7 @@ menu:
       | Đọc bit order | Chọn reverse hay reverseBytes theo yêu cầu từ giao thức. |
   - slug: bits-and-unsigned-011
     title: Không đồng nhất dịch phải với chia khi xử lý số âm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2277,7 +2277,7 @@ menu:
       | Tìm phản ví dụ | Dùng -1 / 2 và -1 >> 1 chứng minh phép thay toán tử sai. |
   - slug: bits-and-unsigned-012
     title: Phân biệt giá trị số với thứ tự byte khi trao đổi dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2316,7 +2316,7 @@ menu:
   childs:
   - slug: numeric-conversions-001
     title: Widening và narrowing giữa các kiểu số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2354,7 +2354,7 @@ menu:
       | Kiểm soát tính toán | Sửa phép nhân int bị tràn trước khi kết quả được gán sang long. |
   - slug: numeric-conversions-002
     title: Nâng kiểu vẫn có thể mất độ chính xác khi chuyển sang float hoặc double
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2392,7 +2392,7 @@ menu:
       | Kiểm tra chuyển đổi | Giải thích và sửa phép kiểm tra round-trip sai tại Long.MAX_VALUE. |
   - slug: numeric-conversions-003
     title: Thu hẹp số nguyên và các bit bị loại bỏ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2430,7 +2430,7 @@ menu:
       | Kiểm soát miền | Viết kiểm tra để từ chối int nằm ngoài phạm vi byte. |
   - slug: numeric-conversions-004
     title: Chuyển char với byte hoặc short
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2468,7 +2468,7 @@ menu:
       | Bảo vệ dữ liệu | Tách mục tiêu giữ giá trị số, giữ mẫu bit và giữ nội dung văn bản trong một tình huống. |
   - slug: numeric-conversions-005
     title: Ép float hoặc double sang số nguyên cắt về phía 0
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2506,7 +2506,7 @@ menu:
       | Xác thực đầu vào | Viết hàm nhận double hữu hạn trong miền int và áp dụng chính sách cắt phần lẻ. |
   - slug: numeric-conversions-006
     title: Chuyển NaN, vô cực và số ngoài phạm vi sang kiểu nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2544,7 +2544,7 @@ menu:
       | Thiết kế kiểm tra | Viết hàm checkedLong dùng cận trên 0x1.0p63 và Double.isFinite. |
   - slug: numeric-conversions-007
     title: Thu hẹp double sang float và mất độ chính xác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2582,7 +2582,7 @@ menu:
       | Đánh giá sai số | Đề xuất kiểm tra hữu hạn và sai số theo đơn vị dữ liệu trước khi chấp nhận float. |
   - slug: numeric-conversions-008
     title: Chuyển đổi qua Number.intValue, longValue và doubleValue
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2620,7 +2620,7 @@ menu:
       | Chọn phương thức | Dùng các API ValueExact trên BigInteger/BigDecimal khi yêu cầu bảo toàn giá trị. |
   - slug: numeric-conversions-009
     title: Phân biệt ép kiểu, làm tròn và kiểm tra chuyển đổi exact
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2658,7 +2658,7 @@ menu:
       | Bảo toàn giá trị | Viết quy trình parse BigDecimal từ chuỗi rồi dùng intValueExact, xử lý lỗi phù hợp. |
   - slug: numeric-conversions-010
     title: Không có phép cast trực tiếp giữa kiểu số và boolean
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2699,7 +2699,7 @@ menu:
   childs:
   - slug: numeric-promotion-001
     title: Unary numeric promotion
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2736,7 +2736,7 @@ menu:
       | Xử lý lỗi biên | Kiểm tra unboxing null và kiểu chỉ số mảng trước khi tính. |
   - slug: numeric-promotion-002
     title: Binary numeric promotion với int, long, float và double
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2773,7 +2773,7 @@ menu:
       | Phát hiện làm tròn | Giải thích kết quả của so sánh `int` với `float` và `long` với `double`. |
   - slug: numeric-promotion-003
     title: Vì sao byte cộng byte thường cho kết quả int
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2810,7 +2810,7 @@ menu:
       | Thử nghiệm kiểu biểu thức | Phân biệt overload được chọn cho biến byte và biểu thức cộng byte. |
   - slug: numeric-promotion-004
     title: Gán biểu thức hằng trong phạm vi byte, short hoặc char
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2847,7 +2847,7 @@ menu:
       | Viết chuyển kiểu an toàn | Xây dựng guard miền `byte`, `short`, `char` trước cast. |
   - slug: numeric-promotion-005
     title: Compound assignment và phép thu hẹp ngầm định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2884,7 +2884,7 @@ menu:
       | Viết cập nhật an toàn | Sửa code thay `array[i++] += 1` mà không đánh giá chỉ số hai lần. |
   - slug: numeric-promotion-006
     title: Kiểu của phép tăng giảm khác phép cộng rồi gán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2921,7 +2921,7 @@ menu:
       | So sánh kiểu toán tử | Giải thích `b++`, `b += 1`, `b = b + 1` và lỗi mất dữ liệu. |
   - slug: numeric-promotion-007
     title: 'Toán tử điều kiện ?: và các quy tắc đặc biệt cho số'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2958,7 +2958,7 @@ menu:
       | Thiết kế biểu thức rõ ràng | Dùng `if/else` hoặc guard thay ternary có kiểu và null phức tạp. |
   - slug: numeric-promotion-008
     title: Unboxing khi biểu thức chứa wrapper
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2996,7 +2996,7 @@ menu:
       | So giá trị đúng | Chọn `equals`/`Objects.equals` hoặc primitive comparison theo nhu cầu. |
   - slug: numeric-promotion-009
     title: 'Overload: nâng kiểu primitive, boxing và giới hạn kết hợp'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3034,7 +3034,7 @@ menu:
       | Giải thích lỗi overload | Sửa lời gọi mơ hồ bằng kiểu literal hoặc cast có chủ đích. |
   - slug: numeric-promotion-010
     title: var suy luận kiểu từ initializer, không từ cách dùng về sau
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3071,7 +3071,7 @@ menu:
       | Đánh giá giới hạn var | Phát hiện khai báo var không hợp lệ và giải thích lý do. |
   - slug: numeric-promotion-011
     title: Số trong switch và giới hạn theo phiên bản ngôn ngữ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3112,7 +3112,7 @@ menu:
   childs:
   - slug: floating-point-representation-001
     title: float theo binary32 và double theo binary64
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3150,7 +3150,7 @@ menu:
       | Tự quan sát hành vi | Chạy chương trình dùng `toHexString`, raw bits và `isFinite` để giải thích output. |
   - slug: floating-point-representation-002
     title: Bit dấu, phần mũ và phần trị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3188,7 +3188,7 @@ menu:
       | Kiểm chứng bằng Java | Dùng `floatToRawIntBits` cùng `>>>`/`&` để tái tạo từng trường và kết quả. |
   - slug: floating-point-representation-003
     title: Precision nhị phân và số chữ số thập phân có thể tin cậy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3226,7 +3226,7 @@ menu:
       | Thiết kế sai số | Nêu chính sách sai số tuyệt đối/tương đối có xét miền và loại giá trị đặc biệt. |
   - slug: floating-point-representation-004
     title: Vì sao 0.1 thường không được biểu diễn chính xác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3264,7 +3264,7 @@ menu:
       | Tính decimal chính xác | Viết ví dụ cộng `new BigDecimal("0.1")` với `new BigDecimal("0.2")`. |
   - slug: floating-point-representation-005
     title: Phạm vi số nguyên được float hoặc double biểu diễn liên tiếp chính xác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3302,7 +3302,7 @@ menu:
       | Kiểm tra nguồn tin cậy | Viết phép kiểm tra nguyên-gốc tránh promotion ở so sánh và bẫy cast bão hòa. |
   - slug: floating-point-representation-006
     title: Normal, subnormal và gradual underflow
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3340,7 +3340,7 @@ menu:
       | Tái hiện dưới Java 17+ | Chạy ví dụ `Math.nextDown`, phép chia đôi và kiểm tra bit zero có dấu. |
   - slug: floating-point-representation-007
     title: MIN_VALUE, MIN_NORMAL và MAX_VALUE
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3378,7 +3378,7 @@ menu:
       | Áp dụng chính sách miền | Chọn điều kiện nhận số hữu hạn/normal dương phù hợp mà không lẫn MIN_VALUE với epsilon. |
   - slug: floating-point-representation-008
     title: Số 0 dương, số 0 âm, vô cực và NaN
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3417,7 +3417,7 @@ menu:
       | Thiết kế hợp đồng dữ liệu | Nêu một mô hình JSON hợp lệ cho giá trị đo hữu hạn hoặc trạng thái không tính được. |
   - slug: floating-point-representation-009
     title: ULP và khoảng cách giữa hai giá trị kề nhau
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3455,7 +3455,7 @@ menu:
       | Đánh giá độ tin cậy | Phân biệt sai số một phép làm tròn với sai số tích lũy của thuật toán. |
   - slug: floating-point-representation-010
     title: floatToIntBits, doubleToLongBits và các biến thể raw
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3493,7 +3493,7 @@ menu:
       | Thiết kế serialization | Mô tả đường truyền bit pattern có byte order và chính sách NaN tường minh. |
   - slug: floating-point-representation-011
     title: Chuyển mẫu bit trở lại giá trị float hoặc double
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3535,7 +3535,7 @@ menu:
   childs:
   - slug: floating-point-arithmetic-001
     title: Cộng, trừ, nhân, chia và làm tròn về giá trị biểu diễn được
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3571,7 +3571,7 @@ menu:
       | Chọn chính sách làm tròn | Phân biệt tie-to-even, `Math.round`, định dạng hiển thị và phép tính thập phân bằng `BigDecimal` qua ví dụ cụ thể. |
   - slug: floating-point-arithmetic-002
     title: 'Chia cho 0: phân biệt kết quả vô cực và NaN'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3607,7 +3607,7 @@ menu:
       | Xử lý lỗi đầu vào | Thiết kế một method từ chối mẫu zero và kết quả không hữu hạn, giải thích ngoại lệ do code tự tạo. |
   - slug: floating-point-arithmetic-003
     title: Overflow, underflow và giá trị subnormal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3643,7 +3643,7 @@ menu:
       | Đánh giá công thức | So sánh công thức khoảng cách trực tiếp với `Math.hypot` trên dữ liệu gần giới hạn. |
   - slug: floating-point-arithmetic-004
     title: Toán tử % khác Math.IEEEremainder
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3679,7 +3679,7 @@ menu:
       | Kiểm thử đường biên | Thiết kế ca kiểm thử góc 350°/360°, nửa chu kỳ và divisor bằng zero. |
   - slug: floating-point-arithmetic-005
     title: Lan truyền NaN và các trường hợp đặc biệt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3715,7 +3715,7 @@ menu:
       | Áp dụng kiểm tra hợp lệ | Chọn `isNaN`, `isInfinite`, `isFinite` theo yêu cầu dữ liệu hữu hạn. |
   - slug: floating-point-arithmetic-006
     title: Tác động của signed zero tới phép chia và hàm toán học
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3751,7 +3751,7 @@ menu:
       | Thiết kế bảo toàn dấu | Chọn quy tắc chuẩn hóa hoặc lưu signed zero và kiểm thử hành vi collection và phép chia. |
   - slug: floating-point-arithmetic-007
     title: Vì sao phép toán không bảo đảm tính kết hợp của số thực toán học
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3787,7 +3787,7 @@ menu:
       | Thiết kế kiểm thử tái lập | Nêu và kiểm chứng thứ tự đánh giá, điều kiện overflow và dung sai mục tiêu. |
   - slug: floating-point-arithmetic-008
     title: Mất thông tin khi cộng số rất nhỏ vào số rất lớn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3823,7 +3823,7 @@ menu:
       | Chọn biểu diễn đầu vào | Thiết kế phép cộng số đếm hoặc decimal exact bằng `long`/`BigDecimal` khi phù hợp. |
   - slug: floating-point-arithmetic-009
     title: Triệt tiêu chữ số khi trừ hai số gần bằng nhau
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3859,7 +3859,7 @@ menu:
       | Đánh giá phương trình bậc hai | Giải thích và kiểm chứng cách tính nghiệm nhỏ bằng `q` và `c/q` cùng giới hạn đầu vào. |
   - slug: floating-point-arithmetic-010
     title: Math.fma và sự khác biệt với nhân rồi cộng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -3895,7 +3895,7 @@ menu:
       | Đánh giá lựa chọn API | Đề xuất dùng hoặc không dùng `Math.fma` theo độ chính xác và yêu cầu bit-for-bit của ứng dụng. |
   - slug: floating-point-arithmetic-011
     title: Always-strict từ Java 17 và vai trò lịch sử của strictfp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -3934,7 +3934,7 @@ menu:
   childs:
   - slug: floating-point-comparison-001
     title: Toán tử ==, !=, <, <=, > và >=
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -3970,7 +3970,7 @@ menu:
       | Chọn cơ chế | Phân biệt so sánh số học, xếp thứ tự và truy vấn gần bằng. |
   - slug: floating-point-comparison-002
     title: NaN không bằng chính nó trong so sánh primitive
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4006,7 +4006,7 @@ menu:
       | Phân biệt API | Đối chiếu primitive `==`, wrapper `equals` và `Double.compare` trên NaN. |
   - slug: floating-point-comparison-003
     title: Float.isNaN, Double.isNaN, isInfinite và isFinite
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4042,7 +4042,7 @@ menu:
       | Kiểm tra đầu ra | Đánh giá overflow khi cast và sau phép toán, ngoài tính hữu hạn của input. |
   - slug: floating-point-comparison-004
     title: +0.0 và -0.0 với toán tử ==
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4078,7 +4078,7 @@ menu:
       | Thiết kế khóa | Giải thích khi nào gộp/giữ signed zero với Double.equals và comparator. |
   - slug: floating-point-comparison-005
     title: Float.compare, Double.compare và thứ tự toàn phần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4114,7 +4114,7 @@ menu:
       | Viết comparator | Sử dụng `Double::compare` và giải thích vì sao epsilon comparator không phù hợp. |
   - slug: floating-point-comparison-006
     title: equals của Float, Double với NaN và signed zero
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4150,7 +4150,7 @@ menu:
       | Xử lý null | Chọn Objects.equals hoặc API phù hợp với nullable wrapper. |
   - slug: floating-point-comparison-007
     title: So sánh bằng sai số tuyệt đối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4186,7 +4186,7 @@ menu:
       | Phân tích miền | So sự lỏng/chặt của epsilon ở dữ liệu gần zero và rất lớn. |
   - slug: floating-point-comparison-008
     title: So sánh bằng sai số tương đối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4222,7 +4222,7 @@ menu:
       | Phối hợp ngưỡng | Chỉ ra vì sao gần 0 nên bổ sung absolute tolerance có đơn vị. |
   - slug: floating-point-comparison-009
     title: Kết hợp sai số tuyệt đối và tương đối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4258,7 +4258,7 @@ menu:
       | Kiểm chứng | Dự đoán kết quả kiểm thử ở các biên ngưỡng chặt/lỏng. |
   - slug: floating-point-comparison-010
     title: Khi nào cần giới hạn theo ULP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4294,7 +4294,7 @@ menu:
       | Xây dựng phép thử | Chọn N từ hợp đồng, kiểm tra NaN/Infinity và ngưỡng đơn vị bổ sung. |
   - slug: floating-point-comparison-011
     title: Không dùng so sánh gần bằng tùy tiện làm quan hệ equals hoặc thứ tự sắp xếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4333,7 +4333,7 @@ menu:
   childs:
   - slug: numerical-error-and-stability-001
     title: Sai số biểu diễn khác sai số thuật toán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4369,7 +4369,7 @@ menu:
       | Chọn hướng xử lý | Phân biệt trường hợp nên đổi mô hình số, cải thiện thuật toán hoặc kiểm soát độ nhạy của đầu vào. |
   - slug: numerical-error-and-stability-002
     title: Sai số tuyệt đối, tương đối và tích lũy qua nhiều bước
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4405,7 +4405,7 @@ menu:
       | Thiết kế ngưỡng | Nêu lý do chọn absTol/relTol theo thang đo, xử lý trường hợp zero, NaN và Infinity. |
   - slug: numerical-error-and-stability-003
     title: Giới hạn của hằng epsilon cố định cho mọi bài toán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4441,7 +4441,7 @@ menu:
       | Bảo vệ hợp đồng | Chứng minh bằng ba giá trị rằng so sánh epsilon không bắc cầu, từ đó tránh dùng làm khóa/thứ tự. |
   - slug: numerical-error-and-stability-004
     title: Sắp xếp thứ tự phép tính để giảm mất thông tin
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4477,7 +4477,7 @@ menu:
       | Kiểm soát trung gian | Đưa ví dụ phép nhân/chia tránh overflow/underflow và đánh giá chi phí thay đổi tính tái lập bit. |
   - slug: numerical-error-and-stability-005
     title: Tổng bù và tư tưởng Kahan summation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4513,7 +4513,7 @@ menu:
       | Đánh giá phạm vi | Chỉ ra điều kiện cần bổ sung thuật toán hoặc đổi sang kiểu chính xác khi yêu cầu kết quả decimal/số nguyên. |
   - slug: numerical-error-and-stability-006
     title: Điều kiện bài toán và trường hợp sai số đầu vào bị khuếch đại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4549,7 +4549,7 @@ menu:
       | Kiểm thử perturbation | Dùng `Math.nextUp`/`nextDown` hoặc nhiễu có kiểm soát để đánh giá tính nhạy và chọn chỉ tiêu sai số. |
   - slug: numerical-error-and-stability-007
     title: Không làm tròn sau mọi phép tính nếu hợp đồng không yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4585,7 +4585,7 @@ menu:
       | Phân biệt thao tác | Giải thích vì sao `String.format` chỉ đổi chuỗi còn `setScale` tạo giá trị decimal mới. |
   - slug: numerical-error-and-stability-008
     title: Định dạng ít chữ số không sửa sai số của giá trị đang lưu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4621,7 +4621,7 @@ menu:
       | Thiết kế hiển thị | Lựa chọn chuỗi xuất để con người đọc hoặc để round-trip, giải thích rủi ro mất dữ liệu. |
   - slug: numerical-error-and-stability-009
     title: Chọn double hay BigDecimal theo mô hình dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4657,7 +4657,7 @@ menu:
       | Rà soát ranh giới | Phát hiện đường đi dữ liệu decimal qua `double`, mapping DB hoặc serialize làm mất ý nghĩa nguồn. |
   - slug: numerical-error-and-stability-010
     title: Kiểm chứng thuật toán bằng dữ liệu biên và kết quả tham chiếu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -4696,7 +4696,7 @@ menu:
   childs:
   - slug: number-and-wrappers-001
     title: Number là lớp trừu tượng và hợp đồng chuyển đổi giá trị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4734,7 +4734,7 @@ menu:
       | Chọn API an toàn | Đưa ra cách kiểm tra miền và chuyển đổi exact cho đầu vào có subtype xác định. |
   - slug: number-and-wrappers-002
     title: Byte, Short, Integer, Long, Float và Double
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4772,7 +4772,7 @@ menu:
       | Dự đoán edge case | Giải thích boxing, null unboxing, narrowing và comparison của số thực. |
   - slug: number-and-wrappers-003
     title: Character không kế thừa Number dù char là kiểu số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4810,7 +4810,7 @@ menu:
       | Chuyển giá trị có chủ đích | Chọn `Character`, `Integer`, `Number`, `String` theo mục đích dữ liệu. |
   - slug: number-and-wrappers-004
     title: BigInteger, BigDecimal và các lớp Number khác trong JDK
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4848,7 +4848,7 @@ menu:
       | Chọn kiểu theo mô hình | Đề xuất primitive, BigInteger, BigDecimal hoặc atomic/adder đúng yêu cầu. |
   - slug: number-and-wrappers-005
     title: Wrapper bất biến và ngữ nghĩa value-based
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4886,7 +4886,7 @@ menu:
       | Tránh identity nguy hiểm | Thay monitor wrapper bằng Object lock riêng, xác định nguy cơ cache. |
   - slug: number-and-wrappers-006
     title: valueOf thay cho constructor wrapper lỗi thời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -4924,7 +4924,7 @@ menu:
       | Rà soát lỗi runtime | Kiểm tra parse sai, ngoài miền, null unboxing và `==` theo reference. |
   - slug: number-and-wrappers-007
     title: MIN_VALUE, MAX_VALUE, TYPE và các hằng theo từng lớp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -4962,7 +4962,7 @@ menu:
       | Dùng metadata kiểu | Giải thích reflection primitive Class và giới hạn char/Unicode. |
   - slug: number-and-wrappers-008
     title: compare, compareTo, equals và hashCode
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5000,7 +5000,7 @@ menu:
       | Kiểm tra edge cases | Dự đoán NaN, signed zero, scale và hành vi HashSet/TreeSet. |
   - slug: number-and-wrappers-009
     title: Wrapper khác kiểu không tự bằng nhau qua equals
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5038,7 +5038,7 @@ menu:
       | Chọn conversion chính xác | Từ chối so sánh doubleValue khi miền vượt precision và minh họa BigInteger. |
   - slug: number-and-wrappers-010
     title: Number không cung cấp toán tử cộng chung cho mọi lớp con
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5076,7 +5076,7 @@ menu:
       | Bảo toàn giá trị | Phát hiện overflow, double rounding và giới hạn snapshot atomic. |
   - slug: number-and-wrappers-011
     title: Giới hạn khi tự xây dựng một lớp con Number
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5117,7 +5117,7 @@ menu:
   childs:
   - slug: boxing-and-unboxing-001
     title: Autoboxing và các ngữ cảnh chuyển primitive thành wrapper
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5153,7 +5153,7 @@ menu:
       | Dự đoán overload | Chọn overload theo pha resolution. |
   - slug: boxing-and-unboxing-002
     title: Unboxing trong gán, phép toán và lời gọi phương thức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5189,7 +5189,7 @@ menu:
       | Chọn overload | Đối chiếu strict invocation, widening và unboxing. |
   - slug: boxing-and-unboxing-003
     title: NullPointerException khi unbox giá trị null
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5225,7 +5225,7 @@ menu:
       | Xử lý thiếu | Chọn giữ nullable, báo validation hoặc default có căn cứ. |
   - slug: boxing-and-unboxing-004
     title: So sánh == giữa hai wrapper và giữa wrapper với primitive
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5261,7 +5261,7 @@ menu:
       | Kiểm tra kiểu số | Giải thích NaN, zero có dấu và precision. |
   - slug: boxing-and-unboxing-005
     title: Cache wrapper và giới hạn không nên dùng làm hợp đồng nhận dạng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5297,7 +5297,7 @@ menu:
       | Tránh identity sai | Không dùng wrapper làm lock hoặc ID riêng. |
   - slug: boxing-and-unboxing-006
     title: List<Integer> không phải int[]
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5333,7 +5333,7 @@ menu:
       | Tránh bẫy API | Giải thích Arrays.asList, toList và hai overload remove. |
   - slug: boxing-and-unboxing-007
     title: Chi phí boxing trong vòng lặp và cấu trúc dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5369,7 +5369,7 @@ menu:
       | Thiết kế đo | Phân tích warmup, forks, consumption và workload. |
   - slug: boxing-and-unboxing-008
     title: Objects.equals và xử lý wrapper có thể null
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5405,7 +5405,7 @@ menu:
       | Bảo vệ nullable | Chọn validation, fallback và comparator phù hợp. |
   - slug: boxing-and-unboxing-009
     title: 'Toán tử ?: có thể unbox nhánh wrapper'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5441,7 +5441,7 @@ menu:
       | Tránh NPE | Viết null guard hoặc if/else và kiểm thử các nhánh. |
   - slug: boxing-and-unboxing-010
     title: Không dùng wrapper làm khóa đồng bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5477,7 +5477,7 @@ menu:
       | Chọn atomic | Phân biệt AtomicInteger, LongAdder và ReentrantLock. |
   - slug: boxing-and-unboxing-011
     title: Phân biệt tham chiếu null với giá trị số 0
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5516,7 +5516,7 @@ menu:
   childs:
   - slug: integer-parsing-001
     title: parseInt, parseLong và các phương thức parse tương ứng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -5552,7 +5552,7 @@ menu:
       | Năng lực 3 | Biên dịch và chạy chương trình minh họa parseInt, parseLong cùng ca lỗi. |
   - slug: integer-parsing-002
     title: valueOf(String) khác parse về kiểu kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5588,7 +5588,7 @@ menu:
       | Năng lực 3 | Viết kiểm tra null trước unboxing và dùng equals cho wrapper cùng kiểu. |
   - slug: integer-parsing-003
     title: Radix, dấu cộng hoặc trừ và phạm vi hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5624,7 +5624,7 @@ menu:
       | Năng lực 3 | Xác định giới hạn signed MIN/MAX và ca vượt miền. |
   - slug: integer-parsing-004
     title: parseUnsignedInt và parseUnsignedLong
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5660,7 +5660,7 @@ menu:
       | Năng lực 3 | Phân biệt overflow phép toán với lỗi parse vượt giới hạn unsigned. |
   - slug: integer-parsing-005
     title: decode và các tiền tố cơ số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5696,7 +5696,7 @@ menu:
       | Năng lực 3 | Chọn unsigned parser thay decode khi chuỗi hex biểu thị bit pattern 32 bit. |
   - slug: integer-parsing-006
     title: Vì sao parseInt không xử lý literal 0x hoặc dấu gạch dưới như trình biên dịch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5732,7 +5732,7 @@ menu:
       | Năng lực 3 | Thiết kế validate trước normalize, không sửa chuỗi sai tùy tiện. |
   - slug: integer-parsing-007
     title: NumberFormatException do ký tự sai hoặc vượt miền giá trị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5768,7 +5768,7 @@ menu:
       | Năng lực 3 | Tạo ca thử sát Integer.MIN_VALUE, MAX_VALUE và input sai. |
   - slug: integer-parsing-008
     title: Phân tích đoạn CharSequence mà không tạo String con khi API hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5804,7 +5804,7 @@ menu:
       | Năng lực 3 | Đánh giá được mục tiêu tránh substring mà không khẳng định hiệu năng khi chưa benchmark. |
   - slug: integer-parsing-009
     title: Integer.getInteger và Long.getLong đọc system property, không phải parse thông thường
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5840,7 +5840,7 @@ menu:
       | Năng lực 3 | Thiết kế xử lý cấu hình thiếu khác cấu hình sai định dạng. |
   - slug: integer-parsing-010
     title: Kiểm tra toàn bộ đầu vào và chính sách xử lý khoảng trắng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5876,7 +5876,7 @@ menu:
       | Năng lực 3 | Kiểm tra tập ký tự ASCII và miền giá trị theo hai bước độc lập. |
   - slug: integer-parsing-011
     title: Chọn BigInteger cho chuỗi số vượt giới hạn long
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -5915,7 +5915,7 @@ menu:
   childs:
   - slug: floating-point-parsing-001
     title: Float.parseFloat, Double.parseDouble và valueOf
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5952,7 +5952,7 @@ menu:
       | So sánh wrapper | Phân biệt identity, equals và == trên NaN, signed zero cùng wrapper khác loại. |
   - slug: floating-point-parsing-002
     title: Dạng thập phân, ký hiệu mũ và dạng hex được API hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -5988,7 +5988,7 @@ menu:
       | Đối chiếu source và String | Giải thích khác biệt cú pháp literal biên dịch với nội dung được parse lúc chạy. |
   - slug: floating-point-parsing-003
     title: NaN, Infinity và dấu trong đầu vào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6024,7 +6024,7 @@ menu:
       | Định nghĩa chính sách | Viết helper từ chối token đặc biệt và số không hữu hạn theo grammar định trước. |
   - slug: floating-point-parsing-004
     title: Đầu vào hợp lệ có thể làm tròn, overflow hoặc underflow
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6060,7 +6060,7 @@ menu:
       | Chọn kiểu dữ liệu | Giải thích vì sao ID nguyên lớn hoặc decimal chính xác không nên qua double. |
   - slug: floating-point-parsing-005
     title: Phân biệt parse số theo cú pháp Java với parse theo locale
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6096,7 +6096,7 @@ menu:
       | Giữ giá trị localized | Cấu hình DecimalFormat nhận BigDecimal mà không qua double. |
   - slug: floating-point-parsing-006
     title: Chuỗi thập phân sang BigDecimal để giữ ý nghĩa thập phân
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6134,7 +6134,7 @@ menu:
       | Xuất dữ liệu | Chọn toString/toPlainString và lưu token gốc khi cần. |
   - slug: floating-point-parsing-007
     title: Vì sao new BigDecimal(double) khác new BigDecimal(String)
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6170,7 +6170,7 @@ menu:
       | Chọn đường chuyển đổi | Thiết kế parse CSV decimal để tránh chuyển trung gian sang double. |
   - slug: floating-point-parsing-008
     title: BigDecimal.valueOf(double) và giới hạn của giá trị double nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6206,7 +6206,7 @@ menu:
       | Chọn overload | Tạo BigDecimal chính xác từ long cents và scale; từ chối NaN/Infinity. |
   - slug: floating-point-parsing-009
     title: Kiểm tra giá trị hữu hạn và miền dữ liệu sau khi parse
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6245,7 +6245,7 @@ menu:
   childs:
   - slug: numeric-formatting-001
     title: Integer.toString, Long.toString và radix
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6281,7 +6281,7 @@ menu:
       | Giữ giá trị nguyên | Phân tích Long.MIN_VALUE và lỗi làm hẹp long thành int trước format. |
   - slug: numeric-formatting-002
     title: toBinaryString, toHexString và toUnsignedString
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6317,7 +6317,7 @@ menu:
       | Round-trip unsigned | Chọn toUnsignedString và parseUnsignedInt để giữ nguyên bit pattern. |
   - slug: numeric-formatting-003
     title: Float.toString, Double.toString và tính chất round-trip
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6353,7 +6353,7 @@ menu:
       | Phân loại trường hợp đặc biệt | Dự đoán toString của subnormal, NaN và ±Infinity. |
   - slug: numeric-formatting-004
     title: toHexString cho dấu phẩy động
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6389,7 +6389,7 @@ menu:
       | Phân tích ULP | Dùng Math.nextUp và toHexString để mô tả hai số double kề nhau. |
   - slug: numeric-formatting-005
     title: String.format, printf và Formatter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6425,7 +6425,7 @@ menu:
       | Chẩn đoán lỗi | Dự đoán IllegalFormatException khi conversion hoặc argument index sai. |
   - slug: numeric-formatting-006
     title: NumberFormat cho số thường, phần trăm và tiền tệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6461,7 +6461,7 @@ menu:
       | Phân biệt nghiệp vụ | Giải thích ký hiệu tiền tệ, rounding hiển thị và dữ liệu decimal gốc. |
   - slug: numeric-formatting-007
     title: DecimalFormat, pattern và DecimalFormatSymbols
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6497,7 +6497,7 @@ menu:
       | Áp dụng pattern | Chọn applyPattern hoặc applyLocalizedPattern theo cú pháp template nhận được. |
   - slug: numeric-formatting-008
     title: Locale, dấu thập phân, nhóm chữ số và dấu âm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6533,7 +6533,7 @@ menu:
       | Giữ decimal | Sử dụng DecimalFormat parse thành BigDecimal khi nguồn localized yêu cầu chính xác. |
   - slug: numeric-formatting-009
     title: Phân biệt chữ số tối thiểu, tối đa và độ chính xác giá trị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6569,7 +6569,7 @@ menu:
       | Tránh mất giá trị | Chỉ ra rủi ro format rồi parse khi bản gốc cần bảo toàn. |
   - slug: numeric-formatting-010
     title: RoundingMode của bộ định dạng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6605,7 +6605,7 @@ menu:
       | Đưa rounding vào dữ liệu | Dùng BigDecimal.setScale/MathContext khi nghiệp vụ cần kết quả số thực sự. |
   - slug: numeric-formatting-011
     title: ParsePosition và kiểm tra toàn bộ chuỗi khi parse theo locale
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6641,7 +6641,7 @@ menu:
       | Thiết kế trường nhập | Thêm kiểm tra miền số và cú pháp grouping nếu schema yêu cầu. |
   - slug: numeric-formatting-012
     title: setParseBigDecimal và giới hạn an toàn khi dùng formatter đồng thời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -6677,7 +6677,7 @@ menu:
       | Thiết kế concurrency | Lựa chọn local, ThreadLocal hoặc synchronized theo vòng đời request. |
   - slug: numeric-formatting-013
     title: Không dùng chuỗi đã định dạng cho người đọc làm dạng trao đổi dữ liệu mặc định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6716,7 +6716,7 @@ menu:
   childs:
   - slug: math-and-strict-math-001
     title: abs, min, max, signum và clamp theo phiên bản JDK
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6755,7 +6755,7 @@ menu:
       | Đối chiếu JDK | Biên dịch chương trình Java 17 không dùng clamp 21 và chỉ rõ lúc nào cần helper. |
   - slug: math-and-strict-math-002
     title: pow, sqrt, cbrt và lựa chọn phép tính phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6794,7 +6794,7 @@ menu:
       | Kiểm tra ví dụ | Chạy các phép thử NaN, Infinity, signed zero và đối chiếu stdout với contract. |
   - slug: math-and-strict-math-003
     title: exp, log, log10, expm1 và log1p
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6833,7 +6833,7 @@ menu:
       | Kiểm soát độ lớn | Nhận diện overflow/underflow và giải thích khi nào giữ dữ liệu trong miền log. |
   - slug: math-and-strict-math-004
     title: sin, cos, tan và chuyển độ sang radian
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -6872,7 +6872,7 @@ menu:
       | Ràng buộc miền | Kiểm tra góc hữu hạn và chính sách xử lý tiệm cận của tan. |
   - slug: math-and-strict-math-005
     title: asin, acos, atan và atan2
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6911,7 +6911,7 @@ menu:
       | Thiết kế kiểm thử góc | Đặt test tại ±pi, zero vector và so khoảng cách góc theo chu kỳ. |
   - slug: math-and-strict-math-006
     title: hypot và việc giảm nguy cơ overflow trung gian
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6950,7 +6950,7 @@ menu:
       | Kiểm thử special cases | Chứng minh hành vi với NaN, Infinity và signed zero của hypot. |
   - slug: math-and-strict-math-007
     title: ceil, floor, rint và round
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -6989,7 +6989,7 @@ menu:
       | Làm tròn nghiệp vụ | Dùng BigDecimal(String) và RoundingMode cụ thể thay vì phép nhân hệ số double. |
   - slug: math-and-strict-math-008
     title: nextUp, nextDown, nextAfter và ulp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7028,7 +7028,7 @@ menu:
       | Thiết kế test sát biên | Tạo giá trị ngay dưới/trên giới hạn và xác minh signed zero, Infinity, NaN. |
   - slug: math-and-strict-math-009
     title: copySign, scalb và getExponent
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7067,7 +7067,7 @@ menu:
       | Phân loại đặc biệt | Phối hợp getExponent với isFinite, isNaN và kiểm tra zero trước khi phân tích bit. |
   - slug: math-and-strict-math-010
     title: Phân biệt yêu cầu tái lập của Math và StrictMath
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7106,7 +7106,7 @@ menu:
       | Kiểm tra thứ tự tính | Chạy hai cách gom nhóm 1e16, -1e16, 1 và giải thích khác biệt. |
   - slug: math-and-strict-math-011
     title: Miền xác định, NaN, vô cực và độ chính xác được Javadoc quy định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7148,7 +7148,7 @@ menu:
   childs:
   - slug: big-integer-001
     title: Số nguyên độ chính xác tùy ý và tính bất biến
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7184,7 +7184,7 @@ menu:
       | Chọn kiểu theo bài toán | Giải thích lựa chọn giữa `long`, `BigInteger` và `BigDecimal` theo miền và loại số cần xử lý. |
   - slug: big-integer-002
     title: Tạo từ String, radix, long hoặc mảng byte
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7220,7 +7220,7 @@ menu:
       | Kiểm soát parse | Chỉ ra nguồn ném `NumberFormatException`, kiểm tra đầu vào và đối chiếu giá trị round trip. |
   - slug: big-integer-003
     title: Biểu diễn byte bù hai có dấu và constructor sign-magnitude
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7256,7 +7256,7 @@ menu:
       | Kiểm chứng round trip | So sánh trường bytes trước và sau `toByteArray` theo giá trị, dấu và độ dài mã hóa. |
   - slug: big-integer-004
     title: ZERO, ONE, TWO, TEN và valueOf
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7292,7 +7292,7 @@ menu:
       | So sánh giá trị | Dùng `equals`, `compareTo` hoặc `signum` thay cho so sánh tham chiếu. |
   - slug: big-integer-005
     title: add, subtract, multiply, divide và remainder
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7328,7 +7328,7 @@ menu:
       | Xử lý lỗi số chia | Phân biệt phép chia 0 với kết quả thương/dư hợp lệ bằng exception. |
   - slug: big-integer-006
     title: divideAndRemainder và kiểm tra chia hết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7364,7 +7364,7 @@ menu:
       | Ứng dụng phân lô | Tính số lô đầy, phần còn lại và số lô tổng cộng khi số lượng không âm. |
   - slug: big-integer-007
     title: pow, sqrt, sqrtAndRemainder và gcd
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7400,7 +7400,7 @@ menu:
       | Tối giản phân số | Dùng `gcd` rút gọn tử/mẫu BigInteger, xử lý zero và chuẩn hóa dấu. |
   - slug: big-integer-008
     title: mod, modPow, modInverse và các điều kiện đầu vào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7436,7 +7436,7 @@ menu:
       | Xác minh nghịch đảo | Kiểm tra modulus dương, `gcd=1` và đồng dư `a*x≡1 (mod m)`. |
   - slug: big-integer-009
     title: Phép bit trên số nguyên có độ dài mở rộng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7472,7 +7472,7 @@ menu:
       | Phân tích dịch số âm | Phân biệt `shiftRight` và `divide` khi đầu vào âm có phần dư. |
   - slug: big-integer-010
     title: bitLength, bitCount, testBit, setBit và shift
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7508,7 +7508,7 @@ menu:
       | Giải thích shift arithmetic | Dự đoán giá trị dịch của số âm và kiểm tra giới hạn vị trí bit. |
   - slug: big-integer-011
     title: compareTo, equals, signum, abs và negate
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7544,7 +7544,7 @@ menu:
       | Biến đổi dấu bất biến | Dùng `abs` và `negate` để tính khoảng cách hoặc số đối mà giữ nguyên nguồn. |
   - slug: big-integer-012
     title: intValue, longValue khác intValueExact, longValueExact
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7580,7 +7580,7 @@ menu:
       | Phân biệt signed và unsigned | Kiểm tra miền unsigned của giao thức trước khi xuất bit pattern, không nhầm với signed Exact. |
   - slug: big-integer-013
     title: Chuyển sang byte[] và vấn đề byte dấu bổ sung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7616,7 +7616,7 @@ menu:
       | Kiểm thử giao thức | Phân biệt big-endian/little-endian và xác minh zero, các biên bit dấu, fixed-width. |
   - slug: big-integer-014
     title: Kiểm tra số nguyên tố xác suất và ý nghĩa certainty
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7652,7 +7652,7 @@ menu:
       | Đánh giá rủi ro | Xác định giới hạn đầu vào, certainty và yêu cầu random phù hợp ứng dụng. |
   - slug: big-integer-015
     title: Giới hạn tài nguyên dù không có độ rộng cố định như long
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7691,7 +7691,7 @@ menu:
   childs:
   - slug: big-decimal-model-001
     title: Số thập phân độ chính xác tùy ý và tính bất biến
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7727,7 +7727,7 @@ menu:
       | Đề xuất quy tắc xử lý | Chọn phép chia có rounding rõ ràng và xác định nhu cầu đồng bộ khi cập nhật một balance chia sẻ. |
   - slug: big-decimal-model-002
     title: Unscaled value, scale và công thức xác định giá trị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7763,7 +7763,7 @@ menu:
       | Chọn cách truyền dữ liệu | Giải thích lựa chọn dạng chuỗi hoặc cặp unscaled/scale để giữ thông tin biểu diễn qua round-trip. |
   - slug: big-decimal-model-003
     title: Precision khác scale
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7799,7 +7799,7 @@ menu:
       | Phân tích carry khi làm tròn | Dự đoán precision và scale sau khi làm tròn 999.9, 0.0012345 và trường hợp zero. |
   - slug: big-decimal-model-004
     title: Scale bằng 0, dương hoặc âm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -7835,7 +7835,7 @@ menu:
       | So sánh API dịch thập phân | Phân biệt thay scale biểu diễn và thực sự nhân/chia 10 mũ n bằng ví dụ. |
   - slug: big-decimal-model-005
     title: Tạo từ String, BigInteger, long và unscaled value
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7871,7 +7871,7 @@ menu:
       | Phát hiện conversion sai | Sửa ví dụ lưu cents hoặc micro-units bị lệch vì dùng constructor thiếu scale. |
   - slug: big-decimal-model-006
     title: Constructor nhận double và nhiễu biểu diễn nhị phân
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -7907,7 +7907,7 @@ menu:
       | Thiết kế chính sách nhận double | Chọn valueOf, constructor exact binary hoặc từ chối double theo yêu cầu, kiểm tra non-finite. |
   - slug: big-decimal-model-007
     title: valueOf và các hằng ZERO, ONE, TEN
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7943,7 +7943,7 @@ menu:
       | Dùng hằng bất biến | Tích lũy giá trị từ ZERO bằng cách gán lại và giữ nguyên ba đối tượng hằng. |
   - slug: big-decimal-model-008
     title: Giữ dấu 0 cuối trong biểu diễn có ý nghĩa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -7979,7 +7979,7 @@ menu:
       | Thiết kế round-trip | Đề xuất schema/serialization giữ scale qua JSON, CSV hoặc database và kiểm chứng dữ liệu sau đọc lại. |
   - slug: big-decimal-model-009
     title: BigDecimal không có NaN hoặc vô cực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8015,7 +8015,7 @@ menu:
       | Thiết kế validation | Viết helper kiểm tra Double.isFinite và phân biệt lỗi parse với lỗi phép toán decimal. |
   - slug: big-decimal-model-010
     title: Khi nào dùng BigDecimal thay float hoặc double
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8054,7 +8054,7 @@ menu:
   childs:
   - slug: big-decimal-arithmetic-001
     title: add, subtract, multiply và scale của kết quả
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8092,7 +8092,7 @@ menu:
       | Thiết kế biểu diễn | Đặt scale theo hợp đồng đầu ra mà không thay đổi thầm giá trị gốc. |
   - slug: big-decimal-arithmetic-002
     title: divide chính xác và số thập phân vô hạn tuần hoàn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8130,7 +8130,7 @@ menu:
       | Chọn mô hình | Mô tả biểu diễn phân số chính xác khi BigDecimal không chứa được thương vô hạn. |
   - slug: big-decimal-arithmetic-003
     title: divide với scale, RoundingMode hoặc MathContext
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8168,7 +8168,7 @@ menu:
       | Rà hợp đồng | Phát hiện và sửa phép chia dùng scale ngầm gây mất chữ số. |
   - slug: big-decimal-arithmetic-004
     title: divideToIntegralValue, remainder và divideAndRemainder
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8206,7 +8206,7 @@ menu:
       | Kiểm tra invariant | Viết mã xác minh a=q×b+r và trị tuyệt đối phần dư nhỏ hơn trị tuyệt đối của số chia bằng compareTo. |
   - slug: big-decimal-arithmetic-005
     title: pow và sqrt theo precision được yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8244,7 +8244,7 @@ menu:
       | Kiểm soát chữ số | Tính căn với working precision rồi chốt scale kết quả phù hợp. |
   - slug: big-decimal-arithmetic-006
     title: negate, abs, plus, min, max và signum
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -8282,7 +8282,7 @@ menu:
       | Xác thực ngưỡng | Thiết kế giới hạn lower/upper bằng max().min(). |
   - slug: big-decimal-arithmetic-007
     title: setScale và việc trả về đối tượng mới
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -8320,7 +8320,7 @@ menu:
       | Thiết lập chính sách | Áp dụng RoundingMode ở ranh giới chốt giá trị. |
   - slug: big-decimal-arithmetic-008
     title: movePointLeft, movePointRight và scaleByPowerOfTen
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8358,7 +8358,7 @@ menu:
       | Phân biệt thao tác | Nêu được khi nào setScale và movePointRight không thay thế cho nhau. |
   - slug: big-decimal-arithmetic-009
     title: stripTrailingZeros có thể tạo scale âm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8396,7 +8396,7 @@ menu:
       | Kiểm tra tính nguyên | Sử dụng toBigIntegerExact thay vì phán đoán chỉ từ scale == 0. |
   - slug: big-decimal-arithmetic-010
     title: ulp của BigDecimal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8434,7 +8434,7 @@ menu:
       | Kiểm soát sai số | Phân biệt đơn vị chữ số cuối với sai số tính được từ giá trị tham chiếu. |
   - slug: big-decimal-arithmetic-011
     title: Tính nhiều bước và lựa chọn thời điểm làm tròn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8472,7 +8472,7 @@ menu:
       | Đặc tả chính sách | Ghi rõ scale, rounding mode và thời điểm chốt theo từng ranh giới nghiệp vụ. |
   - slug: big-decimal-arithmetic-012
     title: ArithmeticException khi không thể đáp ứng yêu cầu chính xác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8513,7 +8513,7 @@ menu:
   childs:
   - slug: precision-and-rounding-001
     title: MathContext gồm precision và RoundingMode
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8554,7 +8554,7 @@ menu:
       | Thiết kế thời điểm làm tròn | Chọn điểm dùng MathContext và setScale trong ví dụ tính thuế/tổng tiền có quy tắc tường minh. |
   - slug: precision-and-rounding-002
     title: UNLIMITED, DECIMAL32, DECIMAL64 và DECIMAL128
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8595,7 +8595,7 @@ menu:
       | Chọn cấu hình | Chỉ định preset, custom context hoặc setScale với lý do theo số chữ số có nghĩa/scale. |
   - slug: precision-and-rounding-003
     title: Precision bằng 0 không phải scale bằng 0
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8636,7 +8636,7 @@ menu:
       | Kiểm tra bất biến dữ liệu | Dùng UNNECESSARY để phát hiện không thể hạ scale về 0 mà giữ nguyên giá trị. |
   - slug: precision-and-rounding-004
     title: 'UP và DOWN: ra xa hoặc về phía 0'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -8677,7 +8677,7 @@ menu:
       | Phân tích làm tròn nhiều bước | So sánh UP từng khoản và UP tổng cuối bằng ví dụ 1.231+1.231. |
   - slug: precision-and-rounding-005
     title: 'CEILING và FLOOR: hướng về dương hoặc âm vô cực'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8718,7 +8718,7 @@ menu:
       | Thiết kế chia nguyên an toàn | Chọn floorDiv/ceilDiv theo dấu, phân trang và nêu Java-version/zero checks. |
   - slug: precision-and-rounding-006
     title: HALF_UP và HALF_DOWN ở vị trí đúng giữa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8759,7 +8759,7 @@ menu:
       | So sánh chính sách làm tròn | Dùng ví dụ -2.5 giải thích khác biệt HALF_UP, HALF_DOWN, UP và Math.round. |
   - slug: precision-and-rounding-007
     title: HALF_EVEN và lựa chọn chữ số chẵn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8800,7 +8800,7 @@ menu:
       | Vận dụng precision | Tính round(MathContext(4, HALF_EVEN)) trên 12.345 và đối chiếu setScale. |
   - slug: precision-and-rounding-008
     title: UNNECESSARY để yêu cầu kết quả không cần làm tròn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8841,7 +8841,7 @@ menu:
       | Thiết kế ràng buộc | Sử dụng UNNECESSARY để phát hiện mất giá trị, xử lý ArithmeticException đúng biên nghiệp vụ. |
   - slug: precision-and-rounding-009
     title: Đối chiếu các chế độ với cả số dương và số âm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8882,7 +8882,7 @@ menu:
       | Lập bộ test | Chọn dữ liệu dương/âm, đúng giữa và sát điểm giữa theo mode nghiệp vụ. |
   - slug: precision-and-rounding-010
     title: Làm tròn hai lần và khác biệt với làm tròn ở bước cuối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -8923,7 +8923,7 @@ menu:
       | Thiết kế pipeline chính xác | Nêu nơi áp dụng MathContext/setScale, dựng test sát ngưỡng tie và giải thích trade-off. |
   - slug: precision-and-rounding-011
     title: Phân biệt setScale với round(MathContext)
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -8964,7 +8964,7 @@ menu:
       | Chọn API đúng hợp đồng | Lập trình chia theo chữ số có nghĩa và format tiền theo scale, phát hiện double rounding. |
   - slug: precision-and-rounding-012
     title: Không mặc định Math.round tương đương mọi chế độ HALF_UP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9008,7 +9008,7 @@ menu:
   childs:
   - slug: big-decimal-comparison-001
     title: compareTo so sánh giá trị số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9044,7 +9044,7 @@ menu:
       | Phân biệt equals | Giải thích khác biệt với equals và hậu quả trong collection. |
   - slug: big-decimal-comparison-002
     title: equals đồng thời xét giá trị và scale
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9080,7 +9080,7 @@ menu:
       | Kiểm tra hợp đồng hash | Phân tích hợp đồng hashCode và kết quả trong HashMap. |
   - slug: big-decimal-comparison-003
     title: Ví dụ 2.0 và 2.00 theo từng cách so sánh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9116,7 +9116,7 @@ menu:
       | Dự đoán scale kết quả | Dự đoán scale của tổng và tích chính xác. |
   - slug: big-decimal-comparison-004
     title: hashCode và hệ quả trong HashSet hoặc HashMap
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9152,7 +9152,7 @@ menu:
       | Xử lý khóa trùng | Đề xuất quy tắc xử lý trùng và lưu representation gốc khi cần. |
   - slug: big-decimal-comparison-005
     title: Thứ tự tự nhiên không nhất quán với equals
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9188,7 +9188,7 @@ menu:
       | Thiết kế comparator theo scale | Cài comparator có tie-breaker scale và giải thích tính bắc cầu. |
   - slug: big-decimal-comparison-006
     title: Hệ quả khi dùng TreeSet hoặc TreeMap
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9224,7 +9224,7 @@ menu:
       | Chọn khóa có thứ tự | Chọn comparator số rồi scale hoặc khóa nghiệp vụ có ID. |
   - slug: big-decimal-comparison-007
     title: Chính sách chuẩn hóa scale trước khi lưu hoặc so sánh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9260,7 +9260,7 @@ menu:
       | Thiết kế kiểm tra boundary | Thiết kế bước kiểm tra scale/precision, JSON, cache và DB. |
   - slug: big-decimal-comparison-008
     title: Kiểm tra số 0 bằng signum hoặc compareTo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9296,7 +9296,7 @@ menu:
       | Thiết lập tolerance | Phân biệt zero chính xác và tolerance bằng abs/compareTo. |
   - slug: big-decimal-comparison-009
     title: So sánh null và lựa chọn hợp đồng API
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9332,7 +9332,7 @@ menu:
       | Biểu diễn trạng thái unknown | Dùng OptionalInt.empty phân biệt unknown với so sánh bằng. |
   - slug: big-decimal-comparison-010
     title: Không thay đổi equals toàn hệ thống chỉ để giải quyết một phép so sánh cụ thể
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9371,7 +9371,7 @@ menu:
   childs:
   - slug: big-decimal-conversions-001
     title: toString và dạng khoa học khi phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9409,7 +9409,7 @@ menu:
       | Chứng minh round-trip | Thực hiện `new BigDecimal(value.toString())` và so `equals`/`compareTo` với plain text. |
   - slug: big-decimal-conversions-002
     title: toPlainString và bảo toàn cách trình bày mong muốn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9447,7 +9447,7 @@ menu:
       | Bảo vệ round-trip | Nêu rõ trường hợp cần `toString()` hoặc giữ chuỗi gốc thay cho plain text. |
   - slug: big-decimal-conversions-003
     title: toEngineeringString và số mũ theo bội của 3
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9485,7 +9485,7 @@ menu:
       | Giới hạn định dạng | Giải thích trường hợp không có `E`, số 0 đặc biệt và tiền tố đơn vị SI. |
   - slug: big-decimal-conversions-004
     title: intValue, longValue và phần dữ liệu có thể mất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9523,7 +9523,7 @@ menu:
       | Chuyển dữ liệu an toàn | Dùng `intValueExact`/`longValueExact` để phát hiện mất dữ liệu và overflow. |
   - slug: big-decimal-conversions-005
     title: Các phương thức *ValueExact kiểm tra phần lẻ và giới hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9561,7 +9561,7 @@ menu:
       | Xây validation riêng | Thiết kế parseQuantity có kiểm tra null, conversion exact và miền nghiệp vụ. |
   - slug: big-decimal-conversions-006
     title: toBigInteger khác toBigIntegerExact
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9599,7 +9599,7 @@ menu:
       | Xác thực đầu vào nguyên | Viết hàm kiểm tra số lượng nguyên không âm và từ chối phần lẻ. |
   - slug: big-decimal-conversions-007
     title: floatValue, doubleValue và khả năng làm tròn hoặc thành vô cực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9637,7 +9637,7 @@ menu:
       | Chọn ranh giới số thực | Nêu điều kiện khi được phép chuyển sang double và khi phải tiếp tục giữ BigDecimal. |
   - slug: big-decimal-conversions-008
     title: Parse và format BigDecimal theo locale
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9675,7 +9675,7 @@ menu:
       | Thiết kế giao diện an toàn | Tách currency, locale, machine format và trạng thái formatter theo luồng. |
   - slug: big-decimal-conversions-009
     title: Phân biệt giá trị tính toán với scale trình bày
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9713,7 +9713,7 @@ menu:
       | Thiết kế hợp đồng liên tầng | Giải thích khi nào scale cần lưu metadata và khi nào chỉ là quy tắc trình bày. |
   - slug: big-decimal-conversions-010
     title: Thiết kế dạng trao đổi giữ số mà không đi qua double trung gian
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9754,7 +9754,7 @@ menu:
   childs:
   - slug: random-numbers-001
     title: Số giả ngẫu nhiên, seed và yêu cầu tái lập
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9790,7 +9790,7 @@ menu:
       | Kiểm chứng và lựa chọn | Giải thích khi nào cần exact replay, thống kê tương đương hoặc nguồn khó đoán. |
   - slug: random-numbers-002
     title: Random và chuỗi giá trị theo seed
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9826,7 +9826,7 @@ menu:
       | Kiểm chứng và lựa chọn | Phát hiện lỗi seed cố định đặt sai vị trí trong chương trình. |
   - slug: random-numbers-003
     title: Math.random và giới hạn sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -9862,7 +9862,7 @@ menu:
       | Kiểm chứng và lựa chọn | Thiết kế kiểm tra bất biến thay vì hardcode sample không seeded. |
   - slug: random-numbers-004
     title: ThreadLocalRandom khi nhiều luồng sinh số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -9898,7 +9898,7 @@ menu:
       | Kiểm chứng và lựa chọn | Chọn giải pháp seeded hoặc SecureRandom khi thread-local không đáp ứng. |
   - slug: random-numbers-005
     title: SplittableRandom và chia nguồn ngẫu nhiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9934,7 +9934,7 @@ menu:
       | Kiểm chứng và lựa chọn | Phân biệt chia generator với phân vùng giá trị hoặc bảo đảm uniqueness. |
   - slug: random-numbers-006
     title: RandomGenerator và RandomGeneratorFactory từ Java 17
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -9970,7 +9970,7 @@ menu:
       | Kiểm chứng và lựa chọn | Viết dịch vụ nhận RandomGenerator và xử lý khả năng tùy thuật toán. |
   - slug: random-numbers-007
     title: Các khoảng origin, bound và quy tắc cận trên loại trừ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10006,7 +10006,7 @@ menu:
       | Kiểm chứng và lựa chọn | Viết kiểm thử singleton, bound ngược và biên âm/dương. |
   - slug: random-numbers-008
     title: Sinh số nguyên, số thực và phân phối Gaussian
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10042,7 +10042,7 @@ menu:
       | Kiểm chứng và lựa chọn | Kiểm tra giới hạn precision và ý nghĩa của clamp/truncation. |
   - slug: random-numbers-009
     title: Vì sao dùng phép % tùy tiện có thể tạo thiên lệch
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10078,7 +10078,7 @@ menu:
       | Kiểm chứng và lựa chọn | Chọn nextInt(bound) thay phép dư tùy tiện khi cần mẫu đều. |
   - slug: random-numbers-010
     title: SecureRandom cho yêu cầu không thể dự đoán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10114,7 +10114,7 @@ menu:
       | Kiểm chứng và lựa chọn | Phân tích vòng đời token, entropy/provider và bảo vệ bí mật. |
   - slug: random-numbers-011
     title: Chọn thuật toán, seed và cách kiểm thử mà không nhầm với bảo đảm bảo mật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10150,7 +10150,7 @@ menu:
       | Kiểm chứng và lựa chọn | Phân loại test deterministic, property, statistical và integration security. |
   - slug: random-numbers-012
     title: Stream giá trị ngẫu nhiên và giới hạn kích thước
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10189,7 +10189,7 @@ menu:
   childs:
   - slug: numeric-aggregation-001
     title: int[], long[], double[] và các stream chuyên biệt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10228,7 +10228,7 @@ menu:
       | Tổng hợp dữ liệu rỗng | Kiểm tra Optional, count và phân biệt tổng rỗng 0 với trung bình không tồn tại. |
   - slug: numeric-aggregation-002
     title: IntStream, LongStream, DoubleStream và giảm boxing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10267,7 +10267,7 @@ menu:
       | Đánh giá tính phù hợp | Nêu trường hợp có/không nên dùng parallel và cách đo hiệu năng trên workload thực. |
   - slug: numeric-aggregation-003
     title: sum có thể tràn đối với số nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10305,7 +10305,7 @@ menu:
       | Tổng lớn chính xác | Tổng hợp `long[]` bằng `BigInteger` và gọi `longValueExact` khi thu hẹp. |
   - slug: numeric-aggregation-004
     title: average và yêu cầu xử lý tập rỗng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10344,7 +10344,7 @@ menu:
       | Tính trung bình decimal | Chặn mẫu số 0 và chia `BigDecimal` với scale/rounding đã chọn. |
   - slug: numeric-aggregation-005
     title: min, max và các Optional chuyên biệt
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10383,7 +10383,7 @@ menu:
       | Lấy nhiều metric | Dùng `summaryStatistics` một lượt, kiểm tra `count` trước khi công bố cực trị. |
   - slug: numeric-aggregation-006
     title: SummaryStatistics và thu thập nhiều số đo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10422,7 +10422,7 @@ menu:
       | Phân tích parallel collector | Giải thích vì sao không share cùng accumulator mutable giữa các worker. |
   - slug: numeric-aggregation-007
     title: Thứ tự cộng ảnh hưởng tổng dấu phẩy động
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10461,7 +10461,7 @@ menu:
       | Đặt ngưỡng sai số | Chọn absolute/relative tolerance có xử lý near-zero, NaN và Infinity. |
   - slug: numeric-aggregation-008
     title: Reduce song song và yêu cầu tính kết hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10500,7 +10500,7 @@ menu:
       | Quyết định parallel | Chọn sum/collect/reduce phù hợp và nhận biết không bảo đảm bit-exact với double. |
   - slug: numeric-aggregation-009
     title: Tổng BigDecimal và chính sách MathContext
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10539,7 +10539,7 @@ menu:
       | Kiểm chứng reduction | Nêu phản ví dụ associativity của phép `add(mc)` và đề xuất phép gộp chính xác. |
   - slug: numeric-aggregation-010
     title: Không trộn đơn vị, precision hoặc scale không được thống nhất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10581,7 +10581,7 @@ menu:
   childs:
   - slug: concurrent-numbers-001
     title: count++ là nhiều bước, không phải thao tác nguyên tử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10618,7 +10618,7 @@ menu:
       | Chọn thao tác bảo vệ | Sửa lost update bằng monitor cùng khóa hoặc `incrementAndGet()`. |
   - slug: concurrent-numbers-002
     title: volatile không làm phép tăng trở thành nguyên tử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10656,7 +10656,7 @@ menu:
       | Chọn công cụ thích hợp | Viết cờ dừng volatile hoặc bộ đếm atomic theo hợp đồng. |
   - slug: concurrent-numbers-003
     title: AtomicInteger và AtomicLong
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -10694,7 +10694,7 @@ menu:
       | Nhận diện giới hạn | Phát hiện check-then-act, multi-field invariants và overflow. |
   - slug: concurrent-numbers-004
     title: getAndIncrement, incrementAndGet và các phép cập nhật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10732,7 +10732,7 @@ menu:
       | Thiết kế callback an toàn | Viết IntUnaryOperator/IntBinaryOperator thuần và tránh gọi dịch vụ ngoài. |
   - slug: concurrent-numbers-005
     title: Compare-and-set và việc hàm cập nhật có thể bị gọi lại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10770,7 +10770,7 @@ menu:
       | Xây dựng vòng CAS | Viết quy trình đọc, kiểm tra, compareAndSet và retry theo trạng thái mới. |
   - slug: concurrent-numbers-006
     title: LongAdder, DoubleAdder và bài toán thống kê có tranh chấp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10808,7 +10808,7 @@ menu:
       | Đánh giá độ chính xác | Nêu rủi ro snapshot và floating-point rounding khi thống kê. |
   - slug: concurrent-numbers-007
     title: sum của adder không phải snapshot nguyên tử trong lúc đang cập nhật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10846,7 +10846,7 @@ menu:
       | Thiết kế mốc đồng bộ | Đề xuất đợi writer hoặc phối hợp cắt epoch trước khi tổng hợp. |
   - slug: concurrent-numbers-008
     title: BigInteger, BigDecimal bất biến nhưng cập nhật tham chiếu dùng chung vẫn cần phối hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10885,7 +10885,7 @@ menu:
       | Giữ invariant đa trường | Mô hình hóa snapshot immutable cùng chính sách BigDecimal hợp lệ. |
   - slug: concurrent-numbers-009
     title: Atomic không có nghĩa tự phát hiện tràn số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -10923,7 +10923,7 @@ menu:
       | Xác định miền nghiệp vụ | Chọn reject/saturate/widen và kiểm thử biên trong nhiều luồng. |
   - slug: concurrent-numbers-010
     title: Chọn mức đồng bộ theo hợp đồng nhất quán cần có
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -10965,7 +10965,7 @@ menu:
   childs:
   - slug: numeric-data-design-001
     title: Ghi rõ miền giá trị, đơn vị và giới hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11001,7 +11001,7 @@ menu:
       | Kiểm chứng giới hạn | Thiết kế test sát biên, ngoài biên, sai đơn vị và phần dư chuyển đổi. |
   - slug: numeric-data-design-002
     title: Chọn kiểu tính toán trung gian riêng với kiểu lưu trữ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11037,7 +11037,7 @@ menu:
       | Thu hẹp có kiểm soát | Dùng Math.toIntExact và BigDecimal.longValueExact tại ranh giới lưu. |
   - slug: numeric-data-design-003
     title: Số đếm, đại lượng đo và giá trị thập phân có quy tắc làm tròn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11073,7 +11073,7 @@ menu:
       | Áp dụng rounding | Dự đoán kết quả khi lượng tử hóa decimal theo quy tắc của ví dụ. |
   - slug: numeric-data-design-004
     title: Quy ước xử lý null, NaN, vô cực và giá trị thiếu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11109,7 +11109,7 @@ menu:
       | Thiết kế API | Đề xuất cách biểu diễn missing và non-finite trong JSON không tự ép thành 0. |
   - slug: numeric-data-design-005
     title: Kiểm tra đầu vào trước chuyển đổi có thể mất dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11145,7 +11145,7 @@ menu:
       | Xác định điểm mất dữ liệu | Truy dấu overflow trước gán, rounding và thu hẹp trong pipeline. |
   - slug: numeric-data-design-006
     title: Đưa precision, scale và rounding vào hợp đồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11181,7 +11181,7 @@ menu:
       | Bảo vệ schema | Đối chiếu hợp đồng BigDecimal với giới hạn DECIMAL(p,s) và JSON. |
   - slug: numeric-data-design-007
     title: Tránh dùng double làm trung gian cho dữ liệu thập phân chính xác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11217,7 +11217,7 @@ menu:
       | Chuyển đơn vị exact | Dùng movePointRight + longValueExact khi hợp đồng cho phép. |
   - slug: numeric-data-design-008
     title: Tách định dạng hiển thị khỏi tính toán và trao đổi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11253,7 +11253,7 @@ menu:
       | Kiểm thử không mất giá trị | So sánh cùng số qua hai Locale và schema API ổn định. |
   - slug: numeric-data-design-009
     title: Không suy ra quy tắc làm tròn nghiệp vụ chỉ từ kiểu dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11289,7 +11289,7 @@ menu:
       | Kiểm chứng nghiệp vụ | Lập test cho số âm, điểm hòa, phân bổ và tổng sau rounding. |
   - slug: numeric-data-design-010
     title: Giới hạn tài nguyên cho đầu vào BigInteger hoặc BigDecimal rất lớn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11328,7 +11328,7 @@ menu:
   childs:
   - slug: numeric-performance-001
     title: Primitive so với wrapper về cấp phát và bố trí dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11364,7 +11364,7 @@ menu:
       | Chọn cấu trúc | Đề xuất primitive array hoặc wrapper collection cho nhu cầu null, generic và tính toán khối lượng lớn. |
   - slug: numeric-performance-002
     title: Boxing trong collection, stream và vòng lặp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11400,7 +11400,7 @@ menu:
       | Bảo vệ tính đúng | Viết test cho null, giới hạn `range`/`rangeClosed` và tràn tổng `int`. |
   - slug: numeric-performance-003
     title: Chi phí số học BigInteger theo độ dài toán hạng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11436,7 +11436,7 @@ menu:
       | Thiết kế benchmark | Tạo ma trận kích thước cả hai toán hạng, kiểm tra kết quả rồi đo bằng JMH. |
   - slug: numeric-performance-004
     title: Chi phí BigDecimal theo precision và scale
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11472,7 +11472,7 @@ menu:
       | Thiết kế phép đo | Chọn ma trận precision/scale, tách parse/format khỏi phép cộng hoặc chia cần đo. |
   - slug: numeric-performance-005
     title: Tránh tăng precision hoặc scale không cần thiết
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11508,7 +11508,7 @@ menu:
       | Thiết kế ranh giới | Đặt giới hạn scale/precision trước serialize/DB và bảo toàn quy tắc rounding. |
   - slug: numeric-performance-006
     title: Không thay đổi quy tắc chính xác chỉ để rút ngắn thời gian chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11544,7 +11544,7 @@ menu:
       | Đề xuất tối ưu an toàn | Loại parse/format thừa, kiểm soát allocation và đo mà không thay đổi phép tính yêu cầu. |
   - slug: numeric-performance-007
     title: Benchmark cần tránh constant folding và dead-code elimination
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11580,7 +11580,7 @@ menu:
       | Diễn giải kết quả | Phân biệt ns/op trung bình với latency request và kiểm tra kết luận khi tốc độ bất thường. |
   - slug: numeric-performance-008
     title: Đo với miền dữ liệu thực tế và cả tình huống biên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11619,7 +11619,7 @@ menu:
   childs:
   - slug: numeric-testing-and-diagnostics-001
     title: Kiểm tra MIN_VALUE, MAX_VALUE, số 0 và lân cận biên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -11655,7 +11655,7 @@ menu:
       | Chặn dữ liệu đặc biệt | Kiểm thử validator với NaN, Infinity và signed zero. |
   - slug: numeric-testing-and-diagnostics-002
     title: Kiểm tra overflow trước và sau chuyển kiểu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11691,7 +11691,7 @@ menu:
       | Chuyển kiểu chính xác | Dùng toIntExact và intValueExact trước khi trả giá trị nhỏ hơn. |
   - slug: numeric-testing-and-diagnostics-003
     title: Số âm với phép chia, lấy dư và làm tròn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11727,7 +11727,7 @@ menu:
       | Kiểm tra midpoint âm | So Math.round với các RoundingMode tại số âm. |
   - slug: numeric-testing-and-diagnostics-004
     title: NaN, vô cực, signed zero và subnormal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11763,7 +11763,7 @@ menu:
       | Kiểm soát boundary | Viết test underflow và validation cho input/output không hữu hạn. |
   - slug: numeric-testing-and-diagnostics-005
     title: Kiểm tra phép so sánh với sai số phù hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11799,7 +11799,7 @@ menu:
       | So sánh decimal | Dùng BigDecimal.compareTo hoặc hiệu BigDecimal khi nghiệp vụ cần. |
   - slug: numeric-testing-and-diagnostics-006
     title: Kiểm tra BigDecimal cả giá trị và scale khi hợp đồng yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11835,7 +11835,7 @@ menu:
       | Kiểm thử chuẩn hóa | Dùng setScale và kiểm tra trường hợp mất chữ số khi scale giảm. |
   - slug: numeric-testing-and-diagnostics-007
     title: Đối chiếu mọi RoundingMode tại trường hợp đúng giữa
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11871,7 +11871,7 @@ menu:
       | Bảo vệ hợp đồng rounding | Kiểm thử đúng ArithmeticException của UNNECESSARY. |
   - slug: numeric-testing-and-diagnostics-008
     title: Kiểm thử round-trip parse, format và cơ số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11907,7 +11907,7 @@ menu:
       | Phát hiện input lỗi | Thử tiền tố không hợp lệ, Locale sai và hậu tố chưa được parse. |
   - slug: numeric-testing-and-diagnostics-009
     title: Dùng BigInteger hoặc phép tính tham chiếu để phát hiện tràn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -11943,7 +11943,7 @@ menu:
       | Thử checked arithmetic | Kết hợp ca MIN/MAX với test seeded có expected từ oracle. |
   - slug: numeric-testing-and-diagnostics-010
     title: Kiểm thử số ngẫu nhiên bằng seed hoặc nguồn được truyền vào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -11979,7 +11979,7 @@ menu:
       | Ép nhánh xác định | Dùng fake trả 0 và bound-1, xác minh số lần rút. |
   - slug: numeric-testing-and-diagnostics-011
     title: In mẫu bit, kiểu biểu thức và precision để điều tra kết quả bất ngờ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12018,7 +12018,7 @@ menu:
   childs:
   - slug: common-numeric-mistakes-001
     title: Gán kết quả int đã tràn sang long rồi mong khôi phục giá trị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12054,7 +12054,7 @@ menu:
       | Chọn chính sách overflow | Viết trường hợp dùng `Math.*Exact` hoặc `BigInteger` khi miền kết quả không được phép tràn. |
   - slug: common-numeric-mistakes-002
     title: Chia hai int trước khi chuyển sang double
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -12090,7 +12090,7 @@ menu:
       | Chọn semantics của thương | Lập bảng kết quả với chia nguyên, floorDiv, chia double và công thức làm tròn lên số trang. |
   - slug: common-numeric-mistakes-003
     title: Dùng Float.MIN_VALUE hoặc Double.MIN_VALUE như số âm nhỏ nhất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12126,7 +12126,7 @@ menu:
       | Kiểm thử đầu vào đặc biệt | Thiết kế các case rỗng, NaN, Infinity, signed zero và dữ liệu subnormal. |
   - slug: common-numeric-mistakes-004
     title: Dùng == để so sánh hai wrapper
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -12162,7 +12162,7 @@ menu:
       | Kiểm chứng collection/equality | Giải thích kết quả `HashSet` cho wrapper cùng giá trị và case NaN/signed zero. |
   - slug: common-numeric-mistakes-005
     title: Unbox null trong phép toán hoặc toán tử điều kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12198,7 +12198,7 @@ menu:
       | Kiểm thử nhánh và collection | Viết ca true/false, null/non-null cho ternary, map và stream mapToInt. |
   - slug: common-numeric-mistakes-006
     title: So sánh số thực bằng một epsilon tùy tiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12234,7 +12234,7 @@ menu:
       | Bảo vệ hợp đồng comparator | Chứng minh ca không bắc cầu và thiết kế khóa phân bucket hoặc comparator hợp lệ. |
   - slug: common-numeric-mistakes-007
     title: Tạo BigDecimal từ double khi đầu vào cần chính xác thập phân
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12270,7 +12270,7 @@ menu:
       | Kiểm tra dữ liệu decimal | Dùng `setScale` và dữ liệu round-trip để phát hiện đổi scale/precision không mong muốn. |
   - slug: common-numeric-mistakes-008
     title: Chia BigDecimal không chỉ định chính sách cho kết quả vô hạn tuần hoàn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12306,7 +12306,7 @@ menu:
       | Thiết kế phân bổ có số dư | Giải thích chênh lệch khi làm tròn từng phần và đưa ra cách xử lý phần dư. |
   - slug: common-numeric-mistakes-009
     title: Nhầm precision với số chữ số sau dấu thập phân
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12342,7 +12342,7 @@ menu:
       | Kiểm tra hợp đồng lưu trữ | Viết test giá trị cùng precision/scale phù hợp cột DECIMAL(p,s) khi serialize và lưu. |
   - slug: common-numeric-mistakes-010
     title: Dùng phép trừ trong Comparator có thể tràn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12378,7 +12378,7 @@ menu:
       | Kiểm thử hợp đồng sắp thứ tự | Kiểm tra dấu phản đối xứng, thứ tự ba phần tử và hành vi TreeSet tại biên. |
   - slug: common-numeric-mistakes-011
     title: Nhầm parseInt, decode và getInteger
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12414,7 +12414,7 @@ menu:
       | Xử lý lỗi đầu vào | Chọn parseInt theo radix, xác thực cú pháp và báo NumberFormatException đúng ngữ cảnh. |
   - slug: common-numeric-mistakes-012
     title: Định dạng rồi parse lại để thực hiện làm tròn tính toán
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12453,7 +12453,7 @@ menu:
   childs:
   - slug: numeric-practice-001
     title: Viết bảng kiểm chứng kiểu kết quả của các biểu thức số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12494,7 +12494,7 @@ menu:
       | Thiết kế bảng kiểm chứng | Tạo bảng toán hạng, quy tắc, kiểu kết quả, giá trị và cảnh báo overflow/unboxing. |
   - slug: numeric-practice-002
     title: Xây dựng phép tính kích thước có kiểm tra tràn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12535,7 +12535,7 @@ menu:
       | Kiểm thử biên kích thước | Bao phủ 0, âm, Long.MAX_VALUE, alignment 0 và giá trị vượt giới hạn int/long. |
   - slug: numeric-practice-003
     title: Đọc ghi số theo nhiều cơ số và dạng không dấu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12576,7 +12576,7 @@ menu:
       | Kiểm thử giao thức | Đưa các trường hợp sai radix, quá phạm vi, prefix, fixed-width và endian vào test. |
   - slug: numeric-practice-004
     title: Khảo sát sai số của 0.1, tổng lặp và thứ tự cộng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12617,7 +12617,7 @@ menu:
       | Định lượng sai lệch | Tính absolute/relative error và Math.ulp, chọn mô hình decimal exact khi cần. |
   - slug: numeric-practice-005
     title: Xây dựng hàm so sánh gần bằng có hợp đồng rõ ràng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12658,7 +12658,7 @@ menu:
       | Đánh giá tính chất quan hệ | Chứng minh tính đối xứng và phản ví dụ không bắc cầu, chọn equality phù hợp collections. |
   - slug: numeric-practice-006
     title: Tính giai thừa hoặc dãy số lớn bằng BigInteger
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12699,7 +12699,7 @@ menu:
       | Kiểm tra hợp đồng/tài nguyên | Từ chối n âm, chỉ ra giới hạn tài nguyên và không cast qua double để so kết quả. |
   - slug: numeric-practice-007
     title: Thiết kế phép tính thập phân với MathContext và RoundingMode
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12740,7 +12740,7 @@ menu:
       | Đối chiếu hai quy trình | Tính kết quả round từng dòng so với tổng và giải thích nguồn chênh lệch. |
   - slug: numeric-practice-008
     title: So sánh HashSet với TreeSet khi chứa BigDecimal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12781,7 +12781,7 @@ menu:
       | Chuẩn hóa key | Chọn chuẩn hóa theo giá trị hay scale cố định và giải thích ảnh hưởng equals/hashCode. |
   - slug: numeric-practice-009
     title: Parse và format cùng một giá trị theo nhiều locale
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12822,7 +12822,7 @@ menu:
       | Thiết kế biên máy/người | Chọn toPlainString cho trao đổi trung lập, tách formatting UI khỏi giá trị tính toán. |
   - slug: numeric-practice-010
     title: Mô phỏng số ngẫu nhiên có thể tái lập bằng seed
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -12863,7 +12863,7 @@ menu:
       | Thiết kế kiểm thử tái lập | Ghi seed, thuật toán, tham số, thứ tự gọi và chiến lược tách thread. |
   - slug: numeric-practice-011
     title: So sánh bộ đếm thường, atomic và adder
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12904,7 +12904,7 @@ menu:
       | Đánh giá đồng thời | Kiểm total sau join, giới hạn quota, overflow và lập kịch bản benchmark riêng. |
   - slug: numeric-practice-012
     title: Hoàn thiện ví dụ tích hợp cùng bộ kiểm thử dữ liệu biên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -12948,7 +12948,7 @@ menu:
   childs:
   - slug: numeric-reference-001
     title: Bảng kích thước, miền giá trị và hằng của kiểu số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -12986,7 +12986,7 @@ menu:
       | Chọn giới hạn hợp lý | Dự đoán overflow, chuyển đổi mất bit và quyết định khi nào cần BigInteger/BigDecimal. |
   - slug: numeric-reference-002
     title: Bảng widening, narrowing và numeric promotion
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13024,7 +13024,7 @@ menu:
       | Nhận diện ngoại lệ quy tắc | Chứng minh constant assignment, compound assignment, shift và overload bằng ví dụ Java 17. |
   - slug: numeric-reference-003
     title: Bảng chia, lấy dư và làm tròn cho số âm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13062,7 +13062,7 @@ menu:
       | Chọn API theo ứng dụng | Sửa tính bucket thời gian/index âm và phép modulo cho modulus dương. |
   - slug: numeric-reference-004
     title: Bảng NaN, signed zero, equals và compare
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13100,7 +13100,7 @@ menu:
       | Thiết kế comparator đúng | Thay comparator sai bằng `Double.compare` hoặc policy có thứ tự bắc cầu. |
   - slug: numeric-reference-005
     title: Bảng chọn primitive, wrapper, BigInteger hoặc BigDecimal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -13138,7 +13138,7 @@ menu:
       | Chốt conversion ở ranh giới | Áp dụng checked arithmetic và các phương thức exact trước khi lưu JSON/database. |
   - slug: numeric-reference-006
     title: Bảng precision, scale, MathContext và RoundingMode
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -13176,7 +13176,7 @@ menu:
       | Kiểm chứng ảnh hưởng rounding | So sánh tổng làm tròn từng bước và tổng làm tròn một lần, nêu rủi ro double rounding. |
   - slug: numeric-reference-007
     title: Bảng parse, format và chuyển đổi exact
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -13214,7 +13214,7 @@ menu:
       | Áp dụng exact conversion | Thiết kế chuyển long/BigInteger/BigDecimal sang kiểu đích có lỗi khi mất giá trị. |
   - slug: numeric-reference-008
     title: Tra cứu JLS và Javadoc các API số
-    status: WRITTEN
+    status: TRANSLATE
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''

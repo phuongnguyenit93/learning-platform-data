@@ -1,0 +1,518 @@
+menu:
+- level1: Mathematical Foundations Map
+  level2:
+  - What problems does mathematics solve in computer science?
+  - Discrete vs. continuous mathematics and how they connect
+  - Objects, structures, relations, and transformations in mathematical models
+  - Propositions, definitions, hypotheses, theorems, and proofs
+  - Role of logic, sets, counting, and graphs
+  - Role of probability, linear algebra, calculus, and optimization
+  - Distinguishing mathematical models from computer representations
+  - Roadmap from reading notation to proving and modeling
+- level1: Mathematical Language and Notation
+  level2:
+  - Variables, constants, parameters, and domains
+  - Natural, integer, rational, real, and complex number sets
+  - Membership, subset, equality, and equivalence notation
+  - Expressions, equations, inequalities, and domain constraints
+  - Open and closed intervals, absolute value, and distance
+  - Indices, ordered tuples, and indexing conventions
+  - Summation, product notation, and boundary conventions
+  - Necessary, sufficient, and necessary-and-sufficient conditions
+  - Reading statements with multiple hypotheses and constraints
+  - Units, dimensions, and dimensional consistency checks
+- level1: Propositional Logic
+  level2:
+  - Propositions, truth values, and non-propositional statements
+  - Negation, conjunction, disjunction, and exclusive or
+  - Logical implication vs. causal relationships
+  - Biconditional equivalence and if-and-only-if statements
+  - Truth tables and formula evaluation
+  - Tautologies, contradictions, and satisfiability
+  - Logical equivalences and De Morgan's laws
+  - Converse, inverse, and contrapositive
+  - Conjunctive normal form, disjunctive normal form, and conversion
+  - Rules of inference and argument validity
+  - Counterexamples via truth-value assignments
+  - Applying logic to program conditions and specifications
+- level1: Predicate Logic
+  level2:
+  - Predicates, arguments, and domains of discourse
+  - Free variables, bound variables, and quantifier scope
+  - Universal and existential quantifiers
+  - Nested quantifiers and the impact of ordering
+  - Negating quantified statements
+  - Expressing unique existence and cardinality constraints
+  - Translating natural language statements into logical formulas
+  - Quantifier inference rules and usage conditions
+  - Truth in a model vs. universal validity
+  - Reasoning over empty domains and edge cases
+  - Applying predicates to contracts, queries, and data invariants
+- level1: Proof Techniques
+  level2:
+  - Structure of a proof and proof obligations
+  - Direct proofs from definitions and hypotheses
+  - Proof by contrapositive
+  - Proof by contradiction
+  - Proving biconditional equivalence in both directions
+  - Proof by cases
+  - Constructive existence proofs
+  - Non-constructive existence proofs
+  - Uniqueness proofs
+  - Disproving statements with counterexamples
+  - Factoring out lemmas and structuring proof chains
+  - Testing examples vs. general mathematical proofs
+  - Spotting circular reasoning, missing assumptions, and invalid steps
+- level1: Induction and Invariants
+  level2:
+  - Principle of mathematical induction and index sets
+  - Base case, inductive hypothesis, and inductive step
+  - Strong induction and equivalence to weak induction
+  - Well-ordering principle for natural numbers
+  - Structural induction on recursive definitions
+  - Induction on string length and tree size
+  - Multivariable induction and lexicographic order
+  - Invariants and identifying preserved quantities
+  - Loop invariants and correctness proofs
+  - Loop variants and termination arguments
+  - Partial correctness vs. total correctness
+  - Common mistakes in base cases and inductive hypotheses
+- level1: Set Theory
+  level2:
+  - Sets, elements, and set specification notations
+  - Empty set, universal set, subsets, and proper subsets
+  - Union, intersection, set difference, and complement
+  - Symmetric difference and set operations
+  - Set identities and duality with propositional logic
+  - Proving set equality via mutual inclusion
+  - Cartesian products and ordered tuples
+  - Power sets and the collection of all subsets
+  - Indexed families of sets, unions, and intersections
+  - Partitions and pairwise disjoint blocks
+  - Venn diagrams and limits of visual intuition
+  - Modeling data domains and state spaces with sets
+- level1: Relations
+  level2:
+  - Binary relations as sets of ordered pairs
+  - N-ary relations and relational data models
+  - Representing relations with tables, matrices, and directed graphs
+  - Inverse relations and relation composition
+  - Reflexivity, irreflexivity, symmetry, and antisymmetry
+  - Transitivity and how to verify it
+  - Equivalence relations and equivalence classes
+  - Quotient sets and partitions induced by equivalence relations
+  - Reflexive, symmetric, and transitive closures
+  - Reachability relations in state-transition systems
+  - Congruence relations compatible with operations
+  - Modeling dependencies, connectivity, and access control
+- level1: Functions
+  level2:
+  - Functions, domain, codomain, and image
+  - Total functions and partial functions
+  - Unary, multivariable, and structured-output functions
+  - Injections, surjections, and bijections
+  - Function composition and well-definedness
+  - Identity functions and inverse functions
+  - Images and preimages of subsets
+  - Domain restriction, function extension, and codomain changes
+  - Monotonic functions and order preservation
+  - Floor, ceiling, and integer division in discrete problems
+  - Specifying data transformations mathematically as functions
+  - Distinguishing a mathematical function from an algorithm computing it
+- level1: Cardinality and Infinity
+  level2:
+  - Cardinality of finite sets and element counting
+  - Comparing cardinalities via injections and bijections
+  - Countably infinite sets and constructing enumerations
+  - Countability of integers and rational numbers
+  - Countable unions, finite products, and countability preservation
+  - Uncountable sets and Cantor's diagonal argument
+  - Cardinality of power sets and Cantor's theorem
+  - Pigeonhole principle viewed through set cardinalities
+  - Infinity vs. arbitrarily large finite sets
+  - Limits of encoding objects as finite strings
+- level1: Orders and Lattices
+  level2:
+  - Partial orders and total orders
+  - Strict orders and non-strict orders
+  - Partially ordered sets (posets) and Hasse diagrams
+  - Chains, antichains, and incomparable elements
+  - Minimal, maximal, least, and greatest elements
+  - Upper bounds, lower bounds, supremum, and infimum
+  - Lattices, joins, and meets
+  - Complete lattices and set-theoretic examples
+  - Monotone maps between ordered sets
+  - Fixed points and iterative convergence to steady states
+  - Dependency orders and linear extensions
+- level1: Number Theory and Modular Arithmetic
+  level2:
+  - Divisibility, divisors, and multiples
+  - Division algorithm and negative-number conventions
+  - Primes, composites, and prime factorization
+  - Greatest common divisor and least common multiple
+  - Bezout's identity and integer linear combinations
+  - Coprime integers and divisibility consequences
+  - Linear Diophantine equations
+  - Congruence relations and residue classes
+  - Modular addition, subtraction, multiplication, and exponentiation
+  - Modular inverses and existence conditions
+  - Systems of congruences and the Chinese Remainder Theorem
+  - Fermat's little theorem, Euler's theorem, and hypotheses
+  - Positional base representations and base conversion
+  - Applying modular arithmetic to cycles, checksums, and hashing
+- level1: Algebraic Structures
+  level2:
+  - Binary operations, closure, and fundamental properties
+  - Semigroups, monoids, and identity elements
+  - Groups, inverses, and standard examples
+  - Abelian groups and additive notation
+  - Subgroups, cyclic subgroups, and element order
+  - Rings, integral domains, and fields
+  - Finite fields and field arithmetic
+  - Polynomials, polynomial division, and roots
+  - Homomorphisms, isomorphisms, and structure preservation
+  - Product structures and combining algebraic systems
+  - Associativity, identity elements, and operation folding
+  - Applications of algebraic structures in coding and computation
+- level1: Boolean Algebra
+  level2:
+  - Boolean values and algebraic axioms
+  - AND, OR, NOT, and the duality principle
+  - Boolean identities and expression simplification
+  - Boolean functions and truth tables
+  - Minterms, maxterms, and canonical normal forms
+  - Functional completeness of operator sets
+  - Correspondence between Boolean expressions and logic gates
+  - Karnaugh maps and Boolean minimization
+  - Unifying sets, propositional logic, and Boolean algebra
+  - Applications to conditionals, bitmasks, and digital circuits
+- level1: Sequences and Summations
+  level2:
+  - Finite sequences, infinite sequences, and indexing
+  - Closed-form formulas and recurrence rules for sequences
+  - Arithmetic progressions and arithmetic series sums
+  - Geometric progressions and finite geometric sums
+  - Sums of integer powers and common summation identities
+  - Harmonic sums and bounding techniques
+  - Telescoping sums and term cancellation
+  - Index shifting and summation range transformations
+  - Double sums and swapping summation order
+  - Finite products, factorials, and binomial coefficients
+  - Basic inequalities and bounding summations
+  - Verifying formulas via edge cases and induction
+- level1: Growth of Functions
+  level2:
+  - Exponents, exponential functions, and logarithms
+  - Logarithm laws and change of base
+  - Comparing constant, logarithmic, polynomial, and exponential growth
+  - Asymptotic upper bounds with Big-O notation
+  - Asymptotic lower bounds with Big-Omega notation
+  - Asymptotic tight bounds with Big-Theta notation
+  - Strict asymptotic growth with little-o and little-omega
+  - Asymptotic manipulation rules and hidden constants
+  - Approximating factorials with Stirling's formula
+  - Exact values vs. approximations vs. asymptotic bounds
+  - Proving bounds from definitions rather than sample points
+- level1: Recursion and Recurrence Relations
+  level2:
+  - Recursive definitions and well-foundedness conditions
+  - Recurrence relations, initial conditions, and solutions
+  - Solving recurrences by iterative substitution
+  - Guess-and-verify solutions using induction
+  - Homogeneous linear recurrences with constant coefficients
+  - Characteristic equations and distinct roots
+  - Repeated characteristic roots and solution forms
+  - Non-homogeneous linear recurrences
+  - Systems of recurrences and matrix representations
+  - Divide-and-conquer recurrences and term interpretation
+  - Upper bounds, lower bounds, and comparing recurrence solutions
+  - Modeling discrete processes with difference equations
+- level1: Counting Principles
+  level2:
+  - Defining the counted objects and validity constraints
+  - Sum rule and disjoint cases
+  - Product rule and sequential choices
+  - Complementary counting to avoid complex direct counts
+  - Permutations, k-permutations, and combinations
+  - Selections with and without repetition
+  - Ordered vs. unordered counting
+  - Permutations of multisets
+  - Distributing distinguishable objects into distinguishable bins
+  - Stars and bars for non-negative integer solutions
+  - Pigeonhole principle and its generalized form
+  - Double counting and bijective proofs
+  - Diagnosing undercounting, overcounting, and invalid symmetry division
+- level1: Advanced Combinatorics
+  level2:
+  - Inclusion-exclusion principle for multiple sets
+  - Binomial theorem and binomial coefficients
+  - Pascal's triangle and combinatorial identities
+  - Multinomial theorem and multinomial coefficients
+  - Integer partitions and set partitions
+  - Stirling numbers and grouping elements
+  - Bell numbers and total set partitions
+  - Catalan numbers and Catalan structures
+  - Orbit counting and the role of symmetry
+  - Burnside's lemma for counting equivalence classes
+  - Deriving recurrences from combinatorial structure
+- level1: Generating Functions
+  level2:
+  - Formal power series and coefficient extraction
+  - Ordinary generating functions of sequences
+  - Index shifting and multiplying by powers
+  - Adding and multiplying generating functions to combine counts
+  - Convolution and coefficients of products
+  - Extracting coefficients from standard expansions
+  - Solving recurrence relations with generating functions
+  - Modeling selections with repetition via product generating functions
+  - Exponential generating functions for labeled objects
+  - Formal manipulation vs. analytic convergence
+- level1: Graph Theory
+  level2:
+  - Vertices, edges, and modeling relationships as graphs
+  - Undirected, directed, and weighted graphs
+  - Simple graphs, multigraphs, and self-loops
+  - Vertex degree, in-degree, out-degree, and the handshaking lemma
+  - Subgraphs, induced subgraphs, and complement graphs
+  - Graph isomorphism and preserved invariants
+  - Walks, trails, paths, and cycles
+  - Connectivity and connected components
+  - Bipartite graphs and mathematical characterizations
+  - Complete graphs, regular graphs, and standard graph families
+  - Adjacency matrices, incidence matrices, and relational interpretation
+  - Planar graphs and Euler's formula
+  - Vertex coloring, edge coloring, and conflict modeling
+  - Modeling real-world problems with the right graph abstraction
+- level1: Trees
+  level2:
+  - Trees, forests, and equivalent characterizations
+  - Relationship between vertices, edges, and connectivity
+  - Uniqueness of paths in a tree
+  - Rooted trees, ancestor relations, and descendant relations
+  - Depth, height, leaves, and internal nodes
+  - Ordered trees vs. unordered trees
+  - Binary trees, m-ary trees, and node-count bounds
+  - Spanning trees and their relationship to the underlying graph
+  - Counting trees and combinatorial problems on trees
+  - Proving tree properties via structural induction
+  - Hierarchies, decision trees, and expression trees
+- level1: Paths and Networks
+  level2:
+  - Shortest paths and edge-weight assumptions
+  - Graph distance and metric properties
+  - Eulerian trails, Eulerian circuits, and existence conditions
+  - Hamiltonian paths, cycles, and differences from Eulerian graphs
+  - Directed acyclic graphs and topological ordering
+  - Articulation points, bridges, and network resilience
+  - Cuts, k-connectivity, and disjoint paths
+  - Menger's theorem linking disjoint paths and cuts
+  - Flow networks, capacities, and flow conservation
+  - Max-flow min-cut theorem
+  - Bipartite matching and Hall's marriage condition
+  - Vertex covers, matchings, and min-max duality
+- level1: Probability Fundamentals
+  level2:
+  - Random experiments, sample spaces, and events
+  - Event operations and correspondence with set operations
+  - Probability axioms and basic corollaries
+  - Finite uniform probability spaces and counting
+  - Probability of unions, intersections, and complements
+  - Conditional probability and conditioning requirements
+  - Multiplication rule and chain rule of probability
+  - Law of total probability
+  - Bayes' theorem and the effect of base rates
+  - Pairwise vs. mutual independence of events
+  - Independence vs. mutual exclusivity
+  - Union bound and bounding multiple events
+  - Building probability models from explicit assumptions
+- level1: Random Variables
+  level2:
+  - Random variables as functions from sample outcomes to values
+  - Discrete random variables and probability mass functions
+  - Continuous random variables and probability density functions
+  - Cumulative distribution functions and properties
+  - Joint distributions of multiple random variables
+  - Marginal and conditional distributions
+  - Independence of random variables
+  - Indicator random variables and counting events
+  - Functions of random variables and derived distributions
+  - Linear transformations and rescaling
+  - Random vectors and relationships between components
+- level1: Probability Distributions
+  level2:
+  - Bernoulli distribution and binary trials
+  - Binomial distribution and success counts
+  - Geometric distribution and trials until first success
+  - Negative binomial distribution and counting conventions
+  - Hypergeometric distribution and sampling without replacement
+  - Poisson distribution and event-count modeling
+  - Discrete and continuous uniform distributions
+  - Exponential distribution and waiting times
+  - Normal distribution and standardization
+  - Multinomial distribution and multi-category outcomes
+  - Beta and gamma distributions in probability modeling
+  - Approximations between distributions and validity conditions
+  - Selecting distributions from data-generating mechanisms
+- level1: Expectation and Convergence
+  level2:
+  - Expectation in discrete and continuous cases
+  - Linearity of expectation
+  - Conditional expectation and the law of total expectation
+  - Variance, standard deviation, and linear transformations
+  - Covariance, correlation, and dependence
+  - Variance of sums and the role of independence
+  - Moments and probability generating functions
+  - Moment generating functions and bounding probabilities
+  - Markov's inequality and expectation-based bounds
+  - Chebyshev's inequality and variance-based bounds
+  - Chernoff bounds and concentration of measure
+  - Law of large numbers and sample-mean behavior
+  - Central limit theorem and applicability conditions
+  - Almost sure, in-probability, and in-distribution convergence
+  - Applying expectation to trial counts and waiting times
+- level1: Statistics and Inference
+  level2:
+  - Populations, samples, and data collection mechanisms
+  - Parameters, statistics, and sampling distributions
+  - Mean, median, quantiles, and dispersion measures
+  - Point estimation, bias, and consistency
+  - Standard error vs. standard deviation
+  - Confidence intervals and proper interpretation
+  - Null hypotheses, alternative hypotheses, and test statistics
+  - p-values, significance levels, and inferential limits
+  - Type I errors, Type II errors, and statistical power
+  - Sample size, effect size, and practical significance
+  - Maximum likelihood estimation and Bayesian inference
+  - Bootstrapping, resampling, and uncertainty quantification
+  - Correlation, regression, and limits of causal inference
+  - Selection bias, multiple testing, and reproducibility
+- level1: Information Theory
+  level2:
+  - Self-information and surprise of an outcome
+  - Entropy and uncertainty of a distribution
+  - Joint entropy, conditional entropy, and chain rule
+  - Mutual information and statistical dependence
+  - KL divergence and finiteness conditions
+  - Cross-entropy and distributional mismatch
+  - Binary codes, codeword lengths, and unique decodability
+  - Prefix-free codes and Kraft's inequality
+  - Lossless compression limits and expected code length
+  - Hamming distance and error detection and correction
+  - Connections among information, probability, and representation
+- level1: Vectors and Vector Spaces
+  level2:
+  - Scalars, vectors, and coordinate representations
+  - Vector addition and scalar multiplication
+  - Vector spaces and defining axioms
+  - Subspaces and subspace tests
+  - Linear combinations and span
+  - Linear independence and linear dependence
+  - Bases, basis coordinates, and dimension
+  - Linear transformations and linearity preservation
+  - Kernel, image, and the rank-nullity theorem
+  - Inner products, vector norms, and angles
+  - Vector norms, metrics, and standard p-norms
+  - Orthogonality, orthonormality, and projections
+- level1: Matrices and Linear Systems
+  level2:
+  - Matrices, dimensions, and special matrix types
+  - Addition, multiplication, transposition, and matrix algebra
+  - Matrix representations of linear transformations
+  - Composition of linear maps and matrix multiplication
+  - Systems of linear equations and augmented matrices
+  - Elementary row operations, echelon form, and Gaussian elimination
+  - Consistency, no-solution, and unique-solution conditions
+  - Matrix rank and solution-set structure
+  - Invertible matrices and solving linear systems
+  - Determinants and volume scaling
+  - Change of basis and similarity transformations
+  - Sparse matrices, block matrices, and structural properties
+- level1: Eigenvalues and Matrix Decompositions
+  level2:
+  - Eigenvalues, eigenvectors, and characteristic equations
+  - Eigenspaces and algebraic vs. geometric multiplicity
+  - Diagonalization conditions and eigenbases
+  - Symmetric matrices and the spectral theorem
+  - Positive definite matrices and quadratic forms
+  - LU decomposition and solving multiple right-hand sides
+  - QR decomposition and orthonormal bases
+  - Singular Value Decomposition (SVD)
+  - Low-rank matrix approximation
+  - Least squares problems and orthogonal residuals
+  - Spectral methods and matrix powers in iterative processes
+- level1: Single-Variable Calculus
+  level2:
+  - Real-valued functions, domains, and graphs
+  - Limits of functions and sequences
+  - Continuity and properties on closed intervals
+  - Derivatives and local rates of change
+  - Differentiation rules and the chain rule
+  - Mean value theorem and its hypotheses
+  - Monotonicity, extrema, and curve analysis
+  - Taylor expansions and approximation remainders
+  - Antiderivatives and definite integrals
+  - Fundamental theorem of calculus
+  - Improper integrals and convergence criteria
+  - Infinite series and basic convergence tests
+  - Power series and radius of convergence
+  - Integral bounds for summations in growth analysis
+- level1: Multivariable Calculus
+  level2:
+  - Multivariable functions and input spaces
+  - Multivariable limits, continuity, and approach paths
+  - Partial derivatives and coordinate-wise variation
+  - Gradients and direction of steepest ascent
+  - Directional derivatives and unit-vector normalization
+  - Total differentiability and linear approximation
+  - Jacobian matrices for vector-valued functions
+  - Multivariable chain rule
+  - Hessian matrices and curvature information
+  - Critical points, extrema, and saddle points
+  - Multiple integrals and change of variables
+  - Multivariable Taylor expansion and local approximation
+- level1: Optimization
+  level2:
+  - Decision variables, objective functions, and feasible regions
+  - Constrained vs. unconstrained optimization problems
+  - Local minima, global minima, and solution existence
+  - Convex sets, convex combinations, and convex functions
+  - First-order and second-order optimality conditions
+  - Why convexity guarantees global optimality
+  - Lagrange multipliers for equality constraints
+  - KKT conditions and constraint qualifications
+  - Linear programming and polyhedral geometry
+  - Duality and bounds on optimal values
+  - Gradient descent, step-size selection, and stopping criteria
+  - Newton's method and second-order curvature
+  - Regularization and balancing fit vs. stability
+  - Discrete optimization modeling and limits of continuous relaxation
+- level1: Numerical Computation
+  level2:
+  - Exact mathematical problems vs. numerical approximations
+  - Absolute error, relative error, and significant digits
+  - Floating-point representation and precision limits
+  - Rounding, loss of significance, and catastrophic cancellation
+  - Input, discretization, and roundoff errors
+  - Problem sensitivity and condition numbers
+  - Numerical stability and error propagation
+  - Root finding and residual-based convergence checks
+  - Solving linear systems in finite-precision arithmetic
+  - Interpolation and function approximation
+  - Numerical integration and step-size vs. error trade-offs
+  - Monte Carlo methods and estimator uncertainty
+  - Checking convergence, accuracy, and reproducibility
+- level1: Modeling and Practice
+  level2:
+  - From real-world problems to variables, domains, and assumptions
+  - Choosing set, relation, function, or graph models
+  - Writing logical specifications and finding counterexamples
+  - Proving properties using induction and invariants
+  - Counting configurations via multiple methods for cross-checking
+  - Formulating and solving recurrences for discrete processes
+  - Building probability models and testing independence assumptions
+  - Analyzing data with estimates and uncertainty bounds
+  - Representing transformations with vectors and matrices
+  - Selecting calculus or optimization tools for a model
+  - Cross-checking exact solutions, numerical methods, and simulations
+  - Checking edge cases, units, and sensitivity
+  - Presenting arguments with explicit scope and assumptions

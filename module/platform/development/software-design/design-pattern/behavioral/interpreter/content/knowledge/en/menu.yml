@@ -1,0 +1,297 @@
+menu:
+- level1: Overview
+  level2:
+  - Intent of the Interpreter Pattern and Interpreting a Small Language
+  - Position of Interpreter Among GoF Behavioral Design Patterns
+  - From Input Strings to Tokens, Expression Trees, and Evaluation Results
+  - Distinguishing Grammar, Lexer, Parser, AST, and Evaluator
+  - Relationship Between Grammar Rules and Expression Classes
+  - Benefits of Representing Rules with Composable Objects
+  - Cost of Building and Maintaining a Domain-Specific Language
+  - When to Use Interpreter and Signals to Choose Alternatives
+- level1: Roles and Collaborations
+  level2:
+  - '`AbstractExpression` and the Expression Evaluation Contract in Java'
+  - '`TerminalExpression` and Evaluating Elements Without Child Expressions'
+  - '`NonterminalExpression` and Combining Child Expressions'
+  - '`Context` and Shared Data Within a Single Evaluation'
+  - '`Client` Responsibilities for Creating, Parsing, and Reusing Expression Trees'
+  - Collaboration Flow Across Client, Parser, AST, Context, and Evaluator
+  - Mapping the GoF Class Diagram to a Minimal Java Model
+  - Separating Syntactic Parsing from Semantic Execution
+- level1: Language Scope
+  level2:
+  - Identifying Rule Authors, Operators, and Result Consumers
+  - Choosing the Problem Domain and Limiting DSL Capabilities
+  - Designing Business-Friendly Syntax with Deterministic Semantics
+  - Defining Supported Variables, Operators, Functions, and Result Types
+  - Choosing Pure Expressions and Specifying Allowed Side Effects
+  - Defining Behavior for Missing Data, `null` Values, and Invalid Input
+  - Establishing Language Compatibility and Versioning Requirements
+  - Building Valid, Invalid, and Edge-Case Examples Before Implementation
+- level1: Grammar Design
+  level2:
+  - Representing Grammars with BNF and EBNF
+  - Start Symbols, Terminals, Nonterminals, and Production Rules
+  - Grammar for Literals, Variables, Function Calls, and Parenthesized Expressions
+  - Operator Precedence and Associativity
+  - Stratifying Grammar for Unary, Multiplicative, Additive, and Comparison Operators
+  - Stratifying Grammar for NOT, AND, and OR
+  - Detecting Ambiguous Grammars via Strings with Multiple Parse Trees
+  - Eliminating Left Recursion and Left Factoring for Recursive Descent
+  - Aligning Grammar with Semantic Specifications and Acceptance Examples
+- level1: Lexical Analysis
+  level2:
+  - Designing `TokenType`, `Token`, and Source Locations in Java
+  - Recognizing Numbers, Strings, Identifiers, Keywords, and Delimiters
+  - Handling Whitespace, Comments, and End-of-Input Markers
+  - Multi-Character Operator Recognition and Longest-Match Rules
+  - Distinguishing Unary Minus Syntax from Numeric Literals
+  - String Escapes, Unicode, and Case-Sensitivity Policies
+  - Reporting Errors on Unknown Characters or Unterminated Strings
+  - Enforcing Limits on Source Length, Literals, and Token Counts
+- level1: AST Modeling
+  level2:
+  - Distinguishing Concrete Parse Trees from Abstract Syntax Trees
+  - Designing `Literal`, `Variable`, `Unary`, `Binary`, and `FunctionCall` Nodes
+  - Representing Operators with Enums and Modeling Node Relationships
+  - Using `interface`, `class`, `record`, or `sealed` Types by Java Version
+  - Designing Immutable ASTs and Enforcing Invariants in Constructors
+  - Storing Source Positions to Link Runtime Errors to Original Expressions
+  - Constructing Trees Manually to Validate the Model Before Writing a Parser
+  - Traversing, Pretty-Printing, and Formatting Expressions with Proper Parentheses
+  - Validating Tree Depth, Node Count, and Structural Validity Before Evaluation
+- level1: Terminal Expressions
+  level2:
+  - '`LiteralExpression` for Numbers, Strings, and Boolean Values'
+  - '`VariableExpression` and Name Lookup Mechanisms in Context'
+  - '`ConstantExpression` and Language-Permitted Constants'
+  - Defining Return Types for Each Terminal Kind
+  - Handling Undeclared Variables and Missing Values
+  - Distinguishing Grammar Terminals from AST Leaf Nodes
+  - Unit Testing Terminals in Isolation with Minimal Contexts and Boundary Data
+  - Preventing Leaf Nodes from Directly Accessing Databases or External Services
+- level1: Nonterminal Expressions
+  level2:
+  - '`UnaryExpression` for Sign Negation and Logical Negation'
+  - '`BinaryExpression` for Arithmetic, Comparison, and Logical Combination'
+  - Conditional Expressions and Selected Evaluation Branches
+  - Function Calls with Argument Lists and Parameter Count Validation
+  - Evaluation Order of Child Expressions and Its Effect on Results
+  - Short-Circuit Evaluation for AND, OR, and Conditional Expressions
+  - Aggregating Child Results and Propagating Errors to Parent Expressions
+  - Keeping Expression Classes Focused on a Single Semantic Responsibility
+- level1: Evaluation Context
+  level2:
+  - Designing `EvaluationContext` and Controlled Variable Access Interfaces
+  - Separating Variable Namespaces, Runtime Data, and Execution Configuration
+  - Variable Scope, Name Shadowing, and Identifier Resolution Rules
+  - Freezing Input Data for Consistent Single-Run Evaluation
+  - Passing Clocks, Time Zones, and Locales Explicitly
+  - Registering Functions via Allowlists and Clear Contracts
+  - Separating Business Data from Resource Counters and Diagnostic State
+  - Avoiding Global Context, Hidden State, and Hard-to-Test Dependencies
+- level1: Types and Semantics
+  level2:
+  - Choosing Value Models for Booleans, Numbers, Strings, Dates, and Missing Values
+  - Distinguishing Syntax Errors, Name Resolution Errors, Type Errors, and Evaluation Errors
+  - Pre-Execution Type Checking and Dynamic Checks Where Needed
+  - Defining Explicit Casts, Implicit Coercions, and Forbidden Operations
+  - Equality Comparison, Ordering Semantics, and Type Compatibility
+  - Designing Two-Valued or Three-Valued Logic When Data May Be Missing
+  - Defining Numeric Precision, Rounding, Overflow, and Division by Zero
+  - Return Types, Purity, and Determinism of Extension Functions
+  - Separating Evaluation Outcomes into Success, Error, and Unknown States When Needed
+- level1: Handcrafted Parsers
+  level2:
+  - Building Recursive Descent Parsers from Grammar Precedence Levels
+  - Managing Token Cursors, Lookahead, and `match`, `consume`, and `expect` Operations
+  - Parsing Literals, Identifiers, Parentheses, and Function Calls
+  - Parsing Unary Operators and Binary Operator Chains
+  - Constructing the AST Directly During Parsing
+  - Preserving Left or Right Associativity According to Specification
+  - Requiring Full Input Consumption and Rejecting Trailing Tokens
+  - Setting Recursion Limits and Reporting Errors with Source Locations
+  - Testing Parsers Using Expected Tree Structures and Error Cases
+- level1: Parsing Strategies
+  level2:
+  - Comparing Recursive Descent, Pratt Parsing, and Shunting-Yard
+  - Using Pratt Parsing for Many Operators with Distinct Binding Powers
+  - Using Shunting-Yard to Convert Infix Expressions to Postfix
+  - When a Grammar Is Complex Enough to Consider Parser Generators
+  - Role of ANTLR in Generating Lexers, Parsers, and Converting Parse Trees to ASTs
+  - Decoupling Domain Models from Tool-Generated Types
+  - Balancing Grammar Extensibility, Error Quality, and Dependency Cost
+  - Choosing Error Recovery for Editors vs. Strict Rejection at Runtime
+- level1: Java Evaluator
+  level2:
+  - Building `parse`, `validate`, and `evaluate` APIs with Separate Contracts
+  - Implementing `interpret` on Nodes vs. Separating the Evaluator from the AST
+  - Choosing Structured Return Types Over `Object` and Scattered Casts
+  - Implementing Evaluation for Literals, Variables, Operators, and Function Calls
+  - Ensuring Lazy Evaluation for Operators Requiring Short-Circuiting
+  - Propagating Context, Source Locations, and Errors Through Evaluation Steps
+  - Keeping ASTs Reusable Across Multiple Input Datasets
+  - Using Iterative Stack Traversal When Deep Trees Exceed Recursion Limits
+  - Packaging the Evaluator as an Independent Component for Application Integration
+- level1: Arithmetic Expressions
+  level2:
+  - Building Grammar and AST for Addition, Subtraction, Multiplication, Division, and Parentheses
+  - Tracing Step-by-Step Evaluation to Illustrate Operator Precedence
+  - Adding Numeric Variables and Functions with Arity Validation
+  - Choosing `BigDecimal` for Currency Examples and Explicit Rounding Modes
+  - Defining Rules for Division, Negative Values, and Extremely Large Numbers
+  - Distinguishing Numeric Value Comparison from Representation or Scale Comparison
+  - Applying Constant Folding to Pure Constant Subtrees
+  - Verifying Results Against Typical Inputs and Edge Cases
+- level1: Logic and Conditions
+  level2:
+  - Building AND, OR, NOT, and Comparison Operator Expressions
+  - Designing Predicates for Customer, Order, and Transaction Data
+  - Nested Conditional Expressions and the Impact of Parentheses
+  - Short-Circuiting to Avoid Evaluating Unnecessary or Invalid Branches
+  - Rules for `contains`, `in`, and Bounded Value Set Checks
+  - Semantics for Empty Strings, `null`, Missing Attributes, and Type Mismatches
+  - Comparing Date-Time Values with Context-Provided Time Zones and Clocks
+  - Explaining Why a Condition Evaluated to True or False via Evaluation Traces
+  - Testing Truth Tables and Branches That Must Never Execute
+- level1: Business DSLs
+  level2:
+  - Translating Business Descriptions into Vocabulary, Grammar, and Semantic Rules
+  - Designing a Promotion DSL Based on Order Value and Customer Segments
+  - Designing an Object-Filtering DSL Over Permitted Attributes
+  - Defining Priority and Conflict Policies When Multiple Rules Match
+  - Evaluating Multiple Rules Independently and Aggregating Explainable Results
+  - Preparing Business Data Before Running the Evaluator to Avoid I/O in the Tree
+  - Separating Decision Computation from Executing Business Actions
+  - Identifying, Storing, and Versioning Rule Sets
+  - Building Input, Output, and Explanation Examples for Rule Authors
+- level1: Errors and Diagnostics
+  level2:
+  - Building an Error Taxonomy for Lexer, Parser, Validation, and Evaluator
+  - Reporting Expected vs. Actual Tokens with Line and Column Positions
+  - Pinpointing Undeclared Variables, Unknown Functions, and Invalid Arguments
+  - Attaching Source Snippets and Paths to Faulting AST Nodes
+  - Choosing Fail-Fast vs. Multi-Error Collection at Each Stage
+  - Distinguishing Rules Evaluating to `false` from Un-evaluatable Rules
+  - Designing Stable Error Codes and Clear User-Facing Messages
+  - Redacting Sensitive Data in Errors, Logs, and Diagnostic Output
+- level1: Execution Safety
+  level2:
+  - Defining Trust Boundaries When Users Supply Expressions
+  - Allowing Only Registered Operators, Functions, and Attributes
+  - Blocking Access to Reflection, Java Classes, Filesystem, Network, and OS Commands
+  - Limiting Source Size, Token Count, Node Count, and AST Depth
+  - Enforcing Evaluation Step Budgets, Timeouts, and Output Size Limits
+  - Designing Cooperative Cancellation and Understanding Timeout Limits on Non-Cooperative Code
+  - Isolating Untrusted Extensions Out-of-Process
+  - Controlling Regular Expressions, Large Collections, and Expensive Functions
+  - Isolating Contexts, Data Access Permissions, and Caches Across Tenants
+  - Rejecting Invalid Rules Explicitly and Avoiding Evaluating Strings as Java Code
+- level1: Performance
+  level2:
+  - Profiling Tokenization, Parsing, Validation, and Evaluation Costs Separately
+  - Analyzing Complexity by Node Count and Per-Operator Cost
+  - Parsing Once, Validating Once, and Evaluating Repeatedly with New Contexts
+  - Designing Bounded AST Caches and Eviction Policies
+  - Building Cache Keys from Source, Grammar Version, Configuration, and Access Scope
+  - Constant Folding and Tree Simplification While Preserving Semantics and Short-Circuiting
+  - Conditional Memoization and Risks with Context Dependencies or Side-Effecting Functions
+  - Benchmarking with JMH Using Warmups and Stage-by-Stage Isolation
+  - Identifying Thresholds to Consider Bytecode Generation, Expression Libraries, or Alternatives
+- level1: Concurrency and Resources
+  level2:
+  - Sharing Immutable ASTs Across Concurrent Evaluation Threads
+  - Creating Dedicated `EvaluationContext` Instances per Request and User
+  - Verifying Thread Safety of Function Registries and Extension Components
+  - Synchronizing Caches and Preventing Duplicate AST Construction Under High Load
+  - Managing Memory for ASTs, Context Data, and Evaluation Traces
+  - Propagating Deadlines and Cancellation Signals Throughout Execution
+  - Batch Evaluation with Concurrency Limits and Backpressure Mechanisms
+  - Testing Concurrent Execution, Task Cancellation, and Post-Error State Cleanup
+- level1: Language Evolution
+  level2:
+  - Workflow for Adding Operators from Grammar to AST, Evaluator, and Tests
+  - Workflow for Adding Functions with Type Signatures, Resource Limits, and Docs
+  - Extending Data Types and Verifying Compatibility with Existing Operators
+  - Evaluating Class Explosion Costs as Grammar Rules Grow
+  - Weighing Adding New Node Types vs. Adding New Tree Operations
+  - Managing Grammar Versions and Semantics of Stored Rules
+  - Migrating Legacy Rules and Detecting Unintended Behavioral Changes
+  - Designing Controlled Extension APIs Instead of Allowing Arbitrary Code Execution
+  - Enforcing Scope Boundaries so a DSL Does Not Become a General-Purpose Language
+- level1: Combining Design Patterns
+  level2:
+  - Composite for Expression Tree Structure
+  - Visitor for Evaluation, Type Checking, Pretty-Printing, and AST Optimization
+  - Strategy for Selecting Evaluation Policies or Operator Handling Strategies
+  - Factory and Builder for Constructing Valid Nodes
+  - Flyweight for Shared Immutable Data When Benefits Are Measured
+  - Specification for Composable Business Conditions
+  - Chain of Responsibility for Ordered Rule Pipelines with Stop Policies
+  - Preserving Responsibility Boundaries When Combining Multiple Patterns
+- level1: Comparing Alternatives
+  level2:
+  - Interpreter vs. `if`/`switch` Conditions and Simple Lookup Tables
+  - Interpreter vs. Strategy When Selecting Algorithms Without a Grammar
+  - Interpreter vs. Specification When Rules Are Built Directly with Objects
+  - Interpreter vs. State Pattern and State Transition Tables
+  - Interpreter vs. Rule Engines with Inference, Working Memory, and Conflict Resolution
+  - Interpreter vs. Decision Tables When Business Users Read and Edit Rules
+  - AST Interpretation vs. Bytecode Compilation and JIT in Cost and Complexity
+  - Custom DSL vs. Existing Expression Libraries in the Java Ecosystem
+  - Selection Matrix by Grammar Scale, Execution Frequency, Explainability, and Safety
+- level1: Testing
+  level2:
+  - Unit Testing Individual Terminals, Nonterminals, and Registered Functions
+  - Testing the Lexer with Expected Tokens and Source Positions
+  - Testing the Parser for AST Shape, Operator Precedence, and Associativity
+  - Integration Testing from Rule Strings to Business Outcomes
+  - Testing Syntax Errors, Type Errors, Missing Variables, and Runtime Failures
+  - Testing Short-Circuiting with Mock Functions to Catch Unintended Invocations
+  - Property-Based Testing for Algebraic Properties in Suitable Semantic Domains
+  - Fuzzing with Random Inputs, Malformed Data, and Resource Limits
+  - Golden Tests for Error Messages, Evaluation Traces, and Version Compatibility
+  - Testing Security, Load, Concurrency, and Cross-Context Isolation
+- level1: Integration and Operations
+  level2:
+  - Organizing Java Packages for Lexer, Parser, AST, Evaluator, and Domain Integration
+  - Designing a Rule Evaluation Facade for Applications or Services
+  - Separating Rule Authoring, Validation, Activation, and Execution Workflows
+  - Attaching Rule Versions to Results for Traceability and Auditing
+  - Collecting Parse Time, Evaluation Time, Cache Hit Rate, and Error Metrics
+  - Sampling Evaluation Traces to Explain Decisions While Controlling Overhead
+  - Deploying New Rule Versions, Running Shadow Comparisons, and Rolling Back
+  - Protecting Sensitive Data and Bounding Evaluation Log Retention
+- level1: Common Mistakes
+  level2:
+  - Using Interpreter for Problems with Only a Few Fixed Branches
+  - Mixing Parsing, Data Access, and Evaluation in a Single Class
+  - Replacing Grammars with String `split` or Regex That Fails on Nesting
+  - Using `Object` and Arbitrary Casts That Defer Failures Until Runtime
+  - Eagerly Evaluating All Arguments, Breaking Short-Circuiting and Conditionals
+  - Sharing Mutable Contexts or Caching Results Missing Dependent Data
+  - Swallowing Evaluation Errors as `false` or Default Values Without Policy
+  - Expanding the Grammar Unboundedly and Ignoring Deep-Tree Costs
+- level1: Java Practice
+  level2:
+  - Specifying a Sample DSL, Grammar, and Acceptance Scenarios
+  - Building the `Expression` Interface, Value Model, and `EvaluationContext`
+  - Implementing Terminal and Nonterminal Expressions and Constructing ASTs Manually
+  - Implementing a Lexer with Source Locations and Input Limits
+  - Implementing a Parser with Precedence, Parentheses, and Trailing Token Detection
+  - Adding Name Resolution, Type Checking, and a Unified Error System
+  - Completing the Evaluator with Arithmetic, Logic, Functions, and Short-Circuiting
+  - Building a Promotion Rule Example with Results and Explanations
+  - Adding AST Caching, Execution Budgets, and Integration Tests
+  - Reviewing the Design for Correctness, Extensibility, Performance, and Safety
+- level1: Advanced Exercises
+  level2:
+  - Adding a New Operator and Proving Existing Precedence Remains Unchanged
+  - Adding a Date-Time Type with Test Cases Around Time Zone Boundaries
+  - Designing a Missing-Data Policy and Comparing Two-Valued vs. Three-Valued Logic
+  - Writing Visitors for Pretty-Printing, Type Checking, and Constant Folding
+  - Comparing Recursive Descent and Pratt Parsing on the Same Expression Suite
+  - Measuring AST Reuse and Cache Effectiveness Under Multi-Threaded Load
+  - Creating Adversarial Inputs to Verify Resource Limits
+  - Completing a Business DSL Project and Justifying Interpreter Over Alternatives

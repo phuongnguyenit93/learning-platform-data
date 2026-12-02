@@ -1,0 +1,309 @@
+menu:
+- level1: Overview
+  level2:
+  - What object-level authorization is and what problems it solves
+  - Distinguishing authentication, function-level auth, and object-level auth
+  - Subjects, objects, actions, and access context
+  - Object-level, field-level, and record-level permissions
+  - 'Running example: users, documents, projects, and organizations'
+  - Security invariants to uphold across every access path
+  - Boundaries with IAM, RBAC, ABAC, and identity management
+  - Learning roadmap and prerequisite foundations
+- level1: Threat Model
+  level2:
+  - 'BOLA and IDOR: nature, manifestations, and relationship'
+  - Horizontal privilege escalation versus vertical privilege escalation
+  - Sensitive objects, threat actors, and assets to protect
+  - Attack surface across URL paths, query params, bodies, and headers
+  - Alternate access paths via legacy APIs, exports, and background jobs
+  - Trust boundaries among clients, services, and data stores
+  - Confused deputy flaws in intermediary services
+  - Diagramming data flows and concrete abuse scenarios
+- level1: Object Identifiers
+  level2:
+  - Object IDs, natural keys, composite keys, and namespaces
+  - Sequential IDs, UUIDs, and limits of obfuscating identifiers
+  - Canonicalizing identifiers prior to lookup and authorization checks
+  - Mapping external identifiers to internal objects safely
+  - Parent-child identifiers and resource-substitution risks
+  - Deleted objects, aliases, and identifier-reuse risks
+  - Distinguishing knowing an identifier from having access permission
+- level1: Subject Context
+  level2:
+  - Resolving the current user from a trusted authentication source
+  - Subject attributes and limits on trusting client-supplied data
+  - Separating caller, end user, and service identities
+  - Object-level permissions for service accounts
+  - Anonymous, public, and authenticated user access
+  - Controlled impersonation and acting-on-behalf-of flows
+  - Checking freshness of account status and group memberships
+- level1: Actions and Scopes
+  level2:
+  - 'Defining an action vocabulary: view, edit, delete, share, and admin'
+  - Mapping business operations to explicit permissions to enforce
+  - Distinguishing collection-level permissions from per-item permissions
+  - Create permissions and permissions to attach objects to parent resources
+  - Permissions conditioned on business state and workflow stage
+  - Permissions for reading content, metadata, history, and derived data
+  - Minimal permission scopes and dangerous permission combinations
+- level1: Policy Models
+  level2:
+  - Deny by default and enforcing authorization on every request
+  - Least privilege and complete mediation across all access paths
+  - Expressing allow rules via subject-action-object-context
+  - Allow rules, explicit deny rules, and conflict resolution
+  - 'Composing multiple policies: conjunction (AND) and disjunction (OR)'
+  - Handling missing attributes, unknown values, and evaluation errors
+  - Context-aware policies by time, location, and assurance level
+  - Decoupling business rules from policy enforcement mechanisms
+  - Policy versioning and explainability of access decisions
+- level1: Ownership
+  level2:
+  - Modeling objects owned by users, groups, or organizations
+  - Creators, owners, and assigned handlers
+  - Assigning owners from trusted server context on creation
+  - Enforcing ownership checks on read, update, and delete
+  - Transferring ownership and revoking derived permissions
+  - Co-ownership and permissions on shared resources
+  - Limitations of naive rules that only check owner_id
+- level1: Roles and Attributes
+  level2:
+  - System-wide roles versus per-object local roles
+  - Applying RBAC to projects, folders, and workspaces
+  - Applying ABAC using subject and object attributes
+  - Provenance, freshness, and integrity of authorization attributes
+  - Data classification and access rules by sensitivity level
+  - Separation of duties and preventing self-approval on sensitive actions
+  - Avoiding role explosion and unmanageable exceptions
+- level1: Relationships and Inheritance
+  level2:
+  - Relationship-based access control (ReBAC) and relation tuples
+  - Group memberships and permissions through nested groups
+  - Permission inheritance from orgs, projects, and folders to objects
+  - Direct grants, inherited grants, and local overrides
+  - Blocking inheritance and resolving conflicts in resource hierarchies
+  - Relationship cycles, traversal depth, and graph evaluation limits
+  - Moving objects across branches with differing policies
+  - Permissions on linked associations and multi-parent shared resources
+- level1: Sharing and Delegation
+  level2:
+  - Per-object access control lists (ACLs)
+  - Inviting collaborators and verifying recipient identity
+  - Internal sharing, external cross-org sharing, and public sharing
+  - Bounded delegation and preventing granting beyond held privileges
+  - Share links and signed URLs as capability-based access
+  - Constraining actions, target objects, lifetimes, and usage counts
+  - Revoking shared access and invalidating issued share links
+  - Preventing privilege propagation via re-sharing and link copying
+- level1: Tenant Isolation
+  level2:
+  - Tenants as hard data and authorization boundaries
+  - Binding subject, tenant, and target object in every decision
+  - Never trusting tenant_id from URLs, headers, or request bodies
+  - Multi-tenant users and safe tenant context switching
+  - Colliding IDs across tenants and composite query keys
+  - Cross-tenant sharing and explicitly declared exceptions
+  - Platform-wide admin and cross-tenant support access
+  - Preventing tenant leaks via background jobs, caches, and search
+- level1: Control Architecture
+  level2:
+  - Policy Enforcement Point (PEP), Decision Point (PDP), and Information Point (PIP)
+  - Checks at the API gateway, application service, and data-access layer
+  - Limits of checking permissions only in the UI or API Gateway
+  - Centralized, distributed, and hybrid authorization architectures
+  - Decision request contracts and minimal context payloads
+  - Preventing skipped checks across internal service-to-service calls
+  - User permissions versus service permissions across call chains
+  - Responsibility boundaries between product teams and platform teams
+- level1: API Design
+  level2:
+  - Enforcing object checks on every endpoint and HTTP method
+  - Validating object IDs in path, query, and request body
+  - Permission-scoped queries instead of loading arbitrary objects first
+  - Distinguishing unauthenticated, unauthorized, and not-found states
+  - Policies for returning 401, 403, and 404 to minimize existence leaks
+  - Downloads, previews, revision history, and secondary object endpoints
+  - Legacy API versions, internal endpoints, and equivalent routes
+  - Documenting object-level access rules in API contracts
+- level1: Querying Collections
+  level2:
+  - Filtering result sets by authorization directly inside data queries
+  - Why post-pagination filtering causes broken pages and data leaks
+  - Pagination, sorting, and cursors constrained by authorization scope
+  - Search, filtering, and advanced queries over permitted data only
+  - Counts, aggregations, stats, and object existence signals
+  - Permissions on empty collections and newly created resources
+  - Incremental sync cursors restricted to authorized scope
+  - Permissions on bulk exports and combined analytical reports
+- level1: Writes and Updates
+  level2:
+  - Checking permissions against both current state and proposed new state
+  - Assigning owner_id, tenant_id, and security fields server-side
+  - Preventing mass assignment from altering roles or ownership
+  - Controlling PATCH partial updates and disallowed mutable fields
+  - Separate permissions for soft delete, restore, and permanent delete
+  - Authorizing state transitions such as approve, lock, and publish
+  - Moving objects across groups, tenants, or parent resources
+  - Atomic transactions across data mutations and permission updates
+- level1: Nested Relationships
+  level2:
+  - Verifying child objects truly belong to the requested parent object
+  - Why parent access does not automatically imply all child actions
+  - Permissions for creating, attaching, detaching, and replacing links
+  - Validating authorization on both sides when linking two objects
+  - Preventing direct references to out-of-scope child objects
+  - Embedded sub-resources, relation expansion, and multi-hop queries
+  - Derived resources and access permissions on source resources
+- level1: Batch Operations
+  level2:
+  - Checking authorization for every individual item in a batch request
+  - Choosing fail-all versus deliberate partial-success handling
+  - Returning partial-failure responses without leaking denied objects
+  - Preventing injection of out-of-scope IDs into batch arrays
+  - Capping batch sizes and bounding authorization evaluation cost
+  - Atomicity, retries, and idempotency in multi-object mutations
+  - Controlled bulk imports, exports, and data migrations
+- level1: GraphQL and RPC
+  level2:
+  - Enforcing authorization inside resolvers and object-accessing fields
+  - Node lookups, global IDs, and direct identifier queries
+  - Nested relations, aliases, and batched operations in one query
+  - Binding DataLoader and per-request caches strictly to user context
+  - Per-message and per-resource authorization in RPC APIs
+  - Subscriptions, WebSockets, and real-time event streams
+  - Re-evaluating permissions on long-lived connections when grants change
+- level1: Asynchronous Tasks
+  level2:
+  - Carrying requester context reliably across message queues
+  - Separating job-submission permissions from job-execution permissions
+  - Submission-time captured grants versus current permissions at execution
+  - Handling permission revocation while jobs sit queued
+  - Retries, dead-letter queues, and event replay without privilege bypass
+  - Event consumers and scoping processed object sets
+  - Webhooks and third-party integrations bound to specific objects
+  - Checking permissions when fetching job outputs, reports, and alerts
+- level1: Files and Object Storage
+  level2:
+  - Authorizing via object metadata rather than file path conventions
+  - Mapping application permissions to storage buckets, keys, and ACLs
+  - 'Pre-signed URLs: scope, expiration, and replay risks'
+  - Direct uploads, file replacements, and post-upload auth checks
+  - Downloads, previews, thumbnails, and derived copies
+  - CDNs, public caches, and access-controlled content
+  - Moving, copying, and deleting files alongside associated permissions
+  - Preventing direct storage access that bypasses application checks
+- level1: Data Stores and Search
+  level2:
+  - Query filters, database views, and row-level access control
+  - Row-Level Security and its role in defense in depth
+  - Connection-scoped auth context and leakage risks in connection pools
+  - Database account privileges and out-of-band bypass paths
+  - Permissions on search indexes and denormalized read views
+  - Synchronizing permission changes to read replicas and search indexes
+  - Analytical warehouses, backups, and external data exports
+- level1: Permission Lifecycle
+  level2:
+  - Granting, modifying, and revoking permissions on business events
+  - Users leaving groups, leaving organizations, or being disabled
+  - Object deletion, restoration, and cleaning up orphaned grants
+  - Copying, cloning, and instantiating objects from templates
+  - Reclassifying data sensitivity and effect on existing grants
+  - Temporary grants with explicit start and expiration timestamps
+  - Periodic access reviews for direct, inherited, and external shares
+  - Permissions on already-downloaded data and limits of revocation
+- level1: Consistency and Caching
+  level2:
+  - Time-of-check to time-of-use (TOCTOU) gaps in authorization
+  - Checking permissions and mutating data within one transaction
+  - Stale reads from replicas and consistency policies after revocation
+  - Keying caches by subject, tenant, object, action, and policy version
+  - Cache TTLs, invalidation, and propagating permission-change events
+  - Permissions embedded in sessions or tokens and staleness limits
+  - Preventing cached authorization decisions from leaking across contexts
+- level1: Performance and Availability
+  level2:
+  - Measuring latency and cost per authorization evaluation
+  - Batch evaluation and avoiding N+1 authorization queries
+  - Database indexing for ownership, membership, and relation checks
+  - Precomputing permission sets and update cost on grant changes
+  - Resource caps on policy evaluation and graph traversal queries
+  - Timeouts, PDP failures, and fail-closed rejection behavior
+  - Balancing permission freshness, availability, and business needs
+- level1: Side Channels and Leakage
+  level2:
+  - Error messages and differential responses leaking object existence
+  - Timing differences, payload sizes, and inference side channels
+  - Leaks via counts, facets, autocomplete, and aggregated results
+  - Leaks via metadata, version histories, and link previews
+  - Links in emails, push notifications, and in-app alerts
+  - Logs, traces, and telemetry accidentally capturing object payloads
+  - Field-level authorization and response payload minimization
+  - Why rate limiting slows enumeration without replacing auth checks
+- level1: Privileged Administration
+  level2:
+  - Separating platform infrastructure admin from customer data access
+  - Just-in-time support access scoped by request, time, and justification
+  - Secondary approval for sensitive or broad-scope admin actions
+  - Break-glass emergency access and immutable audit trails
+  - Impersonation clearly recording both real actor and target subject
+  - Governing admin tooling, ops scripts, and internal back-office APIs
+  - Reviewing privilege exceptions and preventing admin backdoors
+- level1: Testing Strategy
+  level2:
+  - Test matrices across subject, object, action, tenant, and state
+  - Testing both allow and deny outcomes on the same resource
+  - Testing two users with identical roles and two independent tenants
+  - 'Swapping IDs everywhere: path, query, body, and nested relations'
+  - Testing list endpoints, search, batch, exports, and auxiliary endpoints
+  - Testing sharing, inheritance, delegation, and ownership transfers
+  - Testing revocation, stale caches, and long-lived connections
+  - Testing concurrent mutations and PDP failure handling
+  - Testing sensitive fields, metadata, and existence-oracle leaks
+  - Isolated test fixtures and verifiable expected-outcome evidence
+- level1: Automated Verification
+  level2:
+  - Unit testing policies with decision tables and boundary cases
+  - Integration testing PEPs and permission-filtered data queries
+  - Property-based testing for tenant-isolation and least-privilege invariants
+  - Differential testing across user, tenant, and owner swaps
+  - Mutation testing to uncover missing authorization checks
+  - Code review, static analysis, and detecting unguarded access paths
+  - Automating authorization regression suites in CI/CD pipelines
+- level1: Logging and Monitoring
+  level2:
+  - Logging who requested which action on which object and the outcome
+  - Logging policy version, grant source, and decision rationale
+  - Correlating end user, intermediary services, and correlation IDs
+  - Redacting sensitive fields and restricting audit log access
+  - Detecting ID enumeration, cross-tenant probes, and denial spikes
+  - Monitoring ACL changes, admin grants, and public-share events
+  - Metrics for policy quality, evaluation latency, and revocation lag
+  - Retaining audit trails and reproducing past decisions for audits
+- level1: Incident Response
+  level2:
+  - Scoping affected objects, subjects, and tenants after a breach
+  - Distinguishing unauthorized reads, data disclosure, and tampering
+  - Disabling vulnerable access paths and revoking compromised grants
+  - Invalidating caches, pre-signed URLs, and active share links
+  - Preserving forensic evidence and auditing equivalent endpoints
+  - Restoring data integrity, verifying patches, and running regression tests
+  - Conducting post-mortems and updating the threat model
+- level1: Rollout Process
+  level2:
+  - Inventorying resources and building a permission matrix before coding APIs
+  - Selecting an authorization model fit for ownership, groups, and sharing
+  - Defining security invariants and authorization acceptance criteria
+  - Reviewing designs and code for every object access path
+  - Migrating ACLs and policies without silently widening access
+  - Shadow evaluation, phased rollouts, and comparing decision diffs
+  - Policy rollbacks, change management, and audit evidence
+- level1: Practical Scenarios
+  level2:
+  - 'Personal notes app: ID tampering and ownership checks'
+  - 'Multi-tenant workspace: memberships and scoped local roles'
+  - 'Hierarchical document store: inheritance, moves, and local overrides'
+  - 'Document sharing: time-bounded links and access revocation'
+  - 'Approval workflow: business state rules and separation of duties'
+  - 'Search and batch APIs: permission-bounded result sets'
+  - 'Async report exports: permissions revoked while jobs are queued'
+  - Analyzing a BOLA flaw from threat model through regression testing

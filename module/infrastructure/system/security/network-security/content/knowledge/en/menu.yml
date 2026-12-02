@@ -1,0 +1,571 @@
+menu:
+- level1: Introduction
+  level2:
+  - What Is Network Security and What Assets Does It Protect?
+  - Relationships Between Network, Application, Identity, and Data
+  - Confidentiality, Integrity, and Availability in Transit
+  - Attack Surface of a Networked System
+  - Trust Boundaries Between Clients, Services, and Network Zones
+  - How Network Security Differs from Network Performance
+  - Defense in Depth for Network Protection
+  - Internal Networks Are Not Inherently Trusted
+  - Security Controls at Host, Network, and Application Layers
+  - Roadmap from Basic Packets to Zero Trust Architecture
+- level1: Network Models
+  level2:
+  - Host, Interface, Subnet, and Route
+  - LAN, WAN, Internet, and Private Networks
+  - Ingress, Egress, and East-West Traffic
+  - North-South Traffic and System Boundaries
+  - DMZ and Public Service Zones
+  - Management Networks and Data Networks
+  - Control Plane and Data Plane
+  - On-Premises, Cloud, and Hybrid Networks
+  - Overlay Networks and Underlay Networks
+  - Physical Networks and Logical Networks
+  - Intersections of Trust Zones
+- level1: TCP/IP
+  level2:
+  - Role of IP Addresses
+  - IPv4 and IPv6
+  - Subnet Masks and CIDR
+  - Default Gateway
+  - Routing Tables
+  - ARP and Neighbor Discovery
+  - TCP Handshake
+  - UDP and Connectionless Behavior
+  - Ports and Sockets
+  - Connection State
+  - MTU and Fragmentation
+  - DNS in the Connection Flow
+  - DHCP and Address Allocation
+  - Network Namespaces
+- level1: OSI Model and Protocols
+  level2:
+  - Physical and Data Link Layers
+  - Network Layer
+  - Transport Layer
+  - Session and Application Layers
+  - Ethernet Frames
+  - IP Packets
+  - TCP Segments and UDP Datagrams
+  - HTTP and HTTPS
+  - How TLS Sits Between Application and Transport Layers
+  - ICMP and Network Diagnostics
+  - Management Protocols vs. Business Protocols
+  - Reading Packets Layer by Layer to Diagnose Issues
+- level1: Network Threat Modeling
+  level2:
+  - Assets to Protect in a Network
+  - What Capabilities Do Adversaries Have?
+  - Entry Points and Exposed Services
+  - Trust Boundaries and Data Flows
+  - Network Spoofing
+  - Tampering in Transit
+  - Repudiation and Auditing
+  - Information Disclosure
+  - Denial of Service
+  - Elevation of Privilege Over the Network
+  - Abuse Cases and Misuse Cases
+  - Mapping Controls to Threats
+  - Limitations of Threat Models
+- level1: Reconnaissance
+  level2:
+  - Passive Reconnaissance
+  - Active Scanning
+  - DNS Enumeration
+  - Port Scanning
+  - Service Fingerprinting
+  - Banner Leakage
+  - Certificate Transparency
+  - Subdomain Discovery
+  - Cloud Asset Discovery
+  - Abuse of Exposed Network Telemetry
+  - Reducing External Information Exposure
+  - Distinguishing Authorized Testing from Attacks
+- level1: Network Access Control
+  level2:
+  - Who Is Allowed to Connect to the Network?
+  - Network ACLs
+  - Firewall Rules
+  - Security Groups
+  - Host Firewalls
+  - Default Deny
+  - Allowlists and Blocklists
+  - Rules by Source, Destination, and Port
+  - Rules by Identity or Tag
+  - Rule Ordering and Shadowed Rules
+  - Temporary Access
+  - Rule Review and Expiration
+  - Evidence When a Connection Is Denied
+- level1: Segmentation
+  level2:
+  - What Is Network Segmentation?
+  - Physical and Logical Segmentation
+  - Subnet Segmentation
+  - VLANs
+  - Security Zones
+  - Microsegmentation
+  - East-West Isolation
+  - Workload-Based Segmentation
+  - Tenant-Based Segmentation
+  - Environment-Based Segmentation
+  - Management Plane Segmentation
+  - Bypassing Segmentation via Shared Services
+  - Testing Allowed and Prohibited Network Paths
+- level1: Firewalls
+  level2:
+  - Packet-Filtering Firewalls
+  - Stateful Firewalls
+  - Application Firewalls
+  - Next-Generation Firewalls
+  - Ingress Firewalls
+  - Egress Firewalls
+  - Internal Segmentation Firewalls
+  - Rule Matching
+  - NAT and Its Impact on Policy
+  - Firewall Logging
+  - Rule Hit Counts
+  - Rule Ordering
+  - Rule Sprawl
+  - High-Availability Firewalls
+  - Fail-Open vs. Fail-Closed
+- level1: Web Application Firewalls
+  level2:
+  - How WAFs Protect HTTP Applications
+  - Managed Rules and Custom Rules
+  - SQL Injection Detection
+  - Cross-Site Scripting Detection
+  - Path Traversal Protection
+  - Request Size Limits
+  - Rate Limiting at the WAF
+  - Bot and Automation Control
+  - False Positives
+  - WAF Placement Before a Reverse Proxy
+  - TLS Termination at the WAF
+  - WAF Logs and Request IDs
+  - Why a WAF Does Not Replace Secure Coding
+- level1: IDS and IPS
+  level2:
+  - Intrusion Detection Systems
+  - Intrusion Prevention Systems
+  - Signature-Based Detection
+  - Anomaly-Based Detection
+  - Network Sensor Placement
+  - Inline and Out-of-Band Sensors
+  - Alert Severity
+  - False Positives and False Negatives
+  - Blocked Traffic and Evidence
+  - Rule Tuning
+  - Encrypted Traffic Visibility
+  - NDR and Behavioral Analytics
+  - Integrating IDS/IPS with SIEM
+- level1: DDoS Protection
+  level2:
+  - Volumetric Denial of Service
+  - Protocol Exhaustion
+  - Application-Layer Denial of Service
+  - SYN Floods
+  - UDP Amplification
+  - DNS Amplification
+  - HTTP Floods
+  - Resource Exhaustion in Applications
+  - Rate Limiting and Connection Limits
+  - Anycast and Scrubbing Services
+  - DDoS Runbooks
+  - Protecting Availability Without Blocking Legitimate Users
+- level1: DNS Security
+  level2:
+  - DNS Resolution in Applications
+  - Recursive and Authoritative DNS
+  - DNS Cache Poisoning
+  - DNS Spoofing
+  - DNSSEC
+  - DoH and DoT
+  - Private DNS Zones
+  - Split-Horizon DNS
+  - DNS Exfiltration
+  - Fast Flux
+  - Domain Takeover
+  - TTL and Failover
+  - Monitoring Anomalous DNS Queries
+- level1: DHCP and IP Management
+  level2:
+  - DHCP Leases
+  - IP Address Management
+  - Static and Dynamic Addresses
+  - Rogue DHCP Servers
+  - DHCP Snooping
+  - IP Conflicts
+  - Reserved Addresses
+  - Network Inventory
+  - Zone-Based Address Allocation
+  - IPv6 Address Management
+  - Tracking Newly Appearing Devices
+  - Never Using IP as Sole Identity
+- level1: Routing Security
+  level2:
+  - Static and Dynamic Routing
+  - Route Advertisements
+  - BGP Security
+  - Route Hijacking
+  - Route Leaks
+  - Prefix Filtering
+  - RPKI
+  - Default Routes
+  - Asymmetric Routing
+  - Routing Policies
+  - Route Change Monitoring
+  - Testing Failover Routes
+- level1: Wireless Security
+  level2:
+  - Wi-Fi Security Boundaries
+  - SSID and Network Separation
+  - WPA2 and WPA3
+  - Enterprise Authentication
+  - Rogue Access Points
+  - Evil Twin Attacks
+  - Wireless Client Isolation
+  - Guest Networks
+  - Management Frame Protection
+  - Wireless Encryption
+  - Site Surveys and Signal Leakage
+  - Monitoring Unknown Wireless Devices
+- level1: VPN and Remote Access
+  level2:
+  - Site-to-Site vs. Remote-Access VPN
+  - IPsec Tunnel Mode and Transport Mode
+  - IKE Negotiation and Security Associations
+  - Choosing Between WireGuard, IPsec, and TLS VPN
+  - Split Tunnel vs. Full Tunnel
+  - Device Posture Checks for Remote Connections
+  - Multi-Factor Authentication for VPN
+  - Group-Based VPN Access Control
+  - Restricting Accessible Networks Over VPN
+  - Protecting Remote User Endpoints
+  - Monitoring VPN Sessions and Detecting Anomalies
+  - Handling Compromised VPN Accounts
+  - Designing VPN for Hybrid Cloud
+- level1: TLS and Transport Security
+  level2:
+  - Goals of TLS in Protecting Traffic in Transit
+  - TLS Handshake and Negotiation
+  - Symmetric and Asymmetric Cryptography in TLS
+  - Certificate Chains and Server Verification
+  - SNI and Virtual Host Selection
+  - ALPN and HTTP/2 or HTTP/3 Negotiation
+  - TLS Versions and Deprecating Weak Protocols
+  - Cipher Suites and Selection Criteria
+  - Perfect Forward Secrecy
+  - Session Resumption and Tickets
+  - HSTS and Downgrade Protection
+  - TLS Termination at Load Balancers vs. Applications
+  - Testing TLS Configuration in Production-Like Environments
+- level1: PKI and Network Certificates
+  level2:
+  - Role of Public Key Infrastructure
+  - Root CA, Intermediate CA, and Trust Stores
+  - Certificate Request and Issuance Workflow
+  - Subject Alternative Names for Hostnames
+  - Certificate Pinning and Its Limitations
+  - OCSP, CRL, and Certificate Revocation Checking
+  - Renewing and Replacing Certificates Before Expiry
+  - Certificates for Internal Servers
+  - Certificates for Devices and Workloads
+  - Differences Between Server and Client Certificates
+  - Risks of Trusting Too Many CAs
+  - Certificate Inventory and Expiring Certificate Detection
+- level1: Proxies, Reverse Proxies, and Load Balancers
+  level2:
+  - Forward Proxy vs. Reverse Proxy
+  - Reverse Proxy as a Trust Boundary
+  - Layer 4 and Layer 7 Load Balancers
+  - TLS Termination and TLS Passthrough
+  - Health Checks and Availability Impact
+  - Header Forwarding and Controlling X-Forwarded-For
+  - Enforcing Request Size Limits at the Proxy
+  - Timeouts, Connection Limits, and Resource Exhaustion Prevention
+  - Routing by Hostname, Path, and Header
+  - Protecting Proxy Admin Endpoints
+  - Configuring Proxies Across Multiple Hops
+  - Log Correlation Between Proxy and Backend
+  - Failover and Preventing Proxy Bypass
+- level1: API and Network Service Security
+  level2:
+  - Protecting REST APIs at the Network Boundary
+  - Securing gRPC and HTTP/2 Over the Network
+  - Service-to-Service Authentication
+  - Scope- and Audience-Based Authorization
+  - Rate Limiting by Client and Identity
+  - Request Size Limits for Network Services
+  - Timeouts and Circuit Breakers in Network Calls
+  - Preventing SSRF with Outbound Network Controls
+  - Protecting Health Check and Management Endpoints
+  - Network Policies for Service Discovery
+  - Controlling Deprecated API Versions and Endpoints
+  - Restricting HTTP Methods and Content Types
+  - Logging Security Events at the API Gateway
+- level1: Cloud Network Security
+  level2:
+  - VPC/VNet and Cloud Network Boundaries
+  - Public and Private Subnets
+  - Internet Gateways and NAT Gateways
+  - Security Groups and Stateful Filtering
+  - Network ACLs and Stateless Filtering
+  - Route Tables and Inter-Subnet Routing
+  - VPC Peering and Expanded Connectivity Risks
+  - Transit Gateways and Hub-and-Spoke Architecture
+  - Private Endpoints and Private Service Access
+  - Cloud Firewalls and Managed Network Controls
+  - Controlling Public IP Addresses
+  - Cloud Load Balancers and Integrated Protections
+  - Flow Logs for Traffic Investigation
+  - Network Segmentation Within an Account or Project
+  - IAM Permissions for Network Configuration Changes
+- level1: Container Network Security
+  level2:
+  - Network Namespaces and Interfaces in Containers
+  - Bridge Networks and Port Publishing
+  - Container-to-Container Communication
+  - Container-to-Host Communication
+  - Docker Network Modes and Selection Risks
+  - Restricting Exposed Ports in Images
+  - Protecting the Docker Socket and Control Plane
+  - Network Isolation Between Applications
+  - Container Egress Control
+  - DNS Resolution Inside Containers
+  - Auditing Images for Unnecessary Network Processes
+  - Observing Container Traffic
+  - Protecting Network Credentials at Runtime
+  - Validating Container Networking Before Release
+- level1: Kubernetes Network Security
+  level2:
+  - Pod Networking and the One-IP-Per-Pod Model
+  - Service, ClusterIP, NodePort, and LoadBalancer
+  - Ingress Controllers and Trust Boundaries
+  - Kubernetes NetworkPolicy
+  - Namespace Default Deny
+  - NetworkPolicy Ingress and Egress Rules
+  - Namespace Isolation and Cross-Namespace Traffic
+  - Kubelet, API Server, and Management Ports
+  - Protecting the Control Plane Endpoint
+  - CNI Plugins and Network Policy Enforcement
+  - Cluster DNS and CoreDNS
+  - Pod Security and Network Capabilities
+  - Node Networking and hostNetwork
+  - Controlling Service Account Access to Services
+  - Monitoring Network Policy Changes
+- level1: Service Mesh and mTLS
+  level2:
+  - What Problems a Service Mesh Solves
+  - Sidecar Proxies and Request Paths
+  - Workload-to-Workload mTLS
+  - Workload Identity in a Service Mesh
+  - Peer Authentication and Request Authentication
+  - Service-to-Service Authorization Policies
+  - Traffic Policies and Safe Retries
+  - Egress Gateways and Outbound Boundaries
+  - Ingress Gateways and Public Exposure
+  - Certificate Rotation in a Service Mesh
+  - Request Observability via Telemetry
+  - Risks of Bypassing the Sidecar Proxy
+- level1: Zero Trust Network Access
+  level2:
+  - Never Implicitly Trust Network Location
+  - Verifying Identity Before Every Access Session
+  - Device Posture and Compliance Checks
+  - Application-Level Access Over Network-Level Access
+  - Least Privilege for Internal Connections
+  - Continuous Verification and Dynamic Trust
+  - Identity-Aware Proxies
+  - Context-Aware Policies by User and Workload
+  - Microsegmentation in Zero Trust Architecture
+  - Protecting Administrative Resources
+  - Remote and Mobile Access Paths
+  - Measuring Zero Trust Effectiveness
+  - Migrating from Traditional VPN to ZTNA
+  - Limitations When Adopting Zero Trust
+- level1: Egress Control and Data Loss Prevention
+  level2:
+  - Why Outbound Traffic Must Be Controlled
+  - Domain and Destination Allowlists
+  - Egress Firewalls and Centralized Proxies
+  - DNS Policies for Outbound Requests
+  - Blocking Direct Internet Connections
+  - Controlling Outbound Ports and Protocols
+  - Detecting Data Exfiltration Over HTTPS
+  - Restricting Uploads from Workloads
+  - Separating Management Paths from Data Paths
+  - Handling Connections to Newly Observed Domains
+  - Preventing Secrets from Leaving Over the Network
+  - Egress Logging and Anomaly Investigation
+  - Time-Bound and Approved Egress Exceptions
+- level1: Network Monitoring and Telemetry
+  level2:
+  - Goals of Network Monitoring
+  - Availability, Latency, Throughput, and Error Rate
+  - Flow Logs and Connection Metadata
+  - NetFlow, sFlow, and IPFIX
+  - DNS Telemetry for Detecting Anomalous Queries
+  - TLS Metadata and Content Inspection Limits
+  - Metrics, Logs, and Traces Along Network Paths
+  - Correlation IDs Across Multiple Proxy Layers
+  - Baselining Normal Network Traffic
+  - Threshold-Based and Behavior-Based Alerting
+  - Reducing Noise in Network Alerts
+  - Monitoring Firewall Configuration Changes
+  - Integrating Network Events into SIEM
+  - Protecting Monitoring Infrastructure from Tampering
+- level1: Packet Capture and Traffic Analysis
+  level2:
+  - When Packet Capture Is Needed
+  - Capture Points and System Performance Impact
+  - TCP Handshake in Packet Captures
+  - Distinguishing Retransmissions, Resets, and Timeouts
+  - Analyzing DNS Packets
+  - Analyzing TLS Handshake Packets
+  - Inspecting HTTP Requests in Authorized Environments
+  - BPF Filters and Limiting Captured Data
+  - PCAP Retention and Sensitive Data Protection
+  - Comparing Captures at Client, Proxy, and Server
+  - Separating Application Errors from Network Errors
+  - Packet Capture Evidence in Investigations
+- level1: Network Incident Response
+  level2:
+  - Network Incident Response Lifecycle
+  - Triaging Anomalous Traffic Alerts
+  - Identifying Affected Assets and Paths
+  - Containing Compromised Hosts or Subnets
+  - Blocking IOCs at DNS, Firewall, and Proxy
+  - Isolating Endpoints While Preserving Evidence
+  - Handling Credentials Exposed on the Network
+  - Coordinating Across Network, Platform, and Application Teams
+  - Recording the Incident Timeline
+  - Restoring Connectivity in Safe Order
+  - Confirming No Remaining Network Persistence
+  - Post-Incident Review and Action Items
+  - Network Incident Response Drills
+  - Criteria for Escalating to a Security Incident
+- level1: Network Forensics
+  level2:
+  - Evidence Sources in Network Forensics
+  - Log Preservation and Chain of Custody
+  - Analyzing Flows to Build Communication Graphs
+  - Tracing Hostnames, IPs, and Certificates
+  - Identifying Beaconing and Periodic Connections
+  - Analyzing DNS Tunneling
+  - Detecting Lateral Movement Over the Network
+  - Correlating Timestamps Across Multiple Log Sources
+  - Limitations of IP Attribution
+  - Working with Encrypted Network Data
+  - Reporting Verifiable Findings
+  - End-of-Lifecycle Evidence Disposal
+- level1: Hardening Network Devices and Services
+  level2:
+  - Inventorying Network Devices and Firmware Versions
+  - Disabling Unnecessary Services and Ports
+  - Changing Default Device Credentials
+  - Administering Over Encrypted Channels
+  - Separating the Management Plane from User Traffic
+  - Restricting Sources Permitted for Management Access
+  - AAA for Network Devices
+  - Role-Based Access for Operators
+  - Backing Up and Securing Configurations
+  - Change Control on Routers and Firewalls
+  - Secure NTP and Time Synchronization
+  - Firmware Signing and Update Source Verification
+  - Hardening SNMP and Management Protocols
+  - Fail-Safe Configuration on Device Failure
+  - Periodic Review of Unused Rules and Accounts
+- level1: Network Security Testing and Verification
+  level2:
+  - Defining Network Testing Scope
+  - Identifying Authorized Scan Targets
+  - Safe and Controlled Port Scanning
+  - Service Enumeration and Fingerprinting
+  - Verifying Firewall Rules with Test Traffic
+  - Validating Segmentation with Real Traffic Paths
+  - Checking for Exposed Management Services
+  - Testing TLS and Certificate Endpoints
+  - Auditing Default Deny and Exceptions
+  - Testing Failover and Resilience
+  - Testing Rate Limits and Flood Protection
+  - Verifying Egress Allowlists
+  - Automating Network Security Regression Tests
+  - Evaluating Results and Eliminating False Positives
+- level1: Red Teaming and Network Attack Simulation
+  level2:
+  - Goals and Scope of Network Red Teaming
+  - Rules of Engagement for Attack Testing
+  - Simulating Authorized Reconnaissance
+  - Simulating Initial Access Over the Network
+  - Simulating Lateral Movement
+  - Simulating Command and Control
+  - Simulating Safe Exfiltration
+  - Measuring SOC Detection Capability
+  - Red Team vs. Penetration Test vs. Purple Team
+  - Protecting Production Data During Exercises
+  - Deliverables After an Attack Simulation
+  - Turning Findings into Control Improvements
+- level1: Network Security Architecture Decisions
+  level2:
+  - Defining Trust Boundaries Before Selecting Tools
+  - Trade-offs Between Security and Latency
+  - Trade-offs Between Visibility and Privacy
+  - Centralized Control vs. Distributed Control
+  - Designing for High Availability
+  - Multi-Region Design and Failover
+  - Securing Cross-Region Traffic Paths
+  - Shared Network Controls and Ownership
+  - When to Use Managed Services
+  - When Custom Network Controls Are Needed
+  - Operational Cost of Multiple Defense Layers
+  - Rollback Capability for Network Configurations
+  - Architecture Decision Records for Network Security
+  - Impact Assessment When Adding a Trust Zone
+- level1: Secure Network Operations Governance
+  level2:
+  - Ownership of Firewall, DNS, and Routing
+  - Port Opening Request Process
+  - Approving Network Policy Changes
+  - Time-Bound Access for Exceptions
+  - Separation of Duties Between Requester and Approver
+  - Inventorying Rules by Owner
+  - Reviewing Rules with No Traffic
+  - Managing Configurations with Version Control
+  - Detecting Drift Between Desired and Actual Configuration
+  - Runbooks for Common Connectivity Errors
+  - SLAs and Metrics for Network Security Operations
+  - Training Operators on Attack Indicators
+  - Audit Trails for Administrative Actions
+- level1: Common Mistakes
+  level2:
+  - Assuming the Internal Network Is Always Safe
+  - Opening Ports for Troubleshooting and Forgetting to Close Them
+  - Using Allow-All Rules to Mask Misconfigurations
+  - Writing Overly Broad IP-Based Rules
+  - Ignoring IPv6 While Protecting Only IPv4
+  - Leaving Management Channels Unprotected
+  - Failing to Log Denies and Configuration Changes
+  - Sharing One Security Group Across All Workloads
+  - Allowing Unrestricted Egress
+  - Not Checking for Proxy or Firewall Bypass Paths
+  - Relying on IP Addresses Instead of Identity
+  - Creating Too Many Permanent Exceptions
+  - Failing to Test When Topology Changes
+- level1: Hands-On Network Security Project
+  level2:
+  - Setting Goals and Scope for the Network Security Lab
+  - Diagramming Topology and Trust Boundaries
+  - Creating Public, Private, and Management Subnets
+  - Deploying a Default-Deny Firewall
+  - Placing a Reverse Proxy in Front of a Sample Service
+  - Enabling TLS and Verifying the Certificate Chain
+  - Configuring DNS Logging and Flow Logging
+  - Creating Egress Policies for Workloads
+  - Adding Network Policies for Containers or Kubernetes
+  - Simulating a Lateral Movement Incident
+  - Collecting Packet Captures and Related Logs
+  - Writing an Attack Source Isolation Playbook
+  - Testing Allowed and Blocked Access Paths
+  - Evaluating Results and Proposing Improvements

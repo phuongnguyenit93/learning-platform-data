@@ -1,0 +1,419 @@
+menu:
+- level1: Overview
+  level2:
+  - What SAST and DAST Are and What Problems They Solve in Software Development
+  - Role of SAST and DAST in DevSecOps and the Secure SDLC
+  - Distinguishing Bugs, Security Weaknesses, Vulnerabilities, and Exploitability
+  - Comparing White-Box, Black-Box, and Gray-Box Testing
+  - Comparing SAST and DAST by Inputs, Timing, and Evidence Type
+  - Combining SAST and DAST to Close Detection Gaps
+  - Distinguishing SAST, DAST, SCA, Secret Scanning, and Penetration Testing
+  - Complementary Roles of IAST, RASP, and Manual Security Testing
+  - Responsibilities of Dev, Security, and Ops Teams for Scan Findings
+  - Terminology and Learning Path from Foundations to Operations
+- level1: Testing Scope
+  level2:
+  - Identifying In-Scope Applications, Services, Repositories, and Environments
+  - Cataloging Assets, Entry Points, Sensitive Data, and Trust Boundaries
+  - Using Threat Modeling to Select Security Test Cases
+  - Translating Security Requirements into Verifiable Test Criteria
+  - Mapping CWE, OWASP Top 10, and OWASP ASVS to Testing Scope
+  - Defining User Roles, Business Workflows, and Authorization Matrices
+  - Distinguishing SAST Source Scope from DAST Runtime Surface
+  - Identifying Limits of Automated Scanning for Business Logic
+  - Excluding Third-Party Services, External Domains, and Out-of-Scope Assets
+  - Documenting Assumptions, Exclusions, and Untested Risks
+- level1: Web Security Foundations
+  level2:
+  - HTTP Requests/Responses, Methods, Status Codes, and Security Headers
+  - URLs, Path Parameters, Query Strings, Request Bodies, and Content Types
+  - Cookies, Login Sessions, and Credential Lifecycles
+  - Distinguishing Authentication, Authorization, and Access Control
+  - Same-Origin Policy, CORS, and Browser-Server Trust
+  - TLS, Certificates, and Termination Points in Application Architecture
+  - Data Flows Across Frontend, APIs, Services, and Databases
+  - Attack Surface Differences Between Multi-Page Apps and SPAs
+  - REST, GraphQL, WebSocket, and gRPC Characteristics in Test Planning
+  - Reverse Proxies, API Gateways, WAFs, and Scan Visibility Impact
+- level1: Safe Testing Environments
+  level2:
+  - Confirming Authorization, Targets, Windows, and Testing Limits
+  - Building Isolated Test Environments with Representative Config
+  - Preparing Synthetic Test Data and Removing Real PII
+  - Provisioning Test Accounts per Role and per Tenant
+  - Scoping Privileges, Expiry, and Credential Injection for Scanners
+  - Configuring Allowed Domains, Exclusions, and Redirect Boundaries
+  - Excluding Destructive, Billing, Email, and Side-Effect Endpoints
+  - Setting Rate Limits, Concurrency Caps, and Resource Budgets
+  - Setting Up Logging, Monitoring, and Emergency Scan Kill Switches
+  - Restoring Data, Cleaning Accounts, and Resetting the Environment
+- level1: SAST Mechanics
+  level2:
+  - Static Analysis on Source Code, Bytecode, and Intermediate Representations
+  - From Parsing to Abstract Syntax Trees (AST)
+  - Control-Flow Analysis and Call Graphs
+  - Data-Flow Analysis and Untrusted Input Propagation
+  - Sources, Sinks, and Sanitizers in Taint Analysis
+  - Pattern Matching vs Semantic Program Analysis
+  - Intraprocedural vs Interprocedural Analysis
+  - Path, Context, and Field Sensitivity
+  - Impact of Frameworks, Reflection, and Generated Code on Analysis
+  - Full Scans, Incremental Analysis, and Diff-Aware Scanning
+  - Precision, Recall, and Computational Cost of SAST
+- level1: SAST Setup
+  level2:
+  - Inventorying Languages, Frameworks, Build Systems, and Project Layouts
+  - Choosing Build-Required vs Buildless Analysis Modes
+  - Preparing Source, Build Dependencies, and Toolchains for Scanners
+  - Classifying Source, Test, Generated, and Third-Party Directories
+  - Scanning Multi-Module Projects and Monorepos
+  - Selecting Rulesets by Language and Application Risk Profile
+  - Distinguishing Code Quality Profiles from Security Rulesets
+  - Configuring Scans Locally on Developer Machines and in CI
+  - Verifying the Scanner Analyzed the Intended Files Beyond Exit Code
+  - Diagnosing Build Failures, Missing Classpaths, and Unsupported Languages
+- level1: SAST Rules
+  level2:
+  - 'Rule Anatomy: ID, Detection Logic, and Remediation Message'
+  - Writing Syntactic Pattern Rules and Their Limitations
+  - Writing Taint Rules from Sources to Sinks
+  - Modeling Custom Libraries, Wrappers, and Application APIs
+  - Distinguishing Validation, Normalization, Sanitization, and Output Encoding
+  - Handling Conditionals, Constants, and Unreachable Paths
+  - Mapping Rules to CWEs and Actionable Fix Guidance
+  - Creating Vulnerable and Safe Test Cases to Validate Rules
+  - Measuring False Positives, False Negatives, and Impact Before Rollout
+  - Versioning, Ownership, and Change Control for Rulesets
+- level1: SAST for Java and Spring
+  level2:
+  - Tracing Data Flow from Controller Through Service to Repository
+  - Detecting Unsafe Dynamic SQL and JPQL Query Construction
+  - Detecting OS Command Injection from Untrusted Input
+  - Detecting Path Traversal and Unsafe Archive Extraction
+  - Detecting SSRF in HTTP Clients and Outbound Service Calls
+  - Detecting Insecure Deserialization and Vulnerable XML Parsers
+  - Analyzing XSS in Templates, HTML Output, and API Responses
+  - Reviewing Spring Security Configuration and Filter Chain Scope
+  - Analyzing Authorization Checks on Endpoints, Methods, and Objects
+  - Detecting Weak Cryptography, Insecure Randomness, and Sensitive Data Handling
+  - Detecting Information Leaks in Logs, Errors, and API Responses
+  - Analyzing Async Code, Reactive Pipelines, and Custom Abstractions
+  - Distinguishing Application Code Flaws from Vulnerable Dependencies and Secrets
+- level1: Verifying SAST Findings
+  level2:
+  - Reading Finding Locations, Data-Flow Traces, and Call Context
+  - Verifying Whether the Source Is Actually User-Controlled
+  - Checking Reachability Along the Reported Code Path
+  - Evaluating Existing Input Validation and Protective Controls
+  - Checking Configuration Conditions That Affect Exploitability
+  - Separating Duplicate Alerts from Distinct Vulnerable Paths
+  - Building Minimal Reproductions and Controlled Proof-of-Concept Tests
+  - Analyzing Root Causes of False Positives and False Negatives
+  - Recording Evidence-Backed Triage Decisions and Confidence Levels
+  - Feeding Triage Results Back into Rules and Analysis Models
+- level1: DAST Mechanics
+  level2:
+  - Dynamic Testing Through a Running Application's External Interfaces
+  - 'Phases: Discovery, Crawling, Passive Analysis, and Active Scanning'
+  - Distinguishing Heuristic Response Alerts from Proof of Exploitation
+  - Discovering Links with Traditional HTTP Crawlers
+  - Discovering JavaScript-Driven UIs with Headless Browser Crawlers
+  - Authenticated vs Unauthenticated Scanning
+  - Role of Intercepting Proxies in Inspecting and Modifying Traffic
+  - Response-Based, Time-Based, and Out-of-Band Detection Techniques
+  - Limits of DAST Without Source Code or Internal State Visibility
+  - Automated Scanner Coverage vs Manual Security Testing Capabilities
+- level1: Attack Surface Discovery
+  level2:
+  - Collecting URLs, Endpoints, and HTTP Methods from Applications
+  - Importing OpenAPI Specs and Verifying Alignment with Deployment
+  - Seeding Scans from Test Suites and Browser User Journeys
+  - Identifying SPA Routes, Forms, Actions, and Dynamically Loaded Content
+  - Discovering Path, Query, Header, Cookie, and Body Parameters
+  - Finding Endpoints Absent from Standard UI Navigation
+  - Controlling Duplicate URLs, Dynamic Parameters, and Crawler Traps
+  - Handling Pagination, Localization, and Infinite Generated Paths
+  - Reconciling Known Endpoint Inventories Against Crawler Coverage
+  - Measuring Coverage by Route, Method, Role, and Workflow
+- level1: Authentication and Sessions
+  level2:
+  - Configuring Form Login and Logged-In Verification Indicators
+  - Configuring Session Cookies and Access Tokens for Scanners
+  - Testing APIs with API Keys or Custom Authentication Headers
+  - Modeling OAuth 2.0 and OpenID Connect Flows in Scans
+  - Token Refresh and Handling Session Expiry During Long Scans
+  - Handling CSRF Tokens, Nonces, and Per-Request Parameters
+  - Preparing Approved Test Login Flows for MFA or SSO
+  - Building Separate Scan Contexts per Role and per Tenant
+  - Detecting Silent Session Loss Where Scans Redirect to Login
+  - Preventing Token and Password Leaks in Config, Logs, and Reports
+  - Avoiding Logout Traps, Account Lockouts, and Brute-Force Blocks
+- level1: DAST Configuration
+  level2:
+  - Choosing Passive, Baseline, and Full Active Scan Profiles
+  - Setting Base Targets, Contexts, and Include/Exclude Regex Rules
+  - Selecting Active Scan Policies by Tech Stack and Risk
+  - Setting Scan Duration, Crawl Depth, and Request Budgets
+  - Tuning Timeouts, Retries, Thread Concurrency, and Request Rate
+  - Configuring Proxies, Test Certificates, and Internal Network Access
+  - Providing Valid Input Seeds for Forms and API Payloads
+  - Detecting WAF Blocks, Rate Limits, and 5xx Errors Skewing Scans
+  - Maintaining State for Multi-Step Business Workflows
+  - Monitoring Application Health Before, During, and After Scans
+  - Distinguishing Completed, Partial, Aborted, and Failed Scans
+- level1: Input Injection Testing
+  level2:
+  - SQL Injection Testing and Safe Verification in Test Environments
+  - NoSQL Injection and Untrusted Query Operator Manipulation
+  - OS Command Injection with Non-Destructive Verification Payloads
+  - Path Traversal and Unauthorized File Access Checks
+  - Server-Side Template Injection (SSTI)
+  - XML External Entity (XXE) and Unsafe XML Processing
+  - SSRF Testing and Controlling Outbound Verification Targets
+  - File Upload and Download Testing with Malicious Types or Paths
+  - Open Redirects and Navigation Target Manipulation
+  - HTTP Parameter Pollution and Duplicate Parameter Parsing
+  - Limits of Injection Scanners Without Valid Context or Seed Data
+- level1: Authorization Testing
+  level2:
+  - Building an Access Matrix by User, Role, Object, and Action
+  - Testing Unauthenticated Access to Protected Endpoints
+  - Testing Vertical Privilege Escalation Between Standard and Admin Roles
+  - Testing Horizontal Access Across Accounts in the Same Role
+  - Testing IDOR and Broken Object Level Authorization (BOLA)
+  - Testing Function-Level Authorization and HTTP Method Overrides
+  - Testing Tenant Isolation Boundaries in Multi-Tenant Apps
+  - Testing Mass Assignment and Property-Level Authorization
+  - Testing Identifier Tampering in URLs, Bodies, and Nested Resources
+  - Verifying Server-Side API Enforcement Beyond Hidden UI Controls
+  - Combining Automation with Manual Testing for Authorization Logic
+- level1: Browser Security Testing
+  level2:
+  - Reflected XSS and Inspecting Response Injection Contexts
+  - Stored XSS and Post-Test Data Cleanup Requirements
+  - DOM-Based XSS and Scanner Visibility Limitations
+  - Context-Aware Output Encoding for HTML, Attributes, URLs, and JS
+  - CSRF on State-Changing Operations
+  - 'Cookie Flags: Secure, HttpOnly, and SameSite'
+  - Session Fixation, Session Reuse, and Invalidation
+  - CORS Misconfigurations Allowing Unsafe Origins or Credentials
+  - Clickjacking, Content Security Policy, and Defensive Headers
+  - Sensitive Data in Browser Storage, URLs, and Client Assets
+  - Assessing Real-World Exploitability of Client-Side Alerts
+- level1: API Security Testing
+  level2:
+  - Designing Valid Payloads and Request Sequences for REST APIs
+  - Testing Token Validation, Expiration, and API Scope Enforcement
+  - Testing Excessive Data Exposure and Sensitive Response Fields
+  - Testing Deprecated API Versions and Shadow Endpoints
+  - Testing GraphQL Schemas, Resolvers, and Field Authorization
+  - Evaluating GraphQL Query Depth Limits and Controlled Resource Abuse
+  - Planning WebSocket Tests for Handshakes, Messages, and Sessions
+  - Evaluating gRPC Support and Specialized Testing Tooling
+  - Testing Webhooks, Callbacks, and Approved Out-of-Band Interactions
+  - Testing File Uploads, Async Jobs, and Task Status Endpoints
+  - Reconciling API Specs, Live Traffic, and Untested Endpoints
+- level1: Application Configuration Checks
+  level2:
+  - Checking TLS Settings and Certificates Within Application Scope
+  - Checking Allowed HTTP Methods, Default Files, and Diagnostic Endpoints
+  - Detecting Exposed Debug Pages, Stack Traces, and Version Banners
+  - Checking Cache-Control Headers on Sensitive Responses
+  - Checking Redirect Policies and Trusted Host Header Handling
+  - Checking Error Handling, Status Codes, and Inconsistent Responses
+  - Checking Compression, Content-Type, and Browser MIME Sniffing
+  - Identifying HTTP Parsing Discrepancies Between Proxies and Servers
+  - Special Guardrails for Checks That Risk Availability
+  - Separating Application Config from Container and Infrastructure Scanning
+- level1: Reading Scan Results
+  level2:
+  - 'Anatomy of a Finding: Rule, Location, Evidence, and Remediation'
+  - Reading SAST Reports by File, Line Number, and Data-Flow Trace
+  - Reading DAST Reports by Request, Response, and Auth State
+  - Distinguishing Severity, Confidence, and Verification Status
+  - Normalizing and Exchanging Findings in SARIF Format
+  - Linking Findings to Commit SHAs, App Versions, and Environments
+  - Generating Stable Fingerprints to Track Findings Across Scans
+  - Scrubbing Sensitive Data from Evidence and Report Artifacts
+  - Distinguishing Clean Scans from Empty Reports Caused by Scan Failure
+  - Archiving Raw Reports, Logs, and Summaries for Auditability
+- level1: Triage and Prioritization
+  level2:
+  - Intake, Assignment, and Validation of Security Findings
+  - Distinguishing False Positives, Accepted Risks, and Verified Bugs
+  - Assessing Exposure, Reachability, and Exploitation Preconditions
+  - Evaluating Impact on Data, Accounts, and Business Operations
+  - Using CVSS Alongside Application Context for Prioritization
+  - Correlating SAST and DAST Findings Without Assuming Equivalence
+  - Deduplicating Alerts While Preserving Distinct Paths and Assets
+  - Managing New Findings, Backlog Debt, and Regressions
+  - Setting Remediation SLAs by Risk Level and Ownership
+  - Recording Exceptions with Justification, Approver, and Expiry Date
+- level1: Remediation and Verification
+  level2:
+  - Fixing Root Causes Instead of Suppressing Alerts
+  - Using Parameterized Queries to Separate Data from Code
+  - Validating Input and Applying Context-Appropriate Output Encoding
+  - Implementing Server-Side and Object-Level Authorization Checks
+  - Restricting Network Targets, File Paths, and Uploads from Untrusted Data
+  - Fixing Session Management, Cookie Attributes, and Security Config
+  - Adding Regression Tests That Reproduce the Flaw and Prove the Fix
+  - Re-Running SAST and DAST Against the Patched Build
+  - Distinguishing Rule Suppression from Verified Remediation
+  - Confirming Closure Criteria, Regression Checks, and Side Effects
+- level1: CI/CD Integration
+  level2:
+  - Placing Scans Across Pre-Commit, Pull Request, Build, and Staging
+  - Running SAST on Pull Requests with Inline Diff Feedback
+  - Establishing a SAST Baseline for Repositories with Existing Debt
+  - Scheduling Full Periodic Scans to Complement Diff Scans
+  - Provisioning Ephemeral Preview Environments for DAST
+  - Waiting for Readiness, Seeding Data, and Verifying Login Before DAST
+  - Balancing Fast On-Change Scans with Scheduled Deep Scans
+  - Applying Least Privilege to Scanners, Runners, and Credentials
+  - Scanning Untrusted Pull Requests Without Exposing Environment Secrets
+  - Collecting Reports, Statuses, and Artifacts in Pipelines
+  - Cleaning Up Ephemeral Environments on Failure, Cancel, or Timeout
+  - Separating Security Policy Failures from Tool Execution Errors
+- level1: Security Quality Gates
+  level2:
+  - Defining Blocking Criteria Based on Risk and Confidence
+  - Gating on New Findings While Burning Down Legacy Backlog
+  - Requiring Coverage and Valid Auth Checks Before Accepting Clean Scans
+  - Defining Behavior on Scanner Errors, Timeouts, or Connectivity Loss
+  - Choosing Fail-Open vs Fail-Closed by Environment and Risk
+  - Preventing Severity Downgrades or Rule Disabling to Bypass Gates
+  - Designing Time-Bound Exceptions with Formal Approval
+  - Testing Gate Policies with Pass, Fail, and Incomplete-Evidence Cases
+  - Phasing Gate Rollouts to Reduce Noise and Maintain Velocity
+  - Auditing Policy Changes and Logging Release Gate Decisions
+- level1: Tool Evaluation and Selection
+  level2:
+  - Defining Criteria for Language, Framework, and App Architecture Support
+  - Evaluating Data-Flow Analysis, Auth Handling, and Endpoint Coverage
+  - Comparing Self-Hosted vs SaaS Deployment and Source Privacy Needs
+  - Evaluating CI Integrations, APIs, SARIF Output, and Issue Trackers
+  - Evaluating Custom Rules, Explainability, and Evidence Quality
+  - Checking Licensing, Edition Tiers, and Operational Cost
+  - Benchmarking Tools with Seeded Vulnerabilities and Authorized Test Apps
+  - Comparing Precision, Recall, and Scan Time on Representative Repos
+  - Assessing Maintenance Cadence, Vendor Support, and Longevity
+  - Making Selection Decisions Based on Verified Accuracy Over Alert Volume
+- level1: SAST with Semgrep
+  level2:
+  - Preparing a Sample Project and Selecting Semgrep Rulesets
+  - Running an Initial Scan and Inspecting Finding Locations
+  - Configuring Target Paths, Exclusions, and Generated Code
+  - Writing Pattern-Matching Rules for Risky APIs
+  - Modeling Sources, Sinks, and Sanitizers with Taint Rules
+  - Writing Vulnerable and Safe Test Cases to Validate Custom Rules
+  - Evaluating Analysis Limits by Language and Engine Mode
+  - Integrating PR Comments and Exporting Reports in CI
+  - Managing Justified Rule Ignores and Reviewing Exceptions
+- level1: SAST with CodeQL
+  level2:
+  - CodeQL Databases and Their Relationship to Source Revisions
+  - Preparing Extraction for Compiled and Interpreted Languages
+  - Creating Databases, Running Queries, and Interpreting Results
+  - Reading Data-Flow Path Explanations in CodeQL Findings
+  - Selecting Query Suites and Managing Query Packs
+  - Writing Structural Queries and Data-Flow Queries
+  - Modeling Custom Application APIs and Testing Custom Queries
+  - Diagnosing Missing Files, Build Errors, and Incomplete Extraction
+  - Integrating CodeQL in CI and Publishing SARIF Results
+- level1: SAST with SonarQube
+  level2:
+  - Setting Up Projects and Scanners for Java and Build Tools
+  - Configuring Source Scope, Branches, and New Code Definitions
+  - Selecting Quality Profiles and Security Rulesets
+  - Distinguishing Vulnerabilities, Security Hotspots, and Code Smells
+  - Reviewing Security Hotspots with Code Context and Evidence
+  - Inspecting Issue Locations and Remediation Guidance
+  - Designing Quality Gates for New Code and Security Issues
+  - Integrating Analysis Status Checks into CI Pipelines
+  - Managing Exclusions and Verifying Edition-Specific Features
+- level1: DAST with OWASP ZAP
+  level2:
+  - Starting a ZAP Session and Proxying a Test Application
+  - Configuring Contexts, Scope, and Excluded URL Patterns
+  - Observing Proxied Traffic and Analyzing Passive Alerts
+  - Crawling with Traditional Spider and AJAX Spider
+  - Importing OpenAPI Specs and Preparing Valid API Request Seeds
+  - Configuring Users, Authentication, and Session Verification
+  - Selecting Active Scan Policies and Limiting Side Effects
+  - Automating Setup, Discovery, Scanning, and Reporting
+  - Running Headless or Containerized ZAP Scans in CI
+  - Diagnosing Coverage Gaps, Lost Sessions, and False Positives
+- level1: DAST with Burp Suite
+  level2:
+  - Configuring the Proxy and CA Certificate in a Dedicated Test Browser
+  - Mapping the Application via Browsing Traffic and Site Map
+  - Defining Target Scope and Excluding Out-of-Scope Assets
+  - Using Repeater for Controlled Request and Response Verification
+  - Configuring Session Handling Rules, Macros, and Multi-Step Flows
+  - Selecting Scanning Features Based on Edition and License
+  - Inspecting and Validating Automated Findings in Real Context
+  - Verifying Approved Out-of-Band Interactions When Supported
+  - Generating Reports and Automating Scans Within Tool Capabilities
+- level1: Operational Optimization
+  level2:
+  - Tiering Scan Schedules by Asset Criticality and Change Velocity
+  - Speeding Up SAST with Scoped Paths, Caching, and Incremental Runs
+  - Speeding Up DAST with Seed URLs, Valid Data, and Guided Flows
+  - Tuning Concurrency to Match Target App and Scanner Capacity
+  - Orchestrating Dependencies Across Build, Deploy, Seed, and Scan
+  - Diagnosing Flaky Scans Caused by Sessions, Timing, or Mutating Data
+  - Handling Hung Scanners, Resource Limits, and Missing Reports
+  - Validating Updates to Scanners, Rulesets, and Browser Engines
+  - Re-Baselining Findings After Major Refactors or Scanner Upgrades
+  - Controlling Access, Retention, and Storage of Scan Evidence
+- level1: Measuring Program Effectiveness
+  level2:
+  - Measuring Coverage Across Repositories, Languages, Endpoints, and Roles
+  - Tracking Scan Completion Rates and Authenticated Session Success
+  - Measuring Mean Time to Detect, Triage, and Remediate
+  - Tracking False Positive Rates, Known Misses, and Triage Effort
+  - Measuring New Findings, Regressions, and Backlog Aging
+  - Tracking Expired Exceptions and SLA Compliance
+  - Measuring Program Quality Against Verified Benchmarks Instead of Alert Counts
+  - Comparing Trends Before and After Rule or Policy Changes
+  - Tailoring Metrics Dashboards for Dev, Security, and Leadership
+  - Communicating Measurement Blind Spots and Unverified Risk Areas
+- level1: Hands-On Labs
+  level2:
+  - Setting Up a Vulnerable Java/Spring Lab App with Synthetic Data
+  - Running an Initial SAST Scan, Verifying Scope, and Triaging Alerts
+  - Writing and Testing a Custom SAST Rule for an Internal API
+  - Deploying the Test App and Inventorying Endpoints and Roles
+  - Running Unauthenticated vs Authenticated DAST Scans
+  - Confirming an Injection Flaw from SAST Trace to DAST Evidence
+  - Testing Horizontal Access Control Using Two Test Accounts
+  - Fixing a Vulnerability, Adding a Regression Test, and Re-Scanning
+  - Integrating SAST and DAST into a CI Pipeline with Quality Gates
+  - Simulating Session Loss, Timeouts, and Scanner Errors to Test Gates
+  - Documenting Findings, Exceptions, and Closure Decisions
+  - Reviewing Coverage and Tearing Down Lab Data, Accounts, and Infra
+- level1: Real-World Scenarios
+  level2:
+  - SAST Generates Too Many Alerts for the Team to Triage
+  - SAST Exits Cleanly While Skipping Critical Source Paths
+  - DAST Finds Nothing Because the Crawler Only Hits the Login Page
+  - DAST Mutates State or Triggers External Third-Party Services
+  - WAF Blocks the Scanner, Hiding True Application Exposure
+  - The Same Flaw Appears Across Multiple Tools and Deployments
+  - High-Severity Finding Reported on an Unreachable Code Path
+  - Authorization Bug Only Visible Between Two Users or Tenants
+  - Patch Silences the Scanner Alert While Leaving the Root Cause
+  - Scanner Upgrade Shifts the Baseline and Finding Counts
+  - Emergency Release Needed While a Security Gate Is Failing
+  - Clean Scan Report Missing Key Endpoints, Roles, or Workflows
+- level1: Adoption Roadmap
+  level2:
+  - Assessing Current Repositories, Apps, Pipelines, and Team Capacity
+  - Selecting Pilot Applications with Measurable Success Criteria
+  - Establishing Baselines, Reducing Noise, and Assigning Ownership
+  - Starting in Audit-Only Mode Before Increasing Automation
+  - Expanding Coverage and Enforcing Gates by Maturity Stage
+  - Training Developers to Read Evidence and Fix Root Causes
+  - Standardizing Shared Rulesets, Config Templates, and Runbooks
+  - Maintaining Exception Reviews, Tool Updates, and Periodic Tuning

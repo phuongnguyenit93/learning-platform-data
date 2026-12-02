@@ -1,0 +1,402 @@
+menu:
+- level1: Grafana Overview
+  level2:
+  - What Is Grafana and Which Visualization Problems It Solves
+  - Role of Dashboards in Observability and Incident Investigation
+  - Distinguishing Grafana from Metric, Log, and Trace Storage Backends
+  - Relationship Between Data Sources, Queries, Panels, and Dashboards
+  - Data Flow from Backend Sources to Rendered Charts
+  - Grafana OSS vs. Enterprise vs. Grafana Cloud
+  - Identifying Features by Version, Edition, and Installed Plugins
+  - Prerequisites and Learning Path from First Panel to Complete Dashboard
+- level1: Dashboard Design Mindset
+  level2:
+  - Identifying Viewers, Questions, and Decisions to Support
+  - Overview vs. Diagnostic vs. Deep-Dive Analytical Dashboards
+  - Structuring Views from Service Health to Probable Causes
+  - Selecting Signals for Traffic, Errors, Latency, and Saturation
+  - Translating Operational Questions into Queries and Visuals
+  - Choosing Visualizations by Data Semantics Instead of Visual Flair
+  - Distinguishing Symptoms, Correlations, and Causal Evidence
+  - Defining Source, Units, and Interpretation Limits per Metric
+  - Setting Completion Criteria Before Building a Dashboard
+- level1: Lab Environment
+  level2:
+  - Preparing Grafana with Reproducible Sample Datasets
+  - Running Locally with Containers and Pinned Versions
+  - Configuring Settings, Ports, and Persistent Storage Volumes
+  - Navigating View Mode, Edit Mode, and the Panel Editor
+  - Creating a Test Data Source and Running Your First Query
+  - Creating, Saving, and Reopening a Minimal Dashboard
+  - Sample Data vs. Live Production System Data
+  - Verifying Dashboard Persistence Across Grafana Restarts
+- level1: Data Sources
+  level2:
+  - Data Sources as Backend Connections and Their Identifiers
+  - Connecting Prometheus for Metrics, Loki for Logs, and Tempo for Traces
+  - Connecting SQL or Cloud Services for Supplementary Data
+  - Configuring URLs, Authentication, and TLS by Environment
+  - Server-Side Proxy Mode vs. Browser Direct Access
+  - Selecting a Default Data Source and Managing Stable UIDs
+  - Using the Mixed Data Source When a Panel Queries Multiple Backends
+  - Using the Dashboard Data Source to Reuse Query Results
+  - Identifying Test Data, Built-In Generators, and Live Streaming Sources
+  - Checking Plugin Support, Version Compatibility, and Query Features
+  - Verifying Successful Connectivity and Read Permissions on Real Datasets
+- level1: Data Model
+  level2:
+  - Data Frames as the Bridge Between Queries and Visualizations
+  - Fields, Value Types, Labels, and Display Configuration
+  - Tabular Data vs. Time Series Data
+  - Wide vs. Long Time Series Formats
+  - Role of the Time Field and Row Ordering
+  - Single Frame vs. Multiple Frames vs. Multiple Series
+  - Null Values, Missing Data, and Zero Values
+  - Raw Data Units vs. Display Units
+  - Inspecting Returned Data Before Selecting a Panel Type
+  - Identifying Data Shapes Incompatible with Chosen Visualizations
+- level1: Panel Queries
+  level2:
+  - Choosing Visual Query Builders vs. Code Mode by Data Source
+  - Organizing Multiple Queries with Reference IDs A, B, and C
+  - Instant Queries vs. Range Queries
+  - Selecting Table Output vs. Time Series Output
+  - Naming Queries, Series, and Labels for Clear Identification
+  - Inspecting Queries After Dashboard Variable Interpolation
+  - Distinguishing Queries, Expressions, and Transformations
+  - Hiding Series in Charts vs. Disabling Queries
+  - 'Deciding Where to Filter and Aggregate: Backend vs. Grafana'
+  - Using the Query Inspector to Inspect Raw Requests and Responses
+  - Recognizing Edition-Dependent Query Library or Query History Features
+- level1: Time and Resolution
+  level2:
+  - Selecting Relative vs. Absolute Time Ranges
+  - Browser Time Zone vs. Dashboard Time Zone vs. Data Source Time
+  - Tuning Auto-Refresh Intervals to Match Data Freshness
+  - Configuring Panel-Level Time Overrides and Time Shifts
+  - Relationship Between Panel Width, Max Data Points, and Query Step
+  - Role of Min Interval, Min Step, and Source-Specific Constraints
+  - Using $__interval, $__range, and Time Variables in Context
+  - Using $__rate_interval with Prometheus Scrape Intervals
+  - Display Sampling Resolution vs. Query Calculation Windows
+  - Impact of Late-Arriving Data and the 'now' Boundary on Charts
+  - Inspecting Gaps, Sparse Data, and Comparing Time Windows
+- level1: Explore and Drilldown
+  level2:
+  - When to Explore Data Before Building a Dashboard
+  - Running and Iterating Queries in Explore
+  - Using Split View to Compare Data Sources or Hypotheses
+  - Using Query History and Preserving Investigation Context
+  - Inspecting Results, Statistics, and Errors via the Inspector
+  - Promoting Exploratory Queries into Long-Term Dashboard Panels
+  - Getting Started with Drilldown Experiences for Metrics, Logs, Traces, and Profiles
+  - Checking Version, Plugin, and Data Source Requirements for Drilldowns
+  - Sharing Reproducible Explore Links with Time Range and Filters
+- level1: Time Series Visualizations
+  level2:
+  - When to Use Time Series for Time-Varying Data
+  - Choosing Lines, Areas, or Bars Based on Metric Semantics
+  - Configuring Axes, Units, and Value Ranges
+  - Hard Axis Limits vs. Soft Axis Limits
+  - Using Logarithmic Scales and Dual Axes with Clear Justification
+  - Configuring Point Visibility, Line Width, and Fill Opacity
+  - Connecting Null Gaps Without Hiding Missing Data
+  - Stacked Values vs. Percentage Stacking
+  - Choosing Tooltips and Legends for Multi-Series Comparison
+  - Keeping Series Colors Consistent Across Panels for the Same Service
+  - Correctly Reading Rates, Cumulative Totals, and Instantaneous Gauges
+- level1: Stats and Thresholds
+  level2:
+  - Using Stat Panels to Highlight a Single Meaningful Value
+  - 'Choosing Reducers: Last, Last Non-Null, Mean, Min, or Max'
+  - Displaying Per-Series Values vs. Aggregating the Entire Dataset
+  - Combining Headline Stats with Sparklines
+  - Using Gauge and Bar Gauge When Reference Ranges Exist
+  - Absolute Thresholds vs. Percentage Thresholds
+  - Mapping Numeric Values to Readable Status Labels
+  - Representing No Data and Unexpected Values
+  - Distinguishing Visual Threshold Colors from Alerting Rules
+  - Checking 0-1 Ratios vs. 0-100 Percentages to Prevent Unit Errors
+- level1: Tables and Categories
+  level2:
+  - Using Table Panels to Compare Multiple Attributes Side by Side
+  - Configuring Columns, Ordering, Widths, and Per-Field Formatting
+  - Sorting, Filtering, and Pagination Capabilities in Tables
+  - Rendering Links, Status Badges, and Long Text in Table Cells
+  - Using Bar Charts to Compare Discrete Categories
+  - Choosing Horizontal vs. Vertical Bars by Group Count and Label Length
+  - Grouped Bars vs. Stacked Bars
+  - Using Pie Charts Strictly for Part-of-a-Whole Comparisons
+  - Limiting Category Counts and Grouping Remainders Intentionally
+  - Checking Sort Order, Denominators, and Units to Avoid Misleading Comparisons
+- level1: Distributions and States
+  level2:
+  - Value Distributions vs. Trends Over Time
+  - Using Histograms for Observations and Choosing Bucket Widths
+  - Using Heatmaps to Visualize Distributions Changing Over Time
+  - Raw Observation Data vs. Pre-Bucketed Histogram Data
+  - Choosing Color Scales, Axes, and Bounds to Read Heatmaps Accurately
+  - Using State Timeline for Continuous State Intervals
+  - Using Status History for Periodic Point-in-Time States
+  - Mapping Numeric Codes or Strings to Meaningful Statuses
+  - Handling Null, Unknown, and Disconnected State Intervals
+  - Correlating State Transitions with Deployments or Incidents
+- level1: Specialized Visualizations
+  level2:
+  - Using Geomap for Coordinates or Location Identifiers
+  - Choosing Map Layers and Location-Based Value Representations
+  - Using Node Graph for Directed Nodes and Relationships
+  - Preparing Node IDs, Edge Links, and Metrics for Node Graphs
+  - Using Canvas for System Diagrams Bound to Live Data
+  - Using XY Charts to Analyze Relationships Between Two Variables
+  - Identifying Appropriate Use Cases for Trend or Candlestick Panels
+  - Using Text and Dashboard List Panels for Context and Navigation
+  - Evaluating Community/Plugin Panels by Features, Version, and Maintenance Cost
+  - Verifying Diagrams Reflect Live Data Rather Than Assumed Architecture
+- level1: Field Customization
+  level2:
+  - Configuring Units, Decimals, and Display Names via Standard Options
+  - Formatting Display Output vs. Modifying Underlying Data Values
+  - Setting Min, Max, and No-Data Display Placeholders
+  - Selecting Color Schemes and Series/Value Coloring Rules
+  - Mapping Single Values, Ranges, and Special Values
+  - Applying Field Overrides by Name, Regex, or Field Type
+  - Applying Overrides by Query Reference or Value Characteristics
+  - Combining Global Options and Multiple Overrides Without Conflicts
+  - Keeping Units and Presentation Consistent Across Panels
+  - Verifying Overrides After Renaming Fields or Adding Transformations
+- level1: Dashboard Variables
+  level2:
+  - How Variables Let One Dashboard Serve Multiple Services or Environments
+  - Choosing Query, Custom, Constant, Text Box, or Data Source Variables
+  - Building Chained Dependencies Across Environment, Cluster, and Service
+  - Controlling Variable Refresh Timing and Evaluation Order
+  - Distinguishing Variable Name, Display Label, and Query Value
+  - Handling Multi-Value Selections and the All Option
+  - Formatting, Escaping, and Interpolating Variables per Query Language
+  - Using Ad-Hoc Filters Based on Data Source Capabilities
+  - Referencing Variables in Titles, Descriptions, Links, and Transformations
+  - Passing Variables via URLs and Verifying Default Selections
+  - Diagnosing Empty Variables, Circular Dependencies, and Expensive Variable Queries
+  - Distinguishing UI Control Variables from Backend Data Access Controls
+- level1: Flexible Layouts
+  level2:
+  - Grouping Panels by Question and Investigation Order
+  - Sizing, Spacing, and Positioning Panels by Importance
+  - Auto-Grid Layouts vs. Custom Grid Positioning by Version
+  - Organizing Content with Rows or Tabs When Supported
+  - Repeating Panels or Rows by Variable Values
+  - Controlling Panel Explosion Under Multi-Select Variables
+  - Configuring Conditional Visibility Based on Version Capabilities
+  - Testing Layouts on Large Screens, Small Screens, and Kiosk Mode
+  - Keeping Time Controls and Filter Bars Visible
+  - Avoiding Confusion Between Hidden Sections and Missing Data
+- level1: Data Transformations
+  level2:
+  - How Transformations Shape Query Results for Visualization
+  - Modifying Data via Transformations vs. Field Formatting Options
+  - Transformation Execution Order and Step-by-Step Inputs/Outputs
+  - Filtering by Field, Value, or Query RefID
+  - Selecting, Reordering, Hiding, and Renaming Fields
+  - Converting String, Numeric, and Time Field Types
+  - Extracting Fields from Structured Payloads When Appropriate
+  - Converting Series to Rows or Reshaping Tables
+  - Limiting, Sorting, and Grouping Data Before Display
+  - Inspecting Intermediate Results and Toggling Transformations for Debugging
+  - Using Dashboard Variables Inside Transformations Intentionally
+- level1: Joining and Calculations
+  level2:
+  - Choosing Join Keys by Timestamp, Identifier, or Label
+  - Inner Joins vs. Outer Joins and Handling Missing Rows
+  - Merging Multiple Tables or Series Based on Actual Data Shape
+  - Preventing Row Multiplication from Non-Unique Join Keys
+  - Grouping and Computing Sums, Averages, or Counts
+  - Reducing Series to Single Values Based on Panel Purpose
+  - Creating Calculated Fields from Existing Fields
+  - Server-Side Query Expressions vs. Panel-Level Transformations
+  - Aligning Timestamps and Units Before Computing Derived Values
+  - Handling Zero Denominators, Nulls, and Non-Finite Results
+  - Reconciling Joined Results Against Source Data to Prevent Drops or Double Counting
+- level1: Interactive Links
+  level2:
+  - Dashboard Links vs. Panel Links vs. Data Links
+  - Building Drilldown Paths from Overview to Detail Dashboards
+  - Propagating Time Ranges and Variable Selections to Targets
+  - Using Series Labels, Field Names, and Data Point Values in Links
+  - Raw Values vs. Formatted Display Values in Links
+  - URL-Encoding Parameters and Mapping Variable Names Across Dashboards
+  - Cross-Filtering Panels via Data Selection Where Supported
+  - Linking from Panels to Explore or External Investigation Tools
+  - Navigation Links vs. API-Calling Actions
+  - Restricting Actions by Permissions, Blast Radius, and Panel Support
+  - Testing Links Under Multi-Value Selections or Empty Data
+- level1: Annotations and Alerts
+  level2:
+  - How Annotations Add Context to Metric Changes
+  - Marking Deployments, Config Changes, and Incident Windows
+  - Point Annotations vs. Region Time-Range Annotations
+  - Querying Annotations from Data Sources and Filtering by Tags
+  - Displaying Annotations on Charts Without Obscuring Data
+  - Using the Annotations List Panel to Summarize Events
+  - Using the Alert List Panel to Surface Related Alert States
+  - Linking Dashboards and Panels to Alert Rules
+  - Visual Threshold Colors vs. Alert States vs. Sent Notifications
+  - Separating Visualization Responsibilities from Alerting System Design
+- level1: Visualizing Metrics
+  level2:
+  - Selecting Metrics Based on Operational Questions and Instrumentation Contracts
+  - Visualizing Counters with Appropriate Rates or Increases
+  - Preserving Service Labels and Aggregation Levels in Prometheus Queries
+  - Computing Error Ratios from Numerators and Denominators of Matching Scope
+  - Distinguishing Averages, Percentiles, and Max Latency
+  - Visualizing Histograms with Matching Bucket Structures
+  - Setting Units, Scales, and Rounding Appropriate to the Data
+  - Distinguishing Missing Series, Zero Traffic, and Zero Metric Values
+  - Visualizing SLIs, SLOs, and Error Budgets with Clear Windows
+  - Cross-Checking Panels Against Raw Queries and Ground-Truth Numbers
+  - Using Recording Rules or Pre-Aggregated Data for Repeated Expressions
+- level1: Visualizing Logs
+  level2:
+  - Selecting Log Sources and Querying by Service, Environment, and Time
+  - Stream Label Filtering vs. Log Line Content and Field Filtering
+  - Configuring Ordering, Log Levels, and Fields in the Logs Panel
+  - Reading Structured Logs and Expanding Individual Log Entries
+  - Returned Line Count vs. Total Matching Events
+  - Setting Line Limits and Choosing Refresh or Live Tailing
+  - Deriving Metrics from Logs to Visualize Rates or Frequencies
+  - Showing Error Summary Tables While Preserving Links to Raw Logs
+  - Linking Trace IDs or Request IDs Inside Log Lines
+  - Handling Duplicate Entries, Multiline Logs, and Late-Arriving Logs
+  - Keeping Sensitive Data Out of Titles, Displayed Fields, and Shared Links
+- level1: Visualizing Traces
+  level2:
+  - Selecting Tracing Sources and Looking Up Traces by Trace ID
+  - Searching Traces by Attributes and TraceQL with Tempo
+  - Reading Span Timelines and Parent-Child Relationships
+  - Individual Span Duration vs. Total Request Duration
+  - Identifying Error Spans, Slow Calls, and Wait Gaps
+  - Inspecting Resource Attributes, Span Events, and Status Codes
+  - Viewing Traces in Explore vs. Supported Dashboard Panels
+  - Span Trees vs. Service Dependency Graphs
+  - Using TraceQL Metrics to Visualize Trace-Derived Aggregations
+  - Recognizing Limits from Sampling, Missing Spans, and Incomplete Traces
+- level1: Signal Correlation
+  level2:
+  - Designing Investigation Flows from Metrics to Logs, Traces, and Profiles
+  - Using Exemplars to Jump from Metric Points to Representative Traces
+  - Jumping from Traces to Logs by Service, Identifiers, and Time
+  - Jumping from Logs Containing a Trace ID to the Matching Trace
+  - Correlating Metrics and Logs to Assess Blast Radius
+  - Connecting Pyroscope and Reading Flame Graphs by Profiled Resource
+  - Profile Flame Graphs vs. Trace Timelines
+  - Standardizing Service Names, Environment Labels, and IDs Across Signals
+  - Aligning Time Ranges and Access Permissions Across Signal Transitions
+  - Handling Broken Links When Traces Are Sampled or Data Has Expired
+  - Verifying Correlation Capabilities by Data Source and Version
+- level1: Application Dashboards
+  level2:
+  - Designing a Service Health Overview Dashboard
+  - Grouping Metrics by Traffic, Errors, and Latency
+  - Monitoring Resources by Utilization, Saturation, and Errors
+  - Visualizing Spring Boot and Micrometer Metrics by Actual Metric Names
+  - Organizing JVM, Heap, GC, and Thread Panels with Context
+  - Monitoring Databases, Connection Pools, and Downstream Dependencies
+  - Visualizing Queues, Job Age, and Scheduled Task Outcomes
+  - Overlaying Release Markers Next to Error or Latency Shifts
+  - Building Drilldown Paths from Service to Instance and Operation
+  - Displaying Missing Data Explicitly Instead of Assuming Service Health
+  - Validating Dashboards Against a Simulated Fault with Known Outcomes
+- level1: Visual Design
+  level2:
+  - Naming Dashboards and Panel Titles After Clear Questions
+  - Using Concise Descriptions to Document Formulas and Caveats
+  - Creating Visual Hierarchy Based on Information Priority
+  - Maintaining Consistent Units, Color Conventions, and Labels
+  - Choosing High-Contrast, Colorblind-Safe Palettes Beyond Red/Green
+  - Limiting Series Counts, Categories, and Legend Clutter
+  - Avoiding Truncated Axes, Misleading Stacking, or Excessive Dual Axes
+  - Checking Readability in Both Light and Dark Themes
+  - Designing for Small Screens, Ops Wallboards, and Kiosk Mode
+  - Providing Helpful Empty-State Guidance When Panels Show No Data
+  - Evaluating Dashboards Against Real Viewer Tasks
+- level1: Dashboard Reuse
+  level2:
+  - Organizing Dashboards with Folders, Tags, and Naming Conventions
+  - Using Stable UIDs for Linking and Lifecycle Management
+  - Duplicating Dashboards vs. Sharing Reusable Components
+  - Using Library Panels Appropriately and Checking Support Scope
+  - Assessing Blast Radius Before Editing Shared Library Panels
+  - Using Variables to Consolidate Per-Service or Per-Environment Dashboards
+  - Importing Prebuilt Dashboards and Remapping Data Sources
+  - Auditing Community Dashboards Against Actual Metrics, Versions, and Needs
+  - Tracking Revision History and Restoring Prior Versions
+  - Defining Owners, Review Schedules, and Deprecation Criteria
+- level1: Sharing and Permissions
+  level2:
+  - Choosing Internal Sharing Methods by Audience and Purpose
+  - Preserving Time Ranges and Variable Selections in Shared Links
+  - Live Links vs. Snapshots vs. JSON Exports
+  - Recognizing Live Data Embedded Inside Snapshots
+  - Exporting Images, PDFs, or Scheduled Reports by Edition and Support
+  - Evaluating Panel Embedding and External Sharing Under Auth Models
+  - Folder/Dashboard Permissions vs. Data Source Query Permissions
+  - Edition-Dependent Data Source Permissions and RBAC Features
+  - Why Hidden Variables or Fields Do Not Protect Backend Data
+  - Sanitizing Data, Links, and Sensitive Details Before Sharing
+  - Testing Access Using Accounts with Actual Recipient Roles
+- level1: Dashboards as Code
+  level2:
+  - How Dashboards as Code Improve Change Control and Deployment
+  - Reading Dashboard JSON and Referenced Data Source UIDs
+  - Classic Dashboard Schema vs. Schema v2 by Grafana Version
+  - Managing Data Sources and Dashboards via Provisioning
+  - Provisioned Resources vs. Direct UI Edits
+  - Storing Configs in Git with Env Vars and Proper UID Mapping
+  - Evaluating Git Sync by Supported Features and Constraints
+  - Choosing Terraform, Grafana Operator, or Foundation SDK by Workflow
+  - Using Resource APIs Compatible with Your Grafana Version
+  - Reviewing Changes to Queries, Variables, Layouts, and Permissions
+  - Validating Schemas, Imports, and Rollback Plans Before Release
+  - Verifying Dashboards After Grafana or Plugin Upgrades
+- level1: Dashboard Performance
+  level2:
+  - Estimating Query Volume from Panels, Variables, and Repeats
+  - Choosing Refresh Rates Balanced Against Need and Data Lag
+  - Narrowing Time Windows, Labels, and Cardinality at the Source
+  - Reducing Point Counts, Row Counts, and Response Payloads
+  - Evaluating Browser-Side Overhead of Joins and Transformations
+  - Sharing Query Results When Multiple Panels Need the Same Data
+  - Measuring Impact of Recording Rules and Pre-Aggregated Metrics
+  - Evaluating Query Caching by Backend and Edition Support
+  - Distinguishing Slow Backends from Slow Browser Rendering
+  - Benchmarking Dashboards with Many Variables and High-Cardinality Series
+  - Balancing Detail, Load Speed, and Query Cost
+- level1: Diagnostics and Testing
+  level2:
+  - Classifying Connectivity, Authentication, Query, and Rendering Errors
+  - Debugging 'No Data' Caused by Time Range, Filters, or Empty Variables
+  - Tracing Data from Raw Source Responses Through Each Transformation
+  - Checking Time Ranges, Time Zones, and Units When Numbers Look Wrong
+  - Diagnosing Missing Series or Row Multiplication After Joins
+  - Validating Reducers, Thresholds, and Value Mappings
+  - Using the Panel Inspector to View Data, Requests, Stats, and Errors
+  - Comparing Raw vs. Formatted Data When Exporting CSV
+  - Testing Normal, Error, Sparse, and Empty Data States
+  - Testing Filters, Links, and Layouts Across Multi-Select Combinations
+  - Verifying View and Share Permissions with Real User Roles
+  - Auditing Impact After Schema, Plugin, or Grafana Version Changes
+- level1: Capstone Practice
+  level2:
+  - Build Your First Dashboard from Sample Data to Saved Panel
+  - Build a Traffic, Error, and Latency Dashboard from Prometheus
+  - Add Chained Variables for Environment, Service, and Instance
+  - Create Stat, Time Series, Table, and Heatmap Panels for One Use Case
+  - Join Metrics with Different Units and Verify Every Calculation Step
+  - Annotate Deployments Alongside Service Health Indicators
+  - Build a Drilldown Flow from Overview Dashboard to Error Logs and Traces
+  - Correlate Metrics, Exemplars, and Traces to Investigate Latency Spikes
+  - Analyze CPU Profiles Using Flame Graphs for Supporting Evidence
+  - Design a Spring Boot Dashboard Handling Simulated Errors and Missing Data
+  - Package Dashboards as Code and Provision to Another Environment
+  - Test Permissions, Links, Performance, and Visual Readability
+  - Evaluate the Completed Dashboard Against Initial Operational Questions

@@ -1,0 +1,415 @@
+menu:
+- level1: Overview
+  level2:
+  - What is code refactoring and why do we do it?
+  - Distinguishing refactoring, bug fixing, feature addition, and rewriting
+  - Internal structure vs. observable behavior of software
+  - Relationship between refactoring, evolutionary design, and technical debt
+  - Role of small incremental steps and fast feedback
+  - Refactoring before, during, and after feature development
+  - When to perform, defer, or stop refactoring
+  - Key terminology and learning roadmap across technique groups
+- level1: Preserving Behavior
+  level2:
+  - Identifying behavior to preserve from the caller's perspective
+  - Recognizing inputs, outputs, exceptions, and side effects
+  - Preserving operation ordering when order matters
+  - Preserving business rules and invariants
+  - Distinguishing public contracts from internal implementation details
+  - Spotting implicit behavior in timing, resources, and persisted data
+  - Handling buggy behavior that external systems depend on
+  - Separating structural changes from business requirement changes
+  - Defining strong enough evidence to conclude behavior is preserved
+  - Limits of tests and static analysis in proving behavioral equivalence
+- level1: Code Smells
+  level2:
+  - Duplicated code and the cost of maintaining multiple copies
+  - Long functions and excessive nesting depth
+  - Large classes and multiple reasons to change
+  - Long parameter lists and data clumps
+  - Primitive obsession and type codes
+  - Data and behavior kept apart (Feature Envy)
+  - Changes scattered across many locations (Shotgun Surgery)
+  - 'Divergent change: one structure modified for unrelated requirement groups'
+  - Message chains and middle-man classes that add no value
+  - Inappropriate intimacy and circular dependencies
+  - Repeated conditionals switching on the same object type
+  - Dead code, speculative generality, and comments masking obscure code
+  - Distinguishing a smell worth investigating from a mandate to refactor
+- level1: Design Assessment
+  level2:
+  - Evaluating cohesion and coupling across components
+  - Identifying responsibilities and reasons to change in each module
+  - Finding conceptual boundaries and appropriate abstraction levels
+  - Using SOLID as diagnostic questions rather than rigid rules
+  - Balancing DRY, KISS, and YAGNI when choosing changes
+  - Interpreting complexity, size, and dependency metrics in context
+  - Analyzing change history to locate hotspots
+  - Prioritizing code that is both hard to understand and frequently changed
+  - Assessing impact on readability, testability, and modifiability
+  - Avoiding equating more classes or design patterns with better design
+- level1: Safe Refactoring Workflow
+  level2:
+  - Defining a concrete goal and change scope
+  - Inspecting call flows, dependencies, and existing contracts
+  - Establishing a passing test baseline before editing code
+  - Choosing a sequence of small, reversible transformations
+  - Making one change, running checks, and evaluating results
+  - Separating code moves from logic edits
+  - Recording clear checkpoints in version control
+  - Handling failing tests without guessing fixes
+  - Recognizing when to revert or change direction
+  - Defining completion criteria and avoiding scope creep
+- level1: Protective Testing
+  level2:
+  - Choosing test levels based on behavior and change risk
+  - Writing characterization tests for existing behavior
+  - Covering edge cases, null/empty inputs, and error paths
+  - Verifying outputs alongside critical side effects
+  - Using differential testing before and after changes
+  - Applying controlled golden master or snapshot tests
+  - Property-based testing and invariant checks
+  - Contract testing at component boundaries
+  - Distinguishing behavioral tests from tests coupled to implementation
+  - Evaluating tests with seeded faults and mutation testing
+  - Fixing flaky tests before relying on them as a safety net
+  - Interpreting code coverage within its actual limits
+- level1: Untested Legacy Code
+  level2:
+  - Understanding legacy code from entry points and business flows
+  - Finding seams where behavior can be altered with minimal ripple effects
+  - Breaking hard-to-test dependencies in small steps
+  - Isolating time, randomness, and global configuration
+  - Replacing external interactions with test doubles
+  - Wrapping third-party libraries and external services before changing
+  - Locking in current behavior with tests at stable boundaries
+  - Extracting pure logic out of hard-to-test code
+  - Handling constructors with side effects and static dependencies
+  - Separating behavior to preserve from bugs to fix in a separate task
+  - Building a tested island and expanding coverage incrementally
+- level1: Naming and Clarity
+  level2:
+  - Renaming to express business meaning and intent
+  - Renaming variables, functions, classes, and modules consistently
+  - Eliminating cryptic abbreviations and misleading names
+  - Distinguishing intention-revealing names from mechanical descriptions
+  - Replacing magic numbers and strings with meaningful names
+  - Using explaining variables to clarify complex expressions
+  - Unifying terminology within a shared domain
+  - Checking rename impact across reflection, configuration, and serialization mapping
+  - Keeping comments that explain why and removing stale comments
+- level1: Functions and Expressions
+  level2:
+  - Extract Function around a single clear purpose
+  - Inline Function when a wrapper adds no value
+  - Extracting variables to name intermediate results
+  - Inlining variables when intermediate names do not aid comprehension
+  - Splitting functions by abstraction level and processing phases
+  - Sliding statements closer to where they are used
+  - Separating preparation, computation, and output phases
+  - Replacing repeated inline logic with function calls
+  - Substituting an algorithm with a clearer one after proving equivalence
+  - Checking variable scope, evaluation order, and execution counts
+  - Avoiding over-splitting functions until readers chase too many layers
+- level1: Function Interfaces
+  level2:
+  - Changing function declarations and updating call sites safely
+  - Adding, removing, and reordering parameters by usage semantics
+  - Grouping related data into a parameter object
+  - Preserve Whole Object instead of passing scattered fields
+  - Replace Parameter with Query or Query with Parameter by dependency boundary
+  - Removing flag arguments in favor of intention-revealing functions
+  - Parameterizing repeated behavior once differences are clear
+  - Returning results instead of mutating output parameters
+  - Separate Query from Modifier
+  - Extracting a function with excessive local state into a method object
+  - Distinguishing internal interface changes from public contract changes
+- level1: Conditionals
+  level2:
+  - Decomposing complex conditionals into named predicates
+  - Consolidating branches that share the same outcome
+  - Moving special cases to the top with guard clauses
+  - Reducing nesting while preserving check order
+  - Replacing control flags with clear control flow
+  - Replacing type-code conditionals with polymorphism when variants are stable
+  - Representing special cases with dedicated objects
+  - Distinguishing an absent value from a valid business case
+  - Preserving short-circuit evaluation and side effects
+  - Checking branch completeness, overlap, and precedence order
+  - Avoiding introducing a class hierarchy just to remove a simple conditional
+- level1: Loops and Collections
+  level2:
+  - Split Loop when a loop performs multiple responsibilities
+  - Merging traversal passes only when clarity does not suffer
+  - Replacing loops with collection pipelines when more readable
+  - Replacing obscure transformation chains with explicit loops
+  - Separating filtering, mapping, and aggregation steps
+  - Preserving element order, duplicates, and null handling
+  - Preserving early exit behavior and mid-iteration error handling
+  - Controlling side effects inside collection transformations
+  - Spotting shifts from eager evaluation to lazy evaluation
+  - Evaluating pass count, allocations, and complexity after refactoring
+- level1: Data Structures
+  level2:
+  - Encapsulating records to control data access
+  - Encapsulating collections so callers cannot mutate them directly
+  - Replacing primitive values with domain-meaningful types
+  - Split Variable when a variable serves multiple purposes
+  - Replacing stored derived data with computation when appropriate
+  - Choosing between value objects and reference objects with identity
+  - Changing reference to value or value to reference
+  - Changing data representation while preserving comparison and sorting rules
+  - Checking shallow copies, deep copies, and shared references
+  - Preserving data semantics when moving from generic structures to specialized types
+- level1: State and Immutability
+  level2:
+  - Distinguishing intrinsic object state from derivable state
+  - Narrowing variable scope and state lifetime
+  - Initializing objects in a valid state
+  - Remove Setting Method when fields should not be mutated after construction
+  - Incrementally converting mutable objects into immutable ones
+  - Moving invariant enforcement to the owner of the data
+  - Reducing global state and hidden shared state
+  - Distinguishing shallow immutability from deep immutability
+  - Managing caches when changing how state is stored
+  - Verifying state transitions and partial update scenarios
+- level1: Classes and Responsibilities
+  level2:
+  - Extract Class when a class holds distinct responsibility groups
+  - Inline Class when a class is too small or only forwards calls
+  - Hide Delegate to reduce caller knowledge of internal collaborators
+  - Remove Middle Man when indirection no longer adds value
+  - Placing behavior close to the data it operates on
+  - Separating workflow orchestration from domain calculation
+  - Distinguishing service classes, domain objects, and infrastructure classes
+  - Avoiding god orchestrators that accumulate too much knowledge
+  - Evaluating interface size and reasons to change
+  - Keeping class boundaries simple after splitting responsibilities
+- level1: Moving Code
+  level2:
+  - Move Function to a more cohesive component
+  - Move Field to its rightful owner
+  - Moving statements into or out of a function
+  - Colocating behavior that changes together
+  - Separating code that only coexists in a file or class by coincidence
+  - Reordering statements to expose data dependencies
+  - Handling private access and visibility when moving code
+  - Updating callers via a temporary forwarding class
+  - Checking for newly introduced dependency cycles after moving code
+  - Distinguishing pure code moves from logic edits within the same change
+- level1: Dependencies and Boundaries
+  level2:
+  - Making hidden dependencies explicit via parameters and constructors
+  - Using dependency injection to separate object creation from use
+  - Inverting dependencies at boundaries that need substitutability
+  - Defining interfaces on the consumer side when appropriate
+  - Wrapping external libraries behind an adapter boundary
+  - Separating domain logic from UI and data access
+  - Replacing static or global dependencies with explicit boundaries
+  - Shortening deep access chains across objects
+  - Breaking dependency cycles by splitting responsibilities
+  - Avoiding creating an interface for every class prematurely
+  - Contract-testing both sides of a boundary
+- level1: Inheritance and Delegation
+  level2:
+  - Pulling shared fields and behavior up to a superclass
+  - Pushing specialized fields and behavior down to subclasses
+  - Extract Superclass when a true subtype relationship exists
+  - Collapse Hierarchy when subclasses no longer differ meaningfully
+  - Consolidating duplicate constructor logic across a hierarchy
+  - Replace Subclass with Delegate
+  - Replacing implementation inheritance with object composition
+  - Removing subclasses that only encode a single constant value
+  - Checking subtype substitutability and inheritance contracts
+  - Preserving overridden method semantics and super calls
+  - Verifying impact of hierarchy changes on callers
+- level1: Domain Modeling
+  level2:
+  - Clarifying domain terminology before restructuring code
+  - Replacing raw strings or numbers with validated domain types
+  - Grouping rules with their data inside appropriate domain objects
+  - Representing money, units of measure, and time intervals explicitly
+  - Replacing type codes with enums, objects, or polymorphism as needed
+  - Separating business states from temporary technical flags
+  - Reducing anemic data classes that scatter rules across callers
+  - Keeping aggregate boundaries consistent when splitting or merging objects
+  - Refactoring toward a design pattern once the problem is clear
+  - Avoiding premature patterns and over-engineered models
+- level1: Exceptions and Resources
+  level2:
+  - Distinguishing business errors, technical failures, and programming bugs
+  - Standardizing error handling paths while preserving existing contracts
+  - Narrowing catch blocks and preserving root causes
+  - Eliminating duplicate error handling at the right boundary
+  - Replacing error codes with exceptions or result types via adapters if needed
+  - Preserving error timing and propagation order
+  - Ensuring files, connections, and resources close safely when splitting functions
+  - Separating resource lifecycle management from computation
+  - Checking finally block effects and errors thrown during cleanup
+  - Avoiding swallowing exceptions or turning failures into success during refactoring
+- level1: Side Effects
+  level2:
+  - Identifying file, network, database, and external state mutations
+  - Separating pure computation from external I/O interactions
+  - Pushing time and randomness dependencies to the boundary
+  - Separating queries from state-mutating commands
+  - Preserving the order and execution count of side effects
+  - Never silently altering retry behavior or idempotency
+  - Extracting logging and instrumentation without changing control flow
+  - Moving business decisions out of integration layers
+  - Validating behavior when replacing recomputation with memoization
+  - Avoiding dropping side effects when converting loops to pipelines
+- level1: Concurrency and Asynchrony
+  level2:
+  - Identifying ordering, synchronization, and atomicity contracts
+  - Preserving lock scope when splitting or moving code
+  - Checking for changes in cross-thread memory visibility
+  - Avoiding introducing shared mutable state into independent objects
+  - Handling side effects when moving logic into callbacks or futures
+  - Preserving execution context, transactions, and request metadata
+  - Preserving timeouts, task cancellation, and exception propagation
+  - Distinguishing refactoring from changing the concurrency model
+  - Testing data races and adverse execution interleavings
+  - Assessing deadlock and resource-retention risks after changes
+- level1: Persistence and Transactions
+  level2:
+  - Separating data access queries from business rules
+  - Preserving transaction boundaries when splitting classes and moving functions
+  - Distinguishing code reorganization from database schema changes
+  - Preserving isolation levels and update ordering
+  - Checking impacts of lazy loading and persistence session lifecycles
+  - Avoiding accidentally introducing N+1 queries or extra round trips
+  - Preserving mapping behavior, default values, and null handling
+  - Using compatibility layers when changing persisted data models
+  - Coordinating expand-and-contract schema migrations when required
+  - Testing transaction rollbacks and mid-operation failures
+  - Verifying compatibility between new code and existing persisted data
+- level1: APIs and Compatibility
+  level2:
+  - Identifying consumers before changing public interfaces
+  - Preserving input, output, and error-reporting contracts
+  - Renaming or splitting APIs via time-boxed forwarding layers
+  - Separating new internal interfaces from legacy public APIs
+  - Controlling source compatibility and binary compatibility
+  - Preserving JSON formats, file schemas, and serialized payloads
+  - Checking reflection, annotations, configuration, and proxy generation
+  - Handling constructors and extension points used externally
+  - Marking deprecations and planning removal of old interfaces
+  - Contract-testing with representative consumers
+  - Distinguishing internal refactoring from versioned API changes
+- level1: Module Structure
+  level2:
+  - Grouping code by business capability and rate of change
+  - Organizing by technical layer vs. organizing by feature
+  - Moving packages or modules in compatible increments
+  - Narrowing the public surface exposed between modules
+  - Extracting shared code only when a genuine shared concept exists
+  - Avoiding catch-all utility packages that accumulate unrelated code
+  - Breaking module dependency cycles without shifting them elsewhere
+  - Keeping dependency direction aligned with architectural boundaries
+  - Verifying build configs, resources, and class scanning after moves
+  - Knowing when to keep a single module instead of splitting prematurely
+- level1: Refactoring Tests
+  level2:
+  - Spotting unreadable, duplicated, and order-dependent test code
+  - Naming tests after behavior and preconditions
+  - Separating Arrange, Act, and Assert phases clearly
+  - Using test data builders to highlight relevant inputs
+  - Separating default fixture data from scenario-defining inputs
+  - Reducing mocks tightly coupled to internal method calls
+  - Preferring state and outcome assertions over interaction verification when appropriate
+  - Grouping tests by behavior while keeping failure diagnostics clear
+  - Never modifying production code and expected assertions simultaneously to mask bugs
+  - Preserving test isolation, speed, and determinism
+- level1: Performance and Resources
+  level2:
+  - Distinguishing refactoring from intentional performance optimization
+  - Measuring baselines before restructuring performance-sensitive code
+  - Spotting changes in algorithmic complexity and computation counts
+  - Checking allocations, data copies, and resource hold times
+  - Evaluating abstraction and indirection costs with evidence
+  - Preserving operation order where floating-point results could differ
+  - Checking how data structure changes affect traversal order
+  - Evaluating latency, throughput, and memory under representative loads
+  - Avoiding sacrificing readability based solely on performance guesses
+  - Separating performance changes into a dedicated task when operational behavior changes
+- level1: Tooling Support
+  level2:
+  - Using IDE automation for renaming, extracting, and moving code
+  - Checking preconditions before accepting automated transformations
+  - Reviewing previews and inspecting all affected call sites
+  - Combining compiler checks, type checking, and static analysis
+  - Finding references across source code, config strings, and resources
+  - Applying rule-based codemods for repetitive transformations
+  - Testing automated rules on a small scope before scaling up
+  - Distinguishing code formatting, lint fixes, and refactoring
+  - Using AI tools to suggest changes and verifying outputs independently
+  - Recognizing tool limits with reflection, code generation, and dynamic binding
+  - Controlling diffs to avoid mixing unrelated changes
+- level1: Large-Scale Changes
+  level2:
+  - Preparatory refactoring before adding a new feature
+  - Opportunistic cleanup while reading or modifying code
+  - Planning multi-area changes with measurable goals
+  - Migrating incrementally instead of big-bang replacements
+  - Using compatibility shims so old and new code coexist safely
+  - Decoupling callers from implementations behind an abstraction boundary
+  - Managing dependency chains across small changes
+  - Keeping tests green and code releasable throughout a transition
+  - Tracking transitional shims and scheduling their removal
+  - Knowing when to stop once further gains no longer justify the cost
+  - Distinguishing broad refactoring from architectural redesign needing its own scope
+- level1: Team Collaboration
+  level2:
+  - Explaining the problem, goal, and evidence before proposing a refactor
+  - Sizing refactoring scope to fit current team priorities
+  - Separating commits for moves, structural refactors, and behavior changes
+  - Writing change descriptions so reviewers can verify behavior preservation
+  - Coordinating when multiple engineers edit the same area
+  - Reducing merge conflicts with small steps and frequent integration
+  - Reviewing by responsibilities, contracts, and risk rather than personal style
+  - Combining pair programming with legacy code knowledge sharing
+  - Aligning on naming conventions and design boundaries
+  - Recording key decisions without creating bloated documentation
+- level1: Evaluating Outcomes
+  level2:
+  - Comparing outcomes against the initial goal and scope
+  - Verifying happy paths, edge cases, and error paths
+  - Evaluating readability and how easily execution flow can be explained
+  - Confirming clearer responsibilities and cleaner dependencies
+  - Assessing how easy the next planned change becomes
+  - Verifying public contracts, persisted data, and integration configs
+  - Comparing performance when changes touch critical execution paths
+  - Auditing for leftover dead code, shims, and obsolete tests
+  - Spotting over-abstraction and newly introduced design smells
+  - Preserving verification evidence and documenting remaining risks
+  - Never using fewer lines or more classes as the sole measure of success
+- level1: Common Pitfalls
+  level2:
+  - Rewriting large sections in one batch before running tests
+  - Mixing bug fixes, requirement changes, and structural edits in one change
+  - Updating tests to fit new code without checking the old contract
+  - Applying design patterns that make simple code unnecessarily complex
+  - Deduplicating code whose parts actually change for different reasons
+  - Over-splitting functions and classes until control flow becomes unreadable
+  - Renaming or changing signatures while missing external consumers
+  - Accidentally altering the order of side effects, locks, or transactions
+  - Speculative optimization that breaks verifiability
+  - Keeping compatibility layers alive until two parallel designs solidify
+  - Aimless refactoring in stable, high-risk code
+- level1: Hands-On Labs
+  level2:
+  - Setting up a practice project and recording baseline behavior
+  - Writing characterization tests for an untested code block
+  - Extracting long functions and naming them after business intent
+  - Simplifying nested conditionals while preserving evaluation order
+  - Encapsulating data and replacing primitives with domain types
+  - Splitting a multi-responsibility class and moving behavior to the right owner
+  - Breaking static dependencies and isolating external interactions
+  - Replacing inappropriate inheritance with delegation
+  - Refactoring loops while verifying order, duplicates, and error paths
+  - Preserving public contracts while evolving internal interfaces
+  - Refactoring code with transactions or closeable resources
+  - Executing a sequence of small steps with tests after every edit
+  - Reviewing diffs, assessing design quality, and noting verification limits
+  - Removing transitional shims after confirming all callers have migrated

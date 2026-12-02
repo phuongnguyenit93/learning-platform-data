@@ -1,0 +1,510 @@
+menu:
+- level1: Overview
+  level2:
+  - What REST is and the distributed systems architecture problem
+  - How resources, representations, clients, and servers relate
+  - Distinguishing the REST style from the HTTP protocol and JSON format
+  - RESTful APIs, HTTP APIs, and RPC-style APIs
+  - From business requirements to a resource exchange
+  - When to use REST and when to choose another integration approach
+  - Comparing REST with SOAP, GraphQL, gRPC, and event-driven integration
+  - Advantages, costs, and limitations of REST
+  - Roadmap for designing, implementing, and verifying a complete API
+- level1: REST Constraints
+  level2:
+  - Client-server and separating UI and data responsibilities
+  - Stateless and the state required in every request
+  - Distinguishing application state from resource state
+  - Cacheable and declaring cacheability
+  - Uniform interface and its four component constraints
+  - Resource identification and manipulation through representations
+  - Self-descriptive messages and the role of media types
+  - Hypermedia driving application state transitions
+  - Layered system with proxies, gateways, and intermediary caches
+  - Code-on-demand as an optional constraint
+  - The Richardson Maturity Model and its limits for evaluating REST
+- level1: HTTP Foundations
+  level2:
+  - Request, response, header, and body structure
+  - URI, origin, scheme, host, port, path, and query
+  - HTTP semantics independent of HTTP/1.1, HTTP/2, and HTTP/3
+  - Request target, method, and target resource
+  - Content-Type, Accept, and exchanged representations
+  - Distinguishing representation metadata from connection metadata
+  - End-to-end headers, hop-by-hop headers, and the role of intermediaries
+  - HTTPS, server identity, and protecting data in transit
+  - Reading real HTTP exchanges with curl or developer tools
+  - Distinguishing DNS, TLS, connection errors, and HTTP error responses
+- level1: Resource Modeling
+  level2:
+  - Identifying resources from business concepts
+  - Distinguishing resources from database tables and Java objects
+  - Singleton, collection, and sub-resources
+  - Stable identifiers and resource lifecycle
+  - Ownership, references, and links between resources
+  - Aggregates and consistency boundaries
+  - Representing business state as resources
+  - Modeling commands as request or execution resources
+  - Computed resources, reports, and query results
+  - Designing resources for business workflows beyond CRUD
+  - Trade-offs in API granularity, round trips, and client coupling
+- level1: URI Design
+  level2:
+  - Path naming conventions, nouns, and consistency
+  - Path parameters for identification, query parameters for data selection
+  - Nested resources and depth limits
+  - Numeric IDs, UUIDs, natural keys, and composite keys
+  - Canonical URIs and multiple paths referencing the same resource
+  - Percent-encoding, Unicode, and special characters
+  - Trailing slashes, case sensitivity, and routing rules
+  - Repeated query parameters, parameter lists, and serialization conventions
+  - URI templates and safe URI construction
+  - Relative links, absolute links, and base URLs behind a proxy
+  - Avoiding secrets or sensitive data in URIs
+  - Changing URIs, redirects, and keeping old links working
+- level1: Data Representations
+  level2:
+  - Separating resources from JSON, XML, or binary representations
+  - Media types, structured syntax suffixes, and custom media types
+  - Content negotiation with Accept and Content-Type
+  - Charset, UTF-8, and JSON processing rules
+  - DTOs for requests, responses, and read-only fields
+  - Distinguishing missing fields, null, empty values, and defaults
+  - Numeric types, precision, and cross-language limits
+  - Date/time, time zones, standard formats, and units of measurement
+  - Enums, unknown values, and extensibility
+  - Field naming conventions, nested structures, and representing relationships
+  - Response envelopes and trade-offs of wrapping every result
+  - Localization, Accept-Language, and Content-Language
+  - Vary when a URI has multiple representations
+- level1: HTTP Methods
+  level2:
+  - Safe, idempotent, and cacheable as three distinct properties
+  - GET for reading and the risk of side effects in read operations
+  - HEAD and its metadata relationship with GET
+  - POST for processing representations or creating resources in a collection
+  - PUT and state replacement semantics at a client-known URI
+  - PUT for creation, updates, and handling missing fields
+  - PATCH and conditions for using patch formats
+  - 'JSON Patch: add, remove, replace, move, copy, and test'
+  - 'JSON Merge Patch: null semantics and array replacement'
+  - PATCH is not idempotent by default
+  - DELETE and link-removal semantics on the target resource
+  - OPTIONS, Allow, and describing supported methods
+  - Message bodies in GET, HEAD, DELETE and interoperability limits
+  - Choosing methods by semantics rather than handler function names
+- level1: Status Codes
+  level2:
+  - 1xx, 2xx, 3xx, 4xx, 5xx groups and interpretation responsibilities
+  - 200, 201, 202, and 204 for different success outcomes
+  - Location on resource creation and tracking asynchronous processing
+  - 301, 302, 303, 307, 308 and preserving method on redirects
+  - 304 for cache validation and unmodified content
+  - 400, 415, and 422 for syntax, media type, and unprocessable content
+  - 401, WWW-Authenticate, and differences from 403
+  - 404, 410, and resource existence disclosure policies
+  - 405, Allow, and unsupported methods
+  - 409, 412, and 428 for conflicts and conditional requests
+  - 413, 414, and 416 for size and data range limits
+  - 429, Retry-After, and rate-limit responses
+  - 500, 502, 503, and 504 by failure layer
+  - Choosing the right status code and avoiding returning HTTP 200 for everything
+- level1: Resource Operations
+  level2:
+  - Creation with server-assigned or client-assigned IDs
+  - Returning created data and resource URIs
+  - Reading nonexistent, deleted, or unauthorized resources
+  - Full replacement vs. partial update
+  - Ensuring atomicity when applying patches
+  - Soft delete, hard delete, and API contract semantics
+  - Operations on relationships such as members, permissions, or line items
+  - Cancel, approve, or business state transition requests
+  - Batch operations and partial results
+  - Response rules when the same operation is called repeatedly
+  - Preventing internal data models from dictating the entire API design
+- level1: API Errors
+  level2:
+  - Classifying protocol, input data, and business errors
+  - Problem Details per RFC 9457
+  - type, title, status, detail, and instance
+  - application/problem+json and error representation negotiation
+  - Stable business error codes and extension fields
+  - Field-level, item-level errors, and data paths
+  - Distinguishing human-readable messages from machine-readable error codes
+  - Localizing messages without changing error identity
+  - Multiple-cause errors and controlling returned information
+  - Correlation ID and linking errors to diagnostic data
+  - Masking stack traces, SQL queries, tokens, and internal details
+  - Standardizing errors across application, security filters, and gateway
+- level1: Collection Querying
+  level2:
+  - Exact filtering, range filtering, and combining conditions
+  - Designing constrained filter syntax and allowlisting fields
+  - Multi-field sorting and deterministic ordering
+  - Offset and page-number pagination and performance trade-offs
+  - Cursor and keyset pagination with unique sort keys
+  - Opaque cursors, validity scope, and tamper protection
+  - Insertions and deletions during pagination and traversal consistency
+  - Limiting page size and the cost of total element counts
+  - Metadata, next-page links, and termination conditions
+  - Empty collections vs. nonexistent collection resources
+  - Sparse fieldsets and controlled relationship expansion
+  - Complex queries, search resources, and choosing GET or POST
+  - Preventing unbounded queries and data leakage through filters
+- level1: Hypermedia
+  level2:
+  - HATEOAS and the role of links in API workflows
+  - Link relations, target URIs, and link context
+  - Link header per Web Linking specification
+  - Representing self, collection, next, and business relations
+  - Affordances and describing available actions
+  - Links dependent on resource state or user permissions
+  - Media types, profiles, and representation interpretation conventions
+  - HAL and Spring HATEOAS as an implementation option
+  - Discovering APIs from an entry point instead of constructing URIs in clients
+  - Testing link navigation and hypermedia limits in common tools
+- level1: Caching
+  level2:
+  - Private caches, shared caches, and where responses can be stored
+  - Cacheability by HTTP method, status, and headers
+  - 'Cache-Control: max-age, s-maxage, public, and private'
+  - Distinguishing no-cache from no-store
+  - Freshness, Age, Date, Expires, and when revalidation is needed
+  - ETag, Last-Modified, and conditional read requests
+  - If-None-Match, If-Modified-Since, and 304 responses
+  - Vary and cache keys for multiple representations
+  - Authorization, cookies, and cross-user cache poisoning risks
+  - Must-revalidate and stale-data serving policies
+  - Cache invalidation after write operations and consistency limits
+  - CDNs, reverse proxies, and verifying real response headers
+- level1: Preconditions and Concurrency
+  level2:
+  - The lost update problem with concurrent client edits
+  - Strong vs. weak ETags and comparison semantics
+  - If-Match to prevent overwriting changed state
+  - 'If-None-Match: * to create only if the resource does not exist'
+  - If-Unmodified-Since and timestamp precision limits
+  - 412 Precondition Failed and re-read and conflict reconciliation flows
+  - 428 Precondition Required and mandatory precondition policies
+  - Distinguishing version conflicts from 409 business conflicts
+  - Mapping data optimistic locking to HTTP preconditions
+  - Preconditions for PUT, PATCH, DELETE and server-side atomicity
+  - Concurrency testing with simultaneous requests
+- level1: Idempotency and Retries
+  level2:
+  - Idempotency measures intended effects, not identical responses
+  - GET, PUT, DELETE and guarantee scope by method semantics
+  - Timeouts after server processing and indeterminate outcomes
+  - Classifying retryable errors by method and contract
+  - Backoff, jitter, retry limits, and time budgets
+  - Retry-After and respecting server signals
+  - Designing idempotency keys for POST requests with side effects
+  - Key scope, request fingerprinting, and detecting misuse
+  - Persisting outcomes, in-progress states, and key TTL
+  - Handling concurrent requests with the same idempotency key
+  - Preventing duplicate side effects outside the database
+  - Outcome reconciliation and limits of exactly-once guarantees
+- level1: Asynchronous Processing
+  level2:
+  - When to decouple request acceptance from job completion
+  - 202 Accepted and job tracking metadata
+  - Job resources, status, progress, and results
+  - Polling, intervals, and rate limits on status checks
+  - 303 See Other to redirect to results when appropriate
+  - Canceling jobs when side effects have already started
+  - Job expiration, result retention, and responses for cleaned-up resources
+  - Distinguishing acceptance errors from runtime execution errors
+  - Idempotent job creation and recovery after restarts
+  - Completion notifications via webhooks or SSE under separate contracts
+  - Authorizing access to job status and results
+- level1: Files and Large Payloads
+  level2:
+  - Choosing raw binary, multipart/form-data, or file resources
+  - Direct upload vs. time-limited signed URLs
+  - File metadata, processing status, and lifecycle
+  - Size limits, file types, and content inspection
+  - Streaming reads/writes and memory control
+  - Content-Disposition, filenames, and Content-Type on download
+  - Range, Accept-Ranges, Content-Range, and 206 responses
+  - If-Range and avoiding mixing chunks across versions
+  - Chunked upload, resumable uploads, and complementary protocols
+  - Checksums, malware scanning, and publishing files after processing
+  - Access control, link expiration, and cleaning up incomplete uploads
+- level1: OpenAPI Contracts
+  level2:
+  - The role of OpenAPI and how it differs from the REST style
+  - API-first, code-first, and keeping contracts synchronized with implementation
+  - Choosing an OpenAPI version based on tooling and JSON Schema support
+  - paths, operations, parameters, and requestBody
+  - responses, response headers, and multiple media types
+  - Schemas for objects, arrays, enums, nullability, and required fields
+  - $ref, components, and organizing reusable specifications
+  - allOf, oneOf, anyOf, discriminator, and code generator limits
+  - Security schemes, requirements, and scope descriptions
+  - Examples for success, errors, pagination, and conditional requests
+  - Links, callbacks, and webhooks across supported versions
+  - Generating documentation, mock servers, and SDKs from one contract
+  - Linting, breaking-change detection, and CI verification
+  - springdoc-openapi and choosing compatible Spring Boot versions
+- level1: API Evolution
+  level2:
+  - Backward-compatible structural, semantic, and behavioral changes
+  - Adding fields, adding enum values, and strict client parsing
+  - Renaming, changing types, tightening validation, and removing fields
+  - Versioning in path, headers, or media types and trade-offs
+  - Managing multiple concurrent versions with separate contracts
+  - Deprecation header and links to migration guides
+  - Sunset header and version retirement schedules
+  - Changing URIs, maintaining aliases, and controlled client migration
+  - Detecting consumers still depending on legacy contracts
+  - Detecting breaking changes with tooling and behavioral tests
+  - Migration roadmaps, support windows, and confirming version retirement
+- level1: Spring MVC
+  level2:
+  - Request flow through Servlet filters, DispatcherServlet, and controllers
+  - Choosing compatible Java, Spring Boot, and library versions
+  - '@RestController, @RequestMapping, and method-level mappings'
+  - '@PathVariable, @RequestParam, @RequestHeader, and @CookieValue'
+  - '@RequestBody and HttpMessageConverter'
+  - Jackson, ObjectMapper, and DTO serialization rules
+  - consumes, produces, and content negotiation errors
+  - ResponseEntity for controlling status, headers, and body
+  - Building Location headers, links, and URIs with URI builders
+  - Designing thin controllers with services, repositories, and DTOs
+  - Mapping pagination, sorting, and query limits
+  - Implementing ETag, Cache-Control, and conditional requests
+  - MultipartFile, Resource, and file download responses
+  - Callable, DeferredResult, and asynchronous processing in MVC
+  - Filters, HandlerInterceptor, and responsibility boundaries
+- level1: Spring Validation and Error Handling
+  level2:
+  - Jakarta Bean Validation and constraints on DTOs
+  - '@Valid, @Validated, and method-level validation'
+  - Validating nested objects, collections, and validation groups
+  - Distinguishing binding, conversion, validation, and business errors
+  - Custom constraints and cross-field validation
+  - Separating structural validation from data-access validation
+  - '@ExceptionHandler and @RestControllerAdvice'
+  - ResponseEntityExceptionHandler and framework error handling
+  - ProblemDetail, ErrorResponse, and extension properties
+  - Standardizing JSON parse, missing parameter, and invalid media type errors
+  - Mapping data contention errors to 409 or 412 by context
+  - Controlling readable/writable Jackson fields and preventing mass assignment
+  - Localizing messages with stable error codes
+- level1: Spring WebFlux
+  level2:
+  - Choosing WebFlux based on I/O model and dependency ecosystem
+  - Reactive Streams, Mono, Flux, and subscription lifecycle
+  - Annotated controllers vs. functional endpoints
+  - ServerRequest, ServerResponse, and functional routing
+  - Body codecs, buffer limits, and large payload handling
+  - Error handling and Problem Details in the reactive stack
+  - Avoiding blocking the event loop when calling blocking libraries
+  - Backpressure and its limits over HTTP
+  - Request cancellation, timeouts, and resource cleanup
+  - WebTestClient for testing reactive APIs
+  - Distinguishing the reactive choice from the REST architectural style
+- level1: Jakarta REST
+  level2:
+  - Jakarta RESTful Web Services and JAX-RS
+  - Distinguishing the specification API from Jersey, RESTEasy, or other runtimes
+  - '@Path, @GET, @POST, @PUT, @PATCH, and @DELETE'
+  - '@PathParam, @QueryParam, @HeaderParam, and @BeanParam'
+  - '@Consumes, @Produces, and media type mapping'
+  - Response, UriInfo, and building metadata-rich responses
+  - MessageBodyReader, MessageBodyWriter, and data conversion
+  - ExceptionMapper and unified error formatting
+  - ContainerRequestFilter, ContainerResponseFilter, and interceptors
+  - Deployment configuration, dependencies, and the jakarta namespace
+  - Comparing the same HTTP contract on Spring MVC and Jakarta REST
+- level1: Java HTTP Clients
+  level2:
+  - Choosing Java HttpClient, RestClient, or WebClient by use case
+  - Initializing shared clients and managing resource lifecycles
+  - Building URIs and encoding paths and queries in context
+  - Setting Accept, Content-Type, Authorization, and metadata
+  - Serializing requests and deserializing generic response types
+  - Reading status, headers, empty bodies, and Problem Details
+  - Synchronous RestClient and low-level exchange operations
+  - Asynchronous WebClient, call cancellation, and error handling
+  - HTTP Service Interfaces with @HttpExchange
+  - RestTemplate in existing systems and version-appropriate upgrade paths
+  - Connect timeouts, response timeouts, and connection pools
+  - Retries, redirects, and keeping credentials safe
+  - Propagating trace context and idempotency keys when supported by the contract
+  - Testing clients with mock servers and real HTTP messages
+- level1: Authentication
+  level2:
+  - Distinguishing authentication, authorization, and transport security
+  - API keys, HTTP Basic, Bearer tokens, and applicability
+  - OAuth 2.0, OpenID Connect, and the resource server role
+  - How access tokens differ from ID tokens and refresh tokens
+  - 'JWTs vs. opaque tokens: validation, revocation, and trade-offs'
+  - Validating JWT signatures, algorithms, issuer, audience, and expiration
+  - JWKS, key rotation, and handling key-fetch failures
+  - Session cookies, statelessness, and session management choices
+  - mTLS and service-to-service identity
+  - Spring Security filter chain and resource server configuration
+  - 401, WWW-Authenticate, and token errors
+  - Managing secrets, avoiding token logging, and rotating credentials
+- level1: Authorization and Security
+  level2:
+  - Action-based, role-based, scope-based, and attribute-based permissions
+  - Object-level authorization to prevent BOLA and IDOR
+  - Field-level authorization and preventing mass assignment
+  - Preventing administrative function access via unprotected endpoints
+  - Tenant isolation and resource ownership verification
+  - Authorization for search, batch operations, jobs, and attachments
+  - Validation, parameterized queries, and injection prevention
+  - SSRF when the server fetches user-supplied URLs
+  - Limiting JSON depth, request size, and processing cost
+  - Protecting sensitive business flows from abusive automation
+  - Controlling returned data and error messages to reduce leakage
+  - Treating external API responses as untrusted data
+  - Security headers, TLS, and environment configuration
+  - Audit logging for critical changes and protecting sensitive data
+  - Reviewing risks against the OWASP API Security Top 10
+- level1: Browser-Based APIs
+  level2:
+  - Same-origin policy and the components of an origin
+  - CORS simple requests and preflight requests
+  - Access-Control-Allow-Origin, Methods, and Headers
+  - Credentialed requests and wildcard restrictions
+  - Expose-Headers for reading ETag, Location, and metadata
+  - 'Vary: Origin and avoiding mis-cached CORS policies'
+  - CORS as a browser policy and its actual protection boundary
+  - CSRF when browsers automatically send cookies or credentials
+  - SameSite cookies, CSRF tokens, and Origin checks by application model
+  - XSS, token storage, and trade-offs between memory, cookies, and localStorage
+  - Execution order of CORS, security filters, and gateways
+  - Diagnosing cases where curl succeeds but browsers fail
+- level1: Rate Limiting and Resilience
+  level2:
+  - Rate limiting, quotas, and concurrency limits
+  - Scoping limits by user, tenant, IP, or operation
+  - Token bucket, leaky bucket, and counting windows
+  - Distributed counters and handling bursts across multiple nodes
+  - 429, Retry-After, and rate-limit metadata in contracts
+  - Distinguishing client rate limits from server unavailability
+  - Timeout budgets and propagating deadlines across dependency chains
+  - Circuit breakers, bulkheads, and preventing cascading failures
+  - Backpressure, bounded queues, and early rejection
+  - Retry storms and multiplying retries across layers
+  - Graceful degradation and conditions for returning reduced data
+  - Resource limits for queries, batches, uploads, and long-running jobs
+- level1: Business Consistency
+  level2:
+  - Transaction boundaries within an API request
+  - Aligning response contracts with data commit timing
+  - Atomicity for a single resource or a batch operation
+  - Read-after-write and replica replication lag
+  - Eventual consistency and representing in-progress states
+  - Synchronizing data with caches, search indexes, and external systems
+  - Transactional Outbox when updating data and publishing events together
+  - Sagas, compensation, and progress-tracking resources
+  - Designing reconciliation and recovery after partial side effects
+  - Avoiding holding database transactions while waiting on external APIs
+  - Verifying business invariants under concurrency and retries
+- level1: Testing
+  level2:
+  - Separating unit, controller, integration, and end-to-end tests
+  - MockMvc for Spring MVC and WebTestClient for reactive APIs
+  - REST Assured for HTTP interface testing
+  - Contract testing across providers, consumers, and OpenAPI
+  - Verifying methods, status codes, headers, and media types
+  - Verifying schemas, validation, and Problem Details
+  - Testing stable pagination with mutating data
+  - Testing ETag, 304, If-Match, and concurrency conflicts
+  - Testing idempotency on retries after timeouts
+  - Testing object, tenant, field, and function-level authorization
+  - Testing CORS, CSRF, and invalid tokens
+  - Mock servers for dependency failures, latency, and anomalous responses
+  - Testcontainers for integration dependencies with real data
+  - Load testing, fault injection, and recovery testing
+  - Managing isolated, reproducible, and self-cleaning test data in CI
+- level1: Observability
+  level2:
+  - Defining SLIs and SLOs for availability, latency, and business outcomes
+  - Structured logging for requests, responses, and errors
+  - Correlation ID, trace ID, and context propagation over HTTP
+  - Distributed tracing and identifying slow dependencies
+  - Metrics by route template instead of URIs containing IDs
+  - Measuring throughput, error rate, saturation, and p95/p99 latency
+  - Distinguishing expected 4xx errors from service-degrading errors
+  - Observing thread pools, connection pools, and queues
+  - Redacting Authorization headers, cookies, PII, and sensitive payloads
+  - How audit logs differ from access logs and diagnostic logs
+  - Dashboards, alerts, and links to runbooks
+  - Trace sampling, label cardinality limits, and storage costs
+- level1: Performance
+  level2:
+  - Setting latency budgets and identifying critical paths
+  - Optimizing query counts, N+1 queries, and selected response data
+  - Indexes, keyset pagination, and bounding collection queries
+  - Payload size, field selection, and response compression
+  - Optimizing serialization, object allocation, and buffering
+  - Multi-tier caching and post-mutation invalidation
+  - Connection pooling and reusing connections to upstream services
+  - Thread pools, virtual threads, and real resource limits
+  - Streaming, request cancellation, and early resource release
+  - HTTP/2, multiplexing, and bottlenecks protocols cannot solve alone
+  - Benchmarking with representative load, warmup, and payload distributions
+  - Verifying optimizations do not break semantics, security, or consistency
+- level1: Deployment and Operations
+  level2:
+  - Environment-specific configuration and secret management
+  - Reverse proxies, load balancers, and API gateways in the request path
+  - Forwarded headers, public addresses, and trusted proxy boundaries
+  - TLS termination, payload limits, and cross-layer timeouts
+  - Health checks, readiness probes, and separating them from business APIs
+  - Graceful shutdown and draining in-flight requests
+  - State requiring durable persistence when scaling across instances
+  - Rolling deployments, canary releases, and multi-version data compatibility
+  - Expand-and-contract data migrations
+  - Isolating management endpoints, metrics, and internal documentation
+  - Incident recovery and verifying contracts, data, and dependencies
+  - Runbooks for overload, expired certificates, and upstream outages
+- level1: Documentation and Developer Experience
+  level2:
+  - Journey-oriented documentation instead of endpoint-only listings
+  - Getting started guides with runnable requests and responses
+  - Documenting authentication, authorization, and sandbox environments
+  - Examples for errors, retries, caching, and conditional requests
+  - Documenting pagination, date/time, numeric, and null conventions
+  - SDKs, auto-generated clients, and maintenance responsibilities
+  - Changelogs, change announcements, and migration guides
+  - API catalogs, ownership, and endpoint lifecycles
+  - Design guidelines, automated checks, and contract reviews
+  - Keeping documentation, examples, and implementations aligned via CI
+- level1: Troubleshooting
+  level2:
+  - 404 due to wrong routes, context paths, or proxy path rewrites
+  - 405 due to method mismatch and checking the Allow header
+  - 400 due to binding errors, invalid JSON, or mismatched parameter types
+  - 406 and 415 due to Accept, Content-Type, or converters
+  - 401 and 403 due to tokens, scopes, object permissions, or CSRF
+  - Blocked preflight requests and browser-hidden headers
+  - 409 and 412 due to business conflicts or stale ETags
+  - Stale data caused by caching, Vary, or replica reads
+  - Duplicate side effects from retries, timeouts, and mis-scoped idempotency
+  - Skipped or duplicated items from unstable pagination
+  - 429, exhausted pools, and mismatched configuration limits
+  - 502, 503, 504 and failures in the gateway, application, or dependencies
+  - Redirects with wrong scheme, host, or credential forwarding
+  - Collecting redacted evidence and confirming root causes via tests
+- level1: Capstone Project
+  level2:
+  - Designing the resource model for an order API
+  - Authoring OpenAPI specs and reviewing client flows before implementation
+  - Building a Spring MVC API with DTOs, validation, and Problem Details
+  - Implementing POST, PUT, PATCH, and DELETE with chosen semantics
+  - Keyset pagination with filters, sorting, and mutating data
+  - Adding ETag, 304, and If-Match to prevent lost updates
+  - Idempotency on order creation and simulating post-commit timeouts
+  - Modeling approval and cancellation workflows as business resources
+  - Creating asynchronous jobs, tracking status, and downloading results
+  - Streaming uploads and downloads with permission and size controls
+  - Securing the API with a resource server, object-level auth, and tenant isolation
+  - Calling the API from Java clients and browsers to test CORS and errors
+  - Testing load, dependency failures, and resilience
+  - Finalizing documentation, dashboards, runbooks, and evolution plans

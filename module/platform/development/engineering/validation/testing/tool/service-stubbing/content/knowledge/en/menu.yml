@@ -1,0 +1,317 @@
+menu:
+- level1: Overview
+  level2:
+  - What service stubbing is and what problems it solves
+  - Interaction flow among the application, dependencies, and stub servers
+  - Core concepts of stubs, mappings, matchers, fixtures, and scenarios
+  - Distinguishing stubs, mocks, fakes, spies, and service virtualization
+  - Distinguishing in-process test doubles from wire-level service stubs
+  - Isolation, reproducibility, and limitations of stubbed environments
+  - First example replacing a product-lookup API with controlled responses
+  - Learning path from a static response to multi-service test scenarios
+- level1: Testing Strategy
+  level2:
+  - Defining system-under-test boundaries and dependencies to stub
+  - Role of stubs across component, integration, and end-to-end tests
+  - Choosing live services, sandboxes, or stubs based on test goals
+  - Distinguishing output assertions from service interaction verification
+  - Designing test matrices for happy, failure, edge, and recovery paths
+  - Balancing fidelity, execution speed, and maintenance overhead
+  - Why passing stub tests alone does not prove provider compatibility
+  - Combining contract tests and live-service checks according to risk
+- level1: HTTP Fundamentals
+  level2:
+  - Structure of HTTP requests and responses to simulate
+  - HTTP methods and semantics of safety and idempotency
+  - Paths, query parameters, URL encoding, and trailing slashes
+  - Headers, cookies, Content-Type, and content negotiation
+  - Status codes, empty responses, and HTTP redirects
+  - JSON, XML, form data, multipart payloads, and binary bodies
+  - Timeouts, connections, TLS, and client-side failure classes
+  - Pagination, HTTP caching headers, and conditional requests
+- level1: Tool Selection
+  level2:
+  - Selection criteria by protocol, scenario complexity, and runtime model
+  - Overview of WireMock, MockServer, Hoverfly, and Microcks
+  - Distinguishing open-source tools, extensions, and commercial offerings
+  - In-test embedded servers, standalone processes, and containerized stubs
+  - Comparing configuration via Java DSL, JSON mappings, and API specs
+  - When to use MockWebServer or client-side HTTP interceptors
+  - Checking JDK, HTTP client library, and tool version compatibility
+  - Building a benchmark spike to evaluate tools on one shared scenario
+- level1: WireMock Fundamentals
+  level2:
+  - Setting up WireMock in a Java project and testing the first connection
+  - Starting, stopping, and reading the WireMockServer base URL
+  - Creating a basic GET stub mapping with the Java DSL
+  - Defining JSON mappings and organizing mappings and __files folders
+  - Running WireMock standalone and verifying stubs with curl
+  - Managing stub mappings dynamically through the Admin API
+  - Identifying unmatched requests and default fallback responses
+  - Controlling mapping priority when multiple rules match a request
+  - Distinguishing clearing mappings, clearing logs, and resetting state
+- level1: Request Matching
+  level2:
+  - Designing request matchers with balanced specificity
+  - Matching HTTP methods, full URLs, and path-only targets
+  - Matching URL paths with templates, regexes, and path parameters
+  - Matching query parameters and multi-valued query strings
+  - Matching headers, cookies, credentials, and absence constraints
+  - Matching exact strings, substrings, and regular expressions
+  - Matching JSON payloads structurally rather than as raw text
+  - Matching JSON fields with JSONPath and handling optional fields
+  - Matching XML payloads and selecting nodes with XPath
+  - Matching form-encoded, multipart, and binary request bodies
+  - Combining matchers, negations, and resolving overlapping mappings
+  - Testing matchers directly against near-miss and invalid inputs
+- level1: Response Definition
+  level2:
+  - Choosing HTTP status codes consistent with API semantics
+  - Returning static JSON, XML, and plain-text response bodies
+  - Serving response bodies from external fixture files
+  - Configuring response headers, cookies, and Content-Type metadata
+  - Returning binary payloads, file downloads, and encoded content
+  - Stubbing paginated, filtered, and sorted collection responses
+  - Stubbing single redirects and multi-hop redirect chains
+  - Stubbing ETag, Last-Modified, and 304 conditional responses
+  - Designing error responses with consistent codes and diagnostic fields
+- level1: Dynamic Responses
+  level2:
+  - When to use response templating instead of static fixtures
+  - Enabling and scoping response templating safely in WireMock
+  - Extracting path segments, queries, headers, and body values
+  - Using Handlebars helpers for conditionals, loops, and defaults
+  - Extracting JSON fields to construct input-driven responses
+  - Generating identifiers, timestamps, and controlled variable values
+  - Preserving data types, character encoding, and valid JSON escaping
+  - Limiting template complexity to avoid reimplementing real services
+- level1: Interaction Verification
+  level2:
+  - Inspecting WireMock request journals and serve events
+  - Verifying that a request was sent with expected payload details
+  - Asserting exact, minimum, and maximum invocation counts
+  - Verifying that zero unexpected outbound calls occurred
+  - Detecting unmatched requests and unused stub mappings
+  - Checking call ordering and limits of timestamp-based assertions
+  - Waiting for async interactions with bounded polling conditions
+  - Separating app bugs from stub-definition mistakes on failures
+  - Managing request journal retention and memory limits
+- level1: Stateful Scenarios
+  level2:
+  - Distinguishing stateless stub responses from stateful scenarios
+  - Modeling initial scenario states and transition conditions
+  - Configuring WireMock scenarios across sequential request chains
+  - Simulating create, read, update, and delete resource lifecycles
+  - Simulating pending jobs transitioning to completion on polling
+  - Simulating session expiration and credential refresh sequences
+  - Resetting scenario state reliably between test cases
+  - Handling multiple users and risks of shared global scenario state
+  - Limits of built-in scenarios and choosing richer state models
+- level1: Fault Simulation
+  level2:
+  - Distinguishing business errors, HTTP status errors, and transport faults
+  - Simulating 400, 401, 403, and 404 client and payload errors
+  - Simulating 409 conflicts, 429 rate limits, and Retry-After headers
+  - Simulating 500, 502, 503, and 504 server and gateway failures
+  - Injecting fixed delays and statistical delay distributions
+  - Dripping chunked responses slowly to test read timeouts
+  - Simulating empty replies, malformed data, and connection resets
+  - Simulating DNS failures and connection refusals at the right layer
+  - Designing transient failure sequences followed by recovery
+  - Controlling randomness and recording seeds for reproducible faults
+- level1: Resilience Testing
+  level2:
+  - Testing connect timeouts, read timeouts, and overall call deadlines
+  - Testing retry attempt counts and retryable failure classification
+  - Verifying exponential backoff delays and retry jitter
+  - Verifying that clients honor Retry-After response directives
+  - Preventing duplicate side effects with idempotency keys
+  - Testing closed, open, and half-open circuit breaker transitions
+  - Testing fallback behavior when a downstream dependency is unavailable
+  - Testing concurrency limits, bulkheads, and resource isolation
+  - Detecting retry loops and traffic amplification across tiers
+- level1: Test Data and Fixtures
+  level2:
+  - Designing minimal fixtures that express key domain rules
+  - Organizing nominal, boundary, and invalid fixture datasets
+  - Representing missing fields, nulls, empty strings, and empty arrays
+  - Handling Unicode, time zones, decimals, and locale-specific formats
+  - Generating parameterized test data deterministically
+  - Keeping IDs and cross-endpoint references consistent in fixtures
+  - Stripping personal data and secrets from shared test fixtures
+  - Avoiding circular coupling between stub fixtures and test assertions
+- level1: Proxying and Record-Replay
+  level2:
+  - Forward-proxy mode and redirecting service base URLs
+  - Recording live traffic to capture baseline stub mappings
+  - Replaying recorded interactions completely offline
+  - Selecting request fields to match vs ignore in recorded stubs
+  - Normalizing timestamps, IDs, and dynamic values across runs
+  - Scrubbing credentials and sensitive payloads before committing recordings
+  - Combining explicit stub mappings with pass-through proxying
+  - Preventing tests from accidentally calling live APIs in replay mode
+  - Reviewing and refreshing recorded stubs when upstream APIs evolve
+- level1: HTTPS and Authentication
+  level2:
+  - Running HTTPS stubs and managing test certificates
+  - Configuring truststores for Java HTTP clients
+  - Testing hostname verification and certificate trust chains
+  - Simulating mutual TLS (mTLS) when supported by the stub tool
+  - Stubbing API key, Basic, and Bearer token authentication checks
+  - Stubbing token issuance, expiration, and token-refresh flows
+  - Distinguishing auth-flow tests from real cryptographic verification
+  - Securing the Admin API, exposed ports, and secrets in stub logs
+- level1: Java and JUnit Integration
+  level2:
+  - Structuring Arrange-Act-Assert tests with a stub server
+  - Using @WireMockTest and WireMockRuntimeInfo in JUnit 5
+  - Configuring WireMockExtension programmatically for custom options
+  - Choosing per-class vs per-method stub server lifecycles
+  - Injecting dynamic stub ports into HTTP client configuration
+  - Calling stubbed endpoints with java.net.http.HttpClient
+  - Writing parameterized tests across response payloads and status codes
+  - Isolating servers, mappings, and state under parallel JUnit runs
+  - Closing stub resources cleanly and saving failure diagnostics
+- level1: Spring Boot Integration
+  level2:
+  - Overriding downstream service URLs in test configuration
+  - Supplying stub addresses before Spring ApplicationContext startup
+  - Integrating WireMock cleanly with @SpringBootTest
+  - Testing outbound client components built on RestTemplate and WebClient
+  - Distinguishing HTTP stub servers from MockRestServiceServer
+  - Managing multiple named stub servers per downstream dependency
+  - Resetting stub state when reusing a cached ApplicationContext
+  - Resolving dependency conflicts, Jetty versions, and startup wiring
+- level1: Docker and Testcontainers
+  level2:
+  - Packaging stub mappings and fixtures inside container images
+  - Running WireMock standalone via Docker and Docker Compose
+  - Managing containerized stubs with Testcontainers in JUnit
+  - Mapping container ports, host ports, and application target URLs
+  - Connecting containerized apps and stubs over shared Docker networks
+  - Configuring readiness wait strategies before running test cases
+  - Loading stubs via bind mounts, classpath copies, or custom images
+  - Collecting container logs and cleaning up after test execution
+- level1: MockServer
+  level2:
+  - Expectations, request matchers, and actions in MockServer
+  - Starting MockServer and connecting via MockServerClient
+  - Defining expectations for static responses and error payloads
+  - Configuring expectation priority, times limits, and timeToLive
+  - Generating dynamic responses with MockServer templates or callbacks
+  - Verifying invocation counts and ordered interaction sequences
+  - Retrieving recorded requests and scoping clear vs reset calls
+  - Using MockServer proxying and recording to build expectations
+  - Translating the same stub scenario between WireMock and MockServer
+- level1: Hoverfly
+  level2:
+  - Hoverfly's proxy architecture and simulation data model
+  - Running Hoverfly and routing HTTP clients through its proxy
+  - Recording downstream traffic using Hoverfly Capture mode
+  - Replaying recorded interactions in Hoverfly Simulate mode
+  - Choosing Spy, Diff, Synthesize, or Modify modes by test goal
+  - Customizing matchers and payloads inside simulation JSON files
+  - Injecting latency delays and handling HTTPS proxy traffic
+  - Integrating Hoverfly into Java tests and isolating test runs
+- level1: Spec-Driven Stubbing
+  level2:
+  - Role of OpenAPI definitions and response examples in stubbing
+  - Authoring OpenAPI examples for success, error, and edge cases
+  - Stubbing REST APIs automatically from specs using Microcks
+  - Selecting responses dynamically via Microcks dispatch rules
+  - Validating stub payloads against API schemas and constraints
+  - Managing multiple API spec versions and matching stub suites
+  - Distinguishing spec-generated stubs from provider contract tests
+  - Reconciling spec-driven stubs against live APIs to catch drift
+- level1: Extended Protocols
+  level2:
+  - Stubbing SOAP services with WSDL, XML namespaces, and SOAP Faults
+  - Stubbing GraphQL queries by operation, variables, data, and errors
+  - Stubbing gRPC services using Protobuf messages and status codes
+  - Distinguishing unary gRPC calls from streaming gRPC responses
+  - Stubbing WebSocket sessions and bidirectional message exchanges
+  - Stubbing Server-Sent Events and chunked HTTP event streams
+  - Simulating event-driven AsyncAPI contracts with suitable tools
+  - Knowing when to use a real broker or protocol server instead
+- level1: Webhooks and Async Flows
+  level2:
+  - Distinguishing synchronous HTTP replies, callbacks, and webhooks
+  - Triggering outbound webhook calls when a stub matches a request
+  - Propagating correlation IDs from trigger requests to callbacks
+  - Simulating delayed, duplicate, and out-of-order webhooks
+  - Simulating async job acceptance, status polling, and completion
+  - Testing webhook signature validation with test signing secrets
+  - Awaiting callbacks via condition polling instead of fixed sleeps
+  - Canceling pending callbacks and isolating subsequent tests
+- level1: Multi-Service Stubbing
+  level2:
+  - Mapping dependency graphs and selecting stubbing boundaries
+  - Running multiple stub instances with independent ports and lifecycles
+  - Coordinating fixtures across order, payment, and inventory stubs
+  - Simulating partial failures and compensating transaction flows
+  - Testing aggregation behavior when one downstream stub lags or fails
+  - Isolating multi-service scenarios by tenant, user, and trace ID
+  - Preventing mapping collisions across teams sharing a stub environment
+  - Choosing stubbing depth to avoid recreating the entire ecosystem
+- level1: CI Integration
+  level2:
+  - Structuring build tasks and test suites that rely on stubs
+  - Pinning stub library versions, container images, and fixture sets
+  - Provisioning, health-checking, and tearing down stubs per CI job
+  - Running parallel CI suites with dynamic ports and isolated state
+  - Blocking outbound network access to enforce hermetic stub tests
+  - Configuring job-level timeouts and cleaning up hung stub processes
+  - Archiving unmatched requests, stub logs, and test reports on CI
+  - Reproducing CI stub failures locally with identical scenarios
+  - Testing compatibility before upgrading stub tools or HTTP clients
+- level1: Observability and Debugging
+  level2:
+  - Inspecting request logs, served responses, and matched mappings
+  - Analyzing near-miss reports to diagnose failed request matches
+  - Diagnosing wrong ports, base URLs, and misrouted client calls
+  - Debugging query, header, body, and charset mismatch failures
+  - Debugging wrong mapping priority and leaked scenario state
+  - Troubleshooting TLS handshakes, proxies, and container networking
+  - Distinguishing unready stub startups from client timeout bugs
+  - Tracing correlation IDs across application logs and stub requests
+  - Reducing complex failing scenarios into minimal reproducers
+- level1: Performance and Limits
+  level2:
+  - Measuring latency overhead introduced by stub servers in tests
+  - Sizing concurrent connections and resource limits for stub servers
+  - Memory impact of large fixtures and unbounded request journals
+  - Optimizing mapping counts, regex matchers, and response templates
+  - Simulating downstream latency without turning the stub into a bottleneck
+  - Distinguishing app load testing from benchmarking live dependencies
+  - Recognizing fidelity limits in network, protocol, and stub behavior
+- level1: Extending WireMock
+  level2:
+  - When declarative mappings and templates hit their limits
+  - Implementing a custom RequestMatcher extension
+  - Implementing a custom ResponseTransformer extension
+  - Adding custom Handlebars helpers and template model data
+  - Observing stub interactions with ServeEventListener
+  - Packaging and registering extensions for embedded or standalone runs
+  - Testing custom extensions and managing WireMock API compatibility
+  - Keeping stub extensions decoupled from application domain logic
+- level1: Stub Suite Maintenance
+  level2:
+  - Organizing stub mappings by service, capability, and scenario
+  - Naming fixtures and adding metadata to trace test intent
+  - Pruning duplicate, overly broad, or obsolete stub mappings
+  - Validating mapping syntax and fixture schemas during the build
+  - Versioning stub suites alongside upstream contract changes
+  - Detecting stale stubs via periodic checks against source specs
+  - Sharing fixtures safely without creating tight coupling across teams
+  - Evaluating maintenance cost and criteria for retiring a stub
+- level1: Hands-On Integration
+  level2:
+  - Lab building a product-lookup suite with static and boundary stubs
+  - Lab implementing paginated search and input-driven responses
+  - Lab testing payment flows with idempotency keys and retries
+  - Lab simulating async job polling and webhook callbacks
+  - Lab testing Java client HTTPS errors and expired token refreshes
+  - Lab aggregating multi-service stubs with fallback degradation
+  - Lab recording live APIs, scrubbing secrets, and replaying offline
+  - Lab running parallel CI stub suites and debugging flaky tests
+  - Acceptance criteria for outcomes, interactions, isolation, and repeatability

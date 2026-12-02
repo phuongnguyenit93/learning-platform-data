@@ -1,0 +1,358 @@
+menu:
+- level1: Overview
+  level2:
+  - What a File System Is and How It Organizes Data
+  - Files, File Systems, File Formats, and Databases
+  - Layers from Application to OS, File System, and Storage Device
+  - Filenames, File Objects, Content, and Metadata
+  - Directory Trees and File System Namespaces
+  - 'Core Operations: Create, Open, Read, Write, Close, Rename, and Delete'
+  - Durability, Atomicity, and Consistency Compared
+  - File System Interface vs. Underlying Storage Layout
+  - Local, Network, In-Memory, and Virtual File Systems
+  - Learning Path and Safe Sandboxed Practice Environment
+- level1: Files and Directories
+  level2:
+  - Regular Files and Byte-Stream Semantics
+  - Directories and Entries Mapping Names to File Objects
+  - Text Files, Binary Files, and Application Interpretation
+  - Extensions, Content Types, and File Format Identification
+  - Hidden Files and Platform Visibility Conventions
+  - Device Files, Named Pipes, and Unix Domain Sockets
+  - 'Virtual File Systems: /proc, /sys, and On-Demand Data'
+  - Temporary Files, Temp Directories, and Intermediate Lifecycles
+  - Standard Directory Trees, Home Directories, and App Data Paths
+  - Logical Directory Organization vs. Physical Data Layout
+- level1: Paths
+  level2:
+  - Absolute Paths, Relative Paths, and Current Working Directory
+  - Root Directory, Path Components, and . and ..
+  - Path Separators, Special Characters, and Platform Naming Rules
+  - Case Sensitivity and Case Preservation in Path Lookups
+  - Unicode, Name Normalization, and Lookalike Filenames
+  - Step-by-Step Path Resolution Across Directories
+  - Directory Search Permission and Path Traversal Effects
+  - Lexical Normalization vs. Canonical Symlink-Resolved Paths
+  - 'Windows Paths: Drive Letters, UNC Paths, and Drive-Relative Forms'
+  - Path Length, Filename Length, and Tree Depth Limits
+  - Reserved Names, Trailing Dots, and Cross-Platform Portability
+  - Stale Paths and Namespace Changes During Access
+- level1: Metadata
+  level2:
+  - What File Metadata Contains and Where It Is Managed
+  - Inodes, File Identifiers, and Decoupling Names from Objects
+  - File Type, Logical Size, and Actual Block Allocation
+  - Owner, Group, and Access Control Attributes
+  - 'Timestamps: Access, Modification, Status Change, and Birth'
+  - Link Count and File Object Lifecycle
+  - Extended Attributes (xattrs) and Use Cases
+  - 'Platform Attributes: Hidden, Read-Only, and FS-Specific Flags'
+  - Reading Metadata of a Link vs. Its Target Object
+  - Timestamp Granularity and Metadata Differences Across File Systems
+  - Preserving Metadata During Copy, Move, Archiving, and Restore
+- level1: Links
+  level2:
+  - Hard Links and Multiple Names for One File Object
+  - Symbolic Links and How Target Paths Are Stored
+  - Hard Links vs. Symbolic Links vs. Independent Copies
+  - Relative vs. Absolute Symbolic Links
+  - Dangling Links, Link Chains, and Resolution Loops
+  - Hard Link Restrictions by File System and Object Type
+  - Reading, Writing, Renaming, and Deleting with Multiple Links
+  - Following vs. Not Following Links During Tree Traversal
+  - Junctions, Reparse Points, and Shortcuts on Windows
+  - Security Risks and Portability When Archiving Links
+- level1: Opening and Managing Files
+  level2:
+  - Opening Files and Choosing Read, Write, or Read-Write Modes
+  - Create, Exclusive Create, Append, and Truncate Flags
+  - File Descriptors on Unix vs. File Handles on Windows
+  - Process Descriptor Tables and Open File Descriptions
+  - Independent Opens vs. Duplicated Descriptors Sharing One Open
+  - File Offset and Per-Open State
+  - Descriptor Inheritance, Duplication, and Close-on-Exec
+  - Closing Files, Releasing Resources, and Open File Limits
+  - Descriptor Leaks and Identifying Unreleased Handles
+  - Standard I/O Streams and File Redirection
+  - Directory-Relative Opens and the *at Family of Syscalls
+  - Successful Close vs. Guaranteed Data Durability
+- level1: Reading and Writing
+  level2:
+  - Sequential Reads, Random Reads, and Access Patterns
+  - End-of-File, Short Reads, and Partial Read Loops
+  - Short Writes, Interruptions, and Write Completion Loops
+  - Seeking, Positional I/O (pread/pwrite), and Shared Offsets
+  - Overwriting vs. Inserting Data in a Byte-Stream Model
+  - Atomic Appends and Limits Under Concurrent Writers
+  - Truncating, Extending Files, and Unwritten Regions
+  - Sparse Files, Holes, and Hole Punching
+  - User-Space Library Buffers vs. OS Page Cache
+  - Binary I/O, Text Encoding, and Line-Ending Conversions
+  - Errors Returned During Write, Sync, or Close
+- level1: Namespace Operations
+  level2:
+  - Creating Files and Directories with Safe Existence Checks
+  - Creating Directory Trees and Handling Existing Parents
+  - Listing Directories, Entry Order, and Concurrent Mutations
+  - Recursive Tree Traversal, Depth Limits, and Link Handling
+  - Same-Filesystem Rename and Atomic Name Replacement
+  - Cross-Filesystem Moves via Copy-and-Delete
+  - Copying Content, Metadata, and Symlink Policies
+  - Replacing Target Files and Behavior While Open
+  - Unlinking a Name vs. When Space Is Actually Freed
+  - Removing Empty Directories, Recursive Deletes, and Safety Scoping
+  - Open-File Semantics After Unlink or Rename
+  - Designing Idempotent Operations for Partial Failures
+- level1: Access Permissions
+  level2:
+  - Unix Owner, Group, and Others Model
+  - Read, Write, and Execute Bits on Regular Files
+  - Read, Write, and Search Bits on Directories and Common Pitfalls
+  - Parent Directory Permissions for Create, Rename, and Delete
+  - umask and Initial Permissions for New Files and Directories
+  - setuid, setgid, Sticky Bit, and Their Scope
+  - Access Control Lists (ACLs) and Effective Permissions
+  - Permission Inheritance, Default ACLs, and Copy/Move Effects
+  - Windows ACL Model vs. Unix Permissions
+  - Read-Only Attributes, Read-Only Mounts, and Permissions
+  - SELinux/AppArmor Labels and Mandatory Access Denials
+- level1: File Security
+  level2:
+  - Least Privilege for Application Data
+  - Path Traversal Escapes Beyond Allowed Directories
+  - Symlink Attacks and TOCTOU Race Conditions
+  - Secure Temporary File Creation Without Predictable Names
+  - Validating Access Targets Under Untrusted Input
+  - 'Safe Archive Extraction: Zip Slip, Symlinks, and Overwrites'
+  - Protecting Secrets in Config Files, Logs, and Backups
+  - Full-Disk, Filesystem-Level, and Per-File Encryption
+  - Limits of Secure Deletion and Shredding on SSDs and CoW
+  - Checksums for Integrity vs. Origin Authentication
+  - Access Audit Logging and Permission Change Monitoring
+- level1: Locking and Concurrency
+  level2:
+  - Contention Modes When Multiple Processes Access One File
+  - Advisory Locks vs. Mandatory Locks Where Supported
+  - Whole-File, Byte-Range, Shared, and Exclusive Locks
+  - 'Lock Scope: Process, Open File Description, and Descriptor'
+  - Blocking, Non-Blocking Try-Locks, and Timeouts
+  - Lock Release on Close or Process Exit
+  - Unix File Locks vs. Windows Share Modes
+  - Why Check-Then-Create Still Races
+  - Designing Lockfile Protocols with Exclusive Creation
+  - Limitations of File Locking on Network File Systems
+  - Locks vs. Single-Op Atomicity vs. Multi-Op Transactions
+- level1: Storage Layout
+  level2:
+  - Block Devices, Partitions, Volumes, and File System Layers
+  - Formatting a File System vs. Partitioning
+  - Sectors, Logical Blocks, Allocation Units, and I/O Sizes
+  - Superblocks, Volume Headers, and Metadata Regions
+  - Inode Tables and Equivalent File Record Structures
+  - Directory Entry Layouts and File Record Pointers
+  - Data Regions, Free Space, and Allocation Tracking
+  - Volume UUIDs, Labels, and Persistent Device Naming
+  - Logical Volume Managers, RAID, and Underlying Storage
+  - SSD vs. HDD Characteristics and File Access Implications
+  - In-Memory File Systems vs. Persistent Storage
+- level1: Space Allocation
+  level2:
+  - Contiguous, Linked, and Indexed Block Allocation
+  - Direct and Indirect Blocks and File Size Limits
+  - Extents and Mapping Contiguous Block Ranges
+  - Bitmaps, Free Lists, and Block Placement Strategies
+  - Delayed Allocation and Preallocation
+  - Internal vs. External Fragmentation in Practice
+  - Sparse Files, Unwritten Extents, and Allocated Blocks
+  - Transparent Compression and Logical vs. Physical Size
+  - Deduplication and Reference-Tracking Overhead
+  - TRIM/Discard and Signaling Freed Blocks to Storage
+  - Max File Size, Max File Count, and Volume Limits
+- level1: Lookup and Indexing
+  level2:
+  - The Virtual File System (VFS) Layer and Common OS Interface
+  - dentry, inode, and Their Relationship During Path Lookup
+  - Directory Lookups via Linear Lists, Hash Tables, and Trees
+  - B-Trees and B+ Trees in Metadata Indexing
+  - Directory Entry Cache (dcache) and Negative Caching
+  - Traversing Mount Points and File System Boundaries
+  - Cost of Deep Paths and Huge Directories
+  - Stable File Handles, Inode Reuse, and Identity Limits
+  - Name/Attribute Search vs. Application-Level Search Indexes
+- level1: Caching and I/O
+  level2:
+  - The Page Cache and Its Relationship to On-Disk File Data
+  - Read Paths on Cache Hits and Cache Misses
+  - Dirty Pages, Writeback, and Flush Timing
+  - Read-Ahead and Sequential Access Performance
+  - Memory Pressure and Page Cache Reclaim
+  - Library flush vs. fsync and fdatasync
+  - Syncing File Data vs. Syncing Directory Entries
+  - Direct I/O, Alignment Requirements, and Platform Caveats
+  - Memory-Mapped Files (mmap) vs. Standard Read/Write
+  - Shared vs. Private Mappings and msync Guarantees
+  - Unmapping, Closing Descriptors, and Resource Lifecycles
+  - Asynchronous I/O Errors and Real Storage Device Guarantees
+- level1: Consistency and Recovery
+  level2:
+  - Inconsistency After Power Loss or Sudden Crashes
+  - Structural Consistency vs. Data Integrity vs. Durability
+  - Write Ordering, Metadata Updates, and Write Barriers
+  - Journaling and Write-Ahead Metadata Logging
+  - Metadata Journaling vs. Full Data Journaling
+  - Copy-on-Write (CoW) and Atomic Pointer Swaps
+  - Data and Metadata Checksums for Silent Corruption Detection
+  - Journal Replay, fsck, and Repair Limitations
+  - The Temp-File, fsync, and Atomic Rename Update Pattern
+  - Why Atomic Rename Alone Does Not Guarantee Crash Durability
+  - Transactional Limits When Updating Multiple Related Files
+  - Crash-Consistency Testing and Post-Recovery Verification
+- level1: Mounting File Systems
+  level2:
+  - Mount, Unmount, and Attaching File Systems to the Tree
+  - Mount Points and Shadowed Underlying Directories
+  - Mounting by Device Path, UUID, or Volume Label
+  - Read-Only, noexec, nosuid, and nodev Mount Options
+  - 'Access Time Policies: atime, relatime, and noatime'
+  - Bind Mounts and Exposing Directories at Multiple Paths
+  - Mount Namespaces and Per-Process Views of the Mount Tree
+  - Busy Devices, Open Descriptors, and Safe Unmounting
+  - Boot-Time Mounting (/etc/fstab) and Automounting
+  - Removable Media, Safe Ejection, and Sudden Disconnects
+  - Inspecting Capacity, File System Type, and Active Mount Options
+- level1: File System Implementations
+  level2:
+  - 'Comparison Criteria: Semantics, Limits, Reliability, and Tooling'
+  - FAT32 and exFAT for Interchange and Removable Media
+  - The ext Family and Core Features of ext4
+  - XFS and High-Scale Data and Metadata Organization
+  - 'Btrfs: Subvolumes, CoW, Checksums, and Snapshots'
+  - 'ZFS: Storage Pools, Datasets, and End-to-End Integrity'
+  - 'NTFS: MFT Records, Alternate Data Streams, and Key Features'
+  - ReFS and Windows-Specific Resilience Features
+  - 'APFS: Containers, Volumes, Space Sharing, and Clones'
+  - tmpfs and RAM-Backed File Systems
+  - ISO 9660, UDF, and Read-Only Optical or Image Formats
+  - Feature Differences by Kernel Version, Driver, and mkfs Flags
+  - Choosing a File System by Workload Needs Rather Than Benchmarks
+- level1: Snapshots and Clones
+  level2:
+  - Snapshots and Point-in-Time Views of Data
+  - Block-Level, File-System-Level, and App-Level Snapshots
+  - Clones, Reflinks, and Block-Sharing Copies
+  - When Copy-on-Write Diverges Shared Blocks
+  - Read-Only vs. Writable Snapshots and Change Scope
+  - Crash Consistency vs. Application-Level Consistency
+  - Snapshots, Open Files, and File System Freezing
+  - Space Retained by Snapshots When Deleting Files
+  - Single-File Restore, Volume Rollback, and Data-Loss Risks
+  - Snapshot Send/Receive and Incremental Replication
+  - Local Snapshots vs. Independent Backups
+- level1: Capacity and Quotas
+  level2:
+  - Total, Used, Available, and Reserved Space
+  - df vs. du and Why Space Reports Differ
+  - Apparent Size, Allocated Blocks, and Sparse Files
+  - Running Out of Inodes While Free Blocks Remain
+  - Deleted-but-Open Files Holding Disk Space
+  - Hard Links, Reflinks, Snapshots, and Avoiding Double-Counting
+  - Quotas by User, Group, Project, or Dataset
+  - Soft Limits, Hard Limits, and Grace Periods
+  - How Compression, Deduplication, and Metadata Affect Capacity
+  - Capacity Planning, Growth Tracking, and Early Alerts
+  - Safe Space Reclamation When Volumes Near Full
+- level1: Network File Systems
+  level2:
+  - Client-Server Architecture for Network File Access
+  - NFS Semantics and Behavioral Quirks
+  - SMB and Cross-Platform File Sharing
+  - Network Latency, Client Caching, and Cross-Client Visibility
+  - Consistency Models, Attribute Revalidation, and Stale Reads
+  - Locks, Leases, and Distributed Coordination
+  - User Identity Mapping, Permissions, and Authentication
+  - Disconnects, Retries, and Ambiguous Operation Outcomes
+  - Rename, fsync, and Guarantee Limits on Remote File Systems
+  - 'Distributed File Systems: Sharding, Replication, and Failure Domains'
+  - File Storage vs. Block Storage vs. Object Storage
+  - Choosing Storage Backends by Consistency and Durability Needs
+- level1: Isolated Environments
+  level2:
+  - chroot, Namespaces, and Path-View Isolation Limits
+  - Container File Systems and Host Relationships
+  - 'OverlayFS: Lowerdir, Upperdir, and Merged Views'
+  - Copy-Up, Whiteouts, and Modify/Delete Semantics
+  - Bind Mounts, Volumes, and Data Persistence Beyond Containers
+  - Ownership, UID/GID Mapping, and Isolated Access
+  - Read-Only Root File Systems and Writable Data Separation
+  - FUSE and User-Space File System Implementations
+  - Performance, Permission, and Feature Limits of FUSE
+  - Virtual Machine Disks and Nested File System Layers
+  - Sharing Files Across Windows, Linux, and WSL
+- level1: Backup and Recovery
+  level2:
+  - Defining Backup Scope, RPO, and RTO Targets
+  - Full, Incremental, and Differential Backups
+  - File-Level, Block-Level, and Image Backups
+  - Capturing Consistent Backups from Live Applications
+  - Preserving Permissions, Ownership, Timestamps, ACLs, and xattrs
+  - Preserving Links, Sparse Files, and Special Objects
+  - Versioning and Backup Retention Policies
+  - Offline, Off-Site, and Ransomware-Resilient Copies
+  - Checksums, Backup Verification, and Restore Drills
+  - Undelete Limits After Overwrite or SSD Discard
+  - File System Repair Tools vs. Data Recovery Tools
+  - Archiving Formats and Potential Metadata/Semantic Loss
+- level1: Performance
+  level2:
+  - Latency, Throughput, IOPS, and Metadata Operation Cost
+  - Impact of File Size, Request Size, and Access Patterns
+  - Many Small Files vs. Few Large Files
+  - Cost of Open/Close, Path Lookup, and Directory Scans
+  - Benchmarking Warm Cache, Cold Cache, and Beyond-RAM Datasets
+  - Impact of Frequent fsync Calls and Durability Guarantees
+  - Overhead of Journaling, CoW, Snapshots, Compression, and Encryption
+  - Fragmentation and When Defragmentation Helps or Hurts
+  - Preallocation, Batched Writes, and Workload-Aligned Layouts
+  - Designing Controlled, Representative, Reproducible Benchmarks
+  - Isolating Application, File System, Device, and Network Bottlenecks
+- level1: Change Monitoring
+  level2:
+  - Tracking Create, Modify, Rename, Delete, and Metadata Events
+  - inotify, fanotify, and Linux Watch Scopes
+  - ReadDirectoryChangesW and Windows Watching Mechanisms
+  - FSEvents, kqueue, and BSD/macOS Watchers
+  - Coalesced, Duplicate, Dropped Events, and Queue Overflows
+  - Recursive Watching and Newly Created Subdirectories
+  - Distinguishing Renames from Delete-and-Recreate
+  - Combining Event Streams with Rescans to Maintain Accurate State
+  - Change Logs vs. Security Auditing vs. App File Watchers
+  - Designing Resilient File Watchers After Interruptions
+- level1: Troubleshooting
+  level2:
+  - Reading Error Messages, errnos, and Identifying the Failing Layer
+  - File Not Found Despite Looking Identical
+  - 'Permission Denied: Checking Full Paths, ACLs, and Security Labels'
+  - 'No Space Left: Blocks vs. Inodes vs. Quotas vs. Reserved Space'
+  - Read-Only Filesystem and Why Mounts Remount Read-Only
+  - 'Too Many Open Files: Limits and Inspecting Held Descriptors'
+  - Device or Resource Busy During Unmount or Resource Changes
+  - Broken Symlinks, Symlink Loops, and Path-Too-Long Errors
+  - Missing or Changed Files After Rename, Log Rotation, or Atomic Replace
+  - Stale Reads on Network File Systems or App Caches
+  - I/O Errors, Corruption Signs, and Evidence Preservation Order
+  - 'Diagnostic Tools: stat, find, lsof, lsblk, findmnt, and Windows Equivalents'
+  - Root-Cause Isolation via Minimal Reproductions
+- level1: Hands-On Capstone
+  level2:
+  - Map Path Resolution to File Objects and Data Blocks
+  - Inspect Inodes, Hard Links, Symlinks, and Open-File Lifecycles
+  - Experiment with File/Directory Permissions, umask, and ACLs
+  - Compare Sequential, Random, Append, and Sparse File I/O
+  - Implement Safe Config Updates with Temp Files and Atomic Rename
+  - Reproduce File Creation Races, Concurrent Writes, and Lock Coordination
+  - Measure Buffered Writes vs. Durable fsync Writes
+  - Mount a Test Disk Image and Probe File System Limits
+  - Explain Space Discrepancies from Open Files, Snapshots, and Shared Blocks
+  - Back Up, Delete Test Data, and Verify Restore Integrity
+  - Reproduce a Failing File Operation and Write an Evidence-Backed Report
+  - Design a Cross-Platform, Secure, Recoverable App Data Layout

@@ -1,0 +1,264 @@
+menu:
+- level1: Overview
+  level2:
+  - What Separation of Concerns (SoC) Means
+  - What Counts as a Concern in a Software Problem
+  - Why Mixing Business Logic, Communication, and Storage Hinders Change
+  - 'Goals: Localized Understanding, Bounded Impact, and Independent Testing'
+  - Separating Responsibilities While Coordinating to Complete a Behavior
+  - 'Levels of Application: Functions, Classes, Modules, and Architecture'
+  - End-to-End Example from User Request to Persisted Data
+  - Prerequisites and Learning Path from Identifying Concerns to Evaluating Boundaries
+- level1: Identifying Concerns
+  level2:
+  - Distinguishing Business Goals from Technical Implementation Mechanisms
+  - Recognizing Decisions That Can Change Independently
+  - Grouping Elements That Change for the Same Reason
+  - Analyzing Change Stakeholders and the Policies They Own
+  - Functional Concerns vs. Quality Requirements
+  - Business Rules, Use Case Orchestration, and Infrastructure Interaction
+  - Localized Concerns vs. Cross-Cutting Concerns Across Components
+  - Distinguishing Input Data, State, and Behavior to Process
+  - Mapping Concerns Across an Existing Execution Flow
+- level1: Related Principles
+  level2:
+  - 'SoC and Single Responsibility Principle (SRP): Relationship and Differences'
+  - SoC, High Cohesion, and Low Coupling
+  - Information Hiding and Encapsulating Volatile Decisions
+  - Abstraction and Deciding What Details to Conceal
+  - SoC, Modularity, and Access Boundaries
+  - Dependency Inversion to Keep Policy Independent of Mechanism
+  - Object Composition and Dependency Injection as Separation Tools
+  - Why Many Classes, Interfaces, or Folders Alone Do Not Prove SoC
+- level1: Design Boundaries
+  level2:
+  - Placing Boundaries Around Responsibilities and Reasons to Change
+  - Internal Cohesion vs. Cross-Boundary Communication Overhead
+  - Distinguishing Logical Separation from Process or Deployment Splitting
+  - Separating by Feature, Technical Layer, and Policy
+  - Identifying Parts That Must Collaborate to Protect Business Invariants
+  - Ownership of Decisions and Data at Each Boundary
+  - Overly Broad Boundaries and Cascading Change Impact
+  - Overly Granular Boundaries and Rising Coordination Overhead
+  - Evaluating Boundaries Against Concrete Change Scenarios
+  - Refining Boundaries as Domain Understanding Evolves
+- level1: Contracts and Information
+  level2:
+  - Contracts Covering Inputs, Outputs, Errors, and Preconditions
+  - Exposing Only the Minimum Information a Consumer Truly Needs
+  - Hiding Internal Data Structures and Implementation Details
+  - Preventing Framework or External System Types from Dictating Business Contracts
+  - 'DTOs, Domain Models, and Persistence Models: When to Separate Them'
+  - Mapping Data at Boundaries and Owning Conversion Rules
+  - Immutability and Avoiding Shared Mutable Data Structures
+  - Keeping Contract Vocabulary Aligned with Component Responsibility
+  - Limits of Pass-Through Wrappers That Only Rename Without Hiding Information
+- level1: Dependency Direction
+  level2:
+  - Dependency Graphs and Change Propagation Paths
+  - Dependencies Between Business Policy and Infrastructure Details
+  - Defining Abstractions According to Consumer Needs
+  - Direct, Transitive, and Implicit Dependencies
+  - Global State and Mechanisms That Bypass Boundaries
+  - Eliminating Circular Module Dependencies by Rebalancing Responsibilities
+  - Separating Internal APIs from Published Public APIs
+  - Distinguishing Compile-Time Source Dependencies from Runtime Call Paths
+  - Enforcing Dependency Direction Through Code Structure and Build Rules
+- level1: Functions and Methods
+  level2:
+  - Spotting Functions That Mix Multiple Abstraction Levels
+  - Separating Data Loading, Computation, and Side Effects
+  - Functional Core and Imperative Shell for External Interactions
+  - Parameters, Return Values, and Explicit Data Dependencies
+  - Separating Business Conditions from Formatting and Communication Logic
+  - Avoiding Boolean Flag Parameters That Bundle Unrelated Behaviors
+  - Naming Functions by Domain Intent Rather Than Technical Steps
+  - Keeping Control Flow Readable After Method Extraction
+  - Checking Cohesion Before Splitting Functions Further
+- level1: Classes and Objects
+  level2:
+  - Recognizing Behavior and Data Groups That Truly Belong Together
+  - Separating Business Objects from Resource Access Objects
+  - Avoiding Coordinator Classes That Both Decide Policy and Execute Low-Level Details
+  - Value Objects and Where Invariants Are Enforced
+  - Composing Collaborating Objects Through Explicit Contracts
+  - Constructor Dependencies as Signals of Overly Broad Responsibility
+  - Avoiding Mechanical Separation of Data from All Behavior
+  - Preventing Utility Classes from Becoming Dumping Grounds for Unrelated Code
+  - Evaluating Classes by Changeability and Single-Responsibility Testability
+- level1: Modules and Features
+  level2:
+  - Organizing Modules by Business Capability or Change Characteristics
+  - Package by Feature vs. Package by Technical Layer
+  - Co-Locating Cohesive Code to Limit Files Touched per Feature
+  - Public APIs, Internal Details, and Java Visibility Modifiers
+  - Ownership of Data and Behavior Across Modules
+  - Preventing API Bypassing via Direct Imports or Direct Table Access
+  - Shared Modules and the Risk of Accumulating Unrelated Concerns
+  - Distinguishing Meaningful Reuse from Coincidental Structural Similarity
+  - Module Boundaries Within a Single Deployable Application
+  - Criteria to Weigh Before Turning a Logical Boundary into a Separate Service
+- level1: Architectural Styles
+  level2:
+  - Layered Architecture and Separating Presentation, Business, and Persistence
+  - Strict Layering, Layer Skipping, and Trade-Off Criteria
+  - 'MVC: Roles of Model, View, and Controller'
+  - 'Ports and Adapters: Isolating Business Logic from Delivery Mechanisms'
+  - 'Clean Architecture: Dependency Rule and Policy Boundaries'
+  - 'Vertical Slice Architecture: Keeping Feature Flows Cohesive End-to-End'
+  - Modular Monoliths and the Limits of Package-Only Organization
+  - Microservices and New Costs When Boundaries Cross the Network
+  - Choosing Structure Based on Change Drivers Rather Than Architecture Labels
+- level1: Business Flows
+  level2:
+  - Distinguishing Domain Rules from Use Case Orchestration
+  - Controllers Receiving Requests and Delegating Work
+  - Use Cases Coordinating Objects Without Knowing Infrastructure Details
+  - Placing Format Checks, Business Preconditions, and Storage Constraints Properly
+  - Avoiding Duplicated Rules Across UI, Services, and Databases
+  - Multi-Step Business Workflows and Where Execution Order Lives
+  - Separating Policy Decisions from Notification Delivery or External Calls
+  - Reusing the Same Use Case Across Scheduled Jobs and APIs
+  - Preserving Business Invariants When Flows Span Multiple Components
+  - Tracing a Request Across Boundaries While Understanding Overall Outcomes
+- level1: Data and Persistence
+  level2:
+  - Separating Domain Concepts from Database Tables and Document Shapes
+  - Repositories or Data Gateways as Intentional Boundaries
+  - Mapping Between Domain Objects and Persistence Representations
+  - Containing ORM Queries and APIs So They Do Not Leak into Business Logic
+  - Distinguishing Data Persistence from Permission to Mutate State
+  - Ownership of Read Queries vs. Business State Transitions
+  - Query Performance and When Boundaries Need Pragmatic Adjustment
+  - Caching as an Optimization Detail and Its Impact on Correctness
+  - Schema Migrations, Data Compatibility, and Transformation Ownership
+  - Verifying Storage Swapability While Preserving Required Contracts
+- level1: UI and Communication
+  level2:
+  - Separating Rendering, User Interaction, and UI State
+  - Distinguishing Business Rules from Display Formatting and Messages
+  - 'HTML, CSS, and JavaScript: Separation by Technology vs. by Concern'
+  - Cohesive UI Components and the Risk of Superficial File Splitting
+  - HTTP, Status Codes, and Request Mapping Inside Communication Adapters
+  - Distinguishing External API Contracts from Internal Models
+  - Separating Integration Clients from Policies Choosing External Providers
+  - Translating Formats, Versions, and Conventions Between Systems
+  - Preventing Pagination, Serialization, or Protocol Details from Leaking into Domain
+  - Reusing Use Cases Across Web, CLI, and Message Handlers
+- level1: Cross-Cutting Concerns
+  level2:
+  - Why Logging, Security, and Transactions Appear Across Many Flows
+  - Scattered Code vs. Tangled Responsibilities
+  - Middleware, Filters, Interceptors, and Decorators for Shared Mechanisms
+  - 'AOP: Aspect, Join Point, and Appropriate Scope of Use'
+  - Execution Order and Interactions Among Cross-Cutting Mechanisms
+  - Technical Logging vs. Domain Audit Event Recording
+  - Identity Authentication vs. Business Authorization Decisions
+  - Metrics, Tracing, and Context Propagation Across Boundaries
+  - How Retries, Caching, and Transactions Can Alter Processing Semantics
+  - Limits of Implicit Behavior and Keeping Execution Paths Traceable
+  - When a Concern Should Be Explicit Rather Than Injected Automatically
+- level1: Configuration and Wiring
+  level2:
+  - Separating Application Configuration from Business Processing Rules
+  - Composition Root and Selecting Concrete Implementations
+  - Manual Dependency Injection vs. Containers for Wiring Components
+  - Keeping Concrete Class Awareness Near Startup
+  - Validating Configuration at Boundaries Before Runtime Use
+  - Distinguishing Infrastructure Config from Evolvable Business Policies
+  - Avoiding Passing DI Containers or Global Config Bags Everywhere
+  - Testing Wiring and Detecting Misconnected Boundaries
+- level1: State and Transactions
+  level2:
+  - Identifying Which Component Owns and May Mutate Each Piece of State
+  - Avoiding Shared Mutable State That Tightly Couples Modules
+  - Aligning Transaction Boundaries to Invariants and Units of Work
+  - Transaction Coordination vs. Inner Business Processing
+  - Distinguishing Code Organization Boundaries from Data Consistency Boundaries
+  - Domain Events vs. Integration Events as Distinct Message Types
+  - Handling Asynchrony, Duplicates, and Ordering in Event-Driven Collaboration
+  - External Side Effects and Business Compensation Decisions
+  - Limits of Using Events to Obscure All Dependency Relationships
+- level1: Error Handling
+  level2:
+  - Input Errors, Business Rule Violations, and Infrastructure Failures
+  - Which Component Detects, Interprets, and Decides How to Handle Errors
+  - Translating Technical Failures into Appropriate Boundary Error Contracts
+  - Preserving Root Causes When Adding Contextual Information
+  - Separating Retry Policies from Single-Call Execution Mechanics
+  - Avoiding Catch-All Handlers at Every Layer That Duplicate Logs
+  - Mapping Errors to UI Responses or External Protocol Statuses
+  - Verifying Error Behavior When Multiple Concerns Participate
+- level1: Testing Boundaries
+  level2:
+  - Unit Testing Computations and Rules Independently of Infrastructure
+  - Replacing External Dependencies with Properly Scoped Fakes or Stubs
+  - Contract Testing Between Collaborating Components
+  - Integration Testing at Persistence and External Service Boundaries
+  - End-to-End Flow Testing to Verify Component Collaboration
+  - Organizing Test Fixtures Around the Responsibility Under Test
+  - Verifying Logging, Authorization, and Transactions Without Coupling to Internals
+  - Recognizing Tests Requiring Heavy Setup as a Design Warning Sign
+  - Ensuring Infrastructure Changes Do Not Break Business Tests Unintentionally
+  - Avoiding Treating Universal Mockability as Sole Proof of SoC
+- level1: Refactoring
+  level2:
+  - Mapping Responsibilities and Change Hotspots in Existing Code
+  - Choosing Concrete Change Scenarios as Refactoring Targets
+  - Adding Characterization Tests Before Shifting Responsibilities
+  - Extracting Functions and Classes Along Meaningful Concerns
+  - Moving Business Rules Out of Delivery and Persistence Code
+  - Pushing Dependencies Outward and Reorganizing Composition Roots
+  - Splitting Data Models or Introducing Adapters When Details Leak
+  - Breaking Dependency Cycles and Consolidating Over-Fragmented Code
+  - Making Incremental Changes While Preserving Contract Compatibility
+  - Comparing Before-and-After Designs by Change Scope and Testability
+- level1: Violation Smells
+  level2:
+  - God Objects Accumulating Too Many Responsibilities
+  - Controllers Containing Business Logic and Detailed Storage Queries
+  - Business Rules Duplicated Across Layers or Delivery Channels
+  - Changing One Policy Forces Edits Across Unrelated Modules
+  - Multiple Independent Change Drivers Converging on One Component
+  - Infrastructure Types or Exceptions Leaking Throughout the Application
+  - Shared Modules Becoming Dependency Magnets for Everything
+  - Implicit Call Ordering and Shared Data Forcing Over-Knowledge
+  - Pass-Through Intermediaries That Hurt Navigation Without Adding Value
+  - Over-Splitting That Scatters a Simple Behavior Across Too Many Components
+  - Hidden Cross-Cutting Mechanisms Concealing Business Decisions and Hindering Debugging
+- level1: Design Trade-Offs
+  level2:
+  - Useful Separation vs. Risk of Over-Engineering
+  - Cohesion, Coupling, and Locality of Change
+  - Boundary Count, Mapping Layers, and Cognitive Load
+  - Reuse vs. Keeping Coincidentally Similar Concepts Independent
+  - Testability Gains vs. Cost of Additional Abstractions
+  - Performance, Transactions, and Consistency Across Wider Component Gaps
+  - Current Needs vs. Speculative Future Changes Without Evidence
+  - When to Merge Over-Split Components Back Together
+  - Accepting Justified Exceptions and Documenting Their Impact
+  - Evolving Boundaries Incrementally Instead of Applying One Template Everywhere
+- level1: Evaluation and Governance
+  level2:
+  - Responsibility and Decision Checklists for Each Component
+  - 'Change-Scenario Audits: What Must Change vs. What Stays Stable'
+  - Auditing Public APIs Against Encapsulated Implementation Details
+  - Tracking Dependencies, Cycles, and Co-Changing Files in the Codebase
+  - Automated Architecture Tests for Packages, Modules, and Import Direction
+  - Limits of Quantitative Metrics Without Business Context
+  - Code Reviews Focused on Business Flows and Information Boundaries
+  - Recording Architectural Decisions, Assumptions, and Revisit Triggers
+  - Preserving Boundaries as Features, Integrations, and Team Members Grow
+- level1: Hands-On Practice
+  level2:
+  - Analyzing a Function Mixing Request Parsing, Calculation, Storage, and Response Building
+  - Extracting Pricing Rules from HTTP Handlers and Persistence Mechanics
+  - Designing One Use Case Shared by Both an API and a Background Job
+  - Building an External Service Adapter Without Leaking Vendor Types into Domain
+  - Placing Authentication, Format Validation, and Business Checks in the Right Layers
+  - Applying Decorators for Metrics and Observing Execution Ordering
+  - Refactoring Business Rules Duplicated Across Multiple Entry Channels
+  - Swapping Persistence Details to Verify Dependency Boundaries
+  - Writing Business, Contract, and Integration Tests Aligned by Responsibility
+  - Comparing a Tangled Design Against an Over-Fragmented Design
+  - Writing a Before-and-After Report Backed by Change Scenarios and Test Evidence

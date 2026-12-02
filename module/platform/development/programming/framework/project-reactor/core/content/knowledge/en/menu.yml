@@ -1,0 +1,494 @@
+menu:
+- level1: Overview
+  level2:
+  - What is Project Reactor Core and stream-oriented data processing?
+  - Why reactive programming matters for I/O-heavy applications
+  - Distinguishing synchronous, asynchronous, blocking, and non-blocking
+  - Relationship between reactive programming, Reactive Streams, and Project Reactor
+  - Roles of Mono, Flux, operators, Scheduler, and Context
+  - Downstream data flow and upstream demand propagation
+  - Comparing reactive pipelines with Java Streams and CompletableFuture
+  - Distinguishing concurrency from parallelism
+  - How Reactor Core relates to Reactor Netty, Spring WebFlux, and reactor-test
+  - When to use Reactor vs. when sequential processing is enough
+  - Prerequisites and learning roadmap from signal model to application design
+- level1: Reactive Streams
+  level2:
+  - Contract between Publisher, Subscriber, Subscription, and Processor
+  - Sequence of onSubscribe, onNext, and terminal signals
+  - Meaning of onComplete, onError, and terminal signal exclusivity
+  - Requesting data with request(n) and backpressure
+  - Bounded demand, unbounded demand, and never over-producing
+  - Cancelling subscriptions with cancel and limits on cancelling active work
+  - Disallowing null emissions and representing absent values
+  - Signal serialization and thread safety for multi-threaded sources
+  - Distinguishing the Reactive Streams spec from Java Flow
+  - Protocol guarantee limits on memory, system load, and side effects
+- level1: Setup
+  level2:
+  - Declaring reactor-core in Gradle and Maven
+  - Aligning versions with the Reactor BOM
+  - Using the Reactor version managed by Spring Boot
+  - Checking JDK requirements and API differences across versions
+  - Setting up JUnit Jupiter and reactor-test for hands-on examples
+  - Structuring a plain Java program with Mono and Flux
+  - Writing your first pipeline and observing results
+  - Reading Javadocs, marble diagrams, and operator selection tables
+  - Identifying deprecated APIs in older examples or documentation
+- level1: Mono and Flux
+  level2:
+  - 'Mono<T>: zero or one value followed by completion'
+  - 'Flux<T>: zero to many values, finite or infinite'
+  - Mono<Void> and completion-only contracts
+  - Distinguishing Mono<List<T>> from Flux<T>
+  - Empty, errored, and never-ending sequences
+  - Declared Publisher type vs. actual emitted signal count
+  - Converting Mono to Flux and Flux to Mono with accurate semantics
+  - Semantics of next, single, singleOrEmpty, and last
+  - Generics, Tuples, and data modeling in reactive pipelines
+  - Operator chain immutability and the lost-return-value bug
+- level1: Subscription and execution
+  level2:
+  - Distinguishing assembly, subscription, and execution phases
+  - Why building a pipeline does not execute any work
+  - subscribe overloads and handling data, errors, and completion
+  - Disposable returned by subscribe and lifecycle management
+  - BaseSubscriber and hookOnSubscribe, hookOnNext, hookFinally
+  - Manually controlling request and cancel in BaseSubscriber
+  - Multiple subscriptions and re-executing the source
+  - Per-subscription state vs. shared state
+  - Why nested subscribes break error propagation and cancellation
+  - Who owns calling subscribe at application boundaries and in frameworks
+- level1: Basic source creation
+  level2:
+  - Creating known values with just and when values are evaluated
+  - Representing possibly absent values with justOrEmpty
+  - Creating Flux from arrays, Iterables, and numeric ranges with range
+  - Creating Flux from Java Streams with a fresh Stream per subscription
+  - Creating empty, error, and never sources
+  - Deferring value computation with fromSupplier and fromCallable
+  - Representing side-effect-only tasks with fromRunnable
+  - Recreating a Publisher per subscription with defer
+  - Comparing just, fromSupplier, fromCallable, and defer
+  - Adapting compatible Publishers to Mono or Flux with from
+  - Creating lazy error sources with Supplier<Throwable>
+- level1: Custom source creation
+  level2:
+  - Synchronous step-by-step generation with Flux.generate
+  - Per-subscription state management and cleanup in generate
+  - SynchronousSink and the single-next-per-turn rule
+  - Bridging callback or listener APIs with Flux.create
+  - FluxSink and next, error, complete signals
+  - Choosing Flux.push for single-threaded emitters
+  - Comparing create, push, and spawning custom threads
+  - Responding to demand with onRequest and checking cancellation
+  - Cleaning up listeners with onCancel and onDispose
+  - Choosing OverflowStrategy for non-backpressured sources
+  - Creating Mono from callbacks with Mono.create and MonoSink
+  - Avoiding blocking loops and emitting signals after termination
+- level1: Synchronous transformation
+  level2:
+  - Transforming each element with map
+  - Type casting with cast and filtering by type with ofType
+  - Attaching positions with index for positional processing
+  - Combining filtering, transformation, and early termination with handle
+  - Avoiding null returns in map and using mapNotNull
+  - Prepending or appending values with startWith and concatWithValues
+  - Wrapping signals as objects with materialize
+  - Restoring a signal sequence with dematerialize
+  - Expanding tree or graph structures with expand and expandDeep
+  - Preferring pure transformations and isolating side effects from mappers
+- level1: Asynchronous transformation
+  level2:
+  - Why functions returning Publishers require flattening
+  - Distinguishing map from flatMap for Mono and Flux results
+  - Mono.flatMap vs. Mono.flatMapMany by result cardinality
+  - Flux.flatMap and interleaving emissions from inner sources
+  - Preserving order with concatMap
+  - Subscribing eagerly while emitting in order with flatMapSequential
+  - Comparing flatMap, concatMap, and flatMapSequential
+  - Controlling concurrency and prefetch for inner Publishers
+  - Flattening Iterables into elements with flatMapIterable
+  - Superseding previous inner sources with switchMap
+  - Cancelling inner sources vs. rolling back completed side effects
+  - Error handling scope in the outer source vs. inner sources
+- level1: Filtering and selection
+  level2:
+  - Synchronous filtering with filter and async filtering with filterWhen
+  - Deduplicating elements with distinct and distinctUntilChanged
+  - Taking or skipping counts with take and skip
+  - Taking or skipping trailing elements with takeLast and skipLast
+  - Conditional taking or skipping with takeWhile and skipWhile
+  - Stopping on signals with takeUntil and takeUntilOther
+  - Skipping until a trigger signal with skipUntilOther
+  - Selecting by position with elementAt
+  - Picking one element with next, single, and last contracts
+  - Sampling events with sample and sampleTimeout
+  - Keeping the first event per window with sampleFirst
+  - Identifying discarded items, upstream cancellation, and state overhead
+- level1: Combining multiple sources
+  level2:
+  - Concatenating sources sequentially with concat and concatWith
+  - Interleaving emissions in real time with merge and mergeWith
+  - Subscribing eagerly while preserving source order with mergeSequential
+  - Pairing elements by position with zip and zipWith
+  - Combining the latest values with combineLatest
+  - Comparing zip and combineLatest on emission timing and retained state
+  - Combining a primary source with the latest secondary value via withLatestFrom
+  - Combining dependent Monos with zipWhen
+  - Racing sources with firstWithSignal and firstWithValue
+  - Flattening higher-order Publishers with switchOnNext
+  - Coordinating completion signals with when, whenDelayError, and and
+  - Time-window correlation with join and groupJoin
+  - Impact of empty, errored, or infinite sources on combinators
+  - Deferring errors with DelayError variants to collect remaining results
+- level1: Aggregating data
+  level2:
+  - Collecting all elements with collectList and memory bounds
+  - Collecting sorted results with collectSortedList and sort
+  - Building maps with collectMap and collectMultimap
+  - Customizing containers with collect and Java Collectors
+  - Computing a final result with reduce and reduceWith
+  - Emitting intermediate accumulations with scan and scanWith
+  - Counting elements with count
+  - Evaluating predicates with all, any, hasElement, and hasElements
+  - Comparing two sequences with sequenceEqual
+  - Handling empty inputs and choosing seed values in aggregations
+  - Why infinite streams cannot be collected into memory
+- level1: Batching and grouping
+  level2:
+  - Distinguishing buffer, window, and groupBy by output type
+  - Batching by count with buffer
+  - Overlapping and striding buffers with the skip parameter
+  - Batching by time and size with bufferTimeout
+  - Boundary-driven batching with bufferUntil and bufferWhile
+  - Batching with opening and closing signals via bufferWhen
+  - Splitting into sub-Fluxes with window
+  - Choosing window variants by size, duration, or boundary condition
+  - Grouping by key with groupBy and consuming GroupedFlux
+  - Hang and memory risks with high key cardinality and slow group consumption
+  - Managing demand, errors, and cancellation across outer and inner streams
+- level1: Empty and completion
+  level2:
+  - Representing absence of results without null
+  - Supplying fallback values with defaultIfEmpty
+  - Switching to a fallback source with switchIfEmpty
+  - Using defer to lazily build fallback work
+  - Ignoring payloads and keeping completion with ignoreElements
+  - Chaining after completion with then, thenReturn, and thenMany
+  - Waiting on completion-only tasks with thenEmpty
+  - Retaining the value while awaiting side tasks with delayUntil
+  - Why zip or zipWhen may skip the combinator on empty sources
+  - Choosing Optional or singleOptional to represent absence as a value
+- level1: Error handling
+  level2:
+  - onError as terminal signal and replacing the stream on recovery
+  - Assembly-time exceptions vs. runtime error signals
+  - Returning a fallback value with onErrorReturn
+  - Switching to a fallback Publisher with onErrorResume
+  - Turning errors into completion with onErrorComplete
+  - Translating exceptions with onErrorMap while preserving causes
+  - Observing errors with doOnError without altering the outcome
+  - Scoping recovery by exception class or Predicate
+  - Placing error handling inside flatMap to isolate per-item failures
+  - Scope and propagation risks of onErrorContinue and onErrorStop
+  - Distinguishing business, infrastructure, and programming errors
+  - Recognizing fatal exceptions and using the Exceptions utility
+- level1: Retry and repeat
+  level2:
+  - Retry resubscribes after an error rather than resuming from the failed item
+  - Bounded retries with retry
+  - Declaring retry policies with retryWhen and Retry
+  - Comparing Retry.max, Retry.fixedDelay, and Retry.backoff
+  - Limiting attempts, filtering exceptions, and handling exhausted retries
+  - Configuring backoff, jitter, and Scheduler for retries
+  - Inspecting RetrySignal and hooks doBeforeRetry, doAfterRetry
+  - Using defer so each retry subscription executes fresh work
+  - Repeating after completion with repeat and repeatWhen
+  - Repeating an empty Mono with repeatWhenEmpty
+  - Combining timeout with retry for per-attempt vs. overall deadlines
+  - Idempotency, repeated side effects, and cancelling during backoff
+- level1: Backpressure
+  level2:
+  - Producer rate vs. consumer rate vs. outstanding demand
+  - How request(n) propagates and transforms across operators
+  - Manual demand control with BaseSubscriber
+  - Unbounded requests in standard subscribe overloads
+  - Prefetch and operator replenishment mechanisms
+  - Shaping demand in batches with limitRate
+  - Capping total demand with take(n, true) vs. limitRate
+  - Buffering with onBackpressureBuffer and choosing capacity bounds
+  - Dropping excess items with onBackpressureDrop
+  - Keeping only the latest item with onBackpressureLatest
+  - Failing on overflow with onBackpressureError
+  - Choosing an overflow strategy when external sources cannot slow down
+  - Backpressure vs. concurrency limits vs. rate limiting
+  - Memory cost, latency, and observing dropped items under overload
+- level1: Lifecycle and side effects
+  level2:
+  - Peeking at items with doOnNext without replacing transformations
+  - Observing subscription and demand with doOnSubscribe and doOnRequest
+  - Distinguishing Mono.doOnSuccess from doOnNext on empty Monos
+  - Observing completion and errors with doOnComplete and doOnError
+  - Distinguishing doOnTerminate from doAfterTerminate
+  - Handling cancellation with doOnCancel
+  - Cleaning up by SignalType with doFinally
+  - Observing all signals uniformly with doOnEach
+  - Callback execution order across chained side-effect operators
+  - Managing Disposable groups and swapping tasks with Disposables
+  - Limits of cancel on blocking calls and work outside Reactor
+  - Stream termination vs. cancellation vs. reverting side effects
+- level1: Scheduler
+  level2:
+  - Scheduler as execution scheduler and clock for reactive tasks
+  - Distinguishing Scheduler, Worker, Thread, and ExecutorService
+  - Executing on the current thread with Schedulers.immediate
+  - Choosing Schedulers.single for shared single-threaded work
+  - Choosing Schedulers.parallel for CPU-bound computation
+  - Choosing Schedulers.boundedElastic to isolate blocking work
+  - Thread caps, queue caps, and TTLs on boundedElastic
+  - boundedElastic virtual thread mode on Java 21 and activation conditions
+  - Creating dedicated Schedulers with newSingle, newParallel, and newBoundedElastic
+  - Wrapping ExecutorService with Schedulers.fromExecutorService
+  - Shared Schedulers vs. application-owned Schedulers
+  - Disposing Workers, Schedulers, and scheduling resource lifecycles
+- level1: Thread switching
+  level2:
+  - Default execution thread when no Scheduler is specified
+  - publishOn switches execution for downstream operators
+  - subscribeOn controls where subscription and source interaction run
+  - Comparing publishOn and subscribeOn by signal propagation direction
+  - Impact of publishOn placement in the pipeline
+  - Effect of multiple subscribeOn calls and unnecessary thread hops
+  - Operators with default Schedulers and passing explicit Schedulers
+  - Isolating blocking I/O away from non-blocking event-loop threads
+  - Why switching Schedulers alone does not parallelize per-item work
+  - Identifying NonBlocking threads and block errors on single or parallel
+  - Reading thread traces to verify where each stage executes
+- level1: Parallel processing
+  level2:
+  - Distinguishing concurrent flatMap from ParallelFlux
+  - Partitioning data into rails with parallel
+  - Assigning rails to a Scheduler with runOn
+  - Processing and aggregating results on each rail
+  - Merging ParallelFlux back into Flux with sequential
+  - Element ordering when merging parallel results
+  - Sizing parallelism for CPU cores and workload characteristics
+  - Avoiding shared mutable state in parallel transformations
+  - Managing prefetch, queues, and thread-switching overhead
+  - When parallelization slows down execution and verifying with benchmarks
+- level1: Time
+  level2:
+  - Creating delayed signals with Mono.delay
+  - Creating periodic streams with Flux.interval and demand caveats
+  - Delaying subscription with delaySubscription
+  - Delaying elements with delayElement or delayElements
+  - Awaiting per-element async tasks with delayUntil
+  - Enforcing deadlines with timeout and fallback sources
+  - Taking or skipping by duration with take and skip
+  - Measuring intervals with elapsed and attaching instants with timestamp
+  - Measuring durations with timed and inspecting Timed values
+  - Time-based sampling and rate-limiting signal density
+  - Choosing a clock Scheduler and avoiding confusing processing time with event time
+- level1: Hot sources and sharing
+  level2:
+  - Cold vs. hot publishers by when data production starts
+  - just captures values eagerly while defer recreates work per subscription
+  - Impact of multiple subscribers on a cold source
+  - Sharing a source with publish
+  - ConnectableFlux and explicit activation via connect
+  - Auto-connecting at a subscriber threshold with autoConnect
+  - Connecting and disconnecting by subscriber count with refCount
+  - Grace periods before disconnecting with timed refCount
+  - Sharing with share vs. replaying cached data
+  - Multi-subscriber demand and the slow-subscriber impact
+  - Late subscribers, terminal signals, and reconnection behavior
+  - Transforming a shared source inside publish(Function)
+- level1: Caching and replay
+  level2:
+  - Comparing replay, cache, and share across source lifecycles
+  - Creating a replaying ConnectableFlux with replay
+  - Bounding replay history by count and duration
+  - Caching a Mono result with cache
+  - Caching a Flux stream with cache and capacity bounds
+  - Cache TTLs for values, errors, and empty Mono results
+  - Concurrent subscriptions on cold or expired caches
+  - Impact of caching on upstream cancellation and invocation counts
+  - Using cacheInvalidateIf and cacheInvalidateWhen for Mono invalidation
+  - Avoiding holding user data or resources too long in shared caches
+- level1: Sinks
+  level2:
+  - Sinks as programmatic signal emitters and their relation to Publishers
+  - Sinks.One and Sinks.Empty for single-value or completion-only signals
+  - Sinks.Many and unicast, multicast, and replay policies
+  - Choosing unicast().onBackpressureBuffer for a single subscriber
+  - Choosing multicast().onBackpressureBuffer for multiple subscribers
+  - Comparing directAllOrNothing and directBestEffort under differing demand
+  - Choosing replay().all, limit, or latest by history requirements
+  - Emitting signals with tryEmitNext, tryEmitValue, tryEmitComplete, and tryEmitError
+  - Handling Sinks.EmitResult for overflow, termination, or missing subscribers
+  - Distinguishing tryEmit from emit and the role of EmitFailureHandler
+  - Handling multi-threaded emission contention and busyLooping limits
+  - Exposing Sinks safely via asFlux or asMono
+  - Subscriber lifecycle, autoCancel, and buffering before subscription
+  - Sinks.unsafe and caller responsibility for signal serialization
+  - Recognizing legacy Processors and migrating to Sinks
+- level1: Reactor Context
+  level2:
+  - Context as per-subscription metadata replacing thread-local state
+  - Immutable Context vs. read-only ContextView
+  - Writing context data with contextWrite
+  - Reading context lazily with deferContextual
+  - Context-aware pipeline composition with transformDeferredContextual
+  - Context propagation direction and why contextWrite placement matters
+  - Context scoping inside flatMap and inner pipelines
+  - Managing keys, missing entries, and default values
+  - Propagating request IDs, user identity, and tracing data
+  - Integrating Micrometer Context Propagation and ThreadLocalAccessor
+  - Capturing ThreadLocal state with contextCapture
+  - Scoped restoration vs. automatic context propagation
+  - Enabling or disabling automatic propagation via Hooks and subscription boundaries
+  - Preventing cross-request data leaks on pooled threads
+- level1: Resource management
+  level2:
+  - Allocating and releasing per-subscription resources with using
+  - Eager vs. lazy resource cleanup in using
+  - Managing asynchronous resources with usingWhen
+  - Cleanup hooks for completion, error, and cancellation in usingWhen
+  - Handling errors during resource cleanup and effect on stream results
+  - Releasing discarded elements with doOnDiscard
+  - Valid discards vs. out-of-protocol dropped signals
+  - Interaction between filter, buffer, prefetch, cancellation, and cleanup
+  - Idempotent cleanup requirements for reference-counted objects
+  - Managing files, connections, listeners, and off-heap resources
+- level1: Pipeline composition
+  level2:
+  - Extracting operator chains into strongly typed functions
+  - Applying transformation functions at assembly time with transform
+  - Applying transformation functions per subscription with transformDeferred
+  - Using transformDeferredContextual when recipes depend on Context
+  - Adapting to another abstraction type with as
+  - Reusing a Publisher blueprint vs. sharing execution results
+  - Using defer to make helper functions lazy per subscription
+  - Isolating mutable state per subscription
+  - Building reusable slices for logging, error mapping, and retry policies
+  - Keeping recipes testable and avoiding hidden subscribe calls
+- level1: Integrating legacy code
+  level2:
+  - Wrapping throwing synchronous calls with fromCallable
+  - Isolating blocking calls with subscribeOn(Schedulers.boundedElastic())
+  - Wrapping blocking tasks vs. adopting truly non-blocking I/O
+  - Converting CompletableFuture or CompletionStage into Mono
+  - Deferring Future creation per subscription and managing cancellation
+  - Converting Mono to CompletableFuture with toFuture
+  - Bridging callback, listener, and event APIs into reactive sources
+  - Converting Flux to Iterable or Stream at blocking boundaries
+  - Semantics and limits of block, blockOptional, blockFirst, and blockLast
+  - Always bounding timeouts when synchronous blocking is unavoidable
+  - How repeated blocking or conversions trigger multiple subscriptions
+  - Designing sequential-reactive boundaries to preserve errors and cancellation
+- level1: Behavioral testing
+  level2:
+  - Defining data, completion, error, timing, and demand contracts before testing
+  - Testing Mono and Flux with StepVerifier
+  - Asserting values and signal ordering accurately
+  - Testing bounded requests and cancellation behavior
+  - Testing time-based operators with virtual time
+  - Controlling upstream inputs with TestPublisher
+  - Verifying fallback execution with PublisherProbe
+  - Testing Context propagation and resource cleanup
+  - Testing hot sources, multiple subscribers, and repeated side effects
+  - Isolating Schedulers, Hooks, and global state across tests
+  - Scoping unit tests vs. integration tests with real infrastructure
+- level1: Debugging
+  level2:
+  - Why async stack traces hide pipeline assembly sites
+  - Inspecting signals, requests, and cancellations with log
+  - Adding diagnostic landmarks with checkpoint
+  - Choosing lightweight vs. stack-trace checkpoints based on overhead
+  - Enabling assembly traceback with Hooks.onOperatorDebug
+  - Using ReactorDebugAgent vs. global debug mode
+  - Naming pipelines to pinpoint failing stages
+  - Diagnosing unexecuted chains from missing subscribe or dropped return values
+  - Diagnosing stalled zips, missing Context, or mistimed emissions
+  - Diagnosing deadlocks from groupBy, missing demand, or blocking calls
+  - Detecting illegal blocking calls with BlockHound
+- level1: Hooks and extensibility
+  level2:
+  - Local callbacks vs. global Hooks
+  - Observing excess signals with onNextDropped and onErrorDropped
+  - Intercepting operator errors with onOperatorError
+  - Intercepting assembly with onEachOperator and onLastOperator
+  - Keyed Hooks management and restoring with reset methods
+  - Process-wide impact of Hooks across all threads
+  - Observing signals with tap, SignalListener, and SignalListenerFactory
+  - Replacing or decorating Schedulers via Schedulers.Factory
+  - Decorating Subscribers with Operators.lift and protocol invariants
+  - Preferring public extension points and version-compatibility testing
+- level1: Operational observability
+  level2:
+  - Distinguishing logs, metrics, and distributed tracing
+  - Role of the reactor-core-micrometer module
+  - Assigning names and tags to observable stages
+  - Collecting Publisher metrics via tap with Micrometer.metrics
+  - Observing task lifecycles with Micrometer.observation
+  - Instrumenting Schedulers with Micrometer.timedScheduler
+  - Tracking completion, error, cancellation, and latency
+  - Tracking demand and backpressure bottlenecks in pipelines
+  - Bounding tag values to prevent high metric cardinality
+  - Correlating request IDs across Reactor Context, logs, and observations
+  - Distinguishing current observability APIs from deprecated metrics APIs
+- level1: Advanced internals
+  level2:
+  - Inner Subscriber chains and upstream subscription propagation
+  - CorePublisher, CoreSubscriber, and Context propagation hooks
+  - Operator fusion to eliminate intermediate queues and overhead
+  - Synchronous fusion vs. asynchronous fusion
+  - Roles of Fuseable, QueueSubscription, and ConditionalSubscriber
+  - Scalar source optimizations and execution fast paths
+  - Disabling fusion or hiding source identity with hide
+  - Inspecting pipeline structure and runtime state with Scannable
+  - Composing built-in operators before writing custom operators
+  - Propagating demand, cancel, errors, and Context in custom operators
+  - Verifying Reactive Streams compliance with the TCK
+  - Public API contracts vs. internal implementation details
+- level1: Performance
+  level2:
+  - Pinpointing CPU, I/O, queue, or slow-consumer bottlenecks
+  - Balancing throughput, latency, concurrency, and resource limits
+  - Tuning concurrency, prefetch, and batch sizes via measurement
+  - Evaluating the cost of publishOn, thread hops, and Scheduler creation
+  - Bounding memory in collect, sort, distinct, groupBy, cache, and replay
+  - Choosing bounded buffers and drop policies for business requirements
+  - Evaluating overhead of logging, debug mode, Hooks, and Context propagation
+  - Avoiding mutable state or large captured references in lambdas
+  - Comparing scalar, synchronous, and asynchronous sources in benchmarks
+  - Microbenchmarks vs. full-application load testing
+  - Verifying resource release across completion, error, and cancellation
+- level1: Application design
+  level2:
+  - Choosing Mono, Flux, or Mono<Void> by business semantics
+  - Keeping reactive pipelines end-to-end and subscribing at boundaries
+  - Separating pure transformations from side effects and I/O
+  - Designing empty, error, and cancellation paths as first-class outcomes
+  - Capping concurrency to downstream system capacity
+  - Designing timeouts, retries, and idempotency as a unified policy
+  - Propagating per-request metadata cleanly via Context
+  - Avoiding unintended sharing of caches or hot sources
+  - Handling fire-and-forget work while retaining error and lifecycle control
+  - Preserving business ordering without sacrificing unnecessary concurrency
+  - Review criteria for production-ready reactive pipelines
+- level1: Capstone practice
+  level2:
+  - Building a validation and transformation pipeline with Mono and Flux
+  - Combining multiple sources with ordered vs. unordered requirements
+  - Batching items with count and time limits
+  - Building a lookup service with caching, fallbacks, and TTLs
+  - Adapting a listener API into a cancellable Flux with cleanup
+  - Broadcasting events via Sinks to subscribers at different speeds
+  - Isolating a blocking service with bounded concurrency
+  - Implementing bounded timeout, backoff, and retry policies
+  - Propagating request IDs via Context across an entire pipeline
+  - Managing async resources across completion, error, and cancellation
+  - Writing StepVerifier suites proving data, errors, backpressure, and timing
+  - Refactoring a pipeline with block, nested subscribes, or unbounded buffers

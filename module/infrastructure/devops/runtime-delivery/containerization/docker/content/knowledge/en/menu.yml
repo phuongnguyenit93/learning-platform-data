@@ -1,0 +1,412 @@
+menu:
+- level1: Overview
+  level2:
+  - What is containerization and which problems Docker solves
+  - 'Containers vs. virtual machines: isolation and shared kernel'
+  - How images, containers, Dockerfiles, and registries relate
+  - From source code to an image and a running container process
+  - Benefits for packaging, reproducibility, and application delivery
+  - Container limitations for security, persistence, and availability
+  - Docker across development, testing, and deployment environments
+  - Distinguishing Docker from orchestrators and managed container platforms
+  - Learning path from running existing images to multi-service operations
+- level1: Docker Architecture
+  level2:
+  - Roles of the Docker CLI, Docker Engine, and Docker daemon
+  - Client-server model and communication via the Docker API
+  - Roles of containerd and OCI runtimes in the container stack
+  - Linux namespaces and isolated kernel scopes
+  - cgroups and process resource management
+  - Layered filesystems and the container writable layer
+  - Relationship between container processes and the host OS
+  - Differences between Docker Engine and Docker Desktop
+  - Linux containers, Windows containers, and OS compatibility
+  - 'Docker objects: images, containers, networks, volumes, and build cache'
+- level1: Installation and Connectivity
+  level2:
+  - Preparing OS prerequisites, virtualization, and host resources
+  - Installing Docker Engine on Linux
+  - Installing Docker Desktop on Windows and macOS
+  - Role of WSL 2 or a VM when running Linux containers
+  - Verifying the setup with docker version, docker info, and hello-world
+  - Connecting the CLI to the daemon via socket or remote endpoint
+  - Managing multiple environments with docker context
+  - Docker socket permissions and security implications of the docker group
+  - Running Docker in rootless mode and key limitations to verify
+  - Configuring proxies, DNS, and certificates for pulling images
+  - Distinguishing CLI config, daemon config, and application config
+- level1: Container Lifecycle
+  level2:
+  - Creating and running containers with docker create, start, and run
+  - 'Container states: created, running, paused, exited, and restarting'
+  - Interactive mode, TTY allocation, and detached mode (-i, -t, -d)
+  - Naming, identifying, and filtering containers with docker ps
+  - Stopping, restarting, and force-killing containers
+  - Pausing and resuming processes with docker pause and docker unpause
+  - Waiting for completion with docker wait and inspecting exit codes
+  - Removing containers and when to use --rm
+  - Restarting an existing container vs. creating one from a new image
+  - Why a container exits when its main process terminates
+- level1: Runtime Configuration
+  level2:
+  - Passing commands and arguments when running an image
+  - Setting environment variables with -e and --env-file
+  - Choosing the process user and group with --user
+  - Setting the working directory and read-only root filesystem
+  - Configuring hostname, labels, and container metadata
+  - 'Restart policies: no, on-failure, always, and unless-stopped'
+  - Scope of restart policies vs. application-level error handling
+  - Restricting privileges, devices, and host access
+  - Inspecting effective container configuration with docker inspect
+  - Avoiding reliance on manual edits inside a running container
+- level1: Processes and Signals
+  level2:
+  - PID 1 inside a container and zombie process reaping
+  - Exec form vs. shell form when launching processes
+  - Signal forwarding to apps and risks of an intermediate shell
+  - Graceful shutdown with SIGTERM and timeout before forced kill
+  - Choosing stop signals with STOPSIGNAL or runtime flags
+  - Stop timeouts and completing cleanup before exit
+  - Using a minimal init process with --init
+  - One main process per container vs. auxiliary processes
+  - Designing apps to handle stops, restarts, and host loss
+  - Diagnosing lingering processes, missed signals, and abnormal exit codes
+- level1: Inspection and Logs
+  level2:
+  - Reading standard output logs with docker logs
+  - Filtering timestamps, tailing lines, and streaming logs
+  - Logging drivers, storage locations, and log rotation policies
+  - Running diagnostic commands with docker exec
+  - Distinguishing docker exec from docker attach
+  - Inspecting processes and resource usage with docker top and docker stats
+  - Reading metadata and formatting fields with docker inspect --format
+  - Copying files for inspection with docker cp
+  - Inspecting writable layer changes with docker diff
+  - Monitoring object lifecycle events with docker events
+  - Debugging minimal containers without a shell or diagnostic tools
+- level1: Images and Layers
+  level2:
+  - Immutable images vs. the writable container layer
+  - Image layers, configuration metadata, and build history
+  - How image IDs, tags, and digests differ
+  - Pulling, listing, and inspecting images with pull, image ls, and image inspect
+  - Inspecting layer history with docker history
+  - Layer sharing and calculating actual disk footprint
+  - Copy-on-write and what happens when modifying read-only layer files
+  - Why deleting files in a later layer does not shrink prior layers
+  - Building images with a Dockerfile vs. docker commit
+  - Distinguishing docker save/load from docker export/import
+  - Images, manifests, and multi-platform variant lists
+- level1: Dockerfile
+  level2:
+  - Role of the Dockerfile and the build context directory
+  - FROM and selecting an appropriate base image
+  - WORKDIR and setting the working directory for subsequent instructions
+  - COPY vs. ADD and differences when adding files to an image
+  - RUN for image build steps and CMD for default runtime commands
+  - ENTRYPOINT and how it combines with CMD
+  - Build-time ARG vs. runtime image ENV
+  - USER for switching the execution identity
+  - EXPOSE documents ports without publishing them to the host
+  - VOLUME and implications of declaring data mount points in images
+  - LABEL for attaching identification and traceability metadata
+  - HEALTHCHECK and configuring container health probes
+  - Shell form, exec form, and variable expansion in instructions
+  - Running your first docker build and verifying the resulting container
+- level1: Build Optimization
+  level2:
+  - Limiting the build context with .dockerignore
+  - Path matching rules and excluding sensitive files from the context
+  - Instruction ordering and conditions for layer cache reuse
+  - Separating dependency installation from frequently changing source code
+  - Build layer cache vs. package manager caches
+  - Reducing image size while keeping required runtime dependencies
+  - Cleaning temp files in the same layer and avoiding secret leaks in history
+  - Choosing base images by compatibility, patchability, and debug needs
+  - Pinning inputs and identifying sources of non-reproducible builds
+  - Reading build logs to spot slow steps and cache misses
+  - Balancing layer count, readability, and cache efficiency
+- level1: BuildKit and Buildx
+  level2:
+  - Role of BuildKit vs. the docker build frontend
+  - Builder instances and managing them with docker buildx
+  - Inspecting builders, drivers, and supported platforms
+  - Parallel stage execution and stage dependency graphs
+  - Cache mounts for reusing build-time package caches
+  - Bind mounts during build steps and their lifetime scope
+  - Secret mounts to supply secrets without baking them into layers
+  - SSH mounts for accessing private dependencies during builds
+  - Importing and exporting build cache across CI runners
+  - Exporting outputs to local image stores, registries, or directories
+  - Distinguishing cache artifacts from final build outputs
+- level1: Multi-Stage Builds
+  level2:
+  - Multi-stage builds separating build environments from runtime
+  - Naming stages and copying artifacts with COPY --from
+  - Separating dependency, compile, test, and packaging stages
+  - Selecting a specific build stage with --target
+  - Shipping only required libraries and artifacts in the final image
+  - Structuring tool-rich dev stages and minimal runtime stages
+  - File ownership when copying across build stages
+  - Verifying system library compatibility between build and runtime images
+  - Packaging a Java application with separate JDK build and JRE runtime stages
+- level1: Multi-Platform Builds
+  level2:
+  - Operating systems, CPU architectures, and platform variants
+  - Images for linux/amd64, linux/arm64, and host compatibility
+  - Targeting specific platforms with --platform
+  - Emulation, native builders, and cross-compilation
+  - Using BUILDPLATFORM, TARGETPLATFORM, and architecture build args
+  - Combining multiple platform variants under one published manifest
+  - Inspecting manifests and selecting the right variant on pull
+  - Binary dependencies, system libraries, and exec format errors
+  - Testing on target hardware rather than relying on build success alone
+- level1: Registries
+  level2:
+  - Registry, repository, and tag in full image references
+  - Retagging images with docker tag before pushing
+  - Logging in, logging out, and securing registry credentials
+  - Pushing and pulling images with docker push and docker pull
+  - Docker Hub and private registries in image distribution flows
+  - Mutable tags vs. immutable digest-based deployments
+  - Verifying pushed images match expected contents
+  - Read/write permissions and credential scoping
+  - TLS connections, certificate chains, and registry auth errors
+  - Image retention policies and limits of deleting tags alone
+  - Offline image exchange with save/load and platform checks
+- level1: Persistent Data
+  level2:
+  - Why data in the writable layer is lost when a container is removed
+  - Named volumes vs. anonymous volumes vs. bind mounts vs. tmpfs
+  - Creating, listing, and inspecting volumes with docker volume
+  - Attaching volumes with --mount vs. -v syntax
+  - Pre-populating volume contents from images and shadowing behavior
+  - Reusing existing volumes when recreating containers
+  - Sharing volumes safely across multiple containers
+  - Ownership, UID/GID mapping, and read/write permissions
+  - Removing containers vs. removing volumes and stored data
+  - Backing up, restoring, and verifying volume data consistency
+  - Limits of local volumes when moving across hosts
+- level1: Bind Mounts and tmpfs
+  level2:
+  - Bind mounts linking host paths into container directories
+  - Host source paths resolved on the daemon machine
+  - Differences handling missing paths between --mount and -v
+  - Mounting files or directories as read-only
+  - Shadowing existing image contents when mounting host directories
+  - Bind mounts for local source code and application configuration
+  - Path, permission, and performance differences on Docker Desktop
+  - Mount propagation modes and scenarios requiring attention
+  - tmpfs for ephemeral data and limits protecting sensitive data
+  - Choosing storage mechanisms by lifecycle, performance, and portability
+- level1: Container Networking
+  level2:
+  - Communication model across containers, host, and external systems
+  - Network drivers and use cases for bridge, host, none, and overlay
+  - Default bridge network vs. user-defined bridge networks
+  - Creating, listing, and inspecting networks with docker network
+  - Connecting and disconnecting containers from networks
+  - Embedded DNS and service discovery by name on user-defined networks
+  - Attaching multiple networks to isolate traffic flows
+  - Address ranges, subnets, gateways, and host network conflicts
+  - IPv4 and IPv6 connectivity and configuration prerequisites
+  - Scope of localhost across different network namespaces
+  - Networking differences between native Linux and Docker Desktop
+  - Network isolation boundaries and additional security controls
+- level1: Ports and Connectivity
+  level2:
+  - Application ports vs. container ports vs. host ports
+  - Publishing ports with -p and -P
+  - Binding specific host IP addresses to restrict access
+  - Publishing TCP/UDP ports and inspecting mappings with docker port
+  - Listening on loopback vs. all interfaces inside a container
+  - Container-to-container communication without publishing host ports
+  - Container-to-host service access and platform differences
+  - NAT, firewalls, and their effects on request routing
+  - Diagnosing port conflicts, connection refused, and connection timeouts
+  - Tracing traffic from a client to the receiving container process
+- level1: Resource Limits
+  level2:
+  - cgroups constrain resource usage without altering physical capacity
+  - Memory limits and identifying OOM kills
+  - Swap memory limits and runtime environment support
+  - CPU time quotas vs. pinning allowed CPU cores
+  - CPU shares (weights) vs. hard CPU limits
+  - PIDs limits and preventing fork bombs
+  - Open file limits, shared memory size, and app requirements
+  - Impact of writable layers, volumes, and logs on disk usage
+  - Comparing configured limits with docker stats measurements
+  - Adjusting VM resources in Docker Desktop
+  - Testing app behavior under resource constraints rather than idle load
+- level1: Health Checks and Startup
+  level2:
+  - Container running state vs. service readiness
+  - Designing HEALTHCHECK commands that reflect actual service health
+  - Check intervals, timeouts, retries, and start periods
+  - Understanding starting, healthy, and unhealthy states
+  - Limitations of healthchecks for standalone container restarts
+  - Waiting for dependencies and connection retries in application code
+  - Avoiding healthchecks that cause heavy load or mutate data
+  - Slow startups, application warm-up, and traffic readiness
+  - Coordinating healthchecks with graceful shutdown and rollouts
+- level1: Docker Compose
+  level2:
+  - How Compose defines and runs multi-container applications
+  - The docker compose CLI and its relationship to Docker Engine
+  - Services, networks, volumes, configs, and secrets model
+  - Compose files and the role of the project name
+  - Declaring services from prebuilt images or Dockerfiles
+  - Configuring ports, commands, environment variables, and storage
+  - Service-to-service communication by name on project networks
+  - Dependency ordering and limitations of depends_on
+  - Waiting on healthchecks with depends_on conditions
+  - Running your first multi-service stack and checking status
+- level1: Compose Configuration
+  level2:
+  - Variable interpolation and value sources when parsing Compose files
+  - .env files for interpolation vs. env_file for container environments
+  - Environment variable precedence and unintended override risks
+  - Splitting base configuration from environment-specific overrides
+  - Merge rules across multiple Compose files and inspecting the output
+  - Using profiles to enable optional service groups
+  - Naming projects to isolate environments and resources
+  - Project-managed volumes/networks vs. external resources
+  - Compose secrets vs. encrypted secrets management systems
+  - Validating with docker compose config without leaking sensitive values
+  - Platform-dependent support for Compose specification attributes
+- level1: Compose Operations
+  level2:
+  - docker compose up vs. start vs. restart vs. run
+  - Rebuilding images and conditions that recreate containers
+  - One-off commands with run vs. running inside existing containers with exec
+  - Monitoring service status, logs, and events
+  - Updating individual services and evaluating dependency impact
+  - Scaling replicas with --scale and conflicts with fixed ports or names
+  - Stopping services with stop vs. tearing down resources with down
+  - Impact of down --volumes on persistent data
+  - Cleaning up orphan containers after config changes
+  - Signal forwarding, stop grace periods, and restart policies in Compose
+  - Limits of single-host Compose for high availability and multi-node orchestration
+- level1: Containerizing Applications
+  level2:
+  - Choosing the main process and separating services by lifecycle
+  - Externalizing configuration and writing logs to stdout/stderr
+  - Designing writable data paths and running as a non-root user
+  - Binding web apps to the appropriate network interface
+  - Connecting to databases over the network and keeping state out of layers
+  - 'Packaging Java services: JVM runtime, memory sizing, and stop signals'
+  - Development setups with bind-mounted code vs. production images
+  - Background workers, scheduled jobs, and handling container stops
+  - Running schema migrations safely instead of across every replica
+  - Verifying applications from a clean build with explicit state
+- level1: Container Security
+  level2:
+  - Container isolation boundaries and the shared host kernel
+  - Running applications as a non-root user
+  - Non-root container users vs. rootless Docker
+  - Dropping Linux capabilities and avoiding excessive privileges
+  - Preventing privilege escalation and using read-only filesystems
+  - Roles of seccomp, AppArmor, and SELinux
+  - Risks of --privileged, host namespaces, and host device mounts
+  - Docker socket exposure and host takeover risks from containers
+  - Restricting host bind-mount paths and read/write permissions
+  - Keeping secrets out of images, build args, and logs
+  - Verifying effective process privileges beyond the Dockerfile
+  - Scheduling updates for the host OS, Docker daemon, and base images
+- level1: Supply Chain Security
+  level2:
+  - Evaluating base image provenance and publishers
+  - Trusted tags vs. immutable digests and provenance attestations
+  - Scanning images for vulnerabilities and triaging in context
+  - Software Bill of Materials (SBOM) for dependency visibility
+  - Image signing and build attestation verification
+  - Securing source code, dependencies, and build runners
+  - Supplying build secrets without storing them in images or shared caches
+  - Scanning build contexts and layer history for leaked secrets
+  - Rebuilding images when base OS or dependencies require patches
+  - Admission criteria before promoting images to critical environments
+- level1: Docker Engine Operations
+  level2:
+  - Managing the daemon service and reading host-side logs
+  - Role of daemon.json and validating changes before restarting
+  - Where Docker stores data on disk vs. container filesystem paths
+  - Storage drivers, image stores, and volume drivers
+  - Inspecting disk usage with docker system df
+  - Pruning containers, images, volumes, networks, and build cache
+  - Evaluating impact before running prune commands
+  - Configuring log rotation to prevent disk exhaustion
+  - Connecting to a remote daemon over SSH or mutual TLS
+  - Upgrading Docker Engine and assessing impact on running containers
+  - Live restore capabilities and limits during daemon restarts
+  - Backing up Engine config, app data, and testing recovery
+- level1: Troubleshooting and Diagnostics
+  level2:
+  - Collecting state, logs, config, and events before applying fixes
+  - CLI unable to reach the daemon or socket permission denied
+  - Pull failures from image names, auth, network, or TLS certificates
+  - Build failures from context, paths, and file permissions
+  - Unexpected build cache hits masking recent changes
+  - Containers exiting immediately due to command, config, or missing deps
+  - Permission denied errors when running or writing data
+  - Unreachable services due to ports, DNS, bind addresses, or firewalls
+  - Containers killed due to OOM and resource limits
+  - Missing data from misconfigured volume or bind mount paths
+  - Host disk exhaustion and identifying space-consuming objects
+  - Architecture mismatches, missing system libs, and exec format errors
+  - Slow container performance from CPU, I/O, networking, or VM limits
+  - Verifying fixes and documenting reproducers to prevent recurrence
+- level1: Docker Swarm
+  level2:
+  - Swarm mode vs. single-host container execution
+  - Roles of managers, workers, nodes, and services
+  - Tasks, replica counts, and desired state reconciliation
+  - Overlay networks and cross-node container communication
+  - Ingress traffic routing mesh and port publishing
+  - Rolling updates, failure actions, and service rollbacks
+  - Swarm secrets, configs, and injecting them into tasks
+  - Deploying stacks and Compose file compatibility limits
+  - Placement constraints and draining nodes for maintenance
+  - Persistent data considerations when tasks reschedule across nodes
+  - Maintaining manager quorum and cluster availability limits
+- level1: CI/CD Integration
+  level2:
+  - Building images from deterministic source revisions
+  - Running tests inside build stages or ephemeral containers
+  - Reusing build caches across CI runs while controlling inputs
+  - Scoping registry credentials and build secrets to least privilege
+  - Protecting the Docker daemon when executing untrusted CI jobs
+  - Mounting the host Docker socket vs. running Docker-in-Docker
+  - Attaching version metadata and referencing images by digest
+  - Scanning, signing, and publishing verified artifacts together
+  - Publishing multi-architecture images from appropriate runners
+  - Retaining artifacts and attestations for traceability and rollback
+  - Cleaning up CI job resources without disrupting concurrent jobs
+- level1: Deployment and Recovery
+  level2:
+  - Preparing target hosts, registries, configs, storage, and permissions
+  - Promoting the same immutable image across environments
+  - Verifying digests and configuration before launching new releases
+  - Waiting for application readiness before routing traffic
+  - Coordinating graceful shutdown with version rollouts
+  - Maintaining backward compatibility when versions share data
+  - Rolling back to prior images and limits when data or config changed
+  - Recovering applications from verified images, configs, and backups
+  - Limits of plain Docker commands vs. full orchestration platforms
+  - Handing over logs, health status, and release metadata post-deploy
+- level1: Capstone Labs
+  level2:
+  - Inspecting images, containers, processes, and writable layers
+  - Writing your first Dockerfile and comparing RUN, CMD, and ENTRYPOINT
+  - Optimizing layer cache across source code and dependency edits
+  - Converting a single-stage build into a multi-stage build
+  - Verifying build secrets never leak into final image layers
+  - Persisting data across container deletion and recreation
+  - Comparing volumes, bind mounts, and tmpfs by data lifecycle
+  - Creating two networks and verifying DNS-based service discovery
+  - Simulating port, DNS, write-permission, and OOM failures
+  - Running an application with a database using Docker Compose
+  - Practicing healthchecks, dependencies, and graceful shutdown
+  - Pushing an image to a registry and running it by digest
+  - Building and verifying an image across two CPU architectures
+  - Practicing updates, rollbacks, and data restoration
+  - Auditing a container setup for security, resources, and operability

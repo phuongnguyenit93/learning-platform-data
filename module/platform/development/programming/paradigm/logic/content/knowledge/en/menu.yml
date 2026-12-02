@@ -1,0 +1,358 @@
+menu:
+- level1: Big Picture
+  level2:
+  - What Logic Programming Is
+  - Describing Truth via Relations Instead of Step-by-Step Instructions
+  - How Facts, Rules, Queries, and Inference Engines Relate
+  - Roles of Unification and Solution Search
+  - Relationship Between Logic Programming and Declarative Programming
+  - Distinguishing Logic Programs from Rule Engines, Databases, and Theorem Provers
+  - 'Approaches: Prolog, Datalog, Constraint Logic, and Answer Set Programming'
+  - Suitable Problems, Benefits, and Limits of Logic Modeling
+  - Roadmap from Simple Queries to Program Design and Verification
+- level1: Logic Foundations
+  level2:
+  - Propositions, Predicates, Arguments, and Relations
+  - Constants, Variables, Functions, and Domains of Interpretation
+  - Conjunction, Disjunction, Negation, Implication, and Equivalence
+  - Existential Quantifiers, Universal Quantifiers, and Variable Scope
+  - Distinguishing Free Variables from Quantifier-Bound Variables
+  - Horn Clauses and Definite Clauses
+  - Reading Rules by Logical Implication Without Confusing Inference Direction
+  - Satisfiability, Models, and Logical Entailment
+  - Distinguishing Expression Syntax from Meaning Under an Interpretation
+- level1: Facts, Rules, and Queries
+  level2:
+  - Representing Knowledge with Facts
+  - Defining Derived Relations Using Rules
+  - Rule Heads, Bodies, and Subgoals
+  - Multiple Rules Defining the Same Predicate
+  - Closed Queries vs. Queries Seeking Variable Bindings
+  - Conjunctive Goals Within a Single Query
+  - Multiple Answers, No Answers, and Duplicate Results
+  - Reading a Program as a Set of Relations Before Execution Order
+  - Building a Family-Relations Knowledge Base as a Running Example
+- level1: Terms and Variables
+  level2:
+  - Atoms, Numbers, and Compound Terms
+  - Functors, Arity, and Identifying Predicates by Name/Arity
+  - Logic Variables vs. Reassignable Memory Cells
+  - Variable Scope Within a Single Clause
+  - Anonymous Variables for Unneeded Positions
+  - Ground Terms, Non-Ground Terms, and Structures Containing Variables
+  - Sharing Variables Across Arguments to Express Relationships
+  - Renaming Variables Freshly When Applying a Rule
+  - Operator Syntax and Underlying Term Trees
+- level1: Unification
+  level2:
+  - Unification and Its Role When Invoking a Relation
+  - Substitutions and Applying Substitutions to Terms
+  - Unifying Constants, Variables, and Nested Structures
+  - Most General Unifier (MGU)
+  - Consistency When the Same Variable Appears Multiple Times
+  - Cases Where Two Terms Cannot Unify
+  - Occurs Check and Preventing Self-Referential Variable Bindings
+  - Finite Trees, Rational Trees, and Implementation Differences
+  - Distinguishing Unification from Assignment, Equality, and Evaluation
+  - Tracking Substitution Chains Across Multiple Goals
+- level1: Program Semantics
+  level2:
+  - Declarative Reading vs. Operational Reading of the Same Rule
+  - Herbrand Universe and Herbrand Base
+  - Herbrand Interpretations and Ground Instances of a Program
+  - Least Herbrand Model of a Definite Program
+  - Immediate Consequence Operator and Reaching a Fixed Point
+  - Relationship Between Query Answers and Program Entailment
+  - Distinguishing Soundness, Completeness, and Termination
+  - Assumptions Required When Introducing Negation or Side Effects
+- level1: Resolution and Inference
+  level2:
+  - Resolution and Proving by Goal Transformation
+  - SLD-Resolution for Definite Clause Programs
+  - Goal Selection Rule and Clause Selection Rule
+  - Unifying a Rule Head with the Selected Goal
+  - Replacing the Selected Goal with the Rule Body
+  - Computed Answer Substitutions from a Derivation Branch
+  - 'SLD Trees: Success, Failure, and Infinite Branches'
+  - Comparing Logical Proofs Against Concrete Execution Traces
+- level1: Backtracking and Search
+  level2:
+  - Choice Points and Remaining Untried Alternatives
+  - Backtracking to Restore State and Explore Another Branch
+  - Depth-First Search in Traditional Prolog Execution
+  - Effect of Clause Ordering on Solution Discovery Order
+  - Effect of Goal Ordering on Termination
+  - Why an Infinite Branch Can Hide an Existing Solution
+  - Breadth-First Search and Memory Trade-offs
+  - Iterative Deepening and Fair Search Strategies
+  - Distinguishing Failure to Find a Solution from Proving None Exists
+- level1: Relational Recursion
+  level2:
+  - Base Cases and Recursive Steps in Relation Definitions
+  - Structural Recursion vs. Relational Recursion
+  - Direct Recursion and Mutual Recursion
+  - Ancestor Relations and Transitive Closure
+  - Left Recursion vs. Right Recursion and Execution Impact
+  - Choosing Decreasing Measures to Reason About Termination
+  - Cycle Detection and Tracking Visited States
+  - Accumulators and Trade-offs with Multi-Directional Use
+  - Testing Recursive Definitions on Small Cases
+- level1: Lists
+  level2:
+  - The Empty List and Head-Tail Structure
+  - Proper Lists, Open Lists, and Uninstantiated Tails
+  - Unifying and Pattern-Matching Lists
+  - Membership and List Concatenation Relations
+  - Length Relations and Multiple Query Modes of One Relation
+  - Reversing Lists via Direct Recursion vs. Accumulators
+  - Element Selection, Permutations, and Subsets
+  - Difference Lists and O(1) Appending via Open Tails
+  - Risk of Infinite Generation on Unbounded List Queries
+- level1: Structured Data
+  level2:
+  - Representing Records and Algebraic Variants with Compound Terms
+  - Nested Pattern Matching to Read Structured Data
+  - Representing Binary Trees and Syntax Trees
+  - Tree Traversal and Parent-Child Relations
+  - Representing Graphs as Edge Facts or Adjacency Lists
+  - Linked Structures Using Shared Logic Variables
+  - Choosing Representations Friendly to Unification and Queries
+  - Separating Domain Data from Search-Control Data
+- level1: Arithmetic and Comparison
+  level2:
+  - Arithmetic Expressions as Terms and Evaluation Timing
+  - is/2 in Prolog and Grounded Expression Requirements
+  - Numeric Value Comparison with =:=/2 and Ordering Operators
+  - Distinguishing =/2, ==/2, and Arithmetic Equality
+  - Non-Unifiability at Call Time vs. Inequality Constraint dif/2
+  - Integers, Rationals, Floats, and Implementation Differences
+  - Division, Modulo, Overflow, and Precision Checks
+  - Why Standard Eager Arithmetic Limits Reversibility
+  - When to Switch from Eager Arithmetic to Arithmetic Constraints
+- level1: Negation
+  level2:
+  - Classical Negation vs. Negation as Failure
+  - Closed-World Assumption vs. Open-World Assumption
+  - How Query Failure Differs from Explicit Negative Proof
+  - Negating Ground Goals
+  - Risks of Negating Goals with Uninstantiated Variables
+  - Floundering and Conditions for Safe Negation
+  - Goal Ordering and Its Impact on Negation as Failure
+  - Cycles Through Negation and Ambiguities to Resolve
+  - Stratification, Well-Founded Semantics, and Stable Models
+  - Choosing Negation Semantics Matching Knowledge Assumptions
+- level1: Search Control
+  level2:
+  - Conjunction, Disjunction, and Grouping Goals in Prolog
+  - fail and true in Controlling Search Flow
+  - The Cut (!) and Pruned Choice Points
+  - 'Green Cuts vs. Red Cuts: Impact on Solution Sets'
+  - once/1 and Limiting Search to the First Solution
+  - If-Then-Else Constructs and Commitment Scope
+  - Difference Between Procedural Control and Pure Logic Meaning
+  - Separating Guards from Generators to Avoid Indiscriminate Cuts
+  - Re-Evaluating Calling Modes When Adding Pruning Controls
+- level1: Relation Design
+  level2:
+  - Designing Relations That Work Across Multiple Query Directions
+  - 'Argument Modes: Input, Output, and Uninstantiated Arguments'
+  - Determinism, Semi-Determinism, and Multi-Solution Relations
+  - Separating Candidate Generation from Condition Checking
+  - Ordering Goals by Variable Binding and Termination
+  - Pure Relations and Declarative Referential Transparency
+  - Decomposing Large Relations into Small Contracted Predicates
+  - Avoiding Type Checks That Break Valid Relational Modes
+  - Documenting Calling Modes and Termination Guarantees per Relation
+- level1: Collecting Solutions
+  level2:
+  - Processing Solutions One by One Through Backtracking
+  - findall/3 and Collecting All Solutions to a Goal
+  - bagof/3 and Grouping by Remaining Free Variables
+  - setof/3 and Deduplication Under Standard Term Ordering
+  - Existential Quantification in All-Solutions Predicates
+  - Empty Results and Behavioral Differences Among Collectors
+  - Counting, Summing, and Finding Extrema Across Solutions
+  - Memory Limits When Collecting Large or Infinite Solution Sets
+- level1: Meta-Programming
+  level2:
+  - Programs and Goals Represented as First-Class Terms
+  - Invoking Passed Goals Dynamically with call
+  - Higher-Order Predicates and Currying Extra Arguments
+  - Mapping, Filtering, and Folding with Meta-Predicates
+  - Inspecting and Constructing Terms Safely
+  - Writing a Simple Logic Meta-Interpreter in Prolog
+  - Separating the Object Language from the Meta-Language
+  - Security Risks of Executing Goals Built from External Data
+- level1: DCG Grammars
+  level2:
+  - Definite Clause Grammars (DCGs) for Describing Input Sequences
+  - Grammar Rules and Their Desugared Prolog Clauses
+  - Relationship Between DCGs and Difference Lists
+  - Terminals, Non-Terminals, and Remaining Input Lists
+  - Threading Attributes and State Through Grammar Rules
+  - Building Parse Trees During Grammar Recognition
+  - Left Recursion, Ambiguity, and Non-Termination Risks
+  - Parsing, Generation, and Limits When Reversing DCG Direction
+  - Building a Grammar for a Small Expression Language
+- level1: Constraint Logic
+  level2:
+  - Combining Logical Inference with Constraint Solving
+  - Residual Constraints and Solutions Before Full Grounding
+  - 'CLP(FD): Finite-Domain Integer Variables and Relational Constraints'
+  - Distinguishing Unification, is/2 Arithmetic, and Arithmetic Constraints
+  - Domain Propagation Before Branching on Values
+  - Separating Constraint Modeling from Enumeration via labeling
+  - all_different and Global Constraints in Relational Models
+  - CLP(R) and Other Constraint Domains
+  - Preserving Multi-Directional Usability in Arithmetic Models
+- level1: Tabling
+  level2:
+  - Tabling (SLG Resolution) and Memoizing Calls and Answers
+  - Distinguishing Answer Memoization from Simple Visited-Node Marking
+  - Evaluating Mutually Recursive Goal Components
+  - Handling Left Recursion and Cycles by Reusing Tabled Calls
+  - Call Variant Equivalence Up to Variable Renaming
+  - Bounded-Term Conditions and Why Tabling Cannot Terminate All Programs
+  - Table Memory Overhead and Cost of Retaining Many Answers
+  - Dynamic Data Changes and Table Invalidation or Updates
+  - Limitations When Combining Tabling with Cuts, Negation, or Side Effects
+- level1: Datalog
+  level2:
+  - Datalog and Inference Over Finite Relations
+  - Extensional Database (EDB) vs. Intensional Database (IDB) Relations
+  - Range-Restricted (Safe) Variables and Omission of Function Symbols
+  - Bottom-Up Evaluation via Fixed-Point Iteration
+  - Naive Evaluation vs. Semi-Naive Evaluation
+  - Relational Joins and Propagating Variable Bindings
+  - Query-Driven Optimization via Magic Sets
+  - Recursive Queries Over Graphs and Relational Data
+  - Stratified Negation and Stratum Evaluation Order
+  - Aggregations and Conditions for Combining Them with Recursion
+  - Comparing Datalog with Prolog and SQL Recursive CTEs
+- level1: Answer Set Programming
+  level2:
+  - Answer Set Programming (ASP) and Describing Solution Models
+  - Stable Model Semantics and Non-Monotonic Reasoning
+  - Distinguishing Default Negation from Strong (Explicit) Negation
+  - 'Grounding: Instantiating Non-Ground Rules Over Finite Domains'
+  - Choice Rules and Integrity Constraints to Prune Invalid Models
+  - Problems with Zero, One, or Many Answer Sets
+  - Optimization Statements and Weak Constraints Across Answer Sets
+  - Brave Reasoning (True in Some Model) vs. Cautious Reasoning (True in All)
+  - When ASP Modeling Fits Better Than Prolog-Style Querying
+- level1: Extensions and Paradigms
+  level2:
+  - Constraint Handling Rules (CHR) and Constraint-Rewriting Rules
+  - Abductive Logic Programming from Observations to Explanations
+  - Default Reasoning and Belief Revision
+  - Probabilistic Logic Programming and Modeling Uncertainty
+  - Inductive Logic Programming from Examples and Background Knowledge
+  - Higher-Order Logic Programming and Altered Expressiveness Limits
+  - Comparing Extensions by Semantics, Query Types, and Solvers
+- level1: State and Side Effects
+  level2:
+  - Static Knowledge Bases vs. Runtime-Mutable Facts
+  - Adding and Removing Clauses with Dynamic Database Predicates
+  - Logical Update View When Queries Execute During Modifications
+  - Backtracking of Variable Bindings vs. Un-Undone Side Effects
+  - Reading, Writing, and I/O Execution Ordering
+  - Exceptions vs. Logical Failure
+  - Ensuring Resource Cleanup on Success, Failure, or Interruption
+  - Isolating Pure Relational Core from External I/O Layers
+- level1: Modules and Organization
+  level2:
+  - Organizing Predicates by Knowledge Domain and Responsibility
+  - Predicate Identifiers, Namespaces, and Name Collisions
+  - Public Predicate Interfaces vs. Internal Helper Relations
+  - Loading Data, Loading Code, and Managing Module Dependencies
+  - Contracts for Term Shapes, Calling Modes, and Multiplicity
+  - Naming Relations for Declarative Meaning Rather Than Procedure
+  - Documenting Closed-World Assumptions and Side Effects
+  - Dialect Differences and Boundaries Between ISO Standard and Extensions
+- level1: Execution Internals
+  level2:
+  - Mapping Inference Semantics to Internal Prolog Engine Structures
+  - Call Frames, Variable Environments, and Choice Points
+  - Term Heaps and Structure Sharing
+  - 'The Trail: Recording Variable Bindings to Undo on Backtracking'
+  - Clause Indexing to Reduce Tried Alternatives
+  - Last-Call (Tail-Call) Optimization and Execution Conditions
+  - Garbage Collection and Data Lifetimes During Search
+  - Memory Impact of Retaining Choice Points on Stack Reclamation
+- level1: Testing
+  level2:
+  - Testing Success, Failure, and Returned Substitutions
+  - Asserting Full Solution Sets Rather Than Only the First Answer
+  - Checking Duplicate Solutions and Result Order When Contracted
+  - Testing Multiple Calling Modes of the Same Relation
+  - Testing Empty Inputs, Unbound Variables, and Cyclic Terms
+  - Using Resource Bounds to Catch Non-Terminating Queries
+  - Cross-Checking Small Instances Against Independent Enumerators
+  - Property-Based Testing for Symmetry and Equivalence Relations
+  - Testing Side Effects, Exceptions, and Resource Cleanup Separately
+  - Keeping Regression Queries for Past Inference Bugs
+- level1: Debugging and Tracing
+  level2:
+  - Following Call, Exit, Redo, and Fail Ports in the Debugger
+  - Inspecting Variable Bindings and Remaining Goals per Branch
+  - Spy Points and Limiting Trace Scope
+  - Diagnosing Unexpected Failures from Unification or Missing Facts
+  - Diagnosing Wrong Answers from Disconnected Shared Variables
+  - Diagnosing Infinite Loops from Goal Ordering or Recursion
+  - Detecting Altered Solution Sets Caused by Cuts and Procedural Guards
+  - Reading Inference Counts, Choice Points, and Memory Stats
+  - Shrinking Programs to Minimal Reproducible Failing Queries
+- level1: Performance
+  level2:
+  - Measuring Inference Steps, Execution Time, and Memory Usage
+  - Placing Selective Constraints Early in Goal Execution
+  - Choosing Term Representations Supporting Clause Indexing
+  - Eliminating Redundant Choice Points While Preserving Solution Sets
+  - Trade-offs Between General Relational Code and Mode-Optimized Paths
+  - Avoiding Repeated Term Construction and Quadratic List Appends
+  - Choosing Direct Recursion, Accumulators, or Tabling per Problem
+  - Controlling Join Sizes and Intermediate Result Sets
+  - Impact of Grounding, Domain Size, and Constraints in Extended Systems
+  - Benchmarking Across Representative Query Patterns and Datasets
+- level1: Application Integration
+  level2:
+  - Separating Knowledge Bases, Inference Layers, and App Interfaces
+  - Converting Structured Application Data into Terms and Relations
+  - Embedding a Logic Engine vs. Calling an Inference Service
+  - Exchanging Data with Java and Other Host Languages
+  - Streaming Multiple Solutions and Early Termination Conditions
+  - Enforcing Timeouts, Memory Caps, and Query Cancellation
+  - Restricting Executable Query Goals Built from Untrusted Input
+  - Managing Query Sessions, Dynamic Facts, and Shared Resources
+  - Versioning Knowledge Rules and Explaining Answers to End Users
+- level1: Representative Applications
+  level2:
+  - Deductive Databases and Recursive Relational Queries
+  - Graph Analysis, Dependency Tracing, and Reachability
+  - Static Program Analysis and Property Inference
+  - Grammar Parsing and Symbolic Structure Manipulation
+  - Policy Modeling and Detecting Rule Conflicts
+  - Automated Planning and Selecting Goal-Satisfying Actions
+  - Knowledge-Based Diagnosis and Explainable Reasoning
+  - Combining Relational Data with Semantically Clear Business Rules
+- level1: Capstone Projects
+  level2:
+  - 'Family Relations: Multi-Directional Queries and Solution-Set Tests'
+  - 'Cyclic Graphs: Path Finding and Comparing Recursion Controls'
+  - 'Lists: Implementing Append, Reverse, and Permutation Relations'
+  - 'Mini Expression Language: DCG, Parse Trees, and Structural Checks'
+  - Cryptarithmetic or N-Queens Using Finite-Domain Constraints
+  - Dependency Analysis Using Recursive Datalog Rules
+  - Constrained Selection Problem Using Answer Set Programming
+  - Integrating an Inference Feature into an App with a Query UI
+  - 'Complete Dossier: Knowledge Base, Semantics, Tests, and Benchmarks'
+- level1: Model Selection
+  level2:
+  - Identifying Subproblems Best Expressed as Relations and Rules
+  - When Imperative Code or Standard Queries Are Already Sufficient
+  - Choosing Prolog, Datalog, CLP, or ASP by Question Type
+  - Defining Negation Semantics and Data Completeness Assumptions
+  - Balancing Explainability Against Inference Cost
+  - Evaluating Termination Guarantees and Resource Bounds Before Production
+  - Auditing Sensitivity to Goal Ordering and Side Effects
+  - Re-Validating Solution Sets After Optimizations or Engine Changes

@@ -1,0 +1,349 @@
+menu:
+- level1: Overview
+  level2:
+  - What compliance in telemetry governance is and why it matters
+  - Relationship among observability, information security, and data protection
+  - Logs, metrics, traces, and profiles within compliance scope
+  - Operational telemetry versus telemetry used as audit evidence
+  - Distinguishing legal obligations, standards, contracts, and internal policies
+  - From requirements to controls, checks, and audit evidence
+  - Limits of technical tooling and vendor certifications in compliance assessments
+  - Terminology and learning roadmap from scoping to audits
+- level1: Applicability Scope
+  level2:
+  - Identifying organizations, products, systems, and telemetry flows to assess
+  - Identifying relevant jurisdictions, data subjects, and processing contexts
+  - Assessing scope by industry, customer profile, and contracts
+  - Distinguishing production, staging, development, and support environments
+  - Determining data processing roles across each service relationship
+  - Setting boundaries among applications, pipelines, backends, and auxiliary tools
+  - Managing SaaS platforms, third-party integrations, and shared responsibilities
+  - Documenting assumptions, exclusions, and scope confirmation rationale
+  - Re-evaluating scope when adding signals, vendors, or deployment regions
+- level1: GDPR and Telemetry
+  level2:
+  - Assessing when GDPR applies to telemetry processing activities
+  - Identifying personal data in identifiers, IP addresses, and metadata
+  - Mapping GDPR principles to the observability data lifecycle
+  - Selecting an appropriate lawful basis per collection purpose
+  - Data protection by design and by default
+  - Records of processing activities and DPIAs when triggered
+  - Data subject rights and applicable limitations or exemptions
+  - Obligations for processors, cross-border transfers, and breach notification
+  - Consulting effective texts and guidance and recording verification dates
+- level1: Vietnamese Data Protection Law
+  level2:
+  - Positioning Personal Data Protection Law No. 91/2025/QH15 in telemetry governance
+  - Consulting Decree 356/2025/ND-CP and related implementing guidance
+  - Identifying basic personal data, sensitive personal data, and subjects in telemetry
+  - Mapping roles, purposes, and processing conditions to concrete contexts
+  - Assessing notice, consent, and alternative lawful processing bases
+  - Identifying impact assessment dossiers and related obligations when applicable
+  - Checking cross-border transfer requirements and data recipient rules
+  - Defining subject-rights fulfillment and breach-handling workflows under active rules
+  - Tracking effective dates, amendments, and transition provisions in docs
+- level1: Industry Requirements
+  level2:
+  - Determining when payment data brings telemetry into PCI DSS scope
+  - Mapping PCI DSS Requirement 10 to logging, monitoring, and access checks
+  - Identifying cardholder and authentication data that must stay out of telemetry
+  - Distinguishing general health data from ePHI under HIPAA scope
+  - Assessing covered entity and business associate roles before applying HIPAA
+  - Mapping the HIPAA Security Rule to access controls, audit logs, and activity reviews
+  - Distinguishing compliance record retention from per-log retention periods
+  - Reviewing sector, customer, and contractual requirements for evidence
+  - Recording exact standard versions, scopes, and citations per sector rule
+- level1: Standards and Attestations
+  level2:
+  - 'ISO/IEC 27001: scoping the information security management system'
+  - Mapping logging, monitoring, and evidence controls to ISMS clauses
+  - 'ISO/IEC 27701: privacy management and personal data processing responsibilities'
+  - SOC 2 and Trust Services Criteria in evaluating observability services
+  - Reading system scope, audit periods, exceptions, and customer responsibilities
+  - 'NIST SP 800-53: audit, accountability, and privacy control families'
+  - Distinguishing management certifications, attestation reports, and legal obligations
+  - Mapping multiple requirement frameworks onto one justified control set
+  - Distinguishing published standards, effective revisions, and public drafts
+- level1: Roles and Responsibilities
+  level2:
+  - Dividing duties across legal, privacy, security, and operations
+  - Roles of development teams, SREs, and observability platform owners
+  - Assigning owners for data, controls, evidence, and exception decisions
+  - Distinguishing data controller, processor, and subprocessor under GDPR
+  - Building RACI matrices and approval paths for telemetry changes
+  - Separating platform administrators from evidence reviewers when required
+  - Managing duties of contractors, support staff, and incident responders
+  - Role-based training and retaining policy acknowledgment records
+- level1: Data Inventory
+  level2:
+  - Cataloging telemetry sources, signals, fields, and storage locations
+  - Mapping data flows from apps through agents, collectors, and brokers to backends
+  - Identifying personal data, secrets, sensitive fields, and indirect identifiers
+  - Finding sensitive data in URLs, query strings, headers, payloads, and stack traces
+  - Reviewing metric labels, span attributes, baggage, and log bodies
+  - Inventorying copies in queues, caches, indexes, backups, and exports
+  - Covering screenshots, shared dashboards, alerts, and support tickets
+  - Identifying re-identification risks from correlating multiple telemetry sources
+  - Managing inventories with schemas, classification labels, and assigned owners
+- level1: Processing Purposes
+  level2:
+  - Defining operational, security, audit, and support purposes per dataset
+  - Tying telemetry fields to concrete use cases and confirmed lawful bases
+  - Distinguishing necessity from mere convenience when collecting telemetry
+  - Evaluating reuse of telemetry for behavioral or product analytics
+  - Governing telemetry that can reflect employee and user activity
+  - Determining when notice, consent, or preference controls are required
+  - Reviewing interests, individual rights, and risks per processing basis
+  - Preventing purpose creep via ad-hoc queries, exports, or new integrations
+  - Recording purpose decisions and reviewing them when contexts change
+- level1: Compliance Matrix
+  level2:
+  - Building an obligations register with source, version, effective date, and scope
+  - Breaking obligations into testable control objectives
+  - Mapping obligations to apps, pipelines, backends, and operational processes
+  - Recording owners, frequencies, verification checks, and required evidence
+  - Distinguishing preventive, detective, and corrective controls
+  - Classifying requirements as applicable, not applicable, or needing review
+  - Handling overlapping obligations without arbitrarily picking one generic rule
+  - Linking shared controls to multiple obligations while keeping distinct rationale
+  - Tracking gaps from obligations through evidence to remediation actions
+- level1: Risk Assessment
+  level2:
+  - Identifying risks to individuals, organizations, and evidence trustworthiness
+  - Modeling threats of telemetry leakage, tampering, loss, or over-collection
+  - Evaluating likelihood, impact severity, and affected data scope
+  - Determining when a Data Protection Impact Assessment is required
+  - Reviewing auto-capture, session replay, and broad behavioral monitoring
+  - Assessing risks of support access, AI integrations, and external analytics
+  - Selecting mitigations and determining residual risk post-control
+  - Recording risk approvals, acceptance conditions, and review dates
+  - Updating assessments when schemas, purposes, vendors, or regions change
+- level1: Source Collection Controls
+  level2:
+  - Translating approved purposes into allowed telemetry field contracts
+  - Establishing attribute allowlists and safe-by-default configurations
+  - Controlling request bodies, response bodies, headers, and query parameters
+  - Blocking passwords, tokens, private keys, and connection strings from telemetry
+  - Selecting surrogate identifiers and assessing re-linkability risks
+  - Distinguishing anonymization, pseudonymization, hashing, and encryption
+  - Governing auto-instrumentation, debug modes, and dynamic log-level changes
+  - Evaluating impact of sampling or event dropping on audit record obligations
+  - Verifying actual emitted telemetry rather than trusting intended configs
+- level1: Pipeline Controls
+  level2:
+  - Placing policy enforcement points at SDKs, collectors, brokers, and backends
+  - Choosing between dropping, masking, or redacting fields per data policy
+  - Ordering sanitization stages before forwarding or buffering
+  - Handling new attributes, unrecognized fields, and transformation failures
+  - Evaluating fail-closed vs. fail-open choices when controls cannot execute
+  - Applying consistent data policies across logs, metrics, and traces
+  - Routing by classification tier, tenant, and approved geographic region
+  - Controlling debug branches, multi-destination fan-out, and fallback paths
+  - Versioning pipeline rules and proving output payloads were sanitized
+- level1: Access Control
+  level2:
+  - Translating least privilege into query and administrative roles
+  - Separating permissions for reading data, editing pipelines, exporting, and retention
+  - Scoping access by tenant, environment, region, and sensitivity tier
+  - Governing service accounts, API keys, and automated workload identities
+  - Enforcing strong authentication for users, services, and privileged access
+  - Time-bounded privilege elevation and auditing emergency break-glass access
+  - Reviewing, revoking access, and offboarding departed personnel accounts
+  - Controlling permissions on shared dashboards, public links, and exports
+  - Collecting evidence of access approvals and telemetry query activity
+- level1: Data Protection
+  level2:
+  - Defining confidentiality, integrity, and availability targets per telemetry set
+  - Protecting telemetry in transit across all pipeline hops
+  - Protecting telemetry at rest across backends, brokers, queues, and endpoints
+  - Managing encryption keys, secrets, and certs separately from telemetry payloads
+  - Network segmentation and restricting ingestion and export endpoints
+  - Assessing backups, restores, and administrative access paths
+  - Sanitizing or protecting data moved to staging or support environments
+  - Defining evidence for protection configs and control-effectiveness checks
+  - Evaluating encryption limits when users or providers hold decryption keys
+- level1: Cross-Border Data Transfers
+  level2:
+  - Distinguishing storage location, processing location, and cross-border transfers
+  - Mapping ingest regions, failover regions, and overseas support access
+  - Determining when a telemetry flow triggers cross-border transfer obligations
+  - Evaluating valid transfer mechanisms under each applicable legal regime
+  - Reviewing SCCs and transfer impact assessments where applicable
+  - Checking Vietnamese legal dossier and safeguard rules when applicable
+  - Controlling replication, failover, CDNs, alerts, and webhooks that cross regions
+  - Verifying routing boundaries and data residency via configs and active tests
+  - Retaining approvals, legal bases, and review evidence for transfer flows
+- level1: Vendor Governance
+  level2:
+  - Evaluating observability vendors based on actual ingested data and services
+  - Defining shared responsibility boundaries between customer and vendor
+  - Reviewing DPAs, subprocessors, and support access terms
+  - Determining when a Business Associate Agreement is required under HIPAA
+  - Reading scope, audit periods, and exceptions in vendor attestation reports
+  - Verifying vendor commitments on residency, retention, deletion, and breach notice
+  - Governing plugins, webhooks, AI features, and outbound telemetry integrations
+  - Assessing access by vendor support staff and outsourced operators
+  - Planning vendor exit, data export, and verified destruction of residual copies
+- level1: Retention and Deletion
+  level2:
+  - Building retention schedules by purpose, data class, and confirmed obligations
+  - Distinguishing queryable retention from physical persistence across systems
+  - Reconciling minimum retention floors, maximum caps, and contractual terms
+  - Resolving conflicting retention rules with documented, approved decisions
+  - Propagating deletion across indexes, caches, queues, replicas, and exports
+  - Handling backups, cold archives, and restored data after prior deletion
+  - Managing legal holds to preserve evidence under valid obligations
+  - Assessing limits of immutable storage when deletion obligations apply
+  - Verifying actual deletion and saving completion proofs without residual PII
+  - Reviewing expired datasets, failed deletion jobs, and retention exceptions
+- level1: Data Subject Rights
+  level2:
+  - Identifying which subject rights apply to each telemetry processing activity
+  - Intaking, verifying identity, and triaging requests per workflow
+  - Locating relevant records without expanding identifier collection unnecessarily
+  - Handling requests when telemetry cannot be reliably linked to an individual
+  - Fulfilling access requests or providing copies within defined scope
+  - Evaluating rectification, erasure, restriction, and objection requests
+  - Balancing requester rights against third-party privacy and evidence preservation
+  - Coordinating with vendors and subprocessors to fulfill requests
+  - Tracking deadlines, exemptions, decisions, and response evidence
+  - Testing fulfillment workflows using synthetic data and all relevant replicas
+- level1: Audit Logging
+  level2:
+  - Determining which actions must be logged to meet selected control objectives
+  - Designing audit fields capturing actor, action, target object, and outcome
+  - Logging authentication, permission changes, queries, and data exports
+  - Logging configuration changes, retention policy updates, and sanitization rules
+  - Synchronizing clocks and preserving correlation context across events
+  - Distinguishing sampled operational logs from non-sampled audit events
+  - Protecting audit logs against unauthorized modification, deletion, or access
+  - Detecting stopped logging, dropped connections, and missing audit events
+  - Preventing log injection and marking untrusted input safely
+  - Reviewing audit logs at defined cadences by assigned owners
+- level1: Evidence Quality
+  level2:
+  - Defining what makes evidence complete, accurate, and fit for purpose
+  - Evaluating source coverage and the time window requiring proof
+  - Detecting data loss, duplicate events, out-of-order arrivals, and lag
+  - Reconciling counts across sources, pipelines, backends, and exports
+  - Assessing how sampling, aggregation, and redaction affect audit evidence
+  - Preserving data lineage and versions of pipeline rules that transformed records
+  - Checking timestamps, event IDs, and end-to-end traceability
+  - Handling evidence gaps transparently without assuming passing results
+  - Distinguishing point-in-time config snapshots from operating-effectiveness proof
+- level1: Evidence Preservation
+  level2:
+  - Cataloging evidence linked to obligations, controls, and audit periods
+  - Collecting configs, access reports, test outputs, and approval logs
+  - Recording source, timestamp, collector, and generation method per artifact
+  - Verifying integrity using hashes, digital signatures, or tamper-evident stores
+  - Assessing limits of hashing without trusted timestamps or access controls
+  - Managing chain of custody during investigations and external audits
+  - Versioning evidence packages and protecting them from tampering
+  - Sanitizing sensitive payload fields before sharing audit dossiers
+  - Governing retention, viewing permissions, and disposal of evidence sets
+  - Reproducing outputs from recorded queries, datasets, and configurations
+- level1: Control Testing
+  level2:
+  - Distinguishing design-effectiveness testing from operating-effectiveness testing
+  - Using synthetic data and canary markers to test for telemetry leaks
+  - Testing filtering, masking, and handling of unclassified attributes
+  - Testing unauthorized access, cross-tenant isolation, and data exports
+  - Testing regional routing, fallback paths, and support access controls
+  - Testing retention limits, deletion, legal holds, and backup restores
+  - Injecting pipeline faults to verify fail-closed vs. fail-open behavior
+  - Testing audit events, continuity, and missing-evidence alerts
+  - Defining pass criteria, test scope, and artifacts to retain
+  - Tracking findings, fixes, and independent re-testing where required
+- level1: Compliance in CI/CD
+  level2:
+  - Versioning telemetry schemas and policy rules alongside application releases
+  - Reviewing instrumentation, attribute, and log-level changes pre-release
+  - Validating pipeline configs and data policies inside CI
+  - Scanning code, configs, and test fixtures for secrets and sensitive fields
+  - Enforcing automated policy-as-code checks on deployment configurations
+  - Requiring approvals for new export sinks, region changes, or longer retention
+  - Linking releases to exact telemetry configs and control test results
+  - Detecting configuration drift between live environments and approved baselines
+  - Rolling back non-compliant changes and verifying controls post-deploy
+- level1: Continuous Monitoring
+  level2:
+  - Designing KRIs and metrics to track control health and compliance risk
+  - Detecting sensitive data reappearing after application changes
+  - Tracking new schemas, unregistered sources, and unapproved export sinks
+  - Alerting on privileged access, bulk exports, and policy modifications
+  - Monitoring failed deletion jobs, overdue datasets, and expiring certs
+  - Tracking logging gaps and evidence-collection pipeline failures
+  - Distinguishing actual control coverage from automated tool pass rates
+  - Minimizing data and privileges held by compliance monitoring tools themselves
+  - Assigning alert triage, recording outcomes, and tuning false positives
+- level1: Incident Response
+  level2:
+  - Recognizing security incidents, telemetry data leaks, and policy breaches
+  - Classifying exposed data types, affected subjects, and impacted systems
+  - Containing leakage flows while preserving forensic evidence
+  - Revoking access, rotating secrets, and limiting further exposure
+  - Coordinating SRE, security, legal, privacy teams, and external vendors
+  - Determining notification duties, statutory deadlines, and approvers
+  - Building incident timelines and evidence chains across detection and recovery
+  - Verifying remediation of exposed data in backends, backups, and integrations
+  - Conducting root-cause analysis, hardening controls, and monitoring recurrence
+  - Running telemetry-leak tabletop drills and measuring response times
+- level1: Audit Readiness
+  level2:
+  - Defining audit objectives, scope, review period, and assessors
+  - Organizing dossiers by obligation, control, and evidence source
+  - Documenting system architecture, responsibilities, and processing boundaries
+  - Preparing sampling methodologies and proving population completeness
+  - Demonstrating sustained operating effectiveness across the entire audit period
+  - Verifying scope of controls inherited from cloud platforms or vendors
+  - Cross-checking findings against evidence and identifying missing artifacts
+  - Managing access, secure sharing, and revocation of external audit portals
+  - Recording conclusions, non-conformities, and agreed remediation plans
+- level1: Exceptions and Remediation
+  level2:
+  - Distinguishing control gaps, non-applicable rules, and approved exceptions
+  - Documenting exceptions with rationale, scope, risk rating, and expiry
+  - Evaluating compensating controls under the relevant obligation frameworks
+  - Defining risk-acceptance authority and limits on internal sign-offs
+  - Prioritizing remediation by data impact and affected compliance duties
+  - Tracking owners, due dates, and remediation verification evidence
+  - Re-testing fixes before closing findings or expiring exceptions
+  - Monitoring expiring exceptions, repeat findings, and scope creep
+  - Reporting compliance posture grounded strictly in verified evidence
+- level1: Java and Spring Boot
+  level2:
+  - Defining structured audit events for Java services
+  - Controlling telemetry emitted by Java Agents, SDKs, and logging libraries
+  - Reviewing MDC, baggage, span attributes, and metric tags
+  - Preventing data leaks via exceptions, SQL logs, request bodies, and HTTP clients
+  - Separating operational log access from application audit event access
+  - Auditing actions and authorization changes in Spring Security apps
+  - Securing Spring Boot Actuator endpoints and diagnostic telemetry
+  - Handling failures when emitting required audit events per policy
+  - Testing end-to-end across Java apps, OpenTelemetry Collector, and backends
+  - Linking code versions, telemetry configs, and control test evidence
+- level1: Operations and Updates
+  level2:
+  - Scheduling periodic reviews of data inventories, access, and obligations
+  - Tracking legal, standards, and contractual updates from official sources
+  - Assessing compliance impact of new SDK, collector, or backend versions
+  - Re-evaluating vendor attestation reports and certifications over time
+  - Managing personnel changes, handoffs, and control execution readiness
+  - Evaluating evidence storage costs and automating collection workflows
+  - Tracking recurring findings and measuring remediation effectiveness
+  - Running management reviews and approving compliance program improvements
+  - Updating documentation, training, and test suites after major changes
+- level1: Capstone Practice
+  level2:
+  - Mapping telemetry data flows for a multi-service Java architecture
+  - Building a requirement-to-control matrix from a concrete set of obligations
+  - Designing a data-minimizing pipeline and proving sanitized output
+  - Testing tenant isolation, query permissions, and data exports
+  - Assessing a third-party observability SaaS and cross-border data flows
+  - Drilling data deletion accounting for backups and legal holds
+  - Simulating fulfillment of a data subject request with synthetic data
+  - Simulating a token or PII leak in logs and traces and executing response
+  - Assembling an audit evidence bundle with lineage, integrity, and access controls
+  - Detecting configuration drift and tracking remediation through re-testing
+  - Evaluating the overall governance design and stating conclusion boundaries

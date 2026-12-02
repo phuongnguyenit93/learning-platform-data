@@ -1,0 +1,453 @@
+menu:
+- level1: Protection Landscape
+  level2:
+  - What Spring Security Protection Is and Threat Categories to Address
+  - Relationship Among Authentication, Authorization, and Attack-Type Defenses
+  - Resources, Data, and Actions Requiring Protection
+  - Roles of the Server, Browser, and Intermediary Infrastructure
+  - 'Defense Layers: CSRF, HTTP Headers, HTTPS, and Request Firewall'
+  - Distinguishing Default Protections from Application-Specific Policies
+  - Support Scope Across Servlet and WebFlux
+  - From Threat Model to Protection Mechanisms and Test Evidence
+  - Learning Path from a Single HTTP Request to Full User Journeys
+- level1: Browser Fundamentals
+  level2:
+  - 'Origin Components: Scheme, Host, and Port'
+  - Concept of a Site and How It Differs from an Origin
+  - Same-Origin Policy and Data Read Boundaries
+  - How Browsers Automatically Send Cookies and Credentials
+  - Same-Origin, Cross-Origin, and Cross-Site Requests
+  - Safe HTTP Methods vs. State-Changing Actions
+  - Content-Type, Simple Requests, and Preflighted Requests
+  - Browser-Managed Headers vs. Client-Supplied Data
+  - Cookies, Client-Side Storage, and Credential Lifetimes
+  - Risks from In-Page Scripts vs. Externally Originated Requests
+  - Trust Model Among Browser, Application, and Third-Party Services
+- level1: Enforcement Architecture
+  level2:
+  - SecurityFilterChain and the Servlet Request Path
+  - SecurityWebFilterChain and the WebFlux Request Path
+  - FilterChainProxy, WebFilterChainProxy, and Protection Scope
+  - Ordering of CORS, CSRF, Authentication, and Authorization Layers
+  - Header Writing Layer Before the Response Is Committed
+  - RequestMatcher and ServerWebExchangeMatcher by Application Model
+  - Multiple Security Chains and Principles for Selecting the Right Chain
+  - Difference Between Permitting Access and Bypassing the Security Chain
+  - Static Resource Paths and Protection Layers Still Required
+  - Handling Rejections at the Firewall, CSRF, and Authorization Layers
+  - Checking Enforcement Scope Across ERROR, FORWARD, and ASYNC Dispatches
+  - Boundaries Among Security Filters, Controllers, Services, and Proxies
+- level1: Configuration and Versions
+  level2:
+  - Choosing Compatible Spring Security, Spring Framework, and Spring Boot Lines
+  - Lambda DSL for HttpSecurity and ServerHttpSecurity
+  - Bean-Based Configuration vs. Legacy Inheritance Examples
+  - Comparing CSRF and Header Defaults on Your Target Version
+  - Request Matchers and Path-Matching Changes Across Versions
+  - Separating Shared Configuration from Servlet- or Reactive-Specific Parts
+  - Environment- and Deployment-Origin-Specific Configuration
+  - Policy Enforcement Scope per Security Chain
+  - Dedicated SPA CSRF Configuration Starting in Spring Security 7.0
+  - Reactive Firewall Availability in Supported Versions
+  - Reading API Docs, Migration Guides, and Retesting on Version Upgrades
+- level1: CSRF Mechanics
+  level2:
+  - Cross-Site Request Forgery (CSRF) and Conditions for Exploitation
+  - Role of Automatically Sent Browser Credentials
+  - Synchronizer Token Pattern and Binding Tokens to User Sessions
+  - Double-Submit Cookie Pattern, Signed Variants, and Cookie Control Conditions
+  - Storing Expected Values and Comparing Against Client-Submitted Values
+  - Transmitting Tokens via Form Fields or HTTP Headers
+  - Distinguishing CSRF Tokens from Session IDs and Access Tokens
+  - Protecting Login and Logout Requests
+  - Keeping Safe HTTP Methods Strictly Read-Only
+  - SameSite Cookies and Their Relationship to Token-Based Protection
+  - How XSS Compromises CSRF Protection Assumptions
+  - Evaluating Risk Based on How Credentials Are Stored and Sent
+  - Designing Test Cases for Valid, Missing, and Invalid Tokens
+- level1: Servlet CSRF
+  level2:
+  - CsrfFilter and Verification Position in the Filter Chain
+  - CsrfTokenRepository Responsibilities for Generating, Storing, and Reading Tokens
+  - HttpSessionCsrfTokenRepository
+  - CookieCsrfTokenRepository and the Cookie-Header Convention
+  - CsrfTokenRequestHandler and Exposing Tokens to Requests
+  - CsrfTokenRequestAttributeHandler and Plain Token Values
+  - XorCsrfTokenRequestAttributeHandler and BREACH Mitigation
+  - DeferredCsrfToken and When Tokens Are Loaded or Generated
+  - Raw Tokens, Masked Tokens, and Resolving Submitted Values
+  - Customizing Cookie Name, Header Name, and Parameter Name
+  - MissingCsrfTokenException, InvalidCsrfTokenException, and Responses
+  - AccessDeniedHandler for CSRF Failures
+  - Verifying When Tokens Are Cleared or Rotated After Authentication
+- level1: CSRF and Forms
+  level2:
+  - Injecting Tokens into Server-Rendered Forms
+  - Integrating with Form Tags and Template Engines
+  - Including Tokens in Login Controls and Logout Forms
+  - Multi-Step Forms, Back Navigation, and Resubmitting Stale Pages
+  - Session Expiration While a User Is Filling Out a Form
+  - Displaying Errors and Obtaining a Fresh Token When Needed
+  - Multipart Uploads and Content Parsing Order
+  - Sending Tokens via Headers for JavaScript File Uploads
+  - Trade-offs of Placing CSRF Tokens in URL Parameters
+  - HiddenHttpMethodFilter and the Effective HTTP Method Checked
+  - Testing Navigation Flows While Keeping CSRF Active
+- level1: CSRF for SPAs and APIs
+  level2:
+  - Cookie-Based Login and Evaluating CSRF for JSON APIs
+  - Explicitly Sent JavaScript Tokens in the Authorization Header
+  - Stateless Apps and Browser Credential Sources Still Sent Automatically
+  - Obtaining a CSRF Token During Application Initialization
+  - XSRF Cookies and Frontend-Sent Headers
+  - JavaScript Read Access to CSRF Cookies vs. Session Cookies
+  - Handling Raw Cookie Tokens with Masked Request Handler Tokens
+  - Refreshing CSRF Tokens After Login and Logout
+  - CsrfConfigurer.spa() on Supported Versions
+  - Configuring Repositories and Request Handlers on Earlier Versions
+  - Cross-Origin Frontends and Coordinating Credentials with CORS
+  - Mobile Clients Sharing a Backend That Serves Browsers
+  - Keeping Tokens Out of Logs, Public Caches, and URLs
+- level1: Reactive CSRF
+  level2:
+  - CsrfWebFilter and the Verification Flow in WebFlux
+  - ServerCsrfTokenRepository and Non-Blocking Operations
+  - WebSessionServerCsrfTokenRepository
+  - CookieServerCsrfTokenRepository
+  - ServerCsrfTokenRequestHandler and Exchange Attributes
+  - XorServerCsrfTokenRequestAttributeHandler by Version
+  - Mono<CsrfToken> and Subscription Timing to Materialize Tokens
+  - Passing Tokens to Views or Client Responses
+  - Accepting Tokens from Headers or Form Parameters
+  - Customizing ServerWebExchangeMatcher for Protected Requests
+  - ServerAccessDeniedHandler and Handling CSRF Errors
+  - Testing Token Lifecycles When WebSession Changes
+- level1: CSRF Scope
+  level2:
+  - Identifying State-Changing Endpoints and Client Types
+  - Require-CSRF Matchers and Exemption Matchers
+  - Scoping Exemptions by Path, Method, and Authentication Contract
+  - Webhooks with Dedicated Signature Verification and Browser Boundaries
+  - Bearer-Token APIs Coexisting with Cookie-Session Areas
+  - Distinguishing permitAll from Disabling CSRF Checks
+  - Impact of Ignoring the Entire Security Chain
+  - Handling Multiple Security Chains with Different CSRF Policies
+  - Verifying New Endpoints Do Not Fall Outside Protection
+  - Re-Evaluating Risk When Changing Token Storage or Adding Browser Clients
+  - Documenting Assumptions and Regression Tests for Every Exemption
+- level1: CORS
+  level2:
+  - How CORS Controls Cross-Origin Response Read Access
+  - Actual Requests and OPTIONS Preflight Requests
+  - Allowed Origins and Exact Origin Matching
+  - Allowed Methods, Allowed Headers, and Exposed Headers
+  - Credentials, Cookies, and Constraints on Allowed Origins
+  - Allowed Origin Patterns and Broadened Trust Scope
+  - CorsConfigurationSource and UrlBasedCorsConfigurationSource
+  - CorsFilter and Spring MVC Configuration Integration
+  - CorsWebFilter and WebFlux Configuration
+  - Ordering Preflight Handling Before Authentication Checks
+  - Multiple CORS Configuration Sources and Per-Chain Configuration
+  - Vary Headers, Preflight Caching, and CDN Responses
+  - Distinct Roles of CORS, CSRF, and Server-Side Authorization
+  - Testing Allowed Origins, Blocked Origins, and Non-Browser Clients
+- level1: HTTP Header Architecture
+  level2:
+  - Server-Sent Security Headers Enforced by the Browser
+  - Default Security Header Set in Your Target Version
+  - HeaderWriterFilter and HeaderWriter in Servlet
+  - ServerHttpHeadersWriter and Reactive Header Writing
+  - Header Write Timing and Committed Responses
+  - Customizing One Header While Retaining Other Defaults
+  - Configuring Static Headers with the Appropriate Writer
+  - Writing Headers Conditionally by Matcher or Request Data
+  - Headers Already Set by Controllers, Containers, or Proxies
+  - Avoiding Duplicate Headers and Conflicting Policies Across Layers
+  - Verifying Headers on Success, Redirect, and Error Responses
+  - Distinguishing Configured Writers from Headers Actually Sent on the Wire
+- level1: Caching and MIME
+  level2:
+  - Cache-Control for User-Specific Data
+  - Meaning of no-store, no-cache, and Revalidation Policies
+  - Pragma, Expires, and Legacy System Compatibility
+  - CacheControlHeadersWriter and Application-Provided Headers
+  - Caching Static Assets with Dedicated Policies
+  - Caching at the Browser, Reverse Proxy, and CDN
+  - Post-Logout Data and Limits of Cache Policies
+  - X-Content-Type-Options and nosniff
+  - Setting Accurate Content-Type for HTML, JSON, and File Downloads
+  - Content-Disposition and Responsibilities of the File-Serving Layer
+  - Testing That Private Content Is Never Shared Across Users
+- level1: Framing Protection
+  level2:
+  - Clickjacking and Deceptive Interactions Inside iframes
+  - X-Frame-Options with the DENY Policy
+  - SAMEORIGIN and Same-Origin Framing Requirements
+  - Limitations of ALLOW-FROM in Modern Browsers
+  - CSP frame-ancestors and Allowed Embedding Origins
+  - Distinguishing frame-ancestors from frame-src
+  - Combining X-Frame-Options and CSP Across Browsers
+  - Strictly Scoped Per-Endpoint Framing Exemptions
+  - Testing Embedding from Same-Origin and Cross-Origin Pages
+  - Evaluating iframe Needs of UI Libraries or Legacy Applications
+- level1: Content Security Policy (CSP)
+  level2:
+  - CSP and Mitigating the Impact of Injected Content
+  - ContentSecurityPolicyHeaderWriter and Application-Supplied Directives
+  - Content-Security-Policy vs. Report-Only Mode
+  - default-src and Resource-Type Policies
+  - script-src, style-src, and Inline Code
+  - Per-Response Nonces and Passing Them into Templates
+  - Hashes for Fixed Inline Scripts and Styles
+  - object-src, base-uri, and form-action
+  - connect-src for fetch, WebSockets, and Client Connections
+  - img-src, font-src, and External Service Resources
+  - Limitations of Broad Allowlists, unsafe-inline, and unsafe-eval
+  - Violation Reporting and Phased Transition from Observation to Enforcement
+  - Coordinating CSP Across Application, Proxy, and Cache
+  - Testing Real Browser Behavior Beyond Raw Header String Checks
+- level1: Browser Permissions and Isolation
+  level2:
+  - Referrer-Policy and Data Sent on Navigation Links
+  - Permissions-Policy for Camera, Microphone, and Browser Features
+  - X-Permitted-Cross-Domain-Policies and Use Cases
+  - Cross-Origin-Opener-Policy and Cross-Window Relationships
+  - Cross-Origin-Embedder-Policy and Resource Loading Requirements
+  - Cross-Origin-Resource-Policy and Resource Usage Scope
+  - Coordinating COOP, COEP, and CORP with CORS
+  - Impact of Isolation on Popups, External Logins, and Embedded Libraries
+  - Corresponding HeaderWriters and Version Support Differences
+  - Browser Compatibility and Graceful Degradation Testing
+  - Selecting Policies Based on Data Sensitivity and Required Features
+- level1: HTTPS and HSTS
+  level2:
+  - Transport Encryption and Spring Security Configuration Boundaries
+  - Redirecting HTTP Requests to HTTPS
+  - redirectToHttps and Corresponding APIs by Version
+  - Selecting Requests to Redirect and Avoiding Redirect Loops
+  - Strict-Transport-Security and Browser Policy Caching
+  - HstsHeaderWriter and Conditions for Treating Requests as Secure
+  - max-age and Browser Enforcement Duration
+  - includeSubDomains and Subdomain Coverage
+  - Preloading vs. Sending Header Directives Alone
+  - First-Visit Protection Limitations (TOFU)
+  - TLS at the Application vs. TLS Termination at the Proxy
+  - Coordinating HSTS, Secure Cookies, and Redirect URLs
+  - Testing HTTP, HTTPS, and Proxy Protocol Detection
+- level1: Proxies and Request Origin
+  level2:
+  - Reverse Proxies, Load Balancers, and Observed Client Addresses
+  - Forwarded, X-Forwarded-Proto, Host, and External Ports
+  - Trust Boundaries When Accepting Forwarded Headers
+  - Stripping Spoofed Headers Before Reaching the Application
+  - ForwardedHeaderFilter or Container Configuration in Servlet
+  - ForwardedHeaderTransformer and Equivalent WebFlux Configuration
+  - Choosing Forwarded Header Handling by Spring Boot Version
+  - Detecting HTTPS Correctly for HSTS and Secure Cookies
+  - Redirect URLs, Context Paths, and Proxy-Added Path Prefixes
+  - Headers Added, Modified, or Cached by CDNs
+  - Testing the Application Through Real Deployment Ingress Paths
+- level1: Servlet Firewall
+  level2:
+  - HttpFirewall and Execution Before Security Chain Selection
+  - StrictHttpFirewall and Rejecting Anomalous Requests
+  - Unnormalized Paths and Servlet Container Differences
+  - contextPath, servletPath, pathInfo, and Matching Inputs
+  - Semicolons, Path Parameters, and Matrix Variables
+  - Encoded Separators, Backslashes, and Disallowed Characters
+  - Allowlisted HTTP Methods
+  - Header Names, Header Values, and Character Constraints
+  - Parameter Names, Parameter Values, and Validity Rules
+  - Allowed Hosts Based on Deployment Requirements
+  - RequestRejectedException and RequestRejectedHandler
+  - Distinguishing Request Rejection from Request Modification or Normalization
+  - Scoped Firewall Exemptions with Regression Tests
+  - Boundaries Among Request Firewall, WAF, and Business Input Validation
+- level1: Reactive Firewall
+  level2:
+  - ServerWebExchangeFirewall and Version Support Scope
+  - StrictServerWebExchangeFirewall in WebFilterChainProxy
+  - Validating Paths and HTTP Methods
+  - Validating Headers and Parameter Names and Values
+  - Customizing the Firewall Bean in WebFlux Configuration
+  - ServerExchangeRejectedException and Error Flow
+  - ServerExchangeRejectedHandler and Rejection Responses
+  - Controlling Required Exemptions for Application Protocols
+  - Comparing Reactive Options with Servlet Options
+  - Testing on a Live HTTP Server and Behind a Proxy
+  - Assessing Configuration When Upgrading from Pre-Firewall Reactive Versions
+- level1: Sessions and Cookies
+  level2:
+  - Session Fixation and Rotating Identifiers After Login
+  - ChangeSessionIdAuthenticationStrategy in Servlet
+  - Session Migration Strategies Based on Container Capabilities
+  - WebSession and Identifier Rotation in Reactive Applications
+  - Preserving Essential Attributes Across Pre-Auth Session Migration
+  - Secure, HttpOnly, and Responsibilities of Each Cookie Attribute
+  - SameSite Strict, Lax, None, and Login Journeys
+  - Domain, Path, and Browser Cookie Transmission Scope
+  - Third-Party Cookie Policies and Testing Cookie Delivery
+  - Distinguishing Session Cookies, CSRF Cookies, and Application Cookies
+  - 'Cookie Configuration Ownership: Container, Spring Session, or Application'
+  - Session Timeouts and Coordination with CSRF Token Lifecycles
+  - Concurrent Session Limits for Account Protection
+  - Revoking and Deleting Sessions vs. Residual Client-Side State
+  - Testing Multi-Tab Behavior, Session Rotation, and Multi-Device Logout
+- level1: Login and Logout
+  level2:
+  - Login CSRF and Binding Authentication Actions
+  - Logout CSRF and Choosing State-Changing HTTP Methods
+  - Issuing Fresh CSRF Tokens After Authentication State Changes
+  - Failed Login Messages and Limiting Account Enumeration
+  - Spring Security Boundaries Regarding Login Rate Limiting
+  - Validating Redirect Targets and Saved Request Data
+  - Server-Side Logout vs. Residual Browser-Side Data
+  - Clear-Site-Data and Clearable Browser Storage Directives
+  - Attaching HeaderWriterLogoutHandler When Appropriate
+  - Browser Support Limits and Secure-Context Requirements
+  - Coordinating Cookie, Session, Cache, and Frontend State Cleanup
+  - Testing Resubmitted Login or Logout Requests from Stale Pages
+- level1: WebSocket and STOMP
+  level2:
+  - Protection Boundaries at the HTTP Handshake vs. Message Layer
+  - Differences in Same-Origin Enforcement for WebSockets
+  - Allowed Origins in WebSocket and SockJS Configuration
+  - Inheriting Principal Identity from the HTTP Connection
+  - '@EnableWebSocketSecurity and the Message Authorization Layer'
+  - CSRF Tokens in STOMP CONNECT
+  - Passing CSRF Tokens via STOMP Headers
+  - CsrfChannelInterceptor and Session-Bound Token Data
+  - Distinguishing CONNECT Checks from SEND and SUBSCRIBE Authorization
+  - SockJS Fallbacks and Same-Origin iframe Requirements
+  - Exempting Transport HTTP CSRF Where Equivalent Protection Exists
+  - Limitations with Raw WebSockets or Alternative Reactive Models
+  - Testing Rejected Connections and Unauthorized Message Access
+- level1: Application Integration
+  level2:
+  - Server-Rendered Apps and Forms Using Session Cookies
+  - Same-Origin SPAs Behind a Reverse Proxy
+  - Cross-Origin SPAs Using CORS and Cookies
+  - APIs with Client-Supplied Bearer Tokens
+  - Systems Serving Both Browsers and Machine-to-Machine Clients
+  - File Uploads, Downloads, and Layer-by-Layer Data Controls
+  - Federated Login with SameSite, Redirects, and Protocol Tokens
+  - Distinguishing CSRF Tokens from OAuth/OIDC state, nonce, and PKCE
+  - Embedded Pages, Popups, and Third-Party Resources
+  - Coordinating Headers Between Main Applications and Admin Endpoints
+  - Designing Policies per User Journey Instead of Copying One Global Config
+  - Documenting Assumptions About Clients, Credentials, and Infrastructure
+- level1: Protection Boundaries
+  level2:
+  - Automatic Framework Protections vs. Application Code Responsibilities
+  - XSS and Context-Aware Output Encoding
+  - Permitted HTML Input and Sanitization Requirements
+  - SQL Injection and Parameterized Queries at the Data Layer
+  - SSRF and Controlling Outbound Connection Destinations
+  - Path Traversal on File Reads and Business Path Validation
+  - Request Size Limits, Multipart Bounds, and Resource Quotas
+  - Rate Limiting in the Application, Gateway, or Infrastructure
+  - Data Parsers, Deserialization, and Third-Party Dependencies
+  - Service-Layer Object Authorization for Business Data Protection
+  - Limitations of CORS and Response Headers for Non-Browser Clients
+  - Mapping Each Defense Layer to the Application Threat Model
+- level1: Servlet Testing
+  level2:
+  - Integrating spring-security-test with MockMvc
+  - Ensuring the Security Filter Chain Runs in Tests
+  - Distinguishing Mock Identity from Providing a CSRF Token
+  - Using csrf() to Send a Valid Token Parameter
+  - Using csrf().asHeader() for Header-Based Requests
+  - Using csrf().useInvalidToken() for Invalid Token Cases
+  - Testing Missing-Token Requests and Safe HTTP Methods
+  - Testing Exemption Matchers and Endpoints Still Requiring Protection
+  - Testing Security Headers on Success and Error Responses
+  - Testing CORS Preflight and Rejected Origins
+  - Testing HTTPS Redirects and HSTS on Secure Requests
+  - Testing Firewall Rejection Behavior Before Controllers
+  - Testing Session ID Rotation and Post-Logout State
+  - Limitations of Mock Tests vs. Real Browser or Container Behavior
+- level1: Reactive Testing
+  level2:
+  - Integrating spring-security-test with WebTestClient
+  - Configuring Security Web Filters in Tests
+  - SecurityMockServerConfigurers.csrf() and Valid Tokens
+  - Testing Missing or Invalid CSRF Tokens
+  - Testing WebSession and Cookie CSRF Repositories
+  - Testing Mono<CsrfToken> Materialization and Session Lifecycles
+  - Testing CORS Preflight Through CorsWebFilter
+  - Testing Security Headers and Redirects in WebFlux
+  - Testing StrictServerWebExchangeFirewall When Supported
+  - Comparing Mock Filter Tests with a Live HTTP Server
+  - Isolating Configuration, Data, and Identity Across Test Cases
+- level1: Browser Testing
+  level2:
+  - Building Same-Origin and Cross-Origin Test Pages
+  - Inspecting Cookies, Request Headers, and Response Headers
+  - Testing Cross-Site Form Submissions in an Isolated Test Environment
+  - Testing CORS Response-Read Blocking vs. Request Dispatch Behavior
+  - Testing SameSite Cookies Across Real User Journeys
+  - Testing Allowed and Blocked iframe Embeddings
+  - Testing Allowed Scripts, CSP-Blocked Scripts, and Violation Reports
+  - Verifying Per-Response Nonce Rotation
+  - Testing Popups, Embedded Resources, and Cross-Origin Isolation
+  - Testing Logout, Back Navigation, Refresh, and Session Expiration
+  - Inspecting Proxies, CDNs, and Actual Headers Received by the Browser
+  - Collecting Evidence from Responses, Console Logs, and Observed Behavior
+- level1: Troubleshooting
+  level2:
+  - Distinguishing 401, 403, and Firewall Request Rejections
+  - Identifying Which Security Chain Actually Handles an Endpoint
+  - Missing CSRF Tokens Due to Deferred Generation or Loading
+  - Token Mismatches Caused by Sessions, Cookies, or XOR Masking
+  - Stale Tokens After Login, Logout, or Session Rotation
+  - Cookies Not Sent Due to Secure, SameSite, Domain, or Path
+  - Preflight Requests Blocked Before CORS Processing
+  - Duplicate CORS Headers or Mismatched Origin Configurations
+  - Missing Security Headers on Paths Bypassing the Security Chain
+  - Missing HSTS Due to Incorrect HTTPS Detection Behind a Proxy
+  - CSP Breaking Functionality or Nonces Not Matching Templates
+  - Firewall Rejecting Legitimate Client Paths or Headers
+  - Collecting Diagnostic Logs Without Exposing Tokens or Sensitive Payloads
+- level1: Operations and Monitoring
+  level2:
+  - Managing Protection Configuration by Environment and Version
+  - Auditing Effective Response Headers After Every Deployment
+  - Transitioning CSP from Report-Only to Controlled Enforcement
+  - Monitoring CSRF Failures to Distinguish Integration Bugs from Probes
+  - Tracking Requests Rejected by the Request Firewall
+  - Limiting Sensitive Data Stored in CSP Reports and Security Logs
+  - Aligning Application Policies with CDNs, Proxies, and Gateways
+  - Assessing Domain, Subdomain, and TLS Infrastructure Changes
+  - Rolling Out HSTS Safely Within Managed Scope
+  - Managing Per-Endpoint Exemptions and Reviewing Architecture Changes
+  - Regression Testing After Frontend or Third-Party Library Updates
+  - Maintaining Configurations Justified by Threat Models and Evidence
+- level1: Upgrades and Compatibility
+  level2:
+  - Comparing Protection Defaults Across Spring Security Versions
+  - Migrating Legacy Inheritance Configs to Security Chains and Lambda DSL
+  - Changes in Request Matchers and Path-Matching Semantics
+  - Deferred Tokens and XOR Masking in Current Versions
+  - Upgrading SPA Configurations to Target-Version APIs
+  - Reviewing the Reactive Firewall and New Configuration Options
+  - Comparing Proxy Handling APIs in Spring Boot and Spring Framework
+  - X-XSS-Protection and the Legacy Role of Browser XSS Filters
+  - HPKP, Feature-Policy, and Evolved Browser Security Headers
+  - Migrating Legacy WebSocket Security to Supported Models
+  - Verifying Header Support Across Target Browsers
+  - Building Regression Suites for Tokens, Headers, Cookies, and Login Flows
+- level1: Capstone Projects
+  level2:
+  - Designing Protection for an MVC App with Forms and Session Cookies
+  - Designing CSRF for an SPA with Login and Logout Flows
+  - Separating Bearer-Token API Zones from Cookie-Authenticated Zones
+  - Configuring Environment-Specific Origin Policies with CORS
+  - Securing a WebFlux App with Matching CSRF and Security Headers
+  - Designing CSP for Pages Using Internal Scripts and External Services
+  - Allowing Scoped Framing for a Specific Screen
+  - Deploying HTTPS Behind a Reverse Proxy and Verifying HSTS
+  - Testing a Firewall Exemption with Both Valid and Rejected Cases
+  - Securing STOMP CONNECT and Authorizing Connection Messages
+  - Reproducing Session Expiration and Fresh CSRF Token Recovery
+  - Completing Mock, Live HTTP, and Browser Test Suites
+  - Evaluating Results Against Threat Models, Configuration, and Behavioral Evidence

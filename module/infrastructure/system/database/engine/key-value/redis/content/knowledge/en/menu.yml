@@ -1,0 +1,485 @@
+menu:
+- level1: Redis Overview
+  level2:
+  - What Redis Is and Which Problems It Solves
+  - The Key-Value Model and Data Structure Server
+  - Role of Primary Memory and Persistence
+  - Redis in Application and Data Architectures
+  - Distinguishing Databases, Caches, and Message Brokers
+  - Comparing Redis with Memcached and Relational Databases
+  - 'Terminology: Instance, Keyspace, Client, Shard, and Replica'
+  - Learning Roadmap, Prerequisites, and Lab Environment
+  - Usage Limits and When to Choose Other Technologies
+- level1: Processing Architecture
+  level2:
+  - Redis Process, Client Connections, and the Event Loop
+  - Command Execution Model and Sequential Processing Semantics
+  - Background Tasks, I/O Threads, and Off-Main-Thread Work
+  - Single-Command Atomicity and Multi-Command Boundaries
+  - Slow Commands, Blocking Commands, and Impact on Other Clients
+  - Command Time Complexity and Input Data Size
+  - Role of the OS, CPU, RAM, and Disk
+  - Distinguishing Standalone, Sentinel, and Redis Cluster Modes
+- level1: Installation and Configuration
+  level2:
+  - Choosing Versions, Distributions, and Licensing Terms
+  - Setting Up a Development Environment and Running with Docker
+  - Starting redis-server and Verifying with redis-cli
+  - The redis.conf File, Startup Flags, and Configuration Precedence
+  - Bind Addresses, Service Ports, and Protected Mode
+  - Data Directories, Log Files, and OS Permissions
+  - Reading and Updating Configs with CONFIG GET and CONFIG SET
+  - Configuring Timeouts, TCP Keepalive, and Connection Limits
+  - Loading Sample Data and Resetting the Lab Environment
+  - Stopping, Restarting, and Verifying Effective Configuration
+- level1: Protocol and Connections
+  level2:
+  - RESP2, RESP3, and Request-Response Representation
+  - Initializing Sessions with AUTH, HELLO, and SELECT
+  - Commands, Arguments, Return Values, and Error Categories
+  - Distinguishing Empty Strings, Null Values, and Missing Keys
+  - Text Encoding, Binary Data, and Size Limits
+  - Persistent Connections, Request Pipelining, and Resource Management
+  - Connection Timeouts, Command Timeouts, and Request Cancellation
+  - Reconnection, Retries, and Duplicate Execution Risks
+  - Inspecting Commands with COMMAND and Checking Server Capabilities
+- level1: Key Design
+  level2:
+  - Key Naming Conventions and Namespace Partitioning
+  - Designing Keys Around Entities, Relationships, and Access Patterns
+  - TYPE, EXISTS, and Checking Data Lifecycle
+  - DEL, UNLINK, and Choosing How to Delete Large Keys
+  - RENAME, RENAMENX, and COPY
+  - Scanning the Keyspace with SCAN and Limitations of KEYS
+  - Logical Databases, SELECT, and Limitations in Redis Cluster
+  - Hash Tags in Key Names and Impact on Data Distribution
+  - Big Keys, Hot Keys, and Load Concentration Risks
+  - Key Versioning and Data Schema Migration
+- level1: Data Expiration
+  level2:
+  - TTL, PTTL, and Return Value Semantics
+  - EXPIRE, PEXPIRE, EXPIREAT, and PEXPIREAT
+  - SET with EX, PX, EXAT, PXAT, and KEEPTTL
+  - PERSIST and Operations That Alter Key Expiration
+  - NX, XX, GT, and LT Conditions When Setting Expiration
+  - Active Expiration vs. Lazy Expiration on Access
+  - Distinguishing Expiration, Memory Eviction, and Explicit Deletion
+  - System Clocks, Absolute Timestamps, and Time Testing
+  - Jittering Expiration Times to Prevent Mass Expiry
+- level1: Strings and Counters
+  level2:
+  - Representing Strings, Numbers, and Binary Data with Strings
+  - SET, GET, and Conditional Write Options
+  - MSET, MGET, and Multi-Key Access
+  - SET NX and SET XX for Initialization or Updates
+  - INCR, DECR, INCRBY, and DECRBY
+  - INCRBYFLOAT, Numeric Representation, and Precision Limits
+  - APPEND, STRLEN, GETRANGE, and SETRANGE
+  - GETDEL, GETEX, and Updating Lifecycle on Read
+  - Size Limits, Copy Overhead, and Choosing the Right Structure
+  - Expiring Counters and Sequence Generation
+- level1: Hashes
+  level2:
+  - Field-Value Model and Representing an Entity
+  - HSET, HGET, HMGET, and HGETALL
+  - HSETNX, HEXISTS, HDEL, and HLEN
+  - HKEYS, HVALS, and HSCAN
+  - HINCRBY and HINCRBYFLOAT
+  - Distinguishing Missing Fields from Missing Keys
+  - Choosing Between Hashes, Multiple String Keys, or JSON Documents
+  - Internal Encodings, Field Sizes, and Memory Overhead
+  - 'Per-Field Expiration: Checking Support and Distinguishing Key TTL'
+  - Partial Updates, Entity Versioning, and Schema Evolution
+- level1: Lists
+  level2:
+  - Ordered List Model and Double-Ended Access
+  - LPUSH, RPUSH, LPOP, and RPOP
+  - LRANGE, LINDEX, LLEN, and LSET
+  - LINSERT, LREM, and LTRIM
+  - BLPOP, BRPOP, and Dedicated Connections for Blocking Commands
+  - LMOVE and BLMOVE for Moving Elements Between Lists
+  - Bounded Lists and Recent History Buffers
+  - Positional Access Complexity and Large Lists
+  - Disconnections, Task Recovery, and Limits of List-Based Queues
+- level1: Sets
+  level2:
+  - Unordered Sets and Element Uniqueness
+  - SADD, SREM, SISMEMBER, and SMISMEMBER
+  - SMEMBERS, SCARD, and SSCAN
+  - SPOP, SRANDMEMBER, and Random Selection
+  - SUNION, SINTER, SDIFF, and Store Variants
+  - SMOVE and Updating Membership
+  - Representing Many-to-Many Relationships with Sets
+  - Deduplication, Tagging, and Membership Permissions
+  - Set Operation Complexity and Multi-Key Constraints in Cluster
+- level1: Sorted Sets
+  level2:
+  - Unique Members, Scores, and Sort Order
+  - ZADD with Update Conditions and Change Counts
+  - ZSCORE, ZMSCORE, ZCARD, and ZCOUNT
+  - ZRANGE by Rank, Score, and Lexicographical Order
+  - ZRANK, ZREVRANK, and Determining Positions
+  - ZINCRBY and Concurrent Score Updates
+  - ZREM and Range-Based Removal Commands
+  - ZPOPMIN, ZPOPMAX, and Blocking Variants
+  - ZUNION, ZINTER, ZDIFF, and Weighted Set Combinations
+  - Score Precision and Tie-Breaking Rules
+  - Leaderboards, Task Schedules, and Time Windows
+- level1: Bitmaps and Bitfields
+  level2:
+  - Bitmaps on Strings and Choosing Bit Offsets
+  - SETBIT, GETBIT, and BITCOUNT
+  - BITPOS and Finding Matching Bit Positions
+  - BITOP and Combining Multiple Bitmaps
+  - BITFIELD, Bit Widths, and Signed Integers
+  - Overflow Modes in BITFIELD
+  - BITFIELD_RO and Read-Only Bitfield Queries
+  - Activity Tracking, Feature Flags, and Daily Analytics
+  - Offset Space Sizing and Large Allocation Risks
+- level1: HyperLogLog
+  level2:
+  - Approximate Cardinality Counting with HyperLogLog
+  - PFADD, PFCOUNT, and PFMERGE
+  - Error Margin, Memory Cost, and Choosing Exact Counting
+- level1: Geospatial Data
+  level2:
+  - GEOADD and the Geospatial Coordinate Model
+  - GEOPOS, GEODIST, and GEOHASH
+  - GEOSEARCH and GEOSEARCHSTORE
+  - Distance Units, Coordinate Bounds, and Result Sorting
+  - Finding Nearby Objects and Combining Business Attributes
+  - Geospatial Query Limitations and When to Use Dedicated Engines
+- level1: Streams
+  level2:
+  - Event Log Model and Stream ID Structure
+  - XADD, XLEN, and ID Assignment Policies
+  - XRANGE, XREVRANGE, and Reading History
+  - XREAD and Blocking Reads from One or Multiple Streams
+  - XGROUP and Consumer Group Lifecycle
+  - XREADGROUP and Distributing Messages in a Group
+  - XACK and the Pending Entries List
+  - XPENDING, XCLAIM, and XAUTOCLAIM
+  - XTRIM, XDEL, and Retention Limits
+  - XINFO and Inspecting Streams, Groups, and Consumers
+  - Ordering, Duplicate Messages, and Delivery Semantics
+  - Consumer Recovery, Error Handling, and Dead-Letter Handling
+- level1: JSON
+  level2:
+  - Checking JSON Support by Version and Distribution
+  - Choosing Between JSON Documents, Hashes, or JSON Strings
+  - JSONPath Expressions and Element Selection
+  - JSON.SET, JSON.GET, and JSON.DEL
+  - Updating Strings, Numbers, Arrays, and Objects
+  - Reading Multiple Paths and Handling Missing Results
+  - Large Document Update Costs and Size Limits
+  - Application Schemas, Data Validation, and Version Migration
+  - Combining JSON with Search Indexes When Supported
+- level1: Search and Vector
+  level2:
+  - Checking Search, Vector Capabilities, and Deployment Requirements
+  - Designing Indexes on Hashes or JSON
+  - FT.CREATE, Key Prefixes, and Field Declarations
+  - Text, TAG, NUMERIC, and GEO Fields
+  - FT.SEARCH, Filtering, Sorting, and Pagination
+  - FT.AGGREGATE and Data Aggregations
+  - Query Syntax, Dialects, and Character Escaping
+  - Text Analysis, Stop Words, and Language Configuration
+  - Vector Data Types, Dimensions, and Distance Metrics
+  - Choosing FLAT vs. HNSW Indexes
+  - Nearest-Neighbor Queries Combined with Attribute Filters
+  - Index Lifecycle, Result Quality, and Memory Overhead
+- level1: Specialized Data Structures
+  level2:
+  - Checking Module Availability and Environment Extensions
+  - 'Time Series: Samples, Labels, and Retention Policies'
+  - TS.ADD, TS.RANGE, and Range Queries
+  - TS.MRANGE, Sample Merging, and Time Aggregations
+  - 'Bloom Filters: Membership Checks and False-Positive Probability'
+  - 'Cuckoo Filters: Membership Management and Deletion Support'
+  - 'Count-Min Sketch: Frequency Estimation'
+  - 'Top-K: Tracking Heavy Hitters'
+  - 't-digest: Estimating Quantiles Over Numeric Streams'
+  - Error, Memory Trade-offs, and Choosing the Right Structure
+- level1: Transactions and Concurrency
+  level2:
+  - MULTI, EXEC, and Command Queuing
+  - DISCARD and Aborting Queued Transactions
+  - Pre-EXEC Errors vs. Per-Command Runtime Errors
+  - Rollback Limitations and Atomicity Semantics
+  - WATCH, UNWATCH, and Optimistic Concurrency Control
+  - Handling Contention, Retry Limits, and Timeouts
+  - Comparing Transactions, Single Commands, Pipelines, and Server-Side Code
+  - Multi-Key and Hash Slot Constraints in Redis Cluster
+  - Disconnections Before or After EXEC and Ambiguous Outcomes
+  - Designing Safe Concurrent Operations
+- level1: Lua and Functions
+  level2:
+  - Executing Logic Close to the Data
+  - EVAL, EVALSHA, and the Script Cache
+  - Declaring KEYS and ARGV and Proper Key Access Rules
+  - Type Mapping Between Lua and RESP
+  - Ensuring Atomicity and Server-Blocking Costs
+  - Execution Time Limits, Script Errors, and SCRIPT KILL
+  - Loading, Calling, and Managing Libraries with Redis Functions
+  - FUNCTION LOAD, FCALL, and Library Lifecycle
+  - Replication, Persistence, and Deploying Scripts or Functions
+  - Designing Cluster-Safe Scripts and Concurrency Testing
+- level1: Pipelining and Client-Side Caching
+  level2:
+  - Network Latency and Why Pipelining Matters
+  - Batching Commands, Response Ordering, and Atomicity Limits
+  - Chunking by Command Count, Payload Size, and Client Memory
+  - Per-Command Errors, Disconnections, and Partial Results
+  - Pipelining with Transactions, Blocking Commands, and Cluster
+  - Choosing Between Pipelining, Variadic Commands, and Scripts
+  - Client-Side Caching and Invalidation
+  - CLIENT TRACKING, Push Notifications, and Tracking Modes
+  - Local Caches, Reconnections, and Stale Data Risks
+- level1: Pub/Sub and Notifications
+  level2:
+  - PUBLISH, SUBSCRIBE, and Channel Subscription Lifecycle
+  - PSUBSCRIBE and Pattern-Based Channel Routing
+  - Delivery Semantics and Persistence Limits of Pub/Sub
+  - Sharded Pub/Sub and Usage Conditions in Cluster
+  - Managing Subscriber Connections, Disconnects, and Resubscription
+  - Keyspace Notifications, Keyevent Notifications, and Event Config
+  - Expiration Events and Timing Precision Limits
+  - Comparing Pub/Sub, Streams, and Task Queues
+  - Designing Cache-Refresh Notifications and Client Sync
+- level1: Persistence
+  level2:
+  - Choosing No Persistence, RDB, AOF, or Hybrid Persistence
+  - Creating RDB Snapshots with SAVE and BGSAVE
+  - RDB Save Schedules and Write Error Handling
+  - AOF, fsync Policies, and Durability-Latency Trade-offs
+  - AOF Rewrites and Managing Associated Files
+  - Forking, Copy-on-Write, and Memory Overhead During Persistence
+  - Data Loading Order on Restart
+  - Detecting File Corruption and Using Check Tools
+  - Durability Across Process, OS, and Host Failures
+  - Measuring Recovery Time and Selecting Policies for Business Needs
+- level1: Replication
+  level2:
+  - Primary-Replica Model and REPLICAOF Configuration
+  - Full Resynchronization, Partial Resync, and Replication Backlog
+  - Replication Offsets, Replication Lag, and Status Checks
+  - Asynchronous Replication and Data-Loss Windows
+  - Reading from Replicas and Consistency Limits
+  - WAIT and Limitations of Replication Acknowledgments
+  - 'WAITAOF: Support Conditions and Acknowledgment Scope'
+  - Requiring Minimum Replicas Before Accepting Writes
+  - Role Changes, Restarts, and Connection Recovery
+  - Network Bandwidth, Client Output Buffers, and Syncing Large Datasets
+- level1: Sentinel
+  level2:
+  - Role of Sentinel and High-Availability Architecture
+  - Monitoring Primaries, Replicas, and Peer Sentinels
+  - Quorum, Majority, and Failover Decision Conditions
+  - Subjective Down (SDOWN) vs. Objective Down (ODOWN)
+  - Replica Selection and the Failover Process
+  - Primary Discovery from Clients
+  - Timing Parameters, Failover Limits, and Anti-Flapping
+  - Network Partitions, Split-Brain, and Data Guarantees
+  - Authentication, TLS, and Sentinel Access Configuration
+  - Testing Failover, Recovery, and Post-Incident Verification
+- level1: Redis Cluster
+  level2:
+  - Data Sharding and the Hash Slot Model
+  - CRC16, Hash Tags, and Co-Locating Keys in the Same Slot
+  - Primaries, Replicas, Cluster Bus, and Node States
+  - Creating a Cluster and Verifying Slot Distribution
+  - MOVED, ASK, and Client Routing Behavior
+  - Constraints on Multi-Key Commands, Transactions, and Scripts
+  - Adding Nodes, Resharding Slots, and Migrating Data
+  - Failover, Failure Domains, and Availability on Node Loss
+  - Replica Reads, READONLY, and Consistency Trade-offs
+  - Detecting Missing Slots, Failed Nodes, and Degraded Cluster States
+  - Sharding Design to Prevent Skew and Hot Keys
+- level1: Memory and Eviction
+  level2:
+  - 'Memory Breakdown: Data, Overhead, and Buffers'
+  - MEMORY USAGE, MEMORY STATS, and INFO MEMORY
+  - maxmemory and Memory Outside the Data Budget
+  - 'Eviction Policies: noeviction, allkeys, and volatile'
+  - LRU, LFU, TTL, and Eviction Key Selection Behavior
+  - Choosing Policies by Access Ratios and Data Requirements
+  - Internal Encodings and Structural Conversion Thresholds
+  - Fragmentation, Allocators, and Active Defragmentation
+  - Lazy Freeing, UNLINK, and Reclaiming Large Objects
+  - Reserving Memory for Replication, Persistence, and Traffic Spikes
+  - Detecting Key Leaks and Capacity Forecasting
+- level1: Performance
+  level2:
+  - Measuring Median, p95, p99 Latency, and Throughput
+  - Designing Benchmarks That Reflect Business Workloads
+  - redis-benchmark and Limitations of Synthetic Results
+  - Selecting Commands by Time Complexity and Payload Size
+  - Reducing Network Round Trips with Batching and Pipelining
+  - Detecting Big Keys, Hot Keys, and Broad Scans
+  - SLOWLOG, LATENCY, and Bottleneck Diagnostics
+  - Impact of Persistence, Forking, fsync, and Replication
+  - Impact of CPU, Network, Swap, and OS Settings
+  - Connection Limits, Output Buffers, and Slow Consumers
+  - Re-Measuring After Changes and Avoiding Single-Metric Tuning
+- level1: Operational Observability
+  level2:
+  - INFO Sections and What Each Metric Group Tracks
+  - ROLE, CLIENT LIST, and Connection Inspection
+  - Server Logs, Startup Events, and Configuration Errors
+  - Hit Rate, Miss Rate, Expired Keys, and Evicted Keys
+  - Commands per Second, Network Throughput, and Application Latency
+  - Monitoring Persistence, Replication, Sentinel, and Cluster
+  - Exporting Metrics and Building Monitoring Dashboards
+  - Alert Thresholds, Growth Trends, and Error Budgets
+  - MONITOR Overhead and Sensitive Data Risks
+  - Correlating Client, Redis, and OS Metrics
+- level1: Security
+  level2:
+  - Threat Model and Network Access Restrictions
+  - Protected Mode, Bind Addresses, and Firewalls
+  - 'ACLs: Users, Command Categories, Key Patterns, and Channel Patterns'
+  - AUTH, the Default User, and Least Privilege
+  - TLS for Clients, Replication, and Cluster Traffic
+  - Managing Passwords, Certificates, and Secret Rotation
+  - Protecting CONFIG, MODULE, DEBUG, and Admin Operations
+  - ACL LOG, Security Logs, and Investigating Access Denials
+  - Sensitive Data in Memory, Replicas, and Backups
+  - Patching Versions and Pre-Production Security Audits
+- level1: Backup and Upgrades
+  level2:
+  - Defining RPO, RTO, and Recovery Scope
+  - Distinguishing Replicas from Independent Backups
+  - Backing Up RDB, AOF, and Required Configuration
+  - Backup Consistency and Safe Copy Procedures
+  - Encryption, Retention, and Backup Integrity Verification
+  - Rehearsing Restores in Isolated Environments
+  - Evaluating Command, Format, and Module Compatibility
+  - Rolling Node Upgrades and Verifying Client Behavior
+  - Migrating Data with DUMP, RESTORE, or MIGRATE
+  - Data Reconciliation, Traffic Cutover, and Rollback Plans
+- level1: Deployment
+  level2:
+  - Choosing Virtual Machines, Containers, or Managed Services
+  - Persistent Volumes, File Permissions, and Container Lifecycles
+  - Provisioning CPU, RAM, Disk, and Headroom Budgets
+  - Deploying Sentinel or Cluster Across Failure Domains
+  - 'Kubernetes: StatefulSets, Services, and Node Discovery'
+  - NAT, Announced Addresses, and Cluster Bus Connectivity
+  - Readiness Probes, Liveness Probes, and Graceful Shutdown
+  - Handling Primary or Topology Changes in Applications
+  - Resource Limits, Scaling Plans, and Load Testing
+- level1: Cache Design
+  level2:
+  - Selecting Data to Cache and Latency Targets
+  - Cache-Aside and the Read-Write Lifecycle
+  - Read-Through, Write-Through, and Write-Behind
+  - Absolute TTL, Sliding Expiration, and Proactive Refresh
+  - Invalidating Cache on Source Data Changes
+  - Cache Stampede and Single-Flight Key Refresh
+  - Cache Penetration, Negative Caching, and Membership Filters
+  - Cache Avalanche and Expiration Jitter
+  - Stale-While-Revalidate and Controlled Stale Serving
+  - Hot Keys, Multi-Tier Caching, and Client-Side Caching
+  - Measuring Cache Efficiency and Cold-Data Overhead
+- level1: Data Consistency
+  level2:
+  - Identifying the System of Record and Redis's Role
+  - Read-Write Race Conditions in Cache-Aside
+  - Ordering Database Updates and Cache Invalidation
+  - Change Data Events, Outbox Pattern, and Resync Mechanisms
+  - Data Versioning and Preventing Stale Overwrites
+  - Idempotency and Request Deduplication
+  - Read-Your-Writes Guarantees and Replica Read Limits
+  - Handling Partial Failures Between Redis and the Database
+  - Reconciling, Rebuilding Caches, and Recovering from Data Loss
+- level1: Application Patterns
+  level2:
+  - Storing Sessions, Shopping Carts, and Ephemeral State
+  - Counters, Activity Analytics, and Rankings
+  - Fixed-Window Rate Limiting
+  - Sliding-Window and Token-Bucket Rate Limiting
+  - Atomicity, TTL, and Race Handling in Rate Limiters
+  - Distributed Locks with SET NX PX and Owner Tokens
+  - Extending and Releasing Locks with Ownership Verification
+  - Leases, Fencing Tokens, and Safety Limits Under Process Pauses
+  - 'Redlock: Assumptions, Trade-offs, and Selection Criteria'
+  - Task Scheduling, Delayed Queues, and Timing Precision Limits
+  - Presence Detection, Heartbeats, and Accuracy Limits
+- level1: Messaging Patterns
+  level2:
+  - Choosing List, Pub/Sub, or Streams for Workload Needs
+  - Designing Keys, Consumer Groups, and Message Partitioning
+  - Post-Processing Acknowledgments and Preventing Message Loss
+  - At-Least-Once Delivery and Consumer Deduplication
+  - Bounded Retries and Exponential Backoff
+  - Dead-Letter Queues and Reprocessing Workflows
+  - Ordering, Parallelism, and Consumer Contention
+  - Backpressure, Backlog Growth, and Memory Limits
+  - Monitoring Processing Lag and Recovering Dead Consumers
+  - Knowing When to Adopt a Dedicated Message Broker
+- level1: Java and Clients
+  level2:
+  - Choosing Lettuce or Jedis for Your Application Model
+  - Managing Connections, Client Lifecycles, and Resources
+  - Synchronous, Asynchronous, and Reactive Commands
+  - Codecs, Key-Value Serialization, and Data Compatibility
+  - Shared Connections, Connection Pools, and Blocking Commands
+  - Configuring Timeouts, Retries, and Ambiguous Outcomes
+  - Pipelining, Transactions, and Executing Lua from Java
+  - Connecting to Sentinel, Cluster, and Auto-Discovering Topology Changes
+  - Routing Replica Reads and Controlling Stale Data
+  - Metrics, Tracing, and Proper Resource Cleanup
+- level1: Spring Data Redis
+  level2:
+  - Configuring Connections in Spring Boot
+  - RedisConnectionFactory, Lettuce, and Jedis
+  - RedisTemplate, StringRedisTemplate, and Serializers
+  - ValueOperations, HashOperations, and Data Structure APIs
+  - ReactiveRedisTemplate and Non-Blocking Rules
+  - Executing Scripts, Pipelines, and Transactions with SessionCallback
+  - Boundaries Between Redis Transactions and Relational DB Transactions
+  - 'Spring Cache: Cacheable, CachePut, and CacheEvict'
+  - TTL, Key Prefixes, and Configuring RedisCacheManager
+  - Spring Session and Sharing Sessions Across Instances
+  - Redis Repositories, Secondary Indexes, and Limitations
+  - Validating Environment Configs and Serialization Compatibility
+- level1: Testing
+  level2:
+  - Designing Test Data, Key Prefixes, and Post-Test Cleanup
+  - Integration Testing with Real Redis and Testcontainers
+  - Distinguishing Mocks from Real Redis Server Behavior
+  - Testing TTLs, Clocks, and Time-Based Conditions
+  - Testing Concurrent Updates and Idempotency
+  - Testing Scripts, Transactions, and Per-Command Errors
+  - Simulating Disconnections, Timeouts, and Lost Responses
+  - Testing Failover with Replicas, Sentinel, and Cluster
+  - Testing Recovery from RDB, AOF, and Backups
+  - Load Testing, Capacity Growth, and Performance Regression Tests
+  - Verifying ACLs, TLS, and Application Privileges
+- level1: Troubleshooting
+  level2:
+  - Connection Failures, Auth Errors, and Invalid Certificates
+  - WRONGTYPE, Argument Errors, and Serialization Mismatches
+  - OOM Errors, No Evictable Keys, and Rising RAM Usage
+  - Timeouts, Blocking Commands, Big Keys, and Hot Keys
+  - MISCONF Errors and RDB/AOF Write Failures
+  - READONLY Errors After Failover and Stale Primary Connections
+  - MOVED, ASK, CROSSSLOT, and Cluster Misconfigurations
+  - Replication Lag, Long Resyncs, and Undersized Backlogs
+  - Missing Cluster Slots, Quorum Loss, and Node Network Splits
+  - Disappearing Data from TTL, Eviction, Overwrites, or Restore
+  - Spiking Pending Messages in Redis Streams
+  - Evidence Collection and Service Recovery Procedures
+- level1: Capstone Projects
+  level2:
+  - Building Daily Counters and Verifying TTL Behavior
+  - Designing User Profiles with Hashes and Data Versioning
+  - Building Seasonal Leaderboards with Sorted Sets
+  - Tracking Active Users with Bitmaps and HyperLogLog
+  - Finding Nearest Locations with Geospatial Indexes
+  - Building Cache-Aside with Stampede Protection and Negative Caching
+  - Building an Atomic Rate Limiter and Benchmarking Under Concurrency
+  - Building a Streams Queue with Acknowledgments and Reprocessing
+  - Integrating Spring Boot with Caching, Metrics, and Redis Tests
+  - Rehearsing Failover, Data Recovery, and Result Reconciliation
+  - Evaluating Designs Across Latency, Durability, Consistency, and Cost

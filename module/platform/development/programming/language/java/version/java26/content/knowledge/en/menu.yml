@@ -1,0 +1,276 @@
+menu:
+- level1: Java 26 Orientation
+  level2:
+  - Java 26 Language, API, JVM, and Tooling Changes
+  - Distinguishing Final, Preview, and Incubator Features
+  - Map of Java 26 Features Applicable in Current JDKs
+  - Relationship Between Lazy Constants, final, and JVM Optimizations
+  - Relationship Between Virtual Threads, ScopedValue, and Structured Tasks
+  - Relationship Between Garbage Collection, Startup, and AOT Caches
+  - Boundaries Between Java 26 Examples and Java 27 Preview API Updates
+  - Reading Specifications, API Docs, and Compatibility Notes
+- level1: Lab Environment
+  level2:
+  - Checking JDK Versions Across Terminal, IDE, Build, and Tests
+  - Selecting --release for the Target Language and API
+  - Compiling and Running Preview Features on the Same JDK Version
+  - Separating Java 26 Config from Java 27 Preview Examples
+  - Enabling the jdk.incubator.vector Module at Compile and Run Time
+  - Pinning Dependency, Plugin, and Annotation Processor Versions
+  - Organizing Examples, Resources, Sample Data, and Run Commands
+  - Recording Environment, Hardware, and Evaluation Criteria
+- level1: HTTP/3
+  level2:
+  - HTTP/3 as a Final API Since Java 26
+  - QUIC, UDP, TLS, and Their Relationship to HTTP/3
+  - Comparing Transport Flows Across HTTP/1.1, HTTP/2, and HTTP/3
+  - Selecting HttpClient.Version.HTTP_3 at Client or Request Level
+  - Why HTTP/3 Is Not Selected by Default
+  - HTTPS Prerequisites and Server Support Requirements
+  - HttpOption.H3_DISCOVERY and HttpRequest.Builder.setOption
+  - HTTP/3 Discovery Modes and Fallback Protocol Policies
+  - HTTP/3 Proxy Limitations in the JDK Implementation
+  - Verifying the Negotiated Protocol via HttpResponse.version
+  - Distinguishing Unsupported Protocols, TLS Errors, and Connection Failures
+- level1: HTTP Client in Practice
+  level2:
+  - Reusing HttpClient Instances and Managing Connection Pools
+  - Synchronous send vs. Asynchronous sendAsync with CompletableFuture
+  - Connection Timeouts, Request Timeouts, and Cancellation Handling
+  - Choosing BodyHandler Implementations for Text, Files, and Streams
+  - Draining, Closing, or Canceling Response Bodies to Free Resources
+  - HttpClient Lifecycle and Shutting Down In-Flight Requests
+  - Uploading File Ranges with BodyPublishers.ofFileChannel
+  - Offset, Length, and FileChannel Ownership
+  - Testing HTTP/3 Against HTTP/3-Capable Servers
+  - Comparing Latency, Throughput, and Packet-Loss Behavior
+- level1: Primitive Patterns
+  level2:
+  - Fourth Preview in Java 26 and Fifth Preview in Java 27
+  - Practicing with the Current Java 27 Preview Specification
+  - Exactness-Checked Numeric Conversions
+  - Type Patterns with Primitive Types
+  - instanceof and Exact Value-Preserving Conversions
+  - Primitive Patterns Inside Record Patterns
+  - switch with Primitive Selectors and Compatible Labels
+  - Guarded when Clauses and Pattern Variable Scope
+  - Dominance and Unconditionally Exact Conversions
+  - Exhaustiveness, Boxing, Unboxing, and null
+  - Testing Boundary Values, NaN, Infinity, and Signed Zero
+- level1: Lazy Constants
+  level2:
+  - Second Preview in Java 26 and Third Preview in Java 27
+  - Practicing with the Current Java 27 LazyConstant Preview Contract
+  - Eager Initialization vs. Lazy Initialization with Immutable References
+  - Creating with LazyConstant.of and Accessing via get
+  - Supplier Functions and Initialization Execution Threads
+  - Atomic Initialization and Safe Cross-Thread Publication
+  - Reference Constancy vs. Deep Object Immutability
+  - Failure States, null, and Recursion per Java 27 Specification
+  - Strong References and Data Lifetime Bounds
+  - static final, Constant Folding, and Access Optimizations
+  - Avoiding Initialization Cycles and Indefinitely Blocking Work
+  - Testing Contended Access, Failures, and Evaluation Counts
+- level1: Lazy Collections
+  level2:
+  - List.ofLazy and Map.ofLazy in the Lazy Constants Preview API
+  - Practicing with Current Java 27 Preview Collection APIs
+  - Pre-Specifying List Size or Map Key Sets
+  - Computing Elements by Index or Key on First Access
+  - Distinguishing Lazy Element Creation from Stream Pipelines
+  - Unmodifiability Guarantees vs. Element Immutability
+  - Memory Retention Costs After Values Are Computed
+  - Testing Access Order, Exceptions, and Concurrent Reads
+- level1: Structured Concurrency
+  level2:
+  - Sixth Preview in Java 26 and Seventh Preview in Java 27
+  - Practicing with the Java 27 StructuredTaskScope Preview Contract
+  - Managing Lifecycles of Related Concurrent Subtasks
+  - Opening Scopes with try-with-resources
+  - Forking Subtasks, Calling join, and Reading Policy Outcomes
+  - Scope Ownership and Cross-Thread Operation Restrictions
+  - Using Joiner to Aggregate Results or Select First Success
+  - Partial Failures and Propagating Errors to Parent Tasks
+  - Timeouts, Cooperative Cancellation, and Interruption
+  - Closing Scopes and Guaranteeing Subtask Completion
+  - ScopedValue Inheritance and Interaction with Virtual Threads
+  - Testing Cancellation, Unresponsive Tasks, and Task Leaks
+- level1: Vector API
+  level2:
+  - Eleventh Incubator in Java 26 and Twelfth Incubator in Java 27
+  - Practicing with the Java 27 Incubator Module and API
+  - SIMD, Lanes, and Comparison with Scalar Operations
+  - VectorSpecies, VectorShape, and Element Types
+  - Choosing Appropriate Species for Target Hardware
+  - Loading Arrays into Vectors and Storing Results
+  - Lane-Wise Operations, Comparisons, and VectorMask
+  - Handling Tail Elements with Masks or Scalar Loops
+  - Reductions, Type Conversions, and Floating-Point Rounding
+  - JIT Compilation, Scalar Fallbacks, and Hardware Limits
+  - Measuring After Warmup, Verifying Results, and Memory Costs
+- level1: PEM Encodings
+  level2:
+  - Second Preview in Java 26 and Third Preview in Java 27
+  - Practicing with Current Java 27 PEM Preview APIs
+  - Relationship Between PEM, Base64, and Binary DER
+  - Distinguishing Public Keys, Private Keys, Certificates, and CRLs
+  - Creating PEMEncoder and Encoding Supported Cryptographic Objects
+  - Creating PEMDecoder and Decoding into Target Types
+  - PEM Labels, Multi-Block Payloads, and Malformed Inputs
+  - Password-Protected Private Keys and Sensitive Data Handling
+  - Provider Constraints and Supported Algorithms
+  - Format Decoding vs. Certificate Trust Verification
+  - Testing Encoding, Decoding, and Interoperability with External Tools
+  - Closing I/O Resources and Avoiding Private Key Logging
+- level1: Final Field Integrity
+  level2:
+  - Role of final in Data Design and JVM Optimizations
+  - Warnings on Deep-Reflection Mutation of final Fields in Java 26
+  - Default warn Mode in Java 26 and Warning Scope
+  - Distinguishing Reflective Reads, Open Packages, and Final Mutation
+  - Restrictions for static final Fields, Records, and Hidden Classes
+  - Identifying Frameworks and Libraries Mutating final Fields
+  - Constructors, Factories, and Designs Avoiding Post-Construction Mutation
+  - --enable-final-field-mutation and Scoped Module Permissions
+  - --illegal-final-field-mutation for Diagnostics Across Target JDKs
+  - Current Warnings vs. Planned Restrictions in Future Releases
+  - Testing with deny Mode to Uncover Hidden Dependencies
+  - Planning Library Upgrades and Narrowing Required Grants
+- level1: G1 GC Improvements
+  level2:
+  - Synchronization Overhead Between Application and GC Threads
+  - Regions, Cross-Region References, and Card Tables
+  - Write Barriers and Reference-Update Costs
+  - Dual Card Tables in Java 26 JEP 522
+  - Reducing Synchronization to Improve Throughput
+  - Internal GC Changes vs. Java API Contracts
+  - Impact of Workload Patterns, Write Rates, and Heap Size
+  - Correlating GC Logs, CPU Usage, and Pause Times
+  - Before/After Benchmarking Under Identical Workloads
+  - Evidence-Based Heap Sizing and Latency Target Selection
+- level1: AOT Cache
+  level2:
+  - AOT Caches for Startup and Warmup Time Reduction
+  - AOT Object Caching Across All Garbage Collectors in Java 26
+  - Collector-Neutral Object Representation
+  - Relationship Between CDS, Linked Classes, and Cached Objects
+  - 'Three Phases: Training, Cache Creation, and Production Runs'
+  - Choosing Representative Training Workloads
+  - Generating Caches with -XX:AOTCacheOutput
+  - Consuming Caches with -XX:AOTCache
+  - Verifying Cache Usage via -Xlog:aot
+  - GC Independence vs. App, JDK, OS, and CPU Coupling
+  - Regenerating Caches After Code, Dependency, or Environment Changes
+  - Measuring Startup, Warmup, Footprint, and Cache-Miss Fallbacks
+- level1: Process Lifecycle
+  level2:
+  - Process Implementing AutoCloseable and Closeable Since Java 26
+  - Spawning Processes with ProcessBuilder and Defining Ownership
+  - try-with-resources for Process Instances and I/O Streams
+  - How Process.close Closes Streams and Waits for Termination
+  - Reading Required Output Before Closing the Process
+  - waitFor, exitValue, and Exit Code Handling
+  - Preventing stdout/stderr Buffer Deadlocks
+  - Timeouts, Interruption, and Termination Policies
+  - Stream-Closing Exceptions and Suppressed Exceptions
+  - Testing Success Paths, Failures, and Resource Cleanup
+- level1: JDBC 4.5
+  level2:
+  - Scope of JDBC 4.5 Updates in Java 26
+  - JDBCType.JSON, JDBCType.DECFLOAT, and Driver Capabilities
+  - Reading and Writing New Types on Supporting Databases
+  - AutoCloseable Support on Array, Blob, Clob, NClob, and SQLXML
+  - close, free, and JDBC Resource Lifecycles
+  - try-with-resources Ordering for Connection, Statement, and ResultSet
+  - Connection.enquoteIdentifier and isSimpleIdentifier
+  - SQL Identifiers vs. PreparedStatement Parameter Values
+  - Default Method Compatibility with Existing Drivers
+  - Testing Drivers, Metadata, Transactions, and Resource Release
+- level1: Time and Identifiers
+  level2:
+  - Instant.plusSaturating and Timestamp Overflow Prevention
+  - Saturation Behavior at Instant.MIN and Instant.MAX
+  - plusSaturating vs. Throwing Arithmetic on Out-of-Range Additions
+  - Duration.MIN, Duration.MAX, and Boundary Values
+  - Computing, Comparing, and Testing Negative Durations
+  - Generating UUIDv7 Values with UUID.ofEpochMillis
+  - Timestamp Component, Uniqueness, and UUIDv7 Use Cases
+  - Limits of Ordering Assumptions and Clock Precision
+  - Comparator.min, max, and Ordering Contracts
+  - Testing Ties, Comparator null Policies, and Domain Rules
+- level1: Unicode and Text Processing
+  level2:
+  - Unicode 17.0 Support in Java 26
+  - Code Points, UTF-16 Code Units, and User-Perceived Characters
+  - Inspecting Character Properties via Character
+  - Normalizing Text with Normalizer
+  - Regular Expressions and Grapheme Clusters
+  - Bidirectional Text Handling with Bidi When Needed
+  - NumberFormat.setStrict and Locale-Aware Negative Sign Parsing
+  - Testing Multilingual Text, Combining Marks, and New Characters
+- level1: HPKE Encryption
+  level2:
+  - HPKE in Java 26 Cipher for Encrypted Data Exchange
+  - Relationship Between KEM, KDF, and AEAD
+  - HPKEParameterSpec and Cipher Suite Selection
+  - Recipient Keys, Encapsulated Material, and Decryption
+  - HPKE Modes and Corresponding Parameters
+  - Context Info and Additional Authenticated Data
+  - Detecting Tampered Ciphertext or Mismatched Parameters
+  - Key Management, Providers, and Interoperability
+  - Testing Round-Trips, Authentication Failures, and Edge Inputs
+- level1: Cryptographic Policies
+  level2:
+  - The jdk.crypto.disabledAlgorithms Property in Java 26
+  - JCA/JCE Service Scope and Provider Effects
+  - Distinguishing General, TLS, and Certificate Algorithm Constraints
+  - JAR Signing with ML-DSA Supported Since Java 26
+  - Signing and Verifying with jarsigner or the JarSigner API
+  - Certificate Chains, Timestamps, and Signer Trust
+  - Handling Passwords Securely with keytool and jarsigner
+  - Testing JAR Verification in Target Deployment Environments
+- level1: Diagnostics and Performance
+  level2:
+  - Establishing Workloads, Baselines, and Reproducible Conditions
+  - MemoryMXBean.getTotalGcCpuTime and GC CPU Accounting
+  - Cumulative CPU Time vs. GC Latency vs. Wall-Clock Time
+  - jcmd, JFR, and Profiling CPU, Allocation, I/O, and Locks
+  - Park Blocker Owner Details in Thread Dumps
+  - Virtual Threads Waiting on Class Initialization and Unmounting in Java 26
+  - Benchmarking G1, AOT, and HTTP/3 Against Distinct Goals
+  - Checking Measurement Variance and Observability Overhead
+  - Limiting Sensitive Data in Logs and Recordings
+- level1: Compilation and Testing
+  level2:
+  - Clean Builds with Pinned JDKs and Dependencies
+  - Explicit Annotation Processor Configuration
+  - Compiling Final Java 26 Examples Separately from Java 27 Previews
+  - Testing API Contracts and Error Conditions
+  - Testing Concurrency, Resource Limits, and Proper Lifecycle Closure
+  - Checking Javadoc, Code Snippets, and Link Validity
+  - OS, CPU, Locale, and Driver Version Test Matrices
+  - Functional, Performance, and Compatibility Acceptance Criteria
+- level1: Upgrading and Deployment
+  level2:
+  - Inventorying Runtimes, Libraries, Plugins, and JVM Flags
+  - Reviewing Compatibility Changes Before Upgrading to Java 26
+  - Detecting Removed APIs and Migrating to Supported Public APIs
+  - Auditing Deep Reflection and Final-Field Mutation Dependencies
+  - Comparing Preview Contracts Before Moving from Java 26 to 27
+  - Never Reusing Preview Class Files Across JDK Versions
+  - Validating JDBC, Network Protocols, and Algorithm Policies
+  - Rebuilding AOT Caches for Target Apps and Environments
+  - Packaging Runtimes, Phased Rollouts, and Post-Deploy Monitoring
+  - Rollback Plans Grounded in Verified Data, Configs, and Versions
+- level1: Integrated Capstone Practice
+  level2:
+  - Calling HTTP/3 Services and Verifying Negotiation and Fallback
+  - Initializing Expensive Components with Java 27 Preview LazyConstant
+  - Running Timed Task Groups with Java 27 Preview Structured Concurrency
+  - Testing Primitive Patterns and Vector API with Java 27 Flags
+  - Exchanging Cryptographic Objects via Java 27 Preview PEM
+  - Managing Process, FileChannel, and JDBC Resource Lifecycles
+  - Generating UUIDv7 IDs and Computing Deadlines with plusSaturating
+  - Detecting Final-Field Mutations and Fixing Designs or Dependencies
+  - Measuring G1 Throughput and Startup with AOT Cache on Java 26
+  - Error, Resource, and Security Test Suites with Acceptance Reporting

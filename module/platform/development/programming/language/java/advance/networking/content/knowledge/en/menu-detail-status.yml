@@ -829,7 +829,7 @@ menu:
     summary: ''
   - slug: buffers-and-channels-010
     title: 'DatagramChannel: gửi/nhận, kết nối UDP và tương tác với ByteBuffer'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -838,7 +838,7 @@ menu:
     summary: ''
   - slug: buffers-and-channels-011
     title: Unix domain socket qua StandardProtocolFamily.UNIX và UnixDomainSocketAddress
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -847,7 +847,7 @@ menu:
     summary: ''
   - slug: buffers-and-channels-012
     title: Đường dẫn socket cục bộ, quyền truy cập và việc dọn tệp sau khi đóng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

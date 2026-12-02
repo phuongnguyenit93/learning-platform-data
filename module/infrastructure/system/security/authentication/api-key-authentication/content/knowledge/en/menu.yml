@@ -1,0 +1,546 @@
+menu:
+- level1: API Key Concepts
+  level2:
+  - What an API Key Is
+  - What API Keys Are Used For
+  - API Keys vs. Passwords
+  - API Keys vs. Sessions
+  - API Keys vs. OAuth Tokens
+  - API Keys vs. mTLS
+  - Which Clients Should Use API Keys
+  - Which Endpoints API Keys Protect
+  - Limitations of API Keys
+  - Never Using API Keys Alone for High-Value Resources
+- level1: Authentication and Authorization
+  level2:
+  - Identifying Clients with API Keys
+  - Is an API Key a User Identity
+  - Authenticating with an API Key
+  - Authorizing Requests After Key Lookup
+  - API Key Scopes
+  - API Key Quotas
+  - API Key Tenants
+  - API Key Owners
+  - Auditing Actors and Keys
+  - Combining API Keys with User Identity
+- level1: API Key Types
+  level2:
+  - Public API Keys
+  - Private API Keys
+  - Publishable Keys
+  - Secret API Keys
+  - Server-to-Server Keys
+  - Partner Keys
+  - Developer Keys
+  - Test Keys
+  - Production Keys
+  - Read-Only Keys
+  - Write Keys
+- level1: Principals and Consumers
+  level2:
+  - API Provider
+  - API Consumer
+  - Application Client
+  - Service Client
+  - Human Developer
+  - Machine Workload
+  - Third-Party Integration
+  - Partner Organization
+  - Key Owner
+  - Key Administrator
+  - Resource Owner
+- level1: Key Lifecycle
+  level2:
+  - Creating Keys
+  - Approving Keys
+  - Issuing Keys
+  - Delivering Keys
+  - Activating Keys
+  - Using Keys
+  - Rotating Keys
+  - Suspending Keys
+  - Revoking Keys
+  - Expiring Keys
+  - Destroying Keys
+  - Auditing the Key Lifecycle
+- level1: Provisioning
+  level2:
+  - Key Requests
+  - Business Justification
+  - Client Registration
+  - Identity Verification
+  - Owner Assignment
+  - Environment Selection
+  - Scope Selection
+  - Quota Selection
+  - Approval Workflow
+  - One-Time Key Reveal
+  - Issuance Metadata
+- level1: Key Generation
+  level2:
+  - Cryptographically Secure Randomness
+  - Key Length
+  - Key Entropy
+  - Unpredictable Keys
+  - Identifying Prefixes
+  - Optional Checksums
+  - Never Using Sequential IDs
+  - Never Embedding User Data
+  - Never Using Default Keys
+  - Validating Keys Before Issuance
+- level1: Format and Identification
+  level2:
+  - Key Prefix
+  - Key Identifier
+  - Secret Portion
+  - Version Identifier
+  - Environment Marker
+  - Tenant Marker
+  - Character Set
+  - Case Sensitivity
+  - Constant-Time Comparison
+  - Keeping PII Out of Keys
+  - Key Fingerprints
+- level1: Key Transport
+  level2:
+  - Mandatory TLS
+  - HTTPS Endpoints
+  - Never Sending Keys in URLs
+  - Never Sending Keys in Query Strings
+  - Sending API Keys in Headers
+  - Sending Keys in Request Bodies When Appropriate
+  - Never Sending Keys via Plaintext Email
+  - Provisioning Over Secure Channels
+  - Never Redisplaying Plaintext Keys
+  - Inspecting Proxies and Gateways
+- level1: Headers and Schemes
+  level2:
+  - The X-API-Key Header
+  - The Authorization Header
+  - Bearer-Like Schemes
+  - Custom Authentication Schemes
+  - Header Canonicalization
+  - Handling Duplicate Headers
+  - Header Whitespace Handling
+  - Header Size Limits
+  - Header Forwarding
+  - Stripping Keys from Downstream Logs
+- level1: Client Storage
+  level2:
+  - Secret Managers for Clients
+  - Server-Side Secret Storage
+  - Never Hardcoding Keys in Source Code
+  - Never Committing Keys to Git
+  - Never Baking Keys into Container Images
+  - Never Storing Keys in URLs
+  - Risks of Environment Variables
+  - File Permissions
+  - In-Memory Key Handling
+  - Never Storing Keys in Browser localStorage
+- level1: Server Storage
+  level2:
+  - Hashing API Keys Whenever Possible
+  - Looking Up Keys by Identifier
+  - Vault Storage
+  - Encrypted Databases
+  - Separating Key Metadata and Secrets
+  - Encryption at Rest
+  - Key Store Access Control
+  - Backing Up the Key Store
+  - Auditing the Key Store
+  - Never Logging Plaintext Keys
+- level1: Scopes
+  level2:
+  - Endpoint-Level Scopes
+  - HTTP Method Scopes
+  - Resource-Level Scopes
+  - Action-Level Scopes
+  - Read-Only Scopes
+  - Write Scopes
+  - Admin Scopes
+  - Tenant-Level Scopes
+  - Environment-Level Scopes
+  - IP-Restricted Scopes
+  - Time-Bound Scopes
+- level1: Quotas and Rate Limits
+  level2:
+  - Per-Key Quotas
+  - Per-Key Rate Limits
+  - Burst Limits
+  - Daily Quotas
+  - Monthly Quotas
+  - 429 Too Many Requests
+  - RateLimit Headers
+  - Quota Resets
+  - Fairness Across Consumers
+  - Usage-Based Billing Attribution
+- level1: Endpoint Enforcement
+  level2:
+  - Requiring Keys on Protected Endpoints
+  - Checking Keys on Every Request
+  - Global Middleware Enforcement
+  - API Gateway Enforcement
+  - Service-Side Enforcement
+  - Defense in Depth
+  - Public Endpoint Exceptions
+  - Health Endpoint Policies
+  - Management Endpoint Policies
+  - Security Beyond Hiding Endpoints
+- level1: Request Validation
+  level2:
+  - Does the Key Exist
+  - Is the Key Active
+  - Does the Key Match the Environment
+  - Does the Key Match the Tenant
+  - Does the Key Have the Required Scope
+  - Is the Key Expired
+  - Is the Key Revoked
+  - Is the Client Suspended
+  - Is the HTTP Method Permitted
+  - Is the Target Resource Permitted
+- level1: Replay Protection and Request Integrity
+  level2:
+  - Bearer Key Replay Risks
+  - Request Timestamps
+  - Nonces
+  - Request IDs
+  - Replay Windows
+  - HMAC Request Signing
+  - Canonical Method
+  - Canonical Path
+  - Canonical Query
+  - Canonical Body
+  - Signature Verification
+- level1: HMAC Signing
+  level2:
+  - Shared Secret Signing
+  - Key Identifier in Headers
+  - Canonical Request Construction
+  - Timestamp Header
+  - Nonce Header
+  - Constant-Time HMAC Comparison
+  - Algorithm Selection
+  - Never Trusting Client-Specified Algorithms
+  - Handling Signature Failures
+  - Key Rotation During Signing
+- level1: TLS
+  level2:
+  - TLS for API Keys
+  - Certificate Validation
+  - Never Disabling Hostname Verification
+  - mTLS for Defense in Depth
+  - TLS Termination at the Gateway
+  - Forwarded Client Identity
+  - End-to-End TLS
+  - TLS Version Policies
+  - Certificate Rotation
+  - Downgrade Prevention Checks
+- level1: Rotation
+  level2:
+  - Scheduled Rotation
+  - Rotation on Suspected Exposure
+  - Dual Active Keys
+  - Grace Periods
+  - Client Migration
+  - Accepting Old and New Keys on the Server
+  - Promoting the New Key
+  - Revoking the Old Key
+  - Testing Rotation
+  - Zero-Downtime Key Rotation
+- level1: Revocation
+  level2:
+  - Revoking Exposed Keys
+  - Revoking Unused Keys
+  - Revoking Client Access
+  - Revoking Keys by Tenant
+  - Immediate Denial
+  - Revocation Lists
+  - Distributed Revocation
+  - Cache Invalidation
+  - Auditing Revocation Actions
+  - Notifying Consumers
+- level1: Expiration
+  level2:
+  - Key Expiration
+  - Key TTL
+  - Environment-Based Expiration
+  - Scope-Based Expiration
+  - Upcoming Expiration Alerts
+  - Renewal Approval
+  - Preventing Infinite Renewals
+  - Expired Key Responses
+  - Auto-Disabling Expired Keys
+  - Cleaning Up Key Metadata
+- level1: Multi-Key Migration
+  level2:
+  - Creating a New Key Before Revocation
+  - Clients Holding Two Keys
+  - Key Versions in Configuration
+  - Canary Clients
+  - Migration Windows
+  - Tracking Old Key Usage
+  - Per-Consumer Cutover
+  - Rolling Back Cutovers
+  - Revoking Old Keys Post-Migration
+  - Reconciling Remaining Active Keys
+- level1: Client SDKs
+  level2:
+  - Accepting API Keys in SDKs
+  - Preventing SDKs from Logging Keys
+  - Sending the Expected Header
+  - Handling 401 Responses in SDKs
+  - Handling 403 Responses in SDKs
+  - Handling 429 Responses in SDKs
+  - Controlled Retries in SDKs
+  - SDK Timeouts
+  - Preventing SDKs from Sending Keys to Wrong Hosts
+  - SDK Key Rotation Configuration
+- level1: Server Validation
+  level2:
+  - Key Lookup
+  - Hash Comparison
+  - Validating Key Metadata
+  - Resolving the Client
+  - Resolving the Owner
+  - Resolving Scopes
+  - Resolving Quotas
+  - Resolving the Tenant
+  - Resolving Policies
+  - Safe Lookup Caching
+- level1: Gateway Integration
+  level2:
+  - API Gateway Authentication
+  - Gateway Key Validation
+  - Gateway Rate Limiting
+  - Gateway Quotas
+  - Gateway Key Mapping
+  - Gateway Log Redaction
+  - Forwarding Client Context from the Gateway
+  - Gateway Key Rotation
+  - Gateway Revocation Propagation
+  - Gateway Fail-Closed Behavior
+- level1: Microservices
+  level2:
+  - API Keys at the Edge Service
+  - Avoiding Unnecessary Key Forwarding
+  - Downstream Service Identity
+  - Exchanging API Keys for Service Tokens
+  - Internal API Policies
+  - Per-Service Key Scoping
+  - Never Sharing One Key Across All Services
+  - Service-to-Service Auditing
+  - Internal Key Rotation
+  - Minimizing Lateral Movement
+- level1: Multi-Tenancy
+  level2:
+  - Tenant-Bound Keys
+  - Tenant Scopes
+  - Cross-Tenant Denial
+  - Tenant Admin Keys
+  - Platform Keys
+  - Tenant Quotas
+  - Tenant Key Rotation
+  - Tenant Offboarding
+  - Tenant Key Auditing
+  - Tenant Isolation Testing
+- level1: Third-Party Integrations
+  level2:
+  - Partner Onboarding
+  - Partner Key Approval
+  - Contract-Bound Scopes
+  - Partner IP Restrictions
+  - Partner Quotas
+  - Partner Rotation Agreements
+  - Partner Breach Contacts
+  - Revoking Partner Keys
+  - Auditing Partner Usage
+  - Partner Offboarding
+- level1: Browser and Mobile
+  level2:
+  - Risks of API Keys in Browsers
+  - Constrained Public Keys
+  - Never Placing Secret Keys in Frontend Code
+  - Mobile App Key Extraction
+  - App Attestation
+  - Backend-for-Frontend Pattern
+  - Short-Lived Tokens Instead of Static Keys
+  - Origin Headers Are Not Authorization
+  - Key Exposure via Source Maps
+  - Never Trusting Keys Embedded in Client Binaries
+- level1: CI/CD
+  level2:
+  - API Keys in Pipelines
+  - Secret Masking
+  - OIDC Instead of Static Keys
+  - Build Key Scopes
+  - Deploy Key Scopes
+  - Environment Protection Rules
+  - Fork Pipeline Leakage
+  - Rotating CI Keys
+  - Auditing Pipeline Key Usage
+  - Never Sharing Keys Across Pipelines
+- level1: Leakage Prevention
+  level2:
+  - Secret Scanning
+  - Scanning Git History
+  - Scanning Build Artifacts
+  - Scanning Container Images
+  - Scanning Logs
+  - Scanning URLs
+  - Scanning Crash Reports
+  - Scanning Support Tickets
+  - Redaction Pipelines
+  - Credential Exposure Alerts
+- level1: Logging
+  level2:
+  - Logging Key Identifiers Without Secrets
+  - Logging Client Identity
+  - Logging Endpoints
+  - Logging Outcomes
+  - Logging Status Codes
+  - Logging Scope Decisions
+  - Logging Quota Rejections
+  - Logging Revoked Key Usage
+  - Correlation IDs
+  - Data Minimization in Logs
+- level1: Monitoring
+  level2:
+  - Key Usage Volume
+  - Key Usage Location
+  - Key Usage Timing
+  - New User Agents
+  - New ASNs or IPs
+  - Scope Violations
+  - Rate Spikes
+  - Repeated 401 Responses
+  - Repeated 403 Responses
+  - Expired Key Attempts
+  - Revoked Key Attempts
+- level1: Abuse Prevention
+  level2:
+  - Credential Stuffing with API Keys
+  - Key Enumeration
+  - Key Brute-Forcing
+  - Replay Attacks
+  - Quota Abuse
+  - Scraping
+  - Resource Farming
+  - Unexpected HTTP Methods
+  - Unexpected Geographies
+  - Client Suspension
+  - Adaptive Rate Limiting
+- level1: Incident Response
+  level2:
+  - Declaring Key Exposure
+  - Identifying Affected Keys
+  - Identifying Affected Consumers
+  - Emergency Key Revocation
+  - Issuing Replacement Keys
+  - Rotating Dependent Secrets
+  - Purging Keys from Logs and Artifacts
+  - Investigating Usage History
+  - Notifying Stakeholders
+  - Post-Incident Reviews
+- level1: Error Handling
+  level2:
+  - 401 Missing Key
+  - 401 Invalid Key
+  - 403 Insufficient Scope
+  - 429 Quota Exceeded
+  - Avoiding Key Existence Enumeration
+  - Hiding Validation Details
+  - Consistent Error Response Bodies
+  - Preventing Infinite 401 Retries
+  - Auditing Auth Errors
+  - Alerting on Anomalous Error Spikes
+- level1: Data Protection
+  level2:
+  - Keeping Keys Out of URLs
+  - Keeping Keys Out of Analytics
+  - Keeping Keys Out of Tracing
+  - Masking Keys in Exceptions
+  - Masking Keys in Support Bundles
+  - Encrypting Keys at Rest
+  - Protecting Backups
+  - Access Control for Key Metadata
+  - Secure Key Deletion
+  - Privacy of Client Metadata
+- level1: Testing
+  level2:
+  - Testing Missing Keys
+  - Testing Malformed Keys
+  - Testing Wrong Keys
+  - Testing Expired Keys
+  - Testing Revoked Keys
+  - Testing Wrong Scopes
+  - Testing Wrong Tenants
+  - Testing Rate Limits
+  - Testing Replay Protection
+  - Testing Rotation
+  - Testing Log Redaction
+  - Testing Gateway Bypass
+- level1: Governance
+  level2:
+  - API Key Policies
+  - Key Ownership Policies
+  - Naming Conventions
+  - Environment Policies
+  - Scope Approvals
+  - Quota Approvals
+  - Rotation SLAs
+  - Revocation SLAs
+  - Exception Processes
+  - Vendor Policies
+  - Evidence Retention
+- level1: Metrics
+  level2:
+  - Active Key Count
+  - Expired Key Count
+  - Revoked Key Count
+  - Key Age
+  - Rotation Compliance
+  - 401 Error Rate
+  - 403 Error Rate
+  - 429 Error Rate
+  - Unknown Key Attempts
+  - Key Leakage Findings
+  - Consumer Migration Progress
+- level1: Architecture Patterns
+  level2:
+  - Gateway-Managed Keys
+  - Service-Managed Keys
+  - Vault-Backed Keys
+  - HMAC-Signed Requests
+  - Short-Lived Exchange Tokens
+  - Keys Plus mTLS
+  - Keys Plus IP Allowlists
+  - Keys Plus Quotas
+  - Keys Plus Tenant Policies
+  - Zero Trust API Access
+- level1: Anti-Patterns
+  level2:
+  - Keys in Query Strings
+  - Hardcoded Keys in Source Code
+  - One Key Across All Environments
+  - One Key Across All Consumers
+  - Keys Without Expiration
+  - No Revocation Mechanism
+  - No Rate Limiting
+  - Trusting Client-Declared Scopes
+  - Logging Plaintext Keys
+  - Using API Keys for User Password Logins
+  - UI-Only Protection
+- level1: Production Checklist
+  level2:
+  - Consumers Defined
+  - Owners Assigned
+  - Scopes Restricted
+  - Quotas Enforced
+  - TLS Enforced
+  - No Keys Passed in URLs
+  - Keys Stored Securely
+  - Logs Redacted of Secrets
+  - Rotation Configured
+  - Emergency Revocation Ready
+  - Leak Scanning Enabled
+  - 401, 403, and 429 Responses Tested

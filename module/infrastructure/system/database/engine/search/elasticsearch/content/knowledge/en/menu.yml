@@ -1,0 +1,455 @@
+menu:
+- level1: Overview
+  level2:
+  - What Elasticsearch is and the search problems it solves
+  - Role of Elasticsearch in the Elastic Stack and application architectures
+  - Full-text search, exact matching, and data analytics
+  - Documents, fields, indexes, shards, replicas, nodes, and clusters
+  - Relationship among Elasticsearch, Apache Lucene, and inverted indexes
+  - Near real-time search and consistency limits to understand
+  - Comparing Elasticsearch with relational databases and other search engines
+  - When to use Elasticsearch and when to keep source data in another system
+  - Roadmap from indexing documents to operating a search system
+- level1: Environment Setup
+  level2:
+  - Choosing self-managed, Elastic Cloud, or Serverless deployments
+  - Comparing versions, licenses, and feature availability
+  - Running a local Docker environment with persistent storage
+  - Setting up a multi-node cluster for distributed experiments
+  - Configuring elasticsearch.yml, environment variables, and the keystore
+  - Connecting over HTTPS with CA certificates and credentials
+  - Using Kibana Dev Tools and curl to send requests
+  - Checking cluster version, health status, and sample datasets
+- level1: REST API
+  level2:
+  - Endpoint structure, HTTP methods, query parameters, and JSON bodies
+  - Conventions for naming indexes, document IDs, and resource paths
+  - Reading success responses, HTTP status codes, and error payloads
+  - Controlling output with pretty, human, and filter_path
+  - Client timeouts, server timeouts, and partial results
+  - NDJSON format in Bulk API and Multi Search API
+  - Distinguishing management APIs, search APIs, and CAT APIs
+  - Organizing repeatable API scripts and cleaning up test data
+- level1: Distributed Architecture
+  level2:
+  - 'Node roles: master-eligible, data, ingest, and coordinating'
+  - Cluster state, master election, and cluster formation conditions
+  - Primary shards and replica shards in data distribution
+  - Document routing using _id, _routing, and shard selection
+  - Write request path from coordinating node to primary and replicas
+  - Two-phase query and fetch in distributed search
+  - Impact of shard counts, replica counts, and data distribution
+  - Boundaries of single-index, multi-index, and cross-cluster queries
+  - Distinguishing fault tolerance, scalability, and search latency
+- level1: Lucene and Storage
+  level2:
+  - Inverted indexes, term dictionaries, posting lists, and token positions
+  - Immutable segments and document lifecycles inside Lucene
+  - Indexing buffers, translogs, and write crash recovery
+  - How refresh, flush, and commit differ
+  - Segment merging, deleted document markers, and disk usage
+  - Doc values, stored fields, and the role of _source
+  - BKD trees for numeric and spatial fields
+  - Filesystem cache, JVM heap, and disk I/O cost
+  - Observing refresh and merge impacts through experiments
+- level1: Indexes and Aliases
+  level2:
+  - Creating indexes with explicit settings and mappings
+  - Configuring number_of_shards, number_of_replicas, and refresh_interval
+  - Distinguishing static settings from dynamic settings
+  - Read aliases, write aliases, is_write_index, and atomic alias swaps
+  - 'Filtered and routed aliases: use cases and limitations'
+  - Component templates, composable index templates, and precedence
+  - Testing template configurations with the simulate API
+  - Closing, opening, and deleting indexes while preventing mistakes
+  - Index naming conventions by domain, environment, and version
+- level1: Basic Mapping
+  level2:
+  - What mapping is and why field types should be defined before ingestion
+  - Dynamic mapping, explicit mapping, and strict mode
+  - 'text vs. keyword types: analyzed tokens vs. exact values'
+  - Numeric types, scaled_float, and choosing precision
+  - date and date_nanos types, time formats, and time zones
+  - boolean, IP, binary, and specialized field types
+  - Multi-fields and the relationship between main and sub-fields
+  - 'Parameters: index, doc_values, store, null_value, and ignore_above'
+  - Distinguishing missing fields, null values, empty arrays, and empty strings
+  - Mapping update limits and when a new index is required
+- level1: Document Modeling
+  level2:
+  - Designing documents around query patterns and update units
+  - 'Value arrays and objects: how Elasticsearch represents nested data'
+  - Nested fields and avoiding cross-object condition matching bugs
+  - Join fields, parent-child relationships, and query cost
+  - Denormalization and trade-offs between reads and updates
+  - Flattened fields and controlling documents with arbitrary keys
+  - Mapping explosion, field limits, and dynamic templates
+  - Multi-tenant modeling with shared versus dedicated indexes
+  - Domain-based routing and data skew risks
+  - Evolving document models while preserving searchability
+- level1: Text Analysis
+  level2:
+  - 'Analyzers: character filters, tokenizers, and token filters'
+  - Index-time analysis versus search-time analysis
+  - Using _analyze to inspect tokens, positions, and offsets
+  - Built-in analyzers and criteria for choosing among them
+  - Building custom analyzers and configuring search_analyzer
+  - Normalizing keyword fields with normalizers
+  - Lowercasing, asciifolding, stop words, and stemming
+  - N-grams, edge n-grams, and index size trade-offs
+  - Synonyms, synonym_graph, and managing synonym sets
+  - Testing analyzer compatibility before changes and reindexing
+- level1: Search Languages
+  level2:
+  - 'Challenges of Vietnamese text: diacritics, word segmentation, and compound words'
+  - Designing diacritic-sensitive and diacritic-insensitive search while preserving raw text
+  - Selecting Vietnamese analyzers or plugins by version and license
+  - ICU analysis for Unicode normalization and multilingual text
+  - Splitting fields by language and assigning matching analyzers
+  - Domain-specific synonyms and the risk of over-expansion
+  - Preserving product codes, email addresses, and identifier strings
+  - Designing tokenization test suites for Vietnamese and mixed-language data
+- level1: Document Operations
+  level2:
+  - 'Index API vs. Create API: creating vs. overwriting by _id'
+  - Retrieving documents with Get API and Multi Get API
+  - Partial updates, doc_as_upsert, and scripted upserts
+  - Full document replacement and handling removed fields
+  - Deleting documents and interpreting not-found responses
+  - _seq_no, _primary_term, and optimistic concurrency control
+  - External versioning when synchronizing from a system of record
+  - Default refresh behavior, refresh=true, and refresh=wait_for
+  - Distinguishing visibility via Get API versus Search API
+  - Handling conflicts, timeouts, and retried requests
+- level1: Bulk Operations
+  level2:
+  - Bulk API with index, create, update, and delete actions
+  - Constructing valid NDJSON and parsing per-item errors
+  - Sizing batches by document count and payload size
+  - Selective retries, exponential backoff, and idempotency
+  - 'Update By Query and Delete By Query: scope, conflicts, and cost'
+  - Reindexing into a new index with updated mappings or analyzers
+  - Reindexing from a remote cluster and secure access requirements
+  - Slicing, throttling, and monitoring asynchronous tasks
+  - Verifying results before switching aliases or deleting old data
+- level1: Exact-Match Queries
+  level2:
+  - Structure of the Search API and Query DSL
+  - Query context, filter context, and impact on _score
+  - Match All, Match None, and exists queries
+  - Term, Terms, and Terms Set queries on unanalyzed values
+  - Numeric and date range queries with date math and time zones
+  - IDs query for looking up known document sets
+  - Prefix, Wildcard, and Regexp queries and term-expansion cost
+  - Fuzzy queries, edit distance, and candidate limits
+  - Checking queries with the Validate API and reference datasets
+- level1: Full-Text Search
+  level2:
+  - Match query, operator, and minimum_should_match
+  - Match Phrase, slop, and word order in sentences
+  - Match Phrase Prefix and search-as-you-type queries
+  - Multi Match with best_fields, most_fields, and cross_fields
+  - Combined Fields and searching across multiple fields
+  - Query String, Simple Query String, and handling user syntax
+  - Choosing query analyzers and detecting token mismatches
+  - Combining Vietnamese text, synonyms, and typo tolerance
+  - Designing multi-field queries for product or article search
+- level1: Compound Queries
+  level2:
+  - Bool query with must, filter, should, and must_not
+  - Nesting Bool queries and interpreting minimum_should_match
+  - Dis Max and tie_breaker for combining multiple scoring clauses
+  - Constant Score and separating filtering from relevance scoring
+  - Nested queries, score_mode, and inner_hits
+  - Has Child, Has Parent, and querying parent-child relationships
+  - Span queries and Intervals queries for positional term relationships
+  - Named queries and identifying which clauses matched
+  - Limiting query complexity and blocking expensive untrusted queries
+- level1: Scoring and Relevance
+  level2:
+  - BM25, term frequency, inverse document frequency, and field-length norm
+  - Field boosts, query boosts, and business relevance criteria
+  - Function Score with weights, field_value_factor, and decay functions
+  - Script Score and controlling scoring computation cost
+  - Rank Feature and static ranking signals
+  - Rescoring a top candidate set and latency trade-offs
+  - Explain API and interpreting why one document ranks higher
+  - Impact of per-shard statistics and dfs_query_then_fetch
+  - Evaluating precision, recall, MRR, and NDCG on labeled queries
+  - Ranking Evaluation API and tuning search quality iteratively
+- level1: Results and Pagination
+  level2:
+  - Reading hits, total, _score, took, and shard failure details
+  - _source filtering, fields, docvalue_fields, and stored_fields
+  - Multi-field sorting, missing values, and deterministic tie-breaking
+  - Highlighting and practical limits when generating snippets
+  - From/size pagination and the cost of deep pagination
+  - Search After with Point In Time for consistent pagination
+  - Scroll for bulk exports and criteria for choosing it
+  - Field collapsing and grouping search hits
+  - Track total hits, timeouts, and controlling response overhead
+  - Multi Search, request cancellation, and partial results handling
+- level1: Basic Aggregations
+  level2:
+  - Aggregation trees, buckets, metrics, and input scope
+  - Min, max, sum, avg, value_count, and stats aggregations
+  - Cardinality, approximate distinct counts, and precision_threshold
+  - Percentiles, percentile_ranks, and interpreting distributions
+  - Terms aggregation, size, shard_size, and count approximation error
+  - Range, date_range, histogram, and date_histogram
+  - Calendar intervals, fixed intervals, time zones, and daylight saving time
+  - Filter, Filters, Global, and Missing aggregations
+  - Sub-aggregations for multi-dimensional analytics
+  - Post Filter and distinguishing hit filters from aggregation filters
+- level1: Advanced Aggregations
+  level2:
+  - Composite aggregation and paginating buckets with after_key
+  - Nested and Reverse Nested aggregations
+  - 'Pipeline aggregations: derivative, cumulative_sum, and moving_fn'
+  - Bucket Script, Bucket Selector, and Bucket Sort
+  - Top Hits and Top Metrics for representative per-group documents
+  - Significant Terms and detecting standout values
+  - Sampler aggregation for bounding analytics cost on large datasets
+  - Bucket limits, memory usage, and circuit breaker errors
+  - Designing faceted filters for search interfaces
+  - Validating aggregation counts against missing or skewed data
+- level1: Geospatial Data
+  level2:
+  - Mapping geo_point and geo_shape fields
+  - Coordinate representations, GeoJSON, and longitude-latitude ordering
+  - Distance and bounding-box spatial queries
+  - 'Spatial relations: intersects, within, contains, and disjoint'
+  - Sorting search results by geographic distance
+  - Geo Distance, Geo Bounds, and Geo Centroid aggregations
+  - Geo Tile Grid, Geo Hash Grid, and map zoom granularity
+  - Validating malformed coordinates and spatial query cost
+- level1: Search Suggestions
+  level2:
+  - Distinguishing autocomplete, spelling correction, and query suggestions
+  - Completion suggester and underlying FST data structures
+  - Context suggester by category and location
+  - Term suggester and Phrase suggester
+  - Search-as-you-type fields and bool_prefix queries
+  - Comparing completion, edge n-grams, and search_as_you_type
+  - Combining weights, business filters, and deduplicating suggestions
+  - Evaluating suggestion latency and quality for Vietnamese queries
+- level1: Vector and Semantic Search
+  level2:
+  - Distinguishing keyword search, vector search, and semantic search
+  - Embeddings, inference models, and vector compatibility
+  - Dense Vector dimensions and similarity metrics
+  - Approximate kNN search with HNSW versus exact search
+  - Tuning k, num_candidates, filters, and recall-latency trade-offs
+  - Sparse Vector, Semantic Text, and version requirements
+  - Document chunking, source storage, and embedding update strategies
+  - Combining keyword and vector search in hybrid queries
+  - Reciprocal Rank Fusion and version or license prerequisites
+  - Evaluating retrieval for RAG and enforcing document permissions before returning hits
+  - Memory footprint, quantization, and benchmarking on real data
+- level1: Scripts and Computed Fields
+  level2:
+  - The Painless language and its execution contexts
+  - Inline scripts, stored scripts, and safe parameter passing
+  - Reading doc values, handling missing values, and types in scripts
+  - Runtime fields and how they differ from indexed fields
+  - Declaring runtime_mappings per search request
+  - Deciding between ingest-time, query-time, and application-side computation
+  - Script compilation cache, execution limits, and security
+  - Testing scripts before using them in updates or scoring
+- level1: Ingest Pipelines
+  level2:
+  - Pipeline structure, processors, and execution order
+  - Set, Rename, Remove, Convert, and Date processors
+  - Grok, Dissect, and Split processors for string parsing
+  - Foreach, Script, and conditional if clauses in processors
+  - Enrich processor for augmenting documents from reference data
+  - On_failure, ignore_failure, and managing failed documents
+  - Default pipelines, final pipelines, and specifying pipelines on write
+  - Simulate API and testing pipelines with sample documents
+  - Pipeline versioning, safe updates, and performance monitoring
+  - Roles of Elastic Agent, Beats, Logstash, and applications during ingestion
+- level1: Data Lifecycle
+  level2:
+  - Data streams, backing indexes, @timestamp, and append-only data
+  - Rollover triggers by size, age, and document count
+  - 'Index Lifecycle Management phases: hot, warm, cold, frozen, and delete'
+  - Data tiers, tier preferences, and placing data by access frequency
+  - Data Stream Lifecycle and applicability across deployment types
+  - Shrink, Split, and Clone APIs and their preconditions
+  - Force merging read-only indexes and risks of misusing it
+  - Retention, downsampling, and time-series data
+  - Searchable snapshots and usage prerequisites
+  - Monitoring, explaining errors, and recovering lifecycle policies
+- level1: Correctness and Consistency
+  level2:
+  - Consistency of writes, _id lookups, and near real-time search
+  - Wait for active shards and write-acknowledgment guarantees
+  - Translog durability, acknowledgments, and data-loss scenarios
+  - Optimistic concurrency control and preventing lost updates
+  - Retrying after timeouts with ambiguous write outcomes
+  - Idempotency of indexing, update, and delete operations
+  - Replica promotion, primary terms, and node failure recovery
+  - Checkpoints, sequence history, and shard synchronization
+  - Lack of multi-document transactions and coordinating with source stores
+- level1: Cluster Administration
+  level2:
+  - Discovery, initial bootstrap, and cluster.initial_master_nodes
+  - Quorum, voting configuration, and safely changing master nodes
+  - Cluster health green, yellow, and red and their operational meaning
+  - Shard allocation, relocation, and rebalancing
+  - Allocation Awareness and placing replicas across failure domains
+  - Disk watermarks, flood-stage blocks, and capacity management
+  - Allocation Explain API and diagnosing unassigned shards
+  - Adding nodes, removing nodes, and maintenance planning
+  - Rolling restarts, full-cluster restarts, and post-restart checks
+  - Separating node roles for ingest, search, and storage workloads
+- level1: Search Optimization
+  level2:
+  - Defining SLOs, p95/p99 latency, and realistic search workloads
+  - Query cache, shard request cache, and filesystem cache
+  - Profile API and reading query component breakdown costs
+  - Optimizing filters, searched field counts, and wildcard queries
+  - Doc values, fielddata, and causes of high heap usage
+  - Bounding deep pagination, bucket counts, and result sizes
+  - Index sorting, routing, and narrowing queried shard sets
+  - Impact of shard fan-out, segment counts, and data skew
+  - Optimizing response payloads, HTTP compression, and transfer time
+  - Re-measuring relevance quality after every performance change
+- level1: Indexing and Capacity Optimization
+  level2:
+  - Measuring ingest throughput, response latency, and rejection rates
+  - Tuning bulk size, writer concurrency, and backpressure handling
+  - Refresh interval, replicas, and initial bulk-load trade-offs
+  - Indexing buffers, merge pressure, and storage I/O speed
+  - Sizing shards properly and avoiding oversharding
+  - Choosing which fields to index, store doc values for, and keep in _source
+  - Estimating index, replica, and snapshot storage growth
+  - JVM heap, garbage collection, and off-heap memory
+  - Thread pools, indexing pressure, and HTTP 429 rejections
+  - Benchmarking with Elasticsearch Rally and capacity planning
+- level1: Security
+  level2:
+  - TLS for HTTP and inter-node cluster communication
+  - Authentication with user accounts, API keys, and service accounts
+  - Roles, privileges, and the principle of least privilege
+  - Cluster-, index-, document-, and field-level authorization
+  - Managing secrets with the keystore and deployment mechanisms
+  - Network restrictions, proxies, and protecting admin endpoints
+  - Validating query inputs and bounding resource-intensive requests
+  - Audit logging and tracing data access
+  - Masking sensitive data, retention, and compliance requirements
+  - Checking security features by version, license, and deployment type
+- level1: Backup and Recovery
+  level2:
+  - How snapshots differ from copying data directories
+  - Registering and verifying snapshot repositories
+  - Taking snapshots, selecting indexes, and tracking status
+  - Snapshot Lifecycle Management and retention policies
+  - Restoring indexes with renamed targets or adjusted settings
+  - Restoring cluster state, feature states, and system components
+  - Snapshot compatibility matrix across Elasticsearch versions
+  - Running restore drills against RPO and RTO targets
+  - Securing repositories, access permissions, and handling failed snapshots
+- level1: High Availability and Cross-Cluster
+  level2:
+  - Designing replica placement across failure domains to avoid single points of failure
+  - Cross-cluster search and remote cluster configuration
+  - Cross-cluster replication with leader and follower indexes
+  - Replication lag, failover switching, and service recovery procedures
+  - Differences between replication and backups
+  - Client-side timeouts, retry budgets, and circuit breakers
+  - Graceful search degradation during cluster incidents
+  - Security, version, and license constraints when linking clusters
+- level1: Observability and Troubleshooting
+  level2:
+  - Cluster Stats, Nodes Stats, Index Stats, and key health metrics
+  - Hot Threads, pending tasks, and running task inspection
+  - Search slow logs, indexing slow logs, and server logs
+  - Monitoring heap, GC, CPU, disk, shards, and latency
+  - Diagnosing mapper_parsing_exception and type mismatches
+  - Diagnosing query_shard_exception and unexpected search results
+  - Handling circuit_breaking_exception, rejected executions, and 429 errors
+  - Resolving read-only indexes, disk watermarks, and unassigned shards
+  - Distinguishing authentication, authorization, TLS, and network errors
+  - Incident runbooks, diagnostic evidence, and actionable alerts
+- level1: Extended Querying and Analytics
+  level2:
+  - Elasticsearch SQL and tabular access to index data
+  - SQL API, cursor pagination, and expressiveness limits
+  - ES|QL, piped processing, and source-filter-aggregate commands
+  - Comparing Query DSL, SQL, and ES|QL by use case
+  - EQL for event sequences and appropriate use cases
+  - Pivot and latest transforms for generating summarized datasets
+  - Continuous transforms, checkpoints, and update latency
+  - Checking version, license, and operational limits of each tool
+- level1: Java API Client
+  level2:
+  - Selecting the Java API Client and checking Elasticsearch compatibility
+  - Configuring transport, HTTPS, CA certs, API keys, and client lifecycle
+  - JSON mapping with Jackson or JSON-B and document POJOs
+  - Fluent builders, typed requests/responses, and compile-time checks
+  - Creating indexes, mappings, and aliases from Java
+  - CRUD operations, optimistic concurrency, and handling ElasticsearchException
+  - Building typed Query DSL and conditional queries
+  - Reading hits, aggregations, highlights, and paginated results
+  - BulkIngester, per-item failures, and backpressure control
+  - Asynchronous APIs, CompletableFuture, and timeout management
+  - Logging, metrics, retries, and closing client resources on shutdown
+- level1: Spring Data Elasticsearch
+  level2:
+  - Role of Spring Data Elasticsearch and its compatibility matrix
+  - Spring Boot configuration, certificates, authentication, and environments
+  - Entity mapping with @Document, @Field, and custom converters
+  - Repositories, derived queries, and query derivation limits
+  - ElasticsearchOperations and NativeQuery for custom queries
+  - SearchHit, SearchPage, aggregations, and result metadata
+  - Managing indexes, mappings, and schema ownership in applications
+  - Integrating optimistic locking and handling update conflicts
+  - ReactiveElasticsearchClient and caveats of reactive streams
+  - Spring integration testing with Elasticsearch via Testcontainers
+- level1: Data Synchronization
+  level2:
+  - Elasticsearch as a read model and the role of the system of record
+  - Dual-write risks between operational databases and Elasticsearch
+  - Transactional outbox, CDC, and update event streams
+  - Designing deterministic document IDs and handling duplicate events
+  - Event ordering, external versioning, and late-arriving updates
+  - Synchronizing deletes, tombstones, and event retention
+  - Initial data backfills alongside live update streams
+  - Reconciling counts, versions, and payloads across both systems
+  - Dead-letter queues, event replay, and sync recovery
+  - Reindexing with aliases and handling writes during cutover
+- level1: Testing
+  level2:
+  - Building representative test fixtures for text, dates, and missing fields
+  - Testing analyzers, normalizers, and synonym sets
+  - Testing CRUD, mappings, ingest pipelines, and optimistic concurrency
+  - Testing queries against expected hit sets and edge cases
+  - Testing relevance ranking with labeled evaluation datasets
+  - Testing approximate aggregations and acceptable error margins
+  - Integration testing with Testcontainers and waiting for search visibility
+  - Load testing, soak testing, and skewed data distributions
+  - Testing node failures, timeouts, retries, and snapshot restores
+  - Setting acceptance criteria for correctness, quality, and performance
+- level1: Upgrades and Migrations
+  level2:
+  - Reviewing release notes, breaking changes, and deprecations
+  - Auditing client, plugin, Kibana, and feature compatibility
+  - Backing up and rehearsing upgrades on representative data
+  - Choosing between rolling upgrades and migrating to a new cluster
+  - Reindexing data incompatible with the target version
+  - Checking API compatibility and planning client transitions
+  - Verifying data integrity, queries, security, and performance post-upgrade
+  - Recovery planning when direct downgrades are unsupported
+  - Migrating self-managed clusters to managed services and assessing limits
+- level1: Capstone Practice
+  level2:
+  - Building Vietnamese product search with filters and aggregations
+  - Building article search with highlighting, suggestions, and stable pagination
+  - Designing log indexing with ingest pipelines and data streams
+  - Syncing PostgreSQL data to Elasticsearch via outbox or CDC
+  - Building hybrid keyword-vector search and evaluating labeled queries
+  - Migrating mappings to a new index using reindex and aliases
+  - Simulating node loss, unassigned shards, and snapshot recovery
+  - Benchmarking search and ingest loads to choose shard counts
+  - Completing a Java/Spring search service with security and observability

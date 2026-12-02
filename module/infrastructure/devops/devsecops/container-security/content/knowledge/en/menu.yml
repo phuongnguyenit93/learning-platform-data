@@ -1,0 +1,348 @@
+menu:
+- level1: Overview
+  level2:
+  - What Containers Are and What Container Security Solves
+  - Distinguishing Images, Containers, Registries, Runtimes, and Orchestrators
+  - How Containers Share the Kernel Compared to Virtual Machines
+  - Lifecycle from Source Code to Running Container
+  - Relationship Among App, Container, Host, and Cluster Security
+  - Responsibilities of Developers, Platform Teams, and Security Teams
+  - Defense in Depth and Least Privilege Principles
+  - Limitations of Scanners and Default Configurations
+  - Learning Roadmap and Linux, Networking, and Docker Prerequisites
+- level1: Threat Model
+  level2:
+  - Identifying Assets to Protect and Sensitive Data
+  - Mapping Data Flows and Trust Boundaries
+  - Identifying Threat Actors and Initial Access Vectors
+  - Attack Surface of Images, Registries, Runtimes, and Hosts
+  - 'Scenarios: Malicious Images and Registry Account Takeover'
+  - 'Scenarios: App Exploitation, Privilege Escalation, and Container Escape'
+  - 'Scenarios: Lateral Movement and Workload Identity Theft'
+  - 'Scenarios: Resource Hijacking, Cryptojacking, and Denial of Service'
+  - Translating Threat Models into Security Requirements and Verification
+- level1: Process Isolation
+  level2:
+  - PID Namespaces and Process Visibility
+  - Mount Namespaces and Limits of Private Filesystems
+  - Network Namespaces and Network Isolation Scope
+  - User Namespaces and UID/GID Mapping
+  - IPC, UTS, and cgroup Namespaces
+  - cgroups for Limiting CPU, Memory, and Process Counts
+  - Risks of Sharing Namespaces with the Host
+  - Shared Kernel and Boundaries of Container Isolation
+  - Inspecting Namespaces and cgroups of a Running Container
+- level1: Linux Privileges
+  level2:
+  - UIDs, GIDs, and File Permissions Inside Containers
+  - Root Inside the Container vs. Root on the Host
+  - Linux Capabilities and Privilege Decomposition
+  - Dropping Default Capabilities and Granting Minimal Privileges
+  - Risks of Privileged Mode
+  - Setuid, Setgid, and Privilege Escalation Paths
+  - No-New-Privileges and Blocking Privilege Escalation
+  - Permissions on Devices, Supplementary Groups, and the Docker Socket
+  - Verifying Process Identity and Effective Capabilities
+- level1: Kernel Policies
+  level2:
+  - System Calls and the Role of seccomp
+  - Reading and Applying seccomp Profiles
+  - Tailoring seccomp Profiles to Observed Application Behavior
+  - AppArmor and Access Control Profiles
+  - SELinux, Security Labels, and Volume Access
+  - Combining seccomp, AppArmor, or SELinux with Capabilities
+  - Diagnosing Policy-Blocked Calls via Kernel Logs
+  - Managing Exceptions When Apps Require Additional Syscalls
+- level1: Host Protection
+  level2:
+  - Selecting Host OSes and Minimizing Unnecessary Services
+  - Patching the Kernel, Container Runtime, and Host Dependencies
+  - Securing the Docker Daemon and Management APIs
+  - Docker Group Membership and Socket Access Risks
+  - Authenticating, Encrypting, and Restricting Remote Daemon Access
+  - Protecting Runtime Configs, Certificates, and Data Directories
+  - Restricting Admin Access, SSH, and Privileged Accounts
+  - Configuring Logging, Time Sync, and Host Integrity Monitoring
+  - Risks of Sharing Hosts Across Different Trust Tiers
+  - Auditing Host Configurations Against Hardening Benchmarks
+- level1: Rootless Containers
+  level2:
+  - Distinguishing Rootless Runtimes from Running Apps as Non-Root Users
+  - System Prerequisites for Rootless Mode and User Namespaces
+  - Subordinate UID/GID Mappings and Host Permissions
+  - Setting Up Rootless Docker or Podman in a Lab
+  - Networking, Port Binding, and Device Limitations in Rootless Mode
+  - Volume Ownership and Data Permissions in Rootless Mode
+  - Resource Limits and Systemd Service Integration
+  - Evaluating Residual Risks Before Choosing Rootless Mode
+- level1: Image Design
+  level2:
+  - Selecting Base Image Sources and Trust Criteria
+  - Distinguishing Mutable Tags from Immutable Content Digests
+  - Support Lifecycles and Base Image Update Strategies
+  - Minimal, Distroless, and Scratch Base Images
+  - Trade-offs Among Image Size, Compatibility, and Operability
+  - Removing Unnecessary Packages, Tools, and Accounts
+  - File Ownership, Working Directories, and Default Users
+  - Image Layers, Build History, and Leftover Artifacts
+  - Multi-Architecture Images and Per-Platform Component Differences
+  - Recording Image Provenance, Owners, and Intended Purpose
+- level1: Secure Dockerfiles
+  level2:
+  - Declaring FROM and Pinning Verifiable Base Inputs
+  - Multi-Stage Builds to Separate Build and Runtime Environments
+  - Using .dockerignore to Constrain the Build Context
+  - Distinguishing COPY and ADD and Risks of Remote URLs
+  - Verifying Downloaded Packages and Files During Builds
+  - Creating Non-Root Users and Applying USER at the Right Stage
+  - Setting File Ownership and Permissions with COPY --chown and --chmod
+  - Managing Package Managers, Caches, and Temp Files Within Layers
+  - ENTRYPOINT, CMD, and Signal Handling in PID 1
+  - Keeping Secrets Out of ARG, ENV, and Build Commands
+  - Reviewing Dockerfiles with Static Analysis and Image Tests
+- level1: Build Security
+  level2:
+  - Trust Boundaries of the Builder and Build Context
+  - BuildKit and Ephemeral Secret Mounts
+  - SSH Agent Forwarding When Fetching Private Dependencies
+  - Builder Privileges and Risks of Docker-in-Docker
+  - Isolating Build Jobs from the Host and Peer Builds
+  - Controlling Network Access and Dependency Sources During Builds
+  - Build Cache Poisoning and External Cache Source Risks
+  - Build Reproducibility and Pinned Inputs
+  - Protecting Intermediate Artifacts and Build Logs
+  - Cleaning Up Builders, Caches, and Credentials Post-Build
+- level1: Secrets Management
+  level2:
+  - Classifying Passwords, Tokens, Keys, and Certificates
+  - Secrets Leaked via Image Layers, Metadata, and History
+  - Secrets Leaked via Environment Variables, CLI Args, and Logs
+  - Injecting Runtime Secrets via Files and Volumes
+  - Scoping Secret Access Per Workload
+  - Integrating External Secret Stores and Short-Lived Identities
+  - Rotating, Revoking, and Replacing Secrets
+  - Detecting Secrets Accidentally Baked into Images
+  - Responding When Images or Containers Already Contain Leaked Secrets
+- level1: Software Inventory (SBOM)
+  level2:
+  - What an SBOM Is and How It Supports Container Security
+  - Inventorying OS Packages and Application Libraries
+  - SPDX and CycloneDX Formats and Interoperability
+  - Generating SBOMs from Images and During Build Stages
+  - Binding SBOMs to the Exact Image Digest and Architecture
+  - Reconciling SBOMs Against Actual Components Inside Images
+  - Limits of SBOMs for Vendored Binaries or Dynamically Loaded Code
+  - Storing, Controlling Access to, and Updating SBOMs per Release
+- level1: Vulnerability Management
+  level2:
+  - Scanning Scope for OS Packages and Application Dependencies
+  - Scanning Images with Trivy or Grype
+  - Vulnerability Databases and Freshness Impact
+  - CVE Identifiers, Severity Ratings, and CVSS Scores
+  - Assessing Exploitability in Context of Config and Environment
+  - Prioritizing Remediation by Exposure, Impact, and Active Exploitation
+  - Backported Patches and Differences Across Distro Advisories
+  - Analyzing False Positives, Duplicates, and False Negatives
+  - VEX Statements and Documenting Vulnerability Impact Status
+  - Setting Remediation SLAs, Owners, and Time-Bound Exceptions
+  - Handling Unpatched Vulnerabilities and Compensating Controls
+  - Re-Scanning Stored Images When New CVEs Are Disclosed
+- level1: Registry Security
+  level2:
+  - Registry Architecture and Trust Boundaries on Push and Pull
+  - TLS, Certificate Verification, and Risks of Insecure Registries
+  - Least-Privilege Repository Access Control
+  - Automation Accounts, Short-Lived Tokens, and Credential Lifecycles
+  - Separating Development, Staging, and Production Repositories
+  - Immutable Tags and Preventing Tag Overwrites
+  - Quarantine-and-Promote Workflows for Approved Images
+  - Controlling External Images via Mirrors or Pull-Through Caches
+  - Retention Policies, Deletion, and Garbage Collection
+  - Access Logs, Anomaly Detection, and Registry Recovery
+- level1: Image Signing and Verification
+  level2:
+  - Distinguishing Digests, Digital Signatures, and Publisher Trust
+  - Signing Images with Cosign and Binding Signatures to Digests
+  - Managing Signing Keys, Access Controls, and Key Protection
+  - Keyless Signing with Sigstore
+  - Verifying Signer Identities and Identity Providers
+  - Attestations and Build Provenance Evidence
+  - Inspecting Provenance to Verify Source, Builder, and Inputs
+  - Attaching SBOMs and Scan Attestations to Signed Images
+  - Handling Compromised Keys, Untrusted Identities, and Revoked Images
+  - Limits of Signatures When Images Have Unsafe Configs or Content
+- level1: Runtime Configuration
+  level2:
+  - Running with Explicit UID/GID and Verifying Effective Permissions
+  - Read-Only Root Filesystems and Necessary Writable Mounts
+  - Dropping Capabilities and Disabling Privilege Escalation
+  - Applying seccomp Profiles and Mandatory Access Controls
+  - Limiting CPU, Memory, PIDs, and Disk I/O
+  - Risks of Host Network, Host PID, and Host IPC
+  - Restricting Device Access and Mount Operations
+  - Avoiding Mounting the Docker Socket and Sensitive Host Paths
+  - Controlling exec, attach, debug, and Admin Access
+  - Healthchecks, Process Lifecycles, and Behavior on Limit Exhaustion
+  - Auditing Docker Compose Configs Before Deployment
+  - Verifying Desired Configuration Against Running Containers
+- level1: Container Networking
+  level2:
+  - Bridge, Host, and Overlay Networks and Attack Surface Impact
+  - Application Ports, EXPOSE, and Published Host Ports
+  - Binding Listen Addresses and Limiting External Exposure
+  - Network Segmentation Across Container Groups
+  - Controlling Ingress and Egress Traffic
+  - Protecting DNS and Name Resolution Inside Containers
+  - Encrypting and Authenticating Service-to-Service Traffic
+  - SSRF Risks and Accessing Cloud Instance Metadata Services
+  - Restricting Access to Internal Services and Host Admin Ports
+  - Verifying Allowed Connections and Mandatory Blocked Paths
+- level1: Secure Storage
+  level2:
+  - Distinguishing Writable Layers, Volumes, Bind Mounts, and tmpfs
+  - Ownership and Permissions of Data Mounted into Containers
+  - Bind Mounts and Risks of Modifying Host Filesystems
+  - Read-Only Mounts and Scoping Shared Directories
+  - Sensitive Files, Symbolic Links, and Untrusted Paths
+  - Encrypting Stored Data and Key Management
+  - Disk Quotas, Ephemeral Storage, and Disk-Full Risks
+  - Backups, Restores, and Access Control on Volume Copies
+  - Data Remnants After Containers or Volumes Are Deleted
+- level1: Kubernetes Boundaries
+  level2:
+  - Security Roles of API Server, kubelet, Container Runtime, and Nodes
+  - Boundaries Among Containers, Pods, Namespaces, and Clusters
+  - Kubernetes Namespaces and Multi-Team Isolation Limits
+  - Choosing Node Pools Based on Workload Trust Levels
+  - CRI, containerd, CRI-O, and Operational Responsibilities
+  - kubelet Access, Admin Endpoints, and Node Credentials
+  - Risks of Static Pods, DaemonSets, and Privileged System Components
+  - Protecting Cluster Configuration Data and Secrets
+  - Shared Security Responsibility in Managed Kubernetes
+  - Separating Container Security Scope from Infrastructure Security
+- level1: Workload Identity
+  level2:
+  - Distinguishing User, Node, and Workload Identities
+  - ServiceAccounts and Tokens Mounted into Pods
+  - Disabling Automatic Token Mounting When Not Needed
+  - Projected Tokens, Audiences, and Expiration Lifetimes
+  - RBAC for Read, Write, and Create Resource Permissions
+  - exec, attach, logs, and Sensitive Data Access Privileges
+  - Privilege Escalation via Pod Creation or Workload Modification
+  - Workload Identity Federation for Accessing Cloud Services
+  - Minimizing Privileges on Registry Credentials and imagePullSecrets
+  - Auditing Effective Permissions and Detecting Over-Privileged Accounts
+- level1: Pod Hardening
+  level2:
+  - SecurityContext at Pod and Container Levels
+  - runAsNonRoot, runAsUser, and runAsGroup
+  - allowPrivilegeEscalation and Container Capabilities
+  - readOnlyRootFilesystem and Ephemeral Volumes for Temp Directories
+  - seccompProfile and AppArmor or SELinux Integration
+  - fsGroup, Volume Permissions, and Shared Data Impact
+  - Risks of privileged, Host Namespaces, and hostPath
+  - Init Containers, Sidecars, and Ephemeral Containers
+  - Requests, Limits, ResourceQuotas, and LimitRanges
+  - NetworkPolicy and CNI Support Requirements
+  - Default-Deny Network Policies and DNS Allowlist Exceptions
+  - Reviewing Complete Pod Templates Before Deployment
+- level1: Admission Control
+  level2:
+  - 'Pod Security Standards: Privileged, Baseline, and Restricted'
+  - Pod Security Admission with enforce, audit, and warn Modes
+  - Admission Controllers and Their Position in Resource Creation
+  - Policies Restricting Allowed Images, Registries, and Digests
+  - Policies Enforcing Signature Verification and Provenance
+  - Blocking Privileged Settings and Unapproved Mounts
+  - Authoring Policies with Kyverno or OPA Gatekeeper
+  - Running Audit/Warn Mode Before Enforcing Policies
+  - Testing Policies with Compliant and Violating Fixtures
+  - Exceptions, Exemptions, and Handling Admission Outages
+- level1: Advanced Isolation
+  level2:
+  - When Default Container Isolation Fails the Threat Model
+  - Sandbox Runtimes and the gVisor Isolation Model
+  - MicroVMs and the Kata Containers Isolation Model
+  - RuntimeClass and Selecting Runtimes per Workload
+  - Dedicated Nodes, Taints, Tolerations, and Scheduling Limits
+  - Trade-offs Among Isolation, Performance, and Compatibility
+  - Verifying Syscalls, Devices, and Observability Inside Sandboxes
+  - Criteria for Choosing Containers, MicroVMs, VMs, or Dedicated Hosts
+- level1: Specialized Environments
+  level2:
+  - Docker Desktop and Boundaries Between Host and Linux VM
+  - Sharing Local Folders, Sockets, and Credentials from Dev Workstations
+  - Windows Containers and Differences from Linux Containers
+  - Process Isolation vs. Hyper-V Isolation on Windows
+  - Serverless Container Services and User Responsibilities
+  - 'Air-Gapped Environments: Transferring Images and Attestations'
+  - GPU Workloads, Accelerators, and Elevated Privilege Needs
+  - Multi-OS Images and Per-OS Policy Validation
+- level1: Runtime Monitoring
+  level2:
+  - Distinguishing App Logs, Runtime Logs, Host Logs, and K8s Audit Logs
+  - Capturing Process Execution, File, Network, and Privilege Events
+  - Role of eBPF in Observing Container Behavior
+  - Detecting Anomalous Behavior with Falco
+  - Detecting Unexpected Shells and Tools Downloaded Into Containers
+  - Detecting Access to Secrets, Docker Sockets, and Sensitive Paths
+  - Detecting Suspicious Connections, Lateral Movement, and Cryptomining
+  - Correlating Events with Pods, Image Digests, and Owners
+  - Tuning Alerts, Reducing Noise, and Protecting Telemetry Logs
+  - Verifying Detection Coverage and Runtime Monitoring Overhead
+- level1: Incident Response
+  level2:
+  - Indicators of Container Compromise and Response Triggers
+  - Preparing Permissions, Toolkits, and Investigation Runbooks
+  - Isolating Workloads and Network Traffic by Incident Severity
+  - Collecting Processes, Connections, File Changes, and Metadata
+  - Preserving Evidence Before Stopping or Deleting Containers
+  - Tracing Image Digests, Provenance, and Deployment History
+  - Assessing Lateral Spread to Nodes and Peer Workloads
+  - Revoking Tokens, Rotating Secrets, and Blocking Affected Images
+  - Replacing Workloads or Nodes from Verified Clean Sources
+  - Root Cause Analysis, Service Recovery, and Updating Defenses
+- level1: Patching and Remediation
+  level2:
+  - Rebuilding Images to Deliver Patches to Runtime Environments
+  - Tracking Base Images and Vendor Security Advisories
+  - Testing Impact of OS Package and Library Upgrades
+  - Promoting the Exact Same Image Digest Across Environments
+  - Canary, Rolling Updates, and Post-Deployment Verification
+  - Rollbacks and Risks of Reverting to Vulnerable Images
+  - Detecting Configuration Drift or In-Container Modifications
+  - Retiring End-of-Life Images and Managing Emergency Exceptions
+- level1: Security Verification
+  level2:
+  - Designing Isolated Labs and Test Fixtures
+  - Auditing Configurations Against Platform CIS Benchmarks
+  - Automated Checks for Users, Permissions, Mounts, and Namespaces
+  - Testing seccomp, Capabilities, and Write Permissions
+  - Testing Resource Limits and Noisy-Neighbor Impact
+  - Testing Network Segmentation and Traffic Blocking Policies
+  - Testing Admission Controls with Unsigned or Non-Compliant Images
+  - Simulating Dangerous Behavior to Validate Runtime Alerts
+  - Assessing Vulnerabilities in Realistic Deployment Context
+  - Archiving Evidence, Reproducing Findings, and Regression Testing
+- level1: Security Governance
+  level2:
+  - Establishing Minimum Baselines by Container Type and Environment
+  - Assigning Owners for Images, Workloads, and Security Controls
+  - Risk-Tiering Requirements Based on Trust Boundaries
+  - Exception Processes with Justification, Expiry, and Compensating Controls
+  - Metrics on Images, Patching, Privileges, and Remediation Time
+  - Versioning Policies Alongside Audit Evidence
+  - Evaluating Image Publishers, Runtimes, and Container Platforms
+  - Periodically Reviewing Threat Models and Hardening Standards
+- level1: Capstone Practice
+  level2:
+  - Hardening an Application Image from a High-Risk Dockerfile
+  - Removing Secrets from Builds and Injecting Access at Runtime
+  - Generating SBOMs, Scanning Images, and Building a Remediation Plan
+  - Signing Images and Verifying Identity and Build Provenance
+  - Configuring a Private Registry with Least-Privilege Access
+  - Running Applications Rootless and Evaluating Constraints
+  - Deploying Pods Under Restricted PSS with Network Policies
+  - Blocking Unsigned and Non-Compliant Configs via Admission Policy
+  - Detecting, Isolating, and Investigating an Anomalous Container
+  - Completing a Security Dossier from Threat Model to Verification Evidence

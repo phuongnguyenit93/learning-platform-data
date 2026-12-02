@@ -1,0 +1,482 @@
+menu:
+- level1: Diagnostic Mindset
+  level2:
+  - What Troubleshooting Is and Goals of OS Diagnostics
+  - Distinguishing Symptoms, Proximate Causes, and Root Causes
+  - Distinguishing Functional Errors, Performance Degradation, and Resource Exhaustion
+  - How Applications, Runtimes, the OS, and Hardware Interact
+  - 'Scoping Issues: Single User, Process, Host, or System-Wide'
+  - Observing Data Before Changing Configuration or Restarting
+  - Forming Testable Hypotheses Instead of Guessing
+  - Correlation Does Not Imply Causation
+  - Distinguishing Legitimate High Load from Abnormal Behavior
+  - Terminology, Foundations, and Diagnostic Learning Path
+- level1: Incident Troubleshooting Process
+  level2:
+  - Describing Impact, Start Time, and Triggering Conditions
+  - Assessing Severity and Prioritizing Service Restoration
+  - Gathering Environment Context and Recent Changes
+  - Reproducing the Issue and Recording Minimal Steps
+  - Building a Timeline from Multi-Source Evidence
+  - Isolating Layer by Layer to Narrow the Search Space
+  - Comparing Against a Known-Good Baseline or Healthy Host
+  - Changing One Variable at a Time and Keeping Comparability
+  - Distinguishing Temporary Mitigation from Root-Cause Fix
+  - Capturing Volatile Evidence Before Intervention
+  - Knowing When to Stop Investigating and Escalate
+  - Verifying Service Recovery from the User Perspective
+- level1: System Mapping
+  level2:
+  - Identifying OS, Kernel, CPU Architecture, and Runtime Environment
+  - Distinguishing Bare Metal, VMs, WSL, and Containers
+  - Identifying PID, Owner User, and Owning Service
+  - Tracing a Request to Processes, Files, Sockets, and Devices
+  - Mapping Dependencies to DNS, Network, Storage, and External Services
+  - Distinguishing Logical CPUs, Allocated Memory, and Available Resources
+  - Filesystems, Mount Points, and Underlying Storage Devices
+  - IP Addresses, Interfaces, Routes, and Network Namespaces
+  - Resource Limits by Process, Login Session, and Resource Group
+  - Observability Permissions and Data Hidden Without Privileges
+  - Selecting the Right Measurement Point for the Symptom
+- level1: Linux Diagnostic Tools
+  level2:
+  - uname, Distribution Info, and Environment Identification
+  - ps, top, htop, and Observing Processes Over Time
+  - uptime, Load Average, and CPU Inference Limits
+  - vmstat and Relationships Between CPU, Memory, and I/O
+  - free and Interpreting Available Memory
+  - pidstat, mpstat, and Per-Process or Per-CPU Analysis
+  - iostat and Storage Device Metrics
+  - df, du, and Auditing Filesystem Space Usage
+  - ss, ip, and Network State Inspection
+  - lsof and Open Process Resources
+  - journalctl, dmesg, and System Logs
+  - /proc, /sys, and Kernel-Exposed Telemetry
+  - Choosing Sampling Intervals and Avoiding Point-in-Time Misreads
+- level1: Windows Diagnostic Tools
+  level2:
+  - Task Manager and Spotting Abnormal Processes or Resource Usage
+  - Resource Monitor for Correlating CPU, Memory, Disk, and Network
+  - Performance Monitor and Time-Series Performance Counters
+  - Event Viewer and Windows Event Logs
+  - PowerShell Get-Process, Get-Service, and Get-WinEvent
+  - Get-Counter and Collecting Comparable Metrics
+  - 'Process Explorer: Process Trees, Handles, and DLLs'
+  - 'Process Monitor: Tracing File, Registry, and Process Activity'
+  - TCPView, Get-NetTCPConnection, and Network Sockets
+  - Reliability Monitor and Error or Update History
+  - Built-in Tools vs Additional Sysinternals Utilities
+  - Access Rights, Process Architecture, and Observation Limits
+- level1: macOS Diagnostic Tools
+  level2:
+  - 'Activity Monitor: Reading CPU, Memory, Energy, Disk, and Network'
+  - Memory Pressure vs Free Memory Metrics
+  - ps, top, lsof, and Process Inspection
+  - vm_stat and Virtual Memory Statistics
+  - Console, log show, and log stream
+  - launchctl and launchd Service Status
+  - sample, spindump, and Unresponsive Processes
+  - fs_usage and Tracing Filesystem Operations
+  - macOS Network Tools and Behavioral Differences from Linux
+  - Privacy Controls, Admin Privileges, and Diagnostic Access Limits
+- level1: Logs and Evidence
+  level2:
+  - Distinguishing Application, Runtime, Service, and Kernel Logs
+  - Filtering by Time Window and Context Instead of Grepping ERROR
+  - Aligning Timestamps, Time Zones, and Time Formats
+  - Correlating PIDs, Service Names, Request IDs, and Boot Sessions
+  - Reading Event Sequences Before and After an Error
+  - Distinguishing Primary Errors from Cascading Failures
+  - Rotated, Overwritten, Buffered, or Missing Logs
+  - Log Rate Limiting and Its Impact on Evidence
+  - Capturing Process, Socket, and Resource Snapshots Together
+  - Protecting Credentials and PII in Diagnostic Bundles
+  - Recording Exact Commands, Tool Versions, and Collection Conditions
+  - Preserving Evidence for Independent Verification
+- level1: CPU and Load
+  level2:
+  - CPU Utilization, Load Average, Run Queues, and Latency
+  - User Time, System Time, Idle, and I/O Wait
+  - Distinguishing System-Wide Busyness from Single-Core Saturation
+  - High User-CPU Processes vs High Kernel-Time Processes
+  - Busy Spinning Threads, Tight Loops, and Valid Compute
+  - Context Switches, Scheduler Overhead, and Thread Contention
+  - CPU Steal in Virtual Machines and Interpretation Limits
+  - CPU Throttling from Quotas or Hardware Thermal/Power Limits
+  - CPU Affinity, Available Cores, and Configuration Impact
+  - Interrupts, softirqs, and Network or Device Load
+  - CPU Metric Discrepancies Across Tools and Environments
+  - Capturing Stack Samples Before Concluding More CPU Is Needed
+- level1: Processes and Threads
+  level2:
+  - Detecting Hung, Exited, Restarted, or Replaced Processes
+  - Process Trees, Parent Processes, and Child Processes
+  - Running, Sleeping, Uninterruptible I/O, and Stopped States by OS
+  - Zombie and Orphan Processes and Reaping Responsibility
+  - Distinguishing a Live Process from a Healthy Service
+  - Lock Waits, Deadlocks, and Thread Starvation
+  - Unbounded Thread Growth and Thread Creation Limits
+  - Stack Sampling and Identifying Bottleneck Threads
+  - Signals, Exit Codes, and Process Termination Causes
+  - Processes Ignoring Stop Signals or Stuck in Kernel Calls
+  - Process Ownership and Differences Between Execution Accounts
+  - Checking for Leftover Child Processes After Service Stop
+- level1: Memory
+  level2:
+  - Physical Memory, Virtual Memory, and Committed Memory
+  - Distinguishing Used, Free, Available, and Cached Memory
+  - RSS, VSS, PSS, and Why Process Memory Cannot Be Simply Summed
+  - Working Set, Private Bytes, and Commit Charge on Windows
+  - Minor vs Major Page Faults and Latency Impact
+  - Swap, Paging, and Thrashing
+  - Memory Pressure vs True Memory Exhaustion
+  - Memory Leaks vs Cache Growth or Legitimate Load
+  - Memory Fragmentation and Allocation Failures
+  - The OOM Killer, cgroup Limits, and Terminated Processes
+  - Kernel Memory, Slab Cache, and Non-Heap Allocations
+  - Tracking Memory Trends Before, During, and After Load Cycles
+  - Choosing Between Load Reduction, Leak Fixes, or Limit Tuning
+- level1: Storage I/O
+  level2:
+  - Logical Application Reads/Writes vs Physical Device I/O
+  - IOPS, Throughput, Latency, and Queue Depth
+  - Synchronous vs Asynchronous I/O and Durability Waits
+  - Random Reads/Writes vs Sequential Access
+  - Identifying Processes Generating I/O Load
+  - Distinguishing Queue Buildup from Slow Underlying Storage
+  - Limits of Interpreting Disk Utilization or iowait Alone
+  - Page Cache, Writeback, and Burst Write Latency
+  - fsync, Flush Calls, and Durability Guarantees
+  - Latency from Remote Storage or Virtualization Layers
+  - Device Errors, Timeouts, and Retries in Kernel Logs
+  - Correlating Application, Filesystem, and Block Device Metrics
+- level1: Disk Space and Filesystems
+  level2:
+  - Full Filesystem Space vs Inode Exhaustion
+  - When df Disagrees with du and How to Reconcile Them
+  - Deleted Files Still Held Open by Processes
+  - Unexpected Growth of Logs, Temp Files, Caches, and Dumps
+  - Sparse Files, Hard Links, and Actual Disk Usage
+  - Quotas, Reserved Space, and Per-User Limits
+  - Wrong Mount Points and Writing to the Underlying Filesystem
+  - Read-Only Filesystems and Why Remounts Happen
+  - Metadata Errors, Corruption, and Risks of Continued Writes
+  - Snapshots, Volumes, and Storage Layers Skewing Space Metrics
+  - Checking Paths, Symlinks, and Case Sensitivity
+  - Cleaning Data Safely by Ownership and Verifying Reclaimed Space
+- level1: Permissions and Policies
+  level2:
+  - Permission Denied vs File Not Found
+  - Ownership, Groups, and Permissions Along Every Path Component
+  - Read, Write, Execute, and Directory Traversal Permissions
+  - ACLs and Effective Permissions on Linux and Windows
+  - UID, GID, Service Accounts, and Effective Process Identity
+  - UAC, Access Tokens, and Privilege Levels on Windows
+  - SELinux, AppArmor, and Policy Denial Logs
+  - Antivirus or Endpoint Security Blocking Files and Processes
+  - Service Privileges vs Interactive Login Sessions
+  - Access to Credentials, Secrets, and Certificates
+  - Read-Only Filesystems or Containers vs Missing Permissions
+  - Applying Least-Privilege Fixes Instead of Over-Permissive Workarounds
+- level1: Network Connectivity
+  level2:
+  - Isolating Network Issues Hop by Hop from Source to Target
+  - Interfaces, IP Addresses, Subnets, and Default Gateways
+  - Selected Routes and Asymmetric Routing Paths
+  - What Successful or Failed Pings Actually Prove
+  - Packet Loss, Latency, Jitter, and Retransmissions
+  - OS Firewall Rules vs External Network Policies
+  - VPNs, Multiple Interfaces, and Route Metrics
+  - MTU, Path MTU Discovery, and Failures on Large Payloads
+  - NAT, Connection Tracking, and State Table Limits
+  - Proxy Settings in the Environment vs Application
+  - Distinguishing Saturated Bandwidth from High-Latency Links
+  - Comparing Results Between Affected and Healthy Hosts
+- level1: Name Resolution
+  level2:
+  - DNS Resolution vs Direct IP Reachability
+  - dig, nslookup, and Platform-Specific Resolution Tools
+  - OS System Resolvers vs Direct DNS Query Tools
+  - hosts File, Search Domains, and Resolution Order
+  - DNS Caching, TTLs, and Stale Records
+  - NXDOMAIN, Timeouts, and Upstream Resolver Failures
+  - A vs AAAA Records and IPv4/IPv6 Selection
+  - Split DNS, VPNs, and Internal Hostnames
+  - Containers or VMs Using Different Resolvers Than the Host
+  - Runtime DNS Behavior and Application-Level Caching
+  - Names Resolving to Wrong or Unready Targets
+- level1: Ports and Sockets
+  level2:
+  - Listening Ports, Bind Addresses, and Owning Processes
+  - ss, netstat, lsof, and Get-NetTCPConnection by Platform
+  - Connection Refused vs Connection Timeout
+  - Connected Sockets Receiving No Data
+  - SYN, ESTABLISHED, TIME_WAIT, and CLOSE_WAIT States
+  - Distinguishing Healthy Connections from Leaked Sockets
+  - Listen Backlog Limits and Slow Accept Loops
+  - Ephemeral Port Exhaustion from Short-Lived Connections
+  - File Descriptor Limits Affecting Socket Creation
+  - Connectionless UDP and Challenges Verifying Reachability
+  - Inspecting Both Endpoints Before Blaming the Network
+  - Port Reuse and Bind Conflicts Between Instances
+- level1: TLS and Access Paths
+  level2:
+  - Isolating TCP Success Followed by TLS Handshake Failure
+  - Expired, Not-Yet-Valid, or Hostname-Mismatched Certificates
+  - Certificate Trust Chains and OS vs Runtime Trust Stores
+  - System Clock Skew Affecting Certificate Validation
+  - SNI, Target Hostnames, and Direct IP Connection Tests
+  - Incompatible TLS Protocol Versions or Cipher Suites
+  - mTLS and Client Certificate Authentication Failures
+  - Reverse Proxies, Load Balancers, and TLS Termination Points
+  - HTTP-Level Errors vs OS-Level Connection Failures
+  - Tracing Timeouts, Redirects, and Headers Across Tiers
+  - Capturing Handshake Evidence Without Exposing Keys or Credentials
+- level1: System Services
+  level2:
+  - Process Works Manually but Fails as a System Service
+  - systemctl status, journalctl, and systemd Service Lifecycle
+  - Windows Services, Service Control Manager, and Service Error Codes
+  - launchd and Background Services on macOS
+  - Service Working Directory, Account, and Environment Variables
+  - Service Dependencies and Startup Ordering
+  - Readiness, Startup Timeouts, and Slow-Starting Services
+  - Restart Policies and Crash-Restart Loops
+  - Service-Specific Resource Limits
+  - Config Files, Read Permissions, and Executable Paths
+  - Child Processes Surviving After Service Stop
+  - Verifying Service State After a System Reboot
+- level1: Boot and Kernel
+  level2:
+  - Isolating Failures Before vs After OS Boot
+  - Firmware, Bootloaders, and Boot Device Selection
+  - Root Filesystem Mount Failures and Storage Dependencies
+  - Drivers, Kernel Modules, and Unrecognized Devices
+  - Inspecting Current and Previous Boot Logs
+  - Kernel Panics, Windows Stop Errors, and Crash Telemetry
+  - Slow Boot Caused by Services, Timeouts, or Devices
+  - Recovery Mode, Safe Mode, and When to Use Each
+  - Boot Configuration Changes After Updates
+  - Distinguishing Power Loss, Hard Resets, and Planned Shutdowns
+  - Capturing Evidence Before Modifying Boot Configuration
+- level1: Shell and Environment
+  level2:
+  - Command Not Found and Executable Lookup Order in PATH
+  - Same Command Name Resolving to Different Versions or Paths
+  - Environment Variables Across Users, Shells, Services, and Containers
+  - Working Directories and Relative Paths
+  - Quoting, Escaping, and Unexpected Shell Argument Expansion
+  - Execute Bits, Shebangs, and Missing Interpreters
+  - Line Endings, Encoding, and Invisible Characters in Scripts
+  - PowerShell Execution Policy vs File Access Permissions
+  - Locale, Time Zone, and Environment-Dependent Formatting
+  - Exit Codes, Standard Output, and Standard Error
+  - Pipelines Masking Errors or Altering Data Streams
+  - Reproducing Commands in a Minimal Environment and Diffing Variables
+- level1: Libraries and Configuration
+  level2:
+  - Executable Exists but Fails Due to Missing Dependencies
+  - Shared Libraries, DLLs, and Library Search Paths
+  - Mismatched CPU Architecture or Executable Format
+  - Library Version and ABI Conflicts
+  - Loaded Library Differing from the Expected Binary
+  - Config Files Ignored or Overridden by Higher-Precedence Sources
+  - Per-User Configuration vs System-Wide Configuration
+  - Registry, Config Files, and Environment Sources by Platform
+  - Stale Configuration Due to Caching or Missing Restart
+  - Comparing Effective Runtime Config Against Files on Disk
+  - Fixing Targeted Dependencies vs Rebuilding the Whole Environment
+- level1: Resource Limits
+  level2:
+  - Soft Limits, Hard Limits, and Scope of Enforcement
+  - ulimit, limits.conf, and Effective Limits of the Target Session
+  - File Descriptors, Handles, and OS Object Limits
+  - Process/Thread Limits and Fork or Thread Creation Failures
+  - Address Space, Stack Limits, and Allocation Failures
+  - cgroups, systemd Resource Controls, and Container Quotas
+  - Windows Job Objects and Process Group Limits
+  - Storage Quotas, Inode Limits, and Per-User Caps
+  - Locked Memory and Kernel Resource Limits for Applications
+  - Where Raising a Limit Might Shift the Bottleneck
+  - Checking for Resource Leaks Before Raising Limits
+  - Verifying Updated Limits Took Effect on the Target Process
+- level1: Time and Scheduled Tasks
+  level2:
+  - System Clocks, Time Zones, and Log Timestamps
+  - Time Synchronization and Clock Drift
+  - Wall Clock vs Monotonic Clocks for Latency Measurement
+  - Daylight Saving Time Causing Duplicate or Skipped Runs
+  - cron, systemd Timers, and Windows Task Scheduler
+  - Scheduled Task Environments Differing from Interactive Shells
+  - Task Logon Rights, Credentials, and Working Paths
+  - Overlapping Runs, Lockfiles, and Long-Running Jobs
+  - Sleep, Reboots, and Missed Scheduled Executions
+  - Business Timeouts and Certificate Errors from Clock Skew
+  - Correlating Incident Timestamps Across Multiple Hosts
+- level1: Mounts and Network Storage
+  level2:
+  - Mount Point Exists Before Backing Storage Is Ready
+  - Devices, Volumes, and Filesystems Mounted at Wrong Paths
+  - NFS, SMB, and Remote Access Permissions
+  - Credentials, Identity Mapping, and Effective Access
+  - Network Latency Manifesting as Process I/O Waits
+  - Stale Handles, Dropped Links, and Hung Mounts
+  - Cross-Host File Locking Issues
+  - Written Files Not Visible Due to Caching or Share Semantics
+  - Mapped Drives in User Sessions vs Windows Services
+  - Mount Namespaces and Paths Visible Inside Containers
+  - Recovering Storage Connections While Preserving Data Integrity
+- level1: Virtual Machines and WSL
+  level2:
+  - Distinguishing Guest Metrics from Host Metrics
+  - CPU Oversubscription, Steal Time, and Host Contention
+  - Allocated Memory, Ballooning, and Physical Host Pressure
+  - Virtual Disks, Snapshots, and Storage Latency
+  - NAT, Bridged Networking, and VM Traffic Paths
+  - Guest Clocks Across Suspend and Resume
+  - Hypervisor I/O and Network Rate Limits
+  - WSL and Boundaries Between Linux and Windows Environments
+  - Cross-Filesystem File Access Performance in WSL
+  - DNS, VPN, and Connectivity Between Host and Guest
+  - Collecting Evidence from Both Host and Guest
+- level1: Containers
+  level2:
+  - PID, Mount, and Network Namespaces vs Resource Views
+  - How Container Failures Differ from Host Process Failures
+  - CPU Quotas, Throttling, and Container-Visible CPU Count
+  - Memory Limits, OOM Kills, and Exit Statuses
+  - Volumes, Bind Mounts, and UID/GID Permissions
+  - Overlay Filesystems and Where Disk Usage Actually Grows
+  - DNS, Service Names, and Outbound/Inbound Container Networking
+  - Published Ports, Bind Addresses, and Namespace Localhost
+  - Read-Only Root Filesystems, Temp Paths, and Write Permissions
+  - PID 1, Stop Signals, and Unreaped Zombie Processes
+  - Failing Health Checks While the Process Is Still Running
+  - Container Logs, App Logs, and Host Kernel Logs
+  - Image, Command, Entrypoint, and Environment Mismatches
+  - Distinguishing App Failures from Node or Orchestrator Issues
+- level1: Java Applications
+  level2:
+  - JVM PID, Launch Command, and Active Java Binary
+  - High CPU from Application Code, GC, or Kernel Overhead
+  - Mapping Native Thread IDs to Threads in a Thread Dump
+  - Saturated Thread Pools, Deadlocks, and Connection Waits
+  - Heap, Metaspace, Direct Memory, and Total Process RSS
+  - OutOfMemoryError vs OS OOM Killer Termination
+  - Unable to Create Native Thread and OS Limits
+  - Too Many Open Files and File or Socket Leaks
+  - Choosing JFR, jcmd, Thread Dumps, or Heap Dumps
+  - Diagnostic Attach Failures from User, Namespace, or Permissions
+  - JVM Fatal Errors, hs_err Logs, and Native Libraries
+  - Container Resource Awareness and Misconfigured JVM Flags
+  - Correlating JVM Telemetry with OS CPU, Memory, and I/O
+- level1: Crashes and Dumps
+  level2:
+  - Distinguishing Crashes, Hangs, Kills, and Normal Exits
+  - Exit Codes, Signals, and Limits of Root-Cause Inference
+  - Linux Core Dumps and Generation Requirements
+  - Windows Error Reporting, Crash Dumps, and Dump Types
+  - Core Dumps Blocked by Limits, Permissions, or Disk Space
+  - Capturing Dumps from a Hung Process
+  - Debug Symbols, Binary Versions, and Libraries for Analysis
+  - Stack Traces, Faulting Modules, and Thread States
+  - Managed Runtime Dumps vs Native Process Dumps
+  - Pause Impact, Dump Size, and Sensitive Data Risks
+  - Correlating Dumps with Concurrent Logs and Metrics
+  - Preserving Artifacts for Post-Incident Analysis
+- level1: Advanced Tracing
+  level2:
+  - When Aggregate Metrics Are Insufficient to Test a Hypothesis
+  - strace and Linux System Call Tracing
+  - Reading Syscall Latency, Error Codes, and Arguments
+  - perf and Sampling CPU or Performance Events
+  - 'eBPF Prerequisites: Kernel Support, Tooling, and Privileges'
+  - Filtering Process Monitor Captures by Process or Path
+  - ETW, Windows Performance Recorder, and Windows Performance Analyzer
+  - sample, spindump, and macOS Tracing Tools
+  - Targeted Packet Capture with tcpdump and Wireshark
+  - Combining Application Traces with OS-Level Traces
+  - Duration Limits, Filtering, and Observer Overhead
+  - Sampling-Based Evidence vs Full Event Tracing
+- level1: Hardware and Devices
+  level2:
+  - Distinguishing Hardware Faults from Legitimate Saturation
+  - Temperature, Power Limits, and CPU Thermal Throttling
+  - RAM Errors, ECC Events, and Hardware Messages in Logs
+  - Disk Health, SMART Data, and Predictive Failure Limits
+  - Read/Write Errors, Device Resets, and Storage Disconnects
+  - Driver and Firmware Issues Following Updates
+  - NIC Errors, Link Flapping, and Port Faults
+  - Power Supplies, Batteries, and Unexpected Shutdowns
+  - Peripherals Affecting Boot or System Performance
+  - Cross-Checking Hardware Evidence Instead of Relying on One Signal
+- level1: Performance Analysis
+  level2:
+  - Defining Latency, Throughput, and Load Targets
+  - Establishing Baselines by Time, Host Group, and Workload
+  - Utilization, Saturation, and Errors in the USE Method
+  - Rate, Errors, and Duration in the RED Method
+  - Averages, Percentiles, and Tail Latency
+  - How Coarse Sampling Intervals Hide Short Bursts
+  - Queuing, Concurrency Levels, and Wait Time
+  - Finding the Bottleneck Instead of Scaling Every Resource Blindly
+  - Distinguishing Increased Demand from Reduced Capacity
+  - Correlating System Resources with Processes and Requests
+  - Designing Before-and-After Performance Measurements
+  - Avoiding Misleading Conclusions from Non-Representative Benchmarks
+- level1: Changes and Regressions
+  level2:
+  - Correlating Incidents with Recent Software or Config Changes
+  - Version Drift Across Hosts with the Same Role
+  - Kernel, Driver, and System Library Updates
+  - Changes to Accounts, Permissions, or Security Policies
+  - Changes to DNS, Routes, Firewalls, and Proxies
+  - Changes to Resource Limits or Service Configuration
+  - Diffing Effective Runtime Config Rather Than Files Alone
+  - Canary Testing on One Host to Limit Blast Radius
+  - Config Rollback vs Data or Schema Rollback
+  - Confirming Regressions with Repeatable Tests
+  - Logging Change Decisions, Owners, and Timestamps
+- level1: Recovery and Verification
+  level2:
+  - Choosing Mitigations Matched to the Contended Resource
+  - Restarting Processes, Services, or Hosts at the Minimal Scope
+  - Reclaiming Disk Space Without Losing Required Data
+  - Restoring Verified Configurations or Package Versions
+  - Draining an Unhealthy Host Before Intervention
+  - Validating Functionality, Connectivity, and Data After Recovery
+  - Confirming Metrics Stabilize Across a Full Load Cycle
+  - Watching for Side Effects and Secondary Bottlenecks
+  - Temporary Recovery vs Permanent Resolution
+  - Preparing Rollback Triggers If Remediation Fails
+  - Handing Off Status, Open Questions, and Follow-Up Actions
+- level1: Root Cause Analysis
+  level2:
+  - Building Conclusions from Timelines and Evidence
+  - Distinguishing Triggering Causes from Contributing Conditions
+  - Five Whys, Hypothesis Trees, and Their Limitations
+  - Explaining Why Monitoring Failed to Alert Earlier
+  - Human Error vs Systemic Conditions Allowing Failure
+  - Action Items with Clear Owners and Completion Criteria
+  - Symptom-Driven Runbooks and Applicability Conditions
+  - Identifying Missing Metrics, Alerts, and Baselines
+  - Verifying Preventive Controls with Equivalent Failure Scenarios
+  - Reporting Knowns, Unknowns, and Confidence Levels
+  - Updating Documentation with Reusable Lessons
+- level1: Diagnostic Labs
+  level2:
+  - Setting Up a Lab Environment and Recording Initial Config
+  - 'Investigating High CPU: Single-Core vs System-Wide'
+  - Reproducing Lock Contention and Correlating Stacks with CPU Metrics
+  - Distinguishing Cache Growth, Memory Leaks, and OOM
+  - Investigating Full Disks Caused by Deleted Open Files
+  - Distinguishing Inode Exhaustion from Block Space Exhaustion
+  - Diagnosing File Descriptor Exhaustion and Unclosed Sockets
+  - Reproducing Wrong Bind Addresses, Port Conflicts, and Bad DNS
+  - Debugging Services That Work Manually but Fail in Background
+  - Investigating Scheduled Jobs with Wrong Environments or Paths
+  - Correlating JVM Heap with Process RSS and Container Limits
+  - Analyzing Permission Errors Under the Actual Service Account
+  - Constructing a Timeline from Multi-Source Logs
+  - Applying One Remediation and Verifying Before-and-After Metrics
+  - Writing an Evidence-Backed Root Cause Report and Runbook

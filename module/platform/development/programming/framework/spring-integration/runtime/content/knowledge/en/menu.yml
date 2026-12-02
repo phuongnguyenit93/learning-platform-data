@@ -1,399 +1,399 @@
 menu:
-- level1: Bức tranh tổng thể
+- level1: Big Picture
   level2:
-  - Spring Integration runtime là gì và chịu trách nhiệm nào
-  - Message flow từ lúc producer phát message đến khi handler hoàn tất
-  - ApplicationContext, IntegrationContext và các bean tích hợp liên hệ
-  - Channel, endpoint, dispatcher và executor trong thời gian chạy
-  - Phân biệt cấu hình flow với trạng thái runtime
-  - Event-driven, polling và reactive runtime
-  - Điểm mở rộng của runtime và ranh giới với adapter
-  - Lộ trình học từ vòng đời bean đến vận hành flow production
-- level1: Message runtime
+  - What the Spring Integration runtime is and what it is responsible for
+  - Message flow from producer emission to handler completion
+  - ApplicationContext, IntegrationContext, and related integration beans
+  - Channels, endpoints, dispatchers, and executors at runtime
+  - Distinguishing flow configuration from runtime state
+  - Event-driven, polling, and reactive runtimes
+  - Runtime extension points and boundaries with adapters
+  - Learning path from bean lifecycles to running production flows
+- level1: Message Runtime
   level2:
-  - Message immutable và dữ liệu được truyền qua runtime
-  - MessageHeaders, message id và timestamp
-  - Payload type và chuyển đổi tại handler boundary
-  - Reply message, null reply và one-way handler
-  - ErrorMessage và exception trong flow
-  - Sequence, correlation và group state
-  - Message history và trace đường đi
-  - Header propagation và header mapping
-  - Thiết kế message contract ổn định khi flow thay đổi
-- level1: Application context
+  - Immutable messages and data passing through the runtime
+  - MessageHeaders, message ID, and timestamp
+  - Payload types and conversion at handler boundaries
+  - Reply messages, null replies, and one-way handlers
+  - ErrorMessage and exceptions in a flow
+  - Sequence, correlation, and group state
+  - Message history and path tracing
+  - Header propagation and header mapping
+  - Designing stable message contracts as flows evolve
+- level1: Application Context
   level2:
-  - Spring ApplicationContext khởi tạo integration bean
-  - IntegrationContext và lifecycle của thành phần tích hợp
-  - IntegrationObjectSupport và component name
-  - Bean name, managed name và định danh runtime
-  - BeanFactoryAware, ApplicationContextAware và dependency
-  - IntegrationObjectSupport logger và resource name
-  - Thứ tự khởi tạo giữa channel, endpoint và handler
-  - Context refresh, start, stop và close
-  - Không tạo vòng phụ thuộc giữa các integration component
+  - Spring ApplicationContext initializing integration beans
+  - IntegrationContext and lifecycle of integration components
+  - IntegrationObjectSupport and component names
+  - Bean name, managed name, and runtime identifiers
+  - BeanFactoryAware, ApplicationContextAware, and dependencies
+  - IntegrationObjectSupport logger and resource names
+  - Initialization ordering among channels, endpoints, and handlers
+  - Context refresh, start, stop, and close
+  - Avoiding circular dependencies among integration components
 - level1: IntegrationFlowContext
   level2:
-  - IntegrationFlowContext đăng ký flow động
-  - Đăng ký IntegrationFlow bằng flow name
-  - Registration và lifecycle của flow runtime
-  - Unregister flow và dọn bean liên quan
-  - Dynamic flow với input channel hoặc gateway
-  - Chọn lúc đăng ký flow trong ứng dụng
-  - Tránh duplicate flow name và rò rỉ registration
-  - Quản lý flow động trong multi-tenant hoặc plugin
-  - Kiểm thử register, start, stop và unregister
-- level1: Endpoint lifecycle
+  - Registering flows dynamically with IntegrationFlowContext
+  - Registering an IntegrationFlow by flow name
+  - Registration and runtime flow lifecycles
+  - Unregistering flows and cleaning up associated beans
+  - Dynamic flows with input channels or gateways
+  - Choosing when to register flows in an application
+  - Avoiding duplicate flow names and registration leaks
+  - Managing dynamic flows in multi-tenant or plugin architectures
+  - Testing register, start, stop, and unregister
+- level1: Endpoint Lifecycle
   level2:
-  - AbstractEndpoint và lifecycle contract
-  - SmartLifecycle, phase và autoStartup
-  - start, stop, stop callback và shutdown
-  - Endpoint chạy trước hoặc sau các dependency
-  - EventDrivenConsumer và PollingConsumer
-  - SourcePollingChannelAdapter và nguồn tạo message
-  - Endpoint bị dừng khi handler lỗi
-  - Restart endpoint sau lỗi hoặc sau maintenance
-  - Đảm bảo dọn executor, scheduler và resource khi context đóng
-- level1: Consumer runtime
+  - AbstractEndpoint and the lifecycle contract
+  - SmartLifecycle, phase, and autoStartup
+  - start, stop, stop callbacks, and shutdown
+  - Ordering endpoints before or after dependencies
+  - EventDrivenConsumer and PollingConsumer
+  - SourcePollingChannelAdapter and message-producing sources
+  - Endpoints stopping when handlers fail
+  - Restarting endpoints after failures or maintenance
+  - Ensuring executors, schedulers, and resources clean up on context close
+- level1: Consumer Runtime
   level2:
-  - Event-driven consumer nhận message từ SubscribableChannel
-  - Polling consumer đọc message từ PollableChannel
-  - PollerMetadata và DefaultPollerMetadata
-  - fixedDelay, fixedRate và cron trigger
-  - maxMessagesPerPoll và giới hạn một lượt polling
-  - receiveTimeout và chờ message
-  - Transaction trong poller
-  - Poller task executor và concurrent polling
-  - Chọn polling hay event-driven theo nguồn message
-- level1: Task scheduler
+  - Event-driven consumers receiving messages from SubscribableChannel
+  - Polling consumers reading messages from PollableChannel
+  - PollerMetadata and DefaultPollerMetadata
+  - fixedDelay, fixedRate, and cron triggers
+  - maxMessagesPerPoll and bounding a single poll cycle
+  - receiveTimeout and waiting for messages
+  - Transactions within pollers
+  - Poller task executors and concurrent polling
+  - Choosing polling versus event-driven consumption by message source
+- level1: Task Scheduler
   level2:
-  - TaskScheduler và các công việc theo thời gian
-  - Poller scheduler với thread pool
-  - Trigger fixed rate, fixed delay và cron
-  - TaskScheduler lifecycle và shutdown
-  - Scheduled task bị trễ khi công việc chạy lâu
-  - Pool size và giới hạn scheduler
-  - Error handler của scheduled task
-  - Clock, time zone và kiểm thử lịch
-  - Không dùng scheduler thay cho queue điều phối công việc
-- level1: Task executor
+  - TaskScheduler and scheduled tasks
+  - Poller scheduler with a thread pool
+  - Fixed-rate, fixed-delay, and cron triggers
+  - TaskScheduler lifecycle and shutdown
+  - Delayed scheduled tasks when work runs long
+  - Pool sizing and scheduler limits
+  - Error handlers for scheduled tasks
+  - Clocks, time zones, and testing schedules
+  - Avoiding using schedulers as a substitute for work-dispatch queues
+- level1: Task Executor
   level2:
-  - TaskExecutor và chuyển xử lý sang thread khác
-  - ExecutorChannel với async dispatch
-  - PublishSubscribeChannel với task executor
-  - SimpleAsyncTaskExecutor và giới hạn tạo thread
-  - ThreadPoolTaskExecutor và bounded queue
-  - Core pool, max pool và queue capacity
-  - RejectedExecutionHandler khi executor đầy
-  - Thread naming, uncaught exception và shutdown
-  - Chọn executor theo CPU, I/O và latency
-- level1: Threading model
+  - TaskExecutor and offloading work to another thread
+  - ExecutorChannel with async dispatch
+  - PublishSubscribeChannel with a task executor
+  - SimpleAsyncTaskExecutor and thread-creation limits
+  - ThreadPoolTaskExecutor and bounded queues
+  - Core pool size, max pool size, and queue capacity
+  - RejectedExecutionHandler when the executor is full
+  - Thread naming, uncaught exceptions, and shutdown
+  - Selecting an executor based on CPU, I/O, and latency profiles
+- level1: Threading Model
   level2:
-  - Thread boundary giữa channel và endpoint
-  - Đồng bộ trong DirectChannel
-  - Bất đồng bộ qua ExecutorChannel
-  - Polling thread và handler thread
-  - Thread context, MDC và propagation
-  - Thread safety của handler và stateful component
-  - Không giữ request thread qua flow không giới hạn
-  - Race condition khi nhiều consumer xử lý cùng channel
-  - Đo context switch, queue wait và handler time
-- level1: Channel runtime
+  - Thread boundaries between channels and endpoints
+  - Synchronous execution in DirectChannel
+  - Asynchronous handoff via ExecutorChannel
+  - Polling threads versus handler threads
+  - Thread context, MDC, and context propagation
+  - Thread safety of handlers and stateful components
+  - Avoiding holding request threads across unbounded flows
+  - Race conditions when multiple consumers share a channel
+  - Measuring context switches, queue wait times, and handler duration
+- level1: Channel Runtime
   level2:
-  - SubscribableChannel và subscription của consumer
-  - PollableChannel và receive semantics
-  - DirectChannel dispatcher và subscriber
-  - ExecutorChannel dispatcher và async handoff
-  - PublishSubscribeChannel broadcast message
-  - QueueChannel và queue state trong memory
-  - PriorityChannel và Comparator
-  - RendezvousChannel và synchronous handoff
-  - FluxMessageChannel và reactive subscription
-- level1: Dispatcher
+  - SubscribableChannel and consumer subscriptions
+  - PollableChannel and receive semantics
+  - DirectChannel dispatcher and subscribers
+  - ExecutorChannel dispatcher and async handoff
+  - PublishSubscribeChannel broadcasting messages
+  - QueueChannel and in-memory queue state
+  - PriorityChannel and Comparators
+  - RendezvousChannel and synchronous handoff
+  - FluxMessageChannel and reactive subscriptions
+- level1: Dispatchers
   level2:
-  - MessageDispatcher và nhiệm vụ chọn handler
-  - UnicastingDispatcher với một handler được chọn
-  - BroadcastingDispatcher phát đến nhiều handler
+  - MessageDispatcher and the task of selecting handlers
+  - UnicastingDispatcher selecting a single handler
+  - BroadcastingDispatcher sending to multiple handlers
   - RoundRobinLoadBalancingStrategy
   - FailoverLoadBalancingStrategy
-  - Load balancing key và thứ tự handler
-  - Failover khi handler throw exception
-  - Subscription thay đổi trong runtime
-  - Phân biệt dispatcher với router
-- level1: Channel interceptor
+  - Load-balancing keys and handler ordering
+  - Failover when a handler throws an exception
+  - Dynamic subscription changes at runtime
+  - Distinguishing dispatchers from routers
+- level1: Channel Interceptors
   level2:
-  - ChannelInterceptor trước và sau send
-  - preSend, postSend, afterSendCompletion
-  - preReceive, postReceive và afterReceiveCompletion
-  - Logging, metrics và tracing bằng interceptor
-  - WireTap và quan sát message qua channel
-  - Interceptor order và nhiều interceptor
-  - Không làm thay đổi payload ngoài hợp đồng
-  - Interceptor exception và ảnh hưởng đến send
-  - Giới hạn chi phí interceptor trên đường nóng
-- level1: Message producer
+  - ChannelInterceptor before and after send
+  - preSend, postSend, and afterSendCompletion
+  - preReceive, postReceive, and afterReceiveCompletion
+  - Logging, metrics, and tracing via interceptors
+  - WireTap and observing messages flowing through channels
+  - Interceptor ordering and chaining multiple interceptors
+  - Avoiding mutating payloads outside the contract
+  - Interceptor exceptions and their impact on send
+  - Bounding interceptor overhead on hot paths
+- level1: Message Producers
   level2:
-  - MessageProducerSupport và output channel
-  - MessageProducer tạo message từ nguồn bên ngoài
-  - Lifecycle của producer và source resource
-  - Output channel không có subscriber
-  - Send timeout và lỗi khi channel đầy
-  - Error channel của message producer
-  - Producer retry và reconnect
-  - Source message id và duplicate detection
-  - Đóng producer đúng khi context dừng
-- level1: Message handler
+  - MessageProducerSupport and output channels
+  - MessageProducer creating messages from external sources
+  - Lifecycle of producers and source resources
+  - Output channels without subscribers
+  - Send timeouts and errors when channels are full
+  - Error channels of message producers
+  - Producer retries and reconnection
+  - Source message IDs and duplicate detection
+  - Closing producers cleanly when the context stops
+- level1: Message Handlers
   level2:
-  - MessageHandler và handleMessage contract
-  - AbstractMessageHandler và component metadata
+  - MessageHandler and the handleMessage contract
+  - AbstractMessageHandler and component metadata
   - AbstractReplyProducingMessageEndpoint
-  - Reply message và output channel
-  - Null reply, reply timeout và one-way handler
-  - MessageHandlerChain và chuỗi handler trong một endpoint
-  - Handler có state và thread safety
-  - Handler throw exception và error flow
-  - Tách runtime handler khỏi service nghiệp vụ
-- level1: Handler adapter
+  - Reply messages and output channels
+  - Null replies, reply timeouts, and one-way handlers
+  - MessageHandlerChain and chaining handlers inside one endpoint
+  - Stateful handlers and thread safety
+  - Handlers throwing exceptions and error flows
+  - Separating runtime handlers from business services
+- level1: Handler Adapters
   level2:
-  - MessageHandlerMethodFactory và method invocation
+  - MessageHandlerMethodFactory and method invocation
   - MessageHandlerMethodFactoryResolver
-  - '@ServiceActivator và method handler'
-  - '@Transformer, @Filter và @Router method'
-  - '@Aggregator, @Resequencer và method endpoint'
+  - '@ServiceActivator and method handlers'
+  - '@Transformer, @Filter, and @Router methods'
+  - '@Aggregator, @Resequencer, and method endpoints'
   - MessageHandlerMethodArgumentResolver
-  - Payload, Message và header argument
-  - Return value và reply channel
-  - Method signature không hợp lệ và lỗi khởi tạo
+  - Payload, Message, and header arguments
+  - Return values and reply channels
+  - Invalid method signatures and startup failures
 - level1: Conversion
   level2:
-  - ConversionService tại message boundary
-  - Payload type converter và handler input
-  - MessageConverter và chuyển đổi message
-  - GenericMessage với payload đã chuyển đổi
-  - Conversion lỗi trước khi handler chạy
-  - Header type và header mapper
-  - Custom converter và registration
-  - Giới hạn implicit conversion
-  - Kiểm thử converter theo payload type và null
-- level1: Error runtime
+  - ConversionService at message boundaries
+  - Payload type converters and handler inputs
+  - MessageConverter and message transformation
+  - GenericMessage with converted payloads
+  - Conversion failures before handler execution
+  - Header types and header mappers
+  - Custom converters and registration
+  - Limits of implicit conversion
+  - Testing converters for payload types and null values
+- level1: Error Handling Runtime
   level2:
-  - ErrorMessage và ErrorChannel
-  - Default error channel và PublishSubscribeChannel
-  - Header errorChannel cho message cụ thể
+  - ErrorMessage and ErrorChannel
+  - Default error channel and PublishSubscribeChannel
+  - Per-message errorChannel header
   - MessagePublishingErrorHandler
-  - Error flow và handler xử lý exception
-  - Original message trong ErrorMessage
-  - Reply failure qua gateway
-  - Error channel không có subscriber
-  - Không nuốt exception hoặc mất correlation
-- level1: Retry và recovery
+  - Error flows and exception-handling handlers
+  - Original failed message inside ErrorMessage
+  - Propagating reply failures through gateways
+  - Error channels with no subscribers
+  - Avoiding swallowing exceptions or losing correlation
+- level1: Retry and Recovery
   level2:
-  - Retry advice quanh message handler
-  - RetryTemplate, RetryPolicy và BackOffPolicy
-  - Số lần thử và phân loại exception
-  - RecoveryCallback sau khi retry thất bại
+  - Retry advice wrapping message handlers
+  - RetryTemplate, RetryPolicy, and BackOffPolicy
+  - Retry attempt limits and exception classification
+  - RecoveryCallback after retry exhaustion
   - ErrorMessageSendingRecoverer
-  - Dead-letter channel và lưu message lỗi
-  - Retry với transaction và rollback
-  - Idempotency khi message được xử lý lại
-  - Tránh retry lồng nhiều tầng
-- level1: Advice chain
+  - Dead-letter channels and storing failed messages
+  - Retries with transactions and rollbacks
+  - Idempotency when messages are reprocessed
+  - Avoiding multi-layered nested retries
+- level1: Advice Chains
   level2:
-  - Advice chain của endpoint
+  - Endpoint advice chains
   - RequestHandlerRetryAdvice
   - ExpressionEvaluatingRequestHandlerAdvice
-  - TransactionInterceptor trong advice chain
-  - Circuit breaker advice và trạng thái mở
-  - Rate limiting advice
-  - Before, after và exception advice
-  - Thứ tự nhiều advice
-  - Advice tác động đến metrics và error flow
-  - Kiểm thử advice với handler giả lập
-- level1: Transaction runtime
+  - TransactionInterceptor in advice chains
+  - Circuit breaker advice and open-circuit states
+  - Rate-limiting advice
+  - Before, after, and exception advice
+  - Ordering multiple advices
+  - Impact of advices on metrics and error flows
+  - Testing advices with mock handlers
+- level1: Transaction Runtime
   level2:
-  - Transaction boundary tại poller
-  - TransactionInterceptor và PlatformTransactionManager
+  - Transaction boundaries at pollers
+  - TransactionInterceptor and PlatformTransactionManager
   - TransactionSynchronizationFactory
-  - Commit khi handler và downstream thành công
-  - Rollback khi handler throw exception
-  - Transaction timeout và resource binding
-  - Message redelivery sau rollback
-  - Không mở transaction qua hệ thống ngoài quá rộng
-  - Kiểm thử commit, rollback và recovery
-- level1: Message store
+  - Committing when the handler and downstream succeed
+  - Rolling back when a handler throws an exception
+  - Transaction timeouts and resource binding
+  - Message redelivery after rollback
+  - Avoiding overly broad transactions spanning external systems
+  - Testing commits, rollbacks, and recovery
+- level1: Message Stores
   level2:
-  - MessageStore và lưu message theo key
-  - SimpleMessageStore và giới hạn memory
-  - Persistent MessageStore cho restart
-  - MessageGroupStore và trạng thái nhóm
-  - MessageGroup metadata và message release
-  - StoreTimeout và dọn message cũ
-  - Serialization payload và compatibility
-  - Store transaction và consistency
-  - Chọn store theo kích thước message và khả năng khôi phục
-- level1: Correlation runtime
+  - MessageStore and storing messages by key
+  - SimpleMessageStore and memory limits
+  - Persistent MessageStore across restarts
+  - MessageGroupStore and group state
+  - MessageGroup metadata and message release
+  - StoreTimeout and purging stale messages
+  - Payload serialization and compatibility
+  - Store transactions and consistency
+  - Choosing a store based on message size and recovery needs
+- level1: Correlation Runtime
   level2:
-  - CorrelationStrategy và correlation key
-  - Correlation trong aggregator, resequencer và barrier
-  - Header correlation id và expression
-  - Custom CorrelationStrategy
-  - Group state khi nhiều thread cập nhật
-  - LockRegistry và đồng bộ group
-  - Message group orphan và timeout
-  - Correlation key collision
-  - Kiểm thử message đến lệch thứ tự hoặc thiếu
-- level1: Metadata store
+  - CorrelationStrategy and correlation keys
+  - Correlation in aggregators, resequencers, and barriers
+  - Correlation ID headers and expressions
+  - Custom CorrelationStrategy implementations
+  - Group state under concurrent thread updates
+  - LockRegistry and synchronizing group access
+  - Orphaned message groups and timeouts
+  - Correlation key collisions
+  - Testing out-of-order or missing messages
+- level1: Metadata Stores
   level2:
-  - MetadataStore và trạng thái nhỏ cần tồn tại
-  - SimpleMetadataStore và memory lifecycle
-  - ConcurrentMetadataStore cho nhiều thread hoặc instance
-  - Metadata key expression
-  - Idempotent receiver dựa trên MetadataStore
-  - Accept-once pattern và trạng thái đã xử lý
-  - TTL và cleanup metadata
-  - Atomic put-if-absent và race condition
-  - Chọn store bền vững cho scale out
-- level1: Lock registry
+  - MetadataStore and small persistent state
+  - SimpleMetadataStore and in-memory lifecycle
+  - ConcurrentMetadataStore for multiple threads or instances
+  - Metadata key expressions
+  - Idempotent receiver backed by MetadataStore
+  - Accept-once patterns and processed state
+  - TTL and metadata cleanup
+  - Atomic put-if-absent and race conditions
+  - Choosing persistent stores for horizontal scaling
+- level1: Lock Registries
   level2:
-  - LockRegistry và lock theo key
-  - DefaultLockRegistry trong cùng JVM
-  - JdbcLockRegistry hoặc distributed lock
-  - Lock timeout và tryLock
-  - Lock quanh message group
-  - Deadlock và thứ tự lấy lock
-  - Giải phóng lock khi exception hoặc shutdown
-  - Độ trễ lock và ảnh hưởng throughput
-  - Không dùng lock để che giấu thiết kế state sai
-- level1: Persistence và restart
+  - LockRegistry and key-based locking
+  - DefaultLockRegistry within a single JVM
+  - JdbcLockRegistry and distributed locks
+  - Lock timeouts and tryLock
+  - Locking around message groups
+  - Deadlocks and lock acquisition ordering
+  - Releasing locks on exceptions or shutdown
+  - Lock latency and throughput impact
+  - Avoiding using locks to mask flawed state design
+- level1: Persistence and Restart
   level2:
-  - State runtime nào cần tồn tại qua restart
-  - Message store, group store và metadata store
-  - Khôi phục delayed message và pending group
-  - Version schema của dữ liệu lưu trữ
-  - Poison message sau khi khởi động lại
-  - Duplicate message do crash sau khi side effect
-  - Atomicity giữa lưu trạng thái và business resource
-  - Cleanup state không còn owner
-  - Kiểm thử crash, restart và recovery
-- level1: Reactive runtime
+  - Which runtime state must survive restarts
+  - Message stores, group stores, and metadata stores
+  - Recovering delayed messages and pending groups
+  - Schema versioning for persisted runtime data
+  - Poison messages after restarts
+  - Duplicate messages caused by crashes after side effects
+  - Atomicity between runtime state persistence and business resources
+  - Cleaning up orphaned state with no active owner
+  - Testing crashes, restarts, and recovery
+- level1: Reactive Runtime
   level2:
-  - FluxMessageChannel và Publisher message
+  - FluxMessageChannel and Publisher-backed messages
   - Reactive Streams backpressure
-  - Reactive handler và async return type
-  - Bridge giữa imperative channel và reactive flow
-  - Scheduler trong reactive pipeline
-  - Cancellation và cleanup subscription
-  - Error signal khác với ErrorMessage
-  - Context propagation trong reactive execution
-  - Chọn reactive runtime khi downstream hỗ trợ backpressure
-- level1: Dynamic runtime
+  - Reactive handlers and async return types
+  - Bridging imperative channels and reactive flows
+  - Schedulers in reactive pipelines
+  - Cancellation and subscription cleanup
+  - Reactive error signals versus ErrorMessage
+  - Context propagation in reactive execution
+  - Choosing the reactive runtime when downstream supports backpressure
+- level1: Dynamic Runtime
   level2:
-  - Đăng ký channel, endpoint và flow khi ứng dụng đang chạy
-  - IntegrationFlowContext với flow theo tenant
-  - Thay đổi route hoặc handler runtime
-  - Start và stop một phần flow
-  - Registry của integration component
-  - Tránh race khi thay đổi topology
-  - Version hóa dynamic flow
-  - Cleanup resource khi tenant bị xóa
-  - Kiểm thử topology trước và sau thay đổi
-- level1: Control và quản trị
+  - Registering channels, endpoints, and flows at runtime
+  - IntegrationFlowContext for per-tenant flows
+  - Modifying routes or handlers at runtime
+  - Starting and stopping partial flows
+  - Registry of integration components
+  - Avoiding races when mutating topology
+  - Versioning dynamic flows
+  - Cleaning up resources when tenants are removed
+  - Testing topology before and after changes
+- level1: Control and Management
   level2:
-  - Control Bus và điều khiển lifecycle bằng message
-  - IntegrationGraphServer và đồ thị runtime
-  - IntegrationMBeanExporter và JMX
-  - Managed endpoint và các thuộc tính runtime
-  - Start, stop và restart qua management interface
-  - Quyền truy cập tới control operation
-  - Audit thao tác quản trị
-  - Không expose control bus không kiểm soát
-  - Runbook cho endpoint bị treo hoặc bị dừng
+  - Control Bus and controlling lifecycles via messages
+  - IntegrationGraphServer and runtime graphs
+  - IntegrationMBeanExporter and JMX
+  - Managed endpoints and runtime attributes
+  - Starting, stopping, and restarting via management interfaces
+  - Access control for control operations
+  - Auditing management actions
+  - Never exposing an unprotected control bus
+  - Runbooks for hung or stopped endpoints
 - level1: Observability
   level2:
-  - IntegrationManagement và managed component
-  - MetricsCaptor và bộ đo metrics
-  - Micrometer timer, counter và distribution
-  - Metrics channel send, receive và handler
-  - Tracing message qua correlation id
-  - Message history và giới hạn kích thước history
-  - Wire tap cho chẩn đoán có kiểm soát
-  - Log payload, header và redaction
-  - Phân biệt metric runtime với log debug
-- level1: Testing runtime
+  - IntegrationManagement and managed components
+  - MetricsCaptor and metric collectors
+  - Micrometer timers, counters, and distributions
+  - Channel send, receive, and handler metrics
+  - Tracing messages via correlation IDs
+  - Message history and bounding history size
+  - WireTap for controlled diagnostics
+  - Logging payloads, headers, and redaction
+  - Distinguishing runtime metrics from debug logs
+- level1: Testing the Runtime
   level2:
-  - Khởi tạo IntegrationTestUtils với context tối thiểu
-  - Test channel và message handler
-  - MessageCollector nhận message trong test
-  - Test event-driven endpoint
-  - Test polling endpoint và scheduler giả lập
-  - Test retry, error channel và recovery
-  - Test message store và group state
-  - Test start, stop và dynamic registration
-  - Test concurrency, ordering và backpressure
-  - Test integration graph và observability hook
+  - Initializing IntegrationTestUtils with minimal context
+  - Testing channels and message handlers
+  - MessageCollector capturing messages in tests
+  - Testing event-driven endpoints
+  - Testing polling endpoints and mock schedulers
+  - Testing retries, error channels, and recovery
+  - Testing message stores and group state
+  - Testing start, stop, and dynamic registration
+  - Testing concurrency, ordering, and backpressure
+  - Testing integration graphs and observability hooks
 - level1: Debugging
   level2:
-  - Đọc component name và endpoint chain
-  - Khoanh vùng channel không có subscriber
-  - Chẩn đoán message bị queue nhưng không được poll
-  - Chẩn đoán executor đầy hoặc bị reject
-  - Chẩn đoán handler throw exception
-  - Kiểm tra errorChannel và recovery flow
-  - Kiểm tra correlation group không được release
-  - Phân biệt lỗi runtime với lỗi adapter
-  - Thu nhỏ flow để tạo testcase tái hiện
-- level1: Hiệu năng
+  - Reading component names and endpoint chains
+  - Isolating channels without subscribers
+  - Diagnosing queued messages that are not being polled
+  - Diagnosing full or rejecting executors
+  - Diagnosing handlers throwing exceptions
+  - Inspecting errorChannel and recovery flows
+  - Inspecting correlation groups failing to release
+  - Distinguishing runtime errors from adapter errors
+  - Minimizing flows to create reproducible test cases
+- level1: Performance
   level2:
-  - Đo thời gian send, queue wait và handler execution
-  - Throughput theo channel và số consumer
-  - Executor pool, queue capacity và rejection
-  - Batching và payload size
-  - Message history, logging và chi phí quan sát
-  - Message store persistence và latency
-  - Aggregator lock và group contention
-  - Reactive backpressure với downstream chậm
-  - Benchmark trên workload và topology đại diện
-- level1: Vận hành
+  - Measuring send, queue wait, and handler execution times
+  - Throughput by channel type and consumer count
+  - Executor pools, queue capacities, and rejections
+  - Batching and payload sizing
+  - Message history, logging, and observability overhead
+  - Message store persistence and latency
+  - Aggregator locks and group contention
+  - Reactive backpressure with slow downstream consumers
+  - Benchmarking on representative workloads and topologies
+- level1: Operations
   level2:
-  - Health indicator cho integration flow
-  - Readiness khi channel, adapter và endpoint sẵn sàng
-  - Graceful shutdown và drain message
-  - Shutdown timeout và message còn trong queue
-  - Restart endpoint và reconnect producer
-  - Metrics, alert và ngưỡng lỗi
-  - Redaction credential, payload và header
-  - Configuration drift giữa các môi trường
-  - Runbook cho queue đầy, executor reject và error spike
-- level1: Bảo mật runtime
+  - Health indicators for integration flows
+  - Readiness when channels, adapters, and endpoints are active
+  - Graceful shutdown and draining messages
+  - Shutdown timeouts and messages remaining in queues
+  - Restarting endpoints and reconnecting producers
+  - Metrics, alerts, and error thresholds
+  - Redacting credentials, payloads, and headers
+  - Configuration drift across environments
+  - Runbooks for full queues, executor rejections, and error spikes
+- level1: Runtime Security
   level2:
-  - Ranh giới tin cậy giữa message producer và handler
-  - Xác thực và authorization tại gateway
-  - Bảo vệ control bus và JMX
-  - Không đưa secret vào message header hoặc log
-  - Expression evaluation và quyền truy cập runtime
-  - Payload encryption và TLS ở adapter boundary
-  - Chống replay và duplicate command
-  - Audit thay đổi topology hoặc route
-  - Kiểm thử quyền và dữ liệu nhạy cảm trong flow
-- level1: Thiết kế runtime
+  - Trust boundaries between message producers and handlers
+  - Authentication and authorization at gateways
+  - Securing the control bus and JMX
+  - Keeping secrets out of message headers and logs
+  - Expression evaluation and runtime access permissions
+  - Payload encryption and TLS at adapter boundaries
+  - Preventing replay attacks and duplicate commands
+  - Auditing topology or route changes
+  - Testing permissions and sensitive data handling in flows
+- level1: Runtime Design
   level2:
-  - Đặt thread boundary có chủ đích
-  - Chọn state store theo failure mode
-  - Phân tách flow stateless và stateful
-  - Thiết kế retry cùng idempotency và dead-letter
-  - Giới hạn queue và backpressure
-  - Đặt correlation boundary và timeout
-  - Đảm bảo lifecycle start, stop và cleanup
-  - Thiết kế observability ngay từ topology
-  - Rà soát runtime failure mode trước production
-- level1: Thực hành tổng hợp
+  - Placing thread boundaries deliberately
+  - Choosing state stores based on failure modes
+  - Separating stateless flows from stateful flows
+  - Designing retries alongside idempotency and dead-lettering
+  - Bounding queues and backpressure
+  - Setting correlation boundaries and timeouts
+  - Ensuring start, stop, and cleanup lifecycles
+  - Designing observability into the topology from the start
+  - Reviewing runtime failure modes before production
+- level1: Capstone Practice
   level2:
-  - Xây flow event-driven với DirectChannel và handler
-  - Chuyển một bước sang ExecutorChannel và đo thread boundary
-  - Thêm polling source với fixed delay và transaction
-  - Thiết kế error flow, retry và dead-letter
-  - Lưu aggregator state qua restart
-  - Đăng ký flow động theo tenant và cleanup khi dừng
-  - Đo queue depth, handler latency và executor rejection
-  - Kiểm thử graceful shutdown với message đang chờ
-  - Thêm metrics, message history và control operation
-  - 'Hồ sơ hoàn chỉnh: topology, lifecycle, state, recovery và vận hành'
+  - Building an event-driven flow with DirectChannel and handlers
+  - Moving a step to ExecutorChannel and measuring thread boundaries
+  - Adding a polling source with fixed delay and transactions
+  - Designing error flows, retries, and dead-letter channels
+  - Persisting aggregator state across restarts
+  - Registering dynamic per-tenant flows and cleaning up on stop
+  - Measuring queue depth, handler latency, and executor rejections
+  - Testing graceful shutdown with pending in-flight messages
+  - Adding metrics, message history, and control operations
+  - 'Complete dossier: topology, lifecycle, state, recovery, and operations'

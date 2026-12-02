@@ -1,0 +1,373 @@
+menu:
+- level1: RSocket Overview
+  level2:
+  - What RSocket is and its role in real-time integration
+  - Why asynchronous communication and continuous data streaming matter
+  - Distinguishing the RSocket protocol, RSocket Java library, and Spring support
+  - Relationships among connections, interaction streams, messages, and payloads
+  - Distinguishing connection initiator, requester, and responder roles
+  - The four interaction models and choosing one by data exchange needs
+  - Comparing RSocket with HTTP, plain WebSocket, SSE, and gRPC
+  - Use cases, limitations, and prerequisites before hands-on practice
+- level1: Reactive Foundations
+  level2:
+  - Reactive programming and the Reactive Streams signaling model
+  - Roles of Publisher, Subscriber, Subscription, and Processor
+  - onSubscribe, onNext, onError, and onComplete signals
+  - 'Mono and Flux: cardinality, empty results, and errors'
+  - Subscriptions and lazy execution timing
+  - Per-subscription vs. shared publishers (cold and hot sources)
+  - Asynchronous, non-blocking execution and Reactor Netty threads
+  - Relationship among demand, buffering, and processing rate
+  - Essential Reactor operators for building RSocket applications
+- level1: Connections and Transport
+  level2:
+  - TCP and WebSocket in the RSocket transport architecture
+  - Boundary between the application protocol and underlying transport
+  - Configuring host address, port, and WebSocket path
+  - Browser RSocket connections over WebSocket
+  - Bidirectional communication over a single connection
+  - Multiplexing interaction streams and stream identification
+  - Per-stream message ordering and cross-stream isolation limits
+  - Impact of TCP head-of-line blocking on shared streams
+  - Connection lifecycle, readiness state, and connection closing
+- level1: Protocol and Framing
+  level2:
+  - 'Frame structure: length, Stream ID, frame type, and control flags'
+  - Stream ID 0 and stream numbering rules for both peers
+  - Connection setup and management frames
+  - Frames that initiate the four interaction models
+  - PAYLOAD frame and the NEXT, COMPLETE, and FOLLOWS flags
+  - REQUEST_N and CANCEL in stream flow control
+  - ERROR frames and connection-level vs. stream-level error scope
+  - METADATA_PUSH and connection-scoped metadata
+  - Framing differences between TCP and WebSocket
+  - EXT frames, the IGNORE flag, and handling unsupported extensions
+  - Reading frame sequence diagrams to trace an RSocket exchange
+- level1: Payloads and Metadata
+  level2:
+  - Payload structure and distinct roles of data and metadata
+  - Declaring data and metadata MIME types in SETUP
+  - Encoding payloads with JSON, CBOR, Protobuf, or custom formats
+  - Routing metadata and handler route names
+  - Composite metadata and multiple metadata entries per payload
+  - WellKnownMimeType and metadata type identifiers
+  - Authentication, tracing, and contextual metadata
+  - Distinguishing connection-level metadata from per-request metadata
+  - Designing DTOs, size limits, and input validation
+  - Schema compatibility, optional fields, and data contract versioning
+- level1: Session Setup
+  level2:
+  - Connection opening sequence and sending the SETUP frame
+  - Protocol versions and handling incompatible setup requests
+  - Using setup data and setup metadata for initial handshake exchange
+  - KEEPALIVE intervals and maximum connection lifetime
+  - Distinguishing RSocket keepalive, TCP keepalive, and business timeouts
+  - Negotiating leasing and resumption during connection setup
+  - Rejecting SETUP, connection authorization checks, and resource cleanup
+  - When requests are allowed after connection establishment
+  - Managing session state and connection-bound resources
+- level1: Request-Response
+  level2:
+  - 'The request-response model: one request and at most one response'
+  - REQUEST_RESPONSE, PAYLOAD, COMPLETE, and ERROR frame sequence
+  - Representing value responses, empty completions, and failures
+  - Designing queries and commands that require result confirmation
+  - Response deadlines and request cancellation
+  - Retrying lost responses and duplicate execution risks
+  - 'Hands-on: querying order status with request-response'
+- level1: Fire-and-Forget
+  level2:
+  - The fire-and-forget model and REQUEST_FNF sequence
+  - Caller send completion semantics and lack of business acknowledgment
+  - 'Suitable use cases: telemetry signals and unacknowledged notifications'
+  - Observing send errors, connection failures, and receiver-side errors
+  - Designing application-level acknowledgments when processing outcomes matter
+  - Controlling send rate without a response stream
+  - 'Hands-on: sending sensor telemetry and verifying ingestion'
+- level1: Request-Stream
+  level2:
+  - 'The request-stream model: one request and multiple response items'
+  - Finite streams, continuous streams, and completion conditions
+  - REQUEST_STREAM, PAYLOAD, and REQUEST_N frame sequence
+  - Filtering, transforming, and throttling data before transmission
+  - Canceling subscriptions from the receiver and stopping the sender source
+  - Handling slow receivers, interruptions, and mid-stream errors
+  - Distinguishing a new subscription from resuming an existing stream
+  - 'Hands-on: streaming live prices or status updates over time'
+- level1: Request-Channel
+  level2:
+  - The request-channel model and two independent data streams
+  - Role of the initial payload when opening a channel
+  - REQUEST_CHANNEL frame sequence and subsequent PAYLOAD frames
+  - Per-direction demand and flow control
+  - Completing one direction while the other remains active
+  - Impact of errors and cancellation on a bidirectional channel
+  - Coordinating an incoming command stream with an outgoing result stream
+  - Managing state and resources in long-lived channels
+  - 'Hands-on: real-time chat or device control channel'
+- level1: Flow Control and Backpressure
+  level2:
+  - Demand-driven backpressure and the slow-consumer problem
+  - Item-based demand vs. byte-based bandwidth limits
+  - Initial demand and replenishing demand with REQUEST_N
+  - Tracking allowed emission counts and unbounded demand
+  - Bidirectional backpressure in request-channel
+  - Effects of prefetch, limitRate, publishOn, and flatMap
+  - 'Handling non-backpressured sources: buffering, dropping, or keeping latest'
+  - Buffer bounds and overflow policies
+  - Propagating demand across service layers and data sources
+  - 'Lab: simulating a slow consumer to observe demand and memory usage'
+- level1: Request Leasing
+  level2:
+  - Leasing and limiting new request admission
+  - Distinguishing request leasing from in-flight stream backpressure
+  - 'LEASE frame structure: TTL, number of requests, and metadata'
+  - Granting, renewing, and consuming request leases
+  - Behavior when request quota runs out or a lease expires
+  - Per-connection protection scope and limits of leasing
+  - Combining leasing with concurrency limits and load shedding
+  - 'Lab: overloaded service behavior with and without leasing'
+- level1: Stream Lifecycle and Error Handling
+  level2:
+  - Stream lifecycle from initiation to termination
+  - Distinguishing completion, cancellation, application errors, and disconnects
+  - Classifying setup, connection-level, and stream-level errors
+  - 'Common error codes: APPLICATION_ERROR, REJECTED, CANCELED, and INVALID'
+  - Mapping business errors to appropriate responses or error signals
+  - Distinguishing empty results from missing resources
+  - Propagating cancellation signals to data sources and background tasks
+  - Cleaning up resources on completion, error, or cancellation
+  - Designing diagnostic error messages without leaking sensitive data
+- level1: Connection Recovery and Resumption
+  level2:
+  - Distinguishing reconnect, retry, resubscribe, and resume
+  - Reconnecting with backoff, jitter, and bounded attempts
+  - 'Resumption: resume tokens and state retained on both peers'
+  - Frame positions, resume buffers, and session continuation mechanics
+  - RESUME and RESUME_OK sequence and syncing received frame positions
+  - Conditions for successful resumption and REJECTED_RESUME cases
+  - Buffer capacity limits and session retention duration
+  - Impact of server restarts on session resumption
+  - Preventing duplicate side effects when recovering in-flight requests
+  - Handling reconnect storms when many clients recover simultaneously
+  - 'Lab: network drop, successful resumption, and fallback to a new session'
+- level1: Payload Fragmentation
+  level2:
+  - Distinguishing RSocket fragmentation from TCP segmentation
+  - Payload fragmentation and the role of the FOLLOWS flag
+  - Reassembling data, metadata, and message boundaries
+  - Configuring fragment size and maximum accepted payload limits
+  - Memory overhead, latency, and protecting against oversized payloads
+  - Choosing between one large payload and a multi-item stream
+  - 'Hands-on: transferring large payloads and inspecting fragments'
+- level1: RSocket Java
+  level2:
+  - 'Modules: rsocket-core, rsocket-transport-netty, and rsocket-test'
+  - The io.rsocket.RSocket contract and its four interaction methods
+  - Building a server with RSocketServer and SocketAcceptor
+  - Building a client with RSocketConnector
+  - TcpClientTransport, TcpServerTransport, and WebSocket transports
+  - Creating and reading Payload via DefaultPayload and ByteBufPayload
+  - Implementing responders for requestResponse, fireAndForget, requestStream, and requestChannel
+  - Providing a client-side responder for server-initiated requests
+  - Sending connection-scoped metadata with metadataPush
+  - Configuring connectors, servers, and protocol interceptors
+  - Managing dispose, onClose, and graceful application shutdown
+- level1: Memory and Resource Management
+  level2:
+  - Heap memory, direct memory, and Netty ByteBuf
+  - Reference counting and Payload ownership across calls
+  - retain and release rules and when payload access becomes invalid
+  - PayloadDecoder and copying vs. zero-copy trade-offs
+  - Releasing payloads on errors, cancellation, or dropped items
+  - Managing connections, long-lived subscriptions, and shared resources
+  - Detecting ByteBuf leaks and IllegalReferenceCountException
+  - Setting memory bounds for buffers, fragmentation, and resumption
+- level1: Spring Boot Setup
+  level2:
+  - Setting up Java 21, Gradle, and spring-boot-starter-rsocket
+  - Managing compatible versions with Spring Boot dependency management
+  - 'Application layout: configuration, handlers, services, and DTOs'
+  - Auto-configuration of RSocketStrategies, RSocketMessageHandler, and RSocketRequester.Builder
+  - Configuring a standalone TCP server via spring.rsocket.server
+  - Configuring RSocket over WebSocket on a Reactor Netty WebFlux server
+  - Distinguishing standalone RSocket ports from application HTTP ports
+  - Customizing with RSocketServerCustomizer and RSocketConnectorConfigurer
+  - Managing environment configuration, service endpoints, and secrets
+- level1: Spring RSocket Handlers
+  level2:
+  - Role of @Controller and @MessageMapping in RSocket handling
+  - Designing routes, class-level prefixes, and path variables
+  - Receiving payloads with @Payload and DTO parameters
+  - Reading route variables with @DestinationVariable
+  - Inferring the interaction model from handler input and return types
+  - Handling request-response with Mono and fire-and-forget with Mono<Void>
+  - Handling request-stream with Flux and request-channel with input Publishers
+  - Handling SETUP and METADATA_PUSH with @ConnectMapping
+  - Validating input payloads and handling decoding errors
+  - Handling exceptions with @MessageExceptionHandler
+  - Injecting RSocketRequester in handlers to call back the connected peer
+- level1: RSocketRequester
+  level2:
+  - Creating a requester via builder and choosing TCP or WebSocket
+  - Configuring setupRoute, setupData, and setupMetadata
+  - Configuring dataMimeType, metadataMimeType, and RSocketStrategies
+  - Sending routes and payloads with route(...) and data(...)
+  - Receiving a single item with retrieveMono and streams with retrieveFlux
+  - Sending fire-and-forget with send and understanding completion signals
+  - Initiating request-channel from an input Publisher
+  - Passing type information for generics and Publishers
+  - Configuring RSocketMessageHandler to handle reverse requests
+  - Sharing requesters, connection management, and disposal timing
+  - Setting timeouts, canceling subscriptions, and handling errors in call chains
+- level1: Metadata in Spring
+  level2:
+  - Encoding and decoding composite metadata with RSocketStrategies
+  - Registering encoders, decoders, and codec selection order
+  - Extracting metadata with MetadataExtractor and metadataToExtract
+  - Binding extracted metadata to @Header parameters
+  - Distinguishing Spring RSocket routes from HTTP paths and headers
+  - Sending route, authentication credentials, and correlation IDs together
+  - Designing custom metadata and handling unsupported types
+  - Aligning MIME types and codecs across independent applications
+- level1: RSocket Security
+  level2:
+  - Threat model for long-lived connections and bidirectional streams
+  - Securing transport with TLS, WSS, and certificate verification
+  - Authenticating at SETUP, per request, or both
+  - Simple authentication and bearer token metadata formats
+  - Integrating @EnableRSocketSecurity and PayloadSocketAcceptorInterceptor
+  - Validating JWTs with ReactiveJwtDecoder
+  - Authorizing by route, interaction type, and caller authorities
+  - Securing server-to-client reverse requests
+  - Propagating user identity across shared service connections
+  - Handling token expiration, revocation, and active connections
+  - Enforcing payload size, stream, and rate limits against abuse
+  - Redacting credentials in logs, traces, and error messages
+- level1: Reactive Stream Design
+  level2:
+  - Choosing per-subscriber vs. shared sources for multiple consumers
+  - Emitting signals with Reactor Sinks and handling emission failures
+  - Multicasting a source to multiple consumers with bounded buffers
+  - Choosing slow-consumer policies based on business requirements
+  - Using map, flatMap, and concatMap for concurrency and ordering
+  - Batching, sampling, and throttling real-time data streams
+  - Offloading blocking work from the event loop with bounded schedulers
+  - Propagating metadata across async boundaries with Reactor Context
+  - Closing sources when no subscribers remain and avoiding leaked subscriptions
+- level1: Business Reliability
+  level2:
+  - Distinguishing transport reliability, session resumption, and durable storage
+  - Ambiguous outcomes when request execution status is unknown
+  - Designing idempotency keys for commands with side effects
+  - Message IDs, sequence numbers, and gap detection
+  - Application-level acknowledgments, checkpoints, and replay
+  - Coordinating database transactions with message emission
+  - Consistency boundaries across multi-service streams
+  - Resuming from business cursors when protocol resumption is unavailable
+  - Selecting retry strategies by error type without amplifying side effects
+- level1: Browser Clients and Interoperability
+  level2:
+  - Browser-to-backend RSocket connection flow over WebSocket
+  - Choosing browser RSocket libraries and verifying version compatibility
+  - Aligning routes, composite metadata, and codecs between Java and JavaScript
+  - Subscribing, canceling, and cleaning up streams with UI lifecycle
+  - Impact of network switches, background tabs, and browser close
+  - Sending credentials and handling token expiration in the browser
+  - WebSocket environment limits, proxies, and Origin policies
+  - Cross-language compatibility testing with payload and metadata contracts
+- level1: System Integration
+  level2:
+  - Choosing where to use RSocket in a multi-service architecture
+  - Bridging HTTP requests to RSocket calls and propagating cancellation
+  - Exposing reactive data sources as request-stream endpoints
+  - Integrating blocking data sources without blocking the event loop
+  - Bridging to Kafka or RabbitMQ and acknowledgment boundaries
+  - Comparing direct RSocket with message brokers for storage and replay
+  - Overview of Spring Integration RSocket inbound and outbound gateways
+  - Preserving deadlines, identity, and correlation IDs across protocols
+  - Choosing protocols by real-time needs, durability, and ecosystem
+- level1: Load Balancing
+  level2:
+  - Impact of long-lived connections on server load distribution
+  - Network-level connection balancing vs. client-side request balancing
+  - Service discovery and updating target instance lists
+  - Overview of rsocket-load-balancer and load-aware instance selection
+  - Managing connection pools and per-server stream limits
+  - Impact of session state and resumption on server failover
+  - Graceful draining when removing a server from a cluster
+  - Avoiding multi-layer retries and retry amplification during outages
+- level1: Observability
+  level2:
+  - Distinguishing connection, stream, payload, and business metrics
+  - Monitoring latency, throughput, error rates, and active streams
+  - Monitoring buffers, demand, and slow-consumer indicators
+  - Monitoring reconnects, resumptions, leases, and setup failures
+  - Integrating Micrometer and application monitoring tools
+  - Propagating correlation IDs and tracing context via metadata
+  - Logging stream lifecycle events and limiting logged payload data
+  - Designing alerts for disconnects, overload, and resource leaks
+- level1: Performance
+  level2:
+  - Designing benchmarks across payload size, connections, and streams
+  - Measuring throughput and latency percentiles instead of averages
+  - Comparing TCP and WebSocket under identical load conditions
+  - Evaluating JSON, CBOR, and Protobuf by serialization cost and size
+  - Impact of prefetch, buffering, and concurrency levels
+  - Impact of fragmentation, zero-copy, and direct memory
+  - Trade-offs between connection sharing and traffic isolation
+  - Isolating network, CPU, GC, event loop, and downstream bottlenecks
+  - Soak testing, multiple slow consumers, and mass disconnects
+- level1: Testing
+  level2:
+  - 'Testing layers: handler unit, protocol, integration, and end-to-end'
+  - Testing Mono, Flux, and error signals with StepVerifier
+  - Controlling demand and cancellation in backpressure tests
+  - Using virtual time for timeouts, retries, and periodic publishers
+  - Simulating edge-case sources with TestPublisher
+  - Testing RSocket Java with local in-memory transport
+  - Spring Boot integration testing with dynamic ports and RSocketRequester
+  - Testing all four interaction models and reverse requests
+  - Testing metadata, codecs, malformed payloads, and contract compatibility
+  - Testing authentication, authorization, and expired tokens
+  - Simulating network loss, rejected resumption, and server restarts
+  - Testing resource release after errors, cancellation, and connection close
+- level1: Troubleshooting
+  level2:
+  - 'Connection failures: wrong port, transport, path, or certificate'
+  - SETUP rejections due to MIME types, versions, or access policies
+  - Route mismatches and interaction model handler signature errors
+  - Payload decoding failures and schema mismatches
+  - No data flowing due to missing subscription or unrequested demand
+  - Growing buffers from slow consumers or non-backpressured sources
+  - Timeouts caused by blocking operations on the event loop
+  - Periodic disconnects from keepalive, proxies, or idle timeouts
+  - Resumption failures due to lost state or exhausted buffers
+  - Payload leaks, premature release, and reference-counting errors
+  - Reading io.rsocket.FrameLogger logs to reconstruct frame exchanges
+  - Distinguishing application, Reactor, RSocket, and transport errors
+- level1: Deployment and Operations
+  level2:
+  - Packaging applications and exposing TCP or WebSocket ports
+  - Configuring reverse proxies and load balancers for long-lived connections
+  - Verifying WebSocket upgrades, frame limits, and idle timeouts
+  - Configuring TLS, certificate management, and secret rotation
+  - Setting connection, stream, memory, and OS resource limits
+  - Health checks, readiness probes, and connection admission capacity
+  - Graceful shutdown and draining active streams
+  - Rolling deployments and cross-version compatibility
+  - Defining recovery policies after restarts and lost session state
+  - Defining latency SLOs, error budgets, and incident runbooks
+- level1: Capstone Projects
+  level2:
+  - Building an RSocket Java client-server pair for all four interaction models
+  - Building a Spring Boot service for order queries and live tracking
+  - Building a bidirectional channel for device control and status feedback
+  - Distributing real-time streams to consumers with varying speeds
+  - Integrating a browser UI via RSocket over WebSocket
+  - Securing services with JWT authentication and route-based authorization
+  - Testing network drops, session resumption, and idempotent processing
+  - Load testing, bottleneck analysis, and memory limit verification
+  - Designing HTTP, SSE, or broker alternatives when RSocket is not a fit
+  - Finalizing stream diagrams, data contracts, and system acceptance criteria

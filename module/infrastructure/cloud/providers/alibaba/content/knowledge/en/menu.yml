@@ -1,0 +1,486 @@
+menu:
+- level1: Alibaba Cloud Overview
+  level2:
+  - Role of Alibaba Cloud in Application Architecture
+  - Service Categories and the Shared Responsibility Model
+  - Regions, Availability Zones, and Resource Scope
+  - Choosing Deployment Regions by Users and Data Requirements
+  - Console, Cloud Shell, CLI, and OpenAPI
+  - Resource IDs, Endpoints, and Naming Conventions
+  - Resource Lifecycle and Dependencies
+  - Public Cloud, Hybrid Cloud, and Multicloud Deployment Models
+  - Alibaba Cloud Learning Roadmap for Java Developers
+- level1: Accounts and Resource Governance
+  level2:
+  - Account Setup and Protecting Recovery Information
+  - Enabling MFA and Separating Admin from Working Accounts
+  - Resource Directory and Multi-Account Organization
+  - Designing Accounts for Dev, Staging, and Production Environments
+  - Resource Groups, Tags, and Resource Classification Conventions
+  - CloudSSO and Centralized Access Management
+  - Control Policies in Resource Directory
+  - ActionTrail and Auditing Management Operations
+  - Cloud Config and Resource Configuration Evaluation
+  - Landing Zone Design and Resource Provisioning Workflows
+- level1: RAM Identity and Access Management
+  level2:
+  - RAM Users, RAM Groups, and RAM Roles
+  - System Policies vs. Custom Policies
+  - 'Policy Structure: Action, Resource, Effect, and Condition'
+  - Designing Least-Privilege Permissions by Job Role
+  - Trust Policies and RAM Role Assumption
+  - STS AssumeRole and Temporary Credential Lifecycle
+  - Cross-Account Resource Access Control
+  - RAM Roles for ECS and Workload Identity on ACK
+  - Federated Login and Identity Provider Integration
+  - AccessKey Lifecycle Management and Access Revocation
+  - Analyzing AccessDenied Errors and Evaluating Effective Permissions
+- level1: VPC Networking Fundamentals
+  level2:
+  - VPC, vSwitch, and Subnet Distribution Across Availability Zones
+  - CIDR Planning and Avoiding Address Overlap
+  - Route Tables, Next Hops, and Routing Flows
+  - Security Groups, Network ACLs, and Network Segmentation Principles
+  - Designing Public, Private, and Data Isolation Tiers
+  - Private IPs, Public IPs, and Elastic IP Addresses
+  - NAT Gateway with SNAT and DNAT
+  - VPC Endpoints and Service Access via PrivateLink
+  - IPv6 Connectivity and Dual-Stack Deployment
+  - VPC Flow Logs and Connection Traffic Analysis
+  - Estimating Bandwidth and Data Transfer Costs in VPC
+- level1: Hybrid and Cross-Region Connectivity
+  level2:
+  - Choosing VPC Peering, CEN, VPN Gateway, and Express Connect
+  - Connecting Multiple VPCs Within the Same Region
+  - Cloud Enterprise Network and Transit Router
+  - Cross-Region and Cross-Account Routing
+  - Site-to-Site VPN to On-Premises Data Centers
+  - SSL VPN for Remote Administrative Access
+  - Express Connect and Dedicated Leased Lines
+  - Designing Link Redundancy and Avoiding Routing Loops
+  - Combining DNS and Routing for Hybrid Environments
+  - Evaluating Latency, Bandwidth, and Cross-Region Connectivity Requirements
+- level1: DNS and Load Balancing
+  level2:
+  - Alibaba Cloud DNS and Domain Record Management
+  - PrivateZone and Private Network DNS Resolution
+  - TTL, DNS Caching, and Domain Cutover Planning
+  - Choosing Between CLB, ALB, and NLB
+  - Listeners, Backend Server Groups, and Health Checks
+  - ALB for HTTP/HTTPS and Host- or Path-Based Routing
+  - NLB for TCP/UDP Connections and Transport-Layer Load
+  - Session Persistence, Connection Draining, and Connection Limits
+  - TLS Termination and Certificate Management on Load Balancers
+  - Global Traffic Manager and Health-Based DNS Routing
+  - Designing Multi-AZ Application Ingress Paths
+- level1: Content Delivery and Media Processing
+  level2:
+  - CDN and Origin Content Delivery Models
+  - Designing Cache Keys, TTLs, and Cache Bypass Rules
+  - Purging, Prefetching, and Handling Content Updates
+  - Using OSS or Application Services as Origins
+  - HTTPS, URL Signing, and Edge Access Control
+  - Optimizing Static and Dynamic Content Acceleration
+  - Image Processing on OSS and Designing Image Variants
+  - Overview of Video Processing, Live Streaming, and VOD Services
+  - Monitoring Cache Hit Ratio, Origin Traffic, and CDN Costs
+- level1: Elastic Compute Service (ECS)
+  level2:
+  - ECS Architecture and Instance Lifecycle
+  - Choosing Instance Families, vCPU, Memory, and CPU Architecture
+  - Choosing Public, Custom, and Shared Images
+  - Bootstrapping Instances with User Data and cloud-init
+  - Attaching vSwitches, Security Groups, and RAM Roles to ECS
+  - SSH Key Login and Secure Connection Management
+  - Instance Metadata and Securing Metadata Access
+  - OS Configuration, Time Synchronization, and Patching
+  - Managing Data Disks, Filesystems, and Mounts on ECS
+  - Resizing, Stopping Instances, and Application Impact
+  - Creating Golden Images and Redeploying Instances
+  - Designing ECS Fleets Behind a Load Balancer
+- level1: Auto Scaling and Compute Selection
+  level2:
+  - Auto Scaling and Scaling Group Design
+  - Scaling Configurations, Launch Templates, and Image Versions
+  - Scheduled, Threshold-Based, and Target-Tracking Scaling
+  - Cooldowns, Warm-Ups, and Handling Instance Count Oscillation
+  - Safe Scale-In and Draining In-Flight Work
+  - Choosing Multi-AZ Instance Distribution Policies
+  - Spot Instances and Handling Compute Interruptions
+  - Elastic Container Instance for Standalone Container Workloads
+  - Choosing ECS, ECI, ACK, or Serverless by Workload Type
+  - Evaluating GPUs and Specialized Compute for Batch Processing
+- level1: Block and File Storage
+  level2:
+  - Comparing Block, File, and Object Storage
+  - Cloud Disks and Performance Selection Criteria
+  - IOPS, Throughput, Latency, and Instance-Side Limits
+  - Cloud Disk Lifecycle and Retention Policies on ECS Deletion
+  - Expanding Disk Capacity and Filesystems
+  - Disk Snapshots and Application Consistency
+  - Cloud Disk Encryption and Key Access Permissions
+  - NAS, Access Protocols, and Mount Targets
+  - File Permissions, Concurrent Access, and File Locking on NAS
+  - Choosing CPFS for Parallel Filesystem Workloads
+- level1: Object Storage Service (OSS)
+  level2:
+  - OSS Buckets, Objects, Keys, and Access Endpoints
+  - Designing Buckets by Environment, Tenant, and Region
+  - Storage Classes and Selection by Access Frequency
+  - Uploads, Downloads, Multipart Uploads, and Resumable Transfers
+  - Data Integrity and Checksum Verification
+  - Bucket Policies, ACLs, and Preventing Accidental Public Access
+  - Presigned URLs and Time-Limited Upload/Download Access
+  - CORS and Direct Browser Uploads
+  - Versioning and Recovering Overwritten or Deleted Objects
+  - Lifecycle Rules and Storage Class Transitions
+  - Cross-Bucket and Cross-Region Replication
+  - Retention, WORM, and Immutability Protection
+  - Event Notifications and Event-Driven Object Processing
+  - Access Logs, Inventory, and Bucket Activity Analysis
+- level1: Container Service for Kubernetes (ACK)
+  level2:
+  - ACK Architecture and Control Plane Management Responsibilities
+  - Choosing an ACK Cluster Mode by Workload
+  - Planning VPC, Pod, and Service CIDR Ranges
+  - Choosing Container Networking with Terway or Flannel
+  - Node Pools, Instance Types, and Multi-AZ Node Distribution
+  - Alibaba Cloud Container Registry and Private Image Repositories
+  - Managing Image Pull Permissions and Private Registry Connectivity
+  - Integrating RAM, RBAC, and Pod Identity
+  - CSI Drivers and Using Cloud Disks or NAS
+  - Ingress and Integrating ALB with ACK
+  - Managing Add-Ons and Cluster Version Compatibility
+- level1: Deploying and Operating Kubernetes
+  level2:
+  - Packaging Applications as Deployments and StatefulSets on ACK
+  - Namespaces, ResourceQuotas, and Environment Isolation
+  - Requests, Limits, and Pod Resource Scheduling
+  - Readiness, Liveness, Startup Probes, and Graceful Shutdown
+  - Topology Spread, Affinity, and PodDisruptionBudget
+  - HPA and Scaling Node Pools on Demand
+  - Evaluating ACK Serverless and Pod-Based Compute
+  - Managing ConfigMaps and Secrets for Kubernetes Workloads
+  - NetworkPolicy and Restricting Inter-Workload Traffic
+  - Cluster Upgrades, Node Draining, and Zero-Downtime Maintenance
+  - Backing Up Manifests and Persistent Data for ACK Applications
+  - Helm, Rollbacks, and Handling Failed Rollouts
+- level1: Serverless and Application Platforms
+  level2:
+  - Function Compute and the Event-Driven Execution Model
+  - HTTP, OSS, and Scheduled Triggers for Function Compute
+  - Java Runtime, Custom Runtime, and Function Packaging
+  - Function Timeouts, Memory, Concurrency, and Cold Starts
+  - Connecting Functions to VPCs and Private Data Services
+  - Execution Roles and Secret Management in Functions
+  - Versions, Aliases, and Controlled Function Releases
+  - Retries, Execution Errors, and Designing Idempotent Functions
+  - Serverless App Engine for Java Applications and Jobs
+  - Deploying JARs or Containers to SAE and Configuring Scaling
+  - EDAS and Choosing an Enterprise Application Management Platform
+  - Comparing Costs and Operational Limits Across FC, SAE, and ECS
+- level1: Relational Databases
+  level2:
+  - Choosing Between ApsaraDB RDS, PolarDB, and OceanBase
+  - Selecting Engine, Version, and Database Instance Specs
+  - Private Networks, Whitelists, and Database Access Accounts
+  - RDS High Availability and Failover Mechanisms
+  - Read Replicas, Read/Write Splitting, and Read Consistency
+  - PolarDB and Cluster Architecture for Relational Workloads
+  - OceanBase and Distributed Relational Data Workloads
+  - Connection Limits, Connection Pools, and Database Proxies
+  - Parameter Groups, Charsets, Collations, and Time Zones
+  - Backups, Binlogs, and Point-in-Time Database Recovery
+  - Slow Queries, Execution Plans, and Index Optimization
+  - Scaling Resources and Modifying Database Configurations
+  - Engine Upgrades and Application Compatibility Testing
+- level1: Caching and NoSQL Databases
+  level2:
+  - Choosing Caches, Document Stores, Wide-Column Stores, and Search Engines
+  - ApsaraDB for Redis, Tair, and Cache Deployment Models
+  - TTL, Eviction Policies, and Cache Capacity Control
+  - Cache-Aside and Mitigating Cache Penetration, Breakdown, and Avalanche
+  - Redis Clusters, Hot Keys, and Key Distribution Design
+  - Cache Failover, Persistence, and Durability Trade-Offs
+  - 'ApsaraDB for MongoDB: Replica Sets vs. Sharding'
+  - Tablestore and Partition Key Design for High-Throughput Data
+  - Lindorm and Multi-Model Data Storage
+  - Alibaba Cloud Elasticsearch and Search Index Design
+  - Comparing Consistency, Latency, and Scalability Across NoSQL Stores
+  - Capacity Planning and Hotspot Mitigation for Data Services
+- level1: Data and Analytics Platforms
+  level2:
+  - Designing a Data Lake on OSS and Data Layering
+  - Data Lake Formation and Data Lake Metadata Management
+  - MaxCompute for Data Warehousing and Batch Processing
+  - EMR and Operating Spark or Hadoop Ecosystems
+  - Realtime Compute for Apache Flink and Streaming Pipelines
+  - Hologres for Interactive Analytics
+  - AnalyticDB and Choosing an Analytical Query Engine
+  - DataWorks and Data Workflow Orchestration
+  - Partitioning, File Formats, and Big Data Query Optimization
+  - Data Lineage, Data Quality, and Access Governance
+  - Monitoring Pipeline SLAs and Data Processing Costs
+- level1: Data Governance and Migration
+  level2:
+  - 'Data Transmission Service: Migration vs. Synchronization'
+  - Assessing Schema Compatibility Before Data Migration
+  - Full Load, CDC, and Synchronization Lag Control
+  - Designing Permissions and Network Connectivity for DTS Tasks
+  - Reconciling Row Counts and Data Integrity
+  - Database Cutover and Data Rollback Plans
+  - Data Management Service and Data Access Governance
+  - SQL Change Approval and Controlled Schema Migrations
+  - Test Data Management and Masking Sensitive Data
+  - Long-Term Archival and Policy-Based Data Deletion
+- level1: Messaging and Event Streaming
+  level2:
+  - Choosing RocketMQ, Kafka, and RabbitMQ on Alibaba Cloud
+  - Managed Message Queues and Choosing Queue vs. Topic Models
+  - Designing Topics, Queues, Consumer Groups, and Subscriptions
+  - Private Endpoints, Authentication, and Broker Authorization
+  - Producer Acknowledgments and Message Durability
+  - Consumer Offsets, Retries, and Dead-Letter Queues
+  - Message Ordering and Ordering Guarantee Scopes
+  - Delayed Messages and Scheduled Execution
+  - Transactional Messages and the Transactional Outbox Pattern
+  - Idempotent Consumers and Handling Duplicate Messages
+  - Backpressure, Backlogs, and Consumer Scaling
+  - Retention, Replay, and Stream Recovery
+- level1: API Management and Orchestration
+  level2:
+  - API Gateway and API Lifecycle Management
+  - Designing API Authentication, Authorization, and Quotas
+  - Connecting API Gateway to VPC Backends
+  - API Versioning, Rate Limiting, and Backend Overload Protection
+  - EventBridge and Event Bus Design
+  - Event Rules, Filtering, Transformation, and Routing
+  - Event Delivery, Retries, and Handling Failed Targets
+  - CloudFlow and Multi-Step Workflow Orchestration
+  - Sagas, Compensation, and Handling Failed Workflows
+  - Choosing Synchronous Calls, Message Queues, or Workflows
+- level1: Microservices with Spring Cloud Alibaba
+  level2:
+  - Role of Spring Cloud Alibaba in the Alibaba Cloud Ecosystem
+  - Verifying JDK, Spring Boot, and Spring Cloud Compatibility
+  - Microservices Engine and Choosing Managed Microservice Platforms
+  - Nacos for Service Discovery and Instance Registration
+  - Nacos Config, Namespaces, Groups, and Configuration Change Management
+  - Client-Side Load Balancing and Instance List Updates
+  - Sentinel for Flow Control and Circuit Breaking
+  - Coordinating Timeouts, Retries, and Bulkheads Across Services
+  - Seata and Distributed Transaction Trade-Offs
+  - SchedulerX and Distributed Scheduled Jobs
+  - Gray Releases and Microservice Version Routing
+  - Observing Dependencies and Preventing Cascading Failures in Microservices
+- level1: Java SDK and OpenAPI
+  level2:
+  - Selecting the Java SDK by Product and API Version
+  - Initializing the OpenAPI Client and Configuring Regional Endpoints
+  - Credential Providers and the Credential Resolution Chain
+  - Using RAM Roles, STS, and Automatic Credential Refresh
+  - Configuring HTTP Connection Pools, Connect Timeouts, and Read Timeouts
+  - Request Signing and Diagnosing Clock Skew
+  - Pagination, Rate Limits, and Controlling API Request Volume
+  - Retries with Exponential Backoff and Jitter
+  - Idempotency Tokens and Handling Ambiguous Request Outcomes
+  - Asynchronous APIs, Polling, and Checking Resource Status
+  - Classifying SDK Errors, HTTP Status Codes, and Service Exceptions
+  - Request IDs, Safe Logging, and Redacting Credentials
+  - Managing Dependency Versions and Testing Cloud Adapter Layers
+- level1: Service Integration in Java
+  level2:
+  - Designing Application Interfaces and Adapters for Alibaba Cloud Services
+  - Configuring Spring Boot by Environment and Cloud Account
+  - Uploading Large Files to OSS via Streaming and Multipart Upload
+  - Generating Time-Limited Download URLs from a Java Backend
+  - Connecting to RDS or PolarDB with JDBC and HikariCP
+  - Recovering Java Connections After a Database Failover
+  - Using Redis or Tair with Spring Data Redis
+  - Integrating RocketMQ Producers and Consumers in Applications
+  - Connecting to Kafka or RabbitMQ from Java Services
+  - Publishing Consistent Domain Events with Transactional Outbox
+  - Calling Cloud Services Asynchronously and Bounding Concurrency
+  - Integration Testing in Isolated Environments with Resource Cleanup
+  - Creating Sample Configurations Without AccessKeys or Secrets
+- level1: Deploying and Optimizing Java Applications
+  level2:
+  - Choosing a JDK and Building Production Java Images
+  - Running Spring Boot on ECS with systemd
+  - Configuring the JVM for Container CPU and Memory Limits
+  - Evaluating GC, Heap, Metaspace, and Native Memory
+  - Sizing Thread Pools and Connection Pools for Cloud Resources
+  - Optimizing Startup Time and Readiness for Java Applications
+  - Handling SIGTERM and Closing Resources Before Instance or Pod Termination
+  - Capturing Thread Dumps, Heap Dumps, and Java Flight Recorder Profiles
+  - Analyzing Latency and Isolating JVM vs. Infrastructure Bottlenecks
+  - Load Testing and Determining Single-Instance Capacity
+  - Designing Health Endpoints and Java Release Rollback Strategies
+- level1: AI and Machine Learning
+  level2:
+  - Choosing Between Model Studio, PAI, and GPU Infrastructure
+  - Calling Models via DashScope from Java Applications
+  - Streaming Responses, Token Budgets, and Model Call Limits
+  - Embeddings and Designing RAG Pipelines with Cloud Data
+  - Model Access Control and Protecting Input Data
+  - PAI for Model Training, Management, and Deployment
+  - Choosing Inference Endpoints and Scaling Strategies
+  - Evaluating Inference Quality, Latency, and Cost
+  - Managing Model Versions and Observing AI Application Errors
+- level1: Observability
+  level2:
+  - Designing Metrics, Logs, Traces, and Correlation IDs
+  - CloudMonitor and Alibaba Cloud Resource Monitoring
+  - Simple Log Service and Log Ingestion Architecture
+  - Logstores, Indexes, Queries, and Log Retention
+  - Collecting Logs from ECS, Containers, and Java Applications
+  - Managed Service for Prometheus and Kubernetes Metric Collection
+  - Grafana Dashboards and Service Metric Tracking
+  - ARMS and APM for Java Applications
+  - OpenTelemetry and Distributed Tracing Across Services
+  - Defining SLIs, SLOs, and User-Impact Alerts
+  - Alert Routing, Escalation, and Reducing Alert Noise
+  - Synthetic Monitoring and User Journey Checks
+  - Sampling, Cardinality, and Optimizing Observability Costs
+- level1: Infrastructure and Application Security
+  level2:
+  - Threat Modeling for Alibaba Cloud Applications
+  - Security Center and Host Security Posture Management
+  - Image Vulnerability Scanning and Patch Management Workflows
+  - Bastionhost and Administrative Session Control
+  - Cloud Firewall and Perimeter Traffic Control
+  - WAF for Web Applications and APIs
+  - Anti-DDoS and Attack Response Preparedness
+  - Designing Defense in Depth for Application Access Paths
+  - Tenant Isolation and Segmenting Sensitive Workloads
+  - Detecting Anomalous Behavior from Logs and Audit Trails
+  - Responding to Compromised AccessKeys or Accounts
+  - Pre-Production Security Review Process
+- level1: Data Protection and Secrets
+  level2:
+  - KMS, Encryption Keys, and Separation of Key Management Duties
+  - Envelope Encryption and Customer-Managed Keys
+  - Secrets Manager and Application Secret Lifecycle
+  - Rotating Database Credentials and Updating Applications
+  - Internal TLS, Public TLS, and End-to-End Authentication
+  - Certificate Management and Automated Renewal
+  - Data Classification and Choosing Storage Locations
+  - Encrypting Data on OSS, Cloud Disks, and Databases
+  - Managing Decryption Permissions and Auditing Key Usage
+  - Masking, Tokenization, and Protecting Data in Logs
+  - Reviewing Configurations, Retaining Evidence, and Compliance Mapping
+- level1: IaC and Automation
+  level2:
+  - Alibaba Cloud CLI and Execution Profile Selection
+  - Resource Orchestration Service and Stack Lifecycle
+  - ROS Templates with Parameters, Outputs, and Dependencies
+  - Terraform Alibaba Cloud Provider and Authentication Setup
+  - Terraform Modules for VPC, ECS, OSS, and Databases
+  - Managing Terraform State, Locking, and Backend Access
+  - Splitting State by Environment and Limiting Blast Radius
+  - Importing Existing Resources and Detecting Configuration Drift
+  - Reading Plans, Handling Replacements, and Protecting Stateful Resources
+  - CloudOps Orchestration Service and Runbook Automation
+  - Designing Idempotent Automation Resilient to API Throttling
+  - Cleaning Up Test Environments by Tag and Dependency Checks
+- level1: CI/CD and GitOps
+  level2:
+  - Designing Build, Test, and Deployment Pipelines for Alibaba Cloud
+  - Granting Pipeline Permissions with Temporary Identities
+  - Building, Tagging, and Pushing Container Images to ACR
+  - Dependency Scanning, Image Scanning, and Artifact Provenance
+  - Promoting Immutable Artifacts Across Environments
+  - Deploying Applications to ECS, ACK, or SAE from Pipelines
+  - GitOps for ACK with Git-Managed Configuration
+  - Rolling Updates, Blue-Green, and Canary Deployments
+  - Coordinating Database Migrations with Application Releases
+  - Verification Gates, Automated Rollbacks, and Post-Deployment Checks
+- level1: Operations and Change Management
+  level2:
+  - Building a Resource Inventory and Dependency Map
+  - Operational Runbooks by Alert and Incident Type
+  - Maintenance Scheduling and Change Impact Assessment
+  - Managing Quotas, Service Limits, and Limit Increase Requests
+  - Managing Version, Image, and Deployment Configuration Lifecycles
+  - Automating Patching and Post-Maintenance Verification
+  - Managing Drift Between Declared Configuration and Live Resources
+  - Incident Command, Incident Logs, and Postmortems
+  - Operational Handover and Production Readiness Criteria
+- level1: Backup and Recovery
+  level2:
+  - Defining RPO, RTO, and Protection Scope
+  - Distinguishing Snapshots, Replication, and Independent Backups
+  - Cloud Backup and Workload Protection Policies
+  - Backing Up ECS, NAS, and Application Data
+  - Business-Consistent Database Backups
+  - Isolating Backups with Dedicated Accounts and Permissions
+  - Cross-Region Backups and Replication Bandwidth Limits
+  - Full-System vs. Granular Component Recovery
+  - Verifying Integrity and Periodic Recovery Drills
+  - Managing Retention, Backup Costs, and Recovery Evidence
+- level1: Reliability Engineering
+  level2:
+  - Analyzing Failure Domains and Single Points of Failure
+  - Stateless Design and Decoupling State from Compute
+  - Multi-AZ Architecture for Java Applications
+  - Cross-Region Active-Passive and Active-Active Architectures
+  - Designing DR Across Network, Application, and Data Tiers
+  - Timeout Budgets, Retry Budgets, and Preventing Retry Storms
+  - Graceful Degradation and Prioritizing Core Functionality
+  - Capacity Headroom and Planning for Traffic Spikes
+  - Chaos Testing and Dependency Failure Drills
+  - Trade-Offs Among Consistency, Availability, Latency, and Cost
+- level1: Cost Management
+  level2:
+  - Pay-As-You-Go, Subscription, and Commitment Pricing Models
+  - Reading Bills and Separating Compute from Data Transfer Costs
+  - Cost Allocation by Account, Resource Group, and Tag
+  - Setting Budgets, Alerts, and Anomaly Detection
+  - Rightsizing ECS, Databases, and ACK Node Pools
+  - Combining Auto Scaling with Off-Hours Environment Shutdowns
+  - Matching Savings Commitments to Demand and Load Variability
+  - Optimizing OSS Lifecycle, Snapshots, and Long-Term Storage
+  - Optimizing NAT, Load Balancer, CDN, and Egress Costs
+  - Estimating Costs for FC, SAE, and Container Workloads
+  - Building a TCO Model and Validating Costs Before Scaling
+- level1: Migrating to Alibaba Cloud
+  level2:
+  - Assessing Existing Applications, Dependencies, and Infrastructure
+  - Choosing Rehost, Replatform, or Refactor
+  - Planning Migration Waves Around Dependency Constraints
+  - Server Migration Center and Migrating Servers to ECS
+  - Migrating Files and Objects with Integrity Verification
+  - Migrating Containers and Configurations to ACK
+  - Coordinating Application Migration with Database Migration Pipelines
+  - Cutover Rehearsals, DNS Switching, and Downtime Assessment
+  - Post-Migration Performance, Security, and Cost Validation
+  - Migration Rollback and Controlled Decommissioning
+- level1: Troubleshooting
+  level2:
+  - Building Diagnostic Trees by Symptom and Service Layer
+  - 'Unreachable ECS: Routing, Security Groups, and OS Services'
+  - DNS or TLS Errors on Application Access Paths
+  - Load Balancer Reporting Unhealthy Backends
+  - ECS Exhausted CPU, Memory, or Disk Space
+  - OSS Returning Signature, URL Expiration, or Access Errors
+  - Java SDK Throttling, Timeout, or Endpoint Errors
+  - Database Connection Exhaustion, Lock Contention, and Slow Queries
+  - Redis Disconnections, Hot Keys, and Rising Cache Misses
+  - Growing Message Backlogs and Repeated Consumer Processing
+  - ACK Pods Stuck in Pending, CrashLoopBackOff, or ImagePullBackOff
+  - Function Compute Cold Start Spikes and Concurrency Limits
+  - Microservice Deregistration, Config Errors, and Open Circuit Breakers
+  - Isolating Latency Using Metrics, Logs, and Traces
+  - Collecting Request IDs and Preparing Support Cases
+- level1: Capstone Project
+  level2:
+  - Build a Minimal Landing Zone with Accounts, RAM, and Budgets
+  - Deploy Spring Boot on ECS with ALB and RDS
+  - Build a File Management Service with OSS and Presigned URLs
+  - Deploy Microservices on ACK with Nacos and Sentinel
+  - Build an Asynchronous Order Flow with RocketMQ and Outbox
+  - Create a File Processing Pipeline with OSS, EventBridge, and Function Compute
+  - Integrate a Java RAG Assistant with Model Studio and Private Data
+  - Automate Infrastructure and Application Delivery with Terraform and GitOps
+  - Configure SLOs and Run an Availability Zone Failover Drill
+  - Review the Final Architecture for Security, Reliability, and Cost

@@ -1,381 +1,381 @@
 menu:
-  - level1: "Nền tảng cloud compute"
-    level2:
-      - "Cloud compute là gì và tài nguyên tính toán được cung cấp như thế nào"
-      - "Phân biệt IaaS, PaaS, CaaS và FaaS trong thực thi ứng dụng"
-      - "Máy ảo, container và hàm serverless: mô hình thực thi và giới hạn"
-      - "Trách nhiệm của khách hàng và nhà cung cấp đối với compute"
-      - "Phân loại workload theo thời gian chạy, trạng thái và nhu cầu tài nguyên"
-      - "Region, availability zone và phạm vi lỗi của tài nguyên compute"
-      - "Phân biệt control plane và data plane trong dịch vụ compute"
-      - "Quy trình lựa chọn nền tảng compute theo yêu cầu workload"
-  - level1: "Kiến trúc hạ tầng tính toán"
-    level2:
-      - "Máy chủ vật lý, hypervisor và cơ chế ảo hóa máy chủ"
-      - "Máy ảo, bare metal và dedicated host: mức độ kiểm soát và cô lập"
-      - "Chia sẻ tài nguyên, noisy neighbor và tác động đến workload"
-      - "Instance family, machine type và cấu hình máy tùy chỉnh"
-      - "Kiến trúc x86 và Arm: tính tương thích của ứng dụng và thư viện"
-      - "Vị trí đặt máy, affinity và anti-affinity giữa các workload"
-      - "Capacity pool, hạn mức tài nguyên và khả năng cấp phát thực tế"
-      - "Mô hình thuê riêng phần cứng và yêu cầu giấy phép phần mềm"
-  - level1: "CPU, bộ nhớ và chọn cấu hình máy"
-    level2:
-      - "vCPU, core, thread và cách diễn giải cấu hình máy ảo"
-      - "Xung nhịp, hiệu năng đơn luồng và mức độ song song của ứng dụng"
-      - "Máy burstable, CPU credit và giới hạn hiệu năng duy trì"
-      - "RAM, băng thông bộ nhớ và workload cần nhiều bộ nhớ"
-      - "NUMA, CPU pinning và tính cục bộ của bộ nhớ"
-      - "Phân biệt máy general purpose, compute optimized và memory optimized"
-      - "Ảnh hưởng của giới hạn mạng và đĩa khi lựa chọn machine type"
-      - "Ước lượng cấu hình từ lưu lượng, thời gian xử lý và lượng dữ liệu"
-      - "Right-sizing dựa trên số liệu sử dụng và khoảng dự phòng"
-  - level1: "GPU và bộ tăng tốc"
-    level2:
-      - "GPU, TPU và các bộ tăng tốc chuyên dụng phục vụ compute"
-      - "Phân biệt workload huấn luyện, suy luận và xử lý đồ họa"
-      - "VRAM, băng thông bộ nhớ và giới hạn kích thước mô hình"
-      - "Driver, runtime và tính tương thích của thư viện tăng tốc"
-      - "Phân chia GPU và chia sẻ tài nguyên giữa nhiều workload"
-      - "Liên kết nhiều GPU và truyền dữ liệu giữa các máy"
-      - "Đo mức sử dụng bộ tăng tốc và nhận diện nút thắt cấp dữ liệu"
-      - "Lựa chọn máy tăng tốc theo hiệu năng, chi phí và khả năng cấp phát"
-  - level1: "Ảnh máy và hệ điều hành"
-    level2:
-      - "Boot image, custom image và machine template khác nhau thế nào"
-      - "Lựa chọn Linux hoặc Windows theo ứng dụng và khả năng vận hành"
-      - "UEFI, Secure Boot và chuỗi khởi động máy ảo"
-      - "Thiết kế golden image với các thành phần dùng chung"
-      - "Xây dựng image theo pipeline và quản lý phiên bản"
-      - "Kiểm tra lỗ hổng, tính toàn vẹn và nguồn gốc image"
-      - "Loại bỏ bí mật và dữ liệu nhận dạng trước khi tạo image"
-      - "Phân phối image qua nhiều region và nhiều tài khoản"
-      - "Quản lý vòng đời image và tương thích khi đổi dòng máy"
-  - level1: "Vòng đời máy ảo"
-    level2:
-      - "Tạo máy ảo và hiểu các trạng thái trong quá trình cấp phát"
-      - "Start, stop, reboot, terminate và tác động đến dữ liệu, địa chỉ mạng"
-      - "Phân biệt stop, deallocate và hibernate giữa các mô hình dịch vụ"
-      - "Thay đổi CPU, bộ nhớ và loại máy trong vòng đời workload"
-      - "Metadata của máy ảo và cách ứng dụng nhận biết môi trường chạy"
-      - "Khóa chống xóa và bảo vệ máy khỏi thao tác ngoài ý muốn"
-      - "Xử lý lỗi cấp phát do thiếu capacity, quota hoặc cấu hình không hợp lệ"
-      - "Tác vụ bất đồng bộ, trạng thái đích và chờ máy sẵn sàng"
-      - "Thu hồi máy và kiểm tra tài nguyên phụ thuộc còn tồn tại"
-  - level1: "Cấp phát và tự động hóa"
-    level2:
-      - "Cấp phát compute bằng console, CLI, SDK và API"
-      - "Thiết kế hạ tầng compute dưới dạng mã"
-      - "Mẫu khai báo, biến đầu vào và tái sử dụng cấu hình máy"
-      - "Tính idempotent và quản lý trạng thái khi cấp phát tài nguyên"
-      - "Phân tách cấu hình compute theo môi trường phát triển và sản xuất"
-      - "Quản lý thứ tự phụ thuộc giữa máy, đĩa, mạng và quyền truy cập"
-      - "Phát hiện configuration drift và đồng bộ với cấu hình chuẩn"
-      - "Tích hợp kiểm tra và phê duyệt thay đổi trong pipeline hạ tầng"
-      - "Rollback và dọn tài nguyên khi quá trình triển khai thất bại"
-  - level1: "Khởi động và triển khai ứng dụng"
-    level2:
-      - "User data, startup script và cloud-init trong lần khởi động đầu"
-      - "Thiết kế bootstrap có thể chạy lại và phục hồi sau lỗi"
-      - "Tách cấu hình ứng dụng khỏi image và mã nguồn"
-      - "Lấy secret khi chạy bằng danh tính của workload"
-      - "Quản lý tiến trình, service và thứ tự khởi động ứng dụng"
-      - "Truyền tín hiệu readiness sau khi ứng dụng khởi tạo xong"
-      - "So sánh cập nhật tại chỗ với thay máy theo mô hình immutable"
-      - "Rolling update, blue-green và canary trên nhóm máy ảo"
-      - "Graceful shutdown và hoàn tất tác vụ trước khi máy bị thu hồi"
-  - level1: "Lưu trữ phục vụ compute"
-    level2:
-      - "Boot disk, data disk và local ephemeral disk"
-      - "Block storage, file storage và object storage dưới góc nhìn ứng dụng"
-      - "IOPS, throughput, latency và queue depth của đĩa"
-      - "Lựa chọn dung lượng, loại đĩa và giới hạn I/O theo máy"
-      - "Gắn, tháo và mở rộng volume an toàn"
-      - "Mount, filesystem và quyền truy cập dữ liệu trong máy"
-      - "Quản lý dữ liệu bền vững khi máy bị thay thế hoặc xóa"
-      - "Snapshot nhất quán và phối hợp với ứng dụng đang ghi dữ liệu"
-      - "Mã hóa đĩa và quản lý quyền sử dụng khóa"
-  - level1: "Kết nối mạng cho workload"
-    level2:
-      - "VPC hoặc VNet, subnet và vị trí đặt giao diện mạng của máy"
-      - "Địa chỉ IP riêng, IP công cộng và địa chỉ tĩnh"
-      - "Route, NAT và kết nối đi ra của máy không có IP công cộng"
-      - "Firewall, security group và quy tắc truy cập compute"
-      - "DNS, hostname và phát hiện dịch vụ giữa các máy"
-      - "Kết nối riêng từ workload đến dịch vụ cloud"
-      - "Thông lượng mạng, giới hạn kết nối và hiệu năng theo kích thước máy"
-      - "Nhiều giao diện mạng, nhiều địa chỉ IP và định tuyến tại hệ điều hành"
-      - "MTU, packet loss và độ trễ trong giao tiếp giữa workload"
-      - "Thiết kế luồng ingress, egress và truy cập quản trị"
-  - level1: "Danh tính và truy cập máy"
-    level2:
-      - "Phân biệt quyền quản trị tài nguyên với quyền đăng nhập hệ điều hành"
-      - "Service account, managed identity và instance role cho workload"
-      - "Cấp quyền tối thiểu để ứng dụng gọi dịch vụ cloud"
-      - "SSH key, chứng chỉ SSH và quản lý tài khoản Linux"
-      - "RDP và quản lý danh tính đăng nhập Windows"
-      - "Truy cập qua bastion, proxy hoặc dịch vụ quản trị phiên"
-      - "Thông tin xác thực ngắn hạn và luân chuyển quyền truy cập"
-      - "Ghi nhật ký phiên quản trị và cơ chế truy cập khẩn cấp"
-  - level1: "Bảo mật workload compute"
-    level2:
-      - "Threat modeling cho máy ảo, container và hàm serverless"
-      - "Giảm bề mặt tấn công bằng baseline hệ điều hành tối thiểu"
-      - "Bảo vệ metadata endpoint trước SSRF và đánh cắp thông tin xác thực"
-      - "Ngăn đưa khóa truy cập và secret vào image, script hoặc log"
-      - "Cô lập workload bằng mạng, danh tính và ranh giới tài nguyên"
-      - "Mã hóa dữ liệu trong bộ nhớ và mô hình confidential computing"
-      - "Measured boot, attestation và xác minh môi trường thực thi"
-      - "Quét lỗ hổng hệ điều hành và phần mềm phụ thuộc"
-      - "Bảo vệ runtime, phát hiện hành vi bất thường và phản ứng sự cố"
-      - "Thu thập bằng chứng và cô lập máy nghi bị xâm nhập"
-  - level1: "Bảo trì hệ điều hành và máy chủ"
-    level2:
-      - "Xây dựng baseline cấu hình và quản lý bản vá"
-      - "Lập lịch bảo trì theo mức độ quan trọng của workload"
-      - "Áp dụng bản vá bằng cập nhật tại chỗ hoặc thay image"
-      - "Drain lưu lượng và tác vụ trước khi khởi động lại"
-      - "Sự kiện bảo trì của nhà cung cấp và tác động đến máy khách"
-      - "Live migration, reboot và host replacement trong bảo trì"
-      - "Theo dõi vòng đời hệ điều hành, kernel và phần mềm hỗ trợ"
-      - "Xác minh sức khỏe và phục hồi sau đợt cập nhật lỗi"
-  - level1: "Giám sát và khả năng quan sát"
-    level2:
-      - "Phân biệt chỉ số từ hypervisor, hệ điều hành và ứng dụng"
-      - "Thu thập CPU, memory, swap, disk và network bằng agent"
-      - "Theo dõi sức khỏe instance và phân biệt lỗi host với lỗi guest"
-      - "Thu thập system log, application log và startup log"
-      - "Liên kết log, metric và trace theo workload hoặc instance"
-      - "Xây dựng dashboard theo lưu lượng, lỗi, độ trễ và độ bão hòa"
-      - "Đặt SLI, SLO và cảnh báo theo tác động đến người dùng"
-      - "Cảnh báo thiếu dung lượng, cạn tài nguyên và tăng chi phí bất thường"
-      - "Kiểm soát cardinality, thời gian lưu giữ và chi phí telemetry"
-  - level1: "Chẩn đoán sự cố compute"
-    level2:
-      - "Quy trình khoanh vùng lỗi từ cloud platform đến ứng dụng"
-      - "Máy không khởi động: boot log, serial console và rescue disk"
-      - "Không thể SSH hoặc RDP: kiểm tra danh tính, mạng và dịch vụ đăng nhập"
-      - "CPU cao: phân biệt tải thật, vòng lặp lỗi và tranh chấp tài nguyên"
-      - "Thiếu bộ nhớ: OOM, swap, memory leak và giới hạn tiến trình"
-      - "Đĩa đầy hoặc I/O chậm: inode, hàng đợi và giới hạn volume"
-      - "Kết nối chập chờn: route, DNS, firewall và giới hạn cổng kết nối"
-      - "Ứng dụng treo: thread dump, deadlock và thời gian chờ phụ thuộc"
-      - "Lỗi sau khi đổi image, driver hoặc machine type"
-      - "Viết runbook, timeline sự cố và hành động ngăn tái diễn"
-  - level1: "Đo kiểm và tối ưu hiệu năng"
-    level2:
-      - "Xác định mục tiêu latency, throughput và mức sử dụng tài nguyên"
-      - "Thiết kế benchmark đại diện cho dữ liệu và hành vi thực tế"
-      - "Đo p50, p95, p99 và phân phối độ trễ dưới tải"
-      - "Phân biệt nút thắt CPU, bộ nhớ, I/O và dịch vụ phụ thuộc"
-      - "Tối ưu số worker, thread pool và mức đồng thời"
-      - "Tối ưu JVM, heap và garbage collection trên tài nguyên cloud"
-      - "Tối ưu cấu hình hệ điều hành và giới hạn file descriptor"
-      - "Đánh giá cache, locality và chi phí truyền dữ liệu giữa máy"
-      - "So sánh hiệu năng trên mỗi đơn vị chi phí giữa các cấu hình"
-  - level1: "Cân bằng tải cho compute"
-    level2:
-      - "Cân bằng tải lớp 4 và lớp 7 cho các nhóm workload"
-      - "Backend pool, target group và đăng ký máy tự động"
-      - "Health check và ngưỡng loại máy lỗi khỏi phục vụ"
-      - "Thuật toán phân phối tải và giới hạn kết nối"
-      - "TLS termination, kết nối đến backend và yêu cầu mã hóa"
-      - "Session affinity và tác động của trạng thái phiên"
-      - "Connection draining và xử lý kết nối dài khi thay máy"
-      - "Cân bằng tải theo zone hoặc region và ảnh hưởng của luồng mạng"
-  - level1: "Nhóm máy và tự động co giãn"
-    level2:
-      - "Nhóm instance có quản lý và mẫu cấu hình máy thành viên"
-      - "Horizontal scaling và vertical scaling theo đặc điểm workload"
-      - "Target tracking, step scaling và lịch co giãn"
-      - "Lựa chọn metric theo CPU, độ trễ, độ sâu hàng đợi hoặc mức đồng thời"
-      - "Warmup, cooldown và thời gian máy mới sẵn sàng"
-      - "Giới hạn min, max, desired capacity và dự phòng tài nguyên"
-      - "Scale-in an toàn và bảo vệ máy đang xử lý tác vụ"
-      - "Phân phối capacity giữa nhiều zone và nhiều loại máy"
-      - "Phối hợp co giãn compute với giới hạn của dịch vụ phụ thuộc"
-      - "Phát hiện dao động co giãn và kiểm thử chính sách dưới tải biến động"
-  - level1: "Sẵn sàng cao và khả năng chịu lỗi"
-    level2:
-      - "Xác định failure domain ở mức tiến trình, máy, zone và region"
-      - "Thiết kế stateless để có thể thay thế máy tự động"
-      - "Nhân bản workload qua nhiều zone và tránh điểm lỗi duy nhất"
-      - "Auto-healing và phân biệt sửa máy với khởi động lại ứng dụng"
-      - "Quorum, split-brain và ràng buộc của workload có trạng thái"
-      - "Chọn active-active hoặc active-passive theo yêu cầu dịch vụ"
-      - "Capacity dự phòng và hành vi khi mất một zone"
-      - "Thử nghiệm lỗi có kiểm soát và xác minh khả năng phục hồi"
-  - level1: "Sao lưu, khôi phục và di chuyển"
-    level2:
-      - "RPO, RTO và phạm vi bảo vệ của backup workload"
-      - "Phân biệt snapshot, image, backup dữ liệu và cấu hình triển khai"
-      - "Thiết kế lịch sao lưu và thời gian lưu giữ"
-      - "Khôi phục máy cùng đĩa, quyền truy cập và kết nối mạng"
-      - "Sao chép image và dữ liệu để khôi phục ở region khác"
-      - "Di chuyển workload theo rehost, replatform hoặc refactor"
-      - "Đánh giá tương thích trước khi đổi kiến trúc CPU hoặc nhà cung cấp"
-      - "Lập kế hoạch cutover, đồng bộ dữ liệu và rollback"
-      - "Diễn tập khôi phục và đo RPO, RTO thực tế"
-  - level1: "Compute có thể bị thu hồi"
-    level2:
-      - "Spot, preemptible và interruptible compute hoạt động như thế nào"
-      - "Nhận diện workload phù hợp với tài nguyên có thể bị thu hồi"
-      - "Xử lý tín hiệu gián đoạn và thời gian dừng có giới hạn"
-      - "Checkpoint, retry và khôi phục tiến độ tác vụ"
-      - "Thiết kế tác vụ idempotent khi thực thi lại"
-      - "Kết hợp capacity ổn định và capacity có thể bị thu hồi"
-      - "Đa dạng hóa instance type, zone và nguồn cấp tài nguyên"
-      - "Đánh giá chi phí thực tế có tính đến gián đoạn và thời gian hoàn thành"
-  - level1: "Mô hình chi phí compute"
-    level2:
-      - "Các thành phần chi phí: máy, đĩa, mạng, giấy phép và dịch vụ quản lý"
-      - "On-demand và cách đo thời gian sử dụng tài nguyên"
-      - "Cam kết sử dụng và quyền lợi giảm giá theo mô hình nhà cung cấp"
-      - "Phân biệt ưu đãi giá với bảo đảm capacity"
-      - "Tính chi phí tài nguyên nhàn rỗi, máy dừng và tài nguyên đi kèm"
-      - "Lập lịch tắt mở và loại bỏ tài nguyên không còn sử dụng"
-      - "Phân bổ chi phí bằng tag, owner và môi trường"
-      - "So sánh tổng chi phí sở hữu giữa VM, container và serverless"
-      - "Lập ngân sách, dự báo và đo chi phí trên mỗi yêu cầu hoặc tác vụ"
-  - level1: "Nền tảng container"
-    level2:
-      - "Container image, runtime và vòng đời container"
-      - "Namespace, cgroup và ranh giới cô lập với máy chủ"
-      - "Thiết kế image tối thiểu và tối ưu các lớp build"
-      - "Image đa kiến trúc cho x86 và Arm"
-      - "CPU limit, memory limit và hiện tượng throttling hoặc OOM"
-      - "Filesystem tạm thời và lưu trữ bền vững cho container"
-      - "Truyền cấu hình, secret và danh tính vào container"
-      - "Signal, PID 1 và dừng container đúng cách"
-      - "Registry, quét image, chữ ký và nguồn gốc phần mềm"
-  - level1: "Dịch vụ chạy container"
-    level2:
-      - "Chọn container trên VM hoặc dịch vụ container có quản lý"
-      - "Task, service, revision và đơn vị triển khai container"
-      - "Lựa chọn capacity dựa trên CPU, memory và yêu cầu mạng"
-      - "Networking, cổng dịch vụ và service discovery cho container"
-      - "Health probe và vòng đời triển khai của container service"
-      - "Co giãn container theo yêu cầu, mức đồng thời hoặc hàng đợi"
-      - "Rolling update, phân chia lưu lượng và rollback phiên bản"
-      - "Log, metric và xử lý lỗi khi container bị khởi động lại"
-      - "Ranh giới trách nhiệm vận hành của mô hình container serverless"
-  - level1: "Compute trong Kubernetes"
-    level2:
-      - "Node, pod và phân chia trách nhiệm giữa control plane với worker"
-      - "Requests, limits và cơ chế scheduler bố trí pod"
-      - "Node pool, loại máy và phân tách workload theo nhu cầu"
-      - "Affinity, anti-affinity và topology spread cho pod"
-      - "Taint, toleration và bố trí workload đặc thù"
-      - "Horizontal Pod Autoscaler, Vertical Pod Autoscaler và co giãn node"
-      - "Đồng bộ tốc độ co giãn pod với thời gian cấp phát node"
-      - "PodDisruptionBudget, drain và nâng cấp node an toàn"
-      - "GPU, device plugin và lập lịch bộ tăng tốc"
-      - "Spot node và chiến lược duy trì capacity cho workload quan trọng"
-  - level1: "Mô hình hàm serverless"
-    level2:
-      - "Function, trigger, event và môi trường thực thi"
-      - "Đóng gói hàm bằng source package hoặc container image"
-      - "Runtime được hỗ trợ và trách nhiệm cập nhật mã ứng dụng"
-      - "Cold start, warm execution và tái sử dụng execution environment"
-      - "CPU, memory, thời gian chạy và dung lượng lưu trữ tạm"
-      - "Mức đồng thời, tốc độ tạo instance và giới hạn mở rộng"
-      - "Phân biệt gọi đồng bộ, bất đồng bộ và nhận sự kiện theo lô"
-      - "Quản lý trạng thái ngoài hàm và giới hạn sử dụng dữ liệu cục bộ"
-      - "Thiết kế hàm theo nghiệp vụ và lựa chọn kích thước đơn vị xử lý"
-      - "Tiêu chí lựa chọn giữa hàm serverless và dịch vụ chạy dài hạn"
-  - level1: "Vận hành và tối ưu serverless"
-    level2:
-      - "Cấp danh tính và quyền tối thiểu cho từng hàm"
-      - "Kết nối hàm với mạng riêng và dịch vụ phụ thuộc"
-      - "Timeout, retry, backoff và xử lý sự kiện trùng lặp"
-      - "Dead-letter queue và phục hồi sự kiện xử lý thất bại"
-      - "Giới hạn mức đồng thời để bảo vệ hệ thống phía sau"
-      - "Version, alias và phát hành hàm theo tỷ lệ lưu lượng"
-      - "Tối ưu khởi tạo runtime và giảm tác động của cold start"
-      - "Log, trace và chẩn đoán lỗi trong chuỗi xử lý sự kiện"
-      - "Đo chi phí theo lượt gọi, thời gian chạy và tài nguyên cấp phát"
-      - "Kiểm thử tải và diễn tập lỗi cho ứng dụng serverless"
-  - level1: "Xử lý nền và theo lô"
-    level2:
-      - "Phân biệt background worker, batch job và dịch vụ phục vụ trực tiếp"
-      - "Hàng đợi công việc và cơ chế điều phối worker"
-      - "Job definition, môi trường thực thi và đầu vào của tác vụ"
-      - "Chia nhỏ dữ liệu, array job và xử lý song song"
-      - "Phụ thuộc giữa các job và điều phối workflow"
-      - "Timeout, retry và phân loại lỗi có thể thử lại"
-      - "Checkpoint và bảo đảm không làm trùng tác động nghiệp vụ"
-      - "Chọn capacity cho batch theo deadline và ngân sách"
-      - "Theo dõi tiến độ, tỷ lệ thành công và chi phí theo job"
-  - level1: "Điện toán hiệu năng cao"
-    level2:
-      - "Workload HPC và khác biệt với dịch vụ web thông thường"
-      - "Scale-up, scale-out và phần có thể song song hóa"
-      - "MPI, giao tiếp giữa node và yêu cầu độ trễ mạng"
-      - "RDMA, mạng tốc độ cao và bố trí cụm máy gần nhau"
-      - "Shared filesystem, dữ liệu đầu vào và nút thắt I/O của cụm"
-      - "Scheduler, hàng đợi và cấp phát tài nguyên cho công việc"
-      - "Checkpoint và phục hồi công việc chạy dài"
-      - "Đánh giá thời gian hoàn thành, hiệu suất song song và chi phí toàn cụm"
-  - level1: "Compute lai và điện toán biên"
-    level2:
-      - "Phân biệt hybrid cloud, edge compute và cloud tập trung"
-      - "Lựa chọn vị trí chạy theo độ trễ, dữ liệu và kết nối"
-      - "Đóng gói workload để triển khai nhất quán ở nhiều môi trường"
-      - "Quản lý danh tính, cấu hình và chính sách trên các cụm phân tán"
-      - "Vận hành khi mất kết nối và đồng bộ trạng thái trở lại"
-      - "Triển khai, cập nhật và rollback workload từ xa"
-      - "Đánh giá giới hạn phần cứng, capacity và khả năng quan sát tại biên"
-  - level1: "Thiết kế kiến trúc workload"
-    level2:
-      - "Thiết kế dịch vụ web nhiều tầng trên nhóm máy ảo"
-      - "Thiết kế API stateless với container có quản lý"
-      - "Thiết kế hệ thống xử lý sự kiện bằng hàm serverless"
-      - "Thiết kế worker bất đồng bộ có co giãn theo hàng đợi"
-      - "Triển khai ứng dụng có trạng thái và quản lý danh tính máy ổn định"
-      - "Thiết kế workload suy luận sử dụng bộ tăng tốc"
-      - "Thiết kế xử lý dữ liệu theo lô có deadline"
-      - "Phối hợp nhiều mô hình compute trong cùng một hệ thống"
-      - "Lập bảng quyết định theo độ trễ, độ tin cậy, chi phí và năng lực vận hành"
-  - level1: "Đối chiếu compute giữa các cloud"
-    level2:
-      - "Ánh xạ khái niệm VM giữa Amazon EC2, Azure Virtual Machines và Compute Engine"
-      - "Đối chiếu nhóm máy có quản lý và cơ chế tự động co giãn"
-      - "Đối chiếu image, metadata, danh tính workload và startup script"
-      - "Đối chiếu mô hình chạy container và trách nhiệm quản lý máy chủ"
-      - "Đối chiếu mô hình hàm, trigger và điều phối sự kiện"
-      - "Đối chiếu tài nguyên có thể bị thu hồi, cam kết chi phí và đặt trước capacity"
-      - "Phân tích khác biệt về vòng đời, hạn mức và phạm vi áp dụng SLA"
-      - "Thiết kế khả năng di chuyển workload và đánh giá mức phụ thuộc nhà cung cấp"
-  - level1: "Quản trị tài nguyên compute"
-    level2:
-      - "Quy ước đặt tên, tag và xác định chủ sở hữu workload"
-      - "Tổ chức tài nguyên theo tài khoản, subscription, project và môi trường"
-      - "Chính sách giới hạn region, machine type và nguồn image được phép"
-      - "Quản lý quota và lập kế hoạch capacity theo tăng trưởng"
-      - "Audit log và truy vết thay đổi cấu hình compute"
-      - "Yêu cầu lưu trú dữ liệu và kiểm soát vị trí thực thi workload"
-      - "Quản lý giấy phép hệ điều hành, phần mềm và mô hình BYOL"
-      - "Chuẩn hóa template, baseline bảo mật và ngoại lệ có thời hạn"
-      - "Quy trình hết hạn, bàn giao và thu hồi tài nguyên"
-  - level1: "Thực hành triển khai và vận hành"
-    level2:
-      - "Tạo máy ảo trong subnet riêng và thiết lập truy cập quản trị"
-      - "Bootstrap ứng dụng Java và công bố health endpoint"
-      - "Tạo custom image rồi triển khai lại máy từ image"
-      - "Gắn data disk và kiểm tra dữ liệu khi thay thế máy"
-      - "Cấp danh tính workload để truy cập dịch vụ mà không dùng khóa tĩnh"
-      - "Đưa nhóm máy sau cân bằng tải và kiểm thử health check"
-      - "Cấu hình autoscaling và quan sát khi tăng, giảm tải"
-      - "Giả lập máy lỗi và xác minh cơ chế tự phục hồi"
-      - "Đo hiệu năng, right-size cấu hình và tính chi phí workload"
-      - "Thu hồi tài nguyên thực hành và kiểm tra chi phí còn phát sinh"
-  - level1: "Dự án tổng hợp và đánh giá"
-    level2:
-      - "Xây dựng dịch vụ web nhiều zone với quy trình triển khai tự động"
-      - "Chuyển ứng dụng từ máy ảo sang container có quản lý"
-      - "Xây dựng pipeline sự kiện với hàm serverless và xử lý lỗi"
-      - "Triển khai hệ thống batch trên capacity có thể bị thu hồi"
-      - "Xây dựng phương án backup, khôi phục và diễn tập cutover"
-      - "Điều tra sự cố compute từ log, metric và dấu hiệu hệ điều hành"
-      - "Đánh giá kiến trúc theo SLO, bảo mật, khả năng vận hành và chi phí"
-      - "Hoàn thiện runbook và tiêu chí sẵn sàng đưa workload vào vận hành"
+- level1: Cloud Compute Fundamentals
+  level2:
+  - What Is Cloud Compute and How Compute Resources Are Provisioned
+  - IaaS vs. PaaS vs. CaaS vs. FaaS in Application Execution
+  - 'Virtual Machines, Containers, and Serverless Functions: Execution Models and Limits'
+  - Customer vs. Provider Responsibilities for Compute
+  - Classifying Workloads by Runtime, State, and Resource Needs
+  - Regions, Availability Zones, and Compute Failure Domains
+  - Control Plane vs. Data Plane in Compute Services
+  - Selecting a Compute Platform Based on Workload Requirements
+- level1: Compute Infrastructure Architecture
+  level2:
+  - Physical Servers, Hypervisors, and Server Virtualization
+  - 'Virtual Machines, Bare Metal, and Dedicated Hosts: Control and Isolation'
+  - Resource Sharing, Noisy Neighbors, and Workload Impact
+  - Instance Families, Machine Types, and Custom Machine Shapes
+  - 'x86 vs. Arm Architectures: App and Library Compatibility'
+  - Placement Groups, Affinity, and Anti-Affinity Across Workloads
+  - Capacity Pools, Quotas, and Actual Provisioning Availability
+  - Single-Tenant Hardware and Software Licensing Requirements
+- level1: CPU, Memory, and Instance Sizing
+  level2:
+  - vCPUs, Physical Cores, Threads, and Interpreting VM Specs
+  - Clock Speed, Single-Thread Performance, and App Parallelism
+  - Burstable Instances, CPU Credits, and Sustained Performance Limits
+  - RAM, Memory Bandwidth, and Memory-Intensive Workloads
+  - NUMA, CPU Pinning, and Memory Locality
+  - General-Purpose vs. Compute-Optimized vs. Memory-Optimized Instances
+  - Impact of Network and Disk Limits When Choosing Machine Types
+  - Estimating Instance Size from Traffic, Latency, and Data Volume
+  - Right-Sizing Based on Utilization Metrics and Headroom
+- level1: GPUs and Accelerators
+  level2:
+  - GPUs, TPUs, and Specialized Compute Accelerators
+  - Training vs. Inference vs. Graphics Workloads
+  - VRAM, Memory Bandwidth, and Model Size Limits
+  - Drivers, Runtimes, and Accelerator Library Compatibility
+  - GPU Partitioning and Multi-Workload Sharing
+  - Multi-GPU Interconnects and Cross-Node Data Transfer
+  - Measuring Accelerator Utilization and Spotting Data-Feeding Bottlenecks
+  - Selecting Accelerator Instances by Performance, Cost, and Availability
+- level1: Machine Images and Operating Systems
+  level2:
+  - Boot Images vs. Custom Images vs. Machine Templates
+  - Choosing Linux or Windows by Application and Operations Needs
+  - UEFI, Secure Boot, and VM Boot Chains
+  - Designing Golden Images with Shared Base Components
+  - Building Images via Pipelines and Managing Image Versions
+  - Scanning Vulnerabilities, Integrity, and Image Provenance
+  - Sanitizing Secrets and Machine Identifiers Before Capturing Images
+  - Distributing Images Across Regions and Accounts
+  - Image Lifecycle Management and Compatibility Across Instance Families
+- level1: Virtual Machine Lifecycle
+  level2:
+  - Creating VMs and Understanding Provisioning States
+  - 'Start, Stop, Reboot, Terminate: Effects on Disks and IPs'
+  - Stop vs. Deallocate vs. Hibernate Across Cloud Providers
+  - Resizing CPU, Memory, and Machine Type Over a Workload Lifecycle
+  - Instance Metadata and How Apps Discover Runtime Environment
+  - Termination Protection and Preventing Accidental Deletion
+  - Handling Provisioning Failures from Capacity, Quotas, or Invalid Configs
+  - Asynchronous Provisioning, Target States, and Readiness Waiting
+  - Decommissioning VMs and Checking Orphaned Dependent Resources
+- level1: Provisioning and Automation
+  level2:
+  - Provisioning Compute via Console, CLI, SDK, and API
+  - Designing Compute Infrastructure as Code
+  - Declarative Templates, Input Variables, and Reusable Machine Modules
+  - Idempotency and State Management During Resource Provisioning
+  - Separating Compute Configs Across Dev and Production
+  - Managing Dependencies Across Instances, Disks, Networks, and IAM
+  - Detecting Configuration Drift and Reconciling to Desired State
+  - Integrating Validation and Approvals into Infrastructure Pipelines
+  - Rolling Back and Cleaning Up Failed Deployments
+- level1: Bootstrapping and Application Deployment
+  level2:
+  - User Data, Startup Scripts, and cloud-init on First Boot
+  - Designing Idempotent, Fault-Tolerant Bootstrap Scripts
+  - Externalizing Application Config from Images and Source Code
+  - Fetching Secrets at Runtime Using Workload Identity
+  - Managing Processes, Services, and App Startup Order
+  - Signaling Readiness After Application Initialization Completes
+  - In-Place Updates vs. Immutable Instance Replacement
+  - Rolling Updates, Blue-Green, and Canary Deployments on VM Groups
+  - Graceful Shutdown and Draining Work Before Instance Termination
+- level1: Storage for Compute
+  level2:
+  - Boot Disks, Data Disks, and Local Ephemeral Disks
+  - Block, File, and Object Storage from an App Perspective
+  - Disk IOPS, Throughput, Latency, and Queue Depth
+  - Selecting Volume Size, Type, and Per-Instance I/O Limits
+  - Attaching, Detaching, and Resizing Volumes Safely
+  - Mounting, Filesystems, and In-Guest Data Permissions
+  - Preserving Persistent Data Across Instance Replacement or Deletion
+  - Consistent Snapshots Coordinated with Active Writes
+  - Disk Encryption and Managing Key Access Permissions
+- level1: Workload Networking
+  level2:
+  - VPC/VNet, Subnets, and Network Interface Placement
+  - Private IPs, Public IPs, and Static Addresses
+  - Routes, NAT, and Outbound Connectivity Without Public IPs
+  - Firewalls, Security Groups, and Compute Access Rules
+  - DNS, Hostnames, and Service Discovery Between Instances
+  - Private Connectivity from Workloads to Cloud Services
+  - Network Throughput, Connection Limits, and Instance-Size Scaling
+  - Multiple NICs, Secondary IPs, and Guest OS Routing
+  - MTU, Packet Loss, and Latency in Workload Communication
+  - Designing Ingress, Egress, and Administrative Access Flows
+- level1: Instance Identity and Access
+  level2:
+  - Cloud Control-Plane Permissions vs. OS Login Access
+  - Service Accounts, Managed Identities, and Instance Roles
+  - Least-Privilege Permissions for Calling Cloud Services
+  - SSH Keys, SSH Certificates, and Linux Account Management
+  - RDP and Windows Login Identity Management
+  - Access via Bastion Hosts, Proxies, or Session Managers
+  - Short-Lived Credentials and Access Rotation
+  - Admin Session Logging and Break-Glass Access Procedures
+- level1: Compute Workload Security
+  level2:
+  - Threat Modeling for VMs, Containers, and Serverless Functions
+  - Reducing Attack Surface with Minimal OS Baselines
+  - Protecting Instance Metadata Endpoints Against SSRF and Credential Theft
+  - Keeping Access Keys and Secrets Out of Images, Scripts, and Logs
+  - Isolating Workloads via Network, Identity, and Resource Boundaries
+  - In-Memory Encryption and Confidential Computing
+  - Measured Boot, Attestation, and Runtime Verification
+  - Scanning OS and Dependency Vulnerabilities
+  - Runtime Protection, Anomaly Detection, and Incident Response
+  - Collecting Forensic Evidence and Isolating Compromised Hosts
+- level1: OS and Host Maintenance
+  level2:
+  - Establishing Configuration Baselines and Patch Management
+  - Scheduling Maintenance Windows by Workload Criticality
+  - Patching via In-Place Updates vs. Image Replacement
+  - Draining Traffic and Workloads Before Rebooting
+  - Provider Maintenance Events and Guest VM Impact
+  - Live Migration, Reboots, and Host Replacement During Maintenance
+  - Tracking OS, Kernel, and Support End-of-Life
+  - Verifying Health and Recovering from Failed Updates
+- level1: Monitoring and Observability
+  level2:
+  - Hypervisor vs. Guest OS vs. Application Metrics
+  - Collecting CPU, Memory, Swap, Disk, and Network Telemetry via Agents
+  - 'Monitoring Instance Health: Host Failures vs. Guest Failures'
+  - Collecting System, Application, and Startup Logs
+  - Correlating Logs, Metrics, and Traces by Workload or Instance
+  - Building Dashboards for Traffic, Errors, Latency, and Saturation
+  - Defining SLIs, SLOs, and User-Impact Alerts
+  - Alerting on Capacity Exhaustion and Unexpected Cost Spikes
+  - Controlling Cardinality, Retention, and Telemetry Costs
+- level1: Troubleshooting Compute Incidents
+  level2:
+  - Isolating Failures from Cloud Platform to Application
+  - 'Boot Failures: Boot Logs, Serial Console, and Rescue Disks'
+  - 'Unreachable SSH/RDP: Checking Identity, Network, and Login Daemons'
+  - 'High CPU: Real Load vs. Runaway Loops vs. Resource Contention'
+  - 'Memory Exhaustion: OOM, Swap, Leaks, and Process Limits'
+  - 'Full Disk or Slow I/O: Inodes, Queues, and Volume Throttling'
+  - 'Intermittent Connectivity: Routes, DNS, Firewalls, and Port Limits'
+  - 'Hung Applications: Thread Dumps, Deadlocks, and Downstream Timeouts'
+  - Failures After Changing Images, Drivers, or Machine Types
+  - Writing Runbooks, Incident Timelines, and Follow-Up Remediations
+- level1: Benchmarking and Performance Tuning
+  level2:
+  - Defining Latency, Throughput, and Resource Utilization Targets
+  - Designing Benchmarks Representative of Real Data and Traffic
+  - Measuring p50, p95, p99, and Latency Distributions Under Load
+  - Separating CPU, Memory, I/O, and Downstream Bottlenecks
+  - Tuning Worker Counts, Thread Pools, and Concurrency
+  - Tuning JVM, Heap, and Garbage Collection on Cloud Compute
+  - Tuning OS Kernel Settings and File Descriptor Limits
+  - Evaluating Caching, Locality, and Cross-Node Data Transfer Costs
+  - Comparing Price-Performance Across Instance Configurations
+- level1: Load Balancing for Compute
+  level2:
+  - Layer 4 vs. Layer 7 Load Balancing for Compute Groups
+  - Backend Pools, Target Groups, and Automatic Instance Registration
+  - Health Checks and Unhealthy Instance Deregistration Thresholds
+  - Load Distribution Algorithms and Connection Limits
+  - TLS Termination, Backend Re-Encryption, and Cipher Policies
+  - Session Affinity and Stateful Session Trade-offs
+  - Connection Draining and Long-Lived Connections During Replacement
+  - Zonal vs. Regional Load Balancing and Cross-Zone Traffic
+- level1: Instance Groups and Autoscaling
+  level2:
+  - Managed Instance Groups and Launch Templates
+  - Horizontal vs. Vertical Scaling by Workload Characteristics
+  - Target Tracking, Step Scaling, and Scheduled Scaling
+  - 'Choosing Scaling Signals: CPU, Latency, Queue Depth, or Concurrency'
+  - Warm-Up, Cooldown Periods, and Instance Readiness Time
+  - Min, Max, Desired Capacity, and Headroom Buffers
+  - Safe Scale-In and Protecting Instances with Active Work
+  - Distributing Capacity Across Multiple Zones and Instance Types
+  - Coordinating Compute Scaling with Downstream Service Limits
+  - Preventing Scaling Thrash and Testing Under Variable Load
+- level1: High Availability and Fault Tolerance
+  level2:
+  - Defining Failure Domains Across Process, Host, Zone, and Region
+  - Designing Stateless Workloads for Automated Replacement
+  - Multi-Zone Replication and Eliminating Single Points of Failure
+  - 'Auto-Healing: Instance Replacement vs. Process Restart'
+  - Quorum, Split-Brain, and Stateful Workload Constraints
+  - Active-Active vs. Active-Passive Architectures
+  - Failover Headroom and Behavior During a Zone Outage
+  - Controlled Fault Injection and Verifying Recovery
+- level1: Backup, Recovery, and Migration
+  level2:
+  - RPO, RTO, and Scope of Workload Backups
+  - Snapshots vs. Images vs. Data Backups vs. IaC Configs
+  - Designing Backup Schedules and Retention Policies
+  - Restoring Instances with Disks, Permissions, and Networking
+  - Cross-Region Image and Data Replication for Disaster Recovery
+  - 'Migrating Workloads: Rehost, Replatform, or Refactor'
+  - Compatibility Checks Before Changing CPU Architecture or Provider
+  - Planning Cutover, Data Sync, and Rollback
+  - Running Recovery Drills and Measuring Actual RPO and RTO
+- level1: Interruptible and Spot Compute
+  level2:
+  - How Spot, Preemptible, and Interruptible Compute Works
+  - Identifying Workloads Suitable for Interruptible Capacity
+  - Handling Interruption Notices and Short Shutdown Windows
+  - Checkpointing, Retries, and Resuming Interrupted Work
+  - Designing Idempotent Tasks for Safe Re-Execution
+  - Mixing On-Demand Baseline and Spot Capacity
+  - Diversifying Instance Types, Zones, and Capacity Pools
+  - Evaluating Effective Cost Including Reclaims and Completion Time
+- level1: Compute Cost Models
+  level2:
+  - 'Cost Components: Compute, Storage, Network, Licenses, and Managed Fees'
+  - On-Demand Pricing and Usage Metering
+  - Commitment Discounts and Savings Plans
+  - Pricing Discounts vs. Capacity Reservations
+  - Accounting for Idle Compute, Stopped VMs, and Attached Disks/IPs
+  - Scheduling Start/Stop and Reclaiming Unused Resources
+  - Cost Allocation by Tags, Owners, and Environments
+  - Comparing Total Cost of Ownership Across VMs, Containers, and Serverless
+  - Budgeting, Forecasting, and Unit Cost per Request or Job
+- level1: Container Foundations
+  level2:
+  - Container Images, Runtimes, and Container Lifecycles
+  - Namespaces, Cgroups, and Host Isolation Boundaries
+  - Building Minimal Images and Optimizing Layers
+  - Multi-Architecture Images for x86 and Arm
+  - 'CPU and Memory Limits: Throttling vs. OOM Kills'
+  - Ephemeral Filesystems vs. Persistent Storage for Containers
+  - Injecting Configs, Secrets, and Identities into Containers
+  - Signals, PID 1, and Graceful Container Termination
+  - Registries, Image Scanning, Signing, and Provenance
+- level1: Managed Container Services
+  level2:
+  - Containers on VMs vs. Managed Container Services
+  - Tasks, Services, Revisions, and Container Deployment Units
+  - Sizing Capacity by CPU, Memory, and Network Needs
+  - Container Networking, Service Ports, and Service Discovery
+  - Health Probes and Deployment Lifecycles in Container Services
+  - Scaling Containers by Requests, Concurrency, or Queue Depth
+  - Rolling Updates, Traffic Splitting, and Revision Rollbacks
+  - Logs, Metrics, and Troubleshooting Container Restarts
+  - Operational Responsibilities in Serverless Container Platforms
+- level1: Kubernetes Compute
+  level2:
+  - Nodes, Pods, and Control Plane vs. Worker Responsibilities
+  - Requests, Limits, and Pod Scheduling Mechanics
+  - Node Pools, Machine Types, and Workload Separation
+  - Pod Affinity, Anti-Affinity, and Topology Spread Constraints
+  - Taints, Tolerations, and Dedicated Workload Placement
+  - HPA, VPA, and Cluster Node Autoscaling
+  - Aligning Pod Scaling Speed with Node Provisioning Time
+  - PodDisruptionBudgets, Node Draining, and Safe Upgrades
+  - GPUs, Device Plugins, and Accelerator Scheduling
+  - Spot Nodes and Capacity Protection for Critical Workloads
+- level1: Serverless Functions Model
+  level2:
+  - Functions, Triggers, Events, and Execution Environments
+  - Packaging Functions as Source Archives or Container Images
+  - Managed Runtimes and Application Update Responsibilities
+  - Cold Starts, Warm Execution, and Environment Reuse
+  - CPU, Memory, Timeout, and Ephemeral Storage Limits
+  - Concurrency, Burst Scaling Rate, and Account Limits
+  - Synchronous vs. Asynchronous vs. Event-Batch Invocations
+  - Externalizing State and Limits of Local Ephemeral Storage
+  - Designing Function Boundaries and Granularity
+  - Choosing Between Serverless Functions and Long-Running Services
+- level1: Serverless Operations and Optimization
+  level2:
+  - Per-Function Identity and Least-Privilege Permissions
+  - Connecting Functions to Private Networks and Downstream Services
+  - Timeouts, Retries, Backoff, and Idempotent Event Handling
+  - Dead-Letter Queues and Recovering Failed Events
+  - Concurrency Caps to Protect Downstream Systems
+  - Versions, Aliases, and Traffic-Shifting Releases
+  - Optimizing Initialization and Mitigating Cold Start Impact
+  - Logging, Tracing, and Debugging Event-Driven Chains
+  - Measuring Cost by Invocations, Duration, and Allocated Memory
+  - Load Testing and Failure Drills for Serverless Apps
+- level1: Background and Batch Processing
+  level2:
+  - Background Workers vs. Batch Jobs vs. Online Services
+  - Job Queues and Worker Orchestration
+  - Job Definitions, Execution Environments, and Task Inputs
+  - Data Partitioning, Array Jobs, and Parallel Processing
+  - Job Dependencies and Workflow Orchestration
+  - Timeouts, Retries, and Distinguishing Retryable Failures
+  - Checkpointing and Preventing Duplicate Side Effects
+  - Selecting Batch Capacity by Deadline and Budget
+  - Tracking Progress, Success Rates, and Cost per Job
+- level1: High-Performance Computing
+  level2:
+  - HPC Workloads vs. Standard Web Services
+  - Scale-Up, Scale-Out, and Parallelizable Workload Fractions
+  - MPI, Inter-Node Communication, and Low-Latency Networking
+  - RDMA, High-Speed Fabrics, and Compact Cluster Placement
+  - Shared Filesystems, Input Data, and Cluster I/O Bottlenecks
+  - HPC Schedulers, Job Queues, and Resource Allocation
+  - Checkpointing and Resuming Long-Running HPC Jobs
+  - Evaluating Wall Time, Parallel Efficiency, and Total Cluster Cost
+- level1: Hybrid and Edge Compute
+  level2:
+  - Hybrid Cloud vs. Edge Compute vs. Centralized Cloud
+  - Choosing Execution Location by Latency, Data Gravity, and Connectivity
+  - Packaging Workloads for Consistent Multi-Environment Deployment
+  - Managing Identity, Config, and Policies Across Distributed Clusters
+  - Operating Disconnected and Reconciling State on Reconnect
+  - Remote Deployment, Updates, and Rollbacks at the Edge
+  - Assessing Hardware Constraints, Capacity, and Observability at the Edge
+- level1: Workload Architecture Design
+  level2:
+  - Designing a Multi-Tier Web Service on VM Instance Groups
+  - Designing a Stateless API on Managed Containers
+  - Designing an Event-Driven System with Serverless Functions
+  - Designing Queue-Scaled Asynchronous Workers
+  - Running Stateful Workloads with Stable Node Identities
+  - Designing Accelerator-Backed Inference Workloads
+  - Designing Deadline-Driven Batch Processing
+  - Combining Multiple Compute Models in One System
+  - Building a Decision Matrix for Latency, Reliability, Cost, and Ops
+- level1: Cross-Cloud Compute Comparison
+  level2:
+  - Mapping VM Concepts Across Amazon EC2, Azure VMs, and Compute Engine
+  - Comparing Managed Instance Groups and Autoscaling Mechanisms
+  - Comparing Images, Metadata, Workload Identities, and Startup Scripts
+  - Comparing Container Services and Host Management Responsibilities
+  - Comparing Function Models, Triggers, and Event Orchestration
+  - Comparing Spot Capacity, Savings Commitments, and Reservations
+  - Analyzing Differences in Lifecycles, Quotas, and SLA Terms
+  - Designing Workload Portability and Evaluating Lock-In Trade-offs
+- level1: Compute Governance
+  level2:
+  - Naming Conventions, Tagging, and Workload Ownership
+  - Organizing Compute Across Accounts, Subscriptions, Projects, and Envs
+  - Guardrails for Allowed Regions, Machine Types, and Image Sources
+  - Managing Quotas and Capacity Planning for Growth
+  - Audit Logging and Tracking Compute Configuration Changes
+  - Data Residency and Enforcing Workload Execution Locations
+  - Managing OS/Software Licenses and Bring-Your-Own-License (BYOL)
+  - Standardizing Templates, Security Baselines, and Time-Bound Exceptions
+  - Expiration, Ownership Transfer, and Resource Decommissioning
+- level1: Hands-On Deployment and Operations
+  level2:
+  - Launching a VM in a Private Subnet with Secure Admin Access
+  - Bootstrapping a Java Application and Exposing a Health Endpoint
+  - Creating a Custom Image and Redeploying Instances from It
+  - Attaching a Data Disk and Verifying Persistence Across Replacement
+  - Assigning Workload Identity for Keyless Service Access
+  - Placing an Instance Group Behind a Load Balancer and Testing Health Checks
+  - Configuring Autoscaling and Observing Scale-Out and Scale-In
+  - Simulating Instance Failure and Verifying Auto-Healing
+  - Benchmarking, Right-Sizing, and Calculating Workload Cost
+  - Tearing Down Lab Resources and Verifying Zero Residual Spend
+- level1: Capstone Projects and Evaluation
+  level2:
+  - Building a Multi-Zone Web Service with Automated Deployment
+  - Migrating an Application from VMs to Managed Containers
+  - Building an Event Pipeline with Serverless Functions and Error Handling
+  - Running a Batch Processing System on Interruptible Capacity
+  - Designing Backup, Recovery, and Cutover Drills
+  - Investigating Compute Incidents via Logs, Metrics, and OS Signals
+  - Evaluating Architecture Against SLOs, Security, Operability, and Cost
+  - Finalizing Runbooks and Production Readiness Criteria

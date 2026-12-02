@@ -1,0 +1,351 @@
+menu:
+- level1: Overview
+  level2:
+  - What Continuous Inspection Is and What Problems It Solves
+  - Relationship Among Code Quality, Change Risk, and Maintainability
+  - Distinguishing Continuous Inspection, Continuous Integration, and Continuous Delivery
+  - Distinguishing Static Analysis, Automated Testing, and Manual Code Reviews
+  - Findings, Metrics, Rules, Reports, and Quality Gates in One Model
+  - Why a One-Off Code Scan Does Not Make Continuous Inspection
+  - Limitations of Tool-Based Quality Conclusions
+  - Prerequisites in Git, Builds, Testing, and CI
+- level1: Feedback Loops
+  level2:
+  - Flow of Code Changes from Developer Workstations to the Main Branch
+  - Checks in the IDE, Pre-Commit, Pull Requests, and Post-Merge
+  - Early Feedback and Cost of Fixing Issues at Each Stage
+  - Distinguishing Fast Local Checks from Full CI Verification
+  - Combining Automated Findings with Reviewer Feedback
+  - Turning Findings into Fixes or Justified Decisions
+  - Re-Verifying After Fixes and Tracking Regressions
+  - Roles of Developers, Reviewers, Rule Maintainers, and Code Owners
+  - Designing Short, Accountable, and Repeatable Feedback Loops
+- level1: Inspection Scope
+  level2:
+  - Defining Repositories, Projects, Modules, Languages, and Branches to Analyze
+  - Distinguishing Production Code, Test Code, and Configuration Resources
+  - Handling Generated Code, Third-Party Code, and Unmaintained Files
+  - Distinguishing Full-Codebase Scans from Changed-Code Evaluation
+  - Checking Coding Standards, Bug Patterns, Dependencies, and Architecture Boundaries
+  - Scope of Security Analysis and Complementary Evidence Sources
+  - Boundaries Between Code Quality Checks and Functional Behavior Testing
+  - Justified Exclusions and Risks of Losing Protection Coverage
+  - Confirming Code Was Actually Analyzed Before Drawing Conclusions
+- level1: System Architecture
+  level2:
+  - Roles of Analyzers, Scanners, Report Collectors, and Aggregation Platforms
+  - Running Checks on Developer Machines vs. CI Runners
+  - Distinguishing Local Report Generation from Server-Side Submission
+  - Processing Flow from Source Code to Findings, Metrics, and Gate Status
+  - Distinguishing Scanner Completion from Server-Side Analysis Completion
+  - Identifying Projects, Branches, Commits, and Analysis Runs
+  - Persisting Results, History, and Configurations for Traceability
+  - Distinguishing Standalone Tools, Self-Hosted Services, and Cloud Platforms
+  - Feature Limits by Tool Edition or Subscription Tier
+- level1: Evidence Sources
+  level2:
+  - Source Code, Bytecode, and Metadata Required for Java Analysis
+  - Test Execution Reports and Failed Test Case Details
+  - Execution Data and Code Coverage Reports
+  - Code Style and Formatting Check Results
+  - Bug Pattern and Dependency Analysis Results
+  - Architecture and Module-Boundary Test Results
+  - Dependency Vulnerability, Secret, and Security-Risk Scan Results
+  - Git Metadata for Change Detection and Line Blame Attribution
+  - Distinguishing Measured Data, Tool Inferences, and Human Judgment
+  - Binding Every Piece of Evidence to the Exact Code Revision and Config
+- level1: Quality Metrics
+  level2:
+  - Distinguishing Measures, Metrics, Ratings, and Quality Gate Conditions
+  - Reliability, Maintainability, and Security Posture
+  - Lines of Code, Class Counts, Method Counts, and Size Effects
+  - Issue Density and Limitations of Normalizing by Line Count
+  - Code Coverage, Duplication, and Complexity
+  - Overall Project Metrics vs. New-Code Metrics
+  - Aggregating Across Modules Without Mis-Averaging Ratios
+  - Zero Values, Missing Data, and Not-Applicable Metrics
+  - Comparing Metrics Over Time When Measurement Rules or Scope Change
+  - Avoiding Treating a Single Composite Score as Complete Proof of Quality
+- level1: Classifying Findings
+  level2:
+  - Distinguishing Potential Bugs, Maintainability Issues, and Security Issues
+  - Severity, Confidence, and Likelihood of Impact
+  - Usage Context and Real-World Impact of a Finding
+  - Distinguishing Automated Warnings from Confirmed Defects
+  - True Positives, False Positives, and False Negatives
+  - Prioritizing by Risk, Exploitability, and Blast Radius
+  - Distinguishing New Issues, Legacy Backlog Issues, and Regressions
+  - Reconciling Differing Labels and Severity Scales Across Tools
+  - Avoiding Double-Counting Duplicate Warnings as Independent Bugs
+- level1: Rules and Quality Profiles
+  level2:
+  - 'Anatomy of an Analysis Rule: Detection Logic, Description, and Remediation'
+  - Quality Profiles as Curated Rule Sets for a Target Scope
+  - Distinguishing Quality Profiles from Quality Gates
+  - Selecting Rules by Language, Runtime Version, and Application Type
+  - Rule Parameters and Their Effect on Analysis Outcomes
+  - Inheriting, Customizing, and Sharing Configurations Across Projects
+  - Testing New Rules Before Broad Rollout
+  - Aligning Rules Between IDEs and CI Pipelines
+  - Managing Profile Changes So Results Remain Explainable
+- level1: Quality Gates
+  level2:
+  - What a Quality Gate Is and When Decisions Are Made
+  - 'Condition Structure: Metric, Operator, Threshold, and Scope'
+  - Choosing Conditions on New Code vs. Overall Code
+  - Distinguishing Advisory Warnings from Merge-Blocking Gates
+  - Setting Thresholds Based on Risk and Historical Data
+  - Why No Single Coverage Threshold Fits Every Project
+  - Handling Pending, Passed, Failed, and Analysis-Error States
+  - Waiting for Final Server-Side Processing Before Evaluating the Gate
+  - Distinguishing Build Success, Scanner Success, and Quality Gate Pass
+  - Policies for Missing Reports or Not-Applicable Metrics
+  - Controlled Gate Adjustments Instead of Lowering Thresholds to Hide Failures
+- level1: New Code vs. Legacy Code
+  level2:
+  - Why Quality Should Be Enforced on Changed Code First
+  - Defining New Code by Reference Branch, Version, or Analysis Baseline
+  - Distinguishing Pull Request Changes from Branch New-Code Periods
+  - Role of Git History, Target Branches, and Comparison Baselines
+  - How Editing Legacy Code Pulls Modified Lines into New-Code Scope
+  - Evaluating New Code While Tracking Overall System Health
+  - Preventing New Violations While Paying Down Legacy Debt Gradually
+  - Changing Reference Branches, Versions, and Baseline Drift Risks
+  - Refactoring, File Renames, and Tool Change-Tracking Accuracy
+  - Never Assuming Code Outside the New-Code Window Is Risk-Free
+- level1: Code Coverage
+  level2:
+  - What Test Coverage Measures and What It Does Not Prove
+  - Distinguishing Line, Branch, and Instruction Coverage
+  - Executable Lines and Recognized Branches as Coverage Denominators
+  - Executing a Line Does Not Mean All Branches Were Verified
+  - New-Code Coverage vs. Overall Project Coverage
+  - Collecting Coverage Data with Tools Like JaCoCo
+  - Distinguishing Execution Data, XML Reports, and HTML Reports
+  - Combining Unit, Integration, and Multi-Module Coverage
+  - Limits from Synthetic Bytecode, Debug Info, and Generated Code
+  - Distinguishing Skipped Tests, Unimported Reports, and Truly Low Coverage
+  - Adding Tests with Meaningful Assertions Instead of Chasing Percentages
+- level1: Code Duplication
+  level2:
+  - Duplicated Blocks and How Analysis Tools Detect Them
+  - Distinguishing Identical Lines, Token Matches, and Shared Domain Semantics
+  - Duplication Density and Denominator Scope
+  - Duplication on New Code vs. Across the Entire Project
+  - Effects of Generated Code, Repeated Configs, and Test Fixtures
+  - When to Extract Shared Abstractions vs. Keep Code Independent
+  - Risks of Creating Wrong Abstractions Just to Lower Duplication Metrics
+  - Verifying Behavior Remains Unchanged After Deduplicating Code
+- level1: Code Complexity
+  level2:
+  - Cyclomatic Complexity and Control-Flow Decision Counts
+  - Cognitive Complexity and Human Code Comprehension Effort
+  - Distinguishing Method-, Class-, and Module-Level Complexity Metrics
+  - Nesting Depth, Branch Counts, and Method Responsibilities
+  - Relationship Among Complexity, Testability, and Change Risk
+  - Choosing Contextual Thresholds Instead of Mechanical Method Splitting
+  - Refactoring Conditionals, Separating Concerns, and Clarifying Naming
+  - Checking Complexity Metric Gains Against Readability and Real Behavior
+- level1: Technical Debt
+  level2:
+  - What Technical Debt Is and How It Differs from a Warning List
+  - Estimated Remediation Effort and Limits of Tool Cost Models
+  - Causes of Technical Debt, Cost of Delay, and Change Impact
+  - Distinguishing Intentional Debt from Unrecognized Defects
+  - Prioritizing Debt by Change Hotspots and Business Impact
+  - Combining Automated Findings with Team Domain Experience
+  - Planning Incremental Debt Repayment Within Regular Delivery
+  - Tracking New Debt, Resolved Debt, and Reopened Debt
+  - Never Using Tool Hour Estimates as Exact Schedule Commitments
+- level1: Triaging and Resolving Findings
+  level2:
+  - Receiving Alerts and Assigning Ownership
+  - Reading Locations, Dataflow Paths, and Triggering Evidence
+  - Reproducing or Verifying Issues in Code Context
+  - Classifying as Fix Required, False Positive, or Conditional Acceptance
+  - Estimating Impact and Prioritizing Remediation
+  - Fixing Underlying Causes Instead of Merely Silencing Warnings
+  - Adding Regression Tests When Issues Could Reoccur
+  - Re-Running Analysis to Confirm Fixes
+  - Tracking Open, Resolved, and Reopened States in the Platform
+  - Linking Findings to Code Changes and Reviewer Decisions
+- level1: Exemptions and Baselines
+  level2:
+  - What a Baseline Is and Capturing Pre-Existing Issues on Adoption
+  - Distinguishing File Exclusions, Disabled Rules, and Accepted Findings
+  - Requiring Rationale, Ownership, and Expiration Dates for Exemptions
+  - Accepting Risk vs. Marking a Finding as a False Positive
+  - Narrowing Suppressions or Exclusions to the Smallest Valid Scope
+  - Auditing Expired Exemptions or Suppressions No Longer Matching Code
+  - Versioning Baselines Alongside Code and Config Changes
+  - Avoiding Regenerating Baselines Automatically to Hide New Issues
+  - Preserving Traceability When Changing Tools or Finding Identifiers
+- level1: Pipeline Design
+  level2:
+  - 'Choosing Triggers: Commits, Pull Requests, Main Branch, or Schedules'
+  - Defining Inputs, Outputs, and Success Conditions per Pipeline Step
+  - Ordering Checkout, Setup, Build, Test, and Report Collection
+  - Distinguishing In-Build Checks from Post-Build Aggregation Steps
+  - Proceeding Only After Required Evidence Artifacts Are Produced
+  - Handling Asynchronous Analysis Servers and Waiting for Final Status
+  - Binding Results to the Exact Commit, Branch, and Pipeline Run
+  - Timeouts, Canceling Stale Runs, and Concurrency Control
+  - Idempotent Retries Without Overwriting Status for the Wrong Revision
+  - Archiving Diagnostic Reports When Inspection Steps Fail
+  - Decoupling Code Quality Gates from Other Release Criteria
+- level1: Java Build Integration
+  level2:
+  - Role of Gradle, Maven, and Project Verification Lifecycles
+  - Declaring Inspection Plugins and Analysis-Only Dependencies
+  - Distinguishing Source-Level, Bytecode-Level, and Classpath-Aware Tools
+  - Configuring JDK Versions, Language Levels, and File Encodings
+  - Binding Inspection Tasks to Gradle check or Maven verify
+  - Declaring Task Dependencies So Reports Exist Before Ingestion
+  - Organizing Multi-Module Inspections and Aggregated Reporting
+  - Separating Production, Test, and Generated Source Scopes
+  - Aligning Source Paths, Compiled Classes, and Report Paths in CI
+  - Reusing Identical Configurations and Verification Commands Locally
+- level1: Pull Requests and Branches
+  level2:
+  - Role of Pull Request Analysis in Merge Decisions
+  - Identifying Source Branch, Target Branch, and Evaluated Commit
+  - Distinguishing Head-Commit Analysis from Trial Merge-Commit Analysis
+  - Shallow Git History and Broken Change-Comparison Scopes
+  - Status Checks, Commit Statuses, and Inline PR Annotations
+  - Enforcing Required Checks via Repository Branch Protection
+  - Distinguishing Passed, Skipped, Not Run, and Missing-Result Checks
+  - Never Reusing Stale Commit Results to Approve New Changes
+  - Post-Merge Main-Branch Analysis and Catching Divergences from PRs
+  - Branch Renames, Force Pushes, and Superseded Runs
+  - Branch and PR Analysis Limits by Platform and Subscription Tier
+- level1: Developer Feedback
+  level2:
+  - Surfacing Warnings in the IDE While Keeping Configs CI-Compatible
+  - Selecting Fast Pre-Push Checks Before Submitting Changes
+  - Writing Actionable Alerts with Problem, Evidence, and Next Step
+  - Highlighting Findings Directly on Edited Code
+  - Avoiding Duplicate Alerts Across Multiple Tools and Channels
+  - Distinguishing Must-Fix Errors from Informational Warnings
+  - Linking Alerts to Rule Docs, Examples, and Remediation Guides
+  - Keeping Feedback Deterministic on Repeated Runs of Identical Code
+  - Pairing Automated Feedback with Human Code Review Accountability
+- level1: Quality Reporting
+  level2:
+  - Tailoring Reports to Readers and Decisions They Need to Make
+  - Current Status, Historical Trends, and Analyzed Scope
+  - Reporting New Code and Overall Code Separately Without Conflating Them
+  - Grouping Findings by Module, Category, and Priority
+  - Linking Findings to Files, Lines, Commits, and Analysis Runs
+  - Distinguishing Codebase Quality from Inspection Pipeline Health
+  - Exporting Machine-Readable Reports and Interchange Formats Like SARIF
+  - Retention Policies, History, and Evidence Auditability
+  - Avoiding Misleading Scorecards That Mask Missing Data
+- level1: Tool Selection
+  level2:
+  - Defining Requirements Before Choosing a Continuous Inspection Stack
+  - Comparing Point Analyzers vs. Centralized Aggregation Platforms
+  - Roles of Checkstyle, PMD, SpotBugs, Error Prone, and ArchUnit
+  - Role of JaCoCo in Providing Coverage Evidence
+  - Role of Platforms Like SonarQube in Aggregation and Quality Gates
+  - Evaluating Supported Languages, Build Tools, IDEs, and Git Hosts
+  - Weighing Self-Hosted vs. Cloud, Access Control, and Operational Cost
+  - Checking Report Ingestion, Exemption Workflows, and Data Export
+  - Piloting on Representative Codebases Before Organization-Wide Rollout
+  - Keeping Quality Policies Decoupled Enough to Swap Tools
+- level1: Securing the Inspection Pipeline
+  level2:
+  - Managing Analysis Tokens with Least-Privilege Permissions
+  - Isolating Trusted-Branch Secrets from Untrusted PR Code
+  - Risks of Executing Pull Request Code with Main-Branch Credentials
+  - Scoping Permissions for Code Reads, Status Writes, and Config Management
+  - Protecting Source Code, Reports, and Sensitive Data in Pipeline Logs
+  - Controlling Plugin Sources, Scanners, and Dependency Versions
+  - Pinning Tool Versions and Verifying Artifact Checksums
+  - Managing Certificates, Proxies, and Connections to Analysis Servers
+  - Governing Who Can Modify Rules, Thresholds, and Exemption Approvals
+  - Separating Read-Only Result Access from Policy Modification Rights
+- level1: Result Reliability
+  level2:
+  - Defining Preconditions for Two Analysis Runs to Be Comparable
+  - Keeping Source, Bytecode, Reports, and Config Aligned to One Build
+  - Validating Complete Input Data Before Evaluating Quality Gates
+  - Detecting Empty Analyses or Unexecuted Test Suites
+  - Impact of Analyzer, JDK, and Plugin Versions on Findings
+  - Path Mismatches Across Runners, Containers, and Developer Machines
+  - Missing Git Metadata and Misidentified New Code
+  - Deduplicating Findings When Ingesting Multiple Report Sources
+  - Preventing Stale Caches or Old Artifacts from Being Reused
+  - Validating Tool Output Against Seeded Known-Issue Examples
+- level1: Inspection Performance
+  level2:
+  - Measuring Build, Test, Analysis, Upload, and Server Queue Times
+  - Separating Fast Feedback Steps from Deep Inspection Steps
+  - Running Independent Checks in Parallel
+  - Reusing Caches Safely Without Compromising Result Accuracy
+  - Incremental Analysis vs. When Full Scans Are Required
+  - Analyzing Multi-Module Projects Without Missing Cross-Module Dependencies
+  - Sizing Memory, CPU, and Worker Concurrency for Workload
+  - Setting Timeouts and Preventing Long Analysis Server Queues
+  - Balancing Feedback Speed Against Quality Assurance Depth
+- level1: Adopting on Legacy Codebases
+  level2:
+  - Assessing Current Code Quality and Evidence-Generation Readiness
+  - Selecting a Pilot Project or Module
+  - Running in Observation Mode to Measure Signal and False Positives
+  - Establishing a Baseline and Blocking New Issues
+  - Enabling High-Confidence, High-Impact Rule Groups First
+  - Tightening Quality Gate Conditions Gradually as Team Capacity Grows
+  - Planning Hotspot and Legacy Debt Remediation by Risk
+  - Training Developers to Interpret Findings and Resolve Failed Gates
+  - Reviewing Pilot Outcomes Before Scaling Organization-Wide
+  - Keeping Improvement Transparent Instead of Gaming Metrics
+- level1: Configuration Governance
+  level2:
+  - Storing Inspection Configuration in Git Where Supported
+  - Distinguishing Organization, Project, Branch, and Run-Level Configs
+  - Resolving Precedence Between UI Settings and CI Parameters
+  - Versioning Rules, Thresholds, and Analysis Scope
+  - Assessing Impact Before Switching Analyzers or Quality Profiles
+  - Reviewing Configuration Changes with Policy Owners
+  - Recording Change Rationale and Effective Dates
+  - Detecting Config Drift Across IDEs, CI, and Analysis Servers
+  - Rollback Procedures When Config Changes Produce Wrong Conclusions
+  - Migrating Tools While Preserving Historical Policy Decisions
+- level1: Measuring Improvement
+  level2:
+  - Choosing Improvement Goals Tied to Real Team Pain Points
+  - Tracking Confirmed-Finding Rates vs. False-Positive Rates
+  - Measuring Feedback Turnaround Time and Time-to-Remediation
+  - Tracking New Issues, Backlog Issues, and Regressions Over Time
+  - Monitoring Trends in Coverage, Duplication, and Change Hotspots
+  - Correlating Automated Alerts with Escaped Production Defects
+  - Never Using Warning Counts or Lines of Code to Rank Individuals
+  - Distinguishing Metric Correlations from Causal Improvements
+  - Adjusting Processes Based on Evidence and Maintenance Cost
+- level1: Troubleshooting
+  level2:
+  - Build Passes Green While Inspection Steps Never Actually Ran
+  - Scanner Succeeds While Server Has Not Finished Gate Computation
+  - Missing Coverage Due to Wrong Report Paths or Omitted Reports
+  - Reports Out of Sync with Scanned Commit Source or Bytecode
+  - New Code Misidentified Due to Target Branch or Shallow Git History
+  - Discrepancies Between IDE Warnings and CI Results
+  - Widespread Gate Failures After Updating Profiles or Analyzer Versions
+  - Old Findings Reappearing After Renames, Refactors, or ID Changes
+  - Status Checks Missing or Attached to the Wrong Commit
+  - Timeouts, Auth Errors, Network Issues, and Server Queue Backlogs
+  - Quality Gate Passing Because Steps Were Skipped or Errors Swallowed
+  - Distinguishing Infrastructure Failures, Config Bugs, and Code Quality Issues
+- level1: Capstone Practice
+  level2:
+  - Designing a Continuous Inspection Loop for a Small Java Project
+  - Combining Style Checks, Bug-Pattern Analyzers, and Automated Tests
+  - Generating and Importing Coverage Reports from JaCoCo
+  - Configuring Quality Profiles and Quality Gates for Target Goals
+  - Introducing a New Bug and Tracing Pull Request Feedback
+  - Reproducing Missing Reports to Distinguish Them from Low Coverage
+  - Triaging a False Positive and Recording a Scoped Exemption
+  - Applying a Legacy Baseline and Blocking New Violations
+  - Reproducing Async Analysis Lag and Stale Commit Results
+  - Comparing Two Analysis Runs and Explaining Metric Movements
+  - Evaluating the Pipeline on Reliability, Feedback Speed, and Maintainability

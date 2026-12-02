@@ -1,500 +1,500 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Spring Data Redis là gì và giải quyết bài toán nào
-  - Redis là gì và vai trò trong kiến trúc ứng dụng
-  - Phân biệt Redis Server, trình điều khiển và Spring Data Redis
-  - 'Bản đồ các thành phần: ConnectionFactory, Template, Repository và Cache'
-  - Phân biệt lưu dữ liệu, cache, nhắn tin và điều phối bằng Redis
-  - Khi nào nên dùng Redis và khi nào nên chọn hệ lưu trữ khác
-  - Giới hạn bộ nhớ, độ bền và tính nhất quán cần hiểu từ đầu
-  - Lộ trình học và kiến thức cần chuẩn bị
-- level1: Nền tảng Redis
+  - What is Spring Data Redis and what problems does it solve
+  - What is Redis and its role in application architecture
+  - Distinguishing Redis Server, client drivers, and Spring Data Redis
+  - 'Component map: ConnectionFactory, Template, Repository, and Cache'
+  - Distinguishing storage, caching, messaging, and coordination in Redis
+  - When to use Redis and when to choose another data store
+  - Memory, durability, and consistency limits to understand upfront
+  - Learning path and prerequisite knowledge
+- level1: Redis Fundamentals
   level2:
-  - Mô hình khóa–giá trị và các kiểu dữ liệu của Redis
-  - Chu kỳ yêu cầu–phản hồi và giao thức Redis
-  - Tính nguyên tử của một lệnh và giới hạn của chuỗi nhiều lệnh
-  - Độ phức tạp lệnh và tác động của thao tác kéo dài
-  - Redis logical database và giới hạn khi sử dụng Cluster
-  - Phân biệt dữ liệu hết hạn với dữ liệu bị loại do thiếu bộ nhớ
-  - Phân biệt Redis đơn nút, replication, Sentinel và Cluster
-  - Các nhóm lệnh cần biết để theo dõi ví dụ bằng redis-cli
-- level1: Kiến trúc Spring
+  - Key-value model and Redis data types
+  - Request-response cycle and the Redis protocol
+  - Single-command atomicity and limits of multi-command sequences
+  - Command time complexity and impact of long-running operations
+  - Redis logical databases and limitations in Cluster mode
+  - Distinguishing key expiration from memory-pressure eviction
+  - Distinguishing standalone Redis, replication, Sentinel, and Cluster
+  - Essential command groups to follow examples with redis-cli
+- level1: Spring Architecture
   level2:
-  - Trách nhiệm của RedisConnectionFactory và RedisConnection
-  - RedisTemplate và StringRedisTemplate trong truy cập dữ liệu đồng bộ
-  - Các nhóm Operations và thao tác gắn với một khóa
-  - RedisCallback và SessionCallback
-  - ReactiveRedisTemplate và ReactiveRedisConnectionFactory
-  - Các lớp chuyển đổi kiểu và tuần tự hóa dữ liệu
-  - Cơ chế tạo Redis Repository
-  - Ranh giới giữa Spring Cache, Spring Session và Spring Data Redis
-- level1: Khởi tạo
+  - Responsibilities of RedisConnectionFactory and RedisConnection
+  - RedisTemplate and StringRedisTemplate for synchronous data access
+  - Operations groups and key-bound operations
+  - RedisCallback and SessionCallback
+  - ReactiveRedisTemplate and ReactiveRedisConnectionFactory
+  - Type converters and data serializers
+  - How Redis Repositories are created
+  - Boundaries among Spring Cache, Spring Session, and Spring Data Redis
+- level1: Getting Started
   level2:
-  - Chọn phiên bản Spring Boot, Spring Data Redis và Redis Server tương thích
-  - Khai báo dependency bằng Gradle hoặc Maven
-  - Khởi tạo Redis cho môi trường phát triển bằng Docker Compose
-  - Cấu hình spring.data.redis trong application.yml
-  - Cơ chế tự cấu hình của Spring Boot và điều kiện tạo bean
-  - Cấu hình thủ công ConnectionFactory và Template
-  - Tổ chức mã cấu hình, dịch vụ và Repository
-  - Kiểm tra kết nối bằng thao tác ghi–đọc đơn giản
-- level1: Trình điều khiển
+  - Choosing compatible Spring Boot, Spring Data Redis, and Redis Server versions
+  - Declaring dependencies with Gradle or Maven
+  - Running Redis for local development with Docker Compose
+  - Configuring spring.data.redis in application.yml
+  - Spring Boot auto-configuration and bean creation conditions
+  - Manually configuring ConnectionFactory and Template
+  - Organizing configuration, service, and repository code
+  - Verifying connectivity with a simple write-read check
+- level1: Drivers
   level2:
-  - Phân biệt Lettuce và Jedis
-  - Chọn trình điều khiển theo mô hình đồng bộ, phản ứng và topology
-  - Cấu hình LettuceConnectionFactory
-  - Cấu hình JedisConnectionFactory
-  - Phân biệt kết nối logic của Spring với kết nối vật lý của trình điều khiển
-  - Chia sẻ kết nối gốc và trường hợp cần kết nối chuyên biệt
-  - Quy tắc dùng RedisConnection giữa nhiều luồng
-  - Quan hệ giữa thời gian chờ kết nối, thời gian chờ lệnh và reconnect
-  - Quản lý tài nguyên mạng, luồng xử lý và đóng trình điều khiển
-- level1: Kết nối và pool
+  - Distinguishing Lettuce and Jedis
+  - Choosing a driver for synchronous, reactive, and topology models
+  - Configuring LettuceConnectionFactory
+  - Configuring JedisConnectionFactory
+  - Distinguishing Spring logical connections from driver physical connections
+  - Shared native connections vs. dedicated connections
+  - Rules for using RedisConnection across multiple threads
+  - Relationship among connect timeout, command timeout, and reconnect
+  - Managing network resources, event loops, and driver shutdown
+- level1: Connections and Pooling
   level2:
-  - Cấu hình máy chủ, cổng, logical database và URL kết nối
-  - Xác thực bằng mật khẩu hoặc ACL username/password
-  - Bảo vệ kết nối bằng TLS và xác minh chứng chỉ
-  - Khi nào cần pool kết nối và khi nào không cần
-  - Cấu hình số kết nối, thời gian chờ và kiểm tra kết nối
-  - Phân biệt kết nối dùng cho lệnh thường, lệnh chặn và Pub/Sub
-  - Kiểm soát vòng đời kết nối trong giao dịch và pipeline
-  - Xử lý kết nối hỏng, Redis khởi động lại và thay đổi máy chủ
-  - Tính ngân sách kết nối theo số bản sao ứng dụng
-- level1: Thiết kế khóa
+  - Configuring host, port, logical database, and connection URL
+  - Authenticating with password or ACL username/password
+  - Securing connections with TLS and certificate verification
+  - When connection pooling is needed and when it is not
+  - Configuring pool size, timeouts, and connection validation
+  - Separating connections for regular commands, blocking commands, and Pub/Sub
+  - Controlling connection lifecycle in transactions and pipelines
+  - Handling broken connections, Redis restarts, and host failovers
+  - Calculating connection budgets across application replicas
+- level1: Key Design
   level2:
-  - Đặt tên khóa theo ứng dụng, miền nghiệp vụ và định danh
-  - Thiết kế namespace cho nhiều môi trường và khách thuê
-  - Chọn độ dài khóa và kiểm soát số lượng khóa
-  - Thiết kế khóa có phiên bản để hỗ trợ thay đổi cấu trúc dữ liệu
-  - Phân biệt khóa chính, khóa chỉ mục và khóa liên kết
-  - Dùng hash tag để định vị các khóa liên quan trong Cluster
-  - Tránh khóa quá lớn và khóa có lưu lượng truy cập tập trung
-  - Lựa chọn một khóa lớn hay nhiều khóa nhỏ theo kiểu truy cập
-- level1: Tuần tự hóa
+  - Naming keys by application, business domain, and identifier
+  - Designing namespaces for multiple environments and tenants
+  - Choosing key lengths and controlling total key counts
+  - Designing versioned keys to support data structure changes
+  - Distinguishing primary keys, index keys, and association keys
+  - Using hash tags to co-locate related keys in Cluster mode
+  - Avoiding oversized keys and hot keys with concentrated traffic
+  - Choosing one large key vs. many small keys based on access patterns
+- level1: Serialization
   level2:
-  - Phân biệt RedisSerializer với ánh xạ thực thể sang Hash
-  - Serializer riêng cho key, value, hash key và hash value
-  - Dùng StringRedisSerializer cho chuỗi và khóa có thể đọc được
-  - Tuần tự hóa nhị phân Java và rủi ro khi đọc dữ liệu không đáng tin cậy
-  - Tuần tự hóa JSON và lựa chọn serializer phù hợp phiên bản
-  - Thông tin kiểu, đa hình và giới hạn kiểu được phép khôi phục
-  - Xử lý ngày giờ, enum, UUID và giá trị null trong dữ liệu tuần tự hóa
-  - Tùy chỉnh ObjectMapper và giữ cấu hình nhất quán giữa các bên
-  - Đọc dữ liệu do ứng dụng hoặc ngôn ngữ khác ghi
-  - Thay đổi schema JSON và kế hoạch di chuyển dữ liệu cũ
-  - Kiểm thử tương thích khi đổi serializer hoặc nâng cấp thư viện
+  - Distinguishing RedisSerializer from entity-to-Hash mapping
+  - Dedicated serializers for keys, values, hash keys, and hash values
+  - Using StringRedisSerializer for strings and human-readable keys
+  - Java binary serialization and risks of deserializing untrusted data
+  - JSON serialization and choosing a version-appropriate serializer
+  - Type metadata, polymorphism, and allowed deserialization types
+  - Handling dates/times, enums, UUIDs, and nulls in serialized payloads
+  - Customizing ObjectMapper and keeping configurations consistent across services
+  - Reading data written by other applications or programming languages
+  - Evolving JSON schemas and planning legacy data migrations
+  - Testing compatibility when switching serializers or upgrading libraries
 - level1: RedisTemplate
   level2:
-  - Cấu hình kiểu tham số và serializer của RedisTemplate
-  - Chọn StringRedisTemplate cho dữ liệu chuỗi
-  - Truy cập các nhóm opsForValue, opsForHash và các Operations khác
-  - Sử dụng BoundOperations cho chuỗi thao tác trên cùng khóa
-  - Thao tác đồng bộ với một khóa hoặc nhiều khóa
-  - Dùng RedisCallback để gọi lệnh ở tầng kết nối
-  - Dùng SessionCallback để giữ các thao tác trong cùng phiên kết nối
-  - Hiểu giá trị null và kết quả trả về trong giao dịch hoặc pipeline
-  - Chia sẻ Template giữa nhiều luồng và giữ cấu hình ổn định
-- level1: Chuỗi và bộ đếm
+  - Configuring RedisTemplate type parameters and serializers
+  - Choosing StringRedisTemplate for string-based data
+  - Accessing opsForValue, opsForHash, and other Operations interfaces
+  - Using BoundOperations for chained operations on a single key
+  - Synchronous single-key and multi-key operations
+  - Using RedisCallback to run connection-level commands
+  - Using SessionCallback to keep operations on the same connection session
+  - Understanding null values and return values inside transactions or pipelines
+  - Sharing Templates safely across threads with stable configuration
+- level1: Strings and Counters
   level2:
-  - Ghi, đọc và thay thế giá trị chuỗi bằng ValueOperations
-  - Ghi có điều kiện bằng setIfAbsent và setIfPresent
-  - Kết hợp ghi giá trị với thời hạn sống trong một thao tác
-  - Đọc và ghi nhiều khóa bằng multiGet và multiSet
-  - Tăng, giảm và kiểm soát kiểu dữ liệu của bộ đếm
-  - Thao tác trên khoảng byte và nối chuỗi
-  - Thiết kế bộ đếm theo cửa sổ thời gian
-  - Phân tích tính nguyên tử khi kết hợp bộ đếm với hết hạn
-- level1: Hash
+  - Writing, reading, and replacing string values with ValueOperations
+  - Conditional writes with setIfAbsent and setIfPresent
+  - Combining value writes with TTL in a single atomic operation
+  - Reading and writing multiple keys with multiGet and multiSet
+  - Incrementing, decrementing, and controlling counter data types
+  - Bit/byte range operations and string appending
+  - Designing time-windowed counters
+  - Analyzing atomicity when combining counters with expiration
+- level1: Hashes
   level2:
-  - Chọn Hash để biểu diễn thuộc tính của một đối tượng
-  - Ghi, đọc và xóa trường bằng HashOperations
-  - Đọc nhiều trường và toàn bộ nội dung Hash
-  - Tăng giá trị số và kiểm tra sự tồn tại của trường
-  - Duyệt Hash bằng Cursor và HSCAN
-  - Phân biệt serializer của khóa Hash với serializer của giá trị Hash
-  - Chọn Hash phẳng, JSON hay nhiều khóa riêng
-  - Thời hạn của khóa Hash và khả năng hết hạn từng trường theo phiên bản
-  - Kiểm soát kích thước Hash và chi phí đọc toàn bộ trường
-- level1: Danh sách
+  - Choosing Hashes to represent attributes of an object
+  - Writing, reading, and deleting fields with HashOperations
+  - Reading multiple fields and entire Hash entries
+  - Incrementing numeric fields and checking field existence
+  - Iterating Hashes with Cursor and HSCAN
+  - Distinguishing Hash key serializers from Hash value serializers
+  - Choosing flat Hashes, JSON strings, or separate keys
+  - Hash key expiration and per-field expiration support by Redis version
+  - Controlling Hash size and the cost of reading all fields
+- level1: Lists
   level2:
-  - Thêm và lấy phần tử ở hai đầu List
-  - Đọc khoảng phần tử và giới hạn kích thước danh sách
-  - Cập nhật, tìm vị trí và xóa phần tử
-  - Lệnh lấy phần tử có chặn và nhu cầu kết nối chuyên biệt
-  - Chuyển phần tử giữa các danh sách
-  - Thứ tự phần tử, phần tử trùng và chi phí truy cập theo vị trí
-  - Mô hình hàng đợi đơn giản và rủi ro mất việc sau khi lấy phần tử
-  - Lựa chọn List hay Streams theo yêu cầu xử lý công việc
-- level1: Tập hợp
+  - Pushing and popping elements at both ends of a List
+  - Reading element ranges and trimming List length
+  - Updating, locating, and removing elements
+  - Blocking pop commands and dedicated connection requirements
+  - Moving elements atomically between Lists
+  - Element ordering, duplicates, and index-access complexity
+  - Simple queue pattern and job-loss risks after popping
+  - Choosing Lists vs. Streams for job processing requirements
+- level1: Sets
   level2:
-  - Thêm, xóa và kiểm tra thành viên của Set
-  - Phép hợp, giao và hiệu giữa các tập
-  - Lấy thành viên ngẫu nhiên và phân biệt lấy với lấy rồi xóa
-  - Đếm thành viên và duyệt Set bằng SSCAN
-  - Thiết kế danh sách thành viên duy nhất
-  - Tạo chỉ mục phụ bằng Set
-  - Giới hạn lệnh nhiều khóa khi chạy trên Cluster
-- level1: Tập có thứ tự
+  - Adding, removing, and checking membership in a Set
+  - Union, intersection, and difference operations across Sets
+  - Fetching random members vs. popping random members
+  - Counting members and iterating Sets with SSCAN
+  - Designing unique-membership collections
+  - Building secondary indexes with Sets
+  - Multi-key command restrictions in Redis Cluster
+- level1: Sorted Sets
   level2:
-  - Thành viên, điểm số và thứ tự trong Sorted Set
-  - Thêm, cập nhật điểm và tăng điểm của thành viên
-  - Truy vấn theo vị trí, điểm số hoặc thứ tự từ điển
-  - Đọc thứ tự tăng dần, giảm dần và kèm điểm số
-  - Xử lý điểm số bằng nhau và phân trang ổn định
-  - Xóa thành viên theo giá trị hoặc khoảng
-  - Phép hợp, giao và tổng hợp điểm của nhiều Sorted Set
-  - Xây dựng bảng xếp hạng và cửa sổ dữ liệu theo thời gian
-  - Giới hạn của hàng đợi có trì hoãn khi dùng Sorted Set
-- level1: Kiểu dữ liệu khác
+  - Members, scores, and ordering in Sorted Sets
+  - Adding, updating, and incrementing member scores
+  - Querying by rank, score range, or lexicographical order
+  - Reading ascending, descending, and score-paired entries
+  - Handling tied scores and stable pagination
+  - Removing members by value or range
+  - Union, intersection, and score aggregation across Sorted Sets
+  - Building leaderboards and time-windowed datasets
+  - Limitations of delayed queues built with Sorted Sets
+- level1: Other Data Types
   level2:
-  - 'Bitmap: đặt bit, đọc bit và đếm số bit được bật'
-  - Bitfield và thao tác trên các trường số trong chuỗi nhị phân
-  - HyperLogLog và phép ước lượng số phần tử phân biệt
-  - Gộp HyperLogLog và đánh giá sai số
-  - 'Geospatial: ghi tọa độ và tính khoảng cách'
-  - Tìm điểm lân cận theo khả năng API và Redis Server
-  - Chọn kiểu dữ liệu theo độ chính xác, bộ nhớ và mẫu truy cập
-  - Ranh giới hỗ trợ với RedisJSON, tìm kiếm và các phần mở rộng khác
-- level1: Hết hạn và loại bỏ
+  - 'Bitmaps: setting, reading, and counting set bits'
+  - Bitfields and numeric sub-field operations on binary strings
+  - HyperLogLog and cardinality estimation
+  - Merging HyperLogLogs and evaluating error margins
+  - 'Geospatial: storing coordinates and calculating distances'
+  - Radius and bounding-box queries by API and Redis Server capability
+  - Choosing data structures by accuracy, memory, and access pattern
+  - Support boundaries for RedisJSON, search, and other modules
+- level1: Expiration and Eviction
   level2:
-  - Thiết lập TTL khi tạo khóa và khi cập nhật khóa
-  - Phân biệt thời hạn tương đối với thời điểm hết hạn tuyệt đối
-  - Đọc thời hạn còn lại và hiểu kết quả khóa không tồn tại hoặc không có TTL
-  - Xóa thời hạn bằng persist và gia hạn có điều kiện
-  - Ảnh hưởng của các lệnh ghi đến TTL hiện có
-  - Cơ chế hết hạn chủ động, thụ động và độ trễ thông báo
-  - Chính sách maxmemory và các nhóm eviction
-  - Phân biệt xóa chủ động, hết hạn và loại bỏ do áp lực bộ nhớ
-  - Chọn TTL theo độ mới dữ liệu và rủi ro khóa hết hạn đồng loạt
-  - Kiểm thử TTL mà không phụ thuộc chờ cố định dễ sai lệch
-- level1: Quản lý khóa
+  - Setting TTL on key creation and key updates
+  - Distinguishing relative TTLs from absolute expiration timestamps
+  - Reading remaining TTL and interpreting missing-key or no-TTL codes
+  - Removing expiration with persist and conditional TTL extension
+  - How write commands affect existing TTLs
+  - Active and passive expiration mechanics and notification lag
+  - maxmemory configuration and eviction policy families
+  - Distinguishing explicit deletes, expiration, and memory eviction
+  - Choosing TTLs by freshness requirements and avoiding synchronized expiry
+  - Testing TTL behavior without flaky fixed sleeps
+- level1: Key Management
   level2:
-  - Kiểm tra tồn tại, kiểu dữ liệu và đổi tên khóa
-  - Xóa đồng bộ với DEL và giải phóng bất đồng bộ với UNLINK
-  - Duyệt khóa bằng SCAN và quản lý Cursor
-  - Vì sao cần thận trọng với KEYS và các lệnh quét dữ liệu lớn
-  - Xử lý kết quả trùng hoặc thay đổi trong lúc SCAN
-  - Duyệt và xóa theo nhóm trong phạm vi namespace
-  - Phân biệt thao tác một nút với thao tác toàn Redis Cluster
-  - Kiểm soát quyền cho lệnh quản trị và lệnh xóa dữ liệu diện rộng
-- level1: Ánh xạ thực thể
+  - Checking key existence, data types, and renaming keys
+  - Synchronous deletion with DEL vs. asynchronous unlinking with UNLINK
+  - Scanning keys with SCAN and managing Cursors
+  - Why KEYS and large-dataset scan commands require caution
+  - Handling duplicates and mutations during SCAN iteration
+  - Scanning and deleting grouped keys within a namespace
+  - Distinguishing single-node operations from cluster-wide operations
+  - Restricting administrative and bulk-delete commands
+- level1: Entity Mapping
   level2:
-  - Ánh xạ đối tượng sang Redis Hash
-  - Định nghĩa keyspace bằng @RedisHash
-  - Định danh thực thể bằng @Id
-  - Ánh xạ thuộc tính đơn giản và đối tượng lồng nhau
-  - Ánh xạ collection, map và đường dẫn thuộc tính
-  - Giữ quan hệ bằng @Reference và đánh giá số lần đọc phát sinh
-  - Bỏ qua thuộc tính không lưu trữ bằng @Transient
-  - Lựa chọn constructor và khởi tạo đối tượng bất biến
-  - MappingRedisConverter và RedisCustomConversions
-  - HashMapper và lựa chọn ánh xạ đối tượng ngoài Repository
-  - Phân biệt ánh xạ Hash của Repository với JSON qua RedisTemplate
-- level1: Redis Repository
+  - Mapping domain objects to Redis Hashes
+  - Defining keyspaces with @RedisHash
+  - Marking entity identifiers with @Id
+  - Mapping simple properties and nested objects
+  - Mapping collections, maps, and property paths
+  - Maintaining relationships with @Reference and evaluating read amplification
+  - Excluding non-persistent fields with @Transient
+  - Constructor selection and immutable object instantiation
+  - MappingRedisConverter and RedisCustomConversions
+  - HashMapper for mapping objects outside Repositories
+  - Distinguishing Repository Hash mapping from JSON storage via RedisTemplate
+- level1: Redis Repositories
   level2:
-  - Bật và cấu hình @EnableRedisRepositories
-  - Khai báo CrudRepository cho thực thể Redis
-  - Cơ chế hình thành khóa từ keyspace và định danh
-  - Ngữ nghĩa save, findById, existsById và deleteById
-  - Ảnh hưởng của save đến nội dung Hash hiện có
-  - Thao tác nhiều thực thể và chi phí truy cập Redis
-  - Phân trang, sắp xếp và giới hạn thực tế của Redis Repository
-  - Phân biệt cấu hình Repository với cấu hình RedisTemplate
-  - Giới hạn giao dịch và các giả định không được áp dụng từ JPA
-  - Quản lý keyspace và chỉ mục khi nhiều ứng dụng cùng ghi dữ liệu
-- level1: Chỉ mục và truy vấn
+  - Enabling and configuring @EnableRedisRepositories
+  - Declaring CrudRepository for Redis entities
+  - How keys are formed from keyspace and identifier
+  - Semantics of save, findById, existsById, and deleteById
+  - Impact of save on existing Hash contents
+  - Multi-entity operations and Redis round-trip costs
+  - Pagination, sorting, and practical limits of Redis Repositories
+  - Separating Repository configuration from RedisTemplate configuration
+  - Transaction limits and JPA assumptions that do not apply
+  - Managing keyspaces and indexes when multiple applications write data
+- level1: Indexes and Queries
   level2:
-  - Tạo chỉ mục phụ bằng @Indexed
-  - Cấu hình chỉ mục và keyspace bằng mã
-  - Chỉ mục thuộc tính lồng nhau và thuộc tính tham chiếu
-  - Suy diễn truy vấn từ tên phương thức Repository
-  - Kết hợp điều kiện truy vấn và đối chiếu khả năng hỗ trợ
-  - Truy vấn vị trí địa lý bằng Repository
-  - Ảnh hưởng của cập nhật và xóa thực thể đến chỉ mục
-  - Dữ liệu ghi ngoài Repository và nguy cơ chỉ mục không đồng bộ
-  - Chi phí bộ nhớ của chỉ mục và tập kết quả trung gian
-  - Giới hạn join, truy vấn tùy ý và tìm kiếm toàn văn
-  - Lựa chọn Template, Repository hoặc công cụ tìm kiếm riêng
-- level1: TTL của thực thể
+  - Creating secondary indexes with @Indexed
+  - Configuring indexes and keyspaces programmatically
+  - Indexing nested and referenced properties
+  - Deriving queries from Repository method names
+  - Combining query predicates and verifying supported operators
+  - Geospatial queries through Repositories
+  - How entity updates and deletes affect secondary indexes
+  - Writes outside Repositories and stale index risks
+  - Memory overhead of secondary indexes and intermediate result sets
+  - Limits on joins, arbitrary queries, and full-text search
+  - Choosing Template, Repository, or a dedicated search engine
+- level1: Entity TTL
   level2:
-  - Đặt TTL cố định cho thực thể lưu bằng Repository
-  - Dùng @TimeToLive cho thời hạn thay đổi theo từng thực thể
-  - Đọc TTL còn lại và phân biệt với giá trị cấu hình ban đầu
-  - Tương tác giữa save, cập nhật thực thể và thời hạn sống
-  - Vai trò của bản sao phụ khi xử lý sự kiện hết hạn
-  - Cấu hình bật hoặc tắt bản sao phụ và đánh đổi bộ nhớ
-  - Thông báo hết hạn, chỉ mục phụ và nguy cơ tham chiếu tồn dư
-  - Ứng dụng dừng hoạt động trong thời gian khóa hết hạn
-  - Giới hạn cấu hình keyspace notification trên dịch vụ Redis được quản lý
-- level1: Giao dịch
+  - Setting a fixed TTL for Repository-managed entities
+  - Using @TimeToLive for per-entity dynamic expiration
+  - Reading remaining TTL vs. initial configured values
+  - Interaction between save, entity updates, and TTL
+  - Role of phantom shadow keys in handling expiration events
+  - Enabling or disabling shadow copies and memory trade-offs
+  - Expiration notifications, secondary indexes, and dangling reference risks
+  - Handling key expirations while the application is offline
+  - Keyspace notification limits on managed Redis services
+- level1: Transactions
   level2:
-  - Phân biệt tính nguyên tử của lệnh với MULTI/EXEC
-  - Thực thi giao dịch qua SessionCallback
-  - Đưa lệnh vào hàng đợi và đọc kết quả EXEC
-  - DISCARD và hủy giao dịch trước khi thực thi
-  - Lỗi lúc xếp hàng lệnh và lỗi lúc thực thi từng lệnh
-  - Vì sao giao dịch Redis không rollback dữ liệu như cơ sở dữ liệu SQL
-  - WATCH và cập nhật lạc quan với kiểm tra xung đột
-  - Retry có giới hạn khi WATCH phát hiện khóa thay đổi
-  - Bật transaction support cho RedisTemplate
-  - Tương tác với @Transactional và transaction manager bên ngoài Redis
-  - Hành vi lệnh đọc trong giao dịch do Spring quản lý
-  - Giới hạn giao dịch nhiều khóa trên Redis Cluster
-- level1: Pipeline
+  - Distinguishing single-command atomicity from MULTI/EXEC
+  - Executing transactions via SessionCallback
+  - Queueing commands and reading EXEC results
+  - DISCARD and aborting transactions before execution
+  - Queue-time errors vs. execution-time command errors
+  - Why Redis transactions do not roll back like SQL databases
+  - WATCH and optimistic locking with conflict detection
+  - Bounded retries when WATCH detects key modifications
+  - Enabling transaction support on RedisTemplate
+  - Interacting with @Transactional and external transaction managers
+  - Behavior of read commands inside Spring-managed transactions
+  - Multi-key transaction limitations in Redis Cluster
+- level1: Pipelining
   level2:
-  - Pipeline là gì và giảm chi phí mạng như thế nào
-  - Phân biệt pipeline với giao dịch và xử lý song song
-  - Dùng executePipelined với RedisCallback
-  - Dùng executePipelined với SessionCallback
-  - Thứ tự kết quả và giá trị trả về trong callback
-  - Tuần tự hóa kết quả pipeline và chọn serializer phù hợp
-  - Chia nhóm lệnh để kiểm soát bộ nhớ và độ trễ
-  - Xử lý lỗi từng lệnh và trạng thái không chắc chắn khi đứt kết nối
-  - Khả năng pipeline trên Cluster và khác biệt trình điều khiển
-  - Đo hiệu quả pipeline bằng khối lượng dữ liệu thực tế
-- level1: Lua và tính nguyên tử
+  - What pipelining is and how it reduces network round-trips
+  - Distinguishing pipelining from transactions and parallel execution
+  - Using executePipelined with RedisCallback
+  - Using executePipelined with SessionCallback
+  - Result ordering and callback return values
+  - Deserializing pipeline results and choosing compatible serializers
+  - Batching commands to control memory and latency
+  - Per-command error handling and uncertain state on disconnects
+  - Pipelining in Cluster mode and driver differences
+  - Benchmarking pipeline gains with realistic payload volumes
+- level1: Lua Scripting and Atomicity
   level2:
-  - Khi nào nên dùng Lua thay cho chuỗi lệnh từ ứng dụng
-  - Khai báo RedisScript và DefaultRedisScript
-  - Truyền danh sách khóa, tham số và kiểu kết quả
-  - Tuần tự hóa tham số và giải tuần tự hóa kết quả script
-  - Nạp script, dùng EVALSHA và xử lý cache script bị mất
-  - Đánh giá thời gian chạy vì script có thể chặn xử lý lệnh khác
-  - Lỗi script và giới hạn rollback đối với ghi đã thực hiện
-  - Ràng buộc khóa của script trong Redis Cluster
-  - Đóng gói, kiểm thử và quản lý phiên bản script
+  - When to use Lua scripts instead of application-side command sequences
+  - Declaring RedisScript and DefaultRedisScript
+  - Passing key lists, arguments, and return types
+  - Serializing script arguments and deserializing results
+  - Loading scripts, using EVALSHA, and handling script cache eviction
+  - Evaluating script runtime since scripts block other commands
+  - Script errors and rollback limits on writes already performed
+  - Key placement constraints for Lua scripts in Redis Cluster
+  - Packaging, testing, and versioning Lua scripts
 - level1: Spring Cache
   level2:
-  - Cơ chế Spring Cache abstraction và vị trí của Redis
-  - Cấu hình @EnableCaching và RedisCacheManager
-  - Dùng @Cacheable, @CachePut và @CacheEvict
-  - Thiết kế tên cache và biểu thức khóa bằng SpEL
-  - Điều kiện condition, unless và quyết định cache giá trị null
-  - Cấu hình TTL mặc định và chính sách riêng từng cache
-  - Cấu hình serializer và tiền tố khóa cache
-  - Chọn RedisCacheWriter có khóa hoặc không khóa
-  - Chiến lược xóa cache bằng KEYS hoặc SCAN và giới hạn trình điều khiển
-  - Cấu hình cache theo giao dịch và giới hạn tính nguyên tử xuyên hệ thống
-  - 'TTL và time-to-idle: điều kiện hỗ trợ theo phiên bản'
-  - Giới hạn proxy, tự gọi phương thức và khả năng đồng bộ tải dữ liệu
-  - Kiểm tra cơ chế cache kiểu trả về phản ứng theo phiên bản Spring
-- level1: Chiến lược cache
+  - Spring Cache abstraction and where Redis fits
+  - Configuring @EnableCaching and RedisCacheManager
+  - Using @Cacheable, @CachePut, and @CacheEvict
+  - Designing cache names and SpEL key expressions
+  - condition, unless, and caching null values
+  - Configuring default TTLs and per-cache policies
+  - Configuring cache serializers and key prefixes
+  - Choosing locking vs. non-locking RedisCacheWriter
+  - Cache eviction via KEYS vs. SCAN and driver constraints
+  - Transaction-aware caches and cross-system atomicity limits
+  - 'TTL and time-to-idle: version-dependent support conditions'
+  - Proxy limits, self-invocation, and synchronized cache loading
+  - Checking reactive return-type caching by Spring version
+- level1: Caching Strategies
   level2:
-  - Cache-aside và vòng đời đọc dữ liệu qua cache
-  - Phân biệt cập nhật cache, vô hiệu hóa cache và nguồn dữ liệu chuẩn
-  - Chọn TTL theo yêu cầu độ mới và tần suất cập nhật
-  - Cache dữ liệu không tồn tại để giảm truy vấn lặp
-  - Chống cache stampede khi nhiều yêu cầu cùng tải lại dữ liệu
-  - Thêm độ lệch TTL để tránh hết hạn đồng loạt
-  - Xử lý khóa nóng, dữ liệu lớn và tỷ lệ cache hit thấp
-  - Đồng bộ cache với thay đổi dữ liệu bằng sự kiện hoặc outbox
-  - Race condition giữa đọc cache, ghi dữ liệu và xóa cache
-  - Phối hợp cache cục bộ với Redis và vô hiệu hóa giữa các bản sao
-  - Chọn fail-open hay fail-closed theo tác động nghiệp vụ
-  - Kiểm chứng tính nhất quán thay vì giả định cache luôn có dữ liệu mới nhất
+  - Cache-aside pattern and read-through lifecycle
+  - Distinguishing cache updates, invalidation, and system of record
+  - Choosing TTLs by freshness requirements and update frequency
+  - Negative caching for missing records to reduce repeated lookups
+  - Preventing cache stampedes when concurrent requests reload data
+  - Adding TTL jitter to avoid synchronized expirations
+  - Handling hot keys, large values, and low cache hit ratios
+  - Synchronizing cache on data changes via events or outbox
+  - Race conditions among cache reads, database writes, and evictions
+  - Coordinating local caches with Redis and invalidating across replicas
+  - Choosing fail-open vs. fail-closed behavior by business impact
+  - Validating consistency assumptions instead of assuming fresh caches
 - level1: Pub/Sub
   level2:
-  - Mô hình publisher, channel và subscriber
-  - Phân biệt channel thường với pattern subscription
-  - Gửi thông điệp bằng RedisTemplate
-  - Cấu hình RedisMessageListenerContainer
-  - Nhận thông điệp bằng MessageListener và MessageListenerAdapter
-  - Tuần tự hóa nội dung và quản lý phiên bản thông điệp
-  - Luồng xử lý, thứ tự và xử lý lỗi của listener
-  - Mất thông điệp khi subscriber ngắt kết nối
-  - Quản lý vòng đời đăng ký và đóng kết nối
-  - Phân biệt Pub/Sub với Streams và hệ thống hàng đợi bền vững
-  - Kiểm tra hành vi Pub/Sub khi dùng Sentinel hoặc Cluster
+  - Publisher, channel, and subscriber model
+  - Distinguishing exact channels from pattern subscriptions
+  - Publishing messages with RedisTemplate
+  - Configuring RedisMessageListenerContainer
+  - Receiving messages with MessageListener and MessageListenerAdapter
+  - Message payload serialization and schema versioning
+  - Listener threading, ordering, and error handling
+  - Message loss while subscribers are disconnected
+  - Managing subscription lifecycle and closing connections
+  - Distinguishing Pub/Sub from Streams and durable message queues
+  - Verifying Pub/Sub behavior with Sentinel or Cluster
 - level1: Redis Streams
   level2:
-  - Stream, entry ID và mô hình nhật ký sự kiện
-  - Ghi bản ghi bằng StreamOperations
-  - Đọc theo khoảng, theo offset và đọc chặn
-  - Consumer group, consumer và vị trí đọc của nhóm
-  - Pending Entries List và xác nhận xử lý bằng acknowledgment
-  - Phân biệt xác nhận xử lý với xóa bản ghi khỏi Stream
-  - Đọc lại bản ghi đang chờ và chuyển quyền xử lý bản ghi bị bỏ dở
-  - Cấu hình StreamMessageListenerContainer
-  - Sử dụng StreamReceiver trong luồng phản ứng
-  - Ánh xạ MapRecord, ObjectRecord và serializer tương ứng
-  - Tác động của ReadOffset đến mất hoặc lặp bản ghi
-  - Điều tiết nhu cầu, tạm dừng tiêu thụ và rủi ro lệch offset
-  - Xử lý ít nhất một lần và thiết kế consumer lũy đẳng
-  - Trim Stream, giới hạn lưu trữ và dữ liệu đang chờ xử lý
-  - Chính sách retry, bản ghi lỗi và luồng xử lý lỗi riêng
-- level1: Thông báo khóa
+  - Streams, entry IDs, and the append-only event log model
+  - Appending entries with StreamOperations
+  - Range reads, offset reads, and blocking reads
+  - Consumer groups, consumers, and group read offsets
+  - Pending Entries List and acknowledging processed entries
+  - Distinguishing entry acknowledgment from deleting entries from a Stream
+  - Re-reading pending entries and claiming abandoned messages
+  - Configuring StreamMessageListenerContainer
+  - Using StreamReceiver in reactive pipelines
+  - Mapping MapRecord, ObjectRecord, and corresponding serializers
+  - How ReadOffset choices cause missed or duplicate entries
+  - Demand backpressure, pausing consumption, and offset drift risks
+  - At-least-once delivery and designing idempotent consumers
+  - Stream trimming, retention limits, and pending entries
+  - Retry policies, poison entries, and dead-letter handling flows
+- level1: Keyspace Notifications
   level2:
-  - Keyspace notification và keyevent notification
-  - Cấu hình notify-keyspace-events và chọn loại sự kiện
-  - Đăng ký lắng nghe thay đổi khóa qua Spring
-  - Sự kiện hết hạn và khác biệt với thời điểm TTL chạm không
-  - Giới hạn bảo đảm chuyển phát của thông báo
-  - Thông báo trong Cluster và phạm vi nút phát sự kiện
-  - Phân biệt sự kiện hạ tầng khóa với sự kiện nghiệp vụ đáng tin cậy
-  - Chi phí vận hành và giới hạn quyền cấu hình trên dịch vụ được quản lý
-- level1: Redis phản ứng
+  - Keyspace notifications and keyevent notifications
+  - Configuring notify-keyspace-events and selecting event flags
+  - Subscribing to key changes through Spring
+  - Expiration events and why they lag behind TTL reaching zero
+  - Delivery guarantee limits of keyspace notifications
+  - Notifications in Cluster mode and per-node event emission
+  - Distinguishing Redis key events from reliable domain events
+  - Operational overhead and config restrictions on managed Redis
+- level1: Reactive Redis
   level2:
-  - Mô hình không chặn và điều kiện hỗ trợ của trình điều khiển
-  - Cấu hình ReactiveRedisConnectionFactory và ReactiveRedisTemplate
-  - ReactiveStringRedisTemplate và dữ liệu chuỗi
-  - RedisSerializationContext và serializer cho luồng phản ứng
-  - Sử dụng các nhóm Reactive Operations
-  - Kết hợp thao tác bằng map, flatMap, concatMap và then
-  - Đăng ký thực thi, lệnh chạy lặp và tránh subscribe thủ công
-  - Biểu diễn không có dữ liệu mà không phát phần tử null
-  - Điều tiết nhu cầu và giới hạn đồng thời để bảo vệ Redis
-  - Hủy đăng ký, timeout, retry và trạng thái ghi không chắc chắn
-  - Pub/Sub và Streams trong ứng dụng WebFlux
-  - Giới hạn Repository phản ứng và lựa chọn Template thay thế
-  - Kiểm tra hỗ trợ giao dịch, scripting và topology của API phản ứng
-- level1: Replication và Sentinel
+  - Non-blocking model and driver prerequisites
+  - Configuring ReactiveRedisConnectionFactory and ReactiveRedisTemplate
+  - ReactiveStringRedisTemplate for string-oriented data
+  - RedisSerializationContext and serializers for reactive flows
+  - Using Reactive Operations interfaces
+  - Composing operations with map, flatMap, concatMap, and then
+  - Subscription execution, duplicate commands, and avoiding manual subscribe
+  - Representing empty results without emitting null elements
+  - Backpressure and bounded concurrency to protect Redis
+  - Cancellation, timeouts, retries, and uncertain write states
+  - Pub/Sub and Streams in WebFlux applications
+  - Limitations of reactive Repositories and choosing Template instead
+  - Verifying transaction, scripting, and topology support in reactive APIs
+- level1: Replication and Sentinel
   level2:
-  - Vai trò primary, replica và cơ chế sao chép
-  - Độ trễ sao chép và nguy cơ đọc dữ liệu cũ
-  - Cấu hình kết nối Redis Sentinel
-  - Khám phá primary và thay đổi topology khi failover
-  - Cấu hình xác thực cho Sentinel và các nút Redis
-  - Chính sách đọc từ primary hoặc replica của trình điều khiển
-  - Lệnh đang thực thi khi chuyển primary và khả năng mất ghi
-  - Phân biệt độ sẵn sàng cao với bảo đảm không mất dữ liệu
-  - Kiểm thử failover, reconnect và thời gian phục hồi
+  - Primary and replica roles and asynchronous replication
+  - Replication lag and stale-read risks
+  - Configuring Redis Sentinel connections
+  - Primary discovery and topology updates during failover
+  - Configuring authentication for Sentinel and Redis nodes
+  - Driver read-from policies for primary vs. replica nodes
+  - In-flight commands during primary failover and write-loss risks
+  - Distinguishing high availability from zero-data-loss guarantees
+  - Testing failover, reconnect behavior, and recovery times
 - level1: Redis Cluster
   level2:
-  - Hash slot và cơ chế phân phối khóa
-  - Cấu hình RedisClusterConfiguration
-  - Khám phá topology và xử lý chuyển hướng MOVED, ASK
-  - Hash tag để đặt nhiều khóa cùng slot
-  - Giới hạn lệnh nhiều khóa và lỗi CROSSSLOT
-  - Thao tác nhiều nút qua RedisClusterConnection
-  - Ảnh hưởng Cluster đến Repository, chỉ mục và keyspace
-  - Quét khóa và quản lý thông báo trên nhiều nút
-  - Thay đổi topology, resharding và làm mới thông tin nút
-  - Phân biệt phân mảnh dữ liệu với sao chép và failover
-  - Kiểm tra giới hạn các lệnh, pipeline và script trước khi chuyển sang Cluster
-- level1: Mẫu ứng dụng
+  - Hash slots and key distribution across shards
+  - Configuring RedisClusterConfiguration
+  - Topology discovery and handling MOVED and ASK redirections
+  - Hash tags for co-locating multiple keys in the same slot
+  - Multi-key command restrictions and CROSSSLOT errors
+  - Multi-node operations via RedisClusterConnection
+  - Impact of Cluster mode on Repositories, indexes, and keyspaces
+  - Scanning keys and managing notifications across multiple nodes
+  - Topology changes, resharding, and refreshing node metadata
+  - Distinguishing data sharding from replication and failover
+  - Checking command, pipeline, and script limits before migrating to Cluster
+- level1: Application Patterns
   level2:
-  - Khóa phân tán bằng SET có điều kiện và thời hạn thuê
-  - Giải phóng khóa bằng token sở hữu và thao tác nguyên tử
-  - Gia hạn khóa, mất quyền sở hữu và giới hạn an toàn khi failover
-  - Fencing token và bảo vệ tài nguyên ở hệ thống nhận thao tác
-  - Giới hạn tốc độ theo cửa sổ cố định, trượt hoặc token bucket
-  - Chống yêu cầu trùng và quản lý khóa lũy đẳng
-  - Quản lý phiên đăng nhập với Spring Session và ranh giới tích hợp
-  - Lưu mã xác minh hoặc token tạm thời với TTL
-  - Đếm người dùng hoạt động và thống kê gần đúng
-  - Chọn cấu trúc dữ liệu phù hợp trước khi áp dụng một mẫu
-- level1: Độ bền dữ liệu
+  - Distributed locks with conditional SET and lease TTLs
+  - Releasing locks safely with ownership tokens and atomic checks
+  - Lock renewal, loss of ownership, and failover safety limits
+  - Fencing tokens and protecting downstream resources
+  - Rate limiting with fixed window, sliding window, or token bucket
+  - Preventing duplicate requests and managing idempotency keys
+  - Session management with Spring Session and integration boundaries
+  - Storing verification codes or short-lived tokens with TTL
+  - Counting active users and approximate analytics
+  - Choosing the right Redis data structure before applying a pattern
+- level1: Data Persistence
   level2:
-  - Phân biệt dữ liệu trong bộ nhớ với bản sao bền vững
-  - RDB snapshot và khoảng dữ liệu có thể mất
-  - AOF và các chính sách đồng bộ xuống đĩa
-  - Phối hợp persistence với replication và failover
-  - Chi phí snapshot, ghi lại AOF và áp lực bộ nhớ
-  - Xác định Redis là cache hay nguồn dữ liệu cần khôi phục
-  - Thiết kế sao lưu, khôi phục và kiểm chứng bản sao
-  - Di chuyển dữ liệu khi đổi namespace, serializer hoặc cấu trúc lưu
-  - Lập mục tiêu mất dữ liệu cho phép và thời gian phục hồi
-- level1: Xử lý lỗi
+  - Distinguishing in-memory datasets from durable disk snapshots
+  - RDB snapshots and potential data-loss windows
+  - AOF persistence and fsync policies
+  - Coordinating persistence with replication and failover
+  - Snapshot fork overhead, AOF rewrites, and memory pressure
+  - Deciding whether Redis acts as a cache or a recoverable store
+  - Designing backups, restores, and backup verification
+  - Migrating data when changing namespaces, serializers, or structures
+  - Defining RPO and RTO targets for Redis workloads
+- level1: Error Handling
   level2:
-  - Phân loại lỗi kết nối, thời gian chờ, lệnh và tuần tự hóa
-  - Hệ phân cấp DataAccessException khi truy cập Redis
-  - Phân biệt khóa không tồn tại với lỗi truy cập dữ liệu
-  - Lỗi WRONGTYPE và kiểm tra hợp đồng kiểu dữ liệu
-  - Lỗi xác thực, quyền ACL, bộ nhớ và chế độ chỉ đọc
-  - Retry theo tính lũy đẳng của từng lệnh
-  - Kết nối đứt sau khi gửi lệnh và rủi ro ghi trùng
-  - Phối hợp timeout, reconnect và cơ chế ngắt mạch
-  - Giữ nguyên nguyên nhân lỗi và giới hạn dữ liệu nhạy cảm trong log
-- level1: Kiểm thử
+  - Classifying connection, timeout, command, and serialization errors
+  - DataAccessException hierarchy for Redis access
+  - Distinguishing missing keys from data access failures
+  - WRONGTYPE errors and enforcing data-type contracts
+  - Authentication, ACL, OOM, and READONLY errors
+  - Designing retries based on command idempotency
+  - Disconnects after sending commands and duplicate-write risks
+  - Coordinating timeouts, reconnects, and circuit breakers
+  - Preserving root causes while excluding sensitive values from logs
+- level1: Testing
   level2:
-  - Phân biệt kiểm thử đơn vị với kiểm thử tích hợp Redis
-  - Mock tại ranh giới dịch vụ thay vì mô phỏng toàn bộ Redis
-  - Dùng Testcontainers với Redis Server phù hợp production
-  - Khởi tạo cấu hình Redis động trong Spring Boot test
-  - Kiểm thử Template, serializer và dữ liệu đọc chéo
-  - Kiểm thử Repository, chỉ mục, tham chiếu và TTL
-  - Kiểm thử Spring Cache qua proxy thực
-  - Kiểm thử giao dịch, WATCH, pipeline và Lua
-  - Kiểm thử Pub/Sub mà không phụ thuộc chờ cố định
-  - Kiểm thử consumer group, acknowledgment và bản ghi đang chờ
-  - Kiểm thử luồng phản ứng bằng StepVerifier
-  - Kiểm thử đồng thời, idempotency và hết hạn khóa
-  - Kiểm thử Sentinel, Cluster và phục hồi sau sự cố
-  - Cô lập namespace và dọn dữ liệu kiểm thử an toàn
-- level1: Hiệu năng
+  - Distinguishing unit tests from Redis integration tests
+  - Mocking at service boundaries instead of faking all of Redis
+  - Using Testcontainers with a production-matched Redis Server
+  - Dynamic Redis test configuration in Spring Boot
+  - Testing Templates, serializers, and cross-read payloads
+  - Testing Repositories, secondary indexes, references, and TTL
+  - Testing Spring Cache through real Spring proxies
+  - Testing transactions, WATCH, pipelining, and Lua scripts
+  - Testing Pub/Sub without brittle fixed sleeps
+  - Testing consumer groups, acknowledgments, and pending entries
+  - Testing reactive flows with StepVerifier
+  - Testing concurrency, idempotency, and key expiration
+  - Testing Sentinel, Cluster, and failure recovery
+  - Isolating test namespaces and cleaning up data safely
+- level1: Performance
   level2:
-  - Đo độ trễ, thông lượng và kích thước dữ liệu thực tế
-  - Phân biệt điểm nghẽn mạng, ứng dụng và Redis Server
-  - Giảm số lượt mạng bằng lệnh nhiều phần tử hoặc pipeline
-  - Kiểm soát kích thước giá trị, số thành viên và số lượng khóa
-  - Phân tích khóa nóng và khóa lớn
-  - Giới hạn SCAN, thao tác toàn collection và lệnh có chi phí lớn
-  - Đánh đổi kích thước nhóm lệnh với bộ nhớ và thời gian đáp ứng
-  - Chi phí tuần tự hóa, JSON và nén dữ liệu
-  - Điều chỉnh pool, số kết nối và mức đồng thời
-  - Đánh giá nhu cầu phân mảnh, replication và cache cục bộ
-  - Đo tải theo mẫu truy cập thay vì chỉ benchmark một lệnh
-- level1: Quan sát
+  - Measuring actual latency, throughput, and payload sizes
+  - Distinguishing network, application, and Redis Server bottlenecks
+  - Reducing round-trips with multi-element commands or pipelining
+  - Controlling value sizes, collection cardinalities, and key counts
+  - Analyzing hot keys and oversized keys
+  - Bounding SCAN, full-collection reads, and expensive commands
+  - Balancing batch sizes against memory usage and tail latency
+  - Serialization, JSON parsing, and compression overhead
+  - Tuning connection pools, connection counts, and concurrency limits
+  - Evaluating when sharding, read replicas, or local caches are needed
+  - Load testing realistic access patterns instead of single-command benchmarks
+- level1: Observability
   level2:
-  - Quan sát Redis bằng INFO, SLOWLOG và thống kê độ trễ
-  - Theo dõi bộ nhớ, eviction, expiration và tỷ lệ cache hit
-  - Theo dõi số kết nối, lỗi lệnh và thời gian chờ
-  - Quan sát độ trễ sao chép và thay đổi vai trò máy chủ
-  - Quan sát consumer lag và Pending Entries List của Streams
-  - Tích hợp Micrometer, Actuator và số liệu của trình điều khiển
-  - Phân biệt health check, readiness và khả năng chịu tải
-  - Liên kết dấu vết yêu cầu với thao tác Redis
-  - Giới hạn sử dụng MONITOR và ghi log dữ liệu nhạy cảm
-  - Thiết kế cảnh báo theo tác động nghiệp vụ
-- level1: Bảo mật
+  - Inspecting Redis with INFO, SLOWLOG, and latency metrics
+  - Monitoring memory usage, evictions, expirations, and cache hit ratio
+  - Tracking active connections, command errors, and timeouts
+  - Monitoring replication lag and node role transitions
+  - Monitoring consumer lag and Stream Pending Entries Lists
+  - Integrating Micrometer, Actuator, and driver metrics
+  - Distinguishing health checks, readiness, and load capacity
+  - Correlating request traces with Redis operations
+  - Risks of running MONITOR and logging sensitive data
+  - Designing alerts around user-facing business impact
+- level1: Security
   level2:
-  - Giới hạn truy cập mạng và bảo vệ Redis khỏi Internet công cộng
-  - Phân quyền ACL theo người dùng, nhóm lệnh và mẫu khóa
-  - Quản lý mật khẩu và chứng chỉ bằng kho bí mật
-  - Bật TLS và kiểm tra danh tính máy chủ
-  - Giới hạn lệnh quản trị, script và thao tác xóa diện rộng
-  - Cô lập dữ liệu giữa môi trường và khách thuê
-  - Kiểm soát dữ liệu đầu vào trước khi giải tuần tự hóa
-  - Che thông tin nhạy cảm trong khóa, giá trị, log và dấu vết
-  - Xác định TTL và chính sách xóa dữ liệu nhạy cảm
-  - Kiểm chứng quyền tối thiểu cho cache, Repository và listener
-- level1: Triển khai
+  - Restricting network access and keeping Redis off the public Internet
+  - Configuring ACL permissions by user, command category, and key pattern
+  - Managing passwords and certificates with a secrets manager
+  - Enabling TLS and verifying server identity
+  - Restricting administrative commands, Lua scripts, and bulk deletes
+  - Isolating data across environments and tenants
+  - Validating input data before deserialization
+  - Masking sensitive fields in keys, values, logs, and traces
+  - Enforcing TTLs and deletion policies for sensitive data
+  - Verifying least-privilege permissions for caches, Repositories, and listeners
+- level1: Deployment
   level2:
-  - Tách cấu hình phát triển, kiểm thử và production
-  - Cấu hình giới hạn bộ nhớ và chính sách eviction theo mục đích
-  - Tính tài nguyên cho Redis, trình điều khiển và ứng dụng
-  - Khởi động, kiểm tra sẵn sàng và đóng kết nối có kiểm soát
-  - Tương thích dịch vụ Redis được quản lý và các lệnh bị hạn chế
-  - Triển khai nhiều bản sao ứng dụng và tránh nhân đôi tác vụ nền
-  - Nâng cấp Redis Server, Spring Data Redis và trình điều khiển
-  - Di chuyển serializer hoặc keyspace khi nhiều phiên bản cùng chạy
-  - Chuẩn bị phương án khi Redis chậm, mất kết nối hoặc mất dữ liệu
-  - Kiểm tra sao lưu, phục hồi và diễn tập failover
-- level1: Thực hành
+  - Separating development, test, and production configurations
+  - Configuring maxmemory limits and eviction policies by workload
+  - Sizing memory, CPU, and network resources for Redis, drivers, and apps
+  - Startup readiness checks and graceful connection shutdown
+  - Managed Redis compatibility and restricted commands
+  - Deploying multiple app replicas without duplicating background work
+  - Upgrading Redis Server, Spring Data Redis, and client drivers
+  - Migrating serializers or keyspaces across rolling versions
+  - Preparing fallbacks for Redis slowdowns, outages, or data loss
+  - Testing backups, restores, and failover drills
+- level1: Hands-On Labs
   level2:
-  - Xây dựng cache cho chức năng tra cứu dữ liệu
-  - Quản lý thực thể bằng Redis Repository và chỉ mục phụ
-  - Triển khai bảng xếp hạng bằng Sorted Set
-  - Xây dựng bộ giới hạn tốc độ bằng bộ đếm và Lua
-  - Chống xử lý trùng bằng khóa lũy đẳng có TTL
-  - Gửi thông báo thời gian thực bằng Pub/Sub
-  - Xử lý công việc bằng Streams và consumer group
-  - Tích hợp Redis phản ứng với API WebFlux
-  - Viết kiểm thử tích hợp và quan sát hành vi khi lỗi
-  - Đo tải và so sánh cấu trúc dữ liệu hoặc chiến lược cache
-- level1: Chẩn đoán
+  - Building a cache for data lookup endpoints
+  - Managing entities with Redis Repositories and secondary indexes
+  - Implementing a leaderboard with Sorted Sets
+  - Building a rate limiter with counters and Lua
+  - Preventing duplicate processing with TTL-backed idempotency keys
+  - Delivering real-time notifications with Pub/Sub
+  - Processing jobs reliably with Streams and consumer groups
+  - Integrating reactive Redis into a WebFlux API
+  - Writing integration tests and observing failure behavior
+  - Benchmarking and comparing data structures or caching strategies
+- level1: Diagnostics
   level2:
-  - Ứng dụng không tạo được ConnectionFactory hoặc Template
-  - Dữ liệu trong redis-cli khác kết quả ứng dụng do serializer
-  - Khóa có tiền tố nhị phân hoặc thông tin kiểu ngoài dự kiến
-  - Cache không có hiệu lực do proxy, khóa hoặc điều kiện
-  - TTL biến mất, không được gia hạn hoặc khóa hết hạn ngoài dự kiến
-  - Truy vấn Repository thiếu kết quả do chỉ mục không đồng bộ
-  - Listener không nhận thông điệp hoặc sự kiện hết hạn
-  - Streams bị lặp bản ghi, tăng pending hoặc bỏ sót dữ liệu
-  - Giao dịch hoặc pipeline trả kết quả khác thao tác thông thường
-  - Lỗi CROSSSLOT, READONLY và chuyển hướng Cluster
-  - Cạn pool, lệnh chặn kéo dài hoặc reconnect liên tục
-  - Bộ nhớ tăng, eviction cao và hiệu năng giảm
-  - Checklist đối chiếu cấu hình, lệnh và topology trước khi kết luận lỗi
+  - Application fails to create ConnectionFactory or Template beans
+  - Data in redis-cli differs from application output due to serializers
+  - Keys showing unexpected binary prefixes or type metadata
+  - Caching appears ineffective due to proxies, keys, or conditions
+  - TTLs disappear, fail to renew, or expire unexpectedly
+  - Repository queries miss results due to out-of-sync secondary indexes
+  - Listeners fail to receive messages or expiration events
+  - Streams producing duplicate entries, growing pending lists, or missed items
+  - Transactions or pipelines returning different results from regular commands
+  - CROSSSLOT, READONLY, and Cluster redirection errors
+  - Pool exhaustion, long-running blocking commands, or reconnect loops
+  - Rising memory usage, high eviction rates, and degraded performance
+  - Checklist for verifying config, commands, and topology before diagnosing bugs

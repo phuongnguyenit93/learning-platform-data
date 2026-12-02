@@ -1,0 +1,418 @@
+menu:
+- level1: Fundamentals
+  level2:
+  - What non-relational data access is and where it fits in application architecture
+  - Distinguishing storage models, database engines, drivers, and access libraries
+  - 'Core store families: key-value, document, wide-column, and graph'
+  - Search, time-series, and vector stores in the data access landscape
+  - Distinguishing systems of record, caches, and derived views
+  - Differences from relational access in queries, constraints, and transaction boundaries
+  - 'Essential concepts: keys, documents, partitions, replicas, and indexes'
+  - Roadmap from Java connectivity to correct reads/writes, testing, and operations
+- level1: Choosing a Data Store
+  level2:
+  - Starting from business questions and read/write patterns instead of product names
+  - Evaluating data shape, record size, and growth rate
+  - Querying needs by key, filter predicate, relationship, or full-text search
+  - Consistency, durability, and transaction scope requirements
+  - Latency, throughput, scalability, and access cost trade-offs
+  - On-premises deployment constraints, managed services, and portability
+  - When to use polyglot persistence and the cost of synchronizing stores
+  - Defining benchmark criteria before committing to a solution
+- level1: Access Modeling
+  level2:
+  - Designing data units around data commonly read or written together
+  - Natural keys, technical identifiers, and key namespaces
+  - Partition keys, intra-partition ordering, and partition size limits
+  - Embedding vs. referencing data based on access patterns
+  - Intentional data duplication and designating the authoritative source
+  - Optional fields, multi-version records, and backward-compatible reads
+  - Defining explicit sort order, filter criteria, and pagination semantics
+  - Avoiding hot keys, oversized records, and unbounded partitions
+  - Decoupling data modeling decisions from driver API call details
+- level1: Integration Architecture
+  level2:
+  - Roles of native drivers, SDKs, Spring Data, and custom access layers
+  - Structuring storage adapters and boundaries with application services
+  - Capability-focused repositories instead of forcing every store into generic CRUD
+  - Distinguishing domain models, storage representations, and query projections
+  - Encapsulating queries, type conversions, and error translation
+  - Exposing store-specific capabilities such as conditional writes or graph queries
+  - Choosing synchronous, asynchronous, or reactive access by execution flow
+  - Managing client library versions and server compatibility
+  - Avoiding the assumption that Spring Data behaves identically across all stores
+- level1: Connections and Configuration
+  level2:
+  - Connection endpoints, databases, keyspaces, and authentication credentials
+  - Initializing clients with application lifecycle and closing cleanly on shutdown
+  - Distinguishing clients, sessions, physical connections, and connection pools
+  - Thread safety and resource-sharing rules per driver
+  - Configuring timeouts for connect, pool checkout, and operation execution
+  - Server discovery, node selection, and topology changes
+  - Transport encryption, certificate verification, and TLS configuration
+  - Configuring development, testing, and deployment environments
+  - Readiness checks, reconnection, and recovery after transient outages
+  - Keeping secrets out of source code, connection strings, and logs
+- level1: Data Representation
+  level2:
+  - Mapping Java types to store-specific data types
+  - Distinguishing missing fields, nulls, and default values
+  - Large integers, decimals, and numeric precision limits
+  - Monetary values, units of measure, and custom value converters
+  - Dates, times, time zones, and round-trip precision
+  - Enums, catalog codes, and handling unrecognized values
+  - Collections, nested objects, and binary payloads
+  - 'Codecs, serializers, and converters: distinct responsibilities across libraries'
+  - Record/document identifiers and key format conversions
+  - Validating inputs and enforcing invariants before calling the store
+- level1: Read and Write Operations
+  level2:
+  - Distinct semantics of insert, replace, update, and upsert
+  - Key-based reads and representing not-found outcomes
+  - Partial reads using store-supported projections
+  - Full-document replacement vs. partial field updates
+  - Adding, modifying, or removing fields without unintended data loss
+  - 'Atomic operations: counters, collection mutations, and conditional writes'
+  - Hard deletes, conditional deletes, and soft deletes
+  - Multi-key reads/writes and reconciling per-item outcomes
+  - 'Write feedback: matched, modified, acknowledged, vs. durable'
+  - Preserving correctness when operations are invoked repeatedly
+- level1: Queries and Indexes
+  level2:
+  - Key-based lookups vs. full scans
+  - Server-side filtering vs. client-side filtering and network transfer cost
+  - Secondary indexes, compound indexes, and supported query patterns
+  - Selectivity, sort order, and the write cost of adding indexes
+  - Offset-based vs. cursor-based pagination depending on store capabilities
+  - Stable ordering and handling data shifts between pages
+  - Querying nested fields, arrays, and optional attributes
+  - Counts, aggregations, and exact vs. approximate results
+  - Reading explain plans and query metrics to verify assumptions
+  - Bounding result counts, page sizes, and execution timeouts
+- level1: Distributed Consistency
+  level2:
+  - Strong consistency, eventual consistency, and reading exact guarantees
+  - Read-your-writes and monotonic read consistency
+  - Replication, synchronization lag, and stale read possibilities
+  - Write acknowledgment levels vs. full replica propagation
+  - Read/write quorums and limits of inferring guarantees from replica counts
+  - Behavior under network partitions and understanding CAP trade-offs accurately
+  - Per-key, per-session, and per-transaction consistency scopes
+  - Conflict handling and store-specific resolution policies
+  - Routing reads by business requirements rather than latency alone
+  - Verifying actual guarantees against configuration, topology, and operation types
+- level1: Transactions and Concurrency
+  level2:
+  - Atomicity boundaries at command, record, partition, or multi-record levels
+  - Executing multiple commands vs. a guaranteed atomic transaction
+  - Conditional writes, compare-and-set, and version fields
+  - Preventing lost updates under concurrent modifications
+  - Uniqueness constraints and tie-breaking under contention
+  - Isolation scopes, repeatable reads, and limits of each transaction model
+  - Retrying on conflicts with bounded attempt limits
+  - Multi-store operations and why a single shared transaction cannot be assumed
+  - Outbox pattern, compensating actions, and orchestration across stores
+  - Separating business condition failures from technical errors
+- level1: Durability and Lifecycle
+  level2:
+  - Acknowledged writes vs. durable writes under store configuration
+  - Write-ahead logs, snapshots, and conceptual recovery mechanisms
+  - Single-node persistence vs. surviving multi-node failures
+  - Time-to-live (TTL), expiration timestamps, and renewal policies
+  - Distinguishing TTL expiration, explicit deletes, and memory eviction
+  - Soft deletes, tombstones, and when storage space is reclaimed
+  - Non-existent data vs. data not yet replicated to a replica
+  - Designing retention windows and historical data access
+  - Criteria for using a store as an authoritative system of record
+  - Aligning durability settings with acceptable data-loss thresholds
+- level1: Error Handling
+  level2:
+  - Classifying authentication, configuration, connection, timeout, and validation errors
+  - Not-found, duplicate-key, and failed conditional-update errors
+  - Distinguishing failed operations from ambiguous in-flight outcomes
+  - Timeouts after sending commands and duplicate-write risks on retry
+  - Designing idempotency keys and storing operation outcomes when needed
+  - Bounded retries with exponential backoff and jitter
+  - Avoiding nested retries across application code, Spring, and drivers
+  - Limiting concurrency and applying circuit breakers when stores degrade
+  - Handling partial failures in batch and multi-record operations
+  - Translating technical driver exceptions into testable application outcomes
+- level1: MongoDB Fundamentals
+  level2:
+  - Databases, collections, BSON documents, and the _id identifier
+  - Initializing MongoClient and accessing MongoDatabase and MongoCollection
+  - Using Document or codecs to map Java objects
+  - Insert, find, replace, update, and delete semantics
+  - Missing fields, nulls, ObjectId, and BSON numeric types
+  - Field update operators, array operators, and conditional updates
+  - Upserts, identifier generation, and duplicate-key handling
+  - Write concern, read concern, and read preference for different guarantees
+  - ClientSession and topology prerequisites for multi-document transactions
+  - Managing cursors, resources, and mid-stream read errors
+- level1: MongoDB Querying
+  level2:
+  - Building typed filter expressions with parameterized values
+  - Querying nested fields and array elements
+  - Projections, sorting, limits, and keyset pagination
+  - Single-field, compound, unique, multikey, and TTL indexes
+  - Index field ordering and aligning indexes with real queries
+  - Reading explain output to spot collection scans and expensive sorts
+  - Aggregation pipelines for filtering, transforming, grouping, and summarizing
+  - The $lookup stage vs. embedded document trade-offs
+  - Ordered vs. unordered bulk writes and partial failures
+  - Document size limits, result batching, and network transfer overhead
+- level1: Spring Data MongoDB
+  level2:
+  - Document mapping with @Document, @Id, and field names
+  - MongoRepository and appropriate scopes for derived query methods
+  - MongoTemplate for operations requiring fine-grained control
+  - Building queries with Query, Criteria, and Update
+  - Projections, aggregations, and pagination capabilities
+  - Custom converters for value objects and specialized types
+  - '@Version and optimistic concurrency control'
+  - Auditing and tracking creation and modification metadata
+  - Explicit index management without relying on auto-creation in production
+  - MongoDB transactions in Spring and practical support boundaries
+  - Distinguishing save, insert, and partial updates to avoid accidental overwrites
+- level1: Redis as a Data Store
+  level2:
+  - Redis as a data store vs. its role as a cache
+  - String, Hash, List, Set, and Sorted Set matched to operation patterns
+  - Designing key names, namespaces, and tenant prefixes
+  - Deciding when to group fields in one key vs. splitting across keys
+  - RDB, AOF, and trade-offs between recovery time and durability
+  - Write acknowledgment, replication, and data-loss risks during failures
+  - TTL, expiration, and eviction policies under memory pressure
+  - Single-command atomicity vs. sequences of separate commands
+  - Redis Streams for durable log entries vs. Pub/Sub limits
+  - Data protection criteria when using Redis as a primary store
+- level1: Java and Redis
+  level2:
+  - Choosing Lettuce or Jedis and managing client lifecycles in Spring
+  - RedisTemplate, StringRedisTemplate, and typed operation groups
+  - Key/value serializers and format compatibility risks
+  - Reading and writing objects via Hashes vs. serialized values
+  - Pipelining to reduce round-trips and its atomicity limits
+  - MULTI, EXEC, WATCH, and lack of traditional rollback
+  - Lua scripts for atomic server-side operations and execution limits
+  - Redis Cluster, hash slots, and multi-key operation constraints
+  - Multi-key reads, iterating with SCAN, and avoiding blocking full-keyspace commands
+  - Conditional writes, counters, and multi-step flows under concurrency
+  - Distinguishing client capabilities, Spring Data abstractions, and Redis server config
+- level1: Cassandra Fundamentals
+  level2:
+  - Keyspaces, tables, and partition-based data organization
+  - Partition keys, clustering keys, and model-supported queries
+  - Query-driven table design instead of expecting arbitrary joins
+  - Replication and selecting read/write consistency levels
+  - Partition-scoped queries and the risks of ALLOW FILTERING
+  - Static columns, collections, and user-defined types
+  - TTL, tombstones, and their impact on reads and deletes
+  - Write timestamps, per-column updates, and conflict resolution
+  - Lightweight transactions (LWT) for compare-and-set conditions
+  - Cassandra batches and why they are not a bulk-write speedup
+- level1: Java and Cassandra
+  level2:
+  - Initializing CqlSession and configuring contact points and local datacenter
+  - SimpleStatement, PreparedStatement, and BoundStatement
+  - Parameter binding, type mapping, and prepared statement management
+  - Paged ResultSet iteration and managing paging state
+  - Asynchronous operations and bounding in-flight requests
+  - Configuring consistency levels, timeouts, and statement idempotence
+  - Handling conditional IF results when writes are not applied
+  - Spring Data Cassandra for table mapping, composite keys, and repositories
+  - CassandraTemplate for controlled queries and mutations
+  - Identifying multi-partition queries and redesigning access tables
+- level1: Neo4j Fundamentals
+  level2:
+  - Nodes, directed relationships, labels, and properties in graphs
+  - Business identifiers and uniqueness constraints
+  - Path traversal patterns and selecting indexed starting nodes
+  - 'Cypher basics: MATCH, CREATE, MERGE, SET, and DELETE'
+  - Distinguishing CREATE from find-or-create MERGE semantics
+  - Parameterizing values and controlling dynamic query parts
+  - Optional relationships and missing data handling
+  - Bounding traversal depth to prevent combinatorial explosions
+  - Query plans and relationship expansion costs
+  - Transactions when updating connected nodes and relationships
+- level1: Java and Neo4j
+  level2:
+  - Initializing the Driver, opening Sessions, and scoping resources
+  - Executing parameterized Cypher and reading Records
+  - Managed transactions and retryable transaction functions
+  - Routing read and write operations via driver capabilities
+  - Bookmarks and preserving causal consistency across sessions
+  - Streaming results without loading entire subgraphs into memory
+  - Spring Data Neo4j with @Node, @Relationship, and identifiers
+  - Fetch depth scopes and avoiding unintended full-graph saves
+  - Custom Cypher queries, projections, and result mapping
+  - Testing relationship updates, deletions, and concurrent graph mutations
+- level1: DynamoDB
+  level2:
+  - Tables, items, partition keys, and sort keys
+  - Access-pattern design and restrictions on non-key queries
+  - Distinguishing GetItem, Query, and Scan
+  - Global secondary indexes, local secondary indexes, and projected attributes
+  - Strong consistency support limits across tables and index types
+  - Conditional writes and update expressions
+  - Batch operations vs. multi-item transactions
+  - Accessing DynamoDB from Java via the AWS SDK and typed mappers
+  - Pagination with LastEvaluatedKey and handling partial pages
+  - Unprocessed items in batches and retry strategies
+  - Load distribution, throttling, TTL, and read/write capacity costs
+- level1: Search Stores
+  level2:
+  - Elasticsearch and OpenSearch as dedicated search indexes
+  - Distinguishing derived search indexes from systems of record
+  - Field mappings and the difference between text and keyword fields
+  - Indexing, replacing, updating, and deleting documents with Java clients
+  - Refresh intervals and near-real-time visibility semantics
+  - Full-text queries, exact filters, and sorting
+  - Deep pagination with stable search contexts
+  - Bulk indexing and inspecting per-document failures
+  - Version conflicts, concurrent updates, and reindexing workflows
+  - Avoiding using search relevance scores as business correctness checks
+- level1: Specialized Stores
+  level2:
+  - Accessing time-series stores by measurement, tags, and time ranges
+  - Handling late-arriving points, duplicate timestamps, and merge rules
+  - Windowed aggregations and multi-resolution retention policies
+  - Accessing vector stores with IDs, embeddings, and metadata
+  - Choosing similarity metrics and metadata filtering by engine capability
+  - Exact nearest-neighbor search vs. approximate nearest-neighbor (ANN) search
+  - Managing embedding model versions and vector reindexing
+  - Wrapping store SDKs and documenting consistency and durability limits
+  - Adopting specialized stores only for clearly defined, measurable workloads
+- level1: Asynchronous and Reactive Access
+  level2:
+  - Distinguishing blocking APIs, Future, CompletionStage, and Reactive Streams
+  - Why reactive wrappers do not make blocking drivers non-blocking
+  - Choosing blocking or reactive clients to match application architecture
+  - Lazy execution on subscription and avoiding accidental multi-subscriptions
+  - Backpressure, page sizing, and bounding concurrent operations
+  - Error propagation, timeouts, and cancellation across reactive pipelines
+  - Managing sessions, connections, and transactions in async contexts
+  - Preserving ordering when items are processed concurrently
+  - Never blocking event-loop threads with synchronous storage calls
+  - Testing error signals, cancellation, and completion in streaming flows
+- level1: Bulk Operations
+  level2:
+  - Distinguishing independent bulk items from atomic multi-record transactions
+  - Sizing batches by item count, byte payload, and service limits
+  - Preserving correlation between source records and per-item outcomes
+  - Ordered vs. unordered execution depending on store capabilities
+  - Retrying failed items without creating duplicates
+  - Checkpointing progress and resuming interrupted bulk jobs
+  - Streaming reads and writes to keep memory bounded
+  - Throttling throughput when stores signal overload
+  - Reconciling received, written, rejected, and uncertain item counts
+- level1: Change Streams and Sync
+  level2:
+  - Consuming change feeds from stores and understanding delivery guarantees
+  - Distinguishing change streams, CDC, event streams, and volatile notifications
+  - Persisting resume tokens and recovering from connection drops
+  - Per-key or per-partition ordering of change events
+  - Handling duplicate events with idempotent consumers
+  - Distinguishing updates, deletes, and TTL expirations when syncing targets
+  - Bootstrapping initial snapshots followed seamlessly by change streams
+  - Populating search indexes or read models from a primary store
+  - Reconciling drift, detecting mismatches, and rebuilding derived views
+- level1: Access Security
+  level2:
+  - Least-privilege roles and data scopes per application
+  - Separating read, write, admin, and schema migration credentials
+  - Storing secrets outside source control with safe rotation support
+  - TLS, hostname verification, and certificate chain validation
+  - Tenant isolation in keys, query predicates, and returned results
+  - Parameterizing queries to prevent operator or query injection
+  - Bounding dynamic queries, graph traversals, and expensive operations
+  - Redacting sensitive data from logs, traces, and error payloads
+  - Evaluating serialization formats and avoiding untrusted deserialization
+- level1: Performance
+  level2:
+  - Measuring latency, throughput, error rates, and capacity under realistic load
+  - Reusing clients and tuning pool sizes or in-flight request limits
+  - Choosing projections, page sizes, and minimal field payloads
+  - Eliminating N+1 access loops and batching where beneficial
+  - Serialization overhead, memory copies, and record size impacts
+  - Aligning indexes with actual queries instead of adding indexes speculatively
+  - Detecting hot keys, oversized partitions, and scatter-gather queries
+  - Write amplification from secondary indexes, replication, and durability settings
+  - Load testing under timeouts, retries, and partial node unavailability
+  - Optimizing without sacrificing data correctness or durability guarantees
+- level1: Observability and Operations
+  level2:
+  - Instrumenting connection time, pool wait time, and operation latency
+  - Tracking open connections, in-flight requests, timeouts, and retries
+  - Categorizing errors by operation and separating technical vs. domain conditions
+  - Distributed tracing across application layers, adapters, and store clients
+  - Slow-query logging with strict limits on sensitive payload exposure
+  - Health and readiness checks that accurately reflect store usability
+  - Detecting replication lag, memory pressure, and hot partitions
+  - Designing metric tags without unbounded label cardinality
+  - Diagnostic playbooks when connectivity succeeds but queries fail or stall
+- level1: Testing
+  level2:
+  - Unit testing adapters without over-mocking store semantics
+  - Integration testing with real engines or Testcontainers
+  - Test data setup, isolation between tests, and resource cleanup
+  - Verifying round-trip fidelity for numbers, timestamps, nulls, and nested types
+  - Testing indexes, uniqueness constraints, and conditional writes
+  - Testing pagination, ordering, and concurrent mutations across pages
+  - Concurrency testing to uncover lost updates and duplicate writes
+  - Testing timeouts with ambiguous write outcomes
+  - Testing TTL expiration and eventual consistency with bounded waits
+  - Testing topologies required for transactions and fault tolerance
+  - Limitations of emulators vs. production-like cluster topologies
+  - Verifying compatibility matrices across client drivers, libraries, and servers
+- level1: Backup and Recovery
+  level2:
+  - Defining RPO data-loss and RTO recovery-time targets
+  - High-availability replicas vs. point-in-time recovery backups
+  - Physical backups vs. logical exports and their trade-offs
+  - Consistency states when backing up live, mutating stores
+  - Restoring data alongside configuration, indexes, and schemas
+  - Verifying restore completeness via counts, samples, and business invariants
+  - Restoring systems of record first, then rebuilding derived indexes
+  - Running recovery drills to verify application read/write behavior afterward
+  - Preventing apps from reading stale caches or writing to wrong restored environments
+- level1: Schema and Data Evolution
+  level2:
+  - Versioning stored records and reading legacy formats
+  - Adding, renaming, retyping, or retiring fields in phases
+  - Changing keys, splitting collections, or migrating to new partitions
+  - Rate-limited batch backfills
+  - Building or replacing indexes without downtime
+  - Deploying backward-compatible readers before switching write formats
+  - Dual-writing risks and handling partial-success divergences
+  - Comparing outputs when migrating between drivers or access libraries
+  - Rollback planning and limits once stored data has been transformed
+  - Migrating across store families with well-defined reconciliation criteria
+- level1: Common Pitfalls
+  level2:
+  - Assuming all non-relational stores are schemaless or lack transactions
+  - Hiding critical store guarantees behind a lowest-common-denominator repository
+  - Opening a new client or connection on every request
+  - Retrying every error blindly even when writes may have succeeded
+  - Treating pipelines, batches, or command lists as atomic transactions
+  - Using full scans instead of modeled key queries and proper indexes
+  - Overwriting entire records when only a single field changed
+  - Storing money, timestamps, or domain codes in lossy representations
+  - Using Redis as a primary store without assessing durability and eviction
+  - Assuming search indexes or derived views are always synchronous with the source
+  - Testing on a single node and extrapolating to distributed cluster behavior
+- level1: Capstone Labs
+  level2:
+  - Analyzing access patterns for a product catalog, orders, and customer graph
+  - Selecting data stores based on query, durability, and consistency needs
+  - Building Java adapters with shared clients and environment-specific config
+  - Reading and writing product documents with MongoDB and Spring Data
+  - Implementing conditional Redis operations with clear formats and durability rules
+  - Storing partition-modeled data by access pattern in Cassandra
+  - Querying customer and product relationships in Neo4j
+  - Building a derived search index with full rebuild capability
+  - Designing concurrent updates that prevent lost updates
+  - Handling timeouts, retries, and duplicate writes with reproducible failure tests
+  - Running integration tests, load benchmarks, and access telemetry
+  - Migrating a data schema version and verifying recovery
+  - Production readiness checklist for non-relational data access layers

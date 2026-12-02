@@ -1,0 +1,346 @@
+menu:
+- level1: Overview
+  level2:
+  - What an API contract is and what problems it solves
+  - Providers, consumers, and responsibility boundaries of a contract
+  - Distinguishing interfaces, data schemas, behavior, and implementation details
+  - Preconditions, postconditions, and guaranteed invariants
+  - Explicit contracts versus implicit consumer assumptions
+  - Relationship between API contracts, domain design, and system architecture
+  - Distinguishing technical contracts from user guides and service-level commitments
+  - Lifecycle from design, implementation, and verification to deprecation and sunsetting
+- level1: Consumer Needs
+  level2:
+  - Identifying API consumer groups and integration scenarios
+  - Distinguishing internal, partner, and public APIs
+  - Gathering happy paths, error flows, and edge cases
+  - Identifying synchronous, asynchronous, and streaming requirements
+  - Identifying data owners and business decision-makers
+  - Clarifying expectations for latency, throughput, and consistency
+  - Designing from consumer needs rather than mirroring database schemas
+- level1: API Boundaries
+  level2:
+  - Selecting business capabilities and responsibilities exposed by the API
+  - Distinguishing resources, queries, commands, and events
+  - Determining operation granularity and side-effect scope
+  - Avoiding overly chatty APIs that force callers to stitch multiple steps
+  - Avoiding overly broad APIs with flag-driven behavior
+  - Isolating internal models from published data models
+  - Defining ownership and stable public identifiers
+  - Choosing REST, RPC, GraphQL, or messaging based on communication needs
+- level1: Design Workflow
+  level2:
+  - Comparing contract-first, code-first, and consumer-driven design
+  - Writing request and response examples before finalizing specifications
+  - Using mock servers to validate integration experience early
+  - Reviewing designs collaboratively with providers and consumers
+  - Checking expressiveness limits of the chosen specification format
+  - Documenting decisions, assumptions, and non-guaranteed behaviors
+  - Choosing a single source of truth and synchronization mechanism with code
+  - Defining contract acceptance criteria prior to release
+- level1: Data Modeling
+  level2:
+  - Designing field names around consistent business semantics
+  - Distinguishing resource identifiers from mutable business codes
+  - Choosing types for quantities, currency, and precision-sensitive values
+  - Representing timestamps, dates, time zones, durations, and units of measure
+  - Distinguishing omitted fields, null values, empty values, and defaults
+  - Representing collections, ordering, duplicates, and empty collections
+  - Designing enums and handling unknown future values
+  - Representing relationships via identifiers, links, or embedded data
+  - Defining read-only, write-only, and server-generated fields
+- level1: Schemas and Constraints
+  level2:
+  - Distinguishing structural validity from business-rule validity
+  - Defining required fields per request and response type
+  - Specifying lengths, value ranges, format patterns, and size limits
+  - Specifying cross-field constraints and conditional dependencies
+  - Designing union types, variants, and type discriminators
+  - Defining handling for unrecognized fields
+  - Distinguishing documentation defaults from runtime-applied defaults
+  - Specifying whitespace normalization, casing, and character encoding
+  - Checking differences across validators, serializers, and programming languages
+  - Creating valid, invalid, and boundary-case examples
+- level1: HTTP Resources
+  level2:
+  - Designing paths and resource names using business vocabulary
+  - Distinguishing singleton resources, collections, and sub-resources
+  - Structuring nested relationships without mirroring storage schemas
+  - Designing business operations that do not fit pure CRUD
+  - Defining resource lifecycles for create, read, update, archive, and delete
+  - Designing state representations and permitted state transitions
+  - Representing relationships alongside links to related resources
+  - Establishing URL stability and public identifier guarantees
+- level1: HTTP Semantics
+  level2:
+  - Selecting HTTP methods according to operation semantics
+  - Distinguishing safe methods from idempotent methods
+  - Distinguishing full replacement with PUT from partial updates with PATCH
+  - Selecting status codes by transport outcome and business outcome
+  - Specifying headers, media types, and content negotiation
+  - Designing responses for creation, no-content, and not-found cases
+  - Designing caching, expiration lifetimes, and revalidation conditions
+  - Preserving consistent semantics across proxies, gateways, and caches
+- level1: Request Design
+  level2:
+  - Choosing whether data belongs in path, query, header, or body
+  - Specifying required vs. optional parameters and omission behavior
+  - Specifying encoding for arrays, objects, and special characters in parameters
+  - Defining rules for repeated or conflicting parameters
+  - Distinguishing creation, full replacement, and partial updates
+  - Designing file uploads and multipart payloads within safe bounds
+  - Setting limits on request size and item counts per operation
+  - Specifying request IDs and metadata for correlation
+- level1: Response Design
+  level2:
+  - Choosing response shapes aligned with consumer needs
+  - Keeping field types, names, and semantics consistent across operations
+  - Specifying payloads returned after creation or updates
+  - Representing empty results and distinguishing them from missing resources
+  - Designing pagination metadata and navigation links when needed
+  - Controlling embedded data and sparse field selection
+  - Distinguishing stable contract fields from diagnostic metadata
+  - Designing batch responses with partial successes and partial failures
+- level1: Error Contracts
+  level2:
+  - Distinguishing protocol, authentication, business, and system errors
+  - Designing a uniform error structure and stable error type identifiers
+  - Separating machine-readable error codes from human-readable messages
+  - Representing field-level and object-level validation errors
+  - Describing state conflicts and unmet business preconditions
+  - Defining retryable errors and retry-after hints
+  - Providing correlation IDs without leaking internal details
+  - Evaluating Problem Details for HTTP APIs
+  - Specifying localization support and stability guarantees for error messages
+  - Verifying gateway or dependency errors conform to the published contract
+- level1: Collection Querying
+  level2:
+  - Designing offset, cursor, or keyset pagination
+  - Defining deterministic ordering and page transition rules
+  - Handling data mutations occurring between page fetches
+  - Designing filters and supported operator sets
+  - Specifying multi-field sorting and tie-breaking behavior
+  - Bounding page sizes and query complexity
+  - Specifying exact totals, estimated totals, or omitting total counts
+  - Specifying behavior for invalid or expired cursors
+- level1: Idempotency and Retries
+  level2:
+  - Distinguishing HTTP method idempotency from business operation idempotency
+  - Identifying scenarios where callers do not know if a request succeeded
+  - Designing idempotency keys and duplicate detection scopes
+  - Defining result retention lifetimes and returning cached outcomes
+  - Handling identical keys with different request payloads
+  - Handling concurrent duplicate requests or in-flight previous attempts
+  - Specifying timeouts and safe retry conditions
+  - Defining backoff, attempt limits, and caller wait budgets
+  - Limits of duplicate side-effect prevention guarantees in distributed systems
+- level1: Concurrency and Consistency
+  level2:
+  - Defining consistency guarantees consumers can rely on
+  - Handling reads that do not yet reflect recently completed writes
+  - Preventing lost updates with resource versions or ETags
+  - Specifying conditional requests and errors when preconditions fail
+  - Distinguishing single-operation atomicity from multi-operation sequences
+  - Defining compensation conditions when cross-service transactions are absent
+  - Handling reordering across concurrent requests
+  - Documenting intermediate states instead of promising unbacked consistency
+- level1: Asynchronous Operations
+  level2:
+  - Deciding when an operation should return an asynchronous acceptance response
+  - Designing job acceptance responses and task identifiers
+  - Specifying pending, running, completed, failed, and canceled states
+  - Choosing polling, callbacks, or events for completion notifications
+  - Describing progress, result retention TTLs, and status access permissions
+  - Designing task cancellation and behavior when already completed
+  - Defining retries, deduplication, and job resumability
+  - Distinguishing acceptance success from final business completion
+- level1: Authentication and Authorization
+  level2:
+  - Specifying authentication mechanisms and required caller credentials
+  - Distinguishing identity, access permissions, and delegation scopes
+  - Defining permissions by operation, resource, and data field
+  - Enforcing customer boundaries in multi-tenant systems
+  - Specifying behavior for missing, invalid, or expired credentials
+  - Controlling whether resource existence is disclosed to unauthorized callers
+  - Specifying behavior when permissions change mid-request or during long-running jobs
+  - Protecting credentials in URLs, examples, and logs
+- level1: Data Safety
+  level2:
+  - Identifying sensitive data and applying minimal exposure scope
+  - Preventing accepting or returning fields beyond caller privileges
+  - Separating input data models from privileged internal objects
+  - Specifying data masking and context-restricted fields
+  - Auditing error messages, examples, and metadata for information leaks
+  - Setting bounds on file uploads, deeply nested structures, and extensible fields
+  - Defining retention periods, deletion capabilities, and download access controls
+  - Reviewing security risks when contracts permit callbacks or external URL fetches
+- level1: Operational Limits
+  level2:
+  - Publishing traffic limits and scopes by identity or resource
+  - Distinguishing rate limits, quotas, and concurrency limits
+  - Specifying limit-exceeded responses and retry hints
+  - Distinguishing caller timeouts, provider timeouts, and business deadlines
+  - Defining payload size, item count, and operation complexity caps
+  - Describing availability and latency targets within achievable bounds
+  - Handling disconnects, request cancellations, and stream backpressure
+  - Separating functional contracts from unverified performance assumptions
+- level1: Compatibility
+  level2:
+  - Distinguishing structural, behavioral, and semantic compatibility
+  - Distinguishing backward, forward, and bilateral compatibility
+  - Evaluating input request changes from provider and consumer perspectives
+  - Evaluating output response changes from provider and consumer perspectives
+  - Impact of adding, removing, renaming, and retyping fields
+  - Impact of changing requiredness, defaults, and nullability
+  - Risks of expanding enums or business state sets
+  - Impact of changing errors, ordering, pagination, and consistency guarantees
+  - Why fixing buggy behavior can still break existing consumers
+  - Identifying breaking changes based on commitments and actual usage
+- level1: API Versioning
+  level2:
+  - Deciding when a new version is required versus compatible extension
+  - Comparing path, header, media-type, and protocol-level versioning
+  - Distinguishing contract versions from deployment versions
+  - Scoping versions per API, operation, or message type
+  - Defining supported versions and overlap coexistence windows
+  - Communicating deprecation notices and sunset dates
+  - Avoiding bumping versions to mask unclarified semantic changes
+  - Keeping documentation, client SDKs, and tests aligned per version
+- level1: Contract Migration
+  level2:
+  - Inventorying consumers and the behaviors they actually depend on
+  - Planning expand-then-contract migrations
+  - Designing translation layers when two versions must coexist
+  - Running shadow checks and comparing outputs between old and new contracts
+  - Rolling out by consumer cohorts with halt and rollback criteria
+  - Tracking version usage and engaging lagging consumers
+  - Defining evidence criteria required to sunset an old version
+  - Removing compatibility shims and updating docs after migration completes
+- level1: OpenAPI and JSON Schema
+  level2:
+  - Role of OpenAPI in describing HTTP APIs
+  - Role of JSON Schema in describing data structures and constraints
+  - Describing paths, operations, parameters, and request bodies
+  - Describing success responses, error responses, and headers
+  - Reusing components without creating brittle specification coupling
+  - Describing security schemes, examples, and behaviors beyond schema expressiveness
+  - Checking compatibility between specification versions and tooling
+  - Validating examples, references, and constraints with automated linters
+  - Keeping specifications synchronized with implementations and detecting drift
+- level1: RPC Contracts
+  level2:
+  - Designing RPC operations around business capabilities and responsibility boundaries
+  - Describing services, methods, and messages with an IDL
+  - Designing data types and field semantics in Protocol Buffers
+  - Managing field numbers, deprecated fields, and unknown values
+  - Specifying deadlines, cancellation, and error status codes
+  - Designing metadata for authentication and correlation
+  - Specifying unary, bidirectional streaming, and termination conditions
+  - Verifying compatibility between generated code and consumer versions
+  - Distinguishing wire-format compatibility from business behavioral compatibility
+- level1: GraphQL Contracts
+  level2:
+  - Designing schemas around consumer use cases rather than storage tables
+  - Distinguishing queries, mutations, and subscriptions in contracts
+  - Designing arguments, input types, and nullability
+  - Describing partial errors and their impact on response data
+  - Designing pagination and consistent object identifiers
+  - Specifying field-level authorization and query complexity limits
+  - Extending, deprecating, and removing fields based on usage metrics
+  - Testing schemas against actual consumer queries
+- level1: Message Contracts
+  level2:
+  - Distinguishing commands requesting action from events announcing past facts
+  - Designing message envelopes, payloads, and metadata
+  - Message identifiers, causation links, and correlation chains
+  - Specifying ordering, partition scopes, and delivery guarantees
+  - Handling duplicate, late-arriving, and out-of-order messages
+  - Distinguishing transport acknowledgment from successful business processing
+  - Specifying retries, dead-letter queues, and message replay
+  - Managing schema evolution alongside historical data readability
+  - Evaluating AsyncAPI and CloudEvents for contract specification needs
+  - Clarifying the limits of exactly-once processing claims
+- level1: Webhook Contracts
+  level2:
+  - Specifying webhook registration, verification, and unsubscription
+  - Designing event identifiers and outbound payload structures
+  - Specifying sender signature verification and replay protection
+  - Defining timeouts, acknowledgment responses, and retry schedules
+  - Handling duplicate events and unguaranteed delivery order
+  - Providing reconciliation or catch-up APIs for missed events
+  - Managing version changes and endpoint access controls
+- level1: Documentation and SDKs
+  level2:
+  - Organizing documentation around integration tasks and user journeys
+  - Writing verifiable examples for happy paths, errors, and edge cases
+  - Explaining semantics that types and schemas cannot express
+  - Providing safe guides for authentication, retries, and error handling
+  - Providing sandbox test environments with non-sensitive data
+  - Evaluating generated code for client SDKs and server stubs
+  - Checking null, exact numeric, and temporal mappings across languages
+  - Managing SDK versions alongside contract compatibility matrices
+  - Avoiding treating auto-generated docs as the entirety of the contract
+- level1: Contract Testing
+  level2:
+  - Distinguishing schema, contract, integration, and end-to-end testing
+  - Provider-side verification against published specifications
+  - Consumer-driven contract testing from caller expectations
+  - Preparing repeatable state and test data for contract verification
+  - Testing invalid requests, errors, and boundary values
+  - Testing access permissions and differences across consumer tiers
+  - Testing compatibility across multiple contract versions
+  - Testing idempotency, concurrency, and async task states
+  - Ensuring mocks do not diverge from real provider behavior
+  - Assessing gaps that contract tests alone cannot guarantee
+- level1: Automated Verification
+  level2:
+  - Checking syntax, references, and design lint rules in CI
+  - Diffing specifications to detect potentially breaking changes
+  - Validating examples and test suites before release
+  - Running provider-consumer version compatibility matrices
+  - Blocking deployments until compatibility conditions are proven
+  - Detecting drift between published contracts and live traffic
+  - Managing exceptions with named approvers and expiration dates
+  - Archiving specs, test results, and verification evidence per release
+- level1: Contract Governance
+  level2:
+  - Assigning contract owners and change review responsibilities
+  - Establishing naming, error, and shared-data conventions
+  - Choosing pragmatic standardization without forcing diverse domains into one mold
+  - Recording design decisions along with tradeoff rationale
+  - Maintaining an inventory of APIs, consumers, and support statuses
+  - Establishing change notification and conflict resolution workflows
+  - Reviewing contracts based on integration feedback and real production errors
+- level1: Common Pitfalls
+  level2:
+  - Exposing persistence entities directly as API contracts
+  - Describing data shapes while ignoring behavior and side effects
+  - Reusing one structure across all requests and responses regardless of semantics
+  - Returning HTTP 200 success while hiding errors in ad-hoc bodies
+  - Adding required fields or enum values without assessing consumers
+  - Promising safe retries without duplicate side-effect protection
+  - Relying on free-form error messages or unguaranteed data ordering
+  - Shipping schema-valid changes without behavioral compatibility evidence
+  - Letting legacy versions and compatibility shims linger with no sunset plan
+- level1: Guided Practice
+  level2:
+  - Specifying an order-creation scenario with preconditions and postconditions
+  - Designing request, response, and business error models
+  - Authoring OpenAPI with valid, invalid, and boundary-case examples
+  - Designing deterministic pagination when underlying data mutates
+  - Adding idempotency keys and handling uncertain outcomes
+  - Designing concurrent updates and conflict detection
+  - Designing long-running async jobs with status polling and result retrieval
+  - Writing provider-side verification and consumer-driven contract tests
+  - Assessing breaking changes and planning a version migration
+  - Comparing the same capability across HTTP, RPC, and messaging
+- level1: Capstone Scenarios
+  level2:
+  - Schema-valid API where two parties interpret null and defaults differently
+  - Changing an error code causes consumers to apply the wrong retry policy
+  - Timed-out requests are retried and create duplicate transactions
+  - Pagination skips or duplicates items while a list mutates continuously
+  - A new version adds a state that breaks legacy client handling
+  - Replayed events pass structural validation but violate business assumptions
+  - A provider wants to sunset a version without knowing all active consumers
+  - Contract review checklist before publishing or modifying an API

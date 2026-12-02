@@ -1,0 +1,354 @@
+menu:
+- level1: Overview
+  level2:
+  - What are evaluation and observability for AI applications?
+  - Distinguishing software correctness, response quality, and system health
+  - Role of Evaluation and Observability in the Spring AI application lifecycle
+  - Relationship among test datasets, evaluation results, and runtime telemetry
+  - Distinguishing offline evaluation from production quality monitoring
+  - Boundaries with Core, RAG, Tool Calling, and Memory Advisors modules
+  - Roadmap from a single evaluation case to full-application observability
+- level1: Project Setup
+  level2:
+  - Choosing compatible Java, Spring Boot, and Spring AI versions
+  - Managing versions and dependencies with the Spring AI BOM
+  - Configuring the generation model and the judge/evaluator model
+  - Separating credentials and resources per environment
+  - Organizing evaluation code, test datasets, and observability configs
+  - Adding Actuator, Micrometer, and the right tracing components
+  - Building a sample app covering success, wrong-answer, and technical error cases
+  - Recording exact versions to keep experiments reproducible
+- level1: Quality Criteria
+  level2:
+  - Answer relevance to the user's question
+  - Groundedness in supporting context and source documents
+  - Factual accuracy, completeness, and helpfulness
+  - Compliance with output formats, schemas, and business constraints
+  - Knowing when to ask clarifying questions or abstain when evidence is missing
+  - Consistency between the text answer and actual tool actions executed
+  - Language quality, presentation, and source citations
+  - Distinguishing mandatory pass criteria from optimization targets
+- level1: Evaluation Datasets
+  level2:
+  - Designing cases with inputs, context, reference outputs, and criteria
+  - Building golden sets from verifiable business scenarios
+  - Splitting development, calibration, and independent holdout test sets
+  - Covering common queries, edge cases, and missing-data scenarios
+  - Designing negative, ambiguous, and out-of-scope scenarios
+  - Case IDs, dataset versioning, and evidence provenance
+  - Managing multilingual datasets and diverse user segments
+  - Preventing duplicates, answer leakage, and sensitive data in datasets
+  - Continuously updating datasets from triaged production failures
+- level1: Evaluator API
+  level2:
+  - Evaluator and the evaluate contract
+  - EvaluationRequest with user text, supporting data, and response content
+  - Preparing input data matching each evaluator's exact semantics
+  - EvaluationResponse with pass status, score, feedback, and metadata
+  - Distinguishing isPass and score semantics across implementations
+  - Running evaluators standalone or inside integration tests
+  - Handling model call failures and malformed evaluation responses
+  - Checking exact version APIs rather than assuming all evaluators behave identically
+- level1: RelevancyEvaluator
+  level2:
+  - Purpose of evaluating alignment with the question and context
+  - Supplying the query, response, and supporting documents
+  - Initializing the evaluator with an appropriate ChatClient.Builder
+  - Role of the evaluation prompt and verdict format
+  - Customizing PromptTemplate with required template variables
+  - Handling off-format responses or missing verdicts
+  - Limitations when retrieved context is missing, wrong, or irrelevant
+  - Distinguishing relevancy evaluation from verifying facts outside context
+- level1: FactCheckingEvaluator
+  level2:
+  - Purpose of verifying whether claims are supported by documents
+  - Mapping inputs into claims and documents per the evaluator implementation
+  - Choosing an evaluator model suited for verification prompts
+  - Preparing single claims vs. responses containing multiple claims
+  - Testing supported, contradicted, and insufficient-evidence cases
+  - Interpreting verdicts and limits of returned scores
+  - Distinguishing supported-by-context from real-world factual truth
+  - Integration testing against verifiable reference context
+- level1: Custom Evaluators
+  level2:
+  - When to implement a custom Evaluator
+  - Deterministic checks using rules, schemas, and domain data
+  - Validating JSON structure, required fields, and allowed values
+  - Designing scoring scales, not-applicable states, and structured feedback
+  - Composing multiple evaluators in application orchestration code
+  - Setting per-criterion thresholds and result aggregation rules
+  - Persisting evidence and evaluation policy versions
+  - Separating evaluator infrastructure errors from quality verdicts
+- level1: LLM-as-a-Judge
+  level2:
+  - Selecting a judge model independent from the generator model
+  - Writing grading rubrics with clear, concrete examples
+  - Designing structured verdicts and validating response parsing
+  - Calibrating judge outputs against human-labeled benchmarks
+  - Measuring stability across repeated runs on the same case
+  - Position bias, verbosity bias, and phrasing bias
+  - Defending against prompt injection inside evaluated content
+  - Distinguishing self-reported confidence from measured reliability
+  - Balancing judge cost, latency, and grading accuracy
+- level1: RAG Evaluation
+  level2:
+  - Separating retrieval quality from generation quality
+  - Capturing the exact documents passed into the model prompt
+  - Extracting retrieved context from advisor metadata by version
+  - Evaluating relevance and coverage of retrieved documents
+  - Measuring precision, recall, or ranking metrics when labels exist
+  - Evaluating groundedness and citation accuracy in answers
+  - Testing missing-document and conflicting-document scenarios
+  - Comparing changes to top-k, metadata filters, and reranking steps
+  - Isolating defects across corpus data, retrieval, prompt, or generation
+- level1: Tool Calling Evaluation
+  level2:
+  - Testing decisions to invoke or refrain from invoking a tool
+  - Evaluating tool selection and argument correctness
+  - Verifying business outcomes against actual state or database changes
+  - Evaluating multi-step tool chains and stopping conditions
+  - Distinguishing actual executed actions from what the model claims in text
+  - Testing access permissions, duplicate calls, and tool error handling
+  - Evaluating multi-turn conversations and context consistency
+  - Keeping evaluation scope separate from deep Tool Calling or Memory implementation details
+- level1: Testing Strategy
+  level2:
+  - Distinguishing unit tests, contract tests, and live-model evaluations
+  - Mocking models to test orchestration logic deterministically
+  - Testing evaluators on pass, fail, and malformed verdict outputs
+  - Testing judge timeouts, errors, and rate-limiting scenarios
+  - Running integration tests with isolated models and resources
+  - Separating deterministic CI tests from stochastic quality experiments
+  - Setting time limits, cost budgets, and rerun policies
+  - Never converting a judge failure into a default pass verdict
+  - Isolating datasets, conversation state, and resources across test cases
+- level1: Evaluation Pipelines
+  level2:
+  - Structuring response generation, context capture, and scoring flows
+  - Running batch evaluations with bounded concurrency
+  - Recording prompt, model, dataset, and parameter configs per run
+  - Distinguishing passed, failed, skipped, and technical-error cases
+  - Generating summary reports alongside detailed failure lists
+  - Comparing run outcomes against a verified baseline
+  - Integrating regression thresholds into CI/CD
+  - Managing retries and resuming incomplete evaluation runs
+  - Maintaining full traceability from report metrics back to inputs and evidence
+- level1: Comparing Experiments
+  level2:
+  - Designing A/B comparisons over the exact same scenario set
+  - Segmenting results by business category and difficulty tier
+  - Tracking pass rates, score distributions, and critical failure counts
+  - Measuring variance across repeated evaluation runs
+  - Sample sizes, confidence intervals, and limits on conclusions
+  - Avoiding masking regressions in one segment behind overall averages
+  - Separating quality gains from latency or cost shifts
+  - Defining acceptance criteria and justification for promoting a new baseline
+- level1: Observability Foundations
+  level2:
+  - Distinguishing logs, metrics, traces, and business events
+  - Observation and the Micrometer observation lifecycle
+  - ObservationRegistry, MeterRegistry, and tracing bridges
+  - Relationship among traces, spans, and active context
+  - Low-cardinality vs. high-cardinality observation attributes
+  - Distinguishing Spring AI, HTTP client, and application instrumentation
+  - Observability capabilities by component and model provider
+  - Reading semantic conventions for your exact library version
+- level1: Telemetry Configuration
+  level2:
+  - Enabling Actuator and exposing only required management endpoints
+  - Configuring the right metric export registry per environment
+  - Configuring the tracing bridge and trace exporter
+  - Choosing OTLP or another supported telemetry collector
+  - Wiring Prometheus, Grafana, and a trace backend per architecture
+  - Configuring sampling rates, endpoints, and authentication
+  - Verifying a sample request emits complete metrics and traces
+  - Distinguishing unemitted telemetry from undelivered telemetry
+- level1: ChatClient and Advisors
+  level2:
+  - Observability for ChatClient call and stream executions
+  - Distinguishing total request latency from model call latency
+  - Observing individual advisors in the advisor chain
+  - Why advisor duration includes nested downstream steps
+  - Impact of advisor ordering and tool-calling loops on spans
+  - Correlating conversation IDs and tool sets within trace scope
+  - Recognizing multiple model turns within a single ChatClient request
+  - Avoiding double-counting duration or call counts across layers
+- level1: Model Observability
+  level2:
+  - Observing ChatModel operations across providers
+  - Tracking requested model ID vs. actual responding model ID
+  - Monitoring duration, finish reasons, and errors
+  - Reading input, output, and total token usage
+  - Distinguishing cached tokens, regular tokens, and unavailable usage fields
+  - Interaction between model spans and underlying HTTP client spans
+  - Instrumentation differences across call, stream, and model providers
+  - Metadata limits in local models or OpenAI-compatible endpoints
+- level1: Embeddings and Multimodal
+  level2:
+  - Observing latency and usage of EmbeddingModel
+  - Tracking vector dimensions and embedding model identifiers
+  - Distinguishing a batch embedding request from individual documents inside
+  - Observing ImageModel within supported instrumentation scope
+  - Evaluating observability support for audio operations by version
+  - Distinguishing tokens, images, audio duration, and billing units
+  - Handling missing telemetry fields and provider differences
+- level1: VectorStore Observability
+  level2:
+  - Observing vector add, query, and delete operations
+  - Recording store provider, collection, and namespace identifiers
+  - Monitoring operation latency and errors
+  - Capturing top-k, similarity thresholds, and filters where supported
+  - Linking vector queries with embedding generation and answer synthesis
+  - Distinguishing retrieval latency from retrieved document quality
+  - Controlling query text and document content exposure in telemetry
+  - Reconciling application-side metrics with vector database metrics
+- level1: Tool Observability
+  level2:
+  - Observing each tool callback execution
+  - Correlating tool call IDs with model turns and application requests
+  - Tracking tool name, execution duration, and errors
+  - Observing local tools and downstream external service calls
+  - Distinguishing retry attempts, completions, and business side effects
+  - Distinguishing tool-calling loops from independent chat turns
+  - Controlling logging of tool arguments and results
+  - Linking action-chain evaluation results with trace evidence
+- level1: Streaming and Async
+  level2:
+  - Observation lifecycle from subscription to completion or cancellation
+  - Distinguishing time-to-first-token from total stream duration
+  - Measuring streaming milestones when required signals are emitted
+  - Capturing end-of-stream usage and handling incomplete responses
+  - Propagating observations across Reactor Context and Schedulers
+  - Propagating context across executors and background tasks
+  - Fixing broken traces when vendor SDKs switch threads
+  - Observing timeouts, retries, and stream cancellations
+  - Avoiding emitting redundant metrics or spans per individual token
+- level1: Metric Design
+  level2:
+  - Choosing counters, timers, distribution summaries, and gauges
+  - Consistent metric naming and base units
+  - Distinguishing Micrometer metric names from exported Prometheus names
+  - Histograms, percentiles, and interpreting latency distributions
+  - Measuring error rates, timeouts, and rate-limit throttling
+  - Designing stable tags and bounding label cardinality
+  - Distinguishing missing data from zero values
+  - Registering custom quality metrics via application instrumentation
+  - Tying operational metrics to business objectives
+- level1: Trace Design
+  level2:
+  - Structuring span trees across HTTP, ChatClient, advisors, models, and tools
+  - Propagating trace context across service boundaries
+  - Connecting spans for RAG stages and data retrieval
+  - Distinguishing parent-child spans from span links for async work
+  - Choosing diagnostic span names and attributes
+  - Configuring sampling by traffic volume and investigation needs
+  - Analyzing retries, wait times, and parallel execution branches
+  - Avoiding duplicate instrumentation when combining libraries and Java agents
+- level1: Logging
+  level2:
+  - Structured logging correlated with trace ID and span ID
+  - Logging business events, configuration state, and handled errors
+  - Separating metadata logs from raw prompt and response content
+  - Configuring content logging by component and environment
+  - Truncating large payloads and masking sensitive values
+  - Distinguishing model outputs, tool outputs, and evaluation verdicts
+  - Capturing enough diagnostic evidence without duplicating full transcripts
+  - Setting log levels and retention windows to match operational needs
+- level1: Custom Observability
+  level2:
+  - Creating Observations for end-to-end AI business workflows
+  - Registering custom ObservationConventions to attach domain attributes
+  - Using filters, predicates, and handlers in Micrometer
+  - Recording custom quality scores and judge statuses
+  - Correlating evaluation run IDs with request IDs or trace IDs
+  - Observing batch evaluation pipelines
+  - Measuring overhead of custom instrumentation
+  - Testing metrics, spans, and redaction with test registries or exporters
+- level1: Data Protection
+  level2:
+  - Classifying prompts, documents, responses, and tool arguments
+  - Keeping API keys and credentials out of logs and spans
+  - Masking or stripping PII before exporting telemetry
+  - Isolating telemetry data and access permissions by tenant
+  - Controlling content capture and sampling of evaluation data
+  - Managing access controls on monitoring backends and datasets
+  - Retention policies, deletion, and data lineage tracking
+  - Assessing data privacy when sending content to external judge models
+  - Testing against sensitive content leaking into exception messages
+- level1: Cost and Performance
+  level2:
+  - Separating costs of answer generation, embeddings, tools, and evaluation
+  - Estimating costs from usage metrics using versioned pricing tables
+  - Reconciling application-side cost estimates against provider invoices
+  - Measuring quality per unit of cost and latency
+  - Setting evaluation budgets and bounding concurrent runs
+  - Sampling production traffic for evaluation based on quality targets
+  - Optimizing caching, batching, and context size using telemetry data
+  - Evaluating storage costs of logs, metrics, and traces
+  - Monitoring quotas, rate limits, and anomalous cost spikes
+- level1: Dashboards and Alerts
+  level2:
+  - Selecting indicators for system health and answer quality
+  - Tracking request volume, latency, errors, and token consumption
+  - Breaking down costs by feature and model
+  - Tracking pass rates, judge errors, and unevaluated traffic
+  - Designing SLIs, SLOs, and actionable alert thresholds
+  - Distinguishing isolated request errors from cohort-wide quality degradation
+  - Linking alerts directly to traces, evaluation samples, and runbooks
+  - Avoiding noisy alerts on small sample sizes or delayed telemetry
+- level1: Production Quality
+  level2:
+  - Collecting user feedback paired with the exact supporting context
+  - Sampling live requests for asynchronous post-response evaluation
+  - Detecting shifts in query distributions and quality over time
+  - Isolating impacts of data, prompt, model, and tool changes
+  - Combining automated grading with targeted human review
+  - Running canary rollouts or shadow comparisons in controlled scopes
+  - Preventing unverified responses from automatically becoming golden answers
+  - Feeding confirmed production defects back into regression datasets
+- level1: Operations
+  level2:
+  - Managing exporter, judge, and sampling configurations per environment
+  - Containing blast radius when telemetry backends slow down or fail
+  - Queues, batching, and drop policies under backpressure
+  - Isolating evaluation workloads from primary serving resources
+  - Monitoring health of collectors, registries, and result stores
+  - Rolling out instrumentation and rubric changes with versioning
+  - Rolling back configs and recovering incomplete evaluation runs
+  - Preparing incident response playbooks and operational handoff docs
+- level1: Troubleshooting
+  level2:
+  - Missing metrics due to absent registry or auto-configuration
+  - Metrics visible in Actuator but missing from the collector backend
+  - Missing traces caused by sampling, exporter config, or network errors
+  - Broken traces across thread switches, executors, or SDK streaming
+  - Missing, mismatched, or double-counted token usage
+  - Cardinality explosions from tags containing IDs or dynamic text
+  - Evaluators failing due to malformed judge verdicts
+  - Missing context or mis-mapped EvaluationRequest fields
+  - Evaluation scores drifting even when code and datasets are unchanged
+  - Judge infrastructure failures mistaken for answer quality failures
+  - Strong overall averages hiding regressions in a specific segment
+  - Telemetry increasing latency, consuming excessive memory, or leaking data
+- level1: Upgrades
+  level2:
+  - Checking evaluator APIs and support across Spring AI versions
+  - Checking renames in metrics, spans, and semantic convention attributes
+  - Auditing content-logging flags and data-protection defaults
+  - Inspecting instrumentation changes in vendor SDKs and HTTP clients
+  - Versioning grading prompts, rubrics, and judge models
+  - Re-evaluating whenever generation models, embeddings, or corpus data change
+  - Testing dashboards, alerts, and metric queries after upgrading
+  - Preserving comparability with historical experiment baselines
+- level1: Capstone Practice
+  level2:
+  - Creating a small dataset with valid, failing, and missing-context cases
+  - Running RelevancyEvaluator and FactCheckingEvaluator and inspecting verdicts
+  - Writing a custom domain evaluator with deterministic checks
+  - Combining answer evaluation with verified tool-execution evidence
+  - Enabling metrics and traces for a RAG or tool-calling pipeline
+  - Building an evaluation report alongside an operational dashboard
+  - Comparing two configurations across quality, latency, and cost
+  - Simulating judge failures, exporter outages, and interrupted streams
+  - Setting up budgeted regression checks in CI
+  - Writing a reproducibility guide, archiving evidence, and cleaning lab resources

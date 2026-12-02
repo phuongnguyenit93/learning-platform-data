@@ -1,0 +1,485 @@
+menu:
+- level1: Orientation
+  level2:
+  - What MyBatis is and what problems it solves in relational data access
+  - The SQL mapper role and level of SQL statement control
+  - Distinguishing MyBatis from direct JDBC and ORM
+  - Distinguishing core MyBatis, MyBatis-Spring, and Spring Boot Starter
+  - Data flow from Mapper method to database and Java result
+  - 'Key terms: Mapper, statement, SqlSession, resultMap, and TypeHandler'
+  - Responsibilities of the application, MyBatis, JDBC driver, and DBMS
+  - Prerequisites in Java, SQL, and transactions
+  - Suitable use cases and limitations to consider
+  - Learning path from simple queries to integration and operations
+- level1: Architecture
+  level2:
+  - Role of Configuration in runtime configuration
+  - SqlSessionFactoryBuilder and the initialization process
+  - SqlSessionFactory and its usage scope
+  - SqlSession and the boundary of a single unit of data work
+  - Mapper proxy and binding methods to mapped statements
+  - MappedStatement and statement execution metadata
+  - SqlSource, BoundSql, and SQL after dynamic processing
+  - Executor and the query or update orchestration mechanism
+  - StatementHandler, ParameterHandler, and ResultSetHandler
+  - TypeHandler in parameter writing and result reading paths
+  - Distinguishing shared configuration from session-scoped state
+- level1: Setup
+  level2:
+  - Selecting compatible MyBatis, JDBC driver, and connection libraries
+  - Declaring dependencies and verifying the application classpath
+  - Preparing the database and schema for a minimal example
+  - Organizing mybatis-config.xml and Mapper XML resources
+  - Loading configuration from the classpath with Resources
+  - Initializing DataSource and a standalone environment
+  - Building SqlSessionFactory from XML or Java Configuration
+  - Registering a Mapper and executing the first query
+  - Opening and closing sessions with try-with-resources
+  - Verifying SQL, parameters, and returned data of the minimal flow
+- level1: Configuration
+  level2:
+  - Structure and element order in mybatis-config.xml
+  - Declaring properties and configuration precedence order
+  - Distinguishing configuration placeholders from SQL statement parameters
+  - Configuring environments and selecting an environment
+  - UNPOOLED, POOLED, JNDI, and external DataSource connections
+  - JDBC and MANAGED transaction managers and management boundaries
+  - Registering Mappers by resource, URL, class, or package
+  - Defining short aliases for Java types with typeAliases
+  - Registering typeHandlers and their scope of application
+  - Configuring auto-mapping and property naming conventions
+  - Configuring timeout, fetchSize, and executor type
+  - Configuring cache, lazy loading, and local cache scope
+  - Verifying effective configuration instead of only reading declared values
+- level1: Mappers
+  level2:
+  - Designing Mapper interfaces based on data access needs
+  - XML namespace and the Mapper interface's fully qualified name
+  - Binding statement id to method name
+  - Registering and retrieving Mappers with SqlSession.getMapper
+  - Choosing return types for single-record or multi-record queries
+  - Return types for insert, update, and delete operations
+  - Returning results as a Map and the role of @MapKey
+  - Organizing Mapper XML in packaged resources
+  - Distinguishing Mapper proxy calls from string-based statement IDs
+  - Limitations of method overloading sharing the same statement name
+  - Detecting unregistered Mappers or missing statements
+  - Designing contracts for missing data or duplicate results
+- level1: Parameters
+  level2:
+  - Passing a single value into a statement
+  - Passing a JavaBean object and accessing nested properties
+  - Passing a Map and determining the key names used
+  - Passing multiple arguments with @Param
+  - Actual parameter names, compiler flags, and useActualParamName
+  - Passing List, array, and collection with explicit names
+  - Internal parameters and the _parameter source object
+  - 'Binding values with the #{...} placeholder'
+  - Distinguishing parameter binding from string substitution ${...}
+  - Declaring javaType, jdbcType, and TypeHandler for parameters
+  - Handling null and driver-compatible JDBC types
+  - Setting bounds and normalizing parameters before calling a Mapper
+  - Verifying parameter names, order, and types in executed SQL
+- level1: CRUD Statements
+  level2:
+  - Declaring select, insert, update, and delete in XML
+  - Choosing resultType or resultMap based on result shape
+  - Reading by key and handling missing records
+  - Inserting records and checking operation results
+  - Updating partial or all permitted fields
+  - Conditional deletion and guarding impact scope
+  - Reading affected row counts to detect conflicts
+  - Distinguishing upsert from pure insert or update
+  - 'Choosing statementType: PREPARED, STATEMENT, or CALLABLE'
+  - Configuring timeout and per-statement execution attributes
+  - Distinguishing successful statement execution from transaction commit
+  - Keeping statements readable and avoiding implicit column-order dependencies
+- level1: Generated Keys
+  level2:
+  - Distinguishing application-assigned keys from database-generated keys
+  - Retrieving keys via useGeneratedKeys
+  - Mapping generated keys back to objects with keyProperty
+  - Role of keyColumn when required by the driver and DBMS
+  - Using selectKey to retrieve or generate keys
+  - BEFORE and AFTER ordering of selectKey
+  - Receiving generated keys when parameters are named with @Param
+  - Handling multiple auto-generated columns and composite keys
+  - Verifying returned keys during multi-row inserts or batch execution
+  - Compatibility limits of key generation across JDBC drivers
+- level1: Result Mapping
+  level2:
+  - Converting SQL columns to Java properties
+  - Using column aliases to express the result contract
+  - snake_case conventions and mapUnderscoreToCamelCase
+  - Mapping scalar values, JavaBeans, and Map
+  - Determining element type when a method returns a collection
+  - Distinguishing resultType from the enclosing collection type
+  - Controlling auto-mapping behavior
+  - Detecting unrecognized columns and missed fields
+  - Handling SQL NULL with primitive and wrapper properties
+  - Mapping exact numeric, date/time, and binary data types
+  - Avoiding column label collisions in multi-table queries
+  - Verifying result shape when SQL or Java models change
+- level1: resultMap
+  level2:
+  - Declaring resultMap and reusing it by identifier
+  - Role of id and result in property mapping
+  - Declaring column, property, javaType, and jdbcType
+  - Customizing TypeHandler for individual result fields
+  - Organizing resultMap by entity and read purpose
+  - Inheriting resultMap configuration with extends
+  - Mapping nested structures with association
+  - Mapping element collections with collection
+  - Selecting result structures with discriminator and case
+  - Combining explicit mapping with controlled autoMapping
+  - Using columnPrefix to reuse mappings in JOIN queries
+  - Controlling child object instantiation with notNullColumn
+  - Controlling identity keys to merge result rows accurately
+- level1: Data Relationships
+  level2:
+  - Mapping one-to-one and one-to-many relationships
+  - Comparing nested select with nested result
+  - Multi-table JOIN and assembling results into an object graph
+  - Passing single or composite keys into nested queries
+  - Handling missing child rows in a LEFT JOIN
+  - Preserving parent object identity across multiple referencing rows
+  - Role of id in deduplicating objects when merging results
+  - Eager loading and lazy loading per relationship configuration
+  - Identifying N+1 queries caused by nested selects
+  - Risk of loading relationships at unintended times
+  - Pagination over JOIN rows versus pagination by parent entity
+  - Breaking circular relationships and bounding read model depth
+- level1: Dynamic SQL
+  level2:
+  - Role of OGNL in conditional expressions
+  - Adding query conditions with if
+  - Choosing one branch with choose, when, and otherwise
+  - Handling WHERE prefixes and leading operators with where
+  - Building update field lists with set
+  - Customizing prefixes and suffixes with trim
+  - Iterating over collections with foreach
+  - Building IN clauses with bound parameters
+  - Handling null or empty collections before generating conditions
+  - Using bind to prepare values in dynamic SQL context
+  - Conditions for nullable nested properties
+  - Distinguishing missing properties, null, empty strings, and numeric zero
+  - Preventing dynamic SQL from generating unconditioned UPDATE or DELETE
+  - Testing branch combinations to avoid missing or trailing SQL clauses
+- level1: SQL Reuse
+  level2:
+  - Extracting shared SQL fragments with sql
+  - Including SQL fragments with include and refid
+  - Passing static properties into shared SQL fragments
+  - Distinguishing Mapper load-time substitution from runtime parameter binding
+  - Sharing column lists with consistent aliases
+  - Reusing conditions without obscuring query semantics
+  - Referencing SQL fragments across namespaces
+  - Managing dependencies and resource parsing order
+  - Avoiding over-abstracting SQL into hard-to-follow include chains
+  - Reviewing impact when modifying a SQL fragment shared by multiple statements
+- level1: TypeHandler
+  level2:
+  - Role of TypeHandler when writing parameters and reading results
+  - Java and JDBC types requiring explicit alignment
+  - Handling BigDecimal and preserving numeric precision
+  - Mapping Java date/time types and differences from storage types
+  - EnumTypeHandler and mapping enums by name
+  - EnumOrdinalTypeHandler and risks of changing enum order
+  - Designing a TypeHandler for enums with business codes
+  - Writing a custom TypeHandler with BaseTypeHandler
+  - Registering by Java type, JDBC type, and application scope
+  - Role of @MappedTypes and @MappedJdbcTypes
+  - Handling null in custom value conversion
+  - Testing read-write symmetry and invalid data cases
+- level1: Immutable Objects
+  level2:
+  - Mapping via constructors instead of setters
+  - Declaring constructor, idArg, and arg in resultMap
+  - Matching constructor argument names, order, and types
+  - Impact of parameter name metadata at compile time
+  - Mapping Java records and verifying the selected constructor
+  - Handling multiple constructors and explicit selection configuration
+  - Preserving value object immutability when hydrating from the database
+  - Mapping collections and nested child objects with immutable structures
+  - Handling SQL NULL when constructors reject absent values
+  - Distinguishing immutable read models from models used for updates
+- level1: Annotations
+  level2:
+  - Declaring queries with @Select
+  - Writing data with @Insert, @Update, and @Delete
+  - Naming parameters with @Param in annotation-based Mappers
+  - Declaring mappings with @Results and @Result
+  - Reusing mappings via @ResultMap
+  - Mapping relationships with @One and @Many
+  - Mapping constructors with @ConstructorArgs and @Arg
+  - Configuring execution attributes with @Options
+  - Retrieving generated keys with @SelectKey
+  - Writing dynamic SQL with script in annotations
+  - Choosing XML or annotations based on query complexity
+  - Avoiding duplicate statement declarations between XML and annotations
+- level1: SQL Providers
+  level2:
+  - Role of SQL provider classes for Mappers
+  - Using @SelectProvider
+  - Using @InsertProvider, @UpdateProvider, and @DeleteProvider
+  - Linking SQL provider classes and methods
+  - Passing parameters into provider methods
+  - Using ProviderContext to obtain Mapper context
+  - Separating SQL structure from bound parameter values
+  - Keeping provider methods testable and free of side effects
+  - Comparing providers with XML dynamic SQL and direct annotations
+  - Diagnosing method lookup failures or invalid returned SQL
+- level1: SQL in Java
+  level2:
+  - Building statements with org.apache.ibatis.jdbc.SQL
+  - Constructing SELECT, JOIN, WHERE, and ORDER BY with the SQL builder
+  - Constructing INSERT, UPDATE, and DELETE with the Java API
+  - Combining the SQL builder with provider methods
+  - Preserving parameter binding when constructing SQL in Java
+  - Distinguishing the core SQL builder from the MyBatis Dynamic SQL library
+  - Table and column models in MyBatis Dynamic SQL
+  - Building conditions, JOIN operations, and writes with the DSL
+  - Rendering SQL with parameters for Mapper invocation
+  - Evaluating dependencies and compatibility before adopting an external DSL library
+- level1: SqlSession
+  level2:
+  - Opening sessions with auto-commit and isolation level options
+  - Opening sessions from a DataSource or provided Connection
+  - Calling selectOne and handling multiple returned rows
+  - Calling selectList, selectMap, and choosing result shapes
+  - Executing insert, update, and delete through the session API
+  - Retrieving a Mapper bound to the SqlSession lifecycle
+  - Distinguishing DefaultSqlSession from SqlSessionTemplate
+  - Restrictions on sharing a standalone SqlSession across threads
+  - Committing, rolling back, and closing sessions in the proper scope
+  - Clearing the local cache with clearCache
+  - Managing resources when processing results with Cursor
+  - Avoiding retaining Mappers or lazy-loaded results beyond session lifetime
+- level1: Transactions
+  level2:
+  - Transaction boundaries when running standalone MyBatis
+  - Impact of auto-commit on consecutive statements
+  - Session ownership of commit and rollback
+  - Distinguishing flushStatements from transaction commit
+  - Reading newly written data within the same transaction
+  - Isolation levels and behaviors to verify against the DBMS
+  - Rolling back when one step in a multi-table write fails
+  - Choosing transaction scope according to business operations
+  - Impact of long-running transactions on connections and locks
+  - Distinguishing JDBC, MANAGED, and Spring transaction management
+  - Uncertain outcomes when connection drops during commit
+  - Designing controlled transaction retries and idempotent operations
+  - Transaction limits across multiple DataSource instances or external services
+- level1: Executors and Batching
+  level2:
+  - Execution mechanism of ExecutorType.SIMPLE
+  - Reusing statements with ExecutorType.REUSE
+  - Grouping update operations with ExecutorType.BATCH
+  - Distinguishing JDBC batching from multi-row INSERT
+  - Selecting an executor based on data access characteristics
+  - Flush timing and impact of interleaved queries
+  - Reading BatchResult and updated row counts
+  - Limitations on interpreting return values before batch flush
+  - Choosing batch size based on memory and driver limits
+  - Retrieving generated keys during batch writes
+  - Handling partial failures and batch rollback scope
+  - Distinguishing successful batch submission from committed transactions
+  - Managing the batch executor when participating in Spring transactions
+- level1: Caching
+  level2:
+  - Distinguishing local cache from second-level cache
+  - Local cache lifecycle within a SqlSession
+  - 'Choosing localCacheScope: SESSION or STATEMENT'
+  - Impact of mutating objects retrieved from the local cache
+  - Operations that modify or clear the session cache
+  - Enabling second-level cache per namespace
+  - Sharing cache regions with cache-ref
+  - Role of useCache and flushCache on statements
+  - Coordination timing between cache and transactions
+  - Eviction policies, expiration, and capacity limits
+  - readOnly mode and copying values in mutable caches
+  - Serialization capability and contract of cached values
+  - Data changes outside the namespace and stale cache risks
+  - Verifying cache behavior across concurrent sessions or processes
+- level1: Spring Integration
+  level2:
+  - Role of MyBatis-Spring in applications
+  - Creating SqlSessionFactoryBean from a DataSource
+  - SqlSessionTemplate and session lifecycle tied to Spring transactions
+  - Registering Mappers with @MapperScan
+  - Explicit registration with MapperFactoryBean
+  - Injecting Mappers into business services
+  - Configuring a transaction manager sharing the same DataSource
+  - Coordinating @Transactional with Mapper invocations
+  - Ownership of commit, rollback, and close in a Spring environment
+  - Translating data access errors to DataAccessException
+  - Limitations of mixing standalone SqlSession with Spring-managed sessions
+  - Configuring multiple SqlSessionFactory beans and binding the right Mappers
+  - Limitations on switching executor types within a single Spring transaction
+- level1: Spring Boot
+  level2:
+  - Selecting a starter version compatible with Spring Boot and JDK
+  - Auto-configuration conditions for DataSource, SqlSessionFactory, and SqlSessionTemplate
+  - Scanning Mappers with @Mapper and @MapperScan
+  - Configuring XML paths with mybatis.mapper-locations
+  - Registering packages for type aliases and TypeHandler classes
+  - Using mybatis.configuration or a config-location file
+  - Distinguishing configuration-properties from Configuration settings
+  - Customizing configuration via starter extension points
+  - Registering interceptors and custom components in Spring
+  - Environment-specific configuration without embedding secrets in source code
+  - Handling multiple DataSource setups requiring explicit configuration
+  - Verifying XML resources and Mapper beans when packaging the application
+- level1: Large Queries
+  level2:
+  - Limiting results at the SQL statement level
+  - Pagination using LIMIT, OFFSET, or equivalent syntax
+  - Keyset pagination for large growing datasets
+  - RowBounds and how it differs from database-level pagination
+  - Choosing a deterministic sort order when results contain ties
+  - Using Cursor to iterate results and close resources on time
+  - Using ResultHandler to process results on demand
+  - Role of fetchSize and JDBC driver-specific conditions
+  - Keeping connections and transactions open during streaming reads
+  - Chunked reading to bound memory usage and resource hold time
+  - Paginating parent objects when mapping collections via JOIN
+  - Controlling the cost of counting total results
+- level1: Concurrency
+  level2:
+  - Thread-safety scope of factories, sessions, and Mappers
+  - Separating thread safety from transactional correctness
+  - Race conditions between existence checks and record insertion
+  - Using unique constraints to protect data integrity
+  - Optimistic locking with a version column in SQL
+  - Detecting conflicts via affected row counts
+  - Pessimistic locking using DBMS-supported syntax
+  - Atomic increment and decrement updates instead of read-then-write
+  - Deadlocks, lock timeouts, and data access ordering
+  - Retrying whole transactions on recoverable conflicts
+  - Protecting invariants spanning multiple records or tables
+- level1: Multi-DBMS Support
+  level2:
+  - Role of databaseIdProvider
+  - Declaring statements per databaseId
+  - Using _databaseId in dynamic SQL
+  - Syntax differences in pagination, upsert, and key generation
+  - Identifier quoting rules for tables and columns across DBMSs
+  - Differences in boolean, date/time, and exact numeric types
+  - Mapping JSON or vendor-specific types with TypeHandler
+  - Calling stored procedures with statementType CALLABLE
+  - IN, OUT, and INOUT parameters in procedure calls
+  - Handling multiple result sets when supported by driver and DBMS
+  - Mapping write statements that return data and the role of affectData
+  - Building compatibility test suites for each supported DBMS
+- level1: Extending MyBatis
+  level2:
+  - When extensions are needed instead of built-in configuration
+  - Writing plugins with Interceptor
+  - Declaring @Intercepts and @Signature
+  - 'Interception points: Executor, StatementHandler, ParameterHandler, and ResultSetHandler'
+  - Controlling plugin scope and execution order
+  - Reading BoundSql without leaking sensitive data
+  - Risk of modifying SQL without syncing parameters or cache keys
+  - Customizing object instantiation with ObjectFactory
+  - Customizing SQL scripting with LanguageDriver
+  - Distinguishing custom plugins from third-party pagination utilities
+  - Verifying compatibility and overhead of custom extensions
+- level1: Code Organization
+  level2:
+  - Organizing Mappers and SQL by business domain
+  - Separating persistence models from external DTOs
+  - Designing read queries tailored to required data shapes
+  - Setting boundaries between Service, Repository, and Mapper
+  - Naming conventions for statements, parameters, and resultMap
+  - Managing complex SQL while keeping execution plans inspectable
+  - Separating schema migrations from mapping logic
+  - Role of MyBatis Generator and the scope of generated code
+  - Choosing target runtime and dependencies for generated code
+  - Separating generated artifacts from hand-written SQL or models
+  - Reviewing diffs when regenerating from updated schemas
+  - Avoiding assuming MyBatis-Plus or third-party utilities are core features
+- level1: Security
+  level2:
+  - 'Binding values with #{...} to mitigate SQL injection'
+  - Risks of direct string substitution with ${...}
+  - Allowlisting column names, table names, and sort directions
+  - Preventing dynamic SQL from updating or deleting outside allowed scope
+  - Applying authorization filters and tenant isolation conditions
+  - Distinguishing permission-based filtering from trusting user-supplied IDs
+  - Limiting collection sizes and parameter counts
+  - Limiting query depth or complexity driven by user input
+  - Granting least privilege to database accounts
+  - Managing connection credentials and transport encryption
+  - Masking sensitive data in SQL logs and error messages
+  - Reviewing security implications of custom providers and plugins
+- level1: Testing
+  level2:
+  - Testing Mappers against a real database in an isolated environment
+  - Limitations of mocking Mappers and substitute databases
+  - Preparing repeatable migrations and seed data
+  - Testing CRUD operations and affected row counts
+  - Testing null, enums, exact numerics, and date/time values
+  - Testing generated keys and mapping back to the source object
+  - Testing all dynamic SQL branches and empty collections
+  - Testing resultMap, JOIN, and nested relational results
+  - Testing query counts to catch N+1 and unintended lazy loading
+  - Testing commit, rollback, and batch flush failures
+  - Testing cache behavior across multiple sessions with data updates
+  - Testing concurrency with controlled execution schedules
+  - Using @MybatisTest when aligned with project configuration
+  - Checking differences between test rollback and real commit behavior
+- level1: Troubleshooting
+  level2:
+  - Reading cause chains of MyBatis and JDBC exceptions
+  - Invalid bound statement errors and namespace binding
+  - Parameter not found errors and @Param naming
+  - Missing Mapper XML in packaged resources
+  - Duplicate mapped statements or resultMap definitions
+  - Missing matching getter or setter properties
+  - Missing constructor or TypeHandler for result types
+  - TooManyResultsException when a query expects a single record
+  - SQL syntax errors after assembling dynamic branches or include
+  - jdbcType errors when passing null
+  - Missing commits or misconfigured transaction managers
+  - Using Cursor or lazy-loaded relationships after resource closure
+  - Isolating failures to driver, SQL, configuration, or Java models
+- level1: Performance
+  level2:
+  - Measuring query and mapping overhead across the full request
+  - Reading SQL with bound parameters to reproduce exact queries
+  - Analyzing execution plans and index usage
+  - Reducing fetched columns and rows rather than optimizing Java alone
+  - Comparing JOIN, nested select, and batched queries
+  - Controlling N+1 queries, network round trips, and result sizes
+  - Tuning batch operations for actual workload and driver limits
+  - Evaluating SIMPLE, REUSE, and BATCH with proper benchmarks
+  - Monitoring memory when building large object graphs
+  - Sizing connection pools to match database capacity
+  - Selecting caching based on freshness requirements and update patterns
+  - Avoiding using plugins or caching to mask unmeasured queries
+- level1: Operations
+  level2:
+  - Selecting logging frameworks and log levels by environment
+  - Enabling logging per Mapper or statement for diagnostics
+  - Monitoring slow queries, errors, and wait times
+  - Observing connection pools, long transactions, and lock waits
+  - Monitoring failed batches and jobs requiring reconciliation
+  - Managing compatibility across Mappers, schemas, and application versions
+  - Checking dependencies and resources when upgrading MyBatis or drivers
+  - Verifying effective runtime configuration after deployment
+  - Establishing runbooks for stale caches, pool exhaustion, and timeouts
+  - Protecting production data during bug reproduction and load testing
+- level1: Capstone Practice
+  level2:
+  - Building a standalone MyBatis application for a catalog with CRUD
+  - Designing Mapper XML with clear parameters and explicit resultMap
+  - Building dynamic filters with pagination and controlled sort order
+  - Mapping orders with line items from JOIN results
+  - Comparing nested select against JOIN by query count and memory
+  - Writing a TypeHandler for business values with custom codes
+  - Mapping immutable read models and testing null handling
+  - Implementing batch writes with generated keys, mid-batch failures, and rollback
+  - Integrating a Spring service with multiple operations in one transaction
+  - Verifying cache behavior when two sessions read and update sequentially
+  - Handling concurrent updates using versioning and affected row counts
+  - Completing integration tests, benchmarks, and a troubleshooting guide

@@ -1,0 +1,207 @@
+menu:
+- level1: Overview
+  level2:
+  - The Problem of One Subject Changing While Multiple Observers Need Updates
+  - Intent of Observer and One-to-Many Dependency Relationships
+  - 'Terms: Subject, Publisher, Observer, Subscriber, and Listener'
+  - Benefits of Decoupling Change Producers from Reaction Handlers
+  - Signals Indicating When to Apply Observer in Application Design
+  - Limitations of Observer and When Direct Invocation Is Better
+  - 'Running Example: Product Price Change Notifications'
+- level1: Pattern Structure
+  level2:
+  - Subject Role and Register, Unregister, and Notify Contracts
+  - Observer Role and Event-Receiving Contract
+  - Responsibilities of ConcreteSubject and ConcreteObserver
+  - Relationship Between Business State and the Observer Collection
+  - Interaction Flow from Registration to State Change and Callback
+  - Class and Sequence Diagrams for a Single Notification Broadcast
+  - Programming to Interfaces and the Dependency Inversion Principle
+- level1: Notification Contract
+  level2:
+  - Defining Which State Changes Emit Events and When Emission Is Allowed
+  - Distinguishing Synchronous vs. Asynchronous Notifications
+  - Specifying Observer Invocation Order and Ordering Guarantees
+  - Duplicate Registration Rules and How Observer Identity Is Determined
+  - Unsubscription Semantics for In-Flight or Queued Callbacks
+  - Policies for Callback Failures and When No Observers Are Registered
+  - Limits of Delivery Guarantees, Duplicate Processing, and Potential Event Loss
+- level1: Event Design
+  level2:
+  - Push, Pull, and Hybrid Models for Delivering Change Data
+  - Designing Immutable Event Objects and Using Records When Appropriate
+  - Choosing Old Values, New Values, Source, and Change Timestamps
+  - Event IDs, State Versions, and Correlation Context
+  - Using Generics to Ensure Type Safety for Listeners
+  - Copying Necessary Data to Avoid Leaking Mutable Subject State
+  - Event Classification and Filtering Subscriptions by Type or Predicate
+  - Evolving Event Payloads While Preserving Contract Compatibility
+- level1: Java Implementation
+  level2:
+  - Declaring Observer and Subject Interfaces for the Price Change Example
+  - Implementing ConcreteSubject to Hold State and the Observer List
+  - Registering, Unregistering, and Emitting Events Synchronously
+  - Completing State Updates Before Creating and Dispatching Events
+  - Implementing Independent Observers for Display, Analytics, and Alerts
+  - Using Functional Interfaces, Lambdas, and Method References as Callbacks
+  - Separating Business Logic, Subscription Management, and Dispatch Mechanics
+  - Running the Complete Example and Explaining Callback Execution Order
+- level1: Subscription Management
+  level2:
+  - Choosing List, Set, or Keyed Collections for Registered Observers
+  - Comparing Reference Identity vs. equals and hashCode
+  - Designing a Subscription Handle Representing Each Registration
+  - Idempotent Unregistration and Handling Unknown Observers
+  - Closing Subscriptions with AutoCloseable and try-with-resources
+  - Conditional, One-Shot, and Multiple Registrations for the Same Listener
+  - Defining Behavior When Subscribing or Unsubscribing During Notification
+- level1: Observer Lifecycle
+  level2:
+  - Clarifying Ownership of Subject, Observers, and Subscriptions
+  - Tying Registration and Unregistration to Component Lifecycles
+  - Memory Leaks Caused by Strong References from Subject to Observers
+  - Releasing Subscriptions When Closing Screens, Services, or Resources
+  - Trade-Offs of Weak References and Cleaning Up Expired References
+  - Initializing, Stopping, and Closing Subjects with Explicit Lifecycle Contracts
+  - Handling Pending Notifications and New Registrations During Shutdown
+- level1: Notification Ordering and Reentrancy
+  level2:
+  - Iterating Directly Over the List vs. Iterating Over an Observer Snapshot
+  - Self-Unsubscribing or Adding New Listeners from Inside a Callback
+  - Distinguishing Registration Order from Business Priority Order
+  - Detecting Reentrancy When a Callback Mutates the Subject Further
+  - Preventing Notification Loops Across Multiple Subjects and Observers
+  - Choosing Nested Dispatch, Queuing, or Coalescing Consecutive Changes
+  - Deciding Whether Late-Subscribing Observers Receive Current State
+- level1: State Consistency
+  level2:
+  - Distinguishing Event Payload Snapshots from Current Subject State
+  - Preserving Business Invariants When One Operation Updates Multiple Fields
+  - Emitting Notifications After Updates Complete Instead of Exposing Intermediate State
+  - Using Version Numbers to Detect Stale or Out-of-Order Notifications
+  - Handling No-Op Updates and Deciding Whether to Emit Events
+  - Batching Multiple Changes into Coarse Events and Granularity Trade-Offs
+  - Distinguishing In-Memory Notifications from Transactional Consistency Guarantees
+- level1: Error Handling
+  level2:
+  - Choosing Fail-Fast vs. Continue-on-Error When an Observer Throws
+  - Isolating Callback Exceptions to Protect Other Observers
+  - Aggregating and Reporting Errors Without Swallowing Root Causes
+  - Setting Timeouts for Async Handlers and Java Task Cancellation Limits
+  - Bounded Retries and Idempotency Requirements When Events May Repeat
+  - Handling InterruptedException and Preserving Thread Interruption Signals
+  - Handling Invalid Event Data and Repeatedly Failing Callbacks
+- level1: Thread Safety
+  level2:
+  - Identifying Race Conditions in Concurrent Subscribe, Unsubscribe, and Notify
+  - Protecting Subject State and Observer Lists Under One Synchronization Contract
+  - Comparing synchronized, Explicit Locks, and Copy-on-Write Structures
+  - Using CopyOnWriteArrayList When Reads Outnumber Subscription Changes
+  - Snapshotting the Observer List Under a Lock and Invoking Callbacks Outside It
+  - Ensuring Memory Visibility and Safe Publication of Immutable Event Payloads
+  - Clarifying Whether Observers May Receive Concurrent Callbacks or Require Serialization
+  - Avoiding Deadlocks When Callbacks Acquire Locks or Call Back into Subject
+  - Handling Unsubscription Concurrent with an In-Progress Notification
+- level1: Asynchronous Notification
+  level2:
+  - Decoupling Subject Update Threads from Callback Execution Using an Executor
+  - Managing ExecutorService Ownership and Application Shutdown
+  - Comparing a Shared Queue vs. Per-Observer Queues
+  - Preserving Per-Subject or Per-Observer Ordering Across Multiple Workers
+  - Passing Required Context in Events Instead of Relying on ThreadLocal
+  - Tracking Completion and Collecting Errors from Notification Tasks
+  - Shutting Down Executors, Awaiting Tasks, or Canceling Based on Policy
+  - Trade-Offs Among Latency, Parallelism, and Slow Observer Isolation
+- level1: Load Control
+  level2:
+  - Impact of a Slow Observer on the Subject and Other Listeners
+  - Bounding Queue Capacity to Control Memory Usage
+  - Choosing Block, Reject, Drop-Oldest, or Drop-Newest When Queues Are Full
+  - Applying Event Conflation When Only the Latest Value Matters
+  - Distinguishing Debounce, Throttle, and Sampling
+  - Introducing Backpressure When Emission Rate Exceeds Consumption Rate
+  - Documenting Overload Policies and Their Impact on Delivery Guarantees
+- level1: Related Java APIs
+  level2:
+  - The Listener Model with EventObject and EventListener in Java
+  - Tracking Property Changes with PropertyChangeSupport
+  - Comparing Global Listeners vs. Named Property Listeners
+  - Why Deprecated Observable and Observer Should Not Be Used in New Designs
+  - Relating Observer to Flow.Publisher, Subscriber, and Subscription
+  - Distinguishing Simple Event Needs from the Reactive Streams Protocol
+  - Evaluating SubmissionPublisher for Buffering, Error Handling, and Lifecycle
+- level1: Functional Testing
+  level2:
+  - Testing Subjects with Zero Observers and Multiple Observers
+  - Verifying Event Payloads, Sources, Old Values, and New Values
+  - Testing Duplicate Registration According to Published Policy
+  - Testing Unregistration, Closing Subscriptions, and Repeated Unsubscribes
+  - Verifying Callback Order When the Contract Guarantees Ordering
+  - Testing Observer Exceptions and Error Isolation Policies
+  - Testing Self-Unsubscribe, Adding Observers, and Nested Updates Inside Callbacks
+  - Using Fake Observers, Event Recorders, and Meaningful Assertions
+- level1: Concurrency Testing
+  level2:
+  - Staging Concurrent Subscribe and Emit Scenarios with Latches or Barriers
+  - Testing Unsubscribe Boundaries While Callbacks Are Running or Queued
+  - Verifying Ordering and Data Integrity Across Multiple Producer Threads
+  - Using Controlled Executors for Deterministic Asynchronous Tests
+  - Waiting for Conditions with Timeouts Instead of Thread.sleep
+  - Testing Slow Observers, Full Queues, and Overload Policies
+  - Testing Shutdown, Task Interruption, and Resource Cleanup
+  - Checking for Subscription Leaks Without GC-Timing-Dependent Assertions
+- level1: Performance
+  level2:
+  - Estimating Emission Cost by Observer Count and Callback Duration
+  - Evaluating List Copying Overhead and Frequent Subscription Churn
+  - Measuring Throughput, Notification Latency, and Memory Footprint
+  - Designing Sound Java Benchmarks Instead of Naive Loop Timings
+  - Analyzing Event Object Allocation, Reference Retention, and GC Pressure
+  - Comparing Synchronous and Asynchronous Dispatch Under Representative Load
+  - Selecting Optimizations Based on Bottlenecks and Delivery Requirements
+- level1: Operational Observability
+  level2:
+  - Tracking Active Observer Counts and Subscribe/Unsubscribe Rates
+  - Measuring Emitted Events, Successful Callbacks, and Failed Callbacks
+  - Monitoring Callback Latency, Queue Depth, and Dropped Events
+  - Attaching Event IDs and Correlation Context to Trace Notification Flows
+  - Logging Failures Safely While Avoiding Sensitive Payload Exposure
+  - Diagnosing Missing Notifications, Duplicate Deliveries, and Unreleased Listeners
+- level1: Application Integration
+  level2:
+  - Updating Multiple UI Components While Respecting UI Thread Rules
+  - Broadcasting Configuration Changes to In-Process Components
+  - Using Domain Events to Decouple Side Reactions from State Mutations
+  - Tying Event Emission to Transaction Commit or Rollback Outcomes
+  - Integrating Dependency Management and Application Shutdown Hooks
+  - Knowing When to Move from In-Memory Observers to a Message Broker
+  - Evaluating Coupling and Traceability as Listener Count Grows
+- level1: Pattern Comparisons
+  level2:
+  - 'Observer vs. Publish-Subscribe: Intermediary and Coupling Differences'
+  - 'Observer vs. Event Bus: Scope of Distribution and Event Tracing'
+  - 'Observer vs. Mediator: Coordinating Multi-Component Interactions'
+  - 'Observer vs. Strategy: Cardinality and Behavior Selection'
+  - 'Observer vs. Chain of Responsibility: Request Propagation and Handling'
+  - Observer vs. Single Callback When Scaling to Multiple Recipients
+  - 'Observer vs. Reactive Streams: Demand Management, Errors, and Completion'
+- level1: Common Mistakes
+  level2:
+  - Notifying Observers Before Business State Updates Complete
+  - Mutating the Observer List During Iteration or Misusing Snapshots
+  - Invoking Callbacks While Holding Subject Locks
+  - Sharing Mutable Event Payloads So Observers Corrupt Each Other
+  - Forgetting to Unsubscribe or Creating Accidental Duplicate Subscriptions
+  - Swallowing Exceptions, Hiding Failures, and Aborting Remaining Notifications
+  - Using Unbounded Queues or Spawning a New Thread Per Event
+  - Assuming In-Memory Observers Guarantee Durability or Exactly-Once Delivery
+- level1: Capstone Practice
+  level2:
+  - Building a Price-Tracking Subject with Multiple Independent Listeners
+  - Adding Immutable Events, Subscription Filtering, and Closeable Subscriptions
+  - Implementing Error Policies, Ordering, and In-Callback Subscription Changes
+  - Upgrading the Design for Thread Safety Under Concurrent Updates
+  - Adding Asynchronous Dispatch with Bounded Queues and Clean Shutdown
+  - Writing Tests for Subscription Lifecycles, Payloads, and Notification Flows
+  - Measuring the Impact of a Slow Listener and Justifying Load Control Choices
+  - Reviewing Contracts, Resources, and Observer Selection Criteria for Real Systems

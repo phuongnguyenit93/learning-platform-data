@@ -1,0 +1,287 @@
+menu:
+- level1: Overview
+  level2:
+  - What Infrastructure as Code (IaC) Is
+  - Problems with Manual Infrastructure Configuration
+  - Role of IaC in Software Development and Operations Lifecycles
+  - Benefits of Versioning, Reviewing, and Reproducing Infrastructure
+  - Resources, Configurations, Environments, and Change Lifecycles
+  - Relationship Between Source Code, IaC Tools, and Target Systems
+  - How an Infrastructure Change Moves from Proposal to Verification
+  - 'Limits of IaC: Declarability Does Not Equal Operational Correctness'
+  - Core Concepts to Distinguish Before Learning Specific Tools
+- level1: IaC Scope
+  level2:
+  - Distinguishing Infrastructure Provisioning from Configuration Management
+  - Distinguishing Application Deployment from Resource Provisioning
+  - Roles of Orchestration, Automation, and IaC
+  - Cloud, On-Premises, and Hybrid Infrastructure Environments
+  - Compute, Networking, Storage, DNS, and Access Controls in IaC Models
+  - Boundaries Between OS Config, Machine Images, and Application Config
+  - Immutable Infrastructure vs. In-Place Mutable Infrastructure
+  - Relationships Among IaC, Containers, Kubernetes, and GitOps
+  - Deciding What Should Be Managed as Code vs. Other Workflows
+- level1: Resource Model
+  level2:
+  - Resources and Attributes in a Declarative Model
+  - Resource Identity in Configuration vs. Identity in Target Systems
+  - Resource Groups, Management Scope, and Ownership Boundaries
+  - Relationship Between New Resources and Read-Only Data Lookups
+  - Input Attributes, Computed Attributes, and Runtime-Only Values
+  - Default Values from Tools, Providers, and Target Services
+  - Distinguishing In-Place Updatable Attributes from Force-Replacement Attributes
+  - Labels, Tags, and Naming Conventions for Identifying Resources
+  - Minimal Resource Model for Networking, Compute, and Access Control
+- level1: Describing Infrastructure
+  level2:
+  - Declaring Desired State vs. Describing Operation Sequences
+  - Declarative vs. Imperative Approaches
+  - Configuration Files, Domain-Specific Languages, and General-Purpose Code
+  - Distinguishing Structured Configuration from an Automation Script
+  - Evaluating Expressions, Interpolation, and Cross-Value References
+  - Expressing Conditionals and Resource Counts While Staying Verifiable
+  - Avoiding Hidden Dependencies on Time, Runner Hosts, or External Data
+  - Limits of Overly Complex Dynamic Configuration Generation
+  - Example Comparing Two Ways of Describing the Same Infrastructure Goal
+- level1: Iteration and Convergence
+  level2:
+  - Idempotence in Infrastructure Operations
+  - Distinguishing Safe Re-Execution from Zero-Change Plans
+  - Converging from Actual State to Desired State
+  - Deterministic Outcomes and Environment Reproducibility
+  - Side Effects of Scripts, External Commands, and Non-Idempotent Actions
+  - Re-Running After Failures and Limits of Automatic Retries
+  - Eventual API Consistency and Resource Readiness Wait Times
+  - How Out-of-Band Changes Affect Convergence
+  - Testing Re-Run Safety Through Consecutive Executions
+- level1: Tooling Ecosystem
+  level2:
+  - Categories of Provisioning, Configuration, and Image-Building Tools
+  - Cloud-Agnostic Tools vs. Platform-Native Tools
+  - Illustrative Roles of Terraform, OpenTofu, Pulumi, and CloudFormation
+  - Illustrative Roles of Ansible and Configuration Management Tools
+  - Providers, Plugins, Modules, and Extension Libraries
+  - Run-Based Execution Models vs. Continuous Reconciliation Controllers
+  - State-File Tools vs. Alternative State Tracking Mechanisms
+  - Criteria for Evaluating Tools by Platform, Team, and Governance Needs
+  - Defining Responsibility Boundaries When Combining Multiple Tools
+- level1: Execution Environments
+  level2:
+  - Local Workstations, Automated Runners, and Managed Execution Services
+  - Execution Chain from Configuration Through Tooling to Infrastructure APIs
+  - Network, DNS, Proxy, and Certificate Requirements for Target Access
+  - Execution Identities, Target Accounts, and Deployment Regions
+  - Read Permissions for Previews vs. Write Permissions for Applies
+  - Bootstrapping State Storage and Prerequisites Before the First Run
+  - Managing Tool Versions, Providers, and Dependency Lockfiles
+  - Distinguishing Version Pinning from Full Reproducibility
+  - Validating Target Environment Conditions Before Allowing Changes
+- level1: Inputs and Outputs
+  level2:
+  - Input Variables, Default Values, and Required Parameters
+  - 'Data Types: Objects, Lists, and Maps'
+  - Domain Validation and Cross-Input Constraints
+  - How Missing Values, null, and Empty Strings Differ
+  - Local Values for Naming and Avoiding Repeated Expressions
+  - Configuration Outputs as Interface Contracts Between Infrastructure Layers
+  - Visibility Scopes and Passing Configuration per Environment
+  - Variable Precedence Order and Accidental Override Risks
+  - Distinguishing Sensitive Flags from Encryption or Secret Protection
+- level1: Dependency Graph
+  level2:
+  - Directed Dependency Graphs and Resource Creation Order
+  - Implicit Dependencies via References vs. Explicit Dependencies
+  - Resource Deletion Order and Its Relationship to Creation Order
+  - Parallel Execution and Constraints Requiring Serialization
+  - Detecting and Breaking Dependency Cycles
+  - Hidden Dependencies via Scripts, Local Files, and Out-of-Scope Resources
+  - Resource Provisioned vs. Service Ready for Use
+  - API Rate Limits, Timeouts, and Concurrency Levels
+  - Why Narrowing Execution Targets Can Miss Dependency Relationships
+- level1: Source Organization
+  level2:
+  - Directory Structures for Configurations, Reusable Components, and Docs
+  - Organizing by Infrastructure Domain, Environment, and Change Scope
+  - Which Files Belong in Git vs. Which Must Be Excluded from VCS
+  - Separating Configuration Code from Secrets, State Files, and Generated Data
+  - Naming Conventions for Resources, Variables, Outputs, and Shared Modules
+  - Managing Configuration Changes via Commits and Code Reviews
+  - Documenting Prerequisites, Access Requirements, and Ownership
+  - Recording Design Rationale and Long-Lived Architecture Decisions
+- level1: Configuration Reuse
+  level2:
+  - When to Extract Reusable Infrastructure Components
+  - Module Boundaries by Responsibility and Resource Lifecycle
+  - Designing Clean Inputs and Outputs for Reusable Components
+  - Preferring Composition of Small Single-Responsibility Modules
+  - Balancing Configuration Duplication Against Over-Engineered Abstractions
+  - Managing Module Versioning, Sources, and Backward Compatibility
+  - Checking Contract Changes Before Upgrading Reusable Components
+  - Avoiding Monolithic Wrapper Modules with Excessive Boolean Flags
+  - Example Separating Shared Networking from Service Deployment Modules
+- level1: Environment Isolation
+  level2:
+  - Distinguishing Development, Testing, and Production Environments
+  - Isolating Accounts, Projects, Network Segments, and Access Controls
+  - Isolating State and Execution Identities Across Environments
+  - Sharing Infrastructure Models While Controlling Per-Environment Parameters
+  - Valid Environment Differences vs. Risky Design Drift
+  - Limits of Workspaces or Directories Alone for Ensuring Isolation
+  - Shared Resources and Per-Environment Ownership Responsibilities
+  - 'Ephemeral Environments: Setting TTLs, Tracking, and Reclaiming'
+  - Promoting the Same Configuration Version Across Environments
+- level1: Managed State
+  level2:
+  - Distinguishing Desired Config, Real Resources, and Tool-Tracked State
+  - Purpose of State and How IaC Tools Differ in Tracking It
+  - Mapping Code Identifiers to Existing Real-World Resources
+  - Local State, Remote State, and Managed State Backends
+  - State Locking and Preventing Concurrent Conflicting Writes
+  - Partitioning State by Ownership and Blast Radius
+  - Sensitive Data That Can Appear Inside State Files
+  - Encrypting, Authorizing, Versioning, and Backing Up State
+  - Cross-Stack State Reads and Tight-Coupling Risks
+  - Migrating State Backends and Verifying State Consistency
+- level1: Change Workflow
+  level2:
+  - 'Workflow Cycle: Init, Validate, Plan, Approve, Apply, and Verify'
+  - Distinguishing Syntax Validation from Reconciling Against Live Infrastructure
+  - How Change Plans Represent Create, Update, Replace, and Delete Actions
+  - Unknown Computed Values and Limitations of Execution Plans
+  - Reviewing Blast Radius Before Approving Infrastructure Changes
+  - Why a Saved Plan Can Become Stale Before Apply Time
+  - Binding Approvals to the Exact Config Version and Target Environment
+  - Re-Validating When Config, Parameters, or State Change
+  - Verifying Outputs and System Behavior After Applying Changes
+  - Archiving Execution Logs and Evidence for Traceability and Investigation
+- level1: Resource Lifecycle
+  level2:
+  - Creating, Updating In Place, Replacing, and Deleting Resources
+  - How Resource Replacement Affects Identities and Dependent Components
+  - Create-Before-Destroy Semantics and Naming, Quota, and Cost Limits
+  - Distinguishing Deletion Protection from High Availability Guarantees
+  - Limitations of Rules Ignoring Attribute Changes
+  - Separating Stateful Persistent Data Lifecycles from Ephemeral Compute
+  - Handling IP Addresses, Domains, and Bindings During Replacement
+  - Renaming or Refactoring Code Identifiers While Keeping Live Resources
+  - Deleting Owned Resources with Dependency Checks and Recovery Plans
+  - Why Reverting a Git Commit Does Not Guarantee Restoring Resources or Data
+- level1: Configuration Drift
+  level2:
+  - Drift Between Desired State and Actual Infrastructure
+  - 'Drift Sources: Manual Edits, Auto-Managed Services, and Other Tools'
+  - Detecting Drift by Refreshing Against Target Systems
+  - Distinguishing Real Drift from Computed Data or Dynamic Attributes
+  - Choosing Between Updating Code, Reverting to Desired Config, or Accepting Exceptions
+  - Never Equating State Updates with Fixing Live Infrastructure
+  - Reconciling After Emergency Out-of-Band Changes
+  - Scheduling Periodic Drift Checks and Suppressing Noisy False Positives
+  - Keeping One Clear Source of Truth per Resource or Attribute
+- level1: Testing IaC
+  level2:
+  - Layering Tests from Static Configuration Checks to Live Infrastructure Behavior
+  - Formatting, Syntax Parsing, and Schema Validation
+  - Static Analysis to Detect Insecure Configurations
+  - Testing Expressions, Modules, and Input/Output Contracts
+  - Inspecting Execution Plans to Catch Unintended Changes
+  - Provider Mocking and Limitations of Simulated Environments
+  - Running Integration Tests in Isolated Ephemeral Environments
+  - Testing Network Reachability, Permissions, and Readiness After Provisioning
+  - Testing Idempotence and Catching Subsequent Runs Producing Diffs
+  - Tearing Down Test Resources and Controlling Cloud Spend
+  - Selecting Meaningful Verification Evidence Beyond Zero Exit Codes
+- level1: Security and Secrets
+  level2:
+  - Identifying Secrets in Inputs, Outputs, State Files, and Logs
+  - Applying Least Privilege to IaC Execution Identities
+  - Separating Propose, Approve, and Apply Permissions in Critical Environments
+  - Using Short-Lived Credentials and Workload Identity Federation
+  - Fetching Secrets from Secret Managers Scoped to Actual Need
+  - Limitations of UI Value Masking for Sensitive Values
+  - Preventing Secrets from Entering Git, Plans, and CI/CD Artifacts
+  - Verifying Sources, Versions, and Execution Privileges of Providers and Modules
+  - Protecting Runners from Untrusted Configuration Proposals
+  - Rotating Credentials, Revoking Access, and Responding to Secret Leaks
+- level1: Policy Controls
+  level2:
+  - What Policy as Code Adds to Infrastructure as Code
+  - Rules for Regions, Tagging, Networking, and Encryption
+  - Evaluating Policies on Source Code, Execution Plans, and Live Resources
+  - Distinguishing Advisory Warnings from Blocking Enforcement Gates
+  - Preventing Public Exposure and Overly Permissive Access Rules
+  - Managing Exceptions with Approvers, Expiration Dates, and Rationale
+  - Tracking Compliance Evidence and Policy Change History
+  - Limits of Policy Checks on Architectural Design and Runtime Behavior
+- level1: CI/CD Integration
+  level2:
+  - IaC Verification Lifecycle Triggered by Pull Requests in Git
+  - Separating Preview/Plan Stages from Infrastructure-Mutating Apply Stages
+  - Manual vs. Automated Approvals Based on Risk Level
+  - Executing the Exact Approved Source, Parameters, and Plan
+  - Serializing Runs Targeting the Same Resource Scope or State
+  - Blocking Untrusted Proposals from Accessing Production Credentials
+  - Treating Saved Plan Artifacts as Sensitive Data
+  - Detecting Newer Commits and Invalidating Stale Verification Plans
+  - Separating Infrastructure Errors, Config Errors, and CI/CD Failures
+  - Running Post-Apply Verification and Handing Off Outcomes to Operators
+- level1: Failures and Recovery
+  level2:
+  - Classifying Configuration, Permission, Network, Quota, and API Errors
+  - Understanding Partial Success When One Resource Fails to Provision
+  - Inspecting Live Infrastructure Before Retrying or Editing Manually
+  - Retrying Only Safe Operations While Controlling Side Effects
+  - Handling Interrupted Runs and Verifying Safety Before Unlocking State
+  - Restoring State from Backups and Reconciling Against Live Resources
+  - Distinguishing Rolling Back Config, Rolling Forward, and Data Recovery
+  - Planning Fallbacks for Resource Replacement, Migration, and Deletion
+  - Why Rebuilding Infrastructure Does Not Replace Application Data Backups
+  - Practicing Recovery Drills Against RPO and RTO Targets
+  - Recording Root Causes and Updating Preventive Safeguards
+- level1: Cost and Observability
+  level2:
+  - Cost Estimation and Limits of Pre-Deployment Forecasts
+  - Resource Quotas, Service Limits, and Budget Guardrails
+  - Tagging Owner, Environment, and Purpose for Cost Allocation
+  - Temporary Cost Spikes During Replacement or Blue-Green Resource Overlap
+  - Tracking Execution Logs, Cloud API Audit Events, and Config Changes
+  - Monitoring Service Health After IaC Reports Apply Success
+  - Detecting Orphaned Resources and Expired Ephemeral Environments
+  - Correlating Code Commits with Infrastructure Changes During Investigations
+  - Evaluating Apply Duration, Failure Rates, and Manual Change Volume
+- level1: Brownfield Adoption
+  level2:
+  - Inventorying Existing Resources, Owners, and Managing Tools
+  - Distinguishing Adopting Existing Infrastructure from Greenfield Creation
+  - Importing Existing Resources into Tool State Management
+  - Why Importing Identity Does Not Automatically Generate Complete Config
+  - Writing Matching Configuration and Verifying Zero-Diff Before Edits
+  - Scoping Incremental Adoption by Risk and Dependencies
+  - Transferring Management Ownership Across Stacks or Tools
+  - Preserving Data and Resource Identities While Refactoring Configs
+  - Retiring Legacy Management Mechanisms After Verifying Handoff
+- level1: Coordination and Governance
+  level2:
+  - Assigning Clear Owners for Code, State, and Live Resources
+  - Aligning on Infrastructure Change Review Standards
+  - Assessing Blast Radius and Phasing Rollout Batches
+  - Governing Shared Resources Across Multiple Teams
+  - Emergency Change Workflows and Reconciling Back to IaC Source
+  - Scheduling Upgrades for Tools, Providers, and Shared Modules
+  - Maintaining Runbooks, Recovery Guides, and Handoff Docs
+  - Measuring IaC Maturity by Verifiability and Recovery Speed
+  - 'Spotting Anti-Patterns: Chronic Manual Edits, Monolithic State, and Fragile Scripts'
+- level1: Foundational Practice
+  level2:
+  - Diagramming Relationships Across Config, Tooling, State, and Target APIs
+  - Translating a Small Infrastructure Requirement into a Resource Model
+  - Comparing Declarative Descriptions Against Command Scripts for One Goal
+  - Practicing Validate, Plan, Apply, and Verify in an Isolated Environment
+  - Re-Running Identical Config to Observe Idempotent Convergence
+  - Extracting Inputs, Outputs, and a Reusable Module from Initial Config
+  - Simulating Two Environments with Separate State and Access Controls
+  - Introducing Controlled Drift and Choosing a Remediation Path
+  - Simulating Mid-Run Failure and Designing a Safe Recovery Plan
+  - Evaluating a Change That Forces Replacement of a Stateful Resource
+  - Designing Checkpoints and Approval Gates in an IaC CI/CD Pipeline
+  - Planning Non-Destructive Adoption of an Existing Resource
+  - Testing State Recovery and Full Cleanup of Test Resources

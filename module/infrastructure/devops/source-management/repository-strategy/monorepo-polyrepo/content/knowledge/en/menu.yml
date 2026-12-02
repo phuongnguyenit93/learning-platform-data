@@ -1,0 +1,301 @@
+menu:
+- level1: Repository Fundamentals
+  level2:
+  - 'Monorepo vs. Polyrepo: Concepts, Characteristics, and Scope'
+  - Distinguishing Repositories, Projects, Modules, Libraries, Services, and Deployable Units
+  - Distinguishing Repository Strategy from Monolith and Microservices Architecture
+  - Independence Between Repository Boundaries, Release Cadence, and Deployment Topology
+  - Change Flow from Code Edit to Build, Test, and Software Delivery
+  - Benefits and Trade-Offs Across Code Visibility, Team Autonomy, and Coordination
+  - Common Misconceptions About Code Reuse, Atomic Changes, and Scalability
+  - Signals That Your Current Repository Strategy No Longer Fits the Organization
+- level1: Selection Criteria
+  level2:
+  - Gathering Product Context, Team Size, Tech Stack, and System Lifecycle
+  - Measuring Co-Change Frequency Across Components and Owning Teams
+  - Balancing Team Autonomy Against Coordination Cost and Org-Wide Standardization
+  - Evaluating Security Needs, Partner Code Sharing, and Access Restrictions
+  - Analyzing Impact of Release Cadence, Dependencies, and Compatibility Needs
+  - Assessing Build Platform, CI/CD Capabilities, and Operational Capacity
+  - Building a Weighted Decision Matrix with Assumptions and Verifiable Evidence
+  - Recording Architecture Decisions, Review Triggers, and Reversal Costs
+- level1: Architectural Boundaries
+  level2:
+  - Identifying Business Domains and Bounded Contexts Before Splitting Repos
+  - Mapping Team Ownership Boundaries onto Modules, Services, and Libraries
+  - Distinguishing Source Coupling, Build Coupling, Release Coupling, and Runtime Coupling
+  - Using Co-Change History to Detect Misaligned Boundaries
+  - Defining Public APIs and Restricting Access to Internal Implementations
+  - Detecting Circular Dependencies and Distributed Monoliths Requiring Lockstep Releases
+  - Enforcing Boundaries with Import Rules, Architecture Checks, and Dependency Direction
+  - Adjusting Boundaries as Teams, Business Domains, and Products Evolve
+- level1: Code Ownership
+  level2:
+  - Establishing Ownership Maps for Directories, Modules, Repositories, and Libraries
+  - Clarifying Responsibilities Across Product, Platform, and Security Teams
+  - Designing CODEOWNERS, Review Routing, and Fallback Approvers for Absences
+  - Distinguishing Change Approval Rights from Repository Read and Write Access
+  - Identifying Accountable Owners When Changes Span Multiple Components
+  - Defining Support SLAs for Shared Components and Internal Dependencies
+  - Handling Unowned Code, Disbanded Teams, and Ownership Handoffs
+  - Measuring Review Wait Times, Ownership Bottlenecks, and Knowledge Concentration
+- level1: Monorepo Structure
+  level2:
+  - Organizing Directories by Business Domain, Applications, and Shared Libraries
+  - Designing Workspaces and Assigning Stable Identities to Each Project
+  - Separating Root-Level Configs from Per-Component Build and Test Configs
+  - Managing Application Code, Infrastructure, Docs, Generated Code, and Internal Tooling
+  - Setting Naming, Path, Dependency, and Module API Visibility Rules
+  - Constraining Shared Directories to Prevent Ad-Hoc Cross-Domain Coupling
+  - Placing Experimental Areas, Deprecated Projects, and Independent-Lifecycle Assets
+  - Example Java Monorepo Structure with Multiple Services, Libraries, and Deploy Configs
+- level1: Polyrepo Structure
+  level2:
+  - Choosing Repository Boundaries by Domain, Product, Service, or Library
+  - Standardizing Repo Naming Conventions and Catalogs of Owners, Docs, and Status
+  - 'Defining Standard Contents per Repo: Code, Build, Tests, and Release Configs'
+  - Designing Shared Library, Contract, and Template Repos Serving Multiple Teams
+  - Deciding Where to Store Infrastructure and Deploy Configs by Ops Ownership
+  - Organizing Local Workspaces When One Feature Spans Multiple Repositories
+  - Managing Repository Creation, Ownership Transfer, Archival, and Retirement
+  - Example Multi-Repo Java System with Internal Registry and Service Catalog
+- level1: Hybrid Models
+  level2:
+  - Domain-Scoped Monorepos Combined with Polyrepo Across Business Domains
+  - Separating Shared Platforms from Product Repos by Lifecycle and Ownership
+  - Combining Open-Source, Internal, and Partner Code Under Access Constraints
+  - Distinguishing Hybrid Repository Strategies from Git Submodules and Subtrees
+  - Evaluating Sync Overhead, Version Pinning, and Developer Workflow with Submodules
+  - Designing Interfaces and Release Mechanisms Across Repository Group Boundaries
+  - Controlling Code Duplication and Bidirectional Sync Between Related Repos
+  - Defining Criteria to Keep a Hybrid Model or Transition to Another Structure
+- level1: Dependency Graph
+  level2:
+  - Constructing Graphs of Source, Build, Tooling, Test, and Artifact Dependencies
+  - Distinguishing Direct, Transitive, and Reverse Dependencies for Impact Analysis
+  - Capturing Implicit Dependencies via Configs, Resources, Codegen, and Env Vars
+  - Distinguishing Build Dependency Graphs from Runtime Service Calls and Data Coupling
+  - Detecting Dependency Cycles and Enforcing Cross-Domain Dependency Rules
+  - Mapping Changed Files to Affected Projects and Target Components
+  - Updating the Dependency Graph When Adding, Renaming, Moving, or Deleting Components
+  - Validating Graph Completeness and Handling Uninferred Dynamic Dependencies
+- level1: Shared Libraries
+  level2:
+  - Choosing Reuse via Source, Package, Published Artifact, or Service API
+  - Distinguishing Shared Technical Libraries from Bounded Business Logic
+  - Managing Internal and External Dependencies with BOMs, Constraints, and Lockfiles
+  - Evaluating Single-Version Policies vs. Multiple Coexisting Dependency Versions
+  - Designing Internal Artifact Registries, Coordinates, and Version Retention Policies
+  - Establishing Library Ownership, Usage Docs, and Compatibility Guarantees
+  - Automating Dependency Update PRs and Tracking Adoption Across Repositories
+  - Eliminating Stale Libraries, Internal Forks, and Uncontrolled Copy-Paste Code
+- level1: Versioning and Changes
+  level2:
+  - Comparing Lockstep Versioning with Independent Per-Component Versioning
+  - Applying Semantic Versioning by Contract Boundaries and Consumer Type
+  - Determining Release Versions from Code Changes, Dependencies, and Artifacts
+  - Designing Tags, Changelogs, and Release Notes Across Multiple Components
+  - Distinguishing Atomic Monorepo Commits from Simultaneous Runtime Rollouts
+  - Coordinating Multi-Repo Changes via Sequenced Pull Requests and Release Order
+  - Maintaining Support Branches, Patches, and Tracing Deployed Versions
+  - Managing Deprecations, Upgrade Windows, and Breaking Compatibility Changes
+- level1: Selective Builds
+  level2:
+  - Determining Affected Build Targets from Diffs, Dependency Graphs, and Targets
+  - Choosing Comparison Baselines Using Merge Base, Target Branch, and Last Green Run
+  - Propagating Impact to Downstream Consumers and Transitively Dependent Tasks
+  - Handling Changes to Root Configs, Toolchains, Lockfiles, Plugins, and Codegen
+  - Computing Impact When Adding, Renaming, Moving, or Deleting Files and Projects
+  - Distinguishing Path-Based Pipeline Filtering from Complete Affected-Target Analysis
+  - Falling Back to Full Builds When Git History, Baselines, or Impact Are Missing
+  - Validating Selective Builds Against Full Builds to Catch Missed Targets
+- level1: Caching and Reproducibility
+  level2:
+  - Designing Builds with Explicitly Declared Inputs and Reproducible Outputs
+  - Constructing Cache Keys from Source, Dependencies, Toolchains, and Environment
+  - Distinguishing Dependency Caches, Task Caches, Artifacts, and Test Results
+  - Choosing Local vs. Remote Caches and Cross-Team Cache Sharing Policies
+  - Controlling Cache Write Permissions to Prevent Untrusted Cache Poisoning
+  - Invalidating Caches on Hidden Input Changes or Incorrect Output Detection
+  - Optimizing Parallelism, Task Splitting, and Resource Allocation from Build Graphs
+  - Measuring Cache Hit Rates, Data Transfer Overhead, and Cache Storage Costs
+- level1: Testing Strategy
+  level2:
+  - Allocating Unit, Integration, Contract, and End-to-End Tests by Risk
+  - Selecting Affected Tests Based on Changed Code, Dependencies, and Contracts
+  - Testing Downstream Consumers When Shared Libraries or Configs Change
+  - Designing Compatibility Matrices Across Service and Library Versions
+  - Managing Test Data, Ephemeral Environments, and Shared Testing Resources
+  - Sharding Tests for Parallel Execution and Handling Slow or Flaky Suites
+  - Combining Pre-Merge Checks with Scheduled Full and Post-Integration Suites
+  - Evaluating Selective Testing Reliability via Escaped Defects, Coverage, and Latency
+- level1: CI for Monorepos
+  level2:
+  - Designing Graph-Driven Pipelines for Change Detection, Planning, and Execution
+  - Separating Repo-Wide Checks from Project-Specific Builds and Tests
+  - Using Dynamic Pipelines, Shared Templates, and Component-Driven Scaling
+  - Handling Required Check Statuses When a Component Has No Changes
+  - Using Merge Queues to Validate Changes Against Projected Integration State
+  - Canceling Stale Runs, Limiting Concurrency, and Allocating Runners Across Teams
+  - Isolating Untrusted Pull Requests from Secrets, Writable Caches, and Publish Rights
+  - Isolating Shared Pipeline Failures and Preserving Fast Developer Feedback
+- level1: CI for Polyrepos
+  level2:
+  - Standardizing Pipelines via Templates, Reusable Workflows, and Config Versions
+  - Detecting Affected Consumers When a Producer or Library Releases a New Version
+  - Designing Cross-Repo Events with Authentication, Deduplication, and Traceability
+  - Orchestrating Producer Build, Artifact Publish, and Downstream Consumer Test Chains
+  - Testing Multi-Repo Changes Using Ephemeral Artifacts and Pinned Version Sets
+  - Managing Machine Identities, Scoped Tokens, and Cross-Repo Trigger Permissions
+  - Handling Retries, Timeouts, and Recovery When Cross-Repo Chains Partially Fail
+  - Detecting Pipeline Drift and Rolling Out Config Updates Across Many Repos
+- level1: Release and Deployment
+  level2:
+  - Defining Release and Deployment Units Independently of Code Storage Units
+  - Building Artifacts Once and Promoting the Same Artifact Across Environments
+  - Tracing Commits, Dependency Versions, CI Results, and Deployed Artifacts
+  - Coordinating Release Order When Multiple Components Have Runtime Dependencies
+  - Designing Release Manifests Recording the Version Set of a System
+  - Applying Feature Flags, Canaries, and Progressive Rollouts to Limit Blast Radius
+  - Designing Per-Component Rollbacks and Handling Compatibility Constraints
+  - Running Emergency Hotfixes, Release Approvals, and Post-Deployment Checks
+- level1: Contracts and Data
+  level2:
+  - Versioning APIs, Events, and Data Schemas Across Repository Boundaries
+  - Establishing a Source of Truth for Contracts and Producer/Consumer Update Duties
+  - Testing Backward and Forward Compatibility and Limits of Contract Tests
+  - Applying Expand-and-Contract to API, Event, and Database Schema Changes
+  - Managing Generated Client Code and Synchronizing Versions with Contracts
+  - Sequencing Data Migrations When Services Upgrade Asynchronously
+  - Testing Multi-Version Coexistence States During Transitional Rollouts
+  - Retiring Legacy Contracts Based on Usage Evidence and Consumer Agreements
+- level1: Access Control
+  level2:
+  - Mapping Read, Write, Review, Admin, and Release Permissions per User Group
+  - Distinguishing CODEOWNERS and Branch Protection from Code Read Controls
+  - Evaluating Directory-Level Permission Limits in Your Git Hosting Platform
+  - Designing Repo Boundaries When Code Requires Client, Partner, or Sensitivity Isolation
+  - Managing Service Accounts, Integration Apps, and Cross-Repo Access
+  - Protecting Branches, Tags, Deployment Environments, and Rule Bypass Privileges
+  - Provisioning, Revoking, and Auditing Access Across Personnel Lifecycle Events
+  - Auditing Code Access, Permission Changes, and Planned Boundary Exceptions
+- level1: Supply Chain Security
+  level2:
+  - Threat-Modeling Risks Across Source, Dependencies, Runners, Caches, and Registries
+  - Scanning Secrets, Vulnerabilities, and Licenses Scoped to Affected Components
+  - Keeping Secrets Out of Repositories and Redacting Sensitive Data in CI Logs
+  - Pinning Dependencies, Tools, and Workflows to Verifiable Immutable Digests
+  - Generating SBOMs, Build Provenance, and Signatures for Release Artifacts
+  - Enforcing Security Policies Before Package Publishing and System Deployment
+  - Assessing Blast Radius When a Shared Library, Account, or Pipeline Is Compromised
+  - Revoking Credentials, Quarantining Artifacts, and Coordinating Multi-Component Patches
+- level1: Team Collaboration
+  level2:
+  - Designing Workflows to Propose, Review, and Ship Cross-Owner Changes
+  - Splitting Large Changes into Independently Integrable and Verifiable Steps
+  - Managing Short-Lived Branches, Trunk-Based Development, and Multi-Team Merge Conflicts
+  - Setting Review Response SLAs, Support Channels, and Technical Dispute Resolution
+  - Coordinating API and Library Changes via RFCs, Upgrade Schedules, and Deprecations
+  - Enabling Cross-Team Contributions with Clear Guidelines and Approval Ownership
+  - Reducing Integration Queues, Coupled Release Schedules, and Recurring Sync Meetings
+  - Monitoring How Organizational Structure Shapes Team Autonomy and Delivery Speed
+- level1: Repository Governance
+  level2:
+  - Setting Minimum Standards for Structure, Metadata, Documentation, and Quality Checks
+  - Managing Architecture Rules and Repo Policies as Versioned Configuration
+  - Separating Mandatory Standards, Team Choices, and Time-Bound Exceptions
+  - Maintaining Repo Templates and Upgrading Existing Projects When Templates Evolve
+  - Standardizing Formatting, Linting, and Static Analysis by Language and Component
+  - Executing Fleet-Wide Changes via Codemods, Automated PRs, and Impact Checks
+  - Governing Project Lifecycles from Bootstrap to Ownership Transfer and Archival
+  - Auditing Standards Drift, Maintenance Debt, and Real-World Policy Effectiveness
+- level1: Developer Experience
+  level2:
+  - Designing Onboarding from Access Provisioning to Running the First Task
+  - Standardizing Toolchains, JDK Versions, and Reproducible Dev Environments
+  - Supporting IDE Module Imports and Code Search Across One or Many Repositories
+  - Running Local Builds, Tests, and Format Checks Matching CI
+  - Organizing Multi-Repo Local Workspaces and Linking Local Libraries During Dev
+  - Reducing Dependency Download, IDE Indexing, and Environment Startup Times
+  - Providing Component Discovery Docs, Usage Examples, and Support Channels
+  - Collecting Feedback on Repetitive Tasks, Wait Times, and Common Friction Points
+- level1: Scaling Git
+  level2:
+  - Measuring History Size, File Counts, Commit Rates, and Clone/Fetch/Checkout Costs
+  - Applying Sparse Checkout and Partial Clone Based on Code Access Needs
+  - Evaluating Shallow Clones Against Merge-Base and Selective-Build Correctness
+  - Managing Large Files, Binaries, and Git LFS Across Asset Lifecycles
+  - Keeping Generated Code, Build Outputs, and Dependencies Out of Git History
+  - Handling Large Directory Renames, Frequent Conflicts, and Fleet-Wide Edits
+  - Planning History Maintenance and Weighing Consequences Before Rewriting Commits
+  - Designing Backups, Recovery, and Continuity During Git Platform Outages
+- level1: Tooling and Platforms
+  level2:
+  - Defining Tool Selection Criteria by Build Graph, Languages, and Org Scale
+  - Designing Maven Multi-Module Builds, Reactors, and BOM Version Management
+  - Designing Gradle Multi-Project Builds, Composite Builds, and Convention Plugins
+  - Evaluating Bazel, Pants, Nx, and Turborepo Against Ecosystem and Real Needs
+  - Integrating Git Hosting with CI/CD, Artifact Registries, Catalogs, and Identity
+  - Evaluating Support for Affected-Only Builds, Remote Caching, and Distributed Execution
+  - Benchmarking Tools with Representative Projects, Realistic CI Load, and Fault Cases
+  - Comparing Operational Cost, Portability, and Vendor Lock-In Risks
+- level1: Metrics and Costs
+  level2:
+  - Establishing Baselines for Lead Time, Deployment Frequency, and Change Failure Rate
+  - Measuring CI Feedback Latency, Runner Queue Wait, and Recovery Time
+  - Tracking How Many Repos or Components Must Change to Deliver One Feature
+  - Measuring Dependency Upgrade Lag, Version Sprawl, and Configuration Drift
+  - Measuring Review Latency, Onboarding Time, and Cross-Team Coordination Friction
+  - Calculating Runner, Cache, Registry, Git Storage, and Platform Engineering Costs
+  - Analyzing Percentiles by Change Type and Team Instead of Relying on Averages
+  - Comparing Before and After with Clear Targets, Control Groups, and Qualitative Input
+- level1: Migration Planning
+  level2:
+  - Inventorying Repos, Owners, Dependencies, Pipelines, Access, and Live Systems
+  - Defining Migration Goals, Pilot Scope, and Measurable Success Criteria
+  - Mapping Target Directory/Repo Structure, Release Units, and Post-Migration Ownership
+  - Classifying Components by Coupling, Sensitivity, and Dependency Risk
+  - Choosing Incremental vs. Big-Bang Migration Based on Delivery Continuity
+  - Planning History Preservation, Artifact Coordinates, Tags, and Tooling Links
+  - Designing Coexistence Windows, Primary Write Sources, and Split-Brain Prevention
+  - Preparing Dry Runs, Stakeholder Comms, Halt Criteria, and Rollback Plans
+- level1: Consolidating into Monorepo
+  level2:
+  - Selecting Repo Groups to Merge by Business Domain and Co-Change Frequency
+  - Mapping Target Paths and Resolving Colliding Project Names, Tags, Configs, and Assets
+  - Choosing Git History Import Strategies and Recording Commit Hash Mappings
+  - Converting Internal Dependencies to Workspace Projects While Preserving Release Contracts
+  - Unifying Toolchains, Build Graphs, Test Suites, and Pipelines per Component Group
+  - Migrating Access Controls, CODEOWNERS, Branch Protection, and Release Rights
+  - Cutting Over Primary Write Sources, Updating Links, and Archiving Legacy Repos
+  - Verifying Builds, History, Artifact Traceability, and Deployability Post-Merge
+- level1: Splitting into Polyrepo
+  level2:
+  - Selecting Split Boundaries by Ownership, Autonomy, and Access Isolation Needs
+  - Breaking Circular Dependencies, Internal Imports, and Shared-Path Assumptions First
+  - Packaging Shared Libraries, Contracts, and Tools as Versioned Dependencies
+  - Extracting Relevant Git History and Scanning New Repos for Legacy Sensitive Data
+  - Bootstrapping Independent Builds, Tests, Permissions, and Pipelines per New Repo
+  - Setting Up Registries, Automated Dependency Updates, and Cross-Repo Compat Tests
+  - Transitioning Contribution Workflows, Primary Write Sources, Docs, and Ops Ownership
+  - Verifying Independent Releasability and Fixing Remaining References to the Monorepo
+- level1: Post-Migration Operations
+  level2:
+  - Monitoring Lead Time, Integration Failures, and CI Spend During Initial Stabilization
+  - Auditing Access Controls, Ownership Maps, and Integrations Missed During Cutover
+  - Investigating Selective Build, Cache, and Test Discrepancies After Restructuring
+  - Resolving Dependency Version Drift, Missing Artifacts, and Broken Doc Links
+  - Tuning Runner Pools, Cache Policies, and Concurrency Limits for New Workloads
+  - Drilling Repository Recovery, Pipeline Restoration, and Release Rollback in the New Model
+  - Decommissioning Transitional Bridges, Tokens, Code Mirrors, and Temporary Sync Flows
+  - Evaluating Migration Outcomes Against Goals and Updating Architecture Decisions
+- level1: Decision Practice
+  level2:
+  - Choosing a Repo Strategy for a Small Team Building Tightly Coupled Java Services
+  - Designing Repos for Autonomous Teams with Divergent Release Cadences and Tech Stacks
+  - Handling Requirements to Share Subset Code with Partners While Isolating Sensitive Code
+  - Designing Selective Builds for Library Edits, Root Config Changes, and Deleted Projects
+  - Planning an API Change Impacting Multiple Consumers in Monorepo vs. Polyrepo
+  - Drilling Recovery from Stale Cache Corruption, Shared CI Outages, and Cross-Repo Failures
+  - Building a Phased Migration Plan with Cost Estimates, Stop Criteria, and Rollback
+  - Completing a Decision Package with Weighted Matrix, Ownership Map, and Metrics Plan

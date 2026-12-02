@@ -1,0 +1,576 @@
+menu:
+- level1: Security Requirements Foundations
+  level2:
+  - What Is a Security Requirement
+  - Security Requirements vs. Security Controls
+  - Functional and Non-Functional Requirements
+  - Security in the SDLC
+  - Deriving Security Requirements from Business Risk
+  - Security as a Quality Attribute
+  - Users, Assets, and Trust Boundaries
+  - Confidentiality, Integrity, and Availability
+  - When Security Requirements Need Quantification
+  - Traceability from Risk to Testing
+- level1: Context and Scope
+  level2:
+  - Defining the System Boundary
+  - Defining Asset Boundaries
+  - Identifying Actors
+  - Identifying Privileged Actors
+  - Identifying External Dependencies
+  - Mapping Data Flows
+  - Identifying Trust Boundaries
+  - Defining Deployment Environments
+  - Identifying Processed Data
+  - Defining Component Responsibilities
+  - Out-of-Scope Items and Residual Risk
+- level1: Security Objectives
+  level2:
+  - Confidentiality
+  - Integrity
+  - Availability
+  - Authenticity
+  - Accountability
+  - Non-Repudiation
+  - Privacy
+  - Resilience
+  - Least Privilege
+  - Defense in Depth
+  - Fail Secure
+  - Secure by Default
+- level1: Asset Classification
+  level2:
+  - Data Assets
+  - Identity Assets
+  - Secret Assets
+  - Financial and Transaction Assets
+  - Configuration Assets
+  - Cryptographic Key Assets
+  - Log and Audit Assets
+  - Infrastructure Assets
+  - Software Assets
+  - Third-Party Assets
+  - Asset Owners and Custodians
+- level1: Data Classification
+  level2:
+  - Public Data
+  - Internal Data
+  - Confidential Data
+  - Personal Data
+  - Sensitive Data
+  - Financial Data
+  - Authentication Data
+  - Device Identifier Data
+  - Data Subject to Retention
+  - Data Subject to Deletion
+  - Data Classification and Security Controls
+- level1: Risk and Assurance Levels
+  level2:
+  - What Is Risk
+  - Threat, Vulnerability, and Impact
+  - Likelihood and Impact
+  - Risk Appetite
+  - Risk Owner
+  - Residual Risk
+  - Low, Medium, and High Assurance
+  - Selecting Control Strength by Risk
+  - Baseline vs. Enhanced Requirements
+  - Security Exceptions
+  - Accepting or Transferring Risk
+- level1: Threat Modeling
+  level2:
+  - What Is Threat Modeling
+  - Asset-Based Threat Modeling
+  - Data Flow Diagram
+  - Trust Boundaries in DFDs
+  - STRIDE
+  - Abuse Cases
+  - Misuse Cases
+  - Threat Actors
+  - Attack Paths
+  - Mitigation Requirements
+  - Threat Model Review
+  - Updating Threat Models on Design Changes
+- level1: Security Architecture
+  level2:
+  - Security Architecture Requirements
+  - Defense in Depth
+  - Separation of Duties
+  - Least Privilege Architecture
+  - Zero Trust Boundaries
+  - Tenant Isolation
+  - Service Isolation
+  - API Security Boundaries
+  - Secure Failure Modes
+  - Security Dependencies
+  - Architecture Decision Records
+  - Security Design Review
+- level1: Authentication Requirements
+  level2:
+  - Authentication Requirements
+  - Unique Identity
+  - Credential Policy
+  - Passwords and Passphrases
+  - Multi-Factor Authentication
+  - Step-Up Authentication
+  - Password Reset
+  - Account Recovery
+  - Login Failure Handling
+  - Credential Stuffing Defense
+  - Brute-Force Defense
+  - Authentication Event Logging
+  - External Identity Providers
+- level1: Authorization Requirements
+  level2:
+  - Authorization Requirements
+  - Authentication vs. Authorization
+  - Deny by Default
+  - Least Privilege
+  - RBAC
+  - ABAC
+  - ReBAC
+  - Resource Ownership
+  - Object-Level Authorization
+  - Function-Level Authorization
+  - Field-Level Authorization
+  - Authorization Decision Point
+  - Authorization Caching
+  - Server-Side Authorization Enforcement
+- level1: Identity Governance
+  level2:
+  - User Lifecycle
+  - Account Provisioning
+  - Account Deprovisioning
+  - Disabling Accounts
+  - Privileged Accounts
+  - Service Accounts
+  - Machine Identities
+  - Role Assignment
+  - Role Review
+  - Separation of Duties
+  - Identity Federation
+  - Directory Synchronization
+  - Identity Proofing
+- level1: Session Management
+  level2:
+  - Session Requirements
+  - Session Identifier Entropy
+  - Session Fixation
+  - Session Hijacking
+  - Session Timeout
+  - Idle Timeout
+  - Absolute Timeout
+  - Concurrent Session Policy
+  - Logout and Session Invalidation
+  - Secure Cookie Flag
+  - HttpOnly Cookie Flag
+  - SameSite Cookie Attribute
+  - Session Rotation After Login
+  - Session Storage Protection
+- level1: Tokens and Credentials
+  level2:
+  - Access Tokens
+  - Refresh Tokens
+  - Token Audience
+  - Token Issuer
+  - Token Expiration
+  - Token Rotation
+  - Token Revocation
+  - Token Replay
+  - Token Storage
+  - Bearer Token Leakage
+  - API Key Lifecycle
+  - No Credentials in Source Code
+  - No Credentials in Logs
+- level1: Input Validation
+  level2:
+  - Input Validation Requirements
+  - Allowlist Validation
+  - Denylists and Their Limits
+  - Type Validation
+  - Length Validation
+  - Range Validation
+  - Format Validation
+  - Canonicalization
+  - Encoding Validation
+  - Business Input Validation
+  - Filename Validation
+  - Header Validation
+  - Fail-Fast Input Rejection
+  - Validation at Trust Boundaries
+- level1: Injection Defense
+  level2:
+  - SQL Injection
+  - NoSQL Injection
+  - Command Injection
+  - LDAP Injection
+  - Expression Injection
+  - Template Injection
+  - Header Injection
+  - Path Traversal
+  - Parameterized Queries
+  - Safe APIs Instead of String Concatenation
+  - Input Encoding and Injection
+  - Testing with Malicious Payloads
+- level1: Output Encoding
+  level2:
+  - Output Encoding Requirements
+  - Contextual Encoding
+  - HTML Encoding
+  - JavaScript Encoding
+  - CSS Encoding
+  - URL Encoding
+  - JSON Encoding
+  - XML Encoding
+  - Stored XSS
+  - Reflected XSS
+  - DOM-Based XSS
+  - Safe Serialization
+  - Encoding at Output Boundaries
+- level1: API Security
+  level2:
+  - API Security Requirements
+  - API Authentication
+  - API Authorization
+  - Object-Level Authorization
+  - Function-Level Authorization
+  - Mass Assignment
+  - Excessive Data Exposure
+  - Request Size Limits
+  - Rate Limiting
+  - Pagination Limits
+  - Idempotency Keys
+  - API Versioning
+  - Error Response Contracts
+  - API Inventory
+- level1: HTTP Security
+  level2:
+  - Enforced HTTPS
+  - TLS Versions
+  - Certificate Validation
+  - HSTS
+  - Content-Security-Policy
+  - X-Content-Type-Options
+  - Referrer-Policy
+  - Permissions-Policy
+  - CORS Policy
+  - CSRF Protection
+  - Clickjacking Defense
+  - HTTP Method Policy
+  - Request Smuggling Defense
+  - Proxy Trust Boundaries
+- level1: Cryptography
+  level2:
+  - Cryptography Usage Requirements
+  - Selecting Approved Algorithms
+  - Encryption at Rest
+  - Encryption in Transit
+  - Authenticated Encryption
+  - Password Hashing
+  - Password Salting
+  - Key Derivation
+  - Digital Signatures
+  - Message Authentication Codes
+  - Cryptographically Secure Randomness
+  - Never Roll Your Own Crypto
+  - Avoiding Deprecated Algorithms
+- level1: Key Management
+  level2:
+  - Cryptographic Key Lifecycle
+  - Key Generation
+  - Key Storage
+  - Key Access Control
+  - Key Rotation
+  - Key Versioning
+  - Key Revocation
+  - Key Backup
+  - Key Recovery
+  - Key Destruction
+  - KMS and HSM
+  - Data Encryption Keys
+  - Key Encryption Keys
+  - Key Usage Auditing
+- level1: Data Protection
+  level2:
+  - Data Protection Requirements
+  - Data Minimization
+  - Purpose Limitation
+  - Data Masking
+  - Data Tokenization
+  - Data Pseudonymization
+  - Data Anonymization
+  - Sensitive Field Encryption
+  - Backup Protection
+  - Cache Protection
+  - Search Index Protection
+  - Copy and Export Controls
+  - Data Retention
+  - Secure Deletion
+- level1: Privacy Requirements
+  level2:
+  - Privacy by Design
+  - Consent Requirements
+  - Notice Requirements
+  - Data Subject Access
+  - Data Correction
+  - Data Deletion
+  - Data Portability
+  - Purpose Tracking
+  - Privacy Impact Assessment
+  - Cross-Border Data Transfers
+  - Third-Party Processors
+  - Privacy Audit Trail
+  - PII in Telemetry
+- level1: Error Handling
+  level2:
+  - Secure Error Handling
+  - No Stack Trace Exposure
+  - No Secrets in Error Responses
+  - No Database Details in Errors
+  - Consistent Error Codes
+  - Client-Facing Error Messages
+  - Operator Error Messages
+  - Fail Closed
+  - Controlled Fail Open
+  - Exception Classification
+  - Error Boundaries
+  - Authentication vs. Authorization Errors
+  - Validation vs. Business Errors
+- level1: Logging and Auditing
+  level2:
+  - Security Logging Requirements
+  - Authentication Success
+  - Authentication Failure
+  - Authorization Failure
+  - Input Validation Failures
+  - Session Anomalies
+  - Credential Changes
+  - Key Rotation
+  - Privilege Changes
+  - Administrative Actions
+  - Data Exports
+  - Security Configuration Changes
+  - Audit Record Integrity
+  - Audit Record Retention
+  - Avoiding Secrets and Excess PII in Logs
+- level1: Monitoring and Detection
+  level2:
+  - Security Monitoring Requirements
+  - Authentication Anomaly Alerts
+  - Authorization Failure Alerts
+  - Brute-Force Alerts
+  - Privilege Escalation Alerts
+  - Data Export Alerts
+  - Configuration Drift Alerts
+  - Malware Signal Alerts
+  - Cross-Event Correlation
+  - Detection Use Cases
+  - False Positive Handling
+  - Security Dashboards
+  - Time Synchronization
+  - Incident Evidence
+- level1: Availability and Resilience
+  level2:
+  - Availability Requirements
+  - Graceful Degradation
+  - Resource Limits
+  - Rate Limiting
+  - Concurrency Limits
+  - Timeouts
+  - Circuit Breakers
+  - Bulkheads
+  - Queue Protection
+  - Retry Budgets
+  - Load Shedding
+  - Denial-of-Service Defense
+  - Dependency Failures
+  - Backup and Restore
+  - Recovery Time Objective
+  - Recovery Point Objective
+- level1: Business Logic Security
+  level2:
+  - Business Logic Abuse
+  - Workflow State Transitions
+  - Server-Side State Validation
+  - Price and Quantity Validation
+  - Replay Protection
+  - Race Conditions
+  - TOCTOU
+  - Transaction Integrity
+  - Double-Spending Defense
+  - Limit Bypass
+  - Approval Workflows
+  - Four-Eyes Principle
+  - Idempotent Business Operations
+- level1: File and Resource Security
+  level2:
+  - File Upload Requirements
+  - File Type Validation
+  - File Size Limits
+  - Content Inspection
+  - Filename Normalization
+  - Storage Outside Web Root
+  - Virus Scanning
+  - Safe Archive Extraction
+  - Path Traversal Defense
+  - Resource Ownership
+  - Download Authorization
+  - Temporary File Cleanup
+  - Static Resource Policy
+- level1: Communication Security
+  level2:
+  - Service-to-Service Authentication
+  - Mutual TLS
+  - Certificate Rotation
+  - Secure Message Transport
+  - Message Integrity
+  - Message Confidentiality
+  - Message Replay Protection
+  - Webhook Signatures
+  - Webhook Timestamps
+  - Outbound Request Allowlists
+  - SSRF Defense
+  - DNS Rebinding Defense
+  - Third-Party Integration Security
+- level1: Configuration Security
+  level2:
+  - Secure Default Configurations
+  - Configuration Validation
+  - Environment-Specific Secrets
+  - No Secrets in Repositories
+  - Secure Feature Flags
+  - Production Debug Mode
+  - Actuator Endpoint Exposure
+  - CORS Configuration
+  - TLS Configuration
+  - Dependency Configuration
+  - Configuration Drift
+  - Configuration Change Approval
+  - Startup Security Checks
+- level1: Dependencies and Supply Chain
+  level2:
+  - Dependency Inventory
+  - Software Bill of Materials
+  - Dependency Vulnerabilities
+  - Version Pinning
+  - Transitive Dependencies
+  - Package Integrity
+  - Artifact Signatures
+  - Build Provenance
+  - CI Pipeline Protection
+  - Plugin Security
+  - Container Image Security
+  - Base Image Updates
+  - Malicious Package Defense
+  - License and Security Review
+- level1: Secure Development
+  level2:
+  - Secure Coding Standards
+  - Secure Design Review
+  - Security Peer Review
+  - Static Analysis
+  - Dependency Scanning
+  - Secret Scanning
+  - Dynamic Application Testing
+  - Interactive Application Testing
+  - Fuzz Testing
+  - Penetration Testing
+  - Security Regression Testing
+  - Security Acceptance Criteria
+  - Defect Severity and SLAs
+  - Security Champions
+- level1: Verification Frameworks
+  level2:
+  - OWASP ASVS
+  - Goals of ASVS
+  - Selecting a Verification Level
+  - ASVS as a Security Baseline
+  - Architecture and Design Requirements
+  - Authentication Requirements
+  - Session Management Requirements
+  - Access Control Requirements
+  - Validation and Encoding Requirements
+  - Cryptography Requirements
+  - Error Handling and Logging Requirements
+  - Data Protection Requirements
+  - Communication Security Requirements
+  - Configuration Requirements
+  - Mapping Requirements to Tests
+- level1: Risk Management and Compliance
+  level2:
+  - NIST Risk Management Framework
+  - Prepare
+  - Categorize
+  - Select
+  - Implement
+  - Assess
+  - Authorize
+  - Monitor
+  - Control Baselines
+  - Control Tailoring
+  - Evidence Collection
+  - Compliance Requirements
+  - Exceptions and Compensating Controls
+  - Compliance Does Not Replace Threat Modeling
+- level1: Requirements Lifecycle
+  level2:
+  - Gathering Security Requirements
+  - Stakeholder Interviews
+  - Abuse Case Workshops
+  - Prioritizing Requirements
+  - Writing Verifiable Requirements
+  - Acceptance Criteria
+  - Traceability Matrix
+  - Requirements Review
+  - Requirements Sign-Off
+  - Tracking Changes
+  - Retiring Requirements
+  - Evaluating Residual Risk
+- level1: Requirements Testing
+  level2:
+  - Test Cases from Security Requirements
+  - Positive Security Tests
+  - Negative Security Tests
+  - Boundary Tests
+  - Abuse Case Tests
+  - Authentication Tests
+  - Authorization Tests
+  - Input Validation Tests
+  - Session Tests
+  - Cryptography Tests
+  - Logging Tests
+  - Resilience Tests
+  - Privacy Tests
+  - Regression Tests
+  - Verification Evidence
+- level1: Operations and Incidents
+  level2:
+  - Incident Response Requirements
+  - Incident Detection
+  - Incident Classification
+  - Containment
+  - Eradication
+  - Recovery
+  - Forensics Evidence
+  - Notification Requirements
+  - Vulnerability Disclosure
+  - Security Patch SLAs
+  - Post-Incident Review
+  - Updating Threat Models After Incidents
+  - Updating Requirements After Incidents
+- level1: Hands-On Practice
+  level2:
+  - Write a Security Baseline for a REST API
+  - Write Authentication Requirements
+  - Write Authorization Requirements
+  - Create a Data Flow Diagram
+  - Build a STRIDE Threat Model
+  - Map ASVS into the Backlog
+  - Design a Session Policy
+  - Design an Input Validation Policy
+  - Design an Audit Logging Policy
+  - Design a Key Lifecycle
+  - Design Backup and Recovery Requirements
+  - Write Security Acceptance Criteria
+  - Conduct a Security Requirements Review
+  - Production Security Readiness Checklist

@@ -1,0 +1,397 @@
+menu:
+- level1: Reliability Foundations
+  level2:
+  - What software reliability means under defined conditions and time windows
+  - Relationship among latent defects, runtime failures, and user impact
+  - Distinguishing reliability, availability, resilience, and recoverability
+  - Component reliability vs. end-to-end business workflow reliability
+  - Functional correctness vs. behavior under failure conditions
+  - Distinguishing reliability testing from load, security, and chaos testing
+  - What a failure-free test run can and cannot prove
+  - Roadmap from service objectives to fault-tolerance and recovery evidence
+- level1: Requirements and Risk
+  level2:
+  - Translating business needs into testable reliability requirements
+  - Identifying critical user journeys and core capabilities
+  - Operating conditions, observation windows, and target load levels
+  - Classifying impact of outages, slowdowns, and data corruption
+  - Defining acceptable degradation thresholds
+  - Acceptable recovery time limits and data-loss bounds
+  - Prioritizing test scenarios by likelihood and blast radius
+  - Documenting assumptions, test scope, and residual risks
+- level1: Reliability Metrics
+  level2:
+  - SLIs, SLOs, and service commitment boundaries
+  - Measuring success per request, background job, or user journey
+  - Time-based availability vs. request-based availability
+  - Error rates, failure frequency, and downtime duration
+  - MTTF, MTBF, and conditions for interpreting each metric
+  - Time to detect, respond, recover, and MTTR conventions
+  - RTO, RPO, and actual measurements observed during drills
+  - Error budgets and how incidents consume service targets
+  - Tail latency, bad data, and failures masked by aggregate success rates
+  - Defining measurement windows, denominators, and exclusions
+- level1: Failure Models
+  level2:
+  - Fault, error, and failure in the incident propagation chain
+  - Transient, persistent, intermittent, and periodic faults
+  - Total outages, partial failures, and degraded slow components
+  - Fail-stop, fail-slow, and invalid-payload failure modes
+  - Independent failures, correlated failures, and common-cause faults
+  - Faults across processes, hosts, dependencies, networks, and data
+  - Detected failures vs. silent failures
+  - Specifying fault site, duration, intensity, and trigger conditions
+  - Modeling single faults before testing combined failure modes
+- level1: Architecture and Dependencies
+  level2:
+  - Mapping components, call paths, and data flows
+  - Hard dependencies vs. gracefully degradable dependencies
+  - Single points of failure and shared resources
+  - Failure domains across processes, hosts, zones, and regions
+  - Serial, parallel, and redundant relationships in request flows
+  - Effects of caches, queues, and persisted state
+  - Cascading failure propagation across dependency chains
+  - Challenging independence assumptions across replicated instances
+  - Selecting test boundaries from component to full system
+- level1: Experiment Design
+  level2:
+  - Formulating hypotheses before, during, and after a fault
+  - Defining steady state using observable indicators
+  - Designing fault-free control runs
+  - Selecting representative workloads, datasets, and environments
+  - Varying one factor at a time before testing compound faults
+  - Defining pass, fail, and inconclusive evidence criteria
+  - Defining impact measurement start and recovery completion markers
+  - Choosing repetition counts and recording run-to-run variance
+  - Defining abort triggers, fault cleanup, and environment reset
+  - Archiving plans, configs, and unique IDs for every test run
+- level1: Test Environments and Data
+  level2:
+  - Choosing local, integration, staging, or authorized game-day environments
+  - Maintaining fidelity in versions, config, and tested topology
+  - Provisioning dependencies via containers or ephemeral infrastructure
+  - Seeding stateful test data with explicit business invariants
+  - Isolating resources and data across concurrent or sequential runs
+  - Documenting fidelity gaps between scaled-down and target environments
+  - Verifying readiness, capacity, and observability before starting
+  - Snapshotting baseline state for post-fault comparison
+  - Tearing down environments on completion, failure, or cancellation
+- level1: Observability and Evidence
+  level2:
+  - Correlating metrics, logs, and traces by test run ID
+  - Measuring outcomes at user-facing observation points
+  - Tracking error rates, latency, queue depth, and resource utilization
+  - Timestamping fault injection, detection, mitigation, and recovery
+  - Verifying alerts accurately reflect the active failure
+  - Spotting requests dropped from telemetry due to client timeouts
+  - Monitoring component and system-wide signals for ripple effects
+  - Capturing thread dumps, heap dumps, or infrastructure logs when needed
+  - Minimizing observer effect of telemetry tools on results
+  - Preserving evidence even if the injector or load generator crashes
+- level1: Workloads and Baselines
+  level2:
+  - Modeling operation mix and payloads after real usage
+  - Distinguishing normal, peak, and near-capacity load levels
+  - Measuring a fault-free baseline before injection
+  - Open-loop vs. closed-loop load models and coordinated omission
+  - Verifying the load generator does not become the bottleneck
+  - Tracking goodput rather than raw response throughput
+  - Sustaining workload across fault injection and recovery phases
+  - Reconciling sent, completed, failed, and in-flight requests
+  - Recording load conditions alongside fault-tolerance conclusions
+- level1: Soak and Endurance Testing
+  level2:
+  - Soak and endurance testing for long-term stability
+  - Sizing duration from resource cycles and target failure modes
+  - Detecting memory leaks, connection leaks, and unclosed resources
+  - Tracking growth in queues, caches, logs, and temp files
+  - Monitoring GC cycles, scheduled jobs, and state drift
+  - Detecting gradual latency creep or error-rate drift over time
+  - Comparing freshly booted processes against long-running ones
+  - Separating long-term degradation trends from short-term noise
+  - Verifying return to baseline after load subsides
+- level1: Controlled Fault Injection
+  level2:
+  - Fault injection and tying actions to experiment hypotheses
+  - 'Choosing injection layer: call, process, container, or network'
+  - Bounding blast radius and authorized target resources
+  - Deterministic vs. probabilistic faults and preserving reproducibility
+  - Triggering faults at precise points in a business workflow
+  - Capping fault duration, intensity, and target count
+  - Separating intended faults from test-harness failures
+  - Emergency stop switches and automatic fault rollback
+  - Verifying a clean environment after experiment teardown
+- level1: Processes and Restarts
+  level2:
+  - Graceful termination vs. abrupt kill and cleanup differences
+  - Crashing before, during, or after state persistence
+  - Restarting processes with active requests or background jobs
+  - Startup duration, readiness probes, and traffic admission timing
+  - Recovering incomplete work after process restart
+  - Preventing duplicate execution when prior outcome is unknown
+  - Crash loops and thundering herds during simultaneous restarts
+  - Verifying recovered processes serve valid traffic properly
+  - Auditing leaked locks, temp files, and orphaned state after crashes
+- level1: Network and Connectivity
+  level2:
+  - Latency, jitter, packet loss, and bandwidth throttling
+  - Connection resets, refused connections, and blackholed sockets
+  - Asymmetric (one-way) and symmetric network partitions
+  - DNS failures, stale records, and service endpoint shifts
+  - TLS handshake failures and expired or untrusted certificates
+  - Stale or broken connections retained in connection pools
+  - Testing flapping networks followed by stabilization
+  - Comparing client timeouts against server-side execution state
+  - Ensuring zero data loss or duplicate mutations on retries
+- level1: Dependency Failures
+  level2:
+  - Unavailable, slow, or partially failing dependencies
+  - 200 OK responses with missing or malformed payloads
+  - Rate limits, quotas, and behavior under throttling rejections
+  - Multi-hop call chains and cascading failures
+  - Setting per-dependency wait budgets and timeouts
+  - Dependencies recovering while the app fails to reconnect
+  - Version or configuration drift in downstream services
+  - Verifying fallback responses still honor business invariants
+  - Real dependency faults vs. inaccurate mock fault simulations
+- level1: Resources and Overload
+  level2:
+  - CPU saturation and its impact on response latency
+  - Memory exhaustion, swap thrashing, and container OOM limits
+  - Full disks, read-only filesystems, and I/O errors
+  - Exhausting file descriptors, sockets, or ephemeral ports
+  - Exhausting thread pools, connection pools, and bounded queues
+  - Partial system degradation under resource constraints
+  - Verifying controlled load rejection above capacity
+  - Shedding excess load and measuring recovery to steady state
+  - Ensuring overload never causes silent data corruption
+- level1: JVM and Java Application Resilience
+  level2:
+  - Heap leaks, native memory growth, and RSS over time
+  - Long GC pauses and their impact on timeouts and heartbeats
+  - OutOfMemoryError and post-OOM JVM process behavior
+  - Thread leaks, deadlocks, and hung background tasks
+  - Unbounded executor queue growth
+  - Unclosed connections, streams, and native handles
+  - Warmup and JIT compilation during startup or recovery
+  - Using JFR, GC logs, and thread dumps for reliability diagnostics
+  - Correlating JVM health metrics with user-facing outcomes
+- level1: Timeouts and Retries
+  level2:
+  - Designing per-operation and end-to-end chain timeouts
+  - Connect timeout vs. read timeout vs. pool acquisition timeout
+  - Deadline propagation and remaining time budgets
+  - Retrying selectively by error class rather than all failures
+  - Exponential backoff, jitter, and max retry caps
+  - Retry storms when many clients fail simultaneously
+  - Ensuring idempotency before retrying side-effecting operations
+  - Orphaned server work continuing after caller cancellation
+  - Asserting attempt counts, total elapsed time, and final state
+  - Measuring recovery behavior once the dependency returns
+- level1: Isolation and Circuit Breaking
+  level2:
+  - 'Circuit breakers: closed, open, and half-open states'
+  - Failure thresholds, sliding windows, and trip conditions
+  - Testing half-open probes and circuit recovery
+  - Bulkheads for isolating resources across workload classes
+  - Rate limiting and concurrency caps
+  - Interactions among retries, timeouts, circuit breakers, and fallbacks
+  - Behavior when instances hold divergent circuit breaker states
+  - Avoiding misconfigurations where safeguards prolong outages
+  - Verifying fault isolation keeps critical services healthy
+- level1: Queues and Event Processing
+  level2:
+  - Broker outages, dropped connections, and client reconnection
+  - Producer acknowledgments and durability guarantees
+  - Consumer crashes before or after persisting side effects
+  - Duplicate, delayed, and out-of-order messages
+  - Consumer lag, backlog accumulation, and drain rate on recovery
+  - Retry queues, dead-letter queues, and poison-pill messages
+  - Backpressure and bounds when internal buffers fill
+  - Replaying events without creating duplicate side effects
+  - Consumer group rebalances and processing pauses
+  - Reconciling ingested messages against completed business actions
+- level1: Databases and Data Integrity
+  level2:
+  - Connection loss, database restarts, and in-flight transactions
+  - Pre-commit, post-commit, and ambiguous commit failures
+  - Rollbacks, lingering locks, and resuming new transactions
+  - Replica lag, stale reads, and consistency guarantees
+  - Verifying committed data loss stays within RPO targets
+  - Reconciling row counts, checksums, and business invariants
+  - Detecting partial records, duplicates, and broken foreign keys
+  - Connection pool recovery after database restart
+  - Testing disk-full and storage errors during writes
+  - Preserving pre-fault and post-fault database state evidence
+- level1: Caches and Ephemeral State
+  level2:
+  - Cache disconnection, eviction, flush, or restart
+  - Cold caches and sudden load surges on backing stores
+  - Cache stampedes when concurrent requests recompute keys
+  - Stale entries, TTLs, and when stale reads are acceptable
+  - Falling back to source stores when the cache is down
+  - Mid-flight loss of sessions or ephemeral state
+  - Cache-vs.-database update ordering under failures
+  - Recovering caches without retaining corrupted entries
+  - Ensuring cache loss never violates business invariants
+- level1: Distributed Consistency
+  level2:
+  - Partial failures across multi-service operations
+  - Transactional outbox and event publication timing
+  - Consumer deduplication under at-least-once delivery
+  - Sagas, compensating actions, and compensation failures
+  - Uncertain outcomes after timeouts or lost responses
+  - Split-brain, stale leaders, and fencing obsolete writers
+  - Quorum and replication semantics under node loss
+  - Recovering from network partitions and resolving conflicts
+  - Verifying eventual invariants and convergence time
+- level1: Failover and Failback
+  level2:
+  - Failover vs. failback and the role of each transition
+  - Validating active-passive and active-active topologies
+  - Failure detection timing and traffic cutover
+  - Leader election, health checks, and split-brain prevention
+  - Handling in-flight requests during failover
+  - State replication and replica lag during cutover
+  - Standby capacity when absorbing full production traffic
+  - Preventing flapping and unstable back-and-forth switches
+  - Measuring actual outage, errors, data loss, and recovery time
+  - Failing back safely without triggering a second incident
+- level1: Backup and Restore
+  level2:
+  - Inventorying data, configs, and keys needed for recovery
+  - Verifying backups are readable and actually restorable
+  - Full vs. incremental backups and dependency chains
+  - Testing point-in-time recovery (PITR) capabilities
+  - Cross-component consistency of restored backups
+  - Reconciling restored state against last confirmed records
+  - Measuring restore duration and observed data-loss window
+  - Verifying live app functionality post-restore beyond job exit codes
+  - Handling corrupted, missing, or inaccessible backups
+  - Recording tool versions and conditions to reproduce restores
+- level1: Disaster Recovery
+  level2:
+  - Component recovery vs. full-service disaster recovery
+  - Simulating host, availability-zone, or regional loss
+  - Restoring infra, config, and data in dependency order
+  - Verifying access to backups, secrets, DNS, and identity services
+  - Sequencing service startup during recovery
+  - Measuring RTO and RPO across complete business journeys
+  - Reconciling data and resolving ambiguous state gaps
+  - Validating DR runbooks through repeatable drills
+  - Drilling failback and exiting emergency operating mode
+- level1: Graceful Degradation
+  level2:
+  - Degraded service vs. total outage
+  - Prioritizing core features when dependencies fail
+  - Fallbacks, stale reads, and business-aware feature limits
+  - Load shedding when capacity is exceeded
+  - Backpressure and explicit signals returned to callers
+  - Read-only mode and deferring side-effecting writes
+  - Communicating degraded status without false-positive success
+  - Gradual traffic ramp-up to prevent post-recovery spikes
+  - Verifying degraded mode exits cleanly once healthy
+- level1: Deployment and Maintenance
+  level2:
+  - Rolling, blue-green, and canary deployment reliability
+  - Graceful shutdown and completing in-flight requests
+  - Readiness, liveness, and load-balancer traffic routing
+  - Draining connections, queues, and background workers
+  - Mixed-version coexistence during rollout transitions
+  - Backward compatibility of schemas, configs, and message formats
+  - Rolling back applications after schema or data mutations
+  - Simultaneous instance startups and dependency pressure
+  - Verifying maintenance tasks cause zero lost or duplicate work
+  - Comparing SLO metrics before, during, and after rollout
+- level1: Time and Configuration Resilience
+  level2:
+  - Clock skew across nodes and timestamp-sensitive logic
+  - Clock jumps, timezone shifts, and expiration checks
+  - Wall-clock time vs. monotonic elapsed time
+  - Token, certificate, and credential expiration during runtime
+  - Dynamic config reloads, missing keys, and invalid settings
+  - Feature flag flips mid-flight during active workflows
+  - Leases, heartbeats, and liveness determination
+  - Temporary outages of config servers or identity providers
+  - Verifying recovery after clock or config correction
+- level1: Concurrency and Contention
+  level2:
+  - Increasing resource contention while keeping workloads realistic
+  - Race conditions, lost updates, and invariant violations
+  - Unreleased locks after process crashes
+  - Deadlock, livelock, and thread or task starvation
+  - Leases or distributed locks expiring before work finishes
+  - Concurrent cancellations and retries on the same operation
+  - Bounding queues to prevent unbounded backlog growth
+  - Controlling execution interleavings to reproduce concurrency bugs
+  - Verifying correctness and liveness recovery after contention
+- level1: Java Reliability Testing Tooling
+  level2:
+  - Using JUnit to express hypotheses and pass assertions
+  - Testcontainers for ephemeral dependencies and lifecycle control
+  - Toxiproxy or equivalent proxies for network fault injection
+  - WireMock for simulating slow, failing, and malformed HTTP responses
+  - Load generators sustaining traffic during fault injection
+  - Awaitility and bounded polling for recovery assertions
+  - Testing Resilience4j policies when configured in Java apps
+  - Exercising Spring Boot health, readiness, and shutdown in tests
+  - Fault fixtures with guaranteed cleanup on test failures
+  - Recording tool versions and configs for reproducibility
+- level1: Automation and CI
+  level2:
+  - Separating fast component fault tests from full-system drills
+  - Triggering suites per PR, on schedule, or on demand
+  - Provisioning isolated ephemeral environments and data per run
+  - Versioning topologies, workloads, and fault scenarios
+  - Orchestrating baseline, injection, observation, and recovery stages
+  - Global run timeouts and cleanup hooks on job cancellation
+  - Archiving logs, metrics, and final state as CI artifacts
+  - Limiting concurrency so experiments do not interfere
+  - Triaging product bugs vs. environment or injector failures
+  - Promoting validated scenarios into the reliability regression suite
+- level1: Statistics and Inference
+  level2:
+  - 'Choosing observation units: requests, incidents, or uptime'
+  - Time-to-failure distributions and the reliability function R(t)
+  - Failure rates varying with load, process age, or conditions
+  - Assumptions to verify before applying probabilistic models
+  - Confidence intervals for failure rates and recovery times
+  - Censored data when observations end before a failure occurs
+  - Statistical limits when zero failures are observed
+  - Sample dependence and common-cause failure clustering
+  - Comparing repeated runs against baselines under matched conditions
+  - Distinguishing statistically significant gains from random noise
+- level1: Reporting and Evaluation
+  level2:
+  - Summarizing hypotheses, environment, workload, and injected faults
+  - Timeline from pre-fault baseline through post-recovery
+  - User impact, data integrity, and resource metrics per phase
+  - Evaluating results against reliability SLOs, RTO, and RPO
+  - Full recovery vs. lingering backlogs or reconciliation work
+  - Explaining failed or inconclusive experiments clearly
+  - Stating environment limitations and conclusion applicability
+  - Linking metrics, logs, configs, and software versions
+  - Prioritizing remediation actions by impact and risk
+- level1: Maintenance and Continuous Improvement
+  level2:
+  - Converting production incidents into regression hypotheses and scenarios
+  - Analyzing root causes and failure amplification factors
+  - Updating dependency maps as system architecture evolves
+  - Adapting scenarios when workloads or SLO targets shift
+  - Verifying fixes under the exact reproduction conditions
+  - Identifying flaky reliability tests from timing, env, or tooling
+  - Tracking owners and deadlines for reliability gaps
+  - Pruning redundant scenarios while keeping regression coverage
+  - Tracking reliability trends across software releases
+- level1: Integrated Practice
+  level2:
+  - Measuring the impact of a slow dependency on a Java API
+  - Verifying retries with backoff without duplicate transactions
+  - Injecting network faults and verifying circuit breaker open/close
+  - Crashing a consumer between data persistence and message ack
+  - Testing database restarts and connection pool recovery
+  - Running a soak test to catch unbounded resource growth
+  - Drilling failover under active workload and reconciling data
+  - Restoring backups and verifying journeys against RTO and RPO
+  - Testing graceful shutdown while active work is in flight
+  - Delivering a test suite with hypotheses, evidence, and repro steps

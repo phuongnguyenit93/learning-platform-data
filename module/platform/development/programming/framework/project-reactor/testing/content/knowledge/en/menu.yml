@@ -1,0 +1,293 @@
+menu:
+- level1: Overview
+  level2:
+  - What Project Reactor Testing Is and Why Reactive Streams Need Dedicated Testing
+  - Relationship Among reactor-core, reactor-test, and Reactive Streams Specs
+  - Roles of Publisher, Subscriber, Subscription, and Signals in a Test
+  - Distinguishing Assembly Time, Subscription Time, and Execution Time
+  - 'Three Core Tools: StepVerifier, TestPublisher, and PublisherProbe'
+  - 'Verification Dimensions: Data, Completion, Errors, Demand, Time, and Cancellation'
+  - Distinguishing Unit Tests, Integration Tests, and Protocol Compliance Tests
+  - Prerequisites and Learning Path from Simple to Advanced Scenarios
+- level1: Setup
+  level2:
+  - Declaring reactor-test in Test Scope for Gradle and Maven
+  - Aligning reactor-core and reactor-test Versions via Reactor BOM or Spring Boot
+  - Integrating JUnit Jupiter, AssertJ, and Mocking Libraries When Needed
+  - Organizing Test Code and Fixtures for Methods Returning Mono or Flux
+  - Preparing just, empty, error, never, and defer Sources
+  - Writing and Running Your First Mono Test with StepVerifier
+  - Writing and Running Your First Flux Test with StepVerifier
+  - Setting Timeouts and Resource Cleanup for Test Suites
+- level1: StepVerifier Basics
+  level2:
+  - 'Scenario Model: Declaring the Source, Describing Signals, and Triggering Verification'
+  - StepVerifier.create and When the Publisher Is Subscribed
+  - Roles of FirstStep, Step, and LastStep in the Fluent Chain
+  - Verifying Subscription with expectSubscription and expectSubscriptionMatches
+  - Verifying Values and Emission Order with expectNext
+  - Verifying Normal Completion with expectComplete and verifyComplete
+  - Testing Empty Streams vs. Never-Completing Streams
+  - Reading AssertionError for Missing, Extra, or Out-of-Order Signals
+  - Forgetting verify and Detecting Unexecuted Reactive Tests
+- level1: Verifying Data
+  level2:
+  - Asserting a Value Sequence with expectNextSequence
+  - Asserting Element Counts with expectNextCount and Its Limits
+  - Checking Element Predicates with expectNextMatches
+  - Asserting Complex Objects with assertNext and AssertJ
+  - Consuming Elements with Custom Assertions via consumeNextWith
+  - Testing Lists, Maps, Collections, and Nested Payloads Emitted in One Signal
+  - Recording Elements with recordWith and Asserting via consumeRecordedWith
+  - Matching Recorded Element Collections with expectRecordedMatches
+  - Conditional Consumption with thenConsumeWhile and Handling the Next Signal
+  - Choosing Assertions for Ordered Data vs. Unordered Data
+- level1: Errors and Completion
+  level2:
+  - Asserting Error Signals with expectError and verifyError
+  - Checking Exception Types and Error Messages
+  - Checking Error Conditions with expectErrorMatches
+  - Checking Root Causes and Exception Properties with expectErrorSatisfies
+  - Consuming Errors with consumeErrorWith for Custom Assertions
+  - Testing Streams That Emit Partial Data Before Failing
+  - Distinguishing Assembly-Time Exceptions from onError Signals
+  - Distinguishing onError Signals from Assertion Failures Raised by Checks
+  - Testing Mono<Void> and Completion-Only Signals
+  - Choosing Exact Terminal Expectations to Avoid Infinite Waits
+- level1: Scenario Control
+  level2:
+  - StepVerifierOptions and Per-Scenario Settings
+  - Naming Scenarios with scenarioName and Describing Steps with as
+  - Running Side Actions at Exact Moments with then
+  - Inspecting the Subscription with consumeSubscriptionWith
+  - Cancelling Streams with thenCancel and Verifying Pre-Cancel Signals
+  - Starting Non-Blocking Verification with verifyLater and Completing with verify
+  - Bounding Single Verification Runs with verify(Duration)
+  - Setting and Restoring Defaults with setDefaultTimeout and resetDefaultTimeout
+  - Test Verifier Timeouts vs. Application timeout Operators
+  - Limits of the as Label When Custom Assertions Throw AssertionError Directly
+- level1: Backpressure
+  level2:
+  - Demand request(n) and Why Right Values Alone Do Not Prove Stream Behavior
+  - Setting Initial Demand via create(Publisher, initialRequest)
+  - Setting initialRequest in StepVerifierOptions
+  - Starting with Zero Demand and Requesting Batches via thenRequest
+  - Verifying a Stream Emits Only Within Requested Demand
+  - Distinguishing Verifier Demand from Upstream Operator Demand
+  - Testing Effects of prefetch, buffer, and limitRate on Demand
+  - Detecting Under-Requesting Scenarios with checkUnderRequesting
+  - Testing buffer, drop, latest, and error Overflow Policies
+  - Verifying Cancellation While Unfulfilled Demand or Buffered Items Remain
+- level1: Real Time
+  level2:
+  - Testing Time-Delayed Behavior and Choosing Between Real Time and Virtual Time
+  - Pausing in Scenarios with thenAwait
+  - Asserting Zero Signals During a Window with expectNoEvent
+  - Why Subscription Signals Must Be Handled Before expectNoEvent
+  - Testing Non-Terminating Streams with expectTimeout and verifyTimeout
+  - Distinguishing No Signals from No Terminal Signal Yet
+  - Choosing Verification Timeouts for Async Sources and CI Environments
+  - Avoiding Thread.sleep and Overly Tight Timing Assertions in Behavioral Tests
+- level1: Virtual Time
+  level2:
+  - Virtual Clock Mechanics and Relationship to Reactor Schedulers
+  - Initializing Scenarios with StepVerifier.withVirtualTime
+  - Instantiating Deferred Publishers Inside a Supplier for Scheduler Injection
+  - Advancing the Clock with thenAwait and Checking Silence with expectNoEvent
+  - Combining Initial Request Demand with Virtual Time
+  - Supplying VirtualTimeScheduler via Overloads or StepVerifierOptions
+  - Managing VirtualTimeScheduler with create, getOrSet, set, and reset
+  - Controlling the Clock Directly with advanceTimeBy and advanceTimeTo
+  - Limits When Using Pre-Created or Explicitly Passed Schedulers
+  - Limits with External I/O, System Clocks, and Blocking Calls
+  - Deadlocks Caused by Waiting for Signals Before Advancing the Virtual Clock
+  - Isolating Global Scheduler State Between Tests
+- level1: Time-Based Operators
+  level2:
+  - Testing Mono.delay and Flux.interval Using Virtual Time
+  - Testing delayElements and delaySubscription
+  - Testing timeout Across Timely, Late, and Silent Sources
+  - Testing Fallback Branches Triggered by Timeouts
+  - Testing retryWhen with Retry.backoff and Controlling Jitter for Determinism
+  - Testing Sampling and Event Coalescing with sample and sampleTimeout
+  - Testing bufferTimeout and Time-Based Windows
+  - Testing Cache TTLs and Resubscription Before and After Expiration
+  - Testing Emissions Just Before, At, and Just After Boundary Timestamps
+- level1: Reactor Context
+  level2:
+  - Subscription-Bound Context vs. ThreadLocal
+  - Supplying Initial Context with withInitialContext
+  - Starting Context Verification with expectAccessibleContext
+  - Asserting Keys, Values, Size, and Subsets in Context
+  - Returning to Signal Expectations with then After ContextExpectations
+  - Asserting Absent Context with expectNoAccessibleContext
+  - Testing contextWrite, deferContextual, and Visibility Scope
+  - Testing Context Across flatMap, publishOn, and Resubscriptions
+  - Testing Behavior When Context Keys Are Missing or Values Are Invalid
+  - Testing Per-Subscription Request IDs and User Context
+- level1: Post-Execution Assertions
+  level2:
+  - Role of verifyThenAssertThat and Post-Execution Assertions
+  - Distinguishing Discarded Elements from Dropped Signals
+  - Checking Dropped Elements with hasDropped and hasDroppedElements
+  - Checking Discarded Elements with hasDiscarded and hasDiscardedExactly
+  - Checking Discarded Payloads with Matching and Satisfying Variants
+  - Checking Dropped Errors by Count, Type, Message, and Predicate
+  - Checking Recorded Operator Errors with hasOperatorErrors Variants
+  - Asserting Zero Unexpected Drops, Discards, or Operator Errors
+  - Asserting Execution Duration with tookLessThan and tookMoreThan
+  - Limits of Post-Execution Checks When Operators Lack Hook Support
+- level1: TestPublisher
+  level2:
+  - When You Need a Controllable Source Instead of Mono.just or Flux.just
+  - Creating TestPublisher and Wrapping It as flux or mono
+  - Emitting Signals with next vs. emit
+  - Terminating Sources with complete or error
+  - Coordinating TestPublisher Step by Step with StepVerifier.then
+  - Asserting Subscriptions with assertSubscribers and assertNoSubscribers
+  - Asserting Cancellation with assertCancelled and assertNotCancelled
+  - Asserting Demand with assertMinRequested and assertMaxRequested
+  - Asserting Demand Violations with assertRequestOverflow and assertNoRequestOverflow
+  - Distinguishing Hot create from Cold createCold Publishers
+  - Comparing createCold vs. createColdNonBuffering Under Insufficient Demand
+  - Thread-Safety Limits and Isolating TestPublisher per Scenario
+- level1: Noncompliant Publishers
+  level2:
+  - Purpose of createNoncompliant for Testing Defensive Operator Behavior
+  - 'REQUEST_OVERFLOW: Emitting Items Without Sufficient Demand'
+  - 'ALLOW_NULL: Intentionally Simulating Protocol-Violating null Emissions'
+  - 'CLEANUP_ON_TERMINATE: Simulating Behavior Around Terminal Signals'
+  - 'DEFER_CANCELLATION: Simulating Sources That Continue Emitting After Cancel'
+  - Combining Violations and Defining Exact Expected Operator Behavior
+  - Testing Late Signals After onComplete, onError, or cancel
+  - Limits of Noncompliant Tests vs. the Reactive Streams TCK
+- level1: PublisherProbe
+  level2:
+  - When Output Alone Does Not Prove Which Branch Executed
+  - Creating Probes with PublisherProbe.empty and PublisherProbe.of
+  - Inserting Probes into Pipelines via mono and flux
+  - Asserting Subscription with assertWasSubscribed and assertWasNotSubscribed
+  - Asserting Demand with assertWasRequested and assertWasNotRequested
+  - Asserting Cancellation with assertWasCancelled and assertWasNotCancelled
+  - Counting Subscriptions with subscribeCount
+  - Verifying switchIfEmpty and onErrorResume Fallback Branches
+  - Verifying Paths in Mono<Void>, then, and Side-Effect-Only Chains
+  - Choosing PublisherProbe for Observation vs. TestPublisher for Control
+- level1: Transforming and Combining
+  level2:
+  - Testing map, filter, and Transformation Chains by Output Contracts
+  - Testing flatMap When Results May Interleave
+  - Testing concatMap and flatMapSequential When Order Matters
+  - Testing concat, merge, and zip with Multiple Controllable Sources
+  - Testing combineLatest When Sources Emit at Different Times
+  - Testing zip When One Source Is Empty, Errors, or Cancels
+  - Testing switchMap and Cancellation of Superseded Inner Sources
+  - Testing take, skip, next, and Early Termination
+  - Testing buffer, window, and groupBy Including Inner Streams
+  - Testing collectList, reduce, and Empty Input Cases
+  - Testing Error-Delaying Operators and Effects on Remaining Sources
+- level1: Recovery and Resubscription
+  level2:
+  - Testing onErrorReturn and Fallback Values
+  - Testing onErrorResume Across Different Exception Types
+  - Testing onErrorMap While Preserving Root Causes
+  - Testing doOnError Without Confusing Side Effects for Error Recovery
+  - Testing retry by Attempt Count and Retry Predicates
+  - Testing retryWhen on Post-Error Success or Exhausted Attempts
+  - Testing repeat, repeatWhen, and Repeat Termination Conditions
+  - Using defer and Subscription Counters to Simulate Varying Retry Outcomes
+  - Testing Cancellation During Retry Backoff to Stop Further Resubscriptions
+  - Testing Idempotency of Side Effects When Streams Resubscribe
+- level1: Hot Sources and Sinks
+  level2:
+  - Testing Cold Sources with Multiple Independent Subscriptions
+  - Testing Hot Sources When Subscribers Join Before or After Emission
+  - Testing share, publish, and refCount Across Subscriber Lifecycles
+  - Testing replay and cache with Late Subscribers
+  - Testing Sinks.One and Sinks.Empty
+  - Testing Sinks.Many Across Unicast, Multicast, and Replay Policies
+  - Checking Results of tryEmitNext, tryEmitComplete, and tryEmitError
+  - Combining verifyLater with Sinks Signal Emissions
+  - Testing Slow Subscribers, Cancellations, and Termination on Hot Sources
+  - Separating Sinks Behavioral Tests from Concurrent Emission Contention Tests
+- level1: Resources and Side Effects
+  level2:
+  - Testing Subscription, Emission, and Termination via doOn Hooks
+  - Distinguishing doOnTerminate, doAfterTerminate, doOnCancel, and doFinally
+  - Checking SignalType on Completion, Error, or Cancellation
+  - Testing Resource Allocation and Cleanup with using
+  - Testing Async Cleanup Branches of usingWhen
+  - Testing doOnDiscard and Releasing Discarded Payloads
+  - Verifying Inner Sources Cancel When Outer Pipelines Terminate Early
+  - Verifying Callbacks, Listeners, and Disposables Clean Up Properly
+  - Verifying Side Effects Occur Exact Counts Without Extra Subscriptions
+- level1: Asynchrony
+  level2:
+  - Testing Chains with subscribeOn and publishOn
+  - Separating Threading Semantics Tests from Fragile Thread-Name Assertions
+  - Passing Schedulers as Parameters to Control Execution in Tests
+  - Synchronizing with Signals, Latches, or Bounded Barriers
+  - Checking Result Properties When Execution Order Is Non-Deterministic
+  - Testing Races Among Emission, Completion, and Cancellation
+  - Testing ParallelFlux and Merging Results with sequential
+  - Limits of StepVerifier and Virtual Time for Proving Concurrency Safety
+  - Cleaning Up Test-Created Schedulers and Executors
+  - Detecting Blocking Calls with BlockHound When Supported
+- level1: Custom Operators
+  level2:
+  - Defining Custom Operator Contracts Before Writing Tests
+  - 'Input Matrix: Empty, Single-Element, Multi-Element, Error, and Infinite Streams'
+  - Verifying Request, Cancel, and Terminal Signal Propagation Across Operators
+  - Verifying Context Propagation and Payload Cleanup
+  - Testing Operator Fusion with expectFusion and Fuseable Modes
+  - Testing Non-Fusible Sources with expectNoFusionSupport
+  - Testing Non-Fused Paths with hide When Appropriate
+  - Testing ConditionalSubscriber with enableConditionalSupport
+  - Testing Both Synchronous and Asynchronous Paths of Operators
+  - Separating Internal Optimization Assertions from Stable Public Contracts
+- level1: Application Testing
+  level2:
+  - Testing Functions and Services Returning Mono or Flux Without Starting Spring
+  - Stubbing Reactive Dependencies with Real Publishers Instead of Mocking Operator Chains
+  - Verifying Arguments, Invocation Counts, and Subscription Timing with Mockito
+  - Testing Services Coordinating Repositories and Fallbacks with PublisherProbe
+  - Testing WebClient Flows Against Controlled Mock HTTP Servers
+  - Combining WebTestClient with StepVerifier for Streaming Response Bodies
+  - Separating reactor-test Virtual Time from Network and External System Time
+  - Integration Testing with Databases or Brokers Using Isolated Test Resources
+  - Testing Infrastructure Failures, Disconnects, and Stream Cancellation at Integration Boundaries
+- level1: Troubleshooting
+  level2:
+  - Reading Expected vs. Actual Signal Diffs in AssertionError
+  - Diagnosing Hung Tests Caused by Missing Requests or Missing Terminal Signals
+  - Diagnosing Broken Virtual Time from Creating Publishers or Schedulers Too Early
+  - Diagnosing Lost Signals from Hot Sources Emitting Before Subscription
+  - Diagnosing Ordering Failures When Using flatMap or Multiple Threads
+  - Diagnosing Interactions Among retry, Side Effects, and Multiple Subscriptions
+  - Using log and checkpoint to Localize Errors in Pipelines Under Test
+  - Using Reactor Debugging Tools Selectively and Resetting Hooks After Tests
+  - Analyzing Tests That Fail Intermittently in CI While Passing Locally
+- level1: Test Suite Design
+  level2:
+  - Designing Scenarios Around Observable Contracts and Stream Invariants
+  - Building Matrices of Data, Errors, Timing, Backpressure, and Cancellation
+  - Structuring Given-When-Then and Naming Tests by Behavior
+  - Parameterizing JUnit Tests for Boundary Inputs and Multiple Source Types
+  - Writing Verification Helpers While Keeping Scenarios Readable
+  - Avoiding block, Manual subscribe, and collectList When They Hide Stream Behavior
+  - Avoiding Over-Asserting Prefetch, Thread Names, or Internal Optimizations
+  - Isolating Shared State, Hooks, and Schedulers During Parallel Test Runs
+  - Measuring Behavioral Coverage Alongside Line Coverage
+  - Keeping Suites Reproducible, Time-Bounded, and Free of Resource Leaks
+- level1: Capstone Practice
+  level2:
+  - Building a Test Suite for a Data Transformation Chain with Empty and Invalid Inputs
+  - Testing Data Lookup Across Cache, Primary Source, and Fallback Branch
+  - Testing Tasks with Timeouts, Backoff Retries, and Mid-Flight Cancellation
+  - Testing Batched Processing with bufferTimeout Using Virtual Time
+  - Testing Notification Streams from Sinks with Multiple Subscribers
+  - Testing Request-ID Propagation Using Reactor Context
+  - Testing Services Using Async Resources and Cleanup Branches
+  - Adding Protocol-Violation Tests for a Custom Operator
+  - Migrating Tests Using sleep or block to StepVerifier Scenarios
+  - Auditing a Comprehensive Suite Across Data, Errors, Demand, Timing, and Resources

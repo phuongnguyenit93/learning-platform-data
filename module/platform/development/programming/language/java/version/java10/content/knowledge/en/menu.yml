@@ -1,0 +1,450 @@
+menu:
+- level1: Java 10 Orientation
+  level2:
+  - Role of Java 10 in the modern Java language and standard library
+  - Prerequisites in static typing, generics, Streams, and the JVM
+  - Overview of language, API, and JVM operational changes
+  - Relationship among var, type inference, and code readability
+  - Relationship among copyOf, collectors, and read-only data design
+  - Distinguishing Java SE specifications from HotSpot implementation details
+  - Distinguishing Java 10 origins from extensions in later releases
+  - Looking up APIs and JVM flags still supported on your current JDK
+  - Practicing Java 10 features on modern supported JDKs
+- level1: var Fundamentals
+  level2:
+  - Local-variable type inference and the purpose of var
+  - Variable declaration syntax with var and initializer expressions
+  - Compile-time type resolution
+  - Relationship between initializer expression type and variable type
+  - Distinguishing var from dynamic typing and Object
+  - Variable type consistency on reassignment
+  - var combined with the final keyword
+  - Distinguishing non-reassignable variables from immutable objects
+  - Local variable scope and variable shadowing
+  - var as a reserved type name in Java's lexical grammar
+  - Inspecting inferred types with compiler tools and IDEs
+- level1: Where var Is Allowed
+  level2:
+  - var inside method bodies, constructors, and initializer blocks
+  - var in traditional for-loop initializers
+  - var in enhanced for-each loops
+  - var in try-with-resources variable declarations
+  - Restriction against using var for class fields
+  - Restriction against using var for method return types and parameters
+  - Restriction against using var in catch parameters
+  - Requirement for an explicit initializer expression
+  - Restriction against multiple variables in a single var declaration
+  - Restriction against trailing array brackets on var declarations
+  - Restriction against self-referencing initializers in var declarations
+  - Distinguishing Java 10 local var from var in lambda parameters in later versions
+- level1: var and Expressions
+  level2:
+  - Type inference from integer, floating-point, boolean, and string literals
+  - Effects of L, F, and D suffixes and explicit casts
+  - Difference between var inference and constant narrowing on assignment
+  - Null initializers and the requirement for a concrete type
+  - Arrays created with new vs. untyped array initializers
+  - Lambdas and method references without a target type
+  - Providing an explicit target type for functional expressions
+  - Why var initializers lack a left-hand target type context
+  - Type inference from methods returning interfaces vs. concrete classes
+  - Conditional expressions and their inferred common type
+  - Boxing, unboxing, and numeric promotions in initializers
+  - Impact of changing an initializer expression on the inferred variable type
+- level1: var and Generics
+  level2:
+  - Type inference with explicit generic type arguments
+  - Combining var with the diamond operator in constructor calls
+  - Cases where diamond lacks context to infer the intended element type
+  - var with generic methods and factory methods
+  - Specifying explicit type witnesses when context is insufficient
+  - Impact of empty collections on inferred generic types
+  - var with List, Set, Map, and nested generic types
+  - Inferred element types in for-each loops over arrays and Iterables
+  - Interface-typed declarations vs. concrete types inferred by var
+  - var and overload resolution
+  - var with intermediate Stream pipeline stages
+  - Diagnosing type errors when replacing explicit types with var
+- level1: Advanced Type Inference
+  level2:
+  - var retaining the non-denotable type of an anonymous class
+  - Accessing extra members of an anonymous class via a local var
+  - Intersection types and non-denotable types in local declarations
+  - Wildcard capture in local-variable type inference
+  - Upward projection and elimination of synthetic type variables
+  - Relationship between inferred type and member accessibility
+  - Limits of inference from subsequent assignments
+  - Limits of inference from downstream variable usage
+  - Generic debug metadata vs. erased types in bytecode
+  - Boundary between local-variable inference and public API contracts
+- level1: Using var Clearly
+  level2:
+  - Assessing type clarity from the initializer expression
+  - Naming variables to convey data meaning and role
+  - Limiting variable scope to keep inferred types obvious
+  - Splitting deeply nested expressions into clear intermediate variables
+  - Choosing explicit types when call return types are obscure
+  - Keeping explicit types when deliberately restricting to an interface
+  - Spotting unintended numeric conversions when switching to var
+  - Reading var code outside IDEs in documentation and code reviews
+  - Checking impact on method overloads and implementation substitutability
+  - Establishing team var conventions centered on readability and maintainability
+- level1: Unmodifiable Collections
+  level2:
+  - Unmodifiable collections vs. deeply immutable objects
+  - Structurally independent copies vs. unmodifiable views of source data
+  - List.copyOf, Set.copyOf, and Map.copyOf
+  - Distinguishing copyOf from static of factory methods
+  - Shallow copies vs. deep copies
+  - Behavior when element objects themselves remain mutable
+  - Null-rejection rules at collection creation boundaries
+  - UnsupportedOperationException on mutating operations
+  - Lack of guarantees on concrete implementation class and object identity
+  - Risks of synchronizing on value-based unmodifiable collections
+  - Structural immutability vs. safe thread publication
+  - Criteria for choosing mutable vs. unmodifiable structures
+- level1: List.copyOf
+  level2:
+  - Generic signature and Collection source of List.copyOf
+  - Element ordering preserved from source iteration order
+  - Preserving duplicate elements in the copied list
+  - NullPointerException when the source or any element is null
+  - Isolation from adds, removals, or replacements in the source list
+  - Shared element references after copying
+  - Unsupported add, remove, replace, and sort operations on the result
+  - Sublists and mutating paths through iterators
+  - Opportunistic reuse when the source is already an eligible unmodifiable list
+  - Contract comparison with new ArrayList and Collections.unmodifiableList
+  - Using List.copyOf in constructors and return types
+- level1: Set.copyOf
+  level2:
+  - Generic signature and Collection source of Set.copyOf
+  - Deduplicating elements equal by equals
+  - Representative selection when the source contains duplicates
+  - Duplicate-handling differences between Set.copyOf and Set.of
+  - NullPointerException when the source or any element is null
+  - Lack of guaranteed iteration order
+  - Isolation from mutations to the source set
+  - Risks when elements mutate fields used in equals and hashCode
+  - Unsupported add, remove, and iterator-remove operations
+  - Opportunistic reuse when the source is already an eligible unmodifiable set
+  - Using Set.copyOf for fixed value sets or permission catalogs
+- level1: Map.copyOf
+  level2:
+  - Generic signature for keys, values, and the source Map
+  - Prohibition of null keys and null values
+  - Structural isolation from mutations in the source Map
+  - Shallow copying of keys and values
+  - Iteration order and loss of source sorting characteristics
+  - Risks when keys mutate state used in equals and hashCode
+  - Unsupported put, remove, replace, and update operations
+  - Unmodifiable keySet, values, and entrySet views
+  - Prohibition of value mutation via Map.Entry.setValue
+  - Opportunistic reuse when the source is already an eligible unmodifiable Map
+  - Designing lookup tables and configuration snapshots with Map.copyOf
+- level1: List and Set Collectors
+  level2:
+  - Collectors.toUnmodifiableList and unmodifiable results
+  - Encounter order and resulting list order
+  - Duplicate elements in toUnmodifiableList
+  - Null-handling rules of toUnmodifiableList
+  - Collectors.toUnmodifiableSet and unordered results
+  - Duplicate elements and representative selection in toUnmodifiableSet
+  - Null-handling rules of toUnmodifiableSet
+  - Comparison with Collectors.toList and Collectors.toSet
+  - Comparison with collectingAndThen wrapping unmodifiable views
+  - Collecting sequential Streams vs. parallel Streams
+  - Avoiding assumptions about the concrete result implementation class
+  - Distinguishing Java 10 collectors from Stream.toList in later versions
+- level1: Map Collectors
+  level2:
+  - Collectors.toUnmodifiableMap with key and value mappers
+  - Inferred input, key, and value types
+  - Duplicate keys and IllegalStateException
+  - The toUnmodifiableMap overload with a merge function
+  - Selecting the retained value on duplicate keys
+  - Associativity contract for merge functions in parallel Streams
+  - Null rules for keys, values, and supplied mapper functions
+  - Effect of merge outcomes on resulting Map entries
+  - Iteration order of the resulting Map
+  - Comparison with Collectors.toMap and toConcurrentMap
+  - Mutation restrictions through resulting Map views
+  - Building lookup tables from Streams with explicit conflict policies
+- level1: Read-Only Data Design
+  level2:
+  - Defensive copying at object construction boundaries
+  - Returning unmodifiable collections from APIs
+  - Boundary between structural ownership and element ownership
+  - Combining copyOf with immutable element types
+  - Handling nested collections and when deep copies are needed
+  - Replacing configuration snapshots atomically instead of mutating in place
+  - Data publication and required synchronization guarantees
+  - Snapshot consistency limits when a source is mutated concurrently
+  - Validating nulls at data boundaries
+  - Testing independence between source collections and copied results
+  - Evaluating copying, allocation, and reuse trade-offs
+- level1: Optional.orElseThrow
+  level2:
+  - Purpose of the no-argument orElseThrow method
+  - Returned value when the Optional is present
+  - NoSuchElementException when the Optional is empty
+  - Distinguishing no-arg orElseThrow from the Supplier overload
+  - orElseThrow on OptionalInt, OptionalLong, and OptionalDouble
+  - Choosing between the default exception and domain-specific exceptions
+  - Combining Stream search results with mandatory value extraction
+  - Distinguishing an empty Optional from invalid data or processing errors
+  - Testing both present and empty branches
+- level1: Reader.transferTo
+  level2:
+  - Copying characters from Reader to Writer with transferTo
+  - Return value and character count units
+  - Current read position and end-of-stream behavior
+  - Distinguishing character streams from byte streams
+  - Charset selection responsibility in outer Reader and Writer wrappers
+  - Resource ownership and closing Reader and Writer
+  - Flushing requirements under the target Writer contract
+  - IOException and partial transfer possibilities
+  - Blocking behavior and handling open or endless sources
+  - Choosing direct transfer vs. incremental character transformation
+- level1: Charset in I/O APIs
+  level2:
+  - Charset overloads added across Java 10 I/O APIs
+  - StandardCharsets and explicit charset selection
+  - Scanner with InputStream and Charset
+  - Scanner with File, Path, and Charset
+  - Scanner with ReadableByteChannel and Charset
+  - PrintStream accepting Charset for streams and files
+  - PrintWriter accepting Charset for streams and files
+  - Formatter accepting Charset alongside Locale
+  - ByteArrayOutputStream.toString(Charset)
+  - Distinguishing Charset parameters from String charset names
+  - Distinguishing character encoding from Locale number parsing and formatting
+  - Malformed byte sequence handling across I/O classes
+  - Managing close, flush, and error reporting per I/O class
+  - Testing Vietnamese text across differing input and output charsets
+- level1: Form Data Encoding
+  level2:
+  - URLEncoder.encode(String, Charset)
+  - URLDecoder.decode(String, Charset)
+  - Rules of application/x-www-form-urlencoded
+  - Distinguishing form-field encoding from full URI encoding
+  - Spaces, plus signs, and percent-encoded characters
+  - Unicode input and selecting UTF-8
+  - Encoding individual keys and values before assembling query strings
+  - Avoiding double encoding or excessive decoding
+  - Invalid escape sequences and IllegalArgumentException
+  - Testing Vietnamese characters, delimiters, and empty values
+- level1: FileStore Information
+  level2:
+  - FileStore and filesystem metadata for a Path
+  - FileStore.getBlockSize and block size units
+  - Distinguishing block size from file size
+  - Distinguishing total, unallocated, and usable space
+  - UnsupportedOperationException when a provider does not support block size
+  - IOException and concurrent filesystem state changes
+  - Limits of inferring disk allocation strictly from block size
+  - Testing across different filesystem providers
+- level1: Locale Extensions
+  level2:
+  - BCP 47 language tags and Unicode locale extensions
+  - Creating Locale instances from language tags or Locale.Builder
+  - The cu extension key for currency
+  - The fw extension key for first day of week
+  - The rg extension key for region override
+  - The tz extension key for time zone preference
+  - Distinguishing display language from regional conventions
+  - Distinguishing keys stored in Locale from APIs that honor them
+  - Relationship with the ca and nu extension keys
+  - Combining multiple Unicode extensions in a single Locale
+  - Handling unsupported extension values per API contract
+  - Impact of locale data providers bundled with the JDK
+- level1: Locale in Applications
+  level2:
+  - Currency.getInstance(Locale) and the cu extension
+  - Explicit currency conventions in numeric formatting
+  - WeekFields.of(Locale) and the fw extension
+  - Region overrides (rg) and regional formatting conventions
+  - DateTimeFormatter.localizedBy(Locale)
+  - Distinguishing localizedBy from withLocale
+  - Impact on chronology, DecimalStyle, and ZoneId
+  - Order of applying localizedBy, withChronology, withDecimalStyle, and withZone
+  - Combining ca, nu, rg, and tz extension keys
+  - Separating Locale preferences from the JVM default time zone
+  - Testing week boundaries, currency formats, and time zones
+  - Keeping tests independent of the host machine's default Locale
+- level1: Versioning Model
+  level2:
+  - Time-based release versioning model in Java
+  - Meanings of FEATURE, INTERIM, UPDATE, and PATCH
+  - Structure of the JDK version string
+  - Pre-release identifiers, build numbers, and optional metadata
+  - Distinguishing version numbers from vendor support policies
+  - Distinguishing language level, API level, and target JVM version
+  - Reading JDK metadata from java --version
+  - Limitations of string-based version comparisons
+  - Distinguishing version ordering from runtime feature availability
+  - Identifying JDK requirements in libraries and build tools
+- level1: Runtime.Version
+  level2:
+  - Runtime.version() and inspecting the running JVM version
+  - Runtime.Version.parse and validating version strings
+  - feature(), interim(), update(), and patch()
+  - Accessing the numeric version component list
+  - pre(), build(), and optional()
+  - compareTo and version comparison semantics
+  - compareToIgnoreOptional and optional metadata handling
+  - equals, equalsIgnoreOptional, and hashCode
+  - Handling IllegalArgumentException on malformed version strings
+  - Testing GA releases, pre-releases, and update versions
+  - Replacing ad-hoc string splitting with the Runtime.Version contract
+- level1: AppCDS Fundamentals
+  level2:
+  - CDS and class-loading overhead at JVM startup
+  - AppCDS extending class-data sharing to application classes
+  - Memory-mapped shared class archives
+  - Sharing read-only class metadata across multiple JVM processes
+  - Distinguishing class metadata from business object state
+  - Supported class types and class loaders in the target JDK
+  - Capturing the exact classes actually used by the application
+  - Sensitivity of archives to JDK build, architecture, and classpath inputs
+  - Distinguishing startup reduction from steady-state throughput optimization
+  - Storage footprint and operational constraints of AppCDS archives
+- level1: AppCDS Operations
+  level2:
+  - Collecting a class list with -XX:DumpLoadedClassList
+  - Creating a static archive with -Xshare:dump
+  - Specifying the class list with -XX:SharedClassListFile
+  - Specifying the archive with -XX:SharedArchiveFile
+  - -Xshare:auto mode and falling back gracefully when an archive is unusable
+  - -Xshare:off mode for baseline benchmarking
+  - -Xshare:on mode for strict archive verification in tests
+  - Using CDS logs to confirm classes are loaded from the archive
+  - Classpath and application JAR compatibility constraints
+  - Regenerating archives when upgrading the JDK or application artifacts
+  - File permissions and integrity of shared archives
+  - Measuring startup time and memory footprint across multiple processes
+  - Distinguishing Java 10 AppCDS from dynamic and newer archive mechanisms
+- level1: Parallel Full GC for G1
+  level2:
+  - Role of Full GC in G1 collector operation
+  - Distinguishing young collections, mixed collections, and Full GC
+  - Conditions that force G1 to fall back to a Full GC
+  - Live-object marking and heap compaction during Full GC
+  - Parallelizing Full GC to reduce worst-case pause latency
+  - Distinguishing parallel GC execution from concurrent application execution
+  - Role of GC worker threads and allocated CPU resources
+  - Reading GC cause, pause duration, and heap usage in GC logs
+  - Limits on pause-time guarantees during Full GC
+  - Analyzing allocation rate, live set size, and memory pressure
+  - Comparing equivalent workloads before drawing performance conclusions
+  - Diagnosing root causes of Full GC before tuning collector flags
+- level1: Thread-Local Handshakes
+  level2:
+  - Safepoints and the need to coordinate internal JVM operations
+  - Concept of thread-local handshakes in HotSpot
+  - Targeting operations at a single thread or subset of threads
+  - Difference from global stop-the-world safepoints
+  - Safe execution polling points and target thread cooperation
+  - Goal of reducing pause impact for internal JVM tasks
+  - Relationship among handshakes, safepoints, and application latency
+  - Distinguishing internal JVM mechanisms from Java concurrency APIs
+  - Limits of diagnosing JVM latency solely from application logs
+  - Distinguishing thread-local handshakes from java.lang.ThreadLocal
+- level1: Container CPU Awareness
+  level2:
+  - Distinguishing host CPUs from container-allocated CPU resources
+  - HotSpot container awareness on supported platforms
+  - UseContainerSupport and resource limit detection
+  - cpuset, CPU quotas, and effective processors visible to the JVM
+  - Runtime.availableProcessors and library auto-sizing
+  - -XX:ActiveProcessorCount and override scope
+  - Impact on GC thread counts and default thread pools
+  - Distinguishing JVM-detected CPU count from OS scheduling enforcement
+  - Inspecting detected container limits with modern JVM logging
+  - Testing the same application under varying CPU allocations
+  - Evaluating CPU limits alongside latency, throughput, and queuing
+- level1: Container Memory Awareness
+  level2:
+  - Distinguishing host memory, container limits, and Java heap
+  - Detecting available memory for JVM ergonomic sizing
+  - -XX:InitialRAMPercentage and initial heap sizing
+  - -XX:MaxRAMPercentage and scaling max heap to available memory
+  - -XX:MinRAMPercentage for max heap sizing in small-memory containers
+  - Interaction between RAM percentage flags and -Xms / -Xmx
+  - Memory budgets for metaspace, code cache, and thread stacks
+  - Memory budgets for direct buffers and native libraries
+  - Distinguishing OutOfMemoryError from OS container OOM kills
+  - Reserving headroom for non-heap memory instead of sizing heap to 100%
+  - Correlating JVM memory configuration with container memory metrics
+  - Testing memory limits under realistic load and thread counts
+- level1: Heap on Alternative Memory Devices
+  level2:
+  - Goal of placing Java heap on memory-mapped backing devices
+  - The -XX:AllocateHeapAt flag and device path
+  - Filesystem-backed memory mapping on supported environments
+  - Distinguishing object heap space from off-heap memory
+  - JVM regions that continue to be allocated separately
+  - Compatibility requirements for atomic operations and memory access
+  - Interaction with -Xms, -Xmx, and garbage collectors
+  - Hardware, OS, and JVM build constraints
+  - Distinguishing physical persistent memory from Java object serialization
+  - Evaluating latency, bandwidth, and stability before adoption
+- level1: Root Certificates
+  level2:
+  - Root CAs, certificate chains, and trust anchors
+  - Role of the default root CA bundle in OpenJDK distributions
+  - The cacerts keystore and JSSE truststore selection
+  - Distinguishing keystores from truststores
+  - Inspecting certificates and fingerprints with keytool
+  - TrustManager and certificate chain validation
+  - Distinguishing CA trust from hostname verification
+  - Custom truststores and the javax.net.ssl.trustStore property
+  - Impact of CA additions, updates, and removals across JDK releases
+  - Diagnosing failures to build a valid certification path
+  - Managing truststore provenance and modification permissions
+  - Testing TLS connections under current security policies
+- level1: Compilation and Verification
+  level2:
+  - Checking java, javac, and javap tool versions
+  - Compiling Java 10 features with the appropriate source level
+  - --release and supported target versions in javac
+  - Distinguishing source language level from platform API selection
+  - Inspecting class files and local variable types with javap
+  - Relationship between var and statically typed bytecode
+  - javac -h and the modern JNI header generation workflow
+  - Evaluating reference lifetimes in for-each loops by scope
+  - Distinguishing compiler optimizations from language specification guarantees
+  - Positive and negative compilation tests for var edge cases
+  - Experimenting with var expressions in JShell on a compatible JDK
+- level1: Javadoc
+  level2:
+  - The {@summary ...} tag for explicit summary text
+  - Placement and usage rules for the summary tag
+  - Explicit summaries vs. first-sentence inference
+  - --main-stylesheet for primary documentation styling
+  - --add-stylesheet for supplemental CSS files
+  - CSS load order and style override rules
+  - --override-methods with summary and detail modes
+  - Documenting overridden methods under inheritance contracts
+  - External documentation links and checking link accessibility
+  - HTML assets in doc-files directories
+  - Verifying generated documentation with supported Javadoc tools
+- level1: Capstone Labs
+  level2:
+  - Comparing var inference against explicit type declarations
+  - Testing var with diamond, generics, and overloaded methods
+  - Refactoring a complex expression chain into clear local variables
+  - Designing objects returning defensive lists via List.copyOf
+  - Normalizing value sets with Set.copyOf
+  - Building lookup tables via toUnmodifiableMap with duplicate-key policies
+  - Testing mutable element behavior inside unmodifiable collections
+  - Extracting mandatory values with Optional.orElseThrow
+  - Copying text with Reader.transferTo and explicit charsets
+  - Testing form URL encoding with Vietnamese text
+  - Testing currency, first day of week, and time zones with Locale extensions
+  - Parsing version strings using Runtime.Version
+  - Benchmarking application startup with an AppCDS archive
+  - Inspecting G1 GC logs under changing resource limits
+  - Evaluating an application across containers with varying CPU and memory limits
+  - Validating TLS trust chains with a managed truststore
+  - Generating API documentation with consistent summaries and stylesheets

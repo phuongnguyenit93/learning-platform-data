@@ -1,0 +1,466 @@
+menu:
+- level1: Overview
+  level2:
+  - What HTTP testing is and what behaviors are observable from the client
+  - Distinguishing HTTP testing, API testing, integration testing, and end-to-end testing
+  - Roles of requests, responses, and assertions in a test case
+  - Server-less mock transport testing versus real network testing
+  - Relationships among the test client, application, dependencies, and data
+  - Scope of functional HTTP testing versus contract, security, and performance testing
+  - Map of HTTP testing tools in the Java and Spring ecosystem
+  - Prerequisites and roadmap from the first request to an automated test suite
+- level1: HTTP Protocol
+  level2:
+  - 'URI structure: scheme, host, port, path, query, and fragment'
+  - 'HTTP message structure: methods, header fields, status codes, and body'
+  - Semantics of GET, HEAD, POST, PUT, PATCH, DELETE, and OPTIONS
+  - 'Method safety and idempotency: implications for testing'
+  - Status code classes 1xx, 2xx, 3xx, 4xx, and 5xx
+  - Distinguishing HTTP status from business result codes inside the body
+  - Statelessness of HTTP and how applications maintain sessions
+  - Roles of origin servers, reverse proxies, gateways, and caches
+  - Impact of HTTP/1.1, HTTP/2, and tool protocol support
+  - Distinguishing HTTP semantic assertions from wire-level connection checks
+- level1: Test Case Design
+  level2:
+  - Defining inputs, preconditions, expected outcomes, and postconditions
+  - Building a matrix of methods, paths, identities, payloads, and content types
+  - Designing valid, boundary, invalid, and missing-precondition cases
+  - Deriving assertions from business requirements and API contracts
+  - Verifying resource state after a request instead of only checking status 200
+  - Distinguishing standard HTTP expectations from API-specific conventions
+  - Keeping each test independent and clearly modeling multi-request scenarios
+  - Preparing minimal data to pinpoint failure root causes accurately
+  - Naming test cases by behavior, condition, and expected outcome
+  - Choosing the test level that catches bugs at appropriate execution cost
+- level1: Tool Selection
+  level2:
+  - Comparing curl, Java HttpClient, and test DSLs like REST Assured
+  - When to choose MockMvc for Spring MVC applications
+  - When to choose WebTestClient for WebFlux or live HTTP servers
+  - Role of Postman in API exploration and organizing collections
+  - Role of Postman CLI and compatibility of Newman-based collections
+  - Role of Karate when describing HTTP scenarios with a DSL
+  - Role of SoapUI when testing SOAP services over HTTP
+  - Evaluating JDK, Spring versions, data formats, and reporting needs
+  - Distinguishing HTTP clients from mock servers and assertion libraries
+- level1: Environments and Test Data
+  level2:
+  - Configuring base URL, port, and base path per environment
+  - Separating test credentials from source code and production data
+  - Starting the application and verifying readiness before sending requests
+  - Choosing deterministic fixed data or reproducible generated data
+  - Assigning isolated identifiers per test case and parallel run
+  - Setting up and tearing down resources without test-order dependencies
+  - Fixing clocks, time zones, and seeds when outputs depend on time or randomness
+  - Managing real or test-double dependencies based on test goals
+  - Distinguishing test-thread transactions from HTTP server-thread transactions
+  - Verifying target endpoints and active config before running mutating suites
+- level1: Building Requests
+  level2:
+  - Joining base URL, base path, and resource paths properly
+  - Passing path parameters and handling characters requiring encoding
+  - Passing single, multi-valued, and empty query parameters
+  - Distinguishing omitted parameters, empty strings, and null values
+  - Sending JSON via strings, files, Maps, or Java objects
+  - Sending application/x-www-form-urlencoded forms
+  - Sending multipart/form-data with files and text fields
+  - Sending binary or raw payloads with matching content types
+  - Testing Unicode, spaces, reserved characters, and URL-encoding bugs
+  - Testing non-existent paths, trailing slashes, and unsupported methods
+- level1: Headers and Payloads
+  level2:
+  - Distinguishing request Content-Type from expected response Accept
+  - Testing content negotiation and responses when unfulfillable
+  - Testing charsets and character encoding by payload type
+  - Testing Accept-Language and response localization per contract
+  - Distinguishing Content-Encoding from decompressed payload format
+  - Case-insensitive header names and value-specific parsing rules
+  - Reading multi-valued headers and avoiding invalid Set-Cookie folding
+  - Checking required headers, optional headers, and invalid header values
+  - Distinguishing Host, forwarded headers, and public addresses behind proxies
+  - Asserting payload metadata without depending on header order
+- level1: Response Assertions
+  level2:
+  - Asserting exact status codes per scenario
+  - Checking Content-Type and business-significant headers
+  - Distinguishing empty-body responses from empty strings, null, or empty objects
+  - Verifying bodies of HEAD, 204, and 304 responses per HTTP semantics
+  - Checking values, data types, and cross-field relationships
+  - Validating schemas alongside field values and business rules
+  - Extracting identifiers or links to verify subsequent state
+  - Handling time-varying fields and server-generated values
+  - Producing failure messages with expected, actual, and mismatched locations
+  - Distinguishing single-response timing checks from system performance testing
+- level1: JSON Payloads
+  level2:
+  - Distinguishing object, array, string, number, boolean, and null
+  - Verifying field presence and distinguishing missing fields from null
+  - Asserting nested objects and array elements
+  - Checking counts, uniqueness, and membership in result sets
+  - Distinguishing ordered array comparisons from order-insensitive checks
+  - Asserting decimals and avoiding numeric type mismatches in JSON parsers
+  - Validating dates, UUIDs, enums, and formatted strings
+  - Checking optional fields, extra fields, and backward compatibility
+  - Distinguishing JSON path dialects instead of porting expressions blindly
+  - Validating JSON Schema according to supported schema drafts
+  - Deserializing JSON to Java objects and asserting structural mismatches
+- level1: XML and Other Formats
+  level2:
+  - Asserting XML structures with XPath and handling namespaces
+  - Comparing XML structurally instead of raw string matching
+  - Checking attributes, repeated elements, missing elements, and empty content
+  - Validating XSD as needed and understanding schema validation limits
+  - 'Testing SOAP over HTTP: envelopes, headers, and SOAP Faults vs transport errors'
+  - Testing plain text, HTML, and binary payloads with suitable criteria
+  - 'Testing GraphQL over HTTP: separating transport status from data and errors'
+  - Distinguishing malformed payloads from syntactically valid business errors
+- level1: Authentication
+  level2:
+  - Distinguishing authentication from access authorization
+  - Sending Basic credentials over HTTPS connections
+  - Sending API keys in the contracted header or query location
+  - Sending Bearer tokens and scoping token lifecycles per test run
+  - Obtaining OAuth 2.0 tokens via supported grant flows
+  - Distinguishing real JWT testing from mocked identities in Spring tests
+  - Testing missing, malformed, expired, and invalid tokens
+  - Testing invalid credentials and WWW-Authenticate challenges when applicable
+  - Refreshing tokens selectively without invalidating expiration test cases
+  - Masking Authorization headers, API keys, and secrets in logs and reports
+- level1: Authorization
+  level2:
+  - Building a matrix of roles, permission scopes, resources, and actions
+  - Testing unauthenticated callers versus insufficiently privileged callers
+  - Distinguishing 401 and 403 responses per documented security policy
+  - Testing resource ownership using two independent identities
+  - Testing data isolation boundaries across organizations or tenants
+  - Testing field-level permissions and ensuring restricted data is absent
+  - Verifying rejected requests produce no unintended side effects
+  - Cross-checking non-network authorization tests against real HTTP auth flows
+- level1: Cookies and Sessions
+  level2:
+  - Receiving Set-Cookie and sending Cookie on subsequent requests
+  - Isolating cookie jars per user or test scenario
+  - Testing Domain, Path, Secure, HttpOnly, and cookie expiration attributes
+  - Checking SameSite and separating header inspection from browser enforcement
+  - Testing login, active session usage, and logout flows
+  - Testing expired, invalid, and revoked sessions
+  - Verifying session ID rotation and avoiding cookie reuse across tests
+  - Distinguishing server-side HTTP sessions from stateless token schemes
+- level1: Errors and Malformed Input
+  level2:
+  - Testing malformed JSON or XML payloads
+  - Testing missing, blank, or wrongly typed required fields
+  - Testing length bounds, value ranges, and invalid data combinations
+  - Testing unsupported Content-Type and unfulfillable Accept headers
+  - Distinguishing missing resources from resource state conflicts
+  - Testing request payload size limits and parameter count limits
+  - Verifying error structures, error codes, and offending field paths
+  - Verifying application/problem+json when APIs adopt Problem Details
+  - Ensuring error responses never leak stack traces or sensitive details
+  - Testing downstream dependency failures versus client connection errors
+  - Verifying partial writes do not occur when a request fails
+- level1: Resource Lifecycle
+  level2:
+  - 'Testing resource creation: status codes, Location, and identifiers'
+  - Reading back created resources and verifying persisted data
+  - Testing full replacement with PUT per API contract
+  - Testing partial updates with PATCH and supported patch formats
+  - Testing resource deletion and state on subsequent requests
+  - Testing repeated requests with idempotent HTTP methods
+  - Testing duplicate prevention with idempotency keys when supported
+  - Testing concurrent updates and detecting lost updates from overwrites
+  - Decoupling public behavior assertions from direct database schema coupling
+- level1: Querying and Pagination
+  level2:
+  - Testing single filter criteria and combined multi-filter queries
+  - Testing ascending, descending, and deterministic tie-breaker sorting
+  - Testing page-number, offset, and cursor-based pagination
+  - Checking page size limits, empty pages, and out-of-range parameters
+  - Verifying total element counts and next-page links per contract
+  - Checking for missing or duplicate items across pages on controlled datasets
+  - Testing Unicode keywords, special characters, and case sensitivity rules
+  - Testing unsupported search fields, sort fields, and operators
+  - Testing bounded large lists without turning functional tests into load tests
+- level1: File Transfers
+  level2:
+  - Preparing multipart requests with field names, filenames, and content types
+  - Uploading single files, multiple files, and files with metadata
+  - Testing empty files, oversized files, and rejected file types
+  - Testing Unicode filenames and special characters per application rules
+  - Comparing stored metadata and content after upload
+  - Downloading files and verifying Content-Type and Content-Disposition
+  - Checking size, checksums, and binary data integrity
+  - Streaming response bodies to avoid loading huge files into memory
+  - Testing Range headers and partial content responses when supported
+  - Cleaning up temporary files and server-side artifacts after failed tests
+- level1: Conditionals and Caching
+  level2:
+  - Checking Cache-Control, Expires, and Vary per response contract
+  - Testing ETag and If-None-Match on unmodified resources
+  - Testing Last-Modified and If-Modified-Since when supported
+  - Verifying 304 responses and distinguishing them from full 200 payloads
+  - Testing If-Match for conditional updates and stale-version detection
+  - Distinguishing 412 responses from business conflicts per API design
+  - Verifying resource mutations update cache validators appropriately
+  - Testing private data is never shared across identities
+  - Distinguishing cache directive headers from real intermediary cache behavior
+- level1: Redirects
+  level2:
+  - Verifying redirect status codes and Location before following automatically
+  - Distinguishing 301, 302, 303, 307, and 308 method semantics
+  - Testing relative and absolute URLs in Location headers
+  - Limiting redirect hops and detecting redirect loops
+  - Tracking method and body changes across redirect chains
+  - Controlling Authorization and cookies across cross-origin redirects
+  - Testing HTTP-to-HTTPS redirects and public paths behind reverse proxies
+  - Avoiding false conclusions when clients auto-follow and hide intermediate hops
+- level1: Asynchronous Workflows
+  level2:
+  - Testing 202 Accepted and task-tracking metadata per contract
+  - Polling status with bounded timeouts instead of fixed sleeps
+  - Verifying pending, running, succeeded, and failed state transitions
+  - Testing eventual consistency responses when data is not immediately ready
+  - Bounding poll counts, backoff intervals, and total wait duration
+  - Testing webhooks or callbacks using controlled receiver endpoints
+  - Correlating callbacks to originating requests via correlation IDs
+  - Testing callback redelivery and deduplication when supported
+  - Cleaning up tasks and test data even when scenarios time out
+- level1: Streaming
+  level2:
+  - Distinguishing bounded responses from continuous streaming connections
+  - Testing Server-Sent Events by content type, event, id, and data
+  - Testing newline-delimited JSON streams and record framing
+  - Setting finite completion criteria for stream tests
+  - Asserting stream ordering, payloads, and error events
+  - Canceling subscriptions or closing connections to prevent test hangs
+  - Testing disconnects and reconnects within protocol capabilities
+  - Limitations of MockMvc when observing real network-level streaming
+  - Distinguishing HTTP handshake tests from WebSocket message testing
+- level1: Networking and TLS
+  level2:
+  - Distinguishing DNS, TCP connection, TLS, and HTTP error responses
+  - Configuring connect timeout, read timeout, and overall deadlines per tool
+  - Testing slow or truncated server responses in controlled environments
+  - Managing truststores and test certificates for HTTPS
+  - Testing hostname-mismatch, untrusted, and expired certificates
+  - Testing client certificates when services enforce mTLS
+  - Configuring proxies and distinguishing local, container, and CI network paths
+  - Evaluating retry policies by HTTP method and side-effect safety
+  - Testing rate limits, 429 responses, and Retry-After headers per contract
+  - Releasing connections and resources on timeouts or request cancellation
+- level1: curl
+  level2:
+  - Sending GET, POST, and other HTTP methods with curl
+  - Passing query parameters, headers, JSON, and file payloads
+  - Sending form data and multipart files with proper flags
+  - Capturing status codes, headers, and response bodies separately
+  - Using --fail-with-body and checking exit codes in scripts
+  - Distinguishing -I from sending HEAD via the -X option
+  - Controlling redirects, cookies, and request timeouts
+  - Diagnosing connections with verbose or trace output while masking secrets
+  - Verifying certificates with a proper CA instead of disabling TLS checks
+  - Handling quoting, line continuations, and curl.exe in PowerShell
+- level1: Java HttpClient
+  level2:
+  - Building HttpClient and HttpRequest with URIs, headers, and BodyPublishers
+  - Sending synchronous requests with send and asserting HttpResponse
+  - Choosing BodyHandlers for strings, bytes, files, or streams
+  - Sending JSON and mapping payloads with an appropriate library
+  - Configuring redirects, proxies, authenticators, and cookie handlers
+  - Distinguishing connect timeout from per-request timeout
+  - Sending asynchronous requests with sendAsync and bounded waits
+  - Handling network exceptions, InterruptedException, and CompletableFuture cancellation
+  - Reusing clients, closing streams, and managing resource lifecycles in Java 21
+  - Wrapping request helpers while keeping test case expectations explicit
+- level1: REST Assured
+  level2:
+  - Declaring REST Assured, JUnit, and required static imports
+  - Writing the first given-when-then HTTP test
+  - Configuring base URI, port, base path, and request specifications
+  - Sending path parameters, query parameters, headers, and cookies
+  - Sending bodies as strings, Maps, or Java objects
+  - Asserting statusCode, headers, and body with Hamcrest matchers
+  - Extracting Responses, identifiers, and values for follow-up steps
+  - Querying JSON with JsonPath and contrasting REST Assured syntax with other tools
+  - Querying XML with XmlPath and handling namespaces
+  - Sending multipart requests and asserting binary responses
+  - Configuring object mappers and handling numeric type differences
+  - Using JSON Schema Validator and selecting compatible schema versions
+- level1: Reusable REST Assured
+  level2:
+  - Building shared RequestSpecification and ResponseSpecification templates
+  - Merging specifications with test-specific expectations and checking order
+  - Isolating authentication, session, and cookie configs per scenario
+  - Writing Filters to inject correlation IDs and capture request evidence
+  - Logging only on assertion failures while redacting sensitive headers
+  - Configuring parsers when response Content-Type differs from expectations
+  - Controlling redirects, proxies, and SSL per test environment
+  - Avoiding shared static mutable state during parallel test execution
+  - Integrating REST Assured with MockMvc versus real HTTP connections
+  - Designing domain helpers without hiding request details or assertions
+- level1: MockMvc
+  level2:
+  - How MockMvc tests Spring MVC through DispatcherServlet
+  - Distinguishing standaloneSetup from webAppContextSetup
+  - Issuing requests with MockMvcRequestBuilders and perform
+  - Asserting status, headers, content, jsonPath, and xpath
+  - Testing request mappings, type conversion, and input validation bindings
+  - Testing message converters, serialization, and deserialization
+  - Testing @ControllerAdvice and exception-to-error-response mapping
+  - Testing filters, interceptors, and HTTP-related configurations
+  - Testing multipart uploads and form data submissions
+  - Managing MockHttpSession and cookies across multiple requests
+  - Testing async Servlet processing with asyncStarted and asyncDispatch
+  - Distinguishing HTTP response assertions from server-side model or view checks
+  - Port, TLS, socket, and embedded-server bugs that MockMvc cannot catch
+- level1: WebTestClient
+  level2:
+  - Distinguishing bindToController, bindToApplicationContext, and bindToServer
+  - Testing router functions with bindToRouterFunction
+  - Issuing requests with URIs, headers, bodies, and exchange
+  - Asserting expectStatus, expectHeader, expectCookie, and expectBody
+  - Inspecting JSON bodies via jsonPath or deserializing to Java types
+  - Asserting list payloads and empty-body responses
+  - Using expectAll to collect multiple independent assertion failures
+  - Capturing ExchangeResult for analysis and downstream steps
+  - Testing Flux or SSE with returnResult and bounded StepVerifier checks
+  - Configuring response timeouts and in-memory buffer limits
+  - Testing Spring MVC via MockMvcWebTestClient when appropriate
+  - Distinguishing in-memory mock setups from live server behavior
+- level1: Spring Boot
+  level2:
+  - Choosing @WebMvcTest, @WebFluxTest, or @SpringBootTest by test goal
+  - Using @AutoConfigureMockMvc and keeping required test components
+  - Using @AutoConfigureWebTestClient by app type and test environment
+  - Running an embedded server with webEnvironment=RANDOM_PORT
+  - Retrieving dynamic ports and configuring HTTP clients at the right phase
+  - Using TestRestTemplate in live-server tests when appropriate
+  - Integrating dependency configurations without hardcoding addresses
+  - Testing Spring Security with test support and verifying real HTTP flows
+  - Understanding transaction rollback scope when server threads handle requests
+  - Reducing ApplicationContext startup cost while keeping tests isolated
+  - Checking test API compatibility with project Spring and Spring Boot versions
+- level1: Postman
+  level2:
+  - Creating requests and organizing collections and folders by API behavior
+  - Configuring methods, URLs, params, headers, bodies, and authorization
+  - Managing local, collection, environment, global, and iteration variables
+  - Checking variable precedence and avoiding values leaked from other environments
+  - Writing response assertions with pm.test and pm.expect
+  - Reading JSON bodies, headers, cookies, and status codes in scripts
+  - Using pre-request scripts to generate test data or prepare auth
+  - Storing response values to chain steps across a scenario
+  - Script execution scope and order across collection, folder, and request levels
+  - Running data-driven iterations with Collection Runner
+  - Using Postman Console to inspect the exact requests transmitted
+  - Managing secrets and controlling what gets saved or shared
+- level1: Running Collections
+  level2:
+  - Running collections via Postman CLI from local files or configured sources
+  - Passing environments, variables, and CSV or JSON data files
+  - Filtering folders or scenarios and verifying executed request sets
+  - Configuring iteration counts, timeouts, and bail-on-failure behavior
+  - Preserving exit codes so CI steps reflect assertion outcomes accurately
+  - Exporting reports and checking reporter support for the collection format
+  - Checking collection v2.1 and v3 compatibility across tool versions
+  - Evaluating migration from Newman-based suites to Postman CLI
+  - Distinguishing local file runs from connected runs uploading results
+  - Separating CLI authentication credentials from target API tokens
+- level1: Karate
+  level2:
+  - Role of Karate in API testing and supported Java version requirements
+  - Structure of Feature, Background, Scenario, and HTTP call flows
+  - Declaring url, path, param, header, request, method, and status
+  - Validating JSON or XML with match and fuzzy matchers
+  - Using variables, expressions, and environment-specific configurations
+  - Running parameterized datasets with Scenario Outline and Examples
+  - Reusing setup flows via feature calls
+  - Extracting values and chaining requests within a scenario
+  - Running via JUnit or CLI and managing tags and reports by version
+  - Scoping HTTP tests when Karate also supports UI, mocks, and performance
+- level1: Test Integration
+  level2:
+  - Organizing tests by resource, behavior, and system boundaries
+  - Parameterizing multiple inputs while keeping scenario names descriptive
+  - Separating fast in-memory tests from live-server integration tests
+  - Decoupling HTTP client setup from business test data
+  - Using mock servers for external services when response control is needed
+  - Distinguishing HTTP client unit tests from application endpoint tests
+  - Validating OpenAPI or schema contracts separately from business assertions
+  - Running tests in parallel with isolated accounts, cookies, tokens, and data
+  - Selecting tags, groups, or build tasks for smoke, regression, and integration
+  - Cleaning up resources across success, failure, and timeout paths
+- level1: Security and Browser Policies
+  level2:
+  - Testing CORS with Origin headers and OPTIONS preflight requests
+  - Verifying Access-Control-Allow-Origin, Allow-Credentials, and exposed headers
+  - Distinguishing CORS response headers from browser enforcement
+  - Testing CSRF tokens in cookie-based or session-based flows
+  - Distinguishing CSRF protection from authentication and authorization
+  - Checking security headers per app requirements without blanket assumptions
+  - Testing rate limits and resource quotas within environment allowances
+  - Verifying errors do not leak credentials, PII, or infrastructure details
+  - Recognizing HTTP client limits when verifying browser cookie policies
+  - Boundary between functional HTTP testing and deep security assessments
+- level1: Reporting and CI
+  level2:
+  - Running HTTP test suites via Gradle or Maven and preserving failure status
+  - Configuring readiness checks before executing CI test stages
+  - Passing base URLs, certificates, and credentials per environment
+  - Archiving JUnit XML, HTML, or native tool reports when supported
+  - Tagging tests, runs, and requests with IDs for log correlation
+  - Capturing requests and responses on failure while redacting secrets
+  - Recording timestamps, inputs, and app versions needed for reproduction
+  - Bounding retries so business bugs and duplicate writes are not masked
+  - Bounding parallel execution to avoid overloading test environments
+  - Collecting evidence and releasing resources when jobs fail or cancel
+  - Distinguishing skipped, deselected, non-executing, and truly passing tests
+- level1: Troubleshooting
+  level2:
+  - Wrong base URL, base path, or port causing unexpected responses
+  - Requests returning HTML or login pages instead of JSON
+  - Double-encoding queries or paths causing server-side misinterpretation
+  - Mismatched Content-Type, Accept, or charset headers
+  - Out-of-scope, expired, or cross-contaminated tokens across tests
+  - Cookies not sent due to domain, path, or client policy mismatches
+  - Auto-followed redirects hiding the response under test
+  - Wrong JSON path dialect or incompatible numeric type comparisons
+  - MockMvc passing while live-server requests fail
+  - Flaky async tests caused by data not yet ready
+  - TLS, proxy, DNS, or connectivity differences between local machines and CI
+  - Hanging tests from unclosed streams or unreleased connections
+  - Tests failing only in full-suite runs due to shared data, sessions, or config
+- level1: Test Suite Maintenance
+  level2:
+  - Keeping assertions strict enough to catch bugs without brittle details
+  - Avoiding full-response snapshots with unstable IDs, timestamps, or ordering
+  - Reusing configuration sensibly without obscuring paths, inputs, and expectations
+  - Keeping test libraries, schemas, and fixtures aligned on compatible versions
+  - Auditing disabled tests, prolonged retries, and leftover test data
+  - Reviewing API changes based on observable behavior and published contracts
+  - Reducing duplication across tools while keeping necessary test layers
+  - Measuring quality by fault detection, diagnosability, and reproducibility
+- level1: Hands-On Practice
+  level2:
+  - Building a CRUD resource test suite with REST Assured
+  - Testing a matrix of valid, boundary, and input-validation failure cases
+  - Testing ownership of a shared resource with two independent accounts
+  - Testing login, cookies, logout, and expired sessions
+  - Testing file upload, download, and binary integrity checks
+  - Testing ETag, conditional requests, and stale-version updates
+  - Testing a 202 async job with bounded polling
+  - Testing SSE with finite completion criteria and connection cleanup
+  - Comparing MockMvc against testing the same endpoint on a random port
+  - Converting a Postman workflow into an automated CI collection run
+  - Reproducing a bug with curl and adding a Java regression test
+  - Finalizing a parallel suite with isolated data and diagnosable reports
+- level1: Reference
+  level2:
+  - Tool selection matrix for in-memory, live-server, and collection tests
+  - HTTP methods table with safety, idempotency, and key assertions
+  - Status code reference and no-content response cases
+  - Request and assertion syntax comparison across REST Assured, MockMvc, and WebTestClient
+  - Checklist for authentication, sessions, redirects, caching, and sensitive data
+  - Troubleshooting checklist when HTTP tests pass locally but fail in CI
+  - Looking up version-accurate docs and verifying tool limitations

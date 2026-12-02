@@ -1,460 +1,460 @@
 menu:
-- level1: Nhập môn pattern matching
+- level1: Introduction to Pattern Matching
   level2:
-  - Pattern matching giải quyết vấn đề gì trong Java
-  - Từ kiểm tra kiểu đến kiểm tra và lấy dữ liệu
-  - Quan hệ giữa target, pattern và pattern variable
-  - Khác biệt giữa pattern matching và ép kiểu thủ công
-  - Các loại pattern trong Java 21
-  - Vai trò của instanceof, switch và record
-  - Lợi ích về tính dễ đọc và an toàn kiểu
-  - Giới hạn của pattern matching
-  - Phạm vi học tập của module
-  - Lộ trình học pattern matching
-- level1: Cú pháp pattern
+  - What Problem Pattern Matching Solves in Java
+  - From Type Checking to Checking and Data Extraction
+  - Relationship Between Target, Pattern, and Pattern Variable
+  - Pattern Matching vs. Manual Casting
+  - Types of Patterns in Java 21
+  - Roles of instanceof, switch, and record
+  - Readability and Type Safety Benefits
+  - Limitations of Pattern Matching
+  - Module Scope and Coverage
+  - Pattern Matching Learning Roadmap
+- level1: Pattern Syntax
   level2:
-  - Pattern là gì trong Java Language Specification
-  - Type pattern và biến được khai báo
-  - Record pattern và danh sách component pattern
-  - Pattern variable được khởi tạo khi nào
-  - Pattern target và kiểu tĩnh của target
-  - Pattern applicability và checked cast compatibility
-  - Pattern resolution theo kiểu của expression
-  - Pattern matching khác với expression evaluation
-  - Pattern matching khác với statement execution
-  - Các tên pattern cần nhận diện trong mã nguồn
-- level1: instanceof cơ bản
+  - What a Pattern Is in the Java Language Specification
+  - Type Patterns and Declared Variables
+  - Record Patterns and Component Pattern Lists
+  - When Pattern Variables Are Initialized
+  - Pattern Targets and Static Target Types
+  - Pattern Applicability and Checked Cast Compatibility
+  - Pattern Resolution by Expression Type
+  - Pattern Matching vs. Expression Evaluation
+  - Pattern Matching vs. Statement Execution
+  - Recognizing Pattern Forms in Source Code
+- level1: instanceof Basics
   level2:
-  - Cú pháp instanceof với type pattern
-  - Thay thế phép cast sau instanceof
-  - Đọc pattern variable trong nhánh true
-  - Kết hợp instanceof với block lệnh
-  - Kết hợp instanceof với biểu thức trả về
-  - Nhiều nhánh instanceof liên tiếp
-  - instanceof với kiểu lớp cụ thể
-  - instanceof với kiểu interface
-  - instanceof với kiểu con và kiểu cha
-  - Khi nào vẫn cần cast tường minh
-- level1: Flow scoping
+  - instanceof Syntax with Type Patterns
+  - Replacing Explicit Casts After instanceof
+  - Reading Pattern Variables in the True Branch
+  - Combining instanceof with Statement Blocks
+  - Combining instanceof with Return Expressions
+  - Chained instanceof Branches
+  - instanceof with Concrete Class Types
+  - instanceof with Interface Types
+  - instanceof with Subtypes and Supertypes
+  - When an Explicit Cast Is Still Needed
+- level1: Flow Scoping
   level2:
-  - Flow scoping là gì
-  - Phạm vi biến trong nhánh if
-  - Phạm vi biến với toán tử &&
-  - Phạm vi biến với toán tử ||
-  - Phạm vi biến sau toán tử phủ định
-  - Phạm vi biến trong else
-  - Phạm vi biến trong while
-  - Phạm vi biến trong conditional expression
-  - Tại sao không thể dùng biến khi match thất bại
-  - Lỗi dùng pattern variable ngoài flow scope
-  - Quan hệ giữa reachability và definite matching
-  - Đọc flow scope qua control flow
-- level1: Pattern variable
+  - What Is Flow Scoping
+  - Variable Scope in if Branches
+  - Variable Scope with the && Operator
+  - Variable Scope with the || Operator
+  - Variable Scope After the Negation Operator
+  - Variable Scope in else Branches
+  - Variable Scope in while Loops
+  - Variable Scope in Conditional Expressions
+  - Why Variables Are Unavailable When Matching Fails
+  - Errors from Using Pattern Variables Outside Flow Scope
+  - Relationship Between Reachability and Definite Matching
+  - Tracing Flow Scope Through Control Flow
+- level1: Pattern Variables
   level2:
-  - Quy tắc khai báo pattern variable
-  - Kiểu của biến được suy ra từ pattern
-  - Tên biến và phạm vi hợp lệ
-  - Không được shadow biến đang có hiệu lực
-  - Tái sử dụng tên biến ở các nhánh độc lập
-  - Pattern variable trong block lồng nhau
-  - Pattern variable trong guard
-  - Pattern variable trong switch rule
-  - Pattern variable trong switch statement group
-  - Đặt tên biến để giữ ngữ nghĩa domain
-- level1: Null và tương thích kiểu
+  - Pattern Variable Declaration Rules
+  - Variable Types Inferred from Patterns
+  - Variable Naming and Valid Scope
+  - Prohibition on Shadowing In-Scope Local Variables
+  - Reusing Variable Names in Independent Branches
+  - Pattern Variables in Nested Blocks
+  - Pattern Variables in Guards
+  - Pattern Variables in Switch Rules
+  - Pattern Variables in Switch Statement Groups
+  - Naming Variables to Preserve Domain Semantics
+- level1: Null Handling and Type Compatibility
   level2:
-  - null có match type pattern hay không
-  - instanceof pattern với target null
-  - null case trong pattern switch
-  - Ném NullPointerException khi thiếu null case
-  - Type pattern có áp dụng cho kiểu primitive không
-  - Kiểu nguồn và kiểu đích phải tương thích thế nào
-  - Downcast compatibility trong pattern
-  - Pattern không thể áp dụng do quan hệ subtype
-  - Phân biệt lỗi biên dịch và kết quả false
-  - Thiết kế nhánh xử lý null rõ ràng
-- level1: Generic và reifiable types
+  - Whether null Matches a Type Pattern
+  - instanceof Patterns with a null Target
+  - The null Case in Pattern Switch
+  - Throwing NullPointerException When a null Case Is Missing
+  - Do Type Patterns Apply to Primitive Types
+  - How Source and Target Types Must Be Compatible
+  - Downcast Compatibility in Patterns
+  - Inapplicable Patterns Due to Subtype Relationships
+  - Distinguishing Compile-Time Errors from False Results
+  - Designing Explicit Null-Handling Branches
+- level1: Generics and Reifiable Types
   level2:
-  - Pattern matching với generic type
-  - Vì sao không thể match trực tiếp mọi parameterized type
-  - Reifiable type trong instanceof
-  - Type erasure ảnh hưởng đến pattern ra sao
-  - Pattern với wildcard
-  - Pattern với raw type và cảnh báo
-  - Kết hợp generic record với record pattern
-  - Suy luận type argument trong pattern
-  - Tránh unchecked cast trong code pattern
-  - Đánh đổi giữa type safety và độ tổng quát
-- level1: Switch pattern
+  - Pattern Matching with Generic Types
+  - Why Arbitrary Parameterized Types Cannot Be Matched Directly
+  - Reifiable Types in instanceof
+  - How Type Erasure Affects Patterns
+  - Patterns with Wildcards
+  - Patterns with Raw Types and Compiler Warnings
+  - Combining Generic Records with Record Patterns
+  - Type Argument Inference in Patterns
+  - Avoiding Unchecked Casts in Pattern Code
+  - Trade-offs Between Type Safety and Generality
+- level1: Pattern Switch
   level2:
-  - Pattern matching trong switch statement
-  - Pattern matching trong switch expression
-  - Selector expression của pattern switch
-  - Type pattern trong nhãn case
-  - Record pattern trong nhãn case
-  - Enum constant trong pattern switch
-  - default trong pattern switch
-  - Arrow rule và colon group
-  - Yield trong switch expression
-  - Giá trị trả về từ từng nhánh pattern
-  - Khi nào switch tốt hơn chuỗi instanceof
-  - Cấu trúc switch dễ mở rộng
-- level1: Case label
+  - Pattern Matching in switch Statements
+  - Pattern Matching in switch Expressions
+  - Selector Expressions in Pattern Switch
+  - Type Patterns in case Labels
+  - Record Patterns in case Labels
+  - Enum Constants in Pattern Switch
+  - default in Pattern Switch
+  - Arrow Rules vs. Colon Statement Groups
+  - yield in switch Expressions
+  - Returning Values from Pattern Branches
+  - When switch Is Better Than Chained instanceof
+  - Structuring Extensible switch Statements
+- level1: Case Labels
   level2:
-  - Cú pháp case với type pattern
-  - Case null và xử lý null rõ ràng
-  - Case default và nhánh dự phòng
-  - Nhãn case hằng số và pattern
-  - Qualified enum constant trong case
-  - Kết hợp nhiều case label
-  - Nhiều pattern trong cùng một nhánh
-  - Khai báo biến ở case label
-  - Giới hạn của pattern trong case
-  - Đọc thứ tự các case từ trên xuống
-  - Case label bị trùng nghĩa
-  - Chọn cấu trúc case dễ kiểm thử
-- level1: Guard when
+  - case Syntax with Type Patterns
+  - case null and Explicit Null Handling
+  - case default and Fallback Branches
+  - Constant case Labels vs. Pattern Labels
+  - Qualified Enum Constants in case Labels
+  - Combining Multiple case Labels
+  - Multiple Patterns in a Single Branch
+  - Declaring Variables in case Labels
+  - Restrictions on Patterns in case Labels
+  - Reading case Order Top to Bottom
+  - Overlapping or Redundant case Labels
+  - Choosing Testable case Structures
+- level1: Guarded Patterns with when
   level2:
-  - Guarded pattern label là gì
-  - Cú pháp pattern kết hợp when
-  - Điều kiện guard được đánh giá khi nào
-  - Scope của pattern variable trong when
-  - Phân biệt when với điều kiện trong thân case
-  - Sắp xếp guard cụ thể trước guard tổng quát
-  - Nhiều guard trên cùng một kiểu
-  - Guard có side effect và rủi ro
-  - Khi nào dùng when thay vì if lồng
-  - Viết guard ngắn và dễ đọc
-- level1: Exhaustive switch
+  - What Is a Guarded Pattern Label
+  - Pattern Syntax with the when Clause
+  - When Guard Conditions Are Evaluated
+  - Pattern Variable Scope Inside when
+  - when Guards vs. Conditions Inside the case Body
+  - Ordering Specific Guards Before General Guards
+  - Multiple Guards for the Same Type
+  - Side Effects in Guards and Their Risks
+  - When to Use when Instead of Nested if
+  - Writing Concise and Readable Guards
+- level1: Exhaustive Switch
   level2:
-  - Exhaustive switch là gì
-  - Exhaustiveness trong switch expression
-  - Exhaustiveness trong pattern switch statement
-  - default như phương án bao phủ
-  - Sealed hierarchy và exhaustive analysis
-  - Enum switch và tập giá trị cố định
-  - Compiler kiểm tra nhánh còn thiếu
-  - Exhaustiveness khi thêm subtype mới
-  - MatchException và thay đổi hierarchy lúc chạy
-  - Thiết kế nhánh không thể xảy ra
-  - Kiểm thử đầy đủ các pattern case
+  - What Is an Exhaustive Switch
+  - Exhaustiveness in switch Expressions
+  - Exhaustiveness in Pattern switch Statements
+  - Using default as a Catch-All Branch
+  - Sealed Hierarchies and Exhaustiveness Analysis
+  - Enum Switches and Fixed Value Sets
+  - Compiler Checks for Missing Branches
+  - Exhaustiveness When Adding New Subtypes
+  - MatchException and Runtime Hierarchy Changes
+  - Handling Unreachable or Impossible Branches
+  - Thoroughly Testing All Pattern Cases
 - level1: Dominance
   level2:
-  - Dominance giữa các pattern
-  - Vì sao pattern tổng quát phải đặt sau
-  - Type pattern cha chi phối type pattern con
-  - Record pattern bị pattern khác chi phối
-  - Guard ảnh hưởng đến dominance thế nào
-  - Case default và dominance
-  - Lỗi compiler do case bị dominated
-  - Sắp xếp case theo độ đặc hiệu
-  - Tách pattern để tránh dominance khó hiểu
-  - Đọc thông báo lỗi dominance
-- level1: Sealed hierarchy
+  - Dominance Between Patterns
+  - Why General Patterns Must Come Last
+  - Supertype Patterns Dominating Subtype Patterns
+  - Record Patterns Dominated by Other Patterns
+  - How Guards Affect Dominance
+  - case default and Dominance
+  - Compiler Errors for Dominated Cases
+  - Ordering Cases by Specificity
+  - Splitting Patterns to Avoid Confusing Dominance
+  - Interpreting Dominance Compiler Errors
+- level1: Sealed Hierarchies
   level2:
-  - Sealed class và sealed interface
-  - permits định nghĩa tập subtype
-  - Sealed hierarchy hỗ trợ exhaustive switch
-  - Direct subtype và final subtype
-  - Non-sealed subtype phá vỡ tính đóng
-  - Pattern switch trên interface sealed
-  - Mở rộng hierarchy mà không phá caller
-  - Sealed domain model cho event và command
-  - Kết hợp sealed type với record
-  - Rủi ro khi hierarchy thay đổi
-- level1: Enum và constant
+  - Sealed Classes and Sealed Interfaces
+  - Defining Allowed Subtypes with permits
+  - How Sealed Hierarchies Enable Exhaustive Switch
+  - Direct Subtypes and final Subtypes
+  - How non-sealed Subtypes Open the Hierarchy
+  - Pattern Switch Over a Sealed Interface
+  - Extending a Hierarchy Without Breaking Callers
+  - Sealed Domain Models for Events and Commands
+  - Combining Sealed Types with Records
+  - Risks When a Sealed Hierarchy Evolves
+- level1: Enums and Constants
   level2:
-  - Switch với enum constant
-  - Qualified enum constant trong Java 21
-  - Pattern type và enum type trong cùng switch
-  - Xử lý enum chưa biết ở default
-  - Enum evolution và khả năng tương thích
-  - So sánh enum switch với map tra cứu
-  - Đặt tên nhánh enum có ý nghĩa
-  - Kiểm thử toàn bộ enum domain
-- level1: Record patterns
+  - Switching on Enum Constants
+  - Qualified Enum Constants in Java 21
+  - Mixing Pattern Types and Enum Constants in One Switch
+  - Handling Unknown Enum Values in default
+  - Enum Evolution and Binary Compatibility
+  - Comparing Enum Switch with Lookup Maps
+  - Naming Enum Branches Meaningfully
+  - Testing the Full Enum Domain
+- level1: Record Patterns
   level2:
-  - Record pattern là gì
-  - Match record và lấy component cùng lúc
-  - Cú pháp record pattern cơ bản
-  - Component pattern trong record pattern
-  - Record pattern không phải accessor call thông thường
-  - Null record và nested component
-  - Record pattern trong instanceof
-  - Record pattern trong switch
-  - Bỏ qua component không cần dùng
-  - Pattern variable của record component
-  - Record pattern và tính bất biến của record
-  - Khi nào record pattern làm code rõ hơn
-- level1: Nested record patterns
+  - What Is a Record Pattern
+  - Matching a Record and Extracting Components Together
+  - Basic Record Pattern Syntax
+  - Component Patterns Inside a Record Pattern
+  - Record Patterns vs. Plain Accessor Calls
+  - Null Records and Nested Components
+  - Record Patterns in instanceof
+  - Record Patterns in switch
+  - Ignoring Unused Components
+  - Pattern Variables for Record Components
+  - Record Patterns and Record Immutability
+  - When Record Patterns Improve Code Clarity
+- level1: Nested Record Patterns
   level2:
-  - Lồng record pattern nhiều cấp
-  - Destructure object graph theo cấu trúc record
-  - Kết hợp type pattern và record pattern
-  - Pattern component chứa record khác
-  - Pattern component chứa sealed type
-  - Xử lý null ở từng cấp lồng
-  - Scope của biến trong nested pattern
-  - Đọc nested pattern từ ngoài vào trong
-  - Giới hạn độ sâu để giữ tính dễ đọc
-  - Refactor nested pattern thành phương thức domain
-  - Kiểm thử các cấu trúc lồng không hợp lệ
-- level1: Generic record patterns
+  - Multi-Level Nested Record Patterns
+  - Destructuring Object Graphs by Record Shape
+  - Combining Type Patterns and Record Patterns
+  - Component Patterns Containing Another Record
+  - Component Patterns Containing a Sealed Type
+  - Handling Nulls at Each Nesting Level
+  - Variable Scope in Nested Patterns
+  - Reading Nested Patterns from Outside In
+  - Limiting Nesting Depth for Readability
+  - Refactoring Deep Nested Patterns into Domain Methods
+  - Testing Invalid or Mismatched Nested Structures
+- level1: Generic Record Patterns
   level2:
-  - Record pattern với generic record
-  - Suy luận type argument trong record pattern
-  - Pattern type argument và target type
-  - Wildcard trong generic record pattern
-  - Nested generic record pattern
-  - Giới hạn do type erasure
-  - Tránh raw record pattern
-  - Compiler inference và trường hợp cần type rõ ràng
-  - Kiểm thử generic record pattern
+  - Record Patterns with Generic Records
+  - Type Argument Inference in Record Patterns
+  - Pattern Type Arguments and Target Types
+  - Wildcards in Generic Record Patterns
+  - Nested Generic Record Patterns
+  - Limitations Imposed by Type Erasure
+  - Avoiding Raw Record Patterns
+  - Compiler Inference vs. Explicit Type Arguments
+  - Testing Generic Record Patterns
 - level1: Deconstruction
   level2:
-  - Deconstruction pattern và mục tiêu thiết kế
-  - Lấy nhiều component thay cho gọi accessor lặp lại
-  - Deconstruct record phẳng
-  - Deconstruct record lồng nhau
-  - Kết hợp deconstruction với điều kiện
-  - Kết hợp deconstruction với switch
-  - Đặt tên component variable
-  - Chọn component cần lấy
-  - Khi deconstruction làm mất ngữ cảnh
-  - So sánh deconstruction với mapping thủ công
-- level1: Kết hợp patterns
+  - Deconstruction Patterns and Design Goals
+  - Extracting Multiple Components Instead of Repeated Accessors
+  - Deconstructing Flat Records
+  - Deconstructing Nested Records
+  - Combining Deconstruction with Conditions
+  - Combining Deconstruction with switch
+  - Naming Component Variables
+  - Selecting Which Components to Extract
+  - When Deconstruction Obscures Context
+  - Comparing Deconstruction with Manual Mapping
+- level1: Composing Patterns
   level2:
-  - Kết hợp type pattern với &&
-  - Kết hợp pattern với phép phủ định
-  - Kết hợp pattern với guard
-  - Kết hợp record pattern với type pattern
-  - Kết hợp sealed type với exhaustive switch
-  - Kết hợp nhiều nhánh type hierarchy
-  - Giữ điều kiện pattern tuyến tính
-  - Tránh điều kiện lồng quá sâu
-  - Tách predicate phức tạp thành phương thức
-  - Đánh giá tính dễ đọc của pattern composition
-- level1: Pattern trong biểu thức
+  - Combining Type Patterns with &&
+  - Combining Patterns with Negation
+  - Combining Patterns with Guards
+  - Combining Record Patterns with Type Patterns
+  - Combining Sealed Types with Exhaustive Switch
+  - Handling Multiple Branches of a Type Hierarchy
+  - Keeping Pattern Conditions Linear
+  - Avoiding Deeply Nested Conditions
+  - Extracting Complex Predicates into Methods
+  - Evaluating Readability of Pattern Composition
+- level1: Patterns in Expressions
   level2:
-  - Pattern trong instanceof expression
-  - Pattern trong switch expression
-  - Tính giá trị từ pattern switch
-  - Exhaustive expression và lỗi thiếu case
-  - Arrow expression và hiệu ứng phụ
-  - yield trong switch expression
-  - Dùng pattern expression trong return
-  - Pattern expression trong lambda
-  - Giới hạn khi nhồi quá nhiều logic vào expression
-- level1: Pattern trong statement
+  - Patterns in instanceof Expressions
+  - Patterns in switch Expressions
+  - Computing Values with Pattern Switch
+  - Exhaustive Expressions and Missing-Case Errors
+  - Arrow Expressions and Side Effects
+  - Using yield in switch Expressions
+  - Using Pattern Expressions in return Statements
+  - Pattern Expressions Inside Lambdas
+  - Risks of Cramming Too Much Logic into Expressions
+- level1: Patterns in Statements
   level2:
-  - Pattern trong if statement
-  - Pattern trong while statement
-  - Pattern trong for statement
-  - Pattern trong switch statement
-  - Scope pattern variable qua block
-  - Break và continue trong pattern branch
-  - Return sớm sau khi match
-  - Giảm nesting bằng guard clause
-  - Khi statement rõ hơn expression
-- level1: Compiler và type checking
+  - Patterns in if Statements
+  - Patterns in while Statements
+  - Patterns in for Statements
+  - Patterns in switch Statements
+  - Pattern Variable Scope Across Statement Blocks
+  - break and continue Inside Pattern Branches
+  - Early return After a Pattern Match
+  - Reducing Nesting with Guard Clauses
+  - When Statements Are Clearer Than Expressions
+- level1: Compiler and Type Checking
   level2:
-  - Compiler phân tích pattern như thế nào
-  - Applicability của pattern tại compile time
-  - Definite matching và flow analysis
-  - Exhaustiveness analysis
-  - Dominance analysis
-  - Pattern không thể xảy ra
-  - Cast dư thừa sau pattern match
-  - Lỗi do selector type không phù hợp
-  - Lỗi do record component pattern không tương thích
-  - Đọc cảnh báo và lỗi pattern của javac
-  - Dùng compiler như công cụ thiết kế
-- level1: Refactor legacy cast
+  - How the Compiler Analyzes Patterns
+  - Compile-Time Pattern Applicability
+  - Definite Matching and Flow Analysis
+  - Exhaustiveness Analysis
+  - Dominance Analysis
+  - Unreachable or Impossible Patterns
+  - Redundant Casts After Pattern Matching
+  - Errors from Incompatible Selector Types
+  - Errors from Incompatible Record Component Patterns
+  - Reading javac Pattern Warnings and Errors
+  - Using the Compiler as a Design Tool
+- level1: Refactoring Legacy Casts
   level2:
-  - Nhận diện mã instanceof rồi cast thủ công
-  - Refactor một nhánh kiểm tra kiểu
-  - Refactor chuỗi if-else theo subtype
-  - Refactor cast lồng nhau
-  - Refactor null check cùng type check
-  - Refactor switch trên type tag
-  - Bảo toàn behavior khi thay cú pháp
-  - So sánh diff trước và sau refactor
-  - Tránh refactor khi domain chưa rõ
-  - Đặt tiêu chí hoàn tất refactor
-- level1: Thiết kế domain model
+  - Spotting instanceof-Then-Cast Boilerplate
+  - Refactoring a Single Type-Check Branch
+  - Refactoring if-else Chains by Subtype
+  - Refactoring Nested Casts
+  - Refactoring Combined Null and Type Checks
+  - Refactoring Switches on Type Tags
+  - Preserving Behavior During Syntax Refactoring
+  - Comparing Diffs Before and After Refactoring
+  - Avoiding Refactoring When the Domain Is Unclear
+  - Defining Refactoring Completion Criteria
+- level1: Domain Model Design
   level2:
-  - Chọn interface hay sealed interface
-  - Chọn record cho dữ liệu bất biến
-  - Mô hình hóa variant bằng subtype
-  - Biểu diễn event bằng sealed hierarchy
-  - Biểu diễn command bằng record
-  - Đặt behavior ở domain type hay switch
-  - Visitor pattern và pattern switch
-  - Mở rộng type hierarchy có kiểm soát
-  - Tách dữ liệu và hành vi khi cần
-  - Thiết kế model để pattern có ý nghĩa
-- level1: Tính dễ đọc
+  - Choosing Between interface and sealed interface
+  - Choosing record for Immutable Data
+  - Modeling Variants with Subtypes
+  - Representing Events with Sealed Hierarchies
+  - Representing Commands with Records
+  - Placing Behavior in Domain Types vs. Pattern Switch
+  - The Visitor Pattern vs. Pattern Switch
+  - Controlled Extension of Type Hierarchies
+  - Separating Data and Behavior When Appropriate
+  - Designing Models That Make Patterns Meaningful
+- level1: Code Readability
   level2:
-  - Đặt tên pattern variable theo domain
-  - Giới hạn số pattern trong một method
-  - Chọn giữa if và switch
-  - Chọn giữa pattern và polymorphism
-  - Tránh pattern chỉ để rút ngắn code
-  - Giữ nhánh case cùng mức trừu tượng
-  - Tách guard dài thành predicate
-  - Ghi chú khi pattern dựa trên invariant
-  - Giữ code tương thích với người đọc Java cũ
-  - Review readability của pattern matching
-- level1: Lỗi thường gặp
+  - Naming Pattern Variables After the Domain
+  - Limiting the Number of Patterns per Method
+  - Choosing Between if and switch
+  - Choosing Between Patterns and Polymorphism
+  - Avoiding Patterns Just to Shorten Code
+  - Keeping case Branches at a Consistent Abstraction Level
+  - Extracting Long Guards into Predicates
+  - Documenting When Patterns Rely on Invariants
+  - Keeping Code Accessible to Classic Java Readers
+  - Reviewing Pattern Matching Readability
+- level1: Common Pitfalls
   level2:
-  - Dùng pattern variable ngoài flow scope
-  - Đặt case tổng quát trước case cụ thể
-  - Quên xử lý null
-  - Dùng raw type để né generic limitation
-  - Lạm dụng default làm mất exhaustive check
-  - Ép kiểu lại sau khi đã match
-  - Lồng record pattern quá sâu
-  - Trộn logic nghiệp vụ vào guard
-  - Nhầm record pattern với constructor pattern
-  - Nhầm pattern switch với switch cũ
-  - Bỏ qua thay đổi khi subtype mới xuất hiện
-  - Không kiểm thử nhánh không thể xảy ra
-- level1: Exception và null
+  - Using Pattern Variables Outside Flow Scope
+  - Placing General Cases Before Specific Cases
+  - Forgetting to Handle null
+  - Using Raw Types to Bypass Generic Restrictions
+  - Overusing default and Losing Exhaustiveness Checks
+  - Redundantly Casting After a Match
+  - Nesting Record Patterns Too Deeply
+  - Mixing Business Logic into Guards
+  - Confusing Record Patterns with Constructors
+  - Confusing Pattern Switch with Legacy Switch
+  - Missing Updates When New Subtypes Are Added
+  - Failing to Test Unreachable or Edge Branches
+- level1: Exceptions and Nulls
   level2:
-  - Exception trong accessor của record pattern
-  - Pattern matching hoàn tất bất thường
-  - MatchException và nguyên nhân gốc
-  - NullPointerException khi thiếu null case
-  - Xử lý exception trong case body
-  - Không che giấu lỗi bằng default
-  - Tách lỗi dữ liệu khỏi lỗi điều khiển
-  - Thiết kế contract null của domain type
-- level1: Kiểm thử
+  - Exceptions in Record Pattern Accessors
+  - Abrupt Completion in Pattern Matching
+  - MatchException and Its Root Causes
+  - NullPointerException When a null Case Is Omitted
+  - Handling Exceptions Inside case Bodies
+  - Avoiding Masking Errors with default
+  - Separating Data Errors from Control-Flow Errors
+  - Designing Null Contracts for Domain Types
+- level1: Testing
   level2:
-  - Kiểm thử type pattern match và không match
-  - Kiểm thử flow branch với dữ liệu biên
-  - Kiểm thử null trong instanceof
-  - Kiểm thử null case trong switch
-  - Kiểm thử từng subtype của sealed hierarchy
-  - Kiểm thử exhaustive switch
-  - Kiểm thử dominance bằng compile failure
-  - Kiểm thử nested record pattern
-  - Kiểm thử pattern với generic record
-  - Kiểm thử guard đúng và sai
-  - Property-based test cho pattern
-  - Đọc coverage theo nhánh pattern
+  - Testing Matching and Non-Matching Type Patterns
+  - Testing Flow Branches with Boundary Data
+  - Testing null in instanceof
+  - Testing null Cases in switch
+  - Testing Every Subtype of a Sealed Hierarchy
+  - Testing Exhaustive Switches
+  - Verifying Dominance via Expected Compile Failures
+  - Testing Nested Record Patterns
+  - Testing Patterns with Generic Records
+  - Testing True and False Guard Outcomes
+  - Property-Based Testing for Patterns
+  - Interpreting Coverage Across Pattern Branches
 - level1: Debugging
   level2:
-  - Đọc giá trị pattern variable khi debug
-  - Đặt breakpoint trong guarded case
-  - Theo dõi case được chọn
-  - Phân tích vì sao pattern không match
-  - Kiểm tra selector type thực tế
-  - Kiểm tra null trước pattern
-  - Debug nested record pattern
-  - Dùng test nhỏ để cô lập pattern lỗi
-- level1: Hiệu năng
+  - Inspecting Pattern Variable Values During Debugging
+  - Setting Breakpoints in Guarded Cases
+  - Tracing Which case Branch Was Selected
+  - Diagnosing Why a Pattern Did Not Match
+  - Checking the Runtime Selector Type
+  - Checking for null Before Pattern Evaluation
+  - Debugging Nested Record Patterns
+  - Using Minimal Tests to Isolate Failing Patterns
+- level1: Performance
   level2:
-  - Chi phí runtime của type check
-  - Chi phí accessor trong record pattern
-  - Pattern switch và số lượng nhánh
-  - Tác động của nested deconstruction
-  - Pattern matching có thay thế mọi tối ưu không
-  - Đo hiệu năng bằng benchmark
-  - Tránh accessor có side effect hoặc quá đắt
-  - So sánh pattern với polymorphic dispatch
-  - Đánh đổi hiệu năng với khả năng đọc
-- level1: Tương thích Java
+  - Runtime Cost of Type Checks
+  - Accessor Invocation Cost in Record Patterns
+  - Pattern Switch and Branch Count
+  - Impact of Nested Deconstruction
+  - Does Pattern Matching Replace Micro-Optimizations
+  - Measuring Performance with Benchmarks
+  - Avoiding Expensive or Side-Effecting Accessors
+  - Comparing Patterns with Polymorphic Dispatch
+  - Balancing Performance Against Readability
+- level1: Java Version Compatibility
   level2:
-  - Mốc phiên bản của pattern matching for instanceof
-  - Mốc phiên bản của pattern switch
-  - Mốc phiên bản của record patterns
-  - Feature đã final và feature preview
-  - Khác biệt syntax giữa các phiên bản
-  - Java 21 và pattern matching đã hoàn thiện
-  - Biên dịch với --release phù hợp
-  - Kiểm tra toolchain của dự án
-  - Migration từ preview feature
-  - Chiến lược hỗ trợ nhiều JDK
-- level1: Build và tooling
+  - Release Milestones for Pattern Matching for instanceof
+  - Release Milestones for Pattern Matching for switch
+  - Release Milestones for Record Patterns
+  - Finalized Features vs. Preview Features
+  - Syntax Differences Across Java Versions
+  - Java 21 and Finalized Pattern Matching
+  - Compiling with the Appropriate --release Flag
+  - Verifying the Project Toolchain
+  - Migrating from Preview Features
+  - Strategies for Supporting Multiple JDK Versions
+- level1: Build and Tooling
   level2:
-  - Cấu hình sourceCompatibility cho pattern
-  - Cấu hình toolchain Java 21
-  - Dùng javac để kiểm tra syntax
-  - IDE hỗ trợ pattern matching
-  - Compiler warning liên quan pattern
-  - Checkstyle và quy ước pattern
-  - Static analysis cho switch exhaustiveness
-  - Kiểm tra bytecode sau compilation
-- level1: API và tài liệu
+  - Configuring sourceCompatibility for Patterns
+  - Configuring a Java 21 Toolchain
+  - Using javac to Validate Pattern Syntax
+  - IDE Support for Pattern Matching
+  - Pattern-Related Compiler Warnings
+  - Checkstyle and Pattern Style Conventions
+  - Static Analysis for Switch Exhaustiveness
+  - Inspecting Compiled Bytecode
+- level1: APIs and Documentation
   level2:
-  - Viết Javadoc cho sealed hierarchy
-  - Ghi rõ invariant giúp exhaustive switch
-  - Tài liệu hóa null behavior
-  - Tài liệu hóa subtype được phép
-  - Tài liệu hóa record component
-  - Minh họa pattern bằng ví dụ tối thiểu
-  - Ghi chú phiên bản Java yêu cầu
-  - Đưa pattern guideline vào code review
-- level1: Case study hình học
+  - Writing Javadoc for Sealed Hierarchies
+  - Documenting Invariants That Support Exhaustive Switch
+  - Documenting Null Behavior
+  - Documenting Permitted Subtypes
+  - Documenting Record Components
+  - Illustrating Patterns with Minimal Examples
+  - Noting Required Java Versions
+  - Adding Pattern Guidelines to Code Reviews
+- level1: 'Case Study: Geometry'
   level2:
-  - Thiết kế Shape bằng sealed interface
-  - Biểu diễn Rectangle và Circle bằng record
-  - Tính chu vi bằng pattern switch
-  - Tính diện tích bằng record pattern
-  - Xử lý null shape
-  - Thêm subtype mới và compiler feedback
-  - Dùng guard cho hình có điều kiện
-  - So sánh với instanceof và cast cũ
-  - Kiểm thử toàn bộ hình
-  - Đo khả năng mở rộng của hierarchy
-  - Tách calculation khỏi model khi cần
-  - Tổng kết lựa chọn thiết kế
-- level1: Case study command
+  - Designing Shape as a Sealed Interface
+  - Representing Rectangle and Circle as Records
+  - Computing Perimeter with Pattern Switch
+  - Computing Area with Record Patterns
+  - Handling a null Shape
+  - Adding a New Subtype and Compiler Feedback
+  - Using Guards for Conditional Shape Logic
+  - Comparing with Legacy instanceof and Casts
+  - Testing All Shape Variants
+  - Assessing Hierarchy Extensibility
+  - Separating Calculations from the Model When Needed
+  - Summarizing Geometry Design Choices
+- level1: 'Case Study: Commands'
   level2:
-  - Thiết kế sealed command hierarchy
-  - Biểu diễn command payload bằng record
-  - Dispatch command bằng pattern switch
-  - Xử lý command không hợp lệ
-  - Dùng exhaustive switch cho handler
-  - Dùng guard cho quyền hoặc trạng thái
-  - Thêm command mới an toàn
-  - Kiểm thử handler theo subtype
-  - Ghi log pattern đã chọn
-  - So sánh với registry handler
-- level1: Case study record
+  - Designing a Sealed Command Hierarchy
+  - Representing Command Payloads with Records
+  - Dispatching Commands with Pattern Switch
+  - Handling Invalid Commands
+  - Using Exhaustive Switch in Handlers
+  - Using Guards for Permissions or State
+  - Safely Adding New Commands
+  - Testing Handlers by Subtype
+  - Logging the Matched Pattern
+  - Comparing with Handler Registries
+- level1: 'Case Study: Order Records'
   level2:
-  - Thiết kế nested record cho dữ liệu đơn hàng
-  - Match cấu trúc order bằng record pattern
-  - Lấy customer và amount trong một pattern
-  - Kiểm tra điều kiện bằng when
-  - Xử lý component null
-  - Kết hợp order record với sealed event
-  - Refactor accessor chain dài
-  - Kiểm thử dữ liệu thiếu component
-  - Đánh giá độ sâu nested pattern
-  - Tổng kết deconstruction trong domain
-- level1: Thực hành tổng hợp
+  - Designing Nested Records for Order Data
+  - Matching Order Structure with Record Patterns
+  - Extracting Customer and Amount in One Pattern
+  - Checking Conditions with when
+  - Handling Null Components
+  - Combining Order Records with Sealed Events
+  - Refactoring Long Accessor Chains
+  - Testing Data with Missing Components
+  - Evaluating Nested Pattern Depth
+  - Summarizing Deconstruction in the Domain
+- level1: Capstone Practice
   level2:
-  - Viết type pattern thay cho cast thủ công
-  - Viết switch expression trên sealed type
-  - Viết guarded case bằng when
-  - Viết record pattern lồng nhau
-  - Bổ sung null case đúng chủ đích
-  - Sửa lỗi dominated case
-  - Làm cho switch exhaustive
-  - Refactor một module legacy
-  - Viết test cho mọi subtype
-  - Kiểm tra với Java compiler
-  - Review khả năng đọc của lời giải
-  - Tổng kết pattern matching bằng mini project
-- level1: Checklist pattern
+  - Replacing Manual Casts with Type Patterns
+  - Writing switch Expressions Over Sealed Types
+  - Writing Guarded Cases with when
+  - Writing Nested Record Patterns
+  - Adding Intentional null Cases
+  - Fixing Dominated Case Errors
+  - Making a switch Exhaustive
+  - Refactoring a Legacy Module
+  - Writing Tests for Every Subtype
+  - Verifying with the Java Compiler
+  - Reviewing Solution Readability
+  - Consolidating Pattern Matching in a Mini Project
+- level1: Pattern Matching Checklist
   level2:
-  - Checklist chọn type pattern
-  - Checklist kiểm tra flow scope
-  - Checklist xử lý null
-  - Checklist sắp xếp case
-  - Checklist exhaustive và sealed type
-  - Checklist record pattern
-  - Checklist tương thích phiên bản
-  - Checklist review và kiểm thử
+  - Checklist for Choosing Type Patterns
+  - Checklist for Checking Flow Scope
+  - Checklist for Null Handling
+  - Checklist for Ordering Cases
+  - Checklist for Exhaustiveness and Sealed Types
+  - Checklist for Record Patterns
+  - Checklist for Version Compatibility
+  - Checklist for Code Review and Testing

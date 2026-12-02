@@ -1,282 +1,282 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Trừu tượng hóa là gì và vấn đề cần giải quyết
-  - Phân biệt trừu tượng hóa với đóng gói và kế thừa
-  - Hợp đồng, cách triển khai và mã sử dụng hợp đồng
-  - Vai trò của lớp trừu tượng và interface trong Java
-  - Quan hệ giữa kiểu, đối tượng, trạng thái và hành vi
-  - 'Một ví dụ xuyên suốt: nhiều cách xử lý cùng một yêu cầu'
-  - Kiến thức tiên quyết và trình tự học đề xuất
-  - Phạm vi Java Core và cách đối chiếu phiên bản JDK
-- level1: Nền tảng kiểu
+  - What Abstraction Is and the Problems It Solves
+  - Distinguishing Abstraction from Encapsulation and Inheritance
+  - Contracts, Implementations, and Consumer Code
+  - Roles of Abstract Classes and Interfaces in Java
+  - Relationship Among Types, Objects, State, and Behavior
+  - 'A Running Example: Multiple Ways to Handle the Same Request'
+  - Prerequisites and Recommended Learning Sequence
+  - Java Core Scope and How to Cross-Check JDK Versions
+- level1: Type Foundations
   level2:
-  - Kiểu tham chiếu và kiểu thực tế của đối tượng
-  - Quan hệ kiểu cha và kiểu con
-  - Kế thừa kiểu, kế thừa mã và kế thừa trạng thái
-  - Đơn kế thừa lớp và đa kế thừa interface
-  - Phân biệt extends và implements
-  - Phạm vi truy cập public, protected, package-private và private
-  - Đọc sơ đồ lớp và quan hệ thực thi hợp đồng
-- level1: Lớp trừu tượng
+  - Reference Type vs. Actual Runtime Type of an Object
+  - Supertype and Subtype Relationships
+  - Type Inheritance, Code Inheritance, and State Inheritance
+  - Single Class Inheritance vs. Multiple Interface Inheritance
+  - Distinguishing extends and implements
+  - 'Access Levels: public, protected, package-private, and private'
+  - Reading Class Diagrams and Contract Implementation Relationships
+- level1: Abstract Classes
   level2:
-  - Cú pháp khai báo abstract class
-  - Vì sao không thể khởi tạo trực tiếp lớp trừu tượng
-  - Lớp trừu tượng có hoặc không có phương thức abstract
-  - Thuộc tính và trạng thái dùng chung của các lớp con
-  - Phương thức có thân và mã triển khai dùng chung
-  - Thành viên static, final và private trong lớp trừu tượng
-  - Constructor và lựa chọn phạm vi truy cập
-  - Chuỗi kế thừa qua nhiều lớp trừu tượng
-  - Lớp con cụ thể và trách nhiệm hoàn thiện triển khai
-  - Tổ hợp modifier hợp lệ và xung đột abstract với final
-- level1: Phương thức abstract
+  - Syntax for Declaring an abstract class
+  - Why Abstract Classes Cannot Be Instantiated Directly
+  - Abstract Classes With or Without abstract Methods
+  - Fields and Shared State Across Subclasses
+  - Concrete Methods and Shared Implementation Code
+  - Static, final, and private Members in Abstract Classes
+  - Constructors and Choosing Visibility Modifiers
+  - Inheritance Chains Across Multiple Abstract Classes
+  - Concrete Subclasses and Responsibility for Completing Implementations
+  - Valid Modifier Combinations and the abstract-vs-final Conflict
+- level1: Abstract Methods
   level2:
-  - Cú pháp khai báo và dấu chấm phẩy thay cho thân phương thức
-  - Quan hệ giữa phương thức abstract và lớp chứa nó
-  - Tham số, kiểu trả về và mệnh đề throws
-  - Phạm vi public, protected và package-private
-  - Vì sao abstract không kết hợp với private, static hoặc final
-  - Các modifier không hợp lệ khác của phương thức abstract
-  - Overload phương thức abstract
-  - Khai báo lại phương thức đã có thân thành abstract
-  - Phương thức package-private khi lớp con nằm khác package
-- level1: Khởi tạo đối tượng
+  - Declaration Syntax and Semicolons Instead of Method Bodies
+  - Relationship Between an abstract Method and Its Enclosing Class
+  - Parameters, Return Types, and throws Clauses
+  - public, protected, and package-private Visibility
+  - Why abstract Cannot Combine with private, static, or final
+  - Other Illegal Modifiers on abstract Methods
+  - Overloading abstract Methods
+  - Re-Declaring an Inherited Concrete Method as abstract
+  - package-private Methods When Subclasses Live in Another Package
+- level1: Object Initialization
   level2:
-  - Constructor lớp cha khi khởi tạo lớp con
-  - Chuỗi gọi super và truyền dữ liệu bắt buộc
-  - Thứ tự khởi tạo thuộc tính, khối khởi tạo và constructor
-  - Duy trì trạng thái hợp lệ trong lớp trừu tượng
-  - Rủi ro gọi phương thức có thể bị ghi đè trong constructor
-  - Tránh để this thoát ra khi đối tượng chưa khởi tạo xong
-  - Constructor không được kế thừa và không thể abstract
-  - Factory tạo lớp cụ thể nhưng trả về kiểu trừu tượng
-- level1: Khai báo interface
+  - Superclass Constructors During Subclass Instantiation
+  - super Chaining and Passing Required Data
+  - Initialization Order of Fields, Initializer Blocks, and Constructors
+  - Maintaining Valid Invariants Inside Abstract Classes
+  - Risks of Calling Overridable Methods from Constructors
+  - Preventing this Escape Before Object Construction Finishes
+  - Why Constructors Are Not Inherited and Cannot Be abstract
+  - Factories Constructing Concrete Classes While Returning Abstract Types
+- level1: Declaring Interfaces
   level2:
-  - Cú pháp, tên và mục đích của interface
-  - Interface là kiểu tham chiếu và ngầm định abstract
-  - 'Interface cấp cao nhất: public và package-private'
-  - Interface mở rộng một hoặc nhiều interface bằng extends
-  - Lớp thực thi một hoặc nhiều interface bằng implements
-  - Vì sao interface không có constructor và thuộc tính instance
-  - Kiểu thành viên được khai báo bên trong interface
-  - Phân biệt interface thông thường với annotation interface
-- level1: Thành viên interface
+  - Syntax, Naming, and Purpose of Interfaces
+  - Interfaces as Reference Types and Implicit abstract Modifiers
+  - 'Top-Level Interfaces: public and package-private'
+  - Interfaces Extending One or More Interfaces with extends
+  - Classes Implementing One or More Interfaces with implements
+  - Why Interfaces Have No Constructors or Instance Fields
+  - Member Types Allowed Inside an Interface
+  - Distinguishing Regular Interfaces from Annotation Interfaces
+- level1: Interface Members
   level2:
-  - Phân loại phương thức abstract, default, static và private
-  - Phương thức abstract ngầm định public
-  - Thuộc tính ngầm định public static final và bắt buộc khởi tạo
-  - Phân biệt thuộc tính final với đối tượng bất biến
-  - Hằng thời điểm biên dịch và thuộc tính cần khởi tạo lúc chạy
-  - Truy cập hằng qua tên interface và xử lý tên hằng trùng nhau
-  - Giới hạn truy cập và modifier không hợp lệ
-  - Giới hạn tham chiếu thuộc tính và thứ tự khai báo
-- level1: Triển khai hợp đồng
+  - Classifying abstract, default, static, and private Methods
+  - Implicitly public abstract Methods
+  - Implicitly public static final Fields and Mandatory Initialization
+  - Distinguishing final Fields from Immutable Objects
+  - Compile-Time Constants vs. Runtime-Initialized Fields
+  - Accessing Constants via Interface Name and Resolving Ambiguous Names
+  - Visibility Limits and Illegal Modifiers
+  - Field Reference Restrictions and Declaration Order
+- level1: Implementing Contracts
   level2:
-  - Triển khai đầy đủ các phương thức abstract còn thiếu
-  - Phương thức thực thi interface phải public
-  - Lớp trừu tượng thực thi một phần interface
-  - Dùng phương thức kế thừa từ lớp cha để đáp ứng interface
-  - Một phương thức đáp ứng nhiều interface có cùng chữ ký
-  - Nhiều interface có yêu cầu kiểu trả về không tương thích
-  - Triển khai tường minh bằng phương thức có @Override
-  - Không tự động trở thành kiểu con chỉ vì có phương thức giống nhau
-  - Giữ đúng ý nghĩa hợp đồng bên cạnh việc biên dịch thành công
-- level1: Ghi đè phương thức
+  - Implementing All Missing abstract Methods
+  - Why Interface Implementation Methods Must Be public
+  - Abstract Classes Partially Implementing an Interface
+  - Satisfying an Interface Using Methods Inherited from a Superclass
+  - One Method Satisfying Multiple Interfaces with Matching Signatures
+  - Multiple Interfaces with Incompatible Return Type Requirements
+  - Explicit Implementation with @Override Methods
+  - No Automatic Subtyping Solely from Matching Method Signatures
+  - Honoring Semantic Contracts Beyond Compiling Successfully
+- level1: Method Overriding
   level2:
-  - Chữ ký phương thức và điều kiện ghi đè
-  - Phân biệt override, overload và static method hiding
-  - Không thu hẹp phạm vi truy cập khi ghi đè
-  - Kiểu trả về đồng biến và giới hạn với kiểu nguyên thủy
-  - Checked exception khi ghi đè phương thức
-  - Unchecked exception và trách nhiệm của mã gọi
-  - Phương thức final, private và static trong quan hệ kế thừa
-  - Vai trò của @Override trong phát hiện sai chữ ký
-  - Tham số varargs, mảng và các nhầm lẫn khi ghi đè
-  - Gọi triển khai lớp cha bằng super
-- level1: Đa hình
+  - Method Signatures and Overriding Rules
+  - Distinguishing Overriding, Overloading, and Static Method Hiding
+  - Never Narrowing Access Visibility When Overriding
+  - Covariant Return Types and Limits with Primitive Types
+  - Checked Exceptions When Overriding Methods
+  - Unchecked Exceptions and Caller Responsibility
+  - final, private, and static Methods in Inheritance Hierarchies
+  - Role of @Override in Catching Signature Mismatches
+  - Varargs, Arrays, and Common Overriding Pitfalls
+  - Invoking Superclass Implementations with super
+- level1: Polymorphism
   level2:
-  - Khai báo biến, tham số và kiểu trả về bằng kiểu trừu tượng
-  - Liên kết động khi gọi phương thức instance
-  - Phương thức được phép gọi theo kiểu khai báo
-  - Chọn overload lúc biên dịch và chọn override lúc chạy
-  - Upcast và downcast giữa lớp, lớp trừu tượng và interface
-  - instanceof, pattern matching và kiểm tra trước khi ép kiểu
-  - ClassCastException và giới hạn ép kiểu không hợp lệ
-  - Đối tượng null và lời gọi qua tham chiếu interface
-  - Vì sao truy cập field và phương thức static không đa hình
-- level1: Phương thức default
+  - Declaring Variables, Parameters, and Return Types with Abstract Types
+  - Dynamic Dispatch on Instance Method Calls
+  - Methods Callable Based on Static Declared Type
+  - Compile-Time Overload Selection vs. Runtime Override Selection
+  - Upcasting and Downcasting Among Classes, Abstract Classes, and Interfaces
+  - instanceof, Pattern Matching, and Checks Before Casting
+  - ClassCastException and Illegal Cast Restrictions
+  - null References and Calls Through Interface References
+  - Why Field Access and static Methods Are Not Polymorphic
+- level1: Default Methods
   level2:
-  - Động cơ bổ sung default method từ Java 8
-  - Cú pháp và thân phương thức default
-  - Gọi phương thức abstract từ phương thức default
-  - Ghi đè default method trong lớp triển khai
-  - Kế thừa default method qua interface con
-  - Biến default method thành yêu cầu abstract ở interface con
-  - Gọi default method bằng InterfaceName.super
-  - Giới hạn gọi super qua interface trực tiếp
-  - Giới hạn chia sẻ trạng thái và hợp đồng của default method
-- level1: Static và private
+  - Motivation for Adding default Methods in Java 8
+  - Syntax and Bodies of default Methods
+  - Calling abstract Methods from default Methods
+  - Overriding default Methods in Implementing Classes
+  - Inheriting default Methods Through Subinterfaces
+  - Turning a default Method Back into an abstract Requirement in Subinterfaces
+  - Calling a default Method with InterfaceName.super
+  - Restriction on Calling super Only Through Direct Superinterfaces
+  - State-Sharing Limits and Contracts of default Methods
+- level1: Static and Private Methods
   level2:
-  - Phương thức static trong interface từ Java 8
-  - Gọi static method qua đúng tên interface
-  - Static method không được kế thừa bởi interface con hoặc lớp triển khai
-  - Phương thức private trong interface từ Java 9
-  - Chia sẻ mã giữa các default method bằng private instance method
-  - Private static method và giới hạn truy cập thành viên instance
-  - Phân biệt private helper với điểm mở rộng cho lớp triển khai
-- level1: Đa kế thừa
+  - Static Methods in Interfaces Since Java 8
+  - Calling Static Methods via the Declaring Interface Name
+  - Why Static Methods Are Not Inherited by Subinterfaces or Implementing Classes
+  - Private Methods in Interfaces Since Java 9
+  - Sharing Code Across default Methods Using private Instance Methods
+  - Private Static Methods and Access Limits to Instance Members
+  - Distinguishing private Helpers from Extension Points for Implementers
+- level1: Multiple Inheritance
   level2:
-  - Bài toán hình thoi trong hệ phân cấp interface
-  - Kế thừa cùng một khai báo abstract qua nhiều đường
-  - Nhiều khai báo abstract tương thích và kiểu trả về chung
-  - Ưu tiên phương thức có thân kế thừa từ lớp cha
-  - Ưu tiên default method của interface cụ thể hơn
-  - Xung đột default method từ hai interface không liên quan
-  - Xung đột giữa default method và abstract method độc lập
-  - Phương thức abstract của lớp cha chặn triển khai default
-  - Giải quyết xung đột bằng ghi đè và chọn lời gọi super hợp lệ
-  - Phân biệt xung đột phương thức, hằng và kiểu thành viên
-- level1: Interface và Object
+  - The Diamond Problem in Interface Hierarchies
+  - Inheriting the Same abstract Declaration Along Multiple Paths
+  - Multiple Compatible abstract Declarations and Common Return Types
+  - Class-Wins Rule Favoring Concrete Methods Inherited from Superclasses
+  - Most-Specific Interface Rule for default Methods
+  - Default Method Conflicts from Two Unrelated Interfaces
+  - Conflicts Between a default Method and an Independent abstract Method
+  - Superclass abstract Methods Blocking Interface default Implementations
+  - Resolving Conflicts by Overriding and Choosing Valid super Calls
+  - Distinguishing Method, Constant, and Nested-Type Conflicts
+- level1: Interfaces and Object
   level2:
-  - Quan hệ giữa interface và các phương thức public của Object
-  - Khai báo equals, hashCode và toString trong hợp đồng
-  - Vì sao default method không được ghi đè phương thức public của Object
-  - Triển khai equals và hashCode nhất quán giữa các kiểu con
-  - clone có phạm vi protected và yêu cầu public của interface
-  - Giới hạn của marker interface Cloneable
-- level1: Interface hàm
+  - Relationship Between Interfaces and Public Methods of Object
+  - Declaring equals, hashCode, and toString in Contracts
+  - Why default Methods Cannot Override Public Methods of Object
+  - Implementing Consistent equals and hashCode Across Subtypes
+  - Why protected clone Conflicts with Public Interface Methods
+  - Limitations of the Cloneable Marker Interface
+- level1: Functional Interfaces
   level2:
-  - Khái niệm functional interface và một hợp đồng hàm duy nhất
-  - '@FunctionalInterface và kiểm tra tại thời điểm biên dịch'
-  - Cách xác định phương thức abstract từ các interface cha
-  - Loại trừ phương thức public của Object khi xác định hợp đồng hàm
-  - Default, static và private method không tạo thêm yêu cầu hàm
-  - Lambda expression như một cách cung cấp triển khai
-  - Method reference và kiểu đích của biểu thức
-  - Kiểu tham số, kiểu trả về và checked exception của hợp đồng hàm
-  - Giới hạn với sealed interface và phương thức hàm có kiểu tổng quát
-  - Chọn interface riêng hay dùng Runnable, Callable và java.util.function
-- level1: Kiểu tổng quát
+  - Concept of Functional Interfaces and Single Abstract Method Contracts
+  - '@FunctionalInterface and Compile-Time Verification'
+  - Determining Abstract Methods Inherited from Superinterfaces
+  - Excluding Public Object Methods When Counting Abstract Methods
+  - Why default, static, and private Methods Do Not Add Functional Requirements
+  - Lambda Expressions as Concise Contract Implementations
+  - Method References and Target Typing
+  - Parameter Types, Return Types, and Checked Exceptions in Functional Contracts
+  - Restrictions with sealed Interfaces and Generic Functional Methods
+  - Custom Interfaces vs. Runnable, Callable, and java.util.function
+- level1: Generics
   level2:
-  - Khai báo generic interface và generic abstract class
-  - Triển khai interface với tham số kiểu cụ thể hoặc giữ tham số kiểu
-  - Phương thức generic và khác biệt với kiểu chứa generic
-  - Giới hạn kiểu bằng abstract class và interface
-  - Nhiều giới hạn kiểu và intersection type
-  - Tính bất biến của generic và wildcard tại ranh giới API
-  - Tự tham chiếu kiểu với Comparable<T> và kiểu fluent
-  - Type erasure, bridge method và quan hệ ghi đè
-  - Name clash do cùng erasure và kế thừa nhiều tham số kiểu
-  - Raw type, unchecked warning và giới hạn nhận biết tham số kiểu lúc chạy
-- level1: Kiểu lồng
+  - Declaring Generic Interfaces and Generic Abstract Classes
+  - Implementing Interfaces with Concrete Type Arguments or Type Parameters
+  - Generic Methods vs. Generic Enclosing Types
+  - Bounding Type Parameters with Abstract Classes and Interfaces
+  - Multiple Type Bounds and Intersection Types
+  - Generic Invariance and Wildcards at API Boundaries
+  - Self-Referential Types with Comparable<T> and Fluent Builders
+  - Type Erasure, Bridge Methods, and Overriding
+  - Name Clashes from Same Erasure and Parameterized Superinterfaces
+  - Raw Types, Unchecked Warnings, and Runtime Type Argument Limits
+- level1: Nested Types
   level2:
-  - Interface lồng trong lớp và interface lồng trong interface
-  - Interface lồng ngầm định static và không có đối tượng bao ngoài
-  - Phạm vi truy cập của kiểu lồng và cách tham chiếu
-  - Lớp thành viên bên trong interface và modifier ngầm định
-  - Triển khai bằng local class và anonymous class
-  - Khởi tạo anonymous subclass của abstract class
-  - So sánh anonymous class với lambda về this và phạm vi tên
-  - Biến được bắt giữ và quy tắc effectively final
-- level1: Enum và record
+  - Interfaces Nested in Classes vs. Interfaces Nested in Interfaces
+  - Why Nested Interfaces Are Implicitly static Without Enclosing Instances
+  - Visibility of Nested Types and Qualification Syntax
+  - Member Classes Inside Interfaces and Implicit Modifiers
+  - Implementing Contracts with Local Classes and Anonymous Classes
+  - Instantiating Anonymous Subclasses of Abstract Classes
+  - Comparing Anonymous Classes and Lambdas on this and Lexical Scoping
+  - Variable Capture and Effectively Final Rules
+- level1: Enums and Records
   level2:
-  - Enum thực thi interface và hành vi riêng của từng hằng
-  - Phương thức abstract trong enum và trách nhiệm của các hằng
-  - Record thực thi interface bằng accessor hoặc phương thức bổ sung
-  - Vì sao enum và record không extends lớp trừu tượng tùy ý
-  - Kết hợp record, enum và interface để mô hình hóa miền dữ liệu
-  - Giới hạn khi dùng record hoặc enum trong phân cấp sealed
-- level1: Phân cấp sealed
+  - Enums Implementing Interfaces with Per-Constant Behavior
+  - Abstract Methods in Enums and Constant Responsibilities
+  - Records Implementing Interfaces via Accessors or Additional Methods
+  - Why Enums and Records Cannot Extend Arbitrary Abstract Classes
+  - Combining Records, Enums, and Interfaces for Domain Modeling
+  - Rules for Using Records or Enums in sealed Hierarchies
+- level1: Sealed Hierarchies
   level2:
-  - Mục đích kiểm soát các kiểu con trực tiếp từ Java 17
-  - Sealed abstract class và sealed interface
-  - Cú pháp permits và trường hợp suy ra danh sách cho phép
-  - Yêu cầu cùng module hoặc cùng package trong unnamed module
-  - Modifier final, sealed và non-sealed của lớp con trực tiếp
-  - Interface con sealed hoặc non-sealed
-  - Lớp trừu tượng vừa abstract vừa sealed hoặc non-sealed
-  - Nhánh mở rộng được phép và giới hạn của anonymous class, lambda
-  - Pattern matching switch và tính đầy đủ của phân cấp đóng
-- level1: Khởi tạo kiểu
+  - Restricting Direct Subtypes Since Java 17
+  - Sealed Abstract Classes and Sealed Interfaces
+  - permits Clauses and Inferred Permitted Subtype Lists
+  - Same-Module or Same-Package Requirements in Unnamed Modules
+  - final, sealed, and non-sealed Modifiers on Direct Subclasses
+  - Sealed and non-sealed Subinterfaces
+  - Abstract Classes Combining sealed or non-sealed
+  - Allowed Extension Branches and Limits for Anonymous Classes and Lambdas
+  - Exhaustive Pattern-Matching switch Over Closed Hierarchies
+- level1: Type Initialization
   level2:
-  - Phân biệt nạp, liên kết và khởi tạo lớp hoặc interface
-  - Truy cập static field và kiểu thực sự khai báo field
-  - Truy cập hằng thời điểm biên dịch không kích hoạt khởi tạo interface
-  - Khởi tạo interface không mặc nhiên khởi tạo mọi interface cha
-  - Khởi tạo lớp và các interface cha có khai báo default method
-  - Ví dụ theo dõi thứ tự khởi tạo bằng dấu vết thực thi
-- level1: Lựa chọn trừu tượng
+  - Distinguishing Loading, Linking, and Initialization of Classes and Interfaces
+  - Static Field Access and Initializing the Declaring Type
+  - Compile-Time Constant Access Without Triggering Interface Initialization
+  - Why Initializing an Interface Does Not Automatically Initialize Superinterfaces
+  - Initializing Classes and Superinterfaces Declaring default Methods
+  - Tracing Initialization Order with Execution Instrumentation
+- level1: Choosing Abstractions
   level2:
-  - So sánh abstract class và interface theo mục tiêu thiết kế
-  - Chọn interface cho vai trò chung của các lớp không cùng họ
-  - Chọn abstract class khi cần trạng thái và quy trình dùng chung
-  - Kết hợp interface công khai với lớp trừu tượng hỗ trợ tùy chọn
-  - Đánh đổi giữa kế thừa triển khai và composition, delegation
-  - Nguyên tắc thay thế Liskov và các bất biến của hợp đồng
-  - Tách interface theo nhu cầu sử dụng và tránh interface quá lớn
-  - Đảo ngược phụ thuộc bằng tham số hoặc constructor
-  - Tránh tạo interface cho mọi lớp khi chưa có nhu cầu
-  - Tránh constant interface và cây kế thừa chỉ để tái sử dụng mã
-- level1: Mẫu thiết kế
+  - Comparing Abstract Classes and Interfaces by Design Goals
+  - Choosing Interfaces for Shared Roles Across Unrelated Classes
+  - Choosing Abstract Classes When Shared State and Workflows Are Needed
+  - Pairing Public Interfaces with Optional Supporting Abstract Classes
+  - Trade-Offs Between Implementation Inheritance vs. Composition and Delegation
+  - Liskov Substitution Principle and Contract Invariants
+  - Interface Segregation and Avoiding Bloated Interfaces
+  - Dependency Inversion via Parameters or Constructors
+  - Avoiding Premature Interfaces for Every Concrete Class
+  - Avoiding Constant Interfaces and Inheritance Trees Built Only for Reuse
+- level1: Design Patterns
   level2:
-  - 'Template Method: quy trình cố định và các bước abstract'
-  - Hook method, phương thức final và bảo vệ bất biến
-  - 'Strategy: thay thuật toán qua interface'
-  - 'Factory Method: tách quyết định chọn lớp cụ thể'
-  - 'Adapter: đưa kiểu có sẵn về hợp đồng mong muốn'
-  - 'Decorator: bổ sung hành vi qua cùng interface'
-  - 'Callback và Listener: giao quyền xử lý sự kiện'
-  - 'Skeletal implementation: triển khai khung kết hợp interface'
-  - Chọn mẫu theo vấn đề và tránh áp dụng hình thức
-- level1: API trong JDK
+  - 'Template Method: Fixed Workflows and Abstract Steps'
+  - Hook Methods, final Methods, and Protecting Invariants
+  - 'Strategy: Swapping Algorithms Through Interfaces'
+  - 'Factory Method: Decoupling Concrete Class Selection'
+  - 'Adapter: Conforming Existing Types to Desired Contracts'
+  - 'Decorator: Layering Behavior Through a Shared Interface'
+  - 'Callback and Listener: Delegating Event Handling'
+  - 'Skeletal Implementation: Pairing Interfaces with Base Abstract Classes'
+  - Choosing Patterns by Problem Rather Than Ceremony
+- level1: JDK APIs
   level2:
-  - 'Collection, List và AbstractList: hợp đồng và triển khai khung'
-  - InputStream, Reader và các lớp con cụ thể
-  - 'Comparable và Comparator: hai cách biểu diễn việc so sánh'
-  - 'Iterable và Iterator: hợp đồng duyệt dữ liệu'
-  - AutoCloseable và Closeable trong try-with-resources
-  - 'Runnable và Callable: hợp đồng công việc và kết quả'
-  - Serializable, Cloneable và giới hạn của marker interface
-  - Đọc Javadoc về yêu cầu triển khai, phương thức tùy chọn và default method
-- level1: Tiến hóa API
+  - 'Collection, List, and AbstractList: Contracts and Skeletal Implementations'
+  - InputStream, Reader, and Concrete Subclasses
+  - 'Comparable and Comparator: Two Ways to Express Comparison'
+  - 'Iterable and Iterator: Iteration Contracts'
+  - AutoCloseable and Closeable in try-with-resources
+  - 'Runnable and Callable: Task and Result Contracts'
+  - Serializable, Cloneable, and Limits of Marker Interfaces
+  - Reading Javadoc for Implementation Requirements, Optional Methods, and Defaults
+- level1: API Evolution
   level2:
-  - Mốc Java 8 cho default, static method và interface hàm
-  - Mốc Java 9 cho private method trong interface
-  - Mốc Java 17 cho sealed class và sealed interface
-  - Phân biệt tương thích mã nguồn, nhị phân và hành vi
-  - Thêm abstract method và tác động tới các lớp triển khai cũ
-  - Thêm default method và nguy cơ xung đột kế thừa
-  - Đổi chữ ký, kiểu trả về hoặc throws và ảnh hưởng tới bên sử dụng
-  - Thay đổi hằng interface và rủi ro giá trị bị nhúng vào mã đã biên dịch
-  - Lộ trình chuyển API cũ bằng interface con, adapter và deprecation
-- level1: Kiểm thử và chẩn đoán
+  - Java 8 Milestones for default, static, and Functional Interfaces
+  - Java 9 Milestone for private Methods in Interfaces
+  - Java 17 Milestones for sealed Classes and sealed Interfaces
+  - Distinguishing Source, Binary, and Behavioral Compatibility
+  - Adding abstract Methods and Impact on Existing Implementations
+  - Adding default Methods and Inheritance Conflict Risks
+  - Changing Signatures, Return Types, or throws and Downstream Impact
+  - Changing Interface Constants and Risks of Inlined Values in Compiled Code
+  - Migrating Legacy APIs via Subinterfaces, Adapters, and Deprecation
+- level1: Testing and Diagnostics
   level2:
-  - Kiểm thử cùng một hợp đồng trên nhiều cách triển khai
-  - Kiểm thử lớp trừu tượng qua lớp con cụ thể tối thiểu
-  - Kiểm thử thứ tự bước và hook của Template Method
-  - Dùng fake, stub hoặc mock qua interface
-  - Kiểm thử bất biến, null, exception và hành vi biên
-  - Chẩn đoán lỗi chưa triển khai phương thức và sai phạm vi truy cập
-  - Chẩn đoán lỗi ambiguous default, kiểu trả về và erasure
-  - Phân biệt lỗi biên dịch với AbstractMethodError, InstantiationError và linkage error
-  - 'Kiểm tra bytecode bằng javap: abstract flag, interface flag và bridge method'
-- level1: Thực hành
+  - Testing One Contract Against Multiple Implementations
+  - Testing Abstract Classes via Minimal Concrete Subclasses
+  - Testing Step Order and Hooks in Template Method
+  - Using Fakes, Stubs, or Mocks Through Interfaces
+  - Testing Invariants, nulls, Exceptions, and Edge Behavior
+  - Diagnosing Unimplemented Methods and Visibility Mismatches
+  - Diagnosing Ambiguous default, Return Type, and Erasure Errors
+  - Distinguishing Compile Errors from AbstractMethodError, InstantiationError, and Linkage Errors
+  - 'Inspecting Bytecode with javap: abstract, interface, and Bridge Flags'
+- level1: Hands-On Practice
   level2:
-  - Xây dựng hợp đồng thanh toán với nhiều cách triển khai
-  - Tạo lớp trừu tượng chia sẻ kiểm tra dữ liệu và nhật ký
-  - Thực hiện Template Method cho quy trình nhập dữ liệu
-  - Giải quyết bài toán hình thoi với nhiều interface
-  - Tách interface lớn thành các vai trò nhỏ
-  - Thay cây kế thừa khó mở rộng bằng composition
-  - Xây dựng kho dữ liệu generic với nhiều cách lưu trữ
-  - Mô hình hóa kết quả bằng sealed interface và record
-  - So sánh lambda với anonymous class trong cùng bài toán
-  - Hoàn thiện ví dụ tích hợp và bộ kiểm thử hợp đồng
-- level1: Tra cứu
+  - Building a Payment Contract with Multiple Implementations
+  - Creating an Abstract Base Sharing Validation and Logging
+  - Implementing Template Method for a Data Import Pipeline
+  - Resolving the Diamond Problem Across Multiple Interfaces
+  - Splitting a Large Interface into Focused Roles
+  - Replacing a Rigid Inheritance Hierarchy with Composition
+  - Building a Generic Repository with Multiple Storage Backends
+  - Modeling Outcomes Using sealed Interfaces and Records
+  - Comparing a Lambda vs. Anonymous Class on the Same Problem
+  - Completing an Integrated Example and Contract Test Suite
+- level1: Quick Reference
   level2:
-  - Bảng so sánh abstract class, interface và concrete class
-  - Bảng modifier hợp lệ theo loại thành viên
-  - Bảng quy tắc ưu tiên và xử lý xung đột phương thức
-  - Các hiểu lầm thường gặp và cách kiểm chứng
-  - Tra cứu Java Language Specification và Javadoc theo chủ đề
+  - Comparison Table of abstract class, interface, and concrete class
+  - Valid Modifier Matrix by Member Kind
+  - Method Precedence and Conflict Resolution Table
+  - Common Misconceptions and How to Verify Them
+  - Cross-Referencing Java Language Specification and Javadoc Topics

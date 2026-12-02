@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: reactive-overview-001
     title: Lập trình phản ứng là gì và vì sao Spring hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: reactive-overview-002
     title: Phân biệt đồng bộ, bất đồng bộ, chặn và không chặn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: reactive-overview-003
     title: Luồng dữ liệu, tín hiệu và xử lý theo sự kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: reactive-overview-004
     title: Điều tiết nhu cầu (backpressure) giữa bên phát và bên nhận
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: reactive-overview-005
     title: Quan hệ giữa Reactive Streams, Reactor, Reactor Netty và WebFlux
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: reactive-overview-006
     title: So sánh mô hình xử lý của Spring MVC và Spring WebFlux
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: reactive-overview-007
     title: Khi nào reactive phù hợp và khi nào làm tăng độ phức tạp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: reactive-overview-008
     title: Phân biệt khả năng chịu tải với tốc độ một yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -76,7 +76,7 @@ menu:
     summary: ''
   - slug: reactive-overview-009
     title: Lộ trình từ chuỗi Reactor đến ứng dụng reactive hoàn chỉnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
   childs:
   - slug: reactive-streams-001
     title: Vai trò của Publisher, Subscriber, Subscription và Processor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: reactive-streams-002
     title: Trình tự onSubscribe, onNext, onError và onComplete
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: reactive-streams-003
     title: request(n) và số phần tử đang được yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: reactive-streams-004
     title: Tín hiệu kết thúc, hủy đăng ký và quy tắc không phát null
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: reactive-streams-005
     title: Tuần tự tín hiệu trong một subscription
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: reactive-streams-006
     title: Đăng ký nhiều lần và trạng thái riêng của mỗi bên nhận
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: reactive-streams-007
     title: Quan hệ với java.util.concurrent.Flow và các bộ chuyển đổi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -151,7 +151,7 @@ menu:
     summary: ''
   - slug: reactive-streams-008
     title: Giới hạn bảo đảm của giao thức khi nguồn không thể giảm tốc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
   childs:
   - slug: reactive-mono-flux-001
     title: Mono biểu diễn kết quả từ không đến một phần tử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: reactive-mono-flux-002
     title: Flux biểu diễn chuỗi từ không đến nhiều phần tử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: reactive-mono-flux-003
     title: Phân biệt chuỗi rỗng, chuỗi lỗi và chuỗi không kết thúc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: reactive-mono-flux-004
     title: Mono<Void> biểu diễn hoàn tất mà không mang dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: reactive-mono-flux-005
     title: Phân biệt lắp ghép chuỗi với thực thi khi đăng ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: reactive-mono-flux-006
     title: Toán tử trả về publisher mới và yêu cầu nối đúng chuỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: reactive-mono-flux-007
     title: subscribe, Disposable và quyền kiểm soát subscription
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -226,7 +226,7 @@ menu:
     summary: ''
   - slug: reactive-mono-flux-008
     title: Vì sao WebFlux thường là bên thực hiện subscribe
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -238,7 +238,7 @@ menu:
   childs:
   - slug: reactive-data-sources-001
     title: Tạo dữ liệu có sẵn bằng just, fromIterable và range
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -247,7 +247,7 @@ menu:
     summary: ''
   - slug: reactive-data-sources-002
     title: justOrEmpty cho giá trị có thể thiếu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
     summary: ''
   - slug: reactive-data-sources-003
     title: Trì hoãn tính toán bằng defer, fromSupplier và fromCallable
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
     summary: ''
   - slug: reactive-data-sources-004
     title: Tạo tín hiệu hoàn tất, lỗi và never
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: reactive-data-sources-005
     title: Nguồn theo thời gian bằng interval và delay
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: reactive-data-sources-006
     title: Chuyển CompletableFuture thành Mono và xem xét thời điểm khởi chạy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: reactive-data-sources-007
     title: Phát đồng bộ từng phần tử bằng generate
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -301,7 +301,7 @@ menu:
     summary: ''
   - slug: reactive-data-sources-008
     title: Tích hợp API callback qua create và xử lý yêu cầu hủy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -310,7 +310,7 @@ menu:
     summary: ''
   - slug: reactive-data-sources-009
     title: Phân biệt tạo publisher với bọc một lệnh chặn đã thực thi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -322,7 +322,7 @@ menu:
   childs:
   - slug: reactive-data-transformation-001
     title: map cho biến đổi đồng bộ một phần tử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -331,7 +331,7 @@ menu:
     summary: ''
   - slug: reactive-data-transformation-002
     title: flatMap cho công việc trả về publisher
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -340,7 +340,7 @@ menu:
     summary: ''
   - slug: reactive-data-transformation-003
     title: concatMap để xử lý tuần tự và giữ thứ tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -349,7 +349,7 @@ menu:
     summary: ''
   - slug: reactive-data-transformation-004
     title: flatMapSequential để kết hợp đồng thời nhưng phát theo thứ tự
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: reactive-data-transformation-005
     title: switchMap để chuyển sang công việc mới nhất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: reactive-data-transformation-006
     title: filter, filterWhen và xử lý giá trị không hợp lệ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: reactive-data-transformation-007
     title: handle cho logic phát có điều kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -385,7 +385,7 @@ menu:
     summary: ''
   - slug: reactive-data-transformation-008
     title: collectList, collectMap, reduce và scan
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -394,7 +394,7 @@ menu:
     summary: ''
   - slug: reactive-data-transformation-009
     title: then, thenReturn và hệ quả loại bỏ giá trị đầu vào
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -403,7 +403,7 @@ menu:
     summary: ''
   - slug: reactive-data-transformation-010
     title: transform và transformDeferred để tái sử dụng chuỗi xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -415,7 +415,7 @@ menu:
   childs:
   - slug: reactive-flow-composition-001
     title: concat và merge cho các nguồn có quan hệ thời gian khác nhau
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -424,7 +424,7 @@ menu:
     summary: ''
   - slug: reactive-flow-composition-002
     title: zip để ghép giá trị tương ứng từ nhiều nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -433,7 +433,7 @@ menu:
     summary: ''
   - slug: reactive-flow-composition-003
     title: combineLatest và dữ liệu cập nhật liên tục
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -442,7 +442,7 @@ menu:
     summary: ''
   - slug: reactive-flow-composition-004
     title: when, and và phối hợp tín hiệu hoàn tất
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -451,7 +451,7 @@ menu:
     summary: ''
   - slug: reactive-flow-composition-005
     title: defaultIfEmpty và switchIfEmpty
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
     summary: ''
   - slug: reactive-flow-composition-006
     title: Ảnh hưởng của nguồn empty hoặc Mono<Void> trong zip
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: reactive-flow-composition-007
     title: firstWithValue và firstWithSignal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -478,7 +478,7 @@ menu:
     summary: ''
   - slug: reactive-flow-composition-008
     title: buffer, window và groupBy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -487,7 +487,7 @@ menu:
     summary: ''
   - slug: reactive-flow-composition-009
     title: Nguy cơ giữ dữ liệu, nhóm không được tiêu thụ và bộ nhớ tăng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -499,7 +499,7 @@ menu:
   childs:
   - slug: reactive-backpressure-001
     title: Theo dõi nhu cầu từ downstream về upstream
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -508,7 +508,7 @@ menu:
     summary: ''
   - slug: reactive-backpressure-002
     title: Những cách đăng ký yêu cầu không giới hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -517,7 +517,7 @@ menu:
     summary: ''
   - slug: reactive-backpressure-003
     title: Điều khiển request bằng BaseSubscriber
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -526,7 +526,7 @@ menu:
     summary: ''
   - slug: reactive-backpressure-004
     title: limitRate và sự khác biệt với giới hạn yêu cầu theo thời gian
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -535,7 +535,7 @@ menu:
     summary: ''
   - slug: reactive-backpressure-005
     title: Prefetch và concurrency trong toán tử kết hợp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -544,7 +544,7 @@ menu:
     summary: ''
   - slug: reactive-backpressure-006
     title: buffer và window làm thay đổi đơn vị nhu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
     summary: ''
   - slug: reactive-backpressure-007
     title: Lựa chọn buffer có giới hạn, drop, latest hoặc báo lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: reactive-backpressure-008
     title: Xử lý tràn và quan sát dữ liệu bị loại bỏ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
     summary: ''
   - slug: reactive-backpressure-009
     title: Giới hạn điều tiết xuyên HTTP, bộ đệm mạng và phía khách
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -583,7 +583,7 @@ menu:
   childs:
   - slug: reactive-execution-schedulers-001
     title: Reactor không tự tạo luồng mới cho mọi Mono hoặc Flux
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -592,7 +592,7 @@ menu:
     summary: ''
   - slug: reactive-execution-schedulers-002
     title: Mô hình event loop và tác hại của lệnh chặn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -601,7 +601,7 @@ menu:
     summary: ''
   - slug: reactive-execution-schedulers-003
     title: publishOn thay đổi nơi xử lý các toán tử phía sau
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -610,7 +610,7 @@ menu:
     summary: ''
   - slug: reactive-execution-schedulers-004
     title: subscribeOn điều khiển quá trình đăng ký với nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -619,7 +619,7 @@ menu:
     summary: ''
   - slug: reactive-execution-schedulers-005
     title: Vị trí đổi Scheduler và chi phí chuyển luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -628,7 +628,7 @@ menu:
     summary: ''
   - slug: reactive-execution-schedulers-006
     title: single, parallel và boundedElastic
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -637,7 +637,7 @@ menu:
     summary: ''
   - slug: reactive-execution-schedulers-007
     title: Cô lập lệnh chặn bằng fromCallable kết hợp boundedElastic
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
     summary: ''
   - slug: reactive-execution-schedulers-008
     title: Giới hạn số luồng, hàng đợi và áp lực lên tài nguyên đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: reactive-execution-schedulers-009
     title: Luồng ảo với boundedElastic và điều kiện phiên bản, cấu hình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
     summary: ''
   - slug: reactive-execution-schedulers-010
     title: Trạng thái dùng chung và tính an toàn luồng giữa nhiều subscription
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -676,7 +676,7 @@ menu:
   childs:
   - slug: reactive-errors-retry-001
     title: onError là tín hiệu kết thúc chuỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -685,7 +685,7 @@ menu:
     summary: ''
   - slug: reactive-errors-retry-002
     title: onErrorReturn và giá trị thay thế cố định
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -694,7 +694,7 @@ menu:
     summary: ''
   - slug: reactive-errors-retry-003
     title: onErrorResume và chuyển sang nguồn dự phòng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
     summary: ''
   - slug: reactive-errors-retry-004
     title: onErrorMap để chuyển đổi lỗi kỹ thuật thành lỗi nghiệp vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -712,7 +712,7 @@ menu:
     summary: ''
   - slug: reactive-errors-retry-005
     title: doOnError chỉ quan sát và không phục hồi chuỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -721,7 +721,7 @@ menu:
     summary: ''
   - slug: reactive-errors-retry-006
     title: Vị trí xử lý lỗi trong từng phần tử so với toàn chuỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
     summary: ''
   - slug: reactive-errors-retry-007
     title: timeout và phân biệt hết thời gian với lỗi kết nối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
     summary: ''
   - slug: reactive-errors-retry-008
     title: retry, retryWhen và việc đăng ký lại vào nguồn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: reactive-errors-retry-009
     title: Giới hạn thử lại, thời gian lùi và nhiễu ngẫu nhiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: reactive-errors-retry-010
     title: Tính lũy đẳng, tác dụng phụ và nguy cơ lặp thao tác ghi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -766,7 +766,7 @@ menu:
     summary: ''
   - slug: reactive-errors-retry-011
     title: Giới hạn onErrorContinue và trường hợp nên xử lý cục bộ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -778,7 +778,7 @@ menu:
   childs:
   - slug: reactive-cancellation-resources-001
     title: Lan truyền cancel khi bên nhận không cần thêm dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -787,7 +787,7 @@ menu:
     summary: ''
   - slug: reactive-cancellation-resources-002
     title: Hủy không đồng nghĩa với dừng công việc bên ngoài ngay lập tức
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
     summary: ''
   - slug: reactive-cancellation-resources-003
     title: doOnCancel, doOnTerminate và doFinally
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: reactive-cancellation-resources-004
     title: using và usingWhen cho vòng đời tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -814,7 +814,7 @@ menu:
     summary: ''
   - slug: reactive-cancellation-resources-005
     title: Dọn dẹp khi hoàn tất, lỗi hoặc hủy đăng ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -823,7 +823,7 @@ menu:
     summary: ''
   - slug: reactive-cancellation-resources-006
     title: Giải phóng phần tử bị loại bỏ với doOnDiscard
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -832,7 +832,7 @@ menu:
     summary: ''
   - slug: reactive-cancellation-resources-007
     title: Tránh subscribe lồng nhau làm mất liên kết lỗi và hủy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -841,7 +841,7 @@ menu:
     summary: ''
   - slug: reactive-cancellation-resources-008
     title: Quản lý Scheduler, subscription và tài nguyên tự tạo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -853,7 +853,7 @@ menu:
   childs:
   - slug: reactive-reactor-context-001
     title: Vì sao ThreadLocal không đủ cho chuỗi đổi luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -862,7 +862,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-context-002
     title: Context và ContextView gắn với subscription
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-context-003
     title: Ghi ngữ cảnh bằng contextWrite
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-context-004
     title: Đọc ngữ cảnh bằng deferContextual
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -889,7 +889,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-context-005
     title: Hướng truyền ngữ cảnh và ảnh hưởng vị trí toán tử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -898,7 +898,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-context-006
     title: Cô lập ngữ cảnh trong các chuỗi con
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -907,7 +907,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-context-007
     title: Truyền mã tương quan và thông tin yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -916,7 +916,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-context-008
     title: Tích hợp truyền ngữ cảnh và giới hạn với MDC, thư viện ngoài
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -928,7 +928,7 @@ menu:
   childs:
   - slug: reactive-hot-cold-sources-001
     title: Phân biệt nguồn cold với nguồn hot
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -937,7 +937,7 @@ menu:
     summary: ''
   - slug: reactive-hot-cold-sources-002
     title: Dữ liệu tạo lúc lắp ghép và lúc đăng ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -946,7 +946,7 @@ menu:
     summary: ''
   - slug: reactive-hot-cold-sources-003
     title: Chia sẻ subscription bằng share và publish
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
     summary: ''
   - slug: reactive-hot-cold-sources-004
     title: ConnectableFlux, connect, autoConnect và refCount
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -964,7 +964,7 @@ menu:
     summary: ''
   - slug: reactive-hot-cold-sources-005
     title: cache, replay và giới hạn lưu giữ dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -973,7 +973,7 @@ menu:
     summary: ''
   - slug: reactive-hot-cold-sources-006
     title: Sinks.One và Sinks.Many
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -982,7 +982,7 @@ menu:
     summary: ''
   - slug: reactive-hot-cold-sources-007
     title: Unicast, multicast và replay theo nhu cầu sử dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -991,7 +991,7 @@ menu:
     summary: ''
   - slug: reactive-hot-cold-sources-008
     title: tryEmit, emit và xử lý phát đồng thời, tràn bộ đệm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1000,7 +1000,7 @@ menu:
     summary: ''
   - slug: reactive-hot-cold-sources-009
     title: Vòng đời bên nhận, đăng ký muộn và nguy cơ rò rỉ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1012,7 +1012,7 @@ menu:
   childs:
   - slug: reactive-web-flux-startup-001
     title: Chuẩn bị phiên bản Spring, Reactor và thư viện máy chủ tương thích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1021,7 +1021,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-startup-002
     title: Vai trò của spring-web, spring-webflux và Reactor Netty
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1030,7 +1030,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-startup-003
     title: Khởi tạo cấu hình WebFlux và endpoint tối thiểu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1039,7 +1039,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-startup-004
     title: Kết nối HttpHandler với máy chủ hỗ trợ không chặn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1048,7 +1048,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-startup-005
     title: Phân biệt cấu hình Framework với tự cấu hình Spring Boot
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1057,7 +1057,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-startup-006
     title: Quan sát yêu cầu, phản hồi và tín hiệu hoàn tất đầu tiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1066,7 +1066,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-startup-007
     title: Đóng máy chủ, context và tài nguyên mạng đúng vòng đời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1078,7 +1078,7 @@ menu:
   childs:
   - slug: reactive-web-flux-flow-001
     title: HttpHandler và lớp chuyển đổi theo máy chủ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1087,7 +1087,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-flow-002
     title: WebHandler, WebFilter và WebExceptionHandler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1096,7 +1096,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-flow-003
     title: ServerHttpRequest, ServerHttpResponse và ServerWebExchange
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1105,7 +1105,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-flow-004
     title: DispatcherHandler và cơ chế điều phối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1114,7 +1114,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-flow-005
     title: HandlerMapping, HandlerAdapter và HandlerResultHandler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1123,7 +1123,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-flow-006
     title: ReactiveAdapterRegistry và các kiểu reactive được hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1132,7 +1132,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-flow-007
     title: Thời điểm framework đăng ký đọc body và ghi phản hồi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1141,7 +1141,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-flow-008
     title: Phân biệt khả năng dùng Servlet container với Servlet API trong ứng dụng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1150,7 +1150,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-flow-009
     title: Ranh giới giữa sự kiện mạng, codec và xử lý nghiệp vụ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1162,7 +1162,7 @@ menu:
   childs:
   - slug: reactive-controller-001
     title: '@Controller, @RestController và đăng ký handler'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1171,7 +1171,7 @@ menu:
     summary: ''
   - slug: reactive-controller-002
     title: '@RequestMapping cùng các annotation theo HTTP method'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1180,7 +1180,7 @@ menu:
     summary: ''
   - slug: reactive-controller-003
     title: Đường dẫn, PathPattern và biến @PathVariable
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1189,7 +1189,7 @@ menu:
     summary: ''
   - slug: reactive-controller-004
     title: Điều kiện params, headers, consumes và produces
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1198,7 +1198,7 @@ menu:
     summary: ''
   - slug: reactive-controller-005
     title: Đọc @RequestParam, @RequestHeader và @CookieValue
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1207,7 +1207,7 @@ menu:
     summary: ''
   - slug: reactive-controller-006
     title: Đọc @RequestBody dưới dạng đối tượng hoặc publisher
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1216,7 +1216,7 @@ menu:
     summary: ''
   - slug: reactive-controller-007
     title: Mono, Flux và các dạng giá trị trả về được hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1225,7 +1225,7 @@ menu:
     summary: ''
   - slug: reactive-controller-008
     title: ResponseEntity và thời điểm xác định status, header, body
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1234,7 +1234,7 @@ menu:
     summary: ''
   - slug: reactive-controller-009
     title: ServerWebExchange, Principal và Locale trong tham số handler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1243,7 +1243,7 @@ menu:
     summary: ''
   - slug: reactive-controller-010
     title: Phân biệt phương thức trả về reactive với công việc thực sự không chặn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1255,7 +1255,7 @@ menu:
   childs:
   - slug: reactive-binding-validation-001
     title: Chuyển đổi chuỗi tham số bằng Converter và Formatter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1264,7 +1264,7 @@ menu:
     summary: ''
   - slug: reactive-binding-validation-002
     title: '@ModelAttribute và gắn dữ liệu vào đối tượng đầu vào'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1273,7 +1273,7 @@ menu:
     summary: ''
   - slug: reactive-binding-validation-003
     title: Constructor binding và giới hạn thuộc tính được phép cập nhật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1282,7 +1282,7 @@ menu:
     summary: ''
   - slug: reactive-binding-validation-004
     title: WebExchangeDataBinder, @InitBinder và Validator tùy biến
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1291,7 +1291,7 @@ menu:
     summary: ''
   - slug: reactive-binding-validation-005
     title: Kiểm tra @RequestBody với @Valid và @Validated
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1300,7 +1300,7 @@ menu:
     summary: ''
   - slug: reactive-binding-validation-006
     title: WebExchangeBindException và HandlerMethodValidationException
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1309,7 +1309,7 @@ menu:
     summary: ''
   - slug: reactive-binding-validation-007
     title: Ràng buộc tham số, giá trị trả về và điều kiện phiên bản Spring
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1318,7 +1318,7 @@ menu:
     summary: ''
   - slug: reactive-binding-validation-008
     title: Phân biệt lỗi giải mã, chuyển kiểu và lỗi ràng buộc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1327,7 +1327,7 @@ menu:
     summary: ''
   - slug: reactive-binding-validation-009
     title: Đưa lỗi đầu vào về phản hồi nhất quán mà không chặn luồng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1339,7 +1339,7 @@ menu:
   childs:
   - slug: reactive-functional-endpoints-001
     title: RouterFunction, HandlerFunction, ServerRequest và ServerResponse
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1348,7 +1348,7 @@ menu:
     summary: ''
   - slug: reactive-functional-endpoints-002
     title: Khai báo tuyến bằng RouterFunctions.route
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1357,7 +1357,7 @@ menu:
     summary: ''
   - slug: reactive-functional-endpoints-003
     title: Kết hợp predicate đường dẫn, method, header và media type
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1366,7 +1366,7 @@ menu:
     summary: ''
   - slug: reactive-functional-endpoints-004
     title: Đọc body và tham số bằng ServerRequest
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1375,7 +1375,7 @@ menu:
     summary: ''
   - slug: reactive-functional-endpoints-005
     title: Tạo phản hồi bằng bodyValue, body và build
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1384,7 +1384,7 @@ menu:
     summary: ''
   - slug: reactive-functional-endpoints-006
     title: Nhóm tuyến với nest và quản lý thứ tự so khớp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1393,7 +1393,7 @@ menu:
     summary: ''
   - slug: reactive-functional-endpoints-007
     title: before, after, filter và HandlerFilterFunction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1402,7 +1402,7 @@ menu:
     summary: ''
   - slug: reactive-functional-endpoints-008
     title: Áp dụng validation rõ ràng trong handler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1411,7 +1411,7 @@ menu:
     summary: ''
   - slug: reactive-functional-endpoints-009
     title: So sánh endpoint hàm với controller cho cùng một hợp đồng HTTP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1420,7 +1420,7 @@ menu:
     summary: ''
   - slug: reactive-functional-endpoints-010
     title: Tách logic nghiệp vụ khỏi định tuyến và chuyển đổi HTTP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1432,7 +1432,7 @@ menu:
   childs:
   - slug: reactive-http-contracts-001
     title: Status, header, cookie và content type
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1441,7 +1441,7 @@ menu:
     summary: ''
   - slug: reactive-http-contracts-002
     title: Đàm phán nội dung bằng Accept và Content-Type
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1450,7 +1450,7 @@ menu:
     summary: ''
   - slug: reactive-http-contracts-003
     title: Phân biệt không có phần tử với phản hồi 404 hoặc 204
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1459,7 +1459,7 @@ menu:
     summary: ''
   - slug: reactive-http-contracts-004
     title: Giới hạn đổi status sau khi phản hồi đã được gửi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1468,7 +1468,7 @@ menu:
     summary: ''
   - slug: reactive-http-contracts-005
     title: ETag, Last-Modified và yêu cầu có điều kiện
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1477,7 +1477,7 @@ menu:
     summary: ''
   - slug: reactive-http-contracts-006
     title: CacheControl và chiến lược bộ nhớ đệm HTTP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1486,7 +1486,7 @@ menu:
     summary: ''
   - slug: reactive-http-contracts-007
     title: Phục vụ Resource và xử lý Range request
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1495,7 +1495,7 @@ menu:
     summary: ''
   - slug: reactive-http-contracts-008
     title: Tạo URI bằng UriBuilder và mã hóa tham số đúng cách
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1504,7 +1504,7 @@ menu:
     summary: ''
   - slug: reactive-http-contracts-009
     title: Nhận diện hỗ trợ API versioning theo phiên bản Framework
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1516,7 +1516,7 @@ menu:
   childs:
   - slug: reactive-filters-sessions-001
     title: WebFilter áp dụng logic trước và sau filter chain
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1525,7 +1525,7 @@ menu:
     summary: ''
   - slug: reactive-filters-sessions-002
     title: Thứ tự filter bằng Ordered và @Order
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1534,7 +1534,7 @@ menu:
     summary: ''
   - slug: reactive-filters-sessions-003
     title: Kết hợp chain.filter thay vì tự subscribe
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1543,7 +1543,7 @@ menu:
     summary: ''
   - slug: reactive-filters-sessions-004
     title: Phân biệt WebFilter với HandlerFilterFunction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1552,7 +1552,7 @@ menu:
     summary: ''
   - slug: reactive-filters-sessions-005
     title: Sửa exchange qua mutate và decorator
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1561,7 +1561,7 @@ menu:
     summary: ''
   - slug: reactive-filters-sessions-006
     title: Request attributes và sự khác biệt với Reactor Context
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1570,7 +1570,7 @@ menu:
     summary: ''
   - slug: reactive-filters-sessions-007
     title: WebSession, WebSessionManager và thời điểm lưu phiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1579,7 +1579,7 @@ menu:
     summary: ''
   - slug: reactive-filters-sessions-008
     title: Cookie, bắt đầu phiên và hủy phiên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1588,7 +1588,7 @@ menu:
     summary: ''
   - slug: reactive-filters-sessions-009
     title: Đọc request body một lần và giới hạn khi muốn đọc lại trong filter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1600,7 +1600,7 @@ menu:
   childs:
   - slug: reactive-http-errors-001
     title: Phân biệt lỗi nghiệp vụ, lỗi đầu vào và lỗi hạ tầng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1609,7 +1609,7 @@ menu:
     summary: ''
   - slug: reactive-http-errors-002
     title: ResponseStatusException và @ResponseStatus
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1618,7 +1618,7 @@ menu:
     summary: ''
   - slug: reactive-http-errors-003
     title: '@ExceptionHandler, @ControllerAdvice và phạm vi bắt lỗi'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1627,7 +1627,7 @@ menu:
     summary: ''
   - slug: reactive-http-errors-004
     title: WebExceptionHandler cho lỗi ngoài controller
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1636,7 +1636,7 @@ menu:
     summary: ''
   - slug: reactive-http-errors-005
     title: ProblemDetail, ErrorResponse và chuẩn phản hồi lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1645,7 +1645,7 @@ menu:
     summary: ''
   - slug: reactive-http-errors-006
     title: Tùy biến ResponseEntityExceptionHandler
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1654,7 +1654,7 @@ menu:
     summary: ''
   - slug: reactive-http-errors-007
     title: Lỗi xảy ra trước và sau khi phản hồi đã được gửi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1663,7 +1663,7 @@ menu:
     summary: ''
   - slug: reactive-http-errors-008
     title: Che thông tin nhạy cảm và giữ mã tương quan trong lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1675,7 +1675,7 @@ menu:
   childs:
   - slug: reactive-codecs-buffers-001
     title: Encoder, Decoder, HttpMessageReader và HttpMessageWriter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1684,7 +1684,7 @@ menu:
     summary: ''
   - slug: reactive-codecs-buffers-002
     title: ServerCodecConfigurer, ClientCodecConfigurer và ExchangeStrategies
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1693,7 +1693,7 @@ menu:
     summary: ''
   - slug: reactive-codecs-buffers-003
     title: JSON, chuỗi, dữ liệu nhị phân và media type tương ứng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1702,7 +1702,7 @@ menu:
     summary: ''
   - slug: reactive-codecs-buffers-004
     title: Phân biệt giải mã một đối tượng với giải mã một chuỗi đối tượng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1711,7 +1711,7 @@ menu:
     summary: ''
   - slug: reactive-codecs-buffers-005
     title: maxInMemorySize và DataBufferLimitException
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1720,7 +1720,7 @@ menu:
     summary: ''
   - slug: reactive-codecs-buffers-006
     title: DataBuffer, PooledDataBuffer và bộ nhớ ngoài heap
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1729,7 +1729,7 @@ menu:
     summary: ''
   - slug: reactive-codecs-buffers-007
     title: retain, release và trách nhiệm khi thao tác bộ đệm trực tiếp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1738,7 +1738,7 @@ menu:
     summary: ''
   - slug: reactive-codecs-buffers-008
     title: Giải phóng bộ đệm khi lọc, lỗi hoặc hủy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1747,7 +1747,7 @@ menu:
     summary: ''
   - slug: reactive-codecs-buffers-009
     title: Tránh gom toàn bộ body lớn khi có thể xử lý từng phần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1759,7 +1759,7 @@ menu:
   childs:
   - slug: reactive-streaming-data-001
     title: Phân biệt Flux với phản hồi thực sự được gửi từng phần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1768,7 +1768,7 @@ menu:
     summary: ''
   - slug: reactive-streaming-data-002
     title: JSON array, NDJSON và định dạng cho truyền liên tục
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1777,7 +1777,7 @@ menu:
     summary: ''
   - slug: reactive-streaming-data-003
     title: Server-Sent Events với Flux và ServerSentEvent
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1786,7 +1786,7 @@ menu:
     summary: ''
   - slug: reactive-streaming-data-004
     title: Media type text/event-stream, id, event và retry
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1795,7 +1795,7 @@ menu:
     summary: ''
   - slug: reactive-streaming-data-005
     title: Nhịp heartbeat để phát hiện kết nối không còn hoạt động
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1804,7 +1804,7 @@ menu:
     summary: ''
   - slug: reactive-streaming-data-006
     title: Bộ đệm của máy chủ, proxy và phía nhận
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1813,7 +1813,7 @@ menu:
     summary: ''
   - slug: reactive-streaming-data-007
     title: Kết nối chậm, backpressure và chính sách giới hạn dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1822,7 +1822,7 @@ menu:
     summary: ''
   - slug: reactive-streaming-data-008
     title: Ngắt kết nối, hủy chuỗi và giải phóng tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1831,7 +1831,7 @@ menu:
     summary: ''
   - slug: reactive-streaming-data-009
     title: Giới hạn sửa status và báo lỗi giữa một luồng đang phát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1843,7 +1843,7 @@ menu:
   childs:
   - slug: reactive-forms-files-001
     title: Đọc application/x-www-form-urlencoded qua exchange
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1852,7 +1852,7 @@ menu:
     summary: ''
   - slug: reactive-forms-files-002
     title: Đọc multipart bằng @RequestPart, Part và FilePart
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1861,7 +1861,7 @@ menu:
     summary: ''
   - slug: reactive-forms-files-003
     title: Validation cho phần dữ liệu có cấu trúc trong multipart
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1870,7 +1870,7 @@ menu:
     summary: ''
   - slug: reactive-forms-files-004
     title: Ghi tập tin với transferTo và quản lý đường dẫn đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1879,7 +1879,7 @@ menu:
     summary: ''
   - slug: reactive-forms-files-005
     title: Truyền multipart theo Flux<PartEvent>
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1888,7 +1888,7 @@ menu:
     summary: ''
   - slug: reactive-forms-files-006
     title: Tiêu thụ hoặc giải phóng đầy đủ phần nội dung bị bỏ qua
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1897,7 +1897,7 @@ menu:
     summary: ''
   - slug: reactive-forms-files-007
     title: Giới hạn kích thước, số phần và tài nguyên tạm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1906,7 +1906,7 @@ menu:
     summary: ''
   - slug: reactive-forms-files-008
     title: Kiểm chứng tải lên, tải xuống lớn mà không gom hết vào bộ nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1918,7 +1918,7 @@ menu:
   childs:
   - slug: reactive-web-client-requests-001
     title: WebClient và vai trò ClientHttpConnector
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1927,7 +1927,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-requests-002
     title: Tạo builder, tái sử dụng client và mutate cấu hình
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1936,7 +1936,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-requests-003
     title: Base URL, UriBuilder, path và query parameter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1945,7 +1945,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-requests-004
     title: Method, header, cookie và thông tin xác thực
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1954,7 +1954,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-requests-005
     title: Gửi đối tượng qua bodyValue
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1963,7 +1963,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-requests-006
     title: Gửi Publisher bằng body và giữ đúng kiểu phần tử
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1972,7 +1972,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-requests-007
     title: Gửi form và multipart bằng BodyInserters, MultipartBodyBuilder
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1981,7 +1981,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-requests-008
     title: ExchangeFilterFunction và chuỗi filter phía khách
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1990,7 +1990,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-requests-009
     title: Request attributes và truyền dữ liệu qua Reactor Context
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1999,7 +1999,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-requests-010
     title: Tích hợp HTTP service interface bằng @HttpExchange và WebClientAdapter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2011,7 +2011,7 @@ menu:
   childs:
   - slug: reactive-web-client-responses-001
     title: retrieve và giải mã bằng bodyToMono, bodyToFlux
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2020,7 +2020,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-responses-002
     title: toEntity và truy cập status, header cùng body
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2029,7 +2029,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-responses-003
     title: onStatus và ánh xạ lỗi HTTP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2038,7 +2038,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-responses-004
     title: WebClientResponseException và nội dung phản hồi lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2047,7 +2047,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-responses-005
     title: exchangeToMono, exchangeToFlux cho xử lý theo từng nhánh status
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2056,7 +2056,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-responses-006
     title: Tiêu thụ hoặc giải phóng body ở mọi nhánh xử lý
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2065,7 +2065,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-responses-007
     title: Phân biệt lỗi kết nối, timeout, codec và status lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2074,7 +2074,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-responses-008
     title: Phối hợp nhiều lời gọi độc lập và giới hạn số yêu cầu đồng thời
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2083,7 +2083,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-responses-009
     title: Timeout, retry có điều kiện và tính lũy đẳng của yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2092,7 +2092,7 @@ menu:
     summary: ''
   - slug: reactive-web-client-responses-010
     title: Ranh giới dùng block trong mã mệnh lệnh và tránh block trên event loop
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2104,7 +2104,7 @@ menu:
   childs:
   - slug: reactive-connections-timeouts-001
     title: Chọn connector Reactor Netty, JDK, Jetty hoặc HttpComponents
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2113,7 +2113,7 @@ menu:
     summary: ''
   - slug: reactive-connections-timeouts-002
     title: Cấu hình HttpClient và tài nguyên dùng chung
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2122,7 +2122,7 @@ menu:
     summary: ''
   - slug: reactive-connections-timeouts-003
     title: Connection pool, giới hạn kết nối và hàng đợi chờ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2131,7 +2131,7 @@ menu:
     summary: ''
   - slug: reactive-connections-timeouts-004
     title: Connect timeout, response timeout và thời gian chờ lấy kết nối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2140,7 +2140,7 @@ menu:
     summary: ''
   - slug: reactive-connections-timeouts-005
     title: Phân biệt timeout tầng mạng với toán tử timeout toàn chuỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2149,7 +2149,7 @@ menu:
     summary: ''
   - slug: reactive-connections-timeouts-006
     title: TLS, chứng chỉ, proxy và phân giải tên miền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2158,7 +2158,7 @@ menu:
     summary: ''
   - slug: reactive-connections-timeouts-007
     title: HTTP/2 và điều kiện hỗ trợ của máy chủ, connector
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2167,7 +2167,7 @@ menu:
     summary: ''
   - slug: reactive-connections-timeouts-008
     title: Đóng tài nguyên mạng tùy biến và tránh tạo pool cho mỗi yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2176,7 +2176,7 @@ menu:
     summary: ''
   - slug: reactive-connections-timeouts-009
     title: Đo lỗi cạn kết nối, kết nối nhàn rỗi và tải của dịch vụ đích
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2188,7 +2188,7 @@ menu:
   childs:
   - slug: reactive-web-flux-configuration-001
     title: '@EnableWebFlux, WebFluxConfigurer và cấu hình hạ tầng'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2197,7 +2197,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-configuration-002
     title: Ảnh hưởng của @EnableWebFlux tới tự cấu hình Spring Boot
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2206,7 +2206,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-configuration-003
     title: Cấu hình codec, Converter, Formatter và Validator
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2215,7 +2215,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-configuration-004
     title: Phân giải media type và đăng ký đối số handler tùy biến
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2224,7 +2224,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-configuration-005
     title: CORS toàn cục, @CrossOrigin và CorsWebFilter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2233,7 +2233,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-configuration-006
     title: Preflight, credentials và danh sách nguồn được phép
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2242,7 +2242,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-configuration-007
     title: ForwardedHeaderTransformer và ranh giới tin cậy proxy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2251,7 +2251,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-configuration-008
     title: Cấu hình tài nguyên tĩnh và chuỗi xử lý tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2260,7 +2260,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-configuration-009
     title: Quy tắc dấu gạch chéo cuối đường dẫn và tính nhất quán khi phân quyền
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2272,7 +2272,7 @@ menu:
   childs:
   - slug: reactive-view-rendering-001
     title: View, ViewResolver và dữ liệu Model
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2281,7 +2281,7 @@ menu:
     summary: ''
   - slug: reactive-view-rendering-002
     title: Trả tên view, Rendering và model chứa giá trị reactive
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2290,7 +2290,7 @@ menu:
     summary: ''
   - slug: reactive-view-rendering-003
     title: Cấu hình công nghệ mẫu tương thích WebFlux
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2299,7 +2299,7 @@ menu:
     summary: ''
   - slug: reactive-view-rendering-004
     title: Phân biệt chờ model hoàn tất với hiển thị từng phần
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2308,7 +2308,7 @@ menu:
     summary: ''
   - slug: reactive-view-rendering-005
     title: Chuyển hướng và dữ liệu biểu mẫu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2317,7 +2317,7 @@ menu:
     summary: ''
   - slug: reactive-view-rendering-006
     title: Giới hạn công nghệ view chặn và khác biệt với JSP trên Servlet
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2329,7 +2329,7 @@ menu:
   childs:
   - slug: reactive-web-socket-001
     title: Khác biệt giữa WebSocket, SSE và HTTP thông thường
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2338,7 +2338,7 @@ menu:
     summary: ''
   - slug: reactive-web-socket-002
     title: WebSocketHandler, WebSocketSession và HandshakeWebSocketService
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2347,7 +2347,7 @@ menu:
     summary: ''
   - slug: reactive-web-socket-003
     title: Đăng ký đường dẫn cho handler và cấu hình handshake
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2356,7 +2356,7 @@ menu:
     summary: ''
   - slug: reactive-web-socket-004
     title: Đọc receive, ghi send và kết hợp vòng đời hai hướng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2365,7 +2365,7 @@ menu:
     summary: ''
   - slug: reactive-web-socket-005
     title: Xử lý text, binary và payload dùng bộ đệm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2374,7 +2374,7 @@ menu:
     summary: ''
   - slug: reactive-web-socket-006
     title: Hủy, lỗi, đóng phiên và giải phóng tài nguyên
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2383,7 +2383,7 @@ menu:
     summary: ''
   - slug: reactive-web-socket-007
     title: WebSocketClient và phối hợp các kết nối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2392,7 +2392,7 @@ menu:
     summary: ''
   - slug: reactive-web-socket-008
     title: Giới hạn hàng đợi khi phát cho nhiều phiên hoặc phía nhận chậm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2401,7 +2401,7 @@ menu:
     summary: ''
   - slug: reactive-web-socket-009
     title: Ranh giới giữa WebSocket thuần và STOMP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2413,7 +2413,7 @@ menu:
   childs:
   - slug: reactive-r-socket-001
     title: RSocket và nhu cầu giao tiếp phản ứng hai chiều
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2422,7 +2422,7 @@ menu:
     summary: ''
   - slug: reactive-r-socket-002
     title: Fire-and-forget, request-response, request-stream và request-channel
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2431,7 +2431,7 @@ menu:
     summary: ''
   - slug: reactive-r-socket-003
     title: Backpressure ở mức giao thức và khác biệt với HTTP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2440,7 +2440,7 @@ menu:
     summary: ''
   - slug: reactive-r-socket-004
     title: RSocketRequester, RSocketStrategies và codec
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2449,7 +2449,7 @@ menu:
     summary: ''
   - slug: reactive-r-socket-005
     title: Route, metadata và định dạng dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2458,7 +2458,7 @@ menu:
     summary: ''
   - slug: reactive-r-socket-006
     title: '@MessageMapping và handler trả về Mono, Flux'
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2467,7 +2467,7 @@ menu:
     summary: ''
   - slug: reactive-r-socket-007
     title: Thiết lập kết nối, vòng đời và xử lý lỗi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2476,7 +2476,7 @@ menu:
     summary: ''
   - slug: reactive-r-socket-008
     title: Điều kiện lựa chọn RSocket so với WebClient, SSE hoặc WebSocket
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2488,7 +2488,7 @@ menu:
   childs:
   - slug: ecosystem-integrations-001
     title: Giữ hợp đồng Publisher xuyên controller, dịch vụ và truy cập dữ liệu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2497,7 +2497,7 @@ menu:
     summary: ''
   - slug: ecosystem-integrations-002
     title: Phân biệt JDBC, JPA chặn với driver dữ liệu reactive
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2506,7 +2506,7 @@ menu:
     summary: ''
   - slug: ecosystem-integrations-003
     title: R2DBC và các thư viện Spring Data reactive trong kiến trúc tổng thể
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2515,7 +2515,7 @@ menu:
     summary: ''
   - slug: ecosystem-integrations-004
     title: ReactiveTransactionManager và ngữ cảnh giao dịch theo subscription
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2524,7 +2524,7 @@ menu:
     summary: ''
   - slug: ecosystem-integrations-005
     title: TransactionalOperator, @Transactional reactive và cùng một chuỗi thực thi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2533,7 +2533,7 @@ menu:
     summary: ''
   - slug: ecosystem-integrations-006
     title: Hủy hoặc lỗi trong giao dịch và trách nhiệm giải phóng kết nối
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2542,7 +2542,7 @@ menu:
     summary: ''
   - slug: ecosystem-integrations-007
     title: ReactiveAdapterRegistry và tích hợp thư viện reactive khác
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2551,7 +2551,7 @@ menu:
     summary: ''
   - slug: ecosystem-integrations-008
     title: Kotlin suspend, Flow và ranh giới chuyển đổi với Reactor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2560,7 +2560,7 @@ menu:
     summary: ''
   - slug: ecosystem-integrations-009
     title: Giới hạn tách chuỗi bằng subscribe hoặc chuyển sang API mệnh lệnh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2572,7 +2572,7 @@ menu:
   childs:
   - slug: reactive-security-integration-001
     title: SecurityWebFilterChain và điểm tích hợp Spring Security
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2581,7 +2581,7 @@ menu:
     summary: ''
   - slug: reactive-security-integration-002
     title: Phân biệt filter bảo mật reactive với Servlet Filter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2590,7 +2590,7 @@ menu:
     summary: ''
   - slug: reactive-security-integration-003
     title: Truy cập Principal và ReactiveSecurityContextHolder
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2599,7 +2599,7 @@ menu:
     summary: ''
   - slug: reactive-security-integration-004
     title: Lan truyền ngữ cảnh xác thực trong chuỗi reactive
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2608,7 +2608,7 @@ menu:
     summary: ''
   - slug: reactive-security-integration-005
     title: Thứ tự CORS, preflight và filter bảo mật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2617,7 +2617,7 @@ menu:
     summary: ''
   - slug: reactive-security-integration-006
     title: CSRF, session và lựa chọn theo cách xác thực thực tế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2626,7 +2626,7 @@ menu:
     summary: ''
   - slug: reactive-security-integration-007
     title: Giới hạn kích thước nội dung, thời hạn và dữ liệu nhạy cảm trong log
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2635,7 +2635,7 @@ menu:
     summary: ''
   - slug: reactive-security-integration-008
     title: Phân biệt bảo mật WebFlux với thiết kế hệ thống OAuth2 chuyên sâu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2647,7 +2647,7 @@ menu:
   childs:
   - slug: reactive-reactor-testing-001
     title: StepVerifier và kịch bản tín hiệu mong đợi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2656,7 +2656,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-testing-002
     title: Kiểm tra dữ liệu, complete, error và thời hạn verify
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2665,7 +2665,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-testing-003
     title: Điều khiển request ban đầu và thenRequest
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2674,7 +2674,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-testing-004
     title: Kiểm tra cancel và công việc dọn dẹp
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2683,7 +2683,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-testing-005
     title: withVirtualTime và tạo publisher sau khi thiết lập thời gian ảo
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2692,7 +2692,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-testing-006
     title: TestPublisher cho các kịch bản nguồn có kiểm soát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2701,7 +2701,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-testing-007
     title: PublisherProbe để xác nhận nhánh dự phòng được đăng ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2710,7 +2710,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-testing-008
     title: Kiểm tra Reactor Context
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2719,7 +2719,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-testing-009
     title: Kiểm tra retry, timeout và các phần tử bị loại bỏ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2728,7 +2728,7 @@ menu:
     summary: ''
   - slug: reactive-reactor-testing-010
     title: Phát hiện lệnh chặn bằng BlockHound khi môi trường hỗ trợ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2740,7 +2740,7 @@ menu:
   childs:
   - slug: reactive-web-flux-testing-001
     title: WebTestClient với controller, router hoặc ApplicationContext
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2749,7 +2749,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-testing-002
     title: Phân biệt kiểm thử không máy chủ với kết nối máy chủ thật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2758,7 +2758,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-testing-003
     title: Kiểm tra status, header, cookie và nội dung JSON
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2767,7 +2767,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-testing-004
     title: Kiểm tra body rỗng, lỗi validation và ProblemDetail
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2776,7 +2776,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-testing-005
     title: Kiểm tra Flux, SSE và luồng không kết thúc bằng StepVerifier
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2785,7 +2785,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-testing-006
     title: Kiểm thử WebClient với máy chủ HTTP giả có hành vi thực tế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2794,7 +2794,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-testing-007
     title: Mô phỏng kết nối chậm, ngắt kết nối và timeout
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2803,7 +2803,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-testing-008
     title: Kiểm chứng filter, profile, codec và cấu hình bảo mật
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2812,7 +2812,7 @@ menu:
     summary: ''
   - slug: reactive-web-flux-testing-009
     title: Giới hạn những gì kiểm thử giả lập chứng minh về mạng và backpressure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2824,7 +2824,7 @@ menu:
   childs:
   - slug: reactive-observability-debugging-001
     title: Theo dõi chuỗi tín hiệu bằng log và các toán tử doOn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2833,7 +2833,7 @@ menu:
     summary: ''
   - slug: reactive-observability-debugging-002
     title: Phân biệt stack trace lúc lắp ghép với lúc thực thi
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2842,7 +2842,7 @@ menu:
     summary: ''
   - slug: reactive-observability-debugging-003
     title: checkpoint, Hooks.onOperatorDebug và ReactorDebugAgent
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2851,7 +2851,7 @@ menu:
     summary: ''
   - slug: reactive-observability-debugging-004
     title: Mã tương quan, Reactor Context và tích hợp MDC
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2860,7 +2860,7 @@ menu:
     summary: ''
   - slug: reactive-observability-debugging-005
     title: Observation và số liệu phía máy chủ, phía WebClient
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2869,7 +2869,7 @@ menu:
     summary: ''
   - slug: reactive-observability-debugging-006
     title: Quan sát Scheduler, hàng đợi, pool kết nối và bộ đệm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2878,7 +2878,7 @@ menu:
     summary: ''
   - slug: reactive-observability-debugging-007
     title: Micrometer cho chuỗi Reactor và tránh nhãn có quá nhiều giá trị
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2887,7 +2887,7 @@ menu:
     summary: ''
   - slug: reactive-observability-debugging-008
     title: Giới hạn log body, chi phí quan sát và bảo vệ thông tin nhạy cảm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2896,7 +2896,7 @@ menu:
     summary: ''
   - slug: reactive-observability-debugging-009
     title: Nhận diện dropped error, rò rỉ bộ đệm và chuỗi không được đăng ký
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2908,7 +2908,7 @@ menu:
   childs:
   - slug: reactive-performance-load-001
     title: Đo độ trễ, thông lượng, số luồng và bộ nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2917,7 +2917,7 @@ menu:
     summary: ''
   - slug: reactive-performance-load-002
     title: Nhận diện lệnh chặn nằm sâu trong thư viện phụ thuộc
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2926,7 +2926,7 @@ menu:
     summary: ''
   - slug: reactive-performance-load-003
     title: Chọn giới hạn flatMap concurrency theo tài nguyên phía sau
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2935,7 +2935,7 @@ menu:
     summary: ''
   - slug: reactive-performance-load-004
     title: Điều chỉnh prefetch, buffer và kích thước connection pool
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2944,7 +2944,7 @@ menu:
     summary: ''
   - slug: reactive-performance-load-005
     title: Ảnh hưởng collectList, cache và replay tới bộ nhớ
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2953,7 +2953,7 @@ menu:
     summary: ''
   - slug: reactive-performance-load-006
     title: Kiểm thử phía nhận chậm và nguồn phát nhanh
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2962,7 +2962,7 @@ menu:
     summary: ''
   - slug: reactive-performance-load-007
     title: Giới hạn hàng đợi, timeout và cơ chế từ chối khi quá tải
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2971,7 +2971,7 @@ menu:
     summary: ''
   - slug: reactive-performance-load-008
     title: So sánh reactive với MVC hoặc luồng ảo trên cùng tải thực tế
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2980,7 +2980,7 @@ menu:
     summary: ''
   - slug: reactive-performance-load-009
     title: Đóng kết nối đang hoạt động và dừng ứng dụng có kiểm soát
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2992,7 +2992,7 @@ menu:
   childs:
   - slug: reactive-integrated-practice-001
     title: Thiết kế luồng tổng hợp dữ liệu từ nhiều dịch vụ HTTP
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3001,7 +3001,7 @@ menu:
     summary: ''
   - slug: reactive-integrated-practice-002
     title: Xây cùng một hợp đồng bằng controller và endpoint hàm
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3010,7 +3010,7 @@ menu:
     summary: ''
   - slug: reactive-integrated-practice-003
     title: Xử lý kết quả rỗng, lỗi từng dịch vụ và dữ liệu dự phòng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3019,7 +3019,7 @@ menu:
     summary: ''
   - slug: reactive-integrated-practice-004
     title: Giới hạn đồng thời, thời hạn và số lần thử lại
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3028,7 +3028,7 @@ menu:
     summary: ''
   - slug: reactive-integrated-practice-005
     title: Cung cấp NDJSON hoặc SSE với vòng đời kết nối rõ ràng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3037,7 +3037,7 @@ menu:
     summary: ''
   - slug: reactive-integrated-practice-006
     title: Thực nghiệm callback, nguồn hot và backpressure có giới hạn
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3046,7 +3046,7 @@ menu:
     summary: ''
   - slug: reactive-integrated-practice-007
     title: Kiểm chứng lỗi, hủy, tài nguyên và ngữ cảnh theo từng yêu cầu
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3055,7 +3055,7 @@ menu:
     summary: ''
   - slug: reactive-integrated-practice-008
     title: Đo tải và giải thích lựa chọn reactive bằng bằng chứng
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

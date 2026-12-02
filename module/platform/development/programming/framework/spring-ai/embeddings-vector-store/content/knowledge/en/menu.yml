@@ -1,0 +1,279 @@
+menu:
+- level1: Overview
+  level2:
+  - What Embeddings Are and Why Data Is Represented as Vectors
+  - What a Vector Store Is and How It Differs from Traditional Databases
+  - Problems Solved by Keyword Search vs. Semantic Search
+  - Role of Spring AI in Connecting Embedding Models with Vector Stores
+  - 'End-to-End Flow: Documents -> Chunking -> Embeddings -> Storage -> Retrieval'
+  - Distinguishing Embedding Models, Chat Models, and Model Training
+  - Role of Vector Retrieval in RAG and Its Boundary with Answer Generation
+  - Key Terminology, Prerequisites, and Module Learning Path
+- level1: Vector Fundamentals
+  level2:
+  - Vector Dimensions, Components, and Representation Spaces
+  - Cosine Similarity, Dot Product, and Euclidean Distance
+  - Vector Normalization and How Magnitude Relates to Distance Metrics
+  - Distinguishing Distance, Similarity Score, and Truth Probability
+  - 'Exact and Approximate Nearest Neighbor Search: k-NN and ANN'
+  - Why Queries and Documents Must Share Compatible Embedding Spaces
+  - Multilingual Embeddings and Vietnamese Language Impact on Retrieval
+  - Limitations of Embeddings with Identifiers, Numbers, Negation, and Context
+- level1: Setup and Configuration
+  level2:
+  - Identifying Compatible Spring AI, Spring Boot, and JDK Versions
+  - Managing Dependencies with the Spring AI BOM in Maven or Gradle
+  - Selecting Starters for Embedding Models and Vector Stores
+  - Configuring Connections, Credentials, and Runtime Environments
+  - Auto-Configuration vs. Manual Bean Declarations in Spring Boot
+  - Shared Configuration vs. Provider-Specific Properties
+  - Configuring Multiple EmbeddingModel and VectorStore Beans with Qualifiers
+  - Running a Minimal Document Ingestion and Search Flow
+- level1: EmbeddingModel
+  level2:
+  - EmbeddingModel Contract and Relationship to the Model API
+  - Generating Vectors from Strings, Documents, and Text Lists
+  - EmbeddingRequest, EmbeddingResponse, and Ordering of Embedding Results
+  - EmbeddingOptions and Default vs. Per-Request Options
+  - Reading Dimensions, Model Metadata, and Token Usage from Responses
+  - Distinguishing Embedded Content from Storage-Only Metadata
+  - Validating Empty Inputs, Token Limits, and Output Vector Validity
+  - Synchronous Embedding Calls and Execution Thread Placement
+- level1: Embedding Providers
+  level2:
+  - 'Model Selection Criteria: Language, Domain, Quality, Cost, and Latency'
+  - Using Remote Embedding Services via Supported Spring AI Integrations
+  - Running Local Embeddings with Ollama
+  - Using Transformers Models via ONNX and Preparing Inference Assets
+  - Comparing Input Limits, Dimensions, and Options Across Models
+  - Query vs. Document Representation Modes When Supported by Models
+  - Controlling Text Truncation and Detecting Input Information Loss
+  - Recording Model Identifiers, Versions, and Configs for Reproducibility
+- level1: Document Model
+  level2:
+  - 'Document Structure: ID, Content, Metadata, and Retrieval Score'
+  - Designing Stable Identifiers for Source Documents and Chunks
+  - Designing Metadata for Source, Page, Section, Language, and Version
+  - Metadata Data Types and Storage Limits Across Vector Stores
+  - Formatting Content for Embedding with ContentFormatter and MetadataMode
+  - Preserving Traceability Links from Retrieved Chunks to Source Documents
+  - Separating Canonical Business Data from Search-Optimized Copies
+  - Text Content vs. Multimodal Capabilities by Version and Integration
+- level1: Document Readers
+  level2:
+  - Role of DocumentReader and Spring Resource in Extraction
+  - Reading Plain Text and Normalizing Character Encodings
+  - Reading JSON and Selecting Content Fields with JsonReader
+  - Reading Markdown While Preserving Headings, Lists, and Code Blocks
+  - Reading PDFs by Page or Paragraph with PDF DocumentReaders
+  - Reading Multiple Document Formats with TikaDocumentReader
+  - Implementing Custom DocumentReaders for Databases or Business Sources
+  - Handling Scanned Documents Requiring OCR, Corrupted Files, and Unextractable Content
+- level1: Text Splitting and Chunking
+  level2:
+  - Why Chunking Is Necessary Before Generating Embeddings
+  - Distinguishing Tokens, Characters, Sentences, and Semantic Units
+  - Splitting Mechanics and Configuration Options in TokenTextSplitter
+  - Tuning Chunk Size, Minimum Length, and Maximum Chunk Limits
+  - Preserving Headings, Tables, Lists, and Code Blocks During Splitting
+  - Designing Context Overlap with Custom Splitters When Needed
+  - Inheriting Metadata and Assigning IDs to Resulting Chunks
+  - Measuring Chunk Size Impact on Retrieval Quality, Vector Count, and Cost
+- level1: ETL Ingestion Pipeline
+  level2:
+  - Connecting DocumentReader, DocumentTransformer, and DocumentWriter into an ETL Pipeline
+  - Cleaning Whitespace, Boilerplate, and Low-Value Content
+  - Enriching Source Metadata and Running Quality Checks Before Writing
+  - Distinguishing Document Chunking from Document Batching
+  - BatchingStrategy and TokenCountBatchingStrategy During Embedding Generation
+  - Balancing Per-Document Token Limits Against Total Batch Token Budgets
+  - Memory-Bounded Batch Ingestion and Per-Batch Progress Tracking
+  - Designing Ingestion Pipelines Independent of Query Execution Paths
+- level1: VectorStore
+  level2:
+  - VectorStore Contract and Responsibilities of Participating Components
+  - Isolating Read-Only Retrieval with VectorStoreRetriever When Supported
+  - Adding Documents with add and Implementing the DocumentWriter Role
+  - When VectorStore Invokes EmbeddingModel During Writes and Searches
+  - Behavior on Duplicate ID Writes and Per-Store Verification
+  - Deleting Documents by ID List
+  - Deleting Documents by Metadata Filter Expression When Supported
+  - Querying, Fetching by ID, and Updating Beyond the Common Contract
+  - Accessing the Native Client with getNativeClient and Controlling Vendor Coupling
+- level1: Similarity Search
+  level2:
+  - From Query String to Query Vector and Retrieved Document List
+  - Building SearchRequest and Configuring Retrieval Parameters
+  - Choosing topK and Understanding Result Count Limits
+  - Using similarityThreshold and Handling Empty Result Sets
+  - Inspecting Retrieval Scores, Result Ranking, and Chunk Sources
+  - Comparing Similarity Scores Across Models, Metrics, and Vector Stores
+  - Impact of Duplicate Data on Search Result Lists
+  - Limitations of Pagination, Sorting, and Stability in Vector Search
+- level1: Metadata Filtering
+  level2:
+  - Role of Metadata Filters in Narrowing the Candidate Search Set
+  - String Filter Syntax and Filter.Expression Representation
+  - Constructing Filters with FilterExpressionBuilder
+  - Comparisons, Set Membership Checks, and AND, OR, NOT Combinations
+  - Handling Data Types, Missing Values, and Special Characters in Filters
+  - Translating Common Filters to Native Syntax and Identifying Store Limits
+  - Pre-Filtering vs. Post-Filtering and Impact on Returned Result Counts
+  - Applying Consistent Metadata Scopes Across Search and Delete Operations
+- level1: SimpleVectorStore
+  level2:
+  - Role of SimpleVectorStore in Learning and Testing
+  - Initializing an In-Memory Vector Store with EmbeddingModel
+  - Running Add, Search, Filter, and Delete on Small Datasets
+  - Persisting and Reloading JSON Data with save and load
+  - Verifying Embedding Model Compatibility When Reloading Saved Data
+  - Durability, Resource, and Production Suitability Limitations
+- level1: PGvector
+  level2:
+  - PostgreSQL Architecture with the pgvector Extension
+  - Preparing PostgreSQL and Required Extensions for Integration
+  - Configuring PgVectorStore via Starter or Builder
+  - Designing Content, Metadata, ID, and Vector Columns
+  - Matching Embedding Model Dimensions with Existing Database Schemas
+  - Intentional Schema Initialization and Object Creation Permissions
+  - 'Choosing Metrics and Index Types: Exact Search, HNSW, or IVFFlat'
+  - Combining Vector Search with Metadata Filters and Inspecting Execution Plans
+  - Tuning Write Batches, JDBC Connections, and PostgreSQL Resources
+  - Managing Schema Migrations Separately from Application Startup
+- level1: Redis
+  level2:
+  - Redis Vector Search Capabilities and Environment Prerequisites
+  - Configuring RedisVectorStore, Connections, and Authentication
+  - Designing Index Names, Key Prefixes, and Data Scopes
+  - Declaring Indexed Metadata Fields for Filtering Requirements
+  - Selecting Dimensions, Distance Metrics, and FLAT or HNSW Algorithms
+  - Performing Add, Search, Filter, and Delete via Spring AI
+  - Data Durability, Eviction Policies, and Memory Limits in Redis
+- level1: Qdrant and Milvus
+  level2:
+  - Collection Models and Differences Between Qdrant and Milvus
+  - Configuring QdrantVectorStore and Connecting to Qdrant Services
+  - Preparing Qdrant Collections with Compatible Dimensions and Metrics
+  - Metadata Payloads, Payload Indexes, and Search in Qdrant
+  - Configuring MilvusVectorStore and Connection Components
+  - Designing Collections, Schemas, Indexes, and Partitions in Milvus
+  - Read-After-Write Visibility and Consistency Levels Across Stores
+  - Comparing Write, Search, and Delete Operations on the Same Dataset
+- level1: Other Vector Stores
+  level2:
+  - Choosing a Vector Store by Scale, Data Model, Operations, and Filtering
+  - Elasticsearch and OpenSearch for Integrating Existing Search Infrastructure
+  - MongoDB Atlas Vector Search and Index Preparation Requirements
+  - Chroma for Local Development and Connection Configurations
+  - Pinecone with Managed Indexes and Namespace Scopes
+  - Weaviate Schemas, Properties, and Vector Configuration
+  - Neo4j When Combining Vector Retrieval with Graph Relationships
+  - SQL Database and Cloud Service Integrations by Spring AI Version
+  - Building a Capability Matrix and Identifying Native-Client Operations
+- level1: Vector Indexing
+  level2:
+  - Why Vector Indexes Govern Search Latency and Cost
+  - Full-Scan Exact Search and Its Role as an Accuracy Baseline
+  - HNSW Principles and Trade-Offs in Memory, Build Time, and Recall
+  - IVFFlat Principles and Data Prerequisites for Effective Index Builds
+  - Separating Index Build Parameters from Query-Time Tuning Parameters
+  - Vector Quantization and Trade-Offs Between Storage Footprint and Accuracy
+  - Impact of Metadata Filters and Partitioning on ANN Recall
+  - Checking Index Readiness and Handling Index Configuration Changes
+- level1: Retrieval Quality
+  level2:
+  - Defining Relevance Criteria for Each Business Query Type
+  - Building Evaluation Query Sets and Labeling Relevant Documents
+  - Measuring Precision@K, Recall@K, MRR, and nDCG
+  - Comparing ANN Results Against Exact Search on the Same Dataset
+  - Calibrating topK and Similarity Thresholds Using Evaluation Data
+  - Comparing Embedding Models Through Controlled Experiments
+  - Diagnosing Bad Results from Source Data, Chunking, Models, or Filters
+  - Evaluating Vietnamese Queries, Multilingual Queries, and Out-of-Scope Questions
+- level1: Advanced Retrieval
+  level2:
+  - When Pure Vector Search Alone Cannot Meet Requirements
+  - Combining Keyword Search and Vector Search Based on Store Capabilities
+  - Merging Rankings with Reciprocal Rank Fusion and Handling Score Scales
+  - Reranking Results and How It Differs from Embedding Generation
+  - Reducing Duplicate Results and Increasing Source Diversity
+  - Retrieving Small Chunks and Expanding Context to Parent Documents
+  - Passing Documents, Metadata, and Citations to Downstream RAG Flows
+- level1: Data Lifecycle
+  level2:
+  - Designing Idempotent Re-Ingestion Without Duplicate Records
+  - Detecting Source Changes via IDs, Timestamps, and Content Hashes
+  - Updating Content or Metadata and Deciding When to Re-Embed
+  - Deleting Orphaned Chunks Removed from Sources and Reconciling Drift
+  - Tracking Versions of Sources, Splitters, and Embedding Models
+  - Re-Embedding Entire Datasets When Changing Models or Dimensions
+  - Building Parallel Indexes, Switching Traffic Safely, and Supporting Rollback
+  - Backing Up, Restoring, and Validating Vector Data Compatibility
+- level1: Performance
+  level2:
+  - Decomposing Latency Across Source Reading, Embedding, Writing, and Querying
+  - Estimating Vector Counts, Storage Footprint, and Embedding Costs
+  - Sizing Batches by Token Count, Document Count, and Request Payload Size
+  - Bounding Concurrency and Applying Backpressure When Downstream Stores Slow Down
+  - Tuning Connections, Timeouts, and Client Resources per Vector Store
+  - Caching Embeddings Keyed by Content, Model, and Configuration
+  - Caching Retrieval Results Scoped by Filters, Permissions, and Data Version
+  - Measuring p95 and p99 Latency and Throughput Under Realistic Load
+- level1: Reliability
+  level2:
+  - Classifying Failures from Embedding Models, Network, Data, and Vector Stores
+  - Bounded Retries, Backoff, and Respecting Provider Rate Limits
+  - Handling Partial Batch Failures and Preserving Committed Writes
+  - Designing Resume Checkpoints for Interrupted Ingestion Runs
+  - Avoiding Distributed Transaction Assumptions Across Embedding APIs and Stores
+  - Handling Index Visibility Delays and Post-Write Verification
+  - Runbooks for Diagnosing Dimension Mismatches, Schema Errors, and Empty Results
+  - Recovery Procedures When Embedding Providers or Vector Stores Become Unavailable
+- level1: Security
+  level2:
+  - Managing API Keys, Vector Store Credentials, and Encrypted Connections
+  - Filtering Sensitive Data Before Sending Text to Embedding Services
+  - Isolating Tenant Data via Collections, Namespaces, or Metadata
+  - Enforcing Access Control with Authenticated Identities and Server-Side Filters
+  - Authorizing Deletions by Document ID or Metadata Filter Expression
+  - Restricting Ingestion Sources, URLs, and File Paths Against Unintended Access
+  - Preventing Document, Query, and Metadata Leaks via Logs or Caches
+  - Designing Retention Policies and Deleting Data from Indexes, Replicas, and Backups
+- level1: Observability
+  level2:
+  - Role of Micrometer, Metrics, and Tracing in Embeddings-Vector Pipelines
+  - Tracking EmbeddingModel Calls and Add, Delete, and Query Operations
+  - Correlating Traces from Search Requests to Embedding Models and Vector Stores
+  - Monitoring Token Counts, Batch Sizes, Document Counts, Errors, and Estimated Cost
+  - Selecting Low-Cardinality Metric Tags and Masking Sensitive Data
+  - Configuring Alerts for Latency, Ingestion Failures, and Stale Data
+- level1: Testing
+  level2:
+  - Distinguishing Unit, Integration, Contract, and Retrieval-Quality Tests
+  - Using Fake EmbeddingModels with Deterministic Vectors for Logic Tests
+  - Testing ETL Pipelines, Metadata Propagation, and Chunk Identifiers
+  - Testing Add, Search, Filter, and Delete Flows with SimpleVectorStore
+  - Testing Real Vector Stores with Testcontainers or Isolated Environments
+  - Verifying Behavior on Duplicate Writes, Dimension Mismatches, and Unsupported Filters
+  - Testing Data Isolation, Access Control, and Scoped Deletions
+  - Testing Network Errors, Rate Limits, Partial Batch Failures, and Resume Behavior
+  - Running Retrieval Regression Suites on Fixed Datasets and Configurations
+- level1: Extensibility
+  level2:
+  - Structuring Service Layers to Decouple Domain Logic from Models and Stores
+  - Implementing Custom EmbeddingModels and Mapping Requests, Responses, and Errors
+  - Implementing Custom DocumentTransformers or BatchingStrategies for Specialized Data
+  - Adding a VectorStore for a New Backend and Declaring Supported Capabilities
+  - Decorating VectorStores to Apply Filtering, Auditing, or Caching Policies
+  - Migrating Vector Stores Using Contract Tests and Data Migration Plans
+  - Reviewing API, Starter, Configuration, and Data Changes on Spring AI Upgrades
+- level1: Hands-On Labs
+  level2:
+  - Building an End-to-End Vietnamese Document Semantic Search Tool
+  - Ingesting Markdown and PDF Corpora with Source Citations, Page Numbers, and Versions
+  - Comparing SimpleVectorStore and PGvector Results on the Same Dataset
+  - Experimenting with Chunk Sizes, Models, topK, and Similarity Thresholds
+  - Building Filtered Queries by Category, Language, and Access Permissions
+  - Updating Documents, Pruning Stale Chunks, and Proving Idempotent Re-Ingestion
+  - Migrating to a New Embedding Model Using Parallel Indexes and Rollback
+  - Completing Quality, Performance, and Operational Runbook Reports

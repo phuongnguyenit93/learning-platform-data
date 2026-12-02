@@ -1,139 +1,139 @@
 menu:
-- level1: Tổng quan JDK Tooling
+- level1: JDK Tooling Overview
   level2:
-  - JDK Tooling là gì
-  - Bài toán công cụ JDK giải quyết
-  - JDK và JRE
-  - JDK và JVM
-  - Công cụ thời điểm build
-  - Công cụ thời điểm chạy
-  - Công cụ chẩn đoán
-  - Công cụ đóng gói
-  - Công cụ phát triển
-  - Thuật ngữ cốt lõi
-- level1: Cài đặt JDK
+  - What Is JDK Tooling
+  - Problems Solved by JDK Tools
+  - JDK vs. JRE
+  - JDK vs. JVM
+  - Build-Time Tools
+  - Runtime Tools
+  - Diagnostic Tools
+  - Packaging Tools
+  - Development Tools
+  - Core Terminology
+- level1: Installing the JDK
   level2:
-  - Chọn bản JDK
-  - JDK phân phối
-  - JDK theo hệ điều hành
+  - Choosing a JDK Release
+  - JDK Distributions
+  - JDK by Operating System
   - JAVA_HOME
   - PATH
-  - Kiểm tra cài đặt
-  - Nhiều JDK trên máy
-  - Quản lý version JDK
-  - JDK trong container
-  - Cập nhật JDK an toàn
-- level1: Java launcher
+  - Verifying the Installation
+  - Multiple JDKs on One Machine
+  - Managing JDK Versions
+  - JDK in Containers
+  - Safe JDK Updates
+- level1: Java Launcher
   level2:
-  - Lệnh java
-  - Chạy class
-  - Chạy JAR
-  - Chạy module
-  - Classpath runtime
-  - Module path runtime
-  - Main class
-  - System property runtime
-  - VM option
-  - Exit code
-- level1: Tham số runtime
+  - The java Command
+  - Running a Class
+  - Running a JAR
+  - Running a Module
+  - Runtime Classpath
+  - Runtime Module Path
+  - Main Class
+  - Runtime System Properties
+  - VM Options
+  - Exit Codes
+- level1: Runtime Arguments
   level2:
-  - Tham số ứng dụng
-  - Dấu phân cách tham số
-  - System properties
-  - Environment variables
-  - Heap option
-  - GC option
-  - Assertion option
-  - Preview feature option
-  - Property file
-  - Kiểm tra tham số thực tế
+  - Application Arguments
+  - Argument Separators
+  - System Properties
+  - Environment Variables
+  - Heap Options
+  - GC Options
+  - Assertion Options
+  - Preview Feature Options
+  - Property Files
+  - Inspecting Effective Arguments
 - level1: javac
   level2:
-  - Lệnh javac
-  - Biên dịch một class
-  - Biên dịch nhiều source
-  - Source path
-  - Classpath compiler
-  - Module path compiler
-  - Output directory
-  - Source encoding
-  - Target release
-  - Lỗi biên dịch
-- level1: Tùy chọn javac
+  - The javac Command
+  - Compiling a Single Class
+  - Compiling Multiple Sources
+  - Source Path
+  - Compiler Classpath
+  - Compiler Module Path
+  - Output Directory
+  - Source Encoding
+  - Target Release
+  - Compilation Errors
+- level1: javac Options
   level2:
-  - source và target
+  - source and target
   - --release
-  - Thông tin debug
-  - Cảnh báo compiler
-  - Bật lint
+  - Debug Information
+  - Compiler Warnings
+  - Enabling Lint
   - Werror
-  - Parameter metadata
-  - Pha xử lý annotation
-  - Compiler plugin
-  - Tệp argument
-- level1: Compilation pipeline
+  - Parameter Metadata
+  - Annotation Processing Phase
+  - Compiler Plugins
+  - Argument Files
+- level1: Compilation Pipeline
   level2:
-  - Source code
-  - Parse source
-  - Type checking
-  - Pha annotation processing
-  - Sinh bytecode
-  - Ghi class file
-  - Kiểm tra bytecode
-  - Incremental compilation
-  - Biên dịch nhiều module
-  - Theo dõi output
-- level1: Class file
+  - Source Code
+  - Parsing Source Code
+  - Type Checking
+  - Annotation Processing Phase
+  - Bytecode Generation
+  - Writing Class Files
+  - Bytecode Verification
+  - Incremental Compilation
+  - Multi-Module Compilation
+  - Monitoring Compiler Output
+- level1: Class File
   level2:
-  - Bytecode là gì
-  - Class file structure
-  - Magic và version
-  - Constant pool
-  - Field và method
-  - Attribute
-  - Debug information
-  - Access flag
-  - Class file compatibility
-  - Kiểm tra class file
+  - What Is Bytecode
+  - Class File Structure
+  - Magic Number and Version
+  - Constant Pool
+  - Fields and Methods
+  - Attributes
+  - Debug Information
+  - Access Flags
+  - Class File Compatibility
+  - Inspecting Class Files
 - level1: javap
   level2:
-  - Lệnh javap
-  - Xem khai báo class
-  - Xem bytecode
-  - Xem constant pool
-  - Xem private member
-  - Xem module descriptor
-  - Xem verbose output
-  - Đọc bytecode
-  - Đối chiếu source với bytecode
-  - Kiểm tra compiler output
+  - The javap Command
+  - Viewing Class Declarations
+  - Viewing Bytecode
+  - Viewing the Constant Pool
+  - Viewing Private Members
+  - Viewing the Module Descriptor
+  - Viewing Verbose Output
+  - Reading Bytecode
+  - Correlating Source with Bytecode
+  - Inspecting Compiler Output
 - level1: jar
   level2:
-  - Lệnh jar
-  - Tạo JAR
-  - Liệt kê JAR
-  - Giải nén JAR
-  - Cập nhật JAR
+  - The jar Command
+  - Creating a JAR
+  - Listing JAR Contents
+  - Extracting a JAR
+  - Updating a JAR
   - Manifest
   - Main-Class
-  - Class-Path manifest
-  - Multi-release JAR
-  - Kiểm tra JAR
+  - Class-Path Manifest
+  - Multi-Release JAR
+  - Verifying a JAR
 - level1: jmod
   level2:
-  - Lệnh jmod
-  - JMOD là gì
-  - Tạo JMOD
-  - Liệt kê JMOD
-  - Extract JMOD
-  - Hash trong JMOD
-  - Native command
-  - Native library
-  - JMOD và module image
-  - Khi nào dùng JMOD
-- level1: Module toolchain
+  - The jmod Command
+  - What Is JMOD
+  - Creating a JMOD
+  - Listing JMOD Contents
+  - Extracting a JMOD
+  - Hashes in JMOD
+  - Native Commands
+  - Native Libraries
+  - JMOD and Module Images
+  - When to Use JMOD
+- level1: Module Toolchain
   level2:
-  - Module descriptor
+  - Module Descriptor
   - requires
   - exports
   - opens
@@ -141,386 +141,386 @@ menu:
   - provides
   - requires transitive
   - requires static
-  - Đường dẫn module
-  - Kiểm tra module graph
+  - Module Path
+  - Inspecting the Module Graph
 - level1: jlink
   level2:
-  - Lệnh jlink
-  - Custom runtime image
-  - Chọn module cần thiết
-  - Module closure
-  - Launcher trong image
+  - The jlink Command
+  - Custom Runtime Images
+  - Selecting Required Modules
+  - Module Closure
+  - Launchers in the Image
   - Compression
-  - Strip debug
-  - Include service binding
-  - Kích thước image
-  - Kiểm thử runtime image
+  - Stripping Debug Information
+  - Including Service Bindings
+  - Image Size
+  - Testing the Runtime Image
 - level1: jpackage
   level2:
-  - Lệnh jpackage
-  - Đóng gói ứng dụng
-  - Application image
-  - Native installer
-  - Tên ứng dụng
-  - Version package
-  - Icon package
-  - Runtime image
-  - Tùy chọn nền tảng
-  - Kiểm tra installer
+  - The jpackage Command
+  - Packaging Applications
+  - Application Image
+  - Native Installers
+  - Application Name
+  - Package Version
+  - Package Icon
+  - Runtime Image
+  - Platform Options
+  - Testing the Installer
 - level1: jshell
   level2:
-  - JShell là gì
-  - Khởi động JShell
-  - Snippet
-  - Khai báo biến
-  - Khai báo method
-  - Import trong JShell
-  - Lệnh slash
-  - Lưu và tải session
-  - Classpath trong JShell
-  - Thử nghiệm API
+  - What Is JShell
+  - Starting JShell
+  - Snippets
+  - Declaring Variables
+  - Declaring Methods
+  - Imports in JShell
+  - Slash Commands
+  - Saving and Loading Sessions
+  - Classpath in JShell
+  - Experimenting with APIs
 - level1: Javadoc
   level2:
-  - Lệnh javadoc
-  - Tạo API documentation
-  - Doc comment
-  - Tag chuẩn
-  - Link trong Javadoc
-  - Package documentation
-  - Module documentation
-  - Custom doclet
-  - Chọn source
-  - Kiểm tra Javadoc
+  - The javadoc Command
+  - Generating API Documentation
+  - Doc Comments
+  - Standard Tags
+  - Links in Javadoc
+  - Package Documentation
+  - Module Documentation
+  - Custom Doclets
+  - Selecting Sources
+  - Validating Javadoc
 - level1: Doclint
   level2:
-  - Doclint là gì
-  - Lỗi HTML trong doc
-  - Lỗi tag Javadoc
-  - Lỗi reference
-  - Bật doclint
-  - Tắt doclint có kiểm soát
-  - Doclint trong CI
-  - Sửa cảnh báo tài liệu
-  - Tài liệu không hợp lệ
-  - Kiểm thử documentation
+  - What Is Doclint
+  - HTML Errors in Docs
+  - Javadoc Tag Errors
+  - Reference Errors
+  - Enabling Doclint
+  - Selectively Disabling Doclint
+  - Doclint in CI
+  - Fixing Documentation Warnings
+  - Invalid Documentation
+  - Testing Documentation
 - level1: jdeps
   level2:
-  - Lệnh jdeps
-  - Phân tích dependency
-  - Dependency class
-  - Dependency package
-  - Dependency module
-  - Summary dependency
-  - Recursive analysis
-  - JDK internal API
-  - Class path analysis
-  - Hỗ trợ migration module
+  - The jdeps Command
+  - Dependency Analysis
+  - Class Dependencies
+  - Package Dependencies
+  - Module Dependencies
+  - Dependency Summary
+  - Recursive Analysis
+  - JDK Internal APIs
+  - Classpath Analysis
+  - Supporting Module Migration
 - level1: jdeprscan
   level2:
-  - Lệnh jdeprscan
-  - API deprecated
-  - Deprecated for removal
-  - Quét JAR
-  - Quét class directory
-  - Quét nhiều artifact
-  - Đọc kết quả scan
-  - Xử lý cảnh báo
-  - Tích hợp CI
-  - Kế hoạch thay thế API
+  - The jdeprscan Command
+  - Deprecated APIs
+  - Deprecated for Removal
+  - Scanning JARs
+  - Scanning Class Directories
+  - Scanning Multiple Artifacts
+  - Reading Scan Results
+  - Handling Warnings
+  - CI Integration
+  - API Replacement Planning
 - level1: keytool
   level2:
-  - Lệnh keytool
+  - The keytool Command
   - Keystore
   - Truststore
-  - Tạo key pair
-  - Import certificate
-  - Export certificate
-  - Xem certificate
+  - Generating Key Pairs
+  - Importing Certificates
+  - Exporting Certificates
+  - Viewing Certificates
   - Alias
-  - Keystore format
-  - Bảo vệ mật khẩu
+  - Keystore Formats
+  - Password Protection
 - level1: jarsigner
   level2:
-  - Lệnh jarsigner
-  - Ký JAR
-  - Kiểm tra chữ ký
-  - Certificate chain
-  - Timestamp
-  - Signature algorithm
-  - Artifact đã ký
-  - JAR unsigned
-  - Lỗi xác thực chữ ký
-  - Quản lý khóa ký
-- level1: Bảo mật runtime
+  - The jarsigner Command
+  - Signing a JAR
+  - Verifying Signatures
+  - Certificate Chains
+  - Timestamping
+  - Signature Algorithms
+  - Signed Artifacts
+  - Unsigned JARs
+  - Signature Verification Errors
+  - Signing Key Management
+- level1: Runtime Security
   level2:
-  - TLS và JDK
-  - Trust anchor
-  - Security property
-  - Policy runtime
-  - Mật mã được hỗ trợ
-  - Disabled algorithm
-  - Certificate validation
-  - Secret trong tham số
-  - Audit bảo mật
-  - Cập nhật bản vá JDK
+  - TLS and the JDK
+  - Trust Anchors
+  - Security Properties
+  - Runtime Policy
+  - Supported Ciphers
+  - Disabled Algorithms
+  - Certificate Validation
+  - Secrets in Arguments
+  - Security Auditing
+  - Applying JDK Security Patches
 - level1: jcmd
   level2:
-  - Lệnh jcmd
-  - Liệt kê JVM process
-  - Gửi diagnostic command
-  - VM command
-  - Thread command
-  - GC command
-  - JFR command
-  - System property command
-  - Pid và quyền truy cập
-  - Dùng jcmd an toàn
+  - The jcmd Command
+  - Listing JVM Processes
+  - Sending Diagnostic Commands
+  - VM Commands
+  - Thread Commands
+  - GC Commands
+  - JFR Commands
+  - System Property Commands
+  - PID and Access Permissions
+  - Using jcmd Safely
 - level1: jps
   level2:
-  - Lệnh jps
-  - Liệt kê Java process
-  - Pid process
-  - Main class output
-  - Argument output
-  - Remote process
-  - Thiếu process trong jps
-  - Quyền quan sát process
-  - jps và jcmd
-  - Giới hạn của jps
+  - The jps Command
+  - Listing Java Processes
+  - Process PIDs
+  - Main Class Output
+  - Argument Output
+  - Remote Processes
+  - Missing Processes in jps
+  - Process Visibility Permissions
+  - jps vs. jcmd
+  - Limitations of jps
 - level1: jinfo
   level2:
-  - Lệnh jinfo
-  - VM flag
-  - Thuộc tính hệ thống trong jinfo
-  - Flag động
-  - Flag không thể đổi
-  - Kiểm tra cấu hình JVM
-  - Quyền truy cập process
-  - Đọc output jinfo
-  - jinfo và jcmd
-  - Khi nào dùng jinfo
+  - The jinfo Command
+  - VM Flags
+  - System Properties in jinfo
+  - Dynamic Flags
+  - Unchangeable Flags
+  - Inspecting JVM Configuration
+  - Process Access Permissions
+  - Reading jinfo Output
+  - jinfo vs. jcmd
+  - When to Use jinfo
 - level1: jstack
   level2:
-  - Lệnh jstack
-  - Thread dump
-  - Thread state
-  - Stack trace
-  - Deadlock detection
-  - Blocked thread
-  - Waiting thread
-  - Nhiều thread dump
-  - Đọc thread dump
-  - jstack và jcmd
+  - The jstack Command
+  - Thread Dumps
+  - Thread States
+  - Stack Traces
+  - Deadlock Detection
+  - Blocked Threads
+  - Waiting Threads
+  - Multiple Thread Dumps
+  - Reading Thread Dumps
+  - jstack vs. jcmd
 - level1: jmap
   level2:
-  - Lệnh jmap
-  - Heap summary
-  - Heap dump
-  - Class histogram
-  - Live object
-  - Dump format
-  - Phân tích heap dump
-  - Chi phí heap dump
-  - Quyền tạo dump
-  - jmap và jcmd
+  - The jmap Command
+  - Heap Summary
+  - Heap Dumps
+  - Class Histograms
+  - Live Objects
+  - Dump Formats
+  - Analyzing Heap Dumps
+  - Heap Dump Overhead
+  - Dump Creation Permissions
+  - jmap vs. jcmd
 - level1: jstat
   level2:
-  - Lệnh jstat
-  - GC statistics
-  - Heap statistics
-  - Class loading statistics
-  - Compiler statistics
-  - Interval sampling
-  - Count sample
-  - Đọc cột jstat
-  - Giới hạn jstat
-  - jstat và metric runtime
+  - The jstat Command
+  - GC Statistics
+  - Heap Statistics
+  - Class Loading Statistics
+  - Compiler Statistics
+  - Sampling Intervals
+  - Sample Counts
+  - Reading jstat Columns
+  - Limitations of jstat
+  - jstat and Runtime Metrics
 - level1: jconsole
   level2:
-  - JConsole là gì
-  - Kết nối local JVM
-  - Kết nối remote JVM
-  - MBean
-  - Memory tab
-  - Thread tab
-  - Class tab
-  - VM summary
-  - JMX security
-  - Giới hạn jconsole
+  - What Is JConsole
+  - Connecting to a Local JVM
+  - Connecting to a Remote JVM
+  - MBeans
+  - Memory Tab
+  - Thread Tab
+  - Class Tab
+  - VM Summary
+  - JMX Security
+  - Limitations of JConsole
 - level1: Java Flight Recorder
   level2:
-  - JFR là gì
-  - Bắt đầu recording
-  - Dừng recording
-  - Recording profile
-  - Event JFR
-  - Thời lượng recording
-  - Dump file JFR
-  - Continuous recording
-  - JFR trong production
-  - Chi phí JFR
-- level1: JFR analysis
+  - What Is JFR
+  - Starting a Recording
+  - Stopping a Recording
+  - Recording Profiles
+  - JFR Events
+  - Recording Duration
+  - Dumping JFR Files
+  - Continuous Recording
+  - JFR in Production
+  - JFR Overhead
+- level1: JFR Analysis
   level2:
-  - Đọc file JFR
-  - CPU hot method
-  - Allocation
-  - Garbage collection
-  - Lock contention
-  - Thread latency
-  - I/O event
-  - Exception event
-  - Custom JFR event
-  - Kết luận từ recording
-- level1: Debugging JVM
+  - Reading JFR Files
+  - CPU Hot Methods
+  - Allocations
+  - Garbage Collection
+  - Lock Contention
+  - Thread Latency
+  - I/O Events
+  - Exception Events
+  - Custom JFR Events
+  - Drawing Conclusions from Recordings
+- level1: Debugging the JVM
   level2:
-  - JVM debugging
+  - JVM Debugging
   - JDWP
-  - Debug local
-  - Debug remote
-  - Port debug
-  - Suspend policy
+  - Local Debugging
+  - Remote Debugging
+  - Debug Ports
+  - Suspend Policy
   - jdb
-  - Breakpoint
-  - Debug production an toàn
-  - Đóng debug endpoint
-- level1: Performance tooling
+  - Breakpoints
+  - Safe Production Debugging
+  - Closing Debug Endpoints
+- level1: Performance Tooling
   level2:
-  - Đo thời gian chạy
-  - Đo CPU
-  - Đo allocation
-  - Đo GC
-  - Đo lock
-  - Profiling sampling
-  - Profiling instrumentation
+  - Measuring Execution Time
+  - Measuring CPU Usage
+  - Measuring Allocations
+  - Measuring GC
+  - Measuring Lock Contention
+  - Sampling Profiling
+  - Instrumentation Profiling
   - Benchmarking
-  - So sánh trước và sau
-  - Tránh kết luận sai
-- level1: GC diagnostics
+  - Before-and-After Comparisons
+  - Avoiding Misleading Conclusions
+- level1: GC Diagnostics
   level2:
-  - GC log
-  - Bật GC logging
-  - GC log format
-  - Young collection
-  - Old collection
-  - Pause time
-  - Heap sizing
-  - GC configuration
-  - Phân tích GC log
-  - Liên hệ GC với latency
-- level1: Build integration
+  - GC Logs
+  - Enabling GC Logging
+  - GC Log Format
+  - Young Collections
+  - Old Collections
+  - Pause Times
+  - Heap Sizing
+  - GC Configuration
+  - Analyzing GC Logs
+  - Correlating GC with Latency
+- level1: Build Integration
   level2:
-  - Gọi javac từ build
-  - Toolchain Maven
-  - Toolchain Gradle
-  - Source set
-  - Compile task
-  - Test task
-  - Javadoc task
-  - Jar task
-  - Module build
-  - Đồng bộ JDK build
-- level1: CI/CD tooling
+  - Invoking javac from Builds
+  - Maven Toolchains
+  - Gradle Toolchains
+  - Source Sets
+  - Compile Tasks
+  - Test Tasks
+  - Javadoc Tasks
+  - Jar Tasks
+  - Module Builds
+  - Synchronizing Build JDKs
+- level1: CI/CD Tooling
   level2:
-  - Cài JDK trong CI
-  - Chọn version CI
-  - Cache JDK
-  - Cache dependency
-  - Compile trong CI
-  - Test trong CI
-  - Javadoc trong CI
-  - jdeps trong CI
-  - jdeprscan trong CI
-  - Đóng gói artifact
-- level1: Reproducible build
+  - Installing the JDK in CI
+  - Choosing CI JDK Versions
+  - Caching the JDK
+  - Caching Dependencies
+  - Compiling in CI
+  - Testing in CI
+  - Generating Javadoc in CI
+  - Running jdeps in CI
+  - Running jdeprscan in CI
+  - Packaging Artifacts
+- level1: Reproducible Builds
   level2:
-  - Build tái lập
-  - Pin version JDK
-  - Pin compiler release
-  - Ổn định timestamp
-  - Ổn định file order
-  - Kiểm tra checksum
-  - Artifact provenance
-  - Môi trường build
-  - So sánh output
-  - Audit toolchain
-- level1: Cross-platform tooling
+  - What Are Reproducible Builds
+  - Pinning the JDK Version
+  - Pinning the Compiler Release
+  - Stabilizing Timestamps
+  - Stabilizing File Order
+  - Verifying Checksums
+  - Artifact Provenance
+  - Build Environment
+  - Comparing Build Outputs
+  - Auditing the Toolchain
+- level1: Cross-Platform Tooling
   level2:
-  - Khác biệt Windows và Linux
-  - Khác biệt macOS
-  - Quoting tham số
-  - Path separator
-  - Script shell
-  - Script PowerShell
-  - Encoding terminal
-  - Line ending
-  - Native package
-  - Kiểm thử đa nền tảng
-- level1: Quản lý artifact
+  - Windows vs. Linux Differences
+  - macOS Differences
+  - Argument Quoting
+  - Path Separators
+  - Shell Scripts
+  - PowerShell Scripts
+  - Terminal Encoding
+  - Line Endings
+  - Native Packages
+  - Cross-Platform Testing
+- level1: Artifact Management
   level2:
-  - JAR artifact
-  - Module artifact
-  - Runtime image artifact
-  - Installer artifact
-  - Checksum artifact
-  - Metadata artifact
-  - Repository publishing
-  - Version artifact
-  - Artifact retention
-  - Xác minh artifact
-- level1: Xử lý sự cố
+  - JAR Artifacts
+  - Module Artifacts
+  - Runtime Image Artifacts
+  - Installer Artifacts
+  - Checksum Artifacts
+  - Metadata Artifacts
+  - Repository Publishing
+  - Artifact Versioning
+  - Artifact Retention
+  - Verifying Artifacts
+- level1: Troubleshooting
   level2:
-  - Lỗi không tìm thấy java
-  - Lỗi không tìm thấy javac
-  - Sai JAVA_HOME
-  - Sai classpath
-  - Sai module path
-  - Unsupported class version
-  - Không mở được JAR
-  - Không attach được JVM
-  - Thiếu quyền thao tác
-  - Quy trình chẩn đoán
-- level1: Anti-pattern tooling
+  - java Command Not Found
+  - javac Command Not Found
+  - Incorrect JAVA_HOME
+  - Incorrect Classpath
+  - Incorrect Module Path
+  - Unsupported Class Version
+  - Unable to Open JAR
+  - Unable to Attach to JVM
+  - Insufficient Permissions
+  - Diagnostic Workflow
+- level1: Tooling Anti-Patterns
   level2:
-  - Dùng JDK khác khi build
-  - Trộn classpath và module path
-  - Gọi tool không pin version
-  - Bỏ qua warning compiler
-  - Tạo runtime image quá lớn
-  - Dump production không kiểm soát
-  - Debug production công khai
-  - Không kiểm tra artifact
-  - Script phụ thuộc máy cá nhân
-  - Không ghi lại toolchain
-- level1: Thiết kế toolchain
+  - Using a Different JDK at Build Time
+  - Mixing Classpath and Module Path
+  - Invoking Unpinned Tool Versions
+  - Ignoring Compiler Warnings
+  - Creating Oversized Runtime Images
+  - Uncontrolled Production Dumps
+  - Exposing Production Debug Endpoints
+  - Skipping Artifact Verification
+  - Machine-Dependent Scripts
+  - Failing to Document the Toolchain
+- level1: Toolchain Design
   level2:
-  - Xác định mục tiêu build
-  - Chọn tool phù hợp
-  - Chọn classpath hay module path
-  - Chọn cách đóng gói
-  - Chọn cách chẩn đoán
-  - Chọn mức bảo mật
-  - Chọn chiến lược CI
-  - Chọn artifact output
-  - Chọn cách kiểm chứng
-  - Ghi lại quyết định
-- level1: Dự án thực hành
+  - Defining Build Goals
+  - Choosing the Right Tools
+  - Choosing Classpath vs. Module Path
+  - Choosing a Packaging Strategy
+  - Choosing a Diagnostic Strategy
+  - Choosing Security Controls
+  - Choosing a CI Strategy
+  - Choosing Artifact Outputs
+  - Choosing Verification Methods
+  - Documenting Toolchain Decisions
+- level1: Hands-On Project
   level2:
-  - Biên dịch ứng dụng bằng javac
-  - Chạy ứng dụng bằng java
-  - Đóng gói bằng jar
-  - Phân tích bằng jdeps
-  - Tạo runtime bằng jlink
-  - Tạo installer bằng jpackage
-  - Thử nghiệm bằng jshell
-  - Tạo tài liệu bằng javadoc
-  - Chẩn đoán bằng jcmd
-  - Profiling bằng JFR
-  - Tích hợp toàn bộ vào CI
-- level1: Tổng kết JDK Tooling
+  - Compiling an Application with javac
+  - Running an Application with java
+  - Packaging with jar
+  - Analyzing Dependencies with jdeps
+  - Building a Runtime Image with jlink
+  - Creating an Installer with jpackage
+  - Prototyping with jshell
+  - Generating Documentation with javadoc
+  - Diagnosing with jcmd
+  - Profiling with JFR
+  - Integrating Everything into CI
+- level1: JDK Tooling Summary
   level2:
-  - Bản đồ công cụ JDK
-  - Luồng từ source đến artifact
-  - Luồng chẩn đoán JVM
-  - Checklist toolchain
-  - Checklist phát hành
-  - Bước học tiếp theo
+  - JDK Tools Map
+  - Source-to-Artifact Pipeline
+  - JVM Diagnostic Workflow
+  - Toolchain Checklist
+  - Release Checklist
+  - Next Learning Steps

@@ -1,0 +1,399 @@
+menu:
+- level1: Overview
+  level2:
+  - What Mermaid Is and the Role of Diagrams in Documentation
+  - The Stale Diagram Problem and Diagrams-as-Code
+  - How Mermaid Source, Markdown, Renderers, and SVG Connect
+  - Diagram Categories and Choosing One by the Question to Answer
+  - 'Mermaid, PlantUML, Graphviz, and Drag-and-Drop Tools: Selection Criteria'
+  - Modeling Scope, Expressive Limits, and Level of Detail
+  - Path from Your First Diagram to Reproducible Documentation
+- level1: Environment Setup
+  level2:
+  - Using Mermaid Live Editor to Author and Preview Diagrams
+  - Configuring Markdown Editors and Mermaid Preview Extensions
+  - Distinguishing the Mermaid Library, Mermaid CLI, and Embedding Platforms
+  - Local Installation and Checking Tool Versions
+  - Pinning Mermaid Versions and Rendering Dependencies
+  - Creating Your First .mmd File and Organizing a Diagrams Directory
+  - Verifying Diagram Rendering Support on Target Platforms
+- level1: Markdown Integration
+  level2:
+  - Embedding Diagrams with mermaid Fenced Code Blocks
+  - Placing Diagrams Alongside Explanations and Related Examples
+  - Distinguishing Markdown Code Fencing from Mermaid Syntax
+  - Adding Titles, Captions, and Cross-References to Diagrams
+  - Embedding SVG or PNG Files When Platforms Do Not Render Mermaid
+  - Managing Relative Paths and Assets in Documentation Repositories
+  - Providing Source Code, Rendered Diagrams, and Alt Text Together
+  - Comparing Local Previews Against Published Documentation
+- level1: Syntax Fundamentals
+  level2:
+  - Declaring the Diagram Type and Minimal Valid Definition
+  - Distinguishing Identifiers from Display Labels
+  - Line Breaks, Delimiters, and Indentation Rules by Diagram Type
+  - Writing Comments with %% and Avoiding Syntax Collisions
+  - Using Multilingual Labels, Unicode, and Special Characters
+  - Using Quotes and Character Escapes for Complex Labels
+  - Line Breaks and Markdown Strings in Labels Where Supported
+  - Recognizing Reserved Keywords and Parse Errors
+  - Distinguishing Shared Syntax from Diagram-Specific Syntax
+- level1: Flowcharts
+  level2:
+  - Declaring flowchart and Choosing TB, TD, BT, LR, or RL Direction
+  - Creating Nodes, Identifiers, and Display Labels
+  - Representing Actions, Decisions, Data, and Start/End Nodes
+  - Using Directed, Undirected, Dotted, and Thick Links
+  - Attaching Condition Labels and Descriptions to Links
+  - Modeling Branching, Convergence, and Loops
+  - Creating Subgraphs and Cross-Subgraph Links
+  - Controlling Subgraph Direction and Understanding Layout Limits
+  - Styling Nodes with style, classDef, and class
+  - Styling Links and Keeping Edge IDs Maintainable
+  - Using Extended Shapes, Icons, and Images by Version
+  - Node Links and Interactivity Under Security Policies
+  - 'Practice: Modeling a Document Processing Workflow'
+- level1: Sequence Diagrams
+  level2:
+  - Declaring sequenceDiagram, participant, and actor
+  - Defining Aliases and Ordering Participants
+  - Distinguishing Synchronous Calls, Replies, and Asynchronous Messages
+  - Representing Self-Calls and Lifespans with Activation Boxes
+  - Auto-Numbering Messages with autonumber
+  - Adding Notes and Grouping Participants with box
+  - Modeling Conditional Branches with alt, else, and opt
+  - Modeling Loops with loop and Parallel Execution with par
+  - Describing Critical Regions, Alternatives, and Break Flows Where Supported
+  - Creating and Destroying Participants During an Interaction
+  - Highlighting Regions with rect and Clarifying Error Paths
+  - Avoiding Inferring Duration or Concurrency from Visual Spacing
+  - 'Practice: Document Generation, Rendering, and Download Flow'
+- level1: Class Diagrams
+  level2:
+  - Declaring classDiagram, Classes, and Display Names
+  - Specifying Attributes, Methods, and Return Types
+  - Representing Visibility and Static or Abstract Members
+  - Representing Interfaces, Abstract Classes, and Type Stereotypes
+  - Modeling Inheritance, Realization, and Dependencies
+  - Distinguishing Association, Aggregation, and Composition
+  - Adding Roles, Labels, and Multiplicity to Relationships
+  - Representing Generic Types and Syntax Limitations
+  - Grouping Classes with Namespaces and Adding Notes
+  - 'Practice: Designing Java Document Generation Components'
+- level1: State Diagrams
+  level2:
+  - Declaring stateDiagram-v2 and Naming States
+  - Representing Initial States, Final States, and Transitions
+  - Attaching Events, Guards, and Descriptions to Transitions
+  - Modeling Composite and Nested States
+  - Representing Choice, Fork, and Join Pseudostates
+  - Modeling Concurrent Regions
+  - Adding Notes, Layout Direction, and State Styling
+  - Distinguishing State Models from Process Flowcharts
+  - 'Practice: Lifecycle of a Document Generation Request'
+- level1: Entity Relationship Diagrams
+  level2:
+  - Declaring erDiagram and Modeling Data Entities
+  - Defining Attributes, Data Types, and Comments
+  - Marking Primary Keys, Foreign Keys, and Unique Keys
+  - Reading Cardinality and Optionality in Crow's Foot Notation
+  - Distinguishing Identifying and Non-Identifying Relationships
+  - Naming Relationships with Meaningful Domain Verbs
+  - Modeling Many-to-Many Relationships via Associative Entities
+  - Distinguishing Conceptual ER Models from Physical Database Schemas
+  - 'Practice: Modeling Document Templates, Versions, and Export Outputs'
+- level1: Use Case Diagrams
+  level2:
+  - Role of Use Case Diagrams and Beta Syntax Support Conditions
+  - Declaring Actors, Use Cases, and System Boundaries
+  - Representing Associations Between Actors and Use Cases
+  - Modeling include, extend, and Generalization Relationships
+  - Organizing Layout, Labels, and Notes in Use Case Diagrams
+  - 'Practice: Functional Scope of a Document Management System'
+- level1: Swimlane Workflows
+  level2:
+  - Distinguishing Process Flows from Responsibility Lanes
+  - Simulating Responsibility Lanes Using Flowchart Subgraphs
+  - Introducing Swimlanes Beta and Checking Version Support
+  - Declaring Lanes, Activities, and Cross-Lane Handoffs
+  - Modeling Decisions and Outcomes in Cross-Team Processes
+  - 'Practice: Document Authoring, Review, and Release Workflow'
+- level1: Requirement Diagrams
+  level2:
+  - Declaring requirementDiagram and Requirement Identifiers
+  - Specifying Requirement Text, Risk Levels, and Verification Methods
+  - Distinguishing Requirement Types Supported by Mermaid
+  - Declaring Elements That Satisfy or Verify Requirements
+  - Modeling contains, derives, satisfies, and verifies Relationships
+  - Tracing Requirements to Design Elements and Test Evidence
+  - 'Practice: Quality Requirements for Document Export Features'
+- level1: C4 Architecture Diagrams
+  level2:
+  - Purpose of C4 and Choosing Context, Container, or Component Views
+  - Declaring People, Systems, and External Systems
+  - Describing Containers with Technologies and Responsibilities
+  - Describing Components and Architectural Boundaries
+  - Modeling Relationships, Communication Directions, and Protocols
+  - Dynamic and Deployment C4 Views Within Supported Syntax
+  - Annotations, Layout, and Mermaid C4 Support Limitations
+  - 'Practice: Modeling a Document Processing System Architecture'
+- level1: Service Architecture Diagrams
+  level2:
+  - Purpose of Architecture Beta and Checking Support Availability
+  - Declaring Groups, Services, and Identifiers
+  - Modeling Connections and Connection Directions Between Services
+  - Using Junctions to Organize Connection Routing
+  - Using Built-In Icons and Registered Icon Packs
+  - 'Practice: Modeling Renderers, Storage, and Consuming Services'
+- level1: Block Diagrams
+  level2:
+  - Declaring block-beta Diagrams and Organizing Column Grids
+  - Creating Blocks, Labels, and Shapes
+  - Controlling Block Widths and Empty Space
+  - Creating Composite Blocks and Nested Structures
+  - Connecting Blocks and Applying Supported Styling
+  - 'Practice: Modeling Document Conversion Pipeline Stages'
+- level1: User Journey Diagrams
+  level2:
+  - Declaring journey and Defining User Journeys
+  - Grouping Steps with Sections
+  - Describing Tasks, Actors, and Satisfaction Scores
+  - Distinguishing User Experience Journeys from System Sequence Flows
+  - 'Practice: Authoring, Previewing, and Sharing a Document'
+- level1: Gantt Charts
+  level2:
+  - Declaring gantt, Titles, and Date Formats
+  - Grouping Tasks with Sections
+  - Specifying Start Times, Durations, and End Dates
+  - Linking Tasks with Identifiers and after Dependencies
+  - Marking active, done, crit, and milestone Tasks
+  - Configuring Excluded Dates, Weekends, and Time Axes
+  - Validating Dates, Dependencies, and Readability in Exported Images
+  - 'Practice: Planning Standardization of a Documentation Suite'
+- level1: Timelines
+  level2:
+  - Declaring timeline and Titles
+  - Organizing Milestones, Events, and Sections
+  - Representing Multiple Events at a Single Milestone
+  - Distinguishing Timelines from Gantt Charts and Execution Schedules
+  - 'Practice: History of Document Format Evolution'
+- level1: GitGraph Diagrams
+  level2:
+  - Declaring gitGraph and Modeling Commit History
+  - Creating Commits with IDs, Tags, and Display Types
+  - Creating and Switching Branches with branch and checkout
+  - Modeling merge and cherry-pick Operations
+  - Adjusting Orientation, Branch Order, and Visual Appearance
+  - Distinguishing Illustrative Diagrams from Actual Git History
+  - 'Practice: Branching Workflow for Document Review and Release'
+- level1: Mindmaps and Trees
+  level2:
+  - Declaring mindmap and Defining the Central Topic
+  - Building Mindmap Hierarchies Using Indentation
+  - Styling Nodes, Icons, and Mindmap Support Limits
+  - 'Practice: Mindmap for a Documentation Suite Structure'
+  - Introducing TreeView Beta and Version Requirements
+  - Declaring Tree Structures and Element Labels
+  - Representing Folders, Files, and Node Markers in Supported Syntax
+  - Choosing Mindmap, TreeView, or Flowcharts for Hierarchical Information
+- level1: Kanban Boards
+  level2:
+  - Declaring kanban and Status Columns
+  - Creating Task Cards with Identifiers and Content
+  - Attaching Assignees, Priorities, and Links Where Supported
+  - Configuring Kanban Board Visual Presentation
+  - 'Practice: Tracking Documentation Authoring Progress'
+- level1: Data Charts
+  level2:
+  - Choosing a Chart Type by Data Shape and Message
+  - Declaring pie Charts, Labels, and Slice Values
+  - Formatting Pie Charts and Avoiding Misleading Proportions
+  - Declaring quadrantChart, Axes, and Quadrants
+  - Plotting Data Points and Interpreting Quadrant Positions
+  - Declaring XY Charts with Axes and Value Ranges
+  - Plotting Bar, Line, and Multi-Series XY Charts
+  - Verifying Labels, Units, and Scales on XY Charts
+  - Introducing Radar Beta and Checking Support Availability
+  - Defining Axes and Data Series on Radar Charts
+  - 'Practice: Comparing Documentation Quality and Volume'
+  - Validating Input Data Before Generating Charts
+- level1: Flows and Hierarchy Charts
+  level2:
+  - Purpose of Sankey Diagrams and Interpreting Flow Widths
+  - Declaring sankey-beta with Source, Target, and Value
+  - Preparing CSV-Style Data and Handling Labels
+  - Configuring Sankey Display and Verifying Total Flow Values
+  - Purpose of Treemaps and Interpreting Hierarchical Areas
+  - Declaring Groups, Items, and Values for Treemaps
+  - Formatting Labels and Avoiding Misleading Cross-Level Comparisons
+  - 'Practice: Visualizing Document Distribution and Conversions'
+- level1: Specialized Diagrams
+  level2:
+  - Declaring packet Diagrams and Bit-Field Ranges
+  - Describing Packet Structure, Field Lengths, and Labels
+  - Verifying Bit Ordering and Protocol Documentation Accuracy
+  - Introducing Venn Beta and Support Conditions
+  - Describing Sets, Intersections, and Labels in Venn Diagrams
+  - Distinguishing Set Relationships from Process Relationships
+  - Purpose of Ishikawa Diagrams in Root-Cause Analysis
+  - Organizing Problems, Cause Categories, and Sub-Causes
+  - 'Practice: Root-Cause Analysis of Document Export Failures'
+- level1: Event Modeling
+  level2:
+  - Purpose of Event Modeling and Version Requirements
+  - Identifying UIs, Processors, Commands, Events, and Read Models
+  - Organizing Time Frames and Chronological Information Flows
+  - Attaching Example Data and Reusable Data Blocks
+  - Controlling Inferred Relationships and Flow Reset Points
+  - 'Practice: Modeling Events in a Document Lifecycle'
+- level1: Strategic Analysis Diagrams
+  level2:
+  - Purpose of Wardley Map Beta and Support Conditions
+  - Mapping User Needs, Components, and Dependency Chains
+  - Positioning Components by Visibility and Evolution Stage
+  - Purpose of Cynefin Beta and Distinguishing Decision Domains
+  - Placing Problems and Labels on a Cynefin Diagram
+  - 'Practice: Choosing Analytical Diagrams for Documentation Initiatives'
+- level1: ZenUML
+  level2:
+  - Role of ZenUML and Differences from sequenceDiagram
+  - Checking Registration or Integration Requirements for the ZenUML Renderer
+  - Modeling Participants, Method Calls, and Return Values
+  - Representing Conditionals, Loops, and Exception Handling in ZenUML Syntax
+  - 'Practice: Converting an Interaction Flow to ZenUML'
+- level1: Styling and Themes
+  level2:
+  - Choosing Themes and Color Palettes That Fit Your Documentation
+  - Customizing themeVariables on Supported Themes
+  - Designing Semantic Colors and Maintaining Visual Consistency
+  - Adjusting Fonts, Font Sizes, Backgrounds, and Borders
+  - Distinguishing Node, Edge, and Group Styling by Diagram Type
+  - Using Icons and Image Assets with Fallback Options
+  - Writing Mathematical Expressions Where Supported by the Renderer
+  - Keeping Diagrams Readable in Light, Dark, and Print Modes
+- level1: Configuration
+  level2:
+  - Distinguishing Global Configuration from Per-Diagram Configuration
+  - Setting Initial Configuration with mermaid.initialize
+  - Declaring title and config with YAML Frontmatter
+  - Checking Indentation, Property Names, and Configuration Values
+  - Understanding Config Precedence and Protected Settings
+  - Diagram-Specific Settings for Flowchart, Sequence, and Other Types
+  - Recognizing Legacy init Directives and Migrating to Frontmatter
+  - Managing Shared Configuration Across a Documentation Suite
+  - Aligning Configuration with Mermaid Versions and Publishing Platforms
+- level1: Layout Optimization
+  level2:
+  - Choosing Reading Direction Based on Page Width and Information Flow
+  - Comparing Dagre and ELK Layouts Within Supported Scope
+  - Distinguishing layout, look, and theme
+  - Reducing Crossing Edges, Overlapping Labels, and Oversized Nodes
+  - Tuning Spacing, Subgraph Grouping, and Connection Points
+  - Splitting Large Diagrams into Overviews and Focused Sub-Diagrams
+  - Re-Checking Layouts After Changing Versions, Fonts, or Renderers
+- level1: Web Integration
+  level2:
+  - Loading Mermaid via npm Packages or ESM CDNs
+  - Structuring Source Containers and Initialization Timing
+  - Rendering Diagram Blocks with mermaid.run
+  - Validating Syntax Before Rendering with mermaid.parse
+  - Rendering Diagrams to SVG with mermaid.render
+  - Ensuring Unique SVG IDs and Permitting Safe Interactivity
+  - Handling Parse Errors and Asynchronous Rendering Failures
+  - Re-Rendering Diagrams When Markdown Content Changes
+  - Integrating with Single-Page Applications and UI Component Lifecycles
+  - Handling Static Builds, Server-Side Rendering, and Browser Environments
+- level1: Command-Line Usage
+  level2:
+  - Installing and Pinning @mermaid-js/mermaid-cli
+  - Converting .mmd Files to SVG with mmdc
+  - Exporting PNG and PDF with Appropriate Output Options
+  - Configuring Theme, Background, Dimensions, and Image Quality
+  - Passing Controlled Mermaid Config Files and Custom CSS
+  - Configuring Headless Browser Settings and System Fonts
+  - Reading from Standard Input and Processing Multiple Files
+  - Converting Mermaid Code Blocks in Markdown into Image Assets
+  - Running the CLI via Docker and Managing Volume Mounts
+  - Checking Exit Codes, Logs, and Handling Render Timeouts
+- level1: Java Integration
+  level2:
+  - Defining Boundaries Between Java Applications and JavaScript Renderers
+  - Generating Mermaid Syntax from Java Domain Models
+  - Escaping Characters and Sanitizing Data-Driven Labels
+  - Invoking Mermaid CLI via ProcessBuilder with Separated Arguments
+  - Handling UTF-8, Stdin, Stdout, Logs, and Exit Codes
+  - Timeouts, Process Lifecycle Management, and Temp File Cleanup
+  - Configuring Gradle Tasks to Build Diagrams in Documentation Pipelines
+  - Designing Swappable Renderer Interfaces for Independent Testing
+- level1: Publishing
+  level2:
+  - Choosing Embedded Mermaid Code vs. Pre-Rendered Images
+  - Embedding Diagrams in READMEs and Git Hosting Platforms
+  - Verifying Mermaid Support in Static Documentation Site Generators
+  - Preparing SVG, PNG, and Alt-Text Assets per Target Platform
+  - Including Exported Diagrams in Word, PDF, and Slide Decks
+  - Managing Filenames, Links, and Output Asset Directories
+  - Building Diagrams Automatically in CI and Failing on Render Errors
+  - Recording Tool Versions and Ensuring Reproducible Outputs
+  - Distributing Documentation with Intact Assets and Valid Links
+- level1: Security
+  level2:
+  - Distinguishing Trusted and Untrusted Diagram Sources
+  - Configuring securityLevel Based on Embedding Context
+  - Controlling HTML Labels, Links, Interactivity, and SVG Content
+  - Restricting External Asset Loading, CSP Policies, and Network Access
+  - Limiting Source Input Size and Rendering Resource Consumption
+  - Sandboxing Rendering Processes and Restricting File System Access
+  - Preventing Command Injection When Passing Inputs to CLI Tools
+- level1: Accessibility
+  level2:
+  - Setting Accessible Titles with accTitle
+  - Writing Diagram Descriptions with accDescr and Checking Support
+  - Providing Equivalent Text Descriptions for Critical Information
+  - Maintaining Color Contrast and Avoiding Color-Only Meaning
+  - Checking Unicode Font Support, Font Sizes, and Zoom Readability
+  - Testing Diagrams with Screen Readers and Exported Documents
+- level1: Testing and Validation
+  level2:
+  - Building Minimal Reference Examples for Every Diagram Type Used
+  - Automated Syntax Checking and Render Verification Before Publishing
+  - Cross-Checking Diagram Content Against Models and Source Docs
+  - Validating Links, Images, Icons, and Generated Output Assets
+  - Checking for Clipped Labels, Overlapping Layouts, and Missing Fonts
+  - Comparing Visual Outputs When Upgrading Mermaid or Chromium
+  - Testing on Target Platforms Under Real Security Configurations
+  - Defining Acceptance Criteria for Documentation Containing Diagrams
+- level1: Troubleshooting
+  level2:
+  - Reading Error Locations and Minimizing Diagrams to Isolate Causes
+  - Fixing Keyword, Quotation, and Special-Character Errors
+  - Fixing Indentation Errors in Mindmaps, Trees, and YAML Frontmatter
+  - Handling Unsupported Diagram Types or Version-Specific Syntax
+  - Distinguishing Ignored Configuration from Diagram Syntax Errors
+  - Fixing Missing Diacritics, Wrong Fonts, and Incorrect Sizing
+  - Resolving Differences Across Live Editor, Markdown, and Exports
+  - Troubleshooting Module, Icon, or Asset Load Failures Under CSP
+  - Resolving Chromium Errors, File Permissions, and Render Timeouts
+  - Preparing Minimal Reproductions with Environment Details
+- level1: Performance and Maintenance
+  level2:
+  - Measuring Render Time, Memory Usage, and Output Size
+  - Reducing Complexity by Splitting Diagrams and Shortening Labels
+  - Rendering Incrementally and Avoiding Rebuilding Unchanged Diagrams
+  - Caching Outputs by Source Content, Config, and Tool Version
+  - Limiting Concurrent Renders and Reusing Browser Resources Safely
+  - Naming Conventions for Identifiers, Source Files, and Comments
+  - Reviewing Diagram Changes Clearly Through Git Diffs
+  - Managing Upgrades, Beta Syntax, and Deprecating Obsolete Configs
+- level1: Capstone Practice
+  level2:
+  - Writing a README with a Flowchart and Narrative Guide
+  - Documenting a Document Processing Request with a Sequence Diagram
+  - Designing a Class Diagram for Rendering Components
+  - Modeling a Document Lifecycle with a State Diagram
+  - Designing an ERD for Templates, Versions, and Document Assets
+  - Building a Consistent Set of Architecture Diagrams with Clear Boundaries
+  - Generating Diagrams from Java Data and Exporting SVGs via CLI
+  - Automating Diagram Builds with Gradle and CI
+  - Delivering Documentation with Rendered Image Fallbacks
+  - Self-Reviewing Accuracy, Readability, and Reproducibility

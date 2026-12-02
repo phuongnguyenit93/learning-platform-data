@@ -1,0 +1,343 @@
+menu:
+- level1: Overview
+  level2:
+  - 'What static analysis is: reasoning about programs without executing them'
+  - Role in bug detection, contract checking, and code quality
+  - Source code vs. all possible behaviors vs. observed runtime runs
+  - From source code to program models, rules, and diagnostics
+  - How static analysis complements compilers, tests, and code reviews
+  - Warnings vs. style violations vs. actual software defects
+  - Limits of a zero-warning analysis run
+  - 'Prerequisites: variables, types, methods, branches, and loops'
+  - Learning path from small Java snippets to project-scale triage
+- level1: Taxonomy of Analysis
+  level2:
+  - Static analysis, dynamic analysis, and hybrid approaches
+  - Textual, lexical token, syntactic, and semantic checks
+  - Analyzing source code, bytecode, and intermediate representations
+  - Local pattern rules vs. multi-location reasoning rules
+  - Intraprocedural vs. interprocedural analysis
+  - Bug-pattern detection, property verification, and compiler optimization
+  - Style, correctness, performance, security, and architecture checks
+  - Code analysis vs. clone detection and dependency scanning
+  - Complementary roles of assertions, testing, fuzzing, and formal methods
+- level1: Program Representations
+  level2:
+  - From raw characters to tokens and the role of lexers
+  - Language grammars, parsers, and syntax errors
+  - Concrete syntax trees vs. Abstract Syntax Trees (AST)
+  - Expression, statement, and declaration AST nodes and hierarchy
+  - Symbol tables, lexical scopes, and name resolution
+  - Distinguishing shadowed variables across nested scopes
+  - Intermediate representations (IR) and normalizing operations
+  - Java bytecode and mapping findings back to source lines
+  - Call graphs, control-flow graphs, and data-flow graphs
+  - Information preserved or lost across representation conversions
+  - AST traversal, pattern matching, and structural code queries
+- level1: Types and Semantics
+  level2:
+  - Syntactic validity vs. semantically correct behavior
+  - Declared types, expression types, and runtime object types
+  - Overload resolution, generics, and polymorphic dispatch
+  - Role of symbols and types when matching API calls
+  - Type casts, autoboxing, unboxing, and semantic effects
+  - Program state and assignment semantics
+  - Evaluation order, side effects, and exceptions
+  - Java fixed-width integer arithmetic vs. mathematical integers
+  - Language-defined semantics vs. framework conventions
+  - Why regex or identifier-name matching falls short
+- level1: Control Flow Analysis
+  level2:
+  - 'Control-Flow Graphs (CFG): nodes, edges, entry, and exit'
+  - Basic blocks and straight-line instruction sequences
+  - Representing if, switch, and ternary conditional branches
+  - Modeling loops, back edges, break, and continue
+  - Control-flow edges for return, throw, catch, and finally
+  - Branch points, merge points, and node reachability
+  - Syntactically unreachable code vs. semantically infeasible paths
+  - Short-circuit boolean operators and resulting CFG edges
+  - Dominance and post-dominance relations in analysis
+  - Constructing a CFG for a Java method and mapping it to source
+- level1: Data Flow Analysis
+  level2:
+  - What data-flow analysis is and how it runs over a CFG
+  - Declaration, definition, read, and use events
+  - Reaching definitions analysis
+  - Def-use chains and dead/overwritten assignments
+  - Live variable analysis (liveness) and unread values
+  - Constant propagation and reachable value sets
+  - Definite assignment checks vs. Java compiler rules
+  - Forward vs. backward analysis chosen by query direction
+  - May-analysis vs. must-analysis guarantees
+  - IN/OUT sets and statement transfer functions
+  - Join/meet operators at merge points and precision loss
+  - Tracing data flow across assignments, branches, and loops
+- level1: Abstract Interpretation
+  level2:
+  - Why concrete program state spaces must be approximated
+  - Concrete domains, abstract domains, and abstraction/concretization
+  - 'Sign abstract domain: negative, zero, and positive'
+  - Interval abstract domains and nullness tracking
+  - Partial orders and lattices intuitively explained
+  - Top and bottom lattice elements across analysis domains
+  - Join and meet operations for combining abstract facts
+  - Abstract transformers for assignments, arithmetic, and guards
+  - Sound over-approximation of concrete execution behaviors
+  - Non-relational vs. relational abstract domains trade-offs
+  - Examples where abstraction introduces spurious unreachable states
+- level1: Fixed-Point Computation
+  level2:
+  - Why loops require iterative propagation of analysis facts
+  - What a fixed point is in data-flow equations
+  - Initial states and boundary conditions at CFG entry/exit
+  - Monotonicity and finite-height convergence guarantees
+  - Basic worklist algorithm for iterative solving
+  - Propagating updates only to affected CFG successors
+  - Widening to ensure termination over infinite-height domains
+  - Narrowing to recover precision after widening
+  - Reaching a fixed point vs. exact concrete precision
+  - Stepping through worklist iterations on a small CFG
+- level1: Symbolic Execution
+  level2:
+  - Symbolic values representing arbitrary concrete inputs
+  - Symbolic state and path conditions
+  - Forking states at branches and accumulating path constraints
+  - Checking path feasibility with SMT/constraint solvers
+  - Satisfiable, unsatisfiable, and unknown solver outcomes
+  - Generating concrete counterexamples to reproduce bugs
+  - Path explosion across nested branches and loops
+  - Timeouts, depth bounds, and missed bug trade-offs
+  - Symbolic execution vs. data-flow and abstract interpretation
+  - Solver-derived inputs vs. concretely validated failures
+- level1: Interprocedural Analysis
+  level2:
+  - Local intraprocedural facts vs. cross-call information flow
+  - Call graphs and resolving possible invocation targets
+  - Data propagation across arguments, return values, and exceptions
+  - 'Method summaries: preconditions, outputs, and side effects'
+  - Analysis inlining vs. summary-based modular scaling
+  - Virtual dispatch, callbacks, lambdas, and overridden methods
+  - Recursion and solving fixed points across call-graph cycles
+  - Modular, cross-module, and whole-program analysis
+  - Stub models for external libraries without source code
+  - Blind spots from reflection, dynamic classloading, and JNI
+- level1: Heap, Memory, and Aliasing
+  level2:
+  - Reference variables, heap objects, and memory locations in Java
+  - Aliasing when multiple references point to one object
+  - Points-to analysis and abstract heap object sets
+  - Side effects mutating shared state through aliases
+  - Modeling object fields, array elements, and static globals
+  - Allocation-site abstraction and summary-object precision loss
+  - Strong updates vs. weak updates on abstract locations
+  - Escape analysis and how escaping objects weaken local proofs
+  - Resource ownership, lifecycles, and alias-related limits
+  - False positives and missed bugs from imprecise heap models
+- level1: Analysis Sensitivity Dimensions
+  level2:
+  - Flow sensitivity (tracking statement execution order)
+  - Path sensitivity (tracking branch correlations)
+  - Context sensitivity (distinguishing call sites)
+  - Field sensitivity (distinguishing individual object fields)
+  - Object sensitivity (qualifying by receiver allocation site)
+  - Relational vs. non-relational tracking across variables
+  - How different sensitivity levels yield different answers on the same code
+  - Precision-scalability trade-offs in time and memory
+  - Bounding scope, call-string depth, and state budgets in practice
+  - Selecting sensitivity dimensions to match query risk
+- level1: Guarantees and Theoretical Limits
+  level2:
+  - Stating properties, scope, and assumptions before claiming soundness
+  - Soundness vs. completeness for a target property
+  - Over-approximation vs. under-approximation of behaviors
+  - Why general program analysis must trade precision or scope
+  - Undecidability (Rice's theorem) and practical implications
+  - Zero warnings vs. no bugs found vs. formal proof of safety
+  - Why timeouts, skipped files, and parse errors are not clean passes
+  - Limits imposed by language features, libraries, and runtime
+  - Per-rule guarantees vs. whole-system assurance
+  - Interpreting vendor soundness and coverage claims accurately
+- level1: Contracts and Annotations
+  level2:
+  - 'API contracts: preconditions, postconditions, and invariants'
+  - Expressing nullability on parameters, fields, and return values
+  - Return-value usage and resource-closing contracts
+  - Immutability, access control, and thread-safety annotations
+  - Using annotations to capture intent invisible in raw syntax
+  - Tool-enforced annotations vs. documentation-only markers
+  - Behavioral subtyping and contract compatibility on overrides
+  - External annotation models for third-party dependencies
+  - Assumptions vs. static checks vs. mandatory runtime assertions
+  - Risks of stale or wrong annotations and verifying contracts
+- level1: Rules and Bug Patterns
+  level2:
+  - Rules, detectors, bug patterns, and implementation versions
+  - Syntactic AST patterns vs. type-resolved patterns
+  - Patterns requiring multi-statement data or state tracking
+  - Null dereferences, faulty predicates, and invalid value usage
+  - Resource leaks, lifecycle state bugs, and protocol violations
+  - Contract violations in equals, hashCode, Comparator, and collections
+  - Concurrency bug patterns and lock/memory-model limits
+  - Correctness bugs vs. code smells vs. style vs. design metrics
+  - Boundaries with architecture rules, SCA, and clone detection
+  - Reading compliant/non-compliant examples and rule preconditions
+- level1: Taint Analysis and Untrusted Data
+  level2:
+  - Tracking untrusted data flow with taint analysis
+  - Sources, sensitive sinks, and propagation paths
+  - Direct data flow vs. taint propagation through transformations
+  - Input validation, sanitizers, and context-aware output encoding
+  - Library taint models for recognizing sources, propagators, and sinks
+  - Tracing HTTP parameters to SQL queries or OS command sinks
+  - Explicit data flow vs. implicit control-flow taint limits
+  - Why a tainted path alone does not prove exploitability
+  - Limits of code taint analysis vs. config, SCA, and deployment
+- level1: Analysis Scope and Inputs
+  level2:
+  - Defining target sources, modules, source sets, and artifacts
+  - Distinguishing main code, test code, generated code, and dependencies
+  - Impact of JDK version, language level, and compiler flags
+  - Classpath, module path, and missing transitive type info
+  - Keeping analyzed source code and compiled bytecode in sync
+  - Entry points and reachability assumptions for frameworks
+  - Single-file, cross-file, multi-module, and library boundaries
+  - Path exclusions and the danger of hiding critical production code
+  - Auditing which files, classes, and rules actually ran
+  - Recording environment, config, and commit SHA for reproducibility
+- level1: Reading and Triaging Findings
+  level2:
+  - 'Anatomy of a finding: rule ID, message, location, and severity'
+  - Reading data-flow paths, call traces, and related locations
+  - Severity vs. priority vs. confidence vs. rank across tools
+  - Mapping findings back to API contracts or business requirements
+  - Tracing branch conditions and analyzer assumptions along a path
+  - Feasible bug paths vs. spurious paths from over-approximation
+  - Building minimal reproductions and regression test cases
+  - Choosing root-cause fixes, model updates, or justified suppressions
+  - Compiling, running tests, and re-scanning after fixes
+  - Documenting triage decisions with reproducible evidence
+- level1: False Positives and False Negatives
+  level2:
+  - True positives, false positives, and false negatives
+  - False positives from path merging and infeasible branches
+  - False positives from missing types, contracts, or library models
+  - False negatives from narrow scope, depth caps, or disabled rules
+  - Impact of reflection, code generation, and DI frameworks
+  - True false positives vs. accepted true violations
+  - Defects conditional on specific build configs or environments
+  - Testing labeled benchmarks before tuning project-wide thresholds
+  - Adding regression cases for both false positives and missed bugs
+  - Weighing blind spots when disabling rules or excluding files
+- level1: Policies and Suppressions
+  level2:
+  - Selecting rulesets aligned with quality goals and project context
+  - Tailoring separate policies for main, test, and generated code
+  - Tuning rule properties, thresholds, and severity levels
+  - Disabling rules vs. report filtering vs. exclusions vs. inline suppressions
+  - Scoping inline suppressions narrowly to a specific rule and symbol
+  - Requiring justification, evidence, owner, and review triggers
+  - Inline suppressions vs. baselines vs. formal risk acceptance
+  - Risks of overly broad suppressions masking new bugs
+  - Detecting stale or unneeded suppressions after refactorings
+  - Versioning policy configs and reviewing ruleset changes
+  - Testing both suppressed exceptions and violations that must still fail
+- level1: Java Static Analysis Tools
+  level2:
+  - Choosing tools by target property and required input artifact
+  - Checkstyle for coding style and formatting enforcement on source
+  - PMD for AST-based structural and semantic rules
+  - SpotBugs for bytecode-level bug pattern detection
+  - Error Prone for compile-time checks inside javac
+  - ArchUnit for enforcing architectural boundaries via bytecode
+  - CodeQL and Infer for interprocedural and data-flow analysis
+  - CPD for copy-paste detection vs. semantic code equivalence
+  - Combining complementary tools while minimizing duplicate findings
+  - Evaluating capabilities, JDK support, and limits before adoption
+- level1: Reporting and CI Integration
+  level2:
+  - Integrating analysis in IDEs, local builds, and CI pipelines
+  - Scheduling pre-compile vs. post-compile analysis stages
+  - Advisory reporting mode vs. build-failing quality gates
+  - Designing gating conditions around risk and newly introduced issues
+  - Separating tool crashes and incomplete runs from rule violations
+  - Archiving reports even when the CI check fails the build
+  - Text, XML, HTML, and JSON output formats across tools
+  - Role of SARIF as a standard interchange format for findings
+  - Fingerprinting rules, source locations, and commit provenance
+  - Diffing findings across runs without double-counting
+  - Verifying quality gates actually fail using controlled test violations
+  - Providing reproducible local commands and clear developer diagnostics
+- level1: Scaling and Performance
+  level2:
+  - 'Cost drivers: file count, ruleset size, graphs, and state domains'
+  - Incremental/diff-based vs. whole-repository analysis
+  - Reusing method summaries and cached results for unchanged code
+  - Transitive dependencies widening incremental invalidation
+  - Build caching and invalidation on source, dep, or rule changes
+  - Computation caching vs. suppression baselines
+  - Timeouts, memory budgets, and handling interrupted runs
+  - Parallelizing analysis tasks within total CPU/RAM budgets
+  - Benchmarking analyzer runtime while verifying run completeness
+  - Running full clean-slate comparisons to audit incremental results
+- level1: Designing and Testing Rules
+  level2:
+  - Translating quality requirements into precise checkable properties
+  - Defining violation criteria alongside near-miss compliant cases
+  - Choosing text, AST, type, CFG, or data-flow representation
+  - Writing actionable messages, precise spans, and path traces
+  - Building positive, negative, and edge-case rule test fixtures
+  - Testing name shadowing, overloads, generics, inheritance, and aliases
+  - Testing rule properties, suppressions, and Java language versions
+  - Testing analyzer inference boundaries and external library models
+  - Detection accuracy vs. automated quick-fix generation
+  - Validating auto-fixes for types, exceptions, side effects, and eval count
+  - Adding rule regression tests, profiling cost, and documenting limits
+- level1: Evaluating and Selecting Tools
+  level2:
+  - Curating labeled ground-truth suites and grading criteria
+  - Precision, recall, and actionable signal-to-noise ratio
+  - File coverage vs. rule coverage vs. defect detection rate
+  - Evaluation limits when true defect counts are unknown
+  - Comparing tools fairly on identical codebases and rule categories
+  - Assessing diagnostic clarity, trace quality, and reproducibility
+  - Measuring turnaround time, memory footprint, and triage effort
+  - Evaluating build integration, JDK support, codegen, and extensibility
+  - Avoiding judging tools solely by raw warning counts or scores
+  - Running scoped pilots evaluated with contextual project metrics
+- level1: Legacy Codebase Adoption
+  level2:
+  - Auditing existing builds, codebase layout, and active rules
+  - Rolling out high-signal rules first before expanding coverage
+  - Triaging initial findings and establishing a reviewed backlog
+  - Adopting baselines or differential scans supported by your tool
+  - Gating new violations while paying down legacy debt by risk
+  - Assigning ownership for fixes, rule tuning, and exception signoff
+  - Separating bulk formatting or auto-fixes from behavioral changes
+  - Reviewing policies when upgrading analyzers, JDKs, or frameworks
+  - Tracking trends alongside root causes to avoid metric gaming
+  - Documenting adoption decisions and policy review triggers
+- level1: Troubleshooting
+  level2:
+  - Zero findings due to empty inputs or disabled rules
+  - Incomplete scans from parse errors, missing deps, or JDK mismatch
+  - Stale bytecode causing mismatched line numbers or false results
+  - Discrepancies between IDE plugins, local builds, and CI
+  - Path separators, file encodings, and generated sources diverging
+  - Stale caches, broad baselines, or suppressions hiding issues
+  - Timeouts, out-of-memory errors, and partially skipped modules
+  - Rules changing IDs, defaults, or matching behavior after upgrades
+  - Collecting analyzer logs, effective configs, and input file lists
+  - Building minimal repros to isolate code, model, or tool bugs
+- level1: Capstone Practice
+  level2:
+  - Classifying examples into syntax, type, behavioral, and style issues
+  - Sketching a simplified AST, symbol table, and CFG for a Java method
+  - Tracing reaching definitions, liveness, and constants across loops
+  - Simulating nullness or sign analysis over a simple abstract domain
+  - Stepping through worklist iterations to a CFG fixed point
+  - Writing path conditions and checking a concrete counterexample
+  - Comparing outputs under aliasing, method calls, or missing stubs
+  - Scanning one codebase with two tools of differing inputs/goals
+  - Triaging findings, fixing root causes, and adding regression tests
+  - Configuring narrow suppressions, reviewed baselines, and tested gates
+  - Reporting analysis scope, limits, precision, and verification evidence

@@ -1,0 +1,398 @@
+menu:
+- level1: Formatting Mindset
+  level2:
+  - What source code formatting is and why consistency speeds up reading
+  - Distinguishing formatting, naming conventions, linting, refactoring, and optimization
+  - Parts of a formatting rule and describing it with before-and-after examples
+  - Whitespace, physical lines, and syntactic structure in code presentation
+  - Reading control flow and block scope through visual layout
+  - How syntax-aware formatters differ from plain text replacements
+  - Determinism, idempotency, and reproducibility of formatters
+  - Limitations of formatters in finding bugs and guaranteeing program behavior
+  - Costs of style debates, formatting-only diffs, and code review noise
+  - Defining formatting scope across production code, test code, and config files
+- level1: Whitespace
+  level2:
+  - Spacing around assignment, arithmetic, comparison, and logical operators
+  - Spacing for unary operators, increment/decrement, and ternary expressions
+  - Spacing after commas in parameters, arguments, and type lists
+  - Spacing around semicolons in for loops
+  - Spacing between control-flow keywords and parentheses
+  - Spacing in method calls, type casts, and generic declarations
+  - Spacing around curly braces and empty blocks
+  - Blank lines separating statement groups and logical processing phases
+  - Blank lines separating fields, constructors, methods, and nested types
+  - Detecting trailing whitespace and blank lines containing hidden characters
+  - Avoiding multi-space vertical column alignment when identifier lengths vary
+  - Testing whitespace rules with small code snippets and expected outputs
+- level1: Indentation
+  level2:
+  - Choosing tabs or spaces and defining single-level indent width
+  - Distinguishing indent_size, tab_width, and how editors render tabs
+  - Indenting class bodies, method bodies, and nested statement blocks
+  - Continuation indentation versus block nesting depth
+  - Aligning on opening delimiters versus fixed continuation indents
+  - Indenting multi-line parameter lists, arguments, and array elements
+  - Indenting case, default, and statement blocks in switch statements
+  - Indenting lambdas, anonymous classes, and multi-level expressions
+  - Detecting mixed indentation and cross-machine rendering discrepancies
+  - Impact of re-indentation on text blocks and multi-line literals
+  - Observing deep nesting through indentation without altering code structure
+  - Verifying indentation on sample files with tabs, spaces, and continuations
+- level1: Braces and Brackets
+  level2:
+  - Choosing opening and closing brace placement for classes, methods, and blocks
+  - Formatting if, else if, and else under a single consistent rule
+  - Formatting try, catch, finally, and try-with-resources
+  - Formatting for, while, and do-while with semicolon placement
+  - Distinguishing brace formatting from rules requiring mandatory braces
+  - Risk of misreading nested if statements without braces
+  - Formatting rules for empty blocks and intentional empty statements
+  - Placing parentheses in multi-line expressions without changing precedence
+  - Formatting square brackets in array declarations and element access
+  - Formatting curly braces in array initializers and annotation initializers
+  - Keeping braces balanced when formatting incomplete code
+  - Reading diffs to distinguish brace style changes from adding or removing blocks
+- level1: Line Wrapping
+  level2:
+  - Choosing line length limits and distinguishing soft limits from hard limits
+  - Distinguishing editor soft wrap from physical line breaks in files
+  - Selecting wrap points based on syntactic structure and readability
+  - Wrapping before or after operators under a consistent policy
+  - Wrapping parameter lists in method and constructor declarations
+  - Wrapping argument lists in method calls and nested invocations
+  - Wrapping method chains, fluent APIs, and Stream pipelines
+  - Wrapping long boolean conditions and ternary expressions
+  - Wrapping multi-type generics, extends, implements, and throws clauses
+  - Wrapping array initializers, enum constants, and multi-attribute annotations
+  - Placement of closing parentheses and delimiters in multi-line constructs
+  - Handling long strings, URLs, paths, and unbreakable tokens
+  - Understanding why formatters may unwrap manually broken lines
+  - Reviewing diffs when changing line length or wrapping rules
+- level1: Java File Layout
+  level2:
+  - Ordering file headers, package declarations, imports, and type declarations
+  - Placing copyright notices and file headers per project policy
+  - Blank-line spacing between package, import groups, and class declarations
+  - Grouping and sorting regular imports versus static imports
+  - Wildcard import policies and differences between formatters and import organizers
+  - Removing unused imports and verifying compilation impact
+  - Risk of changing symbol resolution when optimizing imports
+  - Organizing top-level types and the one-primary-type-per-file convention
+  - Laying out package-info.java and package documentation comments
+  - Laying out module-info.java and multi-line module directives
+  - Formatting test source files under the same policy as production code
+  - Distinguishing intra-file layout from moving files or renaming packages
+- level1: Type Declarations
+  level2:
+  - Formatting class, interface, enum, and annotation type declarations
+  - Formatting record headers and record component lists
+  - Wrapping extends and implements clauses with multiple types
+  - Formatting sealed types and permits clauses
+  - Formatting type parameters and multi-bound generic declarations
+  - Positioning type annotations and multi-attribute annotations
+  - Spacing among annotations, modifiers, and type names
+  - Formatting nested types and inner classes inside large classes
+  - Formatting anonymous classes inside multi-line method calls
+  - Formatting enum constants with arguments, bodies, and shared members
+  - Handling new Java syntax when a formatter lacks language-level support
+  - Evaluating type declaration layout with short and multi-line examples
+- level1: Class Members
+  level2:
+  - Formatting fields, constants, and multi-line initializers
+  - Formatting multi-variable declarations and pure-formatting limits
+  - Formatting static initializers and instance initializers
+  - Formatting constructors, this or super calls, and parameter lists
+  - Formatting record compact constructors
+  - Formatting method signatures with annotations and generics
+  - Formatting varargs, array parameters, and parameter annotations
+  - Formatting abstract, default, static methods, and empty method bodies
+  - Grouping class members with blank lines and intentional section comments
+  - Distinguishing member reordering tools from layout-only formatters
+  - Risk of altering initialization order when auto-sorting fields
+  - Reviewing class layout with long, short, and nested members
+- level1: Statements
+  level2:
+  - Formatting local variable declarations and multi-line initializers
+  - Formatting nested if statements and long conditional branches
+  - Formatting classic for loops and enhanced for loops
+  - Formatting while, do-while, and empty-body loops
+  - Formatting switch statements with stacked cases and fall-through
+  - Formatting switch expressions with arrow branches and yield
+  - Formatting switch patterns and guards per supported language level
+  - Formatting try-with-resources with multiple resources
+  - Formatting multi-catch, chained catch blocks, and finally
+  - Formatting synchronized blocks and statement labels
+  - Wrapping return, throw, and assert statements with long expressions
+  - Preserving statement order and variable scopes when normalizing layout
+- level1: Expressions
+  level2:
+  - Formatting multi-operator arithmetic expressions reflecting precedence
+  - Formatting compound boolean conditions with nested parentheses
+  - Formatting ternary expressions and nested conditional operators
+  - Formatting type casts, instanceof checks, and pattern variables
+  - Formatting object creation expressions and generic constructors
+  - Formatting array access, array initializers, and multidimensional arrays
+  - Formatting single-expression lambdas and block-body lambdas
+  - Formatting method references and invocations with explicit type arguments
+  - Formatting long method chains with multi-argument calls
+  - Formatting Stream pipelines with lambdas, collectors, and terminal ops
+  - Wrapping string concatenation without altering literal contents
+  - Spotting token, operator, or delimiter changes inside formatting diffs
+- level1: Comments and Javadoc
+  level2:
+  - Formatting line comments and spacing from related statements
+  - Formatting block comments and aligning multi-line asterisks
+  - Placement of trailing end-of-line comments when lines wrap
+  - Keeping comments attached to the right statement when layout shifts
+  - Wrapping Javadoc lines and separating description paragraphs
+  - Formatting @param, @return, @throws, and @see tags
+  - Preserving inline tags, links, and references inside Javadoc
+  - Preserving pre blocks, code blocks, and indented examples in Javadoc
+  - Formatting documentation comments using JDK-supported syntax
+  - Preserving text tables, ASCII diagrams, and embedded code snippets
+  - Handling TODO, FIXME, and tool markers during comment formatting
+  - Inspecting generated Javadoc HTML after formatter edits
+- level1: Strings and Embedded Data
+  level2:
+  - Distinguishing code whitespace from whitespace inside string data
+  - Preserving escape sequences and Unicode escapes in string literals
+  - Text blocks and incidental whitespace stripping mechanics
+  - Closing delimiter placement and its effect on text block contents
+  - Preserving trailing newlines and significant whitespace in text blocks
+  - Formatting code containing embedded JSON, XML, or SQL strings
+  - Preserving regular expressions when formatting surrounding code
+  - Preserving templates, golden files, and snapshots used for exact matching
+  - Separating Java formatting rules from embedded payload formatting rules
+  - Verifying string values before and after formatting via output tests
+- level1: Text File Standards
+  level2:
+  - Choosing UTF-8 and defining BOM policies for source files
+  - Distinguishing LF, CRLF, and mixed line-ending files
+  - Final trailing newline versus extra trailing blank lines
+  - Trimming trailing whitespace without losing meaningful data
+  - Detecting non-breaking spaces, zero-width characters, and stray tabs
+  - Impact of Vietnamese Unicode characters on display and line-length measurement
+  - Preserving executable permissions and file metadata when running formatters
+  - Detecting binary files and formats that must not be treated as text
+  - Special rules for empty files, comment-only files, and huge files
+  - Risks of repository-wide encoding or line-ending conversions
+  - Inspecting encoding, line endings, and hidden chars via editors and CLI tools
+  - Building sample test files to compare behavior on Windows, Linux, and macOS
+- level1: Formatting Policy
+  level2:
+  - Auditing existing code styles and defining team readability requirements
+  - Selecting a built-in style or custom profile using concrete criteria
+  - Establishing a single source of truth config stored in the repository
+  - Separating mandatory rules, editor preferences, and documented exceptions
+  - Defining precedence across global, project, directory, and language configs
+  - Choosing a formatter by Java syntax coverage, integration, and configurability
+  - Pinning formatter versions, plugins, and execution runtimes
+  - Scoping target files with includes, excludes, and relative paths
+  - Excluding generated code, third-party code, and build directories
+  - Managing formatter off/on markers for regions needing manual layout
+  - Documenting rules with canonical examples and reproducible check commands
+  - Reviewing and approving policy changes before broad rollout
+- level1: EditorConfig
+  level2:
+  - Role of .editorconfig in unifying editor settings across teams
+  - File structure, sections, and glob patterns in EditorConfig
+  - root = true and configuration lookup boundaries in directory trees
+  - Section application order and subdirectory overrides
+  - Configuring indent_style for tabs and spaces
+  - Configuring indent_size and tab_width and common pitfalls
+  - Configuring end_of_line and charset by file type
+  - Configuring trim_trailing_whitespace and insert_final_newline
+  - Using unset to clear an inherited property
+  - Defining dedicated sections for Java, YAML, Markdown, and scripts
+  - Distinguishing standard properties from IDE-specific or plugin extensions
+  - Limitations of EditorConfig for braces, wrapping, and import organization
+  - Inspecting effective settings per file and spotting unsupported plugins
+  - Resolving conflicts among EditorConfig, IDE code styles, and external formatters
+- level1: Java Formatters
+  level2:
+  - Understanding input, AST parsing, and output of a Java formatter
+  - Comparing opinionated formatters with profile-configurable formatters
+  - google-java-format and the standardized style approach
+  - Running google-java-format in check mode and in-place write mode
+  - Style options in google-java-format and customization limits
+  - Eclipse JDT formatter and project-managed XML profiles
+  - Configuring line width, indentation, and wrapping in Eclipse profiles
+  - Distinguishing IntelliJ's built-in formatter from external engine formatters
+  - Spotless and its role orchestrating formatters and file-processing steps
+  - Ordering formatters, import organizers, license headers, and whitespace steps
+  - Compatibility among formatter engine versions, tool JDK, and source syntax
+  - Formatting whole files, selections, and changed lines with their limits
+  - Verifying a second formatter run produces zero additional changes
+- level1: IntelliJ IDEA
+  level2:
+  - Distinguishing IDE global code style from project code style
+  - Setting tabs, indentation, continuation indent, and line length
+  - Configuring spaces, braces, blank lines, and wrapping for Java
+  - Configuring import layout, static imports, and wildcard thresholds
+  - Importing and exporting code style schemes for team sharing
+  - Checking how EditorConfig overrides effective IDE settings
+  - Using Reformat Code on selections, files, and directories
+  - Distinguishing Reformat Code, Optimize Imports, and Rearrange Code
+  - Configuring Actions on Save and scoping affected files
+  - Integrating external formatters and verifying which engine actually runs
+  - Controlling automatic formatting actions during commits
+  - Comparing IDE formatting output against CI formatter commands
+- level1: Eclipse
+  level2:
+  - Distinguishing workspace formatter profiles from project-specific settings
+  - Creating, importing, and exporting Java formatter profiles
+  - Configuring indentation, braces, whitespace, and blank lines
+  - Configuring line wrapping, comment formatting, and line-length limits
+  - Distinguishing Format, Organize Imports, and Clean Up
+  - Configuring Save Actions without enabling non-formatting edits
+  - Sharing project settings so team members use the same profile
+  - Enabling formatter off/on markers for special regions
+  - Checking JDT version support when using newer Java syntax
+  - Comparing Eclipse output against headless build formatters
+- level1: VS Code
+  level2:
+  - Distinguishing user settings, workspace settings, and language-scoped settings
+  - Selecting the default Java formatter when multiple extensions exist
+  - Configuring editor.formatOnSave, editor.formatOnPaste, and editor.formatOnType
+  - Configuring editor.tabSize, editor.insertSpaces, and indent auto-detection
+  - Declaring a Java language section to scope formatting settings
+  - Configuring java.format.settings.url to use a shared profile
+  - Selecting java.format.settings.profile and verifying profile loading
+  - Distinguishing Format Document, Format Selection, and code actions on save
+  - Coordinating EditorConfig with Java extensions and multi-root workspaces
+  - Diagnosing conflicts across multiple formatters or save actions
+  - Comparing VS Code output against the project engine and profile
+- level1: Maven
+  level2:
+  - Integrating format checks into pom.xml with an appropriate plugin
+  - Declaring Spotless Maven Plugin and Java formatter versions
+  - Configuring included Java file sets and excluded paths
+  - Configuring google-java-format or Eclipse formatter inside Spotless
+  - Managing import order, unused imports, and license headers per policy
+  - Running spotless:check to detect violations without modifying files
+  - Running spotless:apply and reviewing change scope before code review
+  - Binding the check step to the lifecycle versus manual apply steps
+  - Managing inherited formatting config in multi-module Maven builds
+  - Distinguishing pluginManagement from active plugin executions
+  - Reproducing failures with Maven Wrapper and the same JDK as CI
+  - Reading diffs and error logs when a Maven formatter check fails
+- level1: Gradle
+  level2:
+  - Integrating Spotless into Gradle with Groovy DSL or Kotlin DSL
+  - Pinning plugin and formatter versions in the build
+  - Configuring Java targets, targetExclude, and source set scope
+  - Selecting googleJavaFormat or eclipse with corresponding profiles
+  - Configuring importOrder, removeUnusedImports, and licenseHeader per scope
+  - Configuring trimTrailingWhitespace, endWithNewline, and line endings
+  - Running spotlessCheck to verify and spotlessApply to fix formatting
+  - Wiring formatting checks into the project check lifecycle
+  - Sharing configuration via convention plugins in multi-module builds
+  - Formatting changes since a Git baseline with ratchet and its limits
+  - Understanding up-to-date checks and build cache for formatting tasks
+  - Reproducing results with Gradle Wrapper, exact task paths, and runtime env
+- level1: Supporting Files
+  level2:
+  - Defining formatter scope for Java, build configs, and documentation
+  - Formatting JSON with consistent indentation, newlines, and string fidelity
+  - Formatting YAML while preserving indentation, scalar, and block semantics
+  - Formatting XML in pom.xml with multi-line attributes and elements
+  - Formatting Gradle scripts and distinguishing Groovy DSL from Kotlin DSL
+  - Formatting properties files and risks of altering escapes or continuations
+  - Formatting Markdown while preserving hard line breaks, tables, and code fences
+  - Formatting shell scripts while preserving shebangs, quoting, and continuations
+  - Preserving semantic tabs in Makefiles and excluding unsuitable tools
+  - Using Prettier for supported file types and scoping plugin coverage
+  - Coordinating ignore patterns across formatters, IDEs, and build tools
+  - Excluding lockfiles, generated files, and third-party assets by policy
+- level1: Git and Code Review
+  level2:
+  - Reading git diff to spot whitespace-only and line-ending changes
+  - Using git diff --check to catch common whitespace issues
+  - Using ignore-whitespace review options and knowing what can be hidden
+  - Inspecting staged diffs when format-on-save and pre-commit hooks both run
+  - Configuring .gitattributes for text, eol, and path exceptions
+  - Distinguishing .gitattributes from core.autocrlf and EditorConfig end_of_line
+  - Risks of git renormalization rewriting large numbers of files unexpectedly
+  - Separating formatting commits from behavioral changes for clean reviews
+  - Preparing formatting pull requests with clear scope and check evidence
+  - Reducing merge conflicts when parallel branches touch reformatted lines
+  - Using git blame ignore-revs to skip bulk formatting commits in history
+  - Designing fast pre-commit checks and manual re-run workflows
+  - Limitations of local hooks and the role of mandatory CI enforcement
+- level1: CI Checks
+  level2:
+  - Designing formatter check steps and pipeline failure conditions
+  - Running formatters in read-only verification mode in CI
+  - Matching wrapper, JDK, formatter version, and profile with local machines
+  - Configuring working directories and file targets for multi-module pipelines
+  - Checking the full repository versus changed files based on control goals
+  - Computing changed files from merge base across added, renamed, and deleted paths
+  - Limitations of shallow clones for Git-history-based formatting checks
+  - Handling paths with spaces and Unicode filenames in CI commands
+  - Placing formatting checks in the pipeline for fast, low-cost feedback
+  - Keying caches by tool version and config to avoid stale check results
+  - Reporting violating files and clear diffs so authors can fix locally
+  - Distinguishing format failures from dependency, parser, and environment errors
+  - Ensuring formatter checks finish without leaving a dirty working tree
+  - Making formatting checks a merge gate with clear local fix instructions
+- level1: Result Verification
+  level2:
+  - Building a representative suite covering Java constructs and formatting rules
+  - Comparing actual formatter output against golden formatted fixtures
+  - Testing idempotency via two consecutive formatting passes
+  - Testing determinism across IDE, CLI, and CI environments
+  - Testing reproducibility across Windows, Linux, and macOS
+  - Verifying includes, excludes, and off/on markers with boundary files
+  - Comparing token streams or ASTs and understanding comparison limits
+  - Compiling after formatting to catch syntax or import-resolution errors
+  - Running tests covering text blocks, embedded data, or initialization order
+  - Inspecting comments, Javadocs, and generated docs separately
+  - Auditing encoding, BOM, final newlines, and line endings in diffs
+  - Measuring modified file and line counts to detect out-of-plan scope
+  - Confirming check mode passes cleanly after running apply
+- level1: Migrating Existing Code
+  level2:
+  - Auditing current code styles and listing files eligible for migration
+  - Locking down config and tool versions before the first formatting pass
+  - Choosing a single big-bang reformat versus risk-based incremental rollout
+  - Establishing baselines for legacy code and rules for newly written code
+  - Piloting on a representative subset of files before expanding scope
+  - Preparing a clean working tree and protecting developers' in-progress edits
+  - Reviewing dry-run outputs and expected diffs before writing files
+  - Coordinating active feature branches and timing merges to minimize conflicts
+  - Applying changes in reviewable, traceable batches
+  - Separating formatter config changes, code reformatting, and behavioral edits
+  - Running compilation, tests, and whitespace-sensitive checks after each batch
+  - Reverting out-of-scope formatting edits without losing other changes
+  - Sustaining CI enforcement and IDE guides to prevent style drift
+- level1: Troubleshooting
+  level2:
+  - IDE formats differently from CI due to engine, version, or profile mismatch
+  - EditorConfig ignored due to globs, override precedence, or missing plugins
+  - File flip-flopping on every save because multiple formatters run together
+  - Formatter check passes while missing files due to target configuration
+  - Formatter edits generated code because exclude patterns fail to match paths
+  - Parser fails on new Java syntax, preview features, or incomplete code
+  - Formatter works locally but fails in CI due to a different JDK version
+  - Entire file appears in diff due to encoding or line-ending mismatches
+  - Imports modified unexpectedly by save actions or secondary processors
+  - Formatter off/on markers unrecognized or spanning an overly wide region
+  - Comments, Javadocs, or text tables wrapped incorrectly
+  - Text blocks or snapshots changing runtime values after whitespace normalization
+  - Cached results or Git-diff checks masking real formatting violations
+  - Minimizing failing examples, inspecting effective configs, and verifying fixes
+- level1: Hands-On Practice
+  level2:
+  - Standardizing a Java class with whitespace, indentation, and brace issues
+  - Designing canonical examples for method chains, lambdas, and long generics
+  - Creating an .editorconfig for a Java project with YAML and Markdown
+  - Selecting and configuring one Java formatter as the canonical truth source
+  - Aligning IntelliJ IDEA, Eclipse, and VS Code with the project configuration
+  - Integrating check and apply tasks in a Maven or Gradle project
+  - Designing a CI pipeline from violation detection to merge gating
+  - Reviewing a mixed formatting-and-logic diff and planning clean separation
+  - Piloting migration on legacy code and verifying configured exclusions
+  - Investigating non-deterministic formatting between local machines and CI
+  - Writing a contributor guide with check commands, apply commands, and upgrades
+  - Final evaluation using file scope, reproducibility, and behavior verification

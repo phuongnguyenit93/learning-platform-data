@@ -1,456 +1,456 @@
 menu:
-- level1: Tổng quan SQL
+- level1: SQL Overview
   level2:
-  - SQL là gì, giải quyết vấn đề nào và được dùng ở đâu
-  - Cơ sở dữ liệu, hệ quản trị, bảng, hàng và cột
-  - Khóa, quan hệ và cách liên kết dữ liệu giữa các bảng
-  - Tư duy tập hợp và cách mô tả kết quả bằng SQL
-  - SQL khai báo và sự khác biệt với xử lý tuần tự từng hàng
-  - Vai trò của DDL, DML, truy vấn, điều khiển giao dịch và phân quyền
-  - Chuẩn SQL, phương ngữ và tính khả chuyển của câu lệnh
-  - Lộ trình từ truy vấn cơ bản đến xử lý dữ liệu nâng cao
-  - Phạm vi SQL và mối liên hệ với thiết kế dữ liệu, hiệu năng, vận hành
-- level1: Môi trường thực hành
+  - What SQL Is, What Problems It Solves, and Where It Is Used
+  - Databases, DBMSs, Tables, Rows, and Columns
+  - Keys, Relationships, and Linking Data Across Tables
+  - Set-Based Thinking and Describing Results with SQL
+  - Declarative SQL vs. Row-by-Row Imperative Processing
+  - Roles of DDL, DML, Queries, Transaction Control, and Permissions
+  - SQL Standards, Dialects, and Statement Portability
+  - Learning Path from Basic Queries to Advanced Data Processing
+  - SQL Scope and Its Links to Data Modeling, Performance, and Operations
+- level1: Lab Environment
   level2:
-  - Chọn hệ quản trị thực hành và ghi nhận phiên bản
-  - Kết nối bằng công cụ dòng lệnh và công cụ đồ họa
-  - Database, catalog, schema và không gian đặt tên
-  - Chuẩn bị bộ dữ liệu khách hàng, sản phẩm, đơn hàng và chi tiết đơn hàng
-  - Tạo, nạp và đặt lại dữ liệu mẫu có thể tái lập
-  - Thực thi một câu lệnh, nhiều câu lệnh và tệp SQL
-  - Phân biệt lệnh SQL với lệnh riêng của công cụ khách
-  - Đọc kết quả dạng bảng, số hàng ảnh hưởng và thông báo lỗi
-  - Thiết lập múi giờ, mã hóa và chế độ tự động xác nhận giao dịch
-- level1: Cú pháp và ngữ nghĩa
+  - Choosing a Practice DBMS and Recording Its Version
+  - Connecting with CLI and GUI Clients
+  - Databases, Catalogs, Schemas, and Namespaces
+  - Preparing Customer, Product, Order, and Order-Item Datasets
+  - Creating, Loading, and Resetting Reproducible Sample Data
+  - Executing Single Statements, Multi-Statement Batches, and SQL Files
+  - Distinguishing SQL Statements from Client-Specific Commands
+  - Reading Tabular Results, Affected Row Counts, and Error Messages
+  - Configuring Time Zones, Encoding, and Autocommit Mode
+- level1: Syntax and Semantics
   level2:
-  - Từ khóa, định danh, giá trị hằng và biểu thức
-  - Quy tắc đặt tên, viết hoa và định danh có dấu phân cách
-  - Chuỗi ký tự, dấu nháy đơn và ký tự thoát
-  - Chú thích, dấu kết thúc câu lệnh và định dạng SQL
-  - Tên đầy đủ của đối tượng và cách xác định phạm vi tên
-  - Bí danh bảng, bí danh cột và thời điểm có thể sử dụng
-  - Độ ưu tiên toán tử, dấu ngoặc và biểu thức lồng nhau
-  - Thứ tự xử lý logic của SELECT và sự khác biệt với kế hoạch thực thi
-  - Tập hợp nhiều phần tử trùng, DISTINCT và ngữ nghĩa bản sao
-  - Phân biệt lỗi cú pháp, lỗi kiểu, lỗi ràng buộc và lỗi logic
-- level1: Kiểu dữ liệu
+  - Keywords, Identifiers, Literals, and Expressions
+  - Naming Rules, Case Sensitivity, and Delimited Identifiers
+  - String Literals, Single Quotes, and Escape Characters
+  - Comments, Statement Terminators, and SQL Formatting
+  - Qualified Object Names and Name Resolution Scope
+  - Table Aliases, Column Aliases, and Where They Are Visible
+  - Operator Precedence, Parentheses, and Nested Expressions
+  - Logical SELECT Evaluation Order vs. Execution Plans
+  - Multisets, DISTINCT, and Duplicate Row Semantics
+  - Syntax Errors vs. Type, Constraint, and Logic Errors
+- level1: Data Types
   level2:
-  - Chọn kiểu dữ liệu theo ý nghĩa, miền giá trị và độ chính xác
-  - Số nguyên, số thập phân chính xác và số dấu phẩy động
-  - Độ chính xác, số chữ số thập phân, làm tròn và tràn số
-  - Chuỗi độ dài cố định, chuỗi biến đổi và văn bản dài
-  - Unicode, bộ ký tự và quy tắc đối chiếu chuỗi
-  - Ngày, giờ, dấu thời gian và khoảng thời gian
-  - Giá trị có múi giờ và không có múi giờ
-  - Kiểu Boolean và cách biểu diễn tương đương theo hệ quản trị
-  - Dữ liệu nhị phân, UUID và định danh đặc thù
-  - Kiểu JSON, mảng và kiểu mở rộng theo hệ quản trị
-  - Ép kiểu tường minh, chuyển đổi ngầm và lựa chọn CAST
-  - So sánh khác kiểu và lỗi dữ liệu không thể chuyển đổi
-- level1: NULL và logic
+  - Choosing Data Types by Domain, Range, and Precision
+  - Integers, Exact Decimals, and Floating-Point Numbers
+  - Precision, Scale, Rounding, and Numeric Overflow
+  - Fixed-Length, Variable-Length, and Long Text Strings
+  - Unicode, Character Sets, and Collations
+  - Dates, Times, Timestamps, and Intervals
+  - Time-Zone-Aware vs. Time-Zone-Naive Values
+  - Boolean Types and DBMS-Specific Representations
+  - Binary Data, UUIDs, and Specialized Identifiers
+  - JSON, Array, and DBMS-Specific Extended Types
+  - Explicit Casting, Implicit Conversion, and Choosing CAST
+  - Cross-Type Comparisons and Invalid Conversion Errors
+- level1: NULL and Logic
   level2:
-  - NULL biểu thị gì và khác gì với số 0 hoặc chuỗi rỗng
-  - Logic ba giá trị TRUE, FALSE và UNKNOWN
-  - So sánh với NULL bằng IS NULL và IS NOT NULL
-  - AND, OR, NOT khi biểu thức có UNKNOWN
-  - Ảnh hưởng của NULL tới WHERE, JOIN và CHECK
-  - NULL trong phép tính, nối chuỗi và hàm xử lý dữ liệu
-  - COALESCE để chọn giá trị khác NULL
-  - NULLIF để chuẩn hóa giá trị và xử lý mẫu số bằng 0
-  - So sánh an toàn với NULL và tính khả chuyển
-  - NULL trong DISTINCT, GROUP BY, ORDER BY và ràng buộc UNIQUE
-  - Các trường hợp đặc biệt của NULL trong IN và NOT IN
-- level1: Bảng và lược đồ
+  - What NULL Represents vs. Zero or Empty Strings
+  - 'Three-Valued Logic: TRUE, FALSE, and UNKNOWN'
+  - Testing for NULL with IS NULL and IS NOT NULL
+  - AND, OR, and NOT Truth Tables with UNKNOWN
+  - Impact of NULL on WHERE, JOIN, and CHECK Constraints
+  - NULL in Arithmetic, String Concatenation, and Functions
+  - Using COALESCE to Select the First Non-NULL Value
+  - Using NULLIF to Normalize Values and Guard Against Division by Zero
+  - NULL-Safe Comparisons and Cross-DBMS Portability
+  - NULL Behavior in DISTINCT, GROUP BY, ORDER BY, and UNIQUE
+  - NULL Edge Cases in IN and NOT IN
+- level1: Tables and Schemas
   level2:
-  - CREATE SCHEMA, CREATE TABLE và tổ chức đối tượng
-  - Khai báo cột, kiểu dữ liệu và giá trị mặc định
-  - Tạo bảng từ truy vấn và giới hạn sao chép cấu trúc
-  - Identity, sequence và cơ chế sinh khóa theo hệ quản trị
-  - Cột sinh từ biểu thức và giới hạn theo phương ngữ
-  - ALTER TABLE để thêm, đổi và xóa cột
-  - Thay đổi kiểu, giá trị mặc định và khả năng nhận NULL
-  - Đổi tên bảng, cột và ràng buộc
-  - Bảng tạm và phạm vi tồn tại theo kết nối hoặc giao dịch
-  - DROP, TRUNCATE và ranh giới với DELETE
-  - Tra cứu bảng, cột và ràng buộc bằng INFORMATION_SCHEMA
-  - Phụ thuộc đối tượng và tác động của thay đổi lược đồ
-- level1: Khóa và ràng buộc
+  - CREATE SCHEMA, CREATE TABLE, and Object Organization
+  - Column Definitions, Data Types, and Default Values
+  - Creating Tables from Queries and Structure Copy Limits
+  - Identity Columns, Sequences, and Key Generation by DBMS
+  - Generated Columns and Dialect Limitations
+  - Using ALTER TABLE to Add, Modify, and Drop Columns
+  - Changing Data Types, Defaults, and Nullability
+  - Renaming Tables, Columns, and Constraints
+  - Temporary Tables and Session or Transaction Scope
+  - DROP, TRUNCATE, and Boundaries with DELETE
+  - Inspecting Tables, Columns, and Constraints via INFORMATION_SCHEMA
+  - Object Dependencies and Schema Change Impact
+- level1: Keys and Constraints
   level2:
-  - Khóa ứng viên, khóa chính, khóa thay thế và khóa ghép
-  - PRIMARY KEY và yêu cầu định danh duy nhất
-  - UNIQUE và các khác biệt khi dữ liệu có NULL
-  - NOT NULL và kiểm soát dữ liệu bắt buộc
-  - CHECK cho miền giá trị và quan hệ giữa các cột
-  - FOREIGN KEY và tính toàn vẹn tham chiếu
-  - ON DELETE, ON UPDATE và lựa chọn hành động tham chiếu
-  - Khóa ngoại tự tham chiếu và quan hệ phân cấp
-  - Ràng buộc nhiều cột và thứ tự cột trong khóa tham chiếu
-  - Ràng buộc kiểm tra tức thời hoặc trì hoãn theo hệ quản trị
-  - Đặt tên, thêm, xóa và kiểm tra lỗi vi phạm ràng buộc
-  - Phân biệt ràng buộc dữ liệu với chỉ mục hỗ trợ
-- level1: Truy vấn cơ bản
+  - Candidate Keys, Primary Keys, Alternate Keys, and Composite Keys
+  - PRIMARY KEY and Unique Row Identification
+  - UNIQUE Constraints and NULL Differences Across DBMSs
+  - NOT NULL and Enforcing Required Fields
+  - CHECK Constraints for Value Domains and Cross-Column Rules
+  - FOREIGN KEY and Referential Integrity
+  - ON DELETE, ON UPDATE, and Choosing Referential Actions
+  - Self-Referencing Foreign Keys and Hierarchies
+  - Multi-Column Constraints and Column Ordering in Foreign Keys
+  - Immediate vs. Deferred Constraint Checking by DBMS
+  - Naming, Adding, Dropping, and Handling Constraint Violations
+  - Data Constraints vs. Backing Indexes
+- level1: Basic Queries
   level2:
-  - Cấu trúc SELECT, FROM và tập kết quả
-  - Chọn từng cột, đặt bí danh và tránh phụ thuộc SELECT *
-  - Tạo cột kết quả bằng hằng và biểu thức
-  - Truy vấn không đọc bảng và giới hạn theo phương ngữ
-  - Lọc hàng bằng WHERE
-  - Loại bản sao bằng DISTINCT và xác định mức chi tiết của kết quả
-  - Tham chiếu bảng qua tên schema và bí danh
-  - Kết hợp truy vấn với bảng dẫn xuất
-  - Hiển thị nhãn cột và định dạng kết quả ở lớp phù hợp
-  - Đọc và kiểm chứng truy vấn từng bước bằng dữ liệu mẫu
-- level1: Điều kiện lọc
+  - SELECT, FROM Structure and Result Sets
+  - Selecting Columns, Aliases, and Avoiding SELECT *
+  - Computing Output Columns with Constants and Expressions
+  - Tableless Queries and Dialect Differences
+  - Filtering Rows with WHERE
+  - Removing Duplicates with DISTINCT and Defining Result Grain
+  - Referencing Tables via Schema Names and Aliases
+  - Composing Queries with Derived Tables
+  - Column Labeling and Formatting Output in the Right Layer
+  - Reading and Verifying Queries Step by Step with Sample Data
+- level1: Filtering Conditions
   level2:
-  - Toán tử so sánh bằng, khác và thứ tự
-  - Kết hợp điều kiện với AND, OR, NOT và dấu ngoặc
-  - BETWEEN, biên bao gồm và khoảng nửa mở
-  - IN, NOT IN và danh sách giá trị
-  - LIKE với ký tự đại diện và ESCAPE
-  - So sánh chuỗi theo hoa thường, dấu và quy tắc đối chiếu
-  - Lọc dữ liệu ngày giờ bằng khoảng thời gian
-  - Lọc cột có NULL theo yêu cầu nghiệp vụ
-  - Điều kiện trên nhiều cột và phép so sánh hàng theo phương ngữ
-  - Tránh điều kiện mâu thuẫn, dư thừa và sai ưu tiên
-  - Kiểm tra điều kiện ở các giá trị biên và dữ liệu bất thường
-- level1: Sắp xếp và phân trang
+  - Equality, Inequality, and Ordering Comparison Operators
+  - Combining Predicates with AND, OR, NOT, and Parentheses
+  - BETWEEN, Inclusive Bounds, and Half-Open Ranges
+  - IN, NOT IN, and Value Lists
+  - LIKE with Wildcards and ESCAPE
+  - String Comparisons by Case, Accents, and Collations
+  - Filtering Date and Time Data with Range Predicates
+  - Filtering Nullable Columns for Business Rules
+  - Multi-Column Predicates and Row Value Comparisons by Dialect
+  - Avoiding Contradictory, Redundant, and Mis-Parenthesized Predicates
+  - Testing Predicates on Boundary Values and Edge Cases
+- level1: Sorting and Pagination
   level2:
-  - ORDER BY với một cột và nhiều cột
-  - ASC, DESC và sắp xếp theo biểu thức
-  - Sắp xếp bằng CASE theo thứ tự nghiệp vụ
-  - Vị trí NULL và NULLS FIRST hoặc NULLS LAST theo phương ngữ
-  - Bổ sung khóa phân xử để kết quả có thứ tự xác định
-  - LIMIT, OFFSET, FETCH FIRST và TOP theo hệ quản trị
-  - Phân trang theo độ lệch và giới hạn khi dữ liệu thay đổi
-  - Phân trang theo khóa với điều kiện tiếp nối
-  - Lấy các hàng đầu và xử lý trường hợp đồng hạng
-  - Thứ tự trong truy vấn con, truy vấn ngoài và kết quả cuối cùng
-- level1: Biểu thức và hàm
+  - ORDER BY on Single and Multiple Columns
+  - ASC, DESC, and Sorting by Expressions
+  - Custom Business Ordering with CASE
+  - NULL Placement and NULLS FIRST/NULLS LAST by Dialect
+  - Adding Tie-Breakers for Deterministic Ordering
+  - LIMIT, OFFSET, FETCH FIRST, and TOP Across DBMSs
+  - Offset Pagination and Drift on Changing Datasets
+  - Keyset Pagination with Seek Predicates
+  - Fetching Top Rows and Handling Ties
+  - Ordering in Subqueries, Outer Queries, and Final Output
+- level1: Expressions and Functions
   level2:
-  - Biểu thức số học và ảnh hưởng của kiểu dữ liệu
-  - Chia số nguyên, chia thập phân và phép chia lấy dư
-  - ABS, ROUND, CEILING, FLOOR và hàm số thông dụng
-  - CONCAT, phép nối chuỗi và hành vi khi gặp NULL
-  - SUBSTRING, TRIM, REPLACE và chuẩn hóa văn bản
-  - UPPER, LOWER, độ dài ký tự và độ dài byte
-  - Tìm vị trí, tách chuỗi và xử lý biểu thức chính quy theo phương ngữ
-  - CURRENT_DATE, CURRENT_TIMESTAMP và thời điểm đánh giá
-  - Trích xuất thành phần ngày giờ bằng EXTRACT hoặc hàm tương đương
-  - Cộng trừ ngày giờ, khoảng thời gian và chênh lệch thời gian
-  - Chuyển múi giờ, cắt mốc thời gian và định dạng ngày giờ
-  - CAST và chuyển đổi an toàn theo khả năng hệ quản trị
-  - Biểu thức có tính xác định và hàm phụ thuộc thời điểm
-- level1: Rẽ nhánh trong SQL
+  - Arithmetic Expressions and Data Type Effects
+  - Integer Division, Decimal Division, and Modulo
+  - ABS, ROUND, CEILING, FLOOR, and Common Math Functions
+  - CONCAT, String Concatenation, and NULL Handling
+  - SUBSTRING, TRIM, REPLACE, and Text Normalization
+  - UPPER, LOWER, Character Length, and Byte Length
+  - Substring Search, Splitting, and Regex by Dialect
+  - CURRENT_DATE, CURRENT_TIMESTAMP, and Evaluation Timing
+  - Extracting Date/Time Parts with EXTRACT and Equivalents
+  - Date/Time Arithmetic, Intervals, and Differences
+  - Time Zone Conversion, Truncation, and Date Formatting
+  - CAST and Safe Conversions by DBMS Support
+  - Deterministic Expressions vs. Time-Dependent Functions
+- level1: Conditional Logic in SQL
   level2:
-  - CASE dạng đơn giản và CASE theo điều kiện
-  - Thứ tự nhánh, ELSE và kết quả khi không có nhánh phù hợp
-  - Kiểu kết quả chung của các nhánh CASE
-  - Phân loại dữ liệu và ánh xạ mã thành nhãn
-  - Tạo cột cờ từ điều kiện nghiệp vụ
-  - CASE kết hợp NULLIF và COALESCE
-  - CASE trong lọc, sắp xếp và tổng hợp
-  - Giới hạn khi dùng CASE để tránh lỗi đánh giá biểu thức
-- level1: Tổng hợp dữ liệu
+  - Simple CASE vs. Searched CASE Expressions
+  - Branch Order, ELSE, and Unmatched Default Results
+  - Common Result Data Type Across CASE Branches
+  - Categorizing Data and Mapping Codes to Labels
+  - Deriving Indicator Flags from Business Rules
+  - Combining CASE with NULLIF and COALESCE
+  - Using CASE in Filtering, Sorting, and Aggregation
+  - CASE Evaluation Guarantees and Short-Circuiting Limits
+- level1: Data Aggregation
   level2:
-  - Phân biệt mức chi tiết từng hàng và mức chi tiết từng nhóm
-  - COUNT(*), COUNT(cột) và COUNT(DISTINCT biểu thức)
-  - SUM, AVG, MIN, MAX và cách xử lý NULL
-  - GROUP BY một cột, nhiều cột và biểu thức
-  - Quy tắc chọn cột khi có GROUP BY
-  - WHERE và HAVING ở hai giai đoạn lọc
-  - Tổng hợp có điều kiện bằng CASE và FILTER theo phương ngữ
-  - Đếm thực thể sau JOIN và phòng tránh nhân đôi số liệu
-  - Kết quả khi đầu vào rỗng hoặc toàn NULL
-  - ROLLUP cho tổng phụ theo cấp
-  - CUBE và GROUPING SETS cho nhiều tổ hợp nhóm
-  - GROUPING để phân biệt NULL dữ liệu với NULL của tổng phụ
-  - Tổng hợp chuỗi, mảng hoặc JSON theo hệ quản trị
-- level1: Kết nối bảng
+  - Row-Level Grain vs. Group-Level Grain
+  - COUNT(*), COUNT(column), and COUNT(DISTINCT expr)
+  - SUM, AVG, MIN, MAX, and NULL Handling
+  - GROUP BY on Single Columns, Multiple Columns, and Expressions
+  - Column Selection Rules with GROUP BY
+  - WHERE vs. HAVING Across Filtering Stages
+  - Conditional Aggregation with CASE and FILTER by Dialect
+  - Counting Entities After JOINs and Avoiding Inflation
+  - Aggregate Results on Empty Inputs or All-NULL Groups
+  - ROLLUP for Hierarchical Subtotals
+  - CUBE and GROUPING SETS for Multi-Dimensional Grouping
+  - Using GROUPING to Distinguish Data NULLs from Subtotal NULLs
+  - String, Array, and JSON Aggregation by DBMS
+- level1: Joining Tables
   level2:
-  - Quan hệ một-một, một-nhiều, nhiều-nhiều và lực lượng kết quả
-  - INNER JOIN và điều kiện ghép bằng khóa
-  - LEFT JOIN, RIGHT JOIN và giữ lại hàng không khớp
-  - FULL OUTER JOIN và cách thay thế khi hệ quản trị không hỗ trợ
-  - CROSS JOIN và tích Descartes có chủ đích
-  - SELF JOIN cho quan hệ trong cùng bảng
-  - Ghép nhiều bảng và xác định đường liên kết
-  - JOIN theo nhiều cột và điều kiện ngoài phép bằng
-  - Phân biệt điều kiện ON với điều kiện WHERE trong OUTER JOIN
-  - USING, NATURAL JOIN và rủi ro khi lược đồ thay đổi
-  - JOIN với NULL, khóa trùng và dữ liệu thiếu tham chiếu
-  - Kiểm tra bội số hàng và tránh cộng lặp số liệu
-  - Mô hình bán kết nối và phản kết nối bằng EXISTS
-  - LATERAL hoặc APPLY cho truy vấn phụ thuộc từng hàng
-- level1: Truy vấn con
+  - One-to-One, One-to-Many, Many-to-Many, and Result Cardinality
+  - INNER JOIN and Key-Based Matching
+  - LEFT JOIN, RIGHT JOIN, and Preserving Unmatched Rows
+  - FULL OUTER JOIN and Emulation When Unsupported
+  - CROSS JOIN and Intentional Cartesian Products
+  - SELF JOIN for Intra-Table Relationships
+  - Multi-Table Joins and Tracing Join Paths
+  - Multi-Column Joins and Non-Equi Join Conditions
+  - ON vs. WHERE Predicate Placement in OUTER JOINs
+  - USING, NATURAL JOIN, and Schema Evolution Risks
+  - Joining with NULLs, Duplicate Keys, and Missing References
+  - Checking Row Multiplicity and Preventing Double Aggregation
+  - Semi-Join and Anti-Join Patterns with EXISTS
+  - LATERAL and APPLY for Row-Correlated Table Expressions
+- level1: Subqueries
   level2:
-  - Truy vấn con vô hướng và yêu cầu tối đa một hàng
-  - Truy vấn con nhiều hàng với IN
-  - EXISTS và NOT EXISTS cho kiểm tra tồn tại
-  - ANY, SOME và ALL trong phép so sánh
-  - Truy vấn con tương quan và phạm vi tham chiếu
-  - Bảng dẫn xuất trong FROM và tên cột đầu ra
-  - Truy vấn con trong SELECT, WHERE và HAVING
-  - Chọn giữa JOIN, truy vấn con và CTE theo mục đích
-  - Bẫy NOT IN khi truy vấn con trả về NULL
-  - Tìm hàng lớn nhất mỗi nhóm và xử lý đồng hạng
-  - Diễn đạt yêu cầu mọi phần tử bằng NOT EXISTS lồng nhau
-  - Kiểm chứng truy vấn con với đầu vào rỗng, nhiều hàng và bản sao
-- level1: Phép toán tập hợp
+  - Scalar Subqueries and the Single-Row Requirement
+  - Multi-Row Subqueries with IN
+  - EXISTS and NOT EXISTS for Existence Testing
+  - ANY, SOME, and ALL Quantified Comparisons
+  - Correlated Subqueries and Outer Reference Scope
+  - Derived Tables in FROM and Output Column Naming
+  - Subqueries in SELECT, WHERE, and HAVING
+  - Choosing Between JOIN, Subquery, and CTE by Intent
+  - The NOT IN Trap When Subqueries Return NULL
+  - Finding the Top Row per Group and Handling Ties
+  - Universal Quantification with Nested NOT EXISTS
+  - Testing Subqueries with Empty, Multi-Row, and Duplicate Inputs
+- level1: Set Operations
   level2:
-  - Điều kiện tương thích số cột và kiểu dữ liệu
-  - UNION và UNION ALL trong hợp nhất kết quả
-  - INTERSECT để tìm phần giao
-  - EXCEPT và biến thể MINUS theo phương ngữ
-  - Ngữ nghĩa bản sao với biến thể ALL khi được hỗ trợ
-  - NULL trong so sánh hàng của phép toán tập hợp
-  - Tên cột, ép kiểu và thứ tự kết quả sau hợp nhất
-  - Độ ưu tiên phép toán và cách dùng dấu ngoặc
-  - Đối chiếu hai tập dữ liệu để tìm hàng thêm, thiếu hoặc thay đổi
-- level1: CTE
+  - Column Count and Data Type Compatibility Rules
+  - UNION and UNION ALL for Combining Results
+  - INTERSECT for Finding Common Rows
+  - EXCEPT and the MINUS Dialect Variant
+  - Duplicate Semantics with ALL Variants Where Supported
+  - NULL Equality in Set Operation Row Comparisons
+  - Column Names, Type Coercion, and Final Ordering
+  - Set Operator Precedence and Parentheses
+  - Comparing Two Datasets for Added, Missing, or Changed Rows
+- level1: Common Table Expressions
   level2:
-  - WITH và cách đặt tên kết quả trung gian
-  - Khai báo tên cột và phạm vi sử dụng CTE
-  - Nhiều CTE liên tiếp và quan hệ phụ thuộc
-  - Tách truy vấn phức tạp thành các bước có ý nghĩa
-  - Tái sử dụng kết quả trung gian trong cùng câu lệnh
-  - Phân biệt CTE, bảng dẫn xuất, view và bảng tạm
-  - Nội tuyến, vật chất hóa và giới hạn suy luận từ cú pháp WITH
-  - CTE kết hợp truy vấn tổng hợp và hàm cửa sổ
-  - CTE trong câu lệnh thay đổi dữ liệu theo phương ngữ
-- level1: Truy vấn đệ quy
+  - WITH Clauses and Naming Intermediate Results
+  - Column Lists and CTE Visibility Scope
+  - Chaining Multiple CTEs and Dependencies
+  - Decomposing Complex Queries into Meaningful Steps
+  - Reusing Intermediate Results Within a Statement
+  - CTEs vs. Derived Tables, Views, and Temporary Tables
+  - Inlining, Materialization, and Limits of Inferring Execution from WITH
+  - Combining CTEs with Aggregations and Window Functions
+  - CTEs in Data Modification Statements by Dialect
+- level1: Recursive Queries
   level2:
-  - WITH RECURSIVE hoặc cú pháp tương đương theo hệ quản trị
-  - Nhánh khởi đầu, nhánh đệ quy và điều kiện dừng
-  - Duyệt cây cha-con và tính độ sâu
-  - Tạo đường dẫn phân cấp và truy vấn tổ tiên, hậu duệ
-  - Tính lũy kế theo quan hệ đệ quy và cấu trúc thành phần
-  - Sinh dãy số hoặc lịch ngày khi phù hợp
-  - Phát hiện chu trình và tránh lặp vô hạn
-  - Giới hạn độ sâu, kiểu cột và kích thước kết quả
-  - Thứ tự duyệt và sắp xếp kết quả đệ quy
-  - Kiểm thử cây rỗng, nhiều gốc, nút mồ côi và dữ liệu có vòng
-- level1: Hàm cửa sổ
+  - WITH RECURSIVE and DBMS-Specific Equivalents
+  - Anchor Member, Recursive Member, and Termination
+  - Traversing Parent-Child Trees and Computing Depth
+  - Building Hierarchy Paths and Querying Ancestors/Descendants
+  - Recursive Rollups and Bill-of-Materials Structures
+  - Generating Number Sequences or Date Calendars
+  - Cycle Detection and Preventing Infinite Loops
+  - Recursion Depth Limits, Column Types, and Result Size
+  - Traversal Order and Sorting Recursive Output
+  - Testing Empty Trees, Multiple Roots, Orphans, and Cycles
+- level1: Window Functions
   level2:
-  - Phân biệt hàm cửa sổ với GROUP BY và truy vấn con
-  - Cấu trúc OVER, PARTITION BY và ORDER BY
-  - ROW_NUMBER, RANK, DENSE_RANK và cách xử lý đồng hạng
-  - NTILE, PERCENT_RANK và CUME_DIST
-  - LAG và LEAD để so sánh các hàng
-  - FIRST_VALUE, LAST_VALUE và NTH_VALUE theo hệ quản trị
-  - SUM, AVG, COUNT trên cửa sổ
-  - ROWS, RANGE và GROUPS theo khả năng hỗ trợ
-  - Biên cửa sổ, khung mặc định và ảnh hưởng của hàng đồng hạng
-  - Khung tích lũy, khung trượt và loại trừ hàng theo phương ngữ
-  - Đặt tên cửa sổ bằng WINDOW khi được hỗ trợ
-  - Lọc kết quả hàm cửa sổ bằng truy vấn ngoài hoặc QUALIFY
-  - Lấy các hàng đầu mỗi nhóm với thứ tự xác định
-- level1: Mẫu truy vấn
+  - Window Functions vs. GROUP BY and Subqueries
+  - OVER, PARTITION BY, and ORDER BY Clauses
+  - ROW_NUMBER, RANK, DENSE_RANK, and Tie Handling
+  - NTILE, PERCENT_RANK, and CUME_DIST
+  - LAG and LEAD for Row-to-Row Comparisons
+  - FIRST_VALUE, LAST_VALUE, and NTH_VALUE by DBMS
+  - Windowed SUM, AVG, and COUNT
+  - ROWS, RANGE, and GROUPS Frame Units by Support
+  - Frame Bounds, Default Frames, and Peer Row Effects
+  - Cumulative Frames, Sliding Frames, and Frame Exclusions
+  - Named Windows with the WINDOW Clause
+  - Filtering Window Results with Outer Queries or QUALIFY
+  - Fetching Top-N per Group Deterministically
+- level1: Query Patterns
   level2:
-  - Khử trùng lặp và chọn một hàng đại diện có quy tắc
-  - Tìm bản ghi mới nhất của từng đối tượng
-  - Tổng lũy kế, trung bình trượt và tỷ lệ đóng góp
-  - So sánh kỳ hiện tại với kỳ trước
-  - Tìm khoảng trống và các dãy giá trị liên tiếp
-  - Ghép các sự kiện thành phiên theo khoảng thời gian
-  - Truy vấn khoảng thời gian giao nhau và khoảng hiệu lực
-  - Bù ngày thiếu bằng bảng lịch và kết nối ngoài
-  - Đếm tích lũy số đối tượng duy nhất theo thời gian
-  - Chuyển hàng thành cột bằng tổng hợp có điều kiện
-  - PIVOT, UNPIVOT và cách thay thế theo phương ngữ
-  - Phân tích nhóm khách hàng và tỷ lệ quay lại
-  - Phát hiện dữ liệu thiếu, trùng và bất thường bằng SQL
-- level1: Thêm dữ liệu
+  - Deduplicating Rows and Selecting a Deterministic Winner
+  - Finding the Latest Record per Entity
+  - Running Totals, Moving Averages, and Percentage Shares
+  - Period-over-Period Comparisons
+  - Gaps and Islands Analysis
+  - Sessionizing Events by Time Thresholds
+  - Overlapping Intervals and Effective-Dated Ranges
+  - Filling Missing Dates with a Calendar Table and Outer Joins
+  - Cumulative Distinct Entity Counts Over Time
+  - Pivoting Rows to Columns with Conditional Aggregation
+  - PIVOT, UNPIVOT, and Portable Alternatives
+  - Cohort Analysis and Retention Rates
+  - Detecting Missing, Duplicate, and Anomalous Data with SQL
+- level1: Inserting Data
   level2:
-  - INSERT với danh sách cột và một hàng dữ liệu
-  - INSERT nhiều hàng và giới hạn cú pháp theo hệ quản trị
-  - Giá trị mặc định, NULL và cột sinh tự động khi thêm hàng
-  - INSERT INTO SELECT và ánh xạ cột nguồn, đích
-  - Tạo dữ liệu liên quan và lấy khóa vừa sinh
-  - RETURNING, OUTPUT hoặc cơ chế tương đương theo phương ngữ
-  - Nạp dữ liệu qua bảng trung gian trước khi xác nhận
-  - Xử lý lỗi ràng buộc và tính nguyên tử của câu lệnh
-  - Nạp lặp có kiểm soát bằng khóa nghiệp vụ và ràng buộc duy nhất
-  - Nhập dữ liệu hàng loạt, mã hóa và định dạng theo công cụ hệ quản trị
-- level1: Cập nhật và xóa
+  - INSERT with Column Lists and Single-Row Values
+  - Multi-Row INSERT and Dialect Syntax Limits
+  - Defaults, NULLs, and Auto-Generated Columns on Insert
+  - INSERT INTO SELECT and Source-to-Target Column Mapping
+  - Inserting Related Records and Retrieving Generated Keys
+  - RETURNING, OUTPUT, and Dialect Equivalents
+  - Staging Data in Intermediate Tables Before Finalizing
+  - Handling Constraint Errors and Statement Atomicity
+  - Idempotent Loads with Business Keys and Unique Constraints
+  - Bulk Loading, Encoding, and Format Options by DBMS Tool
+- level1: Updating and Deleting
   level2:
-  - UPDATE với điều kiện lọc và biểu thức tính giá trị mới
-  - Cập nhật nhiều cột và quy tắc đánh giá theo hệ quản trị
-  - UPDATE từ truy vấn con hoặc bảng khác
-  - Quan hệ nguồn nhiều hàng và nguy cơ cập nhật không xác định
-  - DELETE có điều kiện và kiểm tra hàng bị ảnh hưởng
-  - DELETE với EXISTS hoặc phép JOIN theo phương ngữ
-  - Xóa theo quan hệ phụ thuộc và tác động của khóa ngoại
-  - RETURNING hoặc OUTPUT để kiểm tra dữ liệu thay đổi
-  - Xem trước tập hàng mục tiêu bằng SELECT tương ứng
-  - Cập nhật hoặc xóa theo lô với thứ tự và điều kiện tiếp nối
-  - Xóa mềm, khôi phục và điều kiện truy vấn dữ liệu còn hiệu lực
-  - Ngăn thao tác nhầm toàn bảng và kiểm chứng sau thay đổi
-- level1: Upsert và MERGE
+  - UPDATE with Filter Predicates and Computed Values
+  - Multi-Column Updates and Evaluation Order by DBMS
+  - Updating from Subqueries or Joined Tables
+  - Multi-Row Source Matches and Non-Deterministic Updates
+  - Conditional DELETE and Checking Affected Rows
+  - DELETE with EXISTS or JOIN Syntax by Dialect
+  - Deleting Dependent Rows and Foreign Key Effects
+  - Using RETURNING or OUTPUT to Inspect Modified Rows
+  - Previewing Target Rows with an Equivalent SELECT
+  - Batched Updates and Deletes with Keyset Checkpoints
+  - Soft Deletes, Restores, and Active-Record Queries
+  - Preventing Accidental Full-Table Mutations and Post-Change Checks
+- level1: Upsert and MERGE
   level2:
-  - Bài toán đồng bộ khi bản ghi có thể đã tồn tại
-  - Khóa xác định xung đột và vai trò của UNIQUE
-  - INSERT ON CONFLICT của PostgreSQL
-  - INSERT ON DUPLICATE KEY UPDATE của MySQL
-  - MERGE và các nhánh xử lý theo phương ngữ
-  - Phân biệt thêm mới, cập nhật và bỏ qua dữ liệu
-  - Nguồn có khóa trùng và yêu cầu chọn một bản ghi đại diện
-  - Cạnh tranh đồng thời và rủi ro của kiểm tra rồi ghi
-  - Phân biệt xử lý xung đột với bỏ qua mọi lỗi
-  - Đồng bộ lặp an toàn và đối chiếu kết quả nguồn, đích
-- level1: Giao dịch SQL
+  - Synchronizing Data When Records May Already Exist
+  - Conflict Keys and the Role of UNIQUE Constraints
+  - PostgreSQL INSERT ON CONFLICT
+  - MySQL INSERT ON DUPLICATE KEY UPDATE
+  - MERGE Statements and Dialect Branches
+  - Distinguishing Insert, Update, and Ignore Actions
+  - Duplicate Keys in Source Data and Selecting One Representative Row
+  - Concurrency Races and Risks of Check-Then-Write
+  - Targeted Conflict Handling vs. Ignoring All Errors
+  - Idempotent Sync and Reconciling Source vs. Target
+- level1: SQL Transactions
   level2:
-  - Ranh giới giao dịch và ý nghĩa nguyên tử của nhóm thay đổi
-  - BEGIN hoặc START TRANSACTION, COMMIT và ROLLBACK
-  - Autocommit và quyền sở hữu giao dịch của công cụ hoặc ứng dụng
-  - SAVEPOINT, ROLLBACK TO và RELEASE SAVEPOINT
-  - Hành vi sau lỗi và khả năng tiếp tục giao dịch theo hệ quản trị
-  - DDL, TRUNCATE và khác biệt về implicit commit
-  - Thiết lập mức cô lập và chế độ chỉ đọc
-  - Nhận diện đọc bẩn, đọc không lặp lại và hàng ảo
-  - SELECT FOR UPDATE và khóa hàng theo phương ngữ
-  - NOWAIT, SKIP LOCKED và ngữ nghĩa tập kết quả
-  - Cập nhật có điều kiện theo phiên bản để tránh ghi đè
-  - Nhận diện deadlock, lỗi tuần tự hóa và ranh giới thử lại
-  - Thực hành chuyển tiền với kiểm tra bất biến và rollback
-  - Giới hạn của giao dịch trong một kết nối và hướng học chuyên sâu
-- level1: View và bảng trung gian
+  - Transaction Boundaries and Atomicity of Grouped Changes
+  - BEGIN / START TRANSACTION, COMMIT, and ROLLBACK
+  - Autocommit and Transaction Ownership in Clients or Apps
+  - SAVEPOINT, ROLLBACK TO, and RELEASE SAVEPOINT
+  - Post-Error Behavior and Transaction Aborted States by DBMS
+  - DDL, TRUNCATE, and Implicit Commit Differences
+  - Setting Isolation Levels and Read-Only Mode
+  - Identifying Dirty Reads, Nonrepeatable Reads, and Phantoms
+  - SELECT FOR UPDATE and Row Locking by Dialect
+  - NOWAIT, SKIP LOCKED, and Result Set Semantics
+  - Version-Checked Conditional Updates to Prevent Lost Updates
+  - Detecting Deadlocks, Serialization Failures, and Retry Boundaries
+  - Funds Transfer Lab with Invariant Checks and Rollback
+  - Single-Connection Transaction Limits and Further Study
+- level1: Views and Staging Tables
   level2:
-  - CREATE VIEW và vai trò đóng gói truy vấn
-  - Đặt tên cột, thay đổi định nghĩa và phụ thuộc của view
-  - View lồng nhau và khả năng truy vết logic
-  - Điều kiện cập nhật qua view theo hệ quản trị
-  - WITH CHECK OPTION và giới hạn dữ liệu được ghi
-  - Quyền truy cập qua view và ngữ cảnh thực thi
-  - Materialized view và khác biệt với view thông thường
-  - Làm mới dữ liệu, độ trễ và yêu cầu theo hệ quản trị
-  - Bảng tạm, bảng trung gian và kết quả vật chất hóa
-  - Chọn CTE, view hay bảng tạm theo phạm vi tái sử dụng
-- level1: Chỉ mục và kế hoạch
+  - CREATE VIEW and Encapsulating Queries
+  - Column Naming, Altering Definitions, and View Dependencies
+  - Nested Views and Logic Traceability
+  - Updatable View Conditions by DBMS
+  - WITH CHECK OPTION and Constraining Writes Through Views
+  - Access Privileges via Views and Security Context
+  - Materialized Views vs. Standard Views
+  - Refreshing Materialized Views, Staleness, and DBMS Rules
+  - Temporary Tables, Staging Tables, and Materialized Results
+  - Choosing CTEs, Views, or Temporary Tables by Reuse Scope
+- level1: Indexes and Execution Plans
   level2:
-  - Chỉ mục hỗ trợ truy vấn như thế nào ở mức SQL
-  - CREATE INDEX, DROP INDEX và chỉ mục nhiều cột
-  - Thứ tự cột trong chỉ mục và mẫu điều kiện lọc
-  - Chỉ mục duy nhất, chỉ mục biểu thức và chỉ mục có điều kiện theo hệ quản trị
-  - Đọc kế hoạch bằng EXPLAIN và công cụ tương đương
-  - Phân biệt kế hoạch ước lượng với kế hoạch có thực thi
-  - Nhận biết quét bảng, truy cập chỉ mục, JOIN và sắp xếp
-  - Điều kiện thuận lợi cho chỉ mục và chuyển đổi ngầm trên cột
-  - Ảnh hưởng của SELECT *, DISTINCT và sắp xếp không cần thiết
-  - Bội số hàng, ước lượng số hàng và nguyên nhân kết quả trung gian lớn
-  - Đối chiếu tính tương đương của kết quả trước khi tối ưu
-  - Ranh giới giữa viết SQL hiệu quả và quản trị hiệu năng chuyên sâu
-- level1: Thủ tục và hàm
+  - How Indexes Accelerate Queries at the SQL Level
+  - CREATE INDEX, DROP INDEX, and Multi-Column Indexes
+  - Index Column Ordering and Filter Predicate Patterns
+  - Unique, Expression, and Partial Indexes by DBMS
+  - Reading Plans with EXPLAIN and Equivalents
+  - Estimated Plans vs. Actual Execution Plans
+  - Recognizing Table Scans, Index Lookups, Joins, and Sorts
+  - Index-Friendly Predicates and Implicit Column Conversions
+  - Impact of SELECT *, DISTINCT, and Unnecessary Sorts
+  - Row Multiplicity, Cardinality Estimates, and Bloated Intermediate Results
+  - Verifying Result Equivalence Before Optimizing
+  - Boundary Between Effective SQL and Deep Performance Tuning
+- level1: Procedures and Functions
   level2:
-  - Phân biệt hàm SQL, hàm thủ tục và stored procedure
-  - Khối lệnh, biến cục bộ và phép gán theo phương ngữ
-  - Tham số đầu vào, đầu ra và kiểu trả về
-  - IF, CASE, vòng lặp và điều kiện kết thúc
-  - SELECT INTO biến và xử lý số hàng không phù hợp
-  - Trả giá trị đơn, bảng dữ liệu hoặc nhiều tập kết quả
-  - Xử lý ngoại lệ và phát sinh lỗi có ý nghĩa
-  - Quyền gọi, chủ thể thực thi và phạm vi truy cập đối tượng
-  - Hàm có tác dụng phụ, tính xác định và giới hạn sử dụng
-  - Ranh giới giao dịch trong thủ tục theo hệ quản trị
-  - 'Cursor: khai báo, mở, đọc, đóng và giải phóng'
-  - Thay xử lý từng hàng bằng phép toán tập hợp khi phù hợp
-  - Tạo, sửa, xóa và kiểm thử routine theo phương ngữ
-- level1: Trigger
+  - SQL Functions, Procedural Functions, and Stored Procedures
+  - Statement Blocks, Local Variables, and Assignment by Dialect
+  - Input/Output Parameters and Return Types
+  - IF, CASE, Loops, and Exit Conditions
+  - SELECT INTO Variables and Handling Unexpected Row Counts
+  - Returning Scalar Values, Tables, or Multiple Result Sets
+  - Exception Handling and Raising Meaningful Errors
+  - Execute Privileges, Security Context, and Object Access
+  - Side Effects, Determinism, and Function Usage Limits
+  - Transaction Boundaries Inside Procedures by DBMS
+  - 'Cursors: Declare, Open, Fetch, Close, and Deallocate'
+  - Replacing Row-by-Row Loops with Set-Based SQL
+  - Creating, Altering, Dropping, and Testing Routines by Dialect
+- level1: Triggers
   level2:
-  - Bài toán phù hợp với trigger và chi phí logic ngầm
-  - Trigger theo hàng và theo câu lệnh
-  - BEFORE, AFTER và INSTEAD OF theo hệ quản trị
-  - Tham chiếu dữ liệu cũ, mới và tập hàng bị ảnh hưởng
-  - Xử lý một câu lệnh thay đổi nhiều hàng
-  - Thứ tự thực thi, đệ quy và trigger dây chuyền
-  - Ghi lịch sử thay đổi và giới hạn của nhật ký bằng trigger
-  - Phát sinh lỗi, rollback và tương tác với ràng buộc
-  - Khi nào dùng DEFAULT, CHECK hoặc FOREIGN KEY thay trigger
-  - Tạo, vô hiệu hóa, xóa và kiểm thử trigger theo hệ quản trị
-- level1: Dữ liệu mở rộng
+  - Appropriate Trigger Use Cases and Hidden Logic Costs
+  - Row-Level vs. Statement-Level Triggers
+  - BEFORE, AFTER, and INSTEAD OF Triggers by DBMS
+  - Referencing Old, New, and Affected Row Sets
+  - Handling Multi-Row Mutations in Triggers
+  - Execution Order, Recursion, and Cascading Triggers
+  - Audit Logging and Limits of Trigger-Based History
+  - Raising Errors, Rollback, and Constraint Interactions
+  - When to Use DEFAULT, CHECK, or FOREIGN KEY Instead of Triggers
+  - Creating, Disabling, Dropping, and Testing Triggers by DBMS
+- level1: Extended Data Types
   level2:
-  - Lựa chọn giữa cột quan hệ và dữ liệu bán cấu trúc
-  - Lưu trữ JSON và kiểm tra tính hợp lệ
-  - Truy xuất đường dẫn JSON và phân biệt thiếu khóa với JSON null
-  - Trích xuất giá trị JSON theo kiểu dữ liệu
-  - Bung mảng JSON thành các hàng theo phương ngữ
-  - Tạo đối tượng, mảng JSON và tổng hợp dữ liệu quan hệ
-  - Cập nhật một phần tài liệu JSON theo hệ quản trị
-  - Kiểu mảng, phép truy cập phần tử và chuyển mảng thành hàng
-  - 'XML: truy vấn đường dẫn và ánh xạ thành bảng theo khả năng hỗ trợ'
-  - Tìm kiếm toàn văn và khác biệt với LIKE
-  - Dữ liệu không gian và nhóm hàm truy vấn theo phần mở rộng
-  - Giới hạn tính khả chuyển của kiểu và hàm mở rộng
-- level1: Quyền và SQL an toàn
+  - Choosing Between Relational Columns and Semi-Structured Data
+  - Storing JSON and Validating Structure
+  - JSON Path Queries and Missing Keys vs. JSON null
+  - Extracting Typed Values from JSON
+  - Expanding JSON Arrays into Rows by Dialect
+  - Constructing JSON Objects, Arrays, and Relational Aggregates
+  - Partial JSON Document Updates by DBMS
+  - Array Types, Element Indexing, and Unnesting Arrays
+  - 'XML: Path Queries and Table Mapping by Support'
+  - Full-Text Search vs. LIKE Pattern Matching
+  - Spatial Data and Extension Query Functions
+  - Portability Limits of Extended Types and Functions
+- level1: Permissions and Secure SQL
   level2:
-  - Người dùng, vai trò và nguyên tắc cấp quyền tối thiểu
-  - GRANT, REVOKE và phạm vi quyền trên đối tượng
-  - Quyền sở hữu, quyền cấp lại và kế thừa vai trò theo hệ quản trị
-  - Phân tách quyền đọc, ghi, thay đổi cấu trúc và thực thi routine
-  - SQL injection và nguyên nhân từ ghép chuỗi dữ liệu
-  - Truy vấn tham số hóa và prepared statement
-  - 'Vị trí không thể bind tham số: tên bảng, cột và hướng sắp xếp'
-  - Danh sách cho phép khi xây dựng SQL động
-  - Ký tự đại diện LIKE và ý nghĩa khác với bảo vệ SQL injection
-  - SQL động trong routine và cơ chế thực thi theo phương ngữ
-  - Chính sách bảo vệ hàng, cột và view theo khả năng hỗ trợ
-  - Che dữ liệu trong kết quả thực hành và thông báo lỗi
-- level1: SQL trong ứng dụng
+  - Users, Roles, and the Principle of Least Privilege
+  - GRANT, REVOKE, and Object-Level Privilege Scope
+  - Ownership, Grant Options, and Role Inheritance by DBMS
+  - Separating Read, Write, DDL, and Routine Execute Privileges
+  - SQL Injection and Risks of String Concatenation
+  - Parameterized Queries and Prepared Statements
+  - 'Non-Bindable Positions: Table Names, Columns, and Sort Direction'
+  - Allowlisting When Constructing Dynamic SQL
+  - Escaping LIKE Wildcards vs. Preventing SQL Injection
+  - Dynamic SQL Inside Routines and Execution Semantics by Dialect
+  - Row-Level, Column-Level, and View-Based Access Controls
+  - Masking Sensitive Data in Query Results and Error Messages
+- level1: SQL in Applications
   level2:
-  - Phân chia trách nhiệm giữa câu lệnh SQL và mã ứng dụng
-  - Bind tham số đúng kiểu và xử lý giá trị NULL
-  - Ánh xạ cột kết quả, bí danh và kiểu dữ liệu ứng dụng
-  - Ánh xạ số thập phân, ngày giờ, UUID và dữ liệu lớn
-  - Quản lý kết nối, statement và tập kết quả
-  - Giao dịch qua nhiều câu lệnh trên cùng kết nối
-  - Lấy khóa sinh tự động và số hàng ảnh hưởng
-  - Thực thi theo lô và xử lý lỗi từng phần
-  - Tập kết quả lớn, kích thước lấy dữ liệu và giới hạn tài nguyên
-  - Nhận diện truy vấn N+1 và lựa chọn truy vấn theo tập hợp
-  - Timeout, hủy truy vấn và phân loại lỗi có thể thử lại
-  - Tách lỗi dữ liệu, lỗi ràng buộc, lỗi kết nối và lỗi đồng thời
-- level1: SQL đa hệ quản trị
+  - Dividing Responsibilities Between SQL and Application Code
+  - Typed Parameter Binding and NULL Handling
+  - Mapping Result Columns, Aliases, and Application Types
+  - Mapping Decimals, Temporals, UUIDs, and Large Objects
+  - Managing Connections, Statements, and Result Sets
+  - Multi-Statement Transactions on a Shared Connection
+  - Retrieving Generated Keys and Affected Row Counts
+  - Batch Execution and Partial Failure Handling
+  - Large Result Sets, Fetch Sizes, and Resource Limits
+  - Detecting N+1 Queries and Preferring Set-Based Queries
+  - Timeouts, Query Cancellation, and Retryable Error Classification
+  - Separating Data, Constraint, Connection, and Concurrency Errors
+- level1: Cross-DBMS SQL
   level2:
-  - Phân biệt chuẩn SQL, phần mở rộng và mức hỗ trợ theo phiên bản
-  - Quy tắc định danh, dấu phân cách và chữ hoa thường
-  - LIMIT, FETCH FIRST, TOP và cách phân trang
-  - Identity, sequence và lấy định danh vừa sinh
-  - Khác biệt kiểu Boolean, UUID, chuỗi rỗng và NULL
-  - Hàm chuỗi, toán tử nối và quy tắc đối chiếu
-  - Ngày giờ, múi giờ và phép tính khoảng thời gian
-  - UPSERT, MERGE, RETURNING và OUTPUT
-  - UPDATE JOIN, DELETE JOIN và cú pháp thay thế
-  - CTE đệ quy, hàm cửa sổ và các mệnh đề mở rộng
-  - Giao dịch DDL, bảng tạm và hành vi sau lỗi
-  - Cú pháp routine, trigger và xử lý ngoại lệ
-  - Ma trận đối chiếu PostgreSQL, MySQL, SQL Server, Oracle và SQLite
-  - Xây dựng lớp SQL dùng chung và kiểm thử từng phương ngữ
-- level1: Kiểm thử và gỡ lỗi
+  - SQL Standards, Extensions, and Version Support
+  - Identifier Rules, Quoting, and Case Sensitivity
+  - LIMIT, FETCH FIRST, TOP, and Pagination Syntax
+  - Identity, Sequences, and Retrieving Generated IDs
+  - Boolean, UUID, Empty String, and NULL Differences
+  - String Functions, Concatenation Operators, and Collations
+  - Date/Time, Time Zones, and Interval Arithmetic
+  - UPSERT, MERGE, RETURNING, and OUTPUT
+  - UPDATE JOIN, DELETE JOIN, and Portable Equivalents
+  - Recursive CTEs, Window Functions, and Extended Clauses
+  - Transactional DDL, Temp Tables, and Post-Error Behavior
+  - Routine, Trigger, and Exception-Handling Syntax
+  - 'Comparison Matrix: PostgreSQL, MySQL, SQL Server, Oracle, and SQLite'
+  - Building a Shared SQL Layer and Testing Each Dialect
+- level1: Testing and Debugging
   level2:
-  - Xác định tập kết quả mong đợi và mức chi tiết từng hàng
-  - Thiết kế dữ liệu kiểm thử nhỏ nhưng phân biệt được lỗi
-  - Bao phủ bảng rỗng, một hàng, nhiều hàng và bản sao
-  - Bao phủ NULL, chuỗi rỗng, số âm và giá trị biên
-  - Kiểm thử Unicode, quy tắc đối chiếu và định danh có dấu
-  - Kiểm thử mốc ngày, đổi ngày, múi giờ và biên khoảng thời gian
-  - Đối chiếu số hàng trước và sau mỗi JOIN
-  - So sánh kết quả có xét bản sao và thứ tự khi cần
-  - Kiểm tra bất biến trước và sau INSERT, UPDATE, DELETE
-  - Kiểm thử giao dịch bằng nhiều kết nối có thứ tự thực thi
-  - Đọc SQLSTATE, mã lỗi và thông báo theo hệ quản trị
-  - Thu nhỏ câu lệnh lỗi và kiểm chứng từng CTE hoặc truy vấn con
-  - Kiểm thử hồi quy truy vấn và dữ liệu đầu ra sau thay đổi lược đồ
-- level1: Thực hành tổng hợp
+  - Defining Expected Result Sets and Row-Level Grain
+  - Designing Minimal Test Datasets That Expose Bugs
+  - Covering Empty Tables, Single Rows, Multi-Rows, and Duplicates
+  - Covering NULLs, Empty Strings, Negatives, and Boundary Values
+  - Testing Unicode, Collations, and Accented Identifiers
+  - Testing Date Boundaries, Rollovers, Time Zones, and Ranges
+  - Checking Row Counts Before and After Each JOIN
+  - Comparing Results While Accounting for Duplicates and Order
+  - Verifying Invariants Before and After INSERT, UPDATE, and DELETE
+  - Testing Transactions Across Sequenced Multi-Connection Schedules
+  - Reading SQLSTATE, Error Codes, and DBMS Diagnostics
+  - Minimizing Failing Queries and Isolating Each CTE or Subquery
+  - Regression Testing Queries and Output After Schema Changes
+- level1: Capstone Practice
   level2:
-  - Xây dựng lược đồ bán hàng với khóa và ràng buộc
-  - Nạp dữ liệu mẫu có NULL, bản sao và quan hệ thiếu
-  - Tra cứu đơn hàng với lọc, sắp xếp và phân trang ổn định
-  - Báo cáo doanh thu không cộng lặp chi tiết đơn hàng
-  - Phân tích khách hàng chưa mua và sản phẩm chưa bán
-  - Xếp hạng sản phẩm, tính lũy kế và so sánh theo tháng
-  - Truy vấn cây danh mục và kiểm soát chu trình
-  - Đồng bộ dữ liệu nhập bằng bảng trung gian và upsert
-  - Thực hiện chuyển tiền hoặc đặt hàng trong một giao dịch
-  - Cung cấp dữ liệu báo cáo qua view và phân quyền tối thiểu
-  - Gọi truy vấn tham số hóa từ ứng dụng và kiểm thử đầu vào
-  - Đối chiếu cùng bài toán trên hai hệ quản trị
-  - Tài liệu hóa giả định, câu lệnh, kết quả mong đợi và giới hạn
+  - Building a Sales Schema with Keys and Constraints
+  - Loading Sample Data with NULLs, Duplicates, and Missing Links
+  - Querying Orders with Deterministic Filtering, Sorting, and Pagination
+  - Building Revenue Reports Without Double-Counting Order Items
+  - Analyzing Customers Without Orders and Unsold Products
+  - Ranking Products, Running Totals, and Month-over-Month Comparisons
+  - Querying Category Trees with Cycle Protection
+  - Synchronizing Imported Data via Staging Tables and Upserts
+  - Executing Transfers or Order Placement in a Single Transaction
+  - Exposing Reporting Data via Views with Least-Privilege Grants
+  - Calling Parameterized Queries from Apps and Testing Inputs
+  - Comparing the Same Problem Across Two DBMSs
+  - Documenting Assumptions, SQL Statements, Expected Output, and Limits

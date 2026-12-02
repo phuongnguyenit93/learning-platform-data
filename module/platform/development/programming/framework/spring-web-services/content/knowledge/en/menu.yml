@@ -1,0 +1,435 @@
+menu:
+- level1: Spring-WS Overview
+  level2:
+  - What Spring Web Services is and how it solves SOAP integration
+  - Messages, contracts, endpoints, and clients in a single exchange
+  - Distinguishing Spring-WS from Spring MVC, REST, and WebSocket
+  - 'Spring-WS, JAX-WS, and Apache CXF: programming models and responsibilities'
+  - Contract-first design versus contract-last design
+  - Why Java object models do not map cleanly to XML
+  - Relationships among XML, XSD, WSDL, SOAP, and WS-* standards
+  - When SOAP fits and trade-offs in complexity and performance
+  - Prerequisites and roadmap from contract to verified service
+- level1: XML Fundamentals
+  level2:
+  - XML documents, elements, attributes, text content, and well-formedness
+  - Namespaces, URIs, prefixes, and qualified names (QName)
+  - Default namespaces and differences between element and attribute names
+  - XML declarations, character encodings, and special character escaping
+  - Missing elements, empty elements, and xsi:nil values
+  - Element ordering, mixed content, and contract-significant differences
+  - DOM, SAX, StAX, and choosing an XML processing model
+  - XPath, namespace contexts, and selecting data nodes
+  - XSLT, structural transformations, and boundaries with object mapping
+  - Comparing XML semantically instead of raw prefix and whitespace strings
+- level1: SOAP Protocol
+  level2:
+  - SOAP Envelope, Header, Body, and the role of each part
+  - 'SOAP 1.1 and SOAP 1.2: namespaces, content types, and fault representation'
+  - Application payloads and SOAP envelopes as separate layers
+  - Application headers, WS-* headers, and HTTP headers
+  - mustUnderstand, actor, role, and header processing responsibilities
+  - SOAPAction in SOAP 1.1 and the action parameter in SOAP 1.2
+  - Request-response exchanges and one-way messages
+  - SOAP over HTTP and independence between messages and transport
+  - SOAP Faults, HTTP status codes, and connection errors
+  - Document/literal, RPC, and the meaning of WSDL binding styles
+  - Reading a complete SOAP request and response from wire captures
+- level1: Contract Design
+  level2:
+  - Defining business operations and service boundaries
+  - Designing request and response messages before writing endpoints
+  - How data contracts and service contracts complement each other
+  - 'Document/literal wrapped and bare: message structures and trade-offs'
+  - Separating exchange models from persistence entities and internal models
+  - Naming namespaces, elements, and operations for long-term stability
+  - Specifying required fields, missing values, and default semantics
+  - Modeling business errors as structured fault contracts
+  - Defining data bounds, message size limits, and security requirements
+  - Validating contracts with valid, invalid, and fault sample payloads
+- level1: XSD Schema Design
+  level2:
+  - xs:schema, targetNamespace, and elementFormDefault
+  - Global elements, named types, and reuse scope
+  - simpleType, complexType, and data structure attributes
+  - sequence, choice, all, and element ordering constraints
+  - minOccurs, maxOccurs, and modeling collections
+  - optional, nillable, default, fixed, and receiver-side differences
+  - Type restrictions with enumeration, pattern, length, and value ranges
+  - Numeric, decimal, date-time, time-zone types, and appropriate mappings
+  - xs:include, xs:import, and partitioning schemas by namespace
+  - Type extension, restriction, and trade-offs of schema inheritance
+  - xs:any, extension points, and limits of contract evolution
+  - Detecting invalid schemas and resolving cross-file references
+  - Designing schemas for cross-platform interoperability
+- level1: Reading and Publishing WSDL
+  level2:
+  - 'WSDL 1.1: types, message, portType, binding, and service'
+  - Operation, input, output, fault, and links to XSD elements
+  - SOAP binding, transport, action, and service endpoint addresses
+  - Separating abstract interfaces from deployment address configuration
+  - Static WSDL versus WSDL generated from XSD
+  - SimpleWsdl11Definition and serving approved contracts
+  - DefaultWsdl11Definition and request-response naming conventions
+  - Publishing schemas via XsdSchema and aggregated schema collections
+  - Bean names, WSDL URLs, and schema resource paths
+  - Transforming WSDL addresses behind reverse proxies and external paths
+  - Verifying the WSDL and all imported XSDs resolve cleanly
+- level1: Project Setup
+  level2:
+  - Selecting compatible JDK, Spring Framework, Spring Boot, and Spring-WS versions
+  - Dependencies for server, client, OXM, security, and testing
+  - Bootstrapping with Spring Boot or standalone Spring configuration
+  - Organizing directories for contracts, generated code, endpoints, services, and clients
+  - Managing SAAJ, JAXB, and required Jakarta XML dependencies
+  - Configuring Maven or Gradle for code generation in the build lifecycle
+  - Separating environment configurations and managing service URLs
+  - Packaging WSDLs, XSDs, and mapping resources into the application
+  - Verifying startup and executing a minimal SOAP exchange
+- level1: JAXB Code Generation
+  level2:
+  - Role of JAXB and XJC in contract-first development
+  - Generating Java classes from XSD and managing generated output
+  - Extracting data models from schema sections inside WSDL
+  - Custom bindings, package names, and resolving name collisions
+  - XmlRootElement, XmlType, XmlElement, and XML structure annotations
+  - ObjectFactory, JAXBElement, and global elements
+  - Lists, enums, numeric types, and date-time data in generated classes
+  - Adjusting mappings with adapters without editing generated code
+  - Reproducible code regeneration and reviewing contract diffs
+  - Distinguishing JAXB data classes from JAX-WS service proxies
+- level1: Marshalling and OXM
+  level2:
+  - Marshalling, unmarshalling, and the role of Spring OXM
+  - Marshaller, Unmarshaller, and decoupling binding from clients and endpoints
+  - Configuring Jaxb2Marshaller via contextPath or classesToBeBound
+  - Scoping package scans and avoiding missing classes in JAXB context
+  - Mapping root elements, JAXBElement, and namespaces
+  - Null values, missing elements, and fields with default values
+  - Dates, times, decimals, binary data, and custom adapters
+  - Validation during marshalling and classifying XML binding errors
+  - Mapper lifecycle, concurrent usage, and stateful dependencies
+  - Testing bidirectional conversion with contract boundary datasets
+- level1: Processing Architecture
+  level2:
+  - Request flow from transport through endpoints to responses
+  - WebServiceMessage and SoapMessage in the message abstraction
+  - WebServiceMessageFactory, SoapMessageFactory, and message creation
+  - SaajSoapMessageFactory and the SAAJ-backed SOAP model
+  - Choosing Axiom and streaming according to version support
+  - MessageDispatcher and strategies for locating and invoking endpoints
+  - EndpointMapping, EndpointAdapter, and EndpointExceptionResolver
+  - MessageContext, request/response messages, and processing attributes
+  - Boundaries between transport, SOAP protocol, and application logic
+- level1: Server Configuration
+  level2:
+  - Registering MessageDispatcherServlet and configuring SOAP URL mappings
+  - Servlet ApplicationContext and parent root ApplicationContext
+  - Enabling Spring-WS configuration with @EnableWs
+  - Customizing configuration via WsConfigurer
+  - WsConfigurationSupport and when deep configuration control is needed
+  - Java configuration versus XML configuration in existing systems
+  - Coordinating Spring Boot auto-configuration with custom application beans
+  - Publishing WSDLs, XSDs, and configuring address transformation
+  - Coexisting with Spring MVC and avoiding servlet mapping conflicts
+  - Choosing the message factory SOAP version and checking Content-Type
+- level1: Building Endpoints
+  level2:
+  - '@Endpoint and translating messages into business service calls'
+  - '@RequestPayload, @ResponsePayload, and handler method signatures'
+  - Receiving JAXB objects or raw XML payloads directly
+  - Returning JAXB objects, Source, or supported XML elements
+  - One-way handlers without response payloads and void return semantics
+  - Injecting business services and keeping endpoints thin and testable
+  - Singleton endpoints, per-request data, and thread safety
+  - Receiving extra parameters from headers or MessageContext
+  - '@XPathParam and declaring namespaces for XPath expressions'
+  - Custom MethodArgumentResolver and MethodReturnValueHandler
+  - Business transaction boundaries and response creation timing
+  - Diagnosing missing adapter errors for endpoint method signatures
+- level1: Message Routing
+  level2:
+  - Content-based routing versus HTTP URL routing
+  - '@PayloadRoot, namespace, and localPart of the root element'
+  - PayloadRootAnnotationMethodEndpointMapping and matching conditions
+  - '@SoapAction and SoapActionAnnotationMethodEndpointMapping'
+  - EndpointMapping ordering and handling multiple coexisting mappings
+  - Missing endpoints, duplicate mappings, and routing diagnostics
+  - Different prefixes with the same QName and common namespace mistakes
+  - Routing multiple contract versions within the same application
+  - Distinguishing routing keys from authentication or authorization proof
+- level1: Direct XML Processing
+  level2:
+  - Source, Result, and XML abstractions used by Spring-WS
+  - DOMSource, StreamSource, StAXSource, and access characteristics
+  - Reading and building payloads with DOM and managing namespaces
+  - XPathExpression, XPathOperations, and namespace-aware queries
+  - Handling missing elements, multiple matches, and XPath type conversions
+  - Transforming with Transformer and managing non-thread-safe components
+  - Applying XSLT to convert between contract formats
+  - Streaming reads, multiple reads, and payload caching trade-offs
+  - Choosing JAXB versus direct XML based on payload size and flexibility
+- level1: Headers and Context
+  level2:
+  - Business SOAP headers versus routing and security headers
+  - Creating and reading SoapHeader and SoapHeaderElement
+  - Mapping headers into endpoint methods with @SoapHeader
+  - Header QName, namespaces, and rules for matching elements
+  - Handling mustUnderstand via SoapEndpointInterceptor
+  - MessageContext and sharing per-exchange attributes across components
+  - TransportContext and accessing underlying transport metadata when needed
+  - Request IDs, correlation metadata, and propagation across systems
+  - Trust limits of header data supplied by message senders
+  - Keeping per-request data out of singleton bean shared state
+- level1: Schema Validation
+  level2:
+  - Well-formed XML, XSD validity, and business rules as distinct layers
+  - PayloadValidatingInterceptor and configuring validation schemas
+  - Validating requests, responses, and choosing validation scope
+  - Aggregating multiple schemas and resolving imports and includes
+  - Namespace, element-order, data-type, and occurrence-count errors
+  - Validation errors, SOAP Faults, and safe error details to expose
+  - Enforcing cross-field rules and business constraints after parsing
+  - Validation in OXM and avoiding redundant duplicate checks
+  - Ordering schema validation, security verification, and business execution
+  - Testing boundary inputs, invalid inputs, and contract-violating responses
+- level1: Interceptors
+  level2:
+  - EndpointInterceptor and hooks before and after endpoint invocation
+  - handleRequest, handleResponse, handleFault, and afterCompletion
+  - Interceptor chain ordering and short-circuiting behavior
+  - Registering interceptors via WsConfigurer and XML configuration
+  - SmartEndpointInterceptor and scoping interceptors to specific endpoints
+  - PayloadLoggingInterceptor and logging message payloads
+  - SoapEnvelopeLoggingInterceptor and logging full SOAP envelopes
+  - PayloadTransformingInterceptor and XSLT contract transformations
+  - ClientInterceptor and client-side processing chains
+  - Resource cleanup, error handling, and per-request data in interceptors
+  - Impact of interceptors on streaming, signatures, and sensitive data
+- level1: SOAP Faults
+  level2:
+  - SOAP Fault structure in SOAP 1.1 and SOAP 1.2
+  - Client, Server, Sender, Receiver, and fault cause classification
+  - Fault code, reason, detail, actor, role, and subcode
+  - Contract errors, business errors, technical errors, and security errors
+  - EndpointExceptionResolver and endpoint exception-handling boundaries
+  - SimpleSoapExceptionResolver and controlling exposed fault details
+  - SoapFaultMappingExceptionResolver and mapping exception classes
+  - '@SoapFault and SoapFaultAnnotationExceptionResolver'
+  - Building structured detail elements per business schema
+  - Custom resolvers and ordering when multiple resolvers coexist
+  - SOAP Faults, HTTP status codes, and how clients classify responses
+  - Redacting internal details and verifying faults against the contract
+- level1: Spring-WS Clients
+  level2:
+  - WebServiceTemplate and the lifecycle of a synchronous SOAP call
+  - Configuring default URIs and overriding destinations per call
+  - Configuring message factories, message senders, and OXM marshallers
+  - marshalSendAndReceive and exchanging JAXB objects
+  - Sending Source, receiving Result, and handling XML without JAXB models
+  - WebServiceMessageCallback and customizing outbound messages
+  - SoapActionCallback and setting call SOAP actions
+  - WebServiceMessageExtractor and reading responses while connections remain open
+  - WebServiceGatewaySupport and encapsulating domain-focused clients
+  - Reusing configured WebServiceTemplate instances and thread-safety rules
+  - SoapFaultClientException, transport failures, and marshalling errors
+  - One-way sends, empty responses, and semantics of each template API
+- level1: HTTP and Connections
+  level2:
+  - WebServiceMessageSender, WebServiceConnection, and transport selection
+  - HttpUrlConnectionMessageSender for basic HTTP exchanges
+  - HttpComponents5MessageSender and configuring Apache HttpClient 5
+  - JdkHttpClientMessageSender and checking support by version
+  - Connection pools, per-route limits, and connection-lease timeouts
+  - Connect timeouts, read timeouts, and total call time budgets
+  - HTTPS, certificate validation, and hostname verification
+  - HTTP authentication, proxies, and credential configuration
+  - Content-Type, charset, SOAPAction, and transport-managed headers
+  - Content-Length or Transfer-Encoding mismatches across HTTP libraries
+  - Releasing connections, handling error responses, and connection reuse
+  - Timeouts, retries, idempotency, and duplicate business side-effect risks
+- level1: WS-Addressing
+  level2:
+  - How WS-Addressing adds addressing and correlation metadata to SOAP
+  - Action, To, MessageID, ReplyTo, FaultTo, and RelatesTo
+  - Distinguishing WS-Addressing Action from transport SOAPAction
+  - AnnotationActionEndpointMapping and routing with @Action
+  - '@Address and constraints on destination addresses'
+  - ActionCallback and setting WS-Addressing headers on clients
+  - WS-Addressing versions and cross-party compatibility requirements
+  - In-channel versus out-of-channel responses and version support scope
+  - Controlling sender-supplied ReplyTo and FaultTo destinations
+  - Distinguishing WS-Addressing from reliable messaging and transactions
+- level1: Attachments
+  level2:
+  - Binary data in XML and base64 encoding overhead
+  - SOAP with Attachments, MTOM, XOP, and their distinct purposes
+  - MIME multipart, Content-ID, and linking binary parts to payloads
+  - MimeMessage, Attachment, and accessing attached binary parts
+  - Jaxb2Marshaller, mtomEnabled, and binding binary properties
+  - DataHandler, DataSource, and Jakarta Activation types
+  - Configuring message factories for attachments by Spring-WS version
+  - Size limits, buffering, temporary files, and stream lifecycles
+  - Content types, filenames, and validating received attachments
+  - Verifying MTOM interoperability between server and client
+- level1: XML Processing Security
+  level2:
+  - Trust boundaries from received bytes to application data models
+  - DTDs, external entities, and conditions enabling XXE
+  - Disabling external resource resolution in parsers, marshallers, and transformers
+  - Bounding nesting depth, element count, string length, and entity expansion
+  - Schema imports, XSLT imports, and uncontrolled external resource access
+  - Using trusted schemas, local resolvers, and controlled contract resources
+  - Avoiding building XPath or XSLT from untrusted inputs
+  - Bounding SOAP envelope, multipart, and decompressed payload sizes
+  - Verifying security settings on the actual XML implementation in use
+  - Testing that parsers reject malicious payloads without leaking system details
+- level1: WS-Security
+  level2:
+  - What transport-layer security and message-layer security protect
+  - WS-Security headers, tokens, timestamps, signatures, and encryption
+  - Wss4jSecurityInterceptor and Apache WSS4J integration
+  - validationActions, securementActions, and action execution order
+  - UsernameToken, PasswordText, PasswordDigest, and protection limits
+  - CallbackHandler and retrieving credentials from managed stores
+  - Timestamps, clock skew, nonces, and replay detection
+  - Verifying signatures, trust chains, and which parts were actually signed
+  - Signing outbound messages and selecting parts requiring protection
+  - Encryption, decryption, and sign-encrypt ordering across parties
+  - Enforcing required security headers and preventing verification bypasses
+  - Aligning security interceptor scope with message routing rules
+  - Verification failures, SOAP Faults, and securing responses when supported
+- level1: Certificates and Keys
+  level2:
+  - Keystores, truststores, private keys, and public certificates
+  - Keystore formats, aliases, and selecting keys by purpose
+  - CryptoFactoryBean and configuring Crypto for WSS4J
+  - Checking certificate chains, validity periods, and key usage constraints
+  - Signing keys, encryption keys, and sender-receiver key relationships
+  - Managing keystore passwords and keeping secrets out of source code
+  - Certificate rotation, transition overlap windows, and rollback config
+  - Distinguishing TLS certificates from message-level WS-Security certificates
+  - Testing expired, untrusted, and missing-key failure scenarios
+- level1: Spring Security Integration
+  level2:
+  - SecurityFilterChain at the HTTP layer versus interceptors at the SOAP layer
+  - HTTP Basic, client TLS, and WS-Security UsernameToken authentication
+  - UserDetailsService and identity verification callbacks for WS-Security
+  - Differences between token verification and app password storage mechanisms
+  - Checking Authentication, SecurityContext, and identity propagation
+  - Authorizing business operations and securing the service layer
+  - Never trusting unauthenticated business headers as authorization sources
+  - Protecting SOAP, WSDL, XSD, and admin URLs according to policy
+  - CSRF, SOAP POST requests, and scoping CSRF exemptions safely
+  - Distinguishing HTTP 401 and HTTP 403 from security SOAP Faults
+- level1: Extended Transports
+  level2:
+  - Decoupling SOAP processing from HTTP and checking supported transports
+  - Sending and receiving SOAP over JMS and configuring message listeners
+  - BytesMessage, TextMessage, and cross-party compatibility requirements
+  - JMSReplyTo, correlation, and matching requests with responses
+  - One-way messages, replies, and timeout bounds
+  - JMS acknowledgments, local transactions, and limits for remote workflows
+  - Overview of email and XMPP transports and specialized integration needs
+  - Embedded HTTP servers and choosing an appropriate deployment model
+  - Controlling out-of-band reply targets and message-triggered connections
+- level1: Contract Compatibility
+  level2:
+  - Structural, semantic, and generated-code compatibility
+  - Adding optional elements and verifying legacy client behavior
+  - Changing types, element order, occurrence bounds, and required fields
+  - New enum values and constraints of previously generated JAXB models
+  - Versioning strategies by namespace, endpoint, or published contract
+  - Running old and new contracts in parallel with explicit routing
+  - Transforming with XSLT and assessing bidirectional conversion limits
+  - Managing static WSDLs, shared XSDs, and contract artifact bundles
+  - WS-I Basic Profile and verifying non-Java interoperability
+  - Deprecation notices, sunsetting workflows, and testing dependent clients
+- level1: Server Testing
+  level2:
+  - Pure business logic tests versus endpoint tests as distinct scopes
+  - MockWebServiceClient and creating clients from ApplicationContext
+  - RequestCreator, RequestCreators, and building payload or envelope requests
+  - ResponseMatcher, ResponseMatchers, and declaring expected responses
+  - Matching XML, XPath, and namespaces in response payloads
+  - Validating payloads against XSD and testing invalid request cases
+  - Testing headers, mustUnderstand, and SOAP Fault variants
+  - Testing interceptors, mappings, and endpoint signature contracts
+  - Testing authentication, authorization, and denied access paths
+  - Spring Boot test slices and configurations per project version
+  - Limitations of mocks bypassing real HTTP servers and servlet filters
+- level1: Client Testing
+  level2:
+  - MockWebServiceServer and binding to the WebServiceTemplate under test
+  - RequestMatcher, RequestMatchers, and verifying outbound messages
+  - Matching payloads, namespaces, headers, and call actions
+  - ResponseCreator, ResponseCreators, and crafting simulated responses
+  - Simulating SOAP Faults, transport failures, and unreadable payloads
+  - Testing marshalling, unmarshalling, and domain error mapping
+  - Testing callbacks, interceptors, and correlation metadata
+  - Expected call order, verifying calls occurred, and detecting missing calls
+  - Writing custom matchers and response creators for domain contract rules
+  - Testing retry logic while ensuring business side effects are not duplicated
+  - Timeouts, TLS, and proxy failures requiring live transport tests
+- level1: Integration Testing
+  level2:
+  - Starting server and client over a real HTTP transport
+  - Checking WSDL URLs, XSD imports, and service addresses after startup
+  - Matrix of SOAP 1.1, SOAP 1.2, Content-Type, and action values
+  - Checking HTTP status codes, SOAP Faults, and non-XML error responses
+  - Exchanging MTOM attachments and verifying binary integrity
+  - Verifying signatures, encryption, UsernameToken, and timestamps end to end
+  - Verifying invalid security headers are rejected before business execution
+  - Interoperating with non-Java clients and handling generated-code differences
+  - Simulating slow connections, mid-stream failures, and size limits
+  - Testing old and new contracts against archived golden message fixtures
+- level1: Performance and Operations
+  level2:
+  - 'Measuring latency by layer: transport, XML, security, and business logic'
+  - Payload size, JAXB, DOM, and memory footprint
+  - Streaming, payload caching, and operations that consume streams
+  - Overhead of schema validation, XSLT transforms, signing, and encryption
+  - Reusing client configs, JAXB contexts, and connection pools
+  - Bounding servlet threads, connections, and in-flight requests
+  - Per-stage timeouts and bounded retry policies
+  - Trade-offs among base64, MTOM, and temporary file storage
+  - Load limits, backpressure, and protecting downstream dependencies
+  - Reverse proxies, load balancers, and externally published WSDL addresses
+  - Graceful shutdown, connection draining, and in-flight request handling
+- level1: Observability and Diagnostics
+  level2:
+  - Logs, metrics, traces, and telemetry needed to track a SOAP call
+  - Spring-WS message tracing on server and client sides
+  - Distinguishing payload logging from full SOAP envelope logging
+  - Redacting PII, tokens, credentials, and sensitive fields
+  - 'Endpoint not found: checking URL, QName, mapping, and action'
+  - 'JAXB errors: unexpected elements, missing context, and namespace mismatches'
+  - 'Adapter errors: unsupported method signatures and parameter types'
+  - SOAP version, Content-Type, charset, and proxy HTML error pages
+  - 'WS-Security errors: clocks, keys, certificates, and protected message parts'
+  - Connection pool exhaustion, timeouts, and leaked pending requests
+  - Correlation IDs and evidence collection without exposing secrets
+- level1: Upgrades and Migration
+  level2:
+  - Checking compatibility matrices before changing JDK, Boot, Spring-WS, or WSS4J
+  - Migrating javax to jakarta for JAXB, SAAJ, and Activation in scope
+  - Java SE packages like javax.xml.transform that retain their legacy names
+  - Auditing generated code, codegen plugins, and XML implementations on upgrade
+  - Starter names, auto-configuration, and test support differences across Boot lines
+  - Migrating HTTP client libraries, timeout settings, and connection pools
+  - WsConfigurer changes, deprecated APIs, and extension signature differences
+  - Verifying capabilities of the active message factory and transport
+  - Keeping WSDLs, XSDs, sample payloads, and compatibility tests as baselines
+- level1: Hands-On Practice
+  level2:
+  - Designing XSD and WSDL for an appointment lookup and booking service
+  - Generating JAXB classes and implementing contract-driven endpoints
+  - Publishing WSDL and XSD and building an HTTP SOAP client
+  - Adding correlation headers and verifying message routing
+  - Adding schema validation and domain SOAP Faults with typed detail elements
+  - Securing an operation with WS-Security and service-layer authorization
+  - Exchanging attachments with MTOM and enforcing size limits
+  - Writing mock tests for server and client plus live transport tests
+  - Adding a new contract version while keeping legacy clients working
+  - Measuring the impact of payload size, pooling, and security on latency
+  - Deploying behind a reverse proxy and diagnosing a transport or contract error

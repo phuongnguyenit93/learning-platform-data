@@ -1,0 +1,437 @@
+menu:
+- level1: System Overview
+  level2:
+  - 'What is a computer system: hardware, software, and execution environment'
+  - 'Abstraction layers: digital logic, instruction set, operating system, and applications'
+  - 'System resources: compute capacity, memory, storage, and interconnects'
+  - 'Journey of a program: from source code to a running process'
+  - 'Journey of a request: from application through the OS to hardware devices'
+  - Distinguishing programs, processes, threads, CPU cores, and hosts
+  - 'Interfaces and contracts between layers: ISA, ABI, API, and protocols'
+  - 'Foundational trade-offs: speed, cost, reliability, security, and simplicity'
+  - Reading system diagrams, data flows, and failure paths
+- level1: Data Representation
+  level2:
+  - Bits, bytes, machine words, and decimal vs. binary capacity units
+  - Binary, hexadecimal, and base conversions
+  - Bitwise operations, bitmasks, and logical vs. arithmetic shifts
+  - Unsigned integers and signed two's complement integers
+  - Value ranges, sign extension, bit truncation, and integer overflow
+  - 'IEEE 754 floating-point numbers: representation, precision, and rounding'
+  - 'Special values: subnormals, infinity, NaN, and signed zero'
+  - 'Byte order: little-endian, big-endian, and data interchange'
+  - 'Characters and text: ASCII, Unicode, code points, UTF-8, and UTF-16'
+  - Addresses, pointers, alignment, and padding in data layout
+  - 'Serialization: record framing, data types, and schema compatibility'
+  - 'Data error checking: parity bits, checksums, CRC, and detection limits'
+- level1: Digital Logic
+  level2:
+  - Boolean algebra, truth tables, and basic logic gates
+  - 'Combinational vs. sequential circuits: state differences'
+  - Multiplexers, decoders, and binary adders
+  - Latches, flip-flops, registers, and storing a single bit
+  - ALUs and combining arithmetic with logic operations
+  - Clock signals, propagation delay, and critical paths
+  - Finite state machines and controlling circuit behavior
+  - 'From registers to memory: cell organization and read/write signals'
+- level1: Computer Architecture
+  level2:
+  - Stored-program model and von Neumann architecture
+  - How CPU, memory, controllers, and peripherals coordinate
+  - Buses, point-to-point interconnects, and component data transfer
+  - 'Instruction set architecture vs. microarchitecture: same interface, different implementations'
+  - Registers, program counter, stack pointer, and machine state
+  - Fetch, decode, execute, and state update cycle
+  - '32-bit vs. 64-bit architectures: data width and address space'
+  - Single-core, multi-core, multiprocessor systems, and NUMA topology
+  - Systems on a chip, accelerators, and the role of GPUs
+  - Boundary between hardware mechanisms and software policies
+- level1: Instruction Sets and Assembly
+  level2:
+  - Machine instruction format, opcodes, and operands
+  - 'Addressing modes: immediate, register, direct, and indirect'
+  - Load, store instructions, and load-store architecture
+  - Arithmetic, logic, comparison, and type conversion instructions
+  - Branching, loops, and mapping control flow to machine instructions
+  - Function calls, stack frames, and calling conventions
+  - Passing arguments, return values, and register preservation under an ABI
+  - Privileged instructions, system calls, and privilege level transitions
+  - 'Interrupts, exceptions, and synchronous traps: sources and handling'
+  - Reading simple assembly from source code and disassembled instructions
+- level1: Processor Organization
+  level2:
+  - Datapath and control unit inside a processor
+  - Pipelining and the difference between latency and throughput
+  - Structural, data, and control hazards and how they are resolved
+  - Data forwarding, pipeline stalls, and branch prediction
+  - Superscalar execution and out-of-order execution
+  - Register renaming, speculative execution, and in-order retirement
+  - Clock frequency, instruction count, CPI, and estimating execution time
+  - Simultaneous multithreading and hardware resource-sharing limits
+  - Power, thermals, frequency scaling, and turbo limits
+- level1: Memory Hierarchy
+  level2:
+  - Registers, caches, RAM, and storage in the memory hierarchy
+  - Temporal locality, spatial locality, and working sets
+  - Cache lines, cache mapping, and tag lookup
+  - Cache hits, cache misses, and causes of cache misses
+  - Replacement policies, write-through, write-back, and write-allocate
+  - Multi-level caches and average memory access time
+  - Hardware prefetching and effects of sequential vs. random access patterns
+  - Cache coherence across cores and coherence protocols
+  - False sharing, data alignment, and cache line contention
+  - Memory ordering, memory barriers, and synchronization primitives
+  - 'NUMA: allocation placement, remote memory access, and CPU affinity'
+- level1: Compilation and Execution
+  level2:
+  - Compilation, assembly, linking, loading, and intermediate artifacts
+  - Object files, executables, and conceptual ELF and PE formats
+  - Symbols, symbol resolution, relocation, and linker errors
+  - Static linking, dynamic linking, and shared libraries
+  - Program loaders, dynamic linkers, and dependency resolution timing
+  - Text, data, BSS, heap, and stack segments in a process image
+  - ABI, data layout, and compatibility across compiled components
+  - Interpretation, AOT, JIT, and virtual vs. physical machines
+  - Manual memory management vs. automatic garbage collection
+  - 'From source bugs to runtime crashes: debug symbols and stack traces'
+- level1: Operating System Foundations
+  level2:
+  - 'Role of the operating system: abstracting, partitioning, and protecting resources'
+  - OS kernel, user space, and kernel space
+  - System calls, standard libraries, and context boundary crossing costs
+  - Hardware interrupts, processor exceptions, and deferred kernel work
+  - Mechanisms vs. policies and OS design trade-offs
+  - Monolithic kernels, microkernels, and kernel modules
+  - Naming resources with handles, file descriptors, and identifiers
+  - Resource ownership, lifecycles, and resource leaks
+  - Concurrency and interruptibility inside kernel execution
+  - POSIX interfaces, cross-OS differences, and portability
+- level1: Processes
+  level2:
+  - What is a process and what metadata must the OS track?
+  - Private address spaces, isolated resources, and shared resources
+  - Process lifecycle and running, ready, and blocked states
+  - 'Process creation: fork, exec, and creation models across OSes'
+  - Parent processes, child processes, exit codes, and status reaping
+  - Zombies, orphan processes, and process supervisor responsibilities
+  - Process context switching and its cost components
+  - Environment variables, arguments, working directory, and standard I/O streams
+  - User IDs, group IDs, and process credentials
+  - Signals, graceful termination, forced termination, and resource cleanup
+- level1: Threads and Scheduling
+  level2:
+  - 'What is a thread: private stack and shared address space'
+  - User-level threads, kernel threads, and mapping models
+  - Concurrency, parallelism, and I/O-bound vs. CPU-bound workloads
+  - Priority scheduling, preemption, and thread switching
+  - FCFS, SJF, round-robin, and each policy's assumptions
+  - Fairness, responsiveness, throughput, and waiting time
+  - Multi-level feedback queues and dynamic priority adjustment
+  - Multi-core scheduling, CPU affinity, and load balancing
+  - Real-time priorities, deadlines, and scheduling guarantees
+  - Thread count, oversubscription, and contention overhead
+- level1: Synchronization
+  level2:
+  - Critical sections, race conditions, and shared data invariants
+  - Atomic operations, visibility, and memory observation order
+  - Mutexes, spinlocks, and choosing busy-waiting vs. sleeping
+  - Semaphores, condition variables, and coordinating wait states
+  - Monitors and checking wait predicates in a loop
+  - CAS, atomic updates, and limits of lock-free programming
+  - 'Deadlock: four necessary conditions and resource allocation graphs'
+  - Deadlock prevention, avoidance, detection, and recovery
+  - Starvation, livelock, priority inversion, and priority inheritance
+  - Reducing sharing, lock ordering, and safe lock lifecycles
+  - Hardware memory models, language memory models, and synchronization contracts
+- level1: Virtual Memory
+  level2:
+  - Virtual addresses, physical addresses, and the purpose of address spaces
+  - MMU, paging, and address translation via page tables
+  - Multi-level page tables and address space management overhead
+  - TLB, TLB misses, and context switch effects
+  - Read, write, execute permissions and page-level protection
+  - Valid page faults, access violations, and page fault handling
+  - Demand paging, prefetching, and shared pages
+  - Copy-on-write and its role in process creation
+  - File-backed memory mappings and anonymous mappings
+  - Page replacement policies, working sets, and thrashing
+  - Swap space, memory pressure, memory exhaustion, and OOM behavior
+  - Heap allocation, internal/external fragmentation, and returning memory
+  - Huge pages, memory pinning, and performance trade-offs
+- level1: Inter-Process Communication
+  level2:
+  - 'Shared memory vs. message passing: two IPC models'
+  - Pipes, named pipes, and byte-stream data transfer
+  - Unix domain sockets and local inter-process communication
+  - Message queues and message boundary framing
+  - Shared memory, shared mappings, and synchronization responsibilities
+  - 'Signals and events: notification does not equal data storage'
+  - Blocking vs. non-blocking IPC and wakeup conditions
+  - Backpressure, buffer capacity, and sender throttling
+  - Closing channels, peer failures, and cleaning up IPC resources
+- level1: Devices and I/O
+  level2:
+  - Device controllers, device drivers, and kernel interfaces
+  - Port-mapped I/O, memory-mapped I/O, and accessing device registers
+  - Polling vs. interrupts and choosing an I/O completion mechanism
+  - DMA and transferring data between devices and memory
+  - Synchronous, asynchronous, blocking, and non-blocking I/O
+  - Buffering, request coalescing, page cache, and data copy costs
+  - Buffered I/O, direct I/O, and synchronous I/O to storage
+  - Queue depth, request merging, and device I/O scheduling
+  - 'Zero-copy: avoidable copies and prerequisites for applying it'
+  - Device errors, timeouts, request cancellation, and recovery
+- level1: File Systems
+  level2:
+  - Files, directories, absolute paths, and relative paths
+  - Filenames, metadata, inodes, and path resolution
+  - Hard links, symbolic links, and broken links
+  - File descriptors, open file descriptions, and read/write offsets
+  - Creating, opening, reading, writing, renaming, deleting, and closing files
+  - Permissions, owners, groups, and access control lists
+  - Sparse files, block allocation, extents, and fragmentation
+  - Mounting, the virtual file system, and coordinating multiple file systems
+  - Page cache, dentry cache, inode cache, and observable consistency
+  - File locking, concurrent writers, and append guarantees/limits
+  - Atomic renames, file fsync, directory fsync, and safe file publication
+  - Quotas, out-of-space errors, inode exhaustion, and deleted-but-open files
+- level1: Persistent Storage
+  level2:
+  - 'HDDs vs. SSDs: latency, random access, and endurance differences'
+  - Sectors, blocks, alignment, and write-path buffering layers
+  - 'SSDs: flash cells, FTL, garbage collection, and write amplification'
+  - RAID, mirroring, parity, and storage failure modes
+  - Atomicity, write ordering, and crash durability
+  - Journaling, copy-on-write, and file system recovery mechanisms
+  - Write-ahead logging, checkpoints, and crash recovery
+  - Checksums, silent corruption detection, and periodic scrubbing
+  - Snapshots, backups, and replicas serving different purposes
+  - RPO, RTO, and verifying recovery from backups
+- level1: Database Management Systems
+  level2:
+  - Why databases are needed instead of raw file reads and writes
+  - Data pages, records, buffer pools, and read/write paths
+  - B+ tree indexes and LSM-tree organization at the storage engine level
+  - I/O cost, locality, and read/write/space amplification trade-offs
+  - Transactions, atomicity, consistency, and durability
+  - Isolation levels and concurrency anomalies
+  - Locking, MVCC, and versioned data snapshots
+  - Coordinating WAL logs, checkpoints, and transaction recovery
+  - Queries, execution plans, and CPU, memory, and I/O resources
+  - Connection limits, connection pooling, and application resource pressure
+- level1: System Boot
+  level2:
+  - 'From power-on to firmware: POST, BIOS, and UEFI'
+  - Bootloaders, loading the kernel, and initial RAM filesystems
+  - Kernel initialization, device discovery, and mounting the root filesystem
+  - PID 1 and the service manager
+  - Service dependencies, parallel startup, and readiness states
+  - Rebooting, graceful shutdown, and preserving data
+  - Boot logs, rescue mode, and isolating boot failures
+- level1: Networking Fundamentals
+  level2:
+  - Computer networks, nodes, links, interfaces, and transmission media
+  - Packet switching, circuit switching, and resource sharing
+  - Protocol layers, the TCP/IP model, and the OSI reference model
+  - Encapsulation, decapsulation, and protocol data units per layer
+  - What MAC addresses, IP addresses, ports, and domain names solve
+  - Bandwidth, throughput, latency, jitter, and packet loss
+  - Transmission, propagation, processing, and queuing delays
+  - MTU, fragmentation, and path size limits
+  - Unicast, broadcast, multicast, and network scopes
+  - Journey of a packet between two processes across network devices
+- level1: Ethernet and IP
+  level2:
+  - Ethernet frames, MAC addresses, and local link forwarding
+  - Switches, MAC learning, forwarding tables, and link-layer loops
+  - ARP for IPv4, Neighbor Discovery for IPv6, and neighbor resolution
+  - IPv4, IPv6, network prefixes, and CIDR notation
+  - Subnetting, address calculation, and checking same-network membership
+  - Routers, default gateways, and longest-prefix route lookup
+  - 'Packet forwarding vs. routing: data plane vs. control plane'
+  - ICMP, TTL, Hop Limit, and how ping and traceroute work
+  - DHCP, IPv6 autoconfiguration, and network address assignment
+  - NAT, PAT, and their impact on end-to-end connectivity
+  - VLANs, broadcast domains, and network segmentation
+  - Path MTU Discovery, fragmentation, and hard-to-observe path failures
+- level1: TCP and UDP
+  level2:
+  - Ports, sockets, and the 5-tuple identifying a flow
+  - 'UDP: datagrams, message boundary preservation, and application responsibilities'
+  - 'TCP: reliable byte streams and independence from message boundaries'
+  - TCP setup, three-way handshake, and connection states
+  - Sequence numbers, ACKs, packet loss detection, and retransmission
+  - Sliding windows, receive buffers, and flow control
+  - Congestion control, slow start, and congestion window dynamics
+  - RTT, retransmission timeout, and timers
+  - Connection teardown, half-close, TIME_WAIT, and resets
+  - Head-of-line blocking, small-packet coalescing, and latency impact
+  - Keep-alive, dead connections, and TCP keepalive vs. application heartbeats
+  - 'QUIC: connections over UDP, multiplexed streams, and core differences from TCP'
+- level1: Application Protocols
+  level2:
+  - 'DNS: namespaces, recursive queries, and authoritative resolution'
+  - DNS caching, TTL, negative caching, and propagation delay
+  - 'HTTP: requests, responses, methods, status codes, and headers'
+  - HTTP/1.1, HTTP/2, HTTP/3, and how connections and streams are organized
+  - Content-Length, chunked transfer encoding, and continuous streaming
+  - 'HTTP caching: freshness, revalidation, and invalidation'
+  - Forward proxies, reverse proxies, gateways, and load balancers
+  - Cookies, login sessions, and state over a stateless protocol
+  - WebSocket, Server-Sent Events, and bidirectional vs. unidirectional messaging
+  - RPC, message encoding, and protocol evolution compatibility
+  - Safety, idempotency, and the semantics of retrying requests
+  - 'Connecting to a domain: DNS, TCP or QUIC, TLS, and HTTP in one request'
+- level1: Network Programming
+  level2:
+  - 'Socket lifecycle: create, bind, listen, accept, connect, and close'
+  - Partial reads/writes and designing message framing
+  - EOF, half-close, reset, and detecting end-of-stream
+  - Thread-per-connection model and scalability limits
+  - select, poll, epoll, kqueue, and I/O readiness conceptually
+  - I/O completion notifications, event loops, and avoiding blocking the event loop
+  - Send/receive buffers, backpressure, and bounding queued data
+  - Per-stage timeouts, overall deadlines, and task cancellation
+  - Connection reuse, connection limits, and ephemeral port exhaustion
+  - Listening sockets, accept queues, and handling overload
+  - Graceful server shutdown and draining in-flight requests
+- level1: System Security
+  level2:
+  - Threat models, assets to protect, and trust boundaries
+  - Authentication, authorization, and access auditing
+  - Principle of least privilege and reducing attack surface
+  - Process isolation, privilege levels, and resource access checks
+  - 'Memory safety: buffer overflows, use-after-free, and out-of-bounds access'
+  - DEP, NX, ASLR, stack canaries, and limits of each mitigation
+  - Input validation, path normalization, and preventing command injection
+  - TOCTOU race conditions and operating on untrusted resources
+  - Secrets management, config permissions, and preventing log leaks
+  - Patching components, provenance verification, and supply-chain risk reduction
+  - Resource limits, denial-of-service attacks, and blast-radius isolation
+- level1: Cryptography and Secure Channels
+  level2:
+  - 'Security goals: confidentiality, integrity, authentication, and replay protection'
+  - Distinguishing encryption, encoding, hashing, and compression
+  - Symmetric encryption, nonces, IVs, and authenticated encryption
+  - Asymmetric encryption, key exchange, and digital signatures
+  - Cryptographic hash functions, MAC, HMAC, and their guarantees
+  - Storing passwords with salted, appropriately costed key derivation functions
+  - Cryptographic randomness and consequences of nonce reuse
+  - Certificates, CAs, trust chains, and hostname verification
+  - 'TLS: handshakes, peer authentication, and protecting application data'
+  - Key lifecycles, rotation, revocation, and limits of transport encryption
+- level1: Virtualization
+  level2:
+  - Hardware virtualization and sharing a physical machine
+  - Type 1 vs. Type 2 hypervisors and guest operating systems
+  - CPU virtualization, privileged instructions, and hardware assistance
+  - Memory virtualization, nested page tables, and address translation overhead
+  - I/O virtualization, emulated devices, paravirtualization, and passthrough
+  - vCPUs, allocated memory, and effects of overcommitment
+  - Virtual disks, VM snapshots, and data consistency
+  - Isolation, resource sharing, and noisy-neighbor effects
+  - Comparing bare metal, VMs, and containers by execution boundary
+- level1: Containers
+  level2:
+  - Containers as isolated processes on a shared kernel
+  - 'Namespaces: isolating processes, networking, mounts, and system views'
+  - 'cgroups: accounting and limiting CPU, memory, and I/O'
+  - Images, read-only layers, and the writable container layer
+  - Bind mounts, volumes, and data lifecycles outside containers
+  - Container networking, bridges, port forwarding, and name resolution
+  - Users, capabilities, seccomp, and dropping privileges
+  - PID 1, signal forwarding, reaping child processes, and container shutdown
+  - Memory limits, OOM kills, CPU throttling, and resource diagnostics
+  - Distinguishing running containers, ready services, and healthy applications
+- level1: Parallel Computing
+  level2:
+  - Task decomposition and data decomposition for parallel execution
+  - Serial portions, coordination overhead, and Amdahl's Law
+  - Scaling problem sizes and Gustafson's Law
+  - Instruction-level parallelism, SIMD, multi-core, and GPU computing
+  - Shared memory vs. message passing in parallel computing
+  - Load balancing, work granularity, and scheduling overhead
+  - Data transfer, synchronization, and result reduction overhead
+  - Memory-bandwidth-bound vs. compute-bound limits
+  - Determinism, floating-point rounding, and parallel execution order
+- level1: Distributed Systems Foundations
+  level2:
+  - What is a distributed system and how it differs from a multithreaded process
+  - Independent nodes, network latency, and lack of an instantaneous global view
+  - Partial failures, lost messages, and uncertain outcome states
+  - Synchronous vs. asynchronous communication and timing assumptions
+  - Service discovery, node identity, and membership changes
+  - Data partitioning, request routing, and key distribution
+  - Data replication, leader replicas, and follower replicas
+  - Synchronous vs. asynchronous replication and latency vs. data-loss trade-offs
+  - Quorums, intersecting response sets, and safety assumptions
+  - Leader election and the role of consensus
+  - 'Raft or Paxos conceptually: agreeing on an ordered log'
+  - 'Scope limits: when a single machine or single database is enough'
+- level1: Time and Consistency
+  level2:
+  - Wall-clock time vs. monotonic clocks and measuring durations
+  - Clock skew, drift, NTP synchronization, and physical timestamp limits
+  - Happened-before relation, Lamport clocks, and vector clocks
+  - Total order, causal order, and concurrent events
+  - Linearizability and sequential consistency
+  - Causal consistency, eventual consistency, and session guarantees
+  - 'CAP theorem: network partitions and availability vs. linearizability'
+  - Distinguishing replica consistency from transaction isolation
+  - Distributed transactions, two-phase commit, and blocking scenarios
+  - Leases, lock expiration, and fencing tokens across ownership changes
+  - Data freshness, coordination cost, and choosing appropriate guarantees
+- level1: Fault Tolerance
+  level2:
+  - Distinguishing software bugs, component failures, and service-level failures
+  - Failure detection with timeouts and false-positive suspicions
+  - Bounded retries, backoff, and jitter
+  - Idempotent operations, deduplication keys, and handling uncertain outcomes
+  - At-most-once, at-least-once, and the scope of exactly-once guarantees
+  - Durable queues, message acknowledgments, and consumer recovery
+  - Failover, node recovery, and handling split-brain
+  - Circuit breakers, bulkheads, and isolating cascading failures
+  - Liveness checks, readiness checks, and cascading restart risks
+  - Graceful degradation, load shedding, and prioritizing work under overload
+  - Fault injection, recovery drills, and validating operational assumptions
+- level1: Performance
+  level2:
+  - Wall time, CPU time, and classifying wait time
+  - Throughput, mean latency, percentiles, and tail latency
+  - Resource bottlenecks and saturation vs. high utilization
+  - Little's Law and the relationship between arrival rate, latency, and concurrency
+  - Queuing, utilization, and nonlinear latency spikes near saturation
+  - Fixed costs, per-item costs, and batching benefits
+  - 'Benchmarking: choosing workload, dataset, warmup, and cache state'
+  - Repeatability, noise, variance, and evidence-based comparisons
+  - Microbenchmarks, end-to-end benchmarks, and workload representativeness
+  - 'CPU, memory, and I/O profiling: separating on-CPU time from blocked time'
+  - Vertical scaling, horizontal scaling, and shared-resource bottlenecks
+  - Capacity planning, headroom provisioning, and overload threshold testing
+- level1: System Observability
+  level2:
+  - Logs, metrics, traces, and matching each signal to the right questions
+  - Counters, gauges, histograms, and reading rates of change
+  - Correlating events with request IDs and trace contexts
+  - Reading process, thread, CPU, and run-queue state
+  - Distinguishing virtual memory, RSS, page cache, and available memory
+  - Reading device statistics, I/O latency, and filesystem capacity
+  - Inspecting network interfaces, routing tables, sockets, and packets
+  - Tracing system calls, stacks, and sampling profilers
+  - 'Hypothesis-driven debugging: gathering evidence, isolating layers, and verifying'
+  - Observability overhead, sampling, label cardinality, and sensitive data
+  - SLIs, SLOs, error budgets, and user-impact-driven alerting
+- level1: Integrated Practice
+  level2:
+  - Tracing a program from compilation and linking to its virtual address space
+  - Observing process trees, threads, context switches, and exit signals
+  - Comparing sequential vs. random memory access and cache effects
+  - Reproducing data races, deadlocks, and synchronization behavior
+  - Observing page faults, copy-on-write, and memory pressure
+  - Verifying crash-safe file writes when a process terminates mid-write
+  - Tracing a web request across DNS, TCP connection, TLS, and HTTP
+  - Building socket communication with partial reads/writes and backpressure
+  - Measuring CPU, memory, and I/O limits inside an isolated container
+  - Generating load, locating bottlenecks, and explaining p50, p95, p99 shifts
+  - Simulating disconnects, retries, duplicate messages, and recovery
+  - Designing a full system diagram with assumptions, trust boundaries, and recovery plans

@@ -1,0 +1,485 @@
+menu:
+- level1: Overview
+  level2:
+  - What Spring Security Test Is and Which Problems It Solves
+  - Distinguishing Authentication, Authorization, and Protection Mechanism Tests
+  - Authentication, Principal, Authorities, and SecurityContext in a Test Case
+  - Comparing HTTP-Layer, Method-Layer, and Standalone Security Component Tests
+  - Mocking a User vs. Running a Real Login Flow
+  - Mocking a Token vs. Verifying Real Signatures or Introspection
+  - Context Model Differences Between Servlet and Reactive Testing
+  - Allow, Deny, and Side-Effect Contracts to Observe
+  - Why a Successful HTTP Status Alone Does Not Prove Correct Security Configuration
+  - Learning Path from Mocked Users to End-to-End Integration Tests
+- level1: Testing Strategy
+  level2:
+  - Defining the Security Policy to Prove Before Choosing Tools
+  - Distinguishing Unit, Slice, Integration, and End-to-End Tests
+  - Building a Matrix of Resources, Actions, Identities, and Permissions
+  - Unauthenticated, Authorized, Unauthorized, and Invalid-Credential Cases
+  - Mocking Dependencies Without Bypassing the Layer Under Test
+  - Separating Authorization Policy Tests from Authentication Mechanism Tests
+  - Combining Status, Body, Header, and Security State Assertions
+  - Verifying That No Side Effects Occur When Access Is Denied
+  - Edge Cases by Owner, Tenant, and Resource State
+  - Evidence Needed to Avoid Passing Tests Caused by Disabled Security
+  - Limits of Application Testing Compared to Comprehensive Security Assessment
+- level1: Dependencies and Versions
+  level2:
+  - Roles of spring-security-test, spring-test, and the Test Runner
+  - Declaring Test Dependencies with Maven or Gradle
+  - Keeping the Spring Security Test Version Aligned with Runtime
+  - Choosing Documentation by Spring Boot, Spring Framework, and Spring Security Versions
+  - JUnit Jupiter, SpringExtension, and the TestContext Framework
+  - Distinguishing Servlet and Reactive Static Imports
+  - '@MockBean, @SpyBean, and Replacement APIs Across Spring Generations'
+  - '@MockitoBean and @MockitoSpyBean in Supported Versions'
+  - Additional Dependencies for Reactor Test and WebFlux Testing
+  - Identifying Deprecated Configurations or Annotations Before Copying Examples
+  - Avoiding Mixing SecurityFilterChain with Incompatible Legacy Configurations
+- level1: Context and Lifecycle
+  level2:
+  - SecurityContextHolder and Context Scope on the Test Thread
+  - TestSecurityContextHolder and Its Role in Mock Web Testing
+  - How WithSecurityContextTestExecutionListener Sets Up and Clears Context
+  - TEST_METHOD Timing vs. TEST_EXECUTION Timing
+  - Relationship Between Identity Initialization and @BeforeEach
+  - Scoping @SecurityTestExecutionListeners Appropriately
+  - Empty Context vs. AnonymousAuthenticationToken
+  - Authentication.isAuthenticated vs. Permission to Perform an Action
+  - Clearing Context After Tests to Prevent Identity Leakage
+  - Why Test Thread Context Does Not Automatically Propagate Over HTTP to a Live Server
+  - Distinguishing Mocked Context from State Persisted Across Multiple Requests
+  - Keeping the SecurityContext Lifecycle Independent of Test Business Data
+- level1: User Annotations
+  level2:
+  - '@WithMockUser at the Method Level and Class Level'
+  - Default Mock Username, Password, and Principal Type
+  - roles and the Convention-Added ROLE_ Prefix
+  - authorities and Explicit Permission Names
+  - Distinguishing ROLE_* from SCOPE_* in Authorization Conditions
+  - '@WithAnonymousUser to Override Class-Level Defaults'
+  - '@WithUserDetails and a Real UserDetailsService in the Test Context'
+  - Selecting a UserDetailsService Bean by Name When Multiple Beans Exist
+  - User Existence Preconditions Before Annotation Processing
+  - Custom Principals and Limitations of @WithMockUser
+  - Using setupBefore When User Data Is Created During Test Setup
+  - Composed Annotations for Reusing a Test Identity
+  - Limitations of User Annotations for Real Logins, Passwords, and Tokens
+- level1: Custom SecurityContext
+  level2:
+  - '@WithSecurityContext and the WithSecurityContextFactory Contract'
+  - Creating Principals with Domain Fields Like userId or tenantId
+  - Constructing the Exact Authentication Type Expected by the Application
+  - Assigning Explicit Authorities Aligned with Test Policies
+  - Creating a Fresh SecurityContext per Case Instead of Mutating a Shared Instance
+  - Injecting Required Spring Beans into the Factory
+  - Parameterizing Annotations for Multiple Roles or Tenants
+  - Choosing Context Setup Timing to Match Test Data Preparation
+  - Keeping Factories Simple and Avoiding Unintended External Calls
+  - Testing the Factory Itself to Avoid Invalid Mock Identities
+  - Distinguishing Mocked Identities from Runtime Identity Conversion Steps
+- level1: Method Security
+  level2:
+  - Enabling Method Security Using the Target Version Mechanism
+  - Invoking Proxied Spring Beans to Trigger Permission Checks
+  - Testing @PreAuthorize with Roles, Authorities, and Method Parameters
+  - Testing @PostAuthorize Against the Returned Object
+  - '@PreFilter, @PostFilter, and Retained or Removed Elements'
+  - '@Secured and @RolesAllowed When Configured and Supported'
+  - SpEL Expressions, Parameter Names, and the -parameters Compiler Option
+  - Owner-Based Permissions, Helper Beans, or PermissionEvaluator
+  - Exceptions Thrown When Authentication Is Missing or Insufficient
+  - Self-Invocation Within the Same Object and Proxy Limitations
+  - Never Mocking the Exact Method Whose Authorization Is Being Tested
+  - Verifying Business Logic Never Executes When Pre-Checks Deny Access
+  - Checking Side Effects That May Occur Before @PostAuthorize Denies Access
+- level1: Component Testing
+  level2:
+  - AuthenticationProvider with Valid and Invalid Credentials
+  - AuthenticationManager and Provider Selection Mechanics
+  - UserDetailsService with Existing, Missing, or Disabled Accounts
+  - PasswordEncoder and Password Verification Without Hardcoded Hash Comparisons
+  - AuthorizationManager with Allowed and Denied Requests
+  - Converters Mapping Input Data to Authentication or Authorities
+  - AuthenticationEntryPoint and Unauthenticated Responses
+  - AccessDeniedHandler and Insufficient-Permission Responses
+  - AuthenticationSuccessHandler and AuthenticationFailureHandler
+  - Logout Handlers and State That Must Be Cleared
+  - JwtAuthenticationConverter or Custom Authority Converters
+  - Pairing Unit Tests with at Least One Real Integration Configuration Case
+- level1: MockMvc Setup
+  level2:
+  - MockMvc and the Limitations of Running Without a Real HTTP Server
+  - Differences in Configuration Scope Between webAppContextSetup and standaloneSetup
+  - Loading SecurityFilterChain and FilterChainProxy into the Test Context
+  - SecurityMockMvcConfigurers.springSecurity to Wire Test Infrastructure
+  - Role of TestSecurityContextHolder Processing During Requests
+  - '@WebMvcTest and Security Beans Required in the Slice'
+  - '@SpringBootTest Combined with @AutoConfigureMockMvc'
+  - Using @Import for Test Configuration Without Replacing Policies Under Test
+  - defaultRequest and the Risk of Pre-Populating an Identity for All Requests
+  - addFilters=false and Why It Causes False-Positive Authorization Tests
+  - Detecting Duplicate Filter Registration or Missing Filters
+  - Verifying a Request Actually Traverses the Expected Security Chain
+- level1: Request-Level Identity
+  level2:
+  - SecurityMockMvcRequestPostProcessors and Their Scope of Effect
+  - user with Username, Mock Password, and Roles
+  - user with Custom UserDetails
+  - anonymous to Represent Unauthenticated Requests via the Anonymous Mechanism
+  - authentication with a Specific Authentication Instance
+  - securityContext with a Fully Prepared SecurityContext
+  - Intentionally Combining User Annotations and Request Post-Processors
+  - Default Identity vs. Per-Request Identity
+  - Preserving the Exact Principal Type for @AuthenticationPrincipal
+  - Current Request Identity vs. Persisted Login Session Identity
+  - Creating Custom Post-Processors for Application Test Conventions
+  - Never Inferring Authentication Works Just Because a Controller Receives a Principal
+- level1: Result Assertions
+  level2:
+  - SecurityMockMvcResultMatchers and Post-Request Security State
+  - authenticated to Assert the Presence of an Authenticated User
+  - withUsername, withRoles, and Asserting Authorities with the Right API
+  - withAuthentication to Assert a Specific Token Type or Principal
+  - unauthenticated After Failed Login or Logout
+  - HTTP 401, 403, and Login Redirects per Application Configuration
+  - Asserting Location, WWW-Authenticate, and Error Payloads
+  - Distinguishing an Authenticated User Who Is Denied Access
+  - Ensuring Error Responses Do Not Leak Protected Resource Data
+  - Verifying Session State, Cookies, or Repositories When Needed
+  - Avoiding Status-Only Assertions That Miss Which Business Branch Executed
+- level1: HTTP Authentication
+  level2:
+  - httpBasic to Generate Authorization Headers for MockMvc Requests
+  - Valid, Invalid, and Missing Credentials
+  - formLogin and the Application Login Processing Path
+  - Username Field, Password Field, and Custom Form Configuration
+  - Status Codes, Redirects, and Resulting Authentication After Login
+  - Locked, Expired, or Disabled Accounts
+  - Successful Login vs. Failed Login with an Existing Session
+  - Request Cache and Returning to the Original Resource per Configuration
+  - Remember-Me and Scenarios Requiring Real Cookie Testing
+  - Testing with Real Headers or Forms Instead of Pre-Populating Context
+  - Keeping the Filter Chain Intact When Mocking User Stores or External Services
+  - Avoiding Production Credentials in the Test Suite
+- level1: HTTP Authorization
+  level2:
+  - Matrix of Endpoints, HTTP Methods, and Identities
+  - Public Resources, Authenticated-Only Resources, and Permission-Protected Resources
+  - hasRole, hasAuthority, and Prefix Conventions
+  - Owner-Based or Tenant-Based Authorization Across HTTP and Business Layers
+  - Different Policies for the Same Path Under Different HTTP Methods
+  - RequestMatcher, Context Path, and Servlet Path in Test Cases
+  - Rule Ordering and Default Policy for Unmatched Requests
+  - Multiple SecurityFilterChains and Chain Selection via securityMatcher
+  - Detecting Endpoints That Fall Outside Every Security Chain
+  - Swapping Resource Identifiers to Test Horizontal Access Control
+  - Normal, Error, and Async Dispatches When Custom Policies Apply
+  - Distinguishing Authorization Failures from Routing, Binding, or Validation Errors
+  - Verifying No Unauthorized Reads or Writes Occur Even When Status Matches
+- level1: CSRF
+  level2:
+  - Identifying Requests Protected Under the Actual Configuration
+  - Missing Token, Valid Token, and Invalid Token Cases
+  - csrf as a RequestPostProcessor for MockMvc
+  - Passing CSRF Tokens via Request Parameters or Headers
+  - useInvalidToken to Test Rejection Paths in MockMvc
+  - Combining CSRF Checks with Authorized and Unauthorized Users
+  - Distinguishing CSRF Errors from Authentication or Authorization Errors
+  - CSRF-Exempt Endpoints and the Scope of Exceptions
+  - Token Repositories, Cookies, and Sessions to Verify Under Real Mechanisms
+  - Fetching a Token via a Real Request to Test Issuance and Resubmission Lifecycle
+  - Deferred CSRF or Token Encoding Across Versions and Configurations
+  - Never Disabling CSRF Just to Make a Test Pass
+- level1: CORS and Security Headers
+  level2:
+  - Origin Requests and Allowed-Origins Policy
+  - Preflight Requests with OPTIONS, Access-Control-Request-Method, and Requested Headers
+  - Disallowed Origins, Methods, or Headers
+  - Access-Control-Allow-Origin and Response Headers to Verify
+  - Credentials Flag and Configuration Rules When Using Cookies
+  - Testing CORS Alongside Actual Filter Ordering
+  - Limits of MockMvc or WebTestClient Compared to Browser Policy Enforcement
+  - Verifying Security Headers Against Configured Policies
+  - HSTS in Secure Request Contexts
+  - CSP, Frame Options, and Application-Specific Customizations
+  - Comparing Headers Across Success, Error, and Redirect Responses
+  - Distinguishing Browser Response-Read Permissions from Server-Side API Access
+- level1: Sessions and Logout
+  level2:
+  - SecurityContextRepository and Context Persistence Across Requests
+  - Using MockHttpSession to Test Servlet Session Continuity
+  - Logging In and Accessing Resources Within the Same Session
+  - Isolating Two Sessions or Two Users Within a Single Test Case
+  - Session Fixation and Session ID Rotation per Selected Strategy
+  - Session Creation Policies in Stateful vs. Stateless Applications
+  - logout with Configured URL, HTTP Method, and CSRF Token
+  - Verifying Authentication Removal, Session Invalidation, and Cookie Handling
+  - Calling Resources After Logout to Confirm Access Denial
+  - Remember-Me Behavior After Logout or Session Expiration
+  - Concurrent Session Limits and Expired Sessions When Enabled
+  - Limits of Pre-Populated SecurityContext When Proving State Persistence
+- level1: JWT with MockMvc
+  level2:
+  - jwt to Create Authentication for Resource Server Authorization Tests
+  - Customizing Subject, Headers, and Claims in Mocked Jwt Instances
+  - scope, scp, and Default Mapping to Authorities
+  - Assigning Explicit Authorities per Test Case
+  - Mocking JwtAuthenticationToken with the Expected Principal Type
+  - Controllers Reading Jwt via @AuthenticationPrincipal
+  - Testing Business Claims Such as tenantId or userId
+  - How Direct Authority Assignment Bypasses the Application's Authority Converter
+  - Invoking the Real Authority Converter to Test Custom Mapping Rules
+  - Mocking JwtDecoder to Exercise Bearer Extraction While Controlling Decoded Output
+  - Testing Token Rejection When the Decoder Throws an Error
+  - Distinguishing the jwt Helper, Mocked Decoder, and Cryptographically Verified Tokens
+  - Never Using a Mocked Jwt to Conclude Signature or Expiration Checks Work
+- level1: Real JWTs and Token Validation
+  level2:
+  - Sending Real Authorization Bearer Headers Through the Filter Chain
+  - Using Independent Test Keys to Sign and Verify Tokens
+  - Invalid Signatures, Mismatched Keys, and Rejected Algorithms
+  - Valid vs. Mismatched Issuers
+  - Audience Validation as Configured by the Application
+  - exp, nbf, and Allowed Clock Skew
+  - Substituting Time Sources or Timestamps for Deterministic Tests
+  - Missing Claims, Wrong Claim Types, and Malformed Tokens
+  - JWK Set, kid Selection, and Key Rotation in Test Infrastructure
+  - Separating Remote Key-Fetch Failures from Token-Value Failures
+  - Keeping Real Authority Converters and Validators in Integration Tests
+  - Key-Caching Limits and Network Dependencies in Key Rotation Scenarios
+  - Verifying Both the Rejection Response and That Business Logic Is Not Invoked
+- level1: Opaque Tokens
+  level2:
+  - opaqueToken to Create BearerTokenAuthentication for MockMvc
+  - Customizing Principal, Attributes, and Authorities
+  - Verifying Permissions and Token Attribute Access in Controllers
+  - Helper Limitations That Skip the Introspection Endpoint
+  - Mocking OpaqueTokenIntrospector to Control Responses and Errors
+  - Sending Real Bearer Tokens to Test the Introspector Path
+  - Handling active=false, Missing Scopes, or Missing Required Data
+  - Timeouts, HTTP Errors, and Invalid Introspection Responses
+  - Mapping Introspected Attributes to Authorities per Application Config
+  - Never Inferring Real Introspection Works from a Mocked Principal
+- level1: OAuth2 and OIDC Login
+  level2:
+  - oauth2Login in MockMvc and the OAuth2User Principal
+  - oidcLogin in MockMvc and the OidcUser Principal
+  - Customizing Attributes, Authorities, and Name Attributes
+  - OidcIdToken, OidcUserInfo, and Claim Sources
+  - Customizing ClientRegistration for the Login Context
+  - OAuth2AuthenticationToken and Registration Name
+  - Custom Principals in the Application
+  - Testing @AuthenticationPrincipal with the Exact User Type
+  - Role of a Prepared OAuth2AuthorizedClient in Tests
+  - Helper Limitations Skipping Redirects, Code Exchange, and Real ID Token Validation
+  - Separating Post-Login Authorization Tests from Login Protocol Tests
+  - Never Using @WithMockUser Instead of OidcUser When Code Requires OIDC Claims
+- level1: OAuth2 Client
+  level2:
+  - oauth2Client in MockMvc and OAuth2AuthorizedClient
+  - registrationId, principalName, and Client Registration
+  - Access Token, Scopes, and Expiration Timestamps in Mock Data
+  - '@RegisteredOAuth2AuthorizedClient in Controllers'
+  - Repositories or Services Persisting Authorized Clients
+  - Mocking OAuth2AuthorizedClientManager to Isolate Token Acquisition
+  - Testing Outbound Service Clients That Use an Authorized Client
+  - Asserting the Authorization Header on Outbound Requests
+  - Token Refresh, Expiration, and Acquisition Failures per Mechanism
+  - Never Treating a Mocked Client as Proof the Token Endpoint Was Called Correctly
+  - Isolating Authorized Client Data Across Users or Sessions
+- level1: Real OAuth2 Flows
+  level2:
+  - Defining Test Boundaries Across Client, Authorization Server, and Resource Server
+  - Using Protocol Endpoints in Test-Controlled Infrastructure
+  - Verifying Redirect Requests with client_id, redirect_uri, scope, and state
+  - Binding state to the Session and Rejecting Mismatched Callbacks
+  - Exchanging the Authorization Code and Verifying Token Endpoint Requests
+  - PKCE When Required by the Application Flow
+  - OIDC Nonce, Issuer, and ID Token Validation Under Real Configuration
+  - Consent Errors, Invalid Codes, Replayed Callbacks, and Token Endpoint Failures
+  - Never Altering Production Configuration Just for Test Convenience
+  - Distinguishing Application OAuth2 Tests from Full Protocol Conformance Certification
+  - Scope Limits and Isolated Data When Testing an Authorization Server
+- level1: WebTestClient Setup
+  level2:
+  - WebTestClient Against a Mock Server vs. Live HTTP Connections
+  - bindToApplicationContext and WebFlux Test Configuration
+  - SecurityWebFilterChain and Reactive Security Infrastructure
+  - SecurityMockServerConfigurers.springSecurity to Attach Test Support
+  - '@WebFluxTest and Security Beans Required in the Slice'
+  - '@SpringBootTest with WebTestClient Based on Target Scope'
+  - mutateWith and Per-Case Identity Configuration
+  - Never Using Servlet Post-Processors for WebFlux Requests
+  - Per-Test Customized Clients vs. Shared Client Instances
+  - Verifying the Security WebFilter Is Actually in the Processing Chain
+  - Limitations of Mock Mutators Against Servers Running Out-of-Process
+  - Sending Real Headers or Cookies When Networked HTTP Testing Is Needed
+- level1: Reactive Identity
+  level2:
+  - mockUser with Username, Roles, or UserDetails
+  - mockAuthentication with a Custom Authentication Type
+  - '@WithMockUser in Tests with Appropriate Reactive Infrastructure'
+  - ReactiveSecurityContextHolder and Reactor Context
+  - Distinguishing Reactive Context from Test-Thread SecurityContextHolder
+  - Anonymous, Unauthenticated, and Unauthorized Cases per Application Policy
+  - Path, Method, and Owner-Based Authorization
+  - Asserting 401, 403, or Redirect Responses per Configuration
+  - Keeping Identities Isolated Across Requests Created from the Client
+  - Inspecting the Principal and Authorities Observed by Reactive Handlers
+  - Limitations of Mocked Identities for Real Authentication Mechanisms
+- level1: Reactive OAuth2
+  level2:
+  - mockJwt for Authorization Testing with Mocked JWTs
+  - Customizing Claims and Authorities in mockJwt
+  - Mocked ReactiveJwtDecoder vs. Real Decoder
+  - mockOpaqueToken and Principal Attributes
+  - ReactiveOpaqueTokenIntrospector with Controlled Results or Errors
+  - mockOAuth2Login and OAuth2User
+  - mockOidcLogin and OidcUser with ID Token or User Info
+  - mockOAuth2Client with Authorized Client by registrationId
+  - Verifying the User or Authorized Client Received by the Handler
+  - SecurityMockServerConfigurers.csrf for Protected WebFlux Requests
+  - Testing Missing or Invalid Tokens via Real Requests per Configuration
+  - Separating Reactive Helpers from Similarly Named MockMvc APIs
+  - Adding Real Authentication Cases to Cover Steps Mocked by Mutators
+- level1: Reactive Method Security
+  level2:
+  - Enabling Reactive Method Security for the Target Configuration
+  - Invoking Proxied Beans Returning Mono or Flux
+  - ReactorContextTestExecutionListener and Security Context for Methods
+  - Testing with @WithMockUser and Required Authorities
+  - StepVerifier for Allowed Results and Denial Errors
+  - Return-Value or Parameter-Based Permissions When Supported
+  - Asserting After Subscribe Instead of Merely Constructing a Publisher
+  - Preserving Reactor Context Across Scheduler Switches
+  - Explicitly Placing Identity Context in the Test Pipeline
+  - Distinguishing Reactive Method Security from WebFlux Filters
+  - Never Assuming All Servlet Annotations Apply Identically in Reactive
+- level1: Custom Filters and Mechanisms
+  level2:
+  - Unit Testing a Filter with Controlled Request, Response, and Filter Chain
+  - Integration Tests to Confirm Filter Position in SecurityFilterChain
+  - Filters Extracting Tokens from Headers, Cookies, or Custom Sources
+  - Converters, AuthenticationManagers, and Providers Used by Filters
+  - Verifying the Chain Continues Exactly Once or Halts Under Expected Conditions
+  - Clearing SecurityContext When Authentication Fails
+  - ExceptionTranslationFilter and Error-to-Response Translation Scope
+  - Filters Running per Dispatcher or Multiple Times on a Single Request
+  - WebFilter and Custom Authentication Mechanisms in Reactive
+  - Avoiding Double Filter Registration Across Auto-Configuration and Manual Setup
+  - Testing Security Chain Ordering with @Order and Matchers
+  - Separating Filter Failures from Protected Controller or Service Errors
+- level1: Async and Context Propagation
+  level2:
+  - Why ThreadLocal Does Not Automatically Propagate Identity to Other Threads
+  - Executor, CompletableFuture, and Scopes Requiring Dedicated Tests
+  - DelegatingSecurityContextRunnable or Callable per Active Mechanism
+  - DelegatingSecurityContextExecutor and Protected Executors
+  - Preventing User Leakage Across Tasks Reusing the Same Worker Thread
+  - Verifying Context Restoration After Task Success or Failure
+  - MockMvc Async Dispatch and Subsequent Processing Passes
+  - How Reactor Context Differs from ThreadLocal Inheritance
+  - Awaiting Conditional Results and Setting Test Timeouts
+  - Reactor Virtual Time for Timers vs. Clock for Token Expiration Checks
+  - Avoiding Passing Tests Simply Because the Async Branch Never Executed
+- level1: Test Data and Isolation
+  level2:
+  - Test Users, Roles, Tenants, and Resources with Clear Identifiers
+  - Creating Data Before @WithUserDetails Is Processed
+  - Dedicated Keys, Tokens, Sessions, and Cookies for Independent Cases
+  - Test Factories for UserDetails, Jwt, OidcUser, and Domain Data
+  - Keeping Mock Data Aligned with Contracts Used at Runtime
+  - Cleaning Up Persisted Sessions, Authorized Clients, and Remember-Me Data
+  - Never Sharing Mutable Authentication or Principal Objects Between Tests
+  - Testing Access to Another User's or Tenant's Resources
+  - Test-Thread Transactions vs. Real HTTP Request Transactions
+  - Real Repositories in Test Environments When Query Behavior Affects Permissions
+  - Choosing Data Reset vs. Fresh Context Based on Isolation Boundaries
+  - Avoiding Execution-Order Dependencies and Leftover State from Prior Cases
+- level1: End-to-End Integration
+  level2:
+  - '@SpringBootTest with a Server Running on a Random Port'
+  - Sending Real Credentials over HTTP Instead of Only Setting Test SecurityContext
+  - Logging In, Obtaining a Session or Token, and Accessing Resources
+  - Combining HTTP-Layer Checks with Repository Side Effects
+  - Resource Server Applications Verifying Tokens with Real Components
+  - OAuth2 Clients Using Local Test Endpoints with Controlled Contracts
+  - Proxies, HTTPS, Cookies, and Redirects in Production-Like Environments
+  - Correlating Client Responses with Server-Side Events or State
+  - Maintaining a Representative Suite Verifying Wiring Between Unit-Tested Layers
+  - Distinguishing Application Bugs from Out-of-Scope Infrastructure Failures
+- level1: Specialized Mechanisms
+  level2:
+  - LDAP Authentication with Isolated Test Data and Test Server
+  - X.509 with Request Certificate Attributes and Limitations of That Mock
+  - SAML2 with Custom Authentication for Post-Login Authorization Tests
+  - Testing SAML2 Flows, Signatures, and Assertion Conditions with Real Components When Needed
+  - Remember-Me Issuance, Resubmission, and Token Invalidation
+  - API Keys or Custom Mechanisms Through the Application's Real Filter
+  - Multi-Factor Authentication When Provided by the Target Version and Config
+  - Choosing the Exact Principal Type Created by the Real Authentication Mechanism
+  - Checking Built-In Helpers Before Simulating a Specialized Mechanism
+  - Documenting Mocked Parts vs. Protocol Parts Requiring Separate Verification
+- level1: Test Suites and CI
+  level2:
+  - Organizing Tests by Security Policy and System Boundaries
+  - Parameterized Tests for Role, Endpoint, and HTTP Method Matrices
+  - Test Names Describing Identity, Action, and Expected Decision
+  - Prioritizing Negative Cases Alongside Happy-Path Access Cases
+  - Catching permitAll or Missing Filters That Produce False Passes
+  - Separating Fast Tests from Infrastructure-Dependent Integration Tests
+  - Context Caching and the Impact of Varying Mock Configurations
+  - Using @DirtiesContext Only When Actual Context Mutation Isolation Is Required
+  - Reproducible Random Data and Controlled Time
+  - Parallel Execution Without Shared Sessions, Ports, or Mutable Data
+  - Collecting Diagnostic Logs While Masking Tokens, Cookies, and Credentials
+  - Why Code Coverage Does Not Automatically Prove Policy Coverage
+  - Detecting Tests with No Assertions or Tests Checking Only Self-Mocked Data
+  - Keeping CI Environments Independent of Production Accounts and Services
+- level1: Migration and Upgrades
+  level2:
+  - Listing Security Policies and Behaviors to Preserve During Version Upgrades
+  - Aligning Spring Boot, Spring Framework, and Spring Security Test Versions
+  - Migrating javax Namespaces to jakarta for Target Application Generations
+  - Converting Legacy Security Configurations to SecurityFilterChain Beans When Appropriate
+  - Reviewing Matchers and Path Handling After Upgrades
+  - Checking Default Changes in SecurityContext Persistence, CSRF, or Sessions
+  - Migrating @MockBean and @SpyBean to Newer APIs When Required by Target Branches
+  - Verifying Slice Test Packages and Configurations per Spring Boot Version
+  - Checking Servlet and Reactive Helpers Against Exact-Branch Javadoc
+  - Re-Running Real Authentication Cases and Authorization Matrices After Migration
+  - Never Updating Expected Results Just to Mask Unintended Policy Changes
+- level1: Troubleshooting
+  level2:
+  - '@WithMockUser Has No Effect Because Test Listener or Context Is Not Loaded'
+  - Wrong Principal Type When Using a Standard Mock User for OAuth2 Controllers
+  - UserDetails Does Not Exist When Annotation Processing Runs
+  - Confusing roles with authorities or Duplicating the ROLE_ Prefix
+  - 403 Caused by CSRF Misinterpreted as an Authorization Failure
+  - 302 Redirect to Login Page When the Test Defaults to Expecting 401
+  - Endpoint Returns 200 Because Filters Are Disabled, Matchers Miss, or permitAll Applies
+  - Method Security Does Not Run Due to Unproxied Object Invocation
+  - Standalone MockMvc Missing Required Security Infrastructure
+  - jwt Helper Passes Tests Even When the Real Decoder or Converter Is Broken
+  - WebTestClient Mutators Do Not Apply to Real HTTP Requests
+  - Reactive Test Missing Subscription or Reactor Context
+  - SecurityContext Leaking Between Tests, Threads, or Tasks
+  - Flaky Tests Caused by Expired Tokens, Clock Skew, or Key Caching
+  - Narrowing Down Failures by Selected Filter Chain, Effective Identity, and Decision Layer
+- level1: Capstone Practice
+  level2:
+  - Building a Permission Matrix for APIs with Regular, Admin, and Anonymous Users
+  - Testing a Service with @PreAuthorize Based on Resource Ownership
+  - Creating a Domain User Annotation Using @WithSecurityContext
+  - Testing Form Login, Session Persistence, Logout, and Post-Logout Access
+  - Building a CSRF Suite Covering Valid, Missing, and Invalid Tokens
+  - Testing CORS Preflight Alongside Application Security Headers
+  - Testing JWT with Helpers and Adding Real Signed-Token Cases
+  - Testing Successful Introspection, Inactive Tokens, and Service Failures
+  - Testing an OIDC Principal with Claims Driving Business Rules
+  - Porting a Test Matrix from MockMvc to WebTestClient Using Proper APIs
+  - Verifying Identity Inside an Async Task or Reactive Pipeline
+  - Introducing an Intentional Misconfiguration to Confirm the Suite Catches It
+  - End-to-End Capstone from Security Policy to Automated Evidence with Explicit Boundaries

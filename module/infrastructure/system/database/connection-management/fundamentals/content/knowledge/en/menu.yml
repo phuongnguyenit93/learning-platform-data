@@ -1,0 +1,301 @@
+menu:
+- level1: Connection Management Overview
+  level2:
+  - What Is a Database Connection and Why It Needs Management
+  - Distinguishing Database, DBMS, Driver, and Application
+  - Connections, Sessions, Transactions, and Statements
+  - Costs of Establishing, Maintaining, and Closing a Connection
+  - 'Core Connection Problems: Latency, Limits, and Reliability'
+  - Journey of a Request from Application to Database
+  - 'Key Components: Driver, DataSource, Connection Pool, and Server'
+  - 'Scope Boundaries: Connection Management vs. Data Modeling and Query Tuning'
+  - Prerequisites and Module Learning Roadmap
+- level1: Connection Architecture
+  level2:
+  - Network Channels, Database Wire Protocols, and Drivers
+  - Direct Connections vs. Proxy Connections vs. Pooled Connections
+  - Physical Connections vs. Logical Connections Received by Apps
+  - Server-Side Sessions and Per-Connection Resource Overhead
+  - Application-Side Pools vs. Server-Side Pools and Proxies
+  - One Application Using Multiple Data Sources and Pools
+  - 'Blocking vs. Non-Blocking Connections: Scope and Trade-Offs'
+  - Responsibilities of App, Pool Library, and Database Server
+  - Tracing Connection Paths in Multi-Tier Architectures
+- level1: Connection Lifecycle
+  level2:
+  - 'Phases: Create, Authenticate, Use, and Close Physical Connections'
+  - DNS Resolution, Socket Open, and Protocol Handshake
+  - TLS Handshake, Authentication, and Session Initialization
+  - Borrowing, Using, and Returning a Connection to the Pool
+  - Logical Connection Close vs. Physical Connection Close
+  - Connection Ownership and End-of-Lifecycle Responsibility
+  - Idle Time, Borrow Duration, and Max Connection Lifetime
+  - 'Exit Paths to Handle: Success, Error, Cancel, and Timeout'
+  - Understanding Connection States via a State Transition Diagram
+- level1: Connection Configuration
+  level2:
+  - 'Connection Address Parts: Protocol, Host, Port, and Database Name'
+  - JDBC URLs, Driver Properties, and DataSource Configuration
+  - Database Name, Catalog, Schema, and Login Account
+  - Shared Pool Settings vs. Engine-Specific Driver Settings
+  - Managing Configs Across Dev, Test, and Production Environments
+  - Configuration Precedence and Resolving Effective Values
+  - Passing Credentials via Environment Variables or Secret Managers
+  - Validating Config Values, Time Units, and Numeric Bounds
+  - Testing Initial Connectivity and Debugging Misconfigurations
+  - Masking Passwords and Sensitive Data in Config Logs
+- level1: JDBC and DataSource
+  level2:
+  - Roles of the JDBC API, JDBC Drivers, and Connection
+  - 'DriverManager vs. DataSource: Obtaining Connections and Ownership'
+  - DataSource as a Connection Provisioning Contract
+  - Direct Connections vs. Pooled DataSource Connections
+  - Connection, Statement, PreparedStatement, and ResultSet Lifecycles
+  - Application Responsibilities for commit, rollback, and close
+  - Connection.isClosed() vs. True Connection Liveness Validation
+  - 'isValid() vs. Validation Queries: Purpose and Limits'
+  - 'Wrappers, Proxies, and unwrap(): Inspecting the Underlying Driver'
+  - SQLException, SQLState, and Vendor-Specific Error Codes
+- level1: JDBC Resource Management
+  level2:
+  - Defining Where Connections Are Opened and Where They Must Close
+  - Scoping Connection Usage to a Single Business Operation
+  - Using try-with-resources for JDBC Resource Cleanup
+  - Closing Order for ResultSet, Statement, and Connection
+  - Preserving Primary Exceptions When Cleanup Fails (Suppressed)
+  - Managing Resources When Reading Partial Query Results
+  - Streaming Result Sets and Connection Hold Duration
+  - Never Returning ResultSets Bound to Closed Connections
+  - Cleanup on Thread Interruption, Cancellation, or Request Abort
+  - App-Owned Resources vs. Framework-Managed Resources
+- level1: Session State Management
+  level2:
+  - Mutable Connection State Across Borrow Cycles
+  - autoCommit and Implicit Transaction Boundaries
+  - Transaction Isolation Levels on a Connection
+  - Read-Only Mode and Driver/Server Enforcement Limits
+  - Catalog, Schema, and Search Path Settings
+  - Session Variables, Time Zones, and Engine-Specific Settings
+  - Temporary Tables, Advisory Locks, and Session-Scoped State
+  - State Leakage Risks When Reusing Pooled Connections
+  - State Reset by the Pool vs. State Apps Must Clean Up
+  - Verifying Clean Session State on Return and Re-Borrow
+- level1: Transactions and Connections
+  level2:
+  - Binding a Local Transaction to a Single Physical Connection
+  - Choosing Transaction Boundaries and Acquisition Timing
+  - Commit, Rollback, and Release Across Every Execution Path
+  - Uncommitted Transactions Returned to the Pool
+  - Long-Running Transactions and Connection Occupancy
+  - External Network Calls or Slow Work Inside Transactions
+  - 'Savepoints vs. Independent Transactions: Connection Count Impact'
+  - Network Errors During Commit and Indoubt Transaction Outcomes
+  - Multiple DataSources and Single-Connection Transaction Limits
+  - 'Boundary with Distributed Transactions: Need vs. Cost'
+- level1: Connection Pooling Principles
+  level2:
+  - What Connection Pools Solve vs. Connect-Per-Request
+  - 'Pool Internals: Idle Connections, Active Connections, and Wait Queue'
+  - Borrow and Return Workflow in a Connection Pool
+  - On-Demand Creation vs. Pool Warm-Up
+  - Max Pool Size and Wait Behavior When the Pool Is Full
+  - Validating Connections Before Handing Them to Callers
+  - Connection Proxies and What close() Means in a Pool
+  - Benefits, Costs, and Problems a Pool Cannot Solve Alone
+  - Generic Pool Contracts vs. Specific Pool Implementations
+  - 'Scope Boundary: Core Principles vs. HikariCP-Specific Tuning'
+- level1: Pool Lifecycle
+  level2:
+  - DataSource Initialization and When the Pool Starts
+  - App Startup When the Database Is Ready vs. Unavailable
+  - Maintaining Idle Connections and Evicting Dead Ones
+  - Idle Timeout, Max Lifetime, and Periodic Keepalive Checks
+  - Test-on-Borrow Validation vs. Background Health Checks
+  - Keepalive Intervals vs. Firewall and LB Idle Timeouts
+  - Retiring Aged Connections Without Disrupting Active Queries
+  - Shutting Down Pools and Handling Still-Borrowed Connections
+  - Updating Config or Credentials Over the Pool Lifecycle
+  - Avoiding Accidental Multiple Pools or Pool-Per-Request Bugs
+- level1: Connection Budgeting
+  level2:
+  - Server max_connections Limits and Reserved Headroom
+  - Total Connections Across Apps, Workers, and Admin Tools
+  - Connection Budgets Across Replicated Service Instances
+  - Separate Budgets per DataSource or Tenant Group
+  - Relationship Among Throughput, Hold Time, and Concurrency
+  - Estimating Pool Size with Little's Law and Its Assumptions
+  - Max Pool Size, Minimum Idle, and Warm Pool Targets
+  - Why Increasing Pool Size Can Degrade System Throughput
+  - Headroom for Rolling Deploys, Autoscaling, and Failover
+  - Setting Initial Budgets and Validating Under Load
+- level1: Timeouts and Time Budgets
+  level2:
+  - Step-Level Timeouts vs. End-to-End Request Deadlines
+  - Connection Pool Acquisition Timeout
+  - DNS, TCP Connect, and Auth Handshake Timeouts
+  - Socket Read and Write Timeouts
+  - Connection Validation Timeout
+  - Query Execution Timeout and Lock Wait Timeout
+  - Transaction Timeout and Application Request Deadline
+  - Idle Timeouts in Databases, Proxies, and Network Firewalls
+  - Allocating Time Budgets Across Layers
+  - Client Timeout vs. Server-Side Query Termination
+  - Units, Defaults, and Verifying Effective Timeout Settings
+- level1: Concurrency and Load Pressure
+  level2:
+  - Exclusive Single-Task Ownership of a Connection
+  - Dangers of Sharing One Connection Across Concurrent Threads
+  - Worker Thread Count vs. Available Database Connections
+  - Queuing Across Application, Pool, and Database Tiers
+  - Admission Control and Backpressure Under Overload
+  - Nested Connection Acquisition and Pool Exhaustion Deadlocks
+  - Parallel DB Tasks Within a Single Request
+  - Virtual Threads Still Require Bounded Database Connection Pools
+  - Separating Connection Budgets for Online vs. Batch Traffic
+  - Fairness, Tail Wait Times, and Request Starvation
+  - Preventing the Pool from Becoming an Unbounded Queue
+- level1: Framework Integration
+  level2:
+  - App-Created DataSource vs. Framework-Managed DataSource
+  - Reusing Connections Within Framework-Managed Transactions
+  - Aligning Transaction Boundaries with Borrow and Return
+  - Raw JDBC vs. JDBC Templates vs. ORM Connection Management
+  - ORM Persistence Context vs. Underlying DB Connection
+  - Eager vs. Lazy Connection Acquisition and Hold Time
+  - Open-Session-in-View and Long Connection Hold Risks
+  - Nested and REQUIRES_NEW Transactions in Spring
+  - Async Thread Handoffs and Transaction Context Limits
+  - Avoiding Manually Closing Framework-Managed Connections
+- level1: Connection Errors and Faults
+  level2:
+  - Classifying Errors Across Create, Borrow, Use, and Return
+  - Bad Host, DNS Errors, Closed Ports, and Unavailable DB
+  - Authentication, Authorization, and TLS Handshake Errors
+  - Pool Exhaustion vs. Server Max-Connections Exhaustion
+  - Stale Half-Open Connections Closed Silently by Server or Network
+  - Network Drops, Packet Loss, and Half-Open TCP Sockets
+  - Database Restarts and Server-Initiated Session Termination
+  - Recoverable Query Errors vs. Fatal Broken-Connection Errors
+  - Inspecting SQLException Chains, SQLState, and Root Causes
+  - Deciding Whether to Return, Evict, or Replace a Faulted Connection
+- level1: Cancellation and Retries
+  level2:
+  - Request Cancel, Thread Interrupt, and Statement.cancel()
+  - Limits of Cancel, Interrupt, and Client-Side Timeouts
+  - Rolling Back and Cleaning Up After Operation Cancellation
+  - When a Connection Is Safe to Reuse After Error or Cancel
+  - Retrying Connection Acquisition vs. Retrying Business Logic
+  - Transient Errors vs. Permanent Config or Data Errors
+  - Idempotency and Double-Write Risks on Retries
+  - Indoubt Commit Outcomes and Safe Retry Limits
+  - Max Attempts, Exponential Backoff, and Jitter
+  - Retry Time Budgets and Preventing Retry Storms
+- level1: Leaks and Long Occupancy
+  level2:
+  - Connection Leaks vs. Legitimate Long-Running Operations
+  - Missing close(), Unhandled Error Paths, and Early Returns
+  - Storing Connections in Shared State or Unclear Ownership
+  - ResultSet, Statement, and Server-Side Cursor Leaks
+  - Holding Connections During External RPCs or User Waits
+  - Idle-in-Transaction Sessions and Database Lock/MVCC Impact
+  - Leak Detection Threshold Warnings vs. Confirmed Leaks
+  - Tracing Borrow Sites and Missing Returns via Stack Traces
+  - Fixing Hold Scope Instead of Blindly Enlarging the Pool
+  - Verifying Connection Return on Success, Error, and Cancel
+- level1: Connection Routing and Proxies
+  level2:
+  - Selecting the Target DataSource Before Borrowing
+  - Read/Write Splitting Across Primary and Read Replicas
+  - Read-Your-Writes Consistency and Replication Lag
+  - Pinning One Connection Target Throughout a Transaction
+  - Dedicated Pools per DataSource and Resource Overhead
+  - Shared vs. Per-Tenant Connection Pools
+  - Per-Tenant Schema Switching and Session Reset Rules
+  - Database Proxies and Server-Side Connection Multiplexing
+  - 'Session Pooling vs. Transaction Pooling: Session State Limits'
+  - Failover Handling Across Driver, Pool, and Proxy
+- level1: Connection Security
+  level2:
+  - App-to-DB Authentication and Least-Privilege Accounts
+  - Encrypting Database Connections in Transit with TLS
+  - Verifying Certificates, Trust Chains, and Hostnames
+  - Encryption Only vs. Full Server Identity Verification
+  - Protecting Passwords, Client Certificates, and Private Keys
+  - Network Access Controls for Database Ports
+  - Separating DB Accounts by App, Environment, and Role
+  - Rotating Passwords and Short-Lived Credentials
+  - Impact of Credential Rotation on Existing Pooled Connections
+  - Logging and Telemetry Without Exposing DB Credentials
+- level1: Observability and Metrics
+  level2:
+  - 'Pool Metrics: Total, Active, Idle, and Awaiting Threads'
+  - Connection Acquisition Latency and Usage Hold Duration
+  - Creation Rate, Closes, Validation Failures, and Timeouts
+  - Monitoring Active, Idle, and Waiting Sessions on the DB Server
+  - Correlating Pool Saturation with App Throughput and Latency
+  - Latency Percentiles and Why Averages Hide Pool Contention
+  - Connection Lifecycle Logs and Distributed Traces
+  - Segmenting Metrics by App, Pool, DataSource, and Replica
+  - Alerting on Saturation Signals and User Request Impact
+  - Distinguishing Metric Symptoms from Confirmed Root Causes
+- level1: Troubleshooting Connection Issues
+  level2:
+  - Gathering Incident Timelines, Configs, and Blast Radius
+  - Unable to Create Connections vs. Unable to Borrow from Pool
+  - 'Diagnosing Full Pools: Traffic Spike, Slow SQL, Locks, or Leaks'
+  - Connections Failing After Fixed Idle Intervals
+  - Latency Increasing When Scaling Out Apps or Enlarging Pools
+  - Connection Errors During Redeploys or Database Restarts
+  - Correlating Pool Metrics, DB Sessions, Logs, and Thread Dumps
+  - Reproducing Root Causes in a Controlled Experiment
+  - Immediate Mitigation vs. Permanent Root-Cause Fixes
+  - Documenting Before-and-After Verification Evidence
+- level1: Testing Connection Behavior
+  level2:
+  - Defining Verification Goals for Each Lifecycle Stage
+  - Unit Testing Resource Ownership and Cleanup Branches
+  - Integration Testing with Real Databases vs. Mock Limits
+  - Testing Commit, Rollback, and Pool Return Behavior
+  - Testing Session State Reset Between Consecutive Borrowers
+  - Simulating Pool Exhaustion and Acquisition Timeouts
+  - Simulating Stale Connections, Network Drops, and DB Restarts
+  - Testing Cancellation, Mid-Transaction Errors, and Indoubt Commits
+  - Concurrency, Spike, and Soak Testing for Connection Stability
+  - Testing Graceful Shutdown Without Connection Leaks
+  - 'Acceptance Criteria: Connection Counts, Latency, Errors, and Recovery'
+- level1: Deployment and Resilience
+  level2:
+  - Pool Initialization and Startup Dependency Checks
+  - Liveness Probes vs. Readiness Probes for DB-Backed Apps
+  - Pool Warm-Up and Avoiding Thundering-Herd Connection Storms
+  - Draining In-Flight Work Before Closing the Pool on Shutdown
+  - Rolling Deployments and Peak Connection Counts During Overlap
+  - Autoscaling App Replicas Within Database Connection Limits
+  - Connections Inside Containers, NAT Gateways, and Load Balancers
+  - 'Short-Lived and Serverless Workloads: Connection Reuse Options'
+  - Recovering from DB Outages and Primary Failovers
+  - Safe Pool Config Rollouts, Impact Checks, and Rollbacks
+- level1: Performance Tuning
+  level2:
+  - Establishing Baselines for Throughput, Latency, and Resources
+  - Separating Connect Latency, Pool Wait Time, and Query Execution
+  - Reducing Hold Duration Before Increasing Pool Size
+  - Tuning Pool Size to Database CPU and I/O Capacity
+  - Tuning Idle Counts, Max Lifetime, and Keepalives from Evidence
+  - Balancing Cold-Start Latency Against Idle Connection Cost
+  - Impact of Large Result Sets, Batching, and Background Jobs
+  - Changing Targeted Parameters and Re-Measuring Under Fixed Load
+  - Monitoring High Percentiles, Error Rates, and Resources Post-Tuning
+  - Recognizing When Bottlenecks Require SQL, DB, or Arch Fixes
+- level1: Capstone Connection Management Labs
+  level2:
+  - 'Lab: Diagramming Connection Lifecycles for Read vs. Write Requests'
+  - 'Lab: Writing Safe JDBC Code Covering Resources and Error Paths'
+  - 'Lab: Benchmarking Direct Connection Close vs. Pool Return'
+  - 'Lab: Reproducing Session State Leakage Across Borrow Cycles'
+  - 'Lab: Calculating Connection Budgets for Multi-Replica Rolling Deploys'
+  - 'Lab: Configuring Layered Timeouts for Request, Pool, and Query'
+  - 'Lab: Reproducing Pool Saturation from External Calls Inside Transactions'
+  - 'Lab: Debugging Dropped Connections and Choosing Cancel vs. Retry'
+  - 'Lab: Building a Pool Dashboard and Triaging a Simulated Incident'
+  - 'Capstone: Production Readiness Check and Next Deep-Dive Steps'

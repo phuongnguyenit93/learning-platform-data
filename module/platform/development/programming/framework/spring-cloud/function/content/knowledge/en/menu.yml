@@ -1,340 +1,340 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Spring Cloud Function là gì và bài toán triển khai nghiệp vụ bằng hàm
-  - Quan hệ giữa hàm Java, Spring bean và hàm trong FunctionCatalog
-  - Tách nghiệp vụ khỏi giao thức truyền dữ liệu và nền tảng thực thi
-  - Vai trò của Supplier, Function, Consumer và bộ điều hợp
-  - Quan hệ với Spring Boot, Spring Cloud Stream và Spring Cloud Task
-  - Phân biệt hàm nghiệp vụ với controller, WebFlux.fn và AWS Lambda
-  - 'Các cách chạy: trong ứng dụng, HTTP, messaging và serverless'
-  - Trường hợp phù hợp và giới hạn của mô hình hàm
-- level1: Khởi tạo
+  - What Spring Cloud Function Is and Function-Based Business Logic
+  - Relationship Between Java Functions, Spring Beans, and FunctionCatalog
+  - Decoupling Business Logic from Transport Protocols and Runtimes
+  - Roles of Supplier, Function, Consumer, and Platform Adapters
+  - Relationship with Spring Boot, Spring Cloud Stream, and Spring Cloud Task
+  - Comparing Business Functions with Controllers, WebFlux.fn, and AWS Lambda
+  - 'Execution Modes: In-App, HTTP, Messaging, and Serverless'
+  - When the Function Model Fits and Its Limitations
+- level1: Getting Started
   level2:
-  - Kiến thức nền về Java functional interface, Spring Boot và Reactor
-  - Chọn phiên bản Java, Spring Boot và Spring Cloud BOM tương thích
-  - Các module context, web, deployer và adapter nền tảng
-  - Khai báo phụ thuộc bằng Maven hoặc Gradle
-  - Tạo Function<String, String> đầu tiên bằng @Bean
-  - Gọi hàm từ FunctionCatalog và từ HTTP
-  - Chọn hàm bằng spring.cloud.function.definition
-  - Chạy cục bộ, đóng gói và kiểm tra đầu vào đầu ra
-- level1: Mô hình hàm
+  - 'Prerequisites: Java Functional Interfaces, Spring Boot, and Reactor'
+  - Choosing Compatible Java, Spring Boot, and Spring Cloud BOM Versions
+  - 'Core Modules: Context, Web, Deployer, and Platform Adapters'
+  - Declaring Dependencies with Maven or Gradle
+  - Creating Your First Function<String, String> with @Bean
+  - Invoking Functions via FunctionCatalog and HTTP
+  - Selecting Functions with spring.cloud.function.definition
+  - Running Locally, Packaging, and Verifying Inputs and Outputs
+- level1: Function Model
   level2:
-  - 'Supplier<T>: tạo dữ liệu không nhận đầu vào'
-  - 'Function<T, R>: biến đổi đầu vào thành kết quả'
-  - 'Consumer<T>: xử lý dữ liệu và tác dụng phụ'
-  - BiFunction và BiConsumer với payload cùng Map chứa header
-  - Khai báo hàm bằng lambda, method reference và lớp triển khai
-  - Đặt tên bean và sử dụng dependency injection
-  - Hàm không phụ thuộc Spring và lớp điều hợp bên ngoài
-  - Vòng đời singleton, trạng thái dùng chung và an toàn luồng
-  - Thiết kế hợp đồng đầu vào đầu ra và xử lý dữ liệu không hợp lệ
+  - 'Supplier<T>: Producing Data Without Inputs'
+  - 'Function<T, R>: Transforming Inputs into Results'
+  - 'Consumer<T>: Processing Inputs and Side Effects'
+  - BiFunction and BiConsumer with Payload and Header Maps
+  - Declaring Functions via Lambdas, Method References, and Classes
+  - Bean Naming and Dependency Injection
+  - Spring-Free Business Functions and External Adapter Wrappers
+  - Singleton Lifecycle, Shared State, and Thread Safety
+  - Designing Input/Output Contracts and Handling Invalid Data
 - level1: FunctionCatalog
   level2:
-  - Cơ chế phát hiện và đăng ký các functional bean
-  - Tra cứu theo tên và theo loại hàm
-  - Liệt kê tên hàm và kiểm tra nội dung catalog
-  - Quy tắc tra cứu khi chỉ có một hàm và khi có nhiều hàm
-  - Đối chiếu chế độ tra cứu dự phòng khi chỉ có một hàm theo phiên bản
-  - Phân biệt gọi bean trực tiếp với gọi qua FunctionCatalog
-  - Vai trò của FunctionInvocationWrapper
-  - Chọn một hàm hoặc định nghĩa ghép hàm
-  - Loại trừ bean bằng spring.cloud.function.ineligible-definitions
-  - Nhận diện hàm không tồn tại, sai tên hoặc sai chữ ký
-- level1: Kiểu dữ liệu
+  - Discovery and Registration of Functional Beans
+  - Looking Up Functions by Name and Type
+  - Listing Registered Names and Inspecting the Catalog
+  - Lookup Rules for Single-Function vs. Multi-Function Apps
+  - Single-Function Fallback Lookup Behavior Across Versions
+  - Calling a Bean Directly vs. Invoking Through FunctionCatalog
+  - Role of FunctionInvocationWrapper
+  - Looking Up a Single Function or a Composed Definition
+  - Excluding Beans with spring.cloud.function.ineligible-definitions
+  - Diagnosing Missing Functions, Wrong Names, or Signature Mismatches
+- level1: Data Types and Conversion
   level2:
-  - Suy luận kiểu đầu vào đầu ra từ chữ ký generic
-  - Mất thông tin kiểu khi dùng raw type, Object hoặc lambda đăng ký động
-  - FunctionRegistration và khai báo thông tin kiểu tường minh
-  - Chuyển đổi String, byte[], POJO và tập hợp dữ liệu
-  - Vai trò của MessageConverter và ConversionService
-  - Quan hệ giữa contentType và kiểu đích
-  - Chuyển đổi JSON với JsonMessageConverter
-  - StringMessageConverter và ByteArrayMessageConverter
-  - Tùy chọn JsonMapper, Jackson và Gson theo phiên bản
-  - Đăng ký MessageConverter tùy chỉnh và thứ tự lựa chọn
-  - Chuyển đổi kiểu giữa các hàm trong một chuỗi
-  - Lỗi JSON, kiểu không tương thích và giới hạn giải tuần tự hóa
-- level1: Thông điệp
+  - Inferring Input and Output Types from Generic Signatures
+  - Type Loss with Raw Types, Object, or Dynamically Registered Lambdas
+  - FunctionRegistration and Explicit Type Metadata
+  - Converting String, byte[], POJOs, and Collections
+  - Roles of MessageConverter and ConversionService
+  - Relationship Between contentType and Target Types
+  - JSON Conversion with JsonMessageConverter
+  - StringMessageConverter and ByteArrayMessageConverter
+  - JsonMapper, Jackson, and Gson Options by Version
+  - Registering Custom MessageConverters and Selection Precedence
+  - Type Conversion Between Functions in a Pipeline
+  - JSON Errors, Type Mismatches, and Deserialization Limits
+- level1: Messages and Headers
   level2:
-  - Cấu trúc Message<T>, payload và MessageHeaders
-  - Nhận hoặc trả Message thay cho POJO thuần
-  - Tạo phản hồi bằng MessageBuilder
-  - Ánh xạ HTTP header và metadata nền tảng vào Message
-  - Phân biệt header đầu vào, header đầu ra và header truyền tải
-  - Sao chép có chọn lọc header và cấu hình copy-input-headers
-  - Bổ sung header bằng input-header-mapping-expression
-  - Bổ sung header bằng output-header-mapping-expression
-  - Xử lý biểu thức bổ sung header thất bại
-  - Truyền mã liên kết, phiên bản dữ liệu và thông tin truy vết
-- level1: Luồng phản ứng
+  - Message<T> Structure, Payload, and MessageHeaders
+  - Accepting or Returning Message Instead of Plain POJOs
+  - Building Responses with MessageBuilder
+  - Mapping HTTP Headers and Platform Metadata into Message
+  - Input Headers, Output Headers, and Transport Headers
+  - Selective Header Copying and copy-input-headers
+  - Adding Headers with input-header-mapping-expression
+  - Adding Headers with output-header-mapping-expression
+  - Handling Failed Header Mapping Expressions
+  - Propagating Correlation IDs, Data Versions, and Trace Context
+- level1: Reactive Streams
   level2:
-  - Mono, Flux và chữ ký hàm phản ứng
-  - Phân biệt gọi hàm theo từng phần tử với gọi một lần cho cả luồng
-  - Supplier<Flux<T>> với luồng hữu hạn và luồng liên tục
-  - '@PollableBean, splittable và trách nhiệm của cơ chế polling bên ngoài'
-  - Consumer<Flux<T>> và trách nhiệm đăng ký nhận dữ liệu
-  - Function<Flux<T>, Mono<Void>> cho xử lý bất đồng bộ không trả dữ liệu
-  - Điều tiết tốc độ theo nhu cầu nhận dữ liệu
-  - Thứ tự phần tử khi dùng map, flatMap và concatMap
-  - Tránh chặn luồng và lựa chọn Scheduler cho thao tác chặn
-  - Kết thúc, hủy đăng ký và giải phóng tài nguyên
-  - Xử lý lỗi theo phần tử và lỗi kết thúc cả luồng
-- level1: Ghép hàm
+  - Mono, Flux, and Reactive Function Signatures
+  - Per-Item Invocation vs. Stream-Level Invocation
+  - Supplier<Flux<T>> for Finite and Continuous Streams
+  - '@PollableBean, splittable, and External Polling Responsibility'
+  - Consumer<Flux<T>> and Subscription Responsibility
+  - Function<Flux<T>, Mono<Void>> for Void Async Processing
+  - Backpressure and Demand-Driven Flow Control
+  - Element Ordering with map, flatMap, and concatMap
+  - Avoiding Blocking Threads and Choosing a Scheduler for Blocking Work
+  - Completion, Cancellation, and Resource Cleanup
+  - Per-Item Error Recovery vs. Stream-Terminating Errors
+- level1: Function Composition
   level2:
-  - Ghép hàm bằng Function.andThen và Function.compose
-  - Ghép theo tên bằng FunctionCatalog.lookup
-  - spring.cloud.function.definition với dấu | hoặc dấu phẩy
-  - Thứ tự thực thi và tương thích kiểu giữa các bước
-  - Ghép Supplier với Function
-  - Ghép Function với Consumer
-  - Ghép Supplier với Consumer và kết quả tương đương Runnable
-  - Những thứ tự ghép không hợp lệ
-  - Ghép hàm đồng bộ với hàm phản ứng
-  - Tách kiểm tra, biến đổi và nghiệp vụ thành các hàm dùng lại
-- level1: Định tuyến
+  - Composing Functions with Function.andThen and Function.compose
+  - Composing by Name with FunctionCatalog.lookup
+  - spring.cloud.function.definition with Pipe (|) and Comma (,)
+  - Execution Order and Type Compatibility Between Stages
+  - Composing Supplier with Function
+  - Composing Function with Consumer
+  - Composing Supplier with Consumer as an Effective Runnable
+  - Invalid Composition Orders
+  - Composing Imperative and Reactive Functions
+  - Splitting Validation, Transformation, and Business Logic into Reusable Functions
+- level1: Function Routing
   level2:
-  - RoutingFunction và tên functionRouter
-  - Chọn hàm cố định bằng thuộc tính cấu hình
-  - Định tuyến bằng header spring.cloud.function.definition
-  - Định tuyến động bằng spring.cloud.function.routing-expression
-  - Truy cập payload và headers trong biểu thức SpEL
-  - Tùy chỉnh lựa chọn hàm bằng MessageRoutingCallback
-  - Thứ tự ưu tiên callback, header và thuộc tính ứng dụng
-  - Định tuyến từng thông điệp với hàm đồng bộ
-  - Định tuyến cả luồng với hàm phản ứng
-  - Xử lý không tìm thấy hàm bằng DefaultMessageRoutingHandler
-  - Lọc dữ liệu bằng nhánh xử lý và nhánh loại bỏ
-  - Tạo nhiều router với tên và cấu hình riêng
-  - Giới hạn hàm đích và nguồn cung cấp biểu thức
-- level1: Nhiều đầu vào/ra
+  - RoutingFunction and the functionRouter Bean
+  - Selecting a Static Target via Configuration Properties
+  - Routing via the spring.cloud.function.definition Header
+  - Dynamic Routing with spring.cloud.function.routing-expression
+  - Accessing Payload and Headers in SpEL Expressions
+  - Customizing Target Selection with MessageRoutingCallback
+  - 'Precedence Order: Callback, Header, and Application Properties'
+  - Per-Message Routing with Imperative Functions
+  - Stream-Level Routing with Reactive Functions
+  - Handling Unmatched Targets with DefaultMessageRoutingHandler
+  - Filtering Messages into Processing vs. Discard Branches
+  - Creating Multiple Routers with Distinct Names and Configs
+  - Restricting Target Functions and Expression Sources
+- level1: Multiple Inputs and Outputs
   level2:
-  - Khái niệm số đầu vào và đầu ra của hàm
-  - Biểu diễn nhiều luồng bằng Tuple của Reactor
-  - Tách một luồng thành nhiều đầu ra
-  - Kết hợp nhiều đầu vào và đồng bộ dữ liệu
-  - Phân biệt nhiều đầu ra với một đầu ra chứa Collection
-  - Thông tin kiểu và chỉ số từng đầu vào đầu ra
-  - Ánh xạ chỉ số sang binding của Spring Cloud Stream
-  - Giới hạn chữ ký và hỗ trợ của từng adapter
-- level1: HTTP
+  - 'Function Arity: Multiple Inputs and Outputs'
+  - Representing Multiple Streams with Reactor Tuples
+  - Splitting a Single Stream into Multiple Outputs
+  - Combining Multiple Inputs and Synchronizing Streams
+  - Multiple Outputs vs. a Single Collection Output
+  - Type Metadata and Indexing per Input and Output
+  - Mapping Indices to Spring Cloud Stream Bindings
+  - Signature Limits and Per-Adapter Support
+- level1: Web and HTTP Endpoints
   level2:
-  - Xuất functional bean thành HTTP endpoint
-  - Chọn web module và đối chiếu hỗ trợ MVC/WebFlux theo phiên bản
-  - Quy tắc đường dẫn theo tên hàm và đường dẫn gốc
-  - Tùy chỉnh đường dẫn bằng spring.cloud.function.web.path
-  - HTTP method và phản hồi của Supplier, Function, Consumer
-  - Truyền đầu vào qua request body và biến đường dẫn
-  - Đọc query parameter qua header http_request_param
-  - Content-Type, Accept và thương lượng dạng dữ liệu
-  - Trả một giá trị, tập hợp hoặc luồng Server-Sent Events
-  - Ánh xạ hàm ghép vào đường dẫn HTTP
-  - Lọc các hàm được công bố bằng danh sách phân cách bởi dấu chấm phẩy
-  - Giới hạn HTTP method bằng spring.cloud.function.http
-  - Truyền và loại bỏ HTTP header ở phản hồi
-  - Ranh giới giữa endpoint hàm và API web có hợp đồng phức tạp
+  - Exposing Functional Beans as HTTP Endpoints
+  - Choosing Web Modules and Checking MVC/WebFlux Support by Version
+  - URL Path Conventions from Function Names and Base Path
+  - Customizing Base Paths with spring.cloud.function.web.path
+  - HTTP Methods and Responses for Supplier, Function, and Consumer
+  - Passing Inputs via Request Body and Path Variables
+  - Reading Query Parameters via http_request_param Headers
+  - Content-Type, Accept, and Content Negotiation
+  - Returning Single Values, Collections, or Server-Sent Events
+  - Mapping Composed Functions to HTTP Paths
+  - Filtering Exposed Functions with Semicolon-Separated Definitions
+  - Restricting HTTP Methods with spring.cloud.function.http
+  - Propagating and Filtering HTTP Response Headers
+  - Boundary Between Function Endpoints and Complex Web APIs
 - level1: Spring Cloud Stream
   level2:
-  - Vai trò của FunctionCatalog trong mô hình lập trình Spring Cloud Stream
-  - Ánh xạ Supplier, Function, Consumer thành nguồn, bộ xử lý và đích nhận
-  - Chọn binder Kafka hoặc RabbitMQ theo môi trường
-  - Quy ước binding <function>-in-0 và <function>-out-0
-  - Ánh xạ binding tới destination và consumer group
-  - Cấu hình một hàm ghép và nhiều định nghĩa độc lập
-  - Nhận gửi POJO, Message và dữ liệu phản ứng
-  - Polling Supplier và tách tập hợp phần tử
-  - Nhiều đầu vào đầu ra và thứ tự chỉ số binding
-  - Phân chia trách nhiệm chuyển đổi kiểu giữa Function và binder
-  - Ranh giới hỗ trợ retry, xác nhận thông điệp và hàng đợi lỗi
+  - Role of FunctionCatalog in the Spring Cloud Stream Programming Model
+  - Mapping Supplier, Function, and Consumer to Sources, Processors, and Sinks
+  - Selecting Kafka or RabbitMQ Binders per Environment
+  - 'Binding Naming Conventions: <function>-in-0 and <function>-out-0'
+  - Mapping Bindings to Destinations and Consumer Groups
+  - Configuring a Composed Pipeline vs. Independent Function Definitions
+  - Consuming and Producing POJOs, Messages, and Reactive Streams
+  - Polling Suppliers and Splitting Collections
+  - Multiple Inputs/Outputs and Binding Index Ordering
+  - Dividing Type Conversion Responsibilities Between Function and Binder
+  - Boundaries for Retries, Acknowledgments, and Dead-Letter Queues
 - level1: Spring Integration
   level2:
-  - Quan hệ giữa mô hình hàm và Enterprise Integration Patterns
-  - Module spring-cloud-function-integration
-  - Gọi FunctionCatalog từ IntegrationFlow
-  - FunctionFlowBuilder và fromSupplier
-  - Các toán tử apply và accept với tên hàm hoặc hàm ghép
-  - Kết hợp hàm với channel, poller, transformer và gateway
-  - Xử lý lỗi và metadata tại ranh giới luồng tích hợp
-  - Tích hợp sự kiện CloudEvents và đối chiếu hỗ trợ phiên bản
-- level1: Đăng ký bean
+  - Relationship Between the Function Model and Enterprise Integration Patterns
+  - The spring-cloud-function-integration Module
+  - Invoking FunctionCatalog from IntegrationFlow
+  - FunctionFlowBuilder and fromSupplier
+  - apply and accept Operators with Function Names or Compositions
+  - Combining Functions with Channels, Pollers, Transformers, and Gateways
+  - Error Handling and Metadata at Integration Flow Boundaries
+  - CloudEvents Integration and Version Support Check
+- level1: Bean Registration
   level2:
-  - Phân biệt @Bean với đăng ký bean theo phong cách functional
-  - ApplicationContextInitializer và GenericApplicationContext
-  - FunctionalSpringApplication và điểm vào ứng dụng
-  - FunctionRegistration với tên và kiểu tường minh
-  - Đăng ký lớp triển khai trực tiếp Supplier, Function hoặc Consumer
-  - Tự quét package functions
-  - Tùy chỉnh spring.cloud.function.scan.packages và scan.enabled
-  - Kết hợp với Spring Boot auto-configuration
-  - spring.functional.enabled và giới hạn của chế độ functional
-  - Tác động của cách đăng ký bean tới AOT và native image
-- level1: Kotlin
+  - '@Bean Declarations vs. Functional Bean Registration'
+  - ApplicationContextInitializer and GenericApplicationContext
+  - FunctionalSpringApplication and Application Entry Points
+  - FunctionRegistration with Explicit Names and Types
+  - Registering Classes Implementing Supplier, Function, or Consumer
+  - Auto-Scanning the functions Package
+  - Configuring spring.cloud.function.scan.packages and scan.enabled
+  - Combining with Spring Boot Auto-Configuration
+  - spring.functional.enabled and Functional Mode Limitations
+  - Impact of Registration Style on AOT and Native Images
+- level1: Kotlin Support
   level2:
-  - Ánh xạ lambda Kotlin sang Supplier, Function và Consumer
-  - Phụ thuộc Kotlin và cơ chế nhận diện functional bean
-  - Khai báo hàm bằng @Bean với chữ ký kiểu rõ ràng
-  - Unit, nullability và tương tác kiểu Java
-  - Kiểu generic, POJO Kotlin và chuyển đổi JSON
-  - Dùng Mono hoặc Flux từ hàm Kotlin
-  - Kiểm thử hàm Kotlin qua FunctionCatalog
-- level1: Nạp JAR
+  - Mapping Kotlin Lambdas to Supplier, Function, and Consumer
+  - Kotlin Dependencies and Functional Bean Detection
+  - Declaring @Bean Functions with Explicit Type Signatures
+  - Unit, Nullability, and Java Type Interoperability
+  - Generics, Kotlin Data Classes, and JSON Conversion
+  - Using Mono and Flux in Kotlin Functions
+  - Testing Kotlin Functions via FunctionCatalog
+- level1: JAR Deployer
   level2:
-  - Vai trò của spring-cloud-function-deployer
-  - Tách ứng dụng chứa hàm khỏi ứng dụng gọi hàm
-  - spring.cloud.function.location và vị trí artifact
-  - Nạp simple JAR bằng spring.cloud.function.function-class
-  - Nạp Spring Boot JAR và ứng dụng có functional bean
-  - Nạp nhiều lớp hàm và quy tắc đặt tên
-  - Tra cứu artifact Maven và tùy chỉnh kho artifact
-  - ClassLoader riêng và ranh giới kiểu giữa các ứng dụng
-  - Vòng đời ApplicationContext của gói được nạp
-  - Giới hạn nạp động khi dùng AOT hoặc native image
-- level1: Serverless
+  - Role of spring-cloud-function-deployer
+  - Separating Function JARs from the Host Runner Application
+  - spring.cloud.function.location and Artifact Coordinates
+  - Loading Simple JARs with spring.cloud.function.function-class
+  - Loading Spring Boot JARs with Functional Beans
+  - Loading Multiple Function Classes and Naming Rules
+  - Resolving Maven Artifacts and Customizing Repositories
+  - Isolated ClassLoaders and Type Boundaries Across Apps
+  - ApplicationContext Lifecycle of Loaded Function Archives
+  - Dynamic Loading Limits Under AOT and Native Images
+- level1: Serverless Fundamentals
   level2:
-  - Vai trò của adapter giữa sự kiện nền tảng và hàm nghiệp vụ
-  - Phân biệt hàm tiếp nhận của nền tảng (handler) với bean nghiệp vụ
-  - Chọn một hàm hoặc định tuyến nhiều hàm trong một gói
-  - Đóng gói artifact phù hợp với từng nhà cung cấp
-  - Sự kiện HTTP, sự kiện broker và cấu trúc bao dữ liệu
-  - Khởi động lần đầu và tái sử dụng môi trường thực thi
-  - Giới hạn thời gian, bộ nhớ, mức đồng thời và kích thước dữ liệu
-  - Khác biệt giữa lỗi gọi đồng bộ và lỗi xử lý sự kiện bất đồng bộ
-  - Đối chiếu CloudEvents, loại sự kiện và thế hệ runtime được hỗ trợ
+  - Role of Adapters Between Cloud Events and Business Functions
+  - Distinguishing Platform Handlers from Business Function Beans
+  - Selecting One Function vs. Routing Multiple Functions in One Package
+  - Packaging Artifacts for Each Cloud Provider
+  - HTTP Events, Broker Events, and Event Envelopes
+  - Cold Starts and Warm Execution Environment Reuse
+  - Timeouts, Memory, Concurrency, and Payload Size Limits
+  - Synchronous Invocation Errors vs. Async Event Failures
+  - CloudEvents, Event Types, and Supported Runtime Generations
 - level1: AWS Lambda
   level2:
-  - Phụ thuộc spring-cloud-function-adapter-aws
-  - Đóng gói JAR cho Lambda và xác định lớp ứng dụng
-  - Cấu hình FunctionInvoker::handleRequest làm điểm vào
-  - Chọn hàm bằng biến môi trường spring_cloud_function_definition
-  - Định tuyến nhiều hàm qua một Lambda hoặc nhiều Lambda độc lập
-  - Chuyển đổi sự kiện thành POJO và truy cập InputStream nguyên bản
-  - Xử lý cấu trúc sự kiện API Gateway, S3 và SQS
-  - Phản hồi lỗi từng phần của lô SQS khi phù hợp
-  - Truy cập thông tin lần gọi và ngữ cảnh AWS
-  - Chạy thử cục bộ và triển khai bằng công cụ hạ tầng
-  - Custom runtime, bootstrap và đóng gói native image
-  - SnapStart, cấu hình bộ nhớ và điều kiện tương thích runtime
+  - The spring-cloud-function-adapter-aws Dependency
+  - Packaging Lambda JARs and Setting the Main Application Class
+  - Configuring FunctionInvoker::handleRequest as the Handler
+  - Selecting Functions via spring_cloud_function_definition
+  - Routing Multiple Functions in One Lambda vs. Separate Lambdas
+  - Converting Events to POJOs vs. Raw InputStream Access
+  - Handling API Gateway, S3, and SQS Event Payloads
+  - Returning Partial Batch Item Failures for SQS
+  - Accessing Invocation Metadata and the AWS Context
+  - Local Testing and Deploying with Infrastructure Tooling
+  - Custom Runtimes, Bootstrap Scripts, and Native Image Packaging
+  - SnapStart, Memory Sizing, and Runtime Compatibility
 - level1: Azure Functions
   level2:
-  - Phụ thuộc adapter và tích hợp Spring với Azure Functions
-  - Đăng ký lớp handler bằng @Component và phương thức @FunctionName
-  - HTTP trigger, các loại trigger khác và binding đầu vào đầu ra
-  - Tiêm dịch vụ nghiệp vụ và FunctionCatalog vào handler
-  - Phân biệt gọi bean trực tiếp với gọi hàm qua catalog
-  - Truy cập ExecutionContext qua AzureFunctionUtil
-  - Cấu hình lớp ứng dụng chính và đóng gói triển khai
-  - Chạy cục bộ bằng Azure Functions Core Tools
-  - Cấu hình môi trường, quyền truy cập và triển khai Azure
-  - Mô hình FunctionInvoker cũ và hướng chuyển đổi theo phiên bản
-- level1: Google Cloud
+  - Adapter Dependencies and Integrating Spring with Azure Functions
+  - Registering @Component Handlers and @FunctionName Methods
+  - HTTP Triggers, Event Triggers, and Input/Output Bindings
+  - Injecting Business Services and FunctionCatalog into Handlers
+  - Direct Bean Calls vs. Catalog Invocation in Azure Handlers
+  - Accessing ExecutionContext via AzureFunctionUtil
+  - Main Class Configuration and Deployment Packaging
+  - Running Locally with Azure Functions Core Tools
+  - Environment Settings, Permissions, and Deploying to Azure
+  - Legacy FunctionInvoker Pattern and Version Migration
+- level1: Google Cloud Functions
   level2:
-  - Phụ thuộc spring-cloud-function-adapter-gcp
-  - Vai trò của GcfJarLauncher và lớp ứng dụng chính
-  - Đóng gói artifact và khai báo manifest phù hợp
-  - Chạy thử bằng Google Functions Framework
-  - Xử lý HTTP và tùy chỉnh phản hồi qua Message
-  - Xử lý sự kiện nền và chuyển đổi dữ liệu theo adapter hỗ trợ
-  - Chọn hàm và truyền thuộc tính qua biến môi trường
-  - Đối chiếu thế hệ Cloud Functions, Cloud Run functions và runtime Java
-  - Cấu hình quyền gọi, trigger và xác minh sau triển khai
-- level1: Độ tin cậy
+  - The spring-cloud-function-adapter-gcp Dependency
+  - Role of GcfJarLauncher and the Main Application Class
+  - Packaging Artifacts and Manifest Configuration
+  - Testing Locally with the Google Functions Framework
+  - Handling HTTP Requests and Customizing Responses via Message
+  - Handling Background Events and Adapter-Supported Conversions
+  - Selecting Functions and Passing Properties via Environment Variables
+  - Cloud Functions Generations, Cloud Run Functions, and Java Runtimes
+  - Configuring Invoker Permissions, Triggers, and Post-Deploy Verification
+- level1: Reliability
   level2:
-  - Thiết kế hàm thuần và cô lập tác dụng phụ
-  - Xác thực dữ liệu ở ranh giới trước khi chạy nghiệp vụ
-  - Phân biệt ngoại lệ trực tiếp và tín hiệu lỗi Reactor
-  - Chọn vị trí bắt lỗi trong chuỗi hàm
-  - Thử lại có giới hạn theo cơ chế của adapter hoặc ứng dụng
-  - Tránh lặp tác dụng phụ khi dữ liệu được gửi lại
-  - Ranh giới giao dịch cơ sở dữ liệu và xác nhận thông điệp
-  - Giới hạn thời gian và hủy tác vụ bên ngoài
-  - Quản lý trạng thái dùng chung trong môi trường nhiều lần gọi
-  - Tiến hóa hợp đồng dữ liệu và xử lý thông điệp không tương thích
-- level1: Kiểm thử
+  - Designing Pure Functions and Isolating Side Effects
+  - Validating Inputs at the Boundary Before Business Execution
+  - Direct Exceptions vs. Reactor Error Signals
+  - Choosing Where to Catch Errors in a Composed Pipeline
+  - Bounded Retries via Adapter or Application Policies
+  - Preventing Duplicate Side Effects on Redelivery
+  - Database Transaction Boundaries and Message Acknowledgments
+  - Timeouts and Canceling Outbound Calls
+  - Managing Shared State Across Warm Invocations
+  - Evolving Data Contracts and Handling Incompatible Payloads
+- level1: Testing
   level2:
-  - Kiểm thử đơn vị hàm Java không khởi động Spring
-  - Kiểm thử dependency injection và đăng ký FunctionCatalog
-  - So sánh kết quả gọi bean với kết quả gọi qua catalog
-  - Kiểm thử kiểu dữ liệu, contentType và MessageConverter
-  - Kiểm thử thứ tự ghép và lỗi tại từng bước
-  - Kiểm thử ưu tiên định tuyến và thông điệp không có đích
-  - Kiểm thử Mono, Flux, lỗi và hủy bằng StepVerifier
-  - Kiểm thử HTTP mapping, method, header và mã phản hồi
-  - Kiểm thử functional application theo tiện ích phù hợp phiên bản
-  - Kiểm thử binder bằng Spring Cloud Stream test binder
-  - Kiểm thử hợp đồng sự kiện AWS, Azure và Google Cloud
-  - Kiểm thử toàn trình, gọi lặp và nhiều lần gọi đồng thời
-- level1: Bảo mật
+  - Unit Testing Plain Java Functions Without Spring
+  - Testing Dependency Injection and FunctionCatalog Registration
+  - Comparing Direct Bean Invocation vs. Catalog Invocation
+  - Testing Data Types, contentType, and MessageConverters
+  - Testing Composition Order and Per-Stage Failures
+  - Testing Routing Precedence and Unmatched Messages
+  - Testing Mono, Flux, Errors, and Cancellation with StepVerifier
+  - Testing HTTP Mappings, Methods, Headers, and Status Codes
+  - Testing Functional Applications with Version-Appropriate Utilities
+  - Testing Binders with the Spring Cloud Stream Test Binder
+  - Testing Event Contracts for AWS, Azure, and Google Cloud
+  - End-to-End, Repeatability, and Concurrent Invocation Testing
+- level1: Security
   level2:
-  - Chỉ công bố các hàm cần thiết cho từng điểm vào
-  - Xác thực và phân quyền ở HTTP hoặc nền tảng serverless
-  - Kiểm soát header định tuyến do bên ngoài cung cấp
-  - Giới hạn SpEL và phân biệt nguồn biểu thức tin cậy
-  - Bảo vệ thuộc tính cấu hình và các endpoint quản trị
-  - Giới hạn loại dữ liệu được phép giải tuần tự hóa theo phiên bản
-  - Không nạp JAR hoặc artifact không tin cậy bằng deployer
-  - Bảo vệ thông tin bí mật trong biến môi trường và kho cấu hình
-  - Che dữ liệu JSON bằng JsonMasker và META-INF/mask.keys
-  - Giới hạn kích thước dữ liệu, thời gian xử lý và mức đồng thời
-  - Quyền tối thiểu khi truy cập dịch vụ đám mây và broker
-- level1: Quan sát
+  - Exposing Only Required Functions per Entry Point
+  - Authentication and Authorization at HTTP and Serverless Boundaries
+  - Validating Externally Supplied Routing Headers
+  - Restricting SpEL and Separating Trusted Expression Sources
+  - Securing Configuration Properties and Management Endpoints
+  - Restricting Deserializable Types per Version
+  - Never Loading Untrusted JARs or Artifacts via the Deployer
+  - Securing Secrets in Environment Variables and Config Stores
+  - Masking JSON Data with JsonMasker and META-INF/mask.keys
+  - Bounding Payload Size, Execution Time, and Concurrency
+  - Least-Privilege Permissions for Cloud Services and Brokers
+- level1: Observability
   level2:
-  - Liệt kê hàm bằng FunctionCatalog để chẩn đoán cấu hình
-  - Actuator functions endpoint và điều kiện kích hoạt
-  - Phân biệt quan sát từng hàm với quan sát HTTP, binder và nền tảng
-  - Đo thời lượng, số lần gọi và tỷ lệ lỗi
-  - Liên kết nhật ký theo mã lần gọi và mã thông điệp
-  - Truyền ngữ cảnh truy vết qua hàm ghép và chuỗi phản ứng
-  - Phân biệt thời gian khởi động và thời gian xử lý ổn định
-  - Giới hạn nhãn số liệu và tránh ghi dữ liệu nhạy cảm
-  - Thiết lập cảnh báo lỗi định tuyến, dữ liệu tồn đọng và quá thời gian
-- level1: Hiệu năng
+  - Listing Functions via FunctionCatalog for Config Diagnostics
+  - The Actuator functions Endpoint and Activation Requirements
+  - Function-Level Observability vs. HTTP, Binder, and Platform Telemetry
+  - Measuring Duration, Invocation Counts, and Error Rates
+  - Correlating Logs by Invocation ID and Message ID
+  - Propagating Trace Context Across Composed and Reactive Pipelines
+  - Distinguishing Cold-Start Time from Steady-State Execution Time
+  - Bounding Metric Cardinality and Avoiding Sensitive Data in Tags
+  - Alerting on Routing Failures, Backlogs, and Timeouts
+- level1: Performance
   level2:
-  - Đo riêng thời gian khởi động và thời gian thực thi hàm
-  - Giảm phụ thuộc và tự cấu hình không cần thiết
-  - Lựa chọn đăng ký bean truyền thống hoặc functional
-  - Tái sử dụng kết nối và đối tượng client an toàn
-  - Chi phí chuyển đổi JSON và sao chép Message
-  - Lựa chọn xử lý đồng bộ hoặc phản ứng theo tải thực tế
-  - Điều chỉnh song song, bộ nhớ và số kết nối
-  - Đánh giá Spring AOT, RuntimeHints và GraalVM Native Image
-  - Kiểm tra tương thích adapter trước khi chọn kiểu triển khai tối ưu
-- level1: Nâng cấp
+  - Separating Startup Time from Function Execution Latency
+  - Trimming Unused Dependencies and Auto-Configurations
+  - Traditional @Bean vs. Functional Bean Registration Trade-Offs
+  - Safely Reusing Connections and Client Instances
+  - JSON Serialization Overhead and Message Copying Costs
+  - Choosing Imperative vs. Reactive Execution for Actual Workloads
+  - Tuning Concurrency, Memory, and Connection Pools
+  - Evaluating Spring AOT, RuntimeHints, and GraalVM Native Images
+  - Checking Adapter Compatibility Before Choosing Deployment Modes
+- level1: Upgrading and Migration
   level2:
-  - Phân biệt phiên bản Spring Cloud Function, Boot, BOM và runtime
-  - Đối chiếu API, thuộc tính cấu hình và thay đổi hành vi mặc định
-  - Kiểm tra chuyển đổi JSON và chính sách loại dữ liệu được phép
-  - Kiểm tra web adapter, định tuyến và header sau nâng cấp
-  - Chuyển đổi handler serverless đã ngừng khuyến nghị
-  - Giữ ổn định tên hàm, định nghĩa ghép và hợp đồng sự kiện
-  - Đối chiếu tài liệu cũ với thế hệ dịch vụ đám mây hiện hành
-  - Kiểm thử hồi quy và kế hoạch khôi phục phiên bản
-- level1: Chẩn đoán
+  - Aligning Spring Cloud Function, Boot, BOM, and Runtime Versions
+  - Auditing API, Property, and Default Behavior Changes
+  - Checking JSON Conversion and Allowed Deserialization Types
+  - Verifying Web Adapters, Routing, and Headers After Upgrades
+  - Migrating Deprecated Serverless Handlers
+  - Preserving Function Names, Compositions, and Event Contracts
+  - Reconciling Legacy Docs with Current Cloud Runtime Generations
+  - Regression Testing and Rollback Planning
+- level1: Troubleshooting
   level2:
-  - Không tìm thấy hàm trong FunctionCatalog
-  - Hàm ngoài ý muốn được đăng ký hoặc công bố
-  - Tra cứu tên sai vẫn trả hàm khi bật cơ chế tra cứu dự phòng
-  - Chuyển đổi JSON thất bại hoặc nhận Map thay vì POJO
-  - Chữ ký generic bị mất sau đăng ký hoặc đóng gói
-  - Ghép hàm sai thứ tự hoặc không tương thích kiểu
-  - Header định tuyến không có tác dụng với luồng phản ứng
-  - Luồng Flux không được xử lý do thiếu đăng ký nhận dữ liệu
-  - HTTP trả sai đường dẫn, method hoặc content type
-  - Header bị mất, bị sao chép ngoài ý muốn hoặc bổ sung thất bại
-  - Handler serverless không khởi tạo được lớp ứng dụng
-  - Nạp JAR lỗi do ClassLoader, manifest hoặc phụ thuộc
-  - Thời gian khởi động dài, vượt timeout hoặc lặp tác dụng phụ
-- level1: Thực hành
+  - Function Not Found in FunctionCatalog
+  - Unintended Function Registered or Exposed
+  - Wrong Name Lookup Still Returns a Function Due to Single-Function Fallback
+  - JSON Conversion Fails or Delivers a Map Instead of a POJO
+  - Generic Type Signature Lost After Registration or Packaging
+  - Invalid Composition Order or Type Mismatch
+  - Routing Header Ignored in Reactive Streams
+  - Flux Stream Never Executes Because Nothing Subscribes
+  - HTTP Returns Wrong Path, Method, or Content-Type
+  - Headers Dropped, Unexpectedly Copied, or Mapping Failed
+  - Serverless Handler Fails to Initialize the Application Class
+  - JAR Loading Fails Due to ClassLoader, Manifest, or Dependencies
+  - Long Cold Starts, Timeouts, or Repeated Side Effects
+- level1: Hands-On Labs
   level2:
-  - Xây dựng bộ Supplier, Function và Consumer xử lý văn bản
-  - Chuyển JSON thành POJO với converter tùy chỉnh
-  - Ghép chuỗi kiểm tra và xử lý đơn hàng
-  - Định tuyến theo header với danh sách hàm được phép
-  - Bổ sung metadata và kiểm chứng quy tắc truyền header
-  - Tách và kết hợp nhiều luồng bằng Reactor Tuple
-  - Công bố cùng một hàm qua HTTP và Spring Cloud Stream
-  - Dùng FunctionFlowBuilder trong luồng Spring Integration
-  - Nạp hàm từ JAR độc lập và kiểm tra ranh giới kiểu
-  - Đưa nghiệp vụ lên một adapter serverless rồi đối chiếu kết quả
-  - Mô phỏng lỗi, dữ liệu lặp và nhiều lần gọi đồng thời
-  - Đo khởi động, bảo vệ điểm vào và hoàn thiện kiểm thử triển khai
+  - Building a Text-Processing Supplier, Function, and Consumer Set
+  - Converting JSON to POJOs with a Custom MessageConverter
+  - Composing Validation and Order Processing Pipelines
+  - Header-Based Routing with an Allowlisted Set of Functions
+  - Adding Metadata and Verifying Header Propagation Rules
+  - Splitting and Joining Streams with Reactor Tuples
+  - Exposing the Same Function via HTTP and Spring Cloud Stream
+  - Using FunctionFlowBuilder in a Spring Integration Flow
+  - Loading a Function from an External JAR and Testing Type Boundaries
+  - Deploying Business Logic to a Serverless Adapter and Comparing Results
+  - Simulating Errors, Duplicate Inputs, and Concurrent Invocations
+  - Measuring Cold Starts, Securing Entry Points, and Completing Deployment Tests

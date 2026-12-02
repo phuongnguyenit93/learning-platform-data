@@ -1,0 +1,326 @@
+menu:
+- level1: Tracing Fundamentals
+  level2:
+  - What distributed tracing is and what problems it solves
+  - Journey of a request across multiple services
+  - Role of tracing in observability
+  - Distinguishing traces, logs, metrics, and profiling
+  - From a user action to internal system work
+  - Visibility into execution path, timing, and outcomes
+  - When tracing helps and when to combine other signals
+  - 'Limits of traces: observed data does not prove root cause alone'
+- level1: Trace Model
+  level2:
+  - 'Trace: collection of spans belonging to a workflow'
+  - 'Span: unit representing an operation with start and end times'
+  - Trace ID and span ID
+  - Root span, parent span, and child span
+  - Parent-child and causal relationships
+  - Span trees and additional relationships via span links
+  - A single trace across processes, hosts, and deployment regions
+  - Multiple traces belonging to one business journey
+  - Distinguishing trace ID, request ID, and business transaction ID
+  - Limits of inferring order from span arrival sequence
+- level1: Span Lifecycle
+  level2:
+  - Defining start and end boundaries of an operation
+  - Creating, activating, and ending a span
+  - Current span and active scope
+  - Distinguishing span lifetime from context activation scope
+  - Restoring the previous span when exiting nested scopes
+  - Ending spans on success, failure, or cancellation
+  - Ending asynchronous spans when work truly completes
+  - Unended spans, double ending, and recording data after completion
+  - Span lifecycle ownership between libraries and application code
+- level1: Span Data
+  level2:
+  - Span name and meaning of the described operation
+  - Start time, end time, and execution duration
+  - 'Attributes: keys, values, and data types'
+  - Span events and key execution milestones
+  - 'Span links: linked context and accompanying details'
+  - 'Span kind: INTERNAL, SERVER, CLIENT, PRODUCER, and CONSUMER'
+  - 'Span status: UNSET, OK, and ERROR'
+  - Exception details and relationship to error status
+  - Resource describing the telemetry origin
+  - Instrumentation scope
+  - Distinguishing operation identity data from diagnostic data
+- level1: Trace Context
+  level2:
+  - Span context and minimal correlation information
+  - Active context within a process
+  - Local context vs context received from another process
+  - Trace flags and propagated state information
+  - Valid, invalid, and missing contexts
+  - Creating child spans from an incoming context
+  - Starting a new trace and intentionally setting trace boundaries
+  - Baggage and its intended uses
+  - Distinguishing baggage, span attributes, and resource attributes
+  - Context lifetime limits and usage boundaries
+- level1: Context Propagation
+  level2:
+  - Context propagation across system boundaries
+  - Context carrier, injection, and extraction
+  - Role of the context propagator
+  - 'W3C Trace Context: roles of traceparent and tracestate'
+  - Propagating baggage and limiting shared data
+  - Context via HTTP headers, RPC metadata, and message headers
+  - When proxies or gateways strip trace headers
+  - Propagation format compatibility and mismatched configurations
+  - Handling missing, malformed, or untrusted contexts
+  - Trust boundaries across clients, internal services, and partners
+  - Context propagation with automatic vs manual instrumentation
+- level1: Asynchronous Flows
+  level2:
+  - Why execution thread relationships do not equal span relationships
+  - Capturing context before offloading work to another thread
+  - Restoring and detaching context in asynchronous tasks
+  - Distinguishing scheduling queue time from execution time
+  - Splitting work into parallel branches (fan-out)
+  - Aggregating branch results (fan-in) and modeling links
+  - Callbacks, processing chains, and completion boundaries
+  - Detached tasks and choosing existing vs new traces
+  - Cancellation, timeouts, and background work continuing to run
+  - Context leakage risks across tasks sharing a thread
+- level1: Messaging and Background Tasks
+  level2:
+  - Tracing from producer through broker to consumer
+  - Distinguishing message creation, send, receive, and processing
+  - Relationship between queue latency and processing time
+  - Propagating context via message metadata
+  - One message, multiple consumers, and causal relationships
+  - 'Batch receive and processing: multiple sources and span links'
+  - Retries, reprocessing, and distinguishing attempts
+  - Failed messages, dead-letter queues, and recovery flows
+  - Scheduled jobs, background tasks, and root span choices
+  - Linking traces across long-running multi-stage workflows
+- level1: Instrumentation
+  level2:
+  - Instrumentation across libraries, applications, and infrastructure
+  - Automatic vs manual instrumentation
+  - Choosing span boundaries based on diagnostic questions
+  - Technical communication spans vs business operation spans
+  - Enriching existing spans instead of creating redundant spans
+  - Creating spans for critical uninstrumented operations
+  - Defining who creates, activates, and ends a span
+  - Avoiding spans for every function or loop iteration
+  - Controlling instrumentation impact on application behavior
+  - Distinguishing instrumentation API, processing SDK, and exporters
+- level1: Semantic Conventions
+  level2:
+  - Role of semantic conventions
+  - Naming spans using stable operation patterns
+  - Distinguishing raw URL paths from HTTP route templates
+  - Selecting attributes with high diagnostic value
+  - Attribute cardinality and unbounded growth risks
+  - Identifying service, version, and deployment environment
+  - Distinguishing service, service instance, and host
+  - Resource attributes, span attributes, and their scopes
+  - Standardizing unit names, error codes, and business identifiers
+  - Distinguishing producer-emitted data from backend-inferred data
+  - Managing compatibility during semantic convention changes
+- level1: Collection and Export
+  level2:
+  - Data flow from application to trace query backend
+  - Tracer provider and SDK processing pipeline
+  - Span processors and exporters
+  - Synchronous export, batching, and background processing
+  - Role of the collector in receiving, processing, and forwarding
+  - Agent (sidecar/host) vs gateway collector deployment patterns
+  - Export protocols vs context propagation protocols
+  - Queues, retries, and behavior when destinations slow down
+  - Potential data loss points in the collection pipeline
+  - Flushing pending spans and graceful shutdown
+  - Monitoring the health of the trace collection pipeline itself
+- level1: Trace Sampling
+  level2:
+  - 'Sampling: purpose and information trade-offs'
+  - Distinguishing drop, record-only, and record-and-sample decisions
+  - Head-based sampling
+  - Parent-based sampling
+  - Ratio-based sampling and per-trace consistency
+  - Tail-based sampling
+  - Policies prioritizing errors, slow traces, or critical paths
+  - Decision wait window and memory limits in tail sampling
+  - Late-arriving spans, missing spans, and sampling edge cases
+  - Effects of multi-tier sampling across apps and collectors
+  - Sampling bias and limits on error rate or latency inference
+  - Choosing sampling policies by traffic, investigation needs, and budget
+- level1: Storage and Querying
+  level2:
+  - Trace storage units and assembling related spans
+  - Ingestion latency and query availability
+  - Looking up traces by trace ID
+  - Searching traces by service, operation, time, and outcome
+  - Filtering by attributes, duration, and events
+  - Query time ranges and blind spots from misselected windows
+  - Indexes, searchable fields, and indexing costs
+  - Retention policies and differences across storage tiers
+  - Pagination, result limits, and bias from viewing subsets
+  - Trace access control and tenant or team data isolation
+- level1: Reading and Interpreting Traces
+  level2:
+  - Reading waterfall timeline visualizations
+  - Time axis, span duration, and nesting relationships
+  - Identifying services, span kinds, and communication boundaries
+  - Distinguishing sequential execution, parallelism, and waiting
+  - Reading events, attributes, links, and error details
+  - Distinguishing synthetic or inferred spans from instrumented spans
+  - Missing spans, orphan spans, and incomplete traces
+  - Impact of clock skew on span timeline alignment
+  - Distinguishing observed execution time from uninstrumented gaps
+  - Comparing observed traces against expected request paths
+- level1: Latency Analysis
+  level2:
+  - Breaking down end-to-end latency into contributing stages
+  - Total (inclusive) time vs self (exclusive) span time
+  - Why total request latency is not the sum of all span durations
+  - Critical path analysis across parallel branches
+  - Separating processing time, queueing delay, and dependency wait
+  - Separating client time, server time, and unobserved network gaps
+  - Detecting unnecessary sequential calls and N+1 query patterns
+  - Comparing fast and slow traces of the same operation
+  - Impact of retries, timeouts, and fallback calls on latency
+  - Tail latency and limits of analyzing a single trace
+  - Turning trace symptoms into testable hypotheses
+- level1: Error Analysis
+  level2:
+  - Distinguishing technical failures, business outcomes, and client errors
+  - Span status, response codes, and exceptions as distinct signals
+  - Why recording an exception does not automatically set error status
+  - Caught, translated, and recovered errors
+  - Pinpointing where an error originates vs where it surfaces
+  - Tracing error propagation across multiple services
+  - Separating primary errors from secondary retry or timeout failures
+  - Rejected requests, task cancellations, and client disconnects
+  - When an intermediate span fails yet the end-to-end request succeeds
+  - Corroborating traces with other evidence before concluding root cause
+- level1: Signal Correlation
+  level2:
+  - Correlating logs with trace ID and span ID
+  - Injecting trace context into logs and handling missing active spans
+  - Pivoting from a log entry to a trace and back to related logs
+  - Aggregated metrics vs individual execution traces
+  - Metric exemplars linking metrics to traces
+  - Why trace IDs must not be used as metric labels
+  - Service dependency graphs derived from spans
+  - Distinguishing observed dependency maps from full architecture
+  - Navigating from alerts to relevant trace sets
+  - Impact of sampling on trace-derived metrics and service maps
+- level1: Tracing Communication
+  level2:
+  - Client and server spans in HTTP and RPC calls
+  - Timing relationship between CLIENT and SERVER spans
+  - Traversing proxies, API gateways, and load balancers
+  - Nested calls and multi-tier dependency chains
+  - Individual retry attempts vs overall logical operation
+  - Reconnections, redirects, and fallback or hedged requests
+  - Long-lived responses and streaming communication
+  - Boundaries when external dependencies do not propagate context
+  - End-to-end tracing from browsers or mobile clients to backend services
+- level1: Tracing Data Access
+  level2:
+  - Spans for database queries and storage operations
+  - Distinguishing connection pool wait from query execution
+  - Transaction boundaries and contained data operations
+  - Batch database operations and clear span semantics
+  - Cache lookups, hits, and cache-miss fallback paths
+  - Tracing calls to search engines and object storage
+  - Distinguishing client driver time from database server execution
+  - Repeated query sequences and cumulative request overhead
+  - Sanitizing sensitive data in query statements and parameters
+- level1: Tracing on the JVM
+  level2:
+  - Thread-bound context model and ThreadLocal limitations
+  - Thread reuse in pools and mandatory context cleanup
+  - Executors, thread pools, and task context propagation
+  - CompletableFuture and asynchronous completion chains
+  - Virtual threads and traceable task boundaries
+  - Servlet execution model and sync vs async request lifecycles
+  - Reactive streams and pipeline-scoped context propagation
+  - Distinguishing assembly time, subscription time, and signal emission
+  - Instrumenting HTTP clients, JDBC drivers, and messaging libraries
+  - Combining Java agents, library integrations, and manual instrumentation
+  - Verifying instrumentation preserves results, exceptions, and cancellation
+- level1: Testing Tracing
+  level2:
+  - Acceptance criteria for workflow trace output
+  - Verifying parent-child hierarchy and trace/span identities
+  - Verifying span completion timing and expected span counts
+  - Verifying span names, attributes, kinds, and statuses
+  - Testing context injection and extraction across service boundaries
+  - Testing async execution, concurrency, and thread pool reuse
+  - Testing errors, retries, cancellations, and timeouts
+  - Testing sampling rules and unsampled traces
+  - End-to-end testing from instrumentation to trace query
+  - Testing against sensitive data leaks and cross-request context bleed
+  - Comparing application behavior before and after enabling tracing
+- level1: Trace Data Quality
+  level2:
+  - Broken traces across communication boundaries
+  - Split traces caused by ignoring incoming context
+  - Incorrect parent-child links and spans attached to wrong requests
+  - Duplicate spans from overlapping instrumentation layers
+  - Unclosed spans and lost spans during process shutdown
+  - Missing spans due to sampling, full buffers, or export failures
+  - Sent traces not yet searchable in the backend
+  - Wrong service names, missing resources, and inconsistent attributes
+  - Anomalous durations from clock skew or incorrect lifecycle bounds
+  - Isolating defects across source, transport, processing, and storage
+  - Monitoring received, exported, failed, and dropped span metrics
+- level1: Performance and Cost
+  level2:
+  - CPU, memory, and allocation overhead of span creation
+  - Network, buffering, and telemetry export overhead
+  - Impact of span count per request
+  - Impact of attribute, event, and link counts per span
+  - Bounding attribute value sizes and overall trace volume
+  - Backpressure and trade-offs when export pipelines saturate
+  - Balancing sampling rates, span granularity, and retention
+  - Optimizing indexed fields around actual investigation needs
+  - Measuring overhead via load tests with and without tracing
+  - Allocating observability budgets across services and business flows
+- level1: Security and Privacy
+  level2:
+  - Identifying secrets and personal data entering traces
+  - Restricting sensitive data in URLs, headers, payloads, and exceptions
+  - Risks of placing sensitive information into baggage
+  - Filtering, masking, or dropping sensitive data at the source
+  - Authenticating and encrypting trace transport channels
+  - Access control for trace queries, exports, and pipeline config
+  - Isolating trace data across environments, teams, and tenants
+  - External trace contexts and context spoofing risks
+  - Enforcing context size limits to prevent resource abuse
+  - Retention, deletion, and access auditing policies
+- level1: Tracing Governance
+  level2:
+  - Defining tracing objectives and rollout scope
+  - Prioritizing critical user journeys and dependencies
+  - Assigning ownership for instrumentation, collectors, and storage
+  - Shared standards for service names, attributes, and allowed fields
+  - Managing tracing config across environments and app versions
+  - Incremental rollout, verification, and rollback practices
+  - Compatibility when upgrading agents, SDKs, or integrations
+  - Documenting uninstrumented boundaries and sampling limits
+  - Periodic reviews of diagnostic value, data quality, and cost
+- level1: Tracing Ecosystem
+  level2:
+  - Data standards, transport protocols, and storage backends as distinct layers
+  - Role of OpenTelemetry in instrumentation and telemetry pipelines
+  - Role of Micrometer Tracing in Java applications
+  - Roles of Jaeger, Zipkin, and Grafana Tempo in storage and querying
+  - Distinguishing the trace viewer UI from ingestion capabilities
+  - Interoperability and migration limits across tracing tools
+  - Separating core tracing concepts from tool-specific configuration
+- level1: Comprehensive Practice
+  level2:
+  - Diagramming a trace model for a multi-service request
+  - Designing spans and attributes for a business workflow
+  - Verifying context propagation across HTTP and async tasks
+  - Designing span relationships for messages, batches, and retries
+  - Reading traces to find the critical path and unobserved gaps
+  - Analyzing dependency errors with retries and fallbacks
+  - Isolating broken traces or missing telemetry data
+  - Evaluating sampling policy impact on incident investigations
+  - Correlating an alert across metrics, logs, and traces
+  - Reviewing a tracing design for quality, security, and cost

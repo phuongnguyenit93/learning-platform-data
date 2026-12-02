@@ -1,0 +1,494 @@
+menu:
+- level1: Spring Vault Overview
+  level2:
+  - What Spring Vault Is and the Secrets Management Problem
+  - Credentials, Encryption Keys, and Sensitive Configuration
+  - Relationship Between Spring Applications, Client Libraries, and Vault Server
+  - Static Secrets, Dynamic Secrets, and Usage Lifecycles
+  - Application Authentication to Vault and Access Authorization
+  - Distinguishing Spring Vault from Spring Cloud Vault and Spring Security
+  - Comparing Direct API, PropertySource, and Repository Approaches
+  - Library Responsibilities vs. Vault Operational Responsibilities
+  - Learning Path from Reading Secrets to Managing Lifecycles
+- level1: Vault Fundamentals
+  level2:
+  - Secrets Engines and Mount Paths
+  - Auth Methods, Roles, and Application Identities
+  - Logical Paths, API Prefixes, and Relative Paths
+  - Tokens, Policies, and Granted Capabilities
+  - Lease IDs, TTLs, and Renewability
+  - Namespaces and Edition-Based Organizational Boundaries
+  - Sealing, Unsealing, and Server Readiness States
+  - Storage Backends, Encryption at Rest, and TLS Connections
+  - Pre-Stored Secrets vs. On-Demand Dynamic Credentials
+  - Audit Logs and Per-Request Tracing
+  - Roles of the CLI, HTTP API, and Java Client Library
+  - 'Reading Response Structures: data, auth, metadata, and Lease Info'
+- level1: Access Control and Policies
+  level2:
+  - Policies and the Principle of Least Privilege
+  - 'Capabilities: create, read, update, delete, list, and Special Permissions'
+  - Matching Policy Paths to Actual Mount Paths
+  - Data and Metadata Paths in KV Version 2
+  - Distinguishing Successful Authentication from Secret Read Authorization
+  - Auth Method Roles vs. Secrets Engine Roles
+  - Application Tokens vs. Administrative Tokens
+  - Lookup, Renew, and Revoke Capabilities for Lifecycle Management
+  - Mount Discovery Permissions and Internal APIs Called by Abstractions
+  - Designing Policies per Service and Environment
+  - Verifying Allowed and Denied Operations in Practice
+- level1: Versions and Dependencies
+  level2:
+  - Choosing the Right Spring Vault Line for Java and Spring Framework
+  - Relationship Between Spring Vault, Spring Boot, and Spring Cloud Release Trains
+  - API Differences Across 3.x, 4.0, and 4.1+
+  - spring-vault-core Dependency and Optional Modules
+  - HTTP Clients, JSON Libraries, and Data Converters
+  - Dependencies for Reactor and Non-Blocking Clients
+  - Cloud-Specific SDK Dependencies for Cloud Auth Methods
+  - Spring Data Dependencies for Vault Repositories
+  - Pinning Versions and Inspecting Transitive Dependencies
+  - Reading API Docs and Release Notes for Your Target Version
+- level1: Local Lab Environment
+  level2:
+  - Setting Up a Local Vault Environment for Learning
+  - Distinguishing Dev Mode Servers from Production Configurations
+  - Seeding Sample Data and Dedicated Mounts for Labs
+  - Preparing Tokens or Roles with Scoped Permissions for Examples
+  - Reading and Writing via CLI to Verify Paths
+  - Preparing Certificates and Truststores for TLS Exercises
+  - Separating Local, Test, and Deployment Configurations
+  - Mock Data, Externalized Configuration, and Cleanup Scope
+  - Verifying Connectivity and Server Status Before Running Applications
+  - Designing Reproducible and Self-Contained Lab Exercises
+- level1: Client Architecture
+  level2:
+  - VaultOperations and the Synchronous Access Contract
+  - VaultTemplate and Engine-Specific Operation Groups
+  - VaultEndpoint and VaultEndpointProvider
+  - ClientAuthentication and Obtaining a VaultToken
+  - SessionManager and Reusing Authenticated Sessions
+  - ClientOptions, TLS Configuration, and HTTP Transport
+  - RestClient-Based VaultClient Starting in Spring Vault 4.1
+  - ReactiveVaultOperations and Non-Blocking Components
+  - SecretLeaseContainer and Tracking Leased Secrets
+  - PropertySource and Repositories Built on Core APIs
+  - Bean Lifecycles During Startup, Runtime, and Shutdown
+  - Designing a Secret Access Layer for Business Needs
+- level1: Java Configuration
+  level2:
+  - Minimal Beans Required to Read a Secret
+  - AbstractVaultConfiguration and Required Overrides
+  - Configuring VaultEndpoint per Environment
+  - Providing ClientAuthentication and Auth Options
+  - Configuring SessionManager and TaskScheduler
+  - Instantiating VaultTemplate with Version-Appropriate Constructors
+  - Customizing VaultClient on Supported Versions
+  - EnvironmentVaultConfiguration and vault.* Properties
+  - Reading Configuration from Environment at the Right Initialization Phase
+  - Creating Multiple Clients for Distinct Targets or Identities
+  - Using Spring Vault Inside or Outside an ApplicationContext
+  - Closing Clients and Stopping Background Tasks Cleanly
+- level1: HTTP and TLS
+  level2:
+  - Scheme, Host, Port, and Path Prefix of Vault Addresses
+  - Connect, Read, and Transport Timeout Limits
+  - Connection Reuse, Connection Pools, and Concurrency Limits
+  - Truststores, Internal CAs, and Hostname Verification
+  - Keystores and Client Certificates When Required
+  - Distinguishing Transport TLS from the Cert Auth Method
+  - Configuring Proxies and Network Routes to Vault
+  - Namespace Headers and Request Scoping
+  - Controlling Paths and Absolute URLs Passed to the Client
+  - Authentication Headers and Custom Interceptor Boundaries
+  - Verifying Configuration When Switching HTTP Clients or Upgrading
+  - Diagnosing DNS, TLS Handshake, and Connection Refused Errors
+- level1: VaultTemplate
+  level2:
+  - Reading Data with read and VaultResponse
+  - Writing Data with write and Input Objects
+  - Deleting by Path with delete
+  - Listing Keys with list and Handling Results
+  - Reading Data Directly into Typed Java Objects
+  - Empty Responses, Missing Data, and Required Fields
+  - Reading Metadata, Warnings, and Lease Info from Responses
+  - Selecting opsFor Groups Matching the Secrets Engine Type
+  - Session-Bound and Sessionless Callbacks
+  - Calling Endpoints Without Specialized Abstractions
+  - Mapping HTTP Errors to Library Exceptions
+  - Reusing Templates and Keeping Configuration Stable
+  - Correlating Template Calls with Vault's HTTP API
+- level1: KV Version 1
+  level2:
+  - Single Current Value per Key Model
+  - VaultKeyValueOperations and Selecting KV_1
+  - Mount Paths and Relative Secret Paths
+  - Writing Maps or Java Objects to a Key
+  - Reading Back Data and Verifying Value Types
+  - Replacing Data and Avoiding Dropping Fields on Write
+  - Listing Keys by Folder Path
+  - Deleting Data and Impact Scope
+  - Distinguishing Engine Version from Secret Version
+  - Choosing Specialized KV APIs vs. Direct Path Operations
+- level1: KV Version 2
+  level2:
+  - Data Versioning, Timestamps, and Metadata
+  - VaultKeyValueOperations with KV_2
+  - VaultVersionedKeyValueOperations and the Versioned Type
+  - Logical Paths vs. data, metadata, delete, and destroy Endpoints
+  - Reading the Latest Version and Specific Versions
+  - Writing New Versions and Retrieving Returned Metadata
+  - Check-and-Set (CAS) for Detecting Concurrent Updates
+  - Requiring Create-Only or Version-Matched Updates
+  - Handling CAS Mismatches and Retry Strategies
+  - Soft-Deleting Current or Specific Versions
+  - Restoring Soft-Deleted Versions with undelete
+  - Permanently Erasing Version Data with destroy
+  - Deleting Metadata and All Version History for a Key
+  - History Limits, Custom Metadata, and Deletion Policies
+  - Distinguishing Deleted, Destroyed, and Non-Existent Keys
+  - Comparing Full Replacement put vs. Partial Patching Where Supported
+- level1: Data Mapping
+  level2:
+  - VaultResponse, VaultResponseSupport, and Business Data Payloads
+  - Nested Maps, Collections, and JSON Value Types
+  - Mapping Responses to DTOs Instead of Passing Maps Across Layers
+  - Property Naming Conventions and JSON Converter Configuration
+  - Generic and Parameterized Types When Reading Responses
+  - Handling Missing Fields, Nulls, and Schema Evolution
+  - Versioned Wrappers and Separating Metadata from Values
+  - Representing Bytes, Strings, and Base64 by Endpoint
+  - Preventing DTOs Containing Secrets from Leaking into Logs or Errors
+  - Testing Data Mapping with Fixtures and Minimal Responses
+- level1: Authentication Fundamentals
+  level2:
+  - The Bootstrap Identity Problem for Applications
+  - ClientAuthentication and the VaultToken Contract
+  - VaultToken, LoginToken, and Associated Lifecycle Metadata
+  - TokenAuthentication with Externally Provisioned Tokens
+  - Selecting Authentication Methods by Runtime Environment
+  - Auth Method Mount Paths and Target Roles
+  - Providing Credentials from Externalized Configuration
+  - Separating Vault Login Credentials from Target Secrets
+  - Login Timing and Token Reuse
+  - Inspecting Capabilities and Renewability of Issued Tokens
+  - Distinguishing Application Authentication from End-User Authentication
+  - Designing Failure Behavior When Initial Credentials Are Unavailable
+- level1: AppRole Authentication
+  level2:
+  - RoleId, SecretId, and Role Binding Constraints
+  - AppRoleAuthentication and AppRoleAuthenticationOptions
+  - Supplying RoleId and SecretId Directly
+  - Pull Mode Retrieval with a Bootstrap Identity
+  - Response-Wrapped SecretId and the Unwrap Step
+  - Combining Push, Pull, and Wrapped Modes as Needed
+  - TTL, Usage Limits, and SecretId Lifecycles
+  - CIDR Restrictions and Server-Side Vault Conditions
+  - Issuing Fresh SecretIds on Application Redeployment
+  - Separating the Identity Issuer from the Secret-Consuming Process
+  - Handling Invalid, Expired, or Exhausted SecretIds
+  - Testing Re-Login When Bootstrap Credentials Change
+- level1: Kubernetes and JWT
+  level2:
+  - KubernetesAuthentication and the Role of ServiceAccounts
+  - Pod-Mounted Tokens and JWT Token Sources
+  - Re-Reading Tokens When Projected Tokens Rotate
+  - Allowed Roles, Kubernetes Namespaces, and ServiceAccount Names
+  - Audience, Issuer, and Vault-Side Verification Rules
+  - Distinguishing the Kubernetes Auth Method from the JWT Auth Method
+  - JwtAuthentication and JwtAuthenticationOptions
+  - Supplying JWTs by Static Value or Supplier
+  - JWKS, Public Keys, and Vault Identity Verification Sources
+  - Distinguishing Input JWT TTL from Vault Token TTL
+  - Handling Token Expiration, Pod Restarts, and Re-Authentication
+  - Testing Workload Permissions by Namespace and Role
+- level1: Cloud Authentication
+  level2:
+  - AWS IAM and Signed Requests for Identity Proof
+  - AWS Credential Sources and Application Execution Identity Permissions
+  - AWS EC2 and Instance Identity Documents from Metadata Service
+  - Nonces and Re-Authentication Lifecycles with AWS EC2
+  - IMDS and Options Supported by Client Version
+  - Azure Managed Identity and VM Environment Metadata
+  - GCP GCE and Identity Proof from Instance Metadata
+  - GCP IAM Credentials API and Signing Service Account JWTs
+  - GcpIamCredentialsAuthentication vs. Legacy GCP APIs
+  - PCF and Platform-Issued Application Instance Certificates
+  - Role Options, Auth Paths, and Required Cloud SDKs
+  - Reactive Support Limitations Across Cloud Auth Mechanisms
+  - Testing Cloud Permissions Independently from Vault Policies
+- level1: Certificates and Credentials
+  level2:
+  - ClientCertificateAuthentication and the Cert Auth Method
+  - Keystores Containing Client Certificates and Private Keys
+  - Certificate Role Names and Custom Auth Mounts
+  - Rotating Input Certificates and Triggering Re-Authentication
+  - UserPasswordAuthentication with userpass
+  - Corresponding Mechanisms for LDAP, Okta, and RADIUS
+  - GitHubAuthentication and Personal Access Tokens for Identity
+  - CubbyholeAuthentication and Initial Tokens for Retrieving Wrapped Tokens
+  - Choosing User-Based vs. Service-Identity Authentication
+  - Controlling Where Passwords, Tokens, and Private Keys Are Sourced
+- level1: Sessions and Token Lifecycle
+  level2:
+  - SessionManager and Why Applications Avoid Re-Authenticating per Read
+  - SimpleSessionManager and Its Scope of Responsibility
+  - LifecycleAwareSessionManager and Background Renewal Scheduling
+  - Token Lookup to Determine Remaining TTL and Renewability
+  - Service Tokens, Batch Tokens, and Lifecycle Management Capabilities
+  - TTL, Max TTL, and Server-Enforced Renewal Limits
+  - Re-Authenticating When a Token Becomes Unusable
+  - AuthenticationListener and AuthenticationErrorListener
+  - Synchronizing Concurrent Requests Needing a Fresh Token
+  - Revoking Tokens on Shutdown by Token Type and Configuration
+  - Distinguishing Client-Created Tokens from Externally Managed Tokens
+  - Impact of Token Revocation on Active Child Leases
+  - Testing Renewal Failures, Expiration, and ApplicationContext Shutdown
+  - Keeping Token Details Out of User-Facing Responses
+- level1: Authentication Steps
+  level2:
+  - Describing Authentication Flows Independently of Execution Model
+  - 'AuthenticationSteps: Fetch, Transform, and Submit Operations'
+  - AuthenticationStepsFactory in Supported Auth Methods
+  - AuthenticationStepsExecutor for Synchronous Login
+  - AuthenticationStepsOperator for Reactive Login
+  - Passing Data and Paths Between Authentication Steps
+  - Fetching Fresh Credentials via Suppliers During Re-Login
+  - Customizing Login Flows While Preserving Responsibility Boundaries
+  - Auth Methods That Do Not Support Non-Blocking Step Chains
+  - Testing Authentication Steps with Mock Inputs and Responses
+- level1: Lease Lifecycle
+  level2:
+  - Lease IDs, Durations, and the renewable Attribute
+  - Distinguishing Dynamic Secret Leases from Advisory KV TTLs
+  - Renewal Requests and Actual Server-Granted Durations
+  - Max TTL Limits and When Fresh Secrets Must Be Acquired
+  - SecretLeaseContainer and ApplicationContext Lifecycle Binding
+  - RequestedSecret with Renew vs. Rotate Modes
+  - TaskScheduler, Expiry Thresholds, and Minimum Renewal Intervals
+  - LeaseListener for Created, Renewed, and Expired Events
+  - LeaseErrorListener and Secret Retrieval or Renewal Errors
+  - Client-Side Events and Lag in Detecting Expired Secrets
+  - Impact of Clock Skew and Delayed Background Tasks
+  - Revoking Leases When No Longer Needed
+  - Interaction Between Re-Authentication and Secret Registrations
+  - Testing Lease Lifecycles with Short TTLs and Controlled Clocks
+- level1: In-App Secret Rotation
+  level2:
+  - Renewing Existing Credentials vs. Obtaining a New Credential Set
+  - Consuming Updated Credentials from Lease Events
+  - ManagedSecret and SecretRegistrar Starting in Spring Vault 4.1
+  - Typed Secret Access via SecretAccessor
+  - Ordering Secret Registration and Dependent Component Initialization
+  - Updating Credentials on Connection Pools and HTTP Clients
+  - Handling In-Flight Connections When Old Credentials Are Revoked
+  - Distinguishing PropertySource Updates from Captured Bean Values
+  - Synchronizing Credential Updates Across Application Threads
+  - Behavior When Fetching Rotated Secrets Fails
+  - Caching Scope and Validity Windows for Retrieved Secrets
+  - Testing Continuous Application Operation Across Multiple Rotations
+- level1: Configuration Sources
+  level2:
+  - VaultPropertySource and the Spring Environment
+  - Programmatic PropertySource Registration
+  - '@VaultPropertySource on Configuration Classes'
+  - KV v1, KV v2 Paths, and Abstraction Conventions
+  - Precedence Between Vault and Other Configuration Sources
+  - Property Name Prefixes and Avoiding Key Collisions
+  - Placeholders in Paths and Prerequisite Property Availability
+  - Flattening Nested Values into Application Properties
+  - Timing Secret Retrieval Before Dependent Beans Are Created
+  - Renewal and Rotation Modes for Configuration Sources
+  - Re-Reading Environment vs. Limitations of Already-Bound Bean Values
+  - Separating Vault Connection Settings from Secrets Loaded from Vault
+  - Boundaries with Spring Cloud Vault Config Data Loading
+- level1: Reactive API
+  level2:
+  - ReactiveVaultTemplate and ReactiveVaultOperations
+  - Mono, Flux, and Lazy Request Execution Timing
+  - AbstractReactiveVaultConfiguration and Required Components
+  - ReactiveVaultClient on Supported Versions
+  - VaultTokenSupplier and Non-Blocking Token Acquisition
+  - ReactiveSessionManager and Reactive Renewal Management
+  - Reading, Writing, Deleting, and Mapping Data in Reactive Chains
+  - Engine-Specific Operation Groups in the Reactive API
+  - Callbacks for Session-Bound and Sessionless Reactive Requests
+  - Handling Empty Results, Errors, and Timeouts in Reactor
+  - Controlling Concurrent Requests to Vault
+  - Avoiding Blocking Calls Inside Non-Blocking Pipelines
+  - Testing Reactive Pipelines and Subscription Cancellation
+  - Closing Clients, Session Managers, and Underlying Resources
+- level1: Vault Repositories
+  level2:
+  - When to Use Repositories Instead of VaultOperations
+  - Spring Data Commons and Spring Data KeyValue Dependencies
+  - Enabling Repositories with @EnableVaultRepositories
+  - '@Secret and Domain Class Mapping'
+  - '@Id and How Storage Keys Are Constructed'
+  - CrudRepository for Save, Read, and Delete Operations
+  - Mount Selection and KV Version Detection
+  - Limitations of Derived Queries Beyond Identifier Properties
+  - Paging, Sorting, and Key-Reading Overhead
+  - Delete Semantics on Versioned KV Engines
+  - Mount Discovery Permissions Required by Repositories
+  - Testing Mapping and Avoiding Relational Database Assumptions
+- level1: Transit Encryption
+  level2:
+  - Transit Secrets Engine and Encryption-as-a-Service
+  - VaultTransitOperations and Target Mount Paths
+  - Creating Keys, Choosing Key Types, and Management Permissions
+  - Plaintext, Ciphertext, and Binary Data Representations
+  - Encrypting and Decrypting Single Values
+  - Batch Operations and Per-Item Error Handling
+  - Context, Key Derivation, and Usage Requirements
+  - Key Version Rotation and Decrypting Older Ciphertexts
+  - Rewrapping Ciphertexts to Newer Key Versions
+  - Data Keys and Envelope Encryption Patterns
+  - Digital Signing and Verification by Key Type
+  - HMAC, Hashing, and Their Distinct Use Cases
+  - Enforcing Minimum Allowed Key Versions
+  - Storing Ciphertexts in Applications and Separating Decryption Permissions
+  - Testing Wrong Contexts, Wrong Keys, and Invalid Inputs
+- level1: PKI Certificates
+  level2:
+  - PKI Secrets Engine, CAs, and Certificate Issuance Roles
+  - VaultPkiOperations and Supported Operations
+  - Requesting Certificates by Common Name, SANs, and TTL
+  - Receiving Certificates, CA Chains, and Private Keys
+  - Signing CSRs to Keep Private Key Generation in the Application
+  - Fetching Issuer Certificates by Library Version API
+  - Revoking Certificates by Serial Number
+  - Retrieving CRLs in PEM or DER Format
+  - Distinguishing Certificate Validity Periods from Secret Leases
+  - Issuing Replacement Certificates and Reloading TLS Components
+  - Separating CA/Role Administration from Application Client Operations
+  - Testing Role Constraints That Reject Disallowed Certificate Requests
+- level1: Cubbyhole and Response Wrapping
+  level2:
+  - Cubbyhole and Token-Scoped Secret Storage
+  - Distinguishing the Cubbyhole Secrets Engine from CubbyholeAuthentication
+  - Response Wrapping and Wrapping Tokens
+  - Wrapping Token TTL vs. Inner Payload Lifetime
+  - Requesting Response Wrapping per API Call
+  - Unwrapping and Single-Use Semantics
+  - Inspecting Creation Paths and Metadata of Wrapping Tokens
+  - Passing Bootstrap Credentials Across Deployment Boundaries
+  - Handling Already-Unwrapped, Expired, or Untrusted Tokens
+  - Separating Secret Creation Permissions from Final Unwrap Permissions
+- level1: Additional Secrets Engines
+  level2:
+  - Using read and write for Engines Without Dedicated APIs
+  - Database Secrets Engine and Dynamic Role Credentials
+  - Distinguishing Dynamic Database Roles from Static Account Secrets
+  - Cloud Secrets Engines and Time-Bound Issued Credentials
+  - SSH Signing and Endpoint Contract Requirements
+  - Mapping Engine-Specific Response Payloads
+  - VaultTransformOperations and Enterprise Feature Requirements
+  - Transform Encoding, Decoding, and Server-Side Role Configuration
+  - Distinguishing Tokenization, Masking, and Format-Preserving Encryption
+  - Batch Transform Operations and Per-Item Result Checks
+  - Matching Server Capabilities with Client Library Versions
+  - Choosing Dedicated Abstractions vs. Controlled HTTP Requests
+- level1: System API
+  level2:
+  - VaultSysOperations and Administrative Operation Scope
+  - Reading Health, Initialization, and Seal Status
+  - Distinguishing Active, Standby, and Unready Server States
+  - Listing and Configuring Secrets Engine Mounts
+  - Listing and Configuring Auth Mounts
+  - Reading, Creating, and Updating Policies
+  - VaultTokenOperations for Creating, Looking Up, Renewing, and Revoking Tokens
+  - Child Tokens, Orphan Tokens, and Revocation Cascades
+  - Lease APIs and Path-Prefix Revocation Impact
+  - Initializing, Sealing, and Unsealing in Dedicated Admin Labs
+  - Separating Operational Admin Clients from Application Identities
+  - Determining Required Capabilities for Each System Operation
+- level1: Application Integration
+  level2:
+  - Building a Secret Provider Layer Behind Business Contracts
+  - Injecting VaultOperations via DI and Isolating Controllers
+  - Choosing Startup Secret Loading vs. On-Demand Retrieval
+  - Managing Multiple Identities, Namespaces, and Mounts in One App
+  - Integrating Databases with Dynamic Credentials
+  - Integrating External Libraries Requiring API Keys or Certificates
+  - Vault Agent and Dividing Authentication Responsibilities
+  - Direct Client Calls vs. Reading Files Rendered by Vault Agent
+  - Combining with Spring Cloud Vault for Config Data Integration
+  - Configuration Precedence and Beans Managed by Each Component
+  - Choosing Update Mechanisms for Stateful Components
+  - Ensuring Required Secrets Are Ready Before Serving Traffic
+- level1: Errors and Resilience
+  level2:
+  - VaultException and Failed Request Context
+  - Distinguishing Authentication Denials from Policy Authorization Failures
+  - Missing Secrets, Wrong Mounts, and KV Version Mismatches
+  - CAS Mismatches and Handling Concurrent Writes
+  - Sealed, Uninitialized, or Failover-Transitioning Servers
+  - Network Errors, Timeouts, and Ambiguous Outcomes
+  - Retrying Read Operations and Bounding Retry Attempts
+  - Risks of Minting Extra Tokens or Dynamic Secrets When Retrying Writes
+  - Backoff, Jitter, and Avoiding Thundering Herds on Mass Restarts
+  - Behavior When Active Secrets Near Expiration During Outages
+  - Classifying Startup-Critical Secrets vs. Deferrable Secrets
+  - Preserving Root Causes Without Leaking Secrets in Error Messages
+  - Testing Recovery After Vault or Network Restoration
+- level1: Observability and Performance
+  level2:
+  - Measuring Login, Secret Read, and Cryptographic Operation Latency
+  - Monitoring Token Renewal, Lease Renewal, and Background Errors
+  - Correlating Application Logs with Request IDs and Vault Audit Logs
+  - Masking Secrets in HTTP Logs, Object Logs, and Error Messages
+  - Limiting Data Exposed Through Application Management Endpoints
+  - Reusing Clients and Avoiding Unnecessary Logins
+  - Sizing Connection Pools and Concurrency Limits
+  - Batching Requests When Supported by the Engine
+  - Time-Bounded Secret Caching and Controlling Stale Data
+  - Distinguishing Vault Health from Application Serving Capability
+  - Scaling Application Replicas and Impact on Token and Lease Counts
+  - Ordered Shutdown to Stop Background Tasks and Revoke Leases Cleanly
+- level1: Testing
+  level2:
+  - Testing Business Layers with Mock VaultOperations
+  - Testing Data Mapping Without Real Secrets
+  - Mocking HTTP to Verify Paths, Headers, and Payloads
+  - Ephemeral Vault Servers for Integration Testing
+  - Preparing Dedicated Policies and Identities per Test Suite
+  - Testing KV v1, KV v2, and CAS Updates
+  - Testing Soft Delete, Undelete, and Destroy in Test Environments
+  - Testing Login, Renewal, Expiration, and Token Revocation
+  - Testing Leases, Rotation, and Credential Consumers
+  - Testing Reactor Pipelines with StepVerifier
+  - Testing Authorization Errors, TLS Failures, and Disconnections
+  - Verifying Logs and Error Messages Contain No Sensitive Values
+  - Testing Concurrent Requests and ApplicationContext Lifecycles
+  - Managing Test Fixtures, Clocks, and Post-Test Resource Cleanup
+- level1: Upgrades and Compatibility
+  level2:
+  - Inventorying Vault, Spring, and HTTP Transport Versions
+  - Migrating Legacy RestTemplate APIs to Target-Version Equivalents
+  - VaultClient and New Customization Points in Version 4.1
+  - ReactiveVaultClient and Callback Changes Across Versions
+  - Auditing Deprecated Constructors and Methods
+  - Reviewing Serialization, Nullability Contracts, and Data Models
+  - Upgrading Cloud Authentication SDKs and Identity APIs
+  - ManagedSecret and Version-Appropriate Rotation Management
+  - Preserving Path Semantics, Namespaces, and Engine Versions
+  - Updating Policies for New Endpoints Called by Upgraded Clients
+  - Testing Token Lifecycles, Leases, and Shutdown After Upgrades
+  - Planning Rollouts When Multiple Application Versions Run Concurrently
+- level1: Capstone Labs
+  level2:
+  - Reading Sensitive Config from KV Using VaultTemplate
+  - Building a Secret Access Service with DTOs and Error Contracts
+  - Managing Versioned KV Secrets with Concurrent CAS Updates
+  - Authenticating via AppRole with Response-Wrapped SecretId
+  - Authenticating Kubernetes Workloads Using ServiceAccounts
+  - Integrating a Cloud Auth Method in a Simulated Environment
+  - Loading Configuration via VaultPropertySource
+  - Consuming Dynamic Database Credentials Across Multiple Rotations
+  - Encrypting Data with Transit and Rewrapping Ciphertexts
+  - Issuing Test PKI Certificates and Rotating Before Expiration
+  - Implementing Reactive Read and Update Chains
+  - Comparing Vault Repositories Against Direct KV APIs on the Same Data
+  - Reproducing Disconnections, Token Expiration, and Recovery
+  - Finalizing the Application with Policies, Tests, and Lifecycle Verification

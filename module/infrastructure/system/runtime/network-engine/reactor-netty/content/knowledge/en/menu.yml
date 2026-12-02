@@ -1,0 +1,439 @@
+menu:
+- level1: Overview
+  level2:
+  - What Reactor Netty is and what problems it solves
+  - Relationship among Reactor Netty, Netty, Reactor Core, and Reactive Streams
+  - Role of the network engine in the application stack
+  - Distinguishing a network library, an HTTP server, and a web framework
+  - 'Protocol families: TCP, UDP, HTTP, and WebSocket'
+  - Flow from application operations to sockets and response payloads
+  - Asynchronous, non-blocking model and demand-driven control
+  - Suitable use cases and limitations of Reactor Netty
+  - Operational and debugging trade-offs compared to blocking I/O
+  - Prerequisites and roadmap for navigating the documentation
+- level1: I/O Foundations
+  level2:
+  - Sockets, connections, ports, and remote endpoints
+  - Distinguishing TCP byte streams from UDP datagrams
+  - Partial reads and writes and message framing boundaries
+  - Blocking I/O, non-blocking I/O, and readiness notifications
+  - Application buffers, socket buffers, and OS kernel buffers
+  - Connections, HTTP requests, and protocol streams
+  - Graceful close, connection reset, and half-closed connections
+  - Distinguishing TCP keepalive from HTTP keep-alive
+  - Role of latency, bandwidth, and concurrent connection counts
+- level1: Reactive Streams
+  level2:
+  - Roles of Publisher, Subscriber, Subscription, and Processor
+  - Mono and Flux in network operations
+  - Building configurations versus subscription execution timing
+  - Request demand and backpressure
+  - Data, completion, error, and cancellation signals
+  - Composing read, transform, and write stages into a pipeline
+  - Distinguishing signal ordering from execution threads
+  - Multiple subscriptions and the risk of re-executing requests
+  - Boundaries for using block in startup or test code
+  - Minimum Reactor Core knowledge needed for network programming
+- level1: Dependencies and Versions
+  level2:
+  - The reactor-netty-core and reactor-netty-http modules
+  - Managing versions with Reactor BOM or dependency management platforms
+  - Compatibility across Reactor Netty, Reactor Core, and Netty
+  - Checking JDK versions and runtime environments
+  - Distinguishing stable releases, milestone builds, and snapshot docs
+  - Looking up APIs and features for the active version
+  - Native transport dependencies by OS and CPU architecture
+  - Version prerequisites for HTTP/3 or QUIC APIs
+  - Reading release notes, deprecations, and upgrade paths
+- level1: Runtime Architecture
+  level2:
+  - Channel, EventLoop, and ChannelPipeline in Netty
+  - Reactive wrappers around Channel operations
+  - Roles of Connection and DisposableServer
+  - NettyInbound and NettyOutbound
+  - ChannelOperations bridging network events and reactive signals
+  - Responsibilities of transport, codecs, and application handlers
+  - Boundary between Java heap memory and direct memory
+  - Relationships among clients, servers, and shared resources
+  - Distinguishing immutable configurations from active connection state
+  - Reading architecture diagrams and data flow paths
+- level1: Event Loops and Threading
+  level2:
+  - How a single event loop serves multiple connections
+  - Channel registration and executing I/O tasks
+  - LoopResources and thread-pool ownership
+  - Acceptor thread groups and I/O worker thread groups
+  - NIO versus native transports by runtime environment
+  - Sharing or isolating LoopResources between clients and servers
+  - Detecting blocking operations on event loop threads
+  - Offloading blocking or CPU-heavy work off the I/O path
+  - Roles of publishOn, subscribeOn, and thread-switching caveats
+  - Preserving execution order and protecting shared state
+  - Propagating context across thread boundaries
+  - Checking event loop queue load before increasing thread counts
+- level1: Initialization and Lifecycle
+  level2:
+  - Creating clients or servers and composing configurations
+  - Distinguishing bind, connect, and synchronous wait helpers
+  - Subscribing to startup and tracking initialization outcomes
+  - Eager initialization with warmup and its limitations
+  - Channel lifecycles and connection states
+  - Callbacks for configuration, connect, disconnect, and data handling
+  - Distinguishing handler completion from resource disposal
+  - Distinguishing dispose, disposeNow, disposeLater, and onDispose by resource type
+  - Ownership rules for dedicated versus shared resources
+  - Startup failures, application shutdown, and resource cleanup
+- level1: Inbound and Outbound
+  level2:
+  - Receiving raw bytes, decoded objects, and protocol messages
+  - Sending strings, byte arrays, ByteBufs, and objects
+  - ByteBufFlux and ByteBufMono for payload transformations
+  - Character-set encoding and binary payload conversion
+  - Chaining multiple send operations and tracking completion
+  - Distinguishing write completion from remote application acknowledgment
+  - Continuous data streams versus aggregated content
+  - Send ordering, batching, and flush timing
+  - Canceling reads or writes when a connection closes
+  - Single-subscription constraints on the same inbound source
+  - Avoiding inner subscribe calls that detach task lifecycles
+- level1: ByteBuf and Memory
+  level2:
+  - ByteBuf reader/writer indexes and capacity
+  - Heap memory, direct memory, and pooled allocators
+  - Reference counting and buffer ownership
+  - Lifetime of buffers received from the network stream
+  - Balanced retain and release responsibilities
+  - Distinguishing copy, slice, and duplicate
+  - Keeping buffers safely across asynchronous boundaries
+  - Releasing buffers on errors, cancellation, or discards
+  - Memory cost of content aggregation via aggregate
+  - Bounding memory when processing large payloads
+  - Memory leaks and illegal-reference access errors after release
+  - Distinguishing active memory in use from pooled retained memory
+- level1: Pipeline and Framing
+  level2:
+  - Role of ChannelHandler and ordering inside ChannelPipeline
+  - Inbound and outbound traversal through the pipeline
+  - Extension hooks during Channel initialization or connection
+  - Adding custom codecs and handlers at the right stage
+  - Delimiter-based and length-based message framing
+  - Fragmented messages and multiple messages in a single read
+  - Frame size limits and rejecting malformed payloads
+  - Distinguishing stateful handlers from sharable stateless handlers
+  - Propagating errors through the Netty pipeline and reactive chain
+  - Avoiding conflicts with Reactor Netty-managed codecs and handlers
+- level1: TCP Server
+  level2:
+  - Creating a TcpServer and configuring listen addresses
+  - Binding ports, ephemeral ports, and resolving actual addresses
+  - Attaching handlers per accepted connection
+  - Building an echo flow and minimal TCP protocol
+  - Reading and responding to multiple messages on one connection
+  - Configuring ChannelOption for parent and child channels
+  - Adding framing and codecs for application protocols
+  - Limiting connections, payload sizes, and idle timeouts
+  - Tracking per-connection lifecycles and errors
+  - Stopping new connections and draining in-flight work
+- level1: TCP Client
+  level2:
+  - Creating a TcpClient and configuring remote endpoints
+  - Connecting, sending data, and receiving responses
+  - Distinguishing new connections from ConnectionProvider-managed connections
+  - Designing lifecycles for stateful TCP protocols
+  - Framing and correlating requests with responses
+  - Configuring local bind addresses and socket options
+  - Detecting disconnects mid-send or mid-receive
+  - Reconnecting and limits of protocol session recovery
+  - Distinguishing TCP connection reuse from HTTP connection reuse
+  - Closing connections and client resources according to ownership
+- level1: HTTP Server
+  level2:
+  - Creating an HttpServer and managing DisposableServer
+  - Routing by HTTP method, path, and parameters
+  - Reading URIs, query params, headers, and cookies
+  - Streaming incoming request bodies
+  - Setting response status codes, headers, and bodies
+  - Distinguishing sending data, completing responses, and closing connections
+  - HTTP keep-alive and connection reuse
+  - Content-Length responses versus chunked transfer encoding
+  - Configuring request-line, header decoding, and protocol limits
+  - Handling malformed requests and unmatched routes
+  - Response compression and content negotiation
+  - Serving files and static assets
+  - Client IP resolution behind reverse proxies and forwarded header trust
+  - Scope boundaries between the HTTP engine and web frameworks
+- level1: HTTP Client
+  level2:
+  - Creating an HttpClient and reusing immutable configurations
+  - Configuring base URLs and building request URIs
+  - Setting HTTP methods, headers, cookies, and request bodies
+  - Sending payloads with send and composing completion
+  - Reading response status codes, headers, and content
+  - Choosing among response, responseContent, and responseSingle
+  - Managing connections directly via responseConnection
+  - Distinguishing HTTP status errors from transport errors
+  - Consuming or releasing response bodies to complete the lifecycle
+  - Redirects and handling credentials across target hosts
+  - Compression, decompression, and received payload limits
+  - HTTP authentication and version-dependent features
+  - Request body lifecycles when retries re-send payloads
+  - Callbacks for requests, responses, and errors
+- level1: HTTP Payloads
+  level2:
+  - Streaming payloads versus aggregating full bodies
+  - Decoding text when multi-byte characters split across chunks
+  - Separating business message boundaries from HTTP chunk boundaries
+  - Sending and reading form-encoded data
+  - Multipart uploads and per-part data ownership
+  - File uploads with size and resource limits
+  - File downloads and handling slow consumers
+  - Prerequisites for zero-copy file transfers
+  - Server-Sent Events and long-lived response stream lifecycles
+  - HTTP trailers, end-of-stream, and mid-stream failures
+  - Canceling transfers when the app or peer stops reading
+  - Balancing throughput, latency, and memory for large transfers
+- level1: Connection Pool
+  level2:
+  - Role of ConnectionProvider and sharing scopes
+  - Distinguishing shared clients from shared connection pools
+  - Grouping connections by endpoint and pool settings
+  - Lifecycle of acquiring, using, releasing, and evicting connections
+  - Capping pool size with maxConnections
+  - Acquire queues and pendingAcquireMaxCount
+  - Wait limits with pendingAcquireTimeout
+  - Idle timeouts, max lifetimes, and background eviction
+  - FIFO versus LIFO idle connection selection strategies
+  - Stale connections closed by servers or proxies
+  - Distinguishing physical connections from HTTP/2 streams
+  - Metrics for active, idle, and pending acquire requests
+  - Disposing providers without breaking active consumers
+- level1: Timeouts and Cancellation
+  level2:
+  - Allocating time budgets across DNS, pool acquire, connect, and I/O
+  - TCP connect timeouts
+  - TLS handshake and close timeouts
+  - responseTimeout and what window it measures
+  - ReadTimeoutHandler, WriteTimeoutHandler, and idle timeouts
+  - Distinguishing transport timeouts from Reactor timeout operators
+  - Server request reception timeouts by version capability
+  - Canceling subscriptions and impact on active network I/O
+  - Releasing buffers and connections on timeout
+  - Distinguishing a timeout from certainty that remote work failed
+  - Designing timeouts for long-lived streaming calls
+- level1: Errors and Retries
+  level2:
+  - Classifying DNS, connect, TLS, protocol, and application errors
+  - Completion, error, and cancellation in network reactive chains
+  - Detecting connection close before a response arrives
+  - Checking built-in retry behavior by Reactor Netty version
+  - Combining retry or retryWhen with explicit bounds
+  - Safety preconditions for retrying requests
+  - Preparing replayable request body sources
+  - Preserving business idempotency keys against duplicate effects
+  - Retry backoff, jitter, and total time budgets
+  - Distinguishing connection recovery from business transaction recovery
+  - Recording root causes while ensuring resource release
+- level1: TLS and Security
+  level2:
+  - Role of TLS in TCP and HTTP transports
+  - Configuring TLS contexts for clients and servers
+  - Certificates, trust chains, and private keys
+  - SNI and server hostname verification
+  - Mutual TLS authentication with client certificates
+  - ALPN and application protocol negotiation
+  - Choosing TLS providers by version and platform
+  - Handshake timeouts, TLS shutdown, and error handling
+  - Certificate lifecycle management and rotation
+  - Header, frame, and payload limits to protect resources
+  - Preventing secret leakage in logs or diagnostic dumps
+  - Boundary between transport security and application authorization
+- level1: DNS, Proxies, and Addressing
+  level2:
+  - Hostname resolution and choosing DNS resolvers
+  - DNS query timeouts and caching behavior
+  - IPv4, IPv6, and address resolution order
+  - Impact of DNS changes on new versus pooled connections
+  - Local addresses, remote addresses, and network interface binding
+  - HTTP and SOCKS proxies and authentication settings
+  - HTTP CONNECT tunneling and proxy compatibility
+  - Non-proxy host exclusions and configuration sources
+  - Distinguishing client-side DNS from proxy-side DNS
+  - Unix Domain Sockets and transport prerequisites
+  - Diagnosing bad addresses, routing errors, and unreachable ports
+- level1: HTTP/2
+  level2:
+  - Multiplexing multiple HTTP/2 streams over a single connection
+  - Choosing among HTTP11, H2, and H2C protocols
+  - TLS, ALPN, and fallback negotiation with HTTP/1.1
+  - H2C upgrades versus prior-knowledge connections
+  - Max concurrent streams and connection allocation
+  - Connection-level and stream-level flow control
+  - Distinguishing pool limits from active in-flight stream limits
+  - Stream closure, request cancellation, and GOAWAY frames
+  - Connection health checks by version capability
+  - Identifying streams in logs and testing real protocol behavior
+- level1: HTTP/3 and QUIC
+  level2:
+  - Distinguishing QUIC transport from HTTP/3
+  - Checking version support and native library dependencies
+  - TLS and network environment requirements for QUIC
+  - Configuring HTTP/3 on HttpClient and HttpServer
+  - Comparing behavior against HTTP/1.1 and HTTP/2
+  - QuicClient and QuicServer APIs by supported release line
+  - QUIC connection and stream lifecycles
+  - Bidirectional and unidirectional QUIC streams
+  - Payload and stream concurrency limits
+  - Stream closure, idle timeouts, and resource cleanup
+  - Certificates, tokens, and configs for test or production environments
+  - End-to-end compatibility testing and fallbacks when infrastructure lacks QUIC
+- level1: WebSocket
+  level2:
+  - Upgrading HTTP connections to WebSocket
+  - Setting up WebSocket clients and servers
+  - Text, binary, and control frames
+  - Message fragmentation and frame size limits
+  - Bidirectional streaming reads and writes
+  - Ping, pong, and detecting dead connections
+  - Backpressure with slow consumers
+  - Close codes, graceful closes, and abnormal disconnects
+  - Reconnecting and restoring state at the application layer
+  - Managing resources across many long-lived connections
+- level1: UDP
+  level2:
+  - Creating UdpServer and UdpClient
+  - Binding local addresses and sending to remote endpoints
+  - DatagramPacket and per-packet boundaries
+  - Source addresses, destination addresses, and replies
+  - ByteBuf ownership in datagrams
+  - Packet size limits and receive buffers
+  - Distinguishing UDP connect from reliable stream connections
+  - Handling packet loss, duplication, and reordering in applications
+  - Limitations of backpressure over UDP
+  - Closing resources and tracking send/receive errors
+- level1: Backpressure and Load
+  level2:
+  - Reactive demand and Channel read readiness
+  - Channel writability and write buffer watermarks
+  - Distinguishing application limits from protocol flow control
+  - Bounding concurrent requests and in-flight tasks
+  - Prefetching and buffering introduced by Reactor operators
+  - Fast producers, slow consumers, and memory growth
+  - Backpressure feedback across read-process-write pipelines
+  - How unbounded aggregation or buffering defeats load limits
+  - Isolating slow dependencies and protecting event loops
+  - Admission limits, controlled rejection, and overload recovery
+- level1: Metrics and Tracing
+  level2:
+  - Enabling metrics and Micrometer integration
+  - Connection counts, bytes transferred, and processing durations
+  - Measuring DNS, connect, and TLS handshake timings
+  - Monitoring pool usage, wait times, and pending acquires
+  - Monitoring direct memory and buffer allocators
+  - Monitoring pending tasks on event loops
+  - Normalizing URIs and controlling tag cardinality
+  - Micrometer Observation and distributed HTTP tracing
+  - Reactor Context, ThreadLocal, and context propagation
+  - Correlating logs, traces, and connection identifiers
+  - Alerting on resource saturation and latency degradation
+- level1: Logging and Diagnostics
+  level2:
+  - Distinguishing access logs, error logs, and wiretap
+  - Choosing log formats and network detail verbosity
+  - Reading connection IDs, HTTP request IDs, and HTTP/2 stream IDs
+  - Tracing a single request across multiple log lines
+  - Diagnosing DNS, connection, and proxy failures
+  - Diagnosing TLS and protocol negotiation failures
+  - Analyzing PrematureCloseException and connection close points
+  - Analyzing pool acquisition failures and pool exhaustion
+  - Detecting blocked event loops with thread dumps and metrics
+  - Using Netty leak detectors and memory metrics
+  - Correlating application logs with packet captures in test labs
+  - Controlling overhead, sensitive data, and detailed log retention
+- level1: Spring Integration
+  level2:
+  - Role of Reactor Netty underneath Spring WebFlux
+  - Separating engine configuration from business logic configuration
+  - HttpClient behind WebClient and ReactorClientHttpConnector
+  - Managing shared resources via ReactorResourceFactory
+  - Sharing or isolating connection pools across client groups
+  - Configuring timeouts and connection limits at the right layer
+  - Distinguishing Spring DataBuffer from Netty ByteBuf
+  - Resource lifecycles tied to ApplicationContext
+  - Managing versions via the Spring Boot / Spring Framework BOM
+  - Verifying effective configuration when multiple customizers apply
+- level1: Testing
+  level2:
+  - Starting local test servers on ephemeral ports
+  - Creating matching test clients and cleaning up resources
+  - Verifying reactive signals with StepVerifier
+  - Testing framing with fragmented or coalesced chunks
+  - Testing streaming HTTP payloads
+  - Simulating slow consumers, cancellations, and disconnects
+  - Testing timeout variants under controlled conditions
+  - Testing pool exhaustion and acquire queue limits
+  - Testing TLS with test-environment certificates
+  - Testing HTTP/2, HTTP/3, or QUIC in supported environments
+  - Detecting buffer, thread, and connection leaks in tests
+  - Limits of virtual time when network I/O uses wall-clock timers
+- level1: Performance
+  level2:
+  - Designing benchmarks around realistic loads and protocols
+  - Separating startup, new-connection, and pooled-connection costs
+  - Measuring throughput, latency percentiles, and error rates
+  - Balancing connection counts, protocol streams, and concurrency
+  - Tuning I/O thread counts based on empirical evidence
+  - Measuring effects of batching, flushing, and buffer sizing
+  - Overhead of TLS, compression, and payload serialization
+  - Comparing NIO and native transports in equivalent setups
+  - Monitoring heap, direct memory, and container limits under load
+  - Avoiding misleading benchmarks that ignore errors or queuing
+- level1: Resource Operations
+  level2:
+  - Mapping ownership of LoopResources and ConnectionProvider
+  - OS limits for sockets, file descriptors, and ephemeral ports
+  - Aligning timeout configs with proxies and load balancers
+  - CPU and memory sizing by deployment environment
+  - Verifying native libraries when packaging or switching architectures
+  - Keeping clients, pools, and resources in proper lifecycles
+  - Draining new work and waiting for in-flight operations
+  - Shutdown order for servers, clients, pools, and event loops
+  - Distinguishing quiet period from maximum shutdown timeout
+  - Monitoring resources after restarts or rolling deployments
+- level1: Common Pitfalls
+  level2:
+  - Calling blocking code or heavy work directly on event loops
+  - Creating a new client or resource provider per request
+  - Assuming more event loop threads always increases throughput
+  - Ignoring response bodies or holding connections open too long
+  - Aggregating payloads unboundedly despite reactive APIs
+  - Retaining ByteBufs beyond their lifecycle without ownership tracking
+  - Unbalanced retain calls or double-releasing buffers
+  - Calling inner subscribe and detaching errors and resource lifecycles
+  - Retrying non-idempotent writes without duplicate protection
+  - Disposing global resources while other components still use them
+  - Relying on APIs or defaults from a different Reactor Netty version
+- level1: Hands-On Practice
+  level2:
+  - Building a TCP echo server/client with explicit framing
+  - Building a minimal HTTP server and client
+  - Streaming large files with bounded memory usage
+  - Observing thread execution and the impact of a blocking call
+  - Designing a bounded pool and testing saturation behavior
+  - Simulating mid-stream disconnects and analyzing errors
+  - Designing a timeout budget and safe retry flow
+  - Building SSE or WebSocket streams with slow consumers
+  - Enabling metrics and tracing to diagnose a specific request
+  - Testing HTTP/2 or QUIC where versions and environments support it
+  - Verifying clean resource release after errors and shutdown
+- level1: Design Review
+  level2:
+  - Auditing version compatibility and native dependencies
+  - Auditing threading models and potential blocking points
+  - Auditing inbound, outbound, and ByteBuf lifecycles
+  - Auditing connection counts, queues, and concurrency bounds
+  - Auditing timeouts, cancellations, and retry behavior
+  - Auditing TLS, proxy settings, and payload size limits
+  - Auditing metrics, logging, and error traceability
+  - Auditing performance evidence and overload resilience
+  - Auditing graceful shutdown and resource disposal ownership
+  - Documenting effective settings, trade-offs, and residual risks

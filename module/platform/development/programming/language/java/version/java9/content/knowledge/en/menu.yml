@@ -1,0 +1,579 @@
+menu:
+- level1: Orientation
+  level2:
+  - Java 9 Foundations Still Used in Modern Java
+  - Relationship Between Language, Library, Tooling, and JVM Enhancements
+  - Distinguishing JPMS Modules from Packages and Build Units
+  - Prerequisites in Generics, Streams, Exceptions, and Concurrency
+  - Testing on Supported JDKs and Verifying Language Levels
+  - Checking API Contracts, Introduction Milestones, and Support Status
+  - Adopting Features Based on Need Rather Than Blanket Usage
+- level1: JPMS Foundations
+  level2:
+  - Motivation for Separating Systems into Modules with Clear Boundaries
+  - Source Code, Packages, and Resources Inside a Module
+  - Named Modules, Automatic Modules, and Unnamed Modules
+  - Module Readability and Type Accessibility
+  - Foundational Role of java.base
+  - Dependency Graphs at Compile Time, Link Time, and Run Time
+  - Distinguishing Strong Encapsulation from Untrusted Code Isolation
+  - Choosing Module Boundaries by Responsibility and Public Contracts
+- level1: Module Declarations
+  level2:
+  - Structure of module-info.java and module-info.class
+  - Module Naming Rules and Directory Layout
+  - Declaring requires, exports, opens, uses, and provides
+  - Declaring open module and Reflection Exposure Scope
+  - Annotations Applied to Module Declarations
+  - Distinguishing Module Descriptors from Build Tool Metadata
+  - ModuleDescriptor and Reading Declaration Metadata
+  - Inspecting Module Contents with jar --describe-module
+- level1: Module Dependencies
+  level2:
+  - The requires Clause and Direct Readability
+  - requires transitive When Public APIs Expose Types from Other Modules
+  - requires static for Compile-Time-Only Dependencies
+  - Combining static and transitive Appropriately
+  - Root Modules and Graph Resolution
+  - Detecting Missing or Cyclic Dependencies
+  - Distinguishing Observable Modules from Resolved Modules
+  - Limiting the Module Set and Adding Root Modules
+  - Verifying Actual Dependencies of Public Interfaces
+- level1: Access Boundaries
+  level2:
+  - exports and Externally Accessible public Types
+  - Qualified Package Exports with exports ... to
+  - Internal Packages and Subpackage Independence
+  - opens and Deep Reflective Access to Members
+  - Qualified Package Opening with opens ... to
+  - Comparing API Exports with Reflective Opening
+  - canAccess and trySetAccessible in Reflective Code
+  - Diagnosing IllegalAccessException and InaccessibleObjectException
+  - Scoping --add-exports and --add-opens During Integration
+  - Replacing Internal Detail Dependencies with Supported Contracts
+- level1: Compiling Modules
+  level2:
+  - Configuring --module-path and --module-source-path
+  - Compiling a Single Module or Multiple Related Modules
+  - Organizing Output as Exploded Module Directories
+  - Packaging Modular JARs and Specifying the Main Class
+  - Running with java --module or -m
+  - Inspecting the Module Set with --list-modules and --describe-module
+  - Tracing Resolution with --show-module-resolution
+  - Detecting Split Packages and Module Name Conflicts
+  - Using --patch-module in Appropriate Testing Scenarios
+  - Aligning Compile, Test, and Runtime Configurations
+- level1: Module Services
+  level2:
+  - Separating Service Interfaces from Implementations
+  - Declaring Consumer Side with uses
+  - Declaring Provider Side with provides ... with
+  - Service Providers via Constructor or provider Method
+  - Service Discovery with ServiceLoader in the Module System
+  - ServiceLoader.Provider, stream, and Instantiation Timing
+  - Selecting Among Multiple Service Implementations
+  - Handling Missing Services or ServiceConfigurationError
+  - Service Discovery by ModuleLayer
+  - Keeping Provider Modules Decoupled from Consumer Code
+- level1: Compatibility Modules
+  level2:
+  - JARs on the Class Path and the Unnamed Module
+  - JARs Without a Descriptor on the Module Path
+  - Derived Names and the Automatic-Module-Name Attribute
+  - Readability and Exported Packages of Automatic Modules
+  - Interaction Between Named Modules and Class-Path Code
+  - Scoping --add-reads and the Meaning of ALL-UNNAMED
+  - Avoiding Reliance on Names Derived from JAR Filenames
+  - Gradually Migrating a Library to an Explicit Descriptor
+  - Testing Behavior on Both the Class Path and Module Path
+- level1: Dynamic Modules
+  level2:
+  - Class.getModule and java.lang.Module Metadata
+  - Checking canRead, isExported, and isOpen
+  - Locating Modules with ModuleFinder
+  - ModuleReference, ModuleDescriptor, and ModuleReader
+  - Resolution with Configuration and Root Module Selection
+  - ModuleLayer.boot and Creating Child Module Layers
+  - Mapping Modules to One or Multiple Class Loaders
+  - Organizing Plugin Discovery via Services in a Module Layer
+  - Adjusting Module Relationships via ModuleLayer.Controller
+  - Managing Plugin Lifecycles and Avoiding Unintended References
+- level1: Class and Resource Loading
+  level2:
+  - Roles of Bootstrap, Platform, and Application Class Loaders
+  - Obtaining the Platform Class Loader via Supported APIs
+  - Not Assuming the System Class Loader Is a URLClassLoader
+  - Class Identity Across Multiple Loaders and Modules
+  - Accessing Resources via Class, ClassLoader, or Module
+  - Impact of Package Encapsulation on Resource Lookup
+  - Resources in Runtime Images and jrt URIs
+  - Browsing Module Contents with ModuleReader
+  - Distinguishing Missing Resources from Access Restrictions
+- level1: Dependency Analysis
+  level2:
+  - Analyzing JARs, Packages, and Classes with jdeps
+  - Listing Application Module Dependencies
+  - Detecting Internal API Usage with --jdk-internals
+  - Checking Descriptors and Unused Dependencies with --check
+  - Generating Draft Descriptors with --generate-module-info
+  - Selecting Target Versions When Analyzing Multi-Release JARs
+  - Accounting for Dependencies Loaded via Services or Reflection
+  - Cross-Checking Static Analysis Against Runtime Tests
+- level1: Custom Runtime Images
+  level2:
+  - Role of jlink at Link Time
+  - Selecting Root Modules and Computing Transitive Dependencies
+  - Building a Runtime Image with --module-path, --add-modules, and --output
+  - Automatic Module Limitations When Linking Images
+  - Including Service Providers in an Image with --bind-services
+  - Generating a Launcher for a Modular Application
+  - Choosing Optimization Plugins Supported by the Current JDK
+  - Retaining Required Application Resources and Locale Data
+  - OS, Architecture, and Input JDK Constraints
+  - Applying Patches and Rebuilding Images on JDK Updates
+  - Testing the Image Without a Full JDK Installation
+- level1: JMOD Format
+  level2:
+  - Distinguishing JMOD Files from Modular JARs
+  - Classes, Configuration, Native Libraries, and Commands in JMOD
+  - Creating, Describing, Listing, and Extracting with jmod
+  - Using JMOD Files as Input to jlink
+  - Limitations on Using JMOD Directly at Runtime
+  - Platform Metadata and Package Compatibility
+  - Managing Reproducible Input Artifacts
+- level1: Multi-Release JARs
+  level2:
+  - Single JAR with Base Classes and Version-Specific Implementations
+  - Multi-Release Manifest Attribute and META-INF/versions
+  - Class Selection Rules by Runtime Version
+  - Keeping Public API Contracts Consistent Across Versions
+  - Rules for Classes, Resources, and META-INF Directories
+  - Packaging with the jar --release Option
+  - Validating Contents with jar --validate
+  - Reading Version Metadata via JarFile and JarEntry
+  - Module Descriptors in Multi-Release JARs
+  - Testing Each Target JDK and Catching Behavioral Differences
+- level1: Compatible Compilation
+  level2:
+  - Distinguishing Source Level, Class File Format, and Platform APIs
+  - Purpose of javac --release
+  - Choosing a Target Version Supported by the Compiler
+  - Preventing Calls to Newer APIs Outside the Target Platform
+  - Verification Limits for Third-Party Libraries
+  - Combining --release with module-info and Multi-Release JARs
+  - Reviewing Annotation Processors and Build Tool Settings
+  - Testing on the Target Runtime After Compilation
+- level1: JShell
+  level2:
+  - Interactive Evaluation of Expressions, Statements, and Declarations
+  - Snippets, Scratch Variables, and Session State
+  - Redeclaration and Impact on Dependent Snippets
+  - In-Session Code Completion and Documentation Lookup
+  - Inspecting /list, /vars, /methods, /types, and /imports
+  - Editing, Dropping, and Re-Executing Snippets
+  - Saving, Opening, and Replaying Session Scripts
+  - Configuring Class Path, Module Path, and Additional Modules
+  - Handling Compilation Errors, Exceptions, and Unresolved References
+  - Separating Quick Experiments from Tested Application Code
+  - Embedding the JShell API and Reading SnippetEvent Diagnostics
+  - Managing Trusted Input Sources and Closing JShell Instances
+- level1: Private Interface Methods
+  level2:
+  - Logic Duplication Across default Interface Methods
+  - Concrete private Methods in Interfaces
+  - private static Methods and Invocation Contexts
+  - Reusing Logic Within Interface Scope
+  - Non-Inheritance and Non-Overriding Rules
+  - Restrictions on Combining private with Other Modifiers
+  - Keeping Public Contracts Minimal and Evolvable
+- level1: Effectively Final Resources
+  level2:
+  - Using final or effectively final Variables in try-with-resources
+  - Distinguishing New Resource Declarations from Existing References
+  - Variable Scope and Ownership of Closed Resources
+  - Multiple Resources and Reverse Closing Order
+  - Null Values and Exceptions During Initialization or Closing
+  - Preserving the Suppressed Exception Mechanism
+  - Avoiding Use of Closed Resources via External References
+  - Refactoring Resource Handling Blocks and Verifying Error Paths
+- level1: Generics and Identifiers
+  level2:
+  - Diamond Operator with Anonymous Classes
+  - Denotable Type Inference Limits
+  - Rules for Additional Methods on Anonymous Diamond Classes
+  - '@SafeVarargs on Private Instance Methods'
+  - Varargs Type-Safety Guarantees and Heap Pollution Risks
+  - Distinguishing Genuine Type Safety from Warning Suppression
+  - Disallowing Single Underscore _ as a Regular Identifier
+  - Checking Language Levels to Avoid Confusion with Newer Syntax
+- level1: Collection Factory Methods
+  level2:
+  - Creating Lists with List.of
+  - Creating Sets with Set.of
+  - Creating Maps with Map.of, Map.entry, and Map.ofEntries
+  - Unmodifiable Collections vs. Mutable Contained Elements
+  - Disallowing Null Elements, Keys, and Values
+  - Rejecting Duplicate Set Elements or Map Keys
+  - List Ordering and Unspecified Iteration Order for Set and Map
+  - Value-Based Characteristics and Avoiding Identity Dependence
+  - Choosing Mutable Collections When Data Updates Are Needed
+  - Verifying Immutability Across the Entire Object Graph
+- level1: Stream API Enhancements
+  level2:
+  - takeWhile and Taking a Matching Prefix
+  - dropWhile and Dropping a Matching Prefix
+  - Differences from filter, limit, and skip
+  - Impact of Encounter Order and Parallel Execution
+  - Stream.iterate with a Termination Predicate
+  - Predicate Evaluation Timing and Next-Element Generation
+  - Creating Single-or-Empty Streams with Stream.ofNullable
+  - Applying Enhancements to Primitive Streams
+  - Avoiding Shared State and Side Effects in Pipelines
+  - Verifying Behavior on Empty, Infinite, or Unordered Sources
+- level1: Stream Collectors
+  level2:
+  - Collectors.filtering in Grouped Reductions
+  - Distinguishing Pre-groupingBy Filtering from Downstream Filtering
+  - Collectors.flatMapping and Flattening Per-Element Streams
+  - Substream Lifecycle in flatMapping
+  - Composing with groupingBy, partitioningBy, and Nested Collectors
+  - Preserving Empty Groups When Business Requirements Need Them
+  - Verifying Result Types and Parallel Collection Support
+- level1: Optional Enhancements
+  level2:
+  - Handling Both Branches with ifPresentOrElse
+  - Providing Fallback Optionals with or and Supplier
+  - Supplier Invocation Timing and Null-Return Restrictions
+  - Converting an Optional to a Stream with stream
+  - Flattening a Stream of Optionals
+  - stream and ifPresentOrElse on OptionalInt, OptionalLong, and OptionalDouble
+  - Distinguishing Optional.or from Direct Default Values
+  - Testing Both Present and Empty Optional Cases
+- level1: Objects Utilities
+  level2:
+  - Non-Null Fallbacks with requireNonNullElse
+  - Lazy Non-Null Fallbacks with requireNonNullElseGet
+  - Null Validation Rules for Default Values and Suppliers
+  - Bounds Checking with checkIndex
+  - Range Checking with checkFromToIndex
+  - Start-and-Length Checking with checkFromIndexSize
+  - Empty Ranges, Negative Bounds, and Overflow Risks
+  - Applying Java 9 int Overloads in Method Contracts
+- level1: Array Comparisons
+  level2:
+  - Lexicographical Comparison with Arrays.compare
+  - Unsigned Integer Array Comparison with compareUnsigned
+  - Finding the First Differing Index with mismatch
+  - Prefix Rules When One Array Prefixes Another
+  - Comparing Full Arrays or Specified Subranges
+  - Custom Comparator Overloads for Object Arrays
+  - Handling null, NaN, +0.0, and -0.0
+  - Choosing Appropriately Among equals, compare, and mismatch
+- level1: Math Additions
+  level2:
+  - Fused Multiply-Add with Math.fma
+  - Rounding Differences Between fma and Separate Operations
+  - Exact Full Product of Two ints with multiplyFull
+  - Upper Bits of Two longs Product with multiplyHigh
+  - floorDiv and floorMod with Mixed long and int Operands
+  - Distinguishing Floor Division from Truncation Toward Zero
+  - Testing Negative Values, Type Bounds, NaN, and Infinity
+  - Comparing Math Results with StrictMath Contracts When Needed
+- level1: I/O Streams
+  level2:
+  - Reading Remaining Data with InputStream.readAllBytes
+  - Reading Up to N Bytes into a Buffer with readNBytes(byte[], int, int)
+  - Transferring Data to an OutputStream with transferTo
+  - Memory Limits When Reading Entire Streams
+  - End-of-Stream Behavior and Short Reads
+  - I/O Errors, Stream State, and Partially Transferred Data
+  - Responsibility for Closing Input and Output Streams
+  - Explicit Charsets When Converting Bytes to Text
+  - Covariant Return Types in ByteBuffer Method Chaining
+  - Testing Empty Inputs, Large Payloads, and Mid-Stream Failures
+- level1: Process Management
+  level2:
+  - ProcessHandle and Process IDs (pid)
+  - Current Process, Lookup by pid, and Listing Processes
+  - Parent, Child, and Descendant Process Trees
+  - ProcessHandle.Info and Potentially Unavailable Metadata
+  - Snapshots, Terminated Processes, and PID Reuse
+  - Monitoring Termination via onExit and CompletableFuture
+  - Distinguishing Exit Future Completion from Successful Exit Codes
+  - Requesting Termination with destroy or destroyForcibly
+  - Permission Constraints and OS-Specific Differences
+  - Building Process Pipelines with ProcessBuilder.startPipeline
+  - Consuming stdout and stderr to Prevent Buffer Deadlocks
+  - Managing Timeouts and Child Process Lifecycles
+- level1: CompletableFuture
+  level2:
+  - Pre-Completed Values and Failures via Additional Factories
+  - completeAsync and Executor Selection
+  - delayedExecutor and Scheduling Task Start
+  - orTimeout and Failing with TimeoutException
+  - completeOnTimeout and Fallback Values
+  - Distinguishing Timeout Completion from Cancelling Background Work
+  - Implications of Methods Returning the Same Future Instance
+  - Defensive Copies with copy and Restricting Mutation via minimalCompletionStage
+  - newIncompleteFuture and defaultExecutor When Subclassing
+  - Composing Results, Failures, Timeouts, and Cancellation
+  - Avoiding Blocking Tasks on Unsuitable Executors
+  - Testing Race Conditions Between Normal Completion and Timeout
+- level1: Flow
+  level2:
+  - Publish-Subscribe Model for Asynchronous Data Streams
+  - Roles of Publisher, Subscriber, Subscription, and Processor
+  - Signal Order of onSubscribe, onNext, onError, and onComplete
+  - Signaling Demand with request
+  - Demand-Driven Throttling and Backpressure Control
+  - Positive request Rules and Demand Accumulation
+  - Cancelling Subscriptions and Already Scheduled Signals
+  - Serializing Signals per Subscriber
+  - Relationship Between Subscriptions and Execution Engines
+  - Distinguishing Flow Contracts from Full Reactive Libraries
+  - Verifying Protocol Behavior on Errors, Cancellation, and Slow Consumers
+- level1: SubmissionPublisher
+  level2:
+  - Buffered Publisher Implementation per Subscriber
+  - Choosing Executor and Buffer Capacity
+  - submit, Blocking Behavior, and Slow Subscriber Impact
+  - offer, Timeouts, and Drop Handler Policies
+  - Observing Lag and Estimated Demand
+  - Normal Closing vs. Closing Exceptionally
+  - Handling Exceptions Thrown by Subscribers
+  - Building a Data-Transforming Processor
+  - Avoiding Holding Locks During Potentially Blocking Submissions
+  - Closing Publishers and Executors According to Ownership
+- level1: StackWalker
+  level2:
+  - Lazy Traversal of the Current Stack
+  - StackFrame and Top-to-Bottom Frame Ordering
+  - Early Termination by Filtering and Limiting Frame Streams
+  - Stream Lifetime Scope Inside walk
+  - Retaining Class Objects with RETAIN_CLASS_REFERENCE
+  - getCallerClass and Resolving the Calling Frame
+  - Reflection Frames, Hidden Frames, and Visibility Options
+  - Sharing StackWalker Instances Across Threads
+  - Limitations of Using Stack Inspection as a Business Contract
+  - Evaluating Cost Compared to Capturing Full Stack Traces
+- level1: VarHandle
+  level2:
+  - Typed Access to Fields and Array Elements
+  - Creating Handles via Lookup and arrayElementVarHandle
+  - Variable Types, Coordinate Types, and Access Mode Signatures
+  - Access Checking at Handle Creation Time
+  - Static Fields, Instance Fields, and Array Elements
+  - Plain and Volatile Reads and Writes
+  - compareAndSet, compareAndExchange, and Witness Values
+  - getAndSet, getAndAdd, and Bitwise Atomic Updates
+  - Supported Access Modes by Variable Type and Modifiers
+  - Handling Wrong Types, Coordinates, or Unsupported Access Modes
+  - Choosing VarHandle When Standard Atomic Classes Do Not Fit
+- level1: Memory Ordering
+  level2:
+  - Happens-Before Relationships and Data Publication
+  - Comparing plain, opaque, acquire, release, and volatile Modes
+  - Pairing acquire Reads with release Writes
+  - Strong CAS, Weak CAS, and Spurious Failures
+  - Designing Atomic Update Loops
+  - acquire and release Variants of Update Operations
+  - Roles of acquireFence, releaseFence, and fullFence
+  - Distinguishing Memory Fences from Algorithmic Atomicity
+  - Correctness Limits When Mixing Access Modes
+  - Thread.onSpinWait as a Spin-Loop Hint
+  - Choosing Blocking vs. Spinning Based on Real Workloads
+  - Testing Under Contention Without Trusting Single Runs
+- level1: MethodHandle Enhancements
+  level2:
+  - privateLookupIn and Cross-Module Access Conditions
+  - Lookup.defineClass and Package Boundaries
+  - Attenuating Lookup Privileges with dropLookupMode
+  - Composing Loops with loop, whileLoop, and doWhileLoop
+  - countedLoop and iteratedLoop
+  - Wrapping Behavior with tryFinally
+  - Adapters zero, empty, and dropArgumentsToMatch
+  - Spreading and Collecting Arguments at Specified Positions
+  - Verifying MethodType at Each Composition Step
+  - Keeping Privileged Lookup Objects Within Trusted Scope
+- level1: Dynamic Linking
+  level2:
+  - Role of jdk.dynalink in Dynamically Typed Languages
+  - DynamicLinkerFactory and Linker Configuration
+  - CallSiteDescriptor, Operation, and CallSite
+  - GuardedInvocation and Guard Conditions
+  - Relinking When Types or Assumptions Change
+  - Connecting Object Models to MethodHandles
+  - Distinguishing the Dynamic Linking API from a Specific Language Runtime
+- level1: Cleaner
+  level2:
+  - Distinguishing Object Lifetimes from Off-Heap Resource Lifetimes
+  - Cleaner, Cleanable, and Cleaning Actions
+  - Registering Cleaning State Without Referencing the Target Object
+  - Invoking clean Explicitly from close
+  - At-Most-Once Execution and Thread Safety
+  - Timing Guarantees and JVM Shutdown Behavior
+  - Avoiding Blocking the Cleaner Thread or Swallowing Critical Errors
+  - Preferring Explicit Resource Closing in Primary Flows
+  - Reference.reachabilityFence to Keep Objects Reachable Long Enough
+  - Testing Explicit Closing Without Depending on GC Timing
+- level1: Deserialization Filtering
+  level2:
+  - Defensive Role of ObjectInputFilter
+  - Defining Allowed Types Before Accepting Input
+  - Filtering Classes, Array Lengths, Graph Depth, and References
+  - Limiting Total Stream Bytes via FilterInfo
+  - The ALLOWED, REJECTED, and UNDECIDED Filter Statuses
+  - Per-Stream Filters and jdk.serialFilter Configuration
+  - Patterns for Classes, Packages, Modules, and Resource Limits
+  - Rejecting Out-of-Contract Payloads
+  - Protection Limits and Avoiding Deserialization of Untrusted Data
+  - Testing Rejected Payloads and Failing Safely
+- level1: Application Logging
+  level2:
+  - Obtaining Loggers via System.getLogger
+  - System.Logger.Level and Log Level Mapping
+  - isLoggable and Lazy Messages via Supplier
+  - Logging with Throwable and Formatted Parameters
+  - Localized Messages via ResourceBundle
+  - System.LoggerFinder and Forwarding Service
+  - Default Provider and java.util.logging Integration
+  - Distinguishing the Logging API from Appenders and Retention Policies
+  - Avoiding Expensive Message Construction and Sensitive Data Leaks
+- level1: Unified JVM Logging
+  level2:
+  - Unified JVM Logging -Xlog Syntax
+  - Tags, Tag Sets, and Log Levels
+  - Directing Output to stdout, stderr, or Files
+  - Decorators for Timestamps, Threads, and Process IDs
+  - Log File Rotation and Size Limits
+  - Tracing GC and Class Loading with Appropriate Tags
+  - Inspecting Supported Tags and Options on the Target JVM
+  - Adjusting Configuration at Runtime via Diagnostic Commands
+  - Reading Pause Times and Distinguishing Concurrent Events
+  - Measuring Logging Overhead Before Enabling Verbose Levels
+- level1: JVM Performance
+  level2:
+  - Compact Strings and Internal Latin-1 or UTF-16 Representation in HotSpot
+  - Preserving String, char, and Code Point Contracts
+  - String Concatenation via invokedynamic and StringConcatFactory
+  - Segmented Code Cache by Compiled Code Type
+  - Compiler Control and Per-Method Compilation Directives
+  - 'G1: Heap Regions, Evacuation Priority, and Pause Time Goals'
+  - Distinguishing JVM Implementation Behavior from Language Guarantees
+  - Measuring Memory Footprint, Warm-Up, Throughput, and Latency
+  - Validating Impact on the Exact Target JDK, Data, and Environment
+- level1: Locales and Resource Bundles
+  level2:
+  - CLDR as the Default Locale Data Source
+  - Locale Data Changes Across JDK Updates
+  - Testing Locale-Specific Date, Number, and Currency Formatting
+  - UTF-8 Encoding Support in PropertyResourceBundle
+  - ISO-8859-1 Fallback and Explicit Charset Configuration
+  - Distinguishing PropertyResourceBundle from Properties.load
+  - Resource Bundles in Named Modules and Resource Access
+  - ResourceBundleProvider for Modular Bundle Services
+  - Testing Vietnamese Formatting Without Relying on Host Defaults
+- level1: XML Catalog
+  level2:
+  - Mapping XML Identifiers to Application-Controlled Resources
+  - Catalog, CatalogManager, and CatalogResolver
+  - CatalogFeatures and Unresolved Entry Policies
+  - Mapping Public Identifiers, System Identifiers, and URIs
+  - Integrating Resolvers with SAX, DOM, StAX, XSLT, and Schemas
+  - Local Resources and Offline Processing Capability
+  - Relationship Between Catalogs and External Access Restrictions
+  - Testing Mappings, Missing Resources, and Out-of-Contract Inputs
+- level1: JDBC 4.3
+  level2:
+  - Request Boundaries via beginRequest and endRequest
+  - Role of Connection Pools in Signaling Request Boundaries
+  - Distinguishing Request Boundaries from Transactions
+  - ConnectionBuilder and Connection Configuration
+  - ShardingKey, ShardingKeyBuilder, and Super Sharding Keys
+  - Setting and Inspecting Sharding Keys on Connection
+  - Checking Driver Support and DatabaseMetaData
+  - Quoting Literals, Identifiers, and NCHAR via Statement
+  - Distinguishing Quoting Helpers from PreparedStatement Parameterization
+  - Handling SQLFeatureNotSupportedException and Driver-Specific Behavior
+- level1: Standard Cryptography
+  level2:
+  - Selecting Algorithms and Providers via Supported JCA APIs
+  - SHA3-224, SHA3-256, SHA3-384, and SHA3-512 Hash Functions
+  - MessageDigest, Input Data, and Digest Encoding
+  - Distinguishing Data Hashing from Password Storage
+  - SecureRandom with DRBG Mechanisms
+  - 'DrbgParameters: Strength, Prediction Resistance, and Reseeding'
+  - Managing Entropy Sources and Avoiding Predictable Seeds
+  - PKCS12 for Keystores and Certificates
+  - Using KeyStore and keytool with Explicit Formats
+  - Auditing Current Algorithm Defaults Instead of Copying Legacy Settings
+- level1: TLS and ALPN
+  level2:
+  - Negotiating Application Protocols in TLS with ALPN
+  - Configuring Protocol Lists via SSLParameters
+  - Reading the Negotiated Protocol on SSLSocket or SSLEngine
+  - Server-Side Protocol Selectors and Mismatch Handling
+  - Distinguishing ALPN from TLS Version Negotiation
+  - OCSP Stapling and Certificate Revocation Status
+  - DTLS with SSLEngine for Datagram Communication
+  - Ordering, Packet Loss, and DTLS Handshake State Differences
+  - Choosing Currently Supported Protocols, Ciphers, and Certificate Policies
+  - Testing Handshake Failures and Peer Identity Verification
+- level1: Desktop and Imaging
+  level2:
+  - Multi-Resolution Images via MultiResolutionImage
+  - Creating Image Variants with BaseMultiResolutionImage
+  - HiDPI and Logical Coordinates vs. Physical Pixels
+  - Reading and Writing TIFF with Standard Image I/O
+  - TIFF Metadata and Checking Supported Readers and Writers
+  - 'Desktop: Open File, URI, and Quit Event Handlers'
+  - 'Taskbar: Icons, Progress Indicators, and User Attention Requests'
+  - Checking OS Support Before Invoking Desktop APIs
+  - BeanProperty, JavaBean, and SwingContainer UI Metadata Annotations
+  - Keeping AWT and Swing Updates on the Event Dispatch Thread
+- level1: Modular Javadoc
+  level2:
+  - Documenting module-info and Exported Packages
+  - Selecting Modules, Packages, and Types to Document
+  - Module Summary Pages and Dependency Views
+  - Search Box Navigation and the @index Tag
+  - Valid HTML Content in Documentation Comments
+  - External Documentation Links and Link Verification
+  - The Doclet API in jdk.javadoc.doclet
+  - DocletEnvironment, Language Elements, and Doc Comment Trees
+  - Distinguishing Documentation Tooling from Published API Contracts
+- level1: Embedded Tooling APIs
+  level2:
+  - Locating and Running Tools via java.util.spi.ToolProvider
+  - Distinguishing from javax.tools.ToolProvider in the Compiler API
+  - JavaCompiler and StandardJavaFileManager in Modular Projects
+  - Module Locations via getLocationForModule and listLocationsForModules
+  - ModuleElement in the Language Element Model
+  - ModuleTree and Directives in the Syntax Tree
+  - Annotation Processors and Module-Scoped Elements
+  - Collecting Diagnostics and Closing Tool Resources
+- level1: API Evolution
+  level2:
+  - '@Deprecated since and forRemoval Metadata'
+  - Distinguishing Ordinary Deprecation from Removal Warnings
+  - Documenting Replacements in @deprecated Tags
+  - Scanning Dependencies with jdeprscan
+  - Static Scanning Limits and Runtime Dependency Verification
+  - Runtime.version and the Runtime.Version Object
+  - Parsing and Comparing Versions via API Instead of Ad-Hoc String Splitting
+  - Checking Feature Availability Instead of Guessing from Release Strings
+- level1: Capstone Integration Practice
+  level2:
+  - Splitting an Application into API, Implementation, and Launcher Modules
+  - Discovering Multiple Providers via ServiceLoader
+  - Reading In-Module Resources and Testing Reflective Access
+  - Analyzing Dependencies and Building a Custom Runtime Image with jlink
+  - Packaging a Multi-Release JAR and Testing Across Target JDKs
+  - Prototyping APIs in JShell Before Writing Verification Code
+  - Refactoring Interfaces, Generics, and Resource-Closing Blocks
+  - Processing Data with Collection Factories, Streams, and Optional
+  - Monitoring Child Processes with Timeouts and Output Handling
+  - Building Backpressure-Aware Streams with Asynchronous Completion
+  - Verifying VarHandle Updates and Cleaner Lifecycles
+  - Testing Locales, XML, and JDBC Against Out-of-Contract Data
+  - Reading JVM Logs and Measuring Change Impact on Representative Data

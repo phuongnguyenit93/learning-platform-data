@@ -1,442 +1,442 @@
 menu:
-- level1: Tổng quan I/O
+- level1: I/O Overview
   level2:
-  - I/O là gì và vai trò của nguồn, đích và dữ liệu
-  - Phân biệt dữ liệu nhị phân với văn bản
-  - Luồng dữ liệu, tài nguyên hệ điều hành và vòng đời sử dụng
-  - Phân biệt stream I/O với java.util.stream.Stream
-  - Bản đồ java.io, java.nio và NIO.2
-  - Tuần tự, truy cập ngẫu nhiên, blocking và non-blocking
-  - Kiến thức tiên quyết và trình tự học đề xuất
-  - Phạm vi Java Core và khác biệt theo phiên bản JDK
-- level1: Luồng byte
+  - What I/O Is and the Roles of Sources, Destinations, and Data
+  - Distinguishing Binary Data from Text Data
+  - Data Streams, OS Resources, and Usage Lifecycles
+  - Distinguishing I/O Streams from java.util.stream.Stream
+  - Overview of java.io, java.nio, and NIO.2
+  - Sequential, Random-Access, Blocking, and Non-Blocking I/O
+  - Prerequisites and Recommended Learning Path
+  - Java Core Scope and Differences Across JDK Versions
+- level1: Byte Streams
   level2:
-  - InputStream và OutputStream
-  - read trả về int từ 0 đến 255 và dấu hiệu EOF -1
-  - Đọc theo byte[], offset và length
-  - Một lần read không bảo đảm lấp đầy buffer
-  - Ghi đúng số byte thực tế đã đọc
-  - readNBytes và khác biệt với readAllBytes
-  - skip, skipNBytes và giới hạn khi bỏ qua dữ liệu
-  - available không phải kích thước toàn bộ dữ liệu
-  - transferTo và quyền sở hữu hai stream
-  - FileInputStream, FileOutputStream và chế độ append
-  - nullInputStream, nullOutputStream và tình huống sử dụng
-- level1: Luồng ký tự
+  - InputStream and OutputStream
+  - read Returning int 0 to 255 and the -1 EOF Sentinel
+  - Reading with byte[], Offset, and Length
+  - Why a Single read Call Does Not Guarantee Filling the Buffer
+  - Writing the Exact Number of Bytes Actually Read
+  - readNBytes vs. readAllBytes
+  - skip, skipNBytes, and Skipping Limitations
+  - Why available Does Not Report Total Data Size
+  - transferTo and Ownership of Both Streams
+  - FileInputStream, FileOutputStream, and Append Mode
+  - nullInputStream, nullOutputStream, and Use Cases
+- level1: Character Streams
   level2:
-  - Reader và Writer xử lý đơn vị char
-  - Đọc và ghi char[], String và từng phần dữ liệu
-  - EOF của Reader và số ký tự thực tế đã đọc
-  - InputStreamReader nối luồng byte với ký tự
-  - OutputStreamWriter nối ký tự với luồng byte
-  - FileReader, FileWriter và lựa chọn charset
-  - Reader.transferTo và giới hạn xử lý dữ liệu lớn
-  - Readable, Appendable và khả năng ghép API
-  - Vì sao không dùng luồng ký tự để sao chép dữ liệu nhị phân
-- level1: Mã hóa văn bản
+  - Reader and Writer Operating on char Units
+  - Reading and Writing char[], String, and Partial Data
+  - Reader EOF and Actual Character Counts Read
+  - InputStreamReader Bridging Byte Streams to Character Streams
+  - OutputStreamWriter Bridging Character Streams to Byte Streams
+  - FileReader, FileWriter, and Charset Selection
+  - Reader.transferTo and Limits for Large Payloads
+  - Readable, Appendable, and API Composability
+  - Why Character Streams Must Not Copy Binary Data
+- level1: Text Encoding
   level2:
-  - Quan hệ giữa byte, char UTF-16, code point và ký tự hiển thị
-  - Unicode, UTF-8, UTF-16 và các charset thường gặp
-  - Charset, StandardCharsets và tên charset
-  - Chọn charset tường minh khi đọc và ghi
-  - Charset mặc định, thay đổi UTF-8 từ JDK 18 và ngoại lệ theo API
-  - BOM và khác biệt UTF-16, UTF-16BE, UTF-16LE
-  - Lỗi mojibake khi encode và decode không cùng charset
-  - Malformed input, unmappable character và chính sách xử lý
-  - CharsetEncoder, CharsetDecoder và CodingErrorAction
-  - Giải mã nhiều khối khi ký tự bị chia giữa hai lần đọc
-  - Không cắt chuỗi byte hoặc char tùy ý giữa một ký tự
-  - Phân biệt charset với Base64 và nén dữ liệu
-- level1: Bộ đệm và ghép luồng
+  - Relationship Between Bytes, UTF-16 char, Code Points, and Display Characters
+  - Unicode, UTF-8, UTF-16, and Common Charsets
+  - Charset, StandardCharsets, and Charset Names
+  - Choosing an Explicit Charset When Reading and Writing
+  - Default Charset, the JDK 18 UTF-8 Change, and API Exceptions
+  - BOM and Differences Between UTF-16, UTF-16BE, and UTF-16LE
+  - Mojibake When Encoding and Decoding Use Mismatched Charsets
+  - Malformed Input, Unmappable Characters, and Handling Policies
+  - CharsetEncoder, CharsetDecoder, and CodingErrorAction
+  - Multi-Chunk Decoding When Characters Split Across Two Reads
+  - Never Splitting Byte or Char Arrays Arbitrarily Mid-Character
+  - Distinguishing Charsets from Base64 and Data Compression
+- level1: Buffering and Stream Composition
   level2:
-  - Mục đích của BufferedInputStream và BufferedOutputStream
-  - BufferedReader và BufferedWriter
-  - 'Decorator: lớp bọc bổ sung hành vi cho stream'
-  - Thứ tự ghép stream, buffer, charset và định dạng
-  - Kích thước bộ đệm và số lần gọi I/O
-  - flush đẩy bộ đệm phần mềm nhưng không đồng nghĩa dữ liệu bền vững
-  - close lớp ngoài cùng và việc đóng tài nguyên bên dưới
-  - Mark, reset, markSupported và readlimit
-  - Reader.ready khác kiểm tra EOF như thế nào
-  - Tránh trộn nhiều lớp đọc có bộ đệm trên cùng một nguồn
-- level1: Dòng và token
+  - Purpose of BufferedInputStream and BufferedOutputStream
+  - BufferedReader and BufferedWriter
+  - 'Decorator: Wrapper Classes Adding Behavior to Streams'
+  - Composition Order for Streams, Buffers, Charsets, and Formats
+  - Buffer Size and I/O Syscall Frequency
+  - Why flush Pushes Software Buffers Without Guaranteeing Durability
+  - Closing the Outermost Stream and Closing Underlying Resources
+  - Mark, Reset, markSupported, and readlimit
+  - How Reader.ready Differs from Checking EOF
+  - Avoiding Mixing Multiple Buffered Readers on the Same Source
+- level1: Lines and Tokens
   level2:
-  - BufferedReader.readLine và dấu kết thúc dòng bị loại bỏ
-  - LF, CRLF, CR và quy ước xuống dòng
-  - BufferedWriter.newLine và System.lineSeparator
-  - BufferedReader.lines và quyền đóng Reader
-  - 'Scanner: nguồn dữ liệu, delimiter và token'
-  - next, nextLine và phần xuống dòng còn lại
-  - Đọc số với Scanner theo locale và radix
-  - hasNext, InputMismatchException và token không hợp lệ
-  - Scanner.ioException và đóng nguồn dữ liệu
-  - StreamTokenizer và lựa chọn công cụ phân tích phù hợp
-  - Giới hạn dùng tách dòng hoặc split để đọc định dạng có escape phức tạp
-- level1: Console và định dạng
+  - BufferedReader.readLine and Stripped Line Terminators
+  - LF, CRLF, CR, and Line-Ending Conventions
+  - BufferedWriter.newLine and System.lineSeparator
+  - BufferedReader.lines and Reader Closing Responsibility
+  - 'Scanner: Data Sources, Delimiters, and Tokens'
+  - next, nextLine, and Leftover Newlines
+  - Reading Numbers with Scanner by Locale and Radix
+  - hasNext, InputMismatchException, and Invalid Tokens
+  - Scanner.ioException and Closing the Data Source
+  - StreamTokenizer and Choosing the Right Parsing Tool
+  - Limits of Line Splitting or String.split for Formats with Complex Escaping
+- level1: Console and Formatting
   level2:
-  - System.in, System.out và System.err
-  - Chuyển hướng đầu vào, đầu ra và lỗi ở mức tiến trình
-  - System.console và trường hợp không có console
-  - Console.reader, writer, readLine và readPassword
-  - PrintStream khác PrintWriter
-  - print, println, printf và Formatter
-  - Locale, mẫu định dạng và dấu phân cách số
-  - Auto-flush và các thao tác thực sự kích hoạt flush
-  - checkError và các lỗi I/O không được ném trực tiếp
-  - Không vô tình đóng các stream chuẩn dùng chung
-- level1: I/O trong bộ nhớ
+  - System.in, System.out, and System.err
+  - Process-Level Redirection of Standard Input, Output, and Error
+  - System.console and Headless Environments Without a Console
+  - Console.reader, writer, readLine, and readPassword
+  - PrintStream vs. PrintWriter
+  - print, println, printf, and Formatter
+  - Locale, Format Specifiers, and Numeric Separators
+  - Auto-Flush and Which Operations Actually Trigger Flushing
+  - checkError and I/O Errors Not Thrown Directly
+  - Avoiding Accidentally Closing Shared Standard Streams
+- level1: In-Memory I/O
   level2:
-  - ByteArrayInputStream và ByteArrayOutputStream
-  - toByteArray tạo bản sao và writeTo chuyển dữ liệu
-  - StringReader, StringWriter và các luồng mảng char
-  - Chuyển byte[] sang String bằng charset xác định
-  - SequenceInputStream nối nhiều nguồn byte
-  - PushbackInputStream và PushbackReader
-  - PipedInputStream, PipedOutputStream và giao tiếp giữa luồng
-  - PipedReader, PipedWriter và nguy cơ bế tắc khi dùng không đúng
-  - Dùng stream bộ nhớ trong kiểm thử và các phép biến đổi
-  - Giới hạn dung lượng khi tích lũy toàn bộ nội dung
-- level1: Dữ liệu nhị phân
+  - ByteArrayInputStream and ByteArrayOutputStream
+  - toByteArray Creating Copies vs. writeTo Transferring Data
+  - StringReader, StringWriter, and Char-Array Streams
+  - Converting byte[] to String Using an Explicit Charset
+  - SequenceInputStream for Concatenating Multiple Byte Sources
+  - PushbackInputStream and PushbackReader
+  - PipedInputStream, PipedOutputStream, and Inter-Thread Communication
+  - PipedReader, PipedWriter, and Deadlock Risks When Misused
+  - Using In-Memory Streams in Tests and Transformations
+  - Capacity Limits When Accumulating Full Content in Memory
+- level1: Binary Data
   level2:
-  - DataInput, DataOutput và định dạng dữ liệu nguyên thủy
-  - DataInputStream và DataOutputStream
-  - Thứ tự ghi phải tương ứng với thứ tự đọc
-  - Big-endian, signed byte và các thao tác đọc unsigned
-  - readFully khác read và cách xử lý EOFException
-  - readUTF, writeUTF và modified UTF-8
-  - Giới hạn độ dài của writeUTF
-  - Thiết kế bản ghi có magic number, version và length
-  - Kiểm tra độ dài trước khi cấp phát hoặc đọc dữ liệu
-  - Phân biệt định dạng nhị phân tự thiết kế với Java serialization
-- level1: Tài nguyên và lỗi
+  - DataInput, DataOutput, and Primitive Data Formats
+  - DataInputStream and DataOutputStream
+  - Matching Write Order to Read Order
+  - Big-Endian Order, Signed Bytes, and Unsigned Read Operations
+  - readFully vs. read and Handling EOFException
+  - readUTF, writeUTF, and Modified UTF-8
+  - Length Limits of writeUTF
+  - Designing Records with Magic Numbers, Versions, and Lengths
+  - Validating Lengths Before Allocating or Reading Data
+  - Distinguishing Custom Binary Formats from Java Serialization
+- level1: Resources and Errors
   level2:
-  - IOException và các lỗi thường gặp khi mở, đọc hoặc ghi
-  - EOF bình thường khác dữ liệu bị cắt cụt
-  - Closeable, AutoCloseable và try-with-resources
-  - Thứ tự đóng tài nguyên và suppressed exception
-  - 'Ai mở, ai đóng: quy tắc sở hữu trong thiết kế API'
-  - Đóng stream bọc, tài nguyên chia sẻ và tài nguyên do bên gọi truyền vào
-  - Cleanup khi tạo hoặc ghép tài nguyên thất bại
-  - UncheckedIOException khi kết hợp I/O với Stream API
-  - Đọc hoặc ghi dở dang khi có ngoại lệ
-  - Ngắt, đóng từ luồng khác và hành vi phụ thuộc loại I/O
-- level1: File truyền thống
+  - IOException and Common Failures During Open, Read, or Write
+  - Normal EOF vs. Truncated Data
+  - Closeable, AutoCloseable, and try-with-resources
+  - Resource Closing Order and Suppressed Exceptions
+  - 'Who Opens, Who Closes: Ownership Rules in API Design'
+  - Closing Wrapper Streams, Shared Resources, and Caller-Provided Streams
+  - Cleanup When Resource Creation or Wrapping Fails
+  - UncheckedIOException When Combining I/O with the Stream API
+  - Partial Reads or Writes When Exceptions Occur
+  - Interruption, Cross-Thread Closing, and I/O-Type-Dependent Behavior
+- level1: Legacy File API
   level2:
-  - File là biểu diễn đường dẫn, không phải nội dung tệp
-  - Tạo File không đồng nghĩa tạo tệp vật lý
-  - Đường dẫn tuyệt đối, tương đối và thư mục làm việc
-  - getPath, getAbsolutePath và getCanonicalPath
-  - Kiểm tra tồn tại, loại tệp, kích thước và quyền truy cập
-  - list, listFiles, FileFilter và FilenameFilter
-  - mkdir, mkdirs, createNewFile, renameTo và delete
-  - Giới hạn thông tin lỗi của API trả về boolean
-  - Chuyển đổi File.toPath và Path.toFile
-  - Khi nào nên ưu tiên Path và Files
+  - File as a Path Representation Rather Than File Contents
+  - Why Creating a File Object Does Not Create a Physical File
+  - Absolute Paths, Relative Paths, and the Working Directory
+  - getPath, getAbsolutePath, and getCanonicalPath
+  - Checking Existence, File Type, Size, and Access Permissions
+  - list, listFiles, FileFilter, and FilenameFilter
+  - mkdir, mkdirs, createNewFile, renameTo, and delete
+  - Limited Error Diagnostics in Boolean-Returning APIs
+  - Converting with File.toPath and Path.toFile
+  - When to Prefer Path and Files
 - level1: Path
   level2:
-  - Tạo Path bằng Path.of, Paths.get và FileSystem
-  - Root, parent, file name và các thành phần đường dẫn
-  - resolve, resolveSibling và ghép đường dẫn
-  - relativize và điều kiện tương thích
-  - normalize chỉ xử lý cú pháp đường dẫn
-  - toAbsolutePath khác toRealPath
-  - startsWith, endsWith, equals và so sánh theo thành phần
-  - URI, toUri và giới hạn chuyển đổi giữa các provider
-  - Đường dẫn Windows, Unix, dấu phân cách và tính phân biệt hoa thường
-  - Path không bảo đảm đích đang tồn tại
-  - PathMatcher với glob và regex
-- level1: Đọc ghi bằng Files
+  - Creating Paths with Path.of, Paths.get, and FileSystem
+  - Root, Parent, Filename, and Path Components
+  - resolve, resolveSibling, and Joining Paths
+  - relativize and Compatibility Conditions
+  - Why normalize Only Processes Path Syntax
+  - toAbsolutePath vs. toRealPath
+  - startsWith, endsWith, equals, and Component-Based Comparison
+  - URI, toUri, and Conversion Limits Across Providers
+  - Windows vs. Unix Paths, Separators, and Case Sensitivity
+  - Why a Path Does Not Guarantee the Target Exists
+  - PathMatcher with glob and regex
+- level1: Reading and Writing with Files
   level2:
-  - readAllBytes và giới hạn bộ nhớ
-  - readString, writeString và charset UTF-8 mặc định của API
-  - readAllLines và dữ liệu được đưa toàn bộ vào bộ nhớ
-  - Files.lines đọc lười và bắt buộc quản lý vòng đời Stream
-  - newBufferedReader và newBufferedWriter
-  - newInputStream, newOutputStream và các lựa chọn mở tệp
-  - READ, WRITE, CREATE, CREATE_NEW và TRUNCATE_EXISTING
-  - APPEND và giới hạn kết hợp OpenOption
-  - SYNC, DSYNC, DELETE_ON_CLOSE và tính hỗ trợ của provider
-  - Files.copy kết hợp InputStream hoặc OutputStream
-  - Files.mismatch và so sánh nội dung hai tệp
-- level1: Thao tác tệp
+  - readAllBytes and Memory Limits
+  - readString, writeString, and the Default UTF-8 Charset
+  - readAllLines and Loading All Data into Memory
+  - Lazy Reading with Files.lines and Mandatory Stream Lifecycle Management
+  - newBufferedReader and newBufferedWriter
+  - newInputStream, newOutputStream, and File Open Options
+  - READ, WRITE, CREATE, CREATE_NEW, and TRUNCATE_EXISTING
+  - APPEND and OpenOption Combination Limits
+  - SYNC, DSYNC, DELETE_ON_CLOSE, and Provider Support
+  - Files.copy with InputStream or OutputStream
+  - Files.mismatch and Comparing the Contents of Two Files
+- level1: File Operations
   level2:
-  - createFile, createDirectory và createDirectories
-  - createTempFile, createTempDirectory và phạm vi dọn dẹp
-  - copy tệp với REPLACE_EXISTING và COPY_ATTRIBUTES
-  - move, đổi tên và lựa chọn ATOMIC_MOVE
-  - delete khác deleteIfExists
-  - Xử lý tệp đích đã tồn tại và thư mục không rỗng
-  - Thao tác xuyên file system và giới hạn provider
-  - exists, notExists và trường hợp không xác định được trạng thái
-  - Không kiểm tra trước rồi mặc định thao tác sau sẽ thành công
-  - Xử lý lỗi từng bước trong các thao tác nhiều tệp
-- level1: Duyệt cây thư mục
+  - createFile, createDirectory, and createDirectories
+  - createTempFile, createTempDirectory, and Cleanup Scope
+  - Copying Files with REPLACE_EXISTING and COPY_ATTRIBUTES
+  - move, Renaming, and the ATOMIC_MOVE Option
+  - delete vs. deleteIfExists
+  - Handling Existing Target Files and Non-Empty Directories
+  - Cross-Filesystem Operations and Provider Limits
+  - exists, notExists, and Indeterminate File States
+  - Avoiding Check-Then-Act Assumptions on Subsequent Operations
+  - Step-by-Step Error Handling in Multi-File Operations
+- level1: Directory Traversal
   level2:
-  - DirectoryStream và đóng handle thư mục
-  - Files.list chỉ liệt kê con trực tiếp
-  - Files.walk và độ sâu tối đa
-  - Files.find kết hợp Path với BasicFileAttributes
-  - walkFileTree, FileVisitor và SimpleFileVisitor
-  - preVisitDirectory, visitFile, visitFileFailed và postVisitDirectory
-  - 'FileVisitResult: tiếp tục, bỏ nhánh hoặc kết thúc'
-  - FOLLOW_LINKS, vòng liên kết và FileSystemLoopException
-  - Thứ tự duyệt không mặc nhiên là thứ tự mong muốn
-  - Sao chép hoặc xóa cây theo đúng thứ tự xử lý
-  - Đóng Stream trả về từ list, walk và find
-- level1: Thuộc tính và quyền
+  - DirectoryStream and Closing Directory Handles
+  - Files.list for Direct Children Only
+  - Files.walk and Maximum Depth
+  - Files.find Combining Path with BasicFileAttributes
+  - walkFileTree, FileVisitor, and SimpleFileVisitor
+  - preVisitDirectory, visitFile, visitFileFailed, and postVisitDirectory
+  - 'FileVisitResult: Continue, Skip Subtree, or Terminate'
+  - FOLLOW_LINKS, Cycles, and FileSystemLoopException
+  - Why Traversal Order Is Not Inherently Guaranteed
+  - Copying or Deleting Directory Trees in the Proper Order
+  - Closing Streams Returned by list, walk, and find
+- level1: Attributes and Permissions
   level2:
-  - BasicFileAttributes và BasicFileAttributeView
-  - Thời gian tạo, sửa, truy cập và FileTime
-  - Kích thước, loại tệp và fileKey
-  - Đọc thuộc tính theo kiểu hoặc theo tên
-  - POSIX permission và PosixFileAttributeView
-  - Thuộc tính DOS trên Windows
-  - Owner, UserPrincipal và AclFileAttributeView
-  - UserDefinedFileAttributeView và hỗ trợ theo file system
-  - Thiết lập thuộc tính khi tạo tệp
-  - FileStore, dung lượng và supportedFileAttributeViews
-  - probeContentType và giới hạn suy đoán MIME type
-- level1: Liên kết tệp
+  - BasicFileAttributes and BasicFileAttributeView
+  - Creation, Modification, and Access Times with FileTime
+  - Size, File Type, and fileKey
+  - Reading Attributes by Type or by Name
+  - POSIX Permissions and PosixFileAttributeView
+  - DOS Attributes on Windows
+  - Owner, UserPrincipal, and AclFileAttributeView
+  - UserDefinedFileAttributeView and Filesystem Support
+  - Setting Attributes at File Creation Time
+  - FileStore, Capacity, and supportedFileAttributeViews
+  - probeContentType and Limits of MIME Type Guessing
+- level1: File Links
   level2:
-  - Symbolic link và hard link
-  - Tạo, đọc và nhận biết symbolic link
-  - Đường dẫn đích tương đối của symbolic link
-  - Liên kết hỏng và khác biệt khi theo hoặc không theo link
-  - NOFOLLOW_LINKS trong đọc thuộc tính và kiểm tra tệp
-  - Files.isSameFile khác Path.equals
-  - Thao tác copy, move, delete tác động vào link hay đích
-  - Vòng liên kết và giới hạn khi duyệt cây
-  - Quyền và tính hỗ trợ theo hệ điều hành
-- level1: Hệ thống tệp
+  - Symbolic Links and Hard Links
+  - Creating, Reading, and Detecting Symbolic Links
+  - Relative Target Paths in Symbolic Links
+  - Broken Links and Behavior When Following vs. Not Following Links
+  - NOFOLLOW_LINKS When Reading Attributes and Checking Files
+  - Files.isSameFile vs. Path.equals
+  - Whether copy, move, and delete Affect the Link or the Target
+  - Link Cycles and Limits During Tree Traversal
+  - Permissions and Support Across Operating Systems
+- level1: File Systems
   level2:
-  - FileSystem, FileSystems và FileSystemProvider
-  - Default file system và các provider được cài đặt
-  - Quan hệ giữa Path với FileSystem tạo ra nó
-  - newFileSystem, getFileSystem và quyền đóng tài nguyên
-  - 'ZIP file system: thao tác archive bằng Path và Files'
-  - Root directories, FileStore và các đặc điểm provider
-  - ProviderMismatchException, FileSystemNotFoundException và ClosedFileSystemException
-  - Giới hạn chuyển sang File và giả định về đường dẫn vật lý
-  - Khả năng mở rộng provider và ranh giới của Java API
-- level1: Truy cập ngẫu nhiên
+  - FileSystem, FileSystems, and FileSystemProvider
+  - Default File System and Installed Providers
+  - Relationship Between a Path and the FileSystem That Created It
+  - newFileSystem, getFileSystem, and Resource Closing Responsibility
+  - 'ZIP File System: Manipulating Archives Using Path and Files'
+  - Root Directories, FileStore, and Provider Characteristics
+  - ProviderMismatchException, FileSystemNotFoundException, and ClosedFileSystemException
+  - Limits of Converting to File and Physical-Path Assumptions
+  - Provider Extensibility and Java API Boundaries
+- level1: Random Access
   level2:
-  - RandomAccessFile và các chế độ r, rw, rws, rwd
-  - File pointer, seek và getFilePointer
-  - Đọc ghi dữ liệu nguyên thủy qua DataInput và DataOutput
-  - length, setLength và vùng dữ liệu chưa được ghi
-  - Thiết kế bản ghi có vị trí và kích thước xác định
-  - getChannel và trạng thái vị trí được chia sẻ
-  - Không chia sẻ file pointer giữa nhiều thao tác mà thiếu phối hợp
-  - Khi nào chọn RandomAccessFile thay FileChannel
-- level1: NIO Buffer
+  - RandomAccessFile and Modes r, rw, rws, and rwd
+  - File Pointer, seek, and getFilePointer
+  - Reading and Writing Primitives via DataInput and DataOutput
+  - length, setLength, and Unwritten File Regions
+  - Designing Fixed-Position and Fixed-Size Records
+  - getChannel and Shared Position State
+  - Avoiding Uncoordinated File Pointer Sharing Across Operations
+  - When to Choose RandomAccessFile vs. FileChannel
+- level1: NIO Buffers
   level2:
-  - Buffer, ByteBuffer, CharBuffer và các kiểu buffer khác
-  - Capacity, position, limit và mark
-  - Chu trình ghi vào buffer, flip và đọc khỏi buffer
-  - clear không xóa dữ liệu trong vùng nhớ
-  - rewind, compact và reset
-  - get, put tương đối và tuyệt đối
-  - remaining, hasRemaining và lỗi tràn hoặc thiếu buffer
-  - allocate, wrap và vùng dữ liệu được chia sẻ
-  - Heap buffer, direct buffer và chi phí cấp phát
-  - ByteOrder và các view buffer cho kiểu nguyên thủy
-  - slice, duplicate, read-only buffer và trạng thái vị trí riêng
-  - Buffer không mặc nhiên an toàn cho nhiều luồng
-- level1: NIO Channel
+  - Buffer, ByteBuffer, CharBuffer, and Other Buffer Types
+  - Capacity, Position, Limit, and Mark
+  - Write-to-Buffer, flip, and Read-from-Buffer Cycle
+  - Why clear Does Not Erase Underlying Memory
+  - rewind, compact, and reset
+  - Relative vs. Absolute get and put Operations
+  - remaining, hasRemaining, and Overflow or Underflow Errors
+  - allocate, wrap, and Shared Backing Arrays
+  - Heap Buffers, Direct Buffers, and Allocation Cost
+  - ByteOrder and Primitive View Buffers
+  - slice, duplicate, Read-Only Buffers, and Independent Position State
+  - Why Buffers Are Not Thread-Safe by Default
+- level1: NIO Channels
   level2:
-  - Channel khác InputStream và OutputStream
-  - ReadableByteChannel, WritableByteChannel và ByteChannel
-  - SeekableByteChannel và khả năng thay đổi vị trí
-  - Đọc hoặc ghi không đủ toàn bộ buffer
-  - Ý nghĩa của kết quả 0 và EOF -1
-  - Vòng lặp đọc ghi dựa trên position và remaining
-  - Scattering read và gathering write
-  - Channels.newChannel, newInputStream và newOutputStream
-  - Channels.newReader, newWriter và chuyển đổi charset
-  - Đóng channel, khả năng ngắt và tài nguyên bên dưới
+  - How Channels Differ from InputStream and OutputStream
+  - ReadableByteChannel, WritableByteChannel, and ByteChannel
+  - SeekableByteChannel and Position Modification
+  - Partial Buffer Reads and Writes
+  - Meaning of 0 Return Values and -1 EOF
+  - Read/Write Loops Driven by position and remaining
+  - Scattering Reads and Gathering Writes
+  - Channels.newChannel, newInputStream, and newOutputStream
+  - Channels.newReader, newWriter, and Charset Conversion
+  - Closing Channels, Interruptibility, and Underlying Resources
 - level1: FileChannel
   level2:
-  - Mở FileChannel bằng Path và OpenOption
-  - Đọc ghi theo vị trí hiện tại
-  - Đọc ghi tại vị trí tuyệt đối mà không đổi position
-  - size, truncate và giới hạn thay đổi độ dài
-  - transferTo, transferFrom và xử lý số byte chuyển thực tế
-  - Zero-copy là khả năng tối ưu, không phải bảo đảm cho mọi tình huống
-  - force và phạm vi bảo đảm với thiết bị lưu trữ
-  - Quan hệ với FileInputStream, FileOutputStream và RandomAccessFile
-  - 'Dùng đồng thời: vị trí chia sẻ và thao tác có vị trí tường minh'
-  - Append và các hành vi phụ thuộc hệ điều hành
-  - FileChannel không phải selectable channel
-- level1: Ánh xạ bộ nhớ
+  - Opening a FileChannel with Path and OpenOption
+  - Reading and Writing at the Current Position
+  - Positional Reads and Writes Without Changing Position
+  - size, truncate, and Length Modification Limits
+  - transferTo, transferFrom, and Handling Actual Bytes Transferred
+  - Why Zero-Copy Is an Optimization Rather Than a Universal Guarantee
+  - force and Durability Guarantees on Storage Devices
+  - Relationship with FileInputStream, FileOutputStream, and RandomAccessFile
+  - 'Concurrent Use: Shared Position vs. Explicit Positional Operations'
+  - Append Mode and OS-Dependent Behaviors
+  - Why FileChannel Is Not a Selectable Channel
+- level1: Memory Mapping
   level2:
-  - Memory-mapped file và MappedByteBuffer
-  - MapMode READ_ONLY, READ_WRITE và PRIVATE
-  - Ánh xạ từng vùng và giới hạn kích thước buffer
-  - Đọc ghi dữ liệu qua vùng nhớ đã ánh xạ
-  - load, isLoaded và tác động của page fault
-  - force cho thay đổi trên vùng ánh xạ
-  - Đóng channel không tự kết thúc vòng đời vùng ánh xạ
-  - Giới hạn giải phóng mapping theo phiên bản API và JVM
-  - Rủi ro khi tệp bị thay đổi kích thước trong lúc đang ánh xạ
-  - Khi nào memory mapping có ích và khi nào gây bất lợi
-- level1: Khóa và dữ liệu bền
+  - Memory-Mapped Files and MappedByteBuffer
+  - MapMode READ_ONLY, READ_WRITE, and PRIVATE
+  - Region-Based Mapping and Buffer Size Limits
+  - Reading and Writing Data Through Mapped Memory
+  - load, isLoaded, and Page Fault Impact
+  - Calling force for Changes on Mapped Regions
+  - Why Closing the Channel Does Not End the Mapping Lifecycle
+  - Mapping Release Limitations by API and JVM Version
+  - Risks When a File Is Resized While Mapped
+  - When Memory Mapping Helps and When It Hurts
+- level1: File Locking and Durability
   level2:
-  - FileLock, lock và tryLock
-  - Khóa độc quyền, khóa chia sẻ và vùng byte
-  - File lock thuộc phạm vi JVM, không thay thế khóa giữa các luồng
-  - OverlappingFileLockException và giới hạn hỗ trợ của hệ điều hành
-  - Giải phóng lock khi đóng tài nguyên
-  - Phân biệt flush, FileDescriptor.sync và FileChannel.force
-  - Ghi ra tệp tạm rồi thay thế đích
-  - ATOMIC_MOVE và khả năng không được hỗ trợ
-  - Tính nguyên tử của đổi tên khác độ bền sau sự cố nguồn điện
-  - Giới hạn nhất quán trên network file system
-- level1: NIO mạng
+  - FileLock, lock, and tryLock
+  - Exclusive Locks, Shared Locks, and Byte Ranges
+  - Why File Locks Are JVM-Scoped and Do Not Replace Thread Synchronization
+  - OverlappingFileLockException and OS Support Limits
+  - Releasing Locks When Closing Resources
+  - Distinguishing flush, FileDescriptor.sync, and FileChannel.force
+  - Writing to a Temp File and Replacing the Target
+  - ATOMIC_MOVE and Cases Where It Is Unsupported
+  - Rename Atomicity vs. Power-Loss Durability
+  - Consistency Limits on Network File Systems
+- level1: Network NIO
   level2:
-  - SocketChannel, ServerSocketChannel và DatagramChannel
-  - Chế độ blocking và non-blocking
-  - Connect, finishConnect, accept, read và write
-  - TCP là luồng byte, không bảo toàn ranh giới bản tin
-  - Thiết kế framing bằng độ dài hoặc dấu phân cách
-  - Partial read, partial write và lưu trạng thái giữa các lần sẵn sàng
-  - EOF, đóng kết nối và đóng một chiều
-  - Datagram và khác biệt với luồng TCP
-  - Phạm vi I/O mạng và các kiến thức giao thức cần học riêng
+  - SocketChannel, ServerSocketChannel, and DatagramChannel
+  - Blocking and Non-Blocking Modes
+  - connect, finishConnect, accept, read, and write
+  - Why TCP Is a Byte Stream Without Preserved Message Boundaries
+  - Designing Framing Using Length Prefixes or Delimiters
+  - Partial Reads, Partial Writes, and State Persistence Across Readiness Events
+  - EOF, Connection Closing, and Half-Close
+  - Datagrams and Differences from TCP Streams
+  - Network I/O Scope and Protocol Concepts to Study Separately
 - level1: Selector
   level2:
-  - Selector và mô hình nhiều channel trên một luồng
-  - Đăng ký channel ở chế độ non-blocking
-  - SelectionKey, interest set và ready set
-  - OP_ACCEPT, OP_CONNECT, OP_READ và OP_WRITE
-  - select, selectNow và select có timeout
-  - Lặp selectedKeys và loại bỏ key đã xử lý
-  - Wakeup, hủy key và đóng selector
-  - Sẵn sàng I/O không bảo đảm hoàn tất toàn bộ thao tác
-  - Chỉ đăng ký OP_WRITE khi còn dữ liệu cần gửi
-  - Tránh busy loop, nghẽn xử lý và dùng chung buffer sai cách
-- level1: I/O bất đồng bộ
+  - Selector and Handling Multiple Channels on One Thread
+  - Registering Channels in Non-Blocking Mode
+  - SelectionKey, Interest Set, and Ready Set
+  - OP_ACCEPT, OP_CONNECT, OP_READ, and OP_WRITE
+  - select, selectNow, and Timed select
+  - Iterating selectedKeys and Removing Processed Keys
+  - wakeup, Cancelling Keys, and Closing Selectors
+  - Why I/O Readiness Does Not Guarantee Full Operation Completion
+  - Registering OP_WRITE Only When Outbound Data Remains
+  - Avoiding Busy Loops, Handler Stalls, and Unsafe Buffer Sharing
+- level1: Asynchronous I/O
   level2:
-  - Phân biệt asynchronous I/O với non-blocking I/O
-  - AsynchronousFileChannel và vị trí thao tác tường minh
-  - Future và CompletionHandler
-  - AsynchronousSocketChannel và AsynchronousServerSocketChannel
-  - AsynchronousChannelGroup và nhóm luồng thực thi
-  - Không sửa hoặc tái sử dụng buffer khi thao tác chưa hoàn tất
-  - Tiếp tục đọc ghi khi kết quả chỉ hoàn tất một phần
-  - Xử lý lỗi, ngắt, timeout và đóng channel
-  - Giới hạn số thao tác đồng thời và áp lực lên tài nguyên
-  - Lựa chọn blocking, selector hoặc API bất đồng bộ theo bài toán
-- level1: Theo dõi thay đổi
+  - Distinguishing Asynchronous I/O from Non-Blocking I/O
+  - AsynchronousFileChannel and Explicit Operation Positions
+  - Future and CompletionHandler
+  - AsynchronousSocketChannel and AsynchronousServerSocketChannel
+  - AsynchronousChannelGroup and Execution Thread Pools
+  - Never Mutating or Reusing Buffers While an Operation Is Pending
+  - Continuing Reads and Writes After Partial Completion
+  - Handling Errors, Cancellation, Timeouts, and Channel Closure
+  - Bounding Concurrent Operations and Resource Pressure
+  - Choosing Blocking, Selector, or Asynchronous APIs by Problem
+- level1: Watching for Changes
   level2:
-  - WatchService, Watchable và đăng ký thư mục
-  - ENTRY_CREATE, ENTRY_DELETE và ENTRY_MODIFY
-  - WatchKey, pollEvents và đường dẫn tương đối của sự kiện
-  - take, poll và vòng xử lý sự kiện
-  - reset key và trạng thái đăng ký không còn hợp lệ
-  - OVERFLOW và nhu cầu quét lại trạng thái
-  - Đăng ký đệ quy và thư mục được tạo mới
-  - Sự kiện lặp, gộp và thời điểm nội dung tệp chưa hoàn tất
-  - Giới hạn phụ thuộc nền tảng và network file system
-  - Đóng WatchService và dừng luồng chờ
-- level1: Nén và đóng gói
+  - WatchService, Watchable, and Directory Registration
+  - ENTRY_CREATE, ENTRY_DELETE, and ENTRY_MODIFY
+  - WatchKey, pollEvents, and Relative Event Paths
+  - take, poll, and Event Processing Loops
+  - Resetting Keys and Invalidated Registrations
+  - OVERFLOW Events and the Need to Rescan State
+  - Recursive Registration and Newly Created Subdirectories
+  - Duplicate Events, Coalescing, and Incomplete File Writes
+  - Platform-Dependent Limitations and Network File Systems
+  - Closing WatchService and Stopping Watcher Threads
+- level1: Compression and Archiving
   level2:
-  - Phân biệt nén GZIP với archive ZIP
-  - GZIPInputStream và GZIPOutputStream
-  - ZipInputStream, ZipOutputStream và ZipEntry
-  - putNextEntry, closeEntry và hoàn tất archive
-  - finish khác flush và close
-  - ZipFile truy cập từng entry và quản lý vòng đời
-  - Charset tên entry và metadata của archive
-  - JarFile, JarInputStream và manifest ở mức I/O
-  - Deflater, Inflater và phạm vi điều khiển mức nén
-  - CRC32, Adler32 và giới hạn của checksum
-  - Giới hạn dung lượng, số entry và tỷ lệ giải nén
-  - Giải nén đúng thư mục đích và xử lý đường dẫn entry
-- level1: Tuần tự hóa cơ bản
+  - Distinguishing GZIP Compression from ZIP Archives
+  - GZIPInputStream and GZIPOutputStream
+  - ZipInputStream, ZipOutputStream, and ZipEntry
+  - putNextEntry, closeEntry, and Finalizing Archives
+  - finish vs. flush and close
+  - ZipFile for Random Entry Access and Lifecycle Management
+  - Entry Name Charsets and Archive Metadata
+  - JarFile, JarInputStream, and Manifests at the I/O Level
+  - Deflater, Inflater, and Compression Level Controls
+  - CRC32, Adler32, and Checksum Limitations
+  - Bounding Uncompressed Size, Entry Count, and Compression Ratios
+  - Extracting Safely into the Target Directory and Validating Entry Paths
+- level1: Serialization Basics
   level2:
-  - Tuần tự hóa (serialization), Serializable và việc lưu đồ thị đối tượng
-  - ObjectOutputStream và ObjectInputStream
-  - writeObject, readObject và định dạng stream
-  - Tham chiếu dùng chung, vòng tham chiếu và object handle
-  - Trường transient, static và trạng thái mặc định được lưu
-  - serialVersionUID và tương thích lớp
-  - NotSerializableException, InvalidClassException và StreamCorruptedException
-  - Constructor của lớp Serializable và lớp cha không Serializable
-  - Ghi lại đối tượng đã thay đổi, reset và cache handle
-  - Stream header và lỗi khi nối tùy tiện nhiều object stream
-  - Khác biệt với định dạng trao đổi có schema độc lập Java
-- level1: Tuần tự hóa nâng cao
+  - Serialization, Serializable, and Saving Object Graphs
+  - ObjectOutputStream and ObjectInputStream
+  - writeObject, readObject, and Stream Wire Format
+  - Shared References, Cycles, and Object Handles
+  - transient Fields, static Fields, and Default Saved State
+  - serialVersionUID and Class Compatibility
+  - NotSerializableException, InvalidClassException, and StreamCorruptedException
+  - Constructors of Serializable Classes and Non-Serializable Superclasses
+  - Rewriting Mutated Objects, reset, and Handle Caching
+  - Stream Headers and Errors from Arbitrarily Concatenating Object Streams
+  - Differences from Java-Independent Schema Exchange Formats
+- level1: Advanced Serialization
   level2:
-  - writeObject, readObject và defaultWriteObject, defaultReadObject
-  - readObjectNoData và thay đổi hệ phân cấp
-  - serialPersistentFields và điều khiển dạng lưu trữ
-  - writeReplace, readResolve và thay thế đối tượng
-  - Externalizable, writeExternal và readExternal
-  - Yêu cầu constructor public không tham số của Externalizable
-  - Serializable với enum và record
-  - '@Serial và kiểm tra khai báo thành viên đặc biệt'
-  - Kiểm tra bất biến sau khi khôi phục đối tượng
-  - 'ObjectInputFilter: giới hạn lớp, độ sâu, số tham chiếu và độ dài mảng'
-  - Filter theo stream, cấu hình JVM và phụ thuộc phiên bản JDK
-  - Không khôi phục trực tiếp dữ liệu đối tượng không tin cậy
-- level1: Thiết kế an toàn
+  - writeObject, readObject, defaultWriteObject, and defaultReadObject
+  - readObjectNoData and Class Hierarchy Changes
+  - serialPersistentFields and Controlling Stored Representation
+  - writeReplace, readResolve, and Object Substitution
+  - Externalizable, writeExternal, and readExternal
+  - Public No-Arg Constructor Requirement for Externalizable
+  - Serializable with Enums and Records
+  - '@Serial and Validating Special Member Declarations'
+  - Validating Class Invariants After Deserialization
+  - 'ObjectInputFilter: Limiting Classes, Depth, References, and Array Lengths'
+  - Per-Stream Filters, JVM-Wide Config, and JDK Version Dependencies
+  - Never Deserializing Untrusted Object Data Directly
+- level1: Secure I/O Design
   level2:
-  - Giới hạn kích thước đầu vào và lượng bộ nhớ sử dụng
-  - Path traversal và ranh giới thư mục được phép
-  - Normalize không thay thế việc xử lý symbolic link
-  - 'TOCTOU: khoảng trống giữa kiểm tra và thao tác'
-  - SecureDirectoryStream và khả năng hỗ trợ của provider
-  - Tạo tệp tạm có quyền phù hợp và dọn dẹp có kiểm soát
-  - Không ghi đè dữ liệu ngoài ý muốn khi mở hoặc copy
-  - Kiểm tra tính toàn vẹn bằng hash khi bài toán yêu cầu
-  - Tránh ghi dữ liệu nhạy cảm và đường dẫn nội bộ vào thông báo công khai
-  - Phân biệt quyền hệ điều hành với các cơ chế bảo mật Java lịch sử
-- level1: Hiệu năng và tệp lớn
+  - Bounding Input Sizes and Memory Consumption
+  - Path Traversal and Permitted Directory Boundaries
+  - Why normalize Does Not Replace Symbolic Link Handling
+  - 'TOCTOU: Time-of-Check to Time-of-Use Gaps'
+  - SecureDirectoryStream and Provider Support
+  - Creating Temp Files with Safe Permissions and Controlled Cleanup
+  - Preventing Accidental Overwrites When Opening or Copying
+  - Verifying Integrity with Cryptographic Hashes When Required
+  - Avoiding Logging Sensitive Data or Internal Paths in Public Errors
+  - Distinguishing OS Permissions from Legacy Java Security Mechanisms
+- level1: Performance and Large Files
   level2:
-  - Xử lý từng khối thay vì đưa toàn bộ tệp vào bộ nhớ
-  - Chọn kích thước buffer theo phép đo
-  - Chi phí syscall, chuyển đổi charset và số lớp bọc
-  - So sánh stream có bộ đệm, Files.copy và FileChannel
-  - Heap buffer, direct memory và áp lực bộ nhớ
-  - Giới hạn đọc song song và thứ tự ghép kết quả
-  - Đo throughput, latency và mức sử dụng bộ nhớ
-  - Ảnh hưởng của cache hệ điều hành khi benchmark
-  - Không mặc định NIO hoặc memory mapping luôn nhanh hơn
-  - Giới hạn file descriptor và số tài nguyên đang mở
-- level1: Kiểm thử và chẩn đoán
+  - Chunked Processing Instead of Loading Entire Files into Memory
+  - Choosing Buffer Sizes Based on Measurements
+  - Syscall Overhead, Charset Conversion Cost, and Wrapper Layers
+  - Comparing Buffered Streams, Files.copy, and FileChannel
+  - Heap Buffers, Direct Memory, and Memory Pressure
+  - Parallel Read Limits and Result Assembly Order
+  - Measuring Throughput, Latency, and Memory Footprint
+  - OS Page Cache Effects During Benchmarks
+  - Why NIO or Memory Mapping Is Not Automatically Faster
+  - File Descriptor Limits and Open Resource Counts
+- level1: Testing and Diagnostics
   level2:
-  - Kiểm thử bằng stream bộ nhớ trước khi phụ thuộc tệp thật
-  - Tạo thư mục tạm riêng cho từng kịch bản
-  - Kiểm tra nội dung byte chính xác và round-trip văn bản
-  - Dữ liệu Unicode, BOM và ký tự bị chia giữa các khối
-  - Tệp rỗng, tệp lớn, EOF sớm và bản ghi không hoàn chỉnh
-  - Mô phỏng partial read, partial write và lỗi giữa chừng
-  - Kiểm tra tài nguyên được đóng khi có lỗi
-  - Kiểm tra symbolic link, quyền và hành vi theo nền tảng
-  - Chẩn đoán sai working directory, charset và đường dẫn resource
-  - Chẩn đoán dữ liệu chưa flush, file handle còn mở và buffer sai trạng thái
-  - Kiểm tra event, callback và thao tác đồng thời theo cách xác định
-- level1: Thực hành
+  - Testing with In-Memory Streams Before Depending on Real Files
+  - Creating Isolated Temp Directories per Test Scenario
+  - Verifying Exact Byte Contents and Text Round-Trips
+  - Testing Unicode, BOMs, and Characters Split Across Chunks
+  - Empty Files, Large Files, Early EOF, and Incomplete Records
+  - Simulating Partial Reads, Partial Writes, and Mid-Stream Failures
+  - Verifying Resources Are Closed on Error Paths
+  - Testing Symbolic Links, Permissions, and Platform-Specific Behavior
+  - Diagnosing Wrong Working Directories, Charsets, and Resource Paths
+  - Diagnosing Unflushed Buffers, Leaked File Handles, and Invalid Buffer State
+  - Testing Events, Callbacks, and Concurrent I/O Deterministically
+- level1: Hands-On Practice
   level2:
-  - Sao chép tệp nhị phân với buffer giới hạn
-  - Chuyển văn bản giữa hai charset có kiểm tra lỗi
-  - Đọc file lớn theo dòng và thống kê dữ liệu
-  - Thiết kế định dạng nhị phân có version và length
-  - Xây dựng công cụ duyệt cây và lọc tệp
-  - Cập nhật tệp bằng ghi tạm và thay thế
-  - So sánh RandomAccessFile với FileChannel trên bản ghi cố định
-  - Xây dựng vòng selector cho giao tiếp TCP đơn giản
-  - Theo dõi thư mục bằng WatchService có xử lý overflow
-  - Nén, giải nén archive có giới hạn và kiểm tra đường dẫn
-  - Minh họa serialization và cấu hình ObjectInputFilter
-  - Hoàn thiện ví dụ tích hợp với kiểm thử các nhánh thất bại
-- level1: Tra cứu
+  - Copying Binary Files with Bounded Buffers
+  - Converting Text Between Two Charsets with Error Handling
+  - Reading Large Files Line by Line and Computing Statistics
+  - Designing a Binary Format with Version and Length Fields
+  - Building a Directory Tree Walker and File Filter Tool
+  - Updating Files Safely via Temp Write and Atomic Replace
+  - Comparing RandomAccessFile and FileChannel on Fixed-Size Records
+  - Building a Selector Loop for Simple TCP Communication
+  - Watching a Directory with WatchService Including Overflow Handling
+  - Compressing and Extracting Archives with Size Limits and Path Validation
+  - Demonstrating Serialization and Configuring ObjectInputFilter
+  - Completing an Integration Example with Failure-Branch Tests
+- level1: Reference
   level2:
-  - Bảng chọn InputStream, Reader, Files hoặc Channel
-  - Bảng charset và quy tắc chuyển byte sang ký tự
-  - Bảng biến đổi trạng thái Buffer
-  - Bảng OpenOption, CopyOption, LinkOption và FileVisitOption
-  - Bảng trách nhiệm đóng tài nguyên theo từng API
-  - Bảng lỗi I/O thường gặp và thông tin cần kiểm tra
-  - Bảng API truyền thống, NIO, NIO.2 và các mốc phiên bản
-  - Tra cứu Javadoc, Serialization Specification và khả năng của provider
+  - Decision Table for InputStream, Reader, Files, or Channel
+  - Charset Table and Byte-to-Character Mapping Rules
+  - Buffer State Transition Table
+  - OpenOption, CopyOption, LinkOption, and FileVisitOption Reference
+  - Resource Closing Responsibility Matrix by API
+  - Common I/O Errors and Diagnostic Checklist
+  - Classic I/O, NIO, and NIO.2 APIs Across JDK Milestones
+  - Navigating Javadoc, the Serialization Specification, and Provider Capabilities

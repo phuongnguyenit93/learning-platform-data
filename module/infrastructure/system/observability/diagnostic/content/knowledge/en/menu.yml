@@ -1,0 +1,359 @@
+menu:
+- level1: Diagnostic Orientation
+  level2:
+  - What Is System Diagnostics vs. Monitoring or Bug Fixing
+  - Relationships Between Observability, Signals, Symptoms, and Hypotheses
+  - Roles of Metrics, Logs, Traces, Profiles, and State Snapshots
+  - Distinguishing Detection, Isolation, Root Cause Analysis, and Restoration
+  - 'Investigation Layers: Business, Application, JVM, OS, and Infrastructure'
+  - Understanding Request Flows and Dependencies Before Choosing Tools
+  - Selecting Evidence Based on the Question to Answer
+  - Learning Path and Foundational Skills Required
+- level1: Investigative Thinking
+  level2:
+  - Distinguishing Symptoms, Immediate Causes, and Contributing Factors
+  - Forming Hypotheses with Testable Predictions and Falsification Criteria
+  - Time Correlation vs. Causation
+  - Comparing Abnormal Behavior Against Normal Baselines
+  - Narrowing the Search Space by Time, Service, and Request Cohort
+  - Checking Recent Changes Without Assuming Correlation Means Cause
+  - Avoiding Confirmation Bias, Jumping to Conclusions, and Single-Sample Traps
+  - Choosing the Next Diagnostic Check by Information Value vs. Cost
+- level1: Diagnostic Workflow
+  level2:
+  - Acknowledging Alerts and Verifying a Real Issue Is Occurring
+  - Determining Blast Radius, Severity, and Key Timestamps
+  - Building a Timeline of Symptoms, Changes, and Operator Actions
+  - Isolating Outside-In vs. Tracing a Specific Request End-to-End
+  - Prioritizing Service Restoration While User Impact Continues
+  - Capturing Evidence Before Taking State-Destroying Actions
+  - Making One Controlled Change at a Time and Evaluating Outcomes
+  - Recording Knowns, Unknowns, and Gate Criteria to Advance
+- level1: Diagnostic Readiness
+  level2:
+  - Mapping Services, Dependencies, Owners, and Request Paths
+  - Designing Signals for Traffic, Errors, Latency, and Saturation
+  - Exposing Version, Environment, Deployment, and Config Metadata
+  - Designing Structured Logs and Event Codes for Investigation
+  - Correlating Logs, Traces, and Metrics with Consistent Context
+  - Preparing Baselines, Dashboards, and Queries for Common Failure Modes
+  - Preparing Diagnostic Tools, Access Permissions, and Evidence Storage
+  - Testing Diagnostic Capability When Part of Observability Is Impaired
+- level1: Evidence Quality
+  level2:
+  - Checking Timestamps, Time Zones, and Clock Skew Across Sources
+  - Distinguishing Event Generation, Collection, and Display Times
+  - Recognizing Ingestion Lag, Late-Arriving Data, and Telemetry Gaps
+  - Assessing Effects of Sampling, Aggregation, and Retention Policies
+  - Distinguishing Missing Data from Zero Values or Zero Errors
+  - Verifying Completeness of Context, Identifiers, and Query Scope
+  - Cross-Checking Multiple Independent Evidence Sources
+  - Documenting Confidence Levels, Visibility Limits, and Open Hypotheses
+- level1: Analyzing Metrics
+  level2:
+  - Selecting Metrics Based on Symptoms and Diagnostic Questions
+  - Reading Counters, Gauges, Histograms, and Units Semantically
+  - Analyzing Rates of Change, Counter Resets, and Time Windows
+  - Comparing Averages Against Distributions and Latency Percentiles
+  - Avoiding Invalid Averaging or Summing of Percentiles
+  - Slicing by Version, Region, Instance, and Outcome Cohort
+  - Spotting Hotspots Masked by Aggregate Metrics
+  - Applying RED and USE Methods to Inspect Services and Resources
+  - Traffic Fluctuations vs. Genuine Performance Degradation
+  - Checking Effects of Cardinality, Resolution, and Scrape Intervals
+- level1: Analyzing Logs
+  level2:
+  - Finding Related Events by Time, Service, and Correlation ID
+  - Reading Stack Traces, Cause Chains, and the First Meaningful Frame
+  - Distinguishing Root Errors from Cascading or Error-Handler Failures
+  - Grouping Errors by Message Patterns and Stack Signatures
+  - Correlating Application Logs, Access Logs, and System Logs
+  - Analyzing Multiline Logs, Duplicate Entries, and Retries
+  - Detecting Missing Context or Unpropagated MDC Across Threads
+  - Temporarily Raising Log Levels with Scope, Expiration, and Rate Limits
+  - Avoiding Conclusions Based Only on ERROR Counts or Missing Stack Traces
+- level1: Analyzing Traces
+  level2:
+  - Reading Parent-Child Links, Span References, and Request Paths
+  - Analyzing Waterfall Charts and Critical-Path Operations
+  - Total Span Duration vs. Self-Time Excluding Child Spans
+  - Identifying Sequential Calls, Parallel Calls, and Wait Gaps
+  - Isolating Slow Services Using Span Attributes, Events, and Statuses
+  - Troubleshooting Broken Trace Context Across HTTP, Queues, and Async Threads
+  - Recognizing Missing Spans, Orphan Spans, and Sampling Artifacts
+  - Comparing Anomalous Traces Against Healthy Traces of the Same Shape
+  - Linking Traces to Logs, Exemplars, and Deployment Changes
+  - Avoiding Summing Overlapping Spans or Inferring Network Time from Unsynced Clocks
+- level1: Profiling
+  level2:
+  - What Questions Profiling Answers That Logs and Metrics Cannot
+  - CPU Sampling vs. Wall-Clock vs. Allocation vs. Lock Contention Profiles
+  - Reading Call Trees, Flame Graphs, and Branch Contribution
+  - Inclusive Time vs. Self Time in Profiling Frames
+  - Choosing Capture Windows and Representative Load for Symptoms
+  - Differential Profiling Before/After Changes or Across Instance Cohorts
+  - Evaluating Sampling Bias and Profiler Overhead
+  - Correlating Profile Hotspots with Traces and Resource Metrics
+- level1: JVM Diagnostic Tools
+  level2:
+  - Selecting Tools by Symptom, JVM Distribution, and JDK Version
+  - Identifying Target Processes, JVM Metadata, and Startup Flags
+  - Using jcmd and Command Help to Select Diagnostic Data
+  - Capturing Thread Dumps, Heap Histograms, and Heap Dumps by Purpose
+  - Recording and Analyzing Java Flight Recorder Data with JFR and JMC
+  - Analyzing Off-Heap Memory with Native Memory Tracking When Enabled
+  - Point-in-Time Snapshots vs. Continuous Recordings and Capture Timing
+  - Evaluating Attach Permissions, Container Limits, and Operational Impact
+  - Inspecting hs_err Logs, Core Dumps, and Crash Artifacts on Abnormal Exit
+- level1: Threads and Concurrency
+  level2:
+  - Interpreting RUNNABLE, BLOCKED, WAITING, and TIMED_WAITING in Context
+  - Comparing Multiple Thread Dumps to Separate Transient States from Stalls
+  - Identifying High-CPU Threads and Mapping to Stack Traces
+  - Detecting Deadlocks, Lock Contention, and Long Lock Hold Times
+  - Distinguishing Livelock, Starvation, and Thread Pool Exhaustion
+  - Diagnosing Threads Waiting on Conditions, I/O, or External Resources
+  - Investigating Hung Tasks from Missed Signals, Futures, or Nested Locks
+  - Selecting Diagnostics for Virtual Threads and JDK-Version Limits
+  - Distinguishing Blocking, Pinning, and Resource Exhaustion with Virtual Threads
+- level1: Memory
+  level2:
+  - Distinguishing Heap, Metaspace, Direct Memory, Thread Stacks, and Native RAM
+  - Reading Heap Usage, Committed Memory, and Process RSS Over Time
+  - Distinguishing Memory Leaks from High Allocation Rates or Temporary Growth
+  - Comparing Heap Histograms to Spot Abnormal Object Growth
+  - Analyzing Heap Dumps via Dominator Trees and Paths to GC Roots
+  - Comparing Shallow Size, Retained Size, and Object Lifecycles
+  - Investigating Unbounded Caches, Retaining Collections, and ThreadLocals
+  - Distinguishing OutOfMemoryError Variants from OS OOM Kills
+  - Inspecting Direct Buffers, Class Loaders, and Native Memory Visibility Limits
+- level1: Garbage Collection
+  level2:
+  - Reading GC Logs and Correlating with Memory, CPU, and Latency Metrics
+  - Distinguishing Pause Times, Concurrent Work, and Collection Frequency
+  - Evaluating Allocation Rate, Promotion/Survival Rate, and Live Set Size
+  - Detecting Back-to-Back GC Cycles, Long Pauses, and Memory Pressure
+  - Insufficient Heap Limits vs. Long-Lived Object Retention
+  - Correlating Safepoint Events with Application Pause Time
+  - Checking Effects of CPU Quotas and Container Throttling on GC
+  - Selecting Evidence-Based Fixes Instead of Arbitrarily Tuning GC or Heap
+- level1: CPU and Compute
+  level2:
+  - Process CPU vs. Per-Thread CPU vs. Host-Wide CPU Utilization
+  - Correlating User CPU, System CPU, I/O Wait, and Throttled Time
+  - Detecting Busy Loops, Heavy Computation, and Redundant Processing
+  - Profiling Serialization, Compression, Regex, and Logging Overhead
+  - Correlating CPU Profiles with Throughput and Latency Distributions
+  - Separating CPU Spent by App Code, GC, JIT, and Monitoring Agents
+  - Investigating CPU Spikes from Retries, Polling, or Cache Invalidation
+  - Verifying CPU Bottlenecks with Controlled Changes Under Equivalent Load
+- level1: Latency and Throughput
+  level2:
+  - Client-Side Latency vs. Gateway Latency vs. Per-Service Latency
+  - Breaking Down Queuing, Processing, Dependency, and Transfer Time
+  - Analyzing Tail Latency and Slow Request Cohorts
+  - Correlating Request Rate, Concurrency, and Response Time
+  - Identifying Saturation Points and Queue-Latency Relationships
+  - CPU-Bound Slowness vs. I/O Wait vs. Resource Contention
+  - Investigating Timeouts Against End-to-End Call-Chain Budgets
+  - Checking Effects of Warm-Up, Cold Starts, and Skewed Load
+  - Avoiding Latency Measurement Bias from Load Generators and Coordinated Omission
+- level1: Errors and Availability
+  level2:
+  - Classifying Business, Application, Dependency, and Infrastructure Errors
+  - Choosing Valid Denominators for Error Rates Across Time Windows
+  - Distinguishing Error Responses, Timeouts, Cancellations, and Disconnects
+  - Investigating Intermittent Errors by User Cohort, Region, or Version
+  - Detecting Errors Masked by Retries, Fallbacks, or Partial Successes
+  - Liveness vs. True Serving Readiness
+  - Comparing Health Checks Against Synthetic Transactions and Real UX
+  - Checking Effects of Restarts, Failovers, and Routing Changes
+- level1: Resource Pools
+  level2:
+  - Reading Active Tasks, In-Use Resources, and Queue Depth
+  - Diagnosing Saturated Thread Pools and Rejected Executions
+  - Diagnosing Exhausted Connection Pools, Long Borrows, and Connection Leaks
+  - Increasing Pool Size vs. Fixing Slow Downstream Dependencies
+  - Investigating HTTP Connection Limits and File Descriptor Exhaustion
+  - Detecting Resource Holding While Waiting on Dependent Calls
+  - Evaluating Timeouts, Unbounded Queues, and Backpressure
+  - Validating Pool Sizing Against Load, Wait Time, and Downstream Capacity
+- level1: Async and Reactive
+  level2:
+  - Tracing Tasks Across Executors, Futures, and CompletableFutures
+  - Diagnosing Lost Log or Trace Context Across Thread Handoffs
+  - Detecting Blocking Calls on Event Loops and Wrong Schedulers
+  - Analyzing Signal, Error, and Cancellation Flows in Reactive Pipelines
+  - Investigating Backpressure, Growing Buffers, and Slow Consumers
+  - Never-Executed Tasks vs. Executed Tasks with Lost Results
+  - Detecting Duplicate Execution, Unbounded Retries, and Orphaned Tasks
+  - Combining Traces, Thread Dumps, and Profiles When Stack Traces Fragment
+- level1: Networking and Protocols
+  level2:
+  - Isolating DNS, Connection Setup, TLS, and Data Transfer Failures
+  - Distinguishing DNS Resolution Errors, Connection Refused, Timeouts, and Resets
+  - Comparing Connect Time, Time to First Byte, and Read Time
+  - Inspecting Proxies, Load Balancers, and Service Discovery in the Path
+  - Investigating Packet Loss, Retransmissions, Throttling, and Stalled Sockets
+  - Auditing Connection Reuse, Keep-Alive, and Ephemeral Port Exhaustion
+  - Diagnosing Certificates, Hostnames, System Clocks, and Trust Chains
+  - Capturing Scoped Packet Traces When Logs and Traces Are Insufficient
+  - True Network Failures vs. Slow Receiving Apps or Socket Queues
+- level1: Databases
+  level2:
+  - Separating Connection Pool Wait Time from Query Execution Time
+  - Identifying Slow Queries Using Traces, Stats, and Controlled Logs
+  - Reading Execution Plans and Comparing Estimated vs. Actual Rows
+  - Detecting N+1 Queries, Repeated Queries, and Oversized Result Sets
+  - Investigating Locks, Lock Waits, Deadlocks, and Long Transactions
+  - Correlating CPU, I/O, Caches, and Connections on the Database Host
+  - Detecting Plan Regressions, Data Skew, and Stale Table Statistics
+  - Analyzing Replica Lag, Misrouted Reads/Writes, and Failover Errors
+  - Verifying Production Impact Before Running Query-Executing Explain Tools
+- level1: Caching
+  level2:
+  - Correlating Hit/Miss Ratios, Access Latency, and Origin Load
+  - Cold Caches vs. Ineffective Caching or Poor Cache Key Design
+  - Diagnosing Stale Data, Misaligned TTLs, and Inconsistent Invalidation
+  - Detecting Cache Stampedes and Concurrent Recomputation Storms
+  - Spotting Unbounded Cache Growth, Heavy Evictions, and Memory Pressure
+  - Isolating Hot Keys, Skewed Shards, and Unevenly Loaded Cache Nodes
+  - Checking Cascading Impact When Caches Slow Down, Drop, or Bypass
+- level1: Message Queues
+  level2:
+  - Comparing Publish Rate, Consume Rate, Queue Depth, and Message Age
+  - Consumer Lag vs. Per-Message Processing Latency
+  - Isolating Hot Partitions and Skewed Work Distribution
+  - Investigating Retry Loops, Poison Messages, and Dead-Letter Queues
+  - Detecting Duplicate Processing, Lost Acks, and Premature Offset Commits
+  - Diagnosing Consumer Rebalances, Disconnects, and Missing Consumers
+  - Tracing Context Across Producers, Brokers, and Consumers
+  - Checking Storage Limits, Retention Windows, and Backlog Growth Impact
+- level1: Operating Systems
+  level2:
+  - Correlating Load Average, CPU, Memory, and Process Counts
+  - RAM Exhaustion vs. Memory Pressure vs. Swap vs. OOM Killer
+  - Analyzing Disk I/O Latency, Throughput, and Available Space
+  - Investigating Inode Exhaustion, Full Partitions, and Runaway Logs
+  - Checking File Descriptors, Sockets, and Process ulimits
+  - Separating Application Resource Usage from Noisy Neighbor Processes
+  - Reading System Events and Timestamps of Process Terminations
+  - Selecting OS-Specific Tools and Verifying Metric Semantics
+- level1: Containers and Kubernetes
+  level2:
+  - Correlating Container, Pod, Node States, and Orchestration Events
+  - Application Errors vs. OOMKilled, Evictions, and Node Failures
+  - Investigating CPU Throttling, Memory Limits, and Host vs. Container Views
+  - Diagnosing CrashLoopBackOff and Retrieving Previous Container Logs
+  - Debugging Startup Probes, Readiness Probes, and Liveness Probes
+  - Investigating Services, Endpoints, CoreDNS, and Network Policies
+  - Analyzing Rolling Updates, Version Skew, and Unready Pods
+  - Auditing Volumes, File Permissions, and Ephemeral Storage Limits
+  - Diagnostic Techniques for Distroless or Minimal Container Images
+  - Preserving Diagnostic Context When Pods Are Replaced or Autoscaled
+- level1: Spring Boot
+  level2:
+  - Selecting Actuator Data by Diagnostic Question and Safe Access Scope
+  - Comparing Health Indicators Against Actual Serving Health
+  - Analyzing Metrics and Micrometer Observations by App Component
+  - Diagnosing Startup Failures, Beans, Auto-Config Conditions, and Cycles
+  - Inspecting Active Profiles, Property Source Order, and Effective Configs
+  - Auditing Request Mappings, Servlet/Web Filters, and HTTP Chains
+  - Diagnosing Web Servers, Pools, and Schedulers via Metrics and Thread Dumps
+  - Gathering Loggers, Thread Dumps, Heap Dumps, and Startup Snapshots
+  - Diagnostic Endpoint Misconfigurations vs. Real Component Failures
+- level1: Distributed Systems
+  level2:
+  - Scoping Local Failures, Dependency Failures, and Propagated Outages
+  - Investigating Misaligned Timeouts Across Clients, Gateways, and Services
+  - Detecting Retry Storms, Load Amplification, and Deadline Exhaustion
+  - Analyzing Circuit Breakers, Fallbacks, and Masked Root Errors
+  - Diagnosing Partial Outages Where Some Zones or Instances Stay Healthy
+  - Data Sync Lag vs. Data Loss or Corrupt Writes
+  - Ordering Events When Clock Skew, Queues, and Retries Complicate Timelines
+  - Correlating Service Discovery, Load Balancing, and Protocol Version Changes
+- level1: Telemetry Pipelines
+  level2:
+  - Tracing Telemetry from Instrumentation, SDKs, Agents, and Collectors to Storage
+  - Telemetry Not Generated vs. Not Collected vs. Not Queryable
+  - Checking OTLP Endpoints, Protocols, Connectivity, and Authentication
+  - Comparing Received, Processed, Refused, Queued, and Exported Counts
+  - Diagnosing Processor Errors, Schema Issues, and Misrouted Pipelines
+  - Analyzing Intentional Drops from Sampling, Filtering, and Rate Limits
+  - Troubleshooting Failing Exporters, Retries, Backpressure, and Full Queues
+  - Checking Ingestion Lag, Query Windows, and Storage Backend Configs
+  - Using Internal Telemetry and Controlled Probes to Isolate the Collector
+  - Assessing Observability Overhead on Application Resources
+- level1: Deployments and Configuration
+  level2:
+  - Diffing App Versions, Libraries, JVMs, and Configs Before/After Incidents
+  - Correlating Deployments and Infra Changes with Symptom Onset
+  - Detecting Config Drift Across Instances or Environments
+  - Analyzing Feature Flags, Env Vars, and Credential/Secret Rotations
+  - Investigating Bugs Appearing Only After Warm-Up, Restarts, or Long Uptime
+  - Config Changes vs. Traffic Shifts or Input Data Variations
+  - Checking Client-Server Compatibility and Data Contracts on Upgrades
+  - Evaluating Rollbacks Using Recovery Evidence and State-Change Risks
+- level1: Protecting Evidence
+  level2:
+  - Enforcing Least Privilege for Reading Telemetry and Running Diagnostics
+  - Scrubbing Sensitive Data from Logs, Traces, Heap Dumps, and Packet Captures
+  - Bounding Scope, Duration, and Size of Diagnostic Captures
+  - Securing Management Endpoints and Diagnostic Tool Access Paths
+  - Recording Capture Timestamps, Tool Versions, and Operator Actions
+  - Checksumming Integrity and Controlling Copies of Evidence Bundles
+  - Sharing Controlled Evidence Strictly with Authorized Recipients
+  - Applying Retention and Disposal Policies After Investigations Close
+- level1: Incident Response
+  level2:
+  - Assigning Coordination, Technical Investigation, and Scribe Roles
+  - Prioritizing Actions by User Impact and Recoverability
+  - Choosing Load Shedding, Feature Toggles, Traffic Shifts, or Rollbacks
+  - Mitigating Impact vs. Fixing Underlying Root Causes
+  - Logging Hypotheses, Actions, and Outcomes to Prevent Repeated Trials
+  - Keeping Information Consistent Across Multi-Team Investigations
+  - Handing Over Investigations with Timelines, Evidence, and Open Tracks
+  - Defining Service Stability Criteria and Ending Active Response
+- level1: Root Cause Analysis
+  level2:
+  - Building an Evidence-Backed Timeline from Multiple Data Sources
+  - Distinguishing Triggers from Latent Conditions and Failure Mechanisms
+  - Mapping Causal Chains and Amplification Factors
+  - Using 5 Whys and Fault Trees Without Forcing a Single Root Cause
+  - Explaining Why Preventive and Detective Controls Failed to Stop Impact
+  - Separating Verified Conclusions from Unproven Hypotheses
+  - Writing Blameless Postmortems Focused on Systems and Operations
+  - Converting Findings into Tracked Actions with Owners and Exit Criteria
+- level1: Fix Verification
+  level2:
+  - Reproducing Symptoms with Controlled Scenarios and Datasets
+  - Selecting Metrics and Evidence Proving the Failure Mechanism Is Fixed
+  - Running Before/After Comparisons Under Equivalent Load, Data, and Config
+  - Validating Diagnostics and Performance Under Edge Cases
+  - Running Soak Tests to Verify Absence of Leaks or Gradual Degradation
+  - Checking for Side Effects on Errors, Latency, Resources, and Data Integrity
+  - Using Canary Rollouts or Control Cohorts to Reduce Evaluation Bias
+  - Confirming Alerts and Runbooks Reflect Updated Detection and Mitigation
+  - Monitoring Post-Deployment to Catch Recurrence and Regressions
+- level1: Diagnostic Automation
+  level2:
+  - Structuring Runbooks Around Symptoms, Questions, and Required Evidence
+  - Generating Structured Diagnostic Bundles with Configs, Metrics, and State
+  - Triggering Conditional Captures Under Resource and Permission Guardrails
+  - Controlling Overhead of Automated Thread Dumps, Profiling, or Heap Dumps
+  - Standardizing Version, Timestamp, and Environment Labels on Evidence
+  - Validating Queries, Dashboards, and Signal Links in CI
+  - Running Fault Drills to Evaluate Observability and Investigation Workflows
+  - Validating Tool-Suggested Findings Against Verifiable Ground-Truth Data
+- level1: Scenario Labs
+  level2:
+  - Investigate a Slow API Caused by N+1 Queries Using Metrics, Logs, and Traces
+  - Diagnose High CPU from a Busy Loop Using Thread Dumps and Profiles
+  - Distinguish a Heap Leak from High Allocation Using GC Logs and Heap Dumps
+  - Investigate Deadlocks or Thread Pool Exhaustion Across Multiple Snapshots
+  - Isolate Timeouts Across Connection Pools, Networks, and Dependencies
+  - Find Why Trace Context Drops Across Async Tasks and Message Queues
+  - Diagnose Pod Restarts from Memory Limits or Misconfigured Probes
+  - Investigate Collector Queue Saturation Causing Delayed or Dropped Telemetry
+  - Analyze Retry Storms and Cache Stampedes in a Multi-Service System
+  - Complete a Root Cause Report, Fix Verification, and Evidence Bundle

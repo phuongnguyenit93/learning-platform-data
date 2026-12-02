@@ -1,0 +1,392 @@
+menu:
+- level1: Orientation
+  level2:
+  - Foundations from Java 7 still used in modern Java
+  - Relationship among language enhancements, standard library, and the JVM
+  - Prerequisites in generics, exceptions, I/O, and multithreading
+  - Structuring examples on a currently supported JDK
+  - Looking up feature origins and current API contracts
+  - Selecting features per problem and verifying with small programs
+- level1: Numeric Literals
+  level2:
+  - Binary literals and reading bit representations
+  - 0b and 0B prefixes and integer types
+  - Type width, signedness, and the long suffix
+  - Representing bitmasks and combinations of bit flags
+  - Underscores in numeric literals
+  - Grouping digits by meaningful units
+  - Valid underscore positions and syntax errors
+  - Distinguishing source-code literals from string data requiring parsing
+- level1: Strings in switch
+  level2:
+  - Dispatching by string value
+  - String constant case labels and the default branch
+  - Content comparison and case sensitivity
+  - Normalizing input strings before branching
+  - Handling null and unrecognized inputs
+  - Grouping labels, break, and controlling fall-through
+  - Choosing String, enum, or an appropriate lookup structure
+- level1: Diamond Operator
+  level2:
+  - Type parameters at declaration versus instantiation sites
+  - Inferring type arguments on instantiation with <>
+  - Distinguishing the diamond operator from raw types
+  - Declaring nested collections and generics
+  - Class type parameters and constructor type parameters
+  - Target-type context and when explicit type arguments are needed
+  - Reading unchecked warnings and verifying type safety
+  - Refactoring verbose declarations while preserving type contracts
+- level1: Multi-Catch
+  level2:
+  - Identifying catch blocks with identical handling logic
+  - Combining exception types with the | operator
+  - Disallowing inheritance relationships among combined types
+  - Observed static type of the multi-catch parameter
+  - Rule against reassigning the multi-catch parameter
+  - Catch ordering and detecting unreachable branches
+  - Choosing shared handling, specific handling, or exception translation
+  - Preserving root causes and diagnostic details
+- level1: Precise Rethrow
+  level2:
+  - Analyzing exceptions actually thrown by a try block
+  - More precise type inference when rethrowing a catch variable
+  - Role of final or effectively final catch parameters
+  - Relationship between catch types and the throws clause
+  - Effect of reassigning the exception variable
+  - Logging and rethrowing without losing the root cause
+  - Checking exception paths and method contracts
+- level1: try-with-resources
+  level2:
+  - Resource ownership and closing timing
+  - Declaring resources in the try header
+  - Requirement that resources implement AutoCloseable
+  - Multiple resources and reverse closing order
+  - Variable scope and null resource references
+  - Handling failures during partial resource initialization
+  - Interaction with catch, finally, and return
+  - Exceptions in the try body versus exceptions during close
+  - Reading suppressed exceptions with getSuppressed
+  - Distinguishing suppressed exceptions from cause chains
+  - Applying try-with-resources to files, channels, databases, and custom resources
+  - Testing both success and failure execution paths
+- level1: AutoCloseable
+  level2:
+  - Designing types with explicit resource lifecycles
+  - The close contract and choosing declared exceptions
+  - Distinguishing AutoCloseable from Closeable
+  - Managing owned, borrowed, or shared resources
+  - Single-close, idempotent-close, and post-close state rules
+  - Delegating closure to component resources
+  - Avoiding unintentionally closing a caller's resource
+  - Building mock resources to verify closing order and failure handling
+- level1: Safe Varargs
+  level2:
+  - Relationship among varargs, arrays, and generic type erasure
+  - Reifiable types and type information retained at runtime
+  - Causes of heap pollution
+  - Warnings at declaration sites and call sites
+  - Commitment implied by @SafeVarargs
+  - Checking annotation usage requirements by language level
+  - Distinguishing genuine safety guarantees from suppressing warnings
+  - Auditing reference escapes and writes into the varargs array
+  - Using unchecked and varargs compiler warnings in code reviews
+- level1: Objects Utility
+  level2:
+  - Shared utilities for standard object contracts
+  - Validating inputs with requireNonNull
+  - Null-safe equality checks with Objects.equals
+  - Comparing nested arrays with deepEquals
+  - Multi-field hashing and distinguishing Objects.hash from hashCode
+  - String representations with a fallback value for null
+  - Comparing via a Comparator with Objects.compare
+  - Testing consistency of equals, hashCode, and input edge cases
+- level1: BitSet
+  level2:
+  - Representing index sets and flag arrays as bits
+  - Distinguishing logical length from storage capacity
+  - Converting from byte or long arrays with valueOf
+  - Exporting data with toByteArray and toLongArray
+  - Bit ordering conventions and little-endian representation
+  - Searching bits backward with previousSetBit and previousClearBit
+  - Index bounds, empty sets, and cross-thread sharing
+  - Applications in flag storage, index filtering, and conversion verification
+- level1: Character Encodings
+  level2:
+  - Role of StandardCharsets in text processing
+  - Choosing UTF-8 or an explicit charset per data format
+  - Converting between bytes and characters
+  - Distinguishing character encodings from byte order
+  - Handling malformed data with CharsetDecoder and CharsetEncoder
+  - Avoiding reliance on the environment's default charset
+  - Testing Vietnamese text, supplementary characters, and cross-OS data
+- level1: Path
+  level2:
+  - Paths as filesystem value objects
+  - Constructing paths from components or URIs
+  - Absolute paths, relative paths, and the working directory
+  - Reading root, file name, parent directory, and path segments
+  - Combining paths with resolve and resolveSibling
+  - Computing relative paths with relativize
+  - Distinguishing normalize from toRealPath
+  - Checking prefixes, suffixes, and path relationships
+  - Interoperating with java.io.File at library boundaries
+  - Syntax and provider differences across platforms
+  - Validating that a path stays within an allowed directory
+- level1: Files
+  level2:
+  - Creating files, directories, and parent directories
+  - Creating temporary files and managing cleanup
+  - Reading and writing bytes based on data size
+  - Reading and writing text with an explicit charset
+  - Opening InputStream, OutputStream, Reader, and Writer
+  - Options for creation, appending, truncation, and synchronous writes
+  - Copying files and policies when targets exist
+  - Copying file attributes and limits across filesystems
+  - Atomic moves and handling AtomicMoveNotSupportedException
+  - Deleting files or directories with delete and deleteIfExists
+  - Specific exceptions and path context when operations fail
+  - Avoiding time-of-check to time-of-use assumptions
+- level1: File Tree Traversal
+  level2:
+  - Reading directories with DirectoryStream
+  - Closing streams and handling DirectoryIteratorException
+  - Filtering with glob patterns or DirectoryStream.Filter
+  - PathMatcher and differences between glob and regular expressions
+  - Walking trees with Files.walkFileTree
+  - FileVisitor, SimpleFileVisitor, and callback order
+  - Handling failed files, skipping subtrees, or terminating early
+  - Depth limits and link-following options
+  - Detecting symlink loops during tree traversal
+  - Designing directory search, statistics, and copy utilities
+- level1: File Attributes
+  level2:
+  - Reading metadata with BasicFileAttributes
+  - Creation, modification, and access times with FileTime
+  - Reading and writing attributes by name or typed views
+  - Checking support before using an attribute view
+  - File owners and UserPrincipal
+  - POSIX permissions for owner, group, and others
+  - DOS attributes on supported filesystems
+  - Access control lists with AclFileAttributeView
+  - User-defined extended attributes
+  - FileStore and checking available disk space
+- level1: File Links
+  level2:
+  - Distinguishing hard links from symbolic links
+  - Creating symbolic links and reading link targets
+  - NOFOLLOW_LINKS in checks and metadata operations
+  - Relative paths stored inside symbolic links
+  - Dangling links and circular link references
+  - Policies for copying, moving, or deleting links
+  - Testing permissions and operating system support
+- level1: WatchService
+  level2:
+  - Directory registration model and change notifications
+  - ENTRY_CREATE, ENTRY_DELETE, and ENTRY_MODIFY events
+  - Event polling loops using take or poll
+  - WatchKey, reset, and key invalidation
+  - Resolving event contexts into target paths
+  - OVERFLOW events and rescanning actual directory state
+  - Registering each subdirectory when watching an entire tree
+  - Coalescing duplicate events and avoiding reading partially written files
+  - Closing the service, interrupting waits, and graceful shutdown
+  - Guarantee limits by provider and filesystem
+- level1: FileSystems and ZIP
+  level2:
+  - Relationship among Path, FileSystem, and FileSystemProvider
+  - Default provider and additional filesystem providers
+  - Creating filesystems with FileSystems.newFileSystem
+  - Accessing ZIP or JAR archives as a path tree
+  - Creating, reading, and updating entries in a ZIP archive
+  - Creation options and entry name encodings
+  - Closing FileSystem instances and lifecycles of associated Paths
+  - Provider mismatch errors and closed filesystem exceptions
+  - Constraining extracted entry paths within the target directory
+- level1: Asynchronous File Channels
+  level2:
+  - Distinguishing blocking, non-blocking, and asynchronous I/O
+  - Role of AsynchronousFileChannel
+  - Future results and CompletionHandler callbacks
+  - Positional reads and writes instead of a shared file cursor
+  - ByteBuffer handling and partial reads or writes
+  - Managing concurrent operations and buffer ownership
+  - File region locking and handling completion failures
+  - Managing executors alongside channel lifecycles
+  - Benchmarking workload patterns instead of assuming async is always faster
+- level1: Asynchronous Network Channels
+  level2:
+  - AsynchronousServerSocketChannel and accepting connections
+  - AsynchronousSocketChannel and connection lifecycles
+  - Completing connect, read, and write operations
+  - Pending I/O state and buffer access restrictions
+  - Partial reads/writes, end-of-stream, and connection errors
+  - Timeouts, cancellation, and closing channels
+  - AsynchronousChannelGroup and callback thread pools
+  - Avoiding blocking inside callbacks or creating mutual waits
+  - Structuring server shutdown and resource reclamation
+- level1: Sockets and Multicast
+  level2:
+  - NetworkChannel and configuring SocketOption
+  - Querying capabilities via supportedOptions
+  - Standard socket options and platform differences
+  - Selecting protocol families when opening DatagramChannel
+  - Joining groups with MulticastChannel
+  - MembershipKey, network interfaces, and source addresses
+  - Blocking sources, dropping membership, and closing channels
+  - Testing networks with multicast support
+- level1: Fork/Join
+  level2:
+  - Divide-and-conquer for decomposable compute workloads
+  - ForkJoinPool and the work-stealing algorithm
+  - RecursiveTask for results and RecursiveAction for side-effect tasks
+  - Designing compute with clear base-case thresholds
+  - Selecting split thresholds based on real overhead
+  - Coordinating fork, local computation, and join
+  - Executing multiple subtasks with invokeAll
+  - Avoiding shared mutable state and cyclic task dependencies
+  - Handling exceptions, cancellation, and completion status
+  - Blocking tasks and the ManagedBlocker interface
+  - Pool ownership and lifecycle management
+  - Comparing parallel execution against sequential baselines
+- level1: Phaser
+  level2:
+  - Synchronizing a group of tasks across multiple phases
+  - Phase numbers, registered parties, and unarrived parties
+  - Dynamic registration with register and bulkRegister
+  - arrive and arriveAndAwaitAdvance
+  - Waiting for phase transitions with awaitAdvance
+  - Leaving the group with arriveAndDeregister
+  - Interruptible and timed phase waits
+  - Termination conditions and customizing onAdvance
+  - Tiered Phasers for large party counts
+  - Choosing Phaser based on the problem's coordination structure
+- level1: Concurrent Queues
+  level2:
+  - Handing off data between producers and consumers
+  - TransferQueue and LinkedTransferQueue
+  - Distinguishing queuing from direct transfer to a consumer
+  - tryTransfer and timed transfer variants
+  - Thread interruption, task cancellation, and shutdown protocols
+  - Backpressure when using unbounded queues
+  - ConcurrentLinkedDeque for double-ended operations
+  - Weakly consistent iterators and multi-step operations
+  - Verifying shared data and cross-thread visibility guarantees
+- level1: ThreadLocalRandom
+  level2:
+  - Reducing contention when multiple threads need random numbers
+  - Obtaining the generator via current
+  - Generating numbers within bounded ranges
+  - Bound constraints and invalid arguments
+  - Thread-local state management and restrictions on setting seeds
+  - Distinguishing general randomness from cryptographic randomness
+  - Testing strategies when seeds cannot be controlled
+- level1: JDBC Enhancements
+  level2:
+  - Auto-closing Connection, Statement, and ResultSet
+  - Resource dependency order within a single query
+  - Distinguishing resource closure from commit or rollback
+  - Typed getObject and driver-supported type conversions
+  - Getting or setting connection schemas
+  - Network timeouts and executor ownership
+  - Aborting connections with abort when reclamation is needed
+  - closeOnCompletion and ResultSet lifecycles
+  - Checking capabilities with DatabaseMetaData
+  - Handling SQLFeatureNotSupportedException and driver quirks
+  - Testing query errors, transaction errors, and close failures
+- level1: MethodHandles
+  level2:
+  - Typed references to callable behavior
+  - MethodType and parameter/return signatures
+  - MethodHandles.Lookup and access control checks
+  - Looking up static methods, virtual methods, and constructors
+  - Looking up field getters and setters
+  - Distinguishing invokeExact from invoke
+  - Adapting signatures with asType
+  - Binding receivers or arguments with bindTo
+  - Composing behavior with MethodHandles combinators
+  - CallSite and the role of invokedynamic
+  - Distinguishing supported public APIs from internal API dependencies
+  - Verifying invocation types, linkage errors, and warmup overhead
+- level1: Safe Class Loading
+  level2:
+  - Relationship among class loaders, class identity, and resources
+  - Releasing JAR files with URLClassLoader.close
+  - Closing loaders and limits on unloading loaded classes
+  - Designing loader ownership in plugin architectures
+  - Parallel class loading and registerAsParallelCapable
+  - Per-class-name locking via getClassLoadingLock
+  - Avoiding deadlocks during delegation across multiple loaders
+  - Testing loader closure and resource updates
+- level1: Locale and Unicode
+  level2:
+  - BCP 47 language tags in data exchange
+  - Building Locale instances with Locale.Builder
+  - Converting with forLanguageTag and toLanguageTag
+  - Reading language, script, region, and extensions
+  - Distinguishing display locales from formatting locales
+  - User-friendly display strings via getDisplay methods
+  - 'Currency: display names and numeric currency codes'
+  - Detecting scripts and iterating text by Unicode code point
+  - Testing Vietnamese text, supplementary characters, and multiple locales
+- level1: Unicode Regular Expressions
+  level2:
+  - Named capturing groups and retrieving matches by name
+  - Backreferences to named groups
+  - Replacing text using named group references
+  - Character classes by script and Unicode properties
+  - UNICODE_CHARACTER_CLASS and predefined character classes
+  - Distinguishing case folding from text normalization
+  - Code point escapes and Java syntax in regex patterns
+  - Testing multilingual inputs and invalid patterns
+- level1: ZIP Streams
+  level2:
+  - Choosing ZipFile versus streaming ZIP readers and writers
+  - Specifying entry name encodings with Charset
+  - Unicode entry names, metadata, and tool interoperability
+  - ZIP format limits and large archives
+  - Controlling deflater flush behavior for continuous streaming
+  - Managing ZIP resources with try-with-resources
+  - Detecting corrupted archives and bounding output size
+  - Constraining entry paths and resources during extraction
+- level1: Modern Swing Foundations
+  level2:
+  - JLayer and LayerUI in actively maintained desktop applications
+  - Painting overlays across a group of components
+  - Intercepting events within a decorated component scope
+  - Registering and clearing event masks across UI lifecycles
+  - Nimbus under the supported javax.swing.plaf.nimbus namespace
+  - 'Window: custom shapes and translucency'
+  - Checking GraphicsDevice capabilities before applying effects
+  - Keeping all UI operations on the Event Dispatch Thread
+- level1: G1 Garbage Collector
+  level2:
+  - Heap regions and goals of Garbage-First
+  - Prioritizing regions with high reclaimable space
+  - Concurrent marking and stop-the-world phases
+  - Evacuating live objects to reclaim space and reduce fragmentation
+  - Balancing pause times, throughput, and memory footprint
+  - Limits of pause-time goals
+  - Observing behavior on the active JVM before tuning
+- level1: Tiered JIT Compilation
+  level2:
+  - Interpretation, profiling, and runtime compilation
+  - Role of compilation tiers in HotSpot
+  - Tradeoff between startup time and steady-state performance
+  - Inlining, profile-guided optimization, and deoptimization
+  - Impact of warmup on benchmarks
+  - Distinguishing JVM optimizations from language-level guarantees
+  - Designing benchmarks whose results are consumed with representative data
+- level1: Capstone Practice
+  level2:
+  - Bit-flag models and string-based command dispatching
+  - Auditing generics, varargs, and type-safety warnings
+  - Simulating resource initialization, processing, and closing failures
+  - Writing a file-tree search, copy, and statistics tool
+  - Watching directory changes with recovery after OVERFLOW
+  - Reading and writing files or serving connections via async channels
+  - Divide-and-conquer computation and tuning Fork/Join thresholds
+  - Coordinating phases with Phaser and handoffs via TransferQueue
+  - Testing JDBC across failure modes and resource lifecycles
+  - Exploring MethodHandle with diverse typed signatures
+  - Verifying Unicode text, locales, and ZIP archives
+  - Recording functional, resource-usage, and performance results

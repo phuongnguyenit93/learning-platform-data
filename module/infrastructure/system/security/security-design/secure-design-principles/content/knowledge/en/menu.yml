@@ -1,0 +1,535 @@
+menu:
+- level1: Introduction to Secure Design
+  level2:
+  - What problems secure design solves
+  - Differences between secure design and secure coding
+  - Distinguishing principles, controls, and requirements
+  - Security as an architectural property
+  - Relationships among confidentiality, integrity, and availability
+  - Risk-reduction mindset before writing code
+  - Scope of the Secure Design Principles module
+  - Relationship to attack surface and threat modeling
+  - Relationship to security requirements
+  - Learning roadmap for secure design principles
+- level1: Security by Design
+  level2:
+  - Integrating security into architectural decisions
+  - Identifying assets to protect
+  - Setting security objectives per component
+  - Mapping principles to risks and controls
+  - Designing to eliminate entire vulnerability classes
+  - Designing to limit impact when failures occur
+  - Trade-offs between security and functionality
+  - Trade-offs between security and performance
+  - Trade-offs between security and usability
+  - Evidence for secure design decisions
+- level1: Secure Defaults
+  level2:
+  - What secure defaults are
+  - Denying access until explicitly granted
+  - Disabling unnecessary features
+  - Disabling unused endpoints and ports
+  - Low-privilege default configurations
+  - Keeping debug mode disabled in production
+  - Eliminating default credentials
+  - Encrypting and protecting data by default
+  - Explicit opt-in for dangerous behaviors
+  - Testing default configurations
+  - Preventing drift between defaults and deployments
+- level1: Fail Secure
+  level2:
+  - What fail secure means
+  - Maintaining a safe state on failure
+  - Fail open and unintended access risks
+  - Handling authorization failures
+  - Handling policy decision point failures
+  - Handling external dependency failures
+  - Handling timeouts safely
+  - Handling missing security configurations
+  - Avoiding fallbacks that bypass controls
+  - Testing failure paths
+- level1: Defense in Depth
+  level2:
+  - What defense in depth is
+  - Protective layers at the edge, service, and data tiers
+  - Combining diverse types of controls
+  - Avoiding a single point of complete compromise
+  - Relative independence across layers
+  - Compensating when one control is bypassed
+  - Defense in depth is not redundant configuration
+  - Evaluating coverage of each layer
+  - Testing with one layer disabled
+  - Measuring operational overhead of multiple layers
+- level1: Least Privilege
+  level2:
+  - What least privilege is
+  - Scoping privileges by task
+  - Scoping privileges by resource
+  - Scoping privileges by time
+  - User privileges versus service privileges
+  - Process and database account privileges
+  - Read, write, execute, and administrative permissions
+  - Avoiding root accounts and global privileges
+  - Reviewing and revoking privileges
+  - Designing privilege granularity
+  - Testing least-privilege enforcement
+- level1: Separation of Duties
+  level2:
+  - What separation of duties is
+  - Separating creators from approvers
+  - Separating deployment from privilege assignment
+  - Separating secret retrieval from secret usage
+  - Segregating sensitive operational actions
+  - Two-person or dual-condition controls
+  - Preventing a single actor from completing a full workflow
+  - Designing approval workflows
+  - Trade-offs between duty separation and usability
+  - Checking for workflow bypasses
+- level1: Attack Surface Reduction
+  level2:
+  - Attack surface in system design
+  - Removing unnecessary components
+  - Minimizing public endpoints
+  - Reducing open protocols and ports
+  - Minimizing exposed privileges and capabilities
+  - Minimizing collected data
+  - Removing unnecessary dependencies
+  - Reducing complex parsers and formats
+  - Measuring exposed components per trust boundary
+  - Re-evaluating attack surface after changes
+- level1: Economy of Mechanism
+  level2:
+  - What economy of mechanism is
+  - Keeping security mechanisms simple
+  - Minimizing rules and exceptions
+  - Avoiding controls that are hard to operate
+  - Avoiding custom cryptography and custom authentication
+  - Using battle-tested primitives
+  - Simplifying trust flows
+  - Reducing hidden state
+  - Assessing design reviewability
+  - When oversimplification weakens controls
+- level1: Open Design
+  level2:
+  - What open design is
+  - Not relying on implementation secrecy
+  - Secret keys versus secret algorithms
+  - Designing for public peer review
+  - Avoiding security by obscurity
+  - Documenting protocols and trust assumptions
+  - Protecting secrets in the right boundaries
+  - Testing under full implementation visibility
+  - Open design and threat intelligence
+  - Evaluating design through public interfaces
+- level1: Complete Mediation
+  level2:
+  - What complete mediation is
+  - Checking permissions on every access
+  - Not trusting cached authorization indefinitely
+  - Permission caching and stale decision risks
+  - Enforcing object-level authorization
+  - Enforcing tenant boundaries
+  - Checking authorization at service and repository layers
+  - Preventing bypasses via secondary paths
+  - Designing policy enforcement points
+  - Testing direct and indirect access paths
+- level1: Non-Bypassability
+  level2:
+  - What non-bypassability is
+  - Ensuring every entry path traverses security controls
+  - Eliminating operational backdoors outside policy
+  - Not trusting internal endpoints by default
+  - Protecting admin and maintenance paths
+  - Protecting asynchronous execution paths
+  - Protecting batch and import paths
+  - Protecting event consumer paths
+  - Identifying bypasses during architecture reviews
+  - Testing via alternate routes
+- level1: Compartmentalization
+  level2:
+  - What compartmentalization is
+  - Dividing systems into blast-radius zones
+  - Enforcing need-to-know across components
+  - Tenant isolation
+  - Partitioning sensitive data
+  - Separating worker and control planes
+  - Limiting lateral movement
+  - Reducing blast radius upon compromise
+  - Trade-offs between isolation and complexity
+  - Verifying compartment boundaries
+- level1: Isolation
+  level2:
+  - How isolation differs from compartmentalization
+  - Process isolation
+  - Container and sandbox boundaries
+  - Network isolation
+  - Database schema isolation
+  - Cross-tenant isolation
+  - Isolating secrets and keys
+  - Isolating plugins and extensions
+  - Cross-boundary communication channels
+  - Testing for boundary escapes
+- level1: Least Common Mechanism
+  level2:
+  - What least common mechanism is
+  - Minimizing shared mechanisms across privilege levels
+  - Shared caches and data leakage
+  - Shared filesystems and cross-user access
+  - Shared credentials and loss of attribution
+  - Shared session state
+  - Separating resources by trust level
+  - When sharing remains necessary
+  - Designing interfaces for shared mechanisms
+  - Checking for privilege escalation via shared mechanisms
+- level1: Modularity and Layering
+  level2:
+  - How modularity supports security
+  - Layering in security architecture
+  - Responsibility boundaries across layers
+  - Preventing layer enforcement bypasses
+  - Restricting inter-module dependencies
+  - Reducing coupling in security-sensitive code
+  - Controlling dependency direction
+  - Separating policy from mechanism
+  - Separating decision from enforcement
+  - Testing individual layers and end-to-end flows
+- level1: Trust Boundaries
+  level2:
+  - What a trust boundary is
+  - Identifying boundaries in a system
+  - Client-to-server boundaries
+  - Service-to-database boundaries
+  - Service-to-third-party boundaries
+  - Cross-tenant boundaries
+  - Control-plane versus data-plane boundaries
+  - Requirements for data crossing a boundary
+  - Not inferring trust from network location
+  - Diagramming and reviewing trust boundaries
+- level1: Hierarchical Trust
+  level2:
+  - What hierarchical trust is
+  - Trust levels across components
+  - Trust is not automatically transitive
+  - Caller privileges versus callee privileges
+  - Privilege escalation through intermediary services
+  - Attenuating privileges down the call stack
+  - Controlling cross-level data flows
+  - Trust anchors and roots of trust
+  - The pitfall of assuming internal traffic is trusted
+  - Verifying trust relationships
+- level1: Clear Abstractions
+  level2:
+  - What clear abstractions are
+  - Interfaces that preserve security invariants
+  - Hiding credential and policy internals
+  - Preventing callers from assembling security rules manually
+  - APIs that make trust boundaries explicit
+  - Separating safe operations from raw operations
+  - API names that signal risk level
+  - Preventing confusion between identity and permissions
+  - Testing that abstractions cannot be misused
+  - When abstractions obscure security behavior
+- level1: Encapsulation
+  level2:
+  - Encapsulation in secure design
+  - Encapsulating sensitive state
+  - Never exposing raw secrets
+  - Restricting accessors and mutators
+  - Protecting authorization invariants
+  - Controlling deserialization into objects
+  - Preventing object mutation after authorization
+  - Minimizing API side effects
+  - Reviewing data exposure through interfaces
+  - Combining encapsulation with immutability
+- level1: Minimized Sharing
+  level2:
+  - What minimized sharing is
+  - Minimizing data shared between components
+  - Reducing context propagated per request
+  - Avoiding passing credentials across tiers
+  - Limiting fields published in events
+  - Avoiding unnecessary copies of sensitive data
+  - Shared mutable state and its risks
+  - Data minimization in system integrations
+  - Clearing temporary data promptly
+  - Auditing where data is replicated
+- level1: Secure Communication
+  level2:
+  - Designing secure communication channels
+  - Encryption in transit
+  - Authenticating both endpoints of a channel
+  - Certificates and trust anchors
+  - Mutual TLS in service-to-service communication
+  - Preventing protocol downgrade attacks
+  - Preventing message replay
+  - Protecting metadata and headers
+  - Safe timeouts and retries
+  - Verifying endpoints and hostnames
+  - Not treating private networks as inherently trusted
+- level1: Identity Design
+  level2:
+  - What identity means in secure architecture
+  - Distinguishing principals from credentials
+  - Dedicated service identities
+  - Workload identities instead of shared secrets
+  - Identity lifecycle
+  - Identity propagation across services
+  - Impersonation and delegation
+  - Relationship between authentication and authorization
+  - Identity in asynchronous workflows
+  - Designing auditable identities
+- level1: Authorization Design
+  level2:
+  - Where authorization should be designed and placed
+  - Policy decision versus policy enforcement
+  - Deny by default
+  - Object-level authorization
+  - Function-level authorization
+  - Tenant-aware authorization
+  - Attribute-based authorization
+  - Role explosion and permission granularity
+  - Time-bounded delegation
+  - Caching authorization decisions
+  - Testing the authorization matrix
+- level1: Data Protection
+  level2:
+  - Classifying data by sensitivity
+  - Data minimization
+  - Encryption at rest
+  - Encryption in transit
+  - Tokenization and pseudonymization
+  - Key separation and key rotation
+  - Keeping sensitive data out of logs
+  - Purpose-driven retention and deletion
+  - Protecting backups and snapshots
+  - Controlling data exports
+  - Designing sensitive data flows
+- level1: Integrity Design
+  level2:
+  - Integrity objectives in system design
+  - Preventing unauthorized data modification
+  - Checksums, MACs, and digital signatures
+  - Idempotency in mutating operations
+  - Optimistic concurrency and data integrity
+  - Domain invariants
+  - Validating state transitions
+  - Preventing command replay
+  - Audit trails for critical changes
+  - Recovering data without violating integrity
+- level1: Availability Design
+  level2:
+  - Availability as a security concern
+  - Resource limits and quotas
+  - Rate limiting
+  - Timeouts and deadlines
+  - Circuit breakers and secure fallbacks
+  - Bulkhead isolation
+  - Backpressure
+  - Graceful degradation
+  - Protecting the control plane
+  - Preventing abuse of resource-intensive operations
+  - Testing dependency loss
+- level1: Resilience and Recovery
+  level2:
+  - Secure failure and recovery
+  - Recovering to a known-safe state
+  - Access-controlled backups
+  - Restoring data and verifying integrity
+  - Key recovery
+  - Sessions and tokens after an incident
+  - Failover without dropping authorization checks
+  - Recovery point and recovery time objectives
+  - Running security incident drills
+  - Designing safe rollbacks
+- level1: Accountability
+  level2:
+  - Accountability in secure design
+  - Action traceability
+  - Audit events and actors
+  - Correlation IDs and causality
+  - Appropriate levels of non-repudiation
+  - Tamper-evident and append-only audit logs
+  - Separating audit writers from application writers
+  - Protecting logs from unauthorized disclosure
+  - Determining which events require auditing
+  - Using audit trails for investigations
+- level1: Observability
+  level2:
+  - How observability supports security
+  - Security signals in metrics
+  - Logging authorization decisions
+  - Monitoring denied requests
+  - Tracking anomalous behavior
+  - Tracing across trust boundaries
+  - Context-rich and severity-tiered alerts
+  - Reducing blind spots in distributed systems
+  - Preventing observability from becoming a data leak
+  - Testing detection capabilities
+- level1: Human Factors
+  level2:
+  - What psychological acceptability is
+  - Designing to guide users toward secure behavior
+  - Reducing unnecessary security friction
+  - Error messages that do not leak sensitive data
+  - Designing clear and comprehensible consent
+  - Warnings with clear actionable choices
+  - Avoiding workflows that encourage bypassing controls
+  - Protecting administrators from accidental mistakes
+  - Designing secure user recovery flows
+  - Evaluating the usability of security controls
+- level1: Privacy by Design
+  level2:
+  - How privacy and security relate
+  - Architectural data minimization
+  - Purpose limitation
+  - Consent and preferences
+  - Pseudonymous identities
+  - Right to deletion and retention policies
+  - Partitioning personal data
+  - Privacy in logs and telemetry
+  - Privacy in backups
+  - Auditing data flows against declared purpose
+- level1: Secure Evolvability
+  level2:
+  - What secure evolvability is
+  - Evolving systems without breaking security invariants
+  - Versioning security policies
+  - Backward compatibility and security
+  - Safe credential migration
+  - Controlled schema migration
+  - Feature flags and secure defaults
+  - Properly deprecating legacy controls
+  - Reviewing security impact of refactorings
+  - Testing when adding new components
+- level1: Dependency Trust
+  level2:
+  - Trusted components in system design
+  - Evaluating dependencies by trust level
+  - Minimizing transitive dependencies
+  - Supply chain boundaries
+  - Verifying artifacts and provenance
+  - Pinning versions and updating safely
+  - Isolating low-trust dependencies
+  - Avoiding over-privileging third-party libraries
+  - Monitoring dependency vulnerabilities
+  - Designing fallbacks or replacements for compromised dependencies
+- level1: Secure Distributed Composition
+  level2:
+  - Composing multiple services securely
+  - Trust does not increase merely within the same organization
+  - Security contracts between services
+  - Cross-service identity and authorization
+  - Consistency of security policies
+  - Failure modes in distributed calls
+  - Message authenticity and integrity
+  - Idempotency of distributed operations
+  - Eventual consistency and access permissions
+  - Testing service composition end-to-end
+- level1: Secure Architecture Patterns
+  level2:
+  - Layered architecture
+  - Least-privilege service
+  - Policy enforcement point
+  - Zero-trust service boundary
+  - Isolated worker
+  - Brokered capability
+  - Reference monitor
+  - Secure gateway
+  - Compensating control
+  - When a pattern does not fit
+- level1: Design Review
+  level2:
+  - Preparing for a security design review
+  - Listing assets and trust boundaries
+  - Linking principles to design decisions
+  - Finding single points of failure
+  - Finding control bypass paths
+  - Reviewing defaults and failure modes
+  - Reviewing privileges and data sharing
+  - Reviewing logging and recovery
+  - Documenting assumptions and trade-offs
+  - Criteria for closing a review
+- level1: Verification
+  level2:
+  - Verifying principles with automated tests
+  - Verifying deny-by-default behavior
+  - Verifying least privilege
+  - Verifying isolation
+  - Verifying fail-secure behavior
+  - Verifying dependency trust
+  - Verifying auditability
+  - Verifying resilience
+  - Using OWASP ASVS as a verification reference
+  - Measuring security control coverage
+- level1: Legacy Refactoring
+  level2:
+  - Identifying insecure legacy designs
+  - Prioritizing blast-radius reduction
+  - Refactoring shared credentials
+  - Refactoring global privileges
+  - Separating trust boundaries in legacy systems
+  - Introducing secure defaults without breaking users
+  - Adding auditing and observability
+  - Migrating without expanding privileges
+  - Maintaining controlled backward compatibility
+  - Planning incremental hardening
+- level1: 'Case Study: API Design'
+  level2:
+  - Designing APIs with deny by default
+  - Minimizing exposed endpoints and HTTP methods
+  - Object-level authorization in APIs
+  - Input validation at the API boundary
+  - Fail-secure API error responses
+  - Rate limits and quotas
+  - Auditing sensitive API actions
+  - Protecting sensitive response payloads
+  - Testing alternate routes
+  - Summary of secure API design
+- level1: 'Case Study: Service Composition'
+  level2:
+  - Designing dedicated service identities
+  - Mutual TLS between services
+  - Least privilege for database accounts
+  - Decoupling policy from business services
+  - Timeouts and circuit breakers
+  - Message integrity and idempotency
+  - Cross-service tenant isolation
+  - Cross-service tracing and auditing
+  - Revoking privileges when services change
+  - Summary of secure service composition
+- level1: 'Case Study: Secrets Management'
+  level2:
+  - Designing secret boundaries
+  - Keeping secrets out of source code
+  - Workload-identity-based secret access
+  - Limiting secret lifetimes
+  - Zero-downtime secret rotation
+  - Auditing secret reads
+  - Failing securely when the secret provider fails
+  - Key backup and recovery
+  - Separating key management from key usage
+  - Summary of secret-aware design
+- level1: Capstone Practice
+  level2:
+  - Diagramming a secure architecture for a sample application
+  - Marking assets and trust boundaries
+  - Selecting design principles for each boundary
+  - Designing default and failure states
+  - Designing a least-privilege matrix
+  - Designing defense-in-depth layers
+  - Designing auditing and recovery
+  - Writing a security design decision record
+  - Creating a test plan for design principles
+  - Reviewing trade-offs and residual risks
+  - Refactoring an insecure design
+  - Finalizing the secure design checklist
+- level1: Secure Design Checklists
+  level2:
+  - Security by design checklist
+  - Secure defaults and fail-secure checklist
+  - Least privilege and separation of duties checklist
+  - Attack surface and complexity checklist
+  - Trust boundary and isolation checklist
+  - Data, identity, and authorization checklist
+  - Resilience, auditing, and observability checklist
+  - Secure evolution and review checklist

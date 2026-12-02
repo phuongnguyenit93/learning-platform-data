@@ -1,0 +1,281 @@
+menu:
+- level1: DPAPI Overview
+  level2:
+  - What DPAPI Is and the Windows Secret Protection Problem
+  - Distinguishing Data Encryption from Authentication and Access Control
+  - Data-at-Rest Protection vs. In-Memory Limits While Running
+  - 'Suitable Data Types: Application Passwords, Tokens, and Encryption Keys'
+  - Role of Windows in Managing Keys on Behalf of Applications
+  - 'Core Terminology: Blob, Master Key, SID, Profile, and Security Context'
+  - Relationship Map Across Accounts, Master Keys, and Protected Data
+  - Learning Path and Language-Agnostic Lab Environment
+- level1: Windows Security Foundations
+  level2:
+  - Local Accounts, Domain Accounts, and Service Accounts
+  - SIDs and the Difference Between Account Names and Security Identities
+  - Access Tokens, Logon Sessions, and Process Identity
+  - User Profiles and the Role of Loading the User Profile
+  - NTFS Permissions, ACLs, and Permission Inheritance on Secret Files
+  - Impersonation and Effective Security Context During API Calls
+  - Windows Services, Scheduled Tasks, and Non-Interactive Sessions
+  - Distinguishing Admin Privileges, UAC, and Secret Access Rights
+- level1: Protection Architecture
+  level2:
+  - End-to-End Flow from Plaintext to Protected Blob
+  - Master Keys and Their Relationship to User Credentials and Data
+  - User Credentials and Mechanisms Protecting the Master Key
+  - Distinguishing Data Protection Keys from Logon Passwords
+  - Key Identifiers and Metadata Embedded Inside Blobs
+  - Payload Confidentiality and Blob Integrity Verification
+  - Role of the Operating System in Algorithm Selection and Versioning
+  - Master Key Lifecycles and Backward Decryption of Older Data
+  - Boundary Between Public API Contracts and Internal Storage Details
+- level1: Protection Scopes
+  level2:
+  - Default User Scope of CryptProtectData
+  - Machine Scope with CRYPTPROTECT_LOCAL_MACHINE
+  - Who Can Decrypt Protected Data Under Each Scope
+  - Why Machine Scope Must Be Paired with File ACLs
+  - Effects of Machine, Account, and User Profile Boundaries
+  - Two Processes Under the Same User and App Isolation Limits
+  - Privilege Escalation and Execution Identity Changes
+  - Scope Selection Matrix for Desktop Apps, Services, and Scheduled Tasks
+  - Common False Assumptions About Sharing Blobs Across Machines
+- level1: Data and Entropy
+  level2:
+  - 'DATA_BLOB: Pointers, Byte Length, and Binary Payloads'
+  - Character Encoding and Converting Text to Bytes
+  - Null Bytes, Null-Terminated Strings, and True Byte Length
+  - What Optional Entropy Is and When to Use It
+  - Requirement to Supply Exact Matching Entropy on Decryption
+  - Storing, Provisioning, and Recovering Additional Entropy
+  - Distinguishing Secret Entropy from App-Identifier Constants
+  - Risks of Losing Entropy or Storing Entropy Next to Blobs
+  - Payload Size Limits and Options for Encrypting Large Files
+- level1: CryptProtectData
+  level2:
+  - Function Signature and Meaning of Each Parameter
+  - Preparing Plaintext, Input DATA_BLOB, and Output DATA_BLOB
+  - Data Description (szDataDescr) and Metadata Security Limits
+  - Using pOptionalEntropy per API Contract
+  - Reserved Parameters and Compatibility Requirements
+  - Selecting Protection Flags and Avoiding Invalid Combinations
+  - CRYPTPROTECT_UI_FORBIDDEN in Non-Interactive Processes
+  - CRYPTPROTECT_PROMPTSTRUCT and Effects of UI Prompt Requirements
+  - Return Values, GetLastError, and Immediate Error Handling
+  - Minimal Encryption Flow Using Win32 API
+- level1: CryptUnprotectData
+  level2:
+  - Function Signature and Plaintext Recovery Flow
+  - Loading Blobs Intact Before Decryption
+  - Providing Matching Entropy and Execution Security Context
+  - Receiving Data Descriptions and Managing Returned Memory
+  - Checking Return Status and Handling Tampered or Corrupted Blobs
+  - CRYPTPROTECT_VERIFY_PROTECTION and CRYPT_I_NEW_PROTECTION_REQUIRED
+  - Distinguishing Decryption Errors from App Data Format Errors
+  - Never Inferring Protection Scope from Untrusted Input
+  - Minimal Decryption Flow Using Win32 API
+- level1: Memory and Resources
+  level2:
+  - Buffer Ownership Before and After DPAPI Calls
+  - Freeing API-Allocated Memory with LocalFree
+  - Wiping Plaintext from Memory with SecureZeroMemory
+  - Limits of Memory Wiping Against Copies, Heaps, and Managed Runtimes
+  - Protecting Data Paths Through Strings, Buffers, and Exceptions
+  - RAII and Resource Cleanup Across Every Error Branch in C/C++
+  - Never Logging Plaintext, Entropy, or Sensitive Buffers
+  - Crash Dumps, Page Files, and Memory Disclosure Channels
+- level1: Blob Storage
+  level2:
+  - Designing a Versioned Application Format Wrapping DPAPI Blobs
+  - Base64 Is an Encoding Format, Not an Encryption Layer
+  - Choosing Storage Locations in User Profiles or App Data Directories
+  - Applying Least-Privilege NTFS Permissions to Files and Folders
+  - Atomic File Writes and Avoiding Corruption on Process Crashes
+  - Controlling Concurrent Access and Secret Updates
+  - Validating Blob Length, Version, and Structure Before API Calls
+  - Preventing Secret Leaks via Temp Files, Backups, and Config History
+  - Preventing Old Blob Replay and Limits of DPAPI Integrity
+- level1: Desktop Applications
+  level2:
+  - Protecting Configuration Files Containing Per-User Secrets
+  - Designing First-Save Flows and Subsequent App Startup Reads
+  - Updating, Deleting, and Re-Issuing Stored Secrets
+  - Behavior Differences When Running as Another User or Run As
+  - Per-User Installations vs. Machine-Wide Installations
+  - Isolation Limits Against Other Software Under the Same Account
+  - Designing User-Friendly Error Handling When Decryption Fails
+  - Uninstall, Reinstall, and Secret Retention or Purge Policies
+- level1: Services and Tasks
+  level2:
+  - Choosing Identities and Protection Scopes for Windows Services
+  - LocalSystem, LocalService, NetworkService, and Dedicated Accounts
+  - User Profile Loading Requirements When Using User Scope
+  - Shared Service Accounts and Cross-Service Decryption Risks
+  - 'Impersonation: Selecting the Right Identity at Protect and Unprotect Time'
+  - Scheduled Tasks Running Without an Interactive User Logon
+  - Provisioning Initial Service Secrets Without Hardcoding in Source
+  - Changing Service Accounts and Planning Secret Re-Protection
+  - Deployment Matrix Across Dev, Test, and Production Machines
+- level1: .NET and PowerShell
+  level2:
+  - System.Security.Cryptography.ProtectedData and Windows Support Boundaries
+  - DataProtectionScope.CurrentUser and LocalMachine
+  - Preparing Byte Arrays, Entropy, and Handling CryptographicException
+  - Security Limits of string and SecureString in Applications
+  - ConvertFrom-SecureString and ConvertTo-SecureString Using Default DPAPI
+  - Behavior Differences When Specifying -Key or -SecureKey
+  - Interactive Scripts vs. Automated Service Account Execution
+  - Passing Secrets Safely via Parameters, Pipelines, and PowerShell Logs
+  - Testing Cross-Interop Between Win32 and .NET Under One Data Contract
+- level1: Accounts and Passwords
+  level2:
+  - Routine Password Changes and Data Access Continuity
+  - Administrative Password Resets and Risk of Losing Decryption
+  - Differences Between Local Accounts and Domain Accounts
+  - Recreating an Account with the Same Name but a Different SID
+  - Deleting and Recreating User Profiles and Effects on Master Keys
+  - 'Windows Hello, PINs, and Passwords: Avoid Conflating Mechanisms'
+  - Account Lockout, Disabling Accounts, and Effective Access Revocation
+  - Impact of Changing Application or Service Identities
+  - Scenarios to Verify Empirically Instead of Guessing from Logon State
+- level1: Domains and Recovery
+  level2:
+  - DPAPI in Active Directory Domain Environments
+  - Role of Domain Backup Keys in Master Key Recovery
+  - Distinguishing Domain Recovery from Arbitrary Cross-Machine Decryption
+  - Risks When a Domain Backup Key Is Compromised
+  - Permissions, Auditing, and Protecting Domain Recovery Infrastructure
+  - Roaming Profiles and Conditions Affecting Access Continuity
+  - Changing Domains, Leaving a Domain, or Migrating Accounts
+  - Planning Recovery When Users Forget or Lose Credentials
+  - Recovery Limits and Verification Requirements in Realistic Environments
+- level1: Backup and Migration
+  level2:
+  - Why Copying Blobs Alone Is Usually Insufficient for Recovery
+  - Dependencies You Must Include in Backup Plans
+  - Restoring on the Same Machine Under the Same Identity
+  - Recovering After Windows Reinstalls or Profile Recreation
+  - Migrating to Another Machine via Controlled Decrypt and Re-Protect
+  - Migrating Between User Scope and Machine Scope Safely
+  - VM Backups, Snapshots, and Secret Cloning Risks
+  - Periodic Restore Drills and Identifying Unrecoverable Data
+  - Disposing of Old Copies After Migration Completes
+- level1: DPAPI-NG
+  level2:
+  - What DPAPI-NG Is and How It Differs from Classic DPAPI
+  - CNG, Protection Descriptors, and Recipient-Set Protection
+  - NCryptCreateProtectionDescriptor and Descriptor Lifecycles
+  - NCryptProtectSecret and NCryptUnprotectSecret
+  - Designing Protection Descriptors Across Supported Providers
+  - Protecting Secrets by Active Directory Identities and Groups
+  - Domain, Key Distribution Service (KDS), and Infrastructure Dependencies
+  - Managing Buffers, Handles, and Status Codes in the NCrypt Family
+  - Sharing Secrets Across Authorized Security Principals
+  - Group Membership Changes and Limits on Revoking Exposed Plaintext
+  - Compatibility and Migration Planning from Classic DPAPI
+- level1: Memory Protection
+  level2:
+  - CryptProtectMemory and Protecting Sensitive Data in RAM
+  - Distinguishing CryptProtectMemory from CryptProtectData
+  - Buffer Alignment Requirements for CRYPTPROTECTMEMORY_BLOCK_SIZE
+  - SAME_PROCESS, SAME_LOGON, and CROSS_PROCESS Scopes
+  - CryptUnprotectMemory and Plaintext Exposure Windows
+  - Why In-Memory Protection Cannot Replace Persistent Secret Storage
+  - Limits Against Debuggers, Malware, and Compromised Processes
+  - Combining Memory Protection with Secret Lifecycle Management
+- level1: Threat Model
+  level2:
+  - Identifying Assets, Threat Actors, and Trust Boundaries
+  - Unauthorized File Readers vs. Code Running Under the Same Account
+  - Offline Access to Physical Disks and System Backups
+  - Compromise of Standard Users, Administrators, or SYSTEM
+  - Credential Theft and Related Key Material Exposure
+  - Stealing Blobs, Entropy, and Master Keys Across Different Paths
+  - Data Tampering and Replay Attacks Against Valid Ciphertext Blobs
+  - Why DPAPI Does Not Isolate Apps Running Under the Same User
+  - Revocation Limits Once Plaintext or App Keys Are Copied
+  - Distinguishing OS Security Guarantees from Absolute Anti-Extraction
+- level1: Practical Defenses
+  level2:
+  - Least-Privilege Permissions on Accounts and Secret Directories
+  - Separating Service Accounts Along Responsibility Boundaries
+  - Layering BitLocker and DPAPI for Defense in Depth
+  - Keeping Windows Patched and Reducing Host Attack Surface
+  - Restricting Debug Privileges and Crash Dump Access
+  - Credential Guard and Accurately Understanding Its Protection Scope
+  - Protecting Domain Backup Keys and High-Privilege Accounts
+  - Monitoring Anomalous Access to Secret Files and Key Material
+  - Responding When a Host or Security Account Is Compromised
+  - Rotating Upstream Secrets After Incidents and Re-Protecting Local Data
+- level1: Technology Selection
+  level2:
+  - DPAPI, Windows Credential Manager, and Credential Locker
+  - DPAPI, EFS, and BitLocker by Protected Data Layer
+  - Classic DPAPI vs. DPAPI-NG Based on Sharing Requirements
+  - DPAPI vs. Certificates, CNG Key Storage Providers, and Non-Exportable Keys
+  - Role of TPM and Differences from the DPAPI Contract
+  - DPAPI vs. Centralized Secret Vaults, KMS, and HSMs
+  - 'Envelope Encryption: Using DPAPI to Protect Keys Instead of Entire Files'
+  - 'When to Avoid DPAPI: Cross-Platform, Multi-Host, or Central AuthZ'
+  - Selection Criteria Across Operations, Recovery, and Threat Models
+- level1: Integration Design
+  level2:
+  - Separating Secret Storage Layers from Application Business Logic
+  - Building Versioned Protect and Unprotect Contracts
+  - Designing Explicit Errors That Never Leak Sensitive Payloads
+  - Minimizing Plaintext Lifetime and In-Memory Copy Counts
+  - 'Lifecycle Operations: Initialize, Read, Update, and Delete Secrets'
+  - Migrating Formats or Policies via Controlled Dual-Read and New-Write
+  - Protecting Large-File Encryption Keys with Envelope Encryption
+  - Designing Secret Recovery and Re-Provisioning from Day One
+  - Avoiding Hardcoded Keys or Homegrown Crypto Fallbacks
+- level1: Testing
+  level2:
+  - Round-Trip Protect and Unprotect Tests with Binary Payloads
+  - Testing Unicode, Payload Lengths, and Boundary Conditions
+  - Testing Correct, Missing, and Mismatched Optional Entropy
+  - Testing Two Users on the Same Host Across Each Scope
+  - Testing the Same User Across Two Hosts and Varying Profile States
+  - Testing Truncated Blobs, Bit Flips, Bad Versions, and Random Garbage
+  - Testing Execution Under Desktop, Service, Scheduled Task, and Impersonation
+  - Testing File ACL Checks Independently of Decryption Permissions
+  - Testing Password Changes, Admin Resets, and Backup Restores
+  - Testing Allocation Failures, Abrupt Terminations, and Concurrent Updates
+  - Compatibility Matrix Across Supported Windows Versions
+- level1: Troubleshooting
+  level2:
+  - Safely Collecting Error Codes, Security Identities, and Runtime Context
+  - Invalid Data Errors and Checking Blob Integrity
+  - Failures from Wrong Entropy or Mismatched Byte Encoding
+  - Failures from Different Accounts, Changed SIDs, or Unloaded Profiles
+  - Works Manually Interactively Yet Fails Inside a Windows Service
+  - UI-Related Errors in Non-Interactive Sessions
+  - Distinguishing File Permission Errors from DPAPI Errors
+  - Failures After Password Resets, Migrations, or System Restores
+  - Limits of Logs and Diagnostic Tools That Capture Sensitive Data
+  - Recovery Triage Steps That Avoid Destroying Original Blobs
+- level1: Operations
+  level2:
+  - Inventorying Protected Secrets, Owners, and Protection Scopes
+  - Managing Secret Configuration and Provisioning Across Environments
+  - Distinguishing Master Key Rotation, Blob Re-Protection, and Source Secret Rotation
+  - Designing Appropriate Rotation and Revocation Policies
+  - Scheduling Periodic Backups, Retention, and Restore Drills
+  - Monitoring Decryption Failures Without Capturing Plaintext
+  - Managing Account, OS, and Domain Infrastructure Changes
+  - Handling Host Decommissioning, Data Wipe, and Storage Erasure Limits
+  - Pre-Production Security Review Checklist
+- level1: Hands-On Practice
+  level2:
+  - Preparing a VM, Test Accounts, and Synthetic Secret Fixtures
+  - Writing a Win32 Utility to Protect and Unprotect a Secret
+  - Testing CurrentUser Isolation Across Two Different Accounts
+  - Testing LocalMachine Scope Combined with NTFS File ACLs
+  - Adding Optional Entropy and Verifying Mismatch Failures
+  - Building a Small Secret Store with .NET or PowerShell
+  - Running the Same Scenario Under a Windows Service and Scheduled Task
+  - Simulating Blob Corruption, Profile Loss, and Isolated Recovery Drills
+  - Building a DPAPI-NG Test for a Recipient Group in a Lab Domain
+  - Comparing Direct DPAPI Encryption Against Envelope Encryption for Files
+  - Completing a Decision Record, Threat Model, and Recovery Plan

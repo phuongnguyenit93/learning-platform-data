@@ -1,0 +1,314 @@
+menu:
+- level1: Overview
+  level2:
+  - What Client-Server Architecture Is
+  - Why Separate Service Consumers from Service Providers
+  - Clients, Servers, Requests, Responses, and Communication Contracts
+  - End-to-End Picture from User Action to Returned Data
+  - How Client and Server Roles Are Determined per Interaction
+  - Benefits of Centralized Resources, Data Sharing, and Business Control
+  - Costs of Network Dependency, Server Ops, and Distributed Failures
+  - Prerequisites and Learning Path from Minimal Models to Real Systems
+- level1: Architectural Structure
+  level2:
+  - Clients, Servers, Communication Channels, and Shared Resources
+  - Logical Roles vs. Physical Machines, Processes, and Deployment Zones
+  - Many-to-One Servers and One-to-Many Clients
+  - Services Acting Simultaneously as Servers and Downstream Clients
+  - Process Boundaries, Network Boundaries, and Trust Boundaries
+  - Service Endpoints, Addresses, Ports, and Request Routing
+  - Component, Deployment, and Sequence Diagrams for the Same System
+  - Invariants to Preserve When Changing Client-Server Topologies
+- level1: Separation of Responsibilities
+  level2:
+  - Presentation and Interaction Responsibilities on the Client
+  - Business Logic and Access Control Responsibilities on the Server
+  - Data Ownership and the Authoritative Source of Truth
+  - Client-Side Input Hints vs. Mandatory Server-Side Validation
+  - Allocating Computation by Latency, Resources, and Trust Level
+  - Preventing Clients from Deciding Pricing, Permissions, or Core Rules
+  - Hiding Storage Details and Internal Structures Behind Contracts
+  - Client-Server Runtime Boundaries vs. Frontend/Backend Code Organization
+- level1: Architectural Variants
+  level2:
+  - Two-Tier Architecture and Direct Client-to-Database Access
+  - 'Three-Tier Architecture: Presentation, Application, and Data Tiers'
+  - N-Tier Architecture and Added Communication Overhead
+  - Distinguishing Logical Layers from Physical Tiers
+  - Thin Clients, Thick Clients, and Logic Distribution
+  - Web, Mobile, Desktop, and Service-to-Service Clients
+  - Server-Side Rendering, Client-Side Rendering, and Hybrid Models
+  - Comparing Client-Server with Peer-to-Peer and Hybrid Topologies
+  - Client-Server in Monoliths, Microservices, and Serverless Deployments
+- level1: Intermediaries
+  level2:
+  - Forward Proxies on the Client Side vs. Reverse Proxies on the Server Side
+  - Load Balancing and Server Selection Strategies
+  - API Gateways and Edge Responsibilities
+  - Backend for Frontend (BFF) for Diverse Client Types
+  - CDNs and Edge Content Delivery
+  - Service Discovery and Dynamic Server Endpoint Resolution
+  - TLS Termination at Intermediaries and Securing Upstream Hops
+  - Trustworthiness of Proxy-Forwarded IP, Protocol, and Headers
+- level1: Networking Fundamentals
+  level2:
+  - IP Addresses, Domain Names, Ports, and Sockets
+  - DNS Resolution and Address Caching Effects
+  - Transport Connections vs. Application-Level Exchanges
+  - TCP Byte Streams and Message Framing Requirements
+  - UDP, QUIC, and Choosing Transport Protocols
+  - TLS Handshakes, Certificate Validation, and Server Identity
+  - Latency, Bandwidth, Packet Loss, and Delivery Ordering
+  - NAT, Firewalls, and Why Servers Rarely Initiate Connections to Clients
+  - Persistent Connections, Connection Pooling, and Socket Limits
+- level1: Request Lifecycle
+  level2:
+  - Initiating Requests from User Actions or Background Tasks
+  - Address Resolution, Connection Setup, and Security Handshake
+  - Serialization, Request Transmission, and Edge Ingestion
+  - Routing, Authentication, and Validation Before Business Execution
+  - Data Access and Downstream Service Calls
+  - Building Responses, Transmission, and Client Decoding
+  - Updating UI When Responses Arrive Out of Order
+  - Response Completion vs. Background Work Completion
+  - Request Cancellation, Connection Closing, and Resource Cleanup
+- level1: Communication Patterns
+  level2:
+  - Request-Response Model and Where It Fits
+  - Distinguishing Synchronous/Asynchronous from Blocking/Non-Blocking
+  - HTTP, REST, and Protocol vs. Architectural Style Decisions
+  - Remote Procedure Calls (RPC) and Limits of Location Transparency
+  - gRPC and Unary vs. Streaming Exchange Modes
+  - Polling, Long Polling, Server-Sent Events, and WebSockets
+  - Submitting Background Jobs and Polling Execution Status
+  - Queue-Based Messaging and Boundaries with Event-Driven Architecture
+  - Comparing Latency, Interoperability, and Connection Overhead
+  - Choosing Communication Styles per Interaction Instead of One-Size-Fits-All
+- level1: Communication Contracts
+  level2:
+  - Designing Requests and Responses Independent of Storage Schemas
+  - Identifying Resources, Operations, and Data Transfer Objects
+  - Choosing JSON, XML, or Binary Serialization Formats
+  - Data Type Conventions, Character Encoding, and Size Limits
+  - Representing Timestamps, Time Zones, Decimals, and Money
+  - Semantics of Missing Fields, null Values, and Defaults
+  - Designing Error Payloads with Stable Codes and Actionable Details
+  - Pagination, Filtering, and Deterministic Sorting
+  - Designing Extensible and Backward-Compatible Contracts
+  - Specifying Contracts with OpenAPI or Protocol Buffers
+- level1: HTTP and APIs
+  level2:
+  - URIs, Methods, Headers, and Bodies in HTTP Messages
+  - Safety and Idempotency Semantics of HTTP Methods
+  - Choosing Status Codes for Success, Client Rejections, and Server Errors
+  - Resource Representations, Content-Type, and Content Negotiation
+  - HTTP Redirects and Effects on Methods and Credentials
+  - Conditional Requests with ETag, If-None-Match, and If-Match
+  - Form Submissions, File Uploads, and Large Payload Streaming
+  - HTTP/1.1 Connections, HTTP/2 Multiplexing, and HTTP/3 Transport
+  - Rate Limiting, Retry-After, and Client Backoff Behavior
+- level1: Client-Side Architecture
+  level2:
+  - Separating UI, Local State, and Service Access Layers
+  - Managing Loading, Success, Empty, and Error States
+  - Avoiding UI Blocking on Network Calls or Large Deserialization
+  - Concurrent Requests, Deduplication, and Canceling Stale Calls
+  - Handling Late Responses Without Overwriting Newer State
+  - Optimistic UI Updates and Rollbacks on Server Rejection
+  - Local Persistence and Detecting Potentially Stale Data
+  - Distinguishing Network Loss, Server Failures, and Business Rejections
+  - Recovering from Page Reloads, Restarts, and Network Switches
+  - Designing Client SDKs with Centralized Config and Predictable Behavior
+- level1: Server-Side Architecture
+  level2:
+  - Separating Transport Handling, Business Orchestration, and Data Access
+  - Request Routing and Middleware or Filter Pipelines
+  - Validating Input Structure Before Business Execution
+  - Managing Request-Scoped Resources and Contexts
+  - Thread-per-Connection, Thread-per-Request, and Event-Loop Models
+  - Non-Blocking I/O, Blocking Tasks, and Event-Loop Constraints
+  - Virtual Threads and Bounding Shared Resource Contention
+  - Limiting Connections, Concurrency, and Queue Depths
+  - Offloading Long-Running Work from Request Lifetimes
+  - Centralized Exception Handling and Graceful Server Shutdown
+- level1: State and Sessions
+  level2:
+  - Protocol State, Connection State, Session State, and Domain State
+  - Stateless HTTP and Application Session Mechanisms
+  - Cookies, Session IDs, and Server-Side Session Storage
+  - In-Process Session Memory and Multi-Replica Limitations
+  - 'Shared Session Stores: Access Latency, Sync, and Recovery Costs'
+  - Session Affinity (Sticky Sessions) vs. Failover Trade-Offs
+  - Session Expiration, Renewal, and Multi-Device Termination
+  - Ephemeral vs. Durable State Across Process Restarts
+  - Carrying Request Context Without Pinning to a Single Connection
+- level1: Data and Concurrency
+  level2:
+  - Server Transaction Boundaries and Request Lifetimes
+  - Protecting Invariants Under Concurrent Client Updates
+  - Optimistic Concurrency Control with Versions and Conditional Writes
+  - Pessimistic Locking, Hotspots, and Lock Contention
+  - Preventing Lost Updates from Stale Client Reads
+  - Database Constraints and Authoritative Server Checks
+  - Database Transactions vs. Multi-Request Workflows
+  - Batch Operations and Partial-Success Semantics
+  - Read-Your-Writes Consistency, Replicas, and Client-Visible Freshness
+  - Reconciling Uncertain Outcomes When Clients Lose Responses
+- level1: Caching
+  level2:
+  - Client, Intermediary (CDN/Proxy), and Server Caches
+  - Choosing Cacheable Data by Privacy and Freshness Needs
+  - Cache-Control, ETag, and Conditional Revalidation
+  - Designing Cache Keys by User, Query Params, and Representation
+  - TTL Expiration, Active Invalidation, and Write-Through Updates
+  - Distinguishing no-cache, no-store, private, and public Directives
+  - Preventing Cross-User and Cross-Tenant Cache Poisoning
+  - Handling Cache Stampedes on Expiration or Cold Misses
+  - Measuring Hit Ratios and Balancing Latency vs. Consistency
+- level1: Distributed Failures
+  level2:
+  - Why Network Calls Differ Fundamentally from Local Function Calls
+  - DNS, Connection, TLS Certificate, Protocol, and Business Errors
+  - Transient Faults, Sustained Outages, and Partial Failures
+  - Lost Responses After Successful Server Execution
+  - Timeout vs. Actual Cancellation of Server-Side Work
+  - Cascading Failures Through Downstream Dependencies
+  - Flaky Networks, Half-Open Sockets, and Disconnected Clients
+  - Handling Ambiguous Outcomes and Status Verification Mechanisms
+- level1: Resilience
+  level2:
+  - Setting Connect, Read, and Overall Request Timeouts
+  - Allocating Deadline Budgets Across Downstream Calls
+  - Selecting Retryable Errors and Bounding Retry Attempts
+  - Exponential Backoff and Jitter to Prevent Thundering Herds
+  - Designing Idempotency and Idempotency Keys for Mutating Requests
+  - Storing Idempotency Results and Handling Concurrent Duplicates
+  - Circuit Breakers and Half-Open Recovery Probes
+  - Bulkheads, Concurrency Limits, and Load Shedding
+  - Graceful Degradation and Safe Fallback Data Policies
+  - Reconnecting, Resuming, and Avoiding Retry Amplification Across Layers
+- level1: Identity and Authorization
+  level2:
+  - Authentication vs. Access Control Enforcement
+  - Session-Based Authentication vs. Token-Based Request Auth
+  - OAuth 2.0, OpenID Connect, and Client-Type Flows
+  - Roles, Attributes, and Resource-Level Permissions
+  - Service-to-Service Authentication and Workload Identity
+  - Token Lifetimes, Refresh Flows, and Access Revocation
+  - 'JWT: Signatures, Issuer Verification, and Security Limits'
+  - Enforcing Multi-Tenant Data Isolation on the Server
+  - Preventing IDOR (Insecure Direct Object Reference) Attacks
+- level1: Communication Security
+  level2:
+  - Identifying Assets, Trust Boundaries, and Attack Surfaces
+  - Transport Encryption (TLS) and Certificate/Key Management
+  - Same-Origin Policy, CORS, and Browser Enforcement Limits
+  - CSRF Protection and Secure, HttpOnly, SameSite Cookies
+  - XSS Risks, Token Storage, and Untrusted Server Data
+  - Preventing Injection, Malformed Payloads, and Unsafe Deserialization
+  - Defending Against SSRF on Client-Provided URLs
+  - Enforcing Request Size, Rate, and Execution Time Limits
+  - Redacting Sensitive Data in Errors, Logs, and Caches
+  - Server-Side Secret Management vs. Public Client Limitations
+- level1: Performance
+  level2:
+  - 'Breaking Down Latency: DNS, Connect, TLS, Transfer, and Processing'
+  - Measuring Throughput, Median Latency, and Tail Percentiles
+  - Reducing Round Trips via Batching and Purpose-Built APIs
+  - Shrinking Payloads with Field Selection, Pagination, and Compression
+  - Connection Reuse, Pool Tuning, and Avoiding Exhaustion
+  - Bounded Parallelism and Eliminating Unnecessary Sequential Calls
+  - Streaming Payloads Instead of Buffering Entire Bodies in Memory
+  - Protecting Server Resources from Slow Clients
+  - Profiling Serialization, CPU, Memory, and Database Costs
+  - Optimizing Measured Bottlenecks Instead of Blindly Scaling Out
+- level1: Scalability and Availability
+  level2:
+  - Vertical Scaling vs. Horizontal Scaling
+  - Stateless Server Design for Multi-Replica Load Distribution
+  - Load Balancing Algorithms and Backend Health Checks
+  - Distinguishing App, Database, and Downstream Bottlenecks
+  - Long-Lived Connection Limits When Scaling WebSockets and Streams
+  - Autoscaling on Load and Accounting for Startup Warm-Up
+  - High Availability and Eliminating Single Points of Failure
+  - Multi-Region Distribution and Latency vs. Consistency Trade-Offs
+  - Capacity Planning, Burst Headroom, and Operational Cost
+- level1: Real-Time and Offline Sync
+  level2:
+  - Choosing Polling, SSE, or WebSockets by Direction and Frequency
+  - Server-Initiated Push Within a Client-Server Model
+  - Heartbeats, Disconnect Detection, and Unstable Networks
+  - Channel Subscriptions and Per-Channel Authorization
+  - Message Sequencing, Resumption, and Missed Event Catch-Up
+  - Backpressure and Policies for Slow Consuming Clients
+  - Queueing Offline Mutations and Replaying Upon Reconnection
+  - Detecting Conflicts Between Local and Server State
+  - Local Optimistic Acceptance vs. Authoritative Server Sync
+- level1: Deployment and Evolution
+  level2:
+  - Externalizing Hosts, Ports, and Environment Settings
+  - Deploying Behind Reverse Proxies with Correct Path and Header Handling
+  - Maintaining Compatibility with Older Clients
+  - Adding Fields, Changing Types, and Sunsetting API Versions
+  - Managing Coexisting Server Versions During Transitions
+  - Rolling Deployments, Canaries, and Controlled Traffic Shifts
+  - Backward- and Forward-Compatible Database Schema Migrations
+  - Draining Servers from Load Balancers and In-Flight Requests
+  - Rollback Plans, Recovery, and Post-Deployment Verification
+- level1: Observability and Operations
+  level2:
+  - Tracing a Request Across Client, Proxy, Server, and Dependencies
+  - Request IDs, Correlation IDs, and Distributed Trace Context
+  - Structured Logging Correlated with Metrics and Traces
+  - Measuring Client-Observed Failures Alongside Server Errors
+  - Monitoring Latency, Traffic, Errors, and Saturation
+  - Liveness Probes, Readiness Probes, and Synthetic User Checks
+  - Setting SLOs and Alerting on User-Facing Impact
+  - Diagnosing Slow Requests, Pool Exhaustion, and Proxy-Only Bugs
+  - Incident Response and Reconciling Ambiguous Operations
+- level1: Testing
+  level2:
+  - Unit Testing Client Logic and Server Business Rules
+  - Contract Testing Requests, Responses, and Version Compatibility
+  - Integration Testing Protocols, Databases, and Dependencies
+  - Simulating Services with Stubs and Limits of Mocked Runs
+  - End-to-End Testing Across Client UI States
+  - Testing Concurrent Updates from Multiple Clients
+  - Testing Timeouts, Dropped Responses, Retries, and Reconnects
+  - Testing Authentication, Authorization, CORS, and Tenant Isolation
+  - Load Testing, Soak Testing, and Overload Behavior
+  - Reproducible Test Environments and Bounded Async Assertions
+- level1: Java and Spring Implementation
+  level2:
+  - Minimal Socket Server with Socket and ServerSocket
+  - Message Framing and Handling Partial Reads over TCP
+  - Building an HTTP Client with java.net.http.HttpClient
+  - Async Requests with CompletableFuture and Error Handling
+  - Building a REST API with Spring Boot Controllers, Services, and DTOs
+  - Server-Side Bean Validation and Standardized Error Responses
+  - Implementing Session or Token Security with Spring Security
+  - Managing Transactions and Optimistic Conflicts with Spring Data
+  - Configuring Timeouts, Pools, and Resource Limits on Both Sides
+  - Client-Server Integration Testing with JUnit and Testcontainers
+- level1: Hands-On Labs
+  level2:
+  - Tracing a Browser Request to a Web App and Database
+  - Comparing Two-Tier vs. Three-Tier Apps on the Same Data Workflow
+  - Building Multi-Client Concurrent Updates with Versioned Resources
+  - Testing Idempotent Order Retries When Responses Are Lost
+  - Testing Login Sessions Across Two Load-Balanced Server Replicas
+  - Building a Real-Time Update Stream with Intermittent Connectivity
+  - Simulating Offline Clients and Sync Conflict Resolution
+  - Placing a Reverse Proxy, Cache, and Load Balancer in Front of an App
+  - Profiling Bottlenecks and Comparing Optimization vs. Scaling Out
+- level1: Design Review
+  level2:
+  - Choosing Client-Server for Data Sharing and Centralized Control
+  - Comparing Direct, App-Tier, and Gateway-Mediated Topologies
+  - Spotting Chatty Protocols and Over-Fetching Responses
+  - Spotting Core Business Rules or Secrets Placed on the Client
+  - Spotting Unbounded Retries and Missing Network Timeouts
+  - Spotting Local-Only Sessions, Mis-Scoped Caches, and Single Points of Failure
+  - Evaluating Compatibility When Clients and Servers Release Independently
+  - Documenting Architectural Decisions with Latency, Reliability, and Cost
+  - Checklist for Contracts, Errors, Security, Scalability, and Operability

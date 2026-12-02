@@ -1,0 +1,297 @@
+menu:
+- level1: Overview
+  level2:
+  - What Markdown Is and Its Role in Documentation
+  - What Flexmark Is and Its Relationship to Markdown, CommonMark, and GFM
+  - Processing Pipeline from Markdown Text Through AST to HTML
+  - Distinguishing Block Syntax, Inline Syntax, and Extensions
+  - Limitations of Markdown, Flexmark, and Rendering Viewers
+  - How to Read, Run, and Verify Examples in This Module
+- level1: Setup
+  level2:
+  - Choosing the flexmark Artifact Set and Managing Dependency Versions
+  - Declaring Dependencies with Gradle or Maven
+  - Preparing UTF-8 Text and Line-Ending Conventions
+  - First Example Using Parser and HtmlRenderer
+  - Organizing Shared Configuration for the Parser and Renderer
+  - Reading Markdown Files and Writing HTML Output
+  - Distinguishing Library Configuration from Viewer Configuration
+- level1: Document Structure
+  level2:
+  - Identifying Readers, Purpose, and Document Scope
+  - Arranging Headings, Introductions, Body Content, and References
+  - Splitting Chapters, Sections, and Paragraphs into a Clear Reading Flow
+  - Choosing Short, Consistent, and Searchable Section Titles
+  - Writing Guides with Prerequisites, Actions, and Expected Results
+  - Distinguishing Getting-Started Guides, Explanations, How-Tos, and References
+  - Designing a Reusable Document Template
+- level1: Text
+  level2:
+  - Creating Paragraphs and Separating Blocks with Blank Lines
+  - Distinguishing Soft Line Breaks from Hard Line Breaks
+  - Creating Hard Line Breaks with Trailing Spaces or Backslashes
+  - How Spaces and Tabs Affect Markdown Parsing
+  - Displaying Special Characters Using Escaping
+  - Using Character Entities and Unicode in Documents
+  - Writing Paths with Backslashes and Confusable Characters
+  - Avoiding Lost Whitespace When Copying or Reformatting
+- level1: Headings
+  level2:
+  - Writing ATX Headings Using the # Symbol
+  - Writing Setext Headings and Distinguishing Them from Thematic Breaks
+  - Organizing Heading Hierarchy Without Skipping Levels
+  - Writing Clear Headings and Avoiding Duplicate Titles Within a Document
+  - Relationship Between Headings, IDs, and Section Links
+  - Testing Headings Containing Diacritics, Punctuation, and Formatting
+- level1: Inline Formatting
+  level2:
+  - Writing Italic Text with * or _
+  - Writing Bold Text and Combining Bold with Italic
+  - Delimiter Flanking Rules and Underscores Inside Words
+  - Creating Inline Code Using Backticks
+  - Displaying Backticks Inside Inline Code
+  - Distinguishing Formatted Text from Literal Code Content
+  - Combining Formatting with Links While Keeping Source Readable
+- level1: Lists
+  level2:
+  - Writing Unordered Lists with -, +, or *
+  - Writing Ordered Lists and Choosing Starting Numbers
+  - Distinguishing Tight Lists from Loose Lists
+  - Creating Nested Lists with Proper Indentation
+  - Putting Multiple Paragraphs Inside a Single List Item
+  - Inserting Code Blocks, Images, and Blockquotes into List Items
+  - Continuing a List After an Intervening Content Block
+  - Diagnosing Indentation Errors That Split Lists or Turn Content into Code
+- level1: Blockquotes
+  level2:
+  - Creating Blockquotes Using the > Marker
+  - Writing Multi-Paragraph and Multi-Line Blockquotes
+  - Nesting Blockquotes and Combining Them with Lists
+  - Placing Code Blocks or Links Inside Blockquotes
+  - Distinguishing Blockquotes from Extension Admonition Blocks
+  - Citing Quote Sources and Keeping Content Boundaries Clear
+- level1: Code Blocks
+  level2:
+  - Creating Fenced Code Blocks with Backticks or Tildes
+  - Creating Indented Code Blocks and Recognizing Their Limits
+  - Tagging Languages via the Code Block Info String
+  - Choosing Fence Length When Examples Contain Fence Characters
+  - Preserving Whitespace and Special Characters Inside Code
+  - Placing Code Blocks Inside Lists and Blockquotes
+  - Distinguishing Flexmark HTML Output from Syntax Highlighters
+  - Writing Copy-Ready Java, Configuration, and Command Examples
+- level1: Links
+  level2:
+  - Creating Inline Links with URLs and Optional Titles
+  - Creating Full, Collapsed, and Shortcut Reference Links
+  - Organizing Link Reference Definitions and Handling Duplicate Labels
+  - Writing URLs with Spaces, Parentheses, or Characters Requiring Encoding
+  - Distinguishing Absolute URLs, Relative URLs, and Internal Links
+  - Linking to Sections in the Same File or Another File
+  - Creating Autolinks Using Core Markdown Syntax
+  - Recognizing Differences Between Core Autolinks and Extension Autolinks
+  - Checking Link Text, Destinations, and Accessibility
+- level1: Images
+  level2:
+  - Inserting Images with Alt Text and Optional Titles
+  - Using Reference-Style Images
+  - Managing Relative Image Paths Based on Document Location
+  - Turning an Image into a Clickable Link
+  - Writing Meaningful Alt Text for Readers
+  - Distinguishing Image Syntax from Sizing via HTML or Extensions
+  - Handling Missing Images, Remote Images, and Cross-Environment Paths
+- level1: Tables
+  level2:
+  - Enabling TablesExtension and Recognizing Tables Outside Core Syntax
+  - Creating Header Rows, Delimiter Rows, and Data Rows
+  - Aligning Columns Left, Center, and Right in Tables
+  - Displaying the | Character Inside Table Cells
+  - Combining Inline Code, Links, and Formatting Inside Cells
+  - Understanding Limits with Multi-Line Cells, Merged Cells, and Block Content
+  - Handling Mismatched Column Counts and Missing Cell Data
+  - Choosing Tables vs. Lists Based on Length and Readability
+- level1: Task Lists
+  level2:
+  - Enabling TaskListExtension for Checklists
+  - Writing Unchecked and Checked Task Items
+  - Nesting Task Items Inside Regular Lists
+  - Distinguishing Source-Written State from Interactive Checkboxes in HTML
+  - Checking Checkboxes, Labels, and Rendering Across Viewers
+  - Using Task Lists for Procedures and Completion Criteria
+- level1: Additional Syntax
+  level2:
+  - Creating Thematic Breaks Without Confusing Headings or Lists
+  - Enabling StrikethroughExtension and Using ~~ Pairs
+  - Enabling the Autolink Extension for Plain-Text URLs
+  - Using Typographic Quotes and Punctuation via Extensions
+  - Using Emoji and Verifying Display Assets
+  - Evaluating How Additional Syntax Affects Portability
+- level1: Footnotes
+  level2:
+  - Enabling FootnoteExtension and Writing Footnote References
+  - Defining Footnote Content and Linking It to Labels
+  - Writing Multi-Paragraph or Formatted Footnotes
+  - Reusing Footnotes and Checking Display Ordering
+  - Handling Missing Footnote Definitions and Duplicate Labels
+  - Distinguishing Footnotes from Reference Links
+  - Verifying Forward and Back Links in Generated HTML
+- level1: Definitions
+  level2:
+  - Enabling DefinitionExtension to Write Definition Lists
+  - Organizing Terms with One or Multiple Definitions
+  - Writing Multi-Paragraph Definitions with Nested Content
+  - Enabling AbbreviationExtension and Declaring Abbreviations
+  - Checking Abbreviation Matching Scope Within Text
+  - Building a Consistent Glossary for Long Documents
+- level1: Embedded HTML
+  level2:
+  - Distinguishing Inline HTML from HTML Blocks
+  - Understanding How Blank Lines Affect HTML Block Boundaries
+  - Mixing Markdown with HTML and Checking Which Regions Still Parse
+  - Choosing HTML When Structure Exceeds Markdown Syntax
+  - Distinguishing Preserving, Escaping, and Stripping Embedded HTML
+  - Testing Compatibility When Viewers Restrict HTML
+  - Keeping Source Readable When Using Supplemental HTML
+- level1: Attributes
+  level2:
+  - Enabling AttributesExtension and Recognizing Attribute Syntax
+  - Attaching id, class, and Attributes to Supported Elements
+  - Distinguishing Inline Attributes from Block Attributes
+  - Combining Attributes with Images, Links, and Headings
+  - Handling Duplicate IDs and Naming Conventions
+  - Distinguishing HTML Class Assignment from CSS Definitions
+  - Controlling Dangerous Attributes from Untrusted Sources
+- level1: Table of Contents
+  level2:
+  - Choosing TocExtension or SimTocExtension for TOC Generation
+  - Placing the Table of Contents in the Right Document Location
+  - Selecting Heading Level Ranges Included in the Table of Contents
+  - Distinguishing Render-Time TOCs from Source-Written TOCs
+  - Combining TOC Extensions with AnchorLinkExtension and Heading IDs
+  - Testing TOC Links with Duplicate, Accented, and Punctuated Headings
+  - Keeping Tables of Contents Accurate When Renaming or Moving Chapters
+- level1: Admonitions
+  level2:
+  - Enabling AdmonitionExtension for Note and Warning Blocks
+  - Structuring Titles and Body Content Inside Admonition Blocks
+  - Matching Admonition Types to Intended Document Meaning
+  - Nesting Lists, Links, and Code Blocks Inside Admonitions
+  - Preparing Required CSS for Proper Admonition Rendering
+  - Checking Fallback Readability Where Extensions Are Unsupported
+- level1: Metadata
+  level2:
+  - Enabling YamlFrontMatterExtension and Placing Front Matter Blocks
+  - Distinguishing File-Header Metadata from Document Content
+  - Extracting Front Matter Metadata for Publishing Pipelines
+  - Standardizing Fields Such as Title, Author, Tags, and Description
+  - Distinguishing Front Matter Parsing from YAML Schema Validation
+  - Handling Missing Fields and Preserving Trailing Markdown Content
+- level1: Formulas and Diagrams
+  level2:
+  - Distinguishing Formula Notation in Source from Rendered Formulas
+  - Determining Math Syntax by Extension and Target Environment
+  - Integrating Output HTML with Math Rendering Libraries
+  - Writing Mermaid Diagrams in Language-Tagged Code Blocks
+  - Distinguishing Mermaid Code Blocks from Rendered Diagrams
+  - Choosing Fallback Images When Diagram Rendering Is Unsupported
+  - Checking Assets, Escaping, and Trustworthiness of Embedded Content
+- level1: Syntax Profiles
+  level2:
+  - Choosing a ParserEmulationProfile Based on Document Source
+  - Distinguishing GFM Support from Full GitHub Rendering Behavior
+  - Registering Required Extensions for a Document Profile
+  - Synchronizing Extensions Across Parser, HtmlRenderer, and Formatter
+  - Recognizing Syntax Conflicts When Enabling Multiple Extensions
+  - Standardizing Syntax Conventions for Authoring Teams
+  - Mapping Feature Support Across Publishing Environments
+  - Testing Impact When Changing Profiles or Upgrading Flexmark
+- level1: Parsing
+  level2:
+  - Building a Parser with DataHolder Option Sets
+  - Managing Options with MutableDataSet and Immutable Configuration
+  - Parsing Markdown Strings into a Document Node
+  - Distinguishing AST Parse Results from HTML Output
+  - Tracking Paragraph, List, and Code Block Boundaries During Parsing
+  - Inspecting Malformed Syntax and Actual Parser Interpretation
+  - Organizing Parser Configurations per Document Type
+  - Distinguishing Parser Options from Renderer Options
+- level1: Syntax Tree (AST)
+  level2:
+  - Identifying Document, Heading, Paragraph, Text, and Related Nodes
+  - Navigating Parent, Child, and Sibling Relationships in the AST
+  - Traversing Trees Using NodeVisitor and VisitHandler
+  - Extracting Headings, Links, and Images from Documents
+  - Tracing AST Nodes Back to Source Text Spans
+  - Transforming the AST Before Rendering
+  - Maintaining Valid Structure When Adding, Moving, or Deleting Nodes
+  - Distinguishing Plain Text Extraction from Raw Markdown Source
+- level1: HTML Rendering
+  level2:
+  - Creating HtmlRenderer and Rendering a Document
+  - Choosing HTML Fragments vs. Full HTML Page Construction
+  - Controlling Line-Break Rendering and Supported HTML Elements
+  - Rendering Links, Images, and URLs for Target Environments
+  - Customizing Output Attributes with AttributeProvider
+  - Customizing Link Resolution with LinkResolver
+  - Preparing CSS, Code Highlighting, and Viewer Assets
+  - Verifying HTML Semantics and Output Accessibility
+- level1: Source Formatting
+  level2:
+  - Creating Formatter to Render Markdown Back from the AST
+  - Distinguishing Markdown Source Formatting from HTML Rendering
+  - Normalizing Spacing, Indentation, and Lists
+  - Reformatting Tables and Reference Definitions
+  - Checking Whether Extensions Support Formatter Output
+  - Evaluating Changes Across Parse, Format, and Re-Parse Cycles
+  - Preserving Document Meaning When Normalizing Source
+  - Testing Idempotency Across Repeated Formatting Passes
+- level1: Extending Flexmark
+  level2:
+  - Identifying When Built-In Configuration Does Not Meet Requirements
+  - Designing Custom Syntax and Boundary Rules
+  - Distinguishing Parser, AST Node, and Renderer Extensions
+  - Representing New Syntax with Custom Node Types
+  - Rendering Custom Nodes Using NodeRenderer
+  - Adding Source Formatting Support for Custom Syntax
+  - Checking Conflicts with Core Syntax and Active Extensions
+  - Designing Graceful Fallbacks for Unsupported Environments
+- level1: Security
+  level2:
+  - Classifying Trusted vs. Untrusted Markdown Sources
+  - Identifying XSS Risks Through HTML, URLs, and Attributes
+  - Distinguishing HTML Escaping from Output HTML Sanitization
+  - Validating URL Schemes and Blocking Dangerous Links
+  - Handling Remote Images and Viewer Information-Leak Risks
+  - Limiting Input Size and Document Complexity
+  - Controlling Paths When Applications Read Local Assets
+  - Enforcing Content Security Policies on Document Hosting Pages
+- level1: Quality Testing
+  level2:
+  - Building Sample Fixtures for Core Syntax and Enabled Extensions
+  - Testing the AST and HTML Output with JUnit
+  - Comparing Expected Output Against Reference Sources and Syntax Profiles
+  - Checking Broken Links, Missing Images, and Duplicate IDs
+  - Auditing Heading Hierarchy, Alt Text, and Link Text
+  - Comparing Rendered Output in Actual Publishing Environments
+  - Running Regression Tests When Changing Configs or Upgrading Flexmark
+  - Benchmarking Parse Time and Memory on Representative Documents
+- level1: Document Management
+  level2:
+  - Organizing Folders for Documents, Images, and Shared Files
+  - Naming Files and Designing Durable Link Paths
+  - Splitting Long Documents While Maintaining Cross-Section Navigation
+  - Managing Language Variants and Links Between Translations
+  - Establishing Style Rules for Examples, Notes, and References
+  - Reviewing Markdown Changes with Git and Review Workflows
+  - Versioning Documentation Alongside Software Releases
+- level1: Capstone Practice
+  level2:
+  - Writing a README with Overview, Installation, Examples, and Table of Contents
+  - Writing a How-To Guide Using Lists, Code Blocks, and Admonitions
+  - Writing a Reference Document with Tables, Links, and a Glossary
+  - Building a Java Program to Convert Markdown to HTML
+  - Combining Front Matter, AST Extraction, and Page Metadata
+  - Automating Document Validation and Rendering in a Build Pipeline
+  - Packaging Assets and Publishing a Static Documentation Site
+  - Migrating a Document from Another Profile to the Chosen Flexmark Config
+  - Diagnosing Broken Rendering and Finalizing a Quality Checklist

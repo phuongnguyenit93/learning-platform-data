@@ -1,0 +1,302 @@
+menu:
+- level1: Overview
+  level2:
+  - What a service mesh is and the service-to-service communication problem it solves
+  - Why multi-service systems need consistent connection management
+  - 'Core terms: service, workload, proxy, data plane, and control plane'
+  - Tracing a request through applications and mesh components
+  - 'Three capability pillars: traffic management, security, and observability'
+  - Distinguishing a service mesh from a network-layer mesh
+  - Relationship among service mesh, microservices, and distributed systems
+  - Delivered value and added operational complexity
+  - Learning roadmap from request path to policy verification
+- level1: Networking Foundations
+  level2:
+  - Reviewing IP addresses, ports, sockets, and TCP connections as needed
+  - Role of DNS and service names when resolving destinations
+  - Distinguishing transport-layer (L4) and application-layer (L7) processing
+  - Roles of forward proxies, reverse proxies, and transparent proxies
+  - Distinguishing a network connection from an application request
+  - Upstream, downstream, inbound, and outbound terminology
+  - Distinguishing east-west internal traffic from north-south edge traffic
+  - Understanding TLS boundaries before adding mesh security
+- level1: Scope of Responsibility
+  level2:
+  - Distinguishing a service mesh from HTTP client libraries and resilience toolkits
+  - Coordinating a service mesh with API gateways and ingress controllers
+  - Distinguishing a service mesh from service discovery and load balancers
+  - Relationship with CNI, Kubernetes networking, and NetworkPolicy
+  - Distinguishing transport communication policies from business authorization
+  - Application changes still required when adopting a service mesh
+  - Limitations for traffic, protocols, or paths bypassed by the mesh
+  - Clarifying responsibilities across app, platform, network, and security teams
+- level1: Architecture
+  level2:
+  - Data plane directly handling live service traffic
+  - Control plane managing configuration and policies
+  - Role of service discovery sources and endpoint registries
+  - Translating routing intent into proxy configurations
+  - Dynamic configuration distribution and desired vs actual state
+  - Role of the certificate authority and workload identity management
+  - Interactions among control plane, data plane, and telemetry systems
+  - Separating the control channel from business request traffic
+  - Behavior and limits when the data plane runs with cached config during control plane outages
+- level1: Deployment Models
+  level2:
+  - 'Sidecar: proxy co-located with each application deployment unit'
+  - Node-shared proxies and blast radius when a component fails
+  - Split L4 and L7 model with on-demand L7 proxies
+  - Istio Ambient and waypoint proxies as an architectural example
+  - Distinguishing sidecarless from proxyless architectures
+  - Role of traffic redirection via network rules, CNI, or eBPF
+  - Comparing policy granularity, observability, and overhead across models
+  - Evaluating workload support on Kubernetes and virtual machines
+  - Assessing feature limits by product, mode, and version
+- level1: Traffic Flow
+  level2:
+  - Tracing a call from source application to destination application
+  - Intercepting outbound connections into mesh components
+  - Handling inbound traffic and forwarding to application ports
+  - Distinguishing logical destination addresses from selected endpoints
+  - Identifying encrypted segments and termination points per connection
+  - Handling communication with non-mesh workloads
+  - Controlling excluded ports, direct paths, and policy bypass risks
+  - Analyzing request paths involving gateways or shared L7 proxies
+  - Distinguishing proxy-level success from application business completion
+- level1: Service Discovery
+  level2:
+  - Role of service registries, DNS, and endpoint records
+  - Propagating changes when workloads scale, terminate, or change IPs
+  - Distinguishing service names, app versions, and endpoint subsets
+  - Handling stale discovery data and terminated endpoints
+  - Distinguishing app readiness probes from proxy health observations
+  - Registering external services or non-Kubernetes workloads
+  - Scoping service visibility by environment or administrative domain
+  - Inspecting the actual endpoint set active in the data plane
+- level1: Protocols
+  level2:
+  - TCP handling and limitations without L7 visibility
+  - HTTP/1.1 handling, keep-alive connections, and connection reuse
+  - HTTP/2 multiplexed streams on a single connection and load balancing impact
+  - gRPC status codes, deadlines, and streaming requests
+  - WebSocket and long-lived application connections
+  - Automatic protocol detection vs explicit port or protocol naming
+  - Application-originated TLS and visibility limits over encrypted payloads
+  - Checking support for UDP, custom protocols, and unrecognized traffic
+  - Distinguishing L4 capabilities from features requiring L7 inspection
+- level1: Traffic Routing
+  level2:
+  - Mapping destination names and match conditions to route rules
+  - HTTP routing by host, path, method, and headers
+  - Routing to specific service versions or subsets
+  - Weighted traffic splitting and variance in observed ratios
+  - Distinguishing per-request routing from per-connection distribution
+  - Rule precedence, default routes, and overlapping match conditions
+  - Redirects, path rewrites, and application-side impacts
+  - Canary and blue-green rollouts with validation criteria
+  - Traffic mirroring and side-effect risks on downstream state
+  - Routing limits when protocol metadata is missing or traffic is encrypted
+- level1: Load Balancing
+  level2:
+  - Distinguishing client-side, proxy-side, and network-infrastructure load balancing
+  - Round robin, random, and least-request selection algorithms
+  - Role of connection pools and upstream connection reuse
+  - Effects of HTTP/2, gRPC, and long-lived connections on load distribution
+  - Limits of session affinity and sticky destination routing
+  - Detecting unhealthy endpoints via active health checks and passive observation
+  - Outlier detection, temporary ejection, and recovery criteria
+  - Locality-aware routing, regional failover, and latency trade-offs
+  - Handling states when no healthy or allowed endpoints remain
+- level1: Reliability
+  level2:
+  - Distinguishing connection failures, application errors, and partial failures
+  - Differentiating connection timeouts, request timeouts, and per-try timeouts
+  - Designing time budgets across multi-service call chains
+  - Safe retry conditions and operation idempotency
+  - Bounding retry counts, retry budgets, backoff, and jitter
+  - Preventing retry amplification and cascading failures
+  - Limiting connections, pending requests, and concurrency at the proxy
+  - Distinguishing proxy circuit breaking from stateful app resilience libraries
+  - Role of endpoint ejection, failover, and limits of automatic recovery
+  - Distinguishing rate limiting from concurrency control and checking support
+  - Why a proxy timeout does not guarantee downstream work stopped
+- level1: Application Coordination
+  level2:
+  - Splitting timeout and retry responsibilities between HTTP clients and the mesh
+  - Coordinating Resilience4j or resilience libraries with proxy policies
+  - Preventing stacked retries from multiplying downstream calls
+  - Propagating deadlines, cancellations, and context across services
+  - Designing idempotency keys for operations with side effects
+  - Keeping error handling, fallbacks, and business compensation in apps
+  - Distinguishing proxy-generated errors from application responses
+  - Coordinating startup, readiness checks, and graceful shutdown
+  - Testing Java HTTP clients, connection pools, and async flows with a mesh
+- level1: Identity and Certificates
+  level2:
+  - Distinguishing workload identity from IP addresses and hostnames
+  - Relationship among service accounts, workloads, and service identities
+  - Trust domains and administrative identity boundaries
+  - SPIFFE and SVID fundamentals for workload identification
+  - Role of X.509 certificates, private keys, and certificate authorities
+  - Initial identity issuance and workload attestation
+  - Automated renewal, rotation, and certificate expiration handling
+  - Distributing trust bundles and rotating root certificates
+  - Protecting private keys and access to identity issuance components
+- level1: mTLS
+  level2:
+  - One-way TLS vs two-way authentication with mutual TLS
+  - Authenticating both workload identities during connection setup
+  - Mapping encryption boundaries across proxies, nodes, gateways, and apps
+  - Distinguishing mesh mTLS from application-configured HTTPS
+  - Rolling out permissive and strict modes based on mesh capabilities
+  - Handling traffic between in-mesh and non-mesh workloads
+  - Relationship among mTLS, authorization, and zero-trust architectures
+  - Verifying identities, trust chains, and encryption beyond reading config
+- level1: Authorization
+  level2:
+  - Distinguishing workload authn, end-user authn, and authorization decisions
+  - Designing service-to-service access rules based on verified identities
+  - Connection-level L4 policies vs request-level L7 policies
+  - Scoping policies by mesh, namespace, workload, and destination service
+  - Allow rules, deny rules, and default behavior without policies
+  - Role of JWT validation and limits as user identity crosses services
+  - Preventing trust in self-asserted identity headers from untrusted sources
+  - Combining mesh policies with NetworkPolicy and in-app authorization
+  - Testing denied requests and potential policy bypass paths
+- level1: Gateways and External Traffic
+  level2:
+  - Role of ingress gateways at the cluster entry boundary
+  - Role of egress gateways when calling external services
+  - Distinguishing mesh gateways from full-featured API gateways
+  - TLS termination, TLS passthrough, and TLS origination
+  - Distinguishing Host headers, SNI, certificate SANs, and actual destinations
+  - Controlling DNS and external service access via policy
+  - Limits of egress routing when direct outbound traffic is not blocked
+  - Preserving client identity, source IPs, and forwarded headers across proxies
+  - Evaluating high availability and bottlenecks on shared gateways
+- level1: Kubernetes Integration
+  level2:
+  - Relationship among Pod, Service, EndpointSlice, and service mesh
+  - Enrolling workloads via sidecar injection or ambient enrollment
+  - Role of namespaces, labels, and annotations in mesh scoping
+  - Aligning Kubernetes ServiceAccounts with workload identities
+  - Impact of admission webhooks and CNI plugins on Pod startup
+  - Coordinating proxy startup, readiness, liveness, and shutdown with Pods
+  - Resource limits, scheduling, and autoscaling for mesh components
+  - Distinguishing Kubernetes RBAC from mesh-enforced service authorization
+  - Role of Kubernetes Gateway API and GAMMA in service mesh config
+  - Checking compatibility across platform, mesh mode, and API versions
+- level1: Observability
+  level2:
+  - Access logs, metrics, and traces emitted by mesh components
+  - Measuring request rate, error rate, and latency by service or route
+  - Distinguishing source proxy, destination proxy, and application telemetry
+  - Avoiding double-counting requests across client and server proxies
+  - Separating proxy overhead, network transit, and business logic latency
+  - Role of trace context propagation in apps to connect mesh spans
+  - Combining mesh telemetry with OpenTelemetry and app instrumentation
+  - Controlling sampling, cardinality, sensitive data, and observability cost
+  - Reading service dependency graphs and limits of traffic-inferred maps
+  - Separating control plane health metrics from service traffic quality
+- level1: Multi-Cluster
+  level2:
+  - Distinguishing multi-cluster, multi-network, and multi-mesh topologies
+  - Choosing shared vs independent control planes by admin boundary
+  - Cross-cluster service discovery and avoiding service name collisions
+  - Routing traffic across gateways and network boundaries
+  - Federating workload identities and establishing cross-domain trust
+  - Locality routing, cross-cluster failover, and stateful data impacts
+  - Handling inter-cluster link failures and independent cluster operation
+  - Containing failure blast radius and cross-zone data transfer costs
+- level1: Performance
+  level2:
+  - Measuring added latency, CPU, and memory overhead on request paths
+  - Distinguishing L4 forwarding cost from L7 parsing and deep telemetry
+  - Impact of TLS handshakes, connection reuse, and cipher overhead
+  - Impact of endpoint count, route count, and config size on proxies
+  - Sizing memory and CPU for sidecar vs node-shared proxies
+  - Controlling queues, concurrency caps, and overload behavior
+  - Designing representative benchmarks with a non-mesh baseline
+  - Comparing latency percentiles, throughput, and error rates over averages
+  - Planning capacity headroom and operating cost at system scale
+- level1: Operations
+  level2:
+  - Designing high availability for control planes, gateways, and CAs
+  - Monitoring control channel connections, config sync, and config drift
+  - Handling rejected configs and inspecting live proxy configuration
+  - Monitoring certificate renewals, expirations, and trust bundle updates
+  - Evaluating runtime resilience during control plane, CA, or discovery outages
+  - Defining fail behavior when config, certs, or security dependencies fail
+  - Controlled upgrades and managing version skew across mesh components
+  - Graceful connection draining during proxy termination or replacement
+  - Managing debug logs, admin ports, and diagnostic tool permissions
+  - Preparing configuration recovery and post-incident connectivity checks
+- level1: Configuration and Policies
+  level2:
+  - Managing declarative mesh configuration with Git as source of truth
+  - Separating platform mesh admin rights from app team route definitions
+  - Defining policy scope, precedence, and composition rules
+  - Validating selectors, service names, and references before rollout
+  - Distinguishing schema-valid config from correct runtime behavior
+  - Accounting for propagation lag and temporary proxy version differences
+  - Understanding ACK, NACK, and limits of config sync in xDS meshes
+  - Previewing blast radius, rolling out incrementally, and verifying state
+  - Detecting manual edits, configuration drift, and unused policies
+- level1: Incremental Adoption
+  level2:
+  - Inventorying existing protocols, call graphs, and resilience logic
+  - Capturing baselines for latency, error rates, resources, and visibility
+  - Selecting a pilot scope with clear measurable success criteria
+  - Onboarding workload groups incrementally and testing bidirectional calls
+  - Transitioning gradually from plaintext to workload identity and mTLS
+  - Enforcing authorization policies after verifying identity and routing
+  - Aligning timeouts, retries, and telemetry between apps and the mesh
+  - Checking interoperability when multiple data plane modes coexist
+  - Planning safe rollback and mesh removal while keeping required protections
+- level1: Testing
+  level2:
+  - Building test service topologies with known call paths and outcomes
+  - Verifying traffic actually traverses expected mesh processing points
+  - Testing match rules, traffic weights, defaults, and unmatched requests
+  - Testing valid, invalid, expired, and untrusted workload identities
+  - Testing authorization rules for both allowed and denied requests
+  - Simulating latency, faults, connection resets, and endpoint loss safely
+  - Testing interactions among fault injection, timeouts, and retries per mesh
+  - Verifying retry attempt counts and side effects under failure
+  - Testing startup, shutdown, upgrades, and control plane disruptions
+  - Correlating metrics, access logs, and traces against application outcomes
+  - Running load tests to validate acceptance thresholds before scaling out
+- level1: Troubleshooting
+  level2:
+  - Isolating issues across app, proxy, DNS, endpoint, and underlay network
+  - Checking whether workloads are enrolled and traffic is intercepted
+  - Debugging unresolved hostnames or empty endpoint lists
+  - Debugging mismatched routes, wrong subsets, or skewed traffic splits
+  - Detecting protocol misidentification and TLS visibility limits
+  - Distinguishing certificate errors, identity mismatches, and RBAC denials
+  - Tracing timeouts, retry storms, 502/503 errors, and connection resets
+  - Investigating latency spikes from proxy saturation, pools, or queues
+  - Checking unpropagated, rejected, or overridden mesh configurations
+  - Debugging Pod startup failures caused by injection, CNI, or lifecycle hooks
+  - Collecting scoped diagnostic evidence and verifying fixes end to end
+- level1: Evaluating Options
+  level2:
+  - Defining actual communication problems and required control granularity
+  - Comparing capabilities across app libraries, CNI networks, and meshes
+  - Choosing a data plane model by load, failure domains, and ops capacity
+  - Matching required features against specific products and modes
+  - Studying Istio and Linkerd as concrete realizations of shared principles
+  - Evaluating configuration APIs, ecosystem integrations, and lock-in cost
+  - Assessing support lifecycles, security patches, and upgrade compatibility
+  - Assigning operational ownership and go-live gates after pilot trials
+- level1: Comprehensive Practice
+  level2:
+  - Diagramming a multi-service request flow and marking trust and proxy boundaries
+  - Standing up a test environment with sample services and a chosen mesh
+  - Verifying service discovery, version-based routing, and traffic splitting
+  - Securing a call flow with workload identity, mTLS, and least-privilege authz
+  - Designing time budgets and safe retries for read vs write operations
+  - Observing differences among app errors, network drops, and policy denials
+  - Simulating endpoint or control plane loss and checking operational limits
+  - Measuring latency and resource cost before and after L4/L7 features
+  - Finalizing architecture diagrams, checklists, and runbooks for the pilot

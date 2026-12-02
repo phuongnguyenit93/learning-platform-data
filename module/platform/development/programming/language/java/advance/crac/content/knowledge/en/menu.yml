@@ -1,292 +1,292 @@
 menu:
-- level1: Tổng quan CRaC
+- level1: CRaC Overview
   level2:
-  - 'CRaC là gì: Coordinated Restore at Checkpoint'
-  - Khởi động chậm và giai đoạn làm nóng của ứng dụng Java
-  - 'Checkpoint, ảnh trạng thái và restore: các khái niệm cốt lõi'
-  - Vai trò của ứng dụng, JVM và cơ chế tạo ảnh
-  - Trạng thái trong tiến trình và tài nguyên bên ngoài tiến trình
-  - 'Vòng đời tổng thể: khởi động, làm nóng, checkpoint và restore'
-  - 'Tình huống áp dụng: mở rộng nhanh, khởi động lại và dịch vụ ít truy cập'
-  - Giới hạn của CRaC đối với dữ liệu bền vững và hệ thống bên ngoài
-  - Kiến thức đầu vào và trình tự học CRaC
-- level1: Nền tảng JVM
+  - 'What Is CRaC: Coordinated Restore at Checkpoint'
+  - Slow Startup and Warm-Up Phases in Java Applications
+  - 'Checkpoint, State Image, and Restore: Core Concepts'
+  - Roles of the Application, JVM, and Image Creation Engine
+  - In-Process State vs. Out-of-Process External Resources
+  - 'Overall Lifecycle: Startup, Warm-Up, Checkpoint, and Restore'
+  - 'Use Cases: Rapid Scaling, Restarts, and Low-Traffic Services'
+  - Limitations of CRaC for Persistent Data and External Systems
+  - Prerequisites and Learning Sequence for CRaC
+- level1: JVM Fundamentals
   level2:
-  - Nạp lớp và khởi tạo lớp trước thời điểm checkpoint
-  - Heap, metaspace và mã máy do JIT biên dịch
-  - Thông tin thực thi và ảnh hưởng của JIT đến hiệu năng sau restore
-  - Luồng Java, luồng hệ điều hành và trạng thái đồng bộ
-  - File descriptor và tài nguyên do hệ điều hành quản lý
-  - Garbage Collector, bộ nhớ đang dùng và kích thước ảnh
-  - Ranh giới giữa trạng thái Java, mã native và trạng thái hệ điều hành
-- level1: Môi trường thực hành
+  - Class Loading and Class Initialization Before Checkpoint
+  - Heap, Metaspace, and JIT-Compiled Machine Code
+  - Execution Profiles and How JIT Affects Post-Restore Performance
+  - Java Threads, OS Threads, and Synchronization State
+  - File Descriptors and OS-Managed Resources
+  - Garbage Collectors, Active Memory, and Image Size
+  - Boundaries Between Java State, Native Code, and OS State
+- level1: Lab Environment
   level2:
-  - Phân biệt JDK thông thường với bản dựng JDK có hỗ trợ CRaC
-  - Chọn và cố định phiên bản JDK, thư viện org.crac và hệ điều hành
-  - Kiểm tra khả năng hỗ trợ CRaC của bản dựng đang sử dụng
-  - Chuẩn bị môi trường Linux cho bài thực hành
-  - Vai trò của CRIU trong cơ chế checkpoint dựa trên Linux
-  - Quyền hệ điều hành và capabilities theo yêu cầu của từng cơ chế
-  - Phân biệt criuengine, simengine và cơ chế riêng của nhà cung cấp
-  - Phạm vi mô phỏng bằng simengine và giới hạn của kết quả kiểm thử
-  - Khai báo org.crac:crac trong Maven hoặc Gradle
-  - Cấu trúc dự án mẫu và lệnh chạy có thể tái lập
-- level1: Chu kỳ checkpoint–restore
+  - Distinguishing Standard JDKs from CRaC-Enabled JDK Builds
+  - Choosing and Pinning JDK, org.crac, and OS Versions
+  - Checking CRaC Support in Your Current JDK Build
+  - Preparing a Linux Environment for Hands-On Exercises
+  - Role of CRIU in Linux-Based Checkpoint Mechanisms
+  - OS Permissions and Capabilities Required by Each Engine
+  - Distinguishing criuengine, simengine, and Vendor Engines
+  - Scope of simengine Simulation and Limits of Test Results
+  - Declaring org.crac:crac in Maven or Gradle
+  - Sample Project Structure and Reproducible Run Commands
+- level1: Checkpoint-Restore Cycle
   level2:
-  - Chạy ứng dụng với -XX:CRaCCheckpointTo
-  - Chuẩn bị thư mục ảnh và các điều kiện trước checkpoint
-  - Xác định thời điểm checkpoint bằng tín hiệu sẵn sàng của ứng dụng
-  - Yêu cầu checkpoint bằng jcmd và JDK.checkpoint
-  - Yêu cầu checkpoint trong chương trình bằng Core.checkpointRestore()
-  - Khôi phục ứng dụng bằng -XX:CRaCRestoreFrom
-  - Quan sát điểm tiếp tục thực thi và vòng đời phương thức main
-  - Phân biệt checkpoint thành công, checkpoint thất bại và restore thất bại
-  - Khôi phục nhiều tiến trình từ cùng một ảnh
-  - Giới hạn của checkpoint lặp lại theo bản dựng và cơ chế tạo ảnh
-- level1: API CRaC
+  - Running Applications with -XX:CRaCCheckpointTo
+  - Preparing the Image Directory and Pre-Checkpoint Conditions
+  - Determining Checkpoint Timing via Application Readiness Signals
+  - Triggering Checkpoints with jcmd and JDK.checkpoint
+  - Triggering Checkpoints Programmatically via Core.checkpointRestore()
+  - Restoring Applications with -XX:CRaCRestoreFrom
+  - Observing Execution Resume Points and the main Method Lifecycle
+  - Distinguishing Checkpoint Success, Checkpoint Failure, and Restore Failure
+  - Restoring Multiple Processes from the Same Image
+  - Repeated Checkpoint Limits Across JDK Builds and Image Engines
+- level1: CRaC API
   level2:
-  - Quan hệ giữa API tương thích org.crac và API jdk.crac
-  - 'Resource: khai báo thành phần cần tham gia checkpoint và restore'
-  - 'Context: quản lý nhóm Resource và phân phối thông báo'
-  - Core.getGlobalContext() và Context.register()
-  - 'beforeCheckpoint(): chuẩn bị trạng thái trước khi tạo ảnh'
-  - 'afterRestore(): tái lập tài nguyên trước khi phục vụ'
-  - 'Thứ tự callback: ngược thứ tự đăng ký trước checkpoint, thuận sau restore'
-  - Context lồng nhau và điều phối quan hệ phụ thuộc
-  - Tham chiếu yếu trong Context và cách giữ Resource còn tồn tại
-  - CheckpointException, RestoreException và các ngoại lệ bị gom
-  - Khôi phục trạng thái thành phần khi checkpoint bị hủy
-  - Hành vi của org.crac trên JVM không hỗ trợ checkpoint
-- level1: Vòng đời tài nguyên
+  - Relationship Between the org.crac Compatibility API and jdk.crac
+  - 'Resource: Declaring Components Participating in Checkpoint and Restore'
+  - 'Context: Managing Resource Groups and Dispatching Notifications'
+  - Core.getGlobalContext() and Context.register()
+  - 'beforeCheckpoint(): Preparing State Before Creating an Image'
+  - 'afterRestore(): Re-Establishing Resources Before Serving Traffic'
+  - 'Callback Ordering: Reverse Registration on Checkpoint, Forward on Restore'
+  - Nested Contexts and Coordinating Dependency Relationships
+  - Weak References in Context and Keeping Resources Alive
+  - CheckpointException, RestoreException, and Suppressed Exceptions
+  - Recovering Component State When a Checkpoint Is Aborted
+  - Behavior of org.crac on JVMs Without Checkpoint Support
+- level1: Resource Lifecycle
   level2:
-  - Kiểm kê tài nguyên và xác định thành phần chịu trách nhiệm quản lý
-  - Phân loại trạng thái có thể giữ lại, phải đóng và phải tạo mới
-  - Ngừng nhận công việc mới và chờ công việc đang chạy hoàn tất
-  - Đóng tài nguyên theo thứ tự phụ thuộc và mở lại theo thứ tự ngược
-  - Thiết kế trạng thái đang hoạt động, đang tạm dừng và sẵn sàng trở lại
-  - Ngăn truy cập tài nguyên trong khoảng chuyển tiếp checkpoint–restore
-  - Thiết kế callback có thể xử lý trạng thái khởi tạo dở dang
-  - Thời hạn chờ, hủy thao tác và tránh khóa chết trong callback
-  - Khôi phục một phần và chính sách dừng ứng dụng khi không thể phục vụ an toàn
-  - Phân biệt callback CRaC với shutdown hook và AutoCloseable
-- level1: Tệp và bộ nhớ native
+  - Inventorying Resources and Identifying Responsible Owners
+  - Classifying State to Keep, Close, or Recreate
+  - Pausing New Work and Draining In-Flight Operations
+  - Closing Resources in Dependency Order and Reopening in Reverse
+  - Designing Active, Paused, and Ready-to-Serve States
+  - Preventing Resource Access During the Checkpoint-Restore Transition
+  - Designing Callbacks That Handle Partially Initialized State
+  - Timeouts, Operation Cancellation, and Avoiding Deadlocks in Callbacks
+  - Partial Recovery and Shutdown Policies When Safe Serving Fails
+  - Distinguishing CRaC Callbacks from Shutdown Hooks and AutoCloseable
+- level1: Files and Native Memory
   level2:
-  - Đóng và mở lại InputStream, OutputStream và FileChannel
-  - Lưu vị trí đọc ghi và kiểm tra nội dung tệp sau restore
-  - Bộ đệm ghi, thao tác flush và nguy cơ mất hoặc lặp dữ liệu
-  - Tệp log, xoay vòng log và việc mở lại đích ghi
-  - Tệp tạm, đường dẫn tuyệt đối và tài nguyên đóng gói trong JAR
-  - Khóa tệp, WatchService và tài nguyên theo dõi hệ thống tệp
-  - MappedByteBuffer, bộ nhớ ngoài heap và giới hạn theo bản dựng
-  - Tài nguyên JNI, thư viện native và file descriptor ngoài JDK
-  - Chính sách file descriptor qua jdk.crac.resource-policies
-  - Phạm vi close, reopen và giới hạn của chính sách tài nguyên
-- level1: Kết nối mạng
+  - Closing and Reopening InputStream, OutputStream, and FileChannel
+  - Tracking Read/Write Offsets and Verifying File Contents After Restore
+  - Write Buffers, Flushing, and Risks of Lost or Duplicated Data
+  - Log Files, Log Rotation, and Reopening Write Targets
+  - Temporary Files, Absolute Paths, and JAR-Packaged Resources
+  - File Locks, WatchService, and Filesystem Monitoring Resources
+  - MappedByteBuffer, Off-Heap Memory, and Build-Specific Limits
+  - JNI Resources, Native Libraries, and Non-JDK File Descriptors
+  - File Descriptor Policies via jdk.crac.resource-policies
+  - Close and Reopen Scopes and Limits of Resource Policies
+- level1: Network Connections
   level2:
-  - Vì sao kết nối đang mở không bảo đảm còn hợp lệ sau restore
-  - Đóng và mở lại socket lắng nghe của máy chủ
-  - Ngừng nhận yêu cầu và xử lý các yêu cầu đang phục vụ
-  - Khôi phục HTTP client và nhóm kết nối dùng lại
-  - DNS, địa chỉ IP và thông tin máy chủ có thể thay đổi
-  - TLS, chứng chỉ và phiên kết nối sau khoảng tạm dừng
-  - WebSocket, gRPC và kết nối kéo dài qua ranh giới checkpoint
-  - Đăng ký lại dịch vụ và phát hiện địa chỉ của tiến trình mới
-  - Kết nối lại với thời gian chờ, số lần thử và độ trễ ngẫu nhiên phù hợp
-- level1: Cơ sở dữ liệu
+  - Why Open Connections Are Not Guaranteed Valid After Restore
+  - Closing and Rebinding Server Listening Sockets
+  - Stopping Request Acceptance and Draining Active Requests
+  - Recovering HTTP Clients and Connection Pools
+  - Changes in DNS, IP Addresses, and Host Information
+  - TLS, Certificates, and Connection Sessions Across Pauses
+  - WebSocket, gRPC, and Long-Lived Connections Across Checkpoints
+  - Re-Registering Services and Advertising New Process Addresses
+  - Reconnecting with Appropriate Timeouts, Retries, and Jitter
+- level1: Databases
   level2:
-  - Quản lý vòng đời DataSource và nhóm kết nối JDBC
-  - Đóng kết nối trước checkpoint và kiểm tra lại sau restore
-  - HikariCP và mức hỗ trợ CRaC theo phiên bản thư viện
-  - Giao dịch chưa hoàn tất và ranh giới checkpoint an toàn
-  - EntityManager, Hibernate Session và tài nguyên truy cập dữ liệu
-  - Thông tin xác thực cơ sở dữ liệu hết hạn hoặc được xoay vòng
-  - Tránh chạy lại thay đổi lược đồ và khởi tạo dữ liệu ngoài ý muốn
-  - Khôi phục nhiều bản sao mà không gây bùng nổ số kết nối
-  - Xử lý trường hợp cơ sở dữ liệu chưa sẵn sàng khi restore
-- level1: Luồng và tác vụ nền
+  - Managing DataSource and JDBC Connection Pool Lifecycles
+  - Closing Connections Before Checkpoint and Validating After Restore
+  - HikariCP and CRaC Support Levels Across Library Versions
+  - Unfinished Transactions and Safe Checkpoint Boundaries
+  - EntityManager, Hibernate Session, and Data Access Resources
+  - Expired or Rotated Database Credentials
+  - Preventing Unintended Schema Migrations and Data Seeding on Restore
+  - Restoring Multiple Replicas Without Causing Connection Storms
+  - Handling Unavailable Databases During Restore
+- level1: Threads and Background Tasks
   level2:
-  - Phối hợp luồng ứng dụng với luồng thực hiện callback
-  - Thread pool, ExecutorService và công việc đang chờ xử lý
-  - Tác vụ đang chạy và cách đưa hệ thống về trạng thái yên ổn
-  - 'ScheduledExecutorService: fixedRate, fixedDelay và lịch bị bỏ lỡ'
-  - Hủy lịch trước checkpoint và đăng ký lịch lại sau restore
-  - Event loop và thứ tự tạm dừng các thành phần dùng chung
-  - Khóa, điều kiện chờ và khả năng hiển thị trạng thái giữa các luồng
-  - ThreadLocal và dữ liệu gắn với yêu cầu đã kết thúc
-  - 'Virtual thread và structured concurrency: kiểm tra hỗ trợ theo bản dựng'
-  - Luồng không phải daemon và nguy cơ JVM kết thúc trước khi tạo ảnh
-- level1: Thời gian và định danh
+  - Coordinating Application Threads with Callback Execution Threads
+  - Thread Pools, ExecutorService, and Queued Tasks
+  - Quiescing In-Flight Tasks Before Creating an Image
+  - 'ScheduledExecutorService: fixedRate, fixedDelay, and Missed Schedules'
+  - Canceling Schedules Before Checkpoint and Rescheduling After Restore
+  - Event Loops and Quiescing Order for Shared Components
+  - Locks, Wait Conditions, and Cross-Thread State Visibility
+  - ThreadLocal State and Data Bound to Completed Requests
+  - 'Virtual Threads and Structured Concurrency: Checking Build Support'
+  - Non-Daemon Threads and Risks of Premature JVM Exit Before Checkpoint
+- level1: Time and Identity
   level2:
-  - Khoảng thời gian tạm dừng và dữ liệu thời gian được lưu trong ảnh
-  - Đồng hồ thời gian thực, nanoTime và cách tính lại thời lượng
-  - TTL, thời điểm hết hạn và vô hiệu hóa dữ liệu đã cũ
-  - Thời hạn yêu cầu, phiên đăng nhập và token hết hạn
-  - Lịch cron, tác vụ định kỳ và chính sách xử lý lần chạy bị bỏ lỡ
-  - ID tiến trình, tên máy và định danh bản sao sau restore
-  - UUID và bộ đếm được tạo trước checkpoint khi nhân nhiều bản sao
-  - Random, SecureRandom và việc đánh giá tính duy nhất theo runtime
-  - Lease, khóa phân tán và nhiệm kỳ chủ sở hữu đã hết hiệu lực
-- level1: Trạng thái và cấu hình
+  - Pause Duration and Time Data Captured Inside Checkpoint Images
+  - Wall-Clock Time, nanoTime, and Recalculating Durations
+  - TTL, Expiration Timestamps, and Invalidating Stale Data
+  - Request Deadlines, Login Sessions, and Expired Tokens
+  - Cron Schedules, Periodic Tasks, and Missed-Run Handling Policies
+  - Process IDs, Hostnames, and Instance Identity After Restore
+  - Pre-Checkpoint UUIDs and Counters When Scaling Multiple Replicas
+  - Random, SecureRandom, and Evaluating Runtime Uniqueness
+  - Expired Leases, Distributed Locks, and Leadership Terms
+- level1: State and Configuration
   level2:
-  - Phân biệt trạng thái khởi tạo dùng chung với trạng thái riêng từng bản sao
-  - Biến static, singleton và dữ liệu đã khởi tạo trước checkpoint
-  - Cache trong bộ nhớ và chiến lược làm mới sau restore
-  - Biến môi trường, system property và cấu hình đã được ứng dụng lưu lại
-  - Giới hạn thay đổi tham số JVM và cấu hình tại thời điểm restore
-  - Tách cấu hình lúc dựng ảnh khỏi cấu hình lúc triển khai
-  - Tạo lại định danh, tài nguyên và thông tin xác thực riêng từng bản sao
-  - Đối chiếu trạng thái trong ảnh với trạng thái hiện tại của dịch vụ ngoài
-  - Không dùng checkpoint thay cho sao lưu cơ sở dữ liệu hoặc nhật ký giao dịch
-- level1: Làm nóng JVM
+  - Distinguishing Shared Initialized State from Per-Replica State
+  - Static Fields, Singletons, and Data Initialized Before Checkpoint
+  - In-Memory Caches and Post-Restore Refresh Strategies
+  - Environment Variables, System Properties, and Cached App Config
+  - Limits on Changing JVM Flags and Configuration at Restore Time
+  - Separating Image-Build Configuration from Deployment Configuration
+  - Regenerating Per-Replica Identifiers, Resources, and Credentials
+  - Reconciling In-Image State with External Service State
+  - Never Using Checkpoints Instead of Database Backups or Transaction Logs
+- level1: JVM Warm-Up
   level2:
-  - Phân biệt khởi tạo ứng dụng với làm nóng các đường thực thi
-  - Chọn tập yêu cầu làm nóng đại diện cho tải thực tế
-  - Chuẩn bị lớp, bộ phân tích dữ liệu và các thành phần khởi tạo lười
-  - Làm nóng JIT mà không tạo giao dịch hoặc dữ liệu nghiệp vụ thật
-  - Dùng dữ liệu giả lập và dịch vụ phụ thuộc kiểm soát được
-  - Kiểm soát cache, phân bổ bộ nhớ và tài nguyên sinh ra khi làm nóng
-  - Chọn thời điểm checkpoint dựa trên tiêu chí có thể quan sát
-  - Đánh đổi giữa mức độ làm nóng, thời gian dựng ảnh và kích thước ảnh
-  - Kiểm tra hiệu năng sau restore thay vì suy ra từ trạng thái trước checkpoint
+  - Distinguishing Application Startup from Execution-Path Warm-Up
+  - Selecting Warm-Up Request Suites Representative of Real Traffic
+  - Priming Classes, Parsers, and Lazily Initialized Components
+  - Warming Up JIT Without Creating Real Transactions or Business Data
+  - Using Synthetic Data and Controlled Dependency Doubles
+  - Controlling Caches, Allocations, and Artifacts Created During Warm-Up
+  - Choosing Checkpoint Timing Using Observable Criteria
+  - Trade-Offs Among Warm-Up Depth, Image Build Time, and Image Size
+  - Benchmarking Post-Restore Performance Instead of Extrapolating Pre-Checkpoint Metrics
 - level1: Spring Boot
   level2:
-  - Điều kiện tích hợp Spring Framework, Spring Boot và org.crac
-  - Quan hệ giữa Lifecycle, SmartLifecycle và callback CRaC
-  - Dừng và khởi động lại bean khi checkpoint theo yêu cầu
-  - Thứ tự phase và quan hệ phụ thuộc giữa các bean
-  - Checkpoint tự động tại onRefresh bằng spring.context.checkpoint
-  - Thử giai đoạn khởi tạo bằng spring.context.exit=onRefresh
-  - Phân biệt checkpoint lúc refresh với checkpoint sau khi làm nóng
-  - Quản lý máy chủ web nhúng và nhóm kết nối dữ liệu
-  - Tích hợp Resource tùy chỉnh cho thành phần không thuộc Spring
-  - Tác vụ @Scheduled và công việc nền sau restore
-  - Trì hoãn truy cập dịch vụ ngoài và nạp bí mật tới giai đoạn phù hợp
-  - Readiness, liveness và thời điểm cho phép nhận lưu lượng sau restore
-- level1: Tích hợp thư viện
+  - Integration Requirements for Spring Framework, Spring Boot, and org.crac
+  - Relationship Among Lifecycle, SmartLifecycle, and CRaC Callbacks
+  - Stopping and Restarting Beans During On-Demand Checkpoints
+  - Phase Ordering and Dependency Relationships Among Beans
+  - Automatic Checkpoints at onRefresh Using spring.context.checkpoint
+  - Testing Initialization Phases Using spring.context.exit=onRefresh
+  - Distinguishing Refresh-Time Checkpoints from Post-Warm-Up Checkpoints
+  - Managing Embedded Web Servers and Database Connection Pools
+  - Integrating Custom Resources for Non-Spring Components
+  - Managing @Scheduled Tasks and Background Work After Restore
+  - Deferring External Service Calls and Secret Loading to the Right Phase
+  - Readiness, Liveness, and When Traffic Can Safely Resume After Restore
+- level1: Library Integration
   level2:
-  - Đánh giá mức hỗ trợ CRaC của thư viện và phiên bản đang dùng
-  - Redis client, cache phân tán và việc tái lập kết nối
-  - Kafka, RabbitMQ và vòng đời producer hoặc consumer
-  - Thông điệp đang xử lý, offset, xác nhận và nguy cơ xử lý lặp
-  - SDK đám mây, bộ cấp thông tin xác thực và bộ đệm kết nối
-  - Logging bất đồng bộ, metrics và tracing sau restore
-  - Java agent, profiler và tài nguyên do công cụ giám sát mở
-  - Thiết kế lớp bọc Resource cho thư viện chưa có tích hợp
-  - Đối chiếu cách tích hợp của Quarkus và Micronaut với mô hình CRaC chung
-- level1: Đóng gói checkpoint
+  - Assessing CRaC Support in Libraries and Current Versions
+  - Redis Clients, Distributed Caches, and Re-Establishing Connections
+  - Kafka, RabbitMQ, and Producer or Consumer Lifecycles
+  - In-Flight Messages, Offsets, Acknowledgments, and Duplicate Processing Risks
+  - Cloud SDKs, Credential Providers, and Connection Pools
+  - Asynchronous Logging, Metrics, and Tracing After Restore
+  - Java Agents, Profilers, and Resources Opened by Monitoring Tools
+  - Designing Resource Wrappers for Libraries Without Native Integration
+  - Comparing Quarkus and Micronaut Integrations with the Core CRaC Model
+- level1: Packaging Checkpoints
   level2:
-  - Phân biệt ảnh checkpoint, JAR ứng dụng và container image
-  - Cấu trúc bộ tệp checkpoint và yêu cầu bảo toàn tính đầy đủ
-  - Quan hệ giữa ảnh, JDK, mã ứng dụng và thư viện phụ thuộc
-  - Gắn phiên bản, mã nguồn và thông tin môi trường vào bản phát hành ảnh
-  - Kiểm tra checksum và phát hiện ảnh thiếu hoặc hỏng
-  - Quyền truy cập, chủ sở hữu và đường dẫn cần giữ khi phân phối
-  - Lưu trữ, truyền tải và dọn dẹp ảnh không còn sử dụng
-  - Khi nào phải tạo lại ảnh sau thay đổi mã nguồn hoặc bản vá
-  - Tách giai đoạn tạo ảnh khỏi giai đoạn khôi phục
-- level1: Giới hạn tương thích
+  - Distinguishing Checkpoint Images, Application JARs, and Container Images
+  - Checkpoint File Set Structure and Completeness Requirements
+  - Relationship Among Images, JDKs, Application Code, and Dependencies
+  - Tagging Image Releases with Version, Source Commit, and Environment Info
+  - Verifying Checksums and Detecting Missing or Corrupted Images
+  - Permissions, Ownership, and Paths Required During Distribution
+  - Storing, Transferring, and Pruning Obsolete Checkpoint Images
+  - When to Rebuild Images After Source Changes or Patches
+  - Decoupling Image Creation from Restore Execution
+- level1: Compatibility Limits
   level2:
-  - Tương thích giữa checkpoint và restore theo phiên bản, nhà cung cấp JDK
-  - Kiến trúc CPU và các tập lệnh được mã JIT sử dụng
-  - Khác biệt kernel, thư viện hệ thống và môi trường native
-  - Hệ thống tệp, mount và tài nguyên bắt buộc phải có khi restore
-  - Giới hạn thay đổi heap, GC và các cờ JVM theo bản dựng
-  - Cgroups, CPU và bộ nhớ khả dụng trong môi trường đích
-  - Tương thích theo checkpoint engine và phần mở rộng của nhà cung cấp
-  - Xây dựng ma trận môi trường được kiểm chứng thay vì giả định ảnh chạy mọi nơi
-- level1: Container và Kubernetes
+  - Checkpoint-Restore Compatibility Across JDK Versions and Vendors
+  - CPU Architectures and Instruction Sets Used by JIT Code
+  - Differences in Kernels, System Libraries, and Native Environments
+  - Filesystems, Mounts, and Resources Required at Restore Time
+  - Limits on Changing Heap, GC, and JVM Flags Across Builds
+  - Cgroups, Available CPU, and Memory in Target Environments
+  - Compatibility by Checkpoint Engine and Vendor Extensions
+  - Building a Verified Environment Matrix Instead of Assuming Universal Portability
+- level1: Containers and Kubernetes
   level2:
-  - Xây dựng container có JDK hỗ trợ CRaC
-  - Tạo ảnh checkpoint trong quy trình container build
-  - Bố trí checkpoint trong image layer hoặc volume
-  - Capabilities, seccomp và security context theo checkpoint engine
-  - PID namespace và xung đột định danh khi dùng cơ chế CRIU
-  - Quyền người dùng, filesystem chỉ đọc và thư mục cần ghi
-  - Startup probe, readiness probe và liveness probe sau restore
-  - Khôi phục nhiều Pod và kiểm soát tải lên dịch vụ phụ thuộc
-  - Rolling update, autoscaling và định danh riêng của từng Pod
-  - Xác minh môi trường khôi phục trên node và kiến trúc CPU đích
-- level1: Bảo mật checkpoint
+  - Building Container Images with a CRaC-Enabled JDK
+  - Creating Checkpoint Images Inside Container Build Pipelines
+  - Storing Checkpoints in Image Layers or Persistent Volumes
+  - Capabilities, seccomp, and Security Contexts per Checkpoint Engine
+  - PID Namespaces and Identifier Collisions When Using CRIU
+  - User Permissions, Read-Only Filesystems, and Writable Directories
+  - Startup, Readiness, and Liveness Probes After Restore
+  - Restoring Multiple Pods and Controlling Load on Upstream Dependencies
+  - Rolling Updates, Autoscaling, and Per-Pod Unique Identity
+  - Verifying Target Nodes and CPU Architectures for Restore Environments
+- level1: Checkpoint Security
   level2:
-  - Nhận diện bí mật và dữ liệu nhạy cảm có thể tồn tại trong ảnh bộ nhớ
-  - Tạo checkpoint bằng dữ liệu giả và thông tin xác thực giới hạn
-  - Nạp hoặc làm mới bí mật sau restore và giới hạn của việc xóa dấu vết trong heap
-  - Mã hóa ảnh khi lưu trữ và truyền tải
-  - Phân quyền tải ảnh và kiểm soát nguồn phát hành
-  - Kiểm tra tính toàn vẹn và độ tin cậy trước khi restore
-  - Token, chứng chỉ, nonce và dữ liệu bảo mật không được dùng lại giữa các bản sao
-  - Phân tách quyền tạo ảnh với quyền chạy ứng dụng trong môi trường thật
-  - Thu hồi ảnh cũ và tạo lại ảnh khi vá JDK hoặc thư viện
-- level1: Kiểm thử
+  - Identifying Secrets and Sensitive Data Retained in Memory Images
+  - Creating Checkpoints Using Dummy Data and Least-Privilege Credentials
+  - Loading or Refreshing Secrets After Restore and Limits of Heap Zeroing
+  - Encrypting Checkpoint Images at Rest and in Transit
+  - Controlling Image Pull Permissions and Trusted Artifact Sources
+  - Verifying Image Integrity and Authenticity Before Restore
+  - Tokens, Certificates, Nonces, and Security Material Not Safe to Reuse Across Replicas
+  - Separating Image Build Privileges from Production Runtime Privileges
+  - Revoking Old Images and Rebuilding After JDK or Library Security Patches
+- level1: Testing
   level2:
-  - Xây dựng tiêu chí đúng đắn cho ứng dụng trước và sau restore
-  - Kiểm thử callback độc lập với cơ chế tạo ảnh
-  - Kiểm thử thứ tự đăng ký, phụ thuộc và vòng đời Resource
-  - Kiểm thử mô phỏng bằng simengine khi bản dựng hỗ trợ
-  - Kiểm thử tích hợp bằng checkpoint và restore thật trên Linux
-  - Giả lập ngoại lệ trong beforeCheckpoint() và afterRestore()
-  - Kiểm thử restore sau khi token, TTL và kết nối đã hết hạn
-  - Kiểm thử nhiều bản sao để phát hiện ID trùng và tác dụng phụ lặp
-  - Kiểm thử dịch vụ phụ thuộc chậm, mất kết nối hoặc chưa sẵn sàng
-  - Kiểm thử ma trận JDK, kernel, CPU và container trong CI
-- level1: Chẩn đoán sự cố
+  - Defining Correctness Criteria Before and After Restore
+  - Testing Callbacks Independently of the Checkpoint Engine
+  - Testing Registration Order, Dependencies, and Resource Lifecycles
+  - Simulating Checkpoint-Restore with simengine Where Supported
+  - Running Integration Tests with Real Checkpoints and Restores on Linux
+  - Simulating Exceptions Inside beforeCheckpoint() and afterRestore()
+  - Testing Restore After Tokens, TTLs, and Connections Expire
+  - Testing Multiple Restored Replicas for Duplicate IDs and Side Effects
+  - Testing Slow, Disconnected, or Unavailable Dependencies During Restore
+  - Testing JDK, Kernel, CPU, and Container Matrices in CI
+- level1: Troubleshooting
   level2:
-  - Phân loại lỗi khởi chạy, checkpoint, restore và phục vụ sau restore
-  - Đọc CheckpointException, RestoreException và suppressed exceptions
-  - Tìm tệp hoặc socket còn mở từ thông báo lỗi
-  - Thu thập vị trí tạo file descriptor bằng jdk.crac.collect-fd-stacktraces
-  - Đọc log JVM, log checkpoint engine và log CRIU
-  - Chẩn đoán file descriptor phát sinh từ mã native
-  - Phát hiện callback bị treo và khóa chết khi tạm dừng tài nguyên
-  - Chẩn đoán thiếu quyền, seccomp và xung đột PID
-  - Chẩn đoán đường dẫn, thư viện hoặc CPU không tương thích
-  - Phân biệt lệnh yêu cầu checkpoint báo thành công với ảnh thực sự hợp lệ
-  - Thu thập bằng chứng lỗi mà không làm lộ dữ liệu trong checkpoint
-- level1: Đánh giá hiệu năng
+  - Classifying Launch, Checkpoint, Restore, and Post-Restore Serving Failures
+  - Reading CheckpointException, RestoreException, and Suppressed Exceptions
+  - Pinpointing Open Files or Sockets from Error Messages
+  - Capturing File Descriptor Creation Stacks with jdk.crac.collect-fd-stacktraces
+  - Reading JVM Logs, Checkpoint Engine Logs, and CRIU Logs
+  - Diagnosing File Descriptors Opened by Native Code
+  - Detecting Hung Callbacks and Deadlocks While Quiescing Resources
+  - Diagnosing Missing Privileges, seccomp Denials, and PID Collisions
+  - Diagnosing Incompatible Paths, Libraries, or CPU Instructions
+  - Distinguishing a Successful Checkpoint Request from a Truly Valid Image
+  - Collecting Failure Diagnostics Without Exposing Checkpoint Data
+- level1: Performance Evaluation
   level2:
-  - Định nghĩa thời gian khởi động, thời gian sẵn sàng và thời gian đáp ứng đầu tiên
-  - So sánh khởi động lạnh, JVM đã làm nóng và tiến trình vừa restore
-  - Đo thời gian checkpoint và chi phí tạo ảnh
-  - Đo thời gian tải ảnh, restore và mở lại tài nguyên
-  - Đo độ trễ p50, p95, p99 và thông lượng sau restore
-  - Đo RSS, bộ nhớ container, CPU và dung lượng lưu trữ ảnh
-  - Ảnh hưởng của cache hệ điều hành, page fault và tốc độ ổ đĩa
-  - Thiết kế phép đo có tải tương đương, lặp lại và kiểm soát môi trường
-  - Đánh giá khả năng mở rộng đồng thời và tải tái kết nối
-  - Tính tổng chi phí dựng, lưu, phân phối và sử dụng ảnh
-- level1: Vận hành thực tế
+  - Defining Startup Time, Time to Readiness, and Time to First Response
+  - Comparing Cold Starts, Warmed JVMs, and Restored Processes
+  - Measuring Checkpoint Duration and Image Creation Overhead
+  - Measuring Image Load Time, Restore Time, and Resource Reopening
+  - Measuring p50, p95, p99 Latency and Throughput After Restore
+  - Measuring RSS, Container Memory, CPU Usage, and Image Storage Size
+  - Impact of OS Page Cache, Page Faults, and Disk Speed
+  - Designing Repeatable Benchmarks with Equivalent Load and Controlled Environments
+  - Evaluating Concurrent Scaling and Reconnection Load
+  - Calculating Total Cost of Building, Storing, Distributing, and Running Images
+- level1: Production Operations
   level2:
-  - Thiết kế pipeline dựng ứng dụng, làm nóng, tạo ảnh và kiểm chứng
-  - Chỉ phát hành ảnh đã vượt qua kiểm thử restore
-  - Truy vết bản phát hành từ mã nguồn tới JDK và checkpoint
-  - Chọn chính sách tạo lại ảnh theo thay đổi và tuổi của ảnh
-  - Triển khai thử trên một phần lưu lượng và theo dõi chất lượng
-  - Giám sát lỗi restore, thời gian sẵn sàng và sức khỏe tài nguyên
-  - Khởi động thông thường dự phòng khi restore không đáp ứng điều kiện
-  - Quay lui bản phát hành mà không dùng lại trạng thái nghiệp vụ không hợp lệ
-  - Kiểm soát việc nhân bản tác vụ, consumer và thành phần giữ vai trò duy nhất
-  - Quy trình xử lý sự cố, thu hồi ảnh và giải phóng dung lượng
-- level1: Lựa chọn giải pháp
+  - Designing Pipelines for Building, Warming Up, Checkpointing, and Verifying
+  - Releasing Only Images That Pass Restore Verification
+  - Tracing Releases Back to Source Commits, JDK Builds, and Checkpoints
+  - Choosing Image Rebuild Policies Based on Changes and Image Age
+  - Rolling Out Canary Traffic and Monitoring Post-Restore Quality
+  - Monitoring Restore Failures, Readiness Time, and Resource Health
+  - Falling Back to Cold Startup When Restore Conditions Are Unmet
+  - Rolling Back Releases Without Reusing Invalid Business State
+  - Controlling Duplication of Scheduled Jobs, Consumers, and Singletons
+  - Incident Response, Image Revocation, and Storage Cleanup Workflows
+- level1: Choosing an Approach
   level2:
-  - 'CRaC và Java serialization: khác biệt về đối tượng được lưu'
-  - CRaC và checkpoint tiến trình bằng CRIU không có phối hợp ứng dụng
-  - 'CRaC và CDS hoặc AppCDS: khác biệt về phạm vi trạng thái'
-  - 'CRaC và các cơ chế AOT của JDK: kiểm tra theo phiên bản'
-  - 'CRaC và GraalVM Native Image: đánh đổi khởi động, tính tương thích và vận hành'
-  - 'CRaC và snapshot của máy ảo hoặc container: ranh giới trách nhiệm'
-  - API CRaC và dịch vụ snapshot được quản lý như AWS Lambda SnapStart
-  - Chọn giải pháp theo tần suất khởi động, trạng thái ứng dụng và chi phí tích hợp
-- level1: Bài thực hành
+  - 'CRaC vs. Java Serialization: Differences in Captured Objects'
+  - CRaC vs. Uncoordinated Process Checkpointing with Raw CRIU
+  - 'CRaC vs. CDS and AppCDS: Differences in State Scope'
+  - 'CRaC vs. JDK AOT Mechanisms: Checking Version Support'
+  - 'CRaC vs. GraalVM Native Image: Startup, Compatibility, and Ops Trade-Offs'
+  - 'CRaC vs. VM and Container Snapshots: Boundaries of Responsibility'
+  - CRaC API vs. Managed Snapshot Services Such as AWS Lambda SnapStart
+  - Selecting a Solution by Startup Frequency, App State, and Integration Cost
+- level1: Hands-On Labs
   level2:
-  - Tạo chương trình Java tối thiểu và thực hiện checkpoint–restore
-  - Quan sát thứ tự callback của các Resource phụ thuộc nhau
-  - Tái hiện lỗi Resource bị thu gom do chỉ còn tham chiếu yếu
-  - Đóng và mở lại tệp với vị trí đọc ghi được kiểm chứng
-  - Tạm dừng máy chủ HTTP và tái lập kết nối sau restore
-  - Khôi phục ứng dụng JDBC khi nhóm kết nối cũ đã hết hiệu lực
-  - Xử lý tác vụ định kỳ và dữ liệu hết hạn sau thời gian tạm dừng
-  - Làm mới định danh khi khôi phục nhiều bản sao từ một ảnh
-  - So sánh Spring Boot onRefresh với checkpoint sau làm nóng
-  - Đóng gói và khôi phục ứng dụng trong container Linux
-  - Chủ động gây lỗi checkpoint và restore để luyện chẩn đoán
-  - Xây dựng báo cáo hiệu năng và tiêu chí chấp nhận cho ứng dụng mẫu
+  - Building a Minimal Java Program and Performing Checkpoint-Restore
+  - Observing Callback Ordering Across Dependent Resources
+  - Reproducing Weak-Reference Collection Bugs on Unretained Resources
+  - Closing and Reopening Files with Verified Read/Write Offsets
+  - Pausing an HTTP Server and Re-Establishing Connections After Restore
+  - Recovering a JDBC Application When Old Pool Connections Expire
+  - Handling Periodic Tasks and Expired Data After a Pause
+  - Refreshing Identifiers When Restoring Multiple Replicas from One Image
+  - Comparing Spring Boot onRefresh Checkpoints vs. Post-Warm-Up Checkpoints
+  - Packaging and Restoring an Application Inside a Linux Container
+  - Intentionally Triggering Checkpoint and Restore Failures to Practice Diagnostics
+  - Creating a Performance Report and Acceptance Criteria for a Sample App

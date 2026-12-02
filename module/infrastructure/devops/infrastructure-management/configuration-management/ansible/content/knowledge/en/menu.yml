@@ -1,0 +1,400 @@
+menu:
+- level1: Overview
+  level2:
+  - What is Ansible and configuration management in DevOps
+  - Desired state, convergence, and idempotence
+  - Control node, managed node, and agentless remote architecture
+  - Relationship between inventory, play, task, module, plugin, and role
+  - Execution flow from input data to target host state
+  - Distinguishing ansible-core, Ansible community package, collections, and commercial platforms
+  - Comparing Ansible with shell scripts, Terraform, and container orchestrators
+  - Linux, networking, SSH, Python, and YAML prerequisites
+- level1: Environment Setup
+  level2:
+  - Choosing a control node environment per the support matrix
+  - Installing Ansible inside an isolated Python virtual environment
+  - Checking Python compatibility on control and managed nodes
+  - Inspecting ansible --version and identifying the active config
+  - Organizing directories for inventory, playbooks, roles, and collections
+  - Configuring ansible.cfg at the project scope
+  - Inspecting settings with ansible-config and docs with ansible-doc
+  - Precedence between configuration files, CLI flags, and variables
+  - Pinning tool and dependency versions for reproducible environments
+- level1: Connectivity
+  level2:
+  - Setting up SSH keys, connection accounts, and host key verification
+  - Configuring ansible_host, ansible_user, and connection ports
+  - Inventory hostname vs. actual target host address
+  - Testing connectivity with ansible.builtin.ping vs. ICMP ping
+  - Using SSH config, bastion hosts, and ProxyJump
+  - Configuring become, become_user, and privilege escalation
+  - Separating connection accounts from task execution accounts
+  - Selecting the Python interpreter and bootstrapping hosts without Python
+  - SSH, local connections, and platform-specific connection plugins
+- level1: Inventory
+  level2:
+  - Role of inventory in defining management scope
+  - Writing static inventories in YAML or INI format
+  - Organizing hosts, groups, parent groups, and child groups
+  - Using built-in groups all, ungrouped, and host aliases
+  - Declaring connection variables at host or group level
+  - Organizing group_vars and host_vars across a project
+  - 'Selecting hosts with patterns: unions, intersections, and exclusions'
+  - Combining multiple inventory sources and inspecting merged data
+  - Inspecting inventories with ansible-inventory --list, --graph, and --host
+  - Limiting execution scope with --limit and verifying hosts before runs
+- level1: Dynamic Inventory
+  level2:
+  - Inventory plugins vs. legacy inventory scripts
+  - Choosing the right collection for your inventory source
+  - Configuring inventory sources from cloud or CMDB systems
+  - Authenticating to inventory sources with least-privilege read access
+  - Generating groups from attributes with constructed and keyed_groups
+  - Synthesizing connection variables from discovered host metadata
+  - Managing inventory caching and data freshness
+  - Handling duplicate hostnames, failed sources, and unexpected discovery scope
+- level1: Ad Hoc Commands
+  level2:
+  - ansible CLI syntax, host patterns, and module selection
+  - Passing module arguments and reading per-host output
+  - Distinguishing dedicated modules from command, shell, and raw
+  - Running read-only system inspections via ad hoc tasks
+  - Managing packages, files, and services with ad hoc commands
+  - Using privilege escalation and limiting concurrent forks
+  - Recognizing when ad hoc tasks should become controlled playbooks
+- level1: Playbooks
+  level2:
+  - YAML structure of a playbook, plays, and task lists
+  - Naming plays and tasks to document intended changes
+  - Declaring hosts, gather_facts, become, and execution order
+  - Invoking modules using Fully Qualified Collection Names (FQCN)
+  - Passing module parameters via mappings vs. play/task keywords
+  - Running playbooks with ansible-playbook
+  - Reading ok, changed, skipped, failed, and unreachable statuses
+  - Reading PLAY RECAP and distinguishing execution success from desired state
+  - Passing input variables with --extra-vars
+  - Checking syntax and listing target hosts or tasks before running
+- level1: Variables
+  level2:
+  - Declaring variables in plays, tasks, and variable files
+  - Strings, numbers, booleans, null, lists, and dictionaries
+  - Accessing nested variables with dot notation or bracket keys
+  - Capturing module results with register
+  - Defining facts with set_fact and loading files with include_vars
+  - Understanding variable scopes at play, host, and role levels
+  - Applying Ansible variable precedence rules across sources
+  - Role defaults vs. role vars
+  - Managing default values, mandatory inputs, and undefined variables
+  - Merging dictionaries or lists explicitly instead of relying on implicit overrides
+  - Validating variable types and constraints with assert
+- level1: Facts
+  level2:
+  - Collecting target host metadata with gather_facts and setup
+  - Accessing ansible_facts vs. inventory variables
+  - Selecting gather_subset and filtering collected facts
+  - Using facts to adapt tasks across operating systems
+  - Creating custom facts and managing the local facts directory
+  - Understanding inventory_hostname, group_names, groups, and hostvars
+  - Per-host facts vs. control node environment data
+  - Enabling fact caching and managing freshness or sensitive data
+  - Handling missing facts, stale facts, and disabled gather_facts
+- level1: Jinja2
+  level2:
+  - Role of Jinja2 in Ansible expressions and config templates
+  - Variable interpolation and expressions vs. template text
+  - Using filters to transform types and format data
+  - Using tests to check types, states, and values
+  - Handling undefined, default, mandatory, and omit
+  - Transforming lists and dicts with map, selectattr, and dict2items
+  - Merging data with combine and handling nested structures
+  - Using lookup and query with awareness of control node evaluation
+  - Writing templates with loops, conditionals, and whitespace control
+  - Preserving native data types and avoiding nested Jinja delimiters
+- level1: Conditionals and Loops
+  level2:
+  - Writing when conditionals using boolean expressions
+  - Combining conditions and checking if variables are defined
+  - Branching on facts, host groups, and registered task results
+  - Iterating over lists with loop and dictionaries with dict2items
+  - Using loop_control, loop_var, and custom display labels
+  - Reading results when register is paired with loops
+  - Combining when with loop and handling empty collections
+  - Using until, retries, and delay for polling operations
+  - Data iteration vs. host-level batch execution
+  - Migrating legacy with_* loops to loop with data transforms
+- level1: Files and Templates
+  level2:
+  - Managing directories, files, symlinks, and permissions with file
+  - Copying files with copy and local vs. remote_src sources
+  - Generating host-specific configs with template
+  - Choosing lineinfile, blockinfile, or template based on file ownership
+  - Setting owner, group, and explicit octal file modes
+  - Validating generated config syntax with validate before replacing
+  - Downloading files with get_url or uri and verifying certs/checksums
+  - Reading files from managed hosts with slurp or fetch
+  - Managing archives with archive or unarchive per collection
+  - Controlling backups, atomic replacement, and secret leaks in diffs
+- level1: Operating System Management
+  level2:
+  - Managing packages with package, apt, or dnf across OS families
+  - Managing package repositories, signing keys, and package versions
+  - Controlling services with service or systemd_service
+  - Managing user accounts, groups, and SSH authorized keys
+  - Configuring cron jobs or systemd timers with dedicated modules
+  - Managing mounts, filesystems, and storage via supporting collections
+  - Configuring kernel parameters, firewalls, and SELinux within scope
+  - Using command safely with argv, creates, and removes
+  - Using shell only when shell features are required and sanitizing inputs
+  - Rebooting hosts with reboot and waiting for readiness
+  - Normalizing distribution differences with variables and facts
+- level1: Handlers
+  level2:
+  - Role of handlers in reacting to configuration changes
+  - Triggering handlers with notify when tasks report changed
+  - Understanding handler execution timing and notification deduplication
+  - Using listen to group handlers under a shared topic
+  - Controlling handler execution order and avoiding name collisions across roles
+  - 'Using meta: flush_handlers when immediate application is required'
+  - Reload vs. restart based on service capabilities
+  - Evaluating force_handlers and behavior when plays fail
+- level1: Error Handling
+  level2:
+  - Task failures vs. unreachable hosts vs. syntax errors
+  - Defining failure conditions with failed_when
+  - Defining change reporting with changed_when without masking real state
+  - Using assert and fail for preconditions
+  - Grouping tasks with block, rescue, and always
+  - Distinguishing ignore_errors, ignore_unreachable, and recovery flows
+  - Inspecting return codes, stdout, and stderr from commands
+  - Waiting for ports with wait_for or HTTP checks with uri
+  - Halting rollouts with any_errors_fatal or max_fail_percentage
+  - Designing compensation and rollback instead of assuming transactional plays
+- level1: Orchestration
+  level2:
+  - Understanding linear vs. free strategies and host progression
+  - Limiting batch execution with serial
+  - Tuning forks and throttle for resource constraints
+  - Delegating tasks with delegate_to and local_action
+  - Using run_once and understanding its behavior across serial batches
+  - Distinguishing the variable-owning host from the execution target
+  - Managing delegated facts and sharing state across hosts
+  - Running long tasks with async, poll, and async_status
+  - Adding dynamic hosts with add_host or grouping with group_by
+  - Evaluating ansible-pull for pull-based configuration management
+- level1: Check Mode
+  level2:
+  - Understanding --check simulation scope per module support
+  - Reading --diff output to inspect before-and-after changes
+  - Combining --check, --diff, and --limit on test targets
+  - Distinguishing --syntax-check from runtime behavior verification
+  - Handling tasks dependent on artifacts not created in check mode
+  - 'Evaluating tasks with check_mode: false even during --check runs'
+  - Hiding sensitive diffs and controlling output verbosity
+  - Detecting configuration drift and confirming with real staging runs
+- level1: Reusability
+  level2:
+  - Splitting large playbooks along clear responsibility boundaries
+  - Static imports vs. dynamic includes
+  - Reusing tasks with import_tasks and include_tasks
+  - Composing playbooks with import_playbook
+  - Passing variables, loops, and conditionals to reused task files
+  - Applying tags to plays, tasks, roles, and included files
+  - Selecting execution subsets with --tags or --skip-tags
+  - Understanding always/never tags and dynamic task listing limits
+  - Designing clean input interfaces before extracting tasks into roles
+- level1: Roles
+  level2:
+  - 'Role directory structure: tasks, handlers, templates, files, defaults, vars, meta'
+  - Scaffolding roles and naming them by configuration responsibility
+  - Declaring input variables and sensible defaults
+  - Validating role inputs with argument_specs
+  - Using roles via roles, import_role, or include_role
+  - Managing variable scope and the public option across versions
+  - Organizing handlers and asset paths inside a role
+  - Declaring role dependencies and controlling execution order
+  - Designing multi-OS roles with explicit platform boundaries
+  - Writing role READMEs, usage examples, and compatibility guarantees
+- level1: Collections
+  level2:
+  - Standalone roles vs. roles packaged inside collections
+  - Namespace, collection, plugin structure, and FQCN naming
+  - Discovering content on Ansible Galaxy and Automation Hub
+  - Installing roles and collections with ansible-galaxy
+  - Declaring requirements.yml and pinning dependency versions
+  - Collection dependencies vs. Python packages and OS packages
+  - Managing installation paths and avoiding version conflicts
+  - Evaluating provenance, maintenance, and quality of third-party content
+  - Packaging, publishing, and versioning internal collections
+- level1: Ansible Vault
+  level2:
+  - Data-at-rest protection scope of Ansible Vault
+  - Encrypting whole files or inline values with encrypt_string
+  - Creating, viewing, and editing Vault-encrypted files
+  - Providing Vault passwords via prompts or password clients
+  - Vault IDs vs. fine-grained access control mechanisms
+  - Using multiple Vault IDs for separate secret groups
+  - Rotating Vault passwords with rekey and verifying decrypted data
+  - Integrating Vault into local runs, CI pipelines, and Automation Controller
+  - Encryption at rest vs. protecting secrets in memory and task output
+- level1: Environment Management
+  level2:
+  - Structuring separate inventories for development, staging, and production
+  - Separating shared configuration from environment-specific overrides
+  - Designing group_vars and host_vars without unnecessary duplication
+  - Isolating secrets and access credentials per environment
+  - Inspecting the effective variable matrix before running changes
+  - Managing config changes via Git and pull request reviews
+  - Detecting drift between declared config and actual host state
+  - Standardizing host bootstrapping, periodic updates, and ownership handover
+- level1: Application Deployment
+  level2:
+  - Host baseline configuration vs. application release deployment
+  - Installing the JDK and preparing service accounts for Java apps
+  - Fetching published artifacts and verifying checksums
+  - Managing release directories, current symlinks, and file permissions
+  - Generating environment configs without baking secrets into code
+  - Managing application services with systemd and handlers
+  - Performing rolling deployments with serial and health checks
+  - Coordinating load balancer draining and re-registration
+  - Designing artifact rollbacks and evaluating data compatibility
+  - Post-deploy verification and recording release versions or commits
+- level1: Windows Automation
+  level2:
+  - Linux control nodes vs. Windows managed nodes
+  - Choosing WinRM, PSRP, or SSH connections per current support
+  - Preparing PowerShell, listeners, and authentication mechanisms
+  - Using ansible.windows and complementary Windows collections
+  - Managing files, services, Windows features, and software packages
+  - Using become on Windows with appropriate escalation methods
+  - Handling reboots, Windows paths, and character encoding differences
+  - Protecting credentials and diagnosing multi-hop authentication limits
+- level1: Network Automation
+  level2:
+  - Network device automation vs. server configuration management
+  - Selecting collections by vendor, platform, and OS version
+  - Configuring network_cli, httpapi, or netconf per module support
+  - Gathering network facts and backing up device configurations
+  - Using network resource modules and structured data models
+  - Evaluating merged, replaced, and overridden states per module
+  - Inspecting diffs, change scope, and management lockout risks
+  - Designing pre-checks, post-checks, and network config rollback
+- level1: Cloud and Containers
+  level2:
+  - Infrastructure provisioning vs. inside-host configuration
+  - Combining Ansible with Terraform outputs without ownership overlap
+  - Using cloud collections with least-privilege authentication
+  - Running API-driven tasks on the control node or delegated hosts
+  - Creating cloud resources, waiting for readiness, and refreshing inventory
+  - Managing Docker or Podman via dedicated collections
+  - Applying Kubernetes resources with supported collections
+  - Managing SDK dependencies, credentials, and test resource lifecycles
+- level1: Testing
+  level2:
+  - Syntax checks vs. style linting vs. behavioral verification
+  - Applying yamllint and ansible-lint per project standards
+  - Writing assert checks for preconditions and critical outcomes
+  - Designing functional service checks after configuration runs
+  - Re-running playbooks to verify idempotence
+  - Creating Molecule scenarios for roles or collections
+  - Structuring create, prepare, converge, verify, and destroy stages
+  - Testing idempotence in Molecule and justifying intentional exceptions
+  - Testing across multiple OSes or dependency versions via test matrices
+  - Testing error paths, recovery, and limits of container-based simulation
+- level1: CI/CD Integration
+  level2:
+  - Designing automation pipelines from pull request to apply
+  - Separating lint, syntax, Molecule, and integration test stages
+  - Preparing reproducible dependencies and test inventories
+  - Providing short-lived or narrowly scoped credentials to CI
+  - Preventing untrusted pull requests from accessing production secrets
+  - Promoting validated configurations through staging before production
+  - Retaining execution logs and dependency version evidence
+  - Controlling concurrency, approval gates, and safe re-runs
+- level1: Execution Environments
+  level2:
+  - Role of execution environments in reproducible Ansible runs
+  - Python virtual environments vs. containerized execution environments
+  - Defining execution-environment.yml for ansible-builder
+  - Bundling ansible-core, collections, Python packages, and system RPMs
+  - Building images, pinning dependency sources, and inspecting contents
+  - Running playbooks and inspecting inventories with ansible-navigator
+  - Mounting inventories, configs, and secrets into containers safely
+  - Publishing immutable images shared across local dev, CI, and Controller
+- level1: AWX and Controller
+  level2:
+  - AWX vs. Automation Controller in Ansible Automation Platform
+  - Organizing organizations, teams, and users
+  - Linking projects to Git repositories and managing content versions
+  - Configuring inventories, inventory syncs, and credentials
+  - Creating job templates with playbooks and execution environments
+  - Collecting runtime inputs via surveys and allowed extra vars
+  - Building workflows with success, failure, and approval branches
+  - Configuring schedules, notifications, and job history auditing
+  - Role-based access control for viewers, operators, and admins
+  - Integrating APIs, webhooks, and preventing overlapping job runs
+  - Controller vs. Automation Hub and Event-Driven Ansible
+- level1: Security
+  level2:
+  - Applying least privilege on control nodes and managed nodes
+  - Protecting SSH keys, become credentials, and Vault decryption keys
+  - Evaluating trust boundaries of lookups, templates, and plugins
+  - Preventing secret leaks via debug, register, callbacks, or logs
+  - 'Using no_log and diff: false while understanding their limits'
+  - Controlling permissions on config files, inventories, and project dirs
+  - Verifying provenance of roles, collections, and images before use
+  - Preventing shell injection and sanitizing untrusted inputs
+  - Patch management, change auditing, and revoking automation access
+- level1: Performance
+  level2:
+  - Profiling task execution times and finding bottlenecks before tuning
+  - Tuning forks, serial, and throttle based on real load
+  - Optimizing SSH multiplexing and evaluating pipelining
+  - Reducing fact gathering or using controlled fact caching
+  - Eliminating module loops with list-accepting module parameters
+  - Limiting expensive lookups, hostvars access, and large Jinja loops
+  - Separating API calls from target-host execution tasks
+  - Verifying correctness and resource usage after performance tuning
+- level1: Troubleshooting
+  level2:
+  - Choosing verbosity levels and collecting controlled output
+  - Fixing YAML syntax, indentation, quoting, and data type errors
+  - Diagnosing SSH unreachable hosts, timeouts, and host key errors
+  - Resolving become, sudo, and temporary file permission errors
+  - Diagnosing missing Python interpreters or module libraries
+  - Tracing variable overrides and inspecting effective values
+  - Resolving undefined variables, conditional errors, and template failures
+  - Diagnosing tasks always reporting changed or handlers not firing
+  - Resolving collection, FQCN, and content search path errors
+  - Distinguishing control node, delegated host, and target host errors
+- level1: Extending Ansible
+  level2:
+  - Deciding when custom modules or plugins are needed over built-ins
+  - Modules vs. action plugins, lookups, filters, and callbacks
+  - Building modules with AnsibleModule and declaring argument_spec
+  - Returning structured results via exit_json and fail_json
+  - Designing idempotent modules with check mode support
+  - Protecting secret parameters and avoiding sensitive data in output
+  - Testing custom content with ansible-test across test suites
+  - Packaging plugins and modules into documented collections
+- level1: Upgrades
+  level2:
+  - Inventorying current ansible-core, Python, collections, and plugins
+  - Reading changelogs, porting guides, and support lifecycles
+  - Checking collection and module compatibility requirements
+  - Reviewing templating changes introduced in ansible-core 2.19
+  - Handling native type changes, boolean checks, and template trust
+  - Replacing removed features or renamed namespaces per official guides
+  - Running test matrices and canary checks before upgrading shared envs
+  - Pinning new versions, archiving test evidence, and preparing rollbacks
+- level1: Hands-on Labs
+  level2:
+  - Building a lab with a control node and multiple managed Linux hosts
+  - Structuring a multi-group inventory and explaining effective host vars
+  - Writing a playbook to configure a web server with templates and handlers
+  - Refactoring a playbook into a role with validated input specs
+  - Protecting sensitive settings with Vault and checking log exposure
+  - Proving idempotence and detecting configuration drift
+  - Testing a role with Molecule and integrating it into CI
+  - Deploying a Java app in batches with health checks and rollback
+  - Packaging an execution environment and running it in Controller
+  - Drilling connection failures, config errors, and evidenced recovery

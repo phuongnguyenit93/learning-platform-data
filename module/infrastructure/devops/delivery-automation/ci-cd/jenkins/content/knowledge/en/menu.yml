@@ -1,0 +1,351 @@
+menu:
+- level1: Jenkins Overview
+  level2:
+  - What Is Jenkins and Its Role in CI/CD Workflows
+  - Distinguishing Continuous Integration, Delivery, and Deployment
+  - Flow from Source Change to Test Results and Build Artifacts
+  - 'Core Terms: Controller, Agent, Node, Executor, Job, and Build'
+  - Distinguishing a Pipeline Run from a Software Release
+  - How Jenkins Orchestrates While External Tools Do the Heavy Lifting
+  - Module Scope and Roadmap for an End-to-End Java Pipeline
+- level1: Jenkins Architecture
+  level2:
+  - How the Controller Manages Config, Build Queues, and History
+  - How Agents Provide Execution Environments for Pipeline Steps
+  - Relationship Among Nodes, Executors, Labels, and Workspaces
+  - Separating the Controller Process from Build Task Processes
+  - Job Lifecycle from Build Queue to Executor Assignment
+  - JENKINS_HOME Data vs. Agent Workspace Data
+  - Connectivity Flow Across Jenkins, Git, Registries, and Targets
+  - Trust Boundaries Across Controller, Agents, and Executed Code
+- level1: Installation and Setup
+  level2:
+  - Checking Java, OS, and Resource Requirements by Jenkins Version
+  - Choosing OS Packages, WAR, or Containers by Environment
+  - Setting Up a Local Jenkins Lab Environment
+  - Initial Startup and Admin Account Setup
+  - Persisting Jenkins Data in Containerized Deployments
+  - Configuring Listen Addresses, Ports, and Access URLs
+  - Verifying Directory Permissions and Required System Resources
+  - Validating Installation with a Smoke-Test Job
+- level1: Basic Administration
+  level2:
+  - Navigating the Dashboard, Job List, and Build History
+  - Configuring the Jenkins Root URL and System Settings
+  - Initial User Management and Access Control
+  - Configuring Global Tools and Verifying Executable Paths
+  - Organizing Jobs with Folders and Naming Conventions
+  - Configuring Build History and Artifact Retention
+  - Global Configuration vs. Per-Job Configuration
+  - Assessing Impact Before Changing Shared System Settings
+- level1: Job Types
+  level2:
+  - Creating a Freestyle Job to Understand Basic Execution Steps
+  - Freestyle Jobs vs. Pipeline Jobs
+  - Inline Pipeline Scripts vs. Pipeline Script from SCM
+  - Role of Multibranch Pipelines
+  - Distinguishing Jobs, Builds, Stages, and Steps
+  - Interpreting Success, Failure, Unstable, and Aborted Statuses
+  - Triggering Jobs Manually and Inspecting Build Causes
+  - Migrating a Manual UI Job to a Git-Backed Pipeline
+- level1: Source Control Integration
+  level2:
+  - Connecting Git Repositories with Least-Privilege Read Access
+  - Selecting Branches, Commits, and Jenkinsfile Paths
+  - Fetching the Jenkinsfile vs. Checking Out Code for Building
+  - Verifying the Exact Checked-Out Git Revision
+  - Working with Private Repositories and Access Credentials
+  - Managing Multi-Repository Checkouts
+  - Handling Branch Changes, Submodules, and Large Files
+  - Tracing Build Results Back to Source Commits and Repos
+- level1: Jenkinsfile
+  level2:
+  - What Is a Jenkinsfile and Why Store It with Source Code
+  - Declarative Pipeline vs. Scripted Pipeline
+  - Structuring Checkout, Build, Test, and Package Stages
+  - Defining Stage Inputs, Outputs, and Dependencies
+  - Keeping Jenkinsfile Focused on Orchestration Over Build Logic
+  - Naming Stages and Logs for Clear Pipeline Readability
+  - Validating Syntax and Compatibility Before Merging
+- level1: Declarative Pipeline
+  level2:
+  - Anatomy of pipeline, agent, stages, stage, and steps
+  - Declaring environment, parameters, and tools Directives
+  - Using options to Control Pipeline Execution Behavior
+  - Conditional Stage Execution with when
+  - Handling Outcomes with post at Pipeline and Stage Scopes
+  - Global Agents vs. Per-Stage Agents
+  - Organizing Nested Stages to Group Related Work
+  - Using script Blocks for Imperative Groovy Logic
+  - Declarative Directives vs. Jenkins and Plugin Steps
+- level1: Scripted Pipeline and Groovy
+  level2:
+  - node, stage, and Control Flow in Scripted Pipelines
+  - Using Variables, Conditionals, Loops, and Helper Functions
+  - Understanding the Pipeline CPS Execution Model
+  - Identifying State That Must Be Serialized Across Pauses
+  - Avoiding Non-Serializable Objects Across CPS Checkpoints
+  - Understanding @NonCPS Limits and Calling Pipeline Steps
+  - Spotting CPS-Incompatible Closures and Standard Library Methods
+  - Choosing the Right Amount of Groovy for Maintainable Pipelines
+- level1: Parameters and Environment Variables
+  level2:
+  - Declaring String, Choice, and Boolean Parameters
+  - Distinguishing params from env Environment Variables
+  - Environment Variable Scoping and Override Precedence
+  - Passing Config to Build Tools Without Modifying Source Code
+  - Validating Input Parameters Before Executing Actions
+  - Handling Strings, Quoting, and Whitespace in Shell Commands
+  - Non-Sensitive Config vs. Secret Credentials
+  - Preventing Shell Injection from User-Supplied Parameters
+- level1: Agents and Build Tools
+  level2:
+  - Adding Agents and Verifying Controller Connectivity
+  - SSH Launch Agents vs. Inbound Agent Connections
+  - Selecting Agents by Label Instead of Hardcoded Hostnames
+  - Sizing Executor Counts by Workload and Host Resources
+  - Provisioning JDKs, Git, and Build Tools on Agents
+  - Handling Linux vs. Windows Differences in Pipelines
+  - Permanent Agents vs. Ephemeral Dynamic Agents
+  - Handling Agent Disconnections During Pipeline Execution
+  - Restricting OS Privileges and Data Accessible by Agents
+- level1: Workspaces and File Handling
+  level2:
+  - Locating Job Workspaces on Build Agents
+  - Workspace-Relative Paths vs. Absolute Host Paths
+  - Reading and Writing Files with Pipeline Steps
+  - Managing Workspaces During Concurrent Builds
+  - Using stash and unstash to Transfer Files Across Stages
+  - Temporary stash vs. Long-Term Artifact Archiving
+  - Cleaning Up Workspaces Without Deleting Shared Caches
+  - Never Assuming Local Files Persist Across Different Agents
+- level1: Java Builds in Jenkins
+  level2:
+  - Structuring a Sample Java Repository for CI
+  - Using Gradle Wrapper or Maven Wrapper to Pin Build Tools
+  - Selecting Project JDKs and Verifying the Active Version
+  - Separating Compile, Test, and Package Stages for Fast Feedback
+  - Managing Build Flags and Environment-Specific Configurations
+  - Leveraging Dependency Caches Safely Without Stale Artifacts
+  - Building Multi-Module Java Projects and Scoping Changes
+  - Collecting JARs and Version Metadata from the Exact Build
+  - Debugging Differences Between Local Dev and CI Agent Builds
+- level1: Testing and Quality Gates
+  level2:
+  - Running Unit Tests and Exporting Standard Reports
+  - Publishing JUnit Reports and Verifying Executed Test Counts
+  - Separating Integration Tests Requiring Backing Services
+  - Managing Test Data and Cleaning Up Resources After Tests
+  - Collecting Code Coverage and Static Analysis Results
+  - Enforcing Quality Gates Based on Test and Analysis Results
+  - Distinguishing Test Failures from CI Infrastructure Failures
+  - Handling Flaky Tests Without Masking Real Regressions
+  - Tying Test Reports to the Exact Tested Commit and Artifact
+- level1: Artifacts and Publishing
+  level2:
+  - Archiving Artifacts from Workspaces with Controlled Paths
+  - archiveArtifacts vs. Publishing to Dedicated Artifact Registries
+  - Identifying Artifacts by Version, Commit SHA, and Checksum
+  - Tracking Artifacts Across Jobs with Fingerprints
+  - Publishing JARs or Container Images with Scoped Credentials
+  - Promoting the Same Verified Artifact Across Environments
+  - Setting Artifact Retention Policies and Recovery Guarantees
+  - Verifying Published Artifacts Instead of Relying Only on Exit Codes
+- level1: Credentials and Secrets
+  level2:
+  - 'Credential Types: Passwords, Tokens, SSH Keys, and Secret Files'
+  - Creating Credentials and Referencing Them by ID
+  - Scoping Credentials to Global, System, or Folder Levels
+  - Injecting Secrets into Steps with withCredentials Binding
+  - Avoiding Groovy String Interpolation That Leaks Secrets
+  - Understanding Limits of Console Log Secret Masking
+  - Keeping Secrets Out of Artifacts, Workspaces, and Caches
+  - Rotating and Revoking Credentials Used by Pipelines
+  - Restricting Credential Access for Untrusted Branches and PRs
+- level1: Pipeline Triggers
+  level2:
+  - Manual Triggers with Explicit Parameter Sets
+  - Triggering Builds from Git Platform Webhooks
+  - Webhooks vs. SCM Polling
+  - Scheduled Builds with Cron Expressions and H Hash Distribution
+  - Linking Runs to Triggering Events, Branches, and Commits
+  - Troubleshooting Missing or Duplicate Webhook Triggers
+  - Handling Rapid Pushes and Avoiding Redundant Queue Builds
+  - Securing Remote Trigger APIs and Webhook Tokens
+- level1: Multibranch Pipelines
+  level2:
+  - Auto-Discovering Branches with Jenkinsfiles via Multibranch
+  - Branch Indexing Scans vs. Individual Build Executions
+  - Handling Branches and Pull Requests with SCM Integrations
+  - Configuring Branch Discovery, Filters, and Orphaned Item Cleanup
+  - Testing PR Head vs. Merge Commit Strategies
+  - Branch-Conditional Build, Test, and Publish Logic
+  - Trusted Jenkinsfile Sources for External Pull Requests
+  - Blocking Pull Requests from Accessing Secrets or Deploy Rights
+  - Managing Build History and Disk Usage as Branches Grow
+- level1: Execution Flow Control
+  level2:
+  - Setting Scoped Timeouts at Pipeline and Stage Levels
+  - Using retry Safely Without Repeating Side Effects
+  - Manual Approval Gates with input and Authorized Submitters
+  - Handling Exceptions with try/catch/finally and catchError
+  - Step Result vs. Stage Result vs. Overall Build Result
+  - Controlling Concurrent Builds with disableConcurrentBuilds
+  - Serializing Shared Resource Access with Lockable Resources
+  - Handling Build Aborts and Ensuring Required Cleanup Runs
+- level1: Parallelism and Matrix Builds
+  level2:
+  - Splitting Independent Work into parallel Branches
+  - Sizing Parallelism to Executor and Host Capacity
+  - Building Test Matrices Across JDKs, OSes, and Configs
+  - Excluding Unneeded Matrix Combinations to Keep Runs Lean
+  - Configuring failFast and Failure Handling in Parallel Branches
+  - Avoiding Collisions on Workspaces, Ports, and Shared Reports
+  - Aggregating Results Across Parallel Branches
+  - Balancing Feedback Speed Against Cost and Stability
+- level1: Containerized Build Environments
+  level2:
+  - Running Jenkins in a Container vs. Running Steps in Containers
+  - Using Container Agents to Standardize Build Toolchains
+  - Managing Workspaces, Volume Mounts, and File UIDs
+  - Pinning Build Container Images by Immutable Digest
+  - Authenticating to Container Registries for Pull and Push
+  - Security Risks of Mounting Docker Sockets on Build Agents
+  - Role of Ephemeral Kubernetes Pod Agents
+  - Managing Container Networking, Resource Caps, and Cleanup
+  - Ephemeral Container Caches vs. Persistent Build Outputs
+- level1: Application Deployment
+  level2:
+  - Defining Release Readiness Criteria for Deployable Artifacts
+  - Separating Build from Multi-Environment Artifact Promotion
+  - Referencing Exact Artifact Versions or Immutable Digests
+  - Managing Per-Environment Deploy Permissions and Configs
+  - Preventing Concurrent Pipelines from Colliding on One Target
+  - Verifying Deployed Version and Smoke Flows Post-Deploy
+  - Designing Rollbacks Across Code, Data, and Config Compatibility
+  - Reporting Deploy Success Only After Live Health Verification
+- level1: Shared Libraries
+  level2:
+  - Identifying Repeated Pipeline Logic Worth Extracting
+  - Structuring a Shared Library with vars, src, and resources
+  - Loading Shared Libraries and Pinning Stable Versions
+  - Designing Clean Custom Steps with Clear Inputs and Errors
+  - Trusted Global Libraries vs. Sandboxed Folder Libraries
+  - Managing Breaking Changes Across Many Consumer Repos
+  - Testing Shared Library Changes Before Rolling Out
+  - Avoiding Over-Abstracted Libraries That Hide Pipeline Flow
+- level1: Configuration as Code
+  level2:
+  - Jenkinsfile vs. Job Definitions vs. System Configuration
+  - Role of Jenkins Configuration as Code (JCasC)
+  - Managing Declarative Jenkins Config in Git with Code Review
+  - Separating Secrets from Version-Controlled Config Files
+  - Checking Plugin Compatibility with JCasC
+  - Provisioning Jobs Declaratively with Job DSL
+  - Testing Config Changes in Staging Before Production Apply
+  - Detecting Drift Between Live UI Edits and Managed Config
+- level1: Plugin Management
+  level2:
+  - Jenkins Core Capabilities vs. Plugin-Provided Features
+  - Selecting Plugins Based on Concrete Pipeline Needs
+  - Checking Plugin Dependencies and Jenkins Core Compatibility
+  - Pinning Plugin Lists and Versions for Reproducible Setups
+  - Testing Plugin Upgrades on a Staging Clone First
+  - Assessing Impact Before Disabling or Uninstalling Plugins
+  - Monitoring Plugin Maintenance Status and Security Advisories
+  - Minimizing Plugin Bloat and Redundant Extensions
+- level1: Jenkins Security
+  level2:
+  - Authentication Realms vs. Authorization Strategies
+  - Least-Privilege Access for Users, Groups, and Automation
+  - Restricting Edits to Jobs, Jenkinsfiles, Libraries, and System
+  - Script Security, Groovy Sandbox, and In-Process Approvals
+  - Groovy Sandbox Limits vs. OS Shell Execution on Agents
+  - Securing Web Access, TLS Termination, and Admin Endpoints
+  - Managing API Tokens and Automated Account Lifecycles
+  - Isolating Untrusted Builds from Privileged Agents and Secrets
+  - Tracking Security Patches and Planning Timely Upgrades
+- level1: Observability and Notifications
+  level2:
+  - Reading Console Logs by Stage and Failure Timestamp
+  - Correlating Builds with Commits, Params, Agents, and Artifacts
+  - Publishing Reports So Developers Spot Root Causes Fast
+  - Designing Actionable Build Failure and Recovery Alerts
+  - Preventing Sensitive Data and Secrets in Notifications
+  - Tracking Failure Rates, Build Durations, and Queue Wait Times
+  - Separating Project Build Failures from Jenkins Infra Failures
+- level1: Pipeline Performance
+  level2:
+  - Profiling Stage Durations Before Optimizing
+  - Distinguishing Executor Starvation from CPU, RAM, or I/O Bottlenecks
+  - Skipping Unnecessary Work and Failing Fast on Early Checks
+  - Designing Keyed Dependency Caches with Safe Invalidation
+  - Measuring Cost of Large Stashes, Artifacts, and Agent Transfers
+  - Offloading Heavy Logic and Large Data from the Controller
+  - Pruning Build History, Logs, and Workspaces to Cap Disk Growth
+  - Measuring Actual Speedup of Parallel Stages Under Resource Caps
+- level1: Operating Jenkins
+  level2:
+  - Monitoring Controller, Agent, and Build Queue Health
+  - Monitoring JENKINS_HOME and Artifact Storage Capacity
+  - Managing Connectivity to Git, Artifact Repos, and Deploy Targets
+  - Using Quiet Down Mode for Controlled Maintenance
+  - Planning Coordinated Upgrades of Jenkins, Java, and Plugins
+  - Testing Pipeline Resumability Across Controller Restarts
+  - Understanding Pipeline Durability Modes and Step Recovery Limits
+  - Auditing Admin Changes and Maintaining Ops Runbooks
+- level1: Backup and Recovery
+  level2:
+  - Identifying Config, Job Data, and State to Back Up
+  - Reproducible Caches vs. Irreplaceable State and Config
+  - Securing Encryption Keys Needed to Decrypt Stored Credentials
+  - Taking Consistent Backups Without In-Flight Corruption
+  - Defining RPO and RTO Targets for CI/CD Infrastructure
+  - Practicing Jenkins Restore in an Isolated Test Environment
+  - Verifying Configs, Permissions, and Plugins After Restore
+  - Testing Restored Pipelines Without Triggering Live Deploys or Alerts
+- level1: Testing Pipelines
+  level2:
+  - Linting Declarative Jenkinsfiles Before Merging
+  - Unit Testing Groovy Helpers and Shared Libraries
+  - Building Sample Repositories for Pipeline Integration Tests
+  - Simulating Checkout, Build, Test, and Publish Failures
+  - Testing Timeouts, Retries, Aborts, and Mid-Stage Errors
+  - Verifying Untrusted Branches Cannot Access Privileged Credentials
+  - Testing Replays and Reruns for Duplicate Side Effects
+  - Verifying Evidence Matches the Exact Commit and Artifact
+- level1: Troubleshooting Jenkins
+  level2:
+  - Builds Stuck in Queue from Label Mismatches or Exhausted Executors
+  - Agent Disconnections and Interrupted Pipeline Runs
+  - SCM Checkout, Credential, and Repository Permission Errors
+  - Wrong JDK, Missing Build Tools, and PATH Mismatches
+  - File Permissions, Path Issues, and Stale Workspace Artifacts
+  - Debugging NotSerializableException and CPS Transformation Errors
+  - Command Succeeded While Jenkins Marked the Step Failed
+  - Missing JUnit Test Reports or Archived Artifacts
+  - Webhooks Not Triggering or Causing Duplicate Runs
+  - Deploy Succeeded on Target While Pipeline Lost Connection
+- level1: Common Pitfalls and Anti-Patterns
+  level2:
+  - Running Builds Directly on the Jenkins Controller
+  - Hardcoding Secrets in Jenkinsfiles or Printing env to Logs
+  - Assuming Log Masking Protects Secrets from Untrusted Code
+  - Relying on Snowflake Agents with Undocumented Manual Setup
+  - Putting Complex Build Logic Directly into Jenkinsfile Groovy
+  - Retrying Non-Idempotent Stages Without Checking Prior State
+  - Sharing Workspaces or Resources Without Concurrency Locks
+  - Rebuilding Artifacts After Testing Instead of Promoting Tested Binaries
+  - Marking Deployments Green Solely on Zero Exit Codes
+- level1: Capstone Jenkins Labs
+  level2:
+  - 'Lab: Installing Jenkins with Persistent Storage and Dedicated Agents'
+  - 'Lab: Writing a Jenkinsfile for a Java App with Gradle or Maven'
+  - 'Lab: Automating Checkout, Tests, and Commit-Tagged JAR Archival'
+  - 'Lab: Publishing JUnit Reports and Enforcing Quality Gates'
+  - 'Lab: Configuring Multibranch Pipelines with Safe PR Controls'
+  - 'Lab: Running Parallel Test Stages with Isolated Resources'
+  - 'Lab: Publishing Container Images and Deploying by Digest'
+  - 'Lab: Extracting Shared Logic into a Versioned Shared Library'
+  - 'Lab: Drilling Build Cancellation, Replay, and Deploy Recovery'
+  - 'Capstone: Backing Up, Restoring, and Verifying Jenkins End to End'

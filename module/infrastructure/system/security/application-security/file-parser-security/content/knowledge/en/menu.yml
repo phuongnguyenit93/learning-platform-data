@@ -1,0 +1,431 @@
+menu:
+- level1: Parser Security Overview
+  level2:
+  - What is file parser security
+  - Why file parsers are an attack surface
+  - Relationships among files, parsers, and systems
+  - Risk categories when processing untrusted files
+  - Trust boundaries in a file processing pipeline
+  - Confidentiality and integrity protection goals
+  - File Parser Security learning roadmap
+  - Foundational terminology to master
+- level1: Attack Surface
+  level2:
+  - User-supplied file sources
+  - Files received from APIs and webhooks
+  - Files fetched from external URLs
+  - Files in emails and message queues
+  - Third-party parser libraries vs. custom parsers
+  - Post-parsing processing steps
+  - Interface between parsers and the operating system
+  - Mapping the complete file path
+- level1: Threat Model
+  level2:
+  - Assets to protect during file parsing
+  - Threat actors and attacker capabilities
+  - Malicious and crafted inputs
+  - Impact on servers and users
+  - Data leakage through parser vulnerabilities
+  - Code execution through file processing chains
+  - Denial of service via parser resource consumption
+  - Building a threat model for a parser
+- level1: File Formats and Structure
+  level2:
+  - Magic bytes and file signatures
+  - Header, body, and trailer
+  - Container formats and embedded objects
+  - Metadata and optional extensions
+  - Nested and recursive structures
+  - Indexes, offsets, and lengths
+  - Text vs. binary formats
+  - Distinguishing true file format from filename
+- level1: Trust Boundaries
+  level2:
+  - Untrusted files
+  - Data after decoding or decompression
+  - Data produced by a parser
+  - Data transferred between services
+  - False trust from single-layer validation
+  - Trust boundary between application and library
+  - Trust boundary between container and host
+  - Placing controls at the right boundaries
+- level1: File Ingestion
+  level2:
+  - Identifying file source and ownership
+  - Validating upload requests
+  - Limiting file count per request
+  - Controlling multipart field names
+  - Handling interrupted uploads
+  - Ensuring streams are closed properly
+  - Never processing files before validation
+  - Designing a secure ingestion pipeline
+- level1: File Type Identification
+  level2:
+  - Client-supplied MIME types
+  - Content-inferred MIME types
+  - File extensions and their limitations
+  - Magic number verification
+  - Mismatches between extension and content
+  - Polyglot files
+  - Layered file type identification
+  - Testing file type bypasses
+- level1: Filenames and Paths
+  level2:
+  - Path traversal in filenames
+  - Canonical paths and path normalization
+  - Path separators across operating systems
+  - Absolute vs. relative filenames
+  - Reserved names and special characters
+  - Unicode normalization in filenames
+  - Symbolic links and out-of-directory files
+  - Generating safe storage filenames
+- level1: Upload Controls
+  level2:
+  - Supported format allowlists
+  - Blocklists and their limitations
+  - Request size limits
+  - Actual file size limits
+  - Inspecting content before storage
+  - Separating temporary upload staging from serving storage
+  - Upload directory access permissions
+  - Testing malicious file uploads
+- level1: Resource Limits
+  level2:
+  - Parse time limits
+  - Memory limits
+  - Nesting depth limits
+  - Element count limits
+  - String length limits
+  - Object allocation count limits
+  - Thread and queue limits
+  - Handling limit violations
+- level1: Parser Denial of Service
+  level2:
+  - What is parser denial of service
+  - CPU exhaustion
+  - Memory exhaustion
+  - Excessive recursion depth
+  - Malformed file structures
+  - Many small files in a single request
+  - Slow parses and timeouts
+  - Measuring and alerting on parser DoS
+- level1: Archive Security
+  level2:
+  - ZIP, TAR, GZIP, and common archive formats
+  - Inspecting archive entries
+  - Path traversal during extraction (Zip Slip)
+  - Nested archives
+  - Entry count limits
+  - Extracted size limits
+  - Symbolic links in archives
+  - Closing files and cleaning temporary directories
+- level1: Compression Bombs
+  level2:
+  - What is a compression bomb
+  - Abnormal compression ratios
+  - Tracking actual decompressed size
+  - Total output size limits
+  - Nested archive depth limits
+  - Aborting extraction mid-stream
+  - Protecting archive processing workers
+  - Safely testing zip bombs
+- level1: XML Parser Security
+  level2:
+  - XML external entity (XXE)
+  - DOCTYPE and external entities
+  - External DTDs
+  - XML entity expansion
+  - Billion Laughs attack
+  - XML schemas and resource limits
+  - Disabling unnecessary XML features
+  - Testing XML parser configuration
+- level1: JSON Parser Security
+  level2:
+  - Untrusted JSON input
+  - Object and array nesting depth
+  - Field count and value size limits
+  - Duplicate keys in JSON
+  - Large numbers and type coercion mismatches
+  - Permissive vs. strict parsers
+  - JSON containing dangerous nested payloads
+  - Testing malformed JSON
+- level1: YAML Parser Security
+  level2:
+  - YAML tags and special data types
+  - Unsafe YAML deserialization
+  - Aliases and anchors
+  - Document depth and size
+  - Safe loader vs. full loader
+  - YAML data type allowlists
+  - Prohibiting expression evaluation from YAML
+  - Testing malicious YAML
+- level1: CSV and Tabular Data
+  level2:
+  - What is CSV injection
+  - Spreadsheet cell formulas
+  - Delimiters and quoting
+  - Abnormally long lines
+  - Encoding and BOM
+  - Duplicate or misaligned headers
+  - Row and column count limits
+  - Exporting CSV data safely
+- level1: Office and Documents
+  level2:
+  - DOCX, XLSX, and PPTX as container formats
+  - Embedded objects in documents
+  - Macros and executable content
+  - External links in documents
+  - Relationships and external targets
+  - Reading document metadata
+  - Element limits in Open XML
+  - Isolating document parsers
+- level1: Images and Media
+  level2:
+  - Image parsers and metadata
+  - ImageTragick and similar risks
+  - Images with embedded payloads
+  - Excessive image dimensions
+  - Pixel bombs and decompression bombs
+  - EXIF and GPS metadata
+  - Safe transcoding
+  - Testing malformed images
+- level1: PDF and Complex Formats
+  level2:
+  - PDF objects and cross-reference tables
+  - JavaScript in PDFs
+  - Embedded files in PDFs
+  - External actions and links
+  - PDF parser resource exhaustion
+  - Malformed fonts and streams
+  - Rendering PDFs in an isolated environment
+  - Inspecting PDFs before distribution
+- level1: Serialization and Deserialization
+  level2:
+  - Serialization boundaries in applications
+  - Java native serialization
+  - ObjectInputStream and untrusted data
+  - Gadget chains
+  - Allowlisting deserializable classes
+  - Signing and verifying serialized objects
+  - Replacing with safe data formats
+  - Testing deserialization controls
+- level1: Schema Validation
+  level2:
+  - What is a schema
+  - Validating before deep parsing
+  - Strict schemas and unknown fields
+  - Required, optional, and default fields
+  - Length and quantity constraints
+  - Data types and value ranges
+  - Safe schema evolution
+  - Evidence of executed validation
+- level1: Canonicalization
+  level2:
+  - What is canonicalization
+  - Normalizing before and after validation
+  - Mismatches between representation and value
+  - Double encoding
+  - URLs, paths, and escape characters
+  - Unicode normalization
+  - Re-validating after decoding
+  - Preventing validation bypasses via canonicalization
+- level1: Encoding and Unicode
+  level2:
+  - UTF-8 and differing encodings
+  - BOM and hidden characters
+  - Invalid byte sequences
+  - Null bytes
+  - Unicode confusables
+  - Control characters
+  - Byte length vs. character length
+  - Testing parsers with anomalous Unicode
+- level1: Parser Differentials
+  level2:
+  - Multiple parsers for the same format
+  - Differences in file interpretation
+  - Parser confusion
+  - Validating with one parser and processing with another
+  - Round-tripping and information loss
+  - Canonical output
+  - Interoperability testing
+  - Preventing bypasses caused by parser differentials
+- level1: SSRF from File Content
+  level2:
+  - Files containing external URLs or resources
+  - External references in XML
+  - Links and images inside documents
+  - Callback URLs in webhook payloads
+  - Blocking network access when parsers do not need it
+  - Scheme and host allowlists
+  - Protecting metadata services
+  - Testing SSRF in parser pipelines
+- level1: Temporary Files and Storage
+  level2:
+  - Secure temporary directories
+  - Unpredictable temporary filenames
+  - Read and write permissions on temporary files
+  - Race conditions during file creation
+  - Symbolic links in temporary directories
+  - Cleaning up files on success or failure
+  - Separating in-progress files from approved files
+  - Checking for leftover temporary data
+- level1: Parser Isolation
+  level2:
+  - Process isolation
+  - Container isolation
+  - Sandboxes and seccomp
+  - Filesystem restrictions
+  - Network restrictions
+  - Running as an unprivileged user
+  - Timeouts and killing processes
+  - Evaluating isolation boundaries
+- level1: Content Disarm
+  level2:
+  - Content Disarm and Reconstruction (CDR)
+  - Separating needed content from dangerous elements
+  - Re-encoding images and documents
+  - Stripping macros and embedded objects
+  - Removing external links
+  - Preserving necessary metadata
+  - Comparing original and sanitized files
+  - Why CDR does not replace sandboxing
+- level1: Malware Scanning
+  level2:
+  - Antivirus and malware scanners
+  - When to scan in the pipeline
+  - Scanning before and after decompression
+  - Integrating scanners via services
+  - Scanner timeouts and errors
+  - Handling suspicious scan results
+  - Signature updates
+  - Never relying on scanning as the sole control
+- level1: Post-Parse Processing
+  level2:
+  - Mapping parsed data to domain objects
+  - Never trusting data solely because parsing succeeded
+  - Business validation after format validation
+  - Storing validated data
+  - Emitting events after validation
+  - Never executing commands from parsed fields
+  - Never rendering unsafe content directly
+  - Tracking file processing states
+- level1: Logging and Error Handling
+  level2:
+  - Parser errors and sensitive information
+  - Never logging raw file contents
+  - Never returning stack traces to clients
+  - Stable error codes for users
+  - Correlation IDs for investigation
+  - Distinguishing input errors from system errors
+  - Alerting on repeated errors
+  - Testing logs when parsers fail
+- level1: Java Parser Security
+  level2:
+  - java.nio.file and path operations
+  - Path.normalize and Path.toRealPath
+  - Secure Files.createTempFile usage
+  - InputStream and read limits
+  - BufferedInputStream and buffer sizing
+  - try-with-resources
+  - Timeouts in parser tasks
+  - Exception handling in Java
+- level1: Common Java Libraries
+  level2:
+  - Apache Commons Compress
+  - Apache Tika and file type detection
+  - Jackson JSON parser
+  - SnakeYAML
+  - JAXP XML parser
+  - PDFBox
+  - Apache POI
+  - Reading library security advisories
+- level1: Dependency Management
+  level2:
+  - Tracking parser dependencies
+  - CVEs in file processing libraries
+  - Version pinning and controlled updates
+  - SBOM for parser applications
+  - Auditing transitive dependencies
+  - SCA and build-blocking policies
+  - Evaluating major library upgrades
+  - CVE incident response workflow
+- level1: Parser Testing
+  level2:
+  - Unit tests for valid inputs
+  - Unit tests for malformed inputs
+  - Boundary value testing
+  - Negative testing for malicious files
+  - Fuzz testing
+  - Property-based testing
+  - Mutation testing for validation
+  - Measuring error-branch coverage
+- level1: Fuzzing and Corpus
+  level2:
+  - What is a fuzzing corpus
+  - Valid seed files
+  - Generating malformed mutations
+  - Fuzzing structure and size
+  - Monitoring crashes and timeouts
+  - Minimizing crashing inputs
+  - Fuzzing in an isolated environment
+  - Adding discovered test cases to regression suites
+- level1: Integration Testing
+  level2:
+  - Testing upload to storage
+  - Testing decompression to parsing
+  - Testing parsers with malware scanners
+  - Testing queues and retries
+  - Testing end-to-end timeouts
+  - Testing concurrent workers
+  - Testing filesystem permissions
+  - Testing dependency failures
+- level1: Operational Monitoring
+  level2:
+  - Parse duration and file sizes
+  - File rejection rates
+  - Error rates by format
+  - Parser memory and CPU usage
+  - Timeout counts
+  - Blocked archive counts
+  - Tracking parser versions
+  - Alerting on attack indicators
+- level1: Incident Response
+  level2:
+  - Quarantining suspicious files
+  - Halting exploited pipelines
+  - Collecting files and forensic evidence
+  - Identifying affected parser versions
+  - Searching for similar files
+  - Updating rules and configurations
+  - Notifying relevant teams
+  - Parser incident drills
+- level1: Practice Scenarios
+  level2:
+  - User avatar upload
+  - Extracting customer-submitted ZIP files
+  - Parsing XML from partner systems
+  - Importing CSV into a database
+  - Processing DOCX documents
+  - Parsing JSON from webhooks
+  - Scanning and storing PDF files
+  - Designing a secure file pipeline
+- level1: File Parser Security Checklists
+  level2:
+  - File type identification checklist
+  - Resource limits checklist
+  - Paths and temporary files checklist
+  - Archives and extraction checklist
+  - Format-specific parser checklist
+  - Isolation and system permissions checklist
+  - Dependencies and CVEs checklist
+  - Pre-release testing checklist
+- level1: Summary and Adoption Roadmap
+  level2:
+  - From untrusted input to safe output
+  - From format checks to business validation
+  - From a single parser to a multi-step pipeline
+  - From parser errors to operational monitoring
+  - Common mistakes
+  - Phased hardening plan
+  - Reviewing a Java file-processing module
+  - File Parser Security capstone exercise

@@ -1,0 +1,251 @@
+menu:
+- level1: Git Overview
+  level2:
+  - Role of Source Code Management in Software Development and DevOps
+  - Change History, Collaboration, and Reproducing a Code Version
+  - Local vs. Centralized vs. Distributed Version Control
+  - What Is Git and How It Differs from GitHub, GitLab, and Bitbucket
+  - Repository, Working Tree, Staging Area, and Commit History
+  - Basic Workflow from Editing to Committing and Sharing Changes
+  - Local Operations vs. Operations Requiring a Remote Connection
+  - Common Git Terminology and Reading Built-In Help Documentation
+- level1: Installation and Configuration
+  level2:
+  - Installing Git on Windows, Linux, and macOS and Verifying the Environment
+  - Using Git via Terminal, IDE, and GUI Clients
+  - System, Global, and Local Configuration Scopes and Precedence
+  - Configuring user.name and user.email and Commit Identity vs. Auth
+  - Configuring Default Editor, Diff Tool, and Default Branch Name
+  - Configuring Line Endings, Encoding, and Cross-Platform Considerations
+  - Inspecting Config Origins with git config and Resolving Overrides
+  - Setting Up Basic Aliases and Looking Up Commands with git help
+- level1: Repository Initialization
+  level2:
+  - Creating a Local Repository with git init and Choosing the Root Directory
+  - Cloning a Repository with git clone and Choosing the Target Directory
+  - Understanding the .git Directory and Repository Boundaries
+  - Standard Repository vs. Bare Repository
+  - Checking Initial Status and Creating the First Commit
+  - Putting an Existing Project Under Git and Reviewing Contents First
+  - Understanding Shallow Clones, History Limits, and Fetching Full History
+  - Avoiding Nested Repositories or Wrong Root Directories
+- level1: Git Data Model
+  level2:
+  - How Git Stores Snapshots vs. the Mental Model of Storing Patches
+  - Roles of Blob, Tree, Commit, and Tag Objects at a Conceptual Level
+  - Commit IDs, Abbreviated Hashes, and Content Integrity
+  - Parent-Child Commit Relationships and Reading the History Graph
+  - Branches as Moving Pointers and Tags as Version Milestones
+  - HEAD, the Current Branch, and the Detached HEAD State
+  - Relative References HEAD~n, HEAD^, and Merge Commit Parents
+  - Commit Reachability, the Reflog, and Local History Retention Limits
+- level1: Working Area and Staging
+  level2:
+  - Comparing Contents Across Working Tree, Staging Area, and HEAD
+  - 'File States: Untracked, Tracked, Modified, and Staged'
+  - Reading Full and Short git status Output and Current Branch Info
+  - Staging Changes with git add by File or Directory
+  - Staging Partial Changes with git add -p to Split Work
+  - Unstaging with git restore --staged While Preserving Working Edits
+  - Reviewing Unstaged and Staged Changes Before Committing
+  - Handling a Dirty Working Tree Before Switching Branches or Syncing
+- level1: Tracking Files
+  level2:
+  - Tracking New, Modified, and Deleted Files in Git
+  - Moving and Renaming with git mv and How Git Detects Renames
+  - Deleting Files with git rm and Untracking with git rm --cached
+  - Designing .gitignore for Source Code, Build Outputs, IDE, and Local Configs
+  - Ignore Patterns, Evaluation Order, Negations, and Ignored Directory Limits
+  - .gitignore vs. .git/info/exclude vs. Global Ignore Configuration
+  - Why Already-Tracked Files Stay Tracked and Diagnosing with git check-ignore
+  - Limits Around Empty Directories, File Permissions, and Symlinks
+- level1: Creating Commits
+  level2:
+  - Creating Commits with git commit and Reviewing Staged Changes
+  - Designing Small, Single-Purpose, Independently Reviewable Commits
+  - Writing Clear Commit Messages Explaining Problem, Change, and Reason
+  - Commit Message Conventions and Introduction to Conventional Commits
+  - Author vs. Committer and Author Date vs. Commit Date
+  - Limitations of git commit -a for New Untracked Files
+  - Checking Formatting, Relevant Tests, and Secrets Before Committing
+  - Avoiding Accidental Files, Mixed Concerns, and Untraceable Messages
+- level1: Reading History
+  level2:
+  - Browsing History with git log and Inspecting Commit Details
+  - Compact History Views with --oneline, --graph, and --decorate
+  - Filtering Commits by Author, Date, Message, and File Path
+  - Inspecting Commit Contents and Metadata with git show
+  - Tracking Single-File History and Caveats with git log --follow
+  - Reading Integration History with git log --first-parent
+  - Finding Commits Changing Strings or Patterns with git log -S and -G
+  - Identifying Which Branches or Tags Contain a Commit
+- level1: Comparing Changes
+  level2:
+  - 'Reading Diff Structure: Files, Hunks, Added Lines, and Removed Lines'
+  - Comparing Working Tree to Staging Area with git diff
+  - Comparing Staging Area to HEAD with git diff --staged
+  - Comparing Two Commits, Branches, or Version Tags
+  - Distinguishing A..B vs. A...B in git diff and git log
+  - Scoping Diffs by Path and Viewing Summaries with --stat and --name-status
+  - Identifying Diffs Caused by Whitespace, Line Endings, and Auto-Formatting
+  - Exporting, Checking, and Applying Basic Patches with git diff and git apply
+- level1: Branch Management
+  level2:
+  - Roles of Main Branches, Feature Branches, and Bugfix Branches
+  - Creating, Listing, and Switching Branches with git branch and git switch
+  - Creating Branches from Commits or Tags with the Right Starting Point
+  - Switching Branches with Uncommitted Changes and Handling Blocked Switches
+  - Branch Naming, Renaming, and Organizing Branch Lifecycles
+  - Deleting Merged Branches and Safe Delete vs. Force Delete
+  - Local Branches vs. Remote-Tracking Branches vs. Upstream Config
+  - Creating a Branch to Save Work from a Detached HEAD State
+- level1: Merging Branches
+  level2:
+  - Identifying Target Branch, Source Branch, and Merge Base Before Merging
+  - Fast-Forward Merges and How Git Advances Branch Pointers
+  - Three-Way Merges and the Role of Merge Commits
+  - Running git merge and Inspecting Results Before Finalizing
+  - Effects of --ff-only, --no-ff, and --squash on Commit History
+  - Choosing Merge, Squash Merge, or Rebase Based on Team Goals
+  - Aborting an In-Progress Merge and Restoring Working State
+  - Post-Merge Testing and Catching Logical Conflicts After Clean Merges
+- level1: Resolving Conflicts
+  level2:
+  - Why Conflicts Happen in Merge, Rebase, Cherry-Pick, and Stash Apply
+  - Reading Unmerged Paths and Conflict Markers
+  - Understanding Base, Ours, and Theirs Including Rebase Semantics
+  - Resolving Same-Line Conflicts While Preserving Both Parties' Intent
+  - Handling Delete/Modify, Rename, Binary, and Auto-Generated File Conflicts
+  - Using Editors or Mergetools and Reviewing the Full Resulting Diff
+  - Marking Conflicts Resolved, Continuing, or Aborting In-Progress Operations
+  - Testing Resolutions and Reducing Conflicts via Small Commits and Frequent Syncs
+- level1: Rewriting History
+  level2:
+  - When Local History Rewrites Are Safe vs. Risks to Shared History
+  - Modifying the Latest Commit with git commit --amend and Commit Hash Changes
+  - Rebasing a Branch onto a New Base and How It Differs from Merge
+  - Interactive Rebase to Reorder, Squash, Reword, or Drop Commits
+  - Splitting Large Commits and Using Fixup and Autosquash for Review Prep
+  - Handling Conflicts, Continuing, Skipping, or Aborting a Rebase
+  - Applying Selected Commits with git cherry-pick and Managing Duplicates
+  - Creating Safety Backups, Verifying History, and Coordinating Rewritten Pushes
+- level1: Undoing and Recovery
+  level2:
+  - Choosing Restore, Reset, or Revert by Scope and Sharing State
+  - Restoring File Contents with git restore and Recognizing Irreversible Loss
+  - Comparing git reset --soft, --mixed, and --hard Across HEAD, Index, and Worktree
+  - Undoing Shared Commits with git revert While Preserving History
+  - Mainline Parent Selection When Reverting Merge Commits and Future Merges
+  - Finding and Recovering Lost Commits or Branches with git reflog
+  - Previewing Untracked Files with git clean -n Before Cleaning
+  - Recovery Limits for Uncommitted Changes and Garbage-Collected Data
+- level1: Stashing Work
+  level2:
+  - When to Use Stash vs. Temporary Commits vs. Separate Branches
+  - Saving Changes with git stash push and Clear Descriptive Messages
+  - Including Untracked or Ignored Files and Their Side Effects
+  - Listing, Inspecting Diffs, and Selecting a Stash to Restore
+  - git stash apply vs. pop and Restoring Staged Index State
+  - Resolving Conflicts on Stash Apply and Checking Whether Stash Remains
+  - Creating a Branch from a Stash and Cleaning Up Verified Stashes
+  - Limits of Local Stashes and Avoiding Stash as Long-Term Backup
+- level1: Remote Connections
+  level2:
+  - Role of Remotes and origin vs. upstream Conventions in Collaboration
+  - Adding, Listing, Renaming, Updating URLs, and Removing Remotes with git remote
+  - Choosing HTTPS vs. SSH and Distinguishing Required Credentials
+  - Generating and Protecting SSH Keys and Verifying Host Keys
+  - Using Scoped Tokens and Storing Credentials via Credential Helpers
+  - Verifying Read/Write Permissions and Troubleshooting Basic Auth Errors
+  - Setting Upstream Tracking with git push -u and Reading Tracking Config
+  - Working with Multiple Remotes in Personal and Team Repositories
+- level1: Remote Synchronization
+  level2:
+  - What Fetch Updates and Why git fetch Does Not Auto-Merge Locally
+  - Reading Ahead/Behind Counts and Diverged Branches Before Syncing
+  - git pull with Merge, Rebase, and --ff-only Modes
+  - Pushing Commits with git push to the Right Remote and Target Branch
+  - Handling Non-Fast-Forward Push Rejections Without Losing Team Work
+  - Risks of Force Push, Limits of --force-with-lease, and Coordination Rules
+  - Deleting Remote Branches and Cleaning Tracking Refs with fetch --prune
+  - Syncing a Fork with Upstream and Verifying Local and Remote States
+- level1: Collaboration Workflows
+  level2:
+  - Aligning on Main Branch, Commit Conventions, Ownership, and Integration
+  - Feature Branch Workflow from Task Assignment to Completed Change
+  - Collaborating Directly in a Shared Repo vs. Fork-Based Workflows
+  - Overview of GitHub Flow, Trunk-Based Development, and Release Branches
+  - Linking Issues, Branches, and Commits to Preserve Task Context
+  - Breaking Down Changes and Coordinating Overlapping Code Edits
+  - Syncing Feature Branches During Development and Before Review
+  - Hotfix Workflows, Cherry-Pick Backports, and Post-Integration Branch Cleanup
+- level1: Pull Requests and Code Review
+  level2:
+  - Pull Requests, Merge Requests, and Their Role in Change Control
+  - Selecting Base and Head Branches and Reviewing Diff Scope Before Opening
+  - Writing Titles, Descriptions, Issue Links, and Verification Evidence
+  - Using Drafts, Assigning Reviewers, and Defining Review Readiness
+  - Reviewing Correctness, Maintainability, Tests, and Security Risks
+  - Responding to Comments, Pushing Updates, and Keeping Discussions Traceable
+  - Understanding CI Status, Post-Approval Changes, and Re-Review Requests
+  - Selecting Merge Strategies, Verifying Integration, and Closing Linked Work
+- level1: Repository Protection
+  level2:
+  - Role-Based Permissions, Least Privilege, and Timely Access Revocation
+  - Protecting Main Branches from Direct Pushes, Force Pushes, and Deletion
+  - Enforcing Required Reviews, Status Checks, and Merge Conditions
+  - Assigning Path-Based Reviewers and the Role of CODEOWNERS
+  - Signed Commits and Tags vs. Code Quality Guarantees
+  - Preventing Secret Leaks with Ignore Rules, Pre-Commit Checks, and Scanning
+  - 'Responding to Token Leaks: Revocation, Rotation, and History Cleanup'
+  - Protecting Release Tags, Controlling Overrides, and Auditing Access Logs
+- level1: Repository Content Management
+  level2:
+  - Deciding What Belongs in Version Control vs. Caches, Builds, and Temp Files
+  - Managing Config Templates and Separating Environment-Specific Settings
+  - Configuring .gitattributes for Line Endings, Text Files, and Binary Files
+  - Standardizing Formatting to Reduce Noisy Diffs and Unnecessary Conflicts
+  - Git Limits with Large Files and Principles of Using Git LFS
+  - Tracking Dependencies via Submodules and Clone/Update Considerations
+  - Choosing Monorepo vs. Multi-Repo Based on Source Management Needs
+  - Maintaining README, CONTRIBUTING, and Repo Conventions for Onboarding
+- level1: Tags and Versioning
+  level2:
+  - Tags vs. Release Branches vs. Hosted Git Platform Releases
+  - Comparing Lightweight Tags, Annotated Tags, and Signed Tags
+  - Creating, Inspecting, and Verifying Tags on the Exact Release Commit
+  - Deliberately Pushing Single or Selected Tags to a Remote
+  - Version Naming Conventions and Basic Semantic Versioning
+  - Managing Pre-Releases, Patches, and Maintenance Branches
+  - Generating Changelogs and Release Notes from Commits and Pull Requests
+  - Risks of Moving or Deleting Published Tags and Preserving Release Milestones
+- level1: Release Traceability
+  level2:
+  - Building Traceability Chains from Requirements and Issues to Commits, PRs, and Tags
+  - Pinpointing the Exact Commit Used to Build a Release
+  - Recording Commit SHA, Tag, and CI Run ID in Build Metadata
+  - Linking Artifacts and Deployment Records Back to Source Versions
+  - Comparing Two Releases to List Changes, Authors, and Pull Requests
+  - Using git blame to Inspect Change Context Alongside Review History
+  - Using git bisect with Reproduction Tests to Find Regression Commits
+  - Code Revert vs. Forward Hotfix vs. Artifact Rollback During Incidents
+- level1: Git Diagnostics
+  level2:
+  - Gathering Status, Branches, Remotes, and Logs Before Intervening
+  - Recovering from Committing to the Wrong Branch, Detached HEAD, or Missing Upstream
+  - Diagnosing Missing Commits After Fetch or Incomplete History Clones
+  - Distinguishing Auth, Permission, Network, and Incorrect Remote URL Errors
+  - Explaining Unexpected Diffs from Line Endings, Case Sensitivity, and File Modes
+  - Recognizing In-Progress Merge, Rebase, or Cherry-Pick States and Finishing Cleanly
+  - Handling Repository Lock Messages by Checking Active Processes First
+  - Checking Integrity with git fsck and Understanding Clones, Backups, and Recovery Limits
+- level1: Capstone Labs
+  level2:
+  - 'Lab: Initialize a Project, Configure Git, and Build Clean Commit History'
+  - 'Lab: Partial Staging, Ignore Rules, and Pre-Commit Diff Inspection'
+  - 'Lab: Branching, Merging, and Resolving Conflicts with Tests'
+  - 'Lab: Rebasing, Cherry-Picking, and Recovering Commits via Reflog'
+  - 'Lab: Collaborating Across Two Clones, Rejected Pushes, and Fork Syncing'
+  - 'Lab: Opening a PR, Code Review, Addressing Feedback, and Branch Protection'
+  - 'Lab: Tagging, Release Notes, and Tracing Artifacts to Exact Commits'
+  - 'Final Assessment: Investigating a Regression and Explaining Full Change History'

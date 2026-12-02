@@ -1,0 +1,191 @@
+menu:
+- level1: Java 22 Roadmap
+  level2:
+  - 'Learning Scope: Java 22 Features Still Useful in Modern Java'
+  - Distinguishing Standard Features, Preview Features, and Incubator Modules
+  - Java 22's Role in Java History and Choosing a Supported JDK
+  - 'Finalized Java 22 Features: FFM, Unnamed Variables, Multi-File Source Execution, and G1 Region Pinning'
+  - 'Stream Gatherers and Class File API: From Java 22 Preview to Standard in JDK 24'
+  - 'Scoped Value, Flexible Constructor Bodies, and Compact Source Files: Comparing with Standard JDK 25'
+  - 'Structured Concurrency and Vector API: Tracking Status and APIs for Your Target JDK'
+  - Reading JEPs and Version-Specific API Docs to Avoid Copying Changed Preview Syntax
+- level1: Unnamed Variables and Patterns
+  level2:
+  - 'JEP 456: Purpose and Scope of Underscores as Unnamed Variables or Patterns'
+  - Distinguishing Unnamed Variables, Unnamed Patterns, and Named Pattern Variables
+  - Declaring Unnamed Local Variables and Initializer Expression Requirements
+  - Using Unnamed Variables in Loops When Only Side Effects or Iteration Count Matter
+  - Ignoring Unused Lambda Parameters While Keeping Functional Contracts Clear
+  - Ignoring Exception Objects in catch When Exception Details Are Unneeded
+  - Managing Resources with try-with-resources When the Resource Name Is Unused in the Block
+  - Using Unnamed Patterns to Omit Components of Nested Record Patterns
+  - Using Unnamed Pattern Variables in switch and instanceof When Only Type Checking Matters
+  - Exhaustiveness, Branch Ordering, and null Handling When Combining Unnamed Patterns with switch
+  - Valid Scope of Underscores, Repeated Declarations, and Errors When Reading Unnamed Variables
+  - Refactoring Code with Unnamed Variables While Preserving Clarity and Meaningful Error Handling
+- level1: Foreign Memory
+  level2:
+  - JEP 454 and the Standard Model of the Foreign Function & Memory API in java.lang.foreign
+  - 'MemorySegment: On-Heap and Off-Heap Regions, Sizes, and Addresses'
+  - 'Arena.ofConfined, Arena.ofShared, Arena.ofAuto, and Arena.global: Ownership and Lifecycles'
+  - Allocating Memory Regions with Arena and Deterministic Release via try-with-resources
+  - Reading and Writing Data via ValueLayout with Data Types, Byte Order, and Alignment
+  - MemoryLayout, StructLayout, and SequenceLayout for Describing Native Data Structures
+  - Padding, Offsets, and Alignment When Mapping C Structs to Java
+  - Layout Paths and VarHandle for Accessing Fields in Nested Structures
+  - Slicing, Copying, Filling, and Converting Between MemorySegment, Arrays, and ByteBuffer
+  - Memory-Mapping Files Using FileChannel and Arena
+  - Bounds Safety, Lifetime Safety, and Thread-Confinement Checks
+  - Pointers, Unbounded Memory Regions, and Responsibilities When Using reinterpret
+- level1: Calling Native Functions
+  level2:
+  - Calling C Libraries Using Linker, SymbolLookup, and FunctionDescriptor
+  - Finding Symbols in Path-Loaded Libraries, Class Loader Libraries, and Default Platform Libraries
+  - Describing Parameters and Return Values According to Platform ABI
+  - Creating Downcall Handles and Invoking Native Functions via MethodHandle
+  - Passing Integers, Floating-Point Numbers, Pointers, and Structs Between Java and C
+  - String Encoding, Null Terminators, and Buffer Management in Native Interop
+  - Receiving Results in Caller-Allocated Memory and Clarifying Freeing Responsibilities
+  - Creating Upcall Stubs So Native Libraries Can Call Back into Java
+  - Callback Lifecycles, Multi-Threaded Access, and Preventing Exceptions from Crossing Native Boundaries
+  - Variadic Functions and Matching Linker Options to Native Signatures
+  - Capturing Call State Such as errno and Interpreting Library Error Conventions
+  - Configuring Native Access Permissions for Classpath or Named Modules per Target JDK
+  - Checking Portability, Packaging Native Libraries, and Choosing FFM for Parts of JNI Integrations
+- level1: Stream Gatherers
+  level2:
+  - JEP 461 and the Path to the Standard Stream Gatherers API in JDK 24
+  - Stream.gather and Differences Among Gatherer, Collector, map, and flatMap
+  - Stateless and Stateful Intermediate Transformation Models
+  - Gatherers.windowFixed for Partitioning Streams into Non-Overlapping Windows
+  - Gatherers.windowSliding for Processing Sliding Windows and Consecutive Elements
+  - Gatherers.fold for Accumulating and Emitting a Result Upon Completion
+  - Gatherers.scan for Emitting Running Accumulations per Element
+  - Gatherers.mapConcurrent and Limiting Concurrent Task Count
+  - Result Ordering, Exceptions, and Overhead in Concurrent Mapping
+  - Combining Gatherers with filter, map, limit, and Terminal Operations
+  - Assessing Memory Usage and Short-Circuiting When Processing Large or Infinite Streams
+  - Migrating Java 22 Preview Examples to the Standard Gatherers API on Newer JDKs
+- level1: Custom Gatherers
+  level2:
+  - Input, State, and Output Type Parameters of a Gatherer
+  - Initializer, Integrator, Combiner, and Finisher in the Processing Lifecycle
+  - Emitting Zero, One, or Multiple Output Elements via Downstream.push
+  - Stop Signals from Integrators and Handling Downstream Rejection
+  - Designing Sequential Gatherers with Gatherer.ofSequential
+  - Designing Parallel-Capable Gatherers with Order-Preserving State Combination
+  - Composing Gatherers with andThen and Separating Responsibilities per Stage
+  - Handling Remaining Buffered Data in Finisher When Upstream Completes
+  - Testing Empty Streams, Partial Windows, Short-Circuiting, Exceptions, and Parallel Execution
+  - 'Exercises: Batching, Consecutive Deduplication, and Windowed Event Aggregation'
+- level1: Class File API
+  level2:
+  - JEP 457 and the Path to the Standard Class File API in JDK 24
+  - Role of java.lang.classfile in Analyzing, Generating, and Transforming Bytecode
+  - Parsing Class Bytes into ClassModel and Traversing Structures via the Element Model
+  - Inspecting FieldModel, MethodModel, CodeModel, and Class File Attributes
+  - Generating Classes, Fields, and Methods with Builders Using Valid Type Descriptors
+  - Reading and Generating Bytecode Instructions, Labels, Branches, and Exception Handlers
+  - Constant Pool, Constant Descriptors, and Symbolic References in Bytecode
+  - Transforming Classes or Methods with transform While Preserving Unmodified Elements
+  - Injecting Logging or Timing into Bytecode While Preserving Method Behavior
+  - Stack Maps, Bytecode Verification, and Handling Errors During Class Loading
+  - Class File Versions, New Attributes, and Compatibility Limits Across JDKs
+  - Comparing the Standard API Against Java 22 Preview Examples and Existing Bytecode Libraries
+  - 'Exercises: Method Statistics, Simple Class Generation, and Post-Transform Verification'
+- level1: Multi-File Source Execution
+  level2:
+  - 'JEP 458: Running Multi-File Java Programs Directly with the Source Launcher'
+  - Selecting the Entry-Point File and Running the Program via java with Source Files
+  - How the Launcher Locates and Compiles Source Files Referenced by the Program
+  - Packages, Source Roots, and Organizing Dependent Source Files
+  - Program Arguments, JVM Options, and Selecting Language Levels with --source
+  - Combining Source Files with Classpath Libraries and Identifying Class Conflicts
+  - Limits When Working with Modules, Annotation Processors, and Complex Build Pipelines
+  - Diagnosing Missing Sources, Package Mismatches, Class-Not-Found, and Compilation Errors
+  - Organizing Command-Line Utilities and Multi-File Learning Examples
+  - When to Use the Source Launcher vs. Switching to a Full Build Tool
+- level1: G1 and Region Pinning
+  level2:
+  - 'JEP 423: G1 Region Pinning and Issues When Native Code Pins Heap Regions'
+  - JNI Critical Regions via GetPrimitiveArrayCritical and GetStringCritical
+  - How G1 Preserves Pinned Regions While Continuing to Collect Unpinned Regions
+  - Effects on Latency, Throughput, and Allocation Behavior
+  - Limits of Region Pinning When Pinned Region Counts or Pin Durations Grow High
+  - Distinguishing GC Region Pinning from Virtual Thread Carrier-Thread Pinning
+  - Observing GC Behavior with Unified Logging, JFR, and Native-Call Workloads
+  - Designing Short JNI Critical Sections and Releasing Resources Promptly
+  - Measuring Impact on the Target JDK Under Realistic Loads Before Tuning G1 Settings
+- level1: Flexible Constructor Bodies
+  level2:
+  - From JEP 447 in Java 22 to Standard Flexible Constructor Bodies in JDK 25
+  - Organizing Prologue and Epilogue Logic Around super or this Constructor Calls
+  - Validating Parameters and Normalizing Data Before Invoking Superclass Constructors
+  - Using Local Variables and Shared Computations to Prepare Constructor Arguments
+  - Early Construction Context and Restrictions on Accessing this, super, and Instance Methods
+  - Allowed Field Assignments Before Constructor Calls Under Current Language Rules
+  - Initialization Order of Fields, Instance Initializers, and Constructor Chains
+  - Exceptions, Side Effects, and Avoiding Leaking Partially Initialized Objects
+  - Migrating Input Validation Code to the Standard Syntax and Checking Compiler Errors
+- level1: Compact Source Files
+  level2:
+  - From JEP 463 in Java 22 to Standard Compact Source Files in JDK 25
+  - Writing Small Programs with Instance main Methods and Minimal Boilerplate
+  - Supported main Method Forms and Entry-Point Selection Rules
+  - Declaring Fields, Helper Methods, and Instantiating Objects in Compact Source Files
+  - Implicit Imports and Using java.lang.IO on JDKs Supporting the Standard Release
+  - Reading Input, Printing Output, and Handling Errors in Small CLI Programs
+  - Running Compact Source Files vs. Multi-File Source Execution Under JEP 458
+  - Package, Class Name, and Scalability Limits of Compact Source Files
+  - Migrating Programs to Named Classes and Project Structures as Scope Grows
+- level1: Scoped Values
+  level2:
+  - From JEP 464 in Java 22 to Standard Scoped Values in JDK 25
+  - Passing Immutable Dynamic-Scope Context and Comparing with ThreadLocal
+  - Creating ScopedValue Keys and Controlling Key Visibility Across an Application
+  - Binding Values with ScopedValue.where and Executing Within run or call Scopes
+  - Reading Values, Checking Bindings, and Handling Unbound Keys
+  - Nested Scopes, Binding Shadowing, and Context Restoration on Scope Exit
+  - Context Inheritance Supported by StructuredTaskScope in Your Target JDK
+  - Separating Binding Scope from Thread Safety of Referenced Objects
+  - Use Cases for Request IDs, User Identity, and Per-Request Configuration
+  - Migrating Preview Examples or Suitable ThreadLocal Contexts to Standard ScopedValue
+- level1: Structured Concurrency
+  level2:
+  - JEP 462 in Java 22 and the Structured Concurrency Roadmap Across Subsequent JDKs
+  - Parent-Child Task Relationships, Lifecycles, and Bounded Task Completion Rules
+  - Using StructuredTaskScope with the Exact Preview API of Your Target JDK
+  - Forking Subtasks, Joining Completion, and Retrieving Results per Scope Contract
+  - Policies for Awaiting All Results, Fail-Fast Shutdown, and Succeeding on First Result
+  - Error Propagation, Canceling Sibling Tasks, and Proper Interruption Handling
+  - Timeouts, Deadlines, and Closing Scopes When Subtasks Are Still Running
+  - Combining Virtual Threads with I/O Tasks and Bounding External Resources
+  - Combining ScopedValue to Propagate Context Across Task Trees
+  - Testing Success, Partial Failure, Timeout, and Task-Leak Scenarios
+  - Migrating Java 22 Examples to Target JDKs and Managing --enable-preview Requirements
+- level1: Vector API
+  level2:
+  - JEP 460 in Java 22 and Checking Incubator Status in Your Target JDK
+  - SIMD Model, Lanes, Vectors, and Workloads Suited for Data-Parallel Processing
+  - Enabling the jdk.incubator.vector Module with --add-modules
+  - VectorSpecies, Lane Counts, and Choosing Platform-Appropriate Species
+  - Loading, Computing, and Storing Data Using Integral and Floating-Point Vector Types
+  - VectorMask and Handling Tail Elements When Length Is Not a Multiple of Lanes
+  - Arithmetic Operations, Comparisons, Element Selection, and Combining Masks
+  - Reductions, Type Conversions, and Lane Rearrangements per Algorithm Needs
+  - Floating-Point Result Differences and Precision Requirements When Vectorizing
+  - Evaluating Hardware Support, JIT Compilation, and Scalar Fallback Paths
+  - 'Exercises: Dot Product, Data Filtering, and Comparing Performance Against Scalar Loops'
+- level1: Application and Upgrades
+  level2:
+  - 'Building a Feature Matrix by JDK: Java 22 Origin, Current Status, and Runtime Flags'
+  - Aligning JDK Versions Across IDE, javac, java, and Build Tools per Exercise
+  - Rules for Compiling and Running Preview Features Within One JDK vs. Incubator Modules
+  - Selecting --release Appropriately and Understanding Limits When Calling Newer JDK APIs
+  - 'FFM Exercise: Reading Binary Structs and Invoking a Native Library Function'
+  - 'Gatherers Exercise: Windowed Stream Processing with Bounded Memory'
+  - 'Class File API Exercise: Analyzing Methods and Verifying Transformed Bytecode'
+  - 'Request Context Exercise: ScopedValue and Task Trees on Supporting JDKs'
+  - Benchmarking with JMH, Warmup Control, and GC Analysis Instead of Judging by Syntax
+  - Moving Off Java 22 to a Supported JDK and Replacing Preview APIs with Finalized Versions
+  - Reviewing Compatibility, Native Access Config, and Deployment Docs Before Production Use

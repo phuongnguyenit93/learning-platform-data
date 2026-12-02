@@ -1,0 +1,402 @@
+menu:
+- level1: Cloud Security Foundations
+  level2:
+  - Objectives and scope of cloud security and governance
+  - Public, private, hybrid, and multicloud deployment models
+  - Shared responsibility boundaries in IaaS, PaaS, and SaaS
+  - Confidentiality, integrity, availability, and privacy in the cloud
+  - Threats, vulnerabilities, risks, and security controls
+  - Trust boundaries, multi-tenancy, and resource isolation
+  - Resource lifecycles and how the attack surface evolves
+  - Zero Trust principles in cloud architecture
+  - Defense in depth and secure-by-default design principles
+- level1: Governance and Accountability Models
+  level2:
+  - Aligning cloud security strategy with business objectives
+  - Roles of leadership, system owners, data owners, and security teams
+  - Defining RACI responsibilities between organization and cloud provider
+  - Organizing a Cloud Center of Excellence and platform teams
+  - Choosing centralized, decentralized, or federated governance models
+  - Delegating decision authority across organization, business units, and product teams
+  - Integrating security reviews into the cloud service lifecycle
+  - Establishing architecture review boards and change approval workflows
+  - Cloud governance capability maturity roadmap
+- level1: Cloud Risk Management
+  level2:
+  - Defining scope, assets, and stakeholders for risk assessments
+  - Business impact analysis and service criticality tiers
+  - Establishing risk appetite, tolerance, and acceptance thresholds
+  - Threat modeling from data flows and trust boundaries
+  - Building scenarios for data loss, privilege compromise, and service disruption
+  - Estimating likelihood, impact, and risk severity
+  - Assessing inherited risks from providers and managed services
+  - Maintaining a risk register and assigning remediation owners
+  - Choosing to mitigate, avoid, transfer, or accept risk
+  - Tracking residual risk and re-evaluating when architecture changes
+- level1: Policies and Control Standards
+  level2:
+  - Distinguishing policies, standards, procedures, and guidelines
+  - Building a cloud security control catalog
+  - Classifying preventive, detective, and corrective controls
+  - Distinguishing inherited, shared, and customer-implemented controls
+  - Defining minimum security baselines by resource type
+  - Applying control requirements by data sensitivity and environment
+  - Translating policy requirements into technical guardrails
+  - Managing exceptions with owners, expiration dates, and compensating controls
+  - Versioning, communicating, and reviewing policy effectiveness
+- level1: Compliance and Data Sovereignty
+  level2:
+  - Identifying compliance obligations by industry, region, and data type
+  - Mapping controls to ISO 27001, ISO 27017, and ISO 27018
+  - Using NIST CSF and NIST SP 800-53 to build a control program
+  - Assessing cloud providers with CSA Cloud Controls Matrix and STAR
+  - Selecting CIS Benchmarks aligned to platform and service versions
+  - Scoping cardholder data and PCI DSS responsibilities in the cloud
+  - Translating personal data protection requirements into technical controls
+  - Distinguishing data residency, sovereignty, and cross-border transfers
+  - Designing retention, deletion, and legal hold per regulatory requirements
+  - Conducting privacy impact assessments before deploying services
+  - Maintaining an obligation, control, and compliance evidence matrix
+- level1: Resource Organization and Landing Zones
+  level2:
+  - Designing organization structures, folders, accounts, subscriptions, and projects
+  - Separating production, staging, development, and sandbox environments
+  - Protecting root accounts and organization-level administrative accounts
+  - Designing landing zones with network, identity, and logging boundaries
+  - Organizing dedicated accounts or projects for security and operations
+  - Restricting deployment regions and allowlisted cloud services
+  - Enforcing inherited guardrails across the organization hierarchy
+  - Standardizing resource naming, tagging, ownership, and cost centers
+  - Automating new account provisioning with baseline security controls
+  - Decommissioning and closing cloud environments through formal workflows
+- level1: Asset Inventory and Attack Surface
+  level2:
+  - Collecting asset inventories from control plane APIs and discovery sources
+  - Mapping relationships among resources, identities, data, and services
+  - Verifying ownership and criticality for every asset
+  - Detecting unmanaged resources and shadow cloud activity
+  - Inventorying domains, public IPs, and Internet-exposed services
+  - Identifying publicly exposed data stores and management endpoints
+  - Tracking ephemeral, orphaned, or end-of-life resources
+  - Measuring inventory coverage and reconciling assets across sources
+- level1: User Identity and Federation
+  level2:
+  - Designing identity sources and trust domains for cloud users
+  - Integrating single sign-on with SAML and OpenID Connect
+  - Enforcing multi-factor authentication and phishing-resistant auth
+  - Managing workforce lifecycles from onboarding access to revocation
+  - Automating identity and group synchronization with SCIM
+  - Enforcing conditional access by device posture, location, and risk level
+  - Protecting login sessions, cookies, tokens, and session lifetimes
+  - Restricting access for guests, partners, and contractors
+  - Securing logins across web consoles, CLIs, and admin tools
+  - Validating attributes, audiences, and trust conditions during federation
+- level1: Authorization and Privileged Access
+  level2:
+  - Designing authorization models with RBAC, ABAC, and resource-based policies
+  - Evaluating effective permissions from allow and explicit deny policies
+  - Bounding permissions with organization-level guardrails and permission boundaries
+  - Designing task- and environment-specific least-privilege permissions
+  - Enforcing separation of duties across admin, dev, deploy, and audit roles
+  - Managing privileged access with PAM and time-bound approvals
+  - Applying Just-in-Time and Just-Enough-Access controls
+  - Designing emergency accounts and testing break-glass procedures
+  - Using CIEM to detect excess permissions and privilege escalation paths
+  - Conducting periodic access reviews and access recertification
+  - Recording, monitoring, and investigating privileged admin sessions
+- level1: Machine Identity and Secrets Management
+  level2:
+  - Distinguishing workload identities, service accounts, and managed identities
+  - Aligning machine identity lifecycles with workload lifecycles
+  - Preferring short-lived credentials and eliminating static access keys
+  - Configuring workload identity federation for workloads and automation
+  - Controlling trust relationships for cross-account access
+  - Inventorying and classifying passwords, API keys, tokens, and certificates
+  - Organizing secret vaults and fine-grained retrieval policies
+  - Delivering secrets to applications without embedding them in code or images
+  - Automating credential rotation, revocation, and replacement
+  - Detecting exposed secrets and containing blast radius
+  - Authenticating service-to-service traffic with workload identity and mTLS
+- level1: Data Protection and Privacy
+  level2:
+  - Classifying data and mapping cloud data flows
+  - Discovering sensitive data and assessing data posture with DSPM
+  - Applying data minimization and purpose limitation
+  - Designing data access controls aligned with sensitivity levels
+  - Preventing public sharing and unauthorized data distribution
+  - Isolating data across customers, business units, and environments
+  - Masking, tokenizing, and pseudonymizing personal data
+  - Protecting data used in development, testing, and analytics
+  - Detecting and preventing data exfiltration with DLP
+  - Enforcing retention, secure deletion, and data subject requests
+  - Embedding privacy by design into cloud services
+- level1: Encryption and Key Governance
+  level2:
+  - Selecting encryption at rest, in transit, and in use
+  - Designing TLS and certificate validation for cloud connections
+  - Distinguishing provider-managed keys from customer-managed keys
+  - Choosing KMS, HSM, BYOK, and external key management models
+  - Understanding envelope encryption and data key to master key relationships
+  - Designing key usage policies and separating key administrators
+  - Managing key lifecycles from creation to controlled destruction
+  - Managing PKI, automated certificate issuance, and renewal
+  - Ensuring data recoverability if keys are compromised or unavailable
+  - Monitoring cryptographic operations and anomalous key access
+  - Evaluating confidential computing for data in use
+- level1: Cloud Networking and Connectivity
+  level2:
+  - Designing secure VPCs or VNets, subnets, and route tables
+  - Segmenting networks by workload trust level and criticality
+  - Combining security groups, network ACLs, and cloud firewalls
+  - Restricting lateral traffic between application and data tiers
+  - Designing hybrid connectivity via VPN and dedicated links
+  - Controlling VPC peering, transit gateways, and cross-account connections
+  - Accessing cloud services over private endpoints
+  - Protecting DNS, internal name resolution, and management domains
+  - Controlling outbound traffic via NAT, proxies, and egress filtering
+  - Reducing public IP exposure and hardening administrative access paths
+  - Designing network-layer DDoS resilience
+  - Verifying network paths and diagnosing policy violations
+- level1: Virtual Machine and OS Security
+  level2:
+  - Building golden images and minimal OS baselines
+  - Verifying image provenance, secure boot chains, and VM integrity
+  - Administering VMs via controlled sessions and time-bound access
+  - Restricting OS privileges and service process permissions
+  - Protecting instance metadata endpoints and VM-attached credentials
+  - Deploying EDR and CWPP for VM workloads
+  - Securing disks, snapshots, and shared images
+  - Updating VMs via patching or immutable image replacement
+  - Maintaining security controls during workload autoscaling
+- level1: Container and Kubernetes Security
+  level2:
+  - Defining shared responsibilities in self-managed vs. managed Kubernetes
+  - Building minimal container images and running as non-root users
+  - Securing registries and controlling image pull and push permissions
+  - Hardening the Kubernetes API, control plane, and authentication config
+  - Designing namespaces, RBAC, and multi-tenant boundaries
+  - Restricting pod privileges, Linux capabilities, and host access
+  - Enforcing Pod Security Standards and admission policies
+  - Managing service accounts and workload identities in clusters
+  - Protecting Secrets, configurations, and volumes for container apps
+  - Controlling pod traffic with NetworkPolicies
+  - Hardening nodes and orchestrating safe cluster upgrades
+  - Detecting anomalous runtime behavior and container escapes
+- level1: Serverless and Managed Services
+  level2:
+  - Identifying the attack surface of FaaS, PaaS, and managed platforms
+  - Designing per-function and per-task least-privilege execution roles
+  - Authenticating event sources and restricting invocation triggers
+  - Validating input payloads and handling untrusted events
+  - Securing environment variables, temp storage, and function connections
+  - Controlling dependencies, runtimes, and function versions
+  - Securing workflows, scheduled jobs, and event-driven chains
+  - Limiting concurrency, execution timeouts, and serverless resource abuse
+  - Managing deployment settings, rollbacks, and PaaS admin permissions
+- level1: Storage and Data Service Security
+  level2:
+  - Securing connections, authentication, and config for managed databases
+  - Enforcing data authorization at database, table, row, and column levels
+  - Controlling buckets, objects, ACLs, and storage sharing policies
+  - Limiting permissions and lifetimes of pre-signed data access URLs
+  - Securing file storage, mount targets, and protocol access controls
+  - Hardening managed caches and key-value stores
+  - Controlling producer, consumer, and admin rights on queues, topics, and streams
+  - Governing query and sharing permissions in data lakes and data warehouses
+  - Protecting data copies, exports, and ingestion pipelines
+- level1: Application, API, and Edge Security
+  level2:
+  - Threat modeling cloud-hosted web applications
+  - Authenticating APIs and validating tokens at the right service boundaries
+  - Enforcing object-level and function-level API authorization
+  - Validating schemas, webhook signatures, and request freshness
+  - Preventing SSRF and abuse of internal resource access
+  - Enforcing rate limits, quotas, and bot controls at the API gateway
+  - Configuring WAF rules and managing rule lifecycles
+  - Protecting CDNs, origin servers, and cached content
+  - Preventing information disclosure via responses, headers, and app logs
+  - Verifying tenant isolation in SaaS applications
+- level1: AI and Machine Learning Service Security
+  level2:
+  - Defining responsibilities for model APIs and managed AI platforms
+  - Controlling training, evaluation, and inference data by sensitivity
+  - Securing notebooks, training jobs, and data store permissions
+  - Governing access, provenance, and integrity of model registries
+  - Limiting data sent to models and configuring provider retention policies
+  - Securing RAG retrieval with source document access controls
+  - Restricting AI agent tool-calling permissions against prompt injection
+  - Protecting inference endpoints and monitoring quota abuse
+  - Conducting security reviews before promoting AI workloads to production
+- level1: Software Supply Chain and CI/CD
+  level2:
+  - Threat modeling source code, pipelines, and build artifacts
+  - Protecting repositories, release branches, and pipeline edit permissions
+  - Isolating runners and minimizing build job privileges
+  - Configuring identity federation between CI/CD and deployment accounts
+  - Scanning source code, dependencies, and secrets before packaging
+  - Generating SBOMs and tracking components across releases
+  - Signing artifacts and verifying origin with provenance attestations
+  - Applying SLSA requirements by build chain assurance level
+  - Controlling third-party actions, plugins, and dependency registries
+  - Separating build, approval, and production deployment permissions
+  - Enforcing security gates and release exception workflows
+  - Deploying immutable artifacts and verifying them before execution
+- level1: Infrastructure as Code and Policy as Code
+  level2:
+  - Standardizing secure templates for Terraform, CloudFormation, and Bicep
+  - Protecting IaC state files, backends, and sensitive variables
+  - Limiting bootstrap privileges and infrastructure execution identities
+  - Detecting insecure configurations in IaC changes
+  - Expressing controls with OPA, Sentinel, or native platform policies
+  - Testing policies with allow and deny test cases
+  - Enforcing guardrails pre-provisioning and at deployment time
+  - Managing policy packs by version and scope
+  - Detecting configuration drift between code and live resources
+  - Automating drift remediation with safety guards and rollback
+  - Archiving policy evaluation results as control evidence
+- level1: Posture Management and Attack Paths
+  level2:
+  - Distinguishing roles of CNAPP, CSPM, CWPP, CIEM, and DSPM
+  - Connecting posture management tools under least privilege
+  - Evaluating resource configurations against appropriate control frameworks
+  - Assessing Kubernetes posture with KSPM
+  - Combining identity, network, and asset data into attack paths
+  - Prioritizing findings by exposure and target asset value
+  - Deduplicating findings and managing false positives
+  - Orchestrating remediation via tickets or approval-gated automation
+  - Checking monitoring coverage and blind spots across accounts
+  - Tracking misconfiguration recurrence and prevention effectiveness
+- level1: Vulnerability and Patch Management
+  level2:
+  - Defining scan scope for VMs, images, code, and managed services
+  - Aggregating and reconciling scan results across tools
+  - Interpreting CVE, CVSS, EPSS, and active exploitation intelligence
+  - Prioritizing vulnerabilities by attack path and workload criticality
+  - Setting remediation SLAs by risk severity
+  - Organizing testing, maintenance windows, and rollbacks for updates
+  - Handling zero-day vulnerabilities and unpatched systems
+  - Applying compensating controls when direct patching is delayed
+  - Rescanning and verifying vulnerability closure evidence
+- level1: Logging and Evidence Preservation
+  level2:
+  - Selecting control plane, data plane, network, and workload logs
+  - Centralizing log collection across the organization
+  - Standardizing timestamps, identifiers, and resource context in logs
+  - Securing log pipelines and access controls on logging systems
+  - Storing immutable logs and separating admin from deletion rights
+  - Redacting or stripping sensitive data from logs
+  - Designing retention periods, storage tiers, and log budgets
+  - Detecting disabled audit logs, lost log sources, and logging tampering
+  - Preserving integrity and chain of custody for digital evidence
+  - Periodically testing log collection, search, and evidence retrieval
+- level1: Threat Detection and Hunting
+  level2:
+  - Building detection use cases mapped to cloud attack techniques
+  - Integrating telemetry into SIEMs and cloud-native detection services
+  - Managing detection rules as code
+  - Detecting anomalous logins and user session hijacking
+  - Detecting privilege escalation and persistence mechanisms
+  - Detecting resource hijacking for cryptomining
+  - Detecting anomalous data access and exfiltration behavior
+  - Correlating DNS, network flows, and workload telemetry
+  - Hypothesis- and threat-intelligence-driven threat hunting
+  - Tuning alerts and measuring detection coverage
+  - Designing SOAR response orchestration with automation guardrails
+- level1: Incident Response and Investigation
+  level2:
+  - Establishing response teams, severity tiers, and escalation workflows
+  - Preparing forensic permissions and clean evidence environments beforehand
+  - Collecting logs, snapshots, and metadata from compromised resources
+  - Investigating stolen access keys, tokens, or cloud identities
+  - Responding to exposed storage buckets and data breach incidents
+  - Containing compromised virtual machines or containers
+  - Handling unauthorized changes to root and organization-level accounts
+  - Isolating resources and revoking access while preserving evidence
+  - Coordinating with cloud providers, partners, and legal counsel
+  - Eradicating persistence mechanisms and restoring trusted state
+  - Managing incident communications and breach notification obligations
+  - Conducting post-incident reviews and turning lessons into controls
+- level1: Resilience and Recovery
+  level2:
+  - Analyzing service dependencies and regional outage impacts
+  - Defining RTO, RPO, and recovery priority tiers
+  - Designing fault tolerance across multiple availability zones
+  - Choosing cross-region backup architectures per data requirements
+  - Designing account- and admin-isolated backup vaults
+  - Protecting backups with immutability and retention locks
+  - Preparing recovery against ransomware and intentional deletion
+  - Coordinating recovery of infrastructure, data, identities, and encryption keys
+  - Drilling failover and failback to primary systems
+  - Measuring recovery outcomes and updating business continuity plans
+- level1: Security Testing and Verification
+  level2:
+  - Defining scope, authorization, and cloud provider testing rules
+  - Planning control verification against the threat model
+  - Reviewing architecture and configuration prior to production launch
+  - Testing privilege escalation paths and cross-account access
+  - Testing network isolation, data isolation, and tenant boundaries
+  - Conducting authorized cloud penetration tests within approved scope
+  - Running purple team exercises to validate detection and response
+  - Testing control resilience during system failures
+  - Reporting findings, assigning owners, and verifying remediation
+- level1: Multicloud, Hybrid, and SaaS Governance
+  level2:
+  - Mapping security concepts across AWS, Azure, and Google Cloud
+  - Comparing AWS Organizations, Azure Management Groups, and Google Cloud Organization
+  - Selecting guardrails with SCPs, Azure Policy, and Organization Policy
+  - Maintaining consistent identities and authorization across platforms
+  - Establishing trust boundaries between datacenters and public clouds
+  - Standardizing controls and evidence in heterogeneous environments
+  - Correlating logs and detecting attacks across platforms
+  - Governing SaaS tenants and app configurations with SSPM
+  - Reviewing OAuth permissions, integrated apps, and SaaS connectors
+  - Controlling SaaS access and data with CASB or SSE
+  - Onboarding post-acquisition environments and unifying governance
+- level1: Vendors and Third Parties
+  level2:
+  - Assessing cloud vendors by service criticality
+  - Evaluating vendor SOC reports, certifications, and assurance artifacts
+  - Defining security, audit rights, and data handling terms in contracts
+  - Governing subcontractors and service supply chains
+  - Restricting delegated access for outsourced operators
+  - Assessing concentration risk and provider lock-in
+  - Aligning incident coordination and notification SLAs with partners
+  - Periodically reviewing service changes and control posture
+  - Planning service exit, data migration, and access revocation
+- level1: Audits and Continuous Assurance
+  level2:
+  - Building risk- and scope-based audit plans
+  - Assigning control owners and evidence owners per requirement
+  - Evaluating control design and operating effectiveness
+  - Automating evidence collection from APIs and governance systems
+  - Tagging evidence with resources, config versions, and timestamps
+  - Sampling ephemeral resources and rapidly changing environments
+  - Controlling access, retention, and sharing of audit records
+  - Managing audit findings and corrective action plans
+  - Organizing continuous compliance monitoring and assurance reporting
+- level1: Operations, Metrics, and Improvement
+  level2:
+  - Building operational runbooks and periodic control review schedules
+  - Defining KPIs, KRIs, and SLOs for cloud security teams
+  - Measuring mean time to detect, respond, and remediate risks
+  - Tracking control coverage and risk exposure by business unit
+  - Tracking expiring exceptions and overdue remediation actions
+  - Designing tailored reports for engineers, service owners, and executives
+  - Aligning security budgets with FinOps cost management
+  - Developing team skills and security champion networks
+  - Evaluating tool effectiveness and closing operational gaps
+  - Prioritizing improvement roadmaps from risk and operational lessons
+- level1: Practice and Capstone Project
+  level2:
+  - Preparing a sandbox with permission bounds, cost limits, and cleanup rules
+  - Building a landing zone with environment isolation and org guardrails
+  - Integrating SSO, time-bound access, and workload identities
+  - Deploying a three-tier app with private networking, secret vault, and KMS keys
+  - Hardening a Kubernetes cluster and verifying pod, network, and identity policies
+  - Securing an event-driven serverless application
+  - Building an IaC pipeline with policy checks and artifact verification
+  - Prioritizing and remediating attack paths from posture findings
+  - Building a lab scenario to detect and contain a compromised identity
+  - Drilling data recovery from protected immutable backups
+  - Assembling control documentation and evidence for a mock audit
+  - Designing a security and governance program for a multicloud organization

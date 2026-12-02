@@ -1,0 +1,582 @@
+menu:
+- level1: What is authorization
+  level2:
+  - Understanding authorization
+  - Authentication vs. authorization
+  - Authorization vs. access control
+  - Authorization vs. permissions
+  - Authorization vs. entitlements
+  - Who can do what
+  - Resources to protect
+  - Actions to control
+  - How policies make decisions
+  - Authorization in the request lifecycle
+- level1: Foundational concepts
+  level2:
+  - Subject
+  - Principal
+  - Resource
+  - Action
+  - Environment
+  - Policy
+  - Decision
+  - Permit
+  - Deny
+  - Obligation
+  - Advice
+- level1: Subjects and principals
+  level2:
+  - User principal
+  - Service principal
+  - Workload identity
+  - Anonymous subject
+  - Authenticated subject
+  - Impersonated subject
+  - Delegated subject
+  - Group principal
+  - Tenant principal
+  - Principal attributes
+- level1: Resources
+  level2:
+  - What is a resource
+  - Resource identifier
+  - Resource hierarchy
+  - Resource ownership
+  - Resource sensitivity
+  - Resource state
+  - Resource relationships
+  - Resource collections
+  - Virtual resources
+  - Derived resources
+- level1: Actions
+  level2:
+  - Read action
+  - Create action
+  - Update action
+  - Delete action
+  - Execute action
+  - Approve action
+  - Export action
+  - Share action
+  - Admin action
+  - Action grouping
+- level1: Policy decisions
+  level2:
+  - Permit decision
+  - Deny decision
+  - Not applicable
+  - Indeterminate
+  - Policy conflicts
+  - Default decision
+  - Decision reason
+  - Decision obligations
+  - Decision advice
+  - Decision cache
+- level1: PEP, PDP, PAP, and PIP
+  level2:
+  - Policy Enforcement Point
+  - Policy Decision Point
+  - Policy Administration Point
+  - Policy Information Point
+  - Separating PEP and PDP
+  - PDP fetching attributes from PIP
+  - Managing policies with PAP
+  - Trust boundary between PEP and PDP
+  - Handling PEP-PDP failures
+  - AuthZEN and policy APIs
+- level1: Least privilege
+  level2:
+  - Minimum necessary permissions
+  - Horizontal least privilege
+  - Vertical least privilege
+  - Least privilege for users
+  - Least privilege for services
+  - Least privilege for APIs
+  - Least privilege for databases
+  - Action-level least privilege
+  - Reviewing privilege creep
+  - Revoking excessive permissions
+- level1: Deny by default
+  level2:
+  - Default deny
+  - Explicit allow
+  - Never rely on framework defaults
+  - Deny when no policy matches
+  - Deny on missing attributes
+  - Deny on policy errors
+  - Deny on untrusted context
+  - Deny new resources by default
+  - Deny new actions by default
+  - Testing fail-closed behavior
+- level1: Fail-safe design
+  level2:
+  - Fail closed
+  - Fail safely on exceptions
+  - Prevent errors from becoming permits
+  - Handling PDP timeouts
+  - Handling PDP unavailability
+  - Fallback policies
+  - Ensure fallbacks never widen access
+  - Safe responses on denial
+  - Maintaining consistent state
+  - Testing error paths
+- level1: Authorization lifecycle
+  level2:
+  - Designing authorization requirements
+  - Defining policies
+  - Provisioning permissions
+  - Enforcing policies
+  - Monitoring decisions
+  - Reviewing permissions
+  - Revoking permissions
+  - Updating policies
+  - Removing obsolete policies
+  - Retaining compliance evidence
+- level1: Request lifecycle
+  level2:
+  - Receiving the request
+  - Identifying the principal
+  - Identifying the resource
+  - Identifying the action
+  - Collecting context
+  - Evaluating the policy
+  - Enforcing the decision
+  - Writing audit logs
+  - Returning the response
+  - Post-request monitoring
+- level1: RBAC fundamentals
+  level2:
+  - What is a role
+  - Assigning permissions to roles
+  - Assigning users to roles
+  - Role hierarchy
+  - Composite roles
+  - Role assignment
+  - Role activation
+  - Role conflicts
+  - Role review
+  - Role explosion
+- level1: Permission models
+  level2:
+  - Action-based permissions
+  - Resource-based permissions
+  - Scope-based permissions
+  - API-based permissions
+  - Screen-based permissions
+  - Data-field permissions
+  - Operation-based permissions
+  - Permission bundles
+  - Permission naming conventions
+  - Permission catalog
+- level1: ABAC fundamentals
+  level2:
+  - Attribute-based authorization
+  - Subject attributes
+  - Resource attributes
+  - Action attributes
+  - Environment attributes
+  - Policy conditions
+  - Attribute sources
+  - Attribute freshness
+  - Attribute trust
+  - ABAC vs. RBAC
+- level1: Context-aware access
+  level2:
+  - Access time
+  - Access location
+  - Access device
+  - Network zone
+  - Risk score
+  - MFA state
+  - Device posture
+  - Session assurance
+  - Transaction context
+  - Mid-session context changes
+- level1: Object-level authorization
+  level2:
+  - Understanding object-level authorization
+  - Checking object ownership
+  - Checking object tenant
+  - Checking object state
+  - Client-supplied object IDs
+  - IDOR and BOLA
+  - Object collection filtering
+  - Nested resource authorization
+  - Object access via search
+  - Object access via export
+- level1: Function-level authorization
+  level2:
+  - Understanding function-level authorization
+  - Admin endpoints
+  - Sensitive operations
+  - Required roles for functions
+  - HTTP methods and functions
+  - Hidden endpoints
+  - Batch functions
+  - Background functions
+  - Function mapping
+  - Testing function-level bypasses
+- level1: Field-level authorization
+  level2:
+  - Understanding field-level authorization
+  - Field read permissions
+  - Field write permissions
+  - Sensitive fields
+  - Response field filtering
+  - Request field filtering
+  - Mass assignment
+  - Property-level authorization
+  - Field policies
+  - Testing field-level bypasses
+- level1: Relationship-based authorization
+  level2:
+  - Relationship-based access
+  - Owner relationship
+  - Member relationship
+  - Manager relationship
+  - Delegated relationship
+  - Resource collaborators
+  - Parent-child relationships
+  - Team relationships
+  - Relationship changes
+  - Server-side relationship checks
+- level1: Tenant isolation
+  level2:
+  - Tenant identifier
+  - Tenant context
+  - Tenant-aware policies
+  - Cross-tenant requests
+  - Tenant-scoped data queries
+  - Tenant admin
+  - Platform admin
+  - Tenant switching
+  - Tenant boundary testing
+  - Tenant isolation audits
+- level1: Ownership
+  level2:
+  - Resource owner
+  - Ownership transfer
+  - Shared ownership
+  - Ownership approval
+  - Ownership inheritance
+  - Ownership revocation
+  - Orphaned resources
+  - Auditing ownership changes
+  - Owner vs. administrator
+  - Verifying ownership
+- level1: Separation of duties
+  level2:
+  - Static separation of duties
+  - Dynamic separation of duties
+  - Conflicting roles
+  - Maker-checker pattern
+  - Two-person rule
+  - Separating approval and execution
+  - Separating admin and auditor roles
+  - Policy conflict detection
+  - SoD exceptions
+  - Auditing SoD violations
+- level1: Delegation
+  level2:
+  - Delegated authorization
+  - Delegation scope
+  - Delegation duration
+  - Delegator identity
+  - Delegate identity
+  - Delegation chains
+  - Revoking delegation
+  - Delegation auditing
+  - Preventing privilege escalation via delegation
+  - Validating nested delegation
+- level1: Impersonation
+  level2:
+  - What is impersonation
+  - Support impersonation
+  - Admin impersonation
+  - User consent
+  - Impersonation banner
+  - Time limits
+  - Action restrictions
+  - Auditing actor and subject
+  - No anonymous impersonation
+  - Ending impersonation
+- level1: Server-side enforcement
+  level2:
+  - Never trust client-side checks
+  - Enforcing on the server
+  - Enforcing at the gateway
+  - Enforcing at the service layer
+  - Enforcing at the data layer
+  - Do not rely on hidden UI controls
+  - Do not rely on obscure URLs
+  - Do not rely on random IDs
+  - Centralizing enforcement
+  - Checking every entry point
+- level1: API authorization
+  level2:
+  - API endpoint policies
+  - API scopes
+  - API resource server
+  - Bearer token context
+  - Object-level API checks
+  - Function-level API checks
+  - Property-level API checks
+  - Pagination authorization
+  - Bulk endpoint authorization
+  - GraphQL field authorization
+  - API error responses
+- level1: Web authorization
+  level2:
+  - Route authorization
+  - Controller authorization
+  - Method authorization
+  - View authorization
+  - Static resource authorization
+  - Form action authorization
+  - CSRF and authorization
+  - WebSocket authorization
+  - SSE authorization
+  - Server-side template policies
+- level1: Messaging and events
+  level2:
+  - Message producer identity
+  - Message consumer identity
+  - Topic authorization
+  - Queue authorization
+  - Event subscription authorization
+  - Command authorization
+  - Message tenant context
+  - Replay authorization
+  - Dead-letter queue access
+  - Event handler authorization
+- level1: Microservices authorization
+  level2:
+  - Service-to-service authorization
+  - Propagating caller identity
+  - Service identity
+  - Audience restriction
+  - Downstream authorization
+  - Gateway checks do not replace service checks
+  - Central policy service
+  - Local policy decisions
+  - Distributed policy consistency
+  - Service mesh authorization
+- level1: Data access authorization
+  level2:
+  - Database roles
+  - Row-level security
+  - Column-level security
+  - Query authorization
+  - Repository authorization
+  - Service-layer authorization
+  - Data export authorization
+  - Search result authorization
+  - Report authorization
+  - Cached data authorization
+- level1: High-risk actions
+  level2:
+  - Sensitive transactions
+  - Step-up authorization
+  - Reauthentication
+  - Transaction amount limits
+  - Transaction target verification
+  - Confirmation binding
+  - Anti-tampering controls
+  - Approval tokens
+  - Replay prevention
+  - Auditing high-risk actions
+- level1: Error handling
+  level2:
+  - 401 vs. 403
+  - Avoid disclosing resource existence
+  - Consistent deny responses
+  - Authorization exceptions
+  - Centralized error handling
+  - Prevent stack traces from leaking policies
+  - Prevent retries from turning into permits
+  - Auditing denied requests
+  - Safe user error messages
+  - Security alerts for anomalous denials
+- level1: Logging
+  level2:
+  - Logging permit decisions
+  - Logging deny decisions
+  - Logging the actor
+  - Logging the resource
+  - Logging the action
+  - Logging the policy version
+  - Logging the decision reason
+  - Correlation ID
+  - Never log secrets
+  - Centralized authorization logs
+- level1: Auditing
+  level2:
+  - Auditing permission changes
+  - Auditing role assignments
+  - Auditing role removals
+  - Auditing policy changes
+  - Auditing admin actions
+  - Auditing failed authorizations
+  - Auditing break-glass access
+  - Auditing delegation
+  - Audit reviews
+  - Protecting audit records
+- level1: Caching
+  level2:
+  - Authorization decision caching
+  - Full-context cache keys
+  - Cache TTL
+  - Invalidating on role changes
+  - Invalidating on resource changes
+  - Avoid long-lived caches for sensitive decisions
+  - Tenant boundaries in cache
+  - Caching PDP responses
+  - Cache stampede
+  - Testing for stale permissions
+- level1: Sessions and tokens
+  level2:
+  - Session authorization context
+  - Token claims
+  - Token scopes
+  - Token audience
+  - Token expiration
+  - Token revocation
+  - Session privilege changes
+  - Logout and invalidation
+  - Refresh token authorization
+  - Never trust unverified claims
+- level1: Policy management
+  level2:
+  - Policy as code
+  - Policy repository
+  - Policy versioning
+  - Policy review
+  - Policy approval
+  - Policy deployment
+  - Policy rollback
+  - Policy testing
+  - Resolving policy conflicts
+  - Policy documentation
+- level1: Policy language
+  level2:
+  - Rules and conditions
+  - Permit and deny effects
+  - Subject matchers
+  - Resource matchers
+  - Action matchers
+  - Context matchers
+  - Combining algorithms
+  - Priority rules
+  - Policy obligations
+  - Policy explanation
+- level1: Authorization testing
+  level2:
+  - Policy unit tests
+  - Endpoint integration tests
+  - Negative authorization tests
+  - Role matrix testing
+  - Object ownership tests
+  - Tenant isolation tests
+  - Field filtering tests
+  - Privilege escalation tests
+  - Regression testing
+  - Penetration testing
+- level1: Threat modeling
+  level2:
+  - Trust boundaries
+  - Abuse cases
+  - Privilege escalation paths
+  - Horizontal privilege escalation
+  - Vertical privilege escalation
+  - Authorization bypass
+  - IDOR threats
+  - Confused deputy
+  - Policy manipulation
+  - Threat model reviews
+- level1: Common authorization flaws
+  level2:
+  - Missing authorization checks
+  - UI-only checks
+  - Gateway-only checks
+  - IDOR
+  - BOLA
+  - BFLA
+  - Mass assignment
+  - Overbroad roles
+  - Privilege creep
+  - Inconsistent endpoint policies
+  - Fail-open denials
+- level1: Performance
+  level2:
+  - PDP latency
+  - Policy evaluation cost
+  - Attribute lookup cost
+  - Local decision cache
+  - Batch authorization
+  - List filtering cost
+  - Large policy sets
+  - Policy indexing
+  - Timeout budgets
+  - Never weaken policies for performance
+- level1: Availability
+  level2:
+  - Authorization service high availability
+  - Policy caching during outages
+  - Fail-closed trade-offs
+  - Emergency access
+  - Break-glass authorization
+  - Dependency isolation
+  - Policy distribution
+  - Version consistency
+  - Post-outage recovery
+  - Availability testing
+- level1: Cloud and infrastructure
+  level2:
+  - Cloud IAM authorization
+  - Resource policies
+  - Identity policies
+  - Security group policies
+  - Kubernetes RBAC
+  - Service mesh policies
+  - Object storage policies
+  - Cloud database policies
+  - Infrastructure as code policies
+  - Cloud authorization auditing
+- level1: CI/CD authorization
+  level2:
+  - Pipeline permissions
+  - Deployment authorization
+  - Environment approvals
+  - Production promotion
+  - Branch protection
+  - Artifact access
+  - Runner identity
+  - Secret access policies
+  - Policy testing in CI
+  - Avoid shared admin tokens
+- level1: Governance
+  level2:
+  - Authorization policy owner
+  - Permission owner
+  - Resource owner
+  - Access reviews
+  - Risk acceptance
+  - Exception approval
+  - Separation of duties
+  - Documentation obligations
+  - Regulatory evidence
+  - Developer training
+- level1: Production checklist
+  level2:
+  - Subject, resource, and action defined
+  - Least privilege applied
+  - Deny-by-default enabled
+  - Server-side enforcement in place
+  - Object-level checks verified
+  - Function-level checks verified
+  - Field-level checks verified
+  - Tenant isolation enforced
+  - Decisions logged
+  - Audit reviews established
+  - Negative tests passing
+  - PDP failure runbook ready

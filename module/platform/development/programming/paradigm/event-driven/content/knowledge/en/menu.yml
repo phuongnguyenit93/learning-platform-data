@@ -1,0 +1,338 @@
+menu:
+- level1: Mental Model
+  level2:
+  - What is event-driven programming and what problems does it solve?
+  - From sequential calls to reacting when events occur
+  - 'Core components: emitter, event, channel, and handler'
+  - Tracing an interaction from triggering stimulus to outcome
+  - Distinguishing event-driven programming from event-driven architecture
+  - Relationship with imperative, object-oriented, and functional programming
+  - Distinguishing event-driven, asynchronous, concurrent, and parallel execution
+  - Terminology map and roadmap from in-process to distributed systems
+  - When an event-driven model fits and what costs must be accepted
+- level1: Event Semantics
+  level2:
+  - Events as immutable facts that happened and domain-driven naming
+  - Distinguishing events, commands, and queries
+  - Distinguishing events, messages, and signals
+  - Business events vs. technical events
+  - Domain events vs. integration events
+  - Event notifications vs. event-carried state transfer
+  - Event granularity and defining the boundary of a single occurrence
+  - Publisher intent, consumer autonomy, and the disguised-command smell
+  - Distinguishing emitting an event from completing the business action
+  - Event ownership and responsibility for establishing business truth
+- level1: Data Contracts
+  level2:
+  - 'Event structure: metadata envelope and business payload'
+  - Event ID, entity ID, and uniqueness scope
+  - Event type, source, occurrence timestamp, and schema version
+  - Correlation ID and causation ID relationships
+  - Immutable payloads, state snapshots, and references to mutable data
+  - Designing required fields, optional fields, and null semantics
+  - Choosing event data representations and serialization formats
+  - Schema validation vs. business rule validation
+  - Backward compatibility, forward compatibility, and breaking changes
+  - Standardizing timestamps, units, and data types across participants
+  - Payload size limits, sensitive data, and contract lifetimes
+  - CloudEvents and standardizing event metadata envelopes
+- level1: Processing Flows
+  level2:
+  - Event lifecycle from emission to handling and acknowledgment
+  - Publishing, dispatching, and delivery
+  - 'Synchronous dispatch: call order, call stack, and exception propagation'
+  - 'Asynchronous dispatch: queues, scheduling, and completion timing'
+  - Push, pull, and polling delivery mechanisms
+  - Competing consumers, broadcast fan-out, and work partitioning
+  - Decoupling acceptance time from processing completion time
+  - 'Execution context: identity, transaction, and tracing metadata'
+  - Bounding queues and reacting when intake capacity is exceeded
+  - Graceful shutdown and draining remaining in-flight events
+- level1: Handlers
+  level2:
+  - Roles of handlers, listeners, and consumers
+  - Designing handler inputs, outputs, and single responsibilities
+  - Separating payload validation, business decisions, and side effects
+  - Stateless handlers vs. stateful handlers
+  - Choosing when to read fresh state vs. relying on emission-time state
+  - Defining success, failure, and partial success outcomes
+  - Reentrancy and events emitted during handler execution
+  - Thread safety and shared state boundaries
+  - Handler chains, independent handlers, and ordering dependencies
+  - Resource ownership and releasing resources after handling
+- level1: Subscriptions and Routing
+  level2:
+  - Subscribing, unsubscribing, and subscription lifecycles
+  - Routing by event type, topic, routing key, and payload content
+  - Filtering events at the producer, channel, or consumer
+  - Static subscriptions, dynamic subscriptions, and start-of-delivery timing
+  - Fan-out to multiple consumers and fan-in result aggregation
+  - Consumer groups and distributing work across members
+  - Listener invocation order and limits of priority hints
+  - Detecting duplicate subscriptions and unhandled dead-end events
+  - Strong references, weak references, and listener memory leaks
+  - Preventing feedback loops and infinite event cascades
+- level1: In-Process Events
+  level2:
+  - Observer pattern and one-subject-to-many-observers relationships
+  - Callbacks vs. multi-subscriber event dispatchers
+  - In-process Publish-Subscribe and component decoupling
+  - Event Bus and managing implicit dependencies
+  - Differences between direct method calls and internal event emission
+  - Events emitted before, during, or after state mutations
+  - In-memory event lifetime and risk of loss on process crash
+  - Transaction boundaries when synchronous listeners share a call
+  - Encapsulating event dispatch and avoiding global static buses
+  - Using internal events to extend behavior within a single application
+- level1: Event Loops
+  level2:
+  - 'The event loop: receiving, waiting, and dispatching work'
+  - Event sources from UI, network, timers, and the OS
+  - Distinguishing I/O readiness events from I/O completion notifications
+  - Single dispatcher thread scaling across many concurrent connections
+  - How blocking I/O and CPU-heavy tasks stall the event loop
+  - Offloading work to worker pools and posting results back to the loop
+  - Scheduling fairness, starvation, and head-of-line blocking
+  - Timers, periodic events, and timer drift
+  - UI threads, the Event Dispatch Thread, and UI update constraints
+  - Tracing execution flow in a GUI application or network server
+- level1: Java Foundations
+  level2:
+  - Modeling events with records, shallow immutability, and defensive copies
+  - Modeling event families with interfaces, sealed interfaces, and concrete types
+  - Designing listener interfaces and managing subscriber lists
+  - PropertyChangeSupport and property-change notifications
+  - Dispatching events with ExecutorService and managing pool lifecycles
+  - Using BlockingQueue to decouple producers from consumers
+  - CompletableFuture for async results vs. Publish-Subscribe
+  - Java NIO Selector and readiness notifications across channels
+  - Swing Event Dispatch Thread and offloading background work
+  - Virtual threads, blocking I/O, and how they relate to event loops
+  - Context propagation and ThreadLocal limits across thread switches
+  - Building a minimal dispatcher to observe execution mechanics directly
+- level1: Spring Integration
+  level2:
+  - ApplicationEventPublisher and application events in Spring
+  - '@EventListener: type-based registration and SpEL conditions'
+  - Default synchronous dispatch and its impact on the publisher
+  - Configuring asynchronous dispatch and choosing an executor
+  - '@Async: proxy invocation, error handling, and thread pool management'
+  - '@TransactionalEventListener and transaction lifecycle phases'
+  - Before-commit, after-commit, and rollback-phase listeners
+  - Post-commit handlers and starting a fresh transaction for side effects
+  - Behavior when no transaction is active and fallbackExecution
+  - Testing Spring events without assuming durable messaging guarantees
+  - Distinguishing Spring application events from broker-backed events
+- level1: Concurrency and Ordering
+  level2:
+  - Emission order, delivery order, and processing completion order
+  - Global order, per-key order, and causal order
+  - Partitioning by entity key to combine ordering with parallelism
+  - Data races when concurrent handlers update shared state
+  - Synchronization, memory visibility, and happens-before in Java
+  - Optimistic locking, entity versions, and detecting conflicting updates
+  - Sequence numbers, gaps, and detecting out-of-order events
+  - Buffering, reordering, or rejecting stale events
+  - Impact of retries on ordering for events sharing the same key
+  - Load balancing, partition rebalancing, and changing partition counts
+  - Avoiding deadlocks when handlers await system-generated events
+- level1: Errors and Recovery
+  level2:
+  - Classifying data errors, business errors, and infrastructure failures
+  - Distinguishing transient failures from non-recoverable errors
+  - Synchronous exception propagation vs. async failure reporting
+  - Timeouts, task cancellation, and limits of cancellation
+  - 'Retry policies: max attempts, deadlines, and backoff intervals'
+  - Exponential backoff, jitter, and preventing retry storms
+  - Poison events and isolating repeatedly failing messages
+  - Dead-letter queues and safe replay procedures
+  - Circuit breakers, resource limits, and isolating noisy consumers
+  - Recording partial failures and compensating side effects
+  - Distinguishing intentional event replay from failure-driven retries
+- level1: Delivery Guarantees
+  level2:
+  - Where can lost, duplicate, and delayed events occur?
+  - At-most-once delivery and the risk of dropped events
+  - At-least-once delivery and handling duplicate receipts
+  - Exactly-once processing scope and limits for external side effects
+  - Receipt acknowledgments, processing acks, and broker acks
+  - Offset/ack commit timing and failure windows before vs. after commit
+  - Idempotency and designing safely retryable side effects
+  - Deduplication by event ID and retention windows for processed markers
+  - The Inbox pattern and recording receipt atomically with domain state
+  - Detecting missing events, reconciliation, and compensation mechanisms
+  - End-to-end guarantees across multi-hop event pipelines
+- level1: Data Consistency
+  level2:
+  - Immediate consistency vs. eventual consistency in event flows
+  - Replication lag and user experience during pending states
+  - Derived read models and source-of-truth ownership
+  - Validating business rules when remote read data may be stale
+  - Write conflicts across multiple sources and resolution policies
+  - Concurrent updates, lost updates, and version preconditions
+  - Tombstones, entity deletion, and propagating deleted state
+  - Rebuilding read models from event history
+  - Reconciling data between the source of truth and projections
+  - Designing explicit business states for in-progress workflows
+- level1: Transactions and Outbox
+  level2:
+  - The dual-write problem between databases and event brokers
+  - Failure windows when writing DB first vs. publishing events first
+  - 'Transactional Outbox: persisting domain state and events in one transaction'
+  - Outbox record structure and stable event IDs for replay
+  - Relaying the Outbox via polling vs. Change Data Capture (CDC)
+  - Marking published records, cleanup, and preserving recovery guarantees
+  - Why the Outbox pattern still requires idempotent consumers
+  - Preserving per-entity ordering with multiple relay workers
+  - Monitoring Outbox lag and handling stuck records
+  - Comparing Outbox with post-commit callbacks and distributed transactions
+- level1: Event Time
+  level2:
+  - Event occurrence time, ingestion time, and processing time
+  - Wall-clock time, cross-host clock skew, and monotonic clocks
+  - Late-arriving and out-of-order events and acceptance policies
+  - Tumbling windows, sliding windows, and session windows
+  - Watermarks and representing event-time progress
+  - Updating aggregate results when late events arrive
+  - Debouncing and throttling bursts of rapid events
+  - Scheduled events, business deadlines, and durable timers
+  - Event retention windows and TTL expiration in streams
+  - Testing time-dependent logic with controllable clocks
+- level1: Business Workflows
+  level2:
+  - Modeling workflows with explicit states and transitions
+  - Correlating multiple events into a single business workflow instance
+  - Centralized orchestration vs. event-driven choreography
+  - Sagas and local transactions across multiple services
+  - Compensating actions and how they differ from ACID rollbacks
+  - Process Managers and persisting long-running workflow state
+  - Scatter-gather responses, timeouts, and completion conditions
+  - Handling duplicate, late, or post-completion events in workflows
+  - Recovering workflows across restarts and code version upgrades
+  - Tracking business workflow progress from the user's perspective
+- level1: Architectural Boundaries
+  level2:
+  - Module boundaries, bounded contexts, and domain event ownership
+  - Bridging internal domain events to external integration events
+  - Decoupling via events vs. remaining temporal and data couplings
+  - Request-reply over messaging vs. when direct calls are better
+  - 'CQRS: separating read and write models with event-driven updates'
+  - 'Event Sourcing: storing events as the source of truth vs. notification logs'
+  - Using Event Sourcing, CQRS, and event-driven messaging together or independently
+  - State snapshots and state reconstruction in Event Sourcing
+  - Keeping internal persistence and domain details out of integration events
+  - Applying event-driven design in modular monoliths and microservices
+  - Identifying boundaries that require ACID transactions rather than premature events
+- level1: Event Infrastructure
+  level2:
+  - Distinguishing in-memory Event Buses, message brokers, and durable event logs
+  - Work queues, Publish-Subscribe topics, and append-only event logs
+  - Storage durability, replication, and crash recovery
+  - Routing keys, partitions, and consumer read offsets
+  - Consumer groups, rebalancing, and partition ownership handoff
+  - Retention policies, log compaction by key, and replay capabilities
+  - Transport protocols, client SDKs, and messaging abstractions
+  - Comparing Kafka, RabbitMQ, and Redis Streams by workload fit
+  - Webhooks, SSE, and WebSockets for pushing events to external systems or browsers
+  - Choosing infrastructure by ordering, latency, load, and ops cost
+- level1: Reactive and Data Streams
+  level2:
+  - Relationship among event-driven, reactive programming, and stream processing
+  - Bounded vs. unbounded streams and value/error/completion signals
+  - 'Reactive Streams roles: Publisher, Subscriber, Subscription, and Processor'
+  - Backpressure and consumer-controlled demand signaling
+  - Java Flow API and SubmissionPublisher for demand-driven Pub-Sub
+  - Buffer limits and drop, block, conflate, or error overflow strategies
+  - Transforming, filtering, merging, and combining event streams
+  - Switching schedulers and preserving context across stream stages
+  - Cancellation, stream termination, and releasing resources
+  - Distinguishing rate limiting, backpressure, and delivery guarantees
+  - When a reactive stream is warranted over a simple event listener
+- level1: System Observability
+  level2:
+  - Structured logging keyed by event ID, entity ID, and attempt ID
+  - Distributed tracing across publish, receive, and async processing
+  - Propagating trace context and linking fan-out consumer branches
+  - Measuring emission rate, processing throughput, latency, and error rates
+  - Monitoring queue depth, consumer lag, and oldest unprocessed event age
+  - Counting retries, duplicates, dropped events, and dead-lettered messages
+  - Distinguishing liveness, readiness, and actual business progress
+  - Setting SLOs and alerting on end-to-end event processing latency
+  - Audit logs, business history, and limits of technical logs
+  - Tracing a lost or slow event across multiple components
+- level1: Testing
+  level2:
+  - Unit-testing handlers via input events and observable side effects
+  - Contract testing between event publishers and consumers
+  - Integration testing databases, brokers, and transactions
+  - Using bounded async condition polling instead of fixed Thread.sleep
+  - Controlling executors, schedules, and event ordering to reproduce bugs
+  - Testing duplicate, missing, out-of-order, and late events
+  - Testing idempotency and correctness across repeated replays
+  - Injecting faults at persistence, publish, ack, and commit boundaries
+  - Testing restarts, consumer rebalancing, and state recovery
+  - Testing schema compatibility with multiple versions running concurrently
+  - Soak testing sustained load, buffer bounds, and backpressure
+  - Using business invariants to verify end-to-end outcomes
+- level1: Security
+  level2:
+  - Authenticating publishers and authorizing publish/subscribe per channel or event type
+  - Validating untrusted event payloads before processing
+  - Unsafe deserialization risks and restricting allowed payload types
+  - Encryption in transit, encryption at rest, and key management
+  - Minimizing PII inside payloads, logs, and event history
+  - Isolating data across tenants or business domains
+  - Preventing unauthorized replay via IDs, timestamps, and source checks
+  - Verifying webhook signatures and hardening ingestion endpoints
+  - Rate limiting, payload size caps, and processing cost bounds against DoS
+  - Right to erasure and its impact on event logs, replicas, and projections
+- level1: Performance
+  level2:
+  - Measuring end-to-end latency, throughput, and tail percentiles
+  - Locating bottlenecks across producers, channels, and handlers
+  - Arrival rate, service rate, and queue buildup dynamics
+  - Sizing thread pools for I/O-bound vs. CPU-bound handlers
+  - Bounding concurrency to protect databases and downstream services
+  - Batch processing and latency vs. throughput trade-offs
+  - Coalescing events and deduplicating redundant signals safely
+  - Partitioning, hot keys, and skewed load distribution
+  - Serialization, copying, allocation, and garbage collection costs
+  - Measuring realistic load before selecting optimizations
+  - Designing for fairness so one noisy source cannot starve others
+- level1: Operations and Evolution
+  level2:
+  - Independent deployment of producers and consumers with contract versioning
+  - Expand-and-contract event schemas for zero-downtime migrations
+  - Adding new consumers and selecting the initial offset or position
+  - Replaying historical events safely when external side effects exist
+  - Reprocessing data in isolated environments or shadow topics
+  - Draining incident backlogs and ramping recovery load safely
+  - Rolling restarts, pausing intake, and draining in-flight work
+  - Managing retention windows, backups, and event store recovery
+  - Post-incident reconciliation and proving business state converged
+  - Migrating from synchronous calls to events boundary by boundary
+  - Documenting design decisions and incident response runbooks
+- level1: Hands-On Labs
+  level2:
+  - State-change listeners in a small Java application
+  - Synchronous dispatcher to observe invocation order and exception propagation
+  - Bounded asynchronous queue with explicit overload policies
+  - Search UI with debouncing, canceling stale requests, and out-of-order responses
+  - Java NIO Selector server offloading blocking tasks off the event loop
+  - Spring app publishing events across transaction phases
+  - Order-payment-inventory saga with pending states and compensations
+  - Transactional Outbox paired with an idempotent consumer
+  - Read projection supporting replay, deduplication, and reconciliation
+  - Event-time window aggregation handling late-arriving data
+  - Chaos fault injection, distributed tracing, and proving end-to-end recovery
+- level1: Design Evaluation
+  level2:
+  - Mapping business requirements to events, emitters, and consumers
+  - Diagramming flows with explicit thread, process, and transaction boundaries
+  - Specifying guarantees for ordering, durability, latency, and delivery
+  - Auditing data ownership, idempotency, and failure recovery
+  - Spotting Event Bus abuse, overly chatty events, and hidden coupling
+  - Spotting untraceable event chains and convoluted request-reply over events
+  - Comparing alternatives across both happy paths and failure scenarios
+  - Criteria for choosing direct calls, internal events, or an external broker
+  - Self-assessing with execution evidence, tests, and observability metrics

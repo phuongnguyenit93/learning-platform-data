@@ -1,0 +1,357 @@
+menu:
+- level1: Overview
+  level2:
+  - What Mocking Is and Which Testing Problems It Solves
+  - System Under Test and Collaborating Objects
+  - Direct Dependencies, Indirect Dependencies, and Isolation Boundaries
+  - 'Result, State, and Interaction Testing: Three Different Perspectives'
+  - Role of Mocking in Unit Tests and Limits in Integration Tests
+  - 'Running Example: Testing an Order Service with Multiple Dependencies'
+  - 'Terminology Map: Test Doubles, Stubbing, Verification, and Spies'
+  - Learning Path and Java/JUnit Prerequisites
+- level1: Types of Test Doubles
+  level2:
+  - 'Dummy: Objects Passed Only to Satisfy Parameter Lists'
+  - 'Stub: Supplying Indirect Inputs for a Test Scenario'
+  - 'Fake: Simplified Working Implementations with Real Behavior'
+  - 'Spy: Observing Calls and Two Meanings of the Term Spy'
+  - 'Mock: Setting Expectations and Verifying Interactions'
+  - Distinguishing Test Double Types by Role Rather Than Library Name
+  - Writing Manual Java Test Doubles vs. Auto-Generated Mocks
+  - Choosing Real Objects, Fakes, Stubs, or Mocks by Test Goal
+  - Risks When a Test Double Diverges from the Dependency's Real Contract
+- level1: Testable Design
+  level2:
+  - Identifying Dependencies to Substitute in a Java Class
+  - Injecting Dependencies via Constructors, Setters, and Method Parameters
+  - Designing Boundaries with Interfaces and Avoiding Unnecessary Interfaces
+  - Separating Pure Business Logic from I/O Operations
+  - Encapsulating Clocks, ID Generators, and Random Number Generators
+  - Reducing Reliance on Statics, Singletons, and Global State
+  - Separating Object Construction from Object Use
+  - Redesigning Long Call Chains and Hard-to-Substitute Dependencies
+  - When to Fix the Design Instead of Adding Mocking Workarounds
+- level1: Tooling and Environment
+  level2:
+  - JVM Mocking Ecosystem and the Role of Mockito
+  - Declaring mockito-core and mockito-junit-jupiter in Gradle or Maven
+  - Managing Version Compatibility Across Java, Mockito, JUnit, and Spring
+  - Running the Same Test Suite from the IDE and Gradle
+  - 'MockMaker: Mock Generation Mechanisms and Capability Selection'
+  - Distinguishing Subclass vs. Inline Mock Creation
+  - Byte Buddy, Instrumentation, and the Role of Java Agents
+  - Configuring Agents for Your JDK and Mockito Version
+  - Resolving Dependency Conflicts and mockito-extensions Resources
+  - Verifying the Setup with a Minimal Standalone Test
+- level1: First Test
+  level2:
+  - Defining a Business Behavior and Expected Outcome
+  - Structuring Arrange-Act-Assert or Given-When-Then
+  - Creating a Mock Manually and Passing It into the Subject Under Test
+  - Stubbing Dependency Behavior with when and thenReturn
+  - Checking Outcomes with Assertions Before Verifying Interactions
+  - Verifying a Method Call with verify
+  - Intentionally Breaking Production Code to Confirm Bug Detection
+- level1: Initializing Mocks
+  level2:
+  - Creating Mocks with Mockito.mock and Diagnostic Names
+  - Initializing @Mock Fields with MockitoExtension
+  - Initializing and Closing Resources with MockitoAnnotations.openMocks
+  - '@InjectMocks and How Dependencies Are Injected into the Subject Under Test'
+  - Limits of @InjectMocks with Complex Dependency Graphs
+  - Distinguishing Objects Created by @InjectMocks from Mocks
+  - Distinguishing @Mock, @Spy, and Real Objects
+  - Injecting Mocks via Test Method Parameters with MockitoExtension
+  - Scoping Mocks per Test and Avoiding Shared State
+  - Choosing Explicit Initialization vs. Annotations for Readability
+- level1: Default Behavior
+  level2:
+  - What Happens When Calling an Unstubbed Method
+  - Default Return Values for Primitives and Reference Types
+  - Default Behavior for Collections, Optional, and Supported Types
+  - RETURNS_DEFAULTS and Inspecting Return-Type Defaults
+  - RETURNS_SMART_NULLS and Locating Missing Stubbing Causes
+  - Customizing defaultAnswer for a Mock
+  - Distinguishing Unstubbed Calls from Explicit null Returns
+  - Why Default Return Values Can Cause False-Positive Passes
+- level1: Stubbing Return Values
+  level2:
+  - when-thenReturn Syntax and Applicability Scope
+  - Returning Objects, Collections, and Input-Dependent Values
+  - Stubbing Consecutive Calls with Multiple thenReturn Values
+  - Chaining thenReturn, thenThrow, and Subsequent Call Behavior
+  - Multiple Stubs on the Same Method and Overlapping Argument Matchers
+  - Comparing when-thenReturn vs. doReturn-when
+  - Stubbing Overloaded Methods
+  - Stubbing Generic Methods and Type Inference
+  - 'BDD Style: given-willReturn'
+  - Keeping Stubbing Minimal and Tied to Each Scenario
+- level1: Exceptions and Void Methods
+  level2:
+  - Stubbing Exceptions with thenThrow
+  - Checked Exceptions and Method throws Contracts
+  - Runtime Exceptions and Business Error Branches
+  - doThrow for void Methods
+  - doNothing and When Explicit Stubbing Is Needed
+  - doAnswer to Simulate Side Effects of void Methods
+  - Chaining Success, Failure, and Recovery Behaviors
+  - Combining Exception Assertions with Verification of Blocked Calls
+  - BDD Style with willThrow and willDoNothing
+- level1: Argument Matching
+  level2:
+  - Exact Values, equals, and How Mockito Selects Matching Stubs
+  - The All-Matchers Rule Across Parameter Lists
+  - any, anyInt, anyString, and Differences Around null
+  - eq, same, and Value Equality vs. Reference Identity
+  - isNull, notNull, and nullable
+  - argThat and Lambda-Based Custom Matchers
+  - Writing ArgumentMatchers with Clear Failure Messages
+  - String Matching with contains, startsWith, endsWith, and matches
+  - Matching Collections, Arrays, and Varargs Across Mockito Versions
+  - Matching Generics, Overloaded Parameters, and Explicit Casting When Needed
+  - AdditionalMatchers and Combining Matcher Predicates
+  - Never Using Matchers as Data Values Outside Mockito Contexts
+  - Choosing Matchers Tight Enough to Catch Business Regressions
+- level1: Verifying Interactions
+  level2:
+  - verify and Default Single-Invocation Semantics
+  - times, never, atLeast, and atMost
+  - verifyNoInteractions to Assert Zero Calls on a Mock
+  - verifyNoMoreInteractions and Unverified Invocations
+  - Never Calling One Method vs. Never Calling the Entire Mock
+  - Verifying Calls with Concrete Arguments and Matchers
+  - Distinguishing Stubbed Calls from Verified Calls
+  - 'BDD Style: then-should'
+  - Verifying Meaningful Behavior Instead of Every Implementation Detail
+  - Combining Result Assertions and Verification in One Scenario
+- level1: Call Ordering
+  level2:
+  - When Interaction Order Is Part of the Business Contract
+  - Creating InOrder for Single or Multiple Mocks
+  - Verifying Ordered Call Sequences Across Multiple Dependencies
+  - Verifying Partial Sequences with InOrder
+  - Asserting No Further Ordered Interactions Remain
+  - Distinguishing Call Order from Task Completion Order
+  - Avoiding Order Constraints on Independent Operations
+- level1: Argument Capture
+  level2:
+  - What ArgumentCaptor Solves After an Invocation Occurs
+  - Initializing ArgumentCaptor and @Captor
+  - capture and getValue in Interaction Verification
+  - getAllValues for Inspecting Arguments Across Multiple Calls
+  - Capturing Outbound DTOs, Entities, and Messages
+  - Capturing Callbacks to Trigger Branches Actively
+  - Mutable Arguments and When Captured State Is Observed
+  - Distinguishing ArgumentCaptor, ArgumentMatcher, and Answer
+  - Asserting Required Business Fields Rather Than Entire Objects
+- level1: Custom Answers
+  level2:
+  - thenAnswer and Inspecting InvocationOnMock
+  - Reading Arguments, Method Metadata, and Mock Instances Inside Answer
+  - Computing Return Values Dynamically from Inputs
+  - returnsFirstArg and Useful AdditionalAnswers Helpers
+  - answersWithDelay and Limits of Simulated Delays
+  - Simulating Controlled State Changes and Side Effects
+  - Triggering Success or Failure Callbacks via Answer
+  - Building Stateful Answers Isolated Between Tests
+  - When to Replace Complex Answers with Fakes
+- level1: Spies and Partial Mocks
+  level2:
+  - Spies in Mockito and Their Relationship to Real Objects
+  - Creating Spies from Existing Instances vs. Classes
+  - Real Method Execution When Using when on a Spy
+  - Using doReturn, doThrow, and doAnswer When Stubbing Spies
+  - doCallRealMethod and CALLS_REAL_METHODS
+  - Object State Preconditions for Safely Calling Real Methods
+  - Distinguishing Spies from Delegation via delegatesTo
+  - Observing Internal Calls and Mocking Mechanism Limits
+  - Risks When Spies Perform Network, Database, or File I/O
+  - Limits of Partial Mocks When Testing Legacy Code
+- level1: Java Type Nuances
+  level2:
+  - Mocking Interfaces vs. Using Real Implementations
+  - Mocking Concrete and Abstract Classes
+  - Interface Default Methods and Calling Real Implementations
+  - final Methods, final Classes, and MockMaker Capabilities
+  - 'Records and Sealed Types: Technical Constraints and Intended Usage'
+  - Generics, Bridge Methods, and Overloaded Methods
+  - Varargs, Arrays, and Primitives in Stubbing
+  - Private Methods and Testing Through Public Behavior Boundaries
+  - equals, hashCode, toString, and Known Mocking Limits
+  - Package Visibility, Classloaders, and the Java Platform Module System
+  - Why Real Objects Are Preferred for Value Objects and JDK Types
+- level1: Statics and Constructors
+  level2:
+  - Identifying When Static Calls or new Invocations Need Substitution
+  - Creating and Using MockedStatic
+  - Stubbing and Verifying Static Method Calls
+  - Scoping MockedStatic with try-with-resources
+  - Thread Scope and Risks When Static Mocks Cross Threads
+  - Creating MockedConstruction to Intercept Object Instantiation
+  - Reading Constructor Context and Configuring Each Constructed Mock
+  - Inspecting the constructed List and Related Interactions
+  - Closing Resources to Prevent Mock Configuration Leakage
+  - Tool Limits with System Classes and Static Initializers
+  - Replacing Statics or new with Factories, Adapters, or Dependency Injection
+- level1: Lifecycle and Strictness
+  level2:
+  - Lifecycle of Mock Creation, Stubbing, Execution, and Verification
+  - STRICT_STUBS and Catching Redundant or Mismatched Stubs
+  - Comparing STRICT_STUBS, WARN, and LENIENT Modes
+  - UnnecessaryStubbingException and Unused Stub Declarations
+  - PotentialStubbingProblem and Argument Mismatches
+  - Scoped lenient Usage and Documenting Why It Is Needed
+  - MockitoSession for Manual Lifecycle Management
+  - Differences Between reset and clearInvocations
+  - Avoiding reset to Compensate for Shared-State Test Design
+  - Closing Spies, Static Mocks, and Construction Mocks in the Right Scope
+- level1: JUnit Integration
+  level2:
+  - MockitoExtension in the JUnit Jupiter Lifecycle
+  - '@BeforeEach, @AfterEach, and Limits of Shared Setup'
+  - '@Nested Classes for Organizing Multiple Test Contexts'
+  - '@ParameterizedTest with Per-Dataset Mock Behavior'
+  - '@MethodSource and Separating Test Data from Mock Creation'
+  - '@TestInstance and Its Impact on Reused State'
+  - Parallel Test Execution and Per-Test Mock Isolation
+  - Combining Exception Assertions, Grouped Assertions, and Verification
+  - Separating JUnit Responsibilities from Mockito Responsibilities
+- level1: Spring Integration
+  level2:
+  - Unit Tests Without Starting a Spring Context
+  - Distinguishing @Mock from Bean Overrides in ApplicationContext
+  - '@MockBean, @SpyBean, and Bean Override Mechanics Across Spring Versions'
+  - Compatibility and Annotation Migration Path Across Spring Boot and Spring Framework
+  - Overriding Beans with Qualifiers, Bean Names, and Multiple Implementations
+  - Substituting Dependencies in Web Slice Tests
+  - Substituting Dependencies in @SpringBootTest
+  - Proxies, AOP, and Observing Target vs. Proxied Beans
+  - Mock Bean Lifecycles, Resetting, and Test Context Caching
+  - Why Mocking Repositories Does Not Test JPA Mappings or Queries
+  - Why Mocks Do Not Prove Transactions, Security, or Real Config Work
+  - Separating Roles of Mockito, MockMvc, and HTTP Service Simulators
+- level1: Business Logic Testing
+  level2:
+  - Testing Services with Repositories and Data Mappers
+  - Checking Business Rules Before Invoking Dependencies
+  - Simulating Found, Not-Found, and Invalid-Data Scenarios
+  - Capturing Persisted Objects and Asserting Business Fields
+  - Verifying No Save or Notification Occurs When Preconditions Fail
+  - Distinguishing Business Processing Order from Internal Implementation Details
+  - Testing Partial Success and Compensation Branches
+  - Testing Idempotency with Stateful Fakes or Appropriate Interactions
+  - Limits of Unit Tests When Assessing Data Consistency
+- level1: External Dependencies
+  level2:
+  - Mocking HTTP Client Ports at Adapter Boundaries
+  - Distinguishing Java Client Mocks from Mock HTTP Servers
+  - Mocking Repositories vs. Choosing Fakes or Real Databases
+  - Mocking Email, SMS, and Notification Services
+  - Mocking Payment Gateways and Simulating Business Outcomes
+  - Mocking Event Publishers and Distinguishing Publish from Actual Delivery
+  - Controlling Time with Clock Instead of System Wall-Clock Calls
+  - Controlling UUIDs, Random Numbers, and Auto-Generated Values
+  - Wrapping File I/O, Environment Variables, and System Properties
+  - Testing Caches and Limits of Stateless Mocks
+  - Complementing Mocks with Integration or Contract Tests at Key Boundaries
+- level1: Async and Multithreading
+  level2:
+  - Distinguishing Async Invocation from Task Completion
+  - Stubbing CompletableFuture in Succeeded, Failed, or Pending States
+  - Driving Completion Explicitly to Test Branch Ordering
+  - Mocking Callbacks and Triggering Success or Failure Paths
+  - Injecting Executors or Schedulers to Control Execution Timing
+  - 'timeout and after in Verification: Scope and Limits'
+  - Synchronizing Tests with Latches, Futures, or Condition Polling
+  - Avoiding Thread.sleep and Schedule-Dependent Tests
+  - Thread Safety During Mock Usage, Stubbing, and Verification
+  - Static Mocks, Construction Mocks, and Thread Boundaries
+  - Reactive Publishers and When Dedicated Reactive Test Tools Are Needed
+  - Separating Async Unit Tests from Race-Condition Stress Tests
+- level1: Advanced Configuration
+  level2:
+  - MockSettings and Customizing Mocks per Test Goal
+  - RETURNS_SELF for Builder-Style APIs
+  - RETURNS_DEEP_STUBS and Risks of Coupling Tests to Call Chains
+  - extraInterfaces and Limits of Adding Extra Types to Mocks
+  - stubOnly When Only Stubbing Responses Is Needed
+  - mockingDetails for Inspecting Mocks, Spies, and Invocations
+  - InvocationListener and Selective Diagnostics
+  - Serializable Mocks and Associated Constraints
+  - Reusing Minimal Configuration Without Obscuring Test Intent
+- level1: EasyMock
+  level2:
+  - EasyMock's Record-Replay-Verify Model
+  - Creating Mocks and Recording Behavior with expect
+  - Distinguishing Default, Strict, and Nice Mocks
+  - replay, verify, and reset in the Test Lifecycle
+  - Stubbing Exceptions, void Methods, and Invocation Counts
+  - Argument Matching and Capture in EasyMock
+  - Verifying Interaction Order When Required
+  - Integrating EasyMock with JUnit and Managing Test State
+  - Comparing the Same Scenario Written in EasyMock vs. Mockito
+- level1: Other Tools and Legacy Code
+  level2:
+  - 'jMock: Declarative Expectations and Mockery Contexts'
+  - 'jMock: Matchers, Cardinalities, and Interaction Sequences'
+  - 'JMockit: Capabilities and Version-Specific Integration Constraints'
+  - 'PowerMock: Historical Motivation and Classloader Constraints'
+  - Checking Java, JUnit, and Agent Compatibility Before Retaining Legacy Tools
+  - Identifying Tests Coupled to Private Methods, Statics, or Special Instantiation
+  - Migrating Suitable Scenarios to Mockito or Hand-Written Test Doubles
+  - Migrating Test Suites Incrementally While Comparing Defect Detection
+  - Criteria for Choosing Tools Based on Design, Maintainability, and Environment
+- level1: Troubleshooting
+  level2:
+  - 'WantedButNotInvoked: Expected Invocation Did Not Happen'
+  - TooManyActualInvocations and TooFewActualInvocations
+  - NeverWantedButInvoked and NoInteractionsWanted
+  - InvalidUseOfMatchersException and Misusing Matchers
+  - MissingMethodInvocationException and Invalid Calls Inside when
+  - NotAMockException and NullInsteadOfMockException
+  - UnnecessaryStubbingException and Redundant Shared Stubs
+  - PotentialStubbingProblem and Argument Mismatches in Stubbing
+  - WrongTypeOfReturnValue, Generics, and Spy Configuration
+  - NullPointerException from Uninjected Dependencies or Unstubbed Methods
+  - Errors from Already-Registered or Unclosed Static Mocks
+  - MockMaker, Byte Buddy, and Java Agent Initialization Failures
+  - Tests Passing in Isolation but Failing in the Full Suite
+  - Tests Behaving Differently Across IDE, Gradle, and CI Environments
+- level1: Test Quality
+  level2:
+  - Mocking Only Controlled Boundaries While Keeping Real Domain Objects
+  - Using Assertions to Verify Business Outcomes Before Counting Calls
+  - Avoiding Mocking the Subject Under Test Itself
+  - Avoiding Re-Testing What the Mock Was Stubbed to Return
+  - Avoiding Verifying Every Call or Overusing verifyNoMoreInteractions
+  - Recognizing Deep Stubs and Partial Mocks That Hide Untestable Designs
+  - Using Test Data and Builders Instead of Complex Mock Graphs
+  - Naming Tests to Express Condition, Action, and Outcome
+  - Keeping Failure Messages Clear Enough to Pinpoint Bugs
+  - Detecting Tests That Still Pass When Business Logic Is Deleted
+  - Covering Blind Spots Masked by Mocks with Complementary Tests
+- level1: Refactoring and Maintenance
+  level2:
+  - Reducing Repetitive Setup While Keeping Each Scenario Readable
+  - Separating Helpers, Fixtures, and Builders by Responsibility
+  - Replacing Stateful Complex Mocks with Small Fakes
+  - Removing Unused Stubs Using Strict Stubbing
+  - Reducing Coupling to Non-Contractual Call Ordering
+  - Updating Tests When Internal Structure Changes While Preserving Public Behavior
+  - Upgrading Mockito, JUnit, and JDK Incrementally with Verification
+  - Checking Interactions Between Mocking Agents and Coverage Tools
+  - Running Tests in CI with Reproducible Dependencies and Agent Configs
+  - Tracking Flaky Tests, Resource Leaks, and Global State Pollution
+- level1: Capstone Practice
+  level2:
+  - Building a Unit Test Suite for an Order Service Starting from Happy Paths
+  - Adding Invalid-Input Cases Where Dependencies Must Not Be Called
+  - Simulating Payment Failure and Verifying Compensation Branches
+  - Capturing Published Events and Asserting Payload Contents
+  - Testing Retry Policies Using Controlled Sequences of Outcomes
+  - Testing Async Tasks Without Waiting in Wall-Clock Time
+  - Testing Spring Components with Mock Beans and Comparing with Unit Tests
+  - Replacing a Static Dependency with an Injectable Adapter
+  - Comparing Mocks, Fakes, and Integration Tests at the Same Boundary
+  - 'Reviewing the Test Suite: Clarity, Isolation, and Defect Detection'
+  - Building a Scenario Matrix and Identifying Where Integration Evidence Is Still Needed

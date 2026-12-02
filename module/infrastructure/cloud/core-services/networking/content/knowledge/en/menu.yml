@@ -1,0 +1,348 @@
+menu:
+- level1: Cloud Networking Overview
+  level2:
+  - Role of Networking in Cloud Infrastructure
+  - Control Plane, Data Plane, and Traffic Flows
+  - Underlay, Overlay, and Virtualized Networks
+  - Network Scope Across Regions and Availability Zones
+  - Shared Responsibility Model for Network Connectivity
+  - North-South and East-West Traffic Paths
+  - Equivalent Networking Components Across AWS, Azure, and Google Cloud
+  - Gathering Connectivity, Latency, and Scalability Requirements
+- level1: Protocols and Connection Flows
+  level2:
+  - TCP/IP Model and Packet Processing Layers
+  - Ethernet, ARP, and Neighbor Discovery in Virtual Networks
+  - ICMP and Its Role in Connectivity Diagnostics
+  - 'TCP: Handshakes, Connection States, and Retransmissions'
+  - UDP, QUIC, and Choosing a Transport Protocol
+  - Ports, Sockets, and Flow Identification by 5-Tuple
+  - Encapsulation, Fragmentation, and MTU Limits
+  - Tracing a Request from Client to Service
+- level1: IPv4 Addressing and CIDR Design
+  level2:
+  - Public, Private, and Special-Use IPv4 Address Ranges
+  - Subnet Masks, CIDR Notation, and Subnetting
+  - Calculating Address Ranges, Usable IPs, and Reserved Addresses
+  - Sizing Networks for Future Growth
+  - Allocating Address Blocks by Environment, Region, and Team
+  - Detecting and Resolving Overlapping CIDRs
+  - Route Summarization and Address Design Impact
+  - Designing an IP Addressing Plan for Multiple Cloud Networks
+- level1: IPv6 and Dual-Stack Networking
+  level2:
+  - IPv6 Address Structure and Prefix Notation
+  - Global Unicast, Link-Local, and Unique Local Addresses
+  - IPv6 Address Allocation Across Cloud Providers
+  - Designing IPv6 Subnets and Prefix Allocation
+  - IPv6 Routing and Network Access Controls
+  - Dual-Stack Operations and Client Protocol Selection
+  - DNS64, NAT64, and Reaching IPv4-Only Services
+  - Egress-Only Gateways and Outbound Access Control
+  - Auditing Exposure Paths Often Missed When Enabling IPv6
+- level1: Virtual Networks and Subnet Segmentation
+  level2:
+  - VPC, VNet, and Network Isolation Boundaries
+  - Regional vs. Zonal Subnets
+  - Public, Private, and Isolated Subnets by Routing Path
+  - Separating Application, Data, and Management Tiers
+  - Virtual Network Interfaces, Secondary IPs, and Multiple NICs
+  - Ephemeral vs. Reserved Static Public IP Addresses
+  - Provider-Reserved Subnet IPs and Allocation Limits
+  - Default vs. Custom Virtual Networks and When to Use Each
+  - Designing Subnets for Scalability and High Availability
+- level1: Cloud Routing
+  level2:
+  - Route Tables, Routes, and Next Hops
+  - Longest Prefix Match and Route Selection
+  - System, Custom, and Propagated Routes
+  - Associating Route Tables with Subnets or Gateways
+  - Default Routes and Paths to External Networks
+  - Symmetric vs. Asymmetric Routing
+  - Blackhole Routes, Routing Loops, and Stale Routes
+  - Policy-Based Routing and Source-Aware Paths
+  - Effective Paths Through Multiple Network Appliances
+- level1: BGP and Route Exchange
+  level2:
+  - BGP, ASNs, and Their Role in Cloud Connectivity
+  - Establishing BGP Sessions and Neighbor Relationships
+  - Advertising, Learning, and Filtering Prefixes
+  - BGP Attributes and Controlling Path Selection
+  - Route Aggregation and Route Table Scale Limits
+  - ECMP and Load Sharing Across Multiple Paths
+  - Route Convergence and Link Failure Detection
+  - Preventing Route Leaks and Unintended Advertisements
+- level1: Internet Connectivity and NAT
+  level2:
+  - Internet Gateways and Prerequisites for Internet Access
+  - Inbound Service Access via Public IP Addresses
+  - SNAT, DNAT, and Port Forwarding
+  - Managed NAT Gateways vs. NAT Instances and Appliances
+  - Designing Outbound Egress for Private Subnets
+  - Port Exhaustion, Connection Tables, and NAT Limits
+  - High Availability for Internet Egress Paths
+  - Centralizing Egress for Predictable Source IP Addresses
+  - Controlling Internet Egress with Proxies and Destination Allowlists
+- level1: Network Access Control
+  level2:
+  - Trust Zones and the Principle of Least Privilege
+  - Security Groups, NSGs, and Distributed Firewalls
+  - Stateful vs. Stateless Rules
+  - Network ACLs and Subnet-Boundary Traffic Filtering
+  - Ingress, Egress Rules, and Return Traffic Behavior
+  - Client Ephemeral Ports and Impact on Stateless ACLs
+  - Referencing Security Groups, Tags, and Identities in Rules
+  - Host Firewalls and Layered Control Evaluation Order
+  - Auditing Overly Broad, Unused, and Unintended Rules
+- level1: Network Appliances and Traffic Inspection
+  level2:
+  - Managed Cloud Firewalls vs. Self-Managed Network Appliances
+  - IDS, IPS, and Choosing Traffic Inspection Points
+  - Service Insertion and Appliance Chaining
+  - Routing Traffic Through Centralized Inspection VPCs
+  - Maintaining Path Symmetry Across Stateful Firewalls
+  - Forward, Explicit, and Transparent Proxies
+  - TLS Inspection and Impact on Application Connections
+  - Fail-Open, Fail-Closed, and Appliance High Availability
+  - Network-Layer vs. Application-Layer DDoS Protection
+- level1: Private Service Access
+  level2:
+  - Private Endpoints and Reducing Public Exposure
+  - Gateway Endpoints vs. Interface Endpoints
+  - Traffic Paths to Cloud Services Over Private Links
+  - DNS and Name Resolution for Private Endpoints
+  - Endpoint Policies vs. Firewalls vs. Resource Policies
+  - Publishing Internal Services to Other Networks or Accounts
+  - Accessing Private Endpoints from On-Premises Networks
+  - Disabling Public Access and Verifying Private Routing
+  - Regional, Source-IP, and Transitivity Limits of Private Links
+- level1: Inter-Network Cloud Connectivity
+  level2:
+  - VPC Peering, VNet Peering, and Use Cases
+  - Addressing and Routing Prerequisites for Peering
+  - Non-Transitivity and Scaling Limits of Peering
+  - Cross-Account, Cross-Project, and Cross-Region Peering
+  - Shared VPC, Shared Networks, and Administrative Separation
+  - Transit Gateways, Cloud Routers, and Connectivity Hubs
+  - Hub-and-Spoke vs. Full-Mesh Topologies
+  - Route Segmentation by Environment and Connectivity Domain
+  - Controlling Cross-Region Traffic and Path Selection
+- level1: Cloud VPN Connectivity
+  level2:
+  - Site-to-Site VPN vs. Remote-Access VPN
+  - IPsec, IKE, and Tunnel Establishment
+  - Policy-Based VPN vs. Route-Based VPN
+  - Static Routing vs. BGP Over VPN
+  - NAT Traversal and Peer Addressing
+  - Redundant Tunnels and Multi-Endpoint Designs
+  - MTU, MSS, and IPsec Encapsulation Overhead
+  - Authentication, Pre-Shared Keys, and Tunnel Credential Rotation
+  - Monitoring and Troubleshooting VPNs That Fail to Pass Traffic
+- level1: Dedicated Interconnects and Hybrid Networking
+  level2:
+  - Dedicated Circuits, Connectivity Partners, and Points of Presence
+  - AWS Direct Connect, Azure ExpressRoute, and Cloud Interconnect Models
+  - Physical Links, Virtual Interfaces, and Routing Sessions
+  - Designing Diverse Circuit Pairs and Redundant Links
+  - Combining Dedicated Interconnects with VPN Failover
+  - Private Connectivity vs. In-Transit Traffic Encryption
+  - Advertising Cloud and On-Premises Prefixes
+  - Avoiding IP Collisions When Extending Data Center Networks
+  - Selecting Circuits by Bandwidth, Latency, and Availability SLAs
+- level1: Multicloud and WAN Connectivity
+  level2:
+  - Cross-Provider Connectivity Use Cases
+  - Connecting Clouds Over Internet, VPN, or Private Backbones
+  - Designing Transit via Data Centers or Colocation Hubs
+  - SD-WAN and Integrating Branch Offices with Cloud Networks
+  - Controlling Paths and Preventing Loops Across Routing Domains
+  - Connecting Overlapping Networks via NAT or Private Publishing
+  - Name Resolution Across Clouds and Branch Networks
+  - Assessing Cascading Failures and Provider Dependencies
+- level1: DNS and Name Resolution
+  level2:
+  - A, AAAA, CNAME, MX, TXT, and SRV Records
+  - Authoritative DNS, Recursive Resolvers, and Resolution Chains
+  - Public Zones, Private Zones, and Split-Horizon DNS
+  - Associating Private Zones with Multiple Virtual Networks
+  - Conditional Forwarding and Hybrid DNS Resolution
+  - TTL, Caching, and Negative Caching
+  - Zone Delegation and Internal Domain Hierarchies
+  - DNSSEC, Encrypted DNS, and Protection Scope
+  - Monitoring DNS Queries and Detecting Resolution Misconfigurations
+- level1: DNS Traffic Management
+  level2:
+  - DNS Round-Robin and Limits of DNS-Based Load Balancing
+  - Weighted Routing
+  - Geolocation and Latency-Based Routing
+  - Health Checks and DNS Failover
+  - Impact of DNS Caching on Regional Failover
+  - Designing Domain Structures for Multi-Region Services
+  - Migrating Endpoints and Reducing Risk During Record Changes
+  - Testing DNS Resolution Behavior from Multiple Locations
+- level1: Transport-Layer Load Balancing
+  level2:
+  - Layer 4 Load Balancing and Suitable Traffic Types
+  - Public vs. Internal Load Balancers
+  - Listeners, Backend Pools, and Targets
+  - TCP/HTTP Health Checks and Backend Deregistration
+  - Connection Distribution, Hashing, and Session Affinity
+  - Client Source IP Preservation, SNAT, and Proxy Protocol
+  - Idle Timeouts, Long-Lived Connections, and Connection Draining
+  - Cross-Zone Load Balancing
+  - Scaling Load Balancers and Handling Dropped Backends
+- level1: Application-Layer Load Balancing
+  level2:
+  - Reverse Proxies and HTTP/HTTPS Load Balancing
+  - Routing by Hostname, Path, and Headers
+  - TLS Termination, Passthrough, and Backend Re-Encryption
+  - SNI, Certificates, and Mutual TLS (mTLS)
+  - HTTP/2, gRPC, and WebSockets Through Load Balancers
+  - Forwarded Headers and Identifying True Client IPs
+  - Sticky Sessions and Load Distribution Skew
+  - Timeouts, Retries, and Request Size Limits
+  - WAF, Rate Limiting, and Endpoint Protection
+  - Canary and Blue-Green Rollouts via Traffic Splitting
+- level1: Edge Networking and CDNs
+  level2:
+  - Edge Locations, CDNs, and Edge Traffic Flows
+  - Public Origins, Private Origins, and Origin Access Control
+  - Cache Keys, TTLs, and Caching Rules
+  - Cache Invalidation and Origin Content Updates
+  - Anycast and Global Network Accelerators
+  - Edge TLS and Secure Origin Connections
+  - Protecting Origins from Direct Bypass Access
+  - Isolating Failures Across Edge, Cache, and Origin Links
+- level1: Container and Kubernetes Networking
+  level2:
+  - Container Network Namespaces and Virtual Interfaces
+  - CNI Plugins and Pod Networking Models
+  - Overlay Networks vs. VPC-Native Routed Pod Networks
+  - Pod IPs, Service CIDRs, and IP Exhaustion Risks
+  - Pod-to-Pod and Pod-to-Service Communication
+  - Services, Ingress, and Gateway API in Traffic Paths
+  - Integrating Cloud Load Balancers with Kubernetes Clusters
+  - NetworkPolicy and Workload Traffic Segmentation
+  - Pod Egress and Accessing External Services
+  - Responsibility Boundaries Between Cloud and Cluster Networking
+- level1: Workload-Specific Connectivity
+  level2:
+  - Networking for Multi-NIC Virtual Machines
+  - Connecting Serverless Services to Private Networks
+  - IP Consumption and Connection Limits in Autoscaling Workloads
+  - Network Paths to Managed Databases and Storage
+  - Service Discovery and Client-Side Load Balancing
+  - Service Mesh in East-West Traffic Paths
+  - Real-Time Connections and Long-Lived Sessions
+  - Admin Flows via Bastions, VPNs, and Private Access Services
+- level1: Network Latency and Performance
+  level2:
+  - Latency, Jitter, Packet Loss, and Contributing Factors
+  - Bandwidth, Throughput, and Resource-Tier Limits
+  - Bandwidth-Delay Product and TCP Window Sizing
+  - Connection Pooling, Keep-Alive, and Connection Reuse
+  - MTU, Jumbo Frames, and Path MTU Discovery
+  - MSS Clamping and Diagnosing Fragmentation Failures
+  - Connection Counts, Packet-Per-Second Limits, and Conntrack Tables
+  - Benchmarking Inter-Zone, Inter-Region, and Hybrid Performance
+  - Placing Workloads Based on Measured Latency and Traffic Patterns
+- level1: Network Availability and Resilience
+  level2:
+  - Failure Domains of Subnets, Gateways, and Links
+  - Eliminating Single Points of Failure in Network Paths
+  - Designing Networks Across Multiple Availability Zones
+  - Multi-Region Active-Active vs. Active-Passive Networking
+  - Coordinating Failover Across Routing, Load Balancers, and DNS
+  - Impact on Active Connections During Path Failover
+  - Network Blast-Radius Isolation
+  - Drills for Zone, Gateway, and Hybrid Link Failures
+  - Verifying Network Paths for Disaster Recovery
+- level1: Network Monitoring and Observability
+  level2:
+  - Key Network Metrics to Monitor at Every Layer
+  - 'Flow Logs: Reading 5-Tuples, Actions, Bytes, and Packets'
+  - Load Balancer, DNS, NAT, and Firewall Logs
+  - Traffic Mirroring and Packet Capture
+  - Correlating Metrics, Logs, and Topology for Investigations
+  - Synthetic Probing and Continuous Reachability Monitoring
+  - Alerting on IP Exhaustion, Port Exhaustion, and Error Spikes
+  - Building Dependency Maps from Observed Traffic Flows
+  - Sampling, Retention, and Redacting Sensitive Network Telemetry
+- level1: Network Diagnostic Tools
+  level2:
+  - Inspecting Interfaces, IP Addresses, and Route Tables
+  - Using ping and traceroute Within Cloud Network Limits
+  - Troubleshooting DNS with dig and nslookup
+  - Testing Endpoints with curl and TLS Inspection Tools
+  - Checking Port Reachability with netcat and Equivalents
+  - Analyzing Sockets and Connection States with ss or netstat
+  - Inspecting Packet Captures with tcpdump and Wireshark
+  - Using Cloud Provider Reachability Analyzers
+  - Measuring Throughput with iperf and Designing Valid Benchmarks
+- level1: Connectivity Troubleshooting Workflows
+  level2:
+  - Isolating Faults from Symptoms and Connectivity Matrices
+  - Separating DNS, Routing, Firewall, and Application Errors
+  - Troubleshooting Services Unreachable from the Internet
+  - Troubleshooting Private Workloads Failing Outbound Egress
+  - Troubleshooting Peering or Transit Links Not Passing Traffic
+  - Troubleshooting Asymmetric or Intermittent Hybrid Connectivity
+  - Debugging Timeouts, TCP Resets, and Health Check Failures
+  - Fixing TLS Failures Behind Proxies or Load Balancers
+  - Troubleshooting IPv6 Behavior Differing from IPv4
+  - Writing Runbooks, Capturing Evidence, and Verifying Recovery
+- level1: IP Address and Resource Management
+  level2:
+  - IPAM and an Authoritative Source of Truth for IP Space
+  - Hierarchical CIDR Allocation Aligned with Organization Structure
+  - Tracking Subnet Utilization and Forecasting IP Exhaustion
+  - Managing Public IPs and Partner Allowlist Ranges
+  - Managing Quotas for Routes, Endpoints, NICs, and Rules
+  - Naming Conventions, Tagging, and Resource Ownership
+  - Managing Connection Lifecycles and Reclaiming Unused Resources
+  - Resolving Dependent Network Resources During Updates or Deletion
+- level1: Network Automation and Change Management
+  level2:
+  - Modeling Cloud Networks with Infrastructure as Code
+  - Parameterizing CIDRs, Subnets, and Route Tables
+  - Separating Network Configs by Environment and Ownership
+  - Detecting Configuration Drift and Out-of-Band Changes
+  - Static Validation of CIDRs, Routes, and Access Rules
+  - Planning Changes and Assessing Blast Radius
+  - Rolling Out Network Changes in Stages with Rollback Plans
+  - Verifying Connectivity Before and After Changes
+  - Enforcing Change Permissions and Retaining Audit History
+- level1: Data Transfer Costs and Optimization
+  level2:
+  - 'Billing Dimensions: Ingress, Egress, and Processing Fees'
+  - Cross-AZ and Cross-Region Data Transfer Costs
+  - NAT, Load Balancer, Private Endpoint, and Transit Charges
+  - Hybrid Connectivity and Dedicated Circuit Costs
+  - Mapping Traffic Paths to Identify Cost Hop Points
+  - Centralized vs. Distributed Egress Cost Trade-offs
+  - Optimizing Workload Placement, Caching, and Service Endpoints
+  - Allocating Network Costs by Team and Environment
+  - Balancing Cost Against Performance, Security, and Availability
+- level1: Network Architecture Design
+  level2:
+  - Translating Business Requirements into Connectivity Specs
+  - Building a Source, Destination, Port, and Direction Matrix
+  - Designing Networking for a Three-Tier Application
+  - Designing Shared Networks for Multiple Teams
+  - Designing Hub-and-Spoke with Centralized Inspection
+  - Designing Private Applications with Controlled Entry Points
+  - Designing Multi-Region Hybrid Enterprise Networks
+  - Designing Multi-Region and Multicloud Topologies by Failure Domain
+  - Reviewing Architecture with Diagrams, Assumptions, and Failure Scenarios
+- level1: Integration Labs and Evaluation
+  level2:
+  - Building a Dual-Stack Virtual Network with Isolated Subnets
+  - Configuring Internet Routing and NAT for Private Workloads
+  - Implementing Network Controls from a Connectivity Matrix
+  - Exposing an Application Behind a Load Balancer and Custom Domain
+  - Setting Up Private Service Access and Verifying DNS Resolution
+  - Connecting Two Networks via Peering and Scaling to Transit
+  - Simulating an On-Premises Network and Redundant VPN
+  - Collecting Flow Logs and Debugging Blocked Traffic Scenarios
+  - Testing Link Failover and Measuring Recovery Time
+  - Completing a Network Architecture Capstone with Benchmarks and Cost Estimates

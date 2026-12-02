@@ -1,0 +1,507 @@
+menu:
+- level1: Overview
+  level2:
+  - What is Spring AMQP and message-based application integration?
+  - Roles of producer, broker, consumer, and business application
+  - Work queues, publish-subscribe, and request-reply
+  - Relationship between AMQP, RabbitMQ, and Spring AMQP
+  - Distinguishing asynchronous messaging from synchronous HTTP calls
+  - Distinguishing Spring AMQP, Spring JMS, Spring Integration, and Spring Cloud Stream
+  - End-to-end flow from message creation to processing and acknowledgement
+  - Benefits, costs, and when not to introduce a message queue
+- level1: AMQP model
+  level2:
+  - Exchanges, queues, bindings, and routing keys in AMQP 0.9.1
+  - Connections, channels, and broker connection lifecycle
+  - Message body, properties, and application headers
+  - Virtual hosts and resource isolation boundaries
+  - Storing messages in a queue vs. fanning out to multiple queues
+  - Competing consumers and work distribution
+  - Consumer acknowledgements and publisher confirms as independent mechanisms
+  - At-most-once, at-least-once delivery semantics, and exactly-once limits
+  - Distinguishing AMQP 0.9.1, AMQP 1.0, and the RabbitMQ Stream protocol
+- level1: Versions and libraries
+  level2:
+  - Roles of spring-amqp and spring-rabbit
+  - Choosing compatible Java, Spring Framework, Spring Boot, and Spring AMQP versions
+  - Managing dependencies with Spring Boot and avoiding mixed RabbitMQ client versions
+  - Scope of RabbitMQ integration over AMQP 0.9.1
+  - spring-rabbit-stream and RabbitMQ Streams support scope
+  - spring-rabbitmq-client for RabbitMQ AMQP 1.0 starting in Spring AMQP 4.0
+  - spring-amqp-client for generic AMQP 1.0 starting in Spring AMQP 4.1
+  - Distinguishing configuration and APIs across protocols
+  - Reading version-specific documentation and tracking deprecations
+- level1: Getting started
+  level2:
+  - Running local RabbitMQ with Docker Compose for hands-on practice
+  - Adding the RabbitMQ starter matching your Spring Boot version with Maven or Gradle
+  - Configuring host, port, virtual host, and credentials
+  - Auto-configuration of RabbitTemplate, RabbitAdmin, and listener container factories
+  - Creating minimal exchanges, queues, and bindings as Spring beans
+  - Sending your first message and receiving it with @RabbitListener
+  - Observing message flows in RabbitMQ Management
+  - Separating environment configuration and verifying the initial connection
+- level1: Resource declaration
+  level2:
+  - Queue, Exchange, Binding, and Spring AMQP builders
+  - QueueBuilder, ExchangeBuilder, and BindingBuilder
+  - 'Durable, exclusive, and auto-delete: three distinct properties'
+  - AnonymousQueue, broker-generated names, and connection lifecycle
+  - RabbitAdmin and automatic resource declaration on connection
+  - Declarables and grouping related topology resources
+  - '@QueueBinding, @Queue, and @Exchange on listeners'
+  - Controlling auto-declare, shouldDeclare, and responsible admins
+  - Passive declarations, missing resources, and mismatched property errors
+  - Topology ownership between application teams and operations
+  - Declaring resources with multiple connection factories or RabbitAdmin beans
+- level1: Message routing
+  level2:
+  - DirectExchange and exact routing key matching
+  - 'TopicExchange with * and # wildcards'
+  - FanoutExchange and broadcasting messages to multiple queues
+  - HeadersExchange and x-match conditions
+  - Default exchange and routing by queue name
+  - Multiple bindings on one queue and multiple queues per event
+  - Exchange-to-exchange bindings in RabbitMQ
+  - Alternate exchanges for unroutable messages
+  - Choosing exchanges, routing keys, and domain naming conventions
+  - Comparing routed, unroutable, and non-existent exchange scenarios
+- level1: Queue types
+  level2:
+  - Classic queues and usage characteristics
+  - Quorum queues, replication, and quorum availability requirements
+  - Stream queues and the replayable append-only log model
+  - Choosing a queue type by reliability, retention, and consumption pattern
+  - Declaring queue types with QueueBuilder or arguments
+  - Single Active Consumer and when to use it
+  - Consumer priority vs. message priority
+  - Exclusive consumers and queue-type restrictions
+  - Do not confuse classic durable queues with replicated queues
+  - Changing queue types and planning data migration
+- level1: Queue policies
+  level2:
+  - Per-queue and per-message TTL
+  - Queue TTL vs. message expiration
+  - Limiting queue length by message count and total size
+  - 'Overflow behavior: drop-head vs. reject-publish'
+  - Priority queues and limits by queue type and RabbitMQ version
+  - Quorum queue delivery limits and handling poison messages
+  - Policies, operator policies, and application-declared x-arguments
+  - Preferring mutable policies over immutable queue arguments
+  - Evaluating the impact of TTL, limits, and policies on queued data
+- level1: Connections and channels
+  level2:
+  - Spring ConnectionFactory vs. RabbitMQ Java Client ConnectionFactory
+  - CachingConnectionFactory and connection/channel reuse
+  - CacheMode.CHANNEL vs. CacheMode.CONNECTION
+  - Is channelCacheSize a cache size or an active channel limit?
+  - channelCheckoutTimeout, connectionLimit, and resource wait timeouts
+  - PooledChannelConnectionFactory and correlated publisher confirm limits
+  - ThreadChannelConnectionFactory and thread-bound channel lifecycles
+  - Separating publisher and consumer connections cleanly
+  - Executors, heartbeats, timeouts, and connection naming
+  - ConnectionListener, ChannelListener, and resource close events
+  - RabbitTemplate.execute(), invoke(), and shared channel scopes
+  - Thread safety and closing directly accessed channels
+- level1: Message structure
+  level2:
+  - org.springframework.amqp.core.Message and MessageProperties
+  - MessageBuilder and MessagePropertiesBuilder
+  - Content type, content encoding, and payload formats
+  - Delivery mode and what persistent messages actually guarantee
+  - messageId, correlationId, timestamp, type, and appId
+  - replyTo, expiration, and priority
+  - Business headers, routing metadata, and broker-populated delivery info
+  - Delivery tag, redelivered flag, and consumer tag on the receiving side
+  - Distinguishing Spring AMQP Message from Spring Messaging Message<?>
+  - Designing event envelopes and stable per-message identifiers
+- level1: Message conversion
+  level2:
+  - MessageConverter and the payload conversion boundary
+  - send() with Message vs. convertAndSend() with domain objects
+  - SimpleMessageConverter for byte[], String, and supported types
+  - Java serialization risks and allowed deserialization classes
+  - 'Version-specific JSON converters: Jackson2JsonMessageConverter or JacksonJsonMessageConverter'
+  - Migrating from Jackson 2 to Jackson 3 when upgrading Spring AMQP
+  - Type headers, DefaultClassMapper, and trusted packages
+  - Inferred listener parameter types vs. producer-supplied type headers
+  - ParameterizedTypeReference and generic payload types
+  - ContentTypeDelegatingMessageConverter for multiple content types
+  - Jackson XML, marshalling, and custom converters when needed
+  - JSON interoperability with non-Spring producers or consumers
+  - Schema versioning, optional fields, and event evolution
+- level1: Publishing messages
+  level2:
+  - AmqpTemplate, RabbitOperations, and RabbitTemplate
+  - Sending with explicit exchange and routing key vs. defaults
+  - MessagePostProcessor and enriching properties before publishing
+  - Before-publish and after-receive post-processors
+  - GzipPostProcessor and content-encoding decompression
+  - Setting messageId, expiration, and business metadata
+  - Sending multiple messages within a single channel scope
+  - Publish failures before connecting, on closed channels, or on broker rejection
+  - Publisher retries and the risk of duplicate messages
+  - Completing the business publish step on confirm rather than method return
+- level1: Confirms and returns
+  level2:
+  - Broker publish receipt vs. consumer processing completion
+  - SIMPLE and CORRELATED publisher confirms
+  - Configuring publisher confirms on the connection factory
+  - ConfirmCallback and CorrelationData per publish
+  - CompletableFuture on CorrelationData and asynchronous confirm handling
+  - Publisher returns, mandatory flag, and ReturnsCallback
+  - Unroutable messages can still receive a confirm ack
+  - Ordering of return and confirm callbacks for the same message
+  - Publishing to a non-existent exchange and channel closure errors
+  - Timeouts or disconnects with unknown publish outcomes
+  - Limiting in-flight unconfirmed publishes and tracking pending state
+  - Designing safe republishing on unknown outcomes and deduplication
+- level1: Receiving messages
+  level2:
+  - Synchronous receiving with RabbitTemplate.receive()
+  - receiveAndConvert() and receiver-side type conversion
+  - Immediate receive, timed receive, and polling overhead
+  - MessageListener and ChannelAwareMessageListener
+  - MessageListenerAdapter and mapping messages to methods
+  - Event-driven consumption with a listener container
+  - Received headers, original routing key, and queue metadata
+  - Choosing polling, event-driven listeners, or request-reply
+- level1: Declarative listeners
+  level2:
+  - '@EnableRabbit in plain Spring vs. auto-configuration in Spring Boot'
+  - '@RabbitListener at method and class levels'
+  - Declaring queues, queuesToDeclare, and bindings
+  - Payload, Message, Channel, @Header, and @Headers parameters
+  - '@Payload validation and errors before method invocation'
+  - '@RabbitHandler and dispatching by payload type'
+  - containerFactory, concurrency, ackMode, and messageConverter
+  - SpEL, property placeholders, and endpoint IDs
+  - '@SendTo, return values, and reply messages'
+  - RabbitListenerConfigurer and programmatic endpoint registration
+  - RabbitListenerEndpointRegistry and starting/stopping endpoints by ID
+  - Proxy limitations, generic methods, and ambiguous handler resolution
+- level1: Listener containers
+  level2:
+  - Role of the listener container in receiving, handling, and acknowledging
+  - SimpleMessageListenerContainer and dedicated consumer threads
+  - DirectMessageListenerContainer executing on RabbitMQ client threads
+  - SimpleRabbitListenerContainerFactory and DirectRabbitListenerContainerFactory
+  - concurrentConsumers, maxConcurrentConsumers, and consumersPerQueue
+  - Prefetch and unacknowledged message counts
+  - TaskExecutor, thread pools, and concurrency limits
+  - Consuming from multiple queues and distributing consumers
+  - Adding or removing queues at runtime
+  - autoStartup, SmartLifecycle, and startup ordering
+  - Missing queues, mismatched properties, and container stop policies
+  - Idle events, consumer failures, and state transitions
+  - Graceful shutdown, forceStop, and prefetched messages
+- level1: Consumer acknowledgement
+  level2:
+  - Spring AcknowledgeMode.NONE, AUTO, and MANUAL
+  - Spring AUTO vs. broker-side auto-ack
+  - When acknowledgement occurs after listener return
+  - basicAck, basicNack, and basicReject
+  - Delivery tags are scoped to their receiving channel
+  - multiple and requeue flags and their effect on other deliveries
+  - Listener exceptions and defaultRequeueRejected
+  - Unacked messages when a consumer disconnects
+  - Unknown delivery tag errors from wrong-channel or double acks
+  - Manual ack in async processing and avoiding premature acks
+  - Consumer delivery acknowledgement timeout and long-running handlers
+  - Aligning ack strategy with business completion boundaries
+- level1: Error handling
+  level2:
+  - Connection errors, conversion errors, and business errors
+  - AmqpException and exception translation
+  - ListenerExecutionFailedException and the failed message
+  - Container ErrorHandler and RabbitListenerErrorHandler
+  - ConditionalRejectingErrorHandler and FatalExceptionStrategy
+  - AmqpRejectAndDontRequeueException to reject without requeuing
+  - ImmediateRequeueAmqpException for intentional requeuing
+  - Fatal errors before listener invocation and impact on MANUAL ack
+  - Poison messages, x-death, and preventing infinite loops
+  - Returning exceptions over request-reply and converter limits
+  - Stopping listeners on fatal errors by supported version
+- level1: Message retries
+  level2:
+  - Reconnect retries vs. publish retries vs. consumer processing retries
+  - Classifying transient errors vs. non-retryable failures
+  - RetryTemplate and retry interceptors across Spring AMQP versions
+  - Stateless retry vs. stateful retry for listeners
+  - messageId and identity keys in stateful retry
+  - Max attempts, exponential backoff, and total retry duration limits
+  - adviceChain and ordering retries relative to transactions
+  - MessageRecoverer after retries are exhausted
+  - RejectAndDontRequeueRecoverer and RepublishMessageRecoverer
+  - RepublishMessageRecovererWithConfirms for reliable error forwarding
+  - Impact of blocking retries on consumers and prefetch
+  - When to retry in-place vs. routing to a delayed retry queue
+- level1: Dead-letter and delay
+  level2:
+  - Dead-letter exchanges, dead-letter queues, and routing keys
+  - 'Dead-letter causes: rejection, expiration, queue limit, and delivery limit'
+  - Declaring DLX via policies or queue arguments
+  - x-death, queue transition history, and attempt counting
+  - Retry queues using TTL and DLX for delayed redelivery
+  - Per-message TTL limitations and head-of-line blocking
+  - Limiting retry cycles and final quarantine queues
+  - Application-level republishing vs. broker-driven dead-lettering
+  - Dead-letter reliability across queue types and policies
+  - Delayed-message exchange plugin when installed and supported
+  - Broker-native delayed retries by queue type and version
+  - Inspecting, fixing, and replaying dead-lettered messages safely
+  - Preventing DLX cycles, lost routing keys, and header bloat
+- level1: Request-reply
+  level2:
+  - Request-reply over RabbitMQ and cost vs. HTTP calls
+  - sendAndReceive() and convertSendAndReceive()
+  - replyTo, correlationId, and reply correlation
+  - RabbitMQ Direct Reply-To and usage prerequisites
+  - Fixed vs. temporary reply queues
+  - Configuring reply listeners separately from business listeners
+  - '@SendTo, ReplyPostProcessor, and selecting the reply destination'
+  - replyTimeout, late replies, and unanswered requests
+  - Publisher confirms and returns in request-reply flows
+  - AsyncRabbitTemplate with CompletableFuture
+  - convertSendAndReceiveAsType() for complex reply types
+  - Reliability limits of Direct Reply-To and request reprocessing
+- level1: Asynchronous processing
+  level2:
+  - '@RabbitListener returning CompletableFuture or Mono'
+  - Async completion and when ack or nack happens
+  - Automatic MANUAL ack selection by return type and version
+  - Errors before returning Future/Mono vs. asynchronous completion errors
+  - RabbitListenerErrorHandler for async return values
+  - Managing executors, in-flight work, and resource limits
+  - Kotlin suspend listeners in Kotlin projects
+  - Listeners returning Mono vs. a fully non-blocking RabbitMQ client
+  - Task cancellation, application shutdown, and in-flight deliveries
+- level1: Batch processing
+  level2:
+  - Producer-side batching vs. aggregating separate consumer deliveries
+  - BatchingRabbitTemplate and BatchingStrategy
+  - Batch count, byte size, and timeout limits
+  - Automatic de-batching and deBatchingEnabled
+  - consumerBatchEnabled, batchListener, and listener parameter types
+  - batchSize, receiveTimeout, and batching options by version
+  - Differences and limits between SMLC and DMLC
+  - Batch acknowledgement, partial failures, and multi-message redelivery risk
+  - Retries, recoverers, and failed items within a batch
+  - Measuring throughput vs. latency and memory with batching
+- level1: Transactions
+  level2:
+  - channelTransacted and local AMQP transactions
+  - RabbitTransactionManager and managed resource scope
+  - '@Transactional combining listeners with database transactions'
+  - Synchronizing database and AMQP transactions with best-effort 1PC
+  - Atomicity limits when committing across two separate systems
+  - Rollbacks, acknowledgements, and message requeuing
+  - alwaysRequeueWithTxManagerRollback by configuration and version
+  - Interactions between transactions, retries, and business exceptions
+  - Limitations of combining channel transactions with publisher confirms
+  - Performance overhead and the transactional outbox alternative
+- level1: End-to-end reliability
+  level2:
+  - Why durable queues and persistent messages alone cannot guarantee business completion
+  - Identifying message-loss and duplicate-processing windows
+  - Publisher confirms, consumer acks, and each side's responsibilities
+  - Message IDs, business keys, and idempotent consumers
+  - Tracking processed messages via unique constraints or an inbox table
+  - Transactional outbox to synchronize state changes and publish intent
+  - Outbox relay with confirms and unknown publish states
+  - Handling duplicate, late, or stale events
+  - Effective exactly-once business effects vs. broker delivery guarantees
+  - Reconciling messages, business data, and abandoned workflows
+  - Event replay and controlling repeated side effects on external systems
+- level1: Ordering and concurrency
+  level2:
+  - Ordering guarantees of queues and channels
+  - Multiple producers, multiple channels, and observed message order
+  - Multiple consumers, prefetch, and out-of-order completion
+  - How requeue, redelivery, priority, and retries alter ordering
+  - Single Active Consumer for sequential consumption requirements
+  - Partitioning by business key across multiple queues
+  - Consistent routing by aggregate or tenant
+  - Scaling concurrency properly in SMLC and DMLC
+  - Capping concurrency to match downstream database or API capacity
+  - Event versioning and detecting out-of-order arrivals
+- level1: Connection recovery
+  level2:
+  - Spring AMQP recovery vs. RabbitMQ Java Client automatic recovery
+  - Connection loss vs. channel-level exceptions
+  - Heartbeats, disconnect detection, and recovery time
+  - Recovery intervals, BackOff, and reconnect limits
+  - Recovering consumers after a broker or node restart
+  - Redeclaring exchanges, queues, and bindings when needed
+  - Exclusive queues, AnonymousQueue, and name changes after recovery
+  - Unconfirmed publishes and unacked deliveries on disconnect
+  - Broker-cancelled consumers and missing queue handling
+  - Blocked connections from memory or disk alarms
+  - Coordinating retries to prevent reconnection storms
+  - Verifying application state after recovery
+- level1: Multi-broker and multi-tenancy
+  level2:
+  - RabbitMQ cluster vs. multiple independent brokers
+  - Configuring multiple addresses and node selection
+  - Multiple ConnectionFactory, RabbitTemplate, and container factory beans
+  - AbstractRoutingConnectionFactory and context-based connection routing
+  - Routing publishes, consumers, and resources per broker
+  - Tenant isolation via virtual hosts, credentials, or dedicated brokers
+  - Scoping RabbitAdmin declarations to the right resource set
+  - Connection names, metrics, and logs per broker or tenant
+  - Limiting connections, channels, and resources per tenant
+  - Evaluating Shovel/Federation as broker mechanisms outside RabbitTemplate
+- level1: RabbitMQ Streams
+  level2:
+  - When to use a stream instead of a traditional queue
+  - Accessing streams over AMQP vs. the native Stream protocol
+  - spring-rabbit-stream and Environment configuration
+  - Declaring streams with QueueBuilder or StreamAdmin by connection mode
+  - RabbitStreamTemplate and asynchronous publishing
+  - StreamListenerContainer and StreamRabbitListenerContainerFactory
+  - Reading Spring Messages vs. native stream messages
+  - Starting offsets, offset tracking, and replaying data
+  - Time-based and size-based retention
+  - SuperStreams, partitioning, and routing key selection
+  - Single Active Consumer in a SuperStream
+  - Annotation, retry, and feature differences from AMQP 0.9.1 containers
+- level1: AMQP 1.0
+  level2:
+  - Connection, session, link, and settlement differences from AMQP 0.9.1
+  - RabbitMQ AMQP 1.0 via spring-rabbitmq-client from version 4.0
+  - Configuring Environment, connections, and templates for RabbitMQ AMQP 1.0
+  - RabbitMQ AMQP 1.0 listeners and @RabbitListener reuse scope
+  - Generic AMQP 1.0 via spring-amqp-client from version 4.1
+  - Qpid ProtonJ2, AmqpConnectionFactory, and SingleAmqpConnectionFactory
+  - AmqpClient and CompletableFuture-based send/receive operations
+  - AmqpMessageListenerContainer, link credit, and manual settlement
+  - '@EnableAmqp, @AmqpListener, and the generic client registry'
+  - Message conversion and interoperability with target AMQP 1.0 brokers
+  - Distinguishing APIs, properties, and support levels across both AMQP 1.0 modules
+  - Protocol migration planning and business compatibility testing
+- level1: Security
+  level2:
+  - RabbitMQ users and configure, write, and read permissions per vhost
+  - Separating producer, consumer, and topology admin permissions
+  - TLS, trust stores, and broker identity verification
+  - mTLS and alternative authentication mechanisms supported by client/broker
+  - Managing passwords, certificates, and secrets per environment
+  - Credential rotation and application recovery
+  - Trusted packages, type headers, and preventing unsafe deserialization
+  - Constraining untrusted payloads, headers, and input sizes
+  - Encrypting sensitive business payloads for end-to-end protection
+  - Redacting payloads, tokens, and identifiers from logs
+  - Isolating management endpoints and keeping libraries patched
+- level1: Observability
+  level2:
+  - RabbitMQ Management, Prometheus, and broker metrics
+  - Queue depth, ready, unacked, and publish/deliver/ack rates
+  - Micrometer timers for RabbitTemplate and listeners
+  - Micrometer Observation and tracing by supported version
+  - Propagating trace context, correlationId, and messageId
+  - Queue wait latency vs. handler processing duration
+  - Tracking confirm nacks, returns, retries, and dead-letter rates
+  - Monitoring connections, channels, consumers, and executor saturation
+  - Listener idle events and consumer failure events
+  - Controlling metric tag cardinality per queue or tenant
+  - Alerting on backlogs, lost consumers, resource alarms, and poison messages
+- level1: Testing
+  level2:
+  - Choosing unit, integration, and end-to-end tests for messaging flows
+  - Mocking RabbitTemplate to test business routing rules
+  - TestRabbitTemplate and brokerless simulation limits
+  - spring-rabbit-test, @SpringRabbitTest, and @RabbitListenerTest
+  - RabbitListenerTestHarness for observing listener invocations
+  - LatchCountDownAndCallRealMethodAnswer and awaiting async results
+  - RabbitMQContainer, Testcontainers, and Spring Boot test configuration
+  - Testing topology, converters, and cross-language producers/consumers
+  - Testing confirms, mandatory returns, and missing exchanges
+  - Testing acks, requeues, retries, and DLQs against a real broker
+  - Simulating duplicates, disconnects, and consumer restarts
+  - Testing transactions, outbox, and idempotent side effects
+  - Testing batching, RPC, streams, and protocol-specific features
+  - Condition-based awaiting instead of fixed sleeps
+  - Isolating queues, data, and resources across test runs
+- level1: Performance
+  level2:
+  - Measuring real-world throughput, latency, and message sizes
+  - Tuning prefetch based on processing time and memory
+  - Scaling consumer concurrency to match downstream capacity
+  - Tuning channel caches, connections, and executors
+  - Async publisher confirms and in-flight publish limits
+  - Evaluating batching, payload compression, and JSON conversion cost
+  - Reducing message size via claim-check references to external data
+  - Cost of persistence, quorum replication, and transactions
+  - Evaluating queue backlogs, priority messages, and skewed workloads
+  - Producer throttling, flow control, and broker resource limits
+  - Soak testing, spike testing, and overload behavior
+- level1: Deployment and operations
+  level2:
+  - Packaging applications and managing environment-specific RabbitMQ configs
+  - Readiness, liveness, and startup decisions when the broker is unavailable
+  - Starting topology declarations and listeners in the right order
+  - Running multiple producer and consumer replicas
+  - Graceful shutdown, draining in-flight deliveries, and cancelling consumers
+  - Autoscaling based on queue backlog and processing latency
+  - Capping application CPU, memory, connections, and channels
+  - RabbitMQ clusters, quorum behavior, and node loss impact
+  - Backing up definitions, data, and operational responsibility boundaries
+  - Rolling upgrades of brokers/apps and compatibility verification
+  - Changing topology without dropping queued messages
+  - Incident recovery and post-incident reconciliation runbooks
+- level1: Integration patterns
+  level2:
+  - Work queues for background jobs and distributing tasks across consumers
+  - Pub/sub for domain events with dedicated queues per consumer group
+  - Routing keys by event type, version, or tenant
+  - Request-reply for time-bounded synchronous-style responses
+  - Outbox/inbox pattern in distributed transaction architectures
+  - Sagas and orchestrating business workflows over messages
+  - Retry queues, DLQs, and failed-message quarantine zones
+  - Spring Integration AMQP adapters and gateways for complex integration flows
+  - Spring Cloud Stream Rabbit binder vs. direct Spring AMQP
+  - Choosing queues, streams, or alternative brokers for your workload
+- level1: Troubleshooting
+  level2:
+  - Connection failures due to host, vhost, TLS, or permissions
+  - PRECONDITION_FAILED from mismatched queue/exchange declarations
+  - Lost messages from missing bindings or wrong exchange/routing key
+  - Confirm ack received but no consumer receives the message
+  - Messages stuck in ready because listeners are stopped or cancelled
+  - Growing unacked count from slow handlers, blocked threads, or missing acks
+  - Unknown delivery tag errors and closed channels
+  - MessageConversionException, wrong content type, or JSON type mismatch
+  - Infinite retry/requeue loops and messages never reaching the DLQ
+  - RPC timeouts, mismatched correlation, and late replies
+  - Channel exhaustion, executor starvation, or broker-blocked publishers
+  - Mass message redelivery after consumer restarts
+  - Unavailable quorum queues or exceeded delivery limits
+  - Out-of-order processing from scaling consumers, retries, or priorities
+  - Gathering evidence from app logs, broker stats, metrics, and traces
+- level1: Upgrades and compatibility
+  level2:
+  - Aligning Spring Boot, Spring AMQP, Java client, and RabbitMQ broker versions
+  - Migrating Future APIs, callbacks, and async return types
+  - Migrating from Jackson 2 to Jackson 3 converters across versions
+  - Comparing default changes in containers, prefetch, and error handling
+  - Comparing delivery limits, priorities, and dead-lettering across queue types
+  - Migrating off legacy classic queue mirroring when unsupported by the broker
+  - Keeping exchange names, queue names, routing keys, and event schemas compatible
+  - Migrating from XML namespaces to Java/annotation configuration
+  - Evaluating AMQP 1.0 modules without mixing AMQP 0.9.1 configurations
+  - Regression testing, canary rollouts, and rollback plans
+- level1: Capstone practice
+  level2:
+  - Building a producer/consumer with Spring-declared topology
+  - Comparing direct, topic, fanout, and headers exchanges
+  - Sending versioned JSON schemas and consuming from non-Spring apps
+  - Verifying confirms, returns, and unknown publish outcomes
+  - Designing manual acks aligned with business transaction completion
+  - Building bounded retries, DLQs, and controlled replay workflows
+  - Implementing idempotent consumers with an inbox or unique constraints
+  - Synchronizing database writes and RabbitMQ with a transactional outbox
+  - Building request-reply flows and handling timeouts or late replies
+  - Measuring the impact of prefetch, concurrency, and batching
+  - Simulating broker/consumer outages and verifying recovery
+  - Practicing stream replay or AMQP 1.0 clients where versions apply
+  - Completing integration tests, tracing, and operational dashboards

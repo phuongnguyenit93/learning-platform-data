@@ -1,0 +1,308 @@
+menu:
+- level1: Azure DevOps Overview
+  level2:
+  - What Is Azure DevOps and What Collaboration Problems It Solves
+  - Roles of Azure Repos, Azure Boards, Azure Pipelines, Azure Test Plans, and Azure Artifacts
+  - Azure DevOps Services vs. Azure DevOps Server and Legacy Names (TFS, VSTS)
+  - Azure DevOps vs. Microsoft Azure Resources and Portal
+  - Relationships Between Requirements, Work Items, Source Code, Tests, and Releases
+  - 'Core Concepts: Organization, Project, Team, Repository, Work Item, and Pull Request'
+  - Essential Git Prerequisites Before Working with Azure Repos
+  - Identifying Feature Differences by Version, Deployment Model, and License
+- level1: Organizations and Projects
+  level2:
+  - Organization, Project, and Team Hierarchy and Data Scopes
+  - Choosing Single vs. Multiple Organizations and Projects by Product, Access, and Collaboration
+  - Creating an Organization, Selecting Hosting Region, and Assigning Owners
+  - Creating a Project, Selecting Work Process, and Version Control System
+  - Configuring Project Visibility and Conditions for Public Projects
+  - Navigating the UI, Organization Settings, and Project Settings
+  - Creating Teams, Assigning Members, and Configuring Team Tools
+  - Naming Conventions, URLs, Project Descriptions, and Initial Overview Pages
+  - Personal vs. Team, Project, and Organization-Wide Settings
+- level1: Members and Access
+  level2:
+  - Microsoft Accounts, Microsoft Entra ID, and Organization Linkage
+  - Inviting Internal Members, External Guests, and Controlling Onboarding
+  - Access Levels (Stakeholder, Basic, Basic + Test Plans) vs. Permissions
+  - Roles of Readers, Contributors, Project Administrators, and Project Collection Administrators
+  - Azure DevOps Groups, Microsoft Entra Groups, and Member Organization
+  - Permission Inheritance and Allow, Deny, and Not Set Semantics
+  - Evaluating Effective Permissions Across Multiple Group Memberships
+  - Scoping Access per Project and Separating Duties
+  - Onboarding, Role Changes, and Access Revocation When Members Leave
+- level1: Secure Authentication
+  level2:
+  - Web Portal Sign-In vs. Git Authentication vs. App Integration Auth
+  - HTTPS Connections Using Git Credential Manager and Microsoft Credentials
+  - Using Microsoft Entra ID Tokens for Supported Scenarios
+  - Generating, Registering, Verifying, and Revoking SSH Keys for Azure Repos
+  - Using Scoped, Time-Bound Personal Access Tokens (PATs) When Necessary
+  - Storing, Rotating, and Revoking Credentials on Developer Workstations
+  - Choosing Service Principals, Managed Identities, or Workload Identity Federation for Automation
+  - Authentication Method Limitations Across Azure DevOps Services and Server
+  - Impact of MFA, Conditional Access, and Organization Security Policies
+- level1: Repository Initialization
+  level2:
+  - 'Azure Repos Git vs. TFVC: Models, Use Cases, and Key Differences'
+  - Creating Multiple Git Repositories in a Project and Defining Owners
+  - Initializing README, .gitignore, .gitattributes, and Contributing Docs
+  - Pushing an Existing Local Git Repository to Azure Repos
+  - Importing Repositories from Other Git Services via Import Repository
+  - Obtaining HTTPS or SSH Clone URLs and Configuring Remotes
+  - Setting the Default Branch and Verifying Initial Repository State
+  - Renaming, Deleting, and Recovering Repositories Where Supported
+- level1: Working with Azure Repos
+  level2:
+  - Clone, Fetch, Pull, and Push in Azure Repos Sync Workflows
+  - Browsing File Trees, Commit History, Authorship, and Diffs on the Web
+  - Comparing Commits, Branches, and Tags to Inspect Change Scope
+  - Using Line History and Blame to Trace Bug Origins
+  - Searching Code, Using Filters, and Code Search Availability
+  - Editing Files in the Web UI and Choosing Branch and Commit Options
+  - Working with Azure Repos in VS Code, Visual Studio, and IDE Git Tools
+  - Managing Large Files with Git LFS and Platform Limits
+  - Using Git Submodules and Granting Access to Dependent Repositories
+  - Handling Line Endings, Character Encodings, and Cross-OS Path Differences
+- level1: Branches and Versioning
+  level2:
+  - Creating Branches from Commits, Tags, or Work Items in Azure DevOps
+  - Naming Branches and Mapping Them to Active Work Items
+  - Configuring Default, Compare, and Favorite Branches
+  - Tracking Ahead/Behind Divergence and Syncing Feature Branches
+  - Enforcing Branching Strategies with Azure Repos Tools and Policies
+  - Creating Tags, Tags vs. Branches, and Marking Code Milestones
+  - Cherry-Picking Changes to Backport Fixes Across Branches
+  - Reverting Merged Changes and Choosing Hotfix Workflows
+  - Locking Branches, Cleaning Up Merged Branches, and Identifying Stale Branches
+- level1: Pull Request Lifecycle
+  level2:
+  - Role of Pull Requests vs. Direct Push or Local Merge
+  - Creating Pull Requests with Proper Source, Target, and Change Scope
+  - Writing Titles, Descriptions, Test Notes, and Pull Request Templates
+  - Using Draft Pull Requests for Early Collaboration Before Review
+  - Adding Required Reviewers, Optional Reviewers, and Reviewer Groups
+  - Updating Pull Requests with New Commits and Tracking Iterations
+  - Reading Review Status, Merge Conflicts, Build Results, and Blocking Policies
+  - Completing Pull Requests via Merge Commit, Squash, or Rebase Options
+  - Using Auto-Complete and Understanding Completion Conditions
+  - Resolving Merge Conflicts Locally and Updating the Pull Request
+  - Abandoning, Reactivating, and Tracking Completed Pull Requests
+- level1: Code Review
+  level2:
+  - Preparing Small, Focused Pull Requests with Context and Verification Evidence
+  - Inspecting Files, Commits, Updates, and Iteration Diffs
+  - Adding Inline Comments, Comment Threads, and Code Suggestions
+  - Understanding Approve, Approve with Suggestions, Wait for Author, and Reject
+  - Author-Reviewer Discussion, Addressing Feedback, and Resolving Threads
+  - Tracking Re-Review Requests When Pull Request Content Changes
+  - Organizing Reviews by Expertise, Path Ownership, and Risk Level
+  - Establishing Clear Feedback Norms and Avoiding Review Bottlenecks
+- level1: Branch Policies
+  level2:
+  - Branch Policies vs. Branch Permissions vs. Repository Settings
+  - Selecting Protected Target Branches and Verifying Policy Scope
+  - Requiring Minimum Reviewers and Controlling Self-Approval
+  - Resetting Reviewer Votes on New Pushes or Specific Update Conditions
+  - Automatically Including Reviewers by Path and Enforcing Code Ownership
+  - Requiring Linked Work Items and Comment Resolution
+  - Configuring Automatic and Manual Build Validation Policies
+  - Managing Build Expiration When the Target Branch Changes
+  - Configuring External Status Checks and Authorized Status Posters
+  - Limiting Merge Types and Evaluating Git History Impact
+  - Applying Path Filters, Branch Prefixes, and Cross-Repository Policies
+  - Verifying Policies with Passing and Failing Pull Request Tests
+- level1: Repository Permissions
+  level2:
+  - Scoping Permissions at Project, Repository, Branch, and Tag Levels
+  - Read, Contribute, Create Branch, and Create Tag Permissions in Daily Work
+  - Controlling Force Push, History Rewrites, and Branch Deletion
+  - Permissions for Creating, Renaming, Deleting Repos, and Editing Policies
+  - Bypass Policies When Pushing vs. When Completing Pull Requests
+  - Limiting Admin Rights and Designing Controlled Emergency Break-Glass Paths
+  - Configuring Branch Permissions by Group or Prefix and Auditing Inheritance
+  - Testing Permissions Using Accounts Across Different Roles
+- level1: Source Code Security
+  level2:
+  - Preventing Secrets in Commits, Config Files, and Pull Request Descriptions
+  - 'Handling Exposed Keys: Revocation, Rotation, and Blast-Radius Assessment'
+  - Repository Policies for File Size, Path Length, and Filename Compatibility
+  - Overview of GitHub Secret Protection and GitHub Code Security for Azure DevOps
+  - Prerequisites, Licensing, and Permissions for Advanced Security Features
+  - Secret Scanning and Push Protection When Enabled
+  - Dependency Scanning and CodeQL Analysis in Code Inspection Workflows
+  - Triaging, Remediating, Dismissing, and Tracking Security Alerts
+  - Assessing Risks When Pull Requests Modify Pipeline YAML or Test Code
+- level1: Fork Collaboration
+  level2:
+  - Shared Branch Workflow vs. Fork-Based Contribution
+  - Fork Scope Within an Organization and Access Prerequisites
+  - Creating a Fork, Identifying the Upstream Repo, and Configuring Remotes
+  - Syncing a Fork with Upstream Changes
+  - Creating and Reviewing Cross-Fork Pull Requests
+  - Build Identities and Access Scope When Validating Fork Contributions
+  - Protecting Secrets, Protected Resources, and Untrusted Fork Code
+- level1: Azure Boards
+  level2:
+  - Role of Work Items in Coordinating Work and Tracking Requirements
+  - Basic, Agile, Scrum, and CMMI Processes and Work Item Types
+  - Creating, Editing, and Assigning Work Items with Appropriate Fields
+  - Managing States, State Reasons, Priorities, and Tags
+  - Discussions, Mentions, Attachments, and Work Item Change History
+  - Parent-Child, Related, and Predecessor-Successor Links Without Anti-Patterns
+  - Configuring Area Paths for Product Scope and Team Ownership
+  - Configuring Iteration Paths to Organize Timeboxes and Sprints
+  - Managing Bugs According to Team Configuration and Tracking Follow-Up Work
+- level1: Backlogs and Sprints
+  level2:
+  - Portfolio Backlogs, Product Backlogs, Boards, and Sprint Taskboards
+  - Decomposing Goals into Process-Appropriate Work Item Types
+  - Prioritizing Backlogs, Adding Acceptance Criteria, and Refining Items
+  - Configuring Board Columns, State Mappings, and Definition of Done
+  - Using Swimlanes, WIP Limits, and Card Styling
+  - Sprint Planning, Selecting Work Items, and Breaking Down Tasks
+  - Setting Team Capacity, Days Off, and Tracking Sprint Workload
+  - Tracking Progress with Taskboards, Burndown Charts, and Team Feedback
+  - Multi-Team Coordination with Delivery Plans and Dependency Tracking
+- level1: Queries and Reporting
+  level2:
+  - Building Work Item Queries with Fields, Operators, and Clauses
+  - Flat List vs. Direct Links vs. Tree of Work Items Queries
+  - Saving My Queries, Sharing Shared Queries, and Managing Query Permissions
+  - Using WIQL for Text-Based Query Definitions
+  - Bulk Editing and CSV Import/Export with Field Validation
+  - Creating Query-Based Charts and Team Dashboards
+  - Interpreting Velocity, Cumulative Flow, Lead Time, and Cycle Time in Context
+  - Using Analytics, OData, and Power BI Based on Availability and Permissions
+  - Interpreting Collaboration Metrics Without Measuring Output by Commit or PR Counts
+- level1: Wikis and Documentation
+  level2:
+  - Project Wiki vs. Published Code Wiki
+  - Creating a Project Wiki and Organizing Page Hierarchies
+  - Publishing Git Markdown Folders as Code Wikis and Selecting Branches
+  - Formatting Headings, Tables, Links, Code Blocks, and Attachments
+  - Linking Wiki Pages to Source Code, Work Items, and Dev Guides
+  - Managing Page History, Comparing Revisions, and Reverting Changes
+  - Collaborating via the Wiki Git Repository and Setting Edit Permissions
+  - Applying Pull Request Reviews to Documentation Stored in Code Repos
+  - Maintaining READMEs, Contributing Guides, ADRs, and Onboarding Docs
+- level1: Change Traceability
+  level2:
+  - Linking Work Items to Branches, Commits, and Pull Requests
+  - Referencing Work Item IDs in Commit Messages and Pull Request Descriptions
+  - Inspecting Changes from the Work Item Development Section and History
+  - Auto-Updating Work Item States Upon Pull Request Completion
+  - Linking Requirements to Test Cases, Test Results, and Reported Bugs
+  - Tracing Requirements Through Builds, Artifacts, and Deployments
+  - Investigating Regressions via Work Item, Pull Request, and Commit Chains
+  - Detecting Missing or Incorrect Links and Cross-Project Traceability Limits
+- level1: Azure Pipelines Integration
+  level2:
+  - Role of Pipelines in Code Verification and Merge Gates
+  - Creating Pipelines from Azure Repos and Managing azure-pipelines.yml
+  - Stages, Jobs, Steps, Tasks, Agents, and Agent Pools
+  - Configuring CI Triggers by Branch, Path, and Repository Needs
+  - Validating Azure Repos Pull Requests with Build Validation Instead of YAML PR Triggers
+  - Merge Commit Validation and Branch Builds vs. Pull Request Builds
+  - Building, Testing, and Publishing Results for Java Projects with Maven or Gradle
+  - Inspecting Pipeline Logs, Test Results, Build Status, and Published Artifacts
+  - Build Service Permissions, Job Authorization Scope, and Repository Access Protection
+  - Managing Secret Variables, Variable Groups, Service Connections, and Resource Approvals
+  - Environments, Approvals, and Checks at the Deployment Boundary
+  - Reviewing YAML Changes and Restricting Permissions for Contributed Code Runs
+- level1: Testing and Feedback
+  level2:
+  - Role of Azure Test Plans and Required Access Levels and Permissions
+  - Organizing Test Plans, Test Suites, and Test Cases for Product Requirements
+  - Writing Test Steps, Expected Results, Shared Steps, and Parameters
+  - Executing Manual Tests, Recording Outcomes, and Capturing Evidence
+  - Filing Bugs During Test Runs and Linking Them to Related Work
+  - Automated Pipeline Test Results vs. Managed Test Plans
+  - Gathering Stakeholder Feedback and Running Exploratory Testing
+- level1: Azure Artifacts
+  level2:
+  - Role of Package Feeds vs. Source Repositories and Pipeline Artifacts
+  - Project-Scoped vs. Organization-Scoped Feeds and Access Permissions
+  - Connecting Package Managers Including Maven and Gradle for Java Projects
+  - Publishing, Consuming, and Authenticating Packages by User or Pipeline Identity
+  - Configuring Upstream Sources and Managing External Dependencies
+  - Managing Package Versions, Feed Views, and Promotion Lifecycles
+  - Setting Retention Policies, Monitoring Storage, and Assessing Package Deletion Impact
+- level1: Notifications and Integrations
+  level2:
+  - Following Work Items, Pull Requests, and Relevant Changes
+  - Configuring Personal, Team, and Project Notification Subscriptions
+  - Reducing Notification Noise with Events, Filters, and Target Recipients
+  - Notifications vs. Service Hooks, Webhooks, and Extensions
+  - Creating Service Hooks for Work Item, Pull Request, and Build Events
+  - Integrating Microsoft Teams, Slack, and Supported External Systems
+  - Installing Marketplace Extensions and Reviewing Requested Scopes
+  - Inspecting Event Delivery History, Webhook Errors, and Duplicate Handling
+- level1: CLI and REST API
+  level2:
+  - Installing Azure CLI with the Azure DevOps Extension and Supported Environments
+  - Signing In, Setting Default Organization and Project, and Managing Context
+  - Querying Projects, Repositories, Branches, and PRs with az devops and az repos
+  - Querying Work Items, Queries, and Policies via CLI Command Groups
+  - Understanding REST API URLs, API Versions, and Resource Identifiers
+  - Authenticating REST API Requests with Least-Privilege Identities and Scopes
+  - Reading Paginated Responses, Filtering Results, and Handling Continuation Tokens
+  - Writing Idempotent Automation with Pre-Write State Checks
+  - Handling HTTP Errors, Rate Limits, and Bounded Retries
+  - Posting External Pull Request Status Checks via REST API
+- level1: Process Customization
+  level2:
+  - Team Board Customization vs. Shared Process Customization
+  - Inherited Process Model vs. Environment-Specific XML Process Model
+  - Creating an Inherited Process and Identifying Impacted Projects
+  - Adding Work Item Types, Custom Fields, and Form Layouts
+  - Customizing Workflow States and Conditional Rules
+  - Assessing Impact on Backlogs, Boards, Queries, and Reports After Process Changes
+  - Process Management Permissions and Testing Changes Before Broad Rollout
+  - Balancing Shared Standards with Valid Team Variations
+- level1: Administration and Operations
+  level2:
+  - Assigning Organization Owners, Administrators, and Resource Managers
+  - Auditing Members, Access Levels, Licenses, and Billing Links
+  - Managing Organization Policies for External Guests, PATs, and Connected Apps
+  - Reviewing Audit Logs Where Available vs. Git History
+  - Managing Extensions, Service Hooks, and Automation Identities
+  - Monitoring Repo Size, Git LFS, Feeds, Pipelines, and Service Limits
+  - Monitoring Azure DevOps Health and Distinguishing Service vs. Config Issues
+  - Planning Backups, Exports, and Recovery for Services vs. Server
+  - Standardizing Configuration and Detecting Permission or Policy Drift Across Repos
+  - Managing Sensitive Data, Retention Periods, and Compliance Responsibilities
+- level1: Migration and Conversion
+  level2:
+  - Inventorying Repos, History, Users, Permissions, Policies, and Integrations
+  - Migrating Git Repos from GitHub, GitLab, Bitbucket, or Other Git Hosts
+  - Verifying Branches, Tags, Commits, and Migrating Git LFS Data
+  - Migrating Git History vs. Pull Requests, Work Items, and Comments
+  - Planning TFVC-to-Git Migration and Scoping History Retention
+  - Tools, Prerequisites, and Limits for Migrating Azure DevOps Server to Services
+  - Re-Establishing Permissions, Branch Policies, Webhooks, and Pipelines at Target
+  - Running Dry Runs, Source Freeze, Post-Migration Verification, and Rollback Plans
+- level1: Troubleshooting
+  level2:
+  - Distinguishing Wrong Organization, Wrong Project, and Insufficient Access Level
+  - Diagnosing Clone, Fetch, or Push Failures from URL, HTTPS, SSH, or Token Issues
+  - Resolving Explicit Deny Rules, Inherited Permissions, and Stale Group Memberships
+  - Identifying Push Rejections Caused by Policies, Permissions, or Repo Limits
+  - Diagnosing Pull Requests Blocked from Completion Despite Approvals
+  - Troubleshooting Build Validation Not Triggering, Expiring, or Failing
+  - Investigating Missing or Unupdated Status Checks on Pull Requests
+  - Troubleshooting Work Items Missing from Team Backlogs, Boards, or Sprints
+  - Diagnosing Cross-Project Access Errors for Wikis, Feeds, and Resources
+  - Collecting Error Codes, Timestamps, Request IDs, and Evidence for Support
+- level1: Capstone Labs
+  level2:
+  - Set Up Organization, Project, Team, and Java Repository with Least Privilege
+  - Execute End-to-End Work Item, Feature Branch, Commit, and PR Flow
+  - Configure Code Reviews and Branch Policies and Test Policy Violations
+  - Attach a Maven or Gradle Pipeline to Main Branch Build Validation
+  - Simulate Merge Conflicts, Refresh Reviews, and Safely Complete the PR
+  - Organize Backlogs, Sprints, Dashboards, and Wikis for a Development Team
+  - Trace a Bug from Feedback Through Code Fix to Test Verification
+  - Simulate Member Offboarding, Permission Revocation, and Credential Rotation
+  - Drill a Secret Exposure or Over-Privileged Access Incident in a Lab
+  - Compile Collaboration Config Checklists and Project Handover Documentation

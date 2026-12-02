@@ -1,0 +1,391 @@
+menu:
+- level1: Overview
+  level2:
+  - What Apache Ant Is and Build Automation
+  - Role of Ant Across Compile, Test, Package, and Release
+  - Relationship Among Project, Target, Task, Property, and Data Types
+  - Describing Build Work and Dependencies in XML
+  - 'Ant, Make, Maven, and Gradle: Model and Scope Differences'
+  - Built-In Tasks, Optional Tasks, and External Extensions
+  - Strengths, Limitations, and When Ant Fits
+  - Learning Path from Single Builds to Multi-Project Systems
+- level1: Installation and Setup
+  level2:
+  - Compatibility Across Ant Versions, JDKs, and Operating Systems
+  - Installing Ant from Binary Distributions and Verifying Checksums
+  - Configuring JAVA_HOME, ANT_HOME, and PATH
+  - Verifying the Environment with ant -version and ant -diagnostics
+  - Distinguishing the Ant Runtime JDK from the Project Target JDK
+  - Managing Libraries in ANT_HOME/lib, User Directories, and -lib
+  - Configuring the Ant JVM with ANT_OPTS
+  - IDE Integration and Checking Differences from the CLI
+- level1: Your First Build
+  level2:
+  - Organizing src, resources, test, build, and dist Directories
+  - Creating a Minimal build.xml with Project and Default Target
+  - Preparing Output Directories with mkdir
+  - Compiling Your First Java Program with javac
+  - Packaging and Running Your First JAR
+  - Creating the init, compile, test, jar, and clean Lifecycle
+  - Interpreting BUILD SUCCESSFUL, BUILD FAILED, and Exit Codes
+- level1: Buildfile Structure
+  level2:
+  - 'XML Structure: Elements, Attributes, Nested Content, and Comments'
+  - The project Element with name, default, and basedir
+  - Distinguishing Targets, Tasks, and Data Type Declarations in build.xml
+  - The Implicit Target and Top-Level Task Execution Timing
+  - Documenting Projects and Targets with description
+  - Referencing Objects by id and refid
+  - XML Namespaces and Task Resolution by URI
+  - XML Character Escaping, CDATA, and Property Expressions in Text
+- level1: Ant CLI
+  level2:
+  - Selecting a Buildfile with -f, -file, and -buildfile
+  - Running Default, Specific, and Multiple Targets
+  - Discovering Targets with -projecthelp
+  - Passing Properties with -D and -propertyfile
+  - Locating Buildfiles Up the Directory Tree with -find
+  - Controlling Output with -quiet, -verbose, -debug, and -silent
+  - Logging with -logfile and Disabling Prompts with -noinput
+  - Continuing Independent Branches with -keep-going
+- level1: Targets
+  level2:
+  - Designing Single-Responsibility Targets
+  - Dependency Graphs and the depends Attribute
+  - Execution Order, Shared Dependencies, and Circular Target Detection
+  - Target Dependencies vs. Source-to-Output File Dependencies
+  - Repeated Execution Across Multiple CLI Targets vs. Sub-Builds
+  - Conditional Execution with if and unless on Targets
+  - Why Target Conditions Are Evaluated After depends
+  - Extension Points with extension-point and extensionOf
+  - Public Targets vs. Internal Helper Targets
+  - Designing Self-Contained clean, test, and release Targets
+- level1: Properties
+  level2:
+  - Declaring Properties and Referencing Them with ${...}
+  - Property Immutability and the First-Set-Wins Rule
+  - User Properties and Command-Line Precedence
+  - Loading .properties Files and the -propertyfile Option
+  - Loading Environment Variables with property environment
+  - Distinguishing value from location for Path Properties
+  - 'Built-In Properties: basedir, ant.file, ant.version, and ant.java.version'
+  - Property Expansion Timing, Unset Properties, and $$ Escaping
+  - Local Properties with local Inside sequential and macrodef
+  - Layering Default, Local Developer, and Environment Configurations
+  - Reading and Updating Config via loadproperties, loadfile, and propertyfile
+- level1: Data Types
+  level2:
+  - Role of Data Types vs. Executable Tasks
+  - Referenceable Objects, id Scope, and Reusing refid
+  - PatternSet and Sharing File Matching Patterns
+  - FileList for Explicit, Ordered File Lists
+  - PropertySet and Grouping Properties
+  - FilterSet and FilterChain Types for Content Processing
+  - XMLCatalog for Local XML Entity and Resource Resolution
+- level1: File Selection
+  level2:
+  - FileSet, DirSet, and Base Directory Scanning
+  - Ant Glob Patterns with *, ?, and **
+  - Combining includes, excludes, includesfile, and excludesfile
+  - Default Exclusion Patterns and defaultexcludes
+  - Case Sensitivity and Symlink Handling
+  - Reusing PatternSet Definitions Across Multiple FileSets
+  - Selecting Files by Name, Type, Size, and Timestamp
+  - Selecting Files by Content or Modification Status
+  - Combining Selectors with and, or, and not
+  - Checking for Empty FileSets and Avoiding Output Directory Loops
+- level1: Resources
+  level2:
+  - Resource and ResourceCollection in Ant's Data Model
+  - File, String, URL, and Archive Entry Resources
+  - 'Set Operations: union, intersect, and difference'
+  - Filtering Resources with restrict and Resource Selectors
+  - Ordering and Slicing Resources with sort, first, and last
+  - Counting and Formatting Resources with resourcecount and pathconvert
+  - General ResourceCollections vs. Filesystem-Only Tasks
+- level1: Paths and Classpaths
+  level2:
+  - Declaring path and pathelement with location or path
+  - Building Classpaths from Class Directories and JAR Sets
+  - Reusing Paths with refid and classpathref
+  - Distinguishing Ant, Compile, Runtime, and Test Classpaths
+  - Converting Paths with pathconvert Across OS Formats
+  - Classpath Ordering, Duplicate JARs, and Version Conflicts
+  - Controlling Environment CLASSPATH with -noclasspath and -nouserlib
+  - Classpath vs. Modulepath in Java Projects
+- level1: File Operations
+  level2:
+  - Creating Directories with mkdir and Cleaning Outputs with delete
+  - Copying Files with copy, FileSets, and ResourceCollections
+  - Moving and Renaming Files with move and Mappers
+  - Synchronizing Directory Trees with sync and preserveintarget
+  - Concatenating Files with concat and Updating Timestamps with touch
+  - Mapping Filenames with globmapper, regexpmapper, flattenmapper, and Chained Mappers
+  - Handling Overwrites, Read-Only Files, and Empty Directories
+  - Generating and Verifying File Checksums
+  - Setting OS File Permissions and Safeguarding Delete Scopes
+- level1: Content Filtering
+  level2:
+  - Token Replacement with FilterSet and Token Delimiters
+  - Streaming Text Transformations with FilterChain
+  - In-Place Text Replacement with replace and replaceregexp
+  - Filtered Copying and Separating Text from Binary Assets
+  - Character Encoding Conversion and Non-ASCII Text Handling
+  - Normalizing Line Endings with fixcrlf
+  - Rendering Environment-Specific Config Files from Templates
+  - Transforming and Validating XML with xslt, xmlvalidate, and XMLCatalog
+- level1: Conditions and Control Flow
+  level2:
+  - Setting Conditional Properties with condition
+  - Combining Checks with and, or, not, and xor
+  - Checking Files, Classes, and Resources with available
+  - Testing OS, Strings, and Set Properties
+  - Property Existence Checks vs. Boolean Value Checks
+  - Failing Builds Intentionally with fail and Contextual Messages
+  - Prompting with input and Designing Non-Interactive Fallbacks
+  - Task-Level Conditions with ant:if and ant:unless
+  - Flow Control Limits in Core Ant and When Extensions Are Needed
+- level1: Compiling Java
+  level2:
+  - Configuring javac with srcdir, destdir, and Package Layout
+  - Selecting Sources with includes, excludes, and Multiple Source Roots
+  - Configuring classpath, sourcepath, and includeAntRuntime
+  - Setting Language and Bytecode Levels with source, target, and release
+  - Configuring encoding, debug, deprecation, and compilerarg
+  - In-Process Compilation vs. Forked javac Processes
+  - Selecting an External Compiler Executable and Memory Limits
+  - Annotation Processing and Managing Generated Sources
+  - Compiling Java Modules with modulepath and modulesourcepath
+  - Separating Main Classes, Test Classes, and Resource Outputs
+  - Limits of javac Incremental Checks and the depend Task
+  - Handling Compilation Failures with failonerror and errorProperty
+- level1: Running Java
+  level2:
+  - Running a Main Class with the java Task
+  - Running a JAR with jar, Classpath, and Manifest Settings
+  - Separating the Ant JVM from the Application JVM with fork
+  - Passing Program Arguments (arg) and JVM Flags (jvmarg)
+  - Passing System Properties, Environment Variables, and Working Directory
+  - Redirecting stdin, stdout, and stderr
+  - Managing Timeouts, Result Codes, and failonerror
+  - Running Modular Java Apps with modulepath vs. classpath
+- level1: Dependency Management
+  level2:
+  - Dependency Management Limitations in Core Ant
+  - Managing Local JARs in lib and Documenting Provenance
+  - Downloading Artifacts with get and Verifying Checksums
+  - Application Dependencies vs. Optional Ant Task Libraries
+  - Introducing Apache Ivy for Ant Dependency Management
+  - Declaring Modules and Dependencies in ivy.xml
+  - Configuring Resolvers, Repositories, and Caches in ivysettings.xml
+  - Resolving, Retrieving, and Building Classpaths by Ivy Configuration
+  - Transitive Dependencies, Exclusions, and Conflict Resolution in Ivy
+  - Pinning Versions and Preparing Dependencies for Offline Builds
+- level1: Testing
+  level2:
+  - Designing compile-test and test Targets with Isolated Outputs
+  - Running JUnit 3 and JUnit 4 with the junit Task
+  - Running JUnit Platform and Jupiter with junitlauncher
+  - Configuring Launcher Libraries, Test Engines, and Test Classpaths
+  - Selecting Test Classes, Suites, and Tags per Task
+  - Separating Unit Tests and Integration Tests in the Target Graph
+  - Configuring the Test JVM, Working Directory, and Arguments
+  - Setting Test Timeouts and Build Failure Behavior
+  - Capturing stdout/stderr and Generating XML Test Reports
+  - Aggregating HTML Reports with junitreport
+  - Managing Test Fixtures, Resources, and Post-Test Cleanup
+- level1: Code Quality
+  level2:
+  - Integrating Analysis Tools via External Tasks or CLI
+  - Enforcing Coding Standards with Checkstyle
+  - Static Analysis with PMD and SpotBugs
+  - Measuring Test Coverage with JaCoCo Ant Tasks
+  - Setting Quality Gates and Failing Builds on Violations
+  - Separating Tool Configs, Suppression Files, and Reports from Source
+- level1: Documentation and Reporting
+  level2:
+  - Generating API Docs with the javadoc Task
+  - Configuring Sources, Classpath, Encoding, and Javadoc Links
+  - Packaging Source JARs and Javadoc JARs
+  - Generating Version Metadata and Distribution Release Docs
+  - Organizing Test, Quality, and API Documentation Reports
+  - Transforming XML Reports with XSLT and Managing Stylesheets
+- level1: Packaging
+  level2:
+  - Building JARs from Compiled Classes and Resources
+  - Configuring Manifest Main-Class, Class-Path, and Version Attributes
+  - Merging and Updating Manifests with the manifest Task
+  - Controlling Duplicate Entries, Updates, and JAR Contents
+  - Executable JARs with External Libraries and Manifest Path Limits
+  - Fat JARs and Handling Duplicate Resources, Service Descriptors, and Signatures
+  - Packaging WARs with WEB-INF/classes, WEB-INF/lib, and web.xml
+  - Role of EAR Archives in Existing Java EE / Jakarta EE Systems
+  - Creating ZIP, TAR, and GZip Distribution Archives
+  - Extracting Archives, Inspecting Contents, and Path-Traversal Protection
+  - Signing and Verifying JARs with signjar and verifyjar
+  - Smoke-Testing Packaged Artifacts in an Isolated Run
+- level1: Release and Distribution
+  level2:
+  - Designing the dist Target and Distribution Layout
+  - Managing Versions, Artifact Filenames, and Release Identifiers
+  - Bundling Launch Scripts, Sample Configs, and Release Docs
+  - Generating Checksums and Artifact Provenance Metadata
+  - Separating build, publish, and deploy into Explicit Steps
+  - Passing Publishing Credentials via Environment Configuration
+  - Uploading Artifacts via HTTP, SCP, and External Tasks
+  - Enforcing Release Preconditions and Verifying Published Packages
+- level1: Reuse and Modularization
+  level2:
+  - Defining Reusable Task Sequences with macrodef
+  - Macro Parameters with attribute and @{...} Syntax
+  - Defaults, doubleexpanding, and Escaping in Macros
+  - Passing Nested Elements, implicit Elements, and Text Content
+  - Specializing Tasks and Types with presetdef
+  - Splitting Buildfiles with import and include
+  - Target Naming, Overriding, and Dependencies in import vs. include
+  - Managing basedir and Paths Across Imported Buildfiles
+  - Combining extension-point with Shared Build Templates
+  - Designing Macros with Explicit Inputs and Local Properties
+- level1: Multi-Project Builds
+  level2:
+  - Decomposing a System into Root and Subproject Builds
+  - Invoking Another Buildfile with the ant Task
+  - Calling Targets with antcall vs. Using depends
+  - Orchestrating Subprojects with subant
+  - Passing Properties, Parameters, and References Across Calls
+  - Effects of inheritAll, inheritRefs, and basedir
+  - Managing Build Order and Inter-Project Artifacts
+  - Separating Shared Configuration from Project-Specific Overrides
+  - Avoiding Redundant Calls, Cycles, and Shared Output Directories
+- level1: Extending Ant
+  level2:
+  - Registering Tasks and Types with taskdef and typedef
+  - Configuring classpath, classloaderref, and Missing Extension Libraries
+  - Structuring antlib.xml and XML Namespaces for Task Libraries
+  - Writing Custom Java Tasks Extending org.apache.tools.ant.Task
+  - 'Task Lifecycle: init and execute Methods'
+  - Mapping XML Attributes via Setters and Type Conversion
+  - Handling Nested Text (addText) and Elements (create, add, addConfigured)
+  - Accessing Project, Properties, References, and Location in Custom Tasks
+  - Logging and Throwing Contextual BuildException Errors
+  - Writing Nested-Task Containers with TaskContainer
+  - Testing Custom Tasks and Buildfiles with AntUnit or JUnit
+  - Packaging, Versioning, and Distributing an antlib
+- level1: External Processes and Scripting
+  level2:
+  - Invoking System Commands with exec
+  - Passing Arguments with arg Elements to Avoid Quoting Bugs
+  - Configuring executable, dir, environment, and os Filters
+  - Capturing Output, Errors, resultproperty, and Using redirector
+  - Controlling timeout, failonerror, and failifexecutionfails
+  - Running Tools Across Multiple Files with apply
+  - Running Tasks Sequentially or Concurrently with sequential and parallel
+  - Polling Conditions with waitfor and Timeout Limits
+  - Scripting with script and scriptdef Using JSR-223 Engines
+  - Evaluating ant-contrib Extensions and Maintenance Trade-offs
+- level1: Incremental Builds
+  level2:
+  - Target Dependency Graph vs. Task-Level Up-to-Date Checks
+  - Timestamp Comparisons and Up-to-Date Detection
+  - Skipping Work When Outputs Are Current Using uptodate
+  - Managing Many-to-Many Source/Output Dependencies with dependset
+  - Limitations on Deleted Sources, Dependency Changes, and Config Changes
+  - Using Clean Builds to Catch Stale Classes and Orphaned Resources
+  - Using Checksums When Timestamps Do Not Reflect Content Changes
+  - Designing Idempotent Build Tasks Safe for Re-Runs
+- level1: Reproducible Builds
+  level2:
+  - Pinning Ant, JDK, Library, and External Tool Versions
+  - Eliminating Implicit Machine and Home-Directory Dependencies
+  - Fixing Encoding, Locale, Time Zone, and Line Endings
+  - Controlling Timestamps, Entry Ordering, and Metadata in Archives
+  - Controlling Generated Version Metadata and Absolute Paths
+  - Isolating Output Directories per Project and Build Run
+  - Verifying Reproducibility with Checksums and Artifact Diffs
+  - Balancing Reproducibility with Release Timestamp Metadata
+- level1: Logging and Diagnostics
+  level2:
+  - Using echo, Log Levels, and Target Context Messages
+  - Recording Phase Logs with the record Task
+  - Selecting Loggers and Listeners via CLI Flags
+  - Reading XML Errors, Task Names, Buildfile Paths, and Line Numbers
+  - Diagnosing Missing Targets and Circular Dependencies
+  - Diagnosing Unset or Unexpected Property Values
+  - Diagnosing Broken taskdef, ClassNotFoundException, and NoClassDefFoundError
+  - Diagnosing Compile Failures, Classpaths, and Bytecode Versions
+  - Separating Tool Failures, Test Failures, and Packaging Errors
+  - Creating Minimal Reproducers and Gathering Diagnostic Bundles
+- level1: Build Performance
+  level2:
+  - Profiling Build Phase Timings Before Optimizing
+  - Reducing Broad Directory Scans and Reusing FileSets
+  - Avoiding Unnecessary antcall and Sub-Build Invocations
+  - Balancing JVM Forking Overhead Against Process Isolation
+  - Limiting Resources and Contention in parallel Blocks
+  - Managing Dependency Caches to Avoid Repeated Downloads
+  - Validating Optimizations by Runtime Gains and Artifact Correctness
+- level1: Cross-Platform Builds
+  level2:
+  - Writing OS-Independent Paths for Windows, Linux, and macOS
+  - Handling Spaces, Unicode, and Filename Case Sensitivity
+  - Separating Arguments from Command Strings to Reduce Shell Coupling
+  - Selecting OS-Specific External Tools and Preflight Checks
+  - Managing Executable Bits, Symlinks, and Line Endings
+  - Handling Command-Line and Classpath Length Limits
+  - Handling File Locks, Deletions, and Filesystem Differences
+  - Running the Same Buildfile Across OSes to Catch Hidden Assumptions
+- level1: CI/CD Integration
+  level2:
+  - Standardizing One Ant Entry Command for Dev and CI
+  - Provisioning Agents with Pinned Ant, JDK, and Tool Versions
+  - Non-Interactive Builds with -noinput and Environment Properties
+  - Running Ant Builds in Jenkins and GitHub Actions
+  - Running Build Matrices Across Supported JDKs, OSes, and Configs
+  - Archiving Test Reports, Logs, and Build Outputs as Artifacts
+  - Designing Dependency Caches and Recovering from Stale Caches
+  - Propagating Exit Codes and Gating Releases on Verification Failures
+  - Separating Permissions and Credentials Between Verification and Release
+  - Reconciling Local Build Results with CI Environments
+- level1: Build Security
+  level2:
+  - Trust Boundaries of build.xml, antlibs, and External Tools
+  - Verifying Sources of Ant, Extension JARs, and Dependencies
+  - Keeping Secrets Out of Buildfiles, Distributions, and Logs
+  - Validating Inputs Before Delete, Write, and Release Tasks
+  - Restricting Target Paths for delete, sync, and Archive Extraction
+  - Minimizing Network, Filesystem, and CI Account Privileges
+  - Controlling External XML Resolution with XMLCatalog
+  - Auditing Legacy Libraries and Updating Vulnerable Build Components
+- level1: Maintainability
+  level2:
+  - Naming Conventions for Targets, Properties, Path IDs, and Macros
+  - Separating Configuration, Reusable Definitions, and Main Workflows
+  - Documenting Public Targets, Inputs, Outputs, and Preconditions
+  - Spotting Hardcoded Paths, Duplicated Tasks, and Opaque Properties
+  - Replacing Deprecated Tasks and Testing Ant/JDK Upgrades
+  - Regression-Testing Builds via Clean Runs, Error Cases, and Output Checks
+  - Keeping Generated Build Artifacts Outside Version Control
+  - Refactoring Legacy Buildfiles While Preserving Output Contracts
+- level1: Build Migration
+  level2:
+  - Inventorying Targets, Dependencies, Outputs, and Tools in Existing Ant Builds
+  - Invoking Ant from Maven or Gradle During Transition
+  - Mapping Ant Targets to Maven Lifecycles or Gradle Tasks
+  - Migrating Manual JAR Management to Versioned Dependencies
+  - Migrating Compile, Test, and Packaging Phases Incrementally
+  - Comparing Artifacts, Reports, and Behavior Before and After Migration
+  - Criteria for Keeping Ant, Hybrid Builds, or Completing Migration
+- level1: Hands-On Practice
+  level2:
+  - Building a Java Console App with compile, test, jar, run, and clean
+  - Adding External Libraries and Running JARs from a Clean Dist Folder
+  - Generating Environment Configs with Properties, Templates, and Filters
+  - Integrating Ivy to Resolve and Stage Test Dependencies
+  - Generating JUnit Platform Reports and Measuring Coverage
+  - Extracting Common Build Logic with macrodef, import, and extension-point
+  - Orchestrating a Multi-Project Build with ant or subant
+  - Writing and Testing a Custom Java Task Packaged as an antlib
+  - Packaging a WAR for an Existing Web App and Verifying Its Layout
+  - Setting Up CI with Quality Checks, Artifacts, and Release Bundles
+  - Testing Incremental Builds, Clean Builds, and Reproducibility
+  - Troubleshooting Broken Buildfiles and Reviewing Build Design

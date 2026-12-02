@@ -1,0 +1,287 @@
+menu:
+- level1: The Big Picture
+  level2:
+  - What Message-Based Integration Is and the Problems It Solves
+  - From Direct Calls to Message-Based Communication
+  - 'What Asynchrony Means: Send, Receive, and Completion Timing'
+  - Decoupling Systems in Time, Location, and Processing Speed
+  - 'End-to-End Example: Ordering, Payment, and Notification'
+  - 'End-to-End Flow: Send, Intermediary, Receive, and Process'
+  - When to Use Messaging and When Not To
+  - 'Trade-Off Costs: Latency, Consistency, and Operations'
+  - Terminology Groups and Foundational Learning Sequence
+- level1: Core Terminology
+  level2:
+  - Message, Payload, and Metadata
+  - Producer, Consumer, and Handler
+  - Message Broker and Coordination Responsibilities
+  - Channel, Destination, and Subscription
+  - Distinguishing Queues, Topics, and Event Logs
+  - Messaging Systems and Message-Oriented Middleware (MOM)
+  - Distinguishing Sending, Delivery, Receipt, and Successful Processing
+  - Distinguishing Messages, Events, Tasks, and Data Records
+  - Brokered Communication vs. Brokerless Communication Models
+- level1: Message Semantics
+  level2:
+  - 'Command: Requesting a Party to Perform an Action'
+  - 'Event: Announcing Something That Has Already Happened'
+  - 'Document Message: Transferring State or Data'
+  - 'Intent vs. Fact: Distinguishing Commands from Events with an Order Example'
+  - Business Owner vs. Processing Responsibility
+  - Naming Messages by Business Meaning and Timing
+  - 'Event Notification vs. Event-Carried State Transfer: Two Ways to Share Information'
+  - Integration Messages vs. Internal Application Events
+  - Selecting Carried Data to Limit Reverse Coupling
+  - 'Design Pitfalls: Disguised Commands as Events and Ambiguous Messages'
+- level1: Communication Patterns
+  level2:
+  - 'One Sender, One Receiver: The Point-to-Point Model'
+  - 'Multiple Receivers Sharing Work: The Competing Consumers Model'
+  - 'One Message, Multiple Independent Consumer Groups: Publish-Subscribe'
+  - 'Fan-Out vs. Work Distribution: Where They Differ'
+  - Request-Reply Over Messaging
+  - One-Way Message Flows and When Outcomes Are Reported
+  - Chaining Processing Steps and Message Forwarding
+  - Independent Subscriptions and Consumer Groups Sharing Progress
+  - Comparing Direct HTTP Calls, Messaging, and Batch Processing
+  - Boundaries Between Messaging, Event-Driven Architecture, and Event Streaming
+- level1: Channels and Destinations
+  level2:
+  - 'Queue: Pending Work and Distribution to Workers'
+  - 'Topic: Categorizing Messages and Subscriptions'
+  - Destination Names, Namespaces, and Naming Conventions
+  - 'Routing: Delivering Messages to the Right Destination'
+  - 'Routing by Address, Attributes, and Content: Concepts and Trade-Offs'
+  - Message Filters and Where Filtering Happens
+  - Durable vs. Temporary Destinations and Usage Lifecycles
+  - 'Durable vs. Non-Durable Subscriptions: Receiving Messages Across Disconnections'
+  - Separating Business, Reply, and Error Channels
+  - 'Topology Diagrams: Representing Producers, Destinations, and Consumers'
+  - Ownership of Creating, Configuring, and Deleting Destinations
+- level1: Message Structure
+  level2:
+  - 'Message Envelope: Headers and Payload'
+  - Message ID and Uniqueness Scope
+  - Correlation ID for Pairing Requests with Replies
+  - Causation ID for Tracing Event Chains
+  - 'Business Identifiers and Deduplication Keys: Why They Differ from Message IDs'
+  - Message Type, Contract Version, and Content Type
+  - Occurred-At, Sent-At, and Received-At Timestamps
+  - Routing Keys, Ordering Keys, and Grouping Information
+  - Time-to-Live, Processing Deadlines, and Reply-To Addresses
+  - Trace Context and Origin Metadata
+  - Distinguishing Business Fields from Infrastructure-Managed Fields
+  - Message Size Limits and Referencing Large Payloads
+- level1: Data Contracts
+  level2:
+  - 'Message Contracts: Structure, Semantics, and Constraints'
+  - Serialization and Deserialization
+  - 'Text vs. Binary Formats: Selection Criteria'
+  - 'JSON, Avro, and Protocol Buffers: Roles in Message Contracts'
+  - Validating Required Fields, Data Types, and Invalid Values
+  - Distinguishing Omitted Fields, Null Values, and Default Values
+  - Conventions for Timestamps, Time Zones, Monetary Amounts, and Units
+  - Backward and Forward Compatibility When Data Evolves
+  - 'Adding, Renaming, and Removing Fields: Assessing Consumer Impact'
+  - Managing Versions When Multiple Application Versions Coexist
+  - Schemas, Schema Registries, and Contract Ownership
+  - Avoiding Direct Exposure of Internal Objects and Storage Details
+- level1: Delivery and Processing Lifecycle
+  level2:
+  - Tracing a Message from Creation to Completion
+  - 'Lifecycle States: Sending, Accepted, Queued, and Processing'
+  - 'Publisher Confirmation: What It Actually Guarantees'
+  - 'Consumer Acknowledgement: When It Occurs in the Lifecycle'
+  - Rejection, Requeuing, and Routing to Error Handling
+  - In-Flight Messages and Temporary Visibility Leases
+  - Push, Pull, and Polling Delivery Mechanisms
+  - Single-Message Consumption vs. Batch Consumption
+  - Handoff Boundaries of Producer, Broker, and Consumer Responsibilities
+  - Drawing Sequence Timelines to Analyze a Delivery Scenario
+- level1: Producers
+  level2:
+  - 'Producer Responsibilities: Building Payloads, Selecting Destinations, and Sending'
+  - Separating Message Construction from Sending in Java Code
+  - Synchronous vs. Asynchronous Send Calls at the Library Level
+  - 'Successful Send vs. Successful Business Processing: Two Distinct Milestones'
+  - Waiting for Confirmations, Timeouts, and Indeterminate Outcomes
+  - Application-Side Send Buffers and Memory Limits
+  - 'Batching Messages on Send: Throughput vs. Latency'
+  - Handling Failures Before, During, and After Broker Acceptance
+  - Retrying After Connection Errors and the Risk of Duplicates
+  - Managing Exceptions and Returning Outcomes to Business Callers
+- level1: Consumers
+  level2:
+  - 'Consumer Responsibilities: Reading, Validating, Processing, and Acknowledging'
+  - Receive Loops and Listener/Callback Handlers
+  - 'Automatic vs. Manual Acknowledgement: Library-Specific Scope'
+  - Timing Acknowledgements Relative to Business Operations
+  - Sequential vs. Concurrent Processing Within a Process
+  - Consumer Instances, Thread Counts, and Concurrency Limits
+  - Prefetching and Limiting In-Flight Messages
+  - Handling Business Exceptions, Malformed Data, and Infrastructure Errors in Consumers
+  - Consumer Restarts and Recovering Incomplete Messages
+  - 'Graceful Shutdown: Stopping New Reads and Completing In-Flight Work'
+  - Distinguishing Read, Acknowledged, and Committed Consumer Offsets
+- level1: Storage and Retention
+  level2:
+  - In-Memory Messages vs. Persisted Messages
+  - 'Durability of Messages, Destinations, and Subscriptions: Three Separate Concepts'
+  - Store-and-Forward When Consumers Are Unavailable
+  - 'Delete-on-Ack vs. Time-Based Retention: Two Distinct Mechanisms'
+  - Time-to-Live (TTL), Retention Periods, and Processing Deadlines
+  - Message Expiration While Queued and While In-Flight
+  - Backlog, Queue Capacity, and Storage Exhaustion
+  - 'Replay: Prerequisites and Impact on Side Effects'
+  - 'Data Replication and Failover: Roles in High Availability'
+  - Reading Storage Guarantees from Configuration Instead of Feature Names
+- level1: Delivery Guarantees
+  level2:
+  - Where Delivery Guarantees Are Defined
+  - 'At-Most-Once Delivery: Possibility of Message Loss'
+  - 'At-Least-Once Delivery: Possibility of Duplicate Delivery'
+  - 'Exactly-Once Semantics: Scope of Guarantees and Limits'
+  - Distinguishing Delivery Count from Business Side-Effect Count
+  - Send Confirmation Does Not Equal Business Processing
+  - 'Disconnecting After Broker Acceptance: Indeterminate Send Outcomes'
+  - Consumer Crashing Before vs. After Saving Processing Results
+  - Lost Acknowledgements and Causes of Redelivery
+  - Building a Failure Matrix to Assess Loss, Duplicates, and Recovery
+  - Expressing Realistic End-to-End Guarantees for the Entire Business Flow
+- level1: Processing Order
+  level2:
+  - Creation Order, Send Order, Delivery Order, and Completion Order
+  - Global Ordering vs. Per-Business-Entity Ordering
+  - Why FIFO Alone Does Not Guarantee Completion Order
+  - Multiple Producers, Multiple Consumers, and Their Impact on Ordering
+  - 'Grouping Keys and Partitioning: Preserving Local Ordering'
+  - Parallel Processing Across Groups and Sequential Processing Within Each Group
+  - Retries, Redeliveries, and Priority Messages Altering Order
+  - Sequence Numbers and Business Versions for Detecting Stale or Missing Data
+  - Late-Arriving and Out-of-Order Messages
+  - Trade-Offs Between Ordering Guarantees, Throughput, and Resiliency
+- level1: Failures and Recovery
+  level2:
+  - Classifying Transient, Permanent, and Poison Data Errors
+  - 'Retries on Producers vs. Consumers: Different Purposes'
+  - Limiting Retry Attempts, Timeouts, and Processing Budgets
+  - Exponential Backoff and Adding Random Jitter
+  - Avoiding Requeue Loops and Retry Storms
+  - Poison Messages and Isolation Strategies
+  - 'Dead-Letter Queues (DLQ): Purpose and Diagnostic Metadata'
+  - Distinguishing Rejections, Expirations, and Max-Attempt Exceedances
+  - Fixing Root Causes and Controlled Message Replay
+  - Operations vs. Business Responsibilities During Recovery
+  - 'Further Learning Boundary: Reliability Policies and Advanced Recovery Patterns'
+- level1: Duplicate Handling
+  level2:
+  - 'Idempotency: Repeating Requests Without Repeating Effects'
+  - Sources of Duplicates Across the Entire Messaging Pipeline
+  - Choosing Deduplication Keys Based on Business Semantics
+  - Detecting Duplicates by Message ID and Its Limitations
+  - Recording Processed Markers and Checking Duplicates in the Same Transaction
+  - Unique Constraints and Conditional Updates in Databases
+  - Marker Retention Periods, Key Scopes, and False-Positive Risks
+  - Two Consumers Concurrently Processing the Same Message
+  - External Side Effects Such as Sending Emails and Calling Payment Services
+  - Distinguishing Deduplication, Idempotency, and Exactly-Once Guarantees
+- level1: Data Consistency
+  level2:
+  - Transaction Boundaries Between Applications, Databases, and Messaging Systems
+  - 'The Dual-Write Problem: Database Commit Succeeds While Send Fails'
+  - 'Reordering Send and Save: Why It Still Fails Atomicity'
+  - Eventual Consistency and Intermediate Business States
+  - 'The Outbox Pattern: Solving the Publishing Boundary'
+  - 'The Inbox Pattern: Controlling Inbound Message Processing'
+  - Distinguishing Local Transactions, Broker Transactions, and Distributed Transactions
+  - 'Reading Data After Publishing Events: Latency and State Versions'
+  - Partial Step Failures and the Need for Business Compensation
+  - 'Further Learning Boundary: Integration Patterns, Sagas, and Advanced Reliability'
+- level1: Performance and Load
+  level2:
+  - 'Latency, Throughput, and Processing Time: Measuring Each Stage'
+  - When Producer Rate Exceeds Consumer Rate and Backlog Growth
+  - Using Queues to Absorb Traffic Spikes
+  - 'Bounded Queues and Resource Limits: Why Maximum Capacity Matters'
+  - 'Backpressure: Propagating Load-Reduction Signals'
+  - Scaling Consumers and Limits Imposed by Ordering or Shared Resources
+  - Impact of Payload Size, Batching, and Prefetching
+  - Load Balancing Across Fast and Slow Consumers
+  - Large Messages, Slow Handlers, and Head-of-Line Blocking
+  - Work Prioritization and Starvation Risks for Low-Priority Messages
+  - Building Latency and Capacity Budgets from Realistic Workloads
+- level1: Connections and Resources
+  level2:
+  - Lifecycle of Connections, Sessions, and Subscriptions
+  - 'Creating vs. Reusing Connections: Costs and Limits'
+  - Detecting Dead Connections with Heartbeats and Timeouts
+  - Reconnecting and Restoring Subscriptions After Interruptions
+  - Distinguishing Recovered Connections from Recovered Work
+  - Limits on Connections, Threads, Buffers, and In-Flight Messages
+  - 'Thread Safety of Client Library Objects: Checking Specific APIs'
+  - Resource Shutdown Order When Applications Stop
+  - Environment-Specific Configuration and Separating Secrets from Code
+- level1: Security
+  level2:
+  - Trust Boundaries Between Producers, Brokers, and Consumers
+  - Authentication and Authorization for Publishing, Consuming, and Administration
+  - Principle of Least Privilege Per Destination and Application
+  - Encrypting Traffic with TLS and Certificate Verification
+  - Protecting Sensitive Data in Message Payloads and Metadata
+  - Never Treating Broker-Delivered Data as Implicitly Trusted
+  - Size Limits, Schema Validation, and Preventing Unsafe Deserialization
+  - Preventing PII, Credentials, and Business Data Leaks in Logs
+  - Isolating Environments, Tenants, and Data Regions
+  - Credential Rotation and Access Auditing
+- level1: Observability
+  level2:
+  - Tracing Message Paths with Message IDs and Correlation IDs
+  - Structured Logging for Send, Receive, Processing, and Error Milestones
+  - Distributed Tracing Across Asynchronous Boundaries
+  - Measuring Send, Receive, Success, and Failure Rates
+  - Queue Depth, In-Flight Counts, and Oldest Message Age
+  - Consumer Lag in Event-Log Systems
+  - Counting Redeliveries, Retries, Duplicates, and Quarantined Messages
+  - Distinguishing Zero Traffic, Broken Connections, and Hung Consumers
+  - Alerting Based on Business SLAs and Recovery Capacity
+  - Investigating Incidents Using Timestamps, States, and Failure Causes
+- level1: Testing
+  level2:
+  - Unit Testing Message Construction and Business Handlers
+  - Contract and Payload Compatibility Testing Across Versions
+  - Integration Testing with Real Brokers vs. the Scope of Mocks
+  - Awaiting Asynchronous Outcomes with Explicit Conditions and Timeouts
+  - Testing When Consumers Are Offline During Publishing
+  - Simulating Connection Loss and Indeterminate Send Outcomes
+  - Stopping Consumers Before or After Persistence and Acknowledgement
+  - Testing Duplicate Delivery, Out-of-Order Messages, and Invalid Payloads
+  - Testing Expirations, Dead-Letter Queues, and Post-Recovery Replay
+  - Testing Load, Backlogs, and Backlog Drain Time
+  - Isolating Destinations, Data, and Resources Between Test Runs
+- level1: Technology Selection
+  level2:
+  - Distinguishing Broker Products, Wire Protocols, and Programming APIs
+  - 'AMQP, MQTT, and Other Protocols: Identifying Usage Scopes'
+  - 'Jakarta Messaging (JMS): API Role and Provider Relationships'
+  - 'RabbitMQ and ActiveMQ: Learning Paths for Message Brokers'
+  - 'Kafka: Learning Paths for Event Logs and Event Streaming'
+  - Native Java Clients, Spring JMS, Spring AMQP, and Related Abstractions
+  - 'In-Process Java Queues vs. Distributed Brokers: Guarantee Boundaries'
+  - 'Self-Managed vs. Managed Services: Shared Responsibilities'
+  - Comparing Routing, Retention, Ordering, Replay, and Consumer Models
+  - Evaluating Ecosystems, Operational Costs, and Vendor Lock-In
+  - From Business Requirements to a Technology Selection Matrix
+- level1: Capstone Practice
+  level2:
+  - 'Modeling an Order Flow: Commands, Events, and Responsibilities'
+  - Designing Message Contracts and Identifier Conventions
+  - Building a Java Simulation with BlockingQueue and Identifying In-Process Limits
+  - Experimenting with One Message, One Consumer, and Competing Consumers
+  - Experimenting with Multiple Independent Subscriptions and Observing Differences
+  - Connecting a Java Application to a Broker in a Lab Environment
+  - Observing Publisher Confirmations, Consumer Acknowledgements, and Processing Milestones
+  - Simulating Duplicate Delivery and Protecting Business Side Effects
+  - Simulating Out-of-Order, Expired, and Poison Messages
+  - Measuring Backlogs Under Increasing Load and Varying Consumer Counts
+  - Completing a Failure Matrix, Acceptance Criteria, and Recovery Playbook
+  - Summarizing Foundational Concepts and Choosing Next Specialization Paths

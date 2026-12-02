@@ -1,0 +1,359 @@
+menu:
+- level1: Introduction
+  level2:
+  - What software design is and the decisions it shapes
+  - Why functionally correct software can still be hard to maintain
+  - What design principles are and how they guide decisions
+  - Principles vs. rules, techniques, design patterns, and architecture
+  - How requirements, models, code, and runtime behavior connect
+  - Design across function, object, module, and system levels
+  - Role of design principles in managing complexity and change
+  - Object-oriented, procedural, and functional design at a glance
+  - Core design terminology and how concepts relate
+  - Learning path from understanding problems to evaluating designs
+- level1: Problems and Constraints
+  level2:
+  - Identifying users, goals, and the core problem to solve
+  - Functional requirements vs. quality attributes
+  - Clarifying business rules and non-negotiable invariants
+  - Recognizing schedule, budget, platform, and team constraints
+  - Distinguishing known facts, assumptions, and open uncertainties
+  - Identifying likely axes and dimensions of future change
+  - Mapping representative usage flows and failure scenarios
+  - Turning vague requirements into verifiable criteria
+  - Scoping design effort and explicitly deferring non-goals
+  - Avoiding premature technical solutions before understanding the problem
+- level1: Domain Modeling and Language
+  level2:
+  - What modeling is and why every model has boundaries
+  - Modeling problem-domain concepts instead of technology artifacts
+  - Aligning code identifiers with shared domain terminology
+  - Entities with identity vs. descriptive value objects
+  - Identifying behaviors, states, and relationships among concepts
+  - Expressing domain invariants explicitly in code
+  - Domain models vs. persistence schemas and wire DTOs
+  - Validating model accuracy with concrete scenarios
+  - Choosing just enough modeling detail for current decisions
+  - Refining the model as new insights and requirements emerge
+- level1: Responsibility Assignment
+  level2:
+  - What a component's responsibility actually means
+  - True responsibility vs. a mere list of existing methods
+  - Deciding who owns data and who enforces rules
+  - Assigning behavior to the information expert
+  - Identifying the distinct reasons a component might change
+  - Separating domain decisions from orchestration and I/O
+  - Balancing responsibilities across collaborating objects
+  - Avoiding god objects that know or do too much
+  - Testing responsibility boundaries against a concrete change request
+  - Clarifying responsibilities through clear names and interfaces
+- level1: Separation of Concerns
+  level2:
+  - What Separation of Concerns (SoC) means
+  - Spotting tangled concerns inside a single code path
+  - Separating UI, business logic, persistence, and external adapters
+  - Separating what must happen from how it is executed
+  - Placing validation and policy checks at appropriate boundaries
+  - 'Handling cross-cutting concerns: logging, auth, and transactions'
+  - Keeping concerns independent across config or tech shifts
+  - Recognizing naturally coupled parts vs. mechanical splitting
+  - Avoiding gratuitous layers that add ceremony without isolation
+  - Validating separation by measuring the blast radius of changes
+- level1: Modularity
+  level2:
+  - What a module is and the boundaries it enforces
+  - Grouping components that change together inside one module
+  - Defining public module APIs vs. internal implementation details
+  - Using visibility modifiers to enforce module boundaries
+  - Controlling dependency direction across modules
+  - Minimizing assumptions one module makes about another
+  - Decomposing modules by business capability and real boundaries
+  - Logical modules vs. build packages and deployment units
+  - Spotting false boundaries when two modules always change together
+  - Balancing isolation benefits against cross-module coordination cost
+- level1: Cohesion
+  level2:
+  - What cohesion is and why it matters
+  - Identifying data and behavior that serve one cohesive purpose
+  - Evaluating cohesion by functional focus and reasons to change
+  - Physical proximity in a file vs. true semantic relatedness
+  - Spotting classes, functions, and modules with unrelated tasks
+  - Improving cohesion by regrouping and splitting responsibilities
+  - Avoiding miscellaneous utility buckets for unrelated helpers
+  - Assessing cohesion through code readability and commit history
+  - Balancing high cohesion with component size and usability
+- level1: Coupling
+  level2:
+  - What coupling is and where it arises
+  - Coupling through calls, data structures, types, and shared state
+  - Hidden coupling via timing, call order, and global configuration
+  - Essential domain coupling vs. unnecessary implementation coupling
+  - How coupling expands change impact and complicates testing
+  - Detecting long dependency chains and circular dependencies
+  - Reducing coupling with interfaces, encapsulation, and clear DTOs
+  - Evaluating compile-time vs. runtime coupling
+  - Narrowing data coupling while preserving required semantics
+  - Avoiding pass-through wrappers that fail to reduce coupling
+  - Balancing loose coupling with end-to-end flow traceability
+- level1: Abstraction
+  level2:
+  - What abstraction is and which details it preserves or hides
+  - Choosing the right level of abstraction for callers
+  - Naming abstractions by intent and concept rather than mechanics
+  - Maintaining a single level of abstraction within a function
+  - Conceptual abstractions vs. the language interface keyword
+  - Detecting leaky abstractions that expose implementation details
+  - Deriving abstractions from well-understood concrete cases
+  - Distinguishing essential commonality from meaningful differences
+  - Spotting wrong abstractions that accumulate flags and special cases
+  - Limiting indirection depth so behavior remains easy to follow
+  - Being willing to inline or reshape abstractions when they outlive fit
+- level1: Encapsulation and Information Hiding
+  level2:
+  - What encapsulation is and what it protects
+  - 'Information hiding: concealing volatile design decisions'
+  - Making fields private vs. actively enforcing invariants
+  - Exposing meaningful operations instead of raw state mutators
+  - Preventing external mutation of internal collections and objects
+  - Avoiding exposing internal storage layouts through return types
+  - Maintaining valid state from construction through lifecycle
+  - Enabling internal implementation swaps without breaking callers
+  - Weighing over-encapsulation vs. bloated public interfaces
+- level1: Interfaces and Contracts
+  level2:
+  - Interfaces as explicit agreements between providers and callers
+  - Specifying inputs, outputs, errors, and observable side effects
+  - Expressing preconditions, postconditions, and invariants
+  - Designing operations around caller goals rather than internal steps
+  - Eliminating hidden temporal coupling in method call sequences
+  - Keeping contract behavior consistent and least-astonishing
+  - Promised contract guarantees vs. incidental current behavior
+  - Designing absent values, defaults, and failure outcomes clearly
+  - Minimizing public API surface to reduce long-term commitments
+  - Preserving substitutability across alternative implementations
+  - Evolving contracts safely while preserving caller compatibility
+- level1: Dependency Direction
+  level2:
+  - High-level business policy vs. low-level technical mechanisms
+  - Pointing dependencies toward stability to protect core logic
+  - Depending on stable contracts rather than volatile details
+  - Defining abstraction boundaries owned by the caller
+  - Runtime control flow vs. compile-time source dependency direction
+  - Dependency Inversion, Inversion of Control, and Dependency Injection
+  - Separating object graph assembly from component usage
+  - Wrapping third-party libraries and external services at boundaries
+  - Spotting interfaces that merely mirror concrete types without isolation
+  - Testing dependency direction against a technology-swap scenario
+- level1: SOLID Principles
+  level2:
+  - Overview of the five SOLID principles and problems they address
+  - Single Responsibility Principle (SRP) and reasons to change
+  - Open-Closed Principle (OCP) at meaningful variation points
+  - Liskov Substitution Principle (LSP) and behavioral contracts
+  - Interface Segregation Principle (ISP) tailored to clients
+  - Dependency Inversion Principle (DIP) to shield core policies
+  - How the five SOLID principles reinforce foundational concepts
+  - Recognizing when to apply each SOLID principle selectively
+  - Applying SOLID at function, class, and module scales
+  - Targeted extensibility vs. speculative over-engineering
+  - Avoiding ritualistic class and interface proliferation
+  - Limits of SOLID as a complete measure of design quality
+- level1: Don't Repeat Yourself (DRY)
+  level2:
+  - What the Don't Repeat Yourself (DRY) principle really means
+  - Syntactic code similarity vs. duplicating business knowledge
+  - Spotting multiple sources of truth for a single rule
+  - Centralizing rules in the component with clear ownership
+  - Essential shared knowledge vs. accidental structural similarity
+  - Risks of coupling parts that evolve for independent reasons
+  - Preferring temporary duplication over premature wrong abstractions
+  - Eliminating knowledge duplication across code, config, and schemas
+  - Balancing reuse against decoupling and local readability
+- level1: Simplicity (KISS and YAGNI)
+  level2:
+  - What KISS (Keep It Simple) aims to optimize
+  - Terse clever code vs. clear, modifiable simplicity
+  - Pruning accidental complexity that solves no real problem
+  - YAGNI (You Aren't Gonna Need It) and when it applies
+  - Clean boundaries for future change vs. speculative features
+  - Maintenance cost of excessive configurability and flags
+  - Choosing direct implementations before introducing extra layers
+  - Why simplicity never excuses skipping correctness or validation
+  - Spotting premature generalization and speculative optimization
+  - Enabling future change with clean seams instead of guesswork
+  - Balancing near-term delivery speed against future change cost
+- level1: Law of Demeter and Tell Don't Ask
+  level2:
+  - Principle of Least Knowledge and the Law of Demeter
+  - Spotting objects coupled to internal structures of collaborators
+  - Evaluating call chains by structural coupling, not dot count
+  - Delegating behavior instead of reaching in to mutate state
+  - Tell, Don't Ask and keeping rules next to their data
+  - Legitimate data queries vs. leaking decisions to callers
+  - Replacing external micro-management with expressive methods
+  - Avoiding excessive pass-through delegators just to hide dots
+  - Balancing information hiding with clean, discoverable APIs
+- level1: Composition and Inheritance
+  level2:
+  - Has-a, uses-a, and is-a relationships
+  - How object composition and delegation work together
+  - Interface subtyping vs. implementation inheritance
+  - Verifying behavioral substitutability before subclassing
+  - Favoring composition when behaviors vary independently
+  - Fragile base-class coupling to superclass internals
+  - Preserving superclass invariants when overriding behavior
+  - Avoiding inheritance purely for code reuse
+  - Using inheritance when true subtyping and contracts align
+  - Balancing fine-grained composition with execution clarity
+- level1: Data and State
+  level2:
+  - Distinguishing values, entity identity, and mutable state
+  - Making illegal states unrepresentable in data types
+  - Enforcing validation rules where data is owned
+  - Minimizing the scope and lifetime of mutable state
+  - Using immutability to simplify reasoning about code
+  - Value copying vs. sharing mutable object references
+  - Risks of global mutable state and hidden dependencies
+  - Keeping related fields consistent during atomic updates
+  - Using domain types to encode units and business meaning
+  - How shared mutable state complicates concurrency
+  - Balancing rich domain types against allocation and boilerplate
+- level1: Side Effects and Error Design
+  level2:
+  - Pure computation vs. side effects on external state
+  - Isolating business decisions from network, file, and DB I/O
+  - Making clock, configuration, and randomness dependencies explicit
+  - 'Command-Query Separation (CQS): queries vs. state-changing commands'
+  - Designing consistent error reporting at architectural boundaries
+  - Distinguishing input errors, domain errors, and infra failures
+  - Preserving root causes and avoiding silent false successes
+  - Managing resource ownership and deterministic cleanup
+  - Preserving ordering guarantees for sequential side effects
+  - Defining behavior when multi-step operations partially fail
+  - Designing idempotency and safe retries into contracts
+- level1: Design Paradigms and Styles
+  level2:
+  - Organizing solutions around procedures and processing steps
+  - Organizing solutions around objects combining state and behavior
+  - Organizing solutions around pure functions and data transforms
+  - Applying cohesion, encapsulation, and modularity across paradigms
+  - Choosing a style based on problem shape and team strengths
+  - Combining paradigms cleanly across well-defined boundaries
+  - Spotting procedural transaction scripts disguised as classes
+  - Spotting OO over-abstraction around simple calculations
+  - Evaluating design style by readability, testability, and evolvability
+- level1: Code Organization
+  level2:
+  - Mapping design boundaries onto functions, classes, packages, and modules
+  - Packaging by feature/capability vs. packaging by technical layer
+  - Separating domain core from UI and infrastructure details
+  - Governing shared utilities to prevent dependency sprawl
+  - Keeping naming, directory layout, and responsibilities consistent
+  - Source-code module boundaries vs. deployment unit boundaries
+  - Checking for package cycles and overly broad visibility
+  - Keeping codebase navigation intuitive for new contributors
+  - Recognizing when modularization beats premature microservices
+- level1: Evolution and Refactoring
+  level2:
+  - Evolutionary design driven by feedback and learning cycles
+  - Distinguishing stable core concepts from volatile areas
+  - Isolating volatile decisions behind clean boundaries
+  - Measuring change propagation for a new feature or rule
+  - Reversible design tweaks vs. costly one-way commitments
+  - Role of continuous refactoring in preserving structural health
+  - Separating behavior-preserving refactoring from feature changes
+  - Using adapters or deprecation shims to protect existing callers
+  - Managing deliberate vs. accidental technical debt
+  - Timing design improvements based on real change friction
+  - Avoiding big upfront design trying to predict every future case
+- level1: Testability and Feedback
+  level2:
+  - What testability reveals about underlying design quality
+  - Testing observable behavior through public contracts
+  - Clarifying contracts with concrete examples and edge cases
+  - Unit testing pure domain logic isolated from infrastructure
+  - Integration testing at boundaries with real external dependencies
+  - Contract testing to safeguard consumer expectations
+  - Injecting clocks, RNGs, and external gateways in tests
+  - Recognizing test pain as a symptom of muddled responsibilities
+  - Avoiding distorting production design just to suit mocking
+  - Writing tests resilient to internal implementation refactors
+  - Pairing automated tests with code reviews and observability
+- level1: Quality Attributes
+  level2:
+  - Readability and cognitive load when building a mental model
+  - Maintainability and lead time for safe modifications
+  - Correctness and rigorous protection of invariants
+  - Scalability for workload growth vs. extensibility for features
+  - Performance, memory overhead, and abstraction cost
+  - Reliability and fault containment across boundaries
+  - Security across trust boundaries and least-privilege access
+  - Observability through structured errors, logs, and metrics
+  - Reusability across genuinely compatible contexts
+  - Portability and swappability of external dependencies
+  - Expressing quality attributes as concrete testable scenarios
+- level1: Decisions and Trade-Offs
+  level2:
+  - Comparing design options against explicit goals and constraints
+  - Balancing high cohesion against cross-component coupling
+  - Balancing shared reuse against independent evolvability
+  - Balancing flexibility against simplicity and operational cost
+  - Balancing information hiding against caller data needs
+  - Right-sizing design investment to expected software lifespan
+  - Recognizing when design principles pull in opposing directions
+  - Using spikes and small prototypes to resolve uncertainty
+  - Recording context, alternatives, and rationale (ADRs)
+  - Defining triggers to revisit decisions when assumptions shift
+  - Evaluating total lifecycle cost rather than initial coding speed
+- level1: Design Smells
+  level2:
+  - 'Shotgun surgery: small changes forcing edits across many modules'
+  - Bloated components with multiple unrelated reasons to change
+  - Business logic scattered across UI, services, and persistence
+  - Fat interfaces forcing callers to depend on unused methods
+  - Flag arguments and special-case branches signaling bad abstractions
+  - Deep call chains and shared state creating hidden coupling
+  - Duplicated code repeating the same domain decision
+  - Speculative middlemen, hierarchies, and pattern bloat
+  - Fragile tests breaking on purely internal refactorings
+  - Distinguishing smells to investigate from proven redesign needs
+- level1: Design Reviews
+  level2:
+  - Anchoring design reviews in goals, use cases, and risks
+  - Walking through each component's responsibility and contract
+  - Mapping dependency graphs to spot boundary leaks and cycles
+  - Simulating a change request to gauge isolation and blast radius
+  - Tracing happy paths, failure paths, and invalid states
+  - Using small concrete code snippets to compare alternatives
+  - Interpreting complexity and coverage metrics with proper context
+  - Inspecting change hotspots and maintainer friction
+  - Separating substantive design flaws from stylistic preferences
+  - Prioritizing design improvements by impact, risk, and scope
+  - Validating improvements with evidence rather than class or line counts
+- level1: Case Studies
+  level2:
+  - Designing pricing calculators with evolving business rules
+  - Decoupling order processing from notifications and persistence
+  - Isolating payment gateways behind caller-owned contracts
+  - Designing multi-format reports while sharing core aggregation
+  - Modeling money and units to prevent type-valid semantic bugs
+  - Bounding dependencies in user profile read pipelines
+  - Simple direct code vs. extension seams for a single case
+  - Comparing composition vs. inheritance on the same requirement
+  - Absorbing requirement changes without leaking tech details
+  - Critiquing a flawed design and explaining principle-driven fixes
+- level1: Hands-on Exercises
+  level2:
+  - Analyzing requirements and documenting assumptions for a small problem
+  - Listing domain concepts, responsibilities, and invariants
+  - Designing interfaces with explicit inputs, outputs, and errors
+  - Structuring an initial solution with minimal necessary parts
+  - Auditing code for weak cohesion, tight coupling, and leaks
+  - Applying SOLID selectively to a concrete change scenario
+  - Evaluating duplicated code before deciding whether to merge
+  - Removing speculative generality and unused abstractions
+  - Isolating external I/O and writing behavior-protecting tests
+  - Comparing two design options by quality criteria and cost
+  - Applying a targeted change and measuring affected modules
+  - Conducting peer design reviews grounded in concrete evidence
+  - Documenting decisions, limits, and triggers for re-evaluation

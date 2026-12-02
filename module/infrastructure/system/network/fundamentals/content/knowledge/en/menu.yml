@@ -1,0 +1,442 @@
+menu:
+- level1: Foundational Mindset
+  level2:
+  - What Is a Computer Network and Why Systems Communicate Over Networks
+  - 'Components of Communication: Sender, Receiver, Medium, and Protocol'
+  - Client-Server, Peer-to-Peer, and Per-Connection Role Shifts
+  - End-to-End Journey of a Request from Application to Server
+  - Distinguishing Application Data, Connections, Packets, and Links
+  - Distinguishing Address, Name, Location, and Service Identity
+  - How the Internet, the World Wide Web, and Intranets Differ
+  - 'Fundamental Constraints: Latency, Packet Loss, Partial Failures, and No Shared Clock'
+  - Prerequisites and Learning Order for Networking Concepts
+- level1: Scope and Topology
+  level2:
+  - Distinguishing PAN, LAN, WLAN, MAN, and WAN
+  - Home Networks, Enterprise Networks, Data Centers, and the Internet
+  - Intranets, Extranets, and System Access Scope
+  - Physical Topology vs. Logical Topology
+  - Star, Ring, Tree, and Mesh Topologies
+  - Point-to-Point Links vs. Shared Transmission Media
+  - Dedicated Circuits vs. Packet-Switched Communication
+  - Unicast, Broadcast, Multicast, and Anycast
+  - Network Edge, Access Network, Core Network, and Peering Points
+  - Role of ISPs and Interconnecting Autonomous Networks
+- level1: Layered Models
+  level2:
+  - Why Networks Use Layering and Standardized Protocols
+  - The Seven OSI Layers and Their Responsibilities
+  - The TCP/IP Model and Mapping It to OSI
+  - Service Provided by a Layer vs. Protocol Between Peers
+  - Encapsulation and Decapsulation Across Layers
+  - Headers, Payloads, and Trailers
+  - Distinguishing Bits, Frames, Packets, Segments, and Datagrams
+  - Scope of MAC Addresses, IP Addresses, and Port Numbers
+  - Devices and Protocols Spanning Multiple Layers
+  - How Each Layer Detects and Handles Errors
+  - Tracing an HTTPS Request Through the Layered Model
+- level1: Physical Links
+  level2:
+  - Bits, Bytes, Signals, and Data Representation on Physical Media
+  - Copper Cabling, Fiber Optics, and Wireless Radio
+  - Link Speed, Bits per Second vs. Bytes per Second
+  - Simplex, Half-Duplex, and Full-Duplex
+  - Signal Encoding, Modulation, and Multiplexing Concepts
+  - Attenuation, Noise, Distance, and Link Quality
+  - Speed Synchronization, Auto-Negotiation, and Duplex Mismatches
+  - Physical Ports, NICs, and Logical Network Interfaces
+  - Why Link-Up and End-to-End Reachability Are Separate Checks
+- level1: Ethernet and Wi-Fi
+  level2:
+  - How Ethernet and Wi-Fi Solve Local Link Delivery
+  - Basic Structure of an Ethernet Frame
+  - 'MAC Addresses: Format, Unicast, Multicast, and Broadcast'
+  - Locally Administered MACs, Randomization, and Device Identification Limits
+  - EtherType and Identifying Encapsulated Protocols
+  - FCS Error Detection vs. Data Authentication
+  - Link MTU and Ethernet Payload Capacity
+  - Shared Media and Collision Domains
+  - 'Wi-Fi: Access Points, Stations, SSID, and BSSID'
+  - Radio Channels, Coverage, Interference, and Real-World Throughput
+  - Wi-Fi Authentication, Link Encryption, and Roaming Basics
+  - Why Connecting to Wi-Fi Does Not Guarantee Internet Access
+- level1: Network Devices
+  level2:
+  - Role of the Network Interface Card and Loopback Interface
+  - Repeaters, Hubs, Bridges, and Switches
+  - Routers and Forwarding Decisions Between IP Networks
+  - Modems, Optical Network Terminals, and Home Routers
+  - Access Points and Wireless Controllers
+  - Firewalls, Proxies, and Load Balancers
+  - Gateway as a Role Across Multiple Layers
+  - Physical Appliances, Virtual Appliances, and Multi-Function Devices
+  - Distinguishing Data Plane, Control Plane, and Management Plane
+  - Reading Network Diagrams and Identifying Device Responsibilities
+- level1: Switching and VLANs
+  level2:
+  - How Switches Learn MAC Addresses from Incoming Frames
+  - MAC Address Tables, Aging Time, and Impact of Device Moves
+  - Unicast Forwarding and Flooding Unknown Destinations
+  - Broadcast Domains and Impact of Broadcast Traffic in LANs
+  - VLANs and Logical Network Segmentation on Shared Infrastructure
+  - Access Ports, Trunk Ports, and 802.1Q VLAN Tagging
+  - Native VLANs and Parameters Both Link Ends Must Agree On
+  - Intra-VLAN Communication vs. Inter-VLAN Routing
+  - Layer-2 Loops, Broadcast Storms, and the Role of STP
+  - Link Aggregation and Per-Flow Bandwidth Limits
+  - Why VLANs Do Not Fully Replace Inter-Network Security Policies
+- level1: IPv4 Addressing
+  level2:
+  - Role of IP in Interconnecting Distinct Networks
+  - IPv4 Address Structure and Dotted-Decimal Notation
+  - Binary Representation, Bitwise AND, and Identifying the Network Portion
+  - Subnet Masks, Prefix Length, and CIDR Notation
+  - Network Address, Host Addresses, and Broadcast Address
+  - Private Addresses, Public Addresses, and Routing Scope
+  - Loopback, Link-Local, and Unspecified Addresses
+  - Default Routes, Default Gateways, and Uses of 0.0.0.0
+  - Interface Addresses, Source Addresses, and Multi-Homed Hosts
+  - Static Addresses, Dynamic Addresses, and Address Lifecycle
+  - Scope-Unique Addresses vs. Globally Unique Addresses
+  - IPv4 Address Conflicts and Common Symptoms
+  - Why Having a Public IP Does Not Guarantee Inbound Internet Reachability
+- level1: IPv4 Subnetting
+  level2:
+  - Why Subnetting and IP Address Planning Matter
+  - Calculating the Network Address from an IP and Subnet Mask
+  - Calculating Subnet Ranges and Broadcast Addresses
+  - Calculating Total Addresses and Usable Hosts per Subnet
+  - Special Cases to Distinguish for /31 and /32
+  - Determining Whether Two Addresses Share the Same Subnet
+  - Subnetting by Required Network Count or Host Count
+  - VLSM and Allocating Variable-Size Subnets
+  - Route Summarization with Supernets and CIDR Aggregation
+  - Detecting Overlapping Subnets and Out-of-Range Addresses
+  - Addressing Multi-Tier Applications, Environments, and Regions
+  - Historical Classful A/B/C Addressing vs. Modern CIDR
+  - Resizing Subnets and Impact on Gateways and Routing
+- level1: IPv6
+  level2:
+  - Motivation for IPv6 and Fundamental Differences from IPv4
+  - 128-Bit Address Structure and Hexadecimal Notation
+  - 'Compressing IPv6 Addresses and Rules for :: Notation'
+  - 'IPv6 Prefixes: Network Prefix vs. Interface Identifier'
+  - Global Unicast, Link-Local, Unique Local, Multicast, and Anycast
+  - Loopback, Unspecified Addresses, and the Absence of Broadcast
+  - Multiple IPv6 Addresses per Interface and Their Scopes
+  - Link-Local Addresses and the Meaning of Zone Identifiers
+  - Base IPv6 Header and Role of Extension Headers
+  - Prefix Allocation, Common Subnets, and Scope of /64
+  - Autoconfiguration, Temporary Addresses, and Privacy
+  - Dual Stack and Choosing IPv4 or IPv6 When Connecting
+  - Conceptual IPv4-to-IPv6 Transition and Translation Mechanisms
+  - IPv4 Assumptions That Break When Applied Directly to IPv6
+- level1: ARP and NDP
+  level2:
+  - Why Sending IP Packets Locally Requires Resolving Link-Layer Addresses
+  - ARP Requests, ARP Replies, and Scope in IPv4
+  - ARP Tables, Aging Timers, and Unresolved Entries
+  - ARP for Same-Subnet Targets vs. Traffic Sent via a Gateway
+  - Gratuitous ARP, Conflict Detection, and Neighbor Cache Updates
+  - NDP in IPv6 and the Role of ICMPv6
+  - Neighbor Solicitation, Neighbor Advertisement, and Solicited-Node Multicast
+  - Router Solicitation, Router Advertisement, and Default Router Discovery
+  - Duplicate Address Detection and Neighbor Unreachability Detection
+  - Distinguishing MAC Tables, ARP/NDP Tables, and Routing Tables
+  - ARP/NDP Spoofing Risks and Local Network Trust Boundaries
+- level1: Host Configuration
+  level2:
+  - 'Parameters a Host Needs to Communicate: IP, Prefix, Gateway, DNS, and Routes'
+  - Manual Configuration vs. Automatic Configuration
+  - 'DHCPv4: Discover, Offer, Request, and Acknowledge'
+  - Leases, Renewals, and Address Reallocation
+  - DHCP Options, Reservations, and Static Host Assignments
+  - DHCP Relay and Serving Multiple Subnets
+  - IPv4 Link-Local Fallback When Expected Configuration Fails
+  - SLAAC and Information Received from Router Advertisements
+  - Stateful vs. Stateless DHCPv6 and Relationship with Router Advertisements
+  - Distinguishing Sources of Addresses, DNS, and Default Routes in IPv6
+  - Impact of Stale Configs, Rogue DHCP Servers, and Wrong Gateways
+- level1: Routing
+  level2:
+  - Packet Forwarding vs. Building the Routing Table
+  - Local Destinations, On-Link Destinations, and Remote Networks
+  - 'Route Anatomy: Destination Prefix, Next Hop, Interface, and Preference'
+  - Longest Prefix Match and Selecting the Most Specific Route
+  - Default Routes and Behavior When No Matching Route Exists
+  - Connected Routes, Static Routes, and Dynamic Routes
+  - Next-Hop Resolution, Neighbor Lookups, and Multi-Hop Forwarding
+  - End-to-End IP Addresses vs. Hop-by-Hop Changing MAC Addresses
+  - TTL, Hop Limit, and Preventing Forwarding Loops
+  - Forward Paths, Return Paths, and Asymmetric Routing
+  - Metrics, Equal-Cost Paths, and ECMP Load Balancing Concepts
+  - Autonomous Systems, IGP, EGP, and Overview of OSPF and BGP
+  - Route Aggregation, Convergence, and Path Changes After Failures
+  - Policy Routing and Selecting Paths by Additional Criteria
+  - Host Routing Tables vs. Infrastructure Routing Tables
+- level1: ICMP and MTU
+  level2:
+  - ICMP and ICMPv6 for Error Reporting, Diagnostics, and Operations
+  - Echo Request, Echo Reply, and What ping Actually Tests
+  - Destination Unreachable and Time Exceeded Messages
+  - How traceroute Exploits TTL or Hop Limit
+  - Link MTU, Path MTU, and IP Packet Size
+  - IPv4 Fragmentation, the DF Flag, and Reassembly
+  - IPv6 Fragmentation and Sender Responsibility
+  - Path MTU Discovery and Packet Too Big Messages
+  - Distinguishing MTU, TCP MSS, and Application Payload Size
+  - How Tunneling Reduces Effective MTU
+  - 'MTU Black Holes: Connections Succeed While Data Transfers Hang'
+  - Why Indiscriminately Blocking ICMP Breaks Network Functionality
+- level1: NAT and the Internet
+  level2:
+  - Role of NAT vs. Routing
+  - Static NAT, Dynamic NAT, and PAT/NAPT
+  - SNAT, DNAT, and Where Addresses Change in the Packet Flow
+  - NAT Translation Tables, Connection State, and Idle Timeouts
+  - Outbound Internet Flow Through a NAT Gateway
+  - Port Forwarding and Conditions for Inbound Connections
+  - Hairpin NAT and Accessing Public Addresses from Inside
+  - Double NAT, CGNAT, and Limitations for Inbound Connectivity
+  - Private IP, Public IP, and Mapped Ports
+  - Port Exhaustion, State Table Limits, and Shared Public IPs
+  - NAT Traversal and Overview of STUN, TURN, and ICE
+  - Impact of NAT on Source Identity, Protocols, and Observability
+  - Why NAT Does Not Replace Firewalls and Is Not Standard in IPv6
+- level1: TCP
+  level2:
+  - How TCP Provides a Reliable Byte Stream to Applications
+  - Identifying a TCP Connection by IP Addresses, Ports, and Protocol
+  - Connection Establishment via the Three-Way Handshake
+  - Sequence Numbers, Acknowledgements, and Data Reordering
+  - Checksums, Packet Loss, Retransmissions, and Duplicate ACKs
+  - Flow Control vs. Congestion Control
+  - Receive Window, Congestion Window, and Bytes in Flight
+  - Slow Start and Basic Send-Rate Adaptation
+  - TCP as a Byte Stream Without Application Message Boundaries
+  - Graceful Close with FIN, Abrupt Reset with RST, and Half-Close
+  - LISTEN, ESTABLISHED, CLOSE_WAIT, and TIME_WAIT States
+  - TCP Keepalive vs. Application Heartbeats
+  - Effects of Packet Loss and Head-of-Line Blocking
+  - TCP-Acknowledged Bytes vs. Completed Business Operations
+- level1: UDP and QUIC
+  level2:
+  - How UDP Delivers Datagrams While Preserving Message Boundaries
+  - UDP Header, Port Numbers, and Checksums
+  - 'What UDP Does Not Guarantee: Ordering, Delivery, or Retransmission'
+  - Datagram Size, Fragmentation, and Risks of Oversized Packets
+  - Application-Layer Handling of Loss, Duplicates, and Ordering
+  - 'Ideal UDP Workloads: DNS, Real-Time Media, and Streaming'
+  - UDP Timeouts and NAT State Tracking
+  - How QUIC Builds Connections, Security, and Streams Over UDP
+  - Comparing TCP, UDP, and QUIC by Protocol Responsibilities
+  - Why Using UDP Does Not Automatically Mean Faster Performance
+- level1: Ports and Sockets
+  level2:
+  - Port Numbers and OS Demultiplexing to Applications
+  - Service Ports, Ephemeral Ports, and Usage Ranges
+  - Sockets, Endpoints, and Communication Identifiers
+  - Bind, Listen, Accept, Connect, Send, and Receive Concepts
+  - Binding to Loopback, a Specific IP, or a Wildcard Address
+  - 'Distinguishing 0.0.0.0 and :: When Listening'
+  - Listening Address vs. the Address Clients Connect To
+  - Multiple Clients Connecting to a Single Service Port
+  - Selecting Source IP and Source Port for Outbound Connections
+  - TCP Sockets, UDP Sockets, and Unix Domain Sockets
+  - Connection Refused vs. Connection Timeout vs. No Route to Host
+  - Ephemeral Port Exhaustion, Listen Backlogs, and Socket Limits
+  - Inspecting Socket States and Mapping Them to Owning Processes
+- level1: DNS
+  level2:
+  - Why Domain Names and Name Resolution Exist
+  - Domain Hierarchy, Zones, and Authoritative Delegation
+  - Stub Resolvers, Recursive Resolvers, and Authoritative Servers
+  - DNS Lookup Flow from Client Through Resolution Tiers
+  - 'Core Record Types: A, AAAA, CNAME, MX, NS, TXT, PTR, and SRV'
+  - TTL, Caching, and Negative Caching
+  - Forward Resolution, Reverse Resolution, and Identity Limits
+  - When DNS Uses UDP, TCP, or Encrypted Transports
+  - Hosts File, Search Domains, and CLI vs. Application Resolution Differences
+  - Split-Horizon DNS and Internal vs. Public Names
+  - Why Applications Keep Using Old IPs After DNS Updates
+  - Distinguishing Name Resolution Failures from Target Connection Failures
+- level1: Application Protocols
+  level2:
+  - How Application Protocols Define Messages and Exchange Rules
+  - URLs, URIs, Hostnames, Ports, and Paths in Service Addresses
+  - HTTP Requests, Responses, Methods, Headers, and Status Codes
+  - HTTP/1.1 Connections, HTTP/2 Multiplexing, and HTTP/3 Over QUIC
+  - HTTP Keep-Alive vs. TCP Keepalive
+  - Where HTTPS Combines HTTP and TLS in the Transport Stack
+  - WebSockets and Bidirectional Communication
+  - gRPC, Remote Procedure Calls, and Streaming
+  - SMTP, Mailbox Access Protocols, and Email Delivery Flow
+  - SSH, File Transfer, and Remote Administration
+  - NTP, Time Synchronization, and Impact of Clock Skew
+  - Why Network Connectivity Alone Does Not Prove Application Health
+- level1: TLS and Identity
+  level2:
+  - 'TLS Objectives: Confidentiality, Integrity, and Peer Authentication'
+  - Conceptual Symmetric Encryption, Asymmetric Cryptography, and Hashing
+  - Digital Certificates, Public Keys, and Private Keys
+  - Certificate Authorities, Certificate Chains, and Trust Stores
+  - Verifying Hostname, Validity Period, and Trust Chain
+  - TLS Handshake and Session Key Establishment Overview
+  - SNI, ALPN, and Differences from the HTTP Host Header
+  - One-Way TLS vs. Mutual Authentication with mTLS
+  - TLS Termination, TLS Passthrough, and Re-Encryption to Upstreams
+  - Transport Encryption vs. Application Authorization
+  - Impact of Clock Skew, Hostname Mismatches, and Untrusted CAs
+- level1: Firewalls and Segmentation
+  level2:
+  - Access Policies and the Principle of Least Privilege
+  - Filtering by IP, Port, Protocol, and Traffic Direction
+  - Stateless Firewalls vs. Stateful Firewalls
+  - Connection Tracking and Recognizing Return Traffic
+  - Ingress, Egress, and Perspective-Dependent Visibility
+  - Rule Ordering and Allow, Reject, and Silent Drop Actions
+  - Host Firewalls, Network Firewalls, and Cloud Firewalls
+  - Network Zones, DMZs, and Inter-Tier Traffic Control
+  - Route Existence vs. Permitted Traffic Policy
+  - Impact of Asymmetric Routing on Stateful Devices
+  - Enforcing Separate IPv4 and IPv6 Policies to Avoid Gaps
+  - Auditing and Testing Access Policy Changes
+- level1: Network Security
+  level2:
+  - Assets, Threats, Attack Surface, and Trust Boundaries
+  - Address Spoofing, Eavesdropping, and Man-in-the-Middle Attacks
+  - ARP Spoofing, DNS Spoofing, and Resolution Infrastructure Risks
+  - Port Scanning and Unintended Service Exposure
+  - DoS, DDoS, and Traffic Amplification Basics
+  - Distinguishing Authentication, Authorization, and Encryption
+  - Limits of Trusting Based on IP Address or Network Location
+  - Zero Trust and Verifying Identity Instead of Implicit Network Trust
+  - Protecting Management Interfaces, Credentials, and Secret Keys
+  - Authorized Packet Capture and Logging While Minimizing Data Exposure
+  - Defense in Depth Across Network and Application Responsibilities
+- level1: VPNs and Tunneling
+  level2:
+  - How Tunneling Encapsulates One Network's Traffic Inside Another
+  - Distinguishing Tunneling from Encryption
+  - Site-to-Site VPNs vs. Remote-Access VPNs
+  - 'Routing Over VPNs: Full Tunnel vs. Split Tunnel'
+  - Impact of VPNs on Source Addresses, DNS, and Access Controls
+  - Encapsulation Overhead, MTU, and Tunnel Performance
+  - Conceptual Overview of IPsec, WireGuard, and TLS-Based VPNs
+  - Overlay Networks vs. Underlay Networks
+  - Security Boundaries That Remain Even After Connecting to a VPN
+- level1: Proxies and Load Balancers
+  level2:
+  - Why Intermediaries Sit Between Clients and Services
+  - Forward Proxies, Reverse Proxies, and Gateways
+  - Layer-4 vs. Layer-7 Load Balancing
+  - Per-Connection vs. Per-Request Distribution and Session Affinity
+  - Health Checks and Draining Unhealthy Backends
+  - TLS Termination and Effects on Client/Server Identity
+  - Preserving Client IP via HTTP Headers or the PROXY Protocol
+  - How NAT, Proxies, and Load Balancers Differ in Handling Traffic
+  - Service Discovery and Dynamic Backend Addresses
+  - Boundaries Between Load Balancers, API Gateways, and Service Meshes
+  - Impact of Multi-Hop Intermediaries on Timeouts, Retries, and Diagnostics
+- level1: Virtual Networking
+  level2:
+  - VMs, Containers, and Network Interface Isolation
+  - Network Namespaces, Virtual NICs, veth Pairs, and Virtual Bridges
+  - Host Networking vs. Bridge Networking in Containers
+  - Container-Internal IPs and Host-Published Ports
+  - Meaning of localhost Across Multiple Namespaces or VMs
+  - Internal DNS and Service Names in Container Environments
+  - Packet Flow from External Clients to Containerized Applications
+  - Multi-Host Overlay Networks and Encapsulation Overhead
+  - Pods, Services, and Cluster Ingress Concepts in Kubernetes
+  - Logical Service Addresses vs. Actual Process Endpoints
+  - Separating Core Virtual Networking from Deployment-Tool Specifics
+- level1: Cloud Networking
+  level2:
+  - Virtual Private Clouds and Logical Isolation in Cloud Infrastructure
+  - Subnets, Availability Zones, and Network Placement
+  - Private, Public, and Reserved Cloud IP Addresses
+  - Route Tables and Public vs. Private Subnets
+  - Internet Gateways, NAT Gateways, and Outbound Traffic
+  - Security Groups, Network ACLs, and Provider-Specific Differences
+  - Public Load Balancers, Internal Load Balancers, and Private Service Endpoints
+  - VPC Peering, Transit Networks, and Data Center Interconnects
+  - Private DNS and Resolution Scope in Cloud Networks
+  - Cross-Region and Cross-Zone Traffic and Cost Factors
+  - Shared Responsibility Between Cloud Providers and Operators
+- level1: Network Performance
+  level2:
+  - Bandwidth vs. Throughput vs. Goodput
+  - Propagation, Transmission, Processing, and Queuing Delays
+  - One-Way Latency, Round-Trip Time, and Measurement Limits
+  - Jitter, Packet Loss, Duplication, and Out-of-Order Delivery
+  - Bottlenecks and Why Increasing Bandwidth Does Not Fix Everything
+  - Bandwidth-Delay Product and Required In-Flight Data
+  - Relationship Between Latency, TCP Window Size, and Throughput
+  - Queues, Bufferbloat, and Latency Under Link Saturation
+  - Overhead of DNS, TCP Handshakes, TLS Handshakes, and Connection Reuse
+  - Message Size, Batching, Compression, and Processing Overhead
+  - p50, p95, p99 Percentiles and Tail Latency
+  - Quality of Service, Prioritization, and Traffic Marking Concepts
+  - CDNs, Geographic Proximity, and Reducing User Distance
+  - Designing Measurements to Isolate Network Limits from Host or App Limits
+- level1: Availability and Resilience
+  level2:
+  - Link, Device, Zone, and Partial Network Failures
+  - Single Points of Failure and Redundancy Across Network Layers
+  - Failover, Convergence, and Disruption Windows During Path Changes
+  - Detecting Failures via Timeouts, Heartbeats, and Health Checks
+  - No Response Received vs. Concluding the Remote Host Is Dead
+  - Retries, Backoff, Jitter, and Load Amplification Risks
+  - End-to-End Deadlines and Multi-Hop Timeout Budgets
+  - Idempotency and Unknown Outcomes After Connection Drops
+  - Network Partitions and Impact on Distributed System Consistency
+  - Designing Availability Checks from User and Component Perspectives
+- level1: Observability Tools
+  level2:
+  - 'Choosing the Vantage Point: Client, Host, Gateway, or Backend'
+  - Inspecting Interfaces and Addresses with ip addr or Equivalents
+  - Inspecting Routing Tables and Path Lookups with ip route
+  - Inspecting Neighbor Tables with ip neigh and Correlating ARP/NDP
+  - Inspecting Sockets and Owning Processes with ss or netstat
+  - Using ping to Test ICMP Reachability and Measure RTT
+  - Using traceroute or tracert to Observe Intermediate Hops
+  - Resolving Names with dig, nslookup, and OS Resolver Tools
+  - Using curl and openssl s_client to Separate HTTP from TLS
+  - Testing Ports with nc or Equivalent Utilities
+  - Capturing and Analyzing Packets with tcpdump and Wireshark
+  - Measuring Throughput with iperf3 and Recognizing Test Limits
+  - Correlating Packet Captures, Logs, Metrics, and Timestamps
+  - Limits of Drawing Conclusions from a Single ping, traceroute, or Capture
+- level1: Troubleshooting Mindset
+  level2:
+  - Specifying Source, Destination, Protocol, Time, and Expected Outcome
+  - Separating Config, Name Resolution, Transport, and Application Errors
+  - Testing Incrementally from Local Host to Gateway to Destination
+  - Isolating DNS, IP, Port, TLS, and Application Layers One by One
+  - Interpreting Connection Refused, Timeout, and No Route to Host
+  - Distinguishing a Non-Listening Service from a Blocking Firewall
+  - Connecting by IP Works While Connecting by Hostname Fails
+  - Connecting from the Host Works While Containers or Other Hosts Fail
+  - Small Payloads Succeed While Large Transfers Hang
+  - Failures Occurring Only on IPv4, IPv6, or One Network Path
+  - Checking Both Forward and Return Paths, NAT, and Stateful Policies
+  - Changing One Variable at a Time and Capturing Before/After Evidence
+  - Documenting Conclusions, Evidence Limits, and Escalating Deep Investigations
+- level1: Hands-On Labs
+  level2:
+  - Diagram the Current Network and Describe Each Component's Role
+  - Trace an HTTPS Request from Entering a URL to Receiving Data
+  - Inspect a Host's IP Addresses, Prefix, Gateway, DNS, and Route Table
+  - Design IPv4 Subnets and Verify a Non-Overlapping Plan
+  - Observe Ethernet, ARP, and TCP in a Packet Capture
+  - Compare Same-Subnet Packets with Router-Forwarded Packets
+  - Inspect IPv6 Addresses, NDP Tables, and Router Advertisements
+  - Run a Local Client-Server and Compare Loopback vs. Wildcard Binding
+  - Observe DNS Across Lookups and Cache Expiration
+  - Trace a NAT Mapping and Verify Port Forwarding
+  - Configure Two Segments and Verify Allowed Access Policies
+  - Compare IP Addresses and localhost Between Host and Container
+  - Measure RTT, Throughput, and Packet Loss Impact in a Controlled Lab
+  - Simulate DNS, Route, Port, and TLS Failures and Identify the Failing Layer
+  - Compile a Topology Diagram, Connection Flow Table, and Evidence Report

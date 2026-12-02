@@ -1,0 +1,280 @@
+menu:
+- level1: Overview
+  level2:
+  - What Are Integration Messaging Patterns and What Problems Do They Solve?
+  - 'Concept Map: Applications, Messages, Channels, Routers, and Endpoints'
+  - Why Use Messaging Patterns Instead of Coupling Business Logic to a Broker?
+  - 'Coupling Dimensions: Time, Location, Data Format, and Semantics'
+  - Comparing Messaging Integration with Remote Calls and Shared Databases
+  - 'How to Read a Pattern: Context, Problem, Solution, Trade-Offs, and Related Patterns'
+  - Pattern Scope vs. Broker Operations, Contracts, and Reliability
+  - Learning Path from Simple Flows to Distributed Workflows
+- level1: Interaction Styles
+  level2:
+  - 'One-Way Send: Delivery Success vs. Business Completion'
+  - 'Request-Reply: When Do You Need a Response vs. a Notification?'
+  - Distributing Work to One Worker vs. Broadcasting Notifications to Many
+  - 'Event Notification vs. Event-Carried State Transfer: Choosing Payload Depth'
+  - Pulling Data After Notification vs. Pushing Data in the Message
+  - 'Branching and Convergence: Fan-Out and Fan-In Models'
+  - 'Batch vs. Single-Message Dispatch: Impact on Latency, Errors, and Ordering'
+  - Choosing an Interaction Style by Consistency, Feedback, and Autonomy
+- level1: Message Design
+  level2:
+  - 'Message Structure: Headers, Body, and Metadata'
+  - 'Command Message: Expressing Intent and Assigning Responsibility'
+  - 'Document Message: Exchanging Data Between Applications'
+  - 'Event Message: Expressing What Happened'
+  - Distinguishing Commands and Events by Naming, Authority, and Consumer Count
+  - Designing Identifiers, Sources, Occurrence Time, and Ingestion Time
+  - 'Format Indicator: Data Formats and Contract Versions'
+  - 'Message Expiration: Stale Data and Processing Deadlines'
+  - 'Message Sequence: Sequence ID, Position, and End Markers'
+  - Size Limits, Sensitive Data, and Payload Immutability
+- level1: Message Channels
+  level2:
+  - 'Message Channel: Transport Contract Between Sender and Receiver'
+  - 'Point-to-Point Channel: Work Distribution and Guarantee Limits'
+  - 'Publish-Subscribe Channel: Decoupling Interested Consumers'
+  - 'Datatype Channel: Organizing and Isolating Message Types'
+  - 'Invalid Message Channel: Separating Contract-Violating Data'
+  - 'Dead Letter Channel: Receiving Undeliverable or Unprocessable Messages'
+  - Private vs. Shared Channels and Domain-Driven Naming Conventions
+  - Temporary Channels, Durable Subscriptions, and Receiver Lifecycles
+  - Designing Channel Topologies and Identifying Application Dependencies
+- level1: System Connectivity
+  level2:
+  - 'Channel Adapter: Connecting Applications to Messaging Infrastructure'
+  - 'Inbound and Outbound Adapters: Data Direction and Responsibility Boundaries'
+  - 'Messaging Bridge: Connecting Separate Messaging Systems'
+  - Translating Addresses, Formats, and Delivery Attributes Across Bridges
+  - 'Message Bus: Shared Conventions for Applications, Channels, and Messages'
+  - 'Message Broker in Integration Architecture: Routing and Transformation Hub'
+  - Preventing Loops, Unintended Duplication, and Cascading Failures
+  - Integrating Legacy Systems Incrementally with Clear Domain Boundaries
+- level1: Asynchronous Request-Reply
+  level2:
+  - 'Request-Reply Pattern: Request and Response Lifecycle'
+  - 'Return Address: Fixed or Dynamic Reply Channels'
+  - 'Correlation Identifier: Matching Responses to Requests'
+  - Separating Message ID, Correlation ID, and Trace ID
+  - 'Managing Pending Requests: In-Memory, Persistent, and Crash Recovery'
+  - Timeouts, Late Replies, Duplicate Replies, and Orphaned Requests
+  - Returning Business and Technical Errors Within the Same Conversation
+  - 'Request Cancellation and Continuing Execution: Limits of Cancel Signals'
+  - Avoiding Turning Async Flows into Long Blocking Call Chains
+- level1: Processing Pipelines
+  level2:
+  - 'Pipes and Filters: Decomposing Processing into Independent Steps'
+  - Designing Input/Output Contracts and Single-Step Responsibilities
+  - Message Routers and Message Translators Within a Pipeline
+  - 'Synchronous vs. Asynchronous Pipelines: Queue Boundaries'
+  - Deciding Persistence, Acknowledgement, and Error-Handling Points
+  - Sharing Context Across Steps Without Leaking Infrastructure Details
+  - Reusing Filters and Avoiding Bloated Multi-Responsibility Processors
+  - Documenting Flows with Diagrams and Input/Condition/Output Tables
+- level1: Message Routing
+  level2:
+  - 'Content-Based Router: Selecting Destinations from Message Data'
+  - 'Message Filter: Dropping Unmatched or Unwanted Messages'
+  - 'Dynamic Router: Updating Target Sets at Runtime'
+  - 'Recipient List: Sending to Multiple Selected Destinations'
+  - 'Header-Based vs. Content-Based Routing: Cost and Coupling'
+  - Overlapping Conditions, Default Destinations, and Unmatched Messages
+  - Routing Decision Tables and Testable Rule Management
+  - Rule Versioning and Consistency During Change Rollouts
+  - Distinguishing Message Filter, Selective Consumer, and Content Filter
+  - Avoiding Routing Loops, Dropped Branches, and Hardcoded Addresses
+- level1: Splitting and Aggregation
+  level2:
+  - 'Splitter: Breaking a Message into Independent Parts'
+  - Choosing Split Boundaries by Item, Domain Unit, and Size Limits
+  - Preserving Correlation ID, Position, and Part Count When Splitting
+  - 'Aggregator: Combining Related Messages'
+  - 'Three Aggregator Decisions: Correlation, Completion Condition, and Merge Logic'
+  - Completing by Count, End Marker, or Timeout
+  - 'Group State: Durable Storage, Concurrency Locks, and Resource Cleanup'
+  - Handling Duplicates, Missing Parts, Late Arrivals, and Partial Results
+  - 'Resequencer: Restoring Order from Out-of-Order Parts'
+  - Buffer Limits and Strategies for Missing Sequence Parts
+  - 'Composed Message Processor: Split, Route, and Aggregate'
+- level1: Scatter and Gather
+  level2:
+  - 'Scatter-Gather: Broadcasting Requests and Collecting Responses'
+  - Selecting Static, Dynamic, or Conditional Recipient Lists
+  - Waiting for All Replies, Taking the First Result, or Accepting Partial Replies
+  - Attaching Deadlines to Overall Requests and Individual Branches
+  - Normalizing Results, Merging Errors, and Resolving Conflicting Replies
+  - Bounding Concurrent Branches and Handling Slow Receivers
+  - Distinguishing Scatter-Gather from Publish-Subscribe and Splitter-Aggregator
+  - 'Quote Comparison Example: Flow, State, and Completion Conditions'
+- level1: Process Orchestration
+  level2:
+  - 'Routing Slip: Carrying the Processing Sequence Inside the Message'
+  - 'Process Manager: Central State-Driven Workflow Coordination'
+  - Choreography vs. Orchestration in Distributed Workflows
+  - Choosing Routing Slip vs. Process Manager by Branching and State
+  - Modeling Workflows with State Machines and Valid Transitions
+  - Managing Timeouts, Reminders, and External Wait Steps
+  - Persisting State, Recovering, and Handling Duplicates per Step
+  - Versioning Workflows While Active Instances Are Still Running
+  - Avoiding Bloated Orchestrators and Untraceable Event Spaghetti
+- level1: Data Transformation
+  level2:
+  - 'Message Translator: Converting Structure and Semantics'
+  - 'Envelope Wrapper: Adapting Protocols and Metadata'
+  - 'Content Enricher: Fetching Missing Data from External Sources'
+  - 'Content Filter: Retaining Only Fields Needed by the Receiver'
+  - 'Claim Check: Passing a Reference Instead of Large Payloads'
+  - 'Normalizer: Standardizing Multiple Formats into a Single Processing Form'
+  - 'Canonical Data Model: Benefits and Coordination Costs'
+  - Mapping Types, Units, Time Zones, Missing Values, and Precision
+  - Handling Enrichment Failures, Stale Data, and Expired References
+  - Choosing Where to Transform and Avoiding Semantic Loss Across Hops
+- level1: Application Endpoints
+  level2:
+  - 'Message Endpoint: Boundary Between Application and Messaging'
+  - 'Messaging Gateway: Hiding Messaging Send/Receive Details'
+  - 'Messaging Mapper: Decoupling Domain Objects from Message Formats'
+  - 'Service Activator: Invoking Business Services from Message Flows'
+  - 'Polling Consumer: Actively Pulling Messages on a Schedule'
+  - 'Event-Driven Consumer: Triggered Upon Message Arrival'
+  - 'Selective Consumer: Filtering Messages by Selection Criteria'
+  - 'Durable Subscriber: Handling Disconnections Without Losing Messages'
+  - 'Endpoint Lifecycle Management: Starting, Draining, and Graceful Shutdown'
+- level1: Concurrency and Ordering
+  level2:
+  - 'Competing Consumers: Scaling Work Processing'
+  - 'Message Dispatcher: Distributing Work Across Processors'
+  - Fan-Out to Multiple Subscriptions vs. Load Sharing Within a Consumer Group
+  - Global Ordering, Channel Ordering, and Business-Key Ordering
+  - Key-Based Sharding to Preserve Per-Entity Order
+  - Impact of Parallelism, Retries, and Replays on Ordering
+  - Controlling Concurrent Updates with Versioning and Business Conditions
+  - Load Balancing with Hot Keys, Slow Messages, and Uneven Consumers
+  - Coordinating Consumer Scaling with Connection and Resource Limits
+- level1: Reliability
+  level2:
+  - 'Guaranteed Delivery: Scope and Underlying Assumptions'
+  - At-Most-Once, At-Least-Once, and Limits of Exactly-Once Claims
+  - Durable Persistence, Send Acknowledgements, and Receive Acknowledgements
+  - Acknowledgement Timing vs. Business Completion Timing
+  - Classifying Transient, Permanent, and Poison Messages
+  - Bounded Retries, Exponential Backoff, and Jitter
+  - Separating Retry Flows, Controlling Order, and Avoiding Infinite Loops
+  - Routing to Dead-Letter Channels, Investigating, and Controlled Replay
+  - Expired Messages, Queue Backlogs, and Eviction Policies
+  - Choosing Delivery Policies by Business Impact and Recoverability
+- level1: Duplicate Handling
+  level2:
+  - 'Idempotent Receiver: Goals and Boundaries'
+  - Distinguishing Duplicate Messages from Duplicate Business Requests
+  - Selecting Deduplication Keys by Message, Operation, and Entity
+  - Storing Processing Markers, Retention Windows, and Guarantee Scope
+  - Combining Duplicate Checks with Business Updates in One Transaction
+  - Race Conditions When Two Duplicate Copies Arrive Simultaneously
+  - Calling External Services with Idempotency Keys and Handling Unknown Outcomes
+  - Legitimate Replays vs. Accidental Blocking by Deduplication
+  - Verifying Side Effects When Failures Occur Before or After Acknowledgements
+- level1: Data Synchronization
+  level2:
+  - 'Transactional Client: Send/Receive Scope Within a Transaction'
+  - 'The Dual-Write Problem: Updating a Database and Sending a Message'
+  - 'Transactional Outbox: Atomically Writing Business State and Events'
+  - Relaying Outbox Records via Polling or Change Data Capture (CDC)
+  - Handling Relay Restarts, Duplicate Sends, and Per-Entity Order
+  - 'Inbox Pattern: Recording Message Receipt Alongside Business Updates'
+  - Combining Outbox and Inbox Across Multi-Service Flows
+  - Comparing Local Transactions, Distributed Transactions, and Eventual Consistency
+  - Pruning Tables, Monitoring Lag, and Recovering Stuck Records
+  - Designing State Re-Reads and Reconciliation When Systems Diverge
+- level1: Saga
+  level2:
+  - 'Saga: Splitting Long Business Transactions into Local Transactions'
+  - 'Compensating Actions: Business Semantics vs. Database Rollbacks'
+  - 'Choreography-Based Saga: Event Chains and Step Ownership'
+  - 'Orchestration-Based Saga: Commands, Replies, and Coordinator State'
+  - Timeouts, Permanent Failures, and Triggering Compensation Flows
+  - Duplicate, Late, and Out-of-Order Commands or Replies in Sagas
+  - Failed Compensations, Retries, and Manual Intervention
+  - Designing Pivot Steps and Consistency Limits During Execution
+  - 'Order-Inventory-Payment Example: Happy Path and Failure Branches'
+- level1: Contracts and Evolution
+  level2:
+  - Designing Domain Events Rather Than Exposing Raw Table Schemas
+  - Contract Ownership Between Producers and Consumers
+  - Forward and Backward Compatibility When Adding, Changing, or Removing Fields
+  - In-Flight Legacy Messages in Queues and Multi-Version Support
+  - Edge Translation and Phased Rollouts for Contract Changes
+  - Stable Event Identifiers and Causal Relationships Across Messages
+  - 'Historical Replay: Data Versioning, Side Effects, and Event Sourcing Boundaries'
+  - Avoiding Bloated Shared Contracts and Cross-Service Domain Libraries
+- level1: Security
+  level2:
+  - Trust Boundaries and Authenticating Senders and Receivers
+  - Authorization by Channel, Operation, and Business Domain
+  - Validating Structure, Size, and Content of Untrusted Messages
+  - Protecting Data in Transit, at Rest, in Dead-Letter Channels, and in Logs
+  - Securing Return Addresses, Dynamic Routes, and Claim Check References
+  - Preventing Unauthorized Replays vs. Legitimate Recovery Replays
+  - Tenant Isolation and Limiting Sensitive Data Spread Across Branches
+- level1: Management and Observability
+  level2:
+  - 'Control Bus: Managing Integration Components and Flows'
+  - 'Detour: Inserting Controlled Inspection or Diagnostic Steps'
+  - 'Wire Tap: Observing Messages Outside the Main Processing Flow'
+  - 'Message History: Recording Traversed Processing Steps'
+  - 'Message Store: Persisting Messages for Lookup, Audit, and Recovery'
+  - 'Smart Proxy: Observing Conversations with Dynamic Return Addresses'
+  - 'Test Message: Verifying Both Routing Paths and Processing Outcomes'
+  - 'Channel Purger: Scope, Conditions, and Data Loss Risks'
+  - 'Cross-Flow Tracing: Correlation IDs, Causality, and Multi-Branch Flows'
+  - End-to-End Latency, Message Age, Backlog Depth, and Error Rate Metrics
+  - Business-Impact Alerting and Distinguishing Congestion from Processing Errors
+  - Audited Workflows for Investigation, Data Repair, and Controlled Replay
+- level1: Performance
+  level2:
+  - Throughput, Latency, and Wait Time at Each Flow Stage
+  - 'Backpressure: Bounding Accepted Workload'
+  - Rate Limiting, In-Flight Concurrency Limits, and Buffer Sizing
+  - 'Batching Sends and Receives: Throughput, Latency, and Blast-Radius Trade-Offs'
+  - Load Balancing and Isolating Critical, Slow, and Retry Workloads
+  - Bottlenecks at Routers, Content Enrichers, and Aggregators
+  - Reducing Message Size, Serialization Overhead, and Network Hops
+  - Capacity Planning for Peak Traffic, Retention Windows, and Replay Needs
+  - Benchmarking Before and After Optimization with Consistent Business Metrics
+- level1: Testing
+  level2:
+  - 'Testing Strategy: Unit, Contract, Integration, and End-to-End'
+  - Testing Filters, Mappers, and Routing Decision Tables
+  - Testing Splitter-Aggregator with Missing, Duplicate, and Out-of-Order Data
+  - Testing Request-Reply with Late Replies, Lost Correlation, and Timeouts
+  - Testing Delivery Guarantees by Injecting Faults at Persistence and Ack Boundaries
+  - Testing Outbox, Inbox, and Deduplication Under Concurrent Consumers
+  - Testing Sagas and Failed Compensation Branches
+  - Using Controlled Clocks and Condition Polling Instead of Fixed Sleeps
+  - Testing Load, Connection Drops, and Backlog Recovery
+  - 'Defining Pass Criteria: Business State, Side Effects, Ordering, and Traces'
+- level1: Implementation in Java
+  level2:
+  - Decoupling Java Domain Logic from Messaging via Gateways, Mappers, and Adapters
+  - Modeling Headers, Payloads, and Correlation Context in Java
+  - Mapping Messaging Patterns to Spring Integration Channels, Endpoints, and Flows
+  - Building Routers, Filters, Transformers, and Service Activators
+  - Building Splitters, Aggregators, and Group State Management
+  - Designing Transaction, Error, and Acknowledgement Boundaries in Spring
+  - Mapping Pattern Guarantees to Actual Broker Capabilities
+  - Comparing Flow Modeling in Spring Integration and Apache Camel
+  - Testing Java Integration Flows with Fakes and Reproducible Infrastructure
+- level1: Design and Practice
+  level2:
+  - Translating Business Requirements into Flow Diagrams, Channels, and Contracts
+  - Pattern Selection Matrix by Consumer Count, State, Ordering, and Completion
+  - Combining Patterns While Documenting Assumptions, Trade-Offs, and Guarantees
+  - 'Lab: Order Processing with Filter, Router, Splitter, and Aggregator'
+  - 'Lab: Collecting Quotes with Time-Bounded Scatter-Gather'
+  - 'Lab: Synchronizing Data with Outbox, Inbox, and Replay'
+  - 'Lab: Order Saga with Compensation Branches and Deduplication'
+  - 'Recognizing Anti-Patterns: Broker Call Loops, Oversized Events, and Tangled Orchestration'
+  - 'Completing Markdown Docs: Diagrams, Contracts, Failure Cases, and Expected Outcomes'
+  - 'Capstone: Defending a Design with Test Evidence and Observability Metrics'

@@ -1,0 +1,360 @@
+menu:
+- level1: Overview
+  level2:
+  - What performance testing is and the role of load generators in test suites
+  - Distinguishing functional testing, performance testing, and production monitoring
+  - Distinguishing load, stress, spike, and soak testing
+  - Capacity, scalability, and volume testing
+  - Distinguishing microbenchmarks, component tests, and full-system tests
+  - 'Anatomy of a test: load generator, target system, data sources, and collectors'
+  - Practice roadmap from a single HTTP request to a reproducible test campaign
+- level1: Performance Metrics
+  level2:
+  - 'Response time, latency, and service time: defining measurement boundaries'
+  - Throughput, requests per second, and business transactions per second
+  - Concurrent users, in-flight requests, and open connections
+  - Median, p90, p95, p99, and reading latency distribution tails
+  - 'Histograms and time series: details hidden by averages'
+  - Error rates, timeouts, and business errors inside HTTP 2xx responses
+  - CPU, memory, GC, threads, connections, and queues under load
+  - Relationship among throughput, concurrency, and response time via Little's Law
+  - Breaking down DNS, TCP handshake, TLS, wait time, and data transfer time
+  - Distinguishing client-side generator metrics from server-side metrics
+- level1: Test Objectives
+  level2:
+  - Translating business requirements into measurable performance targets
+  - Defining system scope, entry points, and critical business journeys
+  - Distinguishing SLI, SLO, and SLA when setting acceptance criteria
+  - Setting latency, throughput, and error-rate thresholds per transaction type
+  - Establishing baselines and criteria for detecting performance regressions
+  - Defining test duration, iteration counts, and stopping conditions
+  - Distinguishing maximum capacity testing from release-gate verification
+  - 'Test planning: hypotheses, configurations, datasets, and required evidence'
+- level1: Load Models
+  level2:
+  - Closed workload models versus open workload models
+  - Choosing virtual user counts versus arrival rates by test objective
+  - Building transaction mixes from production traffic and user behavior
+  - Think time, pause intervals, and transaction pacing
+  - Controlled ramp-up, steady-state hold, and ramp-down
+  - Step load, spike load, cyclic load, and sustained soak load
+  - Random distributions for arrival times and input data
+  - Generator rate limits, dropped requests, and client-side queueing
+  - Coordinated omission bias in latency measurements
+  - Separating warmup, steady-state measurement, and post-load recovery phases
+- level1: Scenario Design
+  level2:
+  - Turning user journeys into independent test transactions
+  - Designing login, read, update, and logout flows
+  - Data parameterization and dynamic correlation across requests
+  - Managing sessions, cookies, tokens, and authentication expiry
+  - Asserting response correctness to avoid timing broken business flows
+  - Structuring conditional branches, loops, and stateful journeys
+  - Defining transaction boundaries and request labels for analysis
+  - Setting timeouts, retries, and backoff without masking errors or amplifying load
+  - Separating setup, execution, and data cleanup from measurement windows
+  - Validating scenarios with a single user before scaling load
+- level1: Environment and Test Data
+  level2:
+  - Selecting a test environment and documenting differences from production
+  - Recording host, container, JVM, network, and application version specs
+  - Isolating load generator resources from the target system and monitoring stack
+  - Preparing datasets with realistic scale, distributions, and cardinality
+  - Allocating per-VU accounts and isolated data to avoid contention
+  - Designing shared datasets, unique datasets, and allocation mechanisms
+  - Controlling warm cache, cold cache, and pre-existing data states
+  - Pinning random seeds and saving configurations for test repeatability
+  - Managing credentials and sensitive data in scripts, logs, and reports
+  - Obtaining target system approval, load caps, and emergency stop controls
+  - Cleaning up test data and assessing shared-environment interference
+- level1: HTTP Under Load
+  level2:
+  - HTTP request lifecycle and protocol-level measurement boundaries
+  - Connection reuse, keep-alive, and client connection pools
+  - Evaluating HTTP/1.1 versus HTTP/2 impacts and tool support
+  - DNS, TLS, certificates, and connection establishment overhead
+  - Headers, cookies, redirects, and authentication in test flows
+  - Content types, payload sizes, compression, and file transfers
+  - Accounting for proxies, load balancers, CDNs, and intermediate caches
+  - Rate limiting, HTTP 429 responses, and handling quota exhaustion
+  - Connect timeouts, read timeouts, and aborting in-flight requests
+  - Distinguishing protocol-level HTTP timing from browser rendering performance
+- level1: Tool Selection
+  level2:
+  - Comparing tools by protocol, load model, scripting style, and reporting
+  - Role and scope of Apache JMeter
+  - Role and scope of Gatling
+  - Role and scope of k6
+  - Role and scope of Java Microbenchmark Harness (JMH)
+  - When to use wrk, wrk2, hey, Vegeta, or ApacheBench
+  - Choosing among GUI builders, code-based DSLs, and CLI tools
+  - Evaluating scalability, CI/CD integration, and tool maintenance costs
+  - Distinguishing built-in features, plugins/extensions, and hosted services
+- level1: JMeter Basics
+  level2:
+  - Installing JMeter, choosing a JDK, and verifying runtime configuration
+  - Test Plan structure and JMX script files
+  - Thread Groups and load-generating thread lifecycles
+  - HTTP Request, HTTP Request Defaults, and HTTP Header Manager
+  - Listeners, SampleResult, and basic sample fields
+  - Execution order and scoping rules of Test Plan elements
+  - Building and running the first HTTP scenario with a small thread count
+  - Using GUI mode to debug scripts and non-GUI mode to generate load
+  - Passing CLI properties and separating environment configurations
+- level1: JMeter Scripting
+  level2:
+  - Reading data with CSV Data Set Config and choosing sharing modes
+  - HTTP Cookie Manager and user session management
+  - Extracting JSON, regex, and response fields for request correlation
+  - Response Assertion, JSON Assertion, and catching business errors
+  - Constant Timer, Uniform Random Timer, and wait-time modeling
+  - Loop Controller, If Controller, While Controller, and Once Only Controller
+  - Transaction Controller and measuring composite transaction duration
+  - Throughput Controller and modeling business branch weights
+  - 'JSR223 with Groovy: pre-processing, post-processing, and dynamic data'
+  - Distinguishing variables, properties, and cross-thread shared state
+  - Recording HTTP scripts and refactoring recordings into clean test plans
+  - Organizing Include Controller, Module Controller, and reusable fragments
+- level1: Advanced JMeter
+  level2:
+  - Configuring schedules, ramp-up times, and durations for Thread Groups
+  - Designing arrival-rate loads and checking plugin capabilities
+  - Writing JTL results with minimal fields to reduce logging overhead
+  - Generating HTML Dashboards and reading response, throughput, and error charts
+  - Backend Listeners and streaming metrics to observability platforms
+  - 'Distributed load testing: controller, workers, and data synchronization'
+  - Controlling heap memory, heavy listeners, and sockets on JMeter hosts
+  - Pinning plugin versions and validating Test Plans in clean environments
+  - Diagnosing correlation bugs, CSV exhaustion, cookies, and generator saturation
+  - Automating JMeter via CLI in test workflows
+- level1: Gatling Basics
+  level2:
+  - Setting up a Gatling project with Java DSL and build tools
+  - Simulation, Scenario, Session, and Gatling script structure
+  - Configuring HTTP protocol, base URLs, and shared defaults
+  - Building request chains with exec and naming each request
+  - Checks and extracting values from responses
+  - Session and passing data across virtual user steps
+  - Distinguishing open and closed injection models in Gatling
+  - Running a Simulation, passing environment configs, and reading the first report
+  - Distinguishing assertions (acceptance criteria) from checks (response validation)
+- level1: Gatling Scripting
+  level2:
+  - Feeders with CSV, JSON, and dynamically generated data
+  - Choosing feeder strategies and handling feeder exhaustion
+  - Managing authentication, cookies, and dependent request chains
+  - pause, pace, and controlling journey cadence
+  - repeat, during, and conditional looping constructs
+  - doIf, randomSwitch, and modeling business branching
+  - Groups and timing grouped transactions
+  - Organizing reusable chains and modularizing scenarios
+  - Handling failed requests and deciding whether to continue or abort a journey
+  - Designing multiple populations with distinct weights and injection profiles
+- level1: Advanced Gatling
+  level2:
+  - Designing ramp-up, steady-hold, and transition injection stages
+  - Setting assertions on error rates, request counts, and latency percentiles
+  - Reading reports by request, transaction group, and time series
+  - Tuning connection pooling, timeouts, and load generator resources
+  - Passing parameters and configuring Simulations in Maven or Gradle
+  - Evaluating distributed execution options and deployment boundaries
+  - Diagnosing failing checks, missing Session attributes, and missed injection rates
+  - Integrating Gatling results into CI/CD quality gates
+- level1: k6 Basics
+  level2:
+  - Installing k6 and verifying the script execution environment
+  - JavaScript script structure and init, setup, VU, and teardown lifecycles
+  - Virtual users (VUs), iterations, and basic CLI run options
+  - Making HTTP requests, checking responses, and controlling sleep intervals
+  - Environment variables and separating target system configurations
+  - Checks, thresholds, and pass/fail evaluation
+  - Reading summary metrics from the first run
+  - Organizing script modules and reusable helper functions
+  - Understanding k6's JavaScript runtime limits compared to Node.js
+- level1: k6 Scripting
+  level2:
+  - Scenarios and running multiple business flows in a single test
+  - Choosing executors by VU count, iteration count, or arrival rate
+  - constant-arrival-rate, ramping-arrival-rate, and dropped_iterations
+  - SharedArray and loading datasets with bounded memory overhead
+  - Correlation using JSON payloads, cookies, and dynamic response fields
+  - Managing auth tokens and per-VU state
+  - Tags and groups for categorizing requests and transactions
+  - Defining custom Counter, Gauge, Rate, and Trend metrics
+  - Designing thresholds by tag, transaction group, and percentile
+  - Coordinating setup, teardown, and seed data for stateful scenarios
+  - Controlling branches, loops, and error handling in business journeys
+- level1: Advanced k6
+  level2:
+  - Organizing reusable options and load profiles across environments
+  - Exporting metrics and building reports from k6 outputs
+  - handleSummary and customizing post-run summaries
+  - Configuring abort-on-fail thresholds and exit codes for automation
+  - Diagnosing VU starvation, dropped_iterations, and generator resource limits
+  - Evaluating distributed execution and synchronizing configs across nodes
+  - Selecting k6 extensions or custom builds when protocols require them
+  - Distinguishing protocol-level tests from browser tests with k6 browser
+  - Integrating k6 into CI/CD with performance thresholds and archived evidence
+- level1: CLI Load Tools
+  level2:
+  - 'ApacheBench: simple HTTP probing and recognizing model limitations'
+  - 'wrk: threads, connections, duration, and Lua scripting'
+  - 'wrk2: constant-throughput rate modeling and latency interpretation'
+  - 'hey: request counts, concurrency, and reading summary outputs'
+  - 'Vegeta: target definitions, constant attack rates, and reporting'
+  - Standardizing headers, payloads, connections, and timeouts across tools
+  - Verifying response correctness when tools provide only basic status stats
+  - Recognizing when single-endpoint probing fails to represent real user journeys
+- level1: JMH Basics
+  level2:
+  - Appropriate scope for JMH and how it differs from service load testing
+  - Setting up a JMH project and running benchmarks outside the IDE
+  - '@Benchmark and the anatomy of a microbenchmark'
+  - 'BenchmarkMode: Throughput, AverageTime, SampleTime, and SingleShotTime'
+  - Warmup, Measurement, and Fork in the benchmark lifecycle
+  - '@State and Thread, Benchmark, and Group scopes'
+  - '@Setup and @TearDown at Trial, Iteration, and Invocation levels'
+  - '@Param for sweeping input sizes or configurations'
+  - OutputTimeUnit and reading scores and error margins in JMH reports
+  - Passing JVM flags and recording the benchmark execution environment
+- level1: Advanced JMH
+  level2:
+  - Dead-code elimination and the role of Blackhole
+  - Constant folding and supplying meaningful non-constant inputs
+  - Impact of JIT compilation, inlining, and execution profiles on results
+  - Avoiding extrapolating per-operation cost from hand-rolled loops
+  - Distinguishing allocation cost, compute cost, and synchronization cost
+  - Multithreaded benchmarks, @Threads, and resource contention modeling
+  - '@Group and designing asymmetric thread-group interaction benchmarks'
+  - Using JMH profilers to inspect allocations, GC, and compiled code
+  - Comparing implementations with identical datasets and measurement conditions
+  - Recognizing microbenchmark results that do not represent full-application performance
+- level1: Testing Java Applications
+  level2:
+  - Designing Spring Boot API load scenarios around business transactions
+  - Separating JVM startup, JIT warmup, and steady-state serving phases
+  - Measuring Servlet versus reactive applications under load
+  - Designing fair comparisons between platform threads and virtual threads
+  - Evaluating thread pools, executors, queues, and concurrency limits
+  - Evaluating database connection pools and connection wait times
+  - Testing caches across hit rates, misses, and warmup strategies
+  - Measuring impact of JSON serialization, payload size, and data processing
+  - Correlating throughput with heap usage, allocation rates, and GC pauses
+  - Separating single-endpoint results from end-to-end business workflow capacity
+- level1: Protocols and Systems
+  level2:
+  - 'Testing gRPC: selecting tools, loading schemas, and timing call types'
+  - 'Testing WebSockets: long-lived connections, message rates, and round-trip latency'
+  - Testing continuous data streams and defining transaction boundaries
+  - 'Testing JDBC: connections, queries, datasets, and measurement scope'
+  - 'Testing message queues: publish rate, consumption rate, and end-to-end latency'
+  - Testing Kafka or JMS and verifying tool protocol support
+  - Testing asynchronous tasks via correlation IDs and completion timestamps
+  - Testing multi-service systems and separating per-hop latency from total flow latency
+  - Controlling external service effects, rate limits, and test data
+  - Using mock/stub services to isolate measurements and stating inference limits
+- level1: Executing Test Campaigns
+  level2:
+  - 'Pre-flight checklist: scripts, data, target system, and stop thresholds'
+  - Running a smoke load to verify correctness and telemetry pipelines
+  - Measuring idle baselines and steady-state baselines
+  - Executing normal-day load and peak-hour load tests
+  - Ramping load to failure to identify saturation points
+  - Injecting traffic spikes and observing system recovery
+  - Running soak tests to uncover leaks and cumulative degradation
+  - Evaluating scalability when changing replica counts or resource allocations
+  - Running experiments changing one factor at a time
+  - Logging campaign runs and confirming test data cleanup
+- level1: Distributed Load Generation
+  level2:
+  - Determining when a single load generator runs out of capacity
+  - Partitioning load across workers by virtual users or arrival rate
+  - Synchronizing clocks, configs, tool versions, and input datasets
+  - Designing non-overlapping user identities and data partitions
+  - Monitoring CPU, memory, network, and socket limits on each generator node
+  - Deploying load generators via containers or cloud infrastructure
+  - Managing NAT, ephemeral ports, file descriptors, and network bandwidth
+  - Merging time-series and histograms properly instead of averaging percentiles
+  - Handling disconnected generators, under-driven load, or missing data
+- level1: System Observability
+  level2:
+  - Planning collection of metrics, logs, traces, and profiles per test run
+  - Synchronizing timestamps and run IDs between load tools and target systems
+  - Collecting Java application metrics with Micrometer and Prometheus
+  - Building Grafana dashboards for load, latency, errors, and resources
+  - Reading CPU, heap, non-heap, GC, thread counts, and connection states
+  - Capturing JFR recordings and analyzing them in Java Mission Control
+  - Using async-profiler and flame graphs to locate hotspots
+  - Inspecting thread dumps when threads block or wait times spike
+  - Observing slow queries, locks, I/O, and queue depths in dependencies
+  - Evaluating observer overhead on the system under measurement
+- level1: Measurement Reliability
+  level2:
+  - Identifying noise from background tasks, shared infra, and fluctuating resources
+  - Controlling startup effects, warm caches, and carryover from prior runs
+  - Repeating tests and assessing cross-run variance
+  - Interpreting sample sizes, dispersion, and appropriate confidence intervals
+  - Never discarding outliers or high-latency samples arbitrarily
+  - Comparing two versions under identical conditions and balanced run order
+  - Avoiding inferring causality solely from two co-varying curves
+  - Detecting bias from timeouts, retries, dropped requests, and sampled telemetry
+  - Distinguishing practically significant changes from normal measurement noise
+- level1: Result Analysis
+  level2:
+  - Reading metrics across ramp-up, steady-state, and recovery phases
+  - Breaking down results by request, transaction, user group, and data tag
+  - Checking p95, p99, throughput, and error rates against acceptance criteria
+  - Finding inflection points on load-latency-throughput curves
+  - Distinguishing target system saturation from an under-performing load generator
+  - Classifying connection errors, timeouts, HTTP errors, and business errors
+  - Comparing against baselines and quantifying per-metric regressions
+  - Assessing impacts of caches, datasets, retries, and downstream dependencies
+  - Writing reports with configs, charts, test limits, and verifiable conclusions
+  - Proposing evidence-based follow-up tests rather than merely saying the system is slow
+- level1: Bottleneck Troubleshooting
+  level2:
+  - Throughput plateaus despite increasing users or arrival rates
+  - Tail latency spikes while average latency stays nearly flat
+  - Error rates rise due to timeouts, connection limits, or resource exhaustion
+  - 'High CPU: distinguishing compute cost from allocation or synchronization'
+  - Low CPU with slow requests due to lock waits, network, or downstream dependencies
+  - Growing heap, frequent GC, and degradation over multi-hour soak runs
+  - Saturated thread pools or connection pools and growing queues
+  - Slow queries, lock contention, and database bottlenecks
+  - Unstable results caused by network jitter, shared infra, or config drift
+  - Scripts report success without executing the intended business transactions
+  - Isolating tool bugs, script bugs, and application bugs with minimal tests
+- level1: CI/CD Integration
+  level2:
+  - Tiering performance tests into fast checks, scheduled runs, and pre-release gates
+  - Running JMeter, Gatling, k6, and JMH with automatable CLI commands
+  - Injecting environment configs, load parameters, and secrets in pipelines
+  - Setting quality gates using absolute thresholds and baseline regression limits
+  - Controlling noise before failing a pipeline for performance regressions
+  - Containerizing load tools and pinning dependency versions
+  - Archiving scripts, configs, app commits, logs, and reports per run
+  - Scheduling runs, preventing overlapping load campaigns, and managing test resources
+  - Exporting results for reporting dashboards and release-over-release trend tracking
+  - Designing abort hooks, data cleanup, and evidence capture on job failures
+- level1: Test Suite Maintenance
+  level2:
+  - Organizing scripts, datasets, configs, and reports in source control
+  - Extracting shared components while keeping business scenarios readable
+  - Updating scripts when APIs, authentication, or data schemas change
+  - Pinning tool, plugin, and library versions for result reproducibility
+  - Managing lifecycles of test accounts, tokens, and seed datasets
+  - Updating baselines after verified and approved performance changes
+  - Enforcing naming conventions for transactions, metric labels, and run IDs
+  - Retiring duplicate scripts or scenarios that no longer represent the system
+- level1: Capstone Practice
+  level2:
+  - Building the same HTTP user journey in JMeter, Gatling, and k6
+  - Designing login, read, and update flows with isolated per-user data
+  - Comparing closed-loop and open-loop workloads against the same target system
+  - Investigating warm-cache versus cold-cache behavior with controlled datasets
+  - Detecting thread pool or connection pool limits via step-load testing
+  - Running a soak test and investigating memory leak indicators
+  - Building a JMH benchmark for two implementations and stating inference limits
+  - Running a distributed load campaign and verifying generator health
+  - Setting up a regression-checking CI pipeline with baselines and archived reports
+  - Delivering a complete test dossier with goals, scripts, metrics, and evidence-backed conclusions

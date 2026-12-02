@@ -1,0 +1,305 @@
+menu:
+- level1: Overview
+  level2:
+  - What Prometheus Rules Are and Why Automated Metric Evaluation Matters
+  - Role of Recording Rules and Alerting Rules in Observability Systems
+  - From Time Series to Conditions, Alert States, and Notifications
+  - Distinguishing a Rule, a Rule Group, and an Alert Instance
+  - Responsibility Boundaries Between Prometheus, Alertmanager, and Dashboards
+  - Symptom-Based User-Impact Alerts vs. Diagnostic Signals
+  - Prerequisites and Learning Path from Your First Rule to Production Operations
+- level1: Lab Environment
+  level2:
+  - Setting Up Prometheus, promtool, Metric Sources, and Alertmanager for Labs
+  - Pinning Tool Versions and Verifying Supported Rule Features
+  - Organizing prometheus.yml, Rule Directories, and Test Data
+  - Declaring rule_files and Verifying Paths in Container Environments
+  - Generating Metrics with Stable Labels to Simulate Normal and Incident States
+  - Running the Edit-Validate-Reload-Observe Loop for Rules
+  - Building Repeatable Fault Scenarios Without Depending on Live Systems
+- level1: Metric Contracts
+  level2:
+  - Reading Metric Names, Units, and Business Semantics Before Setting Thresholds
+  - Choosing Counters, Gauges, or Histograms Based on What Needs Detection
+  - Distinguishing Event Totals, Event Rates, and Error Ratios
+  - Defining Service, Environment, Cluster, and Target Label Sets for Alerting
+  - Distinguishing Zero-Valued Metrics, Missing Series, and Stale Series
+  - Impact of Restarts, Version Changes, and Label Changes on Rules
+  - Controlling Label Cardinality and Avoiding User Data in Labels
+  - Verifying Actual Metric Names and Labels from Exporters or Micrometer
+- level1: PromQL for Alerting
+  level2:
+  - Selecting Series by Metric Name, Label Matchers, and Regular Expressions
+  - Distinguishing Scalars, Instant Vectors, and Range Vectors
+  - Writing expr Expressions That Return Only the Series That Should Alert
+  - Filtering Comparisons and the bool Modifier Trap That Keeps Zero Values
+  - Using rate and increase for Counters While Handling Counter Resets
+  - Choosing rate vs. irate Based on Required Alert Signal Stability
+  - Using min_over_time, max_over_time, and avg_over_time for Gauges
+  - Distinguishing Point-in-Time Thresholds from Whole-Window Conditions
+  - Handling Division by Zero, NaN, and Infinity in Rule Conditions
+  - Evaluating Expressions Across Multiple Timestamps Before Promoting to a Rule
+- level1: Aggregation and Vector Matching
+  level2:
+  - Choosing Alert Granularity by Instance, Service, Cluster, or Global Scope
+  - Aggregating with by and without While Preserving Labels Needed for Triage
+  - Computing Rates Before Summing Counters Across Multiple Processes
+  - Summing Numerators and Denominators Before Computing Multi-Instance Ratios
+  - Controlling Vector Matching with on and ignoring
+  - Using group_left or group_right When Label Cardinality Fits
+  - Diagnosing Many-to-Many Matching Errors and Duplicate Result Label Sets
+  - Combining Conditions Using and, or, and unless Set Semantics
+  - Checking How Aggregation and Matching Affect Alert Identity
+- level1: Rule Files and Groups
+  level2:
+  - YAML Structure of groups, name, and rules and Splitting Files by Scope
+  - Distinguishing record vs. alert Fields Within Rule Entries
+  - Writing Multi-Line expr Expressions and Managing YAML Indentation and Quoting
+  - Naming Groups Uniquely Within a File and Organizing by Responsibility
+  - Choosing Group interval Relative to Global evaluation_interval
+  - Using Group-Level labels and Precedence When Individual Rules Override Labels
+  - Using query_offset and Checking Prometheus Version Support
+  - Setting Series or Alert limits per Group and Handling Limit Breaches
+  - Sequential Evaluation Within a Group and Cross-Group Dependency Limits
+- level1: Recording Rules
+  level2:
+  - When to Precompute Results Instead of Repeating Expressions in Alerts
+  - Structure of record, expr, and labels in a Recording Rule
+  - Naming Recorded Series Using the level:metric:operations Convention
+  - Designing Recorded Series with Clear Units, Windows, and Aggregation Levels
+  - Extracting Shared Rate, Error Ratio, and Latency Calculations
+  - Ordering Dependent Rules Within a Group for Correct Evaluation
+  - Trade-Offs Among Query Cost, Evaluation Latency, and Storage Overhead
+  - Impact of Renaming or Deleting Recording Rules on Downstream Rules
+  - Verifying Equivalence Between Original Expressions and Recorded Series
+- level1: Alerting Rules
+  level2:
+  - Structure of alert, expr, for, keep_firing_for, labels, and annotations
+  - Naming Alerts to Clearly Express the Condition Requiring Action
+  - Translating Business Conditions into Expressions with Accurate Thresholds and Units
+  - Emitting One Alert Instance per Label Set Returned by expr
+  - Distinguishing Identifying Labels from Explanatory Annotations
+  - Choosing the for Duration Based on Incident Persistence
+  - Using keep_firing_for to Keep Alerts Active After Conditions Clear
+  - Reading a Complete Alert Rule from Expression to Remediation Info
+- level1: Alert Lifecycle
+  level2:
+  - Interpreting inactive, pending, and firing Alert States
+  - Tracing the Timeline When a Condition First Triggers
+  - Continuous Satisfaction Across Evaluations and Reaching the for Threshold
+  - What Happens When a Condition Clears Before for Elapses
+  - Ending firing When Conditions Clear and When keep_firing_for Expires
+  - How Label Changes Create Separate Alert Instances
+  - Distinguishing Active Alerts in Prometheus from Dispatched Notifications
+  - Observing Alert State via the UI and the ALERTS Time Series
+  - Checking Alert State Behavior on Rule Reloads or Prometheus Restarts
+- level1: Evaluation Timing
+  level2:
+  - Coordinating scrape_interval, evaluation_interval, and Group interval
+  - Choosing rate Windows Based on Sample Density and Needed Stability
+  - Calculating Detection Latency from Scrape, Query Window, and for Duration
+  - Distinguishing Query Window Length from the for Hold Duration
+  - Impact of Lookback Delta and Staleness on Instant Queries
+  - Using query_offset for Late-Arriving Data and Accounting for Added Latency
+  - Distinguishing Group query_offset from PromQL offset and @ Modifiers
+  - Effects of Clock Skew and Metric Timestamps on Alerting
+  - Assessing Consequences When a Group Overruns or Skips an Evaluation Cycle
+- level1: Labels and Identity
+  level2:
+  - Which Label Set Defines an Alert Instance's Identity
+  - Standardizing alertname, severity, team, service, and environment
+  - Retaining Labels Needed for Target Identification and Notification Routing
+  - Label Precedence Across Expression Results, Rule Groups, and Rule Definitions
+  - Role of external_labels When Sending Alerts Out of Prometheus
+  - Distinguishing Local Labels from External Labels in Queries and Templates
+  - Why Values Changing Every Evaluation Belong in Annotations
+  - Preventing Alert Cardinality Explosions from Request IDs, URLs, or Volatile Labels
+  - Detecting Collisions When Relabeling Merges Distinct Series into Identical Labels
+- level1: Annotations and Templating
+  level2:
+  - Writing summary and description Covering Problem, Target, and Impact
+  - Interpolating Labels and Values with $labels, $value, and $externalLabels
+  - Formatting Numbers, Percentages, Capacities, and Durations for Responders
+  - Adding Dashboard Links and Runbook URLs
+  - Writing Clear Triage Checks and First-Response Guidance
+  - Handling Missing Labels, Quotes, and Special Characters in YAML and Templates
+  - Limiting Extra PromQL Queries in Templates to Avoid Evaluation Overhead
+  - Distinguishing Prometheus Rule Templates from Alertmanager Notification Templates
+  - Testing Template Rendering Across Diverse Label Sets and Edge Values
+- level1: Signal Design
+  level2:
+  - Defining Impact, Ownership, and Required Action Before Writing a Rule
+  - Choosing Symptom-Based, Cause-Based, or Predictive Alerts
+  - Tiering Severity Levels by User Impact and Required Response Time
+  - Deriving Thresholds from Service Objectives and Historical Telemetry
+  - Combining Error Ratios with Minimum Traffic Thresholds to Reduce Noise
+  - Distinguishing Threshold Flapping from Sustained Incidents
+  - Tuning Windows, for, and keep_firing_for to Balance Detection and Recovery
+  - Deciding When to Page Immediately, File a Ticket, or Observe Only
+  - Evaluating False Positives, Missed Incidents, and Actionability
+- level1: Missing Data and Gaps
+  level2:
+  - Distinguishing Unreachable Targets from Targets Missing in Service Discovery
+  - Writing up == 0 Alerts and Understanding Their Coverage Limits
+  - Using absent for Series Expected to Always Exist
+  - Using absent_over_time to Detect Sample Gaps Across a Time Window
+  - Detecting Missing Entities Against an Expected Roster Using unless
+  - Checking Data Freshness Using Timestamps and Last-Success Metrics
+  - Distinguishing Zero-Traffic Services from Broken Telemetry Pipelines
+  - Avoiding Blindly Filling All Missing Series with 0 via or vector(0)
+  - Designing Conditions for Scheduled Jobs and Valid Quiet Windows
+  - Verifying Recovery After Ingestion Outages Without Spurious Alerts
+- level1: Infrastructure and Resources
+  level2:
+  - Designing CPU Alerts Combining Utilization, Duration, and Host Scope
+  - Distinguishing Available Memory from Free Memory When Setting Thresholds
+  - Combining Disk Space, Inodes, and Filesystem Type Filters
+  - Using predict_linear for Exhaustion Forecasting and Its Assumptions
+  - Evaluating I/O Latency, Queue Depth, and Resource Saturation
+  - Selecting Network Packet Loss, Error, and Link Degradation Signals
+  - Detecting Insufficient Ready Replicas by Service Impact
+  - Controlling Duplicate Alerts When an Underlying Node or Platform Component Fails
+- level1: Services and Applications
+  level2:
+  - Writing Rules Around Traffic, Errors, Latency, and Saturation
+  - Defining HTTP Errors to Count According to User-Facing Contracts
+  - Preventing High-Volume Routes from Masking Failures on Critical Endpoints
+  - Monitoring Queues, Processing Rates, and Age of Unfinished Work
+  - Detecting Scheduled Jobs Failing to Succeed on Time
+  - Alerting on Database Connections and Connection Pool Exhaustion
+  - Selecting JVM Heap, GC, and Thread Signals Tied to Application Impact
+  - Mapping Spring Boot and Micrometer Metrics to Rules Using Exact Metric Names
+  - Combining Black-Box Probing with Internal Metrics to Verify Availability
+- level1: Latency and Histograms
+  level2:
+  - Choosing Slow-Request Ratios vs. Percentiles Based on Alerting Goals
+  - Computing Percentiles from Classic Histograms with histogram_quantile
+  - Preserving the le Label and Proper Grouping When Aggregating Histograms
+  - Why You Must Never Sum or Average Percentiles Across Instances
+  - Calculating Latency Threshold Exceedance Ratios from Appropriate Buckets
+  - Assessing How Bucket Boundaries Affect Alert Accuracy
+  - Handling Low-Traffic Services, Sparse Samples, or Zero Observations
+  - Writing Expressions for Native Histograms and Checking Version Support
+  - Testing Histogram Schema Changes and Avoiding Mixing Incompatible Types
+- level1: SLOs and Error Budgets
+  level2:
+  - Translating Reliability Targets into SLIs and Error Budgets
+  - Defining Good Events, Bad Events, and Valid Total Events
+  - Calculating Error Ratios and Error Budget Burn Rates
+  - Why Short-Window Error Rate vs. SLO Target Alerts Cause Excessive Noise
+  - Designing Fast-Burn and Slow-Burn Alerts
+  - Pairing Multiple Time Windows to Balance Detection Speed and Reset Time
+  - Deriving Burn-Rate Thresholds from Allowed Budget Spend and Detection Windows
+  - Organizing Shared Recording Rules for Multi-Window SLO Calculations
+  - Handling Low Traffic, Missing Data, and Zero Denominators in Burn Rates
+  - Testing Short Spikes, Sustained Outages, and Resolved Incidents
+- level1: Alertmanager Integration
+  level2:
+  - Configuring Alertmanager Targets in Prometheus
+  - Designing Handoff Label Sets for Routing, Grouping, and Deduplication
+  - Distinguishing Prometheus for from Alertmanager group_wait, group_interval, and repeat_interval
+  - Distinguishing Alert Resolution Time from Resolved Notification Delivery
+  - Role of Silences and Inhibitions While Prometheus Keeps Evaluating Rules
+  - Normalizing Labels When HA Prometheus Replicas Emit Identical Alerts
+  - Using alert_relabel_configs Carefully Before Dispatching Alerts
+  - Verifying Firing, Queued, Sent, and Received Alerts at Each Stage
+  - Testing Delivery Paths with a Local Receiver and Synthetic Test Alerts
+- level1: Syntax and Linting
+  level2:
+  - Validating Rule Files with promtool check rules
+  - Validating Rule-Loading Configuration with promtool check config
+  - Classifying YAML Syntax, PromQL, and Rule Structure Errors
+  - Distinguishing Passing Syntax Checks from Business Logic Correctness
+  - Linting Naming Conventions, Required Labels, Units, and Annotations
+  - Matching promtool Versions Against the Target Prometheus Server
+  - Checking Compatibility Before Adopting New Rule Fields or Features
+- level1: Rule Unit Testing
+  level2:
+  - Structure of promtool Test Files and Referencing rule_files
+  - Declaring input_series with Labels and Time-Series Step Values
+  - Simulating Missing Samples with _ and Stale Markers with stale
+  - Aligning evaluation_interval, Series Interval, and eval_time
+  - Using alert_rule_test to Assert Alert Sets, Labels, and Annotations
+  - Using promql_expr_test to Verify Recording Rules and Intermediate Expressions
+  - Testing Before, At, and After the for Boundary
+  - Testing Condition Clearing and keep_firing_for Hold Windows
+  - Testing Counter Resets, Low Traffic, Missing Data, and Label Changes
+  - Declaring Group Evaluation Order When Testing Dependent Rules
+  - Testing Templates, External Labels, and Negative No-Alert Assertions
+- level1: Safe Rollouts
+  level2:
+  - Integrating Syntax Validation and Rule Tests into CI Pipelines
+  - Reviewing Expressions, Label Sets, and Blast Radius Before Merging
+  - Packaging and Distributing Rule Files per Environment
+  - Reloading Rules via SIGHUP vs. the /-/reload HTTP Endpoint
+  - Securing the Lifecycle API When --web.enable-lifecycle Is Enabled
+  - Confirming Reload Success and Verifying New Rules Are Loaded
+  - Handling Invalid Rule Files on Reload and Checking Which Config Remains Active
+  - Canary Rollouts in Limited Scope and Preparing Fast Rollbacks
+  - Assessing Impact When Renaming, Relabeling, or Deleting Actively Firing Alerts
+- level1: Kubernetes
+  level2:
+  - Role of PrometheusRule Custom Resources in Prometheus Operator
+  - Mapping spec.groups to Recording and Alerting Rule Groups
+  - Distinguishing Kubernetes Resource Metadata Labels from Alert Labels
+  - Selecting Rules with ruleSelector and ruleNamespaceSelector
+  - Distinguishing Created Resources from Rules Successfully Loaded by Prometheus
+  - Checking Admission Errors, Events, and Operator Logs When Rules Are Missing
+  - Aligning CRD, Operator, and Prometheus Versions Before Using New Fields
+  - Managing Rules via Helm or GitOps and Validating Rendered YAML
+  - Deploying, Updating, and Rolling Back PrometheusRule Resources in a Lab Cluster
+- level1: Performance and Scale
+  level2:
+  - Estimating Rule Cost from Input Cardinality, Range Windows, and Complexity
+  - Scoping Label Selectors Tightly and Avoiding Overly Broad Queries
+  - Using Recording Rules to Eliminate Redundant Work Across Alerts
+  - Bounding Output Series and Alert Instance Counts per Rule
+  - Splitting Groups by Evaluation Interval and Dependencies to Avoid Overruns
+  - Evaluating Costs of Vector Joins, Subqueries, and Long Range Windows
+  - Measuring Group Evaluation Duration and Detecting Missed Evaluations
+  - Distinguishing Local Rule Evaluation from Distributed Ruler Architectures
+  - Benchmarking Performance Impact Before Scaling Up Rule Sets
+- level1: Self-Monitoring
+  level2:
+  - Monitoring Prometheus and the Alert Pipeline with an Independent Watchdog
+  - Detecting Evaluation Errors via prometheus_rule_evaluation_failures_total
+  - Tracking Rule Group Evaluation Duration and Skipped Iterations
+  - Monitoring Config Reload Outcomes and Last Successful Reload Timestamp
+  - Detecting Alert Dispatch Failures and Unavailable Alertmanager Targets
+  - Designing Always-Firing Watchdog Alerts and External Dead-Man's Switches
+  - Inspecting Live Rule and Alert State via /api/v1/rules and /api/v1/alerts
+  - Building Health Dashboards for Rule Execution and Active Alerts
+- level1: Troubleshooting
+  level2:
+  - Rule Missing Despite File or Kubernetes Resource Existing
+  - Expression Returns Results Yet Alert Never Transitions to firing
+  - Alert Stuck in pending Due to Flapping Conditions or Changing Labels
+  - Unexpected firing Alerts from bool Modifiers, Bad Aggregations, or Unit Mismatches
+  - Missing Alerts Due to Bad Vector Matching, Data Gaps, or Missing Input Series
+  - Many-to-Many Errors, Duplicate Label Sets, or Exceeded Group Limits
+  - Alerts Disappearing or Falsely Resolving During Ingestion Outages
+  - Ad-Hoc Queries Differing from Rule Results Due to Timing, Offset, or Source
+  - Prometheus Shows firing Yet On-Call Responders Receive Nothing
+  - Tracing End-to-End Evidence from Metric Ingestion to Rule and Alertmanager
+- level1: Rule Governance
+  level2:
+  - Assigning Owners, Service Scopes, and Reviewers per Rule Group
+  - Standardizing Naming, Severity Tiers, and Mandatory Label Sets
+  - Managing Per-Environment Thresholds Without Uncontrolled Rule Duplication
+  - Auditing Community Rules Against Actual Metrics, Versions, and System Constraints
+  - Keeping Runbooks and Dashboard Links Accurate and Reachable
+  - Removing Secrets and Sensitive Data from Labels, Annotations, and Links
+  - Measuring Actionability, Noise Frequency, and Non-Actionable Alert Counts
+  - Updating or Retiring Rules After Architecture Changes and Postmortems
+- level1: Capstone Labs
+  level2:
+  - Creating Recording Rules and a Target-Down Alert from Scratch
+  - Building an HTTP Error-Ratio Alert with a Minimum Traffic Guard
+  - Building Service Latency Alerts from Histogram Metrics
+  - Detecting Missing Metrics for Specific Entities Against an Expected List
+  - Designing Rules for Scheduled Jobs and Last-Success Timestamps
+  - Building a Multi-Window SLO Burn-Rate Alert Suite
+  - Authoring Unit Tests Reproducing Flapping, Sample Gaps, and Label Changes
+  - Deploying, Reloading, and Rolling Back a Deliberately Broken Rule Set
+  - Verifying the Full Path from Simulated Fault to Prometheus State and Alert Receiver
+  - Reviewing a Complete Rule Set for Accuracy, Stability, and Actionability

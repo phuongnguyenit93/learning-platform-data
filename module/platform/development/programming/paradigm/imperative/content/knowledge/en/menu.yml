@@ -1,0 +1,285 @@
+menu:
+- level1: Imperative Thinking
+  level2:
+  - What Imperative Programming Is
+  - Expressing Computation as Step-by-Step State Changes
+  - 'Three Core Elements: State, Statements, and Control Flow'
+  - From Problem Requirements to an Ordered Sequence of Operations
+  - Role of Variables, Assignments, Conditionals, and Loops
+  - Relationship Among Imperative, Structured, and Procedural Programming
+  - Multi-Paradigm Languages and Identifying Imperative Code
+  - Prerequisites, Pseudocode, and Tracing Examples
+  - Learning Progression from Execution Models to Program Design
+- level1: Program State
+  level2:
+  - State and Values at a Given Execution Point
+  - Variables, Identifiers, Storage Locations, and Stored Values
+  - Relationship Between the Name Environment and Storage Memory
+  - Initial State, Intermediate States, and Final State
+  - State Transitions After a Statement or Block
+  - Local State, Shared State, and External State
+  - Distinguishing Input Data, Working Data, and Output Results
+  - Representing State with Trace Tables and Memory Diagrams
+  - Determinism of Results Under Input and Environment Assumptions
+  - Identifying the Minimal State Required to Solve a Problem
+- level1: Statements and Assignment
+  level2:
+  - Statements, Expressions, and Units of Execution
+  - Declaration, Initialization, and Reassignment
+  - Assignment as a State-Updating Operation
+  - Distinguishing Assignment from Mathematical Equality
+  - Reading the Previous Value Before Writing a New Value
+  - Compound Assignment and Increment/Decrement Operators
+  - Swapping Two Values and the Role of a Temporary Variable
+  - Chained Assignments and Language-Specific Rules
+  - Data Types, Type Conversions, and Value Bounds During Updates
+  - Reading Before Initialization and Invalid Intermediate States
+- level1: Expressions and Side Effects
+  level2:
+  - Expression Values and Side Effects
+  - Purely State-Reading Expressions vs. State-Mutating Expressions
+  - Operator Precedence, Associativity, and Evaluation Order
+  - 'Pre-Increment vs. Post-Increment: Return Value vs. Stored Value'
+  - Short-Circuit Evaluation and Side Effects in Conditions
+  - Argument Evaluation Order in Function Calls
+  - Data Dependencies When Reading and Writing the Same Variable in One Expression
+  - Separating State Updates from Complex Computational Expressions
+  - Java Evaluation Order Rules and Checking Rules in Other Languages
+  - Evaluation Order Changes When Exceptions or Side Effects Occur
+- level1: Structured Control Flow
+  level2:
+  - Sequential Execution and the Meaning of Statement Order
+  - 'Three Fundamental Constructs: Sequence, Selection, and Iteration'
+  - Statement Blocks and Composing Control Structures
+  - Entry Points, Exit Points, and Paths Through a Block
+  - Control-Flow Graphs (CFGs)
+  - Normal Completion vs. Abrupt Transfer of Control
+  - Unstructured Jumps and Challenges in Tracing Execution Paths
+  - Early Returns and Clarifying Termination Conditions
+  - Decomposing Complex Flow into Reasoned Blocks
+- level1: Branching
+  level2:
+  - Boolean Conditions and Branch Selection
+  - '`if`, `if-else`, and Chained Conditionals'
+  - Evaluation Order When Multiple Conditions Are Simultaneously True
+  - Mutually Exclusive Conditions vs. Exhaustive Case Coverage
+  - Nested Branching and Control-Flow Depth
+  - '`switch` Statements and Value-Based Dispatch'
+  - Fall-Through Behavior and Branch Termination Rules Across Languages
+  - Guard Clauses for Invalid or Edge-Case Inputs
+  - Post-Merge State and Variables Requiring Initialization Across Branches
+  - Transforming Conditions While Preserving Side Effects and Results
+- level1: Loops
+  level2:
+  - Initialization, Continuation Condition, Loop Body, and Update Step
+  - '`while` Loops and Pre-Condition Iteration'
+  - '`do-while` Loops and Executing the Body at Least Once'
+  - '`for` Loops and Consolidating Index Control Logic'
+  - Element-Based Iteration vs. Index-Based Iteration
+  - Counting Loops, Condition-Driven Loops, and Sentinel Values
+  - '`break`, `continue`, and Their Impact on the Update Step'
+  - Nested Loops and Relationships Between Control Variables
+  - Index Ranges, Inclusive Bounds, and Exclusive Bounds
+  - Off-by-One Errors and Empty-Input Edge Cases
+  - Infinite Loops, Progress Measures, and Termination Conditions
+  - Converting Between Loop Forms While Preserving Behavior
+- level1: Functions and Procedures
+  level2:
+  - Abstracting a Sequence of Statements into a Subroutine
+  - Procedures Producing Side Effects vs. Functions Returning Values
+  - Parameters, Arguments, and Input Contracts
+  - Return Values, Early Returns, and Missing-Return Execution Paths
+  - The Call Stack and Per-Invocation Local State
+  - Purely Computational Functions vs. State-Mutating Functions
+  - Pass-by-Value vs. Pass-by-Reference Semantics Across Languages
+  - 'Java Pass-by-Value: Mutating Objects vs. Reassigning Parameter Variables'
+  - Recursion and Its Correspondence to Iterative Solutions
+  - Base Cases for Recursion and Call-Stack Resource Limits
+  - Explicitly Defining Data Read, Data Modified, and Function Outputs
+- level1: Scope and Lifetime
+  level2:
+  - Variable Name Scope and Storage Lifetime
+  - Local Variables, Parameters, and State Outliving a Single Call
+  - Variable Shadowing and Reading the Wrong State
+  - Global or `static` Variables and Coupling Across Calls
+  - Initializing State Before First Use
+  - Minimizing Variable Scope to Where Data Is Read and Updated
+  - State Retained Across Repeated Invocations of an Operation
+  - In-Memory Data Lifetime vs. External Resource Lifetime
+- level1: References and Mutation
+  level2:
+  - Reference Values vs. Referenced Objects
+  - Reassigning a Reference vs. Mutating an Object's Contents
+  - Multiple Names Pointing to the Same Object (Aliasing)
+  - Impact of Mutating Through One Reference on Holders of Other References
+  - Reference Copying, Shallow Copying, and Deep Copying
+  - Non-Reassignable References vs. Object Immutability
+  - In-Place Mutation vs. Creating New Result Data
+  - Data Ownership and Responsibility for Performing Mutations
+  - Internal State Exposure and Defensive Copying
+  - Blast Radius of a Single Mutation Operation
+- level1: Structured Data
+  level2:
+  - Arrays, Lists, and Tables in Imperative Programs
+  - Reading and Writing Elements by Index
+  - Traversing Data Structures with Explicit Control State
+  - Inserting, Deleting, and Updating Elements During Traversal
+  - Iterators and Rules for Mutating Underlying Data Structures
+  - Multidimensional Data and Coordinating Multiple Indices
+  - Partial Initialization and Maintaining Structural Validity
+  - Synchronizing Interdependent Fields Under Invariants
+  - Choosing Data Representations Suited to Required Operations
+- level1: Procedural Design
+  level2:
+  - Decomposing Problems into Well-Named Steps and Procedures
+  - Top-Down Stepwise Refinement
+  - Separating Input Handling, Computation, and Output Formatting
+  - Explicit Data Passing Instead of Implicit Shared-Variable Coupling
+  - Procedural Cohesion and Inter-Procedure Coupling
+  - Distinguishing Configuration Data, Working State, and Persistent State
+  - Designing Contracts for State-Mutating Operations
+  - Separating Business Decisions from Effect-Execution Mechanisms
+  - Keeping Task Sequencing Readable When Splitting Long Functions
+- level1: Algorithmic Patterns
+  level2:
+  - Sequential Scanning and Maintaining Processed-So-Far Information
+  - Accumulator Variables for Sums, Products, and Aggregations
+  - Counter Variables and Frequency Tables
+  - Finding the First Match, Extrema, and Existence Conditions
+  - Counting or Validating All Elements Against a Predicate
+  - Filtering Data and Writing Results to a Target Buffer
+  - Two-Pointer Techniques and Coordinated Multi-Index Updates
+  - Group-Based Processing and Current-Group State
+  - In-Place Updates Using Reversal, Swapping, or Partitioning
+  - Backtracking Recursion and Undoing State Changes
+  - Selecting a Pattern Based on What Information Must Persist Across Steps
+- level1: State Machines
+  level2:
+  - Modeling Workflows with Explicit States and Transitions
+  - Input Events, Transition Guards, and Actions
+  - Distinguishing Control State from Domain Data
+  - Implementing State Transitions with `if` or `switch`
+  - Enforcing Valid State Transitions
+  - Terminal States, Error States, and Recovery Paths
+  - Replacing Combinations of Boolean Flags with Named States
+  - Tracking Transition History to Explain the Current State
+- level1: Input and External Effects
+  level2:
+  - Reading Input and Updating State Step by Step
+  - Producing Output and Ordering Write Operations
+  - Reading Files, Data Streams, and Cursor Position State
+  - Processing Large Datasets Incrementally in Chunks
+  - Distinguishing Invalid Data from End-of-Input Conditions
+  - Time, Randomness, and External Services in Imperative Flows
+  - Observable Side Effects and Interaction Ordering with the Environment
+  - Injecting Time or Data Sources for Repeatable Testing
+  - Retrying Operations and Idempotency Requirements
+- level1: Errors and Resources
+  level2:
+  - Distinguishing Input Errors, Logic Errors, and Environment Failures
+  - Error Codes, Result Values, and Exceptions in Control-Flow Design
+  - Residual State When a Mid-Sequence Operation Fails
+  - Pre-Mutation Checks and Their Limitations
+  - Restoring Invariants After Partial Execution
+  - Rolling Back Local State and Compensating External Effects
+  - '`try`, `catch`, `finally`, and Control Paths When Exceptions Occur'
+  - Acquiring, Using, and Releasing Resources
+  - '`try-with-resources` in Java Examples'
+  - Retry Conditions, Attempt Limits, and Risk of Duplicated Side Effects
+- level1: Reasoning About Correctness
+  level2:
+  - Specifying Requirements as Preconditions and Postconditions
+  - Data Invariants and Valid Program States
+  - Hoare Triples for Statement Blocks
+  - Reasoning About Assignment Effects via Substitution
+  - Composing Contracts Across Sequential Statements
+  - Reasoning Separately Over Conditional Branches
+  - 'Loop Invariants: Initialization, Maintenance, and Termination'
+  - Variant Expressions for Proving Loop Termination
+  - Partial Correctness vs. Total Correctness
+  - Numeric Bounds, Overflow, and Mathematical Model Assumptions
+  - Aliasing and Specifying Permitted Modification Targets (Framing)
+  - Combining Formal Reasoning, Testing, and Environment Assumptions
+- level1: Execution Semantics
+  level2:
+  - A Minimal Imperative Language Model with Variables and Statements
+  - Abstract Syntax of Expressions and Statements
+  - Evaluating Expressions Within a Given State
+  - Semantics of Assignment and Store Updates
+  - Semantics of Sequencing, Conditionals, and Loops
+  - Small-Step Operational Semantics and Execution Traces
+  - Big-Step Operational Semantics and Input-Output Relations
+  - Non-Terminating Programs and Stuck Execution States
+  - Program Equivalence by Observable Outcomes and Effects
+  - Distinguishing Language-Level Order from Compiler Machine-Code Reordering
+- level1: Concurrency and State
+  level2:
+  - Moving from Sequential Models to Concurrent Multi-Threaded Data Access
+  - Operation Interleaving and Schedule-Dependent Outcomes
+  - Race Conditions in Read-Compute-Write Sequences
+  - Atomicity of Single Operations vs. Compound Operations
+  - Memory Visibility of Updates Across Threads
+  - Protecting Invariants via Language-Contract Synchronization
+  - Reducing Shared State by Partitioning Ownership
+  - Limits of Sequential Reasoning Under Concurrent Execution
+- level1: Testing and Debugging
+  level2:
+  - Testing Against Input, Output, and State-Mutation Contracts
+  - Selecting Boundary Cases for Branches and Loops
+  - Comparing Pre-State and Post-State for Each Operation
+  - Testing Sequences of Operations Rather Than Isolated Calls
+  - Property-Based and Invariant-Based Testing
+  - Preparing Test State and Preventing Cross-Test Leakage
+  - Using Breakpoints, Watches, and the Call Stack to Inspect Values
+  - Building Trace Tables for Index Bugs or Out-of-Order Updates
+  - Logging State Transitions and Side-Effect Checkpoints
+  - Reproducing Bugs with Controlled Inputs, Time, and Random Seeds
+  - Distinguishing Coverage Evidence from Correctness Evidence
+- level1: Quality and Refactoring
+  level2:
+  - Naming Variables and Procedures by Data Meaning and Processing Role
+  - Minimizing Variables Mutated at Any Single Point
+  - Avoiding Reusing One Variable for Unrelated Purposes
+  - Splitting Multi-Side-Effect Expressions into Clear Statements
+  - Reducing Nesting Depth with Guard Clauses
+  - Extracting Helper Functions While Preserving Sequence and Data Flow Clarity
+  - Eliminating Redundant Flag Variables and Intermediate Data
+  - Grouping Related Updates to Preserve Invariants
+  - Avoiding Unspecified Call-Order Dependencies
+  - Verifying Behavioral Equivalence Before and After Refactoring
+- level1: Performance and Tradeoffs
+  level2:
+  - Counting Operations by Iteration Count and Input Size
+  - Time Complexity of Single and Nested Loops
+  - Auxiliary Memory, Accumulators, and In-Place Processing
+  - Tradeoffs Between Copying Data and Mutating Shared Data
+  - Memory Locality and Access Patterns
+  - Optimizing Loops with Cross-Iteration Dependencies
+  - Preserving Effects and Results When Reordering Operations
+  - Benchmarking Representative Workloads Before Adding Code Complexity
+  - Balancing Speed, Readability, and Verification Cost
+- level1: Comparing Paradigms
+  level2:
+  - 'Imperative vs. Declarative: Specifying How vs. What'
+  - 'Imperative vs. Procedural: Structuring Sequences of Operations'
+  - 'Imperative vs. Object-Oriented: Encapsulating Mutable State in Objects'
+  - 'Imperative vs. Functional: Controlling Mutability and Side Effects'
+  - Explicit Loops vs. Collection Processing Pipelines
+  - Managing State in Event-Driven or Reactive Programs
+  - Using Local Mutation Inside Pure Interfaces Without Leaking Effects
+  - Choosing Expression Style by Algorithm Nature and Maintenance Needs
+  - Recognizing Mixed Paradigms Within a Single Program
+- level1: Hands-On Practice
+  level2:
+  - Tracing Program State Across Multiple Assignments
+  - Implementing Two Swap Techniques and Checking Their Assumptions
+  - Designing Branching Logic Covering All Edge Cases
+  - Writing Sum and Extremum Loops with Explicit Invariants
+  - Finding and Fixing Off-by-One Bugs in Array Operations
+  - Comparing In-Place Mutation Against Creating a New Result List
+  - Reproducing an Aliasing Bug Caused by Two References to One Object
+  - Decomposing a Data-Processing Flow into Procedures with Contracts
+  - Implementing a Small Workflow State Machine
+  - Handling File I/O Across Success, Failure, and Resource Cleanup Paths
+  - Testing Operation Sequences on a Mutable Data Structure
+  - Refactoring an Imperative Program While Proving Preserved Behavior

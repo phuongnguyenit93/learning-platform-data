@@ -1,0 +1,188 @@
+menu:
+- level1: Overview
+  level2:
+  - Concept of Abstract Factory and Creating Families of Related Objects
+  - Purpose of Creating Objects Through Interfaces Rather Than Concrete Classes
+  - Place of Abstract Factory Among Creational Design Patterns
+  - Benefits of Decoupling Business Logic from Variant Selection Decisions
+  - When to Apply Abstract Factory for Multiple Compatible Product Families
+  - Lesson Scope, Java Prerequisites, and Expected Learning Outcomes
+- level1: Problem Identification
+  level2:
+  - Cross-Platform UI Problem with Matching Button and Checkbox Styles
+  - Sprawl of new Calls, Concrete Class Names, and if/switch Branches in Client Code
+  - Risks of Instantiating and Mixing Products from Incompatible Families
+  - Distinguishing Single-Object Creation from Whole Product-Family Creation
+  - Identifying Variation Axes and Stable Behavioral Contracts
+  - Criteria for Choosing Abstract Factory vs. When a Simpler Factory Suffices
+- level1: Product Families
+  level2:
+  - Distinguishing Product Types, Product Variants, and Product Families
+  - Building a Product-Type vs. Variant Matrix to Scope the Factory
+  - Defining Compatibility in Protocol, Data, and Business Rules
+  - Distinguishing Type Compatibility from Semantic Compatibility
+  - Identifying Required Products, Optional Products, and Unsupported Combinations
+  - Keeping Family Boundaries Cohesive So Factories Do Not Over-Accumulate
+  - Documenting Invariants Every Product in a Family Must Uphold
+- level1: Structure and Collaboration
+  level2:
+  - Role of AbstractFactory in Declaring Product Creation Methods
+  - Role of ConcreteFactory in Implementing a Specific Product Family
+  - Role of AbstractProduct in Defining Each Product Type's Contract
+  - Role of ConcreteProduct in Providing Behavior for Each Variant
+  - Role of Client Working with Factories and Products Only via Abstractions
+  - UML Class Diagram and Dependency Direction Across Participants
+  - Sequence Diagram from Factory Selection to Product Creation and Collaboration
+- level1: Interface Design
+  level2:
+  - Designing Separate Product Interfaces Around Consumer-Required Behavior
+  - Designing the Factory Interface Returning Product Interfaces
+  - Naming Creation Methods Clearly by Product and Usage Intent
+  - Passing Shared Configuration and Specific Parameters Without Leaking Concrete Types
+  - Designing Error Contracts for Invalid Parameters or Unsupported Products
+  - Considering Generics and Family Marker Types for Compatibility Constraints
+  - Applying DIP, OCP, and ISP at Client, Factory, and Product Boundaries
+- level1: Creation Flow
+  level2:
+  - Separating Family Selection from Object Instantiation and Usage
+  - Organizing the Composition Root as the Single Place Wiring Concrete Classes
+  - Passing AbstractFactory to Clients via Constructor Injection
+  - Tracing Call Flows from Client to ConcreteFactory and ConcreteProduct
+  - Identifying Remaining Concrete Dependencies After Applying the Pattern
+  - Distinguishing Product Creation Responsibility from Business Orchestration
+- level1: Java Implementation
+  level2:
+  - Building an End-to-End Example with GUIFactory, Button, and Checkbox
+  - Declaring Button and Checkbox Interfaces with UI-Domain Operations
+  - Declaring GUIFactory with createButton and createCheckbox
+  - Implementing LightButton, LightCheckbox, and LightGUIFactory
+  - Implementing DarkButton, DarkCheckbox, and DarkGUIFactory
+  - Building Application Accepting GUIFactory and Coordinating Products
+  - Wiring the Program in main and Running Two Product Families Sequentially
+  - Organizing Packages, Visibility, and Constructors to Prevent Misuse
+  - Inspecting Output and Mapping Java Code Back to UML Roles
+- level1: Variant Selection
+  level2:
+  - Selecting Factories from CLI Arguments, Config Files, or Environment Variables
+  - Centralizing Configuration-to-ConcreteFactory Mapping at the Assembly Point
+  - Using Enums and Registries to Manage Supported Variant Lists
+  - Detecting Bad Configuration and Deciding Between Failing Fast or Defaulting
+  - Distinguishing Startup Variant Selection from Runtime Variant Switching
+  - Switching Factories Safely and Recreating Objects Tied to the Previous Family
+  - Scoping Factories per Application, Request, or Tenant to Prevent Cross-Use
+- level1: Ensuring Compatibility
+  level2:
+  - Maintaining One Consistent Factory Across Collaborating Products
+  - Spotting Creation Paths That Could Mix Different Families Inside a Client
+  - Constraining APIs and Constructors to Prevent Accidental Family Mixing
+  - Using Generics or Family Tokens When Standard Type Checks Are Insufficient
+  - Validating Compatibility at Runtime for Dynamic Configs or Plugins
+  - Collaborating Through Shared Contracts Instead of Downcasting to Concrete Classes
+  - Analyzing Limits of Abstract Factory When Clients Source Products Elsewhere
+- level1: Lifecycle and Resources
+  level2:
+  - Distinguishing Fresh Creation, Reuse, and Caching Within One Factory
+  - Defining Resource Ownership and Closing Responsibility
+  - Combining AutoCloseable and try-with-resources with Resource-Holding Products
+  - Handling Partial Failures When Only Some Products in a Family Succeed
+  - Evaluating Thread Safety of Stateless Factories vs. Caching Factories
+  - Distinguishing Abstract Factory from Singleton Without Sharing Everything by Default
+- level1: Testing
+  level2:
+  - Building a Test Matrix Across Families, Product Types, and Collaborations
+  - Writing JUnit Unit Tests for Each ConcreteFactory and Returned Contracts
+  - Using Shared Contract Tests to Verify All Families Honor Product Interfaces
+  - Writing Parameterized Tests to Run Client Behavior Across Multiple Factories
+  - Integration Testing Product Pairs Requiring Semantic Compatibility
+  - Using Fake Factories and Fake Products to Test Clients Without Infrastructure
+  - Testing Variant Selection, Invalid Configuration, and Unsupported Products
+  - Testing Variant Switching So Old Products Never Mix with New Families
+  - Avoiding Brittle Concrete-Class Assertions and Adding Regression Tests per Family
+- level1: Adding Product Families
+  level2:
+  - Adding the HighContrast Family to the Java Product Matrix
+  - Implementing All ConcreteProducts and the New ConcreteFactory
+  - Registering the New Factory in Configuration or Discovery Mechanisms
+  - Verifying Clients Keep Working Through Existing Interfaces
+  - Reusing Contract Tests and Extending Compatibility Suites for the New Family
+  - Evaluating Remaining Changes at the Composition Root and Deployment Config
+- level1: Adding Product Types
+  level2:
+  - Adding Slider to Observe Change Along the Product-Type Axis
+  - Adding the Product Interface and Creation Method to AbstractFactory
+  - Updating Every ConcreteFactory and Supported Product Family
+  - Analyzing Impact on Codebase, API Contracts, and Factory Implementers
+  - Considering Capability-Based Factory Splits When Not All Families Support New Types
+  - Comparing the Cost of Adding Product Types vs. Adding Product Families
+- level1: Refactoring
+  level2:
+  - Spotting Duplicate Instantiation and Variant Conditionals in Existing Java Code
+  - Writing Characterization Tests Before Changing Object Creation Structure
+  - Extracting Product Interfaces from Concrete Classes Already in Use
+  - Grouping Same-Family Creation into ConcreteFactory and Extracting AbstractFactory
+  - Replacing Concrete Dependencies with Constructor Injection in Clients
+  - Moving Family Selection Decisions Incrementally to the Composition Root
+  - Verifying Identical Behavior Before and After via Regression Tests
+- level1: Architectural Integration
+  level2:
+  - Placing Interfaces and Implementations in Packages with Clear Dependency Direction
+  - Combining Abstract Factory with DI Containers When Already Used
+  - Distinguishing Business Factories from DI Container Bean Instantiation
+  - Using Factories at Infrastructure Boundaries in Layered or Hexagonal Architectures
+  - Discovering ConcreteFactories via Java ServiceLoader for Plugin Architectures
+  - Passing Shared Config and Dependencies Without Turning Factories into Service Locators
+  - Instrumenting Creation Errors and Active Variants for Operations Support
+- level1: Application Scenarios
+  level2:
+  - Themed or Multi-Platform UI Component Suites
+  - Document Renderers for Text, Tables, and Charts Across Output Formats
+  - Cloud Storage, Queue, and Notification Clients per Infrastructure Provider
+  - Version-Aligned Parser, Validator, and Serializer Suites for Data Formats
+  - Live vs. Simulated Environment Adapter Suites for Testing
+  - Evaluating Cohesion and Capability Differences Before Grouping Services into One Family
+- level1: Pattern Comparisons
+  level2:
+  - Abstract Factory vs. Factory Method on Intent, Structure, and Creation Scope
+  - Abstract Factory vs. Simple Factory for Selecting One Class from a Group
+  - Abstract Factory vs. Builder for Product Families vs. Complex Object Assembly
+  - Abstract Factory vs. Prototype When Products Are Created by Cloning
+  - Abstract Factory vs. Strategy on Swapping Object Creation vs. Algorithms
+  - Abstract Factory vs. Bridge on Decoupling Abstraction and Implementation Hierarchies
+  - Combining Factory Method or Prototype Inside a ConcreteFactory
+  - Decision Matrix Based on Family Count, Product Count, and Extension Axis
+- level1: Costs and Trade-Offs
+  level2:
+  - Evaluating Benefits in Consistency, Substitutability, and Dependency Isolation
+  - Estimating Interface, Class, and Factory Growth Across the Product Matrix
+  - Analyzing Indirection Complexity and Instantiation Readability Costs
+  - Assessing Maintenance Cost When Product Families Evolve Unevenly
+  - Weighing Product Interface Stability Before Publishing Public APIs
+  - Measuring Instantiation and Allocation Overhead When Performance Matters
+  - Choosing Simpler Alternatives Before Multiple Product Families Are Needed
+- level1: Common Mistakes
+  level2:
+  - Returning Concrete Classes from Factories, Keeping Clients Coupled to Implementations
+  - Clients Calling new Directly or Mixing Products Across Multiple Factories
+  - Repeating Variant if/switch Logic Inside Business Methods
+  - Building a Bloated Factory for Unrelated, Non-Compatible Products
+  - Confusing Abstract Factory with a Static Utility Class Grouping Creators
+  - Returning null or Throwing UnsupportedOperationException to Mask Bad Contracts
+  - Downcasting, Using instanceof, or Inspecting Class Names Inside Clients
+  - Swapping Factories While Retaining Stale Products, Mis-Scoped Caches, or Leaked Resources
+- level1: Hands-On Exercises
+  level2:
+  - Analyze a Prompt and Build a Product-Family Matrix Before Designing Classes
+  - Draw UML Diagrams and Implement the Light and Dark Example in Java
+  - Add the HighContrast Family and Record Every File Modified
+  - Add Slider to Every Family and Compare Impact with Adding a Variant
+  - Introduce an Intentional Cross-Family Mix Bug, Then Add Detection and Tests
+  - Refactor a Multi-Branch Instantiation Program to Abstract Factory
+  - Design Another Real-World Scenario and Justify Choices and Alternatives
+- level1: Design Review
+  level2:
+  - Verifying Clear Explanations of Factory, Product, and Client Roles
+  - Checking That Clients Depend Only on Abstractions at Defined Boundaries
+  - Checking That Every Family Satisfies Contracts and Compatibility Rules
+  - Demonstrating Variant Switching via Config and Tests Without Editing Business Logic
+  - Reviewing Java Code Quality, Test Coverage, and Error Handling in Labs
+  - Summarizing Design Decisions, Extension Costs, and Maintenance Strategy

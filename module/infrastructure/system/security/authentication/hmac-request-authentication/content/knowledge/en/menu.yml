@@ -1,0 +1,586 @@
+menu:
+- level1: HMAC Request Authentication Overview
+  level2:
+  - What Is HMAC Request Authentication
+  - The Request Authentication Problem
+  - Client Request Signing
+  - Server Request Verification
+  - Shared Secret Model
+  - Request Signatures
+  - Message Integrity
+  - Client Authenticity
+  - HMAC Model Limitations
+  - Core Terminology
+- level1: Threat Model
+  level2:
+  - Eavesdropping Attackers
+  - Request Tampering Attackers
+  - Replay Attackers
+  - Secret Guessing Attackers
+  - Client Impersonation Attackers
+  - Compromised Secrets
+  - Untrusted Proxies
+  - Clock Skew Issues
+  - Replay Store Failures
+  - Trust Boundary Assumptions
+- level1: Client-Server Model
+  level2:
+  - Client Identity
+  - Server Identity
+  - Credential Pairs
+  - Client Key Identifiers
+  - Shared Secrets
+  - Request Sender
+  - Request Receiver
+  - Authentication Boundary
+  - Authorization After Authentication
+  - End-to-End Processing Flow
+- level1: HMAC
+  level2:
+  - What Is HMAC
+  - Hash Functions
+  - Secret Keys
+  - Message Input
+  - MAC Output
+  - HMAC vs. Plain Hashing
+  - HMAC vs. Encryption
+  - HMAC vs. Digital Signatures
+  - Tag Length
+  - Choosing an HMAC Algorithm
+- level1: JCA Mac API
+  level2:
+  - javax.crypto.Mac
+  - Mac.getInstance
+  - Mac.init
+  - Mac.update
+  - Mac.doFinal
+  - Mac.reset
+  - SecretKeySpec
+  - InvalidKeyException
+  - NoSuchAlgorithmException
+  - Managing Mac Instances
+- level1: Hash Algorithms
+  level2:
+  - HMAC-SHA256
+  - HMAC-SHA384
+  - HMAC-SHA512
+  - HMAC-SHA3
+  - Algorithm Strength
+  - Algorithm Deprecation
+  - Provider Support
+  - Algorithm Names
+  - Cryptographic Policies
+  - Testing Algorithms
+- level1: Request Signatures
+  level2:
+  - What Is a Signature
+  - Signature Input
+  - Signature Output
+  - Signature Encoding
+  - Signature Prefix
+  - Signature Length
+  - Signature Version
+  - Signature Metadata
+  - Signature Transport
+  - Validating Signature Format
+- level1: Request Components
+  level2:
+  - HTTP Methods
+  - Request Target
+  - Path
+  - Query String
+  - Headers
+  - Body
+  - Timestamp
+  - Nonce
+  - Key Identifier
+  - Required Components
+- level1: Canonical Request
+  level2:
+  - What Is a Canonical Request
+  - Canonicalization Goals
+  - Canonical Method
+  - Canonical Path
+  - Canonical Query
+  - Canonical Headers
+  - Canonical Body
+  - Canonical Timestamp
+  - Canonical Format Version
+  - Validating Canonical Strings
+- level1: HTTP Methods
+  level2:
+  - GET Requests
+  - POST Requests
+  - PUT Requests
+  - PATCH Requests
+  - DELETE Requests
+  - HEAD Requests
+  - OPTIONS Requests
+  - Uppercase Methods
+  - Unsupported Methods
+  - Methods in Signatures
+- level1: URLs and Paths
+  level2:
+  - URL Parsing
+  - Path Normalization
+  - Path Encoding
+  - Path Parameters
+  - Trailing Slashes
+  - Dot Segments
+  - Double Slashes
+  - Percent Encoding
+  - Unicode Paths
+  - Avoiding Path Ambiguity
+- level1: Query Canonicalization
+  level2:
+  - Query Parameters
+  - Sorting Parameters
+  - Encoding Keys
+  - Encoding Values
+  - Repeated Parameters
+  - Empty Parameters
+  - Delimiters
+  - Valueless Query Parameters
+  - Query Injection
+  - Testing Canonical Queries
+- level1: Header Canonicalization
+  level2:
+  - Lowercasing Header Names
+  - Trimming Whitespace
+  - Collapsing Whitespace
+  - Header Ordering
+  - Repeated Headers
+  - Signed Header List
+  - Host Header
+  - Content-Type Header
+  - Unsigned Headers
+  - Testing Canonical Headers
+- level1: Body Canonicalization
+  level2:
+  - Body Bytes
+  - Content Hash
+  - Empty Body
+  - JSON Body
+  - Form Body
+  - Binary Body
+  - Content Encoding
+  - Body Streaming
+  - Modified Body Handling
+  - Testing Canonical Bodies
+- level1: Signature Encoding
+  level2:
+  - Base64 Signatures
+  - Base64url
+  - Hex Signatures
+  - Base64 Padding
+  - Character Encoding
+  - UTF-8
+  - Binary-to-Text Encoding
+  - Decoding Signatures
+  - Encoding Errors
+  - Choosing a Signature Format
+- level1: Request Signing
+  level2:
+  - Building the Canonical Request
+  - Initializing Mac
+  - Computing the HMAC
+  - Encoding the Output
+  - Constructing the Authorization Header
+  - Adding the Timestamp
+  - Adding the Nonce
+  - Sending the Request
+  - Re-signing on Retry
+  - Verifying Client Signing
+- level1: Request Verification
+  level2:
+  - Reading the Authentication Header
+  - Reading the Key Identifier
+  - Loading the Shared Secret
+  - Building the Server Canonical Request
+  - Computing the Expected Signature
+  - Comparing Signatures
+  - Validating the Timestamp
+  - Validating the Nonce
+  - Building the Authentication Result
+  - Rejecting Invalid Requests
+- level1: Constant-Time Comparison
+  level2:
+  - Timing Attacks
+  - Constant-Time Comparisons
+  - MessageDigest.isEqual
+  - Avoiding Naive Equality Checks
+  - Fixed-Length Comparisons
+  - Handling Null Signatures
+  - Timing Leaks in Error Paths
+  - Timing Tests
+  - Limits of Timing Measurements
+  - Code Reviewing Comparisons
+- level1: Timestamps
+  level2:
+  - Request Timestamps
+  - Time Units
+  - UTC
+  - Timestamp Formats
+  - Timestamp Freshness
+  - Clock Skew
+  - Time Windows
+  - Future-Dated Requests
+  - Expired Requests
+  - Testing Timestamps
+- level1: Nonces
+  level2:
+  - What Is a Nonce
+  - Nonce Uniqueness
+  - Nonce Randomness
+  - Nonce Length
+  - Nonce Store
+  - Nonce Expiration
+  - Duplicate Nonces
+  - Per-Client Nonces
+  - Distributed Nonces
+  - Testing Nonces
+- level1: Replay Protection
+  level2:
+  - Replay Attacks
+  - Replay Indicators
+  - Timestamp-Based Replay Prevention
+  - Nonce-Based Replay Prevention
+  - Replay Cache
+  - Replay Database
+  - Atomic Check-and-Insert
+  - Replay Protection in Clusters
+  - Replays During Retries
+  - Investigating Replays
+- level1: Idempotency
+  level2:
+  - What Is Idempotency
+  - Request Identifiers
+  - Idempotency Keys
+  - Safe Retries
+  - POST Requests and Retries
+  - Response Caching
+  - Duplicate Requests
+  - Idempotency Store
+  - Per-Client Idempotency
+  - Testing Idempotency
+- level1: Authorization Header
+  level2:
+  - Designing the Authorization Scheme
+  - Key Identifier Field
+  - Signature Field
+  - Signed Headers Field
+  - Timestamp Field
+  - Nonce Field
+  - Version Field
+  - Header Parsing
+  - Header Injection
+  - Documenting the Header
+- level1: Key Identifiers
+  level2:
+  - What Is a Key ID
+  - Mapping Keys to Clients
+  - Key ID Format
+  - Unknown Key IDs
+  - Key ID Rotation
+  - Key IDs in Audit Logs
+  - Key IDs and Tenants
+  - Avoiding Secrets in Key IDs
+  - Secure Key Lookup
+  - Testing Key Lookup
+- level1: Secret Management
+  level2:
+  - Storing Shared Secrets
+  - Secret Vaults
+  - Secret Encryption
+  - Secret Access Policies
+  - Secret Injection
+  - Secret Rotation
+  - Secret Backups
+  - Secret Recovery
+  - Keeping Secrets Out of Logs
+  - Auditing Secret Access
+- level1: Credential Lifecycle
+  level2:
+  - Credential Creation
+  - Credential Activation
+  - Credential Metadata
+  - Credential Expiration
+  - Credential Rotation
+  - Credential Suspension
+  - Credential Revocation
+  - Credential Compromise
+  - Credential Deletion
+  - Tracking Credential State
+- level1: Key Rotation
+  level2:
+  - Why Key Rotation Matters
+  - Key Versions
+  - Active Keys
+  - Previous Keys
+  - Dual Verification
+  - Client Rollout
+  - Grace Periods
+  - Rolling Back Rotation
+  - Emergency Rotation
+  - Testing Key Rotation
+- level1: Multi-Client Support
+  level2:
+  - Multiple Clients
+  - Per-Client Secrets
+  - Per-Client Key IDs
+  - Per-Client Policies
+  - Per-Client Rate Limits
+  - Per-Client Rotation
+  - Per-Client Revocation
+  - Unregistered Clients
+  - Disabled Clients
+  - Client Inventory
+- level1: Multi-Tenant Support
+  level2:
+  - Tenants in Authentication
+  - Per-Tenant Secrets
+  - Per-Tenant Key IDs
+  - Canonical Tenant Context
+  - Tenant Isolation
+  - Per-Tenant Rotation
+  - Per-Tenant Revocation
+  - Tenant Routing
+  - Preventing Cross-Tenant Confusion
+  - Testing Multi-Tenancy
+- level1: Spring Security
+  level2:
+  - HMAC in Spring Security
+  - SecurityFilterChain
+  - Authentication Filters
+  - AuthenticationManager
+  - SecurityContext
+  - Authenticated Principal
+  - GrantedAuthority
+  - Request Matchers
+  - Exception Translation
+  - Spring Security Flow
+- level1: Custom Authentication Filter
+  level2:
+  - When a Custom Filter Is Needed
+  - Reading the Request Body
+  - Reading the Authorization Header
+  - Creating the Authentication Token
+  - Setting the SecurityContext
+  - Continuing the Filter Chain
+  - Rejecting Requests
+  - Ensuring Filter Order
+  - Handling Exceptions
+  - Testing Custom Filters
+- level1: Spring MVC Integration
+  level2:
+  - HMAC with Spring MVC
+  - OncePerRequestFilter
+  - HttpServletRequest
+  - ContentCachingRequestWrapper
+  - Controller Authentication
+  - Request Bodies in MVC
+  - MVC Error Responses
+  - MockMvc Testing
+  - Interceptors vs. Filters
+  - MVC Configuration
+- level1: Spring WebFlux Integration
+  level2:
+  - HMAC with WebFlux
+  - WebFilter
+  - ServerWebExchange
+  - Reactive Request Bodies
+  - Reactive Body Caching
+  - Reactive SecurityContext
+  - Reactive Authentication
+  - WebTestClient
+  - Request Body Backpressure
+  - MVC vs. WebFlux Differences
+- level1: Gateways and Proxies
+  level2:
+  - HMAC at the API Gateway
+  - HMAC at the Service
+  - Gateway Request Re-signing
+  - Preserving Paths Through Proxies
+  - Preserving Headers Through Proxies
+  - Forwarded Headers
+  - Hop-by-Hop Headers
+  - TLS Termination
+  - Trusting the Gateway
+  - Testing Through Proxies
+- level1: Error Semantics
+  level2:
+  - 401 Unauthorized
+  - 403 Forbidden
+  - Missing Authorization Header
+  - Invalid Key ID
+  - Invalid Signature
+  - Invalid Timestamp
+  - Reused Nonce
+  - Body Mismatch
+  - Consistent Error Responses
+  - Avoiding Secret Detail Leaks
+- level1: Security Logging
+  level2:
+  - Logging Authentication Events
+  - Logging Key IDs
+  - Logging Client IDs
+  - Logging Request IDs
+  - Exclude Secrets from Log Entries
+  - Never Log Secrets
+  - Logging Generic Failure Reasons
+  - Auditing Key Rotation
+  - Auditing Key Revocation
+  - Log Correlation
+- level1: Monitoring
+  level2:
+  - Valid Request Metrics
+  - Rejected Request Metrics
+  - Invalid Signature Metrics
+  - Replay Metrics
+  - Timestamp Failure Metrics
+  - Key Lookup Metrics
+  - HMAC Latency Metrics
+  - Authentication Spike Alerts
+  - Client Dashboards
+  - Health Monitoring
+- level1: Performance
+  level2:
+  - HMAC Overhead
+  - Canonicalization Overhead
+  - Body Reading Overhead
+  - Key Lookup Overhead
+  - Caching Key Metadata
+  - Safely Reusing Mac Instances
+  - Connection Handling
+  - Throughput Verification
+  - Load Testing
+  - Optimizing the Request Path
+- level1: Testing HMAC
+  level2:
+  - Known Signature Tests
+  - Wrong Secret Tests
+  - Wrong Key ID Tests
+  - Modified Method Tests
+  - Modified Path Tests
+  - Modified Query Tests
+  - Modified Header Tests
+  - Modified Body Tests
+  - Expired Timestamp Tests
+  - Replay Tests
+- level1: Contract Testing
+  level2:
+  - Signature Contract
+  - Canonicalization Contract
+  - Header Contract
+  - Error Contract
+  - Version Contract
+  - Client Fixtures
+  - Server Fixtures
+  - Cross-Language Fixtures
+  - Compatibility Tests
+  - Contract Regression
+- level1: Security Testing
+  level2:
+  - Fuzzing the Header Parser
+  - Fuzzing the Query Parser
+  - Fuzzing Canonicalization
+  - Timing Tests
+  - Replay Attack Tests
+  - Secret Leakage Tests
+  - Path Ambiguity Tests
+  - Unicode Tests
+  - Load Abuse Tests
+  - Penetration Testing
+- level1: Algorithm Agility
+  level2:
+  - Algorithm Versioning
+  - Algorithm Allowlist
+  - Deprecating Legacy Algorithms
+  - Client Capabilities
+  - Server Capabilities
+  - Dual-Algorithm Period
+  - Algorithm Negotiation
+  - Signature Migration
+  - Algorithm Rollback
+  - Compatibility Verification
+- level1: Incident Response
+  level2:
+  - Secret Compromise
+  - Client Compromise
+  - Replay Incidents
+  - Signature Bypass
+  - Emergency Key Revocation
+  - Rotating All Secrets
+  - Blocking Clients
+  - Investigating Security Logs
+  - Incident Notification
+  - Post-Incident Lessons
+- level1: Operations
+  level2:
+  - HMAC Runbook
+  - Client Onboarding
+  - Secret Provisioning
+  - Secret Rotation
+  - Client Offboarding
+  - Handling Key Lookup Failures
+  - Handling Clock Drift
+  - Handling Replay Spikes
+  - Backing Up Key Metadata
+  - Post-Deployment Verification
+- level1: Migration
+  level2:
+  - Migrating Legacy Schemes
+  - Migrating Canonical Formats
+  - Migrating Headers
+  - Parallel Verification
+  - Dual Signing
+  - Phased Client Rollout
+  - Request Reconciliation
+  - Migration Rollback
+  - Retiring Legacy Schemes
+  - Testing Migrations
+- level1: HMAC Anti-Patterns
+  level2:
+  - Sharing One Secret Across All Clients
+  - Omitting the Path from Signatures
+  - Omitting the Body from Signatures
+  - Signing Non-Canonical Queries
+  - Comparing Signatures with equals
+  - Missing Replay Protection
+  - Logging Signatures
+  - Hard-Coding Secrets
+  - Never Rotating Keys
+  - Conflating Authentication and Authorization
+- level1: Designing an HMAC System
+  level2:
+  - Defining the Threat Model
+  - Selecting Request Components
+  - Choosing a Canonical Format
+  - Choosing a MAC Algorithm
+  - Choosing an Encoding
+  - Choosing a Replay Window
+  - Choosing a Nonce Store
+  - Defining the Key Lifecycle
+  - Defining Error Semantics
+  - Recording Design Decisions
+- level1: Hands-On Project
+  level2:
+  - Design the Signature Scheme
+  - Implement the Client Signer
+  - Implement the Server Verifier
+  - Canonicalize HTTP Requests
+  - Add Timestamps and Nonces
+  - Add Replay Protection
+  - Integrate with Spring Security
+  - Add Key Rotation
+  - Write Contract Tests
+  - Add Monitoring
+  - Write an Operations Runbook
+- level1: HMAC Authentication Summary
+  level2:
+  - Concept Map
+  - Signing and Verification Flow
+  - Canonicalization Checklist
+  - Key Security Checklist
+  - Replay Protection Checklist
+  - Next Learning Steps

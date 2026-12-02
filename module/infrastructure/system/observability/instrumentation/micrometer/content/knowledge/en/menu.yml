@@ -1,0 +1,403 @@
+menu:
+- level1: Overview
+  level2:
+  - What Micrometer is and how it solves JVM application instrumentation
+  - Role of Micrometer in system observability architectures
+  - Distinguishing instrumentation libraries, collectors, storage backends, and dashboards
+  - Relationship among Micrometer, Spring Boot Actuator, and Prometheus
+  - Scopes of Micrometer Metrics, Observation, Tracing, and Context Propagation
+  - Choosing direct meters versus instrumenting operations with Observation
+  - Prerequisites and learning progression from basic meters to real integrations
+- level1: Architecture
+  level2:
+  - Data flow from application code to meters, registries, and monitoring backends
+  - Roles of Meter, MeterRegistry, MeterBinder, and MeterFilter
+  - Decoupling instrumentation code from metric export configuration
+  - From a single application meter to multiple time series at backends
+  - Client-side pre-aggregation versus query-time aggregation
+  - Portability limits when backends support different statistics
+  - Manual instrumentation, library binders, and framework auto-instrumentation
+  - Tracing one metric event from timing capture to published values
+- level1: Setup and Installation
+  level2:
+  - Choosing a Micrometer version compatible with your JDK and framework
+  - Managing versions via Micrometer BOM or Spring Boot BOM
+  - Distinguishing micrometer-core, micrometer-observation, and registry modules
+  - Declaring dependencies with Gradle or Maven
+  - Initializing SimpleMeterRegistry in a standalone Java application
+  - Registering and reading back your first Counter or Timer
+  - Initializing a production registry with backend connection settings
+  - Closing registries and releasing resources cleanly on shutdown
+- level1: Meter Identification
+  level2:
+  - Meter.Id and identity formed by name plus tag set
+  - Meter names, descriptions, base units, and meter types
+  - Tag, Tags, and building consistent tag sets
+  - Dot-separated naming conventions and backend name translation
+  - Base units for time, data sizes, and domain quantities
+  - How repeated registrations with the same name and tags reuse a meter
+  - Conflicts when the same identity is registered with different meter types
+  - Difference between registry lookup names and exported backend names
+  - Mutating metadata or tags after a meter has already been registered
+- level1: Tag Design
+  level2:
+  - Choosing tags based on analytical questions and owning teams
+  - Cardinality per tag and total meter combinations created
+  - Distinguishing JVM meter counts from backend time-series counts
+  - Normalizing URIs, statuses, and error types into bounded values
+  - Risks of putting user_id, request_id, or raw error messages in tags
+  - Common tags for service, environment, and deployment region
+  - Keeping tag keys consistent across meters sharing the same name
+  - Choosing tags known at start versus tags resolved at completion
+  - Sensitive-data policies and time-series budgets per metric group
+- level1: MeterRegistry
+  level2:
+  - How MeterRegistry stores meters and provides creation APIs
+  - Creating meters via convenience methods or fluent builders
+  - Looking up meters with find, get, names, and tags
+  - SimpleMeterRegistry for inspecting metric values in memory
+  - CompositeMeterRegistry for wiring multiple backend registries
+  - Recording metrics before child registries exist and adding them later
+  - Metrics.globalRegistry and side effects of shared static state
+  - Injecting MeterRegistry into application components for clear ownership
+  - Removing meters, closing registries, and impact on exported data
+  - Ordering registry configuration, filters, and meter registration
+- level1: Counter
+  level2:
+  - How Counter tracks cumulative monotonically increasing events
+  - Incrementing by one or a meaningful positive amount
+  - Choosing names, units, and tags for counters
+  - Cumulative counts, process lifetimes, and event rates
+  - Counting success, failure, and rejected outcomes
+  - Built-in observation counts already tracked by Timer and DistributionSummary
+  - Counter resets on app restart and how backends compute rates
+  - Verifying increment counts and preventing duplicate event recording
+- level1: Gauge
+  level2:
+  - How Gauge samples the current value of an observed object
+  - Changes between scrapes and why intermediate spikes are not retained
+  - Tracking values via supplier functions, collection sizes, or map sizes
+  - Using AtomicInteger or AtomicLong for mutable gauge state
+  - Weak references and caller responsibility for keeping target objects alive
+  - Why Gauges report NaN or vanish after garbage collection
+  - Immutable number wrappers and re-registering the same meter identity
+  - Thread safety and execution cost of Gauge supplier functions
+  - Using Gauges for queue depths, connection counts, and active tasks
+  - Testing Gauge values on state changes and object garbage collection
+- level1: Timer
+  level2:
+  - Timer for tracking operation durations, counts, and total time
+  - Recording Duration objects or raw amounts with TimeUnit
+  - Timing Runnable, Callable, and value-returning code blocks
+  - Wrapping tasks for deferred timed execution
+  - Timer.Sample for decoupling start and stop timing points
+  - Attaching outcome tags once an operation finishes
+  - Ensuring timers stop on both success and exception paths
+  - Monotonic clocks versus wall clocks when measuring durations
+  - Windowed max values and why max decays back to zero
+  - Negative values, long durations, and total-time accumulation limits
+  - Verifying count, totalTime, mean, and max with known durations
+- level1: LongTaskTimer
+  level2:
+  - LongTaskTimer for tracking durations of currently running tasks
+  - Active task count, total active duration, and max active duration
+  - Starting, holding samples, and stopping tasks across their lifecycle
+  - Multiple concurrent tasks sharing one LongTaskTimer
+  - Distinguishing in-progress task durations from completed-task stats
+  - Instrumenting scheduled jobs, batch runs, and long refreshes
+  - Detecting threshold breaches before a long task finishes
+  - Reading exported metrics and verifying task completion or failure
+- level1: DistributionSummary
+  level2:
+  - DistributionSummary for non-time value distributions
+  - Use cases for payload sizes, item counts, and batch work units
+  - Recording count, totalAmount, mean, and max
+  - Choosing baseUnit and scale factors suited to the value domain
+  - Bounding expected value ranges to control distribution stats
+  - Setting serviceLevelObjectives on scaled quantities
+  - Statistics windows and behavior when no new samples arrive
+  - Distinguishing Micrometer DistributionSummary from Prometheus Summary
+- level1: Distributions and Percentiles
+  level2:
+  - Meaning of histograms, buckets, and p50, p95, or p99 percentiles
+  - publishPercentiles for computing client-side percentiles
+  - publishPercentileHistogram for exporting backend-aggregatable buckets
+  - Limits on aggregating precomputed percentiles across tags or instances
+  - serviceLevelObjectives and selecting SLO-aligned bucket boundaries
+  - minimumExpectedValue and maximumExpectedValue for bucket precision
+  - expiry, bufferLength, and lifetimes of windowed statistics
+  - Trade-offs among accuracy, memory usage, and exported series count
+  - Histogram support scopes across registries and underlying libraries
+  - Impact of JVM pauses and coordinated-omission compensation
+  - Testing distributions with skewed inputs and tail values
+- level1: Function Meters
+  level2:
+  - When to read metrics from existing object statistics
+  - FunctionCounter and the requirement for non-decreasing counters
+  - FunctionTimer for tracking cumulative counts and total time
+  - Specifying input time units and registry unit conversions
+  - Reading existing cumulative totals versus calling increment or record
+  - Object lifecycles, metric resets, and replacing tracked sources
+  - Duplicate identity registrations and immutable number limits
+  - Verifying metrics from caches or libraries exposing internal stats
+- level1: Advanced Meters
+  level2:
+  - TimeGauge for time values sampled at observation time
+  - MultiGauge for dynamic sets of metric rows
+  - Updating, replacing, and pruning stale rows in MultiGauge
+  - MeterProvider for reusing shared configs with dynamic tags
+  - Meter types supported by MeterProvider by Micrometer version
+  - Caching meter fields in objects to avoid repeated builder overhead
+  - Registering custom meters with Measurement and Statistic
+  - Evaluating backend export compatibility for custom meters
+- level1: MeterFilter
+  level2:
+  - Role of MeterFilter in accepting, transforming, and configuring meters
+  - Meanings of ACCEPT, DENY, NEUTRAL, and noop meters
+  - Filter ordering and the impact of early ACCEPT decisions
+  - Filtering meters by name, prefix, or Meter.Id predicates
+  - Adding, transforming, or removing tags and renaming meters
+  - maximumAllowableMetrics for capping registered meter counts
+  - maximumAllowableTags for bounding tag value cardinality
+  - Applying distribution configs across meter groups
+  - Identity collisions after stripping tags or renaming meters
+  - Registering filters before meters and testing filter policies
+- level1: MeterBinder
+  level2:
+  - MeterBinder for encapsulating component instrumentation
+  - Implementing bindTo with controlled names, tags, and targets
+  - Lifecycles of binders, registries, and observed resources
+  - Registering binders manually in Java or as Spring beans
+  - Preserving strong references for Gauges created inside binders
+  - Ensuring repeated bind calls do not corrupt metric values
+  - Cleaning up meters when dynamic resources are created or closed
+  - Customizable naming and tag conventions for shared libraries
+  - MeterConvention and binder customization support across versions
+- level1: Registries and Time
+  level2:
+  - Distinguishing pull-based scrape registries from push-based step registries
+  - Cumulative totals versus step-interval exported values
+  - Computing rates in the application versus at query time
+  - StepMeterRegistry and interval rollover mechanics
+  - Separating push interval, scrape interval, and distribution windows
+  - Reading count, total time, and max right across step boundaries
+  - Clock and its role in recording and publishing timestamps
+  - Impact of app shutdown, registry close, or backend outages
+  - Verifying the same metric across registries with different export semantics
+- level1: Prometheus
+  level2:
+  - PrometheusMeterRegistry and serving scrape payloads
+  - Choosing a Prometheus registry matching your Prometheus Java Client version
+  - Exposing scrape endpoints in standalone Java or Spring Boot Actuator
+  - Translating Micrometer names, units, and tags into Prometheus series
+  - The count, sum, max, and bucket series emitted by a Timer
+  - Consistent tag keys and errors when registering mismatched tag shapes
+  - Exporting Prometheus text versus OpenMetrics formats
+  - Querying Counters with rate and average latency from Timer series
+  - Computing percentiles from histograms and verifying bucket compatibility
+  - Exemplars and prerequisites for linking metrics to traces
+  - Verifying scraped output across app restarts and inactive meters
+- level1: OTLP
+  level2:
+  - OtlpMeterRegistry and the role of OTLP for metric telemetry
+  - Configuring endpoints, export intervals, and authentication
+  - Resource attributes versus per-meter tags
+  - Cumulative vs. delta temporality and backend support
+  - Mapping Counter, Gauge, Timer, and DistributionSummary to OTLP data points
+  - Explicit-bucket versus exponential histograms by version support
+  - Aggregation limits when configuring client-side percentiles
+  - Sending through an OpenTelemetry Collector and verifying at a test sink
+  - Separating OTLP metric registry exports from trace exporter configs
+- level1: Exporting Metrics
+  level2:
+  - Selecting a registry by protocol, aggregation model, and environment
+  - JMX registry for inspecting metrics inside the JVM
+  - StatsD registry and UDP/agent-based metric forwarding
+  - Configuring registries for backends like Datadog or InfluxDB
+  - CompositeMeterRegistry for shipping identical metrics to multiple backends
+  - Differences in naming, units, timing, and tags across backends
+  - Batch limits, timeouts, and error behavior per registry
+  - Managing export schedules, connections, and shutdown flushing
+  - Verifying real data at the destination before relying on dashboards or alerts
+- level1: Spring Boot Integration
+  level2:
+  - Auto-configuring MeterRegistry from classpath dependencies
+  - Injecting MeterRegistry into beans to decouple config from business code
+  - MeterRegistryCustomizer for common tags and registry tuning
+  - Registering MeterFilter and MeterBinder beans
+  - Enabling or disabling metric groups via application properties
+  - Configuring percentiles, histograms, and SLOs per meter name
+  - Using /actuator/metrics to inspect and query registered meters
+  - Distinguishing Actuator meter names from Prometheus exported names
+  - Enabling /actuator/prometheus and securing the scrape endpoint
+  - Composite registries, globalRegistry, and Spring lifecycle mismatches
+  - Auto-configuring ObservationRegistry and registering custom handlers
+- level1: Built-In Metrics
+  level2:
+  - JVM memory, buffer pool, thread, and classloader metrics
+  - GC, CPU, process uptime, and system resource metrics
+  - Monitoring executors, active threads, and queued tasks
+  - Monitoring database connection pools and limits of exposed metrics
+  - 'Monitoring caches: hit ratios, sizes, and evictions'
+  - HTTP server metrics and request URI path normalization
+  - HTTP client metrics and selecting instrumented client beans
+  - Monitoring scheduled jobs, messaging, and supported libraries
+  - Distinguishing auto-enabled, opt-in, and extra-binder metrics
+  - Checking library/framework preconditions to verify what is emitted
+  - Reading actual names and tags by version rather than guessing from dashboards
+- level1: Annotations and AOP
+  level2:
+  - Role of instrumentation annotations and underlying AOP aspects
+  - '@Timed and configuring TimedAspect when frameworks do not auto-enable it'
+  - '@Counted and configuring CountedAspect for invocation counts'
+  - '@Timed with longTask and reading in-progress task metrics'
+  - '@Observed and ObservedAspect for Observation lifecycles'
+  - Adding argument tags with @MeterTag and supported resolvers
+  - Proxy limits, self-invocation pitfalls, and non-intercepted methods
+  - Timing methods returning CompletableFuture and verifying completion timing
+  - Async and reactive return-type support limits per aspect
+  - Preventing duplicate metrics when frameworks already observe operations
+- level1: Business Metrics
+  level2:
+  - Choosing business questions answerable with aggregated metrics
+  - Counting domain events based on confirmed outcomes
+  - Timing operations at user-facing or service boundaries that matter
+  - Measuring payload sizes, item counts, and work units per batch
+  - Measuring queue depth, active concurrency, and wait time separately from execution
+  - Distinguishing one logical request from retries or downstream calls
+  - Determining outcomes after transaction commit to avoid false success counts
+  - Choosing stable error categories and documenting metric interpretation
+  - Validating business metrics against controlled test loads and data
+- level1: Asynchronous Instrumentation
+  level2:
+  - Distinguishing scheduling delay, queue wait time, and execution time
+  - Instrumenting ExecutorService workloads with appropriate binders
+  - Using Timer.Sample across callbacks with well-defined stop points
+  - Instrumenting CompletableFuture across completion, error, and cancellation
+  - Distinguishing Mono/Flux assembly time from subscription and execution
+  - Choosing Reactor Micrometer instrumentation by active version
+  - Preventing duplicate recordings across resubscriptions or retries
+  - Relationship between timing measurements and cross-thread context propagation
+  - Testing slow completions, async failures, and canceled tasks
+- level1: Observation API
+  level2:
+  - What Observation is and why observable operations are modeled explicitly
+  - Relationship among Observation, ObservationRegistry, and ObservationHandler
+  - Lifecycle of creation, start, stop, and no-op observations
+  - Using observe to manage synchronous code block lifecycles
+  - Managing manual start and stop across all execution paths
+  - Using Observation.Context to carry state throughout observation
+  - Using Observation.Scope and closing scopes reliably
+  - Recording exceptions with error and custom signals with event
+  - Parent-child relationships across nested Observations
+  - Distinguishing stopping an Observation from closing its Scope
+- level1: Observation Conventions
+  level2:
+  - Technical names, contextualName, and the purpose of each
+  - Low-cardinality key values versus high-cardinality key values
+  - Choosing which keys belong on metrics versus trace contexts
+  - ObservationConvention for separating naming/tags from business execution
+  - Custom Context types and supportsContext checks
+  - Precedence among custom conventions, shared conventions, and defaults
+  - ObservationPredicate for deciding which operations to observe
+  - ObservationFilter for enriching or pruning context keys
+  - When keys are added and how start vs. stop timing affects emitted data
+- level1: Observation Handlers
+  level2:
+  - How ObservationHandler reacts to lifecycle callbacks
+  - Registering handlers and validating supported Context types
+  - Preserving state across onStart, onError, onEvent, and onStop
+  - DefaultMeterObservationHandler for generating meters from Observations
+  - Timer on completion and LongTaskTimer for active in-flight operations
+  - Scope of keys available at start versus at stop
+  - Handling events, errors, and meter data across Micrometer versions
+  - Composing multiple handlers for metrics, tracing, and custom logic
+  - ObservationDocumentation for cataloging observations and key sets
+  - Containing handler exceptions so business execution stays stable
+- level1: Tracing and Context
+  level2:
+  - How Micrometer Tracing connects Observation lifecycles to tracers
+  - OpenTelemetry and Brave bridges and managing compatible versions
+  - Distinguishing MeterRegistry, ObservationRegistry, and trace exporter configs
+  - Why trace sampling and metric recording are configured independently
+  - Correlating trace_id and span_id in logs while keeping metric tags bounded
+  - Thread-local context and losing context across async boundaries
+  - Role of Micrometer Context Propagation with ThreadLocal and Reactor Context
+  - Restoring and cleaning up context to avoid cross-request leaks
+  - Integration scope needed before diving deep into tracing or propagation
+- level1: Performance
+  level2:
+  - Overhead of registering, looking up, and recording meters on hot paths
+  - Caching meter references or MeterProvider to reduce allocations
+  - Meter explosion from dynamic tags and heap memory impact
+  - Memory and CPU cost of histograms, buckets, and client-side percentiles
+  - Gauge sampling cost and the risk of slow supplier functions
+  - Thread safety of meters and underlying observed state objects
+  - Cleaning up meters for dynamic resources and bounding lifetimes
+  - Detecting high-cardinality tags using version-supported tooling
+  - Benchmarking under realistic load with instrumentation enabled vs. disabled
+  - Setting CPU, memory, and time-series budgets per metric group
+- level1: Testing
+  level2:
+  - Using SimpleMeterRegistry to assert counts, tags, and values in memory
+  - Using MockClock to advance time deterministically without real sleeps
+  - Testing Timer.Sample and durations across success and exception paths
+  - Testing LongTaskTimer before, during, and after task execution
+  - Testing Gauges with objects under controlled lifecycles
+  - Testing MeterFilters for denials, tag mutations, and identity collisions
+  - Testing interval rollovers in step registries and distribution stats
+  - Using TestObservationRegistry to verify observation lifecycles and keys
+  - Testing nested observations, errors, events, and Scope closure
+  - Testing AOP aspects through proxies and bypassing edge cases
+  - Testing scraped or exported output instead of only in-memory registry values
+  - Separating unit instrumentation tests from backend integration tests
+- level1: Security and Operations
+  level2:
+  - Classifying data placed into tags, key-values, error strings, and contexts
+  - Securing Spring Boot Actuator and Prometheus scrape endpoints
+  - Managing registry tokens, URLs, and credentials via externalized config
+  - TLS, network policies, and write permissions to metric backends
+  - Controlling risk of time-series growth driven by user input
+  - Monitoring export errors and drop rates under heavy load
+  - Managing push schedules, background executors, and shutdown flush
+  - Reconciling metrics across instances, releases, and environments
+  - Documenting meter names, units, tags, owners, and interpretation guides
+- level1: Troubleshooting
+  level2:
+  - Missing meters due to wrong registry registration or MeterFilter denial
+  - Meters present in memory but not appearing at the backend
+  - Name mismatches across Java code, Actuator, and metric backends
+  - Gauges returning NaN due to garbage-collected targets or supplier errors
+  - Duplicate registrations, mismatched meter types, or inconsistent tag keys
+  - Timers recording nothing due to missing stop calls or exception paths
+  - Double-counted metrics when multiple layers instrument the same call
+  - Max resetting to zero or data updating only on step rollovers
+  - Missing percentiles or histogram buckets due to config or backend limits
+  - Annotations having no effect due to missing aspects, proxies, or self-calls
+  - Observations emitting nothing due to missing handlers, predicates, or configs
+  - Broken observation parent-child links across thread switches or reactive chains
+  - Memory growth or slow scrapes from excessive tags, buckets, or Gauge work
+- level1: Upgrades
+  level2:
+  - Pinning versions and checking JDK, Spring Boot, Micrometer, and registry matrices
+  - Auditing name, tag, unit, and output changes before upgrading
+  - Upgrading Prometheus Java Client generations and registration constraints
+  - Incrementally migrating manual meters to Observation at key boundaries
+  - Preserving dashboard and alert compatibility during metric changes
+  - Evaluating newer APIs like MeterProvider and MeterConvention by version
+  - Canary rollouts with comparison baselines and rollback plans
+  - Updating metric contract tests and documentation after changes
+- level1: Capstone Practice
+  level2:
+  - Building a Java program with Counter, Gauge, Timer, and SimpleMeterRegistry
+  - Packaging queue metrics in a MeterBinder with clear lifecycle ownership
+  - Tracking active jobs with LongTaskTimer and completions with Timer
+  - Designing payload size measurements with DistributionSummary
+  - Enabling SLO-aligned histograms and verifying with simulated data
+  - Integrating Spring Boot, Prometheus registry, and a secured scrape endpoint
+  - Writing queries to inspect traffic, errors, and latency from Micrometer data
+  - Creating an Observation with Context, convention, and meter handler
+  - Instrumenting async operations across error, cancellation, and retry paths
+  - Diagnosing and fixing a missing Gauge or high-cardinality tag issue
+  - Exporting the same metrics to multiple registries and comparing semantics
+  - Finalizing tests, resource budgets, and the application metric catalog

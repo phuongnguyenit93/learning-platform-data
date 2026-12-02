@@ -1,0 +1,389 @@
+menu:
+- level1: Overview
+  level2:
+  - What is Fluentd and log centralization in observability
+  - Unified logging layer from applications to storage backends
+  - Collecting, processing, forwarding, storing, and querying logs
+  - Roles of logs, metrics, and traces; Fluentd integration scope
+  - Comparing Fluentd, Fluent Bit, Logstash, and OpenTelemetry Collector
+  - When to choose Fluentd and when another tool fits better
+  - Prerequisites in Linux, networking, JSON, containers, and distributed systems
+  - Learning path from a single log stream to production operations
+- level1: Architecture
+  level2:
+  - 'Event model: tag, timestamp, and record'
+  - Record structure, data types, and nested fields
+  - Event lifecycle across input, filter, router, buffer, and output
+  - Supervisor process, workers, and plugin lifecycles
+  - 'Plugin types: input, parser, filter, output, formatter, buffer, storage, service discovery, metrics'
+  - Built-in core plugins vs. bundled plugins vs. community plugins
+  - Synchronous, buffered, and asynchronous output processing
+  - File read positions vs. plugin state vs. output buffers
+  - Edge agent, central aggregator, and multi-tier topologies
+  - Responsibility boundaries between Fluentd, applications, and storage
+- level1: Installation
+  level2:
+  - Choosing supported Fluentd, Ruby, and distribution channels
+  - Installing Fluent Package on Linux and managing systemd services
+  - Installing on Windows and differences in services, paths, and signals
+  - Installing via RubyGems and managing the runtime environment
+  - Running Fluentd in containers with pinned image versions
+  - Distinguishing Fluent Package from legacy td-agent references
+  - Installing, listing, and locking plugins with fluent-gem or Bundler
+  - Preparing config, internal log, pos_file, and buffer directories
+  - Granting log read permissions and state write permissions
+  - Running a minimal config, testing with fluent-cat, and checking stdout
+- level1: Configuration
+  level2:
+  - 'fluentd.conf structure: source, filter, match, label, and system blocks'
+  - 'Common parameters: @type, @id, @label, and @log_level'
+  - Value types, time units, size units, and quoting rules
+  - Splitting configs with @include and controlling load order
+  - Environment variable interpolation and Ruby expressions in configs
+  - Placeholder scope and differences from config interpolation
+  - Roles of parse, format, extract, inject, buffer, and transport sections
+  - Configuring state persistence with storage plugins
+  - YAML configuration format vs. fluentd.conf syntax
+  - Validating syntax with --dry-run and catching invalid parameters
+  - Assigning stable @id values and organizing per-environment configs
+- level1: Routing
+  level2:
+  - Designing tag namespaces by service, environment, and log type
+  - Tag matching rules with dots, *, **, and combined patterns
+  - Ordering filter and match directives in the pipeline
+  - First-match routing and pitfalls of overly broad match patterns
+  - Isolating pipelines with label blocks and @label routing
+  - Re-routing with relabel and returning to @ROOT
+  - Sending to multiple destinations with copy and store blocks
+  - Isolating mutations across copy branches and choosing copy_mode
+  - Changing tags by record content with rewrite_tag_filter
+  - Handling failed events via @ERROR based on plugin support
+  - Detecting unmatched events, routing loops, and self-ingestion
+- level1: File Tail Input
+  level2:
+  - Collecting text logs with the tail input plugin
+  - Configuring path, exclude_path, and glob patterns
+  - Tracking read positions with pos_file without sharing across inputs
+  - read_from_head and behavior on new files or restarts
+  - Tracking inodes and handling rename-based log rotation
+  - Risk of log loss or duplication with copytruncate
+  - Coordinating follow_inodes, rotate_wait, and refresh_interval
+  - Tailing multiple files and preserving source paths via path_key
+  - Character encodings, UTF-8 conversion, and malformed lines
+  - Limiting read lines, read rate, and max line size
+  - Backpressure blocking file reads when buffers fill and source retention limits
+  - Preserving pos_file across redeploys, backups, and path moves
+  - Diagnosing read permission errors, deleted files, and stale positions
+- level1: Network and System Inputs
+  level2:
+  - Receiving events over the Forward protocol with in_forward
+  - Receiving HTTP payloads and controlling methods, formats, and sizes
+  - Receiving TCP logs and framing message boundaries
+  - Receiving UDP logs and reliability or packet size limits
+  - Collecting Syslog and comparing RFC 3164 vs. RFC 5424
+  - Pairing parsers with network input plugins
+  - Configuring bind address, port, timeouts, and connection limits
+  - Attaching sender metadata and validating untrusted client fields
+  - Collecting via exec and Unix sockets based on source traits
+  - Collecting systemd journal logs and managing cursor state
+  - Collecting Windows Event Logs with compatible plugins
+  - Generating synthetic events with the dummy input for testing
+- level1: Parsing
+  level2:
+  - Input parsers vs. the parser filter in the pipeline
+  - Parsing JSON logs and valid JSON vs. expected record structure
+  - Parsing unstructured text with regexp and named capture groups
+  - Reading CSV, TSV, LTSV, and delimited formats
+  - Using Apache, Nginx, and Syslog parsers for standard sources
+  - Preserving raw messages with the none parser
+  - Parsing embedded JSON inside another record's message field
+  - Casting field types with types and handling null values
+  - Preserving original fields with reserve_data and reserve_time
+  - Accessing nested fields with record accessor in supporting plugins
+  - Handling parse errors and routing failures with emit_invalid_record_to_error
+  - Building valid, invalid, and edge-case log fixtures to test parsers
+- level1: Timestamps and Time
+  level2:
+  - Event time vs. ingestion time vs. destination arrival time
+  - Extracting timestamps with time_key, time_type, and time_format
+  - Handling time zones, UTC, and clock skew across hosts
+  - Retaining the original time field with keep_time_key
+  - Subsecond precision and the Fluent::EventTime type
+  - Behavior when timestamps are missing or fail to parse
+  - Time-based partitioning and late-arriving event impacts
+  - Validating timestamps end-to-end from source to storage
+- level1: Multiline Logs
+  level2:
+  - Identifying multiline events and record start boundaries
+  - Parsing Java stack traces with the in_tail multiline parser
+  - Designing format_firstline and formatN regex patterns
+  - Flushing incomplete records with multiline_flush_interval
+  - Handling orphan lines before the first match and truncated entries
+  - Line-joining in in_tail vs. parsing fields already containing newlines
+  - Stitching events post-input with the concat plugin
+  - Isolating concatenation streams per source to avoid cross-container mixing
+  - Handling split log lines and bounding memory during concatenation
+- level1: Filtering
+  level2:
+  - Filtering records with the grep plugin
+  - Combining regexp, exclude, and/or conditions
+  - Filtering by log level, service, environment, and nested fields
+  - Handling missing fields, nulls, and type mismatches in filters
+  - Dropping unneeded records early before expensive transforms
+  - Reducing log volume via sampling plugins
+  - Retaining errors and critical events under log-reduction policies
+  - Measuring dropped volume and testing for unintended filter rules
+- level1: Transformation and Enrichment
+  level2:
+  - Adding, modifying, and removing fields with record_transformer
+  - Selecting fields with keep_keys, remove_keys, and renew_record
+  - Preserving data types with auto_typecast and knowing its limits
+  - Using enable_ruby safely with performance and security controls
+  - Standardizing field names, log levels, and service metadata
+  - Adding hostname, deployment environment, and source attributes
+  - Enriching records from lookup tables with supporting plugins
+  - Preserving trace_id, span_id, request_id, and correlation fields
+  - Managing record schema versions and backward-compatible changes
+  - Controlling field collisions, overwrites, and record sizes
+- level1: Outputs
+  level2:
+  - Choosing outputs by protocol, reliability, and backend capabilities
+  - Non-buffered outputs vs. buffered outputs
+  - Inspecting streams with stdout and intentionally dropping with null
+  - Writing logs with the file output and organizing output paths
+  - Formatting JSON, MessagePack, and text with formatter plugins
+  - Using format and inject blocks to add tags or timestamps
+  - Extracting time or tags with extract in supporting plugins
+  - Designing batching, compression, and request payload size limits
+  - Sending via HTTP output and handling response status codes
+  - Evaluating partial batch success and per-record failures
+- level1: Buffering
+  level2:
+  - 'Buffer role and chunk lifecycle: stage, queue, flush, acknowledge'
+  - Comparing memory and file buffers and durability prerequisites
+  - Isolating buffer paths per plugin, worker, and deployment
+  - Chunking keys by tag, time, and record fields
+  - Relationship between chunk keys, placeholders, and output paths
+  - Partitioning by timekey, timekey_wait, and time zone
+  - Configuring chunk_limit_size, chunk_limit_records, and chunk_full_threshold
+  - Bounding total capacity with total_limit_size and queued chunk limits
+  - Configuring flush_mode, flush_interval, and flush_thread_count
+  - Chunk compression and trade-offs across CPU, memory, and disk
+  - 'Overflow actions: throw_exception, block, and drop_oldest_chunk'
+  - Sizing buffers from traffic rate, outage duration, and safety margin
+  - Verifying buffered chunk resumption after process restarts
+  - Limits of file buffers during disk failure, full disk, or lost volumes
+  - Decoupling ingestion and delivery using buffered outputs and labels
+- level1: Retries and Error Handling
+  level2:
+  - Retryable errors vs. unrecoverable errors
+  - Periodic retries vs. exponential_backoff
+  - Coordinating retry_wait, retry_max_interval, and retry_randomize
+  - Bounding retries with retry_timeout and retry_max_times
+  - retry_forever and backlog accumulation during prolonged outages
+  - Handling timeouts and re-sending unacknowledged chunks
+  - Using secondary outputs when primary destinations fail persistently
+  - Checking chunk compatibility between primary and secondary outputs
+  - Saving failed chunks with secondary_file or backup mechanisms
+  - Comparing @ERROR, secondary outputs, and custom dead-letter queues
+  - Recovering preserved chunks after retry exhaustion by Fluentd version
+  - Managing quarantined data, retention periods, and replay workflows
+- level1: Forward Protocol
+  level2:
+  - Message modes, MessagePack, and Forward protocol compatibility
+  - Connecting out_forward with in_forward
+  - Configuring server lists, weights, and standby nodes
+  - Monitoring node health with heartbeats and failure detection
+  - Configuring require_ack_response and ack_response_timeout
+  - Meaning of receiver ACKs vs. end-to-end storage confirmation
+  - Duplicate record risks when ACKs are lost or time out
+  - Configuring TLS and certificate verification between nodes
+  - Authenticating with shared_key and user credentials via security blocks
+  - Payload compression and tuning connect, send, and read timeouts
+  - Discovering receivers via service_discovery and DNS
+  - Forwarding data from Fluent Bit to Fluentd aggregators
+  - Testing failover when an aggregator node fails
+- level1: Storage Destinations
+  level2:
+  - Evaluating destination plugins by version, maintenance, and ACK model
+  - Sending to Elasticsearch and designing indices, mappings, and IDs
+  - Integrating OpenSearch with server-compatible plugins
+  - Sending to Loki and choosing bounded-cardinality labels
+  - Sending to Kafka and designing topics, partition keys, and ordering
+  - Writing to S3 or compatible object stores with time partitioning
+  - Integrating cloud logging services within IAM and quota limits
+  - Handling rate limits, backpressure errors, and destination payload limits
+  - Storage retention policies vs. Fluentd buffer capacity
+  - Reconciling records sent by Fluentd with records accepted by storage
+- level1: Java and Spring Boot
+  level2:
+  - Choosing JSON logs to stdout, files, or direct appenders
+  - Designing structured log schemas with Logback or Log4j2
+  - Collecting Spring Boot file logs without Fluentd appender coupling
+  - Collecting stdout from containerized Java applications
+  - Parsing stack traces and preserving full exception cause chains
+  - Including MDC fields and correlation IDs in log records
+  - Linking logs to traces via trace_id and span_id
+  - Redacting sensitive data in requests, headers, and error messages
+  - Evaluating Forward appenders for compatibility, asynchrony, and buffering
+  - Testing how pipeline outages impact logging applications
+- level1: Docker
+  level2:
+  - Building Fluentd images with pinned plugins and versions
+  - Mounting configs, log sources, pos_file, and buffers via volumes
+  - Running non-root and resolving volume UID/GID permissions
+  - Collecting logs with the Docker fluentd logging driver
+  - Comparing the Docker logging driver with file tailing and collectors
+  - Configuring async logging driver mode and Docker buffer limits
+  - Running multi-service test environments with Docker Compose
+  - Testing behavior when the collector stops, containers recreate, or volumes vanish
+- level1: Kubernetes
+  level2:
+  - Choosing DaemonSets, sidecars, or Deployment/StatefulSet aggregators
+  - Reading container logs from node paths and handling symlinks
+  - Docker JSON log format vs. CRI log format
+  - Reassembling runtime-split log lines before parsing app payloads
+  - Enriching pod, namespace, container, and labels via metadata plugins
+  - Granting least-privilege RBAC for reading Kubernetes metadata
+  - Managing metadata caches and Kubernetes API connection errors
+  - Organizing ConfigMaps, Secrets, and validated config rollouts
+  - Persisting pos_file and buffers with hostPath or appropriate volumes
+  - Setting resource requests/limits and handling OOMKilled or evictions
+  - Health probes and distinguishing readiness to ingest from delivery health
+  - Scaling multiple aggregators while protecting local state
+  - Handling pod rescheduling, node failures, and cluster upgrades
+  - Preventing infinite Fluentd self-logging loops and agent duplication
+- level1: Security
+  level2:
+  - Mapping trust boundaries from log sources to storage backends
+  - Restricting bind addresses, public ports, and network access to Fluentd
+  - Encrypting transport with TLS and mutual authentication where supported
+  - Managing certificates, expiration, and rotation workflows
+  - Managing credentials via environment variables, secret files, and Secrets
+  - Restricting log read permissions, buffer writes, and destination access
+  - Filtering, masking, and removing sensitive data before shipping
+  - Assessing sensitive data remaining in source logs, buffers, and quarantine
+  - Controlling untrusted inputs, regexes, and embedded Ruby code
+  - Evaluating supply chain security for images, gems, and third-party plugins
+  - Securing monitor_agent, metric endpoints, and RPC interfaces
+  - Isolating data across tenant teams and auditing config changes
+- level1: Data Delivery Guarantees
+  level2:
+  - At-most-once vs. at-least-once semantics and when each applies
+  - Evaluating reliability hop by hop rather than inferring from one ACK
+  - Why buffers and ACKs alone do not guarantee end-to-end exactly-once
+  - Generating event IDs and deduplicating at the destination
+  - Ordering limits across multiple sources, chunks, flush threads, and workers
+  - Data loss points across sources, network, buffers, and storage
+  - Reconciling pos_file offsets against flushed state and stored records
+  - Designing log replay while preserving original timestamps and IDs
+  - Defining SLO acceptance criteria for loss, duplication, and latency
+- level1: Scaling
+  level2:
+  - Decoupling the edge agent tier from the aggregator tier
+  - Load balancing and high availability across multiple aggregators
+  - Scaling workers via the workers setting in system config
+  - Multi-worker compatibility limits across plugin types
+  - Pinning in_tail or single-worker plugins to dedicated workers
+  - Isolating pos_file, buffer paths, and output paths across workers
+  - Partitioning pipelines by service or tenant group
+  - Isolating high-volume sources from slow-draining destinations
+  - Choosing scaling metrics beyond CPU utilization
+  - Scaling stateful nodes up or down when chunks reside on local disk
+- level1: Performance
+  level2:
+  - Measuring throughput, end-to-end latency, and resource utilization
+  - Generating realistic benchmark datasets in size and format
+  - Locating bottlenecks across parsers, filters, buffers, network, and storage
+  - Optimizing regexes, filter steps, and per-record Ruby code
+  - Evaluating tag cardinality, chunk keys, and small-chunk overhead
+  - Tuning batch sizes, flush threads, and flush intervals
+  - Trade-offs between throughput, latency, and ordering
+  - Profiling CPU, Ruby memory, GC pauses, and container limits
+  - Measuring disk IOPS, storage space, file descriptors, and network bandwidth
+  - Tracing backpressure from slow destinations back to each input type
+  - Capacity and cost planning for steady-state, burst, and catch-up traffic
+- level1: Monitoring
+  level2:
+  - Inspecting Fluentd internal logs by severity and plugin @id
+  - Reading plugin metrics via the monitor_agent input
+  - Exporting metrics with prometheus and prometheus_output_monitor plugins
+  - Tracking ingest rate, emit rate, parser errors, and dropped events
+  - Monitoring queued chunks, buffer size, and retry counts
+  - Monitoring disk, memory, CPU, open files, and process restarts
+  - Measuring end-to-end pipeline latency with timestamps and canary probes
+  - Events emitted by plugins vs. events durably persisted at storage
+  - Controlling metric label cardinality to protect monitoring systems
+  - Building pipeline health dashboards with Prometheus and Grafana
+  - Alerting on buffer growth, destination outages, processing errors, and disk risk
+  - Defining SLIs, SLOs, and alert thresholds based on real impact
+- level1: Operations
+  level2:
+  - Managing configurations and plugin lists under version control
+  - Validating config changes with automated pre-deploy checks
+  - Distinguishing full restarts, config reloads, and system-level changes
+  - Handling stop, flush, and reload signals by OS and Fluentd version
+  - Zero-downtime restart support limits by input plugin type
+  - Source Only Mode and temporary ingestion buffers during restarts
+  - Planning graceful stops with memory and file buffers
+  - Canarying changes on a subset and reconciling data before broad rollout
+  - Upgrading Fluentd, Fluent Package, Ruby, and plugins per compatibility matrix
+  - Migrating off td-agent and identifying legacy v0.12 configs
+  - Backing up configs, pos_file state, and buffer data consistently
+  - Rolling back deployments without corrupting state or re-ingesting logs
+  - Rotating credentials and managing certificate expiration
+  - Recovering from host, volume, or destination storage failures
+- level1: Troubleshooting
+  level2:
+  - Diagnosing Fluentd startup failures from syntax errors or missing plugins
+  - Diagnosing missing source logs hop by hop
+  - Resolving tag mismatches, wrong labels, and match ordering bugs
+  - Resolving pattern-not-matched, malformed JSON, and bad timestamps
+  - Resolving split multiline logs, mis-joined lines, or excessive wait times
+  - Resolving missing or duplicate logs after rotation and restarts
+  - Diagnosing BufferOverflowError and BufferChunkOverflowError
+  - Diagnosing slow flushes, prolonged retries, and refused connections
+  - Resolving TLS, authentication, DNS, and heartbeat errors
+  - Reclaiming disk space without blindly deleting unsent chunks
+  - Backup chunks vs. preserved chunks vs. replayable source data
+  - Diagnosing OOMs, high CPU, resource leaks, and plugin crashes
+  - Building incident reproducers from sample logs, minimal configs, and metrics
+- level1: Testing
+  level2:
+  - Validating configurations and plugin dependencies in reproducible environments
+  - Testing parsers, filters, and routing with input/output fixtures
+  - Unit testing Ruby plugins with Fluent::Test::Driver
+  - Integration testing sources, Fluentd, and durable-buffered outputs
+  - Verifying Unicode, data types, timestamps, and dropped fields
+  - Auditing all outputs and error paths for sensitive data leaks
+  - Simulating slow destinations, error responses, disconnects, and lost ACKs
+  - Simulating full disks, OOMs, abrupt kills, and lost volumes
+  - Testing log rotation, restarts, and resuming from pos_file
+  - Measuring loss, duplication, reordering, and latency using unique event IDs
+  - Testing upgrades, rollbacks, and compatibility with existing buffer chunks
+  - Setting acceptance criteria and retaining end-to-end test evidence
+- level1: Plugin Development
+  level2:
+  - When to write a custom plugin vs. using configuration alone
+  - Gem structure and Fluentd plugin naming conventions
+  - Registering plugins and declaring parameters with Fluent::Plugin APIs
+  - 'Lifecycle hooks: configure, start, stop, shutdown, and close'
+  - Developing input plugins to emit events through the router
+  - Developing filter plugins to transform records and handle errors
+  - 'Developing output plugins: process vs. write vs. try_write'
+  - Managing commit, rollback, and error classification in async outputs
+  - Reusing plugin helpers for timers, servers, parsers, and storage
+  - Declaring multi-worker support and ensuring thread-safe state access
+  - Testing, benchmarking, packaging, and publishing compatibility matrices
+- level1: Hands-on Labs
+  level2:
+  - Building a JSON file-to-stdout pipeline and verifying every field
+  - Collecting Nginx access logs with parsing, filtering, and normalization
+  - Collecting Spring Boot logs with JSON, MDC, and multiline stack traces
+  - Setting up a Forward agent and aggregator with TLS, ACK, and file buffers
+  - Fanning out logs to both a search engine and long-term archive storage
+  - Collecting Kubernetes CRI logs with line reassembly and pod metadata
+  - Adding metrics, dashboards, and buffer-saturation alerts
+  - Drilling destination outage, recovery, and record reconciliation
+  - Drilling upgrades and rollbacks with active read positions and buffered chunks
+  - Designing a complete production pipeline with latency, security, and resilience targets

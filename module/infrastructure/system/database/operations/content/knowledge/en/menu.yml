@@ -1,0 +1,324 @@
+menu:
+- level1: Operations Overview
+  level2:
+  - What Is Database Operations and Keeping Data Systems Stable
+  - Database Lifecycle from Provisioning to Decommissioning
+  - 'Operational Components: Processes, Memory, Storage, Network, and Replicas'
+  - Responsibilities Across DBAs, Developers, and Systems Operations
+  - Availability vs. Durability vs. Integrity vs. Performance
+  - Data Assets, Criticality Tiers, and Incident Blast Radius
+  - Service Level Agreements (SLA), Objectives (SLO), and Indicators (SLI)
+  - Architecture Docs, System Catalogs, and Operations Runbooks
+- level1: Operating Environments
+  level2:
+  - Separating Dev, Test, Staging, and Production Environments
+  - Self-Managed vs. Managed Database Services
+  - Deploying on Bare Metal, VMs, Containers, and Orchestrators
+  - Selecting DBMS Engines, Supported Versions, and EOL Lifecycles
+  - Estimating Initial Load, Sizing Resources, and Planning Headroom
+  - Planning Hostnames, Endpoints, Network Zones, and Regions
+  - Clock Sync, Time Zones, Character Encodings, and Collations
+  - Standardizing Environment Configs and Detecting Drift
+- level1: System Provisioning
+  level2:
+  - Pre-Install Checks for OS, Resources, and Permissions
+  - Installing Packages or Container Images from Trusted Sources
+  - Initializing Clusters, Data Directories, and Initial Databases
+  - Configuring Service Accounts and Least-Privilege OS Permissions
+  - Service Management and Restart Policies on Failure
+  - Controlled Startup, Shutdown, and Restarts
+  - Liveness Checks vs. Readiness Checks vs. Verification Queries
+  - Preserving Data Across Container Lifecycles and Host Replacements
+  - Deployment Sign-Off, Config Handover, and Baseline Capture
+- level1: Configuration Management
+  level2:
+  - Classifying Settings by System, Database, and Session Scope
+  - Precedence Across Config Files, Startup Flags, and Dynamic Settings
+  - Immediate vs. Reload-Required vs. Restart-Required Changes
+  - Allocating Memory for Buffers, Queries, and Background Workers
+  - Configuring Connection, Process, and Query Resource Limits
+  - Configuring Transaction Logging, Sync, and Durability Trade-Offs
+  - Versioning Configuration with Change History and Ownership
+  - Verifying Effective Settings and Reverting Regressive Changes
+- level1: Data Storage
+  level2:
+  - Organizing Data Files, Transaction Logs, Temp Files, and Backups
+  - Choosing Disk Types by Latency, IOPS, Throughput, and Durability
+  - Planning Storage Volumes, Mount Points, and Free Space Headroom
+  - Filesystems, Permissions, Quotas, and File Descriptor Limits
+  - Monitoring Free Space, Inodes, and Storage Growth Rates
+  - Storage Snapshots and Data Consistency Requirements
+  - Why RAID and Replicas Cannot Replace Backups
+  - Migrating or Expanding Storage Volumes Without Data Loss
+  - Detecting I/O Errors, File Corruption, and Data Loss Risks
+- level1: Networking and Connectivity
+  level2:
+  - Connection Flow from Applications to the Database Service
+  - Configuring Listen Addresses, Ports, DNS, and Endpoints
+  - Network Segmentation, Firewalls, and Allowed Source Lists
+  - TLS Encryption in Transit and Server Identity Verification
+  - Managing Certificates, Expirations, and Renewals
+  - Setting Connect, Query, Transaction, and Idle Session Timeouts
+  - Limiting Concurrent Connections and Preventing Connection Storms
+  - Diagnosing DNS Errors, TLS Handshakes, Drops, and Flapping Links
+- level1: Application Integration
+  level2:
+  - Sizing Connection Pools Within the System Connection Budget
+  - Validating Pooled Connections, Reuse, and Handling Broken Links
+  - Aligning Timeouts Across the End-to-End Request Path
+  - Bounded Retries, Backoff, and Preventing Load Amplification
+  - Write Idempotency When Applications Retry
+  - Bounding Transaction Duration and Avoiding External Waits
+  - Staggering App Startups to Prevent Connection Thundering Herds
+  - Handling Endpoint Changes and Reconnecting After Failover
+  - Checking Driver Versions, Protocols, and Compatibility
+- level1: Accounts and Permissions
+  level2:
+  - Distinguishing User Identities, Service Accounts, and Roles
+  - Least Privilege by Database, Schema, and Data Object
+  - Separating App, Admin, Backup, and Monitoring Accounts
+  - Provisioning, Modifying, Revoking, and Reviewing Access
+  - Managing Passwords and Credentials in Secret Managers
+  - Rotating Credentials with Minimal Service Disruption
+  - Controlling Privileged Admin Sessions and Break-Glass Access
+  - Detecting Unused Accounts, Excess Privileges, and Shared Logins
+- level1: Data Security
+  level2:
+  - Identifying Sensitive Data and Protection Requirements
+  - Encrypting Data at Rest, Backups, and Data in Transit
+  - Encryption Key Lifecycle and Key Recovery
+  - Reducing Attack Surface by Disabling Unused Services and Extensions
+  - Protecting Logs, Exports, and Non-Production Data Copies
+  - Data Masking and Synthetic Data for Dev and Testing
+  - Tracking Vulnerabilities, Prioritizing Patches, and Post-Patch Checks
+  - Audit Logging and Tracking Data Access Actions
+  - Detecting Anomalous Access and Coordinating Security Incidents
+- level1: Observability
+  level2:
+  - Establishing Baselines and Telemetry Collection Sources
+  - Monitoring Latency, Throughput, Error Rates, and Resource Usage
+  - Monitoring CPU, Memory, Disk, Network, and Runtime Limits
+  - Monitoring Connections, Active Sessions, Queues, and Long Transactions
+  - Tracking Lock Waits, Slow Queries, and Transaction Log Health
+  - Collecting Server Logs, Error Logs, and Startup Messages
+  - Correlating Metrics, Logs, and Traces Across Apps and Databases
+  - Designing Dashboards by Service, Cluster, Host, and Database
+  - Controlling Telemetry Cost, Retention, and Sensitive Data Exposure
+- level1: Alerting and On-Call
+  level2:
+  - Turning SLOs into Actionable Alert Conditions
+  - Prioritizing Alerts by User Impact and Urgency
+  - Configuring Thresholds, Evaluation Windows, Trends, and Alert Delay
+  - Alerting on Low Disk, Connection Drops, Backup Failures, and Replica Lag
+  - Cause-Based vs. Symptom-Based Alerts and Health Checks
+  - Reducing Duplicate, Flapping, and Non-Actionable Alerts
+  - Organizing On-Call Rotations, Handovers, and Escalation Paths
+  - Linking Alerts to Runbooks and Testing End-to-End Delivery
+- level1: Data Backup
+  level2:
+  - Defining Recovery Point (RPO) and Recovery Time Objectives (RTO)
+  - Logical Backups vs. Physical Backups vs. Storage Snapshots
+  - Choosing Full, Incremental, and Differential Backups by DBMS
+  - Hot Online Backups and Consistency Requirements
+  - Archiving Transaction Logs for Point-in-Time Recovery
+  - Designing Backup Schedules, Retention, and Backup Chains
+  - Isolating Backup Storage from Source Systems and Restricting Deletes
+  - Encrypting, Checksumming, and Cataloging Backups
+  - Assessing Backup Impact on Production Load and Bandwidth
+  - Monitoring Backup Jobs, Missing Runs, and Expiration Cleanup
+- level1: Data Recovery
+  level2:
+  - Building a Recovery Plan and Selecting the Target Restore Point
+  - Preparing Target Hosts, DBMS Versions, and Decryption Keys
+  - Restoring from Logical, Physical, and Consistent Snapshot Backups
+  - Applying Backup Chains and Transaction Logs in Exact Order
+  - Point-in-Time Recovery Before Accidental Deletes or Bad Writes
+  - Partial Data Restores and Limitations of Each Approach
+  - Reconciling Schema, Row Counts, and Integrity After Restore
+  - Validating Business Flows and Apps Before Reopening Traffic
+  - Running Recovery Drills and Measuring Actual RPO and RTO
+  - Handling Corrupt Backups, Missing Logs, or Unreadable Keys
+- level1: High Availability
+  level2:
+  - Identifying Single Points of Failure and Fault Domains
+  - Choosing Redundancy Topologies by Availability and Consistency Needs
+  - Role of Elections, Quorum, and Consensus Where Supported
+  - Manual Failover vs. Automated Failover
+  - Preventing Split-Brain Writes with Node Fencing
+  - Updating Endpoints, Connection Pools, and Routing After Failover
+  - Assessing Potential Data Loss and Safe Failover Preconditions
+  - Rejoining Old Primaries and Controlled Switchback
+  - Drilling Node Failures, Network Partitions, and Zone Outages
+- level1: Replica Operations
+  level2:
+  - Provisioning Replicas and Seeding Initial Data Consistently
+  - Monitoring Replica Health, Replication Lag, and Data Drift
+  - Read Routing and Handling Read-Your-Own-Writes Requirements
+  - Managing Log Retention so Replicas Can Catch Up
+  - Impact of Long Queries and Maintenance on Replica Nodes
+  - Adding, Removing, and Replacing Nodes in Replication Topologies
+  - Diagnosing Broken Replication, Divergence, and Stalled Replicas
+  - Resyncing or Rebuilding Replicas Without Overloading the Primary
+  - 'Operating Sharded Clusters: Tracking Skew and Rebalancing Shards'
+- level1: Database Maintenance
+  level2:
+  - Scheduling Maintenance Around Traffic Patterns and Availability
+  - Updating Optimizer Statistics for Accurate Query Plans
+  - Index Maintenance and Impact of Index Rebuilds
+  - Space Reclamation, Dead Tuple Cleanup, and Defragmentation
+  - Data Integrity Checks and Detecting Storage Corruption
+  - Managing Partitioned Tables, Partition Lifecycles, and Dropping Old Data
+  - Long-Term Archiving, Batched Purges, and Retention Policies
+  - Monitoring Background Jobs, Checkpoints, and Compaction
+  - Controlling Locks, Log Volume, and Disk Usage During Maintenance
+- level1: Performance Diagnostics
+  level2:
+  - Isolating Slowdowns Across App, Network, OS, and DBMS
+  - Resource Exhaustion vs. Lock or Wait Contention
+  - Analyzing Slow Queries with Runtime Metrics and Execution Plans
+  - Detecting Execution Plan Regressions and Stale Statistics
+  - Detecting Long Transactions, Blocking Chains, and Deadlocks
+  - Analyzing Memory Pressure, Temp Files, and Disk Spills
+  - Assessing Log Write Latency, Fsync Overhead, and Background Jobs
+  - Prioritizing Load Shedding, Query Cancellation, or Session Termination
+  - Validating Hypotheses with Controlled Changes and Re-Measurement
+- level1: Capacity and Cost
+  level2:
+  - Forecasting Growth Across Data, Indexes, Logs, Temp, and Replicas
+  - Estimating Safe Headroom for Connections, CPU, Memory, and Disk
+  - Analyzing Baseline, Peak Hours, and Abnormal Traffic Spikes
+  - Load Testing with Representative Data and Traffic Profiles
+  - Vertical Scaling and Understanding Single-Node Ceilings
+  - Horizontal Scaling and Replication, Sharding, or Rebalance Costs
+  - Calculating Total Cost Across Compute, Licenses, Backups, and Transfer
+  - Rightsizing from Metrics While Keeping Incident Recovery Headroom
+  - Setting Budgets, Quotas, and Spend Alerts
+- level1: Safe Changes
+  level2:
+  - Classifying Changes by Risk, Blast Radius, and Reversibility
+  - Preparing Preconditions, Owners, and Abort Criteria
+  - Testing Changes in Production-Like Staging Environments
+  - Assessing Locks, Runtime, and Space for Schema Changes
+  - Coordinating App Deployments with Backward-Compatible Schema Changes
+  - Phased Rollouts and Limiting Change Impact Scope
+  - Preparing Rollback Plans for Config, Application, and Data
+  - Rolling Back a Change vs. Restoring Lost Data
+  - Post-Change Verification and Recording Effective Versions
+- level1: Data Migration
+  level2:
+  - Choosing a Migration Strategy by Data Size and Allowed Downtime
+  - Inventorying Data, Objects, Accounts, Extensions, and Dependencies
+  - Checking Encoding, Data Types, Time Zones, and Collation Compatibility
+  - Dump/Load, Physical Replication, and Change Data Capture (CDC)
+  - Running Initial Load and Catching Up on Ongoing Changes
+  - Reconciling Completeness, Accuracy, and Integrity at Target
+  - Executing Write Freeze and Cutting Over Traffic to the Target
+  - Designing Rollback Windows and Handling Post-Cutover Writes
+  - Monitoring the New System and Decommissioning Source Resources
+- level1: Upgrades and Patching
+  level2:
+  - Distinguishing Patch, Minor, and Major Version Upgrades
+  - Reviewing Breaking Changes and Upgrade Prerequisites
+  - Checking Drivers, Extensions, and Management Tool Compatibility
+  - Rehearsing Upgrades on a Representative Data Copy
+  - In-Place vs. Blue-Green Cluster vs. Rolling Upgrades
+  - Accounting for Backup, Format Conversion, and Index/Stats Rebuild Time
+  - Setting Checkpoints, Abort Criteria, and Downgrade Paths
+  - Validating Performance, Data Integrity, and Functionality Post-Upgrade
+- level1: Operations Automation
+  level2:
+  - Managing Infrastructure and Config as Version-Controlled Code
+  - Designing Idempotent Tasks with Pre-Execution Checks
+  - Automating Provisioning, Backups, Restore Tests, and Maintenance
+  - Scheduling, Concurrency Limits, and Mutual Exclusion Locks
+  - Configuring Timeouts, Cancellation, and Bounded Retries
+  - Managing Permissions and Credentials for Automation Accounts
+  - Logging Execution, Exit Codes, and Verification Evidence
+  - Dry Runs, Risk-Based Approvals, and Progressive Automated Rollouts
+  - Detecting Configuration Drift and Handling Partial Failures
+- level1: Incident Response
+  level2:
+  - Classifying Severity by User and Data Impact
+  - Acknowledging Alerts, Assigning Commander, and Opening Channels
+  - Gathering Evidence, Timelines, and Recent Changes
+  - Prioritizing Mitigation, Data Preservation, and Containment
+  - Choosing Load Shedding, Failover, Write Freeze, or Restore
+  - Communicating Status Updates to Stakeholders
+  - Verifying Service Recovery and Post-Incident Observation
+  - Conducting Root Cause and Contributing Factor Analysis
+  - Tracking Preventive Actions and Updating Runbooks
+- level1: Incident Playbooks
+  level2:
+  - DBMS Fails to Start or Enters Crash Loop
+  - Applications Cannot Connect or Exhaust Connection Limits
+  - Disk Full, Inode Exhaustion, or Unbounded Transaction Log Growth
+  - CPU Spike, Memory Exhaustion, or OOM Kill
+  - Hung Transactions, Long Lock Waits, and Repeated Deadlocks
+  - Sudden Query Slowdown After Data, Config, or Code Changes
+  - Replica Disconnected, Severely Lagging, or Out of Sync
+  - Accidental Data Deletion, Bad Bulk Update, or Broken Schema Change
+  - Backup Failure, Unrestorable Archive, or Data Corruption
+  - Expired Certificates, Credential Failures, or Locked Accounts
+- level1: Disaster Recovery
+  level2:
+  - Scoping Host, Cluster, Region, and Provider Outage Scenarios
+  - Designing Standby Sites Around RPO, RTO, and Service Dependencies
+  - Choosing Cold, Warm, or Hot Standby Architectures
+  - Protecting Backups Against Broad Outages, Deletion, and Ransomware
+  - Restoring Infra, Network, Identity, Keys, and Databases in Order
+  - Redirecting Apps and Validating Business Flows at the DR Site
+  - Preventing Dual Writes and Split-Brain When Primary Returns
+  - Failing Back to Primary and Reconciling Data Post-Disaster
+  - Running Periodic DR Drills, Timing Recovery, and Updating Plans
+- level1: Managed Cloud Databases
+  level2:
+  - Shared Responsibility Between Cloud Provider and Customer
+  - Configuring Private Networking, IAM, and Service Access
+  - Managing Parameter Groups, Maintenance Windows, and Auto-Patching
+  - Verifying Automated Backups, PITR, and Retention Limits
+  - Evaluating Multi-AZ High Availability and Cross-Region Replicas
+  - Monitoring Quotas, Storage Caps, and Autoscaling Triggers
+  - Tracking Provider Events and Gathering Support Diagnostics
+  - Controlling Compute, I/O, Backup, and Data Transfer Costs
+  - Planning Data Export and Cloud Exit Strategies
+- level1: Engine-Specific Operations
+  level2:
+  - Mapping General Practices to Engine Tools, Metrics, and Limits
+  - 'PostgreSQL: Operating WAL, VACUUM, Statistics, and Replication Slots'
+  - 'MySQL: Operating InnoDB, Redo Logs, Binary Logs, and Replication'
+  - 'SQL Server: Recovery Models, Transaction Logs, and Maintenance Jobs'
+  - 'Document Databases: Operating Replica Sets, Indexes, and Sharding'
+  - 'Key-Value Stores: Memory Limits, Eviction, and Persistence'
+  - 'LSM-Tree Distributed Stores: Compaction, Repair, and Headroom'
+  - Verifying Commands per Engine Version and Avoiding Blind Porting
+- level1: Data Governance
+  level2:
+  - Assigning Ownership, Criticality, and Retention to Datasets
+  - Inventorying Primary Data, Replicas, Exports, and Backups
+  - Enforcing Retention, Access Restrictions, and Deletion Policies
+  - Handling Deletion Requests When Data Persists in Backups
+  - Retaining Audit Evidence of Access, Changes, and Operations
+  - Periodic Reviews of Permissions, Security, Backups, and Recoverability
+  - Controlling Data Integrity and Discrepancy Remediation
+  - Managing Exceptions, Residual Risk, and Remediation Plans
+- level1: Decommissioning
+  level2:
+  - Inventorying Remaining Dependent Apps, Jobs, and Users
+  - Confirming Sunset Criteria and Data Retention Requirements
+  - Archiving Retained Data and Verifying Readability
+  - Stopping Writes, Blocking New Connections, and Verifying Zero Traffic
+  - Revoking Accounts, Credentials, Certificates, and Network Rules
+  - Purging Data, Encryption Keys, and Replicas per Approved Policy
+  - Reclaiming Hosts, Storage, Cloud Services, and Monitoring Assets
+  - Updating System Catalogs, Docs, and Decommission Evidence
+- level1: Operations Labs
+  level2:
+  - Build a Test Environment and Record System Baselines
+  - Configure Least Privilege, TLS Connections, and Credential Rotation
+  - Build Monitoring Dashboards and Test End-to-End Alerting
+  - Back Up, Execute Point-in-Time Recovery, and Reconcile Data
+  - Simulate Connection Drops, Full Disk, and Lock Waits in Isolation
+  - Drill Failover and Verify Application Reconnection
+  - Execute a Config Change or Upgrade with a Rollback Plan
+  - Write an Evidence-Based Incident Report and Update Runbooks
+  - Sign Off on Operational Readiness Using RPO, RTO, and SLO Metrics

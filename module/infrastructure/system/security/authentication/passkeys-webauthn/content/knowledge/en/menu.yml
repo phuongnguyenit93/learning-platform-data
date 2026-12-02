@@ -1,0 +1,359 @@
+menu:
+- level1: Passkeys Overview
+  level2:
+  - What Passkeys Are and Problems with Password Authentication
+  - Relationships Among Passkeys, WebAuthn, FIDO2, and CTAP
+  - What a Public-Key Credential Is
+  - Passwordless Login vs. Multi-Factor Authentication
+  - Phishing Resistance and Its Protection Boundaries
+  - Comparing Passkeys with Passwords, OTPs, Magic Links, and Security Keys
+  - Actors Involved in Creating and Using a Passkey
+  - Benefits, Trade-Offs, and Suitable Use Cases
+  - Learning Path and Prerequisites
+- level1: Cryptographic Foundations
+  level2:
+  - Public-Private Key Pairs in Authentication
+  - Signing Challenges Instead of Sending Shared Secrets
+  - Hash Functions, Digital Signatures, and Message Verification
+  - Cryptographic Randomness and Challenge Unpredictability
+  - Signature Algorithms and Capability Negotiation
+  - Signature-Based Authentication vs. Data Encryption
+  - Where Private Keys Are Stored and Protected
+  - Server-Side Public Keys and Consequences of Tampering
+  - Why TLS Remains Essential Alongside Public-Key Authentication
+- level1: FIDO Ecosystem
+  level2:
+  - How WebAuthn Governs Communication Between Web Apps and Clients
+  - How CTAP Governs Communication with Authenticators
+  - How FIDO2 Combines WebAuthn and CTAP
+  - Relationship to FIDO U2F and Legacy Credentials
+  - Built-In Authenticators, Roaming Security Keys, and Mobile Devices
+  - Passkey Providers and Platform Credential Managers
+  - Role of Standards, Certification, and Interoperability Testing
+  - Spec Requirements vs. Product-Specific Policies
+  - Tracking Spec Versions Without Assuming Universal Device Support
+- level1: Roles and Trust Flows
+  level2:
+  - Relying Party (RP) and User Accounts
+  - Browsers, Client Apps, Operating Systems, and Authenticators
+  - Identity Providers and Relying Federated Applications
+  - Data Flow Across Server, Browser, and Authenticator
+  - Trust Boundaries Between Frontend Code and Verification Servers
+  - Who Generates Challenges, Holds Keys, and Verifies Signatures
+  - Account Identity vs. Local Device Unlock
+  - Threat Model When Devices, Accounts, or Apps Are Compromised
+  - Assurance Limits When a Component Lies Outside the Trust Boundary
+- level1: Credential Types
+  level2:
+  - Discoverable Credentials
+  - Non-Discoverable Credentials and allowCredentials Lists
+  - Relationship Between Resident Keys and Discoverable Credentials
+  - Device-Bound Passkeys vs. Synced Passkeys
+  - Platform Authenticators vs. Cross-Platform Authenticators
+  - Identifier-First Login vs. Usernameless Login
+  - Multiple Credentials per Account and Multiple Accounts per Device
+  - Distinct Roles of Credential ID, User Handle, and Public Key
+  - Choosing Credential Types by Use Case and Assurance Level
+- level1: RP ID and Origin
+  level2:
+  - How RP ID Scopes Credential Usage
+  - 'Origins: Scheme, Hostname, and Port'
+  - Validity Rules Between RP ID and Origin
+  - RP ID Hash Inside Authenticator-Signed Data
+  - Trust Boundaries for Subdomains and Shared Domains
+  - Development, Staging, and Production Domains
+  - Domain Renames and Impact on Registered Passkeys
+  - Embedding in iframes, Permissions Policy, and Cross-Origin Rules
+  - Native Apps and Domain Association Mechanisms
+  - Preventing Overly Broad Origin Allowlists or Untrusted Origin Input
+- level1: Authenticators
+  level2:
+  - Platform Authenticators, USB Security Keys, and NFC Tokens
+  - 'Transports: USB, NFC, BLE, and Hybrid'
+  - Hardware-Backed Key Storage vs. Software Keystores
+  - Authenticator PINs vs. Device Unlock Credentials
+  - Local Biometrics for User Verification
+  - Credential Storage Limits and Device Management
+  - Device Loss, Authenticator Resets, and Credential Impact
+  - Detecting Device Capabilities Without Guessing from OS
+  - Selecting Authenticators by Portability, Availability, and Assurance
+- level1: User Presence and Verification
+  level2:
+  - What User Presence (UP) Is
+  - What User Verification (UV) Is
+  - Tap vs. PIN Entry vs. Biometric Verification
+  - required, preferred, and discouraged Policies for userVerification
+  - UP and UV Flags in Authenticator Data
+  - Enforcing UV Server-Side According to Policy
+  - Passwordless Sign-In vs. Second-Factor Key Usage
+  - Limits of Inferring Assurance Level or Factor Count from One Assertion
+  - Accessibility When Users Cannot Use Biometrics
+- level1: Challenges and Ceremonies
+  level2:
+  - Generating Challenges with a CSPRNG
+  - Binding Challenges to Registration or Authentication Ceremonies
+  - Challenge Expiration and Single-Use Policies
+  - Binding Ceremonies to Sessions or Request Context
+  - Server-Side Challenge Storage vs. Stateless Alternatives
+  - Handling Multiple Tabs, Devices, and Concurrent Requests
+  - Handling Expiration, Cancellations, and Retried Requests
+  - Preventing Cross-Ceremony Response Reuse
+  - Preventing Replay Attacks Without Treating Challenges as Proof Alone
+- level1: Registration Flow
+  level2:
+  - Pre-Authentication Requirements Before Adding a Credential
+  - Constructing PublicKeyCredentialCreationOptions on the Server
+  - Configuring rp, user, challenge, and pubKeyCredParams
+  - Choosing authenticatorSelection and residentKey Policies
+  - Excluding Existing Credentials via excludeCredentials
+  - Selecting Attestation Conveyance and Required Extensions
+  - Calling navigator.credentials.create() and Handling User Prompts
+  - Receiving the New Credential and Sending It to the Server
+  - Finalizing Verified Registration and Notifying the User
+- level1: Registration Verification
+  level2:
+  - Parsing clientDataJSON and Checking type == webauthn.create
+  - Matching the Challenge Against an Active Registration Ceremony
+  - Validating Origin and Cross-Origin Context When Applicable
+  - Parsing attestationObject and Authenticator Data
+  - Checking RP ID Hash, UP Flag, and UV Requirements
+  - Extracting Credential ID and COSE Public Key
+  - Validating Allowed Algorithms and Key Structure
+  - Verifying Attestation by Policy Instead of Trusting Blindly
+  - Preventing Account Misbinding and Duplicate Credential IDs
+  - Storing Credentials Atomically and Invalidating Used Challenges
+- level1: Credential Data Model
+  level2:
+  - Relationship Between User Accounts and Credentials
+  - Storing Credential IDs Consistently as Binary or Base64url
+  - Storing Public Keys, Algorithms, and Verification Metadata
+  - Opaque, Stable User Handles Free of Personal Data
+  - Signature Counters and Initial Value Semantics
+  - Storing Transports, Friendly Names, and Last-Used Timestamps
+  - Recording Backup Eligibility and Backup State
+  - Policies for Storing AAGUID, Attestation, and Device Metadata
+  - Active, Disabled, and Revoked Credential States
+  - Protecting Data Integrity and Uniqueness Constraints in Storage
+- level1: Authentication Flow
+  level2:
+  - Constructing PublicKeyCredentialRequestOptions on the Server
+  - Setting rpId, challenge, timeout, and userVerification
+  - Account-Scoped Sign-In Using allowCredentials
+  - Usernameless Sign-In Using Discoverable Credentials
+  - Calling navigator.credentials.get() and Credential Selection
+  - Receiving the Authenticator Assertion from the Browser
+  - Sending clientDataJSON, authenticatorData, Signature, and userHandle
+  - Resolving the User Account from a Verified Credential
+  - Establishing a Session After Verification Completes
+  - Handling Cancellations, Missing Credentials, and Fallback Options
+- level1: Assertion Verification
+  level2:
+  - Checking Credential ID Scope and Account Ownership
+  - Checking type == webauthn.get in clientDataJSON
+  - Matching Challenge, Expiration, and Ceremony State
+  - Validating Origin, RP ID Hash, and Application Context
+  - Checking User Presence and User Verification Flags
+  - Verifying Signature Over authenticatorData || SHA-256(clientDataJSON)
+  - Validating userHandle When Returned and Handling Absent Cases
+  - Evaluating signCount and Limits with Synced Authenticators
+  - Checking Backup Flags Against Configured Policy
+  - Updating Credential State Safely Under Concurrent Assertions
+- level1: WebAuthn Data Formats
+  level2:
+  - ArrayBuffer, Binary Data, and Base64url Encoding
+  - Distinguishing id, rawId, and Credential ID
+  - Structure of clientDataJSON and Preserving Raw Bytes
+  - Authenticator Data Layout and Conditional Fields
+  - 'Flags: UP, UV, BE, BS, AT, and ED'
+  - CBOR Encoding in attestationObject and COSE Key Objects
+  - Converting COSE Public Keys for Verification Libraries
+  - Signed Data vs. App-Provided Metadata and Transport Hints
+  - Size Bounds, Type Validation, and Handling Malformed Payloads
+- level1: Attestation
+  level2:
+  - What Authenticator Attestation Answers
+  - Attestation Statements vs. Authentication Assertions
+  - Attestation Conveyance Options and UX Impact
+  - None, Self, Basic, and AttCA Trust Models
+  - AAGUID, Authenticator Characteristics, and Inference Limits
+  - Verifying Attestation Format, Signatures, and Certificate Chains
+  - FIDO Metadata Service (MDS) and Trust Status Updates
+  - Enterprise Attestation and Controlled Rollouts
+  - Trade-Offs Between Device Control, Compatibility, and Privacy
+  - Handling Missing or Rejected Attestations
+- level1: CTAP and FIDO2
+  level2:
+  - Role of CTAP in Credential Creation and Assertion Retrieval
+  - Discovering Authenticator Capabilities and Selecting CTAP Versions
+  - Communicating with Authenticators Over USB and NFC
+  - CTAP ClientPIN, User Verification, and Authenticator Permissions
+  - Managing On-Device Discoverable Credentials via CTAP
+  - Backward Compatibility with FIDO U2F Authenticators
+  - Timeouts, Physical Touch Prompts, and Transport Errors
+  - Boundary Between WebAuthn Apps and the CTAP Transport Layer
+  - Why Web Applications Do Not Implement CTAP Directly
+- level1: Synced Passkeys
+  level2:
+  - Device-Bound Keys vs. Backup-Eligible Credentials
+  - Role of Ecosystem Accounts and Passkey Providers
+  - Syncing Keys Across User-Authorized Devices
+  - Protecting Synced Credentials and Provider Trust Models
+  - Server-Side Semantics of BE and BS Flags
+  - Why Signature Counters Do Not Increment Globally Across Synced Copies
+  - New Devices, Passkey Vault Recovery, and Risk Context Shifts
+  - Limits on RP Control Over Passkey Synchronization
+  - Policies for Accepting Synced Passkeys by Risk Sensitivity
+  - Synced Passkeys vs. Registering Multiple Independent Credentials
+- level1: Cross-Device Authentication
+  level2:
+  - Signing In on One Device Using a Passkey on Another
+  - Hybrid Transport Flow and the Role of QR Codes
+  - Proximity Verification Requirements Between Devices
+  - Tunnel/Relay Channel vs. End-to-End Signed Assertion Data
+  - Confirming on Mobile and Returning Assertions to the Client
+  - Cross-Device Authentication vs. Credential Copying
+  - Network, Bluetooth, and Enterprise Device Policy Constraints
+  - QR-Phishing Risks and Safe Confirmation UX
+  - Designing Guidance, Error Handling, and Fallback Flows
+- level1: Sign-In User Experience
+  level2:
+  - Explicit Passkey Button vs. Autofill-Assisted Sign-In
+  - Conditional Mediation and Capability-Based Credential Prompts
+  - Configuring HTML autocomplete="webauthn" Correctly
+  - Account Chooser UX When Multiple Credentials Exist
+  - Feature Detection via WebAuthn APIs Instead of User-Agent Sniffing
+  - Naming Credentials and Clear Enrollment Prompts
+  - Distinguishing User Cancellation from Technical or Eligibility Errors
+  - Supporting External Security Keys When Platform Auth Is Unavailable
+  - Accessibility, Localization, and Shared-Device Flows
+  - Preventing Account Enumeration in Error Messages
+- level1: Credential Lifecycle
+  level2:
+  - Adding a New Passkey to an Authenticated Account
+  - Requiring Step-Up Auth Before Enrolling New Credentials
+  - Listing, Renaming, and Viewing Credential Usage History
+  - Enrolling Multiple Authenticators for Redundancy
+  - Disabling or Revoking Credentials Server-Side on Device Loss
+  - Deleting at the RP vs. Deleting from the User's Passkey Manager
+  - Device Replacement, Authenticator Reset, and Provider Switching
+  - Signaling Credential State Updates via Signal API Where Supported
+  - Closing Accounts and Unlinking Associated Credentials
+  - Notifying Users on Auth Changes and Detecting Anomalies
+- level1: Account Recovery
+  level2:
+  - Why Account Recovery Is Core to Authentication Design
+  - Backup via Multiple Passkeys or Distinct Authenticators
+  - 'Recovery Codes: Issuing, Hashing, and Single-Use Consumption'
+  - Ecosystem Account Recovery vs. RP-Managed Recovery
+  - Manual Support Recovery and Identity Verification
+  - Bounding Email, SMS, and Password Fallbacks by Risk Level
+  - Preventing Weak Fallbacks from Undermining Phishing Resistance
+  - Cool-Down Delays, Alerts, and Contesting Suspicious Recovery
+  - Revoking Sessions and Old Credentials During Controlled Recovery
+  - Running Total-Device-Loss Drills and Testing Recovery UX
+- level1: Sessions and Authorization
+  level2:
+  - An Assertion Proves Authentication, Not a Persistent Session
+  - Issuing and Hardening Session Cookies or Tokens Post-Auth
+  - Recording Auth Timestamp and UV Assurance in Session Context
+  - Step-Up Re-Authentication for Auth Changes and Sensitive Actions
+  - Signing Out Does Not Delete Registered Passkeys
+  - Revoking a Credential Does Not Automatically End Active Sessions
+  - Enforcing Access Control and Ownership Checks Post-Login
+  - Propagating Authentication Context via IdPs in SSO
+  - Binding Sensitive Operations to Explicit Transaction Context
+- level1: Threats and Defenses
+  level2:
+  - Domain Phishing and Cryptographic RP ID/Origin Binding
+  - Assertion Replay and Reused Challenge Attacks
+  - Attacker Credential Injection into a Victim Account
+  - Post-Authentication Session Hijacking
+  - XSS, Endpoint Malware, and Tampered Client Frontends
+  - Account Takeover via Passkey Sync Cloud or Recovery Flows
+  - Subdomain Abuse and Overly Permissive Origin Configs
+  - Tampering with Stored Public Keys or Account Mappings
+  - Denial-of-Service and Parser Exploits on CBOR/COSE Inputs
+  - Layered Defenses Mapped to Each Trust Boundary
+- level1: Privacy
+  level2:
+  - Local Biometrics vs. What the Relying Party Actually Receives
+  - Minimizing PII in User Handles and Account Identifiers
+  - Preventing Cross-RP Tracking via Unlinkable Credentials
+  - Attestation, Device Fingerprinting, and Identity Correlation Risks
+  - Never Storing Biometrics or Private Keys on RP Servers
+  - Governing Logs Containing Credential IDs and Device Metadata
+  - Retention Periods, Access Controls, and Credential Data Deletion
+  - Transparent User Disclosures on Passkeys, Syncing, and Fallbacks
+  - Designing Telemetry Analytics Without Excessive Data Collection
+- level1: Enterprise Context
+  level2:
+  - Selecting Assurance Levels by User Role and Resource Sensitivity
+  - Corporate-Issued Security Keys vs. BYOD Managed Devices
+  - Policies for Device-Bound vs. Synced Credentials
+  - Enterprise Attestation and Allowlisting Authenticator Models
+  - Integrating Authentication with MDM and Device Risk Signals
+  - Onboarding, Role Changes, and Offboarding Revocation
+  - Privileged Admin Access and Break-Glass Fallbacks
+  - Shared Workstations, Frontline Workers, and Restricted Networks
+  - Combining Passkeys with SSO, MFA, and Conditional Access
+- level1: Application Architecture
+  level2:
+  - Separating Begin and Finish Endpoints for Registration and Login
+  - Designing Challenge Stores and Credential Repositories
+  - Selecting Maintained, Spec-Compliant WebAuthn Libraries
+  - Keeping All Security-Critical Verification Server-Side
+  - Defining Binary/Base64url API Contracts Between Client and Server
+  - Handling CSRF Protection and Ceremony State on Credential Endpoints
+  - Deploying Behind Reverse Proxies, Load Balancers, and Multiple Domains
+  - Ensuring Consistency During Concurrent Credential and Counter Updates
+  - Multi-Tenancy, Multiple RP IDs, and Isolated Origin Allowlists
+  - Designing Error Responses, Rate Limiting, and Observability
+- level1: Integration and Extensions
+  level2:
+  - Browser WebAuthn vs. Native Platform Passkey APIs
+  - Associating Mobile Apps with Trusted Web Domains
+  - Unifying Accounts Across Web, Mobile, and Identity Providers
+  - Checking Browser, OS, and Authenticator Support Matrices
+  - WebAuthn Extensions and Enabling Only What Is Needed
+  - Validating Extension Outputs According to Spec Semantics
+  - PRF Extension and Key Material Derivation Where Supported
+  - Extension Compatibility Limits Across Authenticators
+  - Graceful Degradation When Optional Extensions Are Absent
+- level1: Rollout and Migration
+  level2:
+  - Auditing Existing Login and Account Recovery Flows
+  - Selecting Pilot Cohorts and Rollout Scenarios
+  - Introducing Passkeys Alongside Existing Auth Methods
+  - Timing Passkey Enrollment Prompts After Trusted Sign-Ins
+  - Transitioning from Second-Factor Keys to Passwordless Sign-In
+  - Defining Fallback Policies and Criteria for Retiring Passwords
+  - Training Support Teams and Authoring User Help Docs
+  - Tracking Enrollment, Sign-In Success, and Drop-Off Rates
+  - Handling Incompatibilities and Partial Rollback Plans
+  - Assessing Risks Before Expanding to High-Privilege Accounts
+- level1: Operations and Incidents
+  level2:
+  - Logging Registration, Authentication, Addition, Deletion, and Revocation
+  - Correlating Events Without Logging Sensitive Auth Material
+  - Diagnosing Challenge, Origin, RP ID, UV, and Signature Errors
+  - Analyzing Failure Rates by Platform Using Minimized Telemetry
+  - Monitoring signCount Anomalies Without Breaking Synced Passkeys
+  - Responding to Lost Devices, Suspect Credentials, and Hijacked Sessions
+  - Responding to Authenticator Metadata Trust Status Changes
+  - Backing Up and Restoring Credential Stores and Policies
+  - Validating Domain, Library, and Policy Changes for Compatibility
+  - Running Incident Drills and Improving Recovery Playbooks
+- level1: Testing and Labs
+  level2:
+  - Diagramming Registration and Sign-In Flows with Trust Boundaries
+  - Practicing with Virtual Authenticators and Hardware Keys
+  - Inspecting Sample clientDataJSON, Authenticator Data, and COSE Keys
+  - Testing Invalid, Expired, and Reused Challenges
+  - Testing Invalid Origins, RP IDs, Ceremony Types, and Signatures
+  - Testing UP, UV, signCount, and Backup Flag Policies
+  - Testing Identifier-First, Usernameless, and Multi-Account Sign-In
+  - Testing Multiple Tabs, Concurrent Requests, and Multi-Device Sync
+  - Testing Device Loss, Credential Revocation, and Active Sessions
+  - Testing Accessibility, Fallback Paths, and Safe Error Messages
+  - Building a Browser, Platform, and Authenticator Compatibility Matrix
+  - Designing a Reference Implementation and Security Acceptance Criteria

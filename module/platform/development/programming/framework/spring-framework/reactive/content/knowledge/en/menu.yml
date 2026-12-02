@@ -1,403 +1,403 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Lập trình phản ứng là gì và vì sao Spring hỗ trợ
-  - Phân biệt đồng bộ, bất đồng bộ, chặn và không chặn
-  - Luồng dữ liệu, tín hiệu và xử lý theo sự kiện
-  - Điều tiết nhu cầu (backpressure) giữa bên phát và bên nhận
-  - Quan hệ giữa Reactive Streams, Reactor, Reactor Netty và WebFlux
-  - So sánh mô hình xử lý của Spring MVC và Spring WebFlux
-  - Khi nào reactive phù hợp và khi nào làm tăng độ phức tạp
-  - Phân biệt khả năng chịu tải với tốc độ một yêu cầu
-  - Lộ trình từ chuỗi Reactor đến ứng dụng reactive hoàn chỉnh
+  - What reactive programming is and why Spring supports it
+  - Distinguishing synchronous, asynchronous, blocking, and non-blocking execution
+  - Data streams, signals, and event-driven processing
+  - Demand regulation (backpressure) between publishers and subscribers
+  - Relationship among Reactive Streams, Reactor, Reactor Netty, and WebFlux
+  - Comparing Spring MVC and Spring WebFlux processing models
+  - When reactive fits well vs. when it adds unnecessary complexity
+  - Distinguishing scalability under concurrency from single-request latency
+  - Roadmap from Reactor pipelines to a complete reactive application
 - level1: Reactive Streams
   level2:
-  - Vai trò của Publisher, Subscriber, Subscription và Processor
-  - Trình tự onSubscribe, onNext, onError và onComplete
-  - request(n) và số phần tử đang được yêu cầu
-  - Tín hiệu kết thúc, hủy đăng ký và quy tắc không phát null
-  - Tuần tự tín hiệu trong một subscription
-  - Đăng ký nhiều lần và trạng thái riêng của mỗi bên nhận
-  - Quan hệ với java.util.concurrent.Flow và các bộ chuyển đổi
-  - Giới hạn bảo đảm của giao thức khi nguồn không thể giảm tốc
-- level1: Mono và Flux
+  - Roles of Publisher, Subscriber, Subscription, and Processor
+  - 'Signal lifecycle: onSubscribe, onNext, onError, and onComplete'
+  - request(n) and tracking outstanding downstream demand
+  - Terminal signals, cancellation, and the no-null emission rule
+  - Serialized signal guarantees within a single subscription
+  - Multiple subscriptions and per-subscriber state isolation
+  - Relationship with java.util.concurrent.Flow and stream adapters
+  - Protocol guarantee limits when a source cannot slow down
+- level1: Mono and Flux
   level2:
-  - Mono biểu diễn kết quả từ không đến một phần tử
-  - Flux biểu diễn chuỗi từ không đến nhiều phần tử
-  - Phân biệt chuỗi rỗng, chuỗi lỗi và chuỗi không kết thúc
-  - Mono<Void> biểu diễn hoàn tất mà không mang dữ liệu
-  - Phân biệt lắp ghép chuỗi với thực thi khi đăng ký
-  - Toán tử trả về publisher mới và yêu cầu nối đúng chuỗi
-  - subscribe, Disposable và quyền kiểm soát subscription
-  - Vì sao WebFlux thường là bên thực hiện subscribe
-- level1: Tạo nguồn dữ liệu
+  - Mono representing zero or one item
+  - Flux representing zero to many items
+  - Distinguishing empty streams, error streams, and never-ending streams
+  - Mono<Void> representing completion without a value
+  - Assembly time vs. execution time upon subscription
+  - Why operators return new publishers and require proper chaining
+  - subscribe, Disposable, and subscription control
+  - Why WebFlux typically owns the terminal subscribe call
+- level1: Creating Sources
   level2:
-  - Tạo dữ liệu có sẵn bằng just, fromIterable và range
-  - justOrEmpty cho giá trị có thể thiếu
-  - Trì hoãn tính toán bằng defer, fromSupplier và fromCallable
-  - Tạo tín hiệu hoàn tất, lỗi và never
-  - Nguồn theo thời gian bằng interval và delay
-  - Chuyển CompletableFuture thành Mono và xem xét thời điểm khởi chạy
-  - Phát đồng bộ từng phần tử bằng generate
-  - Tích hợp API callback qua create và xử lý yêu cầu hủy
-  - Phân biệt tạo publisher với bọc một lệnh chặn đã thực thi
-- level1: Biến đổi dữ liệu
+  - Creating eager sources with just, fromIterable, and range
+  - justOrEmpty for potentially absent values
+  - Deferring computation with defer, fromSupplier, and fromCallable
+  - Creating completion, error, and never signals
+  - Time-based sources with interval and delay
+  - Converting CompletableFuture into Mono and watching eager start semantics
+  - Generating synchronous sequences item by item with generate
+  - Bridging callback APIs with create and handling cancellation
+  - Distinguishing lazy publisher creation from wrapping an already-executed blocking call
+- level1: Transforming Data
   level2:
-  - map cho biến đổi đồng bộ một phần tử
-  - flatMap cho công việc trả về publisher
-  - concatMap để xử lý tuần tự và giữ thứ tự
-  - flatMapSequential để kết hợp đồng thời nhưng phát theo thứ tự
-  - switchMap để chuyển sang công việc mới nhất
-  - filter, filterWhen và xử lý giá trị không hợp lệ
-  - handle cho logic phát có điều kiện
-  - collectList, collectMap, reduce và scan
-  - then, thenReturn và hệ quả loại bỏ giá trị đầu vào
-  - transform và transformDeferred để tái sử dụng chuỗi xử lý
-- level1: Ghép và chia luồng
+  - map for synchronous one-to-one transformations
+  - flatMap for asynchronous work returning publishers
+  - concatMap for sequential processing preserving strict order
+  - flatMapSequential for concurrent execution with ordered emission
+  - switchMap for switching to the latest inner publisher
+  - filter, filterWhen, and handling invalid elements
+  - handle for synchronous conditional emission and mapping
+  - collectList, collectMap, reduce, and scan
+  - then, thenReturn, and discarding upstream values
+  - transform and transformDeferred for reusable operator pipelines
+- level1: Combining and Splitting Streams
   level2:
-  - concat và merge cho các nguồn có quan hệ thời gian khác nhau
-  - zip để ghép giá trị tương ứng từ nhiều nguồn
-  - combineLatest và dữ liệu cập nhật liên tục
-  - when, and và phối hợp tín hiệu hoàn tất
-  - defaultIfEmpty và switchIfEmpty
-  - Ảnh hưởng của nguồn empty hoặc Mono<Void> trong zip
-  - firstWithValue và firstWithSignal
-  - buffer, window và groupBy
-  - Nguy cơ giữ dữ liệu, nhóm không được tiêu thụ và bộ nhớ tăng
+  - concat and merge for combining sources with different timing semantics
+  - zip for pairing corresponding items across multiple sources
+  - combineLatest for continuously updated data sources
+  - when, and, and coordinating completion signals
+  - defaultIfEmpty and switchIfEmpty
+  - Impact of empty sources or Mono<Void> inside zip
+  - firstWithValue and firstWithSignal
+  - buffer, window, and groupBy
+  - Risks of buffering data, unconsumed groups, and memory growth
 - level1: Backpressure
   level2:
-  - Theo dõi nhu cầu từ downstream về upstream
-  - Những cách đăng ký yêu cầu không giới hạn
-  - Điều khiển request bằng BaseSubscriber
-  - limitRate và sự khác biệt với giới hạn yêu cầu theo thời gian
-  - Prefetch và concurrency trong toán tử kết hợp
-  - buffer và window làm thay đổi đơn vị nhu cầu
-  - Lựa chọn buffer có giới hạn, drop, latest hoặc báo lỗi
-  - Xử lý tràn và quan sát dữ liệu bị loại bỏ
-  - Giới hạn điều tiết xuyên HTTP, bộ đệm mạng và phía khách
-- level1: Luồng thực thi
+  - Tracing demand propagation from downstream to upstream
+  - Operations that issue unbounded demand requests
+  - Controlling request amounts manually with BaseSubscriber
+  - limitRate vs. time-based rate limiting
+  - Prefetch and concurrency in flattening and combining operators
+  - How buffer and window alter demand units
+  - Choosing bounded buffer, drop, latest, or error overflow strategies
+  - Handling overflow and observing dropped elements
+  - End-to-end throttling limits across HTTP, socket buffers, and clients
+- level1: Execution Threads and Schedulers
   level2:
-  - Reactor không tự tạo luồng mới cho mọi Mono hoặc Flux
-  - Mô hình event loop và tác hại của lệnh chặn
-  - publishOn thay đổi nơi xử lý các toán tử phía sau
-  - subscribeOn điều khiển quá trình đăng ký với nguồn
-  - Vị trí đổi Scheduler và chi phí chuyển luồng
-  - single, parallel và boundedElastic
-  - Cô lập lệnh chặn bằng fromCallable kết hợp boundedElastic
-  - Giới hạn số luồng, hàng đợi và áp lực lên tài nguyên đích
-  - Luồng ảo với boundedElastic và điều kiện phiên bản, cấu hình
-  - Trạng thái dùng chung và tính an toàn luồng giữa nhiều subscription
-- level1: Lỗi và thử lại
+  - Why Reactor does not spawn threads automatically for every Mono or Flux
+  - The event-loop model and the impact of blocking calls
+  - publishOn changing the execution context for downstream operators
+  - subscribeOn controlling the thread used for upstream subscription
+  - Placement of Scheduler boundaries and thread-switching overhead
+  - single, parallel, and boundedElastic schedulers
+  - Isolating blocking work with fromCallable and boundedElastic
+  - Thread caps, queues, and backpressure on downstream resources
+  - 'Virtual threads with boundedElastic: version and configuration prerequisites'
+  - Shared mutable state and thread safety across concurrent subscriptions
+- level1: Errors and Retries
   level2:
-  - onError là tín hiệu kết thúc chuỗi
-  - onErrorReturn và giá trị thay thế cố định
-  - onErrorResume và chuyển sang nguồn dự phòng
-  - onErrorMap để chuyển đổi lỗi kỹ thuật thành lỗi nghiệp vụ
-  - doOnError chỉ quan sát và không phục hồi chuỗi
-  - Vị trí xử lý lỗi trong từng phần tử so với toàn chuỗi
-  - timeout và phân biệt hết thời gian với lỗi kết nối
-  - retry, retryWhen và việc đăng ký lại vào nguồn
-  - Giới hạn thử lại, thời gian lùi và nhiễu ngẫu nhiên
-  - Tính lũy đẳng, tác dụng phụ và nguy cơ lặp thao tác ghi
-  - Giới hạn onErrorContinue và trường hợp nên xử lý cục bộ
-- level1: Hủy và tài nguyên
+  - onError as a terminal stream signal
+  - onErrorReturn for static fallback values
+  - onErrorResume for switching to fallback publishers
+  - onErrorMap for translating technical exceptions into domain errors
+  - Why doOnError only observes and never recovers a stream
+  - Per-item error handling vs. whole-pipeline error handling
+  - timeout and distinguishing timeouts from connection failures
+  - retry, retryWhen, and re-subscribing to the upstream source
+  - Retry limits, exponential backoff, and jitter
+  - Idempotence, side effects, and duplicate-write risks on retry
+  - Limitations of onErrorContinue and preferring localized error handling
+- level1: Cancellation and Resources
   level2:
-  - Lan truyền cancel khi bên nhận không cần thêm dữ liệu
-  - Hủy không đồng nghĩa với dừng công việc bên ngoài ngay lập tức
-  - doOnCancel, doOnTerminate và doFinally
-  - using và usingWhen cho vòng đời tài nguyên
-  - Dọn dẹp khi hoàn tất, lỗi hoặc hủy đăng ký
-  - Giải phóng phần tử bị loại bỏ với doOnDiscard
-  - Tránh subscribe lồng nhau làm mất liên kết lỗi và hủy
-  - Quản lý Scheduler, subscription và tài nguyên tự tạo
+  - Cancel propagation when downstream no longer needs items
+  - Why cancellation does not immediately abort external work
+  - doOnCancel, doOnTerminate, and doFinally
+  - using and usingWhen for scoped resource lifecycles
+  - Cleaning up on completion, error, or cancellation
+  - Releasing discarded items with doOnDiscard
+  - Avoiding nested subscribe calls that break error and cancel propagation
+  - Managing custom Schedulers, subscriptions, and owned resources
 - level1: Reactor Context
   level2:
-  - Vì sao ThreadLocal không đủ cho chuỗi đổi luồng
-  - Context và ContextView gắn với subscription
-  - Ghi ngữ cảnh bằng contextWrite
-  - Đọc ngữ cảnh bằng deferContextual
-  - Hướng truyền ngữ cảnh và ảnh hưởng vị trí toán tử
-  - Cô lập ngữ cảnh trong các chuỗi con
-  - Truyền mã tương quan và thông tin yêu cầu
-  - Tích hợp truyền ngữ cảnh và giới hạn với MDC, thư viện ngoài
-- level1: Nguồn nóng và lạnh
+  - Why ThreadLocal breaks across thread-switching reactive pipelines
+  - Context and ContextView bound to each subscription
+  - Writing context values with contextWrite
+  - Reading context values with deferContextual
+  - Bottom-up context propagation and operator placement effects
+  - Isolating context overrides inside nested sub-pipelines
+  - Propagating correlation IDs and request metadata
+  - Context propagation integration and limits with MDC and external libraries
+- level1: Hot and Cold Sources
   level2:
-  - Phân biệt nguồn cold với nguồn hot
-  - Dữ liệu tạo lúc lắp ghép và lúc đăng ký
-  - Chia sẻ subscription bằng share và publish
-  - ConnectableFlux, connect, autoConnect và refCount
-  - cache, replay và giới hạn lưu giữ dữ liệu
-  - Sinks.One và Sinks.Many
-  - Unicast, multicast và replay theo nhu cầu sử dụng
-  - tryEmit, emit và xử lý phát đồng thời, tràn bộ đệm
-  - Vòng đời bên nhận, đăng ký muộn và nguy cơ rò rỉ
-- level1: Khởi động WebFlux
+  - Distinguishing cold publishers from hot publishers
+  - Data captured at assembly time vs. subscription time
+  - Sharing subscriptions with share and publish
+  - ConnectableFlux, connect, autoConnect, and refCount
+  - cache, replay, and bounded retention limits
+  - Sinks.One and Sinks.Many
+  - Unicast, multicast, and replay sinks by use case
+  - tryEmit, emit, concurrent emission handling, and buffer overflow
+  - Subscriber lifecycles, late subscribers, and memory leak risks
+- level1: Bootstrapping WebFlux
   level2:
-  - Chuẩn bị phiên bản Spring, Reactor và thư viện máy chủ tương thích
-  - Vai trò của spring-web, spring-webflux và Reactor Netty
-  - Khởi tạo cấu hình WebFlux và endpoint tối thiểu
-  - Kết nối HttpHandler với máy chủ hỗ trợ không chặn
-  - Phân biệt cấu hình Framework với tự cấu hình Spring Boot
-  - Quan sát yêu cầu, phản hồi và tín hiệu hoàn tất đầu tiên
-  - Đóng máy chủ, context và tài nguyên mạng đúng vòng đời
-- level1: Luồng xử lý WebFlux
+  - Aligning compatible Spring, Reactor, and HTTP server library versions
+  - Roles of spring-web, spring-webflux, and Reactor Netty
+  - Setting up minimal WebFlux configuration and endpoints
+  - Connecting HttpHandler to a non-blocking HTTP server
+  - Distinguishing Spring Framework config from Spring Boot auto-configuration
+  - Observing the first request, response, and completion signals
+  - Shutting down servers, contexts, and network resources cleanly
+- level1: WebFlux Processing Pipeline
   level2:
-  - HttpHandler và lớp chuyển đổi theo máy chủ
-  - WebHandler, WebFilter và WebExceptionHandler
-  - ServerHttpRequest, ServerHttpResponse và ServerWebExchange
-  - DispatcherHandler và cơ chế điều phối
-  - HandlerMapping, HandlerAdapter và HandlerResultHandler
-  - ReactiveAdapterRegistry và các kiểu reactive được hỗ trợ
-  - Thời điểm framework đăng ký đọc body và ghi phản hồi
-  - Phân biệt khả năng dùng Servlet container với Servlet API trong ứng dụng
-  - Ranh giới giữa sự kiện mạng, codec và xử lý nghiệp vụ
-- level1: Controller
+  - HttpHandler and server-specific adapter layers
+  - WebHandler, WebFilter, and WebExceptionHandler
+  - ServerHttpRequest, ServerHttpResponse, and ServerWebExchange
+  - DispatcherHandler and request dispatching mechanics
+  - HandlerMapping, HandlerAdapter, and HandlerResultHandler
+  - ReactiveAdapterRegistry and supported reactive return types
+  - When the framework subscribes to read the request body and write the response
+  - Running on Servlet containers vs. relying on blocking Servlet APIs
+  - Boundaries among network I/O events, codecs, and business execution
+- level1: Controllers
   level2:
-  - '@Controller, @RestController và đăng ký handler'
-  - '@RequestMapping cùng các annotation theo HTTP method'
-  - Đường dẫn, PathPattern và biến @PathVariable
-  - Điều kiện params, headers, consumes và produces
-  - Đọc @RequestParam, @RequestHeader và @CookieValue
-  - Đọc @RequestBody dưới dạng đối tượng hoặc publisher
-  - Mono, Flux và các dạng giá trị trả về được hỗ trợ
-  - ResponseEntity và thời điểm xác định status, header, body
-  - ServerWebExchange, Principal và Locale trong tham số handler
-  - Phân biệt phương thức trả về reactive với công việc thực sự không chặn
-- level1: Binding và validation
+  - '@Controller, @RestController, and handler registration'
+  - '@RequestMapping and HTTP method-specific annotations'
+  - Routes, PathPattern, and @PathVariable bindings
+  - 'Mapping conditions: params, headers, consumes, and produces'
+  - Reading @RequestParam, @RequestHeader, and @CookieValue
+  - Reading @RequestBody as a materialized object or reactive publisher
+  - Mono, Flux, and supported handler return types
+  - ResponseEntity and when status, headers, and body are committed
+  - Injecting ServerWebExchange, Principal, and Locale in handler methods
+  - Distinguishing reactive method signatures from truly non-blocking execution
+- level1: Binding and Validation
   level2:
-  - Chuyển đổi chuỗi tham số bằng Converter và Formatter
-  - '@ModelAttribute và gắn dữ liệu vào đối tượng đầu vào'
-  - Constructor binding và giới hạn thuộc tính được phép cập nhật
-  - WebExchangeDataBinder, @InitBinder và Validator tùy biến
-  - Kiểm tra @RequestBody với @Valid và @Validated
-  - WebExchangeBindException và HandlerMethodValidationException
-  - Ràng buộc tham số, giá trị trả về và điều kiện phiên bản Spring
-  - Phân biệt lỗi giải mã, chuyển kiểu và lỗi ràng buộc
-  - Đưa lỗi đầu vào về phản hồi nhất quán mà không chặn luồng
-- level1: Endpoint hàm
+  - Converting string parameters with Converter and Formatter
+  - '@ModelAttribute and binding request data to command objects'
+  - Constructor binding and restricting bindable fields
+  - WebExchangeDataBinder, @InitBinder, and custom Validators
+  - Validating @RequestBody with @Valid and @Validated
+  - WebExchangeBindException and HandlerMethodValidationException
+  - Method parameter and return-value constraints across Spring versions
+  - Distinguishing decoding errors, type conversion errors, and constraint violations
+  - Returning consistent validation error responses without blocking
+- level1: Functional Endpoints
   level2:
-  - RouterFunction, HandlerFunction, ServerRequest và ServerResponse
-  - Khai báo tuyến bằng RouterFunctions.route
-  - Kết hợp predicate đường dẫn, method, header và media type
-  - Đọc body và tham số bằng ServerRequest
-  - Tạo phản hồi bằng bodyValue, body và build
-  - Nhóm tuyến với nest và quản lý thứ tự so khớp
-  - before, after, filter và HandlerFilterFunction
-  - Áp dụng validation rõ ràng trong handler
-  - So sánh endpoint hàm với controller cho cùng một hợp đồng HTTP
-  - Tách logic nghiệp vụ khỏi định tuyến và chuyển đổi HTTP
-- level1: Hợp đồng HTTP
+  - RouterFunction, HandlerFunction, ServerRequest, and ServerResponse
+  - Declaring routes with RouterFunctions.route
+  - Combining path, method, header, and media-type RequestPredicates
+  - Reading bodies and parameters from ServerRequest
+  - Building responses with bodyValue, body, and build
+  - Grouping routes with nest and managing matching order
+  - before, after, filter, and HandlerFilterFunction
+  - Applying explicit validation inside functional handlers
+  - Comparing functional endpoints and controllers for the same HTTP contract
+  - Separating business logic from routing and HTTP translation
+- level1: HTTP Contract
   level2:
-  - Status, header, cookie và content type
-  - Đàm phán nội dung bằng Accept và Content-Type
-  - Phân biệt không có phần tử với phản hồi 404 hoặc 204
-  - Giới hạn đổi status sau khi phản hồi đã được gửi
-  - ETag, Last-Modified và yêu cầu có điều kiện
-  - CacheControl và chiến lược bộ nhớ đệm HTTP
-  - Phục vụ Resource và xử lý Range request
-  - Tạo URI bằng UriBuilder và mã hóa tham số đúng cách
-  - Nhận diện hỗ trợ API versioning theo phiên bản Framework
-- level1: Filter và phiên
+  - Status codes, headers, cookies, and content types
+  - Content negotiation with Accept and Content-Type
+  - Distinguishing empty results from 404 or 204 responses
+  - Limits on changing status codes after the response is committed
+  - ETag, Last-Modified, and conditional requests
+  - CacheControl and HTTP caching strategies
+  - Serving Resources and handling Range requests
+  - Constructing URIs with UriBuilder and proper parameter encoding
+  - API versioning support by Spring Framework version
+- level1: Filters and Sessions
   level2:
-  - WebFilter áp dụng logic trước và sau filter chain
-  - Thứ tự filter bằng Ordered và @Order
-  - Kết hợp chain.filter thay vì tự subscribe
-  - Phân biệt WebFilter với HandlerFilterFunction
-  - Sửa exchange qua mutate và decorator
-  - Request attributes và sự khác biệt với Reactor Context
-  - WebSession, WebSessionManager và thời điểm lưu phiên
-  - Cookie, bắt đầu phiên và hủy phiên
-  - Đọc request body một lần và giới hạn khi muốn đọc lại trong filter
-- level1: Lỗi HTTP
+  - WebFilter executing logic before and after the filter chain
+  - Ordering filters with Ordered and @Order
+  - Composing chain.filter instead of subscribing manually
+  - Distinguishing WebFilter from HandlerFilterFunction
+  - Modifying exchanges with mutate and decorators
+  - Exchange attributes vs. Reactor Context
+  - WebSession, WebSessionManager, and when sessions are persisted
+  - Session cookies, starting sessions, and invalidation
+  - Single-read request bodies and limits on re-reading inside filters
+- level1: HTTP Error Handling
   level2:
-  - Phân biệt lỗi nghiệp vụ, lỗi đầu vào và lỗi hạ tầng
-  - ResponseStatusException và @ResponseStatus
-  - '@ExceptionHandler, @ControllerAdvice và phạm vi bắt lỗi'
-  - WebExceptionHandler cho lỗi ngoài controller
-  - ProblemDetail, ErrorResponse và chuẩn phản hồi lỗi
-  - Tùy biến ResponseEntityExceptionHandler
-  - Lỗi xảy ra trước và sau khi phản hồi đã được gửi
-  - Che thông tin nhạy cảm và giữ mã tương quan trong lỗi
-- level1: Codec và bộ đệm
+  - Distinguishing business, validation, and infrastructure errors
+  - ResponseStatusException and @ResponseStatus
+  - '@ExceptionHandler, @ControllerAdvice, and exception-handling scope'
+  - WebExceptionHandler for errors outside controllers
+  - ProblemDetail, ErrorResponse, and standardized error payloads
+  - Customizing ResponseEntityExceptionHandler
+  - Errors occurring before vs. after the response has been committed
+  - Redacting sensitive details while preserving correlation IDs in errors
+- level1: Codecs and Buffers
   level2:
-  - Encoder, Decoder, HttpMessageReader và HttpMessageWriter
-  - ServerCodecConfigurer, ClientCodecConfigurer và ExchangeStrategies
-  - JSON, chuỗi, dữ liệu nhị phân và media type tương ứng
-  - Phân biệt giải mã một đối tượng với giải mã một chuỗi đối tượng
-  - maxInMemorySize và DataBufferLimitException
-  - DataBuffer, PooledDataBuffer và bộ nhớ ngoài heap
-  - retain, release và trách nhiệm khi thao tác bộ đệm trực tiếp
-  - Giải phóng bộ đệm khi lọc, lỗi hoặc hủy
-  - Tránh gom toàn bộ body lớn khi có thể xử lý từng phần
-- level1: Truyền dữ liệu liên tục
+  - Encoder, Decoder, HttpMessageReader, and HttpMessageWriter
+  - ServerCodecConfigurer, ClientCodecConfigurer, and ExchangeStrategies
+  - JSON, text, binary payloads, and matching media types
+  - Decoding a single object vs. decoding a stream of objects
+  - maxInMemorySize and DataBufferLimitException
+  - DataBuffer, PooledDataBuffer, and off-heap memory
+  - retain, release, and ownership responsibilities for raw buffers
+  - Releasing buffers on filtering, errors, and cancellation
+  - Avoiding full-body buffering when streaming piece by piece
+- level1: Streaming Responses
   level2:
-  - Phân biệt Flux với phản hồi thực sự được gửi từng phần
-  - JSON array, NDJSON và định dạng cho truyền liên tục
-  - Server-Sent Events với Flux và ServerSentEvent
-  - Media type text/event-stream, id, event và retry
-  - Nhịp heartbeat để phát hiện kết nối không còn hoạt động
-  - Bộ đệm của máy chủ, proxy và phía nhận
-  - Kết nối chậm, backpressure và chính sách giới hạn dữ liệu
-  - Ngắt kết nối, hủy chuỗi và giải phóng tài nguyên
-  - Giới hạn sửa status và báo lỗi giữa một luồng đang phát
-- level1: Form và tập tin
+  - Distinguishing Flux responses from truly chunked streaming responses
+  - JSON arrays, NDJSON, and streaming formats
+  - Server-Sent Events with Flux and ServerSentEvent
+  - text/event-stream media type, id, event, and retry fields
+  - Heartbeats for detecting dead client connections
+  - Server, proxy, and client buffering effects on streaming
+  - Slow clients, backpressure, and bounded stream drop/limit policies
+  - Client disconnects, stream cancellation, and resource cleanup
+  - Limits on changing status codes or reporting errors mid-stream
+- level1: Forms and File Uploads
   level2:
-  - Đọc application/x-www-form-urlencoded qua exchange
-  - Đọc multipart bằng @RequestPart, Part và FilePart
-  - Validation cho phần dữ liệu có cấu trúc trong multipart
-  - Ghi tập tin với transferTo và quản lý đường dẫn đích
-  - Truyền multipart theo Flux<PartEvent>
-  - Tiêu thụ hoặc giải phóng đầy đủ phần nội dung bị bỏ qua
-  - Giới hạn kích thước, số phần và tài nguyên tạm
-  - Kiểm chứng tải lên, tải xuống lớn mà không gom hết vào bộ nhớ
-- level1: Gửi yêu cầu WebClient
+  - Reading application/x-www-form-urlencoded data via ServerWebExchange
+  - Reading multipart requests with @RequestPart, Part, and FilePart
+  - Validating structured parts inside multipart requests
+  - Writing uploaded files with transferTo and securing target paths
+  - Streaming multipart data via Flux<PartEvent>
+  - Consuming or releasing ignored multipart parts properly
+  - Limiting part sizes, part counts, and temporary disk resources
+  - Verifying large uploads and downloads without full in-memory buffering
+- level1: WebClient Requests
   level2:
-  - WebClient và vai trò ClientHttpConnector
-  - Tạo builder, tái sử dụng client và mutate cấu hình
-  - Base URL, UriBuilder, path và query parameter
-  - Method, header, cookie và thông tin xác thực
-  - Gửi đối tượng qua bodyValue
-  - Gửi Publisher bằng body và giữ đúng kiểu phần tử
-  - Gửi form và multipart bằng BodyInserters, MultipartBodyBuilder
-  - ExchangeFilterFunction và chuỗi filter phía khách
-  - Request attributes và truyền dữ liệu qua Reactor Context
-  - Tích hợp HTTP service interface bằng @HttpExchange và WebClientAdapter
-- level1: Đọc phản hồi WebClient
+  - WebClient and the role of ClientHttpConnector
+  - Creating WebClient.Builder, reusing clients, and mutating configs
+  - Base URLs, UriBuilder, paths, and query parameters
+  - HTTP methods, headers, cookies, and authentication credentials
+  - Sending objects with bodyValue
+  - Sending Publishers with body while preserving element types
+  - Sending forms and multipart payloads with BodyInserters and MultipartBodyBuilder
+  - ExchangeFilterFunction and client-side filter chains
+  - Request attributes and passing metadata via Reactor Context
+  - Declarative HTTP service interfaces with @HttpExchange and WebClientAdapter
+- level1: WebClient Responses
   level2:
-  - retrieve và giải mã bằng bodyToMono, bodyToFlux
-  - toEntity và truy cập status, header cùng body
-  - onStatus và ánh xạ lỗi HTTP
-  - WebClientResponseException và nội dung phản hồi lỗi
-  - exchangeToMono, exchangeToFlux cho xử lý theo từng nhánh status
-  - Tiêu thụ hoặc giải phóng body ở mọi nhánh xử lý
-  - Phân biệt lỗi kết nối, timeout, codec và status lỗi
-  - Phối hợp nhiều lời gọi độc lập và giới hạn số yêu cầu đồng thời
-  - Timeout, retry có điều kiện và tính lũy đẳng của yêu cầu
-  - Ranh giới dùng block trong mã mệnh lệnh và tránh block trên event loop
-- level1: Kết nối và thời hạn
+  - retrieve and decoding responses with bodyToMono and bodyToFlux
+  - toEntity for accessing status, headers, and body together
+  - onStatus and mapping HTTP error responses
+  - WebClientResponseException and inspecting error response bodies
+  - exchangeToMono and exchangeToFlux for status-specific handling
+  - Consuming or releasing response bodies on every execution branch
+  - Distinguishing connection, timeout, codec, and HTTP status errors
+  - Coordinating concurrent independent calls with bounded concurrency
+  - Timeouts, conditional retries, and request idempotence
+  - Boundaries for calling block in imperative code without blocking event loops
+- level1: Connections and Timeouts
   level2:
-  - Chọn connector Reactor Netty, JDK, Jetty hoặc HttpComponents
-  - Cấu hình HttpClient và tài nguyên dùng chung
-  - Connection pool, giới hạn kết nối và hàng đợi chờ
-  - Connect timeout, response timeout và thời gian chờ lấy kết nối
-  - Phân biệt timeout tầng mạng với toán tử timeout toàn chuỗi
-  - TLS, chứng chỉ, proxy và phân giải tên miền
-  - HTTP/2 và điều kiện hỗ trợ của máy chủ, connector
-  - Đóng tài nguyên mạng tùy biến và tránh tạo pool cho mỗi yêu cầu
-  - Đo lỗi cạn kết nối, kết nối nhàn rỗi và tải của dịch vụ đích
-- level1: Cấu hình WebFlux
+  - Choosing Reactor Netty, JDK, Jetty, or HttpComponents connectors
+  - Configuring Netty HttpClient and shared connection resources
+  - Connection pools, max connections, and pending acquire queues
+  - Connect timeout, response timeout, and pool acquire timeout
+  - Network-layer timeouts vs. whole-pipeline Reactor timeout operators
+  - TLS, certificates, proxies, and DNS resolution
+  - HTTP/2 support prerequisites across servers and connectors
+  - Closing custom network resources and avoiding per-request pools
+  - Measuring pool exhaustion, idle connections, and downstream load
+- level1: WebFlux Configuration
   level2:
-  - '@EnableWebFlux, WebFluxConfigurer và cấu hình hạ tầng'
-  - Ảnh hưởng của @EnableWebFlux tới tự cấu hình Spring Boot
-  - Cấu hình codec, Converter, Formatter và Validator
-  - Phân giải media type và đăng ký đối số handler tùy biến
-  - CORS toàn cục, @CrossOrigin và CorsWebFilter
-  - Preflight, credentials và danh sách nguồn được phép
-  - ForwardedHeaderTransformer và ranh giới tin cậy proxy
-  - Cấu hình tài nguyên tĩnh và chuỗi xử lý tài nguyên
-  - Quy tắc dấu gạch chéo cuối đường dẫn và tính nhất quán khi phân quyền
-- level1: Hiển thị giao diện
+  - '@EnableWebFlux, WebFluxConfigurer, and infrastructure beans'
+  - Impact of @EnableWebFlux on Spring Boot auto-configuration
+  - Configuring codecs, Converters, Formatters, and Validators
+  - Media type resolution and custom handler method argument resolvers
+  - Global CORS, @CrossOrigin, and CorsWebFilter
+  - Preflight requests, credentials, and allowed origin lists
+  - ForwardedHeaderTransformer and proxy trust boundaries
+  - Configuring static resources and resource handler chains
+  - Trailing-slash matching rules and consistency with security rules
+- level1: View Rendering
   level2:
-  - View, ViewResolver và dữ liệu Model
-  - Trả tên view, Rendering và model chứa giá trị reactive
-  - Cấu hình công nghệ mẫu tương thích WebFlux
-  - Phân biệt chờ model hoàn tất với hiển thị từng phần
-  - Chuyển hướng và dữ liệu biểu mẫu
-  - Giới hạn công nghệ view chặn và khác biệt với JSP trên Servlet
+  - Views, ViewResolvers, and Model attributes
+  - Returning view names, Rendering, and reactive model values
+  - Configuring WebFlux-compatible template engines
+  - Waiting for model resolution vs. chunked template rendering
+  - Redirects and form-backed view workflows
+  - Limits of blocking view technologies vs. Servlet JSP
 - level1: WebSocket
   level2:
-  - Khác biệt giữa WebSocket, SSE và HTTP thông thường
-  - WebSocketHandler, WebSocketSession và HandshakeWebSocketService
-  - Đăng ký đường dẫn cho handler và cấu hình handshake
-  - Đọc receive, ghi send và kết hợp vòng đời hai hướng
-  - Xử lý text, binary và payload dùng bộ đệm
-  - Hủy, lỗi, đóng phiên và giải phóng tài nguyên
-  - WebSocketClient và phối hợp các kết nối
-  - Giới hạn hàng đợi khi phát cho nhiều phiên hoặc phía nhận chậm
-  - Ranh giới giữa WebSocket thuần và STOMP
+  - Differences among WebSocket, SSE, and standard HTTP
+  - WebSocketHandler, WebSocketSession, and HandshakeWebSocketService
+  - Mapping handler routes and configuring the handshake
+  - Reading receive, writing send, and coordinating bidirectional lifecycles
+  - Handling text, binary, and pooled buffer payloads
+  - Cancellation, errors, session close, and resource cleanup
+  - WebSocketClient and managing client connections
+  - Bounding outbound queues for slow subscribers or fan-out broadcasts
+  - Boundary between raw WebSocket and STOMP messaging
 - level1: RSocket
   level2:
-  - RSocket và nhu cầu giao tiếp phản ứng hai chiều
-  - Fire-and-forget, request-response, request-stream và request-channel
-  - Backpressure ở mức giao thức và khác biệt với HTTP
-  - RSocketRequester, RSocketStrategies và codec
-  - Route, metadata và định dạng dữ liệu
-  - '@MessageMapping và handler trả về Mono, Flux'
-  - Thiết lập kết nối, vòng đời và xử lý lỗi
-  - Điều kiện lựa chọn RSocket so với WebClient, SSE hoặc WebSocket
-- level1: Tích hợp hệ sinh thái
+  - RSocket and bidirectional reactive communication
+  - 'Interaction models: fire-and-forget, request-response, request-stream, and request-channel'
+  - Protocol-level backpressure vs. HTTP flow control
+  - RSocketRequester, RSocketStrategies, and codecs
+  - Routes, metadata, and payload serialization
+  - '@MessageMapping and handlers returning Mono or Flux'
+  - Connection setup, session lifecycle, and error handling
+  - When to choose RSocket over WebClient, SSE, or WebSocket
+- level1: Ecosystem Integration
   level2:
-  - Giữ hợp đồng Publisher xuyên controller, dịch vụ và truy cập dữ liệu
-  - Phân biệt JDBC, JPA chặn với driver dữ liệu reactive
-  - R2DBC và các thư viện Spring Data reactive trong kiến trúc tổng thể
-  - ReactiveTransactionManager và ngữ cảnh giao dịch theo subscription
-  - TransactionalOperator, @Transactional reactive và cùng một chuỗi thực thi
-  - Hủy hoặc lỗi trong giao dịch và trách nhiệm giải phóng kết nối
-  - ReactiveAdapterRegistry và tích hợp thư viện reactive khác
-  - Kotlin suspend, Flow và ranh giới chuyển đổi với Reactor
-  - Giới hạn tách chuỗi bằng subscribe hoặc chuyển sang API mệnh lệnh
-- level1: Tích hợp bảo mật
+  - Preserving Publisher contracts across controllers, services, and repositories
+  - Blocking JDBC/JPA drivers vs. reactive database drivers
+  - R2DBC and reactive Spring Data modules in overall architecture
+  - ReactiveTransactionManager and subscription-scoped transactions
+  - TransactionalOperator, reactive @Transactional, and keeping a single chain
+  - Cancellation or errors inside transactions and releasing connections
+  - ReactiveAdapterRegistry and integrating other reactive libraries
+  - Kotlin suspend functions, Flow, and Reactor conversion boundaries
+  - Risks of breaking chains with subscribe or falling back to imperative APIs
+- level1: Security Integration
   level2:
-  - SecurityWebFilterChain và điểm tích hợp Spring Security
-  - Phân biệt filter bảo mật reactive với Servlet Filter
-  - Truy cập Principal và ReactiveSecurityContextHolder
-  - Lan truyền ngữ cảnh xác thực trong chuỗi reactive
-  - Thứ tự CORS, preflight và filter bảo mật
-  - CSRF, session và lựa chọn theo cách xác thực thực tế
-  - Giới hạn kích thước nội dung, thời hạn và dữ liệu nhạy cảm trong log
-  - Phân biệt bảo mật WebFlux với thiết kế hệ thống OAuth2 chuyên sâu
-- level1: Kiểm thử Reactor
+  - SecurityWebFilterChain and Spring Security integration points
+  - Reactive security WebFilters vs. Servlet Filters
+  - Accessing Principal and ReactiveSecurityContextHolder
+  - Propagating authentication context across reactive pipelines
+  - Ordering CORS, preflight, and security filters
+  - CSRF, sessions, and choosing settings to match authentication schemes
+  - Bounding payload sizes, timeouts, and redacting secrets in logs
+  - WebFlux security configuration vs. full OAuth2 architecture design
+- level1: Testing Reactor
   level2:
-  - StepVerifier và kịch bản tín hiệu mong đợi
-  - Kiểm tra dữ liệu, complete, error và thời hạn verify
-  - Điều khiển request ban đầu và thenRequest
-  - Kiểm tra cancel và công việc dọn dẹp
-  - withVirtualTime và tạo publisher sau khi thiết lập thời gian ảo
-  - TestPublisher cho các kịch bản nguồn có kiểm soát
-  - PublisherProbe để xác nhận nhánh dự phòng được đăng ký
-  - Kiểm tra Reactor Context
-  - Kiểm tra retry, timeout và các phần tử bị loại bỏ
-  - Phát hiện lệnh chặn bằng BlockHound khi môi trường hỗ trợ
-- level1: Kiểm thử WebFlux
+  - StepVerifier and asserting expected signal sequences
+  - Verifying emitted items, completion, errors, and verification timeouts
+  - Controlling initial demand and thenRequest steps
+  - Testing cancellation and cleanup hooks
+  - withVirtualTime and creating publishers after virtual time setup
+  - TestPublisher for controlled upstream signal scenarios
+  - PublisherProbe for verifying fallback branch subscriptions
+  - Testing Reactor Context propagation
+  - Testing retries, timeouts, and discarded elements
+  - Detecting accidental blocking calls with BlockHound
+- level1: Testing WebFlux
   level2:
-  - WebTestClient với controller, router hoặc ApplicationContext
-  - Phân biệt kiểm thử không máy chủ với kết nối máy chủ thật
-  - Kiểm tra status, header, cookie và nội dung JSON
-  - Kiểm tra body rỗng, lỗi validation và ProblemDetail
-  - Kiểm tra Flux, SSE và luồng không kết thúc bằng StepVerifier
-  - Kiểm thử WebClient với máy chủ HTTP giả có hành vi thực tế
-  - Mô phỏng kết nối chậm, ngắt kết nối và timeout
-  - Kiểm chứng filter, profile, codec và cấu hình bảo mật
-  - Giới hạn những gì kiểm thử giả lập chứng minh về mạng và backpressure
-- level1: Quan sát và gỡ lỗi
+  - WebTestClient bound to controllers, routers, or ApplicationContext
+  - Mock server-less tests vs. live HTTP server tests
+  - Asserting status codes, headers, cookies, and JSON payloads
+  - Testing empty bodies, validation errors, and ProblemDetail responses
+  - Testing Flux, SSE, and infinite streams with StepVerifier
+  - Testing WebClient against realistic mock HTTP servers
+  - Simulating slow connections, disconnects, and timeouts
+  - Verifying filters, profiles, codecs, and security configuration
+  - Limits of mock tests for proving network and backpressure behavior
+- level1: Observability and Debugging
   level2:
-  - Theo dõi chuỗi tín hiệu bằng log và các toán tử doOn
-  - Phân biệt stack trace lúc lắp ghép với lúc thực thi
-  - checkpoint, Hooks.onOperatorDebug và ReactorDebugAgent
-  - Mã tương quan, Reactor Context và tích hợp MDC
-  - Observation và số liệu phía máy chủ, phía WebClient
-  - Quan sát Scheduler, hàng đợi, pool kết nối và bộ đệm
-  - Micrometer cho chuỗi Reactor và tránh nhãn có quá nhiều giá trị
-  - Giới hạn log body, chi phí quan sát và bảo vệ thông tin nhạy cảm
-  - Nhận diện dropped error, rò rỉ bộ đệm và chuỗi không được đăng ký
-- level1: Hiệu năng và tải
+  - Tracing signal flows with log() and doOn* operators
+  - Assembly-time stack traces vs. execution-time stack traces
+  - checkpoint, Hooks.onOperatorDebug, and ReactorDebugAgent
+  - Correlation IDs, Reactor Context, and MDC integration
+  - Spring Observation and metrics on server and WebClient paths
+  - Monitoring Schedulers, queues, connection pools, and buffer pools
+  - Micrometer instrumentation for Reactor chains without high-cardinality tags
+  - Limiting body logging, observability overhead, and sensitive data exposure
+  - Diagnosing dropped errors, buffer leaks, and unsubscribed chains
+- level1: Performance and Load
   level2:
-  - Đo độ trễ, thông lượng, số luồng và bộ nhớ
-  - Nhận diện lệnh chặn nằm sâu trong thư viện phụ thuộc
-  - Chọn giới hạn flatMap concurrency theo tài nguyên phía sau
-  - Điều chỉnh prefetch, buffer và kích thước connection pool
-  - Ảnh hưởng collectList, cache và replay tới bộ nhớ
-  - Kiểm thử phía nhận chậm và nguồn phát nhanh
-  - Giới hạn hàng đợi, timeout và cơ chế từ chối khi quá tải
-  - So sánh reactive với MVC hoặc luồng ảo trên cùng tải thực tế
-  - Đóng kết nối đang hoạt động và dừng ứng dụng có kiểm soát
-- level1: Thực hành tổng hợp
+  - Measuring latency, throughput, thread counts, and memory usage
+  - Detecting hidden blocking calls deep inside dependencies
+  - Tuning flatMap concurrency limits to match downstream capacity
+  - Tuning prefetch, buffers, and connection pool sizes
+  - Memory impacts of collectList, cache, and replay
+  - Testing slow consumers paired with fast producers
+  - Queue bounds, timeouts, and load-shedding under overload
+  - Benchmarking reactive vs. Spring MVC or virtual threads under real workloads
+  - Draining active connections and graceful application shutdown
+- level1: Capstone Labs
   level2:
-  - Thiết kế luồng tổng hợp dữ liệu từ nhiều dịch vụ HTTP
-  - Xây cùng một hợp đồng bằng controller và endpoint hàm
-  - Xử lý kết quả rỗng, lỗi từng dịch vụ và dữ liệu dự phòng
-  - Giới hạn đồng thời, thời hạn và số lần thử lại
-  - Cung cấp NDJSON hoặc SSE với vòng đời kết nối rõ ràng
-  - Thực nghiệm callback, nguồn hot và backpressure có giới hạn
-  - Kiểm chứng lỗi, hủy, tài nguyên và ngữ cảnh theo từng yêu cầu
-  - Đo tải và giải thích lựa chọn reactive bằng bằng chứng
+  - Designing a reactive fan-out aggregation pipeline across HTTP services
+  - Implementing the same HTTP contract with @RestController and RouterFunction
+  - Handling empty results, per-service failures, and fallback data
+  - Enforcing concurrency limits, deadlines, and bounded retries
+  - Streaming NDJSON and SSE endpoints with explicit connection lifecycles
+  - Experimenting with callback bridges, hot Sinks, and bounded backpressure
+  - Verifying error propagation, cancellation, cleanup, and Context per request
+  - Load testing and justifying reactive design choices with metrics

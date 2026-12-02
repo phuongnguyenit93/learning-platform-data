@@ -1,0 +1,572 @@
+menu:
+- level1: Classification Concepts
+  level2:
+  - What is data classification
+  - Data classification vs. data labeling
+  - Data classification vs. data inventory
+  - Goals of persistent labels
+  - Why classify data
+  - Risk-based classification
+  - Impact-based classification
+  - Classification for structured data
+  - Classification for unstructured data
+  - Classification in Zero Trust
+- level1: Minimization Concepts
+  level2:
+  - What is data minimization
+  - Adequate data
+  - Relevant data
+  - Limited data
+  - Necessary data
+  - Collecting less does not mean missing data
+  - Minimization at design time
+  - Minimization at runtime
+  - Minimizing data copies
+  - Minimizing retention duration
+- level1: Relationships
+  level2:
+  - Classification drives controls
+  - Minimization reduces attack surface
+  - Classification and retention
+  - Classification and encryption
+  - Classification and access control
+  - Classification and logging
+  - Minimization and privacy
+  - Minimization and cost
+  - Labels and automation
+  - Re-evaluating when purpose changes
+- level1: Data Inventory
+  level2:
+  - Data inventory
+  - Data asset
+  - Data owner
+  - Data steward
+  - Data custodian
+  - Data processor
+  - System of record
+  - Data location
+  - Data flow
+  - Data copy
+  - Inventory reconciliation
+- level1: Data Map
+  level2:
+  - System map
+  - Data flow map
+  - Collection source
+  - Processing point
+  - Storage point
+  - Sharing point
+  - Export point
+  - Temporary copy
+  - Data recipient
+  - Data lineage
+  - Updating the data map
+- level1: Processing Purpose
+  level2:
+  - Specified purpose
+  - Explicit purpose
+  - Legitimate purpose
+  - Purpose statement
+  - Use case
+  - Business necessity
+  - Processing activity
+  - Data reuse
+  - Purpose compatibility
+  - Purpose change review
+  - Avoiding just-in-case collection
+- level1: Lawful Basis and Accountability
+  level2:
+  - Lawful basis
+  - Consent context
+  - Contract context
+  - Legal obligation
+  - Public interest
+  - Accountability
+  - Data owner approval
+  - Privacy owner review
+  - Security owner review
+  - Documenting decisions
+  - Exception justification
+- level1: Classification Levels
+  level2:
+  - Public
+  - Internal
+  - Confidential
+  - Restricted
+  - Highly sensitive
+  - Personal data
+  - Special category data
+  - Regulated data
+  - Secret data
+  - Mission-critical data
+  - Classification matrix
+- level1: Security Impact
+  level2:
+  - Confidentiality impact
+  - Integrity impact
+  - Availability impact
+  - Safety impact
+  - Privacy impact
+  - Financial impact
+  - Operational impact
+  - Reputational impact
+  - Legal impact
+  - Aggregate impact
+  - Impact level decision
+- level1: Data Categories
+  level2:
+  - Identity data
+  - Contact data
+  - Authentication data
+  - Financial data
+  - Health data
+  - Location data
+  - Behavioral data
+  - Content data
+  - Telemetry data
+  - Audit data
+  - Derived data
+- level1: Unstructured Data
+  level2:
+  - Document discovery
+  - Email classification
+  - Chat classification
+  - File share classification
+  - PDF and office files
+  - Images and OCR
+  - Source code classification
+  - Log file classification
+  - Metadata classification
+  - Unstructured data labeling
+  - Automated label review
+- level1: Labels
+  level2:
+  - Label vocabulary
+  - Label hierarchy
+  - Label inheritance
+  - Label propagation
+  - Object-level labels
+  - Record-level labels
+  - Field-level labels
+  - Message-level labels
+  - Label version
+  - Label conflict
+  - Label visibility
+- level1: Automated Classification
+  level2:
+  - Rule-based classification
+  - Pattern matching
+  - Regex detection
+  - Entropy detection
+  - Machine learning classifier
+  - Confidence score
+  - Human-in-the-loop
+  - False positive
+  - False negative
+  - Model drift
+  - Reviewing classification results
+- level1: Manual Classification
+  level2:
+  - Manual label
+  - Owner-selected level
+  - User guidance
+  - Mandatory label
+  - Default label
+  - Label override
+  - Override approval
+  - Label review
+  - Label correction
+  - Auditing label actions
+- level1: Label-Based Controls
+  level2:
+  - Label-based access policy
+  - Label-based encryption policy
+  - Label-based DLP policy
+  - Label-based retention policy
+  - Label-based sharing policy
+  - Label-based export policy
+  - Label-based logging policy
+  - Label-based masking policy
+  - Label-based alert policy
+  - Label-based automation policy
+- level1: Collection Minimization
+  level2:
+  - Collecting only necessary fields
+  - Removing unused fields
+  - Minimal form fields
+  - Optional field review
+  - Default value review
+  - Purpose-to-field mapping
+  - Collection notice
+  - Avoiding excess sensitive data collection
+  - Reducing telemetry data
+  - Reducing debug data
+- level1: Storage Minimization
+  level2:
+  - Avoiding unnecessary copies
+  - Limiting retention duration
+  - Deleting temporary data
+  - Reducing snapshots
+  - Reducing archives
+  - Reducing log payloads
+  - Reducing cache payloads
+  - Reducing message payloads
+  - Reducing export files
+  - Reviewing stale stored data
+- level1: Access Minimization
+  level2:
+  - Providing only required fields
+  - Field-level access
+  - Row-level access
+  - Need-to-know
+  - Least privilege
+  - Masking unnecessary data
+  - Tokenizing data
+  - Pseudonymizing data
+  - Restricting downloads
+  - Restricting bulk exports
+- level1: Processing Minimization
+  level2:
+  - Processing strictly within scope
+  - Avoiding full-record loading
+  - Query projection
+  - Column selection
+  - Early filtering
+  - Aggregates instead of raw data
+  - Computing at the source
+  - Preventing cross-environment copying
+  - Minimizing data fed into AI
+  - Minimizing data fed into analytics
+- level1: Sharing Minimization
+  level2:
+  - Data sharing purpose
+  - Data sharing agreement
+  - What the recipient needs
+  - Field-level sharing
+  - Data transfer minimization
+  - Third-party scope
+  - Internal sharing scope
+  - Public exposure review
+  - Sharing aggregated data
+  - Reviewing links and exports
+- level1: Privacy by Design
+  level2:
+  - Privacy by design principles
+  - Privacy by default
+  - Data protection from the start
+  - Data threat modeling
+  - DPIA when required
+  - Default deny sharing
+  - Short default retention
+  - Minimal default fields
+  - Privacy review in SDLC
+  - Privacy regression testing
+- level1: Accuracy and Quality
+  level2:
+  - Data accuracy
+  - Data completeness
+  - Data relevance
+  - Data consistency
+  - Duplicate data
+  - Stale data
+  - Conflicting sources
+  - Data quality rules
+  - Correction workflow
+  - Deleting inaccurate data
+  - Data quality ownership
+- level1: Linked Retention
+  level2:
+  - Retention by classification
+  - Retention by purpose
+  - Retention by record type
+  - Retention trigger
+  - Expiration review
+  - Legal hold
+  - Archive rule
+  - Deletion rule
+  - Anonymization rule
+  - Retention exception
+  - Synchronizing retention labels
+- level1: Access Control
+  level2:
+  - Classification-aware authorization
+  - Data-based RBAC
+  - Label-based ABAC
+  - Policy condition
+  - Context-aware access
+  - External sharing control
+  - Privileged access review
+  - Access request
+  - Access revocation
+  - Auditing data access
+- level1: Encryption
+  level2:
+  - Encryption by sensitivity level
+  - Label-based key policy
+  - Encryption at rest
+  - Encryption in transit
+  - Field-level encryption
+  - Application-level encryption
+  - Tokenization
+  - Key separation
+  - Key rotation
+  - Decrypt permission
+  - Verifying encryption coverage
+- level1: Masking and Redaction
+  level2:
+  - UI masking
+  - API response filtering
+  - Log redaction
+  - Email redaction
+  - Export redaction
+  - Format-preserving masking
+  - Static masking
+  - Dynamic masking
+  - Approval-gated reveal
+  - Testing against data exposure
+- level1: DLP
+  level2:
+  - DLP policy
+  - DLP discovery
+  - DLP endpoint
+  - DLP email
+  - DLP web upload
+  - DLP cloud storage
+  - DLP database
+  - DLP alert
+  - DLP block and quarantine
+  - DLP false positive
+  - Handling DLP exceptions
+- level1: Data Loss Prevention
+  level2:
+  - Detecting sensitive data
+  - Preventing unauthorized uploads
+  - Preventing external copying
+  - Preventing data printing
+  - Preventing screenshots
+  - Preventing public sharing
+  - Preventing bulk exports
+  - Preventing misdirected emails
+  - User coaching
+  - DLP incident response
+- level1: Data Lifecycle
+  level2:
+  - Create data
+  - Collect data
+  - Use data
+  - Share data
+  - Store data
+  - Archive data
+  - Delete data
+  - Anonymize data
+  - Review lifecycle
+  - Lifecycle owner
+  - Lifecycle evidence
+- level1: Data Deletion
+  level2:
+  - Delete record
+  - Soft delete
+  - Hard delete
+  - Delete backup
+  - Delete replica
+  - Delete search index
+  - Delete cache
+  - Delete message
+  - Delete export
+  - Deletion verification
+  - Deletion evidence
+- level1: Backups and Copies
+  level2:
+  - Backup classification
+  - Backup access
+  - Encrypted backup
+  - Backup retention
+  - Replica classification
+  - Snapshot classification
+  - Test environment copy
+  - Disaster recovery copy
+  - Cross-region copy
+  - Temporary copy
+  - Copy reconciliation
+- level1: Logging and Telemetry
+  level2:
+  - Security event logging
+  - Audit trail
+  - Minimize log fields
+  - Masking PII in logs
+  - Never logging credentials
+  - Trace context
+  - Label-based log retention
+  - Telemetry sampling
+  - Debug logging control
+  - Log access review
+- level1: Analytics and AI
+  level2:
+  - Analytics purpose
+  - Feature minimization
+  - Training data minimization
+  - Prompt data minimization
+  - PII in datasets
+  - Synthetic data
+  - Aggregation
+  - De-identification
+  - Model output leakage
+  - Dataset data lineage
+  - Deleting unnecessary datasets
+- level1: Cloud and SaaS
+  level2:
+  - Cloud data classification
+  - Cloud label/tag
+  - Object storage policy
+  - Cloud DLP
+  - SaaS data map
+  - SaaS export
+  - Cloud sharing
+  - Cross-region transfer
+  - Provider copy
+  - Cloud access review
+  - Cloud deletion
+- level1: Database
+  level2:
+  - Schema classification
+  - Column classification
+  - Row classification
+  - Sensitive column discovery
+  - Query minimization
+  - Views instead of tables
+  - Read replica exposure
+  - Database audit
+  - Data masking view
+  - Database export control
+  - Database copy review
+- level1: API and Messaging
+  level2:
+  - API data contract
+  - Minimize request fields
+  - Minimize response fields
+  - Field projection
+  - Message schema classification
+  - Message label
+  - Event payload minimization
+  - Header minimization
+  - PII in queues
+  - API logging minimization
+  - Consumer scope
+- level1: Development and Testing
+  level2:
+  - Synthetic test data
+  - Masked test data
+  - Production copy prohibition
+  - Seed data minimization
+  - Test fixture classification
+  - Local developer data
+  - Debug dump control
+  - Snapshot cleanup
+  - CI artifact cleanup
+  - Data leakage testing
+  - Developer guidance
+- level1: Third-Party
+  level2:
+  - Data processor inventory
+  - Contractual purpose
+  - Minimum shared fields
+  - Processor access
+  - Subprocessor copy
+  - International transfer
+  - Third-party retention
+  - Deletion confirmation
+  - Vendor audit
+  - Offboarding data
+  - Third-party incident
+- level1: Monitoring
+  level2:
+  - Classification coverage
+  - Unlabeled data
+  - Sensitive data exposure
+  - Excess collection
+  - Excess retention
+  - Public sharing alert
+  - Bulk access alert
+  - DLP trend
+  - Data copy growth
+  - Policy violation
+  - Remediation backlog
+- level1: Testing
+  level2:
+  - Testing classification rules
+  - Testing label propagation
+  - Testing access policies
+  - Testing masking
+  - Testing DLP
+  - Testing retention
+  - Testing deletion
+  - Testing anonymization
+  - Testing backup copies
+  - Testing data subject flows
+  - Testing false positives
+- level1: Metrics
+  level2:
+  - Inventory coverage
+  - Classification coverage rate
+  - Label accuracy
+  - Sensitive data discovery rate
+  - Minimized field count
+  - Data copy count
+  - Public exposure count
+  - DLP incident count
+  - Masking coverage
+  - Deletion completion rate
+  - Policy exception count
+- level1: Governance
+  level2:
+  - Data classification policy
+  - Data minimization policy
+  - Data owner accountability
+  - Privacy officer role
+  - Security officer role
+  - Records manager role
+  - Policy exception
+  - Review calendar
+  - Training and awareness
+  - Audit evidence
+  - Control mapping
+- level1: Migration
+  level2:
+  - Legacy data discovery
+  - Legacy label mapping
+  - Data minimization during migration
+  - Source classification
+  - Destination classification
+  - Temporary migration copy
+  - Migration access
+  - Post-migration cleanup
+  - Record reconciliation
+  - Deleting legacy sources
+  - Migration evidence
+- level1: Anti-Patterns
+  level2:
+  - Collecting data without a purpose
+  - Keeping data just in case it is useful
+  - Using one label for all data
+  - Missing data owners
+  - Labeling without enforcing controls
+  - Copying production data to test
+  - Logging entire payloads
+  - Exporting entire tables
+  - Sharing raw data unnecessarily
+  - Using fake anonymization
+  - Skipping classification reviews
+- level1: Production Checklist
+  level2:
+  - Data inventory established
+  - Data map created
+  - Purposes defined
+  - Classification matrix defined
+  - Data owners assigned
+  - Label-based controls applied
+  - Collected fields minimized
+  - Data copies minimized
+  - Logs and exports protected
+  - DLP tested
+  - Deletion tested
+  - Periodic reviews established

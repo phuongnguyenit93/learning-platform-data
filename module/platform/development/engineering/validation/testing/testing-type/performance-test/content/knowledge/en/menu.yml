@@ -1,0 +1,411 @@
+menu:
+- level1: Performance Testing Overview
+  level2:
+  - What performance testing is and the questions it must answer
+  - 'Mental model: demand, load, resources, processing, and outcomes'
+  - Performance from the user perspective vs. the service provider perspective
+  - How response time, throughput, and resource utilization relate
+  - Relationship between functional correctness and performance results
+  - Distinguishing performance testing, benchmarking, and production observability
+  - 'Scope levels: function, component, service, and end-to-end journey'
+  - Limits of a single fastest number or a single passing run
+  - Roadmap from performance targets to evidence and improvements
+- level1: Requirements and Targets
+  level2:
+  - Gathering performance requirements from real usage behavior
+  - SLI, SLO, and SLA in service evaluation contexts
+  - Defining business operations or transactions to measure
+  - Defining start points, end points, and observation boundaries
+  - Tying latency requirements to percentiles, load, and time windows
+  - Pairing throughput requirements with error and correctness bounds
+  - Resource limits and service capacity to prove
+  - Absolute acceptance thresholds vs. relative regression thresholds
+  - Agreeing on pass, fail, and invalid-run criteria
+  - Distinguishing current measurements from approved business targets
+- level1: Performance Metrics
+  level2:
+  - End-to-end response time vs. server-side processing time
+  - Queue wait time vs. active work execution time
+  - Connection, handshake, time-to-first-byte, and full payload times
+  - Why requests, iterations, and business transactions are distinct units
+  - Offered load, accepted load, and completed work
+  - Total throughput vs. useful successful throughput (goodput)
+  - Concurrent users, in-flight requests, and active connections
+  - Error rates, timeouts, cancellations, and rejected requests
+  - CPU, memory, network, I/O, and active resource limits
+  - Queue depth, pool wait time, and saturation levels
+  - Units, labels, and aggregation scopes for each metric
+  - Distinguishing load-generator metrics from target-system metrics
+- level1: Distributions and Statistics
+  level2:
+  - Mean, median, and skewed distributions of response times
+  - p90, p95, p99, and the significance of latency tails
+  - Distribution plots, histograms, and time-series charts
+  - Sample size and statistical stability of high percentiles
+  - 'Outliers in measurements: preserving evidence and finding root causes'
+  - Sampling intervals and the smoothing effect of aggregation
+  - Merging samples or histograms instead of averaging percentiles
+  - Separating distinct request classes so totals do not mask issues
+  - Repeating experiments, variance, and confidence intervals
+  - Statistical significance vs. practically meaningful change
+  - How timeouts and missing samples bound latency conclusions
+  - Analyzing response times alongside error rates
+- level1: Queuing and Concurrency
+  level2:
+  - Why increasing load can cause wait times to spike rapidly
+  - Processing capacity, utilization, and saturation states
+  - Little's Law and applicability conditions for L = lambda * W
+  - Users with think time vs. active in-flight requests
+  - Concurrency limits at thread pools, connection pools, and external services
+  - Bounded queues, unbounded queues, and overload behavior
+  - Why increasing concurrency may not increase throughput proportionally
+  - Backpressure and controlling accepted work volume
+  - Distinguishing I/O wait, lock contention, and active CPU usage
+- level1: Performance Test Types
+  level2:
+  - 'Performance smoke test: verifying scripts and instrumentation at low load'
+  - Load test at normal or target operating load
+  - Stress test beyond expected operating envelopes
+  - Spike test with sudden load surges and drops
+  - Soak or endurance test over extended durations
+  - Breakpoint test to find operating limits against defined criteria
+  - Volume test with large dataset sizes or distributions
+  - Scalability test when changing resource counts or sizes
+  - Verifying performance recovery after load subsides
+  - Benchmarking a single component vs. load-testing an entire system
+  - Standardizing test type names and goals per project
+- level1: Workload Modeling
+  level2:
+  - Selecting critical business journeys and observation points
+  - Mix ratios of reads, writes, searches, and background operations
+  - Arrival rates, session durations, and steps per journey
+  - Think time, pacing, and differences between pause types
+  - Modeling load distributions over time rather than a single average
+  - Background traffic, scheduled jobs, and peak events
+  - Payloads, result sizes, and data duplication ratios
+  - Hot-key distributions, heavy tenants, and skewed access patterns
+  - Client retries and extra amplification load during failures
+  - Using aggregated production telemetry to validate representativeness
+  - Workload model assumptions and unmodeled behaviors
+- level1: Open and Closed Load Models
+  level2:
+  - 'Closed model: controlling the number of active concurrent users'
+  - 'Open model: controlling the arrival rate of new work'
+  - Choosing a model based on how real demand reaches the system
+  - Why arrival rate is not the same as requests per second
+  - How slow systems cause closed models to self-throttle new work
+  - Coordinated omission and hiding queue wait times in target models
+  - Requested load vs. actual load achieved by the generator
+  - Dropped iterations and missed scheduled starts
+  - Provisioning enough virtual users to sustain an open schedule
+  - Limits of post-hoc histogram correction when the load model is wrong
+- level1: Load Test Data
+  level2:
+  - Initial dataset scale and data growth during a test run
+  - How data distribution impacts queries, caches, and code paths
+  - Representative accounts, permissions, and login sessions
+  - Isolating mutable data when multiple virtual users write concurrently
+  - Avoiding artificial lock contention from sharing a single test record
+  - Data reuse and its distortion of cache hit rates
+  - Large, empty, rare, and resource-intensive edge datasets
+  - Anonymizing production data or generating realistic synthetic data
+  - Resetting data state cleanly between comparison runs
+  - Versioning datasets and generation rules for reproducibility
+- level1: Test Environment
+  level2:
+  - System topology and components inside the measurement scope
+  - Parity with production and limits of extrapolating results
+  - Pinning artifacts, configurations, and dependency versions
+  - CPU, RAM, disk, network, and virtualization characteristics
+  - Container limits, CPU throttling, and effective available resources
+  - Interference from shared hosts or external background jobs
+  - Network latency, load generator placement, and request routing
+  - Configuring external services, mocks, or stubs in the testbed
+  - Time synchronization and identifying run phases across nodes
+  - Environment recovery criteria and test abort conditions
+- level1: Load Generators
+  level2:
+  - Why load generators also have CPU, memory, and network limits
+  - Distinguishing generator bottlenecks from target-system bottlenecks
+  - Tracking scheduled, started, and completed work on the generator
+  - Connections, sockets, ephemeral ports, and file descriptors on generators
+  - Generator overhead of data generation, encryption, and assertions
+  - Disabling heavy logging and GUIs during high-load runs
+  - Distributing load across multiple generators with consistent config
+  - Synchronizing clocks, run tags, and aggregating distributed results
+  - Verifying generator headroom before concluding the target hit its limit
+- level1: System Observability
+  level2:
+  - How metrics, logs, traces, and profiles complement each other
+  - Annotating ramp-up, steady-state, and ramp-down phases
+  - Correlating requests or transactions with traces for diagnosis
+  - 'Layer-by-layer measurement: gateway, app, database, and external services'
+  - Counters, gauges, and histograms by measurement purpose
+  - Designing metric labels with bounded cardinality
+  - Scrape intervals and missing short-lived spikes
+  - Trace sampling and limits of captured trace data
+  - 'Observer effect: instrumentation overhead skewing test results'
+  - Archiving raw telemetry, dashboards, and configs with test reports
+- level1: Scenarios and Correctness
+  level2:
+  - Translating business journeys into executable load scripts
+  - Parameterizing endpoints, test data, and load profiles
+  - 'Correlation: extracting tokens or IDs from prior responses'
+  - Cookies, sessions, and per-virtual-user state
+  - Validating both status codes and business-meaningful payloads
+  - Detecting fast-but-wrong, empty, or rejected responses
+  - Distinguishing technical errors, expected rejections, and business failures
+  - Configuring timeouts, retries, and step-failure policies
+  - Distinguishing per-request metrics from multi-step transaction metrics
+  - Verifying persisted state after write-heavy test runs
+- level1: JMeter
+  level2:
+  - Test Plan, Thread Group, and script execution model
+  - HTTP Request samplers, defaults, and connection management
+  - CSV Data Set Config and per-user test data
+  - Cookie Manager, variables, and response extractors
+  - Timers for modeling pauses and pacing throughput
+  - Assertions to enforce correctness during load runs
+  - Transaction Controller and transaction measurement scopes
+  - Using the GUI to author/debug and the CLI to execute load tests
+  - JTL files, HTML reports, and choosing which fields to record
+  - Avoiding heavy listeners during load generation
+  - Limitations of HTTP samplers for JavaScript execution and browser rendering
+- level1: Gatling
+  level2:
+  - Simulation, scenario, protocol, and Java DSL structure
+  - Session and per-virtual-user state management
+  - Feeders for supplying data and avoiding state collisions
+  - Checks and saving extracted values from responses
+  - injectOpen and injectClosed for open and closed load models
+  - Pauses, pacing, and weighted scenario branches
+  - Grouping requests to measure multi-step transaction latency
+  - Assertions on error rates and response-time distributions
+  - Reports, parameterization, and running via build tools
+  - Verifying actual injection schedules before reading summary metrics
+- level1: k6
+  level2:
+  - 'Script lifecycle: setup, VU iteration execution, and teardown'
+  - Virtual users, iterations, and scenarios
+  - Executors based on VU counts or arrival rates
+  - Checks for functional correctness and thresholds for pass/fail criteria
+  - Why failed checks do not fail a run without matching thresholds
+  - Parameterizing data, environments, and load schedules
+  - Custom metrics, tags, and bounding tag cardinality
+  - Detecting dropped iterations and VU exhaustion
+  - Separating connection wait time from request duration per k6 definitions
+  - Outputs, exit codes, and integrating k6 results into CI
+- level1: Test Execution Workflow
+  level2:
+  - Pre-flight checks for artifacts, config, data, and tools
+  - Script smoke run to confirm functionality and measurement hooks
+  - Low-load baseline run to understand baseline behavior
+  - Controlled load ramp-up with dedicated observation windows
+  - Warm-up periods, steady-state measurement, and excluding transients
+  - Stopping load generation, draining work, and observing recovery
+  - Aborting runs when predefined safety thresholds are breached
+  - Recording configuration changes and anomalies during a run
+  - Validating run integrity before accepting results for comparison
+  - Resetting state to ensure independent repeatable runs
+- level1: Target Load and Saturation Limits
+  level2:
+  - Proving compliance under committed operating load
+  - Step-load testing to locate the onset of degradation
+  - Knee points in load, throughput, and response-time curves
+  - Distinguishing saturated throughput from continuing arrival rate
+  - Rate limiting, load shedding, and what they mean for test goals
+  - How timeouts or fast failures can artificially improve latency numbers
+  - Verifying data correctness under high load
+  - Defining limits by quality SLOs rather than waiting for process crashes
+- level1: Load Spikes and Recovery
+  level2:
+  - Designing spike amplitude, ramp rate, and hold duration
+  - Spikes in users, arrival rates, or payload sizes
+  - Thundering herds initializing connections, caches, or resources at once
+  - Queued backlogs lingering after the traffic spike subsides
+  - Autoscaling lag behind sudden demand surges
+  - Retries and load amplification risks during degradation
+  - Measuring time to recover back into target SLO ranges
+  - Distinguishing surviving a spike from completing all accepted work
+- level1: Soak and Volume Testing
+  level2:
+  - Soak testing and detecting time-dependent degradation
+  - Choosing soak duration by risk cycle rather than an arbitrary number
+  - Detecting leaks in memory, connections, threads, or file descriptors
+  - Growth of stored data, logs, and queues during long runs
+  - Impact of scheduled batch jobs and garbage collection cycles
+  - Expiring sessions, tokens, connections, and cached data
+  - Volume testing with large storage sizes or large result sets
+  - Comparing early, middle, and late windows under equivalent load
+  - Resource cleanup and recovery after load stops
+- level1: Scalability
+  level2:
+  - What changes under vertical scaling (scale up) vs. horizontal scaling (scale out)
+  - Capacity curves when adding CPU, memory, or instances
+  - Scaling efficiency and coordination overhead
+  - Shared bottlenecks limiting the gains of adding instances
+  - Load balancing, session distribution, and inter-node skew
+  - 'Autoscaling: trigger signals, reaction lag, and stabilization behavior'
+  - Peak burst capacity vs. sustained capacity within SLOs
+  - Headroom planning and safety margins for traffic variance
+  - Resource cost per successful unit of work
+  - Limits of extrapolating from small environments or low load
+- level1: JVM Performance
+  level2:
+  - JVM startup, class loading, and JIT compilation
+  - Warm-up phases and behavior shifts once hot paths compile
+  - Heap, native memory, and process memory limits
+  - Object allocation rates and garbage collection pressure
+  - GC pauses, total GC time, and throughput impact
+  - Live-set growth after GC and signs requiring investigation
+  - Threads, locks, contention, and context switching
+  - Thread pools, connection pools, and pool wait times
+  - 'Virtual threads: evaluating by JDK version, workload type, and resource bounds'
+  - Controlling JVM flags for fair cross-run comparisons
+  - Separating measured evidence from assumptions about tuning flags
+- level1: JFR and Execution Profiling
+  level2:
+  - Choosing profiling techniques for CPU, memory, locks, or I/O questions
+  - JDK Flight Recorder (JFR) and key event categories
+  - JDK Mission Control for inspecting and comparing recordings
+  - Method sampling, call trees, and sampling limitations
+  - Distinguishing active CPU time from blocked or waiting time
+  - Allocation profiling and identifying high-allocation code paths
+  - Correlating GC, lock, and I/O events with response-time spikes
+  - Capturing thread dumps during signs of contention or stalls
+  - Overhead of JFR recording profiles and heap statistics
+  - Verifying hypotheses with independent follow-up measurements
+- level1: Database Performance
+  level2:
+  - Full lifecycle from pool wait to reading the final query result
+  - Slow queries and execution plans on representative data volumes
+  - Indexes, selectivity, and data skew
+  - N+1 queries and call amplification with input size
+  - Locks, long transactions, and hot-row contention
+  - Connection pools and database server capacity limits
+  - Batching, pagination, and result payload volume
+  - Warm database cache vs. cold initial reads
+  - Timeouts, retries, and extra DB load on query failures
+  - Single-query optimization vs. behavior under high concurrency
+- level1: Caching
+  level2:
+  - Cold cache, warm cache, and conditions needed to reproduce each
+  - Hit ratio, miss ratio, and working-set size under access patterns
+  - TTLs, evictions, and synchronized key expirations
+  - Cache stampede and cascading load onto backend stores
+  - Hot keys, skewed access, and cache capacity bounds
+  - Cost of cache updates and invalidations
+  - Data correctness and staleness during load tests
+  - Limits of results when test users hit only a tiny key subset
+- level1: Network and External Services
+  level2:
+  - DNS resolution, TCP handshakes, TLS, and connection reuse
+  - Latency, bandwidth, and payload sizes
+  - Payload compression and CPU vs. transfer-size trade-offs
+  - Proxies, gateways, and limits along the request path
+  - Per-hop timeouts and end-to-end time budgets
+  - Retries, circuit breakers, and amplification of actual work
+  - Limits of stubs when forecasting integrated service capacity
+  - Isolating network bottlenecks, external dependencies, and app processing
+- level1: Asynchronous Processing
+  level2:
+  - Request acceptance time vs. actual job completion time
+  - Measuring end-to-end latency across queues or event pipelines
+  - Producer rate, consumer rate, and backlog growth
+  - Queue lag, in-flight jobs, and oldest-message age
+  - Batching, consumer counts, partitions, and concurrency bounds
+  - Retries, duplicate processing, and impact on useful throughput
+  - Backpressure, admission limits, and backlog drain time
+  - Ensuring result correctness while scaling up processing speed
+  - Never substituting fast acknowledgment for business completion latency
+- level1: Frontend and User-Perceived Performance
+  level2:
+  - Distinguishing protocol-level HTTP timing from browser experience
+  - Asset loading, JavaScript execution, and content rendering
+  - Interaction responsiveness and layout stability
+  - Browser caching, cold connections, and returning users
+  - User devices, CPU constraints, and network conditions
+  - Lab measurements vs. Real User Monitoring (RUM) data
+  - Distinguishing UI regressions from backend API degradation
+  - Limits of inferring end-user experience from a single API request time
+- level1: Baselines and Comparisons
+  level2:
+  - Defining a baseline result set with full experimental conditions
+  - Comparing identical artifacts or intentional isolated changes
+  - Keeping workload, data, environment, and instrumentation consistent
+  - A/B run ordering and time-of-day or cache-state effects
+  - Running multiple independent trials to quantify variance
+  - Comparing load curves rather than single operating points
+  - Comparing latency distributions, errors, and resources together
+  - Relative regression thresholds and minimum meaningful deltas
+  - Never cherry-picking the best run as representative
+  - Versioning baselines and documenting approved changes
+- level1: Component Benchmarking
+  level2:
+  - When microbenchmarks are needed instead of full-system load tests
+  - JMH and structuring benchmarks for Java code
+  - Warm-up, measurement iterations, and forks to control JVM effects
+  - Dead code elimination and unused computation results
+  - Constant folding and non-representative benchmark inputs
+  - Benchmark state, concurrency, and scope isolation
+  - Measurement overhead, variance, and interpreting benchmark scores
+  - Verifying system-level gains after optimizing an isolated component
+- level1: Bottleneck Analysis
+  level2:
+  - Tracing from user-visible symptoms to layer-specific hypotheses
+  - Correlating inflection points across throughput, latency, errors, and resources
+  - High CPU, low CPU, and different types of waiting
+  - Saturated queues or pools while host resources remain idle
+  - Tail latency and specific request classes causing disproportionate impact
+  - Resource leaks vs. caches growing toward a steady plateau
+  - Distinguishing temporal correlation from causation
+  - Changing one variable at a time and re-testing hypotheses
+  - How bottlenecks shift to another layer after an optimization
+  - Recording when evidence is still insufficient for a conclusion
+- level1: Verifying Optimizations
+  level2:
+  - Prioritizing changes by target goals and evidenced bottlenecks
+  - Optimizing algorithms, data access, I/O, or concurrency per hypothesis
+  - Preserving functional correctness across optimizations
+  - Trade-offs across latency, throughput, memory, and resource usage
+  - Testing normal load, peak load, and unfavorable edge cases
+  - Detecting changes that improve averages while hurting tail latency
+  - Re-measuring under identical conditions and checking variance
+  - Checking side effects on other components or user segments
+  - Recording changes, comparison data, and conditional conclusions
+- level1: CI Integration
+  level2:
+  - Separating fast feedback checks from deep performance suites
+  - Separating script sanity verification from environment capacity testing
+  - Version-controlling load schedules and pass/fail thresholds
+  - Shared CI runners and limits on cross-run performance comparisons
+  - Limiting concurrent runs and load generator resources in CI
+  - Mapping error, latency, and correctness thresholds to exit codes
+  - Archiving artifacts, datasets, configs, and results for reproducibility
+  - Distinguishing product regressions from invalid measurement runs
+  - Tracking long-term trends and updating baselines intentionally
+- level1: Reporting and Release Decisions
+  level2:
+  - Summarizing questions, scope, workload model, and test conditions
+  - Presenting offered load, achieved load, and completed work
+  - Charts of throughput, latency, error rates, and resource utilization
+  - Stating percentiles, sample counts, and measurement windows clearly
+  - Marking warm-up, anomaly, and recovery phases in reports
+  - Evaluating results against agreed acceptance criteria
+  - Separating observed findings, root-cause hypotheses, and follow-up actions
+  - Documenting extrapolation limits and uncovered risk areas
+  - Stating conditional capacity conclusions rather than a single absolute claim
+- level1: Comprehensive Practice
+  level2:
+  - Translating an API requirement into latency, load, and error targets
+  - Building a workload model with journeys, mix ratios, and representative data
+  - Comparing open vs. closed load models as a system slows down
+  - Building a JMeter or Gatling test with response correctness checks
+  - Building a k6 test with checks, thresholds, and dropped-iteration tracking
+  - Finding the saturation point using a stepped load schedule
+  - Measuring end-to-end business completion time across a queued system
+  - Comparing cold cache, warm cache, and hot-key distributions
+  - Collecting JFR recordings to validate allocation or lock-contention hypotheses
+  - Comparing two releases across multiple runs and full distributions
+  - Verifying an optimization while preserving correctness and resource limits
+  - Writing a capacity report including gaps lacking test evidence

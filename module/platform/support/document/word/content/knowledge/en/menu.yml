@@ -1,0 +1,277 @@
+menu:
+- level1: Word Document Overview
+  level2:
+  - What Word documents are and their role in enterprise applications
+  - Distinguishing content, structure, styling, and visual page layout
+  - 'Foundational concepts: document, paragraph, run, table, style, and section'
+  - 'Common workflows: reading, creating, templating, editing, and converting'
+  - Distinguishing DOC, DOCX, DOCM, and Word template formats
+  - Comparing Word with PDF, HTML, and Markdown by use case
+  - Boundary between document manipulation libraries and page-layout engines
+  - Learning roadmap and prerequisite Java, XML, and I/O stream foundations
+- level1: DOCX Structure
+  level2:
+  - DOCX as an Open XML package of parts and explicit relationships
+  - Roles of content types, package relationships, and document relationships
+  - Structure of word/document.xml and the main body element
+  - 'WordprocessingML: document, body, paragraph, run, and text elements'
+  - Parts for styles, numbering, settings, and themes
+  - Headers, footers, notes, and content regions outside the main body
+  - The media folder, image relationships, and resource identifiers
+  - Distinguishing XML element order from rendered page layout
+  - Inspecting a DOCX archive to diagnose issues without corrupting parts
+- level1: Java Libraries
+  level2:
+  - Role of Apache POI XWPF when working with DOCX files
+  - Role of HWPF for reading and editing legacy DOC documents
+  - docx4j, JAXB models, and low-level Open XML manipulation needs
+  - Selecting a library by format, features, fidelity, and licensing requirements
+  - Managing dependencies, JDK compatibility, and classpath conflicts
+  - Object model of XWPFDocument, XWPFParagraph, XWPFRun, and XWPFTable
+  - When to drop down to XMLBeans or raw XML beyond high-level APIs
+  - Support boundaries for charts, equations, SmartArt, and embedded objects
+- level1: Reading Documents
+  level2:
+  - Opening documents from file paths, InputStreams, or uploaded payloads
+  - Detecting formats and identifying corrupted, encrypted, or unsupported files
+  - Fast plain-text extraction with XWPFWordExtractor
+  - Iterating paragraphs and tables in exact document body order
+  - Reading runs, character formatting, tabs, line breaks, and special characters
+  - Reading tables, table cells, and nested table elements
+  - Reading headers, footers, hyperlinks, and auxiliary content parts
+  - Reading legacy DOC files with HWPF's Range model
+  - Limitations of plain-text extraction versus preserving structure and semantics
+- level1: Creating and Saving Documents
+  level2:
+  - Instantiating XWPFDocument and building a minimal valid document
+  - Creating paragraphs, runs, and tables in the desired body order
+  - Writing documents to files, OutputStreams, or in-memory byte buffers
+  - Managing resources with try-with-resources and stream ownership
+  - Opening an existing document as a starting point instead of building from scratch
+  - Writing safely to a new target file without corrupting originals on failure
+  - Separating input data models and document builders from business logic
+  - Reopening generated documents to verify structure and contents
+- level1: Paragraphs and Runs
+  level2:
+  - Distinguishing paragraphs from runs and why text splits across runs
+  - Inserting, replacing, and deleting text while preserving formatting attributes
+  - Font family, size, color, bold, italic, and underline styling
+  - Superscript, subscript, highlighting, and special characters
+  - Paragraph alignment, indentation, and first-line positioning
+  - Before/after paragraph spacing and line spacing rules
+  - Tab stops, soft line breaks, and how they differ from new paragraphs
+  - Significant whitespace and content lost through naive normalization
+  - Vietnamese text, Unicode, font fallback, and multilingual content
+  - Keep-with-next, keep-together, and widow/orphan control
+- level1: Styles and Formatting
+  level2:
+  - Distinguishing direct run/paragraph formatting from named styles
+  - Paragraph styles, character styles, table styles, and style inheritance
+  - Designing consistent style sets for body text and headings
+  - Headings, outline levels, and semantic document structure
+  - Document defaults, themes, and the style formatting cascade
+  - Applying styles by style ID and handling missing style definitions
+  - Copying or reconciling styles when merging content from other documents
+  - Normalizing formatting while preserving intentional local overrides
+- level1: Pages and Sections
+  level2:
+  - Distinguishing rendered visual pages from structural document sections
+  - Page size, page orientation, margins, and printable content area
+  - Word measurement units (twips, half-points, EMU) and Java conversions
+  - Page breaks, section breaks, and section start types
+  - Mixing portrait and landscape pages within the same document
+  - Multi-column layouts and inter-column spacing
+  - Placement of sectPr and scope of section properties
+  - Controlling how headings, tables, and images flow across page breaks
+  - Impact of installed fonts, viewers, and printers on pagination
+- level1: Headers and Footers
+  level2:
+  - Creating, reading, and editing document headers and footers
+  - Default, first-page, even-page, and odd-page headers and footers
+  - Relationship between headers/footers and individual sections
+  - Inheriting versus unlinking headers and footers across sections
+  - Inserting logos, document titles, and version metadata
+  - Page numbers, total page counts, and restarting numbering per section
+  - Aligning header/footer elements with tab stops or tables instead of spaces
+  - Checking margin clearances to avoid overlapping main body content
+- level1: Tables
+  level2:
+  - Object model of tables, rows, cells, and nested cell content
+  - Building tables dynamically from data with explicit row and column counts
+  - Table widths, column grids, and fixed versus auto-fit layouts
+  - Cell borders, shading, table styles, and cell padding
+  - Horizontal alignment, vertical alignment, and inner paragraph formatting
+  - Horizontal merges, vertical merges, and grid consistency after merging
+  - Repeating header rows and controlling row splitting across pages
+  - Row heights, long cell text, and tables overflowing printable bounds
+  - Nested tables, images inside cells, and multi-paragraph cell content
+  - Inserting, deleting, and cloning rows without skewing layout or losing styles
+- level1: Lists and Numbering
+  level2:
+  - Distinguishing structured lists from manually typed bullet characters
+  - Roles of numbering definitions, abstractNum, numId, and list levels
+  - Creating simple bulleted and numbered lists
+  - Multi-level lists, indentation, and marker positioning
+  - Continuing versus restarting list numbering
+  - Combining chapter numbering with document heading styles
+  - Copying lists across documents and remapping numbering IDs
+  - Fixing broken numbering sequences after inserting, deleting, or merging items
+- level1: Images and Embedded Objects
+  level2:
+  - Embedding images and managing relationships to media parts
+  - Image formats, display dimensions, and converting pixels/pt to EMUs
+  - Preserving aspect ratio, resolution, and print quality
+  - Inline images versus floating anchored images
+  - Positioning images in paragraphs, table cells, headers, and footers
+  - Image captions, alternative text, and accessibility
+  - Replacing placeholder images in templates and managing drawing IDs
+  - 'Embedded objects, charts, and equations: detection, preservation, and limits'
+  - Optimizing image size and avoiding duplicate media part bloat
+- level1: Links and Notes
+  level2:
+  - Creating external hyperlinks and internal document anchor links
+  - 'Bookmarks: names, numeric IDs, and start/end marker pairs'
+  - Preserving links when replacing or relocating content
+  - Inserting footnotes and endnotes
+  - Relationship between body note references and note content parts
+  - Configuring note numbering and formatting styles
+  - Detecting unsafe URLs and external resource links
+  - Validating links, bookmarks, and notes after cloning or merging documents
+- level1: Fields and Table of Contents
+  level2:
+  - 'Fields in Word: field codes, cached display results, and update timing'
+  - Simple fields, complex fields, and surrounding run boundaries
+  - Inserting page number, page count, and document property fields
+  - Tables of contents driven by headings and outline levels
+  - Cross-references, figure/table captions, and related field types
+  - Distinguishing writing field instructions from recalculating page results
+  - Dirty-update flags on open and viewer-dependent update behavior
+  - Verifying TOCs, cross-references, and field results in final outputs
+- level1: Document Templates
+  level2:
+  - Choosing between building documents in code versus populating templates
+  - 'Template data contracts: variable names, types, and required fields'
+  - Designing unambiguous placeholders in paragraphs, tables, headers, and footers
+  - Why a single placeholder token gets split across multiple XML runs
+  - Replacing placeholders spanning multiple runs without losing surrounding text
+  - Preserving formatting when injecting long strings or multi-line values
+  - Repeating table rows and content blocks while handling empty lists
+  - Conditional blocks and rules for stripping absent sections cleanly
+  - Populating images, hyperlinks, and locale-formatted dates and currencies
+  - Versioning templates and catching unresolved placeholders before export
+- level1: Structured Forms
+  level2:
+  - Distinguishing text placeholders, MERGEFIELDs, and content controls
+  - 'Structured Document Tags (SDT): properties, content, and tag/ID roles'
+  - Locating content controls by tag or alias
+  - Populating plain-text controls versus rich-text formatted controls
+  - Data-binding custom XML parts to content controls
+  - Repeating sections, conditionals, and tooling support bounds
+  - Mail merge workflows generating single or batched documents
+  - Selecting a templating mechanism by structural preservation and governance
+- level1: Editing and Merging
+  level2:
+  - Searching content by paragraph, run, table, or structural marker
+  - Inserting and removing elements accurately at body positions
+  - Preserving styles, breaks, and relationships when replacing a region
+  - Cloning paragraphs, tables, and their associated resources
+  - Merging documents while resolving style, numbering, and media conflicts
+  - Remapping bookmark, drawing, and note identifiers during merges
+  - Preserving sections, headers, and footers when combining multiple sources
+  - Detecting unsupported elements and preventing silent loss on re-save
+  - Validating documents across an open-edit-save round trip
+- level1: Data Extraction
+  level2:
+  - Choosing plain-text extraction versus building a structured document model
+  - Extracting titles, heading levels, and splitting content by section
+  - Parsing tables into structured records while handling merged cells
+  - Extracting embedded images with position context and descriptions
+  - Collecting hyperlinks, notes, and metadata as required
+  - Handling text inside text boxes, fields, and non-body regions
+  - Normalizing whitespace, Unicode, and line breaks cleanly
+  - Limits of inferring document semantics from purely visual formatting
+- level1: Compatibility and Conversion
+  level2:
+  - Testing generated documents in Microsoft Word, LibreOffice, and other viewers
+  - 'DOC versus DOCX: direct parsing versus pre-converting formats'
+  - OOXML strictness and vendor-specific application extensions
+  - Converting DOCX to PDF with dedicated layout engines
+  - How fonts, tables, floating images, and fields affect PDF fidelity
+  - Exporting Word to HTML or Markdown while managing lossy elements
+  - Importing HTML or rich formatted content into DOCX
+  - Operating headless conversion tools with timeouts and process isolation
+  - Inspecting converted outputs without equating zero exit codes with visual fidelity
+- level1: Metadata and Review Markup
+  level2:
+  - 'Core document properties: title, author, subject, and timestamps'
+  - Custom document properties for business traceability
+  - 'Comments: body text, author, date, and anchored text ranges'
+  - 'Track Changes: identifying insertions, deletions, and formatting revisions'
+  - Deciding how to read or export documents with unaccepted revisions
+  - Preserving, accepting, or stripping comments and revisions explicitly
+  - Distinguishing editing protection, file encryption, and digital signatures
+  - Sanitizing hidden metadata and sensitive properties before release
+- level1: Document Security
+  level2:
+  - Validating uploaded files by magic bytes, true format, and size limits
+  - Malformed ZIP packages, decompression ratio bounds, and resource limits
+  - Configuring hardened XML parsing when inspecting OOXML directly
+  - External links, linked images, and blocking unintended outbound fetches
+  - Macros, OLE objects, and embedded files from untrusted sources
+  - Authorizing access to templates, source datasets, and generated documents
+  - Securing passwords, sensitive payloads, and audit logs
+  - Sanitizing filenames, temp paths, and cleaning temp directories
+  - Redacting sensitive data and verifying removed text is gone from the package
+- level1: Application Integration
+  level2:
+  - Designing Word services with separate data, rendering, and storage layers
+  - Defining document generation request contracts and input validation
+  - Uploading templates or source documents via Spring Boot endpoints
+  - Serving DOCX downloads with Content-Type, Content-Disposition, and filenames
+  - Choosing synchronous generation versus background jobs by latency and cost
+  - Storing generated files, versioning outputs, and enforcing download ACLs
+  - Tracing template versions, input snapshots, and generator versions
+  - Classifying data errors, template/structure errors, conversion errors, and infra errors
+- level1: Performance and Resources
+  level2:
+  - Estimating memory and runtime cost by document size, element count, and media
+  - Managing JVM heap when opening large documents or processing concurrently
+  - Safely reusing template bytes while isolating document instances per job
+  - Optimizing placeholder lookups without repeated full-tree scans
+  - Managing streams, temp files, and image buffers during generation
+  - Bounding worker threads, queues, and per-document execution timeouts
+  - Batch generation and isolating failing documents from the rest of the batch
+  - Profiling read, transform, write, and conversion phases before optimizing
+- level1: Testing Documents
+  level2:
+  - Building a test matrix across document types, datasets, and target consumers
+  - Asserting text content, body element ordering, and populated values
+  - Asserting styles, numbering, section breaks, and relationship integrity
+  - Scanning outputs for leftover placeholders and missing required values
+  - Testing Vietnamese text, long strings, multi-page tables, and large images
+  - Validating DOCX package structure, XML well-formedness, and POI reopening
+  - Rendering outputs to verify text wrapping, overlaps, and page breaks
+  - Comparing rendered layouts against golden samples and isolating real diffs
+  - Cross-checking across supported Word viewers and conversion pipelines
+  - Integrating template regression test suites into CI pipelines
+- level1: Troubleshooting
+  level2:
+  - 'Word reports unreadable content: inspecting package structure and XML parts'
+  - Placeholders missed due to run splitting or placement outside the main body
+  - Incorrect Vietnamese fonts, missing glyphs, or layout shifts across machines
+  - Tables overflowing margins, broken cell merges, or missing header repeats
+  - Wrong headers, footers, or page numbers after adding section breaks
+  - Missing images, broken links, or ID collisions after merging documents
+  - Corrupted list numbering or unexpected styling changes after copying nodes
+  - TOCs, cross-references, and fields displaying stale cached values
+  - Out-of-memory crashes, disk exhaustion, or hung external converters
+- level1: Hands-On Project
+  level2:
+  - Analyzing requirements for generating business quotes or contracts
+  - Designing a template with headings, line-item tables, logo, and page numbers
+  - Building the input data model and placeholder contract checks
+  - Populating multilingual text, repeating table rows, and optional clauses
+  - Integrating generation APIs, object storage, and authorized downloads
+  - Adding PDF conversion and verifying fonts and pagination fidelity
+  - Testing long payloads, empty collections, malformed inputs, and concurrent load
+  - Accepting DOCX, PDF outputs, and end-to-end generation auditability

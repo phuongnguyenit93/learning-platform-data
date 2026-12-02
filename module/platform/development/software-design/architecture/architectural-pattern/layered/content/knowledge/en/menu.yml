@@ -1,0 +1,187 @@
+menu:
+- level1: Layered Architecture Overview
+  level2:
+  - What Layered Architecture Is, What Problems It Solves, and How It Differs from Folder Splits
+  - Problems When Mixing UI, Business Rules, and Data Access
+  - 'Core Vocabulary: Layers, Components, Contracts, Dependencies, and Call Flows'
+  - End-to-End Flow from User Interaction to Domain Logic and Storage
+  - Distinguishing Logical Layers, Source Modules, and Physical Deployment Tiers
+  - 'Three-Layer, Four-Layer, and N-Layer Models: No Mandatory Layer Count'
+  - Benefits for Comprehensibility, Testability, Maintainability, and Reuse
+  - Costs of Indirection, Data Mapping, and Coordinated Changes; When to Apply
+  - 'Running Case Study: An Order Management System'
+- level1: Layer Boundaries and Rules
+  level2:
+  - Defining Layer Responsibilities and Placement Criteria
+  - Organizing Abstraction Levels, Public Contracts, and Internal Details
+  - 'Closed Layering: Calling Only Adjacent Layers by Rule'
+  - 'Open Layering: Skipping Layers Deliberately Without Breaking Boundaries'
+  - Distinguishing Runtime Call Direction from Source Dependency Direction
+  - Controlling Direct Dependencies, Transitive Dependencies, and Cycles Across Layers
+  - Scoping APIs and Preventing Upper Layers from Accessing Lower Implementation Details
+  - Packaging by Layer vs. Packaging by Feature with Internal Layers
+  - Enforcing Module Dependency Rules and Detecting Violations Automatically
+  - Documenting Boundaries and Architectural Exceptions via Diagrams and ADRs
+- level1: Presentation Layer
+  level2:
+  - Roles of Controllers, Views, and HTTP, GUI, or CLI Adapters
+  - Translating Protocol Payloads into Use-Case Input Requests
+  - Validating Syntax, Format, and Required Fields at the Entry Boundary
+  - Invoking Use Cases and Mapping Outcomes to Responses or View Models
+  - Mapping Application Errors to Response Contracts Without Leaking Infrastructure Details
+  - Boundary Authentication vs. Domain-Level Authorization Checks
+  - Keeping Controllers Thin Without Embedding Business Rules
+  - Swapping Delivery Channels While Reusing the Same Use Cases
+- level1: Application Layer
+  level2:
+  - Designing Application Services Around Use Cases and User Goals
+  - Orchestrating Data Loading, Domain Execution, and Persistence
+  - Distinguishing Workflow Orchestration from Business Rule Decisions
+  - Targeting Repositories and External Systems Through Chosen Contracts
+  - Managing User Context, Action Permissions, and Use-Case Inputs
+  - Choosing Transaction Boundaries, Idempotency Guards, and Result Contracts
+  - Separating Read Paths from Write Paths When Practically Needed
+  - Reusing Use Cases from HTTP, Background Jobs, CLIs, or Batch Runs
+  - Tracing the Order-Creation Flow from Presentation to Storage
+  - Recognizing Bloated Services and Overly Fragmented Anemic Use Cases
+- level1: Business Layer
+  level2:
+  - Expressing Concepts, State, and Behavior in Domain Language
+  - Identifying Entities, Value Objects, and Invariants to Protect
+  - Co-Locating Behavior with Data to Maintain Valid State
+  - Choosing Rich Domain Models vs. Transaction Scripts When Appropriate
+  - Distinguishing Domain Services, Application Services, and Infrastructure Services
+  - Handling State Transitions and Critical Business Decisions
+  - Separating Business Rule Validation from Input Syntax Validation
+  - Representing Meaningful Business Errors and Outcomes Clearly
+  - Supplying External Data to Domain Rules via Suitable Dependency Seams
+  - Keeping Business Logic Independent of HTTP, ORM, and Table Schemas Without Forcing DDD
+- level1: Data Access Layer
+  level2:
+  - Data Retrieval, Persistence, and Conversion Responsibilities of the Data Layer
+  - Distinguishing Repositories, DAOs, and ORMs by Contract and Abstraction Level
+  - Designing Persistence Interfaces Around Use-Case Needs
+  - Encapsulating Queries, Writes, and Storage Technology Details
+  - Distinguishing Domain Models from ORM Entities and Storage Records
+  - Querying by Identifier, Filters, Pagination, and Sorting
+  - Selecting Projections and Avoiding Unnecessary Implicit Loading
+  - Managing Connection Lifecycles, Sessions, and Persistence Resources
+  - Translating Storage Errors into Meaningful Caller-Facing Errors
+  - Managing Schema Evolution and Preventing Direct Data Access Across Boundaries
+- level1: Data and Inter-Layer Contracts
+  level2:
+  - Distinguishing Requests, Responses, DTOs, Domain Objects, and ORM Entities
+  - Deciding When Dedicated Per-Layer Types Are Needed vs. Shared Models
+  - Determining Contract Ownership to Avoid Reverse Dependencies
+  - Placing Mappers at Appropriate Boundaries and Controlling Mapping Cost
+  - Preventing ORM Entities and Lazy-Loading State from Leaking to Views
+  - Designing Search, Pagination, and Optional-Field Contracts
+  - Controlling Mutability and Preventing Accidental Mutable State Leakage
+  - Evolving Contracts and Preserving Compatibility Without Cascading Changes
+- level1: Dependencies and Application Assembly
+  level2:
+  - Distinguishing Source Dependencies, Runtime Calls, and Data Flow Direction
+  - Top-Down Direct Dependencies in Traditional Layered Architecture
+  - Recognizing Limits When Domain Logic Depends Directly on Storage Tech
+  - Applying Dependency Inversion to Protect Business Logic When Needed
+  - Placing Interfaces and Implementations by Need and Contract Ownership
+  - Distinguishing Dependency Injection from Dependency Inversion
+  - Wiring Components at the Composition Root and Managing Lifecycles
+  - Controlling Direct, Transitive, and Cyclic Dependencies Across Modules
+  - Limiting Shared Code, Bloated Common Libraries, and Unnecessary Interfaces
+  - Structuring Packages and Modules with Automated Forbidden-Dependency Checks
+- level1: Transactions and Consistency
+  level2:
+  - Choosing Transaction Boundaries per Use Case and Consistency Needs
+  - Coordinating Multiple Repositories Within a Single Transaction
+  - Understanding Unit of Work, Flush Timing, Commit, and Rollback
+  - Propagating Transaction Context Across Internal Calls and Nested Use Cases
+  - Controlling Concurrent Writes with Optimistic and Pessimistic Locking
+  - Evaluating Isolation Levels in Read-Check-Update Flows
+  - Designing Idempotent Operations When Requests Are Retried
+  - Coordinating Data Commits with Message Publishing via Transactional Outbox
+  - Avoiding Long-Running Transactions and Network Calls Inside Transactions
+  - Coordinating Multi-Step or Multi-Store Workflows Without Distributed ACID
+- level1: Cross-Cutting Concerns
+  level2:
+  - Separating Authentication, Access Authorization, and Business Permissions
+  - Propagating User Identity, Request Context, and Correlation IDs Across Layers
+  - Separating Input Validation, Domain Validation, and Storage Constraints
+  - Classifying Invalid Input, Conflicts, Business Rejections, and Infra Failures
+  - Mapping Errors Consistently Across Layers Without Hiding Root Causes
+  - Identifying Retryable Errors, Setting Timeouts, and Preventing Duplicate Side Effects
+  - Adding Logging, Metrics, and Distributed Tracing for Diagnostics
+  - Placing Caches, Defining Sources of Truth, and Handling Invalidation
+  - Separating Configuration, Secrets, Clocks, and External Services from Domain Logic
+  - Using Middleware, Filters, Interceptors, and Decorators Within Their Scope
+  - Avoiding Hiding Business Rules Inside Implicit Cross-Cutting Automation
+- level1: Performance and Deployment
+  level2:
+  - Measuring Stage-by-Stage Latency to Find True Layer-Boundary Overhead
+  - Measuring Mapping, Copying, and Multi-Hop Forwarding Overhead
+  - Identifying N+1 Queries, Lazy Loading Traps, and Over-Fetching
+  - Optimizing Queries and Read Models While Preserving Write-Path Invariants
+  - Optimizing Batch Operations and Minimizing Transaction Hold Times
+  - Distinguishing Logical Layers from Physical Deployment Tiers
+  - Deploying Multiple Logical Layers Inside a Single Process or Monolith
+  - Evaluating Network Latency, Partial Failures, and Security in Multi-Tier Splits
+  - Scaling Based on Real Workload, Shared State, and Infrastructure Capacity
+  - Evaluating Inter-Layer Shortcuts Using Measurements and Explicit Exceptions
+- level1: Testing Strategy
+  level2:
+  - Planning a Testing Strategy Around Layer Boundaries and Risks
+  - Testing Business Rules, Behavior, and Invariants Independently of Infrastructure
+  - Testing Application Services for Orchestration, Outcomes, and Side Effects
+  - Testing the Presentation Layer for Inputs, Response Contracts, and Error Mapping
+  - Testing Repositories Against Real Databases and Storage Mechanisms
+  - Choosing Mocks, Stubs, Fakes, or Real Infra Based on What Needs Proof
+  - Testing Commits, Rollbacks, Concurrent Writes, and Consistency
+  - Running Cross-Layer Integration Tests for Critical Use Cases
+  - Automating Checks for Forbidden Dependencies, Cycles, and Type Leakage
+  - Avoiding Fragile Tests That Only Assert Call Chains While Missing Behavior
+- level1: Anti-Patterns and Design Review
+  level2:
+  - Spotting Business Logic Scattered Across Controllers, Queries, and Shared Utils
+  - Avoiding God Services and Pass-Through Layers That Only Forward Calls
+  - Distinguishing Anemic Domain Models from Intentionally Simple Models
+  - Detecting Circular Dependencies, Unapproved Shortcuts, and Storage Model Leaks
+  - Reviewing Responsibilities, Contracts, and Ownership of Each Layer
+  - Avoiding Reliance on Active ORM Sessions and Implicit Lazy Loading
+  - Recognizing Shotgun Surgery When Small Changes Touch Too Many Layers
+  - Balancing Simplicity, Testability, Performance, and Extensibility
+  - Evaluating Designs with Change Scenarios and Actual Dependency Graphs
+- level1: Evolving Existing Systems
+  level2:
+  - Auditing Dependency Graphs, Execution Flows, and Blurred Boundaries
+  - Using Characterization Tests to Protect Behavior Before Refactoring
+  - Extracting Business Logic from Fat Controllers into Contracted Use Cases
+  - Splitting Overloaded Services by Cohesive Business Behavior
+  - Placing Data Access Behind Contracts and Stopping ORM Entity Leaks
+  - Breaking Circular Dependencies by Adjusting Responsibilities and Ownership
+  - Refactoring Incrementally with Documented Exceptions and Migration Paths
+  - Verifying Functionality, Transactions, and Deployability After Every Step
+  - Evaluating Outcomes by Change Cost, Cohesion, and Testability
+- level1: Architecture Selection and Evolution
+  level2:
+  - Distinguishing Layered Architecture from MVC Inside Presentation
+  - Comparing Technical Layering with DDD Domain Modeling
+  - Comparing Layered vs. Hexagonal Architecture on Boundaries and Infra Isolation
+  - Comparing Layered vs. Onion and Clean Architecture on Dependency Direction
+  - Evaluating Feature-Based or Vertical-Slice Organization Combined with Layers
+  - Combining Internal Layering with Feature Boundaries in a Modular Monolith
+  - Distinguishing Service-Internal Layering from Microservice Decomposition
+  - Choosing Layers and Tiers by System Needs Rather Than Folder Counts
+  - Recording ADRs with Trade-Offs, Alternatives, and Review Triggers
+- level1: Hands-On Order System
+  level2:
+  - Defining Requirements, Use Cases, and Quality Attributes for the Order System
+  - Diagramming Layers, Contracts, and Dependency Rules
+  - Implementing the Create-Order Flow from API Through Domain to Storage
+  - Adding State Transition Rules and Business Error Handling
+  - Designing Order Search with Filtering, Pagination, and Dedicated DTOs
+  - Coordinating Multiple Repositories, Commits, Rollbacks, and Concurrency
+  - Adding Idempotency Protection and Post-Transaction Notifications
+  - Adding a Background Job Reusing Existing Use Cases
+  - Swapping Storage Technology and Measuring Contract-Scoped Changes
+  - Testing Integration Flows, Contracts, and Automated Dependency Rules
+  - Profiling Performance and Validating Boundaries with a New Business Requirement

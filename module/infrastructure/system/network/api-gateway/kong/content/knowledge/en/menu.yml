@@ -1,0 +1,471 @@
+menu:
+- level1: Overview
+  level2:
+  - What Kong Gateway Is and Which API Management Problems It Solves
+  - API Gateway, Reverse Proxy, Load Balancer, and Service Mesh
+  - Kong's Position Between API Consumers and Backend Services
+  - Request Flow from Client Through Kong to Upstream
+  - Traffic Management vs. Business Logic Implementation
+  - 'Terminology: Service, Route, Upstream, Target, Consumer, and Plugin'
+  - Scope of Kong Open Source, Enterprise, and Konnect
+  - Checking Version, License, and Feature Availability
+  - Learning Roadmap from Simple Proxy to Multi-Node Operations
+- level1: Kong Architecture
+  level2:
+  - Roles of Nginx, OpenResty, and Lua in Kong
+  - Master Process, Worker Processes, and Event-Driven Request Handling
+  - Control Plane Configuration Management vs. Data Plane Traffic Processing
+  - Proxy Listener, Admin API, and Status API
+  - Kong Manager and Boundaries with the Konnect Admin UI
+  - Request Lifecycle and Plugin Execution Phases
+  - Node Configuration, Entity Configuration, and Runtime State
+  - Configuration Caching and Propagating Changes Across Nodes
+  - Distinguishing Configuration State from Counter and Session State
+- level1: Deployment Modes
+  level2:
+  - Traditional Mode and Shared PostgreSQL
+  - DB-less Mode and Declarative Per-Node Configuration
+  - Hybrid Mode Separating Control Plane and Data Plane
+  - Konnect and Data Plane Hosting Options
+  - Comparing Infrastructure Dependencies, Availability, and Updates
+  - Admin API Limitations in DB-less Mode
+  - Database-Dependent Plugins and Topology Constraints
+  - Version Compatibility Between Control Plane and Data Plane
+  - Criteria for Choosing a Topology by Scale and Operations
+- level1: Installation
+  level2:
+  - Preparing DNS, Network Ports, Clocks, and Compute Resources
+  - Choosing Distributions and Pinning Image Versions
+  - Running a Learning Environment with Docker and Docker Compose
+  - Initializing Kong DB-less with a Sample Service
+  - Initializing Kong Traditional with PostgreSQL
+  - Initial Database Bootstrap and Migrations
+  - Mapping Proxy, Admin, and Status Ports
+  - Checking Node Readiness Before Sending Requests
+  - Verifying Direct Requests vs. Requests Proxied Through Kong
+  - Managing Volumes, Logs, and Cleaning Up the Lab Environment
+- level1: Node Configuration
+  level2:
+  - kong.conf and Core Parameter Groups
+  - KONG_* Environment Variables and Configuration Precedence
+  - Selecting Role, Database, and Declarative Config Paths
+  - proxy_listen, admin_listen, and status_listen
+  - DNS Resolvers, Service Lookup, and Result Caching TTLs
+  - Configuring Logs, Verbosity Levels, and Output Formats
+  - Configuring Workers, Connections, and Resource Limits
+  - Trusted IPs, Real IP Detection, and Upstream Proxy Chains
+  - Validating Configuration Before Start, Reload, or Restart
+  - Distinguishing Restart-Required Parameters from Dynamic Entities
+- level1: Kong Entities
+  level2:
+  - Relationship Between Gateway Service and Route
+  - Relationship Between Upstream and Target
+  - Consumer as the Logical Identity of an API Caller
+  - Credentials Linked to Consumers and Authentication Plugins
+  - Certificate, SNI, and CA Certificate
+  - Global Plugins vs. Entity-Scoped Plugins
+  - IDs, Names, Tags, and Naming Conventions
+  - Consumer Groups, Workspaces, and Feature Support Conditions
+  - Creation Order, References, and Deleting Dependent Entities
+- level1: Gateway Service
+  level2:
+  - Creating a Service from a URL or Protocol, Host, Port, and Path
+  - Distinguishing the Service Host from the Incoming Request Host
+  - Pointing a Service Directly to DNS vs. an Upstream
+  - Service Base Path and Combining Paths with Routes
+  - connect_timeout, read_timeout, and write_timeout
+  - Configuring Retries and Safe Retry Boundaries
+  - Protocols and Certificates When Connecting to Backends
+  - Attaching Plugins at the Service Level
+  - Updating a Service and Checking Impact on Routes
+  - Verifying Configuration with the Admin API and an Echo Backend
+- level1: Basic Routing
+  level2:
+  - Creating Routes and Linking Them to Gateway Services
+  - Matching by Host, Path, and HTTP Method
+  - Matching by Headers and Combined Conditions
+  - Distinguishing Traditional, traditional_compat, and Expressions Routers
+  - Precedence When Multiple Routes Match
+  - strip_path and the Actual Path Sent to the Backend
+  - preserve_host and the Upstream Host Header Value
+  - path_handling and Router Compatibility Requirements
+  - Redirecting HTTP to HTTPS via Route Configuration
+  - Distinguishing Route-Not-Matched Errors from Backend Errors
+- level1: Advanced Routing
+  level2:
+  - Expression-Based Routing and Setting Priority
+  - Exact, Prefix, Regex Matching, and Capture Groups
+  - Case Sensitivity and Path Normalization
+  - SNI, Protocol, and Stream Routing Conditions
+  - Handling Trailing Slashes, URL Encoding, and Query Strings
+  - Routing Multiple API Versions
+  - Domain-Based Routing for Multiple Customer Groups
+  - Detecting Overlapping Routes and Verifying Precedence
+  - Designing Canary Traffic Shifts Based on Supported Features
+  - Optimizing Route Counts and Expression Evaluation Cost
+- level1: Upstream and Target
+  level2:
+  - Upstream as a Logical Target Group for a Gateway Service
+  - Targets by Hostname or IP Address and Port
+  - Adding, Updating, Removing Targets, and Checking Effective State
+  - Target Weights and Traffic Distribution
+  - Load-Balancing Algorithms Supported by Version
+  - Consistent Hashing and Choosing Hash Keys
+  - Sticky Sessions and Limitations When Targets Change
+  - Multi-Address DNS, TTLs, and Endpoint Changes
+  - Host Headers, SNI, and Per-Target Certificates
+  - Connection Limits and Upstream Connection Reuse
+- level1: Health Checks
+  level2:
+  - Distinguishing Active Health Checks from Passive Health Checks
+  - Selecting Probe Endpoints and Success Criteria
+  - Intervals, Timeouts, and Healthy/Unhealthy Thresholds
+  - Classifying Connection Errors, Timeouts, and HTTP Status Codes
+  - Per-Node Scope of Health Status
+  - Removing Unhealthy Targets from the Load-Balancing Ring
+  - Target Recovery and Limitations of Passive Checks
+  - Behavior When All Targets Are Unhealthy
+  - Preventing Status Flapping and Misconfigured Probes
+- level1: Admin API
+  level2:
+  - Endpoint Structure and Entity CRUD Operations
+  - Creating Services and Routes via HTTP Requests
+  - Querying by Name, ID, and Tag
+  - Pagination and Fetching Complete Entity Sets
+  - Distinguishing POST, PUT, PATCH, and DELETE by Endpoint
+  - Schema Validation and Configuration Error Responses
+  - Referential Integrity and Deleting Entities with Dependencies
+  - Reading Upstream Status and Manually Overriding Target Health
+  - Write Permission Differences by Topology and Node Role
+  - Avoiding Manual Edits That Drift from the Source of Truth
+- level1: Declarative Configuration
+  level2:
+  - YAML or JSON Structure and _format_version
+  - Declaring Services, Routes, Upstreams, Consumers, and Plugins
+  - Referencing Entities by Name or ID
+  - Loading DB-less Configuration at Startup
+  - Updating DB-less Config via /config and Replacement Scope
+  - Atomicity of Config Loads and Handling Invalid Configs
+  - Distributing Identical Configuration Across DB-less Nodes
+  - Managing Stable Names, Tags, and Splitting Files by Domain
+  - Environment Variables and Interpolation Limits Across Tools
+  - Separating Secrets from Git-Tracked Config Files
+- level1: decK
+  level2:
+  - Role of decK and Differences from the DB-less Loader
+  - deck gateway ping and Verifying the Admin Target
+  - deck gateway dump and Exporting Current State
+  - deck file validate for Offline File Validation
+  - deck gateway validate for Admin API Validation
+  - deck gateway diff for Previewing Changes
+  - deck gateway sync and Risks of Deleting Omitted Entities
+  - deck gateway apply and Limits of Non-Destructive Updates
+  - Tag Selectors and Partial Configuration Ownership Boundaries
+  - Merging, Converting Files, and Preserving Consistent References
+  - Credentials, Secret Masking, and Connecting to Konnect
+- level1: APIOps and GitOps
+  level2:
+  - Choosing the Source of Truth and Entity Ownership
+  - Organizing Configurations by Environment and API Domain
+  - Converting OpenAPI Specs to Kong Configs with Appropriate Tools
+  - Validating Structure, Policies, and Plugin Compatibility in CI
+  - Validating, Diffing, and Approving Changes Before Deployment
+  - Detecting Drift Between Git and Running Configuration
+  - Preventing Multiple Tools from Writing to the Same Entity Set
+  - Partial Rollouts, Versioning, and Rollback
+  - Managing Secrets and Deployment Account Privileges
+  - Post-Deployment Verification with Live Traffic and Actual Config
+- level1: Plugins
+  level2:
+  - Extending Request and Response Behavior with Plugins
+  - Checking Support by Version, License, and Topology
+  - Global Scope vs. Service, Route, and Consumer Scopes
+  - Consumer Group Scope and Per-Plugin Support Conditions
+  - Configuration Precedence Across Multiple Scopes for the Same Plugin
+  - Distinguishing Plugin Precedence from Plugin Execution Order
+  - Static Priority and Request Processing Phases
+  - Dynamic Ordering and Support Conditions
+  - Conditional Plugin Execution Based on Active Version
+  - Interactions Across Auth, Rate-Limiting, and Transformation Plugins
+  - Safely Updating, Disabling, and Removing Plugins
+- level1: Authentication
+  level2:
+  - Consumers, Credentials, and Identity Passed to Backends
+  - Key Auth and Managing API Key Lifecycles
+  - Basic Auth and Transport Protection Requirements
+  - 'JWT: Verifying Signatures, Expiration, and Claims'
+  - Distinguishing the JWT Plugin from JWKS Retrieval Solutions
+  - OpenID Connect with Identity Providers and Licensing Requirements
+  - 'OAuth 2.0: Roles of Authorization Server and Resource Server'
+  - OAuth2 Plugin and Deployment Mode Limitations
+  - mTLS Authentication vs. TLS Transport Encryption
+  - Combining Multiple Auth Mechanisms and Anonymous Consumers
+  - Credential Rotation, Revocation, and Self-Contained Token Limits
+  - Testing Missing, Invalid, Expired, and Revoked Credentials
+- level1: Authorization
+  level2:
+  - Distinguishing Identity Authentication from Access Authorization
+  - ACL Plugin and Grouping Consumers
+  - Allowlists, Denylists, and Enforcement Scope
+  - Scopes, Roles, and Claims in Access Policies
+  - Authorization by Route, Service, and Consumer Group
+  - Business-Level Permissions Enforced by the Backend
+  - Passing Trusted Identity and Preventing Header Spoofing
+  - Multi-Tenancy and Data Isolation Boundaries
+  - Testing Insufficient, Excessive, and Cross-Tenant Access
+- level1: TLS and Certificates
+  level2:
+  - Separating Client-Side TLS from Upstream TLS
+  - Certificates, SNI, and Domain-Based Certificate Selection
+  - TLS Termination, TLS Passthrough, and Routing Requirements
+  - Configuring HTTPS to Backends and Certificate Verification
+  - Trusted CAs, Certificate Chains, and Hostname Verification
+  - mTLS Between Clients and Kong
+  - mTLS Between Kong and Backend Services
+  - TLS Between Control Plane and Data Plane
+  - ACME, Renewal, and Certificate Rotation by Support Level
+  - Diagnosing Expired Certificates, Wrong SNI, and Missing Intermediate CAs
+- level1: Rate Limiting
+  level2:
+  - Rate Limiting for API Protection and Usage Quotas
+  - Choosing Limit Keys by Consumer, Credential, IP, or Service
+  - Counting Windows and Accuracy Across Plugins
+  - Local Counters and Multi-Data-Plane Implications
+  - Cluster Policy and Database Dependency Conditions
+  - Redis Policy and Managing Shared Counters
+  - Rate Limiting Advanced and License-Dependent Features
+  - Burst Limits, Long-Term Quotas, and Counter Sync Latency
+  - 'Handling Counter Store Failures: Fail-Open vs. Fail-Closed'
+  - 429 Responses, Rate-Limit Headers, and Client Retry Guidance
+  - Testing Rate Limits Across Multiple Nodes and Identities
+- level1: Request Protection
+  level2:
+  - Limiting Body Size, Headers, and Processing Time
+  - Request Size Limiting and Rejecting Oversized Payloads
+  - IP Restriction and Limitations Behind Upstream Proxies
+  - Bot Detection and Practical Protection Scope
+  - Request Validator and Schema Support Conditions
+  - CORS, Preflight OPTIONS, and Credentialed Requests
+  - Restricting HTTP Methods, Content Types, and Public Paths
+  - Preventing Forwarded, X-Forwarded-*, and Identity Header Spoofing
+  - Dividing Protection Responsibilities Across Kong, WAF, and Apps
+  - Designing Clear Error Responses Without Internal Leakage
+- level1: Data Transformation
+  level2:
+  - 'Request Transformer: Adding, Replacing, Removing Headers and Queries'
+  - Response Transformer and Normalizing Responses
+  - Body Transformation by Content Type and Buffer Limits
+  - Ordering Transformations Relative to Routing and Authentication
+  - Propagating Correlation IDs and Required Context
+  - Stripping Internal Headers and Sensitive Data
+  - Distinguishing Technical Transformations from Business Aggregation
+  - Advanced Transformer Plugins and Feature Support Conditions
+  - Verifying Transformed Payloads with an Echo Backend
+- level1: Caching
+  level2:
+  - Proxy Cache and Suitable Use Cases
+  - Cache Keys by URL, Method, Headers, and Identity
+  - TTLs, Status Codes, and Cacheable Content Types
+  - Cache-Control, Vary, and Plugin Limitations
+  - Data Exposure Risks When Caching Per-User Responses
+  - Local Cache Stores and Consistency Across Nodes
+  - Proxy Cache Advanced, Redis, and License Conditions
+  - Cache Invalidation, Cache Misses, and Preventing Expiry Stampedes
+  - Measuring Hit Ratios and Checking for Stale Data
+- level1: Timeouts and Retries
+  level2:
+  - Distinguishing Upstream Connect, Send, and Read Timeouts
+  - Latency Budgets from Client Through Kong to Backend
+  - Gateway Retries vs. Application Retries
+  - Practical Retry Conditions by Error Type and Protocol
+  - Idempotency Requirements and Duplicate Transaction Risks
+  - Retry Storms and Coordinating Load Shedding
+  - Health Checks vs. Application Circuit Breakers
+  - Client Request Cancellation and Continued Backend Work
+  - Load Shedding, Controlled Errors, and Fallback Choices
+- level1: Extended Protocols
+  level2:
+  - Proxying HTTP/1.1 and HTTP/2 Hop-by-Hop
+  - gRPC, gRPCS, and Protocol Error Mapping
+  - gRPC Streaming and Plugin Compatibility
+  - WebSocket Upgrades and Long-Lived Connection Lifecycles
+  - Server-Sent Events and Avoiding Unwanted Buffering
+  - TCP, TLS, and UDP Stream Proxying
+  - Distinguishing HTTP Plugin Capabilities from Stream Plugins
+  - GraphQL Through Kong and HTTP-Layer Protection Limits
+  - AI Gateway Extension Scope, Version, and License Requirements
+  - Checking the Protocol Matrix Before Selecting Plugins
+- level1: Observability
+  level2:
+  - Access Logs, Error Logs, and Per-Plugin Logging
+  - Request IDs and Correlating Kong and Backend Logs
+  - Separating Kong Processing Latency from Upstream Latency
+  - Prometheus Plugin and Core Metric Groups
+  - Request Rates, Error Rates, Latency, and Resource Utilization
+  - Monitoring Target Health, Rate-Limit Counters, and Connections
+  - OpenTelemetry and Trace Context Propagation
+  - Sampling, Tracing Overhead, and Sensitive Data
+  - HTTP Log and Supported Log Collection Destinations
+  - Status API, Readiness, and Liveness by Node Role
+  - Controlling Metric Cardinality by Consumer, Route, and Labels
+  - Designing Dashboards, SLIs, SLOs, and Alerts
+- level1: Kubernetes
+  level2:
+  - Roles of Kong Gateway, KIC, and Kong Operator
+  - How KIC Translates Kubernetes Resources into Kong Config
+  - Deploying with Helm and Pinning Chart and Image Versions
+  - Ingress, IngressClass, and Controller Management Scope
+  - GatewayClass, Gateway, and HTTPRoute
+  - Service, EndpointSlice, and Backend Pod Discovery
+  - KongPlugin, KongClusterPlugin, and Enforcement Scope
+  - KongConsumer and Credential Secrets
+  - KongUpstreamPolicy and Load-Balancing Configuration
+  - TLS Secrets, Listeners, and Certificates
+  - Gateway API for gRPC, TCP, and UDP by Support Level
+  - Reconciliation, Resource Status, and Invalid Configurations
+  - Management Boundaries Across KIC, decK, and the Admin API
+- level1: Hybrid and Konnect
+  level2:
+  - Connecting Control Plane to Self-Managed Data Planes
+  - Cluster Certificates, Authentication, and CP/DP Ports
+  - Distributing Configuration and Verifying Data Plane Sync
+  - Last-Known-Good Config When Control Plane Connectivity Drops
+  - Data Plane Restarts When the Control Plane Is Unavailable
+  - Checking Configuration, Plugin, and Version Compatibility
+  - Creating Control Planes and Registering Data Planes in Konnect
+  - Self-Hosted, Dedicated Cloud, and Serverless Hosting Options
+  - Multi-Region Management and Failure Domains
+  - Self-Managed Workspaces vs. Control Planes in Konnect
+  - Plugin Limitations by Data Plane Hosting Model
+- level1: Operational Security
+  level2:
+  - Placing the Admin API on a Private Management Network
+  - TLS and Access Controls for the Admin API
+  - Admin RBAC and Enterprise or Konnect Requirements
+  - Least Privilege for Human Operators and Automation Accounts
+  - Vaults, Secret References, and Supported Providers
+  - Securing PostgreSQL, Redis, and Cluster Certificates
+  - Rotating Secrets Without Disrupting Traffic
+  - Redacting Sensitive Data in Logs, Dumps, and Error Reports
+  - Change Control, Audit Logs, and Supportability Conditions
+  - Image Management, Vulnerability Scanning, and Plugin Integrity
+  - Network Isolation Across Proxy, Admin, and Dependent Services
+- level1: High Availability
+  level2:
+  - Multi-Node Deployments and Fronting Load Balancers
+  - Isolating Failure Domains for Proxy, Admin, and Config Stores
+  - PostgreSQL Redundancy Based on Topology Requirements
+  - Redis Redundancy for Shared Rate Limits and Caching
+  - Readiness, Liveness, and Draining Unhealthy Nodes
+  - Rolling Updates, Connection Draining, and Graceful Shutdown
+  - Handling Long-Lived Connections During Node Replacement
+  - Configuration Sync and Detecting Nodes Running Stale Configs
+  - Multi-Zone, Multi-Region, and Global Routing Requirements
+  - Setting RTO, RPO, and Rehearsing Infrastructure Failures
+- level1: Performance
+  level2:
+  - Establishing Baselines Direct vs. Through the Gateway
+  - Measuring Throughput, p95, p99 Latency, and Error Rates
+  - Per-Plugin Overhead and Execution Order
+  - Workers, CPU, Memory, and File Descriptor Limits
+  - Client-Side and Upstream Keepalive Connections
+  - TLS Handshakes, Session Reuse, and Encryption Overhead
+  - Request Buffering, Response Buffering, and Large Payloads
+  - Regex Cost, Route Count, and Configuration Cache Overhead
+  - DNS, Redis Counters, and Dependent Service Latency
+  - Isolating Bottlenecks in Kong, the Network, or the Backend
+  - Evidence-Based Tuning Without Blind Parameter Changes
+- level1: Custom Plugins
+  level2:
+  - When to Use Built-In Plugins vs. Developing Custom Ones
+  - Directory Structure, handler.lua, and schema.lua
+  - VERSION, PRIORITY, and Valid Configuration Schemas
+  - Rewrite, Access, Response, and Log Execution Phases
+  - Compatibility Limits Between Response Processing and Streaming
+  - Kong PDK and Accessing Requests, Responses, and Context
+  - Sharing Per-Request State and Avoiding Unsafe Global State
+  - Non-Blocking I/O, Timeouts, and External Call Limits
+  - Schemas, DAOs, and Migrations for Custom Entities
+  - Packaging, Installing, and Enabling Plugins on Target Nodes
+  - Testing with Kong Version Compatibility Toolkits
+  - CP/DP Compatibility, Plugin Upgrades, and Risk Control
+- level1: Testing
+  level2:
+  - Building a Matrix of Routes, Consumers, Plugins, and Protocols
+  - Testing Proxy Behavior and Payloads Received by Backends
+  - Testing Route Precedence and Plugin Conflicts
+  - Testing Authentication, Authorization, and CORS Preflight
+  - Testing Rate Limits Across Nodes and Counter Store Failures
+  - Testing Health Checks, Failover, and Target Recovery
+  - Testing Timeouts, Retries, and Non-Idempotent Transactions
+  - Testing TLS, mTLS, and Certificate Rotation
+  - Load Testing, Stress Testing, and Soak Testing
+  - Simulating CP, DB, Redis, DNS, and Data Plane Failures
+  - Regression Testing on Config or Version Changes
+- level1: Troubleshooting
+  level2:
+  - 404 from Unmatched Route vs. 404 from the Backend
+  - '401 and 403: Distinguishing Authentication from Authorization Failures'
+  - Unexpected 429s and Multi-Node Counter Behavior
+  - '502: Connection, DNS, TLS, or Upstream Response Errors'
+  - '503: No Healthy Targets Available and Resource Limits'
+  - 504 and Pinpointing Which Hop Timed Out
+  - Unexpected Path or Host Rewrites Sent to Backends
+  - Plugins Not Executing, Wrong Scope, or Overridden by Another Config
+  - CORS Failures from Authenticated or Misrouted Preflight Requests
+  - False Health Check Failures and Target Flapping
+  - Data Plane Out of Sync or Rejecting Configuration
+  - KIC Not Reconciling and Ignored Kubernetes Resources
+  - Latency Spikes, Connection Exhaustion, and Log-Induced Load
+  - Collecting Evidence and Isolating Issues from Client to Backend
+- level1: Upgrades and Recovery
+  level2:
+  - Pinning the Current Version and Reviewing Breaking Changes
+  - Checking Compatibility Matrix Across Kong, PostgreSQL, Plugins, and Tools
+  - Backing Up Databases and Exporting Configs by Topology
+  - Distinguishing Entity File Restore from Full System Recovery
+  - Migration Up and Finish Workflows per Version Docs
+  - Upgrading Control Plane and Data Plane in Supported Order
+  - Rolling Upgrades and Multi-Version Coexistence Limits
+  - Re-Validating Routers, Plugins, Certificates, and Protocols
+  - Application Rollback vs. Database Schema Rollback
+  - Rehearsing Recovery and Verifying Configs, Credentials, and Traffic
+  - Topology Transitions Without Losing Data or State
+- level1: Application Integration
+  level2:
+  - Conventions for Public URLs vs. Internal Service URLs
+  - Forwarded Headers and Detecting Original Scheme, Host, and IP
+  - Integrating Spring Boot Behind a Reverse Proxy
+  - Propagating Authenticated Identity and Enforcing Backend Authz
+  - Request IDs, Trace Context, and Cross-Service Logging
+  - Standardizing Error Responses Between Gateway and Apps
+  - End-to-End Timeouts, Retries, and Idempotency Keys
+  - WebSocket, SSE, and gRPC in Production Applications
+  - OpenAPI Specs, Base Paths, and API Versioning
+  - Responsibility Boundaries Across Gateway, BFF, and Domain Services
+- level1: Hands-On Labs
+  level2:
+  - Standing Up Kong DB-less and Proxying an Echo API
+  - Creating Multiple Services and Routes via Admin API
+  - Testing Host, Path, Method Matching, and Route Precedence
+  - Securing an API with Key Auth and ACL
+  - Configuring HTTPS and Verifying TLS to Upstream
+  - Load Balancing Across Targets and Simulating a Target Failure
+  - Benchmarking Local Rate Limiting vs. Redis Counters
+  - Observing Logs, Metrics, and Traces for a Single Request
+  - Managing Config with Validate, Diff, and Sync in CI
+  - Deploying HTTPRoute and KongPlugin on Kubernetes
+  - Writing a Header-Injection Plugin with Tests and Scoping
+  - Rehearsing Dependency Outages, Upgrades, and Config Recovery
+- level1: Operational Design
+  level2:
+  - Translating API Requirements into Topology Selection Criteria
+  - Designing Governance Boundaries for Multiple Teams and Tenants
+  - Building a Standard Plugin Catalog and Exception Policy
+  - Selecting Configuration Management Tools per Environment
+  - Budgeting Latency, Throughput, Counters, and Connections
+  - Designing Public Listeners, Admin Networks, and Least Privilege
+  - Incident Response Runbooks and Ownership Assignment
+  - Onboarding New APIs and Deprecating Legacy APIs
+  - Boundaries Between Gateway, Developer Portal, and API Products
+  - Production Readiness Checklist for Operating Kong

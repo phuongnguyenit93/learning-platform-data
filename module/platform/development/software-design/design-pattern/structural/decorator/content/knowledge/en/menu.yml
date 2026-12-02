@@ -1,0 +1,244 @@
+menu:
+- level1: Essence of Decorator
+  level2:
+  - 'Intent of Decorator: Extending Object Behavior via Same-Interface Wrappers'
+  - Position of Decorator Among Structural Design Patterns
+  - 'Mental Model: A Core Object Wrapped in Behavior Layers'
+  - Distinguishing Behavioral Extension via Composition from Type Extension via Inheritance
+  - Transparency When Clients Work Through a Shared Interface
+  - Flexibility of Composing Wrapper Chains at Runtime
+  - Benefits and Costs of Splitting Behavior into Small Wrappers
+  - Distinguishing the Decorator Pattern from Annotations and Language Decorator Syntax
+- level1: When to Use Decorator
+  level2:
+  - Class Explosion When Combining Features Through Inheritance
+  - Toggling Behavior Per Object Instance or Per Execution Flow
+  - Signs a Class Is Accumulating Too Many Cross-Cutting Responsibilities
+  - Preconditions When a Component Has a Stable Interface Contract
+  - Choosing Among Decorator, Inheritance, and Simple Configuration
+  - 'When Not to Use Decorator: Behavior That Cannot Preserve the Contract'
+  - Evaluating Combination Count, Volatility, and Maintenance Cost Before Applying
+  - Defining Extension Goals and Success Criteria for Using Decorator
+- level1: Structure and Roles
+  level2:
+  - '`Component`: The Shared Interface for Core Objects and Decorators'
+  - '`ConcreteComponent`: Implementing Core Domain Behavior Before Decoration'
+  - 'Base `Decorator`: Holding a `Component` Reference and Forwarding Calls'
+  - '`ConcreteDecorator`: Implementing a Specific Additional Responsibility'
+  - '`Client`: Using `Component` Without Depending on Chain Structure'
+  - Recursive Composition Among Objects Sharing the Same Interface
+  - Call Flow from Outermost Wrapper to Core and Return Flow Back
+  - Class Diagram and Sequence Diagram of a Typical Decorator Chain
+  - Variants With or Without an Abstract Base `Decorator` Class
+- level1: Interface Contracts
+  level2:
+  - Preserving Method Signatures and Domain Semantics of `Component`
+  - Preserving Preconditions, Postconditions, and Object Invariants
+  - Applying the Liskov Substitution Principle to Wrappers and Wrapped Objects
+  - Specifying `null` Values, Empty Results, and Input Validity Rules
+  - Preserving Exception Contracts and Failure Causes When Adding Behavior
+  - Preserving Side-Effect Conventions, Idempotency, and Execution Counts
+  - Defining Guarantees for Ordering, Latency, and Thread Safety
+  - Limits of Transparency Regarding Identity, Performance, and State Inspection
+  - Risks When Decorators Add Extra Methods Forcing Clients to Downcast
+  - Documenting Which Additional Behaviors Are Contract-Safe vs. Semantics-Breaking
+- level1: Component Design
+  level2:
+  - Keeping the `Component` Interface Focused and Suited to Decorated Behavior
+  - Separating Core Business Logic from Logging, Timing, and Supporting Concerns
+  - Applying the Single Responsibility Principle to Each Decorator
+  - Applying the Open/Closed Principle Without Creating Trivial Wrapper Bloat
+  - Choosing `interface` vs. `abstract class` for Compatibility and Reuse
+  - Designing Constructors for Required Delegates and Decorator Configuration
+  - Preferring Immutable Delegate References and Validating Config at Construction
+  - Designing Extension Hooks for Before Call, After Call, and Completion
+  - Naming Decorators by Behavior so Chains Are Readable and Diagnosable
+- level1: Java Implementation
+  level2:
+  - Building a Running Example with an Order-Processing Service Interface and Core Class
+  - Writing a Base Decorator That Forwards All Interface Methods to the Delegate
+  - Implementing `LoggingDecorator` and Bounding Logged Data
+  - Implementing `TimingDecorator` to Measure Both Success and Failure Durations
+  - Composing `LoggingDecorator` and `TimingDecorator` Around the Same Service
+  - Using Constructor Injection, `final` Fields, and `Objects.requireNonNull` for Delegates
+  - Preserving Type Safety with Generic `Component` Interfaces and Parameterized Results
+  - Handling Checked Exceptions, Unchecked Exceptions, and `try-finally` Blocks
+  - Forwarding `default` Methods, Overloads, and Newly Added Interface Methods
+  - Illustrating Self-Invocation Limits When a Core Object Calls Its Own Methods
+- level1: Assembling Chains
+  level2:
+  - Representing Nested Chains and Identifying the Outermost Wrapper
+  - Assembling Chains Directly via Constructors with Explicit Ordering
+  - Using Factories to Centralize Chain Construction and Configuration Rules
+  - Using Builders When Many Optional Decorators and Ordering Constraints Exist
+  - Toggling Decorators by Configuration While Preserving the `Component` Type
+  - Building Dedicated Chains per Object, Request, or Configuration Profile
+  - Preventing Duplicate Wrapping, Missing Config, and Incompatible Combinations
+  - Controlling Sharing of a Single Delegate Across Independent Chains
+  - Updating Chains by Creating New Configurations and Managing In-Use Objects
+  - Exposing Chain Structure for Diagnostics Without Coupling Clients to Implementations
+- level1: Processing Order
+  level2:
+  - Tracing Execution Order Before Delegate, Inside Delegate, and After Delegate
+  - Distinguishing Construction Order from Inbound and Outbound Call Order
+  - Explaining Why Two Decorators Are Generally Non-Commutative
+  - Comparing End-to-End Chain Timing vs. Inner Processing Timing
+  - Comparing Per-Retry Logging vs. Overall-Operation Logging
+  - Analyzing Ordering Among Authorization, Caching, and Data Access per Contract
+  - Analyzing Ordering Among Compression, Encryption, Buffering, and Writing
+  - Distinguishing Success-Only Post-Processing from `finally` Cleanup
+  - Locating Short-Circuit Points and Effects When the Delegate Is Skipped
+  - Documenting Ordering Constraints with Flow Tables and Event-Order Tests
+- level1: State and Identity
+  level2:
+  - Distinguishing Core Object State from Decorator-Specific State
+  - Limits of Immutability When the Delegate Remains Mutable
+  - Managing Counters, Caches, and Accumulated State with Proper Lifetimes
+  - Distinguishing Reference Equality, Domain Equality, and Same Wrapped Target
+  - Designing `equals` and `hashCode` Without Breaking Symmetry and Consistency
+  - Designing Useful `toString` Representations for Multi-Layer Wrapper Chains
+  - Weighing Controlled Unwrapping Against Risks of Bypassing Mandatory Behavior
+  - Evaluating Needs for Copying or Serializing Entire Chains and Configurations
+- level1: Resource Lifecycles
+  level2:
+  - Determining Whether a Decorator Owns Its Delegate and Resource Cleanup
+  - Implementing `AutoCloseable` When `Component` Carries Resource Contracts
+  - Using `try-with-resources` on the Outermost Chain Wrapper
+  - Defining `close` Forwarding and Avoiding Double-Closing Shared Delegates
+  - Preserving `flush`, `close`, and Buffered-Data Completion Semantics
+  - Handling Errors During Close and Preserving Suppressed Exceptions
+  - Cleaning Up Allocated Resources When Chain Construction Fails Mid-Way
+  - Detecting Memory Leaks from Chains Retaining References Beyond Needed Lifetimes
+  - Designing Tests for Ownership, Close Order, and Resource Release on Failure
+- level1: Errors and Side Effects
+  level2:
+  - Distinguishing Errors Originating in Decorators vs. Wrapped Components
+  - Preserving Stack Traces and Cause Chains When Translating Exceptions
+  - Preventing Logging or Metrics Errors from Masking Core Business Exceptions
+  - Defining Fail-Open vs. Fail-Closed Policies by Decorator Contract
+  - Applying Retries Only When Operations Satisfy Idempotency Requirements
+  - Controlling Delegate Invocation Counts and Duplicate Side-Effect Risks
+  - Designing Caches by Key, Scope, TTL, and Invalidation Rules
+  - Analyzing Transaction Boundaries When a Decorator Fails After Delegate Success
+  - Protecting Sensitive Data in Chain Logs, Caches, and Diagnostic Output
+- level1: Concurrency and Asynchrony
+  level2:
+  - Assessing Thread Safety Across the Entire Decorator-to-Delegate Chain
+  - Distinguishing Stateless Decorators from Shared-State Decorators
+  - Protecting Counters and Caches with Appropriate Synchronization
+  - Defining Lock Scope When Delegates May Be Slow, Reentrant, or Nested
+  - Avoiding Assuming a `final` Delegate Field Makes the Chain Thread-Safe
+  - Preserving Completion Contracts for `CompletionStage` or `CompletableFuture` Components
+  - Measuring Async Completion Duration Rather Than Task Creation Time Alone
+  - Propagating Tracing Context and Handling Context Loss Across Threads
+  - Clarifying Timeouts, Cancellation, and Error Propagation per Delegate Capabilities
+- level1: Decorator in Java I/O
+  level2:
+  - Identifying `Component` and Wrapper Roles in `InputStream` and `OutputStream`
+  - Examining `FilterInputStream` and `FilterOutputStream` as Forwarding Foundations
+  - Analyzing `BufferedInputStream` and `BufferedOutputStream` for Buffering Behavior
+  - Analyzing `DataInputStream` and `DataOutputStream` for Typed Data Operations
+  - Examining Wrappers in the `Reader` and `Writer` Character-Stream Hierarchies
+  - Distinguishing `InputStreamReader` Byte-to-Char Bridging from Same-Interface Decoration
+  - Chaining Buffering, Compression, and Encryption in Matching Read/Write Orders
+  - Preserving `read`, `write`, EOF, `skip`, and `mark`/`reset` Contracts in Custom Wrappers
+  - Checking Single-Byte and Array Method Paths to Avoid Double Counting or Processing
+  - Writing a Byte-Counting Stream Decorator with `flush` and `close` Tests
+- level1: Practical Applications
+  level2:
+  - Adding Service Logging Through an Interface Without Touching Core Logic
+  - Recording Call Counts, Latency, and Errors for External System Clients
+  - Decorating Repositories with Caching When Read and Consistency Contracts Permit
+  - Wrapping Clients with Bounded Retries and Appropriate Backoff Policies
+  - Enforcing Authorization in Wrappers While Controlling Direct Delegate Access
+  - Enforcing Rate Limits or Concurrency Caps Under Published Contracts
+  - Adding Compression and Encryption to Data Streams with Clear Format Conventions
+  - Extending Report Exporters with Validation and Processing Telemetry
+  - Modeling Beverage Add-Ons to Illustrate Behavior Composition and Pricing
+  - Evaluating Limitations When Decoration Alters Consistency or Observable Outcomes
+- level1: Java Integration
+  level2:
+  - Registering Core Objects and Decorator Chains in the Composition Root
+  - Assembling Decorators via Dependency Injection with Clear Delegate Wiring
+  - Avoiding Circular Dependencies and Self-Injecting Decorator Bugs
+  - Choosing Appropriate Scopes for Stateful Decorators and Shared Delegates
+  - Controlling Ordering When Chains Are Built from Configured Component Lists
+  - Distinguishing Handcrafted Decorators from AOP or Dynamic Proxy Interception
+  - Detecting Double-Wrapping Risks When Combining Decorators with Framework Interceptors
+  - Testing Actual Wiring Configurations so Clients Receive the Expected Chain
+- level1: Contract Testing
+  level2:
+  - Building a Shared Contract Test Suite for Core Components and Wrappers
+  - Using Fake or Mock Delegates to Verify Exact Argument Forwarding
+  - Testing Return Values, `null` Handling, and Boundary Cases
+  - Testing Exceptions, Failure Causes, and Enriched or Translated Error Info
+  - Verifying Delegate Invocation Counts Under Each Behavioral Policy
+  - Verifying Preconditions, Postconditions, and Invariants After Wrapping
+  - Testing Before-Call, After-Success, and Cleanup Behavior
+  - Testing Rarely Used and Newly Added Methods to Catch Missing Forwards
+  - Testing `equals`, `hashCode`, and Identity Constraints Where Applicable
+  - Using JUnit and Targeted Doubles to Verify Observable Behavior
+- level1: Chain Testing
+  level2:
+  - Using Event Traces to Verify Entry and Exit Order Across Wrappers
+  - Comparing Two Decorator Orderings Over the Same Data and Delegate
+  - Designing a Risk-Based Combination Test Matrix Instead of Blindly Testing Permutations
+  - Testing Optional Decorators, Duplicate Wrapping, and Forbidden Combinations
+  - Testing Failures at Each Layer and Their Effects on Surrounding Layers
+  - Using Controllable Clocks and Schedulers for Timing, Caching, and Retries
+  - Testing Shared State, Concurrent Calls, and Asynchronous Completion
+  - Integration Testing Clients with Real Factories or Dependency Injection Setup
+- level1: Performance and Measurement
+  level2:
+  - Modeling Call-Forwarding Overhead and Decorator Chain Depth
+  - Distinguishing Chain Construction Cost, Allocation Cost, and Per-Call Overhead
+  - Evaluating Impact on Memory Footprint, Object Lifetimes, and GC Pressure
+  - Measuring Logging, Metrics, Synchronization, Encryption, and Cache Costs Separately
+  - Designing JMH Benchmarks Comparing Direct Delegates Against Varying Chain Depths
+  - Controlling Warmups, Forks, Inputs, and Dead-Code Elimination in Benchmarks
+  - Understanding JIT and Inlining Effects Without Assuming Wrappers Are Always Free
+  - Evaluating Throughput, Tail Latency, and Contention Under Realistic Load
+  - Using Profilers and Java Flight Recorder to Pinpoint Slow or Allocating Layers
+  - Setting Overhead Budgets, Removing Redundant Wrappers, and Re-Measuring Changes
+- level1: Pattern Comparisons
+  level2:
+  - 'Decorator vs. Proxy: Adding Behavior vs. Controlling Access'
+  - 'Decorator vs. Adapter: Preserving an Interface vs. Converting Interfaces'
+  - 'Decorator vs. Composite: Wrapper Chains vs. Component Tree Structures'
+  - 'Decorator vs. Strategy: Layering Behavior vs. Swapping Algorithms'
+  - 'Decorator vs. Chain of Responsibility: Wrapping Calls vs. Passing Handling Authority'
+  - 'Decorator vs. Facade: Extending One Component vs. Simplifying a Subsystem'
+  - 'Decorator vs. Template Method: Object Composition vs. Inheritance Hooks'
+  - 'Decorator vs. AOP: Explicit Wrapper Wiring vs. Transparent Call Interception'
+  - 'Decorator vs. Higher-Order Functions: Knowing When a Function Wrapper Suffices'
+- level1: Refactoring
+  level2:
+  - Identifying Class Hierarchies Growing Combinatorially Across Feature Combinations
+  - Capturing Existing Behavior with Tests Before Structural Changes
+  - Extracting a Shared Interface and Core Domain Implementation
+  - Extracting Supporting Concerns into Decorators with Clear Contracts
+  - Migrating Feature Composition from Inheritance to Wrapper-Assembling Factories
+  - Migrating Clients Incrementally to Use the `Component` Interface
+  - Verifying Compatibility of Results, Exceptions, Resources, and Performance
+  - Simplifying or Merging Decorators When Abstraction Cost Exceeds Extension Value
+- level1: Common Design Mistakes
+  level2:
+  - Forgetting to Forward Part of an Interface, Causing Inconsistent Behavior
+  - Calling the Delegate Twice or Accidentally Skipping the Delegate
+  - Using Inheritance Both to Wrap and to Access Internal Concrete State
+  - Requiring Frequent Downcasting or Unwrapping That Leaks Chain Structure
+  - Hiding Ordering Dependencies Inside Constructors or Opaque Configuration
+  - Splitting Behavior into Too Many Thin Layers That Obscure Debugging
+  - Sharing Stateful Decorators Across Requests Without Synchronization
+  - Duplicating Logging, Retries, or Caching When Multiple Layers Add the Same Concern
+  - Ignoring Resource Ownership and Breaking Close or Cancellation Contracts
+- level1: Comprehensive Practice
+  level2:
+  - 'Exercise: Beverage Customization Model with Pricing Verification'
+  - 'Exercise: Order Service with Logging and Timing Around a Shared Interface'
+  - 'Exercise: Swapping Decorator Order and Explaining Traces on Success and Failure'
+  - 'Exercise: Data Client with Contract-Compliant Caching and Retries'
+  - 'Exercise: Byte-Counting Stream Decorator with Full Forwarding and Proper Close'
+  - 'Exercise: Refactoring a Feature-Combination Class Hierarchy into Wrapper Chains'
+  - 'Exercise: Contract Testing and Measuring Overhead by Chain Depth'
+  - 'Self-Assessment Criteria: Substitutability, Ordering, Extensibility, and Runtime Cost'

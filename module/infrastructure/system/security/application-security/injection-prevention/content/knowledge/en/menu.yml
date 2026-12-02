@@ -1,0 +1,574 @@
+menu:
+- level1: Injection concepts
+  level2:
+  - What is injection
+  - Untrusted data entering an interpreter
+  - Data interpreted as syntax
+  - Injection vs. validation failure
+  - Injection vs. authorization failure
+  - Impact of injection
+  - Confidentiality impact
+  - Integrity impact
+  - Availability impact
+  - Injection in legacy code
+- level1: Trust boundaries
+  level2:
+  - What is a trust boundary
+  - Input from browsers
+  - Input from mobile apps
+  - Input from API clients
+  - Input from partners
+  - Input from message queues
+  - Input from databases
+  - Input from files
+  - Input from environment
+  - Input from admins
+  - Never trust internal data by default
+- level1: Untrusted data sources
+  level2:
+  - Query parameters
+  - Path parameters
+  - Request bodies
+  - HTTP headers
+  - Cookies
+  - Multipart files
+  - Form fields
+  - Webhook payloads
+  - Email content
+  - URL redirects
+  - Client metadata
+- level1: Input validation
+  level2:
+  - Server-side validation
+  - Syntax validation
+  - Semantic validation
+  - Type validation
+  - Length limits
+  - Range limits
+  - Allowlist validation
+  - Rejecting invalid input
+  - Validating nested objects
+  - Validating array sizes
+  - Validating data after parsing
+- level1: Canonicalization
+  level2:
+  - What is canonicalization
+  - Decode exactly once
+  - URL decoding
+  - Unicode normalization
+  - Path normalization
+  - Case normalization
+  - Canonical host
+  - Canonical email
+  - Canonical JSON
+  - Avoiding double encoding
+  - Testing alternate encodings
+- level1: Safe APIs
+  level2:
+  - Safe APIs avoid direct interpreters
+  - Parameterized APIs
+  - Structured APIs
+  - Typed APIs
+  - Command APIs separating arguments
+  - Safe query builders
+  - Template variable binding
+  - Safe XML parsers
+  - APIs without string evaluation
+  - Reading framework defaults
+  - Never write custom escaping
+- level1: Defense principles
+  level2:
+  - Validate input
+  - Use safe APIs
+  - Parameterize data
+  - Context-aware encoding
+  - Structural allowlists
+  - Least privilege
+  - Defense in depth
+  - Do not rely on denylists
+  - Do not rely on obfuscation
+  - Do not treat sanitizers as authorization
+- level1: SQL injection
+  level2:
+  - What is SQL injection
+  - Dangers of string concatenation
+  - PreparedStatement
+  - Named parameters
+  - Parameter binding
+  - Dynamic value parameterization
+  - Separating SQL syntax from data
+  - Prevent SQL errors from leaking schema
+  - SQL injection via GET
+  - SQL injection via JSON
+  - SQL injection via headers
+- level1: Dynamic SQL structures
+  level2:
+  - Table names cannot bind as values
+  - Column name allowlists
+  - Sort direction allowlists
+  - Filter operator allowlists
+  - Dynamic ORDER BY
+  - Dynamic WHERE
+  - Dynamic LIMIT
+  - Dynamic schema
+  - Mapping input to constants
+  - Never append raw identifiers
+- level1: ORM and HQL
+  level2:
+  - HQL injection
+  - JPQL injection
+  - ORM query concatenation
+  - Named parameters in ORM
+  - Criteria API
+  - Safe Specification queries
+  - Native query parameters
+  - ORM query logging
+  - Stored entity filters
+  - ORMs do not replace authorization
+  - Testing ORM injection
+- level1: Stored procedures
+  level2:
+  - Procedure parameter binding
+  - Dynamic SQL in procedures
+  - Procedure privileges
+  - Least-privilege database users
+  - SQL injection in functions
+  - Validating procedure arguments
+  - Reviewing procedure source code
+  - Do not assume procedures are safe by default
+  - Auditing procedures
+  - Testing procedure injection
+- level1: NoSQL injection
+  level2:
+  - What is NoSQL injection
+  - Mongo query objects
+  - JSON operator injection
+  - MongoDB query validation
+  - Rejecting unexpected operators
+  - Typed query builders
+  - NoSQL regex injection
+  - Redis command input
+  - DynamoDB expression input
+  - Cassandra query binding
+  - Document filter authorization
+- level1: LDAP injection
+  level2:
+  - What is LDAP injection
+  - LDAP filter encoding
+  - LDAP DN encoding
+  - Parameterized LDAP APIs
+  - Allowlisting LDAP attributes
+  - LDAP search base
+  - LDAP wildcard handling
+  - LDAP authentication queries
+  - LDAP error handling
+  - Testing LDAP special characters
+- level1: XPath and XQuery
+  level2:
+  - What is XPath injection
+  - Parameterized XPath
+  - XPath variable binding
+  - XML input validation
+  - Allowlisting XPath selectors
+  - XPath predicate injection
+  - XQuery expressions
+  - Namespace handling
+  - XPath error responses
+  - Testing XPath payloads
+- level1: OS command injection
+  level2:
+  - What is OS command injection
+  - Avoid invoking shells unnecessarily
+  - Process APIs separating executables
+  - Argument lists
+  - Allowlisting executables
+  - Allowlisting arguments
+  - Fixed working directory
+  - Minimal process environment
+  - Process timeouts
+  - Exit code validation
+  - Reducing process privileges
+- level1: Argument injection
+  level2:
+  - What is argument injection
+  - Command option injection
+  - Filenames interpreted as options
+  - End-of-options marker
+  - Argument boundaries
+  - Allowlisting argument types
+  - Rejecting leading dashes
+  - Path argument validation
+  - Using ProcessBuilder safely
+  - Testing argument edge cases
+- level1: Code injection
+  level2:
+  - eval and exec risks
+  - Dynamic code execution
+  - Script engine input
+  - Runtime compilation
+  - Expression evaluation
+  - Reflection from user input
+  - Class name allowlists
+  - Method name allowlists
+  - Disabling dynamic evaluation
+  - Sandboxes are not absolute
+  - Least privilege for code execution
+- level1: Template injection
+  level2:
+  - Server-side template injection
+  - Template source vs. template data
+  - Named variable binding
+  - Never concatenate template strings
+  - Minimal render context
+  - Never pass secrets into context
+  - Template engine sandboxing
+  - Disabling dangerous helpers
+  - Auto-escaping does not prevent SSTI
+  - User-created template policies
+  - SSTI testing
+- level1: Expression injection
+  level2:
+  - Expression Language injection
+  - SpEL injection
+  - OGNL injection
+  - MVEL injection
+  - Template expressions
+  - Expression parser configuration
+  - Disabling method invocation
+  - Allowlisting property access
+  - Never evaluate user input
+  - Expression timeouts
+  - Testing expression payloads
+- level1: XSS and HTML injection
+  level2:
+  - Reflected XSS
+  - Stored XSS
+  - DOM-based XSS
+  - HTML context encoding
+  - Attribute context encoding
+  - JavaScript context encoding
+  - CSS context encoding
+  - URL context encoding
+  - Output encoding after validation
+  - Sanitizing rich text
+  - Never mark untrusted HTML as safe
+- level1: JavaScript and DOM
+  level2:
+  - innerHTML risks
+  - Safe textContent usage
+  - DOM sinks
+  - DOM sources
+  - URLs in the DOM
+  - postMessage origin checks
+  - Script URLs
+  - Event handler injection
+  - Trusted Types
+  - DOM XSS testing
+  - Client-side validation is insufficient
+- level1: CSS and URLs
+  level2:
+  - CSS injection
+  - Style attributes
+  - URL scheme validation
+  - javascript scheme
+  - data scheme
+  - Related open redirects
+  - Contextual URL encoding
+  - Allowlisting hostnames
+  - CSS sanitizers
+  - Link target policies
+- level1: XML and XXE
+  level2:
+  - XML External Entity
+  - Disabling external entities
+  - Disabling DTDs
+  - Secure XML parsers
+  - Entity expansion
+  - Billion laughs attack
+  - XInclude
+  - Schema validation
+  - XPath after parsing
+  - XML error handling
+  - Testing XXE
+- level1: Headers and CRLF
+  level2:
+  - HTTP header injection
+  - CRLF injection
+  - Response splitting
+  - Header value validation
+  - Header encoding
+  - Set-Cookie injection
+  - Location header
+  - Log header injection
+  - Rejecting control characters
+  - Proxy normalization
+- level1: Log and CSV injection
+  level2:
+  - Log injection
+  - Log field encoding
+  - Escaping newlines in logs
+  - Structured logging
+  - CSV formula injection
+  - Spreadsheet formula prefixes
+  - Export encoding
+  - Email header injection
+  - SMTP command injection
+  - Auditing rejected input
+- level1: Regex and ReDoS
+  level2:
+  - Regular expression injection
+  - User-controlled regex
+  - Regex allowlists
+  - Regex length limits
+  - ReDoS
+  - Backtracking control
+  - Possessive quantifiers
+  - Regex timeouts
+  - Safe regex engines
+  - Testing pathological input
+- level1: Files and paths
+  level2:
+  - Filename injection
+  - Related path traversal
+  - File path allowlists
+  - Path canonicalization
+  - Null byte injection
+  - Archive entry paths
+  - Commands built from filenames
+  - Templates built from filenames
+  - Safe temporary paths
+  - Storing files outside the web root
+- level1: Deserialization
+  level2:
+  - Deserialization injection
+  - Untrusted object graphs
+  - Type allowlists
+  - Polymorphic type risks
+  - Gadget chains
+  - JSON type metadata
+  - XML object mapping
+  - Java serialization
+  - Rejecting unknown types
+  - Resource limits during deserialization
+- level1: GraphQL
+  level2:
+  - GraphQL input validation
+  - GraphQL query injection
+  - Resolver authorization
+  - Field allowlists
+  - Query depth limits
+  - Query complexity
+  - Directive validation
+  - Custom scalar validation
+  - Introspection policies
+  - GraphQL error masking
+- level1: APIs and JSON
+  level2:
+  - JSON schema validation
+  - Rejecting unknown fields
+  - Related mass assignment
+  - Nested object validation
+  - Prototype pollution
+  - JSON number limits
+  - JSON string limits
+  - JSON parser configuration
+  - Content-Type validation
+  - Prevent API errors from leaking queries
+- level1: Database layer
+  level2:
+  - Database account least privilege
+  - Read-only accounts
+  - Write scopes
+  - SQL views
+  - Stored data isolation
+  - Connection pool identity
+  - Database auditing
+  - Query timeouts
+  - Resource limits
+  - Injection must not bypass authorization
+- level1: Output encoding
+  level2:
+  - Encoding by output context
+  - HTML encoders
+  - JavaScript encoders
+  - CSS encoders
+  - URL encoders
+  - JSON encoders
+  - XML encoders
+  - Double encoding
+  - Encoding order
+  - Never encode for the wrong context
+  - Reviewing encoding sinks
+- level1: Input and output relationship
+  level2:
+  - Validation does not replace encoding
+  - Encoding does not replace authorization
+  - Sanitization does not replace parameterization
+  - Canonicalize before validating
+  - Validate before business logic
+  - Encode at the sink
+  - Avoid storing unbounded raw data
+  - Preserving legitimate Unicode
+  - Rejecting malformed data
+  - Cross-service contracts
+- level1: Error handling
+  level2:
+  - Never expose SQL errors
+  - Never expose stack traces
+  - Never expose template details
+  - Never expose command output
+  - Consistent error codes
+  - Fail closed
+  - Never echo dangerous input
+  - Safe logging
+  - Exception mapping
+  - Testing error responses
+- level1: Monitoring
+  level2:
+  - Injection attempt alerts
+  - SQL syntax anomalies
+  - Command execution alerts
+  - LDAP filter anomalies
+  - Template evaluation alerts
+  - XSS payload detection
+  - Repeated rejected inputs
+  - High error rates
+  - WAF signals
+  - SIEM correlation
+- level1: Testing
+  level2:
+  - Unit validation tests
+  - Integration query tests
+  - Negative security tests
+  - Parameterized query tests
+  - XSS output tests
+  - Command execution tests
+  - LDAP tests
+  - XPath tests
+  - Template tests
+  - XXE tests
+  - ReDoS tests
+- level1: Fuzzing
+  level2:
+  - Mutation fuzzing
+  - Grammar-based fuzzing
+  - Unicode fuzzing
+  - Encoding fuzzing
+  - Nested JSON fuzzing
+  - Oversized input fuzzing
+  - Delimiter fuzzing
+  - Boundary value fuzzing
+  - Protocol fuzzing
+  - Tracking rejected payloads
+- level1: Code review
+  level2:
+  - Finding string concatenation
+  - Finding eval APIs
+  - Finding shell invocations
+  - Finding dynamic queries
+  - Finding unsafe templates
+  - Finding XML parsers
+  - Finding reflection inputs
+  - Finding output sinks
+  - Checking safe library usage
+  - Reviewing data flow
+  - Reviewing interpreter privileges
+- level1: Framework operations
+  level2:
+  - Framework default parsers
+  - Framework escaping modes
+  - Framework template configuration
+  - ORM parameter binding
+  - Web server header handling
+  - JSON parser limits
+  - XML parser hardening
+  - Error handling defaults
+  - Dependency versions
+  - Secure configuration reviews
+- level1: Architecture
+  level2:
+  - Avoid interpreters at boundaries
+  - Separate data and code
+  - API gateway validation
+  - Service validation
+  - Data layer validation
+  - Trusted internal APIs
+  - Isolating high-risk parsers
+  - Process sandboxing
+  - Network egress restrictions
+  - Least-privilege runtime
+- level1: LLM prompt injection
+  level2:
+  - What is prompt injection
+  - Untrusted content in prompts
+  - Structured prompts
+  - Separating instructions and data
+  - Tool boundary authorization
+  - Output validation
+  - Least-privilege tools
+  - Remote content screening
+  - Encoding detection
+  - Prompt injection monitoring
+- level1: DevSecOps
+  level2:
+  - SAST injection rules
+  - DAST injection scans
+  - IAST data flow
+  - Dependency updates
+  - Security linting
+  - Pre-commit reviews
+  - CI security gates
+  - Regression payload suites
+  - Artifact scanning
+  - Security training
+- level1: Incident response
+  level2:
+  - Triaging injection alerts
+  - Containing affected endpoints
+  - Disabling vulnerable features
+  - Rotating exposed credentials
+  - Preserving evidence
+  - Determining data access
+  - Patching with safe APIs
+  - Replaying malicious input tests
+  - Notifying stakeholders
+  - Post-incident root cause analysis
+- level1: Performance and DoS
+  level2:
+  - Input size limits
+  - Query timeout
+  - Command timeout
+  - Regex timeout
+  - XML entity limits
+  - Template resource limits
+  - GraphQL complexity limits
+  - Rate limiting
+  - Circuit breakers
+  - Memory budgets
+- level1: Anti-patterns
+  level2:
+  - Client-side-only validation
+  - Using denylists as primary defense
+  - Custom SQL escaping
+  - Concatenating user input into queries
+  - Invoking shells with raw strings
+  - Evaluating user input
+  - Passing secrets into templates
+  - Enabling external entities
+  - Logging raw payloads
+  - Relying on framework defaults
+  - Using sanitizers instead of authorization
+- level1: Production checklist
+  level2:
+  - Trust boundaries established
+  - Server-side validation enabled
+  - Safe APIs adopted
+  - Queries parameterized
+  - Context-aware encoding applied
+  - Parsers hardened
+  - Resource limits configured
+  - Least privilege enforced
+  - Safe logging in place
+  - Alerts configured
+  - Injection tests passing
+  - Incident runbook ready

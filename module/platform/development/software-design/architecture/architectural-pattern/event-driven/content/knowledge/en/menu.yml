@@ -1,0 +1,370 @@
+menu:
+- level1: Overview
+  level2:
+  - What Event-Driven Architecture (EDA) is
+  - Problems with synchronous call chains across multiple components
+  - Role of events in business coordination and system integration
+  - Processing flow from event emission to business outcome
+  - Relationship with layered, modular monolith, and microservice architectures
+  - Distinguishing event-driven, asynchronous, and parallel processing
+  - Benefits for scalability, responsiveness, and independent deployment
+  - Costs in consistency, complexity, and diagnosability
+  - When EDA fits well vs. when to keep flows synchronous
+  - Prerequisites and curriculum roadmap
+- level1: Core Concepts
+  level2:
+  - Events as immutable business facts that have occurred
+  - Distinguishing events, commands, and queries
+  - Distinguishing business events from transport messages
+  - Producers, consumers, and event handlers
+  - Channels, routers, and messaging brokers
+  - 'Event lifecycle: creation, publication, delivery, and handling'
+  - Technical acknowledgments vs. business outcomes
+  - Processing state and side effects
+  - Decoupling location, time, and data models
+  - Residual trade-offs that remain after decoupling
+- level1: Architectural Styles
+  level2:
+  - Broker topology
+  - Mediator topology
+  - Choreography vs. orchestration
+  - Event notification pattern
+  - Event-carried state transfer pattern
+  - Cross-component collaboration via events
+  - Hybrid architectures combining synchronous calls and event-driven flows
+  - Comparing topologies by coupling and observability
+  - Choosing a topology by system scale and business requirements
+- level1: Domain Boundaries
+  level2:
+  - Discovering events from business workflows and outcomes
+  - Mapping business flows with Event Storming
+  - Naming events in domain language using past tense
+  - Defining bounded contexts and data ownership
+  - Domain events vs. integration events
+  - Aggregate boundaries and business invariants
+  - Promoting internal events into public integration contracts
+  - Splitting oversized events and avoiding overly chatty micro-events
+  - Distinguishing business events from low-level database change records
+  - Responsibilities of event-owning teams vs. event-consuming teams
+- level1: Messaging Patterns
+  level2:
+  - Point-to-point queues
+  - Publish/subscribe (pub/sub)
+  - Competing consumers within a consumer group
+  - Durable event streams
+  - Distinguishing persisted log records, consumer offsets, and acks
+  - Durable subscriptions and behavior when consumers go offline
+  - Topic-based, key-based, and content-based routing
+  - Fan-out to multiple consumers and fan-in aggregation
+  - Asynchronous request/reply pattern
+  - Choosing queues, topics, or streams to match processing needs
+- level1: Event Structure
+  level2:
+  - Separating the envelope, metadata, and business payload
+  - Event identifiers and global uniqueness rules
+  - Event type, source, and business subject
+  - Occurrence timestamp vs. publication timestamp
+  - Business keys, partition keys, and ordering scopes
+  - Correlation ID and causation ID
+  - Distributed tracing context across components
+  - Schema version and content type metadata
+  - Choosing delta payloads, state snapshots, or reference pointers
+  - Payload size limits and handling large attachments
+  - Standardizing event envelopes with CloudEvents
+  - Minimizing sensitive data inside event contracts
+- level1: Contracts and Versioning
+  level2:
+  - Semantic contracts vs. structural contracts
+  - Schemas and data serialization formats
+  - JSON, Avro, and Protocol Buffers in event exchange
+  - Validation at both producer and consumer boundaries
+  - Backward, forward, and full schema compatibility
+  - Adding, renaming, and removing fields with safe defaults
+  - Breaking semantic changes even when structure stays identical
+  - Managing schemas with a schema registry
+  - Coexisting multiple schema versions during rolling deployments
+  - Deprecating event contracts and planning consumer migrations
+  - Documenting channels and messages with AsyncAPI
+  - Governing contract ownership and change approvals
+- level1: Flow Design
+  level2:
+  - Modeling event flows with component and sequence diagrams
+  - Defining entry points, outcomes, and termination conditions
+  - Distinguishing completion events from progress events
+  - Choosing synchronous boundaries inside asynchronous workflows
+  - Designing independent handlers and isolating side effects
+  - Managing state in long-running processes
+  - Correlating requests, outcomes, and expiration deadlines
+  - Detecting event loops and hidden dependency cycles
+  - Controlling event amplification when one action emits many events
+  - Designing user feedback when outcomes are still pending
+- level1: Producing Events
+  level2:
+  - Determining when events are created and published
+  - Generating stable event IDs before the first publish attempt
+  - Selecting channels, routing keys, and partition keys
+  - Synchronous vs. asynchronous publishing
+  - Producer buffering, batching, and memory limits
+  - Publish acknowledgments and durability guarantees
+  - Distinguishing definite publish failures from uncertain outcomes
+  - Producer retries and duplicate emission risks
+  - Handling backpressure when brokers are overloaded
+  - Graceful producer shutdown and flushing pending events
+- level1: Consuming Events
+  level2:
+  - Subscribing and running the message consumption loop
+  - Consumer groups, partition assignment, and work distribution
+  - Prefetch, in-flight message counts, and memory pressure
+  - Deserializing, validating contracts, and dispatching by event type
+  - Delivery acks, processing acks, and offset commits
+  - Processing lease timeouts and message redelivery
+  - Concurrent consumption and handler thread-safety boundaries
+  - Managing consumer-side database transactions
+  - Rebalancing and partition handoffs during membership changes
+  - Graceful shutdown and draining in-flight work
+  - Isolating slow consumers to prevent cascading backpressure
+- level1: Delivery Semantics
+  level2:
+  - At-most-once delivery
+  - At-least-once delivery
+  - Scope and limits of exactly-once processing guarantees
+  - Distinguishing delivery, handler execution, and business side effects
+  - Failure points before and after database writes or acknowledgments
+  - Lost responses even when the remote side completed the work
+  - Relationship among durability, replication, and message loss risk
+  - Evaluating end-to-end guarantees from source producer to sink
+  - Choosing semantics based on data-loss cost vs. deduplication cost
+- level1: Ordering and Time
+  level2:
+  - Global ordering vs. per-partition ordering
+  - Choosing partition keys aligned with business entities
+  - Trade-offs among partition count, parallelism, and ordering
+  - Sequence numbers, entity versions, and gap detection
+  - Out-of-order events and late-arriving events
+  - Event time, ingestion time, and processing time
+  - Clock skew and limits of reasoning from wall-clock timestamps
+  - Processing windows and watermarks
+  - Causal ordering across related events
+  - Scaling partitions or consumers while preserving ordering guarantees
+- level1: Deduplication and Idempotency
+  level2:
+  - Idempotency in event processing
+  - Distinguishing duplicate deliveries from two valid business actions
+  - Selecting idempotency keys from event and domain attributes
+  - Recording processed events with the Inbox pattern
+  - Writing deduplication markers and business state in one transaction
+  - Unique constraints and race conditions under concurrent processing
+  - Key retention windows and the impact of event replays
+  - Idempotency for side effects across external APIs and services
+  - Recovering when partial side effects have already succeeded
+  - Verifying idempotency with targeted fault injection
+- level1: Data Consistency
+  level2:
+  - Immediate consistency vs. eventual consistency
+  - Identifying authoritative data sources and update ownership
+  - Building read models (projections) from event streams
+  - Projection lag and post-write user experience
+  - Preserving causal order across multi-component updates
+  - Update conflicts and optimistic version control
+  - Handling missing events, state drift, and repairing read models
+  - Periodic reconciliation between source stores and downstream consumers
+  - Defining acceptable consistency lag budgets
+- level1: Transactions and Outbox
+  level2:
+  - The dual-write problem between databases and message brokers
+  - Local transaction boundaries vs. distributed transactions
+  - The Transactional Outbox pattern
+  - Persisting business state and outbox records atomically
+  - Relaying outbox records via polling publishers
+  - Relaying outbox records via Change Data Capture (CDC)
+  - Failures between broker publish success and marking records sent
+  - Preserving event identity and ordering during outbox relay
+  - Pruning outbox tables and monitoring relay lag
+  - Combining Outbox and Inbox to protect end-to-end business flows
+  - Choosing among Outbox, CDC, and broker transactions
+- level1: Sagas and Compensation
+  level2:
+  - Managing business transactions spanning multiple services
+  - Sagas as sequences of local transactions
+  - Choreographed Sagas vs. orchestrated Sagas
+  - Modeling Saga state machines and persisting progress
+  - Designing compensating actions with clear business semantics
+  - Distinguishing business compensation from database rollbacks
+  - Timeouts, late events, and uncertain intermediate outcomes
+  - Duplicate events, idempotent compensation, and crash recovery
+  - Concurrent Saga conflicts and pivot (non-reversible) steps
+  - Handling compensation failures and escalating to manual intervention
+  - Criteria for choosing a Saga over a single local transaction
+- level1: Errors and Recovery
+  level2:
+  - Classifying transient errors, permanent errors, and business rejections
+  - Bounded retries, exponential backoff, and jitter
+  - Retry queues and their impact on message ordering
+  - Poison messages causing repeated failures
+  - Dead-letter queues (DLQs) and diagnostic metadata
+  - Workflows for inspecting, fixing root causes, and redriving DLQ events
+  - Processing deadlines, message TTLs, and stale data
+  - Circuit breakers and bulkheads for isolating failures
+  - Backpressure and admission control
+  - Retry storms, growing backlogs, and cascading degradation
+  - Recovering from broker outages or network partitions
+  - Authorization and audit logging for manual recovery actions
+- level1: Retention and Replay
+  level2:
+  - Event retention goals and expiration policies
+  - Distinguishing event logs, queues, and audit stores
+  - Replaying events to fix bugs and rebuild read models
+  - Selecting replay starting offsets, ranges, and replay rates
+  - Suppressing external side effects during data-rebuild replays
+  - Handling legacy schema versions when replaying historical events
+  - Preserving ordering and idempotence during replays
+  - Running shadow replays alongside live traffic
+  - Reconciling outputs and cutting over to rebuilt read models
+  - Impact of data deletion and retention limits on recoverability
+- level1: Scaling and Performance
+  level2:
+  - Estimating traffic rates, event sizes, and consumer counts
+  - Measuring throughput, processing latency, and consumer lag age
+  - Partitioning and horizontal consumer scaling
+  - Hot keys, skewed load, and rebalancing workloads
+  - Trade-offs among batching, throughput, and latency
+  - Impact of serialization, compression, and payload size
+  - Bounding connections, memory, and handler concurrency
+  - Bottlenecks in downstream databases and external dependencies
+  - Autoscaling based on consumer lag and backlog growth rate
+  - Load testing steady-state, bursty, and sustained traffic
+- level1: Observability
+  level2:
+  - Distributed tracing across asynchronous event chains
+  - Propagating trace context and linking multiple causal parents
+  - Structured logging with event IDs and correlation IDs
+  - Metrics for producers, brokers, and consumers
+  - Tracking consumer lag, message age, and business completion progress
+  - Measuring retries, duplicates, schema errors, and DLQ rates
+  - Defining Service Level Objectives (SLOs) for end-to-end business flows
+  - Alerting on symptoms and backlog thresholds
+  - Flow dashboards and searching for a specific transaction end to end
+  - Limiting sensitive data in logs and metric label cardinality
+- level1: Security
+  level2:
+  - Threat modeling for event-driven pipelines
+  - Authenticating producers, consumers, and brokers
+  - Least-privilege authorization per channel and operation
+  - Encryption in transit and at rest
+  - Validating event origin, integrity, and input schemas
+  - Defending against event spoofing and unauthorized replays
+  - Tenant isolation in channels, routing, and payload access
+  - Managing secrets, certificates, and credential rotation
+  - Handling personal data (PII) in event copies and long-term history
+  - Auditing administrative actions and event data access
+- level1: Testing
+  level2:
+  - Test strategy aligned with flow boundaries and risks
+  - Unit testing state transitions and event handlers
+  - Contract testing between producers and consumers
+  - Integration testing with real brokers and databases
+  - End-to-end testing across asynchronous event flows
+  - Conditional polling and deadlines instead of fixed sleeps
+  - Testing duplicate, out-of-order, late, and dropped messages
+  - Injecting faults at transaction and acknowledgment boundaries
+  - Testing Outbox, Inbox, Sagas, and compensating actions
+  - Compatibility testing across mixed deployed versions
+  - Testing event replays and verifying output reconciliation
+  - Chaos testing and validating incident recovery criteria
+- level1: Deployment and Operations
+  level2:
+  - Managing channels, partitions, and policies with versioned config
+  - Deployment ordering for producers, schemas, and consumers
+  - Rolling deployments and graceful consumer shutdown
+  - Migrating channels or contracts with zero downtime
+  - Monitoring storage capacity and retention policies
+  - High availability, failure domains, and replication
+  - Backups, recovery, and RPO/RTO targets
+  - Runbooks for stuck consumers and prolonged lag backlogs
+  - Incident playbooks for broken contracts and accidental bad events
+  - Rollback plans when schemas or stored data have evolved
+  - On-call ownership and incident response responsibilities
+- level1: Technology Selection
+  level2:
+  - Separating architectural requirements from vendor product features
+  - Criteria for choosing a message broker vs. an event streaming platform
+  - Comparing Apache Kafka, RabbitMQ, and managed cloud messaging
+  - Comparing durability, ordering, routing, and consumption models
+  - Transaction, deduplication, and delivery guarantees across platforms
+  - Ecosystem integration, observability, and schema management
+  - Self-managed infrastructure vs. fully managed services
+  - Infrastructure, storage, bandwidth, and operational staffing costs
+  - Designing proof-of-concept benchmarks to validate choices
+  - Documenting decisions and trade-offs with Architecture Decision Records
+- level1: Related Patterns
+  level2:
+  - Distinguishing Event-Driven Architecture from Event Sourcing
+  - Combining with CQRS and scoping dedicated read models
+  - Relationship with Domain-Driven Design and Hexagonal Architecture
+  - Distinguishing business event handling from stream processing
+  - Change Data Capture (CDC) for integration and its semantic limits
+  - Anti-corruption layers, translators, and protecting domain models
+  - 'Enterprise Integration Patterns: routing, filtering, transforming, and aggregating'
+  - Distinguishing event choreography from explicit workflow engines
+  - Boundaries with background jobs and batch processing
+  - When related patterns warrant dedicated modules or documentation
+- level1: Common Anti-Patterns
+  level2:
+  - Disguising a single-receiver command as a domain event
+  - Building hidden synchronous call chains over asynchronous events
+  - Thin ID-only events forcing consumers into constant callback queries
+  - Leaking internal database schemas into public integration contracts
+  - Assuming the broker guarantees exactly-once business side effects
+  - Infinite retries and treating DLQs as unmonitored dumping grounds
+  - Assuming global ordering or synchronized clocks across services
+  - Publishing noisy technical events with no clear business meaning
+  - Lack of schema ownership, documentation, and flow traceability
+  - Adopting EDA when operational cost outweighs business value
+- level1: Architectural Migration
+  level2:
+  - Assessing the current system and picking a pilot workflow
+  - Defining target outcomes, constraints, and success metrics
+  - Extracting clean business boundaries before introducing a broker
+  - Introducing events incrementally inside a modular monolith
+  - Migrating synchronous flows to asynchronous flows safely
+  - Bootstrapping initial state and setting the event cutover point
+  - Shadow running, reconciling results, and preventing duplicate side effects
+  - Shifting traffic, monitoring health, and keeping rollback paths open
+  - Retiring legacy paths and closing the compatibility period
+  - Re-evaluating complexity and delivered value post-migration
+- level1: Order Processing Case Study
+  level2:
+  - Requirements across orders, inventory, payments, and shipping
+  - Analyzing bounded contexts and identifying sources of truth
+  - Cataloging events, commands, and contracts for the order flow
+  - Happy path from order creation to fulfillment
+  - Designing the Saga and compensating actions
+  - Applying Outbox and Inbox at database boundaries
+  - Handling duplicate payments, out-of-stock errors, and late replies
+  - Protecting state transition ordering for a single order
+  - Tracking in-progress orders and notifying users of outcomes
+  - Testing fault scenarios and reconciling final state
+- level1: Hands-On Practice
+  level2:
+  - Building a minimal in-process event flow
+  - Replacing the in-memory channel with a durable message broker
+  - Designing and validating your first event contract
+  - Adding an independent consumer without modifying the producer
+  - Simulating duplicate deliveries and adding idempotent handling
+  - Simulating a dual-write failure and applying Transactional Outbox
+  - Adding retries, a dead-letter queue, and replay recovery
+  - Rebuilding a read model via event replay
+  - Adding distributed tracing, metrics, and lag alerts
+  - Measuring performance and explaining design trade-offs
+- level1: Design Review
+  level2:
+  - Verifying alignment between business requirements and EDA style
+  - Reviewing domain boundaries and event ownership
+  - Reviewing contracts, versioning, and backward-compatibility plans
+  - Reviewing delivery semantics, ordering, idempotency, and consistency
+  - Reviewing recovery, replay, and compensation workflows
+  - Reviewing security, observability, and operational readiness
+  - Reviewing capacity estimates and total cost of ownership
+  - Failure-mode review questions across distributed boundaries
+  - Acceptance criteria and verification evidence for design sign-off
+  - Summarizing decisions and explicitly accepted trade-offs

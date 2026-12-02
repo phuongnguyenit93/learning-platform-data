@@ -1,0 +1,386 @@
+menu:
+- level1: Test Operations
+  level2:
+  - What Test Execution and Maintenance Are in the Software Lifecycle
+  - Relationship Between Test Design, Test Implementation, Execution, and Evaluation
+  - Distinguishing Test Cases, Test Suites, Test Runs, Test Results, and Defects
+  - Roles of Testers, Developers, and the CI System
+  - Inputs Needed from Requirements, Test Plans, and Test Designs
+  - Outputs Including Results, Evidence, Defects, and Release Decisions
+  - Coordinating Manual and Automated Testing in the Same Cycle
+  - Path from One Reliable Run to a Long-Term Maintained Test Suite
+- level1: Execution Lifecycle
+  level2:
+  - Workflow of Preparation, Readiness Checks, Execution, and Wrap-Up
+  - Entry, Suspension, Resumption, and Exit Criteria for a Test Cycle
+  - Identifying the Software Version and Scope Under Test
+  - Assigning Execution Owners, Bug Triagers, and Environment Maintainers
+  - Tracking Progress by Actual Per-Test Execution Status
+  - Handling Interrupted or Partially Completed Test Runs
+  - Managing Scope Changes When Requirements or Builds Change
+  - Handing Off Results and Remaining Known Risks
+- level1: Entry Conditions
+  level2:
+  - Verifying the Build, Commit, and Configuration Under Test
+  - Checking Access, Test Accounts, Permissions, and Data Availability
+  - Smoke Tests to Confirm the Environment Is Ready for Further Execution
+  - Verifying Dependencies and Supporting Services Are Ready
+  - Checking Resources, Capacity, Connectivity, and System Limits
+  - Identifying Blocked Tests Before Computing Execution Results
+  - Distinguishing Product Bugs, Deployment Errors, and Config Errors
+  - Saving Preflight Evidence Tied to Each Test Run
+- level1: Test Suite Organization
+  level2:
+  - Organizing Tests by Product Capabilities and Component Boundaries
+  - Naming Tests So Failures Clearly Describe the Broken Behavior
+  - Grouping Smoke, Regression, and Specialized Test Suites
+  - Tags, Categories, and Metadata for Selective Test Execution
+  - Relationship Between Suites, Packages, Classes, and Test Cases
+  - Managing Parameterized Tests and Identifying Individual Data Cases
+  - Detecting Inter-Test Dependencies and Avoiding Implicit Ordering Chains
+  - Recording Ownership, Purpose, and Applicability Conditions of Tests
+- level1: Run Configuration
+  level2:
+  - Parameterizing Environments, Endpoints, and Test Accounts
+  - Precedence Order Among Config Files, Environment Variables, and CLI Flags
+  - Separating Shared Configuration from Machine-Specific Overrides
+  - Selecting Tests by Name, Tag, Group, or Related Code Changes
+  - Matrix of Browsers, Operating Systems, JDKs, and App Configurations
+  - Feature Flags and Configuration Combinations Requiring Verification
+  - Managing Seeds, Timeouts, and Parallelism as Traceable Parameters
+  - Printing Useful Run Config Without Exposing Secrets
+  - Generating a Run Identifier and Attaching It to All Artifacts
+- level1: Test Environments
+  level2:
+  - Distinguishing Local, CI, Integration, Staging, and Production Environments
+  - Provisioning Environments from Version-Controlled Configuration
+  - Containers and Ephemeral Per-Run Environments
+  - Detecting Configuration Drift Across Environments
+  - Managing Runtime, Database, and Supporting Service Versions
+  - Readiness, Health Checks, and Conditions to Begin Sending Requests
+  - Isolating Namespaces, Network Ports, Accounts, and Storage Areas
+  - Preparing Environments for Offline or Network-Restricted Runs
+  - Cleaning Up Environments After Passed, Failed, or Cancelled Runs
+- level1: Test Data
+  level2:
+  - Distinguishing Reference Data, Input Data, and Test-Generated Data
+  - Creating Data with Fixtures, Factories, or Seed Scripts
+  - Controlling Uniqueness of Keys, Emails, and Identifiers
+  - Per-Test, Per-Class, and Suite-Shared Data Scopes
+  - Resetting Data Without Breaking Concurrent Test Runs
+  - Managing Time-Bound, Versioned, and Dependent Test Data
+  - Anonymizing Sensitive Data While Preserving Properties Under Test
+  - Ensuring Sufficient Data for Parallel Execution and Retries
+  - Tracing Failing Data to Reproduce Failures Independently
+- level1: Fixtures and Resources
+  level2:
+  - Roles of Setup, Teardown, and Fixture Lifetimes
+  - Separating Data Preparation from the Behavior Under Test
+  - Opening, Sharing, and Closing Files, Sockets, Thread Pools, and Connections
+  - Cleanup When Assertions Fail or Initialization Aborts Mid-Way
+  - Managing Resources with try-with-resources and Test Lifecycle Hooks
+  - Detecting Resource Leaks Across Test Runs
+  - Balancing Initialization Cost Against Isolation Level
+  - Ensuring Cleanup Never Masks the Original Failure
+  - Designing Small, Clear, Independently Usable Fixtures
+- level1: Manual Execution
+  level2:
+  - Preparing Test Cases, Data, and Preconditions Before Testing
+  - Recording Executed Steps Alongside Actual Observed Results
+  - Comparing Against Expected Results and Clarifying Ambiguous Specs
+  - Distinguishing Pass, Fail, Blocked, and Not Run Statuses
+  - Capturing Screenshots, Videos, Logs, and Failure Timestamps
+  - Managing Exploratory Testing Sessions with Charters and Notes
+  - Preserving Handoff Clarity When Multiple Testers Share a Suite
+  - Summarizing Covered Areas, Unexecuted Scope, and Evidence Limits
+- level1: JUnit and Lifecycle
+  level2:
+  - How JUnit Platform, Test Engines, and Launchers Work Together
+  - Test Discovery and Handling Zero-Test-Found Scenarios
+  - Test Instance Lifecycle and Effects of PER_METHOD vs. PER_CLASS
+  - '@BeforeEach, @AfterEach, @BeforeAll, and @AfterAll'
+  - Executing Parameterized, Nested, and Dynamic Tests
+  - '@Tag, @Disabled, and Controlled Execution Conditions'
+  - Assertions, Assumptions, Aborts, and Reading Outcome Statuses
+  - Extensions for Resource Management and Evidence Collection
+  - Running Single Tests, Test Classes, and Full Suites
+  - Keeping Behavior Consistent Across IDEs, Command Line, and CI
+- level1: Maven and Gradle
+  level2:
+  - Separating Test Compilation, Test Discovery, and Test Execution
+  - Maven Surefire, Failsafe, and Unit vs. Integration Test Lifecycles
+  - Gradle Test Tasks and Integration with check and build
+  - Selecting Classes, Methods, Tags, and Suites from the Command Line
+  - Forking Test JVM Processes and Passing System Properties and JVM Args
+  - Managing Classpaths, Test Engines, and Runtime Dependencies
+  - Reading XML/HTML Test Reports and Process Exit Codes
+  - Handling Skipped Tests, Undiscovered Tests, or Wrong Module Runs
+  - Distinguishing Cached Test Results from Newly Executed Tests
+  - Saving Exact Reproduction Commands for Failed Runs
+- level1: External Dependencies
+  level2:
+  - Distinguishing Real Dependencies, Test Doubles, and Mock Services
+  - Mocks, Stubs, Fakes, and Boundaries to Control During Execution
+  - Managing Mockito Lifecycles and Resetting Interaction State
+  - Simulating HTTP Dependencies with WireMock or Equivalent Tools
+  - Launching Dependencies with Testcontainers and Checking Readiness
+  - Aligning Image Versions, Seed Data, and Connection Config
+  - Choosing Real vs. Simulated Dependencies Based on Suite Goals
+  - Spotting Passing Tests Where Mocks Diverge from Real Contracts
+  - Stopping Dependencies and Collecting Logs When Runs Fail
+- level1: Databases and Transactions
+  level2:
+  - Preparing Schemas, Migrations, and Seed Data Before Test Execution
+  - Transaction Boundaries in the Test vs. the Application Under Test
+  - Rollback, Commit, and Cases Where Rollback Does Not Cover Side Effects
+  - Isolating Databases, Schemas, or Tenants for Concurrent Tests
+  - Handling Identities, Sequences, Constraints, and Reference Data
+  - Keeping Compatibility Between Test Databases and Target Databases
+  - Cleaning Up Data in Foreign-Key Order Without Deleting Out-of-Scope Rows
+  - Diagnosing Deadlocks, Connection Leaks, and Transaction Timeouts
+  - Testing Migrations Against Legacy Data and Upgrade Paths
+  - Avoiding Tests That Rely on Unguaranteed Record Ordering
+- level1: APIs and Asynchrony
+  level2:
+  - Preparing Base URLs, Tokens, Headers, and Per-Run Payloads
+  - Verifying Status Codes, Headers, Response Bodies, and Side Effects
+  - Tracing Request IDs Across Services to Investigate Failures
+  - Testing Events, Message Queues, and Background Processing
+  - Using Bounded Condition Polling Instead of Fixed Sleeps
+  - Handling Eventual Consistency and When Results Become Observable
+  - Distinguishing Application Retries from Test-Harness Retries
+  - Testing Idempotency When Requests or Messages Are Redelivered
+  - Detecting Failures Where HTTP Succeeds but Background Processing Fails
+  - Cleaning Up Residual Messages, Subscriptions, and State Between Tests
+- level1: User Interfaces
+  level2:
+  - Preparing Browsers, Drivers, Viewports, and Device Configurations
+  - Waiting for Stable UI States Using Observable Conditions
+  - Managing Resilient Selectors and Avoiding Fragile Layout Coupling
+  - Isolating Sessions, Cookies, localStorage, and User Data
+  - Distinguishing UI Bugs from Network or Backend API Failures
+  - Capturing Screenshots, Videos, Traces, and Browser Console Logs
+  - Handling Downloads, Uploads, Popups, and Multiple Windows
+  - Comparing Headless Execution Against Headed Browsers
+  - Running Targeted Browser Matrices and Saving Reproduction Context
+- level1: Determinism
+  level2:
+  - Distinguishing Non-Deterministic Results from Environmental Variance
+  - Injecting Clock to Control Current Time
+  - Managing Time Zones, Locales, DST, and Date/Time Formatting
+  - Controlling Random Data with Recorded Seeds
+  - Replacing UUIDs or ID Generators When Reproducibility Is Required
+  - Handling Collection, Filesystem, and Query Ordering
+  - Avoiding Uncontrolled Machine Time or Global Mutable State
+  - Preserving Repeatability Under Identical Inputs
+  - Varying Seeds or Shuffling Order Intentionally to Uncover Hidden Dependencies
+- level1: Parallelism and Isolation
+  level2:
+  - Distinguishing Process-Level, Class-Level, and Method-Level Parallelism
+  - Choosing Concurrency Levels Based on Resources and Test Types
+  - Synchronizing Shared Fixtures and Identifying Shared Mutable State
+  - Isolating Filesystems, Ports, Databases, and Accounts per Worker
+  - Resource Locks and Serializing Non-Shareable Parts Safely
+  - Thread-Local State, Static State, and Cross-Test State Leakage
+  - Investigating Tests That Fail Only When Run Inside the Full Suite
+  - Reversing Execution Order to Detect Inter-Test Dependencies
+  - Balancing Speedup Against Stability and Resource Consumption
+- level1: Timeouts and Retries
+  level2:
+  - Setting Timeouts per Operation, Test, Suite, and Overall Job
+  - Distinguishing Connect, Response, and Condition-Wait Timeouts
+  - Whether Timeouts Cancel Background Work or Only Stop Waiting
+  - Cleanup After a Test Times Out or Is Cancelled
+  - Classifying Retryable Failures vs. Failures Requiring Immediate Investigation
+  - Bounding Retry Counts, Wait Intervals, and Backoff
+  - Preserving First-Attempt Failures Alongside Full Retry History
+  - Preventing Retries from Creating Duplicate Data or Masking Regressions
+  - Setting Execution Budgets So Hung Tests Do Not Hold Resources Indefinitely
+- level1: CI/CD Integration
+  level2:
+  - Structuring Pipelines from Fast Checks to Full Test Suites
+  - Triggering Runs on Pull Requests, Main Branches, Schedules, or Manual Runs
+  - Linking Results to Commits, Artifacts, and Deployed Versions
+  - Provisioning JDKs, Dependencies, Environments, and Data on Runners
+  - Separating Dependency Caches from Test Data and Test Results
+  - Configuring Continue-on-Failure or Fail-Fast Conditions per Stage
+  - Collecting Artifacts Even When Tests Fail or Jobs Are Cancelled
+  - Managing Secrets and Permissions per Trigger Event Type
+  - Cancelling Superseded Jobs on New Commits While Preserving Needed Evidence
+  - Aligning Reproduction Conditions Between Local Machines and CI
+- level1: Workload Distribution
+  level2:
+  - Sharding Suites by Class, Group, or Data Partition
+  - Balancing Shards Using Actual Historical Test Durations
+  - Distinguishing Environment Matrices from Splitting a Single Suite
+  - Ensuring No Tests Are Skipped or Duplicated Unintentionally
+  - Maintaining Stable Test Identifiers When Aggregating Multi-Worker Results
+  - Allocating Resources Across Unit, Integration, and UI Tests
+  - Handling Worker Failures, Disconnects, and Incomplete Runs
+  - Aggregating Reports When Part of a Matrix Fails to Complete
+  - Evaluating Total Wall Time, Queue Time, and Distributed Execution Cost
+- level1: Specialized Suites
+  level2:
+  - Adopting Execution Conditions from Each Test Type's Plan
+  - Preparing Dedicated Environments for Performance and Benchmark Tests
+  - Managing Configurations, Accounts, and Scope for Security Checks
+  - Organizing Version Matrices for Compatibility and Contract Testing
+  - Coordinating Initialization and Recovery in Reliability Testing
+  - Recording Device Configs and Assistive Tools in Usability Testing
+  - Preventing Specialized Suites from Competing for Environments or Data
+  - Aggregating Heterogeneous Results While Preserving Per-Type Semantics
+- level1: Execution Evidence
+  level2:
+  - Defining Required Evidence Artifacts per Test Type
+  - Tagging Logs with Test ID, Run ID, Request ID, and Timestamps
+  - Collecting Application Logs, Container Logs, and Test-Runner Logs
+  - Screenshots, Videos, Network Traces, and Output Files for Reproduction
+  - Thread Dumps, Heap Dumps, and Diagnostics for Hung Tests
+  - Separating Observed Evidence from Root-Cause Speculation
+  - Reducing Log Noise While Retaining Detail on Test Failures
+  - Masking Sensitive Data in Screenshots, Logs, and Artifacts
+  - Managing Artifact Storage Paths, Retention Periods, and Access Controls
+- level1: Result Reporting
+  level2:
+  - Standardizing Pass, Fail, Error, Skipped, Aborted, and Blocked Statuses
+  - Distinguishing Test Cases, Execution Attempts, and Parameterized Cases
+  - Aggregating Results Across Modules, Shards, and Environments
+  - Measuring Execution Duration, Wait Time, and Total Run Wall Time
+  - Surfacing Root Errors, Stack Traces, and Links to Evidence
+  - Reporting Quarantined or Retried Tests Clearly
+  - Reconciling Expected Test Counts Against Actually Executed Counts
+  - Distinguishing Complete Results from Interrupted-Run Reports
+  - Writing Summaries of Verified Scope, Unrun Scope, and Residual Risk
+- level1: Failure Analysis
+  level2:
+  - Triaging Product Bugs, Test Bugs, Data Issues, and Infrastructure Failures
+  - Reading Assertion Failures, Exceptions, and Stack Traces for Root Causes
+  - Reproducing Failing Tests with Saved Commands, Data, and Configuration
+  - Minimizing Failing Scenarios Without Losing the Triggering Condition
+  - Comparing Isolated Runs, Full-Suite Runs, and CI Runs
+  - Investigating Execution Order, Race Conditions, and Shared State
+  - Correlating Multi-Component Logs Using a Shared Request Trace
+  - Analyzing Recent Changes with Diffs, History, and git bisect
+  - Distinguishing Temporal Correlation from Causal Evidence
+  - Recording Conclusions, Confidence Levels, and Next Verification Steps
+- level1: Defect Management
+  level2:
+  - Writing Bug Reports with Preconditions, Repro Steps, and Actual Results
+  - Tying Expected Results to Agreed Requirements or Specifications
+  - Distinguishing Severity from Priority During Defect Triage
+  - Triaging with Development Teams and Handling Duplicate Reports
+  - Managing Defect Lifecycles from Detection to Fix, Verification, and Closure
+  - Handling Non-Reproducible or Environment-Specific Defects
+  - Linking Defects to Tests, Fix Commits, and Verification Evidence
+  - Communicating Rejected, Deferred, or Needs-Clarification Defects
+  - Turning Root Causes into Preventive Actions Against Recurrence
+- level1: Verification and Regression
+  level2:
+  - Distinguishing Confirmation Testing from Regression Testing
+  - Verifying Fixes on the Exact Target Version and Failing Scenario
+  - Adding Regression Tests Reproducing the Bug to the Appropriate Suite
+  - Selecting Regression Scope Based on Impact and Dependencies
+  - Running Neighboring Checks to Catch Unintended Side Effects
+  - Retaining Broad Coverage When Change-Based Test Selection Is Unreliable
+  - Comparing Before-and-After Results Around a Fix
+  - Handling Reopened Defects When Fixes Address Only Part of the Cause
+  - Documenting Verification Limits and Defect Closure Criteria
+- level1: Flaky Tests
+  level2:
+  - What Flaky Tests Are and How They Differ from Intermittent Product Bugs
+  - Root-Cause Categories Across Timing, Ordering, Concurrency, and Environment
+  - Measuring Failure Rates per Test and Execution Condition
+  - Running Controlled Repetitions to Gather Diagnostic Evidence
+  - Spotting Pass-on-Retry Results That Mask Real Failure Signals
+  - Fixing Synchronization, Data, and Fixtures Instead of Inflating Sleeps
+  - Verifying Fixes Across Multiple Seeds, Orders, and Concurrency Levels
+  - Tracking Remediation Time and Clear Ownership
+  - Preventing Unstable Tests from Returning Undetected
+- level1: Quarantine and Quality Gates
+  level2:
+  - When to Temporarily Quarantine a Test and Required Evidence
+  - Assigning Owners, Reasons, and Deadlines to Quarantined Tests
+  - Separating Quarantined Outcomes from Release-Blocking Suites
+  - Keeping Quarantined Tests Running and Monitored
+  - Defining Quality Gates from Execution Statuses and Risk
+  - Preventing Green Pipelines When All Tests Are Skipped or Undiscovered
+  - Managing Time-Bound, Scoped Quality Gate Exceptions
+  - Restoring Tests to Mandatory Suites After Verification
+  - Auditing Exceptions to Prevent Accumulation of Disabled Checks
+- level1: Test Suite Maintenance
+  level2:
+  - Recognizing Signs of Test Suite Degradation Over Time
+  - Cataloging Tests by Purpose, Owner, and Execution Cost
+  - Auditing Duplicate, Obsolete, or Low-Value Tests
+  - Weighing Protection Value When Deleting or Consolidating Tests
+  - Tracking Slow Tests and Optimizing Based on Profiling Evidence
+  - Prioritizing Fixes for Noisy or Frequently Blocking Tests
+  - Scheduling Maintenance Work Alongside Product Changes
+  - Managing Test Debt with Impact Tracking and Remediation Plans
+  - Verifying the Suite Still Catches Meaningful Bugs After Maintenance
+- level1: Refactoring Test Code
+  level2:
+  - Spotting Long Tests, Vague Assertions, and Bloated Fixtures
+  - Separating Behaviors Under Test So Failures Pinpoint Root Causes
+  - Applying Scoped Test Data Builders and Factories
+  - Removing Duplication Without Creating Hard-to-Read Abstractions
+  - Reducing Coupling to Internal Implementation Details Outside Contracts
+  - Improving Assertions for Informative Failure Diffs
+  - Reducing Over-Mocking and Unnecessary Interaction Verification
+  - Separating Shared Test Utilities from Production Application Code
+  - Refactoring Incrementally While Preserving Verification Value
+- level1: Adapting to Change
+  level2:
+  - Updating Tests When Requirements Change and Re-Verifying Expectations
+  - Fixing Broken Tests vs. Weakening Assertions Just to Make Pipelines Green
+  - Updating Tests Across API, Schema, or Event Contract Changes
+  - Running Old and New Behaviors in Parallel During Transitions
+  - Feature Flags, Toggle States, and Corresponding Test Lifecycles
+  - 'Snapshots or Golden Files: Review and Update Workflows'
+  - Removing Obsolete Fixtures, Seed Data, and Mocks
+  - Upgrading JDKs, Frameworks, Drivers, and Test Libraries
+  - Verifying Test Discovery, Counts, and Outcomes After Upgrades
+- level1: Version Management
+  level2:
+  - Versioning Test Code Alongside Source Code and Execution Config
+  - Linking Requirements, Test Cases, Automation, and Results per Version
+  - Maintaining Stable Test Identifiers When Renaming or Moving Code
+  - Syncing Tests with Release Branches and Hotfix Patches
+  - Reviewing Test Changes with the Same Rigor as Production Code
+  - Pinning Dependencies, Lockfiles, and Image Tags for Reproducibility
+  - Tracking History of Expected Results, Fixtures, and Baselines
+  - Transferring Test Ownership When Teams or Components Change
+- level1: Operational Metrics
+  level2:
+  - Measuring Suite Feedback Time from Commit to Results
+  - Tracking Duration, Queue Time, and Slowest Tests
+  - Failure Rates, Flaky Rates, and Pass-After-Retry Rates
+  - Skipped Rates, Blocked Rates, and Long-Quarantined Tests
+  - Triage Time, Test Fix Time, and Defect Verification Time
+  - Comparing Coverage Metrics Against Actual Defect Detection
+  - Analyzing Escaped Defects and Current Suite Blind Spots
+  - Avoiding Judging Quality Solely by Test Counts or Pass Percentages
+  - Using Metric Trends to Select Concrete Improvement Actions
+- level1: Resources and Security
+  level2:
+  - Managing CPU, RAM, Storage, and Execution Time Budgets
+  - Cleaning Up Containers, Processes, Accounts, and Temp Data After Tests
+  - Controlling Test Account Permissions per Environment
+  - Keeping Secrets Out of Source Code, Reports, and Public Artifacts
+  - Masking Sensitive Data in Logs and Failure Evidence
+  - Isolating Test Data from Real User Data
+  - Setting Retention Limits and Download Permissions for Test Artifacts
+  - Guarding Against Tests Targeting Wrong Endpoints or Environments
+  - Securing Untrusted Runners and Secrets on Pull Requests
+- level1: Capstone Practice
+  level2:
+  - Running a Test Cycle from Preflight Checks to Summary Report
+  - Running the Same JUnit Suite via IDE, Maven or Gradle, and CI
+  - Building an Integration Test with Database Containers and Reliable Cleanup
+  - Fixing an Async Test That Relies on Fixed Sleeps
+  - Finding Shared-Data Collisions Under Parallel Execution
+  - Investigating a CI-Only Failure Using Complete Diagnostic Evidence
+  - Configuring Sharding and Aggregating Reports Without Dropping Tests
+  - Managing a Flaky Test from Detection and Quarantine to Restoration
+  - Refactoring Outdated Tests After an API or Requirement Change
+  - Designing a Quality Gate and Maintenance Plan Driven by Real Metrics

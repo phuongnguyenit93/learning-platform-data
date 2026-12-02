@@ -1,0 +1,493 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Data Masking
+  - What Is Data Redaction
+  - Why Reduce Data Exposure
+  - Masking in the Data Lifecycle
+  - Masking and Security
+  - Masking and Privacy
+  - Outputs of a Masking Solution
+  - Limitations of Masking and Redaction
+- level1: Data Protection Objectives
+  level2:
+  - Protecting Confidentiality
+  - Minimizing Visible Data
+  - Reducing Misuse Risk
+  - Limiting Breach Blast Radius
+  - Protecting Shared Data
+  - Supporting Test Environments
+  - Preserving Data Utility
+  - Measuring Protection Effectiveness
+- level1: Scope and Context
+  level2:
+  - Identifying Systems to Protect
+  - Production Context
+  - Non-Production Context
+  - Operations Support Context
+  - Analytics Context
+  - Reporting Context
+  - Integration Context
+  - Out-of-Scope Data
+- level1: Core Terminology
+  level2:
+  - Original Value
+  - Masked Value
+  - Redacted Value
+  - Sensitive Field
+  - Data Subject
+  - Data Consumer
+  - Data Exposure
+  - Re-Identification
+- level1: Data Classification
+  level2:
+  - Data Classification
+  - Public Data
+  - Internal Data
+  - Confidential Data
+  - Restricted Data
+  - Personal Data
+  - Sensitive Personal Data
+  - Critical Business Data
+- level1: Sensitive Data
+  level2:
+  - Identifying Information
+  - Contact Information
+  - Financial Information
+  - Payment Information
+  - Health Information
+  - Authentication Information
+  - Location Information
+  - Confidential Business Data
+- level1: Masking and Redaction
+  level2:
+  - Masking vs. Redaction
+  - Partial Value Masking
+  - Full Value Replacement
+  - Removing Values from Copies
+  - Hiding in User Interfaces
+  - Hiding in Logs
+  - Hiding in Documents
+  - Choosing Techniques by Objective
+- level1: Anonymization and Pseudonymization
+  level2:
+  - What Is Anonymization
+  - What Is Pseudonymization
+  - Anonymous vs. Pseudonymous Data
+  - Reversibility
+  - Re-Identifiability
+  - Auxiliary Information for Re-Identification
+  - Evaluating Anonymity Levels
+  - Limitations of Pseudonymization
+- level1: Tokenization
+  level2:
+  - What Is Tokenization
+  - Token Vault
+  - Tokens vs. Original Values
+  - Reversible Tokenization
+  - Tokenization in Payments
+  - Tokenization in APIs
+  - Token Lifecycle
+  - Tokenization vs. Encryption
+- level1: Static Masking
+  level2:
+  - Static Data Masking
+  - Creating Masked Copies
+  - Masking on Export
+  - Masking in Pipelines
+  - One-Time vs. Periodic Masking
+  - Managing Masked Copies
+  - Benefits of Static Masking
+  - Limitations of Static Masking
+- level1: Dynamic Masking
+  level2:
+  - Dynamic Data Masking
+  - User-Based Masking
+  - Role-Based Masking
+  - Context-Based Masking
+  - Query-Time Masking
+  - Response-Time Masking
+  - Benefits of Dynamic Masking
+  - Limitations of Dynamic Masking
+- level1: Irreversible Masking
+  level2:
+  - Irreversible Masking
+  - One-Way Hashing
+  - Substitution with Synthetic Values
+  - Stripping Sensitive Portions
+  - No Reversible Secrets Stored
+  - Evaluating Guessing Risk
+  - Suitability for Data Sharing
+  - Boundary Between Anonymization and Masking
+- level1: Reversible Masking
+  level2:
+  - Reversible Masking
+  - Conditions for Recovery
+  - Unmasking Permissions
+  - Secrets Protecting Original Values
+  - Auditing Recovery Access
+  - Time-Bounded Recovery
+  - Approval-Gated Recovery
+  - Risks When Mechanisms Are Compromised
+- level1: Format-Preserving Masking
+  level2:
+  - Format-Preserving Principles
+  - Preserving Value Length
+  - Preserving Data Types
+  - Preserving Valid Characters
+  - Masking Phone Numbers
+  - Masking Email Addresses
+  - Masking Identifiers
+  - Limitations of Format Preservation
+- level1: Deterministic Masking
+  level2:
+  - Deterministic Principles
+  - Same Input, Same Output
+  - Linking Records After Masking
+  - Consistent Masking Across Systems
+  - Pattern Inference Risks
+  - Salts and Secrets
+  - Joinability Trade-Offs
+  - Testing Determinism
+- level1: Random Masking
+  level2:
+  - Randomization Principles
+  - Random Replacement Values
+  - Randomness Quality
+  - Breaking Input Relationships
+  - Suitability for Shared Datasets
+  - Seeds and Reproducibility
+  - Collision Risks
+  - Testing Value Distributions
+- level1: Generalization and Suppression
+  level2:
+  - What Is Generalization
+  - Reducing Precision
+  - Value Ranges and Bucketing
+  - Location Truncation
+  - What Is Suppression
+  - Suppressing Rare Outliers
+  - Data Utility Trade-Offs
+  - Small-Group Inference Risks
+- level1: Field-Level Masking
+  level2:
+  - Masking by Field
+  - Masking by Column
+  - Masking by Attribute
+  - Layered Masking
+  - Interdependent Fields
+  - Masking Required Fields
+  - Masking Optional Fields
+  - Auditing for Missed Fields
+- level1: Structured Data
+  level2:
+  - Structured Data
+  - Schemas and Data Types
+  - Tables and Columns
+  - Rows and Records
+  - Parent-Child Relationships
+  - Enums and Codes
+  - Dates and Timestamps
+  - Null and Empty Values
+- level1: Unstructured Data
+  level2:
+  - Unstructured Data
+  - Free-Form Text
+  - PDFs and Documents
+  - Images and OCR
+  - Audio and Transcripts
+  - File Metadata
+  - Detecting Sensitive Data in Text
+  - Limitations of Unstructured Redaction
+- level1: Databases
+  level2:
+  - Database Masking
+  - Masking on Read
+  - Masking on Export
+  - Masked Views
+  - Stored Procedures
+  - Database Functions
+  - Column-Level Policies
+  - Database Auditing
+- level1: Queries and Reporting
+  level2:
+  - Masking in Queries
+  - Masking in Reports
+  - Aggregation and Grouping
+  - Filter-Based Inference Leaks
+  - Sorting and Ranking
+  - Joining After Masking
+  - Report Exports
+  - Query Result Caching
+- level1: APIs
+  level2:
+  - Masking in API Responses
+  - Redaction in Requests
+  - Field Projection
+  - Role-Based Responses
+  - Nested Objects
+  - Pagination and Totals
+  - Error Responses
+  - API Documentation
+- level1: Logs and Telemetry
+  level2:
+  - Masking in Application Logs
+  - Redaction in Error Logs
+  - Structured Logging
+  - Traces and Spans
+  - Metric Labels
+  - Request Headers
+  - Correlation IDs
+  - Log Sinks and Downstream Systems
+- level1: User Interfaces
+  level2:
+  - On-Screen Masking
+  - Partial Display
+  - Reveal on Demand
+  - Full-View Permissions
+  - Clipboard and Copy Behavior
+  - UI Downloads
+  - Screenshots and Browser Caching
+  - Accessibility of Masked Values
+- level1: Non-Production Environments
+  level2:
+  - Masking for Development
+  - Masking for Testing
+  - Masking for Staging
+  - Masked Seed Data
+  - Refreshing Data from Production
+  - Environment Access Segregation
+  - Preventing Real Data in Sandboxes
+  - Post-Refresh Data Verification
+- level1: Analytics and Testing
+  level2:
+  - Masked Data for Analytics
+  - Masked Data for QA
+  - Preserving Data Distributions
+  - Preserving Representativeness
+  - Preserving Safe Edge Cases
+  - Preserving Data Validity
+  - Avoiding Misleading Synthetic Data
+  - Evaluating Data Utility
+- level1: Backups and Archives
+  level2:
+  - Masking in Backups
+  - Redaction in Archives
+  - Production Backups
+  - Non-Production Backups
+  - Cross-Environment Restores
+  - Copy Retention
+  - Purging Backups Containing Real Data
+  - Archive Data Inventory
+- level1: Search and Indexing
+  level2:
+  - Masking in Search
+  - Redaction in Search Results
+  - Sensitive Data in Indexes
+  - Autocomplete
+  - Search Terms in Logs
+  - Full-Text Indexes
+  - Search Result Caching
+  - Purging Stale Indexes
+- level1: Cross-System Data Flows
+  level2:
+  - Masking in Cross-System Transfers
+  - Masking at the Source
+  - Masking at Integration Boundaries
+  - Masking at the Destination
+  - Data Contracts
+  - Synchronizing Masked Values
+  - Third-Party Data Flows
+  - Cross-System Copy Inventory
+- level1: Encryption and Masking
+  level2:
+  - Encryption vs. Masking
+  - When to Use Both
+  - Why Encryption Does Not Replace Masking
+  - Masking Before Encryption
+  - Masking After Decryption
+  - Key Access vs. Unmasking
+  - Defense in Depth
+  - Evaluating Protection Layers
+- level1: Access and Policy
+  level2:
+  - Masking Policies
+  - Unmasking Policies
+  - Original Data Access Rights
+  - Masked Data Access Rights
+  - Least Privilege
+  - Segregation of Duties
+  - Break-Glass Access
+  - Periodic Access Reviews
+- level1: Data Governance
+  level2:
+  - Data Owners
+  - Data Stewards
+  - Data Custodians
+  - Data Classification Policy
+  - Data Lifecycle
+  - Data Retention
+  - Data Sharing
+  - Data Inventory
+- level1: Privacy
+  level2:
+  - Privacy by Design
+  - Data Minimization
+  - Purpose Limitation
+  - Lawful Basis
+  - Data Subject Access
+  - Data Subject Requests
+  - Re-Identification Risk
+  - Privacy Impact Assessment
+- level1: Compliance
+  level2:
+  - Regulatory Data Requirements
+  - Contractual Requirements
+  - Compliance Controls
+  - Masking Evidence
+  - Auditing Unmasking Activity
+  - Data Residency
+  - Cross-Border Transfers
+  - Handling Violations
+- level1: Rules and Algorithms
+  level2:
+  - Masking Rules
+  - Redaction Rules
+  - Rule Priority
+  - Rule Exceptions
+  - Pattern Matching
+  - Regular Expressions
+  - Dictionary Detection
+  - Rule Versioning
+- level1: Referential Integrity
+  level2:
+  - Referential Integrity
+  - Preserving Key Relationships
+  - Masking Primary Keys
+  - Masking Foreign Keys
+  - Cross-Table Determinism
+  - Parent-Child Consistency
+  - Composite Keys
+  - Post-Masking Integrity Checks
+- level1: Consistency
+  level2:
+  - Cross-Replica Consistency
+  - Temporal Consistency
+  - Cross-Field Consistency
+  - Masking Dependent Values
+  - Rule Synchronization
+  - Schema Versioning
+  - Idempotent Masking
+  - Handling Incremental Updates
+- level1: Performance
+  level2:
+  - Masking Processing Overhead
+  - Real-Time Masking
+  - Batch Masking
+  - Query Overhead
+  - Caching Masked Values
+  - Scaling Out Masking
+  - Resource Limits
+  - Pre-Deployment Performance Benchmarking
+- level1: Solution Architecture
+  level2:
+  - Application-Layer Masking
+  - Database-Layer Masking
+  - Gateway-Layer Masking
+  - Dedicated Masking Service
+  - Centralized Policy
+  - Distributed Enforcement
+  - Data Plane vs. Control Plane
+  - Choosing the Enforcement Point
+- level1: Application Implementation
+  level2:
+  - Masking in Services
+  - Redaction in Exceptions
+  - DTOs and Response Models
+  - Serializers and Deserializers
+  - Logging Interceptors
+  - Annotations and Policies
+  - Contract Testing
+  - Preventing Side-Channel Leaks
+- level1: Pipelines and Automation
+  level2:
+  - Masking in Data Pipelines
+  - Masking in ETL
+  - Masking in Export Jobs
+  - Masking in CI/CD
+  - Reviewing Rules in Pull Requests
+  - Automated Data Verification
+  - Versioning Masked Artifacts
+  - Rolling Back Rule Changes
+- level1: Testing
+  level2:
+  - Testing Masking Rules
+  - Testing Redaction Rules
+  - Testing Unmasking Permissions
+  - Negative Path Testing
+  - Boundary Data Testing
+  - Format Testing
+  - Consistency Testing
+  - Regression Testing
+- level1: Protection Verification
+  level2:
+  - Verifying No Original Values Remain
+  - Scanning Post-Masking Data
+  - Verifying Logs and Telemetry
+  - Verifying Backups
+  - Verifying Caches
+  - Verifying Temporary Files
+  - Verifying Error Messages
+  - Assessing Re-Identification Risk
+- level1: Monitoring and Auditing
+  level2:
+  - Auditing Masking Operations
+  - Auditing Unmasking Events
+  - Auditing Policy Changes
+  - Logging Access Actors
+  - Logging Access Justifications
+  - Monitoring Masking Failures
+  - Alerting on Data Exposure
+  - Audit Trail Retention
+- level1: Data Incidents
+  level2:
+  - Detecting Unmasked Data
+  - Containment on Exposure
+  - Revoking Unmasking Access
+  - Rotating Related Secrets
+  - Impact Scope Assessment
+  - Incident Notification
+  - Restoring Masking Rules
+  - Lessons Learned
+- level1: Solution Lifecycle
+  level2:
+  - Designing a Masking Solution
+  - Deploying Rules
+  - Operating Rules
+  - Reviewing Rules
+  - Handling Schema Changes
+  - Handling Classification Changes
+  - Retiring Rules
+  - Safely Decommissioning Solutions
+- level1: Case Studies
+  level2:
+  - Masking a Customer Database
+  - Redaction in Application Logs
+  - Hiding Sensitive Fields in APIs
+  - Non-Production Data Provisioning
+  - Tokenizing Payment Data
+  - Masking Unstructured Documents
+  - Dynamic Masking for Administrators
+  - Responding to a Data Exposure Incident
+- level1: Hands-On Practice
+  level2:
+  - Inventory Sensitive Fields
+  - Classify Protection Levels
+  - Choose Masking vs. Redaction
+  - Design Field-Level Rules
+  - Preserve Keys and Relationships
+  - Apply to Databases and APIs
+  - Test Unmasking Permissions
+  - Scan for Residual Original Data
+  - Set Up Auditing and Alerts
+  - Complete the Data Protection Record

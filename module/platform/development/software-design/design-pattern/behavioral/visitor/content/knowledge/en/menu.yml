@@ -1,0 +1,241 @@
+menu:
+- level1: Overview
+  level2:
+  - 'Intent of Visitor: Separating Operations from Element Classes in an Object Structure'
+  - Recognizing Visitor Among Behavioral Patterns and Separating Operations from Processed Data
+  - Role of Double Dispatch in Selecting Processing by Element Type and Visitor Type
+  - 'Use Cases: Object Trees, ASTs, Report Export, Validation, and Data Transformation'
+  - Benefits When Adding Many Operations to a Relatively Stable Element Hierarchy
+  - Dependency Cost Between Elements and Visitors When Introducing New Element Types
+  - Signs to Consider Visitor vs. Cases Where Simpler Designs Suffice
+  - 'Prerequisites: Inheritance, Interfaces, Polymorphism, Overloading, Overriding, and Trees in Java'
+- level1: Extensibility Challenges
+  level2:
+  - 'Modeling Two Dimensions of Change: Adding Element Types vs. Adding Operations'
+  - Analyzing How Placing All Operations in Element Classes Causes Bloat and Maintenance Pain
+  - Identifying Repeated instanceof Chains or switch Statements Across Object Handlers
+  - Evaluating Limits of Standard Polymorphism When Adding Operations Without Editing Elements
+  - Relating Data and Operation Extensibility to the Open-Closed Principle Along Each Axis
+  - Building an Element-by-Operation Matrix to Scope Coverage and Identify Gaps
+  - Surveying Hierarchy Change Frequency Before Choosing Visitor as an Extension Point
+  - Defining Business Boundaries to Avoid Grouping Unrelated Operations into One Visitor
+- level1: Visitor Structure
+  level2:
+  - Element Declaring accept to Receive a Visitor
+  - ConcreteElement Implementing accept and Forwarding Itself to the Matching visit Overload
+  - Visitor Declaring visit Methods for All Supported Element Types
+  - ConcreteVisitor Encapsulating One Operation Across Multiple Element Types
+  - ObjectStructure Storing or Providing Traversal Over Elements
+  - Client Selecting a Visitor, Initializing Context, and Triggering Processing
+  - Tracing Collaboration from Client Through accept to visit and Return Values
+  - Separating Business Processing, Structure Traversal, and Visitor Lifecycle Responsibilities
+- level1: Double Dispatch
+  level2:
+  - Distinguishing Compile-Time Overload Resolution from Runtime Override Dispatch in Java
+  - 'First Dispatch: Invoking accept Based on the Runtime Type of an Element Reference'
+  - 'Second Dispatch: Invoking the Visitor''s visit Implementation After Overload Selection'
+  - Why Calling visitor.visit(element) with an Element-Typed Variable Does Not Select Subclass Overloads
+  - Analyzing the Static Type of this Inside accept and Its Effect on Selected visit Overloads
+  - Identifying Bugs Where Inheriting accept Causes Subclasses to Be Handled as Parent Classes
+  - Tracing Call Matrices Combining Multiple ConcreteElements and ConcreteVisitors
+  - Clarifying How Double Dispatch Is Simulated via Two Polymorphic Calls in Java
+- level1: The accept Contract
+  level2:
+  - Designing Consistent accept Signatures Across Element Interfaces and Implementations
+  - Placing accept on Every Dispatched Element Type Instead of a Wrongly Typed Shared Implementation
+  - Handling Intermediate Abstract Classes and Element Groups Sharing Behavior
+  - Choosing Between Dispatch-Only accept vs. Child Traversal and Documenting the Contract
+  - Specifying Return Values, Context Parameters, and Exceptions Forwarded by accept
+  - Defining Null Visitor, Optional Element, and Precondition Contracts Before Calling accept
+  - Limiting Logic Inside accept to Avoid Mixing Business Algorithms into Element Classes
+  - Assessing Dependencies from the Element Model to the Visitor Contract and Architectural Impact
+- level1: Java Implementation
+  level2:
+  - Building a Minimal Example with Element, Two ConcreteElements, and One Visitor
+  - Declaring Typed visit Overloads and Matching accept Implementations
+  - Implementing Two ConcreteVisitors to Demonstrate Multiple Operations on One Element Set
+  - Organizing Interfaces and Classes into Packages Separating Data Models and Operations
+  - Using @Override and Signature Checks to Catch Overload vs. Override Mistakes
+  - Calling accept Through Element References and Heterogeneous Element Collections
+  - Instantiating Visitors at the Client and Injecting Business Dependencies via Constructors
+  - Tracing Full Execution Flow and Verifying Outputs for Every Element-Visitor Pair
+- level1: Results and Context
+  level2:
+  - Comparing Void Visitors, Direct-Return Visitors, and Internal-Accumulator Visitors
+  - Designing Generic Visitor<R, C> and accept Contracts to Pass Context and Return Results
+  - Keeping Return Types Consistent Across Overloads and Modeling Heterogeneous Results When Needed
+  - Passing Symbol Tables, Configuration, and Evaluation Environments via Explicit Context Objects
+  - Aggregating Child Node Results via Addition, Concatenation, Mapping, or Structured Results
+  - Managing Initialization, Reading, and Resetting Accumulators in Stateful Visitors
+  - Representing Missing Results, Business Errors, and Multiple Diagnostics Without Abusing null
+  - Recognizing Type Erasure and Overloading Limits in Generic Visitor Interfaces
+- level1: Structure Traversal
+  level2:
+  - Comparing Traversal Placed in the Visitor, in Elements, or in a Separate Traverser
+  - Choosing Pre-Order, Post-Order, or In-Order Traversal Based on Parent-Child Dependencies
+  - Distinguishing Depth-First and Breadth-First Traversal for Tree Operations
+  - Using Explicit Stacks to Process Deep Structures Without Relying Entirely on Recursion
+  - Designing Branch Skipping, Early Stopping, and Short-Circuiting Mechanisms
+  - Identifying Trees, DAGs, and Cyclic Graphs to Choose Appropriate Node-Visiting Policies
+  - Tracking Paths and Visited Sets by Object Identity When Structures Share Nodes
+  - Defining Stable Traversal Order and Behavior When Structures Mutate During Processing
+- level1: Object Trees
+  level2:
+  - Modeling an In-Memory Directory Tree with File, Folder, and Symlink Elements
+  - Combining Composite for Parent-Child Hierarchy and Visitor for Operations
+  - Implementing SizeVisitor with Clear Policies for Directories and Symlinks
+  - Implementing ReportVisitor Generating Indented Reports by Depth and Element Path
+  - Implementing ExportVisitor Converting Trees to Data Representations for JSON Export
+  - Implementing ValidationVisitor Checking Names, Parent-Child Links, and Tree Invariants
+  - Handling Cyclic Links, Shared Elements, and Missing Metadata
+  - Running Multiple Visitors on One Sample Tree and Reviewing Data-Operation Separation
+- level1: AST Design
+  level2:
+  - Distinguishing Abstract Syntax Trees from Parse Trees and Scoping the Example
+  - Designing Expr with LiteralExpr, UnaryExpr, BinaryExpr, VariableExpr, and CallExpr
+  - Representing Operators with Appropriate Data Types Instead of Uncontrolled Hierarchies
+  - Attaching Source Locations and Metadata to Nodes for Accurate Error Reporting
+  - Weighing Immutable Classes, Java Records, and Sealed Hierarchies for Node Modeling
+  - Separating Parser AST Construction from Visitor-Based Analysis and Processing
+  - Designing ExprVisitor and accept per Node Type with Clear Return Contracts
+  - Clarifying That Visitor Dispatches on One Node Type Rather Than Both Operands Automatically
+- level1: AST Analysis
+  level2:
+  - Implementing EvalVisitor to Evaluate Expressions with Passed Variable and Function Environments
+  - Implementing PrintVisitor Respecting Operator Precedence and Associativity
+  - Implementing TypeCheckVisitor to Infer Types and Detect Invalid Operations
+  - Implementing VariableCollectorVisitor to Collect Free Variables and Referenced Names
+  - Implementing DependencyVisitor to Determine Dependencies Between Expressions and Symbols
+  - Implementing MetricsVisitor to Collect Node Counts, Depth, and Operator Frequencies
+  - Managing Lexical Scopes and Symbol Tables Across Different Context Regions
+  - Linking Diagnostics to Source Locations and Aggregating Errors Across AST Branches
+- level1: AST Transformation
+  level2:
+  - Designing Visitors Returning New Expr Instances for Tree Transformation
+  - Comparing In-Place Node Mutation vs. Immutable AST Reconstruction and Client Impact
+  - Implementing Post-Order Constant Folding to Simplify Constant Expressions
+  - Building Rewrite Rules and Precedence Order When Multiple Rules Match
+  - Preserving Source Locations, Metadata, and Sharing Relationships When Creating Replacement Nodes
+  - Reusing Unchanged Subtrees to Reduce Allocations While Preserving Immutability
+  - Defining Termination Conditions When Iterating Transformations to a Fixed Point
+  - Verifying Semantic Preservation Across Side Effects, Exceptions, Overflow, and Floating-Point Rules
+- level1: Extending Operations
+  level2:
+  - Adding New ConcreteVisitors for Existing Elements Without Adding Business Methods to Elements
+  - Mapping New Operation Requirements Across All Overloads to Avoid Missing Element Types
+  - Splitting Analysis Passes into Multiple Visitors and Coordinating Execution Order
+  - Passing Previous Pass Results to Subsequent Passes via Explicit Intermediate Models
+  - Fusing Visitors When Sharing a Traversal Preserves Semantic Independence
+  - Using Base Classes or Support Traversers to Reduce Duplication Across Operations
+  - Designing Visitors Focused on Subset Element Types with Documented Default Behavior
+  - Evaluating Costs of Adding New Operations Across Testing, Dependencies, and Reuse
+- level1: Changing Elements
+  level2:
+  - Tracing Required Changes When Adding a New ConcreteElement and visit Overload
+  - Leveraging Compiler Errors to Locate ConcreteVisitors Missing Support for New Elements
+  - Evaluating How Default Methods Reduce Edit Effort but Can Mask Missing Handlers
+  - Distinguishing Subclasses Needing Dedicated Handling from Those Sharing Parent Handling
+  - Analyzing Impacts of Renaming, Splitting, or Merging Node Types on Existing Operations
+  - Planning Migrations When Element Models and Visitors Are Released Independently
+  - Assessing Source, Binary, and Behavioral Compatibility Across API Changes
+  - Deciding When to Keep Visitor, Adjust Boundaries, or Switch Approaches for Volatile Hierarchies
+- level1: Visitor Variants
+  level2:
+  - Classic Visitor with Full Contracts and Mutual Coupling Between Elements and visit Methods
+  - Acyclic Visitor Splitting Interfaces per Element Type to Reduce Monolithic Contract Coupling
+  - Choosing No-Op vs. Error Behavior When an Acyclic Visitor Encounters an Unsupported Element
+  - Reflective Visitor Resolving Methods by Runtime Type and Trading Off Type Safety
+  - Functional Visitor Expressing Operations with Functions or Lambdas for Fixed Case Sets
+  - Default-Implementation Visitors and the Risk of Silently Missing Unhandled Cases
+  - Enter/Leave Visitors with Traversal Controls for Path-Dependent Operations
+  - Comparing Variants by Coupling, Error Detection, Extensibility, and Runtime Overhead
+- level1: Comparing Alternatives
+  level2:
+  - 'Visitor vs. Direct Polymorphism: Placing Behavior Along the Primary Axis of Change'
+  - 'Visitor vs. Strategy: Per-Element-Type Dispatch vs. Interchangeable Algorithms'
+  - 'Visitor vs. Iterator: Processing Elements vs. Providing Traversal Order'
+  - 'Visitor vs. Composite: Combining External Operations with Uniform Tree Structures'
+  - 'Visitor vs. Interpreter: Organizing Operations vs. Modeling Grammar Rules'
+  - 'Visitor vs. Pattern-Matching switch on Sealed Hierarchies: Exhaustiveness and Handler Placement'
+  - 'Visitor vs. Handler Registry Maps: Static Dispatch vs. Runtime Type Registration'
+  - Building a Decision Matrix by Operation Count, Element Stability, Model Ownership, and Type Safety
+- level1: API Design
+  level2:
+  - Exposing Sufficient Accessors for Visitors While Protecting Element Encapsulation and Immutability
+  - Choosing Visibility Scopes for Element, Visitor, and ConcreteVisitor Across Module Boundaries
+  - Keeping Domain Models Independent of Export Formats and Libraries via Dedicated Visitors
+  - Injecting Auxiliary Services into Visitors Explicitly for Replaceability and Testing
+  - Designing Adapters for Third-Party Models When accept Cannot Be Added Directly
+  - Defining Extensibility Policies for Visitors and Elements in Plugins or Libraries
+  - Avoiding Bloated Base Visitors Packed with State, Defaults, and Confusing Hooks
+  - Documenting Return Types, Traversal Order, Tree Mutation Rules, and Instance Reuse
+- level1: Error Handling
+  level2:
+  - Distinguishing Contract Violations, Invalid Inputs, and Business Errors in Visitors
+  - Choosing Fail-Fast Stopping vs. Multi-Diagnostic Collection Based on Operation Needs
+  - Passing Checked Exceptions Through Visitor and accept Signatures When Required by APIs
+  - Handling Unsupported Elements with Explicit Errors or Predefined Fallback Results
+  - Restoring Context and Path Stacks When Unwinding Branches After Exceptions
+  - Defining Validity Rules for Partially Accumulated Results After Operation Failure
+  - Detecting Cycles, Depth Limits, and Missing Node Data Before Continuing Processing
+  - Enriching Diagnostics with Element Paths or Source Positions While Preserving Root Causes
+- level1: Testing
+  level2:
+  - Building a Test Matrix Covering Each ConcreteVisitor Across All Supported ConcreteElements
+  - Testing Double Dispatch Through Element-Typed and Visitor-Typed References
+  - Writing Regression Tests for Wrong-Type Overloads and Improperly Inherited accept Methods
+  - Verifying Traversal Order, Visit Counts, Branch Skipping, and Early Termination
+  - Testing Empty Trees, Single Nodes, Deep Trees, Shared-Node DAGs, and Cyclic Graphs
+  - Testing Visitor State Under Reuse, Failure Conditions, and Nested Invocations
+  - Testing AST Visitors via Evaluation Outputs, Printed Strings, and Semantic Preservation
+  - Adding Regression Tests for New Operations, Element Types, and Source-Located Diagnostics
+- level1: Performance
+  level2:
+  - Analyzing Time Complexity by Node Count, Edge Count, and Traversal Passes per Operation
+  - Separating Method Dispatch Overhead from Algorithm, Data Access, and Result Creation Costs
+  - Evaluating Recursion, Explicit Stacks, and Memory Usage on Very Deep Trees
+  - Reducing Allocations in Accumulators and When Rebuilding Unchanged AST Subtrees
+  - Using Memoization for Shared Nodes When Cache Keys Capture Full Context
+  - Weighing Pass Fusion vs. Incremental Analysis Based on Data Dependencies and Change Scope
+  - Designing JMH Benchmarks with Warmup, Representative Inputs, and Proper Result Consumption
+  - Comparing Visitor Against Alternatives Using Measured Data Instead of Dispatch Assumptions
+- level1: Concurrency
+  level2:
+  - Distinguishing Stateless Visitors from Visitors Using Per-Execution Accumulators
+  - Defining Safety Conditions for Multiple Visitors Concurrently Reading an Immutable Structure
+  - Avoiding Sharing Mutable Context Maps and Accumulators Across Threads
+  - Designing Reentrant Nested Invocations on Subtrees Without Corrupting Outer Traversal State
+  - Parallelizing Traversals Only When Branches Are Independent and Combining Functions Allow It
+  - Guaranteeing Deterministic Output Order When Subtasks Execute in Parallel
+  - Coordinating Cancellation, Error Propagation, and Resource Cleanup Across Running Branches
+  - Defining Structure Mutation Rules and Snapshot or Synchronization Strategies Under Concurrency
+- level1: Refactoring
+  level2:
+  - Surveying Type-Branching Chains and Identifying Scattered Operations
+  - Locking In Current Behavior with Characterization Tests Before Refactoring to Visitor
+  - Confirming Hierarchy Stability and Standardizing a Minimal Element Contract
+  - Adding accept to Each Element Type with Tests Confirming Correct Dispatch
+  - Migrating One Operation to ConcreteVisitor and Comparing Outputs with Legacy Code
+  - Incrementally Migrating Callers to the New API Using Adapters for Compatibility
+  - Removing Legacy Branches Once Verified and Consolidating Duplicated Traversal Logic
+  - Re-Assessing Coupling and Complexity to Confirm the Refactoring Delivers Value
+- level1: Hands-On Exercises
+  level2:
+  - Building an In-Memory Directory Tree with Size, Validation, and Report Visitors
+  - Implementing an Expression AST with EvalVisitor and PrintVisitor on Shared Samples
+  - Adding TypeCheckVisitor with a Symbol Table, Type Rules, and Located Diagnostics
+  - Implementing a Constant-Folding Visitor and Verifying Before/After Results with Tests
+  - Adding an AST Export Operation to a New Format and Recording Changed Classes
+  - Adding ConditionalExpr or a New Element Type and Updating All Related Visitors
+  - Fixing a Broken Dispatch Example Caused by Static Types and Inherited accept with Tests
+  - Solving One Problem with Both Visitor and Type switch, Justifying Choice by Change Axis
+- level1: Design Review
+  level2:
+  - Verifying Every Element Type Dispatches to the Right Overload and ConcreteVisitor
+  - Cross-Checking the Element-Operation Matrix Against Implementations and Real Test Cases
+  - Confirming New Operations Can Be Added Within Promised Extension Boundaries
+  - Listing Impacts of Adding Elements and Evaluating Whether Visitor Update Costs Are Acceptable
+  - Reviewing Traversal Contracts, State Management, Error Handling, and Structural Invariants
+  - Checking Readability, Data Exposure, and Dependencies Introduced by Visitor into Domain Models
+  - Recording Visitor Variant Choices Along with Conditions for Future Re-Evaluation
+  - Self-Assessing Double Dispatch Explanations, Tree/AST Implementation, and Trade-Off Analysis

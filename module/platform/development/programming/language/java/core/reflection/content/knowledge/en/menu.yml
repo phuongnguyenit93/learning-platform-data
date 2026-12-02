@@ -1,385 +1,385 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Reflection là gì và vấn đề cần giải quyết
-  - Phân biệt thông tin kiểu lúc biên dịch và lúc chạy
-  - Quan sát metadata khác thực thi hoặc thay đổi đối tượng
-  - Vai trò của Class và java.lang.reflect
-  - Quan hệ giữa reflection, kế thừa, generic và annotation
-  - Khi nào nên dùng reflection và khi nào gọi trực tiếp
-  - 'Một ví dụ xuyên suốt: khám phá và sử dụng một kiểu chưa biết trước'
-  - Kiến thức tiên quyết, phạm vi Java Core và trình tự học đề xuất
-- level1: Đối tượng Class
+  - What Java reflection is and what problems it solves
+  - Compile-time type information vs. runtime type metadata
+  - Inspecting metadata vs. invoking behavior or mutating state
+  - Roles of java.lang.Class and java.lang.reflect
+  - How reflection interacts with inheritance, generics, and annotations
+  - When to use reflection vs. direct static calls
+  - 'End-to-end example: inspecting and using an unknown type'
+  - Prerequisites, Java Core scope, and recommended learning order
+- level1: The Class Object
   level2:
-  - Lấy Class bằng class literal
-  - Lấy kiểu thực tế bằng Object.getClass
-  - Class.forName với tên nhị phân
+  - Obtaining a Class object via class literals
+  - Obtaining the runtime class with Object.getClass()
+  - Loading classes via Class.forName and binary names
   - Class.forName(name, initialize, loader)
-  - Nạp lớp khác khởi tạo lớp như thế nào
-  - Class<T>, Class<?> và giới hạn kiểm tra kiểu
-  - Class đại diện cho primitive, void, mảng, interface, enum và record
-  - Vì sao int.class khác Integer.class
-  - Không tạo Class bằng constructor thông thường
-  - Phân biệt đối tượng Class với instance của kiểu được mô tả
-- level1: Tên và định danh kiểu
+  - Class loading vs. class initialization
+  - Class<T>, Class<?>, and static type-checking limits
+  - Class objects for primitives, void, arrays, interfaces, enums, and records
+  - Why int.class differs from Integer.class
+  - Why Class has no public constructor
+  - Distinguishing the Class object from instances of that type
+- level1: Type Names and Identity
   level2:
-  - getName, getSimpleName, getCanonicalName và getTypeName
-  - Tên nhị phân của lớp thành viên, lớp cục bộ và lớp vô danh
-  - Tên mảng, component type và descriptorString
-  - Trường hợp tên chuẩn không tồn tại
-  - getClassLoader và ý nghĩa kết quả null
-  - Tên lớp giống nhau nhưng khác defining loader
-  - getPackage, getPackageName và getModule
-  - Nhận diện isPrimitive, isArray, isInterface và isAnnotation
-  - Class.isInstance khác instanceof với kiểu biết trước
-  - isAssignableFrom, cast và asSubclass
-- level1: Quan hệ kiểu
+  - getName, getSimpleName, getCanonicalName, and getTypeName
+  - Binary names of member, local, and anonymous classes
+  - Array names, component types, and descriptorString()
+  - When getCanonicalName() returns null
+  - getClassLoader() and what a null result means
+  - Same class name under different defining class loaders
+  - getPackage, getPackageName, and getModule
+  - Checking isPrimitive, isArray, isInterface, and isAnnotation
+  - Class.isInstance() vs. the compile-time instanceof operator
+  - isAssignableFrom, cast, and asSubclass
+- level1: Type Hierarchies
   level2:
-  - getSuperclass và các trường hợp trả về null
-  - getInterfaces trả về các interface trực tiếp
-  - Duyệt toàn bộ chuỗi lớp cha
-  - Duyệt đồ thị interface và tránh lặp
-  - Phân biệt quan hệ khai báo với kiểu thực tế của đối tượng
-  - Kiểu mảng với Object, Cloneable và Serializable
-  - Primitive và wrapper không có quan hệ kế thừa thay cho boxing
-  - Chọn kiểu khai báo hoặc kiểu thực tế khi khám phá thành viên
-- level1: Tra cứu thành viên
+  - getSuperclass() and when it returns null
+  - getInterfaces() and directly implemented interfaces
+  - Traversing the full superclass chain
+  - Traversing the interface graph without duplicate visits
+  - Declared type relationships vs. runtime object types
+  - Array types with Object, Cloneable, and Serializable
+  - Why primitives and wrappers lack an inheritance relationship
+  - Choosing declared vs. runtime types when inspecting members
+- level1: Member Lookup
   level2:
-  - Member, Field, Method, Constructor và Executable
-  - getField, getMethod, getConstructor
-  - getDeclaredField, getDeclaredMethod, getDeclaredConstructor
-  - Public member kế thừa khác member được khai báo tại chính lớp
-  - Tra cứu một thành viên và liệt kê nhiều thành viên
-  - Tên, kiểu tham số và điều kiện khớp chính xác khi tra cứu
-  - Vì sao getMethod không tự giải overload như trình biên dịch
-  - Primitive parameter type khác wrapper parameter type
-  - Tra cứu theo kiểu sau type erasure
-  - Thứ tự thành viên được trả về không phải thứ tự khai báo được bảo đảm
-  - Xây dựng chính sách tìm kiếm xuyên phân cấp một cách tường minh
-- level1: Modifier và cờ
+  - Member, Field, Method, Constructor, and Executable
+  - getField, getMethod, and getConstructor
+  - getDeclaredField, getDeclaredMethod, and getDeclaredConstructor
+  - Inherited public members vs. locally declared members
+  - Single-member lookup vs. listing all members
+  - Name, parameter types, and exact-match lookup semantics
+  - Why getMethod() does not perform compiler overload resolution
+  - Primitive parameter types vs. wrapper parameter types
+  - Looking up methods using post-erasure parameter types
+  - Why returned member order is not guaranteed to match source order
+  - Designing an explicit hierarchy traversal policy
+- level1: Modifiers and Flags
   level2:
-  - getModifiers và cách giải mã bằng Modifier
-  - public, protected, private và package-private
-  - static, final, abstract, synchronized, native và strictfp
-  - Phân biệt modifier có ý nghĩa trên lớp, field hoặc executable
-  - volatile, transient và thành viên dữ liệu
-  - isSynthetic và cấu trúc do trình biên dịch sinh
-  - Bridge method và isBridge
-  - AccessFlag, accessFlags và khác biệt theo phiên bản JDK
-  - Không suy ra toàn bộ cú pháp nguồn từ cờ trong class file
-- level1: Quyền truy cập
+  - getModifiers() and decoding bitmasks with Modifier
+  - public, protected, private, and package-private modifiers
+  - static, final, abstract, synchronized, native, and strictfp
+  - Modifiers valid on classes vs. fields vs. executables
+  - volatile, transient, and field modifiers
+  - isSynthetic() and compiler-generated members
+  - Bridge methods and isBridge()
+  - AccessFlag, accessFlags(), and JDK version differences
+  - Why class-file flags do not reconstruct full source syntax
+- level1: Access Control
   level2:
-  - Tra cứu thấy thành viên không đồng nghĩa được quyền sử dụng
-  - Kiểm tra truy cập Java khi get, set, invoke hoặc newInstance
-  - AccessibleObject và trạng thái bỏ qua kiểm tra truy cập
-  - canAccess và đối tượng đích phù hợp
-  - setAccessible khác trySetAccessible
-  - Ý nghĩa thực sự của isAccessible và lý do API này lỗi thời
-  - Package, lớp khai báo và thành viên public trong kiểu không public
-  - Nestmate và quyền truy cập private giữa các lớp liên quan
-  - Không xem setAccessible là bảo đảm sửa được mọi field
-- level1: Module và đóng gói
+  - Why discovering a member does not grant access to invoke it
+  - Java access checks on get, set, invoke, and newInstance
+  - AccessibleObject and suppressing language access checks
+  - canAccess() and supplying the target receiver
+  - setAccessible() vs. trySetAccessible()
+  - What isAccessible() actually meant and why it is deprecated
+  - Packages, declaring classes, and public members on non-public types
+  - Nestmates and private access across nested classes
+  - Why setAccessible() does not guarantee mutability of every field
+- level1: Modules and Strong Encapsulation
   level2:
-  - JPMS và strong encapsulation
-  - Readability, exports và opens
-  - Public reflection khác deep reflection
-  - Điều kiện truy cập khi caller và lớp đích ở cùng module
-  - Named module, unnamed module và open module
-  - Module.isExported, isOpen và kiểm tra ngữ cảnh truy cập
-  - InaccessibleObjectException và nguyên nhân không thể mở truy cập
-  - Phân biệt --add-exports với --add-opens
-  - Giới hạn của --illegal-access trong Java hiện đại
-  - Thiết kế API công khai thay vì phụ thuộc nội bộ JDK
-- level1: Field
+  - JPMS and strong encapsulation
+  - Module readability, exports, and opens directives
+  - Public reflection vs. deep reflection across modules
+  - Access rules when caller and target reside in the same module
+  - Named modules, unnamed modules, and open modules
+  - Module.isExported(), isOpen(), and caller context checks
+  - InaccessibleObjectException and why reflective access fails
+  - Distinguishing --add-exports from --add-opens
+  - Removal and limits of --illegal-access in modern Java
+  - Designing public APIs instead of relying on JDK internals
+- level1: Fields
   level2:
-  - Tên, declaring class, raw type và generic type
-  - getFields khác getDeclaredFields khi có kế thừa
-  - Field hiding và nhiều field trùng tên trong phân cấp
-  - Đọc field instance bằng đối tượng đúng kiểu
-  - Đọc field static và đối số đích bị bỏ qua
-  - Field.get trả primitive dưới dạng wrapper
-  - Các phương thức getInt, getLong, getDouble và chuyển đổi được phép
-  - Field.set với kiểu tham chiếu hoặc primitive
-  - Các phương thức setInt, setLong và giới hạn widening
-  - Giá trị null với field tham chiếu và primitive
-  - Truy cập static field có thể kích hoạt khởi tạo lớp
-  - Field volatile và phân biệt thao tác đọc ghi với cập nhật nguyên tử
-- level1: Field final
+  - Name, declaring class, raw type, and generic type of a Field
+  - getFields() vs. getDeclaredFields() under inheritance
+  - Field hiding and duplicate field names in a hierarchy
+  - Reading instance fields with a valid target object
+  - Reading static fields and passing null as the target
+  - How Field.get() boxes primitive field values
+  - getInt, getLong, getDouble, and permitted widening reads
+  - Field.set() with reference and primitive types
+  - setInt, setLong, and widening assignment rules
+  - Handling null with reference vs. primitive fields
+  - How static field access triggers class initialization
+  - volatile fields and read/write vs. atomic updates
+- level1: Final Fields
   level2:
-  - Phân biệt đọc field final với thay đổi field final
-  - Điều kiện giới hạn khi Field.set gặp final
-  - Static final là field không thể sửa bằng cơ chế mở truy cập thông thường
-  - Final field trong record và hidden class
-  - Giá trị hằng có thể đã được nhúng vào mã sử dụng
-  - Không xem sửa field là thay thế constructor và bất biến đối tượng
-  - Ảnh hưởng tới khả năng quan sát, tối ưu và hành vi phụ thuộc phiên bản
-  - Chọn constructor, factory hoặc API cập nhật được thiết kế sẵn
-- level1: Method
+  - Reading final fields vs. attempting to mutate them
+  - Restrictions when calling Field.set() on final fields
+  - Why static final fields resist standard reflective mutation
+  - Final fields in records and hidden classes
+  - Compile-time constant inlining and stale observed values
+  - Why field mutation should not bypass constructors or immutability
+  - Effects on visibility, JIT optimizations, and JDK-specific behavior
+  - Preferring constructors, factories, or explicit update APIs
+- level1: Methods
   level2:
-  - 'Method metadata: tên, lớp khai báo và kiểu trả về'
-  - Kiểu tham số, kiểu throws và các biến thể generic
-  - getMethods khác getDeclaredMethods
-  - Overload và chữ ký cần dùng để tìm phương thức
-  - invoke với receiver và mảng đối số
-  - Gọi phương thức static bằng receiver null
-  - Liên kết động khi Method của lớp cha được gọi trên lớp con
-  - Phân biệt gọi virtual với mong muốn gọi riêng triển khai super
-  - Primitive return được boxing và void trả về null
-  - Phương thức abstract, default và phương thức interface
-  - Method.invoke không tự chờ Future hoặc CompletionStage trả về
-  - Không nhầm Method object với kết quả gọi phương thức
-- level1: Constructor
+  - 'Method metadata: name, declaring class, and return type'
+  - Parameter types, throws clauses, and generic variants
+  - getMethods() vs. getDeclaredMethods()
+  - Overloads and exact parameter signatures for method lookup
+  - Method.invoke() with a receiver and argument array
+  - Invoking static methods with a null receiver
+  - Dynamic dispatch when invoking a superclass Method on a subclass
+  - Virtual dispatch vs. trying to invoke a specific super implementation
+  - Boxed primitive returns and null for void methods
+  - Abstract, default, and static interface methods
+  - Why Method.invoke() does not await returned Futures or CompletionStages
+  - Distinguishing the Method handle from its invocation result
+- level1: Constructors
   level2:
-  - Constructor<T> và constructor không được kế thừa
-  - Tra cứu constructor public hoặc declared
-  - newInstance với danh sách đối số đúng kiểu
-  - Constructor mặc định khác constructor không tham số được khai báo tường minh
-  - Constructor private và điều kiện truy cập
-  - Không khởi tạo abstract class hoặc interface bằng constructor thông thường
-  - Constructor của non-static inner class và tham số đối tượng bao ngoài
-  - Tham số ngầm định hoặc synthetic của constructor
-  - Constructor ném ngoại lệ và lớp bọc InvocationTargetException
-  - Vì sao không dùng Class.newInstance đã lỗi thời
-  - Khởi tạo lớp và lỗi xảy ra trước hoặc trong constructor
-- level1: Đối số và chuyển đổi
+  - Constructor<T> and why constructors are not inherited
+  - Looking up public vs. declared constructors
+  - Constructor.newInstance() with typed argument lists
+  - Compiler-generated default vs. explicit no-arg constructors
+  - Private constructors and reflective access conditions
+  - Why abstract classes and interfaces cannot be instantiated directly
+  - Non-static inner class constructors and the enclosing instance argument
+  - Implicit and synthetic constructor parameters
+  - Constructor exceptions wrapped in InvocationTargetException
+  - Why deprecated Class.newInstance() should be avoided
+  - Class initialization vs. errors thrown inside constructors
+- level1: Arguments and Conversions
   level2:
-  - Phân biệt quy tắc tra cứu với quy tắc chuyển đổi khi gọi
-  - Unboxing và widening primitive trong invoke hoặc newInstance
-  - Vì sao narrowing hoặc đổi String thành số không được tự thực hiện
-  - Chuyển tham chiếu theo quan hệ assignability
-  - Số lượng đối số và IllegalArgumentException
-  - Receiver null khi gọi phương thức instance
-  - Varargs của phương thức đích được biểu diễn bằng một tham số mảng
-  - Varargs Object... của API reflection và cách truyền một mảng như một đối số
-  - Phân biệt không có đối số với một đối số null
-  - Chuyển đổi giá trị trả về và ClassCastException ở mã gọi
-  - Mảng primitive không thay thế mảng wrapper
-- level1: Tham số executable
+  - Method lookup matching vs. invocation argument conversions
+  - Unboxing and primitive widening in invoke() and newInstance()
+  - Why narrowing or String-to-number conversion is not automatic
+  - Reference argument passing by assignment compatibility
+  - Argument count mismatches and IllegalArgumentException
+  - Null receiver errors on instance method calls
+  - How target varargs appear as a trailing array parameter
+  - Reflection Object... varargs and passing an array as a single argument
+  - Distinguishing zero arguments from a single null argument
+  - Casting return values and ClassCastException at call sites
+  - Why primitive arrays are not substitutable for wrapper arrays
+- level1: Executable Parameters
   level2:
-  - Executable dùng chung cho Method và Constructor
-  - getParameters và Parameter
-  - getParameterTypes khác getGenericParameterTypes
-  - Tên tham số và tùy chọn biên dịch -parameters
-  - isNamePresent và tên tổng hợp arg0, arg1
-  - isImplicit, isSynthetic và isVarArgs
-  - Modifier của tham số và giới hạn metadata có sẵn
-  - Annotation trên từng tham số
-  - getAnnotatedParameterTypes và getAnnotatedReceiverType
-  - Không dùng tên tham số như hợp đồng ổn định khi build không bảo đảm metadata
-- level1: Mô hình generic
+  - Executable as the shared superclass of Method and Constructor
+  - getParameters() and the Parameter API
+  - getParameterTypes() vs. getGenericParameterTypes()
+  - Parameter names and the -parameters compiler flag
+  - isNamePresent() and synthesized names like arg0, arg1
+  - isImplicit, isSynthetic, and isVarArgs
+  - Parameter modifiers and metadata availability limits
+  - Inspecting annotations on individual parameters
+  - getAnnotatedParameterTypes() and getAnnotatedReceiverType()
+  - Avoiding relying on parameter names unless builds guarantee metadata
+- level1: Generics Type Model
   level2:
-  - Class khác Type
-  - ParameterizedType và actual type arguments
-  - Raw type, owner type và kiểu lồng có generic
-  - TypeVariable và GenericDeclaration
-  - getBounds và nhiều giới hạn kiểu
-  - WildcardType với upper bound và lower bound
-  - GenericArrayType khác Class của mảng cụ thể
-  - getGenericSuperclass và getGenericInterfaces
-  - getGenericType, getGenericReturnType và getGenericExceptionTypes
-  - Đọc tên kiểu bằng getTypeName thay vì ép mọi Type sang Class
-  - Phân biệt metadata generic trong khai báo với thông tin bị xóa lúc chạy
-- level1: Phân giải generic
+  - Class vs. java.lang.reflect.Type
+  - ParameterizedType and getActualTypeArguments()
+  - Raw types, owner types, and nested parameterized types
+  - TypeVariable and GenericDeclaration
+  - getBounds() and multiple intersection type bounds
+  - WildcardType with upper and lower bounds
+  - GenericArrayType vs. Class for concrete array types
+  - getGenericSuperclass() and getGenericInterfaces()
+  - getGenericType, getGenericReturnType, and getGenericExceptionTypes
+  - Using getTypeName() instead of unsafely casting Type to Class
+  - Declaration-site generic signatures vs. runtime type erasure
+- level1: Generic Type Resolution
   level2:
-  - Type erasure và giới hạn nhìn thấy kiểu List<String> của một instance
-  - Thông tin kiểu từ lớp con có superclass được tham số hóa
-  - Ánh xạ TypeVariable sang kiểu cụ thể qua nhiều tầng kế thừa
-  - Thay thế kiểu lồng trong ParameterizedType
-  - Xử lý wildcard, generic array và owner type
-  - Biến kiểu của phương thức khác biến kiểu của lớp
-  - Giới hạn kiểu chưa được ràng buộc và trường hợp raw type
-  - Mẫu type token và anonymous subclass
-  - Không suy ra kiểu phần tử chỉ bằng việc xem các phần tử đang có
-  - Tránh đệ quy vô hạn khi giới hạn kiểu tự tham chiếu
-- level1: Annotation runtime
+  - Type erasure and why an instance cannot reveal List<String>
+  - Extracting type arguments from parameterized superclasses
+  - Resolving TypeVariables across multi-level inheritance chains
+  - Substituting nested type arguments in ParameterizedType
+  - Handling wildcards, generic arrays, and owner types
+  - Method-scoped type variables vs. class-scoped type variables
+  - Unbound type variables and raw type fallbacks
+  - The super type token pattern with anonymous subclasses
+  - Why runtime elements cannot reliably infer declared generic types
+  - Avoiding infinite recursion on self-referential type bounds
+- level1: Runtime Annotations
   level2:
-  - AnnotatedElement và các đối tượng hỗ trợ annotation
-  - Retention SOURCE, CLASS, RUNTIME và giới hạn quan sát
-  - getAnnotation, getDeclaredAnnotation và isAnnotationPresent
-  - getAnnotations khác getDeclaredAnnotations
-  - '@Inherited chỉ áp dụng theo các quy tắc kế thừa annotation của lớp'
-  - Annotation trên interface hoặc phương thức không tự truyền như annotation lớp
-  - Repeatable annotation và container annotation
-  - getAnnotationsByType khác getDeclaredAnnotationsByType
-  - Đọc giá trị phần tử annotation qua phương thức của annotation type
-  - Method.getDefaultValue cho phần tử có giá trị mặc định
-  - equals, hashCode và annotationType của annotation
-  - Annotation không tự thực thi validation hay hành vi nghiệp vụ
-- level1: Annotation trên kiểu
+  - AnnotatedElement and annotation-bearing reflection types
+  - SOURCE, CLASS, and RUNTIME retention policies
+  - getAnnotation, getDeclaredAnnotation, and isAnnotationPresent
+  - getAnnotations() vs. getDeclaredAnnotations()
+  - '@Inherited and its class-only inheritance rules'
+  - Why annotations on interfaces or methods do not auto-inherit
+  - Repeatable annotations and container annotation wrapping
+  - getAnnotationsByType() vs. getDeclaredAnnotationsByType()
+  - Reading annotation element values via proxy methods
+  - Method.getDefaultValue() for annotation defaults
+  - equals, hashCode, and annotationType() on annotation proxies
+  - Why annotations are passive metadata requiring an external processor
+- level1: Type-Use Annotations
   level2:
-  - Phân biệt declaration annotation với type-use annotation
-  - AnnotatedType và kiểu nền bên dưới
-  - AnnotatedParameterizedType và annotation trên đối số kiểu
-  - AnnotatedArrayType và annotation ở các chiều mảng
-  - AnnotatedWildcardType và annotation trên bound
-  - AnnotatedTypeVariable và các bound có annotation
-  - getAnnotatedReturnType, getAnnotatedExceptionTypes và receiver type
-  - Annotation trên superclass và interface được khai báo
-  - Xây dựng trình duyệt cây kiểu mà vẫn giữ vị trí annotation
-- level1: Mảng động
+  - Declaration annotations vs. type-use annotations
+  - AnnotatedType and its underlying Type
+  - AnnotatedParameterizedType and annotations on type arguments
+  - AnnotatedArrayType and annotations across array dimensions
+  - AnnotatedWildcardType and annotations on bounds
+  - AnnotatedTypeVariable and annotated type bounds
+  - getAnnotatedReturnType, getAnnotatedExceptionTypes, and receiver type
+  - Annotations on declared superclass and interface clauses
+  - Traversing annotated type trees while preserving annotation positions
+- level1: Dynamic Arrays
   level2:
-  - Array.newInstance với component type biết lúc chạy
-  - Tạo mảng nhiều chiều và ý nghĩa của danh sách kích thước
-  - Array.getLength và kiểm tra isArray
-  - Array.get, Array.set và các biến thể primitive
-  - Boxing khi đọc mảng primitive bằng Array.get
-  - Điều kiện widening và lỗi sai kiểu khi gán phần tử
-  - getComponentType cho từng tầng mảng
-  - ArrayIndexOutOfBoundsException, NegativeArraySizeException và đầu vào không phải mảng
-  - Mảng generic, erasure và giới hạn tạo T[]
-  - Không ép int[] thành Object[]
-- level1: Kiểu lồng và nest
+  - Array.newInstance() with a runtime component type
+  - Creating multidimensional arrays and dimension arrays
+  - Array.getLength() and Class.isArray()
+  - Array.get(), Array.set(), and primitive-typed variants
+  - Boxing behavior when reading primitive arrays via Array.get()
+  - Widening rules and type errors when setting array elements
+  - Calling getComponentType() across nested array dimensions
+  - ArrayIndexOutOfBoundsException, NegativeArraySizeException, and non-array inputs
+  - Generic arrays, type erasure, and creating T[]
+  - Why int[] cannot be cast to Object[]
+- level1: Nested Types and Nests
   level2:
-  - getClasses khác getDeclaredClasses
-  - getDeclaringClass khác getEnclosingClass
-  - getEnclosingMethod và getEnclosingConstructor
-  - isMemberClass, isLocalClass và isAnonymousClass
-  - Static nested class khác non-static inner class
-  - getNestHost, getNestMembers và isNestmateOf
-  - Tham số hoặc field tổng hợp để giữ ngữ cảnh bao ngoài
-  - Tên và cấu trúc do compiler sinh không phải hợp đồng ứng dụng
-  - Hidden class, isHidden và giới hạn khám phá bằng Class.forName
-- level1: Enum
+  - getClasses() vs. getDeclaredClasses()
+  - getDeclaringClass() vs. getEnclosingClass()
+  - getEnclosingMethod() and getEnclosingConstructor()
+  - isMemberClass, isLocalClass, and isAnonymousClass
+  - Static nested classes vs. non-static inner classes
+  - getNestHost, getNestMembers, and isNestmateOf
+  - Synthetic parameters and fields holding enclosing context
+  - Why compiler-generated names and synthetics are not stable APIs
+  - Hidden classes, isHidden(), and Class.forName() limits
+- level1: Enums
   level2:
-  - isEnum và getEnumConstants
-  - Thứ tự hằng enum và trường hợp API trả về null
-  - Field.isEnumConstant
-  - Enum.valueOf với Class của enum
-  - Enum có thân riêng trên hằng và khác biệt getClass với getDeclaringClass
-  - Không tạo thêm hằng enum bằng Constructor.newInstance
-  - Đọc method và field do compiler bổ sung mà không phụ thuộc tên nội bộ
-- level1: Record
+  - isEnum() and getEnumConstants()
+  - Enum constant ordering and when getEnumConstants() returns null
+  - Field.isEnumConstant()
+  - Enum.valueOf() with an enum Class object
+  - 'Constant-specific class bodies: getClass() vs. getDeclaringClass()'
+  - Why Constructor.newInstance() cannot create new enum constants
+  - Inspecting compiler-added enum members without hardcoding internal names
+- level1: Records
   level2:
-  - isRecord và getRecordComponents
-  - 'RecordComponent: tên, kiểu, generic type và accessor'
-  - Thứ tự component và canonical constructor
-  - Khởi tạo record qua constructor thay vì sửa field final
-  - Component annotation khác annotation trên field, accessor hoặc parameter
-  - Annotation được truyền sang các khai báo liên quan theo @Target
-  - Accessor được khai báo tường minh và metadata thực tế
-  - RecordComponent.getAnnotatedType và kiểu thành phần có annotation
-  - Thiết kế công cụ ánh xạ hỗ trợ record và lớp thông thường
-- level1: Sealed và phân cấp
+  - isRecord() and getRecordComponents()
+  - 'RecordComponent: name, type, generic type, and accessor'
+  - Component ordering and locating the canonical constructor
+  - Instantiating records via constructor instead of mutating final fields
+  - Record component annotations vs. field, accessor, and parameter annotations
+  - How @Target propagates record component annotations
+  - Explicitly declared accessors and resulting metadata
+  - RecordComponent.getAnnotatedType() for type-use annotations
+  - Designing mappers that support both records and standard classes
+- level1: Sealed Types and Hierarchies
   level2:
-  - isSealed và getPermittedSubclasses
-  - Các lớp hoặc interface con trực tiếp được phép
-  - Phân biệt metadata permits với mọi kiểu con đang tồn tại
-  - Trường hợp không sealed và kết quả API tương ứng
-  - Phân cấp kết hợp sealed, non-sealed, final, enum và record
-  - Phân biệt đọc metadata, nạp lớp và kích hoạt khởi tạo
-  - Giới hạn dùng danh sách permits để quyết định toàn bộ cách khởi tạo
-- level1: Dynamic proxy
+  - isSealed() and getPermittedSubclasses()
+  - Direct permitted subclasses and subinterfaces
+  - Distinguishing permits metadata from all transitive subtypes
+  - Non-sealed types and corresponding API return values
+  - Hierarchies combining sealed, non-sealed, final, enum, and record
+  - Reading permitted metadata vs. loading and initializing subtypes
+  - Limits of using permits lists alone to drive instantiation
+- level1: Dynamic Proxies
   level2:
-  - Proxy và InvocationHandler
-  - Tạo proxy bằng newProxyInstance
-  - Chọn class loader nhìn thấy đúng các interface
-  - Điều kiện interface public, non-public, hidden hoặc sealed
-  - Gọi proxy được chuyển thành InvocationHandler.invoke
-  - Method, proxy instance và args trong handler
-  - equals, hashCode, toString và hợp đồng cần định nghĩa
-  - Kiểu trả về, unboxing và giới hạn của giá trị null
-  - Checked exception và UndeclaredThrowableException
-  - Gọi default method bằng InvocationHandler.invokeDefault
-  - Tránh gọi lại chính proxy gây đệ quy vô hạn
-  - Nhiều interface có phương thức trùng chữ ký
-  - Proxy.isProxyClass, getInvocationHandler và giới hạn phụ thuộc tên lớp proxy
-  - Proxy interface khác cơ chế tạo lớp con bằng thư viện sinh bytecode
-- level1: MethodHandle và VarHandle
+  - java.lang.reflect.Proxy and InvocationHandler
+  - Creating dynamic proxies with Proxy.newProxyInstance()
+  - Choosing a ClassLoader that sees all target interfaces
+  - Constraints on public, non-public, hidden, and sealed interfaces
+  - Dispatching proxy method calls to InvocationHandler.invoke()
+  - Handling the proxy, Method, and args parameters in invoke()
+  - Implementing equals, hashCode, and toString contracts on proxies
+  - Return types, unboxing, and null-return pitfalls on primitives
+  - Checked exceptions and UndeclaredThrowableException
+  - Invoking default interface methods via InvocationHandler.invokeDefault()
+  - Avoiding infinite recursion from re-invoking the proxy
+  - Multiple proxied interfaces with matching method signatures
+  - Proxy.isProxyClass, getInvocationHandler, and avoiding proxy class-name assumptions
+  - Interface proxies vs. bytecode subclass generation
+- level1: MethodHandle and VarHandle
   level2:
-  - Phân biệt core reflection với java.lang.invoke
-  - MethodHandles.Lookup và quyền truy cập được kiểm tra khi tạo handle
-  - findVirtual, findStatic, findConstructor và findSpecial
-  - unreflect Method, Constructor hoặc Field
-  - MethodType và kiểm tra chữ ký
-  - invoke, invokeExact và khác biệt chuyển đổi đối số
-  - privateLookupIn và điều kiện mở truy cập theo module
-  - VarHandle cho field hoặc phần tử mảng
-  - Access mode thường, volatile, acquire-release và atomic
-  - Khi nào chọn Method, MethodHandle hoặc VarHandle
-  - Không mặc định một cơ chế luôn nhanh hơn cơ chế còn lại
-- level1: Ngoại lệ và chẩn đoán
+  - Core reflection vs. java.lang.invoke
+  - MethodHandles.Lookup and creation-time access checks
+  - findVirtual, findStatic, findConstructor, and findSpecial
+  - Unreflecting Method, Constructor, and Field objects
+  - MethodType descriptors and signature checks
+  - invoke() vs. invokeExact() and argument adaptation
+  - MethodHandles.privateLookupIn() and module access requirements
+  - VarHandle for fields and array elements
+  - Plain, volatile, acquire-release, and atomic VarHandle access modes
+  - Choosing among Method, MethodHandle, and VarHandle
+  - Why no single invocation mechanism is unconditionally fastest
+- level1: Exceptions and Diagnostics
   level2:
-  - ClassNotFoundException và NoClassDefFoundError
-  - NoSuchFieldException và NoSuchMethodException
-  - IllegalAccessException khác InaccessibleObjectException
-  - IllegalArgumentException do receiver hoặc đối số không hợp lệ
-  - InstantiationException và kiểu không thể khởi tạo
-  - InvocationTargetException và cách giữ nguyên cause
-  - ExceptionInInitializerError khi thao tác kích hoạt khởi tạo lớp
-  - GenericSignatureFormatError, TypeNotPresentException và MalformedParameterizedTypeException
-  - MalformedParametersException và metadata tham số không hợp lệ
-  - AnnotationTypeMismatchException và IncompleteAnnotationException
-  - Phân biệt lỗi ở công cụ reflection với lỗi trong mã đích
-  - Ghi ngữ cảnh lớp, loader, module và chữ ký khi điều tra
-- level1: Thiết kế công cụ
+  - ClassNotFoundException vs. NoClassDefFoundError
+  - NoSuchFieldException and NoSuchMethodException
+  - IllegalAccessException vs. InaccessibleObjectException
+  - IllegalArgumentException from invalid receivers or arguments
+  - InstantiationException on non-instantiable types
+  - InvocationTargetException and preserving the underlying cause
+  - ExceptionInInitializerError when reflection triggers static init
+  - GenericSignatureFormatError, TypeNotPresentException, and MalformedParameterizedTypeException
+  - MalformedParametersException from corrupt parameter metadata
+  - AnnotationTypeMismatchException and IncompleteAnnotationException
+  - Distinguishing reflection-layer errors from target-code exceptions
+  - Logging class, loader, module, and signature context when debugging
+- level1: Designing Reflection-Based Tools
   level2:
-  - Tách khám phá metadata khỏi thực thi thao tác
-  - Định nghĩa chính sách field, property hoặc accessor cần dùng
-  - Không mặc định mọi field đều là dữ liệu nghiệp vụ
-  - Lọc static, synthetic, bridge và thành viên không phù hợp
-  - Xử lý field trùng tên hoặc method ghi đè theo chính sách nhất quán
-  - Sắp xếp metadata để đầu ra có thứ tự ổn định
-  - Xác thực kiểu và khả năng truy cập trước khi chạy hàng loạt
-  - Ánh xạ giá trị đầu vào theo quy tắc chuyển đổi tường minh
-  - JavaBeans Introspector và khác biệt với duyệt field trực tiếp
-  - Quét classpath khác khám phá một Class đã biết
-  - Giữ constructor, setter và bất biến đối tượng làm ranh giới thiết kế
-- level1: Cache và hiệu năng
+  - Separating metadata discovery from runtime execution
+  - Defining clear field, property, and accessor policies
+  - Avoiding assuming every declared field is domain data
+  - Filtering static, synthetic, bridge, and irrelevant members
+  - Handling shadowed fields and overridden methods consistently
+  - Sorting discovered metadata for deterministic output
+  - Validating types and access upfront before batch execution
+  - Mapping input values with explicit conversion rules
+  - JavaBeans Introspector vs. direct field scanning
+  - Classpath scanning vs. inspecting a known Class
+  - Respecting constructors, setters, and object invariants as boundaries
+- level1: Caching and Performance
   level2:
-  - Chi phí tra cứu metadata khác chi phí invoke
-  - Cache Field, Method và Constructor theo ngữ cảnh phù hợp
-  - Khóa cache cần xét Class và định danh loader
-  - ClassValue cho dữ liệu liên kết với từng Class
-  - Cache giữ Class có thể giữ cả class loader
-  - Tránh cache toàn JVM không có chính sách vòng đời
-  - An toàn nhiều luồng khi công bố hoặc sử dụng metadata đã cache
-  - Không chia sẻ khả năng truy cập private ngoài phạm vi cần thiết
-  - Benchmark với warmup, lời gọi trực tiếp và workload thực tế
-  - Chi tiết triển khai reflection có thể thay đổi giữa các phiên bản JDK
-- level1: Giới hạn và lựa chọn
+  - Metadata lookup cost vs. reflective invocation cost
+  - Caching Field, Method, and Constructor lookups appropriately
+  - Keying caches on Class identity and ClassLoader
+  - Using ClassValue for per-Class derived metadata
+  - How strong references to Class objects leak ClassLoaders
+  - Avoiding unbounded JVM-wide caches without eviction policies
+  - Thread safety when publishing and reading cached metadata
+  - Not leaking setAccessible privileges beyond intended scope
+  - Benchmarking with warmup, direct-call baselines, and real workloads
+  - Why JDK reflection internals vary across releases
+- level1: Limits and Alternatives
   level2:
-  - Reflection không khôi phục đầy đủ mã nguồn hoặc thân phương thức
-  - Tên biến cục bộ và thông tin debug không phải API core reflection thông thường
-  - Generic bị xóa và metadata phụ thuộc nội dung class file
-  - Không có API core reflection tự liệt kê mọi lớp trong classpath
-  - Đổi tên, obfuscation và thay đổi nội bộ có thể làm hỏng liên kết theo chuỗi
-  - Kiểm tra quyền và giới hạn dữ liệu đầu vào chọn lớp hoặc phương thức
-  - Phân biệt reflection runtime với annotation processing lúc biên dịch
-  - So sánh với interface, Strategy, ServiceLoader và code generation
-  - Không dùng reflection chỉ để tránh thiết kế API rõ ràng
-  - Đối chiếu hành vi khi dùng runtime hạn chế reflection hoặc biên dịch trước
-- level1: Kiểm thử
+  - Why reflection cannot reconstruct source code or method bodies
+  - Local variable names and debug info outside core reflection
+  - Erased generics and reliance on class-file attributes
+  - Why core reflection has no built-in classpath class enumeration
+  - Fragility of string-based reflection under renames and obfuscation
+  - Validating permissions and allowlisting user-supplied class or method names
+  - Runtime reflection vs. compile-time annotation processing
+  - Comparing reflection with interfaces, Strategy, ServiceLoader, and codegen
+  - Avoiding reflection as a workaround for unclear APIs
+  - Evaluating constraints under AOT compilation and native images
+- level1: Testing Reflective Code
   level2:
-  - Fixture có public, protected, package-private và private member
-  - Kiểm thử declared member khác inherited member
-  - Kiểm thử tra cứu primitive, wrapper, overload và generic erasure
-  - Kiểm thử invoke với null, varargs, mảng và sai kiểu
-  - Kiểm thử lỗi mã đích được giữ qua InvocationTargetException
-  - Kiểm thử runtime annotation, repeatable và type-use annotation
-  - Kiểm thử non-static inner class, enum, record và sealed type
-  - Kiểm thử quyền truy cập trong cùng và khác module
-  - Kiểm thử metadata có và không có -parameters
-  - Kiểm thử hai loader định nghĩa lớp cùng tên
-  - Kiểm thử cache không giữ plugin đã hết vòng đời
-- level1: Thực hành
+  - Fixtures covering public, protected, package-private, and private members
+  - Testing declared members vs. inherited members
+  - Testing primitive, wrapper, overload, and erased-generic lookups
+  - Testing invoke() with null, varargs, arrays, and mismatched types
+  - Testing that target exceptions unwrap cleanly from InvocationTargetException
+  - Testing runtime, repeatable, and type-use annotations
+  - Testing non-static inner classes, enums, records, and sealed types
+  - Testing same-module and cross-module access boundaries
+  - Testing parameter metadata with and without -parameters
+  - Testing two ClassLoaders defining identically named classes
+  - Testing that metadata caches allow unloaded plugins to be collected
+- level1: Integrated Practice
   level2:
-  - Xây dựng trình in cấu trúc một Class theo thứ tự ổn định
-  - Viết công cụ gọi phương thức từ một hợp đồng đã xác thực
-  - Tạo factory từ constructor có kiểu và thông báo lỗi rõ ràng
-  - Đọc object graph có kiểm soát vòng tham chiếu
-  - Xây dựng bộ ánh xạ dữ liệu nhỏ qua accessor hoặc record component
-  - Xây dựng bộ kiểm tra annotation runtime đơn giản
-  - Phân giải generic của một lớp con qua nhiều tầng kế thừa
-  - Tạo proxy ghi thời gian xử lý và giữ nguyên ngoại lệ mã đích
-  - So sánh gọi trực tiếp, Method.invoke và MethodHandle
-  - Hoàn thiện ví dụ module hóa cùng bộ kiểm thử quyền truy cập
-- level1: Tra cứu
+  - Building a deterministic Class structure inspector
+  - Writing a validated reflective method dispatcher
+  - Implementing a typed constructor factory with clear error messages
+  - Traversing an object graph with cycle detection
+  - Building a lightweight mapper using accessors or record components
+  - Building a simple runtime annotation validator
+  - Resolving generic type arguments across multi-level subclasses
+  - Creating a timing proxy that preserves target exceptions
+  - Benchmarking direct calls, Method.invoke(), and MethodHandle
+  - Building a modularized demo with cross-module access tests
+- level1: Quick Reference
   level2:
-  - Bảng getX và getDeclaredX
-  - Bảng Class, Member, Executable, Field, Method và Constructor
-  - Bảng chuyển đổi được phép khi get, set, invoke hoặc newInstance
-  - Bảng Class, Type, AnnotatedType và các loại generic
-  - Bảng annotation trực tiếp, gián tiếp và được kế thừa
-  - Bảng quyền truy cập theo modifier, package, nest và module
-  - Bảng ngoại lệ reflection và thông tin cần kiểm tra
-  - Tra cứu Javadoc và quy tắc ngôn ngữ theo từng thao tác
+  - Matrix of getX() vs. getDeclaredX() methods
+  - Reference for Class, Member, Executable, Field, Method, and Constructor
+  - Permitted conversions for get, set, invoke, and newInstance
+  - Reference for Class, Type, AnnotatedType, and generic subtypes
+  - Direct, indirect, and inherited annotation lookup rules
+  - Access matrix by modifier, package, nest, and module
+  - Reflection exceptions and diagnostic checklist
+  - Checking Javadocs and JLS rules per reflection operation

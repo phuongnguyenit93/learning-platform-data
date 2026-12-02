@@ -1,0 +1,277 @@
+menu:
+- level1: Foundations
+  level2:
+  - What Telemetry Data Minimization Is and Why It Matters
+  - Relationship Among Observability Purpose, Necessary Data, and Excess Data
+  - 'Dimensions of Minimization: Signal Type, Fields, Granularity, Rate, and Retention'
+  - Roles of Logs, Traces, Metrics, and Profiles in Selecting Data
+  - Data Minimization vs. Cost or Storage Reduction Alone
+  - Minimization vs. Classification, Redaction, Masking, and Access Control
+  - Why Sampling, Compression, or Hashing Alone Does Not Ensure Minimization
+  - Learning Path from Diagnostic Needs to Policies and Test Evidence
+- level1: Purpose and Justification
+  level2:
+  - Defining Operational Questions Before Adding Telemetry Fields
+  - Analyzing Requirements for Fault Detection, Triage, and Performance
+  - Selecting Minimal Signals for SLIs, SLOs, and Alerting
+  - Always-On Telemetry vs. On-Demand Investigation Data
+  - Evaluating Necessity of User IDs, Session IDs, and Business Fields
+  - Building a Purpose-Signal-Field-Consumer Traceability Matrix
+  - Defining Criteria to Prove a Field Remains Useful
+  - Identifying Collect-Everything Habits Without Defined Purpose
+- level1: Telemetry Inventory
+  level2:
+  - Cataloging Emitters, Signal Types, Fields, and Destinations
+  - Tracing Telemetry from App Code, Libraries, and Auto-Instrumentation
+  - Inspecting Actual Payloads Using Synthetic or Controlled Samples
+  - Measuring Event Volume, Attribute Counts, Value Lengths, and Bytes
+  - Inventorying Attribute Cardinality by Service and Environment
+  - Finding Duplicate Data Across Logs, Spans, Metrics, and Parallel Agents
+  - Detecting Unused Fields, Abandoned Dashboards, and Unowned Streams
+  - Inventorying Copies in Files, Buffers, Queues, Stores, and Exports
+  - Assessing Direct Identifiers and Re-Identification Risks Across Fields
+- level1: Data Policies
+  level2:
+  - Defining Minimal Data Sets per Observability Purpose
+  - Designing Field Allowlists Instead of Default-Collect-All
+  - Choosing Drop, Generalize, Aggregate, or Conditional Collection Rules
+  - Prohibiting Sensitive Data and Secrets from Entering Telemetry
+  - Handling Unknown Fields, Custom Attributes, and Dynamic Keys
+  - Scoping Policies by Service, Environment, and Customer Tier
+  - Balancing Diagnostic Needs Against Data Protection Constraints
+  - Governing Time-Bound Policy Exceptions with Owners and Scope
+  - Minimization Rules vs. Retention Policies and Audit Obligations
+- level1: Telemetry Contracts
+  level2:
+  - Defining Event Schemas, Field Names, Types, and Intended Purposes
+  - Classifying Required, Optional, and Prohibited Attributes per Signal
+  - Adopting Semantic Conventions Without Enabling All Optional Fields
+  - Enforcing Bounded Value Domains for Grouping Labels and Attributes
+  - Setting Bounds on Length, Size, Nesting Depth, and Element Counts
+  - Versioning Telemetry Schemas and Governing New Fields
+  - Designing Status Markers to Distinguish Missing vs. Intentionally Dropped Data
+  - Enforcing Telemetry Contracts via Code and Config Checks in CI
+- level1: Control Architecture
+  level2:
+  - Prioritizing Not Generating Unnecessary Data at the Source
+  - Dividing Controls Across App, SDK, Agent, Gateway, and Backend
+  - Pre-Collection Prevention vs. Post-Transit or Buffered Dropping
+  - Placing Minimization Controls Before Export and Sharing Boundaries
+  - Coordinating Multi-Layer Controls Without Conflicting Rules
+  - Ordering Enrichment, Minimization, Sampling, Routing, and Export
+  - Auditing Side Exports, Fan-Out Pipelines, and Fallback Paths
+  - Preventing Downstream Processors from Re-Introducing Dropped Data
+- level1: Source Collection
+  level2:
+  - Instrumenting for Operational Questions Instead of Every Operation
+  - Disabling Instrumentation and Event Types Without Defined Purpose
+  - Restricting Auto-Capture of Headers, Bodies, Params, and Objects
+  - Designing Telemetry APIs That Accept Only Allowlisted Fields
+  - Avoiding String Formatting or Serialization Only to Drop Later
+  - Controlling Telemetry Emitted by Third-Party Libraries and Jobs
+  - Reducing Repetitive Telemetry in Loops, Cron Jobs, and Retries
+  - Scoping Profile Data, Process Info, and File Paths to Diagnostic Needs
+- level1: Log Minimization
+  level2:
+  - Configuring Log Levels and Event Types by Environment and Purpose
+  - Using Event Codes and Structured Fields Over Verbose Free-Text Logs
+  - Defining Minimal Field Sets for Error Records and Transactions
+  - Avoiding Dumping Full DTOs, Entities, Maps, and Request/Response Objects
+  - Reducing Repeated Logs, Error Storms, and Uninformative Success Logs
+  - Bounding Stack Traces, Cause Chains, and Error Details by Context
+  - Controlling Multi-Line Logs, Binary Payloads, and File Contents
+  - Minimizing MDC Fields While Preserving Essential Correlation Keys
+  - Retaining Required Security and Audit Events Under Separate Policy
+- level1: Trace Minimization
+  level2:
+  - Choosing Meaningful Span Boundaries Instead of Tracing Every Call
+  - Keeping Span Names Low-Cardinality Without Embedded IDs or Values
+  - Selecting Span Attributes Needed for Latency and Root-Cause Analysis
+  - Bounding Span Events, Links, Event Attributes, and Status Messages
+  - Suppressing Repetitive Spans in Loops, Health Checks, and Pollers
+  - Controlling Auto-Captured Exception Data and Query Statements in Spans
+  - Preserving Parent-Child Context When Dropping Intermediate Spans
+  - Coordinating Trace Attributes with Logs to Avoid Duplication
+  - Auditing Resource and Scope Attributes Shared Across Spans
+- level1: Metric Minimization
+  level2:
+  - Aligning Instruments to Operational Questions and Removing Unused Metrics
+  - Designing Bounded Label Domains Without User Identifiers
+  - Single-Label Cardinality vs. Combinatorial Series Explosion
+  - Using Route Templates and Outcome Buckets Instead of Raw URLs or Errors
+  - Filtering Attributes Before Series Creation Instead of Dropping Late
+  - Evaluating Identity Collisions and Aggregation Needs When Removing Labels
+  - Choosing Metric Types and Histogram Granularity Fit for Purpose
+  - Tuning Scrape/Export Intervals Without Missing Critical Signals
+  - Auditing Exemplars Since Filtered Attributes Can Leak via Exemplar Payloads
+  - Cardinality Limits vs. Sensitive Data Exclusion Policies
+- level1: Context and Identifiers
+  level2:
+  - Selecting Essential Service, Version, and Environment Context
+  - Distinguishing Trace/Span IDs from User and Session Identifiers
+  - Scoping Correlation IDs and Assessing Cross-Dataset Linkability
+  - Limiting W3C Baggage and Cross-Service Propagated Context
+  - Reviewing IP Addresses, Geolocation, and Device IDs Before Capture
+  - Coarsening Geographic or Temporal Precision When Raw Values Aren't Needed
+  - Evaluating Hashed Identifiers and Pseudonymized Tokens
+  - Preventing Sensitive IDs in Field Names, File Paths, or Metric Labels
+- level1: HTTP and Messaging
+  level2:
+  - Allowlisting Collected Headers for HTTP Clients and Servers
+  - Using http.route Templates Instead of Raw Paths with Entity IDs
+  - Restricting URL Parameters, Query Strings, and Pre-Signed URLs
+  - Capturing Payload Size or Schema Shape Instead of Full Bodies
+  - Controlling Request/Response Bodies, Multipart Forms, and File Uploads
+  - Capturing Parameterized SQL Templates Without Bind Values or Result Sets
+  - Minimizing Data in RPC Calls, GraphQL Queries, and Data Commands
+  - Capturing Message Metadata Instead of Full Queue Payloads
+  - Auditing Data Copies in Retries, Dead-Letter Queues, and Replay Tools
+- level1: Purposeful Sampling
+  level2:
+  - Reducing Record Volume (Sampling) vs. Reducing Per-Record Fields
+  - Head Sampling and What Data Generation/Export It Avoids
+  - Tail Sampling and Upstream Data Still Processed Before Decision
+  - Choosing Sampling Rates Based on Traffic Volume and Goals
+  - Propagating Consistent Sampling Decisions Across Services in a Trace
+  - Prioritizing Error/Slow Traces and Limits of Pre-Dropped Data
+  - Accounting for Sampling Bias in Error Rates and Latency Estimates
+  - Bounding Memory and Handling Late Spans in Tail Sampling
+  - Preserving Mandatory Policy/Audit Events Instead of Uniform Sampling
+- level1: Aggregation and Granularity
+  level2:
+  - Replacing Raw Events with Counts, Distributions, or Summaries
+  - Choosing Appropriate Aggregation Windows and Resolution
+  - Bucketing Continuous or Sensitive Values into Meaningful Ranges
+  - Retaining Operation Types or Query Shapes Instead of Business Values
+  - Aggregating Metrics Properly vs. Naively Dropping Labels
+  - Preserving Counts, Units, and Time Semantics During Rollups
+  - Assessing Re-Identification Risks in Small Groups or Fine Attributes
+  - Evaluating Diagnostic Detail Lost When Aggregating Raw Data
+- level1: Limits and Budgets
+  level2:
+  - Setting Field-Count and Byte-Size Budgets per Log or Span
+  - Limiting Value Length, Array Elements, and Nesting Depth
+  - Setting Metric Series Cardinality Budgets per Service
+  - Enforcing Event Rate and Telemetry Volume Quotas per Environment
+  - Rate Limiting vs. Sampling vs. Necessity Controls
+  - Defining Deterministic Overflow Behavior Instead of Arbitrary Drops
+  - Prioritizing Critical Signals Under Constrained Budgets
+  - Why Truncation Alone Fails When Retained Prefixes Remain Sensitive
+  - Monitoring Limit Breaches Without Treating Size Caps as Privacy Guarantees
+- level1: OpenTelemetry SDK
+  level2:
+  - Configuring Instrumentation Scope and Captured Attribute Sets
+  - Selecting Samplers During Span Creation
+  - Configuring Span, Event, Link, and Attribute Limits in the SDK
+  - Using Metric Views to Filter Instruments, Attributes, and Aggregations
+  - Filtering Exemplar Attributes Separately from Metric Series Views
+  - Bounding Log Records and Resource Attributes in SDK Config
+  - Understanding When Processors Run Relative to Recording, Batching, and Export
+  - Verifying Exact APIs, Flags, and Behavior by Language and SDK Version
+- level1: Java and Spring Boot
+  level2:
+  - Designing Telemetry DTOs Containing Only Approved Fields
+  - Avoiding Full-Object Logging via toString(), Records, or Lombok
+  - Controlling SLF4J/Logback Fields Regardless of Log Level
+  - Scoping Request/Response Capture in Filters and Interceptors
+  - Limiting Data Emitted by Exception Handlers and Validation Errors
+  - Auditing Java Agent Auto-Instrumentation and Custom Attributes
+  - Controlling Micrometer Tags and Spring Observation Attributes
+  - Minimizing Telemetry in Async Tasks, Schedulers, and Messaging
+  - Auditing Actuator Endpoints and Diagnostic Dumps for Excess Data
+  - Verifying Log, Metric, and OTLP Outputs with Synthetic Test Data
+- level1: Collector and OTTL
+  level2:
+  - Choosing attributes, resource, filter, or transform Processors
+  - Enforcing Key Allowlists on Resources and Each Signal Type
+  - Deleting Attributes vs. Dropping Entire Log Records, Spans, or Metrics
+  - Selecting OTTL Contexts and Paths for Logs, Spans, Events, and Metrics
+  - Handling Nested Maps, Mixed Types, and Missing Attributes in OTTL
+  - Generalizing Values and Enforcing Bounded Domains via Transform Rules
+  - Ordering Minimization, Sampling, and Aggregation in Pipelines
+  - Auditing Connectors, Branching Pipelines, and Exporters Against Bypasses
+  - Preventing Debug Exporters or Processor Error Logs from Dumping Raw Data
+  - Checking Component Support and Behavior by Collector Distro and Version
+- level1: Transit and Storage
+  level2:
+  - Routing Only Required Data Subsets to Each Backend and Purpose
+  - Reducing Redundant Duplication Across Platforms and Environments
+  - Controlling Copies in Queues, Spools, Persistent Buffers, and DLQs
+  - Minimizing Data Before Crossing Organizational or Vendor Boundaries
+  - Aligning Retention Periods with Data Granularity and Purpose
+  - Downsampling or Rolling Up Older Data When Detail Is No Longer Needed
+  - Auditing Data Stored in Dashboards, Alerts, Reports, and Support Bundles
+  - Minimizing Data in Backups, Exports, and Non-Production Test Fixtures
+- level1: Diagnostic Debug Modes
+  level2:
+  - Designing Scoped, Time-Bound Verbosity Elevation Mechanisms
+  - Enabling Extra Capture Strictly for Targeted Services or Incidents
+  - Preserving Prohibited-Data Boundaries Even in Debug Mode
+  - Capping Volume, Record Counts, and Byte Size of Debug Telemetry
+  - Auto-Expiring Temporary Overrides and Verifying Return to Baseline
+  - Requiring Approvals and Auditing Who Enabled Debug Capture and Why
+  - Reviewing Diagnostic Bundles, Profiles, and Dumps Before Sharing
+  - Reviewing Post-Incident Outcomes to Avoid Permanent Debug Creep
+- level1: Preserving Signal Quality
+  level2:
+  - Defining Benchmark Diagnostic Scenarios to Evaluate Pre/Post Changes
+  - Verifying Detection of Rare Errors and Brief Incidents
+  - Validating Log-Trace-Metric Correlation After Field Reduction
+  - Testing Alerts, Queries, Dashboards, and SLI/SLO Calculations
+  - Evaluating Sampling Impact on Counts, Ratios, and Quantiles
+  - Checking for Lost Breakdowns or Metric Collisions When Dropping Labels
+  - Distinguishing Policy-Driven Drops from Pipeline Telemetry Loss
+  - Balancing Utility and Reduction by Evidence Rather Than Volume Percentage Alone
+- level1: Testing and Evidence
+  level2:
+  - Creating Synthetic Fixtures Covering Allowed and Prohibited Fields
+  - Testing Schema Contracts for Fields, Types, and Value Domains
+  - Testing Unknown Keys, Deep Nesting, and Oversized Values
+  - Asserting Zero Sensitive Data Across Payloads, Attributes, and Exemplars
+  - Unit Testing SDK Outputs and Individual Collector Processors
+  - End-to-End Testing from App to Storage and Secondary Export Paths
+  - Testing Buffers, Retries, Replays, and Fallback Configurations
+  - Regression Testing Diagnostic Queries and Metric Accuracy Post-Transform
+  - Comparing Before/After Field Counts, Granularity, Volume, and Utility
+  - Enforcing CI Policy Gates and Archiving Sanitized Verification Evidence
+- level1: Performance and Incidents
+  level2:
+  - Measuring Cost of Creating, Serializing, Transmitting, and Processing Telemetry
+  - Comparing Efficiency of Source Reduction vs. Collector-Level Dropping
+  - Testing High Load, Cardinality Spikes, and Queue Saturation
+  - Handling Resource Pressure Without Failing Open to Raw Exports
+  - Defining Safe Behavior on Invalid Configs or Transform Failures
+  - Testing Restarts, Network Drops, and Buffered Replay Under Policy
+  - Rolling Back Policy Versions Without Re-Enabling Excess Collection
+  - Distinguishing Intentional Volume Drops from Broken Pipeline Outages
+- level1: Continuous Monitoring
+  level2:
+  - Tracking Record Counts, Field Counts, Sizes, and Volume by Emitter
+  - Monitoring Active Time Series and Cardinality Growth
+  - Detecting Schema Drift and Unapproved Telemetry Fields
+  - Measuring Redundant Fields, Duplicate Records, and Unused Telemetry
+  - Tracking Budget Breaches, Transform Errors, and Dropped Volume
+  - Alerting When Minimization Rules Fail or Exports Bypass Policy
+  - Auditing Self-Telemetry of Controllers to Prevent New Data Leaks
+  - Correlating Volume Reduction with Diagnostic Quality and Actual Costs
+- level1: Change Governance
+  level2:
+  - Assigning Ownership for Purposes, Data Contracts, and Collection Configs
+  - Versioning Policies and Enforcing Peer Review on Changes
+  - Canary-Deploying Policy Changes and Comparing Signal Quality
+  - Detecting Configuration Drift Across Services, Environments, and Pipelines
+  - Re-Auditing Telemetry Fields After Product Changes or Library Upgrades
+  - Retiring Fields, Dashboards, and Export Streams Without Active Purpose
+  - Managing Exceptions, Expirations, and Periodic Audit Evidence
+  - Documenting Retained Fields, Justification, and Residual Risks
+  - Aligning with Classification, Retention, Access Control, and Compliance
+- level1: Capstone Practice
+  level2:
+  - Building an Inventory and Purpose Matrix for a Business API
+  - Designing a Minimal Log Contract for a Java/Spring Boot App
+  - Trimming Trace Attributes and Verifying Fault Triage Still Works
+  - Designing Bounded Metric Labels and Auditing Exemplar Payloads
+  - Comparing Head Sampling, Tail Sampling, and Bounded Full Capture
+  - Configuring Collector and OTTL Rules Across Logs, Traces, and Metrics
+  - Simulating Temporary Debug Overrides, Budget Overruns, and Processor Errors
+  - Evaluating Overall Reduction, Diagnostic Utility, and Test Suite Pass

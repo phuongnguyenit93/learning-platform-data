@@ -1,0 +1,372 @@
+menu:
+- level1: API Security Concepts
+  level2:
+  - APIs as Trust Boundaries Between Clients, Services, and Data
+  - 'API Security Scope: Identity, Authorization, Input, and Output'
+  - How API Security Differs from UI Security
+  - Why Statelessness Does Not Eliminate Security State
+  - Every Endpoint, Method, and Object Is an Attack Surface
+  - Securing APIs Across Design, Implementation, and Operations
+- level1: API Threat Modeling
+  level2:
+  - Anonymous Attackers, Valid Users, and Compromised Clients
+  - Attacks via Object IDs, Fields, Functions, and Workflows
+  - Exposed Credentials, Tokens, API Keys, and Sessions
+  - Abusing Resources, Quotas, and Billable Dependencies
+  - Internal Services and Third Parties as Attack Vectors
+  - Evaluating Confidentiality, Integrity, Availability, and Business Loss
+- level1: API Lifecycle
+  level2:
+  - Contract Design and Threat Modeling Before Implementation
+  - Approving Security Requirements for New Endpoints
+  - Build, Testing, and Dependency Checks
+  - Deployment via Gateways, Service Mesh, and Runtime Policies
+  - Monitoring, Versioning, and Incident Handling
+  - Retiring APIs, Revoking Credentials, and Cleaning Docs
+- level1: HTTP and REST Fundamentals
+  level2:
+  - Method, Path, Query, Headers, and Body
+  - Proper Semantics for GET, POST, PUT, PATCH, and DELETE
+  - Idempotency and Retry Impact
+  - Consistent Status Codes for Security Outcomes
+  - Content-Type, Accept, and Content Negotiation
+  - How Caches, Proxies, and Intermediaries Affect Security
+  - REST Conventions Are Not Authorization Controls
+- level1: API Contracts and Schemas
+  level2:
+  - OpenAPI and Schemas as the Contract Source of Truth
+  - Validating Request Types, Required Fields, and Bounds
+  - Validating Responses to Prevent Out-of-Contract Field Leaks
+  - Unknown Fields, Polymorphic Types, and Mass Assignment
+  - Versioning Schemas Without Breaking Safe Clients
+  - Rejecting Oversized, Deeply Nested, or Complex Payloads
+  - Producer-Consumer Contract Testing
+- level1: API Authentication
+  level2:
+  - 'Authentication: Identifying the Client or User'
+  - API Keys for Client Identification and Quotas
+  - Bearer Tokens and Token Theft Risks
+  - OAuth 2.0, OIDC, and Machine-to-Machine Auth
+  - mTLS and Certificate Authentication
+  - JWT Signature, Issuer, Audience, and Expiration
+  - Why API Keys Alone Are Insufficient for Sensitive Resources
+- level1: Token Management
+  level2:
+  - Token Lifetime, Scope, and Audience
+  - Refresh Token Rotation and Reuse Detection
+  - Token Storage on Browser, Mobile, and Server
+  - Never Putting Tokens in URLs or Logs
+  - Key Rotation and Public Key Resolvers
+  - Revocation, Introspection, and Logout
+  - Preventing Algorithm Confusion and Token Type Confusion
+- level1: API Key Security
+  level2:
+  - Generating High-Entropy Keys with Client Identity
+  - Hashing and Protecting Keys in Server-Side Storage
+  - Per-Key Scope, Quotas, and Expiration
+  - Keeping Keys Out of Source Code and Pipeline Logs
+  - Key Rotation with Overlap Windows and Migration
+  - Revoking Compromised or Suspected Leaked Keys
+  - Never Substituting API Keys for User Authorization
+- level1: Object-Level Authorization
+  level2:
+  - Broken Object Level Authorization (BOLA)
+  - Enforcing Permissions on Every Request Object ID
+  - Never Inferring Access from Object Existence
+  - Tenant Boundaries and Resource Ownership
+  - Sequential IDs and Why Obfuscation Is Not Security
+  - Checking Read, Update, Delete, and Custom Object Actions
+  - Testing Cross-User and Cross-Tenant Object Access
+- level1: Property-Level Authorization
+  level2:
+  - Broken Object Property Level Authorization
+  - Allowlisting Readable and Writable Fields
+  - Excluding Internal Fields from Response Serialization
+  - Preventing Mass Assignment and Field Overposting
+  - State-Based and Per-Property Authorization
+  - Never Trusting Clients to Omit Sensitive Fields
+  - Testing Low-Privilege Users Against Admin-Only Properties
+- level1: Function-Level Authorization
+  level2:
+  - Broken Function Level Authorization
+  - Authorizing HTTP Methods and Admin Endpoints
+  - Separating User, Operator, and Administrator Functions
+  - Unguessable URLs Are Not Access Control
+  - Checking Horizontal and Vertical Privilege Escalation
+  - Enforcing Server-Side Authorization After Authentication
+  - Testing Different HTTP Methods on the Same Resource
+- level1: Service Authorization
+  level2:
+  - Authenticating Workloads Calling Internal APIs
+  - Service Identity vs. End-User Identity
+  - Service-to-Service Scopes and Audiences
+  - mTLS, Workload Identity, and Policy Binding
+  - Never Trusting Internal Requests Based on Network Location
+  - Still Enforcing End-User-to-Resource Authorization
+  - Auditing the Service and User Call Chain
+- level1: Tenant Isolation
+  level2:
+  - Deriving Tenant ID from Verified Identity and Policy
+  - Never Trusting Tenant IDs from Request Body or Query
+  - Isolating Objects, Properties, Caches, and Events
+  - Cross-Tenant Access Testing Across All Endpoints
+  - Per-Tenant Quotas, Rate Limits, and Logging
+  - Preventing Data Leaks During Tenant Migration
+  - Tenant Offboarding and Credential Revocation
+- level1: Business Flow Security
+  level2:
+  - Unrestricted Access to Sensitive Business Flows
+  - Identifying High-Impact Financial or Reputational Workflows
+  - Throttling Automation on Purchase, Transfer, and Publish Flows
+  - Step-Up Authentication Before Sensitive Actions
+  - Idempotency and Replay Protection for Side Effects
+  - Approvals, Separation of Duties, and Four-Eyes Controls
+  - Protecting Business Flow Logic Beyond Request Rate Limits
+- level1: Resource Consumption
+  level2:
+  - Unrestricted Resource Consumption
+  - Bounding Request Body, Page Size, and Batch Size
+  - Rate Limiting by IP, Identity, API Key, and Tenant
+  - Bounding CPU, Memory, Connections, and Queues
+  - Controlling Email, SMS, Storage, and Third-Party API Costs
+  - Using 429, Retry-After, and Proper Backoff
+  - Load Testing and Cost Guardrails for Expensive Endpoints
+- level1: API Abuse Prevention
+  level2:
+  - Credential Stuffing, Scraping, and Enumeration
+  - Bursts, Distributed Traffic, and Bot Automation
+  - Risk Signals, Challenges, and Step-Up Verification
+  - Quotas by Client Plan and Business Rules
+  - Avoiding Blocking Legitimate Users Behind Shared NAT
+  - Tracking Abuse Patterns Over Time
+  - Containment Runbooks Without Taking Down the Entire Service
+- level1: API Input Validation
+  level2:
+  - Allowlisting Methods, Paths, Parameters, and Enums
+  - Canonicalization Before Policy Evaluation
+  - Bounding Strings, Numbers, Arrays, and Nested Objects
+  - Rejecting Unknown Fields per Contract
+  - Validating Headers, Content Types, and Encodings
+  - Never Relying on Regex Alone to Prevent Injection
+  - Validation Errors Without Implementation Leaks
+- level1: API Output Filtering
+  level2:
+  - Returning Only Permitted Fields via Response Schemas
+  - Never Serializing Domain Entities Directly
+  - Masking Secrets, Tokens, Internal IDs, and Debug Data
+  - Role-Based Responses and Field-Level Filtering
+  - Preventing Stack Trace, SQL, and Topology Leaks
+  - Consistent Error Envelopes
+  - Checking Output Across Edge-Case Object States
+- level1: SSRF in APIs
+  level2:
+  - APIs Accepting User-Supplied URLs or Destinations
+  - Server-Side Request Forgery in Fetch, Import, and Preview Flows
+  - Allowlisting Schemes, Hosts, Ports, and Destinations
+  - Blocking Loopback, Link-Local, and Metadata Services
+  - DNS Rebinding and Redirect Chains
+  - Egress Network Policies and Timeouts
+  - Never Trusting a Single Pre-Connection DNS Resolution
+- level1: Unsafe API Consumption
+  level2:
+  - 'API10: Unsafe Consumption of APIs'
+  - Validating Third-Party Responses as Untrusted Input
+  - Timeouts, Retries, and Circuit Breakers for Dependencies
+  - Preventing Confused Deputy Risks When Forwarding Credentials
+  - Verifying Schema, Signatures, and Provenance
+  - Bounding Redirects, Response Size, and Payload Nesting
+  - Monitoring Upstream Provider Contract Changes
+- level1: Security Misconfiguration
+  level2:
+  - Default Credentials, Debug Modes, and Verbose Errors
+  - Unnecessary HTTP Methods and Endpoints
+  - CORS, TLS, and Security Headers
+  - Mismatched Policies Between Gateway and Origin
+  - Unintentionally Public Admin Endpoints
+  - Feature Flags and Environment Configurations
+  - Configuration Drift and Automated Checks
+- level1: Inventory and Discovery
+  level2:
+  - Improper Inventory Management
+  - Cataloging Endpoints, Versions, and Owners
+  - Shadow APIs and Undocumented Routes
+  - Deprecated APIs Retaining Credentials or Data Access
+  - Distinguishing Public, Partner, and Internal APIs
+  - Aligning Gateway Routes with Service Contracts
+  - Discovering APIs Across Code, Gateway, DNS, and Traffic
+- level1: Versioning and Deprecation
+  level2:
+  - Versioning in Path, Header, or Media Type
+  - Breaking Changes and Backward Compatibility
+  - Deprecation Schedules and Client Notifications
+  - Sunsetting Old Versions on Schedule
+  - Migrating Tokens, Keys, and Schemas
+  - Ensuring Legacy Versions Do Not Bypass New Controls
+  - Measuring Traffic Before Decommissioning Endpoints
+- level1: Gateway and Edge
+  level2:
+  - API Gateway Authentication and Rate Limiting
+  - WAF, Bot Controls, and Request Size Limits
+  - Why Gateways Do Not Replace In-Service Object Authorization
+  - Synchronizing Routes, Methods, and Policies
+  - Safely Propagating Identity Context Through Proxies
+  - Stripping Untrusted Client-Supplied Identity Headers
+  - Ensuring Failover Preserves Security Controls
+- level1: CORS and Browser APIs
+  level2:
+  - Allowlisting Specific Origins
+  - Credentials Cannot Pair with Wildcard Origins
+  - Preflight Methods and Headers
+  - CSRF Protection for Cookie-Based APIs
+  - CORS Does Not Replace Authentication
+  - Never Exposing Sensitive Data to Arbitrary Origins
+  - Testing Behavior in Real Browsers
+- level1: Why CORS Is Not Authorization
+  level2:
+  - Server and Mobile Clients Ignore CORS Restrictions
+  - Authorization Must Be Enforced Server-Side
+  - Never Using the Origin Header as Sole Identity
+  - Never Letting Clients Choose Tenants via CORS
+  - Credential Policies vs. Access Policies
+  - Testing Direct Origin Requests Bypassing Browsers
+  - Auditing Internal Endpoints and Background Jobs
+- level1: Webhooks and Callbacks
+  level2:
+  - Authenticating Webhooks with HMAC or Digital Signatures
+  - Timestamps, Nonces, and Replay Protection
+  - Canonicalizing Requests Before Verification
+  - Allowlisting Providers and Callback Endpoints
+  - Idempotency for Retried Events
+  - Ensuring Queues and Retries Never Bypass Verification
+  - Auditing Valid, Failed, and Rejected Webhook Events
+- level1: Async and Messaging APIs
+  level2:
+  - Producer Authentication and Authorization
+  - Validating Schemas Before Enqueuing
+  - Poison Messages, Retry Storms, and Dead-Letter Queues
+  - Tenant Context in Messages
+  - Encryption, Integrity, and Key Rotation
+  - Ordering, Replay, and Idempotent Consumers
+  - Purging Messages and Logs per Retention Policy
+- level1: File and Multipart APIs
+  level2:
+  - Limiting Upload Size and Part Counts
+  - Why Content-Type and Extensions Cannot Be Trusted
+  - Malware Scanning and Content Inspection
+  - Decoupling Storage Keys from User Filenames
+  - Object Read Permissions After Upload
+  - Download Responses and Content-Disposition
+  - Cleaning Up Temp Files on Parser or Scan Failure
+- level1: API Error Security
+  level2:
+  - Consistent Error Codes and Minimal Messages
+  - Hiding Stack Traces, Paths, SQL, and Secrets
+  - Accurate Semantics for 401, 403, 404, and 429
+  - Avoiding Unintended Enumeration via Error Differences
+  - Keeping Correlation IDs Free of Sensitive Data
+  - Detailed Server-Side Logging for Investigation
+  - Ensuring Errors Never Bypass Controls
+- level1: API Logging
+  level2:
+  - Logging Authentication and Authorization Decisions
+  - Logging Endpoint, Method, Actor, Object, and Tenant
+  - Logging Rate Limits, Validation, and Dependency Failures
+  - Excluding Tokens, API Keys, Passwords, and Sensitive Payloads
+  - Structured Logging and Correlation IDs
+  - Preventing Log Injection from User Input
+  - Audit Log Retention and Access Control
+- level1: Monitoring and Alerting
+  level2:
+  - Monitoring Latency, Error Rates, and Status Codes
+  - Detecting Anomalous 401, 403, 404, and 429 Spikes
+  - Detecting Cross-Tenant Object Access Attempts
+  - Tracking Clients Exceeding Quotas or Calling Expensive Endpoints
+  - Alerting on Schema Drift and Deprecated Version Traffic
+  - Correlating Edge, Gateway, and Application Telemetry
+  - Managing False Positives and Alert Fatigue
+- level1: API Secret Management
+  level2:
+  - Secrets vs. Tokens vs. Keys vs. Certificates
+  - Storing Secrets in a Vault or Secret Manager
+  - Rotation, Expiration, and Revocation
+  - Never Passing Secrets in Query Strings or Logs
+  - Scoping Secrets by Service and Environment
+  - Approved and Audited Break-Glass Access
+  - Scanning Source, Images, and Artifacts for Secrets
+- level1: API Lifecycle Testing
+  level2:
+  - Unit and Integration Tests for Authentication
+  - Authorization Tests by Role, Object, and Tenant
+  - Contract, Schema, and Negative Tests
+  - Rate Limit, Quota, and Resource Exhaustion Tests
+  - SSRF, Injection, Parser, and Deserialization Tests
+  - Pre-Release Security Regression Testing
+  - Fuzzing and Property-Based Payload Testing
+- level1: API Security Assessment
+  level2:
+  - Inventorying Endpoints Before Testing
+  - Testing for BOLA and Broken Property Authorization
+  - Testing for Broken Function Authorization
+  - Testing for Excessive Data Exposure and Mass Assignment
+  - Testing Authentication, Token, and Key Rotation
+  - Testing Rate Limiting by IP and Identity
+  - Testing Deprecated, Shadow, and Internal Endpoints
+  - Producing Reproducible Test Evidence
+- level1: Java and Spring APIs
+  level2:
+  - Spring Security Filter Chain for Authentication
+  - Method Security and AuthorizationManager
+  - Using DTOs Instead of Exposing Domain Entities
+  - Bean Validation and Request Size Limits
+  - Jackson Allowlisting for Polymorphic Types
+  - Global Exception Handlers and Error Envelopes
+  - Rate Limiters, Circuit Breakers, and Timeouts
+  - OpenAPI Security Schemes and Contract Tests
+- level1: Deployment and Runtime
+  level2:
+  - TLS Termination, mTLS, and Identity Forwarding
+  - API Gateways, Service Mesh, and Network Policies
+  - Injecting Secrets Without Logging Them
+  - Containers, Pods, and Workload Identity
+  - Ensuring Autoscaling Respects Quotas
+  - Environment Parity and Configuration Validation
+  - Canary Releases, Rollbacks, and Policy Migration
+  - Verifying Origin Services Are Not Unintentionally Exposed
+- level1: API Incident Response
+  level2:
+  - Containment When Tokens or API Keys Leak
+  - Revoking Credentials and Rotating Signing Keys
+  - Blocking Endpoints or Clients with Minimal Blast Radius
+  - Preserving Request, Audit, and Dependency Evidence
+  - Assessing Affected Objects, Tenants, and Workflows
+  - Notifying Clients and Coordinating with Providers
+  - Post-Incident Review and Control Updates
+- level1: Anti-Patterns
+  level2:
+  - Authenticating Only at the Gateway and Skipping Service Checks
+  - Using Sequential IDs Without Object Authorization
+  - Serializing Full Entities and Hiding Fields on the Client
+  - Assuming an API Key Suffices for Sensitive Resources
+  - Rate Limiting by IP Address Alone
+  - Blindly Trusting Internal Inputs or Third-Party Responses
+  - Failing to Inventory Shadow APIs and Legacy Versions
+  - Returning Stack Traces, Tokens, or Topology in Errors
+  - Using CORS as an Authorization Mechanism
+- level1: Reference Architecture
+  level2:
+  - Client, Gateway, Identity Provider, and API Service
+  - Authentication, Authorization, and Policy Decision Points
+  - In-Service Object, Property, and Function Authorization
+  - Schema Validation, Output Filtering, and Error Handling
+  - Rate Limiting, Quotas, Auditing, and Monitoring
+  - Dependency Protection, SSRF Defense, and Egress Controls
+  - Versioning, Inventory, and Incident Response
+- level1: Implementation Checklists
+  level2:
+  - Inventory, Owner, Contract, and Version Checklist
+  - Authentication, Token, Key, and Secret Checklist
+  - Object, Property, Function, and Tenant Authorization Checklist
+  - Input, Output, Schema, and Error Response Checklist
+  - Rate Limit, Quota, SSRF, and Dependency Checklist
+  - Logging, Monitoring, Testing, and Incident Checklist
+  - Deprecation, Revocation, and Audit Evidence Checklist

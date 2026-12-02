@@ -1,0 +1,325 @@
+menu:
+- level1: Overview
+  level2:
+  - What RAG Is and Which LLM Limitations It Addresses
+  - Parametric Weight Knowledge vs. Retrieved External Data
+  - 'Core Concepts: Documents, Chunks, Embeddings, Retrievers, and Context'
+  - End-to-End Flow from Query to Grounded Response
+  - Comparing RAG with Long Prompts, Fine-Tuning, Chat Memory, and Tool Calling
+  - When RAG Fits vs. When Structured Data Queries Perform Better
+  - 'Limits of RAG: Relevant Documents Do Not Guarantee Correct Answers'
+  - Prerequisites and Learning Path from Minimal App to Production
+- level1: RAG Architecture
+  level2:
+  - Ingestion Pipeline vs. Query-Serving Pipeline
+  - Separating Ingestion, Transformation, Indexing, and Retrieval
+  - From Query to Retrieval, Context Augmentation, and Generation
+  - Roles of ChatClient, ChatModel, EmbeddingModel, and VectorStore
+  - Advisor Chain and Where RAG Steps Plug In
+  - Distinguishing Naive RAG, Advanced RAG, and Modular RAG
+  - Boundaries Between Business Logic, RAG Pipelines, and Provider Infrastructure
+  - Classifying Failures by Data, Retrieval, Context, or Generation
+- level1: Environment Setup
+  level2:
+  - Choosing Compatible Java, Spring Boot, and Spring AI Versions
+  - Managing Versions with the Spring AI BOM in Maven or Gradle
+  - Selecting Chat Models, Embedding Models, and Vector Stores for Experiments
+  - Dependencies for QuestionAnswerAdvisor and RetrievalAugmentationAdvisor
+  - Externalizing Credentials, Endpoints, and Profiles
+  - Preparing a Small Document Corpus and Ground-Truth Q&A Set
+  - Running Local or Remote Vector Stores and Model Services
+  - Verifying Connectivity of Each Component Before Wiring the Pipeline
+- level1: The Document Model
+  level2:
+  - 'Document Structure: Content, ID, Metadata, and Retrieval Score'
+  - Distinguishing Source Documents from Indexed Chunks
+  - Designing sourceId, chunkId, and Back-References to Source Files
+  - Metadata for Titles, URLs, Page Numbers, and Section Paths
+  - Metadata for Version, Language, Effective Time, and Status
+  - Metadata for Tenant, Access Groups, and Retrieval Scope
+  - Keeping Metadata Value Types Compatible with Backend Filters
+  - Separating Embedded Content from Prompt-Exposed Content
+  - Standardizing Document Shape Across Readers, Transformers, and Retrievers
+- level1: Document Ingestion
+  level2:
+  - DocumentReader, DocumentTransformer, and DocumentWriter in ETL
+  - Reading Text with Proper Charset, Unicode, and Vietnamese Diacritics
+  - Reading Markdown While Preserving Headings, Code Blocks, and Hierarchy
+  - Reading PDFs by Page and Handling Headers, Footers, and Reading Order
+  - Reading HTML with Selectors to Strip Navigation and Boilerplate
+  - Integrating Apache Tika or Format-Specific Readers
+  - When OCR Is Needed for Scanned Documents and Validating Output
+  - Handling Tables, Code Snippets, and Information-Bearing Images
+  - Bounding File Sizes, Access Sources, and Unreadable Documents
+- level1: Document Chunking
+  level2:
+  - Why Chunking Is Needed for Embeddings and Context Windows
+  - Tokens vs. Characters and Impact of Document Language
+  - Configuring TokenTextSplitter and Inspecting Split Results
+  - Choosing Chunk Size by Content Structure and Retrieval Needs
+  - Respecting Sentence, Paragraph, Heading, Table, and Code Boundaries
+  - Designing Chunk Overlap and Context Duplication Trade-Offs
+  - Preserving Source Metadata When Splitting a Document into Chunks
+  - Enriching Chunks with Parent Headings or Section Paths
+  - Handling Oversized, Tiny, or Boilerplate-Only Chunks
+  - Evaluating Chunking with Test Queries Instead of Token Counts Alone
+- level1: Embeddings for RAG
+  level2:
+  - Roles of Document Embeddings and Query Embeddings
+  - Using Consistent Embedding Models and Settings Across Indexing and Querying
+  - Why Matching Dimensions Alone Does Not Ensure a Shared Vector Space
+  - Choosing Models by Language and Content Domain
+  - Input Length Limits, Batching, and Embedding Rate Control
+  - Impact of Text Normalization and Embedded Metadata
+  - Swapping Embedding Models and Planning Full Re-Indexing
+- level1: Indexing
+  level2:
+  - Chaining Readers, Transformers, and VectorStore into an ETL Pipeline
+  - Batch Writing and Verifying Stored Document Counts
+  - Generating Deterministic IDs for Idempotent Re-Ingestion
+  - Insert, Update, and Upsert Semantics per Vector Backend
+  - Detecting Added, Modified, and Deleted Source Documents
+  - Deleting Stale Chunks Before or During Document Version Updates
+  - Tracking Content Hashes, Splitter Versions, and Embedding Versions
+  - Recovering from Mid-Batch Failures and Resuming Ingestion
+  - Separating Write-Time Indexing Permissions from Query-Time Read Access
+- level1: Vector Retrieval
+  level2:
+  - VectorStore.similaritySearch and SearchRequest
+  - topK and Limiting Returned Chunks
+  - similarityThreshold and Calibrating Against Real Data
+  - Why Similarity Scores Are Not Answer Correctness Probabilities
+  - Distance Metrics, Similarity, and Score Differences Across Backends
+  - Metadata Filtering with String Expressions or Filter.Expression
+  - Combining Language, Version, and Document-Scope Filters
+  - Pre-Filtering Before topK Selection and Backend Capabilities
+  - Distinguishing Empty Results from Vector Store Connection Failures
+  - Inspecting Retrieved Chunks Directly Before Calling the LLM
+- level1: QuestionAnswerAdvisor
+  level2:
+  - Setting Up Basic RAG from a Populated VectorStore
+  - Building QuestionAnswerAdvisor and Attaching It to ChatClient
+  - Configuring SearchRequest for topK, Threshold, and Filters
+  - Per-Request Dynamic Filters via Advisor Parameters
+  - Where Retrieved Documents Are Injected into the Prompt
+  - Customizing Advisor PromptTemplate with Version-Accurate Placeholders
+  - Advisor Templates vs. ChatClient TemplateRenderer
+  - Extracting Retrieved Documents from Response Metadata or Context
+  - Limits of Basic RAG and When to Move to Modular RAG
+- level1: Modular RAG
+  level2:
+  - Role of RetrievalAugmentationAdvisor and the spring-ai-rag Dependency
+  - 'The Query Model: Text, History, and Context'
+  - Pre-Retrieval, Retrieval, Post-Retrieval, and Generation Stages
+  - Configuring VectorStoreDocumentRetriever for a Minimal Pipeline
+  - Chaining Multiple QueryTransformers in Sequence
+  - Plugging In QueryExpander, DocumentJoiner, and DocumentPostProcessor
+  - Role of QueryAugmenter in Preparing the Final Prompt
+  - Passing Per-Request Context Without Leaking User State
+  - Testing Each Module Independently Before Running the Full Pipeline
+- level1: Query Transformation
+  level2:
+  - Preserving User Intent When Normalizing Queries
+  - RewriteQueryTransformer for Long, Ambiguous, or Noisy Questions
+  - CompressionQueryTransformer for Standalone Queries from Chat History
+  - TranslationQueryTransformer When Query and Index Languages Differ
+  - Ordering Rewriting, History Compression, and Translation
+  - Customizing Transformer Prompts and Constraining Outputs
+  - Using a Dedicated ChatClient for Transformation to Avoid Recursive RAG
+  - Bounding Transformation Length, Call Counts, and Latency
+  - Comparing Retrieval Results for Original vs. Transformed Queries
+- level1: Query Expansion
+  level2:
+  - QueryExpander and Generating Alternative Phrasings
+  - MultiQueryExpander and Controlling Generated Query Count
+  - Including or Excluding the Original Query Based on Evaluation
+  - Decomposing Multi-Part Questions into Sub-Queries
+  - Preserving Permissions and Metadata Filters Across Expanded Queries
+  - Bounding Parallel Execution and Total Retrieval Calls
+  - Filtering Duplicate or Intent-Drifting Sub-Queries
+  - Trading Off Higher Recall Against Cost and Retrieval Noise
+- level1: Document Retrievers
+  level2:
+  - The DocumentRetriever Contract and Custom Retrievers
+  - VectorStoreDocumentRetriever with Thresholds, topK, and Filters
+  - Static Retriever Filters vs. Per-Request Filter Expressions
+  - Retrieving from Keyword Search Engines or Full-Text Indexes
+  - Hybrid Search via Backend Capabilities and Custom Adapters
+  - Federating Across Multiple Vector Stores or Independent Corpora
+  - Mapping External Search Results into Provenance-Rich Documents
+  - Timeouts, Result Caps, and Per-Source Error Handling
+- level1: Document Joining
+  level2:
+  - Role of DocumentJoiner Across Multiple Queries or Sources
+  - ConcatenationDocumentJoiner and First-Seen Deduplication
+  - Defining Duplicate Documents by ID or Content Hash
+  - Preserved Scores and Cross-Source Score Incomparability
+  - Rank-Based Fusion (RRF) with Custom Joiner Strategies
+  - Capping Chunks per Source to Prevent Single-Source Dominance
+  - Preserving Provenance and Access Metadata After Joining
+- level1: Ranking and Refinement
+  level2:
+  - DocumentPostProcessor and Post-Retrieval Processing
+  - Candidate Retrieval vs. Query-Aware Reranking
+  - Integrating Reranker Models via DocumentPostProcessor
+  - Filtering Irrelevant and Redundant Chunks
+  - Conditional Context Compression While Keeping Key Facts
+  - Balancing Relevance Against Diversity (MMR)
+  - Fetching Parent or Neighbor Chunks to Restore Context
+  - Document Ordering and the Lost-in-the-Middle Effect
+  - Weighing Reranking Gains Against Latency and Cost
+- level1: Context Augmentation
+  level2:
+  - ContextualQueryAugmenter and Merging Query with Evidence
+  - PromptTemplate for User Questions and Retrieved Evidence
+  - Separating System Instructions from Untrusted Document Content
+  - Formatting Document Boundaries, Source IDs, and Metadata
+  - Token Budgets for Instructions, History, Context, and Output
+  - Selecting, Truncating, or Compressing Context Within Token Budgets
+  - allowEmptyContext and Policies When No Evidence Is Found
+  - Customizing emptyContextPromptTemplate for Missing-Evidence Replies
+  - Handling Conflicting, Outdated, or Multi-Version Documents
+  - Inspecting Final Prompts Without Logging Sensitive Data
+- level1: Answer Generation
+  level2:
+  - Instructing Grounded Answers and Acknowledging Evidence Limits
+  - Choosing Generation Models Independently of Embedding and Rewrite Models
+  - Tuning Model Options per Provider Capabilities
+  - Structured RAG Responses and Output Schema Validation
+  - Distinguishing call() from stream() in RAG Flows
+  - Retrieval Latency Before Time-to-First-Token in Streaming
+  - Request Cancellation and Per-Stage Timeouts
+  - Abstaining When Evidence Is Insufficient or Contradictory
+  - Post-Generation Checks While Preserving Grounded Meaning
+- level1: Citations and Provenance
+  level2:
+  - Grounding Answers in Actually Retrieved Documents
+  - Designing Stable Citation Identifiers per Response
+  - Mapping Citation IDs to Titles, URLs, Pages, or Sections
+  - Verifying Cited Sources Exist in the Retrieved Evidence Set
+  - Valid Citation Format vs. Claims Actually Supported by the Source
+  - Handling Duplicate Sources, Multi-Page Docs, and Multiple Versions
+  - Preventing Hallucinated URLs or Unverified Source Metadata
+  - Designing Response Models with Answer, Citations, and Insufficient-Evidence Flag
+- level1: Conversational RAG
+  level2:
+  - Follow-Up Questions, Coreference, and Ellipsis Resolution
+  - Distinguishing Chat Memory from the Retrieval Knowledge Base
+  - Passing Relevant History into Query for Conversation Compression
+  - Ordering Chat Memory Advisors and RAG Advisors
+  - Bounding History and Avoiding Embedding Entire Conversations
+  - Isolating conversationId and Tenant Boundaries
+  - Handling Topic Shifts and Stale Conversational Context
+  - Testing Multi-Turn Flows Within and Across Sources
+- level1: Advanced RAG Patterns
+  level2:
+  - 'Hierarchical Retrieval: Document, Section, and Chunk'
+  - Parent-Child Indexing and Expanding Small-to-Big Context
+  - Hypothetical Document Embeddings (HyDE) as a Custom Query Step
+  - Query Routing to the Most Appropriate Data Source
+  - Iterative Retrieval When Initial Evidence Is Insufficient
+  - Graph RAG and Limits of Pure Vector Retrieval
+  - Agentic RAG via Retrieval Tools with Bounded Iteration Loops
+  - Built-In Spring AI Modules vs. Custom-Implemented Strategies
+- level1: Retrieval Evaluation
+  level2:
+  - Building Evaluation Sets with Expected Evidence and Sources
+  - Separating Retrieval Recall from End-Answer Quality
+  - Precision@K, Recall@K, and Interpreting Labeled Benchmarks
+  - 'Ranking Metrics: MRR and nDCG for Graded Relevance'
+  - Comparing Splitters, Embeddings, topK, and Thresholds on One Suite
+  - Slicing Metrics by Language, Query Type, and Document Freshness
+  - Measuring Impact of Rewrite, Multi-Query, Hybrid Search, and Reranking
+  - Holding Out Test Sets to Prevent Overfitting to Benchmark Queries
+- level1: Answer Evaluation
+  level2:
+  - Distinguishing Relevance, Completeness, Factuality, and Groundedness
+  - Evaluator, EvaluationRequest, and EvaluationResponse
+  - RelevancyEvaluator for Verifying RAG Outputs
+  - FactCheckingEvaluator and Claim Verification Against Evidence
+  - Evaluating Citations, Abstentions, and Conflicting-Evidence Handling
+  - Limits of LLM-as-a-Judge and Human Review Calibration
+  - Setting Pass Thresholds and Versioning Evaluation Prompts
+  - Balancing Quality, Latency, and Cost Across Configurations
+- level1: Testing
+  level2:
+  - Testing Readers with Structured Docs and Encoding Edge Cases
+  - Testing Splitters for Content, Metadata, and Source Link Preservation
+  - Testing Re-Ingestion, Updates, and Deletions Without Stale Chunks
+  - Testing Mocked Retrievers with Deterministic Document Sets
+  - Testing Mandatory Filters and Multi-Tenant Isolation
+  - Testing Transformer, Expander, Joiner, and Post-Processor Chains
+  - Testing Prompts, Token Budgets, and Empty-Context Fallbacks
+  - Testing Citations and Structured Outputs
+  - Integration Testing Against Real Vector Stores with Testcontainers
+  - Separating Deterministic Unit Tests from Stochastic Regression Evals
+- level1: Data Security
+  level2:
+  - Enforcing Document Access Control at Ingestion and Retrieval
+  - Deriving Tenant and Roles from Server-Verified Identity
+  - Combining Mandatory Security Filters with User Filters Safely
+  - Defending Against Indirect Prompt Injection in Retrieved Documents
+  - Preventing Document Text from Triggering Tools or Escalating Privileges
+  - Redacting PII and Secrets Before Calling Model Providers
+  - Protecting Document Loaders Against SSRF and Malicious Files
+  - Isolating Caches, History, and Chat Memory by Access Scope
+  - Deleting Documents, Revoking Access, and Purging Caches
+  - Testing Unauthorized Retrieval and Data Leaks in Answers or Logs
+- level1: Performance and Cost
+  level2:
+  - Decomposing Latency Across Embedding, Retrieval, Reranking, and Generation
+  - Accounting for Extra Model Calls from Rewrite and Multi-Query
+  - Tuning topK, Chunk Size, and Context Token Budgets
+  - Batching Embeddings, Bounding Concurrency, and Handling Rate Limits
+  - Caching Embeddings, Retrieval Results, and Scoped Answers
+  - Binding Cache Keys to Permissions, Data Sources, and Pipeline Versions
+  - End-to-End Deadlines and Retries for Transient Failures
+  - Local Models vs. Hosted API Service Trade-Offs
+  - Benchmarking Load and Cost on Representative Query Suites
+- level1: Pipeline Observability
+  level2:
+  - Observing ChatClient, Advisors, EmbeddingModel, ChatModel, and VectorStore
+  - Correlating Traces Across Query, Retrieval, and Final Response
+  - Logging Candidate Counts, Selected Chunks, and Empty Retrievals
+  - Tracking Retrieval Scores and Citation Validity Rates
+  - Recording Model, Index, Prompt, and Pipeline Versions
+  - Measuring Token Usage, Per-Stage Latency, and Provider Errors
+  - Redacting Sensitive Queries, Documents, and Answers in Logs and Traces
+  - Alerting on Retrieval Degradation, Ingestion Failures, and Cost Spikes
+- level1: Operations
+  level2:
+  - Decoupling Ingestion Pipelines from Query-Serving Paths
+  - Managing Refresh Schedules and Corpus Freshness
+  - Building New Indexes and Cutting Over Traffic Safely
+  - Versioning Embedding, Splitter, and Metadata Schema Changes
+  - Tracking Failed Documents, Dead-Letter Queues, and Resumability
+  - Backing Up Source Documents, Metadata, and Re-Indexing Configs
+  - Fallbacks When Vector Stores, Rerankers, or LLMs Are Unavailable
+  - Rolling Back Pipeline Versions and Post-Deploy Quality Checks
+  - Documenting Access Controls, Data Retention, and Incident Runbooks
+- level1: Troubleshooting
+  level2:
+  - Documents Ingested Yet Retrieval Misses Expected Chunks
+  - Mismatched Embedding Model, Dimensions, or Index Settings
+  - Chunking Breaks Context Between Headings and Body Text
+  - Threshold Too High, topK Too Small, or Filter Type Mismatch
+  - Query Rewriting or Translation Distorts Original Intent
+  - Multi-Query Returns Duplicate Chunks and Increases Noise
+  - Missing Prompt Placeholders or Advisor Template Ignored
+  - Exceeding Context Windows or Truncating Key Evidence
+  - Hallucinated Facts or Citations That Do Not Support Claims
+  - Stale Data Persists After Updates, Deletions, or Access Revocation
+  - Recursive Calls, Wrong Advisor Order, or Crossed Chat History
+  - High Latency, Rate-Limit Errors, and Unexpected Cost Spikes
+- level1: Capstone Labs
+  level2:
+  - Building a Minimal RAG Pipeline for Markdown Docs with Citations
+  - Ingesting Multi-Page PDFs and Returning Page-Accurate Citations
+  - Comparing QuestionAnswerAdvisor vs. RetrievalAugmentationAdvisor
+  - Benchmarking Chunking Strategies on a Shared Evaluation Set
+  - Combining Rewrite, Multi-Query, and Reranking and Measuring Impact
+  - Handling Follow-Up Questions with Bounded Chat History
+  - Isolating Two Tenants and Testing Mandatory Access Filters
+  - Testing Empty Context, Conflicting Docs, and Prompt Injection
+  - Updating and Deleting Documents While Verifying Index and Cache
+  - Staging a Pipeline Release with Quality, Latency, and Cost Reports

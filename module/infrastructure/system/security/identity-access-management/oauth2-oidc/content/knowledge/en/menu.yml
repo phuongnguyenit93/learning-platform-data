@@ -1,0 +1,455 @@
+menu:
+- level1: Overview
+  level2:
+  - What is OAuth 2.0 and the access delegation problem
+  - What is OpenID Connect and the authentication layer on top of OAuth
+  - Why user passwords should not be shared with third-party applications
+  - How federated login, SSO, and API access differ
+  - Why OAuth does not define how users authenticate
+  - OAuth 2.0, OIDC, JWT, and SAML in the same picture
+  - What the protocols solve vs. what the application remains responsible for
+  - Terminology and learning roadmap from basic flows to advanced security
+- level1: Roles and Boundaries
+  level2:
+  - Resource owner and protected resources
+  - Client and the application requesting access
+  - Authorization server and resource server
+  - OpenID Provider and Relying Party in OIDC
+  - User agent, browser, and back-channel communication
+  - Users, applications, and service accounts
+  - Trust boundaries across client, provider, and API
+  - Front-channel redirects vs. server-to-server calls
+  - User authentication vs. client authentication
+  - Distinguishing identity proof, granted permissions, and application sessions
+- level1: Clients and Registration
+  level2:
+  - Public clients vs. confidential clients based on secret-keeping ability
+  - Web servers, SPAs, native apps, and automated workloads
+  - Client ID vs. client secret
+  - Registering redirect URIs and post-logout redirect URIs
+  - Grant types, response types, and client authentication methods
+  - Static registration vs. dynamic client registration
+  - Client configuration governance and registration lifecycle
+  - Separating clients across environments and application types
+  - Rotating client credentials and handling compromise
+  - Limitations of embedding client secrets in user-distributed apps
+- level1: Endpoints and Metadata
+  level2:
+  - Authorization endpoint, token endpoint, and resource endpoint
+  - UserInfo, revocation, introspection, and end-session endpoints
+  - Authorization server metadata and OIDC discovery
+  - Issuer and binding configuration to a trusted provider
+  - JWKS URI and verification keys
+  - 'Published capabilities: grants, responses, scopes, and auth methods'
+  - TLS, hostnames, and certificate validation
+  - Never trusting arbitrary discovery URLs or endpoints from untrusted input
+  - Caching metadata, configuration changes, and provider failures
+  - Differences between public standards and provider-specific behavior
+- level1: Tokens and Codes
+  level2:
+  - Authorization code and its short-lived, single-use properties
+  - Access tokens and resource server access rights
+  - Refresh tokens and obtaining new access tokens
+  - ID tokens and authentication proof for the client
+  - Bearer tokens vs. sender-constrained tokens
+  - Opaque tokens vs. self-contained tokens such as JWT
+  - Audience, scope, issuer, subject, and expiration
+  - Never using an ID token instead of an access token to call an API
+  - Not assuming access token formats when the client has no contract
+  - Lifecycles and storage locations of each sensitive artifact
+- level1: Scopes and Resources
+  level2:
+  - Scopes as permission requests rather than a full authorization model
+  - Requested scopes vs. actually granted scopes
+  - 'Standard scopes: openid, profile, email, and offline_access'
+  - Resource indicators and specifying target APIs
+  - Audience vs. scope
+  - Consent, organizational policies, and admin pre-consent
+  - Least-privilege scopes per application feature
+  - Incremental authorization where supported
+  - Avoiding one token for all APIs or all environments
+  - Handling missing scopes and permissions that change over time
+- level1: Authorization Code
+  level2:
+  - End-to-end flow from authorization request to API call
+  - Preparing response_type=code, client_id, redirect_uri, and scope
+  - Persisting transaction state before redirecting
+  - Login and consent at the authorization server
+  - Receiving the callback with code or error
+  - Exchanging the code at the token endpoint
+  - Binding the code to client, redirect URI, and PKCE
+  - Handling expired codes, reused codes, and duplicate requests
+  - Preventing code leaks via logs, forwarding URLs, or browser history
+  - Separating protocol completion from application session creation
+- level1: PKCE, State, and Nonce
+  level2:
+  - PKCE and preventing authorization code interception
+  - Code verifier, code challenge, and the S256 method
+  - Secure random generation, length, and standard base64url encoding
+  - Binding the verifier to the exact transaction
+  - State and request-to-callback correlation
+  - Nonce in OIDC and binding the ID token to the request
+  - Why state, nonce, and PKCE serve distinct security roles
+  - Expiration, single-use enforcement, and transaction cleanup
+  - Multiple tabs and concurrent login requests
+  - Never storing sensitive data directly inside state
+  - Testing unexpected callbacks and swapped transactions
+- level1: Redirects and Callbacks
+  level2:
+  - Registering and matching redirect URIs under strict rules
+  - Open redirects and risks of leaking codes or tokens
+  - Query, fragment, and form_post response modes
+  - Handling error callbacks without leaking data
+  - Checking issuer and preventing authorization server mix-up attacks
+  - Binding callbacks to transactions and browser sessions
+  - Post-login return URLs and allowlist validation
+  - Reverse proxies, host headers, and public URLs
+  - Loopback redirects and exceptions for native apps
+  - Preventing code logging in analytics, referrers, and access logs
+- level1: OIDC Flows
+  level2:
+  - Authorization Code Flow with openid scope
+  - ID tokens issued at the token endpoint
+  - Nonce requirements and validation by flow
+  - Response types, response modes, and choosing by client model
+  - Hybrid Flow and recognizing it in existing systems
+  - Implicit Flow in OIDC and risks to understand
+  - Requesting claims and authentication properties
+  - prompt, max_age, and re-authentication requirements
+  - interaction_required errors when silent login is not possible
+  - Sequence for verifying ID tokens before creating a session
+- level1: ID Token Verification
+  level2:
+  - Selecting trusted issuer configuration before verifying tokens
+  - Verifying signatures and allowed algorithms
+  - Validating iss, aud, and azp per OIDC rules
+  - Validating exp, iat, and time bounds
+  - Validating the nonce bound to the transaction
+  - auth_time, max_age, and authentication timestamp
+  - acr and amr per provider contract
+  - at_hash and c_hash when required by flow or profile
+  - Signing keys, key IDs, and JWKS rotation
+  - Token type confusion and risks of misusing JWTs
+  - Never treating payload decoding as valid verification
+- level1: Claims and Identity
+  level2:
+  - sub as the subject identifier scoped to an issuer
+  - Using the issuer-subject pair for account linking
+  - Public subjects vs. pairwise subjects
+  - email, email_verified, and limits of using email as an account key
+  - Profile claims vs. business authorization permissions
+  - Custom claims and data contracts
+  - Strong authentication claims vs. profile attributes
+  - Renaming, email changes, and account deletion at the provider
+  - Account linking and verifying account ownership
+  - Never auto-merging accounts solely on matching email
+  - Minimizing collected claims under data minimization
+- level1: UserInfo and Consent
+  level2:
+  - UserInfo endpoint and appropriate access tokens
+  - Matching sub between UserInfo and the ID token
+  - Claims returned by scope and provider policy
+  - Signed or encrypted UserInfo responses when supported
+  - Consent screens and the meaning of user-granted permissions
+  - Session-level, client-level, and organization-level consent
+  - Offline access and conditions for issuing refresh tokens
+  - User consent revocation and impact on applications
+  - Profile attribute changes and refresh strategies
+  - Never using UserInfo to replace API authorization checks
+- level1: Login and Sessions
+  level2:
+  - Provider login sessions vs. application sessions
+  - Session cookies vs. access tokens and ID tokens
+  - Creating, rotating, and invalidating session IDs after login
+  - SSO via provider sessions and browser limitations
+  - prompt=login, prompt=none, and interaction requirements
+  - Step-up authentication and authentication levels
+  - max_age, auth_time, and re-authentication policies
+  - Session fixation, login CSRF, and transaction binding
+  - Multi-device sessions and logout management
+  - Never extending application sessions just because an old token remains
+- level1: Client Authentication
+  level2:
+  - Client authentication at the token endpoint
+  - client_secret_basic and client_secret_post
+  - private_key_jwt and client assertions
+  - mTLS client authentication where supported
+  - Audience, lifetime, and replay protection for client assertions
+  - Public clients using PKCE vs. confidential clients
+  - Key management, JWKS, and credential rotation
+  - Distinguishing client authentication from user authentication
+  - Choosing a method based on credential protection capability
+  - Monitoring errors and revoking compromised client credentials
+- level1: Machine-to-Machine
+  level2:
+  - Client Credentials Grant and non-human principals
+  - Application scopes and permissions at APIs
+  - Authenticating the client and obtaining access tokens
+  - Never inferring user identity from application tokens
+  - Application permissions vs. delegated permissions
+  - Caching and refreshing access tokens based on lifetime
+  - Restrictions on using client credentials in public applications
+  - Replacing long-lived secrets with workload identity where supported
+  - Binding audiences and resources per service
+  - Managing permissions and lifecycles of application accounts
+- level1: Devices and CLI
+  level2:
+  - Device Authorization Grant for input-constrained devices
+  - Device code, user code, and verification URI
+  - Completing authorization on a secondary device
+  - Polling intervals and handling authorization_pending
+  - slow_down, access_denied, and expired_token
+  - Binding device sessions to authorization requests
+  - Phishing risks via user codes and confirmation screens
+  - Browser-capable CLIs choosing Authorization Code with PKCE
+  - Storing credentials securely on user machines
+  - Logging out and clearing local credentials
+- level1: Refresh Tokens
+  level2:
+  - Issuance conditions and purpose of refresh tokens
+  - Refresh Token Grant and retained permission scope
+  - Absolute TTL, inactivity timeout, and provider policies
+  - Refresh token rotation and token families
+  - Reuse detection and implementation-specific behavior
+  - Binding refresh tokens to clients or sender keys
+  - Concurrent refresh requests and race condition handling
+  - Atomic storage of new tokens to avoid state loss
+  - invalid_grant and requiring user re-login
+  - Never sending refresh tokens to resource servers
+  - Revocation, withdrawn consent, and impact on application sessions
+- level1: Resource Server
+  level2:
+  - Receiving access tokens via the Authorization header
+  - Validating tokens per authorization server contract
+  - Verifying audience and APIs permitted to accept the token
+  - Token introspection when required by architecture
+  - Local JWT validation at APIs for self-contained tokens
+  - Scope, subject, and application vs. user token types
+  - 401, 403, and WWW-Authenticate
+  - Never accepting a token solely on valid signature
+  - Never forwarding tokens to services outside the audience
+  - Separating token validation from business authorization
+- level1: JWT and JWKS
+  level2:
+  - Header, payload, signature, and base64url encoding
+  - JWS vs. JWE and the purpose of token encryption
+  - Algorithm allowlists and preventing algorithm confusion
+  - kid, key sources, and handling unknown keys
+  - Caching JWKS and signing key rotation
+  - Never fetching jku, x5u, or arbitrary key URLs from tokens
+  - Checking issuer, audience, expiration, and token type
+  - Clock skew and acceptable tolerance limits
+  - JWT access token profiles and contracted claims
+  - Limits on instant revocation when APIs verify offline
+  - Never rolling custom token signing or parsing logic
+- level1: API Authorization
+  level2:
+  - Scopes do not replace resource ownership checks
+  - Roles, permissions, and claims in business models
+  - Object-level authorization and tenant boundaries
+  - User-delegated permissions vs. application-only permissions
+  - Constraining actions, resources, and access context
+  - Permissions changing while a token is still valid
+  - Preventing confused deputy when calling downstream services
+  - Never making authorization decisions from unverified claims
+  - Enforcing authorization checks on every sensitive request
+  - Testing that authenticated requests are still denied when unauthorized
+- level1: Token Revocation
+  level2:
+  - Token revocation endpoint and client authentication
+  - Revoking refresh tokens and access tokens based on provider support
+  - Token introspection and active status
+  - Introspection caching and revocation propagation delay
+  - Issued JWT tokens and offline verification limits
+  - Revoking by session, grant, or token family
+  - Disabling accounts, clients, or resource permissions
+  - Responding to exposed tokens
+  - Distinguishing token revocation, logout, and local session clearing
+  - Verifying revoked access at the resource server
+- level1: OIDC Logout
+  level2:
+  - Application logout vs. provider logout
+  - RP-Initiated Logout and the end-session endpoint
+  - id_token_hint, state, and post-logout redirect URI
+  - Front-Channel Logout and browser limitations
+  - Back-Channel Logout and validating logout tokens
+  - sid, sub, and mapping sessions to terminate per profile
+  - Session management and provider support capabilities
+  - Multi-application logout and desynchronization risks
+  - Why logout does not automatically revoke all access tokens
+  - Handling retries, duplicate events, and already-terminated sessions
+- level1: Browser Applications
+  level2:
+  - Direct SPAs vs. the Backend for Frontend pattern
+  - Authorization Code with PKCE for public clients
+  - Tokens in memory, cookies, and web storage by threat model
+  - XSS and the limits of any browser-side token storage
+  - HttpOnly, Secure, and SameSite cookies
+  - CSRF with cookies and OAuth transaction correlation
+  - CORS vs. authorization controls vs. CSRF
+  - Third-party cookie restrictions and silent login
+  - Refresh tokens in browsers and protection policies
+  - Never embedding secrets or tokens in frontend code
+  - Trust boundaries across browser, BFF, and API
+- level1: Mobile Applications
+  level2:
+  - Native apps as public clients
+  - System browser instead of embedded webviews
+  - PKCE and persisting transaction state on the device
+  - App-claimed HTTPS redirects, custom URI schemes, and loopback
+  - Risks of another app hijacking the callback
+  - Verifying app-to-domain associations
+  - Storing credentials in OS secure storage
+  - Deep links, app restarts, and recovering transactions
+  - Compromised devices and token protection limits
+  - Logout, data cleanup, and switching accounts
+- level1: Request Protection
+  level2:
+  - Pushed Authorization Requests for back-channel request submission
+  - JWT-Secured Authorization Requests and request objects
+  - JWT-Secured Authorization Response Mode
+  - Authorization response issuer and mix-up prevention
+  - Resource Indicators and binding target APIs
+  - Rich Authorization Requests and structured permissions
+  - Request URIs, expiration, and replay prevention
+  - Support prerequisites and combining extensions
+  - FAPI and choosing profiles by security requirements
+  - Never assuming extensions eliminate baseline checks
+- level1: Token Exchange
+  level2:
+  - OAuth 2.0 Token Exchange per RFC 8693
+  - Subject token, actor token, and requested token type
+  - Delegation vs. impersonation
+  - Audience, resource, and scope during exchange
+  - Downscoping permissions across service tiers
+  - On-behalf-of flows per provider contract
+  - Workload identity federation and token exchange
+  - Preserving user, application, and intermediary audit trails
+  - Never forwarding bearer tokens arbitrarily across APIs
+  - Distinguishing token exchange from login, account linking, and session issuance
+- level1: Sender Constrained Tokens
+  level2:
+  - Bearer tokens and the risk of replay by any holder
+  - Mutual TLS and certificate-bound access tokens
+  - DPoP and client-key-bound proofs
+  - Confirmation claims and verifying token-bound keys
+  - Method, URI, timestamp, and replay prevention in DPoP proofs
+  - DPoP nonces when required by the server
+  - Binding refresh tokens where supported
+  - Client key management and key loss
+  - TLS-terminating proxies and their impact on mTLS
+  - Limitations when the client or private key is compromised
+- level1: Standards and Legacy Flows
+  level2:
+  - OAuth 2.0 core and its extensions
+  - OAuth 2.0 Security Best Current Practice
+  - OAuth 2.1 and tracking applicable specification status
+  - Implicit Grant in legacy systems and migration plans
+  - Resource Owner Password Credentials and password-sharing risks
+  - Why legacy flows must not be defaults for new designs
+  - Grant type vs. response type
+  - Provider profiles and compatibility checkpoints
+  - Building a support matrix before integration
+  - Migrating legacy systems without widening privileges or leaking tokens
+- level1: Threat Model
+  level2:
+  - Code interception, code injection, and transaction swapping
+  - Login CSRF and session fixation
+  - Authorization server mix-up
+  - Permissive redirect URIs and open redirects
+  - Token leakage via URLs, logs, referrers, and browser storage
+  - XSS, CSRF, and client takeover
+  - Audience confusion and token substitution
+  - Phishing via consent or device authorization
+  - Replaying tokens and client assertions
+  - Compromising JWKS, discovery, or issuer configuration
+  - Compromised privileged clients and escalation via token exchange
+- level1: Privacy and Accounts
+  level2:
+  - Minimizing scopes and personally identifiable claims
+  - Pairwise subjects and limiting cross-client tracking
+  - Transparent consent and data usage purposes
+  - Retaining, updating, and deleting profile data
+  - Account linking, account recovery, and ownership verification
+  - Deleted or transferred provider accounts
+  - Email recycling and account takeover risks
+  - Never logging tokens or sensitive data in telemetry
+  - Controlling operational access to identity data
+  - Responsibility boundaries between provider and application
+- level1: Multi-Tenancy
+  level2:
+  - Single issuer vs. multiple issuers for multi-tenant systems
+  - Issuer allowlists and selecting trusted tenants
+  - Binding tenant claims in tokens to requested resources
+  - Identifying users by issuer-subject pairs
+  - Separate policies for guest users and organization accounts
+  - Tenant-scoped client registration and credentials
+  - Never trusting tenant identifiers from URLs or headers without verification
+  - Controlled tenant switching and account switching
+  - Preventing cross-tenant access even with valid tokens
+  - Testing identical user identities across different issuers
+- level1: Integration Design
+  level2:
+  - Selecting flows by client type and accessing principal
+  - Mapping endpoints, issuers, audiences, scopes, and redirects
+  - Choosing protocol libraries and configuring verification
+  - Separating protocol adapters from accounts and business permissions
+  - Designing sessions and credential storage locations
+  - Policies for TTL, refresh, logout, and revocation
+  - Handling protocol errors and user experience
+  - Scoping configurations per environment
+  - Reviewing threat models before production rollout
+  - Documenting token contracts and party responsibilities
+- level1: Operations
+  level2:
+  - Managing clients, secrets, and signing keys
+  - Rotating JWKS with appropriate overlap windows
+  - Time synchronization, TLS, DNS, and network connectivity
+  - Timeouts, retries, and avoiding unsafe operation replays
+  - Quotas, rate limits, and provider availability
+  - Caching metadata, JWKS, and introspection results
+  - Monitoring login, code exchange, and refresh errors
+  - Tracing with correlation IDs instead of tokens
+  - Responding to exposed tokens, secrets, or signing keys
+  - Running provider outage drills and configuration failover
+- level1: Troubleshooting
+  level2:
+  - invalid_request, unauthorized_client, and unsupported_grant_type
+  - invalid_client and client authentication method errors
+  - invalid_grant from codes, PKCE, refresh tokens, or clock drift
+  - redirect_uri_mismatch and URLs behind proxies
+  - State or nonce mismatches
+  - Invalid signature, issuer, audience, or key ID
+  - login_required, consent_required, and interaction_required
+  - Valid token returning 401 or 403 from the API
+  - Concurrent refreshes and invalidated token families
+  - Logout failing to clear all sessions or API access
+  - Collecting error diagnostics without copying live tokens
+- level1: Testing
+  level2:
+  - Full Authorization Code flow with PKCE
+  - Callbacks with missing or invalid state, nonce, or issuer
+  - Reused, expired, or wrong-verifier code exchanges
+  - Tokens with valid signatures but wrong audience or token type
+  - JWKS rotation, unknown keys, and stale caches
+  - Expired or revoked access tokens and refresh tokens
+  - Concurrent logins across multiple tabs and devices
+  - CSRF, XSS, open redirects, and unexpected callbacks
+  - API authorization by scope, object, and tenant
+  - Local, provider, and back-channel logout
+  - Testing provider outages, timeouts, and rate limits
+  - Auditing logs, artifacts, and browser storage against design
+- level1: Practice
+  level2:
+  - Diagramming OAuth and OIDC flows for a sample application
+  - Registering a client and configuring exact redirect URIs
+  - Implementing Authorization Code with PKCE
+  - Verifying ID tokens and linking accounts via issuer-subject
+  - Calling UserInfo and matching the subject
+  - Protecting APIs with audience- and scope-validated access tokens
+  - Implementing Client Credentials for machine-to-machine tasks
+  - Testing Device Authorization for a CLI application
+  - Rotating refresh tokens and handling concurrent requests
+  - Practicing logout and verifying revocation boundaries
+  - Simulating wrong-issuer, wrong-audience, or wrong-nonce tokens in isolation
+  - Completing permission matrices, threat models, and integration runbooks

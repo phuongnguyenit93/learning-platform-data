@@ -1,0 +1,581 @@
+menu:
+- level1: Orientation
+  level2:
+  - Java 8 capabilities still used in modern Java
+  - How lambda, Stream, Optional, and java.time connect
+  - Distinguishing concurrency models from parallel processing
+  - Preserving API contracts when changing implementations
+  - Reading current Javadoc and Since metadata
+  - Practicing Java 8 foundations on a supported JDK
+- level1: Lambda
+  level2:
+  - Passing behavior as a parameter
+  - Parameter, arrow token, and body syntax
+  - Zero-parameter, single-parameter, and multi-parameter lambdas
+  - Expression bodies and block bodies
+  - Return types, return statements, and void compatibility
+  - Explicit and inferred parameter types
+  - Lexical scoping, this, and super
+  - Capturing final and effectively final variables
+  - Distinguishing fixed references from immutable objects
+  - Variable naming rules and differences from anonymous classes
+  - Checked exceptions in target functional contracts
+  - Designing concise, clear lambdas without hidden side effects
+- level1: Functional Interfaces
+  level2:
+  - Single abstract methods and functional descriptors
+  - Compile-time verification with @FunctionalInterface
+  - Default, static, and Object methods
+  - Multiple interface inheritance and functional method validity
+  - Runnable, Callable, and Comparator as target types
+  - Generic functional interfaces and wildcards
+  - Throws contracts and exceptions in functional methods
+  - Choosing standard interfaces vs domain-specific interfaces
+  - Testing behavior through functional contracts
+- level1: Standard Functional Interfaces
+  level2:
+  - Predicate and expressing conditions
+  - Function and value transformation
+  - Consumer and void operations
+  - Supplier and on-demand value provision
+  - UnaryOperator and BinaryOperator
+  - BiPredicate, BiFunction, and BiConsumer
+  - Predicate.and, or, negate, and isEqual
+  - Function.compose, andThen, and identity
+  - Consumer.andThen and execution order
+  - Primitive specializations to avoid boxing
+  - ToIntFunction, ToLongFunction, and ToDoubleFunction
+  - Designing typed processing chains with clear boundary conditions
+- level1: Method References
+  level2:
+  - Relationship between method references and lambdas
+  - Static method references
+  - Bound instance method references
+  - Unbound instance method references via type name
+  - Constructor references
+  - Array constructor references
+  - Parameter mapping, return types, and generic methods
+  - Overloads and cases requiring explicit target types
+  - Receiver evaluation timing and null receiver failures
+  - Choosing syntax that communicates intent clearly
+- level1: Interfaces
+  level2:
+  - Default methods and evolving library contracts
+  - Declaring, inheriting, and overriding default methods
+  - Class method precedence rules
+  - Most specific interface rule and method selection
+  - Conflicting default methods
+  - Invoking default implementations with InterfaceName.super
+  - Static methods and interface-scoped helpers
+  - Restrictions on Object methods
+  - Default methods vs abstract classes
+  - Testing compatibility when adding behavior to interfaces
+- level1: Type Inference
+  level2:
+  - Target types for lambdas and method references
+  - Assignment, invocation, and cast contexts
+  - Poly expressions and generic constraints
+  - Type inference in generic method invocations
+  - Ambiguous overloads across multiple functional interfaces
+  - Explicit casts to disambiguate target types
+  - Intersection types and multi-interface bounds
+  - Distinguishing inferred static types from dynamic typing
+  - Keeping generic APIs ergonomic without cryptic compiler errors
+- level1: Type Annotations
+  level2:
+  - Annotations on type use sites
+  - TYPE_USE and TYPE_PARAMETER targets
+  - Annotations on generic arguments, arrays, and casts
+  - Annotations on return types, parameters, and throws clauses
+  - Receiver parameters and receiver metadata
+  - Retention and compile-time vs runtime visibility
+  - Pluggable type systems and static checking
+  - 'Limitation: annotations do not enforce runtime checks automatically'
+  - AnnotatedType and annotated type structures
+  - Testing static analyzers and annotation processors
+- level1: Repeatable Annotations
+  level2:
+  - '@Repeatable and applying multiple annotations of the same type'
+  - Containing annotations and the value attribute
+  - Target, Retention, Documented, and Inherited compatibility
+  - getAnnotationsByType and getDeclaredAnnotationsByType
+  - Direct, container, and inherited annotations
+  - Repeatable annotations on declarations and type uses
+  - Designing extensible yet readable metadata
+  - Testing zero, single, and multiple annotation cases
+- level1: Parameter Metadata
+  level2:
+  - Executable as the common model for methods and constructors
+  - Parameter and getParameters
+  - javac -parameters and retaining parameter names
+  - isNamePresent and fallback names when metadata is absent
+  - Synthetic, implicit, and varargs parameters
+  - Reading generic parameter types and parameter annotations
+  - Metadata limitations when dependencies are built without flags
+  - Integrating binding, dependency injection, and API documentation
+  - Testing parameter metadata on built artifacts
+- level1: Stream Model
+  level2:
+  - Streams as processing pipelines rather than data stores
+  - Sources, intermediate operations, and terminal operations
+  - Lazy evaluation and when traversal begins
+  - Single-use streams and recreating from sources
+  - Stateless, stateful, and short-circuiting operations
+  - Encounter order and execution order
+  - Avoiding interference with the underlying source
+  - Avoiding dependence on mutable external state
+  - Side effects and pipeline observability limits
+  - Choosing between Stream and loops for clarity
+- level1: Stream Sources
+  level2:
+  - Collection.stream and parallelStream
+  - Stream.of, empty, and builder
+  - Arrays.stream for objects and primitives
+  - Stream.generate and iterate
+  - IntStream.range and rangeClosed
+  - Stream.concat and combining sources
+  - BufferedReader.lines and Files stream sources
+  - Random.ints, longs, and doubles
+  - CharSequence.chars and codePoints
+  - Pattern.splitAsStream, BitSet.stream, and JarFile.stream
+  - StreamSupport and custom stream sources
+  - Bounding infinite streams and managing source resources
+- level1: Stream Transformations
+  level2:
+  - filter and element selection
+  - map and value transformation
+  - flatMap and flattening multi-element results
+  - mapToInt, mapToLong, and mapToDouble
+  - distinct and the equals/hashCode contract
+  - sorted with natural order or Comparator
+  - limit, skip, and encounter-order overhead
+  - peek and its limits for observation
+  - Ordering filter, map, and sorted by semantics and cost
+  - Handling null elements, conversion errors, and invalid data
+  - Testing laziness and actual element traversal counts
+- level1: Terminal Operations
+  level2:
+  - forEach and per-element actions
+  - forEachOrdered and preserving encounter order
+  - toArray and target array types
+  - count, min, and max
+  - findFirst, findAny, and absent results
+  - anyMatch, allMatch, and noneMatch
+  - Short-circuiting on finite and infinite sources
+  - reduce and collect for data aggregation
+  - iterator, spliterator, and manual traversal control
+  - Empty-source behavior and exceptions in terminal operations
+- level1: Reduction
+  level2:
+  - Aggregation operations and associativity requirements
+  - Identity values and neutral elements
+  - reduce with and without an identity value
+  - Accumulator, combiner, and three-argument reduction
+  - Immutable reduction vs mutable reduction
+  - Why shared collections must not be mutated inside reduce
+  - Correctness across arbitrary source splits
+  - Integer overflow and floating-point precision drift
+  - Testing sequential, parallel, and empty-source reductions
+- level1: Basic Collectors
+  level2:
+  - collect and decoupling accumulation from the pipeline
+  - Collectors.toList, toSet, and result contract limits
+  - toCollection and selecting target container types
+  - joining with delimiter, prefix, and suffix
+  - toMap and duplicate key exceptions
+  - Merge functions for duplicate keys
+  - Map suppliers and preserving order
+  - counting, summing, and averaging
+  - Numeric summary statistics collectors
+  - minBy, maxBy, and Optional results
+  - collectingAndThen and finishing transformations
+- level1: Grouping and Partitioning
+  level2:
+  - groupingBy and classifier functions
+  - Downstream collectors and per-group aggregation
+  - Multi-level grouping
+  - mapping before downstream collection
+  - partitioningBy and boolean partitions
+  - reducing within a group
+  - Choosing a map factory and key ordering
+  - groupingByConcurrent and toConcurrentMap
+  - Distinguishing absent groups from zero-sum groups
+  - Testing keys, nulls, and duplicate entries
+- level1: Custom Collectors
+  level2:
+  - Collector<T,A,R> input, accumulator, and result types
+  - Supplier, accumulator, combiner, and finisher
+  - Creating collectors with Collector.of
+  - IDENTITY_FINISH, UNORDERED, and CONCURRENT characteristics
+  - Identity and associativity laws
+  - Dedicated accumulators per partition
+  - Constraints when declaring concurrent collectors
+  - Testing across multiple split and merge strategies
+  - When to reuse standard collectors instead
+- level1: Primitive Streams
+  level2:
+  - IntStream, LongStream, and DoubleStream
+  - Boxing, unboxing, and numeric processing overhead
+  - sum, average, and summaryStatistics
+  - boxed and mapToObj
+  - asLongStream, asDoubleStream, and value widening
+  - IntSummaryStatistics, LongSummaryStatistics, and DoubleSummaryStatistics
+  - Inclusive and exclusive numeric ranges
+  - NaN, infinity, overflow, and rounding error
+  - Choosing primitive streams based on source data
+- level1: Parallel Streams
+  level2:
+  - parallelStream, parallel, and sequential
+  - Source splitting, processing, and result merging
+  - Common ForkJoinPool and shared pool contention
+  - 'Criteria: data size, splittability, and per-element cost'
+  - Cost of sorted, distinct, skip, and limit in parallel
+  - unordered and relaxing encounter-order constraints
+  - Concurrent collectors vs independent accumulators
+  - Race conditions from mutating external variables or collections
+  - Blocking I/O and its impact on the common pool
+  - Nested pipelines and resource contention
+  - Measuring throughput, latency, and correctness instead of assuming speedup
+- level1: Spliterator
+  level2:
+  - Spliterator and its relationship to Iterator
+  - tryAdvance and forEachRemaining
+  - trySplit and source-splitting strategies
+  - estimateSize and getExactSizeIfKnown
+  - ORDERED, DISTINCT, SORTED, and NONNULL
+  - SIZED, SUBSIZED, IMMUTABLE, and CONCURRENT
+  - Primitive Spliterators and avoiding boxing
+  - Spliterators, AbstractSpliterator, and custom sources
+  - Late-binding, fail-fast, and concurrent sources
+  - StreamSupport and testing parallel execution of custom sources
+- level1: Optional
+  level2:
+  - Representing potentially absent results
+  - empty, of, and ofNullable
+  - isPresent, ifPresent, and accessing values
+  - map, flatMap, and filter
+  - orElse vs orElseGet and fallback evaluation timing
+  - orElseThrow with exception Suppliers
+  - OptionalInt, OptionalLong, and OptionalDouble
+  - Never returning null Optional or calling get unconditionally
+  - Using Optional in return types and API design
+  - Value-based semantics and value equality
+  - Limitations for fields, parameters, and data models
+  - Testing transformation chains with absent values
+- level1: Collections
+  level2:
+  - Iterable.forEach and Iterator.forEachRemaining
+  - Collection.removeIf and conditional removal
+  - List.replaceAll and in-place transformation
+  - List.sort with Comparator
+  - Collection.stream, parallelStream, and spliterator
+  - Distinguishing in-place mutation from creating new collections
+  - Unmodifiable collections and UnsupportedOperationException
+  - Fail-fast behavior and guarantees under concurrent modification
+  - HashMap collision handling in modern JDK implementations
+  - The equals/hashCode contract and its impact on collections
+- level1: Map
+  level2:
+  - getOrDefault and distinguishing missing keys from null values
+  - forEach and replaceAll
+  - putIfAbsent and conditional insertion
+  - Conditional remove(key, value) and replace
+  - computeIfAbsent and lazy value creation
+  - computeIfPresent and updating existing values
+  - compute and the semantics of returning null
+  - merge and per-key aggregation
+  - Default method contracts and atomicity limits
+  - ConcurrentMap and implementation-specific guarantees
+  - Avoiding recursive updates or long work inside mapping functions
+- level1: Comparator
+  level2:
+  - comparing and sort-key extraction
+  - comparingInt, comparingLong, and comparingDouble
+  - thenComparing and multi-criteria sorting
+  - naturalOrder, reverseOrder, and reversed
+  - nullsFirst, nullsLast, and null handling policies
+  - Reversing an entire comparator vs a single criterion
+  - Transitivity and consistency with equals
+  - Map.Entry.comparingByKey and comparingByValue
+  - Testing equal keys, nulls, and boundary inputs
+- level1: Arrays
+  level2:
+  - Arrays.parallelSort for objects and primitives
+  - Sorting full arrays or index ranges
+  - Arrays.setAll and index-based generators
+  - Arrays.parallelSetAll and side-effect constraints
+  - Arrays.parallelPrefix and associative accumulation
+  - In-place array mutation and failure handling
+  - Arrays.stream and spliterator
+  - Common pool overhead and size thresholds
+  - Verifying sequential vs parallel results and overflow
+- level1: Date and Time Model
+  level2:
+  - JSR 310 and the java.time type system
+  - Distinguishing dates, local times, instants, and time zones
+  - Immutable value types and thread safety
+  - Choosing temporal types by domain semantics
+  - of, parse, and now factory methods
+  - Nanosecond precision and system clock resolution limits
+  - DateTimeException and invalid temporal inputs
+  - Value comparison and avoiding object-identity checks
+  - Designing temporal data across API, storage, and display boundaries
+- level1: Local Date and Time
+  level2:
+  - LocalDate and timezone-less calendar dates
+  - LocalTime and time-of-day
+  - LocalDateTime and local date-time
+  - Year, YearMonth, and MonthDay
+  - Month, DayOfWeek, and related enums
+  - Querying fields and validating ranges
+  - with, plus, minus, and returning new instances
+  - Comparing local dates/times and ordering limits
+  - Leap years, month-end handling, and calendar arithmetic
+  - Modeling birthdates, opening hours, and schedules
+- level1: Instants and Offsets
+  level2:
+  - Instant and points on the timeline
+  - Epoch seconds, epoch milliseconds, and nanosecond adjustments
+  - ZoneOffset and UTC offsets
+  - OffsetDateTime and OffsetTime
+  - Converting between Instant and offset date-time
+  - Comparing timeline instants vs local representations
+  - Supported date-time range limits
+  - Precision during serialization and persistence
+  - Avoiding implicit default time zones
+- level1: Time Zones
+  level2:
+  - ZoneId and time-zone identifiers
+  - ZonedDateTime and regional calendar rules
+  - ZoneRules and ZoneOffsetTransition
+  - Gaps and overlaps from Daylight Saving Time transitions
+  - Preserving the instant vs preserving local time across zones
+  - atZone and resolving ambiguous or non-existent local times
+  - Impact of tzdb updates
+  - Distinguishing ZoneId from fixed offsets
+  - Designing multi-timezone scheduling
+  - Testing DST transition boundaries and rule changes
+- level1: Durations and Periods
+  level2:
+  - Duration and time-based amounts in seconds and nanoseconds
+  - Period and date-based amounts in years, months, and days
+  - between, until, and ChronoUnit
+  - Distinguishing calendar days from 24-hour durations
+  - Negative amounts, zero values, and normalized
+  - Adding, subtracting, multiplying, and dividing amounts
+  - ISO-8601 formatting and parsing
+  - Measuring elapsed execution time with a monotonic clock
+  - Testing month-ends, leap years, and DST transitions
+- level1: Date and Time Formatting
+  level2:
+  - DateTimeFormatter and predefined ISO constants
+  - ofPattern and pattern symbols
+  - Distinguishing year u, year-of-era y, and week-based year Y
+  - Locale, FormatStyle, and localized names
+  - Zone and offset pattern letters
+  - ResolverStyle.STRICT, SMART, and LENIENT
+  - DateTimeFormatterBuilder and optional sections
+  - parse, parseBest, and querying parsed results
+  - DateTimeParseException and error diagnostics
+  - Reusing immutable formatters across threads
+  - Testing valid strings, malformed patterns, and invalid calendar dates
+- level1: Temporal and Clock
+  level2:
+  - TemporalAccessor and Temporal
+  - TemporalField, TemporalUnit, and support checks
+  - TemporalAdjuster, TemporalAdjusters, and calendar adjustments
+  - Finding start/end of month and next day of week
+  - TemporalQuery, TemporalQueries, and custom queries
+  - WeekFields, IsoFields, and week-numbering rules
+  - Clock.system, fixed, and offset
+  - Injecting Clock for deterministic testing
+  - Chronology and ISO, Japanese, Hijrah, Minguo, and Thai calendars
+  - Limitations of calendar-system conversion in domain logic
+- level1: CompletableFuture
+  level2:
+  - CompletionStage and dependent computation graphs
+  - Creating pre-completed or manually completed futures
+  - runAsync and supplyAsync
+  - thenApply, thenAccept, and thenRun
+  - Async variants and choosing an Executor
+  - Completing threads and execution context of dependent stages
+  - get, join, and exception differences
+  - complete, completeExceptionally, and completion races
+  - Separating CPU-bound work from blocking I/O tasks
+  - Keeping async chains observable without unnecessary blocking
+- level1: Composing Async Tasks
+  level2:
+  - thenCompose and flattening dependent stages
+  - thenCombine, thenAcceptBoth, and runAfterBoth
+  - applyToEither, acceptEither, and runAfterEither
+  - allOf and collecting results from multiple futures
+  - anyOf and handling the first completed result
+  - exceptionally and error recovery
+  - handle and transforming both results and exceptions
+  - whenComplete and observing outcomes without altering them
+  - CompletionException, ExecutionException, and root causes
+  - Error propagation across chains and independent branches
+  - Future cancellation and limits on interrupting underlying work
+  - Designing deadlines, timeouts, and executor management with current APIs
+- level1: ConcurrentHashMap
+  level2:
+  - Per-key compute, computeIfAbsent, and merge
+  - Duration and side-effect limits inside mapping functions
+  - Bulk forEach, search, and reduce operations
+  - parallelismThreshold and parallel execution thresholds
+  - mappingCount and approximate size observation
+  - newKeySet and keySet with default mapped values
+  - Weakly consistent iterators and concurrent updates
+  - Per-operation atomicity vs multi-key transactions
+  - Ordering, null restrictions, and map contracts
+  - Testing update frequency, contention, and scalability
+- level1: Concurrent Accumulators and Adders
+  level2:
+  - LongAdder, DoubleAdder, and reducing update contention
+  - Comparing with AtomicLong when strict atomicity is needed
+  - LongAccumulator, DoubleAccumulator, and accumulation operators
+  - Identity, associativity, and non-deterministic update order
+  - sum, get, and snapshot limits under concurrent writes
+  - reset, sumThenReset, getThenReset, and usage conditions
+  - Atomic updateAndGet, getAndUpdate, and accumulate variants
+  - Re-invocation of update functions on CAS retries
+  - Not using statistical counters for exact control invariants
+  - Testing correctness and throughput under contention
+- level1: StampedLock
+  level2:
+  - Read locks, write locks, and optimistic reads
+  - Stamps and single-acquisition lock lifecycles
+  - readLock, writeLock, and unlocking in finally
+  - tryOptimisticRead, copying fields, and validate
+  - Falling back to a read lock when validation fails
+  - tryConvertToWriteLock and lock mode conversion
+  - Try-lock, timeouts, and interrupt handling
+  - Non-reentrancy limits and deadlock risks
+  - ReadWriteLock view and lock contracts
+  - Choosing based on read/write ratio and verification complexity
+- level1: Fork/Join
+  level2:
+  - ForkJoinPool.commonPool and shared pool resources
+  - Common parallelism and cross-library impact
+  - Executors.newWorkStealingPool
+  - CountedCompleter and task-dependency completion
+  - Pending counts and propagating completion signals
+  - Limitations when tasks block or perform I/O
+  - Sizing task granularity by actual work cost
+  - Testing termination, exceptions, and task completeness
+- level1: Files and I/O
+  level2:
+  - BufferedReader.lines and lazy line streams
+  - Files.lines with Charset
+  - Files.list and direct directory entries
+  - Files.walk and depth limits
+  - Files.find with Path and BasicFileAttributes
+  - FOLLOW_LINKS and symbolic link cycles
+  - Closing resource-backed Streams with try-with-resources
+  - UncheckedIOException and errors during traversal
+  - Large files, application-level backpressure, and memory limits
+  - Testing permission errors, missing files, and malformed content
+- level1: Strings and Base64
+  level2:
+  - String.join and delimiter-separated joining
+  - StringJoiner, prefix, suffix, and empty inputs
+  - StringJoiner.merge and combining joiners
+  - CharSequence.chars and UTF-16 code units
+  - CharSequence.codePoints and supplementary characters
+  - Basic, URL-safe, and MIME Base64 variants
+  - Encoder, Decoder, and padding
+  - Stream wrappers for encoding and decoding
+  - Charsets, invalid inputs, and memory bounds
+  - Distinguishing Base64 encoding from cryptographic encryption
+- level1: Numeric and Math Utilities
+  level2:
+  - Integer and Long unsigned representations
+  - compareUnsigned, divideUnsigned, and remainderUnsigned
+  - parseUnsignedInt, parseUnsignedLong, and toUnsignedString
+  - Byte.toUnsignedInt, Short.toUnsignedInt, and widening
+  - Math.addExact, subtractExact, and multiplyExact
+  - incrementExact, decrementExact, negateExact, and toIntExact
+  - floorDiv, floorMod, and negative operand behavior
+  - nextDown and adjacent floating-point values
+  - sum, min, and max as functional operators
+  - SplittableRandom and PRNG streams for computation
+  - Objects.isNull, nonNull, and predicate filtering
+- level1: JDBC 4.2
+  level2:
+  - JDBC 4.2 APIs still used in modern drivers
+  - SQLType, JDBCType, and SQL type codes
+  - setObject and updateObject with SQLType
+  - Mapping LocalDate, LocalTime, and LocalDateTime to SQL types
+  - OffsetTime, OffsetDateTime, and DBMS support limits
+  - Reading target types and checking driver capabilities
+  - executeLargeUpdate, executeLargeBatch, and long update counts
+  - BatchUpdateException with large update counts
+  - DriverAction and driver deregistration lifecycle
+  - Testing time zones, precision, nulls, and boundary values
+- level1: Language and Locale Matching
+  level2:
+  - Locale.LanguageRange and language priority lists
+  - Locale.filter, filterTags, lookup, and lookupTag
+  - Matching a set of locales vs a single best locale
+  - Fallback strategies for application needs
+  - Formatting with current locale data
+  - Testing unsupported languages and regional tag variations
+- level1: Lazy Logging
+  level2:
+  - Logger with Supplier<String>
+  - Log levels and when suppliers are evaluated
+  - Avoiding expensive message construction when logging is disabled
+  - Keeping log message suppliers free of side effects
+  - Messages, exceptions, and contextual details
+  - Testing log output and message construction overhead
+- level1: Applied Cryptography
+  level2:
+  - AES-GCM and authenticated encryption
+  - Cipher, keys, nonces, and associated authenticated data
+  - Never reusing a nonce with the same key
+  - Verifying authentication tags and handling tampered data
+  - SecureRandom.getInstanceStrong and entropy source configuration
+  - Distinguishing computational PRNGs from cryptographic randomness
+  - PKIXRevocationChecker, OCSP, and CRL
+  - Failure policies when revocation sources are unreachable
+  - Selecting providers and algorithms under current JDK policies
+  - Testing wrong keys, corrupted ciphertext, nonces, and invalid certificates
+- level1: JVM and Tooling
+  level2:
+  - Lambdas, invokedynamic, and LambdaMetafactory
+  - Variable capture, allocation, and implementation-dependent behavior
+  - Default methods and bytecode-level invocation
+  - Metaspace, class metadata, and ClassLoader lifecycles
+  - Distinguishing heap memory from native class metadata memory
+  - jdeps and detecting internal API dependencies
+  - javac -parameters and inspecting class-file metadata
+  - javac -h and generating headers for native integration
+  - DocLint, DocTree, and Javadoc quality
+  - Testing tooling, agents, and bytecode libraries on current JDKs
+- level1: Testing and Performance
+  level2:
+  - Testing lambdas through functional interfaces
+  - Testing pipelines with empty, null, duplicate, and boundary inputs
+  - Comparing loops against sequential and parallel Streams
+  - Testing collectors against identity and associativity laws
+  - Fixed Clocks and temporal boundary cases
+  - Using controllable Executors for CompletableFuture
+  - Race conditions, cancellation, and deadlines
+  - Measuring after warm-up and avoiding JIT dead-code elimination
+  - Observing boxing, allocations, GC, and the common pool
+  - Prioritizing clarity before introducing parallelism
+- level1: Hands-On Practice
+  level2:
+  - Designing rule sets with Predicate, Function, and method references
+  - Aggregating order data with Stream, collectors, and Comparator
+  - Writing a testable collector for parallel execution
+  - Designing APIs for absent results with Optional
+  - Reading and processing large files with resource-managed Streams
+  - Multi-timezone scheduling with Clock and DateTimeFormatter
+  - Integrating temporal data with JDBC
+  - Composing multiple I/O calls with CompletableFuture and a custom Executor
+  - Counting concurrent events with maps and adders
+  - Verifying optimistic reads with StampedLock
+  - Building a custom Stream source with Spliterator
+  - Creating annotations, reading metadata, and checking type contracts
+  - Capstone exercise on a current JDK using enduring Java 8 techniques

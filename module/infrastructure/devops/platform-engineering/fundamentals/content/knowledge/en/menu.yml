@@ -1,0 +1,271 @@
+menu:
+- level1: Overview
+  level2:
+  - What platform engineering is and what problems it solves
+  - From repetitive infrastructure tasks to shared capabilities across teams
+  - Role of the platform in software development and delivery
+  - Who internal platforms serve and how they create value
+  - Relationship between people, processes, policies, and technology
+  - When shared needs are clear enough to justify platform investment
+  - Problems a platform cannot solve without organizational change
+  - Learning path from user needs to operations and continuous improvement
+- level1: Concept Map
+  level2:
+  - What an Internal Developer Platform (IDP) is
+  - Distinguishing an internal platform from a developer portal
+  - Platform capabilities, underlying services, and user interfaces
+  - How self-service, automation, and standardization relate
+  - Golden paths and supported developer experiences
+  - Distinguishing platform engineering, DevOps, SRE, and infrastructure teams
+  - Relationship with cloud services, PaaS, and orchestration platforms
+  - Distinguishing internal platforms from external customer-facing products
+- level1: Users and Needs
+  level2:
+  - Identifying development, QA, operations teams, and stakeholders
+  - Segmenting users by job role and level of autonomy
+  - Interviewing and observing workflows instead of just collecting tool requests
+  - Identifying wait bottlenecks, repetitive tasks, and hard-to-access knowledge
+  - Distinguishing common needs from single-team edge cases
+  - Validating problems with task data and direct feedback
+  - Capturing security, reliability, and workplace environment constraints
+  - Identifying needs that do not belong in platform scope
+- level1: User Journeys
+  level2:
+  - Mapping the journey from idea to a running production application
+  - Onboarding a new developer or product team
+  - Scaffolding a service, repository, and minimal configuration
+  - Provisioning environments, access permissions, and dependent services
+  - Building, testing, deploying, and verifying outcomes
+  - Diagnosing incidents, changing configuration, and rolling back
+  - Transferring ownership and retiring a service
+  - Identifying active work time, wait time, and handoff points
+- level1: Product Mindset
+  level2:
+  - Why a platform must be managed as an internal product
+  - Vision, target users, and platform value proposition
+  - Value hypotheses and validation criteria before building
+  - Prioritizing the backlog by impact and real user demand
+  - Balancing new capabilities, maintenance, and experience improvements
+  - Outcome-driven roadmaps instead of tool feature lists
+  - Feedback loops across discovery, experimentation, delivery, and iteration
+  - Product management, engineering, and UX responsibilities
+  - Criteria for continuing investment, pivoting, or sunsetting a capability
+- level1: Developer Experience
+  level2:
+  - What Developer Experience (DevEx) encompasses
+  - Cognitive load in software engineering workflows
+  - Reducing required background knowledge while preserving understandability and diagnosability
+  - Discoverability, low barrier to entry, and cross-task consistency
+  - Clear feedback on progress, results, and remediation steps
+  - Reducing context switching and manual handoffs to other teams
+  - Integrating into existing developer tools and workflows
+  - Combining qualitative feedback with usage behavior metrics
+- level1: Platform Scope
+  level2:
+  - Selecting the first common workflows the platform should support
+  - Boundaries between shared platform capabilities and application business logic
+  - Capability catalog driven by demand rather than technology hype
+  - Leveraging existing tools, specialist teams, and services
+  - Distinguishing unified experience delivery from building everything in-house
+  - Appropriate abstraction levels for beginners and power users
+  - Supported cases, unsupported cases, and extension criteria
+  - Controlling scope so the platform remains sustainable long-term
+- level1: Platform Architecture
+  level2:
+  - Interface, workflow orchestration, and capability provider layers
+  - Distinguishing the platform control plane from application runtime environments
+  - Connecting tools via contracts and thin integration layers
+  - Single source of truth for configuration, state, and ownership
+  - Request flows, asynchronous processing, and result callbacks
+  - Desired state, actual state, and drift detection
+  - Limiting coupling between the platform and underlying systems
+  - Designing for capability extensibility while keeping a consistent interface
+  - Architecture documentation and trade-off decisions to record
+- level1: Self-Service
+  level2:
+  - How true self-service differs from submitting a ticket for manual fulfillment
+  - Input/output contracts and request preconditions
+  - Authentication, authorization checks, and pre-execution config validation
+  - Creating, inspecting, updating, and deleting resources across their lifecycle
+  - Handling long-running operations with request IDs and trackable status
+  - Idempotency so retried requests do not create unintended resources
+  - Partial failures, timeouts, cancellation, and retries
+  - Distinguishing full automation from intentional approval gates
+  - Exception paths when requests exceed supported capabilities
+  - Criteria to verify users can complete a task independently
+- level1: Golden Paths
+  level2:
+  - Golden paths combining templates, conventions, docs, and support
+  - Choosing a high-value journey to design the first golden path
+  - Scaffolding projects from templates and maintaining generated code
+  - Sensible defaults and minimizing required user choices
+  - Baking testing, security, and observability into the standard flow
+  - Balancing shared standards with application-specific characteristics
+  - Responsible escape hatches and off-path mechanisms
+  - Versioning templates and propagating improvements to existing projects
+  - Validating that golden paths are adopted for value rather than mandates
+- level1: User Interfaces
+  level2:
+  - When to use an API, CLI, portal, or in-repo integration
+  - Consistency of terminology and behavior across interfaces
+  - Capability discoverability and usage prerequisites
+  - Forms, parameter documentation, and actionable error messages
+  - End-to-end task tracking experience from request to final result
+  - Integrating with IDEs, CI/CD systems, and team collaboration tools
+  - Machine usability through well-defined API contracts
+  - Testing interfaces against real user tasks
+- level1: Software Catalog
+  level2:
+  - Questions a software catalog helps answer
+  - Metadata for services, libraries, resources, and owning teams
+  - Linking source code, documentation, deployments, and operational telemetry
+  - Dependency relationships and limits of auto-discovered graphs
+  - 'Service lifecycle and states: development, active, or deprecated'
+  - Ingesting metadata from authoritative sources to avoid duplicate manual entry
+  - Auditing missing, stale, or unowned catalog entries
+  - Distinguishing a discovery catalog from systems that provision resources directly
+- level1: Infrastructure and Environments
+  level2:
+  - On-demand resource provisioning via platform interfaces
+  - Infrastructure templates and configuration managed as code
+  - Development, testing, staging, and production environments
+  - Isolation boundaries across teams, projects, and environments
+  - Ephemeral environments, TTLs, and resource cleanup
+  - Per-environment configuration, secrets, and test data
+  - Quotas, capacity limits, and cloud provider constraints
+  - Managing drift between declared specs and actual provisioned resources
+  - Operational responsibility and decommissioning provisioned resources
+- level1: Application Delivery
+  level2:
+  - Offering build, test, and deploy as shared platform capabilities
+  - Contracts between application code and delivery pipelines
+  - Pipeline templates, reusable components, and customization rights
+  - Artifact management and tracing source versions to deployments
+  - Promoting a single artifact across environments with appropriate configuration
+  - Checkpoints and approval gates scaled to change risk
+  - Test feedback, deployment status, and execution evidence
+  - Rollbacks and distinguishing application recovery from data recovery
+  - Responsibility boundaries between platform teams and application owners
+- level1: Shared Services
+  level2:
+  - Identifying needs for data, messaging, storage, and observability
+  - Providing managed services without exposing every operational detail
+  - Service tiers and limits for each option
+  - Connection contracts, credentials, and integration configuration
+  - Managing versions, capacity, and changes to dependent services
+  - Distinguishing service provisioning from business data ownership
+  - Criteria for onboarding capabilities from specialist teams or vendors
+  - Decommissioning services and handling remaining data and access
+- level1: Security and Access Control
+  level2:
+  - Trust model between users, the platform, and underlying systems
+  - Identities for humans, groups, and automated workflows
+  - Role-based access, project scoping, and least-privilege principles
+  - Requester permissions versus delegated execution permissions
+  - Multi-tenant isolation and preventing cross-team access
+  - Issuing, rotating, and revoking secrets across their lifecycle
+  - Controlling administrative access and high-impact operations
+  - Audit logs and tracing the actor behind every change
+  - Incident response responsibilities when the platform or credentials are compromised
+- level1: Policies and Controls
+  level2:
+  - Guardrails in a self-service developer experience
+  - Distinguishing guidance, defaults, and mandatory constraints
+  - Policy as code and enforcement points
+  - Early validation at input time and enforcement at execution systems
+  - Clear policy violation messages with remediation guidance
+  - Time-bound exceptions with accountable owners and approval records
+  - Retaining audit evidence to satisfy organizational compliance requirements
+  - Testing and rolling out policy changes without unintended disruption
+- level1: Reliability
+  level2:
+  - The platform as a critical service many teams depend on
+  - SLIs and SLOs for platform capabilities
+  - Distinguishing platform reliability from user application reliability
+  - Measuring task completion rates, latency, and response quality
+  - Blast radius when a shared platform component fails
+  - Resource limits, isolation, and load shedding across teams
+  - Monitoring, alerting, and platform incident response workflows
+  - Graceful degradation when downstream dependencies are disrupted
+  - Backups, recovery drills, and protecting platform configuration data
+- level1: Platform Lifecycle
+  level2:
+  - Designing, building, and delivering capabilities through a controlled process
+  - Unit, integration, contract, and end-to-end task completion testing
+  - Versioning platform APIs, templates, and configurations
+  - Backward compatibility and migration windows for users
+  - Canary releases to small cohorts before broader rollout
+  - Automated upgrades with stop conditions and rollback triggers
+  - Updating underlying components while preserving user-facing contracts
+  - Change announcements, deprecation notices, and migration guides
+  - Retiring capabilities that no longer deliver value or cannot be maintained
+- level1: Organization and Collaboration
+  level2:
+  - Platform team charter and conditions for sustained investment
+  - Engineering, product, UX, and user enablement roles
+  - Responsibility models across platform, application, security, and ops teams
+  - Distinguishing temporary collaboration from long-term service delivery
+  - Capability SLAs and issue escalation paths
+  - Enabling learning and team self-sufficiency
+  - Inner-source contributions via docs, code, and integrations
+  - Empowering specialist teams to expose capabilities using shared standards
+  - Preventing the platform team from becoming a bottleneck for every change
+- level1: Adoption and Support
+  level2:
+  - Onboarding a new team or project onto the platform
+  - Task-oriented quickstart documentation
+  - How-to guides, reference docs, and troubleshooting playbooks
+  - Runnable examples and sandbox environments for self-paced learning
+  - Support channels, priority tiers, and response time expectations
+  - Capturing support issues to improve the product and documentation
+  - Collecting feedback from new, active, and churned teams
+  - Building a user community and sharing effective practices
+  - Migrating legacy projects via guided tracks and completion criteria
+- level1: Measuring Value
+  level2:
+  - Distinguishing user outcomes, engineering outputs, and team activities
+  - Establishing baselines before launching new capabilities
+  - Task completion time and human support wait time
+  - Time to first deployment for a new team or service
+  - Adoption, repeat usage, and task abandonment rates
+  - Success rate, stability, and feedback quality of self-service flows
+  - Developer satisfaction and cognitive load via qualitative feedback
+  - Connecting DORA delivery metrics to platform experience
+  - Attribution limits when multiple organizational factors change together
+  - Avoiding vanity metrics such as tool counts, page views, or lines of code
+  - Using measurement evidence to prioritize platform improvements
+- level1: Cost and Investment
+  level2:
+  - Costs of building, operating, supporting, and maintaining the platform
+  - User switching costs for learning and changing workflows
+  - Cost allocation by capability, team, or project
+  - Cost visibility and choosing showback or chargeback models
+  - Budgets, quotas, and alerts for orphaned resources
+  - Build vs. buy vs. integrating existing services
+  - Evaluating expected benefits alongside assumptions and required evidence
+  - Balancing cost savings with reliability and developer experience quality
+- level1: Incremental Rollout
+  level2:
+  - Surveying current tools, workflows, and existing capabilities
+  - Selecting a pilot team and a verifiable problem
+  - Building a minimum viable platform for one priority journey
+  - Piloting self-service flows and logging real-world friction
+  - Expanding based on recurring demand and support capacity
+  - Driving adoption through delivered value and user trust
+  - Assessing investment, adoption, interfaces, operations, and metrics across dimensions
+  - Using maturity models to pick context-appropriate improvements
+  - Recognizing risks of overbuilding, tool lock-in, or over-abstraction
+  - Adjusting scope and success criteria across iteration cycles
+- level1: Capstone Practice
+  level2:
+  - Surveying repetitive tasks and framing a development team problem
+  - Mapping a user journey with wait points and shareable steps
+  - Proposing value and MVP platform scope for a concrete context
+  - Designing a self-service contract for creating a test environment
+  - Designing a golden path for service scaffolding and delivery
+  - Building a service catalog with owners, dependencies, and required docs
+  - Assigning responsibilities across application, platform, and security teams
+  - Simulating failed workflows and designing actionable user feedback
+  - Setting baselines and pre/post-pilot measurement plans
+  - Evaluating proposals across experience, reliability, access control, and cost
+  - Planning a pilot, gathering feedback, and iterating for the next cycle

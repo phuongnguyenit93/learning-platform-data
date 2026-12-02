@@ -1,0 +1,286 @@
+menu:
+- level1: Overview
+  level2:
+  - What Technical Debt Is in Software Design
+  - What the Loan, Principal, and Interest Metaphor Explains
+  - Short-Term Gains and Future Modification Obligations
+  - Distinguishing Technical Debt from Bugs, Missing Features, and Maintenance
+  - Distinguishing Technical Debt from Legacy Code, Bad Design, and Personal Taste
+  - Why Technical Debt Can Exist Inside a Working System
+  - Lifecycle from Incurrence and Identification to Remediation or Acceptance
+- level1: Sources of Technical Debt
+  level2:
+  - Deliberate Trade-Offs to Validate Products or Meet Deadlines
+  - Underinformed Decisions and Debt Discovered Through Learning
+  - Distinguishing Deliberate Trade-Offs from Reckless Shortcuts
+  - Changing Requirements and Outdated Design Assumptions
+  - Scale Growth Exposing Limits of Initial Solutions
+  - Missing Feedback, Tests, and Ownership Causing Debt Accumulation
+  - Local Team Optimizations Creating System-Wide Costs
+  - Premature Complexity and Over-Generalization Beyond Needs
+- level1: Technical Debt Taxonomy
+  level2:
+  - Code Debt and Design Debt in Module Structure
+  - Architectural Debt in Boundaries, Dependencies, and Deployment
+  - Test Debt Reducing Safe Changeability
+  - Data and Contract Debt Hindering System Evolution
+  - Dependency, Build Tooling, and Runtime Platform Debt
+  - Documentation, Knowledge, and Observability Debt
+  - Security Debt in System Design and Safeguards
+  - Process Debt Directly Impacting Technical Quality
+  - Issues Spanning Multiple Debt Types and Avoiding Duplicate Tracking
+- level1: Cost Modeling
+  level2:
+  - Estimating Principal as Remediation Effort Within a Defined Scope
+  - Identifying Interest as Extra Effort During Fixes and Feature Work
+  - Distinguishing Recurring Drag from Incident Loss Risk
+  - Opportunity Cost When Debt Slows Valuable Changes
+  - Compounding Debt, Amplifiers, and Interdependent Debt Items
+  - How Change Frequency Drives Actual Interest Paid
+  - Why Debt in Rarely Touched Components May Not Need Immediate Fixes
+  - Limits of the Financial Metaphor and Estimation Uncertainty
+  - Comparing Costs of Keeping, Mitigating, Repaying, or Retiring Components
+- level1: Design Indicators
+  level2:
+  - Code Smells as Investigation Signals Rather Than Automatic Verdicts
+  - Classes or Modules Holding Too Many Responsibilities
+  - Tight Coupling and Low Internal Cohesion
+  - Dependency Cycles and Inverted Boundary Dependencies
+  - Small Changes Forcing Edits Across Many Places
+  - Unrelated Reasons to Change Concentrated in One Component
+  - Duplicated Business Rules Leading to Divergent Fixes
+  - Leaky Abstractions, Branching, and Piling Special Cases
+  - Shared State, Hidden Side Effects, and Implicit Call Ordering
+  - Evaluating Signals in Change Context Instead of Mechanical Thresholds
+- level1: Architectural Debt
+  level2:
+  - Domain Boundaries Misaligned with Business Responsibilities
+  - Shared Data Preventing Independent Component Changes
+  - Deployments Requiring Multi-Team Coordination for Small Changes
+  - Infrastructure or Vendor Dependencies Leaking into Core Logic
+  - Architectural Decisions No Longer Meeting Quality Requirements
+  - Detecting Architecture Erosion via Drift from Agreed Rules
+  - Distributed Systems Still Coupled Like a Monolith
+  - Distinguishing Architectural Debt from Unproven Scaling Needs
+- level1: Test Debt
+  level2:
+  - Missing Behavioral Evidence Before Changing Design
+  - Brittle Tests Coupled to Implementation Details
+  - Slow Test Suites Extending Feedback Loops
+  - Flaky Tests Eroding Confidence in Results
+  - Environment and Data Dependencies Making Tests Hard to Reproduce
+  - Missing Contract Tests at Component Boundaries
+  - Coverage Gaps in Critical Business Flows
+  - Why High Code Coverage Does Not Guarantee Low Test Debt
+- level1: Data and Contract Debt
+  level2:
+  - Data Schemas Obscuring Rules and Ownership
+  - Duplicate or Corrupted Data and Missing Consistency Constraints
+  - Multiple Services Writing to Shared Data Structures
+  - APIs Exposing Storage Models or Internal Details
+  - Contracts Lacking Compatibility and Deprecation Policies
+  - Event Formats Missing Versioning or Stable Semantics
+  - Unremoved Translation Shims and Compatibility Branches
+  - Assessing Consumer Impact Before Labeling a Contract as Debt
+- level1: Platform and Infrastructure Debt
+  level2:
+  - Libraries and Runtimes Too Painful to Upgrade
+  - Platform Customizations Increasing Long-Term Maintenance Costs
+  - Build Pipelines Lacking Reproducibility and Fast Feedback
+  - Inconsistent Environment Config Causing Hard-to-Diagnose Bugs
+  - Deployments, Rollbacks, and Recovery Relying on Manual Steps
+  - Missing Observability Prolonging Investigation and Remediation
+  - Stale Documentation and Single-Person Knowledge Silos
+  - Identifying Debt Requiring Security and Operations Alignment
+  - Distinguishing Schedulable Security Debt from Urgent Vulnerabilities
+- level1: Detection and Evidence
+  level2:
+  - Combining Code Reviews, Team Feedback, and Operational Data
+  - Collecting Real Changes Slowed Down by Current Structure
+  - Analyzing Recurring Bugs and Regression-Prone Areas
+  - Using Static Analysis to Surface Investigation Candidates
+  - Reading Dependency Graphs Against Module Boundaries
+  - Auditing Manual Workarounds and Long-Lived Exception Paths
+  - Cataloging Debt Recorded in TODO, FIXME, and Temporary Notes
+  - Interviewing Maintainers to Uncover Costs Invisible to Tools
+  - Separating Observations, Root-Cause Hypotheses, and Verified Facts
+- level1: Hotspot Analysis
+  level2:
+  - Combining Change Frequency and Complexity to Find Hotspots
+  - Mining Git History to Identify Co-Changing Files
+  - Distinguishing Large Stable Files from Frequent Bottlenecks
+  - Correlating Code Churn with Defects, Fix Time, and Teams
+  - Spotting Knowledge Gaps and Handoff Risk Areas
+  - Filtering Noise from Generated Code, Formatting, and File Moves
+  - Limits of Commit History When Inferring Design Causes
+  - Using Hotspots to Scope Audits Rather Than Rank People
+- level1: Impact Assessment
+  level2:
+  - Identifying Affected Business Behaviors and Quality Attributes
+  - Measuring Overhead Effort Across Comparable Changes
+  - Forecasting How Often Debt Will Be Touched
+  - Assessing Blast Radius and Failure Consequences
+  - Distinguishing Severity, Urgency, and Confidence
+  - Estimating Effort as Ranges with Explicit Assumptions
+  - Running Time-Boxed Spikes to Reduce Unknowns
+  - Evaluating Reversibility and Alternative Options
+  - Accounting for Migration, Training, and Dual-Run Costs
+  - Validating Evidence Before Turning Estimates into Commitments
+- level1: Technical Debt Register
+  level2:
+  - Describing Debt with Concrete Symptoms and Reproducible Evidence
+  - Documenting Code Scope, Systems, and Impacted Stakeholders
+  - Capturing Decision Context and Original Short-Term Trade-Offs
+  - Recording Impact, Risk, Assumptions, and Uncertainty
+  - Assigning Owner, Contributors, and Decision Makers
+  - Documenting Keep, Mitigate, or Remediate Options
+  - Setting Action Triggers and Scheduled Review Dates
+  - Defining Completion Criteria and Required Verification Evidence
+  - Linking Debt Records to Issues, ADRs, and Related Changes
+- level1: Prioritization
+  level2:
+  - Prioritizing by Product Impact and Upcoming Roadmap Changes
+  - Balancing Interest Drag, Risk, Effort, and Uncertainty
+  - Identifying Debt Blocking Multiple Initiatives or Teams
+  - Accounting for Dependency Ordering Among Debt Items
+  - Distinguishing Urgent Remediation from Schedulable Refactoring
+  - Evaluating Expected Payoff and Payback Period with Clear Assumptions
+  - Using Scoring to Guide Discussion Without False Precision
+  - Weighing Opportunistic Cleanup During Active Feature Edits
+  - Deciding to Leave Debt Unpaid When Cost Exceeds Provable Benefit
+- level1: Remediation Planning
+  level2:
+  - Setting Concrete Cost- or Risk-Reduction Goals per Iteration
+  - Breaking Remediation into Small Independently Verifiable Steps
+  - Separating Preparation, Cutover, and Legacy Cleanup Phases
+  - Sequencing Work Around Dependencies and Team Capacity
+  - Scheduling Debt Repayment Alongside Product Delivery
+  - Allocating Capacity Based on Evidence Rather Than Fixed Quotas
+  - Defining Checkpoints, Rollback Conditions, and De-Scoping Options
+  - Stopping or Pivoting When Evidence Fails to Confirm Benefits
+- level1: Product Alignment
+  level2:
+  - Framing Debt in Terms of Delivery Speed, Incidents, and Change Cost
+  - Comparing Options by Benefit, Risk, and Decision Deadlines
+  - Distinguishing Mandatory Fixes from Deferrable Improvements
+  - Making Trade-Offs Explicit When Compressing Timelines or Scope
+  - Agreeing on Risk Acceptance Accountability and Review Dates
+  - Advocating for Risk Reduction Without Unfounded Promises
+  - Reporting Outcomes with Evidence Rather Than Lines Changed
+- level1: Safe Change Mechanics
+  level2:
+  - Mapping Preserved Behaviors and Impacted Boundaries
+  - Writing Characterization Tests to Lock Down Current Behavior
+  - Using Golden Master Baselines and Controlling Non-Determinism
+  - Introducing Seams to Test Hard-to-Change Code
+  - Adding Contract and Regression Tests Scaled to Risk
+  - Separating Behavior-Preserving Refactoring from Feature Changes
+  - Keeping Changes Small for Easier Review and Regression Isolation
+  - Preparing Observability, Controlled Rollout, and Rollback Plans
+  - Handling Buggy Legacy Behavior via Explicit Evidence-Backed Decisions
+- level1: Design Refactoring
+  level2:
+  - Splitting Responsibilities and Clarifying Class or Module Boundaries
+  - Breaking Dependency Cycles and Aligning Dependency Direction
+  - Moving Business Rules Back to Their Proper Owners
+  - Eliminating Duplication Once Shared Abstractions Stabilize
+  - Replacing Wrong Abstractions with Simpler Models
+  - Making State, Side Effects, and Execution Order Explicit
+  - Isolating Infrastructure Dependencies from Testable Logic
+  - Simplifying Complex Conditionals with Context-Fit Models
+  - Removing Dead Code, Unused Config, and Obsolete Paths
+  - Verifying Reduced Cost of Change Instead of Cosmetic Neatness
+- level1: Architectural Evolution
+  level2:
+  - Defining a Sufficient Target Architecture for Proven Needs
+  - Introducing Transition Boundaries to Limit Blast Radius
+  - Replacing Implementations Gradually via Branch by Abstraction
+  - Incrementally Replacing Legacy Systems with the Strangler Fig Pattern
+  - Protecting Domain Models with an Anti-Corruption Layer
+  - Decoupling Data and Deployment Dependencies Across Components
+  - Designing Coexistence Paths Without Prolonged Intermediate States
+  - Comparing Incremental Evolution vs. Full System Rewrites
+  - Setting Migration Exit Criteria and Retiring Temporary Architecture
+- level1: Contract and Data Migration
+  level2:
+  - Inventorying Consumers of APIs, Events, and Data Structures
+  - Extending Contracts Before Migrating Consumers to New Versions
+  - Applying Expand-Contract for Backward-Compatible Transitions
+  - Planning Data Migrations and Verifying Completeness and Consistency
+  - Evaluating Risks of Dual-Writing to Old and New Structures
+  - Reconciling Results Between Legacy and New Execution Paths
+  - Handling Rollbacks When Data Changes Are Not Directly Reversible
+  - Deprecating and Removing Old Versions After Confirming Zero Consumers
+- level1: Outcome Verification
+  level2:
+  - Verifying Completion Criteria Against Implemented Changes
+  - Proving Behavioral Equivalence via Tests and Production Telemetry
+  - Comparing Effort on Similar Changes Before and After
+  - Measuring Reduced Coupling, Manual Toil, and Improved Testability
+  - Checking Whether Cost or Risk Shifted to Another Team
+  - Detecting New Debt Introduced by the Remediation Itself
+  - Closing Records Only After Removing Shims and Updating Docs
+  - Monitoring Over Time to Confirm Gains Are Sustained
+- level1: Preventing Accumulation
+  level2:
+  - Adding Maintainability and Testability to Definition of Done
+  - Conducting Design Reviews at High-Impact Boundaries
+  - Recording Decisions, Assumptions, and Expiry Dates for Workarounds
+  - Using Architecture Tests to Guard Agreed Dependency Rules
+  - Configuring Context-Appropriate Quality Gates
+  - Keeping Builds and Tests Fast Enough for Continuous Use
+  - Sharing Maintenance Ownership and Refreshing Knowledge
+  - Reviewing Hand-Written, Generated, and AI-Assisted Code Equally
+  - Avoiding Over-Engineering and Boilerplate in Prevention Efforts
+- level1: Debt Governance
+  level2:
+  - Maintaining a Scoped Debt Portfolio with Clear Ownership
+  - Reviewing Debt on Cadence and When Triggers Fire
+  - Aligning Debt Management with ADRs and Product Evolution
+  - Defining Who Can Create, Accept, Defer, and Close Debt Items
+  - Governing Exceptions and Extensions for Temporary Workarounds
+  - Pruning Duplicate, Obsolete, or Zero-Impact Debt Entries
+  - Coordinating Cross-Team Debt with Shared Accountability
+  - Aligning Incentives to Avoid Rewarding Create-Then-Fix Loops
+- level1: Sustainable Measurement
+  level2:
+  - Establishing Baselines Before Launching Debt Reduction Initiatives
+  - Tracking Cost of Change and Team Delivery Lead Time
+  - Tracking Recurring Defects, Rework, and Design Friction
+  - Correlating Structural Code Metrics with Maintainer Experience
+  - Tracking Debt Creation, Burn-Down, and Re-Emergence Rates
+  - Distinguishing Debt Item Counts from Actual Exposure and Risk
+  - Accounting for Scope Changes or Tooling Shifts in Metrics
+  - Avoiding Single Quality Scores to Rank Engineering Teams
+- level1: Common Pitfalls
+  level2:
+  - Labeling Disliked Code as Technical Debt Without Evidence
+  - Equating Every Static Analysis Warning with Mandatory Rework
+  - Cherry-Picking Trivial Cleanups Just to Close More Tickets
+  - Promising Cost Savings Without Baselines or Explicit Assumptions
+  - Triggering Full Rewrites to Avoid Understanding Legacy Behavior
+  - Leaving Shims, Feature Flags, and Compatibility Paths Indefinitely
+  - Deferring Debt Forever or Demanding Zero Debt Before Shipping
+  - Turning Debt Debates Personal Instead of Focusing on Product Goals
+  - Gaming Metrics by Relaxing Rules or Suppressing Warnings
+- level1: Guided Practice
+  level2:
+  - Spotting Debt Signals in a Module with Multiple Reasons to Change
+  - Gathering Evidence from Bug History and Feature Delivery Logs
+  - Writing a Debt Record with Assumptions, Owner, and Done Criteria
+  - Comparing Debt Items by Impact, Risk, and Effort
+  - Building Behavioral Tests Before Splitting Responsibilities
+  - Breaking Dependency Cycles Through Small Incremental Steps
+  - Planning a Contract Migration with a Coexistence Phase
+  - Measuring Before-and-After Results to Close or Iterate
+  - Writing an ADR Documenting Accepted Debt and Review Conditions
+- level1: Comprehensive Case Studies
+  level2:
+  - When an MVP Workaround Becomes a Long-Term Production Core
+  - A Central Module Forcing Every Feature to Edit Multiple Places
+  - Low-Defect Debt That Quietly Drags Down Every Delivery
+  - Test Debt Making Minor Design Tweaks High-Risk
+  - Multiple Services Forced into Lockstep Deploys by Shared Data
+  - Platform Upgrades Blocked by Old Customizations and Dependencies
+  - A Debt Program Closing Many Tasks Without Lowering Change Cost
+  - Decision Checklist for Keeping, Mitigating, Remediating, or Retiring Debt

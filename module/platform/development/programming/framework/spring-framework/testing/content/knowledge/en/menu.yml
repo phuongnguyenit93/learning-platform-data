@@ -1,419 +1,419 @@
 menu:
-- level1: Bức tranh kiểm thử
+- level1: Testing Landscape
   level2:
-  - Kiểm thử là gì và bằng chứng mà một bài kiểm thử cung cấp
-  - Rủi ro cần kiểm chứng trong ứng dụng dùng Spring
-  - Vai trò của Spring Test bên cạnh JUnit và thư viện assertion
-  - Phân biệt kiểm thử đơn vị, tích hợp và toàn hệ thống
-  - Ranh giới giữa thành phần nghiệp vụ, container và hạ tầng ngoài
-  - Chi phí, tốc độ phản hồi và độ tin cậy của từng cấp kiểm thử
-  - Từ yêu cầu hành vi đến tình huống thành công và thất bại
-  - Quan hệ giữa khả năng kiểm thử và thiết kế Dependency Injection
-  - Luồng học từ đối tượng Java đến HTTP và tài nguyên thật
-  - Phạm vi Spring Framework Testing so với công cụ Spring Boot
-- level1: Thiết kế bài kiểm thử
+  - What Testing Is and What Evidence a Test Provides
+  - Risks to Verify in a Spring Application
+  - Role of Spring Test Alongside JUnit and Assertion Libraries
+  - Distinguishing Unit, Integration, and End-to-End Tests
+  - Boundaries Between Business Components, the Container, and External Infrastructure
+  - Cost, Feedback Speed, and Confidence of Each Test Level
+  - From Behavioral Requirements to Success and Failure Scenarios
+  - Relationship Between Testability and Dependency Injection Design
+  - Learning Path from Plain Java Objects to HTTP and Real Infrastructure
+  - Scope of Spring Framework Testing vs. Spring Boot Test Tooling
+- level1: Test Design
   level2:
-  - Chọn một hành vi có thể quan sát làm mục tiêu
-  - Cấu trúc chuẩn bị, thực thi và xác nhận
-  - Xác định điều kiện đầu vào và kết quả mong đợi
-  - Phân vùng tương đương, giá trị biên và dữ liệu không hợp lệ
-  - Kiểm tra kết quả, trạng thái và tác dụng phụ
-  - Dữ liệu chuẩn bị (fixture) tối thiểu và dễ đọc
-  - Đặt tên thể hiện điều kiện và hành vi
-  - Độc lập với thứ tự chạy và dữ liệu của bài khác
-  - Tránh sao chép thuật toán triển khai vào phép kiểm tra
-  - 'Chu trình TDD: thất bại có ý nghĩa, sửa và tái cấu trúc'
+  - Targeting a Single Observable Behavior per Test
+  - Arrange, Act, and Assert Structure
+  - Defining Input Preconditions and Expected Outcomes
+  - Equivalence Partitioning, Boundary Values, and Invalid Inputs
+  - Verifying Return Values, State Changes, and Side Effects
+  - Minimal and Readable Test Fixtures
+  - Naming Tests to Express Conditions and Expected Behavior
+  - Execution-Order Independence and Test Data Isolation
+  - Avoiding Duplicating Production Algorithms in Test Assertions
+  - 'TDD Cycle: Meaningful Failure, Fix, and Refactoring'
 - level1: JUnit Jupiter
   level2:
-  - JUnit Platform, Jupiter và công cụ thực thi kiểm thử
-  - Thiết lập dependency kiểm thử và đồng bộ phiên bản JUnit với Spring Test
-  - Vòng đời @Test, @BeforeEach, @AfterEach, @BeforeAll và @AfterAll
-  - Vòng đời test instance và trạng thái chia sẻ
-  - Assertions cho giá trị, tập hợp và ngoại lệ
-  - assertAll và thông báo lỗi giúp chẩn đoán
-  - ParameterizedTest cho ma trận dữ liệu
-  - Nested test để nhóm các tình huống
-  - Tag và điều kiện bật hoặc tắt kiểm thử
-  - Timeout thông thường so với timeout đổi luồng
-  - Extension và cách SpringExtension tham gia vòng đời
-- level1: Kiểm thử đơn vị
+  - JUnit Platform, Jupiter, and Test Runners
+  - Setting Up Test Dependencies and Aligning JUnit with Spring Test
+  - Lifecycle of @Test, @BeforeEach, @AfterEach, @BeforeAll, and @AfterAll
+  - Test Instance Lifecycle and Shared State
+  - Assertions for Values, Collections, and Exceptions
+  - assertAll and Diagnostic Failure Messages
+  - '@ParameterizedTest for Input Matrices'
+  - '@Nested Tests for Grouping Scenarios'
+  - Tags and Conditional Test Execution
+  - Standard Timeouts vs. Preemptive Thread-Switching Timeouts
+  - Extensions and How SpringExtension Hooks Into the Lifecycle
+- level1: Unit Testing
   level2:
-  - Tạo đối tượng nghiệp vụ trực tiếp bằng constructor
-  - Tiêm thành phần cộng tác mà không khởi động ApplicationContext
-  - Kiểm thử service qua hợp đồng công khai
-  - Kiểm thử quy tắc validation và chuyển đổi dữ liệu thuần
-  - Kiểm thử nhánh thành công, lỗi và ngoại lệ
-  - Thay đồng hồ, bộ sinh ID và dữ liệu ngẫu nhiên bằng phụ thuộc kiểm soát được
-  - Xác nhận tác dụng phụ qua một cổng giao tiếp
-  - Phân biệt lỗi nghiệp vụ với lỗi thành phần cộng tác
-  - Khi kiểm thử đơn vị không đủ để xác nhận cấu hình Spring
-  - Giữ bài kiểm thử nhanh và không phụ thuộc mạng
-- level1: Mock, Stub và Spy
+  - Instantiating Business Objects Directly via Constructors
+  - Injecting Collaborators Without Starting ApplicationContext
+  - Testing Services Through Their Public Contract
+  - Testing Pure Validation Rules and Data Mappers
+  - Testing Success, Error, and Exception Paths
+  - Replacing Clocks, ID Generators, and Randomness with Controllable Dependencies
+  - Verifying Side Effects Across an Outbound Port
+  - Distinguishing Business Errors from Collaborator Failures
+  - When Unit Tests Are Insufficient to Verify Spring Configuration
+  - Keeping Unit Tests Fast and Network-Free
+- level1: Mocks, Stubs, and Spies
   level2:
-  - Phân biệt đối tượng thật, fake, stub, mock và spy
-  - Chọn thành phần cần thay thế ở ranh giới bài kiểm thử
-  - Tạo Mockito mock và khai báo dữ liệu trả về
-  - Thiết lập ngoại lệ từ thành phần được giả lập
-  - Argument matcher và dữ liệu đầu vào chính xác
-  - ArgumentCaptor để kiểm tra dữ liệu đã gửi
-  - verify số lần gọi và các tương tác quan trọng
-  - Spy gọi hành vi thật và nguy cơ tác dụng phụ khi thiết lập
-  - Reset trạng thái, strict stubbing và cấu hình thừa
-  - Tránh xác nhận mọi lời gọi nội bộ làm bài kiểm thử dễ vỡ
-- level1: Tiện ích Spring Test
+  - Distinguishing Real Objects, Fakes, Stubs, Mocks, and Spies
+  - Choosing Which Collaborators to Replace at the Test Boundary
+  - Creating Mockito Mocks and Stubbing Return Values
+  - Stubbing Exceptions from Mocked Collaborators
+  - Argument Matchers and Exact Input Matching
+  - Using ArgumentCaptor to Inspect Outgoing Arguments
+  - Verifying Invocation Counts and Key Interactions
+  - Spies Calling Real Methods and Stubbing Side-Effect Risks
+  - Resetting Mocks, Strict Stubbing, and Unnecessary Stubs
+  - Avoiding Brittle Tests That Verify Every Internal Call
+- level1: Spring Test Utilities
   level2:
-  - MockEnvironment và MockPropertySource
-  - MockHttpServletRequest, MockHttpServletResponse và MockHttpSession
-  - MockServletContext và đối tượng Servlet mô phỏng
-  - MockServerHttpRequest, MockServerHttpResponse và MockServerWebExchange
-  - ReflectionTestUtils và giới hạn phụ thuộc chi tiết riêng tư
-  - AopTestUtils để truy cập target khi cần kiểm tra mock sau proxy
-  - ModelAndViewAssert cho controller trả về view
-  - Các tiện ích so sánh JSON, XML và tài nguyên
-  - Khác biệt giữa mock đối tượng API và máy chủ HTTP thật
-  - Phụ thuộc Servlet, reactive và thư viện phụ trợ theo phiên bản Spring
+  - MockEnvironment and MockPropertySource
+  - MockHttpServletRequest, MockHttpServletResponse, and MockHttpSession
+  - MockServletContext and Mock Servlet Objects
+  - MockServerHttpRequest, MockServerHttpResponse, and MockServerWebExchange
+  - ReflectionTestUtils and the Risks of Coupling to Private Internals
+  - AopTestUtils for Unwrapping Targets Behind AOP Proxies
+  - ModelAndViewAssert for View-Returning Controllers
+  - JSON, XML, and Resource Comparison Utilities
+  - Mock Servlet/Reactive APIs vs. Real HTTP Servers
+  - Servlet, Reactive, and Helper Library Dependencies by Spring Version
 - level1: TestContext Framework
   level2:
-  - Vấn đề nạp cấu hình và quản lý kiểm thử tích hợp
-  - Vai trò TestContext, TestContextManager và TestExecutionListener
-  - TestContextBootstrapper, ContextLoader và SmartContextLoader
-  - Vòng đời lớp, test instance và phương thức kiểm thử
-  - SpringExtension với JUnit Jupiter
-  - '@SpringJUnitConfig và cấu hình rút gọn'
-  - '@SpringJUnitWebConfig cho kiểm thử web'
-  - Danh sách listener mặc định và trách nhiệm của chúng
-  - Phân biệt vòng đời kiểm thử với vòng đời ApplicationContext
-  - Quan hệ với hỗ trợ JUnit 4 và TestNG trong mã cũ
-- level1: Cấu hình ApplicationContext
+  - Configuration Loading and Integration Test Management Challenges
+  - Roles of TestContext, TestContextManager, and TestExecutionListener
+  - TestContextBootstrapper, ContextLoader, and SmartContextLoader
+  - Test Class, Test Instance, and Test Method Lifecycles
+  - SpringExtension with JUnit Jupiter
+  - '@SpringJUnitConfig and Composed Configuration'
+  - '@SpringJUnitWebConfig for Web Integration Tests'
+  - Default TestExecutionListeners and Their Responsibilities
+  - Distinguishing Test Lifecycle from ApplicationContext Lifecycle
+  - Relationship to Legacy JUnit 4 and TestNG Support
+- level1: ApplicationContext Configuration
   level2:
-  - '@ContextConfiguration với lớp cấu hình Java'
-  - Nạp cấu hình XML và tài nguyên classpath
-  - Nạp Groovy script trong các dự án dùng cấu hình Groovy
-  - Phát hiện cấu hình mặc định khi không chỉ định rõ
-  - Lớp cấu hình lồng và phạm vi bean được nạp
-  - Kết hợp component class, XML và @Import
-  - Kế thừa cấu hình từ lớp cha
-  - ContextInitializer để chuẩn bị trước khi refresh
-  - ContextCustomizer và tác động tới cấu hình kiểm thử
-  - '@ContextHierarchy cho quan hệ cha con'
-  - Tên tầng context và quy tắc hợp nhất hoặc ghi đè
-  - Chỉ nạp các thành phần cần cho rủi ro đang kiểm chứng
-  - Phân biệt đối tượng kiểm thử với bean do context quản lý
-- level1: Profile và thuộc tính
+  - '@ContextConfiguration with Java Configuration Classes'
+  - Loading XML Configuration and Classpath Resources
+  - Loading Groovy Configuration Scripts
+  - Default Configuration Discovery When Locations Are Omitted
+  - Nested Configuration Classes and Bean Loading Scope
+  - Combining Component Classes, XML, and @Import
+  - Configuration Inheritance from Superclasses
+  - ApplicationContextInitializer for Pre-Refresh Setup
+  - ContextCustomizer and Its Impact on Test Configuration
+  - '@ContextHierarchy for Parent-Child Contexts'
+  - Named Context Tiers and Merging or Overriding Rules
+  - Loading Only the Beans Needed for the Risk Under Test
+  - Distinguishing the Test Instance from Context-Managed Beans
+- level1: Profiles and Properties
   level2:
-  - '@ActiveProfiles và lựa chọn bean theo môi trường kiểm thử'
-  - Kế thừa profile và ActiveProfilesResolver
-  - '@TestPropertySource với tệp hoặc thuộc tính trực tiếp'
-  - Thứ tự ưu tiên của các nguồn cấu hình
-  - '@DynamicPropertySource cho địa chỉ và cổng cấp khi chạy'
-  - DynamicPropertyRegistry và giá trị được cung cấp động
-  - DynamicPropertyRegistrar theo phiên bản Spring hỗ trợ
-  - Giới hạn dữ liệu động khi context được dùng chung
-  - Không dùng cấu hình kiểm thử để che cấu hình sản xuất bị lỗi
-  - Tách bí mật, môi trường và dữ liệu của mỗi bộ kiểm thử
-- level1: Cache và vòng đời context
+  - '@ActiveProfiles and Selecting Beans per Test Environment'
+  - Profile Inheritance and ActiveProfilesResolver
+  - '@TestPropertySource with Property Files or Inline Properties'
+  - Property Source Precedence Order
+  - '@DynamicPropertySource for Runtime-Assigned URLs and Ports'
+  - DynamicPropertyRegistry and Dynamically Supplied Values
+  - DynamicPropertyRegistrar in Supported Spring Versions
+  - Limits of Dynamic Properties When Sharing ApplicationContext
+  - Avoiding Test Overrides That Mask Broken Production Config
+  - Separating Secrets, Environment Config, and Data per Test Suite
+- level1: Context Caching and Lifecycle
   level2:
-  - Tại sao TestContext giữ lại ApplicationContext để dùng chung
-  - Các thành phần tạo khóa context cache
-  - Thuộc tính, profile, bean override và việc phân mảnh cache
-  - Phạm vi cache trong cùng JVM và ảnh hưởng của fork process
-  - Giới hạn kích thước cache và loại bỏ context ít dùng
-  - Đọc log thống kê context cache
-  - '@DirtiesContext khi kiểm thử làm hỏng trạng thái dùng chung'
-  - Thời điểm đóng context trước hoặc sau lớp hay phương thức
-  - Phạm vi hierarchyMode khi làm bẩn context phân cấp
-  - Context failure threshold và cách tìm nguyên nhân lỗi đầu tiên
-  - Đóng context, tác vụ nền và tài nguyên đang sử dụng
-  - Tránh khởi động lại context chỉ để dọn dữ liệu nghiệp vụ
-- level1: Tiêm phụ thuộc kiểm thử
+  - Why TestContext Caches and Reuses ApplicationContext
+  - Components That Form the Context Cache Key
+  - Properties, Profiles, Bean Overrides, and Cache Fragmentation
+  - In-JVM Cache Scope and Forked Process Impact
+  - Cache Size Limits and LRU Eviction
+  - Reading Context Cache Statistics Logs
+  - '@DirtiesContext When a Test Mutates Shared State'
+  - Closing Context Before or After Test Class or Method
+  - hierarchyMode Scope When Dirtying Hierarchical Contexts
+  - Context Failure Threshold and Finding the Root Startup Error
+  - Context Shutdown, Background Tasks, and Active Resources
+  - Avoiding Context Restarts Just to Clean Business Data
+- level1: Test Dependency Injection
   level2:
-  - '@Autowired cho field, setter và constructor của test'
-  - '@TestConstructor và chế độ tự tiêm constructor'
-  - Tiêm tham số phương thức bằng SpringExtension
-  - '@Qualifier khi nhiều bean cùng kiểu'
-  - Tiêm ApplicationContext và Environment
-  - Kết hợp tham số Spring với ParameterResolver khác
-  - PER_CLASS, test instance và context được khởi tạo lại
-  - Tiêm phụ thuộc trong lớp kiểm thử lồng
-  - Tránh dùng Dependency Injection như bằng chứng duy nhất rằng nghiệp vụ đúng
-  - Nhận biết lỗi thiếu bean khác với lỗi assertion
-- level1: Thay bean trong kiểm thử
+  - '@Autowired on Test Fields, Setters, and Constructors'
+  - '@TestConstructor and Automatic Constructor Injection Modes'
+  - Method Parameter Injection via SpringExtension
+  - '@Qualifier When Multiple Beans Share a Type'
+  - Injecting ApplicationContext and Environment
+  - Combining Spring Parameters with Other ParameterResolvers
+  - PER_CLASS Lifecycle, Test Instances, and Context Reloads
+  - Dependency Injection in @Nested Test Classes
+  - Avoiding Using Wiring Success as Proof of Business Correctness
+  - Distinguishing Missing-Bean Failures from Assertion Failures
+- level1: Bean Overrides in Tests
   level2:
-  - Chọn bean thật, bean thử nghiệm hoặc Mockito mock
-  - '@TestBean và phương thức tạo đối tượng thay thế'
-  - '@MockitoBean và thay thế thành phần cộng tác trong context'
-  - '@MockitoSpyBean và quan sát hành vi của bean thật'
-  - Chọn bean theo kiểu, tên và qualifier
-  - REPLACE, REPLACE_OR_CREATE và WRAP
-  - Yêu cầu bean phải tồn tại và tránh tạo mock ngoài dự kiến
-  - Phạm vi singleton, FactoryBean và khác biệt theo phiên bản
-  - Tương tác giữa bean override với Spring AOP proxy
-  - Cách stubbing và verify khi spy nằm sau proxy
-  - Reset mock và an toàn khi chạy kiểm thử song song
-  - Phân biệt annotation của Spring Framework với @MockBean/@SpyBean của Spring Boot
-- level1: Annotation dùng lại
+  - Choosing Real Beans, Test Doubles, or Mockito Mocks
+  - '@TestBean and Factory Methods for Replacement Beans'
+  - '@MockitoBean for Replacing Collaborators in the Context'
+  - '@MockitoSpyBean for Observing Real Bean Behavior'
+  - Target Bean Selection by Type, Name, and Qualifier
+  - 'Override Modes: REPLACE, REPLACE_OR_CREATE, and WRAP'
+  - Requiring Existing Beans to Prevent Unintended Mock Creation
+  - Singleton Scope, FactoryBean, and Version Differences
+  - Interaction Between Bean Overrides and Spring AOP Proxies
+  - Stubbing and Verifying When a Spy Sits Behind a Proxy
+  - Mock Reset Timing and Safety Under Parallel Execution
+  - Spring Framework Bean Overrides vs. Spring Boot @MockBean/@SpyBean
+- level1: Reusable Test Annotations
   level2:
-  - Meta-annotation và annotation tổ hợp cho kiểm thử
-  - Đóng gói SpringExtension và cấu hình context chung
-  - '@AliasFor khi cần công khai thuộc tính cấu hình'
-  - Kế thừa annotation và ảnh hưởng của lớp lồng
-  - '@NestedTestConfiguration để kiểm soát kế thừa cấu hình'
-  - '@EnabledIf, @DisabledIf và điều kiện từ Spring'
-  - Giữ annotation tổ hợp đơn giản và dễ truy tìm
-  - Tránh lớp cha kiểm thử lớn che giấu nhiều phụ thuộc
-- level1: Giao dịch kiểm thử
+  - Meta-Annotations and Composed Test Annotations
+  - Bundling SpringExtension and Shared Context Configuration
+  - Using @AliasFor to Expose Configuration Attributes
+  - Annotation Inheritance and @Nested Class Behavior
+  - '@NestedTestConfiguration for Controlling Config Inheritance'
+  - '@EnabledIf, @DisabledIf, and Spring Expression Conditions'
+  - Keeping Composed Annotations Simple and Discoverable
+  - Avoiding Heavy Test Base Classes That Hide Dependencies
+- level1: Test Transactions
   level2:
-  - Test-managed transaction so với giao dịch do ứng dụng quản lý
-  - Điều kiện có PlatformTransactionManager và @Transactional
-  - Rollback mặc định sau một phương thức kiểm thử
-  - '@Commit và @Rollback để xác nhận hành vi lưu dữ liệu'
-  - Chọn transaction manager khi có nhiều nguồn dữ liệu
-  - Các thuộc tính @Transactional được hỗ trợ trong test-managed transaction
-  - '@BeforeEach và @AfterEach trong phạm vi giao dịch kiểm thử'
-  - '@BeforeTransaction và @AfterTransaction ngoài giao dịch'
-  - TestTransaction để kết thúc, bắt đầu và đánh dấu commit
-  - Propagation của mã được gọi và nguy cơ tạo giao dịch độc lập
-  - Timeout đổi luồng và dữ liệu không được rollback
-  - Giao dịch kiểm thử không tự bao phủ yêu cầu HTTP ở luồng máy chủ
-- level1: SQL và dữ liệu
+  - Test-Managed Transactions vs. Application-Managed Transactions
+  - Requirements for PlatformTransactionManager and @Transactional
+  - Default Rollback Behavior After Each Test Method
+  - '@Commit and @Rollback for Controlling Persistence Verification'
+  - Selecting a Transaction Manager with Multiple Data Sources
+  - Supported @Transactional Attributes in Test-Managed Transactions
+  - '@BeforeEach and @AfterEach Within the Test Transaction Scope'
+  - '@BeforeTransaction and @AfterTransaction Outside the Transaction'
+  - Using TestTransaction to End, Start, and Flag Commits
+  - Transaction Propagation and Risks of Independent Inner Transactions
+  - Thread-Switching Timeouts and Unrolled-Back Data
+  - Why Test Transactions Do Not Cover Server-Thread HTTP Requests
+- level1: SQL Scripts and Test Data
   level2:
-  - Chuẩn bị schema và dữ liệu kiểm thử có chủ đích
-  - '@Sql cho script hoặc câu lệnh SQL'
-  - Đường dẫn script và cơ chế tìm script mặc định
-  - ExecutionPhase để chạy trước hoặc sau kiểm thử
-  - '@SqlConfig: encoding, dấu phân cách và xử lý lỗi'
-  - Chọn DataSource và transaction manager cho script
-  - Chế độ giao dịch của script và phạm vi rollback
-  - '@SqlMergeMode khi kết hợp cấu hình lớp và phương thức'
-  - '@SqlGroup và nhiều bộ script'
-  - JdbcTestUtils để đếm, kiểm tra và dọn dữ liệu
-  - Giữ dữ liệu độc lập khi nhiều bài dùng cùng cơ sở dữ liệu
-- level1: Kiểm thử tầng dữ liệu
+  - Preparing Intentional Schemas and Test Data
+  - '@Sql for External Scripts and Inline Statements'
+  - Script Path Resolution and Default Script Detection
+  - ExecutionPhase for Before-Test and After-Test Execution
+  - '@SqlConfig: Encoding, Separators, and Error Modes'
+  - Selecting DataSource and Transaction Manager for Scripts
+  - Script Transaction Modes and Rollback Scope
+  - '@SqlMergeMode for Merging Class and Method @Sql Config'
+  - '@SqlGroup and Multiple Script Sets'
+  - JdbcTestUtils for Counting, Querying, and Cleaning Tables
+  - Keeping Test Data Isolated Across a Shared Database
+- level1: Data Layer Testing
   level2:
-  - Nạp cấu hình DataSource và repository cần thiết
-  - Chọn cơ sở dữ liệu nhúng hay cùng loại với môi trường thật
-  - Kiểm chứng truy vấn, ánh xạ, ràng buộc và ngoại lệ
-  - Khác biệt SQL dialect, kiểu dữ liệu và transaction isolation
-  - Flush ORM để phát hiện lỗi mà persistence context đang che
-  - Clear persistence context trước khi kiểm tra việc tải lại
-  - Kiểm tra callback vòng đời entity
-  - Đọc dữ liệu qua JDBC để tránh chỉ xác nhận bộ đệm ORM
-  - Kiểm chứng hành vi sau commit bằng giao dịch riêng
-  - Phân biệt kiểm thử repository thật với mock repository
-  - Migration và việc xác nhận schema khởi tạo được
-- level1: Sự kiện ứng dụng
+  - Loading Required DataSource and Repository Configuration
+  - Choosing Embedded Databases vs. Production-Parity Engines
+  - Verifying Queries, Mappings, Constraints, and Exceptions
+  - SQL Dialect, Data Type, and Isolation Level Differences
+  - Flushing the ORM to Catch Deferred Persistence Errors
+  - Clearing the Persistence Context Before Reload Assertions
+  - Verifying Entity Lifecycle Callbacks
+  - Querying via JDBC to Avoid Testing Only the ORM Cache
+  - Verifying Post-Commit Behavior in a Separate Transaction
+  - Real Repository Tests vs. Mocked Repositories
+  - Schema Migrations and Verifying Clean Schema Startup
+- level1: Application Events
   level2:
-  - '@RecordApplicationEvents và ApplicationEvents'
-  - Ghi nhận loại sự kiện, payload và số lần xuất hiện
-  - Lọc sự kiện hạ tầng để tập trung vào hợp đồng nghiệp vụ
-  - Sự kiện đồng bộ so với xử lý trên executor
-  - Kiểm chứng listener có điều kiện và lỗi xử lý
-  - TransactionalEventListener và thời điểm commit hoặc rollback
-  - Test execution events khác với sự kiện nghiệp vụ
-  - Giới hạn phạm vi ghi nhận khi context hoặc luồng được dùng chung
+  - '@RecordApplicationEvents and ApplicationEvents'
+  - Capturing Event Types, Payloads, and Occurrence Counts
+  - Filtering Infrastructure Events to Focus on Domain Contracts
+  - Synchronous Events vs. Executor-Backed Async Listeners
+  - Verifying Conditional Listeners and Listener Exceptions
+  - TransactionalEventListener and Commit/Rollback Timing
+  - Test Execution Events vs. Application Domain Events
+  - Recording Scope Limits with Shared Contexts or Threads
 - level1: WebApplicationContext
   level2:
-  - '@WebAppConfiguration và thư mục gốc tài nguyên web'
-  - Nạp cấu hình Spring MVC cho kiểm thử tích hợp
-  - MockServletContext và ranh giới container Servlet mô phỏng
-  - Tiêm WebApplicationContext và các đối tượng web mock
-  - Chuẩn bị request attributes cho bean phạm vi request
-  - Kiểm thử bean phạm vi session với MockHttpSession
-  - Scoped proxy và việc truy cập bean đúng ngữ cảnh
-  - Dọn RequestContextHolder để không rò trạng thái giữa bài
-  - Phân biệt kiểm thử context web với mở cổng máy chủ
-- level1: Thiết lập MockMvc
+  - '@WebAppConfiguration and Web Resource Root Paths'
+  - Loading Spring MVC Configuration for Integration Tests
+  - MockServletContext and Simulated Servlet Container Boundaries
+  - Injecting WebApplicationContext and Mock Web Objects
+  - Preparing Request Attributes for Request-Scoped Beans
+  - Testing Session-Scoped Beans with MockHttpSession
+  - Scoped Proxies and Resolving Beans in Active Web Scopes
+  - Clearing RequestContextHolder to Prevent State Leakage
+  - Testing Web Contexts vs. Starting a Live Server Port
+- level1: MockMvc Setup
   level2:
-  - MockMvc chạy chuỗi xử lý MVC qua request và response mô phỏng
-  - standaloneSetup với controller được chọn
-  - webAppContextSetup với cấu hình MVC thật
-  - Tiêu chí chọn thiết lập độc lập hoặc dựa trên context
-  - Đăng ký ControllerAdvice, converter và Validator
-  - Đăng ký Filter và thứ tự xử lý
-  - defaultRequest, alwaysExpect và tùy chỉnh chung
-  - MockMvcConfigurer cho tích hợp có phạm vi
-  - Chọn static import cho builder, matcher và handler
-  - Giới hạn mô phỏng so với container Servlet đang chạy
-- level1: Gửi yêu cầu MockMvc
+  - How MockMvc Executes the MVC Pipeline with Mock Requests and Responses
+  - standaloneSetup for Targeted Controller Testing
+  - webAppContextSetup with Full MVC Configuration
+  - Criteria for Choosing Standalone vs. Context-Based Setup
+  - Registering ControllerAdvice, Converters, and Validators
+  - Registering Servlet Filters and Ordering
+  - defaultRequest, alwaysExpect, and Shared Customizations
+  - MockMvcConfigurer for Scoped Integrations
+  - Organizing Static Imports for Builders, Matchers, and Handlers
+  - Simulation Limits Compared to a Running Servlet Container
+- level1: MockMvc Requests
   level2:
-  - HTTP method, URI template và path variable
-  - Query parameter, form parameter và encoding
-  - Header, cookie và session attributes
-  - Body JSON, XML và nội dung nhị phân
-  - Content-Type và Accept trong content negotiation
-  - Multipart request với tệp và các phần dữ liệu
-  - Locale và kiểm thử thông báo được bản địa hóa
-  - Principal và ngữ cảnh xác thực của yêu cầu
-  - RequestPostProcessor cho dữ liệu bổ sung
-  - Đường dẫn context, servlet và thông tin yêu cầu
-  - Kiểm thử dữ liệu thiếu, sai kiểu và vượt giới hạn
-  - Giữ dữ liệu yêu cầu gần hợp đồng HTTP thực tế
-- level1: Xác nhận kết quả MVC
+  - HTTP Methods, URI Templates, and Path Variables
+  - Query Parameters, Form Parameters, and Encoding
+  - Headers, Cookies, and Session Attributes
+  - JSON, XML, and Binary Request Bodies
+  - Content-Type and Accept in Content Negotiation
+  - Multipart Requests with Files and Form Parts
+  - Locale Handling and Testing Localized Messages
+  - Request Principal and Authentication Context
+  - Using RequestPostProcessor for Custom Request Setup
+  - Context Paths, Servlet Paths, and Request Metadata
+  - Testing Missing Fields, Type Mismatches, and Boundary Violations
+  - Keeping Test Requests Aligned with Real HTTP Contracts
+- level1: MockMvc Assertions
   level2:
-  - Status code, header và cookie phản hồi
-  - Content type, charset và dữ liệu body
-  - JSONPath để xác nhận trường và tập hợp
-  - So sánh JSON có hoặc không yêu cầu thứ tự nghiêm ngặt
-  - XPath và nội dung XML
-  - DTO sau tuần tự hóa khác với đối tượng trong bộ nhớ
-  - Model, view name và ModelAndView
-  - Redirect, forward và flash attributes
-  - BindingResult, validation error và tên trường
-  - Handler được chọn và ngoại lệ được giải quyết
-  - ResultHandler, print và thông tin chẩn đoán khi thất bại
-  - Xác nhận hợp đồng thay vì chỉ kiểm tra mã 200
-- level1: MVC lỗi và bất đồng bộ
+  - Response Status Codes, Headers, and Cookies
+  - Content Type, Charset, and Response Body
+  - JSONPath Assertions for Fields and Collections
+  - Lenient vs. Strict JSON Comparisons
+  - XPath and XML Response Assertions
+  - Serialized DTO Output vs. In-Memory Objects
+  - Model Attributes, View Names, and ModelAndView
+  - Redirects, Forwards, and Flash Attributes
+  - BindingResult, Validation Errors, and Field Errors
+  - Asserting Matched Handlers and Resolved Exceptions
+  - ResultHandler, print(), and Diagnostic Output on Failure
+  - Verifying the Full Contract Instead of Only Status 200
+- level1: MVC Errors and Async
   level2:
-  - ControllerAdvice và ánh xạ ngoại lệ thành HTTP
-  - Kiểm thử ProblemDetail hoặc cấu trúc lỗi riêng
-  - Lỗi chuyển đổi, thiếu tham số và validation
-  - Kiểm thử Filter chain và các nhánh từ chối yêu cầu
-  - Giới hạn xác nhận bảo mật khi chưa nạp Spring Security
-  - asyncStarted với Callable hoặc DeferredResult
-  - asyncDispatch để kiểm tra kết quả sau hoàn tất
-  - Thời gian chờ và ngoại lệ trong xử lý bất đồng bộ
-  - Streaming hoặc SSE và khi cần HTTP qua máy chủ thật
-  - HtmlUnit cho luồng biểu mẫu khi phù hợp phạm vi MVC
+  - ControllerAdvice and Exception-to-HTTP Mapping
+  - Testing ProblemDetail and Custom Error Payloads
+  - Conversion Errors, Missing Parameters, and Validation Failures
+  - Testing Filter Chains and Request Rejection Paths
+  - Security Verification Limits Without Spring Security Loaded
+  - asyncStarted with Callable and DeferredResult
+  - Using asyncDispatch to Assert Completed Async Results
+  - Timeouts and Exceptions in Asynchronous MVC Processing
+  - Streaming, SSE, and When Real Server HTTP Is Needed
+  - HtmlUnit for Form Flows Within MVC Test Scope
 - level1: MockMvcTester
   level2:
-  - MockMvcTester và tích hợp AssertJ theo phiên bản Spring hỗ trợ
-  - Khởi tạo từ controller hoặc MockMvc có sẵn
-  - Tạo yêu cầu và kiểm tra kết quả bằng fluent assertion
-  - Phân biệt assertion của AssertJ với ResultMatcher truyền thống
-  - Xác nhận body JSON và chuyển thành kiểu dữ liệu
-  - Kiểm tra model, view và các chi tiết phía máy chủ
-  - Xác nhận lỗi hoặc kết quả bất đồng bộ
-  - Chọn một phong cách assertion nhất quán trong bộ kiểm thử
-- level1: Thiết lập WebTestClient
+  - MockMvcTester and AssertJ Integration by Spring Version
+  - Initializing from Controllers or an Existing MockMvc
+  - Building Requests and Asserting Results Fluently
+  - AssertJ Assertions vs. Traditional ResultMatcher
+  - Asserting JSON Bodies and Deserializing to Target Types
+  - Inspecting Model, View, and Server-Side Details
+  - Asserting Error Responses and Async Results
+  - Choosing a Consistent Assertion Style Across the Test Suite
+- level1: WebTestClient Setup
   level2:
-  - Vai trò WebTestClient và quan hệ với WebClient
-  - bindToController cho controller WebFlux
-  - bindToRouterFunction cho endpoint chức năng
-  - bindToApplicationContext với cấu hình WebFlux
-  - bindToServer để kiểm thử HTTP qua mạng thật
-  - MockMvcWebTestClient để dùng cùng API kiểm thử cho MVC
-  - Chọn ranh giới kiểm thử mà mỗi chế độ thực sự bao phủ
-  - Base URL, default headers và cấu hình codec
-  - responseTimeout và giới hạn bộ đệm
-  - Tái sử dụng cấu hình client mà vẫn cô lập dữ liệu mỗi bài
-- level1: Xác nhận HTTP phản ứng
+  - Role of WebTestClient and Relationship to WebClient
+  - bindToController for WebFlux Controllers
+  - bindToRouterFunction for Functional Endpoints
+  - bindToApplicationContext with WebFlux Configuration
+  - bindToServer for Real Network HTTP Testing
+  - MockMvcWebTestClient for Using WebTestClient Against Spring MVC
+  - Understanding the Test Boundary Covered by Each Bind Mode
+  - Base URLs, Default Headers, and Codec Configuration
+  - responseTimeout and Buffer Size Limits
+  - Reusing Client Configuration While Keeping Tests Isolated
+- level1: Reactive HTTP Assertions
   level2:
-  - exchange và chuỗi expectStatus, expectHeader, expectBody
-  - Body dưới dạng DTO, danh sách hoặc kiểu generic
-  - JSONPath, so sánh JSON và kiểm tra body trống
-  - expectAll để tổng hợp nhiều phép xác nhận
-  - returnResult để truy cập ExchangeResult
-  - FluxExchangeResult và dữ liệu streaming
-  - StepVerifier để xác nhận phần tử, hoàn tất, lỗi và hủy
-  - Đặt giới hạn chờ cho luồng không kết thúc
-  - Kiểm tra tác động của backpressure theo phạm vi bài
-  - Phân biệt lỗi giao thức HTTP với lỗi trong luồng Publisher
-  - Tiêu thụ hoặc giải phóng body và tài nguyên liên quan
+  - exchange() and Chaining expectStatus, expectHeader, expectBody
+  - Decoding Bodies as DTOs, Lists, or Generic Types
+  - JSONPath, JSON Comparison, and Empty Body Assertions
+  - Using expectAll to Collect Multiple Assertions
+  - Using returnResult to Inspect ExchangeResult
+  - FluxExchangeResult and Streaming Responses
+  - StepVerifier for Elements, Completion, Errors, and Cancellation
+  - Setting Verification Timeouts for Infinite Streams
+  - Testing Backpressure Behavior Within Test Scope
+  - Distinguishing HTTP Protocol Errors from Publisher Stream Errors
+  - Consuming or Releasing Response Bodies and Resources
 - level1: RestTestClient
   level2:
-  - RestTestClient từ Spring Framework 7 và quan hệ với RestClient
-  - Kiểm thử HTTP đồng bộ bằng API dành cho assertion
-  - Bind tới controller, ApplicationContext hoặc router function MVC
-  - Bind tới máy chủ thật để kiểm tra từ đầu đến cuối
-  - Chuẩn bị URI, header và body trước exchange
-  - Xác nhận status, header, DTO và JSON
-  - Tích hợp assertion theo kiểu AssertJ
-  - Chọn RestTestClient, WebTestClient hay MockMvc theo phiên bản và mô hình
-- level1: Kiểm thử HTTP client
+  - RestTestClient in Spring Framework 7 and Its Relation to RestClient
+  - Testing Synchronous HTTP Endpoints with an Assertion-First API
+  - Binding to Controllers, ApplicationContext, or MVC Router Functions
+  - Binding to a Live Server for End-to-End Verification
+  - Preparing URIs, Headers, and Bodies Before exchange()
+  - Asserting Status, Headers, DTOs, and JSON
+  - AssertJ-Style Assertion Integration
+  - Choosing Between RestTestClient, WebTestClient, and MockMvc
+- level1: Testing HTTP Clients
   level2:
-  - Ranh giới cần kiểm chứng của RestClient, RestTemplate hoặc WebClient
-  - MockRestServiceServer và cơ chế thay request factory
-  - Gắn mock server vào đúng client hoặc builder được ứng dụng dùng
-  - Đặt kỳ vọng URI, method, header và body gửi ra
-  - Tạo phản hồi thành công, lỗi và dữ liệu không hợp lệ
-  - ExpectedCount, thứ tự yêu cầu và verify
-  - Reset kỳ vọng giữa các bài kiểm thử
-  - MockMvcClientHttpRequestFactory cho luồng client tới MVC trong tiến trình
-  - Mock web server để chạy cấu hình HTTP client thật
-  - Mô phỏng timeout, mất kết nối và giới hạn tầng truyền tải
-  - Kiểm tra tuần tự hóa, giải tuần tự hóa và ánh xạ lỗi
-  - Tránh giả lập chuỗi fluent của client quá sâu
-- level1: Bất đồng bộ và song song
+  - Verification Boundaries for RestClient, RestTemplate, and WebClient
+  - MockRestServiceServer and Request Factory Interception
+  - Binding the Mock Server to the Exact Client or Builder Used by the App
+  - Expecting Outgoing URIs, Methods, Headers, and Request Bodies
+  - Responding with Success, Error, and Malformed Payloads
+  - ExpectedCount, Request Ordering, and Verification
+  - Resetting Expectations Between Tests
+  - MockMvcClientHttpRequestFactory for In-Process Client-to-MVC Flows
+  - Using a Mock Web Server to Exercise Real HTTP Client Configuration
+  - Simulating Timeouts, Connection Drops, and Transport Limits
+  - Testing Serialization, Deserialization, and Error Mapping
+  - Avoiding Deep Mocking of Fluent Client Chains
+- level1: Async and Parallel Testing
   level2:
-  - Kiểm soát executor và tác vụ nền trong kiểm thử
-  - Đợi điều kiện với giới hạn thay vì Thread.sleep cố định
-  - Latch, barrier và Future cho thứ tự có thể kiểm soát
-  - Đồng hồ thay thế và thời gian ảo cho mã hỗ trợ
-  - Tách kiểm thử tác vụ bất đồng bộ khỏi kiểm thử lịch kích hoạt
-  - Cấu hình chạy song song của công cụ thực thi
-  - Điều kiện TestContext phù hợp để chạy song song
-  - Tránh chạy song song khi dùng @DirtiesContext hoặc mock dùng chung không an toàn
-  - Cô lập database, thư mục, cổng và tài nguyên chia sẻ
-  - Ngữ cảnh giao dịch hoặc request không tự truyền sang luồng khác
-  - Thu hồi executor và xác nhận không còn tác vụ sau kiểm thử
-- level1: Hạ tầng kiểm thử
+  - Controlling Executors and Background Tasks in Tests
+  - Bounded Condition Waiting Instead of Fixed Thread.sleep
+  - Latches, Barriers, and Futures for Deterministic Ordering
+  - Test Clocks and Virtual Time Where Supported
+  - Decoupling Async Task Logic from Scheduler Trigger Tests
+  - Parallel Execution Settings in Test Runners
+  - TestContext Requirements for Safe Parallel Execution
+  - Avoiding Parallelism with @DirtiesContext or Shared Mutable Mocks
+  - Isolating Databases, Directories, Ports, and Shared Resources
+  - Why Transaction and Request Contexts Do Not Propagate Across Threads
+  - Shutting Down Executors and Verifying No Leftover Tasks
+- level1: Test Infrastructure
   level2:
-  - Chọn tài nguyên thật, bản nhúng hoặc dịch vụ mô phỏng
-  - Container kiểm thử cho cơ sở dữ liệu và broker
-  - Vòng đời hạ tầng ngoài so với context cache
-  - Đăng ký địa chỉ động sau khi tài nguyên sẵn sàng
-  - Phân biệt container đã chạy với dịch vụ đã sẵn sàng
-  - Cổng ngẫu nhiên do máy chủ cấp thay vì tự đoán cổng trống
-  - Dữ liệu có tên hoặc khóa riêng cho từng bộ kiểm thử
-  - Khôi phục dữ liệu và đóng tài nguyên khi khởi tạo thất bại
-  - Không phụ thuộc dịch vụ sản xuất hoặc Internet công khai
-  - Kiểm chứng tương thích bằng cùng loại hạ tầng với môi trường chạy
-- level1: Công cụ và phạm vi
+  - Choosing Real Dependencies, Embedded Engines, or Fakes
+  - Test Containers for Databases and Message Brokers
+  - External Infrastructure Lifecycle vs. Context Caching
+  - Registering Dynamic Addresses After Resources Start
+  - Distinguishing Container Started from Service Ready
+  - Using OS-Assigned Random Ports Instead of Guessing Free Ports
+  - Namespaced Data and Keys per Test Suite
+  - Cleaning Up State and Closing Resources on Startup Failure
+  - Eliminating Dependencies on Production Services or Public Internet
+  - Verifying Compatibility Against Production-Equivalent Infrastructure
+- level1: Tooling and Scope
   level2:
-  - Spring Test cung cấp cơ chế nào, thư viện assertion cung cấp gì
-  - '@SpringBootTest thuộc Spring Boot và phạm vi nạp ứng dụng'
-  - Test slice của Spring Boot khác với @ContextConfiguration
-  - Phân biệt @TestConfiguration với cấu hình Spring Framework thông thường
-  - Spring Security Test là tích hợp riêng khi cần xác nhận xác thực và phân quyền
-  - Reactor Test bổ sung kiểm chứng luồng phản ứng
-  - Testcontainers bổ sung quản lý hạ tầng thật
-  - Chọn công cụ bổ sung theo rủi ro thay vì dùng mọi công cụ cho mọi bài
-- level1: Mở rộng và AOT
+  - What Spring Test Provides vs. Assertion Libraries
+  - Spring Boot's @SpringBootTest and Full Application Loading
+  - Spring Boot Test Slices vs. @ContextConfiguration
+  - Spring Boot @TestConfiguration vs. Standard Spring Configuration
+  - Spring Security Test for Authentication and Authorization Verification
+  - Reactor Test for Verifying Reactive Streams
+  - Testcontainers for Managing Real Containerized Dependencies
+  - Selecting Supplemental Tools by Risk Instead of Using Everything Everywhere
+- level1: Extensions and AOT
   level2:
-  - '@TestExecutionListeners và quy tắc merge với listener mặc định'
-  - Thứ tự listener và đối xứng callback trước hoặc sau
-  - Viết listener riêng để quản lý tài nguyên dùng chung
-  - TestContextBootstrapper khi cần thay cơ chế khởi tạo
-  - ContextCustomizerFactory và đóng góp vào khóa cache
-  - Annotation override bean riêng với hạ tầng BeanOverride
-  - AOT processing cho kiểm thử tích hợp Spring
-  - Giới hạn cấu hình động trong chế độ AOT hoặc native image
-  - '@DisabledInAotMode và điều kiện kiểm thử theo môi trường'
-  - Chỉ mở rộng hạ tầng khi cấu hình có sẵn không đáp ứng
-- level1: Chất lượng và CI
+  - '@TestExecutionListeners and Merging with Default Listeners'
+  - Listener Ordering and Symmetric Before/After Callbacks
+  - Writing Custom Listeners for Shared Resource Management
+  - TestContextBootstrapper for Custom Bootstrapping
+  - ContextCustomizerFactory and Cache Key Contributions
+  - Custom Bean Override Annotations via the BeanOverride SPI
+  - AOT Processing for Spring Integration Tests
+  - Dynamic Configuration Limits in AOT and Native Image Modes
+  - '@DisabledInAotMode and Environment-Conditional Tests'
+  - Extending Test Infrastructure Only When Built-In Hooks Fall Short
+- level1: Test Quality and CI
   level2:
-  - Tách bài kiểm thử nhanh với bài cần hạ tầng
-  - Chạy nhất quán bằng IDE và công cụ build
-  - Đồng bộ JUnit, Spring Test, Mockito và phiên bản Java
-  - Bộ dữ liệu có thể tái tạo và hạt giống ngẫu nhiên được ghi nhận
-  - Giảm số context khác nhau mà không làm mất phạm vi xác nhận
-  - Lưu báo cáo, log và bằng chứng khi CI thất bại
-  - Phân biệt lỗi sản phẩm, lỗi kiểm thử và lỗi hạ tầng
-  - Điều tra kiểm thử chập chờn thay vì lặp lại để che lỗi
-  - Coverage dòng mã khác với kiểm chứng hành vi và rủi ro
-  - Rà soát chi phí bảo trì khi tái cấu trúc mã ứng dụng
-- level1: Chẩn đoán kiểm thử
+  - Separating Fast Unit Tests from Infrastructure-Heavy Suites
+  - Consistent Execution Across IDEs and Build Tools
+  - Aligning JUnit, Spring Test, Mockito, and Java Versions
+  - Reproducible Datasets and Logged Random Seeds
+  - Minimizing Distinct Contexts Without Sacrificing Coverage
+  - Archiving Reports, Logs, and Diagnostics on CI Failures
+  - Distinguishing Application Bugs, Test Bugs, and Infrastructure Failures
+  - Investigating Flaky Tests Instead of Masking Them with Retries
+  - Line Coverage vs. Behavioral and Risk Verification
+  - Reviewing Test Maintenance Cost During Application Refactoring
+- level1: Test Troubleshooting
   level2:
-  - Failed to load ApplicationContext và nguyên nhân đầu tiên
-  - Thiếu bean, trùng bean hoặc thiếu dependency kiểm thử
-  - Profile và property không đúng thứ tự ưu tiên
-  - Context failure threshold là hệ quả của lần nạp thất bại trước
-  - Mock không được tiêm vào đối tượng thật sự được gọi
-  - Spy sau AOP proxy và verify nhầm đối tượng
-  - 404 do thiếu mapping khác với 404 do nghiệp vụ
-  - 415, 406 và lỗi message converter
-  - 401 hoặc 403 do cấu hình bảo mật và dữ liệu yêu cầu
-  - Giao dịch rollback che lỗi flush hoặc dữ liệu kiểm thử bị rò
-  - Bài chạy riêng đạt nhưng cả bộ thất bại do trạng thái dùng chung
-  - Timeout do tác vụ nền, khóa dữ liệu hoặc hạ tầng chưa sẵn sàng
-- level1: Thực hành tổng hợp
+  - Failed to Load ApplicationContext and Finding the Root Cause
+  - Missing Beans, Duplicate Beans, or Missing Test Dependencies
+  - Profiles and Properties Resolved in Unexpected Precedence
+  - Context Failure Threshold Triggered by Earlier Startup Failures
+  - Mock Not Injected Into the Actual Target Bean Called
+  - Spy Behind an AOP Proxy and Verifying the Wrong Object
+  - Distinguishing Missing-Route 404 from Domain Not-Found 404
+  - 415, 406, and Message Converter Failures
+  - 401 or 403 Caused by Security Config and Request Credentials
+  - Rolled-Back Transactions Masking Flush Errors or Leaking Data
+  - Tests Pass Individually but Fail Together Due to Shared State
+  - Timeouts from Background Tasks, DB Locks, or Unready Infrastructure
+- level1: Capstone Labs
   level2:
-  - Xây dựng ma trận rủi ro cho một luồng tạo tài nguyên
-  - Kiểm thử đơn vị dịch vụ bằng phụ thuộc được kiểm soát
-  - Kiểm thử cấu hình bean và một hành vi đi qua proxy
-  - Kiểm thử repository thật với SQL và ràng buộc dữ liệu
-  - Kiểm thử HTTP thành công, validation và ánh xạ lỗi
-  - Kiểm chứng client gọi dịch vụ ngoài bằng phản hồi có kiểm soát
-  - Bổ sung một tình huống bất đồng bộ và một lỗi hạ tầng
-  - So sánh kết quả mô phỏng với HTTP qua máy chủ thật
-  - Chạy cả bộ độc lập với thứ tự và tổng hợp bằng chứng
+  - Building a Risk Matrix for a Resource Creation Flow
+  - Unit Testing Services with Controllable Collaborators
+  - Testing Bean Configuration and Behavior Through an AOP Proxy
+  - Testing Real Repositories with SQL Scripts and Constraints
+  - Testing HTTP Success, Validation, and Error Mapping
+  - Verifying Outbound HTTP Clients with Controlled Responses
+  - Adding an Asynchronous Scenario and an Infrastructure Fault Test
+  - Comparing Mocked Execution Against Real-Server HTTP Calls
+  - Running the Full Suite Order-Independently and Collecting Evidence

@@ -1,0 +1,363 @@
+menu:
+- level1: Authentication Abuse Concepts
+  level2:
+  - What Authentication Abuse Is and How It Differs from Auth Bugs
+  - Attacker Goals When Abusing Login Flows
+  - Guessing, Automation, Account Takeover, and Denial-of-Service Attacks
+  - Abuse Surface Covering Login, Signup, Reset, and Verification
+  - Prevention Must Balance Security and Availability
+  - Boundary Between Abuse Prevention and Authorization
+- level1: Threat Model
+  level2:
+  - Attackers Holding Leaked Credentials or Account Lists
+  - Attackers Distributed Across Many IPs, Devices, and ASNs
+  - Bots, Browser Automation, and Human-Like Traffic
+  - Insider or Service Abuse Using Valid Credentials
+  - Targeting Logic, Quotas, and External Dependencies
+  - Assessing Impact on Users, Systems, and Cost
+- level1: Authentication Surface
+  level2:
+  - Password and Username Login
+  - MFA, OTP, Recovery Codes, and Passkeys
+  - Registration, Email Verification, and Phone Verification
+  - Password Reset, Account Unlock, and Reauthentication
+  - Refresh Tokens, Session Renewal, and Logout
+  - API Keys, Service Accounts, and Machine Authentication
+  - Federation, SSO, and Authentication Callbacks
+- level1: Brute Force
+  level2:
+  - Password Guessing Against a Single Account
+  - Limiting Consecutive Failed Attempts
+  - Exponential Backoff After Failures
+  - Avoiding Hard Lockouts That Cause Denial of Service for Victims
+  - Resetting Counters Appropriately After Successful Authentication
+  - Separating Retry Limits per Authenticator and per Account
+  - Measuring Effectiveness Without Leaking Protection Thresholds
+- level1: Credential Stuffing
+  level2:
+  - Using Usernames and Passwords from External Breaches
+  - Signals of Many Accounts Tested with the Same Credential Pattern
+  - Distinguishing Stuffing from Users Forgetting Passwords
+  - Password Blocklists and Checking Compromised Passwords
+  - Using MFA to Neutralize Password Reuse Impact
+  - Detecting by Account, IP, Device, and Distributed Network Signals
+  - Never Relying on a Single Fixed Traffic Threshold
+- level1: Password Spraying
+  level2:
+  - Testing One Common Password Across Many Accounts
+  - Failure Signals Spread Across Many Usernames
+  - Detecting by Source, Timing, and Behavioral Patterns
+  - Combining Password Blocklists with Throttling
+  - Avoiding Mass Lockout of Legitimate Accounts
+  - Protecting Privileged Accounts with Stricter Policies
+  - Investigating Password Spraying in Centralized Logs
+- level1: OTPs and Verification Codes
+  level2:
+  - Limiting OTP Attempts per Challenge and per Account
+  - Code Length, Expiration, and Entropy
+  - Preventing Code Guessing Across Alternate Endpoints
+  - Ensuring Each Code Can Only Be Used Once
+  - Invalidating Prior Challenges When Issuing a New One
+  - Preventing Abuse of SMS, Email, and Voice Delivery
+  - Never Exposing Codes in Logs or Error Messages
+- level1: MFA Abuse
+  level2:
+  - MFA Fatigue and Push Notification Bombing
+  - Spamming Approval Prompts to Trick Users into Accepting
+  - Number Matching and Context-Aware Approval
+  - Limiting Pending MFA Challenges
+  - Stepping Up Authentication When Behavior Is High Risk
+  - Ensuring Backup Factors Never Become a Weak Bypass
+  - Revoking and Re-Binding Abused Authenticators
+- level1: Login Throttling
+  level2:
+  - Rate Limiting by Account, IP, Device, and Identity
+  - Why Distributed Attacks Defeat IP-Only Rate Limiting
+  - Token Bucket, Leaky Bucket, and Sliding Window Algorithms
+  - Soft Backoff Instead of Abrupt Hard Lockouts
+  - Wait Times and Clear Messaging for Legitimate Users
+  - Synchronizing Counters Across Multi-Instance Systems
+  - Fail-Safe Behavior When the Rate-Limit Store Is Unavailable
+- level1: Account Lockout
+  level2:
+  - Goals and Limitations of Account Lockout
+  - Temporary Lockout vs. Long-Term Disablement
+  - How Lockout Can Be Weaponized Against Victims
+  - Unlocking via Reauthentication or Secure Recovery
+  - Notifying Without Confirming Account Existence
+  - Dedicated Lockout Policies for Privileged Accounts
+  - Auditing Every Lock, Unlock, and Policy Change
+- level1: Bot Detection
+  level2:
+  - Distinguishing Real Users from Automation
+  - CAPTCHAs, Challenges, and Their Limitations
+  - Proof-of-Work or JavaScript Challenges When Appropriate
+  - Browser, Device, and Interaction Velocity Signals
+  - Avoiding Reliance on a Single Easily Spoofed Fingerprint
+  - Accessibility and Fallbacks for Legitimate Users
+  - Evaluating False Positives Before Blocking
+- level1: Risk-Based Authentication
+  level2:
+  - Risk Scoring by IP, Geolocation, Device, and Time
+  - Established Behavioral Baselines for an Account
+  - Impossible Travel and Anomalous Environment Changes
+  - Step-Up MFA Instead of Blanket Denials for Suspicious Traffic
+  - Providing Sufficient Decision Context Without Leaking Signals
+  - Model Drift and Periodic Rule Reviews
+  - Never Using Risk Scores as Sole Proof of Authorization
+- level1: Account Enumeration
+  level2:
+  - Username Enumeration via Error Messages
+  - Differences in Status Codes, Timing, and Response Sizes
+  - Generic Responses for Login, Signup, and Recovery
+  - Balancing UX with Email Confirmation Requirements
+  - Timing Equalization and Handling Failure Branches
+  - Preventing Secondary Endpoints from Leaking Account State
+  - Testing Enumeration Across All Languages and Response Formats
+- level1: Login Response Security
+  level2:
+  - Generic Error Messages Without Confirming Usernames
+  - Consistent Status Codes Across Failure Cases
+  - Never Returning Stack Traces, Internal Rules, or Identity Details
+  - Ensuring Response Timing Does Not Leak Exploitable Signals
+  - Cache-Control Headers for Authentication Responses
+  - Correlation IDs Free of Sensitive Information
+  - Never Including Credentials or OTPs in Responses
+- level1: Registration Abuse
+  level2:
+  - Automated Mass Account Creation
+  - Email, Phone, and Domain Reputation Checks
+  - Limiting Signups by Source and Identity
+  - Requiring Verification Before Granting Privileges or Resources
+  - Preventing Account Creation for Username Squatting
+  - Cleaning Up Incomplete Accounts and Orphaned Data
+  - Preventing Verification Flows from Becoming Spam Channels
+- level1: Email and SMS Abuse
+  level2:
+  - Limiting Message Counts per Account and Destination
+  - Preventing Rapid Resends of Verification or Reset Messages
+  - Provider Costs and Delivery Quotas
+  - Deduplicating Requests Within a Time Window
+  - Avoiding Leaking Whether an Email or Phone Number Exists
+  - Monitoring Delivery Failures and Anomalous Bounces
+  - Runbook for When Messaging Providers Are Abused or Disrupted
+- level1: Password Reset Abuse
+  level2:
+  - Limiting Reset Requests by Account and Source
+  - High-Entropy, Short-Lived, Single-Use Reset Tokens
+  - Invalidating Tokens After Password Changes
+  - Never Sending New Passwords Over Insecure Channels
+  - Preventing Reset Spam from Disrupting Users
+  - Revoking Sessions and Authenticators per Policy
+  - Reset Notifications That Do Not Confirm Account Existence
+- level1: Recovery Abuse
+  level2:
+  - Defining Required Assurance Levels for Account Recovery
+  - Never Using Weak Security Questions as a Primary Factor
+  - Recovery Code Entropy and Usage State Tracking
+  - Step-Up or Manual Review for High-Sensitivity Accounts
+  - Defending Against Social Engineering in Support Workflows
+  - Auditing Approvers and Recovery Evidence
+  - Controlled Cooling-Off Delays for High-Risk Changes
+- level1: Session Abuse
+  level2:
+  - Session Fixation and Rotating Session IDs After Login
+  - Limiting Concurrent Sessions per Policy
+  - Reauthentication for Sensitive Actions
+  - Invalidating Sessions When Risk Is Detected
+  - Refresh Token Rotation and Reuse Detection
+  - Remote Logout and Revoking All Active Sessions
+  - Preventing Session Timeouts from Causing Accidental Lockouts
+- level1: Token Abuse
+  level2:
+  - Token Brute-Forcing and Signature Verification
+  - Token Replay and Audience Binding
+  - Scopes, Expiration, and Least Privilege
+  - Refresh Token Reuse and Detecting Anomalous Chains
+  - Rejecting Algorithms or Issuers Outside the Allowlist
+  - Key Rotation and Handling Still-Valid Tokens
+  - Keeping Tokens Out of URLs, Logs, and Referrers
+- level1: API Authentication Abuse
+  level2:
+  - Rate Limiting by Client, Identity, and Endpoint
+  - Preventing Credential Stuffing Against Headless APIs
+  - Limiting Payloads, Pagination, and Operation Counts
+  - Separately Protecting Login, Token, and Recovery Endpoints
+  - Preventing APIs from Bypassing Web UI Policies
+  - Idempotency for Requests with Side Effects
+  - Enforcing Authorization After Successful Authentication
+- level1: Resource Exhaustion
+  level2:
+  - Password Hashing CPU Cost and Concurrent Logins
+  - Exhausting Database, KMS, Email, and SMS Connections
+  - Limiting Concurrency and Queue Depth
+  - Timeouts, Circuit Breakers, and Bulkheads
+  - Preventing Requests from Spawning Excessive Challenges or Sessions
+  - Quotas per Tenant and per Operation Type
+  - Measuring Cost Across Both Successful and Failed Attempts
+- level1: Distributed Abuse
+  level2:
+  - Attacks Distributed Across Proxies, Botnets, and Cloud IPs
+  - Combining Account, Device, Network, and Behavioral Signals
+  - Edge Rate Limiting vs. Application Rate Limiting
+  - ASNs, IP Reputation, and Residential Proxies
+  - Avoiding Blocking Entire Shared NATs or Corporate Networks
+  - Sharing Threat Signals Across Regions
+  - Handling Clock Skew and Eventual Consistency
+- level1: IPs and Proxies
+  level2:
+  - Determining Client IP via a Trusted Proxy Chain
+  - Never Trusting X-Forwarded-For from Untrusted Sources
+  - Why IP-Based Policies Do Not Replace Account-Level Controls
+  - IPv4, IPv6, NAT, and Mobile Carrier Networks
+  - Proxy Rotation and Limits of IP Reputation
+  - Testing Deployments Behind CDNs or Load Balancers
+  - Auditing the Source Context Used in Security Decisions
+- level1: Devices and Fingerprinting
+  level2:
+  - Device Binding and Device Loss Risks
+  - Sufficiently Stable Fingerprints Without Excessive Intrusion
+  - Cookies, Local Storage, and Client-Side Clearing
+  - Requiring Step-Up on New Devices Instead of Auto-Blocking
+  - Never Using Device Fingerprints as the Sole Authenticator
+  - Privacy, Consent, and Signal Retention Limits
+  - Handling Shared Devices and Private Browsing Modes
+- level1: Network and Geolocation
+  level2:
+  - Anomalous Geolocation and Impossible Travel
+  - VPNs, Tor, Proxies, and Mobile Networks
+  - Why IP Addresses Do Not Always Reflect True User Location
+  - Differentiated Policies for Higher-Risk Regions
+  - Never Denying Access Based Solely on Geolocation
+  - Reviewing Geolocation Data and Privacy Requirements
+  - Fallback Behavior When Geolocation Services Are Unavailable
+- level1: Endpoint Protection
+  level2:
+  - Gateways, WAFs, and API Gateways in Front of Applications
+  - Shared Middleware for Login and Recovery Flows
+  - Dedicated Policies for High-Sensitivity Endpoints
+  - Preventing Bypasses via Legacy or Internal Endpoints
+  - Validating HTTP Methods, Headers, and Content Types
+  - Limiting Uploads and Bodies Before Deep Authentication
+  - Synchronizing Rules Between Edge and Origin
+- level1: Event Monitoring
+  level2:
+  - Logging Authentication Successes and Failures
+  - Tracking Many Accounts Targeted from One Source
+  - Tracking One Account Targeted from Many Sources
+  - Detecting Spikes in Resets, OTPs, MFA Prompts, or Signups
+  - Correlating Auth Events with Profile Changes
+  - Auditing Lockouts, Challenges, and Policy Decisions
+  - Never Logging Passwords, Tokens, OTPs, or Secrets
+- level1: Detection and Alerting
+  level2:
+  - Threshold Rules and Behavioral Detections
+  - Baselines by Tenant, Region, and Time of Day
+  - Alerting on Credential Stuffing and Password Spraying
+  - Alerting on MFA Fatigue and Reset Spam
+  - Distinguishing Real Incidents from Legitimate Campaigns
+  - Severity, Deduplication, and Escalation
+  - Measuring Mean Time to Detect and False-Positive Rates
+- level1: Incident Response
+  level2:
+  - Containment Without Accidentally Locking Out All Users
+  - Suspending Abused Authenticators or Endpoints
+  - Revoking Sessions, Tokens, and Recovery Artifacts
+  - Blocking Sources or Increasing Step-Up Controls Safely
+  - Preserving Logs and Forensic Investigation Artifacts
+  - Notifying Users When Accounts Are at Risk
+  - Post-Incident Reviews and Updating Controls
+- level1: Privacy and UX
+  level2:
+  - Never Disclosing Account Existence
+  - Communicating Clear Wait Times to Legitimate Users
+  - Accessible Fallbacks When CAPTCHAs or Challenges Fail
+  - Avoiding Collecting Excessive Device Data
+  - Retention Limits and Purpose Limitation for Risk Signals
+  - Reducing Friction for Legitimate Behavior
+  - Designing Recovery That Does Not Force Users into Risky Support Channels
+- level1: Multi-Tenancy and Multi-Region
+  level2:
+  - Isolating Counters, Quotas, and Risk Signals per Tenant
+  - Custom Policies for Tenants with Different Risk Profiles
+  - Syncing Lockout and Session State Across Regions
+  - Ensuring Failover Does Not Reset All Abuse Controls
+  - Preventing One Tenant from Exhausting Another Tenant's Quota
+  - Data Residency for Logs and Behavioral Signals
+  - Testing Eventual Consistency Under Concurrent Attacks
+- level1: Automation and CI/CD
+  level2:
+  - Load Testing Login Flows Without Polluting Production Data
+  - Environment-Isolated Seeded Test Accounts and Secrets
+  - Never Disabling Rate Limits in Production
+  - Validating Rules After Gateway or WAF Changes
+  - Canary Policies and Fast Rollbacks
+  - Auditing Changes to Thresholds, Allowlists, and Blocklists
+  - Rehearsing Incident Playbooks in Safe Pipelines
+- level1: Java in Practice
+  level2:
+  - Rate Limiters in Spring Filters or Interceptors
+  - Syncing Counters with Redis or Distributed Stores
+  - Controlled Use of Bucket4j or Equivalent Libraries
+  - Spring Security Events and Audit Publishers
+  - Async Challenge Delivery with Queues and Retries
+  - Circuit Breakers for Email, SMS, and Risk Providers
+  - Preventing Exceptions or Debug Logs from Leaking Credentials
+  - Testing Concurrency and Race Conditions in Services
+- level1: Abuse Testing
+  level2:
+  - Testing Brute Force and Per-Account Backoff
+  - Testing Credential Stuffing and Password Spraying
+  - Testing Distributed Attacks Across Many IPs and Devices
+  - Testing Lockout DoS and False-Positive Rates
+  - Testing Enumeration via Status Codes, Bodies, and Timing
+  - Testing Reset, OTP, MFA, and Signup Abuse
+  - Testing Quotas, Timeouts, and Dependency Failures
+  - Testing Recovery After False-Positive Policy Blocks
+- level1: Measuring Effectiveness
+  level2:
+  - Percentage of Attacks Blocked Before Successful Authentication
+  - False-Positive Rate and Legitimate Users Challenged
+  - Time to Detect and Time to Contain
+  - Email, SMS, KMS, and Compute Costs Driven by Abuse
+  - Lockout, Recovery, and Support Escalation Rates
+  - Coverage Across All Endpoints and Authenticators
+  - Reviewing Metrics by Campaign and Seasonality
+- level1: Policy Governance
+  level2:
+  - Assigning Owners for Every Abuse-Prevention Threshold and Rule
+  - Versioning Policies and Recording Change Rationale
+  - Approval Workflows for Allowlists and Exceptions
+  - Reviewing Thresholds Against the Evolving Threat Landscape
+  - Separation of Duties for Unlocks and Bypasses
+  - Inventorying External Dependencies and Providers
+  - Audit Evidence for Tests and Drills
+- level1: Anti-Patterns
+  level2:
+  - Limiting Only by IP and Ignoring Account Identity
+  - Permanently Locking Accounts After a Few Failed Attempts
+  - Returning Different Errors for Valid vs. Invalid Usernames
+  - Relying on a Single CAPTCHA for Every Type of Abuse
+  - Using One Fixed Threshold Across the Entire System
+  - Blindly Trusting X-Forwarded-For or Client Fingerprints
+  - Leaving Reset, OTP, and Messaging Flows Unthrottled
+  - Turning Off Rate Limits for Testing and Forgetting to Re-Enable Them
+  - Logging Passwords, Tokens, OTPs, or Risk Internals
+- level1: Reference Architecture
+  level2:
+  - Request Flow from Edge to Login Service and Identity Store
+  - Risk Engine, Rate Limiter, and Audit Pipeline
+  - Decoupling Detection from Challenge or Block Decisions
+  - Sharing Signals Across Sessions, Tokens, MFA, and Recovery
+  - Failover, Queuing, and Dependency Protection
+  - Runbook for Credential Attack Campaigns
+  - Checkpoints for Privacy and User Experience
+- level1: Deployment Checklist
+  level2:
+  - 'Checklist: Login, Signup, Reset, and MFA Surfaces'
+  - 'Checklist: Throttling, Lockout, and Distributed Defenses'
+  - 'Checklist: Enumeration, Bot, and Risk-Based Challenges'
+  - 'Checklist: Quotas, Dependencies, and Resource Exhaustion'
+  - 'Checklist: Logging, Alerting, Incident Response, and Recovery'
+  - 'Checklist: Privacy, Accessibility, and False Positives'
+  - 'Checklist: Testing, Metrics, Policy Owners, and Audit Evidence'

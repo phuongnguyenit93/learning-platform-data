@@ -1,0 +1,212 @@
+menu:
+- level1: Prototype Overview
+  level2:
+  - Intent of Prototype and creating objects by cloning an exemplar
+  - Problem of clients coupling directly to concrete instantiation classes
+  - Distinguishing a prototype, its clone, and post-copy configuration
+  - When instantiation is expensive or configuration is chosen at runtime
+  - Benefits, costs, and trade-offs of creating objects via copying
+  - When Prototype fits and signals against using it
+  - 'Learning scope: copy contract, shallow/deep copy, Registry, and mutable refs'
+- level1: Pattern Structure
+  level2:
+  - Roles of Prototype, ConcretePrototype, and Client
+  - Designing the class diagram and relationships across roles
+  - Execution flow of picking a prototype, calling copy, and customizing the clone
+  - Decoupling the copy interface from concrete class construction
+  - Distinguishing state copying from reusing the exact same instance
+  - Distinguishing directly held prototypes from Registry-managed prototypes
+- level1: The Copy Contract
+  level2:
+  - Defining copied state versus freshly regenerated state
+  - Guarantees on distinct identity, runtime type, and state equivalence
+  - Specifying post-copy isolation boundaries between source and clone
+  - 'Per-field policy: copy value, share reference, deep copy, or omit'
+  - Distinguishing value equality, object identity, and business identity
+  - Guaranteeing source immutability during copy and preserving domain invariants
+  - Specifying null fields, default values, and non-copyable cases
+  - Naming copy, shallowCopy, or deepCopy to communicate exact semantics
+  - Documenting preconditions, postconditions, and failure behavior in API docs
+- level1: Prototype in Java
+  level2:
+  - Defining a Prototype<T> interface with a strongly typed copy method
+  - Implementing Shape, Circle, and Rectangle prototypes with mutable state
+  - Creating clones via the interface without invoking concrete constructors
+  - Cloning heterogeneous prototype lists while preserving polymorphic behavior
+  - Customizing clones while keeping the original prototype unmodified
+  - Organizing packages, visibility, and prototype initialization points
+  - Tracing object state and reference graphs before and after each copy
+- level1: Shallow Copy
+  level2:
+  - How primitive fields and reference values are copied bit by bit
+  - Safely shareable immutable fields versus aliasing on mutable fields
+  - Distinguishing a new container from copying the elements inside it
+  - Observing unintended mutation propagation through shared nested objects
+  - Why final on a reference field does not make the target object immutable
+  - When shallow copy is intentionally valid and how to publish its contract
+  - Designing tests to verify exact shallow-copy isolation boundaries
+- level1: Deep Copy
+  level2:
+  - Defining deep-copy boundaries by domain data ownership
+  - Copying mutable fields and deeply nested object trees explicitly
+  - Safely sharing immutable subcomponents inside a deep copy
+  - Coordinating component-level copy methods instead of reaching into internals
+  - Handling nulls, optional components, and empty structures cleanly
+  - Distinguishing full-graph deep copy from policy-driven selective copy
+  - Bounding recursion depth, latency, and memory allocation during copying
+  - Verifying bidirectional mutations never cross the isolation boundary
+- level1: Reference Graphs
+  level2:
+  - Distinguishing object trees, DAGs with shared nodes, and cyclic graphs
+  - Preserving internal sharing topology inside a copy when required
+  - Using a source-to-clone map to avoid duplicating shared nodes
+  - Using IdentityHashMap to key by object identity instead of equals/hashCode
+  - Registering placeholder clones before traversing edges to handle cycles
+  - Preserving exact runtime types when cloning polymorphic graph nodes
+  - Separating owned graph nodes from externally shared collaborators
+  - Testing cyclic graphs, shared diamonds, and repeated reference paths
+- level1: Inheritance and Polymorphism
+  level2:
+  - Designing a coherent copy contract across an inheritance hierarchy
+  - Using covariant return types for ergonomic subclass APIs
+  - Copying full superclass and subclass state cleanly
+  - Avoiding accidental base-type instantiation that slices subclass data
+  - Partitioning responsibilities between abstract base classes and subclasses
+  - Considering final, composition, and extension bounds to protect contracts
+  - Testing polymorphic copies through superclass references
+- level1: Constructors and Factories
+  level2:
+  - Using copy constructors as the implementation mechanism for copy()
+  - Using static copy factories to name and govern copy policies
+  - Limitations of copy constructors and static factories when only supertypes are known
+  - Initializing final fields and enforcing invariants via constructors
+  - Distinguishing copying implementation helpers from the Prototype role
+  - Avoiding duplicated logic across regular constructors, copy constructors, and factories
+  - Choosing a copy API that remains clean to extend and maintain
+- level1: Cloneable and clone()
+  level2:
+  - Role of the Cloneable marker interface and Object.clone() contract
+  - Protected visibility of clone and meaning of CloneNotSupportedException
+  - Shallow-copy behavior of Object.clone and duty to clone mutable fields
+  - super.clone chaining across hierarchies and bypassing constructors
+  - Impact on final fields, invariant validation, and class extensibility
+  - Widening visibility, adding covariant return types, and exception handling
+  - Comparing clone() with an explicit copy API on the same domain example
+  - Limitations of Cloneable and criteria for choosing explicit copy contracts
+- level1: Copying Collections
+  level2:
+  - Copying primitive arrays versus arrays of mutable objects
+  - Copying List, Set, and Map containers versus cloning their elements
+  - Defining copy policies for both keys and values inside Maps
+  - Preserving iteration order, Comparators, and collection invariants
+  - Handling nested collections and shared references across collections
+  - Distinguishing unmodifiable views, independent containers, and immutable elements
+  - Recognizing limits of List.copyOf, copy constructors, and array clone()
+  - Protecting equals and hashCode when Set elements or Map keys are mutable
+- level1: Preserving Invariants
+  level2:
+  - Deciding whether to copy or regenerate IDs, business codes, and timestamps
+  - Copying value objects versus entities according to domain semantics
+  - Re-wiring bidirectional relationships and parent back-references on copies
+  - Checking cross-field invariants before exposing a completed copy
+  - Deciding whether to keep, invalidate, or recompute caches and derived fields
+  - Handling lifecycle state such as draft, persisted, or active status
+  - Avoiding blindly cloning audit trails, permissions, or instance-specific secrets
+- level1: Prototype Registry
+  level2:
+  - Purpose and structure of a Registry mapping lookup keys to prototypes
+  - Designing register, lookup, createCopy, and unregister APIs
+  - Choosing string, enum, or domain keys instead of concrete class dependencies
+  - Always returning fresh copies when clients request instances from the Registry
+  - Defining whether the Registry stores originals, defensive copies, or immutables
+  - Preventing registrants or callers from mutating stored prototype exemplars
+  - Handling missing keys, duplicate registrations, and prototype replacement
+  - Using generics or scoped Registries to preserve compile-time type safety
+  - Testing repeated lookups of the same key yield isolated instances
+- level1: Prototype Lifecycle
+  level2:
+  - Constructing and registering prototypes at the application composition root
+  - Validating prototypes before making them available to clients
+  - Separating template prototype configuration from per-instance runtime inputs
+  - Versioning and hot-swapping prototypes when configuration changes
+  - Scoping Registries at application, session, or tenant level
+  - Policies for unregistering prototypes and impact on existing clones
+  - Preventing a Registry from becoming hidden global mutable state
+- level1: Concurrent Copying
+  level2:
+  - Risk of torn inconsistent clones when a source prototype mutates concurrently
+  - Choosing immutable prototypes, synchronized locks, or versioned snapshots
+  - Scoping locks so copies capture a globally consistent object graph
+  - Distinguishing a thread-safe Registry from thread-safe prototype objects
+  - Coordinating concurrent registration, lookup, and prototype swaps safely
+  - Safe publication of newly constructed clones across threads
+  - Concurrency testing mixed reads, updates, and Registry replacements
+- level1: Resources and Failures
+  level2:
+  - Setting policies for streams, sockets, connections, locks, and OS resources
+  - Deciding when to share services, allocate fresh resources, or reject copying
+  - Handling callbacks, event listeners, and back-references to source instances
+  - Keeping the source intact and never publishing half-built clones on failure
+  - Releasing newly acquired resources if a copy operation aborts partway
+  - Evaluating serialization, JSON mapping, and reflection on contract, security, and cost
+  - Avoiding blind cloning of JPA entities, dynamic proxies, or framework beans
+- level1: Pattern Collaboration
+  level2:
+  - Comparing Prototype with Factory Method by how target types are chosen
+  - Pairing Abstract Factory with a Registry to produce families from exemplars
+  - Comparing Prototype with Builder for multi-step object configuration
+  - Distinguishing copying state in Prototype from sharing state in Flyweight
+  - Distinguishing Prototype clones from Memento restoration snapshots
+  - Evaluating copy-on-write and persistent data structures as alternatives
+  - Choosing composition, immutable objects, or direct construction when simpler
+- level1: Contract Testing
+  level2:
+  - Building a shared contract test suite for ConcretePrototype types
+  - Asserting distinct identity, runtime type fidelity, and initial equivalence
+  - Asserting bidirectional isolation across every mutable field
+  - Asserting isolated subcomponents versus intentionally shared collaborators
+  - Testing nulls, empty collections, deep trees, and cyclic reference graphs
+  - Verifying preserved internal aliasing and domain identifier rules
+  - Guard tests ensuring new constructors, subclasses, and fields uphold copy contracts
+  - Testing Registry lookup misses, replacements, and reference leaks
+  - Testing mid-copy exceptions and verifying source state remains untouched
+- level1: Performance Evaluation
+  level2:
+  - Benchmarking cloning against fresh construction under identical outputs
+  - Measuring shallow copy, deep copy, and rebuild cost across graph sizes
+  - Measuring object allocations, heap footprint, and GC pressure
+  - Separating amortized prototype setup cost from per-clone execution cost
+  - Writing valid Java microbenchmarks with warmup and dead-code prevention
+  - Measuring lock contention and update overhead under Registry traffic
+  - Using benchmark data to set copy boundaries and targeted optimizations
+- level1: Application Scenarios
+  level2:
+  - Cloning graphic shapes with coordinates, styles, and nested shape groups
+  - Spawning game entities or items from configurable prototype templates
+  - Cloning job templates and overriding per-run execution parameters
+  - Generating documents from templates needing independent content sections
+  - Creating isolated complex test fixtures without cross-test mutable bleed
+  - Analyzing domain entities with database IDs, associations, and persistence state
+  - Defining exact copy policies and Registry roles for each scenario
+- level1: Common Pitfalls
+  level2:
+  - Assigning a reference and mistaking it for copying an object
+  - Creating a new collection wrapper while still sharing mutable elements
+  - Unbounded recursive deep copy or breaking intentional shared DAG edges
+  - Returning the stored prototype directly from a Registry without copying
+  - Forgetting to copy newly added fields or subclass-specific state
+  - Blindly copying primary IDs, caches, or handles without an explicit policy
+  - Abusing clone(), reflection, or Java serialization to bypass copy contracts
+  - Assuming copying is always faster than constructors without profiling
+  - Overloading APIs with too many copy flags that obscure behavior and complicate tests
+- level1: Hands-On Practice
+  level2:
+  - Implementing a Shape Prototype hierarchy and polymorphic client copier
+  - Reproducing a shallow-copy aliasing bug and fixing it to satisfy the contract
+  - Deep-copying cyclic and shared-node graphs using an identity mapping table
+  - Building a Prototype Registry with strict ownership and key-error handling
+  - Adding subclasses and verifying clones retain full polymorphic state
+  - Stress-testing concurrent copies while stored prototypes are replaced
+  - Writing a contract test suite and benchmarking representative object graphs
+  - Refactoring concrete constructor coupling to Prototype and comparing complexity
+  - Reviewing API ergonomics, ownership boundaries, and acceptance criteria

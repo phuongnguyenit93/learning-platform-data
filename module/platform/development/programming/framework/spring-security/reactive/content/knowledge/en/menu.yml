@@ -1,377 +1,377 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Spring Security reactive là gì và giải quyết vấn đề nào trong ứng dụng WebFlux
-  - Phân biệt xác thực, phân quyền và bảo vệ trước các kiểu tấn công
-  - Mối quan hệ giữa Spring WebFlux, Reactor và Spring Security
-  - Nhận diện người dùng, thông tin xác thực, vai trò và quyền truy cập
-  - Ranh giới giữa bảo mật reactive và bảo mật Servlet
-  - 'Các mô hình ứng dụng: trình duyệt dùng phiên, REST API dùng token và dịch vụ gọi dịch vụ'
-  - Các ranh giới tin cậy và bề mặt tấn công của một ứng dụng reactive
-  - Kiến thức đầu vào và trình tự học từ yêu cầu HTTP đến bảo mật nghiệp vụ
-- level1: Nền tảng Reactor
+  - What is reactive Spring Security and what problems does it solve in WebFlux?
+  - Distinguishing authentication, authorization, and exploit protection
+  - Relationship among Spring WebFlux, Project Reactor, and Spring Security
+  - Identifying users, credentials, roles, and access authorities
+  - Boundaries between reactive security and Servlet security
+  - 'Application models: session-based browsers, token-based REST APIs, and service-to-service calls'
+  - Trust boundaries and attack surfaces of a reactive application
+  - Prerequisites and learning roadmap from HTTP requests to domain security
+- level1: Reactor Foundations
   level2:
-  - Mono, Flux và Publisher trong luồng xử lý bảo mật
-  - Thời điểm tạo Publisher, đăng ký thực thi và đánh giá quyền truy cập
-  - Chuỗi toán tử map, flatMap, filter và switchIfEmpty trong xử lý xác thực
-  - Phân biệt Mono.empty(), giá trị false và tín hiệu lỗi trong quyết định bảo mật
-  - Reactor Context và sự khác biệt với ThreadLocal
-  - Luồng sự kiện, Scheduler và giới hạn của mã chặn luồng
-  - Trì hoãn thực thi với defer và fromCallable khi tích hợp mã đồng bộ
-  - Ảnh hưởng của lỗi, hủy đăng ký và backpressure đến tác vụ bảo mật
-  - Những sai lầm với block(), subscribe() thủ công và tác vụ ngoài chuỗi reactive
-- level1: Khởi tạo ứng dụng
+  - Mono, Flux, and Publishers in security processing pipelines
+  - Publisher assembly timing, subscription, and authorization evaluation
+  - Operator chains (map, flatMap, filter, switchIfEmpty) in authentication
+  - Distinguishing Mono.empty(), false values, and error signals in security decisions
+  - Reactor Context and how it differs from ThreadLocal
+  - Event loops, Schedulers, and constraints on blocking code
+  - Deferring execution with defer and fromCallable when wrapping synchronous code
+  - Impact of errors, cancellation, and backpressure on security operations
+  - Pitfalls of block(), manual subscribe(), and work outside the reactive chain
+- level1: Application Setup
   level2:
-  - Chọn phiên bản Spring Boot, Spring Security và bộ phụ thuộc tương thích
-  - Thiết lập spring-boot-starter-webflux, spring-boot-starter-security và spring-security-test
-  - Nhận diện ứng dụng reactive khi có đồng thời phụ thuộc Spring MVC và WebFlux
-  - Cấu hình bảo mật mặc định của Spring Boot và tài khoản phát triển được sinh tự động
-  - Tạo SecurityWebFilterChain đầu tiên với ServerHttpSecurity
-  - Vai trò của @EnableWebFluxSecurity và cấu hình tự động
-  - Cấu hình người dùng mẫu bằng MapReactiveUserDetailsService
-  - Tạo điểm truy cập công khai và điểm truy cập yêu cầu đăng nhập
-  - Kiểm chứng ứng dụng bằng trình duyệt, curl và WebTestClient
-- level1: Kiến trúc WebFilter
+  - Choosing compatible Spring Boot, Spring Security, and dependency versions
+  - Setting up spring-boot-starter-webflux, spring-boot-starter-security, and spring-security-test
+  - How Spring Boot detects reactive apps when Spring MVC and WebFlux coexist
+  - Spring Boot default security configuration and auto-generated dev user
+  - Creating your first SecurityWebFilterChain with ServerHttpSecurity
+  - Role of @EnableWebFluxSecurity and Spring Boot auto-configuration
+  - Configuring sample users with MapReactiveUserDetailsService
+  - Defining public endpoints and authenticated endpoints
+  - Verifying the application with a browser, curl, and WebTestClient
+- level1: WebFilter Architecture
   level2:
-  - Đường đi của yêu cầu qua WebFilter, WebFilterChainProxy và SecurityWebFilterChain
-  - ServerWebExchange, ServerHttpRequest và ServerHttpResponse trong bảo mật
-  - Phân biệt WebFilter của ứng dụng và bộ lọc bên trong chuỗi bảo mật
-  - SecurityWebFiltersOrder và thứ tự các giai đoạn xử lý
-  - Vai trò của ReactorContextWebFilter và SecurityContextServerWebExchangeWebFilter
-  - 'AuthenticationWebFilter: chuyển đổi thông tin đầu vào và gọi bộ xác thực'
-  - 'AuthorizationWebFilter: thực thi quyết định phân quyền'
-  - 'ExceptionTranslationWebFilter: chuyển lỗi bảo mật thành phản hồi HTTP'
-  - Cơ chế tiếp tục, kết thúc sớm và lan truyền lỗi trong chuỗi bộ lọc
-  - Áp dụng cùng một chuỗi bảo mật cho Controller và RouterFunction
-- level1: Cấu hình bảo mật
+  - Request flow through WebFilter, WebFilterChainProxy, and SecurityWebFilterChain
+  - ServerWebExchange, ServerHttpRequest, and ServerHttpResponse in security
+  - Distinguishing application WebFilters from filters inside the security chain
+  - SecurityWebFiltersOrder and processing stage ordering
+  - Roles of ReactorContextWebFilter and SecurityContextServerWebExchangeWebFilter
+  - 'AuthenticationWebFilter: converting credentials and invoking the authentication manager'
+  - 'AuthorizationWebFilter: enforcing authorization decisions'
+  - 'ExceptionTranslationWebFilter: translating security exceptions into HTTP responses'
+  - Continuing, short-circuiting, and propagating errors in the filter chain
+  - Applying a unified security chain across Controllers and RouterFunctions
+- level1: Security Configuration
   level2:
-  - Cấu hình bằng lambda DSL và Customizer trong ServerHttpSecurity
-  - Phân biệt securityMatcher chọn chuỗi và authorizeExchange chọn quy tắc
-  - ServerWebExchangeMatcher, đường dẫn và phương thức HTTP
-  - Nhiều SecurityWebFilterChain với @Order và nguyên tắc chọn chuỗi phù hợp đầu tiên
-  - Tạo chuỗi dự phòng để tránh bỏ sót đường dẫn chưa được bảo vệ
-  - Tách chuỗi cho REST API, giao diện đăng nhập và điểm quản trị
-  - Phân biệt permitAll với bỏ qua toàn bộ chuỗi bảo mật
-  - Bật hoặc tắt từng cơ chế theo mô hình phiên và token
-  - NoOpServerRequestCache và tránh lưu yêu cầu trong API không dùng phiên
-  - Đưa cấu hình theo môi trường ra properties và cấu hình kiểu an toàn
-  - Kiểm soát xung đột bean và hiểu điều kiện cấu hình tự động ngừng áp dụng
-- level1: Ngữ cảnh bảo mật
+  - Configuring ServerHttpSecurity with lambda DSL and Customizers
+  - Distinguishing securityMatcher chain selection from authorizeExchange rules
+  - ServerWebExchangeMatcher, path patterns, and HTTP methods
+  - Multiple SecurityWebFilterChains with @Order and first-match precedence
+  - Adding a fallback chain to avoid leaving endpoints unprotected
+  - Separating chains for REST APIs, login UI, and management endpoints
+  - Distinguishing permitAll from bypassing the entire security filter chain
+  - Enabling or disabling mechanisms for session-based vs. token-based models
+  - NoOpServerRequestCache to avoid saving requests in stateless APIs
+  - Externalizing environment-specific config into type-safe properties
+  - Managing bean conflicts and understanding when auto-configuration backs off
+- level1: Security Context
   level2:
-  - Authentication, principal, credentials và GrantedAuthority trong SecurityContext
-  - Đọc danh tính hiện tại bằng ReactiveSecurityContextHolder
-  - Phạm vi và chiều truyền của Reactor Context trong một chuỗi Publisher
-  - Thiết lập ngữ cảnh bằng contextWrite và withAuthentication
-  - Truy cập người dùng bằng @AuthenticationPrincipal, Principal và ServerWebExchange
-  - ServerSecurityContextRepository và vòng đời lưu, nạp ngữ cảnh
-  - WebSessionServerSecurityContextRepository và NoOpServerSecurityContextRepository
-  - Truyền ngữ cảnh qua publishOn, subscribeOn và lời gọi bất đồng bộ
-  - Phân biệt ngữ cảnh bảo mật cục bộ với token truyền sang dịch vụ khác
-  - Ngăn rò rỉ danh tính giữa các yêu cầu chạy đồng thời
-- level1: Xác thực reactive
+  - Authentication, principal, credentials, and GrantedAuthority in SecurityContext
+  - Reading the current identity with ReactiveSecurityContextHolder
+  - Scope and propagation direction of Reactor Context in a Publisher chain
+  - Setting context via contextWrite and withAuthentication
+  - Accessing the user via @AuthenticationPrincipal, Principal, and ServerWebExchange
+  - ServerSecurityContextRepository and context load/save lifecycles
+  - WebSessionServerSecurityContextRepository vs. NoOpServerSecurityContextRepository
+  - Propagating context across publishOn, subscribeOn, and async calls
+  - Distinguishing local security context from tokens forwarded to downstream services
+  - Preventing identity leakage across concurrent requests
+- level1: Reactive Authentication
   level2:
-  - Vòng đời Authentication trước và sau khi xác thực thành công
-  - ReactiveAuthenticationManager và hợp đồng Mono<Authentication>
-  - ServerAuthenticationConverter và chuyển đổi thông tin xác thực từ yêu cầu
-  - Phân biệt không có thông tin, thông tin không được hỗ trợ và thông tin không hợp lệ
-  - AuthenticationWebFilter và lựa chọn yêu cầu cần xác thực
-  - DelegatingReactiveAuthenticationManager và phối hợp nhiều bộ xác thực
-  - ServerAuthenticationSuccessHandler và ServerAuthenticationFailureHandler
-  - Xác thực ẩn danh bằng AnonymousAuthenticationWebFilter
-  - Xử lý tài khoản khóa, vô hiệu hóa, hết hạn và hết hạn mật khẩu
-  - Xóa thông tin bí mật và giới hạn dữ liệu được giữ trong Authentication
-- level1: Người dùng và mật khẩu
+  - Authentication lifecycle before and after successful authentication
+  - ReactiveAuthenticationManager and the Mono<Authentication> contract
+  - ServerAuthenticationConverter for extracting credentials from requests
+  - Distinguishing absent credentials, unsupported credentials, and invalid credentials
+  - AuthenticationWebFilter and matching requests to authenticate
+  - DelegatingReactiveAuthenticationManager and coordinating multiple managers
+  - ServerAuthenticationSuccessHandler and ServerAuthenticationFailureHandler
+  - Anonymous authentication via AnonymousAuthenticationWebFilter
+  - Handling locked, disabled, expired, and credential-expired accounts
+  - Erasing secrets and limiting data retained inside Authentication
+- level1: Users and Passwords
   level2:
-  - ReactiveUserDetailsService, UserDetails và mô hình dữ liệu người dùng
-  - Tạo người dùng trong bộ nhớ bằng MapReactiveUserDetailsService
-  - Tải người dùng từ cơ sở dữ liệu reactive với R2DBC
-  - UserDetailsRepositoryReactiveAuthenticationManager và PasswordEncoder
-  - Băm mật khẩu với BCrypt, Argon2 và lựa chọn chi phí tính toán
-  - DelegatingPasswordEncoder, tiền tố thuật toán và nâng cấp hàm băm
-  - Lập lịch kiểm tra mật khẩu tốn CPU và đánh giá ảnh hưởng đến luồng sự kiện
-  - Tách vai trò, quyền và dữ liệu hồ sơ trong principal
-  - Chuẩn hóa tên đăng nhập và tránh làm lộ sự tồn tại của tài khoản
-  - Giới hạn của JDBC, JPA, LDAP đồng bộ và phương án tích hợp tại ranh giới chặn luồng
-  - Thay đổi mật khẩu, thu hồi phiên và xử lý trạng thái tài khoản đã thay đổi
+  - ReactiveUserDetailsService, UserDetails, and the user data model
+  - Creating in-memory users with MapReactiveUserDetailsService
+  - Loading users from a reactive database with R2DBC
+  - UserDetailsRepositoryReactiveAuthenticationManager and PasswordEncoder
+  - Password hashing with BCrypt, Argon2, and choosing work factors
+  - DelegatingPasswordEncoder, algorithm prefixes, and hash upgrades
+  - Scheduling CPU-intensive password checks to protect the event loop
+  - Separating roles, authorities, and profile data in principals
+  - Normalizing usernames and avoiding leaking account existence
+  - Limits of blocking JDBC, JPA, and LDAP and isolating them at bounded boundaries
+  - Password changes, session revocation, and handling mutated account status
 - level1: HTTP Basic
   level2:
-  - Cơ chế HTTP Basic và cấu trúc tiêu đề Authorization
-  - Bật HTTP Basic trong SecurityWebFilterChain
-  - Chuyển đổi tên đăng nhập và mật khẩu thành Authentication
-  - WWW-Authenticate, miền xác thực (realm) và phản hồi khi chưa xác thực
-  - Lựa chọn lưu hoặc không lưu ngữ cảnh khi dùng HTTP Basic
-  - Yêu cầu HTTPS và nguy cơ lộ thông tin qua log, proxy hoặc lịch sử công cụ
-  - HTTP Basic trong trình duyệt và mối liên hệ với CSRF
-  - Tùy chỉnh phản hồi lỗi HTTP Basic cho REST API
-- level1: Đăng nhập biểu mẫu
+  - The HTTP Basic mechanism and Authorization header structure
+  - Enabling HTTP Basic in SecurityWebFilterChain
+  - Converting username and password credentials into Authentication
+  - WWW-Authenticate, authentication realms, and unauthenticated challenges
+  - Choosing whether to persist security context with HTTP Basic
+  - HTTPS requirement and credential exposure via logs, proxies, or tool history
+  - HTTP Basic in browsers and its relationship with CSRF
+  - Customizing HTTP Basic error responses for REST APIs
+- level1: Form Login
   level2:
-  - Luồng truy cập tài nguyên được bảo vệ, chuyển hướng và đăng nhập
-  - Cấu hình formLogin và trang đăng nhập mặc định
-  - Tạo trang đăng nhập riêng và cấu hình địa chỉ xử lý đăng nhập
-  - Đọc dữ liệu biểu mẫu và xác thực người dùng trong WebFlux
-  - Tùy chỉnh đích chuyển hướng sau đăng nhập thành công hoặc thất bại
-  - ServerRequestCache và khôi phục yêu cầu ban đầu
-  - Tích hợp CSRF token vào biểu mẫu đăng nhập
-  - Lưu ngữ cảnh sau đăng nhập và đổi mã phiên để hạn chế session fixation
-  - Tách hành vi đăng nhập của trình duyệt khỏi phản hồi JSON cho API
-  - Giới hạn thử đăng nhập và phòng chống dò mật khẩu ở tầng ứng dụng
-- level1: Phiên và đăng xuất
+  - Protected resource access, redirects, and the login flow
+  - Configuring formLogin and the default login page
+  - Building a custom login page and configuring the login processing URL
+  - Reading form payloads and authenticating users in WebFlux
+  - Customizing redirect targets on login success or failure
+  - ServerRequestCache and replaying the original saved request
+  - Integrating CSRF tokens into login forms
+  - Persisting context after login and rotating session IDs against session fixation
+  - Separating browser login behavior from JSON responses for APIs
+  - Rate limiting login attempts and defending against password guessing
+- level1: Sessions and Logout
   level2:
-  - WebSession, cookie phiên và sự khác biệt với HttpSession
-  - Lưu ngữ cảnh bảo mật theo phiên và kiểm soát thời điểm tạo phiên
-  - Phân biệt ứng dụng có trạng thái và ứng dụng không lưu trạng thái xác thực
-  - Cấu hình Secure, HttpOnly, SameSite và thời hạn cookie phiên
-  - Thời hạn phiên, mất hiệu lực phiên và trải nghiệm khi phiên hết hạn
-  - Chia sẻ phiên giữa các nút bằng Spring Session và Redis reactive
-  - Cấu hình logout, địa chỉ đăng xuất và phương thức HTTP
-  - ServerLogoutHandler, ServerLogoutSuccessHandler và xóa ngữ cảnh
-  - Phối hợp xóa cookie, hủy phiên và xử lý yêu cầu CSRF khi đăng xuất
-  - Phân biệt đăng xuất cục bộ, hết hạn token và thu hồi token tại nhà cung cấp danh tính
-  - Giới hạn số phiên đồng thời bằng maximumSessions và ReactiveSessionRegistry
-  - Lựa chọn hủy phiên cũ hoặc từ chối đăng nhập khi vượt giới hạn phiên
-- level1: Phân quyền HTTP
+  - WebSession, session cookies, and how they differ from HttpSession
+  - Storing security context in WebSession and controlling session creation
+  - Distinguishing stateful apps from stateless authentication apps
+  - Configuring Secure, HttpOnly, SameSite, and session cookie lifetimes
+  - Session timeouts, invalidation, and user experience on expiry
+  - Sharing sessions across nodes with Spring Session and reactive Redis
+  - Configuring logout, logout URLs, and HTTP methods
+  - ServerLogoutHandler, ServerLogoutSuccessHandler, and clearing context
+  - Coordinating cookie deletion, session invalidation, and CSRF on logout
+  - Distinguishing local logout, token expiration, and IdP token revocation
+  - Limiting concurrent sessions with maximumSessions and ReactiveSessionRegistry
+  - Choosing between expiring old sessions or rejecting new logins at capacity
+- level1: HTTP Authorization
   level2:
-  - authorizeExchange và nguyên tắc áp dụng quy tắc theo thứ tự
-  - permitAll, denyAll, authenticated và quyền của người dùng ẩn danh
-  - hasRole, hasAuthority và tiền tố ROLE_
-  - Phân quyền theo đường dẫn, HTTP method và biến đường dẫn
-  - Kết hợp quyền với thông tin ServerWebExchange
-  - ReactiveAuthorizationManager<AuthorizationContext> và AuthorizationDecision
-  - Kết hợp nhiều điều kiện phân quyền theo chính sách nghiệp vụ
-  - Tra cứu quyền bằng dữ liệu reactive mà không chặn luồng
-  - Phân quyền theo chủ sở hữu tài nguyên và phòng tránh IDOR
-  - Thiết kế quy tắc mặc định từ chối và xử lý đường dẫn không khớp
-  - Giữ đồng nhất quy tắc cho Controller và RouterFunction
-- level1: Phân quyền phương thức
+  - authorizeExchange and ordered rule matching
+  - permitAll, denyAll, authenticated, and anonymous user rules
+  - hasRole, hasAuthority, and the ROLE_ prefix
+  - Authorizing by path patterns, HTTP methods, and path variables
+  - Combining authorities with ServerWebExchange request details
+  - ReactiveAuthorizationManager<AuthorizationContext> and AuthorizationDecision
+  - Composing multiple authorization checks according to business policies
+  - Performing reactive permission lookups without blocking the event loop
+  - Resource-ownership authorization and preventing IDOR vulnerabilities
+  - Designing deny-by-default rules and handling unmatched paths
+  - Keeping authorization rules consistent across Controllers and RouterFunctions
+- level1: Method Security
   level2:
-  - Bật @EnableReactiveMethodSecurity và lựa chọn cơ chế AuthorizationManager theo phiên bản
-  - Điều kiện kiểu trả về Publisher khi áp dụng bảo mật phương thức reactive
-  - '@PreAuthorize và kiểm tra quyền trước khi thực thi nghiệp vụ'
-  - '@PostAuthorize và kiểm tra kết quả trước khi trả dữ liệu'
-  - '@PreFilter, @PostFilter và giới hạn lọc dữ liệu theo kiểu trả về, phiên bản'
-  - Biểu thức SpEL với authentication, principal và tham số phương thức
-  - Sử dụng bean trả về Mono<Boolean> cho điều kiện phân quyền
-  - Kiểm tra chủ sở hữu bằng dữ liệu reactive ở tầng dịch vụ
-  - Spring AOP, lời gọi nội bộ cùng đối tượng và nguyên nhân annotation không có hiệu lực
-  - Phối hợp phân quyền HTTP với phân quyền phương thức
-  - Tác dụng phụ đã xảy ra và giới hạn của kiểm tra sau thực thi
-  - Kiểm soát thứ tự thực thi giữa bảo mật, giao dịch và chuỗi reactive
-- level1: Phản hồi lỗi
+  - Enabling @EnableReactiveMethodSecurity and AuthorizationManager modes by version
+  - Publisher return-type requirements for reactive method security
+  - '@PreAuthorize and checking permissions before executing business logic'
+  - '@PostAuthorize and checking return values before returning data'
+  - '@PreFilter, @PostFilter, and return-type/version filtering limits'
+  - SpEL expressions with authentication, principal, and method arguments
+  - Using beans returning Mono<Boolean> in authorization expressions
+  - Checking resource ownership reactively at the service layer
+  - Spring AOP, same-instance self-invocation, and why annotations fail to trigger
+  - Combining HTTP authorization with method-level security
+  - Already-executed side effects and limits of post-execution checks
+  - Controlling execution order across security, transactions, and reactive chains
+- level1: Error Responses
   level2:
-  - Phân biệt lỗi xác thực, lỗi phân quyền và lỗi nghiệp vụ
-  - Phân biệt 401 Unauthorized với 403 Forbidden
-  - ServerAuthenticationEntryPoint cho yêu cầu chưa được xác thực
-  - ServerAccessDeniedHandler cho yêu cầu thiếu quyền
-  - AuthenticationFailureHandler và lỗi phát sinh trong quá trình đăng nhập
-  - Chọn chuyển hướng hoặc JSON theo loại điểm truy cập và nội dung yêu cầu
-  - Thiết kế phản hồi lỗi JSON nhất quán và mã tương quan
-  - Ranh giới giữa lỗi WebFilter, @ControllerAdvice và WebExceptionHandler
-  - Không làm lộ mật khẩu, token, stack trace hoặc chi tiết tài khoản
-  - Xử lý lỗi khi phản hồi đã được gửi hoặc luồng dữ liệu đã bắt đầu
-- level1: Bảo vệ CSRF
+  - Distinguishing authentication errors, authorization errors, and business errors
+  - Distinguishing 401 Unauthorized from 403 Forbidden
+  - ServerAuthenticationEntryPoint for unauthenticated requests
+  - ServerAccessDeniedHandler for requests lacking required authorities
+  - AuthenticationFailureHandler and errors during login
+  - Choosing redirects vs. JSON based on endpoint type and request headers
+  - Designing consistent JSON error payloads and correlation IDs
+  - Boundary between WebFilter errors, @ControllerAdvice, and WebExceptionHandler
+  - Preventing leaks of passwords, tokens, stack traces, or account details
+  - Handling errors after the response is committed or streaming has started
+- level1: CSRF Protection
   level2:
-  - Cơ chế tấn công CSRF và điều kiện trình duyệt tự gửi thông tin xác thực
-  - Phân biệt CSRF, XSS và CORS trong ứng dụng reactive
-  - CsrfWebFilter, ServerCsrfTokenRepository và vòng đời CSRF token
-  - WebSessionServerCsrfTokenRepository và lưu token trong phiên
-  - CookieServerCsrfTokenRepository và gửi token từ ứng dụng JavaScript
-  - Đọc Mono<CsrfToken> và bảo đảm token được tạo khi cần
-  - ServerCsrfTokenRequestHandler và cơ chế che token chống BREACH
-  - Truyền token qua biểu mẫu, tiêu đề HTTP và yêu cầu bất đồng bộ
-  - CSRF cho đăng nhập, đăng xuất và tải tệp
-  - Xử lý token thiếu, sai hoặc hết hạn và phản hồi lỗi phù hợp
-  - Đánh giá việc miễn CSRF cho API dùng Bearer token theo cách trình duyệt gửi thông tin xác thực
-  - Giới hạn phạm vi bỏ qua CSRF bằng matcher và kiểm chứng bằng kiểm thử
-- level1: Cấu hình CORS
+  - How CSRF attacks work when browsers automatically attach credentials
+  - Distinguishing CSRF, XSS, and CORS in reactive applications
+  - CsrfWebFilter, ServerCsrfTokenRepository, and CSRF token lifecycles
+  - WebSessionServerCsrfTokenRepository for storing tokens in sessions
+  - CookieServerCsrfTokenRepository for JavaScript SPAs sending tokens
+  - Subscribing to Mono<CsrfToken> to ensure tokens are generated when needed
+  - ServerCsrfTokenRequestHandler and BREACH-mitigating token masking
+  - Submitting tokens via forms, HTTP headers, and async requests
+  - CSRF for login, logout, and file uploads
+  - Handling missing, invalid, or expired CSRF tokens with proper errors
+  - Evaluating CSRF exemptions for Bearer-token APIs based on browser credential behavior
+  - Scoping CSRF exemptions with matchers and verifying with tests
+- level1: CORS Configuration
   level2:
-  - Same-Origin Policy, origin và mục đích của CORS
-  - Yêu cầu đơn giản, yêu cầu preflight và phương thức OPTIONS
-  - Thứ tự xử lý CORS trước các bước xác thực và phân quyền
-  - CorsConfiguration và UrlBasedCorsConfigurationSource cho WebFlux
-  - Khai báo origin, method, header và exposedHeaders cần thiết
-  - allowCredentials, origin cụ thể và giới hạn của ký tự đại diện
-  - Giới hạn origin theo môi trường và tránh phản chiếu origin tùy ý
-  - Phân biệt lỗi CORS tại trình duyệt với lỗi 401 hoặc 403 của máy chủ
-  - Phối hợp CORS với cookie phiên, CSRF và Bearer token
-  - Tránh xung đột giữa CorsWebFilter, cấu hình WebFlux và Spring Security
-- level1: Header và HTTPS
+  - Same-Origin Policy, origins, and the purpose of CORS
+  - Simple requests, preflight requests, and the OPTIONS method
+  - Processing CORS before authentication and authorization stages
+  - CorsConfiguration and UrlBasedCorsConfigurationSource for WebFlux
+  - Declaring allowed origins, methods, headers, and exposedHeaders
+  - allowCredentials, explicit origins, and wildcard restrictions
+  - Scoping allowed origins per environment and avoiding arbitrary origin reflection
+  - Distinguishing browser CORS blocks from server 401 or 403 responses
+  - Coordinating CORS with session cookies, CSRF, and Bearer tokens
+  - Avoiding conflicts across CorsWebFilter, WebFlux CORS config, and Spring Security
+- level1: Headers and HTTPS
   level2:
-  - Các header bảo mật mặc định trong Spring Security reactive
-  - Cache-Control và hạn chế lưu đệm phản hồi chứa dữ liệu nhạy cảm
-  - X-Content-Type-Options và phòng tránh suy đoán sai kiểu nội dung
-  - X-Frame-Options, CSP frame-ancestors và phòng chống clickjacking
-  - Content-Security-Policy, nonce và giới hạn bảo vệ trước XSS
-  - Referrer-Policy, Permissions-Policy và giảm rò rỉ dữ liệu trình duyệt
-  - Strict-Transport-Security và điều kiện triển khai HTTPS
-  - Chuyển hướng HTTP sang HTTPS và nhận diện giao thức sau reverse proxy
-  - Xử lý Forwarded, X-Forwarded-* và ranh giới tin cậy của proxy
-  - Tùy chỉnh header theo điểm truy cập và kiểm tra giá trị thực tế
-  - Giới hạn kích thước header, nội dung yêu cầu và tải tệp ở tầng WebFlux, máy chủ
-- level1: Đăng nhập OAuth2/OIDC
+  - Default security response headers in reactive Spring Security
+  - Cache-Control and preventing caching of sensitive responses
+  - X-Content-Type-Options and preventing MIME type sniffing
+  - X-Frame-Options, CSP frame-ancestors, and clickjacking defense
+  - Content-Security-Policy, nonces, and XSS mitigation boundaries
+  - Referrer-Policy, Permissions-Policy, and reducing browser data leakage
+  - Strict-Transport-Security and HTTPS deployment prerequisites
+  - HTTP-to-HTTPS redirects and detecting protocol behind a reverse proxy
+  - Handling Forwarded and X-Forwarded-* headers and proxy trust boundaries
+  - Customizing headers per endpoint and verifying actual response headers
+  - Bounding header sizes, request bodies, and file uploads at WebFlux and server layers
+- level1: OAuth2 and OIDC Login
   level2:
-  - Vai trò ứng dụng WebFlux khi dùng OAuth2 Login và OpenID Connect
-  - Phân biệt OAuth2 Client, Resource Server và Authorization Server
-  - ClientRegistration, provider và ReactiveClientRegistrationRepository
-  - Cấu hình oauth2Login với nhà cung cấp danh tính bên ngoài
-  - Luồng Authorization Code, địa chỉ chuyển hướng và callback
-  - state, nonce, PKCE và các ràng buộc bảo vệ luồng đăng nhập
-  - Lưu và khôi phục yêu cầu cấp quyền bằng ServerAuthorizationRequestRepository
-  - OAuth2User, OidcUser và phân biệt access token với ID token
-  - Tùy chỉnh ReactiveOAuth2UserService và ánh xạ claim thành quyền
-  - Tùy chỉnh kết quả đăng nhập, lỗi callback và trang chọn nhà cung cấp
-  - Lưu người dùng nội bộ và liên kết tài khoản ngoài bằng định danh ổn định
-  - Đăng xuất OIDC do ứng dụng khởi tạo và giới hạn đăng xuất liên kết
+  - Role of a WebFlux app when using OAuth2 Login and OpenID Connect
+  - Distinguishing OAuth2 Client, Resource Server, and Authorization Server
+  - ClientRegistration, providers, and ReactiveClientRegistrationRepository
+  - Configuring oauth2Login with external identity providers
+  - Authorization Code flow, redirect URIs, and callbacks
+  - state, nonce, PKCE, and login flow protections
+  - Saving and resolving auth requests via ServerAuthorizationRequestRepository
+  - OAuth2User, OidcUser, and distinguishing access tokens from ID tokens
+  - Customizing ReactiveOAuth2UserService and mapping claims to authorities
+  - Customizing login success, callback error handling, and provider selection pages
+  - Persisting internal users and linking external accounts via stable identifiers
+  - RP-initiated OIDC logout and federated logout limitations
 - level1: OAuth2 Client
   level2:
-  - OAuth2AuthorizedClient và vòng đời access token, refresh token
-  - ReactiveOAuth2AuthorizedClientManager, ReactiveOAuth2AuthorizedClientService và ServerOAuth2AuthorizedClientRepository
-  - Tiêm OAuth2AuthorizedClient bằng @RegisteredOAuth2AuthorizedClient
-  - Lựa chọn manager trong yêu cầu web và trong tác vụ ngoài yêu cầu
-  - Cấu hình Authorization Code và Client Credentials theo loại ứng dụng
-  - Cấp mới access token và xử lý refresh token khi hết hạn
-  - Tích hợp ServerOAuth2AuthorizedClientExchangeFilterFunction với WebClient
-  - Lựa chọn clientRegistrationId hoặc OAuth2AuthorizedClient cho từng lời gọi
-  - Phân biệt lấy token của ứng dụng với chuyển tiếp token người dùng
-  - Giới hạn máy chủ đích để tránh gửi Bearer token nhầm dịch vụ
-  - Xử lý token bị từ chối, xóa OAuth2AuthorizedClient và tránh vòng lặp thử lại
-  - Tùy chỉnh kết nối HTTPS, timeout và lỗi khi gọi token endpoint
+  - OAuth2AuthorizedClient and access/refresh token lifecycles
+  - ReactiveOAuth2AuthorizedClientManager, Service, and Repository
+  - Injecting OAuth2AuthorizedClient via @RegisteredOAuth2AuthorizedClient
+  - Choosing managers for web requests vs. background tasks outside requests
+  - Configuring Authorization Code and Client Credentials grants by app type
+  - Refreshing expired access tokens with refresh tokens
+  - Integrating ServerOAuth2AuthorizedClientExchangeFilterFunction with WebClient
+  - Selecting clientRegistrationId or OAuth2AuthorizedClient per call
+  - Distinguishing client app tokens from forwarding end-user tokens
+  - Restricting target hosts to prevent sending Bearer tokens to wrong services
+  - Handling rejected tokens, clearing OAuth2AuthorizedClient, and avoiding retry loops
+  - Configuring HTTPS, timeouts, and error handling for token endpoint calls
 - level1: Resource Server JWT
   level2:
-  - Cơ chế Bearer token và luồng xác thực JWT trong WebFlux
-  - Thiết lập phụ thuộc Resource Server và JOSE
-  - Cấu hình issuer-uri, jwk-set-uri và quan hệ với nhà cung cấp danh tính
-  - ReactiveJwtDecoder và lựa chọn thuật toán chữ ký tin cậy
-  - Xác minh chữ ký và kiểm tra iss, exp, nbf, aud
-  - JWK, kid, bộ nhớ đệm khóa và luân chuyển khóa ký
-  - Ánh xạ scope thành quyền SCOPE_ và tùy chỉnh JwtGrantedAuthoritiesConverter
-  - Chuyển đổi JWT thành Authentication bằng bộ chuyển đổi reactive
-  - Đọc Jwt, claim và principal trong Controller hoặc dịch vụ
-  - Phân quyền theo scope, claim nghiệp vụ và chủ sở hữu tài nguyên
-  - Xử lý token thiếu, sai định dạng, hết hạn hoặc không đủ scope
-  - Giới hạn của JWT tự chứa khi cần thu hồi quyền tức thời
-  - Tránh tự viết bộ lọc giải mã JWT và tránh coi dữ liệu chưa xác minh là danh tính
+  - Bearer tokens and JWT validation flow in WebFlux
+  - Setting up Resource Server and JOSE dependencies
+  - Configuring issuer-uri, jwk-set-uri, and identity provider trust
+  - ReactiveJwtDecoder and restricting trusted signing algorithms
+  - Verifying signatures and validating iss, exp, nbf, and aud claims
+  - JWK, kid, key caching, and signing key rotation
+  - Mapping scopes to SCOPE_ authorities and customizing JwtGrantedAuthoritiesConverter
+  - Converting a Jwt into Authentication with reactive converters
+  - Reading Jwt, claims, and principals in Controllers and services
+  - Authorizing by scopes, business claims, and resource ownership
+  - Handling missing, malformed, expired, or insufficient-scope tokens
+  - Limitations of self-contained JWTs when immediate revocation is needed
+  - Avoiding custom JWT-parsing filters and never trusting unverified claims
 - level1: Resource Server Opaque
   level2:
-  - Opaque token và sự khác biệt với JWT tự xác minh
-  - Token introspection và ranh giới tin cậy với Authorization Server
-  - Cấu hình introspection-uri, client-id và client-secret
-  - ReactiveOpaqueTokenIntrospector và OAuth2AuthenticatedPrincipal
-  - Ánh xạ thuộc tính introspection và scope thành GrantedAuthority
-  - Tùy chỉnh introspector để bổ sung dữ liệu người dùng hoặc quyền
-  - Xử lý token không hoạt động, lỗi mạng và nhà cung cấp không sẵn sàng
-  - Thiết kế timeout và bộ nhớ đệm theo yêu cầu thu hồi token
-  - So sánh JWT và opaque token theo độ trễ, phụ thuộc mạng và khả năng thu hồi
-  - Chuyển tiếp Bearer token bằng WebClient và kiểm soát ranh giới tin cậy
-- level1: Xác thực mở rộng
+  - Opaque tokens and how they differ from self-contained JWTs
+  - Token introspection and the trust boundary with the Authorization Server
+  - Configuring introspection-uri, client-id, and client-secret
+  - ReactiveOpaqueTokenIntrospector and OAuth2AuthenticatedPrincipal
+  - Mapping introspection attributes and scopes to GrantedAuthority
+  - Customizing the introspector to enrich user data or authorities
+  - Handling inactive tokens, network failures, and IdP unavailability
+  - Designing timeouts and caching around token revocation freshness
+  - Comparing JWT vs. opaque tokens on latency, network dependency, and revocation
+  - Forwarding Bearer tokens via WebClient while enforcing trust boundaries
+- level1: Custom Authentication
   level2:
-  - Thiết kế cơ chế xác thực riêng bằng AuthenticationWebFilter
-  - Tạo Authentication token chuyên biệt và ServerAuthenticationConverter
-  - Triển khai ReactiveAuthenticationManager cho API key
-  - Lưu API key dưới dạng bảo vệ, giới hạn quyền và luân chuyển khóa
-  - Đặt bộ lọc tùy chỉnh bằng addFilterAt, addFilterBefore và addFilterAfter
-  - Phối hợp cơ chế tùy chỉnh với HTTP Basic hoặc Bearer token
-  - Chọn cơ chế xác thực bằng matcher và tránh xử lý trùng yêu cầu
-  - Xác thực chứng thư X.509 và ánh xạ chứng thư thành người dùng
-  - Phân biệt mTLS tại proxy với danh tính đã được ứng dụng xác minh
-  - Tích hợp hệ thống xác thực đồng bộ qua ranh giới chặn luồng có kiểm soát
-- level1: Gateway và nhiều tenant
+  - Designing custom authentication with AuthenticationWebFilter
+  - Building a dedicated Authentication token and ServerAuthenticationConverter
+  - Implementing ReactiveAuthenticationManager for API keys
+  - Storing API keys securely, scoping permissions, and rotating keys
+  - Registering custom filters with addFilterAt, addFilterBefore, and addFilterAfter
+  - Coordinating custom mechanisms alongside HTTP Basic or Bearer tokens
+  - Selecting authentication mechanisms with matchers and avoiding duplicate processing
+  - X.509 certificate authentication and mapping certificates to users
+  - Distinguishing mTLS at a proxy from application-verified identity
+  - Integrating blocking authentication systems across bounded non-blocking boundaries
+- level1: Gateways and Multi-Tenancy
   level2:
-  - Phân định bảo mật tại API Gateway và tại dịch vụ phía sau
-  - Chuyển tiếp danh tính, token relay và kiểm tra token ở từng ranh giới
-  - Không tin cậy header người dùng hoặc vai trò do máy khách tự gửi
-  - Nhận diện tenant từ nguồn tin cậy và tách tenant khỏi dữ liệu chưa xác minh
-  - ReactiveAuthenticationManagerResolver<ServerWebExchange> và chọn bộ xác thực
-  - Chọn nhà phát hành JWT theo danh sách tin cậy
-  - Ngăn truy cập chéo tenant khi truy vấn tài nguyên và kiểm tra quyền
-  - Cấu hình nhiều chuỗi cho miền API khác nhau và kiểm chứng vùng bao phủ
-  - Phối hợp giới hạn lưu lượng, timeout và bảo vệ dịch vụ danh tính
-  - Ranh giới giữa bảo mật HTTP, phân quyền nghiệp vụ và chính sách hạ tầng
-- level1: RSocket và luồng dài
+  - Splitting security responsibilities between API Gateway and backend services
+  - Identity propagation, token relay, and token validation at every trust boundary
+  - Never trusting user or role headers supplied directly by clients
+  - Resolving tenants from trusted sources rather than unverified inputs
+  - ReactiveAuthenticationManagerResolver<ServerWebExchange> for manager selection
+  - Selecting JWT issuers against an explicit trusted allowlist
+  - Preventing cross-tenant data access in queries and authorization checks
+  - Configuring multiple chains for distinct API domains and verifying coverage
+  - Coordinating rate limits, timeouts, and protecting identity providers
+  - Boundary between HTTP security, business authorization, and infra policies
+- level1: RSocket and Long-Lived Streams
   level2:
-  - Phạm vi hỗ trợ RSocket Security và sự khác biệt với bảo mật HTTP WebFlux
-  - Cấu hình @EnableRSocketSecurity, RSocketSecurity và SocketAcceptorInterceptor
-  - Xác thực RSocket bằng Simple Authentication hoặc Bearer token
-  - Phân biệt danh tính khi thiết lập kết nối và khi xử lý từng payload
-  - Phân quyền theo route và kiểm soát metadata của RSocket
-  - Kiểm thử RSocket với thiếu thông tin xác thực và thiếu quyền
-  - Bảo vệ bước bắt tay WebSocket và kiểm tra Origin
-  - Ranh giới giữa danh tính kết nối WebSocket và phân quyền từng thông điệp
-  - Danh tính, hủy đăng ký và token hết hạn trong SSE hoặc Flux dài hạn
-  - Giới hạn kết nối, tài nguyên và hành vi khi phiên bị thu hồi
-- level1: Kiểm thử HTTP
+  - RSocket Security scope and differences from WebFlux HTTP security
+  - Configuring @EnableRSocketSecurity, RSocketSecurity, and SocketAcceptorInterceptor
+  - Authenticating RSocket with Simple Authentication or Bearer tokens
+  - Distinguishing setup-time connection identity from per-payload identity
+  - Route-based authorization and inspecting RSocket metadata
+  - Testing RSocket with missing credentials and insufficient permissions
+  - Securing WebSocket handshakes and validating the Origin header
+  - Boundary between WebSocket connection identity and per-message authorization
+  - Identity, cancellation, and token expiration in SSE or long-lived Flux streams
+  - Bounding connections, resources, and behavior when sessions are revoked
+- level1: HTTP Testing
   level2:
-  - Thiết lập WebTestClient với springSecurity()
-  - Phân biệt kiểm thử bằng ApplicationContext với kiểm thử qua máy chủ thật
-  - '@WebFluxTest, @SpringBootTest và nạp đúng cấu hình bảo mật'
-  - '@WithMockUser, mockUser() và người dùng ẩn danh'
-  - Ma trận kiểm thử điểm công khai, chưa xác thực, thiếu quyền và đủ quyền
-  - Kiểm thử HTTP Basic với thông tin hợp lệ và không hợp lệ
-  - Kiểm thử biểu mẫu đăng nhập, cookie phiên và đăng xuất
-  - csrf() và các trường hợp token thiếu, sai hoặc hợp lệ
-  - Kiểm thử preflight CORS, origin không được phép và thông tin xác thực
-  - Kiểm tra header bảo mật, chuyển hướng và cấu trúc lỗi JSON
-  - Kiểm chứng nhiều SecurityWebFilterChain và chuỗi dự phòng
-- level1: Kiểm thử chuyên sâu
+  - Setting up WebTestClient with springSecurity()
+  - Testing against ApplicationContext vs. a live running server
+  - '@WebFluxTest, @SpringBootTest, and loading the right security configuration'
+  - '@WithMockUser, mockUser(), and anonymous test identities'
+  - Test matrix covering public, unauthenticated, forbidden, and authorized paths
+  - Testing HTTP Basic with valid and invalid credentials
+  - Testing form login, session cookies, and logout
+  - Testing csrf() with missing, invalid, and valid tokens
+  - Testing CORS preflight, disallowed origins, and credentials
+  - Verifying security headers, redirects, and JSON error payloads
+  - Testing multiple SecurityWebFilterChains and fallback chains
+- level1: Advanced Testing
   level2:
-  - StepVerifier và kiểm thử Publisher chứa quyết định bảo mật
-  - Thiết lập Reactor Context trong kiểm thử đơn vị
-  - Kiểm thử ReactiveAuthenticationManager và ServerAuthenticationConverter
-  - Kiểm thử @PreAuthorize, @PostAuthorize và lời gọi qua Spring proxy
-  - Kiểm thử phân quyền chủ sở hữu và truy cập chéo tenant
-  - mockJwt(), mockOpaqueToken() và ánh xạ quyền trong Resource Server
-  - mockOAuth2Login(), mockOidcLogin() và principal sau đăng nhập
-  - mockOAuth2Client() và lời gọi WebClient có OAuth2AuthorizedClient
-  - Giới hạn của token giả lập và kiểm thử decoder, chữ ký, issuer, audience thực tế
-  - Giả lập JWK endpoint, introspection endpoint và lỗi nhà cung cấp danh tính
-  - Kiểm thử đồng thời để phát hiện mất ngữ cảnh hoặc rò rỉ danh tính
-  - Kiểm thử thời hạn token, timeout, hủy đăng ký và phản hồi đã bắt đầu
-- level1: Quan sát và hiệu năng
+  - Using StepVerifier to test Publishers carrying security decisions
+  - Setting Reactor Context in unit tests
+  - Testing ReactiveAuthenticationManager and ServerAuthenticationConverter
+  - Testing @PreAuthorize, @PostAuthorize, and calls through Spring proxies
+  - Testing resource ownership and cross-tenant isolation
+  - mockJwt(), mockOpaqueToken(), and authority mapping in Resource Server tests
+  - mockOAuth2Login(), mockOidcLogin(), and verifying post-login principals
+  - mockOAuth2Client() and WebClient calls using OAuth2AuthorizedClient
+  - Limits of mocked tokens vs. testing real decoders, signatures, issuers, and audiences
+  - Stubbing JWK and introspection endpoints plus IdP error scenarios
+  - Concurrent testing to catch lost context or cross-request identity leaks
+  - Testing token expiration, timeouts, cancellations, and already-committed responses
+- level1: Observability and Performance
   level2:
-  - Bật log chẩn đoán Spring Security theo môi trường
-  - Theo dõi quyết định xác thực, phân quyền và mã tương quan của yêu cầu
-  - Ghi nhận sự kiện bảo mật và thiết kế nhật ký kiểm toán
-  - Liên kết Reactor Context với quan sát, trace và MDC có kiểm soát
-  - Che mật khẩu, Authorization header, cookie và dữ liệu cá nhân trong log
-  - Đo độ trễ xác thực, phân quyền và lời gọi nhà cung cấp danh tính
-  - Phát hiện chặn luồng bằng công cụ kiểm tra như BlockHound
-  - Đánh giá chi phí băm mật khẩu, xác minh JWT và introspection
-  - Giới hạn timeout, kết nối và số tác vụ chờ ở các ranh giới bên ngoài
-  - Tác động của thử lại, bộ nhớ đệm và hủy đăng ký đến an toàn bảo mật
-- level1: Triển khai an toàn
+  - Enabling Spring Security diagnostic logging appropriately per environment
+  - Tracing authentication decisions, authorization outcomes, and correlation IDs
+  - Recording security events and designing audit logs
+  - Bridging Reactor Context with observability traces and controlled MDC
+  - Redacting passwords, Authorization headers, cookies, and PII in logs
+  - Measuring latency of authentication, authorization, and IdP calls
+  - Detecting event-loop blocking with tools such as BlockHound
+  - Evaluating CPU costs of password hashing, JWT verification, and introspection
+  - Bounding timeouts, connections, and queued work at external boundaries
+  - Security impact of retries, caching, and subscription cancellation
+- level1: Secure Deployment
   level2:
-  - Quản lý client secret, khóa và mật khẩu bằng cấu hình bảo mật bên ngoài
-  - HTTPS giữa trình duyệt, proxy, ứng dụng và nhà cung cấp danh tính
-  - Thiết kế cookie và địa chỉ callback khi triển khai sau reverse proxy
-  - Giới hạn quyền của tài khoản dịch vụ và access token
-  - Bảo vệ Actuator, health endpoint, tài liệu API và điểm chẩn đoán
-  - Luân chuyển khóa, secret và chứng thư mà không mở rộng quyền tạm thời
-  - Cân bằng tải, kho phiên chia sẻ và xử lý sự cố Redis
-  - Ứng xử an toàn khi JWK, introspection hoặc dịch vụ phân quyền không sẵn sàng
-  - Gia cố phụ thuộc và kiểm tra thông báo lỗ hổng theo phiên bản
-  - Rà soát CSRF, CORS, header, matcher và dữ liệu nhạy cảm trước phát hành
-- level1: Chuyển đổi và gỡ lỗi
+  - Managing client secrets, keys, and passwords via external secret configs
+  - Enforcing HTTPS across browsers, proxies, apps, and identity providers
+  - Configuring cookies and callback URLs behind a reverse proxy
+  - Least-privilege scoping for service accounts and access tokens
+  - Protecting Actuator, health endpoints, API docs, and diagnostic routes
+  - Rotating keys, secrets, and certificates without temporarily widening permissions
+  - Load balancing, shared session stores, and Redis failure handling
+  - Failing safely when JWK, introspection, or authorization services are down
+  - Hardening dependencies and tracking version-specific security advisories
+  - Pre-release checklist for CSRF, CORS, headers, matchers, and sensitive data
+- level1: Migration and Troubleshooting
   level2:
-  - Chuyển từ HttpSecurity và SecurityFilterChain sang ServerHttpSecurity và SecurityWebFilterChain
-  - Chuyển từ UserDetailsService và AuthenticationManager sang hợp đồng reactive
-  - Thay SecurityContextHolder và ThreadLocal bằng ReactiveSecurityContextHolder
-  - Chuyển từ MockMvc sang WebTestClient
-  - Rà soát bộ lọc Servlet, HttpSession và thư viện chặn luồng khi chuyển sang WebFlux
-  - Chẩn đoán 401 dù đã gửi thông tin xác thực
-  - Chẩn đoán 403 do thiếu quyền, tiền tố ROLE_ hoặc CSRF
-  - Chẩn đoán chuyển hướng lặp, mất phiên và cookie không được gửi
-  - Chẩn đoán chuỗi bảo mật không khớp hoặc quy tắc bị che bởi thứ tự
-  - Chẩn đoán mất ngữ cảnh do subscribe() thủ công hoặc Publisher nằm ngoài chuỗi
-  - Chẩn đoán annotation bảo mật không chạy và lỗi tự gọi phương thức
-  - Đọc tài liệu nâng cấp và kiểm tra thay đổi mặc định theo phiên bản
-- level1: Thực hành tổng hợp
+  - Migrating from HttpSecurity and SecurityFilterChain to ServerHttpSecurity and SecurityWebFilterChain
+  - Migrating from UserDetailsService and AuthenticationManager to reactive contracts
+  - Replacing SecurityContextHolder and ThreadLocal with ReactiveSecurityContextHolder
+  - Migrating tests from MockMvc to WebTestClient
+  - Auditing Servlet filters, HttpSession, and blocking libraries when moving to WebFlux
+  - Diagnosing 401 errors even when credentials were sent
+  - Diagnosing 403 errors from missing authorities, ROLE_ prefix, or CSRF
+  - Diagnosing redirect loops, lost sessions, and cookies not being sent
+  - Diagnosing unmatched security chains or rules shadowed by ordering
+  - Diagnosing lost context from manual subscribe() or detached Publishers
+  - Diagnosing inactive method security annotations and self-invocation bugs
+  - Reading upgrade guides and verifying default behavior changes per version
+- level1: Capstone Practice
   level2:
-  - Xây dựng REST API WebFlux với HTTP Basic và quyền theo vai trò
-  - Xây dựng ứng dụng dùng biểu mẫu đăng nhập, phiên, CSRF và đăng xuất
-  - Tích hợp OAuth2 Login và ánh xạ người dùng OIDC vào quyền nội bộ
-  - Xây dựng Resource Server JWT với kiểm tra issuer, audience và scope
-  - Bảo vệ tài nguyên theo chủ sở hữu bằng phân quyền reactive ở tầng dịch vụ
-  - Gọi API bên ngoài bằng WebClient và OAuth2 Client Credentials
-  - Triển khai API key tùy chỉnh với luân chuyển khóa và giới hạn quyền
-  - Tách chuỗi bảo mật cho giao diện web, API và điểm quản trị
-  - Xây dựng ma trận kiểm thử bảo mật, lỗi phụ thuộc và rò rỉ ngữ cảnh
-  - Đánh giá thiết kế từ mô hình đe dọa đến kiểm thử và triển khai
+  - Building a WebFlux REST API with HTTP Basic and role-based authorization
+  - Building a web app with form login, WebSession, CSRF, and logout
+  - Integrating OAuth2 Login and mapping OIDC users to internal authorities
+  - Building a JWT Resource Server validating issuer, audience, and scopes
+  - Protecting resources by owner using reactive service-layer authorization
+  - Calling external APIs with WebClient and OAuth2 Client Credentials
+  - Implementing custom API key authentication with rotation and scoped rights
+  - Separating security chains for web UI, REST APIs, and admin endpoints
+  - Building a test matrix for security rules, dependency failures, and context leaks
+  - Evaluating the architecture from threat model through testing and deployment

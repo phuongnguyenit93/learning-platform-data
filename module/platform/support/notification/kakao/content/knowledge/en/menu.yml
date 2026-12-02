@@ -1,0 +1,423 @@
+menu:
+- level1: Overview
+  level2:
+  - KakaoTalk in application notification architectures
+  - Transactional notifications vs. promotional messages vs. user sharing
+  - 'Core entities: apps, users, channels, templates, and official providers'
+  - What Kakao Developers and Kakao Business serve
+  - Talk Message, Talk Share, Alimtalk, and Brand Message
+  - Scope of Channel, Kakao Sync, and chatbots in the ecosystem
+  - End-to-end flow from business event to KakaoTalk message
+  - Distinguishing request acceptance, delivery success, and read receipts
+  - Constraints by product, account tier, permissions, and market
+  - Learning path from sandbox testing to enterprise integration
+- level1: Product Selection
+  level2:
+  - Selecting a product by sender, recipient, and intent
+  - Talk Message for interactions between users of the same service
+  - User-initiated friend selection and message sending
+  - Talk Share for user-driven sharing via the KakaoTalk UI
+  - Alimtalk for informational notifications under product rules
+  - Brand Message for promotional content to eligible recipients
+  - Channel Message and campaign administration tools
+  - Legacy FriendTalk and verifying migration roadmaps
+  - User access tokens vs. enterprise messaging credentials
+  - Comparing capabilities, pricing, and prerequisites before API selection
+  - Deciding when to use SDKs, REST APIs, or official dealers
+- level1: Accounts and Channels
+  level2:
+  - Setting up a Kakao Account and Kakao Developers account
+  - Creating apps, service profiles, and team member roles
+  - Separating development, staging, and production apps
+  - Setting up Kakao Business and administrative permissions
+  - Creating a KakaoTalk Channel and business branding
+  - Completing business and channel verification per product rules
+  - Linking apps with Channels when required by features
+  - Selecting an official Kakao Biz Message provider
+  - Reviewing provider contracts, sending capabilities, and sandboxes
+  - Managing ownership during staff changes and system handovers
+- level1: App Setup and Permissions
+  level2:
+  - REST API key, JavaScript key, native app key, and admin key
+  - App keys vs. client secrets vs. user access tokens
+  - Enabling Kakao Login for an application
+  - Registering redirect URIs and allowed domains
+  - Product Links, web URLs, and app deep links
+  - 'Configuring consent items: talk_message and friends'
+  - App-level permissions vs. per-user consent
+  - Requesting additional permissions and the review process
+  - Team-member restrictions in test apps before approval
+  - Checking quotas by permission approval status
+  - Recording configuration evidence and auditing least privilege
+- level1: Kakao Login
+  level2:
+  - Role of Kakao Login in user-scoped APIs
+  - Authorization Code flow and redirect steps
+  - client_id, redirect_uri, scope, and state parameters
+  - Exchanging authorization codes for tokens on the backend
+  - Using client_secret per Kakao Login configuration
+  - Handling user cancellation or denied consent
+  - Prompting incremental consent when new scopes are needed
+  - Linking Kakao user IDs to internal user accounts
+  - Validating login sessions and preventing callback forgery
+  - Testing OAuth flows with registered test accounts and redirect URIs
+  - Boundaries between login, messaging scope, and marketing consent
+- level1: Token Lifecycle
+  level2:
+  - Access tokens, refresh tokens, and expiration lifetimes
+  - Inspecting token info and granted scope status
+  - Encrypting stored tokens and scoping by app and user
+  - Refreshing access tokens via the Kakao Login API
+  - Rotating refresh tokens when returned in refresh responses
+  - Coordinating concurrent refreshes to avoid overwriting new tokens
+  - Expired tokens vs. revoked tokens vs. wrong-app tokens
+  - Logout, unlink, and their impact on API access
+  - Halting background jobs when users revoke consent or unlink
+  - Separating enterprise credentials from user token stores
+  - Rotating client secrets and assessing impact on active sessions
+- level1: Recipient Identifiers
+  level2:
+  - App user IDs, friend UUIDs, Channel IDs, and phone numbers
+  - Why these identifiers are not interchangeable
+  - Same-service eligibility requirements in Talk Message
+  - Friends List API and accessible friend profile fields
+  - Paginating friend lists and data sync latency
+  - Friends picker UI for recipient selection
+  - Scopes, app linkage, and user profile visibility settings
+  - Handling missing or no-longer-eligible recipients
+  - Per-request recipient limits per API documentation
+  - Formatting phone numbers per enterprise provider contracts
+  - Storing identifier mappings safely with privacy protections
+- level1: Talk Message Templates
+  level2:
+  - Default templates vs. custom templates
+  - Feed, List, Location, Commerce, and Text templates
+  - Calendar templates and calendar permission requirements
+  - template_object structure and required fields by type
+  - Text, content, image, link, and button blocks in templates
+  - Length, button count, and image constraints by template type
+  - Web domains, mobile web URLs, and app deep links
+  - Authoring templates in the Message Template Tool
+  - Template IDs, intended use, and owning application
+  - template_args and per-request variable substitution
+  - Scrap messages and Open Graph content extraction
+  - Validating inputs before sending and previewing rendered messages
+  - Kakao Developers templates vs. reviewed Alimtalk templates
+- level1: Send to Me
+  level2:
+  - My Chatroom and recipient scope of Send to Me
+  - Kakao Login and talk_message scope prerequisites
+  - Choosing default, custom, or scrap Send-to-Me endpoints
+  - Bearer authorization and form-urlencoded REST payloads
+  - Proper JSON serialization of template_object and template_args
+  - Parsing HTTP status codes, results, and errors from Kakao
+  - Verifying message layout, images, and links on mobile devices
+  - Usage limits and boundaries vs. business notifications
+  - Building controlled smoke tests using the operator's own account
+- level1: Send to Friends
+  level2:
+  - Verifying app permissions and mutual user consent
+  - Obtaining friend UUIDs via Friends List API or picker
+  - Designing recipient selection and user confirmation flows
+  - Choosing default, custom, or scrap endpoints for friends
+  - receiver_uuids array and per-request recipient limits
+  - Parsing per-recipient results and partial batch success
+  - Non-friends vs. missing consent vs. recipient opt-out
+  - Quotas per app, sender, recipient, and sender-recipient pair
+  - Handling stale friend lists or changed visibility settings
+  - Testing with team members and verifying permissions before launch
+  - Policy limits against automated service blasts via Talk Message
+- level1: KakaoTalk Share
+  level2:
+  - User-initiated sharing mechanics on web and mobile apps
+  - KakaoTalk Share SDK vs. Talk Message REST API
+  - Chatroom and recipient selection flow inside KakaoTalk
+  - Default, custom, and scrap templates in the Share SDK
+  - Initializing the SDK with environment-specific keys and domains
+  - Web links, app links, and fallback when KakaoTalk is uninstalled
+  - Share webhooks and the semantics of provided events
+  - Distinguishing share completion from read or conversion tracking
+  - Using Share for organic user-driven content distribution
+- level1: Channels and Linking
+  level2:
+  - Role of KakaoTalk Channels in customer relationships
+  - Adding Channels and querying user-Channel relationships
+  - App-to-Channel linking and relationship API permissions
+  - Channel webhooks for add/block relationship changes
+  - Channel addition vs. Kakao Login vs. marketing consent
+  - Kakao Sync and streamlined user onboarding journeys
+  - Syncing Channel relationship changes to internal profiles
+  - Channel API limits vs. Biz Message sending APIs
+  - Never inferring sending consent from Channel IDs or membership
+- level1: Alimtalk
+  level2:
+  - Alimtalk for transactional and informational notifications
+  - 'Use cases: order confirmations, payments, and shipping updates'
+  - Recipient and Channel prerequisites per product guidelines
+  - Role of official providers in registration and API dispatch
+  - Sender profile registration and provider channel keys
+  - Informational vs. promotional content and review rules
+  - Custom-approved templates vs. eligible shared public templates
+  - Personalization variables, action buttons, and transaction links
+  - Supported message types, emphasis headers, and image options
+  - Validating rendered payloads against approved template intent
+  - Delivery results, billing, and reconciliation per provider contract
+  - Boundaries between template approval, send rules, and user consent
+- level1: Alimtalk Templates
+  level2:
+  - 'Template lifecycle: registration, review, approval, and deprecation'
+  - Template codes, sender keys, and provider field conventions
+  - Designing static copy and variable placeholders
+  - Required fields, variable formatting, and missing-data checks
+  - Character length limits after variable substitution
+  - Web, app-link, and action buttons by template category
+  - Template categories and documentation required for review
+  - Conditions for using public templates vs. custom registration
+  - Handling rejected templates and tracking rejection reasons
+  - Versioning templates aligned with business events
+  - Synchronizing template metadata between app config and providers
+  - Previewing Korean, Vietnamese, special characters, and links
+- level1: Brand Message
+  level2:
+  - Brand Message for promotional and marketing campaigns
+  - Target audiences and opt-in consent requirements
+  - Channel friends vs. eligible consented customer segments
+  - Registering channels, senders, and permissions with providers
+  - Text, image, commerce, and carousel formats as supported
+  - Personalization and data governance per audience segment
+  - Ad labeling, opt-out mechanisms, and content compliance
+  - Sending time windows by time zone and local regulations
+  - Campaigns, deduplication, and per-customer frequency capping
+  - Delivery, open, and click metrics as provided by the product
+  - Migrating legacy FriendTalk setups after verifying support roadmaps
+- level1: Provider Integration
+  level2:
+  - Reading your selected official provider's API specification
+  - Base URLs, API versions, and sandbox environments
+  - API keys, secrets, and provider authentication schemes
+  - Mapping sender keys, template codes, and recipient identifiers
+  - Provider-specific DTOs vs. internal domain models
+  - Validating payloads before constructing dispatch requests
+  - Parsing HTTP status, business codes, and per-recipient outcomes
+  - Request IDs, message IDs, and reconciliation metadata
+  - Single, multi-recipient, and batch dispatch endpoints
+  - Scheduling, cancellation, and provider capability limits
+  - Status polling endpoints vs. webhook callbacks
+  - Evaluating SMS fallback options and associated cost rules
+  - Abstracting provider differences behind clean adapter interfaces
+- level1: Java and Spring Boot
+  level2:
+  - Selecting compatible Java, Spring Boot, and HTTP client versions
+  - ConfigurationProperties for Kakao Developers and Biz providers
+  - Separating public config, user tokens, and system secrets
+  - Using RestClient or WebClient for outbound REST calls
+  - Form-urlencoded requests with nested JSON for Talk Message
+  - JSON payloads and authentication headers for enterprise providers
+  - Jackson DTOs for templates, responses, and per-recipient errors
+  - Configuring connect timeouts, read timeouts, and connection pools
+  - OAuth2 client or backend-managed Kakao Login flows
+  - Dispatch services with input validation and correlation metadata
+  - Mapping provider errors to provider-agnostic internal results
+  - Mock HTTP servers and configuration integration tests
+  - Releasing HTTP client resources and graceful shutdown
+- level1: Service Design
+  level2:
+  - Notification commands and upstream business event sources
+  - Separating enterprise notifications from user-to-user messaging
+  - Routing to products by intent and verified eligibility
+  - Provider adapters, template selectors, and recipient resolvers
+  - Canonical internal models for content, templates, and metadata
+  - Resolving templates by event type, version, and locale
+  - Enforcing consent and content policies before enqueuing
+  - Asynchronous submission IDs vs. guaranteed delivery confirmation
+  - Synchronizing business transactions with notification records
+  - Retaining rendered content per privacy and audit policies
+  - Isolating tenants, channels, and credentials across customers
+  - Bounding module responsibilities in multi-channel architectures
+- level1: Notification Lifecycle
+  level2:
+  - Internal state machine from request creation to completion
+  - Validation failures vs. dispatch errors vs. unknown outcomes
+  - Recording immutable dispatch attempts instead of overwriting
+  - Correlating business IDs with provider request and message IDs
+  - Per-recipient tracking for partially successful batches
+  - State transitions grounded strictly in provider-reported signals
+  - Never inferring read status from delivery acceptance
+  - Expiring stale notifications and dropping obsolete requests
+  - Pre-dispatch cancellation and handling in-flight requests
+  - Reconciling requests stuck in pending or unknown states
+  - Maintaining audit trails for compliance and customer support
+- level1: Queues and Deduplication
+  level2:
+  - Transactional Outbox for reliable event capture
+  - Sizing queues, workers, and concurrency to match throughput
+  - Deduplication keys by event, recipient, channel, and purpose
+  - Atomic creation of notification records and dispatch claims
+  - Leases and locks to prevent concurrent duplicate processing
+  - Ambiguous states when timeouts occur after provider receipt
+  - Querying delivery status before retrying when supported
+  - Using provider idempotency keys only when contractually supported
+  - Preserving per-entity notification order when required
+  - Dead-letter queues and controlled replay procedures
+  - Bounding message TTL, queue depth, and backlog growth
+  - Preventing stale backlog replays after deploys or recovery
+  - Verifying deduplication scope and exactly-once boundaries
+- level1: Results and Callbacks
+  level2:
+  - Synchronous Talk Message responses vs. async Biz Message callbacks
+  - Share webhooks, Channel webhooks, and product event types
+  - Parsing callback schemas by provider and API version
+  - Verifying callback authenticity using provider mechanisms
+  - Correlating callbacks to message IDs and internal recipients
+  - Handling duplicate, out-of-order, and missing callbacks
+  - Persisting callback events before returning HTTP 2xx
+  - Normalizing status while retaining raw provider result codes
+  - Handling callbacks arriving after internal request expiration
+  - Reconciliation polling for unresolved statuses when supported
+  - Securing callback endpoints and reconciliation data
+  - Aggregate campaign metrics vs. per-message delivery status
+- level1: Rate Limits and Retries
+  level2:
+  - Kakao Developers quotas vs. official provider rate limits
+  - Quotas by app, sender, recipient, and interaction pair
+  - Pre-approval vs. post-approval limits and config updates
+  - Classifying transient, authorization, and content errors
+  - Interpreting HTTP status alongside provider error codes
+  - Exponential backoff, jitter, max attempts, and TTL deadlines
+  - Refreshing tokens safely without triggering refresh loops
+  - Throttling dispatch by channel, tenant, and budget
+  - Retrying partial batch failures without resending to successes
+  - Circuit breakers during provider outages
+  - Failover to SMS or Email per consent and policy rules
+  - Preventing retry storms when draining post-incident backlogs
+- level1: Content and Localization
+  level2:
+  - Writing concise, clear messages with unmistakable sender identity
+  - Formatting recipient names, transaction IDs, and masked fields
+  - Handling Korean, Vietnamese, Unicode, and emoji characters
+  - Measuring message length per product rules rather than byte size
+  - Formatting timestamps, currencies, units, and time zones
+  - Validating substituted variable values before dispatch
+  - Generating safe links scoped to the right transaction and tenant
+  - URL encoding, query parameters, and app deep links
+  - Publicly accessible images, URL expiration, and CDN caching
+  - Message readability and accessibility across devices
+  - Versioning message copy to reconstruct sent notifications
+- level1: Security
+  level2:
+  - Classifying tokens, app keys, secrets, and recipient PII
+  - Keeping client secrets, admin keys, and provider creds on the backend
+  - Encrypting stored tokens and locking down secret stores
+  - Least privilege for apps, Channels, and provider accounts
+  - CSRF protection, state validation, and redirect checks in Kakao Login
+  - Authorizing internal send APIs against sender or tenant spoofing
+  - Capping recipient counts and preventing bulk-send abuse
+  - Masking tokens, phone numbers, UUIDs, and payloads in logs
+  - Enforcing TLS, certificate validation, and outbound allowlists
+  - Preventing SSRF on user-supplied image URLs and links
+  - Authenticating provider callbacks and preventing replay attacks
+  - Rotating secrets, revoking tokens, and credential incident response
+  - Securing PII copies in queues, DLQs, and backups
+  - Auditing configuration changes that expand sending privileges
+- level1: Recipient Policies and Consent
+  level2:
+  - Separating login consent, data scopes, and marketing opt-in
+  - Recording consent source, timestamp, and scope
+  - Re-checking product-specific send eligibility at dispatch time
+  - Handling opt-outs, channel blocks, unlinks, and scope changes
+  - Syncing suppression lists between your system and providers
+  - Distinguishing transactional updates from promotional content
+  - Enforcing quiet hours, frequency caps, and recipient time zones
+  - Re-evaluating message intent when editing templates or copy
+  - Data minimization and defining PII retention periods
+  - Fulfilling data deletion requests under applicable policies
+  - Verifying Kakao guidelines and regional compliance before launch
+- level1: Testing
+  level2:
+  - Unit testing template selection, variable binding, and routing
+  - Testing form-urlencoded payloads, JSON nesting, and Unicode
+  - Contract testing against provider API schemas and fixtures
+  - Mock servers for Talk Message and enterprise providers
+  - Testing expired tokens, missing scopes, and revoked consent
+  - Testing ineligible friends and invalid recipient UUIDs
+  - Testing mismatched template IDs, wrong codes, and missing variables
+  - Testing per-recipient failures in partial batch successes
+  - Testing timeouts, rate limits, retries, and concurrent refreshes
+  - Testing duplicate worker execution and deduplication locks
+  - Testing forged, duplicate, and out-of-order callbacks
+  - Sandbox testing with allowlisted test accounts and phone numbers
+  - Automated non-sending tests vs. live delivery verification
+  - Load testing against mocks to avoid quota and billing burn
+  - Verifying rendered messages and reconciliation data after test runs
+- level1: Observability and Cost Control
+  level2:
+  - Metrics by product, provider, channel, and notification type
+  - Acceptance rate, delivery success rate, and unknown-outcome rate
+  - Tracking queue wait time, API latency, and callback lag
+  - Monitoring quotas, token errors, template errors, and retry rates
+  - Propagating correlation IDs across services, workers, and callbacks
+  - Dashboards for queue backlogs, DLQs, and expired messages
+  - Alerting on suspended templates, auth failures, and low quotas
+  - Separating Kakao, provider, and SMS/Email fallback costs
+  - Reconciling billed message counts against contract states
+  - Tracking budgets per tenant, campaign, and environment
+  - Reporting open/click stats only where the product provides them
+  - Bounding metric cardinality and excluding PII from labels
+- level1: Deployment and Operations
+  level2:
+  - Isolated configurations for dev, staging, and production
+  - Pinning environment-specific apps, Channels, senders, and templates
+  - Managing secrets and tokens across horizontally scaled instances
+  - HTTPS callbacks, registered domains, and IP/firewall allowlists
+  - Verifying outbound egress, proxies, DNS, and timeouts
+  - Scheduling dispatches by provider time zones and business windows
+  - Testing recovery of queues, outbox tables, and in-flight state
+  - Graceful shutdown while workers have in-flight API calls
+  - Traffic shaping during autoscaling and rolling restarts
+  - Runbooks for quota exhaustion, token failures, and provider outages
+  - SOPs for DLQ triage, reconciliation, and replay approval
+  - Post-deployment smoke checks with allowlisted test recipients
+- level1: Troubleshooting
+  level2:
+  - Wrong app key, expired access token, or cross-app token mismatch
+  - Missing talk_message, friends scope, or app permission approval
+  - Redirect URI mismatch or authorization code exchange failures
+  - Empty friend list due to linkage, consent, or visibility settings
+  - Invalid UUIDs, changed friendships, or stale cached data
+  - Template ID from wrong app, wrong purpose, or unsaved draft
+  - template_args failing substitution due to key mismatch or encoding
+  - Missing images from unregistered domains or unreachable URLs
+  - Hitting app, sender, recipient, or pair-level rate limits
+  - Ineligible sender profile or Channel status at the provider
+  - Rejected/disabled Alimtalk templates or mismatched message copy
+  - Brand Message blocked by recipient eligibility or quiet hours
+  - Missing callbacks, ID mismatches, or out-of-order status updates
+  - Duplicate messages after timeouts, retries, or queue replays
+  - Collecting raw error codes, request IDs, and masked logs
+- level1: Changes and Migrations
+  level2:
+  - Monitoring Kakao Developers and Kakao Business changelogs
+  - Auditing deprecated APIs, scopes, and response fields
+  - Mapping legacy FriendTalk workflows to supported current products
+  - Upgrading template versions without breaking variable mappings
+  - Switching official providers with credential, sender, and template mapping
+  - Preserving legacy message IDs for post-migration reconciliation
+  - Canary rollouts, feature flags, and recipient caps during migration
+  - Preventing duplicate sends when running dual pipelines in parallel
+  - Rolling back configurations and draining queued notifications
+  - Re-verifying eligibility rules, billing, and reporting post-migration
+- level1: Capstone Practice
+  level2:
+  - Building a product-selection matrix for real notification scenarios
+  - Creating a test app and configuring Kakao Login and talk_message
+  - Sending a Text template to My Chatroom via authorized flow
+  - Building a custom template and verifying links, variables, and Unicode
+  - User-driven eligible friend selection and sandbox sending
+  - Comparing Talk Share vs. Talk Message for identical content
+  - Preparing Alimtalk and validating approved templates with a provider
+  - Implementing a Java provider adapter from real API docs
+  - Ingesting order events using a transactional outbox and worker
+  - Simulating timeouts, duplicate requests, and out-of-order callbacks
+  - Implementing retry policies, TTL expiration, and channel failover
+  - Reconciling delivery outcomes, costs, and operational dashboards
+  - Running drills for consent revocation, secret rotation, and recovery

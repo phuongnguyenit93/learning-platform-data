@@ -1,0 +1,401 @@
+menu:
+- level1: Overview
+  level2:
+  - Goals of Clean Architecture and Changeability Problems It Solves
+  - Business Policy vs. Technical Details in a Software System
+  - Concentric Circles Model and Distance from the Domain Core
+  - 'Four Responsibility Rings: Entities, Use Cases, Interface Adapters, and Frameworks'
+  - Independence from UI, Databases, Frameworks, and External Services
+  - Testing Business Rules Without Starting Infrastructure
+  - When Clean Architecture Fits, Upfront Costs, and Limits
+  - Tracing an Order Request Across Architectural Boundaries
+- level1: Foundational Principles
+  level2:
+  - Separation of Concerns and Splitting by Reason to Change
+  - Encapsulating Stable Rules and Isolating Volatile Details
+  - Cohesion, Coupling, and Their Impact on Module Boundaries
+  - Dependency Inversion Principle Between Policy and Mechanism
+  - Dependency Inversion vs. Dependency Injection vs. IoC Containers
+  - Single Responsibility and Interface Segregation for Boundaries
+  - 'Screaming Architecture: Expressing Domain Intent in Code Structure'
+  - Avoiding Speculative Abstraction and Creating Valuable Boundaries
+- level1: The Dependency Rule
+  level2:
+  - Source Code Dependencies Always Point Inward Toward Policy
+  - Runtime Flow of Control vs. Compile-Time Dependency Direction
+  - Dependencies via Imports, Types, Inheritance, Annotations, and Config
+  - Inverting Outbound Calls Using Policy-Owned Interfaces
+  - Implementing Ports in Adapters Without Exposing Classes to Use Cases
+  - Detecting Transitive Dependencies and Package or Module Cycles
+  - Keeping Framework and Database Types Out of Core Contracts
+  - 'Reading Dependency Graphs: Valid vs. Violating Examples'
+- level1: Policies and Layers
+  level2:
+  - Enterprise-Wide Business Rules vs. Application-Specific Rules
+  - Responsibilities and Stability of the Domain Layer
+  - Orchestration and User-Goal Execution in the Application Layer
+  - Data and Protocol Translation in the Interface Adapter Layer
+  - Technical Mechanism Delivery in the Infrastructure Layer
+  - Logical Layers vs. Code Modules vs. Deployment Units
+  - Adapting Layer Count to System Needs Instead of Rigid Four-Folder Layouts
+  - Building a Responsibility Matrix to Prevent Misplaced Logic
+- level1: Architectural Boundaries
+  level2:
+  - Drawing Boundaries by Policy, Ownership, and Reason to Change
+  - Designing Ports Around the Caller's Business Needs
+  - Choosing Interfaces, Function Calls, or Messages per Boundary
+  - Keeping Contracts Focused Instead of Mirroring Full Vendor APIs
+  - Defining Inputs, Outputs, Errors, and Guarantees for a Boundary
+  - Controlling Data Crossing Boundaries to Hide Implementation Details
+  - In-Process Architectural Boundaries vs. Network and Deployment Boundaries
+  - Balancing Isolation, Indirection Layers, and Data Mapping Cost
+- level1: Domain Analysis
+  level2:
+  - Capturing User Goals, Actors, and Core Business Scenarios
+  - Building a Ubiquitous Language for Domain Concepts and Actions
+  - Separating Business Requirements from UI, Storage, and Framework Choices
+  - Identifying Invariants, Valid States, and Allowed Transitions
+  - Assigning Rules to Entities, Domain Services, or Use Cases
+  - Identifying Required Reads, Writes, and External Interactions
+  - Defining Consistency Boundaries and Potential Failure Modes
+  - Turning Business Scenarios into Use Cases and Acceptance Criteria
+- level1: Entities
+  level2:
+  - Role of Entities in Guarding Core Business Rules
+  - Identity, Lifecycle, and Domain Entities vs. ORM Entities
+  - Designing Domain Behavior Instead of Public Getters and Setters
+  - Enforcing Invariants on Creation and State Transitions
+  - Modeling State and Transitions with Intention-Revealing Methods
+  - Grouping Entities into Aggregates to Protect Consistency
+  - Controlling Associations, Collections, and Mutability
+  - Keeping Entities Independent of HTTP, Databases, and Framework Lifecycles
+- level1: Value Objects
+  level2:
+  - 'Value Objects vs. Entities: Value Equality vs. Identity'
+  - Modeling Money, Addresses, Identifiers, and Date Ranges
+  - Validating on Construction to Make Invalid States Unrepresentable
+  - Designing Immutability, Equality, and Consistent hashCode
+  - Encapsulating Domain Operations to Eliminate Primitive Obsession
+  - Using Java Records and Deep Immutability Caveats
+  - Translating Value Objects at API and Persistence Boundaries
+  - Sizing Value Object Adoption to Actual Domain Complexity
+- level1: Domain Services
+  level2:
+  - Recognizing Rules That Do Not Naturally Belong to a Single Entity
+  - Distinguishing Domain Services, Application Services, and Infrastructure Services
+  - Designing Policies and Specifications for Pricing, Limits, and Eligibility
+  - Preferring Pure Functions When Rules Depend Only on Inputs
+  - Modeling Multi-Variant Business Strategies with Clean Contracts
+  - Supplying Time, IDs, and External Data via Abstractions When Needed
+  - Avoiding Bloated Domain Services and Anemic Entities
+  - Managing Dependencies Between Domain Rules and Related Domain Modules
+- level1: Use Cases
+  level2:
+  - Naming Use Cases by Business Goal and Actor Outcome
+  - Designing Inputs, Outputs, Preconditions, Postconditions, and Alternate Flows
+  - Orchestrating Data Loading, Domain Execution, and Persistence
+  - Separating Application Orchestration from Domain Calculations and Invariants
+  - Sizing Use Cases and Splitting by Meaningful Responsibility
+  - Modeling Commands and Queries; Applying CQRS When Justified
+  - Handling Step Failures and Avoiding Side Effects Before Validation
+  - Designing Use Cases Callable from HTTP, CLI, Background Jobs, or Tests
+- level1: Input and Output Ports
+  level2:
+  - Input Ports as Contracts for Executing Application Capabilities
+  - Output Ports for Persistence, Payments, Notifications, and Outbound Needs
+  - Interface Ownership and Placing Ports with Their Policy Callers
+  - Designing Parameters and Results in Domain Terms Rather Than Infra APIs
+  - Outbound Service Output Ports vs. Presenter Output Boundaries
+  - Returning Results Directly vs. Invoking an Output Boundary
+  - Specifying Port Errors and Guarantees for Safe Adapter Substitution
+  - Avoiding Boilerplate 1:1 Interfaces and Fat Shared Ports
+- level1: DTOs and Boundary Data
+  level2:
+  - Distinguishing Request DTOs, Use Case Inputs, Output Models, and Domain Models
+  - Passing Only Required Data Across Boundaries Without Outer-Layer Types
+  - Using Primitives, Records, and Simple Data Structures in Contracts
+  - Keeping HTTP Requests, ORM Proxies, and SDK Responses Out of the Core
+  - Choosing Where to Map Between DTOs, Value Objects, Entities, and View Models
+  - Handling Missing Values, Defaults, Enums, and Incompatible Data
+  - Preventing Sensitive Data Leaks and Over-Posting of Internal Fields
+  - Evolving Data Contracts and Weighing Model Copying Overhead
+- level1: Interface Adapters
+  level2:
+  - Role of Adapting Between the Outside World and Application Contracts
+  - Inbound Adapters vs. Outbound Adapters by Interaction Direction
+  - Organizing Controllers, Presenters, Persistence Adapters, and Integration Adapters
+  - Keeping Protocol and Format Translation Out of Business Logic
+  - Designing Swappable Adapters That Preserve Port Contracts
+  - Placing Mappers and Translators Where Both Models Are Visible
+  - Distinguishing Contract-Implementing Adapters from Subsystem Facades
+  - Spotting Fat Adapters with Business Logic or Cross-Adapter Coupling
+- level1: Controllers
+  level2:
+  - Accepting Requests and Translating Protocol Payloads to Use Case Inputs
+  - Separating Binding, Parsing, and Format Checks from Business Decisions
+  - Passing Actor Identity and Required Context Into Application Contracts
+  - Invoking Input Ports via Constructor Injection Instead of Direct Instantiation
+  - Mapping Application Results and Errors to Status Codes and Protocol Responses
+  - Keeping Controllers Thin While Owning Transport Responsibilities
+  - Reusing the Same Use Case Across REST Controllers, CLIs, and Message Consumers
+  - Testing Controllers Independently via Observable Input/Output Contracts
+- level1: Presenters
+  level2:
+  - Role of Presenters in Formatting Application Results for Delivery
+  - Distinguishing Output Models, View Models, and Response DTOs
+  - Implementing Output Boundaries Without Coupling Use Cases to Presentation
+  - Formatting Dates, Currency, Labels, and Messages for Target Views
+  - Presenting Success, Error, and Empty Results Consistently
+  - Choosing Dedicated Presenters vs. Direct Mapping for Simple APIs
+  - Avoiding Shared Mutable Presenter State That Leaks Across Requests
+  - Testing Presentation Mapping and Changing UI Formats Without Editing Use Cases
+- level1: Repositories and Gateways
+  level2:
+  - Repositories for Domain Object Access vs. Gateways for External Integration
+  - Defining Contracts Around Use Case or Domain Needs Rather Than Tables
+  - Placing Interfaces with Policy Callers and Implementations in Infra Adapters
+  - Aligning Repository Boundaries with Aggregates and Consistency Needs
+  - Designing Queries, Pagination, and Sorting with Framework-Free Types
+  - Read Projections vs. Loading Domain Aggregates for Mutation
+  - Representing Not-Found, Conflict, and Access Errors Without Driver Exceptions
+  - Avoiding Overly Generic Repositories and Mirroring Full ORM APIs
+- level1: Persistence Mapping
+  level2:
+  - Separating Domain Entities, Persistence Models, and Database Schemas
+  - Mapping Identities, Value Objects, Associations, and Lifecycle State
+  - Rehydrating Entities from Storage While Preserving Domain Validity
+  - Handling Lazy Loading Without Relying on ORM Sessions in Domain or Presenters
+  - Controlling Cascades, Dirty Checking, and When Writes Flush
+  - Designing Projections and Queries to Prevent N+1 Without Exposing ORMs
+  - Managing Schema Evolution and Persistence Adapter Compatibility
+  - Trade-Offs Between Separate Persistence Models and Annotated Domain Models
+- level1: Transactions
+  level2:
+  - Defining Transaction Boundaries Around Business Goals and Invariants
+  - Distinguishing Atomicity Decisions from Framework Transaction Mechanisms
+  - Using a Unit of Work or Transaction Port When Use Cases Control Boundaries
+  - Wrapping Use Cases in Transactions with Decorators or Outer Config
+  - Sharing Transaction Context Across Adapters in a Single Unit of Work
+  - Handling Concurrency with Optimistic Locking, Versions, and Conflict Checks
+  - Designing Rollbacks Without Assuming External Calls Roll Back Locally
+  - Testing Write Failures, Concurrent Updates, and Consistency Violations
+- level1: Frameworks and Infrastructure
+  level2:
+  - Treating Frameworks, Drivers, ORMs, and SDKs as Delivery Plugins
+  - Keeping Framework Annotations and Base Classes Out of a Strictly Isolated Core
+  - Encapsulating HTTP Clients, File I/O, Queues, and DB Connections in Adapters
+  - Separating Environment Config, Credentials, and Connection Pools from Business Logic
+  - Wrapping Third-Party Libraries Around Needed Capabilities Only
+  - Managing Resource and Connection Lifecycles in the Infrastructure Layer
+  - Choosing Practical Isolation Levels with Spring Boot, JPA, and Similar Frameworks
+  - Assessing Impact When Upgrading Frameworks or Swapping Infrastructure Providers
+- level1: Composition Root
+  level2:
+  - Composition Root as the Single Place Where Concrete Implementations Wire Together
+  - Placement of the Bootstrap Module and Its Allowed Dependencies
+  - Manual Constructor Wiring to Make the Object Graph Explicit
+  - Configuring a DI Container Without Referencing It Inside Use Cases
+  - Binding Ports to Adapters and Resolving Multiple Implementations Explicitly
+  - Managing Dependency Scopes, Thread Safety, and Lifecycles
+  - Swapping Adapters per Environment and Using Fakes in Tests
+  - Avoiding Service Locators, Global State, and Scattered Instantiation
+- level1: Java Project Organization
+  level2:
+  - Structuring Packages by Business Feature and Responsibility Ring
+  - Designing Domain, Application, Adapter, and Bootstrap Modules by Scale
+  - Enforcing One-Way Dependencies in Multi-Module Build Configurations
+  - Using Package Visibility and Minimal Public APIs to Protect Internals
+  - Consistent Naming for Interfaces, Interactors, DTOs, Mappers, and Adapters
+  - Extracting Shared Libraries Without Creating a Junk-Drawer Shared Module
+  - Managing Java Dependencies, Annotation Processors, and Generated Code
+  - Organizing Tests Around Use Cases, Adapters, and Module Boundaries
+- level1: APIs and Delivery Channels
+  level2:
+  - Designing APIs from Client Needs and Mapping to Application Capabilities
+  - Resource-Oriented Endpoints vs. Goal-Oriented Use Cases
+  - Keeping HTTP Status Codes, Headers, Cookies, and Sessions in Delivery Adapters
+  - Designing Pagination, Filtering, and Sorting Without Framework Types
+  - Supporting REST, GraphQL, CLI, or Other Channels via Inbound Adapters
+  - Evolving API Versions Without Forcing Domain Model Changes
+  - Handling Uploads, Downloads, and Streaming with Resource-Safe Contracts
+  - Verifying Delivery Channel Changes Do Not Alter Business Rules or Outcomes
+- level1: Validation
+  level2:
+  - Classifying Syntactic Checks, Application Preconditions, and Domain Invariants
+  - Validating Format, Required Fields, and Size Limits in Input Adapters
+  - Checking Execution Preconditions and Resource Access in Use Cases
+  - Enforcing Always-True Rules in Entities and Value Objects Regardless of Caller
+  - Handling Data-Dependent Rules Such as Uniqueness and Aggregate Quotas
+  - Recognizing Check-Then-Act Race Conditions Before Persistence
+  - Collecting Multiple Input Errors vs. Fail-Fast Validation
+  - Preventing Rule Drift Across UI, Application, and Database Validation
+- level1: Errors and Exceptions
+  level2:
+  - Distinguishing Expected Business Failures, Technical Errors, and Bugs
+  - Choosing Typed Results, Stable Error Codes, or Exceptions
+  - Translating Infrastructure Failures into Port-Contract Semantics
+  - Mapping Application Errors to HTTP, CLI, or Message Responses in Adapters
+  - Keeping User Messages, Localization, and Debug Details at the Right Boundary
+  - Defining Where Errors Are Caught, Enriched, and Propagated Across Rings
+  - Classifying Retryable Errors and Handling Partial Workflow Failures
+  - Avoiding Swallowed Errors, Duplicate Logging, and Framework Exceptions in Core APIs
+- level1: Security
+  level2:
+  - Edge Authentication vs. Policy-Driven Business Authorization
+  - Representing Actors, Permissions, and Tenants with Minimal Application Data
+  - Keeping Tokens, SecurityContext, and Security Libraries Out of Use Cases
+  - Placing Resource Authorization Checks Where Domain Context Is Complete
+  - Enforcing Consistent Authorization Policies Across All Inbound Adapters
+  - Enforcing Tenant Isolation at Application Contracts and Persistence Adapters
+  - Applying Data Minimization in DTOs, Logs, and Output Models
+  - Testing Denied Access, Identity Spoofing, and Privilege Escalation
+- level1: External Integrations
+  level2:
+  - Designing Gateways Around Payment, Email, or Lookup Needs
+  - Translating Provider Models and Errors into Internal Contracts
+  - Using an Anti-Corruption Layer When External Models Diverge
+  - Placing Timeouts, Retries, Circuit Breakers, and Rate Limits in Gateways
+  - Aligning Retry Policies with Idempotency and Business Impact
+  - Receiving Webhooks via Inbound Adapters and Verifying Signatures at the Edge
+  - Contract Testing and Handling Upstream Provider API Changes
+  - Swapping Providers Behind a Port and Assessing Behavioral Parity Limits
+- level1: Events and Long-Running Flows
+  level2:
+  - Distinguishing Domain, Application, and Integration Events by Scope
+  - Recording Domain Events Without Coupling Entities to Message Brokers
+  - Publishing Events Before vs. After Commit and Failure Consequences
+  - Using the Outbox Pattern to Tie Data Changes to Event Publishing
+  - Designing Message Consumer Adapters to Delegate to Use Cases
+  - Handling Duplicate or Out-of-Order Messages and Enforcing Idempotency
+  - Coordinating Long-Running Flows with Process Managers or Sagas
+  - Designing Compensating Actions and Tracking Eventually Consistent State
+- level1: Caching and Performance
+  level2:
+  - Measuring Boundary Latency and Cost Before Adding Optimizations
+  - Placing Caching in Adapters or Decorators as a Technical Detail
+  - Separating Read Acceleration from Business Freshness Requirements
+  - Designing Cache Keys, TTLs, and Invalidation Around Application Contracts
+  - Optimizing Projections, Batching, and Pagination While Preserving Boundaries
+  - Controlling Gateway Call Counts and Preventing Network N+1 Calls
+  - Benchmarking Mapping, Allocation, and Indirection Overhead with Real Metrics
+  - Testing Performance and Correctness Under Cache Failures or Stale Data
+- level1: Domain Testing
+  level2:
+  - Testing Entities and Value Objects as Plain Objects Without Frameworks
+  - Turning Invariants and State Transition Rules into Test Cases
+  - Testing Domain Services and Policies with Meaningful Boundary Data
+  - Fixing Clocks and ID Generators for Deterministic Domain Tests
+  - Using Table-Driven or Property-Based Tests for Calculation Rules
+  - Designing Domain-Language Test Data Builders
+  - Asserting Observable State and Behavior Instead of Internal Implementation
+  - Keeping Domain Test Suites Fast, Isolated, and Environment-Free
+- level1: Use Case Testing
+  level2:
+  - Testing Use Cases Through Input Ports and Business Outcomes
+  - Replacing Output Ports with Fakes, Stubs, or Mocks per Test Goal
+  - Covering Happy Paths, Rejected Preconditions, and Missing Records
+  - Simulating Gateway Errors, Write Conflicts, and Mid-Flow Failures
+  - Verifying Expected Side Effects and Absence of Actions on Failure
+  - Testing Output Boundary Interactions vs. Direct Return Values
+  - Avoiding Over-Mocking and Brittle Call-Order Assertions
+  - Understanding Limits of In-Memory Fakes vs. Real Transactions and Concurrency
+- level1: Adapter Testing
+  level2:
+  - Writing Port Contract Tests That Every Implementation Must Pass
+  - Testing Mapping Between External Payloads and Application Models
+  - Testing Persistence Adapters Against Production-Parity Databases
+  - Testing Transactions, Optimistic Locking, and Constraint Violations
+  - Testing HTTP Adapters for Status Codes, Validation, and Error Translation
+  - Testing Integration Adapters Under Timeouts, Error Responses, and Bad Payloads
+  - Testing Bootstrap and DI Wiring to Catch Missing Bindings
+  - Selecting Minimal End-to-End Tests for Critical User Journeys
+- level1: Architecture Testing
+  level2:
+  - Turning the Dependency Rule into Automated Architectural Checks
+  - Using ArchUnit to Forbid Domain and Application Imports of Adapters or Frameworks
+  - Detecting Cycles Across Packages, Modules, and Feature Slices
+  - Verifying Port Placement, Implementations, and Allowed Public APIs
+  - Controlling Transitive Dependencies in Multi-Module Build Graphs
+  - Catching Infrastructure Types Leaking into Core Signatures
+  - Running Architectural Fitness Functions in CI with Clear Failure Messages
+  - Managing Exceptions and Architectural Debt Without Disabling Rules
+- level1: Observability
+  level2:
+  - Technical Telemetry vs. Business-Meaningful Audit Trails
+  - Placing Logging, Metrics, and Tracing in Adapters or Decorators
+  - Propagating Correlation IDs and Actor Context Without Framework Types
+  - Measuring Use Case Outcomes, Latency, and Errors Across Boundaries
+  - Designing an Audit Port When Compliance Logging Is a Core Requirement
+  - Keeping Sensitive Data Out of Logs While Preserving Diagnostic Context
+  - Tracking Integration Failures, Latency, and Async Flow State
+  - Preventing Observability Code from Cluttering Rules or Altering Outcomes
+- level1: Comparing Architectures
+  level2:
+  - Clean Architecture vs. Traditional Layered Architecture by Dependency Direction
+  - Comparing with Hexagonal Architecture via Ports and Adapters
+  - Comparing with Onion Architecture via Domain Core and Dependency Rings
+  - Clean Architecture vs. MVC and Combining Them at the Delivery Layer
+  - Combining with Domain-Driven Design for Rich Business Domains
+  - Combining with CQRS Without Assuming Separate Databases or Event Sourcing
+  - Applying Clean Architecture in Modular Monoliths and Microservices
+  - Evaluating Compatibility with Vertical Slice and Feature-Based Architectures
+- level1: Design Trade-Offs
+  level2:
+  - Balancing Initial Delivery Speed Against Long-Term Cost of Change
+  - Choosing Isolation Depth for Simple CRUD vs. Complex Domains
+  - Weighing Port Benefits Against Interface and Indirection Overhead
+  - Evaluating Per-Boundary Models vs. Mapper Maintenance Cost
+  - Choosing Stable Abstractions Without Over-Engineering for Rare Swaps
+  - Evaluating Pragmatic Framework Annotations in the Core and Their Consequences
+  - Avoiding Adopting DDD, CQRS, or Microservices Before Requirements Demand Them
+  - Recording Decisions with Context, Alternatives, and Revisit Triggers
+- level1: Spotting Violations
+  level2:
+  - Anemic Entities While Controllers or Services Hold All Business Rules
+  - Use Cases Coupled to Specific ORM Repositories, HTTP Clients, or SecurityContext
+  - Reusing the Same DTO, Persistence Model, and Domain Entity Across All Rings
+  - Overly Broad Ports or Interfaces Mirroring Framework APIs
+  - Business Decisions Hidden in Mappers and Adapters Bypassing Use Cases
+  - Replacing the Composition Root with Service Locators or Global Singletons
+  - Clean Architecture Package Names with Outward-Pointing Dependency Graphs
+  - Tests Booting Heavy Frameworks Just to Verify a Single Business Rule
+- level1: Incremental Refactoring
+  level2:
+  - Auditing Change Hotspots, Dependency Graphs, and Pain Points in Legacy Code
+  - Using Characterization Tests to Lock Behavior Before Splitting Boundaries
+  - Picking a Representative Use Case and Defining a Small Completable Slice
+  - Extracting Business Logic from Framework-Coupled Controllers and Services
+  - Extracting Ports, Wrapping Legacy Dependencies in Adapters, and Wiring at the Root
+  - Separating Models and Transactions Incrementally Under Test Safety Nets
+  - Maintaining Compatibility While Legacy and Clean Code Coexist
+  - Measuring Outcomes, Tightening Dependency Rules, and Expanding by Value
+- level1: Hands-On Case Study
+  level2:
+  - Designing an Order System from Requirements to Dependency Diagram
+  - Building the Order Entity, Money Value Object, and State Transition Rules
+  - Implementing PlaceOrder Use Case with Input, Repository, and Payment Ports
+  - Building a REST Controller, Presenter, and Persistence Adapter for the Same Use Case
+  - Wiring the App at the Composition Root with Real and In-Memory Adapters
+  - Handling Failed Payments, Duplicate Requests, and Concurrent Updates
+  - Adding a CLI or Swapping Payment Providers and Measuring Change Scope
+  - Completing Domain, Use Case, Adapter, and Dependency Rule Tests
+- level1: Scaling and Evolution
+  level2:
+  - Adding New Use Cases While Keeping Rule Ownership and Contracts Clear
+  - Evolving Input Ports, Output Ports, and Adapters Safely
+  - Splitting Domain Modules Based on Cohesion and Actual Dependencies
+  - Defining Internal Module APIs to Prevent Direct Cross-Module Data Access
+  - Sharing Selected Domain Concepts Without Growing a Bloated Shared Kernel
+  - Evaluating Service Extraction by Deployment and Data Consistency Needs
+  - Swapping Storage Engines or Integration Protocols with a Concrete Migration Plan
+  - Tracking Change Propagation and Adjusting Boundaries as the Domain Grows
+- level1: Architecture Review
+  level2:
+  - Checking Whether Code Structure Reflects Business Goals and Domain Language
+  - Verifying Entities and Use Cases Run Independently of Frameworks and Databases
+  - Auditing Dependency Direction, Port Ownership, and Violation Detection
+  - Verifying Boundaries, DTOs, and Adapters Hide Implementation Details
+  - Checking Clear Ownership for Composition Root, Transactions, Auth, and Errors
+  - Auditing Behavioral and Contract Coverage Across Appropriate Test Layers
+  - Walking Through a Concrete Change Request to Count Impacted Components
+  - Summarizing Decisions, Architectural Debt, and Clean Architecture Exit Criteria

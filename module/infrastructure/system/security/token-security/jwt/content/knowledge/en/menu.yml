@@ -1,0 +1,343 @@
+menu:
+- level1: JWT Overview
+  level2:
+  - What JWT Is and Representing Claims Across Parties
+  - Roles of Issuer, Token Holder, and Verifier
+  - Trust Flow from Issuance to Presentation and Expiration
+  - JWT Is a Data Format, Not an Authentication Protocol
+  - Distinguishing JWTs, Access Tokens, Refresh Tokens, and Sessions
+  - JWTs vs. Opaque Reference Tokens and Session IDs
+  - Self-Containment and Limits of Stateless Token Models
+  - When to Use and When Not to Use JWT
+  - Map of JWT, JOSE, Keys, Claims, and Application Profiles
+- level1: Trust Foundations
+  level2:
+  - Authentication vs. Authorization vs. Data Integrity
+  - What Digital Signatures, MACs, and Encryption Each Protect
+  - Trust Boundaries Across Browsers, Clients, and Backend Services
+  - Bearer Tokens and Risks of Token Theft
+  - Symmetric Keys vs. Asymmetric Key Pairs
+  - Identity Sources, Trusted Issuers, and Intended Audiences
+  - Threat Modeling Before Choosing a JWT Profile
+  - 'What JWT Alone Does Not Guarantee: Confidentiality, Revocation, and Anti-Replay'
+- level1: JWT Structure
+  level2:
+  - 'The Three Parts of a JWS Compact JWT: Header, Payload, and Signature'
+  - The Five Parts of a JWE Compact JWT
+  - JSON and UTF-8 Encoding of Headers and Claim Sets
+  - Base64url, Dot Delimiters, and Differences from Standard Base64
+  - Decoding to Inspect Data vs. Verifying to Establish Trust
+  - The Signing Input and Preserving Exact Raw Bytes
+  - Impact of Whitespace, Key Order, and Serialization
+  - JSON Data Types, Null Values, and Missing Properties
+  - Detecting Truncated, Extra-Segment, or Malformed Tokens
+  - Why Base64url Encoding Does Not Hide Payload Secrets
+- level1: JOSE and Serializations
+  level2:
+  - Relationships Among JWT, JWS, JWE, JWK, and JWA
+  - JWS Compact Serialization and Its Scope in JWT
+  - 'JWS JSON Serialization: General and Flattened Forms'
+  - JWE Compact Serialization and JWE JSON Serialization
+  - Protected vs. Unprotected Headers in JOSE
+  - Multiple Signatures and Multiple Recipients in JSON Serialization
+  - Signed JWTs, Encrypted JWTs, and Unsecured JWTs
+  - Restricting Accepted Serializations per Application Contract
+  - JOSE Features That Do Not Automatically Apply to JWT
+- level1: JOSE Headers
+  level2:
+  - alg and Verifier Algorithm Allowlists
+  - typ and Distinguishing JWT Types by Purpose
+  - cty and Identifying Nested JWT Payloads
+  - kid and Selecting Keys Within a Trusted Key Set
+  - crit and Rejecting Unsupported Critical Header Parameters
+  - jku and Risks of Fetching Key Sets from Untrusted URLs
+  - jwk and Risks of Trusting Sender-Embedded Keys
+  - x5c, x5u, and Certificate Chain Trust Decisions
+  - x5t and Certificate Thumbprints When Used by Profiles
+  - Enforcing Size Limits, Types, and Allowed Header Parameters
+- level1: Claims Design
+  level2:
+  - What Claims Are and Mapping Business Semantics
+  - Registered, Public, and Private Claims
+  - Namespaces and Avoiding Claim Name Collisions
+  - Designing Claim Schemas and Strict Type Validation
+  - Deciding What to Embed vs. Look Up Externally
+  - Required Contract Claims vs. Optional Claims
+  - Preventing Callers from Injecting Privileged Claims
+  - Versioning Claim Schemas and Consumer Compatibility
+  - Bounding Payload Size and Structural Complexity
+  - Handling Duplicate Claims, Case Differences, and Ambiguity
+- level1: Standard Claims
+  level2:
+  - 'iss: Identifying and Strictly Matching the Issuer'
+  - 'sub: Subject Uniqueness Within the Issuer Scope'
+  - 'aud: Intended Audience as String or String Array'
+  - 'exp: Expiration Time and Acceptance Boundaries'
+  - 'nbf: Not-Before Time Enforcement'
+  - 'iat: Issued-At Time and Max-Age Policies'
+  - 'NumericDate: Seconds Since Unix Epoch vs. Millisecond Bugs'
+  - UTC Clocks, Clock Skew, and Bounded Leeway
+  - 'jti: Token IDs for Anti-Replay and Revocation'
+  - Cross-Checking Consistency Among Timestamp Claims
+  - Core JWT Claims vs. Protocol-Specific Claims
+- level1: Token Contracts
+  level2:
+  - Defining Token Purpose and Authorized Consumers
+  - Allowlisting Valid Issuers, Audiences, and Token Types
+  - Pinning Allowed Algorithms, Keys, and JWT Formats
+  - Specifying Required Claims, Data Types, and Value Bounds
+  - Lifetime, Freshness, and Clock Skew Policies
+  - Rules for Rejecting Unsupported Claims or Header Parameters
+  - Per-Purpose Verification Rules Across Token Types
+  - Distinguishing User, Client App, and Machine Identities in Claims
+  - Documenting Contracts Between Issuers and Verifiers
+- level1: Signature Algorithms
+  level2:
+  - HMAC and the HS256, HS384, HS512 Family
+  - RSA PKCS#1 v1.5 and RS256, RS384, RS512
+  - RSA-PSS and PS256, PS384, PS512
+  - ECDSA and ES256, ES384, ES512
+  - EdDSA and Checking Profile, Library, and Runtime Support
+  - Choosing Algorithms by Key Distribution and Protection Model
+  - HMAC Key Entropy and Risks of Weak Password Secrets
+  - Key Sizes, Curves, and Algorithm Compatibility Constraints
+  - JOSE ECDSA Signature Format vs. ASN.1/DER Encoding Bugs
+  - Preventing Symmetric vs. Asymmetric Key Confusion
+  - alg=none and Rejecting Unsecured Tokens in Auth Flows
+  - Valid Cryptographic Signature vs. Contextually Valid Token
+- level1: JWE Encryption
+  level2:
+  - When JWT Payloads Require Confidentiality Protection
+  - Key Management (alg) vs. Content Encryption (enc)
+  - Content Encryption Keys (CEKs) and Key Wrapping
+  - Authenticated Encryption (AEAD) and JWE Integrity Checks
+  - IVs, Nonces, and Authentication Tags in JWE
+  - Key Distribution for Single and Multiple Recipients
+  - Restricting Allowed Encryption Algorithms and Interoperability
+  - Rejecting Weak or Non-Profile Encryption Suites
+  - Pre-Encryption Compression and Length-Oracle Side Channels
+  - JWE Security Limits Regarding Headers and Recipient Trust
+  - Returning Safe Decryption Errors Without Padding/Oracle Leaks
+- level1: Nested JWTs
+  level2:
+  - What Nested JWTs Are and Combining Signing with Encryption
+  - Sign-Then-Encrypt and Corresponding Verification Order
+  - Encrypt-Then-Sign and Differing Party Guarantees
+  - Role of the cty Header When Wrapping an Inner JWT
+  - Verifying Each Layer with Its Own Contract and Keys
+  - Distinguishing Signers, Encrypters, and Recipients
+  - Bounding Nesting Depth and Token Size
+  - Preventing Layer Bypass or Inner Payload Confusion
+- level1: Keys and JWKS
+  level2:
+  - Key Lifecycle from Generation to Distribution and Retirement
+  - 'JWK Structure and Attributes: kty, kid, use, key_ops, alg'
+  - Public, Private, and Symmetric Key Parameters in JWK
+  - JWKS and Selecting the Right Verification Key
+  - Trusted JWKS Endpoints Bound to Verified Issuers
+  - Protecting Signing Keys in Secret Stores, KMS, or HSMs
+  - Isolating Keys by Environment, Issuer, and Token Purpose
+  - Key Rotation with Overlapping Old and New Key Windows
+  - JWKS Caching, TTLs, and Handling Unknown kid Values
+  - Rate-Limiting Key Refreshes to Prevent Fetch Storms
+  - Handling JWKS Outages Without Failing Open
+  - Revoking Compromised Keys and Scoping Affected Tokens
+- level1: Token Issuance
+  level2:
+  - Authentication Prerequisites Before Issuing a JWT
+  - Sourcing Claims from Authoritative Data Stores
+  - Setting Context-Appropriate issuer, audience, and subject
+  - Configuring Lifetimes Matched to Risk Level
+  - Generating Cryptographically Random jti Identifiers
+  - Selecting Signing Keys and Setting kid per Key Policy
+  - Validating Claim Schemas Before Signing
+  - Avoiding Over-Privileged Scopes and Claims
+  - Rate-Limiting Token Issuance and Security Audit Logging
+  - Re-Issuance vs. Refresh vs. Token Exchange
+- level1: Token Verification
+  level2:
+  - End-to-End Verification Flow from Raw Input to Trusted Claims
+  - Input Size Bounds and Safe Token Parsing
+  - Reading Untrusted Headers Strictly for Controlled Key Lookup
+  - Selecting Verification Config from Trusted Context
+  - Validating Algorithm, Key Type, and Key Source
+  - Verifying Signatures or Decrypting with Vetted Libraries
+  - Validating typ to Prevent Token Type Confusion
+  - Validating iss, aud, sub, and Required Claims
+  - Validating exp, nbf, and iat Against Time Policy
+  - Checking jti, Revocation Status, and Additional Bindings
+  - Consuming Claims Only After All Checks Pass
+  - Failing Closed on Missing Config, Bad Keys, or Failed Checks
+  - Designing Safe Caller Errors vs. Detailed Internal Logs
+  - Decode vs. Verify APIs in JWT Libraries
+- level1: JWT and Authorization
+  level2:
+  - Identity Claims vs. Resource Access Authorization Decisions
+  - Modeling Scopes, Roles, and Permissions in Token Contracts
+  - Limits of Snapshot Permissions Captured at Issuance Time
+  - Enforcing Resource Authorization Beyond Token Presence
+  - Scoping Permissions by Audience, Tenant, and Target Resource
+  - Object-Level Ownership Checks to Prevent Cross-User Access
+  - Trust Limits on Claims Forwarded by Intermediary Services
+  - Combining Token Claims with Live Authorization State
+  - Immediate Permission Changes and Token Invalidation Strategies
+- level1: OAuth and OIDC
+  level2:
+  - Role of JWT in OAuth 2.0 and OpenID Connect
+  - Distinguishing Access Tokens, ID Tokens, and Refresh Tokens
+  - Why Access Tokens Do Not Have to Be JWTs
+  - Why ID Tokens Must Not Replace Access Tokens at APIs
+  - JWT Access Token Profile (RFC 9068) and Resource Server Contracts
+  - ID Token Claims and OIDC-Specific Validation Rules
+  - nonce, auth_time, acr, and amr in OIDC Flows
+  - at_hash and c_hash Validation When Protocol Flows Require Them
+  - OIDC Discovery, Issuer Metadata, and Trusted JWKS URLs
+  - JWT Assertions for Client Authentication and Authorization Grants
+  - OAuth Token Exchange and Preventing Cross-Audience Reuse
+  - Boundary Between JWT Verification and Full Protocol Validation
+- level1: Storage and Transport
+  level2:
+  - Sending Bearer Tokens via Authorization Header Over HTTPS
+  - Why JWTs Must Never Be Placed in URLs or Query Strings
+  - Risks of Storing Tokens in localStorage and sessionStorage
+  - In-Memory Tokens and Limits Against In-App XSS
+  - HttpOnly, Secure, SameSite Cookies and Domain/Path Scoping
+  - CSRF Defenses When Browsers Automatically Send Cookies
+  - XSS Impact Across Every Client Token Storage Strategy
+  - CORS vs. Token Authentication Controls
+  - Mobile/Desktop Apps and OS Secure Keystores
+  - Proxies, Browser History, Referrers, and Token Leakage Points
+  - Header/Cookie Size Limits and Proxy Infrastructure Behavior
+  - Pairing JWTs with the Backend-for-Frontend (BFF) Pattern
+- level1: Token Lifecycle
+  level2:
+  - Choosing Token Lifetimes Based on Risk and UX Needs
+  - Short-Lived Access Tokens with Dedicated Refresh Mechanisms
+  - Why Refresh Tokens Should Not Default to JWTs
+  - Refresh Token Rotation and Reuse Detection
+  - Device Logout and Its Implications for Already-Issued JWTs
+  - jti Revocation Lists and State Retention Windows
+  - Session or User Version Counters for Bulk Token Invalidation
+  - Key-Level Revocation and Blast Radius
+  - Password Resets, Lockouts, and Role Changes While Tokens Are Valid
+  - Combining Centralized State Checks with Self-Contained JWTs
+  - Handling Concurrent Requests During Token Refresh
+  - Incident Playbook for Compromised Access or Refresh Tokens
+- level1: Replay Protection
+  level2:
+  - Why Valid Signatures Do Not Prevent Token Replay
+  - Tamper Protection vs. Theft Protection vs. Replay Protection
+  - Enforcing Single-Use Tokens with jti and Replay Caches
+  - Nonces, Short TTLs, and Binding Tokens to Request Context
+  - Limits of Binding Tokens to IP Addresses or Fingerprints
+  - Sender-Constrained Tokens and Proof-of-Possession (PoP)
+  - The cnf Claim and Binding to the Holder's Key
+  - DPoP and mTLS Profiles for Sender-Constrained JWTs
+  - One-Time JWTs vs. Reusable Short-Lived Access Tokens
+  - Trade-Offs Among Anti-Replay, Statefulness, and Availability
+- level1: Service Boundaries
+  level2:
+  - JWT Handling at API Gateways vs. Downstream Resource Services
+  - Edge Verification vs. Re-Verification at Internal Trust Boundaries
+  - Passing Original Tokens vs. Exchanging for Target-Scoped Tokens
+  - Per-API Audiences to Prevent Cross-Service Token Reuse
+  - Separating End-User Identity from Service-to-Service Identity
+  - Multi-Hop Delegation and Preserving Subject Context
+  - Tenant Claims and Preventing Cross-Tenant Privilege Leaks
+  - Multi-Issuer Verification and Trusted Config Mapping
+  - Propagation Lag for Keys, Permissions, and Revocations Across Regions
+  - JWTs in Background Jobs, Queues, and Long-Running Workflows
+- level1: JWT Attacks
+  level2:
+  - alg=none Forgery and Signature Verification Bypass
+  - Algorithm Confusion Between HMAC and RSA/ECDSA
+  - Weak HMAC Secrets and Offline Brute-Force Attacks
+  - kid Injection for Path Traversal, SQLi, or Wrong Key Selection
+  - jku/x5u Abuse for SSRF and Key Source Substitution
+  - Untrusted Embedded jwk Headers and Self-Signed Forgeries
+  - Issuer, Audience, and Token-Type Confusion Across Flows
+  - Cross-JWT Confusion and Substituting Tokens Across Contexts
+  - Duplicate Claims, Type Confusion, and Parser Discrepancies
+  - Ignored exp/nbf Checks and Timestamp Unit Bugs
+  - Token Theft, Replay, and Abuse Before Expiration
+  - Oversized Payloads, Deep Nesting, and Verification DoS
+  - Data Leaks via Errors, Logs, Compression, or Online Debuggers
+  - Confusing Valid Authentication with Object-Level Authorization
+- level1: Data and Privacy
+  level2:
+  - Signed JWT Payloads Remain Readable by Anyone Holding the Token
+  - Data Minimization for PII in JWT Claims
+  - Never Embedding Passwords, App Secrets, or Private Keys in Tokens
+  - Persistent vs. Pairwise Identifiers and Cross-Service Correlation
+  - 'Sensitive Claims: JWE Encryption vs. Server-Side Lookup'
+  - Limiting Retention and Staleness of Data Embedded in JWTs
+  - Keeping Tokens Out of Logs, Analytics, and Error Trackers
+  - Redacting Tokens During Debugging and Using Synthetic Test Data
+  - Access Controls for Tokens and Decrypted Payloads Internally
+- level1: Library Integration
+  level2:
+  - Criteria for Selecting Maintained, Security-Audited JOSE Libraries
+  - Checking Supported Algorithms, Serializations, and Profiles
+  - Explicitly Configuring Allowed Algorithms and Required Claims
+  - Separating Issuer Configuration from Verifier Configuration
+  - Decoupling Token Issuance, Verification, and Authorization Logic
+  - Standardizing Verification Outcomes and Error Types
+  - Preventing Accidental Use of Unverified decode() APIs for Auth
+  - Never Rolling Custom Cryptography or Signature Verifiers
+  - Managing Library Versions and Responding to Security Advisories
+  - Language-Agnostic Integration Patterns via Flows and Pseudocode
+- level1: Security Testing
+  level2:
+  - Standard Test Vectors and Cross-Implementation Interop Checks
+  - Positive Tests Across Every Supported Algorithm and Profile
+  - Tampering Header, Payload, or Signature and Verifying Rejection
+  - Testing Missing Segments, Invalid Base64url, and Malformed JSON
+  - Testing Disallowed Algorithms, Wrong Key Types, and Bad Signatures
+  - Testing Missing or Mismatched iss, aud, typ, and Required Claims
+  - Testing exp, nbf, and iat Boundary Conditions and Clock Skew
+  - Testing Duplicate Claims, Type Mismatches, and Deep Nesting
+  - Testing Unknown kid, Failing JWKS, and In-Flight Key Rotation
+  - Testing Key Rotation, Token Revocation, and Key Compromise
+  - Testing Cross-Service, Cross-Tenant, and Cross-Purpose Token Reuse
+  - Testing Concurrent Refreshes and Refresh Token Reuse Detection
+  - Testing Single-Use Anti-Replay Enforcement
+  - Fuzzing Parsers and Verifying Fail-Closed Error Behavior
+  - Verifying Zero Token Leakage in Logs and Error Payloads
+- level1: Performance and Operations
+  level2:
+  - Verification Cost of HMAC, RSA, ECDSA, and EdDSA Under Load
+  - Token Size Impact on Bandwidth and Proxy/Header Limits
+  - Public Key Caching and JWKS Freshness Trade-Offs
+  - Enforcing Length Bounds, Rate Limits, and Verification Quotas
+  - Caching Verification Results Safely with TTL and Revocation Bounds
+  - Clock Synchronization and Drift Monitoring Across Services
+  - Metrics for Signature, Expiry, Audience, and Missing-Key Errors
+  - Logging Safe Reference IDs Instead of Raw Token Strings
+  - Alerting on Unknown kid, Unexpected Issuers, and Error Spikes
+  - Drills for Key Rotation, Key Compromise, and JWKS Outages
+  - Balancing Security, Latency, and Availability in Verification
+- level1: Interoperability and Migration
+  level2:
+  - Algorithm and Key Type Interoperability Matrices
+  - Differences in NumericDate, JSON Types, and Missing Fields
+  - PEM, DER, and JWK Key Representations and Conversion Pitfalls
+  - ECDSA Signature Encoding Interop Between JOSE and Crypto APIs
+  - Evolving Claim Schemas with Versioning and Transition Windows
+  - Migrating Algorithms or Keys Without Broadening Trust Blindly
+  - Changing Issuer, Audience, or Token Types with Live Consumers
+  - Migrating Between Opaque Tokens and JWTs by Revocation Needs
+  - Reading JWT/JOSE RFCs, Best Practices, and Protocol Profiles
+- level1: Capstone Practice
+  level2:
+  - 'Inspecting a Sample JWT: Decoded Content vs. Verified Claims'
+  - Defining a JWT Contract for a Single-Issuer API
+  - Designing Issuance and Verification with Asymmetric Key Pairs
+  - Experimenting with Claim Tampering and Invalid Signature Detection
+  - Simulating Audience, Issuer, Token-Type, and Expiry Failures
+  - Designing a JWKS Endpoint and Zero-Downtime Key Rotation Flow
+  - Comparing Signed JWS, Encrypted JWE, and Nested JWTs
+  - Designing Logout, Refresh, and Revocation by Risk Scenario
+  - Simulating Token Theft and Selecting Mitigations
+  - Designing Multi-API and Multi-Tenant JWT Trust Boundaries
+  - Auditing a JWT Configuration Against Contracts, Threats, and Tests
+  - Evaluating JWT vs. Opaque Tokens Under Immediate Revocation Needs

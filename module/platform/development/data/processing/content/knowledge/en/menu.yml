@@ -1,0 +1,474 @@
+menu:
+- level1: Orientation
+  level2:
+  - What data processing is and what value it creates
+  - Data flow from input through transformations to output
+  - 'Terminology: record, dataset, event, stage, and pipeline'
+  - Distinguishing data ingestion, processing, storage, and presentation
+  - In-memory processing vs. storage-backed processing
+  - Bounded data vs. unbounded streaming data
+  - Batch, micro-batch, and event-stream processing
+  - Java Stream vs. event-stream processing engines
+  - Trade-offs among correctness, latency, throughput, and resources
+  - Learning path from simple operations to resilient pipelines
+- level1: Processing Contracts
+  level2:
+  - Defining the business question and required output semantics
+  - Specifying inputs, outputs, and invariants to preserve
+  - 'Choosing processing granularity: record, group, batch, or window'
+  - Identifying authoritative source data and ownership boundaries
+  - Defining policies for missing, invalid, or duplicate data
+  - Specifying ordering and data freshness requirements
+  - Choosing exact vs. approximate results by use case
+  - Setting latency targets, completion deadlines, and resource budgets
+  - Defining replayability and result equivalence criteria
+  - Documenting data assumptions and out-of-contract cases
+- level1: Data Modeling
+  level2:
+  - Records, attributes, data types, and schemas
+  - Record identifiers, business keys, and grouping keys
+  - Tabular data, nested structures, and graph representations
+  - Change events vs. current state snapshots
+  - Distinguishing null, missing fields, empty strings, and defaults
+  - Units of measure, locale, and interpretation context
+  - Data generation time vs. ingestion time
+  - Data distribution, cardinality, and key skew
+  - Immutable objects and data ownership across stages
+  - Schema compatibility when sources or processors evolve
+- level1: Pipeline Design
+  level2:
+  - Modeling sources, processing stages, and sinks
+  - Linear, branching, merging, and DAG topologies
+  - Separating pure transformations from side-effecting operations
+  - Separating pipeline configuration from runtime data and state
+  - Defining inputs and outputs for each stage
+  - ETL vs. ELT by transformation execution locus
+  - Pushing down filters, projections, or aggregations
+  - Maintaining explicit data contracts between stages
+  - Designing checkpoints and result publication boundaries
+  - Choosing synchronous vs. asynchronous execution
+  - Mapping dependencies for targeted reprocessing
+- level1: Data Ingestion
+  level2:
+  - Reading from collections, files, queries, or event streams
+  - Full loading vs. streaming or chunked reading
+  - Decoupling deserialization and decoding from computation
+  - Bounding memory when inputs exceed available RAM
+  - Tracking read offsets and resumability
+  - Choosing consistent snapshots over mutable sources
+  - Handling source completion, interruptions, and empty inputs
+  - Managing reader resources across the full read lifecycle
+  - Throttling read rates to match downstream capacity
+- level1: Data Normalization
+  level2:
+  - Normalizing whitespace and string representations
+  - Unicode normalization and character collation rules
+  - Type conversion with explicit format rules
+  - Standardizing dates, times, and time zones
+  - Converting units of measure before computation
+  - Standardizing reference codes via lookup tables
+  - Data correction vs. missing-value imputation
+  - Retaining raw values and change lineage for reconciliation
+  - Quarantining invalid records for separate handling
+  - Designing idempotent normalization steps
+- level1: Data Transformation
+  level2:
+  - One-to-one record mapping
+  - Splitting a single record into multiple elements
+  - Flattening collections or nested structures
+  - Combining fields to derive new attributes
+  - Splitting or concatenating strings with validated rules
+  - Selecting, renaming, and dropping attributes per contract
+  - Constructing structured outputs from flat inputs
+  - Reusing shared transformation functions across stages
+  - Composing transformations while preserving execution order
+  - Lossy vs. reversible transformations
+  - Handling per-record conversion exceptions and errors
+- level1: Filtering and Routing
+  level2:
+  - Building business-rule filter predicates
+  - Combining AND, OR, and NOT predicates accurately
+  - Defining predicate behavior on nulls and missing fields
+  - Pushing filters upstream when semantics remain unchanged
+  - Partitioning records into processing branches by condition
+  - Routing valid, rejected, and review-needed records
+  - Dropping records vs. recording validation errors
+  - Reproducible sampling with deterministic seeds
+  - Tracking drop counts and rejection reasons per branch
+- level1: Sorting and Selection
+  level2:
+  - Defining sort keys and ordering directions
+  - Multi-field sorting with deterministic tie-breakers
+  - Null ordering and string comparison rules
+  - Source encounter order vs. target output order
+  - Stable sorting and preserving relative order
+  - Finding minimum and maximum elements
+  - Selecting top-K without full sorting when appropriate
+  - Ranking records and handling ties
+  - Selecting first, last, or latest records by explicit criteria
+  - External merge sorting for datasets exceeding memory
+- level1: Deduplication
+  level2:
+  - Defining duplicates by exact content or business rules
+  - Choosing deduplication keys and uniqueness scope
+  - Retaining the first, last, or highest-version record
+  - Content duplicates vs. redelivered identical events
+  - Tracking seen keys with Set or Map
+  - Time-bounded deduplication and state limits
+  - Resolving conflicts for matching keys with differing payloads
+  - Preserving order while removing duplicates
+  - Trading off memory against deduplication lookback scope
+  - Logging discarded duplicates for auditability
+- level1: Grouping and Aggregation
+  level2:
+  - Grouping records by single or composite keys
+  - Counting, summing, extrema, and per-group statistics
+  - Computing averages from sum and count
+  - Weighted averages and valid denominators
+  - Record count vs. distinct value count
+  - Multi-level aggregation and nested groupings
+  - Partitioning data into conditional subsets
+  - Partial aggregation and result merging
+  - Role of associativity and identity elements
+  - Aggregating over empty sets and missing values
+  - Controlling group cardinality and group sizes
+  - Computing quantiles and approximate statistics with error bounds
+- level1: Joining and Enrichment
+  level2:
+  - Concatenating datasets vs. key-based joining
+  - Inner, left, and full joins and unmatched-record semantics
+  - Joining on single or composite keys
+  - One-to-one, one-to-many, and many-to-many join cardinality
+  - Row multiplication risk from unintended join fan-out
+  - Choosing nested-loop, hash, or sort-merge join algorithms
+  - Enriching records with preloaded reference tables
+  - Throttling per-record external service lookups
+  - Pinning reference data versions for a processing run
+  - Handling missing counterparties and out-of-order join arrivals
+  - Temporal joins and time-interval correlation
+- level1: Numbers and Time
+  level2:
+  - Selecting numeric types by range and precision
+  - Preventing numeric overflow in aggregations and casts
+  - Exact decimal arithmetic vs. floating-point numbers
+  - Rounding modes and when to apply them
+  - Handling division by zero, NaN, and infinity
+  - Currencies and units of measure in aggregations
+  - Instants, local date-times, and time zones
+  - Duration calculations across day boundaries and DST transitions
+  - Inclusive vs. exclusive interval boundary rules
+  - Keeping calculation rules deterministic for reconciliation
+- level1: Processing State
+  level2:
+  - Stateless vs. stateful processing stages
+  - Keyed, stage-scoped, and job-wide state
+  - Accumulating state across multiple records
+  - Buffers, hash maps, and queues in stateful processing
+  - Business state vs. progress offset state
+  - Managing state lifecycle and TTL expiration
+  - Bounding state memory under growing keys or buffered data
+  - Taking state snapshots for recovery
+  - State compatibility across schema or logic upgrades
+  - Preventing shared mutable state across runs
+- level1: Incremental Processing
+  level2:
+  - Full recomputation vs. incremental delta updates
+  - Tracking watermarks by version, offset, or timestamp
+  - Limitations of timestamp-only change detection
+  - Capturing changes via transaction logs or CDC
+  - Interpreting insert, update, and delete events
+  - Propagating source corrections to derived outputs
+  - Handling late or out-of-order change events
+  - Designing historical backfills and catch-up runs
+  - Coordinating live processing with backfills without overwrites
+  - Reconciling incremental outputs against full recomputations
+  - Versioning processing logic to target impacted data for replay
+- level1: Algorithms and Resources
+  level2:
+  - Analyzing complexity by record count and key cardinality
+  - Choosing data structures for lookup vs. update patterns
+  - Single-pass processing vs. multi-pass algorithms
+  - Streaming accumulation to avoid materializing full inputs
+  - Spilling intermediate data to disk when exceeding memory
+  - Chunking data and tuning batch sizes
+  - Reducing copies, allocations, and intermediate representations
+  - Bounding active groups, buffers, and pending join entries
+  - Trading exactness for compact approximate data structures
+  - Releasing resources and cleaning temporary data on failure or stop
+  - Selecting algorithms based on empirical data distributions
+- level1: Batch Processing
+  level2:
+  - Defining jobs, job runs, and input datasets
+  - Freezing input scope before batch execution
+  - Structuring jobs into steps and record chunks
+  - Chunk-oriented read, process, and write cycles
+  - Choosing chunk sizes and transaction boundaries
+  - Persisting progress checkpoints after committing outputs
+  - Restarting failed jobs from the last completed point
+  - Resuming an existing run vs. launching a new run
+  - Executing independent data partitions in parallel
+  - Aggregating step outcomes and determining overall job status
+  - Managing schedules, overlapping runs, and late-arriving data
+  - Reconciling input, succeeded, skipped, and failed counts
+- level1: Event Streaming
+  level2:
+  - Characteristics of unbounded continuous data streams
+  - Push vs. pull consumption models
+  - Event IDs, partition keys, and stream offsets
+  - Global ordering vs. per-key partition ordering
+  - Per-event processing vs. micro-batch processing
+  - Stateless stream transformations
+  - Keyed stateful stream aggregations
+  - Handling duplicate, late, and out-of-order events
+  - Slowly changing reference data in active streams
+  - Bounding state in stream joins and pattern detection
+  - Graceful shutdown and resuming from committed offsets
+- level1: Time and Windowing
+  level2:
+  - Event time vs. processing time
+  - Choosing the timestamp aligned with business semantics
+  - Tumbling windows (fixed, non-overlapping)
+  - Sliding windows (overlapping)
+  - Session windows based on inactivity gaps
+  - Count-based windows and their limitations
+  - Event-time progress tracking with watermarks
+  - Balancing late-data tolerance against output latency
+  - Impact of idle partitions on watermark advancement
+  - Early, updated, and final window emissions
+  - Retaining or dropping records beyond allowed lateness
+  - Bounding state retention after window closure
+  - Testing window boundaries, out-of-order, and very late events
+- level1: Concurrency and Parallelism
+  level2:
+  - Distinguishing concurrency, parallelism, and asynchrony
+  - Splitting work by record, batch, or key
+  - Preserving execution order across dependent steps
+  - Data and state ownership across concurrent tasks
+  - Avoiding race conditions on shared accumulators
+  - Combining task-local results to avoid lock contention
+  - Preserving output order despite out-of-order task completion
+  - Associativity and splittability of computations
+  - Sizing concurrency by CPU, I/O, and sink capacity
+  - Work skew and straggler tasks
+  - Canceling tasks and releasing resources on branch failure
+  - Verifying correctness before scaling parallelism
+- level1: Backpressure and Flow Control
+  level2:
+  - Rate mismatches across sources, processors, and sinks
+  - Bounded queues and overflow policies
+  - Demand-driven backpressure
+  - Backpressure vs. static rate limiting
+  - Capping maximum in-flight concurrent tasks
+  - Sizing buffers for memory and latency trade-offs
+  - Trade-offs among blocking, dropping, coalescing, and buffering
+  - Configuring timeouts and quotas per stage
+  - Protecting downstream dependencies from traffic spikes
+  - Preventing retry storms from amplifying congestion
+  - Monitoring queue depths and actual wait times
+- level1: Distributed Processing
+  level2:
+  - When to scale beyond a single process
+  - Data partitioning vs. adding worker threads
+  - Hash, range, and custom data partitioning strategies
+  - Moving computation closer to data when beneficial
+  - Cross-node data shuffling and network cost
+  - Map-side pre-aggregation before global reduction
+  - Co-partitioned joins vs. broadcast joins
+  - Hot keys, data skew, and load imbalance
+  - Relationship between parallelism and partition count
+  - Handling stragglers, task retries, and node failures
+  - Determinism in distributed multi-node execution
+  - State sizing and recovery cost during rescaling
+- level1: Delivery and Processing Guarantees
+  level2:
+  - Distinguishing ingested, processed, and published states
+  - At-most-once processing guarantees
+  - At-least-once processing guarantees
+  - Scope of exactly-once processing guarantees
+  - Execution count vs. effective state-mutation count
+  - Role of offsets, checkpoints, and operator state
+  - Coordinating input acknowledgments with output writes
+  - Designing idempotent sinks or transactional writes
+  - Why checkpoints alone do not guarantee exactly-once side effects
+  - Retaining raw inputs and rule versions for reproducibility
+  - Reconciling counts, totals, and end-of-pipeline invariants
+- level1: Errors and Recovery
+  level2:
+  - Classifying data, application, and infrastructure failures
+  - Choosing fail-fast, skip, or quarantine policies per contract
+  - Transient errors vs. non-retryable permanent failures
+  - Bounded retries with exponential backoff and jitter
+  - Routing poison-pill records to dead-letter queues
+  - Capturing failure cause, record coordinates, and rule version
+  - Recovering from the latest committed checkpoint
+  - Handling partial state across multi-stage failures
+  - Resuming from failure vs. full job restart
+  - Replaying quarantined records after root-cause fixes
+  - Cleaning up temporary files and resources after failure
+  - Verifying outputs and offsets before resuming processing
+- level1: Output Publication
+  level2:
+  - Defining when processed outputs become visible
+  - Append, replace, and keyed upsert write modes
+  - Publishing at record, chunk, or job boundaries
+  - Staging outputs and committing after validation
+  - Coordinating sink writes with progress commits
+  - Tagging outputs with run IDs or dataset versions
+  - Superseding stale outputs after reruns or logic updates
+  - Preventing concurrent runs from overwriting each other
+  - Coordinating multiple sinks and handling partial failures
+  - Isolating external notifications and side-effecting calls
+  - Separating output data from logs and telemetry metrics
+  - Designing rollback to a previously validated output version
+- level1: Java Collections
+  level2:
+  - Choosing List, Set, and Map by access and operation pattern
+  - Iterating with loops, Iterator, and Iterable
+  - Avoiding structural modification during iteration
+  - Designing grouping keys with equals and hashCode
+  - Using Map for grouping, counting, and lookup joins
+  - Key collision policies when merging maps
+  - Defensive copying vs. collection views and shared references
+  - Using immutable collections at stage boundaries
+  - Using PriorityQueue for top-K selection
+  - Controlling autoboxing, allocations, and initial capacities
+  - Closing underlying resources wrapped in iterators
+- level1: Java Stream API
+  level2:
+  - Stream sources, intermediate operations, and terminal operations
+  - Lazy evaluation and single-use stream consumption
+  - Filtering with filter and transforming with map
+  - Flattening with flatMap and mapMulti
+  - Stateless vs. stateful stream operations
+  - Sorting, deduplicating, and limiting results
+  - Short-circuiting with match, findFirst, and findAny
+  - Using takeWhile and dropWhile on ordered streams
+  - Reducing streams and associativity requirements
+  - 'Using primitive streams: IntStream, LongStream, and DoubleStream'
+  - Encounter order, forEach, and forEachOrdered
+  - Avoiding source mutation and side-effect reliance in peek
+  - Result contracts of Stream.toList vs. Collectors.toList
+  - Closing I/O-backed streams with try-with-resources
+- level1: Java Collectors
+  level2:
+  - Role of collect in mutable reduction
+  - Choosing toList, toSet, or toCollection
+  - Using toMap with duplicate-key merge functions
+  - Grouping with groupingBy and downstream collectors
+  - Binary partitioning with partitioningBy
+  - Composing mapping, filtering, and flatMapping adapters
+  - Counting, summing, averaging, and summary statistics
+  - Concatenating strings with joining and delimiters
+  - Post-processing results with collectingAndThen
+  - Combining two aggregations with Collectors.teeing
+  - Implementing custom Collector with supplier, accumulator, combiner, and finisher
+  - Verifying associativity, thread safety, and Collector.Characteristics
+- level1: Asynchronous Java
+  level2:
+  - Separating CPU-bound work from I/O-bound tasks
+  - Managing ExecutorService and thread pool lifecycles
+  - Submitting Callable tasks and retrieving Future results
+  - Composing dependent stages with CompletableFuture
+  - Choosing thenApply, thenCompose, or thenCombine
+  - Aggregating results and handling errors across concurrent tasks
+  - Passing explicit Executor instances to bound resources
+  - Timeouts, cancellation, and monitoring active tasks
+  - Role of Java 21 virtual threads in I/O-heavy pipelines
+  - Enforcing concurrency limits on database and API calls
+  - Java Flow API and demand-driven subscriptions
+  - Avoiding context leaks across unmanaged async tasks
+- level1: Processing Frameworks and Tools
+  level2:
+  - Choosing loops or Streams for in-memory datasets
+  - parallelStream vs. distributed processing engines
+  - Role of Spring Batch in restartable batch jobs
+  - The ItemReader, ItemProcessor, and ItemWriter model
+  - Reactive processing vs. parallel execution
+  - Role of Project Reactor and RxJava in async streams
+  - Role of Apache Kafka and companion stream processors
+  - 'Architectural scope comparison: Apache Flink vs. Apache Spark'
+  - Choosing SQL vs. data processing engines by execution locus
+  - Evaluating framework recovery, state backends, and sink guarantees
+  - Verifying JDK, framework, and runtime compatibility before deployment
+- level1: Data Quality and Lineage
+  level2:
+  - Validating data contracts at stage boundaries
+  - Tracing source records behind outputs (data lineage)
+  - Recording source, schema, config, and rule versions
+  - Accounting for read, dropped, quarantined, and published counts
+  - Preserving units and semantic meaning across transformations
+  - Detecting anomalies in data distributions and aggregates
+  - Data quality warnings vs. hard circuit-breaker halts
+  - Reconciling records after joins, aggregations, and deduplication
+  - Designing explainability for how a record produced its output
+  - Bounding lineage retention to control exposure and cost
+- level1: Testing Data Pipelines
+  level2:
+  - Unit testing pure transformation functions in isolation
+  - Testing empty inputs, nulls, boundary values, and malformed records
+  - Testing duplicate keys, out-of-order arrivals, and version conflicts
+  - Testing aggregations against small hand-verified datasets
+  - Property-based testing of pipeline invariants
+  - Comparing sequential execution against parallel results
+  - Verifying split-and-merge equivalence
+  - Using virtual clocks to test windows and late data
+  - Testing failures between sink writes and progress commits
+  - Verifying reruns do not duplicate counts or side effects
+  - Testing checkpoint recovery and state compatibility
+  - End-to-end pipeline testing with isolated sources and sinks
+  - Comparing full recomputation against incremental processing
+  - Load testing with representative data volume and skew
+- level1: Performance Optimization
+  level2:
+  - Measuring end-to-end latency and per-stage execution time
+  - Processing throughput vs. output publication rate
+  - Isolating CPU, memory, I/O, and network bottlenecks
+  - Measuring queue depths and wait durations
+  - Eliminating redundant passes and unnecessary copies
+  - Tuning joins, aggregations, and sorts for real data skew
+  - Benchmarking batch sizes and parallelism levels
+  - Profiling object allocation rates and garbage collection
+  - Using JMH for JVM microbenchmarks
+  - Measuring JVM warm-up, serialization, and transfer overhead
+  - Checking tail latency and resource headroom under load
+  - Avoiding local optimizations that overload downstream stages
+- level1: Data Security
+  level2:
+  - Classifying sensitive data prior to processing
+  - Minimizing attributes passed through each stage
+  - Isolating data by access permissions and tenant boundaries
+  - Guarding against oversized inputs, deep nesting, and resource abuse
+  - Securing temporary files, checkpoints, and quarantined records
+  - Externalizing source and sink credentials from code
+  - Encrypting data in transit and at rest when required
+  - Masking sensitive fields in logs and error reports
+  - Enforcing retention policies on intermediate and output data
+  - Restricting permissions for replays, rule changes, and publishing
+- level1: Observability and Operations
+  level2:
+  - Identifying jobs, runs, partitions, and stages
+  - Tracking running, completed, failed, and canceled states
+  - Measuring event-to-output data freshness latency
+  - Monitoring watermarks, consumer lag, and pending state
+  - Correlating logs, metrics, and traces with pipeline context
+  - Alerting on stalled inputs or growing processing backlogs
+  - Graceful shutdown vs. forced termination
+  - Deploying new versions safely with existing schemas and state
+  - Scaling capacity without losing progress or duplicating results
+  - Managing schedules, job dependencies, and overlapping runs
+  - Writing runbooks for backfills, reconciliation, and dead-letter handling
+  - Evaluating resource costs against actual data volume
+- level1: Capstone Practice
+  level2:
+  - Normalizing transaction records with explicit missing-data rules
+  - Filtering, grouping, and aggregating with loops and Streams
+  - Deduplicating records by business key and version
+  - Joining transactions with reference catalogs including unmatched keys
+  - Computing top-K and summary reports on large datasets
+  - Building a resumable batch pipeline with dead-letter quarantine
+  - Designing idempotent output publication on reruns
+  - Handling out-of-order events in time windows
+  - Reconciling incremental processing against full recomputation
+  - Rate-limiting enrichment calls to external services
+  - Simulating failures and verifying lossless, duplicate-free recovery
+  - Finalizing contracts, tests, benchmarks, and operational runbooks

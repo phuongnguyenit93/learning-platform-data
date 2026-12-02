@@ -1,0 +1,386 @@
+menu:
+- level1: Overview
+  level2:
+  - What Backstage is and its role in platform engineering
+  - Internal developer portals and self-service experiences
+  - Solving fragmented documentation, ownership, and developer tooling
+  - Distinguishing a developer portal, internal developer platform, and execution plane
+  - Relationship among Software Catalog, Templates, TechDocs, and plugins
+  - Roles of platform teams, application teams, and portal administrators
+  - Defining initial use cases and early value scope
+  - Git, TypeScript, React, Node.js, and operational prerequisites
+- level1: Architecture
+  level2:
+  - Backstage frontend, backend, and database architecture
+  - Request flow from UI to backend plugins and external systems
+  - Organizing apps, backends, plugins, and shared packages in a monorepo
+  - Distinguishing frontend plugins, backend plugins, modules, and core services
+  - Role of extension points and dependency injection
+  - Data boundaries between the catalog and authoritative sources of truth
+  - Distinguishing the current frontend/backend systems from legacy architecture
+  - Choosing application customization scope instead of patching Backstage core
+- level1: Project Setup
+  level2:
+  - Checking Node.js, Yarn, and OS version requirements
+  - Bootstrapping an application with the official create-app CLI
+  - Exploring packages, plugins, and workspace structure
+  - Installing dependencies and starting the local development environment
+  - Identifying frontend URLs, backend URLs, and service ports
+  - Trying sample catalog entities, templates, and TechDocs
+  - Running TypeScript checks, linters, and built-in test suites
+  - Committing Backstage app code and lockfiles into Git
+- level1: Configuration
+  level2:
+  - Organizing app-config.yaml and environment-specific config files
+  - Understanding load order, merging, and overrides across config sources
+  - Injecting values from environment variables or secret files
+  - Distinguishing frontend, backend, and secret configuration fields
+  - Configuring app.baseUrl, backend.baseUrl, CORS, and origins
+  - Declaring config schemas for custom plugins or modules
+  - Validating effective configuration and catching invalid keys
+  - Build-time versus startup configuration by packaging model
+  - Keeping credentials out of source code and frontend bundles
+- level1: Software Catalog
+  level2:
+  - Role of the catalog in discovering and describing software assets
+  - 'Structure of catalog-info.yaml: apiVersion, kind, metadata, and spec'
+  - Declaring names, namespaces, descriptions, labels, and annotations
+  - Using full versus shorthand entity references
+  - Distinguishing internal UIDs from kind/namespace/name entity refs
+  - Registering your first entity from a repository
+  - Inspecting entities, processing status, and source links
+  - Distinguishing declared data from system-generated relations and status
+  - Establishing organization-wide metadata conventions
+- level1: System Modeling
+  level2:
+  - Distinguishing Component, API, Resource, System, and Domain
+  - Modeling services, websites, libraries, and data pipelines as Components
+  - Modeling infrastructure resources as Resources
+  - Declaring owners, types, and software lifecycle stages
+  - Grouping Components into Systems and Domains
+  - Representing provided and consumed APIs
+  - Declaring dependencies with dependsOn and supported relation fields
+  - Reading the catalog graph and verifying bidirectional relations
+  - Choosing entity granularity aligned with real ownership and lifecycles
+- level1: Catalog Ingestion
+  level2:
+  - Distinguishing Location registration, discovery, and entity providers
+  - Declaring static catalog locations
+  - Auto-discovering catalog descriptors from source control systems
+  - Connecting external data sources via dedicated entity providers
+  - Distinguishing ingestion, processing, and stitching phases
+  - Roles of entity policies, processors, and schema validation
+  - Tuning sync schedules and scoping discovery targets
+  - Handling malformed metadata, duplicate entities, and provider conflicts
+  - Controlling URL read permissions and allowed ingestion sources
+- level1: Entity Lifecycle
+  level2:
+  - Tracing entities from source descriptors to published catalog state
+  - Updating descriptors and verifying when changes take effect
+  - Reading managed-by-location and origin-location annotations
+  - Handling relations referencing entities that do not yet exist
+  - Distinguishing unregistering a location from deleting entity data
+  - Managing orphaned entities and policies when sources disappear
+  - Evaluating impact when renaming, moving namespaces, or changing owners
+  - Reconciling the catalog against sources of truth and auditing data quality
+- level1: Organization and Identity
+  level2:
+  - Modeling User and Group entities in the catalog
+  - Declaring memberships, parent groups, and org hierarchies
+  - Synchronizing users and groups from an external identity provider
+  - Distinguishing catalog User entities from external login accounts
+  - Mapping login identities to canonical entity references
+  - Using ownership relations to surface team accountability
+  - Handling membership changes and deactivated accounts
+  - Distinguishing ownership metadata from runtime authorization policies
+- level1: SCM Integrations
+  level2:
+  - Role of integrations in reading source files and publishing content
+  - Configuring GitHub, GitLab, Bitbucket, or Azure DevOps providers
+  - Distinguishing SCM integration credentials from user auth providers
+  - Selecting tokens or GitHub/GitLab apps with scoped permissions
+  - Configuring self-hosted endpoints, API URLs, and internal CA certs
+  - Separating catalog read permissions from Scaffolder repo write permissions
+  - Configuring repository discovery or org sync via integration modules
+  - Rotating SCM credentials and verifying impact on dependent features
+- level1: Authentication
+  level2:
+  - Distinguishing Backstage sign-in from external service authorization
+  - Selecting and configuring an organization auth provider
+  - Configuring callback URLs and authentication environments
+  - Selecting sign-in resolvers and verifying User entity mapping
+  - Managing user sessions, tokens, and identity claims
+  - Distinguishing user credentials from service credentials in the backend
+  - Using auth, httpAuth, and userInfo core services appropriately
+  - Reviewing default auth policies and unauthenticated allowlisted endpoints
+  - Restricting the guest provider to appropriate development setups
+- level1: Authorization
+  level2:
+  - Role of the permission framework in governing actions and data
+  - Distinguishing policy evaluation from plugin-level enforcement
+  - Declaring permissions, resource types, and actions
+  - Designing policies based on groups, ownership, or resource attributes
+  - Using allow, deny, and conditional policy decisions
+  - Evaluating RBAC, ABAC, or external policy engines
+  - Enforcing permissions on catalog reads, edits, and registrations
+  - Controlling permissions for running templates, actions, and viewing tasks
+  - Verifying backend enforcement and limits of frontend-only hiding
+  - Testing effective permissions across roles and denial scenarios
+- level1: Catalog Interface
+  level2:
+  - Searching and filtering entities by kind, type, owner, or lifecycle
+  - Reading entity pages with ownership, links, and relationship cards
+  - Organizing entity tabs, cards, and layouts by entity type
+  - Controlling content visibility via annotations or integration checks
+  - Customizing catalog filters and entity display formatting
+  - Viewing the catalog dependency graph and related nodes
+  - Designing navigation from catalog entities to docs, APIs, and ops tools
+  - Testing UX when metadata is missing or integrations are unconfigured
+- level1: Software Templates
+  level2:
+  - Role of Software Templates in self-service developer workflows
+  - Distinguishing Template entities, code skeletons, and scaffolder tasks
+  - Structure of template.yaml per supported API version
+  - Declaring template owner, type, description, and usage guidance
+  - Designing parameter forms with JSON Schema
+  - Using uiSchema, field extensions, and entity or repository pickers
+  - Validating user inputs and cross-field constraints
+  - Structuring template steps, actions, inputs, and outputs
+  - Using template expressions and filters in Scaffolder syntax
+  - Managing template versions and compatibility commitments
+- level1: Scaffolder Workflows
+  level2:
+  - Collecting user inputs, reviewing parameters, and launching tasks
+  - Fetching skeletons with fetch:template and substituting variables
+  - Using repository publish actions matched to your SCM provider
+  - Registering the new component's catalog descriptor
+  - Returning repository, entity, and outcome links to users
+  - Passing secrets or credentials with tightly scoped permissions
+  - Using conditionals, loops, and prior step outputs
+  - Tracking task status, step logs, and failure details
+  - Evaluating retries, task cancellation, and already-created external resources
+  - Designing compensating cleanup and verifying target-system state
+- level1: Custom Actions
+  level2:
+  - Evaluating when a custom action is needed versus built-in actions
+  - Building custom actions with the current Scaffolder API
+  - Declaring input schemas, output schemas, and action descriptions
+  - Reading temporary workspaces and performing safe path operations
+  - Calling external APIs with timeouts, error handling, and least privilege
+  - Designing idempotent actions that prevent duplicate resource creation
+  - Controlling logs, sensitive data, and returned action outputs
+  - Supporting dry-run mode when actions can simulate safely
+  - Registering actions via backend modules and testing independently
+- level1: TechDocs
+  level2:
+  - Role of docs-as-code in Backstage
+  - Connecting catalog entities to documentation via techdocs-ref
+  - Organizing mkdocs.yml, Markdown files, images, and navigation
+  - Understanding prepare, generate, and publish stages
+  - Distinguishing builders, generators, and publishers
+  - Using techdocs-cli or compatible documentation container images
+  - Generating docs locally and viewing them in TechDocs Reader
+  - Configuring edit links and source feedback paths
+  - Validating links, static assets, and documentation metadata
+  - Assigning docs ownership and updating docs alongside code changes
+- level1: TechDocs Operations
+  level2:
+  - Decoupling CI docs generation from Backstage docs serving
+  - Configuring external builders and shared cloud/object storage
+  - Granting write access to CI and read access to the TechDocs backend
+  - Publishing docs under consistent entity identifiers
+  - Managing caching, content updates, and stale artifact cleanup
+  - Enforcing access controls across the backend and storage layer
+  - Isolating docs builds with third-party MkDocs plugins
+  - Troubleshooting build, publish, path, and stale-content issues
+- level1: API Catalog
+  level2:
+  - Modeling API entities and required metadata
+  - Registering OpenAPI, AsyncAPI, and GraphQL definitions by renderer
+  - Managing inline definitions versus externally referenced specs
+  - Linking API-providing Components with API-consuming Components
+  - Rendering API documentation and customizing renderers when needed
+  - Managing API contract versions and lifecycle states
+  - Distinguishing API docs, try-it-out consoles, and live service access
+  - Verifying synchronization between published specs and source releases
+- level1: Search
+  level2:
+  - Architecture of Search frontend, backend, and search engines
+  - Roles of search documents, collators, indexes, and results
+  - Indexing Software Catalog entities and TechDocs pages
+  - Choosing a search engine by features and supported modules
+  - Scheduling index refreshes and verifying index freshness
+  - Building custom collators for organization-specific data sources
+  - Customizing search filters, result types, and result rendering
+  - Integrating the permission framework to filter search results
+  - Handling indexing errors, missing hits, and broken result links
+- level1: DevOps Integrations
+  level2:
+  - Designing annotations that map entities to external tool resources
+  - Displaying builds and pipelines via selected CI plugins
+  - Surfacing deployment status from Argo CD or similar tools
+  - Using the Kubernetes plugin to inspect entity-linked workloads
+  - Scoping accessible Kubernetes clusters, namespaces, and objects
+  - Linking monitoring dashboards, alerts, and incident runbooks
+  - Integrating code quality, security, or cost plugins as needed
+  - Distinguishing read-only status views from mutating external actions
+  - Defining ownership, data freshness, and failure behavior per integration
+- level1: Plugin Ecosystem
+  level2:
+  - Finding official or community plugins by use case
+  - Checking which frontend and backend systems a plugin supports
+  - Evaluating maintenance health, dependencies, and permission scope
+  - Distinguishing package installation, backend wiring, and UI integration
+  - Configuring annotations, credentials, and endpoints per plugin docs
+  - Testing plugins in an isolated environment before rollout
+  - Assigning internal owners for plugin support and upgrades
+  - Removing plugins cleanly along with leftover data, configs, and integrations
+- level1: Frontend Plugins
+  level2:
+  - Designing plugin pages, entity cards, and shared capabilities
+  - Scaffolding plugin packages and defining dependency boundaries
+  - Using frontend plugins, modules, and extensions in the active system
+  - Selecting appropriate extension blueprints, configs, and overrides
+  - Defining routes and cross-plugin route references
+  - Calling backend plugins via discovery, fetch, and Utility APIs
+  - Reading entity context to render software-component-specific UI
+  - Handling loading, empty, error, and permission-denied states
+  - Customizing themes, navigation, and accessibility
+  - Testing components and integrating frontend plugins into the app
+- level1: Backend Plugins
+  level2:
+  - Initializing a backend plugin and registering it on the backend instance
+  - Declaring core service dependencies via registerInit
+  - Building HTTP routers and validating input schemas
+  - Using config, logger, discovery, and URL reader services
+  - Isolating plugin-owned databases from other plugins' data
+  - Reading credentials via auth or httpAuth services
+  - Enforcing permissions at action execution boundaries
+  - Calling other plugins with proper API protocols and service credentials
+  - Managing errors, timeouts, structured logs, and response payloads
+  - Defining startup/shutdown lifecycles and testing backend routers
+- level1: Backend Extensions
+  level2:
+  - Distinguishing backend plugins, backend modules, and service factories
+  - Using extension points to extend an existing plugin
+  - Writing custom catalog entity providers for internal data sources
+  - Adding catalog processors or policies for custom metadata rules
+  - Extending Scaffolder actions or Search collators via backend modules
+  - Designing extension points with stable, typed interfaces
+  - Choosing built-in core services versus custom services
+  - Managing configuration, testing, and compatibility of extensions
+- level1: Storage and Task Scheduling
+  level2:
+  - Selecting PostgreSQL for production deployments per supported guidance
+  - Organizing databases or schemas per backend plugin
+  - Managing connection pools, TLS, and database account permissions
+  - Managing schema migrations alongside application releases
+  - Designing scheduled tasks using the core scheduler service
+  - Configuring task frequency, timeouts, initial delays, and scope
+  - Coordinating scheduled tasks across multi-replica backends
+  - Distinguishing durable state, caches, and rebuildable data
+  - Backing up and testing restores of databases and TechDocs storage
+- level1: Security
+  level2:
+  - Defining trust boundaries across users, plugins, and external services
+  - Protecting SCM tokens, signing keys, cloud credentials, and config secrets
+  - Restricting proxy endpoints, URL readers, and allowed target hosts
+  - Preventing SSRF and out-of-scope file reads via user inputs
+  - Controlling file paths and execution inputs in custom actions
+  - Isolating Scaffolder privileges for creating repositories and resources
+  - Protecting sensitive data in logs, task outputs, and published docs
+  - Auditing libraries, plugins, and container images in the supply chain
+  - Managing endpoint auth policies, CORS, and production access channels
+  - Rotating secrets, revoking access, and drilling security incidents
+- level1: Testing
+  level2:
+  - Designing tests around portal features and integration boundaries
+  - Running TypeScript checks, linting, and config schema validation
+  - Testing entity descriptors, relations, and catalog rules
+  - Testing UI plugins across loading, error, and unauthorized states
+  - Testing backend routers with appropriate mocked core services
+  - Testing custom actions with controlled workspaces and API stubs
+  - Using the Template Editor and checking action dry-run support
+  - Testing permission policies across allow, deny, and conditional cases
+  - Testing login, component scaffolding, and TechDocs end-to-end
+  - Verifying changes do not leak restricted data via search or APIs
+- level1: CI/CD Integration
+  level2:
+  - Designing pipelines to validate, build, and package Backstage
+  - Installing reproducible dependencies from lockfiles with safe caching
+  - Running package unit tests and required integration tests
+  - Validating config schemas alongside active plugins before packaging
+  - Building container images tagged with source version or digest
+  - Scanning dependencies and images and archiving verification evidence
+  - Deploying to staging and verifying critical self-service flows
+  - Coordinating database migrations, production approvals, and rollbacks
+- level1: Deployment
+  level2:
+  - Choosing single-backend serving vs. split frontend/backend deployments
+  - Building Docker images following guidance for your app setup
+  - Providing production configs and secrets at container startup
+  - Connecting shared PostgreSQL, search engines, and TechDocs storage
+  - Configuring consistent DNS, ingress, TLS, and base URLs
+  - Configuring production auth providers and callbacks for target domains
+  - Configuring health checks, resource requests, and limits
+  - Running multiple replicas with attention to schedulers, tasks, and sessions
+  - Deploying updates and verifying database compatibility
+  - Practicing service recovery from backed-up images, configs, and data
+- level1: Observability and Performance
+  level2:
+  - Collecting structured logs by plugin, request, or Scaffolder task
+  - Monitoring health endpoints and critical upstream dependencies
+  - Integrating metrics and tracing via version-supported mechanisms
+  - Tracking catalog load times, page rendering, and task durations
+  - Monitoring discovery, processing, indexing, and docs-publish errors
+  - Measuring database, cache, and external integration connection load
+  - Tuning batch sizes, sync intervals, and concurrency around bottlenecks
+  - Distinguishing portal availability from health of displayed external systems
+  - Setting up actionable alerts and runbooks per platform capability
+- level1: Upgrades
+  level2:
+  - Managing Backstage releases alongside compatible package sets
+  - Reading release notes, API changes, and migration guides
+  - Reviewing community and internal plugins prior to upgrading
+  - Assessing API stability and changes in the frontend system
+  - Migrating legacy plugins to the current frontend or backend systems
+  - Testing database migrations, auth flows, and permission policies
+  - Upgrading in staging first and rolling out incrementally
+  - Saving known-good images, data backups, and verified rollback plans
+- level1: Platform Governance
+  level2:
+  - Operating the developer portal as an internal product
+  - Gathering user needs and prioritizing high-value developer journeys
+  - Designing golden paths for onboarding new services
+  - Assigning clear ownership for entities, templates, plugins, and docs
+  - Establishing metadata standards and measuring catalog completeness
+  - Evaluating software scorecards and standards via plugins or tools
+  - Collecting feedback and measuring adoption per portal capability
+  - Measuring task completion times instead of merely counting entities
+  - Managing exceptions, evolving standards, and deprecation plans
+- level1: Troubleshooting
+  level2:
+  - Diagnosing dependency install errors and Node.js or Yarn mismatches
+  - Fixing bad configs, missing env vars, and base URL mismatches
+  - Diagnosing login failures, callback errors, and missing sign-in users
+  - Distinguishing 401, 403, and integration service permission errors
+  - Investigating missing entities, processing failures, and duplicate sources
+  - Resolving stalled discovery and expired SCM credentials
+  - Diagnosing hidden templates, unregistered actions, and failed tasks
+  - Fixing TechDocs build failures, publish errors, and stale pages
+  - Investigating missing search results or unauthorized search hits
+  - Diagnosing broken plugins caused by annotations, endpoints, or versions
+  - Resolving database migrations, connection pools, and stuck loops
+  - Isolating portal, proxy, and external-system faults before recovery
+- level1: Hands-On Practice
+  level2:
+  - Bootstrapping a Backstage lab and managing configs in Git
+  - Modeling a Java system with Components, APIs, Resources, and owners
+  - Auto-ingesting catalog files from repos and verifying metadata updates
+  - Connecting organizational auth and testing two access roles
+  - Authoring a Java service template with catalog descriptor and starter docs
+  - Adding a tested custom action with controlled side effects
+  - Building TechDocs in CI and serving from shared storage
+  - Integrating pipeline status or Kubernetes views onto entity pages
+  - Packaging, deploying to staging, and testing self-service flows
+  - Drilling integration outages, upgrades, and portal recovery with evidence

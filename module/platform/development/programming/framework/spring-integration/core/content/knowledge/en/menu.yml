@@ -1,81 +1,81 @@
 menu:
-- level1: Nền tảng Spring Integration
+- level1: Spring Integration foundations
   level2:
-  - Spring Integration là gì
-  - Bài toán tích hợp hướng message
-  - Enterprise Integration Patterns trong Spring
-  - Producer, channel và consumer
-  - Message flow từ đầu vào đến đầu ra
-  - Tách kết nối khỏi xử lý nghiệp vụ
-  - Loose coupling giữa các component
-  - Khi dùng Spring Integration thay cho gọi trực tiếp
-  - Giới hạn của in-process message flow
-- level1: Mô hình message flow
+  - What is Spring Integration?
+  - The message-driven integration problem
+  - Enterprise Integration Patterns in Spring
+  - Producers, channels, and consumers
+  - Message flows from input to output
+  - Decoupling connectivity from business logic
+  - Loose coupling between components
+  - When to use Spring Integration instead of direct calls
+  - Limits of in-process message flows
+- level1: Message flow model
   level2:
   - Pipes and filters
-  - Message endpoint trong một flow
-  - Input channel và output channel
-  - Request-reply flow
-  - One-way flow
-  - Fan-out và fan-in
-  - Synchronous và asynchronous flow
-  - Event-driven và polling consumer
-  - Sơ đồ hóa một integration flow
-  - Đặt tên các bước trong flow
+  - Message endpoints in a flow
+  - Input channels and output channels
+  - Request-reply flows
+  - One-way flows
+  - Fan-out and fan-in
+  - Synchronous and asynchronous flows
+  - Event-driven and polling consumers
+  - Diagramming an integration flow
+  - Naming steps in a flow
 - level1: Message
   level2:
-  - Message và GenericMessage
-  - Payload trong Message
+  - Message and GenericMessage
+  - Payloads in a Message
   - MessageHeaders
   - MessageBuilder
-  - Message không có payload
-  - Payload null và NullPayload
-  - Message immutable
-  - Message và Java object
-  - Message với byte array
-  - Message type và content type
+  - Messages without a payload
+  - Null payloads and NullPayload
+  - Message immutability
+  - Messages and Java objects
+  - Messages with byte arrays
+  - Message types and content types
 - level1: MessageBuilder
   level2:
   - MessageBuilder.withPayload
   - MessageBuilder.fromMessage
-  - Copy payload và header
+  - Copying payloads and headers
   - setHeader
   - setHeaderIfAbsent
   - removeHeader
   - copyHeaders
   - readOnlyHeaders
-  - MessageBuilder và header bất biến
-  - Xây message reply
-  - Xây error message
+  - MessageBuilder and immutable headers
+  - Building reply messages
+  - Building error messages
 - level1: Message headers
   level2:
-  - id và timestamp
+  - id and timestamp
   - replyChannel
   - errorChannel
   - contentType
   - returnAddress
   - priority
-  - sequenceNumber và sequenceSize
+  - sequenceNumber and sequenceSize
   - correlationId
   - history header
   - routingSlip
-  - Header mapper
-  - Header propagation qua channel
-  - Không đưa dữ liệu nhạy cảm vào header
+  - Header mappers
+  - Header propagation across channels
+  - Avoiding sensitive data in headers
 - level1: Message channel
   level2:
   - MessageChannel
   - SubscribableChannel
   - PollableChannel
   - MessageDispatcher
-  - MessageHandler đăng ký vào channel
+  - Subscribing a MessageHandler to a channel
   - Send timeout
   - Receive timeout
   - Channel interceptors
   - Channel capacity
-  - Channel và thread boundary
-  - Channel là điểm tách các component
-- level1: Kiểu channel
+  - Channels and thread boundaries
+  - Channels as decoupling points between components
+- level1: Channel types
   level2:
   - DirectChannel
   - PublishSubscribeChannel
@@ -85,115 +85,115 @@ menu:
   - ExecutorChannel
   - PartitionedChannel
   - FluxMessageChannel
-  - Scoped channel
+  - Scoped channels
   - Point-to-point semantics
   - Publish-subscribe semantics
-  - Chọn channel theo message flow
+  - Choosing a channel for a message flow
 - level1: DirectChannel
   level2:
-  - Handler được gọi trên sender thread
-  - Load balancing giữa subscribers
-  - Failover giữa handlers
+  - Handlers invoked on the sender thread
+  - Load balancing across subscribers
+  - Failover across handlers
   - RoundRobinLoadBalancingStrategy
   - UnicastingDispatcher
-  - Exception truyền về sender
-  - DirectChannel và transaction context
-  - DirectChannel làm channel mặc định
-  - Khi không nên dùng DirectChannel
+  - Exceptions propagating back to the sender
+  - DirectChannel and transaction context
+  - DirectChannel as the default channel
+  - When not to use DirectChannel
 - level1: PublishSubscribeChannel
   level2:
-  - Broadcast message cho nhiều subscriber
-  - Tất cả subscriber nhận cùng message
-  - TaskExecutor cho publish-subscribe
+  - Broadcasting messages to multiple subscribers
+  - All subscribers receiving the same message
+  - TaskExecutor for publish-subscribe
   - Synchronous broadcast
   - Asynchronous broadcast
   - apply-sequence
-  - sequence header cho aggregator
-  - Exception từ subscriber
-  - Publish-subscribe và notification event
-  - Khác biệt với QueueChannel
-- level1: Queue và pollable channel
+  - Sequence headers for aggregators
+  - Exceptions from subscribers
+  - Publish-subscribe and notification events
+  - Differences from QueueChannel
+- level1: Queues and pollable channels
   level2:
-  - QueueChannel và internal queue
+  - QueueChannel and internal queues
   - Queue capacity
-  - send timeout
-  - receive timeout
-  - PollingConsumer đọc QueueChannel
-  - PriorityChannel và Comparator
+  - Send timeout
+  - Receive timeout
+  - PollingConsumer reading from QueueChannel
+  - PriorityChannel and Comparator
   - RendezvousChannel handoff
-  - Queue không có consumer
-  - Queue đầy và backpressure
-  - Độ bền của queue in-memory
-  - Khi cần MessageStore-backed channel
+  - Queues without consumers
+  - Full queues and backpressure
+  - Durability of in-memory queues
+  - When a MessageStore-backed channel is needed
 - level1: Message endpoint
   level2:
-  - Message endpoint là gì
+  - What is a message endpoint?
   - MessageConsumer
   - EventDrivenConsumer
   - PollingConsumer
   - MessageProducer
-  - Consumer endpoint và producer endpoint
-  - Handler endpoint
+  - Consumer endpoints and producer endpoints
+  - Handler endpoints
   - Endpoint lifecycle
   - Endpoint input-channel
   - Endpoint output-channel
-  - Endpoint với reply
-  - Endpoint và MessageHandler
+  - Endpoints with replies
+  - Endpoints and MessageHandler
 - level1: Poller
   level2:
-  - Poller và PollingConsumer
+  - Poller and PollingConsumer
   - fixed-delay
   - fixed-rate
-  - cron trigger
+  - Cron trigger
   - initial-delay
   - max-messages-per-poll
   - receive-timeout
   - TaskScheduler
-  - TaskExecutor trong poller
+  - TaskExecutor in a poller
   - Global default poller
   - PollerMetadata
-  - Poller và asynchronous processing
-  - Poller không phù hợp với SubscribableChannel
+  - Pollers and asynchronous processing
+  - Why pollers do not fit SubscribableChannel
 - level1: Poller transaction
   level2:
-  - Transactional poller
-  - Advice chain trên poller
+  - Transactional pollers
+  - Advice chains on pollers
   - TransactionInterceptor
-  - Receive và forward trong một transaction
-  - Rollback khi handler lỗi
-  - Retry quanh poller
-  - Thứ tự retry advice và transaction advice
-  - Poller transaction với database
-  - Poller transaction với message store
-  - Giới hạn của transaction trong in-memory flow
+  - Receiving and forwarding within a single transaction
+  - Rollback when a handler fails
+  - Retries around a poller
+  - Ordering retry advice and transaction advice
+  - Poller transactions with a database
+  - Poller transactions with a MessageStore
+  - Transaction limits in in-memory flows
 - level1: Channel adapter
   level2:
   - Inbound channel adapter
   - Outbound channel adapter
-  - Message source
-  - Message producer
-  - Polling inbound adapter
-  - Event-driven inbound adapter
-  - Outbound adapter không có reply
-  - Adapter và lifecycle
-  - Adapter error channel
-  - Adapter với poller
-  - Tách adapter khỏi core handler
+  - MessageSource
+  - MessageProducer
+  - Polling inbound adapters
+  - Event-driven inbound adapters
+  - Outbound adapters without replies
+  - Adapters and lifecycle
+  - Adapter error channels
+  - Adapters with pollers
+  - Separating adapters from core handlers
 - level1: Messaging gateway
   level2:
-  - Messaging gateway là gì
+  - What is a messaging gateway?
   - Inbound gateway
   - Outbound gateway
-  - Gateway request-reply
-  - Gateway one-way
+  - Request-reply gateways
+  - One-way gateways
   - Request channel
   - Reply channel
   - Reply timeout
   - errorOnTimeout
   - Gateway method argument mapping
-  - Gateway return value
-  - Gateway và caller thread
-  - Gateway với asynchronous flow
+  - Gateway return values
+  - Gateways and the caller thread
+  - Gateways with asynchronous flows
 - level1: MessagingTemplate
   level2:
   - MessagingTemplate
@@ -203,155 +203,155 @@ menu:
   - DefaultDestination
   - Receive timeout
   - Reply channel header
-  - Error channel trong template
-  - MessagingTemplate và DirectChannel
-  - MessagingTemplate với QueueChannel
-  - Xử lý MessageTimeoutException
+  - Error channel in MessagingTemplate
+  - MessagingTemplate and DirectChannel
+  - MessagingTemplate with QueueChannel
+  - Handling MessageTimeoutException
 - level1: Service activator
   level2:
-  - Service activator là gì
-  - Gọi POJO method từ message
-  - Input channel của service activator
-  - Output channel của service activator
-  - Method trả về void
-  - Method trả về payload
-  - Method trả về Message
+  - What is a service activator?
+  - Invoking a POJO method from a message
+  - Service activator input channel
+  - Service activator output channel
+  - Methods returning void
+  - Methods returning a payload
+  - Methods returning a Message
   - Method argument resolution
   - Method return value handling
-  - Service activator với poller
-  - Service activator với advice chain
-  - Service activator và transaction
+  - Service activators with pollers
+  - Service activators with advice chains
+  - Service activators and transactions
 - level1: Transformer
   level2:
-  - Transformer là gì
+  - What is a transformer?
   - Payload transformer
   - Message transformer
   - GenericTransformer
   - Header enricher transformer
-  - Object to string
-  - XML hoặc JSON transformation
+  - Object-to-string transformation
+  - XML or JSON transformation
   - Transformer method mapping
-  - Transformer không tạo output
-  - Transformer với output channel
-  - Transformer và type conversion
-  - Transformer exception
+  - Transformers producing no output
+  - Transformers with an output channel
+  - Transformers and type conversion
+  - Transformer exceptions
 - level1: Filter
   level2:
-  - Message filter là gì
+  - What is a message filter?
   - MessageSelector
-  - Filter theo payload
-  - Filter theo header
-  - filter endpoint
-  - discard channel
-  - discard flow
+  - Filtering by payload
+  - Filtering by header
+  - Filter endpoint
+  - Discard channel
+  - Discard flow
   - throw-exception-on-rejection
-  - Filter trong request-reply flow
-  - Filter và null output
-  - Filter với SpEL
-  - Filter và business validation
+  - Filters in request-reply flows
+  - Filters and null output
+  - Filtering with SpEL
+  - Filters and business validation
 - level1: Router
   level2:
-  - Message router là gì
-  - Router theo payload
-  - Router theo header
-  - Router theo type
-  - Router theo SpEL
+  - What is a message router?
+  - Routing by payload
+  - Routing by header
+  - Routing by type
+  - Routing with SpEL
   - HeaderValueRouter
   - PayloadTypeRouter
   - RecipientListRouter
   - XPathRouter
-  - Router expression
+  - Router expressions
   - Default output channel
   - Resolution required
-  - Router nhiều output
-  - Router và dynamic destination
+  - Routers with multiple outputs
+  - Routers and dynamic destinations
 - level1: Splitter
   level2:
-  - Message splitter là gì
-  - Tách collection payload
-  - Tách iterator
-  - Tách array
-  - Tách composite message
+  - What is a message splitter?
+  - Splitting a collection payload
+  - Splitting an iterator
+  - Splitting an array
+  - Splitting a composite message
   - Splitter output channel
-  - sequenceSize và sequenceNumber
-  - correlationId do splitter tạo
-  - Splitter trong request-reply
-  - Splitter và downstream aggregator
-  - Splitter exception
-  - Xử lý phần tử không hợp lệ
+  - sequenceSize and sequenceNumber
+  - correlationId generated by a splitter
+  - Splitters in request-reply flows
+  - Splitters and downstream aggregators
+  - Splitter exceptions
+  - Handling invalid split elements
 - level1: Aggregator
   level2:
-  - Message aggregator là gì
+  - What is a message aggregator?
   - CorrelationStrategy
   - ReleaseStrategy
-  - Correlation key
+  - Correlation keys
   - MessageGroup
   - MessageGroupStore
-  - Timeout của group
-  - Send partial result on expiry
-  - Discard channel khi timeout
-  - Expire groups upon completion
-  - Aggregator stateful
-  - Aggregator và transaction
-  - Aggregator và duplicate message
-  - Aggregator sau splitter
+  - Group timeouts
+  - Sending partial results on expiry
+  - Discard channel on timeout
+  - Expiring groups upon completion
+  - Stateful aggregators
+  - Aggregators and transactions
+  - Aggregators and duplicate messages
+  - Aggregators after splitters
 - level1: Resequencer
   level2:
-  - Message resequencer là gì
-  - Sắp xếp message theo sequence
-  - Correlation key của resequencer
-  - ReleaseStrategy của resequencer
-  - Timeout khi thiếu sequence
-  - MessageGroupStore cho resequencer
-  - Resequencer và sequence header
-  - Resequencer trong flow bất đồng bộ
-  - Xử lý message đến trễ
-  - So sánh resequencer và aggregator
+  - What is a message resequencer?
+  - Ordering messages by sequence
+  - Resequencer correlation keys
+  - Resequencer ReleaseStrategy
+  - Timeouts when sequence numbers are missing
+  - MessageGroupStore for resequencers
+  - Resequencers and sequence headers
+  - Resequencers in asynchronous flows
+  - Handling late-arriving messages
+  - Comparing resequencers and aggregators
 - level1: Messaging bridge
   level2:
-  - Bridge giữa hai channel
-  - Inbound channel và outbound channel
-  - Bridge one-way
-  - Bridge request-reply
-  - Bridge với poller
-  - Bridge với channel interceptor
-  - Bridge giữa flow khác context
-  - Bridge và transaction boundary
-  - Đổi channel type bằng bridge
-  - Khi dùng bridge thay cho handler
+  - Bridging two channels
+  - Inbound channel and outbound channel
+  - One-way bridges
+  - Request-reply bridges
+  - Bridges with pollers
+  - Bridges with channel interceptors
+  - Bridging flows across contexts
+  - Bridges and transaction boundaries
+  - Changing channel types with a bridge
+  - When to use a bridge instead of a handler
 - level1: Java DSL
   level2:
   - IntegrationFlow
-  - IntegrationFlows và Java DSL
-  - from message channel
-  - from MessageSource
-  - from PollableChannel
-  - from Supplier
-  - channel trong DSL
-  - transform trong DSL
-  - filter trong DSL
-  - route trong DSL
-  - split trong DSL
-  - aggregate trong DSL
-  - handle trong DSL
-  - bridge trong DSL
-- level1: DSL nâng cao
+  - IntegrationFlows and Java DSL
+  - from a MessageChannel
+  - from a MessageSource
+  - from a PollableChannel
+  - from a Supplier
+  - channel in the DSL
+  - transform in the DSL
+  - filter in the DSL
+  - route in the DSL
+  - split in the DSL
+  - aggregate in the DSL
+  - handle in the DSL
+  - bridge in the DSL
+- level1: Advanced DSL
   level2:
-  - Subflow trong Java DSL
+  - Subflows in Java DSL
   - routeToRecipients
-  - publishSubscribe trong DSL
-  - gateway trong DSL
-  - enrichHeaders trong DSL
-  - wireTap trong DSL
-  - log trong DSL
-  - intercept trong DSL
+  - publishSubscribe in the DSL
+  - gateway in the DSL
+  - enrichHeaders in the DSL
+  - wireTap in the DSL
+  - log in the DSL
+  - intercept in the DSL
   - EndpointSpec
   - ConsumerEndpointSpec
   - Pollers.fixedDelay
   - Pollers.fixedRate
-  - DSL và bean registration
-  - Đọc flow DSL như một pipeline
-- level1: Annotation và XML
+  - DSL and bean registration
+  - Reading a DSL flow as a pipeline
+- level1: Annotations and XML
   level2:
   - '@ServiceActivator'
   - '@Transformer'
@@ -364,26 +364,26 @@ menu:
   - '@InboundChannelAdapter'
   - '@MessagingGateway'
   - '@IntegrationComponentScan'
-  - input-channel và output-channel
+  - input-channel and output-channel
   - XML namespace configuration
-  - Java config và XML config
+  - Java config vs. XML config
 - level1: Error handling
   level2:
   - ErrorMessage
   - errorChannel header
   - Global errorChannel
-  - PublishSubscribeChannel mặc định
+  - Default PublishSubscribeChannel behavior
   - Default error flow
-  - Exception payload
+  - Exception payloads
   - MessagingException
   - MessageHandlingException
   - MessageTimeoutException
   - ErrorMessageStrategy
-  - Error channel của endpoint
-  - Error channel của gateway
-  - Lỗi đồng bộ và bất đồng bộ
-  - Error flow và compensation
-- level1: Advice và retry
+  - Endpoint error channels
+  - Gateway error channels
+  - Synchronous vs. asynchronous errors
+  - Error flows and compensation
+- level1: Advice and retry
   level2:
   - RequestHandlerRetryAdvice
   - RetryTemplate
@@ -395,27 +395,27 @@ menu:
   - TransactionInterceptor advice
   - RateLimiterRequestHandlerAdvice
   - CacheRequestHandlerAdvice
-  - Advice chain trên endpoint
-  - Thứ tự các advice
-  - Retry từng lần xử lý hay toàn flow
+  - Advice chains on endpoints
+  - Ordering advice components
+  - Per-handler retry vs. whole-flow retry
 - level1: Transaction support
   level2:
-  - TransactionInterceptor trong Spring Integration
+  - TransactionInterceptor in Spring Integration
   - Transaction advice
-  - Transaction boundary của flow
-  - Transaction trên poller
-  - Transaction trên handler
-  - Transaction với DirectChannel
-  - Transaction với QueueChannel
-  - Transaction với MessageStore
-  - Rollback và error channel
-  - Commit trước khi gửi reply
+  - Flow transaction boundaries
+  - Transactions on pollers
+  - Transactions on handlers
+  - Transactions with DirectChannel
+  - Transactions with QueueChannel
+  - Transactions with MessageStore
+  - Rollbacks and error channels
+  - Committing before sending replies
   - Transaction propagation
-  - Transaction timeout
-  - Không để async channel phá vỡ transaction context
+  - Transaction timeouts
+  - Avoiding async channels breaking transaction context
 - level1: Message store
   level2:
-  - MessageStore là gì
+  - What is a MessageStore?
   - SimpleMessageStore
   - JdbcMessageStore
   - RedisMessageStore
@@ -427,23 +427,23 @@ menu:
   - Claim check pattern
   - Message expiration
   - Message store cleanup
-  - Serialization của message
-  - Chọn message store theo failure model
-- level1: Correlation và state
+  - Message serialization
+  - Choosing a MessageStore for your failure model
+- level1: Correlation and state
   level2:
   - CorrelationStrategy
   - Correlation ID
-  - Correlation key expression
+  - Correlation key expressions
   - MessageGroupProcessor
   - ReleaseStrategy
-  - Stateful endpoint
-  - State recovery sau restart
-  - Duplicate correlation key
+  - Stateful endpoints
+  - State recovery after restart
+  - Duplicate correlation keys
   - Group timeout
-  - Incomplete group
-  - Discard expired message
+  - Incomplete groups
+  - Discarding expired messages
   - Idempotent receiver
-  - Correlation trong splitter-aggregator
+  - Correlation in splitter-aggregator flows
 - level1: System management
   level2:
   - IntegrationManagement
@@ -454,102 +454,102 @@ menu:
   - IntegrationMBeanExporter
   - JMX metrics
   - Endpoint lifecycle control
-  - Start và stop endpoint
-  - Pause flow bằng control bus
-  - Xem cấu trúc integration graph
-  - Theo dõi message history
-  - Quản trị flow khi runtime
-- level1: Metrics và observability
+  - Starting and stopping endpoints
+  - Pausing flows with the Control Bus
+  - Inspecting the integration graph structure
+  - Tracing message history
+  - Managing flows at runtime
+- level1: Metrics and observability
   level2:
   - Micrometer integration metrics
-  - Counter cho message
-  - Timer cho handler
-  - Send rate và receive rate
-  - Error rate của endpoint
+  - Message counters
+  - Handler timers
+  - Send rate and receive rate
+  - Endpoint error rate
   - Queue depth
   - Handler duration
   - Micrometer tags
-  - Observation trong message flow
-  - Trace context qua channel
-  - Log message flow
-  - Không ghi payload nhạy cảm vào log
-  - Alert theo error channel
-  - Dashboard cho integration flow
+  - Observation in message flows
+  - Trace context propagation across channels
+  - Logging message flows
+  - Avoiding logging sensitive payloads
+  - Alerting on the error channel
+  - Dashboards for integration flows
 - level1: Reactive support
   level2:
   - ReactiveMessageHandler
   - FluxMessageChannel
   - ReactiveStreamsConsumer
   - ReactiveStreamsProducer
-  - Reactive channel flow
-  - Backpressure trong reactive flow
-  - Flux và Message
-  - Reactive gateway
-  - Reactive transformer
+  - Reactive channel flows
+  - Backpressure in reactive flows
+  - Flux and Message
+  - Reactive gateways
+  - Reactive transformers
   - Reactive error handling
-  - Reactive transaction boundary
-  - Khi dùng reactive thay poller
-  - Giới hạn khi trộn imperative và reactive
+  - Reactive transaction boundaries
+  - When to use reactive streams instead of pollers
+  - Limits when mixing imperative and reactive flows
 - level1: Testing support
   level2:
   - Spring Integration Test
   - MessageCollector
-  - QueueChannel trong test
+  - QueueChannel in tests
   - TestUtils
   - MockIntegration
   - MockMessageHandler
   - MockIntegrationContext
-  - Kiểm thử message payload
-  - Kiểm thử message headers
-  - Kiểm thử routing
-  - Kiểm thử splitter-aggregator
-  - Kiểm thử error channel
-  - Kiểm thử retry advice
-  - Kiểm thử transaction flow
-  - Kiểm thử asynchronous flow
-- level1: Cấu hình và lifecycle
+  - Testing message payloads
+  - Testing message headers
+  - Testing routing
+  - Testing splitter-aggregator flows
+  - Testing error channels
+  - Testing retry advice
+  - Testing transactional flows
+  - Testing asynchronous flows
+- level1: Configuration and lifecycle
   level2:
   - IntegrationConfigurationBeanFactoryPostProcessor
   - IntegrationMBeanExporter
   - EnableIntegration
   - IntegrationComponentScan
-  - Bean name của endpoint
-  - Endpoint auto startup
-  - Phase và lifecycle
+  - Endpoint bean names
+  - Endpoint auto-startup
+  - Phase and lifecycle
   - SmartLifecycle
   - TaskScheduler
   - TaskExecutor
-  - Global channel interceptor
-  - Global poller
-  - Global error channel
-  - Cấu hình theo profile
-- level1: Thiết kế flow
+  - Global channel interceptors
+  - Global pollers
+  - Global error channels
+  - Profile-based configuration
+- level1: Flow design
   level2:
-  - Chọn channel trước khi chọn endpoint
-  - Chọn event-driven hay polling
-  - Tách transport và business logic
-  - Đặt flow theo use case
-  - Tránh flow quá dài
-  - Tách flow bằng subflow
-  - Đặt tên channel và endpoint
-  - Bảo toàn message contract
-  - Kiểm soát header propagation
-  - Thiết kế retry và error flow
-  - Thiết kế timeout và compensation
-  - Thiết kế idempotent handler
-  - Thiết kế flow có thể quan sát
-- level1: Thực hành tổng hợp
+  - Choosing channels before choosing endpoints
+  - Choosing event-driven vs. polling
+  - Separating transport and business logic
+  - Organizing flows by use case
+  - Avoiding overly long flows
+  - Decomposing flows with subflows
+  - Naming channels and endpoints
+  - Preserving message contracts
+  - Controlling header propagation
+  - Designing retry and error flows
+  - Designing timeouts and compensation
+  - Designing idempotent handlers
+  - Designing observable flows
+- level1: Capstone practice
   level2:
-  - Xây flow từ gateway đến service activator
-  - Tạo DirectChannel và QueueChannel
-  - Tạo filter và discard flow
-  - Định tuyến bằng payload và header
-  - Tách collection bằng splitter
-  - Gom message bằng aggregator
-  - Thêm retry và recovery
-  - Thêm transaction cho poller
-  - Lưu state bằng MessageStore
-  - Thêm metrics và message history
-  - Kiểm thử toàn bộ flow
-  - Xử lý một flow lỗi trong production
-  - Checklist review Spring Integration Core
+  - Building a flow from gateway to service activator
+  - Creating DirectChannel and QueueChannel
+  - Creating filters and discard flows
+  - Routing by payload and header
+  - Splitting collections with a splitter
+  - Aggregating messages with an aggregator
+  - Adding retries and recovery
+  - Adding transactions for pollers
+  - Persisting state with MessageStore
+  - Adding metrics and message history
+  - Testing the entire flow
+  - Troubleshooting a failing flow in production
+  - Spring Integration Core review checklist

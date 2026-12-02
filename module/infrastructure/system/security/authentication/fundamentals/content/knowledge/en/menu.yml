@@ -1,0 +1,543 @@
+menu:
+- level1: Overview
+  level2:
+  - What is authentication
+  - Why authentication is needed
+  - Authentication vs. authorization
+  - Identity and account
+  - Authentication in the system lifecycle
+  - Outputs of an authentication flow
+  - Limitations of authentication
+  - Authentication learning roadmap
+- level1: Authentication Goals
+  level2:
+  - Verifying identity
+  - Ensuring the rightful subject
+  - Reducing unauthorized access
+  - Establishing trust levels
+  - Supporting authorization
+  - Protecting resources
+  - Meeting business requirements
+  - Measuring assurance
+- level1: Identity
+  level2:
+  - Digital identity
+  - Subject and principal
+  - User identity
+  - Identity evidence
+  - Workload identification
+  - Federated identity
+  - Identity attributes
+  - Proofing evidence
+- level1: Account
+  level2:
+  - What is an account
+  - Account identifier
+  - Account status
+  - Account ownership
+  - Account lifecycle stages
+  - Account linking
+  - Account disabling
+  - Account deletion
+- level1: Authentication Factors
+  level2:
+  - Knowledge factor
+  - Possession factor
+  - Inherence factor
+  - Location factor
+  - Behavioral factor
+  - Single-factor authentication
+  - Multi-factor authentication
+  - Factor independence
+- level1: Credentials
+  level2:
+  - What is a credential
+  - Password credential
+  - Token credential
+  - Certificate credential
+  - API key credential
+  - Biometric credential
+  - Credential binding
+  - Credential lifecycle stages
+- level1: Assurance Levels
+  level2:
+  - Authentication assurance
+  - Identity assurance
+  - Authenticator assurance
+  - Federation assurance
+  - Step-up assurance
+  - Risk-based assurance
+  - Low vs. high assurance
+  - Usability and assurance trade-offs
+- level1: Authentication Flow
+  level2:
+  - Client and authenticator
+  - Authentication request
+  - Credential submission
+  - Challenge and response
+  - Verification
+  - Session establishment
+  - Failure path
+  - Success path
+- level1: Trust Boundaries
+  level2:
+  - User and client
+  - Client and server
+  - Application and identity provider
+  - Service and service
+  - Tenant and tenant
+  - Public and private networks
+  - Control plane and data plane
+  - Broken trust boundaries
+- level1: Threat Model
+  level2:
+  - Credential theft
+  - Credential guessing
+  - Replay
+  - Phishing
+  - Man-in-the-middle
+  - Session hijacking
+  - Account takeover scenarios
+  - Insider abuse
+- level1: Password Authentication
+  level2:
+  - Password authentication flow
+  - Password policy
+  - Password storage
+  - Password verification
+  - Password reset
+  - Password change
+  - Password reuse
+  - Passwordless transition
+- level1: Passwordless
+  level2:
+  - Passwordless authentication
+  - Authenticator-based login
+  - Magic link
+  - One-time code
+  - Device-bound credential
+  - Recovery on device loss
+  - Fallback to password
+  - Evaluating passwordless
+- level1: MFA
+  level2:
+  - What is MFA
+  - Factor independence
+  - MFA registration
+  - MFA challenge
+  - MFA recovery
+  - MFA fatigue
+  - Phishing-resistant MFA
+  - Risk-based MFA policy
+- level1: Passkeys and WebAuthn
+  level2:
+  - What is a passkey
+  - WebAuthn credential
+  - FIDO2
+  - Public key credential
+  - Registration ceremony
+  - Authentication ceremony
+  - Resident key
+  - Passkey sync and devices
+- level1: Certificate Authentication
+  level2:
+  - Certificate authentication flow
+  - Client certificate
+  - Private key
+  - Certificate chain
+  - Certificate validation
+  - Certificate revocation
+  - Certificate rotation
+  - mTLS authentication
+- level1: API Keys
+  level2:
+  - API key authentication
+  - Key generation
+  - Key scope
+  - Key storage
+  - Key rotation
+  - Key revocation
+  - Key leakage
+  - API key auditing
+- level1: HMAC Request Authentication
+  level2:
+  - HMAC authentication
+  - Shared secret
+  - Canonical request
+  - Request signature
+  - Timestamp and nonce
+  - Replay prevention
+  - Signature verification
+  - Secret rotation
+- level1: Token Authentication
+  level2:
+  - What is a token
+  - Bearer token
+  - Access token
+  - Refresh token
+  - Token audience
+  - Token scope
+  - Token expiry
+  - Token revocation
+- level1: Sessions
+  level2:
+  - What is a session
+  - Session identifier
+  - Session creation
+  - Session renewal
+  - Session expiry
+  - Session termination
+  - Concurrent sessions
+  - Session fixation
+- level1: Cookies and Browsers
+  level2:
+  - Authentication cookie
+  - Secure flag
+  - HttpOnly flag
+  - SameSite attribute
+  - Cookie scope
+  - Cookie prefix
+  - Browser storage
+  - Session leakage via browser
+- level1: Federation
+  level2:
+  - Identity federation
+  - Identity provider
+  - Relying party
+  - Trust relationship
+  - Federation metadata
+  - Subject mapping
+  - Federation logout
+  - Federation failure
+- level1: SSO
+  level2:
+  - Single sign-on
+  - SSO flow
+  - Centralized login
+  - Application registration
+  - Session at the identity provider
+  - Session at the service provider
+  - SSO logout
+  - Risks of centralized SSO
+- level1: OAuth
+  level2:
+  - What is OAuth
+  - Resource owner
+  - Client
+  - Authorization server
+  - Resource server
+  - Authorization code
+  - Scope and consent
+  - OAuth threats
+- level1: OpenID Connect
+  level2:
+  - What is OpenID Connect
+  - ID token
+  - UserInfo endpoint
+  - Nonce in OIDC
+  - State
+  - Claims
+  - Discovery
+  - OIDC validation
+- level1: Identity Proofing
+  level2:
+  - What is identity proofing
+  - Attribute collection
+  - Document verification
+  - Knowledge-based verification
+  - Biometric verification
+  - Remote proofing
+  - Proofing risks
+  - Evaluating trust levels
+- level1: Enrollment
+  level2:
+  - Authenticator enrollment
+  - User enrollment
+  - Device enrollment
+  - MFA factor enrollment
+  - Passkey enrollment
+  - Enrollment approval
+  - Enrollment notification
+  - Revoking enrollment
+- level1: Authentication Context
+  level2:
+  - Authentication context details
+  - Known device
+  - Access location
+  - Access time
+  - Target application
+  - Risk signals
+  - Context binding
+  - Context changes
+- level1: Step-Up Authentication
+  level2:
+  - Step-up authentication overview
+  - Step-up triggers
+  - Re-authentication
+  - Authentication freshness
+  - High-value actions
+  - Sensitive data access
+  - Transaction confirmation
+  - Step-up recovery
+- level1: Risk-Based Authentication
+  level2:
+  - Adaptive risk assessment
+  - Signals in risk-based auth
+  - Risk score
+  - Adaptive challenge
+  - Impossible travel
+  - Device anomaly
+  - Behavior anomaly
+  - False positives
+- level1: Login
+  level2:
+  - Login request
+  - Login identifier
+  - Credential check
+  - Successful login
+  - Failed login
+  - Login notification
+  - Remember device
+  - Login audit
+- level1: Logout
+  level2:
+  - What is logout
+  - Local logout
+  - Federated logout
+  - Token logout
+  - Terminating sessions on logout
+  - Logout notification
+  - Logout from all devices
+  - Logout failure
+- level1: Account Recovery
+  level2:
+  - Recovery flow
+  - Recovery factor
+  - Recovery code
+  - Recovery link
+  - Identity re-verification
+  - Recovery approval
+  - Recovery notification
+  - Recovery abuse
+- level1: Account Lifecycle
+  level2:
+  - Joiner flow
+  - User activation
+  - Account modification
+  - Role change
+  - Leaver flow
+  - Account suspension
+  - Credential cleanup
+  - Access recertification
+- level1: Credential Lifecycle
+  level2:
+  - Credential issuance
+  - Credential activation
+  - Credential rotation
+  - Credential renewal
+  - Credential suspension
+  - Credential revocation
+  - Credential expiration
+  - Credential destruction
+- level1: Credential Guessing Defense
+  level2:
+  - Brute force
+  - Password spraying
+  - Credential stuffing
+  - Dictionary attack
+  - Online guessing
+  - Offline guessing
+  - Backoff
+  - Lockout trade-offs
+- level1: Phishing Defense
+  level2:
+  - Phishing threat
+  - Domain impersonation
+  - Credential harvesting
+  - Phishing-resistant authenticator
+  - Origin binding
+  - User awareness
+  - Suspicious login
+  - Phishing response
+- level1: Replay Defense
+  level2:
+  - Replay attack
+  - Anti-replay nonce
+  - Timestamp
+  - Sequence number
+  - Challenge freshness
+  - Token reuse
+  - Idempotency
+  - Replay detection
+- level1: Authorization Boundary
+  level2:
+  - Authentication context for authorization
+  - Principal propagation
+  - Identity claims
+  - Role mapping
+  - Scope mapping
+  - Tenant context
+  - Service identity propagation
+  - Not confusing authentication with authorization
+- level1: Service Authentication
+  level2:
+  - Service-to-service authentication
+  - Workload identity
+  - Service account
+  - mTLS between services
+  - OAuth between services
+  - Short-lived credentials
+  - Rotating service credentials
+  - Service authentication auditing
+- level1: API Authentication
+  level2:
+  - API authentication boundary
+  - Header credentials
+  - Token validation
+  - Request signing
+  - Gateway authentication
+  - Inter-service authentication
+  - Error responses
+  - API authentication policy
+- level1: Web Authentication
+  level2:
+  - Web login
+  - Browser session
+  - CSRF and authentication
+  - Redirect flow
+  - Login form
+  - Session cookie
+  - Cross-site leakage
+  - Web authentication testing
+- level1: Mobile Authentication
+  level2:
+  - Mobile authentication overview
+  - Device binding
+  - Secure storage
+  - Deep links
+  - App redirects
+  - Biometric unlock
+  - Token refresh
+  - Mobile recovery
+- level1: Distributed Systems Authentication
+  level2:
+  - Distributed identity
+  - Clock skew
+  - Token propagation
+  - Session consistency
+  - Service discovery
+  - Gateway and backend
+  - Partial failures
+  - Identity service availability
+- level1: Credential Storage
+  level2:
+  - Credential storage principles
+  - Secret manager
+  - Keychain and keystore
+  - Database access
+  - Credential backups
+  - Credentials in memory
+  - Credentials in logs
+  - Credential access auditing
+- level1: Errors and Privacy
+  level2:
+  - Authentication errors
+  - Account enumeration
+  - Generic errors
+  - Error timing
+  - Sensitive claims
+  - Login privacy
+  - Notification privacy
+  - Debug mode
+- level1: Monitoring and Auditing
+  level2:
+  - Authentication events
+  - Login metrics
+  - Failed login metrics
+  - Credential anomalies
+  - Session metrics
+  - Admin authentication
+  - Audit trail
+  - Authentication alerts
+- level1: Incident Response
+  level2:
+  - Authentication incidents
+  - Account takeover incidents
+  - Credential leaks
+  - Session compromise
+  - Token compromise
+  - Containment
+  - Incident credential revocation
+  - Post-incident review
+- level1: Availability
+  level2:
+  - Authentication system availability
+  - Identity provider outages
+  - Fallback authentication
+  - Fail-open vs. fail-closed
+  - Rate limit overload
+  - Dependency outages
+  - Recovery objectives
+  - Availability testing
+- level1: Testing
+  level2:
+  - Authentication functional testing
+  - Authentication negative testing
+  - Credential policy testing
+  - Session testing
+  - Token validation testing
+  - Recovery testing
+  - Abuse prevention testing
+  - Cross-browser testing
+- level1: Security Review
+  level2:
+  - Authentication threat review
+  - Flow review
+  - Protocol review
+  - Configuration review
+  - Dependency review
+  - Secret review
+  - Logging review
+  - Security sign-off
+- level1: Compliance
+  level2:
+  - Authentication controls
+  - Assurance requirements
+  - Audit evidence
+  - Access reviews
+  - Strong authentication requirements
+  - Credential retention
+  - Privacy requirements
+  - Exception management
+- level1: User Experience
+  level2:
+  - Login usability
+  - Accessible authentication
+  - Password manager support
+  - Error message usability
+  - Recovery usability
+  - Device enrollment experience
+  - Progressive security
+  - Reducing unnecessary friction
+- level1: Case Studies
+  level2:
+  - Password-based login
+  - MFA-based login
+  - Passkey-based login
+  - SSO across multiple applications
+  - Service-to-service auth
+  - API keys for integrations
+  - Recovery systems
+  - Account takeover case study
+- level1: Capstone Practice
+  level2:
+  - Diagramming authentication flows
+  - Identifying identities and factors
+  - Selecting appropriate credentials
+  - Designing sessions
+  - Designing tokens
+  - Configuring MFA and recovery
+  - Preventing phishing and replay
+  - Configuring auditing and alerting
+  - Testing failure flows
+  - Completing authentication documentation

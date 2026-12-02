@@ -1,0 +1,467 @@
+menu:
+- level1: Overview
+  level2:
+  - What a Shell Is and Its Role in the Operating System
+  - Distinguishing Shell, Kernel, Terminal, and Terminal Emulator
+  - Distinguishing the Command Line, CLI Programs, and Scripting Languages
+  - Relationship Between Shell, Processes, and Execution Environment
+  - Flow from Entered Command to Executed Program
+  - Interactive Shells vs. Shells for Automation
+  - 'Shell Families: POSIX sh, Bash, Zsh, Fish, PowerShell, and CMD'
+  - Graphical Interfaces vs. Command-Line Interfaces
+  - Limitations of Shells and When to Use Another Language
+  - Foundational Terminology and Learning Path
+- level1: Shell Sessions
+  level2:
+  - The Shell Process and Its Parent Process
+  - Identifying the Active Shell and Its Version
+  - Distinguishing the SHELL Variable from the Running Executable
+  - Interactive vs. Non-Interactive Sessions
+  - Login vs. Non-Login Sessions
+  - Working Directory, User Identity, and Effective Permissions
+  - 'Session State: Variables, Options, Aliases, and Functions'
+  - Spawning Subshells and Exiting Sessions
+  - IDE Integrated Terminals and Inherited Environments
+  - New Session vs. New Tab in the Same Terminal Application
+- level1: Command Execution
+  level2:
+  - Reading Input, Tokenization, and Parsing
+  - Keywords, Aliases, Functions, Builtins, and External Programs
+  - Command Name Resolution Order Across Shells
+  - Role of command, type, Get-Command, and Lookup Utilities
+  - Process Creation and Argument Passing
+  - Timing of Variable and Expression Expansion
+  - Simple Commands, Compound Commands, and Command Lists
+  - Direct Program Execution vs. Running via a Shell
+  - Command-Line Length and Argument List Limits
+  - Inspecting the Actual Program Name and Received Arguments
+- level1: Paths and Filesystem Navigation
+  level2:
+  - Absolute vs. Relative Paths
+  - Current Working Directory and Effects of Changing Directories
+  - Home Directory and Tilde Expansion
+  - Logical vs. Physical Paths
+  - Symbolic Links and Path Canonicalization
+  - Drive Letters, Root Paths, and UNC Paths on Windows
+  - Paths with Spaces or Special Characters
+  - Case Sensitivity by Filesystem and Platform
+  - Filenames Starting with a Hyphen
+  - Validating Paths Before Mutating Data
+- level1: Variables and Scope
+  level2:
+  - Shell Variables vs. Environment Variables
+  - Naming Rules and Variable Referencing by Shell
+  - Value Assignment and Expansion Timing
+  - Unset Variables, Empty Values, and Default Values
+  - Scope Across Session, Function, Script, and Subshell
+  - Local and Read-Only Variables
+  - Special and Automatic Shell Variables
+  - Strings, Numbers, Arrays, and Associative Arrays by Shell
+  - Why Structured Data Does Not Automatically Become Environment Variables
+  - Avoiding Collisions with System-Reserved Variable Names
+- level1: Environment Variables
+  level2:
+  - A Process's Execution Environment
+  - Parent-to-Child Process Environment Inheritance
+  - Why Child Process Changes Cannot Mutate the Parent Environment
+  - Exporting Variables in POSIX-Style Shells
+  - Scoped Per-Command Environment Assignment
+  - Inspecting Variables with env, printenv, or Providers
+  - Unsetting Variables vs. Assigning Empty Strings
+  - Current Session Environment vs. Persistent Configuration
+  - Case Sensitivity Differences Across Platforms
+  - Creating a Minimal Clean Environment for a Process
+  - Environment Size Limits and Value Encoding Rules
+  - Passing Configuration Without Leaking Secrets
+- level1: PATH and Command Resolution
+  level2:
+  - PATH as the Search List for Executables
+  - Directory Order and Resolving Duplicate Executable Names
+  - PATH Separators on Unix and Windows
+  - Current Directory Handling in Command Lookup
+  - PATHEXT and Executable Extensions on Windows
+  - Distinguishing PATH from Module or Library Search Paths
+  - Shell Command Location Caching (Hashing)
+  - Prepending or Appending Directories Without Clobbering PATH
+  - Empty Entries, Duplicates, and Non-Existent Directories in PATH
+  - Using Absolute Paths for Unambiguous Invocation
+  - Verifying Tool Versions When Multiple Installations Exist
+  - Security Risks from World-Writable PATH Directories
+- level1: Quoting and Escaping
+  level2:
+  - What Problems Quoting and Escaping Solve
+  - Single Quotes vs. Double Quotes in POSIX Shells
+  - Backslash Escaping and Line Continuation in Bash
+  - Literal vs. Expandable Strings in PowerShell
+  - PowerShell Backtick vs. CMD Caret Escaping
+  - Whitespace, Newlines, and Control Characters
+  - Preserving Dollar Signs, Quotes, and Wildcards Literally
+  - Empty String Arguments vs. Missing Arguments
+  - Nested Quoting Across Multiple Parsers
+  - Distinguishing Quote Characters in Syntax vs. Data
+  - Why One Shell's Escaping Rules Do Not Apply to Others
+- level1: Shell Expansions
+  level2:
+  - Order of Expansion Stages in Bash
+  - Tilde and Parameter Expansion
+  - Default Values, Required Values, and String Manipulation
+  - Command Substitution and Trailing Newline Stripping
+  - Arithmetic Expansion
+  - Brace Expansion and Supported Shells
+  - Word Splitting and the Role of IFS
+  - Filename Expansion (Globbing) with Wildcards
+  - Distinguishing Globs from Regular Expressions
+  - Unmatched Glob Behavior and Shell Options
+  - Process Substitution and Portability Limits
+  - What Double Quotes Suppress vs. Allow During Expansion
+- level1: Parameters and Arguments
+  level2:
+  - Program Name, Argument Vector (argv), and Environment
+  - Positional Parameters and Argument Counts in Scripts
+  - Preserving Argument Boundaries with Arrays
+  - Distinguishing $@, $*, and Quoted Forms in Bash
+  - Shifting Parameters and Parsing Options
+  - Short Options, Long Options, and the End-of-Options Marker (--)
+  - Arguments Containing Spaces, Newlines, or Empty Strings
+  - Parameter Splatting and Binding in PowerShell
+  - Passing Arguments to Native Executables on Windows
+  - PowerShell Version Differences When Invoking Native Commands
+  - Avoiding Command String Concatenation in Favor of Argument Lists
+  - Validating Inputs Before Invoking External Programs
+- level1: Streams and Redirection
+  level2:
+  - stdin, stdout, stderr, and Exit Codes
+  - File Descriptors in POSIX-Style Shells
+  - Reading Input, Overwriting Files, and Appending Output
+  - Redirecting stdout and stderr Independently
+  - Redirection Order and File Descriptor Duplication
+  - The Null Device Across Platforms
+  - Here-Documents and Content Expansion Rules
+  - Here-Strings and Shell Support Scope
+  - Closing Descriptors and Resource Lifecycle
+  - Why Redirection Opens or Truncates Files Before Command Execution
+  - Additional Output Streams in PowerShell
+  - Text vs. Byte Redirection Differences Across PowerShell Versions
+- level1: Pipelines and Command Chaining
+  level2:
+  - Connecting One Command's Output to the Next Command's Input
+  - Byte/Text Pipelines vs. Object Pipelines
+  - Concurrent Execution Across Pipeline Stages
+  - Pipe Buffering, Slow Consumers, and Broken Pipes (SIGPIPE)
+  - Keeping stderr Separate from Pipeline Data
+  - Using tee to Write to Multiple Destinations
+  - Pipeline Exit Status and the pipefail Option
+  - How Pipelines Affect Variable Scope (Subshells)
+  - Conditional vs. Sequential Command Chaining
+  - Command Grouping in the Current Shell vs. a Subshell
+  - Chaining Syntax Differences Across Shells and Versions
+- level1: Text and Data Processing
+  level2:
+  - Processing by Bytes, Lines, and Structured Objects
+  - Searching, Filtering, Extracting Columns, and Transforming Text
+  - Sorting, Deduplicating, and Summarizing Data
+  - Roles of grep, sed, awk, and Equivalent Tools
+  - Finding Files Safely While Preserving Exact Filenames
+  - NUL-Delimited Data Processing
+  - xargs, Argument Batching, and Per-Invocation Limits
+  - Streaming Large Files Instead of Loading Them into Memory
+  - Parsing JSON and Structured Data with Dedicated Tools
+  - Machine-Readable Output vs. Human Display Formatting
+  - Keeping Output Deterministic Across Locales and Platforms
+- level1: Exit Codes and Error Handling
+  level2:
+  - Success, Failure, and Exit Code Conventions
+  - Distinguishing stderr Output from Failure Status
+  - Capturing Exit Codes Before Subsequent Commands Overwrite Them
+  - Exit Status of Last Command, Pipelines, and Command Groups
+  - Controlling Continuation, Aborting, and Recovery Branches
+  - set -e Behavior and Cases Requiring Explicit Checks
+  - Checking Unset Variables (set -u) and Strict Mode Limits
+  - Terminating vs. Non-Terminating Errors in PowerShell
+  - PowerShell Execution Status ($?) vs. Native Exit Codes ($LASTEXITCODE)
+  - ERRORLEVEL in CMD and Batch Scripts
+  - Propagating Script Exit Codes to the Caller
+- level1: Script Structure
+  level2:
+  - Choosing the Right Scripting Language and Interpreter
+  - Shebang Lines and How the OS Selects the Interpreter
+  - Direct Execution vs. Explicit Interpreter Invocation
+  - Execute and Read Permissions for Scripts
+  - File Extensions and Script Execution on Windows
+  - Executing a Script vs. Sourcing It into the Current Session
+  - Organizing Configuration, Argument Parsing, and Main Flow
+  - Validating Preconditions and Required Dependencies
+  - Managing the Script's Working Directory
+  - CRLF, LF, UTF-8 BOM, and Interpreter Errors
+  - Writing Usage Help and Defining Output Contracts
+- level1: Conditionals and Loops
+  level2:
+  - Conditional Expressions in POSIX-Style Shells
+  - Distinguishing test, Single Brackets ([), and Bash Double Brackets ([[)
+  - Comparing Strings, Numbers, and File Attributes
+  - if Branches and Pattern Matching with case
+  - Iterating Over Lists with for Loops
+  - while and until Loops
+  - Reading Lines Safely Without Unwanted Word Splitting or Escapes
+  - break, continue, and Loop Termination Conditions
+  - Variable Scope When Loops Run Inside a Pipeline
+  - Performance Limits of Shell Loops on Large Datasets
+- level1: Functions and Libraries
+  level2:
+  - Structuring Logic into Functions
+  - Function Parameters and Variable Scoping
+  - Distinguishing stdout Output from Return Codes
+  - Keeping stdout Clean When Functions Are Used in Pipelines
+  - Loading Libraries with source or the Dot Command
+  - Dot-Sourcing and Modules in PowerShell
+  - Side Effects When Sourced Libraries Alter Variables, Options, or CWD
+  - Organizing Shared Functions and Checking Dependencies
+  - Designing Default Parameters and Configuration Overrides
+  - Choosing Functions Over Aliases When Arguments Are Needed
+- level1: Processes and Jobs
+  level2:
+  - Parent Processes, Child Processes, and Process Trees
+  - Foreground vs. Background Execution
+  - Shell Jobs vs. Operating System Processes
+  - Process Groups and Sessions on Unix
+  - PIDs, Job IDs, and Tracking Running Tasks
+  - Waiting for Tasks and Collecting Exit Status
+  - Bounding Concurrent Child Processes
+  - exec and Process Replacement on Unix
+  - Background Tasks and Behavior When the Shell Exits
+  - Jobs, Runspaces, and Processes in PowerShell
+  - Preventing Orphaned Background Jobs After Script Exit
+- level1: Signals and Cleanup
+  level2:
+  - Role of Signals in Unix Process Control
+  - Keyboard Interrupts, Graceful Termination, and Forced Kill
+  - Sending a Signal vs. Confirming Process Termination
+  - Using trap and Cleanup Hooks in Shells
+  - Cleaning Up Temporary Files, Locks, and Open Resources
+  - Preserving the Original Exit Code After Cleanup
+  - Terminating Entire Process Groups Instead of a Single Process
+  - Signals When a Pipeline or Terminal Closes
+  - Signal Handling Limits and Uncatchable Signals (SIGKILL)
+  - Comparing Unix Signals with Windows Process Termination
+  - Designing Graceful Shutdown with Escalation Timeouts
+- level1: Terminal Interaction
+  level2:
+  - TTY, PTY, and the Controlling Terminal
+  - Canonical (Line) Mode vs. Raw (Character) Input Mode
+  - Ctrl-C, Ctrl-D, and Ctrl-Z Across Environments
+  - Interactive Job Control with jobs, fg, and bg
+  - Line Editing and Command History
+  - Tab Completion and Built-in Help Lookup
+  - Prompt Customization and Session Status Indicators
+  - ANSI Colors, Escape Sequences, and Terminal Width
+  - Detecting an Interactive TTY vs. Redirected I/O
+  - Terminal Multiplexers and Persistent Sessions
+  - Avoiding Interactive Prompts in Automated Scripts
+- level1: Startup Configuration
+  level2:
+  - Why the Same Account Can Receive Different Environments
+  - Bash Startup File Evaluation Order
+  - Roles of profile, bash_profile, bash_login, and bashrc
+  - BASH_ENV in Non-Interactive Bash Shells
+  - Differences When Invoking Bash as sh or in POSIX Mode
+  - Comparing Startup Files in Zsh and Fish
+  - User and Host Profiles in PowerShell
+  - Separating Interactive Config from Non-Interactive Script Config
+  - Keeping Startup Files Idempotent Without Duplicating Values
+  - Starting a Clean Shell with Minimal Config for Diagnostics
+  - Managing Dotfiles vs. System-Wide OS Configuration
+- level1: Windows Environment
+  level2:
+  - Process, User, and Machine Environment Scopes
+  - Environment Blocks and How Child Processes Inherit Variables
+  - Current Session Changes vs. Persistent Configuration
+  - Roles of set, setx, and the System.Environment API
+  - Impact of Environment Updates on Already-Running Applications
+  - Updating PATH Safely While Preserving Existing Entries
+  - Deleting Variables vs. Empty Values Across Tools and Versions
+  - Permissions Required for User vs. Machine Scope Changes
+  - GUI Applications, Launchers, and Inherited Environments
+  - Backing Up Values Before Persistent Modifications
+  - Diagnosing Terminal Windows Receiving Different Values
+- level1: PowerShell
+  level2:
+  - Cmdlets, Functions, Aliases, Scripts, and Native Executables
+  - Expression Mode vs. Argument Parsing Mode
+  - Object Pipelines and Parameter Binding
+  - 'The Env: Provider and $env: Variables'
+  - PowerShell Variable Scopes vs. Process Environment Scope
+  - Argument Arrays, Splatting, and the Call Operator (&)
+  - Native Argument Passing and Version Compatibility Modes
+  - Formatting Output for Display vs. Passing Objects Downstream
+  - Output, Error, Warning, Verbose, and Information Streams
+  - try, catch, finally and Terminating Error Conditions
+  - Windows PowerShell (5.1) vs. Cross-Platform PowerShell (7+)
+  - Execution Policy and Its Limits as a Security Boundary
+- level1: CMD and Batch Scripting
+  level2:
+  - cmd.exe Sessions and Command Execution Flags (/c, /k)
+  - Internal CMD Commands vs. External Executables
+  - Percent-Sign Variable Expansion Syntax
+  - Block Expansion and Delayed Variable Expansion
+  - setlocal, endlocal, and Localizing Environment Changes
+  - Batch Parameters and Path Modifier Expansions
+  - for, if, call, and Basic Batch Control Flow
+  - Quoting Rules and Caret (^) Escaping in CMD
+  - Command Chaining, Redirection, and Pipelines in CMD
+  - Propagating Exit Codes on Batch Exit (exit /b)
+  - Double-Parsing Risks When Nesting CMD with Other Shells
+- level1: Locale and Character Encoding
+  level2:
+  - Distinguishing Bytes, Code Points, and Rendered Characters
+  - UTF-8, UTF-16, and Code Pages Across Environments
+  - Terminal, File, and Program Encodings May Differ
+  - LANG, LC_* Variables, and Locale Precedence
+  - How Locale Affects Sorting and Pattern Matching
+  - Number/Date Formatting and Machine-Parsed Output
+  - The TZ Variable and Program Timezone Selection
+  - CRLF vs. LF Line Endings in Pipelines
+  - Unicode Filenames and Normalization Differences
+  - Standardizing Locale and Encoding for Automation
+- level1: Permissions and Identity
+  level2:
+  - User Identity and Process Privileges
+  - UID, GID, and Effective Permissions on Unix
+  - Directory Traversal vs. File Read/Execute Permissions
+  - umask and Default Permissions on Newly Created Files
+  - Switching Users and Impact on the Environment
+  - sudo, su, and Environment Variable Preservation Policies
+  - UAC and Elevated Sessions on Windows
+  - Permissions on Temporary Files and Configuration Files
+  - Distinguishing Permission Denied, Invalid Path, and Command Not Found
+  - Designing Scripts to Run with Least Privilege
+- level1: Tooling and Runtime Environments
+  level2:
+  - Configuring CLI Tools via Arguments, Env Vars, and Config Files
+  - Application-Specific Configuration Precedence
+  - Environment Variables vs. Runtime System Properties
+  - JAVA_HOME, PATH, and Selecting a JDK
+  - Variables for Locating Modules, Libraries, and Helper Binaries
+  - Temporary, Home, and XDG/Config Directories
+  - Proxy Environment Variables and Tool-Specific Overrides
+  - .env Files and the Need for an Explicit Loader
+  - Distinguishing dotenv Syntax from Shell Script Syntax
+  - Project Environments, Virtual Environments, and Activation
+  - Restoring Session Configuration After Completing a Task
+- level1: Spawning Processes from Applications
+  level2:
+  - Launching Programs with an Argument Array
+  - When a Shell Is Needed vs. Direct Execution
+  - Setting Child Working Directory and Environment
+  - Preserving Argument Data Through Process-Spawning APIs
+  - Capturing stdout, stderr, and Exit Codes
+  - Preventing Deadlocks from Unread Output Buffers
+  - Writing to stdin and Closing It Promptly
+  - Enforcing Timeouts and Terminating Child Processes
+  - Controlling a Single Child Process vs. Its Process Tree
+  - Why a Child Script Cannot Directly Activate an Environment for Its Parent
+  - Avoiding Untrusted Data Interpolation in Command Strings
+- level1: Automation and Non-Interactive Execution
+  level2:
+  - Manual Interactive Runs vs. Non-Interactive Automation
+  - Environments of cron, System Services, and Task Schedulers
+  - CI Step Environments and Child Processes
+  - Avoiding Dependencies on Prompts, Aliases, or Session History
+  - Explicitly Declaring Working Directory, Tools, and Required Config
+  - Designing Machine-Readable Output and Meaningful Exit Codes
+  - Ensuring Idempotent Behavior Across Reruns
+  - Job Locking and Preventing Overlapping Runs
+  - Temp Files, Cleanup, and Recovery After Interruption
+  - Controlled Logging and Redacting Secrets
+  - Testing with a Minimal Environment to Expose Hidden Dependencies
+- level1: Remote and Container Environments
+  level2:
+  - Local Shell vs. Remote Shell
+  - Interactive SSH vs. Non-Interactive Remote Command Execution
+  - Multi-Layer Quoting When Sending Remote Commands
+  - Forwarding Environment Variables Under Client/Server SSH Policies
+  - Pseudo-TTY Allocation (-t) and Impact on I/O and Signals
+  - WSL vs. Native Windows Environments
+  - Translating Paths Across Platform Boundaries
+  - Build-Time Image ENV vs. Runtime Container Environment
+  - Shell Form vs. Exec Form in Containers
+  - PID 1 in Containers and Signal Forwarding
+  - Separating Host, Container, and In-Container App Environments
+- level1: Portability
+  level2:
+  - Targeting POSIX sh vs. Requiring a Specific Shell
+  - Identifying Bashisms Outside the Target Standard
+  - Differences Between Bash, Zsh, and Fish
+  - Differences Between GNU and BSD CLI Tools
+  - Platform-Dependent Flags, Output Formats, and Defaults
+  - PowerShell Across Windows, Linux, and macOS
+  - Differences Between Windows PowerShell and Modern PowerShell
+  - Path Separators, Delimiters, and Case Rules Across OSes
+  - Version Requirements for Syntax and Argument Passing
+  - Feature Detection Instead of Guessing by OS Name
+  - Defining a Supported Environment Matrix
+- level1: Shell Security
+  level2:
+  - Separating Input Data from Executable Code
+  - Command Injection via String Concatenation and Multi-Pass Parsing
+  - Restricting eval and Dynamic String Execution
+  - Preserving Argument Integrity and Resolving Target Binaries Explicitly
+  - Risks from Untrusted PATH, Working Directory, and Startup Files
+  - Environment Variables That Alter Loaders or Runtimes
+  - Secrets Exposure in Arguments, Environment, History, and Logs
+  - Sourcing Configs or Scripts from Overly Permissive Paths
+  - Creating Temporary Files Safely Without Race Conditions
+  - Validating Target Path Scope Before Delete or Move Operations
+  - Script Execution Permissions and Limits of Restricted Shells
+  - Scoping Lab Exercises to Isolated Data Directories
+- level1: Diagnostics and Debugging
+  level2:
+  - Verifying Shell Binary, Version, and Startup Mode
+  - Verifying the Actual Executable Resolved from PATH
+  - Checking Working Directory and Process Identity
+  - Inspecting Required Variables Without Dumping Secrets
+  - Tracing Which Startup File Set or Overrode a Value
+  - Diagnosing Unexported Variables or Wrong-Scope Assignments
+  - Diagnosing Config Differences Between Terminal, IDE, and Services
+  - Inspecting Final Arguments After Shell Parsing
+  - Script Tracing (set -x) and Avoiding Secret Leakage in Traces
+  - Diagnosing Encoding, Line-Ending, and Quoting Bugs
+  - Isolating the Environment for Minimal Reproduction
+  - Correlating stdout, stderr, and Exit Codes Together
+- level1: Testing Shell Scripts
+  level2:
+  - Isolating Test Data from Live Environments
+  - Running Scripts with Controlled Environment and Working Directory
+  - Testing Paths with Spaces, Special Characters, and Unicode
+  - Testing Missing Variables, Empty Values, and Invalid Configs
+  - Testing Multiline Data and Argument Boundaries
+  - Testing Missing Dependencies and Failing External Tools
+  - Testing Mid-Pipeline Stage Failures
+  - Testing Interrupts, Timeouts, and Cleanup Handlers
+  - Syntax Checking and Static Analysis (ShellCheck, PSScriptAnalyzer)
+  - Testing Across Multiple Shell Versions and Operating Systems
+  - Asserting Output, Exit Codes, and Side Effects
+- level1: Hands-On Labs
+  level2:
+  - Mapping Terminal, Shell, and Child Process Relationships
+  - Observing Environment Inheritance Across Two Process Generations
+  - Comparing Local Variables, Exported Variables, and Persistent Config
+  - Constructing Argument Lists with Spaces and Empty Strings
+  - Building a Data-Filtering Pipeline with Exit-Code Verification
+  - Writing a Parameterized Script with Clear Output Contracts
+  - Implementing Cleanup Traps for Interrupted Scripts
+  - Diagnosing Tool Version Mismatches Across Two Terminals
+  - Running the Same Task in a Minimal Environment and in CI
+  - Porting a Task Between Bash and PowerShell Preserving Behavior
+  - Generating a Redacted Environment Configuration Report
+- level1: Script Review Checklist
+  level2:
+  - Checking Target Shell, Version, and Platform
+  - Checking Inheritance, Scope, and Configuration Precedence
+  - Checking Quoting and Argument Boundaries
+  - Checking Paths and Actual Resolved Executables
+  - Checking stdin, stdout, stderr, and Exit Codes
+  - Checking Process Lifecycle and Signal Handling
+  - Checking Temporary Files and Mutation Scope
+  - Checking Secrets Handling, Privileges, and Config Sources
+  - Checking Idempotency and Non-Interactive Readiness
+  - Documenting Support Conditions and Test Evidence

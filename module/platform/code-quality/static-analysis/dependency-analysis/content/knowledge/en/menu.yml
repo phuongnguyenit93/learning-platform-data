@@ -1,0 +1,363 @@
+menu:
+- level1: Overview
+  level2:
+  - What Dependency Analysis Is and Controlling Component Relationships
+  - Distinguishing Code Dependencies, Build Declarations, and Resolved Artifacts
+  - Relationships Among Classes, Packages, Modules, Libraries, and Applications
+  - Why a Successful Build Does Not Prove Dependencies Are Declared Correctly
+  - Impact of Dependencies on Maintainability, Testing, and Releases
+  - Scope of Static Analysis vs. Runtime Execution Evidence
+  - Boundaries with Architecture Rules, Vulnerability Scanning, and Dependency Mgmt
+  - From Usage Evidence to Graphs, Diagnostics, and Refactoring Decisions
+  - Prerequisites and Learning Path Using Multi-Module Java Examples
+- level1: Dependency Types
+  level2:
+  - Direct vs. Transitive Dependencies in a Rooted Graph
+  - Internal Repository Dependencies vs. External Libraries
+  - Compile-Time, Runtime, and Test-Time Dependencies
+  - API Dependencies vs. Implementation Detail Dependencies
+  - Build Tool, Plugin, and Annotation Processor Dependencies
+  - Required, Optional, and Provided Dependencies
+  - Static Type Dependencies vs. Dynamic Name- or Config-Based Dependencies
+  - Dependencies on Code, Resources, Configuration, and Services
+  - Distinguishing Method Calls, Inheritance, Annotations, and Artifact Edges
+  - How Different Analysis Units Change Direct vs. Transitive Interpretations
+- level1: Dependency Graphs
+  level2:
+  - Nodes, Directed Edges, and the Semantics of A Depends on B
+  - 'Edge Labels: Usage Type, Scope, Configuration, Version, and Evidence Source'
+  - Declared Graph, Resolved Graph, and Actual Usage Graph
+  - Distinguishing Tree Displays from Graphs with Shared Nodes
+  - Paths, Reachability, and Transitive Closures
+  - Reverse Dependency Graphs and Tracing Dependents of a Node
+  - Cycles, Strongly Connected Components, and Condensation Graphs
+  - Aggregating Class Graphs into Package, Module, or Artifact Graphs
+  - How Filters and Aggregation Levels Affect Conclusions
+  - Distinguishing Unobserved Edges from Non-Existent Dependencies
+  - Building a Small Sample Graph and Verifying Every Edge with Evidence
+- level1: Evidence Collection
+  level2:
+  - Reading Dependency Declarations and Effective Build Configurations
+  - Extracting References from Source Code, ASTs, and Type Info
+  - Reading Bytecode, Type Signatures, and Associated Metadata
+  - Mapping Classes to JARs, Artifact Coordinates, and Versions
+  - Distinguishing Resolved Artifacts from Actually Packaged Artifacts
+  - Collecting Module Descriptors, Manifests, and Service Configurations
+  - Clean Builds to Keep Source Code and Bytecode in Sync
+  - Recording JDK, Tooling, Profile, Variant, and Source Set Context
+  - Attaching Edge Evidence to Source Classes, Members, or Declarations
+  - Checking for Missing Inputs Before Assessing Graph Completeness
+- level1: Dependencies in Java Code
+  level2:
+  - Type References via Fields, Parameters, Return Types, and throws
+  - extends, implements, and Generic Type Bounds
+  - Constructor Calls, Method Invocations, and Field Accesses
+  - Annotations and the Impact of Retention Policies
+  - Class Literals, Casts, instanceof, and Method References
+  - Distinguishing Import Statements from Actual Type Usage in Code
+  - Generic Signatures, Type Erasure, and Metadata Retained in Classfiles
+  - Inlined Constants and Dependencies That Disappear from Bytecode
+  - Lambdas, Nested Classes, and Compiler-Synthesized Classes
+  - Distinguishing Static References from Runtime-Selected Call Targets
+  - Limits of Inferring Runtime Behavior Solely from Class References
+- level1: Maven Analysis
+  level2:
+  - 'Artifact Coordinates: groupId, artifactId, version, type, and classifier'
+  - Direct vs. Transitive Dependencies and Resolution Paths
+  - 'Scopes: compile, provided, runtime, test, system, and import'
+  - Optional Dependencies, Exclusions, and Propagation Scope
+  - dependencyManagement, BOMs, and Difference from Declaring Dependencies
+  - Reading mvn dependency:tree and Filtering by Artifact, Scope, or Branch
+  - Inspecting Effective POMs, Parent POMs, and Active Profiles
+  - 'dependency:analyze: used declared, used undeclared, and unused declared'
+  - Distinguishing Standalone analyze from Lifecycle-Bound analyze-only
+  - Bytecode Analyzer Limits and Evidence-Backed usedDependencies Overrides
+  - analyze-duplicate vs. Duplicate Classes Across JARs
+  - Distinguishing Project Dependencies from Maven Plugin Dependencies
+  - Exporting Reports, Setting failOnWarning, and Verifying Check Scope
+- level1: Gradle Analysis
+  level2:
+  - Declarable, Resolvable, and Consumable Configurations
+  - Roles of compileClasspath, runtimeClasspath, and Test Classpaths
+  - Running the dependencies Task for the Target Project and Configuration
+  - Using dependencyInsight to Trace Paths and Version Selection Reasons
+  - Requested Version, Selected Version, and Dependency Constraints
+  - api, implementation, compileOnly, runtimeOnly, and annotationProcessor
+  - Project Dependencies, External Modules, Local JARs, and Composite Builds
+  - Variants, Attributes, Capabilities, and Artifact Selection Reasons
+  - platform, enforcedPlatform, and Effects on Resolved Graphs
+  - Why Version Catalogs Centralize Declarations Without Proving Usage
+  - Buildscript and Plugin Dependencies vs. Application Classpaths
+  - Comparing Published Metadata Against Internal Project Configurations
+  - Keeping Gradle Versions, Toolchains, and Configurations Consistent
+- level1: Using jdeps
+  level2:
+  - Role of jdeps in Classfile-Level Dependency Analysis
+  - 'Preparing Inputs: Classes, Class Directories, or JARs'
+  - Matching JDK and Bytecode Versions with the Tool Version
+  - Reading Summary, Package-Level, and Class-Level Outputs
+  - Providing --class-path, --module-path, and Appropriate Java Runtimes
+  - Package, Regex, and Archive Filters and Their Effect on Displayed Edges
+  - Recursive Analysis and Separating Scanned Targets from Backing Dependencies
+  - Using --api-only to Inspect Dependencies Exposed on Public APIs
+  - Using --jdk-internals to Detect References to JDK Internal APIs
+  - Analyzing Multi-Release JARs with --multi-release
+  - Exporting DOT Files and Cross-Checking Graphs Against Text Output
+  - Using --inverse to Trace Reverse Dependencies Within Supported Scope
+  - Reading Missing Dependencies and Consequences of Ignoring Them
+  - Limitations of jdeps with Reflection, Resources, and Nested JARs
+- level1: JPMS Modules
+  level2:
+  - Distinguishing Gradle Projects, Maven Modules, and Java Named Modules
+  - module-info.java and the Module Readability Graph
+  - requires, requires transitive, and Implied Readability
+  - requires static and Phase-Scoped Optional Dependencies
+  - exports, opens, and Public API Access vs. Reflection Access
+  - uses, provides, and ServiceLoader Dependencies
+  - Named Modules, Automatic Modules, and the Unnamed Module
+  - Split Packages and Cross-Module Conflicts
+  - Using jdeps --check, --list-deps, and --list-reduced-deps
+  - Role of --print-module-deps When Building Custom Runtime Images
+  - Reviewing Inferred module-info Files Before Production Adoption
+  - Reconciling Descriptors with Build Metadata, Packaging, and Runtime Behavior
+- level1: Declared vs. Used
+  level2:
+  - Reconciling Declared Dependencies Against Code Usage Evidence
+  - Properly Used and Properly Declared Dependencies
+  - Directly Using Libraries Present Only via Transitive Paths
+  - Adding Direct Declarations to Express Explicit Library Contracts
+  - Declared Dependencies Without Observable Static References
+  - Dependencies Needed Only at Runtime, for Resources, or for SPI
+  - Test-Only Dependencies Misplaced in Main Compile/Runtime Scopes
+  - Distinguishing Unused Dependencies, Redundant Declarations, and Extra Versions
+  - Co-Packaged Library Bundles and Analyzing Bundles with Rationale
+  - Checking Analyzer Limitations Before Removing Flagged Unused Dependencies
+  - Assessing Downstream Consumer Impact Before Changing Declarations
+  - Documenting Exception Rationales Instead of Silently Suppressing Warnings
+- level1: API and Dependency Scope
+  level2:
+  - Identifying Library Types Exposed in Public APIs or ABIs
+  - Dependencies in Superclasses, Interfaces, Generics, and API Annotations
+  - Separating Intentional Public APIs from Types Consumers Still Need to Compile
+  - Dependencies Confined to Method Bodies or Internal Implementations
+  - Choosing api vs. implementation in Gradle Libraries
+  - compileOnlyApi When Consumers Need Types Without Bundled Runtimes
+  - Distinguishing Published Libraries from Final Packaged Applications
+  - POM Metadata, Gradle Module Metadata, and Consumer Classpaths
+  - Risk of Leaking Implementation Types Through Public API Signatures
+  - Test-Compiling an Independent Consumer Project to Verify Scopes
+  - Impact of Scope Changes on Recompilation and Compatibility
+- level1: Versions and Conflicts
+  level2:
+  - Multiple Paths Requesting Different Versions of the Same Artifact
+  - Maven Version Mediation and Why a Final Version Wins
+  - Gradle Version Resolution with Constraints, Rules, and Platforms
+  - Distinguishing a Resolved Version Conflict from Proven Compatibility
+  - Dependency Convergence Requiring All Paths to Agree on One Version
+  - RequireUpperBoundDeps vs. dependencyConvergence
+  - BOMs and Platforms for Aligning Related Library Suites
+  - Using Exclusions, Constraints, or Explicit Declarations to Fix Root Causes
+  - Functionally Overlapping Libraries Under Different Artifact Coordinates
+  - Dynamic Versions, SNAPSHOTs, and Time-Dependent Resolution
+  - Dependency Locking and Reproducibility Guarantees and Limits
+  - Re-Verifying Compile, Runtime, and Tests After Changing Version Selection
+- level1: Duplicate Classes and Linkage
+  level2:
+  - Distinguishing Duplicate Artifacts, Duplicate Declarations, and Duplicate Classes
+  - Identical Class Names Across Multiple JARs and Classpath Ordering
+  - Shading, Package Relocation, and Class Identity After Packaging
+  - Separate ClassLoaders and Same-Named Classes with Distinct Identities
+  - ClassNotFoundException vs. NoClassDefFoundError in Class Loading
+  - NoSuchMethodError, NoSuchFieldError, and Binary Version Mismatches
+  - AbstractMethodError, IllegalAccessError, and Binary Contract Changes
+  - Distinguishing Source, Binary, and Behavioral Compatibility
+  - Investigating Linkage Failures with API, ABI, and Actual Artifact Data
+  - Comparing Compile-Time Classpaths Against Runtime Launch Classpaths
+  - Verifying Fixes with Explicit Classpath and ClassLoader Configurations
+- level1: Dynamic Dependencies
+  level2:
+  - Reflection and Class Names Constructed or Read from Strings
+  - ServiceLoader, SPI, and META-INF/services Descriptors
+  - Dependency Injection, Component Scanning, and Bean Wiring
+  - JDBC Drivers, Logging Providers, and Runtime-Selected Components
+  - Annotation Processors and Build-Time Generated Code
+  - Serialization, ORM Mappings, and Type-Referencing Resources
+  - Native Libraries, JNI, and Dependencies Outside Normal Java Graphs
+  - Profiles, Feature Flags, and Config-Loaded Plugins
+  - Augmenting Models, Usage Declarations, or Evidence-Backed Exceptions
+  - Distinguishing Single-Scenario Runtime Observation from Universal Proof
+- level1: Dependency Cycles
+  level2:
+  - Cycles at the Class, Package, Module, and Artifact Levels
+  - Why Cycles at Different Granularities Have Different Consequences
+  - Finding Strongly Connected Components and Cycle-Forming Edges
+  - Distinguishing Direct Two-Node Cycles from Multi-Hop Cycles
+  - Impact of Cycles on Compilation, Testing, Reuse, and Releases
+  - Drilling Down from Aggregated Edges to Specific Classes or Declarations
+  - Selecting Which Edge to Break Based on Responsibility and Desired Direction
+  - Inverting Dependencies Using Proper Abstractions and Contracts
+  - Extracting Cohesive Responsibilities or Shared Components
+  - Re-Measuring Graphs and Preventing Cycle Regressions After Refactoring
+- level1: Dependency Metrics
+  level2:
+  - Defining Measurement Units and Edge Types Before Computing Metrics
+  - 'Incoming and Outgoing Dependencies: Fan-In and Fan-Out'
+  - Afferent Coupling (Ca) and Efferent Coupling (Ce) by Tool Definition
+  - Instability (I) as Ratio of Efferent to Total Coupling
+  - Abstractness (A) and Which Types Are Included in Counts
+  - Distance from the Main Sequence (D) and Interpretation Limits
+  - Transitive Depth, Centrality, and High-Fan-In Hubs
+  - Distinguishing Edge Counts, Target Component Counts, and Reference Counts
+  - Reading Trends in Context Rather Than Ranking Quality by One Number
+  - Cross-Checking Metrics Against Architecture Diagrams and Real Code
+- level1: Change Impact Analysis
+  level2:
+  - Using Reverse Graphs to Identify Potentially Impacted Dependents
+  - Distinguishing Direct Impact from Transitive Impact
+  - Changes to Public APIs, Internal Implementations, and Dependency Metadata
+  - Impact of Inlined Constants and Previously Compiled Bytecode
+  - Selecting Appropriate Recompilation, Test, and Review Scope
+  - Distinguishing Potentially Affected Components from Guaranteed Breakages
+  - Analyzing Blast Radius When Upgrading or Replacing a Library
+  - Impact on External Consumers Outside the Repository
+  - Limitations Caused by Dynamic Dependencies or Incomplete Graphs
+  - Diffing Graphs Before and After Changes and Explaining Added/Removed Edges
+- level1: Packaging and Deployment
+  level2:
+  - Distinguishing Build Graphs from Libraries Actually Bundled in Releases
+  - Thin JARs, Uber JARs, and Executable JARs with Nested Libraries
+  - 'Spring Boot JAR Structure: BOOT-INF/classes and BOOT-INF/lib'
+  - Preparing Classes and Classpaths Before Running Bytecode Tools
+  - Shading, Relocation, and Merging Service Resource Descriptors
+  - Risk of Stripping Dynamically Loaded Classes Deemed Unused
+  - WARs, Servlet Containers, and Provided Runtime Dependencies
+  - Local JARs Lacking Transitive Dependency Metadata
+  - Multi-Release JARs and Java-Version-Specific Dependency Views
+  - Custom Runtime Images and Verifying Required Modules, Resources, and Services
+  - Reconciling Release Artifacts Against the Exact Build's Dependency Report
+- level1: Multi-Module Projects
+  level2:
+  - Defining Module Boundaries and Component Responsibilities
+  - Distinguishing Internal Project Edges from External Library Edges
+  - Scoping Analysis per Individual Module vs. Repository-Wide
+  - Sharing Build Config While Preserving Source Sets, Profiles, and Variants
+  - Test Fixtures, Integration Tests, and Build Tooling Dependencies
+  - Composite Builds, Dependency Substitution, and Effective Artifacts
+  - Publishing Internal Libraries and Checking Metadata from Consumer Views
+  - Aggregating Reports Without Double-Counting Classes or Artifacts
+  - Repository Boundaries and Independent Release Dependencies
+  - Preserving Fine-Grained Evidence When Rolling Up System-Level Graphs
+- level1: Analysis Tools
+  level2:
+  - Choosing Tools for Declared Graphs, Code Usage, or Packaged Layout
+  - Combining jdeps with Maven or Gradle Dependency Reports
+  - Dependency Analysis Gradle Plugin and Its Advice Categories
+  - Root Build-Wide Plugin Config vs. Per-Project Configuration
+  - Reading buildHealth, projectHealth, and Tracing Origins with reason
+  - Checking Compatibility Across Plugins, Gradle, JDK, and JVM Languages
+  - ArchUnit for Checking Bytecode Dependencies and Cycles
+  - Distinguishing Graph Inventorying from Enforcing Architectural Rules
+  - Exporting Machine-Readable Outputs Linked to Raw Evidence
+  - Evaluating False Positives with Minimal Projects Using Dynamic Features
+- level1: Inventory and SCA
+  level2:
+  - Distinguishing Component Inventory, Usage Analysis, and Vulnerability Scanning
+  - SBOMs and Modeling Components, Versions, and Dependency Links
+  - 'Choosing SBOM Scope: Source, Build, or Packaged Artifact'
+  - Mapping Artifact Coordinates, Package URLs (PURLs), and Binary Digests
+  - CycloneDX for Exchanging Software Inventory Data
+  - OWASP Dependency-Check as a Software Composition Analysis Example
+  - Distinguishing Present Libraries, Reachable Vulnerable Code, and Exploitability
+  - License and Provenance Verification via Dedicated Compliance Workflows
+  - Limits of Identification Databases, Version Matching, and Feed Freshness
+  - Linking Inventory Results to Exact Release Artifacts and Commits
+- level1: Reading Reports and Exceptions
+  level2:
+  - Reading Coordinates, Configurations, Scopes, and Selected Versions
+  - Tracing Dependency Paths Explaining Why an Artifact Appears
+  - Cross-Checking Tool Advice Against Code References and Metadata
+  - Classifying Advice as Valid, Evidence-Deficient, or False Positive
+  - Reading Missing-Class, Resolution-Error, and Incomplete-Input Reports
+  - Distinguishing Removal, Scope Change, and Adding Direct Declarations
+  - Exceptions for Runtime-Only, Generated Code, Companion Libs, and Resources
+  - Scoping Exclusions Narrowly with Explicit Documented Reasons
+  - Auditing Exceptions After Framework, Config, or Version Upgrades
+  - Building Minimal Reproducers to Verify Unusual Tool Recommendations
+  - Distinguishing Zero Recommendations from Proven-Optimal Dependencies
+- level1: Policies and CI
+  level2:
+  - Defining Blocking Criteria for Missing, Unused, Mis-Scoped, or Cyclic Deps
+  - Distinguishing Advisory Report Tasks from Build-Failing Checks
+  - Scheduling Analysis Where Classes, Metadata, and Dependencies Are Complete
+  - Ensuring Meaningful Configurations, Profiles, and Variants Are Checked
+  - Pinning Analysis Tool Versions and Policy Configurations
+  - Archiving Reports When Analysis or Quality Gates Fail
+  - Binding Reports to Source Commits and Resolved Artifacts
+  - 'Ratcheting: Blocking New Violations While Managing Reviewed Backlogs'
+  - Validating Quality Gates Using a Controlled Bad Dependency
+  - Re-Checking Scope When Tasks Are Cached, Skipped, or Missing Inputs
+  - Documenting Local Re-Run Commands and Evidence for Developers
+- level1: Minimizing and Refactoring
+  level2:
+  - Removing Unused Dependencies After Verifying All Critical Usages
+  - Tightening Dependency Scopes While Keeping Consumer Classpaths Intact
+  - Declaring Directly Used Libraries Instead of Relying on Accidental Transitives
+  - Replacing or Aligning Versions at the Root Cause of Conflicts
+  - Narrowing Public APIs to Stop Leaking Implementation Library Types
+  - Extracting Adapters When Infrastructure Dependencies Leak into Core Logic
+  - Breaking Cycles via Responsibility Shifts or Dependency Inversion
+  - Consolidating Duplicate-Purpose Libraries After Evaluating Behavioral Diffs
+  - Preserving Required Service Resources and Metadata When Repackaging
+  - Splitting Changes into Verifiable, Reversible Steps
+  - Comparing Graphs, Reports, and Packaged Artifacts After Refactoring
+- level1: Verifying Changes
+  level2:
+  - Building Fixtures Covering Direct, Transitive, and Runtime-Only Dependencies
+  - Testing Analyzers Against Annotations, Inlined Constants, and Generated Code
+  - Cleanly Compiling Main Code, Test Code, and Consumer Modules
+  - Integration Testing JDBC, Logging, SPI, and Framework Auto-Config
+  - Testing Packaged Artifacts in Clean Independent Classpath Environments
+  - Comparing APIs, ABIs, and Binary Compatibility When Swapping Libraries
+  - Testing ServiceLoader, Reflection, and Environment-Specific Profiles
+  - Ensuring New Reports Do Not Mask Old Errors via Broad Exceptions
+  - Adding Regression Tests for Past Linkage Errors or Bad Removal Advice
+  - Verifying Published Metadata Using a Minimal Consumer Project
+  - Archiving Before/After Results Alongside Analysis Conditions
+- level1: Performance and Reproducibility
+  level2:
+  - Cost of Parsing Sources, Bytecode, Metadata, and Traversing Large Graphs
+  - Choosing Granularity and Scope While Answering Meaningful Questions
+  - Reusing Analysis Results for Unchanged Artifacts, Classes, and Deps
+  - Invalidating Caches When JDK, Tooling, Config, or Metadata Changes
+  - Distinguishing Artifact Download Caches from Analysis Result Caches
+  - Dynamic Versions, Mutable Metadata, and Drift Between Runs
+  - Dependency Locking, Checksum Verification, and Mechanism Limits
+  - Setting Time/Memory Limits and Reporting Incomplete Analyses
+  - Comparing Incremental Analysis Against Full-Scope Runs
+  - Stabilizing Output Ordering to Diff Graphs Across Commits
+- level1: Troubleshooting
+  level2:
+  - Missing Dependencies from Incomplete Classpaths, Module Paths, or Build Outputs
+  - False Unused Warnings Caused by Reflection, SPI, Resources, or Codegen
+  - Used-Undeclared Flags from Transitive Dependencies or Scope Classification
+  - Differences Among compileClasspath, runtimeClasspath, and Prod Environments
+  - Unexpected Versions Caused by BOMs, Platforms, Constraints, or Mediation
+  - Duplicate Classes or Linkage Errors Appearing Only in Packaged Artifacts
+  - Misreading Multi-Release JARs or Nested Executable JARs
+  - Module Descriptors, Automatic Modules, and Split-Package Assumptions
+  - Profile, Variant, OS, and JDK Mismatches Between Local Machines and CI
+  - Plugins Incompatible with Build Versions or Missing Subprojects
+  - Collecting Graphs, Actual Artifacts, and Reproducers Before Concluding
+- level1: Capstone Projects
+  level2:
+  - Building a Multi-Module Java Project with Direct and Transitive Dependencies
+  - 'Plotting Three Graphs: Declared, Resolved, and Actual Code Usage'
+  - Using jdeps to Trace from Packages Down to Classes and Exact References
+  - Reading dependency:tree or dependencyInsight to Explain Selected Versions
+  - Detecting and Fixing Missing, Unused, and Test-Misplaced Dependencies
+  - Validating a Runtime-Only Dependency Flagged as Unused
+  - Creating a Package Cycle and Resolving the Backward Dependency Edge
+  - Simulating a Version Conflict and Binary Compatibility Failure
+  - Narrowing Public APIs, Tightening Scopes, and Testing an Independent Consumer
+  - Reconciling Packaged JAR Contents Against Reports and Inventory Data
+  - Integrating CI Gates with Narrow Exceptions and Evidence-Backed Regressions

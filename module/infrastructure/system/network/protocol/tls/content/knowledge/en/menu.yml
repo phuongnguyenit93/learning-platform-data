@@ -1,0 +1,296 @@
+menu:
+- level1: TLS Overview
+  level2:
+  - 'What TLS is: purpose, problems solved, and module scope'
+  - 'Transport security: confidentiality, integrity, and authentication'
+  - 'Terminology map: handshake, certificate, session key, record, and session'
+  - Relationship between TLS, TCP, HTTP, and HTTPS in a connection
+  - HTTPS request journey from DNS resolution to application data
+  - Roles of client, server, CA, and intermediaries
+  - 'Protection boundaries: data in transit, at TLS termination, and at rest'
+  - TLS does not replace authorization, application security, or endpoint protection
+  - Prerequisites and learning path from foundations to practice
+- level1: Cryptographic Foundations
+  level2:
+  - 'Symmetric and asymmetric encryption: distinct roles in TLS'
+  - 'Hash functions, HMAC, and digital signatures: purpose and differences'
+  - Diffie-Hellman, DHE, and ECDHE key exchange
+  - Ephemeral keys and forward secrecy
+  - RSA, ECDSA, and EdDSA in signature-based authentication
+  - Authenticated encryption (AEAD), authentication tags, and associated data
+  - AES-GCM and ChaCha20-Poly1305 at a conceptual level
+  - Randomness sources, nonces, IVs, and reuse risks
+  - 'Key derivation with PRF and HKDF: inputs, outputs, and purpose'
+  - Distinguishing certificate private keys, shared secrets, and data protection keys
+- level1: TLS Versions
+  level2:
+  - 'From SSL to TLS: evolution history and reasons for protocol changes'
+  - SSL 2.0, SSL 3.0, TLS 1.0, and TLS 1.1 in legacy systems
+  - 'TLS 1.2: characteristics, usage scope, and legacy mechanisms'
+  - 'TLS 1.3: design goals and major changes'
+  - Comparing TLS 1.2 and TLS 1.3 on handshakes, algorithms, and latency
+  - 'Mechanisms removed from TLS 1.3: RSA key exchange, CBC, and renegotiation'
+  - Supported, configured, and actually negotiated protocol versions
+  - Reading RFCs, errata, and implementation guides to determine requirements
+- level1: Protocol Architecture
+  level2:
+  - 'Handshake Protocol and Record Protocol: separation of responsibilities'
+  - How handshake messages, TLS records, and TCP segments differ
+  - Connection state, send/receive directions, and key switching timing
+  - 'Record structure: content type, legacy version, and length'
+  - Application Data and application data boundaries
+  - 'Alert Protocol: error notifications and connection impact'
+  - ChangeCipherSpec in TLS 1.2 and TLS 1.3 compatibility mode
+  - Closing connections with close_notify and truncation risks
+  - Reading sequence diagrams to trace a complete TLS connection
+- level1: X.509 Certificates
+  level2:
+  - 'Digital certificates: how identity is bound to a public key'
+  - 'X.509 structure: version, serial number, subject, and issuer'
+  - Public key, signature algorithm, and issuer signature
+  - notBefore and notAfter validity periods and system clock impact
+  - Subject Alternative Name with DNS names, IP addresses, and wildcards
+  - Basic Constraints, CA=true, and chain path length constraints
+  - 'Key Usage and Extended Key Usage: serverAuth and clientAuth'
+  - Subject Key Identifier and Authority Key Identifier
+  - CRL Distribution Points, AIA, and revocation checking metadata
+  - PEM, DER, PKCS#12 formats and distinguishing certificates from private keys
+  - Self-signed certificates, CA-issued certificates, and trust setup requirements
+- level1: PKI and Trust Chains
+  level2:
+  - Public Key Infrastructure (PKI) and the role of Certificate Authorities (CAs)
+  - Root CA, Intermediate CA, and leaf certificates
+  - Trust anchors and trust stores
+  - Certification path building and certification path validation
+  - Server-sent chain versus client-constructed chains
+  - Missing Intermediate CA, wrong chain order, and client differences
+  - Cross-certification, multiple trust paths, and Root CA transitions
+  - 'Public PKI versus private PKI: differences in trust distribution'
+  - CA governance boundaries, CA key protection, and impact of CA compromise
+- level1: Certificate Verification
+  level2:
+  - 'Verification sequence: trust chain, validity period, key usage, and identity'
+  - Hostname verification using SAN and application reference identifiers
+  - Wildcard rules, IDNA internationalized names, and IP address connections
+  - Distinguishing SNI certificate selection from hostname verification
+  - Handling expired, not-yet-valid, self-signed, or untrusted certificates
+  - Checking signatures, algorithms, key sizes, and CA constraints
+  - 'Certificate revocation via CRL and OCSP: goals and limitations'
+  - OCSP stapling, response freshness, and support differences
+  - 'Policies when revocation status cannot be checked: soft-fail vs. hard-fail'
+  - Certificate Transparency, SCTs, and limitations of certificate logging
+  - 'Certificate pinning: trust model, key rotation, and operational risks'
+- level1: Cryptographic Parameters
+  level2:
+  - What components a cipher suite describes
+  - Reading TLS 1.2 cipher suite names by key exchange, authentication, and data protection
+  - Reading TLS 1.3 cipher suite names by AEAD and hash function
+  - Distinguishing cipher suites, key exchange groups, and signature algorithms
+  - supported_groups, key_share, and cryptographic group selection
+  - signature_algorithms and compatibility with certificate keys
+  - Preference order of both peers and lack of common parameters
+  - Selecting RSA or ECDSA certificates based on client capabilities
+  - Evaluating compatibility and security level of a cryptographic configuration
+- level1: TLS 1.2 Handshake
+  level2:
+  - Overview of a full TLS 1.2 handshake and round trips
+  - ClientHello, ServerHello, and parameter selection
+  - Certificate and ServerKeyExchange in an ECDHE handshake
+  - CertificateRequest, ServerHelloDone, and optional client authentication
+  - ClientKeyExchange, premaster secret, and master secret
+  - CertificateVerify, ChangeCipherSpec, and Finished
+  - RSA key exchange handshake in legacy systems and forward secrecy limits
+  - Extended Master Secret and binding keys to the handshake transcript
+  - 'Renegotiation: purpose, constraints, and risks'
+  - Abbreviated TLS 1.2 handshake with Session ID or Session Ticket
+- level1: TLS 1.3 Handshake
+  level2:
+  - Overview of the TLS 1.3 handshake and when data can be sent
+  - ClientHello with supported_versions, supported_groups, and key_share
+  - ServerHello and establishing handshake traffic encryption keys
+  - HelloRetryRequest when changing the key exchange group is required
+  - EncryptedExtensions and parameters outside ServerHello
+  - CertificateRequest, Certificate, and CertificateVerify
+  - Finished, transcript hash, and handshake integrity confirmation
+  - Encrypted parts versus exposed fields in a standard handshake
+  - Middlebox compatibility mode and legacy fields
+  - 'Post-handshake messages: NewSessionTicket, KeyUpdate, and optional authentication'
+  - Side-by-side comparison of TLS 1.2 and TLS 1.3 handshake stages
+- level1: Keys and Records
+  level2:
+  - 'TLS 1.3 key schedule: early secret, handshake secret, and master secret'
+  - Handshake traffic keys, application keys, and separation of directions
+  - Transcript hash and binding secrets to handshake messages
+  - Sequence number, nonce, and AEAD tag in record protection
+  - Associated data, record header, and integrity verification
+  - Inner content type, outer Application Data record, and padding
+  - Message fragmentation, record coalescing, and size limits
+  - KeyUpdate, key usage limits, and handling key updates
+  - Exporters and deriving key material for protocols running over TLS
+- level1: Sessions and 0-RTT
+  level2:
+  - Distinguishing TLS connections, sessions, session tickets, and application connection reuse
+  - 'TLS 1.2 session resumption: Session ID, session cache, and Session Ticket'
+  - 'TLS 1.3 session resumption: NewSessionTicket and Pre-Shared Key (PSK)'
+  - PSK binder and proof of possession of the resumption secret
+  - 'PSK-only versus PSK with (EC)DHE: differences in forward secrecy'
+  - '0-RTT early data: usage conditions, benefits, and security limits'
+  - 0-RTT replay attacks and choosing suitable application operations
+  - Rejecting early data, retrying requests, and handling HTTP 425 when applicable
+  - Ticket lifetime, ticket key rotation, and session resumption across servers
+  - Privacy, session linkability, and policy changes after ticket issuance
+- level1: SNI and ALPN
+  level2:
+  - 'TLS extensions: proposal, response, and compatibility checking'
+  - Server Name Indication (SNI) for hosting multiple domains on one IP
+  - Virtual host selection, default certificates, and missing-SNI behavior
+  - Application-Layer Protocol Negotiation (ALPN) and application protocol selection
+  - Negotiating h2, http/1.1, and handling no common ALPN
+  - Relationship between SNI, DNS, connection address, and HTTP Host
+  - 'Encrypted ClientHello (ECH): privacy goals and deployment boundaries'
+  - GREASE and extensibility across middleboxes
+  - Diagnosing routing errors or protocol mismatches caused by SNI and ALPN
+- level1: Mutual Authentication
+  level2:
+  - 'One-way TLS vs. mutual TLS (mTLS): authentication differences'
+  - Client certificate request and presentation flow
+  - CertificateVerify and proof of private key possession
+  - Accepted CAs, certificate selection, and clientAuth
+  - Optional versus required client certificate modes
+  - Mapping certificate identity to accounts, services, and access permissions
+  - mTLS does not replace per-resource authorization checks
+  - Certificate rotation, revocation, and separating trust domains across environments
+  - mTLS at proxies, identity forwarding, and downstream trust boundaries
+  - Diagnosing missing certificates, wrong CA, wrong EKU, and rejected certificates
+- level1: Certificate Lifecycle
+  level2:
+  - Key pair generation, private key protection, and access control
+  - Certificate Signing Request (CSR), SAN, and issuance metadata
+  - Certificate issuance workflow and domain control validation
+  - ACME with HTTP-01, DNS-01, and TLS-ALPN-01 at the mechanism level
+  - Deploying leaf certificates, private keys, and intermediate chains
+  - Automated renewal, configuration reload, and verifying the served certificate
+  - Key rotation, CA replacement, and zero-downtime trust chain transitions
+  - Expiration monitoring, handling renewal failures, and configuration rollback
+  - Revocation, reissuance, and responding to private key compromise
+  - Protecting keys with a secret manager, HSM, or KMS depending on integration capabilities
+- level1: Deployment Models
+  level2:
+  - Terminating TLS at the application, reverse proxy, or load balancer
+  - TLS passthrough, TLS termination, and TLS re-encryption
+  - External path, internal path, and points with plaintext data
+  - 'Protecting both hops: upstream certificate verification and mTLS'
+  - SNI routing, health checks, and certificates in multi-node systems
+  - Session ticket keys, configuration consistency, and cluster-wide key rotation
+  - CDNs, API Gateways, Ingress, and service meshes in the TLS path
+  - CONNECT proxies, enterprise TLS inspection, and internal CA distribution
+  - Designing trust boundaries and recording identity after each termination point
+- level1: TLS with Other Protocols
+  level2:
+  - 'HTTPS: TLS protection layer and inner HTTP semantics'
+  - HTTP/2 over TLS, ALPN, and compatibility constraints
+  - 'HTTP/3 and QUIC: using the TLS 1.3 handshake with separate packet protection'
+  - 'DTLS: datagram protection and differences without a TCP stream'
+  - Comparing TLS, DTLS, and QUIC by transport and packet loss handling
+  - Secure WebSocket (wss) and long-lived connections
+  - Implicit TLS and STARTTLS in SMTP, IMAP, or similar protocols
+  - STARTTLS downgrade risks and mandatory secure-channel policies
+  - 'TLS for databases, LDAP, and gRPC: configuring at the right layer'
+  - HSTS, mixed content, and Secure cookies within web security scope
+- level1: Attacks and Defenses
+  level2:
+  - Eavesdropping, tampering, and spoofing in the TLS adversary model
+  - Man-in-the-middle attacks when skipping certificate validation or trusting a rogue CA
+  - Protocol downgrade attacks, version fallback, and anti-downgrade signals
+  - 'POODLE, BEAST, and Lucky Thirteen: lessons from SSL and CBC'
+  - 'CRIME and BREACH: difference between TLS compression and application compression'
+  - 'Heartbleed: library implementation bug and secret disclosure consequences'
+  - 'ROBOT, Logjam, and FREAK: risks of legacy cryptographic mechanisms'
+  - Triple Handshake and the role of handshake transcript binding
+  - 0-RTT replay, request replay, and application responsibilities
+  - Traffic analysis, metadata still exposed, and limits of encryption
+  - Denial-of-service during handshakes and resource-limiting countermeasures
+- level1: Secure Configuration
+  level2:
+  - Building a TLS policy based on threat model and client base
+  - Managing minimum/maximum versions and deprecated protocols
+  - Choosing appropriate AEAD ciphers, key exchange groups, and signature algorithms
+  - Disabling weak mechanisms, TLS compression, and unnecessary renegotiation
+  - Enforcing identity verification when calling upstreams or external services
+  - Managing custom trust stores, internal CAs, and environment differences
+  - Session resumption policy, ticket keys, and enabling or disabling 0-RTT
+  - Updating TLS libraries, tracking vulnerabilities, and inventorying dependencies
+  - Compatibility testing, staged rollouts, and rollback plans
+  - Auditing effective configuration and detecting drift across nodes
+- level1: TLS Performance
+  level2:
+  - DNS, TCP, TLS, and application processing costs in end-to-end latency
+  - Measuring full handshakes, session resumption, and connection reuse
+  - Impact of RTT, packet loss, CPU, and cryptographic acceleration
+  - Certificate chain size, key type, and signature verification cost
+  - Connection pooling, HTTP keep-alive, and multiplexing
+  - Record size, buffering, and latency vs. throughput trade-offs
+  - Session cache, Session Tickets, and session resumption hit rate
+  - Evaluating 0-RTT by measured latency gains and replay risk
+  - Designing load tests, baselines, and fair configuration comparisons
+- level1: Observability and Diagnostics
+  level2:
+  - 'Isolation workflow: DNS, TCP, TLS handshake, or application protocol'
+  - Reading logs for protocol version, cipher suite, SNI, ALPN, and resumption status
+  - 'Understanding alerts: handshake_failure, protocol_version, and insufficient_security'
+  - 'Understanding alerts: unknown_ca, bad_certificate, certificate_expired, and certificate_required'
+  - Distinguishing TLS errors, TCP resets, timeouts, and HTTP 4xx or 5xx
+  - Diagnosing SAN mismatches, missing intermediates, clock skew, and wrong trust stores
+  - Diagnosing no shared cipher suite, group, or signature algorithm
+  - Diagnosing connections through proxies, CDNs, or load balancers
+  - Monitoring certificate expiration, handshake failure rates, and client-side latency
+  - Collecting evidence, protecting sensitive data, and documenting root cause
+- level1: OpenSSL and curl
+  level2:
+  - Checking tool versions, TLS capabilities, and underlying crypto libraries
+  - Inspecting endpoints with openssl s_client using SNI and ALPN
+  - Forcing versions, cipher suites, or groups to test negotiation
+  - Inspecting certificates with openssl x509 and verifying chains with openssl verify
+  - Creating a test CA, private keys, CSRs, and certificates with SAN
+  - Running a test server with openssl s_server
+  - Testing mTLS with a client certificate and specified CA
+  - Testing session resumption by saving and reloading sessions
+  - Diagnosing HTTPS with curl --verbose, --cacert, --cert, and --key
+  - Preserving hostname while overriding address with curl --resolve
+  - Cross-checking tool output against configuration and caveats of insecure bypass flags
+- level1: Wireshark Analysis
+  level2:
+  - Choosing capture points, filters, and target connections
+  - Identifying TCP handshakes, ClientHello, ServerHello, and TLS records
+  - Reading protocol versions, cipher suites, supported_groups, and key_share
+  - Inspecting SNI, ALPN, and visibility limits once encryption begins
+  - Analyzing TLS 1.2 and TLS 1.3 handshakes along a timeline
+  - Identifying HelloRetryRequest, session resumption, and early data
+  - Distinguishing TCP segmentation from handshake messages split across TLS records
+  - Lab decryption using a session key log when supported by tools
+  - Why the server private key alone cannot decrypt ECDHE sessions
+  - Protecting packet captures, key log files, and purging test data
+- level1: TLS with Java
+  level2:
+  - JSSE, TLS providers, and SSLContext, SSLSocket, and SSLEngine components
+  - 'KeyStore and TrustStore: storing identities vs. defining trust'
+  - KeyManager, TrustManager, and certificate selection
+  - Managing certificates with keytool and PKCS#12 format
+  - Configuring TLS for Java HttpClient and hostname verification
+  - Enabling HTTPS or mTLS for Spring Boot applications by embedded server
+  - Protocol restrictions, cipher suites, and disabled algorithms in the JDK
+  - Diagnosing with javax.net.debug in test environments
+  - Handling PKIX path building failed, SSLHandshakeException, and SAN errors
+  - Updating certificates, testing trust stores, and avoiding trust-all TrustManagers
+- level1: Capstone Practice
+  level2:
+  - Building a lab environment with an internal CA, custom server, and client
+  - Comparing TLS 1.2 and TLS 1.3 handshakes using logs and packet captures
+  - Reproducing expired certificates, SAN mismatches, and missing intermediate chains
+  - Implementing mTLS and testing missing, valid, and untrusted client certificates
+  - Comparing termination, passthrough, and re-encryption across two hops
+  - Measuring full handshakes, session resumption, and connection reuse
+  - Practicing renewal, key rotation, and CA replacement with post-deployment checks
+  - Exploring 0-RTT in a supported environment and assessing replay exposure
+  - Investigating a TLS incident from symptoms to root cause and remediation
+  - Self-assessment with connection diagrams, configs, evidence, and trust boundary explanations

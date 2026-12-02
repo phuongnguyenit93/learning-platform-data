@@ -1,0 +1,561 @@
+menu:
+- level1: Key Management Fundamentals
+  level2:
+  - What Is Key Management
+  - Why Strong Algorithms Still Need Key Management
+  - Key Material and Key Metadata
+  - Key Management Systems
+  - Cryptographic Key Lifecycle
+  - Key Management Policy
+  - Key Management Practices Statement
+  - Key Security Objectives
+  - Key Owner and Key Custodian
+  - Boundary Between Key Management and Secrets Management
+- level1: Core Terminology
+  level2:
+  - Key
+  - Key Pair
+  - Secret Key
+  - Public Key
+  - Private Key
+  - Keying Material
+  - Key Identifier
+  - Key Version
+  - Key Length
+  - Key State
+  - Cryptoperiod
+  - Key Compromise
+  - Key Revocation
+  - Key Destruction
+- level1: Key Classification
+  level2:
+  - Data Encryption Key
+  - Key Encryption Key
+  - Root Key
+  - Wrapping Key
+  - Transport Key
+  - Authentication Key
+  - Signing Key
+  - Verification Key
+  - Key Agreement Key
+  - Session Key
+  - Ephemeral Key
+  - Static Key
+  - Master Key
+  - Derived Key
+- level1: Symmetric Cryptography
+  level2:
+  - Symmetric Encryption
+  - AES
+  - AES-GCM
+  - AES-CTR
+  - ChaCha20-Poly1305
+  - Authenticated Encryption
+  - Encryption Key vs. Decryption Key
+  - Initialization Vector
+  - Nonce
+  - Nonce Uniqueness
+  - Associated Data
+  - Never Use ECB for Sensitive Data
+  - Choosing Key Size
+  - Per-Key Data Limits
+- level1: Asymmetric Cryptography
+  level2:
+  - Asymmetric Cryptography
+  - RSA
+  - Elliptic-Curve Cryptography
+  - EdDSA
+  - ECDSA
+  - Key Agreement
+  - Key Transport
+  - Public-Key Encryption
+  - Private Key Protection
+  - Key Pair Generation
+  - Hybrid Encryption
+  - HPKE
+  - Public Key Distribution
+  - Restricting Private Key Usage
+- level1: Hashing and MACs
+  level2:
+  - Cryptographic Hash
+  - SHA-256
+  - SHA-3
+  - Hash Integrity Checks
+  - Hashing Is Not Encryption
+  - HMAC
+  - Message Authentication Code
+  - MAC Keys
+  - Plain Hashing vs. Password Hashing
+  - Collision Resistance
+  - Preimage Resistance
+  - Choosing a Hash by Purpose
+  - Never Use Fast Hashes for Passwords
+- level1: Digital Signatures
+  level2:
+  - Digital Signatures
+  - Signing Key
+  - Verification Key
+  - Signature Generation
+  - Signature Verification
+  - Integrity and Authenticity
+  - Non-Repudiation
+  - Signature Key Lifecycle
+  - Key Compromise and Signature Validity
+  - Storing Public Verification Keys
+  - Signature Timestamps
+  - Signing Artifacts and Releases
+  - Validating Algorithm Parameters
+- level1: KDFs and Passwords
+  level2:
+  - Key Derivation Function
+  - Secret-Based KDF
+  - PBKDF2
+  - scrypt
+  - Argon2
+  - Password Salt
+  - Work Factor
+  - Memory Hardness
+  - Pepper
+  - Password Reset and Key Derivation
+  - Changing a Passphrase Without Rotating DEKs
+  - Never Use a Password Directly as an Encryption Key
+  - Wiping Intermediate Secrets from Memory
+- level1: Secure Randomness
+  level2:
+  - Cryptographically Secure Randomness
+  - SecureRandom in Java
+  - Entropy
+  - Seed
+  - Random Key Generation
+  - Random IVs
+  - Random Nonces
+  - Random Tokens
+  - Predictable Randomness
+  - Entropy Starvation
+  - Never Use Math.random for Security
+  - Testing Randomness Properly
+  - Platform Randomness Sources
+- level1: Key Establishment
+  level2:
+  - What Is Key Establishment
+  - Key Agreement
+  - Key Transport
+  - Diffie-Hellman
+  - ECDH
+  - KEM
+  - Encapsulation
+  - Decapsulation
+  - Shared Secret
+  - Ephemeral Key Agreement
+  - Authenticated Key Agreement
+  - Forward Secrecy
+  - Replays in Key Establishment
+  - Authenticating Peers Before Using Shared Keys
+- level1: Key Lifecycle
+  level2:
+  - Pre-Activation State
+  - Active State
+  - Suspended State
+  - Deactivated State
+  - Compromised State
+  - Destroyed State
+  - Generate Key
+  - Register Key
+  - Activate Key
+  - Use Key
+  - Suspend Key
+  - Revoke Key
+  - Archive Key
+  - Destroy Key
+  - Controlled State Transitions
+- level1: Key Inventory
+  level2:
+  - What Is a Key Inventory
+  - Key Identifier
+  - Key Owner
+  - Key Custodian
+  - Algorithm
+  - Key Length
+  - Creation Time
+  - Activation Time
+  - Expiration Time
+  - Purpose
+  - Environment
+  - Services Using the Key
+  - Version and Predecessor
+  - Inventory Completeness
+  - Detecting Ownerless Keys
+- level1: Key Policies
+  level2:
+  - Cryptographic Policy
+  - Key Naming Policy
+  - Key Generation Policy
+  - Key Storage Policy
+  - Key Usage Policy
+  - Cryptoperiod Policy
+  - Rotation Policy
+  - Revocation Policy
+  - Backup Policy
+  - Destruction Policy
+  - Emergency Compromise Policy
+  - Policy Exceptions
+  - Policy Reviews
+  - Mapping Policies to Controls
+- level1: Roles and Responsibilities
+  level2:
+  - Key Owner
+  - Key Custodian
+  - Security Administrator
+  - Cryptographic Officer
+  - Application Owner
+  - Developer Responsibilities
+  - Operator Responsibilities
+  - Auditor Responsibilities
+  - Separation of Duties
+  - Dual Control
+  - Quorum Approval
+  - Break-Glass Access
+  - Access Reviews
+  - Revoking Access for Departing Personnel
+- level1: Key Generation
+  level2:
+  - Generating Keys in a Cryptographic Module
+  - Generating Keys with a CSPRNG
+  - Generating Symmetric Keys
+  - Generating Key Pairs
+  - Key Generation Parameters
+  - Key Generation Ceremonies
+  - Independent Keys
+  - Never Derive Keys from Predictable Words
+  - Never Hard-Code Keys
+  - Recording Creation Source and Time
+  - Validating Keys After Generation
+  - Generated Keys vs. Imported Keys
+- level1: Key Storage
+  level2:
+  - Protecting Keys at Rest
+  - In-Memory Keys
+  - File Key Storage
+  - Database Key Storage
+  - Keystores
+  - KMS
+  - HSM
+  - Virtual HSM
+  - Secrets Manager
+  - Separating Keys from Ciphertext
+  - Never Store Keys in Source Code
+  - Never Store Keys in Logs
+  - Key File Permissions
+  - Access Auditing for Key Storage
+- level1: Envelope Encryption
+  level2:
+  - What Is Envelope Encryption
+  - Data Encryption Key
+  - Key Encryption Key
+  - DEK Encryption
+  - DEK Wrapping
+  - Separating KEKs from DEKs
+  - Storing Key IDs with Ciphertext
+  - Decrypting by Key Version
+  - Re-wrapping DEKs on KEK Rotation
+  - Re-encrypting Data on DEK Rotation
+  - Envelope Metadata
+  - Envelope Integrity
+  - Envelope Encryption in Databases
+  - Envelope Encryption in Object Storage
+- level1: Key Distribution
+  level2:
+  - Secure Key Distribution
+  - Provisioning Keys to Services
+  - Secure Channels
+  - Authenticated Distribution
+  - Key Import
+  - Key Export
+  - Key Wrapping in Transit
+  - Cross-Region Key Distribution
+  - Cross-Tenant Key Distribution
+  - Never Send Keys Over Plaintext Channels
+  - Verifying Recipients
+  - Auditing Distribution Events
+  - Revoking After Misdirected Distribution
+- level1: Key Usage
+  level2:
+  - Key Usage Restrictions
+  - Encryption Keys Only for Encryption
+  - Signing Keys Only for Signing
+  - Key Purpose Metadata
+  - Key Usage Count
+  - Key Usage Limits
+  - Per-Key Nonce Uniqueness
+  - Concurrent Key Use
+  - Never Reuse Keys Across Purposes
+  - Separating Keys by Environment
+  - Separating Keys by Tenant
+  - Separating Keys by Data Classification
+  - Access Decisions Before Cryptographic Operations
+- level1: Cryptoperiod and Rotation
+  level2:
+  - What Is a Cryptoperiod
+  - Time-Based Rotation
+  - Usage-Count Rotation
+  - Rotation on Suspected Compromise
+  - Rotation on Personnel Changes
+  - Rotation on Algorithm Weakness
+  - Writing with the New Key
+  - Reading with the Old Key
+  - Gradual Rotation
+  - Re-encryption
+  - Re-wrapping
+  - Retaining Old Keys to Decrypt Legacy Data
+  - Determining When to Destroy Old Keys
+  - Testing Rotation Before Production
+- level1: Revocation and Compromise
+  level2:
+  - What Is Key Compromise
+  - Indicators of Compromise
+  - Emergency Revocation
+  - Suspending Keys
+  - Revoking Keys
+  - Replacing Keys
+  - Impact on Existing Ciphertext
+  - Impact on Existing Signatures
+  - Impact on Certificates
+  - Determining Blast Radius
+  - Key Incident Notification
+  - Post-Compromise Forensics
+  - Post-Compromise Rotation
+  - Updating Inventory After Revocation
+- level1: Backup and Recovery
+  level2:
+  - What Is Key Backup
+  - When to Back Up Keys
+  - Independent Backup Storage
+  - Backup Encryption
+  - Key Recovery
+  - Key Restore
+  - Key Escrow
+  - Never Escrow Signing Keys Arbitrarily
+  - Recovery Authorization
+  - Quorum for Key Recovery
+  - Testing Restores
+  - Key Material RPO
+  - Key Recovery RTO
+  - Never Back Up Obsolete Keys
+- level1: Key Destruction
+  level2:
+  - What Is Key Destruction
+  - Zeroization
+  - Wiping Keys from Memory
+  - Deleting Keys from Disk
+  - Deleting Keys from Backups
+  - Destroying Keys in KMS
+  - Destroying DEKs
+  - Destroying KEKs
+  - Certificate Revocation Before Destruction
+  - Destruction Confirmation
+  - Destruction Evidence
+  - Never Destroy Keys Still Needed for Decryption
+  - Data Deletion and Key Destruction
+  - Cryptographic Erasure
+- level1: Certificates and Public Keys
+  level2:
+  - What Is a Certificate
+  - Public Key Certificates
+  - Certificate Authority
+  - Certificate Chains
+  - Trust Stores
+  - Key Stores
+  - Certificate Issuance
+  - Certificate Renewal
+  - Certificate Revocation
+  - CRL
+  - OCSP
+  - Hostname Verification
+  - Certificate Pinning
+  - Certificate and Private Key Lifecycle
+- level1: Java KeyStore
+  level2:
+  - KeyStore in Java
+  - PKCS12
+  - JKS
+  - JCEKS
+  - PKCS11
+  - KeyStore Entries
+  - PrivateKeyEntry
+  - SecretKeyEntry
+  - TrustedCertificateEntry
+  - KeyStore Password
+  - Key Password
+  - TrustStore
+  - Loading and Saving KeyStores
+  - Managing KeyStores in Deployment
+- level1: Java Cryptography Architecture
+  level2:
+  - What Is JCA
+  - Security Providers
+  - SecureRandom
+  - MessageDigest
+  - Signature
+  - Cipher
+  - Mac
+  - KDF
+  - KEM
+  - KeyFactory
+  - SecretKeyFactory
+  - KeyPairGenerator
+  - KeyGenerator
+  - KeyAgreement
+  - CertificateFactory
+- level1: Algorithms and Providers
+  level2:
+  - Algorithm Selection
+  - Provider Selection
+  - Algorithm Names
+  - Transformations
+  - Algorithm Parameters
+  - Key Size
+  - Provider Capabilities
+  - Provider Updates
+  - FIPS Mode
+  - Deprecated Algorithms
+  - Algorithm Agility
+  - JDK Cryptographic Policies
+  - Checking Providers at Runtime
+  - Avoiding Non-Standard Provider Behavior
+- level1: Passwords and Cryptographic Keys
+  level2:
+  - Passwords Are Not Encryption Keys
+  - Password Hashing
+  - Password Verification
+  - Salt and Pepper
+  - Password-Derived Keys
+  - Deriving Keys from Passphrases
+  - Credential Storage
+  - Credential Rotation
+  - Encryption Key Storage
+  - Separating Password Policy and Key Policy
+  - Never Log Passwords
+  - Never Include Passwords in Plaintext Backups
+- level1: Secrets and Keys
+  level2:
+  - What Is a Secret
+  - Secrets vs. Keys
+  - API Credentials
+  - Database Passwords
+  - Signing Secrets
+  - Encryption Keys
+  - Token Signing Keys
+  - Secrets Manager
+  - Dynamic Secrets
+  - Secret Leases
+  - Secret Rotation
+  - Secret Revocation
+  - Secret Access Auditing
+  - When to Move Secrets to KMS
+- level1: Key Access Control
+  level2:
+  - Key Access Policies
+  - Machine Identities Accessing Keys
+  - Human Access to Keys
+  - Role-Based Key Access
+  - Attribute-Based Key Access
+  - Read Key Permission
+  - Use Key Permission
+  - Export Key Permission
+  - Rotate Key Permission
+  - Destroy Key Permission
+  - Break-Glass Key Access
+  - Just-in-Time Access
+  - Access Reviews
+  - Deny by Default
+- level1: Auditing and Monitoring
+  level2:
+  - Key Management Auditing
+  - Key Created Event
+  - Key Accessed Event
+  - Key Used Event
+  - Key Rotated Event
+  - Key Revoked Event
+  - Key Destroyed Event
+  - Failed Key Access
+  - Unexpected Exports
+  - Unexpected Region Access
+  - Audit Record Integrity
+  - Audit Retention
+  - Alerting on Key Misuse
+  - Correlating Audits with Incidents
+- level1: Automation and Operations
+  level2:
+  - Automated Key Rotation
+  - Automated Certificate Renewal
+  - Key Provisioning Pipelines
+  - Key Deployment Pipelines
+  - Key Version Rollout
+  - Dual-Read Rotation
+  - Rotation Rollback
+  - Rotation Schedulers
+  - Handling Rotation Failures
+  - Drift Detection
+  - Key Compromise Runbook
+  - Key Recovery Runbook
+  - Certificate Expiry Runbook
+  - Operator Approval
+- level1: Key Management Testing
+  level2:
+  - Testing Key Generation
+  - Testing Key Storage
+  - Testing Key Access Denial
+  - Testing Encryption and Decryption
+  - Testing Signature Verification
+  - Testing Key Rotation
+  - Testing Old-Key Decryption
+  - Testing Key Revocation
+  - Testing Key Recovery
+  - Testing Key Destruction
+  - Testing Certificate Renewal
+  - Testing Provider Compatibility
+  - Testing Failures When KMS Is Unavailable
+  - Testing Audit Events
+- level1: Standards and Assurance
+  level2:
+  - NIST SP 800-57
+  - Key Lifecycle per NIST
+  - Key Management Policy per NIST
+  - OWASP Key Management Cheat Sheet
+  - OWASP Cryptographic Storage Cheat Sheet
+  - ASVS Cryptography Requirements
+  - FIPS 140 Boundary
+  - Compliance Evidence
+  - Risk-Based Cryptoperiods
+  - Control Objectives and Implementation
+  - Security Review of Key Systems
+  - Mapping Policies to Tests
+- level1: Design Case Studies
+  level2:
+  - Designing Database Encryption
+  - Designing Envelope Encryption
+  - Designing Zero-Downtime Key Rotation
+  - Designing Key Compromise Response
+  - Designing Certificate Lifecycle
+  - Designing KMS Integration
+  - Designing the HSM Boundary
+  - Designing Multi-Tenant Keys
+  - Designing Multi-Region Keys
+  - Designing Key Recovery
+  - Designing Key Usage Auditing
+  - Designing Java KeyStore Deployment
+- level1: Capstone Practice
+  level2:
+  - Generate an AES Key with SecureRandom
+  - Encrypt with AES-GCM
+  - Store Ciphertext with Key Version
+  - Wrap a DEK with a KEK
+  - Read Keys from a KeyStore
+  - Sign and Verify Data
+  - Rotate Keys with Write-New Read-Old
+  - Revoke a Compromised Key
+  - Recover a Key from Backup
+  - Destroy Keys Safely
+  - Write a Key Management Policy
+  - Build a Key Inventory
+  - Production Key Readiness Checklist

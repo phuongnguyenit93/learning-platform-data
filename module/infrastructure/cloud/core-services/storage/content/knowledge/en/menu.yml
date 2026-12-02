@@ -1,0 +1,337 @@
+menu:
+- level1: Cloud Storage Foundations
+  level2:
+  - Role of storage in cloud architecture
+  - Distinguishing object, block, and file storage
+  - Persistent storage, ephemeral storage, and lifecycle boundaries
+  - Capacity, throughput, IOPS, and latency
+  - Data durability, availability, and SLAs
+  - Storage classes, access tiers, and pricing models
+  - Choosing a storage type based on application requirements
+- level1: Distributed Storage Architecture
+  level2:
+  - Storage service control plane and data plane
+  - Data partitioning, placement, and failure domains
+  - Data replication and erasure coding
+  - Quorum and trade-offs between consistency and availability
+  - Roles of metadata services and data nodes
+  - Read repair, rebalancing, and replica recovery
+  - Resource limits, quotas, and capacity scaling
+- level1: Consistency and Concurrency
+  level2:
+  - Read-after-write, overwrite, and delete consistency
+  - Consistency differences across GET, LIST, and metadata operations
+  - Single-operation atomicity and transaction limits
+  - Conditional requests with ETag and generation
+  - Optimistic concurrency and preventing lost updates
+  - Leases, distributed locks, and limits of storage-based coordination
+  - Designing idempotency for write and delete operations
+- level1: Object Storage
+  level2:
+  - Buckets, containers, objects, and keys
+  - Flat namespaces, prefixes, and virtual folder models
+  - PUT, GET, HEAD, LIST, COPY, and DELETE
+  - Paginating large object listings
+  - System metadata, custom metadata, and object tags
+  - Range requests and partial object reads
+  - Multipart uploads, completion, and aborting in-progress uploads
+  - Size limits, request rate limits, and batch operations
+  - Object storage vs. POSIX filesystem semantics
+- level1: Block Storage
+  level2:
+  - Volumes, block devices, and filesystems
+  - Network-attached volumes vs. local instance storage
+  - Provisioning, attaching, detaching, and formatting volumes
+  - Single-attach and multi-attach access modes
+  - Disk types, provisioned IOPS, and throughput
+  - Crash-consistent and application-consistent snapshots
+  - Safely resizing volumes and filesystems
+  - TRIM, volume encryption, and data deletion on block storage
+- level1: File Storage
+  level2:
+  - Shared filesystems and mount models
+  - NFS vs. SMB protocols and semantic differences
+  - POSIX permissions, ACLs, and identity mapping
+  - File locking, client-side caching, and write synchronization
+  - Directories, inodes, small files, and metadata limits
+  - Throughput, latency, and choosing performance tiers
+  - Filesystem snapshots and file recovery
+  - File storage for shared workloads and legacy applications
+- level1: Container and Ephemeral Storage
+  level2:
+  - Container writable layers, ephemeral volumes, and persistent volumes
+  - PersistentVolume, PersistentVolumeClaim, and StorageClass
+  - CSI drivers and the volume provisioning workflow
+  - Access modes, volume binding, and topology
+  - Reclaim policies and data loss risks when deleting workloads
+  - Snapshots, cloning, and volume expansion in Kubernetes
+  - Choosing object, block, or file storage for container workloads
+- level1: Data and Metadata Design
+  level2:
+  - Naming buckets, containers, and storage resources
+  - Designing object keys by tenant, time, and data domain
+  - Prefix partitioning, hotspots, and load distribution
+  - Choosing file formats, compression, and object sizes
+  - Compacting small files and optimizing analytics datasets
+  - Designing metadata and tags for search and governance
+  - Manifests, reference catalogs, and handling orphaned objects
+  - Format versioning conventions and data compatibility
+- level1: Access Protocols and Data Transfer
+  level2:
+  - REST APIs, SDKs, and command-line tools
+  - Endpoints, regions, and selecting access paths
+  - Request signing, clock skew, and credential expiration
+  - Pre-signed URLs and time-bound access grants
+  - Direct browser uploads and CORS configuration
+  - Resumable transfers and parallel data transfers
+  - Server-side copy and cross-region data transfers
+  - Batch operations, storage gateways, and offline data transfer
+- level1: Identity and Authorization
+  level2:
+  - Shared responsibility in storage security
+  - Identity policies, resource policies, and ACLs
+  - Designing least privilege by action and prefix
+  - Service identities, workload identities, and credential chains
+  - Managing public access and preventing accidental exposure
+  - Isolating tenants and separating environments
+  - Cross-account, cross-project, and cross-subscription access
+  - Evaluating effective permissions and troubleshooting Access Denied errors
+- level1: Storage Networking
+  level2:
+  - Public endpoints, private endpoints, and service endpoints
+  - Routing and DNS resolution for private storage access
+  - Firewalls, network rules, and source access restrictions
+  - TLS, certificates, and secure transport policies
+  - Accessing cloud storage from corporate networks over hybrid links
+  - Cross-region transfers and data egress cost impacts
+  - CDNs, origin access controls, and caching object storage content
+- level1: Encryption and Key Management
+  level2:
+  - Encryption in transit and encryption at rest
+  - Provider-managed keys vs. customer-managed keys
+  - Envelope encryption and KMS integration
+  - Key usage permissions and their relationship to storage permissions
+  - Client-side encryption and managing encryption metadata
+  - Key rotation, re-keying, and re-encrypting data
+  - Disabled keys, deleted keys, and recovery scenarios
+  - Storing access secrets and preventing credential leaks
+- level1: Data Governance and Protection
+  level2:
+  - Classifying data and applying sensitivity labels
+  - Data residency, storage locations, and replication paths
+  - Retention policies and data retention periods
+  - WORM, object lock, and legal holds
+  - Retention locks vs. object delete permissions
+  - Soft delete, deletion protection, and ransomware defense
+  - Audit trails for data access, policy changes, and admin actions
+  - Data deletion workflows and verifying deletion scope
+- level1: Data Integrity
+  level2:
+  - Checksums during upload, download, and long-term storage
+  - Distinguishing checksums, ETags, and version identifiers
+  - Integrity verification for multipart uploads
+  - Detecting missing, duplicate, and corrupted data
+  - Verifying integrity after copy, replication, and migration
+  - Reconciling data using inventories, manifests, and checksums
+  - Designing verifiable data repair workflows
+- level1: Versioning and Data Lifecycle
+  level2:
+  - Versioning and identifying individual object versions
+  - Delete markers, noncurrent versions, and object recovery
+  - Lifecycle rules by data age, prefix, and tags
+  - Storage class transitions and minimum storage duration rules
+  - Archive tiers, restore latencies, and rehydration workflows
+  - Expiring noncurrent versions and incomplete multipart uploads
+  - Checking conflicts among lifecycle, retention, and replication rules
+- level1: Backup and Recovery
+  level2:
+  - Distinguishing backups, snapshots, versioning, and replication
+  - Defining RPO, RTO, and protected data scope
+  - Full backups, incremental backups, and consistency groups
+  - Quiescing applications and capturing consistent copies
+  - Backup schedules, retention, and backup vaults
+  - Cross-account isolated backups and immutable backup locks
+  - Restoring files, objects, volumes, and entire workloads
+  - Drilling restores and verifying data post-recovery
+- level1: Availability and Disaster Recovery
+  level2:
+  - Designing storage across zones, regions, and failure domains
+  - Synchronous replication vs. asynchronous replication
+  - Replicating objects while preserving metadata, versions, and permissions
+  - Monitoring replication lag and handling replication failures
+  - Active-passive and active-active storage architectures
+  - Failover, failback, and managing data conflicts
+  - Building recovery runbooks for zone or region outages
+  - Evaluating SLA limits and validating recovery objectives
+- level1: Performance and Capacity Planning
+  level2:
+  - Characterizing workloads by object size, frequency, and access pattern
+  - Sequential reads vs. random reads and impact on storage types
+  - Benchmarking IOPS, throughput, and percentile latency
+  - Tuning request sizes, batching, and concurrency levels
+  - Connection pools, keep-alive, and network distance
+  - Read caches, write buffers, and correctness limits
+  - Throttling, burst credits, and client-side rate limits
+  - Detecting hotspots and bottlenecks in network, disk, or metadata
+  - Planning capacity growth and headroom
+- level1: Cost and Resource Optimization
+  level2:
+  - Modeling total cost across capacity, requests, retrieval, and egress
+  - Comparing access tiers against actual access patterns
+  - Costs of versioning, snapshots, backups, and replication
+  - Archive retrieval fees, minimum storage durations, and early deletion charges
+  - Cleaning up unattached volumes, stale snapshots, and unused objects
+  - Allocating storage costs by tenant, team, and environment
+  - Budgets, anomaly alerts, and growth controls
+  - Balancing cost savings with performance and recovery requirements
+- level1: Observability and Operations
+  level2:
+  - Capacity, object count, request rate, and error metrics
+  - Latency, IOPS, throughput, and saturation metrics
+  - Access logs, audit logs, and request ID correlation
+  - Tracking storage operations in distributed tracing
+  - SLI dashboards and SLO-based alerting
+  - Storage inventories and configuration drift detection
+  - Troubleshooting timeouts, throttling, and service unavailability
+  - Troubleshooting permission, encryption key, and network errors
+  - Operational runbooks, escalation, and post-incident reviews
+- level1: Storage Infrastructure Automation
+  level2:
+  - Declaring buckets, volumes, and filesystems with infrastructure as code
+  - Reusing configurations across environments and regions
+  - Managing policies, lifecycles, encryption, and replication as code
+  - Referencing keys and identities without embedding secrets
+  - Importing existing resources and detecting configuration drift
+  - Guarding destructive changes and protecting data during teardowns
+  - Policy as code and validating storage configs in CI/CD
+- level1: Migration and Hybrid Storage
+  level2:
+  - Surveying data sources, permissions, volumes, and cutover windows
+  - Choosing online transfer, offline transfer, or storage gateways
+  - Planning path, metadata, and permission mapping
+  - Migrating in batches and syncing incremental deltas
+  - Bandwidth throttling, retries, and tracking migration progress
+  - Reconciling source and target data before cutover
+  - Cutover, rollback, and decommissioning source stores
+  - Evaluating compatibility when migrating across cloud providers
+- level1: Amazon S3
+  level2:
+  - S3 bucket regions, object keys, and endpoint types
+  - S3 storage classes and selecting by access pattern
+  - S3 IAM, bucket policies, access points, and Block Public Access
+  - S3 versioning, lifecycle rules, and Object Lock
+  - S3 multipart upload, checksums, and presigned URLs
+  - S3 replication, inventory, and Batch Operations
+  - S3 event notifications and object event processing
+  - Integrating S3 with CDNs, private networking, and access logging
+- level1: AWS Block and File Storage
+  level2:
+  - Choosing Amazon EBS, instance store, EFS, or FSx
+  - EBS volume types and configuring IOPS and throughput
+  - EBS snapshots, encryption, and volume resizing
+  - 'Amazon EFS: mount targets, access points, and performance modes'
+  - EFS lifecycle, NFS access, and permission management
+  - Choosing Amazon FSx variants by workload filesystem
+  - Backing up, monitoring, and recovering EBS, EFS, and FSx
+- level1: Azure Blob Storage
+  level2:
+  - Storage accounts, blob containers, and resource hierarchy
+  - Block blobs, append blobs, and page blobs
+  - Access tiers and redundancy models in Azure Storage
+  - Microsoft Entra ID, Azure RBAC, and shared access signatures
+  - Azure Blob versioning, soft delete, and immutable storage
+  - Azure Blob lifecycle, archive tier, and rehydration
+  - Block uploads, checksums, and copying blobs
+  - Blob events, private endpoints, and monitoring
+- level1: Azure Block and File Storage
+  level2:
+  - Choosing Azure Managed Disks, Azure Files, or Azure NetApp Files
+  - Managed disk tiers, performance, and redundancy options
+  - Snapshots, disk encryption, and resizing Managed Disks
+  - Azure Files via SMB and NFS and access authentication
+  - Azure File Sync and hybrid file storage
+  - 'Azure Data Lake Storage: hierarchical namespace and ACLs'
+  - Backup, recovery, and observability for disks, files, and data lakes
+- level1: Google Cloud Storage
+  level2:
+  - Bucket locations, object generations, and metagenerations
+  - Storage classes, Autoclass, and lifecycle management
+  - Cloud Storage IAM, uniform bucket-level access, and public access prevention
+  - Signed URLs, signed policies, and resumable uploads
+  - Versioning, soft delete, retention policies, and object holds
+  - Checksums, preconditions, and composing objects
+  - Cloud Storage notifications and handling object changes
+  - Private access, audit logs, and monitoring Cloud Storage
+- level1: Google Cloud Block and File Storage
+  level2:
+  - Choosing Persistent Disk, Hyperdisk, Local SSD, or Filestore
+  - Block storage types and workload performance tuning
+  - Attaching disks, resizing, and data lifecycle management
+  - Snapshot schedules, consistency, and disk recovery
+  - Filestore tiers, NFS mounts, and access permissions
+  - Designing zonal, regional, and resilient disk and file topologies
+  - Backup, monitoring, and cost control for disks and Filestore
+- level1: Storage Integration in Java
+  level2:
+  - Designing storage interfaces and provider dependency boundaries
+  - Initializing AWS SDK for Java, Azure SDK, and Google Cloud clients
+  - Configuring regions, endpoints, and credential providers
+  - Client lifecycles, connection pools, and resource cleanup
+  - Synchronous, asynchronous, and reactive storage APIs
+  - Streaming data with InputStream, OutputStream, and NIO
+  - Handling metadata, Content-Type, and Content-Disposition
+  - Mapping SDK exceptions to contextual business errors
+  - Integrating storage configuration in Spring Boot applications
+- level1: Upload and Download Flows in Java
+  level2:
+  - Designing APIs to initiate uploads and issue pre-signed URLs
+  - Backend-proxied uploads and payload size enforcement
+  - Parallel multipart uploads and cleaning up aborted uploads
+  - Resumable uploads and recovering after interruptions
+  - Streaming downloads and supporting HTTP Range requests
+  - Backpressure, cancellation, and memory bounds
+  - Verifying checksums and conditional requests in Java code
+  - Validating file types, isolating content, and malware scanning flows
+  - Authorizing downloads per tenant and preventing object key leaks
+- level1: Reliability of Storage Integrations
+  level2:
+  - Configuring connect timeouts, read timeouts, and total call deadlines
+  - Classifying retryable vs. non-retryable errors
+  - Exponential backoff, jitter, and retry budgets
+  - Idempotency keys and handling indeterminate write outcomes
+  - Concurrency limits, bulkheads, and circuit breakers
+  - Consuming storage events with at-least-once delivery
+  - Deduplicating events, handling out-of-order delivery, and preventing loops
+  - Coordinating object writes with reference metadata in the application
+  - Compensating failed operations and garbage-collecting orphaned objects
+- level1: Testing Storage Solutions
+  level2:
+  - Unit testing via storage interfaces and fake implementations
+  - Integration testing with emulators or isolated cloud environments
+  - Limitations of emulators compared to live cloud services
+  - Contract testing for metadata, versioning, and conditional writes
+  - Testing access policies, expired URLs, and tenant isolation
+  - Testing network faults, timeouts, retries, and aborted multipart uploads
+  - Load testing with realistic object size distributions and traffic
+  - Testing restores, failovers, and data integrity reconciliation
+  - Cleaning up test resources and bounding environment costs
+- level1: Storage Application Design Patterns
+  level2:
+  - Multi-tenant file repository with per-user access controls
+  - Distributing images, videos, and documents via object storage and CDN
+  - Ingestion pipelines and event-driven asynchronous processing
+  - Storing logs, analytics data, and raw vs. curated data zones
+  - Shared data exchange areas via shared filesystems
+  - Content-addressable immutable storage by checksum
+  - Designing multi-cloud storage layers and portability limits
+  - Reviewing architecture across security, performance, cost, and recovery
+- level1: Capstone Practice
+  level2:
+  - Building a selection matrix across object, block, and file for sample workloads
+  - Designing a private bucket with encryption, lifecycle rules, and auditing
+  - Building a Java service for uploads, downloads, and pre-signed URLs
+  - Adding multipart upload, checksums, and optimistic concurrency control
+  - Integrating storage events with idempotent processing
+  - Migrating a sample dataset and producing a reconciliation report
+  - Drilling data recovery after accidental deletion and zone outage
+  - Load testing, estimating costs, and completing operational runbooks

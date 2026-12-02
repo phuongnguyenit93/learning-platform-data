@@ -1,0 +1,340 @@
+menu:
+- level1: Orientation
+  level2:
+  - Java 15 capabilities still relevant in modern Java
+  - Text blocks, dynamic code, digital signatures, and garbage collectors
+  - Distinguishing language features, standard APIs, and JVM mechanisms
+  - Selecting source levels, libraries, and runtimes for examples
+  - Reading current Javadoc and API Since milestones
+  - Choosing a supported JDK to practice features still applicable today
+- level1: Text Block Syntax
+  level2:
+  - Text blocks and multi-line string literals
+  - Opening and closing delimiters with triple double-quotes
+  - Mandatory line terminator after the opening delimiter
+  - Closing delimiter placement and trailing newline behavior
+  - Empty text blocks and single-line content
+  - Using text blocks in expressions, arguments, and string constants
+  - String values, immutability, and string interning
+  - Content equality between text blocks and classic string literals
+  - Diagnosing malformed opening, closing, or newline syntax
+- level1: Whitespace Handling
+  level2:
+  - Incidental indentation whitespace vs. essential content whitespace
+  - How common leading indentation is determined
+  - Role of the closing delimiter line in indentation calculation
+  - Blank lines, final lines, and the left margin
+  - Trailing whitespace removal per line
+  - Mixing tabs and spaces and its effect on output
+  - Preserving relative indentation in HTML, JSON, or source snippets
+  - Normalizing CR, LF, and CRLF line endings in text blocks
+  - 'Processing order: line normalization, re-indentation, and escape translation'
+  - Compiler warnings with -Xlint:text-blocks
+  - Inspecting string length, code points, and invisible characters
+- level1: Escapes in Text Blocks
+  level2:
+  - Single, consecutive, and escaped double-quote delimiters
+  - Backslashes and file or regex paths
+  - Line-continuation escapes (\) to join source lines
+  - The \s escape for preserving essential trailing spaces
+  - Standard \n, \r, \t, and control character escapes
+  - Octal escapes and representation limits
+  - When Unicode escapes are processed in source code
+  - Distinguishing literal characters in data from escape sequences
+  - Embedding snippets that contain text blocks inside another text block
+  - Testing trailing newlines, trailing spaces, and embedded quotes
+- level1: String APIs
+  level2:
+  - String.formatted using the format template as the receiver
+  - Placeholders, argument indices, and argument types
+  - Width, precision, and literal percent signs
+  - Default Locale effects vs. explicit Locale formatting
+  - IllegalFormatException and invalid format strings
+  - String.stripIndent for externally supplied multi-line text
+  - Blank lines, common margin, and newlines in stripIndent
+  - String.translateEscapes for runtime escape processing
+  - Valid escapes, malformed escapes, and IllegalArgumentException
+  - Limits of Unicode escape handling in translateEscapes
+  - Combining formatted, stripIndent, indent, and transform
+  - Distinguishing text blocks, formatting, and string interpolation
+- level1: Text Applications
+  level2:
+  - Multi-line SQL parameterized safely with PreparedStatement
+  - JSON, XML, HTML, and boundaries between strings and parsers
+  - Multi-line regular expressions and nested escape layers
+  - Email templates, notifications, and multilingual payloads
+  - Readable test fixtures authored with text blocks
+  - Exact string assertions vs. deliberate output normalization
+  - Choosing text blocks vs. external resource files by payload size
+  - Keeping formatting stable when IDEs auto-indent code
+  - Never concatenating unvalidated input into queries or markup
+- level1: Utility APIs
+  level2:
+  - CharSequence.isEmpty and the zero-length contract
+  - Using CharSequence::isEmpty method references in pipelines
+  - Distinguishing empty, blank, and null character sequences
+  - Custom CharSequence implementations and default method conflicts
+  - Math.absExact for int and long
+  - Integer.MIN_VALUE, Long.MIN_VALUE, and asymmetric integer ranges
+  - ArithmeticException when absolute values overflow
+  - StrictMath.absExact and deterministic math contracts
+  - Byte.describeConstable and Short.describeConstable
+  - Constant descriptors vs. runtime value conversions
+  - Testing integer boundaries and mutable CharSequence inputs
+- level1: Unicode and Text Processing
+  level2:
+  - Code units, code points, and user-perceived grapheme clusters
+  - Character, UnicodeScript, and JDK Unicode version updates
+  - Normalizer and canonical vs. compatibility representations
+  - Bidi and bidirectional text handling
+  - Regular expressions with Unicode properties and grapheme clusters
+  - Why visual length differs from String.length
+  - Testing Vietnamese diacritics, emojis, and supplementary characters
+  - Keeping encodings explicit at file and network boundaries
+- level1: Hidden Classes
+  level2:
+  - Hidden classes and supporting runtime-generated code
+  - Distinguishing hidden classes from normal classes and VM-anonymous classes
+  - Using hidden-class instances via public interfaces or supertypes
+  - Restrictions on referencing hidden classes by name from other bytecode
+  - Class.isHidden and identifying hidden classes at runtime
+  - Runtime names, binary names, and descriptors of hidden classes
+  - Behavior with Class.forName and ClassLoader.loadClass
+  - Reflection on an already-obtained hidden Class object
+  - Nominal descriptor limits with describeConstable
+  - Applications in lambdas, adapters, and code-generation frameworks
+- level1: Defining Hidden Classes
+  level2:
+  - MethodHandles.Lookup and access-checking contexts
+  - Full-privilege lookup requirements
+  - Lookup.defineHiddenClass and class-file byte arrays
+  - Same-package constraint with the lookup class
+  - Class-file version and bytecode verification rules
+  - Returned Lookup object and lookupClass of the new hidden class
+  - The initialize parameter and when class initialization runs
+  - Instantiating hidden classes via constructor MethodHandles
+  - Invoking methods through public interfaces or MethodHandles
+  - ClassFormatError, VerifyError, and class version errors
+  - IllegalAccessException, IllegalArgumentException, and linkage failures
+- level1: Access Control and Nests
+  level2:
+  - Nest hosts, nest members, and private member access
+  - ClassOption.NESTMATE when defining hidden classes
+  - Relationship between the lookup class's nest and the hidden class
+  - Distinguishing lookup privileges from generated code privileges
+  - Packages, modules, protection domains, and class loaders
+  - Accessing resources belonging to the target module
+  - Risks of leaking privileged Lookup objects
+  - Testing valid nestmate access, package mismatches, and missing privileges
+- level1: Hidden Class Lifecycle
+  level2:
+  - References to Class objects, instances, and MethodHandles
+  - Independent class unloading separate from the defining class loader
+  - ClassOption.STRONG and binding lifetime to the class loader
+  - Caches, strong references, and unintended class retention
+  - Distinguishing heap memory from metaspace
+  - Limits on instrumentation, redefinition, and retransformation
+  - Appearance in stack traces and diagnostic tools
+  - Limitations on class-name-based serialization and deserialization
+  - Verifying class unloading using multiple observability signals
+- level1: Initialization and Code Generation
+  level2:
+  - Lookup.ensureInitialized and on-demand class initialization
+  - Distinguishing class loading, linking, and initialization
+  - Access checks required to initialize a target class
+  - Static initializers and initialization dependency cycles
+  - ExceptionInInitializerError and permanent failure state on subsequent uses
+  - Limitations with primitive, void, and array classes
+  - Structuring bytecode generators with clean public type contracts
+  - Trust boundary between external data and executable generated bytecode
+  - Checking bytecode library compatibility against the target JDK
+  - Benchmarking definition, linkage, and steady-state invocation costs
+- level1: EdDSA Overview
+  level2:
+  - Digital signatures and verifying integrity and authenticity
+  - EdDSA per RFC 8032
+  - Ed25519, Ed448, and selecting the right curve algorithm
+  - Distinguishing digital signatures, key exchange, and encryption
+  - Roles of private keys, public keys, and message payloads
+  - JCA providers and algorithm availability
+  - Standard algorithm names for KeyPairGenerator, KeyFactory, and Signature
+  - Security boundary between a valid signature and trusted identity
+- level1: EdEC Keys
+  level2:
+  - KeyPairGenerator and generating EdEC key pairs
+  - NamedParameterSpec.ED25519 and ED448
+  - EdECKey and curve parameter specifications
+  - EdECPublicKey, EdECPrivateKey, and key representations
+  - EdECPoint with x-parity and y-coordinate
+  - EdECPublicKeySpec and EdECPrivateKeySpec
+  - KeyFactory and converting between keys and key specs
+  - X.509 SubjectPublicKeyInfo and PKCS#8 encodings
+  - Distinguishing raw key bytes from wrapped key encodings
+  - Optional from getBytes and non-extractable private keys
+  - Storing keys securely with strict access controls
+  - Testing wrong key types, truncated bytes, and invalid encodings
+- level1: Signing and Verification
+  level2:
+  - Signature.getInstance and provider selection
+  - initSign, update, and sign lifecycle
+  - initVerify, update, and verify lifecycle
+  - Byte-array signatures and Base64 encoding for transport
+  - Ensuring identical byte sequences during signing and verification
+  - Charsets, text normalization, and canonical message bytes
+  - Streaming data updates via byte chunks or ByteBuffer
+  - Distinguishing false verification results from SignatureException
+  - InvalidKeyException and unsupported algorithm errors
+  - Signature instance state after signing or verifying
+  - Never sharing mutable Signature instances across threads
+- level1: EdDSA Parameters
+  level2:
+  - EdDSAParameterSpec and configuring Signature parameters
+  - Pure, prehash, and context-bound EdDSA modes
+  - Ed25519, Ed25519ctx, and Ed25519ph parameter rules
+  - Ed448, Ed448ph, and context usage rules
+  - Difference between an absent context and an empty context
+  - Context byte-length limits
+  - Protocol-level prehash mode vs. manually hashing the message
+  - Aligning identical EdDSA parameters on signer and verifier sides
+  - Testing mismatched modes, contexts, and tampered messages
+- level1: Signature Integration
+  level2:
+  - Canonicalizing signed message payloads unambiguously
+  - Distributing public keys and authenticating key origins
+  - Key identifiers, format versioning, and key rotation
+  - Binding purpose, context, and expiration per protocol
+  - Replay protection when freshness guarantees are required
+  - Verifying interoperability with external libraries and languages
+  - Standard test vectors and negative tamper tests
+  - Avoiding logging private keys or sensitive signed payloads
+  - Handling errors strictly without bypassing verification
+- level1: UDP and Datagrams
+  level2:
+  - DatagramSocket and UDP send/receive semantics
+  - DatagramPacket, target addresses, and packet boundaries
+  - Binding local addresses, ports, and socket lifecycles
+  - connect, disconnect, and peer address filtering
+  - Unreliability, reordering, and duplicate packet risks in UDP
+  - Receive buffers, packet lengths, and truncated datagrams
+  - Configuring receive timeouts with SO_TIMEOUT
+  - setOption, getOption, and supportedOptions
+  - Closing sockets properly to release OS resources
+  - Relying on public APIs rather than internal JDK socket implementations
+- level1: Controlling UDP I/O
+  level2:
+  - Blocking receive calls and thread coordination
+  - DatagramSocket combined with DatagramChannel
+  - Distinguishing blocking and non-blocking UDP I/O
+  - Closing or cancelling blocked I/O operations per API contract
+  - Multicast with DatagramChannel and NetworkInterface
+  - MembershipKey and multicast group membership lifecycles
+  - Payload limits, MTU, and IP fragmentation
+  - Application-level timeouts, sequence numbers, and acks when needed
+  - Testing packet loss, duplicates, wrong peers, and zero-length packets
+  - Testing port-in-use, permission errors, and invalid addresses
+- level1: Protocol Families
+  level2:
+  - SocketChannel.open with ProtocolFamily
+  - ServerSocketChannel.open with ProtocolFamily
+  - StandardProtocolFamily.INET and INET6
+  - Relationship between protocol family and bind/connect addresses
+  - SelectorProvider and opening channels for a specific protocol family
+  - UnsupportedOperationException when a platform lacks protocol support
+  - Testing IPv4, IPv6, and dual-stack configurations
+  - Configuring blocking modes and managing channel lifecycles
+  - Maintaining OS portability by probing actual runtime capabilities
+- level1: Low-Latency Garbage Collection
+  level2:
+  - Pause times, throughput, and memory footprint trade-offs
+  - Concurrent garbage collection alongside application threads
+  - Live set size, allocation rate, and memory headroom
+  - Tail latency vs. raw GC pause duration
+  - CPU overhead of concurrent background GC work
+  - Impact of container CPU and memory limits on low-latency GCs
+  - Choosing a collector based on measured application SLOs
+  - Verifying collector support in your target JDK distribution
+- level1: ZGC
+  level2:
+  - Low-latency design goals of the Z Garbage Collector
+  - Concurrent marking, relocation, and pointer coloring
+  - Selecting ZGC modes supported by your current JDK
+  - Enabling ZGC with -XX:+UseZGC on supported JDKs
+  - Max heap sizing and headroom requirements
+  - Balancing allocation rate against concurrent reclamation speed
+  - Soft max heap limits and uncommitting idle memory
+  - Allocation stalls and signs of resource exhaustion
+  - Reading GC logs to verify pause and latency targets
+  - Measuring CPU, RSS, and heap usage under realistic load
+- level1: Shenandoah GC
+  level2:
+  - Low-pause collection goals of Shenandoah
+  - Concurrent marking, evacuation, and reference updating
+  - Read/write barriers and runtime execution overhead
+  - Availability across JDK vendors, operating systems, and architectures
+  - Enabling -XX:+UseShenandoahGC on supported distributions
+  - Heuristics and options supported on your target JDK
+  - Regions, free headroom, and allocation pacing
+  - Warning signs when the collector falls behind allocation rates
+  - Degenerated and Full GCs and their impact on tail latency
+  - Validating behavior with logs, representative load, and resource limits
+- level1: Benchmarking GC
+  level2:
+  - Building representative workloads and p95/p99 latency targets
+  - Warm-up, measurement windows, and run-to-run stability
+  - Holding datasets, hardware, and configs constant during comparisons
+  - Unified GC logging with -Xlog:gc and relevant tags
+  - Using JFR to correlate GC events, allocations, and app latency
+  - Tracking heap, metaspace, RSS, and CPU utilization
+  - Comparing G1, ZGC, and Shenandoah where supported
+  - Distinguishing memory leaks from load-driven heap growth
+  - Testing overload spikes and post-spike recovery
+  - Selecting minimal, evidence-backed JVM GC flags
+- level1: Diagnostics
+  level2:
+  - Reading Helpful NullPointerException messages to pinpoint failing expressions
+  - Limits when exceptions are constructed manually without JVM context
+  - Distinguishing bad data errors from programming bugs
+  - Diagnosing text blocks with compiler warnings and string assertions
+  - Diagnosing class-loading, bytecode verification, and lookup access errors
+  - Tracking hidden classes in thread dumps and stack traces
+  - Collecting logs, JFR recordings, and environment metadata before concluding
+  - Reducing failing cases to minimal reproducible examples
+  - Excluding sensitive data from diagnostic messages and logs
+- level1: Compatibility and Builds
+  level2:
+  - Source level, --release, and compile-time API availability
+  - Distinguishing compiler capabilities from runtime capabilities
+  - Checking bytecode versions of dependencies and code generators
+  - Compiler plugins, annotation processors, and instrumentation agents
+  - Module boundaries and lookup access during packaging
+  - Text resource files, charsets, and line endings in builds
+  - Cryptographic providers and runtime algorithm availability
+  - Choosing collectors and JVM flags to match deployment environments
+  - Running test suites on the exact target JDK
+  - Checking behavior changes in release notes for your current JDK
+- level1: Testing
+  level2:
+  - Text blocks with indentation, tabs, quotes, and trailing newlines
+  - formatted with wrong types, missing arguments, and differing Locales
+  - stripIndent and translateEscapes with boundary and malformed inputs
+  - Custom CharSequences and minimum signed integer edge cases
+  - Hidden classes with packages, access rights, and invalid class bytes
+  - Hidden class lifecycles, caches, and strong references retaining classes
+  - EdDSA with standard test vectors, wrong keys, wrong contexts, and corrupt signatures
+  - UDP sockets with timeouts, packet loss, and undersized buffers
+  - IPv4, IPv6, and unsupported protocol families
+  - GC behavior under steady load, ramp-up load, and constrained memory
+- level1: Hands-On Practice
+  level2:
+  - Refactoring multi-line strings into tested text blocks
+  - Authoring parameterized SQL and JSON test fixtures with text blocks
+  - Normalizing external text with stripIndent and translateEscapes
+  - Validating safe absolute values with absExact
+  - Generating runtime adapters using hidden classes and MethodHandles
+  - Measuring cache impact on hidden-class unloading
+  - Signing and verifying payloads with Ed25519 or Ed448
+  - Designing signed messages with a consistent protocol context
+  - Building a UDP echo service with timeouts and clean resource closing
+  - Testing IPv4 and IPv6 channels on supported platforms
+  - Comparing GC collectors with a reproducible benchmark scenario
+  - Capstone exercise combining still-relevant Java 15 features on a modern JDK

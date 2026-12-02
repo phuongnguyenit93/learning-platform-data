@@ -1,0 +1,277 @@
+menu:
+- level1: Overview
+  level2:
+  - What Memento Is and Its Place in Behavioral Design Patterns
+  - The Problem of Capturing and Restoring Object State
+  - Relationship Between Current State, Snapshots, and History
+  - Why State Restoration Must Preserve Encapsulation
+  - 'The Three Roles: Originator, Memento, and Caretaker'
+  - Use Cases, Benefits, and Costs of Memento
+  - Progression from a Single Snapshot to Undo and Redo
+- level1: Design Problem
+  level2:
+  - Identifying State That Needs Restoration in an Object
+  - Distinguishing Business State, Derived Data, and External Resources
+  - Analyzing State Persistence via Public Fields
+  - Analyzing External Reading and Reassigning of Internal Data
+  - Defining Responsibility Boundaries Between an Object and History Storage
+  - Choosing Restoration Granularity Based on User Needs
+  - Establishing Correctness Criteria for State Capture and Recovery
+- level1: Components
+  level2:
+  - 'Originator: Owning State and Creating Snapshots'
+  - 'Memento: Storing Information Needed for Recovery'
+  - 'Caretaker: Managing Snapshots and Deciding When to Use Them'
+  - 'Client: Coordinating Mutation and Restoration Operations'
+  - Narrow Interface for Caretaker and Privileged Access for Originator
+  - Ownership and Lifecycle Relationships Among Components
+  - Modeling Memento Structure with Class Diagrams
+  - Distinguishing Pattern Roles from Concrete Class Counts
+- level1: How It Works
+  level2:
+  - Creating a Snapshot at a Defined Point in Time
+  - Modifying State After Creating a Snapshot
+  - Storing and Selecting the Snapshot to Restore
+  - Letting Originator Restore Its Own Data from a Memento
+  - Modeling Create, Store, and Restore Flows with Sequence Diagrams
+  - Distinguishing Pre-Operation vs. Post-Operation Snapshots
+  - Separating Snapshot Data from History Metadata
+  - Limits of In-Memory Restoration Against External Side Effects
+- level1: Java Implementation
+  level2:
+  - Building an Originator with Clear Business Operations
+  - Designing Snapshot Creation and Restoration Methods
+  - Implementing Memento as a Static Nested Class with Proper Visibility
+  - Using a Marker Interface for Caretaker to Hold Mementos
+  - Designing Caretaker with Dedicated Types and Responsibilities
+  - Choosing a Regular Class or Record to Represent Snapshot Data
+  - Validating Memento Type and Origin Before Restoring
+  - Separating Pure Java Examples from UI and Storage
+  - Structuring Runnable Examples with Java 21
+- level1: Encapsulation
+  level2:
+  - Restricting What Data Caretaker Is Permitted to Observe
+  - Keeping Snapshot Interpretation and Restoration Inside Originator
+  - Distinguishing Public Metadata from Internal State
+  - Avoiding Getters and Setters That Expose All Memento Data
+  - Controlling Constructors to Prevent Arbitrary Snapshot Creation
+  - Distinguishing Java Access Control from Security Boundaries
+  - Weighing Encapsulation Trade-Offs When Using DTOs or Storage Formats
+- level1: Immutability
+  level2:
+  - Why a Snapshot Must Remain Unchanged Once Created
+  - Distinguishing final Variables from Immutable Objects
+  - Understanding Shallow Immutability of Records
+  - Protecting Mutable Components Inside Constructors
+  - Preventing Data Mutation Through Returned Values
+  - Distinguishing Unmodifiable Collections from Independent Copies
+  - Defining State Equality for Snapshots
+  - Recognizing equals and hashCode Risks When Components Remain Mutable
+- level1: Data Copying
+  level2:
+  - Distinguishing Shallow Copy from Deep Copy
+  - Handling Strings, Primitives, and Immutable Types
+  - Copying Arrays, Lists, Sets, and Maps
+  - Copying Mutable Elements Inside Collections
+  - Handling Nested Objects and Cyclic Object Graphs
+  - Preserving Shared References When Multiple Fields Point to One Object
+  - Distinguishing State Copies from Object Identity Clones
+  - Evaluating Copy Constructors, Mapping Functions, and Object.clone
+  - Verifying Independence on Both Creation and Restoration Paths
+- level1: Consistent Restoration
+  level2:
+  - Identifying Invariants That Originator Must Always Maintain
+  - Atomically Restoring Interdependent Fields
+  - Validating Snapshot Data Before Mutating Current State
+  - Restoring In-Place on an Existing Object vs. Replacing the Instance
+  - Preserving Object Identity When External Callers Hold References
+  - Recomputing Derived Data and Refreshing Caches
+  - Handling References to Objects That No Longer Exist
+  - Defining Change Notification Policies After Restoration
+- level1: History Management
+  level2:
+  - Choosing Stacks vs. Indexed Lists with a History Pointer
+  - Defining Initial State and Current Position
+  - Distinguishing Snapshot IDs, Sequence Numbers, and Timestamps
+  - Creating Manual Savepoints and Automatic Checkpoints
+  - Skipping History Entries for No-Op Operations
+  - Bounding History by Entry Count or Memory Footprint
+  - Evicting Old Snapshots and Releasing References
+  - Isolating History by Object, Document, or Session
+  - Clearing History When Closing or Switching Objects
+- level1: Undo and Redo
+  level2:
+  - Distinguishing Reverting to a Snapshot from Undoing an Operation
+  - Designing Dual Undo and Redo Stacks
+  - Designing a History List with a Current Pointer
+  - Saving Required State Before Performing Undo
+  - Restoring State When Performing Redo
+  - Clearing the Redo Branch When New Changes Occur in Linear History
+  - Handling Start and End History Boundaries
+  - Keeping canUndo and canRedo Synchronized with Actual State
+  - Grouping Multiple Changes into a Single Undoable Action
+  - Tracing Edit, Undo, Redo, and New Edit Sequences with State Tables
+- level1: History Variants
+  level2:
+  - Distinguishing Linear History from Branching History
+  - Modeling Parent-Child Relationships Between Versions
+  - Selecting Branches and Restoring Named Checkpoints
+  - Full-State Snapshots vs. Incremental Deltas
+  - Combining Periodic Full Snapshots with Delta Chains
+  - Complexity Trade-Offs of Selective State Restoration
+  - Deciding When Variants Are Needed vs. Keeping History Simple
+- level1: Combining with Command
+  level2:
+  - Distinguishing State Snapshots from Executable Request Objects
+  - Having Command Store a Memento Before Mutating Originator
+  - Using Memento When Inverse Operations Are Hard to Implement
+  - Choosing Between Re-Executing Commands and Restoring Post-Operation Snapshots
+  - Handling Redo for Operations Dependent on Time, Randomness, or External Data
+  - Managing a Single Command Affecting Multiple Objects
+  - Merging Commands and Standardizing Undo Boundaries
+  - Splitting Responsibilities Among Command, Memento, and History Manager
+- level1: Text Editor Example
+  level2:
+  - Identifying Text, Cursor, and Selection State
+  - Implementing Insert, Delete, and Replace Operations
+  - Creating Encapsulated Editor Snapshots
+  - Recording History Before or After Changes by Convention
+  - Performing Consecutive Undo and Redo Operations
+  - Testing New Edits After Undo
+  - Coalescing Keystrokes into Meaningful Undoable Actions
+  - Distinguishing Document Savepoints from Current History Position
+  - Demonstrating Behavior with Runnable Examples and Tests
+- level1: Graphics Canvas Example
+  level2:
+  - Identifying Shape State, Position, Size, and Z-Order
+  - Snapshotting a Single Shape vs. the Entire Canvas by Operation Scope
+  - Copying Mutable Shape Collections and Attributes
+  - Restoring Add, Delete, and Move Operations
+  - Preserving Links and Identities Between Graphical Objects
+  - Coalescing Drag-and-Drop Sequences into a Single Undo Step
+  - Evaluating Snapshot Cost as Shape Count Grows
+- level1: Java Swing
+  level2:
+  - Role of UndoableEdit and AbstractUndoableEdit
+  - 'StateEditable: Declaring How State Is Saved and Restored'
+  - 'StateEdit: Recording Pre-Edit and Post-Edit State'
+  - Ending a StateEdit and Redundant State Pruning
+  - 'UndoManager: Managing the Edit List and Undo/Redo Position'
+  - 'CompoundEdit: Grouping Multiple Edits into One Unit'
+  - Connecting UndoableEditListener to Swing Document Models
+  - Distinguishing UndoManager Guarantees from Thread Safety of Edited Objects
+- level1: Persistence
+  level2:
+  - Distinguishing In-Memory Mementos from Durable State Persistence
+  - Decoupling Snapshot Storage from Originator Logic
+  - Designing Persisted Payloads and Required Metadata
+  - Evaluating JSON, Binary Formats, and Java Serialization
+  - Handling External References and Non-Serializable Data
+  - Writing Complete Snapshots Atomically Before Making Them Visible
+  - Detecting Missing, Corrupted, or Unreadable Snapshot Data
+  - Loading and Validating Snapshots Before Restoration
+  - Defining Retention, Deletion, and Resource Cleanup Policies
+- level1: Version Compatibility
+  level2:
+  - Attaching Schema Versions to Snapshot Payloads
+  - Distinguishing Schema Version from History Sequence Number
+  - Handling Added, Renamed, and Removed State Fields
+  - Migrating Older Snapshots to the Current Model
+  - Checking Changes in Validation Rules and Business Constraints
+  - Rejecting Incompatible Snapshots with Clear Errors
+  - Testing Loading and Restoration Across Schema Versions
+- level1: Concurrency
+  level2:
+  - Detecting Inconsistent Snapshots During Concurrent Mutations
+  - Synchronizing Snapshot Capture and State Mutation
+  - Keeping Restoration and History Pointer Updates Within One Consistency Boundary
+  - Detecting Stale State with Version Numbers or Change Tokens
+  - Choosing Locking, Optimistic Version Checks, or Single-Thread Confinement
+  - Isolating History Across Multiple Users or Sessions
+  - Distinguishing Local Snapshots from Collaborative Editing Mechanisms
+  - Checking Deadlock Risks When One Operation Snapshots Multiple Objects
+- level1: Failure Handling
+  level2:
+  - Handling Snapshot Creation Errors Before a Business Operation Runs
+  - Handling Failed Mutations After Capturing a Pre-State Snapshot
+  - Preserving Current State When Restoration Data Is Invalid
+  - Keeping the History Pointer Unchanged When Restoration Fails
+  - Avoiding Half-Old, Half-New State on Exceptions
+  - Handling Notification or Side-Task Failures After Restoration
+  - Designing Error Messages and Controlled Retry Capabilities
+- level1: Performance
+  level2:
+  - Estimating Cost by State Size and History Length
+  - Measuring Snapshot Creation, Storage, and Restoration Time
+  - Evaluating Memory Allocation and Garbage Collection Pressure
+  - Capturing Only the State Needed for Restoration Requirements
+  - Sharing Immutable Structures to Reduce Copying
+  - Applying Copy-on-Write and Persistent Data Structures Where Appropriate
+  - Trade-Offs Among Full Snapshots, Deltas, and Periodic Checkpoints
+  - Coalescing Changes, Skipping Duplicate Snapshots, and Bounding History
+  - Profiling Before Introducing Complex Optimizations
+- level1: Sensitive Data
+  level2:
+  - Identifying Sensitive Data Retained in History
+  - Minimizing Captured Data to Strict Recovery Needs
+  - Controlling Permissions to Create, Read, and Restore Snapshots
+  - Preventing State Leaks via Logs and toString
+  - Protecting Out-of-Process Snapshots and Verifying Data Origins
+  - Understanding Deletion Limits When Snapshots or Copies Still Remain
+- level1: Testing
+  level2:
+  - Testing Capture, Mutate, and Restore Sequences
+  - Comparing Restored State Against Original State by Value
+  - Verifying Originator Mutations Do Not Alter Existing Mementos
+  - Verifying Restoration Does Not Create Unintended Shared References
+  - Testing Nested Lists, Arrays, and Interrelated Objects
+  - Testing Undo and Redo at History Boundaries
+  - Testing New Edits After Undo and Redo Branch Truncation
+  - Testing History Limits and Multi-Object Lifecycles
+  - Testing Wrong Origin, Version Mismatch, and Invalid Payloads
+  - Verifying Exceptions Do Not Corrupt State or History
+  - Property-Based Operation Sequences and Concurrent Access Scenarios
+- level1: Related Patterns
+  level2:
+  - 'Memento vs. Command: State Snapshots vs. Executable Requests'
+  - 'Memento vs. Prototype: State Restoration vs. Object Cloning'
+  - 'Memento vs. State: Remembering Data vs. State-Dependent Behavior'
+  - 'Memento vs. Observer: Restoring State vs. Change Notifications'
+  - 'Memento vs. Serialization: Responsibility Pattern vs. Data Encoding Mechanism'
+  - 'Memento vs. Event Sourcing: Snapshots vs. Rebuilding from Events'
+  - 'Memento vs. Backups: Object Scope vs. System Data Recovery'
+  - 'Memento vs. Transactions: Limits of In-Memory Recovery vs. Rollback'
+  - 'Memento vs. Compensating Actions: Handling External Side Effects'
+- level1: Design Pitfalls
+  level2:
+  - Storing a Reference to Mutable State Instead of a Snapshot
+  - Assuming final, record, or List.copyOf Guarantees Deep Immutability
+  - Allowing Caretaker to Directly Modify Originator Internals
+  - Omitting Fields or Failing to Recompute Derived Data
+  - Restoring a Snapshot from a Different Object or Session
+  - Losing Redo History or Retaining Stale Redo Entries After New Edits
+  - Inconsistent Snapshot Timing and History Conventions
+  - Creating Loops When Restoration Appends Another History Entry
+  - Retaining Unbounded History and Unintentionally Keeping Resources Alive
+  - Treating Memento as an Automatic Undo for External Side Effects
+- level1: Practical Application
+  level2:
+  - Assessing Recovery Needs and Memento Suitability
+  - Selecting State Scope, Object Boundaries, and Snapshot Granularity
+  - Choosing Simple Linear History Before Adding Advanced Variants
+  - Separating Domain Models, Operation Orchestration, and History Storage
+  - Refactoring Ad-Hoc Backup Logic into Clear Pattern Responsibilities
+  - Evaluating Non-Memento Alternatives When Inverse Operations Are Simple
+  - Documenting Recovery Limits and Design Decisions
+- level1: Hands-On Practice
+  level2:
+  - Building a Minimal Memento for a Java Object
+  - Completing a Text Editor with Undo and Redo
+  - Fixing a Snapshot Mutation Bug Caused by Shared References
+  - Extending an Example with Mutable Object Collections
+  - Adding History Bounds and Coalescing Consecutive Edits
+  - Combining Command and Memento for Multi-Step Operations
+  - Saving and Loading Snapshots with Schema Versioning
+  - Simulating Restoration Failures and Verifying Consistency
+  - Comparing Full Snapshot Cost Against an Optimized Strategy
+  - Self-Reviewing Encapsulation, Correctness, Complexity, and Usage Limits

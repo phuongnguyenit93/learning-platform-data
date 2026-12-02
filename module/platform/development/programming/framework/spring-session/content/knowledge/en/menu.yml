@@ -1,0 +1,437 @@
+menu:
+- level1: Spring Session Overview
+  level2:
+  - What a Session Is and Why HTTP Needs Stateful Mechanisms
+  - Distinguishing Sessions, Users, Authentication State, and Network Connections
+  - Session ID Cookies vs. Server-Side Session Storage
+  - Limitations of In-Memory Sessions Across Multiple Application Instances
+  - How Spring Session Solves Container-Independent Session Persistence
+  - Relationships Among Session, SessionRepository, HttpSession, and WebSession
+  - Distributed Sessions, Sticky Sessions, and Container Session Replication
+  - Distinct Responsibilities of Spring Session, Spring Security, and JWT Tokens
+  - Progression from Single-Node Sessions to Multi-Node Session Management
+- level1: Session Data
+  level2:
+  - Session ID, Creation Time, Last Accessed Time, and Max Inactive Interval
+  - Session Attributes and Modeling User State
+  - Anonymous Sessions, Authenticated Sessions, and Login State Transitions
+  - Data Suitable for Sessions vs. Data Belonging in the Business Database
+  - Reference Identifiers, Derived Data, and Avoiding Excessive Duplication
+  - Bounding Attribute Size, Attribute Count, and Total Session Footprint
+  - Mutable Objects and In-Place Mutation of Session Attributes
+  - User Identity, Principals, and Session Lookup Indexes
+  - Sensitive Data, Retention Windows, and Revocation Responsibilities
+  - Expired Sessions, Deleted Sessions, and Non-Existent Sessions
+- level1: APIs and Repositories
+  level2:
+  - Session Interface and Managing IDs, Attributes, and Lifetimes
+  - SessionRepository Contract for Creating, Reading, Saving, and Deleting Sessions
+  - Creating a Session Instance vs. Persisting It to the Store
+  - MapSession and the Store-Agnostic Session Model
+  - MapSessionRepository and Limitations of In-Memory Repositories
+  - FindByIndexNameSessionRepository and Indexed Session Lookups
+  - ReactiveSessionRepository and the Non-Blocking Contract
+  - ReactiveFindByIndexNameSessionRepository and Reactive Lookup Support
+  - Repositories, Web Integration Layers, and Session ID Generators
+  - 'Capability Matrix: Expiration, Events, Indexing, and Save Modes per Repository'
+- level1: Setup and Configuration
+  level2:
+  - Selecting Compatible JDK, Spring Boot, Spring Session, and Store Driver Versions
+  - Dependencies for Servlet, WebFlux, Redis, JDBC, and Testing
+  - Spring Boot Auto-Configuration and Activation Conditions
+  - Selecting a Store When Multiple Session Backends Are on the Classpath
+  - Explicit Configuration with @Enable*HttpSession or @Enable*WebSession
+  - When Manual Configuration Disables Spring Boot Auto-Configuration
+  - Timeout, Repository, and Connection Properties by Spring Boot Version
+  - Separating Environment Configs and Managing Store Credentials
+  - SessionRepositoryCustomizer and Customizing Auto-Configured Repositories
+  - Inspecting Active Beans and Verifying Sessions Persist to the Intended Store
+- level1: Servlet Integration
+  level2:
+  - SessionRepositoryFilter and Replacing HttpSession via Request Wrapping
+  - springSessionRepositoryFilter Bean and Filter Chain Registration
+  - Filter Ordering Before Spring Security and Session-Consuming Components
+  - DelegatingFilterProxy for Non-Spring-Boot Applications
+  - AbstractHttpSessionApplicationInitializer and Servlet Application Bootstrapping
+  - request.getSession(), getSession(false), and Session Creation Timing
+  - Loading Sessions from Request-Supplied Identifiers
+  - Persisting Sessions at Request Completion or Before Response Commit
+  - Redirects, Early Response Commits, and Errors Creating Sessions After Commit
+  - Error Dispatches, Async Processing, and Configuration Support Scope
+  - HttpSessionListener, Spring Session Events, and Repository Differences
+  - Distinguishing Container HttpSession from Spring Session Managed Sessions
+- level1: Session Lifecycle
+  level2:
+  - Creating New Sessions, Reusing Existing Ones, and Session Initiation Conditions
+  - Updating Last Accessed Time and Tracking Inactivity
+  - maxInactiveInterval, Default Timeouts, and Per-Session Overrides
+  - Idle Timeouts vs. Absolute Maximum Session Lifetimes
+  - Cookie Max-Age, Logical Session Expiration, and Store TTLs
+  - Rotating IDs with changeSessionId and Impact on Stored Data
+  - invalidate, deleteById, and Effects on Subsequent Requests
+  - Invalid Identifiers, Missing Sessions, and Stale Cookies
+  - In-Flight Requests When a Session Expires or Is Revoked
+  - Session Creation, Deletion, Expiration, and Destruction Events
+  - Cleaning Up Associated Resources When Events Arrive Late or Are Unsupported
+  - Designing Session State for Idempotent Termination
+- level1: Session Cookies
+  level2:
+  - CookieHttpSessionIdResolver for Reading and Writing Cookie Session IDs
+  - CookieSerializer, DefaultCookieSerializer, and Servlet Configuration Scope
+  - SESSION vs. JSESSIONID Cookie Names and Container Session Interaction
+  - Path, Domain, Host-Only Cookies, and Browser Transmission Scope
+  - Secure, HttpOnly, and Protection Boundaries of Each Attribute
+  - SameSite Policies, Cross-Site Requests, and SameSite=None Requirements
+  - Browser-Session Cookies vs. Persistent Cookies with Max-Age
+  - Base64 Cookie Value Encoding vs. Cryptographic Encryption
+  - Reverse Proxies, HTTPS Detection, and Trusted Header Sources
+  - domainNamePattern and Hostname Constraints for Cookie Domains
+  - Deleting Cookies by Exact Name, Domain, Path, and Checking Duplicates
+  - Customizing WebFlux Cookies via a Dedicated WebSessionIdResolver
+- level1: Header-Based Session IDs
+  level2:
+  - HttpSessionIdResolver and Decoupling ID Transport from Storage
+  - HeaderHttpSessionIdResolver for Exchanging Session IDs via HTTP Headers
+  - Issuing New IDs, Reading IDs, and Signaling Session Termination
+  - Designing Clients to Store, Send, and Clear IDs Across Login Lifecycles
+  - Session IDs as Bearer Credentials for the Holding Party
+  - How Session Headers Differ from JWTs and OAuth Access Tokens
+  - CORS Allowed Request Headers and Exposed Response Headers
+  - Handling Requests Carrying Multiple Identifiers Across Cookies and Headers
+  - Keeping Session IDs Out of URLs, Logs, and Shared Caches
+- level1: Redis Basics
+  level2:
+  - Spring Session Data Redis Request-to-Store Flow
+  - RedisConnectionFactory, Connection Pooling, Authentication, and TLS
+  - RedisSessionRepository and Session Lookups by ID
+  - '@EnableRedisHttpSession and Spring Boot Auto-Configuration Equivalents'
+  - Key Namespaces for Isolating Applications and Environments
+  - Conceptual Layout of Session Metadata and Attribute Keys in Redis
+  - Creating, Reading, Saving, Deleting, and Changing Session IDs in Redis
+  - Inactive Intervals, Redis TTLs, and Reading Expired Sessions
+  - Indexing and Event Limitations of the Basic Redis Repository
+  - Inspecting Redis Data Safely Without Exposing IDs or Attributes
+  - Separating Redis Connection Configuration from Session Management Settings
+- level1: Indexed Redis
+  level2:
+  - RedisIndexedSessionRepository and Principal-Based Session Lookups
+  - '@EnableRedisIndexedHttpSession and Choosing a Repository by Version'
+  - FindByIndexNameSessionRepository and the Principal Index Name
+  - Sources of Principal Names and Consistency with Authentication Mechanisms
+  - Querying All Active Sessions for a Specific User
+  - Creating, Updating, and Removing Indexes on Session or Identity Changes
+  - SessionCreatedEvent, SessionDeletedEvent, and SessionExpiredEvent
+  - RedisMessageListenerContainer and Subscribing to Session Notifications
+  - Keyspace Notifications and Managed Redis ACL Requirements
+  - Querying User Sessions vs. Listing All Users in the System
+  - Redis Cluster Event Scope and Orphaned Index Risks
+  - Choosing Basic vs. Indexed Redis Repository Based on Actual Needs
+- level1: Redis Expiration
+  level2:
+  - Logical Session Expiration Time vs. Redis Key Removal Time
+  - Session Data Keys, Expiration Tracking Keys, and Auxiliary Keys
+  - Why TTLs, Cleanup Tasks, and Expiration Events Do Not Fire at Exact Instants
+  - Configuring Cleanup Schedules and Their Operational Scope
+  - Concurrent Session Renewal Racing with Expiration Cleanup Tasks
+  - Manual Key Deletion, Redis Eviction, and Natural Session Expiration
+  - Delivery Guarantees and Limits of Redis Pub/Sub Keyspace Notifications
+  - Listening to SessionDestroyedEvent to Release External Resources
+  - Recovering After Listener Disconnections or Redis Failover
+  - Detecting Orphaned Index Entries and Reconciliation Strategies
+  - Verifying Expiration Behavior on Your Exact Repository and Version
+- level1: Save Policies
+  level2:
+  - Distinguishing When Saves Happen from Which Data Gets Saved
+  - FlushMode.ON_SAVE vs. FlushMode.IMMEDIATE on Supported Repositories
+  - SaveMode.ON_SET_ATTRIBUTE, ON_GET_ATTRIBUTE, and ALWAYS
+  - Tracking Changes to Session Metadata and Attributes
+  - Mutating an Object Retrieved from a Session Attribute Directly
+  - When Re-Calling setAttribute Is Required to Persist Changes
+  - Why Read-Only Requests Can Still Update Access Time or Trigger Writes
+  - Removing Attributes and Synchronizing Deletions to the Store
+  - Impact of SaveMode on Overwrites Between Concurrent Requests
+  - Explicitly Saving Sessions Before Handing Off Work to Other Components
+  - Trade-offs Among Write Count, Latency, and Observable Consistency
+- level1: Serialization
+  level2:
+  - Converting Session Attributes to Stored Payloads and Deserializing Objects
+  - 'Java Serialization vs. JSON: Size and Compatibility Trade-offs'
+  - RedisSerializer and the springSessionDefaultRedisSerializer Bean
+  - Type Mapping, Type Metadata, and Deserialization Allowlists
+  - ObjectMapper and Spring Security Mixin Modules by Version
+  - Non-Serializable Classes, Classloaders, and ClassNotFound Errors on Read
+  - serialVersionUID and Compatibility of Persisted Java Objects
+  - Handling Object Schema Evolution Across Application Releases
+  - Avoiding Storing Connections, Requests, Open Handles, and Contextual Entities
+  - Restricting Untrusted Data During Deserialization
+  - Testing Deserialization of Sessions Created by Previous App Versions
+  - Format Migration Strategies and Handling Unreadable Sessions
+- level1: JDBC Persistence
+  level2:
+  - Spring Session JDBC and Relational Database Use Cases
+  - JdbcIndexedSessionRepository and Session Management Operations
+  - '@EnableJdbcHttpSession and Spring Boot Auto-Configuration'
+  - DataSource, Transaction Manager, and Connection Resources
+  - SPRING_SESSION and SPRING_SESSION_ATTRIBUTES Tables and Relationships
+  - PRIMARY_ID vs. SESSION_ID and the Role of Each Identifier
+  - Expiration Time Indexes, Principal Indexes, and Session Lookups
+  - Binary Attribute Payloads and Value Conversion
+  - Vendor-Specific Database Schema Scripts
+  - Schema Initialization for Development vs. Migration Tools in Production
+  - Expired Session Cleanup Schedules and Purge Overhead
+  - Inspecting Session Rows Safely Without Exposing Access Credentials
+- level1: JDBC Customization
+  level2:
+  - SessionRepositoryCustomizer for Modifying Repository Settings
+  - Customizing Table Names, Schemas, and Attribute Table Names
+  - Custom SQL Queries and Dialect Differences Across Databases
+  - Concurrent Attribute Inserts, Duplicate Keys, and Upsert Queries
+  - Storing Attributes as JSON Using Conversion Services and Custom SQL
+  - Dedicated Session DataSource with @SpringSessionDataSource
+  - Selecting a Transaction Manager with @SpringSessionTransactionManager
+  - TransactionOperations and Session Persistence Transaction Boundaries
+  - Relationship Between Business Rollbacks and Independent Session Transactions
+  - Customizing Cleanup Jobs and Coordinating Multi-Instance Execution
+- level1: Additional Stores
+  level2:
+  - Core Modules, Bundled Integrations, and Community-Maintained Extensions
+  - Hazelcast and Storing Sessions in Distributed Maps
+  - Embedded vs. Client-Server Hazelcast Topologies and Deployment Needs
+  - 'MongoDB and Other Extensions: Verifying Maintainer, Version, and Capabilities'
+  - Checking Servlet, WebFlux, Indexing, and Event Support per Store
+  - Comparing Expiration, Cleanup Mechanisms, and Write Policies
+  - Serialization, Data Classes, and Cross-Node Compatibility
+  - Auto-Configuration Differences Across Spring Boot Releases
+  - Selecting a Store Based on Requirements and Test Evidence
+- level1: WebFlux Integration
+  level2:
+  - WebSession and Differences from Servlet HttpSession
+  - WebSessionManager, WebSessionStore, and Integration Points
+  - SpringSessionWebSessionStore and ReactiveSessionRepository
+  - webSessionManager Bean and Replacing the Session Store
+  - ServerWebExchange.getSession and Reactive Processing Chains
+  - Session Creation, Started State, and Identifier Issuance Timing
+  - Attributes, Access Time, ID Rotation, and Invalidation
+  - Saving Sessions Before the Reactive Response Commits
+  - WebSessionIdResolver for Customizing Cookies or Headers
+  - Avoiding Blocking Calls from Synchronous Repositories on Event Loops
+  - Error Handling, Stream Cancellation, and Save Guarantees
+  - Comparing WebFlux Configuration with Servlet SessionRepositoryFilter
+- level1: Reactive Redis
+  level2:
+  - ReactiveRedisSessionRepository and Reactive Redis Session Persistence
+  - '@EnableRedisWebSession and Lettuce Connection Configuration'
+  - ReactiveRedisConnectionFactory, ReactiveRedisOperations, and Serializers
+  - Creating, Reading, Saving, and Deleting Sessions in Mono Pipelines
+  - ReactiveRedisIndexedSessionRepository and Version Support
+  - ReactiveFindByIndexNameSessionRepository and Principal Lookups
+  - Namespaces, TTLs, Dirty Tracking, and Repository Write Timing
+  - Expiration Notifications, Indexes, and Events in Reactive Implementations
+  - Customizing the Repository Without Introducing Blocking Operations
+  - Verifying Actual Persistence Before Subsequent Requests Read the Session
+- level1: Spring Security Integration
+  level2:
+  - Distinct Responsibilities of Stateful Sessions and Authentication Mechanisms
+  - Ordering Spring Session Relative to the Security Filter Chain
+  - SecurityContext and Storing Authentication Identity in HttpSession
+  - Loading and Saving SecurityContext Across Spring Security Versions
+  - SessionCreationPolicy and Endpoints That Trigger Session Creation
+  - Preventing Session Fixation by Rotating IDs After Authentication
+  - Request Cache, CSRF Tokens, and Security-Managed Session Attributes
+  - Authorizing Based on Authentication Rather Than Client-Supplied Attributes
+  - WebFlux SecurityContextRepository and Authentication State in WebSession
+  - Stateless Applications and Verifying No Unexpected Sessions Are Created
+  - Permission Changes, Account Locking, and Revoking Existing Sessions
+  - Testing Login, Protected Access, and Logout Across Multiple Nodes
+- level1: Concurrent User Sessions
+  level2:
+  - Sessions per User, per Browser, and per Device
+  - FindByIndexNameSessionRepository and Principal Index Prerequisites
+  - SpringSessionBackedSessionRegistry for Cluster-Wide Session Control
+  - Configuring maximumSessions and Reject vs. Expire-Oldest Policies
+  - Matching Indexed Principal Names with Lookup Identities
+  - Limitations of getAllPrincipals and Avoiding User Enumeration Assumptions
+  - Active Sessions, Sessions Marked Expired, and Deleted Store Entries
+  - Concurrent Logins and Enforcement Limits Across Multiple Nodes
+  - Listing, Inspecting, and Revoking Specific User Sessions
+  - SpringSessionBackedReactiveSessionRegistry and Version Capabilities
+  - Securing Session Management Endpoints and Limiting Device Metadata Exposure
+- level1: Remember-Me and Logout
+  level2:
+  - Long-Lived Cookies, Long-Lived Sessions, and Remember-Me as Distinct Mechanisms
+  - SpringSessionRememberMeServices and Adjusting Session Lifetimes
+  - Coordinating Remember-Me with a Customized DefaultCookieSerializer
+  - Idle Timeouts, Session Renewal, and Absolute Login Lifetimes
+  - Logging Out the Current Session vs. Revoking All Sessions for a User
+  - invalidate, Store Deletion, and Clearing Cookies or Header IDs
+  - Logout Racing with Concurrent In-Flight Requests
+  - Local App Logout vs. Identity Provider (IdP) Single Logout
+  - Deleted Sessions, Residual Cookies, and Re-Authentication Prompts
+  - Password Changes, Suspected Compromise, and Forced Revocation Policies
+  - Verifying Session Termination Across All Nodes and Active Connections
+- level1: WebSocket Integration
+  level2:
+  - Mismatched Lifecycles of HttpSession and Persistent WebSocket Connections
+  - Spring WebSocket and STOMP Integration Scope vs. Other WebSocket APIs
+  - AbstractSessionWebSocketMessageBrokerConfigurer and Integration Setup
+  - HandshakeInterceptor and Binding Sessions to Opened Connections
+  - SessionRepositoryMessageInterceptor and Refreshing Activity on Messages
+  - Inbound Messages, Heartbeats, Outbound Messages, and Defining Inactivity
+  - SessionDestroyedEvent and Closing WebSockets Tied to Ended Sessions
+  - Single Session Spanning Multiple WebSockets Across Multiple Nodes
+  - Reliance on Event-Capable Repositories and Notification Latency
+  - Testing Expiration, Logout, and Store Disconnects in WebSocket Apps
+- level1: Concurrency and Consistency
+  level2:
+  - Concurrent Requests Reading One Session and Updating from Stale Snapshots
+  - Lost Updates When Two Requests Modify the Same Attribute
+  - Concurrent Edits to Different Attributes and SaveMode Effects
+  - Mutable Objects and Repository Dirty-Tracking Boundaries
+  - Why Read-Check-Write Is Not Automatically an Atomic Transaction
+  - Why Single-JVM Locks Do Not Protect Multi-Node Deployments
+  - ID Rotation, Deletion, and Renewal Under Concurrent Requests
+  - Avoiding Sessions as the Sole Source of Truth for Balances or Inventory
+  - Coordinating via Atomic Operations or Authoritative Domain Stores
+  - Reading Sessions from Replicas, Replication Lag, and Stale State
+  - Testing Race-Inducing Schedules Instead of Merely Increasing Thread Counts
+- level1: Multi-Node Deployment
+  level2:
+  - Sharing a Session Store Across Application Replicas
+  - Load Balancing, Sticky Sessions, and Seamless Node Failover
+  - Keeping Namespaces, Cookie Names, and Configs Consistent Across Instances
+  - Ensuring Domain Class and Serializer Compatibility Across Nodes
+  - Redis Sentinel vs. Redis Cluster Based on Store Requirements
+  - Replication, Failover, and Bounded Update-Loss Risks
+  - JDBC Connection Pools and Aggregate Load Across All Nodes
+  - Rolling Deployments and Sessions Created by Coexisting Versions
+  - Graceful Shutdown and Completing Session Saves Before Termination
+  - TLS Termination Behind Reverse Proxies and Detecting Secure Requests
+  - Testing Node Failover to Prove JVM-Independent Session Continuity
+- level1: Session Data Security
+  level2:
+  - Treating Session Identifiers as High-Entropy Secrets
+  - ID Generation, Cryptographic Randomness, and SessionIdGenerator by Version
+  - Preventing Session Fixation, Hijacking, and Reuse of Revoked IDs
+  - HTTPS, Hardened Cookies, and Keeping IDs Out of URLs and Logs
+  - CSRF, SameSite, and Limits of Cookie-Only Protection
+  - Redis and Database Access Controls and Least-Privilege Service Accounts
+  - Environment Isolation, Namespaces, and Session Storage Quotas
+  - Controlling Deserialized Payloads and Restricting Allowed Types
+  - Minimizing Personal Data in Sessions and Enforcing Retention Limits
+  - Securing Backups, Transport Channels, and Client-Side Storage
+  - Rate-Limiting Session Creation to Prevent Memory or Store Exhaustion
+  - Failing Closed Safely When Auth State Cannot Be Read or Written
+- level1: Cross-Application Sharing
+  level2:
+  - Why Sharing a Store Does Not Automatically Share Sessions or Logins
+  - Cookie Name, Domain, Path, and Conditions for Browsers to Reuse IDs
+  - Matching Namespaces, Repositories, and Formats When Sharing Deliberately
+  - Sharing SecurityContext and Principal Class Compatibility Requirements
+  - Trust Boundaries When Multiple Apps Read and Modify the Same Session
+  - Subdomains, Sites, Origins, and Cookie-Sharing Constraints
+  - Identity-Provider SSO vs. Shared Session Store Architecture
+  - Tenant Isolation via Identifier Design, Storage, and Authorization Checks
+  - Avoiding Unverified Cross-App Trust Based on Raw Session Attributes
+  - Separating Sessions When Apps Have Different Lifecycles or Security Needs
+- level1: Custom Repositories
+  level2:
+  - When to Build a Custom Repository Instead of Using Built-In Implementations
+  - Implementing SessionRepository and Managing Session Object Lifecycles
+  - Distinguishing In-Memory Creation from Durable Store Persistence
+  - Filtering Expired Sessions on Read and Handling Missing IDs
+  - Idempotent Saves, Attribute Deletions, and Session Deletions
+  - Rotating IDs While Keeping Data and Indexes Consistent
+  - Optionally Supporting FindByIndexNameSessionRepository
+  - Implementing TTLs, Cleanup, and Event Publishing per Documented Guarantees
+  - ReactiveSessionRepository and Non-Blocking Pipeline Compliance
+  - Contract Test Suite for Lifetimes, Concurrency, and Store Failures
+- level1: Servlet Testing
+  level2:
+  - Unit Testing Business Logic Independently of Session Filters and Stores
+  - MockMvc with Full Spring Session Filter Integration
+  - MockHttpSession and Why It Cannot Prove External Store Persistence
+  - Creating a Session via HTTP and Sending the Cookie on Follow-Up Requests
+  - Testing Attributes, changeSessionId, Invalidation, and Invalid Cookies
+  - Testing Login, SecurityContext, and Real Filter Ordering
+  - Verifying Set-Cookie Secure, HttpOnly, SameSite, Path, and Domain
+  - Testing HeaderHttpSessionIdResolver and Cookie-Free Paths
+  - Testing Redirects, Error Dispatches, Early Commits, and Async Requests
+  - Testing Behavior When the Session Repository Throws Exceptions
+  - Isolating Namespaces and Test Data Across Test Cases
+- level1: WebFlux Testing
+  level2:
+  - WebTestClient and WebSession Testing Scope
+  - Testing WebSessionStore with a Real Configured ReactiveSessionRepository
+  - Using StepVerifier for Session Create, Read, Save, and Delete Flows
+  - Replaying Cookies or Headers from Prior Responses
+  - Verifying Session IDs Are Only Issued Once Started
+  - Testing ID Rotation, Invalidation, and State Restoration Across Requests
+  - Testing SecurityContext and Reactive Session Limits by Version
+  - Ensuring No Blocking Calls Execute on Event-Loop Threads
+  - Testing Errors, Timeouts, Cancellations, and Partial Save Outcomes
+  - Testing Logical Timestamps vs. Backend TTLs Across Mechanisms
+- level1: Integration Testing
+  level2:
+  - Testing Against Production-Like Redis and Relational Databases
+  - Testcontainers, Dynamic Connection Properties, and Resource Lifecycles
+  - Two Application Instances Sharing One Session Store
+  - Creating a Session on Node 1, Updating on Node 2, and Verifying State
+  - Restarting One Node and Verifying Session Survival or Loss
+  - Testing Idle Timeouts, Cookie Expiration, and Independent Cleanup Jobs
+  - Verifying Created, Deleted, and Expired Events per Repository Support
+  - Querying by Principal and Revoking Multiple Concurrent Sessions
+  - Testing Concurrent Logins and Updates for Race Conditions
+  - Testing Serializer Compatibility Between Two Application Versions
+  - Testing Connection Loss, Failover, Eviction, and Store Recovery
+  - Testing WebSockets, Logout, and Connection Closure Timing
+- level1: Performance and Monitoring
+  level2:
+  - Session Load/Save Latency and Overhead per HTTP Request
+  - Active Session Counts, Creation Rates, and Expiration Rates
+  - Attribute Footprint, Serialization Cost, and Network Bandwidth
+  - Store Round-Trips per Request for Reads and Writes
+  - Impact of FlushMode, SaveMode, and Attribute Access Patterns
+  - Connection Pools, Listener Threads, Timeouts, and Saturation
+  - Principal Indexes, Cleanup Jobs, and Auxiliary Storage Overhead
+  - Oversized Sessions, High Write Frequency, and Resource Caps
+  - Metrics, Traces, and Correlated Logs Without Exposing Raw Session IDs
+  - Inspecting Redis or JDBC Data Without Triggering Expensive Full Scans
+  - Benchmarking Representative Read, Write, Login, and Expiration Workloads
+- level1: Operations and Recovery
+  level2:
+  - 'Diagnosing Lost Sessions: Cookies, IDs, Filters, Namespaces, or Store Data'
+  - Deserialization Failures, Missing Classes, and Attribute Schema Changes
+  - JDBC Schema Errors, Missing Privileges, Duplicate Keys, and Pool Exhaustion
+  - Redis Rejecting Keyspace Config, Dropped Listeners, and Orphaned Indexes
+  - Session Store Timeouts and Distinguishing Auth Errors from Infra Failures
+  - Redis Memory Policies, Eviction, and Risk of Losing Active Sessions
+  - Mid-Write Disconnections and Ambiguous Update Outcomes
+  - Restoring from Backups and Risk of Resurrecting Revoked Sessions
+  - Purging Expired Entries, Secondary Indexes, and Scoped Test Data
+  - Alerting on Save Failures, Cleanup Backlogs, and Session Creation Spikes
+  - Recovery Runbooks, Verification Criteria, and When to Force Re-Login
+- level1: Upgrades and Migration
+  level2:
+  - Aligning Spring Session Versions with Boot, Security, Data Redis, and JDBC
+  - Dependency, Starter, and Property Changes Across Spring Boot Lines
+  - javax vs. jakarta Servlet APIs and Container Compatibility
+  - Migrating Serializers or Jackson Versions While Reading Legacy Sessions
+  - Changes to Principal Classes, SecurityContext, and Serialization Modules
+  - Switching Between Basic, Indexed, or Different Session Stores
+  - Changing Key Formats, Namespaces, and Cookie Names with Transition Plans
+  - Hazelcast and MongoDB Extensions and Maintainer Changes
+  - Rolling Upgrades, Rollbacks, and Pre-Release Session Compatibility Tests
+- level1: Integration Capstone
+  level2:
+  - Building an App Storing User Preferences in HttpSession
+  - Switching from In-Memory Sessions to Redis and Verifying Across Two Nodes
+  - Comparing Basic Redis Repository vs. Indexed Redis Repository
+  - Integrating Spring Security Login and Verifying Session ID Rotation
+  - Enforcing Concurrent Session Limits, Listing Sessions, and Revoking on Demand
+  - Designing Cookie or Header Session Transport for a Specific Client
+  - Replacing Redis with JDBC and Verifying Cleanup and Event Differences
+  - Building a WebFlux Version Using ReactiveSessionRepository
+  - Integrating WebSockets and Testing Expiration and Logout
+  - Reproducing Concurrent Updates and Evaluating Save Policies
+  - Changing Serializers Between Two App Versions and Testing Compatibility
+  - Simulating a Store Outage, Gathering Evidence, and Executing Recovery

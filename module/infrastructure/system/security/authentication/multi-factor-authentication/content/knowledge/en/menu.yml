@@ -1,0 +1,193 @@
+menu:
+- level1: Multi-Factor Authentication Foundations
+  level2:
+  - What Is MFA and What Problems Does It Solve?
+  - Distinguishing Identification, Authentication, and Authorization
+  - MFA vs. 2FA vs. Two-Step Verification
+  - Knowledge, Possession, and Inherence Factors
+  - MFA, Passwordless Authentication, and Protection Limits
+  - Why Leaked, Reused, and Brute-Forced Passwords Require MFA
+  - Factors vs. Authenticators vs. Credentials
+  - Components and Auth Flow from App to MFA Verifier
+  - Relationship Among MFA, IAM, SSO, and Account Lifecycle
+- level1: Factor Independence and Assurance Levels
+  level2:
+  - Factor Independence and Common Factor-Counting Mistakes
+  - Selecting Authentication Assurance Levels by Threat Model
+  - Why Password Plus PIN Is Not Two Independent Factors
+  - Proof of Device Possession and Shared Secret Cloning Risks
+  - Device Touch vs. User Presence vs. User Verification
+  - 'Biometric Authenticator Activation: Boundaries and Sensitive Data'
+  - Biometric Retry Limits, Presentation Attack Detection, and Fallbacks
+  - Why IP, Location, and Device Trust Are Risk Signals, Not Factors
+  - Authenticator Assurance Levels (AAL) and Mapping Security Requirements
+  - Multi-Factor Authenticators vs. Combining Single-Factor Methods
+  - Selecting Methods by Assurance, Usability, and Accessibility
+- level1: MFA Threat Modeling
+  level2:
+  - Assets and Attack Surface Across the MFA Lifecycle
+  - Password Guessing, Credential Stuffing, and MFA's Defense Role
+  - Phishing, Auth Relay, and Adversary-in-the-Middle (AiTM) Attacks
+  - SIM Swapping, Port-Out Fraud, and Channel Hijacking
+  - Endpoint Malware and Loss of Factor Independence
+  - Replay Attacks, Session Theft, and MFA Bypass Paths
+  - Attacking Enrollment, Factor Replacement, and Account Recovery
+  - Stealing Session Cookies or Tokens Post-MFA
+  - Abusing Fake Approval Prompts While Victims Are Online
+- level1: One-Time Passwords (OTP)
+  level2:
+  - OTP Mechanisms and Limits of One-Time Passwords
+  - 'HOTP: Event Counters and State Synchronization'
+  - 'TOTP: Time Steps, Clock Skew, and Acceptance Windows'
+  - Authenticator Apps vs. Hardware OTP Tokens
+  - Provisioning OTP Secrets and Secure QR Code Distribution
+  - Protecting, Storing, and Rotating OTP Shared Secrets
+  - Rate Limiting Verification Attempts and Blocking OTP Reuse
+  - Device-Generated OTPs vs. Channel-Delivered Codes
+  - How HOTP Uses HMAC, Counters, and Dynamic Truncation
+  - Atomic Single-Use OTP Consumption Under Concurrent Verification
+  - HOTP Resynchronization, Device Changes, and Compromised Secrets
+  - Phishing Resistance Limits of User-Typed OTPs
+- level1: Out-of-Band and Push Authentication
+  level2:
+  - 'SMS and Voice OTPs: How They Work and Inherent Risks'
+  - Email Verification and Conditions for Factor Independence
+  - Push Notification Approvals and Cryptographic Device Binding
+  - MFA Fatigue, Number Matching, and Approval Request Context
+  - Out-of-Band (OOB) Authentication and Real Channel Independence
+  - Delivery Latency, Dropped Messages, and Carrier/Provider Dependencies
+  - Primary vs. OOB Channels and Binding Auth Requests
+  - Displaying Account, Action, and Originating Device in Push Prompts
+  - TTLs, Resends, Attempt Caps, and Rate Limits on OOB Channels
+  - Choosing Fallback Methods When SMS, Email, or Push Fails
+- level1: FIDO2, Passkeys, and Biometrics
+  level2:
+  - Public-Key Authentication and Proof of Key Possession
+  - Roles of FIDO2, WebAuthn, and CTAP
+  - How Challenge, Origin, and RP ID Provide Phishing Resistance
+  - Hardware Security Keys (Roaming) vs. Platform Authenticators
+  - Synced Passkeys vs. Device-Bound Passkeys
+  - User Presence (UP), User Verification (UV), and MFA Compliance
+  - Local Biometrics, Device PIN, Attestation, and Trust Boundaries
+  - Smart Cards and Client Certificates with PIN in MFA
+  - Replay Resistance vs. Phishing Resistance vs. Stolen Device Protection
+  - Security Key Lifecycle, Lost-Device Revocation, and Synced Passkey Risks
+- level1: Method Selection and MFA Policies
+  level2:
+  - Comparing MFA Methods by Attack Resistance and Operational Cost
+  - Enforcing MFA for Privileged Accounts and Sensitive Actions
+  - 'Adaptive Auth: Why Risk Signals Are Not Authentication Factors'
+  - Exception Policies, Fallbacks, and Downgrade Attack Risks
+  - Scope of MFA for Human Users vs. Non-Human Machine Identities
+  - Mandating Phishing-Resistant MFA for High-Risk Groups
+  - Step-Up Authentication for Profile Edits and High-Value Actions
+  - Time-Bounded Policy Exceptions with Owners and Compensating Controls
+  - Handling MFA Provider Outages Without Default Fail-Open Bypasses
+  - Preventing Weak Fallbacks from Lowering Required Assurance Levels
+- level1: Enrollment and Authenticator Lifecycle
+  level2:
+  - Bootstrapping MFA and Identity Proofing Before Enrollment
+  - Binding Factor Enrollment to Valid Accounts and Sessions
+  - Verifying Factor Control Before Activation
+  - Enrolling Multiple Authenticators and Backup Methods
+  - Adding, Replacing, and Removing Factors with Step-Up Verification
+  - Managing Devices, Revoking Factors, and Pruning Stale Enrollments
+  - Requiring Sufficient Session Assurance to Enroll New Authenticators
+  - Binding Enrollment Transactions to Account, Factor, and Purpose
+  - Keeping QR Codes, OTP Seeds, and Enrollment Secrets Out of Logs
+  - Out-of-Band Alerts on New Enrollments or Factor Changes
+  - Authenticator Inventory, User-Friendly Labels, and Change History
+  - Migrating Authenticator Apps, Changing Phone Numbers, and Swapping Devices
+  - Rotating Secrets, Keys, and Enrollments on Suspected Compromise
+  - Blocking Reuse of Revoked Factors and Auditing Active Sessions
+  - Re-Authentication Gates for Adding, Editing, or Deleting Factors
+- level1: Secure MFA Flow Design
+  level2:
+  - 'State Machine: Unauthenticated, Partial Auth, and MFA Completed'
+  - Binding MFA Challenges to Account, Session, and Auth Purpose
+  - Challenge Expiration, Single-Use Enforcement, and Concurrent Flows
+  - Rate Limiting, Lockouts, and Anti-Abuse Controls in MFA Flows
+  - Conditions for Issuing Sessions and Tokens Post-MFA
+  - Login Authentication vs. Transaction Signing/Confirmation
+  - Scoping Challenges to Factor, Account, Session, Purpose, and Tx
+  - Atomic Challenge Consumption to Prevent Race Conditions
+  - Resending Codes, Switching Methods, and Parallel Transactions
+  - Validating Async Push Callbacks to Prevent Transaction Mix-Ups
+  - Safe Error Responses Without Account Enumeration or Internal Leaks
+  - Attempt Throttling by Account, Factor, and Request Source
+  - Granting Full Privileges Only After Validating MFA Proof
+- level1: Sessions and Identity Federation
+  level2:
+  - Step-Up Auth, Assurance Lifetimes, and Trusted Device Remembering
+  - SSO, Federated Sessions, and Cross-App Re-Authentication
+  - Recording Auth Timestamp, Method, and Assurance Level in Sessions
+  - Rotating Session IDs After MFA Completion or Step-Up
+  - Bounding Step-Up Auth Windows and Enforcing Re-Authentication
+  - App Sessions vs. IdP Sessions vs. Federated Relying Party Sessions
+  - Interpreting amr, acr, and SAML AuthnContext per Trust Contract
+  - Validating Freshness (auth_time) of IdP Assertions at Apps
+  - Preventing APIs, Legacy Logins, and Alternate Paths from Bypassing MFA
+  - 'Remember-This-Browser Tokens: Binding, TTL, and Revocation'
+  - Logout vs. Session Revocation vs. Authenticator Deactivation
+- level1: Identity System Integration
+  level2:
+  - Centralizing MFA at the Identity Provider (IdP) vs. in Applications
+  - Passing and Validating Auth Context via OIDC and SAML
+  - Enforcing MFA Across Web, Mobile, APIs, and Legacy Flows
+  - MFA for VPNs, Access Gateways, and RADIUS Systems
+  - Trust Boundaries and Blocking Direct Origin Access to Bypass MFA
+  - Deciding Where Step-Up Runs Between Applications and the IdP
+  - Validating Claims and Mapping Assurance Levels Across Federation
+  - Adding MFA to Legacy Apps Lacking Modern Auth Protocols
+- level1: Access Recovery
+  level2:
+  - 'Single-Use Recovery Codes: Generation, Hashing, and Verification'
+  - Recovering from a Lost Phone, Security Key, or All Authenticators
+  - Helpdesk MFA Resets and Identity Proofing Evidence
+  - Defending Against Helpdesk Social Engineering and Recovery Abuse
+  - Break-Glass Emergency Accounts and Usage Controls
+  - Recovery Alerts, Revoking Old Factors, and Invalidating Sessions
+  - Treating Recovery as an Auth Path Requiring Equivalent Assurance
+  - Independent Backup Factors vs. Compromised Recovery Channels
+  - Why Security Questions, Email, and SMS Are Weak Recovery Paths
+  - Cooling-Off Delays, Out-of-Band Alerts, and Rollback Locks
+  - Auditing, Rate Limiting, and Preventing Recovery DoS Lockouts
+- level1: User Experience and Accessibility
+  level2:
+  - Onboarding Guides and Helping Users Understand MFA Prompts
+  - Designing Accessible MFA Flows for Assistive Technologies
+  - Options for Users Without Smartphones or Cellular Connectivity
+  - Clear Error Messages and Support Flows Without Data Leaks
+  - Balancing User Friction, Privacy, and Security Assurance
+  - UX for Switching Methods, Expired Codes, and Network Drops
+  - Surfacing Request Context So Users Spot Fraudulent Prompts
+  - Privacy Considerations for Device Signals and Biometric Data
+- level1: Operations and Incident Response
+  level2:
+  - Metrics for MFA Enrollment, Success, Failure, and Recovery
+  - Audit Logging and Keeping MFA Secrets Out of Logs
+  - Detecting Anomalous Enrollments, Prompt Floods, and Factor Swaps
+  - High Availability, Redundancy, and Handling MFA Service Outages
+  - Responding to Compromised Seeds, Lost Devices, and Bulk Revocations
+  - Vendor Assessment, Backups, and Lifecycle Data Protection
+  - 'Key Audit Events: Login, Enroll, Revoke, Recovery, and Overrides'
+  - Securing Keys, Secrets, and Admin Access of the MFA Service
+  - Monitoring Clock Drift, Notification Queues, and Carrier Health
+  - Handling Wide-Scale Outages with Controlled Emergency Access
+  - Policy Reviews, Data Retention, Exception Expiry, and Support Training
+- level1: Testing and Rollout
+  level2:
+  - Test Matrix for Happy Paths, Failures, and Auth State Transitions
+  - Testing Expiry, Replay, Races, and Cross-Session Challenge Misuse
+  - Testing Downgrade Attacks and Bypass Paths via APIs or Alt UIs
+  - Testing Enrollment, Factor Replacement, and Account Recovery
+  - Testing Accessibility, Latency, and MFA Provider Outages
+  - Pilot Rollout, Graduated Enforcement, and Adoption Metrics
+  - Test Matrix by Authenticator Type, Account Tier, and Policy
+  - Testing OTP Replay and Concurrent Verification on One Challenge
+  - Testing Mismatched Account, Session, or Transaction Binding
+  - Testing Hijacked Enrollment, Factor Swap, and Recovery Flows
+  - Verifying amr, acr, Freshness, and Assurance Across SSO
+  - Simulating MFA Fatigue, Lost Devices, and Provider Failures
+  - Verifying Logs, Alerts, and Sensitive Data Protection
+  - Migration Roadmap from Weak OTPs to Phishing-Resistant MFA

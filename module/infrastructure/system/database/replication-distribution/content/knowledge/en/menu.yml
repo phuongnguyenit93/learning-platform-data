@@ -1,0 +1,282 @@
+menu:
+- level1: Overview
+  level2:
+  - 'What a Distributed Database Is: Nodes, Clusters, Replicas, and Shards'
+  - 'Why Replicate and Distribute Data: Availability, Scale, and Latency'
+  - Replication vs. Partitioning vs. Sharding
+  - Distributed Systems vs. Distributed Databases vs. Independent DBs
+  - Read and Write Request Path Through App, Router, and Nodes
+  - Relationships Among Consistency, Durability, Availability, and Performance
+  - 'Replicas Are Not Backups: Fundamental Limitations'
+  - Prerequisites and Learning Path from Single Node to Multi-Region
+- level1: Failure Models
+  level2:
+  - Crash-Stop, Crash-Recovery, and Post-Failure Persistent State
+  - 'Network Partitions: Running Nodes Unable to Communicate'
+  - 'Unbounded Latency, Packet Loss, and Slow Nodes: Why Timeouts Do Not Prove Death'
+  - Partial Failures and Writes Succeeding While Responses Are Lost
+  - Causal Order, Concurrency, and Physical Clock Limits
+  - 'Lamport Clocks, Vector Clocks, and Hybrid Logical Clocks: Purpose and Limits'
+  - 'Failure Domains: Process, Host, Disk, Availability Zone, and Region'
+  - Data Invariants to Preserve Across Failures and Recovery
+- level1: Replication Topologies
+  level2:
+  - Roles of Leader, Follower, and Voting Nodes
+  - Single-Leader vs. Multi-Leader vs. Leaderless Architectures
+  - 'Synchronous, Asynchronous, and Semi-Synchronous Replication: Ack Timing'
+  - Data Nodes vs. Read-Only Replicas vs. Learners vs. Arbiters
+  - Replication Factor and Placing Replicas Across Failure Domains
+  - Chained and Cascading Replication Trade-Offs
+  - Roles of Routers, Load Balancers, and Cluster Discovery
+  - Decoupling Replication Setup from Election and Consistency Guarantees
+- level1: Replication Logs
+  level2:
+  - 'Physical vs. Logical Replication: Granularity and Engine Coupling'
+  - Statement-Based, Row-Based, and WAL-Based Replication
+  - WAL, binlog, and Replication Logs vs. Transaction Logs
+  - Transaction Boundaries, Entry Ordering, and Atomic Replay
+  - 'Log Positions, LSNs, and GTIDs: Tracking Replication Progress'
+  - Send, Receive, Persist, and Apply Pipeline on Replicas
+  - Retransmission, Replay, and Idempotency After Disconnects
+  - Change Data Capture (CDC) vs. Internal Engine Replication
+  - Schema Changes, Large Transactions, and Stream Compatibility
+- level1: Replica Initialization
+  level2:
+  - Bootstrapping a Replica from a Snapshot or Base Backup
+  - Keeping Snapshots Consistent Under Concurrent Writes
+  - Transitioning from Bulk Copy to Continuous Log Replay
+  - Catch-Up, Safe Coordinates, and Promoting to Serve Traffic
+  - Retaining Enough Logs for New or Lagging Replicas
+  - Throttling Bandwidth, Resources, and Backpressure During Sync
+  - Detecting Replica Drift with Checksums and Row Verification
+  - Reinitializing Replicas When Logs Are Missing or Diverged
+- level1: Single-Leader Replication
+  level2:
+  - Write Path Through the Leader and Read Serving Patterns
+  - Commit Timing, Durability, and Client Acknowledgment
+  - 'Replication Lag: Network, Disk, and Replay Bottlenecks'
+  - Read Scaling with Replicas and Single-Leader Write Limits
+  - 'Stale Reads: Newly Written Data Missing on Replicas'
+  - Non-Monotonic Reads and Out-of-Order Observations Across Replicas
+  - Leader Routing, Waiting for Replay, and Session Stickiness
+  - 'Leader Loss Before vs. After Ack: Data Loss Analysis'
+  - Trade-Offs Among Write Latency, Durability, and Availability
+- level1: Multi-Leader Replication
+  level2:
+  - When Accepting Writes at Multiple Nodes or Locations Makes Sense
+  - Bidirectional, Circular, and All-to-All Topologies
+  - Concurrent Write Conflicts, Delete-Modify, and Unique Violations
+  - Detecting Conflicts with Versions and Causal Metadata
+  - Last-Write-Wins (LWW) and Physical Clock Risks
+  - Custom Merge Logic, Sibling Versions, and Conflict Resolution
+  - 'CRDTs: Convergence Principles, Merge Types, and Limits'
+  - Partitioning Write Ownership by Key or Region to Reduce Conflicts
+  - Resyncing After Disconnects and Verifying Convergence
+- level1: Leaderless Replication
+  level2:
+  - Coordinator-Driven Reads and Writes Across Replicas
+  - Understanding N, R, W, and Quorum Overlap
+  - Why R + W > N Alone Does Not Guarantee Linearizability
+  - Strict Quorums vs. Sloppy Quorums
+  - 'Hinted Handoff: Temporary Buffering When Replicas Are Down'
+  - 'Read Repair: Detecting and Healing Stale Replicas on Read'
+  - Anti-Entropy and Merkle Trees for Background Sync
+  - Handling Concurrent Siblings and Client-Side Resolution
+  - Tombstones, Compaction GC, and Zombie Data Risks
+- level1: Consistency Models
+  level2:
+  - ACID Consistency vs. Replication Consistency
+  - 'Linearizability: A Single Global Real-Time Order'
+  - Sequential Consistency vs. Linearizability
+  - Causal Consistency and Operation Dependencies
+  - 'Eventual Consistency: Convergence Conditions and Limits'
+  - Read-Your-Writes Within a Session
+  - Monotonic Reads, Monotonic Writes, and Writes-Follow-Reads
+  - Consistent Prefix Reads and Ordered Observations
+  - Bounded Staleness by Time or Version
+  - Linearizability vs. Serializability vs. Strict Serializability
+  - Choosing Read and Write Guarantees by Business Invariants
+- level1: CAP and PACELC
+  level2:
+  - 'What CAP Models: Linearizability, Availability, and Partitions'
+  - Analyzing Partition Behavior Instead of Rigid System Labels
+  - Rejecting Requests vs. Serving Potentially Stale Data on Partitions
+  - Why Partitions Cannot Be Ignored in Multi-Node Systems
+  - 'PACELC: Latency vs. Consistency Trade-Offs Under Normal Operation'
+  - Tuning Consistency per Operation and Data Type
+  - Expressing Guarantees to Apps via Concrete Failure Scenarios
+- level1: Consensus
+  level2:
+  - What Consensus Solves for Replicated Logs and Cluster Metadata
+  - Safety, Liveness, and Network/Node Failure Assumptions
+  - Majorities and Voter Count vs. Fault Tolerance
+  - 'Raft: Terms, Leader Election, and Log Replication Principles'
+  - Commit Index, Commit Rules, and Protecting Committed Entries
+  - 'Paxos and Consensus Families: Core Ideas and Scope'
+  - Linearizable Leader Reads, ReadIndex, and Leader Leases
+  - Cluster Membership Changes While Preserving Quorum Overlap
+  - 'Limits of Consensus: Why It Does Not Replace Cross-Shard Transactions'
+- level1: Leader Failover and Switchover
+  level2:
+  - Planned Switchover vs. Unplanned Failover
+  - Failure Detection with Heartbeats, Timeouts, and Probes
+  - Candidate Selection by Log Progress, Durability, and Eligibility
+  - 'Split-Brain: Dual Leaders and Data Divergence'
+  - Fencing Tokens and Epoch Numbers to Block Stale Leaders
+  - Promotion Workflow, Routing Updates, and Client Reconnection
+  - Reconciling Diverged Logs When an Old Leader Returns
+  - 'Manual vs. Automated Failover: Authority and Circuit Breakers'
+  - Measuring Recovery Time and Verifying Data Post-Failover
+- level1: Data Sharding
+  level2:
+  - Single-Node Partitioning vs. Multi-Node Sharding
+  - Horizontal Sharding, Functional Splitting, and Hybrid Strategies
+  - 'Range-Based Sharding: Range Queries and Boundary Hotspots'
+  - 'Hash-Based Sharding: Load Distribution and Range Scan Limits'
+  - Consistent Hashing, Virtual Nodes, and Minimizing Data Movement
+  - Directory-Based Sharding and Lookup Tables
+  - Choosing a Shard Key by Cardinality, Skew, and Access Patterns
+  - 'Monotonic Keys, Large Tenants, and Hotspots: Common Pitfalls'
+  - Combining Replication with Sharding and Decoupling Factors
+  - Co-Locating Related Data vs. Future Scalability
+- level1: Data Routing and Rebalancing
+  level2:
+  - Client-Side, Proxy-Based, and Coordinator Routing
+  - Cluster Metadata, Shard Maps, and Routing Caches
+  - Detecting Stale Maps, Request Redirects, and Avoiding Retry Loops
+  - Splitting, Merging, and Moving Shards as Data Scales
+  - 'Online Shard Migration: Backfill, Catch-Up, and Cutover'
+  - Rebalancing by Storage, Traffic, and Resource Constraints
+  - Changing Shard Keys and Resharding Existing Datasets
+  - Node Joins, Node Leaves, and Interrupted Shard Transfers
+  - Preserving Correctness During Ownership Transitions
+- level1: Data Modeling
+  level2:
+  - Designing Schemas Around Read, Write, and Transaction Boundaries
+  - Primary Keys and Uniqueness Scope Across Shards
+  - 'Distributed ID Generation: UUIDs, Allocators, and Time-Ordered IDs'
+  - 'Local Indexes vs. Global Indexes: Write and Routing Costs'
+  - Denormalization, Reference Data Replication, and Sync Overhead
+  - Relationships, Foreign Keys, and Cross-Shard Constraints
+  - Multi-Tenant Isolation and Handling Heavy-Hitter Tenants
+  - Evolving Schemas Without Breaking Concurrent Reads and Writes
+- level1: Distributed Queries
+  level2:
+  - Single-Shard Queries vs. Scatter-Gather Queries
+  - Shard Pruning and Predicate Pushdown
+  - Distributed Aggregation, Sorting, and Limits
+  - Co-Located Joins, Broadcast Joins, and Shuffle Joins
+  - Pagination, Stable Ordering, and Concurrent Mutations
+  - Snapshot Consistency Across Multiple Replicas and Shards
+  - Stragglers, Data Skew, and Tail Latency in Distributed Queries
+  - Reading Execution Plans and Evaluating Network, Memory, and Disk Costs
+- level1: Distributed Transactions
+  level2:
+  - Single-Node, Single-Shard, and Cross-Shard Transaction Boundaries
+  - Distributed MVCC, Read Snapshots, and Conflict Control
+  - 'Two-Phase Commit (2PC): Prepare, Decision, and Completion'
+  - Coordinator or Participant Failures and Indoubt Transactions
+  - Decision Logs, Recovery, and Prolonged Lock Holding
+  - Log Consensus vs. Atomic Transaction Commit
+  - Distributed Locks, Deadlocks, and Lease-Expiration Limits
+  - Conflict Detection, Aborts, and Safe Transaction Retries
+  - 'Sagas and Compensating Actions: Scope as an Atomic Alternative'
+  - Transactional Outbox, CDC, and Idempotent Event Publishing
+- level1: Multi-Region Architecture
+  level2:
+  - Availability Zones, Regions, and Data Centers
+  - Zone-Resilient Replica Placement and Write Latency Impact
+  - Single-Region Write, Multi-Region Read Architecture
+  - Multi-Region Write Architecture and Data Ownership
+  - Pinning User Sessions to Regions for Read-Your-Writes
+  - Cross-Region Link Loss, Full Region Outages, and Traffic Failover
+  - Geo-Placement and Data Residency Compliance
+  - Cross-Region Transfer Costs, Failback, and Chaos Testing
+- level1: Durability and Recovery
+  level2:
+  - Defining RPO and RTO Targets
+  - Replication, Backups, and Log Archiving as Complementary Layers
+  - Point-in-Time Recovery (PITR) and Log Retention Boundaries
+  - 'Delayed Replicas: Value and Limits Against Operator Mistakes'
+  - Consistent Backups Across Multiple Shards
+  - Detecting Corruption or Drift and Selecting a Trusted Recovery Source
+  - Cluster Restore, Replica Rebuild, and Business Invariant Checks
+  - Disaster Recovery and Failover Drills to Standby Infra
+  - Failback to Primary Infra and Reconciling Diverged Data
+- level1: Application Integration
+  level2:
+  - Read/Write Contracts Between Apps and Distributed Databases
+  - Splitting Read/Write Connections and Selecting Consistency Levels
+  - Transaction Pinning and Avoiding Stale Replica Reads After Writes
+  - Timeouts, Request Budgets, and Cancellation Propagation
+  - Bounded Retries, Backoff, and Avoiding Connection Storms
+  - Idempotency Keys and Handling Ambiguous Write Outcomes
+  - JDBC, Connection Pools, and Reconnecting on Leader Changes
+  - 'Spring Transaction: readOnly Semantics and DataSource Routing'
+  - Caching, Invalidation, and Cross-System Consistency Limits
+  - Testing App Read-Write Contracts Under Fault Scenarios
+- level1: Observability
+  level2:
+  - Replication Lag Metrics by Time, Bytes, and Log Position
+  - Separating Transport Lag from Replay/Apply Lag
+  - Monitoring Quorum, Terms, Elections, and Role Changes
+  - Monitoring Hot Shards, Skew, and Rebalance Progress
+  - Measuring Median Latency, Tail Latency, Throughput, and Error Rates
+  - Correlating App and Cluster Logs, Metrics, and Traces
+  - Alerting on Lagging Replicas, Quorum Loss, and Log Growth
+  - Distinguishing Network, Resource, and Storage Bottlenecks
+  - Building User-Centric SLIs, SLOs, and Dashboards
+- level1: Safe Operations
+  level2:
+  - Capacity Planning for Data, Replicas, Logs, and Growth
+  - Adding, Removing, and Replacing Nodes Without Breaking Quorum
+  - Rolling Upgrades and Mixed-Version Compatibility
+  - Safely Changing Replication Modes and Write Concern
+  - Expand-and-Contract Schema Migrations Across Replicas
+  - Throttling Backfills, Recovery, and Rebalancing to Protect Traffic
+  - Controlling Long Transactions, Apply Lag, and Log Retention
+  - Runbooks for Node Loss, Quorum Loss, Drift, and Full Disks
+  - Pause Triggers, Rollbacks, and Post-Change Verification
+- level1: Security
+  level2:
+  - Authentication and Authorization Across Nodes, Apps, and Control Plane
+  - Encrypting Replication Traffic and Verifying Node Identity
+  - Network Segmentation, Admin Ports, and Log Access Control
+  - Live Certificate and Credential Rotation on Running Clusters
+  - Least Privilege for Replication, CDC, Backup, and Restore
+  - Sensitive Data in Replicas, Logs, Snapshots, and Test Environments
+  - Auditing Role Changes, Config Edits, and Data Access
+- level1: Representative Database Engines
+  level2:
+  - Framework for Comparing Engines by Replication, Sharding, and Consistency
+  - 'PostgreSQL: Physical, Logical Replication, and Replica Ops'
+  - 'MySQL: Binlog Replication, GTIDs, and Group Replication'
+  - 'MongoDB: Replica Sets, Sharding, and Read/Write Concerns'
+  - 'Cassandra: Token Rings, Tunable Quorums, and Repair'
+  - 'Redis: Replication, Sentinel, Cluster, and Durability Limits'
+  - 'Distributed SQL Databases: Consensus Groups, Sharding, and Transactions'
+  - Core Engine Features vs. External Orchestrators and Managed Services
+  - Verifying Guarantees Against Engine Version, Config, and Docs
+- level1: Verification Labs
+  level2:
+  - Build a Reproducible Test Cluster and Define Invariants
+  - Trace a Write from the Primary Node to All Replicas
+  - Inject Replication Lag and Test Read-Your-Writes and Monotonic Reads
+  - Kill the Leader at Different Points During Write Acknowledgment
+  - Simulate a Network Partition and Verify Split-Brain Prevention
+  - Generate Concurrent Writes to Observe Conflicts and Merging
+  - Create Data Skew and Hot Shards, Then Measure Key Changes
+  - Add Nodes, Rebalance, and Verify Correctness During Migration
+  - Interrupt a Cross-Shard Transaction and Observe Recovery
+  - Restore from Backup or PITR and Reconcile Data Integrity
+  - Benchmark Read-Write Load and Capture Before/During/After Evidence
+- level1: Architecture Design
+  level2:
+  - Translating Business Needs into Invariants, SLOs, RPO, and RTO
+  - Choosing Replication vs. Sharding Based on Actual Bottlenecks
+  - Designing Read-Heavy Systems with Read-Your-Writes Guarantees
+  - Designing Order, Inventory, and Payment Data Around Consistency Boundaries
+  - Designing Multi-Tenant Systems Under Skewed Workloads
+  - Designing Multi-Region Services Resilient to Disconnects
+  - Building a Trade-Off Matrix for Correctness, Latency, Availability, and Cost
+  - Documenting ADRs, Guarantee Limits, and Pre-Launch Test Plans

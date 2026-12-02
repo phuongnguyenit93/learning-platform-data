@@ -1,323 +1,323 @@
 menu:
-- level1: Mô hình tổng quan
+- level1: Overview
   level2:
-  - Class loader là gì và vì sao JVM cần nạp lớp động
-  - Từ mã nguồn, bytecode đến lớp đang tồn tại trong JVM
-  - Phân biệt ClassLoader, Class và đối tượng của lớp
-  - Phân biệt nạp lớp, liên kết và khởi tạo
-  - Không gian tên, khả năng nhìn thấy và cô lập phụ thuộc
-  - 'Một ví dụ xuyên suốt: ứng dụng chủ và plugin'
-  - Kiến thức tiên quyết và trình tự học đề xuất
-  - Quy tắc đặc tả, chi tiết HotSpot và khác biệt theo phiên bản JDK
-- level1: Tên và bytecode
+  - What a ClassLoader Is and Why the JVM Loads Classes Dynamically
+  - From Source Code and Bytecode to a Live Class in the JVM
+  - Distinguishing ClassLoader, Class, and Class Instances
+  - Loading vs. Linking vs. Initialization
+  - Namespaces, Visibility, and Dependency Isolation
+  - 'Running Example: Host Application and Plugins'
+  - Prerequisites and Recommended Learning Sequence
+  - Spec Rules, HotSpot Details, and JDK Version Differences
+- level1: Class Names and Bytecode
   level2:
-  - Tên nhị phân, tên chuẩn và tên nội bộ của lớp
-  - Tên lớp lồng, lớp cục bộ và lớp vô danh
-  - Chuyển tên lớp thành đường dẫn tài nguyên .class
-  - Cấu trúc ClassFile tối thiểu cần biết
-  - Phiên bản major, minor và giới hạn JDK hỗ trợ bytecode
-  - Constant pool và tham chiếu ký hiệu tới kiểu, field, method
-  - Descriptor của kiểu, phương thức và lớp mảng
-  - Vì sao trình nạp phải nhận đúng tên và bytecode tương ứng
-- level1: Vòng đời lớp
+  - Binary Names, Canonical Names, and Internal Names
+  - Nested, Local, and Anonymous Class Names
+  - Mapping Class Names to .class Resource Paths
+  - Essential ClassFile Structure
+  - Major and Minor Versions and JDK Bytecode Compatibility
+  - The Constant Pool and Symbolic References
+  - Type, Method, and Array Descriptors
+  - Why the Loader Must Match Expected Name and Bytecode
+- level1: Class Lifecycle
   level2:
-  - Thời điểm JVM cần tạo và nạp một lớp hoặc interface
-  - Tìm biểu diễn nhị phân và tạo Class trong JVM
-  - Nạp các lớp cha và interface cha cần thiết
-  - 'Verification: kiểm tra cấu trúc và tính hợp lệ của bytecode'
-  - 'Preparation: cấp phát và thiết lập giá trị mặc định cho static field'
-  - 'Resolution: phân giải tham chiếu ký hiệu'
-  - Phân giải sớm, phân giải muộn và thời điểm xuất hiện lỗi
-  - Phân biệt liên kết lớp với khởi tạo lớp
-  - Khởi tạo lớp trước khi thực thi các thao tác yêu cầu
-  - Vòng đời lớp khác vòng đời đối tượng như thế nào
-- level1: Khởi tạo lớp
+  - When the JVM Triggers Creation and Loading of a Class or Interface
+  - Locating Binary Representations and Creating Class Objects
+  - Loading Required Superclasses and Superinterfaces
+  - 'Verification: Checking Bytecode Structure and Constraints'
+  - 'Preparation: Allocating and Zero-Initializing Static Fields'
+  - 'Resolution: Resolving Symbolic References'
+  - Eager vs. Lazy Resolution and When Linkage Errors Occur
+  - Distinguishing Linking from Initialization
+  - Class Initialization Before Active Use
+  - Class Lifecycle vs. Object Instance Lifecycle
+- level1: Class Initialization
   level2:
-  - Phương thức <clinit>, static field initializer và static block
-  - Phân biệt <clinit> với constructor <init>
-  - Các thao tác chủ động kích hoạt khởi tạo
-  - 'Các thao tác không kích hoạt khởi tạo: class literal, mảng và hằng biên dịch'
-  - Khởi tạo lớp cha và thứ tự thực hiện static initializer
-  - Khởi tạo interface và ảnh hưởng của default method
-  - 'Đọc static field kế thừa: kiểu thực sự khai báo field'
-  - Đồng bộ khởi tạo lớp giữa nhiều luồng
-  - Khởi tạo đệ quy, phụ thuộc vòng và giá trị chưa hoàn thiện
-  - ExceptionInInitializerError và trạng thái khởi tạo thất bại
-- level1: Loader tích hợp
+  - <clinit>, Static Field Initializers, and Static Blocks
+  - Distinguishing <clinit> from Constructor <init>
+  - Active Uses That Trigger Initialization
+  - 'Non-Triggering Uses: Class Literals, Arrays, and Compile-Time Constants'
+  - Superclass Initialization and Static Initializer Order
+  - Interface Initialization and Default Method Rules
+  - 'Reading Inherited Static Fields: Declaring Type Resolution'
+  - Thread-Safe Synchronization of Class Initialization
+  - Recursive Initialization, Cycles, and Partially Initialized Values
+  - ExceptionInInitializerError and Erroneous Class State
+- level1: Built-In ClassLoaders
   level2:
-  - Bootstrap class loader và vai trò của JVM
-  - Platform class loader trong JDK hiện đại
-  - System class loader và application class loader
-  - Quan hệ cha và phạm vi lớp mà mỗi loader phụ trách
-  - Class.getClassLoader và cách hiểu kết quả null
-  - ClassLoader.getPlatformClassLoader và getSystemClassLoader
-  - Extension class loader trong Java 8 và thay đổi từ Java 9
-  - Vì sao không nên ép application class loader thành URLClassLoader
-  - 'Runtime image, jrt: và việc loại bỏ rt.jar'
-  - Giới hạn của sơ đồ ba loader khi làm việc với named module
-  - Tùy chỉnh system class loader bằng java.system.class.loader
-- level1: Cơ chế ủy quyền
+  - The Bootstrap ClassLoader and JVM Responsibilities
+  - The Platform ClassLoader in Modern JDKs
+  - The System and Application ClassLoaders
+  - Parent Hierarchy and Class Scope of Each Built-In Loader
+  - Class.getClassLoader and Interpreting a null Return
+  - ClassLoader.getPlatformClassLoader and getSystemClassLoader
+  - The Java 8 Extension ClassLoader and Java 9+ Changes
+  - Why You Should Never Cast the App ClassLoader to URLClassLoader
+  - Runtime Images, jrt:, and the Removal of rt.jar
+  - Limits of the Three-Loader Model with Named Modules
+  - Customizing the System ClassLoader via java.system.class.loader
+- level1: Delegation Model
   level2:
-  - Parent delegation và mục đích dùng chung kiểu nền tảng
-  - 'Trình tự mặc định: findLoadedClass, loader cha và findClass'
-  - Vai trò của parent null khi ủy quyền tới bootstrap
-  - Quan hệ parent là quan hệ đối tượng, không phải kế thừa lớp Java
-  - Defining loader và initiating loader
-  - Phân biệt loader được yêu cầu với loader thực sự định nghĩa lớp
-  - Khả năng nhìn thấy từ loader con tới loader cha
-  - Vì sao loader cha không tự tìm phụ thuộc của loader con
-  - Ủy quyền trong mô hình đồ thị và ngoại lệ với hệ module
-- level1: Định danh kiểu
+  - Parent Delegation and Sharing Core Platform Types
+  - 'Default Order: findLoadedClass, Parent Delegation, and findClass'
+  - Role of a null Parent When Delegating to Bootstrap
+  - Parent Delegation as Object Composition, Not Java Inheritance
+  - Defining Loader vs. Initiating Loader
+  - Requested Loader vs. Actual Defining Loader
+  - Visibility from Child Loaders to Parent Loaders
+  - Why Parent Loaders Cannot See Child Dependencies
+  - Delegation in Graph Models and JPMS Module Exceptions
+- level1: Runtime Type Identity
   level2:
-  - Định danh lớp bằng tên nhị phân và defining loader
-  - Hai lớp cùng tên nhưng khác loader là hai kiểu khác nhau
-  - So sánh Class, instanceof, isInstance và isAssignableFrom
-  - ClassCastException khi tên lớp nguồn và đích giống nhau
-  - Runtime package được xác định bởi tên package và loader
-  - Truy cập package-private giữa các lớp do loader khác nhau định nghĩa
-  - Loading constraint bảo đảm nhất quán kiểu trong chữ ký
-  - Lớp mảng, kiểu phần tử và loader tương ứng
-  - Kiểu nguyên thủy, void và giới hạn của loadClass
-  - Thiết kế kiểu API dùng chung tại ranh giới nhiều loader
-- level1: API nạp lớp
+  - Identifying Types by Binary Name and Defining Loader
+  - Why Same-Named Classes in Different Loaders Are Distinct Types
+  - Comparing Class Equality, instanceof, isInstance, and isAssignableFrom
+  - ClassCastException Between Classes with Identical Names
+  - Runtime Packages Defined by Package Name and Defining Loader
+  - Package-Private Access Across Different Defining Loaders
+  - Loading Constraints Ensuring Type Consistency in Signatures
+  - Array Classes, Element Types, and Their Defining Loaders
+  - Primitive Types, void, and Limits of loadClass
+  - Designing Shared API Types Across Loader Boundaries
+- level1: Class Loading APIs
   level2:
-  - ClassLoader.loadClass và ý nghĩa của tham số resolve
-  - 'findClass: điểm mở rộng để tìm bytecode'
-  - findLoadedClass và việc tái sử dụng lớp đã được loader ghi nhận
-  - 'defineClass: tạo lớp từ byte[] hoặc ByteBuffer'
-  - resolveClass và khác biệt với khởi tạo lớp
-  - Class.forName(String) và lựa chọn loader mặc định
+  - ClassLoader.loadClass and the resolve Parameter
+  - 'findClass: The Extension Point for Locating Bytecode'
+  - findLoadedClass and Reusing Previously Recorded Classes
+  - 'defineClass: Creating a Class from byte[] or ByteBuffer'
+  - resolveClass vs. Class Initialization
+  - Class.forName(String) and Default Caller Loader Selection
   - Class.forName(name, initialize, loader)
-  - Class.forName(Module, name) và trường hợp không tìm thấy lớp
-  - Class.getClassLoader, getParent và đặt tên loader
-  - Phân biệt nạp lớp, tạo đối tượng và gọi constructor bằng reflection
-  - Điều khiển assertion theo lớp, package và giá trị mặc định
-- level1: Đường dẫn tìm kiếm
+  - Class.forName(Module, name) and Handling Missing Classes
+  - Class.getClassLoader, getParent, and Naming Loaders
+  - Distinguishing Class Loading, Instantiation, and Reflective Construction
+  - Controlling Assertions by Class, Package, and Defaults
+- level1: Search Paths and Classpath
   level2:
-  - Classpath là gì và cách xác định thư mục gốc
-  - Thiết lập -cp, --class-path và biến CLASSPATH
-  - Classpath lúc biên dịch khác classpath lúc chạy
-  - Thứ tự tìm kiếm và lớp trùng tên trong nhiều JAR
-  - Wildcard trong classpath và giới hạn tìm kiếm
-  - JAR, manifest Main-Class và Class-Path
-  - Chế độ java -jar và các quy tắc classpath liên quan
-  - Multi-release JAR và chọn bytecode theo phiên bản Java
-  - Phân biệt classpath, module path và đường dẫn native library
-  - Khác biệt giữa dependency của công cụ build và đường dẫn thực tế của JVM
-- level1: Tài nguyên
+  - What the Classpath Is and How Root Directories Work
+  - Configuring -cp, --class-path, and the CLASSPATH Variable
+  - Compile-Time Classpath vs. Runtime Classpath
+  - Search Order and Duplicate Class Names Across JARs
+  - Classpath Wildcards and Search Limitations
+  - JAR Manifest Main-Class and Class-Path Attributes
+  - java -jar Mode and Its Classpath Override Rules
+  - Multi-Release JARs and Versioned Bytecode Selection
+  - Classpath vs. Module Path vs. Native Library Path
+  - Build Tool Dependencies vs. Actual JVM Runtime Paths
+- level1: Loading Resources
   level2:
-  - Resource là gì và quan hệ với classpath
-  - 'Class.getResource: đường dẫn tương đối và dấu / ở đầu'
-  - 'ClassLoader.getResource: đường dẫn tính từ gốc tài nguyên'
-  - getResourceAsStream và xử lý trường hợp không tìm thấy
-  - getResources, resources và liệt kê nhiều tài nguyên cùng tên
-  - findResource, findResources và điểm mở rộng cho loader tùy chỉnh
-  - Thứ tự ủy quyền tài nguyên phải nhất quán với chính sách nạp lớp
-  - 'file:, jar:, jrt: và giới hạn chuyển URL thành File'
-  - Đọc tài nguyên trong JAR và đóng InputStream đúng cách
-  - Tài nguyên named module và các quy tắc đóng gói, opens
-- level1: Loader ngữ cảnh
+  - What Resources Are and How They Relate to the Classpath
+  - 'Class.getResource: Relative Paths vs. Leading /'
+  - 'ClassLoader.getResource: Root-Relative Resource Paths'
+  - getResourceAsStream and Handling Missing Resources
+  - getResources and resources for Enumerating Matching Entries
+  - findResource and findResources Hooks for Custom Loaders
+  - Keeping Resource Delegation Consistent with Class Loading
+  - 'file:, jar:, and jrt: URLs and Why File Conversion Fails'
+  - Reading JAR Resources and Closing InputStreams Safely
+  - Named Module Resources and Encapsulation / opens Rules
+- level1: Thread Context ClassLoader
   level2:
-  - Thread context class loader là gì
-  - Vì sao API nền tảng cần nhìn thấy cách triển khai của ứng dụng
-  - getContextClassLoader và setContextClassLoader
-  - Lựa chọn loader tường minh thay vì phụ thuộc ngầm vào luồng
-  - Truyền và kế thừa context class loader khi tạo luồng
-  - Thread pool và ngữ cảnh có thể khác luồng gửi công việc
-  - Đổi context class loader trong phạm vi hẹp và khôi phục bằng finally
-  - Rò rỉ bộ nhớ khi luồng sống lâu giữ loader của plugin
-  - ServiceLoader và các API dùng loader ngữ cảnh
+  - What the Thread Context ClassLoader (TCCL) Is
+  - Why Core Platform APIs Need Visibility into App Implementations
+  - getContextClassLoader and setContextClassLoader
+  - Passing an Explicit Loader Instead of Implicit Thread State
+  - Inheriting the Context ClassLoader on Thread Creation
+  - Thread Pools and Context Mismatch with Submitting Threads
+  - Temporarily Swapping TCCL and Restoring It in finally
+  - Memory Leaks When Long-Lived Threads Retain Plugin Loaders
+  - ServiceLoader and Standard APIs Relying on TCCL
 - level1: URLClassLoader
   level2:
-  - Tạo URLClassLoader từ thư mục và JAR
-  - Chọn parent và phạm vi phụ thuộc được kế thừa
-  - Thứ tự URL và xử lý JAR hoặc lớp trùng nhau
-  - Nạp lớp và tài nguyên qua URLClassLoader
-  - getURLs và giới hạn của addURL
-  - Quản lý vòng đời bằng close và try-with-resources
-  - Close không đồng nghĩa với gỡ bỏ lớp đã nạp
-  - Ảnh hưởng của close tới JAR handle và thao tác tải đang diễn ra
-  - Giới hạn tìm nested JAR và khác biệt với launcher chuyên dụng
-- level1: Loader tùy chỉnh
+  - Creating URLClassLoader from Directories and JARs
+  - Choosing the Parent Loader and Inherited Dependencies
+  - URL Order and Resolving Duplicate JARs or Classes
+  - Loading Classes and Resources with URLClassLoader
+  - getURLs and the Protected Scope of addURL
+  - Lifecycle Management with close and try-with-resources
+  - Why Closing URLClassLoader Does Not Unload Loaded Classes
+  - Impact of close on Open JAR Handles and Active Loading
+  - Nested JAR Limitations vs. Fat-JAR Launchers
+- level1: Custom ClassLoaders
   level2:
-  - Khi nào cần mở rộng ClassLoader
-  - Chọn constructor, parent và tên loader
-  - Ưu tiên ghi đè findClass khi giữ cơ chế ủy quyền mặc định
-  - Đọc và kiểm tra bytecode từ thư mục, bộ nhớ hoặc nguồn riêng
-  - Ánh xạ tên lớp tới nguồn dữ liệu có giới hạn rõ ràng
-  - Truyền tên, offset và length chính xác cho defineClass
-  - Định nghĩa package và nguồn mã khi cần
-  - Phân loại lỗi không tìm thấy với bytecode không hợp lệ
-  - Không định nghĩa lại cùng một tên trong cùng loader
-  - Bổ sung khả năng tìm tài nguyên tương ứng với lớp
-  - Giữ bất biến định danh kiểu và đóng tài nguyên do loader sở hữu
-  - findLibrary và trách nhiệm tra cứu thư viện native
-- level1: Chính sách nạp
+  - When to Subclass ClassLoader
+  - Choosing Constructors, Parent Loader, and Loader Name
+  - Preferring findClass Overrides to Preserve Default Delegation
+  - Reading and Validating Bytecode from Disk, Memory, or Custom Sources
+  - Mapping Class Names to Bounded Data Sources Safely
+  - Passing Exact Name, Offset, and Length to defineClass
+  - Defining Packages and CodeSource Metadata
+  - Distinguishing Missing Classes from Invalid Bytecode
+  - Preventing Redefinition of the Same Name in One Loader
+  - Implementing Matching Resource Lookup Alongside Class Loading
+  - Preserving Type Identity Invariants and Closing Owned Resources
+  - findLibrary and Native Library Resolution
+- level1: Loading Policies
   level2:
-  - So sánh parent-first và child-first
-  - Khi nào việc ghi đè loadClass là cần thiết
-  - Thiết kế chính sách chọn lọc theo package
-  - Ủy quyền bắt buộc cho kiểu nền tảng và API dùng chung
-  - Cô lập nhiều phiên bản thư viện giữa các plugin
-  - Ngăn lớp và tài nguyên dùng các thứ tự ưu tiên khác nhau
-  - Rủi ro nạp trùng API, annotation hoặc kiểu exception
-  - Phát hiện chu trình ủy quyền và tránh gọi lặp vô hạn
-  - Đánh đổi giữa cô lập, tương thích và khả năng chẩn đoán
-- level1: Nạp đồng thời
+  - Parent-First vs. Child-First Delegation
+  - When Overriding loadClass Is Actually Necessary
+  - Designing Package-Based Selective Delegation Policies
+  - Mandatory Delegation for Platform and Shared API Types
+  - Isolating Multiple Library Versions Across Plugins
+  - Preventing Mismatched Precedence Between Classes and Resources
+  - Risks of Duplicate Loading of APIs, Annotations, or Exceptions
+  - Detecting Delegation Cycles and Infinite Recursion
+  - Trade-Offs Among Isolation, Compatibility, and Diagnostics
+- level1: Concurrent Class Loading
   level2:
-  - Khóa nạp lớp trong triển khai mặc định
-  - getClassLoadingLock và khóa theo tên lớp
-  - Parallel-capable class loader là gì
-  - registerAsParallelCapable và điều kiện đăng ký
-  - Tránh race condition giữa findLoadedClass và defineClass
-  - Deadlock khi nhiều loader ủy quyền chéo
-  - Phân biệt khóa nạp lớp với khóa khởi tạo lớp
-  - Thiết kế cache bytecode và nguồn tài nguyên an toàn cho nhiều luồng
-- level1: Package và nguồn mã
+  - Class-Loading Synchronization in Default Implementations
+  - getClassLoadingLock and Per-Class-Name Locking
+  - What a Parallel-Capable ClassLoader Is
+  - registerAsParallelCapable and Registration Rules
+  - Preventing Races Between findLoadedClass and defineClass
+  - Deadlocks from Cross-Delegating ClassLoaders
+  - Class-Loading Locks vs. Class Initialization Locks
+  - Thread-Safe Bytecode and Resource Caches
+- level1: Packages and Code Sources
   level2:
-  - definePackage, getDefinedPackage và getDefinedPackages
-  - Package cùng tên trong nhiều loader
-  - Package sealing và thông tin manifest
-  - CodeSource và vị trí nguồn bytecode
-  - ProtectionDomain trong các biến thể defineClass
-  - SecureClassLoader và vai trò lịch sử của quyền truy cập
-  - Chữ ký JAR, chứng thư và tính nhất quán trong cùng package
-  - Giới hạn định nghĩa lớp trong package java.*
-- level1: Module và layer
+  - definePackage, getDefinedPackage, and getDefinedPackages
+  - Same-Named Packages Across Multiple Loaders
+  - Package Sealing and Manifest Attributes
+  - CodeSource and Bytecode Origin Locations
+  - ProtectionDomain in defineClass Overloads
+  - SecureClassLoader and Historical Permission Roles
+  - Signed JARs, Certificates, and Per-Package Consistency
+  - Prohibition on Defining Classes in java.* Packages
+- level1: Modules and Layers
   level2:
-  - JPMS thay đổi mô hình quan sát và truy cập kiểu như thế nào
-  - Named module, unnamed module và automatic module
-  - Phân biệt khả năng tìm thấy lớp với quyền truy cập lớp
-  - Readability, exports và opens
-  - Quan hệ một loader với một hoặc nhiều module
-  - ModuleLayer.boot và các layer được tạo động
-  - ModuleFinder, Configuration và giải quyết phụ thuộc module
-  - defineModulesWithOneLoader và defineModulesWithManyLoaders
-  - findLoader và chọn loader cho module
-  - Giới hạn split package và các lỗi cấu hình layer
-  - Nạp tài nguyên từ module bằng Class, ClassLoader và Module
-  - Phân biệt --add-reads, --add-exports và --add-opens
-- level1: Nạp dịch vụ
+  - How JPMS Changes Type Observability and Accessibility
+  - Named, Unnamed, and Automatic Modules
+  - Class Visibility vs. Module Access Control
+  - Readability, exports, and opens
+  - One-to-One vs. One-to-Many Loader-to-Module Mappings
+  - ModuleLayer.boot and Dynamically Created Layers
+  - ModuleFinder, Configuration, and Module Resolution
+  - defineModulesWithOneLoader vs. defineModulesWithManyLoaders
+  - findLoader and Resolving a Module's ClassLoader
+  - Split-Package Restrictions and Layer Configuration Errors
+  - Loading Module Resources via Class, ClassLoader, and Module
+  - Distinguishing --add-reads, --add-exports, and --add-opens
+- level1: Service Loading
   level2:
-  - Service Provider Interface và vai trò của ServiceLoader
-  - Khai báo provider bằng META-INF/services trên classpath
-  - uses và provides trong module-info.java
-  - ServiceLoader.load với loader tường minh hoặc loader ngữ cảnh
-  - ServiceLoader.load với ModuleLayer
-  - Khám phá provider và khởi tạo lười
-  - Iterator, stream và ServiceLoader.Provider
-  - Cache provider, reload và giới hạn dùng đồng thời
-  - ServiceConfigurationError và provider không tương thích kiểu dịch vụ
-  - Provider constructor, provider method và khác biệt theo cách triển khai
-- level1: Kiến trúc plugin
+  - Service Provider Interfaces and ServiceLoader
+  - Declaring Providers via META-INF/services on the Classpath
+  - uses and provides in module-info.java
+  - ServiceLoader.load with Explicit Loaders vs. TCCL
+  - ServiceLoader.load with ModuleLayer
+  - Provider Discovery and Lazy Instantiation
+  - Iterators, Streams, and ServiceLoader.Provider
+  - Provider Caching, reload, and Thread-Safety Limits
+  - ServiceConfigurationError and Incompatible Provider Types
+  - Provider Constructors vs. Static provider() Methods
+- level1: Plugin Architectures
   level2:
-  - Phân chia ứng dụng chủ, API chung và triển khai plugin
-  - Chọn loader cho API chung và phụ thuộc riêng
-  - Mỗi plugin một loader hay nhiều plugin dùng chung loader
-  - Giao tiếp qua interface, DTO và exception có định danh thống nhất
-  - Khởi tạo plugin và quản lý context class loader
-  - Quy trình dừng plugin, hủy đăng ký và giải phóng tài nguyên
-  - Thay phiên bản plugin bằng loader mới
-  - Ranh giới của hot reload và trạng thái đang được sử dụng
-  - Vì sao class loader không tạo thành sandbox bảo mật
-  - Nhận diện mô hình cô lập trong container và test runner
-- level1: Định nghĩa lớp động
+  - Separating Host App, Shared API, and Plugin Implementations
+  - Assigning Loaders for Shared APIs vs. Private Dependencies
+  - One Loader per Plugin vs. Shared Plugin Loaders
+  - Communicating via Shared Interfaces, DTOs, and Exceptions
+  - Plugin Initialization and Managing TCCL
+  - Stopping Plugins, Unregistering Hooks, and Releasing Resources
+  - Swapping Plugin Versions with Fresh Loaders
+  - Limits of Hot Reloading with In-Flight State
+  - Why ClassLoaders Do Not Form a Security Sandbox
+  - Recognizing Isolation Models in Containers and Test Runners
+- level1: Dynamic Class Generation
   level2:
-  - Reflection và việc chọn loader cho tên lớp
-  - Dynamic Proxy và khả năng nhìn thấy các interface
-  - MethodHandles.Lookup.defineClass và ngữ cảnh định nghĩa lớp
-  - Hidden class và giới hạn khám phá bằng tên
-  - Phân biệt bootstrap class loader với bootstrap method của invokedynamic
-  - Sinh bytecode, biên dịch động và trách nhiệm quản lý loader
-  - 'Instrumentation: transform trước khi định nghĩa lớp'
-  - Redefine, retransform và khác biệt với nạp lớp bằng loader mới
-  - Ràng buộc phiên bản, cấu trúc lớp và quyền truy cập khi tạo lớp động
-- level1: Dỡ lớp và bộ nhớ
+  - Reflection and Choosing a ClassLoader for Class Names
+  - Dynamic Proxies and Interface Visibility Requirements
+  - MethodHandles.Lookup.defineClass and Lookup Contexts
+  - Hidden Classes and Non-Discoverability by Name
+  - Bootstrap ClassLoader vs. invokedynamic Bootstrap Methods
+  - Bytecode Generation, Dynamic Compilation, and Loader Ownership
+  - 'Instrumentation: Transforming Bytecode Before Definition'
+  - Redefine and Retransform vs. Loading in a New ClassLoader
+  - Version, Structural, and Access Constraints on Dynamic Classes
+- level1: Class Unloading and Memory
   level2:
-  - Điều kiện để lớp và defining loader có thể được thu gom
-  - Vì sao không có thao tác unload tùy ý một lớp thông thường
-  - Phân biệt mất tham chiếu đối tượng, đóng loader và class unloading
-  - Quan hệ giữa Class, đối tượng instance và loader
-  - Metaspace trong HotSpot và giới hạn của mô hình method area
-  - Static field, cache reflection và tham chiếu từ ứng dụng chủ
-  - Thread, ThreadLocal, context class loader và tác vụ chưa dừng
-  - Listener, registry, ServiceLoader cache và nguyên nhân giữ plugin
-  - Giải phóng JAR handle và tránh giữ file sau reload
-  - Quan sát unloading và tránh kết luận từ một lần gọi System.gc
-- level1: Ranh giới bảo mật
+  - Conditions Required for Classes and Loaders to Be Collected
+  - Why Arbitrary Individual Class Unloading Does Not Exist
+  - Unreachable Instances vs. Closing a Loader vs. Class Unloading
+  - Reference Graph Between Class, Instances, and Defining Loader
+  - HotSpot Metaspace and Method Area Limits
+  - Static Fields, Reflection Caches, and Host References
+  - Threads, ThreadLocals, TCCL, and Unstopped Background Tasks
+  - Listeners, Registries, ServiceLoader Caches, and Pinning Plugins
+  - Releasing JAR Handles to Avoid File Locks After Reload
+  - Observing Class Unloading Without Misinterpreting System.gc
+- level1: Security Boundaries
   level2:
-  - Bytecode verification bảo vệ điều gì và không bảo vệ điều gì
-  - Phân biệt cô lập không gian tên với cô lập quyền thực thi
-  - Kiểm soát nguồn JAR, tính toàn vẹn và phụ thuộc được phép
-  - Tránh lấy tên lớp hoặc đường dẫn tùy ý từ dữ liệu không tin cậy
-  - Rủi ro tải lớp từ nguồn mạng hoặc thư mục có thể bị thay đổi
-  - SecurityManager là cơ chế lịch sử và cần đối chiếu phiên bản JDK
-  - Tách tiến trình khi cần ranh giới bảo mật mạnh hơn loader
-- level1: Lỗi thường gặp
+  - What Bytecode Verification Guarantees and What It Does Not
+  - Namespace Isolation vs. Execution Privilege Isolation
+  - Controlling JAR Sources, Integrity, and Approved Dependencies
+  - Never Loading Arbitrary Class Names or Paths from Untrusted Input
+  - Risks of Loading Classes from Network or Mutable Directories
+  - SecurityManager Deprecation/Removal Across JDK Versions
+  - Process Isolation When Stronger Security Boundaries Are Needed
+- level1: Common Errors
   level2:
-  - 'ClassNotFoundException: yêu cầu tìm lớp tường minh không thành công'
-  - NoClassDefFoundError do thiếu lớp phụ thuộc hoặc sai tên
-  - NoClassDefFoundError sau khi khởi tạo lớp thất bại
-  - UnsupportedClassVersionError và phiên bản bytecode
-  - ClassFormatError, VerifyError và ClassCircularityError
-  - LinkageError do định nghĩa lớp trùng hoặc vi phạm loading constraint
-  - NoSuchMethodError và NoSuchFieldError do lệch phiên bản
-  - AbstractMethodError và IncompatibleClassChangeError
-  - IllegalAccessError, IllegalAccessException và InaccessibleObjectException
-  - ClassCastException do khác định danh loader
-  - SecurityException do package sealing, chứng thư hoặc package bị cấm
-  - UnsatisfiedLinkError và native library trong nhiều loader
-- level1: Chẩn đoán
+  - 'ClassNotFoundException: Explicit Class Lookup Failures'
+  - NoClassDefFoundError from Missing Dependencies or Name Mismatches
+  - NoClassDefFoundError Following Failed Class Initialization
+  - UnsupportedClassVersionError and Bytecode Classfile Versions
+  - ClassFormatError, VerifyError, and ClassCircularityError
+  - LinkageError from Duplicate Definitions or Constraint Violations
+  - NoSuchMethodError and NoSuchFieldError from Version Skew
+  - AbstractMethodError and IncompatibleClassChangeError
+  - IllegalAccessError, IllegalAccessException, and InaccessibleObjectException
+  - ClassCastException from Differing Defining Loaders
+  - SecurityException from Sealed Packages, Signers, or Restricted Names
+  - UnsatisfiedLinkError and Native Libraries Across Loaders
+- level1: Diagnostics
   level2:
-  - In tên lớp, loader, module và nguồn mã trong thông tin lỗi
-  - Lần theo parent chain và loader thực sự định nghĩa lớp
-  - Xác định lớp đến từ thư mục, JAR hay runtime image nào
-  - Liệt kê tài nguyên trùng tên và xác định thứ tự được chọn
-  - -verbose:class và unified logging -Xlog:class+load
-  - Theo dõi khởi tạo và dỡ lớp bằng các log tag phù hợp
-  - jcmd VM.classloaders, VM.classloader_stats và VM.class_hierarchy
-  - 'ClassLoadingMXBean: tổng lớp đã nạp, lớp hiện có và lớp đã dỡ'
-  - JFR, heap dump và đường tham chiếu giữ class loader
-  - javap, jar và jdeps trong điều tra bytecode, JAR và phụ thuộc
-  - Đối chiếu runtime classpath thực tế với cây dependency của công cụ build
-- level1: Hiệu năng
+  - Logging Class Name, Loader, Module, and CodeSource on Errors
+  - Tracing the Parent Chain and Actual Defining Loader
+  - Locating the Exact Directory, JAR, or Runtime Image of a Class
+  - Listing Duplicate Resources and Finding the Winning Entry
+  - Using -verbose:class and Unified Logging -Xlog:class+load
+  - Tracing Class Initialization and Unloading with JVM Log Tags
+  - jcmd VM.classloaders, VM.classloader_stats, and VM.class_hierarchy
+  - 'ClassLoadingMXBean: Total, Loaded, and Unloaded Class Counts'
+  - JFR, Heap Dumps, and Finding GC Roots Pinning a ClassLoader
+  - Using javap, jar, and jdeps to Inspect Bytecode and Dependencies
+  - Reconciling the Actual Runtime Classpath with Build Tool Trees
+- level1: Performance
   level2:
-  - Chi phí đọc JAR, verification, linking và initialization
-  - Phân biệt độ trễ khởi động với chi phí lời gọi sau khi đã nạp
-  - Nạp lười và tác động của preloading
-  - Tái sử dụng loader so với tạo loader cho từng yêu cầu
-  - Cache đúng phạm vi mà không giữ loader đã hết vòng đời
-  - CDS, AppCDS và giới hạn theo loader hoặc cấu hình chạy
-  - Đo hiệu năng với cùng JDK, classpath và tập lớp được sử dụng
-  - Đánh đổi giữa số loader, mức cô lập và dung lượng metaspace
-- level1: Kiểm chứng hành vi
+  - Cost of JAR Scanning, Verification, Linking, and Initialization
+  - Startup Loading Latency vs. Steady-State Execution Cost
+  - Lazy Class Loading vs. Eager Preloading Trade-Offs
+  - Reusing ClassLoaders vs. Creating Per-Request Loaders
+  - Scoping Caches Without Retaining Expired ClassLoaders
+  - CDS, AppCDS, and ClassLoader / Configuration Constraints
+  - Benchmarking Under Identical JDK, Classpath, and Class Sets
+  - Trade-Offs Among Loader Count, Isolation, and Metaspace Usage
+- level1: Verification and Testing
   level2:
-  - Tạo fixture có cùng tên lớp trong hai JAR
-  - Kiểm chứng thứ tự ủy quyền và định danh Class
-  - Kiểm chứng loadClass khác Class.forName về khởi tạo
-  - Kiểm chứng thứ tự static initializer và lỗi khởi tạo
-  - Kiểm chứng package-private khi dùng hai loader
-  - Kiểm chứng tìm tài nguyên và provider dịch vụ
-  - Kiểm chứng nạp đồng thời và xử lý tên lớp trùng
-  - Kiểm chứng vòng đời đóng loader, dừng plugin và giải phóng tham chiếu
-  - Tách từng kịch bản bằng loader hoặc tiến trình JVM mới
-- level1: Thực hành
+  - Building Test Fixtures with Same-Named Classes in Two JARs
+  - Verifying Delegation Order and Class Identity
+  - Testing loadClass vs. Class.forName Initialization Behavior
+  - Testing Static Initializer Ordering and Initialization Errors
+  - Testing Package-Private Access Across Two Loaders
+  - Testing Resource Resolution and ServiceLoader Providers
+  - Testing Concurrent Loading and Duplicate Class Definitions
+  - Testing Loader Close, Plugin Shutdown, and Reference Release
+  - Isolating Test Scenarios in Fresh Loaders or Subprocess JVMs
+- level1: Hands-On Labs
   level2:
-  - In cây loader và nguồn gốc các lớp trong một ứng dụng nhỏ
-  - Đọc cấu hình từ thư mục và JAR bằng API resource
-  - Xây dựng loader nạp bytecode từ bộ nhớ
-  - Cô lập hai phiên bản thư viện trong hai loader
-  - Tạo plugin dùng API chung và phát hiện bằng ServiceLoader
-  - Tạo module layer cho plugin mô đun hóa
-  - Tái hiện và sửa lỗi cùng tên lớp nhưng không ép kiểu được
-  - Tái hiện NoClassDefFoundError và lỗi khởi tạo lớp
-  - Thực hiện reload plugin bằng loader mới
-  - Điều tra một tình huống rò rỉ class loader
-- level1: Tra cứu
+  - Printing the Loader Tree and Class Origins in a Sample App
+  - Loading Configs from Directories and JARs via Resource APIs
+  - Building a Custom In-Memory Bytecode ClassLoader
+  - Isolating Two Versions of a Library in Separate Loaders
+  - Building a Shared-API Plugin Discovered via ServiceLoader
+  - Creating a Dynamic ModuleLayer for a Modular Plugin
+  - Reproducing and Fixing Same-Name ClassCastException
+  - Reproducing NoClassDefFoundError and Initialization Failures
+  - Reloading a Plugin with a New ClassLoader Instance
+  - Investigating and Fixing a ClassLoader Memory Leak
+- level1: Quick Reference
   level2:
-  - Bảng đối chiếu loadClass, forName, defineClass và resolveClass
-  - Bảng thao tác kích hoạt khởi tạo lớp hoặc interface
-  - Bảng lỗi theo giai đoạn nạp, liên kết, khởi tạo và sử dụng
-  - Bảng thay đổi class loading giữa Java 8 và Java hiện đại
-  - Thuật ngữ defining loader, initiating loader, runtime package và layer
-  - Tra cứu JVMS, JLS, Javadoc và công cụ JDK theo chủ đề
+  - 'Comparison Table: loadClass, forName, defineClass, and resolveClass'
+  - 'Reference Table: Operations Triggering Class/Interface Initialization'
+  - Error Reference by Loading, Linking, Initialization, and Usage Phase
+  - Class Loading Changes from Java 8 to Modern Java
+  - 'Glossary: Defining Loader, Initiating Loader, Runtime Package, Layer'
+  - Index of JVMS, JLS, Javadoc, and JDK Tools by Topic

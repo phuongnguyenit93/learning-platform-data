@@ -1,0 +1,342 @@
+menu:
+- level1: Servlet Container Overview and the Jakarta Servlet Contract
+  level2:
+  - What a Servlet Container Is and What It Handles for Java Web Apps
+  - Web Server vs. Servlet Container vs. Application Server vs. Reverse Proxy
+  - The Servlet API, Jakarta Servlet Spec, and Container Implementations
+  - 'Responsibility Boundaries: JVM, Container, Application, and Web Libraries'
+  - 'Core Components: Servlet, Filter, Listener, ServletContext, and HttpSession'
+  - Tomcat, Jetty, and Jakarta EE Server Containers at an Architectural Level
+  - Standalone vs. Embedded Mode and Multi-App Hosting in One JVM
+  - From javax.servlet to jakarta.servlet and Compatibility Impact
+  - Java, HTTP, and Concurrency Prerequisites
+- level1: HTTP and the Request Processing Journey
+  level2:
+  - HTTP Request and Response Structure from a Servlet Perspective
+  - Method, URI, Headers, Body, and Status Code in HTTP Exchanges
+  - TCP Connections, HTTP Keep-Alive, and Single-Request Lifecycle
+  - Flow from Connector Through App Selection to Filters and Servlets
+  - Selecting Virtual Host, Context Path, and Target Resource
+  - Translating Network Bytes into HttpServletRequest and HttpServletResponse
+  - Connection vs. Request vs. Worker Thread vs. Session
+  - Where Errors Can Be Returned Before Reaching Application Code
+  - Tracing a Synchronous Request from Client to Response Completion
+- level1: Minimal Jakarta Servlet Application Setup
+  level2:
+  - Choosing Compatible JDK, Servlet API, and Container Versions
+  - Creating a Maven or Gradle Project with Properly Scoped Servlet API
+  - 'WAR Structure: WEB-INF/classes, WEB-INF/lib, and Public Assets'
+  - Roles of WEB-INF/web.xml and META-INF
+  - Writing Your First HttpServlet with doGet and @WebServlet
+  - Packaging, Deploying, and Calling Endpoints via Browser or curl
+  - Reading Startup Logs to Confirm Context and Servlet Registration
+  - Running the App in Standalone vs. Embedded Containers
+  - Edit, Build, Redeploy, and Verification Loop
+- level1: Web Application Configuration and Initialization
+  level2:
+  - Declaring Servlets, Filters, and Listeners with Annotations
+  - Declaring servlet, servlet-mapping, and init-param in web.xml
+  - Context Parameters vs. Per-Servlet and Per-Filter Init Parameters
+  - Precedence and Conflicts Between Deployment Descriptors and Annotations
+  - metadata-complete and Its Impact on Annotation Scanning
+  - web-fragment.xml and Merging Library Configurations
+  - ordering and absolute-ordering in Web Fragments
+  - ServletContainerInitializer, @HandlesTypes, and Startup Hooks
+  - Programmatic Registration of Servlets, Filters, and Listeners
+  - Detecting Duplicate Configs, Mapping Conflicts, and Bootstrap Errors
+- level1: URL Mapping and Target Servlet Resolution
+  level2:
+  - Context Path, Servlet Path, Path Info, and Query String
+  - Exact Mapping for Specific Paths
+  - Path-Prefix Mapping and Resolving Path Info
+  - Extension Mapping for Suffix-Based Resources
+  - Default Mapping / vs. Empty-String Context Root Mapping
+  - 'Matching Precedence: Exact, Longest Prefix, Extension, and Default'
+  - Comparing / vs. /* Mapping with Concrete Requests
+  - HttpServletMapping and Inspecting the Matched Mapping
+  - Default Servlet, Welcome Files, and Static Asset Serving
+  - URI Encoding, Path Normalization, and Container Caveats
+  - Container Mapping vs. Framework Internal Routing
+- level1: Servlet Lifecycle and HTTP Method Dispatch
+  level2:
+  - Servlet, GenericServlet, and HttpServlet Type Hierarchy
+  - Class Loading, Instantiation, and Container Instance Ownership
+  - Initialization via init and Accessing ServletConfig
+  - Lazy Initialization vs. load-on-startup
+  - service Dispatch to doGet, doPost, and Other doXxx Methods
+  - HEAD, OPTIONS, and HTTP Method Behaviors to Verify
+  - ServletException, UnavailableException, and Init Failures
+  - One Servlet Instance Handling Concurrent Requests
+  - destroy, In-Flight Requests, and Abrupt Shutdown Limits
+  - Releasing Servlet-Owned Resources on Shutdown
+- level1: HttpServletRequest and Inbound Data
+  level2:
+  - Accessing Method, Request URI, Request URL, and Path Components
+  - Reading Query Parameters, Multi-Value Params, and Parameter Maps
+  - Parameters vs. Headers vs. Cookies vs. Request Attributes
+  - Reading Single-Value, Multi-Value, and Missing Headers
+  - Direct Peer Address vs. Proxied Client Address
+  - Reading Scheme, Host, Port, and Secure Connection Metadata
+  - Character Encoding and Setting It Before Reading Parameters
+  - Locale and Client Accept-Language Resolution
+  - Request Attributes for In-Request Data Sharing
+  - Request Object Lifetime and Risks of Retaining References
+- level1: Reading Request Bodies and File Uploads
+  level2:
+  - getInputStream vs. getReader and Mutual-Exclusion Limits
+  - URL-Encoded Forms and When the Container Parses Parameters
+  - 'JSON, XML, and Binary Bodies: Application Decoding Responsibility'
+  - Single-Read Request Bodies and Bounded Caching Wrappers
+  - Configuring @MultipartConfig and multipart-config
+  - Reading Part Objects, Metadata, and Multi-Part Payloads
+  - Max Request Size, Max File Size, and Disk Thresholds
+  - Client-Supplied Filenames, Storage Paths, and Upload Validation
+  - Cleaning Up Temp Files on Failed Uploads or Disconnects
+- level1: HttpServletResponse and Response Commit Timing
+  level2:
+  - Setting Status, Content Type, and Character Encoding
+  - Writing Text via Writer vs. Binary via OutputStream
+  - setHeader, addHeader, and When Headers Can Still Change
+  - Response Buffering, flushBuffer, and isCommitted
+  - reset, resetBuffer, and Limits After Response Commit
+  - setStatus vs. sendError vs. sendRedirect
+  - Setting Response Cookies and Cookie Scope Attributes
+  - Content-Length, Streaming Responses, and Stream Ownership
+  - Cache-Control, ETag, Last-Modified, and Conditional Requests
+  - Write Errors, Client Aborts, and Truncated Responses
+- level1: Internal Dispatching and Error Handling
+  level2:
+  - Obtaining a RequestDispatcher by Path or Servlet Name
+  - forward and Transferring Control Within the Same Request
+  - include and Status/Header Restrictions on Included Resources
+  - forward vs. include vs. redirect from the Client Perspective
+  - 'DispatcherType: REQUEST, FORWARD, INCLUDE, ERROR, and ASYNC'
+  - Request Attributes Preserving Original Path Details on Dispatch
+  - How Dispatching Affects Parameters and Path Components
+  - Configuring error-page by Status Code or Exception Type
+  - Error Dispatch, Error Attributes, and Filter Interaction
+  - Handling Errors After Commit and Avoiding Error-Page Loops
+- level1: Filters and the Request-Response Chain
+  level2:
+  - Where Filters Sit in the Servlet Container Pipeline
+  - 'Filter Lifecycle: init, doFilter, and destroy'
+  - FilterConfig and Init Parameters
+  - Advancing the Chain with FilterChain.doFilter
+  - Pre/Post Processing and Short-Circuiting the Chain
+  - Mapping Filters by URL Pattern and servlet-name
+  - Filter Ordering in Config vs. Annotation Limitations
+  - Dispatcher Types and Why a Filter May Run Multiple Times
+  - HttpServletRequestWrapper and HttpServletResponseWrapper
+  - Filters for Encoding, Correlation IDs, and Request Timing
+  - Filters with Exceptions, asyncSupported, and Resource Cleanup
+- level1: ServletContext, Data Scopes, and Shared Resources
+  level2:
+  - One ServletContext per Web App and Access Boundaries
+  - ServletContext Attributes and App-Level Data Lifecycle
+  - Local Variables vs. Fields vs. Request, Session, and App Scope
+  - Loading Resources with getResource and getResourceAsStream
+  - Limitations of getRealPath When Running Packaged WARs
+  - Web App Temp Directory and Managing Generated Files
+  - JNDI, DataSource, and Environment-Provided Resources
+  - Container-Managed vs. Application-Managed Resources
+  - Context Isolation, Cross-Context Access, and Portability Limits
+- level1: Listeners and Application Lifecycle Events
+  level2:
+  - Registering Listeners via @WebListener, web.xml, or API
+  - ServletContextListener for App Startup and Shutdown Cleanup
+  - ServletContextAttributeListener for App Attribute Changes
+  - ServletRequestListener for Request Lifecycle Hooks
+  - ServletRequestAttributeListener for Request Attribute Changes
+  - HttpSessionListener for Session Creation and Destruction
+  - HttpSessionAttributeListener and HttpSessionBindingListener
+  - HttpSessionIdListener and HttpSessionActivationListener
+  - Callback Ordering, Listener Exceptions, and Thread Safety
+- level1: HttpSession and User State Management
+  level2:
+  - HTTP Statelessness and Multi-Request State Needs
+  - getSession vs. getSession(false) and Avoiding Unwanted Sessions
+  - Session ID, JSESSIONID Cookie, and Client-Session Binding
+  - Cookie Tracking, URL Rewriting, and Tracking Modes
+  - 'SessionCookieConfig: Path, Domain, Secure, and HttpOnly'
+  - setAttribute, removeAttribute, and Session Attribute Lifecycles
+  - isNew, Last Accessed Time, and Session Timeouts
+  - invalidate and Behavior of Invalidated Session References
+  - changeSessionId and Session Handling Across Login and Logout
+  - Multiple Tabs, Concurrent Requests, and Session Attribute Updates
+  - Sticky Sessions, Replication, and Distributable Apps
+  - In-Memory vs. External Session Stores in Multi-Instance Scaling
+- level1: Asynchronous Processing with AsyncContext
+  level2:
+  - When Async Servlets Free Request-Processing Threads
+  - Declaring asyncSupported on Servlets and All Participating Filters
+  - Checking isAsyncSupported, isAsyncStarted, and Calling startAsync
+  - AsyncContext and Request/Response Lifecycle After service Returns
+  - startAsync with Original vs. Wrapped Request and Response
+  - AsyncContext.start and Async Task Execution Scope
+  - complete and Finalizing the Response
+  - dispatch, DispatcherType.ASYNC, and Re-Entering the Chain
+  - 'AsyncListener: onComplete, onTimeout, onError, and onStartAsync'
+  - Re-Registering AsyncListeners Across New Async Cycles
+  - Timeouts, Background Errors, and Avoiding Hung Responses
+  - Propagating Logging, Security, and Context Across Threads
+  - Race Conditions Across Writes, Timeouts, dispatch, and complete
+- level1: Non-Blocking I/O and Long-Lived Connections
+  level2:
+  - Servlet Async vs. Non-Blocking I/O vs. Reactive Models
+  - Prerequisites for ReadListener and WriteListener
+  - ServletInputStream.isReady, isFinished, and Read Callbacks
+  - ServletOutputStream.isReady and Write Callbacks
+  - Respecting Readiness Signals and Avoiding Busy Loops
+  - Managing Buffers, Slow Consumers, and Memory Pressure
+  - Streaming Responses and Server-Sent Events on Servlets
+  - Detecting I/O Errors, Client Disconnects, and Resource Cleanup
+  - Concurrency Restrictions on Request/Response in Non-Blocking I/O
+- level1: Threads, Concurrency, and State Ownership
+  level2:
+  - Acceptor, I/O, and Worker Threads in Container Architecture
+  - Thread-per-Request Synchronous Execution Model
+  - Thread Safety of Servlets, Filters, and Shared Objects
+  - Mutable Instance Fields and Cross-User Data Corruption
+  - Thread Safety of Application and Session Attributes
+  - Container Attribute Maps vs. Thread Safety of Stored Objects
+  - Blocking I/O, External Calls, and Thread Pool Exhaustion
+  - Application-Created Threads/Executors and Shutdown Lifecycle
+  - ThreadLocal, TCCL, and Cleanup Before Thread Reuse
+  - Container-Managed Executors vs. Standalone Servlet Containers
+  - Virtual Threads, Support Conditions, and Remaining Bottlenecks
+- level1: Class Loading and Web Application Isolation
+  level2:
+  - 'Class Loader Hierarchy: JVM, Container, and Per-WebApp'
+  - Loading Classes from WEB-INF/classes and WEB-INF/lib
+  - Shared Container Libraries and Cross-App Impact
+  - Delegation, Servlet API Loading Rules, and Implementation Differences
+  - Scoping Servlet API Dependencies as provided or compileOnly
+  - ClassNotFoundException, NoClassDefFoundError, and NoSuchMethodError
+  - ClassCastException When the Same Class Loads from Two Class Loaders
+  - Thread Context Class Loader (TCCL) for Resources and SPI
+  - Reload, Redeploy, and Leaked Class Loader Retention
+  - Leaks from Static Fields, ThreadLocals, Background Threads, and Global Registries
+- level1: Container-Managed Security
+  level2:
+  - Authentication, Authorization, and Caller Identity in Servlets
+  - Principal, getRemoteUser, and isUserInRole
+  - Declaring security-role, security-constraint, and login-config
+  - URL Patterns, HTTP Methods, and Resource Access Constraints
+  - '@ServletSecurity and Dynamic Constraints via ServletRegistration.Dynamic'
+  - BASIC, FORM, and CLIENT-CERT Mechanisms and Setup
+  - Programmatic authenticate, login, and logout on HttpServletRequest
+  - user-data-constraint and Transport Security Guarantees
+  - Role Mapping, Identity Stores, and Container-Specific Config
+  - Security Constraint Scope on Dispatch and Framework Integration
+- level1: HTTP Boundary and Application Data Protection
+  level2:
+  - 'Trust Boundaries: Client, Proxy, Container, and App Code'
+  - Connector HTTP Parsing Checks vs. Business Validation
+  - Session Fixation and Environment-Appropriate Cookie Flags
+  - SameSite Configuration for APIs and Containers
+  - CORS, Preflight Requests, and Handling in Filters or Frameworks
+  - 'CSRF: Authentication vs. State-Changing Request Protection'
+  - XSS, Content Types, and Output Escaping Responsibilities
+  - Path Traversal, WEB-INF Protection, and Internal Resources
+  - Header, Parameter, Body, Multipart, and Slow-Request Limits
+  - Error Messages, Logs, and Avoiding Session ID or Secret Leaks
+- level1: Packaging, Deployment, and Lifecycle Operations
+  level2:
+  - Packaged WAR vs. Exploded Directory Deployment
+  - Context Root, Artifact Name, and Deployment Path Config
+  - Deploying to Standalone Containers vs. Launching Embedded Ones
+  - Separating Environment Config and Secrets from Artifacts
+  - Startup Sequence from Context Creation to Serving Traffic
+  - Startup Failures, Rollbacks, and Deployment Health Checks
+  - Readiness, Liveness, and Realistic Service Probes
+  - Reload, Redeploy, Restart, and Session/ClassLoader Impact
+  - 'Graceful Shutdown: Draining Requests and Stopping Listeners'
+  - Closing App-Owned Executors and Connection Pools
+  - Multi-Instance Deployments and Local-State Implications
+- level1: Connectors, Reverse Proxies, and Transport Protocols
+  level2:
+  - 'Connectors: Ports, Protocols, and Executors'
+  - TLS Termination at Container vs. Reverse Proxy
+  - Forwarded, X-Forwarded-*, and Trusted Proxy Configuration
+  - Scheme, Host, Port, and Accurate Redirects Behind Proxies
+  - Context Path and Path Prefix Rewriting by Proxies
+  - HTTP Keep-Alive, Connection Timeouts, and Request Timeouts
+  - HTTP/2 Multiplexing and the Servlet Processing Model
+  - Connection, Thread, and Backlog Limits Across Containers
+  - Protocol Upgrades via HttpUpgradeHandler and WebSocket Boundaries
+  - Choosing Between Servlet Async, SSE, WebSocket, and Reactive Servers
+- level1: Logging, Metrics, and Container Observability
+  level2:
+  - Access Logs vs. Container Logs vs. Application Logs
+  - Essential Fields for Tracing Requests Across Layers
+  - Correlation IDs, Trace Context, and Async Dispatch Propagation
+  - Measuring Total Request Duration vs. Servlet/Filter Time
+  - Tracking Request Rate, Error Rate, and Latency Distributions
+  - Monitoring Thread Pools, Connections, Queues, and Active Requests
+  - Monitoring Active Sessions, Session Memory, and Pending Async Requests
+  - JMX and Container Management Interfaces
+  - Collecting Thread Dumps, Heap Dumps, and Diagnostic Artifacts
+  - Restricting Admin Endpoints and Redacting Sensitive Log Data
+- level1: Performance and Resource Controls
+  level2:
+  - CPU Time vs. I/O Wait vs. Resource Contention in Requests
+  - Concurrency, Throughput, and Latency Relationships
+  - Aligning Thread Pools and Connection Pools End-to-End
+  - Per-Layer Timeouts and Canceling Work After Client Disconnect
+  - Overhead of Session Creation, Large Objects, and Replication
+  - Response Buffering, Streaming, Compression, and Static Caching
+  - 'Startup Costs: Annotation Scanning and Library Loading'
+  - 'Trade-Offs: Synchronous vs. AsyncContext vs. Non-Blocking I/O'
+  - Realistic Load Testing and Before/After Config Benchmarking
+- level1: Layered Runtime Troubleshooting
+  level2:
+  - Startup Failures from Port Conflicts, Dependencies, or Bad Config
+  - Failed Context Deployment While Container Process Stays Up
+  - 404s from Wrong Context Path, Mapping, or Missing Resources
+  - 405s from Unsupported HTTP Methods
+  - 400, 413, and 431 from Invalid Data or Request Limits
+  - 401 and 403 Responses from Container, Filter, or Framework
+  - 500s and Tracing Root Causes Across Error Dispatches
+  - 502 and 504 at the Proxy from Upstream Connect or Read Failures
+  - Committed Response Errors, Immutable Headers, and Failed Redirects
+  - Hung Requests from Thread Exhaustion, Locks, or Missing Async Complete
+  - Lost Sessions from Cookies, Timeouts, Instance Routing, or Redeploys
+  - Class Loader Leaks and Metaspace/Heap Growth Across Redeploys
+- level1: Servlet Container vs. Web Framework Boundaries
+  level2:
+  - 'Front Controller Pattern: Routing All Requests Through One Servlet'
+  - Spring MVC DispatcherServlet Inside the Container Chain
+  - Servlet URL Mapping vs. Framework Handler Mapping
+  - Servlet Filters vs. Framework Interceptors and Execution Order
+  - Container Listeners vs. DI Framework Lifecycle Callbacks
+  - Servlet Async vs. Framework Async Return Types
+  - Container Error Pages vs. Framework Exception Handlers
+  - Container Sessions vs. Session Abstractions and External Stores
+  - Standalone Servlet Containers vs. CDI, JAX-RS, JSP, and Jakarta EE
+  - 'Spring Boot Embedded Containers: Framework vs. Container Config'
+- level1: Testing Servlet Contracts and Deployment Behavior
+  level2:
+  - Unit Testing Business Logic Decoupled from Servlet APIs
+  - Limits of Mock Requests/Responses for Container Behavior
+  - Integration Testing with Real or Embedded Containers
+  - Testing URL Mapping and HTTP Method Matrices
+  - Testing Filter Ordering and Each DispatcherType
+  - Testing forward, include, redirect, and error-page
+  - Testing Sessions with Cookie Jars and Concurrent Requests
+  - Testing Async Completion, Timeouts, Errors, and Disconnects
+  - Testing Unicode Encoding, Multipart Uploads, and Size Limits
+  - Testing Security Constraints and Proxied Request Attributes
+  - Testing Startup, Shutdown, and Redeploy Without Resource Leaks
+- level1: Hands-On Capstone and Self-Assessment
+  level2:
+  - Build a Pure Servlet App with Text, JSON, and Static Assets
+  - Exercise Exact, Prefix, Extension, and Default Mappings
+  - Log Servlet, Filter, and Listener Lifecycles and Callback Order
+  - Build a Correlation ID Filter Across Forward and Error Dispatches
+  - Build a Session-Backed Cart and Test Concurrent Updates
+  - Build an Async Endpoint with Complete, Timeout, and Error Handling
+  - Implement Bounded Multipart Uploads with Temp-File Cleanup
+  - Reproduce Thread Pool Exhaustion with Slow Calls and Thread Dumps
+  - Run Behind a Reverse Proxy and Verify URLs, Redirects, and Cookies
+  - Compare a Request on Raw Servlets vs. a Web Framework
+  - Draw a Runtime Diagram and Resource-Cleanup Checklist

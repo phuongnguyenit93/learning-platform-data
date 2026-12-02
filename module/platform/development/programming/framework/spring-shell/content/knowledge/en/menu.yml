@@ -1,0 +1,436 @@
+menu:
+- level1: Overview
+  level2:
+  - What Spring Shell is and when to build a CLI application
+  - CLI, terminals, OS shells, and Spring Shell applications
+  - The read-eval-print loop (REPL) lifecycle
+  - Commands, subcommands, options, arguments, and session context
+  - Prompts, interactive sessions, and single-command execution
+  - Role of Spring IoC, Spring Boot, and JLine
+  - Comparing CLIs with REST APIs, batch jobs, and web UIs
+  - Separating command interfaces from business logic
+  - Framework-provided features vs. application-owned design
+  - Learning path from first command to testable, distributable CLI
+- level1: Versions and Architecture
+  level2:
+  - Choosing a Spring Shell branch by Spring Boot and Java compatibility
+  - Reading version-matched documentation, Javadoc, and release notes
+  - Legacy annotations, the 3.x model, and the 4.x model
+  - Core, terminal integration, auto-configuration, and test modules
+  - CommandRegistration and CommandCatalog in the 3.x architecture
+  - Command, CommandRegistry, and AbstractCommand in the 4.x architecture
+  - Decoupling core from Spring Boot and JLine in Spring Shell 4.x
+  - JDK console vs. JLine-powered terminals
+  - Direct dependencies, starters, and the Spring Shell BOM
+  - Spotting removed APIs and renamed packages in legacy examples
+  - Choosing a consistent declaration model per application area
+- level1: Application Setup
+  level2:
+  - Bootstrapping a Spring or Spring Boot app for the target version
+  - Declaring dependencies in Maven or Gradle
+  - Selecting starters and terminal modules for your use case
+  - Structuring packages so command classes are discovered
+  - Writing and running your first greeting command
+  - Verifying commands in help output before testing business logic
+  - Configuring interactive mode explicitly for your target version
+  - Running from an IDE vs. running in a real terminal
+  - Separating Spring Boot properties from CLI command arguments
+  - Shutting down cleanly and verifying resource release
+- level1: Execution Flow
+  level2:
+  - From raw input line to parser tokens
+  - Resolving commands in the version-appropriate catalog or registry
+  - Resolving multi-word commands and subcommands
+  - Binding options and arguments to execution parameters
+  - Type conversion and validation before invoking business logic
+  - Evaluating command availability and session state
+  - Invoking the handler and formatting the output
+  - Error handling pipeline and mapping to exit status
+  - Role of shell runners across the session lifecycle
+  - Distinguishing framework extension points from command logic
+  - Tracing a full invocation to understand execution order
+- level1: Annotation-Based Commands
+  level2:
+  - Legacy 3.x declarations with @ShellComponent, @ShellMethod, and @ShellOption
+  - Command names, descriptions, groups, and aliases in the legacy model
+  - The @Command and @Option model in Spring Shell 3.x
+  - Registering commands with @EnableCommand or @CommandScan in 3.x
+  - Shared class-level @Command settings in 3.x
+  - Method-level @Command on Spring beans in 4.x
+  - Differences between 3.x command and 4.x name attributes
+  - Automatic command discovery in Spring Boot 4.x applications
+  - Role of @EnableCommand in non-Boot Spring Shell 4.x apps
+  - '@Argument and @Arguments for positional arguments in 4.x'
+  - '@CommandGroup and group prefixes in 4.x'
+  - Return types, void methods, and observing output
+  - Scope of legacy annotations when upgrading to Spring Shell 4.x
+- level1: Programmatic Registration
+  level2:
+  - When programmatic registration fits better than annotations
+  - CommandRegistration.builder and command beans in 3.x
+  - BuilderSupplier and shared builder customization in 3.x
+  - Defining names, descriptions, options, and targets via 3.x builder
+  - CommandCatalog and dynamic registration lifecycle in 3.x
+  - Command.builder and Command beans in 4.x
+  - AbstractCommand and execution targets returning ExitStatus in 4.x
+  - CommandRegistry and dynamic command registration in 4.x
+  - Reading parameters from context in programmatic commands
+  - Customizing completion, availability, and errors per version
+  - Preventing duplicate command registrations across sources
+  - Inspecting effective registered commands after Spring startup
+- level1: Command Organization
+  level2:
+  - Naming commands by resource and action
+  - Multi-word commands, prefixes, and subcommand hierarchies
+  - Help display groups vs. execution command trees
+  - Command aliases and API support conditions
+  - Grouping by class or package in the 3.x model
+  - Grouping with @CommandGroup in the 4.x model
+  - Organizing command classes by business domain and reusability
+  - Keeping names, options, and output schemas stable for scripts
+  - Hiding commands from help per version capabilities
+  - Hidden commands vs. unregistered vs. unavailable commands
+  - Resolving name collisions and ambiguous prefixes
+- level1: Command-Line Syntax
+  level2:
+  - Raw input line vs. OS-shell-parsed argument arrays
+  - Whitespace, quotes, and multi-word values
+  - Escaping special characters and paths with spaces
+  - Long options and short options
+  - --key=value vs. --key value forms across parsers
+  - Ordering of commands, subcommands, options, and arguments
+  - Values starting with hyphens and negative numbers
+  - Short-option bundling limits across versions
+  - OS pipes and redirections vs. Spring Shell syntax
+  - Multi-line input and line continuation when supported
+  - Errors for missing values, missing arguments, and unknown options
+  - CommandParser and customizing parsing rules in 4.x
+  - Verifying syntax on Windows, Bash, and target environments
+- level1: Options and Arguments
+  level2:
+  - Named options vs. positional arguments
+  - Declaring short names, long names, and descriptions
+  - Required values, optional values, and defaults
+  - Omitted options vs. empty strings vs. explicit null
+  - ShellOption.NULL and legacy 3.x conventions
+  - Positional arguments in the 3.x option model
+  - '@Argument with positional indices in 4.x'
+  - '@Arguments, variadic inputs, and arity limits in 4.x'
+  - Multi-value option arity in the 3.x model
+  - Boolean flags in legacy parsers vs. explicit values in 4.x
+  - Arrays, Collections, and multi-value splitting
+  - Handling repeated options according to parser rules
+  - Limits on short and long name aliases by version
+  - Value labels in help output and 4.x changes
+  - Framework defaults vs. domain business defaults
+- level1: Type Conversion
+  level2:
+  - From string tokens to command parameter types
+  - Numeric, Boolean, and enum types with formatting rules
+  - Paths, URLs, UUIDs, and verifying built-in converters
+  - Dates, times, formats, and explicit time zones
+  - Converting elements of arrays and Collections
+  - Spring ConversionService integration across versions
+  - Registering custom converters for domain types
+  - Manual parsing in handlers when strict contracts are needed
+  - Syntax errors vs. conversion errors vs. domain errors
+  - Input normalization vs. silently altering meaning
+  - Conversion error messages with option names and valid examples
+- level1: Input Validation
+  level2:
+  - Bean Validation and activating parameter validation
+  - '@NotNull, @NotBlank, @Size, and required inputs'
+  - '@Min, @Max, @Pattern, and value-range constraints'
+  - Empty strings, blank strings, and omitted options
+  - Cross-parameter validation across multiple options
+  - Mutually exclusive and co-required option rules
+  - Validating path existence, permissions, and file types
+  - Input validation vs. business rule checks
+  - Validating before side effects to avoid partial updates
+  - Actionable validation messages without leaking secrets
+  - Testing validation constraints in annotation and builder models
+- level1: State and Availability
+  level2:
+  - Shared session state across commands
+  - Availability as a guard for when a command is valid
+  - Explaining why a command is currently unavailable
+  - '@ShellMethodAvailability in the legacy 3.x model'
+  - Command availability via annotations or builders in 3.x
+  - AvailabilityProvider and the availabilityProvider attribute in 4.x
+  - Modeling connection, login, environment, and target selection state
+  - Updating and clearing state on command success or failure
+  - Bean scopes and pitfalls of storing state in command beans
+  - Why availability does not replace authorization checks
+  - Re-validating state right before critical operations
+- level1: Context and I/O
+  level2:
+  - CommandContext and per-invocation metadata
+  - Reading parsed options and context per version
+  - Reading interactive follow-up input via terminal APIs
+  - InputReader and masked password input in 4.x
+  - Behavior when no terminal is attached or EOF is reached
+  - Returning values from handlers vs. writing output directly
+  - PrintWriter from CommandContext in the 4.x model
+  - Flushing, buffering, and output visibility timing
+  - Separating stdout, stderr, and interactive prompts
+  - Closing I/O resources owned by the command
+  - Abstracting output writers for terminal-independent testing
+- level1: Tab Completion
+  level2:
+  - Completing command names, subcommands, and options on Tab
+  - In-process JLine completion vs. OS shell completion
+  - CompletionContext and CompletionProposal across versions
+  - ValueProvider with @ShellOption in legacy 3.x
+  - CompletionResolver and builder completion config in 3.x
+  - Configuring value completion in 3.x annotations
+  - Command-level CompletionProvider in 4.x
+  - FileNameCompletionProvider, EnumCompletionProvider, and compositors in 4.x
+  - Context-aware proposals using prior options and session state
+  - Distinguishing completion suggestions from input validation
+  - Bounding latency, proposal counts, and sensitive data in completions
+  - Checking completion-script generation support by version
+- level1: Help and Built-in Commands
+  level2:
+  - The help command and discovering command groups
+  - Per-command help with syntax, parameters, and examples
+  - Support for --help and -h across models and versions
+  - Short descriptions, detailed help, and parameter labels
+  - Displaying defaults, required flags, and unavailability reasons
+  - Built-in clear, exit, and version commands by environment
+  - Command history, persistence, and terminal search
+  - The script command and batch file execution scope
+  - Legacy stacktrace command vs. debug mode in 4.x
+  - Changes to built-in completion commands in 4.x
+  - Disabling or overriding built-in commands per version
+  - Keeping help text and examples aligned with command contracts
+- level1: Execution Modes
+  level2:
+  - Interactive REPL vs. non-interactive single execution
+  - Runner selection differences between 3.x and 4.x
+  - InteractiveShellRunner, NonInteractiveShellRunner, and ScriptShellRunner in 3.x
+  - Runner enablement properties and default changes since 3.3
+  - ShellApplicationRunner and forwarding startup arguments in 3.x
+  - SystemShellRunner, JLineShellRunner, and NonInteractiveShellRunner in 4.x
+  - Selecting a single runner and startup execution mode in 4.x
+  - Configuring spring.shell.interactive.enabled across versions
+  - Legacy InteractionMode and removed APIs in 4.x
+  - Console input behavior in IDEs, CI pipelines, and containers
+  - Session termination, EOF handling, and closing ApplicationContext
+  - Interrupt signals, canceling input waits, and process exit
+  - Command completion with active JVM vs. full process exit
+- level1: Scripting and Automation
+  level2:
+  - Spring Shell script files and command-language limits
+  - Invoking scripts using version-appropriate syntax
+  - File paths, working directories, and character encoding
+  - Line execution order and comment syntax rules
+  - Shared state across commands within a script session
+  - Defining fail-fast vs. continue-on-error policies
+  - Avoiding interactive prompts in automated runs
+  - Passing configuration and inputs reproducibly
+  - Using exit codes to integrate with OS shells and CI
+  - Designing machine-readable JSON or CSV outputs
+  - Separating logs, ANSI colors, and progress from data streams
+  - Designing idempotent, safely repeatable scripts
+- level1: Results and Exit Codes
+  level2:
+  - Business outcomes vs. display output vs. process exit codes
+  - Conventions for success, input errors, and runtime failures
+  - Exception reporting to the terminal and default handlers
+  - CommandExceptionResolver and CommandHandlingResult in 3.x
+  - Exit code mapping and @ExceptionResolver in 3.x
+  - ExitStatus and ExitStatusExceptionMapper in 4.x
+  - Attaching exception mappers via annotations or builders per version
+  - Global exception handling vs. per-command error handling
+  - Command-not-found errors vs. handler execution errors
+  - User-facing error messages vs. diagnostic details
+  - Verifying process-level exit codes in non-interactive runs
+  - Never returning exit code zero on failed or partial updates
+- level1: Terminal UI and UX
+  level2:
+  - Designing prompts and displaying relevant context
+  - Customizing prompts with version-specific extension points
+  - ANSI colors and terminal capability detection
+  - Themes, styles, and display resources across branches
+  - Unicode, character display width, and multibyte text
+  - Terminal width, line wrapping, and responsive layouts
+  - Command history, keybindings, and line editing with JLine
+  - Basic JDK console vs. advanced JLine terminal features
+  - Progress indicators and controlled screen updates
+  - Restoring terminal state on errors or interrupts
+  - Falling back to plain text when output is redirected
+  - Testing terminal rendering in real shells instead of IDE consoles
+- level1: Tables and Formatting
+  level2:
+  - When to render CLI output as text tables
+  - Building table models from arrays, lists, or bean properties
+  - Column headers, alignment, widths, and borders
+  - Handling empty cells, multiline values, and long strings
+  - Text wrapping, truncation, and pagination strategies
+  - TableBuilder and table renderers across versions
+  - Table package changes after JLine integration in 4.x
+  - Formatting numbers, dates, and times consistently
+  - Separating human-readable tables from structured exports
+  - Bounding row output to protect terminals and test suites
+- level1: Interactive Components (3.x)
+  level2:
+  - Version scope of Flow Components in Spring Shell 3.x
+  - Input lifecycle, context, and rendering of a component
+  - StringInput for text prompts and default values
+  - PathInput for filesystem paths and validation
+  - PathSearch for interactive path lookup
+  - ConfirmationInput for yes/no confirmations
+  - SingleItemSelector for single-choice selection
+  - MultiItemSelector for multi-choice selection
+  - Masking sensitive input using component options
+  - Customizing prompts, labels, and final display states
+  - Handling cancel or abort without corrupting app state
+  - Handling non-interactive runs when prompts are unsupported
+- level1: ComponentFlow (3.x)
+  level2:
+  - When to compose multi-step input wizards
+  - ComponentFlow.Builder and per-run flow configuration
+  - Step IDs and passing results between components
+  - Default sequential execution order of steps
+  - Conditional branching with the next callback
+  - Flow termination conditions and invalid target steps
+  - ComponentFlowResult and passing collected values to services
+  - Validating complete flow inputs before applying mutations
+  - Separating input collection, confirmation, and execution
+  - Testing branches, cancellations, and default values
+- level1: Terminal UI (3.x)
+  level2:
+  - Scope of TerminalUI vs. sequential command prompts
+  - AppView and organizing the view hierarchy
+  - BoxView, GridView, and screen layout
+  - InputView, ListView, and interactive selection
+  - ButtonView, MenuView, and MenuBarView
+  - DialogView and modal contextual interactions
+  - ProgressView, StatusBarView, and task progress
+  - EventLoop and UI event processing
+  - Keyboard handling, focus management, and mouse events
+  - Redrawing, terminal resizing, and reactive view updates
+  - Closing the UI, restoring the terminal, and cleanup
+  - Checking UI component support before upgrading branches
+- level1: Spring Ecosystem Integration
+  level2:
+  - Injecting services and configuration into command classes
+  - Keeping commands thin and delegating to service layers
+  - Invoking proxied beans so transactions and AOP apply
+  - Transaction boundaries per command or record batch
+  - Managing database connections and resource cleanup
+  - Calling HTTP APIs with timeouts and CLI-friendly errors
+  - Selecting target environments with validated configuration
+  - Handling long-running tasks, progress, and cancellation
+  - Synchronous execution vs. offloading background work
+  - Managing state when concurrent tasks share Spring beans
+  - Sharing core services across CLI, batch, and REST
+  - Satisfying Spring Security checks on protected services
+- level1: Security and Safety
+  level2:
+  - OS process privileges vs. application-level authorization
+  - Enforcing authorization at authoritative service layers
+  - Why availability guards and hidden commands are not security
+  - Avoiding secrets in CLI arguments exposed to history or ps
+  - Reading secrets via masked terminal prompts
+  - Controlling command history persistence and log redaction
+  - Preventing OS command injection from user inputs
+  - Validating input paths and restricting file-system scope
+  - Dry-run mode, confirmations, and audit logs for destructive actions
+  - Safe idempotency and recovery from partial updates
+  - Sanitizing terminal control sequences in untrusted output
+  - Principle of least privilege for runtime accounts and configs
+- level1: Testing Spring Shell Apps
+  level2:
+  - Test pyramid across parser, command, service, and process levels
+  - Unit testing services without starting a terminal
+  - Verifying command registration and effective command lists
+  - Role of spring-shell-test and test slice configuration
+  - '@ShellTest and application context scope across versions'
+  - ShellTestClient and ShellAssertions for interactive output checks
+  - Interactive and non-interactive sessions in 3.x test APIs
+  - sendCommand and ShellScreen in 4.x test APIs
+  - Simulating user input and passwords in tests
+  - Testing missing options, type mismatches, and cross-field rules
+  - Testing availability, session state, and recovery paths
+  - Verifying process-level exit codes in automated tests
+  - Using condition-based polling instead of fixed sleeps
+  - Normalizing ANSI codes, screen widths, and dynamic values
+  - Closing sessions and preventing hung tests waiting for stdin
+- level1: Packaging and Distribution
+  level2:
+  - Building executable JARs with Spring Boot packaging
+  - Running with java -jar and passing arguments with spaces
+  - Separating JVM flags from application and command arguments
+  - Launcher wrapper scripts for Windows, Linux, and macOS
+  - Cross-platform encoding, path handling, and execute permissions
+  - Distributing sample configs, examples, and documentation
+  - Running in containers with and without interactive TTYs
+  - Automating CLI runs in CI and headless environments
+  - Measuring startup latency, footprint, and single-command UX
+  - GraalVM native images and target branch constraints
+  - Verifying native support for annotation and programmatic commands
+  - Resource, reflection, and JLine hints for native builds
+  - Smoke-testing syntax, I/O, and exit codes on packaged artifacts
+- level1: Configuration and Operations
+  level2:
+  - Organizing Spring Shell properties in application config
+  - Profiles, environment variables, and property precedence
+  - Checking runner, debug, and built-in command properties
+  - Separating technical logs from user-facing CLI output
+  - Suppressing banners and startup logs for machine-readable output
+  - Verbosity levels, quiet flags, and debug mode conventions
+  - Auditing command name, duration, and status with secret redaction
+  - History files, working directories, and user config paths
+  - Configuring timeouts for connections, queries, and long tasks
+  - Shutting down contexts, pools, and executors on exit
+  - Diagnosing non-daemon background threads blocking JVM exit
+  - Versioning builds and reproducing CLI runs
+- level1: Migration and Upgrades
+  level2:
+  - Inventorying commands, syntax, outputs, and exit codes to preserve
+  - Following upgrade guides across intermediate minor branches
+  - Upgrading Spring Framework, Spring Boot, and Java in lockstep
+  - Migrating legacy annotations to supported modern models
+  - Updating @Command packages and attributes from 3.x to 4.x
+  - Replacing class-level command groups with 4.x equivalents
+  - Migrating CommandRegistration/Catalog to Command/CommandRegistry
+  - Verifying options, arguments, arity, and Booleans after parser changes
+  - Migrating completion, availability, and exception mapping APIs
+  - Reviewing runner defaults and changed InteractionMode APIs
+  - Verifying help, history, stacktrace, and built-in completion changes
+  - Updating test APIs and re-validating native image builds
+  - Evaluating alternatives for deprecated or removed UI components
+  - Running CLI contract tests against real-world scripts
+- level1: Troubleshooting
+  level2:
+  - App starts and exits immediately due to runner mode defaults
+  - Commands not discovered due to package scan or missing registration
+  - Ambiguous command names, prefixes, or colliding groups
+  - Right annotation name from wrong package or generation
+  - Options failing to bind due to quoting, escaping, or arity
+  - Boolean parsing behaving differently from legacy expectations
+  - Custom converters or Bean Validation constraints not firing
+  - Tab completion inactive when runner lacks JLine support
+  - Console input failing in IDEs or non-TTY environments
+  - Corrupted tables, Unicode characters, or ANSI color codes
+  - Startup or runtime logs corrupting JSON or CSV stdout
+  - Scripts halting, continuing, or exiting with unexpected codes
+  - Process hanging on stdin, background threads, or unclosed resources
+  - NoSuchMethodError or ClassNotFoundException from dependency conflicts
+  - Isolating issues via version, effective config, and minimal repros
+- level1: Capstone Practice
+  level2:
+  - Building a greeting CLI with options, arguments, and clear help
+  - Building resource-management command groups backed by shared services
+  - Adding custom converters and validation for domain types
+  - Simulating connections and toggling availability by session state
+  - Providing context-aware tab completions alongside validation
+  - Building multi-step prompts with ComponentFlow on supported branches
+  - Rendering result tables adaptive to terminal width
+  - Supporting both human-readable and script-friendly output formats
+  - Executing non-interactively with consistent exit codes
+  - Handling business errors, cancellations, and partial updates
+  - Writing tests covering the command contract on your target model
+  - Packaging and running in a real terminal and CI pipeline
+  - End-to-end project from CLI spec to documented, tested tool

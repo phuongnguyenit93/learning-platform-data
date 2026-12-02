@@ -1,271 +1,271 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Generics là gì và bài toán tái sử dụng mã an toàn kiểu
-  - Vì sao dùng Object và ép kiểu dễ để lỗi đến lúc chạy
-  - Quan hệ giữa kiểm tra kiểu lúc biên dịch và dữ liệu lúc chạy
-  - Tham số kiểu, đối số kiểu, biến kiểu và kiểu tham số hóa
-  - Generics kết hợp với lớp, giao diện, phương thức và collection
-  - Phân biệt tính tổng quát về kiểu với kế thừa và đa hình
-  - Lợi ích, giới hạn và trường hợp không cần generics
-  - Kiến thức nền và trình tự học generics trong Java Core
-- level1: Cú pháp cơ bản
+  - What Generics Are and the Problem of Type-Safe Code Reuse
+  - Why Using Object and Casts Defers Bugs Until Runtime
+  - Relationship Between Compile-Time Type Checking and Runtime Data
+  - Type Parameters, Type Arguments, Type Variables, and Parameterized Types
+  - Combining Generics with Classes, Interfaces, Methods, and Collections
+  - Distinguishing Parametric Genericity from Inheritance and Polymorphism
+  - Benefits, Limitations, and When Generics Are Unnecessary
+  - Prerequisites and Learning Path for Generics in Java Core
+- level1: Basic Syntax
   level2:
-  - Khai báo một hoặc nhiều tham số kiểu
-  - Quy ước tên T, E, K, V và cách đặt tên có nghĩa
-  - Truyền đối số kiểu và tạo đối tượng kiểu tham số hóa
-  - Toán tử diamond <> và khác biệt với raw type
-  - Kiểu tham số hóa lồng nhau như Map<K,List<V>>
-  - 'Chỉ dùng kiểu tham chiếu: primitive, kiểu bao và autoboxing'
-  - Giá trị null, giới hạn thao tác trên T và kiểu Object mặc định
-  - Đọc chữ ký generic và theo dõi nơi ràng buộc từng biến kiểu
-- level1: Lớp và giao diện
+  - Declaring One or Multiple Type Parameters
+  - Naming Conventions T, E, K, V and Meaningful Type Names
+  - Supplying Type Arguments and Instantiating Parameterized Types
+  - The Diamond Operator <> and Differences from Raw Types
+  - Nested Parameterized Types Such as Map<K,List<V>>
+  - 'Reference Types Only: Primitives, Wrapper Types, and Autoboxing'
+  - Null Values, Operation Limits on T, and the Default Object Bound
+  - Reading Generic Signatures and Tracking Where Each Type Variable Is Bound
+- level1: Classes and Interfaces
   level2:
-  - Thiết kế lớp lưu giữ giá trị Box<T>
-  - Dùng T cho trường, tham số, giá trị trả về và constructor
-  - Thiết kế lớp nhiều tham số kiểu với Pair<K,V>
-  - Khai báo giao diện generic và hợp đồng theo kiểu
-  - Triển khai giao diện bằng đối số kiểu cụ thể
-  - Triển khai giao diện bằng tham số kiểu của lớp
-  - Record generic và các thành phần được tham số hóa
-  - Phân biệt kiểu khai báo generic với từng cách sử dụng kiểu đó
-- level1: Phương thức generic
+  - Designing a Value-Holder Class Box<T>
+  - Using T for Fields, Parameters, Return Types, and Constructors
+  - Designing Multi-Type-Parameter Classes with Pair<K,V>
+  - Declaring Generic Interfaces and Type-Parameterized Contracts
+  - Implementing Generic Interfaces with Concrete Type Arguments
+  - Implementing Generic Interfaces Using a Class Type Parameter
+  - Generic Records and Parameterized Components
+  - Distinguishing a Generic Declaration from Each Parameterized Usage
+- level1: Generic Methods
   level2:
-  - Khai báo <T> trước kiểu trả về
-  - Phương thức generic trong lớp generic hoặc lớp thông thường
-  - Phân biệt phương thức có tham số kiểu riêng với phương thức dùng T của lớp
-  - Quan hệ kiểu giữa nhiều đối số và giá trị trả về
-  - Phương thức generic static và các hàm tiện ích
-  - Truyền đối số kiểu tường minh khi gọi phương thức
-  - Constructor generic và phân biệt với constructor của lớp generic
-  - Thiết kế phương thức tạo đối tượng không phụ thuộc ép kiểu
-- level1: Phạm vi biến kiểu
+  - Declaring <T> Before the Return Type
+  - Generic Methods in Generic or Non-Generic Classes
+  - Distinguishing a Method's Own Type Parameter from the Class's T
+  - Type Relationships Across Multiple Arguments and Return Values
+  - Static Generic Methods and Utility Functions
+  - Passing Explicit Type Arguments at Method Call Sites
+  - Generic Constructors vs. Constructors of Generic Classes
+  - Designing Factory Methods Without Relying on Casts
+- level1: Type Variable Scope
   level2:
-  - Phạm vi tham số kiểu của lớp, giao diện và phương thức
-  - Che khuất tên kiểu và vì sao nên tránh dùng lại tên T
-  - Giới hạn dùng T của lớp trong trường và phương thức static
-  - Phương thức static khai báo tham số kiểu riêng
-  - Lớp thành viên bên trong và tham số kiểu của lớp bao
-  - Lớp lồng static và tham số kiểu độc lập
-  - Thành viên static dùng chung giữa các kiểu tham số hóa
-- level1: Kế thừa generic
+  - Scope of Class, Interface, and Method Type Parameters
+  - Type Parameter Shadowing and Why Reusing T Should Be Avoided
+  - Restrictions on Using a Class's T in Static Fields and Methods
+  - Static Methods Declaring Their Own Type Parameters
+  - Inner Member Classes and Enclosing Class Type Parameters
+  - Static Nested Classes and Independent Type Parameters
+  - Static Members Shared Across All Parameterized Types
+- level1: Generic Inheritance
   level2:
-  - Kế thừa lớp generic với đối số kiểu cố định
-  - Kế thừa và chuyển tiếp tham số kiểu
-  - Thêm tham số kiểu mới ở lớp con
-  - Quan hệ giữa lớp generic và giao diện generic
-  - Vì sao một lớp không thể kế thừa cùng giao diện với hai đối số kiểu khác nhau
-  - Kiểu thành viên được thay thế thế nào qua các mức kế thừa
-  - Kiểu trả về hiệp biến và hợp đồng phương thức
-  - Generic với lớp abstract, lớp final và hệ phân cấp sealed
-- level1: Giới hạn kiểu
+  - Extending a Generic Class with Fixed Type Arguments
+  - Inheriting and Forwarding Type Parameters
+  - Adding New Type Parameters in Subclasses
+  - Relationship Between Generic Classes and Generic Interfaces
+  - Why a Class Cannot Implement the Same Interface with Two Different Type Arguments
+  - How Member Types Are Substituted Across Inheritance Levels
+  - Covariant Return Types and Method Contracts
+  - Generics with Abstract Classes, Final Classes, and Sealed Hierarchies
+- level1: Type Bounds
   level2:
-  - Giới hạn trên <T extends U> và các thao tác được phép trên T
-  - Giới hạn bằng lớp hoặc giao diện
-  - Nhiều giới hạn với <T extends A & B>
-  - Quy tắc lớp đứng trước và các giới hạn phải tương thích
-  - Giới hạn tham chiếu đến tham số kiểu khác
-  - Kiểu giao và ý nghĩa đối với truy cập thành viên
-  - <T extends Number> không cung cấp toán tử số học trên T
-  - Giới hạn Throwable trong throws của phương thức generic
-- level1: Quan hệ kiểu
+  - Upper Bounds <T extends U> and Permitted Operations on T
+  - Bounding by a Class or an Interface
+  - Multiple Bounds with <T extends A & B>
+  - Class-First Rule and Bound Compatibility
+  - Bounds Referencing Another Type Parameter
+  - Intersection Types and Member Access Semantics
+  - Why <T extends Number> Does Not Provide Arithmetic Operators on T
+  - Using Throwable Type Parameters in Generic Method throws Clauses
+- level1: Type Relationships
   level2:
-  - Kiểu con của đối số không tự tạo quan hệ kiểu con cho generic
-  - Vì sao List<Integer> không phải List<Number>
-  - List<Integer>, Collection<Integer> và quan hệ theo khai báo kế thừa
-  - Tính bất biến của generic và tính hiệp biến của mảng
-  - Lỗi kiểu mà tính bất biến giúp ngăn chặn
-  - Phân biệt List<Object>, List<?> và raw List
-  - Quan hệ kiểu giữa các wildcard có giới hạn
-  - Tách quan hệ kiểu con khỏi phép ép kiểu và chuyển đổi không kiểm tra
-- level1: Wildcard không giới hạn
+  - Why Subtyping of Type Arguments Does Not Create Generic Subtyping
+  - Why List<Integer> Is Not a Subtype of List<Number>
+  - List<Integer>, Collection<Integer>, and Declaration-Site Inheritance
+  - Generic Invariance vs. Array Covariance
+  - Type Errors Prevented by Generic Invariance
+  - Distinguishing List<Object>, List<?>, and Raw List
+  - Subtyping Relationships Among Bounded Wildcards
+  - Separating Subtyping Rules from Casts and Unchecked Conversions
+- level1: Unbounded Wildcards
   level2:
-  - Dấu ? biểu diễn một kiểu chưa biết
-  - List<?> khác với danh sách chứa Object
-  - Đọc giá trị từ wildcard không giới hạn
-  - Giới hạn thêm và thay phần tử qua List<?>
-  - Vì sao vẫn có thể clear hoặc remove trên một số List<?>
-  - Mỗi wildcard có thể đại diện cho một kiểu khác nhau
-  - Các vị trí cú pháp không cho phép wildcard
-- level1: Wildcard extends
+  - Using ? to Represent an Unknown Type
+  - How List<?> Differs from a List of Object
+  - Reading Values from an Unbounded Wildcard
+  - Restrictions on Adding and Replacing Elements via List<?>
+  - Why clear or remove Can Still Work on Certain List<?> Instances
+  - Why Each Wildcard Occurrence Can Represent a Different Type
+  - Syntactic Positions Where Wildcards Are Not Permitted
+- level1: Upper-Bounded Wildcards (extends)
   level2:
-  - Ý nghĩa của ? extends T
-  - Nhận List<T> và danh sách của các kiểu con
-  - Đọc phần tử theo giới hạn trên
-  - Vì sao không thể thêm một giá trị T tùy ý
-  - Giới hạn thêm null không có nghĩa collection phải chấp nhận null
-  - Wildcard extends không biến đối tượng nguồn thành bất biến
-  - Áp dụng cho đầu vào cung cấp dữ liệu
-- level1: Wildcard super
+  - Meaning of ? extends T
+  - Accepting List<T> and Lists of Subtypes
+  - Reading Elements According to the Upper Bound
+  - Why You Cannot Add an Arbitrary T Value
+  - Why Allowing null Insertion Does Not Mean a Collection Accepts null
+  - Why ? extends T Does Not Make the Source Collection Immutable
+  - Applying Upper-Bounded Wildcards to Producer Inputs
+- level1: Lower-Bounded Wildcards (super)
   level2:
-  - Ý nghĩa của ? super T
-  - Nhận collection của T hoặc kiểu cha của T
-  - Thêm T và các đối tượng kiểu con của T
-  - Vì sao giá trị đọc ra chỉ được bảo đảm là Object
-  - Phân biệt giới hạn dưới của wildcard với giới hạn của tham số kiểu
-  - Quan hệ giữa ? super Integer và ? super Number
-  - Áp dụng cho đầu ra nhận dữ liệu
-- level1: Quy tắc PECS
+  - Meaning of ? super T
+  - Accepting Collections of T or Supertypes of T
+  - Adding T and Subtypes of T
+  - Why Retrieved Values Are Only Guaranteed to Be Object
+  - Distinguishing Wildcard Lower Bounds from Type Parameter Bounds
+  - Relationship Between ? super Integer and ? super Number
+  - Applying Lower-Bounded Wildcards to Consumer Outputs
+- level1: The PECS Principle
   level2:
-  - Nguồn cung cấp dùng extends, đích nhận dữ liệu dùng super
-  - Xác định vai trò đọc–ghi của từng tham số
-  - Thiết kế hàm sao chép từ List<? extends T> sang List<? super T>
-  - Khi cùng tham số vừa cung cấp vừa nhận dữ liệu
-  - Khi dùng wildcard và khi phải đặt tên tham số kiểu
-  - Ràng buộc nhiều đầu vào cùng chia sẻ một kiểu
-  - Giới hạn khi trả về wildcard từ API
-  - Đọc chữ ký Collections.copy, addAll và Comparator
-- level1: Bắt giữ wildcard
+  - Producer Extends, Consumer Super
+  - Identifying Read and Write Roles for Each Parameter
+  - Designing a Copy Method from List<? extends T> to List<? super T>
+  - When the Same Parameter Both Produces and Consumes Data
+  - When to Use a Wildcard vs. a Named Type Parameter
+  - Constraining Multiple Inputs to Share the Same Type
+  - Drawbacks of Returning Wildcards from APIs
+  - Reading Signatures of Collections.copy, addAll, and Comparator
+- level1: Wildcard Capture
   level2:
-  - Phép chuyển đổi bắt giữ (capture conversion) giải quyết vấn đề gì
-  - Đọc thông báo CAP#1 và capture of ?
-  - Đặt tên kiểu chưa biết bằng phương thức hỗ trợ generic
-  - Hoán đổi phần tử của List<?> bằng phương thức hỗ trợ
-  - Vì sao hai wildcard giống cách viết vẫn có thể là hai kiểu khác nhau
-  - Giới hạn trên và dưới của kiểu được bắt giữ
-  - Wildcard lồng nhau và giới hạn của phép bắt giữ
-  - Phân biệt giải quyết lỗi bằng capture với ép kiểu không kiểm tra
-- level1: Suy luận kiểu
+  - What Capture Conversion Solves
+  - Reading CAP#1 and capture of ? Compiler Errors
+  - Naming an Unknown Type Using a Generic Helper Method
+  - Swapping Elements of List<?> via a Helper Method
+  - Why Two Identically Written Wildcards Can Still Be Distinct Types
+  - Upper and Lower Bounds of a Captured Type
+  - Nested Wildcards and Limits of Capture Conversion
+  - Distinguishing Capture-Based Fixes from Unchecked Casts
+- level1: Type Inference
   level2:
-  - Suy luận đối số kiểu từ tham số của lời gọi
-  - Kiểu đích và ảnh hưởng của ngữ cảnh gán hoặc truyền đối số
-  - Diamond và suy luận khi khởi tạo đối tượng
-  - Truyền đối số kiểu tường minh để làm rõ lời gọi
-  - Suy luận với nhiều đối số có các kiểu khác nhau
-  - Giới hạn trên, giới hạn dưới và kiểu cha chung phù hợp
-  - Poly expression, lời gọi lồng nhau và giới hạn lan truyền kiểu đích
-  - var với diamond và trường hợp suy luận thành Object
-  - Đọc và xử lý thông báo inference variable has incompatible bounds
-- level1: Giới hạn đệ quy
+  - Inferring Type Arguments from Method Call Arguments
+  - Target Typing and Context from Assignments or Method Arguments
+  - Diamond Operator and Type Inference at Instantiation
+  - Providing Explicit Type Arguments to Disambiguate Calls
+  - Inference Across Multiple Arguments with Different Types
+  - Upper Bounds, Lower Bounds, and Most Specific Common Supertypes
+  - Poly Expressions, Nested Calls, and Target-Type Propagation Limits
+  - var with Diamond and When Inference Falls Back to Object
+  - Reading and Fixing inference variable has incompatible bounds Errors
+- level1: Recursive Type Bounds
   level2:
-  - Giới hạn tham chiếu chính nó và mô hình F-bounded polymorphism
-  - <T extends Comparable<T>> trong thuật toán so sánh
-  - Vì sao thường cần Comparable<? super T>
-  - Enum<E extends Enum<E>> và quan hệ với kiểu enum cụ thể
-  - Mẫu tự tham chiếu trong builder có kế thừa
-  - 'Giới hạn của kiểu tự tham chiếu: không tự bảo đảm mọi lớp con'
-  - Khi giới hạn đệ quy làm API khó dùng và cách đơn giản hóa
-- level1: Xóa kiểu
+  - Self-Referential Bounds and F-Bounded Polymorphism
+  - <T extends Comparable<T>> in Comparison Algorithms
+  - Why Comparable<? super T> Is Usually Preferred
+  - Enum<E extends Enum<E>> and Its Relationship to Concrete Enum Types
+  - Self-Referential Builder Pattern with Inheritance
+  - 'Limitation of Self-Types: Subclasses Are Not Automatically Guaranteed'
+  - When Recursive Bounds Overcomplicate APIs and How to Simplify
+- level1: Type Erasure
   level2:
-  - Xóa kiểu (type erasure) là gì và lý do tương thích
-  - Xóa tham số không có giới hạn về Object
-  - Xóa tham số có giới hạn về giới hạn đứng đầu
-  - Xóa kiểu trong chữ ký phương thức và kiểu mảng
-  - Phép ép kiểu được trình biên dịch chèn vào khi đọc dữ liệu
-  - Vì sao Box<String> và Box<Integer> dùng cùng lớp lúc chạy
-  - Phân biệt xóa kiểu với tạo lớp chuyên biệt cho từng đối số kiểu
-  - Thông tin chữ ký generic còn lưu trong class file
-- level1: Ghi đè và cầu nối
+  - What Type Erasure Is and Compatibility Rationale
+  - Erasing Unbounded Type Parameters to Object
+  - Erasing Bounded Type Parameters to Their First Bound
+  - Type Erasure in Method Signatures and Array Types
+  - Compiler-Inserted Casts When Reading Generic Data
+  - Why Box<String> and Box<Integer> Share One Runtime Class
+  - Distinguishing Type Erasure from Reified Class Specialization
+  - Generic Signature Metadata Retained in Class Files
+- level1: Overriding and Bridge Methods
   level2:
-  - Thay thế tham số kiểu khi ghi đè phương thức
-  - Chữ ký sau xóa kiểu và khái niệm subsignature
-  - Phương thức cầu nối (bridge method) bảo toàn đa hình
-  - Đối chiếu mã Java với bytecode bằng javap
-  - Nhận diện phương thức bridge và synthetic qua reflection
-  - Xung đột tên (name clash) do cùng chữ ký sau xóa kiểu
-  - Vì sao không thể overload chỉ bằng List<String> và List<Integer>
-  - Ảnh hưởng của bridge đến dấu vết lỗi ép kiểu lúc chạy
-- level1: Kiểu thô
+  - Type Parameter Substitution When Overriding Methods
+  - Erased Signatures and the Subsignature Concept
+  - Bridge Methods for Preserving Polymorphism
+  - Comparing Java Source Code with Bytecode Using javap
+  - Identifying bridge and synthetic Methods via Reflection
+  - Name Clashes Caused by Identical Post-Erasure Signatures
+  - Why You Cannot Overload Only by List<String> and List<Integer>
+  - Impact of Bridge Methods on Runtime ClassCastException Stack Traces
+- level1: Raw Types
   level2:
-  - Kiểu thô (raw type) là gì và vai trò trong mã trước generics
-  - Phân biệt raw type với kiểu thông thường không có tham số kiểu
-  - Chuyển từ kiểu tham số hóa sang raw type
-  - Chuyển từ raw type về kiểu tham số hóa và cảnh báo unchecked
-  - Kiểu của thành viên khi được truy cập qua raw type
-  - Nguy cơ trộn dữ liệu sai kiểu và lỗi xuất hiện muộn
-  - Raw type ở lớp bên trong và giới hạn kiểu tham số hóa một phần
-  - Di chuyển API cũ sang generics theo từng ranh giới
-- level1: Kiểu lúc chạy
+  - What Raw Types Are and Their Role in Pre-Generics Code
+  - Distinguishing a Raw Type from a Non-Generic Class
+  - Converting from a Parameterized Type to a Raw Type
+  - Converting from a Raw Type to a Parameterized Type and Unchecked Warnings
+  - Member Types When Accessed Through a Raw Type
+  - Risk of Mixing Incompatible Types and Delayed Runtime Failures
+  - Raw Types on Inner Classes and Partial Parameterization Limits
+  - Migrating Legacy APIs to Generics Boundary by Boundary
+- level1: Runtime Type Information
   level2:
-  - Kiểu có đầy đủ thông tin lúc chạy (reifiable type) là gì
-  - Phân loại kiểu thông thường, raw type, wildcard không giới hạn và kiểu mảng
-  - Vì sao List<String> không có đủ thông tin kiểu lúc chạy
-  - 'Class literal: String.class, List.class và giới hạn của List<String>.class'
-  - instanceof với List<?> và các trường hợp kiểu tham số hóa hợp lệ
-  - Phân biệt kiểm tra kiểu tổng thể với xác minh kiểu của mọi phần tử
-  - Giới hạn của mẫu kiểu và ép kiểu sau xóa kiểu
-  - Không suy ra đối số kiểu tùy ý từ getClass() của đối tượng
-- level1: Mảng generic
+  - What a Reifiable Type Is
+  - Classifying Non-Generic Types, Raw Types, Unbounded Wildcards, and Arrays
+  - Why List<String> Is Non-Reifiable at Runtime
+  - 'Class Literals: String.class, List.class, and Why List<String>.class Is Illegal'
+  - instanceof with List<?> and Valid Parameterized Type Checks
+  - Distinguishing Container Type Checks from Per-Element Type Verification
+  - Limits of Type Patterns and Casts After Type Erasure
+  - Why Arbitrary Type Arguments Cannot Be Inferred from getClass()
+- level1: Generic Arrays
   level2:
-  - Đối chiếu mảng kiểm tra kiểu lúc chạy với generic kiểm tra lúc biên dịch
-  - Vì sao không thể trực tiếp tạo new T[]
-  - Vì sao không thể trực tiếp tạo new List<String>[]
-  - Khác biệt giữa khai báo biến mảng generic và biểu thức tạo mảng
-  - Trường hợp mảng với List<?> có thể tạo hợp lệ
-  - Dùng Collection<T> thay cho mảng khi phù hợp
-  - Tạo mảng bằng IntFunction<T[]> hoặc thông tin Class
-  - Giới hạn và cách khoanh vùng phép ép kiểu khi lưu trữ bằng Object[]
-- level1: Varargs generic
+  - Comparing Runtime-Checked Arrays with Compile-Time-Checked Generics
+  - Why You Cannot Directly Create new T[]
+  - Why You Cannot Directly Create new List<String>[]
+  - Difference Between Generic Array Variable Declarations and Array Creation
+  - When Arrays of List<?> Can Be Created Safely
+  - Preferring Collection<T> Over Arrays Where Appropriate
+  - Creating Typed Arrays with IntFunction<T[]> or Class Metadata
+  - Limits and Containment of Unchecked Casts Over Backing Object[] Storage
+- level1: Generic Varargs
   level2:
-  - Ô nhiễm kiểu trong heap (heap pollution) và biến có kiểu tham số hóa
-  - Varargs generic được biểu diễn bằng mảng
-  - Cảnh báo tại nơi khai báo và nơi gọi phương thức varargs
-  - Rủi ro ghi qua tham chiếu mảng kiểu cha
-  - Rủi ro làm lộ mảng varargs ra bên ngoài
-  - '@SafeVarargs và những phương thức hoặc constructor được phép dùng'
-  - '@SafeVarargs là cam kết an toàn, không sửa thân phương thức'
-  - Phân biệt cảnh báo unchecked, rawtypes và varargs
-- level1: Giới hạn ngôn ngữ
+  - Heap Pollution and Variables of Parameterized Types
+  - How Generic Varargs Are Backed by Arrays
+  - Warnings at Declaration Sites and Call Sites of Varargs Methods
+  - Risks of Writing Through a Supertype Array Reference
+  - Risks of Exposing the Backing Varargs Array Outside the Method
+  - '@SafeVarargs and Which Methods or Constructors May Use It'
+  - '@SafeVarargs as a Safety Contract That Does Not Alter Method Behavior'
+  - Distinguishing unchecked, rawtypes, and varargs Warnings
+- level1: Language Limitations
   level2:
-  - Không khởi tạo new T() và cách truyền Supplier<T>
-  - Không dùng primitive làm đối số kiểu
-  - Không dùng tham số kiểu của lớp trong ngữ cảnh static
-  - Không khai báo lớp generic kế thừa Throwable
-  - Phân biệt kiểu trong catch với tham số kiểu được dùng trong throws
-  - Enum và kiểu annotation không được khai báo tham số kiểu
-  - Không cung cấp giá trị mặc định cho tham số kiểu
-  - Các giới hạn overload, instanceof và tạo mảng liên quan xóa kiểu
-  - Phân biệt giới hạn ngôn ngữ với giới hạn của một API cụ thể
-- level1: Lambda và API chuẩn
+  - No new T() Instantiation and Passing Supplier<T> Instead
+  - No Primitive Type Arguments
+  - No Class Type Parameters in Static Contexts
+  - No Generic Classes Extending Throwable
+  - Distinguishing Types in catch Clauses from Type Parameters in throws
+  - Enums and Annotation Types Cannot Declare Type Parameters
+  - No Default Values for Type Parameters
+  - Overloading, instanceof, and Array Creation Limits Due to Erasure
+  - Distinguishing Language-Level Limits from Specific API Limits
+- level1: Lambdas and Standard APIs
   level2:
-  - Supplier<T>, Consumer<T>, Predicate<T> và Function<T,R>
-  - Phương thức của API nhận ? super T hoặc ? extends R
-  - Generic với Comparator và phép nối tiêu chí
-  - Suy luận kiểu của lambda và tham chiếu phương thức
-  - Phương thức generic và lựa chọn phương thức overload
-  - Giới hạn dùng lambda cho hợp đồng phương thức tự khai báo generic
-  - Đọc chữ ký map, flatMap và collect trong Stream
-  - Generic trong Optional và quan hệ kiểu khi biến đổi dữ liệu
-- level1: Phản chiếu kiểu
+  - Supplier<T>, Consumer<T>, Predicate<T>, and Function<T,R>
+  - API Methods Accepting ? super T or ? extends R
+  - Generics in Comparator and Comparator Chaining
+  - Type Inference for Lambdas and Method References
+  - Generic Methods and Overload Resolution
+  - Using Lambdas vs. Functional Interfaces with Generic Abstract Methods
+  - Reading map, flatMap, and collect Signatures in Stream
+  - Generics in Optional and Type Relationships During Transformations
+- level1: Type Reflection
   level2:
-  - Class<T> như thông tin kiểu được truyền tường minh
-  - Class.cast, Class.isInstance và Class.asSubclass
-  - Phân biệt java.lang.reflect.Type với Class<?>
-  - 'ParameterizedType: raw type, owner type và actual type arguments'
-  - 'TypeVariable: nơi khai báo và các giới hạn'
-  - WildcardType và GenericArrayType
-  - Đọc getGenericSuperclass, getGenericInterfaces và chữ ký thành viên
-  - Lưu kiểu lồng nhau qua lớp con và mẫu type token
-  - Giới hạn phục hồi T chưa được ràng buộc và chi phí xử lý siêu dữ liệu
-- level1: Thiết kế API
+  - Class<T> as Explicitly Passed Runtime Type Information
+  - Class.cast, Class.isInstance, and Class.asSubclass
+  - Distinguishing java.lang.reflect.Type from Class<?>
+  - 'ParameterizedType: Raw Type, Owner Type, and Actual Type Arguments'
+  - 'TypeVariable: Generic Declaration and Bounds'
+  - WildcardType and GenericArrayType
+  - Reading getGenericSuperclass, getGenericInterfaces, and Member Signatures
+  - Capturing Nested Generic Types via Subclassing and the Type Token Pattern
+  - Limits of Recovering Unbound T and Metadata Processing Overhead
+- level1: API Design
   level2:
-  - Chọn tham số kiểu ở cấp lớp hay cấp phương thức
-  - Đặt tên và viết tài liệu cho quan hệ giữa các kiểu
-  - Dùng kiểu chính xác khi cần giữ quan hệ đọc–ghi
-  - Dùng wildcard cho đầu vào linh hoạt theo PECS
-  - Tránh tham số kiểu chỉ xuất hiện một lần mà không tạo quan hệ cần thiết
-  - Thiết kế kho lưu trữ nhiều kiểu với Class<T> làm khóa
-  - Khoanh vùng cast không kiểm tra và nêu bất biến bảo đảm an toàn
-  - Ảnh hưởng của đổi giới hạn và thứ tự giới hạn đến tương thích nhị phân
-  - Cân bằng tính linh hoạt, độ dễ hiểu và khả năng suy luận kiểu
-- level1: Kiểm thử và lỗi
+  - Choosing Class-Level vs. Method-Level Type Parameters
+  - Naming and Documenting Relationships Between Types
+  - Using Exact Types When Preserving Read-Write Relationships
+  - Using Wildcards for Flexible Inputs Following PECS
+  - Avoiding Type Parameters Used Only Once Without Adding Necessary Constraints
+  - Designing Typesafe Heterogeneous Containers Keyed by Class<T>
+  - Isolating Unchecked Casts and Documenting Safety Invariants
+  - Binary Compatibility Impact of Changing Bounds or Bound Order
+  - Balancing Flexibility, Readability, and Type Inference Ergonomics
+- level1: Testing and Common Errors
   level2:
-  - Viết mẫu mã phải biên dịch và mẫu mã phải bị từ chối
-  - Bật javac -Xlint:unchecked, -Xlint:rawtypes và -Xlint:varargs
-  - Đọc lỗi incompatible types, capture và incompatible bounds
-  - Kiểm thử ranh giới raw type, reflection và ép kiểu
-  - Kiểm thử heap pollution và thời điểm phát sinh ClassCastException
-  - Đối chiếu chữ ký generic, chữ ký đã xóa và bridge trong class file
-  - Giới hạn @SuppressWarnings và yêu cầu giải thích tính an toàn
-  - Chi phí boxing và vì sao generics không tự chuyên biệt hóa mã cho primitive
-- level1: Thực hành tổng hợp
+  - Writing Positive Compilation Cases and Negative Compile-Rejection Tests
+  - Enabling javac -Xlint:unchecked, -Xlint:rawtypes, and -Xlint:varargs
+  - Diagnosing incompatible types, capture, and incompatible bounds Errors
+  - Testing Raw Type, Reflection, and Cast Boundaries
+  - Testing Heap Pollution and When ClassCastException Occurs
+  - Comparing Generic Signatures, Erased Signatures, and Bridge Methods in Class Files
+  - Limits of @SuppressWarnings and Documenting Why Suppression Is Safe
+  - Boxing Overhead and Why Java Generics Do Not Specialize Code for Primitives
+- level1: Capstone Practice
   level2:
-  - Xây dựng Box<T>, Pair<K,V> và giao diện lưu trữ generic
-  - Viết hàm chọn phần tử lớn nhất với giới hạn Comparable
-  - Thiết kế hàm sao chép đúng PECS
-  - Sửa lỗi wildcard bằng phương thức bắt giữ
-  - So sánh suy luận với diamond, var và đối số kiểu tường minh
-  - Tái hiện raw type và heap pollution rồi sửa tại nguồn
-  - Quan sát type erasure và bridge bằng javap
-  - Xây dựng kho nhiều kiểu và type token cho cấu trúc lồng nhau
-  - Lập bảng lựa chọn T, ?, extends, super và tự đánh giá tình huống
+  - Building Box<T>, Pair<K,V>, and a Generic Repository Interface
+  - Writing a Max-Element Function Bounded by Comparable
+  - Designing a PECS-Compliant Copy Utility
+  - Fixing Wildcard Compilation Errors with Capture Helpers
+  - Comparing Inference with Diamond, var, and Explicit Type Arguments
+  - Reproducing Raw Types and Heap Pollution, Then Fixing the Root Cause
+  - Inspecting Type Erasure and Bridge Methods with javap
+  - Building a Heterogeneous Container and Type Token for Nested Structures
+  - Creating a Decision Matrix for T, ?, extends, super and Self-Evaluating Edge Cases

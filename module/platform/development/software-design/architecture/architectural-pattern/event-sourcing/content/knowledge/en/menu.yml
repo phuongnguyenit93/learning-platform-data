@@ -1,0 +1,363 @@
+menu:
+- level1: Overview
+  level2:
+  - What Event Sourcing is and why event sequences replace current-state-only storage
+  - Immutable business events as the source of truth for rehydrating aggregates
+  - 'Core components: command handler, aggregate, event store, projection, and read model'
+  - Lifecycle from business intent to event append and query model updates
+  - Distinguishing Event Sourcing from CRUD, audit logs, and change history tables
+  - Distinguishing Event Sourcing from Event-Driven Architecture, messaging, and CDC
+  - Relationship among Event Sourcing, CQRS, and Domain-Driven Design
+  - Benefits, operational costs, and trade-offs of history as the source of truth
+- level1: State Thinking
+  level2:
+  - Current state as a deterministic fold over an ordered event sequence
+  - Distinguishing intent in commands, facts in events, and derived projection state
+  - 'State evolution function: prior state, input event, and next state'
+  - Determinism when applying events and handling time, randomness, and external data
+  - Reconstructing state at a specific version or point in history
+  - Distinguishing business history from each read model's interpretation
+  - Immutability of recorded events and modeling corrections with new events
+  - Separating past-event application from rule validation for new commands
+- level1: Applicability
+  level2:
+  - Identifying domains that require decision traceability and rich history
+  - Evaluating needs for time-travel state reconstruction, auditability, and new views
+  - 'Strong-fit scenarios: orders, inventory, ledgers, and multi-step workflows'
+  - 'Poor-fit scenarios: simple CRUD, low-value history, and huge high-churn blobs'
+  - Assessing cognitive load, storage overhead, eventual consistency, and ops maturity
+  - Applying Event Sourcing selectively by bounded context and aggregate
+  - Combining state-based persistence and event sourcing within one system
+  - Documenting architectural decisions, assumptions, and exit criteria
+- level1: Domain Modeling
+  level2:
+  - Defining bounded contexts, ubiquitous language, and domain data ownership
+  - Discovering events, commands, and business policies via Event Storming
+  - Choosing the aggregate root as consistency boundary and event stream unit
+  - Distinguishing entities, value objects, aggregates, and process managers
+  - Identifying business invariants and the state required to validate commands
+  - Sizing aggregates to balance consistency, contention, and load cost
+  - Modeling aggregate lifecycles through states and valid transitions
+  - Decoupling aggregates via identifiers and domain-meaningful events
+  - Separating internal domain events from cross-context integration contracts
+- level1: Event Design
+  level2:
+  - Naming events after completed domain facts in past tense
+  - Choosing event granularity to capture business decisions without UI/table coupling
+  - Designing payloads with enough context for long-term interpretation and replay
+  - Separating business payloads from technical envelopes and metadata
+  - Designing event ID, event type, schema version, and source metadata
+  - Attaching correlation ID, causation ID, and command ID to trace causality
+  - Recording actor, reason, and decision context with minimal required data
+  - Representing money, units, decimals, and special values stably over time
+  - Handling mutable reference data while preserving historical event meaning
+  - Designing adjustment, reversal, and cancellation events without editing old events
+- level1: Identifiers and Time
+  level2:
+  - Designing aggregate IDs, stream IDs, and domain-aligned stream naming
+  - Distinguishing event IDs, per-stream sequence numbers, and global log positions
+  - Guaranteeing unique identifiers without inferring order from IDs alone
+  - Distinguishing business occurrence time, append time, and processing time
+  - Standardizing time zones, precision, and timestamp representations
+  - Handling clock skew and determining order by version instead of timestamps
+  - Modeling late-arriving or retroactively effective events
+  - Supporting bitemporal queries by valid time and system-known time when needed
+- level1: Command Handling
+  level2:
+  - Designing commands as explicit business intents with clear inputs and outcomes
+  - 'Handling flow: validate, load aggregate, decide, append events, and respond'
+  - Distinguishing format validation, authorization, and domain invariant checks
+  - Separating orchestrating command handlers from aggregate decision logic
+  - Emitting zero, one, or multiple events from a command and defining return semantics
+  - Designing command IDs and idempotency keys for retried requests
+  - Recording command outcomes to return consistent replies on duplicate submissions
+  - Distinguishing business rejections, version conflicts, and infrastructure errors
+  - Handling timeouts when append success or failure is unknown
+  - Scoping external side effects so they execute only after commit
+- level1: Aggregates and Invariants
+  level2:
+  - Rehydrating an aggregate from an empty state and stored event stream
+  - Applying each event type to evolve state purely without side effects
+  - Checking invariants on current state before emitting new events
+  - Tracking loaded version, uncommitted events, and post-decision state
+  - Distinguishing new aggregate creation, non-existent streams, and closed lifecycles
+  - Injecting current time and external service results into decisions deterministically
+  - Handling evolving business rules while still replaying valid historical streams
+  - Avoiding eventually consistent projections when checking strong invariants
+- level1: Event Store Design
+  level2:
+  - 'Core capabilities: append, read stream, version check, and tailing new events'
+  - 'Record schema: stream ID, stream version, event ID, type, payload, and metadata'
+  - Defining conditional appends using expected version
+  - Guaranteeing atomic writes for all events emitted by one command in a stream
+  - Designing stream read APIs with direction, start version, and page limits
+  - Unique constraints on stream versions and duplicate event ID policies
+  - Distinguishing an authoritative event store from a distribution message broker
+  - Per-stream ordering vs. global ordering across real storage engines
+  - Contracts for missing, empty, closed, and deleted streams
+  - Verifying completeness, decodability, and continuity of stored history
+- level1: Storage and Indexing
+  level2:
+  - Designing event tables on relational databases and required transaction scopes
+  - Evaluating purpose-built event stores by consistency and subscription support
+  - Choosing serialization formats for contract durability and schema evolution
+  - Designing indexes for stream reads, version checks, and global event scans
+  - Partitioning by stream, tenant, or time and implications for ordering
+  - Handling large payloads via tracked references with durable retention guarantees
+  - Compression, tiered storage, and balancing historical read costs
+  - Managing connections, batch sizes, and avoiding broad locks on append
+- level1: Transactions and Durability
+  level2:
+  - Defining the commit point and when a command can be confirmed successful
+  - Guaranteeing partial event batches are never persisted
+  - Distinguishing atomicity, read visibility, and crash durability
+  - Selecting isolation levels and constraints suited to conditional appends
+  - Analyzing failures before commit, after commit, and while sending responses
+  - Designing write retries when the prior append outcome is uncertain
+  - Evaluating multi-stream transactions and storage support limits
+  - Verifying durability guarantees under failover, network drops, and node loss
+- level1: Concurrency and Conflicts
+  level2:
+  - Optimistic concurrency using expected version checks on append
+  - Detecting concurrent commands deciding against the same aggregate version
+  - Distinguishing retryable technical conflicts from business rejections
+  - Reloading history and re-evaluating the entire command before retrying
+  - Applying backoff, jitter, and retry caps to avoid amplifying contention
+  - Designing commutative operations when business semantics allow
+  - Using per-aggregate locking or serialization and evaluating their limits
+  - Detecting hot aggregates and adjusting boundaries or workload partitioning
+  - Enforcing uniqueness and resource caps across aggregates via explicit coordination
+- level1: Ordering and Distribution
+  level2:
+  - 'Defining ordering scopes: single aggregate, single partition, or multi-stream'
+  - Choosing partition keys to keep an aggregate's events on one processing lane
+  - Distinguishing write order, publish order, delivery order, and completion order
+  - Detecting duplicate events, version gaps, and out-of-order arrivals
+  - Buffering, waiting for missing sequence numbers, or re-reading streams on gaps
+  - Preserving ordering constraints during consumer scaling and partition rebalances
+  - Tracking causal relationships across streams without assuming global order
+  - Analyzing trade-offs among ordering guarantees, latency, throughput, and fault tolerance
+- level1: Event Publishing
+  level2:
+  - Identifying dual-write bugs between event stores and message brokers
+  - Tailing committed event logs to publish when supported by the store
+  - Applying Transactional Outbox when events and outbox share a transaction
+  - Tracking publish checkpoints, delivery acks, and publisher restart retries
+  - Accepting at-least-once publishing while keeping event IDs stable across retries
+  - Distinguishing stored domain events from published integration events
+  - Handling broker outages, growing backlogs, and publisher backpressure
+  - Reconciling committed events against published events to catch gaps
+- level1: Subscriptions and Checkpoints
+  level2:
+  - Distinguishing catch-up, live-tailing, and persistent subscriptions
+  - Transitioning from historical catch-up to live events without gaps
+  - Designing checkpoints by consumer, projection, partition, and rebuild generation
+  - Committing projection updates and checkpoints atomically on shared storage
+  - Using inbox markers when checkpoints and side effects reside in separate stores
+  - Choosing acknowledgment timing to balance duplicate vs. data-loss risks
+  - Managing partition ownership, leases, and disconnected or failed consumers
+  - Classifying transient errors, poison events, and dead-letter policies
+  - Retrying and redriving DLQ events while preserving dependency ordering
+- level1: Projections
+  level2:
+  - Designing projections from query requirements and API data contracts
+  - Materializing events into lookup tables, summaries, search indexes, or caches
+  - Building deterministic projectors with strictly controlled side effects
+  - Idempotent projection updates using event ID, stream version, or global position
+  - Handling increments, upserts, and soft deletes under redelivery
+  - Designing projections fed by multiple aggregates and event types
+  - Resolving late reference data and cross-projection dependencies
+  - Versioning projections independently from event schemas
+  - Handling adjustment, cancellation, and late-arriving events in aggregations
+  - Reconciling projections against event streams to detect and repair drift
+- level1: CQRS and Querying
+  level2:
+  - Separating the invariant-enforcing write model from query-optimized read models
+  - Combining CQRS with Event Sourcing and identifying independently deployable parts
+  - Designing command and query APIs with clear contracts, results, and errors
+  - Choosing read-model storage engines by query shape and update frequency
+  - Designing specialized read models for lists, details, analytics, and search
+  - Paginating, filtering, and sorting over continuously updating projections
+  - Supporting point-in-time and versioned queries with explicit semantics
+  - Managing read caches without creating competing sources of truth
+- level1: Consistency and UX
+  level2:
+  - Distinguishing strong aggregate consistency from eventual read-model consistency
+  - Defining acceptable lag between command acceptance and query visibility
+  - Using stream versions or consistency tokens to track projection progress
+  - Implementing read-your-writes via bounded waits, polling, or push notifications
+  - Communicating processing-in-progress states while downstream projections catch up
+  - Using optimistic UI updates and handling rejected or reconciled outcomes
+  - Handling lagging read replicas and routing reads to match consistency needs
+  - Defining freshness SLAs, watermarks, and wait timeouts to prevent hung queries
+- level1: Replaying Events
+  level2:
+  - Distinguishing aggregate rehydration, projection replays, and event re-publishing
+  - Defining replay goals, stream scopes, version ranges, and stop points
+  - Keeping historical event application deterministic and backward-compatible
+  - Preventing replays from re-triggering emails, payments, or external side effects
+  - Rebuilding projections into new tables or namespaces with isolated checkpoints
+  - Batching, rate-limiting, and checkpointing to resume long replays after failures
+  - Catching up to live events during a rebuild and setting the cutover watermark
+  - Comparing old and rebuilt projections before switching query traffic
+  - Cutting over and rolling back read models safely if a rebuild is flawed
+  - Checking access permissions, PII rules, and capacity before broad replays
+- level1: Snapshots
+  level2:
+  - Role of snapshots in speeding up rehydration vs. the authoritative event stream
+  - Choosing snapshot thresholds by event count, load latency, or compute cost
+  - 'Designing snapshot payloads: aggregate ID, state, stream version, and format version'
+  - Loading snapshots and applying only events after the captured version
+  - Creating snapshots under concurrent writes while pinning exact version tags
+  - Evolving snapshot schemas and discarding incompatible or corrupt snapshots
+  - Verifying snapshot-loaded state matches full-history replay state
+  - Managing snapshot retention, generation cost, and avoiding hiding model flaws
+- level1: Schema Evolution
+  level2:
+  - Distinguishing data representation changes from semantic meaning changes
+  - 'Making compatible changes: adding optional fields, defaults, and new event types'
+  - Assessing impact of renaming fields, changing types, dropping fields, or unit shifts
+  - Tagging schema versions and routing stored records to matching deserializers
+  - Using upcasters to transform legacy events on read without mutating stored history
+  - Structuring upcaster chains, historical test fixtures, and determinism checks
+  - Supporting multiple event versions and ignoring unknown types per consumer
+  - Choosing among upcasting, compensating events, and physical store migrations
+  - Controlling physical history migrations with backups, verification, audit, and rollback
+  - Coordinating versions across producers, consumers, snapshots, and projections
+- level1: Multi-Aggregate Workflows
+  level2:
+  - Identifying workflows spanning multiple aggregates and per-step transactions
+  - Distinguishing event choreography from process-manager orchestration
+  - Designing stateful Sagas or process managers with explicit progress history
+  - Linking commands and events across steps via correlation ID and causation ID
+  - Making workflow steps retryable and resilient to duplicate or out-of-order events
+  - Modeling timeouts, durable scheduled reminders, and crash recovery
+  - Designing business compensating actions and understanding reversal limits
+  - Protecting cross-aggregate invariants via reservations, quotas, or coordination
+- level1: System Integration
+  level2:
+  - Designing stable integration event contracts decoupled from internal aggregates
+  - Transforming domain events into integration events with explicitly shared fields
+  - Using anti-corruption layers to map external events into your domain model
+  - Handling external webhooks, messages, and callbacks that duplicate or arrive late
+  - Recording external service outcomes in events so replays never re-call them
+  - Distinguishing CDC data replication from domain-meaningful events
+  - Feeding analytics, data warehouses, and search indexes via dedicated contracts
+  - Managing compatibility, reconciliation, and recovery ownership across systems
+- level1: Testing
+  level2:
+  - Testing aggregates with Given events, When command, Then events or error
+  - Testing decision and event-application logic separately to isolate modeling bugs
+  - Property-based testing of invariants using generated command and event sequences
+  - Testing event stores for atomic appends, expected versions, and duplicate IDs
+  - Testing concurrent conflicting commands and ambiguous post-commit timeouts
+  - Testing projectors against duplicate, missing, late, and out-of-order events
+  - Testing replay equivalence, snapshot equivalence, and multi-version fixtures
+  - Testing serialization contracts, upcasters, and producer-consumer compatibility
+  - Testing faults at commit, publish, checkpoint, and failover boundaries
+  - End-to-end and load testing for projection lag, long streams, and hot aggregates
+- level1: Performance and Scaling
+  level2:
+  - Measuring aggregate load cost by stream length, payload size, and snapshots
+  - Optimizing appends with batching, short transactions, and minimal lock hold time
+  - Scaling command handlers by stream and managing caches across instances
+  - Scaling projectors by partition within required ordering constraints
+  - Optimizing projections with batch writes, indexes, and read/write separation
+  - Managing backpressure, backlogs, and resource contention between live and replay traffic
+  - Identifying hot partitions, unbounded streams, and when to split aggregate boundaries
+  - Capacity planning from event rates, replication, snapshots, and read models
+- level1: Security and Privacy
+  level2:
+  - Authorizing commands, appends, history reads, and replays by role
+  - Isolating tenants across streams, subscriptions, projections, and ops tooling
+  - Minimizing sensitive data in event payloads, metadata, and telemetry logs
+  - Separating PII into dedicated stores when domain rules permit
+  - Encryption in transit, at rest, and key lifecycle management for event history
+  - Balancing retention, erasure, and anonymization requirements with immutable logs
+  - Evaluating crypto-shredding and its limits with backups, replicas, and projections
+  - Hardening deserialization and schema validation against malicious payloads
+  - Auditing history access and detecting tampering with integrity mechanisms
+- level1: Observability and Operations
+  level2:
+  - Correlating traces from command through append, publish, consume, and projection
+  - Tracking command latency, business rejection rates, and version conflict rates
+  - Monitoring append throughput, storage errors, and aggregate rehydration time
+  - Measuring projection lag in wall-clock time, log position, and business freshness
+  - Monitoring stalled checkpoints, retry counts, and dead-letter queue depth
+  - Tracking stream lengths, hot aggregates, backlogs, and replay throughput
+  - Defining SLIs, SLOs, and alerts tied to command availability and read-model freshness
+  - Building diagnostic tools to inspect aggregate timelines, commands, and causality
+  - Writing runbooks for lagging projections, stuck publishers, schema errors, and unreadable history
+- level1: Availability and Recovery
+  level2:
+  - Defining RPO, RTO, and consistency guarantees during event store incidents
+  - Designing replication, quorums, and failover for the chosen storage engine
+  - Preventing split-brain, duplicate writes, and lost versions on writer failover
+  - Backing up the event store with metadata, keys, schemas, and reader configs
+  - Restoring the event store and rebuilding projections, snapshots, and checkpoints
+  - Reconciling stream versions, published events, and derived models post-recovery
+  - Running recovery drills and measuring replay duration against real history size
+  - Evaluating multi-region deployments for latency, write ownership, and conflict resolution
+- level1: Data Lifecycle
+  level2:
+  - Classifying retention policies for events, snapshots, projections, and tracking state
+  - Closing aggregates, marking completion, and managing retired stream identifiers
+  - Archiving cold streams while preserving restorability and historical querying
+  - Evaluating stream truncation/compaction impacts on truth, audits, and replays
+  - Managing lifecycles of external blobs referenced by event payloads
+  - Governing catalogs of event types, owners, contracts, and supported versions
+  - Decommissioning obsolete consumers or projections and cleaning up derived stores
+  - Scheduling index maintenance, storage upgrades, and periodic integrity checks
+- level1: System Migration
+  level2:
+  - Selecting a pilot scope and migrating bounded contexts via the strangler pattern
+  - Auditing legacy sources to separate true history from current-state-only records
+  - Designing initial-state seed events without fabricating fake historical events
+  - Defining cutover points, syncing delta changes, and reconciling before switching writes
+  - Controlling dual writes during transitions with explicit consistency guarantees
+  - Running shadow projections and comparing read/write behavior against legacy systems
+  - Planning cutover, rollback, and handling in-flight commands at switchover time
+  - Rolling deployments when multiple app versions read and append events concurrently
+- level1: Implementation Choices
+  level2:
+  - Comparing purpose-built event stores vs. building on relational/NoSQL databases
+  - Evaluating frameworks by aggregate model, concurrency, snapshots, and history reads
+  - Defining ports for event store, serializer, publisher, and clock to decouple infra
+  - Layering domain, application, and infrastructure in an Event Sourcing codebase
+  - Mapping transactions, uniqueness constraints, and subscriptions onto chosen tech
+  - Determining when a separate message broker is needed and real end-to-end guarantees
+  - Comparing operational cost, scaling limits, tooling, and vendor portability
+  - Running spikes with representative workloads, failure modes, and historical volumes
+- level1: Common Design Mistakes
+  level2:
+  - Treating every field edit or database row mutation as a domain event
+  - Storing context-poor events that rely on current state to interpret the past
+  - Using the event store as a transient queue that deletes events after consumption
+  - Assuming timestamps or message brokers guarantee global ordering
+  - Assuming end-to-end exactly-once and omitting idempotency at side-effect boundaries
+  - Retrying commands without reloading the aggregate and re-checking invariants
+  - Replaying with side-effecting handlers or re-validating old history against new rules
+  - Mutating or deleting historical events manually to patch projection bugs
+  - Creating bloated aggregates or cross-stream transactions to avoid designing boundaries
+  - Adopting Event Sourcing globally without historical needs or operational readiness
+- level1: Hands-On Labs
+  level2:
+  - Modeling an order domain from commands, events, and lifecycle invariants
+  - Building a pure aggregate with explicit decision and event-application functions
+  - Building a minimal event store with atomic appends and expected-version checks
+  - Simulating duplicate commands, optimistic conflicts, and post-commit timeouts
+  - Building a CQRS read model with idempotent handling and recoverable checkpoints
+  - Rebuilding a projection under live commands and cutting over via watermarks
+  - Adding snapshots and upcasters and verifying with multi-version history fixtures
+  - Implementing reservation, payment, and cancellation via a process manager with compensation
+  - Practicing publisher failures, stopped consumers, and event store recovery with reconciliation
+- level1: Design Review
+  level2:
+  - Reviewing adoption rationale, bounded contexts, and business value of event history
+  - Reviewing aggregate boundaries, invariants, identifiers, and event semantics
+  - Reviewing atomic appends, expected versions, duplicates, and ambiguous outcomes
+  - Reviewing ordering, reliable publishing, idempotency, and checkpoint recovery
+  - Reviewing query contracts, consistency lag SLAs, and projection reconciliation
+  - Reviewing safe replays, snapshot compatibility, and schema evolution on real history
+  - Reviewing access control, PII handling, retention policies, and disaster recovery
+  - Reviewing operational targets, capacity, costs, and readiness criteria before launch

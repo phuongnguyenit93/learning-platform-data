@@ -1,0 +1,341 @@
+menu:
+- level1: Overview
+  level2:
+  - GraalVM Native Image and Its Role in the Java Ecosystem
+  - Ahead-of-Time (AOT) Compilation vs. Interpretation and JIT on the JVM
+  - 'What a Native Executable Contains: App Code, Libraries, and Runtime'
+  - Substrate VM and the Runtime Services Bundled in Executables
+  - Startup, Memory Footprint, and Process-Density Scaling Characteristics
+  - Dynamic Feature Limits and Their Impact on Application Design
+  - Distinguishing Distributions, Versions, and Feature Availability
+  - Ideal Use Cases and Poor Fits for Native Image
+- level1: Closed-World Principle
+  level2:
+  - The Closed-World Assumption and Build-Time Code Boundaries
+  - Call Graphs, Entry Points, and Determining Reachable Code
+  - Static Analysis and the Role of Type Info in Retaining Code
+  - Dead Code Elimination and Its Impact on Executable Size
+  - Why Reflection, JNI, and Resource Loading Require Extra Metadata
+  - Limits on Arbitrary Class Loading, Bytecode Generation, and Runtime Mutation
+  - Boundary Between AOT-Compiled Java Code and Linked Native Libraries
+  - Distinguishing Closed-World Assumption Errors from App Logic Bugs
+- level1: Tooling and Environment
+  level2:
+  - Selecting GraalVM, JDK, and Native Image Versions for Your Project
+  - Checking Tool Versions, Paths, and JAVA_HOME Consistency
+  - Preparing Required C Compilers, Linkers, Headers, and System Libraries
+  - Setting Up Build Environments on Linux, macOS, and Windows
+  - Distinguishing Build Host, Target Architecture, and Target OS
+  - Provisioning RAM, CPU, Disk Space, and Time Budgets for Builds
+  - Isolating Toolchains with Containers or Reproducible Build Environments
+  - Pinning Versions and Checking Supported Features Before Adoption
+- level1: Compilation Pipeline
+  level2:
+  - From Java Source to Bytecode, Reachability Analysis, and Machine Code
+  - Building Your First Executable from a Main Class and Classpath
+  - Compiling an Application from a JAR with an Explicit Entry Point
+  - 'Build Phases: Analysis, Initialization, Compilation, Image Heap, and Linking'
+  - Separating Options for the Build JVM, native-image Tool, and Target App
+  - Reading Build Output to Verify Results, Resource Costs, and Warnings
+  - Inspecting the Built Executable and Verifying Zero External JVM Dependency
+  - Managing Build Flags in Config Files Instead of Fragile CLI Commands
+- level1: Project Integration
+  level2:
+  - Organizing Source Code, Native Image Configs, and Resources in Java Projects
+  - Integrating Maven with Native Build Tools and Dedicated Build Profiles
+  - Integrating Gradle with Native Build Tools and Related Tasks
+  - Managing Classpath, Module Path, and JPMS Modular Projects
+  - Handling Multi-Module Projects and Dependency Packaging Order
+  - META-INF/native-image Layout and Packaging Configs Inside JARs
+  - Distinguishing App-Supplied, Library-Supplied, and Framework Configs
+  - Maintaining Dual JVM and Native Build Flows with Controlled Shared Config
+- level1: Reachability Analysis
+  level2:
+  - Reachability Concepts and Sources of Application Entry Points
+  - Impact of Polymorphism, Interfaces, and Concrete Types on Analysis
+  - Identifying Dynamic Calls the Analyzer Can vs. Cannot Infer
+  - Analyzing Impact of Dependencies and Auto-Registration Code
+  - Reading Reports to Spot Unexpectedly Retained Classes, Methods, and Data
+  - Unreachable Code vs. Code Needing Registration for Dynamic Access
+  - Trimming Dependencies and Entry Points to Shrink Analysis Scope
+  - Verifying Reachability Changes When Upgrading Libraries or Configs
+- level1: Reachability Metadata
+  level2:
+  - Role of Reachability Metadata in Declaring Dynamic Behavior
+  - 'Metadata Categories: Reflection, Resources, Proxies, JNI, and Serialization'
+  - Structure of reachability-metadata.json vs. Legacy Per-Aspect Config Files
+  - Metadata Locations, Scope, and Merging Rules Across Sources
+  - Conditional Metadata to Avoid Retaining Unused Features
+  - Using the Reachability Metadata Repository and Checking Version Alignment
+  - Detecting Missing, Redundant, or Stale Metadata After Code Changes
+  - Managing Metadata in Source Control and Testing Missing-Registration Modes
+- level1: Reflection
+  level2:
+  - Looking Up Classes, Constructors, Methods, and Fields via Reflection
+  - Distinguishing Query/Lookup Access from Invocation/Field Access
+  - Cases Where Class or Member Names Can Be Statically Inferred at Build Time
+  - Registering Reflection via Metadata and Supported Programmatic APIs
+  - Handling Annotations, Generics, and Library Introspection Models
+  - Effects of Private Access, Module Encapsulation, and --add-opens
+  - Minimal Reflection Config for Dependency Injection and Object Mapping
+  - Diagnosing Missing-Member Errors and Testing Rare Reflection Paths
+- level1: Proxies and Dynamic Calls
+  level2:
+  - JDK Dynamic Proxies and Registering Interface Combinations
+  - Impact of Interface Order and Class Loaders in Proxy Configuration
+  - MethodHandle, VarHandle, and invokedynamic in AOT Applications
+  - Lambdas and Cases the Runtime Handles from Known Bytecode
+  - Interface-Based Proxies vs. Subclass-Generating Proxies
+  - Limits of Bytecode-Generation Libraries and Runtime Instrumentation
+  - Shifting Dynamic Code Generation to Annotation Processing or Build Time
+  - Designing Extensions and Plugins Around Closed Implementation Sets
+- level1: Resources and Services
+  level2:
+  - Bundling Classpath Resources and Inclusion Rules into Executables
+  - Declaring Resource Patterns, Controlling Scope, and Avoiding Bloat
+  - Reading Config Files, Templates, and Binary Assets After Compilation
+  - Retaining ResourceBundles, Locales, and Internationalization Data
+  - ServiceLoader, Providers, and META-INF/services in Native Image
+  - Bundled Internal Resources vs. External Runtime-Provided Files
+  - Validating Resource Paths, Case Sensitivity, and Character Encoding
+  - Diagnosing Resources or Service Providers Present on JVM but Missing in Native
+- level1: JNI and Native Code
+  level2:
+  - Role of JNI in Bidirectional Java-to-Native Communication
+  - Declaring Classes, Methods, and Fields Accessed by Native Code via JNI
+  - Loading Libraries with System.load, System.loadLibrary, and Library Paths
+  - ABI Compatibility, CPU Architecture, and Native Library Versions
+  - Callbacks into Java, Attaching Native Threads, and JNI Reference Management
+  - Static Linking, Dynamic Linking, and Distributing Dependent Native Libraries
+  - JNI vs. C Interop and Foreign Function and Memory API by Support Level
+  - Diagnosing Missing Symbols, Load Failures, Crashes, and Native Memory Bugs
+- level1: Data Serialization
+  level2:
+  - Java Serialization and Metadata Requirements for Serialized Types
+  - Constructors, Object Graphs, and Serialization Hooks Requiring Verification
+  - Reflection-Based JSON, XML, and Object Mapping
+  - Switching to Build-Time Code-Generated Serializers Where Supported
+  - Records, Generics, Polymorphic Types, and Subtype Registration
+  - ORMs, Entities, Lazy Proxies, and Build-Time Enhancement Effects
+  - JDBC Drivers, Codecs, and Service Providers in Data Access Libraries
+  - Testing Data Compatibility Across JVM and Native Versions
+- level1: Class Initialization
+  level2:
+  - Build-Time vs. Runtime Class Initialization
+  - Static Initializers, Static Fields, and Data Entering the Image Heap
+  - Choosing Initialization Policies by Class, Package, and Dependencies
+  - Startup Gains vs. Risks of Freezing Build-Host State
+  - Classes Holding Timestamps, Random Values, or Environment State
+  - Limits on Threads, Sockets, File Descriptors, and OS-Bound Objects
+  - Tracing Initialization Chains and Diagnosing Disallowed Image Heap Objects
+  - Re-Testing Behavior When Switching Classes Between Build and Runtime Init
+- level1: State and Configuration
+  level2:
+  - Separating Fixed Build-Time Config from Mutable Deployment Config
+  - Reading Env Vars, System Properties, and CLI Args at the Right Time
+  - Preventing Secrets, Tokens, and Build-Machine Data from Entering Executables
+  - Designing Client, Connection Pool, and Cache Init at Application Startup
+  - Controlling Clocks, Time Zones, Locales, Charsets, and Random Sources
+  - Decoupling Build-Host Paths from Target-Environment Files and Directories
+  - Re-Initializing Infrastructure-Dependent State When Processes Start
+  - Verifying One Executable Runs Correctly Across Multiple Runtime Configs
+- level1: Libraries and Frameworks
+  level2:
+  - Evaluating Library Native Image Support Before Integration
+  - Role of Framework AOT Processing and Relationship to native-image
+  - Dependency Injection, Component Scanning, and Build-Time Config Generation
+  - AOP, Transactions, Validation, and Framework-Generated Proxies
+  - Logging, Template Engines, and Auto-Discovery Mechanisms
+  - HTTP Clients, Database Clients, and Dependencies Wrapping Native Libraries
+  - Handling Incompatible Dependencies via Config, Alternatives, or Feature Limits
+  - Maintaining Compatibility Matrices Across Framework, JDK, GraalVM, and Metadata
+- level1: Extension Mechanisms
+  level2:
+  - The Feature API and Build-Time Extension Phases in Native Image
+  - Registering Reflection, Resources, and Behaviors Programmatically via Features
+  - Hosted Build-Time APIs vs. APIs Available Inside the Executable
+  - Substitutions and When Incompatible Code Must Be Replaced
+  - Substitution Conditions and Coupling to Library Internals
+  - Building Executables Exporting C Entry Points or Shared Native Libraries
+  - Evaluating Extension API Stability and Cross-Version Maintenance Cost
+  - Testing Features and Substitutions to Preserve Application Semantics
+- level1: Execution Model
+  level2:
+  - Java Threads, Synchronization, and Memory Model in the Native Runtime
+  - Executors, CompletableFuture, and the Common Pool in Native Apps
+  - Checking Virtual Thread Support and Limits by Toolchain Version
+  - ThreadLocals, Context Propagation, and Thread-Scaling Costs
+  - Signals, Shutdown Hooks, and Graceful Process Termination
+  - Spawning Child Processes and Interacting with the Operating System
+  - Limits on Runtime Agents, Attach, Instrumentation, and Class Redefinition
+  - Testing Race Conditions, Deadlocks, and Concurrency on Real Executables
+- level1: Memory and GC
+  level2:
+  - Distinguishing Java Heap, Image Heap, Stacks, Code, and Native Memory
+  - Supported Garbage Collectors by Version and Distribution
+  - Choosing a GC by Throughput, Latency, Footprint, and Deployment Limits
+  - Configuring Heap Sizes and GC Flags for Native Executables
+  - Effects of Container Memory Limits and Available RAM on Processes
+  - Measuring RSS, PSS, and Peak Memory vs. Heap Metrics
+  - Managing Direct Buffers, JNI Allocations, and Off-Heap Resources
+  - Diagnosing OutOfMemoryError, OS OOM Kills, and Resource Leaks
+- level1: Networking and Security
+  level2:
+  - Sockets, DNS, HTTP, and Compatibility of Network Stacks
+  - TLS, Trust Stores, Certificates, and Auth Configuration at Runtime
+  - Security Providers, Cryptographic Algorithms, and Provider Lookup
+  - Entropy Sources and Initializing SecureRandom Properly at Runtime
+  - Network Proxies, Time Zones, and OS Data Required at Runtime
+  - Testing Authenticated JDBC, HTTP, and External Service Connections
+  - Reduced Code Surface and Limits of Security Claims in Native Images
+  - Rebuilding Executables When JDK, Java Libraries, or Native Libs Are Patched
+- level1: Collecting Metadata
+  level2:
+  - Native Image Tracing Agent and Observing Dynamic Behavior on the JVM
+  - Attaching the Agent to Sample Apps, Integration Tests, or User Flows
+  - Designing Inputs and Flows to Cover Reflection, Resources, Proxies, and JNI
+  - Collecting Multiple Runs and Merging Metadata Safely
+  - Filtering Out Test-Tool and Non-Target Dependency Behaviors
+  - Auditing Auto-Generated Metadata to Avoid Over-Broad Registration
+  - Agent Blind Spots When Error Paths, Configs, or Branches Do Not Execute
+  - Checking Reviewed Metadata into Source Control and Verifying Native Builds
+- level1: Compatibility Testing
+  level2:
+  - Layering JVM Unit Tests, Native Tests, and Full Executable Tests
+  - Using Shared Test Contracts to Compare JVM and Native Behavior
+  - Testing Dynamic Paths, Optional Configs, and Rare Error Branches
+  - Testing Resources, Locales, Time Zones, Charsets, and Filesystems
+  - Testing Reflection, Serialization, Service Loading, and JNI Interactions
+  - Testing Real Databases, TLS, Networking, and Dependent Services
+  - Building Test Matrices Across OS, Architecture, libc, and Toolchain Versions
+  - Setting Acceptance Criteria for Functionality, Stability, Startup, and Memory
+- level1: Build Diagnostics
+  level2:
+  - Classifying Config, Reachability, Compilation, and Linking Errors
+  - Finding Root Causes in Build Logs Instead of Only Reading the Final Error
+  - Resolving Missing Classes, Missing Dependencies, and Classpath Mismatches
+  - Diagnosing Unsupported Elements and the Call Paths Reaching Them
+  - Diagnosing Wrong Class Initialization Timing and Invalid Image Heap Objects
+  - Resolving C Compiler, Linker, Header, and System Library Errors
+  - Diagnosing Out-of-Memory Builds, Killed Builds, and Abnormally Slow Builds
+  - Creating Minimal Reproducers and Verifying Fixes on the Target Toolchain
+- level1: Runtime Debugging
+  level2:
+  - Distinguishing Logic Bugs, Missing Metadata, and Runtime Env Dependencies
+  - Diagnosing Unregistered Reflection, Proxy, Resource, or JNI Access
+  - Reading Stack Traces and Preserving Symbols to Map Back to Source
+  - Generating Debug Information and Using Platform Native Debuggers
+  - Analyzing Core Dumps, Signals, and Native-Code Crashes
+  - Finding Native-Only Bugs Caused by State Frozen at Build Time
+  - Comparing Behavior Against the JVM with Equivalent Inputs and Config
+  - Capturing Reproduction Evidence and Verifying Fixes in Target Environments
+- level1: Observability and Profiling
+  level2:
+  - Designing Logs, Metrics, and Traces for Native Image Applications
+  - Identifying Monitoring Features Enabled at Build Time vs. Configured at Runtime
+  - Checking JFR, JMX, and Monitoring Tool Support by Version
+  - Collecting Thread, Heap, and GC Telemetry Using Supported Tools
+  - CPU Profiling with Native Profilers and Symbol Resolution Requirements
+  - Allocation Profiling and Separating Java Heap from Native Memory
+  - Evaluating Compatibility of Telemetry Libraries and Observability Agents
+  - Balancing Diagnostic Visibility, Executable Size, and Runtime Overhead
+- level1: Performance Evaluation
+  level2:
+  - Establishing a Clear JVM Baseline with Explicit JDK Version and Flags
+  - Measuring Process Spawn, Startup, Readiness, and First-Response Times
+  - Measuring Throughput, Latency Percentiles, and Steady-State Performance
+  - Measuring Heap, RSS, Peak Memory, and Total RAM Across Multiple Replicas
+  - Comparing CPU Consumption, Artifact Size, and Build Duration
+  - Controlling Load, Datasets, Caches, CPU Quotas, and Memory Limits
+  - Repeating Benchmarks, Analyzing Variance, and Avoiding Single-Run Bias
+  - Interpreting Results by Workload Instead of Assuming Native Is Always Faster
+- level1: Executable Optimization
+  level2:
+  - Choosing Optimization Levels Balanced Against Build Time and Runtime Goals
+  - Profile-Guided Optimization (PGO) and Toolchain Support Requirements
+  - Collecting Profiles with Representative Workloads and Building PGO Images
+  - Selecting CPU Instruction Sets to Balance Speed and Portability
+  - Trimming Unused Code, Resources, and Metadata Using Build Reports
+  - Tuning Class Initialization for Faster Startup Without Breaking Semantics
+  - Managing Debug Symbols and Artifact Size Reduction Options
+  - Re-Measuring Correctness, Throughput, Latency, and Footprint After Each Change
+- level1: Build Optimization
+  level2:
+  - Reading Time and Memory Breakdowns Across Build Phases
+  - Tuning Build Machine Resources and Parallelism Within Real Limits
+  - Separating Fast Dev Builds from Fully Optimized Release Builds
+  - Reducing Broad Dependencies and Wildcard Configs That Slow Analysis
+  - Caching Dependencies and Supported Build Inputs
+  - Avoiding Assuming Caching Replaces Full Native Compilation Cost
+  - Structuring Pipelines for Fast JVM Test Feedback Before Slow Native Builds
+  - Tracking Build Cost Over Time and Catching Toolchain Upgrade Regressions
+- level1: Linking and Platforms
+  level2:
+  - How Native Executables Depend on OS, Architecture, and ABI
+  - Dynamic Linking, Static Linking, and Mostly-Static Configurations
+  - glibc, musl, and Compatibility with Target Linux Distributions
+  - Auditing System Libraries Still Required at Runtime
+  - Cross-Compilation Limits and Native-Platform Build Strategies
+  - Producing Separate Artifacts for x86-64, ARM64, and Supported Targets
+  - Controlling Baseline CPU Instruction Sets to Prevent Runtime Illegal-Instruction Faults
+  - Validating Executables on Minimal Target Environments Before Release
+- level1: Containers and Deployment
+  level2:
+  - Multi-Stage Builds Separating Heavy Toolchains from Runtime Images
+  - Choosing Base Images by libc, Native Libraries, and OS Data Needs
+  - Evaluating Minimal, Distroless, and Scratch Images Against Real Dependencies
+  - Providing Certificates, Time Zones, Locales, and File Permissions
+  - Running as Non-Root with Read-Only Root Filesystems Where Supported
+  - Setting Container CPU/Memory Limits and Observing Runtime Behavior
+  - Readiness, Liveness, Graceful Shutdown, and Fast-Startup Autoscaling
+  - Evaluating Fit Across CLI Tools, Serverless, Batch, and Long-Running Services
+- level1: CI/CD and Supply Chain
+  level2:
+  - Designing Pipelines from JVM Tests to Native Builds and Artifact Tests
+  - Pinning JDK, GraalVM, Build Plugins, and Dependencies for Reproducibility
+  - Archiving Build Logs, Flags, Metadata, and Provenance per Release
+  - Protecting Secrets and Auditing Executables for Unintended Embedded Data
+  - Generating SBOMs Covering Java Libs, Runtime Components, and Native Libs
+  - Vulnerability Scanning with Awareness of Binary Dependency Detection Limits
+  - Signing, Storing, and Distributing Artifacts by OS and Architecture
+  - Automating Rebuilds and Tests When Toolchains or Dependencies Are Patched
+- level1: Production Operations
+  level2:
+  - Preparing Runtime Configs, Resources, and Observability Before Rollout
+  - Running Canary Deployments and Comparing Native Behavior Against JVM Baselines
+  - Monitoring Startup, Latency, Errors, GC, and Actual Memory Usage
+  - Setting Requests and Limits from Peak Memory and Workload Characteristics
+  - Handling Shutdowns, Timeouts, Retries, and Scaling Under Load
+  - Archiving Symbols, Debug Artifacts, and Build Info for Incident Forensics
+  - Rolling Back to Verified Artifacts When Regressions Appear
+  - Planning Upgrade, Rebuild, and Target-Environment Regression Cycles
+- level1: Migrating from the JVM
+  level2:
+  - Auditing Existing Dynamic Behavior, Dependencies, Agents, and Ops Needs
+  - Selecting a Representative Business Flow for a Native Proof of Concept
+  - Cataloging Reflection, Proxies, Resources, JNI, and Class Init Issues
+  - 'Classifying Fixes: Config-Only vs. Code Changes vs. Library Replacements'
+  - Migrating Incrementally While Retaining JVM Parity Verification
+  - Adding Tests for Optional Branches Missed by the Tracing Agent
+  - Comparing Development, Build, Infrastructure, and Ops Support Costs
+  - Setting Clear Criteria to Adopt Native, Defer, or Stay on the JVM
+- level1: Design and Trade-Offs
+  level2:
+  - Fast Startup and Low Footprint in Light of Actual Restart Frequency
+  - Predictable AOT Throughput vs. Adaptive JIT Peak Optimization
+  - Build Cost and Build RAM vs. Multi-Instance Runtime Savings
+  - Configuration and Plugin Flexibility Under the Closed-World Assumption
+  - Observability, Debugging Ergonomics, and Dependency Maintenance Cost
+  - Write-Once-Run-Anywhere Bytecode vs. Maintaining a Native Artifact Matrix
+  - Comparing Native Image Against JVM Tuning, CDS, and Startup Optimizations
+  - Building a Data-Driven Decision Matrix Based on Workload TCO
+- level1: Capstone Practice
+  level2:
+  - Compile a Java CLI to Native Executable and Benchmark Startup/Footprint vs. JVM
+  - Fix an App Failing from Missing Reflection, Dynamic Proxy, and ServiceLoader Metadata
+  - Package Resources, ResourceBundles, and Environment-Specific Runtime Configs
+  - Integrate a JNI Library and Verify Native Dependencies on the Target Host
+  - Reproduce a Build-Time Class Init Error and Redesign State for Runtime Init
+  - Use the Tracing Agent, Audit Metadata, and Add Tests for Uncovered Paths
+  - Containerize a Service with Database and TLS and Run Integration Tests
+  - Write a Comparison Report on Startup, RAM, Throughput, Build Time, and Recommendation

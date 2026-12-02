@@ -1,0 +1,277 @@
+menu:
+- level1: Facade Overview
+  level2:
+  - What the Facade Pattern Is and Its Purpose of Simplifying Subsystem Usage
+  - Position of Facade Among Structural Design Patterns
+  - What a Subsystem Is and Why Direct Usage Can Be Difficult
+  - Distinguishing a Simplified Interface from Reduced Internal Functionality
+  - Relationships Among the Facade, Clients, and Subsystem Components
+  - Situations Where a Facade Is Worth Considering
+  - Situations Where Adding a Facade Is Unnecessary
+  - Expected Benefits and Limitations of a Simplified Access Layer
+  - Terminology Map and Learning Path from Structure to Verification
+- level1: Problem Statement
+  level2:
+  - Recognizing When Clients Must Understand Too Many Classes and Low-Level Calls
+  - Analyzing Initialization Sequences and Multi-Component Subsystem Calls
+  - Identifying Duplicated Orchestration Code Across Multiple Clients
+  - Evaluating the Impact When Subsystem Details Change
+  - Distinguishing Functional Complexity from Interface Usability Difficulty
+  - Identifying Common Use Cases That Need a Clear Entry Point
+  - Comparing Direct Subsystem Calls with Calling a High-Level Operation
+  - Targeting Simplification Based on Real Needs Rather Than Pattern Formalism
+- level1: Roles and Structure
+  level2:
+  - Role of the Client in the Facade Pattern
+  - Responsibilities of the Facade Class for the High-Level Interface
+  - Responsibilities of Subsystem Classes in Implementing Functionality
+  - References and Delegation Between the Facade and the Subsystem
+  - Why the Subsystem Needs No Reverse Dependency on the Facade
+  - Distinguishing a Concrete Facade Class from an Optional Abstract Interface
+  - Reading Class Diagrams and Dependency Directions in a Facade Design
+  - Distinguishing Pattern Structure from Class Naming Conventions
+  - Recognizing a Facade Intent Even When Class Names Omit 'Facade'
+- level1: Interaction Flow
+  level2:
+  - Tracing a Request from Client Through Facade to Subsystem Components
+  - Establishing Call Order Based on High-Level Operation Requirements
+  - Passing Data and Combining Results Across Processing Steps
+  - Determining Where to Validate Input Conditions for the Facade Contract
+  - Distinguishing Full Success, Mid-Flow Stop, and Partial Completion
+  - Tracing Result Return Paths and Error Propagation Back to Clients
+  - Reading Sequence Diagrams to Verify Each Object's Responsibilities
+  - Comparing What Clients Must Know Before and After Introducing a Facade
+- level1: Implementation Walkthrough
+  level2:
+  - Building a Document Conversion Example with Reader, Converter, and Writer Components
+  - Observing Client Code When Calling Each Component Directly
+  - Defining High-Level Operations Around Document Conversion Needs
+  - Designing the Facade Class and Initial Input-Output Contracts
+  - Wiring Subsystem Components Together via Object Composition
+  - Implementing Orchestration While Keeping Domain Logic Inside the Subsystem
+  - Migrating Clients to Call Through the Facade
+  - Adding Error Branches and Resource Cleanup to the Example
+  - Testing Outcomes and Comparing Behavior Before and After the Change
+  - Evaluating Whether the Example Truly Reduces Low-Level Client Knowledge
+- level1: Subsystem Boundaries
+  level2:
+  - Defining the Scope of the Subsystem That a Facade Represents
+  - Choosing the Right Abstraction Level Between High-Level Operations and Technical Details
+  - Distinguishing a Subsystem Boundary from a Class, Library, or Architectural Layer
+  - Deciding What Should Be Hidden from Normal Usage Interfaces
+  - Preserving Access to Advanced Capabilities When Legitimately Needed
+  - Distinguishing Simplified Access from Prohibiting Direct Subsystem Access
+  - Using Visibility Modifiers and Module Boundaries When Details Must Be Protected
+  - Recognizing Overly Broad Boundaries Merging Unrelated Subsystems
+  - Validating Boundaries Against Concrete Use Cases
+- level1: Interface Design
+  level2:
+  - Naming Operations After Client Intent
+  - Selecting a Sufficient Set of Operations for Common Needs
+  - Distinguishing a Unified Entry Point from Forcing a Single Method
+  - Designing Parameters Matched to the Facade's Abstraction Level
+  - Using Request Objects When They Clarify Contracts
+  - Choosing Sensible Defaults Without Hiding Critical Decisions
+  - Distinguishing Convenience Operations from Deep Configuration Capabilities
+  - Keeping the Interface Cohesive Instead of Mirroring the Full Low-Level API
+  - Evaluating Discoverability and Misuse Resistance of the Contract
+  - Validating the Interface from Real Client Usage Code
+- level1: Responsibilities and Orchestration
+  level2:
+  - Keeping the Facade Focused on Providing Simpler Subsystem Usage
+  - Distinguishing Operation Orchestration from Subsystem Algorithm Implementation
+  - Determining Where Business Rules and Data Invariants Belong
+  - Avoiding Duplicating Logic Already Owned by Underlying Components
+  - Evaluating Which Input Checks Belong in the High-Level Contract
+  - Distinguishing a Facade from a God Class Handling Every System Request
+  - Spotting Operations Coordinating Too Many Unrelated Responsibilities
+  - Extracting Complex Orchestration When Clear Independent Responsibilities Emerge
+  - Keeping Multi-Step Flows Readable Without Mechanical Over-Splitting
+- level1: Data and Contracts
+  level2:
+  - Identifying Minimal Data That Clients Must Supply
+  - Choosing Result Types Meaningful to the High-Level Operation
+  - Distinguishing Returning Subsystem Objects from Dedicated Data Models
+  - Recognizing Internal Type Leakage Causing Unintended Coupling
+  - Mapping Data at the Boundary Without Redundant Transformations
+  - Documenting Preconditions, Postconditions, and Side Effects
+  - Representing Absent Results, Partial Completion, and Invalid States
+  - Keeping Semantics Consistent When Components Use Different Concepts
+  - Evaluating Copying Overhead and Ownership of Returned Data
+- level1: Initialization and Lifecycle
+  level2:
+  - Distinguishing a Self-Constructing Facade from Externally Injected Subsystems
+  - Using Dependency Injection to Clarify Facade Collaborators
+  - Deciding Where Components Are Wired and Configured
+  - Distinguishing the Facade's Lifecycle from Subsystem Resource Lifecycles
+  - Choosing Between Shared Instances and Per-Use Creation Based on Need
+  - Maintaining Clear Ownership of Components Created by the Facade
+  - Verifying Initialization Order and Readiness Preconditions
+  - Avoiding Turning the Facade into a Global Dependency Locator
+  - Why a Facade Does Not Have to Be Implemented as a Singleton
+- level1: Errors and Outcomes
+  level2:
+  - Identifying Failure Modes a High-Level Operation Can Encounter
+  - Distinguishing Pass-Through Errors from Translating to Facade-Contract Errors
+  - Preserving Root Causes and Necessary Context When Mapping Exceptions
+  - Avoiding Swallowing Errors or Returning Success When a Mandatory Step Fails
+  - Representing Partial Completion According to Consumer Requirements
+  - Designing Cleanup Paths When Failures Occur Mid-Sequence
+  - Assessing Retryability Based on Operation Side Effects
+  - Keeping Error Messages Helpful Without Exposing Sensitive Data
+  - Verifying Possible Failure Paths Across Every Subsystem Component
+  - Keeping the Error Contract Stable When Replacing Internal Components
+- level1: Resources and Transactions
+  level2:
+  - Identifying Where Resources Are Opened, Used, and Closed in an Operation
+  - Releasing Resources on Success, Failure, or Cancellation
+  - Distinguishing Grouped Calls from an Atomic Transaction
+  - Choosing Transaction Boundaries Based on Consistency Needs and Mechanisms
+  - Evaluating Already-Mutated Data When a Subsequent Step Fails
+  - Designing Compensating Actions When Needed and Feasible
+  - Avoiding Assuming a Facade Automatically Guarantees Rollback Across Components
+  - Verifying Resource Ownership When Clients Still Access the Subsystem Directly
+  - Evaluating Resource-Holding Costs in Long Orchestrated Operations
+- level1: State and Concurrency
+  level2:
+  - Distinguishing Stateless Facades from Session- or Workflow-Scoped Facades
+  - Identifying Per-Call State vs. Shared State
+  - Avoiding Storing Per-Request Temporary Data in Shared Facades
+  - Assessing Thread Safety of Underlying Subsystem Components
+  - Distinguishing a Stateless Facade from a Thread-Safe Execution Flow
+  - Managing Call Ordering When the Subsystem Has Its Own Lifecycle or State
+  - Evaluating Reentrancy and Idempotency of High-Level Operations
+  - Testing Concurrent Consumers Sharing One Facade or Subsystem
+  - Placing Synchronization Where Needed Instead of Habitually Locking Everything
+- level1: Multiple Facades and Layering
+  level2:
+  - Providing Separate Facades for Distinct Consumer Needs
+  - Distinguishing Multiple Cohesive Interfaces from One All-Purpose Facade
+  - Organizing Facades by Capability or Subsystem Scope
+  - Using Facades at Layer Boundaries When They Reduce Required Knowledge
+  - Evaluating Facades Calling Other Facades in Multi-Layer Architectures
+  - Preventing Circular Dependencies and Hard-to-Follow Forwarding Chains
+  - Keeping Each High-Level Access Layer Independently Meaningful
+  - Recognizing When to Merge or Remove a Facade Layer
+  - Supporting Advanced Access Without Undermining Simplification Goals
+- level1: Design Principles Connection
+  level2:
+  - Reducing Client Coupling to Subsystem Details
+  - Maintaining High Cohesion in the High-Level Interface
+  - Relating the Single Responsibility Principle to Facade Scope
+  - Applying Interface Segregation According to Consumer Groups
+  - Inverting Dependencies When Subsystems Need Swapping or Testing
+  - Relating Information Hiding to Access-Point Stability
+  - Preferring Object Composition When a Facade Delegates to Components
+  - Relating the Law of Demeter to How Clients Use a Facade
+  - Weighing Tradeoffs Instead of Treating Facade as Automatic Principle Compliance
+- level1: Distinguishing Related Patterns
+  level2:
+  - 'Facade vs. Adapter: Simplifying Usage vs. Converting Interfaces'
+  - 'Facade vs. Proxy: Access Simplification vs. Surrogate Control'
+  - 'Facade vs. Decorator: Wrapping a Subsystem vs. Adding Behavior Dynamically'
+  - 'Facade vs. Mediator: Unidirectional Entry Point vs. Peer Coordination'
+  - 'Facade vs. Abstract Factory: Using Subsystems vs. Creating Object Families'
+  - Facade vs. Application Service Layers by Actual Responsibility
+  - Facade vs. Front Controller in Request Intake and Dispatch
+  - Facade vs. API Gateway at System Boundaries
+  - Recognizing When One Component Plays Multiple Pattern Roles Simultaneously
+  - Combining Facade with Adapter When Integrating a Subsystem with Incompatible APIs
+  - Avoiding Pattern Identification Based Solely on Class Diagrams or Names
+- level1: Legacy Integration
+  level2:
+  - Placing a Stable Entry Point in Front of Awkward Legacy Subsystems
+  - Consolidating Repeated Call Sequences from Existing Consumers
+  - Hiding External Library Details Behind a Need-Aligned Contract
+  - Assessing How Much Model and Terminology Translation Is Needed
+  - Distinguishing a Facade from an Anti-Corruption Layer
+  - Migrating Consumers Incrementally Without Full-System Replacement
+  - Exposing Uncovered Advanced Capabilities Through Clear Escape Hatches
+  - Gradually Replacing Underlying Components While Verifying Compatibility
+  - Managing Maintenance Scope When Supporting Multiple Subsystem Versions
+- level1: Remote Boundaries
+  level2:
+  - Distinguishing an In-Process Facade from a Networked Entry Point
+  - Evaluating Latency Costs When One High-Level Operation Calls Multiple Services
+  - Reducing Chatty Interactions While Preserving Meaningful Contracts
+  - Handling Timeouts, Cancellations, and End-to-End Deadlines
+  - Evaluating Retries Based on Idempotency and Real Side Effects
+  - Distinguishing Local Transactions from Coordinating Changes Across Systems
+  - Tracing Requests Across Steps Using Correlation Context
+  - Enforcing Security and Authorization Along Actual Trust Boundaries
+  - Avoiding Turning a Simple Facade Problem into Unnecessary Distributed Complexity
+- level1: Testing Facades
+  level2:
+  - Defining the High-Level Contract and Observable Behavior to Verify
+  - Unit Testing Meaningful Orchestration Logic
+  - Verifying Arguments and Call Ordering When Required by Specifications
+  - Avoiding Locking Tests to Internal Calls Outside the Contract
+  - Using Test Doubles for Hard-to-Control Dependencies
+  - Integration Testing Against Real Subsystem Components
+  - Verifying Behavioral Equivalence Before and After Adding a Facade
+  - Covering Step-by-Step Failures, Partial Completion, and Resource Cleanup
+  - Testing Statefulness and Concurrent Access When Required by Design
+  - Verifying Contract Stability When Swapping Subsystem Versions
+  - Evaluating Whether the Facade Makes Client Code Simpler and Easier to Test
+- level1: Benefits and Costs
+  level2:
+  - Assessing the Reduction in Required Client Knowledge
+  - Tracking Dependencies Shifted from Clients into the Facade
+  - Distinguishing Reduced Change Impact from Eliminating All Coupling
+  - Evaluating Interface Stability Across Subsystem Changes
+  - Weighing Maintenance Costs of Extra Layers and Data Mapping
+  - Analyzing Risks of Limiting Advanced Functional Flexibility
+  - Evaluating Performance Overhead Along Actual Execution Paths
+  - Spotting Centralized Entry Points Becoming Design Bottlenecks
+  - Deciding to Keep, Split, or Remove a Facade Based on Delivered Value
+- level1: Common Mistakes
+  level2:
+  - Turning the Facade into a God Object Holding All System Logic
+  - Copying the Low-Level API Verbatim Without Simplifying Usage
+  - Adding a Pass-Through Layer Wrapping One Call Without Clear Value
+  - Pulling Core Subsystem Algorithms into the Orchestration Layer
+  - Leaking Internal Types So Clients Remain Tightly Coupled to the Subsystem
+  - Assuming Singleton or Global State Is Required by the Pattern
+  - Stacking Multiple Pass-Through Facade Layers Without Distinct Responsibilities
+  - Swallowing Errors to Make the Interface Look Simpler
+  - Assuming High-Level Operations Are Automatically Atomic or Rollback-Capable
+  - Treating a Facade as a Security Boundary Without Matching Controls
+  - Blocking All Direct Subsystem Access Even When High-Level Contracts Fall Short
+  - Applying Facade to an Already Simple Subsystem with No Usage Problem
+- level1: Refactoring Workflow
+  level2:
+  - Auditing Client Code and Repeated Subsystem Call Sequences
+  - Selecting a Use Case with Clear Scope and Measurable Benefit
+  - Documenting Current Behavior, Side Effects, and Exceptions
+  - Establishing Characterization Tests Before Moving Orchestration
+  - Creating the High-Level Interface and Wiring Required Dependencies
+  - Migrating Usage Flows Incrementally to the Facade
+  - Maintaining Compatibility Paths While Consumers Are Still Migrating
+  - Verifying Success, Failure, and Resource-Cleanup Paths
+  - Auditing Remaining Exposed Dependencies via Parameters or Return Types
+  - Evaluating Real Gains and Stopping Once Simplification Goals Are Met
+- level1: Evolution and Compatibility
+  level2:
+  - Changing Subsystem Implementations While Keeping the Facade Contract Stable
+  - Distinguishing Internal Changes from Client-Observable Behavioral Changes
+  - Adding New Operations Based on Demand Without Arbitrary Scope Creep
+  - Managing Configuration and Defaults as the Subsystem Evolves
+  - Preserving Error, Outcome, and Side-Effect Semantics Across Versions
+  - Deprecating Legacy Operations with a Clear Migration Path
+  - Splitting a Facade When Consumer Groups Evolve Independently
+  - Updating Documentation and Contract Tests to Match Current Responsibilities
+  - Recognizing When a Subsystem Becomes Simple Enough That the Facade Is Obsolete
+- level1: Scenarios and Practice
+  level2:
+  - Designing a Facade to Start Up and Shut Down a Multi-Device System
+  - Designing a Document-Conversion Facade Across Multiple Technical Components
+  - Simplifying a Library That Requires Multi-Step Configuration
+  - Creating a Data-Retrieval and Aggregation Interface for a Specific Need
+  - Evaluating an Order Flow to Distinguish Facade from Business Process Orchestration
+  - Comparing Adapter vs. Facade Approaches for the Same External Library
+  - Handling Mid-Flow Failures and Verifying Resource Cleanup
+  - Swapping a Subsystem Component Without Modifying Client Code
+  - Splitting an Overly Broad Facade into Purpose-Built Interfaces
+  - Reviewing an Example Named Facade That Is Only Redundant Forwarding
+  - Creating Class Diagrams, Sequence Diagrams, and Contracts for a Design
+  - Justifying Using or Omitting a Facade via Problems, Benefits, and Tradeoffs

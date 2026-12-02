@@ -1,0 +1,249 @@
+menu:
+- level1: Foundations of Composition Over Inheritance
+  level2:
+  - Why Preferring Composition Matters When Reusing and Combining Behavior
+  - Distinguishing Implementation Inheritance from Type Inheritance in Java
+  - 'Composition, Delegation, and Forwarding: Roles and Relationships'
+  - Comparing Base-Class Coupling with Collaborator-Object Coupling
+  - Code Reuse, Contract Reuse, and Runtime Behavior Substitution
+  - Trade-Offs Among Class Count, Delegation Boilerplate, and Flexibility
+  - Misconceptions About Eliminating Inheritance Completely
+  - Examining a Java Design Before and After Switching to Composition
+- level1: Distinguishing is-a, has-a, and uses-a Relationships
+  level2:
+  - Testing an is-a Relationship Against Client Behavioral Expectations
+  - Recognizing a has-a Relationship When an Object Holds a Collaborator
+  - Distinguishing has-a from uses-a via Temporary Method Dependencies
+  - Distinguishing Design-Level Composition from UML Composition and Aggregation
+  - Expressing Relationships via extends, implements, Fields, and Method Parameters in Java
+  - Why Shared Data Structure Alone Does Not Establish an Inheritance Relationship
+  - Separating Business Roles from Object Classification Hierarchies
+  - Choosing Relationships for Accounts, Pricing Policies, and Notification Channels
+  - 'Exercise: Identifying False is-a Relationships and Proposing Collaborators'
+- level1: Inheritance Contracts and Substitutability in Java
+  level2:
+  - Subtyping, Dynamic Dispatch, and Observable Behavior
+  - Applying the Liskov Substitution Principle to Evaluate Subclasses
+  - Preconditions, Postconditions, and Invariants in a Base Class Contract
+  - Method Overriding and the Risk of Altering Business Semantics
+  - Protected Methods and Exposing Implementation Details to Subclasses
+  - 'Self-Use in Base Classes: Calling Other Overridable Methods Internally'
+  - Risks of Calling Overridable Methods from Constructors
+  - Single Class Inheritance Limits and Implementing Multiple Interfaces
+  - Distinguishing Interface Default Methods from State Inheritance
+- level1: Recognizing Risks of Inheritance Hierarchies
+  level2:
+  - Fragile Base Class Problems When Internal Base Implementation Changes
+  - Feature Combinations Causing Subclass Explosion Across Multiple Axes
+  - Subclasses Forced to Disable Inherited Behavior
+  - Inheriting Solely to Reuse a Few Utility Methods
+  - Implicit Coupling to Hook Call Order and Protected State
+  - Overrides Calling super and Hard-to-Control Coordination Contracts
+  - Base Class Changes Causing Regressions in Unrelated Subclasses
+  - Deep Hierarchies Obscuring Execution Tracing and Testing
+  - Cost of Change When Business Requirements Diverge from the Inheritance Tree
+  - Building a Checklist of Signals to Refactor Toward Composition
+- level1: Composition, Delegation, and Forwarding Mechanics in Java
+  level2:
+  - Designing the Host Object and the Delegate Object
+  - Routing Calls Through a Private Field Instead of extends
+  - Pure Forwarding vs. Delegation Adding Decisions or Transformations
+  - Separating Behavior Selection from Behavior Execution
+  - Delegating a Subset of an API and Building a Client-Tailored Facade
+  - Self-Calls Inside the Delegate and Wrapper Interception Limits
+  - Differences in this, Object Identity, and Runtime Type When Wrapping
+  - Handling Fluent Methods Returning this Without Leaking the Delegate
+  - Avoiding Delegation Cycles, Hard-to-Follow Chains, and Bidirectional Coupling
+  - 'Exercise: Converting Utility Inheritance into a Collaborator-Based Class'
+- level1: Designing Interfaces as Collaborator Contracts
+  level2:
+  - Extracting Interfaces from Client Usage Needs
+  - Keeping Interfaces Focused on a Single Role and Reason to Change
+  - Designing Parameters, Return Values, and Errors Around Business Semantics
+  - Expressing Invariants, Side Effects, and Call-Order Requirements
+  - Applying Interface Segregation and Dependency Inversion in Composition
+  - Distinguishing Domain Interfaces from External Library APIs
+  - Using Generics to Preserve Type Safety When Swapping Implementations
+  - Choosing Functional Interfaces and Lambdas for Single-Method Behavior
+  - Spotting Overly Broad Interfaces, Empty Interfaces, and Premature Abstractions
+  - 'Exercise: Designing Contracts for Pricing Policies, Senders, and Renderers'
+- level1: Component State, Ownership, and Lifecycle
+  level2:
+  - Reference Ownership vs. Object Lifecycle Ownership
+  - Choosing Dedicated Per-Object Components vs. Shared Components
+  - Maintaining Host Invariants When a Delegate Holds Mutable State
+  - final Fields, Immutability, and Limits of final on Mutable Objects
+  - Defensive Copying and Avoiding Internal State Leaks via Getters
+  - Distinguishing Behavior Configuration from Time-Varying Business State
+  - Defining Open and Close Responsibilities for AutoCloseable Components
+  - Handling Optional Components and Designing Explicit Default Behavior
+  - Preventing Reference Escape During Object Construction
+  - 'Exercise: Diagnosing Bugs Caused by Sharing a Mutable Delegate'
+- level1: Instantiation and Wiring the Object Graph
+  level2:
+  - Constructor Injection for Required Dependencies
+  - Validating Nulls and Invalid Configuration at Construction Boundaries
+  - Comparing External Dependency Injection with Instantiating via new Inside a Class
+  - The Composition Root and Where Concrete Implementations Are Chosen
+  - Using Factories to Select Components by Configuration or Context
+  - Using Builders When Wiring Multiple Constrained Optional Components
+  - Avoiding Service Locators and Hidden Dependencies in Business Code
+  - Managing Dependency Cycles When Collaborators Must Call Each Other
+  - Practicing Plain Java Wiring Before Introducing a DI Container
+- level1: 'Strategy: Swapping Algorithms via Composition'
+  level2:
+  - Recognizing a Family of Algorithms Sharing One Responsibility
+  - Separating Context, Strategy, and Concrete Strategies
+  - Extracting Policies from Behavioral if-else and switch Chains
+  - Designing Inputs So Strategies Do Not Depend on Context Internals
+  - Implementing Strategies as Dedicated Classes, Lambdas, or Method References
+  - Selecting a Strategy at Construction Time vs. Per Request
+  - Trade-Offs of Allowing Runtime Strategy Replacement in Context
+  - Avoiding Bidirectional References from Strategy Back to Context
+  - Handling Stateful Algorithms, Errors, and Strategy-Specific Configuration
+  - When to Keep Simple Conditionals vs. Extracting a Strategy
+  - 'Exercise: Adding a New Algorithm Without Modifying Orchestration Logic'
+- level1: 'Decorator: Layering Responsibilities Around a Contract'
+  level2:
+  - Separating Component, Concrete Component, and Decorator
+  - Preserving the Same Contract to Enable Multi-Layer Wrapping
+  - Implementing Base Forwarding and Pre- or Post-Call Behavior
+  - Impact of Wrapping Order on Results and Side Effects
+  - Distinguishing Optional Decorators from Mandatory Process Pipelines
+  - Handling Exceptions Without Swallowing Wrapped Component Failures
+  - 'Retry, Logging, and Timing: Impact on Delegate Invocation Counts'
+  - Wrapper Limits on Self-Calls Inside the Delegate
+  - equals, hashCode, and Identity When Objects Are Decorated
+  - Preventing Concrete Component-Specific APIs from Leaking Through Decorators
+  - Resource Closing Responsibility in Decorator Chains
+  - 'Exercise: Verifying Two Wrapping Orders Produce Different Behavior'
+- level1: 'Bridge: Separating Two Independent Axes of Variation'
+  level2:
+  - Identifying Two Orthogonal Axes of Variation Causing Subclass Explosion
+  - Separating Abstraction, Refined Abstraction, and Implementor
+  - Designing the Implementor Interface Around Operations Needed by Abstraction
+  - Placing Business Rules in Abstraction and Primitive Operations in Implementor
+  - Linking Abstraction and Implementor Through Composition
+  - Adding a New Abstraction Variant Without Duplicating Implementations
+  - Adding a New Implementation Without Editing Every Abstraction Subclass
+  - Preventing Implementor Contracts from Leaking Platform-Specific Details
+  - Comparing Bridge vs. Strategy by Goal and Axes of Variation
+  - 'Exercise: Designing Multiple Report Types Across Multiple Renderers'
+- level1: Selecting and Combining Composition-Based Patterns
+  level2:
+  - Comparing Strategy, Decorator, and Bridge by the Problem Being Solved
+  - Adapter for Contract Conversion and Combining It with Strategy
+  - Proxy for Access Control vs. Decorator for Adding Responsibilities
+  - Inheritance-Based Template Method vs. Orchestrating with Strategies
+  - Distinguishing the Composite Pattern from Composition Over Inheritance
+  - Combining Bridge with Strategy When Each Axis Has Its Own Algorithms
+  - Combining Strategy with Decorator to Layer Cross-Cutting Behavior Around Algorithms
+  - Avoiding Pattern Stacking When a Simple Collaborator Suffices
+  - 'Exercise: Choosing a Design from Change Drivers Rather Than Pattern Names'
+- level1: Refactoring Workflow from Inheritance to Composition
+  level2:
+  - Identifying Why extends Was Used and What Behavior Clients Depend On
+  - Mapping Inherited Methods, Overrides, super Calls, and Shared State
+  - Pinning Existing Behavior with Characterization Tests
+  - Defining Extraction Boundaries and the Minimal Delegate Contract
+  - Extracting Components and Moving State to Its True Owner
+  - Replacing Inheritance Links with Collaborator Fields and Constructor Injection
+  - Converting Overrides into Strategies or Decorators by Intent
+  - Replacing Base Class Hooks with Explicit Extension Points
+  - Updating Call Sites That Instantiate or Expect the Base Class Type
+  - Using Forwarding Adapters for Incremental Client Migration
+  - Re-Verifying Behavior, Errors, Resources, and Compatibility After Each Step
+  - Removing Obsolete APIs and Protected Coupling Once Migration Completes
+- level1: 'Java Practice: Instrumented Collection Tracking Added Elements'
+  level2:
+  - Analyzing the Counting Bug When Subclassing HashSet and Overriding add and addAll
+  - Clarifying Whether to Count Add Attempts or Successfully Added Elements
+  - Writing Reproducing Tests and Locking Down the Counter Contract
+  - Designing InstrumentedSet Taking a Set as Its Delegate
+  - Forwarding Set Operations and Instrumenting Only Chosen Entry Points
+  - Verifying Duplicates, Empty Sets, and Null Rules Against the Delegate
+  - Examining Iterators, Removals, and Default Interface Methods on the Contract
+  - Swapping HashSet for Another Set Implementation to Verify Loose Coupling
+  - Evaluating Limitations Around equals, hashCode, and Delegate Exposure
+  - Comparing Before and After Designs by Change Scope and Testability
+- level1: 'Java Practice: Pricing Policies with Strategy'
+  level2:
+  - Analyzing Order Hierarchies Created to Swap Pricing Formulas
+  - Separating Order Data from Pricing Calculation Policies
+  - Defining PricingStrategy with Clear Inputs and Outputs
+  - Implementing Base Pricing and Discount Strategies
+  - Selecting Policies at the Composition Root or Per Request Context
+  - Defining Rules When Multiple Discounts Can Combine
+  - Keeping Rounding Rules and Result Invariants Consistent Across Strategies
+  - Adding a New Policy and Identifying Which Files Actually Change
+  - Unit Testing Each Strategy Independently and Context with Fakes
+- level1: 'Java Practice: Notification Sender with Decorator'
+  level2:
+  - Analyzing Subclass Explosion from Mixing Channels and Cross-Cutting Concerns
+  - Defining the NotificationSender Contract and Send Result
+  - Building Base Senders and Adapters for External Services
+  - Wrapping Logging and Timing Around Send Operations
+  - Designing Bounded Retries and Distinguishing Retryable Errors
+  - Evaluating Duplicate Send Risks and Idempotency Requirements Under Retry
+  - Comparing Outer Retry Logging vs. Per-Attempt Logging
+  - Testing Call Counts, Wrapping Order, and Exception Propagation
+  - Assembling Send Pipelines from Components Without Combinatorial Subclasses
+- level1: 'Java Practice: Reporting System with Bridge'
+  level2:
+  - Analyzing Class Growth When Mixing Report Types with Output Formats
+  - Separating Report Models from the Renderer Interface
+  - Designing Renderer Operations Driven by Report Content Needs
+  - Building Summary and Detailed Reports Sharing a Common Contract
+  - Implementing Plain-Text and HTML Renderers
+  - Keeping Format-Specific Rules Encapsulated Inside Each Implementation
+  - Adding a New Report Type Without Duplicating Renderers
+  - Adding a New Renderer Without Modifying Every Report Class
+  - Testing Valid Combinations and Handling Unsupported Capabilities
+- level1: Testing Contracts and Collaborator Interactions
+  level2:
+  - Distinguishing State-Based Assertions from Essential Interaction Tests
+  - Unit Testing the Host Object with Purpose-Built Fakes or Stubs
+  - Shared Contract Tests Across Multiple Implementations of an Interface
+  - Verifying Preconditions, Postconditions, and Invariants Across All Strategies
+  - Testing Decorators in Isolation and in Meaningful Combinations
+  - Verifying Call Order and Invocation Counts Under Retries or Nested Wrappers
+  - Testing Bridge Axes Independently and at High-Risk Integration Points
+  - Testing Failures, Partial State, and Resource Closing
+  - Integration Testing the Wired Object Graph at the Composition Root
+  - Avoiding Over-Mocking That Couples Tests to Implementation Details
+  - 'Exercise: Proving a Refactor Preserves Behavior and Opens Extension Points'
+- level1: API Design and Evolution in Composition-Based Systems
+  level2:
+  - Limiting Public APIs So Clients Are Not Forced to Know Concrete Classes
+  - Avoiding Public Getters That Leak Delegates and Break Encapsulation
+  - Evaluating the Impact of Adding Methods to Collaborator Interfaces
+  - Default Methods and Limits on Preserving Legacy Implementation Contracts
+  - Preserving Source, Binary, and Behavioral Compatibility When Replacing extends with Delegation
+  - Migrating Clients That Rely on instanceof, Downcasts, or Base Class Types
+  - Choosing Exceptions and Propagating Errors Across Delegation Layers
+  - Placing Adapters to Isolate Breaking Changes from External Libraries
+  - Documenting Extension Points, Ownership, and Implementation Responsibilities
+- level1: Performance, Concurrency, and Operability
+  level2:
+  - Identifying Allocation Costs, Object Counts, and Call-Chain Depth
+  - Measuring Real Workload Performance Before Optimizing Design Structure
+  - Limits of Assuming Delegation Is Always Slower Than Inheritance
+  - Host Object Thread Safety When Delegates Are Shared
+  - Distinguishing Stateless Components from Thread-Safe Stateful Components
+  - Swapping Strategies at Runtime While Maintaining Per-Operation Consistency
+  - Choosing Lock Scope and Avoiding Holding Locks Across Uncontrolled Collaborators
+  - Tracing Calls Across Multiple Decorators Without Duplicate Logging
+  - Checking Cleanup Responsibility When One Step in a Chain Fails
+  - 'Exercise: Evaluating an Object Graph with Shared Mutable State'
+- level1: When to Keep Inheritance and Evaluating the Final Design
+  level2:
+  - Using Inheritance When True Subtyping and Clear Substitutability Hold
+  - Abstract Classes with Explicitly Designed and Documented Extension Points
+  - Keeping Template Method When the Workflow Is Stable and Hooks Are Scoped
+  - Role of final and sealed in Constraining Extensibility
+  - Framework-Mandated Inheritance and Delegating Business Logic Outward
+  - Accepting Minor Duplication Before a Sound Common Abstraction Emerges
+  - Checklist for Evaluating Coupling, Cohesion, Substitutability, and Change Cost
+  - 'Exercise: Comparing Two Designs Under the Same Extension Requirement'
+  - 'Project: Refactoring a Java Hierarchy Using Strategy, Decorator, and Bridge Appropriately'
+  - 'Project Acceptance Criteria: Contract Preservation, Tests, and Trade-Off Justification'

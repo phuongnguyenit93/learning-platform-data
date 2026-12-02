@@ -1,505 +1,505 @@
 menu:
-- level1: Nền tảng messaging
+- level1: Messaging Foundations
   level2:
-  - Spring Kafka giải quyết bài toán gì trong ứng dụng Spring
-  - Vai trò của producer, consumer và broker
-  - Sự khác nhau giữa event, message và record
-  - Mô hình publish-subscribe trong Kafka
-  - Mô hình queue thông qua consumer group
-  - Luồng dữ liệu từ producer đến consumer
-  - Các bảo đảm cốt lõi của Kafka
-  - Phạm vi trách nhiệm của Spring Kafka
-  - Khi nào nên dùng Kafka và khi nào không nên dùng
-  - Lộ trình học Spring Kafka Messaging
-- level1: Mô hình Kafka
+  - What Problems Spring Kafka Solves in Spring Applications
+  - Roles of Producer, Consumer, and Broker
+  - Differences Between Events, Messages, and Records
+  - Publish-Subscribe Model in Kafka
+  - Queue Model via Consumer Groups
+  - Data Flow from Producer to Consumer
+  - Core Guarantees of Apache Kafka
+  - Scope of Responsibilities in Spring Kafka
+  - When to Use Kafka and When Not to Use It
+  - Spring Kafka Messaging Learning Roadmap
+- level1: Kafka Core Model
   level2:
-  - Cluster, broker và controller
-  - Topic và log bất biến
-  - Partition và đơn vị song song
-  - Record key, value và timestamp
-  - Offset và vị trí đọc
-  - Replication và tính sẵn sàng
-  - Retention và thời gian lưu trữ
-  - Compaction và tombstone record
-  - Consumer group như một thuê bao logic
-  - Thứ tự bản ghi trong partition
-- level1: Kiến trúc Spring Kafka
+  - Cluster, Brokers, and Controller
+  - Topics and Immutable Logs
+  - Partitions as Units of Parallelism
+  - Record Key, Value, and Timestamp
+  - Offsets and Read Positions
+  - Replication and High Availability
+  - Retention and Storage Duration
+  - Log Compaction and Tombstone Records
+  - Consumer Groups as Logical Subscribers
+  - Record Ordering Within a Partition
+- level1: Spring Kafka Architecture
   level2:
-  - Các thành phần chính của Spring for Apache Kafka
-  - KafkaTemplate và lớp trừu tượng gửi tin
-  - ConsumerFactory và producer factory
-  - Message listener container
+  - Core Components of Spring for Apache Kafka
+  - KafkaTemplate and the Messaging Abstraction
+  - ConsumerFactory and ProducerFactory
+  - Message Listener Container
   - ConcurrentMessageListenerContainer
-  - KafkaAdmin và quản lý tài nguyên Kafka
-  - Adapter giữa Kafka record và Spring Message
-  - Application event trong vòng đời container
-  - Ranh giới giữa Spring Boot auto-configuration và cấu hình thủ công
-- level1: Khởi tạo dự án
+  - KafkaAdmin and Kafka Resource Management
+  - Adapters Between Kafka Records and Spring Messages
+  - Application Events in the Container Lifecycle
+  - Spring Boot Auto-Configuration vs. Manual Configuration
+- level1: Project Setup
   level2:
-  - Chọn starter và phiên bản tương thích
-  - Khai báo spring-kafka trong Gradle
-  - Khai báo spring-boot-starter-kafka
-  - Khai báo dependency cho kiểm thử Kafka
-  - Tổ chức package cho producer và consumer
-  - Cấu hình broker cục bộ bằng Docker Compose
-  - Cấu hình Kafka chạy ở chế độ KRaft
-  - Tạo ứng dụng mẫu gửi và nhận bản ghi
-- level1: Cấu hình kết nối
+  - Choosing Starters and Compatible Versions
+  - Declaring spring-kafka in Gradle
+  - Declaring spring-boot-starter-kafka
+  - Declaring Kafka Testing Dependencies
+  - Package Organization for Producers and Consumers
+  - Configuring a Local Broker with Docker Compose
+  - Running Kafka in KRaft Mode
+  - Creating a Sample Application to Send and Receive Records
+- level1: Connection Configuration
   level2:
-  - bootstrap servers và cơ chế khám phá broker
-  - client.id và nhận diện client
-  - Cấu hình producer cơ bản
-  - Cấu hình consumer cơ bản
-  - group.id và tên consumer group
-  - auto.offset.reset và điểm bắt đầu đọc
-  - enable.auto.commit và chiến lược commit
-  - session.timeout.ms và heartbeat
-  - max.poll.interval.ms và thời gian xử lý
-  - max.poll.records và kích thước lô đọc
-  - Cấu hình theo profile và biến môi trường
-  - Kiểm tra cấu hình đã được áp dụng
-- level1: Quản lý topic
+  - bootstrap.servers and Broker Discovery
+  - client.id and Client Identification
+  - Basic Producer Configuration
+  - Basic Consumer Configuration
+  - group.id and Consumer Group Naming
+  - auto.offset.reset and Initial Read Position
+  - enable.auto.commit and Commit Strategies
+  - session.timeout.ms and Heartbeats
+  - max.poll.interval.ms and Processing Time Limits
+  - max.poll.records and Fetch Batch Size
+  - Profile-Based Configuration and Environment Variables
+  - Verifying Applied Configuration Properties
+- level1: Topic Management
   level2:
-  - Khai báo NewTopic bằng bean
-  - KafkaAdmin và tự động tạo topic
-  - Tên topic và quy ước đặt tên
-  - Số lượng partition khi tạo topic
-  - Replication factor và yêu cầu broker
-  - Cấu hình retention cho topic
-  - Cấu hình cleanup.policy
-  - Tạo topic bằng công cụ Kafka
-  - Kiểm tra metadata của topic
-  - Thay đổi partition và các giới hạn liên quan
-- level1: Producer
+  - Declaring NewTopic as a Spring Bean
+  - KafkaAdmin and Automatic Topic Creation
+  - Topic Naming and Naming Conventions
+  - Choosing Partition Counts When Creating Topics
+  - Replication Factor and Broker Requirements
+  - Configuring Topic Retention
+  - Configuring cleanup.policy
+  - Creating Topics with Kafka CLI Tools
+  - Inspecting Topic Metadata
+  - Increasing Partitions and Associated Limitations
+- level1: Producers
   level2:
-  - ProducerRecord và các trường dữ liệu
-  - Gửi record không có key
-  - Gửi record có key
-  - Chọn partition bằng key
-  - Gửi theo partition chỉ định
-  - Gửi với timestamp tùy chỉnh
-  - Gửi đồng bộ và bất đồng bộ
-  - Callback khi send hoàn tất
-  - Xử lý RecordMetadata
-  - Lỗi khi gửi và khả năng thử lại
-  - Batching ở phía producer
-  - Độ bền và acknowledgement
+  - ProducerRecord and Its Fields
+  - Sending Records Without a Key
+  - Sending Records with a Key
+  - Key-Based Partition Selection
+  - Sending to an Explicit Partition
+  - Sending with a Custom Timestamp
+  - Synchronous vs. Asynchronous Sending
+  - Callbacks on Send Completion
+  - Handling RecordMetadata
+  - Send Failures and Retryability
+  - Producer-Side Batching
+  - Durability and Acknowledgements
 - level1: KafkaTemplate
   level2:
-  - Vai trò của KafkaTemplate
-  - Cấu hình DefaultKafkaProducerFactory
-  - send vào topic và key cụ thể
-  - sendDefault với default topic
-  - send Message<?> qua KafkaTemplate
-  - send ProducerRecord trực tiếp
-  - Nhận CompletableFuture từ thao tác gửi
-  - Xử lý kết quả thành công và thất bại
-  - Tùy biến ProducerListener
-  - Tạo nhiều KafkaTemplate theo kiểu dữ liệu
-  - Định tuyến template bằng qualifier
-  - Kiểm thử KafkaTemplate
-- level1: Consumer
+  - Role of KafkaTemplate
+  - Configuring DefaultKafkaProducerFactory
+  - Sending to a Specific Topic and Key
+  - Using sendDefault with a Default Topic
+  - Sending Spring Message<?> via KafkaTemplate
+  - Sending ProducerRecord Directly
+  - Receiving CompletableFuture from Send Operations
+  - Handling Success and Failure Results
+  - Customizing ProducerListener
+  - Creating Multiple KafkaTemplate Beans by Value Type
+  - Routing Templates with Qualifiers
+  - Testing KafkaTemplate
+- level1: Consumers
   level2:
-  - KafkaConsumer và lifecycle đọc record
-  - ConsumerRecord gồm những thông tin gì
-  - Subscribe topic theo tên
-  - Subscribe topic theo regular expression
-  - Assign partition thủ công
-  - Poll loop và chu kỳ lấy dữ liệu
-  - Đọc một hoặc nhiều record
-  - Phân biệt position, committed offset và end offset
-  - Khởi động lại consumer từ offset nào
-  - Xử lý consumer không có dữ liệu
-  - Đóng consumer an toàn
-  - Giới hạn của một consumer trong group
-- level1: Consumer group
+  - KafkaConsumer and the Record Reading Lifecycle
+  - What Information a ConsumerRecord Contains
+  - Subscribing to Topics by Name
+  - Subscribing to Topics by Regular Expression
+  - Manual Partition Assignment
+  - The Poll Loop and Fetch Cycle
+  - Reading Single or Multiple Records
+  - Distinguishing Position, Committed Offset, and End Offset
+  - Where a Consumer Resumes After Restart
+  - Handling Idle Consumers with No Data
+  - Closing Consumers Safely
+  - Limits of a Single Consumer in a Group
+- level1: Consumer Groups
   level2:
-  - Cách các consumer chia sẻ partition
-  - Một record đến bao nhiêu consumer group
-  - Group coordinator và quản lý membership
-  - Group instance id và static membership
-  - Consumer group rebalancing
-  - Partition assignment strategy
-  - Group lag và ý nghĩa vận hành
-  - Đặt group.id cho từng use case
-  - Tách group để phát broadcast
-  - Cân bằng số consumer với số partition
+  - How Consumers Share Partitions
+  - How Many Consumer Groups Receive Each Record
+  - Group Coordinator and Membership Management
+  - group.instance.id and Static Membership
+  - Consumer Group Rebalancing
+  - Partition Assignment Strategies
+  - Group Lag and Operational Meaning
+  - Choosing group.id per Use Case
+  - Separating Consumer Groups for Broadcasting
+  - Balancing Consumer Count with Partition Count
 - level1: '@KafkaListener'
   level2:
-  - Bật @EnableKafka và đăng ký listener
-  - Listener method dạng record
-  - Listener method dạng payload
-  - Đọc ConsumerRecord trong listener
-  - Đọc Message<?> trong listener
-  - Đọc key, topic, partition và offset
-  - Khai báo topics trên annotation
-  - Khai báo topicPattern
-  - Khai báo topicPartitions
-  - Thiết lập concurrency trên annotation
-  - Thiết lập autoStartup trên annotation
-  - Dùng property placeholder trong annotation
-  - Dùng SpEL trong annotation
-  - Đặt clientIdPrefix cho listener
-- level1: Listener container
+  - Enabling @EnableKafka and Registering Listeners
+  - Record-Based Listener Methods
+  - Payload-Based Listener Methods
+  - Reading ConsumerRecord in a Listener
+  - Reading Message<?> in a Listener
+  - Reading Key, Topic, Partition, and Offset
+  - Specifying topics on the Annotation
+  - Specifying topicPattern
+  - Specifying topicPartitions
+  - Configuring concurrency on the Annotation
+  - Configuring autoStartup on the Annotation
+  - Using Property Placeholders in Annotations
+  - Using SpEL in Annotations
+  - Setting clientIdPrefix for Listeners
+- level1: Listener Containers
   level2:
-  - KafkaMessageListenerContainer và container factory
+  - KafkaMessageListenerContainer and Container Factories
   - ConcurrentKafkaListenerContainerFactory
-  - ListenerContainerFactory làm template cấu hình
-  - ContainerProperties và poll timeout
-  - Record listener và batch listener
+  - ListenerContainerFactory as a Configuration Template
+  - ContainerProperties and Poll Timeout
+  - Record Listeners vs. Batch Listeners
   - AckMode RECORD
   - AckMode BATCH
   - AckMode MANUAL
   - AckMode MANUAL_IMMEDIATE
-  - autoStartup và lifecycle
-  - start, stop và quản lý container
+  - autoStartup and Container Lifecycle
+  - Starting, Stopping, and Managing Containers
   - ContainerCustomizer
-  - ContainerProperties.EOSMode và các lựa chọn hiện đại
-  - Theo dõi trạng thái container
-- level1: Offset và commit
+  - ContainerProperties.EOSMode and Modern Options
+  - Monitoring Container State
+- level1: Offsets and Commits
   level2:
-  - Ý nghĩa của offset trong partition
-  - Auto commit và rủi ro xử lý chưa xong
-  - Commit đồng bộ và bất đồng bộ
-  - Commit theo record và theo batch
-  - AckMode ảnh hưởng đến commit thế nào
-  - Acknowledgment trong listener
-  - Commit thủ công theo use case
-  - Seek về offset cụ thể
-  - Seek về đầu hoặc cuối partition
-  - Đọc lại record sau khi xử lý lỗi
-  - Reset offset của consumer group
-  - Đánh đổi giữa at-most-once và at-least-once
-- level1: Partition và ordering
+  - Meaning of Offsets Within a Partition
+  - Auto-Commit and Risks of Unfinished Processing
+  - Synchronous vs. Asynchronous Commits
+  - Per-Record vs. Per-Batch Commits
+  - How AckMode Affects Offset Commits
+  - Using Acknowledgment in Listeners
+  - Manual Commits by Use Case
+  - Seeking to a Specific Offset
+  - Seeking to the Beginning or End of a Partition
+  - Re-Reading Records After Processing Errors
+  - Resetting Consumer Group Offsets
+  - Trade-offs Between At-Most-Once and At-Least-Once
+- level1: Partitions and Ordering
   level2:
-  - Partition là đơn vị ordering của Kafka
-  - Bảo toàn thứ tự bằng record key
-  - Ordering trong một producer
-  - Ordering khi tăng concurrency
-  - Ordering giữa nhiều partition
-  - Thiết kế key cho aggregate hoặc entity
-  - Hot partition và phân phối không đều
-  - Partition expansion ảnh hưởng routing ra sao
-  - Khi nào cần một partition duy nhất
-  - Đánh đổi ordering với throughput
+  - Partitions as Kafka's Unit of Ordering
+  - Preserving Order with Record Keys
+  - Ordering Within a Single Producer
+  - Ordering Under Increased Concurrency
+  - Ordering Across Multiple Partitions
+  - Designing Keys for Aggregates or Entities
+  - Hot Partitions and Skewed Distribution
+  - How Partition Expansion Affects Routing
+  - When a Single Partition Is Required
+  - Ordering vs. Throughput Trade-offs
 - level1: Serialization
   level2:
-  - Serializer và deserializer là gì
-  - StringSerializer và StringDeserializer
-  - JsonSerializer và JsonDeserializer
-  - ByteArraySerializer cho payload nhị phân
-  - Khai báo key serializer
-  - Khai báo value serializer
-  - Type header và thông tin kiểu Java
-  - Trusted packages khi deserialize JSON
-  - Cấu hình default type
-  - Deserializer cho nhiều kiểu payload
+  - What Serializers and Deserializers Are
+  - StringSerializer and StringDeserializer
+  - JsonSerializer and JsonDeserializer
+  - ByteArraySerializer for Binary Payloads
+  - Configuring Key Serializers
+  - Configuring Value Serializers
+  - Type Headers and Java Type Information
+  - Trusted Packages for JSON Deserialization
+  - Configuring Default Types
+  - Deserializers for Multiple Payload Types
   - ErrorHandlingDeserializer
-  - Xử lý dữ liệu không deserialize được
-- level1: Message conversion
+  - Handling Un-Deserializable Poison Pills
+- level1: Message Conversion
   level2:
-  - Mapping giữa Kafka record và Spring Message
+  - Mapping Between Kafka Records and Spring Messages
   - MessagingMessageConverter
   - RecordMessageConverter
   - BatchMessagingMessageConverter
-  - Chuyển đổi payload theo chữ ký listener
-  - MessageConverter cho JSON
-  - HeaderMapper và header mapping
-  - Converter cho ReplyingKafkaTemplate
-  - Converter khi gửi Message<?>
-  - Khi nào nên dùng converter thay vì serializer
-- level1: Headers và metadata
+  - Converting Payloads Based on Listener Signatures
+  - MessageConverters for JSON
+  - HeaderMapper and Header Mapping
+  - Converters for ReplyingKafkaTemplate
+  - Converters When Sending Message<?>
+  - When to Use a MessageConverter Instead of a Serializer
+- level1: Headers and Metadata
   level2:
-  - Kafka headers và Spring MessageHeaders
-  - Đọc header trong listener
-  - Gửi header bằng KafkaTemplate
-  - Mapping header kiểu byte[]
-  - Header chứa correlation id
-  - Header chứa trace context
-  - Header chứa type information
-  - Header trong dead-letter record
-  - Giới hạn kích thước và chi phí header
-  - Quy ước header dùng chung giữa dịch vụ
-- level1: Batch và throughput
+  - Kafka Headers and Spring MessageHeaders
+  - Reading Headers in a Listener
+  - Sending Headers with KafkaTemplate
+  - Mapping byte[] Headers
+  - Headers for Correlation IDs
+  - Headers for Trace Context
+  - Headers for Type Information
+  - Headers in Dead-Letter Records
+  - Header Size Limits and Overhead
+  - Shared Header Conventions Across Services
+- level1: Batch Processing and Throughput
   level2:
-  - Record listener và batch listener
-  - Bật batchListener trên container factory
-  - Nhận List<ConsumerRecord> trong listener
-  - BatchMessagingMessageConverter
-  - Kích thước batch và thời gian poll
-  - Xử lý từng record trong một batch
-  - Tách batch thành công việc nhỏ
-  - Lỗi một record trong batch
-  - AfterRollbackProcessor cho batch
+  - Record Listeners vs. Batch Listeners
+  - Enabling batchListener on the Container Factory
+  - Receiving List<ConsumerRecord> in a Listener
+  - BatchMessagingMessageConverter Usage
+  - Batch Size and Poll Interval
+  - Processing Individual Records Within a Batch
+  - Splitting a Batch into Smaller Tasks
+  - Handling a Single Failing Record in a Batch
+  - AfterRollbackProcessor for Batches
   - BatchToRecordAdapter
-  - Đánh đổi latency với throughput
-- level1: Concurrency và scale
+  - Latency vs. Throughput Trade-offs
+- level1: Concurrency and Scaling
   level2:
-  - Concurrency của listener container
-  - Số consumer thực tế được tạo
-  - Giới hạn concurrency theo số partition
-  - Scale trong một JVM
-  - Scale nhiều instance ứng dụng
-  - client.id khi dùng concurrency
-  - Thread safety của listener
-  - ProducerFactory và consumer factory theo thread
-  - Tránh dùng state mutable dùng chung
-  - Chọn concurrency theo tốc độ xử lý
-- level1: Xử lý lỗi
+  - Listener Container Concurrency
+  - Actual Number of Consumer Threads Created
+  - Capping Concurrency by Partition Count
+  - Scaling Within a Single JVM
+  - Scaling Across Multiple Application Instances
+  - client.id Behavior with Concurrency
+  - Thread Safety of Listener Methods
+  - Thread-Scoped ProducerFactory and ConsumerFactory Behavior
+  - Avoiding Shared Mutable State
+  - Choosing Concurrency Based on Processing Speed
+- level1: Error Handling
   level2:
-  - Phân loại lỗi producer và consumer
-  - Lỗi tạm thời và lỗi không thể phục hồi
+  - Classifying Producer and Consumer Errors
+  - Transient vs. Non-Recoverable Errors
   - KafkaListenerErrorHandler
   - CommonErrorHandler
   - DefaultErrorHandler
   - ExceptionClassifier
-  - BackOff trong error handler
-  - SeekAfterError và cơ chế đọc lại
-  - AckAfterHandle
-  - Xử lý lỗi deserialize trước listener
+  - BackOff in Error Handlers
+  - SeekAfterError and Re-Delivery Mechanics
+  - AckAfterHandle Behavior
+  - Handling Deserialization Errors Before the Listener
   - AfterRollbackProcessor
-  - Không nuốt lỗi một cách mù quáng
-  - Ghi log lỗi có đủ context
-  - Thiết kế hành vi khi service khởi động lại
-- level1: Retry
+  - Never Swallowing Exceptions Blindly
+  - Logging Errors with Sufficient Context
+  - Designing Behavior on Service Restart
+- level1: Retry Strategies
   level2:
-  - Retry đồng bộ trong listener
-  - FixedBackOff và ExponentialBackOff
-  - Số lần thử và khoảng chờ
-  - Phân loại exception được retry
-  - Bỏ qua exception không nên retry
-  - Retry ảnh hưởng đến partition ordering
-  - Blocking retry làm tăng thời gian poll
-  - Retry với manual acknowledgment
-  - Retry ở producer bằng cấu hình client
-  - Retry ở consumer bằng error handler
-  - Đo lường số lần retry
-  - Chọn retry hay dead letter
-- level1: Dead letter và recoverer
+  - Synchronous Retries in a Listener
+  - FixedBackOff and ExponentialBackOff
+  - Retry Attempts and Backoff Intervals
+  - Classifying Retryable Exceptions
+  - Skipping Non-Retryable Exceptions
+  - How Retries Affect Partition Ordering
+  - Blocking Retries Increasing Poll Duration
+  - Retrying with Manual Acknowledgment
+  - Producer-Side Retries via Client Configuration
+  - Consumer-Side Retries via Error Handlers
+  - Measuring Retry Counts
+  - Choosing Between Retry and Dead-Lettering
+- level1: Dead Letter Topics and Recoverers
   level2:
-  - Dead-letter topic là gì
+  - What a Dead-Letter Topic Is
   - DeadLetterPublishingRecoverer
-  - Xác định tên topic dead letter
-  - Xác định partition đích
-  - Giữ lại key và payload lỗi
-  - Dead-letter headers
+  - Determining the Dead-Letter Topic Name
+  - Determining the Target Partition
+  - Preserving Failed Keys and Payloads
+  - Dead-Letter Headers
   - ConsumerRecordRecoverer
-  - Thực hiện recovery sau số lần thử
-  - Đọc và xử lý dead-letter record
-  - Tránh vòng lặp dead letter
-  - Chính sách lưu trữ dead-letter topic
-  - Quy trình replay record lỗi
-- level1: Non-blocking retry
+  - Executing Recovery After Max Attempts
+  - Consuming and Processing Dead-Letter Records
+  - Avoiding Dead-Letter Loops
+  - Retention Policies for Dead-Letter Topics
+  - Workflow for Replaying Failed Records
+- level1: Non-Blocking Retry
   level2:
-  - Mô hình retryable topic
-  - '@RetryableTopic và cách khai báo'
-  - Backoff giữa các retry topic
-  - Tên và số lượng retry topic
-  - Dead-letter topic của non-blocking retry
-  - Retry nhiều exception khác nhau
-  - Ordering bị ảnh hưởng thế nào
-  - Không kết hợp non-blocking retry với container transaction
-  - Chọn blocking hay non-blocking retry
+  - The Retryable Topic Pattern
+  - '@RetryableTopic and How to Declare It'
+  - Backoff Between Retry Topics
+  - Naming and Number of Retry Topics
+  - Dead-Letter Topics in Non-Blocking Retry
+  - Retrying Multiple Distinct Exceptions
+  - How Ordering Is Affected
+  - Avoiding Mixing Non-Blocking Retry with Container Transactions
+  - Choosing Blocking vs. Non-Blocking Retry
 - level1: Transactions
   level2:
-  - Kafka transaction giải quyết vấn đề gì
-  - transactional.id và transactionIdPrefix
+  - Problems Solved by Kafka Transactions
+  - transactional.id and transactionIdPrefix
   - KafkaTransactionManager
-  - KafkaTemplate local transaction
+  - KafkaTemplate Local Transactions
   - executeInTransaction
-  - Transactional listener container
-  - Consumer-initiated transaction
-  - Gửi Kafka và cập nhật database
-  - Transaction synchronization với DataSource
-  - Thứ tự commit Kafka và database
-  - Rollback khi listener thất bại
-  - AfterRollbackProcessor trong transaction
-  - Producer bị fence và cách phòng tránh
-  - Điều kiện để transaction hoạt động đúng
-- level1: Exactly-once
+  - Transactional Listener Containers
+  - Consumer-Initiated Transactions
+  - Producing to Kafka and Updating a Database
+  - Transaction Synchronization with a DataSource
+  - Commit Ordering Between Kafka and Databases
+  - Rolling Back When a Listener Fails
+  - AfterRollbackProcessor in Transactions
+  - Producer Fencing and How to Prevent It
+  - Conditions for Correct Transaction Operation
+- level1: Exactly-Once Semantics
   level2:
-  - Exactly-once semantics trong Kafka
-  - Phân biệt at-most-once, at-least-once và exactly-once
-  - Idempotent producer
-  - Kafka read-process-write
-  - Transactional producer và consumer
-  - EOSMode và phiên bản client
-  - Giới hạn của exactly-once ngoài Kafka
-  - Idempotency khi gọi hệ thống bên ngoài
-  - Kiểm chứng exactly-once bằng thử nghiệm lỗi
-- level1: Request-reply
+  - Exactly-Once Semantics in Kafka
+  - At-Most-Once vs. At-Least-Once vs. Exactly-Once
+  - Idempotent Producers
+  - Kafka Read-Process-Write Pattern
+  - Transactional Producers and Consumers
+  - EOSMode and Kafka Client Versions
+  - Limits of Exactly-Once Outside Kafka
+  - Idempotency When Calling External Systems
+  - Verifying Exactly-Once via Failure Testing
+- level1: Request-Reply Messaging
   level2:
-  - Mô hình request-reply trên Kafka
+  - The Request-Reply Pattern on Kafka
   - ReplyingKafkaTemplate
-  - Correlation id cho request
-  - Reply topic và reply container
-  - Timeout khi chờ reply
-  - Khai báo reply template
-  - Định tuyến reply theo request
-  - Xử lý reply không đúng kiểu
-  - Khi nào không nên dùng request-reply
-  - So sánh request-reply với event-driven
-- level1: Filtering và interceptors
+  - Correlation IDs for Requests
+  - Reply Topics and Reply Containers
+  - Timeouts While Waiting for Replies
+  - Configuring a Reply Template
+  - Routing Replies Back to Requests
+  - Handling Mismatched Reply Types
+  - When Not to Use Request-Reply
+  - Request-Reply vs. Event-Driven Communication
+- level1: Filtering and Interceptors
   level2:
   - RecordFilterStrategy
-  - Lọc record trước listener
-  - ackDiscarded và offset của record bị lọc
-  - Producer interceptor
-  - Consumer interceptor
-  - Bean interceptor trong Spring Kafka
-  - Thêm metadata hoặc trace context
-  - Không thay đổi payload ngoài dự kiến
-  - Đo lường record bị loại
-  - Chọn filter hay routing logic
-- level1: Dynamic containers
+  - Filtering Records Before the Listener
+  - ackDiscarded and Offsets of Filtered Records
+  - Producer Interceptors
+  - Consumer Interceptors
+  - Interceptor Beans in Spring Kafka
+  - Adding Metadata or Trace Context
+  - Avoiding Unintended Payload Mutation
+  - Measuring Filtered Records
+  - Choosing Filter Logic vs. Routing Logic
+- level1: Dynamic Listener Containers
   level2:
-  - Tạo listener container bằng code
+  - Creating Listener Containers Programmatically
   - KafkaListenerEndpointRegistry
-  - Đăng ký endpoint động
-  - Khởi động container động
-  - Dừng và xóa container động
-  - Cấu hình nhiều container factory
-  - Container cho tenant hoặc topic động
-  - Quản lý lifecycle trong ứng dụng
-  - Rủi ro khi tạo container không kiểm soát
-- level1: Pause và backpressure
+  - Registering Endpoints Dynamically
+  - Starting Dynamic Containers
+  - Stopping and Removing Dynamic Containers
+  - Configuring Multiple Container Factories
+  - Containers for Dynamic Tenants or Topics
+  - Managing Container Lifecycle in Applications
+  - Risks of Unbounded Container Creation
+- level1: Pause and Backpressure
   level2:
-  - Pause toàn bộ listener container
-  - Resume listener container
-  - Pause partition cụ thể
-  - Resume partition cụ thể
-  - Backpressure khi downstream chậm
-  - Pause khi đầy hàng đợi nội bộ
-  - Khác nhau giữa pause và stop
-  - Theo dõi trạng thái paused
-  - Thiết kế graceful degradation
-- level1: Bảo mật
+  - Pausing an Entire Listener Container
+  - Resuming a Listener Container
+  - Pausing Specific Partitions
+  - Resuming Specific Partitions
+  - Backpressure When Downstream Services Slow Down
+  - Pausing When Internal Queues Fill Up
+  - Differences Between Pause and Stop
+  - Monitoring Paused State
+  - Designing Graceful Degradation
+- level1: Security
   level2:
-  - TLS giữa ứng dụng và Kafka
-  - SASL và cơ chế xác thực
-  - SASL/PLAIN và SASL/SCRAM
-  - JAAS configuration
-  - Kerberos và GSSAPI
-  - Cấu hình truststore và keystore
-  - Bảo vệ thông tin bí mật
-  - Phân quyền ACL cho producer
-  - Phân quyền ACL cho consumer
-  - Bảo vệ group và topic
-  - Kiểm tra kết nối bảo mật
-  - Luân chuyển chứng thư và credential
-- level1: Schema và tiến hóa dữ liệu
+  - TLS Between Applications and Kafka
+  - SASL and Authentication Mechanisms
+  - SASL/PLAIN and SASL/SCRAM
+  - JAAS Configuration
+  - Kerberos and GSSAPI
+  - Configuring Truststores and Keystores
+  - Protecting Secrets and Credentials
+  - ACL Permissions for Producers
+  - ACL Permissions for Consumers
+  - Securing Consumer Groups and Topics
+  - Testing Secure Connections
+  - Rotating Certificates and Credentials
+- level1: Schemas and Data Evolution
   level2:
-  - Hợp đồng dữ liệu giữa producer và consumer
-  - JSON schema và versioning
-  - Thêm field tương thích ngược
-  - Đổi tên hoặc xóa field
-  - Optional field và default value
-  - Type header khi tiến hóa class
-  - Schema Registry và serializer tương ứng
-  - Avro, Protobuf và JSON Schema
-  - Tách domain event khỏi persistence entity
-  - Kiểm thử tương thích schema
-- level1: Kiểm thử
+  - Data Contracts Between Producers and Consumers
+  - JSON Schema and Versioning
+  - Adding Backward-Compatible Fields
+  - Renaming or Deleting Fields
+  - Optional Fields and Default Values
+  - Type Headers During Class Evolution
+  - Schema Registry and Compatible Serializers
+  - Avro, Protobuf, and JSON Schema
+  - Separating Domain Events from Persistence Entities
+  - Testing Schema Compatibility
+- level1: Testing
   level2:
-  - Mục tiêu của kiểm thử messaging
-  - spring-kafka-test và starter kiểm thử
+  - Goals of Messaging Tests
+  - spring-kafka-test and Testing Starters
   - EmbeddedKafkaKraftBroker
-  - Cấu hình broker nhúng
+  - Configuring the Embedded Broker
   - KafkaTestUtils.consumerProps
   - KafkaTestUtils.producerProps
-  - Gửi và nhận record trong JUnit
-  - Đợi record bằng Awaitility hoặc polling
-  - Topic riêng cho từng test
-  - Kiểm thử @KafkaListener
-  - Kiểm thử error handler
-  - Kiểm thử retry và dead letter
-  - Kiểm thử transaction
-  - Kiểm thử nhiều partition và ordering
+  - Sending and Receiving Records in JUnit
+  - Waiting for Records with Awaitility or Polling
+  - Dedicated Topics per Test
+  - Testing @KafkaListener
+  - Testing Error Handlers
+  - Testing Retry and Dead-Letter Flows
+  - Testing Transactions
+  - Testing Multiple Partitions and Ordering
 - level1: Observability
   level2:
-  - Logging của producer và consumer
-  - Đo consumer lag
-  - Theo dõi tốc độ gửi và nhận
-  - Micrometer metrics cho Kafka
-  - Observation và tracing
-  - Trace context qua Kafka headers
-  - Correlation id trong log
-  - Đo thời gian xử lý listener
-  - Theo dõi retry và dead letter
-  - Cảnh báo consumer không tiến triển
-- level1: Hiệu năng
+  - Producer and Consumer Logging
+  - Measuring Consumer Lag
+  - Tracking Send and Receive Rates
+  - Micrometer Metrics for Kafka
+  - Observation and Distributed Tracing
+  - Propagating Trace Context via Kafka Headers
+  - Correlation IDs in Logs
+  - Measuring Listener Processing Latency
+  - Monitoring Retries and Dead-Letter Topics
+  - Alerting on Stalled Consumers
+- level1: Performance Tuning
   level2:
-  - Đo throughput và latency
-  - Batch size và linger.ms
-  - Compression type
-  - Buffer memory và batch memory
-  - fetch.min.bytes và fetch.max.wait.ms
+  - Measuring Throughput and Latency
+  - batch.size and linger.ms
+  - Compression Types
+  - Buffer Memory and Batch Memory
+  - fetch.min.bytes and fetch.max.wait.ms
   - max.partition.fetch.bytes
-  - Tối ưu số partition
-  - Tối ưu concurrency
-  - Giảm chi phí serialize và deserialize
-  - Tránh block trong listener
-  - Đánh đổi độ bền với hiệu năng
-  - Benchmark theo tải thực tế
-- level1: Vận hành
+  - Optimizing Partition Counts
+  - Optimizing Concurrency
+  - Reducing Serialization and Deserialization Overhead
+  - Avoiding Blocking Calls Inside Listeners
+  - Durability vs. Performance Trade-offs
+  - Benchmarking Under Realistic Workloads
+- level1: Operations
   level2:
-  - Kiểm tra broker và bootstrap servers
-  - Kiểm tra topic và partition
-  - Theo dõi consumer group
-  - Đọc current offset và log end offset
-  - Tính và diễn giải consumer lag
-  - Kiểm tra member trong group
-  - Xử lý consumer bị stuck
-  - Replay record từ offset cũ
-  - Quản lý dead-letter topic
-  - Triển khai nhiều instance
-  - Shutdown và rebalance an toàn
-  - Runbook cho sự cố messaging
-- level1: Chẩn đoán sự cố
+  - Inspecting Brokers and bootstrap.servers
+  - Inspecting Topics and Partitions
+  - Monitoring Consumer Groups
+  - Reading Current Offset and Log End Offset
+  - Calculating and Interpreting Consumer Lag
+  - Inspecting Members in a Group
+  - Handling Stuck Consumers
+  - Replaying Records from Historical Offsets
+  - Managing Dead-Letter Topics
+  - Deploying Multiple Application Instances
+  - Graceful Shutdown and Safe Rebalancing
+  - Runbooks for Messaging Incidents
+- level1: Troubleshooting
   level2:
-  - Không kết nối được broker
-  - Topic không tồn tại
-  - Consumer không nhận record
-  - Producer gửi nhưng không thấy dữ liệu
-  - Deserialize thất bại
-  - Listener bị gọi lặp lại
-  - Offset commit không như mong đợi
-  - Consumer group rebalance liên tục
-  - Lag tăng dù consumer đang chạy
-  - Record sai partition
-  - Transaction bị abort hoặc fence
-  - Dead-letter không được tạo
-- level1: Nâng cấp và tương thích
+  - Unable to Connect to Brokers
+  - Topic Does Not Exist
+  - Consumer Not Receiving Records
+  - Producer Sends but Data Is Missing
+  - Deserialization Failures
+  - Listener Invoked Repeatedly
+  - Offsets Not Committed as Expected
+  - Continuous Consumer Group Rebalancing
+  - Lag Growing While Consumers Are Running
+  - Records Routed to the Wrong Partition
+  - Transactions Aborted or Fenced
+  - Dead-Letter Records Not Created
+- level1: Upgrades and Compatibility
   level2:
-  - Theo dõi ma trận phiên bản Spring Kafka
-  - Tương thích Spring Boot và kafka-clients
-  - Thay đổi API của @KafkaListener
-  - Thay đổi error handler qua các phiên bản
-  - Migration từ cấu hình cũ
-  - Migration từ embedded broker cũ
-  - Kiểm tra deprecation trước nâng cấp
-  - Chiến lược nâng cấp không gián đoạn
-- level1: Thực hành tổng hợp
+  - Tracking the Spring Kafka Version Matrix
+  - Compatibility Between Spring Boot and kafka-clients
+  - API Changes in @KafkaListener
+  - Error Handler Changes Across Versions
+  - Migrating from Legacy Configurations
+  - Migrating from Legacy Embedded Brokers
+  - Checking Deprecations Before Upgrading
+  - Zero-Downtime Upgrade Strategies
+- level1: Integrated Practice
   level2:
-  - Xây dựng producer phát hành OrderEvent
-  - Xây dựng consumer xử lý OrderEvent
-  - Thiết kế topic và key cho đơn hàng
-  - Cấu hình JSON serialization
-  - Tách consumer group cho billing và notification
-  - Thêm retry và dead-letter
-  - Thêm transaction cho read-process-write
-  - Thêm kiểm thử với broker nhúng
-  - Đo lag và thời gian xử lý
-  - Mô phỏng lỗi deserialize
-  - Mô phỏng consumer restart
-  - Tổng kết kiến trúc và điểm đánh đổi
-- level1: Checklist messaging
+  - Building a Producer to Publish OrderEvent
+  - Building a Consumer to Process OrderEvent
+  - Designing Topics and Keys for Orders
+  - Configuring JSON Serialization
+  - Separating Consumer Groups for Billing and Notification
+  - Adding Retry and Dead-Letter Handling
+  - Adding Transactions for Read-Process-Write
+  - Adding Tests with an Embedded Broker
+  - Measuring Lag and Processing Latency
+  - Simulating Deserialization Errors
+  - Simulating Consumer Restarts
+  - Summarizing Architecture and Trade-offs
+- level1: Messaging Checklists
   level2:
-  - Checklist thiết kế topic
-  - Checklist chọn partition key
-  - Checklist cấu hình producer
-  - Checklist cấu hình consumer
-  - Checklist commit và retry
-  - Checklist dead letter và replay
-  - Checklist transaction và idempotency
-  - Checklist kiểm thử trước triển khai
+  - Topic Design Checklist
+  - Partition Key Selection Checklist
+  - Producer Configuration Checklist
+  - Consumer Configuration Checklist
+  - Commit and Retry Checklist
+  - Dead-Letter and Replay Checklist
+  - Transaction and Idempotency Checklist
+  - Pre-Deployment Testing Checklist

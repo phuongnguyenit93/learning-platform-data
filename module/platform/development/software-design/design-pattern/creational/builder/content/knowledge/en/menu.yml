@@ -1,0 +1,210 @@
+menu:
+- level1: Overview
+  level2:
+  - What Builder Is and Separating Construction from Product Representation
+  - Where Builder Fits in the Creational Design Patterns Group
+  - How Step-by-Step Construction Differs from Post-Creation Mutation
+  - Distinguishing GoF Builder, Fluent Builder, and Fluent Interfaces
+  - Benefits for Readability, Option Control, and Protecting Valid State
+  - Limits, Added Overhead, and Applicability Conditions for Builder
+- level1: Construction Problems
+  level2:
+  - Identifying Constructors with Too Many Unreadable Parameters at Call Sites
+  - Problems with Telescoping Constructors and Combinatorial Overloads
+  - Mixing Up Same-Typed Parameter Order and Opaque Boolean Arguments
+  - Limits of JavaBeans Setters and Partially Initialized States
+  - Objects with Many Optional Fields, Defaults, and Cross-Field Constraints
+  - One Construction Process Producing Multiple Product Representations
+  - Criteria for Choosing Builder Based on Actual Domain Complexity
+- level1: GoF Structure
+  level2:
+  - Roles and Responsibilities of Builder, ConcreteBuilder, Director, and Product
+  - Designing Contracts for Construction Steps
+  - ConcreteBuilder Holding Intermediate State and Producing Concrete Representations
+  - Director Coordinating Step Order and Step Combinations
+  - Client Selecting a Builder and Requesting an Appropriate Construction Process
+  - Distinguishing the Construction Interface from the Product Usage Interface
+  - Retrieving Results When ConcreteBuilders Produce Same-Type vs. Different-Type Products
+  - Class Diagrams and Interaction Flows Among GoF Components
+- level1: GoF Process
+  level2:
+  - Identifying Common Steps Across Target Representations
+  - Separating Mandatory, Optional, and Repeatable Steps
+  - Specifying Preconditions and Postconditions for Each Construction Step
+  - Organizing Multiple Construction Recipes Inside Director
+  - Allowing Clients to Orchestrate Steps Directly When Director Is Unneeded
+  - Defining Completion Timing and Access Rules for Intermediate Products
+  - Handling Step Failures, Held Resources, and Aborted State Cleanup
+- level1: GoF Practice
+  level2:
+  - Analyzing a Report Generation Problem with Header, Body, and Summary Sections
+  - Defining the ReportBuilder Contract Around Report Construction Steps
+  - Implementing HtmlReportBuilder and the HTML Result Model
+  - Implementing PlainTextReportBuilder and the Plain-Text Result Model
+  - Implementing ReportDirector with Short and Full Report Recipes
+  - Clients Swapping Builders to Generate Different Representations from Shared Input
+  - Retrieving Properly Typed Results and Defining Reset Policies for Subsequent Builds
+  - Verifying Outputs and Assessing Dependencies Decoupled from Director
+- level1: Fluent Builder
+  level2:
+  - Structuring Product and Static Nested Builder in Idiomatic Java
+  - Exposing a Builder Entry Point and Restricting Product Constructor Visibility
+  - Designing Configuration Methods Returning the Builder for Chaining
+  - Using Builder Constructors or Entry Methods for Required Parameters
+  - Implementing build to Validate State and Construct a Complete Product
+  - Practicing OrderRequest with Customer ID, Address, and Delivery Options
+  - Tracing Call Flow from builder to build and Comparing Against GoF Structure
+  - Why Method Chaining Alone Does Not Make an API a Builder
+- level1: Data and Options
+  level2:
+  - Classifying Required, Optional, and Derived Attributes
+  - Choosing Where Default Values Are Declared and When Defaults Are Computed
+  - Distinguishing Unset State, Explicit null, and Active Value Clearing
+  - Handling Primitive Types When Defaults Must Be Distinguished from Explicit Inputs
+  - Defining Semantics for Repeated Configuration Calls on the Same Property
+  - Designing Mutually Exclusive and Mutually Dependent Options
+  - Computing Derived Attributes Once All Required Inputs Are Available
+  - Using Enums and Value Types to Prevent Invalid Option Combinations
+- level1: State Validation
+  level2:
+  - Identifying Product Invariants Before Designing a Builder
+  - Validating Local Constraints Early in Setter Steps When Appropriate
+  - Validating Missing Required Fields and Cross-Field Constraints Inside build
+  - Normalizing Input Data Before Validation and Product Creation
+  - Keeping Validation Rules in Constructors or Domain Types to Prevent Bypassing Builder
+  - Designing Error Messages with Field Names and Business Context
+  - Choosing Fail-Fast Errors, Multi-Error Collection, or Structured Validation Results
+  - Distinguishing Data-Shape Checks from Checks Requiring External Service Calls
+  - Ensuring Failed build Calls Leak No Invalid Product and Defining Retry Semantics
+- level1: Immutability
+  level2:
+  - Producing an Immutable Product from a Mutable Builder
+  - Combining final Fields, Controlled Constructors, and Omitting Setters
+  - Defensive Copying for Mutable Arrays, Collections, and Input Objects
+  - Distinguishing Deep Data Copies from Unmodifiable Collection Wrappers
+  - Preventing Builders from Mutating Already Built Products via Shared References
+  - Defensive Copying in Getters When a Product Still Contains Mutable Components
+  - Designing toBuilder and Copy Builders to Create Variants from Existing Products
+  - Avoiding Escaping this References or Incomplete Products During Construction
+- level1: Composite Objects
+  level2:
+  - Organizing Builders for Aggregates and Nested Value Objects
+  - Choosing Between Accepting Completed Child Products vs. Child Builder Configuration
+  - Designing addItem, addAll, and replaceItems with Clear Semantics
+  - Controlling Ordering, Duplicate Elements, and Null Elements in Collections
+  - Validating Constraints Between Parent Products and Child Components
+  - Handling Cyclic Structures Without Exposing Partially Constructed State
+  - Assessing Builder Chain Depth and Avoiding Hard-to-Read Nested DSLs
+- level1: Builder Lifecycle
+  level2:
+  - Choosing One-Shot vs. Reusable Builders
+  - Defining Behavior When Calling build Multiple Times on the Same Builder
+  - Specifying Whether build Preserves, Consumes, or Resets State
+  - Avoiding Stale Data Leftovers When Resetting or Reusing a Builder
+  - Distinguishing Builders Holding In-Progress Products from Parameter-Only Builders
+  - Recognizing Why Builders Are Generally Unsafe to Share Across Threads
+  - Using Dedicated Builders per Task and Safely Publishing Built Products
+  - Managing Lifecycles of Builders, Directors, and Resources by Scope
+- level1: Step Builder
+  level2:
+  - Modeling Step Ordering with Interfaces Representing Builder States
+  - Exposing build Only After All Mandatory Steps Are Completed
+  - Implementing Staged Builders for Sequentially Ordered Required Inputs
+  - Designing Optional and Repeatable Steps in Type-State APIs
+  - Limits of Compile-Time Checks for Value-Dependent Conditions
+  - Comparing Type Count and Readability Against Standard Fluent Builders
+  - Choosing Step Builder When Preventing Misuse Justifies the Added Complexity
+- level1: Inheritance and Generics
+  level2:
+  - The Lost Subtype Problem When Chaining Inherited Builder Methods
+  - Using Self-Types and Recursive Generics to Preserve Subclass Builder Return Types
+  - Designing Builders for Abstract Base Classes and Concrete Subclasses
+  - Overriding build with Covariant Return Types When Appropriate
+  - Combining Invariant Checks Across Superclasses and Subclasses
+  - Favoring Composition When Builder Hierarchies Overcomplicate Contracts
+  - Evaluating Generic Complexity and Controlling Unchecked Casts
+- level1: Comparing with Constructors
+  level2:
+  - Choosing Direct Constructors for Small Objects with Few Clear Parameters
+  - Comparing Builder and Telescoping Constructors on Readability and Maintainability
+  - Comparing Builder and JavaBeans on Intermediate State and Immutability
+  - Using Parameter Objects or Value Types to Group Related Arguments
+  - Comparing How Each Approach Expresses Required Fields and Default Values
+  - Assessing Impact When Adding Attributes or Changing Construction Requirements
+  - Building Selection Criteria by Invariants, Option Combinations, and API Complexity
+- level1: Comparing with Factories
+  level2:
+  - Distinguishing Static Factory Methods from the Factory Method Pattern
+  - Choosing Named Static Factories to Express Specific Construction Intent
+  - 'Comparing Builder and Factory Method: Stepwise Construction vs. Subclass Selection'
+  - 'Comparing Builder and Abstract Factory: Building One Product vs. Product Families'
+  - Combining Factories That Select or Pre-Configure Builders
+  - Distinguishing build Creating Fresh Instances from Factories Returning Reused Instances
+  - Analyzing One Requirement Using Constructors, Factories, and Builder
+- level1: Pattern Combinations
+  level2:
+  - Combining Builder with Composite to Construct Tree Structures Step by Step
+  - Using Prototype or Templates as Inputs to a Copy Builder
+  - Distinguishing Director's Role from Selecting Algorithms via Strategy
+  - Combining Dependency Injection to Supply Dependencies to Constructed Objects
+  - Distinguishing GoF Builder, Fluent Interfaces, and DSLs by Design Intent
+  - Evaluating Pattern Combinations by Coupling Reduction vs. Comprehension Cost
+- level1: Java and Libraries
+  level2:
+  - Organizing Packages, Visibility, and Static Nested Builders in Java
+  - Combining Java Records with Builders When Long Canonical Constructors Hurt Readability
+  - Keeping Invariant Checks in Record Canonical or Compact Constructors
+  - Using Lombok Builder and Understanding Generated Code Beyond Annotations
+  - Checking Default Values, Collections, and toBuilder in Lombok
+  - Evaluating Library-Generated Inheritance Builders and Tool Limits
+  - Integrating Jackson with Builders and Testing Deserialization Paths
+  - Using Bean Validation Appropriately and Ensuring Checks Run Before Returning Products
+- level1: API Design
+  level2:
+  - Naming Builders, Configuration Steps, and build Using Ubiquitous Domain Language
+  - Keeping Chaining Methods Consistent in Return Type and State Effects
+  - Weighing Overloads, Varargs, and Null Arguments That Cause Ambiguity
+  - Documenting Defaults, Null Rules, Constraints, Reuse, and Thread Safety
+  - Separating Object Configuration from Side-Effecting Actions Like Send or Save
+  - Evolving APIs When Adding Options While Preserving Caller Compatibility
+  - Writing Minimal, Complete, and Failing Call Examples to Verify Usability
+- level1: Testing
+  level2:
+  - Testing the Minimal Path with Required Data Only
+  - Testing Full Configurations and Every Default Value
+  - Testing Boundary Values, Missing Fields, Nulls, and Cross-Field Constraints
+  - Testing Order-Dependent Configuration Calls and Repeated Steps
+  - Testing Failed build Calls, Fixing Inputs, and Retrying per Contract
+  - Testing Independence Between Built Products and Mutable Input Data
+  - Testing Multiple build Calls, reset, Copy Builders, and toBuilder
+  - Testing Director Recipes Across ConcreteBuilders and Observable Outputs
+  - Using Parameterized or Property-Based Tests for Option Combinations and Invariants
+- level1: Performance
+  level2:
+  - Identifying Allocation Overhead of Builders, Products, and Defensive Copies
+  - Evaluating Validation Cost and Large Collections During Construction
+  - Fairly Comparing Constructors, Factories, and Builders Under Identical Requirements
+  - Using JMH When Measuring Object Creation Costs on Hot Paths
+  - Avoiding Conclusions from Unwarmed Benchmarks or Dead-Code Elimination
+  - Weighing Builder Reuse and Pooling Against Stale State or Thread Contention Risks
+- level1: Misuse and Pitfalls
+  level2:
+  - Identifying Redundant Builders for Objects with Few Parameters and Simple Construction
+  - Confusing Setter Chains or Any Fluent API with the Builder Pattern
+  - Letting Unvalidated Products Escape Before build Completes
+  - Allowing Alternative Construction Paths to Bypass Product Invariants
+  - Sharing a Mutable Builder Across Multiple Requests or Threads
+  - Retaining Shared Collections Allowing Post-build Mutation of Product Data
+  - Placing I/O, Orchestration Logic, or Unexpected Side Effects Inside build
+  - Over-Engineering Directors, Step Interfaces, and Generics Without Clear Benefit
+  - Duplicating Validation Rules Across Sites Causing Inconsistent Construction Behavior
+- level1: Capstone Practice
+  level2:
+  - Refactoring a Multi-Parameter Constructor into a Fluent Builder Step by Step
+  - Preserving Compatibility with Legacy Construction Paths During Migration
+  - Completing OrderRequest with Delivery Options and Business Invariants
+  - Extending the GoF Report Example with a New Representation and Assessing Required Changes
+  - Designing a Step Builder for an Ordered Workflow and Explaining Trade-Offs
+  - Comparing Constructor, Factory, and Builder Designs on One Shared Scenario
+  - Reviewing Code for Immutability, build Semantics, Validation, and Builder Lifecycle
+  - Identifying an Over-Engineered Builder and Simplifying the Design with Evidence

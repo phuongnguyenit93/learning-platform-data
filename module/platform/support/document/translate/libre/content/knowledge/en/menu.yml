@@ -1,0 +1,354 @@
+menu:
+- level1: Overview
+  level2:
+  - What LibreTranslate Is and What Document Translation Needs It Solves
+  - Role of LibreTranslate in Java Applications
+  - Relationship Between Applications, REST API, Argos Translate, and Translation Models
+  - Processing Flow from Source Text to Translated Output
+  - Self-Hosting vs. Using a Managed Service
+  - Scope of Text, HTML, and File Translation
+  - Offline Usage Requirements After Preparing Models
+  - Limits of Machine Translation and Human Review Responsibilities
+  - Foundational Terminology and Learning Path
+- level1: Translation Mechanics
+  level2:
+  - Source Language, Target Language, and Translation Direction
+  - Language-Pair Translation Models
+  - Direct Translation vs. Pivot-Language Translation
+  - Impact of Context and Sentence Boundaries
+  - Language Detection and Auto-Translation
+  - Detection Confidence and Translation Quality
+  - Sentence Splitting, Model Inference, and Result Reassembly
+  - Impact of Model Versions on Translation Output
+  - Distinguishing Machine Translation, Transliteration, and Localization
+- level1: Environment Setup
+  level2:
+  - Preparing Java 21, HTTP Tools, and the LibreTranslate Environment
+  - Choosing Python, Docker, or an Existing Translation Server
+  - Checking Resource Requirements by Model and Workload
+  - Network Connectivity for Initial Software and Model Downloads
+  - Organizing Configuration for Development, Testing, and Production
+  - Resolving Service Addresses from Hosts and Containers
+  - Preparing Sample Vietnamese and English Document Sets
+  - Recording Software Versions and Configuration for Reproducibility
+- level1: Launching LibreTranslate
+  level2:
+  - Installing LibreTranslate in an Isolated Python Environment
+  - Running with Docker and Selecting Image Tags
+  - Running LibreTranslate with Docker Compose
+  - Configuring Listen Host and Service Port
+  - Restricting Loaded Languages with --load-only
+  - Monitoring Model Downloads and First-Time Startup
+  - Verifying Service Readiness with GET /health
+  - Sending Your First Translation Request with curl
+  - Checking the Web UI When Enabled
+  - Stopping, Restarting, and Verifying Persisted Data
+- level1: Language Models
+  level2:
+  - Discovering Available Languages with GET /languages
+  - Reading code, name, and targets in the Language List
+  - Verifying Vietnamese Translation Directions on the Target Server
+  - Distinguishing Language Codes, Display Names, and Locales
+  - Checking Direct Models vs. Pivot Paths
+  - Persisting Models via Host Directories or Docker Volumes
+  - Pre-Staging Models Before Running in Air-Gapped Networks
+  - Updating Models in a Controlled Way with --update-models
+  - Verifying Model Consistency Across Service Replicas
+  - Boundary Between Managing LibreTranslate and Training Argos Translate Models
+- level1: API Contract
+  level2:
+  - Identifying Base URLs, Paths, and Deployment Versions
+  - Cross-Checking API Docs Against the Target Server Spec
+  - Distinguishing JSON, Form-Encoded, and multipart/form-data Payloads
+  - UTF-8 Encoding for Vietnamese and Special Characters
+  - Required and Optional Request Fields
+  - Passing api_key per the LibreTranslate Contract
+  - Reading HTTP Status Codes and Error Objects
+  - Request Size Limits and Timeouts
+  - Distinguishing Connection Errors, HTTP Errors, and Malformed Responses
+- level1: Text Translation
+  level2:
+  - Structure of POST /translate Requests
+  - Passing q, source, and target for Single-Text Translation
+  - Selecting format=text for Plain Text
+  - Reading translatedText and Preserving Unicode
+  - Translating with source=auto and Reading detectedLanguage
+  - Requesting Alternative Translations with alternatives
+  - Handling Optional Response Fields When Omitted by the Server
+  - Preserving Line Breaks, Whitespace, and Paragraph Structure
+  - Handling Empty, Whitespace-Only, and Oversized Inputs
+  - Handling Matching Source and Target Languages
+  - Testing Vietnamese Diacritics, Emoji, and Combining Characters
+- level1: Language Detection
+  level2:
+  - Sending POST /detect Requests with Sample Text
+  - Reading language and confidence Lists
+  - Choosing Between Explicit /detect and source=auto
+  - Impact of Short Text on Detection Accuracy
+  - Handling Multi-Language Documents
+  - 'Sampling Strategy: Per-Segment vs. Whole-Document Detection'
+  - Designing Confidence Thresholds in the Application
+  - Allowing Users to Confirm or Override the Detected Language
+  - Verifying the Detected Language Has a Valid Translation Path
+- level1: Batch Translation
+  level2:
+  - Passing an Array q in a Single /translate Request
+  - Reading the translatedText Array in Input Order
+  - Reading detectedLanguage and alternatives in Batch Responses
+  - Distinguishing Batch Item Count from Request Character Count
+  - Sizing Batches Against Actual Server Limits
+  - Tagging Segments with IDs to Reassemble Documents
+  - Validating Output Array Length and Detecting Mismatches
+  - Handling Rejected Batches Without Losing Source Segments
+  - Tuning Batch Size for Latency and Memory
+  - Batching in One Request vs. Concurrent Individual Requests
+- level1: HTML Translation
+  level2:
+  - Using format=html and Structural Preservation Limits
+  - Identifying Translatable Text Nodes in the HTML Tree
+  - Verifying Headings, Paragraphs, Lists, and Tables
+  - Preserving Links, Image URLs, and Technical Attributes
+  - Handling HTML Entities, Unicode, and Reserved Characters
+  - Isolating code, pre, script, and style Elements Before Translation
+  - Handling Text-Bearing Attributes Such as alt and title
+  - Comparing DOM Structure Before and After Translation
+  - Sanitizing Translated HTML Before Rendering in the App
+  - Testing Malformed HTML and Deeply Nested Elements
+- level1: File Translation
+  level2:
+  - Discovering supportedFilesFormat on the Target Server
+  - Checking Whether File Translation Is Enabled in Server Config
+  - Multipart Structure of POST /translate_file
+  - Sending file, source, target, and api_key
+  - Reading translatedFileUrl and Downloading the Translated File
+  - Validating Download URLs Against Trusted Host Policies
+  - Checking Filename, Content Type, and Download Size
+  - Comparing Text, Tables, and Layout After File Translation
+  - Handling Empty, Corrupted, or Unsupported Files
+  - Upload Size Limits Across App, Reverse Proxy, and LibreTranslate
+  - Managing Temporary Files and Output Retention Windows
+  - Direct File Translation vs. Extract-Translate-Rebuild Pipelines
+- level1: Auxiliary APIs
+  level2:
+  - Reading GET /frontend/settings to Discover Server Capabilities
+  - Using charLimit and Published Server Limits
+  - Reading apiKeys, keyRequired, and suggestions Flags
+  - Distinguishing frontendTimeout from Java Client Timeouts
+  - Using GET /health for Service Health Checks
+  - Distinguishing Server Liveness from Model Translation Readiness
+  - Prerequisites for Enabling and Using POST /suggest
+  - Sending q, s, source, and target for Suggested Translations
+  - Collecting User Suggestions vs. Updating Translation Models
+- level1: Java Integration
+  level2:
+  - Designing LibreTranslate Configuration and Client Classes
+  - Initializing and Reusing java.net.http.HttpClient
+  - Configuring URIs, Headers, and Request Timeouts
+  - Serializing JSON with a Mapping Library Instead of String Concatenation
+  - Designing Request and Response Data Types
+  - Mapping translatedText as Both String and List
+  - Handling Optional Fields and Extensible Responses
+  - Calling /languages, /detect, and /translate from Java
+  - Sending Multipart Requests and Downloading Result Files in Java
+  - Closing Streams and Resources During File Transfers
+  - Asynchronous Calls with CompletableFuture and Task Cancellation
+  - Masking api_key and Sensitive Content in Logs
+- level1: Spring Integration
+  level2:
+  - Packaging the Translation Client as a Reusable Spring Component
+  - Binding Configuration with @ConfigurationProperties
+  - Using RestClient for Synchronous Translation Calls
+  - Using WebClient for Reactive and Non-Blocking Flows
+  - Decoupling the HTTP Client from Document Translation Business Logic
+  - Validating Inputs Before Calling LibreTranslate
+  - Mapping Service Errors to Domain Outcomes
+  - Organizing Profiles and Secrets per Environment
+  - Managing HTTP Client Resources Across the Application Lifecycle
+  - Integrating into Background Workers and Non-Web Applications
+- level1: Error Handling
+  level2:
+  - Classifying Retryable Failures vs. Non-Retryable Input Errors
+  - Handling HTTP 400 and Invalid Parameter Errors
+  - Handling HTTP 403 and api_key Authorization Errors
+  - Handling HTTP 429 Rate Limit Responses
+  - Handling HTTP 500 and Translation Model Failures
+  - Handling DNS, TLS, Connection Drops, and Timeouts
+  - Designing Exponential Backoff with Jitter
+  - Respecting Retry-After Headers When Provided
+  - Bounding Total Retry Duration and Attempt Counts
+  - Circuit Breaking During Prolonged Service Outages
+  - Avoiding Duplicate File Uploads and Quota Waste on Retries
+  - Returning Explicit Errors Instead of Treating Source Text as Translated
+- level1: Document Processing Workflows
+  level2:
+  - Designing Ingestion, Extraction, Translation, and Reassembly Steps
+  - 'Defining Translation Units: Paragraphs, Table Cells, and Blocks'
+  - Assigning Stable Identifiers to Source Segments
+  - Tracking Mapping Between Original Positions and Translated Segments
+  - Sentence-Aware Chunking While Preserving Context
+  - Queueing Long-Running Document Translation Jobs
+  - 'Persisting Job States: Pending, Running, Completed, Failed, and Canceled'
+  - Resuming Interrupted Jobs from Completed Segments
+  - Tracking Per-Segment Outputs and Partial Failures
+  - Publishing Final Translated Files Atomically
+  - Recording Source Checksum, Config, and Model Version per Output
+- level1: Markdown Translation
+  level2:
+  - Parsing Markdown AST Before Selecting Translatable Content
+  - Translating Headings, Paragraphs, Lists, and Blockquotes
+  - Preserving Fenced Code Blocks and Inline Code
+  - Preserving URLs, Image Paths, and Reference Links
+  - Separating Translatable Link Text from Link Targets
+  - Preserving Front Matter and Designated Metadata Fields
+  - Handling Markdown Tables, Escaped Characters, and Delimiters
+  - Preserving Placeholders, Template Expressions, and Config Variables
+  - Handling Inline HTML Embedded in Markdown
+  - Keeping Heading Anchors Stable When Headings Are Translated
+  - Reassembling Markdown and Validating with a Parser
+  - Diffing Structural Nodes and Code Blocks Before vs. After Translation
+- level1: Extended Document Formats
+  level2:
+  - Mapping Directly Supported Formats vs. Formats Requiring Converters
+  - Choosing /translate_file vs. Extract-and-Translate via /translate
+  - Integrating External DOCX Parsers for Paragraph-Level Control
+  - Preserving Runs, Paragraphs, Tables, and Fields in Word Documents
+  - Integrating Spreadsheet Parsers and Selecting Translatable Cells
+  - Preserving Formulas, Data Types, and Cell Formatting
+  - Extracting and Rebuilding Slide Decks via Document Libraries
+  - Extracting PDF Text and Checking Reading Order Before Translation
+  - Using External OCR for Scanned Documents
+  - Translating JSON, YAML, and XML Values Without Altering Keys or Schema
+  - Handling Localization Resource Files and Format-Specific Placeholders
+  - Validating Post-Reassembly Layout with Format-Specific Tools
+- level1: Translation Quality
+  level2:
+  - Defining Criteria for Completeness, Accuracy, and Fluency
+  - Curating Golden Benchmark Datasets per Language Pair
+  - Evaluating Java and Software Engineering Terminology
+  - Verifying Numbers, Dates, Units, and Proper Nouns
+  - Detecting Omissions, Duplications, and Untranslated Segments
+  - Checking Negations and Critical Semantic Shifts
+  - Building App-Side Glossaries When the API Lacks Native Glossary Support
+  - Protecting Terms and Verifying Placeholder Restoration
+  - Human Review Workflows for High-Stakes Content
+  - Distinguishing Automated Scores from Human Reviewer Sign-Off
+  - Tracking Quality Regressions Across Model Updates
+- level1: Translation Memory and Caching
+  level2:
+  - Application Translation Memory vs. Server-Side Caching
+  - Designing Cache Keys by Text, Language Pair, Format, and Model Version
+  - Normalizing Cache Inputs Without Altering Meaning
+  - Deduplicating Repeated Segments Within a Document
+  - Caching Only Validated, Successful Translations
+  - Configuring TTL, Capacity Limits, and Eviction Policies
+  - Isolating Cached Entries by User or Tenant
+  - Invalidating Cache on Model Upgrades or Protection Rule Changes
+  - Integrating Translation Memory with Human Post-Edits
+  - Assessing Risks of Caching Sensitive Source or Target Text
+- level1: Performance
+  level2:
+  - Measuring Latency by Segment Length and Language Pair
+  - Cold Startup vs. Warm Model Inference Latency
+  - Profiling CPU, RAM, and Model Footprint
+  - Tuning Segment Chunking and Batch Sizes
+  - Bounding Concurrent Requests from the Java Application
+  - Applying Backpressure When Ingestion Outpaces Translation
+  - Sizing Server Workers to Available Memory and Cores
+  - Measuring Throughput and Tail Latency Percentiles
+  - Soak Testing Sustained Load and Recovery
+  - Evaluating Hardware Acceleration Based on Supported Builds
+  - Balancing Quality, Context, Speed, and Infrastructure Cost
+- level1: Security
+  level2:
+  - Defining Trust Boundaries and Outbound Data Classification
+  - Keeping api_key on the Server Side in Secret Stores
+  - Enabling API Key Management on Self-Hosted Instances
+  - Creating, Revoking, and Rotating Keys with ltmanage
+  - Setting Per-Key Request and Character Quotas
+  - Distinguishing Origin, CORS Policies, and Authentication
+  - Securing Connections with TLS and Private Networks
+  - Restricting Access to Translation Servers and Output Files
+  - Validating Uploaded Filenames, Paths, and Content Types
+  - Preventing SSRF When Fetching translatedFileUrl
+  - Masking PII in Logs and Telemetry
+  - Enforcing Retention Windows, File Cleanup, and Data Deletion
+- level1: Deployment
+  level2:
+  - Choosing Between Docker and WSGI Deployment Models
+  - Pinning Software Versions, Container Images, and Models
+  - Mapping CLI Flags to LT_* Environment Variables
+  - Persisting Models, Key Databases, and State on Volumes
+  - Configuring a Reverse Proxy and Public Base URL
+  - Aligning Body Size Limits and Timeouts Across Proxy and Server
+  - Configuring URL Path Prefixes Where Supported
+  - Enabling or Disabling the Web UI and File Translation
+  - Sharing Rate-Limit State Across Multiple Workers or Replicas
+  - Health Probes, Auto-Restarts, and Graceful Shutdown
+  - Preparing Offline Deployments with Pre-Bundled Models
+  - Planning Configuration and State Backups and Recovery
+- level1: Monitoring and Observability
+  level2:
+  - Tracking Request Counts, Error Rates, and Latency
+  - Enabling the Prometheus Endpoint with --metrics
+  - Securing Access to Metrics Endpoints
+  - Monitoring Document Job Queues and Progress in the App
+  - Propagating Correlation IDs Across App and Translation Server
+  - Structured, Redacted Error Logging
+  - Alerting on 429s, 5xx Errors, and Timeouts
+  - Alerting on Memory Pressure, Disk Usage, and Temp File Growth
+  - Distinguishing Infrastructure Failures from Translation Quality Degradation
+  - Synthetic Canary Probes with Controlled Sample Text
+- level1: Testing
+  level2:
+  - Testing Input Validation and Response Mapping
+  - Mocking HTTP for Success, Error, and Malformed Responses
+  - Testing Single-Text, Batch, and Auto-Detect Modes
+  - Testing Unsupported Language Pair Handling
+  - Testing Timeouts, Retries, Cancellation, and Circuit Breakers
+  - Testing File Upload, Download, and Temp Cleanup
+  - Testing HTML Preservation and Markdown Syntax Integrity
+  - Testing Placeholders, Numbers, and Code Snippets
+  - Testing Job Resumption and Duplicate Prevention
+  - Integration Testing Against a Pinned LibreTranslate Instance
+  - Quality Regression Testing with Approved Datasets
+  - Avoiding Brittle Exact-Wording Assertions Across Model Updates
+  - Load Testing and Concurrency Limit Verification
+- level1: Upgrades and Maintenance
+  level2:
+  - Tracking API Contract and Configuration Changes
+  - Decoupling Server Software Upgrades from Model Updates
+  - Backing Up Versions, Models, and Key Databases
+  - Running Regression Suites Before Upgrading
+  - Comparing Translation Quality on Benchmark Corpora
+  - Refreshing Translation Memory per Model Version
+  - Canary Rollouts with Limited Traffic
+  - Rolling Back to Previous Versions on Validation Failure
+  - Updating Configuration Docs and Capability Matrices
+- level1: Troubleshooting
+  level2:
+  - Connection Failures from Host or Java Containers
+  - Slow Startup from Model Downloads or Resource Limits
+  - Missing Languages or Unsupported Translation Directions
+  - Mistranslations Caused by Wrong Auto-Detected Source Language
+  - Different Translations Across Two Environments
+  - api_key Rejections and Rate-Limit Errors
+  - Rejected File Uploads or Disabled File Translation
+  - Unable to Download translatedFileUrl Behind a Reverse Proxy
+  - Vietnamese Text Corruption from Encoding or Unicode Normalization
+  - Corrupted HTML, Markdown, or Placeholders
+  - Hung Jobs, Timeouts, or Rising Memory Usage
+  - Missing Models or Lost State After Restart
+- level1: Hands-On Labs
+  level2:
+  - Running a Local LibreTranslate Server with Selected Languages
+  - Building a Java Client for Bidirectional Vietnamese-English Translation
+  - Building a Language Detection and Confirmation Utility
+  - Translating Batched Segments and Reassembling in Order
+  - Translating HTML and Verifying Structure and Content
+  - Uploading, Translating, and Downloading a Supported File Format
+  - Translating Markdown with Code Blocks, Tables, and Links
+  - Building a Resumable Document Translation Job
+  - Adding Translation Memory and Measuring Cache Reuse
+  - Simulating 429s, Timeouts, and Recovery Behavior
+  - Packaging Deployment Config and a Monitoring Dashboard
+  - Evaluating Quality and Producing a Translation Acceptance Report

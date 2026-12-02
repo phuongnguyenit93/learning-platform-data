@@ -1,0 +1,431 @@
+menu:
+- level1: Overview
+  level2:
+  - What developer tooling is and which workflow problems it solves
+  - 'Development loop: reading, editing, running, testing, and diagnosing'
+  - Distinguishing editors, IDEs, JDKs, build tools, and runtime utilities
+  - Relationship among CLI tools, GUIs, and workflow automation
+  - Inputs, outputs, configuration, and blast radius of a tool
+  - Choosing tools by task, operating system, and reproducibility
+  - Separating tool capabilities from underlying engineering fundamentals
+  - Learning path through a sample Java application
+- level1: Java Environment
+  level2:
+  - Inventorying OS, CPU architecture, and installed developer tools
+  - Distinguishing the JDK, JRE, and JVM
+  - Installing a JDK and verifying with java -version and javac -version
+  - Configuring JAVA_HOME, PATH, and verifying the active executable
+  - Managing multiple JDK versions and switching per project
+  - Aligning JDK versions across terminal, IDE, build tools, and CI
+  - Managing tools with package managers and version manifest files
+  - Configuring proxies, certificates, and artifact repository access
+  - Controlling encoding, locale, timezone, and temp directories
+  - Creating a repeatable environment check script for new machines
+- level1: Command Line and Shell
+  level2:
+  - Distinguishing terminals, shells, and spawned processes
+  - Navigating directories with absolute and relative paths
+  - Passing arguments and quoting in Bash vs. PowerShell
+  - Shell variables, environment variables, and child process inheritance
+  - Redirecting stdin, stdout, stderr, and writing output to files
+  - POSIX text pipelines vs. PowerShell object pipelines
+  - Exit codes and chaining commands by success or failure
+  - Discovering commands and reading docs with help, man, or Get-Help
+  - Command history, tab completion, and recalling frequent commands
+  - Running scripts, setting working directories, and execution permissions
+- level1: Files and Text Processing
+  level2:
+  - Finding files by name, path, and extension
+  - Searching file contents with ripgrep and scoping directories
+  - Regular expression search and verifying matches
+  - Inspecting large files, slicing lines, and tailing updates
+  - Diffing files and directories to spot unexpected changes
+  - Querying, filtering, and transforming JSON with jq
+  - Inspecting YAML, XML, and CSV with structure-aware CLI tools
+  - Detecting encoding, BOM, line endings, and hidden characters
+  - Computing checksums, verifying downloads, and inspecting archives
+  - Performing bulk replacements with previews and diff checks
+- level1: Workspace Organization
+  level2:
+  - Distinguishing repositories, workspaces, projects, and modules
+  - Opening the correct root directory and recognizing project layouts
+  - Separating source code, config, local data, and build outputs
+  - Enforcing encoding, indentation, and line endings with EditorConfig
+  - Managing ignored files with .gitignore and tool exclusion rules
+  - Separating shared repository config from personal local settings
+  - Organizing environment variables and secret-free template configs
+  - Sharing task, run, and debug configurations safely
+  - Designing a clean-clone onboarding and first-run workflow
+- level1: Java IDEs
+  level2:
+  - Role of project models, indexing, and language servers
+  - Setting up a Java project in IntelliJ IDEA
+  - Setting up a Java project in Eclipse IDE
+  - Setting up Java in VS Code with essential extensions
+  - Importing Maven or Gradle projects and syncing the build model
+  - Configuring Project SDK, language level, and source roots
+  - Managing plugins and extensions and checking compatibility
+  - Built-in IDE features vs. plugin or licensed capabilities
+  - Customizing keymaps, tool windows, and accessibility settings
+  - Understanding workspace trust and execution safeguards on untrusted repos
+  - Exporting, sharing, and restoring IDE settings
+- level1: Code Navigation and Reading
+  level2:
+  - Quickly jumping to files, classes, methods, and symbols
+  - Go to declaration, implementation, and navigation history
+  - Find usages vs. plain-text search across a codebase
+  - Exploring type hierarchies and interface implementations
+  - Tracing execution paths with call hierarchy
+  - Reading file outlines, module diagrams, and dependency graphs
+  - Viewing Javadoc, library sources, and API docs inside the IDE
+  - Reading decompiled bytecode and understanding its limits vs. source
+  - Using bookmarks, TODO lists, and code regions for navigation
+- level1: Code Editing
+  level2:
+  - Code completion, parameter hints, and auto-imports
+  - Generating classes, constructors, accessors, and overrides
+  - Snippets, live templates, and project file templates
+  - Multi-cursor editing, column selection, and batch edits
+  - Formatting code, organizing imports, and applying style rules
+  - Reviewing inspections and applying quick fixes safely
+  - Distinguishing generated code from developer-maintained source
+  - Editing Java, XML, YAML, JSON, and project config files
+  - Reviewing diffs before saving or accepting bulk edits
+- level1: Refactoring
+  level2:
+  - Semantic AST refactoring vs. plain-text find-and-replace
+  - Renaming classes, methods, and variables across references
+  - Moving classes, packages, and related resources
+  - Extracting variables, constants, methods, and classes
+  - Changing method signatures and updating call sites
+  - Inlining expressions, removing dead code, and reducing duplication
+  - Previewing refactoring impacts and updating config references
+  - Handling limits with reflection, class-name strings, and generated code
+  - Verifying refactorings with diffs, compilation, and tests
+- level1: Running Applications
+  level2:
+  - Creating run configurations for main classes and Java web apps
+  - Configuring modules, classpath, and working directories
+  - Distinguishing program arguments, JVM flags, and system properties
+  - Passing environment variables and selecting active profiles
+  - Running via IDE, the java command, and build tools
+  - Running multiple services concurrently with isolated ports and configs
+  - Stopping, restarting, and cleaning up orphaned processes
+  - Saving shareable run configurations without committing secrets
+  - Comparing IDE execution behavior against packaged artifacts
+- level1: Debugging
+  level2:
+  - 'Debugger model: breakpoints, stack frames, variables, and threads'
+  - Setting line breakpoints and exception breakpoints
+  - Using conditional breakpoints, hit counts, and logpoints
+  - Step over, step into, step out, and run to cursor
+  - Inspecting variables, watches, and heap object references
+  - Evaluating expressions and watching for debugging side effects
+  - Reading the call stack and switching stack frames
+  - Inspecting multiple threads, locks, and blocking points
+  - Debugging tests and applications launched by build tools
+  - Attaching remote debuggers over JDWP
+  - Source mapping, bytecode mismatches, and inactive breakpoints
+  - HotSwap and limits on reloading code in a running JVM
+  - Securing debug ports and understanding pause impacts
+- level1: Core JDK CLI Tools
+  level2:
+  - Running classes, JARs, and single-file sources with java
+  - Compiling with javac using classpath, encoding, and --release
+  - Creating, listing, and extracting JARs with the jar tool
+  - Prototyping expressions and snippets interactively in JShell
+  - Loading libraries, scripts, and managing sessions in JShell
+  - Generating API documentation with javadoc
+  - Serving local static files with jwebserver and its scope limits
+  - Checking CLI help and flags for your exact JDK version
+- level1: Java Bytecode and Packaging Tools
+  level2:
+  - Inspecting class signatures and bytecode with javap
+  - Viewing the constant pool, line numbers, and debug info with javap
+  - Analyzing package, JAR, and module dependencies with jdeps
+  - Scanning for deprecated API usage with jdeprscan
+  - Inspecting module descriptors and JMOD contents
+  - Building custom Java runtime images with jlink
+  - Packaging self-contained application installers with jpackage
+  - Distinguishing JARs, runtime images, and native OS installers
+  - Accounting for reflection and runtime-only dependencies in analysis
+- level1: Local Git Workflows
+  level2:
+  - Working tree, staging area, commits, and repository model
+  - Initializing or cloning a repo and configuring Git identity
+  - Inspecting changes with status, diff, and diff --staged
+  - Staging targeted hunks and authoring focused commits
+  - Reading commit history with log, show, and blame
+  - Creating, switching, and comparing branches
+  - Shelving work with stash and resolving pop conflicts
+  - Distinguishing restore, reset, and revert by impact
+  - Recovering lost commits with reflog and recovery limits
+  - Managing parallel working directories with git worktree
+  - Pinpointing regression commits with git bisect
+- level1: Collaborative Git
+  level2:
+  - Configuring remotes and distinguishing fetch, pull, and push
+  - Tracking branches and local-to-remote branch relationships
+  - Merge vs. rebase and choosing by team workflow
+  - Identifying, resolving, and verifying merge conflicts
+  - Cherry-picking targeted changes across branches
+  - Opening pull requests and reviewing diffs and inline comments
+  - Managing tags and linking release versions to commits
+  - Credential helpers, SSH keys, and HTTPS authentication
+  - Normalizing line endings and file attributes with .gitattributes
+  - Using Git LFS and submodules only when warranted
+  - Rewriting local branch history vs. shared branch history
+- level1: Build Tools and Dependencies
+  level2:
+  - Role of build tools in the developer workflow
+  - Running Maven, Gradle, or Ant tasks from terminal and IDE
+  - Using Maven Wrapper or Gradle Wrapper consistently
+  - IDE internal builds vs. build-tool-driven execution
+  - Inspecting dependency trees and version resolution
+  - Finding duplicate JARs, version conflicts, and unwanted transitives
+  - Attaching source JARs and Javadocs for library inspection
+  - Configuring repositories, proxies, offline mode, and local caches
+  - Recognizing generated sources and annotation processing lifecycles
+  - Reading build logs, failure reports, and verifying the build JDK
+  - Inspecting packaged JAR/WAR archives and manifests
+- level1: Testing Tools
+  level2:
+  - Discovering and running Java tests in the IDE
+  - Running a single test method, class, or test suite
+  - Filtering by tags, passing parameters, and configuring test runs
+  - Debugging failing tests and re-running failed cases
+  - Reading test result trees, assertion diffs, and stack traces
+  - Comparing test results between the IDE and CLI build
+  - Viewing code coverage and understanding coverage metric limits
+  - Preparing test fixtures, env vars, and supporting services
+  - Inspecting and exporting test reports for CI pipelines
+  - Distinguishing test runners, benchmarks, and program analyzers
+- level1: Code Quality Tooling
+  level2:
+  - Distinguishing formatters, linters, inspections, and static analyzers
+  - Aligning code formatting rules between the IDE and build
+  - Using Checkstyle to enforce Java coding conventions
+  - Using PMD and SpotBugs to detect bugs and code smells
+  - Triaging warnings, verifying findings, and handling false positives
+  - Managing exclusion configs and justified rule suppressions
+  - Integrating quality checks into local tasks and CI
+  - Reviewing quality dashboards on centralized platforms when used
+  - Setting quality gates and managing legacy warning backlogs
+- level1: HTTP and API Clients
+  level2:
+  - 'Choosing an API client: curl, IDE HTTP Client, or dedicated GUI'
+  - Building requests with methods, URLs, query params, and headers
+  - Sending JSON, form data, multipart payloads, and file uploads
+  - Inspecting status codes, response headers, bodies, and latency
+  - Managing environment variables and repeatable request collections
+  - Handling cookies, sessions, and API authentication schemes
+  - Running OAuth flows and injecting tokens in API clients
+  - Importing, exporting, and syncing shared request collections
+  - Importing OpenAPI specs and generating requests from contracts
+  - Testing redirects, timeouts, proxies, and connection failures
+  - Inspecting WebSockets and Server-Sent Events with client tools
+  - Sharing request examples stripped of tokens and sensitive data
+- level1: Database Tooling
+  level2:
+  - Choosing CLI SQL clients, IDE database tools, or standalone GUIs
+  - Configuring JDBC drivers, connection URLs, and credentials
+  - Separating dev, test, and shared environment connections
+  - Exploring schemas, tables, keys, and metadata via DB tools
+  - Writing queries with autocomplete, parameters, and query history
+  - Controlling transactions, auto-commit, and data mutations safely
+  - Reading execution plans via visual tools or EXPLAIN
+  - Exporting, importing, and resetting test datasets safely
+  - Inspecting schema migration status and version history
+  - Using CLI/GUI clients for Redis or message queues when needed
+  - Limiting privileges, row limits, and sensitive columns in DB clients
+- level1: Browser DevTools
+  level2:
+  - Opening DevTools and selecting panels by diagnostic task
+  - Reading Console logs and separating client vs. server errors
+  - Inspecting HTTP requests, responses, and redirects in Network
+  - Tracing request initiators and copying requests as curl
+  - Testing caching, network throttling, and offline states
+  - Inspecting cookies, localStorage, sessionStorage, and app state
+  - Diagnosing CORS failures from browser and server evidence
+  - Inspecting DOM, CSS, and UI state to reproduce bugs
+  - Setting JavaScript breakpoints to trace API call flows
+  - Exporting HAR captures and scrubbing secrets before sharing
+- level1: Networking and TLS Diagnostics
+  level2:
+  - Checking DNS resolution with nslookup or dig
+  - Testing reachability and limits of ping and traceroute
+  - Finding listening ports and the owning process
+  - Inspecting HTTP handshakes and headers with curl -v
+  - Distinguishing DNS, TCP, TLS, and HTTP response failures
+  - Inspecting TLS certificates and trust chains with OpenSSL
+  - Managing Java keystores, truststores, and certs with keytool
+  - Debugging proxies, internal CAs, and JVM vs. OS trust differences
+  - Using packet capture tools for authorized traffic inspection
+  - Collecting network diagnostics while redacting credentials
+- level1: OS Processes and Resources
+  level2:
+  - Identifying PIDs, parent processes, and startup command lines
+  - Monitoring CPU, memory, and disk I/O with OS utilities
+  - Finding running Java processes with jps, jcmd, or process lists
+  - Graceful shutdown signals vs. forced process termination
+  - Detecting occupied ports, locked files, and stray processes
+  - Inspecting environment variables and working directory of a process
+  - Distinguishing OS RSS, Java heap, and container memory limits
+  - Monitoring resources with Task Manager, Resource Monitor, or htop
+  - Gathering host and process context for bug reproduction
+- level1: Logging Inspection
+  level2:
+  - Collecting stdout, stderr, and application log files
+  - Tailing logs live and handling rotated log files
+  - Filtering by log level, timestamp, logger name, and request ID
+  - Searching and reading multi-line stack traces
+  - Querying structured JSON logs with CLI tools
+  - Correlating timestamps across processes and timezones
+  - Tracing a request across logs using correlation and trace IDs
+  - Inspecting logs from containers and CI job runs
+  - Packaging concise, contextual, secret-free error log bundles
+- level1: JVM Diagnostics
+  level2:
+  - Distinguishing metrics, sampling, thread dumps, and heap dumps
+  - Discovering available diagnostic commands via jcmd help
+  - Inspecting JVM version, flags, and system properties
+  - Inspecting heap usage, class histograms, and NMT when enabled
+  - Capturing and reading thread dumps with JDK tools
+  - Identifying blocked threads, deadlocks, and lock contention chains
+  - Capturing heap dumps and planning disk space safely
+  - Monitoring GC and classloader stats with jstat
+  - Inspecting MBeans over JMX with JConsole or compatible tools
+  - Understanding virtual thread visibility across JDK and tool versions
+  - Reading JVM hs_err crash logs and collecting incident data
+  - Controlling attach permissions and runtime impact of diagnostics
+- level1: Performance Profiling
+  level2:
+  - Choosing a profiler for CPU, allocation, lock, or I/O questions
+  - Starting Java Flight Recorder recordings at boot or via jcmd
+  - Controlling JFR duration, disk limits, and event profiles
+  - Analyzing JFR recordings with the jfr CLI and JDK Mission Control
+  - Profiling and monitoring Java apps with VisualVM
+  - Analyzing heap dumps with Eclipse Memory Analyzer (MAT)
+  - Reading dominator trees, retained sizes, and GC roots paths
+  - Sampling CPU or allocations with async-profiler where supported
+  - Reading flame graphs and separating CPU time from off-CPU wait
+  - Accounting for profiling overhead and corroborating findings
+  - Recording benchmark conditions to compare runs fairly
+- level1: Containers for Development
+  level2:
+  - Distinguishing images, containers, volumes, and networks
+  - Installing container tooling and verifying the active engine
+  - Running local databases and backing services in containers
+  - Port mapping and host localhost vs. container networking
+  - Bind-mounting source code, configs, and dev data volumes
+  - Orchestrating multi-service dev stacks with Docker Compose
+  - Managing env vars, healthchecks, and service readiness
+  - Using logs, exec, inspect, and stats to troubleshoot containers
+  - Building Java app images and verifying the container runtime
+  - Managing build cache, volumes, and reclaiming disk space
+  - Aligning file permissions, paths, and resource limits with the host
+- level1: Remote Development
+  level2:
+  - Local IDE vs. WSL vs. remote development hosts
+  - Connecting over SSH and managing SSH keys
+  - SSH port forwarding for accessing remote dev services
+  - Editing and debugging projects on remote machines
+  - Defining reproducible environments with Dev Containers
+  - Managing files across Windows and Linux filesystems
+  - Syncing CLI tools, extensions, and configs per environment
+  - Managing credentials, reconnects, and background remote sessions
+- level1: Workflow Automation
+  level2:
+  - Turning repetitive workflows into scripts with clear inputs and outputs
+  - Writing Bash or PowerShell scripts with reliable exit codes
+  - Handling quoting, paths, and working directories in scripts
+  - Sharing runnable tasks across terminal and IDE
+  - Bootstrapping, starting, and resetting dev environments in one command
+  - Using Git hooks or pre-commit for fast local checks
+  - Designing idempotent scripts with preflight guards
+  - Decoupling config from scripts to reduce machine-specific assumptions
+  - Managing timeouts, logs, and exit results of invoked tools
+- level1: CI/CD Tooling
+  level2:
+  - Mapping local dev commands into reproducible pipeline steps
+  - Reading workflow configs in GitHub Actions or Jenkins
+  - Provisioning JDKs, tools, and dependencies on CI runners
+  - Passing arguments, env vars, and CI secrets safely
+  - Reading CI logs and exit codes to pinpoint failing steps
+  - Uploading test reports, coverage, and build artifacts
+  - Designing dependency caches with accurate keys and scopes
+  - Running OS/JDK matrices to catch platform differences
+  - Reproducing CI failures locally by matching runner conditions
+- level1: Security Tooling
+  level2:
+  - Secret scanning vs. dependency scanning vs. SAST
+  - Detecting leaked credentials in working changes and Git history
+  - Scanning for vulnerable libraries and verifying reachable dependencies
+  - Evaluating severity, blast radius, and false positives
+  - Generating and inspecting Software Bills of Materials (SBOM)
+  - Verifying provenance of plugins, extensions, and downloaded tools
+  - Verifying JAR signatures and certificates with jarsigner and keytool
+  - Applying least privilege across repos, terminals, and external services
+  - Triaging and gating security scan results in dev and CI
+- level1: Technical Documentation
+  level2:
+  - Authoring and previewing Markdown in your editor
+  - Structuring code blocks, tables, links, and searchable docs
+  - Creating technical diagrams with Mermaid or text-based tools
+  - Linking docs to source code, commands, and runnable examples
+  - Looking up version-matched Javadocs accurately
+  - Writing setup guides and common troubleshooting runbooks
+  - Maintaining verifiable sample files, snippets, and demo scripts
+  - Validating links, formatting, and CLI examples in docs
+  - Recording tooling decisions with context and rationale
+- level1: AI Coding Assistants
+  level2:
+  - Inline completions vs. chat assistants vs. autonomous coding agents
+  - Scoping tasks with clear context, goals, and acceptance criteria
+  - Supplying relevant files and reference docs to the assistant
+  - Controlling permissions for file reads, edits, commands, and network access
+  - Spotting untrusted instructions in files or retrieved content
+  - Verifying assistant-proposed code, shell commands, and dependencies
+  - Reviewing AI-generated edits via diffs, compilation, and tests
+  - Protecting secrets, PII, and restricted code from exposure
+  - Catching hallucinations, stale APIs, and reasoning gaps
+  - Combining AI assistants with debuggers, official docs, and human review
+- level1: Tooling Troubleshooting
+  level2:
+  - Categorizing tool, config, dependency, and application errors
+  - Diagnosing JDK mismatches across terminal, IDE, and build tools
+  - Fixing broken project imports, missing libs, and unrecognized sources
+  - Separating stale IDE index warnings from real compiler errors
+  - Inspecting caches before invalidating or rebuilding
+  - Diagnosing permissions, path length, encoding, and file locks
+  - Resolving proxy, TLS cert, DNS, and dependency download failures
+  - Isolating issues with a minimal project and a clean clone
+  - Collecting versions, configs, logs, and repro steps for bug reports
+  - Verifying fixes and documenting root causes
+- level1: Team Standardization
+  level2:
+  - Agreeing on a baseline toolset and supported alternatives
+  - Declaring JDK versions, build wrappers, and formatter configs in-repo
+  - Sharing IDE settings, request collections, and tasks without personal data
+  - Maintaining an onboarding environment guide for new teammates
+  - Keeping local quality checks aligned with CI gates
+  - Evaluating and pruning plugins/extensions based on real need
+  - Testing tool upgrades on dedicated branches for compatibility
+  - Documenting maintenance, reset, and broken-environment recovery steps
+- level1: Integrated Practice
+  level2:
+  - Setting up the Java environment and running from a clean clone
+  - Importing the project into an IDE and comparing with CLI execution
+  - Tracing a feature flow via symbol search, usages, and call hierarchy
+  - Refactoring a feature and verifying with diffs and tests
+  - Debugging an exception and documenting the causal chain
+  - Inspecting a JAR using jar, javap, and jdeps
+  - Locating a regression commit using git bisect
+  - Building a reusable API request collection with shared env configs
+  - Starting a database via Compose and querying it with a SQL client
+  - Diagnosing occupied ports, connection errors, and TLS cert failures
+  - Capturing a thread dump, heap dump, or JFR recording on demand
+  - Diagnosing a CPU or memory issue using profiler evidence
+  - Automating local checks and mirroring the exact commands in CI
+  - Reviewing AI-generated changes and proving verification results
+  - Writing a tooling guide clear enough for teammates to reproduce

@@ -1,0 +1,416 @@
+menu:
+- level1: Foundations
+  level2:
+  - What Data Import and Export Mean in the Application Lifecycle
+  - Distinguishing Data Exchange, Serialization, and Data Persistence
+  - Sources, Targets, Data Units, and Exchange Boundaries
+  - Import Pipeline Stages from Ingestion to Result Confirmation
+  - Export Pipeline Stages from Data Selection to Output Delivery
+  - Distinguishing File Transfer, Record Transfer, and Data Synchronization
+  - One-Off, Scheduled, and On-Demand Import/Export Flows
+  - Relationship to ETL, ELT, and Data Processing Pipelines
+  - Common Failure Modes and Business Impact
+  - Core Terminology and the Data Import/Export Learning Path
+- level1: Exchange Design
+  level2:
+  - Identifying Producers, Consumers, and Intended Usage
+  - Selecting Exchanged Data by Business Scope
+  - Defining Granularity, Identifying Keys, and Data Relationships
+  - Choosing Formats by Compatibility and Processing Requirements
+  - Choosing Synchronous, Asynchronous, or Batch Processing
+  - Defining Size Limits, Record Counts, and Execution Timeouts
+  - Distinguishing Insert-Only, Update, Replace, and Merge Modes
+  - Defining Atomicity and Partial-Success Acceptance Criteria
+  - Designing Acknowledgment Responsibilities for Receipt and Completion
+  - Defining Acceptance Criteria for Correctness, Completeness, and Performance
+- level1: Data Specifications
+  level2:
+  - Designing Exchange Schemas vs. Internal Storage Schemas
+  - Defining Field Names, Data Types, and Business Semantics
+  - Specifying Required Fields, Optional Fields, and Default Values
+  - Distinguishing Missing Fields, Null Values, and Empty Strings
+  - Specifying Business Keys and Cross-Record References
+  - Specifying Units, Currencies, Precision, and Rounding Rules
+  - Specifying Dates, Times, Timezones, and Effective Validity Windows
+  - Specifying Column Order, Record Order, and Order-Agnostic Parsing
+  - Specifying File Naming, Partitioning, and Part Numbering
+  - Designing Manifest Files and Accompanying Metadata
+  - Versioning Schemas and Assessing Change Compatibility
+  - Building Sample Datasets and Exchange Integration Guides
+- level1: Text and Encoding
+  level2:
+  - Distinguishing Bytes, Characters, Code Points, and Unicode Representations
+  - Selecting Character Encodings and Handling Undeclared Encodings
+  - Detecting Byte Order Marks (BOM) and Their Impact on the First Column Name
+  - Handling Invalid Byte Sequences During Text Decoding
+  - Normalizing Unicode Without Altering Business Meaning
+  - Handling LF, CRLF, and Trailing Newlines at End of File
+  - Distinguishing Field Delimiters, Grouping Separators, and Decimal Marks
+  - Handling Whitespace, Control Characters, and Invisible Characters
+  - Parsing and Formatting Numbers with Explicit Locale Conventions
+  - Parsing and Formatting Dates and Times with Agreed Patterns and Timezones
+  - Preserving Leading Zeros, Long Identifiers, and Date-Like Strings
+  - Designing Escaping Rules and Testing Bidirectional Round-Trips
+- level1: Streams and Resources
+  level2:
+  - Full In-Memory Reads vs. Line-by-Line vs. Streaming Parsing
+  - Distinguishing Byte Streams from Character Streams
+  - Designing Buffers and Memory Bounds for Reading and Writing
+  - Managing File, Stream, and Connection Lifecycles
+  - Reading Streams of Unknown Total Size
+  - Distinguishing Clean End-of-Stream from Premature Truncation
+  - Handling Records Spanning Read Buffer Boundaries
+  - Coordinating Read, Process, and Write Rates with Backpressure
+  - Canceling Tasks and Releasing Resources Safely
+  - Managing Temporary Files and Cleanup on Success or Failure
+- level1: CSV and TSV
+  level2:
+  - Record, Field, and Header Row Structure
+  - Distinguishing CSV, TSV, and Custom-Delimiter Variants
+  - Handling Delimiters Inside Quoted Fields
+  - Handling Double Quotes and Escaping Rules
+  - Handling Multi-Line Fields Without Splitting Records Incorrectly
+  - Distinguishing Empty Fields, Missing Fields, and Conventional Null Tokens
+  - Handling Blank Lines, Whitespace, and Comment Lines per Spec
+  - Validating Column Counts and Duplicate or Missing Headers
+  - Mapping Columns by Header Name vs. Positional Index
+  - Reading and Writing Numbers and Dates Independently of Host Locale
+  - Handling Headerless Files and Repeated Mid-File Headers
+  - Detecting Syntax-Error Records and Recording Exact Error Locations
+  - Designing CSV Exports with Stable Column Order and Quoting Rules
+  - Preventing Formula Injection When CSVs Are Opened in Spreadsheets
+  - Testing CSV Compatibility Between Applications and Spreadsheet Tools
+- level1: JSON and JSON Lines
+  level2:
+  - Choosing Root JSON Arrays, Root Objects, or JSON Lines
+  - Tree Parsing (DOM) vs. Streaming JSON Parsing
+  - Handling Nested Objects and Multi-Element Arrays
+  - Distinguishing Missing Properties, Nulls, and Default Values
+  - Preserving Numeric Precision and Identifier Representations
+  - Handling Unknown Fields, Duplicate Keys, and Type Mismatches
+  - Applying JSON Schema and Versioning to JSON Documents
+  - Reading JSON Lines Record by Record and Handling Malformed Lines
+  - Streaming JSON Exports and Guaranteeing Valid Document Closure
+  - Managing Dates, Special Types, and Serialization Conventions
+  - Testing Export-then-Import Round-Trips Without Data Loss
+- level1: XML
+  level2:
+  - Elements, Attributes, and XML Namespaces
+  - Choosing DOM Tree Parsing vs. Event-Based Streaming Parsing
+  - Mapping XML Documents to Domain Records
+  - Validating Structure and Values Against XSD Schemas
+  - Handling Absent Elements, Empty Elements, and xsi:nil Values
+  - Handling Text Nodes, CDATA Sections, and Character Escaping
+  - Managing Declared Encodings vs. Actual Byte Encodings
+  - Preventing External Entity Expansion (XXE) and Untrusted Access
+  - Streaming XML Exports with Valid Structure and Namespaces
+  - Recording Error Locations and Handling Truncated XML Documents
+- level1: Excel Spreadsheets
+  level2:
+  - Distinguishing XLS from XLSX and Format Limits to Check
+  - Selecting Target Worksheets and Data Ranges to Import
+  - Identifying Header Rows, Note Rows, and Summary Rows
+  - Distinguishing Non-Existent Cells, Blank Cells, and Empty-String Cells
+  - Reading Raw Cell Values, Displayed Text, and Cell Formats
+  - Handling Formula Cells and Cached Evaluated Values
+  - Handling Numeric Serial Dates and Workbook Date Systems (1900/1904)
+  - Preserving Long Identifiers, Leading Zeros, and Decimals
+  - Handling Merged Cells, Hidden Rows/Columns, and Blank Gaps
+  - Column Mapping and Validating Related Multi-Sheet Workbooks
+  - Event-Driven Reading of Large Workbooks to Control Memory
+  - Streaming Exports of Large Workbooks and Managing Temp Files
+  - Designing Import Templates with Clear Instructions and Validation Rules
+  - Exporting Error Reports Anchored to Source Sheet, Row, and Column
+  - Verifying Exported Workbooks Open and Re-Import Cleanly in Target Tools
+- level1: Specialized Formats
+  level2:
+  - Reading and Writing Fixed-Width Text and Field Offsets
+  - Distinguishing Byte Widths from Character Widths
+  - Choosing Row-Oriented vs. Columnar Formats
+  - Role of Parquet in Analytical Data Exchange
+  - Role of Avro in Schema-Bound Data Exchange
+  - Preserving Logical Types, Binary Payloads, and Null Values
+  - Handling Writer Schemas vs. Reader Schemas (Schema Evolution)
+  - Choosing Partitioning, Row-Group/Chunk Sizes, and File Layout
+  - Evaluating Column Projection and Partial-Chunk Processing
+  - Testing Interoperability Before Switching Exchange Formats
+- level1: Compression and Packaging
+  level2:
+  - Distinguishing Stream Compression, File Compression, and Multi-File Archives
+  - Choosing GZIP vs. ZIP Based on Exchange Needs
+  - Streaming Compressed Data Reads and Writes
+  - Designing Exchange Bundles with Primary Files, Part Files, and Manifests
+  - Preserving Filenames and Directory Trees in Archives
+  - Validating Uncompressed Size, File Counts, and Nesting Depth
+  - Preventing Path Traversal (Zip Slip) During Extraction
+  - Detecting Missing Parts, Corrupted Payloads, and Incomplete Compression
+  - Computing Checksums on Compressed vs. Uncompressed Data
+  - Evaluating Trade-offs Among Compression Ratio, CPU, and Transfer Speed
+- level1: Data Ingestion
+  level2:
+  - Ingesting from Local Files, Watched Directories, and Remote Sources
+  - Distinguishing File Appearance from Completed File Writes
+  - Choosing Push-Based vs. Pull-Based Ingestion
+  - Authenticating Senders, Authorization, and Data Scope
+  - Validating Filenames, Extensions, Content Types, and Magic Bytes
+  - Checking File Size, Part Counts, and Checksums Before Import
+  - Archiving Raw Originals in a Traceable Landing Zone
+  - Attaching Ingestion Run IDs and Source Metadata
+  - Detecting Duplicate Files and Different Versions of the Same Batch
+  - Quarantining Invalid Files Without Destroying Audit Evidence
+  - Designing Handoffs Between the Landing Zone and Import Jobs
+- level1: Import Pipelines
+  level2:
+  - 'Designing Stages: Read, Parse, Map, Validate, and Persist'
+  - Separating Source Records, Normalized Records, and Persisted Entities
+  - Dry-Run Imports and Impact Previews
+  - Choosing Validate-All-Before-Write vs. Chunk-Level Validation
+  - Managing Staging Tables Before Publishing Data
+  - Defining Transaction Boundaries and Import Batch Sizes
+  - Designing All-or-Nothing vs. Partial-Success Policies
+  - Classifying File-Level, Record-Level, and Field-Level Errors
+  - Managing Import Ordering for Dependent Entities
+  - Reconciling Read, Accepted, Rejected, and Written Record Counts
+  - Designing a Post-Validation Publication Step
+  - Confirming Import Outcomes with Auditable Evidence
+- level1: Data Mapping
+  level2:
+  - Designing Field Mappings Between Source and Target Schemas
+  - Mapping by Column Name, Positional Index, and Path Expression
+  - Renaming, Merging, and Splitting Fields with Explicit Rules
+  - Controlled Type Conversion and Recording Conversion Failures
+  - Mapping Code Tables, Units of Measure, and Reference Data
+  - Applying Conditional Business Default Values
+  - Handling Extra Source Fields and Unmapped Target Fields
+  - Resolving Foreign Keys and External System Identifiers
+  - Versioning Mapping Configurations and Checking Compatibility
+  - Tracking Data Lineage for Mapped Values
+- level1: Input Validation
+  level2:
+  - Distinguishing Syntax Errors, Schema Errors, and Business Rule Errors
+  - Validating Required Fields and Conditional Field Combinations
+  - Validating Value Domains, Lengths, and Format Patterns
+  - Validating Numeric Precision, Dates/Times, and Units
+  - Detecting Duplicate Keys Within a File and Across Files
+  - Validating References Against Lookup Data and Existing Records
+  - Validating Intra-Batch Dependencies Among Records
+  - Distinguishing Accepted Warnings from Blocking Rejection Errors
+  - Collecting Multiple Errors per Record Without Losing Context
+  - Capping Error Samples While Reporting Accurate Total Error Counts
+  - Designing Actionable Error Reports for Correction and Re-Import
+  - Preventing Validation Checks from Mutating Data During Dry Runs
+- level1: Persistence and Synchronization
+  level2:
+  - Choosing Insert-Only, Keyed Update, and Upsert Operations
+  - Partial Updates vs. Full Record Replacement
+  - Defining the Semantics of Missing Values During Updates
+  - Batch Writes and Selecting Bulk-Load Mechanisms
+  - Managing Surrogate Keys vs. Business Keys During Imports
+  - Importing Parent-Child Hierarchies and Foreign-Key Relationships
+  - Handling Contention Between Batch Imports and Online Updates
+  - Designing Database Constraints That Enforce Import Correctness
+  - Handling Constraint Violations While Attributing Errors to Source Records
+  - Managing Transactions When a Batch Spans Multiple Tables
+  - Handling Records Absent from Full Source Snapshots (Deletes/Deactivations)
+  - Reconciling Target State After Persistence and Publication
+- level1: Idempotent Imports
+  level2:
+  - Idempotency and Why Import Jobs May Execute Multiple Times
+  - Defining Idempotency Keys at the File, Batch, and Record Levels
+  - Distinguishing Same Content, Same Identifier, and Same Version
+  - Detecting Previously Processed Batches via Source IDs and Content Hashes
+  - Combining Unique Constraints with Import Ledger Tables
+  - Persisting Data and Checkpoints Within the Same Atomic Boundary
+  - Recovering When a Process Crashes After Writing but Before Acknowledging
+  - Distinguishing Transient Error Retries from Duplicate Business Submissions
+  - Managing Retention and Scope of Idempotency Keys
+  - Verifying Re-Runs Never Create Duplicates or Overwrite Newer Versions
+- level1: Export Pipelines
+  level2:
+  - Defining Export Datasets and Business Filter Criteria
+  - Designing Export Models Decoupled from Internal Storage Models
+  - Selecting Fields, Column Order, and Record Sort Order
+  - Choosing Full Exports vs. Incremental Exports
+  - Establishing Data Snapshots and Export Cutoff Timestamps
+  - Pagination, Streaming Reads, and Splitting Outputs into Part Files
+  - Writing to Temporary Files and Publishing Only Completed Outputs
+  - Designing Export Filenames, Run IDs, and Version Metadata
+  - Generating Manifests, Record Counts, and Control Totals
+  - Handling Data That Cannot Be Represented in the Target Format
+  - Detecting Truncated Outputs or Missing Dataset Segments
+  - Confirming Completion and Delivering Export Artifacts
+- level1: Consistent Extraction
+  level2:
+  - Impact of Concurrent Updates on Export Results
+  - Selecting Isolation Levels and Read Transaction Scopes
+  - Exporting Multiple Related Tables from a Single Consistent Snapshot
+  - Offset Pagination vs. Keyset (Cursor) Pagination
+  - Designing Deterministic Ordering with Unique Tie-Breaker Keys
+  - Handling Inserts, Updates, and Deletes Occurring Mid-Export
+  - Designing High-Water Marks and Incremental Export Windows
+  - Handling Tied Timestamps and Late-Arriving Updates
+  - Representing Deletions in Incremental Export Streams
+  - Reconciling Full Snapshots with Subsequent Incremental Exports
+  - Controlling Long Read Transaction Durations and Source Load
+  - Recording Query Predicates and Watermarks for Reproducibility
+- level1: Data Transfer
+  level2:
+  - Transferring Files Over HTTP and Inspecting Response Statuses
+  - Receiving Multipart Uploads and Streaming Request Bodies
+  - Downloading Large Files Without Buffering Entire Payloads in Memory
+  - Transferring via SFTP and Managing Connection Sessions
+  - Exchanging Data with Object Storage and Keys vs. Directories
+  - Multipart Uploads and Finalizing Object Completion
+  - Designing Resumable Transfers with Verified Source Versions (ETags)
+  - Managing Timeouts, Retry Counts, and Exponential Backoff
+  - Distinguishing Full Byte Transfer from Successful Data Processing
+  - Using Checksums to Detect Payload Corruption in Transit
+  - Managing Delivery Acknowledgments Without Triggering Duplicate Imports
+  - Securing Transfer Authentication and Pre-Signed URL Expirations
+- level1: Reconciliation and Acceptance
+  level2:
+  - Designing End-to-End Verification Invariants from Source to Target
+  - Reconciling File Counts, Part Counts, and Record Counts
+  - Reconciling Monetary Totals, Quantities, and Business Aggregates
+  - Distinguishing Byte-Level Checksums from Semantic Data Equivalence
+  - Key-Based Diffing to Detect Missing, Extra, and Mismatched Records
+  - Checking for Dropped or Multiplied Rows After Joins
+  - Verifying Accounting Identities Between Accepted and Rejected Records
+  - Round-Trip Export-then-Import Verification Under Lossless Rules
+  - Handling Ordering, Normalization, and Defaults During Comparisons
+  - Archiving Acceptance Evidence Alongside Specification Versions
+- level1: Jobs and Progress
+  level2:
+  - 'Designing Job States: Queued, Running, Completed, Failed, and Canceled'
+  - Distinguishing Request Acceptance from Asynchronous Job Completion
+  - Linking Correlation IDs Across Requests, Files, and Execution Runs
+  - Tracking Progress by Bytes, Records, and Pipeline Stage
+  - Representing Progress When Total Record Count Is Unknown
+  - Managing Job Ownership and Preventing Concurrent Processing of the Same Batch
+  - Designing Schedules and Concurrency Limits Across Jobs
+  - Separating Execution Status from Business Data Outcomes
+  - Canceling Jobs at Safe Checkpoints and Handling Already-Written Data
+  - Managing Retention Lifetimes for Job Results and Downloadable Artifacts
+  - Persisting Execution History for Auditing and Operations Support
+- level1: Recovery and Reprocessing
+  level2:
+  - Classifying Transient, Data, and Configuration Errors
+  - Designing Retry Policies per Error Category
+  - Choosing Checkpoints by Record, Chunk, File, or Partition
+  - Determining Resume Positions in Multi-Line Record Formats
+  - Verifying Source Files and Configs Are Unchanged Before Resuming
+  - Handling Partially Written Output Files After Interruptions
+  - Re-Importing Rejected Records Without Reprocessing Valid Ones
+  - Recovering When Data Was Persisted but Output Files Were Not Created
+  - Designing Compensation or Recovery When Full Rollback Is Impossible
+  - Backfilling and Reconciling Missing Data Intervals
+  - Validating Data Correctness After Recovery or Re-Runs
+- level1: Performance and Scale
+  level2:
+  - Measuring Throughput, Latency, and Resource Utilization
+  - Pinpointing Bottlenecks Across Read, Parse, Validate, and Write Stages
+  - Tuning Buffer Sizes and Chunk Sizes Using Measurements
+  - Combining Streaming Reads with Batched Database Writes
+  - Reducing Repeated Lookups with Managed Reference Data Caches
+  - Partitioning Data for Parallel Processing Along Independent Boundaries
+  - Preserving Ordering and Correctness Under Parallel Execution
+  - Bounding Memory During Deduplication, Reference Checks, and Error Collection
+  - Evaluating CPU Costs of Compression, Encryption, and Format Conversion
+  - Enforcing Resource Quotas by User, Source, and Job Type
+  - Benchmarking Large Datasets, Skewed Distributions, and Oversized Records
+- level1: Exchange Security
+  level2:
+  - Enforcing Import/Export Permissions and Authorized Data Scopes
+  - Preventing Exports Across Unauthorized Users or Tenants
+  - Filtering and Masking Sensitive Data by Exchange Purpose
+  - Protecting Data in Transit and in Temporary Storage
+  - Managing Credentials for External Sources and Destinations
+  - Preventing Path Traversal and Unsafe Filenames
+  - Bounding Uncompressed Sizes, Record Counts, and Expansion Ratios
+  - Preventing Formula Injection and Active Content in Spreadsheets
+  - Configuring Parsers to Block Unauthorized External Resource Access
+  - Validating Remote URLs to Prevent SSRF Against Internal Resources
+  - Minimizing Sensitive Data Exposure in Logs and Error Reports
+  - Managing Retention Policies, File Deletion, and Download Authorization
+- level1: Testing
+  level2:
+  - Designing Golden Datasets with Deterministic Import/Export Outcomes
+  - Testing Special Characters, Unicode, and Multiple Encodings
+  - Testing Nulls, Empty Values, and Missing Columns
+  - Testing Boundary Numbers, Decimal Precision, and Timezone-Aware Dates
+  - Testing Multi-Line Records and Truncated Files
+  - Testing Schema Versions and Mapping Configurations
+  - Testing Idempotency Under Retries and Repeated Executions
+  - Testing Partial Success and Transaction Boundaries
+  - Testing Network Interruptions, Disk Full, and Job Cancellation
+  - Testing Bidirectional Export-Import Round-Trips and Invariants
+  - Testing File Compatibility in Actual Consumer Applications
+  - Testing Performance, Memory Bounds, and Resource Quotas
+  - Security Testing with Malicious Files, Paths, and Untrusted Payloads
+- level1: Operational Monitoring
+  level2:
+  - Structured Logging with Job IDs, Sources, and Data Versions
+  - Tracking Counts of Read, Written, Skipped, and Rejected Records
+  - Tracking Duration per Import/Export Stage
+  - Distinguishing Source, Format, Business, and Infrastructure Errors
+  - Designing Metrics for Latency, Success Rate, and Throughput
+  - Detecting Hung Jobs, Stalled Sources, and Unavailable Targets
+  - Designing Actionable Alerts Based on Impact
+  - Limiting Sensitive Sample Data in Logs and Metrics
+  - Tracing a Single Record from Source File to Target Store
+  - Tracking History of Configurations, Specs, and Application Versions
+  - Writing Incident Runbooks and Post-Recovery Verification Steps
+- level1: Java Implementation
+  level2:
+  - Designing Modular Readers, Parsers, Mappers, and Writers
+  - Designing Strongly Typed Source Record and Processing Result Models
+  - Reading and Writing with java.nio.file, InputStream, and Reader
+  - Managing Resources Safely with try-with-resources
+  - Handling Paths, Temp Files, and Atomic File Publication
+  - Reading and Writing CSV Using Spec-Compliant Parser Libraries
+  - Streaming JSON Reads and Writes with Jackson
+  - Event-Driven XML Reads and Writes with StAX
+  - Memory-Bounded Excel Reads and Writes with Apache POI
+  - Batched Database Reads and Writes with JDBC
+  - Separating Format and Mapping Configs from Orchestration Logic
+  - Unit Testing Individual Components with JUnit and Golden Fixtures
+- level1: Application Integration
+  level2:
+  - Designing Import Requests Combining Files, Options, and Error Policies
+  - Designing Synchronous Responses vs. Async Job Acceptance Responses
+  - Designing Data Preview and Interactive Column Mapping Flows
+  - Publishing Import Summaries, Counts, and Downloadable Error Files
+  - Designing Export Requests with Filters and Permitted Field Selection
+  - Delivering Exports via Direct Streams or Time-Limited URLs
+  - Setting Download Filenames and Content-Type Headers Safely
+  - Enforcing Upload, Download, and Concurrent Job Limits
+  - Enforcing Ownership Checks on Progress Queries and Job Cancellations
+  - Decoupling User Interfaces from the Import/Export Engine
+  - Coordinating Business Transactions with Import/Export Requests
+- level1: Operations and Change
+  level2:
+  - Validating New Formats and Rules with Staging/Test Feeds
+  - Managing Import Templates Alongside App and Spec Versions
+  - Communicating Format Changes to Data Producers and Consumers
+  - Supporting Dual-Version Transitions Between Data Schemas
+  - Planning Initial Bulk Loads and Subsequent Incremental Runs
+  - Running Game Days for Malformed Files, Network Loss, and Disk Limits
+  - Verifying Recovery Capabilities Before Scaling Volume
+  - Running Periodic Reconciliation Between Source and Imported Data
+  - Managing Retention Lifetimes for Originals, Error Reports, and Outputs
+  - Reviewing Operational Costs and Optimizing Exchange Workflows
+- level1: Capstone Projects
+  level2:
+  - Designing Exchange Specs for Customers, Products, and Orders
+  - Importing CSVs with Quoting Errors, Mixed Encodings, and Missing Data
+  - Importing Multi-Sheet Excel Files with Formulas and Long IDs
+  - Importing Large JSON Lines Files via Streaming
+  - Mapping Reference Data and Validating Parent-Child Relationships
+  - Persisting Chunks Under a Partial-Success Policy
+  - Preventing Duplicates When the Same Batch Is Re-Submitted and Re-Run
+  - Exporting Consistent Snapshots While Live Updates Continue
+  - Splitting Exports, Generating Manifests, and Verifying Control Totals
+  - Simulating Mid-Run Failures and Resuming from Safe Checkpoints
+  - Generating Actionable Error Reports for Correction and Re-Import
+  - End-to-End Testing for Correctness, Security, and Performance
+  - Accepting the Exchange Deliverable Against Business Requirements

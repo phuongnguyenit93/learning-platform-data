@@ -1,0 +1,442 @@
+menu:
+- level1: Orientation
+  level2:
+  - What Caching Is and Which Problems It Solves
+  - Data Flow Among Caller, Cache, and System of Record
+  - Distinguishing a Cache from a Primary Store, Buffer, and Data Replica
+  - 'Core Terminology: Key, Value, Cache Entry, Cache Hit, and Cache Miss'
+  - 'Cache Entry Lifecycle: Load, Read, Update, Expiration, and Eviction'
+  - Why Every Cache Introduces a Data Synchronization Problem
+  - Balancing Performance, Data Freshness, and Availability
+  - When to Use a Cache and When to Avoid It
+  - Map of Cache Types Across Application and Infrastructure Layers
+  - Learning Path from a Simple Cache to Multi-Tier Architectures
+- level1: Data Scope
+  level2:
+  - Identifying Bottlenecks Before Deciding to Add a Cache
+  - Recognizing Read-Heavy and Infrequently Changing Data
+  - Evaluating Access Skew and Hot Working Sets
+  - Defining Business Tolerance for Stale Data
+  - 'Choosing the Caching Unit: Object, Query Result, Page, or Collection'
+  - Caching Computed Results vs. Caching Raw Retrieved Data
+  - 'Choosing Scope: Per-Request, Per-Session, Per-Process, or System-Wide'
+  - Distinguishing Shared Data from User-Specific Data
+  - Evaluating Cache Value by Data Recomputation or Retrieval Cost
+  - Defining Data Ownership, Source of Truth, and Sync Responsibilities
+  - Setting Latency, Source-Load, and Resource-Limit Targets
+- level1: Keys and Values
+  level2:
+  - Designing Deterministic Keys from Identifiers and Query Parameters
+  - Normalizing Parameter Order, Data Types, and Default Values
+  - Including Locale, Timezone, and Access Context in Keys When Needed
+  - Namespacing Keys by Application, Environment, and Domain
+  - Isolating Keys by Tenant and User
+  - Versioning Keys Alongside Data Schema Changes
+  - Choosing Direct vs. Hashed Keys and Managing Collision Risk
+  - Distinguishing Cache Miss, Null Value, Empty Result, and Load Failure
+  - Choosing Value Structure and Serialization Format
+  - Bounding Key Size, Value Size, and Entry Count
+  - Avoiding Mutable Objects After Insertion into the Cache
+  - Storing Timestamps and Source Versions for Freshness Checks
+  - Designing Backward Compatibility for Cache Value Schema Changes
+- level1: Lookup and Loading
+  level2:
+  - Read Flow Under the Cache-Aside Pattern
+  - Read Flow Under the Read-Through Pattern
+  - Sequence of Checking the Cache, Loading from Source, and Storing Results
+  - Synchronous Lookups vs. Asynchronous Data Loading
+  - Single-Key Loading vs. Batch Loading
+  - Coalescing Duplicate In-Flight Key Loads Within a Process
+  - Choosing Lazy Loading vs. Eager Preloading by Usage Pattern
+  - Handling Non-Existent Keys with Negative Caching
+  - Setting Short Lifetimes for Negative Cache Entries
+  - Distinguishing Not-Found Results from Transient Source Errors
+  - Designing Cache-Bypass and Force-Refresh Paths
+  - Comparing Read Strategies by Latency and Complexity
+- level1: Write Strategies
+  level2:
+  - Updating the Source and Invalidating the Cache in Cache-Aside
+  - Write-Through Strategy and Synchronous Write Responsibilities
+  - Write-Behind Strategy and Deferred Write Queues
+  - Write-Around Strategy for Infrequently Re-Read Data
+  - Choosing Between Updating a Cached Value and Deleting the Entry on Write
+  - Comparing Source-First vs. Cache-First Write Ordering
+  - Handling Source Write Success Followed by Cache Write Failure
+  - Distinguishing Cache Write Acknowledgment from Durability Guarantees
+  - Preserving Ordering and Idempotency in Deferred Writes
+  - Coalescing Multiple Writes and Trade-offs with Lost Updates
+  - Selecting a Write Strategy Based on Consistency and Durability Needs
+  - Designing Reconciliation Mechanisms When Source and Cache Diverge
+- level1: TTL and Expiration
+  level2:
+  - Time to Live (TTL) and Age Limits for a Cache Entry
+  - Expiration After Write vs. Expiration After Access
+  - Logical Expiration vs. Physical Memory Reclamation Timing
+  - Designing Fixed TTLs vs. Per-Entry Variable TTLs
+  - Deriving TTLs from Business Requirements and Change Frequency
+  - Impact of Extending TTL on Read or Update
+  - Soft Refresh Thresholds vs. Hard Expiration Cutoffs
+  - Adding Jitter to TTLs to Prevent Synchronized Expiration
+  - Handling Time Boundaries, Clock Skew, and TTL Units
+  - Policies for Serving Stale Data After Expiration
+  - Evaluating Trade-offs Among Short TTLs, Hit Rate, and Source Load
+  - Auditing Cache Entries Configured Without Expiration
+- level1: Capacity and Eviction
+  level2:
+  - Distinguishing Expiration from Capacity-Based Eviction
+  - Bounding Caches by Entry Count, Byte Size, or Weight
+  - Least Recently Used (LRU) Eviction Policy
+  - Least Frequently Used (LFU) Eviction Policy
+  - FIFO and Random Eviction Policies
+  - Combining Recency and Frequency in Admission/Eviction
+  - Cache Admission Policies and Preventing Cache Pollution
+  - Impact of One-Time Scans Over Large Datasets
+  - Estimating Object Size and Metadata Overhead
+  - Handling Oversized Entries Exceeding Limits
+  - Partitioning Capacity Across Data Categories
+  - Monitoring and Tuning Eviction Policies Under Real Workloads
+- level1: Invalidation
+  level2:
+  - Determining When a Cached Result Becomes Stale
+  - Key-Level and Key-Group Invalidation
+  - Region-Wide Cache Invalidation and Blast Radius
+  - Tracking Dependencies Between Source Records and Derived Entries
+  - Invalidating Lists, Paginated Results, and Search Queries
+  - Using Key-Namespace Versioning to Replace a Data Generation
+  - Event-Driven Invalidation on Business State Changes
+  - Consuming Source Changes via Change Data Capture (CDC)
+  - Designing Idempotent Invalidation Event Handlers
+  - Handling Delayed, Lost, and Out-of-Order Invalidation Events
+  - Combining Active Invalidation with Fallback TTLs
+  - Cleaning Up Unreferenced Keys After Namespace Version Bumps
+  - Understanding Limitations of Delayed Double-Delete Patterns
+- level1: Data Consistency
+  level2:
+  - Strong Consistency vs. Eventual Consistency in Cache Design
+  - Defining Acceptable Staleness Windows per Business Flow
+  - Read-Your-Own-Writes Guarantees for Users
+  - Monotonic Reads and Preventing Regression to Older Versions
+  - Race Conditions Between Source Loads and Cache Invalidation
+  - Race Conditions Between Concurrent Updates to the Same Key
+  - Using Data Versions to Reject Stale Overwrites
+  - Using Tombstones to Prevent Deleted Data from Reappearing
+  - Impact of Reading from Lagging Database Replicas
+  - Evaluating Limitations of TTLs for Consistency Guarantees
+  - Handling Related Data Span Across Multiple Cache Keys
+  - Bypassing the Cache for High-Correctness Decisions
+- level1: Transactions
+  level2:
+  - Database Transaction Boundaries and Cache Operations
+  - Why Source Transactions Do Not Automatically Encompass External Caches
+  - Risk of Publishing Uncommitted Data into the Cache Before Commit
+  - Invalidating or Updating the Cache After Successful Commit
+  - Handling Rollbacks and Cache Entries Created Inside a Transaction
+  - Long-Running Transactions and Reading from the Cache Mid-Transaction
+  - Post-Commit Event Publishing and Process-Crash Limitations
+  - Transactional Outbox Pattern for Reliable Cache Synchronization
+  - Idempotency, Retries, and Reconciliation for Post-Commit Updates
+  - Verifying Cache Behavior Under Source Isolation Levels
+- level1: Concurrency
+  level2:
+  - Thread Safety vs. Atomicity of the Entire Load Flow
+  - Why Check-Then-Put Triggers Duplicate Source Loads
+  - Per-Key Locking vs. Cache-Wide Locking
+  - Coalescing Concurrent Loads with Single-Flight
+  - Sharing Load Results or Failures Across Concurrent Callers
+  - Request Cancellation, Wait Timeouts, and Cleaning Up Hung Loads
+  - Conditional Updates and Version Comparisons
+  - Preventing Stale In-Flight Loads from Writing After Invalidation
+  - 'Distributed Locks: Ownership, Lease Duration, and Release'
+  - Why an Expired Lock Does Not Prevent a Stale Writer
+  - Role of Fencing Tokens When Supported by Target Resources
+  - Minimizing Lock Scope and Avoiding Cross-Key Deadlocks
+- level1: Overload Protection
+  level2:
+  - Cache Stampede (Dogpiling) on Concurrent Key Reloads
+  - Cache Avalanche from Mass Simultaneous Key Expirations
+  - Cache Penetration from Repeated Queries for Missing Keys
+  - Hot Key Contention on Single Heavily Accessed Entries
+  - Combining Single-Flight with Concurrency Caps on Source Loads
+  - Spreading Expirations Using Randomized TTL Jitter
+  - Probabilistic or Popularity-Based Early Refresh
+  - Serving Stale Values While Refreshing When Permitted
+  - Negative Caching and Filtering Invalid Key Patterns
+  - Using Bloom Filters and Understanding False-Positive Trade-offs
+  - Rate Limiting and Concurrency Throttling Toward the Source
+  - Designing Backoff Retries Without Amplifying Downstream Load
+- level1: Data Refresh
+  level2:
+  - Distinguishing Refresh, Reload, Preload, and Warm-Up
+  - Scheduled Refresh vs. Access-Triggered Refresh
+  - Decoupling Refresh Start Time from Hard Expiration
+  - Preloading Popular Key Sets at Startup
+  - Selective Warm-Up After Deployments or Version Rollouts
+  - Throttling Rate and Capacity During Preloading
+  - Preventing Multiple Instances from Warming the Same Dataset
+  - Retaining Stale Data vs. Evicting Entries When Refresh Fails
+  - Preventing Stale Refresh Results from Overwriting Newer Versions
+  - Measuring Warm-Up Effectiveness via Preloaded Key Utilization
+- level1: Multi-Tier Caching
+  level2:
+  - In-Process L1, Shared L2, and System-of-Record Architecture
+  - Designing Read Paths Across Hit and Miss Combinations per Tier
+  - Placing Data per Tier by Entry Size and Access Frequency
+  - Coordinating TTLs Across Tiers and Bounding Total Staleness
+  - Propagating Invalidations from the Shared Tier to L1
+  - Handling Processes That Miss Invalidation Broadcasts
+  - Consistency When Requests Traverse Multiple Cache Versions
+  - Designing Near-Cache Architectures Close to the Application
+  - Using Versions or Freshness Checks When Reading L1
+  - Measuring Per-Tier Hit Rates and Overall Hit Rate
+  - Evaluating Cost and Complexity Before Adding Another Cache Tier
+- level1: Distributed Caching
+  level2:
+  - Comparing In-Process Caches with Shared Remote Caches
+  - Distinguishing Data Sharding from Data Replication
+  - Key Distribution via Hashing and Consistent Hashing
+  - Impact of Adding Nodes, Removing Nodes, and Rebalancing
+  - Impact of Network Latency and Round-Trip Counts
+  - Selecting Cache Placement Across Availability Zones and Regions
+  - Replication, Failover, and Potential Cache Data Loss
+  - Consistency vs. Availability Trade-offs During Network Partitions
+  - Per-Node and Per-Shard Limits on Atomic Operations
+  - Designing Batch Reads When Keys Span Multiple Nodes
+  - Avoiding Oversized Keys and Hot Shards
+  - Defining Application Behavior During Cache Cluster Topology Changes
+- level1: Performance and Cost
+  level2:
+  - Calculating Hit Rate, Miss Rate, and Origin Offload Ratio
+  - Estimating Average Latency from Hit and Miss Costs
+  - Analyzing Tail Latency Instead of Relying Only on Averages
+  - Measuring Serialization, Compression, and Network Transfer Costs
+  - Comparing One Large Read vs. Many Small Reads
+  - Distinguishing Command Pipelining, Parallelism, and Atomicity
+  - Sizing Memory for Active Working Sets and Headroom
+  - Sizing Source Capacity for Cold Caches and Full Cache Loss
+  - Measuring Cache Impact on Garbage Collection and CPU
+  - Weighing Cache Operational Cost Against Source Load Reduction
+  - Identifying Thresholds Where Caching Slows the System Down
+- level1: In-JVM Caching
+  level2:
+  - Illustrating Simple Caches with Maps and Their Limitations
+  - ConcurrentHashMap Guarantees and the Lack of Built-In TTL
+  - Designing Capacity Bounds and Expired-Entry Cleanup
+  - Heap Object Overhead and Garbage Collection Pressure
+  - Strong, Weak, and Soft References in Cache Management
+  - Sharing a Cache Safely Across Threads in a Process
+  - Why Replicated Application Instances Diverge in Local Caches
+  - Preventing Exposure of Mutable Cached Object References
+  - Synchronizing Loaders and Handling Computation Exceptions
+  - Managing Background Scheduler and Cleanup Task Lifecycles
+  - Choosing Proven Cache Libraries Over Custom Complex Implementations
+- level1: Caffeine
+  level2:
+  - Role of Caffeine and Local Caching Scope
+  - Initializing Cache and Using get, put, and invalidate Operations
+  - On-Demand Loading with LoadingCache
+  - Asynchronous Loading with AsyncCache and AsyncLoadingCache
+  - Bounding Capacity with maximumSize and maximumWeight
+  - Configuring expireAfterWrite, expireAfterAccess, and Custom Expiry
+  - Refreshing with refreshAfterWrite and Interaction with Expiration
+  - Coalescing Same-Key Loads and Limitations Across Multiple JVMs
+  - Monitoring Stats, Eviction Listeners, and Loader Failures
+  - Managing Executors and Resources for Asynchronous Tasks
+  - Testing Time-Dependent Behavior with Ticker Instead of Sleeping
+  - Evaluating Configuration Choices Based on Data Characteristics
+- level1: Redis for Caching
+  level2:
+  - Role of Redis in Remote Caching Architectures
+  - Selecting Redis Data Types for a Cache Entry
+  - Writing Values with TTL in a Single Atomic Operation
+  - Reading, Deleting, and Inspecting Key TTLs
+  - Distinguishing Non-Existent Keys from Empty Values
+  - Designing Key Namespaces and Serialization Formats
+  - Using Connections, Connection Pools, and Timeouts
+  - Batching Commands with Pipelining and Atomicity Limits
+  - Conditional Operations, Redis Transactions, and Lua Scripts
+  - Managing Memory with maxmemory and Eviction Policies
+  - Distinguishing Key Eviction, Expiration, and Out-of-Memory Errors
+  - Restricting Key Scans and Mass Deletions in Production
+- level1: Distributed Redis
+  level2:
+  - Redis Replication and Stale-Read Lag from Replicas
+  - Role of Redis Sentinel in Failure Detection and Failover
+  - Sharding with Redis Cluster and Hash Slot Mapping
+  - Hash Tags and Multi-Key Operations Requiring the Same Slot
+  - Impact of Failover on Connections and In-Flight Operations
+  - Role of RDB and AOF When Redis Is Used Strictly as a Cache
+  - Impact of Restarts, Recovery, and Replica Synchronization
+  - Client-Side Caching and Key Invalidation Tracking
+  - Limitations of Pub/Sub and Keyspace Notifications
+  - Designing Distributed Locks on Redis and Safety Boundaries
+  - Detecting Hot Keys, Big Keys, and Shard Imbalances
+  - Evaluating Redis Cluster vs. Local Caching or Memcached
+- level1: Spring Cache
+  level2:
+  - Role of the Spring Cache Abstraction and Underlying Providers
+  - CacheManager, Cache, and Mapping Cache Names
+  - Using @Cacheable to Store Method Results
+  - Using @CachePut When the Method Must Always Execute
+  - Using @CacheEvict to Remove Single Entries or Entire Regions
+  - Combining Multiple Cache Operations with @Caching
+  - Designing Keys with key, SpEL, and KeyGenerator
+  - Distinguishing condition from unless Predicates
+  - Using sync and Verifying Provider Support
+  - Proxy Limitations, Self-Invocation, and Internal Calls
+  - Behavior When Methods Return null or Throw Exceptions
+  - Provider-Dependent TTL and Eviction Capabilities
+- level1: Spring Integration
+  level2:
+  - Environment-Specific Cache Configuration in Spring Boot
+  - Integrating CaffeineCacheManager for Local Caching
+  - Integrating RedisCacheManager for Shared Caching
+  - Configuring Multiple CacheManagers and Selecting via CacheResolver
+  - Configuring Per-Cache TTLs, Key Prefixes, and Serializers
+  - Coordinating Caching with @Transactional Boundaries
+  - Handling Cache Failures via CacheErrorHandler per Business Rules
+  - 'Async and Reactive Methods: Verifying Support by Version'
+  - Controlling Provider Capacity, Connections, and Thread Pools
+  - Placing Cache Logic at Appropriate Service Boundaries
+  - Separating Cache Infrastructure Config from Business Rules
+  - Verifying Integration Behavior Across Multi-Process Applications
+- level1: HTTP Caching
+  level2:
+  - Distinguishing Application Data Caching from HTTP Response Caching
+  - Browser Caches, Shared Proxies, and CDNs
+  - Controlling Cacheability and Freshness with Cache-Control
+  - Distinguishing no-cache, no-store, private, and public
+  - Roles of max-age, s-maxage, Age, and Expires
+  - Revalidation with ETag and If-None-Match
+  - Revalidation with Last-Modified and If-Modified-Since
+  - 304 Not Modified Responses and Reusing Stored Representations
+  - Vary Headers and Keying Cache Entries by Response Variants
+  - Caching Authenticated Responses and Personalized Data
+  - Serving Stale Content with stale-while-revalidate and stale-if-error
+  - CDN Content Invalidation and Asset Versioning
+  - Preventing Conflicts Between HTTP TTLs and Application Cache TTLs
+- level1: Query Caching
+  level2:
+  - Distinguishing Application Caches from Internal Database Buffer Pools
+  - Entity Caching by ID vs. Query Result Caching
+  - Designing Keys for Filters, Sorting, and Pagination
+  - Invalidating Query Results When Member Records Change
+  - Caching Counts, Aggregations, and Derived Data
+  - Trade-offs Between Caching Full Objects and Caching ID Lists
+  - ORM First-Level Cache and Persistence Context Scope
+  - ORM Second-Level Cache and Cross-Session Coordination
+  - ORM Query Cache and Its Relationship with the Entity Cache
+  - Risks of Caching Entities with Lazy-Loaded Associations
+  - Handling Data Updates Made Outside the Application or ORM
+  - Recognizing When Query and Index Optimization Beats Adding a Cache
+- level1: Domain Design
+  level2:
+  - Caching Reference Catalogs and Configuration Data
+  - Caching User Profiles with Authorization Context
+  - Caching List Pages and Search Results
+  - Caching Aggregated Data for Reports and Dashboards
+  - Caching Heavy Deterministic Computations
+  - Caching Responses from External Services
+  - Managing Freshness for Pricing, Promotions, and Inventory
+  - Caching Permissions and Enforcing Timely Access Revocation
+  - Selecting Tolerable Staleness per Business Flow
+  - Keeping Critical Transactional Decisions at the Authoritative Source
+  - Building a Matrix of Keys, TTLs, Invalidation, and Fallbacks
+  - Choosing Local, Redis, HTTP, or Hybrid Caching per Use Case
+- level1: Fault Tolerance
+  level2:
+  - Distinguishing Cache Errors from Normal Cache Misses
+  - Choosing Fail-Open to Source vs. Fail-Closed When the Cache Fails
+  - Setting Timeouts for Cache Connections and Operations
+  - Circuit Breaking When a Cache Fails Repeatedly
+  - Isolating Resources with Bulkheads and Concurrency Limits
+  - Bounded Retries and Idempotency Verification
+  - Serving Stale Data on Errors Within Clear Business Limits
+  - Preventing Full Traffic Overload on the Source During Cache Outages
+  - Handling Corrupted or Undeserializable Cache Payloads
+  - Handling Partial Cache Loss or Full Cache Flushes
+  - Gradual Recovery and Controlled Warm-Up After Incidents
+  - Operating Procedures When Both the Cache and Source Are Slow
+- level1: Security
+  level2:
+  - Classifying Sensitive Data Before Storing It in a Cache
+  - Excluding Secrets and Unnecessary PII from Cache Keys
+  - Preventing Cross-User and Cross-Tenant Cache Reads
+  - Enforcing Authorization Checks at the Cache Consumption Boundary
+  - Purging Cached Data Upon Permission Revocation or PII Deletion
+  - Securing Cache Connections with Authentication, Authorization, and TLS
+  - Mitigating Untrusted Data Deserialization Risks
+  - Preventing Input-Driven Unbounded Key Creation
+  - Recognizing and Preventing Cache Poisoning
+  - Risks of Shared HTTP Caches Serving Personalized Responses
+  - Redacting Sensitive Data in Logs, Traces, and Admin Dashboards
+  - Managing Cache-Purge Permissions and Operational Audit Logs
+- level1: Observability
+  level2:
+  - Tracking Hits, Misses, Loads, Evictions, and Expirations
+  - Distinguishing Request Hit Ratio from Byte Hit Ratio
+  - Measuring Read, Write, Load, and Refresh Latencies
+  - Tracking Errors, Timeouts, and Fallback Executions
+  - Measuring Data Staleness and Version Mismatch Detections
+  - Monitoring Memory Usage, Connections, and Task Queues
+  - Detecting Hot Spots by Cache Region or Key Group
+  - Avoiding Per-Key Metric Labels That Cause High Cardinality
+  - Correlating Distributed Traces Across App, Cache, and Source
+  - Alerting Based on User Impact and Source Load
+  - Building Dashboards for Steady State, Cold Cache, and Incident Modes
+- level1: Testing
+  level2:
+  - Testing Cache Hit, Cache Miss, and Load Failure Paths
+  - Testing Key Generation Across Parameters, Permissions, and Tenants
+  - Testing TTL Behavior with a Controllable Clock
+  - Testing Eviction When Reaching Capacity Limits
+  - Testing Invalidation After Writes, Deletes, and Rollbacks
+  - Testing Race Conditions Between Loads and Source Updates
+  - Testing Load Coalescing and Concurrency Caps for the Same Key
+  - Testing Multi-Process Behavior with a Shared Cache
+  - Testing Serialization and Cross-Version Compatibility
+  - Integration Testing Redis in Isolated Environments
+  - Load Testing with Realistic Access Distributions and Payload Sizes
+  - Testing Network Faults, Failover, and Cache Loss
+  - Verifying Cache-to-Source Consistency Without Overloading the Source
+- level1: Operations
+  level2:
+  - Separating Capacity, TTL, and Connection Settings by Environment
+  - Managing Cache Region Lifecycles and Naming Conventions
+  - Rolling Out Value Schema Changes Incrementally
+  - Coordinating Old and New Versions During Deployments
+  - Preparing Rollback Plans for Key or Serializer Changes
+  - Controlled Warm-Up Before Ramping Traffic
+  - Invalidating by Key Group Instead of Reflexive Full Flushes
+  - Defining Authorization and Procedures for Manual Cache Purges
+  - Upgrading Cache Infrastructure and Libraries Safely
+  - Capacity Planning and Handling Data Growth
+  - Writing Runbooks for Cache Outages, Hot Keys, and Stale Data
+  - Periodically Reviewing Caches That No Longer Deliver Value
+- level1: Design Anti-Patterns
+  level2:
+  - Using a Cache to Mask Unmeasured Slow Queries
+  - Treating a High Hit Ratio as Proof of Overall System Speed
+  - Applying Identical TTLs to All Data Categories
+  - Leaving Cache Capacity or Key Counts Unbounded
+  - Omitting Context from Keys and Serving Wrong Data
+  - Caching Mutable Objects or Live ORM Entities Directly
+  - Caching Transient Errors Too Long via Negative Caching
+  - Assuming Post-Write Deletion Eliminates All Race Conditions
+  - Treating Distributed Locks as Absolute Correctness Guarantees
+  - Flushing the Entire Cache and Triggering a Source Stampede
+  - Caching Strictly Fresh Data Without Verification Mechanisms
+  - Adding Cache Tiers Before Solving Synchronization and Observability
+- level1: Capstone Projects
+  level2:
+  - Building a Bounded Cache for Reference Catalog Data
+  - Comparing Local Cache-Aside with Shared Redis Caching
+  - Designing Keys for Search, Sorting, and Pagination
+  - Experimenting with TTL, Refresh, and Tolerable Staleness
+  - Reproducing and Fixing a Post-Invalidation Load Race Condition
+  - Coalescing Concurrent Requests and Verifying Source Load Reduction
+  - Coordinating Source Transactions with Post-Commit Invalidation Events
+  - Implementing L1 and L2 Caches with Bounded Staleness
+  - Designing Safe HTTP Caching for Personalized Responses
+  - Simulating Redis Outages and Protecting the Database from Overload
+  - Running a Dual-Version Deployment with Differing Cache Schemas
+  - Completing the Design Record, Load Test Report, and Operations Runbook

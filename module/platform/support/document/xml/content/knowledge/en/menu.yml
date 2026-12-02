@@ -1,0 +1,482 @@
+menu:
+- level1: XML Overview
+  level2:
+  - What XML is, what problems it solves, and where it is used
+  - Documents, elements, attributes, and the XML tree
+  - From business data to your first XML document
+  - Data-oriented XML vs. document-oriented XML
+  - Differences between XML, HTML, JSON, and YAML
+  - Relationships among XML, Namespace, XSD, XPath, and XSLT
+  - 'Processing approaches in Java: DOM tree, SAX events, StAX streaming, and object mapping'
+  - Prerequisites, required Java knowledge, and practice roadmap
+  - Scope of XML document processing and boundaries with SOAP, SVG, and Office Open XML
+- level1: XML Syntax
+  level2:
+  - 'XML declaration: version, encoding, and standalone'
+  - Root element and the single-root rule per document
+  - Opening tags, closing tags, and self-closing elements
+  - Naming rules, case sensitivity, and element nesting
+  - 'Attributes: quotes, unique names, and values'
+  - Text, child elements, and mixed content
+  - Comments and syntax restrictions
+  - Processing instructions and the xml-stylesheet declaration
+  - Reserved characters and built-in entities
+  - Decimal and hexadecimal character references
+  - 'CDATA: purpose, limitations, and relationship with regular text'
+  - 'Well-formed vs. valid: two distinct levels of validity'
+- level1: Character Encoding
+  level2:
+  - Bytes, Unicode characters, and encoding declarations
+  - UTF-8, UTF-16, and the Byte Order Mark (BOM)
+  - Detecting encoding when reading XML from a byte stream
+  - 'InputStream and Reader: who is responsible for decoding'
+  - Writing Vietnamese XML, combining marks, and non-BMP characters
+  - Valid characters, control characters, and illegal character errors in XML
+  - Whitespace, line endings, and attribute-value normalization
+  - xml:space and whitespace-preservation requirements
+  - Distinguishing missing elements, empty elements, and whitespace-only text
+  - Identifying and fixing encoding declaration mismatches
+  - 'XML 1.0 and XML 1.1: differences and compatibility conditions'
+- level1: XML Namespaces
+  level2:
+  - Name collisions and the role of XML Namespaces
+  - Declaring xmlns, prefixes, and scope of effect
+  - 'Qualified names: namespace URI and local name'
+  - Default namespace for elements
+  - Why attributes do not inherit the default namespace
+  - Overriding and resetting namespaces in child elements
+  - Namespace URIs as identifiers, not default retrieval locations
+  - Different prefixes sharing the same namespace URI
+  - Reserved prefixes xml and xmlns
+  - QName in node names and in data values
+  - XML Schema namespaces and xsi:schemaLocation
+  - Designing stable namespaces when integrating multiple systems
+- level1: Document Design
+  level2:
+  - Choosing elements vs. attributes for each type of information
+  - Modeling lists, repeating elements, and wrapper elements
+  - Representing nested structures and reference relationships
+  - Distinguishing missing, empty, default, and xsi:nil values
+  - Representing numbers, booleans, dates/times, timezones, and binary data
+  - Element ordering and data contract stability requirements
+  - Naming, recording units of measurement, and documenting field semantics
+  - Separating business data from presentation data
+  - Mixed content for documents combining text and markup
+  - Designing extensibility and extension data regions
+  - Document versioning and compatibility when adding, changing, or removing fields
+- level1: DTD and Entities
+  level2:
+  - What DTD is and when legacy formats must be read
+  - DOCTYPE, internal subset, and external subset
+  - Declaring ELEMENT, EMPTY, ANY, and mixed content
+  - 'Content models: sequence, choice, and occurrence indicators'
+  - Declaring ATTLIST, attribute types, and default values
+  - ID, IDREF, IDREFS, and reference constraints
+  - General entities, parameter entities, and entity references
+  - Internal entities, external entities, and relationship with standalone
+  - Notations and unparsed entities at a recognition level
+  - DTD limitations with data types and namespaces
+  - DOCTYPE risks and enabling DTD only when necessary
+- level1: XSD Basics
+  level2:
+  - Role of XML Schema and structure of an .xsd file
+  - xs:schema, targetNamespace, and document namespaces
+  - Declaring global elements and local elements
+  - Simple types, complex types, and built-in data types
+  - xs:sequence, xs:choice, and xs:all
+  - minOccurs, maxOccurs, and repeating elements
+  - Declaring attributes, use, default, and fixed
+  - 'Restriction: enumeration, pattern, length, and value ranges'
+  - Numeric, boolean, and date/time types and valid representations
+  - nillable and xsi:nil vs. missing or empty elements
+  - elementFormDefault and attributeFormDefault
+  - Documenting schemas with xs:annotation and xs:documentation
+  - Reading validation errors when a document fails XSD
+- level1: Advanced XSD
+  level2:
+  - Naming types and reusing via type, ref, group, and attributeGroup
+  - Type inheritance using extension and restriction
+  - simpleContent, complexContent, and mixed content
+  - List and union for simple data types
+  - 'xs:include and xs:import: reusing within the same or across namespaces'
+  - xs:key, xs:unique, and xs:keyref
+  - Abstract types, substitutionGroup, and xsi:type
+  - xs:any, xs:anyAttribute, and processContents
+  - Designing multi-file schemas and handling relative paths
+  - Assessing XSD compatibility when contracts change
+  - XSD 1.0, XSD 1.1, and processor support
+  - Distinguishing XSD constraints from business rules
+  - Introducing Schematron and choosing it when XSD is insufficient
+- level1: Java XML and JAXP
+  level2:
+  - API map in the JDK java.xml module
+  - JAXP, SPI, and XML processor selection mechanism
+  - Factories for DOM, SAX, StAX, XPath, XSD, and XSLT
+  - Choosing DOM, SAX, or StAX based on size and data access pattern
+  - 'Source and Result: Stream, DOM, SAX, and StAX'
+  - Reading resources from files, classpath, URLs, and streams
+  - systemId, base URI, and resolving relative paths
+  - Distinguishing factory features, attributes, and properties
+  - Configuring security before creating a parser or transformer
+  - XML exceptions and preserving line, column, and source information
+  - Stream ownership, resource closing, and error handling
+  - Distinguishing JDK javax.xml from jakarta.xml.bind
+  - Configuring additional dependencies in a Java 21 project
+- level1: DOM Basics
+  level2:
+  - DocumentBuilderFactory, DocumentBuilder, and creating a Document
+  - Enabling namespace awareness before parsing
+  - Document, Node, Element, Attr, and Text
+  - Parent, child, and sibling relationships and tree traversal
+  - NodeList, NamedNodeMap, and live node collection behavior
+  - Reading node name, localName, namespaceURI, and prefix
+  - Reading attributes with and without namespaces
+  - getTextContent vs. reading individual Text nodes
+  - Finding elements by tag name and by namespace
+  - Whitespace, comments, and CDATA in the DOM tree
+  - ErrorHandler and handling parse errors with location details
+  - 'Practice: reading nested XML documents with DOM'
+- level1: Modifying DOM
+  level2:
+  - Creating a new Document and root element
+  - Creating elements, attributes, and text content
+  - createElementNS and setAttributeNS for namespaced documents
+  - Appending, inserting, replacing, and removing nodes
+  - importNode, adoptNode, and copying nodes across Documents
+  - cloneNode and deep-cloning scope
+  - normalize and handling adjacent Text nodes
+  - Safely traversing and modifying while NodeList changes
+  - Preserving element order during updates
+  - Serializing DOM with Transformer and output properties
+  - Limitations in preserving prefixes, CDATA, whitespace, and original formatting
+  - 'Practice: batch-updating and writing a new document'
+- level1: SAX Parsing
+  level2:
+  - 'Push model: parser emits events to a handler'
+  - SAXParserFactory, SAXParser, XMLReader, and DefaultHandler
+  - startDocument, endDocument, startElement, and endElement
+  - characters may split text across multiple calls
+  - Accumulating text by depth and handling nested elements
+  - Reading Attributes, namespace URI, localName, and qName
+  - Tracking context with a stack and building per-record objects
+  - startPrefixMapping and endPrefixMapping
+  - Locator, ErrorHandler, and location-aware error reporting
+  - LexicalHandler for CDATA, comments, and support limitations
+  - EntityResolver and controlling external resources
+  - Stopping early, skipping branches, and handling per-record errors
+  - 'Practice: aggregating large XML files without building the full tree'
+- level1: Reading with StAX
+  level2:
+  - Pull model and comparison with SAX
+  - XMLInputFactory and pre-read configuration
+  - 'XMLStreamReader: cursor and event loop'
+  - START_ELEMENT, END_ELEMENT, CHARACTERS, and END_DOCUMENT
+  - Reading attributes and namespaces on the current element
+  - getElementText, nextTag, and usage preconditions
+  - Coalescing, CDATA, and text-content fragmentation
+  - XMLEventReader and XMLEvent objects
+  - Skipping branches, reading one record, and keeping cursor alignment
+  - Location, XMLStreamException, and mid-stream data errors
+  - DTD, entities, and StAX security properties
+  - Closing readers, closing streams, and resource limits
+  - 'Practice: sequentially reading large record lists'
+- level1: Writing with StAX
+  level2:
+  - XMLOutputFactory and XMLStreamWriter
+  - Writing declarations, elements, attributes, and ending the document
+  - writeCharacters and character escaping
+  - Writing default namespaces, prefixes, and namespaced attributes
+  - Namespace repairing and controlling output
+  - Writing comments, CDATA, and processing instructions
+  - XMLEventWriter and XMLEventFactory
+  - Copying and filtering events from reader to writer
+  - Flushing, closing the writer, and finalizing XML on errors
+  - Indenting output without corrupting mixed content
+  - 'Practice: streaming XML record output with bounded memory'
+- level1: XPath Basics
+  level2:
+  - XPath tree model, context node, and paths
+  - Absolute paths, relative paths, / and //
+  - Selecting elements, attributes, text(), and node()
+  - Wildcards and node name tests
+  - Predicates on attribute values and element content
+  - position(), last(), and positional semantics in node sets
+  - 'Axes: child, parent, ancestor, descendant, and sibling'
+  - Arithmetic, comparison, logical, and node-set union operators
+  - 'String functions: contains, starts-with, normalize-space, and substring'
+  - count, sum, number, string, and boolean functions
+  - Type coercion in XPath 1.0 and common pitfalls
+  - Namespaces in XPath expressions
+  - XPath 1.0 scope and when newer processors are needed
+- level1: XPath in Java
+  level2:
+  - XPathFactory, XPath, and compiling XPathExpression
+  - Evaluating expressions on a Document or child node
+  - 'XPathConstants and result types: string, number, boolean, node, nodeset'
+  - XPathEvaluationResult and typed evaluation APIs
+  - NamespaceContext for documents with default namespaces
+  - XPathVariableResolver instead of concatenating data into expressions
+  - XPathFunctionResolver and controlling extension functions
+  - Handling empty results, multiple results, and null values
+  - Recompilation, reuse, and thread-sharing limitations
+  - XPath injection and separating expressions from data
+  - Evaluating query cost on large trees
+  - 'Practice: extracting XML data with XPath'
+- level1: XSLT Basics
+  level2:
+  - Stylesheets, source trees, and result trees
+  - xsl:stylesheet, version, and the XSLT namespace
+  - xsl:template, match, and built-in template rules
+  - xsl:apply-templates vs. xsl:for-each
+  - xsl:value-of, xsl:text, and literal result elements
+  - xsl:if, xsl:choose, and xsl:sort
+  - Variables, parameters, scope, and immutability
+  - Named templates, xsl:call-template, and mode
+  - xsl:copy, xsl:copy-of, and identity transformations
+  - xsl:element, xsl:attribute, and dynamic naming
+  - Namespaces in patterns, XPath, and output
+  - xsl:include, xsl:import, and precedence
+  - xsl:output, xsl:strip-space, and xsl:preserve-space
+  - XSLT 1.0 limitations and choosing an alternative XSLT processor
+- level1: XSLT in Java
+  level2:
+  - TransformerFactory, Transformer, and Templates
+  - Compiling stylesheets and reusing Templates
+  - Passing parameters with setParameter
+  - Transforming across StreamSource, DOMSource, SAXSource, and StAXSource
+  - Outputting XML, HTML, or text via Result
+  - 'OutputKeys: encoding, indent, method, and XML declaration'
+  - URIResolver and base URI for include, import, and document()
+  - ErrorListener and classifying warning, error, and fatalError
+  - SAXTransformerFactory and event processing pipelines
+  - Controlling external resources and XSLT extension functions
+  - Isolating Transformer per execution and managing concurrency
+  - 'Practice: XML-to-HTML transformation and version normalization'
+- level1: Validation in Java
+  level2:
+  - SchemaFactory, Schema, and Validator
+  - Compiling XSD from files, classpath, and multiple sources
+  - Validating StreamSource, DOMSource, SAXSource, and StAXSource
+  - Selecting schemas explicitly instead of trusting input schemaLocation
+  - LSResourceResolver for schema include and import
+  - ErrorHandler and collecting multiple errors with line and column
+  - Caching Schema, Validator lifecycle, and concurrency
+  - Controlling ACCESS_EXTERNAL_DTD and ACCESS_EXTERNAL_SCHEMA
+  - ValidatorHandler and validation in a SAX pipeline
+  - Combining structural validation with business checks
+  - 'Practice: reporting user-friendly XSD validation errors'
+- level1: JAXB Basics
+  level2:
+  - Mapping XML and Java objects with Jakarta XML Binding
+  - API, implementation, and dependency setup in Java 21
+  - JAXBContext, Marshaller, and Unmarshaller
+  - '@XmlRootElement, @XmlType, and @XmlAccessorType'
+  - '@XmlElement, @XmlAttribute, and @XmlValue'
+  - Mapping nested objects and collections
+  - '@XmlElementWrapper and list wrapper elements'
+  - Controlling element order with propOrder
+  - Package-level namespaces with @XmlSchema and package-info.java
+  - Missing elements, empty values, required, and nillable
+  - JAXBElement, QName, and types without @XmlRootElement
+  - Configuring encoding, formatted output, and fragments
+  - 'Practice: reading and writing orders with JAXB'
+- level1: Advanced JAXB
+  level2:
+  - XmlAdapter for dates/times, currency, and custom types
+  - Mapping enums, byte[], and binary data
+  - Polymorphism with @XmlSeeAlso, @XmlElements, and xsi:type
+  - '@XmlAnyElement, @XmlAnyAttribute, and extension data'
+  - '@XmlMixed and the mixed content model'
+  - '@XmlID, @XmlIDREF, and object graphs with references'
+  - Callbacks, listeners, and ValidationEventHandler
+  - Attaching Schema during marshalling and unmarshalling
+  - Partial document unmarshalling via StAX
+  - Reusing JAXBContext and managing Marshaller and Unmarshaller
+  - Supplying securely configured sources to JAXB
+  - Migrating javax.xml.bind to jakarta.xml.bind
+  - Recognizing mapping limitations and avoiding XML data loss
+- level1: Code Generation from XSD
+  level2:
+  - 'Schema-first vs. code-first: choosing the canonical contract source'
+  - Generating Java classes from XSD with the XJC tool
+  - 'Generated code structure: ObjectFactory, JAXBElement, and package-info'
+  - Configuring packages, class names, and external binding files
+  - Schema-to-Java type mapping and customizing date/time types
+  - Handling multiple namespaces and dependent schema sets
+  - Generating XSD from Java models and inspecting the output
+  - Integrating code generation into Gradle with generated source directories
+  - Regenerating code without manual edits and managing extensions
+  - Checking diffs when schemas or generator tools change
+- level1: Jackson XML
+  level2:
+  - XmlMapper and the role of Jackson dataformat XML
+  - Reading and writing POJOs and tree models
+  - '@JacksonXmlRootElement and @JacksonXmlProperty'
+  - '@JacksonXmlElementWrapper for wrapped and unwrapped lists'
+  - Attributes, elements, and text with @JacksonXmlText
+  - Namespaces, localName, and prefix control limitations
+  - Date/time types, enums, nulls, and extra module configuration
+  - Unknown elements, missing data, and input tolerance rules
+  - Mixed content and tree model limitations vs. raw XML
+  - Configuring a secure XMLInputFactory for XmlMapper
+  - Choosing Jackson XML vs. JAXB based on the data contract
+  - Round-trip testing and detecting information loss
+- level1: Resource I/O
+  level2:
+  - Files, Path, and organizing XML input and output files
+  - Reading classpath resources when running from IDE and JAR
+  - InputStream, Reader, OutputStream, and Writer
+  - Try-with-resources and stream closing boundaries
+  - systemId, xml:base, and relatively referenced resources
+  - Writing via temporary files and atomic replacement to prevent partial output
+  - Handling empty files, corrupted files, and permission errors
+  - Limiting input size and decompressed payload size
+  - Reading XML over HTTP with timeouts and source validation
+  - Preserving original bytes when archival or verification is required
+  - Designing error messages with file paths and document locations
+- level1: Data Transformation
+  level2:
+  - XML to domain objects and data transfer objects
+  - Mapping numeric, date/time, timezone, and unit types
+  - 'XML to JSON: attributes, lists, namespaces, and mixed content'
+  - JSON to XML and the need to specify a root element
+  - 'XML to CSV: flattening structures and handling repeating elements'
+  - Batch-importing XML data into a database
+  - Streaming paginated data to XML output
+  - Merging namespaced documents and splitting documents by record
+  - Transforming XML versions to match target contracts
+  - Checking for data loss and semantic equivalence after conversion
+- level1: XML Security
+  level2:
+  - Trust boundaries for documents, schemas, and stylesheets
+  - 'XXE: file access, network access, and SSRF'
+  - Entity expansion, XML bombs, and resource exhaustion
+  - 'FEATURE_SECURE_PROCESSING: effects and limitations per API'
+  - Configuring DOM and SAX when DOCTYPE or external entities are not needed
+  - SUPPORT_DTD and IS_SUPPORTING_EXTERNAL_ENTITIES in StAX
+  - Restricting ACCESS_EXTERNAL_DTD, SCHEMA, and STYLESHEET per API
+  - Disabling or controlling XInclude and resolvers
+  - Limiting depth, entity count, text size, and total payload
+  - Controlling include, import, document(), and XSLT extension functions
+  - Preventing XPath injection with variables and static expressions
+  - Preventing path traversal and disallowed URLs
+  - Verifying active configuration and failing closed when unsupported
+  - Protecting logs from sensitive data and oversized input payloads
+  - Security testing with mock resources without real network calls
+- level1: Catalogs and Resolution
+  level2:
+  - When XML needs external resource resolution
+  - Public identifiers, system identifiers, and URIs
+  - XML Catalogs and mapping resources to local copies
+  - CatalogManager, CatalogFeatures, and CatalogResolver
+  - EntityResolver for SAX and DOM
+  - LSResourceResolver for XML Schema
+  - URIResolver for XSLT
+  - XMLResolver for StAX
+  - Default-deny policies and resource allowlists
+  - Packaging schemas, DTDs, and stylesheets for offline execution
+  - Testing missing resources, circular references, and resolution errors
+- level1: XML Signatures
+  level2:
+  - Integrity, authenticity, and scope of XML Digital Signatures
+  - Canonicalization and how it differs from pretty-printing
+  - Reference, DigestMethod, SignatureMethod, and SignedInfo
+  - Enveloped, enveloping, and detached signatures
+  - XMLSignatureFactory, DOMSignContext, and DOMValidateContext
+  - Signing with test keys and certificates
+  - Verifying signatures and identifying exact signed data
+  - IDs, reference URIs, and signature wrapping risks
+  - Impact of namespaces and whitespace on signatures
+  - Secure validation, algorithms, and key trust policies
+  - Boundaries among XML Signature, XML Encryption, and transport security
+- level1: XML Performance
+  level2:
+  - Evaluating by payload size, depth, and access pattern
+  - Memory footprint of DOM vs. SAX and StAX
+  - Designing sequential processing with minimal state
+  - Avoiding String copies and redundant re-parsing
+  - Caching Schema, Templates, and JAXBContext per API contract
+  - Parser lifecycles and objects unsafe for sharing
+  - Optimizing XPath, choosing context nodes, and avoiding full-tree scans
+  - Streaming output, buffering, and batch sizing
+  - Concurrency limits and processing backpressure
+  - Measuring latency, memory allocation, and GC on representative data
+  - Benchmarking with JVM warm-up and verifying output equivalence
+  - Balancing optimization with validation and security
+- level1: XML Testing
+  level2:
+  - 'Test datasets: valid, malformed, schema-invalid, and boundary cases'
+  - String comparison vs. structural XML comparison
+  - 'XMLUnit: detecting differences, namespaces, and NodeMatcher'
+  - Defining the significance of ordering, whitespace, and empty elements
+  - Verifying output with XPath assertions
+  - Testing XSD with missing fields, wrong types, and boundary values
+  - Round-trip testing for JAXB and Jackson XML
+  - Testing XSLT against golden output files
+  - Testing streaming across payload sizes and event boundaries
+  - Testing encoding, BOM, Unicode, and mixed content
+  - Testing XXE blocking, entity expansion, and external resource restrictions
+  - Testing temporary files, resource closing, and incomplete output
+  - Compatibility testing when schemas or dependencies change
+  - Organizing XML, XSD, XSLT fixtures and failure reporting in JUnit
+- level1: XML with Spring Boot
+  level2:
+  - Role of XML in Spring Boot services
+  - HTTP Content-Type, Accept, and charset for XML
+  - Reading and writing XML with HttpMessageConverter
+  - Jackson XML and JAXB in HTTP message conversion
+  - Designing dedicated DTOs for XML contracts
+  - Checking syntax, XSD, and business rules at system boundaries
+  - Mapping XML errors to responses with location and cause
+  - Uploading and downloading XML files with size limits
+  - Handling large payloads with streaming and buffer boundaries
+  - 'HTTP clients consuming XML: content negotiation and error handling'
+  - Configuring secure parsers in integration components
+  - Integration testing XML with MockMvc and mock servers
+  - Boundaries with Spring XML configuration and Spring Web Services
+- level1: XML Processing Architecture
+  level2:
+  - Pipeline for ingestion, parsing, validation, mapping, processing, and output
+  - Decoupling XML contracts from domain models
+  - Encapsulating shared factory configuration and security policies
+  - Choosing APIs by criteria instead of coupling to parser internals
+  - Versioning schemas, stylesheets, and sample fixtures
+  - Reporting errors by stage, record, line, and column
+  - Accepting or rejecting partial payloads under explicit policies
+  - Idempotency on file re-ingestion and duplicate record handling
+  - Database transactions and error recovery across batches
+  - Logging, metrics, and tracing without exposing sensitive content
+  - Packaging configuration for consistent behavior across environments
+- level1: Troubleshooting XML Errors
+  level2:
+  - Content is not allowed in prolog and data before the root element
+  - Unclosed tags, duplicate attributes, and unescaped characters
+  - Invalid byte sequence and encoding mismatches
+  - Undeclared prefixes and null localName
+  - XPath returning no nodes due to default namespaces
+  - getTextContent capturing too much data and losing element boundaries
+  - SAX or StAX splitting text and misaligning the cursor
+  - Failing to load XSD, DTD, or XSLT due to base URI
+  - JAXB missing root element, runtime, or javax vs. jakarta conflicts
+  - Jackson XML misreading lists or losing mixed content
+  - Schema errors for ordering, namespaces, nillable, or data types
+  - Output differences in whitespace, prefixes, or XML declaration
+  - Data corruption from sharing parsers, Validators, or Transformers
+  - Unexpected memory spikes and unintended outbound network calls
+- level1: Comprehensive Practice
+  level2:
+  - Reading and interpreting a namespaced XML document
+  - Designing XML and XSD for a product catalog
+  - Reading, querying, and updating configuration with DOM and XPath
+  - Aggregating records with SAX and reconciling results
+  - Importing large transaction files with StAX under bounded memory
+  - Exporting XML reports with StAX and validating against XSD
+  - Mapping orders with JAXB and custom date/time types
+  - Generating Java models from a multi-namespace XSD suite
+  - Transforming XML to HTML and migrating versions with XSLT
+  - Converting XML to JSON with data-preservation rules
+  - Running offline processing with Catalogs and resolvers
+  - Protecting the pipeline against XXE and resource exhaustion
+  - Signing, verifying, and testing XML document tampering
+  - Integrating XML import/export into Spring Boot with contract tests
+  - Comparing DOM, SAX, and StAX on the same benchmark dataset

@@ -1,0 +1,431 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Network Connectivity and When Does It Succeed?
+  - Physical Link vs. Reachability vs. Service Availability
+  - Source, Destination, Address, Port, Protocol, and Path
+  - Journey from Sending App to Receiving App and Return Path
+  - Roles of Endpoints, Switches, Routers, Gateways, and Firewalls
+  - How DNS, Routing, Transport Connections, and Sessions Relate
+  - Localhost, Same-LAN, Cross-Network, and Internet Connectivity
+  - Inbound, Outbound, and Internal Service-to-Service Traffic
+  - Connectivity Errors vs. Authentication, Authorization, and Business Errors
+  - Prerequisites and Scenario-Based Learning Approach
+- level1: Lab Environment
+  level2:
+  - Designing a Two-Host and One-Router Topology to Observe Paths
+  - Preparing Linux, Windows Hosts, and Essential Diagnostic Tools
+  - Building Networks with Virtual Machines or Network Namespaces
+  - Assigning Consistent Addresses, Hostnames, and Ports for Labs
+  - Running Minimal TCP, UDP, and HTTP Services for Verification
+  - Recording Baseline Configs, Expected Results, and Recovery Steps
+  - Injecting Intentional DNS, Route, Firewall, and Service Faults
+  - Correlating Captures from Both Source and Destination by Timestamp
+- level1: Links and Devices
+  level2:
+  - NICs, Network Interfaces, and Admin State vs. Link State
+  - 'Ethernet Connections: Cables, Switch Ports, and Speed Negotiation'
+  - 'Wi-Fi Connections: Radio Link, Authentication, and Signal Quality'
+  - MAC Addresses and Their Role in Link-Layer Delivery
+  - Switches, Routers, Access Points, and Modems in Home Networks
+  - Bridges, Gateways, and Forwarding Points Between Network Domains
+  - VLANs, Access Ports, Trunk Ports, and VLAN Tagging Impact
+  - Wi-Fi Client Isolation, Guest Networks, and Local Traffic Restrictions
+  - Cable Faults, Signal Loss, VLAN Mismatches, and Flapping Links
+- level1: IPv4 Addressing
+  level2:
+  - IPv4 Addresses, Subnet Masks, and CIDR Notation
+  - Identifying Network Addresses, Host Addresses, and Subnet Ranges
+  - Private Ranges, Public Addresses, and Routability
+  - Loopback, Link-Local, and Special-Purpose Addresses
+  - Distinguishing 127.0.0.1, LAN Addresses, and Public Addresses
+  - The 0.0.0.0 Address in Listen Bindings and Routing Tables
+  - Hosts with Multiple IP Addresses or Multiple NICs
+  - Static vs. Dynamic Addresses and When Addresses Change
+  - IP Conflicts, Wrong Subnet Masks, and Overlapping Ranges
+  - CIDR Planning for LANs, VPNs, Containers, and Cloud
+- level1: IPv6 and Dual Stack
+  level2:
+  - Reading IPv6 Addresses, Prefixes, and Compressed Notation
+  - Global, Unique-Local, Link-Local, and Loopback Addresses
+  - Scope IDs When Accessing Link-Local IPv6 Addresses
+  - Neighbor Discovery and the Role of ICMPv6
+  - Router Advertisements, SLAAC, and DHCPv6
+  - IPv6 Routing and Default Gateways
+  - Applications Listening on IPv4, IPv6, or Dual-Stack
+  - A vs. AAAA Records and Client Address Family Selection
+  - Dual Stack, Multi-Address Connection Attempts, and Happy Eyeballs
+  - Testing IPv4 and IPv6 Separately to Isolate Single-Stack Failures
+  - NAT64, DNS64, and Connecting IPv6-Only Environments to IPv4
+  - Firewall Policies and Exposing Services Over IPv6
+- level1: Local Networks
+  level2:
+  - Direct Same-Subnet Delivery vs. Forwarding Through a Gateway
+  - 'ARP: Resolving MAC Addresses for Destinations or Next Hops in IPv4'
+  - Neighbor Caches, Missing Entries, and Stale Entries
+  - Frame Forwarding Through Switches Within a LAN
+  - Broadcast Domains, VLANs, and Inter-VLAN Routing
+  - Unicast, Broadcast, and Multicast in Connectivity Scenarios
+  - mDNS and Link-Local Service Discovery
+  - Why Two Hosts on the Same Wi-Fi May Still Fail to Communicate
+  - Verifying Same-LAN Connectivity Before Testing the Internet
+  - Identifying Wrong Switch Ports, Wrong VLANs, and Unreachable Gateways
+- level1: Network Configuration Provisioning
+  level2:
+  - Minimum Configuration Required for a Host to Join an IP Network
+  - 'DHCP: Obtaining IP Address, Subnet Mask, Gateway, and DNS'
+  - Lease Duration, Renewal, and Switching Active Networks
+  - DHCP Reservations and Static Address Assignment
+  - DHCP Relay Across Different Subnets
+  - Detecting Unresponsive DHCP and Self-Assigned Link-Local Addresses
+  - Configuring DNS Search Domains and Domain Suffixes
+  - Configuration Precedence with Multiple Network Interfaces
+  - Persistent Configuration vs. Ephemeral Runtime Changes
+- level1: Routing
+  level2:
+  - Routing Tables, Destination Prefixes, Next Hops, and Egress Interfaces
+  - Route Selection via Longest Prefix Match
+  - Default Routes and No Route to Host
+  - Direct Routes, Static Routes, and Dynamic Routing
+  - Metrics, Multiple Default Gateways, and Multi-Homed Route Selection
+  - 'Forward and Return Paths: Conditions for Two-Way Connectivity'
+  - IP Forwarding Across Interfaces and Hosts Acting as Routers
+  - Policy-Based Routing and Source-Based Path Selection
+  - Asymmetric Routing and Interactions with RPF and Firewalls
+  - Blackhole Routes, Routing Loops, and TTL Expiration
+  - Overlapping CIDRs Across VPNs or Multiple Environments
+  - Verifying Effective Routes with ip route get and Equivalent Tools
+- level1: Naming and DNS Resolution
+  level2:
+  - From Service Name to Connectable IP Address List
+  - System, Application, and Browser DNS Resolvers
+  - The hosts File, Resolution Order, and Name Caching
+  - A, AAAA, CNAME, and SRV Records in Service Access
+  - FQDNs, Short Names, and DNS Search Domain Effects
+  - 'Split DNS: Returning Different Addresses by Environment'
+  - Internal DNS, Public DNS, and Private-Only Names
+  - Distinguishing NXDOMAIN, DNS Timeouts, and Wrong Answers
+  - Testing by IP to Isolate DNS While Preserving Host and SNI
+  - DNS Over VPN and Proxy vs. Direct Access
+  - TTL, Stale Records, and Target Changes After Application Startup
+- level1: Ports and Sockets
+  level2:
+  - Sockets, IP Addresses, Ports, and Transport Protocols
+  - Client Roles, Server Roles, and Ephemeral Source Ports
+  - Bind, Listen, Connect, Accept, and Data Exchange
+  - Listening on Loopback, a Single Interface, or All Interfaces
+  - Same Port Number on TCP and UDP as Distinct Endpoints
+  - Identifying Processes Listening on or Holding Ports
+  - Local Ports, Service Ports, and Proxy- or NAT-Mapped Ports
+  - 'Open, Closed, or Filtered Ports: Limits of Inference'
+  - Listen Backlog and Services Refusing New Connections
+  - Address Already in Use, Ephemeral Port Exhaustion, and Socket Limits
+- level1: TCP and UDP
+  level2:
+  - TCP Handshake and What a Successful Connect Proves
+  - Post-Handshake Data Exchange and Application-Layer Checks
+  - TCP Timeout, Connection Refused, and Network Unreachable
+  - TCP Reset, Graceful Close, and Abrupt Disconnections
+  - Packet Loss, Retransmissions, and Impact on TCP Connections
+  - TCP Keepalive and Failure Detection Limits
+  - Connectionless UDP and Building Request-Response Probes
+  - Distinguishing Silent UDP Drops from Unreachable Destination Ports
+  - UDP State Tracking on NATs and Firewalls
+  - Long-Lived Connections, Idle Connections, and Middlebox Timeouts
+  - Choosing Testing Tools Matching the Service Protocol
+- level1: ICMP and Path Discovery
+  level2:
+  - What Ping Tests and Why It Cannot Replace Port Checks
+  - ICMP Echo Request, Echo Reply, and Error Messages
+  - Destination Unreachable and Identifying the Reporting Node
+  - TTL, Hop Limit, and How traceroute and tracert Work
+  - ICMP, UDP, and TCP Traceroutes and Why Results Differ
+  - Asterisks in Traceroute and Router Response Limits
+  - MTR, pathping, and Interpreting Per-Hop Packet Loss
+  - Multipath, Asymmetric Routing, and Single-Vantage Limitations
+  - Why ICMP Is Essential for Diagnostics and Path MTU Discovery
+- level1: NAT and Port Mapping
+  level2:
+  - Why Address Translation Is Needed in Network Topologies
+  - SNAT, DNAT, PAT, and Masquerade
+  - Connection Tracking and Bidirectional Mapping
+  - Internet Access from Multiple Hosts Sharing One Public IPv4
+  - Port Forwarding from Public Ports to Internal Services
+  - Mismapped Addresses, Ports, or Protocols
+  - Hairpin NAT for Internal Hosts Accessing Their Own Public IP
+  - Double NAT and Identifying Each Translation Layer
+  - CGNAT and Inbound Connectivity Limitations
+  - NAT Mapping Timeouts and Why Idle Connections Drop
+  - Distinguishing NAT, Firewalls, Proxies, and Load Balancers
+  - 'NAT Traversal Concepts: STUN, TURN, and ICE'
+- level1: Firewalls
+  level2:
+  - Policies for Inbound, Outbound, and Forwarded Traffic
+  - Filtering by Source, Destination, Port, Protocol, and Interface
+  - Stateful vs. Stateless Firewalls
+  - Established, Related Connections, and Return Traffic
+  - Drop vs. Reject and Client-Side Symptoms
+  - Rule Ordering, Default Policies, and Shadowed Rules
+  - Host Firewalls, Network Firewalls, and Cloud Policies
+  - INPUT, OUTPUT, FORWARD Chains and NAT Interactions on Linux
+  - Security Groups, Network ACLs, and Return-Path Rules
+  - Designing Least-Privilege Connectivity per Application Flow
+  - Verifying Changes with Narrow Rules, Logging, and Packet Counters
+  - Maintaining Consistent IPv4 and IPv6 Firewall Policies
+  - Transport-Level Filtering vs. Application-Level Authorization
+- level1: Internet Access
+  level2:
+  - Path from Endpoint Through LAN, Router, and ISP
+  - Isolating Local Link, Gateway, ISP, and External Service Failures
+  - WAN Addresses, Public IPs, and Detecting CGNAT
+  - PPPoE, WAN DHCP, and Modem vs. Router Roles
+  - 'Captive Portals: Connected to Wi-Fi Without Internet Access'
+  - Testing Internet Connectivity Across Multiple Targets and Protocols
+  - Independent IPv4 and IPv6 Internet Paths
+  - How DNS, Proxies, or VPNs Cause Per-App Access Differences
+  - Exposing Services from Home Networks and Key Prerequisites
+  - Dynamic DNS for Changing Public IP Addresses
+- level1: Application Connectivity
+  level2:
+  - End-to-End Check Chain from Name Resolution to Business Response
+  - URLs, Schemes, Hostnames, Ports, and Effective Targets
+  - Testing HTTP with curl and Interpreting Status Code Families
+  - 'TLS Connections: SNI, Certificates, Hostnames, and Trusted CAs'
+  - System Clock Skew and Certificate Validity Errors
+  - Successful TLS Handshake vs. Application Authentication
+  - 'Database Connectivity: Listeners, Remote Access Rules, and Auth'
+  - WebSocket, gRPC, and Long-Lived Streams Through Middleboxes
+  - CORS, Mixed Content, and Browser Errors Mistaken for Network Issues
+  - Liveness, Readiness, and Actual Request-Serving Capability
+  - Testing from the Exact Host, Container, or Identity Used by the App
+- level1: Proxies and Forwarding
+  level2:
+  - Direct Access, Forward Proxies, and Reverse Proxies
+  - HTTP Proxies, HTTPS CONNECT, and SOCKS Proxies
+  - HTTP_PROXY, HTTPS_PROXY, NO_PROXY, and Tool Differences
+  - PAC Files and OS vs. Browser Proxy Configurations
+  - Client-Side vs. Proxy-Side Name Resolution
+  - TLS Inspection and Its Impact on Application Trust Stores
+  - Traffic Paths Through CDNs, Load Balancers, and Reverse Proxies
+  - Determining the Client IP Observed by the Target System
+  - Testing Client-to-Proxy and Proxy-to-Backend Hops Separately
+  - Proxy Auth Errors vs. Upstream Errors vs. Intermediate Failures
+- level1: SSH and Tunneling
+  level2:
+  - Prerequisites for SSH Connectivity to a Remote Host
+  - TCP Failures vs. Host Key Verification vs. SSH Authentication Errors
+  - SSH Local Port Forwarding
+  - SSH Remote Port Forwarding
+  - SOCKS Proxying via SSH Dynamic Forwarding
+  - Bastion Hosts, Jump Hosts, and Private Network Access Chains
+  - Tunnel Bind Addresses and Accessible Host Scope
+  - Local vs. Remote Resolution of Tunnel Target Names and Addresses
+  - Keepalives, Dropped Connections, and Tunnel Recovery
+  - Restricting Forwarding Permissions and Verifying Tunnels Before Use
+- level1: VPN
+  level2:
+  - How VPNs Enable Private Connectivity Over Shared Infrastructure
+  - Remote-Access VPN vs. Site-to-Site VPN
+  - Underlay Networks, Tunnel Overlay Networks, and Encapsulation
+  - Full Tunnel vs. Split Tunnel Routing
+  - Routing and DNS Changes When a VPN Connects
+  - Relationship Between Routes and AllowedIPs in WireGuard
+  - NAT, Firewalls, and Keepalives for Peers Behind NAT
+  - IPsec, WireGuard, and OpenVPN Deployment Trade-Offs
+  - CIDR Collisions Across Home, Corporate, and Cloud Networks
+  - 'Tunnel MTU Issues: Connected but Data Transfer Fails'
+  - VPN Connected Yet Downstream Networks Remain Unreachable
+  - Revoking Access, Rotating Keys, and Auditing Allowed Subnets
+- level1: Virtual Networking
+  level2:
+  - Physical Hosts, VMs, Host OS, and Guest OS in a Connection Path
+  - NAT, Bridged, and Host-Only VM Networking Modes
+  - Virtual Switches, Bridges, and Virtual NICs
+  - Network Namespaces and the Scope of localhost
+  - Veth Pairs and Connecting Network Namespaces
+  - Routing, Forwarding, NAT, and Firewalls on the Host Machine
+  - Underlay, Overlay, and Virtual Network Encapsulation Overhead
+  - Using Linux Network Namespaces as a Multi-Network Lab
+  - Limits of Inferring Guest Configuration from Host Measurements
+- level1: Docker Networking
+  level2:
+  - Traffic Paths Across Containers, Docker Host, LAN, and Internet
+  - Default Bridge vs. User-Defined Bridge Networks
+  - Docker Embedded DNS and Connecting by Service Name
+  - Inter-Service Communication in Docker Compose
+  - Container Ports, EXPOSE, and Published Ports
+  - Binding Published Ports to Host Loopback vs. Public Interfaces
+  - Why Containerized Apps Must Bind to the Right Interface
+  - Container-to-Host Access and Platform Differences
+  - Host, None, Macvlan, and IPvlan Network Drivers
+  - Outbound NAT and Interactions with Docker Firewall Rules
+  - 'Network Path Differences: Linux Docker Engine vs. Docker Desktop'
+  - Testing Connectivity from Inside the Container Namespace
+  - Resolving Docker Subnet Collisions with LAN or VPN
+- level1: Kubernetes Networking
+  level2:
+  - Pod-to-Pod, Pod-to-Service, and External-to-Cluster Traffic Paths
+  - Pod IP, Node IP, Service IP, and Pod localhost Scope
+  - CNI Plugins and Cross-Node Networking
+  - Services, Selectors, EndpointSlices, and Actual Traffic Targets
+  - Distinguishing port, targetPort, and nodePort
+  - Cluster DNS, Namespaces, and Fully Qualified Service Names
+  - ClusterIP, NodePort, and LoadBalancer Service Types
+  - Ingress, Gateway API, and Application Routing Layers
+  - Ingress/Egress NetworkPolicies and CNI Requirements
+  - Readiness Probes, Unready Endpoints, and Services Without Targets
+  - Preserving vs. Translating Source IPs via Traffic Policies
+  - Pod Egress to the Internet, Databases, and Private Networks
+  - Hop-by-Hop Debugging with Diagnostic Pods and Cluster Tools
+- level1: Cloud Networking
+  level2:
+  - VPCs, VNets, Subnets, and Cloud Connectivity Boundaries
+  - Public vs. Private Subnets and Associated Routes
+  - Private, Ephemeral Public, and Static Elastic IP Addresses
+  - Internet Gateways, NAT Gateways, and Outbound Access
+  - Route Tables and Subnet or Interface Associations
+  - Security Groups, Network ACLs, and Guest OS Firewalls
+  - Public vs. Internal Load Balancers and Backend Health Checks
+  - Private Endpoints and Private Service Name Resolution
+  - VPC Peering and Non-Transitive Routing Limits
+  - Transit Gateways and Network Hubs for Multiple VPCs
+  - Cloud Flow Logs and Provider Reachability Analyzers
+  - NAT Costs, Data Transfer Charges, and Cross-Zone Traffic Paths
+- level1: Hybrid Networking
+  level2:
+  - Connecting On-Premises Networks to One or More Cloud Networks
+  - Site-to-Site VPNs vs. Dedicated Private Interconnects
+  - IP Planning to Avoid CIDR Overlap Across Environments
+  - Static vs. Dynamic Route Exchange and Controlling Advertised Prefixes
+  - DNS Resolution Between On-Premises and Cloud Networks
+  - Return Paths, NAT, and Allowed Source IPs at Target Services
+  - Cross-Region, Multi-Cloud, and Hub-and-Spoke Topologies
+  - Failover Routing and Its Impact on Active Sessions
+  - Testing from Each Network Domain Instead of Only Transit Points
+- level1: Networking in Java
+  level2:
+  - InetAddress and Inspecting Name Resolution in the JVM
+  - Limitations of InetAddress.isReachable for Service Checks
+  - Socket.connect and TCP Connection Timeouts
+  - Socket I/O and Connect Timeout vs. Read Timeout
+  - 'HttpClient: Target Selection, Timeouts, Proxies, and HTTP Responses'
+  - JVM Proxy Properties vs. CLI Environment Variables
+  - JVM Truststore vs. Operating System Trust Store
+  - JVM DNS Caching When Service IP Addresses Change
+  - How localhost Differs for Java on Host, in Containers, or in Pods
+  - Configuring Bind Address and Port in Spring Boot
+  - 'Connection Pools: Stale Connections, Liveness Checks, and Recovery'
+  - Diagnosing UnknownHostException, ConnectException, SocketTimeoutException, and SSLHandshakeException
+  - Comparing curl Output Against Actual Java Application Behavior
+- level1: Linux Networking Tools
+  level2:
+  - Inspecting Interfaces, Addresses, and Link State with ip link and ip addr
+  - Inspecting Routes, Neighbors, and Next Hops with iproute2
+  - Identifying Sockets, Ports, and Processes with ss
+  - Testing DNS with getent, dig, and resolvectl
+  - Testing ICMP and Hops with ping, traceroute, and tracepath
+  - Testing TCP and UDP Connectivity with nc and socat
+  - Testing HTTP, HTTPS, and Explicit Targets with curl
+  - Inspecting TLS Handshakes and Certificates with openssl s_client
+  - Reading nftables and iptables Rules and Packet Counters
+  - Inspecting Active NetworkManager or systemd-networkd Configuration
+  - Running Diagnostics Inside the Target Network Namespace
+- level1: Windows and WSL Networking
+  level2:
+  - Checking Addresses, Gateways, and DNS with ipconfig and PowerShell
+  - Inspecting Adapters and Configs with Get-NetAdapter and Get-NetIPConfiguration
+  - Inspecting Routes with route print and Get-NetRoute
+  - Testing TCP, Routes, and Source Interfaces with Test-NetConnection
+  - Testing DNS Resolution with Resolve-DnsName and nslookup
+  - Inspecting Ports, Connections, and Processes with Get-NetTCPConnection
+  - 'Windows Defender Firewall: Profiles, Inbound, and Outbound Rules'
+  - Multi-Hop Diagnostics with tracert and pathping
+  - 'WSL2: NAT Mode, Mirrored Networking, and Requirements'
+  - Accessing Services Across Windows, WSL, and LAN Hosts
+  - How DNS, Proxies, VPNs, and Hyper-V Firewalls Affect WSL
+  - Network Settings Not Automatically Shared Between Windows and WSL
+- level1: Packet Capture and Analysis
+  level2:
+  - Choosing Capture Points at Source, Destination, or Transit Nodes
+  - Using tcpdump and Wireshark on the Right Interface
+  - Capture Filters vs. Display Filters
+  - Filtering by IP, Port, Protocol, and Specific Streams
+  - Reading ARP, DNS, TCP Handshake, ICMP, and TLS in a Single Flow
+  - Comparing Sequence Numbers, TCP Flags, and Timestamps Across Endpoints
+  - Identifying Unanswered SYNs, RSTs, and Retransmissions
+  - Observing Addresses and Ports Before and After NAT
+  - Limitations from Encryption, NIC Offloading, and Capture Placement
+  - Minimizing Capture Size, Redacting Secrets, and Preserving Evidence
+  - Not Seeing a Packet at a Probe vs. Concluding It Never Existed
+- level1: MTU and Network Performance
+  level2:
+  - Latency, RTT, Jitter, Packet Loss, and Throughput Explained
+  - Link Bandwidth vs. Goodput
+  - MTU, MSS, and Packet Sizes Across Multiple Links
+  - Path MTU Discovery and the Role of ICMP
+  - 'MTU Black Holes: Small Packets Succeed While Large Packets Stall'
+  - VPN and Overlay Encapsulation Overhead and MTU Tuning
+  - Measuring Throughput with iperf3 Under Controlled Conditions
+  - Unidirectional vs. Bidirectional Limits and Parallel Streams
+  - Queue Congestion, Bufferbloat, and Slow Receivers
+  - 'Non-Network Bottlenecks: CPU, TLS, Disk, or Load Generators'
+  - Comparing Before and After Changes with Repeatable Benchmarks
+- level1: Connectivity Reliability
+  level2:
+  - Detecting Dead Connections vs. Transient Network Drops
+  - Connect, Read, and Idle Timeouts and Time Budgets
+  - Keepalives Across TCP, Applications, NAT, and VPN
+  - Bounded Retries, Exponential Backoff, and Jitter
+  - Idempotency and Duplicate Transaction Risks After Network Errors
+  - Connection Reuse and Handling Stale Pooled Connections
+  - Heartbeats, Reconnects, and Long-Lived Session Recovery
+  - Wi-Fi Roaming, IP Changes, and VPN Toggles on Active Connections
+  - Multi-Path Egress, Failover, and Session Continuity Limits
+  - DNS or Backend Changes and When Clients Adopt New Targets
+  - Per-Hop Health Checks vs. End-to-End Business Flow Checks
+- level1: Network Design and Operations
+  level2:
+  - Diagramming Sources, Destinations, Subnets, Gateways, and Intermediaries
+  - Building Connectivity Matrices by Port, Protocol, Direction, and Identity
+  - Documenting DNS Resolution, NAT, and TLS Termination Points
+  - Keeping Network Boundaries and Access Consistent Across Environments
+  - Monitoring Connectivity from Both External and Internal Vantage Points
+  - Measuring DNS, TCP Connect, TLS Handshake, and App Response Separately
+  - Correlating Flow Logs, Firewall Logs, Packet Captures, and App Logs
+  - Rolling Out Small-Scope Network Changes with Rollback Plans
+  - Verifying Expected Traffic Is Allowed and Out-of-Scope Traffic Is Blocked
+  - Maintaining Diagnostic Guides, Ownership Contacts, and Config Evidence
+- level1: Troubleshooting Connectivity
+  level2:
+  - Turning Vague Reports into Exact Source, Destination, Port, and Error
+  - Probing from the Failing Vantage Point and Comparing with Working Paths
+  - Connected to Network Without a Valid IP Configuration
+  - Hosts in the Same Subnet Cannot Communicate
+  - Gateway Is Reachable but the Target Network Is Not
+  - Ping Succeeds but the Application Port Is Unreachable
+  - IP Connection Works but Hostname Connection Fails
+  - Connection Refused vs. Connection Timed Out vs. Connection Reset
+  - One-Way Traffic Due to Missing Return Routes or Firewall Rules
+  - Works from the Host Machine but Fails Inside a Container
+  - Enabling VPN Breaks Internet Access or Internal Services
+  - Internal Access Works but External Internet Access Fails
+  - Handshake Succeeds but Large Payloads or Long Sessions Fail
+  - Intermittent Failures Across Multiple IPs, Backends, or Paths
+  - Confirming Root Cause with Minimal Changes and Regression Checks
+- level1: Capstone Connectivity Labs
+  level2:
+  - Connect Two Hosts on a LAN and Prove Link-Layer Resolution
+  - Build Two Subnets, Add Routes, and Verify Forward and Return Paths
+  - Inject a DNS Fault and Compare Name, IP, Host Header, and SNI Checks
+  - Expose a Service via NAT and Restrict Source IPs with a Firewall
+  - Compare Inbound Access from LAN, Public Internet, and Behind CGNAT
+  - Set Up Private Network Access via a Bastion and SSH Forwarding
+  - Deploy a Split-Tunnel VPN and Verify DNS, Routes, and MTU
+  - Connect a Docker App to the Host, Other Containers, and the Internet
+  - Inspect Kubernetes Services, EndpointSlices, and NetworkPolicies
+  - Design Connectivity from a Cloud VM to the Internet and Private Services
+  - Connect a Java App to HTTP, HTTPS, and Databases Across Environments
+  - Capture Packets at Both Ends to Prove Where Traffic Drops or Resets
+  - Simulate MTU Black Holes, Packet Loss, and Timeouts in the Lab
+  - Practice IP Changes, Route Updates, and Long-Lived Connection Recovery
+  - Write an Incident Report with Hypotheses, Evidence, Root Cause, and Verification

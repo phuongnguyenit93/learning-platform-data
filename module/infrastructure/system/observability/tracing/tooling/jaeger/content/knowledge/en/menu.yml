@@ -1,0 +1,397 @@
+menu:
+- level1: Overview
+  level2:
+  - What Jaeger Is and How It Solves Distributed System Observability
+  - Jaeger's Role in Trace Ingestion, Processing, Storage, and Analysis
+  - Distinguishing the Jaeger Backend from OpenTelemetry API, SDK, and Collector
+  - When to Use Traces to Investigate Errors, Latency, and Service Dependencies
+  - Correlating Traces, Logs, and Metrics with Shared Identifiers
+  - 'Core Capabilities: Search, Trace View, Dependency Graphs, and Service Monitoring'
+  - Limits of Trace Data Under Missing Context, Sampling, or Dropped Spans
+  - Jaeger v2 Scope and Recognizing Legacy v1 Documentation or Configs
+  - Learning Path from Local Setup to Production Jaeger Operations
+  - Prerequisite Foundations in HTTP, Containers, and Distributed Tracing
+- level1: Trace Data Model
+  level2:
+  - Traces, Spans, Trace IDs, Span IDs, and Parent-Child Relationships
+  - Span Names, Service Names, and Operation Names in Jaeger Search
+  - Start Timestamps, Durations, and Trace Time Ranges
+  - 'SpanKind: Distinguishing Client, Server, Producer, Consumer, and Internal'
+  - Typed Span Attributes for Describing Operations
+  - Resources, Instrumentation Scopes, and Span Origins
+  - Span Status, Events, and Exception Details
+  - Span Links and Non-Hierarchical Graph Relationships
+  - Mapping OpenTelemetry Concepts to Legacy Jaeger Tags, Logs, and References
+  - Conventions for Service, Environment, Version, and Diagnostic Attributes
+  - Incomplete Traces, Orphan Spans, and Late-Arriving Data
+- level1: Jaeger v2 Architecture
+  level2:
+  - Single Jaeger Binary with Configuration-Driven Roles
+  - Collector Role for Ingesting and Writing Trace Data
+  - Query Role for Serving the UI and Read APIs
+  - Ingester Role When Streaming Trace Data Through Kafka
+  - All-in-One Mode and Appropriate Use Cases
+  - The OpenTelemetry Collector Foundation Inside Jaeger v2
+  - How Receivers, Processors, Exporters, Connectors, and Extensions Interact
+  - Roles of jaeger_storage, jaeger_storage_exporter, and jaeger_query
+  - Direct-to-Storage Architecture
+  - Collector-Kafka-Ingester Architecture and Trade-Offs
+  - Placing OpenTelemetry Collector in Front of Jaeger as Sidecar, Agent, or Gateway
+  - Separating Read and Write Paths and Component Failure Blast Radius
+- level1: Local Quickstart
+  level2:
+  - Selecting a Release and Pinning Binary or Container Image Versions
+  - Running Jaeger All-in-One with In-Memory Storage
+  - OTLP Ingestion Ports, UI Port, and Admin Endpoints
+  - Port Mapping, Container Networks, and Localhost Boundaries Across Processes
+  - Sending Sample Traces with Demo Apps or Trace Generators
+  - Exploring Request Flows with the HotROD Demo Application
+  - Verifying Telemetry End-to-End from App to Jaeger Search Results
+  - Running Jaeger and Test Apps Together with Docker Compose
+  - Mounting Config Files, Volumes, and Checking Container File Permissions
+  - Restarting and Comparing Ephemeral Memory vs Persistent Storage
+  - Capturing Versions, Configs, and Sample Data for Reproducibility
+- level1: Configuration
+  level2:
+  - Jaeger v2 YAML Structure Following the OpenTelemetry Collector Schema
+  - Declaring Components and Activating Them in service.pipelines or service.extensions
+  - type/name Identifiers and Multiple Named Instances of a Component
+  - Declaring Storage Backends and Referencing Store Names in Readers and Writers
+  - Configuring jaeger_query for HTTP, gRPC, and the Web UI
+  - Listening Addresses, Endpoints, and Network Exposure Scope
+  - Loading Config with --config and Controlled Overrides with --set
+  - Environment Variable Expansion in YAML with Default Values
+  - Distinguishing SDK Environment Variables from Legacy Jaeger v1 Flags
+  - Organizing Configs by Environment and Separating Secrets
+  - Catching Unsupported Keys, Broken References, and Inactive Components
+  - Validating Configuration Against the Target Jaeger Version Before Deploy
+- level1: Trace Ingestion
+  level2:
+  - Sending Traces to Jaeger via OTLP/gRPC and OTLP/HTTP
+  - The /v1/traces Endpoint, Protobuf, and JSON Over HTTP
+  - Aligning Protocol, Port, URL Path, and Content-Type
+  - Direct SDK Export vs Routing Through an OpenTelemetry Collector
+  - Configuring Timeouts, Compression, Batch Sizes, and Request Limits
+  - Receiver Error Responses, Retries, and Sender Buffer Budgets
+  - 'Signal Scope: Sending Traces to Jaeger and Routing Logs/Metrics Elsewhere'
+  - Ingesting Zipkin Format for Legacy Compatibility
+  - 'Legacy Jaeger gRPC, Thrift, and UDP Receivers: Compatibility Scope'
+  - Tracing a Single Trace ID Through Each Ingestion Hop
+  - Handling Malformed Payloads, Oversized Spans, and Rejected Requests
+- level1: Java Integration
+  level2:
+  - Choosing Between OpenTelemetry Java Agent, SDK, and Framework Integration
+  - Attaching the Java Agent and Configuring OTLP Trace Export
+  - Setting service.name and Resource Attributes for Java Apps
+  - Matching OTLP Endpoint and Protocol to the Java Agent or SDK
+  - Configuring the OpenTelemetry Spring Boot Starter When Appropriate
+  - Micrometer Tracing OpenTelemetry Bridge and the OTLP Exporter
+  - Separating Spring Boot, SDK, and Jaeger Configuration
+  - Verifying HTTP, Database, and Outbound Call Traces from Java
+  - Adding Meaningful Business Spans Using the OpenTelemetry API
+  - Avoiding Duplicate Spans When Combining Agent, Libraries, and Starters
+  - Logging Trace ID and Span ID for Direct Lookup in Jaeger
+  - Verifying Span Completion and Flush on Application Shutdown
+- level1: Context Propagation
+  level2:
+  - Why Jaeger Requires Intact Context Propagation to Stitch Distributed Traces
+  - W3C traceparent, tracestate, and Cross-System Compatibility
+  - Legacy Jaeger Propagation Format and Migration Periods
+  - Propagating Context Across HTTP Clients, Servers, and Intermediate Proxies
+  - Preserving Context Across Thread Switches, Executors, and Async Tasks
+  - Reading Message-Queue Traces via Parent-Child vs Span Links
+  - Background Jobs, Detached Tasks, and Starting Fresh Traces
+  - Baggage vs Span Attributes and What Appears in Jaeger
+  - Preventing Context Leaks or Attaching Spans to the Wrong Request
+  - Aligning Sampling Flags Across Services in the Same Request Flow
+  - Diagnosing Split Traces and Missing Parent-Child Relationships
+- level1: Pipeline Processing
+  level2:
+  - Designing the Pipeline Path from Receiver to Storage
+  - Processor Ordering and Its Impact on Persisted Telemetry
+  - Batching with the batch Processor and Write-Ack Trade-Offs
+  - memory_limiter and Backpressure Under Memory Pressure
+  - Adding, Modifying, and Deleting Attributes with Processors
+  - Normalizing Resource Attributes and Enriching Environment Metadata
+  - Filtering Spans or Events and Risks of Breaking Trace Continuity
+  - Redacting Sensitive Data Before Storage Export
+  - Fanning Out Telemetry to Multiple Pipelines and Exporters
+  - Using the debug Exporter to Inspect Live Pipeline Data
+  - Connecting Trace Pipelines to Metric Pipelines with Connectors
+  - Evaluating Built-In Components vs Custom Distributions via OCB
+- level1: Sampling
+  level2:
+  - Where Sampling Decisions Happen and Impact on Visibility
+  - Head Sampling in the OpenTelemetry SDK
+  - Parent-Based Sampling and Preserving Decisions Across Services
+  - Probabilistic and Rate-Limiting Sampling
+  - Remote Sampling and SDKs Supporting the Jaeger Protocol
+  - File-Based remote_sampling Policies by Service and Operation
+  - Adaptive Sampling Based on Target Throughput
+  - How adaptive_sampling Processor, Strategy Store, and remote_sampling Interact
+  - Tail Sampling to Retain Error and High-Latency Traces
+  - Routing Spans with the Same Trace ID to the Same Tail-Sampling Instance
+  - Late Spans, Decision Wait Windows, and Memory Limits in Tail Sampling
+  - Combining Head and Tail Sampling and Analytical Biases
+  - Validating Sampling Policies with Test Traffic Beyond Raw Trace Counts
+- level1: Searching Traces
+  level2:
+  - Selecting Services and Operations in the Search UI
+  - Relative vs Absolute Time Ranges and Time Zone Alignment
+  - Filtering by Minimum and Maximum Duration Thresholds
+  - Searching by Attributes/Tags and Backend Indexing Support
+  - Direct Trace ID Lookup from Logs, Alerts, or Applications
+  - Result Limits and What Subset of Data Search Results Represent
+  - Reading the Results List, Scatter Plot, and Duration Distribution
+  - Sorting, Narrowing Filters, and Picking High-Signal Traces
+  - Sharing Permalinks with Preserved Query Filters and Time Context
+  - Distinguishing Zero Results from Unflushed, Unindexed, or Expired Data
+  - How Sampling, Retention, and Access Controls Shape Search Results
+- level1: Trace Analysis
+  level2:
+  - Reading Span Timelines and Gantt Charts
+  - Inspecting Span Attributes, Events, Error Status, and Resource Info
+  - Collapsing, Expanding, Searching, and Filtering Spans in Large Traces
+  - Comparing End-to-End Trace Duration Against Individual Span Durations
+  - Distinguishing Sequential Calls, Parallel Fan-Out, and Idle Gaps
+  - Analyzing the Critical Path of Request Latency
+  - Inclusive Time vs Self Time When Attributing Latency
+  - Inspecting Traces via DAG View, Flame Graphs, and Statistics Tables
+  - Following Span Links and Non-Tree Relationships
+  - Clock Skew Warnings, Adjustments, and Timing Inference Limits
+  - Spotting Error Spans, Retries, Timeouts, and Cascading Failures
+  - Comparing Representative Traces Before and After Application Changes
+  - Viewing, Exporting, and Loading Trace JSON for Reproducible Debugging
+  - Separating Direct Trace Evidence from Root-Cause Hypotheses
+- level1: Service Dependencies
+  level2:
+  - System Architecture Diagram and Single-Hop Dependency Edges
+  - Deep Dependency Graph and Transitive Paths Across Selected Traces
+  - Selecting a Focal Service and Granularity by Service or Operation
+  - Why Edges A-B and B-C Do Not Alone Prove an A-B-C Call Chain
+  - Required Span Inputs for Computing Dependency Links
+  - In-Memory Graph Computation vs Batch Aggregation Jobs for Distributed Stores
+  - Role of Dependency Aggregation Jobs and Version Compatibility
+  - Impact of Time Windows, Sampling, and Partial Instrumentation
+  - Detecting Cyclic Calls, Unexpected Dependencies, and Blast Radius
+  - Verifying Dependency Graphs Against Concrete Traces Before Concluding
+- level1: Service Performance Monitoring
+  level2:
+  - Service Performance Monitoring (SPM) and the Monitor Tab
+  - 'RED Metrics: Request Rate, Error Rate, and Duration'
+  - Reading Latency Percentiles, Impact Scores, and Triaging Operations
+  - Pivoting from a Monitor Anomaly to Related Traces
+  - Pre-Computing Metrics with spanmetrics Connector and PromQL Stores
+  - Computing RED Directly from Elasticsearch/OpenSearch When Supported
+  - Configuring the Metrics Store, Referencing It in Query, and Enabling Monitor
+  - Latency Buckets, Units, Metric Names, and Aligning Related Settings
+  - Time-Series Cardinality and Controlling Attribute Value Explosion
+  - How Sampling, SpanKind, and Error Status Conventions Affect RED
+  - Span-Derived Metrics vs Independent Application Metrics
+  - Diagnosing an Empty Monitor Tab, Missing Operations, or Query Errors
+- level1: Storage Backends
+  level2:
+  - Roles of Primary Trace Store, Archive Store, and Metrics Store
+  - Selecting a Backend by Scale, Search Needs, Cost, and Operability
+  - 'In-Memory Storage: Capacity Limits and Data Lifetimes'
+  - 'Badger: Embedded Storage, Volumes, and Single-Node Limits'
+  - OpenSearch and Elasticsearch for Distributed Storage and Search
+  - Cassandra and Key Characteristics to Evaluate with Jaeger
+  - 'ClickHouse: Experimental Support Status and Version Verification'
+  - Extending Backends via the gRPC Remote Storage API
+  - How Write, Read, Search, and Dependency Capabilities Vary by Backend
+  - Retention, TTL, and Data Lifecycle Management Responsibilities
+  - Archiving Selected Traces for Long-Term Investigation
+  - Separating Lab, Staging, and Production Storage Configurations
+- level1: OpenSearch and Elasticsearch
+  level2:
+  - Connecting Jaeger to the Cluster and Verifying Supported Versions
+  - Index Naming, Prefixes, and Isolating Data Across Environments
+  - Field Mappings, Index Templates, and Attribute Type Conflicts
+  - Shards, Replicas, and the Overhead of Too Many Small Indices
+  - Time-Based Indices, Aliases, and Rollover Strategies
+  - Managing Retention via Jaeger Tools or Backend Lifecycle Policies
+  - Elasticsearch ILM vs OpenSearch Index State Management (ISM)
+  - Batch Writes via the Bulk API and Request Size Limits
+  - sync vs async write_mode and Semantics of Success Responses
+  - Write Durability vs Search Visibility Refresh Delay
+  - 'Handling Repeatedly Rejected Spans: Fail, Drop, or Dead-Letter'
+  - Archive Storage, Snapshots, and Index Recovery
+  - Monitoring Cluster Health, Bulk Errors, Query Latency, and Disk Usage
+- level1: Kafka Buffering
+  level2:
+  - When to Introduce Kafka Between Collectors and Trace Storage
+  - Configuring the Kafka Exporter in Collector and Kafka Receiver in Ingester
+  - Choosing Encoding Formats and Ensuring Producer-Consumer Compatibility
+  - Topics, Partitions, Consumer Groups, and Scaling Ingesters
+  - Kafka Retention and Absorbing Storage Outages
+  - Offset Commits, Marking Progress, and At-Least-Once Delivery
+  - 'Consumer Lag: Slow Consumption vs Stalled Partitions'
+  - Storage Retry Policies and Preventing Poison Spans from Blocking Partitions
+  - Batching, Partition Count, and Ingester Throughput Bottlenecks
+  - Replaying Messages, Duplicate Spans, and Idempotent Backend Writes
+  - Securing Produce, Consume, and Consumer Group ACLs
+  - Distinguishing Kafka as a Buffer from Queryable Trace Storage
+- level1: Data Durability and Reliability
+  level2:
+  - Defining When a Span Is Received, Queued, vs Persisted
+  - Potential Data Loss Points from SDK to Backend
+  - Propagating Write Errors Back Through the Pipeline to Senders
+  - How batch Processor Affects Early Acknowledgment Before Persistence
+  - Exporter Queues, wait_for_result, and Response Timing
+  - Batching in the Exporter Queue When Waiting for Write Results
+  - Backpressure, Queue Bounds, and Blocking vs Dropping
+  - Sender and Ingester Retry Budgets Across Topologies
+  - Transient vs Permanent Errors and Unwritable Span Documents
+  - Dead-Letter Pipelines for Retaining Rejected Spans When Supported
+  - Process Shutdown, Graceful Draining, and In-Memory Buffers
+  - Testing Storage Outages and Reconciling Sent vs Stored Traces
+  - Trade-Offs Between Durability, Latency, Throughput, and Resource Cost
+- level1: Query APIs
+  level2:
+  - Distinguishing Ingestion, Query, Remote Sampling, and Remote Storage APIs
+  - QueryService v3 gRPC API and the OTLP-Based Data Model
+  - HTTP/JSON v3 API and Versioned OpenAPI Contracts
+  - Fetching a Trace by ID and Searching Traces by Criteria
+  - Querying Services, Operations, and Dependencies via API
+  - Distinguishing Stable, Internal, and Deprecated APIs
+  - Risks of Coupling Tools to Undocumented UI JSON Endpoints
+  - Time Units, ID Formats, Result Limits, and Large Trace Payloads
+  - Authentication, TLS, Timeouts, and Error Handling on API Calls
+  - Building Read-Only Diagnostic Automation Against Stable APIs
+- level1: UI Customization and Integration
+  level2:
+  - Configuring the UI via a Separate File Referenced in jaeger_query
+  - Customizing Navigation, Deep Links, and Trace Display Options
+  - Linking from Spans to Logs, Dashboards, and Internal Tools
+  - Link Templates Using Trace IDs, Attributes, and Time Windows
+  - Integrating Jaeger with Grafana for Metric-Log-Trace Pivoting
+  - Embedding Search or Trace Views via Embedded Mode
+  - Reverse Proxies, External Path Prefixes, and Jaeger's base_path
+  - Preserving Stable Shareable Trace URLs Behind Proxies or Ingress
+  - Managing JSON View, Trace Download, and Critical Path Toggles
+  - Verifying Permissions and Data Access When Linking from External Tools
+- level1: Kubernetes Deployment
+  level2:
+  - Choosing All-in-One vs Split Collector, Query, and Ingester Deployments
+  - Deploying Jaeger v2 with Version-Matched Helm Charts
+  - Managing Jaeger v2 with the OpenTelemetry Operator
+  - Jaeger v2 Resources vs Legacy v1 Jaeger Operator CRDs
+  - Storing Config in ConfigMaps and Credentials in Secrets
+  - Services, DNS, Ingress, and Separate Routing for OTLP and Query
+  - Configuring Startup, Readiness, and Liveness Probes
+  - CPU/Memory Requests and Limits vs OOMKills and Throttling
+  - Persistent Volumes When Running Local Embedded Storage
+  - NetworkPolicies, Workload Identities, and Storage Access Control
+  - Replicas, Pod Scheduling, and Rolling Updates
+  - Verifying Cross-Pod Trace Flow and Runtime Config Post-Deploy
+- level1: Security and Isolation
+  level2:
+  - Identifying Sensitive Data in Span Attributes, Events, and Errors
+  - Data Minimization and Redacting PII Before Storage
+  - TLS and mTLS Across Apps, Collectors, Query, and Storage
+  - Authentication for the UI, HTTP API, and gRPC API
+  - Using Auth Proxies/Gateways and Preventing Direct Bypass
+  - Bearer Token Forwarding, Identity Propagation, and Header Trust Limits
+  - Managing Certificates, Keys, Passwords, and Secret Rotation
+  - Multi-Team Isolation via Tenancy Config and Backend Capabilities
+  - Tenant Selection Headers vs Enforcing Tenant Authorization
+  - Separating Trace Read, Trace Write, and Storage Admin Privileges
+  - Restricting Admin, Debug, Profiling, and AI Endpoints
+  - Retention, Archiving, Backups, and Data Protection Across Lifecycle
+- level1: Monitoring Jaeger
+  level2:
+  - Distinguishing Jaeger Self-Monitoring from Application SPM
+  - Configuring Jaeger Internal Telemetry for Metrics, Logs, and Traces
+  - Tracking Spans Accepted, Refused, and Sent Across Receivers and Exporters
+  - Export Failures, Queue Saturation, and Dropped-Span Signals
+  - Query Rate, Latency, Error Rate, and Trace Load Experience
+  - CPU, Memory, GC, and Goroutine Metrics of Jaeger Processes
+  - Storage Backend Health, Disk Usage, Write Latency, and Indexing
+  - Kafka Consumer Lag and Broker Health When Buffering
+  - Self-Tracing the Query Service While Controlling Telemetry Overhead
+  - Separating Internal Health Metrics from Derived spanmetrics Endpoints
+  - 'Health Checks: Process Liveness vs Actual Serving Readiness'
+  - Dashboards and Symptom-Based Alerts Tied to User Impact
+- level1: Performance and Scaling
+  level2:
+  - Estimating Spans per Second, Span Size, and Retention Storage
+  - Evaluating Total Cost Across Sampling, Network, Processing, and Storage
+  - Scaling Collectors and Query Independently for Write vs Read Load
+  - Load Balancing Long-Lived gRPC Connections Across Collectors
+  - Tuning Batch Sizes, Export Concurrency, and Queue Capacity
+  - Trimming Redundant Attributes, Large Values, and High-Cardinality Names
+  - Memory Sizing for Large Traces and Stateful Tail Sampling
+  - Optimizing Searches with Narrow Time Windows, Filters, and Limits
+  - Rendering Cost of Massive Traces on Query Service and Browsers
+  - Designing Representative Load Tests with Error Rates and Late Spans
+  - Locating Bottlenecks Across Collector, Kafka, Storage, and Query
+  - Balancing Throughput Against Durability and Diagnostic Fidelity
+- level1: Operations and Upgrades
+  level2:
+  - Managing Configs, Versions, and Changes Reproducibly
+  - Reading Release Notes and Checking Jaeger-Backend Compatibility
+  - Backing Up Configs, Metadata, and Trace Storage
+  - Retention Policies, Pruning, and Tracking Storage Growth
+  - Limitations of Trace Archives vs Full Independent Backups
+  - Sequencing Query, Ingester, and Collector Upgrades for Compatibility
+  - Preparing for Storage Schema and Index Changes
+  - Canary Deployments, End-to-End Verification, and Rollback Triggers
+  - Migrating Backends or Environments While Preserving Historical Reads
+  - Game-Day Drills for Backend Outages, Network Partitions, and Recovery
+  - Writing Incident Runbooks, Ownership Matrix, and Required Evidence
+- level1: Migrating from Jaeger v1
+  level2:
+  - Inventorying Existing Jaeger Clients, Protocols, and Configs
+  - Migrating Instrumentation from Jaeger Clients or OpenTracing to OpenTelemetry
+  - Replacing Legacy Jaeger Exporters with OTLP Exporters
+  - Mapping v2 Single-Binary Roles to Legacy v1 Binaries and Images
+  - Translating v1 CLI Flags and Env Vars to Jaeger v2 YAML
+  - Replacing Legacy Jaeger Agents with Modern Collector Topologies
+  - Verifying Remote Sampling, Context Propagation, and Trace Continuity
+  - Validating Storage Data Compatibility and Downstream Query API Consumers
+  - Migrating Kubernetes Deployments from the Legacy Jaeger Operator
+  - Running Parity Tests, Watching for Gaps, and Preparing Rollback
+- level1: Troubleshooting
+  level2:
+  - 'Isolating Along the Chain: SDK, Network, Receiver, Pipeline, Storage, Query, UI'
+  - 'Missing Services or Traces: Confirming Instrumented Requests Occurred'
+  - Mismatched Ports, OTLP Protocols, Paths, and Content-Type Errors
+  - Connection Failures from Localhost, DNS, TLS, Proxies, or NetworkPolicy
+  - Missing Traces Due to Sampling, Filters, or Exhausted Retries
+  - Broken Traces from Lost Context or Mismatched Propagators
+  - Unstored Spans from Mapping Errors, Size Limits, or Overloaded Storage
+  - Written Spans Not Searchable Due to Refresh, Time Range, Index, or Tenant
+  - Slow Queries, Oversized Traces, and Browser UI Memory Limits
+  - Clock Skew, Late Spans, and Distorted Timeline Rendering
+  - Empty Monitor Tab or Dependency Graphs Missing Aggregated Links
+  - Growing Kafka Lag, Stalled Partitions, and Poison-Pill Span Loops
+  - Using Metrics, Logs, debug Exporter, and Synthetic Traces to Pinpoint Faults
+  - Writing Incident Reports with Versions, Redacted Configs, and Trace IDs
+- level1: AI and MCP Integration
+  level2:
+  - Optional Role of MCP Server and AI Assistant in Trace Analysis
+  - Version Requirements and Config Flags for Enabling AI Surfaces
+  - Connecting an MCP Client to Jaeger Trace-Reading Tools
+  - Narrowing from Trace Search to Graphs, Critical Paths, and Suspect Spans
+  - AI Assistant Setup with Bring-Your-Own Agent and Model Provider
+  - Role of AG-UI, ACP, and Jaeger's Gateway Proxy
+  - Adding System-Specific Analysis Guidance via Custom Skills
+  - Auth, TLS, Access Control, and Trace Data Exposure Risks with Agents
+  - Verifying AI Conclusions Against Raw Spans and Inspectable Evidence
+- level1: Capstone Labs
+  level2:
+  - Running Jaeger v2 and Observing the First Trace from a Java App
+  - Tracing a Request Across Services with HTTP and Database Calls
+  - Adding Business Spans and Searching Traces by Domain Attributes
+  - Reproducing Slow Queries, N+1 Calls, and Parallel Execution
+  - Investigating Cascading Failures Across Traces, Logs, and Metrics
+  - Intentionally Breaking Context Propagation and Verifying the Fix
+  - Comparing Head, Remote, and Tail Sampling Policies
+  - Switching from In-Memory to Persistent Storage and Testing Restarts
+  - Setting Up SPM and Pivoting from Anomalies to Specific Traces
+  - Simulating Storage Outages to Measure Queues, Retries, and Loss
+  - Deploying Kafka Buffering and Verifying Recovery After Ingester Downtime
+  - Deploying with TLS, Authentication, and Scoped Access Control
+  - Running Load Tests, Capacity Planning, and Upgrade Drills
+  - Finalizing a Diagnostic Case File with Hypotheses, Trace IDs, and Evidence

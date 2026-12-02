@@ -1,0 +1,513 @@
+menu:
+- level1: Big Picture
+  level2:
+  - What Platform Security Is
+  - Role of Platform Security
+  - Application Security vs. Platform Security
+  - Relationship Between Platform and Workloads
+  - Outcomes of a Secure Platform
+  - Platform Security in the System Lifecycle
+  - Common Platform Security Risks
+  - Learning Path from Host to Cloud
+- level1: Platform Objectives
+  level2:
+  - Protecting Platform Confidentiality
+  - Protecting Platform Integrity
+  - Ensuring Availability
+  - Limiting Incident Blast Radius
+  - Controlling Administrative Access
+  - Protecting Operational Data
+  - Supporting Auditing and Traceability
+  - Balancing Security and Performance
+- level1: Platform Scope
+  level2:
+  - Identifying Platform Components
+  - Hosts and Operating Systems
+  - Networking and Service Discovery
+  - Runtime and Orchestration
+  - Cloud Control Plane
+  - Build and Deployment Platforms
+  - Monitoring and Management Planes
+  - Out-of-Scope Components
+- level1: Platform Assets
+  level2:
+  - Servers and Virtual Machines
+  - Operating System Images
+  - Kernels and Modules
+  - Identities and Credentials
+  - Secrets and Encryption Keys
+  - Network Rules and Policies
+  - Container Images and Artifacts
+  - Logs, Audits, and Backups
+- level1: Threat Model
+  level2:
+  - Platform Threat Actors
+  - Compromised Host
+  - Malicious Administrator
+  - Stolen Credentials
+  - Supply Chain Compromise
+  - Misconfiguration and Exposure
+  - Lateral Movement
+  - Denial of Service
+- level1: Trust Boundaries
+  level2:
+  - User Plane vs. Management Plane
+  - Workload vs. Host
+  - Container vs. Kernel
+  - Tenant-to-Tenant Isolation
+  - VPC vs. Internet
+  - Control Plane vs. Data Plane
+  - CI System vs. Production
+  - Cloud Accounts and Organizations
+- level1: Platform Principles
+  level2:
+  - Least Privilege
+  - Secure by Default
+  - Defense in Depth
+  - Fail Secure
+  - Isolation and Segmentation
+  - Zero Trust for Platforms
+  - Immutable Infrastructure
+  - Assume Breach
+- level1: Operating Systems
+  level2:
+  - Role of the Operating System
+  - Linux and Windows Security Boundaries
+  - User Space vs. Kernel Space
+  - OS Installation and Baselines
+  - System Services and Daemons
+  - OS Updates and Packages
+  - OS Profiles for Workloads
+  - Checking Security Posture
+- level1: Kernel and System Calls
+  level2:
+  - The Kernel as a Security Boundary
+  - System Calls and Execution Privileges
+  - Kernel Modules and Drivers
+  - Kernel Parameters
+  - Namespaces and cgroups
+  - Kernel Exploits
+  - Restricting Privileges with Capabilities
+  - Monitoring Kernel Behavior
+- level1: Processes and Services
+  level2:
+  - Process Identity and Ownership
+  - Service Accounts
+  - Process Isolation
+  - Process Trees and Parent-Child Relationships
+  - Daemons and Background Services
+  - Inter-Process Communication
+  - Process Injection
+  - Process Resource Limits
+- level1: Memory and Execution
+  level2:
+  - Memory Permissions
+  - Executable and Writable Memory
+  - Address Space Isolation
+  - Stack and Heap Protection
+  - Code Injection
+  - Return-Oriented Programming
+  - Sandbox Execution
+  - Runtime Policies for Processes
+- level1: Filesystems and Storage
+  level2:
+  - Filesystem Permissions
+  - Ownership and Access Modes
+  - Mount Options
+  - Temporary Files and Symbolic Links
+  - Sensitive Files and Credentials
+  - Disk Encryption
+  - Storage Snapshots
+  - Secure Deletion
+- level1: Platform Identity
+  level2:
+  - What Platform Identity Is
+  - Human Identity vs. Machine Identity
+  - Local Accounts vs. Directory Accounts
+  - Service Identities
+  - Workload Identities
+  - Device Identities
+  - Federated Identities
+  - Identity Lifecycle
+- level1: Privileged Access
+  level2:
+  - Root and Administrator Accounts
+  - Privileged Groups
+  - Privilege Separation
+  - Just-in-Time Privilege
+  - Break-Glass Accounts
+  - Delegated Administration
+  - Privilege Escalation
+  - Periodic Access Reviews
+- level1: Platform Authentication
+  level2:
+  - Password Policies
+  - Multi-Factor Authentication
+  - Certificate-Based Authentication
+  - SSH and Remote Login
+  - Console and Out-of-Band Access
+  - Administrative Tokens and Sessions
+  - Account Lockout
+  - Securing Authentication Providers
+- level1: Platform Networking
+  level2:
+  - Network Security Boundaries
+  - TCP, UDP, and Port Exposure
+  - IP Addressing and Routing
+  - DNS and Service Discovery
+  - Proxies and Egress Control
+  - Host Firewalls
+  - Network Firewalls
+  - Network Flow Evidence
+- level1: Network Segmentation
+  level2:
+  - Network Segmentation
+  - Microsegmentation
+  - Public and Private Subnets
+  - Management Networks
+  - Workload Networks
+  - East-West Traffic
+  - North-South Traffic
+  - Verifying Segmentation Rules
+- level1: TLS and PKI
+  level2:
+  - TLS Transport Encryption
+  - Certificate Lifecycle
+  - Private Key Protection
+  - Certificate Authorities
+  - Mutual TLS
+  - Certificate Rotation
+  - Hostname Verification
+  - Handling Expired Certificates
+- level1: Endpoints and Remote Access
+  level2:
+  - Endpoint Security Baselines
+  - Remote Administration
+  - SSH Key Management
+  - Remote Desktop Access
+  - VPNs and Private Access
+  - Endpoint Posture Checks
+  - Unmanaged Devices
+  - Revoking Remote Access
+- level1: Secrets and Keys
+  level2:
+  - Secrets in the Platform
+  - Key Management Services
+  - Secret Storage
+  - Key Rotation
+  - Envelope Encryption
+  - Hardware-Backed Keys
+  - Secret Injection
+  - Detecting Exposed Secrets
+- level1: Platform Configuration
+  level2:
+  - Configuration Baselines
+  - Configuration Drift
+  - Environment Variables
+  - System Parameters
+  - Network Policies
+  - Cloud Policies
+  - Configuration Versioning
+  - Pre-Deployment Configuration Checks
+- level1: Hardening
+  level2:
+  - What Hardening Is
+  - OS Hardening
+  - Network Hardening
+  - Database Hardening
+  - Container Hardening
+  - Cloud Resource Hardening
+  - Disabling Unnecessary Services
+  - Assessing Hardening Baselines
+- level1: Patching and Vulnerabilities
+  level2:
+  - Vulnerability Management
+  - Risk-Based Patching
+  - Emergency Patching
+  - Kernel and OS Patching
+  - Dependency Patching
+  - Virtual Image Patching
+  - Exceptions and Compensating Controls
+  - Post-Patch Verification
+- level1: Containers
+  level2:
+  - Container Security Boundaries
+  - Images vs. Containers
+  - Container Users
+  - Rootless Containers
+  - Capabilities and Privileges
+  - Read-Only Filesystems
+  - Container Networking
+  - Container Runtime Policies
+- level1: Container Images
+  level2:
+  - Base Images
+  - Image Provenance
+  - Image Signing
+  - Image Scanning
+  - Image Layers and Sensitive Data
+  - Registry Access Control
+  - Image Lifecycle
+  - Blocking Non-Compliant Images
+- level1: Kubernetes
+  level2:
+  - Kubernetes Control Plane
+  - Node and Workload Boundaries
+  - Namespace Isolation
+  - Kubernetes Service Accounts
+  - Role-Based Access Control
+  - Pod Security
+  - Kubernetes Network Policies
+  - Secrets in Kubernetes
+- level1: Kubernetes Operations
+  level2:
+  - Admission Control
+  - Resource Quotas
+  - Security Contexts
+  - Node Hardening
+  - API Server Access
+  - Protecting etcd
+  - Cluster Upgrades
+  - Kubernetes Audit Logs
+- level1: Virtualization
+  level2:
+  - Hypervisor and Guest Boundaries
+  - Virtual Machine Images
+  - VM Isolation
+  - Virtual Networking
+  - Snapshots and Clones
+  - Guest Agents
+  - Virtual Machine Escape
+  - Hypervisor Administration
+- level1: Cloud Platform
+  level2:
+  - Cloud Shared Responsibility
+  - Cloud Account Structure
+  - Organizations and Folders
+  - Regions and Availability Zones
+  - Cloud Control Plane Security
+  - Resource Hierarchy
+  - Cloud Service Identities
+  - Cloud Security Baselines
+- level1: Cloud IAM
+  level2:
+  - Principals and Resources
+  - Policy Evaluation
+  - Roles and Permissions
+  - Cross-Account Access
+  - Temporary Credentials
+  - Service Control Policies
+  - Permission Boundaries
+  - Access Reviews
+- level1: Object Storage
+  level2:
+  - Bucket and Object Boundaries
+  - Public Access Prevention
+  - Bucket and Object Policies
+  - Encryption at Rest
+  - Versioning and Retention
+  - Signed URLs
+  - Replication
+  - Data Access Logging
+- level1: Database Platform
+  level2:
+  - Database Service Boundaries
+  - Database Administrators
+  - Connection Security
+  - Database Credentials
+  - Encryption and Key Management
+  - Database Backups
+  - Database Auditing
+  - Database Network Isolation
+- level1: Messaging Platform
+  level2:
+  - Message Broker Boundaries
+  - Producer and Consumer Identities
+  - Topic and Queue Permissions
+  - Message Encryption
+  - Dead Letter Queues
+  - Message Replay and Duplicates
+  - Retention and Purging
+  - Message Access Auditing
+- level1: API Gateway
+  level2:
+  - Gateway Security Boundaries
+  - Routes and Upstreams
+  - Authentication at the Gateway
+  - Authorization at the Gateway
+  - Rate Limiting
+  - Request Size Limits
+  - Headers and Metadata
+  - Gateway Logs and Secrets
+- level1: Load Balancers
+  level2:
+  - Role of Load Balancers
+  - Listeners and Targets
+  - TLS Termination
+  - Health Checks
+  - Source Address Trust
+  - Header Forwarding
+  - Administrative Interfaces
+  - Preventing Resource Abuse
+- level1: CI/CD Platform
+  level2:
+  - CI Runner Security
+  - Build Identities
+  - Pipeline Permissions
+  - Pull Request Triggers
+  - Secrets in Pipelines
+  - Artifact Repositories
+  - Deployment Approvals
+  - Pipeline Auditing
+- level1: Infrastructure as Code
+  level2:
+  - IaC Security
+  - State File Protection
+  - Modules and Providers
+  - Plan Review
+  - Secrets in IaC
+  - Drift Detection
+  - Policy as Code
+  - Approving Infrastructure Changes
+- level1: Supply Chain Security
+  level2:
+  - Software Supply Chain
+  - Dependency Sources
+  - Package Integrity
+  - Dependency Confusion
+  - Build Reproducibility
+  - Artifact Provenance
+  - Code Signing
+  - SBOMs and Attestations
+- level1: Runtime Protection
+  level2:
+  - Runtime Security
+  - Behavior Baselines
+  - System Call Monitoring
+  - File Integrity Monitoring
+  - Process Anomalies
+  - Container Runtime Detection
+  - Policy Enforcement
+  - Workload Containment
+- level1: Logging and Auditing
+  level2:
+  - Security Logs
+  - Audit Events
+  - Centralized Logging
+  - Log Integrity
+  - Log Access Control
+  - Sensitive Data in Logs
+  - Retention and Archival
+  - Evidence from Audit Trails
+- level1: Monitoring and Detection
+  level2:
+  - Security Monitoring
+  - Security Metrics
+  - Alerts and Severity
+  - Detection Rules
+  - Baselines and Anomalies
+  - False Positives
+  - Event Correlation
+  - Detection Coverage
+- level1: Incident Response
+  level2:
+  - Platform Incident Response
+  - Detection and Triage
+  - Host Containment
+  - Evidence Collection
+  - Credential Revocation
+  - Eradication and Rebuild
+  - Service Recovery
+  - Lessons Learned
+- level1: Backup and Restore
+  level2:
+  - Backup Security
+  - Backup Identities
+  - Immutable Backups
+  - Backup Encryption
+  - Restore Authorization
+  - Restore Testing
+  - Recovery Point Objective
+  - Backup Compromise
+- level1: Availability and Recovery
+  level2:
+  - Availability Threats
+  - Redundancy
+  - Failover
+  - Disaster Recovery
+  - Capacity Protection
+  - Resource Exhaustion
+  - Denial-of-Service Controls
+  - Chaos and Resilience Testing
+- level1: Data Protection
+  level2:
+  - Data Classification
+  - Data in Use
+  - Data in Transit
+  - Data at Rest
+  - Data Residency
+  - Data Retention
+  - Data Masking
+  - Data Exfiltration
+- level1: Governance and Compliance
+  level2:
+  - Platform Security Governance
+  - Security Policies
+  - Control Owners
+  - Risk Exceptions
+  - Evidence Collection
+  - Audit Readiness
+  - Regulatory Requirements
+  - Evaluating Control Effectiveness
+- level1: Platform Delivery
+  level2:
+  - Platform Teams and Ownership
+  - Golden Images
+  - Golden Paths
+  - Controlled Self-Service
+  - Standard Modules
+  - Change Management
+  - Platform Releases
+  - Managing Shared Platforms
+- level1: Platform Testing
+  level2:
+  - Platform Security Testing
+  - Configuration Testing
+  - Access Control Testing
+  - Network Exposure Testing
+  - Image and Artifact Testing
+  - Penetration Testing
+  - Runtime Validation
+  - Post-Change Testing
+- level1: Secure Operations
+  level2:
+  - Secure Platform Operations
+  - Administrative Runbooks
+  - On-Call and Escalation
+  - Emergency Account Management
+  - Maintenance Windows
+  - Operational Access Reviews
+  - Operational Evidence
+  - Measuring Security Posture
+- level1: Case Studies
+  level2:
+  - Linux Server Platform
+  - Windows Server Platform
+  - Container Platform
+  - Kubernetes Cluster
+  - Multi-Account Cloud Platform
+  - CI/CD Pipeline
+  - Database and Storage Platform
+  - Hybrid Platform
+- level1: Capstone Practice
+  level2:
+  - Building a Platform Asset Inventory
+  - Mapping Trust Boundaries
+  - Establishing Configuration Baselines
+  - Designing Identities and Permissions
+  - Segmenting the Network
+  - Securing Secrets and Keys
+  - Auditing Images and Pipelines
+  - Configuring Logging and Detection
+  - Testing Incident Recovery
+  - Completing the Platform Security Dossier

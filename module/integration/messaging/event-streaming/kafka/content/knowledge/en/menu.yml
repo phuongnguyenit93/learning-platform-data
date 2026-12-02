@@ -1,0 +1,487 @@
+menu:
+- level1: Overview
+  level2:
+  - What Kafka Is and Event-Streaming Integration
+  - How Events, Messages, and Event Streams Differ
+  - From Traditional Queues to a Distributed Event Log
+  - Roles and Relationships of Producers, Brokers, Topics, and Consumers
+  - Pub/Sub, Consumer Group Processing, and Data Replayability
+  - When to Use Kafka vs. Alternative Solutions
+  - Kafka vs. RabbitMQ, Databases, and Stream Processors
+  - Core APIs and the Role of Connect and Streams in the Ecosystem
+  - Hands-On Roadmap from a Single Record to a Multi-Service System
+- level1: Lab Environment
+  level2:
+  - Prerequisites in Java, Networking, Storage, and Distributed Systems
+  - Choosing Compatible Broker, Java Client, and JDK Versions
+  - Starting a Single-Node KRaft Cluster with Docker Compose
+  - Setting Up a Multi-Broker and Controller Cluster for Failure Simulation
+  - Configuring listeners, advertised.listeners, and Docker Connectivity
+  - Creating Topics and Inspecting Metadata with CLI Tools
+  - Producing and Consuming Your First Record with Console Tools
+  - Inspecting Consumer Groups and Offsets via the CLI
+  - Structuring the Java Project, Connection Config, and Sample Data
+  - Persisting Volumes, Restarting, and Safely Cleaning Up the Lab
+- level1: Event Records
+  level2:
+  - 'Record Structure: key, value, headers, timestamp, partition, and offset'
+  - Business Payload vs. Kafka-Managed Metadata
+  - How Keys Affect Partitioning and Processing Order
+  - Null Keys, Null Values, and Empty Messages
+  - Tombstones and Key-Based Deletion Semantics
+  - CreateTime, LogAppendTime, and Business Event Time
+  - Headers for Correlation IDs, Tracing, and Event Versioning
+  - Designing Event IDs, Producers, and Occurrence Timestamps
+  - Record Size Limits and Externalizing Large Payloads
+  - Designing Immutable Events and Distinguishing Events from Commands
+- level1: Topics and Partitions
+  level2:
+  - Topics, Partitions, and the Append-Only Log
+  - Why Offsets Are Meaningful Only Within a Partition
+  - Ordering Guarantees Scoped to a Single Partition
+  - Choosing Keys by Entity and Business Ordering Requirements
+  - Keyless Record Distribution and Sticky Batching
+  - Custom Partitioners and Consistency Across Producers
+  - Estimating Partition Counts from Throughput and Parallelism
+  - Increasing Partition Counts and Key-Mapping Impact
+  - Hot Partitions, Skewed Keys, and Load Distribution Strategies
+  - Topic Naming Conventions, Ownership, and Domain Boundaries
+  - Splitting Topics by Event Type, Security Tier, and Data Lifecycle
+  - Auto-Creation Policies and Topic Configuration Management
+- level1: Cluster Architecture
+  level2:
+  - Responsibilities of Brokers, Controllers, and Clients
+  - Write Path from Producer to Partition Leader
+  - Read Path from Consumer to Broker
+  - Metadata Discovery and the Role of bootstrap.servers
+  - Data Plane, Control Plane, and Listener Types
+  - Group Coordinator and Internal Topics
+  - Transaction Coordinator and Transaction State
+  - Request Handlers, Network Threads, and Request Processing
+  - Leader Epochs, Broker Epochs, and Detecting Stale State
+  - Distinguishing Client, Broker, and Cluster Coordination Failures
+- level1: KRaft
+  level2:
+  - Why Kafka Needs Consensus for Metadata
+  - Controller Quorum, Active Controller, and Voter Roles
+  - The Metadata Log, Snapshots, and Metadata Synchronization
+  - Raft, Leader Election, and Quorum Requirements
+  - Separating Broker and Controller Roles in Production
+  - Cluster IDs, Node IDs, and Storage Directory Formatting
+  - Configuring Controller Listeners and Inter-Node Connectivity
+  - Monitoring Quorum Health and Metadata Lag
+  - Impact of Controller Loss, Quorum Loss, and Network Partitions
+  - Managing Quorum Membership Across Kafka Versions
+  - Legacy ZooKeeper Mode and the KRaft Migration Boundary
+- level1: Storage Internals
+  level2:
+  - Log Segments, Offset Indexes, and Time Indexes
+  - Record Batches, Compression, and Integrity Checksums
+  - Page Cache, Sequential I/O, and Zero-Copy Transfers
+  - Log End Offset, High Watermark, and Last Stable Offset
+  - Log Append, Replication, and Disk Flush Semantics
+  - Time-Based and Size-Based Retention and Segment Deletion
+  - Log Compaction and Retaining Latest State per Key
+  - Tombstones, delete.retention.ms, and State Reconstruction
+  - Combining cleanup.policy=compact,delete and Trade-offs
+  - Segment Rolling, the Log Cleaner, and Disk Usage Impact
+  - Tiered Storage and Remote Storage Requirements
+- level1: Replication
+  level2:
+  - Replicas, Leaders, Followers, and Replication Factor
+  - In-Sync Replicas and ISR Shrink/Expand Conditions
+  - Follower Fetch Mechanics and Replication Lag
+  - Interaction Between acks, min.insync.replicas, and Durability
+  - Why acks=all Does Not Wait for All Configured Replicas
+  - Leader Election on Broker Failure and Failover Latency
+  - Unclean Leader Election and Data-Loss Trade-offs
+  - Log Truncation, Leader Epochs, and Replica Recovery
+  - Rack Awareness and Fault-Domain Replica Placement
+  - Preferred Leaders and Leadership Balancing
+  - Testing Broker Failures to Verify Availability and Durability
+- level1: Java Producer
+  level2:
+  - KafkaProducer Lifecycle and Minimal Configuration
+  - Key/Value Serializers and Handling Serialization Errors
+  - Building ProducerRecord with Topic, Key, Headers, and Partition
+  - Asynchronous send, Futures, and Callbacks
+  - Reading RecordMetadata to Confirm Partition, Offset, and Timestamp
+  - Async Pipelining vs. Synchronous Per-Record Acknowledgment
+  - Sharing Producer Instances and Thread-Safety Guarantees
+  - flush, close, and Graceful Producer Shutdown
+  - ProducerInterceptor and Usage Limitations
+  - Metadata Refresh and Handling Leader Changes
+  - Handling Callback Errors Without Blocking the Sender Thread
+  - Building a Complete Java Producer with Externalized Configuration
+- level1: Producer Delivery Mechanics
+  level2:
+  - Record Accumulator, Sender Thread, and Batching
+  - batch.size and linger.ms Latency vs. Throughput Trade-offs
+  - compression.type and CPU, Network, and Storage Costs
+  - buffer.memory, max.block.ms, and Producer Backpressure
+  - Comparing acks=0, acks=1, and acks=all
+  - retries, retry.backoff.ms, and Retriable Exceptions
+  - request.timeout.ms and delivery.timeout.ms
+  - max.in.flight.requests.per.connection and Reordering Risks
+  - enable.idempotence, Producer IDs, and Sequence Numbers
+  - Producer Idempotence Limits vs. Duplicate Business Events
+  - Handling Ambiguous Send Outcomes After Disconnects or Timeouts
+- level1: Java Consumer
+  level2:
+  - KafkaConsumer Lifecycle and Minimal Configuration
+  - Deserializers and Reading ConsumerRecord
+  - Subscribing by Topic List or Regular Expression
+  - Manual Partition Assignment vs. Consumer Group Membership
+  - The poll Loop and Consumer Thread Responsibilities
+  - Position, Committed Offsets, and Next Fetch Offset
+  - enable.auto.commit and Data Loss or Duplication Scenarios
+  - commitSync, commitAsync, and Handling Commit Failures
+  - Per-Partition Offset Commits and the Next-Offset Rule
+  - pause, resume, and Flow-Control Throttling
+  - wakeup, WakeupException, and Safe Consumer Shutdown
+  - Multithreading Models and KafkaConsumer Thread-Safety Limits
+  - Building a Complete Java Consumer with Lifecycle Management
+- level1: Consumer Groups
+  level2:
+  - group.id and Independent Consumption Across Groups
+  - Assigning Partitions to Consumer Group Members
+  - Effective Consumer Count and Partition Parallelism Limits
+  - Group Coordinator, Membership, and Offset Storage
+  - Heartbeats, Session Timeouts, and Dead Member Detection
+  - max.poll.interval.ms and Long Processing Cycles
+  - max.poll.records, fetch.min.bytes, and Fetch Batch Limits
+  - group.instance.id and Static Group Membership
+  - Range, RoundRobin, Sticky, and CooperativeSticky Assignors
+  - Monitoring Group State, Assignments, and Consumer Lag
+  - Scaling Group Members with Load and Avoiding Over-Provisioning
+- level1: Rebalancing
+  level2:
+  - Triggers That Cause a Consumer Rebalance
+  - Eager vs. Cooperative Rebalancing
+  - The New Consumer Group Protocol vs. Classic Protocol
+  - Identifying Client-Side vs. Broker-Side Rebalance Settings
+  - ConsumerRebalanceListener and Revoke/Assign Callbacks
+  - Draining Work and Committing Safely Before Losing Partitions
+  - Handling Lost Partitions and Preventing Stale-Owner Writes
+  - Minimizing Rebalances During Deployments and Restarts
+  - Preventing Rebalance Loops from Slow Polls, GC, or Flaky Networks
+  - Verifying Ordering and Duplicate Handling During Rebalances
+- level1: Offsets and Replay
+  level2:
+  - __consumer_offsets and Committed Offset Lifecycle
+  - auto.offset.reset for Missing or Invalid Offsets
+  - seek, seekToBeginning, and seekToEnd
+  - Looking Up Offsets by Timestamp with offsetsForTimes
+  - 'Resetting Offsets via CLI: Dry Run Before Execution'
+  - Replaying with a New Group While Protecting Live Consumers
+  - Choosing Replay Starting Points by Time or Business Milestone
+  - Retention, Expired Offsets, and OffsetOutOfRangeException
+  - Replaying Compacted Topics and Unrecoverable History
+  - Designing Rate-Limited, Side-Effect-Safe Replays
+  - Record-Count Consumer Lag vs. Business Processing Latency
+- level1: Delivery and Processing Semantics
+  level2:
+  - At-Most-Once, At-Least-Once, and Exactly-Once Semantics
+  - Write Acks, Record Delivery, and Processing Completion
+  - Failure Windows Between Poll, Processing, and Offset Commit
+  - Immutability and Idempotency in Event Processing
+  - Deduplication via Event IDs and Durable Processed Markers
+  - Preserving Per-Entity Ordering Across Multi-Step Pipelines
+  - Handling Late, Duplicate, and Out-of-Order Events
+  - Guarantee Limits When Calling HTTP APIs or External Databases
+  - Trade-offs Among Latency, Durability, Availability, and Cost
+  - Selecting Semantics Based on Business Impact of Loss or Duplication
+- level1: Transactions
+  level2:
+  - Idempotent Producers vs. Transactional Producers
+  - transactional.id, Producer Epochs, and Zombie Fencing
+  - initTransactions, beginTransaction, commitTransaction, and abortTransaction
+  - Atomic Writes Across Multiple Topics and Partitions
+  - sendOffsetsToTransaction in Consume-Transform-Produce Pipelines
+  - isolation.level=read_committed vs. read_uncommitted
+  - Transaction Markers, Last Stable Offset, and Open Transactions
+  - Classifying Retriable, Abortable, and Fatal Producer Errors
+  - transaction.timeout.ms and Recovery After Application Crashes
+  - Why Kafka Transactions Do Not Cover External HTTP or Databases
+  - Crash Testing to Verify Exactly-Once Boundaries
+- level1: Error Handling and Retries
+  level2:
+  - Classifying Transient, Poison-Pill, and Business Errors
+  - Bounded Retries with Exponential Backoff and Jitter
+  - In-Place Retries and Impact on Polling, Ordering, and Lag
+  - Retry Topics and Key-Level Ordering Trade-offs
+  - Dead-Letter Topics and Essential Diagnostic Metadata
+  - Deserialization Errors and Unprocessable Records
+  - Committing Offsets on Skip, Redirect, or Partial Batch Failure
+  - Throttling When Downstream Systems Are Slow or Unavailable
+  - Deduplicating Side Effects When Retrying After Timeouts
+  - Remediating Failed Records and Replaying Them into the Stream
+  - Preventing Retry Storms and Bounding Recovery Resources
+- level1: Schemas and Data Contracts
+  level2:
+  - Choosing String, JSON, Avro, Protobuf, or Binary Payloads
+  - Serializers, Deserializers, and Cross-Language Compatibility
+  - Schema Registry Role and Boundaries with Apache Kafka
+  - Schema IDs, Subjects, and Subject Naming Strategies
+  - Backward, Forward, Full, and Transitive Compatibility
+  - Adding, Renaming, and Removing Fields with Default Values
+  - Key Schema Evolution and Impact on Partitioning and Compaction
+  - Event Identifiers, Contract Versioning, and Shared Metadata
+  - Structural Compatibility vs. Semantic Breaking Changes
+  - Producer and Consumer Rollout Strategies for Schema Changes
+  - Contract Testing and Automated Schema Validation in CI
+  - Managing Sensitive Fields and Schema Lifecycle
+- level1: Admin API
+  level2:
+  - Admin Client and Asynchronous AdminFuture Results
+  - Creating, Describing, Listing, and Deleting Topics
+  - Inspecting and Updating Configs with incrementalAlterConfigs
+  - Adding Partitions and Validating Preconditions
+  - Describing Cluster Topology, Brokers, and Replica Placement
+  - Listing Consumer Groups, Reading Offsets, and Calculating Lag
+  - Altering Offsets via Admin API Under Safe Operational Guards
+  - Managing ACLs and Client Quotas Programmatically
+  - Idempotency, Timeouts, and Verifying Admin Operations
+  - Separating Administrative Privileges from Application Credentials
+- level1: Spring for Apache Kafka
+  level2:
+  - Spring for Apache Kafka and Spring Boot Auto-Configuration
+  - Managing Compatible Spring Kafka and Kafka Client Versions
+  - ProducerFactory, ConsumerFactory, and Environment-Specific Config
+  - KafkaTemplate, CompletableFuture, and Handling Send Results
+  - '@KafkaListener, Container Factories, and Consumer Groups'
+  - Record Listeners, Batch Listeners, and Concurrency
+  - AckMode, Manual Acknowledgment, and Offset Commit Boundaries
+  - Message Converters, JSON, and Deserialization Error Protection
+  - CommonErrorHandler, DefaultErrorHandler, and Record Recoverers
+  - DeadLetterPublishingRecoverer and Dead-Letter Topic Configuration
+  - '@RetryableTopic and Non-Blocking Retry Limitations'
+  - KafkaTransactionManager and Consume-Transform-Produce Transactions
+  - Listener Container Lifecycle, Pause/Resume, and Graceful Shutdown
+  - Listener Observability, Context Propagation, and Spring Integration Tests
+- level1: Kafka Connect
+  level2:
+  - Solving Source and Sink Data Integration with Kafka Connect
+  - Connectors, Tasks, Workers, and Worker Groups
+  - Source Connectors vs. Sink Connectors
+  - Standalone Mode vs. Distributed Mode
+  - Internal Topics for Configs, Offsets, and Status
+  - Installing Plugins, Classloader Isolation, and Connector Versioning
+  - Converters, Serializers, and Schema Boundaries
+  - Single Message Transforms and Predicates
+  - 'Managing Connectors via REST API: Create, Update, and Inspect'
+  - tasks.max, Task Partitioning, and Source Parallelism Limits
+  - Retries, Error Tolerance, and Dead-Letter Queues by Connector Type
+  - Offsets, Fault Recovery, and Connector Delivery Guarantees
+  - Deploying, Upgrading, and Securing Connect Workers
+- level1: CDC and the Outbox Pattern
+  level2:
+  - Change Data Capture vs. Application-Level Event Publishing
+  - Debezium Role in CDC Pipelines into Kafka
+  - Initial Snapshots, Transaction Log Reading, and Streaming Handoff
+  - Mapping Inserts, Updates, Deletes, and Tombstones
+  - Source Table Schema Evolution and Downstream Consumer Impact
+  - The Dual-Write Problem Between Databases and Kafka
+  - Transactional Outbox and Database Atomicity
+  - Tailing the Outbox via Polling vs. CDC
+  - Designing Outbox Event IDs, Aggregate Keys, and Event Ordering
+  - Deduplication, Replay, and Outbox Table Cleanup
+  - Connector Recovery and Detecting Source Data Gaps
+  - Data-Change Events vs. Domain Business Events
+- level1: Kafka Streams
+  level2:
+  - Kafka Streams as a Client Library and Standalone Deployment
+  - Topologies, Source Nodes, Processor Nodes, and Sink Nodes
+  - StreamsBuilder, Serdes, and Application Configuration
+  - KStream, KTable, and GlobalKTable
+  - 'Stateless Operations: filter, map, mapValues, flatMap, and selectKey'
+  - Branching, Merging Streams, and Writing to Output Topics
+  - 'Stateful Aggregations: groupByKey, groupBy, aggregate, count, and reduce'
+  - Stream Tasks, Stream Threads, and Work Distribution
+  - Repartition Topics and When Repartitioning Occurs
+  - Joining KStream, KTable, and GlobalKTable
+  - Co-Partitioning and Requirements for Correct Joins
+  - The Processor API and When the DSL Is Not Enough
+  - processing.guarantee and the Scope of exactly_once_v2
+- level1: State and Windowing in Streams
+  level2:
+  - In-Memory vs. Persistent Disk State Stores
+  - Changelog Topics and State Store Restoration
+  - Standby Replicas, Warmup Replicas, and Recovery Time
+  - Event Time, Processing Time, and Stream Time
+  - TimestampExtractor and Handling Invalid Timestamps
+  - Tumbling, Hopping, Sliding, and Session Windows
+  - Grace Periods and Late-Arriving Events
+  - Windowed Joins and Unmatched Records Within Windows
+  - Retention for Windows, State Stores, and Changelog Topics
+  - Suppression, Caching, and Controlling Aggregation Emission
+  - Interactive Queries and Routing State Lookups
+  - Resetting a Streams Application and State/Offset Consequences
+  - Bounding State Store Size and Mitigating Skewed Keys
+- level1: Share Groups
+  level2:
+  - Queues for Kafka and Per-Record Work Distribution
+  - Share Groups vs. Partition-Based Consumer Groups
+  - Version Requirements, Configuration, and Client Support
+  - KafkaShareConsumer and the Record Acquisition Loop
+  - Record Locks, Acquisition Leases, and Redelivery
+  - ACCEPT, RELEASE, REJECT Acknowledgments and Lease Renewal
+  - Delivery Counts, Unprocessable Records, and Failure Strategies
+  - Scaling Beyond Partition Counts and Ordering Trade-offs
+  - Monitoring, Administering, and Testing Share Groups
+  - Choosing Share Groups vs. Consumer Groups by Use Case
+- level1: Security
+  level2:
+  - Attack Surface and Trust Boundaries in Kafka
+  - TLS Encryption for Clients, Brokers, and Controllers
+  - Keystores, Truststores, Certificates, and Hostname Verification
+  - mTLS and Certificate-Based Principal Identity
+  - SASL/PLAIN, SASL/SCRAM, Kerberos, and OAuthBearer
+  - Principal Mapping and Authentication vs. Authorization
+  - ACLs for Topics, Groups, Clusters, and transactional.id
+  - Least-Privilege Permissions for Producers, Consumers, Streams, and Connect
+  - Internal vs. External Listeners and Network Segmentation
+  - Secret Management, Certificate Rotation, and Credential Renewal
+  - Quotas for Tenant Isolation and Noisy-Neighbor Protection
+  - Protecting Sensitive Data in Payloads, Headers, and Dead-Letter Records
+  - Encryption at Rest and Kafka Limits on Personal Data Deletion
+  - Auditing Access, Logging Admin Actions, and Credential Compromise Response
+- level1: Observability
+  level2:
+  - Designing SLIs and SLOs for Event Streams and Business Goals
+  - Collecting JMX Metrics and Exporting to Prometheus
+  - Monitoring Broker Request Latency, Error Rates, and Throughput
+  - Under-Replicated Partitions, Offline Partitions, and ISR Churn
+  - Replication Lag, Controller Quorum Health, and Metadata Freshness
+  - 'Producer Metrics: Retries, Buffer Usage, Batching, and Send Latency'
+  - 'Consumer Metrics: Lag, Fetch Rate, Commits, and Rebalances'
+  - Offset Lag vs. Record Age vs. End-to-End Latency
+  - Observing Connect Tasks, Streams State Stores, and Restores
+  - Propagating Trace Context via Headers for Distributed Tracing
+  - Structured Logging and Event Correlation IDs
+  - Symptom-Based vs. Cause-Based Alerting and Severity Tiers
+  - Dashboards for Cluster Health and End-to-End Business Flows
+- level1: Performance Tuning
+  level2:
+  - Defining Throughput, Latency, and Resource Targets
+  - Designing Benchmarks with Background Load, Warmup, and Payload Profiles
+  - Measuring p50, p95, and p99 Latency Beyond Averages
+  - Tuning Producer Batching, Compression, and Connections
+  - Tuning Consumer Fetch, Poll Intervals, and Batch Sizes
+  - Balancing Partition Counts, Client Instances, and Concurrency
+  - Serialization Overhead, Payload Size, and Java Object Allocation
+  - Disk I/O, Page Cache, RAM, CPU, and Network Bottlenecks
+  - JVM Heap, Garbage Collection, and Page Cache Contention
+  - Client Quotas, Rate Limiting, and Isolating Background Traffic
+  - Identifying Bottlenecks via Metrics Before Tuning Configs
+  - Validating Performance Alongside Ordering and Delivery Semantics
+- level1: Cluster Operations
+  level2:
+  - Static, Dynamic Broker Configs, and Topic-Level Overrides
+  - Version-Controlled Configs and Detecting Environment Drift
+  - Adding Brokers and Controlled Replica Migration
+  - Partition Reassignment, Replication Throttling, and Progress Tracking
+  - Balancing Replicas, Leaders, and Disk Utilization
+  - Controlled Shutdown, Rolling Restarts, and Sequencing
+  - Replacing Brokers, Swapping Disks, and Handling Failed Log Dirs
+  - Recovering Replicas Without Violating Durability Guarantees
+  - Handling Near-Full Disks and Safely Adjusting Retention
+  - Deleting Topics and Consumer Groups with Pre-Flight Checks
+  - 'Running on Kubernetes: Stable Identities, Storage, and Node Spread'
+  - Self-Managed Clusters, Kubernetes Operators, and Managed Kafka
+  - Runbooks, Operational Access Controls, and Post-Change Verification
+- level1: Capacity Planning
+  level2:
+  - Estimating Ingress Traffic from Event Rates and Payload Sizes
+  - Sizing Storage by Retention, Replication Factor, and Compression
+  - Calculating Write, Read, Replication, and Recovery Bandwidth
+  - Sizing Broker and Controller Counts Across Fault Domains
+  - Planning Partition Counts for Growth and Metadata Limits
+  - Provisioning Headroom for Broker Loss and Maintenance
+  - Estimating Backlog Catch-Up Time and Recovery Targets
+  - Overhead of Many Small Topics, High Partition Counts, and Connections
+  - Multi-Tenant Isolation, Quotas, and Resource Allocation
+  - Total Cost Evaluation and Cluster Scaling Criteria
+- level1: Multi-Cluster and Disaster Recovery
+  level2:
+  - Intra-Cluster Replication vs. Cross-Cluster Mirroring
+  - RPO, RTO, and Disaster Recovery Scenarios
+  - MirrorMaker 2 Built on Kafka Connect
+  - MirrorSourceConnector, MirrorCheckpointConnector, and MirrorHeartbeatConnector
+  - Target Topic Naming, Filtering, and Preventing Replication Loops
+  - Syncing Topic Configs, ACLs, and Known Limitations
+  - Offset Translation and Consumer Failover Prerequisites
+  - Active-Passive vs. Active-Active Multi-Cluster Topologies
+  - Ordering, Duplicates, and Key Conflicts Across Multiple Clusters
+  - Failover, Failback, and Disaster Recovery Drills
+  - Mirroring vs. Backups and Recovering Deleted Data
+  - Restoring Apps, Schemas, Connectors, and Secrets Beyond Topics
+- level1: Cluster and Client Upgrades
+  level2:
+  - Reading Release Notes and Version Compatibility Matrices
+  - Software Version vs. metadata.version and Feature Levels
+  - Auditing Removed Features, Changed Defaults, and Deprecated APIs
+  - Preparing Legacy ZooKeeper Clusters for KRaft Migration
+  - Supported Rolling Upgrade Paths Across Kafka Versions
+  - Upgrading Clients Independently and Protocol Negotiation Testing
+  - Canary Rollouts, Schema Checks, and Post-Upgrade Monitoring
+  - Rollback Criteria and Irreversible Metadata Changes
+  - Validating Data Integrity, Performance, and Recovery Readiness
+- level1: Testing Kafka Applications
+  level2:
+  - Structuring Unit, Integration, and End-to-End Tests
+  - MockProducer, MockConsumer, and Simulation Limits
+  - TopologyTestDriver for Kafka Streams Logic
+  - Testcontainers and Embedded Kafka for Java and Spring Apps
+  - Isolating Topics, Group IDs, and Test Data per Test Case
+  - Condition-Based Async Assertions Instead of Fixed Sleeps
+  - Schema Contract Tests for Producer and Consumer Compatibility
+  - Testing Key Routing, Ordering, Offsets, and Replayability
+  - Testing Duplicate Delivery, Commit Failures, and Aborted Transactions
+  - Simulating Broker Outages, Network Faults, and Rebalances
+  - Load Testing, Soak Testing, and Backlog Recovery Tests
+  - Testing ACLs, TLS, and Misconfiguration Failures
+  - Running Kafka Tests in CI with Reliable Resource Cleanup
+- level1: Troubleshooting
+  level2:
+  - Connection Failures from Bootstrap, DNS, or advertised.listeners
+  - TLS, SASL, and Topic/Group Authorization Failures
+  - Unknown Topic, Stale Metadata, and Leader Not Available Errors
+  - RecordTooLargeException and Multi-Layer Size Limits
+  - Send Timeouts, Buffer Exhaustion, and Unknown Write Outcomes
+  - NotEnoughReplicas and Insufficient ISR Availability
+  - Consumers Receiving No Data Due to Group, Offset, or Isolation Level
+  - CommitFailedException and Continuous Rebalancing
+  - Growing Lag from Slow Consumers, Key Skew, or Downstream Bottlenecks
+  - Deserialization Errors, Schema Mismatches, and Poison-Pill Records
+  - Hanging Transactions, Fencing, and Blocked read_committed Consumers
+  - Failed Connect Tasks and Slow Streams State Restoration
+  - Full Disks, Offline Replicas, and Controller Quorum Loss
+  - Evidence Collection, Fault Isolation, and Recovery Verification
+- level1: Application Architecture
+  level2:
+  - Designing Event Streams Around Domain Boundaries
+  - Fact Events, Notification Events, and Event-Carried State Transfer
+  - Preventing Shared Topics from Becoming Tightly Coupled Contracts
+  - Building Read Models and Event Projections
+  - Kafka-Based Sagas and Compensating Action Ownership
+  - Request-Reply Over Kafka vs. Choosing HTTP or RPC
+  - Per-Entity Versioning and Sequence Gap Detection
+  - Managing Fan-Out, Backpressure, and End-to-End Latency Budgets
+  - Governing Ownership of Topics, Schemas, and Consumer Groups
+  - Avoiding Kafka Anti-Patterns as a Query Database or Scheduler
+  - Design Docs Covering Assumptions, Guarantees, and Failure Modes
+- level1: Capstone Projects
+  level2:
+  - Order Pipeline with Keyed Java Producers and Consumers
+  - Multiple Consumer Groups Processing a Shared Event Stream
+  - Scaling Consumer Instances and Observing Partition Assignments
+  - Increasing Partitions to Observe Key-Mapping Changes
+  - Simulating Broker Failures Under Varying acks and min.insync.replicas
+  - Simulating Crashes Between Processing and Commit to Observe Duplicates
+  - Transactional Consume-Transform-Produce Pipeline
+  - Spring Kafka Flow with Retries, Dead-Letter Topics, and Replay
+  - CDC and Outbox Pipeline with an Idempotent Consumer
+  - Windowed Streams Aggregation Handling Late-Arriving Events
+  - Drilling Backlog Catch-Up, Scaling, and Failover to Standby
+  - Evaluating the Solution with Tests, Dashboards, and Runbooks

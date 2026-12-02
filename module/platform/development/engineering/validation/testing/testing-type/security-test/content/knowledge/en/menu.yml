@@ -1,0 +1,441 @@
+menu:
+- level1: Overview
+  level2:
+  - What security testing is and what problems it solves
+  - Relationship among assets, security controls, and test evidence
+  - 'Security objectives: confidentiality, integrity, and availability'
+  - Distinguishing functional correctness from security requirements compliance
+  - Distinguishing weaknesses, vulnerabilities, threats, and risks
+  - Relationship to unit, integration, system, and end-to-end testing
+  - Distinguishing security reviews, vulnerability scanning, and penetration testing
+  - Benefits, costs, and limits of security testing results
+  - Roadmap from risk analysis to fix verification
+- level1: Core Concepts
+  level2:
+  - Identifying assets, sensitive data, and access principals
+  - Trust boundaries and attack surfaces
+  - Distinguishing authentication from access authorization
+  - Principle of least privilege and fail-closed defaults
+  - Distinguishing preventive, detective, and corrective controls
+  - Distinguishing encryption, hashing, digital signatures, and encoding
+  - Untrusted data sources and sensitive data sinks
+  - Security impact across users, tenants, and connected systems
+  - Limits of inferring safety from a single clean scan
+- level1: Scope and Rules of Engagement
+  level2:
+  - Defining authorized systems, accounts, APIs, and environments
+  - Aligning on testing objectives, methods, and execution windows
+  - Separating team-owned assets from third-party services
+  - Setting limits on load, test data, and side-effecting operations
+  - Establishing stop conditions and incident escalation contacts
+  - Managing access permissions for testers and testing tools
+  - Agreeing on how evidence is collected, stored, and shared
+  - Documenting out-of-scope components and untested risks
+- level1: Threat Modeling
+  level2:
+  - Mapping application data flows and trust boundaries
+  - Identifying threat actors, assets, and potential impacts
+  - Analyzing trust assumptions across interfaces, services, and data stores
+  - Applying STRIDE or an analysis model suited to the system
+  - Building abuse cases from protected business objectives
+  - Prioritizing risks by impact, likelihood, and exposure
+  - Linking threats to security requirements and protective controls
+  - Translating risk hypotheses into concrete test conditions
+  - Updating threat models when architecture, data, or deployments change
+- level1: Testing Strategy
+  level2:
+  - Choosing verification depth based on product risk
+  - Combining black-box, gray-box, and white-box perspectives
+  - Combining static, dynamic, manual, and automated testing
+  - Using OWASP ASVS to define verification requirements
+  - Using OWASP WSTG as a testing methodology reference
+  - Applying OWASP risk categories suited to web applications and APIs
+  - Recording standard versions and requirement IDs in coverage matrices
+  - Distributing security checks across development and release stages
+  - Defining evidence, exit criteria, and residual risk acceptance
+  - Assigning shared responsibilities across development, security, and operations
+- level1: Test Environments
+  level2:
+  - Provisioning isolated environments with representative app configuration
+  - Using synthetic or properly anonymized test datasets
+  - Preparing isolated accounts across roles, states, and tenants
+  - Isolating external services and test callback receivers
+  - Pinning application versions, configs, and dependencies
+  - Verifying observability via logs, metrics, and correlation IDs
+  - Preparing clean baseline states and data reset mechanisms
+  - Bounding resource usage for tests that generate significant load
+  - Cleaning up accounts, files, and artifacts after testing
+- level1: Test Case Design
+  level2:
+  - Linking security requirements, risks, and test cases
+  - Defining preconditions, roles, inputs, and expected outcomes
+  - Designing authorized cases alongside cases that must be rejected
+  - Selecting boundary values, anomalous payloads, and edge combinations
+  - Building a matrix of roles, actions, and resources
+  - Verifying protective controls across all relevant layers
+  - Confirming server-side enforcement through public interfaces
+  - Selecting safe evidence sufficient to prove impact with test data
+  - Documenting reproduction steps and limits for each test case
+  - Distinguishing failed checks from unexecuted or inconclusive tests
+- level1: Authentication
+  level2:
+  - Testing registration, identity verification, and account activation
+  - Testing valid logins and rejection of incorrect credentials
+  - Checking for account enumeration leaks
+  - Testing password policies and password change flows
+  - Testing forgot-password and account recovery flows
+  - Checking expiration, purpose binding, and reuse of verification codes
+  - Testing brute-force throttling and login abuse protections
+  - Testing MFA along with factor recovery or enrollment changes
+  - Testing step-up re-authentication for sensitive operations
+  - Testing locked, disabled, or revoked accounts
+  - Testing identity linking and external identity provider logins
+  - Reviewing authentication error messages and audit logs
+- level1: Sessions and Tokens
+  level2:
+  - Testing session creation, rotation, and invalidation
+  - Testing session fixation and rotation upon privilege or trust changes
+  - Testing idle timeouts, absolute lifetimes, and logout handling
+  - Verifying Secure, HttpOnly, and SameSite cookie attributes
+  - Checking cookie domain and path scoping
+  - Verifying JWT signatures, accepted algorithms, and expiration claims
+  - Checking token issuer, audience, and intended usage scope
+  - Testing refresh tokens, rotation, and reuse detection per design
+  - Testing session or token revocation after security events
+  - Checking token storage and exposure via URLs, logs, or browsers
+  - Testing OAuth and OpenID Connect according to the active grant flow
+  - Verifying redirect URIs, state, nonce, and PKCE where applicable
+- level1: Authorization
+  level2:
+  - Distinguishing role-based, attribute-based, and relationship-based access control
+  - Testing feature access against an authorization matrix
+  - Testing object-level access controls and resource identifiers
+  - Testing field-level read and write permissions
+  - Testing horizontal and vertical privilege escalation
+  - Testing data isolation boundaries across tenants
+  - Testing access to resources owned by others or after ownership loss
+  - Testing permissions after role changes, state transitions, or revocation
+  - Testing administrative endpoints and alternative access paths
+  - Testing permissions on bulk operations, exports, and background jobs
+  - Testing fail-closed behavior when policies or permission data are missing
+  - Cross-checking authorization across web, method, and data-access layers
+- level1: API Security
+  level2:
+  - Inventorying active endpoints, API versions, and admin interfaces
+  - Checking returned fields against caller privileges and minimal data needs
+  - Restricting writable input fields to prevent mass assignment
+  - Testing authentication and scope enforcement for API keys and tokens
+  - Testing rate limits, payload size bounds, and resource consumption
+  - Testing rules for complex queries, GraphQL, and batch operations
+  - Checking deprecated APIs, shadow endpoints, and unused interfaces
+  - Testing validation of payloads received from third-party APIs
+  - Testing webhooks, signature checks, and replay freshness
+  - Testing authorization and session state on WebSockets and long-lived connections
+- level1: Input Validation
+  level2:
+  - Distinguishing type, format, range, and business-rule validation
+  - Testing input length, payload size, and nesting depth bounds
+  - Testing missing, duplicate, unsupported, and wrongly typed parameters
+  - Testing Unicode normalization, encodings, and equivalent representations
+  - Validating inputs across path, query, header, cookie, and body
+  - Enforcing allowlists of writable fields versus read-only fields
+  - Validating cross-field relationships instead of isolated values only
+  - Testing resource bounds during parsing and data processing
+  - Testing regular expressions for catastrophic backtracking (ReDoS)
+  - Auditing error responses against information-disclosure requirements
+- level1: Command and Query Injection
+  level2:
+  - Identifying injection risks where untrusted data enters commands or expressions
+  - Testing SQL injection in queries, sorting clauses, and filters
+  - Testing dynamic queries across JDBC, ORM, JPQL, and HQL
+  - Testing NoSQL query operators according to the database technology
+  - Testing untrusted input passed into LDAP or XPath queries
+  - Verifying separation of arguments from OS command execution
+  - Testing untrusted data evaluated in templates or expression languages
+  - Testing header injection and protocol CRLF line-break smuggling
+  - Verifying parameterization, allowlists, and context-aware escaping
+  - Checking leaked database or interpreter errors safely on test data
+- level1: XSS and Browser Controls
+  level2:
+  - Distinguishing reflected, stored, and DOM-based XSS
+  - Testing untrusted data rendered into HTML, attributes, URLs, and JavaScript
+  - Verifying context-appropriate output encoding
+  - Testing HTML sanitizers when rich HTML input is permitted
+  - Auditing DOM APIs and client-side rendering libraries
+  - Testing Content Security Policy directives against application needs
+  - Evaluating third-party scripts and browser trust boundaries
+  - Testing open redirects and destination URL validation
+  - Testing frame ancestors, clickjacking defenses, and sensitive UI actions
+  - Correlating browser execution behavior with HTTP responses and stored data
+- level1: CSRF and CORS
+  level2:
+  - Assessing CSRF exposure based on how browsers attach credentials
+  - Testing valid, missing, invalid, and cross-session CSRF tokens
+  - Checking state-changing operations and accepted HTTP methods
+  - Evaluating SameSite, Origin, and Referer checks in CSRF defenses
+  - Testing allowed CORS origin lists
+  - Testing credentials, preflight responses, and allowed methods or headers
+  - Testing untrusted origins and dynamic Origin reflection configs
+  - Distinguishing CORS policies from server-side authentication and authorization
+  - Checking consistency between application config and reverse proxy headers
+- level1: Files and Paths
+  level2:
+  - Validating filenames, paths, and permitted storage locations
+  - Testing path traversal and escaping outside designated directories
+  - Checking file types, extensions, MIME types, and actual content headers
+  - Testing upload size, file count, and upload rate limits
+  - Checking access permissions on files after upload
+  - Testing whether uploaded content can execute in storage locations
+  - Testing archive extraction with path, entry-count, and size bounds
+  - Testing file downloads against authorization and resource identifiers
+  - Testing shared or signed URLs for scope and expiration limits
+  - Checking cleanup of deleted files, temp artifacts, and leftover data
+- level1: SSRF
+  level2:
+  - Identifying server features that fetch URLs controlled by input data
+  - Defining permitted protocols, hosts, and network destinations
+  - Testing URL canonicalization before allowlist evaluation
+  - Testing redirect handling and DNS rebinding destination shifts
+  - Testing blocks on internal networks and cloud metadata endpoints
+  - Evaluating proxies, egress controls, and network-layer protections
+  - Collecting safe proof via controlled test-owned callback listeners
+  - Testing timeouts, response size limits, and resource bounds
+  - Verifying SSRF defenses remain active in deployed configurations
+- level1: Data Parsers
+  level2:
+  - Testing XML external entities and external resource resolution configs
+  - Testing DTDs, schemas, and custom XML entity resolvers
+  - Testing entity expansion limits and structural nesting bounds
+  - Testing JSON parsers with oversized, deeply nested, or malformed inputs
+  - Testing YAML loaders against unintended object instantiation
+  - Testing document or binary format parsers for known library hazards
+  - Validating decoded or decompressed data before downstream processing
+  - Auditing parser errors, logged snippets, and leaked diagnostics
+- level1: Java and Spring
+  level2:
+  - Testing Java object deserialization from untrusted sources
+  - Verifying ObjectInputFilter and allowed-class policies in active config
+  - Testing polymorphic type handling during JSON-to-object binding
+  - Testing data binding and restricted writable model fields
+  - Testing untrusted inputs reaching SpEL or template engines
+  - Checking reflection, classloading, and configs that alter execution behavior
+  - Verifying SecurityFilterChain ordering and request matcher scope
+  - Testing method security annotations and proxy-invoked call paths
+  - Checking Actuator, diagnostic endpoints, and exposed configuration info
+  - Cross-checking mocked security tests against the running Java application
+- level1: Cryptography and Secrets
+  level2:
+  - Inventorying data requiring encryption, integrity protection, or signing
+  - Checking algorithms, parameters, and libraries against security standards
+  - Auditing key management, lifecycles, and separation of key usage
+  - Checking nonces, IVs, and uniqueness guarantees per cryptographic scheme
+  - Verifying password storage with strong password-hashing algorithms and cost factors
+  - Evaluating randomness sources for tokens, keys, and verification codes
+  - Scanning source code, config files, artifacts, and images for secrets
+  - Testing credential issuance, rotation, and revocation workflows
+  - Testing application behavior when keys or secrets are unavailable
+  - Verifying secrets stay masked across logs, error pages, and exports
+- level1: Sensitive Data
+  level2:
+  - Classifying data sensitivity and defining authorized consumers
+  - Checking sensitive data exposure in responses, error pages, and metadata
+  - Verifying data masking in logs, reports, and monitoring tools
+  - Checking encryption for stored data and backups
+  - Auditing access controls on databases and object storage buckets
+  - Checking caching policies across users, tenants, and privilege levels
+  - Checking residual data after logout, deletion, or session termination
+  - Auditing exports, copies, and temporary files against retention policies
+  - Auditing datasets used in development and testing environments
+  - Documenting evidence scope for data protection and retention rules
+- level1: HTTP and TLS
+  level2:
+  - Testing HTTPS enforcement and handling of unencrypted connections
+  - Checking certificates, hostnames, and trust chains
+  - Checking accepted TLS protocol versions and cipher suites
+  - Checking HSTS headers and safe deployment preconditions
+  - Checking content-protection headers and response cache policies
+  - Testing Host, forwarded headers, and reverse-proxy trust boundaries
+  - Checking unnecessary HTTP methods and protocol error disclosures
+  - Checking request parsing consistency across tiers and request smuggling risks
+  - Auditing TLS verification on outbound connections to external services
+  - Verifying protections through the application's actual public entry points
+- level1: Business Logic
+  level2:
+  - Identifying abuse goals derived from legitimate business workflows
+  - Testing required step ordering and permitted state transitions
+  - Verifying server-enforced values such as prices, entitlements, and quotas
+  - Testing repeated operations and request idempotency
+  - Testing concurrent requests for business-limit bypasses
+  - Checking time-of-check versus time-of-use gaps on resource consumption
+  - Testing rules for modifying, canceling, refunding, or reversing transactions
+  - Testing abuse-throttling policies on sensitive workflows
+  - Testing multi-role or multi-account workflow interactions
+  - Measuring impact and detection signals on controlled test data
+- level1: Integrations and Messaging
+  level2:
+  - Testing service-to-service identity and authorization
+  - Testing propagation of tokens, scopes, and user identities across tiers
+  - Validating untrusted data received from partners or external APIs
+  - Testing webhook signatures, sender identity, and replay freshness
+  - Testing publish, consume, and access permissions on message channels
+  - Checking sensitive data inside message payloads, headers, and dead-letter queues
+  - Testing replay and deduplication controls per business rules
+  - Testing permission changes during asynchronous task execution
+  - Evaluating security behavior when dependencies fail or return anomalous responses
+- level1: Configuration and Exposure
+  level2:
+  - Inventorying publicly exposed services, ports, and application endpoints
+  - Checking for default accounts and unhardened initial configurations
+  - Checking debug modes, stack traces, and version disclosures
+  - Checking exposed config files, backups, and unintended public assets
+  - Checking administrative consoles and diagnostic tools
+  - Auditing file, directory, and configuration permissions of app processes
+  - Detecting configuration drift between test environments and deployments
+  - Verifying security hardening preserves required business functionality
+- level1: Supply Chain
+  level2:
+  - Inventorying direct dependencies, transitive libraries, plugins, and build tools
+  - Running SCA to detect components with disclosed vulnerabilities
+  - Interpreting OWASP Dependency-Check or equivalent SCA reports
+  - Verifying package identifiers, versions, and affected conditions
+  - Distinguishing known CVEs from actual exploitability in the target app
+  - Generating and reviewing Software Bills of Materials (SBOM)
+  - Verifying download sources, checksums, signatures, and artifact provenance
+  - Auditing repository configurations, dependency pinning, and update policies
+  - Auditing secrets, permissions, and external components in build pipelines
+  - Evaluating patches alongside functional compatibility and residual risk
+- level1: Application Infrastructure
+  level2:
+  - Defining shared security boundaries between the app and deployment platform
+  - Auditing container images and packaged runtime components
+  - Auditing execution users, OS privileges, and mounted resources
+  - Checking network ingress and egress permissions against minimal needs
+  - Auditing secret injection and service identity configurations
+  - Checking permissions on object stores, databases, and managed services
+  - Testing whether internal endpoints are reachable from untrusted zones
+  - Assessing platform privileges and configs with in-scope evidence
+  - Cross-checking infrastructure configs against actual network paths to the app
+- level1: Static Analysis
+  level2:
+  - Role of SAST in detecting insecure code patterns
+  - Preparing source scope, build config, and analyzer versions
+  - Selecting rulesets aligned with language, framework, and risk profile
+  - Tracing data flows from untrusted sources to sensitive sinks
+  - Validating alerts against surrounding context and existing controls
+  - Managing false positives and documented exclusion rationales
+  - Analyzing coverage gaps where generated code or libraries are opaque
+  - Combining manual code review with SAST findings
+  - Managing baselines and detecting newly introduced issues per change
+- level1: Dynamic Analysis
+  level2:
+  - Role of DAST in testing running applications
+  - Distinguishing passive observation from active probing
+  - Configuring target URLs, scope, and constraints per test plan
+  - Configuring authentication, sessions, and role-based test accounts
+  - Discovering app flows via browsers, request logs, or API specs
+  - Using ZAP to collect and triage security alerts
+  - Designing ZAP automation plans tailored to prepared environments
+  - Checking endpoint coverage and authenticated session state during scans
+  - Verifying alerts with reproducible evidence
+  - Distinguishing tool or connectivity errors from true security findings
+  - Evaluating additional visibility from IAST where supported
+- level1: Automated Java Security Tests
+  level2:
+  - Choosing unit, web slice, integration, or live HTTP layers per goal
+  - Organizing JUnit and test dependencies compatible with the project
+  - Configuring spring-security-test for Spring Security applications
+  - Using WithMockUser or controlled security contexts appropriately
+  - Testing role-based permissions with parameterized JUnit tests
+  - Testing method security and call paths enforcing authorization
+  - Testing requests with valid, missing, or invalid CSRF tokens
+  - Testing JWT or OAuth flows with scoped test credentials
+  - Distinguishing mocked principals from verifying real authentication flows
+  - Testing security filters, headers, and access-denied behavior
+  - Adding regression tests from previously failing security cases
+- level1: Manual Testing and Fuzzing
+  level2:
+  - Formulating test hypotheses from threat models and observed behavior
+  - Using intercepting proxies to inspect and modify requests in test environments
+  - Designing manual checks for authorization and business logic flaws
+  - Chaining findings safely to assess impact within authorized scope
+  - Distinguishing vulnerability verification from unnecessary data mutation
+  - Selecting inputs, grammars, and resource bounds for fuzzing
+  - Defining oracles for errors, crashes, or property violations
+  - Using controlled input generation and saving seeds for reproduction
+  - Minimizing failing inputs and diagnosing root causes
+  - Managing execution budgets, results, and state cleanup after fuzzing
+- level1: Logging and Detection
+  level2:
+  - Defining security-relevant events that must be logged
+  - Testing logs for logins, access denials, and sensitive data changes
+  - Verifying actor, resource, and request correlation IDs in audit trails
+  - Checking masking of passwords, tokens, keys, and personal data
+  - Testing log injection and integrity of recorded log entries
+  - Checking read/write permissions and retention policies on logs
+  - Verifying alerts triggered by simulated abuse conditions
+  - Correlating logs, metrics, and traces during investigation
+  - Evaluating the gap between preventive controls and detective controls
+- level1: Finding Triage
+  level2:
+  - Distinguishing tool alerts, confirmed vulnerabilities, and config observations
+  - Verifying prerequisites required for an issue to have real impact
+  - Mapping weaknesses to CWE and disclosed vulnerabilities to CVE where applicable
+  - Scoring severity with CVSS according to the adopted specification version
+  - Recording CVSS vectors and assumptions alongside published scores
+  - Distinguishing technical severity from business remediation priority
+  - Assessing exposure, affected data, and existing compensating controls
+  - Deduplicating findings sharing the same root cause or component
+  - Documenting confidence levels, evidence limits, and untested areas
+  - Agreeing on owners, remediation SLAs, and tracking workflows
+- level1: Fix Verification
+  level2:
+  - Translating confirmed root causes into verifiable fix requirements
+  - Re-testing the exact cases that originally proved the vulnerability
+  - Testing alternative access paths and equivalent input encodings
+  - Verifying fixes are enforced at the proper trust boundary
+  - Running valid functional cases to detect unintended regressions
+  - Checking variants sharing the same root cause across the codebase
+  - Confirming patches or configs are present in the deployed artifact
+  - Closing findings with verification evidence and saved regression tests
+  - Tracking exceptions, temporary mitigations, and residual risk
+- level1: CI/CD
+  level2:
+  - Distributing secret scanning, SAST, SCA, and security tests across stages
+  - Running fast checks on changes and broader scans on schedules
+  - Provisioning dedicated environments and isolated accounts for DAST
+  - Pinning tool versions, rulesets, and required vulnerability feeds
+  - Setting quality gates by risk level and verification status
+  - Separating newly introduced findings from existing baselines
+  - Managing exceptions with documented rationale, owner, and expiration
+  - Protecting pipeline credentials, logs, reports, and build artifacts
+  - Capturing exit codes, evidence, and version metadata
+  - Designing retries, cleanup, and failure handling when tools are unavailable
+- level1: Reporting and Maintenance
+  level2:
+  - Writing findings with affected assets, conditions, evidence, and impact
+  - Presenting expected behavior, actual behavior, and reproduction steps
+  - Linking findings to security requirements and risk categories
+  - Recommending remediation aligned with the underlying root cause
+  - Redacting sensitive data before sharing evidence
+  - Summarizing tested scope alongside gaps lacking sufficient evidence
+  - Tracking coverage, remediation turnaround, and recurring flaws
+  - Updating test suites as applications, standards, and libraries evolve
+  - Incorporating incident postmortems into preventive security checks
+  - Defining report access controls, retention periods, and lifecycles
+- level1: Hands-On Practice
+  level2:
+  - Defining scope and building a threat model for a sample Java application
+  - Building a matrix of roles, actions, resources, and isolated tenants
+  - Writing JUnit tests for authentication, authorization, and sessions
+  - Testing CSRF and CORS according to how the app sends credentials
+  - Verifying input validation and parameterized queries on sample data
+  - Testing output encoding and HTML rendering in the sample application
+  - Testing file uploads, downloads, and path boundary restrictions
+  - Testing SSRF or XML parsers against a controlled test service
+  - Auditing deserialization and defensive configs in a Java application
+  - Scanning dependencies and triaging an alert in application context
+  - Running passive inspection and scoped DAST with ZAP
+  - Analyzing a business logic or concurrent-access vulnerability
+  - Writing a finding report with severity scoring and remediation guidance
+  - Verifying the fix and adding a regression test to CI
+  - Assessing remaining gaps and conclusion limits of the test cycle

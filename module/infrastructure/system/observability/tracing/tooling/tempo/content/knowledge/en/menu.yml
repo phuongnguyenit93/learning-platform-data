@@ -1,0 +1,365 @@
+menu:
+- level1: Tempo Overview
+  level2:
+  - What Is Grafana Tempo and What Distributed Tracing Problems Does It Solve
+  - Role of Traces in Pinpointing Cross-Service Errors and Bottlenecks
+  - Instrumentation vs. Collectors vs. Tempo vs. Grafana UI
+  - Data Flow from Applications to Trace Storage and Querying
+  - Relationship Between Traces, Logs, Metrics, and Profiles
+  - Self-Managed Tempo vs. Grafana Cloud Traces
+  - Capabilities and Trade-offs of Tempo vs. Jaeger and Zipkin
+  - Prerequisites and Learning Path from First Trace to Production
+- level1: Trace Data Model
+  level2:
+  - Traces, Spans, and Parent-Child Relationships in Distributed Requests
+  - Roles of Trace ID, Span ID, and Parent Span ID
+  - Client, Server, Producer, Consumer, and Internal Span Kinds
+  - Resource Attributes, Span Attributes, and Instrumentation Scope
+  - Meaning of service.name, Environment, and Service Version
+  - Span Status, Span Events, and Exception Details
+  - Span Links and Async Relationships Beyond Parent-Child Trees
+  - Individual Span Duration vs. End-to-End Trace Duration
+  - Impact of Lost Context, Clock Skew, and Late-Arriving Spans
+  - OpenTelemetry Semantic Conventions and Telemetry Consistency
+- level1: Tempo 3.x Architecture
+  level2:
+  - Choosing Monolithic Mode vs. Microservices Deployment
+  - 'Distributor: Receiving, Validating, and Routing Spans'
+  - Kafka as the Durable Ingestion Log in Microservices Mode
+  - Live-Store for Querying Recently Ingested Traces
+  - 'Block-Builder: Flushing Parquet Blocks to Object Storage'
+  - 'Query Frontend: Splitting Queries and Merging Querier Results'
+  - Backend Scheduler and Backend Workers for Compaction and Retention
+  - Metrics-Generator for Deriving Metrics from Span Streams
+  - Write and Read Paths in Monolithic Mode Without Kafka
+  - Architectural Differences from Tempo 2.x Ingesters and Compactors
+- level1: Local Lab Setup
+  level2:
+  - Preparing Docker Compose, Tempo, Grafana, and a Sample Trace Generator
+  - Pinning Versions for Tempo, Grafana, and Collectors
+  - Organizing Config Files, Ports, and Persistent Volumes
+  - Running Monolithic Mode with Local Storage for Learning
+  - Sending a Test Trace with a Known Trace ID to Verify Ingestion
+  - Adding the Tempo Data Source in Grafana
+  - Verifying the First Trace via API and Grafana UI
+  - Stopping, Restarting, and Checking Storage Limits in the Lab
+- level1: Core Configuration
+  level2:
+  - Tempo Configuration File Structure and Core Sections
+  - Selecting the Right target for Your Deployment Mode
+  - HTTP Server vs. Internal gRPC vs. Receiver Configuration
+  - Checking Version-Specific Defaults Instead of Copying Legacy Configs
+  - Using Environment Variables and Validating YAML Expansion
+  - Global Defaults vs. Runtime Overrides vs. Per-Tenant Limits
+  - Inspecting Effective Configuration and Startup Logs
+  - Managing Environment Configs and Protecting Credentials
+- level1: Trace Ingestion
+  level2:
+  - Using OTLP as the Ingestion Protocol from Apps or Collectors
+  - OTLP/gRPC vs. OTLP/HTTP and Payload Encodings
+  - OTLP Receiver Ports vs. Tempo HTTP Query API
+  - Configuring Listen Addresses and Container-to-Container Connectivity
+  - Enabling Jaeger or Zipkin Receivers for Legacy Integrations
+  - Configuring TLS and Authentication on Ingestion Paths
+  - Controlling Batch Size, Compression, and Message Size Limits
+  - Handling Rejections, Transient Errors, and Partial Success
+  - Verifying Ingestion Success and When Traces Become Queryable
+- level1: Application Instrumentation
+  level2:
+  - Choosing OpenTelemetry Java Agent, SDK, or Micrometer Tracing
+  - Configuring Service Name, Resource Attributes, and OTLP Exporter
+  - Routing Spring Boot Traces Through a Collector to Tempo
+  - Avoiding Duplicate Spans or Exports When Mixing Instrumentation
+  - Verifying Trace Context Propagation Over HTTP Across Services
+  - Preserving Context Across Threads, Async Tasks, and Messaging
+  - Adding Meaningful Business Spans and Useful Attributes
+  - Injecting Trace ID and Span ID into Logs for Correlation
+  - Inspecting Exceptions, Database Calls, and Slow Requests in Traces
+- level1: OpenTelemetry Collector and Alloy
+  level2:
+  - Intermediary Role of OpenTelemetry Collector and Grafana Alloy
+  - Structuring Receiver, Processor, and Exporter Trace Pipelines
+  - Node-Local Collectors vs. Centralized Gateway Collectors
+  - Batching and Memory Limiting in Span Pipelines
+  - Normalizing Resource Attributes Before Exporting to Tempo
+  - Filtering Unnecessary Spans and Redacting Sensitive Attributes
+  - Configuring Sending Queues, Retries, and Backpressure Handling
+  - Preserving Trace IDs, Tenant Headers, and Span Links in Pipelines
+  - Monitoring Received, Exported, Refused, and Dropped Spans
+  - Comparing Alloy River/Block Syntax with Collector YAML Config
+- level1: Sampling Strategies
+  level2:
+  - Balancing Trace Completeness Against Ingestion and Storage Cost
+  - Head-Based Sampling vs. Tail-Based Sampling
+  - Parent-Based Sampling for Consistent Trace Decisions
+  - Policies to Keep Error, Slow, and Business-Critical Traces
+  - Routing Spans by Trace ID to the Same Tail Sampler
+  - Decision Wait Windows, Long Traces, and Late Spans
+  - Sizing Tail-Sampler Memory and Managing Trace Drop Risk
+  - Intentional Sampling vs. Accidental Pipeline Drops
+  - Impact of Sampling on Span Metrics and Service Graphs
+  - Why Log Links or Exemplars May Point to Unsampled Traces
+  - Testing Sampling Policies Against Expected Trace Outcomes
+- level1: Object Storage
+  level2:
+  - Role of Object Storage in Long-Term Trace Retention
+  - Choosing S3-Compatible, GCS, or Azure Blob Storage
+  - Configuring Buckets, Regions, Endpoints, and IAM Permissions
+  - Using MinIO for Local S3-Compatible Lab Storage
+  - Limitations of Local Filesystem Backend in Production
+  - Apache Parquet Blocks and Columnar Trace Storage
+  - Block Metadata, Blocklists, and New Block Discovery
+  - Ephemeral Local Buffers vs. Durable Object Storage Blocks
+  - Block Format Versions and Reader Compatibility
+- level1: Trace Lifecycle
+  level2:
+  - From Newly Ingested Spans to Long-Term Storage Blocks
+  - Querying Live-Store vs. Querying Object Storage Blocks
+  - Visibility Latency During Block Flushing and Blocklist Polling
+  - How Tempo Handles Incomplete Traces and Later Spans
+  - Role of Compaction in Merging and Optimizing Blocks
+  - Configuring Global and Per-Tenant Retention Periods
+  - Coordinating Tempo Retention with Bucket Lifecycle Rules
+  - Impact of Late Spans and Long Traces on Search Results
+  - Verifying Data Expiration Without Expecting Instant Deletion
+- level1: Querying via API
+  level2:
+  - Trace ID Lookup vs. Attribute-Based Search
+  - Fetching a Known Trace and Reading the Response Schema
+  - Selecting Time Ranges When Searching Traces
+  - Discovering Tag Names and Tag Values for Queries
+  - Executing TraceQL Queries via the Search API
+  - Trace Search API vs. TraceQL Metrics API
+  - Tuning Result Limits, Timeouts, and Response Size Caps
+  - Reading Query Statistics to Measure Scanned Data
+  - Not Found vs. Unauthorized vs. Limit Exceeded vs. Backend Errors
+- level1: Exploring in Grafana
+  level2:
+  - Configuring the Tempo Data Source and Testing Connectivity
+  - Organizing Data Sources by Environment and Tenant
+  - Looking Up a Trace ID in Grafana Explore
+  - Using the Query Builder and TraceQL Editor
+  - Reading the Span Tree, Timeline Waterfall, and Overlapping Calls
+  - Identifying Slow Services, Error Spans, and Uninstrumented Gaps
+  - Inspecting Resource Attributes, Events, and Span Links
+  - Using Traces Drilldown in Supported Grafana Versions
+  - Saving and Sharing Queries with Reproducible Time Ranges
+  - Sum of Span Durations vs. End-to-End Request Wall Time
+- level1: TraceQL Fundamentals
+  level2:
+  - Spanset Model and Brace-Enclosed Selector Expressions
+  - Intrinsic Fields vs. Custom Attributes
+  - 'Selecting Scopes: span, resource, event, link, and instrumentation'
+  - Filtering Services with resource.service.name
+  - Filtering by Span Name, Span Kind, and Status
+  - span:duration vs. trace:duration vs. the duration Alias
+  - Comparing Strings, Numbers, Durations, and Regex Patterns
+  - Combining Conditions Within a Single Span
+  - Handling Missing Attributes, Type Mismatches, and Quoted Names
+  - Validating Queries Against Actual Span Data and Conventions
+- level1: Advanced TraceQL
+  level2:
+  - Single-Span Filtering vs. Combining Multiple Spansets
+  - Finding Multi-Service Traces with Spanset Operators
+  - Querying Parent-Child, Ancestor, and Descendant Relationships
+  - Querying Sibling Spans and Cascading Error Chains
+  - Right-Hand Structural Operators vs. Union Structural Operators
+  - Limits and Experimental Status of Structural Negation Operators
+  - Filtering Spansets with count, avg, min, max, and sum
+  - Grouping Spansets with by Before Applying Conditions
+  - Projecting Specific Attributes with select
+  - Writing Queries for N+1 Calls, Slow SQL, and Cascading Failures
+  - Checking Result Limits Without Assuming Latest-First Ordering
+- level1: TraceQL Metrics
+  level2:
+  - Trace Search vs. In-Trace Aggregation vs. Time-Series Metrics
+  - Version, Config, and Block Prerequisites for TraceQL Metrics
+  - Computing Span Counts and Rates with count_over_time and rate
+  - Computing Average, Quantile, and Histogram Latency from Spans
+  - Grouping Metrics by Service, Operation, or Custom Attributes
+  - Combining Expressions for Error Rates and Derived Ratios
+  - Choosing Appropriate Query Step Sizes and Time Ranges
+  - Finding Top Groups with topk, bottomk, and Comparisons
+  - Using Exemplars to Jump from Metric Points to Contributing Traces
+  - Evaluating Sampling and Missing-Data Impact on Conclusions
+  - TraceQL Metrics vs. Pre-Aggregated metrics-generator Series
+- level1: Metrics-Generator
+  level2:
+  - When to Derive Metrics from Traces for Continuous Monitoring
+  - Data Flow and Optional Role of the Metrics-Generator
+  - Enabling the Span Metrics Processor and Per-Tenant Opt-In
+  - Reading Call Counts, Error Rates, and Latency Distributions
+  - Selecting Dimensions, Labels, and Histogram Bucket Boundaries
+  - Exporting Metrics via Remote Write to Prometheus or Mimir
+  - Controlling Label Cardinality and Active Time-Series Limits
+  - Handling Late Spans and Monitoring Dropped Span Metrics
+  - Avoiding Double Counting Across Multiple Metric Producers
+  - Span Counts vs. Business Request Counts When Interpreting Metrics
+  - Generating Metrics Pre-Sampling vs. Post-Sampling for Accuracy
+- level1: Service Graphs
+  level2:
+  - How Service Graphs Infer Dependencies from Span Pairs
+  - Client-Server Edges vs. Producer-Consumer Edges
+  - Enabling the Service Graphs Processor and Grafana Metric Source
+  - Reading Request Rate, Errors, and Latency on Graph Edges
+  - Representing Databases and External Services as Virtual Nodes
+  - Designing Identity Attributes to Avoid Split or Merged Nodes
+  - Impact of Missing Span Pairs and Pairing Wait Timeouts
+  - Impact of Sampling and Span Routing on Graph Completeness
+  - Validating Service Graphs Against Known Request Flows
+- level1: Signal Correlation
+  level2:
+  - Designing Correlation Keys Across Traces, Logs, and Metrics
+  - Configuring Derived Fields from Loki Logs to Tempo Traces
+  - Configuring Trace-to-Logs Links by Service and Time Window
+  - Navigating from Prometheus Exemplars to Representative Traces
+  - Linking Spans to Related Metrics to Assess Blast Radius
+  - Linking Traces to Continuous Profiles with Pyroscope
+  - Standardizing Labels and Trace ID Formats Across Telemetry
+  - Adjusting Time Padding to Avoid Missing Correlated Logs or Metrics
+  - Troubleshooting Broken Links from Sampling, Missing IDs, or Tenant Mismatch
+- level1: Multi-Tenancy
+  level2:
+  - What Is a Tenant and When to Isolate Data by Org or Team
+  - Enabling Multi-Tenancy and Using the X-Scope-OrgID Header
+  - Propagating Tenant IDs Consistently on Write and Read Paths
+  - Mapping Authenticated Identities to Tenants at the Gateway
+  - Service Attributes in Spans vs. Tenant Isolation Boundaries
+  - Configuring Per-Tenant Tempo Data Sources in Grafana
+  - Setting Per-Tenant Ingestion, Query, and Retention Limits
+  - Static Overrides vs. Dynamically Reloadable Runtime Overrides
+  - Governing Cross-Tenant Queries by Capability and Authorization
+  - Testing Against Cross-Tenant Reads and Misrouted Writes
+- level1: Data Security
+  level2:
+  - Tempo Authentication Boundaries and Reverse Proxy Role
+  - Securing OTLP Ingestion and Query Endpoints with TLS
+  - Authenticating Collectors, Grafana, and Internal Components
+  - Network Segmentation and Isolating Admin Endpoints
+  - Preventing Tenant Spoofing by Controlling Headers at Trusted Proxies
+  - Scrubbing Secrets, PII, and Payloads from Spans
+  - Managing Bucket IAM, Storage Credentials, and Encryption at Rest
+  - Controlling Trace Access and Link Sharing in Grafana
+  - Designing Retention and Deletion Workflows Within Backend Limits
+- level1: Distributed Deployment
+  level2:
+  - Choosing Microservices Mode to Scale and Decouple Reads and Writes
+  - Preparing a Kafka-Compatible Streaming Layer for Tempo 3.x
+  - Sizing Topics, Partitions, and Retention for Consumer Lag
+  - Kafka Replication Durability vs. Tempo Component Replicas
+  - Deploying Distributors, Live-Stores, and Block-Builders by Role
+  - Connecting Query Frontend, Queriers, and Object Storage
+  - Deploying Backend Scheduler, Workers, and Optional Metrics-Generator
+  - Role of the Memberlist Ring and Work Distribution
+  - Routing Ingress Traffic for OTLP, Queries, and Internal RPC
+  - Verifying Every Stage from Kafka to Live-Store and Historical Blocks
+- level1: Kubernetes Deployment
+  level2:
+  - Selecting a Compatible Tempo Helm Chart or Operator
+  - Preparing ConfigMaps, Secrets, and Object Storage IAM
+  - Configuring Kafka for Distributed Tempo 3.x on Kubernetes
+  - Sizing CPU, Memory, and Persistent Storage Requests/Limits
+  - Configuring Headless Services and Internal Component Discovery
+  - Configuring Readiness Probes, Startup Times, and Graceful Shutdown
+  - Spreading Replicas Across Availability Zones and Failure Domains
+  - Securing Ingress, Receivers, and Query Ports with NetworkPolicies
+  - Managing Configs via GitOps and Validating Rendered Manifests
+  - Performing Rolling Upgrades and Verifying Tracing End to End
+- level1: Query Optimization
+  level2:
+  - Analyzing Query Latency, Scanned Bytes, and Sub-Job Counts
+  - Narrowing Time Windows and Selecting High-Selectivity Filters
+  - Scoping Attribute Selectors to Reduce Read Amplification
+  - Using Dedicated Attribute Columns for Frequently Queried Tags
+  - Leveraging Apache Parquet Columnar Pruning
+  - Tuning Query Splitting, Parallelism, and Querier Capacity
+  - Choosing Caches and Identifying Cacheable Trace Data
+  - Capping Returned Traces, Spans, and Max Response Size
+  - Evaluating Cost of Regex Filters and Structural Operators
+  - Benchmarking Live Queries, Historical Blocks, and TraceQL Metrics Separately
+- level1: Capacity and Cost Management
+  level2:
+  - Estimating Span Throughput from Request Rate and Spans per Trace
+  - Measuring Attribute Bloat and Oversized Trace Costs
+  - Planning Storage Capacity by Retention and Parquet Compression
+  - Estimating Object Storage, API Request, and Data Transfer Costs
+  - Sizing Kafka, Live-Store, and Block-Builder for the Write Path
+  - Sizing Queriers and Caches for Query Concurrency
+  - Accounting for Metric Series Costs from Metrics-Generator
+  - Setting Per-Tenant Quotas and Usage Budgets
+  - Trading Off Sampling Rate, Attribute Detail, and Retention
+  - Measuring Real Workload Profiles Before Scaling Replicas or Resources
+- level1: Monitoring Tempo
+  level2:
+  - Collecting Metrics and Logs from Each Tempo Component
+  - Monitoring Accepted, Refused, and Dropped Spans by Reason
+  - Monitoring Kafka Consumer Lag and Block Processing Progress
+  - Monitoring Live-Store, Block Flushing, and Object Storage Errors
+  - Monitoring Compaction, Retention, and Blocklist Freshness
+  - Monitoring Query Error Rates, Latency, and Resource Usage
+  - Monitoring Dropped Span Metrics and Series Limits in Metrics-Generator
+  - Using Version-Appropriate Dashboards and Alert Rules
+  - Running Tempo Vulture for Synthetic Write/Read Verification
+  - Self-Tracing Tempo Safely Without Circular Monitoring Dependencies
+- level1: Resilience and Recovery
+  level2:
+  - Defining Write Acceptance Boundaries and Durability Guarantees
+  - Configuring Kafka Durability to Match Data-Loss Objectives
+  - Resuming Stream Consumption After Component Restarts
+  - Distributing Live-Store Across Zones for Recent Trace Availability
+  - Handling Slow or Temporarily Unavailable Object Storage
+  - Managing Queues and Backpressure Across Collectors and Tempo
+  - Graceful Shutdown, Rolling Updates, and In-Flight Span Draining
+  - Config Backups vs. Bucket Versioning vs. Kafka Replay
+  - Validating Recovery Objectives with Scoped Fault Injection
+- level1: Troubleshooting
+  level2:
+  - Missing Spans from Wrong Endpoint, Protocol, or Bind Address
+  - Missing Traces Due to Time Range or Tenant Mismatch
+  - Sampled Out vs. Rejected Ingestion vs. Visibility Delay
+  - Broken Traces and Missing Spans from Context Propagation Bugs
+  - Trace Found by ID but Missing from Attribute Search
+  - TraceQL Failures from Type Mismatches, Wrong Scope, or Unknown Tags
+  - Slow Queries, Timeouts, and Exceeded Query Queue Limits
+  - Kafka Errors, Memberlist Ring Issues, and Processing Backlogs
+  - Corrupt Blocks, Bucket Permission Errors, and Vanished Historical Data
+  - OOM Crashes from Oversized Traces, Attributes, or Heavy Queries
+  - Missing Span Metrics and Service Graphs Despite Stored Traces
+  - Tracing Evidence End to End from App to Collector, Tempo, and Grafana
+- level1: Integration Testing
+  level2:
+  - Constructing Synthetic Traces with Known Services, Status, and Latency
+  - Testing Write and Read Paths with Deterministic Trace IDs
+  - Validating TraceQL Results Against Sample Trace Attributes and Structure
+  - Testing Error, Slow, Async, and Late-Arriving Span Cases
+  - Testing Network Outages, Full Queues, and Retry Policies
+  - Testing Tenant Isolation and Write/Read Authentication
+  - Verifying Sampling Behavior and Derived Metric Accuracy
+  - Benchmarking Query Latency Across Fixed Data Windows and Load
+  - Automating Post-Deployment Config and Data-Path Smoke Tests
+- level1: Upgrades and Migrations
+  level2:
+  - Building a Version Matrix for Tempo, Grafana, Collector, and Blocks
+  - Reviewing Breaking Changes Before Every Upgrade
+  - Monolithic vs. Microservices Upgrade Paths from Tempo 2.x
+  - Migrating Ingester and Compactor Configs to Tempo 3.x Components
+  - Replacing the Removed Scalable Single Binary Mode
+  - Provisioning Kafka and Migrating Ingestion in Distributed Deployments
+  - Migrating Legacy Overrides to Scoped Override Structures
+  - Removing Deprecated local_blocks Configs per Release Notes
+  - Checking Historical Trace Readability and Legacy Block Metrics Limits
+  - Defining Rollback Criteria and Post-Migration Verification
+- level1: Capstone Labs
+  level2:
+  - Deploying Sample Apps, Collector, Tempo, and Grafana with Docker Compose
+  - Tracing an HTTP Request Across Multiple Services and Databases
+  - Reproducing a Broken Trace from Context Loss and Verifying the Fix
+  - Finding Slow Request Root Causes with Span Waterfall and TraceQL
+  - Analyzing Cascading Errors Using TraceQL Structural Operators
+  - Retaining Error and Slow Traces with Tail-Based Sampling
+  - Generating Span Metrics, Service Graphs, and Exemplar Links
+  - Pivoting from Incident Logs to Traces and Back to Metrics
+  - Isolating Two Tenants and Verifying Access Controls and Quotas
+  - Switching Local Storage to MinIO and Verifying Persistence Across Restarts
+  - Injecting Pipeline Failures to Measure Latency, Loss, and Recovery
+  - Creating a Tempo 3.x Rollout Plan with Tests, Alerts, and Budget

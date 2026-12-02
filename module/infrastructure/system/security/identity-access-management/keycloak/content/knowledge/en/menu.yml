@@ -1,0 +1,464 @@
+menu:
+- level1: Keycloak Overview
+  level2:
+  - What Is Keycloak and Identity and Access Management Problems
+  - Roles of Identity Provider, Authorization Server, and Identity Broker
+  - Single Sign-On, Authentication, and Authorization in Systems
+  - Responsibilities of Keycloak vs. Responsibilities of Applications
+  - User, Browser, Keycloak, and Resource API Flows
+  - When to Self-Host Keycloak vs. When Not To
+  - Admin, Account, Protocol, and Data Components
+  - Knowledge Map from Realms and Clients to Production Operations
+  - Choosing a Version and Checking Supported Feature Status
+- level1: Conceptual Model
+  level2:
+  - Realms and Identity Management Scope
+  - Users, Credentials, and User Profiles
+  - Clients, Client Authentication, and Service Accounts
+  - Realm Roles, Client Roles, and Groups
+  - Client Scopes, Protocol Mappers, and Claims
+  - Authentication Flows, Executions, and Required Actions
+  - User Sessions, Client Sessions, and Tokens
+  - Identity Providers vs. User Federation
+  - Resources, Scopes, Permissions, and Policies in Authorization Services
+  - Distinguishing Display Names from Technical Identifiers
+- level1: System Architecture
+  level2:
+  - Keycloak Server, Database, and Caching Layer
+  - Admin Console, Account Console, and Protocol Endpoints
+  - Login Flow via Redirects and Callbacks
+  - API Flow for Token Reception and Resource Verification
+  - Login Flow Through External Identity Providers
+  - Dependencies on DNS, TLS, SMTP, and System Time
+  - Trust Boundaries Between Public and Admin Networks
+  - Single-Node, Container, and Kubernetes Deployments
+  - Build-Time Configuration vs. Runtime Configuration
+  - Configuration Sources and Precedence Order to Verify
+- level1: Lab Environment
+  level2:
+  - Preparing Test Domains, Browsers, and HTTP Tools
+  - Starting Keycloak in a Container for Learning
+  - Creating an Initial Admin Account and Protecting Credentials
+  - Creating a Test Realm Instead of Using the Master Realm for Apps
+  - Creating a Minimal User and Client
+  - Performing First Login and Observing Sessions
+  - Exploring the Discovery Document and Protocol Endpoints
+  - Development Mode vs. Production Configuration
+  - Keeping Lab Configurations Reproducible and Secret-Free
+  - Cleaning Up Environments and Handling Test Data
+- level1: Realm Management
+  level2:
+  - The Master Realm vs. Application Realms
+  - Creating, Configuring, Disabling, and Deleting Realms
+  - Realms by Environment, Organization, or Trust Domain
+  - Login Settings, Remember Me, and Email Verification
+  - Configuring SMTP and Testing Email Delivery
+  - HTTPS Requirements and Realm Security Settings
+  - Localization, Themes, and Display Settings
+  - Realm Keys, Time Policies, and Shared Settings
+  - Exporting and Importing Realms and Export Limitations
+  - Impact Assessment Before Renaming a Realm or Changing Its URL
+- level1: Users and Profiles
+  level2:
+  - Creating, Searching, Updating, and Disabling Users
+  - Username, Email, Subject, and Immutable Identifiers
+  - User Profiles with Managed and Unmanaged Attributes
+  - Attribute Read/Write Permissions and Validation Rules
+  - Attributes Editable Only by Administrators
+  - Initial Passwords and Temporary Password Configuration
+  - Required Actions for Email Verification or Profile Updates
+  - Account Lifecycle from Registration to Decommissioning
+  - Deleting Users and Handling Impacts on Sessions, Links, and Data
+  - Impersonation with Access Control and Audit Trail Requirements
+  - Account Console and User Self-Service Capabilities
+- level1: Roles and Groups
+  level2:
+  - Realm Roles vs. Client Roles
+  - Creating Roles and Naming Them by Application Responsibility
+  - Composite Roles and Aggregated Permissions
+  - Groups, Subgroups, and Group Attributes
+  - Assigning Roles Directly vs. via Groups
+  - Default Roles, Default Groups, and Risks of Broad Default Permissions
+  - Role Scope Mappings and Roles Allowed in Tokens
+  - Distinguishing User Roles from Client-Allowed Roles
+  - Full Scope Allowed and Limiting Permission Claim Scope
+  - Inspecting Effective User Permissions
+  - Avoiding Unmanageable Group-Based Permission Hierarchies
+- level1: Client Registration
+  level2:
+  - OIDC Clients vs. SAML Clients
+  - Public Clients, Confidential Clients, and Secret Custody
+  - Client ID, Client Secret, and Internal Identifiers
+  - Registering Web Apps, SPAs, Mobile Apps, and Services
+  - Exact Redirect URIs and Risks of Broad Wildcards
+  - Web Origins, CORS, and Boundaries with Authentication
+  - Root URL, Home URL, and Application Paths
+  - Enabling Only Required Capabilities and Flows
+  - Client Authentication Using Secrets, Keys, or Certificates by Profile
+  - Managing Client Secrets and Safe Rotation
+  - Dynamic Client Registration and Registration Permissions
+  - Client Policies for Enforcing Consistent Security Requirements
+- level1: Scopes and Mappers
+  level2:
+  - Client Scopes vs. Roles and Resource Scopes
+  - Default Client Scopes vs. Optional Client Scopes
+  - Binding Client Scopes to Clients
+  - Protocol Mappers Converting Attributes into Claims
+  - Mapping Roles, Groups, and User Attributes
+  - Data Types, Claim Names, and Token Placement
+  - Claims in Access Tokens, ID Tokens, and UserInfo
+  - Audience Mappers and Constraining Target APIs
+  - Consent and Presenting Shared Information to Users
+  - Evaluating Client Scopes to Inspect Expected Tokens
+  - Minimizing Personal Data and Token Size
+  - Preventing Users from Self-Editing Authorization Attributes
+- level1: OIDC Flows
+  level2:
+  - Discovery and Identifying Trusted Issuers
+  - Authorization Code Flow with PKCE
+  - state, nonce, and Binding to Application Sessions
+  - Exchanging the Authorization Code at the Token Endpoint
+  - Public vs. Confidential Clients Across Flows
+  - Device Authorization Grant for Input-Constrained Devices
+  - Client Credentials Flow for Machine-to-Machine Communication
+  - Direct Access Grants and Risks of Applications Handling Passwords
+  - Implicit Flow and Reasons to Reevaluate Legacy Systems
+  - UserInfo Endpoint vs. Decoding Claims from Tokens
+  - Parameters for Reauthentication, Authentication Level, and Login Hints
+  - Common Protocol Errors and Tracing Failed Requests
+- level1: Tokens and Sessions
+  level2:
+  - Access Tokens, ID Tokens, and Refresh Tokens
+  - SSO Sessions vs. Per-Client Sessions
+  - Idle Timeouts and Maximum Lifespans
+  - Realm-Level Token Lifespans vs. Client-Specific Overrides
+  - Remember Me and Impact on Session Duration
+  - Refreshing Access Tokens and Refresh Token Acceptance Rules
+  - Refresh Token Rotation, Reuse Limits, and Concurrency Errors
+  - Offline Access, Offline Tokens, and Protection Responsibilities
+  - Managing Active Sessions
+  - Session Revocation vs. Immediate Invalidation of Issued JWTs
+  - Not-Before Policies and Limits of Local Resource Verification
+  - Password, Permission, or Account State Changes During Active Sessions
+- level1: Logout
+  level2:
+  - Application Logout vs. Keycloak Logout
+  - RP-Initiated Logout and Post-Logout Redirect Conditions
+  - Front-Channel Logout and Browser Behavior Dependencies
+  - Back-Channel Logout and Notification Verification
+  - Logging Out a Single Session vs. All User Sessions
+  - Logout When Using an Upstream Identity Provider
+  - Clearing Application Tokens and Cookies at the Right Time
+  - In-Flight Requests or Token Refreshes After Logout
+  - Offline Sessions and Termination Policies
+  - Testing Logout Across Multiple Applications and Devices
+- level1: Authentication Flows
+  level2:
+  - Built-In Flows and Copying Them for Customization
+  - Flows, Subflows, Executions, and Execution Order
+  - REQUIRED, ALTERNATIVE, CONDITIONAL, and DISABLED
+  - Binding Flows for Browser, Registration, and Credential Reset
+  - Conditional Authentication Based on User or Context
+  - Required Actions vs. Authentication Steps
+  - Step-Up Authentication with ACR and Assurance Levels
+  - Binding Client-Specific Flows Based on Client Capabilities
+  - Handling Multiple Tabs and Authentication Session State
+  - Preventing Branch Configurations That Bypass Mandatory Steps
+  - Testing Success, Failure, and Recovery Paths
+- level1: Passwords and MFA
+  level2:
+  - Password Policies and Blocking Weak Passwords
+  - Brute-Force Detection and Account Lockout Trade-Offs
+  - TOTP, HOTP, and OTP Policies
+  - WebAuthn for MFA or Passwordless Authentication
+  - Passkeys and Browser/Device Requirements
+  - RP ID, Origin, and Hostname Impact on WebAuthn
+  - Enrolling, Replacing, and Removing Authenticators
+  - Recovery Codes and Protecting Recovery Paths
+  - Conditional MFA and Step-Up Authentication
+  - Policies for Admin and Sensitive Accounts
+  - Preventing Account Recovery from Lowering Authentication Assurance
+  - Client Certificate or Kerberos Authentication by Context
+- level1: Registration and Recovery
+  level2:
+  - Enabling Self-Registration and Access Controls
+  - Email Verification Before Granting Full Access
+  - Forgot Password and Reset Link Delivery
+  - Action Token Lifetimes and Handling Expired Links
+  - Changing Email Addresses and Verifying New Addresses
+  - Terms and Conditions and Appropriate Required Actions
+  - Preventing Account Enumeration, Spam, and Automated Abuse
+  - Protecting SMTP Credentials and Email Content
+  - Application-Initiated Actions and Reauthentication Requirements
+  - Testing Failed Email Delivery or Mail Provider Outages
+  - Limiting Personal Data in Notifications and URLs
+- level1: Identity Brokering
+  level2:
+  - Keycloak as a Broker for External Identity Providers
+  - OIDC, SAML, and Social Login Providers
+  - Configuring Metadata, Endpoints, Secrets, and Trust Keys
+  - First Broker Login Flow and Initial User Creation
+  - Linking Existing Accounts and Preventing Email Takeover
+  - Mapping Claims, Attributes, and Groups from External Providers
+  - Post Login Flow and Additional Verification Steps
+  - Context-Based Provider Selection or Login Hints
+  - Storing and Accessing External Tokens with Restricted Permissions
+  - Federated Logout and Protocol-Specific Limitations
+  - Handling Key Rotation, Outages, or Decommissioned Providers
+  - Maintaining Boundaries Between External Identities and Internal Roles
+- level1: User Federation
+  level2:
+  - User Federation vs. Identity Brokering
+  - Connecting to LDAP or Active Directory
+  - Directory Bind Accounts and Least-Privilege Access
+  - TLS, Certificates, and Trusted Directory Sources
+  - Read-Only, Writable, and Unsynced Integration Modes
+  - Importing Users and Mapping Identifiers and Attributes
+  - LDAP Mappers for Names, Emails, Groups, and Roles
+  - Full Sync, Changed-User Sync, and Scheduling
+  - User Caching and Propagation Delay for Directory Changes
+  - Password Changes, Account Locks, and Deletions from External Sources
+  - Handling Identity Collisions or Directory Identifier Changes
+  - Testing Behavior When LDAP Is Slow, Failing, or Unavailable
+- level1: SAML Integration
+  level2:
+  - Keycloak as a SAML Identity Provider or SAML Broker
+  - Entity ID, Metadata, and ACS Endpoints
+  - AuthnRequest, Response, and Assertion
+  - NameID and Attribute Mapping
+  - HTTP-Redirect, HTTP-POST, and Supported Bindings
+  - Request Signing, Response Signing, Assertion Signing, and Trust Setup
+  - Assertion Encryption Based on Partner Capabilities
+  - Audience, Recipient, Destination, and Validity Windows
+  - SP-Initiated vs. IdP-Initiated Login
+  - Single Logout and Interoperability Limitations
+  - SAML Certificate Rotation and Transition Windows
+  - Troubleshooting Metadata, Signature, and Clock Skew Errors
+- level1: Service Accounts
+  level2:
+  - Client-Bound Service Accounts and Machine Identities
+  - Enabling the Client Credentials Flow
+  - Assigning Least-Privilege Roles to Service Accounts
+  - How Client Scopes and Role Scopes Affect Machine-to-Machine Tokens
+  - Token Audience Targeting Destination Services
+  - Client Authentication via Secrets or Keys by Configuration
+  - Managing Short-Lived Tokens and Handling Expiration
+  - Rotating Secrets, Disabling Clients, and Revoking Token Issuance
+  - Auditing Service Account Activity
+  - Never Using Machine Tokens to Impersonate User Identities
+  - Restricting Privileges When Calling the Admin REST API
+- level1: Authorization Services
+  level2:
+  - When Token Roles Alone Are Insufficient for Fine-Grained Authorization
+  - Resource Server, Resource, Scope, Permission, and Policy
+  - Policy Decision Point vs. Policy Enforcement Point
+  - User, Role, Group, Client, and Time-Based Policies
+  - Aggregated Policies and Decision Strategies
+  - Resource-Based Permissions vs. Scope-Based Permissions
+  - Evaluating Policies by Identity and Context
+  - UMA, Permission Tickets, and Requesting Party Tokens
+  - Protection API and Resource Management Permissions
+  - Constraining Inputs Used During Policy Evaluation
+  - Enforcing Permissions at the API Instead of Only Hiding UI Controls
+  - Managing Caches and Freshness of Authorization Decisions
+- level1: Application Integration
+  level2:
+  - Choosing Platform-Appropriate OIDC or SAML Libraries
+  - Server-Side Web Apps and Internal Sessions
+  - Single-Page Applications with Authorization Code Flow and PKCE
+  - Mobile Applications and Protected Callbacks
+  - Backend for Frontend with Server-Side Token Management
+  - Verifying Signatures, Issuer, Audience, and Expiration at APIs
+  - Discovery, JWKS, and Verification Key Rotation
+  - Distinguishing ID Tokens from Access Tokens at APIs
+  - Token Refresh, Retries, and Avoiding Login Loops
+  - Reverse Proxies or API Gateways in Front of Applications
+  - Cookies, CORS, CSRF, and Token Storage Under the Threat Model
+  - Language-Neutral HTTP and Sample-App Integration Testing
+- level1: Organizations and Multi-Tenancy
+  level2:
+  - Multiple Realms vs. Multiple Organizations Within One Realm
+  - Organizations and Membership Models by Supported Version
+  - Organization Domains and Login Routing
+  - Binding Identity Providers to Organizations
+  - Invitations, Onboarding, and Membership Termination
+  - Organization Claims in Tokens and Resource Scoping
+  - Multi-Organization Users and Active Context
+  - Limitations of Using Groups as Tenant Boundaries
+  - Delegated Administration and Preventing Cross-Tenant Access
+  - Migrating or Deleting Organizations and Related Data
+  - Testing Data, Permission, and Session Isolation
+- level1: Administration and APIs
+  level2:
+  - System-Wide Administration vs. Single-Realm Administration
+  - Admin Roles and the Principle of Least Privilege
+  - Delegating Admin Access by User, Group, Client, or Resource
+  - Fine-Grained Admin Permissions and Effective Permission Checks
+  - Protecting Impersonation and Role Management
+  - Admin REST API and Administrative Tokens
+  - Admin CLI and Task Automation
+  - Pagination, Search, and Error Handling at Scale
+  - Idempotent Configuration Creation and Updates
+  - Dynamic Client Registration and Registration Permissions
+  - Auditing Administrative Changes and Actors
+  - Break-Glass Admin Accounts and Recovery Procedures
+- level1: Themes and Localization
+  level2:
+  - Login, Account, Admin, and Email Themes
+  - Minimal Overrides vs. Copying Entire Themes
+  - Localized Messages and Language Selection
+  - Consistent Branding Across Login, Emails, and Account Console
+  - Accessibility, Keyboard Navigation, and Clear Error Messages
+  - CSS, Static Assets, and Theme Caching
+  - Keeping Secrets and Authorization Logic Out of Themes
+  - Deploying Themes and Verifying After Upgrades
+  - Testing UI Across MFA, Recovery, and Identity Brokers
+- level1: Keys and Secrets
+  level2:
+  - Realm Signing Keys and Token Algorithms
+  - Active, Passive, and Disabled Key States
+  - Key Rotation Aligned with Issued Token Lifetimes
+  - JWKS and Application Key Caching
+  - Compromised Keys and Assessing Affected Token Scope
+  - Client Secret Rotation and Transition Periods
+  - SMTP, LDAP, and Identity Provider Secrets
+  - Supported Secret Configuration Sources and Vault Integration
+  - Protecting Backups Containing Keys and Credentials
+  - Separating Keys, Clients, and Secrets Across Environments
+  - Never Exposing Realm Exports Containing Sensitive Data
+- level1: Production Hardening
+  level2:
+  - Fixed Hostnames and Consistent Issuers
+  - Inbound TLS and Outbound TLS
+  - Reverse Proxies, Forwarded Headers, and Trusted Proxy Sources
+  - Separating Admin Access Paths from Public Login Paths
+  - Isolating Management Interface, Health, and Metrics on Protected Networks
+  - Restricting Redirect URIs, Web Origins, and Client Addresses
+  - Brute-Force Protection, Rate Limiting, and Anti-Automation Controls
+  - CSRF, Clickjacking, XSS, and Content Security Policies
+  - SSRF via Client URLs or External Providers
+  - User Attribute Permissions and Preventing Self-Privilege Escalation
+  - Disabling Unused Capabilities and Flows
+  - Managing Security Updates and Infrastructure Dependencies
+- level1: Data and Configuration
+  level2:
+  - Choosing a Supported Database Configuration
+  - Database Accounts and Operational Privileges
+  - Connections, Pooling, Timeouts, and Resource Limits
+  - TLS and Protecting Database Connection Credentials
+  - Build Options, Runtime Options, and Optimized Container Images
+  - Configuration via Files, CLI Flags, or Environment Variables
+  - Environment-Specific Configuration and Change Control
+  - Configuration Import/Export vs. Database Backups
+  - User Data, Sessions, and Privacy Requirements
+  - Keeping Secrets Out of Config Repositories and CI/CD Outputs
+- level1: HA and Performance
+  level2:
+  - Multi-Instance Architecture and Load Balancing
+  - Cluster Member Discovery and Internal Communication
+  - Distributed Caching and Data Consistency
+  - Session Data and Behavior During Instance Failures
+  - Single-Zone, Multi-Zone, and Multi-Cluster Deployments
+  - Network Latency and Supported Architecture Requirements
+  - Sticky Sessions and Routing Trade-Offs
+  - Scaling Databases, LDAP, and External IdPs
+  - Tuning Thread, Connection, and Memory Limits Under Load
+  - Load Testing Login, Token Refresh, and Admin Operations
+  - Load Shedding, Timeouts, and Preventing Cascading Failures
+  - Defining SLOs for Login, Token Issuance, and Availability
+- level1: Kubernetes Deployment
+  level2:
+  - Container Images and Least-Privilege Runtime Permissions
+  - Deploying with Manifests or the Keycloak Operator
+  - Secrets, ConfigMaps, and Credential Sources
+  - Ingress, Hostnames, TLS, and Reverse Proxies
+  - Readiness, Liveness, Startup Probes, and Pod Lifecycle
+  - Resource Requests, Limits, and Replica Planning
+  - Database Connectivity and Cluster-Internal Networking
+  - Network Policies for Admin, Cache, and Egress Traffic
+  - Automated Realm Import in Deployment Pipelines
+  - Rolling Updates Under Verified Compatibility Conditions
+  - Observing Rollouts and Recovering from Failed Deployments
+- level1: Backups and Upgrades
+  level2:
+  - Data to Back Up Beyond Realm Exports
+  - Database, Keys, Configuration, Themes, and Secret Material
+  - RPO, RTO, and Restore Testing
+  - Selecting Target Versions and Reading Upgrade Guides
+  - Schema, Configuration, and Protocol Behavior Changes
+  - Checking Experimental, Preview, and Deprecated Features
+  - Testing Clients, Flows, Mappers, Federation, and Themes
+  - Rolling Update Conditions vs. Maintenance Windows
+  - Rollback Constraints After Database Schema Changes
+  - Migrating Hostnames, Realms, or Identity Systems
+  - Verifying Logins and Tokens After Restores or Upgrades
+- level1: Observability and Events
+  level2:
+  - User Events and Admin Events
+  - Configuring Event Types, Retention, and Detail Levels
+  - Tracing Logins, Authentication Failures, and Token Issuance
+  - Auditing Role, Client, Key, and Realm Config Changes
+  - Metrics for Load, Latency, Errors, and Dependencies
+  - Health Checks vs. End-to-End Synthetic Login Checks
+  - Distributed Tracing and Request Correlation Across Applications
+  - Alerting on Brute Force, IdP Errors, and Refresh Failure Spikes
+  - Never Logging Tokens, Passwords, or Client Secrets
+  - Limiting Personal Data and Log Access Permissions
+  - Dashboards, Alert Routing, and Response Workflows
+- level1: Advanced Capabilities
+  level2:
+  - Token Exchange and Constraining Audience or Permissions
+  - Standard Token Exchange vs. Legacy Token Exchange
+  - DPoP and Sender-Constrained Tokens by Supported Profile
+  - JWT Authorization Grants and Trust Establishment
+  - SCIM and Version-Dependent User/Group Sync Capabilities
+  - Event- and Schedule-Driven Workflows with Scoped Permissions
+  - Verifiable Credentials vs. Access Tokens
+  - MCP Integration or Emerging Protocols per Version Docs
+  - Evaluating Support Status Before Enabling Optional Features
+  - Testing and Limiting Blast Radius of New Capabilities
+- level1: Troubleshooting and Testing
+  level2:
+  - Invalid Redirect URI, Wrong Client, or Wrong Client Secret
+  - Incorrect Issuer Behind a Reverse Proxy
+  - Missing Audience, Scope, or Roles in Tokens
+  - PKCE, state, nonce, and Authorization Code Errors
+  - Login Loops from Cookies, Hostnames, or Browser Policies
+  - Invalid Refresh Tokens, Expired Sessions, or Concurrent Requests
+  - Account Linking Failures via Identity Brokers
+  - LDAP Errors, Slow Sync, or Misconfigured Mappers
+  - SAML Signature, Metadata, Audience, or Clock Skew Errors
+  - 401 vs. 403 and Identifying Where Rejection Occurred
+  - Testing Authentication Flows, MFA, Recovery, and Logout
+  - Testing Least Privilege and Tenant Isolation
+  - Testing Key Rotation, Instance Loss, and Data Recovery
+  - Using HTTP Debugging Tools with Redacted Logs
+- level1: Incident Response
+  level2:
+  - Compromised Admin Accounts and Isolating Access
+  - Exposed Client Secrets, Signing Keys, or Tokens
+  - Revoking Sessions, Disabling Clients, and Rotating Secrets
+  - Assessing Tokens Still Accepted by APIs After Revocation
+  - Compromised Identity Providers or LDAP Directories
+  - Misconfigured Mappers or Roles Granting Excessive Privileges
+  - Widespread Login or Token Issuance Outages
+  - Preserving Events, Configurations, and Audit Trails
+  - Restoring Admin Access Through Controlled Procedures
+  - Verifying Services and Policies Post-Remediation
+  - Root-Cause Reviews and Adding Preventive Tests
+- level1: Capstone Practice
+  level2:
+  - Build a Realm for a Web App and an API
+  - Design Client Scopes, Mappers, and Audience per Contract
+  - Implement Authorization Code with PKCE Using a Platform-Neutral Client
+  - Design Roles and Groups and Verify Least Privilege
+  - Enable MFA or Passkeys with a Secure Recovery Path
+  - Federate an External IdP and Test Existing-Account Protection
+  - Integrate a User Directory and Verify Synchronization
+  - Configure a Service Account for Machine-to-Machine Calls
+  - Design Authorization Policies for Sample Resources
+  - Test Logout Across Multiple Applications
+  - Drill Key Rotation and Inspect Active JWTs
+  - Deploy Behind a Reverse Proxy with TLS and Monitoring
+  - Restore a Backup and Test Upgrades in Staging
+  - Review the Full Design Against a Threat Model and Test Evidence

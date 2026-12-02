@@ -1,0 +1,537 @@
+menu:
+- level1: HATEOAS Overview
+  level2:
+  - What is HATEOAS
+  - Problems solved by HATEOAS
+  - Hypermedia in REST
+  - Resources and representations
+  - Links as contracts
+  - Link-driven navigation
+  - The concept of affordances
+  - Benefits of HATEOAS
+  - Limitations of HATEOAS
+  - Core terminology
+- level1: REST and Hypermedia
+  level2:
+  - REST architectural constraints
+  - Decoupling clients from hardcoded URIs
+  - Uniform interface
+  - Stateless interaction
+  - Cacheable responses
+  - Layered system
+  - Code on demand
+  - Hypermedia constraint
+  - REST vs RPC
+  - Richardson Maturity Model
+- level1: Spring HATEOAS
+  level2:
+  - Goals of the library
+  - Role in the Spring ecosystem
+  - Programming model
+  - Spring MVC integration
+  - Spring WebFlux integration
+  - Jackson integration
+  - Spring Data integration
+  - Core modules and packages
+  - Response construction workflow
+  - Learning roadmap
+- level1: Resource Architecture
+  level2:
+  - Resource design
+  - Resource representation
+  - Resource identifiers
+  - Resource state
+  - Resource collections
+  - Resource relationships
+  - Resource actions
+  - Resource boundaries
+  - Domain models vs resource models
+  - DTOs and resource models
+- level1: RepresentationModel
+  level2:
+  - Role of RepresentationModel
+  - Content-less models
+  - Adding links to a model
+  - Subclassing RepresentationModel
+  - Generic models
+  - Representation processors
+  - Model assemblers
+  - Inspecting and testing models
+  - Extending representations
+  - Choosing a model type
+- level1: EntityModel
+  level2:
+  - What is EntityModel
+  - Wrapping a single resource
+  - Content and links
+  - EntityModel with DTOs
+  - EntityModel with domain entities
+  - Self links for entities
+  - Action links
+  - Serializing EntityModel
+  - Nested EntityModel
+  - When to use EntityModel
+- level1: CollectionModel
+  level2:
+  - What is CollectionModel
+  - Wrapping a collection of resources
+  - Collection-level links
+  - Collection items
+  - Generic CollectionModel
+  - Empty CollectionModel
+  - Nested CollectionModel
+  - Collection metadata
+  - Serializing collections
+  - When to use CollectionModel
+- level1: PagedModel
+  level2:
+  - What is PagedModel
+  - Page content
+  - Pagination metadata
+  - first and last links
+  - prev and next links
+  - PageMetadata
+  - Pageable and PagedModel
+  - Serializing PagedModel
+  - Empty pages
+  - When to use PagedModel
+- level1: Link
+  level2:
+  - What is Link
+  - Link href
+  - Link rel
+  - Link title
+  - Link type
+  - Link hreflang
+  - Link profile
+  - Link deprecation
+  - Link name
+  - Creating immutable links
+- level1: LinkRelation
+  level2:
+  - What is LinkRelation
+  - String-based relations
+  - Standard relations
+  - Extension relations
+  - Comparing relations
+  - Validating relations
+  - Serializing relations to JSON
+  - Collection relation names
+  - Item relation names
+  - Managing relations consistently
+- level1: URIs and UriTemplate
+  level2:
+  - URIs in hypermedia
+  - Absolute URIs
+  - Relative URIs
+  - What is UriTemplate
+  - URI template variables
+  - Optional template parameters
+  - Templates and query parameters
+  - Templates and path variables
+  - Expanding URI templates
+  - Testing URIs
+- level1: Self Links
+  level2:
+  - Meaning of self links
+  - Identifying the current resource URI
+  - Self links for items
+  - Self links for collections
+  - Self links for pages
+  - Self links in nested resources
+  - Self links and canonical URLs
+  - Missing self links
+  - Duplicate self links
+  - Self relation conventions
+- level1: Link Builders
+  level2:
+  - WebMvcLinkBuilder
+  - linkTo
+  - methodOn
+  - Building links from controllers
+  - Building links from handler methods
+  - Path variables
+  - Query parameters
+  - Base URI handling
+  - Link builders and method proxies
+  - Testing link builders
+- level1: Controller Links
+  level2:
+  - Linking to endpoints
+  - Linking to handler methods
+  - Links for GET endpoints
+  - Links for POST endpoints
+  - Links for PUT endpoints
+  - Links for PATCH endpoints
+  - Links for DELETE endpoints
+  - Links and request mappings
+  - Links with multiple mappings
+  - Avoiding hardcoded link paths
+- level1: WebFlux Links
+  level2:
+  - WebFluxLinkBuilder
+  - Reactive controller links
+  - Links in WebFlux
+  - Reactive path variables
+  - Reactive base URIs
+  - Reactive representations
+  - WebFlux and HAL
+  - Testing WebFlux links
+  - Differences between MVC and WebFlux builders
+- level1: EntityLinks
+  level2:
+  - What is EntityLinks
+  - Links by entity type
+  - Collection resource links
+  - Item resource links
+  - EntityLinks in controllers
+  - Custom EntityLinks
+  - Mapping entities to endpoints
+  - Registering EntityLinks
+  - Testing EntityLinks
+  - Limitations of EntityLinks
+- level1: Representation Assemblers
+  level2:
+  - RepresentationModelAssembler
+  - The toModel method
+  - The toCollectionModel method
+  - Item assemblers
+  - Collection assemblers
+  - Pageable-aware assemblers
+  - Decoupling assemblers from controllers
+  - Assemblers and DTO mapping
+  - Reusing assemblers
+  - Testing assemblers
+- level1: Assembler Support
+  level2:
+  - RepresentationModelAssemblerSupport
+  - Declaring the controller class
+  - Declaring the model class
+  - Automatic model instantiation
+  - Building collection models
+  - Combining with EntityModel
+  - Combining with PagedModel
+  - Customizing instantiateModel
+  - When to use AssemblerSupport
+  - When to write a custom assembler
+- level1: Model Processors
+  level2:
+  - RepresentationModelProcessor
+  - Post-processing models after assembly
+  - Item processors
+  - Collection processors
+  - Type-specific processors
+  - Adding cross-cutting links
+  - Conditional processor application
+  - Processor ordering
+  - Avoiding hidden business logic in processors
+  - Testing processors
+- level1: Embedded Resources
+  level2:
+  - What is an embedded resource
+  - _embedded in HAL
+  - Embedded items
+  - Embedded collections
+  - Nested embedded resources
+  - Relations for embedded items
+  - Embedded resources vs top-level links
+  - Depth limits
+  - Avoiding circular references
+  - Testing embedded resources
+- level1: Associations
+  level2:
+  - Relationships between resources
+  - Linking to related resources
+  - To-one associations
+  - To-many associations
+  - Nested resources
+  - Independent association resources
+  - Relation names for associations
+  - Lazy association links
+  - Preventing oversized payloads
+  - Designing stable resource relationships
+- level1: Affordances
+  level2:
+  - What is an affordance
+  - Describing available actions
+  - Attaching affordances to a Link
+  - Affordances for POST
+  - Affordances for PUT
+  - Affordances for PATCH
+  - Affordances for DELETE
+  - Input payload metadata
+  - Output payload metadata
+  - Exposing affordances to clients
+- level1: HAL
+  level2:
+  - What is HAL
+  - The application/hal+json media type
+  - _links
+  - _embedded
+  - HAL self links
+  - HAL collections
+  - HAL pagination
+  - HAL link relations
+  - HAL vs plain JSON
+  - Limitations of HAL
+- level1: HAL-FORMS
+  level2:
+  - What is HAL-FORMS
+  - HAL-FORMS media type
+  - _templates
+  - Template HTTP methods
+  - Template properties
+  - Input field metadata
+  - Required properties
+  - Prompt and field type
+  - HAL-FORMS clients
+  - When to use HAL-FORMS
+- level1: Media Types
+  level2:
+  - What is a media type
+  - Content negotiation
+  - Accept header
+  - Content-Type header
+  - HAL media type
+  - HAL-FORMS media type
+  - Custom media types
+  - Versioning via media type
+  - Fallback representations
+  - Testing content negotiation
+- level1: Jackson Serialization
+  level2:
+  - Serializing resource models
+  - Jackson hypermedia module
+  - JSON properties of links
+  - Serializing relations
+  - Serializing embedded resources
+  - Serializing page metadata
+  - Custom Jackson serializers
+  - Deserializing resource models
+  - Serialization errors
+  - Inspecting JSON output
+- level1: Pagination
+  level2:
+  - Pagination models
+  - Pageable parameters
+  - PagedResourcesAssembler
+  - PageMetadata information
+  - The page parameter
+  - The size parameter
+  - The sort parameter
+  - Page navigation links
+  - Page size limits
+  - Client-side pagination handling
+- level1: Sorting and Filtering
+  level2:
+  - Links for sorting
+  - Links for filtering
+  - Stable query parameters
+  - Multiple sort criteria
+  - Optional filters
+  - Required filters
+  - Describing filters in affordances
+  - Passing filters safely
+  - Documenting query parameters
+  - Testing sorting and filtering
+- level1: Search Links
+  level2:
+  - Search resources
+  - Linking to search endpoints
+  - URI templates for search
+  - Keyword parameters
+  - Search pagination
+  - Search sorting
+  - Search link relations
+  - Empty search results
+  - Search suggestions
+  - Designing search endpoints
+- level1: IANA Link Relations
+  level2:
+  - IANA link relation registry
+  - The self relation
+  - The collection relation
+  - The item relation
+  - The next and prev relations
+  - The first and last relations
+  - The related relation
+  - The about relation
+  - Looking up standard relations
+  - Avoiding misuse of standard relations
+- level1: Custom Link Relations
+  level2:
+  - When to define custom relations
+  - Clear relation naming
+  - URI-based relations
+  - Profile-based relations
+  - Domain-specific relations
+  - Action-specific relations
+  - Registering custom relations
+  - Documenting custom relations
+  - Custom relation compatibility
+  - Avoiding ambiguous relation names
+- level1: Spring MVC Integration
+  level2:
+  - Representation models in Spring MVC
+  - Controllers returning representations
+  - ResponseEntity with models
+  - Link builders in MVC
+  - Assemblers in MVC
+  - Error responses in MVC
+  - Content negotiation in MVC
+  - MockMvc with HATEOAS
+  - MVC and servlet context paths
+  - Relevant MVC configuration
+- level1: Spring Data REST
+  level2:
+  - Spring Data REST and HATEOAS
+  - Repository resources
+  - Repository collection resources
+  - Association resources
+  - Paged repository responses
+  - Projections in Spring Data REST
+  - Excerpt projections
+  - Custom repository endpoints
+  - Overriding representations
+  - Limits of automatic link generation
+- level1: Web API Design
+  level2:
+  - Designing the entry point
+  - API root resource
+  - Entry-point discovery links
+  - Resource naming
+  - Relation naming
+  - Modeling actions as links
+  - Backward compatibility
+  - Keeping clients free of hardcoded URIs
+  - Documenting hypermedia-driven APIs
+  - Evaluating API design
+- level1: Client Traversal
+  level2:
+  - What is Traverson
+  - Navigating by relation
+  - Starting from the API root
+  - Following links to an item
+  - Following links to a collection
+  - Following templated links
+  - Traverson with HAL
+  - LinkDiscoverers
+  - Client resilience to URI changes
+  - Testing client traversal
+- level1: Testing Links
+  level2:
+  - Testing href values
+  - Testing link relations
+  - Testing self links
+  - Testing collection links
+  - Testing embedded resources
+  - Testing pagination links
+  - Testing affordances
+  - Testing media types
+  - JSONPath assertions for HATEOAS
+  - Golden response tests
+- level1: Security and Links
+  level2:
+  - Permission-aware links
+  - Hiding unauthorized actions
+  - Links for anonymous users
+  - Links for authenticated users
+  - Role-based affordances
+  - Scope-based resources
+  - Never using links as a substitute for authorization
+  - Preventing information leakage through links
+  - Testing security-filtered links
+  - Auditing hypermedia responses
+- level1: Versioning
+  level2:
+  - Versioning hypermedia APIs
+  - Versioning in the URI
+  - Versioning in the media type
+  - Versioning in the profile
+  - Evolving relations across versions
+  - Legacy clients and newly added links
+  - Link deprecation
+  - Sunset notices
+  - Version transition strategies
+  - Compatibility testing
+- level1: Caching
+  level2:
+  - Caching representations
+  - Caching links
+  - ETag
+  - Last-Modified
+  - Cache-Control
+  - Links and cache freshness
+  - Caching paginated responses
+  - Cache invalidation on state changes
+  - Conditional requests
+  - Testing cached responses
+- level1: Error Representations
+  level2:
+  - Error resources
+  - Links in error responses
+  - Links to error documentation
+  - Retry links
+  - Support and help links
+  - Error codes and link relations
+  - Problem Details
+  - Error media types
+  - Avoiding stack trace exposure
+  - Testing hypermedia error responses
+- level1: HATEOAS Performance
+  level2:
+  - Link generation overhead
+  - Assembler overhead
+  - N+1 issues when building links
+  - N+1 issues when building embedded resources
+  - Reducing payload size
+  - Lazy link generation
+  - Caching assembler outputs
+  - Measuring serialization time
+  - Optimizing large responses
+  - Profiling API responses
+- level1: HATEOAS Documentation
+  level2:
+  - Documenting resources
+  - Documenting link relations
+  - Documenting affordances
+  - Documenting media types
+  - Response examples
+  - Navigation workflow examples
+  - Documenting error responses
+  - Migration guides
+  - Client integration guides
+  - Verifying documentation matches the API
+- level1: HATEOAS Anti-Patterns
+  level2:
+  - Hardcoding URIs in the client
+  - Meaningless links
+  - Overusing links
+  - Incorrect link relations
+  - Mixing layers in payloads
+  - Putting business logic in assemblers
+  - Controllers generating excessive links
+  - Unbounded embedded resources
+  - Ignoring content negotiation
+  - Skipping representation tests
+- level1: Hands-On Project
+  level2:
+  - Selecting the resource domain API
+  - Designing the API root
+  - Creating resource DTOs
+  - Adding self links
+  - Adding relation links
+  - Adding collection models
+  - Adding pagination
+  - Adding affordances
+  - Configuring HAL
+  - Writing hypermedia tests
+  - Trying client traversal
+- level1: HATEOAS Summary
+  level2:
+  - Concept map
+  - Representation assembly flow
+  - Link design checklist
+  - Testing checklist
+  - Client compatibility checklist
+  - Next steps

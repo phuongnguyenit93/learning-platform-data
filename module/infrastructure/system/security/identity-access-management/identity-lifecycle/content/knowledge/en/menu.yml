@@ -1,0 +1,657 @@
+menu:
+- level1: IAM Lifecycle Overview
+  level2:
+  - What Is IAM
+  - What Is Identity Lifecycle
+  - Problems IAM Solves
+  - Identity and Account
+  - Authentication and Authorization
+  - Joiner, Mover, Leaver
+  - Identity Source of Truth
+  - Access Lifecycle
+  - IAM Risks
+  - Core Terminology
+- level1: IAM Objectives
+  level2:
+  - Right Person
+  - Right Access
+  - Right Resource
+  - Right Time
+  - Right Context
+  - Principle of Least Privilege
+  - Accountability
+  - Traceability
+  - User Experience
+  - Security vs. Usability Trade-offs
+- level1: Identity Models
+  level2:
+  - Human Identity
+  - Machine Identity
+  - Service Identity
+  - Workload Identity
+  - Device Identity
+  - Organization Identity
+  - External Identity
+  - Federated Identity
+  - Digital Identity
+  - Identity Relationships
+- level1: Subjects and Roles
+  level2:
+  - Identity Subject
+  - User
+  - Employee
+  - Contractor
+  - Partner
+  - Administrator
+  - Application
+  - Service Account
+  - Device Account
+  - Identity Owner
+- level1: HR Data Sources
+  level2:
+  - HR System
+  - Employee Record
+  - Employment Status
+  - Department
+  - Manager
+  - Job Title
+  - Location
+  - Start Date
+  - End Date
+  - HR Data Reliability
+- level1: Identity Proofing
+  level2:
+  - What Is Identity Proofing
+  - Attribute Collection
+  - Identity Verification
+  - Assurance Levels
+  - Identity Documents
+  - Remote Verification
+  - In-Person Verification
+  - Identity Evidence
+  - Handling Proofing Failures
+  - Proofing Review
+- level1: Identity Enrollment
+  level2:
+  - Identity Registration
+  - Username Generation
+  - Assigning Employee Identifier
+  - Assigning Standard Attributes
+  - Assigning Organization
+  - Assigning Manager
+  - Device Registration
+  - MFA Method Enrollment
+  - Enrollment Notification
+  - Enrollment Data Validation
+- level1: Joiner Lifecycle
+  level2:
+  - What Is a Joiner
+  - Hire Event
+  - Creating a New Identity
+  - Account Creation
+  - Initial Access Assignment
+  - Default Group Assignment
+  - Device Provisioning
+  - Credential Issuance
+  - Activation Date
+  - Verifying Joiner Completion
+- level1: Mover Lifecycle
+  level2:
+  - What Is a Mover
+  - Department Change
+  - Role Change
+  - Manager Change
+  - Location Change
+  - Privilege Level Change
+  - Revoking Old Access
+  - Granting New Access
+  - Recording Change History
+  - Verifying Mover Completion
+- level1: Leaver Lifecycle
+  level2:
+  - What Is a Leaver
+  - Termination Event
+  - Locking Accounts
+  - Revoking Sessions
+  - Revoking Tokens
+  - Removing Group Memberships
+  - Revoking Privileged Access
+  - Reclaiming Devices
+  - Retaining Required Data
+  - Verifying Leaver Completion
+- level1: Account Provisioning
+  level2:
+  - What Is Provisioning
+  - Automated Account Creation
+  - Manual Account Creation
+  - Role-Based Provisioning
+  - Group-Based Provisioning
+  - Multi-System Provisioning
+  - Approval-Based Provisioning
+  - Provisioning Failure
+  - Provisioning Retry
+  - Account Reconciliation
+- level1: Account Deprovisioning
+  level2:
+  - What Is Deprovisioning
+  - Deactivating Accounts
+  - Deleting Accounts
+  - Disabling Accounts
+  - Reclaiming Licenses
+  - Removing Group Membership
+  - Revoking API Credentials
+  - Remediating Ownerless Accounts
+  - Deprovisioning Failure
+  - Verifying Deprovisioning
+- level1: Account Reconciliation
+  level2:
+  - What Is Reconciliation
+  - Comparing Identity Sources
+  - Comparing Target Accounts
+  - Detecting Extra Accounts
+  - Detecting Missing Accounts
+  - Detecting Attribute Drift
+  - Detecting Entitlement Drift
+  - Automated Drift Remediation
+  - Manual Drift Remediation
+  - Reconciliation Reporting
+- level1: Authentication
+  level2:
+  - What Is Authentication
+  - Credential
+  - Authenticator
+  - Authentication Factor
+  - Authentication Flow
+  - Authentication Assurance
+  - Authentication Failure
+  - Account Lockout
+  - Step-Up Authentication
+  - Authentication Testing
+- level1: Passwords
+  level2:
+  - Password Lifecycle
+  - Password Policy
+  - Password Creation
+  - Password Change
+  - Forgot Password
+  - Password Reset
+  - Password Storage
+  - Password Reuse
+  - Password Spraying
+  - Password Policy Auditing
+- level1: MFA
+  level2:
+  - What Is MFA
+  - Knowledge Factor
+  - Possession Factor
+  - Inherence Factor
+  - TOTP
+  - Push Authentication
+  - Security Key
+  - MFA Enrollment
+  - MFA Recovery
+  - MFA Fatigue
+- level1: Federation
+  level2:
+  - Identity Federation
+  - Trust Relationship
+  - Identity Provider
+  - Service Provider
+  - SAML Federation
+  - OIDC Federation
+  - Federation Metadata
+  - Federation Mapping
+  - Federation Logout
+  - Handling Federation Failures
+- level1: SSO
+  level2:
+  - Single Sign-On
+  - SSO Session
+  - SSO Entry Point
+  - Cross-Application SSO
+  - SSO and MFA
+  - SSO Timeout
+  - SSO Logout
+  - SSO Errors
+  - Partner SSO
+  - SSO Testing
+- level1: OAuth and OIDC
+  level2:
+  - OAuth 2.0 in IAM
+  - OpenID Connect
+  - Authorization Server
+  - Client
+  - Resource Server
+  - ID Token
+  - Access Token
+  - Refresh Token
+  - Scope
+  - OIDC Discovery
+- level1: Directory Services
+  level2:
+  - What Is a Directory
+  - User Directory
+  - Group Directory
+  - LDAP
+  - Active Directory
+  - Directory Schema
+  - Directory Replication
+  - Directory Availability
+  - Directory Queries
+  - Directory Backup
+- level1: SCIM Provisioning
+  level2:
+  - What Is SCIM
+  - SCIM User
+  - SCIM Group
+  - Create Operation
+  - Update Operation
+  - Patch Operation
+  - Deactivate Operation
+  - SCIM Filter
+  - SCIM Errors
+  - SCIM Testing
+- level1: Authorization
+  level2:
+  - What Is Authorization
+  - Policy Decision
+  - Policy Enforcement
+  - Subject
+  - Resource
+  - Action
+  - Context
+  - Permit and Deny
+  - Authorization Failure
+  - Authorization Testing
+- level1: RBAC
+  level2:
+  - What Is RBAC
+  - Role
+  - Permission
+  - Role Assignment
+  - Role Hierarchy
+  - Static Role
+  - Dynamic Role
+  - Role Mining
+  - Role Explosion
+  - RBAC Review
+- level1: ABAC
+  level2:
+  - What Is ABAC
+  - Subject Attribute
+  - Resource Attribute
+  - Action Attribute
+  - Environment Attribute
+  - Policy Condition
+  - Attribute Source
+  - Attribute Freshness
+  - ABAC Decision
+  - ABAC Review
+- level1: PBAC
+  level2:
+  - What Is PBAC
+  - What Is a Policy
+  - Policy Language
+  - Policy Repository
+  - Policy Decision Point
+  - Policy Enforcement Point
+  - Policy Conflict
+  - Policy Versioning
+  - Policy Testing
+  - Policy Deployment
+- level1: Least Privilege
+  level2:
+  - What Is Least Privilege
+  - Minimum Necessary Permissions
+  - Task-Based Permissions
+  - Time-Bound Access
+  - Context-Aware Access
+  - Temporary Access
+  - Just-in-Time Access
+  - Just-Enough Access
+  - Detecting Excessive Permissions
+  - Measuring Least Privilege
+- level1: Privileged Access
+  level2:
+  - What Is Privileged Access
+  - Privileged Account
+  - PAM
+  - Admin Role
+  - Credential Vaulting
+  - Session Recording
+  - Command Control
+  - Break-Glass Privilege
+  - Privileged Access Review
+  - Reducing Standing Privileges
+- level1: Access Requests
+  level2:
+  - What Is an Access Request
+  - Requesting Access
+  - Selecting Resources
+  - Selecting Roles
+  - Request Justification
+  - Access Duration
+  - Request Risk
+  - Request Status
+  - Canceling Requests
+  - Tracking Requests
+- level1: Approval Workflows
+  level2:
+  - What Is Approval
+  - Approver
+  - Manager Approval
+  - Resource Owner Approval
+  - Security Approval
+  - Multi-Level Approval
+  - Separation of Duties
+  - Approval Timeout
+  - Rejecting Requests
+  - Approval Evidence
+- level1: Access Reviews
+  level2:
+  - What Is an Access Review
+  - User-Based Review
+  - Role-Based Review
+  - Group-Based Review
+  - Application-Based Review
+  - Resource-Based Review
+  - Reviewer Assignment
+  - Review Deadline
+  - Review Decision
+  - Access Review Reporting
+- level1: Access Recertification
+  level2:
+  - What Is Recertification
+  - Recertification Cycle
+  - Attestation
+  - Certifying Access
+  - Revoking Access
+  - Overdue Escalation
+  - Delegate Reviewer
+  - Recertification Evidence
+  - Measuring Completion Rate
+  - Improving Recertification
+- level1: Segregation of Duties
+  level2:
+  - Segregation of Duties Principles
+  - Conflicting Entitlements
+  - Toxic Combination
+  - SoD Rules
+  - Detecting Violations
+  - SoD Exceptions
+  - Compensating Controls
+  - Exception Approval
+  - Tracking Violations
+  - SoD Testing
+- level1: Emergency Access
+  level2:
+  - What Is Emergency Access
+  - Break-Glass Account
+  - Activation Conditions
+  - Emergency Duration
+  - Post-Event Approval
+  - Emergency Session Monitoring
+  - Comprehensive Logging
+  - Post-Use Revocation
+  - Break-Glass Review
+  - Emergency Access Testing
+- level1: Service Identities
+  level2:
+  - What Is Service Identity
+  - Dedicated Service Accounts
+  - Application Identity
+  - Workload Identity
+  - Assigning Service Permissions
+  - Service Credentials
+  - Service-to-Service Auth
+  - Revoking Service Identities
+  - Service Identity Inventory
+- level1: Machine Identities
+  level2:
+  - What Is Machine Identity
+  - Device Registration
+  - Device Certificate
+  - Machine Credential
+  - Certificate Enrollment
+  - Certificate Renewal
+  - Certificate Revocation
+  - Device Trust
+  - Uncontrolled Devices
+  - Machine Identity Inventory
+- level1: Non-Human Accounts
+  level2:
+  - What Is a Non-Human Account
+  - Robot Account
+  - Batch Account
+  - Integration Account
+  - Account Owner
+  - Intended Purpose
+  - Interactive Login
+  - Credential Rotation
+  - Non-Human Account Review
+  - Deleting Unused Accounts
+- level1: Session Management
+  level2:
+  - What Is a Session
+  - Session Creation
+  - Session Timeout
+  - Idle Timeout
+  - Absolute Timeout
+  - Session Renewal
+  - Session Revocation
+  - Concurrent Sessions
+  - Session Fixation
+  - Session Testing
+- level1: Tokens and Credentials
+  level2:
+  - Access Token Lifecycle
+  - Refresh Token Lifecycle
+  - API Key
+  - Client Secret
+  - Credential Vault
+  - Token Expiration
+  - Token Revocation
+  - Credential Exposure
+  - Token Rotation
+  - Credential Inventory
+- level1: Identity Logging
+  level2:
+  - Identity Events
+  - Authentication Logs
+  - Authorization Logs
+  - Provisioning Logs
+  - Deprovisioning Logs
+  - Access Change Logs
+  - Admin Action Logs
+  - Log Correlation
+  - Log Retention
+  - Log Integrity
+- level1: Identity Auditing
+  level2:
+  - What Is an IAM Audit
+  - Audit Scope
+  - Audit Evidence
+  - Account Inventory Evidence
+  - Access Review Evidence
+  - Approval Evidence
+  - Provisioning Evidence
+  - Revocation Evidence
+  - Audit Findings
+  - Tracking Audit Findings
+- level1: Risk-Based Access
+  level2:
+  - What Is Risk-Based Access
+  - Risk Signal
+  - Device Signal
+  - Location Signal
+  - Behavior Signal
+  - Impossible Travel
+  - Adaptive Authentication
+  - Step-Up Decision
+  - Risk Threshold
+  - Evaluating Risk Decisions
+- level1: Identity Monitoring
+  level2:
+  - Monitoring Identities
+  - Account Anomalies
+  - Privilege Anomalies
+  - Login Anomalies
+  - Dormant Accounts
+  - Failed Login Spikes
+  - Credential Abuse
+  - Alert Triage
+  - Identity Threat Detection
+  - Monitoring Reporting
+- level1: Cloud IAM
+  level2:
+  - Cloud Identity
+  - Cloud Account
+  - Cloud Role
+  - Cloud Policy
+  - Federated Cloud Access
+  - Workload Role
+  - Temporary Cloud Credentials
+  - Cloud Access Review
+  - Cloud Privilege Escalation
+  - Cloud IAM Logging
+- level1: Zero Trust IAM
+  level2:
+  - Zero Trust and Identity
+  - Verify Explicitly
+  - Least Privilege Access
+  - Assume Breach
+  - Continuous Authentication
+  - Device Posture
+  - Workload Posture
+  - Continuous Policy Enforcement
+  - Micro-Segmentation
+  - Measuring Zero Trust IAM
+- level1: Third-Party Identities
+  level2:
+  - External User
+  - Partner Identity
+  - Vendor Identity
+  - B2B Federation
+  - Guest Account
+  - Sponsor
+  - Partner Access Scope
+  - Partner Offboarding
+  - Partner Access Review
+  - Third-Party Audit
+- level1: Privacy and Identity
+  level2:
+  - Identity Data
+  - Minimizing Identity Attributes
+  - Sensitive Identity Data
+  - Purpose Limitation
+  - Identity Data Retention
+  - Identity Data Subject
+  - Privacy Access Requests
+  - Identity Anonymization
+  - Privacy Incidents
+  - IAM Privacy Review
+- level1: IAM Resilience
+  level2:
+  - IAM Availability
+  - Identity Provider Outage
+  - Directory Outage
+  - Fallback Authentication
+  - Caching Identity Data
+  - Operational Break-Glass
+  - IAM Backup
+  - IAM Disaster Recovery
+  - Recovery Testing
+  - IAM RTO and RPO
+- level1: IAM Testing
+  level2:
+  - Identity Lifecycle Testing
+  - Joiner Testing
+  - Mover Testing
+  - Leaver Testing
+  - Provisioning Testing
+  - Deprovisioning Testing
+  - Authentication Policy Testing
+  - Authorization Policy Testing
+  - Access Review Testing
+  - Recovery Testing
+- level1: IAM Operations
+  level2:
+  - IAM Runbooks
+  - Handling Account Lockouts
+  - Handling Provisioning Failures
+  - Handling Identity Provider Failures
+  - Handling Excessive Permissions
+  - Handling Exposed Credentials
+  - Remediating Orphaned Accounts
+  - Handling Emergency Access
+  - IAM On-Call
+  - Post-Incident Review
+- level1: IAM Metrics
+  level2:
+  - Identity Count
+  - Valid Account Rate
+  - On-Time Provisioning Rate
+  - On-Time Deprovisioning Rate
+  - Access Review Completion Rate
+  - Excessive Permission Count
+  - Orphaned Account Count
+  - Time to Grant Access
+  - Time to Revoke Access
+  - IAM Risk Trends
+- level1: IAM Migration
+  level2:
+  - Identity Source Migration
+  - Directory Migration
+  - Identity Provider Migration
+  - Application Migration
+  - Attribute Mapping
+  - Group and Role Mapping
+  - Dual Run
+  - Post-Migration Reconciliation
+  - Migration Rollback
+  - Decommissioning Legacy Systems
+- level1: IAM Anti-Patterns
+  level2:
+  - Shared Accounts
+  - Standing Perpetual Access
+  - Missing Account Ownership
+  - Failing to Revoke on Departure
+  - Skipping Access Reviews
+  - Using Admin Access for Routine Tasks
+  - Hardcoded Credentials in Source Code
+  - Unaudited Provisioning
+  - Uncontrolled Federation
+  - Lack of Authoritative Identity Source
+- level1: Designing an IAM Program
+  level2:
+  - Defining the Identity Source
+  - Defining Account Scope
+  - Defining the Role Model
+  - Defining the Policy Model
+  - Defining Lifecycle Events
+  - Defining Approval Workflows
+  - Defining Access Reviews
+  - Defining Audit Controls
+  - Defining Metrics
+  - Documenting Design Decisions
+- level1: Hands-On Project
+  level2:
+  - Initializing Identities
+  - Provisioning Identities
+  - Automating Account Provisioning
+  - Designing RBAC
+  - Adding MFA
+  - Setting Up SSO
+  - Creating Access Requests
+  - Running Access Reviews
+  - Revoking Access on Offboarding
+  - Adding Auditing and Monitoring
+  - Writing an IAM Runbook
+- level1: IAM Lifecycle Summary
+  level2:
+  - Identity Lifecycle Map
+  - Joiner, Mover, Leaver Flows
+  - Access Grant and Revocation Flows
+  - Authentication Checklist
+  - Authorization Checklist
+  - Next Learning Steps

@@ -1,0 +1,326 @@
+menu:
+- level1: Fundamentals
+  level2:
+  - What a data contract is and why producers and consumers need an explicit agreement
+  - Data validation and the questions data must answer before it is used
+  - Distinguishing data contracts, schemas, data models, and API documentation
+  - Distinguishing structural, syntactic, semantic, and business rule validation
+  - Distinguishing validation, normalization, type conversion, and data sanitization
+  - Trust boundaries and the data lifecycle from input to output
+  - Roles of data producers, consumers, and contract owners
+  - 'Learning roadmap and running example: an order creation contract'
+- level1: Contract Design
+  level2:
+  - Defining data purpose, usage scope, and assumptions that must be published
+  - Documenting field names, semantics, data types, constraints, and valid examples
+  - Specifying required fields, optional fields, and conditional presence
+  - Distinguishing absent fields, null, empty strings, whitespace, and default values
+  - Handling unknown fields, extension attributes, and strictness on ingestion
+  - Designing value sets, identifiers, and fallback values for unrecognized codes
+  - Distinguishing data transfer models, domain models, and persistence models
+  - Specifying SLAs for freshness, availability, and semantic changes
+  - Valid examples, rejected examples, and acceptance criteria for a contract
+  - Choosing a single source of truth and preventing drift across docs, schemas, and validators
+- level1: Types and Structures
+  level2:
+  - Primitive types, objects, lists, sets, and maps in data contracts
+  - Integers, decimals, precision, scale, and representation limits
+  - Currency amounts, percentages, units of measurement, and unified representation rules
+  - Text strings, Unicode, length limits, and character counting semantics
+  - Dates, times, time zones, instants, and durations
+  - Context-aware formats for identifiers, URIs, emails, and phone numbers
+  - Ordering, uniqueness, size bounds, and null elements in collections
+  - Nested objects, references, cycles, and depth limits
+  - Representing polymorphic variants with discriminator fields and variant schemas
+- level1: Semantic Rules
+  level2:
+  - Single-field constraints and cross-field relationship constraints
+  - Value ranges, inclusive and exclusive bounds, and undefined cases
+  - Relationships among start dates, end dates, and effective timestamps
+  - At-least-one, exactly-one, and co-occurrence rules across fields
+  - Constraints conditional on data type, country, or usage context
+  - Completeness, uniqueness, and internal consistency within a record
+  - Consistency across totals, line items, taxes, and currency units
+  - Distinguishing intrinsic rules from conditions depending on system state
+  - Determining evaluation timing and reference data sources for each rule
+- level1: Data Normalization
+  level2:
+  - 'Designing an ingestion pipeline: decoding, type conversion, normalization, and validation'
+  - Whitespace trimming, case normalization, and meanings that can be altered
+  - Unicode normalization and text comparison by domain requirements
+  - Converting numbers and datetimes using agreed formats, locales, and time zones
+  - Default assignment rules and preserving provenance of the originally sent value
+  - Retaining raw and normalized data for error traceability
+  - Idempotency of normalization and risks of normalizing multiple times
+  - Distinguishing rejecting invalid data from auto-correcting without agreement
+- level1: JSON Schema
+  level2:
+  - Role of JSON Schema, specification drafts, and tooling support
+  - Declaring type, properties, and required for JSON structures
+  - Describing null and distinguishing missing properties from null values
+  - Numeric bounds, string bounds, length limits, and regex patterns
+  - 'Describing arrays: items, size bounds, uniqueness, and contains constraints'
+  - Controlling unexpected properties with additionalProperties and unevaluatedProperties
+  - Combining schemas with allOf, anyOf, oneOf, and not
+  - Conditional constraints with if, then, else, and property dependencies
+  - Reusing definitions with $defs, $ref, and schema identifier management
+  - Distinguishing default and examples annotations from validation or auto-population
+  - Meaning of format and confirming validation mode per tooling implementation
+  - Reading violation paths, collecting errors, and testing schemas with sample data
+- level1: HTTP Contracts
+  level2:
+  - 'HTTP contract scope: methods, paths, parameters, headers, and payloads'
+  - Describing requests, responses, status codes, and media types with OpenAPI
+  - Constraining path parameters, query parameters, headers, and request bodies
+  - Conventions for pagination, sorting, filtering, and bounding inputs
+  - Distinguishing resource creation, full replacement, and partial update
+  - Representing unchanged, nullified, and cleared fields in update contracts
+  - Choosing between JSON Merge Patch, JSON Patch, or custom update models
+  - Designing consistent success and error response contracts
+  - Validating outbound payloads to catch contract breaches toward consumers
+  - Scope of code-first schema inference and limits of generated documentation
+- level1: Message Contracts
+  level2:
+  - Distinguishing events, commands, and data records in asynchronous messaging
+  - 'Designing message envelopes: identifiers, type, version, timestamp, and source'
+  - Separating business payloads from transport and tracing metadata
+  - Roles of Avro, Protocol Buffers, and JSON Schema in contract governance
+  - Writer schemas, reader schemas, and schema resolution in Avro
+  - Field numbers, presence tracking, and unknown fields in Protocol Buffers
+  - Registering, resolving, and enforcing compatibility with a schema registry
+  - Validating at producers and consumers and handling invalid messages
+  - Contracts for ordering, duplicates, event timestamps, and replayability
+  - Dead-letter queues, quarantine areas, and criteria for message reprocessing
+- level1: Contract Versioning
+  level2:
+  - Backward, forward, and full compatibility from writer and reader perspectives
+  - Distinguishing structural compatibility, semantic compatibility, and behavioral compatibility
+  - Analyzing field additions, removals, renames, and type changes
+  - Impact of changing requiredness, nullability, defaults, and validation bounds
+  - Expanding enum value sets and risks of incomplete consumer handling
+  - Versioning documentation, schemas, APIs, and messages
+  - Deprecation policies, migration windows, and change notifications
+  - Expand-and-contract deployments for concurrent multi-version operation
+  - Reading legacy data, migrating historical records, and replaying events
+  - Version compatibility matrices and release-blocking gates
+- level1: Validation Architecture
+  level2:
+  - Distributing checks across UI, application boundaries, domain layer, and database
+  - Distinguishing type conversion errors, validation errors, domain errors, and infrastructure errors
+  - Declarative annotation-based validation versus programmatic imperative validation
+  - Reusing rules without forcing every layer onto a single data model
+  - Synchronous validation, external-source validation, and indeterminate outcomes
+  - Fail-fast on the first error versus collecting all errors by use case
+  - Designing validation results, rule codes, severity levels, and field paths
+  - Boundaries between input validation, authentication, and authorization
+- level1: Jakarta Validation
+  level2:
+  - Jakarta Validation, Bean Validation, and the role of Hibernate Validator
+  - Distinguishing the specification API, implementation, and vendor extensions
+  - The jakarta.validation namespace and considerations for legacy javax.validation code
+  - Bootstrapping ValidatorFactory, obtaining Validator, and managing lifecycle resources
+  - Validating whole objects with validate and inspecting ConstraintViolation sets
+  - Validating properties or candidate values with validateProperty and validateValue
+  - Querying constraint metadata with BeanDescriptor and PropertyDescriptor
+  - Field vs property access placement and risks of duplicate validation
+  - DTOs, Java records, and verifying annotation targets for your runtime mechanism
+- level1: Standard Constraints
+  level2:
+  - '@Null, @NotNull, @NotEmpty, and @NotBlank: target types and semantic differences'
+  - '@Size for strings, collections, maps, and arrays'
+  - '@Min, @Max, @DecimalMin, and @DecimalMax for numeric bounds'
+  - '@Positive, @PositiveOrZero, @Negative, and @NegativeOrZero'
+  - '@Digits for integer and fractional digit limits'
+  - '@Pattern, @Email, and limits of validating real-world semantics'
+  - '@Past, @PastOrPresent, @Future, and @FutureOrPresent'
+  - '@AssertTrue and @AssertFalse for boolean predicates'
+  - How constraints handle null and when @NotNull must be paired explicitly
+  - Supported data types and errors from applying constraints to incompatible types
+  - Primitives, wrapper types, and the impact of default values on validation
+- level1: Nested Data
+  level2:
+  - Cascaded validation with @Valid
+  - Distinguishing @Valid and @NotNull on child objects
+  - Constraining List and Set elements versus array validation
+  - Constraining Map keys and values
+  - Validating multi-level container structures and locating violation paths
+  - Optional, data presence, and limits of individual value extractors
+  - Role of ValueExtractor and extracting values from custom wrapper types
+  - Value unwrapping rules and avoiding misplaced constraint annotations
+  - Object graphs with cyclic references and controlling traversal cost
+- level1: Custom Constraints
+  level2:
+  - When to build a custom constraint instead of composing standard ones
+  - Designing constraint annotations with @Constraint, message, groups, and payload
+  - Implementing ConstraintValidator, initialize, and isValid
+  - Null-handling policy and single-responsibility per constraint
+  - Class-level constraints for cross-field relationships
+  - Attaching class-level errors to specific properties via ConstraintValidatorContext
+  - Producing multiple violations and managing default messages
+  - Composing constraints and using @ReportAsSingleViolation
+  - Overriding composed constraint attributes with @OverridesAttribute
+  - Designing stateless, thread-safe validators for reuse
+  - Avoiding external service calls or database queries inside validators
+- level1: Validation Groups
+  level2:
+  - The Default group and selecting groups when invoking Validator
+  - Designing groups for creation, update, and multi-stage workflows
+  - Group inheritance and its effect on active constraints
+  - Ordered validation with @GroupSequence and short-circuiting across groups
+  - Redefining the default group sequence of a class and related constraints
+  - Converting groups for nested objects with @ConvertGroup
+  - Distinguishing validation groups from individual constraint execution order
+  - Dynamic group sequence providers and portability trade-offs
+  - Signs of group overuse and when to split DTOs by use case
+- level1: Method Validation
+  level2:
+  - Preconditions, postconditions, and method contracts
+  - Parameter constraints, return value constraints, and cascaded return objects
+  - Validating constructor parameters and instantiated return values
+  - Cross-parameter constraints and consistency rules across multiple arguments
+  - Programmatic method validation with ExecutableValidator
+  - Method inheritance and the rule against strengthening subtype preconditions
+  - Return value constraint inheritance and illegal constraint configurations
+  - Distinguishing declarative annotations from the proxy or AOP interceptor that enforces them
+- level1: Spring Integration
+  level2:
+  - Integrating Jakarta Validation in Spring and selecting a provider implementation
+  - Triggering request DTO validation with @Valid
+  - Selecting groups with @Validated and understanding its scope
+  - Validating model attributes, query parameters, and request bodies in Spring MVC
+  - Distinguishing binding errors, JSON deserialization errors, and constraint violations
+  - Method validation on service beans via AOP proxies
+  - Self-invocation within the same bean and limits of proxy-based validation
+  - Handling errors with BindingResult versus centralized exception mapping
+  - Differences between object validation and controller method validation
+  - Configuring MessageSource, locale resolution, and ClockProvider for applications
+  - Reactive WebFlux considerations and avoiding blocking operations in validators
+  - Scoping Spring coupling so domain rules remain independently testable
+- level1: Messages and Errors
+  level2:
+  - Distinguishing stable error codes, user-facing messages, and technical details
+  - 'Inspecting ConstraintViolation: property path, message template, invalid value, and metadata'
+  - Error paths for nested fields, collection indices, and map keys
+  - Message interpolation, ValidationMessages bundles, and localization
+  - Designing error responses using Problem Details or custom error contracts
+  - Choosing HTTP status codes for syntax errors, constraint violations, and business conflicts
+  - Organizing multiple errors, deduplicating, and ensuring deterministic ordering
+  - Attaching trace IDs and request context to error payloads
+  - Redacting sensitive data from rejected values and returned messages
+  - Maintaining compatibility when changing message text or error payload structure
+- level1: Business Rules
+  level2:
+  - Enforcing invariants inside value objects and domain entities
+  - Creating always-valid objects through constructors or factories
+  - Distinguishing data validity from operation admissibility
+  - Checking current state and allowed state transitions
+  - Rules depending on account permissions, ownership, and business conditions
+  - Encapsulating reusable rules with policies or specification objects
+  - Collecting multiple business errors versus failing fast per workflow
+  - Coordinating DTO validation and domain validation without leaking invariants
+  - Handling failures when reference sources are unavailable or stale
+- level1: Consistency and Persistence
+  level2:
+  - NOT NULL, CHECK, UNIQUE, and foreign key constraints as a data integrity defense
+  - Distinguishing pre-write application checks from write-time database guarantees
+  - Time-of-check to time-of-use races under concurrent writes
+  - Enforcing uniqueness with database constraints and handling constraint violations
+  - Transaction boundaries, locking, and versioning matched to protected invariants
+  - Role of Jakarta Validation in the JPA persistence lifecycle
+  - Mapping persistence constraint violations to appropriate application errors
+  - Eventual consistency and validation rules spanning multiple services
+  - Evolving constraints when legacy persisted rows violate the new contract
+- level1: Batch Ingestion and Processing
+  level2:
+  - 'Contracts for CSV, Excel, and JSON Lines files: structure, columns, and versioning'
+  - Character encodings, delimiters, headers, and blank-cell semantics
+  - File-level, row-level, field-level, and cross-row validation
+  - Reference data lookups and intra-batch duplicate detection
+  - Choosing all-or-nothing rejection versus partial acceptance with clear rules
+  - Reporting errors with line numbers, column names, and redacted sensitive values
+  - Streaming ingestion, chunked batching, and memory bounds
+  - Staging areas, quarantine tables, and promotion criteria for validated records
+  - Re-runs, resuming after failure, and idempotent duplicate prevention
+  - Reconciling received, accepted, rejected, and persisted record counts
+- level1: Input Security
+  level2:
+  - Bounding request sizes, element counts, nesting depth, and field lengths
+  - Time limits and risks of catastrophic regex backtracking (ReDoS)
+  - Allowlists and explicit rejection principles
+  - Unexpected properties, mass assignment, and protecting sensitive fields
+  - URLs, file paths, and context-specific validation requirements
+  - Distinguishing input validation from parameterized queries and output encoding
+  - Binary payloads, file contents, and limits of trusting MIME types
+  - Preventing internal information disclosure via validation errors and logs
+  - Capping returned error counts to prevent resource exhaustion
+- level1: Time and Context
+  level2:
+  - Time-dependent validation and using ClockProvider
+  - Time zones, day boundaries, and daylight saving time transitions
+  - Data freshness, event timestamps, and system ingestion timestamps
+  - Validating by country, language, and regional conventions
+  - Tenant-specific rules and versioned rule configurations
+  - Tracking active configuration sources, effective times, and reproducibility
+  - Distinguishing invalid data from insufficient information to decide
+  - Preserving determinism during tests and historical data reprocessing
+- level1: Performance
+  level2:
+  - Measuring validation cost by payload size, constraint count, and nesting depth
+  - Reusing thread-safe ValidatorFactory and Validator instances
+  - Using ordered validation groups to avoid unnecessary work
+  - Fail-fast mode via provider extensions and associated trade-offs
+  - Avoiding N+1 lookups by batching reference data validation
+  - Caching reference data, TTL bounds, and stale-data risks
+  - Compiling and reusing schemas within library capabilities
+  - Streaming validation for large datasets and bounding retained errors
+  - Load testing latency and concurrency behavior under heavy validation traffic
+- level1: Constraint Testing
+  level2:
+  - Designing test matrices covering valid, invalid, and indeterminate inputs
+  - Testing null, missing fields, empty strings, whitespace, and defaults
+  - Boundary testing for numbers, lengths, timestamps, and decimal precision
+  - Testing Unicode, locales, time zones, and normalized inputs
+  - Testing custom constraints and verifying exact violation property paths
+  - Testing nested structures, groups, @ConvertGroup, and group sequences
+  - Testing method constraints and verifying enforcement through real proxies
+  - Integration testing data binding, exception mapping, and error payload formats
+  - Property-based test generation and controlled fuzzing
+  - Testing concurrency races, changing reference data, and upstream failures
+  - Designing isolated, reproducible, PII-free test fixtures
+- level1: Contract Testing
+  level2:
+  - Distinguishing schema validation, integration testing, and contract testing
+  - Validating requests, responses, and messages against canonical schemas
+  - Consumer-driven contract tests and provider verification
+  - Role of Pact or Spring Cloud Contract in verification workflows
+  - Scoping contracts properly without duplicating full implementation logic
+  - Testing across multiple provider and consumer versions
+  - Comparing schemas to detect potentially breaking structural changes
+  - Testing semantic regressions that structural schema diffs cannot catch
+  - Managing sample fixtures, golden snapshots, and controlled snapshot updates
+  - Placing contract gates in CI/CD pipelines to block breaking releases
+- level1: Contract Operations
+  level2:
+  - Managing contract owners, schema repositories, and approval workflows
+  - Impact analysis before changing fields or validation rules
+  - Detecting drift between production traffic, application code, and published contracts
+  - Tracking rejection rates, top error codes, and active contract versions
+  - Designing bounded-cardinality metrics and disciplined validation logging
+  - Running shadow/observe-only checks before enabling hard enforcement
+  - Canary rollouts, blast-radius monitoring, and safe rollbacks
+  - Managing temporary exceptions, waiver expirations, and contract debt
+  - Handling contract breach incidents, notifying consumers, and safe replay
+  - Periodic audits of obsolete rules and verifying ongoing contract compliance
+- level1: Capstone Project
+  level2:
+  - Designing an order contract from business requirements and sample payloads
+  - Building input DTOs with standard constraints and nested objects
+  - Implementing cross-field constraints for delivery windows and order totals
+  - Separating create-order and update-order contracts and validating state transitions
+  - Integrating with Spring, localizing messages, and standardizing error responses
+  - Protecting unique order codes under concurrency with persistence constraints
+  - Designing order events and evolving the contract across two versions
+  - Ingesting batch order files with row-level error reporting and safe re-runs
+  - Building constraint test suites, contract tests, and CI verification gates
+  - Monitoring validation failures and planning contract migrations
+  - Readiness checklist for reviewing a data contract before production release

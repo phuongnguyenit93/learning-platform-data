@@ -1,0 +1,344 @@
+menu:
+- level1: Overview
+  level2:
+  - What Capacity Planning Is and Which Problems It Solves
+  - Distinguishing Demand, Capacity, Performance, and Utilization
+  - Throughput, Latency, Concurrency, and Saturation Points
+  - Theoretical Capacity, Practical Capacity, and SLO-Compliant Capacity
+  - Relationship Among Capacity Planning, Reliability, and Cost
+  - Proactive Planning vs. Reactive Resource Firefighting
+  - Roles of Application, Platform, Operations, and Business Teams
+  - Learning Roadmap and Systems Prerequisites
+- level1: Goals and Scope
+  level2:
+  - Identifying Services, User Journeys, and Resources to Plan
+  - Translating Business Targets into Demand Assumptions
+  - Using SLIs, SLOs, and Latency Targets as Capacity Constraints
+  - Defining Short-, Medium-, and Long-Term Planning Horizons
+  - Distinguishing Capacity per Service, Cluster, Region, and Whole System
+  - Mapping Critical Components and Request Processing Flows
+  - Assigning Owners, Data Providers, and Plan Approvers
+  - Recording Budget, Infrastructure, and Compliance Constraints
+  - Defining Capacity Readiness Criteria and Acceptance Evidence
+- level1: Workload Modeling
+  level2:
+  - Classifying Interactive, Background, Batch, and Data-Transfer Loads
+  - Distinguishing Active Users, Sessions, and Requests
+  - Arrival Rate, Completion Rate, and In-Flight Concurrency
+  - Transaction Mix, Payload Sizes, and Per-Request Resource Cost
+  - User Think Time and Concurrency Levels
+  - Open Workload Models vs. Closed Workload Models
+  - Baseline Load, Peak Hours, and Daily or Weekly Cycles
+  - Traffic Spikes, Campaigns, and Scheduled Events
+  - Retry Traffic, Periodic Jobs, and Internal Background Traffic
+  - Segmenting Load by Tenant, Region, Partition, and Priority
+- level1: Capacity Metrics
+  level2:
+  - Choosing Capacity Units by Requests, Transactions, or Data Volume
+  - Average Throughput, Peak Throughput, and Measurement Windows
+  - Median, p95, p99 Latency, and Tail-Distribution Impact
+  - Utilization, Saturation, and Errors Using the USE Method
+  - Measuring Resource Consumption per Unit of Work
+  - Queue Depth, Job Age, and Wait Times
+  - Headroom, Safety Margins, and Safe Operating Thresholds
+  - SLO Compliance Rate Across Varying Load Levels
+  - Distinguishing Provisioned, Reserved, and Actually Used Resources
+  - Limitations of Averages and Aggregated Metrics
+- level1: Baseline Data
+  level2:
+  - Collecting Metrics, Logs, Traces, and Business Volume Data
+  - Selecting Sampling Intervals and Data Retention Windows
+  - Aligning Timestamps and Measurement Units Across Sources
+  - Auditing Missing Data, Bad Metrics, and Instrumentation Changes
+  - Tagging by Service, Version, Region, and Customer Segment
+  - Establishing Baselines Under Steady-State Operations
+  - Distinguishing Representative Load from Anomalous Traffic
+  - Annotating Releases, Incidents, and Infra Changes on Time Series
+  - Controlling Metric Cardinality and Telemetry Collection Costs
+  - Recording Assumptions, Data Sources, and Baseline Versions
+- level1: Performance Modeling
+  level2:
+  - Relationship Among Arrival Rate, Throughput, and Concurrency
+  - Little's Law and Its Applicability Conditions
+  - Service Demand Time per Resource
+  - Relationship Between Utilization and Queueing Delay
+  - Single-Queue Models and Simplifying Assumptions
+  - Multi-Tier Systems and Queues in Series
+  - Serial Fractions, Parallel Fractions, and Scaling Speedup Limits
+  - Coordination Overhead and Sublinear Replica Scaling
+  - Calibrating Models with Measured Data Instead of Linear Extrapolation
+- level1: Load Testing
+  level2:
+  - Defining Test Questions and Pass Criteria Before Running Tests
+  - Designing Scenarios Reflecting Realistic Business Traffic Mixes
+  - Preparing Test Data, Environments, and Cache Warmth
+  - Load Testing Normal Traffic, Peak Traffic, and Scalability
+  - Stress Testing to Find Saturation and Breaking Points
+  - Spike Testing and Recovery Speed Measurement
+  - Soak Testing to Uncover Memory Leaks and Gradual Degradation
+  - Choosing Load Generation Models in k6, JMeter, or Gatling
+  - Coordinated Omission Bias When Measuring Tail Latency
+  - Verifying Load Generators and Networks Do Not Become the Bottleneck
+  - Collecting Latency, Error, and Resource Telemetry Together per Run
+  - Repeating Tests, Comparing Runs, and Archiving Experiment Conditions
+- level1: Bottleneck Analysis
+  level2:
+  - Plotting Load, Throughput, Latency, and Error Curves
+  - Pinpointing Where SLO Violations Begin
+  - Distinguishing CPU, Memory, I/O, Network, and Lock Bottlenecks
+  - Correlating Queues with Saturated Resources or Dependencies
+  - Analyzing Hot Spots on Single Nodes or Partitions
+  - Separating Application Limits from Infrastructure Limits
+  - Using Profiling and Distributed Tracing to Test Hypotheses
+  - Evaluating Bottleneck Shifting After Optimization or Scaling
+  - Determining Sustainable Capacity Instead of Peak Transient Throughput
+- level1: Demand Forecasting
+  level2:
+  - Selecting Forecast Variables, Granularity, and Horizon
+  - Analyzing Trends, Seasonality, and Structural Change Points
+  - Naive Forecasts Using Recent Values and Seasonal Baselines
+  - Moving Averages and Time-Series Smoothing
+  - Regression Against User Growth or Business Drivers
+  - Modeling Impact of Campaigns, Launches, and Enterprise Customers
+  - Forecasting Separately by Region, Workload Class, and Resource
+  - Translating Business Demand into Infrastructure Resource Demand
+  - Backtesting Forecasts Against Historical Windows
+  - Selecting Error Metrics and Detecting Systematic Bias
+  - Updating Forecasts When Assumptions or Traffic Mixes Shift
+- level1: Forecast Risk
+  level2:
+  - Distinguishing Measurement Error, Model Error, and Business Uncertainty
+  - Building Low, Base, and High Growth Scenarios
+  - Prediction Intervals and Interpreting Confidence Levels
+  - Sensitivity Analysis on Key Planning Assumptions
+  - Sizing Buffers by Volatility, Impact, and Procurement Lead Time
+  - Avoiding Compounded Over-Provisioning Across Layers
+  - Exceeding-Forecast Scenarios and Risk Acceptance Limits
+  - Detecting Signals That a Forecast Model Is No Longer Valid
+- level1: CPU Planning
+  level2:
+  - Measuring CPU Time per Request or Job
+  - Distinguishing CPU Utilization from CPU Run-Queue Waiting
+  - vCPUs, Physical Cores, and Performance Variance Across Machine Types
+  - Context Switching, Lock Contention, and Thread Scaling Overhead
+  - CPU Quotas, CFS Throttling, and Tail-Latency Impact
+  - Single-Threaded Bottlenecks and Core-Count Scaling Limits
+  - Resource Contention with Noisy Neighbors
+  - Comparing Vertical Machine Upgrades vs. Horizontal Replica Scaling
+  - Re-Validating CPU Capacity After Hardware or Runtime Changes
+- level1: Memory Planning
+  level2:
+  - Distinguishing Resident, Virtual, and Available Memory
+  - Baseline Footprint vs. Per-Session or Per-Request Growth
+  - Heap, Off-Heap, Thread Stacks, and Internal Buffers
+  - Impact of Garbage Collection on JVM Throughput and Tail Latency
+  - Page Cache, Working Set Size, and Storage I/O Interaction
+  - Memory Leaks, Fragmentation, and Growth in Soak Tests
+  - Container Memory Limits, OOMKills, and Low-Memory Behavior
+  - Swap, Memory Pressure, and Performance Collapse
+  - Sizing Memory by Concurrency and State Retention Duration
+  - Choosing Memory Headroom and Validating Under Peak Load
+- level1: Storage Planning
+  level2:
+  - Distinguishing Storage Capacity, IOPS, Throughput, and Latency
+  - Characterizing Read/Write Mix, Sequential/Random, and Block Sizes
+  - Forecasting Data Growth by Business Volume and Retention
+  - Capacity for Indexes, Replicas, Snapshots, and Backups
+  - Headroom for Compaction, Reindexing, and Maintenance Operations
+  - Growth Rates of Logs, Traces, and Temporary Data
+  - Volume, Filesystem, Inode, and Quota Limits
+  - Effects of Caching, Compression, and Write Amplification
+  - Testing Steady-State Storage Performance
+  - I/O and Capacity Demands During Recovery or Resynchronization
+  - Deciding When to Expand, Tier, or Purge Data
+- level1: Network Planning
+  level2:
+  - Estimating Bandwidth from Request Rates and Payload Sizes
+  - Bandwidth, Packets per Second (PPS), and Network Latency
+  - Concurrent Connections, Connection Churn, and TLS Handshake Cost
+  - Ephemeral Port, Socket, File Descriptor, and Conntrack Table Limits
+  - Capacity of Load Balancers, Proxies, and API Gateways
+  - East-West, Cross-Zone/Region, and Internet Egress Traffic
+  - Network Bandwidth Costs of Replication, Backups, and Restores
+  - Measuring Congestion, Packet Loss, Retransmissions, and NIC Limits
+  - Verifying Network Capacity During Traffic Failover Shifts
+- level1: Application Capacity
+  level2:
+  - Distinguishing CPU-Bound Work from I/O-Bound Waiting
+  - Thread Pools, Event Loops, and Concurrency Bounds
+  - Connection Pools and Resource Wait Queues
+  - Serialization, Compression, and Response Size Overhead
+  - Locks, Critical Sections, and In-Process Contention
+  - Impact of Timeouts, Retries, and Duplicate Calls on Effective Load
+  - Impact of Startup, Warm-Up, and JIT Compilation
+  - Stateful Applications and Scaling Limits When Adding Replicas
+  - Measuring Per-Transaction Resource Cost Across Endpoint Types
+  - Evaluating Capacity Changes Across Application Releases
+- level1: Databases
+  level2:
+  - Modeling Demand by Queries, Transactions, and Dataset Size
+  - Database CPU, Memory, I/O, and Working Set Fit
+  - Indexes, Query Plans, and Per-Transaction Cost
+  - Connection Counts, Pooling, and Concurrency Limits
+  - Locks, Contention, and Transaction Hold Times
+  - Write Throughput, Transaction Logs, and Replication Lag
+  - Read Replicas and Read-Scaling Limitations
+  - Sharding, Partition Keys, and Hot Partitions
+  - Storage and Compute Budget for Backups, Restores, and Maintenance
+  - Remaining Capacity After Replica Loss or Failover Promotion
+  - Load Testing with Representative Data Scale and Skew
+- level1: Caching
+  level2:
+  - Cache Capacity Goals and Backend Load Reduction
+  - Estimating Memory from Key Count, Value Size, and Metadata Overhead
+  - Hit Ratios, Miss Ratios, and Respective Processing Costs
+  - TTLs, Eviction, and Retention Policy Effects
+  - Hot Keys, Skewed Access, and Per-Node Limits
+  - Cache Stampedes and Simultaneous Expiration Spikes
+  - Cold-Cache Startups and Cache Warm-Up Times
+  - Fallback Capacity When Caches Lose Data or Become Unavailable
+- level1: Asynchronous Processing
+  level2:
+  - Ingestion Rate, Processing Rate, and Consumer Capacity
+  - Queue Depth, Processing Lag, and Oldest Message Age
+  - Sizing Worker Counts from Processing Time and Completion Targets
+  - Calculating Backlog Drain Time After a Traffic Burst
+  - Batch Size, Parallelism, and Latency Trade-offs
+  - Partitioning, Message Ordering, and Max Useful Consumer Counts
+  - Retries, Dead-Letter Queues, and Workload Amplification
+  - Retention, Replication, and Broker Disk Capacity
+  - Capacity When Consumers Halt, Brokers Fail, or Partitions Run Hot
+  - Bounding Ingestion and Applying Backpressure to Producers
+- level1: Distributed Systems
+  level2:
+  - Aggregating Capacity Across Service Dependency Chains
+  - Fan-Out and Downstream Calls per Incoming Request
+  - Concurrency Limits and Quotas of External Services
+  - Uneven Load Distribution Across Replicas
+  - Hot Keys, Hot Shards, and Data Skew Impact
+  - Synchronization, Coordination, and Replication Overhead at Scale
+  - Sublinear Scaling Limits in Multi-Node Systems
+  - Rebalancing Load, Data Migration, and Adding Cluster Members
+  - Amplified Demand When Dependencies Slow Down or Fail
+  - Defining Capacity Contracts Between Service-Owning Teams
+- level1: Kubernetes Capacity
+  level2:
+  - Distinguishing Node Capacity from Node Allocatable
+  - Pod Requests, Limits, and Actual Resource Consumption
+  - Bin-Packing Schedulability and Resource Stranding
+  - Sizing Pod Counts, Node Counts, and Node Pool Shapes
+  - DaemonSets, System Add-Ons, and Cluster Baseline Overhead
+  - Pending Pods, Taints, Affinity, and Scheduling Constraints
+  - Setting Requests from Usage Telemetry and Reliability Needs
+  - ResourceQuotas, LimitRanges, and Multi-Team Allocation
+  - Ephemeral Storage, Volumes, and Per-Node Disk Attach Limits
+  - Capacity Headroom for Rolling Updates and Surge Pods
+  - Reserve Capacity for Node Maintenance or Zone Loss
+  - Evaluating Pod Density and Cluster Networking Capacity
+- level1: Cloud Capacity
+  level2:
+  - Choosing Instance Types by CPU, Memory, I/O, and Real Workload
+  - Burstable Performance, CPU Credits, and Sustained Limits
+  - Account Quotas, Regional Limits, and Per-Service Caps
+  - Distinguishing Granted Quotas from Actual Provisionable Capacity
+  - Provisioning Time for VMs, Volumes, and Managed Services
+  - Scaling Limits of Managed Databases and Cloud Services
+  - Cold Starts, Concurrency, and Serverless Platform Limits
+  - Capacity Sizing Across Dev, Staging, and Production Environments
+  - Preemption Risks for Spot Instances and Interruptible Capacity
+  - Validating Plans Against Target Regions and Provisioning Constraints
+- level1: Autoscaling
+  level2:
+  - Choosing Vertical Scaling, Horizontal Scaling, or Hybrid Approaches
+  - Distinguishing Reactive, Scheduled, and Predictive Scaling
+  - 'Selecting Scaling Signals: CPU, RPS, Queue Depth, or Latency'
+  - Setting Min Replicas, Max Replicas, and Headroom Buffers
+  - Detection, Provisioning, Startup, and Ready-to-Serve Lag
+  - Cooldown Windows, Stabilization, and Thrashing Prevention
+  - HPA, VPA, and Interactions When Tuning Pod Resources
+  - Node Autoscaling Under Quota and Scheduling Constraints
+  - Scaling Bottlenecks Imposed by Databases, Caches, and Dependencies
+  - Safe Scale-In for Long-Lived Connections, Sessions, and Active Jobs
+  - Testing Autoscaling Under Rapid Spikes and Resource Exhaustion
+- level1: Capacity Redundancy
+  level2:
+  - Choosing Redundancy Levels Based on Reliability Targets
+  - N+1 Models and Failure-Domain Assumptions
+  - Calculating Remaining Capacity After Node or Availability Zone Loss
+  - Concurrent Peak Traffic and Failure Scenarios
+  - Distributing Redundancy Across Zones and Resource-Sharing Limits
+  - Load Surge on Surviving Components During Traffic Failover
+  - Capacity Needed to Rebuild Replicas and Restore Data
+  - Resource Requirements to Meet RTO and RPO Targets
+  - Headroom for Deployments, Maintenance, and Infra Replacement
+  - Distinguishing Active-Active, Warm Standby, and Cold Standby Readiness
+  - Verifying Regional Failover with Measured Chaos Drills
+- level1: Overload Control
+  level2:
+  - Detecting Overload Before Cascading System Collapse
+  - Rate Limiting and Per-Client Quotas
+  - Admission Control and Concurrency Limiting
+  - Bounded Queues and Backpressure Signaling
+  - Prioritizing Critical Work and Controlled Load Shedding
+  - Graceful Degradation to Preserve Core Business Flows
+  - Retry Budgets, Backoff, and Jitter to Prevent Load Amplification
+  - Timeouts, Circuit Breakers, and Resource Pool Bulkheads
+  - Evaluating Impact on SLOs, Fairness, and User Experience
+- level1: Cost Efficiency
+  level2:
+  - Cost per Request, Transaction, or Active Customer
+  - Comparing Cost of Scaling Up vs. Scaling Out
+  - Right-Sizing for Sustained Demand vs. Peak Spike Risk
+  - Cost of Idle Resources and Safety Headroom
+  - Balancing Performance, Reliability, and Budget
+  - Usage Commitments, Capacity Reservations, and Flexibility Trade-offs
+  - Distinguishing Pricing Discounts from Capacity Availability Guarantees
+  - Costs of Storage, Data Transfer, and Supporting Services
+  - Allocating Costs by Service, Team, and Environment
+  - Verifying Optimization Using Both Cost Savings and SLO Outcomes
+- level1: Capacity Planning Execution
+  level2:
+  - Synthesizing Demand Forecasts with Current Available Capacity
+  - Identifying Shortfalls by Resource Type and Target Date
+  - Comparing Software Optimization, Load Shaping, and Adding Hardware
+  - Setting Action Milestones by Growth Rate and Lead Time
+  - Defining Triggers for Quota Increases or Hardware Procurement
+  - Building Budgets Alongside Growth Scenarios
+  - Scheduling Testing, Rollout, and Acceptance of New Capacity
+  - Documenting Assumptions, Buffers, and Accepted Risks
+  - Assigning Owners, Deadlines, and Contingency Plans
+  - Presenting Capacity Plans to Engineering and Business Stakeholders
+- level1: Capacity Monitoring
+  level2:
+  - Designing Dashboards Around Demand, Resources, and SLOs
+  - Tracking Remaining Headroom per Component
+  - Estimating Time-to-Threshold Exhaustion
+  - Distinguishing Urgent Operational Alerts from Planning Alerts
+  - Monitoring Quotas, Free Space, and Provisioning Headroom
+  - Detecting Load Skew Across Nodes, Zones, and Tenants
+  - Monitoring Queues, Backlogs, and Estimated Drain Times
+  - Comparing Forecasts Against Actual Observed Demand
+  - Linking Alerts to Owners and Actionable Remediation Runbooks
+- level1: Continuous Operations
+  level2:
+  - Establishing Cadences for Capacity Reviews and Assumption Updates
+  - Integrating Capacity Checks into the Release Process
+  - Performance Regression Testing and Catching Resource Cost Creep
+  - Preparing Capacity Ahead of Campaigns and Peak Seasons
+  - Runbooks for Hitting Hard Limits or Provisioning Failures
+  - Using Incident Data to Calibrate Models and Safety Buffers
+  - Automating Data Collection, Modeling, and Verified Reporting
+  - Versioning Datasets, Models, and Planning Decisions
+  - Auditing Excess Capacity After Events or Product Changes
+- level1: Capstone Practice
+  level2:
+  - Building a Service Capacity Baseline from Observability Data
+  - Modeling Workload from User Targets and Transaction Mix
+  - Finding SLO-Compliant Capacity via Step-Load Testing
+  - Diagnosing CPU, Memory, and Connection Pool Bottlenecks
+  - Forecasting Growth Under Uncertainty Scenarios
+  - Sizing Storage Capacity with Retention, Replication, and Backups
+  - Sizing Workers and Backlog Drain Time for Asynchronous Queues
+  - Sizing a Kubernetes Cluster for Peak Load and Single-Zone Loss
+  - Comparing Autoscaling vs. Fixed Provisioning on Cost and Reliability
+  - Finalizing a Capacity Plan with Dashboards, Triggers, and Acceptance Evidence

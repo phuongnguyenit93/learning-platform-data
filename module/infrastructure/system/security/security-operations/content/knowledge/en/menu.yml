@@ -1,0 +1,566 @@
+menu:
+- level1: SecOps Concepts
+  level2:
+  - What Security Operations Is
+  - Distinguishing SecOps and IT Operations
+  - Protecting Availability Objectives
+  - Detection and Response Objectives
+  - Security Event Lifecycle
+  - People, Process, and Technology
+  - Continuous Operations Mindset
+  - Boundaries Between SOC and Platform Teams
+  - From Alerts to Decisions
+- level1: Operating Models
+  level2:
+  - Centralized SOC Model
+  - Distributed SOC Model
+  - Follow-the-Sun Model
+  - L1, L2, and L3 Tiering
+  - Incident Commander Role
+  - SecOps and DevOps Collaboration
+  - SecOps and ITSM Collaboration
+  - Engaging MDR and MSSP Providers
+  - RACI Responsibility Matrix
+  - Third-Party Coordination
+- level1: Governance
+  level2:
+  - Security Operations Policy
+  - Risk Appetite and Risk Tolerance
+  - Measurable Security Objectives
+  - Emergency Action Approval Authority
+  - Security Exception Process
+  - Change Management for SOC Tooling
+  - Security Vendor Management
+  - Control Effectiveness Reviews
+  - Periodic Risk Review Meetings
+  - Lessons-Learned Continuous Improvement
+- level1: Assets and Scope
+  level2:
+  - Technology Asset Inventory
+  - Business Services and Dependencies
+  - Asset Ownership
+  - System Criticality Tiers
+  - Data Flows and Trust Boundaries
+  - Active Asset Discovery
+  - Passive Asset Discovery
+  - Ephemeral Cloud Assets
+  - IoT and OT Assets
+  - Reconciling Inventory with Reality
+- level1: Risk Assessment
+  level2:
+  - Industry Threat Landscape
+  - Service Risk Registers
+  - Risk Scenarios and Impact
+  - Likelihood and Exposure Levels
+  - Organizational Crown Jewels
+  - Attack Paths to Critical Assets
+  - Time-Bound Risk Acceptance
+  - Risk Treatment and Ownership
+  - Tracking Residual Risk
+  - Updating Risks When Environments Change
+- level1: Continuous Monitoring
+  level2:
+  - Continuous Security Monitoring
+  - Normal Behavior Baselines
+  - Monitoring Identity Activity
+  - Monitoring Network Activity
+  - Monitoring Endpoint Activity
+  - Monitoring Cloud Control Planes
+  - Monitoring Data Access
+  - Monitoring Security Configurations
+  - Monitoring Privilege Changes
+  - Detecting Stopped Logging
+- level1: Log Sources
+  level2:
+  - Application Security Logs
+  - Web Server and API Gateway Logs
+  - Identity Provider Logs
+  - Operating System Audit Logs
+  - Database Audit Logs
+  - Network Firewall Logs
+  - DNS and Proxy Logs
+  - Cloud Audit Trails
+  - Container and Kubernetes Logs
+  - SaaS Audit Logs
+  - Physical Access Logs
+- level1: Logging Design
+  level2:
+  - Successful Authentication Events
+  - Failed Authentication Events
+  - Authorization Denials
+  - Admin Privilege Changes
+  - Sensitive Configuration Changes
+  - Critical Data Access Events
+  - Secret or Certificate Changes
+  - Service Account Activity
+  - Capturing Who, When, Where, and What
+  - Trace IDs and Span IDs for Investigation
+- level1: Log Protection
+  level2:
+  - Log Integrity and Tamper Resistance
+  - Log Read Access Control
+  - Log Deletion Access Control
+  - Encrypting Logs in Transit
+  - Encrypting Logs at Rest
+  - Log Injection and Encoding
+  - Masking Passwords, Tokens, and Sessions
+  - Limiting Request Body Logging
+  - System Time Synchronization
+  - Purpose-Based Log Retention
+- level1: SIEM
+  level2:
+  - SIEM Architecture
+  - Log Ingestion and Normalization
+  - Schema-Based Field Parsing
+  - Correlation Rules
+  - Search and Investigative Queries
+  - Hot, Warm, and Cold Storage Tiers
+  - Index and Partition Management
+  - SIEM Tenant Access Control
+  - SIEM Cost and Volume Control
+  - Ticketing Integration
+- level1: Detection Engineering
+  level2:
+  - Detection Use Cases
+  - Behavior-Based Detection Logic
+  - Signature and Indicator Matching
+  - Thresholds and Time Windows
+  - Multi-Source Data Correlation
+  - Reducing False Positives
+  - Identifying False Negatives
+  - Version Control for Detection Rules
+  - Detection Peer Reviews
+  - Measuring Detection Coverage
+- level1: Alert Triage
+  level2:
+  - Alert Enrichment
+  - Alert Validation
+  - Prioritizing by Severity
+  - Prioritizing by Asset Criticality
+  - Triaging with Identity Context
+  - Triaging with Threat Intelligence
+  - Closing Benign Alerts
+  - Escalating Critical Alerts
+  - Grouping Related Alerts
+  - Recording Disposition Rationale
+- level1: SOC Workflow
+  level2:
+  - Alert Queues and Ownership
+  - Alert Handling SLAs
+  - Shift Handoffs
+  - Case Management
+  - Linking Evidence in Cases
+  - Investigation Timelines
+  - L1 Analyst Checklists
+  - Escalating to L2 Analysts
+  - Case Quality Reviews
+  - Closing Cases and Capturing Lessons
+- level1: Incident Classification
+  level2:
+  - Security Events vs. Incidents
+  - Severity and Business Impact
+  - Data Breaches
+  - Account Compromises
+  - Malware Infections
+  - Ransomware Incidents
+  - DDoS Incidents
+  - Insider Threats
+  - Cloud Misconfiguration Incidents
+  - Third-Party Incidents
+- level1: Response Readiness
+  level2:
+  - Incident Response Plans
+  - Incident Response Teams
+  - Emergency Contact Rosters
+  - Break-Glass Access
+  - Incident-Type Playbooks
+  - Investigation Toolkits
+  - Isolated Analysis Environments
+  - Forensic Readiness
+  - Vendor Retainer Agreements
+  - Pre-Incident Drills
+- level1: Incident Lifecycle
+  level2:
+  - Detect and Declare
+  - Triage and Validate
+  - Containment Planning
+  - Eradication Planning
+  - Recovery Decisions
+  - Post-Incident Reviews
+  - Incident Status and Ownership
+  - Phase Transition Criteria
+  - Tracking Action Items
+  - Continuous Improvement
+- level1: Containment
+  level2:
+  - Isolating Infected Endpoints
+  - Locking Compromised Accounts
+  - Revoking Suspicious Sessions
+  - Blocking Malicious Domains and IPs
+  - Cutting Lateral Movement Paths
+  - Isolating Cloud Workloads
+  - Suspending Exposed Secrets
+  - Limiting the Blast Radius
+  - Short-Term vs. Long-Term Containment
+  - Assessing Business Impact
+- level1: Eradication
+  level2:
+  - Removing Attacker Persistence
+  - Removing Malware and Unauthorized Tools
+  - Fixing Misconfigurations
+  - Rotating Exposed Credentials
+  - Patching Exploited Vulnerabilities
+  - Rebuilding Trusted Endpoints
+  - Verifying IOC Removal
+  - Checking for Backdoors
+  - Confirming Root Cause
+  - Approval Before Reopening Systems
+- level1: Forensics
+  level2:
+  - Preserving Evidence
+  - Chain of Custody
+  - Collecting Volatile Data
+  - Disk and Memory Acquisition
+  - Analyzing Process Trees
+  - Analyzing Network Connections
+  - Analyzing Authentication Trails
+  - Timeline Analysis
+  - IOC Extraction
+  - Distinguishing Evidence from Hypotheses
+- level1: Incident Communication
+  level2:
+  - Internal Notifications
+  - Executive Notifications
+  - Customer Notifications
+  - Vendor Notifications
+  - Legal Coordination
+  - Law Enforcement and Regulatory Coordination
+  - Public Messaging
+  - Need-to-Know Principle
+  - Approving Communications
+  - Logging Communication Decisions
+- level1: Threat Intelligence
+  level2:
+  - Strategic Threat Intelligence
+  - Operational Threat Intelligence
+  - Tactical Indicators
+  - Threat Actor Profiles
+  - Campaigns and TTPs
+  - IOC Confidence Scoring
+  - Indicator Lifecycle
+  - Feed Quality and Freshness
+  - Sharing Intelligence
+  - Operationalizing Intelligence in Detections
+- level1: Threat Hunting
+  level2:
+  - Hypothesis-Driven Hunting
+  - Hunting Identity Anomalies
+  - Hunting Endpoint Behavior
+  - Hunting Network Patterns
+  - Hunting in Cloud Audit Logs
+  - Hunting for Persistence
+  - Hunting for Data Exfiltration
+  - Alert-Independent Hunting
+  - Documenting Hunt Queries
+  - Converting Hunt Findings into Rules
+- level1: Vulnerability Management
+  level2:
+  - Asset-Based Vulnerability Views
+  - Authenticated Scanning
+  - Unauthenticated Scanning
+  - Vulnerability Severity
+  - Exploitability and Exposure
+  - Internet-Facing Vulnerabilities
+  - Dependency Vulnerabilities
+  - Configuration Vulnerabilities
+  - Vulnerability Exceptions
+  - Tracking Remediation
+- level1: Patching and Remediation
+  level2:
+  - Patching Operating Systems
+  - Patching Applications
+  - Patching Library Dependencies
+  - Patching Network Devices
+  - Patching Container Base Images
+  - Pre-Deployment Testing
+  - Emergency Patching
+  - Virtual Patching
+  - Post-Patch Verification
+  - Severity-Based SLAs
+- level1: Exposure Management
+  level2:
+  - Attack Surface Discovery
+  - External Attack Surface
+  - Shadow IT
+  - Cloud Exposure
+  - Public Storage Exposure
+  - Exposed Credentials
+  - Exposed Management Interfaces
+  - Attack Path Prioritization
+  - Continuous Exposure Validation
+  - Measuring Exposure Reduction Time
+- level1: IAM Operations
+  level2:
+  - Joiner-Mover-Leaver Processes
+  - Provisioning and Deprovisioning
+  - MFA Enrollment
+  - Authentication Policies
+  - Authorization Policies
+  - Periodic Access Reviews
+  - Dormant Accounts
+  - Service Account Inventory
+  - Federation Monitoring
+  - Identity Lifecycle Evidence
+- level1: Privileged Access
+  level2:
+  - Privileged Account Inventory
+  - Just-in-Time Access
+  - Just-Enough Access
+  - Break-Glass Accounts
+  - Session Recording
+  - Admin Command Auditing
+  - PAM Policies
+  - Credential Checkout
+  - Privileged Access Alerts
+  - Reviewing Elevated Privileges
+- level1: Endpoint Operations
+  level2:
+  - Endpoint Inventory
+  - EDR Telemetry
+  - Host Isolation
+  - Endpoint Hardening
+  - Anti-Malware Policies
+  - USB and Peripheral Control
+  - Local Admin Control
+  - Process Execution Monitoring
+  - Endpoint Patch State
+  - Reimaging and Recovery
+- level1: Network Operations
+  level2:
+  - Firewall Rule Reviews
+  - Network Segmentation
+  - East-West Traffic
+  - North-South Traffic
+  - IDS and IPS Alerts
+  - DNS Security Monitoring
+  - Proxies and Web Gateways
+  - VPN Access Monitoring
+  - Network Flow Telemetry
+  - Network Device Configuration Audits
+- level1: Cloud Operations
+  level2:
+  - Cloud Account Inventory
+  - Cloud Control Plane Auditing
+  - Cloud Security Posture
+  - IAM Role Analysis
+  - Public Resource Detection
+  - Security Group Reviews
+  - Cloud Workload Telemetry
+  - Cloud-Native Detections
+  - Cloud Incident Containment
+  - Multi-Cloud Evidence Collection
+- level1: Containers and Kubernetes
+  level2:
+  - Container Image Scanning
+  - Registry Access Control
+  - Kubernetes Audit Logs
+  - Admission Policies
+  - Pod Security Contexts
+  - Service Account Tokens
+  - Runtime Container Detection
+  - Cluster Network Policies
+  - Secret Exposure in Clusters
+  - Kubernetes Incident Response
+- level1: Application Security Ops
+  level2:
+  - Application Inventory
+  - API Inventory
+  - WAF Monitoring
+  - Authentication Flow Monitoring
+  - Authorization Failure Monitoring
+  - Secure Release Gates
+  - Runtime Application Protection
+  - Dependency Alert Triage
+  - DAST Finding Operations
+  - AppSec and SOC Collaboration
+- level1: Data Protection
+  level2:
+  - Data Classification
+  - Sensitive Data Discovery
+  - Data Access Monitoring
+  - DLP Alerts
+  - Database Activity Monitoring
+  - Encryption Key Usage
+  - Exfiltration Detection
+  - Data Retention Enforcement
+  - Breach Impact Assessment
+  - Data Recovery Validation
+- level1: Zero Trust Operations
+  level2:
+  - Verify Explicitly in Operations
+  - Context-Aware Least Privilege
+  - Assume Breach Mindset
+  - Identity-Aware Policies
+  - Device Posture Signals
+  - Continuous Authorization
+  - Micro-Segmentation Monitoring
+  - Policy Decision Logs
+  - Workload Identity
+  - Measuring Zero Trust Maturity
+- level1: Secrets and Certificates
+  level2:
+  - Secret Inventory
+  - Secret Rotation
+  - Secret Leakage Detection
+  - Certificate Inventory
+  - Certificate Expiration Monitoring
+  - Key Compromise Response
+  - KMS Access Monitoring
+  - HSM Operational Audits
+  - Secret Access Anomalies
+  - Keeping Secrets Out of Logs
+- level1: Email and Phishing
+  level2:
+  - Phishing Report Intake
+  - Email Authentication Monitoring
+  - SPF, DKIM, and DMARC
+  - Malicious Attachments
+  - Malicious Links
+  - Business Email Compromise
+  - Mailbox Rule Anomalies
+  - User Awareness Signals
+  - Lookalike Domain Takedowns
+  - Post-Click Phishing Response
+- level1: Ransomware
+  level2:
+  - Ransomware Early Indicators
+  - Mass File Modification
+  - Suspicious Encryption Processes
+  - Backup Protection
+  - Network Isolation Plans
+  - Privileged Account Containment
+  - Recovery Prioritization
+  - Negotiation and Legal Decisions
+  - Evidence Preservation
+  - Post-Ransomware Hardening
+- level1: DDoS and Availability
+  level2:
+  - DDoS Detection
+  - Volumetric Attacks
+  - Application-Layer Attacks
+  - Rate Limiting
+  - Traffic Scrubbing
+  - CDN and Edge Controls
+  - Upstream Provider Coordination
+  - Availability SLOs
+  - Failover Testing
+  - Post-Attack Tuning
+- level1: Third-Party Security
+  level2:
+  - Supplier Inventory
+  - Supplier Criticality
+  - Vendor Security Monitoring
+  - Third-Party Access
+  - MSSP Evidence
+  - Third-Party SaaS Audit Logs
+  - Contract Security Clauses
+  - Breach Notification Paths
+  - Supplier Offboarding
+  - Supply-Chain Incidents
+- level1: Automation and SOAR
+  level2:
+  - SOAR Architecture
+  - Playbook Automation
+  - Automated Alert Enrichment
+  - Account Disable Actions
+  - Endpoint Isolation Actions
+  - Automated Ticket Creation
+  - Human Approval Gates
+  - Automation Rollback
+  - Idempotent Response Actions
+  - Measuring Automation Effectiveness
+- level1: Metrics and KPIs
+  level2:
+  - MTTD and MTTR
+  - Alert Volume
+  - False Positive Rate
+  - Detection Coverage
+  - Incident Recurrence
+  - Vulnerability Remediation Time
+  - Patch Compliance
+  - MFA Coverage
+  - Log Source Health
+  - SOC Analyst Workload
+  - Risk Reduction Outcomes
+- level1: Exercises and Testing
+  level2:
+  - Tabletop Exercises
+  - Purple Team Exercises
+  - Red Team Signals
+  - Breach Simulations
+  - Detection Validation
+  - Playbook Dry Runs
+  - Disaster Recovery Exercises
+  - Communication Drills
+  - Exercise Evidence
+  - Post-Exercise Improvements
+- level1: Compliance and Audit
+  level2:
+  - Control Evidence Collection
+  - Audit Trail Integrity
+  - Policy Compliance Monitoring
+  - Regulatory Reporting
+  - Exception Registers
+  - Evidence Retention
+  - Access Review Evidence
+  - Incident Reporting Obligations
+  - Audit Finding Remediation
+  - Mapping Controls to Risks
+- level1: Backup and Recovery
+  level2:
+  - Backup Inventory
+  - Immutable Backups
+  - Offline Backups
+  - Backup Access Control
+  - Backup Monitoring
+  - Restore Testing
+  - Recovery Point Objective
+  - Recovery Time Objective
+  - Clean Room Recovery
+  - Recovering After a Compromise
+- level1: Operational Runbooks
+  level2:
+  - Alert Triage Runbook
+  - Account Compromise Runbook
+  - Malware Runbook
+  - Exposed Secret Runbook
+  - Cloud Misconfiguration Runbook
+  - Log Outage Runbook
+  - Certificate Expiry Runbook
+  - Critical Vulnerability Runbook
+  - Service Degradation Runbook
+  - Evidence Collection Runbook
+- level1: Production Readiness
+  level2:
+  - Security Monitoring Readiness
+  - Alert Ownership Readiness
+  - Incident Contact Readiness
+  - Logging Coverage Readiness
+  - Break-Glass Readiness
+  - Backup Restore Readiness
+  - Emergency Patch Readiness
+  - Vendor Escalation Readiness
+  - Tabletop Completion
+  - Go-Live Security Sign-Off
+- level1: Lessons and Improvement
+  level2:
+  - Root Cause Reviews
+  - Lessons Learned
+  - Detection Gap Backlog
+  - Process Gap Backlog
+  - Control Effectiveness Reviews
+  - Incident Trend Analysis
+  - Recurring Alert Reduction
+  - Playbook Versioning
+  - Risk Register Updates
+  - Measuring Post-Incident Improvement

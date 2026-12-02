@@ -1,0 +1,347 @@
+menu:
+- level1: Integration Fundamentals
+  level2:
+  - Goals of Application, System, and Data Integration
+  - System Boundaries, Participants, and Data Ownership
+  - Distinguishing APIs, Commands, Messages, Events, and Data Records
+  - Internal, Cross-Organization, and Third-Party Service Integration
+  - Differences Between In-Process Calls and Network Communication
+  - Latency, Partial Failures, and Indeterminate Outcomes
+  - Temporal, Location, Protocol, and Data Model Coupling
+  - Functional Requirements, Reliability, and Operational Constraints
+  - System Maps and Describing an Integration Flow
+- level1: Synchronous and Asynchronous
+  level2:
+  - Request-Response and Caller Waiting Time
+  - Asynchronous Dispatch and Deferred Result Handling
+  - In-Code Async vs. Cross-System Asynchronous Communication
+  - Fire-and-Forget and Guarantees on Business Completion
+  - Polling, Long Polling, Callbacks, and Result Notifications
+  - Task Status and Progress-Tracking Resources
+  - Correlation IDs and Matching Requests with Async Responses
+  - SSE, WebSockets, and Continuous Data Update Connections
+  - Trade-Offs Between Immediate Response, Throughput, and Resilience
+  - Combining Synchronous Steps with Asynchronous Workflows
+- level1: Integration Architecture
+  level2:
+  - Point-to-Point Integration and Tangled Connection Sprawl
+  - Hub-and-Spoke, ESB, and Limits of Centralized Integration Hubs
+  - API Gateways, Reverse Proxies, and Responsibility Boundaries
+  - Message Brokers, Event Brokers, and Intermediary Messaging Roles
+  - Adapters, Connectors, and External System Gateways
+  - Anti-Corruption Layers and Protecting Internal Domain Models
+  - Integration in Monoliths, Modular Monoliths, and Microservices
+  - Centralized Orchestration vs. Event-Driven Choreography
+  - Context Diagrams, Sequence Diagrams, and Cross-Component Error Flows
+- level1: Integration Contracts
+  level2:
+  - Contract-First vs. Code-First Integration Design
+  - Syntactic Contracts vs. Business Data Semantics
+  - Designing Operations, Resources, Commands, and Events by Intent
+  - Required Fields, Optional Fields, Defaults, and Nulls
+  - Preconditions, Postconditions, and Input Validation Rules
+  - Error Codes, Error Structures, and Retryability by Error Type
+  - OpenAPI for HTTP APIs and AsyncAPI for Asynchronous Messaging
+  - Protobuf IDL and RPC Interface Definitions
+  - Commitments on Response Time, Delivery, and Business Completion
+  - Request, Response, Event, and Edge-Case Examples in Documentation
+- level1: Data Representation
+  level2:
+  - JSON, XML, and Binary Formats in Data Exchange
+  - Serialization, Deserialization, and Conversion Overhead
+  - JSON Schema, XSD, Avro, and Protobuf Fundamentals
+  - Identifiers, Enums, and Stable Field Semantics
+  - Dates, Time Zones, and Business Time vs. Processing Time
+  - Decimals, Currencies, Units of Measure, and Precision
+  - Unicode, Character Encodings, and String Normalization
+  - Message Envelopes, Metadata, and Business Payloads
+  - Size Limits, Compression, and Passing References to Large Files
+- level1: HTTP and REST
+  level2:
+  - Requests, Responses, Headers, URIs, and HTTP Connection Lifecycle
+  - Resource Design and HTTP Method Semantics
+  - Safety, Idempotency, and Retry Limits for Operations
+  - Status Codes and Distinguishing Acceptance from Completion
+  - Content Negotiation, Media Types, and Response Structures
+  - Offset vs. Cursor Pagination and Result Stability
+  - Filtering, Sorting, Searching, and Query Limits
+  - Caching, ETags, and Conditional Requests
+  - Concurrency Control with Resource Versioning
+  - Designing APIs for Long-Running Tasks and Batch Operations
+- level1: RPC and gRPC
+  level2:
+  - The Remote Procedure Call Model and Differences from REST
+  - Defining Services, Methods, and Messages in gRPC
+  - Unary RPC, Server Streaming, Client Streaming, and Bidirectional Streaming
+  - Stubs, Client SDKs, and Dependency on Contract-Generated Code
+  - Metadata, Status Codes, and Call Context Propagation
+  - Deadlines, Cancellation, and Cross-Service Cancellation Limits
+  - Connections, Load Balancing, and Proxy Impact on RPC
+  - SOAP, WSDL, and Characteristics of Legacy Service Integration
+  - Choosing RPC for Internal Communication and Interoperability Limits
+- level1: Webhooks
+  level2:
+  - Webhooks vs. Polling and Active API Calls
+  - Endpoint Registration, Event Types, and Subscription Lifecycle
+  - Authenticating Senders with Signatures and Timestamp Checks
+  - Fast Acceptance, Durable Persistence, and Post-Response Processing
+  - Retry Policies and Semantics of Receiver Response Codes
+  - Handling Duplicate, Late, and Out-of-Order Webhooks
+  - Securing Public Endpoints and Verifying Callback URLs
+  - Delivery History Tracking, Replay, and Reconciling Missing Events
+  - Endpoint Changes, Key Rotation, and Local Webhook Testing
+- level1: Message Queues
+  level2:
+  - Producers, Consumers, Queues, and Message Lifecycle
+  - Point-to-Point, Competing Consumers, and Work Distribution
+  - Command Messages and Receiver Processing Responsibilities
+  - Producer Acknowledgements and Consumer Processing Acknowledgements
+  - Ack, Nack, Requeue, and Visibility Timeouts
+  - Durable Messages, Persistence, and Crash Recovery
+  - At-Most-Once, At-Least-Once, and Delivery Guarantee Conditions
+  - Prefetch, In-Flight Message Counts, and Consumption Rate
+  - TTL, Delay Queues, and Message Expiration Limits
+  - Poison Messages, Dead-Letter Queues, and Failure Routing Criteria
+- level1: Events and Pub/Sub
+  level2:
+  - Events as Past Facts vs. Command Requests
+  - Domain Events, Integration Events, and Publication Boundaries
+  - Topics, Subscriptions, Fan-Out, and Independent Consumers
+  - Designing Event Names and Payloads Around Business Meaning
+  - Event Notification vs. Event-Carried State Transfer
+  - Event IDs, Sources, Timestamps, and Causal Relationships
+  - Subscription Filtering and Avoiding Unrelated Event Coupling
+  - Discovering Business Flows in Event-Driven Architectures
+  - Event Loops, Unintended Fan-Out, and Controlling Implicit Coupling
+  - Distinguishing Event-Driven Integration, Event Sourcing, and CQRS
+- level1: Data Streams
+  level2:
+  - Continuous Streams, Bounded Data, and Differences from Task Queues
+  - Append-Only Logs, Partitions, Offsets, and Consumer Groups
+  - Retention, Compacted Logs, and Data Replayability
+  - Partition Keys, Load Distribution, and Ordering Scopes
+  - Event Time, Processing Time, and Late-Arriving Data
+  - Windows, Watermarks, and Latency vs. Completeness Trade-Offs
+  - Fundamental Stream Transformations, Filtering, Aggregations, and Joins
+  - State, Checkpoints, and Processing Progress Recovery
+  - Backpressure, Consumer Lag, and Source Rate Fluctuations
+  - Replay, Backfill, and Bounding Side Effects During Reprocessing
+- level1: Files and Batch Processing
+  level2:
+  - When to Choose File Exchange or Batch Processing
+  - CSV, JSON Lines, XML, and Batch Exchange Formats
+  - SFTP, Object Storage, and File Handover Mechanisms
+  - Filenames, Manifests, Checksums, and File Readiness Signals
+  - Avoiding Partial Reads with Staging Paths and Atomic Publishing
+  - Format Validation, Record Quarantine, and Quality Reporting
+  - Chunks, Checkpoints, and Resuming Interrupted Batches
+  - Schedules, Time Zones, Processing Windows, and Catch-Up Runs
+  - Receipts, Duplicate Load Prevention, and Record Count Reconciliation
+- level1: Data Integration
+  level2:
+  - Business Application Integration vs. Data Synchronization
+  - ETL, ELT, and Where Data Transformations Execute
+  - Full Load, Incremental Load, and Change Tracking Markers
+  - Log-Based CDC and Change Record Semantics
+  - Coordinating Initial Snapshots with Continuous Change Streams
+  - Propagating Deletes, Tombstones, and Key Changes
+  - Systems of Record, Replicas, and Per-System Write Ownership
+  - Risks of Shared Databases and Direct Internal Schema Access
+  - Data Lineage, Quality Checks, and Drift Detection
+- level1: Routing and Transformation
+  level2:
+  - Message Channels and Integration Processing Pipelines
+  - Content-Based Routers and Metadata-Driven Routing
+  - Message Filters and Controlling Invalid Messages
+  - Message Translators and Data Model Mapping
+  - Content Enrichers and Managing Enrichment Dependencies
+  - Splitters, Aggregators, and Aggregation Completion Criteria
+  - Recipient Lists, Multicast, and Scatter-Gather
+  - Canonical Data Models vs. Direct Point-to-Point Mapping
+  - Preserving Identifiers, Trace Context, and Errors Across Transformations
+- level1: Workflow Orchestration
+  level2:
+  - Orchestration vs. Choreography in Multi-System Workflows
+  - State Machines and Persisting Long-Running Workflow Progress
+  - Separating Intake, Execution, and Confirmation Steps
+  - Conditional Branches, Parallel Execution, and Synchronization Barriers
+  - Timers, Completion Deadlines, and Waiting for External Responses
+  - Cancellation, Expiration, and Late Responses After Workflow Closure
+  - State Ownership and Preventing Competing Workflow Controllers
+  - Recovering Workflows After Worker or Service Restarts
+  - Manual Intervention Points and Business Decision Audit Trails
+- level1: Timeouts and Retries
+  level2:
+  - Classifying Transient, Permanent, and Business Errors
+  - Connection Timeouts, Read Timeouts, and End-to-End Deadlines
+  - Allocating Time Budgets Across Call Chains
+  - Why a Timeout Does Not Mean the Receiver Did Not Process It
+  - Retry Conditions by Operation Type and Outcome State
+  - Exponential Backoff, Jitter, and Retry Attempt Limits
+  - Retry Budgets and Load Amplification Across Multiple Layers
+  - Retry-After Headers, Rate Limits, and Appropriate Retry Timing
+  - Status Queries or Reconciliation Before Repeating Ambiguous Operations
+  - Deadline Propagation, Work Cancellation, and Testing Retry Policies
+- level1: Isolation and Resilience
+  level2:
+  - Partial Failures and Cascading Failure Risks Across Services
+  - Circuit Breakers and Closed, Open, and Half-Open States
+  - Bulkheads and Isolating Connection Pools, Threads, or Resources
+  - Load Shedding, Concurrency Limits, and Rejecting Excess Load
+  - Fallbacks, Stale Data, and Business Acceptance Limits
+  - Store-and-Forward When Target Systems Are Temporarily Unavailable
+  - Quarantining Failing Messages to Protect the Main Pipeline
+  - Controlled Recovery to Prevent Post-Outage Traffic Spikes
+  - Reconciliation and Compensating Work for Abandoned Tasks
+- level1: Duplicate Prevention
+  level2:
+  - Sources of Duplicates in Sending, Transport, and Receiving
+  - Idempotency vs. Message Deduplication
+  - Idempotency Keys and Uniqueness Scope per Client or Operation
+  - Storing In-Progress State, Results, and Responses for Repeated Requests
+  - Detecting Same-Key Requests with Conflicting Payloads
+  - Unique Constraints, Atomic Operations, and Worker Race Conditions
+  - The Inbox Pattern and Tying Message Receipt to Local Transactions
+  - TTL, Key Retention, and Deduplication Windows During Replay
+  - Preventing Duplicate Side Effects for Payments, Emails, and External APIs
+  - Limits of Exactly-Once Delivery and Defining Practical Guarantees
+- level1: Ordering and Concurrency
+  level2:
+  - Global Ordering, Key-Based Ordering, and Causal Ordering
+  - Sequence Numbers, Entity Versions, and Gap Detection
+  - Late, Out-of-Order Messages and Stale Data Overwriting Newer State
+  - Per-Entity Serialization and Cross-Entity Parallelism
+  - Optimistic Locking, Compare-and-Set, and Version Checks
+  - Locks, Leases, Fencing Tokens, and Distributed Coordination Limits
+  - Impact of Retries, Redeliveries, and Rebalances on Ordering
+  - Buffers, Resequencers, and Wait Limits for Missing Messages
+  - Choosing Conflict Policies Based on Business Invariants
+- level1: Distributed Transactions
+  level2:
+  - Local ACID Scope and Cross-System Transaction Boundaries
+  - Dual Writes and Windows for Lost or Divergent Data
+  - Two-Phase Commit, XA, and Coordination, Locking, and Availability Trade-Offs
+  - 'Transactional Outbox: Writing Data and Events in One Transaction'
+  - Outbox Relay via Polling or CDC and Potential Duplicate Emission
+  - Combining Outbox with Inbox and Idempotent Consumers
+  - Sagas and Sequences of Local Business Transactions
+  - Compensation vs. Database Transaction Rollback
+  - Pivot Transactions, Reservations, and Resource Confirmation
+  - Stuck Sagas, Retrying Compensations, and Final State Reconciliation
+- level1: Data Consistency
+  level2:
+  - Strong Consistency, Eventual Consistency, and Business Requirements
+  - Network Partitions and Consistency vs. Availability Trade-Offs
+  - Propagation Lag, Inconsistency Windows, and Acceptable Bounds
+  - Read-Your-Writes and Responses After Request Acceptance
+  - Projections, Read Models, and Synchronizing Derived State
+  - One-Way Sync, Two-Way Sync, and Conflicting Update Resolution
+  - Business Invariants, Authority, and Avoiding Multiple Sources of Truth
+  - Periodic Reconciliation, Missing Record Detection, and Drift Repair
+  - Designing UX for Pending, Failed, and Intervention-Required States
+- level1: Integration Security
+  level2:
+  - Trust Boundaries and Threat Modeling for Each Integration Flow
+  - TLS, mTLS, and Partner System Identity Verification
+  - API Keys, OAuth 2.0, and Service-to-Service Credentials
+  - Validating Tokens, Audience, Issuer, Scopes, and Expiration
+  - Resource, Topic, and Queue Authorization with Least Privilege
+  - Secret Management, Certificates, and Key Rotation
+  - Message Signatures, Data Integrity, and Replay Protection
+  - Input Validation, Safe Deserialization, and Payload Size Limits
+  - Callback SSRF Prevention, Egress Control, and Allowed Target Addresses
+  - Encryption, Sensitive Data Masking, and Retention Policies
+  - Tenant Isolation, Auditing, and Integration Data Access Controls
+- level1: System Observability
+  level2:
+  - Logs, Metrics, Traces, and Their Role in Integration Diagnostics
+  - Correlation IDs, Trace IDs, and Context Propagation via APIs or Brokers
+  - Structured Logging, Required Metadata, and Redacting Sensitive Data
+  - Measuring Traffic, Error Rates, Latency, and Resource Utilization
+  - Queue Depth, Consumer Lag, Message Age, and Processing Throughput
+  - Tracking Retries, Timeouts, Circuit Breakers, and Dead-Letter Queues
+  - SLIs, SLOs, and End-to-End Business Process Latency
+  - Distinguishing Technical Delivery Success from Business Outcome
+  - Dashboards, Actionable Alerts, and Bottleneck Tracing
+  - Trace Sampling, Metric Label Cardinality, and Observability Costs
+- level1: Performance and Load
+  level2:
+  - Throughput, Average Latency, Percentiles, and Resource Limits
+  - Estimating Ingress Rates, Egress Rates, and Queue Capacity
+  - Connection Pooling, Keep-Alive, and Connection Limits
+  - Batching, Compression, and Throughput vs. Latency Trade-Offs
+  - Caching and Risks of Stale Data or Cache Stampedes
+  - Rate Limiting, Quotas, and Fairness Across Consumers
+  - Backpressure and End-to-End Flow Rate Control
+  - Scaling Consumers, Partitions, and Limits from Locks or Hot Keys
+  - Bounded Buffers, Memory Limits, and Overload Policies
+  - Performance Testing with Realistic, Burst, and Backlog-Recovery Loads
+- level1: Integration Testing
+  level2:
+  - Unit, Integration, Contract, and End-to-End Tests Explained
+  - Provider Contract Tests vs. Consumer-Driven Contract Tests
+  - Validating Schemas, Business Rules, and Compatibility
+  - Stubs, Mocks, Fakes, Sandboxes, and Fidelity Limits
+  - Testing with Production-Like Databases, Brokers, and Dependencies
+  - Testing Asynchronous Flows with Clear Wait Conditions and Deadlines
+  - Simulating Timeouts, Connection Drops, and Partial Failures
+  - Testing Duplicates, Out-of-Order Delivery, Retries, and Non-Determinism
+  - Testing Outbox, Inbox, Compensation, and Crash Recovery
+  - Load, Security, and Cross-System Access Control Testing
+  - Test Data, Environment Isolation, and End-to-End Verification
+- level1: Versioning and Evolution
+  level2:
+  - Backward Compatibility, Forward Compatibility, and Sender-Receiver Matrices
+  - Additive Changes, Breaking Changes, and Semantic Drift
+  - Evolving Data Fields, Enums, and Unknown-Field Handling Rules
+  - Versioning APIs, Events, and Schemas on Independent Lifecycles
+  - Schema Registries and Compatibility Checks on Publication
+  - Expand-and-Contract and Multi-Version Coexistence Phases
+  - Replaying Legacy Data, Upcasting, and Historical Readability
+  - Deprecation Notices, Migration Deadlines, and Tracking Active Consumers
+  - Contract Checks in CI and Independent Team Releases
+- level1: Deployment and Operations
+  level2:
+  - Environment-Specific Endpoints, Credentials, and Parameters
+  - Service Discovery, DNS, Load Balancing, and Target Address Changes
+  - Readiness, Liveness, and Sensible External Dependency Checks
+  - Graceful Shutdown, Draining, and Handling In-Flight Work
+  - Rolling Deployments, Canaries, and Multi-Version Consumers
+  - Recovering Offsets, Checkpoints, and Task Progress After Restarts
+  - Runbooks for Stalled Queues, Partner Outages, and Growing DLQs
+  - Controlled Replay, Rate Throttling, and Operational Audit Logs
+  - Backup, Disaster Recovery, RPO, and RTO for Integration Flows
+  - Incident Management, Post-Recovery Reconciliation, and Preventive Updates
+- level1: Integration Governance
+  level2:
+  - Catalogs of APIs, Events, Datasets, and Owners
+  - Naming Conventions, Identifiers, and Shared Contract Standards
+  - Producer and Consumer Responsibilities and Cross-Team Support SLAs
+  - Partner Onboarding, Provisioning, Sandboxes, and Acceptance Criteria
+  - Example Docs, Flow Diagrams, Error Codes, and Troubleshooting Guides
+  - Usage Quotas, Infrastructure Costs, and Connection Operating Costs
+  - ADRs Recording Context, Options, and Trade-Offs of Integration Decisions
+  - Reviewing Dependencies, Contract Changes, and Retiring Unused Connections
+- level1: Solution Selection
+  level2:
+  - Tabulating Requirements for Latency, Throughput, Data Loss, and Ordering
+  - Choosing Synchronous vs. Asynchronous Based on Business Feedback Needs
+  - Choosing REST, RPC, Webhooks, Queues, Pub/Sub, Streams, or Files
+  - Distinguishing Command Execution, Event Notification, and State Sync
+  - Choosing Batch vs. Streaming by Data Freshness and Cost
+  - Choosing Immediate Consistency vs. Controlled Eventual Convergence
+  - Assessing Legacy System Capabilities and Third-Party Provider Limits
+  - Comparing Custom Builds, Platforms, and Managed Integration Services
+  - Recognizing Anti-Patterns and Validating Designs with Failure Scenarios
+- level1: Capstone Practice
+  level2:
+  - Designing an Order API with Contracts, Error Codes, and Versioning
+  - Accepting Long-Running Tasks and Exposing a Status Tracking API
+  - Integrating Payments with Idempotency Keys, Webhooks, and Reconciliation
+  - Building an Order, Inventory Reservation, and Payment Flow with a Saga
+  - Publishing Events via Outbox and Consuming Safely via Inbox
+  - Synchronizing Data via CDC with Snapshots, Deletes, and Late Handling
+  - Ingesting Partner Batch Files with Manifests and Record Count Checks
+  - Designing a Streaming Pipeline with Partitions, Checkpoints, and Backpressure
+  - Practicing Partner Outages, Duplicates, and Dead-Letter Queue Recovery
+  - Completing Diagrams, ADRs, Tests, Dashboards, and Runbooks for a Flow

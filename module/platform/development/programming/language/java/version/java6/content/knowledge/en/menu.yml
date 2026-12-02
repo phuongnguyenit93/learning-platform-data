@@ -1,0 +1,395 @@
+menu:
+- level1: Orientation
+  level2:
+  - Java 6 Capabilities Still Relevant in Modern Java Development
+  - Connections Among Data Structures, Compiler Tooling, and System Integration
+  - Distinguishing API Contracts from JDK Implementation Details
+  - Reading Modern Javadocs and Cross-Referencing @since Metadata
+  - Practicing Java 6-Era APIs on Modern Supported JDKs
+  - Choosing APIs by Need and Verifying Usage Boundaries
+- level1: Strings and Encoding
+  level2:
+  - String.isEmpty and Distinguishing Empty Strings from null
+  - Distinguishing Zero Length from Whitespace-Only Content
+  - String Constructors Accepting a Charset
+  - String.getBytes with an Explicit Charset
+  - Boundaries Among Bytes, Characters, and Text Data
+  - Avoiding Default Charset Dependencies During Data Exchange
+  - Testing Vietnamese Text, Supplementary Characters, and Empty Inputs
+- level1: Floating-Point Math
+  level2:
+  - Math.copySign and Preserving Value Signs
+  - Math.getExponent and Unbiased Exponents
+  - Math.scalb and Scaling by Powers of Two
+  - Math.nextAfter and Adjacent Representable Values
+  - Math.nextUp and Precision-Based Error Bounds
+  - NaN, Infinity, and Signed Zero
+  - Math vs. StrictMath for Reproducible Results
+  - Testing Overflow, Underflow, and Boundary Values
+- level1: Deque
+  level2:
+  - Double-Ended Queues and the Queue-Deque Relationship
+  - Head Insertion, Tail Insertion, and Processing Order
+  - Operations That Throw Exceptions When Failing
+  - offer, poll, peek, and Special Return Values
+  - Using Deque for Both FIFO and LIFO
+  - push, pop, and Stack Semantics
+  - descendingIterator and Reverse Traversal
+  - Null-Element Rules and Return-Value Semantics
+  - Selecting the Narrowest Interface for Caller Needs
+- level1: ArrayDeque
+  level2:
+  - Resizable Circular Array Structure and Two-End Efficiency
+  - Initial Capacity and Array Resizing Behavior
+  - Null-Element Prohibition
+  - Time Complexity of Insert, Remove, Search, and Value-Based Deletion
+  - Fail-Fast Iterators and Concurrent Modification Detection Limits
+  - Why ArrayDeque Is Not Thread-Safe Across Multiple Threads
+  - Choosing ArrayDeque for Single-Threaded Stacks and Queues
+  - Applications in Tree Traversal, Expression Parsing, and Undo History
+  - Testing Empty States, Multiple Resizes, and Element Ordering
+- level1: NavigableSet
+  level2:
+  - Sorted Sets and Finding Nearest Neighbor Elements
+  - lower, floor, ceiling, and higher
+  - first, last, pollFirst, and pollLast
+  - subSet, headSet, tailSet, and Inclusive Boundary Flags
+  - descendingSet and descendingIterator
+  - TreeSet Implementing NavigableSet
+  - Comparator, equals, and Ordering Consistency
+  - Backed Range Views and Element Bounds
+  - Applications in Threshold Lookups, Intervals, and Schedules
+- level1: NavigableMap
+  level2:
+  - Key-Sorted Maps and Navigational Queries
+  - lowerEntry, floorEntry, ceilingEntry, and higherEntry
+  - Key-Returning Variants of Navigational Queries
+  - firstEntry, lastEntry, and Poll Operations
+  - subMap, headMap, tailMap, and Boundary Flags
+  - descendingMap and navigableKeySet
+  - TreeMap, Comparators, and Key Selection
+  - Entry Snapshots and Value-Mutation Constraints
+  - Range Views and Mutating Underlying Data Through Views
+  - Testing Boundary Keys, Empty Ranges, and Reverse Order
+- level1: Concurrent Skip Lists
+  level2:
+  - ConcurrentNavigableMap Combining Sorted Order with Concurrency
+  - ConcurrentSkipListMap and ConcurrentSkipListSet
+  - Conceptual Skip List Structure and Operation Complexity
+  - putIfAbsent, Conditional remove, and Conditional replace
+  - Weakly Consistent Iterators Under Concurrent Modifications
+  - Null Constraints and Comparator Contracts
+  - Range Queries During Concurrent Updates
+  - Atomic Single Operations vs. Non-Atomic Multi-Step Sequences
+  - Comparing Against Unsorted Concurrent Maps
+  - Testing Correctness and Scalability Across Thread Counts
+- level1: BlockingDeque
+  level2:
+  - BlockingDeque and Producer-Consumer Coordination
+  - Bounded LinkedBlockingDeque
+  - putFirst, putLast, and Blocking When Full
+  - takeFirst, takeLast, and Blocking When Empty
+  - Timed offer and poll for Wait Control
+  - InterruptedException and Cooperative Task Cancellation
+  - Backpressure and Choosing Bounded Capacities
+  - Memory Visibility Guarantees When Handing Off Elements Across Threads
+  - Shutting Down Pipelines Without a Built-In Queue Close Operation
+  - Testing Overload, Timeouts, and Thread Interruption
+- level1: Array Copying
+  level2:
+  - Arrays.copyOf and Resizing Arrays
+  - Arrays.copyOfRange and Half-Open Index Ranges
+  - Padding Values When the Target Array Exceeds Source Length
+  - Copying Primitive Arrays vs. Reference Arrays
+  - Shallow Copying and Shared Element References
+  - Runtime Array Types and ArrayStoreException Risks
+  - Defensive Copying at Constructor, Accessor, and Method Boundaries
+  - Comparing Purpose with System.arraycopy
+  - Testing Invalid Indices, Empty Arrays, and Null Sources
+- level1: Collection Utilities
+  level2:
+  - Collections.newSetFromMap and the Underlying Boolean Map
+  - Requirement That the Backing Map Start Empty
+  - Building Identity-Based Sets When Domain Logic Requires Them
+  - Never Accessing the Backing Map Directly After Creating the Set
+  - Collections.asLifoQueue and LIFO Queue Views
+  - Mutation Coupling Between the Queue View and the Backing Deque
+  - AbstractMap.SimpleEntry and Mutable Value Updates
+  - SimpleImmutableEntry and Limits of Shallow Immutability
+  - equals and hashCode Contracts on Map.Entry
+  - Testing Aliasing and Views Sharing Underlying Data
+- level1: ServiceLoader
+  level2:
+  - SPI and Decoupling Service Contracts from Providers
+  - Defining Service Types and Provider Implementations
+  - Registering Providers on the Classpath via META-INF/services
+  - ServiceLoader.load and ClassLoader Selection for Discovery
+  - Lazy Provider Instantiation During Iteration
+  - Caching and ServiceLoader.reload
+  - ServiceConfigurationError and Diagnosing Misconfigurations
+  - Handling Multiple Providers and Application Selection Policies
+  - ClassLoader Scoping and Provider Lifecycles
+  - Integrating Classic SPI with Modern Module Structures
+  - Testing Missing Providers, Duplicate Entries, and Constructor Failures
+- level1: Compiler API
+  level2:
+  - JSR 199 and Programmatic Java Compilation
+  - ToolProvider.getSystemJavaCompiler and Compiler Availability
+  - JavaCompiler.CompilationTask and Compilation Results
+  - StandardJavaFileManager and JavaFileObject Abstractions
+  - DiagnosticCollector for Errors and Warnings
+  - Configuring Encoding, Classpath, and Output Locations
+  - Language Version Limits Tied to the Active Compiler
+  - Reusing File Managers and Closing Resources
+  - Separating Compilation from Class Loading and Execution
+  - Trust Boundaries When Compiling Untrusted External Inputs
+- level1: In-Memory Compilation
+  level2:
+  - SimpleJavaFileObject and Representing Source Code as Strings
+  - ForwardingJavaFileManager and Intercepting Class Output
+  - Managing Class Names, URIs, and Multiple Compilation Units
+  - Capturing Bytecode and Loading via a Custom ClassLoader
+  - Dependencies of Generated Code and Type Visibility
+  - Reporting Diagnostics by Filename, Line, and Column
+  - ClassLoader Lifecycles and Avoiding Retaining Unused Classes
+  - Testing Compilation Success, Failures, and Missing Dependencies
+- level1: Annotation Processing
+  level2:
+  - JSR 269 and Compile-Time Code Generation and Validation
+  - Distinguishing Compile-Time Processors from Runtime Reflection
+  - Processor, AbstractProcessor, and the Processing Lifecycle
+  - Declaring Supported Annotation Types, Options, and Source Versions
+  - RoundEnvironment and Multi-Round Processing
+  - ProcessingEnvironment, Elements, and Types
+  - Messager and Attaching Diagnostics to Source Elements
+  - Filer for Generating Source Files, Class Files, and Resources
+  - Registering Processors and Explicit Enabling in Modern Builds
+  - -processor, -processorpath, -proc, and -A Flags
+  - Generated File Collisions, Final Rounds, and Deterministic Output
+  - Testing Annotation Processors with the Java Compiler API
+- level1: Declaration Model
+  level2:
+  - javax.lang.model and the Compiler Program Representation
+  - Element, TypeElement, ExecutableElement, and VariableElement
+  - TypeMirror, DeclaredType, TypeVariable, and WildcardType
+  - Distinguishing Program Elements from Their Types
+  - Elements Utility for Inspecting Declarations
+  - Types Utility for Assignability, Subtyping, and Type Erasure
+  - AnnotationMirror and AnnotationValue
+  - Visitors for Traversing Elements and Types by Kind
+  - Limits on Accessing Method Bodies Through the Declaration Model
+  - Keeping Processors Compatible as Compilers Add New Language Constructs
+- level1: Console
+  level2:
+  - System.console and Accessing Interactive Terminal I/O
+  - Handling Missing Consoles (null) and Fallback Strategies
+  - readLine and Prompted String Input
+  - readPassword and Suppressing Echoed Passwords
+  - char[] Buffers and Managing Sensitive Data Lifecycles
+  - Console.reader, writer, format, and flush
+  - Distinguishing Interactive Terminals from Redirected Process I/O
+  - IOError/IOException Causes and Preserving Error Context
+  - Testing EOF, Empty Input, and Interrupted Operations
+- level1: Unicode
+  level2:
+  - Text Normalization with java.text.Normalizer
+  - NFC, NFD, NFKC, and NFKD Forms
+  - Checking isNormalized and Running normalize
+  - Precomposed Characters, Combining Marks, and Vietnamese Text
+  - Normalizing Before Search, Comparison, or Key Storage
+  - Distinguishing Unicode Normalization from Case Conversion
+  - Impact of Compatibility Normalization on Text Semantics
+  - Testing Equivalent Representations of Identical Content
+  - Normalization Limits for Identifier Security and Confusables
+- level1: ResourceBundle
+  level2:
+  - ResourceBundle.Control and Customizing Resource Loading
+  - Bundle Formats and Candidate Locale Lists
+  - Fallback Chains and Default Locale Selection
+  - Time-to-Live, needsReload, and Cache Management
+  - Loading Bundles from Custom Backing Sources
+  - ClassLoader Lifecycles and Cache Scope
+  - Integrating with Modern Classpath Applications
+  - Control Limitations in Named Modules and Choosing Modern Providers
+  - Testing Missing Bundles, Fallbacks, and Resource Reloads
+- level1: Locale SPI
+  level2:
+  - LocaleServiceProvider and Adding Custom Localization Data
+  - NumberFormatProvider for Numbers, Currencies, and Percentages
+  - DecimalFormatSymbolsProvider and Custom Numeric Symbol Sets
+  - LocaleNameProvider for Localized Language and Country Names
+  - Registering Locale Providers via SPI
+  - Supported Locales and Fallback Resolution
+  - Locale Data Provider Precedence in Modern JDK Configurations
+  - Testing Consistency of Formatted Numbers and Display Names
+  - Distinguishing Extension SPIs from Version-Specific Locale Data Updates
+- level1: JDBC Connections
+  level2:
+  - JDBC 4.0 Contracts Still Foundational in Modern Drivers
+  - Automatic java.sql.Driver Discovery via Service Providers
+  - DriverManager vs. DataSource for Managing Connection Config
+  - Connection.isValid and Connection Health Checks
+  - Client Info Properties with setClientInfo and getClientInfo
+  - SQLClientInfoException and Rejected Client Properties
+  - Wrapper.isWrapperFor and unwrap
+  - Accessing Vendor-Specific Driver APIs Safely via Wrapper
+  - DatabaseMetaData and Feature Detection
+  - Connection Pools, Proxies, and Logical vs. Physical Connections
+- level1: JDBC Data Types
+  level2:
+  - NCHAR, NVARCHAR, LONGNVARCHAR, and NClob
+  - setNString, getNString, and Unicode Column Data
+  - National Character Streams for Large Text Payloads
+  - Creating Blob, Clob, and NClob Instances from Connection
+  - Streaming LOB Reads/Writes and Releasing with free
+  - Length-Free Stream Overloads in JDBC 4.0
+  - RowId and Checking Database RowIdLifetime
+  - Array, Struct, and Structured SQL Types
+  - SQL NULL vs. Java null and Driver-Specific Rules
+  - Testing Unicode, Large Payloads, and DBMS Feature Support
+- level1: SQLXML
+  level2:
+  - SQLXML and Mapping XML Columns
+  - Connection.createSQLXML and Object Lifecycles
+  - PreparedStatement.setSQLXML and ResultSet.getSQLXML
+  - getString, setString, and In-Memory XML Handling
+  - Reader, Writer, Streams, and Resource Closing Order
+  - getSource, setResult, and JAXP Integration
+  - Combining SQLXML with StAX for Large Payloads
+  - free, Transaction Boundaries, and Avoiding Use-After-Free
+  - SQLFeatureNotSupportedException and Driver Limitations
+  - Testing Malformed XML, Nulls, and Unclosed Writers
+- level1: JDBC Exceptions
+  level2:
+  - SQLTransientException, SQLNonTransientException, and SQLRecoverableException
+  - SQLTimeoutException and Distinguishing Connection vs. Query Timeouts
+  - SQLIntegrityConstraintViolationException and Data Integrity Errors
+  - SQLSyntaxErrorException and SQLInvalidAuthorizationSpecException
+  - SQLTransactionRollbackException and Transaction Failures
+  - Iterating SQLException Chains, SQLState, and Vendor Error Codes
+  - Classifying Retryability and Transaction Idempotency
+  - Distinguishing Connection Recovery from Statement Retries
+  - StatementEventListener and PreparedStatement Events in Pools
+  - Preserving Root Causes When Translating to Application Exceptions
+- level1: StAX Basics
+  level2:
+  - JSR 173 and Pull-Based XML Processing
+  - XMLInputFactory and Creating XMLStreamReader
+  - Event Loop for Start, Text, End, and End-of-Document
+  - Namespaces, QNames, and Local Name vs. Prefix
+  - Reading Attributes and Text Content
+  - next, nextTag, getElementText, and Validity Rules
+  - XMLStreamException and Error Location Details
+  - Closing Readers Alongside Underlying I/O Streams
+  - Choosing StAX for Bounded Memory and Sequential Reads
+- level1: Advanced StAX
+  level2:
+  - XMLEventReader and the Event-Object Model
+  - StreamFilter, EventFilter, and Filtering XML Streams
+  - XMLResolver and External Resource Policies
+  - XMLOutputFactory, XMLStreamWriter, and XMLEventWriter
+  - Writing Namespaces, Attributes, and Escaped Text
+  - StAXSource, StAXResult, and JAXP Integration
+  - Processing Large XML Files Record by Record
+  - Disabling DTDs and External Entities When Unneeded
+  - Bounding Input Sizes and Testing Malicious XML Payloads
+  - Evaluating Memory Usage, Speed, and Resource Lifecycles
+- level1: XML Signatures
+  level2:
+  - XML Digital Signature API and XML Data Integrity
+  - XMLSignatureFactory, SignedInfo, and Reference
+  - Canonicalization, Transforms, and Effects on Signed Data
+  - DOMSignContext and DOMValidateContext
+  - KeyInfo, Key Selection, and Trust Stores
+  - Enveloped, Enveloping, and Detached Signatures
+  - Selecting Approved Algorithms on Modern JDKs
+  - Secure Validation and Restricting External References
+  - Distinguishing Valid Signatures from Trusted Certs and Valid Business Payloads
+  - Testing Content Tampering, Wrong Keys, and Unexpected References
+- level1: Lightweight HTTP Server
+  level2:
+  - HttpServer and the Modern jdk.httpserver Module
+  - HttpHandler, HttpExchange, and Context Routing
+  - Reading Method, URI, Headers, and Request Body
+  - Sending Status, Headers, and Body in the Proper Order
+  - Executors and Concurrent Request Handling
+  - Filters and Extracting Shared Request Logic
+  - Authenticators and Lightweight Identity Enforcement
+  - HttpsServer, HttpsConfigurator, and SSLContext
+  - Closing Streams, Bounding Payloads, and Stopping the Server
+  - 'Use Cases: Test Servers, Local Webhooks, and Internal Tools'
+  - Scope Limits Before Choosing a Full Framework for Complex Needs
+- level1: Cookies and Networking
+  level2:
+  - CookieManager and Decoupling Acceptance Policy from Storage
+  - HttpCookie, Domain, Path, Secure, and Max-Age
+  - CookiePolicy, CookieStore, and Custom Backing Stores
+  - CookieHandler and Integration with Modern HTTP Clients
+  - Session Scoping and Avoiding Cross-User Cookie Leakage
+  - NetworkInterface and Enumerating Network Adapters
+  - InterfaceAddress, Broadcast Addresses, and Prefix Lengths
+  - MTU, Hardware Addresses, and Interface Status
+  - Testing Multi-NIC Hosts, Missing Addresses, and Unsupported Platforms
+- level1: TLS Configuration
+  level2:
+  - SSLParameters and Grouping Endpoint TLS Settings
+  - Protocols, Cipher Suites, and Client Authentication Flags
+  - Applying SSLParameters to SSLSocket and SSLEngine
+  - SSLContext.getDefault and SSLContext.setDefault
+  - Process-Wide Impact of Changing the Default SSLContext
+  - SSLSocket Read Timeouts and Connection Management
+  - TrustManagers, KeyManagers, and Certificate Configuration
+  - Selecting Protocols and Cipher Suites Under Modern Policies
+  - Testing Handshakes, Truststores, and Hostnames with Modern Tools
+- level1: MXBeans
+  level2:
+  - Custom MXBeans and Client-Class-Independent Management Data
+  - MXBean Interface Recognition Rules
+  - Mapping Java Types to Open Types
+  - CompositeData, TabularData, and Structured Return Values
+  - Registering with MBeanServer and Naming ObjectNames
+  - JMX.newMXBeanProxy and Invoking via Proxies
+  - Descriptor, DescriptorKey, and Extended Metadata
+  - Wildcards in ObjectName Key Properties
+  - Notifications and Observing State Changes
+  - Designing Metrics, Management Operations, and Access Controls
+- level1: Thread Monitoring
+  level2:
+  - ThreadMXBean and Monitoring Platform Threads
+  - LockInfo, MonitorInfo, and Lock Contention Details
+  - dumpAllThreads with Monitors and Ownable Synchronizers
+  - getLockedMonitors, getLockedSynchronizers, and Stack Traces
+  - findDeadlockedThreads and Detecting Lock Cycles
+  - Distinguishing Monitors from Ownable Synchronizers
+  - Checking Capability Flags Before Requesting Monitoring Data
+  - ThreadMXBean Limitations Regarding Modern JDK Thread Types
+  - Diagnosing Blocked States Beyond Single-Snapshot Assumptions
+  - Testing Controlled Deadlocks and Summarizing Evidence
+- level1: Instrumentation
+  level2:
+  - Java Agents and the Instrumentation API in Modern Observability
+  - Declaring Agent Capabilities in the Manifest
+  - ClassFileTransformer and Bytecode Transformation
+  - retransformClasses vs. redefineClasses
+  - isModifiableClass and Checking JVM Capabilities
+  - Retransformation-Capable Transformers and Callback Rules
+  - appendToBootstrapClassLoaderSearch and appendToSystemClassLoaderSearch
+  - Native Method Prefixes and Tool Usage Scope
+  - Schema-Change Limits and Multi-Transformer Interactions
+  - Explicit Agent Configuration Under Modern JDK Policies
+  - Testing Transformation, Retransformation, and Classfile Readability
+- level1: Hands-On Practice
+  level2:
+  - Designing Queues and Stacks with ArrayDeque
+  - Threshold and Range Lookups with NavigableSet and NavigableMap
+  - Building a Backpressured Pipeline with LinkedBlockingDeque
+  - Sorted Concurrent Indexes with ConcurrentSkipListMap
+  - Multi-Provider Extensibility Using ServiceLoader
+  - Compiling Generated Code in Memory with Location-Aware Diagnostics
+  - Annotation Processor Validating Invariants and Generating Code/Resources
+  - Normalizing Vietnamese Text and Testing Locale Providers
+  - JDBC App Using Unicode, SQLXML, and Exception Classification
+  - Processing Large XML Files with Resource-Bounded StAX
+  - HTTP Test Server with Session-Scoped Cookie Management
+  - Exposing Metrics via MXBean and Analyzing Locks via ThreadMXBean
+  - End-to-End Verification on Modern Supported JDKs

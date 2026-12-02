@@ -1,0 +1,340 @@
+menu:
+- level1: Overview
+  level2:
+  - What is GitOps and which deployment problems it solves
+  - From imperative manual deploys to declarative state operations
+  - 'Concept map: source repo, desired state, controller, and target environment'
+  - Change lifecycle from config commit to running application
+  - Storing configs in Git vs. operating a true GitOps workflow
+  - Relationship between GitOps, DevOps, IaC, and config management
+  - Scope in Kubernetes and systems with reconciliation loops
+  - Prerequisites in Git, containers, declarative configs, and deployments
+- level1: GitOps Principles
+  level2:
+  - Describing system state declaratively instead of imperative scripts
+  - Versioning desired state with auditable, traceable history
+  - Delivering changes by automatically pulling from a designated source
+  - Continuously reconciling actual state against desired state
+  - Immutability of declared revisions and creating new versions
+  - Defining the authoritative source per environment and resource
+  - Distinguishing GitOps principles from specific tool features
+  - Evaluating whether a deployment workflow truly satisfies GitOps principles
+- level1: Reconciliation Loop
+  level2:
+  - Desired state vs. observed state vs. actual state
+  - 'Reconciliation steps: fetch, render, diff, apply, and verify'
+  - Event-triggered reconciliation vs. periodic polling
+  - Convergence and conditions for reaching desired state
+  - Idempotence and effects of re-applying identical configurations
+  - Observation lag and eventual consistency in reconciliation
+  - Handling transient failures with retries, timeouts, and backoff
+  - Sync actions vs. successful end-to-end reconciliation
+  - Reporting unknown state when sources or targets are unreachable
+  - Detecting non-converging loops and multi-actor edit conflicts
+- level1: State Sources
+  level2:
+  - Specifying repository, path, and target revision for an environment
+  - Tracking branches vs. tags vs. pinned commit SHAs
+  - Committed config vs. rendered manifests vs. live applied state
+  - Declared fields vs. system-generated runtime attributes
+  - Managing inputs outside Git and verifying reproducibility
+  - Separating config sources from image, chart, and artifact registries
+  - Risks when mutable references resolve to changing contents
+  - Linking source revisions to app versions and live deployments
+  - Defining authoritative boundaries across multiple repositories
+- level1: Architecture
+  level2:
+  - Roles of CI systems, config repos, registries, and GitOps controllers
+  - Pipeline push model vs. target-side pull model
+  - Controller placement and network boundaries to traverse
+  - Separating the control plane from application data planes
+  - Centralized vs. per-cluster decentralized management
+  - Designing access paths from controllers to sources and clusters
+  - Assessing dependencies on Git, registries, DNS, and identity systems
+  - Identifying single points of failure and controller blast radius
+  - Separating GitOps controller duties from platform controllers
+- level1: Relationship with CI/CD
+  level2:
+  - 'Splitting responsibilities: build, test, artifact release, and config change'
+  - CI building artifacts and proposing config repo updates
+  - Pipeline pass vs. merged commit vs. successful deployment
+  - Separating artifact publish rights from production deployment rights
+  - Gating approvals on declarative change proposals instead of ad-hoc runs
+  - Continuous delivery vs. continuous deployment in GitOps
+  - Choosing webhook integration points without bypassing reconciliation
+  - Tracing a source code change through artifacts to live app state
+- level1: Resource Model
+  level2:
+  - Representing resources by identity, attributes, and management scope
+  - Reading Kubernetes manifests at the level required for GitOps
+  - Desired spec vs. metadata vs. controller-updated status
+  - Namespace-scoped resources vs. cluster-scoped resources
+  - Long-lived persistent resources vs. one-shot jobs
+  - Identifying child resources created indirectly by operators
+  - Managing field ownership when multiple controllers participate
+  - Risks of incomplete manifests relying on cluster defaults
+  - Limits of manifests for business data and external systems
+- level1: Repository Organization
+  level2:
+  - App source and deployment config in the same repo vs. separate repos
+  - Structuring folders by application, environment, cluster, and team
+  - Choosing branch vs. directory strategies for review and promotion
+  - Monorepo vs. polyrepo trade-offs in GitOps configuration
+  - Separating shared base configs from environment-specific settings
+  - Defining ownership, CODEOWNERS review scopes, and approval duties
+  - Avoiding config duplication and circular dependencies across repos
+  - Combining multiple input sources while tracking a single release revision
+  - Establishing naming conventions, docs, and directory contracts
+  - Evaluating the blast radius of a commit on watching applications
+- level1: Configuration Data
+  level2:
+  - Separating configuration data from shared resource templates
+  - Managing base defaults and per-environment overrides
+  - Controlling data types, missing fields, and null values
+  - Defining precedence order across layered configuration sources
+  - Structural merging vs. replacing lists or entire objects
+  - Validating effective configuration before generating target resources
+  - Managing non-secret configs and references to external secrets
+  - Minimizing environment differences to prevent unintended drift
+  - Versioning config schemas and maintaining backward compatibility
+- level1: Manifest Rendering
+  level2:
+  - Plain YAML manifests vs. templates vs. overlaid configurations
+  - Roles of Helm and Kustomize in generating declarative output
+  - Pinning render tool sources, versions, and parameters
+  - Producing deterministic output from controlled inputs
+  - Identifying randomness, timestamps, and non-deterministic remote fetches
+  - Reviewing final rendered manifests rather than templates alone
+  - Managing chart dependencies, remote bases, and external data
+  - Evaluating permissions and trust of rendering plugins
+  - Separating manifest rendering from cluster apply and health checks
+- level1: Deployment Artifacts
+  level2:
+  - Distinguishing source code, container images, charts, and config bundles
+  - Using immutable versions or digests to trace artifact contents
+  - Risks of mutable image tags such as latest
+  - Linking artifacts to source commits, test results, and provenance
+  - Proposing artifact version bumps via commits or pull requests
+  - Automated new-version detection vs. automated rollout
+  - Promoting the exact same verified artifact across environments
+  - Managing registry read access, retention policies, and rollback artifacts
+  - Verifying artifact existence and availability before updating config
+- level1: Change Workflows
+  level2:
+  - Creating change proposals with clear intent, scope, and affected envs
+  - Reviewing config diffs and rendered output before merging
+  - Enforcing branch protection and owner-based code reviews
+  - Matching automated checks and approval gates to change risk
+  - Merging a change proposal vs. approving automated synchronization
+  - Breaking large changes into compatible, verifiable increments
+  - Handling concurrent changes targeting the same environment
+  - Linking commits, pull requests, and sync revisions for auditing
+  - Handling emergency edits while reconciling back to the source repo
+- level1: Environment Promotion
+  level2:
+  - Designing dev -> test -> staging -> production promotion flows
+  - Promoting via version bumps, controlled copies, or automated PRs
+  - Keeping artifact identity immutable while swapping environment config
+  - Separating environment config from business data and runtime state
+  - Defining test, health, and approval gates before each promotion
+  - Managing multiple app versions coexisting across environments
+  - Avoiding using app source branches as sole proof of running versions
+  - Tracing promotion history and verifying which version runs where
+  - Handling hotfixes and feeding emergency changes back into promotion
+- level1: Resource Synchronization
+  level2:
+  - Comparing state, inspecting diffs, and executing sync operations
+  - Automated synchronization vs. human-approved manual sync
+  - Scoping sync operations by resource subset and environment
+  - Distinguishing resource creation, updates, replacement, and deletion
+  - How apply strategies affect field-level ownership
+  - Handling missing, invalid, or incompatible target resources
+  - Designing pause, resume, and timeout conditions during sync
+  - Atomicity limits of multi-resource synchronization
+  - Verifying sync outcomes and handling partial sync successes
+  - Inspecting how tools report the processed source revision
+  - GitOps reconciliation loops vs. progressive delivery controllers
+- level1: Application Health
+  level2:
+  - Synced state vs. healthy application state
+  - Accepted resources vs. ready workloads vs. functional correctness
+  - Reading workload conditions, events, and rollout status
+  - Roles of startup, readiness, and liveness probes
+  - Writing custom health checks for custom resources
+  - Setting realistic health timeouts and failure thresholds
+  - Combining resource health checks with service-level smoke tests
+  - Distinguishing config errors, startup failures, and dependency outages
+  - Defining rollout completion criteria from health and verified behavior
+  - Pairing GitOps with rolling updates, blue-green, or canary strategies
+  - Using metrics and check results to advance or halt releases
+- level1: Deletion and Ownership
+  level2:
+  - Determining which resources are genuinely owned by GitOps
+  - Understanding pruning and effects of removing manifests from Git
+  - Unmanaging a resource vs. deleting it from the target environment
+  - Adding confirmations or safeguards around high-risk deletions
+  - Protecting namespaces, persistent storage, and shared resources
+  - Understanding finalizers and owner references when deletes hang
+  - Handling resource renames that tools treat as delete-and-recreate
+  - Impact of deleting the top-level GitOps application or config object
+  - Auditing orphaned resources and retiring managed lifecycles cleanly
+- level1: Configuration Drift
+  level2:
+  - Configuration drift vs. approved out-of-band changes
+  - Detecting direct edits via UI, CLI, or external automation
+  - Auto-syncing source commits vs. auto-healing target drift
+  - Choosing alert-only, review-required, or auto-revert by risk level
+  - Handling fields mutated by autoscalers, operators, or webhooks
+  - Configuring narrowly scoped diff exclusions with clear rationale
+  - Avoiding overly broad diff ignores that mask critical drift
+  - Detecting ownership conflicts and controller overwrite loops
+  - Backporting valid emergency fixes into the declarative source
+  - Verifying convergence and monitoring recurring drift after fixes
+- level1: Secrets
+  level2:
+  - Secrets vs. public configuration vs. sensitive operational data
+  - Risks of storing plaintext secrets in Git and commit history
+  - Real encryption vs. Base64 encoding in Kubernetes Secrets
+  - Encrypted secrets in Git vs. references to external secret vaults
+  - Managing decryption keys and controller secret read permissions
+  - Keeping secrets out of diffs, logs, UIs, artifacts, and rendered output
+  - Delivering secrets per environment and workload identity
+  - Rotating secrets and coordinating application config reloads
+  - Revoking exposed secrets before cleaning history and config copies
+  - Planning key and secret recovery without widening privileges
+- level1: Permissions and Trust
+  level2:
+  - Defining trust boundaries across Git, registries, CI, and targets
+  - Granting least-privilege source read and target resource permissions
+  - Separating controller identities per environment or ownership scope
+  - Restricting allowed namespaces, resource kinds, and actions
+  - Treating config repo write access as production runtime access
+  - Auditing remote sources, renderers, and executable plugins
+  - Verifying commit and artifact provenance per chosen trust model
+  - Restricting network egress and credentials usable by controllers
+  - Managing emergency break-glass accounts and audit trails
+  - Assessing blast radius when a repository or controller is compromised
+- level1: Multi-Cluster and Teams
+  level2:
+  - Scoping management by cluster, environment, application, and team
+  - Separating platform baseline config from application team configs
+  - Designing isolation and RBAC for multi-tenant shared clusters
+  - Managing cluster inventories, target identifiers, and config mappings
+  - Applying shared baselines while controlling per-cluster variations
+  - Rolling out multi-cluster updates in waves to bound blast radius
+  - Preventing one bad config change from hitting all environments at once
+  - Handling disconnected clusters and out-of-date source revisions
+  - Tracking versions and health across logical resource groups
+- level1: Deployment Dependencies
+  level2:
+  - Mapping dependencies across infra baselines, services, and apps
+  - Resource apply ordering vs. actual dependency readiness
+  - Ensuring CRDs are established before applying custom resources
+  - Ordering namespaces, RBAC, secrets, and configs before workloads
+  - Detecting circular dependencies and refactoring to break cycles
+  - Evaluating pre-sync and post-sync hooks per tool capabilities
+  - Designing idempotent one-shot jobs with status checks
+  - Handling dependencies outside the GitOps controller's scope
+  - Never assuming one commit provides cross-app atomic transactions
+- level1: Data and Migrations
+  level2:
+  - Declarative resource state vs. persistent application data
+  - Managing database schema changes within GitOps workflows
+  - Designing backward-compatible migrations for rolling versions
+  - Defining execution order, identity, and privileges for migrations
+  - Tracking migration markers and avoiding re-running unsafe steps
+  - Limits of Git revert for already applied schema and data changes
+  - Coordinating data backups/restores with config rollbacks
+  - Verifying data integrity alongside app health after migrations
+- level1: Testing and Policies
+  level2:
+  - Validating syntax and schemas of configuration files
+  - Rendering complete manifest outputs for every target environment
+  - Detecting duplicate identifiers, broken refs, and invalid deps
+  - Enforcing policy checks on RBAC, images, resources, and security
+  - Pre-merge CI checks vs. cluster admission controls
+  - Previewing diffs to inspect create, update, replace, and delete ops
+  - Running scoped integration tests on ephemeral environments
+  - Testing convergence, drift self-healing, and unreachable source behavior
+  - Testing failed rollouts, partial applies, and rollback paths
+  - Gating change proposals and tracking time-bound policy exceptions
+- level1: Observability and Auditing
+  level2:
+  - Monitoring source reachability, revision freshness, and render health
+  - Monitoring sync status, app health, and time to convergence
+  - Separating source fetch errors, apply errors, and app runtime errors
+  - Correlating logs, events, and metrics with apps and target envs
+  - Alerting on prolonged drift, sync failures, and retry loops
+  - Tracing proposer, approver, commit SHA, and applied revision
+  - Proving running versions from live configs and deployed artifacts
+  - Managing evidence retention and hiding sensitive fields in reports
+  - Measuring deployment lead time and recovery time in context
+- level1: Recovery
+  level2:
+  - Config rollback vs. service restoration vs. data recovery
+  - Choosing Git revert, pinning a prior artifact, or rolling forward
+  - Reviewing interleaved concurrent commits before reverting
+  - Preventing controllers from re-applying broken state during incidents
+  - Checking prior artifact, schema, and config compatibility before rollback
+  - Executing emergency overrides and reconciling final state back to Git
+  - Recreating cluster resources from Git vs. full environment recovery
+  - 'Backing up off-Git state: keys, credentials, data, controller config'
+  - Bootstrapping the GitOps controller when GitOps tooling itself fails
+  - Drilling cluster loss, source loss, or key loss to verify recovery
+- level1: Operational Governance
+  level2:
+  - Defining responsibilities across platform, app, and security teams
+  - Establishing standards for onboarding, adopting, and retiring apps
+  - Managing change windows, freeze periods, and emergency exceptions
+  - Upgrading GitOps controllers and verifying managed resource compat
+  - Managing credentials, source connections, and integration lifecycles
+  - Reviewing permissions and sources capable of mutating production
+  - Controlling reconciliation cost, resource scale, and API server load
+  - Documenting service boundaries, recovery paths, and ownership
+- level1: Tool Selection
+  level2:
+  - Comparing Argo CD and Flux by GitOps model and management scope
+  - Evaluating source types, rendering engines, and multi-env patterns
+  - Comparing sync mechanics, drift detection, and health assessment
+  - Evaluating RBAC models, secret handling, and trust boundaries
+  - Checking observability, audit trails, and PR review integrations
+  - Assessing operations, upgrades, recovery, and maintenance overhead
+  - Benchmarking tools against the same scenario and verification criteria
+  - Separating transferable GitOps foundations from tool-specific config
+- level1: Adopting GitOps
+  level2:
+  - Auditing current deployment flows and identifying undeclared state
+  - Selecting a pilot application with bounded scope and risk
+  - Standardizing artifacts, config sources, and ownership before migrating
+  - Adopting live resources without recreating them or losing data
+  - Running dry-run reconciliation before granting write enforcement
+  - Handing over write control from pipelines or manual ops to controllers
+  - Scaling adoption in phases with clear stop criteria and fallbacks
+  - Measuring success by traceability, convergence, and real recovery
+  - Identifying systems lacking declarative APIs that need complementary tools
+- level1: Troubleshooting
+  level2:
+  - 'Source fetch failures: checking URLs, refs, networking, and auth'
+  - Render failures from missing inputs, changed deps, or tool versions
+  - Missing updates due to watching the wrong path or revision
+  - Apply rejections from schema errors, admission policies, or RBAC
+  - Perpetual OutOfSync from cluster defaults or competing controllers
+  - Synced apps failing from bad images, configs, quotas, or dependencies
+  - Hung deletions caused by finalizers or active dependent resources
+  - Partial syncs leaving multiple applications on mismatched versions
+  - Valid source configs failing due to missing or unauthorized artifacts
+  - Manual hotfixes being reverted by the controller during incidents
+  - Collecting reconciliation loop evidence without leaking secrets
+- level1: Hands-on Labs
+  level2:
+  - Designing the flow from app commit to artifact and deployment repo
+  - Structuring configs for two environments promoting the same artifact
+  - Proposing changes through reviews, CI checks, and traceable approvals
+  - Comparing source config, rendered output, and live cluster state
+  - Observing the lifecycle from new revision detection to synced health
+  - Inducing controlled drift and comparing alert-only vs. auto-heal
+  - Updating secrets securely without committing plaintext to Git
+  - Testing permission boundaries and blast radius with test changes
+  - Drilling a broken config rollout, version rollback, and verification
+  - Unmanaging or deleting an application with data protection safeguards
+  - Auditing the final workflow against GitOps principles and evidence

@@ -1,0 +1,327 @@
+menu:
+- level1: Processes and Threads Overview
+  level2:
+  - 'Program, Process, and Thread: Three Distinct Concepts'
+  - Why Operating Systems Need Multiple Processes and Threads
+  - Concurrency vs. Parallelism Illustrated on a Timeline
+  - CPUs, Cores, and Hardware Threads vs. Software Threads
+  - Processes Own Resources; Threads Execute Instructions
+  - How Scheduling, Memory, and IPC Fit Together
+  - Trade-Offs Between Multi-Process and Multi-Thread Designs
+  - Prerequisites and Learning Path from Models to Live Observation
+- level1: Process Structure
+  level2:
+  - 'PID, PPID, and TID: Identifying Processes, Parents, and Threads'
+  - Process Control Block (PCB) and OS-Managed State
+  - 'Private Address Space: Text, Data, Heap, and Stack Regions'
+  - 'Per-Process Resources: Open Files, Working Directory, and Environment'
+  - What Threads Share vs. What Each Thread Owns Privately
+  - Process Trees and Parent-Child Relationships
+  - PID Reuse Risks and Limits of Relying Solely on PIDs
+  - Isolation Boundaries and Inter-Process Access Controls
+- level1: Process Lifecycle
+  level2:
+  - 'Process States: New, Ready, Running, Waiting, and Terminated'
+  - State Transitions on Dispatch, Preemption, and Blocking Events
+  - Distinguishing Runnable (CPU Wait) from I/O and Sync Waiting
+  - Suspending and Resuming a Process
+  - Abstract Lifecycle States vs. OS-Specific State Codes
+  - 'Zombie Processes: Terminated but Not Yet Reaped'
+  - Orphan Processes and Reaping by Init/Subreapers
+  - Reading Execution Timelines to Explain Why a Process Is Not Running
+- level1: Process Creation and Execution
+  level2:
+  - 'fork(): Creating a Child Process and Dual Execution Paths'
+  - 'Copy-on-Write: Why fork() Avoids Immediate Full Memory Copies'
+  - 'The exec() Family: Replacing the Process Image in Place'
+  - The fork-exec-wait Pattern for Launching and Tracking Subprocesses
+  - 'posix_spawn(): Combined Process Creation and Execution'
+  - 'Inherited Resources: Environment, Working Directory, and Open FDs'
+  - File Descriptors, Open File Descriptions, and Shared Offsets
+  - FD_CLOEXEC and Preventing Unintended Descriptor Leakage
+  - 'fork() in Multi-Threaded Programs: Lock State and Async-Signal-Safe Limits'
+  - Windows CreateProcess vs. the POSIX fork-exec Model
+- level1: Termination and Reaping
+  level2:
+  - Normal Exit, Unhandled Faults, and OS-Initiated Termination
+  - Exit Codes and How Parents Interpret Child Status
+  - exit() vs. _exit() and Cleanup Scope on Termination
+  - 'wait(), waitpid(), and waitid(): Waiting, Polling, and Reaping'
+  - 'Decoding Wait Status: Normal Exit vs. Signal Termination'
+  - SIGCHLD and Reaping Multiple Concurrent Children Safely
+  - Subreapers and Reaping Responsibility Across Reparented Trees
+  - Closing Resources, Handling Surviving Children, and Shutdown Timeouts
+  - Inspecting Zombies Without Mistaking Them for CPU-Consuming Tasks
+- level1: Thread Models
+  level2:
+  - What a Thread Is and Why Processes Use Multiple Threads
+  - Per-Thread Registers, Program Counter, and Private Stack
+  - Shared Heap Memory vs. Thread-Local Storage (TLS)
+  - User-Space Threads vs. Kernel-Managed Threads
+  - 'Thread Mapping Models: M:1, 1:1, and M:N'
+  - Linux NPTL and Identifying Threads via PID/TID
+  - 'I/O-Bound vs. CPU-Bound Workloads: Choosing a Concurrency Model'
+  - When to Choose Threads, Processes, or Event Loops
+- level1: Thread Lifecycle
+  level2:
+  - Creating Threads with pthread_create and Passing Arguments
+  - Thread Exit, pthread_exit, and Return Values
+  - 'pthread_join: Waiting for Thread Completion and Collecting Results'
+  - Joinable vs. Detached Threads and Resource Reclamation
+  - Main Thread Exit vs. Whole-Process Termination
+  - Thread Stack Size, Guard Pages, and Thread Count Limits
+  - Managing Lifetimes of Data Passed Across Thread Boundaries
+  - 'Windows Native Threads: CreateThread, Wait, and Closing Handles'
+  - Diagnosing Thread Creation Failures from Memory or OS Limits
+- level1: Execution Modes and Traps
+  level2:
+  - User Mode vs. Kernel Mode Privilege Levels
+  - How System Calls Transition Execution into the Kernel
+  - Hardware Interrupts, Synchronous Exceptions, and Kernel Traps
+  - Timer Interrupts Enabling Preemption and CPU Time-Slicing
+  - Lifecycle of a Blocking Syscall from Sleep to Wakeup
+  - Mode Switches vs. Full Thread Context Switches
+  - Kernel Execution in Process Context vs. Kernel Worker Threads
+  - Observability Limits from User Space When Profiling Kernel Work
+- level1: Context Switching
+  level2:
+  - CPU State Saved and Restored During a Context Switch
+  - Same-Process Thread Switches vs. Cross-Process Switches
+  - Voluntary vs. Involuntary Context Switches
+  - Time-Slice Expiration, Lock Contention, and I/O Blocking Switches
+  - CPU Cache, TLB, and Working-Set Warmth Costs After Switching
+  - Cross-Core Thread Migration and Locality Penalties
+  - Why High Context-Switch Counts Alone Do Not Prove a Bottleneck
+  - Measuring Context-Switch Overhead in a Controlled Benchmark
+- level1: CPU Scheduling
+  level2:
+  - How the Scheduler Selects the Next Runnable Thread
+  - Run Queues, Dispatching, and CPU Preemption
+  - Cooperative vs. Preemptive Scheduling
+  - Throughput, Latency, Response Time, and Fairness Goals
+  - 'Classic Algorithms: FCFS, SJF, Round Robin, and MLFQ'
+  - Multi-Core Scheduling and Per-CPU Load Balancing
+  - Weighted Fairness in Standard Linux Scheduling (CFS/EEVDF)
+  - CPU Affinity (Allowed Cores) vs. Allocated CPU Bandwidth
+  - Why OS Scheduling Never Guarantees Thread Execution Order
+- level1: Priorities and Real-Time Scheduling
+  level2:
+  - How Thread Priorities Influence Scheduling Decisions
+  - 'nice and renice: Adjusting Weights in Normal Scheduling'
+  - 'Linux Policies: SCHED_OTHER, SCHED_FIFO, SCHED_RR, and SCHED_DEADLINE'
+  - Hard vs. Soft Real-Time and Limits of Deadline Guarantees
+  - How High-Priority Threads Can Starve Other Workloads
+  - Priority Inversion When High-Priority Threads Wait on Locks
+  - Priority Inheritance and Priority Ceiling Protocols
+  - Windows Process Priority Classes and Thread Priority Levels
+  - Privileges, Lockout Risks, and Guardrails for Real-Time Experiments
+- level1: Signals and Process Control
+  level2:
+  - What POSIX Signals Are and Common Signal Sources
+  - Default Dispositions, Ignoring, and Custom Signal Handlers
+  - SIGINT, SIGTERM, SIGKILL, SIGSTOP, and SIGCONT
+  - Process-Directed vs. Thread-Directed Signals
+  - Signal Masks, Pending Signals, and Target Thread Selection
+  - Standard vs. Real-Time Signals and Queueing Semantics
+  - sigaction, sigprocmask, pthread_sigmask, and sigwait
+  - Async-Signal Safety in Signal Handlers
+  - EINTR, SA_RESTART, and Handling Interrupted System Calls
+  - Process Groups, Sessions, and Terminal Job Control
+  - Graceful Shutdown with Signal Notification and Escalation Timeouts
+- level1: Inter-Process Communication (IPC)
+  level2:
+  - Choosing IPC Mechanisms by Isolation, Payload Size, and Latency
+  - 'Anonymous Pipes: Unidirectional Channels Between Related Processes'
+  - Closing Unused Pipe Ends to Observe EOF and Avoid Deadlocks
+  - FIFOs (Named Pipes) and Reader/Writer Rendezvous Lifecycle
+  - Unix Domain Sockets for Bidirectional Local IPC
+  - POSIX and System V Message Queues
+  - Byte Streams vs. Message Framing and Protocol Design
+  - Partial Reads/Writes, Full Buffers, and Sender Backpressure
+  - EOF, EPIPE, SIGPIPE, and Detecting Peer Disconnects
+  - Windows Named Pipes and Local IPC Mechanisms
+- level1: Shared Memory
+  level2:
+  - Why Shared Memory Eliminates Copies Yet Still Requires Synchronization
+  - 'mmap: MAP_SHARED vs. MAP_PRIVATE Semantics'
+  - 'POSIX Shared Memory Lifecycle: shm_open, ftruncate, and mmap'
+  - Ownership, One-Time Initialization, and Unlinking Shared Segments
+  - 'Shared Data Layout: Avoiding Raw Virtual Pointers Across Processes'
+  - Process-Shared Mutexes and Semaphores
+  - Recovering When a Process Crashes Holding a Shared Lock
+  - Memory Visibility vs. Storage Persistence (msync)
+  - Designing a Bounded Ring Buffer Between Two Processes
+- level1: Concurrency Correctness
+  level2:
+  - How Seemingly Single Operations Expand into Read-Modify-Write Steps
+  - Race Conditions vs. Data Races
+  - Critical Sections, Shared State, and Invariants to Protect
+  - Atomicity, Visibility, and Memory Ordering
+  - Safety Properties vs. Liveness Properties
+  - Identifying Linearization Points in Concurrent Operations
+  - Why Passing Stress Tests Does Not Prove Race-Freedom
+  - Minimizing Shared Mutable State via Immutability, Confinement, and Messaging
+  - 'TOCTOU Bugs: Check-Then-Use Races Across Mutable State'
+- level1: Locks and Mutexes
+  level2:
+  - Mutual Exclusion and the Mutex Usage Contract
+  - Mapping Locks to Specific Data and Invariants
+  - Blocking Mutexes vs. Busy-Waiting Spinlocks
+  - 'trylock and Timed Locks: Handling Acquisition Failures'
+  - Normal vs. Recursive Mutexes and Common Locking Mistakes
+  - 'Lock Granularity: Coarse-Grained vs. Fine-Grained Locking'
+  - Read-Write Locks and When They Outperform Mutexes
+  - Robust Mutexes and Recovering from Owner Death
+  - 'Linux futex: Fast User-Space Path and Kernel Wait Queues'
+  - Releasing Locks Reliably Across Every Exit and Error Path
+- level1: Condition Variables and Semaphores
+  level2:
+  - Counting Semaphores and Modeling Available Resource Permits
+  - Binary Semaphores vs. Ownership-Enforced Mutexes
+  - Condition Variables for Waiting on Shared-State Predicates
+  - Why Predicates Must Always Be Re-Checked in a while Loop
+  - Spurious Wakeups, Lost Signals, and Check-Then-Wait Races
+  - 'signal vs. broadcast: Waking One vs. All Waiting Threads'
+  - Pairing Mutexes and Condition Variables to Protect Wait Queues
+  - Barriers for Synchronizing Threads at Execution Phases
+  - Timed Waits and Using Monotonic Clocks for Deadlines
+  - Multi-Producer, Multi-Consumer Bounded Buffer Pattern
+- level1: Atomics and Memory Ordering
+  level2:
+  - Single Atomic Loads/Stores vs. Compound Atomic Sequences
+  - Compare-and-Swap (CAS), fetch-add, and Contended Updates
+  - Compiler Optimizations and CPU Out-of-Order Reordering
+  - The Happens-Before Relationship Connecting Writes and Reads
+  - 'Memory Orders: Relaxed, Acquire, Release, and Sequential Consistency'
+  - Why Hardware Cache Coherence Does Not Replace Memory Barriers
+  - Why C/C++ volatile Cannot Replace Mutexes or Atomics
+  - The ABA Problem and Memory Reclamation in Lock-Free Code
+  - Blocking vs. Lock-Free vs. Wait-Free Progress Guarantees
+  - When to Rely on Proven Concurrency Primitives Over Custom Lock-Free Code
+- level1: Deadlocks and Liveness
+  level2:
+  - Four Coffman Conditions and Resource Wait-For Graphs
+  - Lock Ordering Cycles and Enforcing Global Lock Hierarchies
+  - Deadlocks from Callbacks, Joins, or Futures While Holding Locks
+  - Deadlock Prevention, Avoidance, and Detection Strategies
+  - Banker's Algorithm in Safe Resource Allocation Models
+  - How Timeouts Aid Detection Without Proving Deadlock Freedom
+  - 'Livelock: Active Threads Making Zero Forward Progress'
+  - 'Starvation: Tasks Perpetually Denied Needed Resources'
+  - Lock Convoys and Thundering Herds Under Contention
+  - Reducing Contention via Sharded Ownership and Bounded Concurrency
+- level1: Coordination and Cancellation
+  level2:
+  - Decomposing Tasks and Defining Thread-Boundary Data Ownership
+  - Shutdown Contracts Between Producers and Worker Threads
+  - Why Stop Flags Require Proper Synchronization for Visibility
+  - Cooperative Cancellation vs. Risks of Force-Killing Threads
+  - 'pthread_cancel: Cancel Types, Cancellation Points, and Cleanup Handlers'
+  - Waking Blocked Workers Promptly on Shutdown Requests
+  - Propagating Errors and Results Across Threads Without Leaks
+  - Draining Queues, Rejecting New Work, and Enforcing Join Timeouts
+  - 'Handling In-Flight Work: Finish, Abort, or Checkpoint'
+  - Structured Concurrency Scopes for Managing Child Lifetimes
+- level1: Thread Pools and Workload Sizing
+  level2:
+  - Decoupling Thread Lifecycles from Task Lifecycles with Pools
+  - Bounded Task Queues and Saturation Rejection Policies
+  - Sizing Pools for CPU-Bound vs. I/O-Bound Workloads
+  - 'Oversubscribing Cores: Benefits and Costs by Workload Type'
+  - Thread-Pool Starvation Deadlocks from Dependent Subtasks
+  - Work Stealing for Balancing Uneven Fine-Grained Tasks
+  - Thread Creation Cost, Reuse, and Stale Thread-Local State
+  - Admission Control to Prevent Unbounded Queue Growth and Latency
+  - Worker Process Pools vs. Thread Pools for Fault Isolation
+  - Event Loops, Coroutines, and OS Threads Across Execution Layers
+- level1: Hierarchies, Namespaces, and Resource Limits
+  level2:
+  - Process Groups, Sessions, and Signal Delivery Scopes
+  - 'Job Control: Foreground, Background, and Controlling Terminals'
+  - Per-Process Resource Limits with getrlimit, setrlimit, and ulimit
+  - RLIMIT_NPROC and How the Kernel Accounts Per-User Tasks
+  - 'PID Namespaces: Inner vs. Outer Process ID Mapping'
+  - 'PID 1 in Namespaces: Signal Handling and Zombie Reaping'
+  - 'cgroup v2: Grouping Processes for Accounting and Enforcement'
+  - cpu.weight, cpu.max, and CPU Throttling Behavior
+  - 'cpuset and pids.max: Pinning Cores and Capping Task Counts'
+  - Windows Job Objects for Managing Process Groups and Limits
+  - Container CPU Quotas vs. Host CPU Topology Reported to Apps
+- level1: Observing Processes and Threads on Linux
+  level2:
+  - 'ps: Reading PID, PPID, TID, State, and CPU Time'
+  - 'top and htop: Switching Between Process and Thread Views'
+  - 'pstree: Tracing Parent-Child Hierarchies and Launch Origins'
+  - '/proc/<pid>/status, stat, and task: Inspecting Live Kernel State'
+  - /proc/<pid>/fd, cmdline, and environ Within Permission Boundaries
+  - 'pidstat and vmstat: Sampling CPU, Context Switches, and Run Queues'
+  - 'strace: Tracing Process Creation, Blocking Syscalls, and Signals'
+  - 'perf stat, perf record, and perf sched: Counters, Sampling, and Scheduling'
+  - 'taskset, chrt, and prlimit: Auditing Affinity, Policy, and Limits'
+  - 'gdb and pstack: Capturing Thread Stacks on Hung Processes'
+  - ptrace Permissions, Sensitive Data, and Observer Overhead
+- level1: Observing Processes and Threads on Windows
+  level2:
+  - 'Task Manager: Comparing Processes, Threads, CPU, and Resources'
+  - 'Resource Monitor: Activity Views and Analyze Wait Chain'
+  - 'Process Explorer: Inspecting Process Trees, Threads, and Handles'
+  - Get-Process and Get-CimInstance in PowerShell
+  - 'PIDs and Handles: Kernel Object References and Lifetimes'
+  - Wait Chain Traversal for Diagnosing Suspected Deadlocks
+  - 'WPR and WPA: Analyzing CPU, Thread States, and Scheduling'
+  - 'WinDbg: Inspecting Thread Call Stacks and Process Dumps'
+  - Stop-Process vs. Graceful Termination Mechanisms
+  - Mapping Windows Concepts to OS Models Without Assuming POSIX Semantics
+- level1: Java and JVM Mapping
+  level2:
+  - The JVM Process, Application Threads, and Internal JVM Threads
+  - Java Platform Threads and Their 1:1 OS Thread Mapping
+  - 'Java 21 Virtual Threads: M:N Scheduling Over Carrier OS Threads'
+  - Java Thread.State vs. OS Kernel Thread States
+  - Thread.start, join, and interrupt in Task Lifecycles
+  - Why interrupt() Is Cooperative, Not a POSIX Signal or Force-Kill
+  - synchronized, Lock, volatile, and Atomics in the Java Memory Model
+  - ExecutorService Thread Bounds and Queue Backpressure
+  - 'ProcessBuilder and Process: Launching, Reading I/O, Waiting, and Cleanup'
+  - Child Process Pipe Deadlocks When Java Neglects stdout/stderr
+  - jcmd, jstack, and Correlating Java TIDs with OS Thread IDs
+- level1: Multi-Threaded Performance
+  level2:
+  - Amdahl's Law and Speedup Limits from Serial Sections
+  - Choosing Task Granularity So Coordination Does Not Dominate
+  - True Sharing vs. False Sharing on CPU Cache Lines
+  - Data Locality, NUMA Effects, and Thread Migration Costs
+  - Lock Contention, Hold Times, and Hot Critical Sections
+  - Busy-Waiting, Wakeup Storms, and Wasted CPU Cycles
+  - High Throughput vs. Low Tail Latency
+  - Benchmark Windows and Distinguishing CPU Time from Wall Time
+  - 'Designing Experiments: Steady Load, Warmup, Repeats, and Controls'
+  - Isolating CPU, Sync, and I/O Bottlenecks Before Adding Threads
+- level1: Troubleshooting Process and Thread Issues
+  level2:
+  - Workflow from Symptom to Hypothesis, Evidence, and Verification
+  - High CPU from Compute, Busy Loops, or Contended Workers
+  - 'Low CPU Yet Slow Progress: I/O Waits, Locks, or Throttling'
+  - 'Many Waiting Threads: Normal Idle Pools vs. Stuck Contention'
+  - Unbounded Thread Leaks Exhausting Memory and OS Limits
+  - Zombie Accumulation When Parents Fail to Reap Children
+  - 'Unresponsive to SIGTERM: Checking Masks, Handlers, and Uninterruptible Waits'
+  - Hangs Waiting on Subprocesses, Full Pipes, or Locks
+  - Distinguishing Deadlock, Starvation, Livelock, and Resource Saturation
+  - 'Unexpected Process Termination: Exit Codes, Signals, OOM Killer, and Logs'
+  - Capturing Timestamps, Snapshots, and Stack Traces for Before/After Comparison
+- level1: Capstone Labs
+  level2:
+  - Inspecting a Live Process Tree and Explaining PID, PPID, and TID
+  - fork-exec-wait Lab Proving PID Preservation Across exec()
+  - Creating a Controlled Zombie Process and Reaping It Properly
+  - Comparing Private Process Memory vs. Shared Thread Memory
+  - Benchmarking Compute Work Across Varying Thread Counts and CPU Quotas
+  - Reproducing a Counter Race and Fixing It with Mutexes and Atomics
+  - Implementing a Bounded Queue with a Mutex and Condition Variables
+  - Reproducing a Two-Lock Deadlock, Reading Stacks, and Fixing Lock Order
+  - Building Pipe IPC Handling EOF and Large Child Outputs
+  - Coordinating Multi-Process and Multi-Thread Shutdown with Signals and Timeouts
+  - Observing cpu.max and pids.max Enforcement in an Isolated cgroup
+  - Profiling a Workload and Explaining Results with OS-Level Evidence
+  - 'Architecture Exercise: Choosing Processes, Threads, or Event Loops'

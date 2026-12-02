@@ -1,0 +1,329 @@
+menu:
+- level1: Overview
+  level2:
+  - What a distributed system is and along which dimensions it is distributed
+  - Distinguishing concurrent, parallel, and distributed processing
+  - 'Opening example: from a single app to multiple processes serving requests'
+  - 'Why distribute: capacity, availability, and data locality'
+  - 'Costs of distribution: networking, coordination, operations, and uncertainty'
+  - Distinguishing distributed systems from microservices architecture
+  - When a monolith and simpler solutions remain the better fit
+  - Terminology map and learning sequence for distributed systems fundamentals
+- level1: System Boundaries
+  level2:
+  - Identifying nodes, processes, services, hosts, and dependencies
+  - Drawing process, network, storage, and data-ownership boundaries
+  - Distinguishing in-memory calls from network calls
+  - Comparing vertical scaling and horizontal scaling
+  - Distinguishing stateful components from stateless components
+  - Identifying transaction boundaries and business invariants
+  - Spotting hidden coupling and distributed monolith risks
+  - Tracing a request flow from ingress through downstream dependencies
+- level1: System Models
+  level2:
+  - Assumptions about nodes, communication links, and execution environments
+  - Distinguishing synchronous, asynchronous, and partially synchronous models
+  - Crash-stop, crash-recovery, and Byzantine (arbitrary) fault models
+  - Distinguishing node failures, network failures, and application bugs
+  - 'Safety: properties stating what must never happen'
+  - 'Liveness: properties stating what must eventually happen'
+  - Separating algorithm guarantees from the assumptions required for them to hold
+  - Evaluating what can be directly observed vs. only inferred
+- level1: Network Communication
+  level2:
+  - Request-response flows and where failures can occur
+  - Latency, throughput, bandwidth, and connection setup overhead
+  - Comparing HTTP, RPC, and messaging interaction styles
+  - Distinguishing asynchronous communication from non-blocking application I/O
+  - Data serialization and contracts between two processes
+  - Effects of DNS, connections, and queuing on response latency
+  - Limits of reliable transport connections for guaranteeing business outcomes
+  - Handling dropped, duplicated, delayed, and reordered messages at system level
+  - Never treating timeouts or dropped connections as proof an action did not run
+- level1: Time and Ordering
+  level2:
+  - Why nodes cannot be assumed to share an identical clock
+  - Wall-clock time vs. monotonic clocks for measuring durations
+  - Clock skew, clock drift, and effects of time synchronization
+  - The happens-before relation and causal order
+  - Lamport clocks and limits on inferring causality
+  - Vector clocks and detecting concurrent events
+  - Distinguishing total order, partial order, and per-key order
+  - Distinguishing event occurrence time from system processing time
+  - Risks of using timestamps to arbitrate updates or generate identifiers
+- level1: Partial Failures
+  level2:
+  - What partial failures are and why true global state is hard to know
+  - Distinguishing failed operations, succeeded operations, and uncertain outcomes
+  - Process stalls, long pauses, and resuming execution with stale state
+  - Network partitions, asymmetric links, and delayed messages
+  - Failure detection via heartbeats and limits of timeout-based guessing
+  - Distinguishing transient failures from persistent failures to pick responses
+  - Correlated failures within shared hosts, zones, or infrastructure
+  - Cascading failures and dependency-chain amplification
+  - Constructing timelines to analyze concrete failure scenarios
+- level1: Data Consistency
+  level2:
+  - Observable consistency and constructing read-write execution histories
+  - Distinguishing consistency models, durability, and transaction isolation
+  - Linearizability and its relationship with real-time ordering
+  - Sequential consistency
+  - Causal consistency
+  - Eventual consistency and convergence conditions
+  - 'Session guarantees: read-your-writes and monotonic reads'
+  - Distinguishing transactional serializability from per-operation linearizability
+  - Identifying stale reads, lost updates, and write conflicts
+  - Choosing consistency levels from domain invariants and user experience needs
+- level1: CAP and Trade-Offs
+  level2:
+  - Network partitions and the exact scope of the CAP theorem
+  - Understanding consistency and availability in CAP terminology
+  - Analyzing choices when communication between node groups breaks
+  - Why 'pick two of three' leads to common misconceptions
+  - Distinguishing CAP availability from operational uptime SLAs
+  - Viewing latency-vs-consistency trade-offs through PACELC
+  - Choosing guarantees per operation instead of labeling an entire system
+  - Describing business consequences of serving stale data vs. rejecting requests
+- level1: Replication
+  level2:
+  - What replication is and how it differs from backups
+  - Comparing single-leader, multi-leader, and leaderless replication
+  - Synchronous replication vs. asynchronous replication
+  - Replication lag and failing to read your own recent writes
+  - Quorum intersection rules and the assumptions they depend on
+  - Leader failover and split-brain dual-writer risks
+  - Detecting write conflicts and choosing resolution strategies
+  - Limits of last-write-wins (LWW) when clocks are unsynchronized
+  - Catching up lagging replicas and verifying data post-failover
+- level1: Partitioning and Sharding
+  level2:
+  - What partitioning is and how it differs from replication
+  - Comparing range-based, hash-based, and directory-based partitioning
+  - Choosing partition keys from access patterns and data distribution
+  - Hotspots caused by popular keys or skewed distributions
+  - Routing requests to the shard owning the target data
+  - Data migration and rebalancing when adding or removing nodes
+  - Consistent hashing and the conceptual role of virtual nodes
+  - Limits of queries, constraints, and transactions spanning multiple shards
+- level1: Consensus
+  level2:
+  - Why multiple nodes must agree on a single decision or ordered history
+  - Distinguishing consensus from simple voting and basic replication
+  - Role of quorums in preventing conflicting decisions
+  - Separating safety guarantees from liveness progress conditions
+  - Understanding the FLP impossibility result under its exact assumptions
+  - Roles of leaders, terms, and leader re-election
+  - Raft overview through replicated logs and committed log entries
+  - Distinguishing successful leader election from safely committed data
+  - Costs and limits of placing too many operations on the consensus path
+- level1: Locks and Coordination
+  level2:
+  - What distributed locks solve and which invariants they cannot replace
+  - Distinguishing locks, time-bounded leases, and leader election
+  - Why a lock holder can keep running after its lease expires
+  - 'Fencing tokens: rejecting stale lock-holder writes at the target resource'
+  - Designing scheduled jobs so multiple replicas do not duplicate side effects
+  - Coordinating via conditional updates and record version numbers
+  - Distinguishing ownership expiration from confirming a worker stopped
+  - Reducing coordination requirements before adding a lock service
+- level1: Distributed Transactions
+  level2:
+  - Scope of ACID when operations stay within a single database
+  - Why chaining local transactions does not form a global transaction
+  - 'Two-Phase Commit (2PC): prepare, commit, and coordinator role'
+  - Blocking risks and participant failure handling in 2PC
+  - Eventual consistency across multi-step distributed workflows
+  - Saga overview and distinguishing business compensation from DB rollbacks
+  - 'The gap between DB writes and event publishing: why Transactional Outbox exists'
+  - Choosing business boundaries to minimize cross-service invariants
+  - Tracking intermediate states, failures, and reconciliation paths
+- level1: Messaging and Events
+  level2:
+  - Distinguishing commands, events, and request-reply interactions
+  - Queues, publish-subscribe, and durable event logs
+  - Role of message acknowledgments and when results are recorded
+  - Distinguishing at-most-once, at-least-once, and exactly-once scopes
+  - Separating message transport guarantees from exactly-once business effects
+  - Message ordering by partition, key, or producer
+  - Handling late, duplicate, and out-of-order messages
+  - Message IDs, correlation keys, and event provenance
+  - Managing processing errors with retries, dead-letter queues, and reconciliation
+  - Replaying events and preconditions for safe reprocessing
+- level1: Idempotent Processing
+  level2:
+  - What idempotency is and how it differs from simple deduplication
+  - Identifying naturally idempotent operations vs. ones needing guards
+  - Designing idempotency keys scoped by caller and business intent
+  - Binding keys to request payloads to detect invalid key reuse
+  - Storing processing state and cached responses under concurrent requests
+  - Ensuring atomicity between deduplication markers and business mutations
+  - Handling crashes before, during, and after external side effects
+  - Defining key retention windows and risks of requests arriving post-expiry
+  - Distinguishing single-API idempotency from end-to-end workflow idempotency
+- level1: Resilience
+  level2:
+  - Setting per-component timeouts and overall request deadlines
+  - Propagating remaining time budgets across call chains
+  - Retrying only on suitable errors and idempotent operations
+  - Exponential backoff with jitter
+  - Capping retry attempts and preventing multi-layer retry amplification
+  - Circuit breakers and their operational states
+  - Bulkheads for isolating resources and containing blast radius
+  - Designing graceful degradation and meaningful business fallbacks
+  - Distinguishing caller cancellation from confirming remote work stopped
+  - Verifying recovery behavior when degraded dependencies come back online
+- level1: Load Shedding and Flow Control
+  level2:
+  - Why deep queues inflate latency and memory consumption
+  - Backpressure between producers and downstream consumers
+  - Bounding concurrent work and queue capacities
+  - Distinguishing rate limiting, concurrency limiting, and load shedding
+  - Scoping limits per user, per tenant, or system-wide
+  - Local per-node rate limits vs. distributed shared rate limits
+  - Preventing retry storms and thundering herds during recovery
+  - Prioritizing and shedding load based on business criticality
+- level1: Caching
+  level2:
+  - When caching reduces load vs. when it introduces consistency bugs
+  - Comparing cache-aside, read-through, and write-through behaviors
+  - Source-of-truth ownership and handling stale cached entries
+  - Designing cache keys, TTLs, and sharing scopes
+  - Preventing cache stampedes when concurrent requests hit expired entries
+  - Handling negative caching and avoiding caching transient errors as valid data
+  - Trade-offs between local in-process caches and shared distributed caches
+  - Designing for cache failures without overloading the primary data store
+- level1: Discovery and Routing
+  level2:
+  - Service lookup via DNS or service registries
+  - Distinguishing service registration from verified readiness to serve
+  - Client-side load balancing vs. proxy/intermediary load balancing
+  - Comparing round-robin, random, and load-aware routing
+  - Effects of long-lived connections and sticky sessions
+  - Roles of API gateways, reverse proxies, and responsibility limits
+  - Evicting unhealthy nodes from routing pools and handling stale discovery data
+  - Avoiding single points of failure and circular dependencies in routing infra
+- level1: Availability
+  level2:
+  - Defining service units and how availability is measured
+  - Single points of failure and fault domains across process, host, zone, and region
+  - Redundant components that still share a common failure mode
+  - Comparing active-passive and active-active topologies
+  - Failover behavior and RPO data-loss limits under async replication
+  - Distinguishing liveness, readiness for traffic, and business health
+  - Trade-offs of multi-zone and multi-region deployments
+  - Designing health checks that do not trigger cascading failures
+- level1: Data Recovery
+  level2:
+  - Distinguishing durability, replication, backups, and recoverability
+  - Defining Recovery Point Objective (RPO) and Recovery Time Objective (RTO)
+  - How accidental deletes or data corruption replicate across copies
+  - Designing backup schedules and consistent multi-store recovery scopes
+  - Point-in-time recovery and assumptions about change logs
+  - Reconciliation jobs to detect missing or divergent records across components
+  - Running regular restore drills instead of only checking backup creation
+  - Documenting data incident runbooks and recovery verification criteria
+- level1: System Security
+  level2:
+  - Establishing service identities and trust boundaries
+  - Distinguishing authentication, authorization, and transport encryption
+  - Enforcing authorization at data boundaries, not only at edge gateways
+  - Managing secrets and rotating inter-service credentials
+  - Restricting access to message channels, stored data, and admin endpoints
+  - Keeping sensitive data out of logs, traces, and event payloads
+  - Designing replay protection where protocols and domains require it
+  - Analyzing the blast radius of a compromised component under your threat model
+- level1: Observability and Diagnostics
+  level2:
+  - Distinguishing logs, metrics, and distributed traces
+  - Propagating correlation IDs and trace context across HTTP and messaging
+  - Reading trace waterfalls to pinpoint slow or failing components
+  - Measuring error rates, traffic, latency, and resource saturation
+  - Distinguishing averages from high-percentile tail latencies
+  - Monitoring replication lag, queue depth, and retry rates
+  - Defining SLIs, SLOs, and error budgets around business user journeys
+  - Controlling metric label cardinality and telemetry collection costs
+  - Reconstructing timelines when logs arrive late or clocks skew
+  - Writing evidence-based post-incident analyses grounded in system conditions
+- level1: Performance and Capacity
+  level2:
+  - Modeling request traffic, data volume, and growth over time
+  - Isolating CPU, memory, storage, network, and dependency bottlenecks
+  - Relationship among throughput, concurrency, and response time
+  - Applying Little's Law properly under valid measurement assumptions
+  - Latency impact of sequential call chains vs. fan-out requests across nodes
+  - Tail latency amplification and the odds of hitting a slow component
+  - Serialization, connection, and data-transfer overhead between services
+  - Evaluating scalability limits caused by serial work and coordination
+  - Realistic load testing and reserving headroom for partial-failure scenarios
+- level1: Deployment and Versioning
+  level2:
+  - Why multiple service versions coexist during deployments
+  - Designing backward-compatible API and event schema changes
+  - Distinguishing absent fields, default values, and invalid values
+  - Zero-downtime schema changes via expand, migrate, and contract phases
+  - Rolling deployments and draining in-flight requests safely
+  - Controlled startup, readiness gating, and graceful shutdown
+  - Using feature flags and canary rollouts to limit blast radius
+  - Limits of code rollbacks once schemas or stored data have changed
+- level1: Testing Distributed Systems
+  level2:
+  - Separating local unit logic tests from network-interaction tests
+  - Contract testing and cross-version compatibility testing
+  - Injecting timeouts, dropped connections, and delayed responses
+  - Testing duplicate, out-of-order, and replayed messages
+  - Testing process crashes before and after external side effects
+  - Checking invariants over operation histories and post-recovery state
+  - Controlling clocks or scheduling to reproduce subtle timing bugs
+  - Load testing during degraded states and recovery transitions
+  - Designing chaos experiments with hypotheses, blast-radius caps, and abort rules
+  - Distinguishing passing test suites from sufficient proof of distributed guarantees
+- level1: Java and Spring Patterns
+  level2:
+  - Experimental setup with two Java services communicating over HTTP
+  - Configuring connect timeouts, response timeouts, and request deadlines
+  - Implementing idempotent APIs backed by local storage and transactions
+  - Demonstrating conditional updates and optimistic locking with version fields
+  - Consuming messages with explicit acknowledgment and error handling
+  - Propagating correlation IDs across Spring controllers and async tasks
+  - Monitoring connection pools, worker threads, and internal queues
+  - Using isolated test containers to reproduce database and dependency faults
+  - Mapping Java code behavior back to protocol and storage guarantees
+- level1: Design Scenarios
+  level2:
+  - Analyzing order placement when DB commit succeeds but the HTTP response drops
+  - Analyzing reading freshly updated data from a lagging read replica
+  - Analyzing inventory reservation under high concurrent contention
+  - Analyzing post-transaction event emission and the dual-write gap
+  - Analyzing duplicate message delivery producing a single business effect
+  - Analyzing a lock-holding job continuing to run after lease expiration
+  - Analyzing retry storms when a downstream service is overloaded
+  - Analyzing hot-key access bottlenecks and partitioning limits
+  - Selecting guarantees and documenting trade-offs from each problem's invariants
+- level1: Common Fallacies
+  level2:
+  - Assuming the network is reliable and latency is near zero
+  - Equating adding more replicas with eliminating all single points of failure
+  - Treating a timeout as proof that the operation never executed
+  - Retrying every error blindly without considering side effects or load budgets
+  - Claiming exactly-once semantics without specifying the guarantee boundary
+  - Treating distributed locks as absolute mutual exclusion without fencing
+  - Labeling an entire system with CAP instead of per-operation behavior
+  - Using wall-clock timestamps across machines as an absolute global order
+  - Making all communication async while ignoring intermediate states
+  - Picking technologies before defining invariants, failure models, and ops needs
+  - Distributing prematurely when complexity outweighs the actual benefit
+- level1: Hands-On Labs
+  level2:
+  - 'Intro lab: mapping boundaries and request flows of a multi-process system'
+  - 'Fault-model lab: classifying possible outcomes when a response is lost'
+  - 'Time lab: reconstructing causal order from message exchange histories'
+  - 'Consistency lab: spotting violated guarantees in read-write histories'
+  - 'CAP lab: tracing two partitioned node groups when connectivity breaks'
+  - 'Replication lab: observing stale reads and leader failover in a test cluster'
+  - 'Idempotency lab: handling concurrent requests, retries, and mid-flight crashes'
+  - 'Resilience lab: combining timeouts, bounded retries, and bulkheads'
+  - 'Messaging lab: handling duplicates, out-of-order delivery, and replays'
+  - 'Testing lab: injecting faults and asserting domain invariants'
+  - 'Capstone lab: designing a stateful order flow with evidence and recovery plans'
+  - Self-assessment checklist for guarantees, limits, costs, and operability
+  - Review questions and scenario drills on explaining distributed design trade-offs

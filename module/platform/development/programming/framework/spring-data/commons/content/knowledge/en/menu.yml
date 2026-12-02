@@ -1,0 +1,528 @@
+menu:
+- level1: Overview
+  level2:
+  - What is Spring Data Commons and why do Spring Data modules rely on it?
+  - Role of Commons in the Spring Data ecosystem
+  - 'Concept map: entity, aggregate, repository, query method, and mapping'
+  - Execution flow from repository interface to data access implementation
+  - Distinguishing shared contracts from store-specific behavior
+  - Relationship among Commons, Spring Framework, Spring Boot, and store modules
+  - Choosing shared APIs while preserving clean domain boundaries
+  - Learning path and the customer-product-order example used throughout
+- level1: Dependencies and Versions
+  level2:
+  - The spring-data-commons artifact and how starters pull it in
+  - Release trains, Spring Data BOM, and Spring Boot dependency management
+  - Choosing compatible Java, Spring Framework, Commons, and store modules
+  - Inspecting the dependency tree and detecting version mismatches
+  - Scope of using Commons directly in libraries or applications
+  - Distinguishing documentation, current APIs, and your active version's APIs
+  - Managing optional dependencies for reactive, Querydsl, web, and Kotlin
+- level1: Getting Started
+  level2:
+  - Choosing a supported store to run shared API examples
+  - Preparing a minimal domain model, sample data, and configuration
+  - Declaring your first repository and retrieving the Spring bean
+  - Running a save-read-update-delete cycle
+  - Observing shared repository behavior vs. store-generated queries
+  - Designing examples decoupled from database configuration details
+  - Organizing the sample project and integration tests
+- level1: Repository Interfaces
+  level2:
+  - Repository<T, ID> and its role as a marker interface
+  - Choosing accurate domain and ID types
+  - Declaring repositories with @RepositoryDefinition
+  - Exposing only the methods required by your domain
+  - Generic base interfaces and @NoRepositoryBean
+  - CrudRepository and ListCrudRepository
+  - PagingAndSortingRepository and ListPagingAndSortingRepository
+  - Combining CRUD and sorting after the Spring Data 3.0 hierarchy changes
+  - Store-specific interfaces such as JpaRepository or MongoRepository
+  - Distinguishing repository contract extension from implementation inheritance
+- level1: CRUD Contract
+  level2:
+  - save and the semantics of the <S extends T> return type
+  - saveAll, input collections, and returned instances
+  - findById, Optional, and missing results
+  - findAll, findAllById, and ordering guarantees
+  - existsById, count, and check-before-write overhead
+  - delete, deleteById, deleteAllById, and deleteAll
+  - Null inputs, missing records, and contract exceptions
+  - New-entity detection, versioning, and optimistic locking capabilities
+  - Distinguishing the CRUD contract from store insert/update/merge mechanics
+  - Batch operations, transactions, and performance traits to verify per store
+- level1: Enabling Repositories
+  level2:
+  - Package scanning and repository interface discovery
+  - Store-specific @Enable...Repositories annotations
+  - Spring Boot auto-configuration
+  - basePackages, basePackageClasses, and scan filters
+  - Bean names, duplicate repository names, and configuration scope
+  - XML namespaces when maintaining legacy configurations
+  - Creating repositories outside ApplicationContext with the appropriate factory
+  - Verifying repository beans are registered with the right store
+- level1: Multi-Store Configuration
+  level2:
+  - Strict repository configuration mode with multiple Spring Data modules
+  - Classifying repositories by store-specific base interfaces
+  - Classifying repositories by domain-type annotations
+  - Separating packages to scope repository scanning
+  - Domain models with multiple store annotations and ambiguity resolution
+  - Selecting the right template, factory, and transaction manager per module
+  - Evaluating API portability when switching stores
+  - Testing the same use case across chosen stores
+- level1: Proxies and Composition
+  level2:
+  - How repository proxies are created
+  - Roles of RepositoryFactorySupport and store-specific factories
+  - Distinguishing base methods, query methods, default methods, and fragments
+  - RepositoryComposition and RepositoryFragment collections
+  - Dispatch order when multiple components define the same method
+  - Repository, entity, and return-type metadata
+  - Interceptors, exception translation, and Spring integration layers
+  - Reading stack traces to identify the active repository invocation step
+  - Boundary between supported extension APIs and internal implementation details
+- level1: Query Lookup Strategies
+  level2:
+  - Query methods and how repositories resolve implementations
+  - CREATE, USE_DECLARED_QUERY, and CREATE_IF_NOT_FOUND
+  - Derived queries, annotated queries, and named queries
+  - Scope of @Query, query languages, and store-specific binding syntax
+  - QueryMethod, RepositoryQuery, and QueryLookupStrategy roles
+  - Domain parameters and special parameters such as Pageable or Sort
+  - Named binding, positional binding, and @Param
+  - When invalid methods or missing queries are detected
+  - Choosing declared queries vs. fragments when needs exceed derivation
+- level1: Method Name Derivation
+  level2:
+  - Splitting subject and predicate at the By keyword
+  - find, read, get, query, search, and stream by store support
+  - count, exists, delete, and remove
+  - PropertyPath and nested property traversal
+  - Camel-case parsing, underscores, and ambiguous property names
+  - And, Or, and limits of expressing condition grouping
+  - Comparison, range, string, collection, and null keywords per store
+  - Distinct, IgnoreCase, and AllIgnoreCase
+  - OrderBy, First, Top, and result limiting
+  - Reserved methods such as findById always targeting the identifier
+  - PartTree and validating method names before blaming the database
+  - Cross-checking Commons keywords against what the store actually implements
+- level1: Query Return Types
+  level2:
+  - Single results, Optional, and multiple-result errors
+  - Collection, List, Iterable, and Iterator
+  - Page, Slice, and Window by store capability
+  - Stream and Streamable
+  - Custom wrapper types and supported collection libraries
+  - Scalar values, projections, and non-entity results
+  - CompletableFuture with @Async within supported scopes
+  - Mono, Flux, and corresponding reactive return types
+  - Designing clear return-type contracts for empty or error cases
+- level1: Nulls and Nullability
+  level2:
+  - Distinguishing no results, null values, and empty collections
+  - Optional for single results and designing Optional-based APIs
+  - Null constraints on parameters and return types
+  - '@NonNullApi, @NonNull, and @Nullable in Spring Data 3.x'
+  - JSpecify with @NullMarked, @Nullable, and @NullUnmarked in supported lines
+  - Package scope, type-use annotations, and annotation inheritance
+  - Compile-time checks, IDE support, and runtime null checks
+  - Nullability of collection or array elements
+  - Kotlin interoperability and testing missing data
+- level1: Sorting
+  level2:
+  - Sort, Sort.Order, and Sort.Direction
+  - Multi-property ordering and combining Sort instances
+  - ignoreCase, nullHandling, and store support levels
+  - Sort.unsorted and choosing default sort orders
+  - Type-safe sorting with TypedSort or TypedPropertyPath by version
+  - Static sorting in method names vs. dynamic sorting
+  - Stable ordering when multiple records share identical values
+  - Validating sort field names from external inputs
+  - Evaluating indexes and sorting cost on the actual store
+- level1: Pagination
+  level2:
+  - Pageable and PageRequest with zero-based page indexes
+  - Page size, offset, and sort order
+  - Page, Slice, and the cost of computing total result counts
+  - totalElements, totalPages, hasNext, and navigation metadata
+  - PageImpl, SliceImpl, and manually constructing results
+  - Using map to transform content while preserving pagination metadata
+  - Page.empty, last pages, out-of-range pages, and concurrent data changes
+  - Pageable.unpaged and sorted variants by version
+  - Valid combinations and limits of Pageable, Sort, and Limit
+  - Deriving count queries from filters and implementation-specific optimizations
+  - Designing application pagination contracts without hiding query costs
+- level1: Scrolling
+  level2:
+  - Window and ScrollPosition for chunked data traversal
+  - OffsetScrollPosition and start-position semantics
+  - Difference between ScrollPosition.offset() and offset(0)
+  - KeysetScrollPosition and continuation key tuples
+  - Stable ordering, tie-breaker keys, and traversal direction
+  - Sort properties, null values, and fields required in projections
+  - Obtaining the next position with Window.positionAt
+  - WindowIterator and iterating across multiple windows
+  - Dynamic Limit or First/Top bounds within supported scopes
+  - Store, query-type, and version limitations
+  - Evaluating scrolling vs. offset pagination on large datasets
+- level1: Streams and Wrappers
+  level2:
+  - Stream<T>, lazy processing, and database resources
+  - Closing Streams with try-with-resources
+  - Transaction boundaries while consuming streams
+  - Streamable for combining, filtering, and transforming result sets
+  - Domain wrappers accepting Streamable and framework recognition rules
+  - Vavr and other collection libraries by support level
+  - Distinguishing Java Streams, @Async futures, and Reactive Streams
+  - Memory bounds when materializing streaming results into collections
+- level1: Interface Projections
+  level2:
+  - When to return projections instead of full entities
+  - Closed projections and property-matching accessors
+  - Open projections with @Value and SpEL
+  - Default methods for simple derived values
+  - Nested projections and scope of related data
+  - Optional and null wrappers in projection accessors
+  - Projection proxies and value mapping flow
+  - Query-optimization limits of open projections
+  - Why changing a base CRUD method's return type does not project automatically
+  - Verifying which fields are actually fetched from the store
+- level1: DTOs and Dynamic Projections
+  level2:
+  - Constructor-based DTOs and parameter names
+  - Java records for immutable read models
+  - Selecting constructors with @PersistenceCreator when needed
+  - Dynamic projections via a Class<T> parameter
+  - Distinguishing projection target types from entity inheritance hierarchies
+  - Property names, aliases, and result mapping per store
+  - Collections and Pages of projections
+  - Separating read models from write inputs to avoid saving partial entities
+  - Choosing between entities, interface projections, or DTOs per use case
+- level1: Query by Example
+  level2:
+  - Probe objects, Example, and ExampleMatcher
+  - matchingAll, matchingAny, and condition composition
+  - withIncludeNullValues, withIgnoreNullValues, and ignored paths
+  - How primitive types affect example predicates
+  - String matching, ignoreCase, and per-property matchers
+  - Property value transformers before matching
+  - QueryByExampleExecutor for finding, counting, and existence checks
+  - Sorting, pagination, and projections within supported scopes
+  - Limitations on condition grouping, relationships, collections, and nested paths
+  - Distinguishing query probe objects from writable entities
+  - Aligning ExampleMatcher semantics with actual store behavior
+- level1: Fluent Query
+  level2:
+  - FluentQuery and controlling queries through callback functions
+  - FetchableFluentQuery for synchronous APIs
+  - sortBy, limit, as, and project
+  - first, one, all, count, and exists
+  - page, slice, scroll, and stream by supported version
+  - Optional return variants vs. direct-value variants
+  - ReactiveFluentQuery and its terminal operations
+  - Execution timing in callbacks and query-object reuse limits
+  - Reusing filter models while keeping store boundaries clear
+- level1: Querydsl Integration
+  level2:
+  - Typed Predicates and Q-type classes
+  - QuerydslPredicateExecutor and store-specific implementations
+  - Finding single or multiple results, counting, and checking existence
+  - Combining Predicates with Sort and Pageable
+  - QSort and Querydsl sort expressions within supported scopes
+  - Managing dependencies, annotation processors, and generated Q-types
+  - Matching Querydsl versions with compatible library branches
+  - Limits of the Querydsl extension vs. full store query APIs
+  - Comparing Querydsl, QBE, and query methods for filtering needs
+- level1: Repository Fragments
+  level2:
+  - Declaring fragment interfaces and implementation classes
+  - The Impl suffix convention and component discovery scope
+  - Composing multiple fragments into a single repository
+  - Reusing generic fragments across multiple domain types
+  - Precedence order and resolving duplicate method signatures
+  - Intentionally overriding base repository method behavior
+  - Dependency injection and fragment bean lifecycle
+  - Manual wiring and resolving ambiguous bean names
+  - Packaging shared fragments outside scan packages in supported versions
+  - RepositoryMethodContext and RepositoryMetadataAccess in supported versions
+  - Distinguishing fragments from the legacy single-class custom implementation pattern
+- level1: Factories and Metadata
+  level2:
+  - When to customize the factory instead of adding a fragment
+  - RepositoryMetadata and RepositoryInformation
+  - EntityInformation for domain type, ID, and new-state metadata
+  - RepositoryFactoryBeanSupport and Spring FactoryBean integration
+  - RepositoryFactorySupport and store-provided base implementations
+  - Replacing the base repository class via store configuration
+  - RepositoryFactoryCustomizer and extension hooks by version
+  - Using Repositories to look up repositories by domain type
+  - RepositoryInvoker and infrastructure-level method dispatch
+  - Cost of exposeMetadata and limits of metadata during invocation
+- level1: Mapping Metadata
+  level2:
+  - MappingContext and the set of managed domain types
+  - PersistentEntity and metadata for a single domain type
+  - PersistentProperty, Association, and property relationships
+  - IdentifierAccessor and reading entity identifiers
+  - PersistentPropertyAccessor for property access
+  - PropertyPath vs. PersistentPropertyPath
+  - TypeInformation, generics, collections, and maps
+  - '@Id, @Version, @Transient, @Persistent, and common annotations'
+  - '@AccessType, @ReadOnlyProperty, and store-applied semantics'
+  - Boundary between Commons mapping and external ORM-managed mapping
+- level1: Instantiation and Property Population
+  level2:
+  - Two-phase object construction and property population from data
+  - Rules for selecting constructors or static factory methods
+  - '@PersistenceCreator and disambiguating multiple constructors'
+  - Parameter names, @ConstructorProperties, and the -parameters compiler flag
+  - Java records and canonical constructors
+  - Immutable entities, wither methods, and ID-assigned copies
+  - Field access, property accessors, and derived properties
+  - Inheritance, shadowed properties, and type conflicts
+  - Conditions for generated instantiators/accessors vs. reflection fallback
+  - Nullability, default values, and insufficient data to construct an entity
+  - Testing domain models before optimizing mapping mechanisms
+- level1: Entity State Detection
+  level2:
+  - Distinguishing new entities from persisted entities
+  - The @Id property inspection strategy
+  - Role of @Version in detecting new entity state
+  - Primitive types, wrapper types, and null or 0 values
+  - Persistable<T> and isNew
+  - Assigned IDs, database-generated IDs, and value-assignment order
+  - Marking helper fields for isNew with @Transient when needed
+  - PersistentEntity, IsNewStrategy, and store-specific implementations
+  - Impact on save, auditing, and optimistic locking
+  - Verifying insert/update/merge behavior in your active module
+- level1: Data Conversion
+  level2:
+  - ConversionService, Converter, and the role of CustomConversions
+  - '@ReadingConverter and @WritingConverter'
+  - Disambiguating conversion direction when both types are simple types
+  - SimpleTypeHolder and store-native data types
+  - Registering converters via store configuration mechanisms
+  - Converting value objects, enums, currency, and custom ID types
+  - Dates, times, time zones, and JSR-310 converters
+  - Type-level vs. property-level conversion within supported scopes
+  - PropertyValueConverter and conversion contexts by version
+  - Testing round-trip read/write symmetry and legacy data compatibility
+- level1: Value Expressions
+  level2:
+  - Value expressions, SpEL, and property placeholders
+  - Simple expressions and combining literals, placeholders, and SpEL
+  - Environment, beans, and evaluation contexts
+  - Expressions in mapping annotations and store support scope
+  - Expressions in declared queries and store-specific binding syntax
+  - EvaluationContextExtension and exposing custom context data
+  - Distinguishing trusted configuration expressions from user input
+  - Caching, evaluation timing, and execution overhead
+  - Testing expressions when properties, beans, or parameters are missing
+  - Expression-evaluation API changes across versions
+- level1: Lifecycle and Callbacks
+  level2:
+  - EntityCallback and interception points in the entity lifecycle
+  - EntityCallbacks and ReactiveEntityCallbacks
+  - Choosing before/after convert or save callbacks per store
+  - Generic types determining which entities a callback handles
+  - Ordered, @Order, and callback execution order
+  - Callbacks with immutable objects and return values
+  - Distinguishing synchronous callbacks from reactive callbacks
+  - Distinguishing EntityCallback from lifecycle ApplicationEvents
+  - Scope of repository and template operations that trigger callbacks
+  - Limitations with direct writes, bulk updates, or raw driver calls
+- level1: Auditing
+  level2:
+  - Tracking who created or modified an entity and when
+  - '@CreatedBy, @LastModifiedBy, @CreatedDate, and @LastModifiedDate'
+  - Auditable and choosing annotations vs. interfaces
+  - AuditorAware and resolving the current actor
+  - DateTimeProvider and deterministic test clocks
+  - ReactiveAuditorAware and resolving data from Reactor Context
+  - Relationship among isNew, ID, version, and creation metadata
+  - Enabling auditing via each store's configuration mechanism
+  - Embedded objects, immutable entities, and metadata mapping limits
+  - Auditing limits when bypassing the entity-save pipeline
+  - Distinguishing last-modified metadata from full change history
+- level1: Aggregate Events
+  level2:
+  - Role of domain events in the aggregate model
+  - '@DomainEvents and methods providing events'
+  - '@AfterDomainEventPublication and clearing the event list after publishing'
+  - AbstractAggregateRoot and registering domain events
+  - Repository methods that pass aggregates to trigger event publication
+  - Why deleteById does not share the same event-publishing conditions
+  - Distinguishing domain events, lifecycle events, and callbacks
+  - ApplicationListener, @EventListener, and handling events
+  - '@TransactionalEventListener and post-commit execution'
+  - Duplicate events, rollbacks, and in-memory reliability limits
+  - Boundary between local event publication and outbox or external brokers
+- level1: Reactive Repositories
+  level2:
+  - Reactive Streams, Publisher, Mono, and Flux
+  - ReactiveCrudRepository and ReactiveSortingRepository
+  - RxJava3CrudRepository and RxJava3SortingRepository in supported modules
+  - Separating reactive contracts from non-blocking driver I/O capabilities
+  - Execution timing when subscription starts
+  - Publisher parameters and empty result types
+  - Page, count, Sort, and Pageable limitations by implementation
+  - Backpressure, subscription cancellation, and resource management
+  - Combining reactive callbacks and auditing
+  - Reactor Context, security, and store-provided transaction boundaries
+  - Avoiding blocking or manual subscribe that breaks context propagation
+- level1: Kotlin and Coroutines
+  level2:
+  - Using Kotlin alongside Java models in Spring Data
+  - Kotlin nullability and reflection metadata
+  - Data classes, default constructors, and missing parameter values
+  - Extension functions and typed generic mapping
+  - CoroutineCrudRepository and CoroutineSortingRepository
+  - suspend, Flow, and converting from Mono or Flux
+  - Coroutine context, job cancellation, and reactive store integration
+  - Optional dependencies and feature limits per module
+  - Testing interoperability when mixing Java and Kotlin entities
+- level1: Web Parameters
+  level2:
+  - Enabling @EnableSpringDataWebSupport
+  - PageableHandlerMethodArgumentResolver and SortHandlerMethodArgumentResolver
+  - page, size, sort, and HTTP parameter conventions
+  - '@PageableDefault, @SortDefault, and fallback values'
+  - Bounding page size, page-index conventions, and invalid parameters
+  - Multiple Pageable or Sort parameters with @Qualifier
+  - Customizing argument resolvers and application policies
+  - DomainClassConverter for resolving IDs directly into entities
+  - Repository requirements and handling nonexistent IDs
+  - Access control and entity-loading overhead during binding
+  - Distinguishing web support from exposing repositories as REST APIs
+- level1: Web Result Representation
+  level2:
+  - Designing stable paginated JSON contracts for clients
+  - Compatibility limits when serializing PageImpl directly
+  - org.springframework.data.web.PagedModel
+  - pageSerializationMode = VIA_DTO in supported versions
+  - Distinguishing Spring Data's PagedModel from Spring HATEOAS's PagedModel
+  - PagedResourcesAssembler for Page
+  - SlicedResourcesAssembler and SlicedModel for Slice where supported
+  - Navigation links, current URIs, and pagination query parameters
+  - Output DTOs for controlling exposed fields and API contracts
+  - Testing JSON serialization with compatible Jackson versions
+- level1: Web Filters and Payloads
+  level2:
+  - QuerydslPredicateArgumentResolver and @QuerydslPredicate
+  - QuerydslBindings and default binding rules
+  - QuerydslBinderCustomizer for repository-specific rules
+  - Restricting filterable properties and excluding sensitive fields
+  - Type conversion, multi-value parameters, and invalid predicates
+  - Input projections with @ProjectedPayload
+  - JSONPath, XPath, and optional dependencies for payload binding
+  - Validating payloads and decoupling input objects from persistent entities
+  - Testing filter limits, field scopes, and data contracts
+- level1: Shared Data Types
+  level2:
+  - Range, inclusive/exclusive bounds, and unbounded intervals
+  - Combining Range with temporal values, numbers, or query criteria
+  - Point, Box, Circle, and Polygon in spatial models
+  - Distance, Metric, and unit conventions
+  - GeoResult, GeoResults, and store-supported spatial result types
+  - Vector and embedding representations in versions with vector support
+  - SearchResult, SearchResults, and scored search results
+  - Score, Similarity, and ScoringFunction by version
+  - High vs. low score semantics and scoring-function normalization
+  - Boundary between shared value types and the store's search engine
+  - Serialization, unit conversion, and input data compatibility
+- level1: Data Initialization
+  level2:
+  - Repository populators and seeding sample data
+  - Loading JSON via Jackson or XML via Spring OXM
+  - Domain types in sample data and matching target repositories
+  - Optional dependencies, resource configuration, and startup lifecycle
+  - Limits of using populators for migrations or production data
+  - Designing idempotent fixtures and avoiding duplicate IDs
+  - Managing ordering of related records according to store constraints
+  - Choosing among populators, application tasks, or migration tools
+- level1: Transaction Boundaries
+  level2:
+  - Repository contracts vs. transaction configuration provided by each store
+  - Choosing the unit of work at the service layer
+  - Coordinating repositories, fragments, and templates in the same transaction
+  - Why CRUD, query methods, and custom methods can differ in configuration
+  - Proxies, self-invocation, and interceptor boundaries
+  - Streams, callbacks, auditing, and resource access timing
+  - Context-driven reactive transactions instead of thread-bound assumptions
+  - Optimistic locking, retries, and idempotency requirements per store
+  - Limits of Commons APIs when coordinating multiple data systems
+- level1: Testing
+  level2:
+  - Choosing unit tests for business logic and integration tests for repository behavior
+  - Why mocking repositories fails to verify query derivation or mapping
+  - Selecting test slices and Testcontainers for your target store
+  - Testing CRUD contracts, IDs, and return types
+  - Testing method names, keywords, and property paths
+  - Testing Page, Slice, Sort, Limit, and empty results
+  - Testing offset and keyset scrolling with duplicate or null values
+  - Testing projections, constructors, and unfetched fields
+  - Testing QBE, Querydsl, and multi-condition filters
+  - Testing fragments, method conflicts, and multi-store repositories
+  - Testing converters, callbacks, auditing, and domain events
+  - Testing reactive and coroutine flows for completion or cancellation
+  - Testing web parameters, paginated JSON, and input boundaries
+  - Regression testing identical use cases across target versions or stores
+  - Isolating fixtures, cleaning up data, and asserting post-commit state
+- level1: Performance
+  level2:
+  - Separating abstraction overhead from underlying store query costs
+  - Round-trips, record counts, and actual network payload size
+  - Choosing Page with count, Slice, or Window for client needs
+  - Closed projections, open projections, and optimization limits
+  - Avoiding unnecessary findAll calls or materializing full streams
+  - Mapping, converter, and callback execution costs
+  - Metadata overhead on repository calls and exposeMetadata scope
+  - Avoiding repeated queries from relationships or projections per store
+  - Measuring repository startup, query parsing, and metadata initialization time
+  - Choosing indexes or optimizing queries in the target storage module
+  - Evaluating performance with reproducible benchmarks and representative data
+- level1: Troubleshooting and Diagnostics
+  level2:
+  - Repository bean not created or scanned from the wrong package
+  - Ambiguous store resolution in multi-module setups
+  - Base repository interface missing @NoRepositoryBean
+  - Unable to resolve generic domain or ID types
+  - PropertyReferenceException and misparsed method names
+  - QueryCreationException or query lookup failing to find an implementation
+  - Return types, special parameters, or keywords unsupported by the store
+  - Constructor, accessor, nullability, or converter mismatches
+  - Fragments not picked up, wrong Impl names, or method collisions
+  - Callbacks, auditing, or events not firing on the invoked operation
+  - Streams closed prematurely or reactive flows losing context
+  - Page, count, Sort, or ScrollPosition returning unexpected results
+  - Paginated JSON or HTTP binding differences after version upgrades
+  - Minimal reproduction workflow and reading stack traces across layers
+- level1: Versions and AOT
+  level2:
+  - Tracking release trains and Commons contract changes
+  - Migrating legacy CRUD/sorting interfaces to the current hierarchy
+  - Comparing 3.x nullability annotations with JSpecify in 4.x
+  - Migrating type-safe sorting APIs when TypedSort is replaced in newer lines
+  - Changes in query APIs, fragment metadata, and value expressions
+  - Jackson, PagedModel, and web serialization changes
+  - Managed types, reflection hints, and native image requirements
+  - AOT repositories, generated accessors, and supported store scope
+  - Limits of dynamic projections, proxies, Querydsl, or Kotlin under AOT
+  - Testing dependency upgrades against real data and queries
+  - Documenting a feature support matrix by version and store
+- level1: Capstone Project
+  level2:
+  - Designing the customer-product-order model and repository contracts
+  - Selecting a target store to verify shared abstractions
+  - Implementing selective CRUD and shared base interfaces
+  - Building query methods alongside QBE or Querydsl filters
+  - Adding Sort, Page, Slice, and scrolling by store support
+  - Creating closed projections, DTOs, and dynamic projections
+  - Writing shared fragments and verifying dispatch precedence
+  - Designing immutable entities, converters, and new-state detection
+  - Adding callbacks, auditing, and post-commit domain events
+  - Exposing web parameters and stable paginated JSON contracts
+  - Testing contracts, boundary cases, reactive flows, and performance
+  - Comparing an equivalent use case on a second store
+  - Reviewing Commons/store boundaries and planning version upgrades

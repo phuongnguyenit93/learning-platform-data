@@ -1,0 +1,327 @@
+menu:
+- level1: 1. Secrets Overview
+  level2:
+  - 1.1. What a Secret Is and Why Full Lifecycle Management Matters
+  - 1.2. Secrets vs. Public Config, Identities, and Sensitive Data
+  - 1.3. Passwords, API Keys, Connection Strings, Private Keys, and Signing Secrets
+  - 1.4. Secret Values vs. Identifiers, Paths, and Metadata
+  - 1.5. Relationships Among Secrets, Credentials, Tokens, and Certificates
+  - 1.6. Static Secrets, Dynamic Secrets, and Short-Lived Credentials
+  - '1.7. Roles: Owner, Issuer, Secret Store, and Consumer'
+  - 1.8. Path from Creation to Use, Rotation, Revocation, and Destruction
+- level1: 2. Threat Model
+  level2:
+  - 2.1. Secret Theft from Source Code, Config Files, and Version History
+  - 2.2. Leaks via Logs, Command Lines, Environment Variables, and Error Reports
+  - 2.3. Compromise of App Hosts, Developer Workstations, and CI/CD Jobs
+  - 2.4. Abuse of Secret Read Access and Unauthorized Insider Access
+  - 2.5. Shared Secrets, Overly Broad Privileges, and Exposure Blast Radius
+  - 2.6. Service Outages from Expired Secrets or Broken Rotations
+  - 2.7. Store Spoofing, Value Poisoning, and Metadata Tampering
+  - 2.8. Lingering Credentials After User or Service Offboarding
+  - 2.9. Identifying Assets, Trust Boundaries, and Attack Paths
+- level1: 3. Lifecycle Model
+  level2:
+  - '3.1. States: Created, Active, Pending Rotation, Expired, Revoked, and Destroyed'
+  - 3.2. State Transitions and Completion Criteria for Each Stage
+  - 3.3. Root Secrets, Versions, Copies, and Derived Secrets
+  - 3.4. Expiration vs. Disablement, Revocation, Soft Delete, and Destruction
+  - 3.5. Secret Flow from Issuer to Verifier and Consumer
+  - 3.6. Store State vs. Actual Validity at the Target System
+  - 3.7. Creation Time, Activation Time, Last Used, and Maximum TTL
+  - 3.8. Owners and Responsibilities at Every Lifecycle Step
+  - 3.9. Designing Observable and Idempotent State Transitions
+- level1: 4. Inventory and Discovery
+  level2:
+  - 4.1. Building a Secret Inventory by App, Environment, and Target
+  - 4.2. Discovering Secrets in Repos, Configs, Hosts, and Cloud Services
+  - 4.3. Tracking Copies, Consumers, and Dependency Relationships
+  - 4.4. Identifying Unowned, Unused, and Long-Lived Secrets
+  - 4.5. Classifying by Privilege, Sensitivity, and Blast Radius
+  - 4.6. Collecting Metadata Without Storing Secret Values in the Catalog
+  - 4.7. Stable Identifiers, Labels, Paths, and Naming Conventions
+  - 4.8. Validating Discovery Findings and Handling False Positives
+  - 4.9. Keeping the Inventory Updated Across System and Team Changes
+- level1: 5. Policy and Ownership
+  level2:
+  - 5.1. Defining Business Owners, Operators, and Consumers
+  - 5.2. Specifying Allowed Secret Types and Approved Storage
+  - 5.3. Least Privilege, Separation of Duties, and No Shared Secrets
+  - 5.4. Lifetime, Rotation, and Revocation Policies
+  - 5.5. Separating Secrets Across Dev, Test, and Production
+  - 5.6. Approval Workflows, Temporary Grants, and Break-Glass Access
+  - 5.7. Managing Exceptions with Expiration, Justification, and Mitigations
+  - 5.8. Onboarding, Handover, and Decommissioning Criteria
+- level1: 6. Secret Generation
+  level2:
+  - 6.1. Cryptographic Randomness and Unpredictability Requirements
+  - 6.2. Length, Character Sets, and Target System Constraints
+  - 6.3. Generating Independently per App, Environment, and Privilege Scope
+  - 6.4. Avoiding Default, Predictable, and Reused Secrets
+  - 6.5. Generating in the Secret Store, Target System, or Hardware Module
+  - 6.6. Protecting Values at Creation and Limiting Visibility
+  - 6.7. Handling Partial Creation Failures, Collisions, and Retries
+  - 6.8. Attaching Metadata, Ownership, and Expiration at Creation
+  - 6.9. Verifying Secret Acceptance Without Exposing Values in Evidence
+- level1: 7. Trust Bootstrapping
+  level2:
+  - 7.1. The Secret Zero Problem for Accessing a Secret Store
+  - 7.2. Preferring Platform and Workload Identities When Possible
+  - 7.3. Binding Identity Between Runtime Platforms and Secret Stores
+  - 7.4. Attesting the Execution Environment Before Issuing Secrets
+  - 7.5. One-Time Registration Tokens and Short-Lived Bootstrap Credentials
+  - 7.6. Preventing Replay, Token Theft, and Cross-Environment Reuse
+  - 7.7. Bootstrapping Hosts, Containers, Automation Jobs, and Edge Devices
+  - 7.8. Handling New Hosts, Rebuilds, and Post-Failure Recovery
+  - 7.9. Revoking or Expiring Bootstrap Credentials After Setup
+- level1: 8. Management Architecture
+  level2:
+  - '8.1. Components: Secret Store, Issuer, Rotator, and Consumers'
+  - 8.2. Separating the Control Plane from the App Read Path
+  - 8.3. Centralized, Distributed, and Federated Store Topologies
+  - 8.4. Boundaries Among Secret Manager, Vault, KMS, and HSM
+  - 8.5. Partitioning by Organization, App, Environment, and Region
+  - 8.6. Integrating with External Issuers and Verifiers
+  - 8.7. Versioning, Current-Version Labels, and Stage Transitions
+  - 8.8. Eliminating Single Points of Failure and Limiting Admin Blast Radius
+  - 8.9. Selecting Solutions by Integration Fit and Operational Needs
+- level1: 9. Storage and Protection
+  level2:
+  - 9.1. Encrypting Secrets at Rest and Protecting Encryption Keys
+  - 9.2. Envelope Encryption and Separating Data Read from Key Use
+  - 9.3. Protecting Store Configs, Metadata, and Access Policies
+  - 9.4. Minimizing Plaintext on Disk and in Temporary Memory
+  - 9.5. Controlling Snapshots, Swap Files, Dumps, and Backups
+  - 9.6. Integrity, Origin Authentication, and Tamper Detection
+  - 9.7. Isolating Tenants, Environments, and Trust Domains
+  - 9.8. Root Key Management, Unsealing, and Recovery Responsibilities
+  - 9.9. Limits of Encryption Once Apps or Operators Have Read Access
+- level1: 10. Identity and Authorization
+  level2:
+  - 10.1. Authenticating Users, Apps, and Automation to the Secret Store
+  - 10.2. Authorizing by App, Path, Action, and Environment
+  - 10.3. Metadata View vs. Value Read vs. Create, Update, and Revoke
+  - 10.4. Binding Access to Service Identities Instead of Shared Host Identities
+  - 10.5. Conditions by Time, Network, Device Posture, and Risk
+  - 10.6. Scoping Rotator Privileges in Both the Store and Target System
+  - 10.7. Preventing Escalation via Policy Edits or Secret Overwrites
+  - 10.8. Just-in-Time, Time-Bounded Access and Sensitive Approvals
+  - 10.9. Access Reviews and Revoking Privileges on Role or System Changes
+- level1: 11. Secret Distribution
+  level2:
+  - 11.1. Pull vs. Push Secret Distribution Models
+  - 11.2. Distributing via APIs, Agents, Sidecars, and Mounted Files
+  - 11.3. End-to-End Authentication and Encrypted Delivery Channels
+  - 11.4. Limiting Recipients, Distribution Scope, and Copy Count
+  - 11.5. Just-in-Time Injection vs. Baking into Deployment Artifacts
+  - 11.6. Temp Files, File Permissions, and Post-Use Cleanup
+  - '11.7. Environment Variables: Pros, Limitations, and Leak Surfaces'
+  - 11.8. Version Change Notifications and Safe Reload Mechanisms
+  - 11.9. Handling Failed Deliveries, Retries, and Consumer Disconnects
+- level1: 12. Runtime Usage
+  level2:
+  - 12.1. Fetching at Startup vs. On-Demand and Their Trade-Offs
+  - 12.2. Limiting How Long Secrets Stay in Memory
+  - 12.3. Avoiding Copying, Displaying, or Leaking Values in Errors
+  - 12.4. Encapsulating Usage Instead of Broadly Exposing Raw Values
+  - 12.5. Reloading Credentials Inside Running Processes
+  - 12.6. Interaction with Connection Pools, Sessions, and Long-Lived Links
+  - 12.7. Managing Secret Caches by TTL and Version
+  - 12.8. Concurrency Control When Multiple Threads Fetch New Secrets
+  - 12.9. Handling Auth and Store Failures Without Retry Storms
+  - 12.10. Memory-Zeroing Limitations Across Different Runtimes
+- level1: 13. Dynamic Secrets and Leases
+  level2:
+  - 13.1. Issuing Unique Credentials per Consumer or Session
+  - 13.2. Leases, Validity Windows, and Maximum TTLs
+  - 13.3. Renewing a Lease vs. Issuing Fresh Credentials
+  - 13.4. Automatic Revocation at the Target When a Lease Expires
+  - 13.5. Tying Leases to Requester Identity and Access Sessions
+  - 13.6. Short-Lived Credentials for Databases and Cloud Services
+  - 13.7. Constraining the Privileges of Dynamic Secret Issuer Accounts
+  - 13.8. Cleaning Up Orphaned Credentials When Revocation Fails
+  - 13.9. Handling Clock Skew, Restarts, and Network Loss on Renewal
+- level1: 14. Rotation Design
+  level2:
+  - 14.1. Rotation Goals and Risks Rotation Alone Cannot Solve
+  - 14.2. Scheduled, Event-Driven, and Suspected-Compromise Rotation
+  - 14.3. Rotating a Value vs. Revoking the Old Value
+  - 14.4. Single-Credential vs. Dual-Credential Alternating Rotation
+  - 14.5. Grace Windows Supporting Both Old and New Versions
+  - 14.6. Ordering Updates Across Target, Store, and Consumers
+  - 14.7. Success Criteria, Timeouts, and Cutover Evidence
+  - 14.8. Rate Limits, Load Impact, and Staggered Rotation Schedules
+  - 14.9. Rollback Plans and Why Compromised Secrets Cannot Roll Back
+  - 14.10. Handling Targets That Support Only One Active Secret
+- level1: 15. Rotation Operations
+  level2:
+  - 15.1. Verifying Permissions, Connectivity, and Dependencies Pre-Rotation
+  - 15.2. Generating the New Version and Applying It at the Target
+  - 15.3. Testing the New Credential with a Least-Privilege Probe
+  - 15.4. Staged Rollout and Tracking Consumer Adoption
+  - 15.5. Refreshing Connection Pools, Processes, and Long-Lived Sessions
+  - 15.6. Confirming Zero Dependency on the Old Value Before Revoking
+  - 15.7. Concurrency Locking to Prevent Overlapping Rotations
+  - 15.8. Safe Retries After Failures at Any Step
+  - 15.9. Reconciling Version Drift Across Store, Target, and Apps
+  - 15.10. Alerting on Overdue Rotations and Confirming Completion
+- level1: 16. Revocation and Expiration
+  level2:
+  - '16.1. Revocation Triggers: Exposure, Role Change, Shutdown, and Offboarding'
+  - 16.2. Disabling at the Verifier Rather Than Just Deleting from the Store
+  - 16.3. Invalidating Sessions, Tokens, and Connections Derived from Old Secrets
+  - 16.4. Propagation Delays, Caches, and Residual Access Windows
+  - 16.5. Reversible Disablement vs. Irreversible Revocation
+  - 16.6. Revoking Shared Secrets While Containing Service Disruption
+  - 16.7. Revoking by Identity, Secret Group, or Entire Environment
+  - 16.8. Compensating for Targets Without Immediate Revocation
+  - 16.9. Verifying Old Secrets Fail with Negative Rejection Tests
+- level1: 17. Retirement and Destruction
+  level2:
+  - 17.1. Confirming No Valid Consumers or Dependencies Remain
+  - 17.2. Marking Deprecated and Blocking New Dependencies
+  - 17.3. Removing Copies from Configs, Deployments, and Intermediate Stores
+  - 17.4. Soft Deletion, Recovery Windows, and Permanent Destruction
+  - 17.5. Handling Immutable Version Histories, Backups, and Snapshots
+  - 17.6. Data Deletion vs. Cryptographic Erasure Where Supported
+  - 17.7. Retaining Audit Evidence Without Retaining Secret Values
+  - 17.8. Removing Identities, Permissions, and Automation Linked to the Secret
+  - 17.9. Verifying Retirement After Service, Account, or Environment Deletion
+- level1: 18. Source Code and CI/CD
+  level2:
+  - 18.1. Preventing Secrets in Source Code, Templates, and Tracked Files
+  - 18.2. Scanning Pre-Commit, on Pull Requests, and Across Repo History
+  - 18.3. Revoking or Rotating Committed Secrets Before Rewriting History
+  - 18.4. Issuing Short-Lived Workload Identities for Build and Deploy Jobs
+  - 18.5. Scoping Secrets by Repository, Branch, Environment, and Job
+  - 18.6. Guarding Against Untrusted Pull Requests and Third-Party Actions
+  - 18.7. Preventing Leaks in Command Output, Artifacts, Caches, and Test Reports
+  - 18.8. Restricting Runner Privileges and Cleaning Up Post-Job
+  - 18.9. Gating Production Secret Access in Deployment Pipelines
+  - 18.10. Limitations of Automatic Secret Masking in CI/CD Logs
+- level1: 19. Infrastructure and Configuration
+  level2:
+  - 19.1. Secrets in Infrastructure-as-Code Tools and State Files
+  - 19.2. Referencing Secrets by Identifier Instead of Copying Values
+  - 19.3. Managing Deployment Configs, Parameters, and Immutable Artifacts
+  - 19.4. Secrets in Container Images, Image Layers, and Build History
+  - 19.5. Distribution in Containers and Orchestration Platforms
+  - 19.6. Controlling Mounts, File Permissions, Namespaces, and Run-As Accounts
+  - 19.7. Refreshing Secrets Without Stale Configs Reverting Them
+  - 19.8. Securing Configuration Management Tools and Automation Accounts
+  - 19.9. Reconciling Drift Across Declarative Configs, Stores, and Runtime
+- level1: 20. People and Development Environments
+  level2:
+  - 20.1. Team Secret Managers and Never Sharing Secrets Over Chat
+  - 20.2. Individual Identities Over Shared Accounts When Supported
+  - 20.3. Separating Test Data and Secrets from Production
+  - 20.4. Local Config Files, Shell History, and Credential Helpers
+  - 20.5. Developer Workstations, IDEs, Extensions, and Coding Assistants
+  - 20.6. Audited, Approved Temporary Access for Debugging
+  - 20.7. One-Time Secret Sharing and Limits of Expiring Links
+  - 20.8. Handling Clipboards, Screenshots, and Support Recordings
+  - 20.9. Revoking Access and Secrets on Role Transfer, Lost Devices, or Exit
+- level1: 21. Logging and Leak Prevention
+  level2:
+  - 21.1. Logging Events and Secret Identifiers Instead of Values
+  - 21.2. Redacting at the Source Before Shipping to Log Collectors
+  - 21.3. Filtering Headers, Connection Strings, Query Params, and Errors
+  - 21.4. Protecting Stack Traces, Core Dumps, Heap Dumps, and Debuggers
+  - 21.5. Detecting Leaks in Logs, Artifacts, and Telemetry
+  - 21.6. Limits of Pattern Matching on Encoded or Transformed Secrets
+  - 21.7. Controlling Log Read, Export, and Retention Permissions
+  - 21.8. Remediating Logs Containing Secrets While Preserving Evidence
+  - 21.9. Verifying Redaction Filters Preserve Diagnostic Utility
+- level1: 22. Auditing and Monitoring
+  level2:
+  - 22.1. Auditing Who Created, Read, Updated, Rotated, and Revoked Secrets
+  - 22.2. Correlating Reads with Identity, App, Version, and Purpose
+  - 22.3. Detecting Bulk Reads, Anomalous Access, and Post-Retirement Use
+  - 22.4. Monitoring Overdue Secrets, Failed Rotations, and Unrevoked Leases
+  - 22.5. Monitoring Policy Changes, Admin Accounts, and Audit Controls
+  - 22.6. Protecting Audit Log Integrity, Timestamps, and Continuity
+  - 22.7. Measuring Inventory Coverage, Static Ratio, and Unmanaged Copies
+  - 22.8. Measuring Revocation Time, Rotation Time, and Update Success
+  - 22.9. Reviewing Permissions and Exporting Evidence Without Secret Values
+- level1: 23. Availability and Recovery
+  level2:
+  - 23.1. Assessing Impact When Secret Stores or Issuers Are Unavailable
+  - 23.2. Redundancy, Replication, and Cross-Region Consistency Choices
+  - 23.3. Bounding Cached Secret Use During Store Outages
+  - 23.4. Availability vs. Blocking Revoked Credentials Trade-Offs
+  - 23.5. Avoiding Circular Dependencies Between Stores and Core Systems
+  - 23.6. Controlling Retries, Timeouts, and Thundering Herds
+  - 23.7. Backing Up Configs, Encrypted Data, Policies, and Recovery Material
+  - 23.8. Restoring from Backups Without Resurrecting Revoked Secrets
+  - 23.9. Running Recovery Drills and Verifying Target Permissions
+  - 23.10. Controlled Break-Glass Access and Post-Use Review
+- level1: 24. Secret Exposure Incident Response
+  level2:
+  - 24.1. Confirming Secret Type, Privilege Scope, and Exposure Extent
+  - 24.2. Containing the Leak and Stopping Further Propagation
+  - 24.3. Prioritizing Revocation or Rotation by Risk and Impact
+  - 24.4. Hunting for Abuse Since Earliest Possible Exposure
+  - 24.5. Invalidating Active Tokens, Sessions, and Derived Secrets
+  - 24.6. Coordinating Updates Across Consumers and Monitoring Impact
+  - 24.7. Responding When Admin Accounts or Secret Stores Are Compromised
+  - 24.8. Preserving Evidence and Purging Unauthorized Copies
+  - 24.9. Confirming Zero Use of Old Values and Ongoing Monitoring
+  - 24.10. Root-Cause Analysis and Preventive Controls
+- level1: 25. System-Specific Secrets
+  level2:
+  - 25.1. Database Passwords and Rotating with Connection Pools
+  - 25.2. Partner API Keys with Key-Count Limits and Transition Windows
+  - 25.3. Cloud Credentials and Choosing Ephemeral Identities
+  - 25.4. Legacy Service Accounts and Hard-to-Change Dependencies
+  - 25.5. Certificate Private Keys, Renewal, and Identity Protection
+  - 25.6. Token Signing Keys with Multi-Key Verification Windows
+  - '25.7. Webhook and HMAC Secrets: Verification, Replay Defense, and Rotation'
+  - 25.8. Device Admin Passwords and Emergency Break-Glass Accounts
+  - '25.9. Data Encryption Secrets: Rotating Access Credentials vs. Data Keys'
+- level1: 26. Lifecycle Testing
+  level2:
+  - 26.1. Testing Create, Read, Update, Rotate, Expire, and Revoke
+  - 26.2. Negative Access Tests by Identity, Environment, and Action
+  - 26.3. Verifying Secrets Never Appear in Logs or Artifacts
+  - 26.4. Fault Injection at Every Step of Rotation
+  - 26.5. Concurrency, Retry, and Mid-Process Restart Testing
+  - 26.6. Testing Old and New Versions During Overlap Windows
+  - 26.7. Testing Store Outages, Network Loss, Clock Skew, and Failed Renewals
+  - 26.8. Emergency Revocation Drills and Measuring Residual Access
+  - 26.9. Testing Backups, Restores, and Orphaned Credential Cleanup
+  - 26.10. Acceptance Criteria Based on Real Target-System Behavior
+- level1: 27. Migration and Operations
+  level2:
+  - 27.1. Assessing Current State and Prioritizing High-Risk Secrets
+  - 27.2. Onboarding Existing Secrets Without Creating Extra Copies
+  - 27.3. Migrating from Static Configs to References and Dynamic Identities
+  - 27.4. Phased App Rollouts with Telemetry and Rollback Paths
+  - 27.5. Standardizing Integration Contracts and App Team Ownership
+  - 27.6. Managing Quotas, Read/Issuance Costs, and Rotation Load
+  - 27.7. Vendor Evaluation, Metadata Export, and Store Portability
+  - 27.8. Day-to-Day Operations and Time-Bounded Exception Handling
+  - 27.9. Long-Term Secret Reduction and Eliminating Unnecessary Credentials
+- level1: 28. Common Pitfalls
+  level2:
+  - 28.1. Assuming Storing a Secret Completes Lifecycle Management
+  - 28.2. Deleting from the Store Without Disabling at the Target
+  - 28.3. Updating the Store Before the Target Accepts the New Value
+  - 28.4. Revoking the Old Version Before Consumers Cut Over
+  - 28.5. Sharing One Secret Across Multiple Apps or Environments
+  - 28.6. Storing Secrets in Images, State Files, or Logged Variables
+  - 28.7. Assuming At-Rest Encryption or Log Masking Prevents All Leaks
+  - 28.8. Unbounded Caching and Restoring Expired or Revoked Secrets
+  - 28.9. Over-Privileged Rotators and Long-Lived Root Issuer Secrets
+  - 28.10. Scheduled Rotation Without Verification or Breach Response
+- level1: 29. Scenarios and Hands-On Practice
+  level2:
+  - 29.1. Build a Secret Inventory and Storage/Consumer/Verifier Map
+  - 29.2. Design Lifecycle States and a Responsibility Matrix for an App
+  - 29.3. Author Least-Privilege Read and Admin Policies
+  - 29.4. Simulate Dynamic Secret Issuance with TTLs and Auto-Revocation
+  - 29.5. Design Zero-Downtime Rotation Across Multiple App Replicas
+  - 29.6. Handle a Disconnected Consumer During a Secret Rotation
+  - 29.7. Drill an Exposed Repo API Key and Verify Old Value Rejection
+  - 29.8. Restore a Store from Backup and Reconcile Target Validity
+  - 29.9. Decommission a Service and Purge All Privileges, Secrets, and Links
+  - 29.10. Finalize Architecture Docs, Acceptance Criteria, and Ops Metrics

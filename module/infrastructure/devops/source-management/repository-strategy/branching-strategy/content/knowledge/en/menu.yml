@@ -1,0 +1,260 @@
+menu:
+- level1: Overview
+  level2:
+  - What a Branching Strategy Is and What Coordination Problems It Solves
+  - Distinguishing Git's Branch Mechanism from a Team's Branching Workflow
+  - Relationships Among Branches, CI, Releases, and Deployments
+  - Costs of Delayed Integration and Maintaining Parallel Development Lines
+  - Distinguishing Branching Strategy, Merge Strategy, and Repository Strategy
+  - Why No Single Branching Model Is Optimal for Every Product
+  - Roadmap from Reading Git History to Selecting and Operating a Strategy
+- level1: Git Foundations
+  level2:
+  - Branches as Pointers to Commits Rather Than Full Repository Copies
+  - Reading the Commit Graph, Parent Links, and Branch Points
+  - Role of HEAD, Local Branches, and Remote-Tracking Branches
+  - Distinguishing Default, Main Integration, and Release Branches
+  - Distinguishing Moving Branch Pointers from Immutable Version Tags
+  - Identifying Diverged Branches and Merge-Base Common Ancestors
+  - Distinguishing Uncommitted Changes from Branch History
+  - Understanding Scope of fetch, push, and Remote Reference Updates
+- level1: Requirements and Constraints
+  level2:
+  - Defining Target Integration, Release, and Deployment Cadences
+  - Distinguishing Single-Version SaaS Products from Multi-Version Supported Software
+  - Assessing Automated Test Coverage and CI Reliability
+  - Evaluating Review Lead Times and Cross-Team Dependencies
+  - Defining Release Stabilization Needs and Change Freeze Windows
+  - Capturing Traceability, Access Control, and Change Governance Needs
+  - Estimating Branch Maintenance Cost Across the Product Lifecycle
+- level1: Branch Lifecycle
+  level2:
+  - Choosing the Right Base Commit or Branch for the Task
+  - Defining Clear Purpose, Scope, and Ownership for Each Branch
+  - Naming Branches Clearly and Linking Them to Work Items
+  - Keeping Branches Focused on a Single Reviewable Change
+  - Setting Expected Branch Lifespan and Integration Sync Frequency
+  - Defining Merge-Readiness Criteria
+  - Deleting Merged Branches While Retaining History and Review Context
+  - Handling Abandoned, Experimental, and Unowned Branches
+- level1: Merge Strategies
+  level2:
+  - Fast-Forward Merges and When No Merge Commit Is Needed
+  - Merge Commits and Preserving Explicit Parent History
+  - Squash Merges and Their Impact on History Granularity
+  - Rebasing Commits onto a Fresh Base
+  - Distinguishing Local Rebase from Platform Rebase-and-Merge Options
+  - How Merge Methods Affect revert, bisect, and Traceability
+  - Risks of Continuing Work on a Branch Already Squashed into Target
+  - Choosing Merge Conventions for Team Needs Rather Than Graph Aesthetics
+- level1: GitHub Flow
+  level2:
+  - Role of the Default Branch and Short-Lived Change Branches
+  - Creating a Branch for a Single Independent Change
+  - Committing, Pushing, and Opening a Pull Request for Collaboration
+  - Using Draft Pull Requests for Early Feedback
+  - Code Review, Status Checks, and Resolving Review Comments
+  - Merging Once Checks Pass and Closing Out the Branch
+  - Connecting Integration Directly to Product Deployment Pipelines
+  - Limitations When Supporting Multiple Versions or Long Stabilization Phases
+- level1: Trunk-Based Development
+  level2:
+  - The Main Integration Line (Trunk) and Frequent Integration Principles
+  - Distinguishing Direct Trunk Commits from Short-Lived Feature Branches
+  - Keeping Trunk Verified and Releasable at All Times
+  - Slicing Changes into Small Independently Integrable Increments
+  - Decoupling Code Integration into Trunk from Feature Activation
+  - Using Feature Flags to Hide Unfinished Work on Trunk
+  - Role of Automated Tests and Fast Code Review Turnaround
+  - Releasing from Trunk vs. Cutting Release Branches When Required
+  - Spotting Long-Lived Branches Misleadingly Labeled as Trunk-Based
+- level1: Gitflow
+  level2:
+  - Historical Context and Goals Behind the Gitflow Model
+  - Roles of main and develop in the Original Gitflow Design
+  - 'Feature Branches: Origin, Merge Target, and Completion Criteria'
+  - 'Release Branches: Stabilizing a Release While Development Continues'
+  - 'Hotfix Branches: Patching an Already Released Production Version'
+  - Merging Changes from release and hotfix Back into Active Branches
+  - Tagging Releases and Preserving Release Milestone Traceability
+  - Distinguishing the Gitflow Workflow Model from the git-flow CLI Tool
+  - Evaluating Overhead of Multiple Long-Lived Branches and Repeated Merges
+  - Interpreting Gitflow in Context Instead of Treating It as a Mandatory Standard
+- level1: Workflow Variants
+  level2:
+  - Long-Term Support Release Branches for Actively Maintained Versions
+  - Environment Branches and Risks of Code Divergence Across Environments
+  - Organizing Development and Release Lines as Discussed in GitLab Flow
+  - Fork-Based Contribution Models and Their Impact on Branching
+  - Stacked Branches or Dependent Pull Requests and Rebase Overhead
+  - Stabilization vs. Experimental Branches Without Creating Parallel Trunks
+  - Distinguishing Intentional Purpose-Built Variants from Ad-Hoc Hybrids
+- level1: Choosing a Strategy
+  level2:
+  - Building Selection Criteria from Release Cadence and Support Model
+  - Comparing GitHub Flow, Trunk-Based Development, and Gitflow Side by Side
+  - Choosing a Workflow for High-Frequency Continuous Web Services
+  - Choosing a Workflow for Libraries or Multi-Version Software
+  - Evaluating Impact of Review Latency and CI Capacity
+  - Estimating Overhead from Merges, Multi-Branch Bug Fixes, and Onboarding
+  - Testing Candidate Strategies Against Feature, Release, and Hotfix Scenarios
+  - Recording the Decision, Assumptions, and Re-Evaluation Triggers
+  - Avoiding Decisions Based Solely on Team Size or Popularity
+- level1: Change Decomposition
+  level2:
+  - Splitting Large Requirements into Independently Verifiable Increments
+  - Distinguishing Small Valid Changes from Half-Built Changes That Break Trunk
+  - Separating Refactorings from Behavioral Changes Where Possible
+  - Reducing Cross-Branch Coupling Between Developers
+  - Using Branch by Abstraction to Replace Implementations Incrementally
+  - Managing Feature Flags, Safe Defaults, and Flag Removal Work
+  - Preserving Code and Data Compatibility Across Intermediate Steps
+  - Delivering Long-Running Initiatives Without Relying on Long-Lived Branches
+- level1: Pull Requests and Reviews
+  level2:
+  - Confirming Source and Target Branches Before Opening a Pull Request
+  - Writing Descriptions Covering Problem, Behavioral Change, and Test Evidence
+  - Keeping PR Scope Small Enough for Reviewers to Comprehend Fully
+  - Assigning Reviewers by Code Ownership and Impacted Areas
+  - Distinguishing Blocking Change Requests from Discussion or Nitpicks
+  - Managing Additional Commits Pushed After Initial Approval
+  - Recognizing Slow Reviews as a Direct Contributor to Branch Age
+  - Handling Stacked/Dependent PRs Without Out-of-Order Merges
+  - Preserving Review Discussions and Decisions After Branches Are Deleted
+- level1: Branch Synchronization
+  level2:
+  - Fetching Upstream State and Identifying Behind or Diverged Branches
+  - Updating Change Branches by Merging from the Integration Line
+  - Updating Change Branches via Rebase When Team Conventions Allow
+  - Choosing Sync Methods When Multiple Collaborators Share a Branch
+  - Understanding How Rewriting History Changes Commit Identities
+  - Coordinating Before Force-Pushing and Understanding force-with-lease Limits
+  - Avoiding Performative Syncs That Still Delay True Integration
+- level1: Integration Conflicts
+  level2:
+  - Distinguishing Textual Conflicts from Semantic Conflicts
+  - Reading Three-Way Merge Markers to Understand Conflict Origins
+  - Resolving Conflicts by Author Intent Instead of Blindly Picking One Side
+  - Re-Testing Thoroughly After Conflict Resolution or Rebase
+  - Handling Concurrent Edits to APIs, Configuration, or Data Schemas
+  - Collaborating with Original Authors When Correct Behavior Is Ambiguous
+  - Reducing Conflicts via Frequent Integration and Clear Ownership Boundaries
+  - Analyzing Chronic Conflict Hotspots to Fix Underlying Process Issues
+- level1: CI and Verification
+  level2:
+  - Running Automated Checks on Change Branches Before Integration
+  - Distinguishing Head Commit Checks from Speculative Merge-Result Checks
+  - Handling Cases Where Individual Branches Are Green Yet Their Merge Fails
+  - Using Merge Queues When Concurrent PRs Compete for the Target Branch
+  - Binding Verification Results to the Exact Commit Being Merged
+  - Defining Minimum Pre-Merge Gates vs. Post-Merge Mainline Suites
+  - Distinguishing Fast Unit Checks, Integration Tests, and Acceptance Suites
+  - Handling Flaky Tests Without Eroding Confidence in Quality Gates
+  - Restoring Broken Main Branches Quickly After Bad Integrations
+- level1: Branch Protection
+  level2:
+  - Identifying Protected Branches and Operations Requiring Controls
+  - Requiring Reviews and Mandatory Status Checks Before Merging
+  - Restricting Direct Pushes, Branch Deletions, and History Rewrites
+  - Managing Permissions for Human Users, Bots, and Automation Accounts
+  - Distinguishing Branch Protection from Environment Deployment Approvals
+  - Defining Emergency Bypass Rules While Maintaining Audit Trails
+  - Protecting CI Secrets When Running Workflows for External Forks
+  - Matching Platform Capabilities Against Actual Governance Requirements
+- level1: Releases and Environments
+  level2:
+  - Distinguishing Integrated Commits, Builds, Releases, and Deployments
+  - Using Tags and Artifact Digests to Pin Exact Deployed Versions
+  - Cutting a Release Branch from a Known Commit When Stabilization Is Needed
+  - Defining Which Changes Are Allowed During Release Stabilization
+  - Promoting the Exact Same Artifact Across Environments Instead of Rebuilding by Branch
+  - Decoupling Environment Configuration from Maintaining Duplicate Code Branches
+  - Handling Ongoing Trunk Progress While a Release Candidate Is Verified
+  - Managing End-of-Support Dates and Closing Completed Release Branches
+- level1: Hotfixes and Maintenance
+  level2:
+  - Identifying the Exact Live Commit Before Authoring a Hotfix
+  - Branching Hotfixes from the Target Version Line Requiring Repair
+  - Keeping Hotfixes Focused and Testing the Exact Blast Radius
+  - Forward-Porting Fixes Back to Trunk So Bugs Never Reappear
+  - Backporting Fixes to Older Supported Release Lines
+  - Distinguishing Cherry-Picking One Fix from Merging an Entire Branch
+  - Handling Dependencies of a Fix When Backporting to Older Codebases
+  - Tracing Equivalent Commits When One Fix Gains Multiple Hashes Across Branches
+  - Releasing Patched Versions and Reconciling All Updated Lines
+- level1: Reverting and Recovery
+  level2:
+  - Distinguishing New-Commit revert from History-Rewriting reset
+  - Choosing Safe Undo Operations on Shared Branches
+  - Specifying the Mainline Parent (-m) When Reverting a Merge Commit
+  - Impact of Reverting on Re-Integrating the Fixed Change Later
+  - Distinguishing Code Reverts from Artifact Rollbacks or Data Recovery
+  - Handling Changes That Cannot Be Undone by a Single Git Command
+  - Recovering Deleted Branch Refs While Commits Remain Reachable in Reflog
+  - Verifying Trunk and Maintenance Branches After Recovery Operations
+- level1: Teams and Repositories
+  level2:
+  - How Monorepo vs. Polyrepo Topologies Shape Branch Coordination
+  - Distinguishing Task-Scoped Branches from Fixed Per-Team Branches
+  - Coordinating Changes Spanning Multiple Modules Within One Repo
+  - Coordinating Cross-Repo Contract Changes Without Relying on Matching Branch Names
+  - Preventing Teams from Maintaining Isolated Long-Lived Integration Branches
+  - Structuring External Contributions via Forks and Maintainer Workflows
+  - Using Git Worktrees for Parallel Local Work Without Bypassing Integration
+- level1: Process Operations
+  level2:
+  - Writing Branching Conventions That Are Clear and Consistently Followed
+  - Clarifying Ownership for Syncing, Reviewing, Merging, and Pruning Branches
+  - Tracking Branch Age, Open Branch Counts, and Review Wait Times
+  - Measuring Cycle Time from Branch Creation to Merge and Release
+  - Analyzing Conflict Rates, CI Failure Rates, and Multi-Branch Fix Overhead
+  - Using Workflow Metrics to Find Bottlenecks Rather Than Arbitrary Quotas
+  - Automating Stale-Branch Reminders and Safe Branch Cleanup
+  - Re-Evaluating the Strategy When Release Cadence or Support Needs Shift
+- level1: Transitioning Strategies
+  level2:
+  - Auditing Existing Branches and Actual Observed Merge Flows
+  - Defining Transition Goals and Prerequisites for the New Workflow
+  - Strengthening CI, Testing, and Work Slicing Before Reducing Long-Lived Branches
+  - Mapping Currently Supported Versions and Unmerged Work-in-Progress
+  - Piloting the New Workflow in a Narrow Scope and Measuring Outcomes
+  - Defining Cutover Rules for Closing Legacy Branches and Starting New Conventions
+  - Updating Branch Protections, CI Triggers, and Team Collaboration Docs
+  - Reviewing Post-Transition Behavior Instead of Merely Renaming Branches
+- level1: Java Scenarios
+  level2:
+  - Sequencing API and Implementation Changes in Java Libraries into Compatible Steps
+  - Coordinating Spring Boot Application Code with Database Schema Migrations
+  - Verifying Speculative Merges Using Gradle or Maven Builds and Test Suites
+  - Maintaining Release Lines for Libraries with Multiple Active Consumer Versions
+  - Backporting Fixes Without Accidentally Introducing Newer JDK Requirements
+  - Reconciling Git Tags, Library Versions, and Published Maven/Gradle Artifacts
+  - Using Feature Flags or Abstraction Layers Instead of Long-Lived Branches in Java
+- level1: Common Mistakes
+  level2:
+  - Equating Having Many Branches with Having a Clear Coordination Strategy
+  - Treating Gitflow as Mandatory for Every Software Product
+  - Assuming Trunk-Based Development Forbids Any Short-Lived Branches
+  - Letting Feature Branches Age and Deferring All Integration Pain to the End
+  - Treating a Branch Named production as Proof of What Is Actually Running
+  - Assuming a Clean Textual Merge Guarantees Correct Runtime Behavior
+  - Rewriting Shared Branch History Without Team Coordination
+  - Shipping a Hotfix to Production While Forgetting Trunk or Maintenance Lines
+  - Using Environment Branches to Mask Unmanaged Artifacts and Config
+  - Adding Excessive Approval Gates That Slow Integration Without Verifying Quality
+- level1: Hands-On Practice
+  level2:
+  - 'Foundations Drill: Reading a Commit Graph and Identifying Divergence Points'
+  - 'Lifecycle Drill: Creating, Reviewing, Merging, and Deleting a Change Branch'
+  - 'History Drill: Comparing Merge Commits, Squashes, and Rebases on a Sandbox Repo'
+  - 'GitHub Flow Drill: Driving a Small Change Through a Pull Request and CI'
+  - 'Trunk-Based Drill: Slicing a Large Feature into Independently Integrable Steps'
+  - 'Gitflow Drill: Tracing Feature, Release, and Hotfix Branches on the Commit Graph'
+  - 'Conflict Drill: Resolving Textual Conflicts and Catching Semantic Bugs'
+  - 'Hotfix Drill: Applying a Fix Across Two Actively Supported Release Lines'
+  - 'Recovery Drill: Reverting a Faulty Change and Safely Re-Integrating the Fix'
+  - 'CI Drill: Reproducing Two Green Branches Whose Combined Merge Fails Tests'
+  - 'Selection Drill: Proposing a Strategy Based on Release Needs and Team Capability'
+  - 'Capstone Drill: Authoring a Complete Branching Policy with Release, Maintenance, and Verification Flows'
+  - Self-Assessment Criteria for Integration Speed, Traceability, and Maintenance Cost
+  - Review Questions and Scenarios on Explaining Branching Strategy Trade-Offs

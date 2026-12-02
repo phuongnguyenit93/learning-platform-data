@@ -1,0 +1,296 @@
+menu:
+- level1: Overview
+  level2:
+  - What Behavior-Driven Development (BDD) is and the problems it solves
+  - Origins of BDD and the goal of building shared understanding
+  - Relationship among BDD, TDD, ATDD, and Specification by Example
+  - Roles of conversations, concrete examples, and executable specs
+  - The three practices of discovery, formulation, and automation
+  - Connecting business value, system behavior, and software delivery
+  - Where BDD applies and common misconceptions about it
+  - Prerequisites and learning roadmap for BDD
+- level1: Behavior-Driven Mindset
+  level2:
+  - Observable system behavior and clear system responsibilities
+  - Distinguishing business outcomes from implementation details
+  - Framing behavior through context, events, and expected outcomes
+  - Business rules and illustrative concrete examples
+  - Ubiquitous language and precise term meanings within each domain
+  - Defining system boundaries from the user's perspective
+  - Using concrete examples to uncover gaps in shared understanding
+  - Acceptance criteria and verifiable evidence of expected behavior
+- level1: Collaboration
+  level2:
+  - The Three Amigos across business, development, and testing
+  - Roles of product owners and domain experts in collaboration
+  - Responsibilities of developers and testers in shared discovery
+  - Bringing in ops, security, and UX perspectives when needed
+  - Creating psychological safety to surface assumptions and questions
+  - Aligning on domain terms, rules, and expected outcomes
+  - Facilitating workshops when disagreements or gaps arise
+  - Assigning follow-up owners for open questions and decisions
+- level1: Discovery
+  level2:
+  - Goals of structured discovery before starting implementation
+  - Preparing user stories and relevant business context beforehand
+  - Identifying target stakeholders and expected business outcomes
+  - Running focused discovery sessions with clear scope and timeboxes
+  - Testing each participant's understanding through concrete examples
+  - Uncovering hidden rules, edge-case exceptions, and assumptions
+  - Splitting oversized stories into independently deliverable slices
+  - Recording open questions and confirming readiness for development
+- level1: Example Mapping
+  level2:
+  - Role of Example Mapping in structured discovery workshops
+  - Separating stories, business rules, examples, and open questions
+  - Organizing cards and mapping relationships across groups
+  - Linking each concrete example to the rule it illustrates
+  - Spotting rules without examples and examples lacking clear intent
+  - Recognizing oversized scope directly from map density
+  - Resolving edge cases, conflicting rules, and open questions
+  - Turning map outcomes into scoped backlog items and next actions
+  - Deciding what is ready to formulate vs what needs further spike
+- level1: Example Design
+  level2:
+  - Selecting representative examples for every business rule
+  - Covering nominal success paths and alternative outcomes
+  - Selecting boundary values, equivalence classes, and invalid cases
+  - Designing examples for state transitions and domain lifecycles
+  - Designing examples for roles, permissions, and access rules
+  - Distinguishing distinct rules from data variations of one rule
+  - Choosing meaningful domain values and removing incidental noise
+  - Representing dates, currencies, and rounding rules accurately
+  - Evaluating example coverage against business risk and value
+  - Capping example counts to keep specifications readable and maintainable
+- level1: Formulation
+  level2:
+  - Formulation and expressing shared understanding clearly
+  - Turning examples into clear, verifiable specifications
+  - Naming scenarios after observable behavior and domain intent
+  - Writing minimal context and naming actors when meaningful
+  - Expressing a single key trigger event and its related outcomes
+  - Choosing detail levels suited to business stakeholders
+  - Distinguishing behavioral specs from step-by-step UI scripts
+  - Reviewing formulated specs with stakeholders before automation
+  - Choosing prose, example tables, or Gherkin based on need
+- level1: Gherkin
+  level2:
+  - Feature files and top-level Feature structure
+  - Using the Rule keyword to group scenarios by business rule
+  - Scenario, Example, and writing descriptive scenario titles
+  - Using Given steps to establish initial business context
+  - Using When steps to describe the primary action or event
+  - Using Then steps to assert observable business outcomes
+  - Chaining steps cleanly with And and But
+  - Sharing common setup context cleanly with Background
+  - Parameterizing rules with Scenario Outline and Examples tables
+  - Passing structured blocks with Data Tables and Doc Strings
+  - Organizing metadata with tags, comments, and narrative text
+  - Gherkin localization keywords and writing domain-native specs
+- level1: Scenario Data
+  level2:
+  - Distinguishing step Data Tables from Scenario Outline Examples
+  - Parameterizing examples while keeping underlying rules clear
+  - Using explicit, readable, and semantically meaningful test data
+  - Representing objects, collections, and multiline text payloads
+  - Mapping Data Tables and Doc Strings into typed domain objects
+  - Handling blank cells, missing values, and special characters
+  - Handling dates, times, time zones, and decimal values consistently
+  - Designing isolated scenario data for independent execution
+  - Avoiding sensitive PII and dependencies on production datasets
+- level1: Specification Organization
+  level2:
+  - Grouping feature files by business capability and rules
+  - Splitting Feature files into cohesive, digestible scopes
+  - Conventions for feature filenames, scenario names, and glossary terms
+  - Organizing tags cleanly by functional area and execution purpose
+  - Separating documentation structure from test-suite selection
+  - Managing shared domain concepts across bounded contexts
+  - Linking specs to backlog items and acceptance criteria
+  - Reviewing specification changes alongside code in version control
+- level1: The BDD Cycle
+  level2:
+  - Running discovery, formulation, and automation in small slices
+  - Starting implementation from agreed concrete examples
+  - Writing a failing acceptance test for missing behavior
+  - Developing outside-in driven by behavioral contracts
+  - Pairing the outer BDD loop with inner TDD unit cycles
+  - Implementing just enough application code to satisfy the example
+  - Refactoring specs, glue code, and production code continuously
+  - Returning to discovery whenever new domain ambiguities surface
+  - Confirming behavior and feeding insights into the next slice
+- level1: Automation Strategy
+  level2:
+  - Role of automation in fast feedback and living documentation
+  - Selecting high-value examples worth automating as regression checks
+  - Targeting domain, service, API, or UI layers appropriately
+  - Balancing execution speed, reliability, and behavioral coverage
+  - Layering specifications, step glue, and system driver classes
+  - Decoupling domain phrasing from underlying automation tools
+  - Designing assertions around observable behavioral contracts
+  - Combining automated checks with exploratory testing and review
+  - Choosing automation tooling matched to stack and team skills
+- level1: Cucumber-JVM Setup
+  level2:
+  - Roles of Gherkin specs, Cucumber runner, and application code
+  - Setting up Cucumber-JVM in Maven and Gradle Java projects
+  - Aligning Cucumber module versions via BOMs and dependency rules
+  - Structuring feature files, glue packages, and test resources
+  - Executing Cucumber suites with the JUnit Platform Engine
+  - Configuring suites, feature paths, and glue package filters
+  - Filtering execution with tag expressions and runtime options
+  - Running Cucumber from IDEs, CLI, and build pipelines
+  - Troubleshooting discovery issues and verifying matched scenarios
+- level1: Step Definitions
+  level2:
+  - Mapping Gherkin step text to Java step-definition methods
+  - Using Cucumber Expressions and regular expressions cleanly
+  - Using built-in parameter types like int, float, and string
+  - Registering custom ParameterTypes for domain concepts
+  - Transforming Data Tables and Doc Strings with custom converters
+  - Handling undefined, pending, and ambiguous step definitions
+  - How Cucumber matches step text independently of step keywords
+  - Organizing step definitions by domain and keeping methods lean
+  - Sharing helper logic without obscuring step intent
+  - Writing expressive assertions with clear failure diagnostics
+- level1: State and Hooks
+  level2:
+  - Scenario execution lifecycle and glue-instance creation
+  - Sharing context data safely between steps in one scenario
+  - Isolating scenario state cleanly between consecutive runs
+  - Injecting helpers and drivers via dependency injection
+  - Using Before, After, BeforeStep, and AfterStep lifecycle hooks
+  - Scoping hooks with tag expressions and explicit ordering
+  - Distinguishing technical test hooks from business Given steps
+  - Capturing failure evidence and cleaning up resources in After hooks
+  - Avoiding static state, ordering coupling, and shared globals
+  - Keeping shared resources thread-safe under parallel execution
+- level1: Java and Spring Integration
+  level2:
+  - Designing test support drivers and scenario context objects
+  - Using AssertJ and expressive assertion libraries in steps
+  - Integrating Cucumber and Spring with cucumber-spring
+  - Configuring Spring test contexts via CucumberContextConfiguration
+  - Scoping scenario-specific beans with @ScenarioScope
+  - Choosing in-process tests vs live servlet server tests
+  - Using Spring test profiles and replacing external dependencies
+  - Managing database state, transactions, and HTTP boundaries
+  - Managing startup cost and reusing Spring TestContext safely
+- level1: Domain and API Testing
+  level2:
+  - Automating specs directly against domain services when fitting
+  - Testing service behavior across HTTP with explicit contracts
+  - Setting up test identities, permissions, and input state cleanly
+  - Expressing domain requests independently of JSON or wire formats
+  - Verifying success, authorization refusal, and business error outcomes
+  - Inspecting resulting state or emitted events through clean APIs
+  - Designing reusable API client drivers across step definitions
+  - Keeping low-level protocol details out of business specs
+- level1: UI Automation
+  level2:
+  - When behavior genuinely requires verification through the UI
+  - Selecting critical end-to-end user journeys for UI specs
+  - Structuring drivers with Page Object and Screenplay patterns
+  - Separating DOM locators and browser clicks from step definitions
+  - Managing browser instances, auth sessions, and isolated test data
+  - Waiting on observable UI states with explicit conditions
+  - Reducing coupling to layout, dynamic copy, and fragile sequences
+  - Capturing screenshots, console logs, and traces on UI failure
+- level1: Asynchronous Behavior
+  level2:
+  - Specifying eventual outcomes and business timing SLAs
+  - Testing event-driven and message-queue workflows cleanly
+  - Distinguishing request acknowledgment from async completion
+  - Polling for expected conditions with bounded timeouts
+  - Controlling virtual clocks and scheduled triggers in tests
+  - Correlating emitted events to the exact scenario and request
+  - Verifying duplicate delivery handling, retries, and idempotency
+  - Diagnosing async timeouts caused by processing lag or lost events
+- level1: External Dependencies
+  level2:
+  - Deciding which external dependencies to run live vs stub
+  - Distinguishing stubs, fakes, mocks, and shared sandboxes
+  - Stubbing downstream responses to verify errors and rare paths
+  - Using contract tests to prevent drift from real providers
+  - Provisioning databases and brokers with test containers
+  - Managing sandbox credentials, rate limits, and metered services
+  - Separating fast hermetic suites from live external checks
+  - Controlling external side effects and cleaning up test state
+- level1: Specification Quality
+  level2:
+  - Evaluating clarity, precision, and business value of specs
+  - Keeping each scenario focused on one clear illustrative example
+  - Spotting bloated, vague, or multi-assertion scenarios
+  - Removing incidental implementation details that obscure rules
+  - Detecting duplicate scenarios and redundant rule variations
+  - Checking for contradictions between Rule statements and scenarios
+  - Testing readability with non-technical business stakeholders
+  - Reviewing narrative descriptions, terminology, and sample values
+  - Using execution feedback and failures to refine spec quality
+- level1: Test Suite Reliability
+  level2:
+  - Identifying and classifying flaky executable specifications
+  - Eliminating nondeterminism from clocks, randomness, and env state
+  - Keeping scenarios completely independent of execution order
+  - Isolating test data, accounts, and resources in parallel runs
+  - Removing fixed thread sleeps and uncontrolled external calls
+  - Keeping assertions strict enough to catch real regressions
+  - Capping retries and preserving diagnostics from the first failure
+  - Tracking flaky scenarios and resolving their underlying root causes
+  - Pruning and curating growing scenario suites cleanly over time
+- level1: Failure Diagnostics
+  level2:
+  - Distinguishing Gherkin syntax errors, glue mismatches, and bugs
+  - Distinguishing undefined, pending, failed, and skipped steps
+  - Tracing failures from scenario text through glue code to the app
+  - Reading assertion diffs, failure output, and stack traces
+  - Re-running an isolated failing scenario or example row
+  - Comparing seed data, API replies, and observed system state
+  - Attaching logs, screenshots, and payloads to Cucumber reports
+  - Redacting secrets and PII from failure artifacts and reports
+  - Identifying whether fixes belong in specs, tests, or app code
+- level1: CI/CD Integration
+  level2:
+  - Organizing fast feedback gates and extended regression suites
+  - Selecting Cucumber scenarios by tags, change scope, and risk
+  - Managing environment configs and test secrets in CI pipelines
+  - Parallelizing or sharding suites with isolated scenario data
+  - Configuring quality gates and strict handling of pending steps
+  - Publishing HTML, JUnit XML, and Cucumber JSON reports
+  - Archiving run evidence alongside build commits and configs
+  - Monitoring suite duration and optimizing slow scenarios
+  - Controlling report publication and artifact access permissions
+- level1: Living Documentation
+  level2:
+  - Treating executable specs as living documentation of system behavior
+  - Separating timeless behavioral specs from single test-run results
+  - Structuring capabilities, rules, and examples for easy lookup
+  - Linking requirements, specs, code, and verified run evidence
+  - Updating specifications whenever business rules evolve
+  - Refactoring, merging, and retiring obsolete scenarios
+  - Versioning specs to track behavioral diffs across releases
+  - Auditing ongoing trustworthiness of docs and test outcomes
+- level1: Team Adoption
+  level2:
+  - Choosing a pilot feature and measurable adoption goals
+  - Integrating discovery and example reviews into team workflows
+  - Aligning shared ownership of specifications and glue automation
+  - Connecting BDD practices to backlog refinement, dev, and sign-off
+  - Adapting BDD practices for distributed and async teams
+  - Measuring changes in clarification speed, feedback, and rework
+  - Spotting anti-patterns like test-only BDD or QA-only ownership
+  - Managing maintenance cost and avoiding tool lock-in
+  - Evolving team BDD practices through regular retrospectives
+- level1: Hands-On Practice
+  level2:
+  - Defining goals and scope for an order-checkout feature
+  - Running a Three Amigos discovery session across all roles
+  - Creating an Example Map for order discount rules
+  - Selecting nominal, boundary, and rejection examples cleanly
+  - Formulating rules and examples into readable Gherkin specs
+  - Setting up Cucumber-JVM and running initial undefined steps
+  - Implementing step definitions and domain driver classes
+  - Developing the feature with outside-in BDD and refactoring cycles
+  - Adding async checks and stubbed external dependencies
+  - Isolating data for parallel runs and wiring into CI pipelines
+  - Updating rules, refreshing living docs, and reviewing outcomes

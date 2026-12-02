@@ -1,0 +1,554 @@
+menu:
+- level1: Retention and Deletion Concepts
+  level2:
+  - What Is Data Retention
+  - What Is Data Deletion
+  - Retention vs. Backup
+  - Retention vs. Archive
+  - Deletion vs. Offline Storage
+  - Storage Limitation Objectives
+  - Data Risk Reduction Objectives
+  - Lifecycle of a Record
+  - Retention in Production
+  - Avoiding "Just in Case" Data Retention
+- level1: Data Scope
+  level2:
+  - User Data
+  - Business Data
+  - Transaction Data
+  - Operational Data
+  - Audit Data
+  - Security Data
+  - Temporary Data
+  - Derived Data
+  - Backup Data
+  - Third-Party Stored Data
+- level1: Data Inventory
+  level2:
+  - Data Inventory
+  - System of Record
+  - Data Owner
+  - Data Custodian
+  - Data Processor
+  - Data Consumer
+  - Data Location
+  - Data Flow
+  - Data Copy
+  - Data Lineage
+  - Periodic Inventory Reconciliation
+- level1: Data Classification
+  level2:
+  - Public Data
+  - Internal Data
+  - Confidential Data
+  - Restricted Data
+  - Personal Data
+  - Sensitive Personal Data
+  - Regulated Record
+  - Business-Critical Record
+  - Security Log
+  - Legal Record
+  - Context-Dependent Classification Changes
+- level1: Purpose and Legal Basis
+  level2:
+  - Purpose of Processing
+  - Specified Purpose
+  - Compatible Purpose
+  - Lawful Basis
+  - Business Justification
+  - Legal Obligation
+  - Contractual Obligation
+  - Consent Record
+  - Purpose Change
+  - Preventing Out-of-Purpose Data Use
+  - Aligning Purpose with Retention
+- level1: Retention Policy
+  level2:
+  - Retention Policy Fundamentals
+  - Retention Schedule
+  - Retention Category
+  - Retention Period
+  - Retention Trigger
+  - Retention Owner
+  - Review Frequency
+  - Exception Process
+  - Policy Version
+  - Policy Communication
+  - Policy Enforcement
+- level1: Retention Schedules
+  level2:
+  - Retention Schedule by Record Type
+  - Retention Start Date Calculation
+  - Event-Based Retention
+  - Time-Based Retention
+  - Status-Based Retention
+  - Jurisdiction-Based Retention
+  - Business-Unit-Based Retention
+  - System-Based Retention
+  - Sensitivity-Based Retention
+  - Next Review Date
+- level1: Retention Triggers
+  level2:
+  - Account Closure Trigger
+  - Contract Termination Trigger
+  - Transaction Completion Trigger
+  - Incident Closure Trigger
+  - Employment Termination Trigger
+  - Case Closure Trigger
+  - Publication Trigger
+  - Last Activity Trigger
+  - Ingestion Timestamp
+  - Legal Hold Override
+- level1: Legal Hold
+  level2:
+  - What Is a Legal Hold
+  - When to Apply a Legal Hold
+  - Matter-Based Legal Hold
+  - Custodian-Based Legal Hold
+  - Cross-System Legal Hold
+  - Suspending Automated Deletion
+  - Legal Hold Notification
+  - Releasing a Legal Hold
+  - Auditing Legal Hold Decisions
+  - Reconciling Preserved Data
+- level1: Archiving
+  level2:
+  - Active Records vs. Archived Records
+  - Archive Tier
+  - Cold Storage
+  - Archive Access
+  - Archive Encryption
+  - Archive Integrity
+  - Archive Metadata
+  - Archive Retrieval
+  - Archive Retention
+  - Post-Archive Disposition
+  - Offloading Archives from Production
+- level1: Deletion Lifecycle
+  level2:
+  - Flagging Expired Records
+  - Eligibility Check
+  - Pre-Deletion Approval
+  - Soft Delete
+  - Hard Delete
+  - Purge Job
+  - Deletion Propagation
+  - Deletion Verification
+  - Deletion Evidence
+  - Completed Disposition
+- level1: Soft Delete Implementation
+  level2:
+  - The Deleted Flag
+  - The deleted_at Timestamp
+  - Hiding Records from Business Queries
+  - Restoring Soft-Deleted Records
+  - Access Control for Soft-Deleted Records
+  - Trash and Recycle Retention
+  - Purging After Soft Delete
+  - Why Soft Delete Is Not Complete Deletion
+  - Syncing Soft Deletes Across Systems
+  - Testing for Orphan Records
+- level1: Hard Delete Implementation
+  level2:
+  - Physical Record Deletion
+  - Cascade Delete
+  - Foreign Key Dependencies
+  - Batch Deletion
+  - Partition-Based Deletion
+  - Throttling Deletes to Avoid Contention
+  - Handling Orphan Data
+  - Deletion Transactions
+  - Rolling Back Failed Purges
+  - Pre- and Post-Purge Record Counts
+- level1: Anonymization
+  level2:
+  - What Is Anonymization
+  - When to Anonymize Instead of Delete
+  - Irreversibility
+  - K-Anonymity
+  - Generalization
+  - Suppression
+  - Randomization
+  - Aggregation
+  - Verifying Non-Identifiability
+  - Retention of Anonymized Data
+- level1: Pseudonymization
+  level2:
+  - What Is Pseudonymization
+  - Tokenization
+  - Mapping Table
+  - Separating Mapping Keys
+  - Protecting Pseudonym Keys
+  - Re-Identification Risk
+  - Controlling Access to Mapping Tables
+  - Pseudonymization in Analytics
+  - Why Pseudonymization Is Not Deletion
+  - Deleting Mappings to Prevent Re-Identification
+- level1: Database Deletion
+  level2:
+  - Deleting in Relational Databases
+  - Partition Drops
+  - Purging by Primary Key
+  - Residual Data in Indexes
+  - Materialized Views
+  - Read Replicas
+  - Transaction Logs
+  - CDC Logs
+  - Database Backups
+  - Vacuum and Compaction
+  - Verifying Data Removal
+- level1: Objects and Files
+  level2:
+  - Object Storage Deletion
+  - Object Versioning
+  - Delete Markers
+  - Lifecycle Rules
+  - Incomplete Multipart Uploads
+  - File System Deletion
+  - Trash and Recycle Bins
+  - Shared Drives
+  - File Metadata
+  - Object Replication
+  - Verifying Object Deletion Across Buckets
+- level1: Log Retention
+  level2:
+  - Security Log Retention
+  - Application Log Retention
+  - Access Log Retention
+  - Audit Log Retention
+  - Log Aggregation
+  - Log Archiving
+  - Log Masking
+  - Log Rotation
+  - Log Deletion
+  - Log Immutability
+  - Balancing Investigation Needs and Privacy
+- level1: Backups
+  level2:
+  - Backup Retention Policy
+  - Full and Incremental Backups
+  - Backup Expiration
+  - Backup Deletion
+  - Backup Catalog
+  - Backup Encryption
+  - Backup Access Control
+  - Backup Copies
+  - Why Backup Is Not Archiving
+  - Restoring Before Retention Expires
+  - Evidence of Deletion from Backups
+- level1: Replicas and Caches
+  level2:
+  - Read Replicas
+  - Cross-Region Replicas
+  - Database Standbys
+  - Cache Entries
+  - CDN Caches
+  - Search Caches
+  - Application Caches
+  - Message Replay Buffers
+  - Temporary Exports
+  - Deleting Data from Replicas
+  - Cache Invalidation
+- level1: Search Indexes
+  level2:
+  - What Data Resides in Search Indexes
+  - Index Deletion
+  - Document Tombstones
+  - Reindexing After Deletion
+  - Search Snapshots
+  - Autocomplete Indexes
+  - Analytics Indexes
+  - Log Search Indexes
+  - Third-Party Search Indexes
+  - Verifying Data Is No Longer Searchable
+- level1: Messages and Events
+  level2:
+  - Message Retention
+  - Queue Retention
+  - Topic Retention
+  - Dead-Letter Messages
+  - Event Replay
+  - Event Stores
+  - Consumer Offsets
+  - Deleting Processed Messages
+  - Deletion Events
+  - Downstream Propagation
+  - Audit Event Retention
+- level1: SaaS and Third Parties
+  level2:
+  - Third-Party Data Inventory
+  - Processor Retention
+  - Contractual Deletion
+  - Subprocessor Copies
+  - Vendor Backups
+  - Vendor Archives
+  - Vendor Deletion Certificates
+  - Offboarding Data
+  - Data Return
+  - Exporting Data Before Deletion
+  - Verifying Third-Party Deletion
+- level1: Cloud Environments
+  level2:
+  - Cloud Storage Lifecycle
+  - Cloud Database Retention
+  - Cloud Backup Vaults
+  - Cloud Snapshots
+  - Cloud Log Retention
+  - Cloud Object Versions
+  - Cross-Region Copies
+  - Cloud Provider Deletion APIs
+  - Cloud Account Closure
+  - Cloud Deletion Audits
+  - Cloud Resource Decommissioning
+- level1: Media Sanitization
+  level2:
+  - What Is Media Sanitization
+  - Clear
+  - Purge
+  - Destroy
+  - Sensitivity-Based Sanitization
+  - HDD Sanitization
+  - SSD Sanitization
+  - Mobile Device Sanitization
+  - Removable Media Sanitization
+  - Sanitization Vendors
+  - Certificate of Destruction
+- level1: Cryptographic Erasure
+  level2:
+  - What Is Cryptographic Erasure
+  - Deleting Encryption Keys
+  - Key Hierarchy and Erasure
+  - Envelope Encryption
+  - Key Destruction Evidence
+  - Key Backup Dependencies
+  - KMS Key Deletion Schedules
+  - HSM Key Destruction
+  - Ensuring Data Unreadability After Erasure
+  - Testing Cryptographic Erasure
+- level1: Deletion Requests
+  level2:
+  - Receiving Deletion Requests
+  - Verifying Requester Identity
+  - Determining Request Scope
+  - Discovering Related Data
+  - Checking Legal Exceptions
+  - Legal Hold Conflicts
+  - Approving Deletion Requests
+  - Processing Deadlines
+  - Notifying Request Outcomes
+  - Retaining Request Evidence
+  - Handling Infeasible Deletions
+- level1: Data Subject Rights
+  level2:
+  - Right to Erasure
+  - Right to Restriction
+  - Access Requests and Retention Details
+  - Rectification Before Deletion
+  - Objection to Processing
+  - Identity Verification
+  - Scope Discovery
+  - Third-Party Notification
+  - Exception Documentation
+  - Response Tracking
+- level1: Privacy by Design
+  level2:
+  - Storage Limitation by Design
+  - Data Minimization
+  - Purpose Limitation
+  - Short Default Retention Periods
+  - Privacy Impact Assessment
+  - Data Protection by Design
+  - Privacy-Friendly Defaults
+  - Separating Identifying Data
+  - Minimizing Data Copies
+  - Reassessing Retention on Feature Changes
+- level1: Data Accuracy and Review
+  level2:
+  - Reviewing Expired Data
+  - Inaccurate or Outdated Data
+  - Duplicate Data
+  - Unused Data
+  - Ownerless Data
+  - Risk-Based Data Review
+  - Automated Expiry Flags
+  - Manual Review Queues
+  - Record Disposition
+  - Updating Retention Schedules
+- level1: Deletion Access Control
+  level2:
+  - Who Can Delete Data
+  - Purge Operator Roles
+  - Four-Eyes Approval
+  - Separation of Duties
+  - Scoped Delete Permissions
+  - Read Permissions for Investigations
+  - Break-Glass Deletion
+  - MFA for Deletion Operations
+  - Auditing Privileged Deletions
+  - Preventing Unauthorized Deletion
+- level1: Encryption and Deletion
+  level2:
+  - Encryption at Rest
+  - Encryption in Transit
+  - Key Rotation
+  - Key Retention
+  - Key Destruction
+  - Encrypted Backups
+  - Encrypted Archives
+  - Deleting Keys vs. Deleting Data
+  - Testing Decryptability
+  - Separating Key Owners and Data Owners
+- level1: Deletion Automation
+  level2:
+  - Scheduled Retention Jobs
+  - Event-Driven Deletion
+  - Workflow Approvals
+  - Batch Deletion Workers
+  - Rate-Limiting Purges
+  - Retrying Failed Deletions
+  - Idempotent Deletion
+  - Dead-Letter Deletion Tasks
+  - Dry-Run Deletion
+  - Canary Deletion
+  - Pausing and Resuming Purges
+- level1: Distributed Deletion
+  level2:
+  - Data Deletion Propagation
+  - Eventual Consistency
+  - Cross-Service Delete Events
+  - Deletion Correlation IDs
+  - Retrying Propagation
+  - Handling Downstream Failures
+  - Orphan Copy Detection
+  - Deletion Watermarks
+  - Cross-Region Deletion
+  - System-Wide Reconciliation
+- level1: Audit and Evidence
+  level2:
+  - Deletion Request Logs
+  - Approval Logs
+  - Purge Execution Logs
+  - Record Count Before Deletion
+  - Record Count After Deletion
+  - Deletion Timestamps
+  - Actor and System Identities
+  - Exception Logs
+  - Evidence Integrity
+  - Retention of Deletion Evidence
+  - Avoiding Sensitive Data in Logs
+- level1: Monitoring
+  level2:
+  - Retention Job Health
+  - Deletion Backlog
+  - Expired Record Count
+  - Deletion Failure Rate
+  - Backup Deletion Status
+  - Third-Party Deletion Status
+  - Storage Growth
+  - Archive Growth
+  - Search Index Residual Data
+  - Alerting When Purges Stall
+  - Audit Log Availability
+- level1: Incidents and Breaches
+  level2:
+  - Over-Retained Data Incidents
+  - Deletion Job Failures
+  - Accidental Record Deletion
+  - Backups Containing Deleted Data
+  - Archive Data Leaks
+  - Unsanitized Media Exposure
+  - Unauthorized Deletion
+  - Breaches in the Deletion Pipeline
+  - Containment and Preservation
+  - Root Cause Review
+- level1: Restore and Recovery
+  level2:
+  - Restoring Deleted Records
+  - Restoring from Expired Backups
+  - Data Resurrection Risk
+  - Delete Markers After Restore
+  - Reapplying Deletions After Restore
+  - Restoring Under Legal Hold
+  - Clean Restore Environments
+  - Verifying Retention After Failover
+  - Disaster Recovery Deletion
+  - Reconciling Copies After Recovery
+- level1: Testing
+  level2:
+  - Testing Retention Calculations
+  - Testing Expiry Triggers
+  - Testing Soft Deletes
+  - Testing Hard Purges
+  - Testing Anonymization
+  - Testing Backup Deletion
+  - Testing Replica Propagation
+  - Testing Search Index Deletion
+  - Testing Legal Holds
+  - Testing Deletion Requests
+  - Testing Restore and Re-Deletion
+- level1: Metrics
+  level2:
+  - Expired Data Backlog
+  - Deletion Completion Rate
+  - Mean Time to Delete
+  - Deletion Failure Rate
+  - Retention Exception Count
+  - Legal Hold Count
+  - Data Inventory Coverage
+  - Archive Retrieval Time
+  - Storage Reduction
+  - Backup Deletion Coverage
+  - Third-Party Confirmation Rate
+- level1: Governance and Audit
+  level2:
+  - Retention Committee
+  - Data Owner Accountability
+  - Records Manager
+  - Privacy Officer
+  - Legal Stakeholders
+  - Security Stakeholders
+  - Retention Exception Approval
+  - Audit Schedule
+  - Control Testing
+  - Policy Violation Handling
+  - Regulatory Evidence
+- level1: Migration
+  level2:
+  - Inventorying Legacy Data
+  - Legacy Retention Rules
+  - Data Migration Copies
+  - Retention Metadata Migration
+  - Archive Migration
+  - Deleting Legacy Sources
+  - Deleting Temporary Migration Files
+  - Validating Destinations
+  - Reconciling Record Counts
+  - Decommissioning Old Storage
+  - Decommissioning Evidence
+- level1: Anti-Patterns
+  level2:
+  - Indefinite Data Retention
+  - Ownerless Retention Periods
+  - Deleting by Dropping Databases
+  - Forgetting Backups and Replicas
+  - Deleting Only from Primary Storage
+  - Ignoring Search Indexes
+  - Ignoring Logs
+  - Ignoring Vendor Copies
+  - Treating Soft Delete as Hard Delete
+  - Deleting Without Legal Hold Checks
+  - Missing Deletion Evidence
+- level1: Production Checklist
+  level2:
+  - Data Inventory Established
+  - Records Classified
+  - Retention Schedule Defined
+  - Deletion Triggers Identified
+  - Legal Holds Handled
+  - Backups and Replicas Covered
+  - Logs and Indexes Covered
+  - Approval Workflow in Place
+  - Purge Jobs Tested
+  - Restore Flows Tested
+  - Audit Evidence Captured
+  - Failure Runbooks Prepared

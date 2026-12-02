@@ -1,0 +1,303 @@
+menu:
+- level1: Overview
+  level2:
+  - Hexagonal Architecture and the Ports and Adapters pattern name
+  - Problem of business logic tightly coupled to UI, databases, and frameworks
+  - Goal of running and testing an application independently of external technology
+  - 'Core terminology: application, actors, ports, and adapters'
+  - Meaning of the hexagon shape and reading inside-outside diagrams
+  - Illustrative flow from an order request to a persistence service
+  - Benefits, costs, and trade-offs of Hexagonal Architecture
+  - Learning roadmap and prerequisite foundations
+- level1: Design Foundations
+  level2:
+  - Encapsulating responsibilities and hiding volatile details
+  - High cohesion within modules and low coupling between modules
+  - Separating business policy from technical mechanisms
+  - Dependency Inversion Principle and the role of abstractions
+  - Distinguishing dependency inversion from dependency injection
+  - Designing around behavior rather than table names or technologies
+  - Implementation substitutability and contract stability
+  - Pragmatism when deciding the right level of decoupling
+- level1: Architectural Model
+  level2:
+  - 'The inside: application behavior and business rules'
+  - 'The outside: humans, external systems, and interacting devices'
+  - Driving actors and driven actors
+  - Inbound ports and outbound ports
+  - Inbound adapters and outbound adapters
+  - Runtime call flow versus compile-time source code dependencies
+  - Multiple adapters sharing the same port
+  - Logical boundaries versus physical deployment boundaries
+  - Communicating architecture with component and sequence diagrams
+- level1: Application Boundaries
+  level2:
+  - Defining application scope and the business capabilities it owns
+  - Distinguishing the application core from the overall system
+  - Decisions that belong inside versus details that stay outside
+  - Separating use case orchestration from protocol handling
+  - Detecting library and data-type leakage across boundaries
+  - Naming ports after interaction intent
+  - Handling multiple domains or modules within one system
+  - Criteria for evaluating whether a boundary adds real value
+- level1: Domain Model
+  level2:
+  - Role of the domain model inside the application
+  - Entities, value objects, and identity
+  - Invariants and where state validity is protected
+  - Domain behavior inside domain objects and domain services
+  - Distinguishing domain rules from use case execution preconditions
+  - How time, randomness, and external data affect domain rules
+  - Choosing rich domain models versus simpler logic per problem
+  - Optional alignment with DDD, aggregates, and ubiquitous language
+  - Keeping the domain independent of HTTP, ORMs, and DI containers
+- level1: Use Cases
+  level2:
+  - Identifying use cases from actor goals
+  - Inputs, outputs, preconditions, and business outcomes
+  - Orchestrating domain objects and outbound ports inside a use case
+  - Distinguishing application services from domain services
+  - Workflow ownership and ordering processing steps
+  - Designing write commands and read queries around consumer needs
+  - Authorization policies aligned with business actions
+  - Avoiding oversized use cases or overly fragmented splits
+  - Modeling success, business rejection, and technical failure scenarios
+- level1: Inbound Ports
+  level2:
+  - Inbound ports as contracts of the capabilities an application exposes
+  - Designing ports per use case or cohesive behavior group
+  - Choosing explicit interfaces versus minimal public APIs
+  - Protocol-agnostic command, query, and result models
+  - Contracts for business errors and unsuccessful outcomes
+  - Enforcing validity preconditions that every actor must satisfy
+  - Synchronous, asynchronous, and timeout-bounded contracts
+  - Evolving inbound ports as new actors or channels emerge
+- level1: Outbound Ports
+  level2:
+  - Outbound ports as requirements the application places on the outside world
+  - Application ownership of outbound port contracts
+  - Designing port operations in domain language
+  - Ports for persistence, notifications, payments, and external services
+  - Clock or ID-generation ports when determinism is needed
+  - Choosing port granularity and separating unrelated responsibilities
+  - Contracts covering consistency, latency, and side effects
+  - Representing not-found, rejected, and temporarily unavailable outcomes
+  - Avoiding turning outbound ports into mirrors of vendor APIs
+- level1: Inbound Adapters
+  level2:
+  - Role of accepting external actor inputs and invoking the application
+  - 'HTTP adapters: mapping routes, parameters, and request bodies'
+  - CLI and user-interface adapters
+  - Message queue, event, and scheduled-job adapters
+  - Translating protocol payloads into use case inputs
+  - Syntactic and format validation at the ingestion boundary
+  - Mapping application results and errors back to protocol responses
+  - Propagating caller identity and execution context
+  - Keeping controllers and consumers thin with zero business rules
+- level1: Outbound Adapters
+  level2:
+  - Implementing an outbound port with a specific technology
+  - SQL, NoSQL, and file-system adapters
+  - HTTP client, vendor SDK, and legacy system adapters
+  - Email, message publisher, and object storage adapters
+  - Translating application data into provider-specific models
+  - Translating library exceptions into port-contract outcomes
+  - Managing connections, secrets, and technical resources
+  - Swapping external providers while preserving business semantics
+  - Managing connection lifecycles and resource cleanup
+- level1: Dependency Direction
+  level2:
+  - Distinguishing runtime call direction from compile-time dependencies
+  - How the core calls external systems without depending on implementations
+  - Where port interfaces live and which side implements them
+  - Extracting a dedicated contracts module when justified
+  - Preventing dependency cycles between the application and adapters
+  - Utility library dependencies and the risk of pulling in frameworks
+  - Checking transitive dependencies hidden in return types and exceptions
+  - Evaluating intentional exceptions to strict dependency rules
+- level1: Component Wiring
+  level2:
+  - Composition root and deciding where implementations are selected
+  - Manual constructor wiring in a minimal application
+  - Swapping real adapters and test doubles per environment
+  - Injecting multiple implementations and selecting via configuration
+  - Decorators for transactions, caching, and instrumentation
+  - Separating object graph assembly from business execution
+  - Validating missing or conflicting configuration at startup
+  - Managing lifecycles and scopes of stateful components
+- level1: Data Models
+  level2:
+  - Distinguishing protocol DTOs, use case data, domain models, and persistence entities
+  - Rationale for separating models versus mapping and allocation costs
+  - Boundary mapping and ownership of data mappers
+  - Passing identifiers, money, timestamps, and units across ports
+  - Handling optional values, nulls, and malformed fields
+  - Preventing ORM or HTTP types from leaking into core contracts
+  - Query outputs, read models, and view projections
+  - Library-independent pagination, sorting, and filtering models
+  - When sharing a model is pragmatic and how to document trade-offs
+- level1: Persistence
+  level2:
+  - Designing persistence ports around use case needs
+  - Repositories versus technical data-access layers
+  - Mapping domain models to persistence schemas
+  - Querying by aggregate and bounding loaded data
+  - New identifiers, record versions, and persisted state tracking
+  - Optimistic locking, concurrent updates, and conflict handling
+  - Lazy loading, N+1 queries, and persistence session boundaries
+  - Swapping the persistence adapter with an in-memory implementation
+  - Migrating storage technologies while verifying contract semantics
+- level1: Transactions
+  level2:
+  - Defining units of work aligned with use cases
+  - Distinguishing logical transaction boundaries from technical transaction mechanics
+  - Placing transaction orchestration at the composition root or decorator layer
+  - Atomicity when a use case performs multiple persistence operations
+  - Isolation levels, data contention, and business invariants
+  - Side effects outside the database and rollback limitations
+  - Transactional Outbox for reliable state and message synchronization
+  - Idempotency and duplicate write prevention
+  - Compensating actions when workflows span independent systems
+- level1: Errors and Reliability
+  level2:
+  - Classifying input errors, business errors, and infrastructure failures
+  - Choosing between exceptions and typed result models in contracts
+  - Mapping errors across boundaries without losing meaning
+  - Timeouts, cancellation, and resource bounds
+  - Placing retry policies where side effects are understood
+  - Circuit breakers and controlled fallback strategies
+  - Handling partial failures and indeterminate outcomes
+  - Preserving underlying technical causes for diagnostics
+  - Avoiding vendor-specific error codes in business contracts
+- level1: Asynchronous Processing
+  level2:
+  - Distinguishing inbound integration messages from domain events
+  - Message consumers as inbound adapters driving a use case
+  - Event publishers as outbound adapters for integration needs
+  - Translating domain events into external message contracts
+  - Message acknowledgments and tying acks to processing outcomes
+  - Duplicate messages, out-of-order delivery, and eventual consistency
+  - Dead-letter queues, reprocessing, and deduplication records
+  - Schema evolution and message version compatibility
+  - Keeping the domain decoupled from brokers and event frameworks
+- level1: Security
+  level2:
+  - Authenticating actors inside boundary adapters
+  - Representing the caller principal and permissions in application inputs
+  - Enforcing use-case authorization and data-access rules
+  - Decoupling business identity from framework security types
+  - Validating untrusted inputs at appropriate boundaries
+  - Supplying credentials and secrets to outbound adapters
+  - Preventing sensitive data leakage in responses and logs
+  - Testing security policies consistently across multiple entry channels
+- level1: Testing
+  level2:
+  - Testing domain rules with plain objects
+  - Testing use cases without starting a UI or database
+  - Roles of stubs, fakes, mocks, and real collaborators
+  - Shared contract test suites for outbound port implementations
+  - Testing inbound adapters with realistic protocol payloads
+  - Integration testing persistence and external service adapters
+  - Wiring tests to catch missing or misconfigured adapters
+  - End-to-end tests and selecting a lean set of key scenarios
+  - Testing failure modes, concurrency races, and duplicate requests
+  - Avoiding implementation-coupled tests that block adapter replacement
+- level1: Java Implementation
+  level2:
+  - Minimal project layout for an order management example
+  - Building the domain model with plain Java classes and value objects
+  - Defining the inbound port for creating an order
+  - Defining outbound ports for persisting orders and sending notifications
+  - Implementing the use case with constructor-injected dependencies
+  - Writing an in-memory persistence adapter
+  - Writing a CLI adapter invoking the same use case
+  - Wiring and running the application without a DI framework container
+  - Adding a new adapter without modifying business rules
+  - Writing JUnit tests for domain logic and use cases
+- level1: Spring Integration
+  level2:
+  - Bootstrapping the host and assembling components with Spring configuration
+  - Declaring explicit beans for the application core
+  - REST controllers mapping HTTP requests to inbound ports
+  - Spring Data JPA adapter implementing a persistence port
+  - Separating JPA entities and HTTP DTOs from the domain model when needed
+  - Transaction boundaries, proxies, and proxy-bypass pitfalls
+  - Integrating Spring Security while keeping application policies clear
+  - Selecting adapter implementations via profiles and configuration
+  - Slice tests and integration testing with Testcontainers
+  - Trade-offs between a pure-Java core and selective framework annotations
+- level1: Architecture Fitness Guards
+  level2:
+  - Turning dependency rules into automated verifiable checks
+  - Validating package and class dependencies with ArchUnit
+  - Preventing the domain from depending on frameworks or adapter packages
+  - Restricting public classes and package visibility
+  - Detecting cycles between modules and packages
+  - Splitting Gradle or Maven modules for compile-time enforcement
+  - Integrating architecture checks into CI build pipelines
+  - Documenting approved exceptions and monitoring boundary erosion
+- level1: Observability and Performance
+  level2:
+  - Correlating requests across adapters and use cases
+  - Measuring latency at inbound and outbound port boundaries
+  - Distinguishing business metrics from infrastructure metrics
+  - Adding observability via decorators without cluttering domain rules
+  - Mapping and object allocation overhead across multiple models
+  - Cache placement and how caching affects port semantics
+  - Handling large queries, pagination, and data streaming
+  - Profiling bottlenecks with measurements before altering boundaries
+- level1: Project Organization
+  level2:
+  - Organizing packages by feature versus architectural layer role
+  - Boundaries across domain, application, port, adapter, and bootstrap packages
+  - 'Single-module versus multi-module repositories: selection criteria'
+  - Contract ownership and collaboration boundaries across teams
+  - Documenting use cases, ports, and dependency diagrams
+  - Managing contract evolution and verifying downstream consumers
+  - Packaging a deployable application and environment configurations
+  - Preventing shared modules from becoming dependency magnets
+- level1: Architectural Relationships
+  level2:
+  - Hexagonal versus Layered Architecture in dependency organization
+  - 'Hexagonal versus Clean Architecture: shared principles and key differences'
+  - Hexagonal versus Onion Architecture for protecting the domain model
+  - 'Hexagonal with DDD: role of bounded contexts and aggregates'
+  - Hexagonal architecture inside a modular monolith
+  - Hexagonal architecture inside a microservice and limits of distribution
+  - Combining Hexagonal Architecture with CQRS for write and read separation
+  - Hexagonal Architecture with event-driven integration ports
+  - Adapter, Facade, Strategy, and Dependency Injection in implementation
+- level1: System Migration
+  level2:
+  - Auditing existing business flows and technology coupling
+  - Selecting a representative use case for the initial migration slice
+  - Introducing seams around databases or external services
+  - Extracting ports from actual needs rather than speculative guesses
+  - Moving business rules out of controllers and persistence classes
+  - Preserving behavioral compatibility with characterization tests
+  - Running side-by-side or migrating adapters incrementally
+  - Handling data, transactions, and configuration changes during migration
+  - Measuring outcomes and scoping the next migration increment
+- level1: Design Pitfalls
+  level2:
+  - Drawing a hexagon while keeping framework coupling inside the core
+  - Assuming every class or CRUD action requires a separate port
+  - Port interfaces that merely mirror ORM or vendor SDK APIs
+  - Leaking business logic into controllers or repository adapters
+  - Confusing the six-sided diagram with a required count of layers or ports
+  - Adding excessive model-to-model mapping without real decoupling need
+  - Overusing mocks while skipping adapter contract verification
+  - Placing transactions, retries, or caching at the wrong semantic boundary
+  - Introducing structural complexity beyond team needs and maintainability
+- level1: Exercises and Scenarios
+  level2:
+  - Designing a Hexagonal diagram for an order management system
+  - Driving the same use case from both HTTP and CLI adapters
+  - Replacing in-memory storage with PostgreSQL behind the same port
+  - Swapping a notification provider and verifying contract compliance
+  - Integrating a payment gateway that can return indeterminate outcomes
+  - Consuming order messages from a queue with duplicate protection
+  - Designing reporting queries without distorting the write domain model
+  - Refactoring a traditional Spring flow into Ports and Adapters
+  - Writing an architecture decision record evaluating key trade-offs
+  - Checklist for reviewing boundaries, dependencies, and testability

@@ -1,0 +1,501 @@
+menu:
+- level1: Privacy Orientation
+  level2:
+  - What Is Privacy and Why Protect It
+  - Protecting Personal Data in Software Systems
+  - Core Questions of a Privacy Program
+  - Relationships Among People, Data, and Organizations
+  - Principles for Building Privacy-Respecting Systems
+  - Control Layers from Policy to Source Code
+  - Data Protection Privacy Learning Roadmap
+  - Essential Privacy Terminology
+- level1: Security and Privacy
+  level2:
+  - Similarities and Differences Between Security and Privacy
+  - Confidentiality, Integrity, Availability, and Control
+  - Data Breaches vs. Privacy Violations
+  - Why Good Security Alone Does Not Guarantee Privacy
+  - Impact of System Design on Individuals
+  - Trade-Offs Among Utility, Safety, and Minimization
+  - How Privacy Risks Differ from Security Threats
+  - Collaborating Across Security, Legal, and Product Teams
+- level1: Personal Data
+  level2:
+  - Defining Personal Data
+  - Direct Identifiers
+  - Indirect Identifiers
+  - Online Identifiers and Digital Footprints
+  - Sensitive and Special Category Data
+  - Inferred Data and Behavioral Profiles
+  - User-Provided Data vs. Observed Data
+  - Aggregated Data and Re-Identification Limits
+  - Distinguishing Personal Data from Non-Personal Data
+  - Examples of Personal Data in Java Applications
+- level1: Data Subjects and Scope
+  level2:
+  - Data Subjects
+  - Users, Customers, Employees, and Partners
+  - Children and Vulnerable Groups
+  - Representatives and Authorized Agents
+  - Data Controllers
+  - Data Processors
+  - Joint Controllers and Multi-Party Relationships
+  - Third-Party Personal Data in User Inputs
+  - Determining the Scope of Affected Data Subjects
+  - Subject, Data, and Responsibility Matrix
+- level1: Data Lifecycle
+  level2:
+  - Stages of the Data Lifecycle
+  - Data Collection and Creation
+  - Data Transmission and Ingestion
+  - Storage and Backups
+  - Usage and Sharing
+  - Long-Term Archiving and Legal Retention
+  - Deletion, Destruction, and End of Processing
+  - Derived Data from Original Records
+  - Privacy Checkpoints at Each Lifecycle Stage
+  - Tracking Data State Transitions
+- level1: Data Discovery and Mapping
+  level2:
+  - What Is a Data Inventory
+  - Data Flow Maps and Connected Systems
+  - Identifying Data Sources, Sinks, and Paths
+  - Mapping Data Across Service Boundaries
+  - Primary Data Stores and Replicas
+  - Data in Message Queues and Caches
+  - Data in Logs, Metrics, and Traces
+  - Data in Development and Testing Environments
+  - Assigning Owners to Each Data Category
+  - Checking Data Maps for Staleness
+- level1: Purpose Limitation
+  level2:
+  - What Is Purpose Specification
+  - Defining Purpose Before Collection
+  - Distinguishing Primary and Secondary Purposes
+  - Reusing Data Beyond Its Original Purpose
+  - Compatibility Between Purpose and Processing
+  - Preventing Function Creep in Products
+  - Linking Purposes to Data Fields
+  - Linking Purposes to Access Control
+  - Purpose Changes and Reassessment Triggers
+  - Testing Systems for Purpose Violations
+- level1: Data Minimization
+  level2:
+  - What Is Data Minimization
+  - Selecting Strictly Necessary Data Fields
+  - Required vs. Optional Form Fields
+  - Reducing Data Granularity
+  - Reducing Collection Frequency and Duration
+  - Avoiding Speculative Future Collection
+  - Minimizing Data in API Requests
+  - Minimizing Data in API Responses
+  - Minimizing Copies and Data Exports
+  - Measuring and Removing Excess Data
+- level1: Lawful Basis for Processing
+  level2:
+  - Understanding Lawful Basis
+  - Distinguishing Lawful Basis from Consent
+  - Processing for Contract Performance
+  - Processing for Legal Obligations
+  - Processing for Legitimate Interests
+  - Processing to Protect Vital Interests
+  - Processing for Public Interest Tasks
+  - When to Assess Lawful Basis
+  - Documenting Lawful Basis Alongside Purpose
+  - Avoiding Unsubstantiated Legal Claims
+- level1: Consent and Choice
+  level2:
+  - What Is Consent
+  - Freely Given, Specific, and Informed Consent
+  - Unbundling Consent by Purpose
+  - Default Options and Non-Coercive UX Design
+  - Recording Consent Timestamps and Versions
+  - Withdrawing Consent
+  - Parental or Guardian Consent
+  - Managing Consent State
+  - Enforcing Consent Checks Before Processing
+  - Consent Evidence and Audit Trails
+- level1: Privacy Notices
+  level2:
+  - What Is a Privacy Notice
+  - Essential Elements of a Privacy Notice
+  - Purposes, Data Categories, and Retention Periods
+  - Data Recipients and Sharing Practices
+  - Data Subject Rights in Notices
+  - Privacy Contact Information
+  - Just-in-Time Notices at Collection
+  - Layered Privacy Notices
+  - Clear and Plain Language
+  - Versioning Privacy Notices
+- level1: Transparency and Explainability
+  level2:
+  - Transparency in Processing Operations
+  - Tracking How Data Is Actively Used
+  - Explaining Automated Decisions
+  - Tailoring Explanations to Each Audience
+  - Communicating Material Changes
+  - Avoiding Obfuscation with Legal Jargon
+  - Traceability from User Requests to Processing
+  - Notifying Users When Data Is Shared
+  - Transparency in Models and Analytics
+  - Evaluating Notice Readability and UX
+- level1: Data Subject Rights
+  level2:
+  - Right to Be Informed
+  - Right of Access
+  - Right to Rectification
+  - Right to Erasure
+  - Right to Restrict Processing
+  - Right to Object
+  - Right to Data Portability
+  - Right to Withdraw Consent
+  - Rights Regarding Automated Decision-Making
+  - Limitations and Exceptions to Consider
+- level1: Request Intake and Fulfillment
+  level2:
+  - Privacy Request Intake Channels
+  - Verifying Requester Identity
+  - Preventing Disclosure to Unauthorized Parties
+  - Categorizing Requests by Right
+  - Tracking Deadlines and Request Status
+  - Locating Data Across Multiple Systems
+  - Coordinating with Data Processors
+  - Responding, Denying, and Explaining Reasons
+  - Recording Request Fulfillment Evidence
+  - End-to-End Request Workflow Testing
+- level1: Privacy by Design
+  level2:
+  - What Is Privacy by Design
+  - What Is Privacy by Default
+  - Embedding Privacy into Requirements
+  - Designing Minimal Data Models from the Start
+  - Designing Purpose-Based Access Controls
+  - Designing Retention Limits and Deletion Mechanisms
+  - Designing Transparency into the UI
+  - Designing User-Controlled Preferences
+  - Privacy-Safe Failure Design
+  - Pre-Release Privacy Reviews
+- level1: Privacy Risk Assessment
+  level2:
+  - What Is Privacy Risk
+  - Harms to Individuals
+  - Likelihood and Impact Assessment
+  - Misidentification and Re-Identification Risks
+  - Inference and Discrimination Risks
+  - Risk of Losing Control Over Data
+  - Third-Party Privacy Risks
+  - Risks from Architectural Changes
+  - Risk Matrix and Risk Tolerance
+  - Risk Treatment and Monitoring Plans
+- level1: Roles and Responsibilities
+  level2:
+  - Privacy Owners and Data Owners
+  - Product Manager Responsibilities
+  - Developer Responsibilities
+  - Security Engineer Responsibilities
+  - Operations and Support Responsibilities
+  - Legal and Compliance Responsibilities
+  - Data Protection Officer (DPO)
+  - RACI Matrix for Data Processing
+  - Separation of Duties in Approval and Execution
+  - Privacy Training and Awareness
+- level1: Policy Governance
+  level2:
+  - Internal Privacy Policies and Standards
+  - Data Usage Rules
+  - Classification and Handling Rules
+  - New Purpose Approval Workflow
+  - Exception Management Process
+  - Policy Version Management
+  - Compliance Evidence
+  - Vendor Privacy Governance
+  - Periodic Privacy Program Reviews
+  - Mapping Policies to Technical Controls
+- level1: Data Collection
+  level2:
+  - Direct Collection from Data Subjects
+  - Indirect Collection from Third Parties
+  - Defining Required Fields
+  - Validating Input Formats and Data Quality
+  - Preventing Unintended Sensitive Data Capture
+  - Inline Form Notices
+  - Collection via Web, Mobile, and APIs
+  - Collection via Telemetry and Devices
+  - Controlling Data in File Uploads
+  - Auditing Actual Collected Data
+- level1: Internal Data Usage
+  level2:
+  - Need-to-Know Data Usage
+  - Using Data Within Declared Purposes
+  - Separating Operational and Analytical Data
+  - Separating Production and Non-Production Data
+  - Real Data in Testing Environments
+  - Temporary and Break-Glass Access
+  - Controlling Internal Data Exports
+  - Preventing Unauthorized Personal Use
+  - Periodic Access Reviews
+  - Handling Personal Data in Customer Support
+- level1: Access Control and Authorization
+  level2:
+  - Privacy-Aware Access Control
+  - Least Privilege for Personal Data
+  - Role-Based Access Control
+  - Purpose- and Context-Based Authorization
+  - Separating Read, Update, Export, and Delete Rights
+  - Row-Level and Field-Level Authorization
+  - Service Accounts and Data Permissions
+  - Administrative and Support Privileges
+  - Revoking Access on Role Changes
+  - Testing for Over-Privileged Access
+- level1: Data Sharing and Disclosure
+  level2:
+  - Internal Sharing vs. External Disclosure
+  - Identifying Recipients and Recipient Purposes
+  - Data Disclosure vs. Data Access
+  - Limiting Shared Data Fields
+  - One-Time vs. Recurring Data Sharing
+  - Sharing via File Exports and Reports
+  - Sharing via APIs and Webhooks
+  - Securing Transmission Channels and Formats
+  - Logging Data Disclosure Evidence
+  - Preventing Out-of-Scope Sharing
+- level1: Processors and Third Parties
+  level2:
+  - What Is a Third-Party Processor
+  - Pre-Integration Privacy Assessments
+  - Scoping Data Shared with Vendors
+  - Data Processing Agreements and Instructions
+  - Audit Rights and Evidence Requests
+  - Managing Subprocessors
+  - Monitoring Vendor Service Changes
+  - Handling Vendor Security Incidents
+  - Offboarding and Data Return
+  - Vendor Privacy Assessment Checklist
+- level1: Cross-Border Data Transfers
+  level2:
+  - What Is a Cross-Border Data Transfer
+  - Identifying Storage and Processing Locations
+  - Multi-Region Cloud Providers
+  - Data Routing Through CDNs and Intermediaries
+  - Regional Data Residency and Isolation
+  - Transfer Impact and Risk Assessments
+  - Transfer Safeguards and Contractual Clauses
+  - Tracking Out-of-Region Replicas
+  - Disclosing Data Processing Locations
+  - Verifying Regional Deployment Configurations
+- level1: Storage and Retention Limits
+  level2:
+  - What Is Storage Limitation
+  - Determining Retention Periods
+  - Tying Retention Periods to Purpose
+  - Retention Periods by Data Type
+  - Legal Holds and Deletion Exceptions
+  - Retention in Databases
+  - Retention in Object Storage and Backups
+  - Data in Caches and Search Indexes
+  - Synchronizing Retention Policies Across Systems
+  - Auditing Over-Retained Data
+- level1: Data Deletion and Disposal
+  level2:
+  - Right to Erasure and Deletion Requests
+  - Logical Deletion vs. Physical Deletion
+  - Subject-Level Deletion Across Systems
+  - Deleting Replicas, Caches, and Indexes
+  - Deletion in Backups and Archives
+  - Using Anonymization Instead of Deletion
+  - Proof of Deletion Completion
+  - Handling Data Under Legal Hold
+  - Failed Deletions and Retry Mechanisms
+  - Testing Deletion Workflows
+- level1: Pseudonymization and Anonymization
+  level2:
+  - What Is Pseudonymization
+  - What Is Anonymization
+  - Pseudonyms and Mapping Tables
+  - Separating Identifiers from Business Data
+  - Controlling Re-Linking Keys
+  - Re-Identification Risks
+  - K-Anonymity and Its Limitations
+  - Aggregated Data and Information Loss
+  - Using Anonymized Data for Analytics
+  - Verifying Effective Risk Reduction
+- level1: Encryption and Data Masking
+  level2:
+  - Encryption as a Privacy Safeguard
+  - Encryption in Transit and at Rest
+  - Encryption Key Management
+  - Field-Level Encryption
+  - Tokenization
+  - UI Data Masking
+  - Redaction in Logs and Documents
+  - Partial Data Display
+  - Not Confusing Masking with Anonymization
+  - Testing for Sensitive Data Exposure
+- level1: Logging and Monitoring
+  level2:
+  - Privacy-Aware Logging
+  - Data That Must Never Be Logged
+  - Masking Identifiers in Logs
+  - Audit Logs for Data Access
+  - Monitoring Data Export Behavior
+  - Restricting Log Access
+  - Audit Log Retention
+  - Correlating Events Without Exposing Personal Data
+  - Alerting on Anomalous Access
+  - Inspecting Logs in Production Environments
+- level1: Cookies, Tracking, and Analytics
+  level2:
+  - Cookies and Local Storage
+  - Session Cookies vs. Persistent Cookies
+  - Tracking Pixels and Fingerprinting
+  - First-Party vs. Third-Party Analytics
+  - Essential vs. Non-Essential Tracking
+  - Managing Tracking Preferences
+  - Passing Identifiers to Analytics Providers
+  - Minimizing Data in Event Tracking
+  - Disabling Tracking When Users Opt Out
+  - Testing Consent with Browser DevTools
+- level1: APIs and Microservices
+  level2:
+  - API Privacy Contracts
+  - Designing Minimal API Requests
+  - Designing Minimal API Responses
+  - Field-Level Authorization in APIs
+  - Protecting Filters and Search from Inference
+  - Separating Services by Data Purpose
+  - Personal Data in Events and Messages
+  - Webhooks and Callbacks Containing Personal Data
+  - API Versioning and Purpose Changes
+  - Testing Endpoint Privacy Controls
+- level1: Mobile Apps and Devices
+  level2:
+  - Device Permissions
+  - Location, Camera, Microphone, and Contacts
+  - Push Notifications Containing Personal Data
+  - Local On-Device Storage
+  - Offline Sync and Temporary Data
+  - Device Fingerprinting
+  - Mobile App Telemetry
+  - Clearing Data on Logout
+  - Lost Devices and Data Exposure Risks
+  - Cross-Platform Privacy Checks
+- level1: Children and Sensitive Data
+  level2:
+  - Identifying Data Requiring Higher Protection
+  - Health and Biometric Data
+  - Financial and Government ID Data
+  - Location and Behavioral Habit Data
+  - Children's Personal Data
+  - Age-Appropriate Verification
+  - Parental Consent Flows
+  - Minimizing Sensitive Data Collection
+  - Strengthening Access Controls and Auditing
+  - Handling Incidents Involving Sensitive Data
+- level1: Incidents and Data Breaches
+  level2:
+  - Privacy Incidents vs. Data Breaches
+  - Detecting Unauthorized Data Access
+  - Classifying Incident Severity
+  - Containment and Impact Mitigation
+  - Preserving Incident Evidence
+  - Determining Affected Data Subjects
+  - Internal and External Breach Notifications
+  - Remediation and Preventing Recurrence
+  - Documenting the Incident Timeline
+  - Privacy Incident Response Drills
+- level1: DPIA and PIA
+  level2:
+  - What Is a DPIA/PIA
+  - When an Impact Assessment Is Required
+  - Describing Processing Operations
+  - Assessing Necessity and Proportionality
+  - Identifying Impacts on Individuals
+  - Defining Mitigation Measures
+  - Approving and Recording Residual Risks
+  - Consulting Stakeholders
+  - Updating Assessments on System Changes
+  - DPIA Template for a Java Project
+- level1: Testing and Verification
+  level2:
+  - Privacy Acceptance Criteria
+  - Testing Data Minimization
+  - Testing Notices and Consent Choices
+  - Testing Data Access Controls
+  - Testing Export, Rectification, and Deletion
+  - Testing Logs for Sensitive Data Leaks
+  - Testing Third-Party Integrations
+  - Testing Environment Configurations
+  - Regression Testing After Schema Changes
+  - Privacy Testing Evidence
+- level1: Reviews and Audits
+  level2:
+  - What Is a Privacy Audit
+  - Auditing Records of Processing Activities
+  - Reconciling Data Inventory with Source Code
+  - Reconciling Policies with System Configs
+  - Periodic Access Control Reviews
+  - Vendor Privacy Audits
+  - Identifying and Tracking Audit Findings
+  - Post-Audit Remediation Plans
+  - Tracking Evidence by Version
+  - Independent vs. Internal Audits
+- level1: Metrics and Continuous Improvement
+  level2:
+  - What Are Privacy Metrics
+  - On-Time Request Fulfillment Rate
+  - Percentage of Data with Defined Purpose
+  - Unused Data Field Ratio
+  - Unauthorized Access Incidents Count
+  - Unmapped Data Copies Count
+  - Time to Complete Deletion
+  - Incident Count and Impact Severity
+  - Measuring User Consent Experience Quality
+  - Continuous Improvement Loop
+- level1: Privacy in Machine Learning and AI
+  level2:
+  - Training Data and Personal Data
+  - Data Provenance and Usage Rights
+  - Data Leakage in ML Pipelines
+  - Model Input Data
+  - Prompts and Sensitive Data
+  - Logging Model Requests Safely
+  - Information Inference from Model Outputs
+  - Membership Inference and Model Extraction
+  - Data Reduction and Anonymization for Training
+  - Pre-Deployment AI Privacy Reviews
+- level1: Frameworks and Standards
+  level2:
+  - NIST Privacy Framework
+  - Identify-P and Govern-P Functions
+  - Control-P and Communicate-P Functions
+  - Protect-P Function
+  - ISO 29100 and Privacy Terminology
+  - Privacy Principles Across Frameworks
+  - Mapping Frameworks to Technical Controls
+  - Distinguishing Frameworks, Standards, and Laws
+  - Selecting a Framework for Organization Size
+  - Using Frameworks to Build Improvement Roadmaps
+- level1: Scenario-Based Practice
+  level2:
+  - Designing an Account Registration Form
+  - Building a User Profile API
+  - Handling an Account Deletion Request
+  - Sharing Reports with Partners
+  - Designing an Analytics System
+  - Using Production Data in Testing
+  - Handling a Log Data Exposure Incident
+  - Integrating an Email Delivery Service
+  - Conducting a Privacy Review for an AI Feature
+  - Pre-Release Privacy Checklist
+- level1: Summary and Adoption Roadmap
+  level2:
+  - From Inventory to Technical Controls
+  - From Purpose to Data Minimization
+  - From User Rights to Fulfillment Workflows
+  - From Risks to Mitigation Controls
+  - From Policies to Execution Evidence
+  - Common Mistakes in Privacy Implementation
+  - Privacy Review Checklist for a Java Module
+  - Privacy Review Checklist for an API
+  - Phased Improvement Plan
+  - 'Capstone Exercise: Data Protection Privacy'

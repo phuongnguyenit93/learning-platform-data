@@ -1,719 +1,719 @@
 menu:
-- level1: Tư duy Cassandra
+- level1: Cassandra Mindset
   level2:
-  - Apache Cassandra là gì và những bài toán phân tán mà hệ được thiết kế để giải quyết
-  - Mô hình cột rộng, phân vùng dữ liệu và khác biệt với kho phân tích dạng cột
-  - Phân biệt Cassandra, CQL, driver và ứng dụng Java
-  - 'Bản đồ thuật ngữ: keyspace, table, partition, row, node, replica và cluster'
-  - Luồng từ truy vấn ứng dụng đến nút điều phối và các bản sao
-  - Mục tiêu về mở rộng tải, tính sẵn sàng, độ bền và các đánh đổi
-  - Thiết kế theo truy vấn và vai trò của khóa phân vùng
-  - Phạm vi nguyên tử, mức nhất quán và cập nhật có điều kiện
-  - Tình huống phù hợp với dữ liệu sự kiện, lịch sử hoặc truy cập theo khóa
-  - Giới hạn cần cân nhắc với JOIN, ràng buộc quan hệ và giao dịch theo phiên bản
-  - Phân biệt Apache Cassandra với dịch vụ tương thích hoặc sản phẩm mở rộng
-  - Trình tự học từ mô hình cụm và dữ liệu đến CQL, ứng dụng và vận hành
-- level1: Môi trường thực hành
+  - What Apache Cassandra Is and the Distributed Problems It Solves
+  - Wide-Column Model, Data Partitioning, and Differences from Columnar Analytical Stores
+  - Distinguishing Cassandra, CQL, Drivers, and Java Applications
+  - 'Terminology Map: Keyspace, Table, Partition, Row, Node, Replica, and Cluster'
+  - Request Flow from Application Query to Coordinator Node and Replicas
+  - Scalability, Availability, Durability Goals, and Trade-offs
+  - Query-Driven Design and the Role of Partition Keys
+  - Atomicity Scope, Consistency Levels, and Conditional Updates
+  - Use Cases for Event Data, Time-Series History, and Key-Based Access
+  - Limitations to Consider with JOINs, Relational Constraints, and Version-Dependent Transactions
+  - Distinguishing Apache Cassandra from Compatible Services and Extended Products
+  - Learning Path from Cluster and Data Models to CQL, Applications, and Operations
+- level1: Lab Environment
   level2:
-  - Chọn phiên bản Cassandra, JDK và driver tương thích
-  - Chuẩn bị CPU, RAM, đĩa, hệ điều hành và đồng bộ thời gian
-  - Cài đặt bằng gói hệ điều hành, máy ảo hoặc container
-  - Khởi tạo một nút và kiểm tra trạng thái sẵn sàng
-  - Thiết kế cụm thử nhiều nút, tên cluster và địa chỉ liên lạc
-  - Volume bền vững, thư mục dữ liệu, commit log, hints và saved caches
-  - Cấu hình cơ bản trong cassandra.yaml và các file liên quan
-  - Kết nối bằng cqlsh và xác định phiên bản server/CQL/protocol
-  - Tạo keyspace, tài khoản và dữ liệu mẫu cho thực nghiệm
-  - Thử khởi động lại, mất một nút và đối chiếu dữ liệu
-  - Tách môi trường phát triển, kiểm thử và vận hành
-  - Tái tạo môi trường và quản lý cấu hình thực hành có thể kiểm chứng
-- level1: Công cụ và kết nối
+  - Choosing Compatible Cassandra, JDK, and Driver Versions
+  - Preparing CPU, RAM, Disk, OS, and Time Synchronization
+  - Installing via OS Packages, Virtual Machines, or Containers
+  - Initializing a Single Node and Verifying Readiness
+  - Designing a Multi-Node Test Cluster, Cluster Name, and Contact Points
+  - Persistent Volumes, Data Directories, Commit Logs, Hints, and Saved Caches
+  - Basic Configuration in cassandra.yaml and Related Files
+  - Connecting with cqlsh and Checking Server, CQL, and Protocol Versions
+  - Creating Keyspaces, Accounts, and Sample Data for Experiments
+  - Testing Node Restarts, Node Loss, and Data Reconciliation
+  - Separating Development, Testing, and Production Environments
+  - Reproducible Environments and Verifiable Lab Configuration Management
+- level1: Tooling and Connectivity
   level2:
-  - Sử dụng cqlsh để chạy câu lệnh và script
-  - DESCRIBE, USE, SOURCE và quản lý ngữ cảnh keyspace
-  - CONSISTENCY, SERIAL CONSISTENCY, PAGING và TRACING trong cqlsh
-  - Native protocol, cổng truy cập ứng dụng và tương thích giao thức
-  - Địa chỉ listen/broadcast, kết nối giữa nút và từ ứng dụng
-  - Seed node và vai trò khởi tạo thông tin thành viên
-  - Phân giải tên, mạng container, firewall và kiểm tra đường kết nối
-  - Chứng thực, thông tin đăng nhập và kết nối TLS
-  - Đọc lỗi cú pháp, lỗi xác thực, unavailable và timeout
-  - COPY trong cqlsh, giới hạn quy mô và công cụ nạp dữ liệu thay thế
-  - system_schema, system_views và metadata phục vụ thực hành
-  - Ghi lại câu lệnh, cấu hình phiên và kết quả để tái hiện thí nghiệm
-- level1: Kiến trúc cụm
+  - Using cqlsh to Run Statements and Scripts
+  - DESCRIBE, USE, SOURCE, and Managing Keyspace Context
+  - CONSISTENCY, SERIAL CONSISTENCY, PAGING, and TRACING in cqlsh
+  - Native Protocol, Client Ports, and Protocol Compatibility
+  - Listen and Broadcast Addresses for Internode and Client Connections
+  - Seed Nodes and Bootstrapping Cluster Membership
+  - Name Resolution, Container Networking, Firewalls, and Connectivity Checks
+  - Authentication, Credentials, and TLS Connections
+  - Interpreting Syntax, Authentication, Unavailable, and Timeout Errors
+  - cqlsh COPY, Scale Limits, and Alternative Data Loading Tools
+  - system_schema, system_views, and Metadata for Hands-on Practice
+  - Recording Statements, Session Settings, and Results for Reproducible Experiments
+- level1: Cluster Architecture
   level2:
-  - Kiến trúc ngang hàng và vai trò nút điều phối theo từng yêu cầu
-  - Quan hệ giữa node, rack, datacenter và cluster
-  - Luồng ghi từ ứng dụng đến coordinator và replica
-  - Luồng đọc, phản hồi digest và hợp nhất phiên bản
-  - Gossip và truyền thông tin trạng thái thành viên
-  - Failure detector và giới hạn suy luận một nút đã ngừng hoạt động
-  - Snitch, thông tin topology và lựa chọn bản sao theo miền lỗi
-  - Seed node, bootstrap và phân biệt với vai trò leader
-  - Internode messaging, native transport và các loại lưu lượng
-  - Phân vùng mạng, nút chậm và sự khác biệt với lỗi dừng hoàn toàn
-  - Metadata cụm, schema agreement và thay đổi theo phiên bản
-  - Background task, streaming và phối hợp các tài nguyên
-  - Đọc sơ đồ cụm và truy vết một yêu cầu thực tế qua các nút
-- level1: Token và sao chép
+  - Peer-to-Peer Architecture and Per-Request Coordinator Role
+  - Relationships Between Node, Rack, Datacenter, and Cluster
+  - Write Path from Client to Coordinator and Replicas
+  - Read Path, Digest Responses, and Version Reconciliation
+  - Gossip Protocol and Membership State Propagation
+  - Failure Detector and Limits of Inferring Node Downtime
+  - Snitch, Topology Metadata, and Fault-Domain Replica Placement
+  - Seed Nodes, Bootstrapping, and Distinction from a Leader Role
+  - Internode Messaging, Native Transport, and Traffic Types
+  - Network Partitions, Slow Nodes, and Crash-Stop Differences
+  - Cluster Metadata, Schema Agreement, and Version-Specific Changes
+  - Background Tasks, Streaming, and Resource Coordination
+  - Reading Cluster Diagrams and Tracing a Live Request Across Nodes
+- level1: Tokens and Replication
   level2:
-  - Partitioner và ánh xạ khóa phân vùng thành token
-  - Token ring, khoảng token và quyền sở hữu dữ liệu
-  - Virtual node và đánh đổi trong phân phối/cân bằng
-  - Replication factor và tập bản sao của một phân vùng
-  - NetworkTopologyStrategy và bố trí bản sao theo datacenter/rack
-  - SimpleStrategy trong thực nghiệm và giới hạn lựa chọn topology
-  - Phân biệt số nút, số token và số bản sao
-  - Vai trò replica và coordinator khi một nút bất kỳ nhận yêu cầu
-  - Xác định endpoint của một khóa từ công cụ vận hành
-  - Chênh lệch dung lượng hoặc tải dù số token tương đương
-  - Ảnh hưởng của thay đổi RF đến dữ liệu đã tồn tại
-  - Đặt bản sao theo miền lỗi và kiểm chứng khả năng chịu mất nút
-  - Luồng truyền dữ liệu khi thêm, rút hoặc thay thế một nút
-- level1: Nhất quán đọc/ghi
+  - Partitioners and Mapping Partition Keys to Tokens
+  - Token Ring, Token Ranges, and Data Ownership
+  - Virtual Nodes (vnodes) and Distribution/Rebalancing Trade-offs
+  - Replication Factor and Partition Replica Sets
+  - NetworkTopologyStrategy and Datacenter/Rack Replica Placement
+  - SimpleStrategy for Labs and Its Topology Limitations
+  - Distinguishing Node Count, Token Count, and Replica Count
+  - Replica and Coordinator Roles When Any Node Receives a Request
+  - Determining Key Endpoints Using Operational Tools
+  - Disk Space or Load Skew Despite Equal Token Counts
+  - Impact of Replication Factor Changes on Existing Data
+  - Fault-Domain Replica Placement and Verifying Node-Loss Tolerance
+  - Data Streaming Flow When Adding, Removing, or Replacing a Node
+- level1: Read/Write Consistency
   level2:
-  - Mức nhất quán điều khiển số phản hồi cần chờ cho từng thao tác
-  - ONE, TWO, THREE, QUORUM và ALL
-  - LOCAL_ONE, LOCAL_QUORUM và EACH_QUORUM theo phạm vi hỗ trợ
-  - ANY cho thao tác ghi và quan hệ với hinted handoff
-  - Tính số phản hồi quorum từ RF và phạm vi datacenter
-  - Điều kiện giao nhau của quorum đọc/ghi và các giả định kèm theo
-  - Phân biệt giao nhau quorum với bảo đảm tuyến tính hóa mọi cập nhật đồng thời
-  - Độ mới của kết quả đọc và xử lý nhiều phiên bản dữ liệu
-  - Read-after-write, mức đọc/ghi và tập bản sao có liên quan
-  - SERIAL/LOCAL_SERIAL và phân biệt với mức nhất quán thông thường
-  - Ảnh hưởng của lỗi nút, mạng chậm và unavailable đến từng lựa chọn
-  - Timeout và kết quả chưa biết của thao tác ghi
-  - Giới hạn hạ mức nhất quán khi retry
-  - Thiết kế mức nhất quán từ yêu cầu nghiệp vụ
-  - Thực nghiệm nhiều phiên và mất nút để kiểm chứng điều kiện đọc/ghi
-- level1: Keyspace và schema
+  - How Consistency Levels Control Required Acknowledgments per Operation
+  - ONE, TWO, THREE, QUORUM, and ALL
+  - LOCAL_ONE, LOCAL_QUORUM, and EACH_QUORUM Support Scopes
+  - Write Consistency ANY and Its Relationship to Hinted Handoff
+  - Calculating Quorum Responses from RF and Datacenter Scope
+  - Read/Write Quorum Intersection Conditions and Underlying Assumptions
+  - Distinguishing Quorum Intersection from Linearizability of Concurrent Updates
+  - Read Freshness and Multi-Version Data Resolution
+  - Read-After-Write Guarantees, Consistency Levels, and Replica Sets
+  - SERIAL/LOCAL_SERIAL vs. Standard Consistency Levels
+  - Impact of Node Failures, Slow Networks, and Unavailable Errors per Level
+  - Write Timeouts and Unknown Operation Outcomes
+  - Limits of Downgrading Consistency Levels on Retry
+  - Choosing Consistency Levels from Business Requirements
+  - Multi-Session and Node-Loss Experiments to Verify Read/Write Behavior
+- level1: Keyspaces and Schemas
   level2:
-  - Keyspace là phạm vi cấu hình sao chép và chứa đối tượng dữ liệu
-  - CREATE/ALTER/DROP KEYSPACE và kiểm tra thuộc tính replication
-  - CREATE TABLE, cột, primary key và table option
-  - Tên đối tượng, quoted identifier và phân biệt hoa/thường
-  - IF NOT EXISTS/IF EXISTS và giới hạn kiểm tra định nghĩa đã tồn tại
-  - 'ALTER TABLE: thêm, bỏ, đổi thuộc tính và điều kiện thay đổi kiểu'
-  - Schema agreement và cách quan sát trạng thái chưa đồng bộ
-  - DDL trong cụm đang có nhiều phiên bản ứng dụng
-  - System keyspace và ranh giới dữ liệu người dùng
-  - system_schema và trích xuất định nghĩa phục vụ đối soát
-  - Comment, quy ước đặt tên và tài liệu hóa lựa chọn thiết kế
-  - TRUNCATE/DROP và các điều kiện an toàn trước thao tác
-- level1: Kiểu dữ liệu
+  - Keyspace as the Replication Configuration Scope and Object Container
+  - CREATE/ALTER/DROP KEYSPACE and Verifying Replication Properties
+  - CREATE TABLE, Columns, Primary Keys, and Table Options
+  - Object Names, Quoted Identifiers, and Case Sensitivity
+  - IF NOT EXISTS/IF EXISTS and Existing Definition Check Limits
+  - 'ALTER TABLE: Adding, Dropping, Altering Properties, and Type Change Rules'
+  - Schema Agreement and Observing Unsynchronized Schema State
+  - Running DDL in Clusters with Multiple Application Versions
+  - System Keyspaces and User Data Boundaries
+  - system_schema and Extracting Definitions for Auditing
+  - Comments, Naming Conventions, and Documenting Design Decisions
+  - TRUNCATE/DROP and Pre-Execution Safety Checks
+- level1: Data Types
   level2:
-  - Chọn kiểu theo miền giá trị, độ chính xác và mẫu truy cập
-  - tinyint, smallint, int, bigint và varint
-  - decimal, float, double và dữ liệu tiền tệ
-  - text, varchar, ascii và Unicode
-  - blob, boolean, inet và ánh xạ dữ liệu nhị phân/địa chỉ
-  - uuid, timeuuid và yêu cầu về định danh hoặc thứ tự
-  - timestamp, date, time và độ chính xác thời gian
-  - duration và giới hạn ngữ nghĩa theo thao tác hỗ trợ
-  - NULL, giá trị chưa được lưu và UNSET từ driver
-  - list, set, map và lựa chọn cấu trúc dữ liệu
-  - tuple, UDT, frozen và ngữ nghĩa lưu trữ
-  - vector hoặc kiểu bổ sung theo phiên bản
-  - Kiểu dữ liệu trong khóa và các ràng buộc tương ứng
-  - Chuyển kiểu, literal, dữ liệu biên và ánh xạ sang Java
-- level1: Khóa và phân vùng
+  - Choosing Types by Value Domain, Precision, and Access Pattern
+  - tinyint, smallint, int, bigint, and varint
+  - decimal, float, double, and Monetary Data
+  - text, varchar, ascii, and Unicode
+  - blob, boolean, inet, and Mapping Binary or Address Data
+  - uuid, timeuuid, and Identifier or Ordering Requirements
+  - timestamp, date, time, and Temporal Precision
+  - duration Type and Supported Operation Semantics
+  - NULL, Unstored Values, and UNSET from Drivers
+  - list, set, map, and Choosing Collection Structures
+  - tuple, UDT, frozen, and Storage Semantics
+  - vector and Version-Specific Additional Types
+  - Data Types in Keys and Their Constraints
+  - Type Casting, Literals, Boundary Values, and Java Mapping
+- level1: Keys and Partitioning
   level2:
-  - Quan hệ giữa primary key, partition key và clustering column
-  - Khóa phân vùng đơn và khóa phân vùng ghép
-  - Khóa phân cụm và thứ tự lưu các hàng trong phân vùng
-  - CLUSTERING ORDER BY và truy vấn theo khoảng
-  - Static column và dữ liệu dùng chung trong một phân vùng
-  - Định danh duy nhất trong phạm vi primary key
-  - Kích thước phân vùng theo số hàng, cột và dung lượng
-  - Phân vùng lớn, hàng rộng và ảnh hưởng đến đọc/ghi
-  - Cardinality khóa, dữ liệu lệch và điểm nóng
-  - Khóa tăng dần, thời gian trong khóa và phân phối tải
-  - Chia bucket theo thời gian hoặc miền dữ liệu
-  - Khóa tenant và giới hạn tenant có quy mô quá lớn
-  - Đổi thiết kế khóa bằng bảng mới và kế hoạch di chuyển
-  - Ước lượng, đo thực tế và kiểm chứng giới hạn phân vùng
-- level1: Thiết kế theo truy vấn
+  - Relationship Between Primary Key, Partition Key, and Clustering Columns
+  - Simple and Composite Partition Keys
+  - Clustering Columns and Row Ordering Within a Partition
+  - CLUSTERING ORDER BY and Range Queries
+  - Static Columns and Shared Partition-Level Data
+  - Uniqueness Guarantees Within Primary Key Scope
+  - Partition Size by Row Count, Column Count, and Disk Footprint
+  - Large Partitions, Wide Rows, and Read/Write Impact
+  - Key Cardinality, Data Skew, and Hotspots
+  - Monotonic Keys, Time in Keys, and Load Distribution
+  - Bucketing by Time or Data Domain
+  - Tenant Keys and Handling Oversized Tenants
+  - Changing Key Design via New Tables and Migration Plans
+  - Estimating, Measuring, and Verifying Partition Limits
+- level1: Query-Driven Data Modeling
   level2:
-  - Thu thập truy vấn, điều kiện lọc, thứ tự đọc và giới hạn kết quả
-  - Một nhóm truy vấn và thiết kế bảng phù hợp
-  - Chọn partition key từ đường truy cập chủ đạo
-  - Chọn clustering column để hỗ trợ sắp xếp hoặc lọc theo khoảng
-  - Thiết kế bảng tra cứu và bảng lịch sử theo thời gian
-  - Thiết kế dữ liệu sự kiện với bucket và thời hạn lưu
-  - Chấp nhận lặp dữ liệu để giảm truy vấn xuyên phân vùng
-  - Đánh giá chi phí ghi nhiều bảng và đối soát tính nhất quán
-  - Truy vấn phụ hiếm gặp và nhu cầu kho tìm kiếm/phân tích
-  - Kiểm soát collection hoặc chuỗi lịch sử tăng trưởng không giới hạn
-  - Tính dung lượng từ kích thước bản ghi, RF, chỉ mục và thời gian lưu
-  - Thiết kế lại khi mẫu truy cập thay đổi
-  - Ví dụ mô hình đơn hàng, hoạt động người dùng hoặc dữ liệu thiết bị
-  - Kiểm chứng mô hình bằng CQL, dữ liệu đại diện và số liệu đọc/ghi
-- level1: Quan hệ và dữ liệu lặp
+  - Gathering Queries, Filter Predicates, Sort Orders, and Result Limits
+  - Matching Query Groups to Appropriate Table Designs
+  - Selecting Partition Keys from Dominant Access Paths
+  - Selecting Clustering Columns for Sorting and Range Filtering
+  - Designing Lookup Tables and Time-Series History Tables
+  - Modeling Event Data with Buckets and Retention Windows
+  - Embracing Denormalization to Avoid Cross-Partition Queries
+  - Evaluating Multi-Table Write Costs and Consistency Reconciliation
+  - Rare Ad-Hoc Queries and Offloading to Search/Analytics Stores
+  - Bounding Unbounded Collections and Historical Sequences
+  - Capacity Sizing from Record Size, RF, Indexes, and Retention
+  - Remodeling Tables When Access Patterns Evolve
+  - 'Modeling Examples: Orders, User Activity, and IoT Device Data'
+  - Validating Data Models with CQL, Representative Data, and Read/Write Metrics
+- level1: Relationships and Denormalization
   level2:
-  - Biểu diễn quan hệ một-một, một-nhiều và nhiều-nhiều
-  - Nhúng qua UDT/collection hoặc dùng bảng riêng theo truy vấn
-  - Chọn dữ liệu cần sao chép sang bảng tra cứu
-  - Xác định bảng nguồn chuẩn và các bảng biểu diễn dẫn xuất
-  - Tần suất thay đổi thuộc tính và chi phí cập nhật nhiều bản
-  - Ghi đến nhiều bảng (fan-out) và tập hợp dữ liệu tại ứng dụng khi đọc
-  - Giới hạn JOIN, khóa ngoại và trách nhiệm duy trì toàn vẹn
-  - Đọc dữ liệu từ nhiều bảng trong khi cập nhật đồng thời
-  - Ứng dụng sự kiện hoặc công việc nền để đồng bộ dữ liệu lặp
-  - Xóa dữ liệu gốc và xử lý dữ liệu phụ thuộc
-  - Đối soát, tái xây dựng bảng đọc và sửa chênh lệch
-  - Đánh đổi giữa độ mới của dữ liệu với chi phí duy trì nhiều bảng
-- level1: SELECT và phân trang
+  - Modeling One-to-One, One-to-Many, and Many-to-Many Relationships
+  - Embedding with UDTs/Collections vs. Separate Query Tables
+  - Selecting Columns to Duplicate into Lookup Tables
+  - Defining Source-of-Truth Tables and Derived Read Views
+  - Attribute Mutation Frequency and Multi-Copy Update Cost
+  - Fan-Out Writes vs. Application-Side Read Assembly
+  - Lack of JOINs, Foreign Keys, and Application Integrity Responsibilities
+  - Reading Across Multiple Tables Under Concurrent Updates
+  - Using Domain Events or Background Jobs to Sync Denormalized Data
+  - Deleting Source Records and Cleaning Up Dependent Tables
+  - Reconciling, Rebuilding Read Tables, and Repairing Drift
+  - Trade-offs Between Data Freshness and Multi-Table Maintenance Cost
+- level1: SELECT and Pagination
   level2:
-  - Cấu trúc SELECT, chọn cột và biểu thức kết quả
-  - Điều kiện trên partition key và clustering column
-  - Truy vấn theo khóa đầy đủ hoặc theo khoảng trong phân vùng
-  - IN, khóa ghép và số phân vùng bị truy cập
-  - ORDER BY và các điều kiện tương thích với khóa phân cụm
-  - LIMIT, PER PARTITION LIMIT và phạm vi giới hạn
-  - DISTINCT, GROUP BY và các ràng buộc CQL cần kiểm tra
-  - COUNT, hàm tổng hợp và chi phí đọc thực tế
-  - ALLOW FILTERING và đánh giá lượng dữ liệu phải quét
-  - TOKEN để chia phạm vi quét có kiểm soát
-  - Projection và giảm dữ liệu truyền về ứng dụng
-  - Phân trang bằng paging state và giới hạn truy cập tiến
-  - Page size, số hàng trả về và dữ liệu đang thay đổi
-  - Kiểm chứng truy vấn bằng trace và bộ dữ liệu có trường hợp biên
-- level1: Ghi và xóa bằng CQL
+  - SELECT Syntax, Column Projection, and Result Expressions
+  - Predicates on Partition Keys and Clustering Columns
+  - Exact-Key Lookups vs. Intra-Partition Range Scans
+  - IN Clauses, Composite Keys, and Accessed Partition Count
+  - ORDER BY and Clustering Column Compatibility Rules
+  - LIMIT, PER PARTITION LIMIT, and Result Bounds
+  - DISTINCT, GROUP BY, and CQL Constraints to Verify
+  - COUNT, Aggregate Functions, and Actual Read Cost
+  - ALLOW FILTERING and Estimating Full-Scan Overhead
+  - Using TOKEN for Controlled Range Scans
+  - Column Projection and Minimizing Network Payload
+  - Pagination with Paging State and Forward-Only Limits
+  - Page Size, Returned Row Count, and Concurrent Mutations
+  - Verifying Queries with Tracing and Edge-Case Datasets
+- level1: Writes and Deletes in CQL
   level2:
-  - INSERT, UPDATE và ngữ nghĩa ghi theo primary key
-  - Upsert và phân biệt ghi mới với thay đổi một phần dữ liệu
-  - Chọn cột cập nhật và ảnh hưởng đến các cột không được gửi
-  - NULL, UNSET và tác động đến dữ liệu hoặc dấu xóa
-  - Ghi giá trị của static column
-  - UPDATE collection và thao tác trên từng phần tử
-  - DELETE theo cột, hàng, khoảng clustering hoặc phân vùng
-  - Ghi dữ liệu không cần đọc trước và giới hạn với thao tác đặc biệt
-  - USING TIMESTAMP, USING TTL và điều kiện được phép kết hợp
-  - IF NOT EXISTS/IF EXISTS và việc chuyển sang cập nhật có điều kiện
-  - TRUNCATE so với DELETE và kế hoạch bảo vệ dữ liệu
-  - Kết quả ghi thông thường, applied của lệnh IF và giới hạn thông tin phản hồi
-  - Nạp nhiều bản ghi bằng yêu cầu độc lập hoặc BATCH phù hợp
-  - Đối chiếu trạng thái trước/sau với hai phiên cập nhật đồng thời
-- level1: Timestamp và TTL
+  - INSERT, UPDATE, and Primary-Key Write Semantics
+  - Upsert Semantics and Distinguishing Inserts from Partial Updates
+  - Updating Selected Columns and Impact on Unspecified Columns
+  - NULL vs. UNSET and Tombstone Creation
+  - Writing Static Column Values
+  - Updating Collections and Element-Level Operations
+  - DELETE by Column, Row, Clustering Range, or Partition
+  - Blind Writes Without Read-Before-Write and Special Operation Limits
+  - USING TIMESTAMP, USING TTL, and Valid Combinations
+  - IF NOT EXISTS/IF EXISTS and Switching to Conditional Updates
+  - TRUNCATE vs. DELETE and Data Protection Plans
+  - Standard Write Results, IF applied Flag, and Response Limits
+  - Bulk Loading via Independent Requests vs. Appropriate BATCH Usage
+  - Comparing Before/After State Under Two Concurrent Update Sessions
+- level1: Timestamps and TTL
   level2:
-  - Mutation timestamp và quy tắc last-write-wins
-  - Độ chính xác timestamp của mutation so với kiểu timestamp trong dữ liệu
-  - Timestamp do driver, client hoặc coordinator cung cấp
-  - Sai lệch đồng hồ và cập nhật mang thời điểm quá xa trong tương lai
-  - Ghi đồng thời cùng cột và quy tắc phân giải theo timestamp
-  - WRITETIME, TTL và quan sát metadata của giá trị
-  - TTL cho dữ liệu ghi mới và thời điểm bắt đầu đếm
-  - default_time_to_live và TTL được chỉ định trong câu lệnh
-  - TTL ở các thành phần collection/UDT theo cách lưu trữ
-  - Cập nhật giá trị có TTL và ý nghĩa thời hạn mới
-  - Dữ liệu hết hạn logic, tombstone và thu hồi vật lý
-  - Giới hạn thời hạn hoặc mốc thời gian hết hạn theo phiên bản
-  - Retry với timestamp/TTL và nguy cơ thay đổi kết quả nghiệp vụ
-  - Thiết kế dữ liệu theo thời gian, lưu giữ và kiểm thử đồng hồ
-- level1: Collection và UDT
+  - Mutation Timestamps and Last-Write-Wins (LWW) Resolution
+  - Mutation Timestamp Precision vs. the CQL timestamp Data Type
+  - Driver-Provided, Client-Provided, and Coordinator-Assigned Timestamps
+  - Clock Skew and Far-Future Mutation Timestamps
+  - Concurrent Writes to the Same Column and Timestamp Tie-Breaking
+  - WRITETIME, TTL, and Inspecting Cell Metadata
+  - Setting TTL on New Writes and Expiration Clock Start
+  - Table default_time_to_live vs. Per-Statement TTL
+  - TTL Behavior on Collection and UDT Elements by Storage Model
+  - Updating Values with TTL and Resetting Expiration
+  - Logical Expiration, Tombstones, and Physical Reclamation
+  - Maximum TTL Limits and Expiration Overflow by Version
+  - Retries with Timestamps/TTLs and Business Logic Side Effects
+  - Designing Time-Bound Data, Retention, and Clock Testing
+- level1: Collections and UDTs
   level2:
-  - list, set, map và lựa chọn theo ngữ nghĩa dữ liệu
-  - Collection nhiều cell so với frozen collection
-  - Thêm, sửa, xóa phần tử và chi phí tương ứng
-  - List có thứ tự và những thao tác cần đọc trước hoặc không lũy đẳng
-  - Map key/value, phần tử không tồn tại và cập nhật có điều kiện
-  - Collection không giới hạn và ảnh hưởng đến kích thước hàng/phân vùng
-  - tuple, UDT và mô hình hóa cấu trúc lồng nhau
-  - CREATE/ALTER TYPE và khả năng tiến hóa schema
-  - UDT dạng frozen/non-frozen và cập nhật từng trường
-  - NULL, giá trị trống và dấu xóa khi cập nhật cấu trúc
-  - Chỉ mục hoặc truy vấn collection theo khả năng phiên bản
-  - Ánh xạ collection/UDT sang Java và kiểm thử vòng đọc–ghi
-- level1: BATCH và counter
+  - 'list, set, and map: Choosing by Data Semantics'
+  - Multi-Cell Collections vs. Frozen Collections
+  - Adding, Updating, and Removing Elements and Their Costs
+  - Ordered Lists and Read-Before-Write or Non-Idempotent Operations
+  - Map Keys/Values, Missing Entries, and Conditional Updates
+  - Unbounded Collections and Impact on Row/Partition Size
+  - tuples, UDTs, and Modeling Nested Structures
+  - CREATE/ALTER TYPE and Schema Evolution Capabilities
+  - Frozen vs. Non-Frozen UDTs and Field-Level Updates
+  - NULLs, Empty Values, and Tombstones in Structured Updates
+  - Indexing and Querying Collections by Version Support
+  - Mapping Collections/UDTs to Java and Round-Trip Testing
+- level1: BATCH and Counters
   level2:
-  - Mục đích BATCH và phân biệt với giao dịch SQL thông thường
-  - LOGGED BATCH, batchlog và khả năng hoàn tất khi coordinator lỗi
-  - UNLOGGED BATCH và phạm vi sử dụng phù hợp
-  - Phạm vi nguyên tử/cô lập trong cùng phân vùng và qua nhiều phân vùng
-  - BATCH nhiều bảng cùng khóa và điều kiện bảo đảm
-  - Timestamp trong BATCH và giới hạn suy luận thứ tự các câu lệnh
-  - Kích thước BATCH, số phân vùng và tải lên coordinator
-  - So sánh BATCH với nhiều yêu cầu bất đồng bộ có giới hạn
-  - Kiểu counter và các ràng buộc của bảng counter
-  - Tăng/giảm counter, retry và khả năng áp dụng nhiều lần
-  - COUNTER BATCH và giới hạn kết hợp với dữ liệu thông thường
-  - Thực nghiệm lỗi từng phần và đối chiếu kết quả ghi nhiều bản
-- level1: LWT và đồng thời
+  - Purpose of BATCH and Differences from Traditional SQL Transactions
+  - LOGGED BATCH, Batchlog, and Completion on Coordinator Failure
+  - UNLOGGED BATCH and Appropriate Use Cases
+  - Atomicity and Isolation Scope Within vs. Across Partitions
+  - Multi-Table BATCH Sharing a Partition Key and Guarantee Conditions
+  - Timestamps in BATCH and Limits on Statement Ordering
+  - BATCH Size, Partition Count, and Coordinator Load
+  - Comparing BATCH with Bounded Concurrent Async Requests
+  - The counter Type and Counter Table Constraints
+  - Incrementing/Decrementing Counters, Retries, and Overcounting Risk
+  - COUNTER BATCH and Mixing Restrictions with Standard Tables
+  - Partial-Failure Experiments and Verifying Multi-Statement Writes
+- level1: Lightweight Transactions and Concurrency
   level2:
-  - Bài toán kiểm tra rồi mới ghi và nguy cơ cạnh tranh
-  - IF NOT EXISTS, IF EXISTS và điều kiện trên giá trị
-  - Lightweight transaction và cơ chế đồng thuận theo phiên bản
-  - Phân biệt đường ghi thông thường với đường ghi có điều kiện
-  - Mức nhất quán thông thường và SERIAL/LOCAL_SERIAL
-  - Trường applied cùng giá trị hiện tại khi điều kiện thất bại
-  - Phạm vi điều kiện theo khóa/phân vùng và giới hạn kết hợp nhiều thao tác
-  - Mẫu tạo định danh duy nhất trong phạm vi được bảo đảm
-  - Khóa lạc quan bằng cột phiên bản hoặc trạng thái
-  - Giữ chỗ tài nguyên và những bất biến không thể suy ra từ một bản ghi
-  - Trộn ghi thông thường với LWT và ảnh hưởng đến tính đúng
-  - Timeout khi LWT và kết quả commit chưa xác định
-  - Thử lại LWT, xử lý cạnh tranh và tránh thay đổi điều kiện ngoài ý muốn
-  - Đo chi phí LWT và kiểm chứng lịch sử cập nhật đồng thời
-- level1: Chỉ mục
+  - Check-Then-Act Problems and Race Conditions
+  - IF NOT EXISTS, IF EXISTS, and Value-Based Conditions
+  - Lightweight Transactions (LWT) and Consensus Mechanisms by Version
+  - Standard Write Path vs. Conditional Write Path
+  - Standard Consistency Levels vs. SERIAL/LOCAL_SERIAL
+  - The applied Flag and Current Values Returned on Condition Failure
+  - Key/Partition Condition Scope and Multi-Operation Limits
+  - Unique Identifier Generation Patterns Within Guaranteed Scope
+  - Optimistic Locking via Version or Status Columns
+  - Resource Reservation and Invariants Spanning Beyond One Row
+  - Mixing Normal Writes with LWTs and Correctness Risks
+  - LWT Timeouts and Indeterminate Commit Outcomes
+  - Retrying LWTs, Handling Contention, and Avoiding Unintended Condition Changes
+  - Measuring LWT Latency Cost and Verifying Concurrent Update History
+- level1: Indexing
   level2:
-  - Primary index và truy cập qua partition/clustering key
-  - Chỉ mục phụ cục bộ và chi phí điều phối truy vấn
-  - Đối chiếu 2i, SASI và SAI theo phiên bản, trạng thái hỗ trợ
-  - CREATE/DROP INDEX và quan sát trạng thái sẵn sàng
-  - SAI gắn với memtable/SSTable và vòng đời dữ liệu
-  - Chọn cột, độ phân biệt và phân bố truy vấn để đánh giá chỉ mục
-  - Điều kiện lọc kết hợp và phạm vi cú pháp được hỗ trợ
-  - Chỉ mục trên collection, map hoặc cấu trúc theo phiên bản
-  - Truy vấn vector/ANN qua SAI khi phiên bản hỗ trợ
-  - Chi phí ghi, lưu trữ, xây dựng lại và truyền chỉ mục
-  - Chỉ mục trong khi dữ liệu hết hạn hoặc có tombstone
-  - So sánh thêm chỉ mục với thiết kế bảng mới theo truy vấn
-  - Kiểm chứng bằng số liệu thực thi thay vì giả định có chỉ mục là đủ
-- level1: CQL nâng cao
+  - Primary Index and Access via Partition/Clustering Keys
+  - Local Secondary Indexes and Query Scatter-Gather Cost
+  - Comparing 2i, SASI, and SAI by Version and Support Status
+  - CREATE/DROP INDEX and Monitoring Index Readiness
+  - SAI Integration with Memtables/SSTables and Data Lifecycle
+  - Evaluating Indexes by Column Selection, Cardinality, and Query Distribution
+  - Compound Filter Predicates and Supported Query Syntax
+  - Indexing Collections, Maps, and Structures by Version
+  - Vector/ANN Queries via SAI in Supported Versions
+  - Write, Storage, Rebuild, and Streaming Overhead of Indexes
+  - Indexes Under Expiring Data and Tombstones
+  - Comparing Secondary Indexes vs. Dedicated Query Tables
+  - Validating with Execution Metrics Instead of Assuming Indexes Suffice
+- level1: Advanced CQL
   level2:
-  - Hàm chuyển kiểu, UUID/timeuuid và xử lý ngày giờ
-  - WRITETIME/TTL và điều kiện áp dụng trên từng loại cột
-  - Hàm tổng hợp, GROUP BY và giới hạn ngữ nghĩa truy vấn
-  - SELECT JSON/INSERT JSON và phân biệt định dạng trao đổi với kiểu lưu trữ
-  - User-defined function, cấu hình cho phép và ranh giới bảo mật
-  - User-defined aggregate và chi phí thực thi theo tập dữ liệu
-  - Materialized view, bảng gốc và quan hệ khóa
-  - Điều kiện tạo, cập nhật và giới hạn materialized view theo phiên bản
-  - Tính nhất quán, vận hành và kiểm thử khi dùng view dẫn xuất
-  - Quyền thực thi function/aggregate và dependency của schema
-  - Đánh giá cách tính tại ứng dụng hoặc kho phân tích thay vì quét rộng
-  - Đối chiếu CQL feature với server, native protocol và driver
-- level1: Đường ghi và độ bền
+  - Type Conversion Functions, UUID/timeuuid, and Date/Time Helpers
+  - WRITETIME/TTL Functions and Per-Column-Type Eligibility
+  - Aggregate Functions, GROUP BY, and Query Semantic Limits
+  - 'SELECT JSON/INSERT JSON: Exchange Format vs. Storage Types'
+  - User-Defined Functions (UDF), Enabling Config, and Security Boundaries
+  - User-Defined Aggregates (UDA) and Dataset Execution Cost
+  - Materialized Views, Base Tables, and Key Relationships
+  - Materialized View Creation, Updates, and Version Limitations
+  - Consistency, Operations, and Testing for Derived Views
+  - Function/Aggregate Permissions and Schema Dependencies
+  - Evaluating Client-Side or Analytics Computation vs. Wide Scans
+  - Aligning CQL Features Across Server, Native Protocol, and Driver
+- level1: Write Path and Durability
   level2:
-  - Mutation từ coordinator đến các bản sao chịu trách nhiệm
-  - Commit log, memtable và thời điểm phản hồi ghi
-  - Các chế độ commitlog_sync và phạm vi dữ liệu có thể mất
-  - Flush từ memtable sang SSTable
-  - Commit log segment, tái sử dụng và quan hệ với memtable chưa flush
-  - Độ bền cục bộ so với độ bền nhờ nhiều bản sao
-  - Replication factor, consistency level và điều kiện xác nhận
-  - Hint khi replica không nhận được ghi và các giới hạn
-  - Ghi quá tải, hàng đợi và cơ chế điều tiết theo phiên bản
-  - Crash recovery và phát lại commit log
-  - Ảnh hưởng của đĩa chậm, đĩa đầy hoặc flush bị nghẽn
-  - Thực nghiệm dừng nút và kiểm chứng dữ liệu đã được xác nhận
-- level1: Đường đọc và bộ đệm
+  - Routing Mutations from Coordinator to Responsible Replicas
+  - Commit Log, Memtable, and When Writes Are Acknowledged
+  - commitlog_sync Modes and Potential Data Loss Windows
+  - Flushing Memtables to SSTables
+  - Commit Log Segments, Recycling, and Unflushed Memtables
+  - Local Node Durability vs. Multi-Replica Durability
+  - Replication Factor, Consistency Level, and Acknowledgment Conditions
+  - Hints on Missed Replica Writes and Their Limits
+  - Write Overload, Queues, and Backpressure by Version
+  - Crash Recovery and Commit Log Replay
+  - Impact of Slow Disks, Full Disks, and Blocked Flushes
+  - Node Shutdown Experiments and Verifying Acknowledged Writes
+- level1: Read Path and Caching
   level2:
-  - Coordinator chọn replica phục vụ đọc theo mức nhất quán
-  - Đọc dữ liệu, đọc digest và phát hiện khác biệt
-  - Hợp nhất các phiên bản từ memtable/SSTable và các bản sao
-  - Bloom filter và ý nghĩa có thể dương tính giả
-  - Partition index, key cache hoặc cơ chế tương ứng theo định dạng SSTable
-  - Row cache và điều kiện phù hợp theo cấu hình/phiên bản
-  - Bộ nhớ đệm hệ điều hành và tập dữ liệu thường được truy cập
-  - Đọc gặp nhiều SSTable, tombstone và dữ liệu phân mảnh
-  - Read repair trong đường đọc và phạm vi bảo đảm
-  - Speculative retry phía server và phân biệt với driver
-  - Đọc theo khoảng/token so với truy vấn một phân vùng
-  - Đối chiếu trace, metric và kết quả để xác định chi phí đọc
-- level1: SSTable và compaction
+  - How the Coordinator Selects Replicas for Reads by Consistency Level
+  - Data Reads, Digest Reads, and Mismatch Detection
+  - Merging Cell Versions Across Memtables, SSTables, and Replicas
+  - Bloom Filters and False-Positive Implications
+  - Partition Index, Key Cache, and SSTable Format Equivalents
+  - Row Cache Suitability by Configuration and Version
+  - OS Page Cache and Hot Working Sets
+  - Reads Across Many SSTables, Tombstones, and Fragmented Partitions
+  - Read Repair on the Read Path and Its Guarantee Scope
+  - Server-Side Speculative Retry vs. Driver-Side Speculative Execution
+  - Token/Range Reads vs. Single-Partition Queries
+  - Correlating Traces, Metrics, and Results to Quantify Read Cost
+- level1: SSTables and Compaction
   level2:
-  - SSTable bất biến và các thành phần metadata/index/data
-  - Định dạng SSTable và tương thích qua các phiên bản
-  - Read/write/space amplification trong LSM-tree
-  - Mục đích compaction và lựa chọn SSTable được hợp nhất
-  - STCS, LCS, TWCS và đặc điểm tải cần đối chiếu
-  - UCS và điều kiện phiên bản hỗ trợ
-  - Thay đổi compaction strategy và tải chuyển đổi phát sinh
-  - Cấu hình chiến lược theo dữ liệu cập nhật, TTL và chuỗi thời gian
-  - Đọc, ghi lại dữ liệu và nhu cầu dung lượng tạm
-  - Compaction backlog, tốc độ xử lý và ảnh hưởng độ trễ
-  - Điều kiện loại bỏ phiên bản cũ hoặc tombstone
-  - SSTable hết hạn toàn bộ và những dữ liệu còn chặn thu hồi
-  - Major compaction, thao tác thủ công và phạm vi tác động
-  - Quan sát trước/sau thay đổi bằng dung lượng, SSTable count và độ trễ
-- level1: Tombstone và thu hồi
+  - Immutable SSTables and Metadata, Index, and Data Components
+  - SSTable Formats and Cross-Version Compatibility
+  - Read, Write, and Space Amplification in LSM-Trees
+  - Purpose of Compaction and SSTable Selection
+  - 'STCS, LCS, and TWCS: Matching Workloads to Strategies'
+  - Unified Compaction Strategy (UCS) and Version Support
+  - Changing Compaction Strategies and Migration Overhead
+  - Configuring Strategies for Updates, TTLs, and Time-Series Data
+  - Compaction Read/Rewrite I/O and Temporary Disk Headroom
+  - Compaction Backlogs, Throughput Throttling, and Latency Impact
+  - Conditions for Purging Overwritten Versions and Tombstones
+  - Fully Expired SSTables and Data Blocking Reclamation
+  - Major Compaction, Manual Triggers, and Operational Blast Radius
+  - Before/After Evaluation Using Disk Usage, SSTable Count, and Latency
+- level1: Tombstones and Space Reclamation
   level2:
-  - DELETE, NULL và TTL hết hạn tạo dấu xóa như thế nào
-  - Tombstone ở cấp cell, collection, hàng, khoảng hoặc phân vùng
-  - Đọc qua dấu xóa và chi phí hợp nhất dữ liệu
-  - gc_grace_seconds và điều kiện giữ lại dấu xóa
-  - Quan hệ giữa repair, nút ngừng hoạt động và thời gian giữ dấu xóa
-  - Điều kiện thu hồi tombstone trong compaction
-  - Nguy cơ dữ liệu cũ xuất hiện lại khi bản sao bị bỏ sót xóa
-  - Dữ liệu TTL trộn nhiều thời hạn và các SSTable khó thu hồi
-  - Range tombstone và truy vấn theo khoảng
-  - Ngưỡng cảnh báo/thất bại khi đọc nhiều tombstone
-  - Giới hạn điều chỉnh gc_grace hoặc ngưỡng đọc để xử lý triệu chứng
-  - Thiết kế lại mô hình dữ liệu nhằm giảm xóa/cập nhật gây áp lực
-  - Thực nghiệm xóa, replica ngừng hoạt động và khôi phục đúng dữ liệu
-- level1: Đồng bộ bản sao
+  - How DELETE, NULL, and Expired TTLs Create Tombstones
+  - Cell, Collection, Row, Range, and Partition Tombstones
+  - Scanning Past Tombstones and Merge Overhead
+  - gc_grace_seconds and Tombstone Retention Rules
+  - Relationship Between Repair, Node Downtime, and gc_grace_seconds
+  - Conditions for Dropping Tombstones During Compaction
+  - Zombie Data Risk When Replicas Miss Deletes
+  - Mixed TTL Durations and Unreclaimable Overlapping SSTables
+  - Range Tombstones and Range Queries
+  - Tombstone Warn and Failure Thresholds on Reads
+  - Risks of Tuning gc_grace or Read Thresholds as Symptom Workarounds
+  - Remodeling Data to Reduce Delete and Update Pressure
+  - Experiments with Deletes, Down Replicas, and Correct Data Recovery
+- level1: Replica Synchronization
   level2:
-  - Các nguyên nhân khiến dữ liệu giữa các replica khác nhau
-  - Hinted handoff và giới hạn thời gian lưu/phát lại hint
-  - Hint backlog, dung lượng hints và replica vắng mặt kéo dài
-  - Read repair và việc chỉ sửa phạm vi dữ liệu được đọc
-  - Background repair/anti-entropy và nhu cầu đối soát chủ động
-  - Merkle tree và so sánh dữ liệu trên cùng khoảng token
-  - Streaming dữ liệu cần bù và chi phí mạng/đĩa
-  - Last-write-wins khi hợp nhất dữ liệu từ nhiều replica
-  - Quorum đọc/ghi và những sai lệch vẫn cần repair
-  - Thay đổi RF hoặc topology và yêu cầu đồng bộ dữ liệu
-  - Repair, replay hint và rebuild giải quyết các bài toán khác nhau
-  - Kiểm tra tiến độ hội tụ và dữ liệu còn thiếu
-  - Thiết kế kịch bản mất kết nối rồi tái gia nhập cụm
+  - Root Causes of Replica Divergence
+  - Hinted Handoff and Hint Storage/Replay Limits
+  - Hint Backlogs, Hint Disk Usage, and Prolonged Replica Outages
+  - Read Repair and Its Read-Scoped Coverage
+  - Anti-Entropy Repair and the Need for Proactive Reconciliation
+  - Merkle Trees and Comparing Data Across Token Ranges
+  - Streaming Missing Data and Network/Disk Overhead
+  - Last-Write-Wins Reconciliation Across Multiple Replicas
+  - Why Quorum Reads/Writes Still Require Periodic Repair
+  - RF or Topology Changes and Data Synchronization Requirements
+  - How Repair, Hint Replay, and Rebuild Solve Different Problems
+  - Monitoring Convergence Progress and Detecting Missing Data
+  - Designing Disconnection and Cluster Rejoin Scenarios
 - level1: Repair
   level2:
-  - Mục tiêu repair và phạm vi token/bảng/keyspace
-  - Full repair so với incremental repair
-  - Trạng thái repaired/unrepaired và quan hệ với compaction
-  - Primary range repair và tránh thực hiện trùng không cần thiết
-  - Repair theo từng nút và phạm vi còn lại của toàn cụm
-  - Repair trong một datacenter hoặc giữa các datacenter
-  - Lập lịch theo dung lượng, tải và gc_grace của dữ liệu
-  - Điều tiết mạng, CPU, đĩa và mức đồng thời khi repair
-  - Repair session, tiến độ và điều kiện xác nhận hoàn tất
-  - Repair bị ngắt, thất bại hoặc không tiến triển
-  - Subrange repair và chia công việc thành các phần nhỏ
-  - Repair sau thay đổi RF, thay nút hoặc sự cố bản sao
-  - Đối chiếu dữ liệu trước/sau và các giới hạn không thể khôi phục bằng repair
-  - Công cụ lập lịch repair và ranh giới với trách nhiệm người vận hành
-- level1: Thay đổi topology
+  - Repair Goals and Token, Table, and Keyspace Scopes
+  - Full Repair vs. Incremental Repair
+  - Repaired vs. Unrepaired State and Compaction Isolation
+  - Primary Range Repair and Avoiding Redundant Work
+  - Per-Node Repair vs. Cluster-Wide Coverage
+  - Single-Datacenter vs. Cross-Datacenter Repair
+  - Scheduling Repair Around Capacity, Load, and gc_grace_seconds
+  - Throttling Network, CPU, Disk, and Concurrency During Repair
+  - Repair Sessions, Progress Tracking, and Completion Criteria
+  - Interrupted, Failed, or Stalled Repairs
+  - Subrange Repair and Splitting Work into Smaller Segments
+  - Repairing After RF Changes, Node Replacements, or Replica Incidents
+  - Before/After Verification and Cases Repair Cannot Recover
+  - Repair Schedulers and Operator Responsibilities
+- level1: Topology Changes
   level2:
-  - Trạng thái nút và vòng đời gia nhập, rời hoặc bị thay thế
-  - Bootstrap, nhận token và streaming dữ liệu ban đầu
-  - Thêm nút vào cụm đang chạy và bảo vệ tải nghiệp vụ
-  - Decommission, removenode và lựa chọn theo trạng thái nút
-  - Thay thế nút mất dữ liệu và điều kiện định danh/địa chỉ
-  - Rebuild dữ liệu từ bản sao hoặc datacenter khác
-  - Cleanup dữ liệu không còn thuộc phạm vi sở hữu
-  - Thay token hoặc bố trí nút và giới hạn theo phiên bản
-  - Thay RF và kế hoạch repair/kiểm chứng sau thay đổi
-  - Chuyển động topology đồng thời và các điều kiện an toàn
-  - Phân phối lại dung lượng, mạng streaming và nhu cầu dung lượng tạm
-  - Điều phối thay đổi trong khi driver đang làm mới metadata
-  - Kiểm tra trạng thái, quyền sở hữu và truy vấn sau mỗi thao tác
-- level1: Nhiều trung tâm dữ liệu
+  - 'Node States and Lifecycle: Joining, Leaving, and Replacement'
+  - Bootstrapping, Token Assignment, and Initial Data Streaming
+  - Adding Nodes to a Live Cluster While Protecting Production Load
+  - decommission vs. removenode Based on Node State
+  - Replacing a Dead Node and Host ID/Address Requirements
+  - Rebuilding Data from Local Replicas or Another Datacenter
+  - Cleaning Up Data No Longer Owned by a Node
+  - Changing Tokens or Node Placement and Version Constraints
+  - Changing Replication Factor and Post-Change Repair/Verification
+  - Concurrent Topology Movements and Safety Preconditions
+  - Disk Rebalancing, Streaming Bandwidth, and Temporary Headroom
+  - Coordinating Topology Changes While Drivers Refresh Metadata
+  - Verifying Status, Token Ownership, and Queries After Each Operation
+- level1: Multi-Datacenter Deployments
   level2:
-  - Thiết kế datacenter/rack theo miền lỗi thực tế
-  - NetworkTopologyStrategy và RF riêng của từng datacenter
-  - LOCAL_ONE, LOCAL_QUORUM và phạm vi phản hồi được tính
-  - QUORUM/EACH_QUORUM trong các thao tác được hỗ trợ
-  - Local datacenter ở driver và đường đi của yêu cầu
-  - Độ trễ sao chép xuyên vùng và yêu cầu đọc dữ liệu mới
-  - Ghi từ nhiều datacenter, timestamp và cập nhật xung đột
-  - Mất một datacenter và lựa chọn tuyến kết nối/khả dụng
-  - Thêm datacenter mới, rebuild và chuyển dần tải ứng dụng
-  - Repair, backup và vận hành trên toàn bộ miền dữ liệu
-  - Băng thông, chi phí truyền và lưu lượng nền
-  - Diễn tập chuyển vùng và đo phạm vi dữ liệu/độ trễ bị ảnh hưởng
-- level1: Quan sát hệ thống
+  - Designing Datacenters and Racks Around Physical Fault Domains
+  - NetworkTopologyStrategy and Per-Datacenter Replication Factors
+  - LOCAL_ONE, LOCAL_QUORUM, and Local Acknowledgment Scope
+  - QUORUM and EACH_QUORUM in Supported Operations
+  - Driver Local Datacenter Configuration and Request Routing
+  - Cross-Region Replication Latency and Fresh-Read Requirements
+  - Multi-Datacenter Writes, Timestamps, and Conflicting Updates
+  - Datacenter Outages, Failover Routing, and Availability Choices
+  - Adding a New Datacenter, Rebuilding, and Gradual Traffic Shift
+  - Repair, Backups, and Operations Across All Datacenters
+  - Cross-Region Bandwidth, Egress Costs, and Background Traffic
+  - Region Failover Drills and Measuring Data/Latency Impact
+- level1: Observability and Metrics
   level2:
-  - Mức hiệu năng cơ sở, SLI/SLO và ngưỡng cảnh báo
-  - Metric theo node, keyspace, table và yêu cầu ứng dụng
-  - JMX, cơ chế xuất metric và điều kiện bảo vệ truy cập
-  - Độ trễ đọc/ghi và phân vị thay vì chỉ giá trị trung bình
-  - Timeout, failure, unavailable, dropped message và retry
-  - Heap, off-heap, GC, CPU và thời gian chờ I/O
-  - Dung lượng đĩa, commit log, SSTable, hints và snapshot
-  - Memtable, flush queue và pending compaction
-  - Tombstone scanned, live cells và kích thước phân vùng
-  - Streaming, repair session và hoạt động đồng bộ bản sao
-  - Client connection, request in-flight và tải coordinator
-  - Log có cấu trúc, định danh yêu cầu và đối chiếu driver/server
-  - Chênh lệch bộ đếm theo khoảng đo và tác động khi restart
-  - Cảnh báo có thể hành động và sổ tay ứng phó tương ứng
-- level1: Tracing và chẩn đoán
+  - Performance Baselines, SLIs/SLOs, and Alert Thresholds
+  - Node, Keyspace, Table, and Client Request Metrics
+  - JMX, Metric Exporters, and Access Security
+  - Read/Write Latency Percentiles vs. Averages
+  - Timeouts, Failures, Unavailable, Dropped Messages, and Retries
+  - Heap, Off-Heap, GC, CPU, and I/O Wait
+  - 'Disk Usage: Commit Logs, SSTables, Hints, and Snapshots'
+  - Memtables, Flush Queues, and Pending Compactions
+  - Tombstones Scanned, Live Cells, and Partition Sizes
+  - Streaming, Repair Sessions, and Replica Synchronization Activity
+  - Client Connections, In-Flight Requests, and Coordinator Load
+  - Structured Logs, Request IDs, and Driver-Server Correlation
+  - Counter Deltas Across Intervals and Restart Resets
+  - Actionable Alerts and Corresponding Runbooks
+- level1: Tracing and Diagnostics
   level2:
-  - TRACING ON/OFF và thu thập một truy vấn mẫu bằng cqlsh
-  - 'system_traces: session, event và thời gian lưu trace'
-  - Nhận diện coordinator, replica và các bước xử lý trong trace
-  - Phân biệt thời gian phía ứng dụng, mạng và phía server
-  - Trace cho truy vấn một phân vùng so với truy vấn quét nhiều vùng
-  - Đọc chênh lệch digest, đọc bổ sung và xử lý read repair
-  - Slow query logging và công cụ theo phiên bản
-  - nodetool tablestats/tablehistograms và diễn giải số liệu
-  - nodetool tpstats, dropped message và hàng đợi xử lý
-  - Log hệ thống, GC log và tương quan với tăng độ trễ
-  - JFR hoặc profiler JVM trong phạm vi điều tra có kiểm soát
-  - Chi phí tracing/profiling và bảo vệ dữ liệu nhạy cảm
-  - Lập gói bằng chứng gồm truy vấn, tham số, topology, cấu hình và thời điểm
-- level1: Tối ưu truy vấn
+  - TRACING ON/OFF and Capturing a Sample Query in cqlsh
+  - 'system_traces: Sessions, Events, and Trace Retention'
+  - Identifying Coordinator, Replicas, and Execution Steps in Traces
+  - Separating Client, Network, and Server-Side Time
+  - Tracing Single-Partition Queries vs. Multi-Partition Scans
+  - Digest Mismatches, Extra Data Reads, and Read Repair in Traces
+  - Slow Query Logging and Version-Specific Diagnostic Tools
+  - Interpreting nodetool tablestats and tablehistograms
+  - nodetool tpstats, Dropped Messages, and Thread Pool Queues
+  - System Logs, GC Logs, and Latency Spike Correlation
+  - Controlled JVM Profiling with JFR or Profilers
+  - Tracing/Profiling Overhead and Sensitive Data Protection
+  - 'Building Diagnostic Evidence Bundles: Query, Params, Topology, Config, and Timestamp'
+- level1: Query Optimization
   level2:
-  - Chọn truy vấn trọng yếu từ độ trễ, tần suất và tài nguyên sử dụng
-  - Giới hạn số phân vùng và số hàng cần đọc
-  - Thiết kế khóa phân cụm cho điều kiện theo khoảng hoặc thứ tự
-  - Tránh quét rộng và hiểu chi phí ALLOW FILTERING
-  - Giảm projection, kích thước kết quả và số lần trao đổi mạng
-  - Page size, LIMIT và bộ nhớ phía client/server
-  - Chọn bảng truy vấn riêng hoặc SAI khi có điều kiện phù hợp
-  - Giảm collection lớn, phân vùng lớn và tỷ lệ tombstone
-  - Tối ưu truy vấn dữ liệu theo thời gian bằng bucket
-  - Giới hạn tải của COUNT, tổng hợp và tác vụ xuất dữ liệu
-  - Prepared statement, bind và định tuyến theo khóa
-  - Đối chiếu read/write consistency với yêu cầu nghiệp vụ
-  - Đo lại kết quả đúng, độ trễ và thông lượng sau thay đổi
-- level1: Tối ưu tài nguyên
+  - Prioritizing Critical Queries by Latency, Frequency, and Resource Cost
+  - Minimizing Accessed Partitions and Rows Read
+  - Designing Clustering Keys for Range Predicates and Ordering
+  - Avoiding Wide Scans and Understanding ALLOW FILTERING Cost
+  - Narrowing Projections, Result Size, and Network Round-Trips
+  - Page Size, LIMIT, and Client/Server Memory Footprint
+  - Choosing Dedicated Query Tables vs. SAI When Appropriate
+  - Reducing Large Collections, Large Partitions, and Tombstone Ratios
+  - Optimizing Time-Series Queries with Time Bucketing
+  - Bounding Load from COUNT, Aggregations, and Data Exports
+  - Prepared Statements, Parameter Binding, and Token-Aware Routing
+  - Aligning Read/Write Consistency Levels with Business Needs
+  - Re-Measuring Correctness, Latency, and Throughput After Changes
+- level1: Resource Tuning
   level2:
-  - Phân biệt nghẽn CPU, GC, đĩa, mạng và tranh chấp tài nguyên nền
-  - Heap, off-heap và bộ nhớ cần cho hệ điều hành
-  - Memtable, giới hạn bộ nhớ và áp lực flush
-  - Bộ nhớ đệm, compression chunk và tập dữ liệu thường truy cập
-  - Commit log, thiết bị lưu trữ và mục tiêu độ bền
-  - Compaction throughput, pending task và write amplification
-  - Streaming/repair throughput và ảnh hưởng đến truy vấn nghiệp vụ
-  - Giới hạn request đồng thời và điều tiết ở ứng dụng
-  - Các hàng đợi, thread pool và tham số thay đổi theo phiên bản
-  - Tải coordinator, replica và phân phối yêu cầu giữa các nút
-  - Guardrail, timeout và tác động khi tăng giới hạn để né lỗi
-  - Kích thước mutation, batch, collection và phân vùng
-  - Đo mức mở rộng khi thêm nút trên cùng loại tải
-  - Thay đổi có kiểm soát, mức cơ sở và điều kiện quay lại cấu hình cũ
-- level1: Công cụ vận hành
+  - Distinguishing CPU, GC, Disk, Network, and Background Contention
+  - Sizing JVM Heap, Off-Heap, and OS Page Cache Memory
+  - Memtable Memory Limits and Flush Pressure
+  - Caches, Compression Chunks, and Working Set Sizing
+  - Commit Log Storage Devices and Durability Targets
+  - Compaction Throughput, Pending Tasks, and Write Amplification
+  - Streaming/Repair Throughput and Production Query Impact
+  - Bounding Concurrent Requests and Client-Side Throttling
+  - Queues, Thread Pools, and Version-Specific Parameters
+  - Coordinator vs. Replica Load and Request Distribution
+  - Guardrails, Timeouts, and Risks of Raising Limits to Mask Errors
+  - Controlling Mutation, Batch, Collection, and Partition Sizes
+  - Measuring Horizontal Scaling Under Constant Workload Profiles
+  - Controlled Tuning, Baselines, and Rollback Criteria
+- level1: Operational Utilities
   level2:
-  - nodetool status/info/describecluster và đọc trạng thái cụm
-  - nodetool ring/getendpoints và đối chiếu vị trí bản sao
-  - nodetool tablestats/tablehistograms/toppartitions và dữ liệu nóng
-  - nodetool tpstats/compactionstats/netstats và hoạt động nền
-  - nodetool flush/drain và các điều kiện trước dừng nút
-  - nodetool snapshot/listsnapshots/clearsnapshot và kiểm kê bản sao
-  - nodetool repair/rebuild/cleanup và phạm vi dữ liệu tác động
-  - sstablemetadata và đọc thông tin định dạng, token, timestamp
-  - sstabledump, sstableverify và điều kiện dùng theo từng công cụ
-  - sstableloader và yêu cầu tương thích dữ liệu nhập
-  - Công cụ scrub/upgrade SSTable và phạm vi online/offline phải kiểm tra
-  - Phân quyền công cụ, ghi nhật ký thao tác và xác minh sau thực hiện
-- level1: Sao lưu và phục hồi
+  - nodetool status/info/describecluster and Cluster Health Checks
+  - nodetool ring/getendpoints and Replica Location Inspection
+  - nodetool tablestats/tablehistograms/toppartitions and Hot Key Detection
+  - nodetool tpstats/compactionstats/netstats and Background Activity
+  - nodetool flush/drain and Pre-Shutdown Procedures
+  - nodetool snapshot/listsnapshots/clearsnapshot and Snapshot Inventory
+  - nodetool repair/rebuild/cleanup and Affected Data Scopes
+  - sstablemetadata and Inspecting Format, Tokens, and Timestamps
+  - sstabledump, sstableverify, and Tool Usage Conditions
+  - sstableloader and Bulk-Import Compatibility Requirements
+  - 'scrub and upgradesstables: Online vs. Offline Safety Checks'
+  - Tool Access Control, Audit Logging, and Post-Action Verification
+- level1: Backup and Recovery
   level2:
-  - Xác định dữ liệu cần bảo vệ và yêu cầu RPO/RTO
-  - Phân biệt replica, snapshot và bản sao ngoài miền lỗi
-  - Snapshot SSTable, liên kết cứng (hard link) và dữ liệu schema đi kèm
-  - Sao lưu tăng dần và quan hệ với dữ liệu đã flush
-  - Commit log archiving và phục hồi theo thời điểm khi được cấu hình
-  - Tính nhất quán bản sao ở cấp bảng, nhiều bảng và toàn cụm
-  - Sao lưu schema, cấu hình, system_auth và khóa/chứng thư liên quan
-  - Quản lý dung lượng snapshot và chính sách giữ lại
-  - Lưu bản sao ngoài nút/cụm và bảo vệ quyền truy cập
-  - Khôi phục bảng hoặc keyspace vào môi trường cô lập
-  - sstableloader, restore theo file và đối chiếu topology/phiên bản
-  - Khôi phục sau xóa nhầm và giới hạn với TTL/timestamp/tombstone
-  - Đối soát dữ liệu, bất biến nghiệp vụ và số liệu sau restore
-  - Diễn tập khôi phục, đo thời gian và cập nhật sổ tay
-- level1: Bảo mật
+  - Identifying Critical Data and Defining RPO/RTO Targets
+  - Distinguishing Replicas, Snapshots, and Off-Site Backups
+  - SSTable Snapshots, Hard Links, and Accompanying Schema Exports
+  - Incremental Backups and Relationship to Flushed SSTables
+  - Commit Log Archiving and Point-in-Time Recovery
+  - Backup Consistency at Table, Multi-Table, and Cluster Levels
+  - Backing Up Schema, Configs, system_auth, and Keys/Certificates
+  - Managing Snapshot Disk Usage and Retention Policies
+  - Offloading Backups Outside the Cluster and Access Protection
+  - Restoring a Table or Keyspace into an Isolated Environment
+  - sstableloader vs. File-Level Restore and Topology/Version Matching
+  - 'Recovering from Accidental Deletes: TTL, Timestamp, and Tombstone Caveats'
+  - Reconciling Data, Business Invariants, and Counts Post-Restore
+  - Recovery Drills, Timing Measurements, and Updating Runbooks
+- level1: Security
   level2:
-  - Tách tài khoản ứng dụng, quản trị, sao lưu và đối soát
-  - Role, LOGIN, SUPERUSER và quan hệ kế thừa quyền
-  - Authentication/authorization và cấu hình theo phiên bản
-  - Quyền trên keyspace, table, function và các tài nguyên liên quan
-  - system_auth, RF và điều kiện truy cập khi một miền lỗi gặp sự cố
-  - Thông tin đăng nhập, kho bí mật và luân chuyển mật khẩu
-  - TLS cho kết nối ứng dụng và giữa các nút
-  - Truststore, keystore, xác minh danh tính và đổi chứng thư
-  - JMX, công cụ vận hành và hạn chế truy cập quản trị
-  - Network binding, firewall và tách luồng ứng dụng/đồng bộ
-  - Ngăn chèn CQL bằng bind parameter và kiểm tra định danh động
-  - Audit, full query logging và dữ liệu nhạy cảm theo khả năng hỗ trợ
-  - Quyền chạy UDF, plugin hoặc tính năng mở rộng
-  - Bảo vệ backup, cấu hình, log và dữ liệu thử nghiệm
-- level1: Di chuyển và schema
+  - Separating Application, Admin, Backup, and Audit Accounts
+  - Roles, LOGIN, SUPERUSER, and Permission Inheritance
+  - Authentication and Authorization Configuration by Version
+  - Permissions on Keyspaces, Tables, Functions, and Related Resources
+  - system_auth Replication Factor and Auth Availability During Outages
+  - Credentials, Secret Stores, and Password Rotation
+  - TLS for Client-to-Node and Internode Encryption
+  - Truststores, Keystores, Hostname Verification, and Certificate Rotation
+  - Securing JMX, Operational Tools, and Administrative Access
+  - Network Binding, Firewalls, and Isolating Client vs. Internode Traffic
+  - Preventing CQL Injection with Bind Parameters and Identifier Validation
+  - Audit Logging, Full Query Logging, and Sensitive Data Handling
+  - Execution Permissions for UDFs, Plugins, and Extensions
+  - Securing Backups, Configurations, Logs, and Test Data
+- level1: Migrations and Schema Evolution
   level2:
-  - Quản lý DDL, table option và lịch sử schema bằng version control
-  - Phát hiện schema drift và kiểm tra schema agreement
-  - Thêm cột, thay UDT hoặc đổi thuộc tính theo điều kiện phiên bản
-  - Thiết kế bảng mới khi cần đổi partition/clustering key
-  - Expand/contract với nhiều phiên bản ứng dụng cùng hoạt động
-  - Backfill theo khoảng token/bucket và khả năng tiếp tục sau lỗi
-  - Nạp dữ liệu bằng cqlsh COPY, sstableloader hoặc công cụ bulk phù hợp
-  - Đối chiếu encoding, kiểu số, UUID, timestamp và timezone khi nhập
-  - Dữ liệu có TTL và giữ đúng thời điểm hết hạn khi di chuyển
-  - Đồng bộ thay đổi tăng thêm trong lúc hệ nguồn tiếp tục ghi
-  - Giới hạn tác động đến compaction, dung lượng và tải replica
-  - Đối soát dữ liệu nguồn/đích và các bất biến nghiệp vụ
-  - Cắt chuyển đọc/ghi, quay lui và dọn bảng cũ theo kế hoạch
-- level1: Nâng cấp và tương thích
+  - Managing DDL, Table Options, and Schema History in Version Control
+  - Detecting Schema Drift and Verifying Schema Agreement
+  - Adding Columns, Updating UDTs, or Altering Properties by Version
+  - Creating New Tables When Partition or Clustering Keys Must Change
+  - Expand-and-Contract Migrations with Concurrent App Versions
+  - Resumable Backfills by Token Range or Bucket
+  - Bulk Loading with cqlsh COPY, sstableloader, or Bulk Tools
+  - Validating Encoding, Numerics, UUIDs, Timestamps, and Timezones on Import
+  - Preserving Original TTL Expiration Times During Migration
+  - Syncing Incremental Changes While Source Writes Continue
+  - Limiting Impact on Compaction, Disk Space, and Replica Load
+  - Reconciling Source/Target Data and Business Invariants
+  - Read/Write Cutover, Rollback, and Planned Old-Table Cleanup
+- level1: Upgrades and Compatibility
   level2:
-  - Xác định phiên bản server, CQL, native protocol và Java driver
-  - Đọc release note, tính năng bị loại bỏ và tham số thay đổi
-  - Đường nâng cấp được hỗ trợ và điều kiện nhảy phiên bản
-  - Cụm chạy lẫn phiên bản trong giai đoạn chuyển tiếp
-  - Thứ tự nâng cấp nút và bảo vệ số bản sao đang phục vụ
-  - Sao lưu cấu hình/dữ liệu và diễn tập khôi phục trước thay đổi
-  - Tương thích định dạng SSTable và nhu cầu upgradesstables
-  - Đối chiếu chỉ mục, compaction strategy, LWT và các tính năng theo release
-  - Kiểm tra schema, topology metadata và trạng thái background task
-  - Ma trận JDK, driver, Spring Data và giao thức sau nâng cấp
-  - Kiểm chứng dữ liệu, truy vấn, độ trễ và lỗi trước/sau
-  - Giới hạn downgrade/rollback và tiêu chí dừng hoặc tiếp tục triển khai
-- level1: Java driver cơ bản
+  - Inventorying Server, CQL, Native Protocol, and Java Driver Versions
+  - Reviewing Release Notes, Deprecations, and Changed Parameters
+  - Supported Upgrade Paths and Version-Jump Constraints
+  - Mixed-Version Cluster Behavior During Rolling Upgrades
+  - Node Upgrade Ordering and Preserving Replica Availability
+  - Pre-Upgrade Backups and Recovery Rehearsals
+  - SSTable Format Compatibility and Running upgradesstables
+  - Checking Indexes, Compaction Strategies, LWTs, and Release Features
+  - Verifying Schema, Topology Metadata, and Background Tasks
+  - Post-Upgrade JDK, Driver, Spring Data, and Protocol Matrix
+  - Validating Data, Queries, Latency, and Error Rates Before/After
+  - Downgrade/Rollback Limits and Go/No-Go Criteria
+- level1: Java Driver Fundamentals
   level2:
-  - Driver cho Apache Cassandra, tọa độ dependency và package theo phiên bản
-  - CqlSession là điểm vào và phạm vi dùng chung cho một cụm
-  - Contact point, local datacenter và phát hiện topology
-  - Thiết lập keyspace, xác thực và TLS
-  - Driver configuration, execution profile và giá trị có hiệu lực
-  - Quản lý vòng đời session, kết nối và thread pool
-  - An toàn đa luồng của session, statement và đối tượng dữ liệu
-  - SimpleStatement và thực thi truy vấn đồng bộ
-  - ResultSet, Row và lấy giá trị theo tên/chỉ số cột
-  - Ánh xạ số, BigDecimal, UUID, Instant và kiểu ngày giờ
-  - NULL, UNSET và cách đọc trạng thái thiếu giá trị
-  - TypeCodec, generic type và cấu trúc collection/UDT
-  - Metadata schema/topology và điều kiện cập nhật
-  - Load balancing, định tuyến theo token và locality
-  - Giới hạn tài nguyên và tách cấu hình giữa môi trường
-- level1: Truy vấn từ Java
+  - Apache Cassandra Java Driver Coordinates and Packages by Version
+  - CqlSession as the Entry Point and Cluster-Wide Shared Scope
+  - Contact Points, Local Datacenter, and Topology Discovery
+  - Configuring Keyspace, Authentication, and TLS
+  - Driver Configuration, Execution Profiles, and Effective Settings
+  - Managing Session Lifecycle, Connection Pools, and Thread Pools
+  - Thread Safety of CqlSession, Statements, and Data Objects
+  - SimpleStatement and Synchronous Query Execution
+  - ResultSet, Row, and Reading Values by Column Name or Index
+  - Mapping Numbers, BigDecimal, UUID, Instant, and Date/Time Types
+  - NULL, UNSET, and Detecting Missing Values
+  - TypeCodec, GenericType, and Collection/UDT Structures
+  - Schema/Topology Metadata and Refresh Conditions
+  - Load Balancing, Token-Aware Routing, and Locality
+  - Resource Limits and Environment-Specific Configuration
+- level1: Querying from Java
   level2:
-  - PreparedStatement, BoundStatement và bước chuẩn bị/bind/thực thi
-  - Cache prepared statement và chi phí chuẩn bị lặp
-  - Bind theo vị trí/tên và kiểm tra đúng kiểu dữ liệu
-  - Chọn NULL hoặc UNSET khi cập nhật cột
-  - QueryBuilder, identifier và tránh nối đầu vào vào CQL
-  - Routing key và điều kiện định tuyến theo token
-  - Consistency level, serial consistency và execution profile của statement
-  - Timeout, page size và thuộc tính theo từng truy vấn
-  - Lấy kết quả LWT qua wasApplied và các cột liên quan
-  - BatchStatement và giới hạn theo loại/bản ghi/phân vùng
-  - Cập nhật counter, collection và đánh giá tính lũy đẳng
-  - PagingState, khôi phục trang và ràng buộc với truy vấn gốc
-  - Bảo vệ token phân trang khi đưa ra giao diện ứng dụng
-  - Object mapper/DAO và chi phí trừu tượng hóa
-  - Kiểm chứng CQL phát sinh, dữ liệu trả về và số lần trao đổi mạng
-  - ExecutionInfo, coordinator, cảnh báo và QueryTrace từ driver
-- level1: Retry và lỗi Java
+  - PreparedStatement, BoundStatement, and Prepare/Bind/Execute Flow
+  - Prepared Statement Caching and Re-Preparation Overhead
+  - Positional/Named Binding and Type Checking
+  - Choosing NULL vs. UNSET on Column Updates
+  - QueryBuilder, CqlIdentifier, and Avoiding CQL String Concatenation
+  - Routing Keys and Token-Aware Routing Conditions
+  - Statement Consistency Level, Serial Consistency, and Execution Profiles
+  - Per-Statement Timeout, Page Size, and Query Attributes
+  - Reading LWT Outcomes via wasApplied and Returned Columns
+  - BatchStatement and Type, Size, and Partition Limits
+  - Updating Counters and Collections and Evaluating Idempotency
+  - PagingState, Resuming Pages, and Query Matching Constraints
+  - Securing Paging Tokens Exposed to Client APIs
+  - Object Mapper/DAO Abstractions and Their Overhead
+  - Verifying Generated CQL, Returned Data, and Network Round-Trips
+  - ExecutionInfo, Coordinator, Warnings, and QueryTrace in the Driver
+- level1: Retries and Java Error Handling
   level2:
-  - Phân loại lỗi chuẩn bị truy vấn, lỗi đầu vào và lỗi thực thi
-  - Authentication/Unauthorized, SyntaxError và InvalidQuery
-  - Unavailable, ReadTimeout, WriteTimeout và phạm vi kết quả chưa rõ
-  - DriverTimeout, AllNodesFailed và thông tin lỗi theo từng nút
-  - ReadFailure/WriteFailure, Overloaded và tải server
-  - Default retry policy, điều kiện kích hoạt và các lỗi được xử lý riêng
-  - Cờ idempotent và trách nhiệm xác định ngữ nghĩa thao tác
-  - Giới hạn retry với counter, list, TTL và cập nhật có điều kiện
-  - Retry cùng nút hoặc nút khác và ảnh hưởng locality
-  - Chính sách hạ consistency level và nguy cơ vi phạm yêu cầu nghiệp vụ
-  - Speculative execution và phân biệt với retry
-  - Deadline toàn nghiệp vụ, backoff và tránh nhân số lần thử qua nhiều lớp
-  - Đối soát kết quả chưa biết và chống ghi trùng bằng thiết kế nghiệp vụ
-- level1: Bất đồng bộ và reactive
+  - Classifying Preparation, Input Validation, and Execution Errors
+  - Authentication/Unauthorized, SyntaxError, and InvalidQuery
+  - Unavailable, ReadTimeout, WriteTimeout, and Ambiguous Outcomes
+  - DriverTimeout, AllNodesFailedException, and Per-Node Error Details
+  - ReadFailure/WriteFailure, Overloaded, and Server Pressure
+  - DefaultRetryPolicy, Trigger Conditions, and Specific Error Handling
+  - The idempotent Flag and Defining Operation Semantics
+  - Retry Limits with Counters, Lists, TTLs, and Conditional Updates
+  - Retrying Same Node vs. Next Node and Locality Impact
+  - Consistency-Downgrading Policies and Business Correctness Risks
+  - Speculative Execution vs. Retries
+  - End-to-End Deadlines, Backoff, and Avoiding Multi-Layer Retry Amplification
+  - Reconciling Unknown Outcomes and Preventing Duplicates by Design
+- level1: Asynchronous and Reactive Execution
   level2:
-  - executeAsync, CompletionStage và AsyncResultSet
-  - Phân biệt hoàn tất yêu cầu với đã đọc hết mọi trang kết quả
-  - hasMorePages/fetchNextPage và kết hợp các trang bất đồng bộ
-  - Chuỗi xử lý lỗi, phục hồi và truyền ngữ cảnh ứng dụng
-  - Callback trên luồng driver và giới hạn gọi thao tác chặn
-  - Giới hạn số yêu cầu đồng thời thay vì gửi không kiểm soát
-  - Request throttler, hàng đợi và thời gian chờ
-  - Reactive API, Publisher và điều kiện hỗ trợ theo driver
-  - Subscription, nhu cầu nhận dữ liệu và vòng đời kết quả
-  - Hủy Future/subscription và công việc còn chạy phía server
-  - Phối hợp timeout, retry và phản hồi áp lực tải
-  - Đo bộ nhớ, độ trễ và thông lượng khi chọn đồng bộ/bất đồng bộ
-- level1: Spring Boot và Spring Data
+  - executeAsync, CompletionStage, and AsyncResultSet
+  - Distinguishing Request Completion from Consuming All Result Pages
+  - hasMorePages/fetchNextPage and Chaining Asynchronous Pages
+  - Async Error Handling, Recovery, and Context Propagation
+  - Driver I/O Thread Callbacks and Avoiding Blocking Calls
+  - Bounding In-Flight Requests Instead of Uncontrolled Dispatch
+  - Request Throttlers, Queues, and Queue Wait Timeouts
+  - Reactive APIs, Publisher, and Driver Support
+  - Subscriptions, Backpressure Demand, and Result Lifecycle
+  - Cancelling Futures/Subscriptions vs. In-Flight Server Work
+  - Coordinating Timeouts, Retries, and Backpressure
+  - 'Measuring Memory, Latency, and Throughput: Sync vs. Async'
+- level1: Spring Boot and Spring Data Cassandra
   level2:
-  - Cấu hình Cassandra trong Spring Boot và ma trận phiên bản thư viện
-  - CqlSession bean, auto-configuration và quản lý vòng đời
-  - Contact point, local datacenter, keyspace và cấu hình theo môi trường
-  - Secret, xác thực, TLS và execution profile trong ứng dụng
-  - '@Table, @Column và ánh xạ tên định danh'
-  - '@PrimaryKey, @PrimaryKeyClass, @PrimaryKeyColumn và thứ tự khóa'
-  - Mapping collection/UDT, enum, thời gian và custom converter
-  - CassandraTemplate/CassandraOperations và kiểm soát CQL
-  - Repository, derived query, @Query và giới hạn biểu đạt
-  - Slice, paging state và chi phí đếm tổng kết quả
-  - Optimistic locking qua @Version và cơ chế cập nhật có điều kiện
-  - Ranh giới @Transactional với bảo đảm CQL/LWT theo khả năng hỗ trợ
-  - Schema action, migration và tách thay đổi DDL khỏi khởi tạo ứng dụng
-  - ReactiveCassandraTemplate/repository và kiểm soát tải, lỗi, subscription
-- level1: Kiểm thử tích hợp
+  - Cassandra Configuration in Spring Boot and Library Version Matrix
+  - CqlSession Bean, Auto-Configuration, and Lifecycle Management
+  - Contact Points, Local Datacenter, Keyspace, and Environment Config
+  - Secrets, Authentication, TLS, and Execution Profiles in Spring Boot
+  - '@Table, @Column, and Identifier Mapping'
+  - '@PrimaryKey, @PrimaryKeyClass, @PrimaryKeyColumn, and Key Ordering'
+  - Mapping Collections/UDTs, Enums, Temporal Types, and Custom Converters
+  - CassandraTemplate/CassandraOperations and Fine-Grained CQL Control
+  - Repositories, Derived Queries, @Query, and Expressiveness Limits
+  - Slice, Paging State, and Total-Count Query Overhead
+  - Optimistic Locking via @Version and Conditional Updates
+  - '@Transactional Boundaries vs. CQL/LWT Guarantees'
+  - Schema Actions, Migrations, and Decoupling DDL from App Startup
+  - ReactiveCassandraTemplate/Repositories and Load, Error, and Subscription Control
+- level1: Integration Testing
   level2:
-  - Chọn phiên bản Cassandra, driver và cấu hình giống môi trường mục tiêu
-  - Container/Testcontainers hoặc cụm thử cô lập
-  - Phân biệt nút đã khởi động với dữ liệu đã phục vụ được ở CL yêu cầu
-  - Tạo/reset keyspace, schema và dữ liệu mẫu
-  - Kiểm thử primary key, static column và điều kiện SELECT
-  - Kiểm thử NULL/UNSET, collection, UDT và kiểu dữ liệu biên
-  - Kiểm thử múi giờ, timestamp, TTL và dữ liệu hết hạn
-  - Kiểm thử CRUD, BATCH và giới hạn nguyên tử bằng nhiều phiên
-  - Kiểm thử cạnh tranh LWT và kết quả applied
-  - Kiểm thử phân trang khi dữ liệu thay đổi
-  - Kiểm thử retry/idempotence và kết quả ghi chưa rõ
-  - Kiểm thử mapping/repository và CQL thực tế được phát sinh
-  - Đối soát dữ liệu lặp, xóa phụ thuộc và các bất biến nghiệp vụ
-  - Giới hạn mock/emulator và bằng chứng cần chạy trên engine thật
-- level1: Đo tải và lỗi phân tán
+  - Matching Cassandra, Driver, and Config Versions to Production
+  - Containers/Testcontainers and Isolated Test Clusters
+  - Distinguishing Node Startup from Serving Readiness at Target CL
+  - Creating/Resetting Keyspaces, Schemas, and Seed Data
+  - Testing Primary Keys, Static Columns, and SELECT Predicates
+  - Testing NULL/UNSET, Collections, UDTs, and Boundary Types
+  - Testing Timezones, Timestamps, TTLs, and Expiration
+  - Testing CRUD, BATCH, and Atomicity Limits Across Sessions
+  - Testing LWT Contention and the applied Result
+  - Testing Pagination Under Concurrent Data Changes
+  - Testing Retries, Idempotency, and Ambiguous Write Outcomes
+  - Testing Object Mapping/Repositories and Generated CQL
+  - Verifying Denormalized Data, Dependent Deletes, and Business Invariants
+  - Limitations of Mocks/Emulators and Testing Against the Real Engine
+- level1: Load Testing and Fault Injection
   level2:
-  - Thiết kế tải đọc/ghi theo truy vấn nghiệp vụ
-  - Dữ liệu đại diện về kích thước, phân vùng, TTL và tỷ lệ cập nhật
-  - Giai đoạn làm nóng và trạng thái cache/compaction
-  - Độ trễ p50/p95/p99, thông lượng và lượng tài nguyên
-  - Điều tiết số yêu cầu đồng thời và tránh sai lệch do bộ phát tải
-  - So sánh CL, RF, chỉ mục và compaction trên cùng điều kiện
-  - Mô phỏng khóa nóng, phân vùng lớn hoặc nhiều tombstone
-  - Dừng nút, mất mạng một phần và yêu cầu bị phản hồi chậm
-  - Ghi được áp dụng nhưng phản hồi bị mất
-  - Thử replica vắng mặt rồi hội tụ bằng hint/repair
-  - Đo tải khi bootstrap, streaming, repair hoặc backup
-  - Kiểm chứng ảnh hưởng của speculative execution và retry
-  - Lưu lịch sử thao tác và kiểm tra bất biến sau sự cố
-  - Ghi lại phiên bản, cấu hình, dữ liệu và điều kiện để tái hiện kết quả
-- level1: Xử lý sự cố
+  - Designing Read/Write Workloads from Business Queries
+  - Representative Data Sizes, Partition Distributions, TTLs, and Update Ratios
+  - Warm-Up Phases and Steady-State Cache/Compaction Behavior
+  - Measuring p50/p95/p99 Latency, Throughput, and Resource Usage
+  - Controlling Concurrency and Avoiding Load-Generator Bottlenecks
+  - Comparing CL, RF, Indexes, and Compaction Under Identical Conditions
+  - Simulating Hot Partitions, Large Partitions, and High Tombstone Counts
+  - Injecting Node Stops, Partial Network Drops, and Slow Responses
+  - Simulating Applied Writes with Lost Acknowledgments
+  - Testing Unavailable Replicas and Convergence via Hints/Repair
+  - Measuring Load Impact During Bootstrap, Streaming, Repair, or Backups
+  - Evaluating Speculative Execution and Retry Behavior Under Faults
+  - Logging Operation History and Verifying Post-Fault Invariants
+  - Recording Versions, Configs, Datasets, and Conditions for Reproducibility
+- level1: Troubleshooting
   level2:
-  - Khoanh vùng thời điểm, phạm vi, thay đổi gần nhất và bằng chứng
-  - Không kết nối được do địa chỉ, cổng, DNS, firewall hoặc topology
-  - Lỗi xác thực, quyền, TLS và chứng thư hết hạn
-  - Keyspace/table không tồn tại và schema disagreement
-  - InvalidQuery do điều kiện khóa, kiểu dữ liệu hoặc truy vấn không được hỗ trợ
-  - Unavailable do không đủ replica để đạt CL
-  - ReadTimeout/WriteTimeout và kiểm tra write type, ack hoặc dữ liệu nhận được
-  - DriverTimeout/AllNodesFailed và đọc lỗi theo từng nút
-  - Tombstone quá nhiều hoặc truy vấn chạm phân vùng lớn
-  - Compaction backlog, nhiều SSTable và đĩa gần đầy
-  - Memtable/flush bị nghẽn, commit log pressure hoặc dropped message
-  - Heap/GC kéo dài, bộ nhớ ngoài heap và tài nguyên hệ điều hành
-  - Hot partition, coordinator quá tải hoặc phân bố dữ liệu lệch
-  - Hint backlog, replica thiếu dữ liệu hoặc đọc kết quả cũ
-  - Repair/streaming bị kẹt và lỗi thay đổi topology
-  - LWT contention, xung đột và thao tác có kết quả chưa biết
-  - Dữ liệu đã xóa xuất hiện lại hoặc TTL không như mong đợi
-  - Đánh giá tác động trước restart, scrub, compact hoặc thay giới hạn
-- level1: Tự động hóa vận hành
+  - Isolating Incident Timeline, Blast Radius, Recent Changes, and Evidence
+  - Connection Failures from Address, Port, DNS, Firewall, or Topology Issues
+  - Authentication, Permission, TLS, and Expired Certificate Errors
+  - Missing Keyspace/Table Errors and Schema Disagreement
+  - InvalidQuery from Key Predicates, Data Types, or Unsupported Queries
+  - Unavailable Errors from Insufficient Replicas for Target CL
+  - 'ReadTimeout/WriteTimeout: Inspecting WriteType, Acks, and Received Data'
+  - DriverTimeout/AllNodesFailed and Per-Node Failure Inspection
+  - Excessive Tombstones and Queries Hitting Large Partitions
+  - Compaction Backlogs, SSTable Accumulation, and Full Disks
+  - Blocked Memtable Flushes, Commit Log Pressure, and Dropped Messages
+  - Long GC Pauses, Off-Heap Memory, and OS Resource Exhaustion
+  - Hot Partitions, Overloaded Coordinators, and Data Skew
+  - Hint Backlogs, Missing Replica Data, and Stale Reads
+  - Stalled Repair/Streaming and Failed Topology Changes
+  - LWT Contention, Paxos Conflicts, and Ambiguous Operation Outcomes
+  - Resurrected Deleted Data and Unexpected TTL Behavior
+  - Impact Assessment Before Restart, scrub, compact, or Limit Changes
+- level1: Operations Automation
   level2:
-  - Quản lý cấu hình, topology và thay đổi bằng quy trình có thể kiểm tra
-  - Khởi tạo cụm tự động và tách bí mật khỏi cấu hình lưu trong mã nguồn
-  - Kiểm tra sức khỏe trước/sau bảo trì bằng trạng thái và truy vấn
-  - Lập lịch repair dựa trên phạm vi dữ liệu và thời gian giữ dấu xóa
-  - Tự động snapshot/backup, kiểm kê và kiểm tra bản sao ngoài cụm
-  - Thử restore định kỳ và ghi nhận bằng chứng phục hồi
-  - Triển khai lần lượt, giới hạn đồng thời và điều kiện dừng
-  - Điều phối bootstrap/decommission mà không lặp thao tác nguy hiểm
-  - Vận hành container/Kubernetes và lưu trữ bền vững theo điều kiện môi trường
-  - Tách vòng đời nút, địa chỉ, volume và định danh trong tự động hóa
-  - Cảnh báo, sổ tay ứng phó và lưu nhật ký thao tác quản trị
-  - Kiểm chứng quy trình có thể tiếp tục hoặc quay lui sau lỗi từng phần
-- level1: Kiến trúc ứng dụng
+  - Managing Config, Topology, and Changes via Auditable Workflows
+  - Automated Cluster Provisioning and Keeping Secrets Out of Source Configs
+  - Pre/Post-Maintenance Health Checks via Cluster Status and Canary Queries
+  - Automating Repair Schedules Around Data Scope and gc_grace_seconds
+  - Automated Snapshots/Backups, Inventory, and Off-Cluster Verification
+  - Scheduled Restore Drills and Recording Recovery Evidence
+  - Rolling Deployments, Concurrency Limits, and Halt Conditions
+  - Orchestrating Bootstrap/Decommission Safely Without Duplicate Actions
+  - Running on Containers/Kubernetes with Persistent Storage Guarantees
+  - Decoupling Node Lifecycle, Addresses, Volumes, and Host IDs in Automation
+  - Alerting, Runbooks, and Auditing Administrative Actions
+  - Ensuring Workflows Are Resumable or Reversible After Partial Failures
+- level1: Application Architecture
   level2:
-  - Chọn vai trò Cassandra trong hệ thống và xác định nguồn dữ liệu chuẩn
-  - Tách đường ghi nghiệp vụ khỏi bảng đọc theo truy vấn
-  - Đồng bộ nhiều bảng và các cửa sổ dữ liệu lệch
-  - Idempotency key, trạng thái nghiệp vụ và chống xử lý trùng
-  - LWT, bước bù hoặc đối soát khi bất biến vượt một thao tác
-  - CDC/commit log và điều kiện khai thác theo phiên bản
-  - Đưa dữ liệu sang tìm kiếm hoặc phân tích với tiến độ đồng bộ rõ ràng
-  - Cache trước Cassandra và chính sách độ mới dữ liệu
-  - Phân tách tenant, hạn mức tài nguyên và tenant có quy mô lớn
-  - Thiết kế truy cập nhiều datacenter theo yêu cầu người dùng
-  - Giới hạn truy vấn không phù hợp và phối hợp với hệ lưu trữ khác
-  - Viết quyết định kiến trúc bằng thử nghiệm, chi phí và các giả định
-- level1: Thực hành tổng hợp
+  - Defining Cassandra's Role in the System and Source-of-Truth Ownership
+  - Separating Business Write Paths from Query-Specific Read Tables
+  - Multi-Table Synchronization and Eventual Consistency Windows
+  - Idempotency Keys, Business State, and Duplicate Prevention
+  - LWTs, Compensating Actions, or Reconciliation for Multi-Step Invariants
+  - CDC and Commit Log Streaming Conditions by Version
+  - Replicating Data to Search or Analytics with Observable Lag
+  - Caching Layers in Front of Cassandra and Freshness Policies
+  - Tenant Isolation, Resource Quotas, and Large-Tenant Handling
+  - Designing Multi-Datacenter Access Around User Locality Requirements
+  - Preventing Anti-Pattern Queries and Pairing with Complementary Stores
+  - Documenting Architecture Decisions with Benchmarks, Costs, and Assumptions
+- level1: Capstone Labs
   level2:
-  - Dựng cụm thử và lập sơ đồ token, bản sao, datacenter
-  - Thiết kế bảng lịch sử hoạt động theo tenant và bucket thời gian
-  - Mô hình hóa cùng nghiệp vụ bằng các bảng phục vụ truy vấn khác nhau
-  - Thực hiện CRUD, TTL và quan sát dữ liệu xóa/hết hạn
-  - So sánh ONE/QUORUM/LOCAL_QUORUM trong kịch bản lỗi đã nêu
-  - Bảo vệ một bất biến trong phạm vi phù hợp bằng LWT
-  - Xây dựng luồng Java với bind, phân trang và giới hạn đồng thời
-  - Tích hợp Spring Data, mapping khóa và kiểm thử truy vấn
-  - Tái hiện timeout, retry và thao tác ghi có thể bị lặp
-  - Đo độ trễ trước/sau thay đổi schema, chỉ mục hoặc cách chia bucket
-  - Quan sát compaction, tombstone và đồng bộ replica sau sự cố
-  - Diễn tập thêm/thay nút và đối soát dữ liệu
-  - Thực hành backup/restore cùng quyền truy cập và TLS
-  - Hoàn thiện sơ đồ, quyết định thiết kế và sổ tay bằng bằng chứng thực nghiệm
+  - Building a Test Cluster and Mapping Tokens, Replicas, and Datacenters
+  - Designing an Activity History Table by Tenant and Time Bucket
+  - Modeling One Domain Across Multiple Query-Driven Tables
+  - Running CRUD and TTL Operations and Observing Deletes/Expirations
+  - Comparing ONE, QUORUM, and LOCAL_QUORUM Under Simulated Faults
+  - Enforcing a Scoped Invariant Using Lightweight Transactions
+  - Building a Java Pipeline with Prepared Binding, Paging, and Concurrency Limits
+  - Integrating Spring Data Cassandra, Key Mapping, and Query Tests
+  - Reproducing Timeouts, Retries, and Potentially Duplicated Writes
+  - Benchmarking Latency Before/After Schema, Index, or Bucketing Changes
+  - Observing Compaction, Tombstones, and Replica Sync After an Outage
+  - Practicing Node Addition/Replacement and Data Verification
+  - Practicing Backup/Restore Alongside RBAC and TLS
+  - Finalizing Diagrams, Design Decisions, and Runbooks with Lab Evidence

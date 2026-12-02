@@ -1,0 +1,345 @@
+menu:
+- level1: Token Overview
+  level2:
+  - What Is Token-Based Authentication and What Problem It Solves
+  - From Credential Verification to Issuing Access Proofs
+  - Distinguishing Identity Authentication from Resource Authorization
+  - Comparing Tokens, Passwords, API Keys, and Session Identifiers
+  - Tokens as Authority or Context Artifacts That Are Not Inherently Safe
+  - Benefits, Limitations, and When to Use Tokens
+  - Relationships Between Tokens, Sessions, and Single Sign-On
+  - 'Common Myths: Tokens Are Always JWTs, Always Stateless, or Always Encrypted'
+  - Learning Path and Prerequisites in HTTP, Cryptography, and Authentication
+- level1: Roles and Boundaries
+  level2:
+  - Subjects, Users, Client Applications, and Machine Identities
+  - Token Issuers, Verifiers, and Resource Servers
+  - Browser Clients vs. Server-Side Applications
+  - Public Clients vs. Confidential Clients
+  - Distinguishing Authorization Servers, Identity Providers, and APIs
+  - Trust Boundaries Across Devices, Applications, and Services
+  - Request Lifecycle from Login to Resource Access
+  - Threat Actors and Assets Requiring Protection
+  - Identifying Which Parties Are Trusted for Each Token Type
+- level1: Token Taxonomy
+  level2:
+  - Access Tokens, Refresh Tokens, and Identity Tokens
+  - Opaque Reference Tokens vs. Self-Contained Tokens
+  - Bearer Tokens vs. Sender-Constrained Tokens
+  - Signed Tokens, Encrypted Tokens, and Symmetric-Key Tokens
+  - User Tokens, Application Tokens, and Workload Tokens
+  - Single-Use, Multi-Use, and Short-Lived Tokens
+  - Tokens in Cookies vs. Tokens in Headers
+  - Token Format, Transport, and Issuance Protocol as Independent Choices
+  - Choosing Token Types by Revocation, Distribution, and Security Needs
+- level1: Authentication Flow
+  level2:
+  - Verifying Credentials Before Issuing Tokens
+  - Multi-Factor Authentication and Step-Up Assurance When Needed
+  - Issuing Tokens, Returning Responses, and Initializing Login Context
+  - Sending Tokens in Requests to Protected Resources
+  - Validating Tokens and Mapping to the Associated Subject
+  - Evaluating Access Permissions After Token Acceptance
+  - Handling Missing, Invalid, Expired, or Revoked Tokens
+  - Refreshing Access and Triggering Reauthentication
+  - Distinguishing Login Errors, Token Errors, and Authorization Errors
+- level1: Token Issuance
+  level2:
+  - Issuance Preconditions and Identifying the Requesting Subject
+  - Constraining Client Applications, Target Resources, and Requested Rights
+  - Generating Random Values with a Cryptographically Secure RNG
+  - Unpredictability, Value Space, and Collision Risks
+  - Assigning Issued-At, Expiration, and Required Identifiers
+  - Scoping Granted Privileges by Policy and Consent
+  - Preventing Duplicate Issuance on Retried Requests
+  - Rate-Limiting and Monitoring Issuance Endpoints
+  - Preventing Unintended Caching or Logging of Token Responses
+- level1: Token Contents
+  level2:
+  - What Are Claims and How Subject Information Is Interpreted
+  - Token Issuer and Target Resource Audience
+  - Global Subject Identifiers vs. Per-Client Identifiers
+  - Issued-At, Not-Before, and Expiration Timestamps
+  - Token IDs, Session IDs, and Links to Auth Transactions
+  - Scopes, Permissions, Roles, and Limits of Embedding Rights in Tokens
+  - Authentication Context, Assurance Level, and Last Auth Time
+  - Standard Claims, Custom Claims, and Claim Schema Governance
+  - Minimizing Personal Data, Secrets, and Inferable Information
+  - Validating Claim Semantics per Token Type and Protocol
+- level1: Reference Tokens
+  level2:
+  - Opaque Token Structure and Server-Side Record Binding
+  - Looking Up Token State in a Centralized Store
+  - Storing Token Hashes When Raw Values Need Not Be Recovered
+  - Token Lookup Identifiers That Do Not Expose Secret Material
+  - Checking Token Status via an Introspection Endpoint
+  - Authenticating Introspection Callers and Limiting Returned Data
+  - Caching Introspection Results, Cache TTLs, and Revocation Lag
+  - Advantages for Revocation, Permission Changes, and Minimal Exposure
+  - Latency Cost, Availability, and Protecting the State Store
+- level1: Self-Contained Tokens
+  level2:
+  - Local Verification Without Per-Request State Lookups
+  - 'JWT Structure: Header, Payload, and Signature'
+  - Distinguishing Base64url Encoding, JWS Signing, and JWE Encryption
+  - Why Reading a Payload Does Not Mean the Token Is Authentic
+  - Validating Token Types to Prevent Cross-Context Confusion
+  - Rejecting Disallowed Algorithms or Unexpected Token Structures
+  - Bounding Token Size, Nesting Depth, and Parsing Complexity
+  - Distributed Scalability Benefits vs. Stale Permissions or State
+  - When to Combine Local Verification with Server-Side State
+- level1: Cryptography and Keys
+  level2:
+  - Digital Signatures vs. Message Authentication Codes
+  - Symmetric Keys vs. Asymmetric Key Pairs
+  - Separating Token Signing Privileges from Verification Privileges
+  - Algorithm Allowlists and Avoiding Key-Type Confusion
+  - Identifying Keys via kid and Managing Trusted Key Sets
+  - Distributing Public Keys via JWKS from Configured Sources
+  - Key Caching, Unknown Key IDs, and Refresh Rate Limits
+  - Rotating Keys with Appropriate Overlap Windows
+  - Protecting Private Keys with Secret Managers, KMS, or HSMs
+  - Revoking Compromised Keys and Impact on Issued Tokens
+- level1: Token Transport
+  level2:
+  - Sending Bearer Tokens via the Authorization Header
+  - Authentication Cookies and Automatic Browser Transmission
+  - Why Tokens Must Stay Out of URLs, Query Params, and Browser History
+  - Risks of Tokens Leaking in Referer Headers, Logs, and Telemetry
+  - Requiring HTTPS and Server Identity Verification
+  - HTTP Redirects and Risks of Forwarding Tokens to Other Hosts
+  - Tokens in WebSockets, Long-Lived Connections, and Handshake Schemes
+  - Size Limits for Headers, Cookies, and Tokens
+  - Standardizing Token Extraction and Handling Multiple Token Sources
+- level1: Token Verification
+  level2:
+  - Separating Parsing, Cryptographic Verification, and Policy Checks
+  - Validating Token Type Before Interpreting Claims
+  - Verifying Signatures with Trusted Keys and Allowed Algorithms
+  - Validating Issuer and Audience Against Expected Values
+  - Validating exp, nbf, and Related Time Constraints
+  - Validating Subject, Scopes, and Contract-Required Claims
+  - Verifying Client or Sender-Constraint Bindings When Present
+  - Checking Revocation and Account Status Based on Risk Level
+  - Never Making Security Decisions from Unverified Claims
+  - Handling Invalid Tokens Consistently Without Leaking Sensitive Details
+- level1: Authentication and Authorization
+  level2:
+  - Why a Valid Token Alone Is Insufficient to Authorize Every Action
+  - Token-Granted Scope vs. Effective Permissions at Access Time
+  - Mapping Scopes to Supported API Actions
+  - Combining Roles, Attributes, and Access Policies
+  - Enforcing Object-Level Permissions and Data Ownership
+  - Scoping Access by Tenant, Environment, and Target Resource
+  - Downscoping Privileges During Token Forwarding or Exchange
+  - Step-Up Authentication for Sensitive Operations
+  - Preventing APIs from Inferring Identity from Uncontracted Claims
+- level1: Token Lifetimes
+  level2:
+  - Choosing Lifetimes by Risk, Usability, and Revocation Capability
+  - Access Token Lifetime vs. Overall Session Lifetime
+  - Absolute Expiration vs. Idle Inactivity Timeouts
+  - Clock Synchronization and Tolerable Clock Skew
+  - Handling Not-Yet-Valid and Expired Tokens
+  - Proactive Refresh Before Expiry Without Refreshing Too Early
+  - Handling In-Flight Requests When a Token Expires
+  - Sessions and Long-Lived Connections After Token Expiration
+  - Adjusting Lifetimes by Account Type and Authentication Assurance
+- level1: Token Refresh
+  level2:
+  - Role of Refresh Tokens and Why They Must Not Reach Resource APIs
+  - Conditions for Issuing Refresh Tokens by Client Type and Protocol
+  - Storing Refresh Tokens More Securely Than Short-Lived Access Tokens
+  - Validating Client Identity and Context During Refresh
+  - Refresh Token Rotation and Lineage Tracking Across Generations
+  - Detecting Reuse of Previously Rotated Refresh Tokens
+  - Revoking Entire Token Families on Suspected Theft
+  - Handling Concurrent Refresh Requests from Multiple Tabs or Threads
+  - Handling Lost Responses, Retries, and Indeterminate Refresh States
+  - When to Require Fresh Login Instead of Continuing to Refresh
+- level1: Revocation and Logout
+  level2:
+  - Token Revocation vs. Session Invalidation vs. Logout
+  - Revoking by Token, Session, Device, Application, or User
+  - Deleting Tokens Locally vs. Invalidating Server-Side Usability
+  - Deny Lists and Persisting Revocation State
+  - Using Subject Security Stamps or Invalidation Timestamps
+  - Trade-Offs Between Short-Lived Tokens and Near-Real-Time Revocation
+  - Revoking Refresh Tokens and Previously Issued Access Tokens
+  - Application Logout vs. Identity Provider Logout
+  - Password Changes, Account Locks, and Forced Reauthentication Events
+  - Verifying Revocation Propagation Across Regions and Services
+- level1: Sessions and State
+  level2:
+  - Tokens as Credentials vs. Sessions as Interaction Context
+  - Server-Side Sessions with Opaque Session Cookies
+  - Self-Contained Tokens and State Systems Still Need to Track
+  - Combining Application Sessions with Downstream Service Tokens
+  - Managing Multiple Devices and Concurrent Sessions
+  - Binding Tokens to the Originating Authentication Session
+  - Session Fixation Risks and Rotating Tokens After Privilege Changes
+  - Handling Disabled Accounts While Tokens Remain Unexpired
+  - Comparing Cost and Control Across State Management Models
+- level1: Web Applications
+  level2:
+  - Server-Side Web Apps, SPAs, and Backend for Frontend (BFF)
+  - Splitting Token Custody Between Browsers and Servers
+  - Comparing In-Memory Storage, localStorage, sessionStorage, and Cookies
+  - 'Cookie Attributes: HttpOnly, Secure, and SameSite'
+  - Constraining Cookie Domain, Path, and Lifetime
+  - XSS, CSRF, and Distinct Risks by Token Storage Location
+  - CORS, Trusted Origins, and Credentialed Requests
+  - Synchronizing Login, Refresh, and Logout Across Browser Tabs
+  - Post-Login Redirects and Avoiding Token Leakage
+  - Balancing UI Resilience Against Minimizing Browser Token Exposure
+- level1: Client Devices
+  level2:
+  - Tokens in Mobile Apps, Desktop Apps, and CLI Tools
+  - Using System Browsers for External Login Flows
+  - Returning Login Results via Deep Links or Loopback Redirects
+  - Protecting Redirect Flows Against Spoofing and Code Interception
+  - Storing Tokens in OS-Provided Credential Keychains
+  - Never Treating Secrets Embedded in Distributed Binaries as Confidential
+  - Handling Tokens on Lost, Rooted, or Shared Devices
+  - Background Refresh, Device Locking, and Reauthentication Prompts
+  - Login Flows for Input-Constrained Devices
+- level1: Service-to-Service Auth
+  level2:
+  - Authenticating Applications and Non-Human Workload Identities
+  - Service Tokens vs. User-Delegated Tokens
+  - Obtaining Tokens via Machine Identity Instead of Long-Lived Secrets
+  - Selecting Distinct Audiences per Target Service
+  - Forwarding User Tokens and Risks of Expanding Trust Scope
+  - Token Exchange and Multi-Hop Delegation
+  - Distinguishing the Impersonated Subject from the Calling Service
+  - Tokens for Background Jobs, Queues, and Async Workers
+  - Scoping Lifetimes, Permissions, and Environments of Service Tokens
+  - Managing Tokens in Service Meshes, API Gateways, and Ops Tooling
+- level1: OAuth and OIDC
+  level2:
+  - OAuth for Delegated Authorization vs. OIDC for Identity Authentication
+  - Relationships Between Access Tokens, Refresh Tokens, and ID Tokens
+  - Why ID Tokens Must Not Be Used as API Access Tokens
+  - Authorization Code Flow and the Role of PKCE
+  - Distinguishing state, nonce, and Authorization Codes
+  - Client Authentication at the Token Endpoint
+  - Client Credentials Flow for Application-to-Application Access
+  - Device Authorization Flow for UI-Constrained Devices
+  - Scopes, Consent, and Audience in API Design
+  - Protocol Contracts vs. Choosing JWT or Opaque Token Formats
+- level1: Sender-Constrained Tokens
+  level2:
+  - Limitation of Bearer Tokens Where Anyone Holding the Token Can Use It
+  - Proof of Possession and Binding Tokens to the Sender
+  - Binding Tokens with Mutual TLS (mTLS)
+  - DPoP and Per-HTTP-Request Cryptographic Proofs
+  - Verifying HTTP Method, URL, Timestamp, and Proof Identifiers
+  - Preventing Proof Replay and Managing Nonces When Applied
+  - Protecting Client Keys and Binding Key Lifecycles
+  - Key Rotation, Device Changes, and Handling Lost Keys
+  - Protection Limits When Both Token and Private Key Are Compromised
+  - Selecting Sender-Constraint Mechanisms by App and Infra Support
+- level1: Token Threats
+  level2:
+  - Token Theft via XSS, Malicious Extensions, or Compromised Devices
+  - Request Forgery When Browsers Automatically Attach Cookies
+  - Token Replay and Reusing Exposed Credentials
+  - Token Type Confusion, Audience Confusion, and Issuer Confusion
+  - Algorithm Confusion, Untrusted Keys, and Signature Forgery
+  - Remote Key-Source Injection and Unauthorized Resource Access Risks
+  - Token Leaks via URLs, Logs, Source Code, Screenshots, and Error Reports
+  - Over-Privileged Tokens, Excessive Lifetimes, and Ineffective Revocation
+  - Flooding Issuance, Introspection, and Key-Fetch Endpoints
+  - Layered Defenses Mapped to Every Stage of the Token Flow
+- level1: Distributed Architecture
+  level2:
+  - Verification at the API Gateway vs. Verification at Each Service
+  - Trust Boundaries When Forwarding Identity via Internal Headers
+  - Preventing Identity Header Spoofing and Direct Service Bypass
+  - Caching Keys, Introspection Results, and Access Permissions
+  - Eventual Consistency Lag of Revocation State Across Regions
+  - Propagating Account State and Permission Change Events
+  - Fail-Open vs. Fail-Closed Behavior When Issuers or State Stores Fail
+  - Limiting Cascading Dependencies and Preventing Outage Spread
+  - Designing Multi-API Tokens Without Over-Broadening Audiences
+  - Storage Scale, Bandwidth, and Cryptographic Verification Cost
+- level1: Multi-Party and Multi-Tenant
+  level2:
+  - Determining Tenant Identity from Trusted Context
+  - Binding Tokens to Tenant, Resource, and Environment
+  - Preventing Subject Identifier Collisions Across Issuers
+  - Maintaining an Explicit Allowlist of Trusted Issuers
+  - Identity Provider Discovery and Validating Configuration Sources
+  - Separating Keys, Policies, and Data Across Tenants When Required
+  - Preventing Sandbox or Test Tokens from Working in Production
+  - Account Linking, Email Changes, and Stable Subject Identifiers
+  - Controlling Federated Logins and Cross-Organization Access
+- level1: Logging and Privacy
+  level2:
+  - 'Events to Log: Issuance, Refresh, Rejection, and Revocation'
+  - Never Logging Raw Tokens, Passwords, or Signing Keys
+  - Safe Reference Identifiers for Correlating Security Events
+  - Classifying Personal Data in Claims and Introspection Responses
+  - Limiting Collection, Retention Windows, and Log Access Permissions
+  - Tracking Session Activity Without Turning Tokens into Surveillance Tools
+  - Correlating Requests Across Services with Safe Correlation IDs
+  - Designing Safe User Error Messages vs. Internal Diagnostic Details
+  - Audit Evidence for Policy and Key Changes
+- level1: Token Operations
+  level2:
+  - Monitoring Issuance, Refresh, Rejection, and Expiration Rates
+  - Distinguishing Client Bugs, Clock Skew, Key Errors, and Config Errors
+  - Alerting on Refresh Token Reuse and Abnormal Access Patterns
+  - Planning Key Rotation and Compatibility Checks Before Rollout
+  - Rolling Out Claim, Algorithm, and Issuer Changes Without Downtime
+  - Managing Token Schemas and Cross-Version Service Compatibility
+  - Rate Limiting, Abuse Prevention, and Protecting Verification Resources
+  - Backing Up, Restoring, and Securing Essential Token State
+  - Evaluating Security Metrics Alongside Latency and Login Success Rates
+- level1: Incident Response
+  level2:
+  - Triaging Exposed Access Tokens, Refresh Tokens, and Signing Keys
+  - Identifying Affected Subjects, Clients, Tenants, and Resources
+  - Targeted Revocation and Forced Reauthentication When Needed
+  - Disabling or Rotating Credentials for Compromised Client Apps
+  - Rotating Signing Keys and Handling Already-Issued Tokens
+  - Adjusting Caches and Distributing Emergency Revocation State
+  - Preserving Forensic Evidence Without Collecting Extra Secrets
+  - Restoring Legitimate Access and Checking for Recurrence Risks
+  - Updating Designs, Runbooks, and Drill Scenarios Post-Incident
+- level1: System Design
+  level2:
+  - Gathering Requirements on Users, Clients, Resources, and Risk
+  - Choosing Sessions, JWTs, Opaque Tokens, or Hybrid Models
+  - Designing Minimal Claim, Audience, and Scope Contracts
+  - Selecting Token Storage Mechanisms by Client Type
+  - Defining Lifetimes, Refresh, Revocation, and Logout Experience
+  - Designing Authorization Separately from Token Verification
+  - Defining Trust Boundaries, Key Management, and Operational Dependencies
+  - Migrating Away from Per-Request Passwords or Long-Lived Static Tokens
+  - Planning Compatibility, Phased Rollouts, and Rollbacks
+  - Reviewing Designs Against Threat Models and Acceptance Criteria
+- level1: Testing Token Auth
+  level2:
+  - Testing Valid, Missing, Empty, Malformed, and Tampered Tokens
+  - Testing Invalid Signatures, Forbidden Algorithms, and Untrusted Keys
+  - Testing Issuer, Audience, Token Type, and Required Claims
+  - Testing Expiration, Not-Before Bounds, and Clock Skew
+  - Testing Resource Authorization and Tenant Isolation
+  - Testing Concurrent Refreshes, Rotation, and Reuse Detection
+  - Testing Revocation, Logout, and Disabled Accounts
+  - Testing Against Token Leaks in Responses, Redirects, and Logs
+  - Testing Network Failures, State Store Outages, and Key Rotation
+  - Testing Load, Token Size Limits, and Malicious Inputs
+- level1: Hands-On Labs
+  level2:
+  - Diagram Login and API Access Flows Using Tokens
+  - Design a Claim Catalog and Identify Data to Keep Server-Side
+  - Compare the Same Scenario Using Opaque Tokens vs. JWTs
+  - Simulate Step-by-Step Token Verification and Classify Failure Modes
+  - Design Expiration, Refresh, and Revocation Policies for a Sample App
+  - Analyze Token Storage Choices for Web, Mobile, and Background Services
+  - Simulate a Token Leak and Execute a Revocation Plan
+  - Drill Key Rotation Under Inconsistent Cache States
+  - Evaluate a Multi-Service, Multi-Tenant, Multi-Device Design
+  - Build an Acceptance Checklist and Document Security Trade-Offs

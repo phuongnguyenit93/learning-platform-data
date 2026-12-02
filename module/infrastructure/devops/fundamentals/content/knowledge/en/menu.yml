@@ -1,0 +1,281 @@
+menu:
+- level1: DevOps Mindset
+  level2:
+  - DevOps and Bridging Development with Operations
+  - Customer Value and Shared Responsibility Across the Software Lifecycle
+  - Culture, Automation, Lean, Measurement, and Sharing in CALMS
+  - 'The Three Ways: Flow Optimization, Fast Feedback, and Continuous Learning'
+  - Systems Thinking and the Pitfall of Local Optimization
+  - Relationships Among DevOps, Agile, Lean, SRE, and Platform Engineering
+  - Distinguishing DevOps Capabilities from Job Titles, Tools, and Org Charts
+  - 'Recognizing Anti-Patterns: Blind Automation, Skipping Controls, and Tool Chasing'
+- level1: Value Stream
+  level2:
+  - Change Lifecycle from User Need to Post-Release Feedback
+  - Value Stream Mapping and Identifying Value-Adding Steps
+  - Spotting Wait Time, Handoffs, Rework, and Bottlenecks
+  - Breaking Changes Down to Reduce Batch Size and Shorten Feedback Loops
+  - Limiting Work in Progress and Managing Work Queues
+  - Defining Shared Definition of Done Across Dev, QA, and Ops
+  - How Architecture, Dependencies, and Interface Contracts Affect Delivery
+  - Collecting User and Operational Feedback to Reprioritize Work
+- level1: Team Collaboration
+  level2:
+  - Service Ownership and End-to-End Accountability from Build to Run
+  - Clarifying Roles, Decision Rights, and Escalation Contacts
+  - Psychological Safety, Transparency, and Learning from Failure
+  - Aligning Goals Across Development, Testing, Operations, and Security
+  - 'Shared Documentation: READMEs, System Diagrams, ADRs, and Runbooks'
+  - Change Reviews, Pair Programming, and Sharing Operational Knowledge
+  - Managing Cross-Team Requests, Dependencies, and Delivery Commitments
+  - Self-Service Portals and Internal Platforms to Reduce Support Bottlenecks
+- level1: System Foundations
+  level2:
+  - 'Linux Basics: Processes, Services, Signals, and Exit Codes'
+  - Files, Directories, Permissions, and Execution Identities
+  - CPU, Memory, Disk, and Identifying Resource Limits
+  - IP Addresses, Ports, DNS, and the Path of a Network Request
+  - HTTP, HTTPS, TLS Certificates, and Connection Lifecycles
+  - Proxies, Reverse Proxies, Load Balancers, and Firewalls
+  - Persistent Storage, Filesystems, and Ephemeral vs. Durable State
+  - Reading System Logs and Using CLI Tools for Basic Troubleshooting
+- level1: Source Code Management
+  level2:
+  - 'Git Fundamentals: Repositories, Commits, Branches, Tags, and Remotes'
+  - Small Commits, Clear Commit Messages, and Change Traceability
+  - Choosing Branching Strategies Based on Integration and Release Needs
+  - Trunk-Based Development and Short-Lived Feature Branches
+  - Pull Requests, Code Reviews, and Branch Protection Rules
+  - Merging, Rebasing, Resolving Conflicts, and Syncing Changes
+  - Reverting, Recovering Changes, and Handling Secrets Committed to Git
+  - Versioning Source Code Across Apps, Pipelines, Configs, and Infrastructure
+- level1: Builds and Dependencies
+  level2:
+  - Build Process from Source Code to Deployable Software Packages
+  - Managing Runtime, Compiler, and Build Tool Versions
+  - Declaring Dependencies, Lockfiles, and Controlling Transitive Dependencies
+  - Reproducible Builds and Minimizing Local-vs-CI Drift
+  - Build Caching, Dependency Caching, and Cache Invalidation Rules
+  - Internal Artifact Proxies, Repositories, and Handling Upstream Outages
+  - Formatting Checks, Static Analysis, and Failing Builds Fast
+  - Testing Dependency Updates and Controlling Breaking Upgrades
+- level1: Software Artifacts
+  level2:
+  - Distinguishing Source Code, Release Packages, Binaries, and Container Images
+  - Versioning, Tagging, and Linking Artifacts to Source Commits
+  - Artifact Repositories, Registries, and Upload/Download Permissions
+  - Artifact Immutability and Risks of Overwriting Released Versions
+  - Building Once and Promoting the Exact Same Artifact Across Environments
+  - Checksums, Digests, and Pre-Deployment Integrity Verification
+  - Storing Build Metadata, Provenance, and Test Evidence
+  - Retention and Cleanup Policies That Preserve Rollback Capability
+- level1: Testing Strategy
+  level2:
+  - Designing Tests Around Risk and Feedback Cost per Stage
+  - Unit, Integration, and End-to-End Tests in the Test Pyramid
+  - Service Contract Testing and API Compatibility Checks
+  - Smoke Tests, Regression Suites, and Change Acceptance Criteria
+  - Managing Test Data, Isolated Environments, and Determinism
+  - 'Flaky Tests: Detecting, Fixing, and Avoiding Permanent Test Skipping'
+  - Performance, Load, and Operational Limit Testing Before Release
+  - Combining Shift-Left Testing with Post-Deploy Verification and Live Feedback
+- level1: Continuous Integration
+  level2:
+  - 'CI Principles: Frequent Integration Keeping the Main Branch Releasable'
+  - Pipelines as Code and Stage, Job, Step, and Runner Structure
+  - Pipeline Triggers and Selecting Checks Based on Change Scope
+  - Structuring Checkout, Build, Test, and Artifact Publishing Flows
+  - Parallel Execution, Cache Reuse, and Optimizing Feedback Time
+  - Isolated Runners, Least Privilege, and Handling Untrusted Code
+  - Quality Gates and Blocking Merges When Checks Fail
+  - Triaging Pipeline Failures, Assigning Ownership, and Avoiding Blind Retries
+- level1: Continuous Delivery
+  level2:
+  - Distinguishing Continuous Delivery from Continuous Deployment
+  - Designing Pipelines That Keep Verified Artifacts Ready to Release
+  - Promoting Artifacts Across Environments Using Explicit Gates and Evidence
+  - Decoupling Environment Parameters from Built Artifacts
+  - Risk-Based Approvals Alongside Automated Verifiable Checks
+  - Managing Dependencies, Deployment Ordering, and Cross-Version Compatibility
+  - Managing Concurrency, Deployment Locks, and Preventing Stale Overwrites
+  - Designing Recovery Paths When Deployments Fail or Pipelines Interrupt
+- level1: Deployment and Release
+  level2:
+  - Distinguishing Deploying Code from Releasing Features to Users
+  - Choosing Recreate, Rolling Update, Blue-Green, or Canary by Risk
+  - Feature Flags, Beta Cohorts, and Flag Lifecycle Management
+  - 'Pre-Deployment Checks: Configuration, Capacity, and Compatibility'
+  - Smoke Tests, Synthetic Checks, and Post-Deployment Verification
+  - Monitoring Health Signals and Setting Clear Rollout Abort Criteria
+  - Choosing Rollback vs. Roll-Forward When Code and Data Have Changed
+  - Release Notes, Deployment History, and Change Communication
+- level1: Configuration and Environments
+  level2:
+  - Roles of Dev, Test, Staging, and Production Environments
+  - Reducing Environment Parity Gaps and Recognizing Staging Limitations
+  - Separating Per-Environment Configuration and Validating Before Startup
+  - Environment Variables, Config Files, and Precedence Rules
+  - Centralized Secret Management and Preventing Leaks in Logs or Artifacts
+  - Issuing, Rotating, and Revoking Secrets and Workload Identities
+  - Ephemeral Preview Environments per Change and Automated Cleanup
+  - Tracking Configuration Versions, Detecting Drift, and Restoring Config
+- level1: Infrastructure as Code
+  level2:
+  - IaC and Benefits of Managing Infrastructure with Versioned Code
+  - Declarative vs. Imperative Models and Desired State
+  - Plan, Review, Apply, and Post-Change Verification Workflows
+  - State Management, Remote Backends, State Locking, and Access Control
+  - Reusable Modules, Input Variables, and Environment Separation
+  - Idempotency, Drift Detection, and Handling Manual Out-of-Band Changes
+  - IaC Testing, Policy Analysis, and Resource Impact Reviews
+  - Importing Existing Resources and Recovery Limits When Infra Changes Fail
+- level1: Operations Automation
+  level2:
+  - Selecting Automation Work by Frequency, Risk, and Feedback Value
+  - Distinguishing Provisioning, Configuration Management, and Task Orchestration
+  - Writing Scripts and Jobs with Clear Inputs, Exit Codes, and Error Messages
+  - Idempotency and Pre-Change Condition Checks
+  - Timeouts, Bounded Retries, Backoff, and Avoiding Harmful Side-Effect Loops
+  - Dry Runs, Small Batch Rollouts, and Blast Radius Limits
+  - Testing, Reviewing, and Logging Automated Operational Tasks
+  - Kill Switches, Recovery, and Human Handoff When Automation Fails
+- level1: Containers
+  level2:
+  - Containers, Images, Registries, and Differences from Virtual Machines
+  - Packaging Applications with Dockerfiles and Build Contexts
+  - Layers, Caching, and Multi-Stage Builds for Lean Images
+  - Choosing Base Images, Pinning Versions, and Applying Security Patches
+  - Running as Non-Root Users and Handling Shutdown Signals Properly
+  - Configuring Networking, Volumes, and Persistent Data
+  - CPU/Memory Limits and Shipping Logs to Collection Pipelines
+  - Running Multi-Container Local Stacks and Container Health Checks
+- level1: Container Orchestration
+  level2:
+  - Scheduling, Self-Healing, and Scaling Challenges Across Many Containers
+  - 'Kubernetes Basics: Clusters, Nodes, Pods, and the Control Plane'
+  - Deployments, ReplicaSets, and Managing Application Replicas
+  - Services, Internal DNS, and Exposing External Traffic to Clusters
+  - ConfigMaps, Secrets, and Principles for Protecting Sensitive Config
+  - Startup, Readiness, and Liveness Probes and Misconfiguration Impacts
+  - Resource Requests, Resource Limits, and Autoscaling Principles
+  - Tracking Rollouts, Inspecting Events, and Diagnosing Unready Pods
+- level1: Cloud Infrastructure
+  level2:
+  - IaaS, PaaS, SaaS, and the Shared Responsibility Model
+  - Regions, Availability Zones, and Fault Domains to Account For
+  - Virtual Networks, Subnets, Routing, and Public vs. Private Separation
+  - Identities, Roles, Service Accounts, and Least-Privilege Access
+  - 'VMs, Containers, and Serverless: Criteria for Choosing Compute Platforms'
+  - Object Storage, Block Storage, and Managed Databases
+  - Load Balancers, Autoscaling, and Baseline Fault Tolerance
+  - Quotas, Resource Tagging, and Vendor Lock-In Trade-Offs
+- level1: Data and Migrations
+  level2:
+  - Stateful Data Challenges During Deployments and Service Recovery
+  - Managing Schema Versions and Migration Execution History
+  - Expand-Contract Pattern for Dual-Version Compatibility During Transitions
+  - Decoupling Schema Changes, Data Backfills, and Application Code Changes
+  - Evaluating Table Locks, Runtime, and Load Impact of Migrations
+  - Testing Migrations on Representative Datasets with Sensitive Data Masked
+  - Post-Deployment Data Verification and Handling Failed Migrations
+  - 'Data Rollback Limits: Choosing Roll-Forward Fixes vs. Backup Restores'
+- level1: Observability
+  level2:
+  - Distinguishing Monitoring from Observability and Asking the Right Questions
+  - Structured Logging, Log Levels, and Correlation IDs Across Events
+  - Metrics, Labels, Cardinality, and Selecting Actionable Signals
+  - Distributed Tracing and Context Propagation Across Components
+  - Instrumenting Applications and Tagging Telemetry with Release Versions
+  - Dashboards Focused on User Experience, Traffic, Errors, and Latency
+  - Actionable Alerting and Reducing Notification Noise
+  - Telemetry Collection, Sampling, Retention, and Sensitive Data Protection
+- level1: Reliability
+  level2:
+  - Setting Reliability Targets Around Critical User Journeys
+  - 'SLIs, SLOs, and SLAs: Distinguishing Measurement from Commitments'
+  - Choosing Measurement Windows and Defining Good vs. Bad Events
+  - Error Budgets and Balancing Release Velocity Against Stability
+  - Alerting on Error Budget Burn Rates and User Impact
+  - Timeouts, Retries, Circuit Breakers, and Preventing Cascading Failures
+  - Graceful Degradation, Redundancy, and Eliminating Single Points of Failure
+  - Controlled Fault Injection and Resilience Testing
+- level1: Day-to-Day Operations
+  level2:
+  - Service Catalogs, Service Owners, and Operational Dependencies
+  - Runbooks for Health Checks, Startup, Shutdown, and Routine Operations
+  - Production Readiness Reviews Before Operational Handoff
+  - On-Call Rotations, Shift Handoffs, and Clear Escalation Paths
+  - Patch Management, Certificate Lifecycles, and Dependency Expirations
+  - Routine Maintenance, Capacity Checks, and Controlled Cleanup
+  - Distinguishing Value-Added Engineering from Toil and Tracking Repetitive Work
+  - Controlling Production Access and Auditing Operational Actions
+- level1: Incident Management
+  level2:
+  - Detecting Incidents, Assessing Impact, and Classifying Severity
+  - Declaring Incidents, Paging Responders, and Assigning Incident Commanders
+  - Separating Technical Triage, Scribe Duties, and Stakeholder Communication
+  - Prioritizing Mitigation via Rollback, Traffic Shifting, or Feature Toggles
+  - Hypothesizing Root Causes Using Telemetry and Recent Changes
+  - Updating Stakeholders and Verifying Full Service Recovery
+  - Blameless Postmortems and Analyzing Contributing Factors
+  - Tracking Remediation Actions, Updating Runbooks, and Running Follow-Up Drills
+- level1: Backup and Recovery
+  level2:
+  - Distinguishing High Availability, Backups, and Disaster Recovery
+  - Defining RPO, RTO, and Recovery Priorities by Business Need
+  - 'Backup Scope: Data, Configuration, Metadata, and Dependencies'
+  - Backup Strategies, Retention, and Fault-Domain Isolation
+  - Encrypting, Restricting Access, and Protecting Backups from Deletion or Tampering
+  - Verifying Backup Integrity and Running Real Restore Drills
+  - Sequencing Service Recovery According to Dependency Order
+  - Measuring Recovery Time, Validating Restored Data, and Updating Plans
+- level1: End-to-End Security
+  level2:
+  - DevSecOps and Shared Security Responsibility Across the SDLC
+  - Basic Threat Modeling and Mapping Attack Surfaces
+  - Least Privilege, Separation of Duties, and Workload Identity Management
+  - SAST, DAST, Dependency, Container Image, and IaC Scanning
+  - Secret Detection and Credential Revocation Workflows
+  - SBOMs, Build Provenance, Artifact Signing, and Pre-Run Verification
+  - Prioritizing Vulnerabilities by Exploitability, Impact, and SLAs
+  - Hardening Pipelines, Runners, and Artifact Stores Against Supply Chain Attacks
+- level1: Change Governance
+  level2:
+  - Classifying Normal, Standard, and Emergency Changes by Risk
+  - Designing Approval Policies Proportional to Change Impact
+  - End-to-End Traceability from Work Item to Commit, Tests, Artifact, and Deploy
+  - Collecting Automated Compliance Evidence for Audits and Reviews
+  - Policy as Code and Pre-Build/Pre-Deploy Gate Enforcement
+  - Managing Exceptions with Clear Ownership and Expiration Dates
+  - Hotfix Processes, Emergency Access, and Post-Execution Reviews
+  - Balancing Controls, Feedback Speed, and Process Overhead
+- level1: Measurement and Improvement
+  level2:
+  - Selecting Metrics Tied to User Outcomes and Service Goals
+  - DORA Metrics and Establishing Consistent Delivery Metric Definitions
+  - Measuring Wait Times, Lead Times, and Value Stream Bottlenecks
+  - Tracking CI Feedback Duration, Test Flakiness, and Rework Rates
+  - Pairing Delivery Speed with Reliability and User Experience Quality
+  - Avoiding Individual Developer Rankings or Perverse Optimization Metrics
+  - Retrospectives, Improvement Hypotheses, and Small Controlled Experiments
+  - Measuring Before-and-After Impact, Standardizing Wins, and Sharing Lessons
+- level1: Cost and Capacity
+  level2:
+  - Connecting Infrastructure Cost, Performance, and Reliability Targets
+  - Accounting for Compute, Storage, Data Transfer, and Telemetry Costs
+  - Allocating Costs by Service, Environment, and Owner
+  - Budgets, Cost Alerts, and Detecting Orphaned Resources
+  - Rightsizing, Non-Prod Shutdown Schedules, and Appropriate Resource Limits
+  - Load Forecasting, Headroom Planning, and Autoscaling Boundaries
+  - Capacity Testing and Clearing Bottlenecks Ahead of Traffic Spikes
+  - Evaluating Automation ROI Across Build Cost, Maintenance, and Effort Saved
+- level1: Capstone Practice
+  level2:
+  - Selecting a Sample App, Key User Journeys, and Reliability/Delivery Targets
+  - Setting Up Git Workflows, Code Review Rules, and Tested CI Pipelines
+  - Packaging Immutable Artifacts in a Registry Traceable Back to Commits
+  - Declaring Infrastructure, Environment Configurations, and Secrets Management
+  - Configuring CD, Progressive Rollouts, and Post-Deployment Verification
+  - Adding Dashboards, Alerts, and Reliability Objectives for the Service
+  - Drilling Failures, Rollbacks, Data Recovery, and Writing a Postmortem
+  - Summarizing Metrics, Reviewing Security, and Planning the Next Iteration

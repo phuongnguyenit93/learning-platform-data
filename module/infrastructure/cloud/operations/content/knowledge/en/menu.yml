@@ -1,0 +1,458 @@
+menu:
+- level1: Cloud Operations Fundamentals
+  level2:
+  - Scope and Objectives of Cloud Operations
+  - Shared Responsibility Model in Cloud Operations
+  - CloudOps vs. DevOps, SRE, and Platform Engineering
+  - Service Lifecycle from Handover to Decommissioning
+  - Operating Models for IaaS, PaaS, and SaaS
+  - Responsibilities Across Application, Infrastructure, and Provider Teams
+  - Service Health and Quality Metrics
+  - Safe Operations via Console, CLI, and API
+  - Organizing Sandbox Accounts and Practice Cost Limits
+- level1: Architecture and Availability
+  level2:
+  - Regions, Availability Zones, and Failure Domains
+  - Identifying Single Points of Failure and Critical Dependencies
+  - Designing Single-Region and Multi-Region Redundancy
+  - Choosing Active-Active vs. Active-Passive
+  - Separating Control Plane and Data Plane During Incident Assessment
+  - Timeouts, Retries with Backoff, and Circuit Breakers
+  - Isolating Resources with Bulkheads and Cells
+  - Graceful Degradation and Load Shedding
+  - Impact of Quotas and Service Limits
+  - Operational Readiness Review Before Production
+- level1: Environment Organization and Governance
+  level2:
+  - Structuring Organizations, Accounts, Subscriptions, and Projects
+  - Separating Development, Staging, and Production Environments
+  - Building an Operations-Ready Landing Zone
+  - Resource Naming, Labeling, and Governance Tagging Conventions
+  - Assigning Service and Resource Ownership
+  - Establishing Guardrails with Policies
+  - Managing Allowed Deployment Regions and Services
+  - Organizing Administrative and Emergency Accounts
+  - Creating Responsibility Matrices and Coordination Mechanisms
+  - Service Onboarding into Operational Scope
+- level1: Resource Inventory and Configuration
+  level2:
+  - Building a Cloud Resource Inventory
+  - Designing a Service Catalog and Dependency Map
+  - Mapping Resources to Services and Cost Centers
+  - Collecting Configuration State and Change History
+  - Establishing Configuration Baselines by Resource Type
+  - Detecting Configuration Drift and Unmanaged Resources
+  - Synchronizing Inventory with a CMDB
+  - Tracking Quotas and Utilization by Environment
+  - Detecting Orphaned Resources and Unowned Services
+- level1: Operational Identity and Access
+  level2:
+  - Designing User Identities and Workload Identities
+  - Identity Federation, SSO, and Multi-Factor Authentication
+  - Applying Least Privilege to Operational Tasks
+  - Role-Based and Attribute-Based Access Control
+  - Temporary Credentials and Just-in-Time Access
+  - Managing CLI Credentials and Sessions
+  - Using Secret Managers for Automation
+  - Rotating Secrets, Access Keys, and Certificates
+  - Controlling Emergency Access with Break-Glass Procedures
+  - Periodic Access Reviews and Access Revocation
+  - Troubleshooting Access Denied Errors and Evaluating Effective Policies
+- level1: Infrastructure as Code
+  level2:
+  - Declarative Infrastructure and Repeatability Principles
+  - Organizing Infrastructure Code by Environment and Lifecycle
+  - Designing Reusable Infrastructure Modules
+  - Managing Remote State and Concurrency Locking
+  - Managing Configuration Variables and Secret References
+  - Reviewing Plans and Assessing Blast Radius
+  - Importing Existing Resources into Code Management
+  - Detecting Drift and Reconciling Manual Changes
+  - Validating Policies and Configurations Before Applying
+  - Recovering from Partially Failed Infrastructure Deployments
+  - Controlling Destruction and Replacement of Critical Resources
+- level1: Operations Automation
+  level2:
+  - Selecting Tasks to Reduce Manual Toil
+  - Writing Idempotent Operational Scripts
+  - Designing Dry-Run Modes and Impact Confirmation
+  - Handling Pagination, Rate Limits, and Transient API Errors
+  - Controlling Timeouts, Retries, and Concurrency
+  - Scheduled Jobs and Event-Driven Automation
+  - Managing Distributed Locks and Preventing Duplicate Runs
+  - Designing Workflows with Approvals and Compensation
+  - Logging Outcomes and Auditing Automated Tasks
+  - Bounded Self-Healing and Circuit-Breaking Stop Conditions
+  - Testing Automation on Small Resource Canary Groups
+- level1: Virtual Machine and OS Operations
+  level2:
+  - Managing Virtual Machine Lifecycle and States
+  - Selecting Golden Images and Managing Image Versions
+  - Bootstrapping Instances with Metadata and cloud-init
+  - Secure Instance Access via Bastions and Session Managers
+  - Managing OS Processes and System Services
+  - Monitoring CPU, Memory, Swap, and Resource Pressure
+  - Investigating Disk Full, Inode Exhaustion, and Filesystem Errors
+  - Troubleshooting Boot Failures and Recovering Instance Access
+  - Time Synchronization and Time Zone Configuration
+  - Scheduling OS Patching and Post-Update Verification
+  - Operating Auto-Scaling Groups and Preemptible Instances
+  - Replacing Instances with Immutable Infrastructure
+- level1: Container and Registry Operations
+  level2:
+  - Image, Container, and Container Runtime Lifecycles
+  - Selecting Base Images and Managing Image Provenance
+  - Managing Image Tags, Digests, and Immutability
+  - Operating Registries and Image Access Control
+  - Image Scanning, Signing, and Artifact Provenance
+  - Configuring Container Resources and Execution Privileges
+  - Managing Container Configs, Secrets, and Volumes
+  - Troubleshooting Image Pull, Startup, and Process Exit Errors
+  - Managing Container Logs and Termination Signals
+  - Cleaning Up Images and Enforcing Registry Retention Policies
+- level1: Kubernetes Operations
+  level2:
+  - 'Operational Responsibilities: Self-Managed vs. Managed Kubernetes'
+  - Monitoring Control Plane and Node Health
+  - Organizing Namespaces, RBAC, and Cluster Quotas
+  - Configuring Requests, Limits, and Pod QoS Classes
+  - Designing Readiness, Liveness, and Startup Probes
+  - Investigating Pending, CrashLoopBackOff, and OOMKilled Pods
+  - Troubleshooting Service, Ingress, and Pod Networking
+  - Operating PersistentVolumes and Volume Mount Failures
+  - Tuning HPA, VPA, and Node Autoscaling
+  - Protecting Workloads with PodDisruptionBudgets and Pod Topology
+  - Safely Cordoning, Draining, and Replacing Nodes
+  - Upgrading Clusters, Node Pools, and Add-Ons
+  - Managing Certificates and Platform Dependencies in Clusters
+  - Backing Up Cluster State and Kubernetes Objects
+- level1: Application and Serverless Operations
+  level2:
+  - Checking Application Health from an Operations Perspective
+  - Managing Application Configuration by Environment
+  - Rolling Out Configuration Changes with Feature Flags
+  - Operating Functions and Serverless Container Services
+  - Monitoring Cold Starts, Concurrency, and Timeouts
+  - Handling Trigger Failures and Dead-Letter Queues
+  - Controlling Duplicate Processing and Event Ordering
+  - Operating Batch Workloads and Scheduled Jobs
+  - Managing Runtime Versions and Platform Limits
+  - Monitoring and Handling External Service Dependencies
+- level1: Cloud Network Operations
+  level2:
+  - Reading VPC, VNet, Subnet, and Traffic Flow Diagrams
+  - Managing IP Address Space and Avoiding CIDR Overlap
+  - Inspecting Route Tables, Gateways, and Packet Paths
+  - Analyzing Security Groups, Firewalls, and Network ACLs
+  - Operating Private Connectivity, Peering, and Transit Networks
+  - Monitoring VPNs and Dedicated Links to On-Premises Systems
+  - Operating Private Endpoints and Internal Service Access
+  - Managing NAT, Gateways, and Connection Tracking Limits
+  - Investigating Latency, Packet Loss, and MTU Mismatches
+  - Using Flow Logs and Network Path Analysis Tools
+  - Managing Bandwidth, Egress, and Cross-Region Traffic
+  - Executing Network Changes and Verifying Connectivity
+- level1: DNS, TLS, and Load Balancing
+  level2:
+  - Managing DNS Zones, Records, and Private Resolution
+  - Diagnosing Resolution Failures, TTL, and DNS Caching
+  - Operating Health Checks and DNS Traffic Routing
+  - Managing Domains and Renewal Deadlines
+  - Managing TLS Certificate Lifecycles
+  - Automating Certificate Issuance and Renewal
+  - Troubleshooting TLS Handshakes and Trust Chains
+  - Configuring Load Balancer Listeners, Backends, and Health Checks
+  - Handling Connection Draining and Long-Lived Connections
+  - Investigating Gateway Errors, Backend Failures, and Load Imbalance
+  - Operating CDNs, Caching, and Content Invalidation
+- level1: Storage Operations
+  level2:
+  - Choosing Object, Block, and File Storage for Operations
+  - Configuring Access Controls and Preventing Public Data Exposure
+  - Managing Data Encryption and Encryption Key Dependencies
+  - Monitoring Storage Capacity, IOPS, Throughput, and Latency
+  - Safely Expanding Volumes and Filesystems
+  - Managing Object Versioning and Lifecycle Policies
+  - Operating Replication and Verifying Data Consistency
+  - Managing Storage Tiers and Restoring Cold Archive Data
+  - Enforcing Retention, Object Lock, and Data Deletion
+  - Troubleshooting Access Errors, Request Throttling, and Performance Degradation
+  - Migrating Storage Data and Verifying Integrity
+- level1: Data Service Operations
+  level2:
+  - Defining Responsibilities for Managed Databases
+  - Monitoring Connections, Slow Queries, and Database Resources
+  - Tuning Connection Pools and Resolving Connection Exhaustion
+  - Monitoring Replication Lag and Replica Health
+  - Executing Database Failovers and Verifying Applications
+  - Scaling Capacity and Managing Data Service Limits
+  - Scheduling Engine Maintenance and Coordinating Version Upgrades
+  - Operating Caches, Evictions, and Cache Stampede Risks
+  - Monitoring Backlogs, Message Age, and Consumer Lag
+  - Operating Brokers, Partitions, and Consumer Groups
+  - Recovering Data or Failed Event Processing
+  - Coordinating Schema Changes and Migrations with Application Teams
+- level1: Observability Foundations
+  level2:
+  - Goals of Observability in Cloud Operations
+  - Correlating Metrics, Logs, Traces, and Operational Events
+  - Designing Telemetry by Service and Environment
+  - Standardizing Resource Attributes and Workload Identifiers
+  - Deploying Agents, Collectors, and OpenTelemetry Pipelines
+  - Collecting Signals from Managed Services and Provider APIs
+  - Controlling Sampling, Cardinality, and Telemetry Volume
+  - Configuring Telemetry Retention and Access Controls
+  - Monitoring the Telemetry Collection and Storage Pipeline
+  - Maintaining Observability During System Incidents
+- level1: Metrics Monitoring
+  level2:
+  - Distinguishing Counters, Gauges, and Histograms
+  - Choosing Labels and Designing Time Series
+  - Monitoring Traffic, Errors, Latency, and Saturation
+  - Applying the RED and USE Methods
+  - Computing Rates, Error Ratios, and Latency Percentiles
+  - Handling Missing Data, Counter Resets, and Scrape Intervals
+  - Monitoring Resources, Workloads, and Service Experience
+  - Building Synthetic Checks and Multi-Location Probes
+  - Designing Overview and Diagnostic Dashboards
+  - Comparing Baselines, Trends, and Seasonal Anomalies
+  - Validating Dashboard Accuracy Against Real Incidents
+- level1: Logging and Distributed Tracing
+  level2:
+  - Standardizing Structured Logs and Log Levels
+  - Aggregating Application, OS, and Cloud Platform Logs
+  - Correlating Logs with Request IDs and Trace IDs
+  - Querying Logs by Time Range and Incident Context
+  - Handling Clock Skew, Duplicate Logs, and Dropped Logs
+  - Redacting Sensitive Data in Log Pipelines
+  - Reading Traces, Spans, and Request Paths
+  - Propagating Trace Context Across HTTP and Message Queues
+  - Choosing Head Sampling vs. Tail Sampling
+  - Finding Bottlenecks with Traces and Service Maps
+  - Controlling Log Query and Storage Costs
+- level1: SLIs, SLOs, and Error Budgets
+  level2:
+  - Distinguishing SLIs, SLOs, SLAs, and Internal Targets
+  - Selecting Critical User Journeys and Services
+  - Defining Availability, Latency, and Correctness Indicators
+  - Defining Good Events, Total Events, and Data Sources
+  - Choosing Measurement Windows and SLI Aggregation
+  - Setting SLOs Aligned with Business Needs
+  - Calculating and Tracking Error Budgets
+  - Creating Error Budget Exhaustion Policies
+  - Analyzing SLOs Across Dependent Services
+  - Re-Evaluating SLOs Using Operational Data and Feedback
+- level1: Alerting Design
+  level2:
+  - Classifying Pageable, Actionable, and Informational Alerts
+  - Alerting on Symptoms and User Impact
+  - Designing Static, Dynamic, and Sustained Thresholds
+  - Multi-Window Burn-Rate SLO Alerting
+  - Routing Alerts by Ownership and Severity
+  - Grouping, Deduplicating, and Inhibiting Dependent Alerts
+  - Managing Silences and Maintenance Windows
+  - Enriching Notifications with Context, Dashboards, and Runbooks
+  - Testing Alert Delivery Paths and Fallback Channels
+  - Measuring Alert Quality and Reducing Alert Fatigue
+  - Reviewing Alerts After System Changes
+- level1: On-Call and Incident Response
+  level2:
+  - Designing On-Call Rotations and Shift Handovers
+  - Classifying Severity by Service Impact
+  - Acknowledging Alerts and Declaring Incidents
+  - Organizing Commander, Investigator, and Communications Roles
+  - Establishing Coordination Channels and Incident Timelines
+  - Scoping Impact and Forming Initial Hypotheses
+  - Prioritizing Mitigation and Service Restoration
+  - Deciding Between Rollback, Failover, or Traffic Throttling
+  - Coordinating Multi-Team and Multi-Service Incidents
+  - Engaging Cloud Provider Technical Support
+  - Communicating Progress and Status Page Updates
+  - Verifying Recovery and Closing the Incident
+  - Tracking MTTD, MTTA, and MTTR with Consistent Definitions
+- level1: Root Cause Analysis and Improvement
+  level2:
+  - Collecting Evidence and Preserving Investigation Data
+  - Reconstructing Timelines from Changes, Alerts, and Telemetry
+  - Validating Hypotheses with Data
+  - Distinguishing Triggers, Contributing Factors, and Systemic Causes
+  - Applying Five Whys and Bounded Cause Trees
+  - Conducting Blameless Postmortems
+  - Assessing Impact on Users and Service Objectives
+  - Turning Findings into Owned Action Items
+  - Prioritizing Improvements by Risk and Recurrence
+  - Verifying Remediation Effectiveness and Sharing Lessons
+- level1: Service and Change Management
+  level2:
+  - Distinguishing Incidents, Problems, Changes, and Service Requests
+  - Request Intake and Work Queue Management
+  - Building a Service Catalog and Support Commitments
+  - Classifying Standard, Normal, and Emergency Changes
+  - Assessing Change Risk, Dependencies, and Impact Scope
+  - Creating Execution, Verification, and Rollback Plans
+  - Organizing Approvals and Shared Change Calendars
+  - Enforcing Change Freezes and Emergency Exceptions
+  - Monitoring Changes Throughout Rollout
+  - Post-Implementation Reviews and Decision Audit Trails
+- level1: Safe Releases and Deployments
+  level2:
+  - Designing Operational Gates in CI/CD Pipelines
+  - Managing Artifacts and Tracing Running Versions
+  - Decoupling Artifact Deployment from Feature Activation
+  - Choosing Rolling Updates, Blue-Green, and Canary Releases
+  - Traffic Shifting and Evaluating Release Health
+  - Setting Abort Criteria and Automated Rollbacks
+  - Ensuring Backward Compatibility Across Code and Data
+  - Coordinating Deployments Across Dependent Services
+  - Tracking DORA Metrics in an Operational Context
+  - Post-Release Version and Stability Verification
+- level1: Performance and Capacity Management
+  level2:
+  - Establishing Performance Baselines by Load Profile
+  - Analyzing Demand via Throughput, Concurrency, and Latency
+  - Identifying Resource Bottlenecks and Queueing
+  - Growth Planning and Capacity Headroom
+  - Choosing Horizontal vs. Vertical Scaling
+  - Designing Autoscaling and Preventing Thrashing
+  - Pre-Warming for Traffic Surges
+  - Managing Quotas and Proactive Limit Increases
+  - Measuring Caching, Batching, and Connection Reuse Gains
+  - Validating Capacity Under Failure Domain Loss
+  - Balancing Performance, Reliability, and Cost
+- level1: Cloud Cost Operations (FinOps)
+  level2:
+  - Reading Cloud Bills, Usage Data, and Pricing Structures
+  - Allocating Costs with Accounts, Tags, and Cost Categories
+  - Setting Budgets and Detecting Spend Anomalies
+  - Building Showback and Chargeback Reports
+  - Tracking Unit Economics per Product or Transaction
+  - Rightsizing Using Actual Utilization Data
+  - Scheduling Environment Shutdowns and Eliminating Idle Resources
+  - Evaluating Usage Commitments and Interruptible Capacity
+  - Optimizing Storage, Telemetry, and Data Transfer Costs
+  - Forecasting Costs and Managing Budget Variances
+  - FinOps Collaboration and Periodic Optimization Reviews
+- level1: Data Backup and Recovery
+  level2:
+  - Classifying Data and Defining Protection Requirements
+  - Distinguishing Backups, Snapshots, Replication, and Archives
+  - Designing Backup Policies Around RPO and Retention
+  - Choosing Full, Incremental, and Continuous Backups
+  - Separating Permissions and Storage Domains for Backups
+  - Protecting Backups with Immutability and Encryption
+  - Monitoring Backup Schedules, Job Failures, and Completion
+  - Point-in-Time Recovery and Accidental Deletion Restores
+  - Verifying Consistency Across Data Sources
+  - Running Recovery Drills and Measuring Actual Restore Times
+  - Managing Encryption Keys and Access During Recovery
+- level1: Disaster Recovery and Business Continuity
+  level2:
+  - Business Impact Analysis and Prioritizing Services
+  - Defining RTO, RPO, and Recovery Dependencies
+  - Choosing Backup-Restore, Pilot Light, Warm Standby, and Multi-Site
+  - Designing Recovery Regions and Standby Capacity
+  - Preparing Networking, Identity, Secrets, and Quotas in DR Regions
+  - Sequencing Recovery for Applications and Data Services
+  - Defining Disaster Declaration Criteria and Failover Authority
+  - Executing Failover and Assessing Data Loss
+  - Preventing Split-Brain and Handling Concurrent Writes
+  - Planning Failback and Data Resynchronization
+  - Testing Business Continuity Plans and Updating Findings
+- level1: Operational Security and Incident Response
+  level2:
+  - Establishing Security Baselines for Running Resources
+  - Monitoring Cloud Security Posture and Risky Configurations
+  - Managing Vulnerabilities by Exploitability and Exposure
+  - Prioritizing Emergency Patching and Controlling Exceptions
+  - Operating Threat Detection and SIEM Integration
+  - Detecting Anomalous Access and Exposed Credentials
+  - Isolating Compromised Resources
+  - Preserving Logs, Snapshots, and Forensic Evidence
+  - Revoking Sessions and Rotating Secrets After an Incident
+  - Coordinating DDoS, WAF, and Service Abuse Response
+  - Restoring from Trusted Sources and Verifying Clean Environments
+  - Partnering with Security Teams and Updating Preventive Controls
+- level1: Operational Compliance and Auditing
+  level2:
+  - Translating Compliance Requirements into Operational Controls
+  - Defining Data Scope and Data Residency Responsibilities
+  - Collecting Audit Logs of Cloud Control Plane Actions
+  - Protecting Evidence Integrity and Retention Periods
+  - Automating Policy Evaluation and Configuration Compliance
+  - Demonstrating Segregation of Duties and Access Approvals
+  - Managing Exceptions, Expirations, and Compensating Controls
+  - Preparing Evidence for Periodic Audits
+  - Tracking Audit Findings and Verifying Remediation
+- level1: Maintenance and Service Lifecycle
+  level2:
+  - Tracking Provider Health and Maintenance Advisories
+  - Managing End-of-Life Versions and Deprecations
+  - Scheduling Maintenance by Service Impact
+  - Assessing Compatibility Before Platform Upgrades
+  - Replacing Infrastructure Components and Internal Certificate Expirations
+  - Preparing Workload Migrations Across Environments or Regions
+  - Executing Cutovers and Post-Migration Verification
+  - Decommissioning Services and Reclaiming Resources by Dependency
+  - Purging Data per Policy and Revoking Access
+  - Auditing Residual Costs, DNS, and Leftover Resources After Sunset
+- level1: Hybrid and Multi-Cloud Operations
+  level2:
+  - Scoping Hybrid Cloud and Multi-Cloud Adoption
+  - Normalizing Terminology and Resource Models Across AWS, Azure, and GCP
+  - Organizing Operations Across Accounts and Cloud Providers
+  - Federating Identity and Maintaining Break-Glass Access
+  - Monitoring Connectivity Between Cloud and On-Premises Data Centers
+  - Standardizing Telemetry While Preserving Platform Context
+  - Managing Differences in Quotas, SLAs, and Service Capabilities
+  - Evaluating Workload Portability and Vendor Lock-In
+  - Coordinating Cross-Platform Incidents and Support Channels
+  - Assessing Cost and Feasibility of Cross-Cloud Failover
+- level1: Resilience Testing
+  level2:
+  - Building Test Plans Around Operational Risks
+  - Distinguishing Load, Stress, Spike, and Soak Tests
+  - Designing Fault Experiments with Clear Hypotheses
+  - Limiting Blast Radius and Defining Abort Conditions
+  - Simulating Instance Loss, Zone Outages, and Dependency Failures
+  - Injecting Latency, Packet Drops, and DNS Resolution Failures
+  - Testing Retry Storms, Overload, and Backpressure
+  - Verifying Alerts and Automated Remediation During Experiments
+  - Running Game Days and On-Call Coordination Drills
+  - Evaluating Outcomes and Improving Resilience
+- level1: Runbooks and Knowledge Management
+  level2:
+  - Distinguishing Operational Runbooks from Incident Playbooks
+  - Writing Runbooks with Prerequisites, Steps, and Success Criteria
+  - Documenting Required Permissions, Blast Radius, and Stop Conditions
+  - Designing Rollback Steps and Partial Execution Recovery
+  - Linking Documentation to Services, Alerts, and Owners
+  - Validating Runbooks with Independent Operators
+  - Versioning and Scheduling Reviews for Operational Docs
+  - Graduating Stable Runbooks into Automated Tasks
+  - Onboarding New Engineers and Certifying On-Call Readiness
+  - Measuring Toil and Maintaining an Operational Improvement Backlog
+- level1: Self-Service Operations Platforms
+  level2:
+  - Identifying Internal Needs and Platform Responsibility Boundaries
+  - Designing Operations Portals and Self-Service APIs
+  - Standardizing Service Templates and Golden Paths
+  - Self-Service Provisioning with Quotas and Policy Guardrails
+  - Managing Request Lifecycles and Risk-Based Approvals
+  - Providing Health and Cost Dashboards to Service Teams
+  - Packaging Operational Tasks into Controlled Workflows
+  - Measuring Adoption, Satisfaction, and Lead Time
+  - Tiering Support and Scaling the Operating Model
+- level1: Capstone Operations Lab
+  level2:
+  - Provision an Operational Environment with IaC and Budget Caps
+  - Onboard a Service Using an Operational Readiness Checklist
+  - Configure Telemetry, Dashboards, and SLO Targets
+  - Execute a Canary Release and Roll Back on Metric Degradation
+  - Investigate a Cross-Layer Network, Application, and Data Incident
+  - Mitigate Overload and Verify Autoscaling Effectiveness
+  - Restore Deleted Data and Measure Achieved RPO
+  - Run a Zone Outage Drill and Restore Service Within RTO
+  - Simulate an Access Key Compromise in an Isolated Environment
+  - Analyze Spend Anomalies and Propose Measurable Optimizations
+  - Complete a Postmortem, Runbook, and Improvement Plan
+  - Tear Down the Lab Environment and Verify Zero Residual Charges

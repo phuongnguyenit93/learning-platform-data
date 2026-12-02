@@ -1,0 +1,421 @@
+menu:
+- level1: The ELK Big Picture
+  level2:
+  - What the ELK Stack Is and How It Solves Centralized Logging
+  - Roles of Elasticsearch, Logstash, and Kibana in One System
+  - How Elastic Stack Extends ELK with Beats, Elastic Agent, and Integrations
+  - From a Raw Log Line to a Structured Event for Search and Analytics
+  - How Collection, Processing, Indexing, Retention, and Querying Connect
+  - Distinguishing Logs, Metrics, and Traces During Incident Investigation
+  - ELK Limitations and Trade-offs in Latency, Cost, and Operations
+  - Prerequisites and Roadmap from First Log Line to Production Systems
+- level1: Data Pipeline Design
+  level2:
+  - Identifying Log Sources, Consumers, and Questions to Answer
+  - 'Pipeline Paths: App -> Collector -> Elasticsearch -> Kibana'
+  - When to Ship Directly vs. Using Logstash or Ingest Pipelines
+  - Role of Kafka or External Queues for Buffering and Replay
+  - Choosing Where to Parse, Normalize, and Enrich to Avoid Duplicate Work
+  - Distinguishing Event Occurrence Time from Ingestion Time
+  - Data Loss, Duplication, and Reordering Across the Pipeline
+  - Defining Latency, Throughput, Retention, and Recovery Targets
+  - Separating Environments, App Groups, and Access Scopes by Design
+- level1: Environment Setup
+  level2:
+  - Selecting Compatible Versions of Elasticsearch, Kibana, Logstash, and Collectors
+  - Resource, OS, and Java Requirements Across Distributions
+  - Running Elasticsearch and Kibana with Docker Compose
+  - Adding Logstash and Log Collectors to the Lab Environment
+  - Distinguishing HTTP, Transport, Kibana, and Logstash Input Ports
+  - Configuring Volumes so Data Persists Across Container Restarts
+  - Setting Up Authentication, Certificates, and Kibana-to-Elasticsearch Connectivity
+  - Handling localhost Addressing Across Apps, Containers, and Internal Networks
+  - Verifying Startup Health via Logs, APIs, and UI
+  - Pinning Versions, Managing Configs, and Reproducing Environments Safely
+- level1: First Logs
+  level2:
+  - Creating Sample Logs with Timestamp, Level, Service Name, and Message
+  - Building a Minimal Logstash Pipeline with Input, Filter, and Output
+  - Inspecting Intermediate Events via stdout Before Shipping to Elasticsearch
+  - Writing Events and Verifying Document Persistence via API
+  - Creating an Appropriate Data View for Classic Discover Mode
+  - Selecting the Time Field and Time Window to See Ingested Data
+  - Tracing One Event from Source to Kibana Search Results
+  - Modifying Input Payloads to Observe Parse Failure Behavior
+- level1: ECS Normalization
+  level2:
+  - What Elastic Common Schema (ECS) Is and Why Consistent Field Names Matter
+  - 'Core Fields: @timestamp, message, log.level, and ecs.version'
+  - Service, Host, Process, and Deployment Environment Fields
+  - 'event.original, event.created, and event.ingested: Preserving Source and Timestamps'
+  - trace.id, span.id, and transaction.id for Correlating Logs with Request Context
+  - Categorizing Events with event.dataset and Appropriate Event Fields
+  - data_stream.type, dataset, namespace, and Log Source Organization
+  - Choosing Field Data Types, Units, and Time Zones Before Shipping
+  - Separating Custom Fields from ECS Fields to Avoid Semantic Conflicts
+  - Managing Schema Versions and Data Contracts Between Producers and Consumers
+- level1: Java and Spring Logging
+  level2:
+  - Emitting Structured JSON Logs from Logback or Log4j2
+  - Using ECS Logging Java and Configuring by Spring Boot Version
+  - Setting Service Name, Version, and Environment in Log Events
+  - Putting Request IDs and Trace IDs into MDC with Proper Scoping
+  - Keeping Exceptions and Stack Traces in a Single Complete Event
+  - Choosing stdout vs. File Logging by Deployment Model
+  - Async Appender Queues and Trade-offs When Buffers Fill
+  - File Rotation, Size Limits, and Interaction with Collectors
+  - Masking Sensitive Data Before Logs Leave the Application
+  - Avoiding Duplicate Collection from Multiple Formats or Destinations
+- level1: Collecting with Filebeat
+  level2:
+  - Role of Filebeat in Tailing Files and Forwarding Events
+  - Configuring filestream with Paths, Input IDs, and Read Permissions
+  - File Identification, Registry Offset Tracking, and Restart Recovery
+  - Impact of File Renaming, Rotation, Truncation, and Deletion
+  - Multiline Merging at the Source to Keep Stack Traces Intact
+  - Reading NDJSON Lines and Separating Decoding from Normalization
+  - Choosing Elasticsearch or Logstash Output with TLS and Auth
+  - Spooling, Acknowledgments, and Backpressure Behavior on Blocked Outputs
+  - Collecting Container Logs with Appropriate Parsers and Metadata
+  - Migrating Legacy log/container Inputs to filestream Without Double Reading
+- level1: Elastic Agent and Fleet
+  level2:
+  - How Elastic Agent Differs from Beats in Config and Management Models
+  - Choosing Standalone Mode vs. Centralized Fleet Management
+  - Roles of Fleet Server, Agent Policies, and Enrollment
+  - Using Prebuilt Integrations vs. Custom Log Source Configurations
+  - 'Integration-Managed Assets: Pipelines, Templates, and Dashboards'
+  - Injecting Custom Processing via Supported Extension Points
+  - Monitoring Agent Status, Collection Errors, and Effective Policies
+  - Deploying Agents on Hosts or Kubernetes with Least Privilege
+  - Avoiding Collecting the Same Source Twice Across Agents or Integrations
+- level1: Logstash Configuration
+  level2:
+  - Pipeline Structure (input -> filter -> output) and the Event Model
+  - Distinguishing logstash.yml, pipelines.yml, and Pipeline Config Files
+  - Field References, Nested Fields, and Conditional Syntax
+  - Using tags and @metadata for Routing Without Persisting Internal Metadata
+  - Choosing Input and Output Codecs for Data Formats
+  - Splitting Multiple Pipelines and Pipeline-to-Pipeline Communication
+  - Managing Environment Variables, Secrets, and the Logstash Keystore
+  - Validating Syntax, Reloading Configs, and Handling Deployment Errors
+  - Tuning Worker Counts, Batch Sizes, and Ordering Guarantees
+  - Managing Plugins and ECS Compatibility Modes by Version
+- level1: Parsing and Enrichment
+  level2:
+  - Choosing JSON, dissect, or grok Based on Log Structure
+  - Designing grok Patterns with Explicit Types and Failure Handling
+  - Using dissect for Messages with Stable Delimiters
+  - Normalizing Timestamps with the date Filter, Time Zones, and Input Formats
+  - Renaming, Casting, Removing, and Normalizing Fields with mutate
+  - Enriching with GeoIP, User Agent, and Lookup Data When Needed
+  - Handling Missing Fields, Nulls, Arrays, and Nested Structures
+  - Routing Parse-Failure Events Separately Instead of Silently Dropping Them
+  - Constraining Regex Complexity to Avoid CPU-Intensive grok Patterns
+  - Preserving event.original to Verify Transformation Accuracy
+  - Distinguishing Event Data from Temporary Pipeline Metadata
+- level1: Pipeline Durability
+  level2:
+  - Which Stages In-Memory Queues and Persistent Queues Protect
+  - Acknowledgments, Checkpoints, and Crash Replay Capabilities
+  - Limits of Persistent Queues on Disk Failure or Unacknowledged Sources
+  - At-Least-Once Delivery and Potential Duplicate Events
+  - Backpressure Mechanisms When Outputs Slow Down
+  - Sizing Queue Capacity by Throughput and Expected Outage Duration
+  - Distinguishing HTTP Retries from Per-Document Errors in Bulk Responses
+  - 'Dead Letter Queues: Supported Scope and Which Errors Actually Enter DLQ'
+  - Reading, Fixing, and Replaying DLQ Data with Offset Tracking
+  - Monitoring DLQ Size, Cleanup, and Retention Limits
+  - Graceful Shutdown, Draining Queues, and Verifying Data Post-Recovery
+- level1: Ingest Pipelines
+  level2:
+  - How Elasticsearch Ingest Pipelines Differ from Logstash
+  - Processor Structure, Conditionals, and Execution Order
+  - Using json, grok, date, set, rename, and remove Processors
+  - Handling Errors with on_failure at Processor or Pipeline Level
+  - Testing Payloads with the Simulate API Before Applying
+  - Distinguishing Explicit Pipelines, Default Pipelines, and Final Pipelines
+  - Binding Pipelines to Index Templates or Ingestion Routes
+  - The enrich Processor and Lookup Reference Data Lifecycles
+  - Managing Pipeline Versions to Avoid Breaking In-Flight Data Semantics
+  - Choosing Processing Location by CPU Cost, Scalability, and Ownership
+- level1: Elasticsearch Data Model
+  level2:
+  - Documents, Fields, Indices, and Clusters in Log Storage
+  - Relationship Between Logical Indices and Physical Shards
+  - Primary Shards, Replicas, and Availability During Node Failures
+  - Data Streams, Backing Indices, and Write Indices
+  - Aliases for Reading Across Indices or Switching Write Targets
+  - Lucene Segments and High-Level Write and Search Mechanics
+  - Distinct Roles of Translog, Refresh, Flush, and Merge
+  - Write Acknowledgment vs. Near-Real-Time Search Visibility
+  - Replicas for High Availability vs. Dedicated Data Backups
+- level1: Mappings and Data Types
+  level2:
+  - Explicit Mappings vs. Dynamic Mapping Inference
+  - Choosing text, keyword, and Multi-Fields for Search Goals
+  - date, date_nanos, and Timestamp Format Pitfalls
+  - Selecting Numeric, Boolean, IP, and Geospatial Field Types
+  - object vs. nested and Preserving Object Array Correlations
+  - flattened for Dynamic Keys and Query Trade-offs
+  - What _source, index, and doc_values Enable
+  - Dynamic Templates and Typing Rules for Newly Seen Fields
+  - Mapping Explosion from Unbounded Field Name Growth
+  - Field Type Conflicts Across Sources or Rolling Indices
+  - 'Runtime Fields: Adding Read-Time Parsing Without Reindexing Existing Data'
+  - When Mapping Changes Require Reindexing
+- level1: Templates and Data Streams
+  level2:
+  - 'Component Templates and Index Templates: Sharing Reusable Blocks'
+  - Naming Rules, Priority Precedence, and Overlapping Templates
+  - Combining Settings, Mappings, and Data Stream Config in Templates
+  - Simulating Templates to Inspect Effective Configuration Before Data Creation
+  - Timestamp Field Requirements and Append-Only Model of Data Streams
+  - Naming logs-<dataset>-<namespace> and Consistency with data_stream Fields
+  - Rollover Creating New Backing Indices vs. Deleting Old Data
+  - Template Updates Affecting New Indices vs. Existing Indices
+  - Limits on Updates, Deletes, and Deduplication Across Data Streams
+  - Customizing Integration-Managed Assets Without Direct Edits Being Overwritten
+  - Evaluating logsdb by Version, Eligibility, and Storage Requirements
+- level1: Writing and Replaying Data
+  level2:
+  - Index API, create Operations, and Choosing the Right Action for Logs
+  - Bulk API and NDJSON Payload Structure
+  - Why HTTP 200 Bulk Responses Can Still Contain Per-Document Failures
+  - Classifying Transient, Data, and Conflict Errors for Proper Handling
+  - Tuning Batch Size, Concurrency, and Sender Memory Limits
+  - 'Auto-Generated vs. Deterministic Document IDs: Cost and Deduplication'
+  - Event Fingerprinting and End-to-End Deduplication Limits
+  - Backfilling Historical Logs While Preserving Original Event Timestamps
+  - Rollover and Deduplication Scope Across Different Backing Indices
+  - Reindex, Update-by-Query, and Delete-by-Query with Controlled Scope
+  - Counting, Reconciling, and Tracking Progress During Data Backfills
+- level1: Search Fundamentals
+  level2:
+  - How Inverted Indexes Find Messages Unlike Full File Scans
+  - Analyzers, Tokenization, Normalization, and Impact on Search Results
+  - Keywords for Exact Filtering, Aggregations, and Sorting
+  - Distinguishing Full-Text Search, Exact Match, and Phrase Search
+  - Empty Strings, Nulls, Missing Fields, and exists Queries
+  - Scored Query Context vs. Unscored Filter Context
+  - Time Zones, Date Math, and Time-Window Boundaries
+  - Stable Sorting and Pagination Over Actively Ingested Logs
+  - Wildcards, Regular Expressions, and Expensive Broad Queries
+- level1: Query DSL
+  level2:
+  - _search Request Structure and Controlling Response Payloads
+  - Which Mappings match, match_phrase, and term Expect
+  - bool Queries with must, filter, should, and must_not
+  - range Queries on Timestamps, Status Codes, and Metrics
+  - exists, terms, and Multi-Value Predicates
+  - nested Queries for Preserving Intra-Object Correlations
+  - Selecting Returned Fields with _source Filtering and fields
+  - Sorting, search_after, and Point in Time for Deep Pagination
+  - Result Size Limits, Hit Totals, and Query Execution Costs
+  - Using Profile and Explain APIs to Test Search Hypotheses
+  - Querying Across Multiple Indices and Handling Mapping Differences
+- level1: KQL and Lucene
+  level2:
+  - Using KQL to Filter Documents in Kibana
+  - Free-Text Message Searches vs. field:value Filters
+  - Combining AND, OR, NOT, and Explicit Grouping
+  - Filtering for Field Existence, Value Ranges, and Time Ranges
+  - Distinguishing text from keyword Fields When Filters Miss
+  - Escaping Special Characters, Whitespace Values, and Wildcards
+  - Lucene Query Syntax and How It Differs from KQL
+  - Distinguishing Filter Syntax from Grouping, Transforming, and Sorting
+  - Reconciling Search Bar Queries with Visual Filters to Avoid Double Filtering
+- level1: Analytics with ES|QL
+  level2:
+  - ES|QL as a Piped Query and Data Analysis Language
+  - FROM, WHERE, KEEP, and DROP for Selecting Sources, Rows, and Columns
+  - EVAL for Expressions, Normalization, and Derived Fields
+  - STATS and BY for Aggregating by Service, Log Level, or Error Type
+  - Time Handling and Time-Bucketing for Trend Analysis
+  - SORT, LIMIT, and How Command Order Affects Results
+  - Query-Time DISSECT and GROK vs. Index-Time Parsing
+  - Data Types, Nulls, and Multi-Value Fields in Calculations
+  - Using ES|QL in Discover to Pivot from Raw Logs to Summary Tables
+  - Result Limits and Version-Dependent Features Before Reporting
+- level1: Aggregations and Metrics
+  level2:
+  - Bucket Aggregations vs. Metric Aggregations
+  - terms Aggregations for Top Groups and Top-N Accuracy Limits
+  - date_histogram with Fixed or Calendar Intervals
+  - filters, range, and Grouping by Business Conditions
+  - count, sum, avg, min, and max on Compatible Field Types
+  - Approximate Computation of cardinality and percentiles
+  - composite Aggregations for Paginating Multi-Key Combinations
+  - Pipeline Aggregations and Computing Ratios from Aggregated Buckets
+  - Handling Empty Buckets, Late Data, and Incomplete Time Intervals
+  - Distinguishing ERROR Log Line Counts from Failed Request Counts
+  - Limiting Bucket Counts and Avoiding High-Cardinality Aggregations
+- level1: Investigating with Discover
+  level2:
+  - Choosing ES|QL Mode vs. Classic Data View Mode
+  - Configuring Absolute, Relative, and Auto-Refreshing Time Windows
+  - Selecting Columns, Sorting, and Inspecting Raw Document Details
+  - Filtering by Service, Environment, Log Level, and Request ID
+  - Viewing Surrounding Documents to Reconstruct Error Context
+  - Inspecting Field Value Distributions and Data Types
+  - Searching by trace.id to Correlate Events Across Services
+  - Saving Investigation Sessions, Queries, and Filters for Reuse
+  - Sharing Time-Scoped Links Without Losing Investigation Context
+  - Exporting Results Within Permission, Size, and Sensitivity Limits
+  - Distinguishing Missing Data from Wrong Data View, Time Range, or Permissions
+- level1: Kibana Visualizations
+  level2:
+  - 'Choosing Chart Types by Question: Trends, Comparisons, Distributions, or Error Groups'
+  - Using Lens to Build Visualizations from Aggregatable Fields
+  - Setting Time Intervals and Chart Granularity to Match Traffic
+  - Building Tables of Top Errors by Service and Exception Type
+  - Building Log Overview Dashboards by Environment and Application
+  - Using Controls, Filters, and Drilldowns to Discover or Traces
+  - Defining Ratios, Units, and Legends to Prevent Misinterpretation
+  - Handling Sparse Data, Other Groups, and Top-Group Limits
+  - Saving, Exporting, Importing, and Managing Saved Object Dependencies
+  - Managing Dashboard Sharing Permissions and Checking Version/Tier Support
+- level1: Data Lifecycle
+  level2:
+  - Distinguishing Rollover, Tier Migration, and Expired Data Deletion
+  - Choosing ILM vs. Data Stream Lifecycle by Deployment Model
+  - Hot, Warm, Cold, Frozen, and Delete Phases in ILM Design
+  - Rollover Conditions by Size, Document Count, and Age
+  - Why Index Age, Rollover Time, and Event Age Are Distinct Milestones
+  - Applying Policies to New Data and Checking Status with the Explain API
+  - Resolving Lifecycle Blocks Caused by Shard Allocation, Permissions, or Config
+  - Handling Late-Arriving Data, Historical Backfills, and Retention Impact
+  - Searchable Snapshots and Version, Infra, and Licensing Requirements
+  - Updating Retention Policies on Existing Data and Verifying Results
+  - Setting Retention Periods by Investigative Value, Cost, and Org Policy
+- level1: Cluster and Shard Allocation
+  level2:
+  - Roles of Master-Eligible, Data, Ingest, and Coordinating Nodes
+  - How Green, Yellow, and Red Health Reflect Primary and Replica Shards
+  - Shard Allocation, Rebalancing, and Recovery After Node Departures
+  - Placing Replicas on Separate Nodes and Failure-Domain Awareness
+  - Choosing Initial Shard Counts and the Cost of Too Many Small Shards
+  - Data Tiers and Routing Indices to Appropriate Storage Tiers
+  - Disk Watermark Thresholds and Read-Only Index Blocks
+  - Reading Allocation Explain to Diagnose Unassigned Shards
+  - Scaling Clusters by Storage, Indexing Throughput, and Query Load
+  - Assessing Impact of Node Replacement, Maintenance, or Zone Loss
+- level1: Performance and Capacity
+  level2:
+  - Estimating Storage from Event Rate, Size, Retention, and Amplification Factors
+  - Separating Costs of Raw Data, Indexes, Replicas, Queues, and Snapshots
+  - Sizing JVM Heap, Off-Heap Memory, and OS Page Cache
+  - Measuring Indexing Throughput and Search Visibility Latency
+  - Tuning Bulk Size, Concurrency, and Backoff Based on Measurements
+  - Impact of Refresh Interval, Replicas, and Merges on Indexing Speed
+  - Optimizing Logstash via Worker Utilization, Worker Count, and Batch Size
+  - Reducing Unused Fields, High-Cardinality Values, and Oversized Log Payloads
+  - Limiting Wildcards, Runtime Fields, and Expensive Aggregations
+  - Narrowing Index and Time Scope Before Scaling Hardware
+  - Evaluating logsdb, Compression, and _source Settings by Re-Read Needs
+  - Designing Load Tests with Representative Data, Queries, and Concurrency
+- level1: Security and Access Control
+  level2:
+  - Authenticating Users, Service Accounts, and Least-Privilege API Keys
+  - RBAC for Data Ingestion, Log Reading, Pipeline Management, and Cluster Admin
+  - TLS Between Nodes, Between Components, and From Browsers to Kibana
+  - Managing CAs, Certificates, Hostnames, and Renewal Lifecycles
+  - Storing Credentials in Secret Stores Rather Than Shared Config Files
+  - Restricting Network Exposure of Elasticsearch, Kibana, and Logstash
+  - Isolating Data by Environment or Tenant with Verified Read Permissions
+  - Kibana Spaces vs. Elasticsearch Data Access Control Boundaries
+  - Document-Level and Field-Level Security and License Tier Requirements
+  - Masking, Dropping, or Avoiding Collection of PII, Passwords, and Tokens
+  - Access Auditing, Credential Rotation, and Protecting Exported Data
+  - Limiting Event Sizes and Preventing Input Payloads from Resource Abuse
+- level1: Production Deployment
+  level2:
+  - Distinguishing Self-Managed, Elastic Cloud Hosted, and Serverless
+  - Separating Lab Shortcuts from Production Operational Requirements
+  - Deploying on VMs or Containers with Appropriate Disks and Compute
+  - 'Kubernetes: Persistent Storage, Log Read Permissions, and Component Placement'
+  - Elastic Cloud on Kubernetes (ECK) and Operator-Managed Resource Scope
+  - Readiness Probes, Liveness Probes, and Startup Dependency Ordering
+  - Configuring Reverse Proxies, Public Endpoints, and Load Balancers
+  - Rolling Out Pipeline Changes in Stages and Observing Impact
+  - Versioning Configurations, Templates, Pipelines, and Dashboards
+- level1: Monitoring and Alerting
+  level2:
+  - Tracking End-to-End Latency from Event Generation to Searchability
+  - Reconciling Event Counts Across Sources, Collectors, Logstash, and Elasticsearch
+  - Monitoring Agents, Inputs, Queues, and Dropped Event Counts
+  - Reading Logstash Node Stats, Pipeline Metrics, and Persistent Queue Metrics
+  - Monitoring Elasticsearch Cluster Health, JVM, GC, Disk, and Thread Pools
+  - Detecting Indexing Rejections, Circuit Breakers, and Slow Queries
+  - Building Alerts on Error Logs, Counts, and Rates with Valid Denominators
+  - Choosing Rule Schedules, Lookback Windows, and Late-Log Handling
+  - Alert Grouping, Deduplication, and Distinguishing Log Silence from Healthy Idle
+  - Monitoring Rule Execution, Query Permissions, and Notification Connector Errors
+  - Defining Operational Targets and Incident Runbooks for Pipeline Data Loss
+- level1: Backup and Recovery
+  level2:
+  - Snapshot Repositories and Cluster Access Requirements
+  - Why Replicas Do Not Replace Snapshots and File Copies Do Not Replace Backups
+  - Creating Snapshots and Checking Success, Failure, or Partial States
+  - Scheduling and Retaining Snapshots with Snapshot Lifecycle Management
+  - 'Snapshot Scope: Indices, Data Streams, Cluster State, and Feature States'
+  - Practicing Restores in Isolated Environments Before Real Outages
+  - Version Compatibility Limits and Name Conflicts During Restore
+  - Restoring Kibana Saved Objects, Pipelines, Templates, and Related Configs
+  - Defining RPO, RTO, and Validating via Recovery Exercises
+  - Securing Snapshot Repositories, Access Permissions, and Sensitive Data Inside
+- level1: Troubleshooting
+  level2:
+  - 'Missing Logs: Tracing Stage by Stage from Source File to Query'
+  - Wrong Data View, Time Field, Time Zone, or Filter Window
+  - Agent Not Reading Files Due to Permissions, Paths, IDs, or Registry State
+  - Lost or Duplicate Logs After File Rotation, Restarts, and Replays
+  - Split Stack Traces or Multiple Events Incorrectly Merged into One
+  - Failed grok Patterns, Wrong Timestamps, and Unintended Type Coercions
+  - Mapping Conflicts, Field Limits Exceeded, and Rejected Documents
+  - Bulk Returning HTTP 200 While Containing Per-Document Errors
+  - Logstash Blocked by Slow Outputs, Full Persistent Queues, or Pipeline Bottlenecks
+  - TLS, Auth, Write Permission, and Enrollment Errors Between Components
+  - Yellow or Red Cluster Health, Unassigned Shards, and Disk Full Conditions
+  - Slow Queries, Broken Dashboards, and Incomplete Aggregation Results
+  - Correlating Internal Logs, Metrics, Raw Data, and Timelines Before Tuning
+- level1: Testing and Quality
+  level2:
+  - Test Datasets with Valid Logs, Malformed Logs, and Edge Cases
+  - Testing grok, dissect, date, and Ingest Pipelines with Fixed Fixtures
+  - Validating ECS Schema, Field Types, Time Zones, and Redaction Rules
+  - End-to-End Integration Testing from Source to Search Results
+  - Conditional Waiting to Assert Near-Real-Time Indexing Behavior
+  - Reconciling Losses, Duplicates, and Reordering with Event IDs
+  - Simulating Output Outages, Full Buffers, and Abrupt App Shutdowns
+  - Benchmarking Ingestion Rate, Search Visibility Latency, and Query Load
+  - Verifying Access Controls Across Different Role Accounts
+  - Validating Dashboards, Alerts, and Recovery After Config Changes
+- level1: Upgrades and Migrations
+  level2:
+  - Building a Compatibility Matrix for Components, Plugins, and Data Formats
+  - Reviewing Deprecations, Default Changes, and Version Upgrade Rules
+  - Testing Upgrades Against Representative Data and Config Copies
+  - Migrating Legacy Filebeat Inputs to filestream with Offset Control
+  - Migrating from Beats to Elastic Agent Without Double Collection
+  - Migrating Daily Indices to Data Streams or Appropriate Aliases
+  - Changing Schemas and Mappings via New Indices, Reindex, and Alias Cutover
+  - Rolling Upgrades vs. Full-Cluster Restarts per Supported Upgrade Path
+  - Distinguishing Snapshot Restore from Direct In-Place Downgrades
+  - Reconciling Event Counts, Queries, Dashboards, and Alerts Pre/Post-Migration
+- level1: Capstone Labs
+  level2:
+  - Standing Up Local ELK and Collecting JSON Logs from a Spring Boot App
+  - Normalizing Logs to ECS and Filtering by Service, Level, and Request ID
+  - Collecting Multi-Line Stack Traces with Filebeat Without Mixing Events
+  - Designing a Logstash Pipeline Parsing Access Logs and Application Logs
+  - Triggering Mapping Errors, Routing to DLQ, and Reprocessing Events
+  - Stopping Elasticsearch to Observe Backpressure, Persistent Queues, and Recovery
+  - Designing Data Streams, Templates, and Retention Policies Across Environments
+  - Comparing KQL, Query DSL, and ES|QL on the Same Investigation Question
+  - Building a Per-Service Error Dashboard with Drilldowns to Detailed Logs
+  - Tracing a Single trace.id Across Services and Correlating Timestamps
+  - Load Testing to Locate Bottlenecks in Collectors, Processing, Writes, or Queries
+  - Implementing Read/Write RBAC and Verifying Cross-Team Data Isolation
+  - Creating a Snapshot, Deleting Test Data Safely, and Restoring to an Isolated Env
+  - Writing an Incident Investigation Runbook from Symptom to Evidence and Root Cause

@@ -1,0 +1,324 @@
+menu:
+- level1: Zipkin Overview
+  level2:
+  - What Zipkin Is and What Questions It Answers About Distributed Requests
+  - 'Traces, Spans, and Trace Context: Core Concepts Before Tooling'
+  - Why Per-Service Logs Alone Cannot Trace a Request End to End
+  - Zipkin's Role Alongside Logging and Metrics Systems
+  - Distinguishing Zipkin Server, Tracing Libraries, and Wire Formats
+  - How a Request Crosses Multiple Services and How Zipkin Models It
+  - Capabilities, Limitations, and Scope of Zipkin
+  - Prerequisites and Learning Path from Quickstart to Operations
+- level1: System Architecture
+  level2:
+  - Data Flow from Applications to Collector, Storage, Query API, and UI
+  - Instrumentation Creates Spans While Reporters Ship Finished Spans
+  - In-Band Context Propagation vs Out-of-Band Span Reporting
+  - Collector Role in Decoding, Validating, and Writing Spans to Storage
+  - Separating the Span Write Path from the Search and Read Path
+  - Ingestion Lag, Indexing Delay, and Late Trace Visibility in the UI
+  - Failure Isolation Between Business Apps and the Tracing System
+  - Zipkin as a Standalone Service vs Risks of Embedding the Server
+- level1: Installation and Configuration
+  level2:
+  - Choosing Zipkin Versions, Java Requirements, and Matching Docs
+  - Running Zipkin with Docker and Explicit Port Mappings
+  - Running the Executable JAR and Verifying Startup
+  - Comparing Full Zipkin vs Zipkin Slim by Bundled Components
+  - Accessing the UI, Checking /health, and Inspecting /info
+  - Configuring via Environment Variables, CLI Flags, and Config Files
+  - Localhost Addressing Across Host, Containers, and Docker Networks
+  - Using Docker Compose for a Lab with Zipkin and Sample Services
+  - Pinning Image Tags, Separating Env Configs, and Reproducibility
+- level1: First Distributed Trace
+  level2:
+  - Preparing Two Services with a Downstream HTTP Call
+  - Configuring Service Names and the Span Collector Endpoint
+  - Sending a Sample Request and Waiting for Span Reporting
+  - Searching for the Trace by Service Name and Time Window
+  - Opening the Trace to Identify Root, Child, and Remote Spans
+  - Correlating Trace IDs Across Requests, App Logs, and the Zipkin UI
+  - Injecting Latency or Errors to Observe Trace Changes
+  - Reading Raw Span JSON and Mapping Fields to the UI View
+- level1: Span Data Model
+  level2:
+  - 'traceId, id, and parentId: Identifiers and Parent-Child Links'
+  - 64-Bit vs 128-Bit Trace IDs and Hexadecimal Encoding
+  - Span Name, Start Timestamp, and Execution Duration
+  - Microsecond Units for timestamp/duration vs Query Parameter Units
+  - 'Span Kinds: CLIENT, SERVER, PRODUCER, and CONSUMER'
+  - localEndpoint and remoteEndpoint for Identifying Both Communication Ends
+  - Tags for Key-Value Attributes vs Annotations for Timestamped Events
+  - Local Spans, Root Spans, and Missing Parent Spans
+  - Shared Spans vs Separate Client and Server Span IDs
+  - debug and shared Flags and Zipkin v2 JSON Compatibility
+  - 'Span Lifecycle: Creation, Scope Activation, Finish, and Reporting'
+- level1: Context Propagation
+  level2:
+  - What Trace Context Contains and Why It Must Cross Service Boundaries
+  - 'Inject and Extract: Writing and Reading Context Across Hops'
+  - 'B3 Multi-Header Format: X-B3-TraceId, X-B3-SpanId, and Flags'
+  - B3 Single Header (b3) and Precedence Across Formats
+  - 'Sampling States: Undecided, Sampled, Not Sampled, and Debug'
+  - How Propagated IDs Determine Resulting Span Parentage
+  - B3 vs W3C Trace Context and Dual-Format Propagators
+  - Tracing Context vs Baggage Fields and Business Attributes
+  - How Proxies, Gateways, and HTTP Clients Drop Propagation Headers
+  - Verifying Trace IDs Cross Hops Without Unintended New Root Traces
+- level1: Trace Sampling
+  level2:
+  - Why Sampling Is Used and What Visibility Is Traded Off
+  - Head-Based Sampling and Preserving Decisions Downstream
+  - Probabilistic Sampling vs Rate-Limited Sampling
+  - Tracer-Side Sampling vs Collector-Side Sampling
+  - Propagating Negative Sampling Decisions Across Services
+  - Debug Sampling and Restricting Forced Trace Recording
+  - Limits of Head Sampling for Retaining All Slow or Error Traces
+  - Why Tail Sampling Requires an External Pipeline Beyond Core Zipkin
+  - Choosing Sampling Rates by Environment, Traffic, and Storage Budget
+  - Avoiding System-Wide Error Rate or Latency Bias from Sampled Traces
+- level1: Brave Integration
+  level2:
+  - Roles of Tracing, Tracer, and Service Name Config in Brave
+  - Creating Root Spans, Child Spans, and Joining Incoming Context
+  - Activating Current Spans with Scope and Restoring Context
+  - Distinguishing Scope Close from Span Finish
+  - Adding Tags, Annotations, and Error Recording in Brave
+  - Preferring Built-In Brave Instrumentation Over Manual Wrapping
+  - Wiring AsyncZipkinSpanHandler with a Zipkin Sender
+  - Closing Tracing and Flushing Buffered Spans on Shutdown
+  - Preventing Duplicate Spans Alongside Automatic Instrumentation
+- level1: Spring Boot and Micrometer
+  level2:
+  - How Observation, Micrometer Tracing, Brave, and Zipkin Fit Together
+  - Selecting Dependencies and Bridges for Your Spring Boot Version
+  - Integrating Brave, Actuator, and Zipkin Reporter in Spring Boot 3
+  - Configuring App Name, Zipkin Endpoint, and Sampling Probability
+  - Inspecting Effective Tracing Properties Instead of Assuming Defaults
+  - Creating Custom Observations or Spans for Business Operations
+  - Trace ID and Span ID in MDC for Log Correlation
+  - Using Auto-Configured HTTP Client Builders to Keep Instrumentation
+  - Avoiding Conflicts Across Agents, Bridges, and Auto-Configuration
+  - Distinguishing Legacy Spring Cloud Sleuth Guides from Micrometer Tracing
+- level1: Synchronous Communication
+  level2:
+  - Tracing Inbound and Outbound HTTP Calls Across Services
+  - Naming Spans by Route Template Instead of Dynamic IDs in URLs
+  - Capturing HTTP Status Codes, Exceptions, and Network Errors in Tags
+  - 'Tracing Retries: Separating Each Attempt from the Logical Operation'
+  - Observing Timeouts and Downstream Wait Windows
+  - Instrumenting Database Queries with Supported Libraries
+  - Distinguishing Connection Pool Wait from Query Execution Time
+  - Avoiding Full SQL Statements, Bind Values, or Sensitive Payloads in Tags
+  - Blind Spots from Uninstrumented Gateways, Proxies, and Services
+- level1: Async and Messaging
+  level2:
+  - Propagating Context Across Executors and Thread Pools
+  - Why ThreadLocal Fails to Cross Asynchronous Execution Boundaries
+  - Restoring and Closing Scopes Safely to Prevent Context Leaks
+  - Tracing Reactive Pipelines Without Thread-Pinning Assumptions
+  - Injecting Context into Message Headers and Extracting at Consumers
+  - PRODUCER and CONSUMER Spans and Measuring Queue Dwell Time
+  - How Retries, Redeliveries, and Batch Consumption Shape Traces
+  - Handling Fan-Out, Fan-In, and Multi-Parent Flows in Zipkin's Model
+  - Scheduled Jobs and Starting New Root Traces
+  - Finishing Spans When Async Work Completes Rather Than at Submission
+- level1: OpenTelemetry Integration
+  level2:
+  - Distinguishing OTLP, Zipkin v2 Format, and SDK Exporters
+  - 'Integration Paths: Zipkin v2 Exporter, OTel Collector, or OTLP Module'
+  - Deprecation of OTel SDK Zipkin Exporter and Recommended Migration
+  - Configuring the OTel Collector to Receive OTLP and Export to Zipkin
+  - 'zipkin-otel Module: Prerequisites, Protocols, and Experimental Status'
+  - Verifying Image, Module, and Endpoint Before Direct OTLP Ingestion
+  - Mapping OTel Resources, Attributes, Events, and Status to Zipkin
+  - Representation Limits for Span Links and Non-Trace Signals
+  - Preserving Trace IDs and Context Across Mixed Brave and OTel Services
+  - Verifying Version Compatibility Rather Than Assuming OTel Uniformity
+- level1: Naming and Tagging
+  level2:
+  - Stable Service Naming Conventions Across Versions and Replicas
+  - Descriptive Span Names with Controlled Cardinality
+  - Choosing Tags for Filtering by Environment, Route, and Error Type
+  - Separating Service Names from Instance IPs and Deployment Metadata
+  - Consistent Tag Keys and Semantics Across Microservices
+  - Bounding Tag and Annotation Counts and Value Sizes
+  - Scrubbing Passwords, Tokens, and PII Before Span Export
+  - Tag Autocomplete Keys and Search Indexing Limits
+- level1: Span Reporting and Ingestion
+  level2:
+  - Batching Spans to Reduce Connection and Serialization Overhead
+  - Reporter Queues, Flush Intervals, and Buffer Limits
+  - POST /api/v2/spans Using JSON or Protobuf with Proper Content-Type
+  - Connect/Send Timeouts and Behavior When Zipkin Is Unreachable
+  - Handling Send Errors, Retries, and Dropped or Duplicate Spans
+  - Why HTTP 202 Accepted Does Not Mean Immediate Search Visibility
+  - Choosing HTTP vs Broker Transports by Zipkin Distribution
+  - Kafka and RabbitMQ as Buffers Between Apps and Zipkin Collectors
+  - Monitoring Dropped Spans from Full Queues, Bad Payloads, or Storage Errors
+  - Flushing on Graceful Shutdown vs Loss on Abrupt Process Kills
+- level1: Searching in the Zipkin UI
+  level2:
+  - Selecting Service, Span Name, and Time Range to Investigate
+  - Filtering Traces by Tags and Annotations Within Query Limits
+  - Filtering by Min/Max Duration and Result Count Limits
+  - Direct Trace ID Lookup Using Identifiers Found in Logs
+  - Reading Search Results by Duration, Service Breakdown, and Errors
+  - Inspecting Span Details for Endpoints, Tags, and Annotations
+  - Zooming the Timeline to Inspect Long or Deeply Nested Traces
+  - Sharing Trace Permalinks and Data Expiration Limits
+  - Distinguishing No Data from Overly Narrow Filters or Wrong Time Windows
+- level1: Trace Analysis
+  level2:
+  - Reading Parent-Child Hierarchy Alongside Start and End Timestamps
+  - Distinguishing Sequential Calls, Parallel Fan-Out, and Async Branches
+  - Finding the Critical Path Driving End-to-End Response Time
+  - Why Parent Duration Does Not Equal the Sum of Child Durations
+  - Estimating Self Time When Child Spans Overlap
+  - Separating Client Work, Server Work, Network Latency, and Uninstrumented Gaps
+  - Tracing Root Error Spans Instead of Stopping at the Outer Span
+  - Spotting Repeated Retries, Chatty Services, and N+1 Call Patterns
+  - Clock Skew, Anomalous Timestamps, and Display Adjustment Limits
+  - Incomplete Traces, Late Spans, and Limits of Partial Snapshots
+  - Comparing Slow Traces Against Healthy Baseline Traces Before Concluding
+- level1: Zipkin API
+  level2:
+  - Distinguishing Span Ingestion APIs from Trace Query APIs
+  - GET /api/v2/services for Listing Observed Services
+  - GET /api/v2/spans with serviceName for Listing Span Names
+  - GET /api/v2/traces and Supported Search Parameters
+  - 'annotationQuery: Tag/Annotation Filters and Supported Combinators'
+  - GET /api/v2/trace/{traceId} for Fetching a Single Trace
+  - GET /api/v2/dependencies for Fetching Service Dependency Links
+  - Autocomplete Keys/Values APIs and Enabling Autocomplete Config
+  - Using Correct Units for endTs, lookback, and duration Parameters
+  - Result Limits, Unmatched Queries, and HTTP Error Handling
+  - Using curl or HTTP Clients to Save Trace JSON for Debugging and Tests
+- level1: Storage Selection
+  level2:
+  - In-Memory Storage for Local Testing and Restart Data Loss
+  - Persistent Storage Trade-Offs for Search, Capacity, and Ops
+  - Selecting a Backend by Span Volume, Retention, and Ops Maturity
+  - STORAGE_TYPE and Verifying Which Backend Is Actually Active
+  - Span Write Paths, Query Indexes, and Dependency Graph Storage
+  - Retention Policies vs Backups and Disaster Recovery
+  - Read Consistency, Late Spans, and Indexing Visibility Lag
+  - Backend Support Differences Across Zipkin Versions and Distributions
+- level1: Elasticsearch and OpenSearch
+  level2:
+  - Choosing Compatible Elasticsearch or OpenSearch Versions for Zipkin
+  - Connecting via ES_HOSTS and Configuring Backend Authentication
+  - Daily Index Rotation and Index Prefixes for Data Isolation
+  - Index Creation Permissions, Templates, and Mapping Errors
+  - Shard and Replica Sizing Trade-Offs Between Ingestion and Search
+  - Automating Index Deletion Policies by Retention Window
+  - Timeouts, Connection Pools, and Query Limits Under Heavy Load
+  - Estimating Storage Capacity by Span Size, Indexes, and Replicas
+  - Snapshots, Restores, and Verifying Data After Backend Recovery
+- level1: Cassandra and MySQL
+  level2:
+  - Cassandra Backend Characteristics and Version Compatibility
+  - Keyspace, Schema Setup, and Cassandra Connection Configuration
+  - TTLs, Retention Strategy, and Tombstone Impact in Cassandra
+  - Query Capabilities and Dependency Aggregation with Cassandra
+  - Recognizing Legacy MySQL Storage Support in Zipkin Docs
+  - When MySQL Is Considered and Limits of Legacy Storage
+  - Initializing Schemas, Connection Pools, and Least-Privilege DB Grants
+  - Choosing Backends by Workload Needs Rather Than Treating Them as Equal
+- level1: Dependency Graphs
+  level2:
+  - What Service Dependency Graphs Reveal Beyond Individual Traces
+  - How CLIENT-SERVER and PRODUCER-CONSUMER Pairs Form Edges
+  - Role of Service Names and remoteEndpoint in Resolving Targets
+  - Distinguishing Raw Span Data from Pre-Aggregated Dependency Links
+  - zipkin-dependencies Batch Jobs for Backends Requiring Aggregation
+  - Aligning UTC Processing Days with Dependency Query Windows
+  - Scheduling, Backfilling, and Verifying Dependency Aggregation Jobs
+  - Why Traces Exist While the Dependency Graph Is Empty or Incomplete
+  - Graph Limitations Under Sampling, Uninstrumented Hops, or Lost Spans
+- level1: Production Deployment
+  level2:
+  - Separating Lab, Staging, and Production Zipkin Configurations
+  - Deploying Zipkin with External Storage and Managed Config
+  - Running in Containers or Kubernetes with Resource Requests and Limits
+  - Readiness Probes, Liveness Probes, and Storage Dependencies
+  - Load Balancing Multiple Zipkin Instances Over Shared Storage
+  - Routing Ingestion APIs, Query APIs, and the UI Behind a Reverse Proxy
+  - Configuring External URLs, Base Paths, and CORS Policies
+  - Graceful Shutdown During Rolling Updates or Instance Replacement
+  - Managing Configs, Storage Credentials, and Deployment Rollbacks
+- level1: Data Security and Privacy
+  level2:
+  - Identifying Sensitive Data in Tags, Annotations, and Error Messages
+  - Filtering and Redacting Sensitive Fields at Instrumentation Before Export
+  - Securing App-to-Collector and Zipkin-to-Storage Links with TLS
+  - Enforcing Access Control on the UI, Query API, and Collector Endpoints
+  - Separating User Authentication from Allowed Ingestion Sources
+  - Request Size Limits, Rate Limits, and Preventing Debug Flag Abuse
+  - Why Tags or Service Name Prefixes Are Not Tenant Isolation Boundaries
+  - Environment Isolation, Backend ACLs, and Data Retention Policies
+  - Preventing Public Exposure of Admin and Diagnostic Endpoints
+- level1: Monitoring and Scaling
+  level2:
+  - Monitoring Zipkin via /health, /metrics, and /prometheus
+  - Tracking Messages, Accepted Spans, Errors, and Dropped Spans by Transport
+  - Monitoring App-Side Reporters to Catch Pre-Collector Drops
+  - Monitoring Storage Write Latency, Query Latency, and Backend Errors
+  - Capacity Planning from Request Rate, Sampling Rate, and Spans per Trace
+  - Sizing JVM Heap, In-Memory Queues, and Batch Sizes for Load
+  - Scaling Collectors Independently from Storage and Query Capacity
+  - Bounding Expensive UI/API Queries with Time Windows and Limits
+  - Checking Storage Backpressure Before Adding More Zipkin Replicas
+  - Alerting on Dropped Spans and Ingestion Lag Based on SLOs
+- level1: Troubleshooting
+  level2:
+  - 'Missing Traces: Checking Instrumentation, Sampling, Reporter, and Collector'
+  - 'Wrong Endpoint or Protocol: /api/v2/spans vs OTLP Ingestion Paths'
+  - Containerized Apps Calling localhost in the Wrong Network Namespace
+  - 'Split Traces: Missing Headers or Mismatched Propagation Formats'
+  - Lost Span Context Across Thread Switches, Reactive Chains, or Queues
+  - Duplicate Spans from Overlapping Automatic and Manual Instrumentation
+  - Spans Missing Because They Were Never Finished or Flushed
+  - Trace ID in Logs Missing from Zipkin Due to Sampling or Retention
+  - Ingested Spans Not Found Due to Wrong Time Range, Service, or Units
+  - 'Storage Errors: Index Permissions, Schema Mismatches, and Pool Limits'
+  - Empty Dependency Graph from Missing Aggregation or Remote Endpoints
+  - Inspecting Raw Spans, Logs, and Metrics Before Changing Configuration
+- level1: Testing Tracing
+  level2:
+  - Asserting Span Names, Kinds, and Parent-Child Hierarchy
+  - Testing Context Propagation Across HTTP and Async Boundaries
+  - Verifying Error Tags, Status, and Annotations Match Scenarios
+  - Isolating Test Telemetry from Production Service Names and Storage
+  - Integration Testing Against a Real Zipkin Container via Query API
+  - Polling Safely When Verifying Asynchronously Reported Spans
+  - Simulating Collector or Storage Outages to Verify App Resilience
+  - Testing Graceful Shutdown Flushes Spans Within Timeout
+  - Benchmarking Instrumentation, Reporter, and Sampling Overhead
+  - Verifying Zero Sensitive Data Leaks in Exported Span Payloads
+- level1: Upgrades and Migration
+  level2:
+  - Building a Compatibility Matrix Across Zipkin, Reporters, Tracers, and Storage
+  - Reviewing Config, Format, and Support Changes Before Upgrading
+  - Separating Legacy Zipkin v1 Formats from Zipkin v2 Designs
+  - Migrating from Spring Cloud Sleuth to Micrometer Tracing
+  - Migrating OTel SDK Zipkin Exporters to OTLP or the OTel Collector
+  - Transitioning Between B3 and W3C Trace Context Without Splitting Traces
+  - Assessing Field Mapping Changes or Data Loss When Switching Tracers
+  - Running Parallel Validation, Comparing Spans, and Preparing Rollback
+  - In-Place Storage Upgrades vs Migrating Historical Data Across Backends
+- level1: Capstone Labs
+  level2:
+  - Running Two Spring Boot Services Reporting Traces to Zipkin via Brave
+  - Adding Database Instrumentation and Tracing Requests End to End
+  - Injecting Controlled Latency to Locate Bottlenecks on the Timeline
+  - Triggering Downstream Errors, Retries, and Timeouts Across Spans
+  - Breaking B3 Header Propagation Deliberately and Restoring Trace Continuity
+  - Handing Off Work to an Executor and Fixing Lost Context
+  - Tracing Asynchronous Messaging from Producer to Consumer
+  - Comparing Sampling Rates by Ingested Span Counts and Overhead
+  - Sending OTLP via the OTel Collector or Module and Verifying in Zipkin
+  - Switching from In-Memory to Persistent Storage and Verifying Restarts
+  - Generating Dependency Graphs via Aggregation Jobs and Checking Traces
+  - Stopping Storage to Observe Span Loss and Recovery Behavior
+  - Writing a Slow-Request Investigation Playbook Using Traces, Logs, and Metrics

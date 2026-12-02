@@ -1,0 +1,393 @@
+menu:
+- level1: Orientation
+  level2:
+  - What object mapping is and why applications need it
+  - Source objects, target objects, and mapping rules
+  - Why application layers require distinct data models
+  - Object mapping vs. copying object references
+  - Object mapping vs. ORM persistence vs. data serialization
+  - Structural transformation vs. domain business logic
+  - 'Terminology: DTO, entity, value object, projection, and mapper'
+  - Data flow from inbound requests to domain models and responses
+  - When to write manual mappers vs. adopting a mapping library
+  - Learning path and criteria for evaluating a mapping solution
+- level1: Mapping Contracts
+  level2:
+  - Identifying the purpose and consumers of the target model
+  - Creating a source-to-target field mapping specification
+  - Defining required, optional, and excluded fields
+  - Full mapping vs. partial mapping contracts
+  - Specifying rules for unmapped source or target fields
+  - Defining acceptable data loss and reversible conversions
+  - Separating structural rules from semantic business meaning
+  - Defining default values and authoritative value sources
+  - Designing fail-fast vs. skip policies for invalid inputs
+  - Setting responsibility boundaries across mappers, services, and validators
+  - Documenting mapping assumptions, preconditions, and postconditions
+- level1: Object Models
+  level2:
+  - JavaBean properties, getters, setters, and backing fields
+  - Declared static types vs. runtime object types
+  - Primitives, wrapper types, and nullability semantics
+  - Constructors, factory methods, and target instantiation
+  - Object immutability and constraints on property mutation
+  - Object identity vs. value equality
+  - Shared references and data ownership boundaries
+  - Flat DTOs vs. richly structured domain models
+  - Generics and runtime type-erasure challenges in mapping
+  - Field visibility limits and preserving encapsulation
+- level1: Manual Mapping
+  level2:
+  - Writing a function to map a source object to a target object
+  - Instantiating targets via constructors vs. setters
+  - Extracting reusable helper methods for nested components
+  - One-way mapping and designing explicit inverse mappers
+  - Creating new instances vs. updating existing objects in place
+  - Mapping collections with loops and Java Streams
+  - Shallow copying vs. deep copying
+  - Keeping mapping functions pure, testable, and side-effect-free
+  - Handling null inputs and return value conventions
+  - Reporting conversion failures with property path context
+  - Recognizing when manual mapping becomes hard to maintain
+  - Reviewing mapping code against the data contract
+- level1: Property Mapping
+  level2:
+  - Mapping properties with matching names and types
+  - Mapping properties with differing source and target names
+  - Handling camelCase and external naming conventions
+  - Renaming fields while preserving semantic meaning
+  - Splitting one source attribute into multiple target fields
+  - Combining multiple source attributes into one target value
+  - Flattening nested object hierarchies
+  - Constructing nested structures from flat inputs
+  - Merging attributes from multiple source parameters
+  - Resolving precedence when multiple sources target one field
+  - Intentionally ignoring fields vs. catching missed mappings
+- level1: Type Conversions
+  level2:
+  - Numeric type conversions and overflow risks
+  - Converting between primitives and boxed wrapper types
+  - Parsing strings to numbers with explicit format rules
+  - Preserving scale and precision when mapping BigDecimal
+  - Mapping currencies, units of measure, and domain values
+  - Parsing strings to booleans with explicit allowed tokens
+  - Mapping enums by name, code, or lookup table
+  - Handling unknown or unmapped enum constants
+  - Converting dates and times with formats, time zones, and precision
+  - Mapping String IDs, UUIDs, and custom identifier types
+  - Mapping byte arrays and binary payloads per contract
+  - Designing reusable type-conversion helpers
+  - Detecting lossy or irreversible type conversions
+- level1: Nulls and Defaults
+  level2:
+  - Null source object vs. null source property
+  - Distinguishing absent fields, null, empty strings, and blanks
+  - Returning null, empty target, or throwing when source is null
+  - Primitive field defaults and the risk of masking missing data
+  - Configuring per-property default values
+  - Ignoring null values during partial updates
+  - Allowing explicit nulls to clear existing values when required
+  - Distinguishing null collections from empty collections
+  - Null-safe traversal across nested property paths
+  - Mapping Optional fields and absent-value semantics
+  - Avoiding overwriting constructor- or builder-initialized defaults
+  - Designing a null-handling matrix for create vs. update flows
+- level1: Nested Objects
+  level2:
+  - Mapping nested object hierarchies level by level
+  - Delegating nested components to dedicated sub-mappers
+  - Deciding when to instantiate child objects
+  - Handling null intermediate nodes in nested property paths
+  - Mapping one-to-one and one-to-many object relationships
+  - Embedding full nested objects vs. projecting identifiers only
+  - Controlling nesting depth in response models
+  - Reusing shared sub-models across multiple targets
+  - Preserving value-object invariants when building nested objects
+  - Reporting mapping errors with full nested path context
+  - Avoiding type-valid but semantically hollow child objects
+- level1: Collections and Maps
+  level2:
+  - Mapping elements across List, Set, and Collection
+  - Converting between arrays and collections
+  - Preserving element order and choosing target collection types
+  - Handling duplicate elements when mapping into a Set
+  - Handling null collections, empty collections, and null elements
+  - Mapping keys and values in Map structures
+  - Handling key collisions after transforming Map keys
+  - Mapping nested collections and generic element types
+  - Choosing mutable vs. immutable target collections
+  - Creating, replacing, or merging collections on updates
+  - Mapping paginated wrappers while preserving page metadata
+  - Chunked mapping when datasets exceed memory
+- level1: Object Graphs and Cycles
+  level2:
+  - Tree structures vs. general object graphs
+  - Identifying circular references and bidirectional associations
+  - Why naive recursive mapping causes StackOverflowError
+  - Breaking cycles with IDs or depth-bounded target DTOs
+  - Tracking already-mapped instances via mapping context
+  - Preserving shared references across multiple graph nodes
+  - Using identity maps instead of equals when tracking graphs
+  - Pre-registering target instances before mapping child nodes
+  - Bounding traversal depth, node count, and resources
+  - Scoping cycle-tracking context per mapping invocation
+  - Testing self-cycles, multi-hop cycles, and shared references
+- level1: Immutable Objects
+  level2:
+  - Mapping into constructor-only immutable classes
+  - Mapping Java records via components and canonical constructors
+  - Selecting the target constructor among overloaded options
+  - Mapping via builders and object finalization rules
+  - Preserving defaults provided by a builder
+  - Mapping self-validating value objects
+  - Coordinating immutable parent and child object construction
+  - Using copy-with-changes (wither) patterns for updates
+  - Shallow immutability vs. deep immutability
+  - Integrating with Lombok builders and inspecting generated code
+  - Handling constructor validation errors cleanly
+- level1: Polymorphism and Generics
+  level2:
+  - Mapping inherited properties from superclasses
+  - Selecting target models based on runtime source subtypes
+  - Designing mappings for interfaces and abstract classes
+  - Intentionally preserving or erasing subtype information
+  - Handling unknown or unsupported runtime subtypes
+  - Mapping sealed class hierarchies with exhaustive coverage
+  - Resolving overloaded mapping methods unambiguously
+  - Mapping generic wrapper types by element type
+  - Retaining generic type tokens for runtime mappers
+  - Avoiding unsafe casts and unchecked generic warnings
+  - Testing polymorphic branches and subtype completeness
+- level1: Partial Updates
+  level2:
+  - Create vs. full replacement (PUT) vs. partial update (PATCH)
+  - Representing omitted fields in partial update payloads
+  - Distinguishing unchanged, explicit null, and new values
+  - Mapping updates onto an existing target instance
+  - Allowlisting updatable fields per operation
+  - Protecting IDs, versions, and system-managed fields
+  - Rules for updating nested child objects in place
+  - Adding, updating, and removing collection items by ID
+  - Collection replacement vs. collection merge semantics
+  - Maintaining bidirectional associations during partial updates
+  - Concurrent updates and optimistic version checks in services
+  - Validating domain invariants after merging partial updates
+- level1: Mapping Context
+  level2:
+  - Identifying contextual data absent from the source object
+  - Passing locale, time zone, and formatting rules via context
+  - Passing current user and tenant context per request
+  - Supplying preloaded lookup tables to mappers
+  - Decoupling data fetching from pure object transformation
+  - Avoiding expensive per-element lookups during mapping
+  - Managing stateful context safely with singleton mappers
+  - Avoiding static or ThreadLocal context leaks in mappers
+  - Injecting clocks and ID generators when contracts require
+  - Keeping mappings deterministic with explicit context inputs
+- level1: Persistence Boundaries
+  level2:
+  - Persistence entities vs. transport DTOs
+  - Mapping entities to DTOs strictly within loaded data bounds
+  - Detecting ORM proxies and lazy-loaded associations
+  - Preventing N+1 queries triggered during mapping
+  - Choosing query projections or fetch plans before mapping
+  - Handling cyclic entity relationships without full graph expansion
+  - Why inbound DTOs should not be mapped straight to saved entities
+  - Updating managed entities instead of detaching/replacing blindly
+  - Resolving foreign-key IDs via repository lookups in services
+  - Protecting audit timestamps and optimistic lock version fields
+  - Using domain methods when mutating entity state or links
+  - Decoupling ORM persistence quirks from object mapping contracts
+- level1: Validation and Error Reporting
+  level2:
+  - Input validation vs. conversion/mapping validation
+  - Applying Bean Validation at appropriate architectural boundaries
+  - Handling format errors, overflows, and missing required fields
+  - Reporting failing property paths and collection indices
+  - Fail-fast vs. collecting all mapping errors per contract
+  - Handling individual record failures during batch mapping
+  - Technical mapping bugs vs. user input data errors
+  - Preserving error causes while masking sensitive field values
+  - Validating target model invariants after construction
+  - Ensuring atomicity when in-place updates fail partway
+  - Designing mapping result objects with errors and warnings
+- level1: Mapper Organization
+  level2:
+  - Organizing mappers by business domain and layer boundaries
+  - Dedicated mappers for create, update, and response models
+  - Mappers vs. assemblers vs. type converters
+  - Separating shared conversions from feature-specific mappings
+  - Structuring mapper dependencies as an acyclic graph
+  - Keeping mappers focused strictly on data transformation
+  - Keeping business rules and repository calls in services
+  - Designing clear, misuse-resistant mapper method signatures
+  - Naming mapper methods and conversion directions consistently
+  - Selective reuse vs. overly generic catch-all mappers
+  - Assessing impact when one source type feeds multiple mappers
+- level1: Choosing a Mapping Approach
+  level2:
+  - Manual mapping vs. reflection vs. compile-time code generation
+  - Comparing compile-time safety vs. runtime error discovery
+  - Evaluating explicitness vs. configuration boilerplate
+  - Support for immutability, generics, and cyclic object graphs
+  - Property-copy utilities vs. full object-mapping libraries
+  - Spring BeanUtils vs. Apache Commons BeanUtils
+  - When MapStruct is the right choice
+  - When ModelMapper fits (and its trade-offs)
+  - Checking JDK, build-tool, and annotation-processor compatibility
+  - Deriving selection criteria from concrete data contracts
+- level1: MapStruct Basics
+  level2:
+  - How MapStruct generates mapping code at compile time
+  - Configuring the MapStruct annotation processor in builds
+  - Declaring @Mapper interfaces and mapping methods
+  - Inspecting generated mapper implementations
+  - Implicit property mapping by matching name and type
+  - Configuring source and target fields with @Mapping
+  - Intentionally ignoring target properties
+  - Mapping nested properties with dot notation
+  - Mapping from multiple source parameters
+  - Reusing other mappers and helpers via uses
+  - Mapping collections and Map structures
+  - Configuring unmappedTargetPolicy errors or warnings
+  - Catching type mismatches, typos, and ambiguous methods at compile time
+- level1: Advanced MapStruct
+  level2:
+  - Selecting mapping methods with qualifiers and @Named
+  - Mapping enums with @ValueMapping
+  - Formatting dates and numbers with dateFormat and numberFormat
+  - Using constant, defaultValue, and defaultExpression
+  - Limits and risks of inline expression strings
+  - Passing mapping context objects with @Context
+  - Customizing lifecycle hooks with @BeforeMapping and @AfterMapping
+  - Controlling target instantiation with @ObjectFactory
+  - Sharing central configuration via @MapperConfig
+  - Reusing mapping rules with @InheritConfiguration
+  - Inverse mappings with @InheritInverseConfiguration and its limits
+  - Mapping constructors, Java records, and builders
+  - Polymorphic mapping with @SubclassMapping and constraints
+  - Controlled customization via decorators or default methods
+- level1: MapStruct Updates and Nulls
+  level2:
+  - Updating existing instances with @MappingTarget
+  - NullValueMappingStrategy vs. NullValuePropertyMappingStrategy
+  - Controlling null checks with NullValueCheckStrategy
+  - Configuring null strategies globally, per mapper, and per field
+  - Configuring method-level behavior with @BeanMapping
+  - Conditional property mapping with @Condition
+  - Configuring CollectionMappingStrategy on updates
+  - Comparing setter vs. adder behavior in generated code
+  - Handling nested child objects in partial updates
+  - Designing @Context for cycle tracking and identity preservation
+  - Verifying protected fields are never overwritten
+  - Understanding MapStruct limits with immutability and polymorphism
+- level1: ModelMapper
+  level2:
+  - How ModelMapper inspects types and maps at runtime
+  - Initializing and managing a stable ModelMapper configuration
+  - 'Matching strategies: STANDARD, LOOSE, and STRICT'
+  - Defining explicit TypeMap configurations between types
+  - Explicit mappings with PropertyMap and lambda expression APIs
+  - Renaming, skipping, and mapping nested properties
+  - Customizing conversions with Converter
+  - Customizing target creation with Provider
+  - Applying Condition and skip-null configuration
+  - Preserving generic collection types with TypeToken
+  - Mapping onto existing target objects in ModelMapper
+  - Calling validate() to catch unmapped or ambiguous mappings
+  - Risks of implicit matching when source or target models evolve
+- level1: Spring Integration
+  level2:
+  - Registering mappers as Spring-managed components
+  - Using MapStruct componentModel='spring'
+  - Injecting dependent mappers cleanly via constructor injection
+  - Configuring a centralized ModelMapper Spring bean
+  - Placing mapping steps cleanly across Controllers and Services
+  - Mapping inbound request DTOs to domain commands
+  - Mapping service results to outbound response DTOs
+  - Avoiding hidden database queries inside mappers
+  - Coordinating Bean Validation, transactions, and entity mapping
+  - Testing Spring-wired mapper beans
+  - Verifying annotation processing in Maven/Gradle and IDEs
+- level1: Contract Evolution
+  level2:
+  - Assessing impact when adding fields to source or target models
+  - Renaming properties without silent data loss
+  - Changing property types and supporting legacy data
+  - Evolving enums when adding or retiring constants
+  - Versioning DTO contracts across API revisions
+  - Maintaining mappers for multiple concurrent contract versions
+  - Identifying mapping config safe to share across versions
+  - Evaluating symmetry in bidirectional mappings
+  - Catching breaking contract changes via builds and tests
+  - Gradually migrating from legacy to new mappers with verification
+- level1: Data Security
+  level2:
+  - Preventing passwords, tokens, and internal fields in response DTOs
+  - Allowlisting writable fields from inbound payloads
+  - Preventing mass-assignment vulnerabilities
+  - Protecting server-managed IDs, roles, and workflow states
+  - Access-aware and tenant-scoped mapping
+  - Data masking vs. field omission vs. authorization checks
+  - Never trusting relationship IDs solely because type mapping succeeded
+  - Bounding input nesting depth and collection sizes during mapping
+  - Avoiding logging sensitive field values on mapping failures
+  - Auditing response contracts for unintended field exposure
+- level1: Testing Mappings
+  level2:
+  - Testing every mapped property against the contract specification
+  - Testing nulls, empty values, defaults, and omitted fields
+  - Testing numeric boundaries, decimal scale, and overflow
+  - Testing dates, time zones, and locale-specific formats
+  - Testing unknown enum values and invalid type conversions
+  - Testing nested objects, collections, and Map key collisions
+  - Testing deep copy isolation and shared-reference preservation
+  - Testing cyclic graphs and depth bounds
+  - Testing partial updates do not overwrite omitted or protected fields
+  - Testing immutable targets and validating constructors
+  - Testing polymorphic subtypes and unsupported-type errors
+  - Testing round-trip symmetry only on lossless data subsets
+  - Property-based testing of mapping invariants
+  - Testing response DTO contracts and sensitive-field redaction
+  - Integration testing with ORM to catch unintended lazy queries
+- level1: Performance
+  level2:
+  - Measuring mapping overhead within the end-to-end request path
+  - Benchmarking manual, generated, and reflection mappers fairly
+  - Designing JMH benchmarks with proper JVM warm-up
+  - Profiling object allocation rates and GC pressure
+  - Evaluating cost of mapping large, deeply nested graphs
+  - Eliminating redundant copies while preserving ownership safety
+  - Batching mappings to bound memory on large datasets
+  - Eliminating repeated per-element lookups during collection mapping
+  - Verifying thread safety before parallelizing mapping
+  - Reusing mapper instances without sharing mutable request state
+  - Distinguishing CPU mapping cost from I/O and database bottlenecks
+- level1: Design Anti-Patterns
+  level2:
+  - Blindly copying all properties just because names match
+  - Reusing a single DTO for create, update, and response contracts
+  - Embedding business logic or database queries inside mappers
+  - Silently dropping unmapped fields due to permissive configs
+  - Assuming inverse mapping always reconstructs the exact source
+  - Conflating explicit null with an omitted field in PATCH requests
+  - Sharing mutable child objects across source and target
+  - Mapping full entity graphs causing cycles or N+1 queries
+  - Overusing inline expressions and opaque implicit conventions
+  - Building a generic catch-all mapper that hides per-use-case rules
+  - Benchmarking without warm-up or realistic object graphs
+  - Ignoring mass-assignment or exposure risks when adding fields
+- level1: Capstone Practice
+  level2:
+  - Mapping a user profile manually against an explicit contract
+  - Flattening nested address and contact info into a response DTO
+  - Mapping orders with line-item collections and monetary values
+  - Mapping Java records and self-validating value objects
+  - Designing partial updates distinguishing omitted fields from null
+  - Converting bidirectional graphs into cycle-free response DTOs
+  - Using mapping context to preserve shared graph references
+  - Implementing the same contract in MapStruct and ModelMapper
+  - Integrating mappers into a Spring service with ORM persistence
+  - Preventing privileged field overwrites and sensitive data leaks
+  - Migrating DTO contracts between two versions with verification
+  - Completing the test suite and benchmarks for a real mapping flow

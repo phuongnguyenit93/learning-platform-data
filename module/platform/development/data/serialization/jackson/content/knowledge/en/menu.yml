@@ -1,0 +1,450 @@
+menu:
+- level1: Foundations
+  level2:
+  - What Jackson is and what data exchange problems it solves
+  - Distinguishing serialization from deserialization
+  - Distinguishing JSON, Java models, and data processing libraries
+  - Comparing Jackson against built-in Java object serialization
+  - 'Three processing modes: data binding, tree model, and token streaming'
+  - Processing flow from input bytes to Java objects and back
+  - Relationship between data structure, Java types, and exchange contracts
+  - Essential Java, JSON, and I/O prerequisites
+  - When to choose Jackson and when another tool is needed
+  - Core terminology and learning path for Jackson
+- level1: Jackson Architecture
+  level2:
+  - Roles of the streaming, annotations, and databind layers
+  - Relationship among JsonFactory, JsonParser, and JsonGenerator
+  - Relationship among ObjectMapper, ObjectReader, and ObjectWriter
+  - Roles of serializers and deserializers
+  - Role of JsonNode in the tree model
+  - Roles of datatype modules and format modules
+  - Distinguishing read config, write config, and mapping config
+  - Distinguishing core features from format-specific extensions
+  - Choosing a processing model by payload size and control needs
+- level1: Versions and Dependencies
+  level2:
+  - Identifying the Jackson version line and API scope in use
+  - Selecting dependencies for JSON and extended formats
+  - Keeping Jackson component versions compatible with each other
+  - Role of the BOM and dependency management tools
+  - Auditing transitive dependencies in framework-based applications
+  - Distinguishing library defaults from framework-applied mapper settings
+  - Managing datatype modules for Java types
+  - Checking Java version requirements and record support by version
+  - Spotting API differences before copying examples from another version line
+  - Structuring test programs with explicit mapper configuration
+- level1: ObjectMapper
+  level2:
+  - Constructing mappers and choosing configuration styles by version
+  - Configuring once before sharing across the application
+  - Managing mapper lifecycle and thread safety under concurrent use
+  - Distinguishing global config from per-read and per-write config
+  - Creating an ObjectReader bound to a target type
+  - Creating an ObjectWriter bound to a target type and formatting style
+  - Reusing readers and writers for stable processing paths
+  - Managing multiple JSON policy profiles in one application
+  - Copying configurations without mutating shared mappers inadvertently
+  - Separating library configuration from business logic
+- level1: Reading and Writing JSON
+  level2:
+  - Reading JSON from String, byte array, file, and input streams
+  - Writing JSON to String, byte array, file, and output streams
+  - Reading and writing simple POJOs with basic properties
+  - Reading and writing nested objects and data arrays
+  - Handling root objects, root arrays, and root scalar values
+  - Distinguishing empty JSON documents, null values, and missing input
+  - Choosing compact JSON versus pretty-printed JSON
+  - Handling encodings, BOMs, and Unicode at byte boundaries
+  - Defining resource ownership and stream-closing policies
+  - Distinguishing generator closing, flushing, and sink durability
+  - Checking trailing tokens after an expected JSON value
+- level1: Properties and Naming
+  level2:
+  - How Jackson discovers fields, getters, and setters
+  - Configuring visibility levels and mapped property scope
+  - Naming properties explicitly with JsonProperty
+  - Applying naming strategies per class and across a mapper
+  - Handling property name differences between Java and JSON
+  - Accepting legacy names with JsonAlias
+  - Handling boolean getters and ambiguous property names
+  - Distinguishing read-only and write-only properties
+  - Ignoring properties with JsonIgnore and JsonIgnoreProperties
+  - Distinguishing ignoring one property from ignoring all unknown properties
+  - Resolving annotation precedence across fields, getters, and setters
+  - Avoiding accidental exposure of internal fields via getters
+- level1: Object Construction
+  level2:
+  - Deserializing via no-arg constructors and setters
+  - Constructing immutable objects with JsonCreator
+  - Distinguishing property-based creators from delegating creators
+  - Binding constructor parameter names to JSON properties
+  - Handling multiple constructors and static factory methods
+  - Mapping Java records according to version capabilities
+  - Mapping builder patterns and configuring builder instantiation
+  - Handling inner classes and enclosing instance requirements
+  - Checking required, missing, and null constructor parameters
+  - Enforcing business invariants when constructing objects from external input
+  - Separating object instantiation from domain validation
+- level1: Generics
+  level2:
+  - Impact of type erasure when reading Lists and Maps
+  - Using TypeReference to preserve generic type information
+  - Roles of JavaType and TypeFactory
+  - Constructing dynamic types for Lists, Maps, and wrapper types
+  - Reading deeply nested generic structures
+  - Mapping parameterized response envelopes such as paged results
+  - Distinguishing typed Maps from untyped objects
+  - Handling non-String Map keys
+  - Managing generic types inside custom utility APIs
+  - Verifying runtime result types instead of relying on unsafe casts
+- level1: Null and Missing Values
+  level2:
+  - Distinguishing absent properties, null values, and empty values
+  - Effect of null when mapping into primitives versus boxed types
+  - Designing default values on constructors or properties
+  - Configuring setter behavior for nulls with JsonSetter
+  - Handling nulls inside arrays, collections, and Maps
+  - Distinguishing skipping nulls from overwriting existing values with null
+  - Applying JsonInclude for null, empty, and default values
+  - Checking default-value semantics by type and configuration
+  - Modeling optional properties and the role of Optional datatype modules
+  - Preserving the distinction between omitted fields and explicit clears
+- level1: Input Coercion
+  level2:
+  - Distinguishing valid JSON syntax from target-type conformance
+  - Handling strings sent into numeric fields
+  - Handling numbers sent into string or boolean fields
+  - Evaluating floating-point to integer coercions
+  - Handling empty and whitespace strings during type coercion
+  - Handling single-element arrays and scalar values by policy
+  - Configuring coercion rules per logical type group and specific type
+  - Choosing explicitly between rejecting, accepting, or normalizing inputs
+  - Distinguishing strict configuration from permissive syntax features
+  - Testing coercion policies as part of the data contract
+- level1: Numbers, Strings, and Enums
+  level2:
+  - Preserving large integers and validating value ranges
+  - Preserving decimal precision with BigDecimal
+  - Distinguishing numeric types when reading untyped JSON
+  - Checking scientific notation and numeric serialization rules
+  - Handling non-finite numbers by format and configuration
+  - Preserving Unicode and escaping rules in strings
+  - Distinguishing JSON-encoded strings from actual JSON objects
+  - Mapping enums by constant name and by business value
+  - Designing policies for unrecognized enum values
+  - Distinguishing enum properties in values versus Map keys
+  - Reading and writing binary data and Base64 conventions
+- level1: Dates, Times, and Time Zones
+  level2:
+  - Role of the java.time datatype module
+  - Representing LocalDate, LocalTime, and LocalDateTime semantically
+  - Representing Instant, OffsetDateTime, and ZonedDateTime per contract
+  - Choosing ISO date-time strings versus numeric timestamps
+  - Distinguishing seconds, milliseconds, and sub-second precision
+  - Configuring patterns, locales, and time zones with JsonFormat
+  - Distinguishing mapper time-zone settings from value-embedded zone info
+  - Working with legacy Date and Calendar models
+  - Preserving instants and evaluating time-zone metadata loss
+  - Testing daylight saving transitions and midnight boundaries
+  - Managing date-time format evolution across API versions
+- level1: JSON Tree Model
+  level2:
+  - Roles of JsonNode, ObjectNode, and ArrayNode
+  - Parsing documents into a tree with readTree
+  - Accessing properties with get and path
+  - Distinguishing MissingNode from NullNode
+  - Reading node types while avoiding unintended implicit conversions
+  - Iterating object fields and array elements
+  - Navigating locations with JSON Pointer
+  - Creating and mutating ObjectNode and ArrayNode instances
+  - Removing, replacing, and adding properties safely
+  - Copying trees and managing shared mutable nodes
+  - Converting between JSON trees and Java objects
+  - Choosing the tree model when input schemas vary
+  - Auditing tree memory overhead against document size
+- level1: Streaming Read
+  level2:
+  - The token model of JsonParser
+  - Creating parsers from byte sources and character sources
+  - Advancing tokens and tracking position in JSON structure
+  - Reading field names and values by token type
+  - Managing state while reading nested objects and arrays
+  - Skipping unwanted subtrees with skipChildren
+  - Combining token streaming with partial object binding
+  - Handling missing fields, extra fields, and reordered properties
+  - Detecting truncated documents and invalid end-of-stream states
+  - Tracking error locations in input streams
+  - Managing parser and underlying source lifecycles
+- level1: Streaming Write
+  level2:
+  - The token writing model of JsonGenerator
+  - Writing objects, arrays, field names, and values structurally
+  - Writing explicit nulls and primitive scalar types
+  - Writing strings and binary data with proper escaping
+  - Combining a generator with object serializers
+  - Copying tokens or subtrees from parser to generator
+  - Managing buffers, flushing, and resource closing
+  - Handling errors after partial output has been written
+  - Avoiding publishing incomplete JSON documents
+  - Assessing risks of writing raw content without structural checks
+- level1: Large-Scale Payloads
+  level2:
+  - Choosing incremental reading over building full object graphs
+  - Reading multiple values with ObjectReader and MappingIterator
+  - Writing multiple values with ObjectWriter and SequenceWriter
+  - Distinguishing a single JSON array from a stream of root values
+  - Defining record boundaries when exchanging JSON Lines
+  - Validating multi-line payloads without splitting records incorrectly
+  - Coordinating read, process, and write rates with backpressure
+  - Bounding memory when reading large arrays
+  - Stopping early, canceling work, and closing active resources
+  - Role of non-blocking parsers and feeding incremental input
+  - Distinguishing insufficient input from actual syntax errors
+  - Choosing TokenBuffer when forwarding or re-reading structures
+- level1: Serialization Policies
+  level2:
+  - Designing dedicated JSON models per use case
+  - Controlling output properties with JsonInclude
+  - Adjusting property and key ordering for deterministic output
+  - Separating data views with JsonView
+  - Checking properties without view annotations and related config
+  - Filtering properties dynamically with JsonFilter
+  - Wrapping or unwrapping root type names per data contract
+  - Representing an object via JsonValue
+  - Redacting sensitive data under an explicit policy
+  - Distinguishing stable formatting from canonical JSON for signing or hashing
+- level1: Open Structures
+  level2:
+  - Capturing extension properties with JsonAnySetter
+  - Writing extension properties with JsonAnyGetter
+  - Distinguishing preserved extension data from ignored properties
+  - Flattening structures with JsonUnwrapped
+  - Resolving property name collisions after unwrapping
+  - Designing prefixes and suffixes for unwrapped structures
+  - Distinguishing domain Map keys from dynamic fields
+  - Assessing risks of mixing static properties with open extension fields
+  - Testing round-tripping of properties unknown to the current version
+- level1: Polymorphism
+  level2:
+  - When a data contract needs subtype discrimination
+  - Distinguishing declared Java types from runtime object types
+  - Designing type discriminators using domain-meaningful values
+  - Configuring JsonTypeInfo and registering subtypes
+  - Registering JsonSubTypes or subtypes via module configuration
+  - Choosing where type metadata sits in JSON
+  - Handling unrecognized subtypes and missing type discriminators
+  - Combining polymorphism with collections and generics
+  - Mapping hierarchies with abstract classes or interfaces
+  - Checking sealed hierarchy support by Jackson version
+  - Separating stable contract type names from implementation class names
+  - Restricting allowed types when reading type metadata from external input
+- level1: Object Graphs and References
+  level2:
+  - Distinguishing tree data from object graphs with cycles
+  - Identifying infinite recursion when serializing bidirectional relations
+  - Breaking reference cycles via DTO design or ignored properties
+  - Roles of JsonManagedReference and JsonBackReference
+  - Representing object identity with JsonIdentityInfo
+  - Distinguishing embedded objects from ID-based references
+  - Designing link resolution during deserialization
+  - Handling duplicate IDs and unresolved forward references
+  - Evaluating ORM entities with lazy associations and closed sessions
+  - Preventing internal storage models from dictating public JSON
+- level1: Custom Serializers
+  level2:
+  - When a custom serializer is needed instead of annotations
+  - Designing a serializer for a domain value type
+  - Writing output structures through JsonGenerator
+  - Registering serializers with JsonSerialize by type or property
+  - Delegating to standard serializers for nested components
+  - Handling null values versus regular value serialization
+  - Customizing Map key serialization
+  - Creating property-contextual serializers
+  - Coordinating custom serializers with polymorphic type metadata
+  - Keeping shared serializers stateless across requests
+  - Testing output structure, types, and round-trip readability
+- level1: Custom Deserializers
+  level2:
+  - When a custom deserializer is needed instead of default coercion
+  - Reading input from JsonParser with token type validation
+  - Reading a subtree into JsonNode for localized processing
+  - Designing a deserializer for types with multiple representations
+  - Registering deserializers with JsonDeserialize by type or property
+  - Distinguishing null, missing values, and mismatched types
+  - Creating contextual deserializers for properties or generic types
+  - Customizing Map key deserialization
+  - Reporting contextual errors instead of silently falling back to defaults
+  - Avoiding infinite recursion when delegating inside a deserializer
+  - Enforcing immutability and input bounds during object creation
+- level1: Modules and Mix-ins
+  level2:
+  - Packaging serializers and deserializers in a SimpleModule
+  - Managing module names, versions, and registration order
+  - Distinguishing explicit registration from module auto-discovery
+  - Roles of modules for Optional and additional Java types
+  - Role of the parameter-names module for constructor binding
+  - Applying annotations to third-party classes via mix-ins
+  - Scoping mix-ins to avoid unintended effects elsewhere
+  - Resolving precedence conflicts across modules, annotations, and config
+  - Evaluating low-level hooks like serializer and deserializer modifiers
+  - Designing modules testable independently of the application
+- level1: Conversion and Updates
+  level2:
+  - Converting between POJOs, Maps, and JSON trees with convertValue
+  - Distinguishing in-memory value conversion from parsing JSON documents
+  - Converting trees to objects with treeToValue
+  - Converting objects to trees with valueToTree
+  - Updating existing objects with readerForUpdating
+  - Distinguishing value replacement from deep merging via JsonMerge
+  - Handling absent properties, nulls, and nested objects during updates
+  - Evaluating updates on collections, Maps, and immutable objects
+  - Distinguishing object updates from JSON Patch or Merge Patch protocols
+  - Avoiding treating conversion as deep cloning or business validation
+  - Testing how annotations and config affect conversions
+- level1: Errors and Diagnostics
+  level2:
+  - Distinguishing I/O errors, syntax errors, and type-binding errors
+  - Reading error locations and property paths in exception details
+  - Diagnosing truncated payloads and unexpected token errors
+  - Diagnosing missing creator errors and incompatible type definitions
+  - Handling unrecognized properties and invalid enum values
+  - Handling numeric overflow and incompatible data types
+  - Preserving root causes when translating errors to application layers
+  - Reporting field-level errors without echoing sensitive payloads
+  - Distinguishing misconfiguration from malformed input data
+  - Designing fail-fast document policies versus isolating bad records
+  - Avoiding reusing a parser after an error with unknown boundaries
+- level1: Data Contracts
+  level2:
+  - Defining public JSON schemas independently of implementation classes
+  - Separating syntax validation, type binding, and domain validation
+  - Distinguishing mapping annotations from enforced validation constraints
+  - Combining Jackson with JSON Schema or Bean Validation when appropriate
+  - Adding fields while maintaining backward compatibility for older readers
+  - Renaming fields with alias acceptance strategies
+  - Managing field deprecations, removals, and type changes
+  - Managing new enum constants and new subtypes safely
+  - Defining explicit policies for unrecognized properties
+  - Preserving semantics of null, missing, and defaults across versions
+  - Versioning date-time formats and numeric representations
+  - Designing fixture payloads and contract tests between producers and consumers
+- level1: Input Security
+  level2:
+  - Treating external JSON payloads as untrusted input
+  - Bounding document size and nesting depth
+  - Bounding string length, property name length, and number size
+  - Configuring StreamReadConstraints and StreamWriteConstraints by version
+  - Never letting external data choose arbitrary Java classes to instantiate
+  - Auditing default typing and restricting types with PolymorphicTypeValidator
+  - Controlling creators, setters, and custom hooks with side effects
+  - Rejecting pathological repetition and resource-exhaustion payloads
+  - Defining policies for duplicate property names
+  - Never using ignored mapping errors as a substitute for validation
+  - Preventing secret leaks via auto-detected getters and error logs
+  - Tracking security advisories across all Jackson dependencies
+- level1: XML with Jackson
+  level2:
+  - Role of the XML module and XmlMapper
+  - Distinguishing the JSON model from XML elements and attributes
+  - Mapping element names, attributes, and root elements
+  - Managing namespaces in XML payloads
+  - Mapping wrapped and unwrapped collections
+  - Distinguishing absent elements, empty elements, and null values
+  - Handling text nodes and limits of mixed XML content
+  - Combining core Jackson annotations with XML-specific annotations
+  - Configuring XML parsers to restrict resources and external entities
+  - Testing compatibility instead of assuming swapping mappers preserves semantics
+- level1: YAML and CSV
+  level2:
+  - Role of the YAML module and YAMLMapper
+  - Distinguishing YAML data types from JSON equivalents
+  - Checking YAML syntax versions and parser configurations
+  - Limiting resources when parsing untrusted YAML input
+  - Role of CsvMapper and CsvSchema
+  - Declaring columns, column order, and header rows for CSV
+  - Reading and writing blank values and nulls per CSV schema
+  - Handling delimiters, quoting, and multiline fields
+  - Streaming multi-row CSV payloads record by record
+  - Limits of representing nested structures in CSV
+  - Testing round-tripping and interoperability with external tools
+- level1: Binary Formats
+  level2:
+  - Roles of the CBOR and Smile modules
+  - Distinguishing logical data structures from wire encodings
+  - Choosing a format by interoperability and storage requirements
+  - Handling binary payloads without routing through Strings by default
+  - Checking numeric type support and format-specific traits
+  - Advertising content formats on send and receive to prevent misreads
+  - Evaluating payload size, speed, and observability trade-offs
+  - Testing cross-language and cross-tool binary contracts
+- level1: Performance
+  level2:
+  - Measuring read/write latency and object allocation overhead
+  - Reusing stably configured mappers, readers, and writers
+  - Choosing byte arrays, Strings, trees, or streams by workload
+  - Avoiding unnecessary conversions across intermediate representations
+  - Evaluating reflection cost, serializer caches, and cold-start overhead
+  - Streaming reads and writes for large datasets
+  - Controlling buffer sizes and live object retention
+  - Evaluating acceleration modules by Jackson version and JVM environment
+  - Using representative configurations and payloads in benchmarks
+  - Distinguishing format optimization from transport optimization
+  - Monitoring performance impact of security constraints and error handling
+- level1: Testing Jackson
+  level2:
+  - Designing test fixtures for independent read and write tests
+  - Comparing JSON structurally rather than by raw string equality
+  - Testing null, missing, empty, and default values
+  - Testing Unicode, escaped characters, and multiline content
+  - Testing large numbers, decimals, and boundary values
+  - Testing dates and times across time zones and precisions
+  - Testing generics, records, and immutable models
+  - Testing polymorphism, object cycles, and ID references
+  - Testing custom serializers, deserializers, and modules
+  - Testing trailing data, duplicate field names, and permissive syntax
+  - Testing resource constraints with controlled adversarial payloads
+  - Testing compatibility against payloads from prior versions
+  - Property-testing round-trip invariants across write-then-read
+  - Verifying resources close on success, cancellation, and failure
+- level1: Spring Integration
+  level2:
+  - Distinguishing manually created mappers from Spring-managed mappers
+  - Role of Jackson-based HTTP message converters
+  - Managing Jackson modules, annotations, and properties in Spring apps
+  - Separating inbound request DTOs from outbound response DTOs
+  - Distinguishing JSON binding errors from Bean Validation errors
+  - Standardizing mapping error responses without leaking internal types
+  - Controlling date-time formats, naming policies, and null handling
+  - Avoiding mutating shared mappers after application startup
+  - Guarding ORM entities and lazy relations at the JSON boundary
+  - Supporting multiple read/write policies for integrations with different contracts
+  - Writing HTTP tests to verify effective serialization settings
+- level1: Operations and Upgrades
+  level2:
+  - Recording active mapper config and registered modules for diagnostics
+  - Monitoring binding failure rates by payload type and contract version
+  - Monitoring input sizes, latency, and memory consumption
+  - Protecting sensitive data inside sampled malformed-payload logs
+  - Inventorying dependencies and detecting Jackson version skew
+  - Reviewing default behavior changes before upgrading versions
+  - Evaluating API and module changes across major Jackson lines
+  - Running regression suites on historical payloads before rolling out config changes
+  - Rolling out coercion or constraint changes under controlled guards
+  - Verifying output formats and consumer readability after upgrades
+- level1: Hands-On Practice
+  level2:
+  - Designing JSON contracts for customers, orders, and payments
+  - Mapping immutable DTOs with generics and nested objects
+  - Preserving monetary amounts, instants, and IDs across round-trips
+  - Designing partial updates distinguishing missing fields from null
+  - Reading open payloads via tree model while retaining unknown fields
+  - Processing large JSON files record-by-record with bounded memory
+  - Streaming JSON output and handling errors before completion
+  - Designing polymorphism with allowlisted business type names
+  - Writing a module for a custom value type and testing bidirectional mapping
+  - Resolving cyclic object graphs via DTOs or reference IDs
+  - Reading and writing CSV and XML with explicit schema contracts
+  - Testing malformed inputs, resource constraints, and version compatibility
+  - Integrating DTOs into Spring and asserting HTTP payloads
+  - Accepting deliverables on correctness, compatibility, security, and performance

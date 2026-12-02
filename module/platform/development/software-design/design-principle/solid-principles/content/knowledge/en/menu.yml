@@ -1,0 +1,258 @@
+menu:
+- level1: Overview
+  level2:
+  - What SOLID Is and Which Design Problems It Addresses
+  - 'Meaning of the Five Principles: SRP, OCP, LSP, ISP, and DIP'
+  - Goal of Reducing Ripple Effects When Software Changes
+  - Relationship Between SOLID, Object-Oriented Design, and Modularity
+  - Distinguishing Design Principles from Syntax Rules and Design Patterns
+  - Why Formal Compliance Alone Does Not Prove Design Quality
+  - Path from Understanding Responsibilities to Designing Contracts and Dependency Direction
+- level1: Design Foundations
+  level2:
+  - Distinguishing Objects, Classes, Interfaces, and Modules
+  - Responsibilities, Behavior, and State in Design
+  - Callers, Providers, and Collaborating Objects
+  - Cohesion and Coupling
+  - Encapsulating Data and Hiding Design Decisions
+  - Abstracting by Client Need Rather Than Implementation Detail
+  - Distinguishing Inheritance, Subtyping, and Polymorphism
+  - Distinguishing Source-Code Dependencies from Runtime Call Flows
+  - Object Composition and Delegation
+- level1: Change and Boundaries
+  level2:
+  - Identifying Reasons for Change from Business Domains and Stakeholders
+  - Distinguishing Changes That Move Together from Independent Changes
+  - Assessing Ripple Impact Across the Dependency Graph
+  - Identifying Stable Points vs. Volatile Points
+  - Choosing Class or Module Boundaries Based on Actual Responsibilities
+  - Distinguishing Signals Worth Investigating from Proof of Principle Violations
+  - Using Concrete Change Scenarios to Evaluate a Design
+- level1: 'SRP: Single Responsibility'
+  level2:
+  - What the Single Responsibility Principle Is About
+  - One Reason to Change and the Role of the Stakeholder Requesting Change
+  - Distinguishing Business Responsibility from Lists of Technical Operations
+  - Why One Responsibility Does Not Mean One Method
+  - Spotting Classes Mixing Business Calculation, Persistence, and Presentation
+  - Independent Changes Forced into the Same Component
+  - Grouping Behaviors Sharing a Reason to Change to Preserve Cohesion
+  - Splitting Responsibilities Without Creating Pointless Pass-Through Classes
+  - Identifying Coordinator Classes and Workflow Orchestration Responsibilities
+  - Applying SRP at Function, Class, and Module Levels by Context
+  - Analyzing an Invoice Processing Example Before and After Splitting Responsibilities
+  - Checking Whether State and Invariants Remain Protected After Splitting
+  - Evaluating Navigation Overhead When a Design Is Split Too Finely
+  - Verifying SRP with Change Scenarios Rather Than Line Counts
+- level1: 'OCP: Open and Closed'
+  level2:
+  - What the Open-Closed Principle Protects
+  - Extending Behavior While Keeping Chosen Policy Logic Stable
+  - Why OCP Does Not Mean Forbidding Modifications to Existing Source Code
+  - Choosing Axes of Variation Based on Observed Change Evidence
+  - Separating Stable Policy from Swappable Implementations
+  - Using Polymorphism or Object Composition to Create Extension Points
+  - Analyzing Type-Based if or switch Chains to Locate Refactoring Targets
+  - When Keeping Conditional Branches Is Simpler and Better Than Polymorphism
+  - Designing Extension Registration and Selection Without Editing Core Logic
+  - Extending via Configuration or Data and Limits of That Approach
+  - Analyzing an Example of Adding Discount Policies or Fee Calculations
+  - Keeping the Extension Point Contract Stable When Adding Implementations
+  - Regression Testing the Stable Core and Testing New Extensions Separately
+  - Avoiding Speculative Extension Points for Unobserved Possibilities
+  - Evaluating OCP Against a Specific Kind of Change Rather Than All Changes
+- level1: Behavioral Contracts
+  level2:
+  - What Commitments a Type's Contract Makes to Callers
+  - Preconditions, Postconditions, and Object Invariants
+  - Distinguishing Structural Contracts from Behavioral Contracts
+  - Observable State and Side Effects of Operations
+  - Semantics of Return Values, Errors, and Exceptions in a Contract
+  - History Constraints on Permitted State Transitions
+  - Specifying Behavior for Nulls, Edge Cases, and Invalid Operations
+  - Writing Examples and Properties to Surface Implicit Caller Assumptions
+  - Limits of Finite Tests When Verifying General Contracts
+- level1: 'LSP: Liskov Substitution'
+  level2:
+  - What the Liskov Substitution Principle Is
+  - Substituting Objects According to Caller Behavioral Expectations
+  - Distinguishing Code Inheritance from Behavioral Subtyping
+  - Why a Subtype Must Not Strengthen Preconditions
+  - Why a Subtype Must Not Weaken Postconditions
+  - Preserving Invariants and Permitted State Transitions
+  - Controlling Exception Semantics, Return Values, and Side Effects Under Substitution
+  - Smells Where Callers Must Inspect Concrete Types Before Use
+  - Analyzing Rectangle and Square Based on Operation Contracts
+  - Analyzing Subtypes That Refuse Operations Promised by the Supertype
+  - Redesigning Relationships via Role Separation or Object Composition
+  - Distinguishing Implementation Bugs from Flawed Supertype Contracts
+  - Running Shared Contract Test Suites Across Implementations
+  - Evaluating LSP Per Usage Context with Explicit Commitments
+- level1: 'ISP: Interface Segregation'
+  level2:
+  - What the Interface Segregation Principle Is
+  - Preventing Clients from Depending on Operations They Do Not Use
+  - Designing Interfaces Around Caller Roles
+  - Spotting Interfaces Bundling Operation Groups Serving Different Needs
+  - Smells of Empty Methods or Throwing Unsupported Operation Errors
+  - Separating Read, Write, or Admin Capabilities When Needs Differ
+  - One Class Serving Multiple Role Interfaces
+  - Distinguishing Small Interfaces from Cohesive Interfaces
+  - Analyzing Multi-Function Device Examples and Independent Capabilities
+  - Impact of Interface Changes on Clients
+  - Avoiding Mechanically Creating One Interface Per Method
+  - Aligning Interface Boundaries with Enforceable Contracts
+  - Verifying ISP Against Each Caller's Required Operations
+- level1: 'DIP: Dependency Inversion'
+  level2:
+  - What the Dependency Inversion Principle Is
+  - Distinguishing High-Level Policy from Low-Level Detail in a Relationship
+  - Both Policy and Detail Depending on an Appropriate Abstraction
+  - Abstractions Not Dictated by Implementation Details
+  - Inverting Source-Code Dependency Direction While Preserving Runtime Flow
+  - Defining Interfaces Around Policy Needs
+  - Determining Abstraction Ownership and Placement Within Modules
+  - Preventing Infrastructure Data Types from Leaking Across Abstraction Boundaries
+  - Analyzing Business Logic Directly Coupled to Databases or Messaging Services
+  - Using Adapters to Bridge External Details to Required Interfaces
+  - Distinguishing Dependencies on Stable Concrete Types from Volatile Details
+  - Why Every Class Does Not Need an Interface
+  - Verifying Dependency Direction via Package and Module Structure
+  - Evaluating Swappability of Details Without Modifying Policy
+  - Spotting Interfaces That Still Leak Infrastructure Control
+- level1: DI and IoC
+  level2:
+  - Distinguishing DIP, Dependency Injection (DI), and Inversion of Control (IoC)
+  - Why Injecting Objects Externally Is Not Enough to Satisfy DIP
+  - Designing Constructors to Express Required Dependencies
+  - Evaluating Constructor, Setter, and Field Injection
+  - Wiring Objects at a Centralized Composition Root
+  - Practicing Manual DI Before Using Containers or Frameworks
+  - Distinguishing Dependency Provision from Service Locator Lookups
+  - Managing Lifecycles and Configuration Without Pushing Them into Business Logic
+  - Resolving Circular Dependencies by Reviewing Responsibilities Rather Than Tweaking Config
+  - Using Test Doubles in Tests Without Overusing Mocks
+- level1: Inheritance and Composition
+  level2:
+  - Choosing Inheritance by Contract Rather Than Mere Code Reuse
+  - Distinguishing Substitutable Relationships from Containment or Usage Relationships
+  - Ripple Costs When Modifying a Base Class
+  - Evaluating Default Behaviors and Override Points in Base Classes
+  - Using Object Composition to Vary Behavior Independently of Inheritance Hierarchies
+  - Delegating While Keeping Responsibilities and Contracts Clear
+  - Analyzing Mutable State in Parent-Child Relationships
+  - Choosing Simpler Designs When Polymorphism Is Not Yet Needed
+- level1: Combining the Principles
+  level2:
+  - How SRP Identifies Volatile Parts Needing Isolation
+  - How OCP Relies on Stable, Substitutable Extension Contracts
+  - How LSP Protects Expectations at Polymorphic Extension Points
+  - How ISP Clarifies Roles Actually Needed by Clients
+  - How DIP Directs Dependencies Across Responsibility Boundaries
+  - Why a Single Design Smell Can Involve Multiple Principles
+  - Evaluating Options That Improve One Principle While Raising Cost Elsewhere
+  - Tracing Impact Chains from Requirement Changes to Responsibilities and Contracts
+  - Not Scoring Design Quality by Counting Labeled Principles
+- level1: Relation to Design Patterns
+  level2:
+  - Strategy Supporting Policy Swapping Along a Chosen Axis of Variation
+  - Factory and Composition Roots Isolating Dependency Creation
+  - Adapter Connecting External Details to Desired Interfaces
+  - Decorator Adding Behavior While Preserving Substitution Contracts
+  - Template Method Creating Extension Points with Inheritance Constraints
+  - Bridge Separating Variation Dimensions That Evolve Independently
+  - Facade Simplifying Client Interfaces Without Automatically Ensuring ISP
+  - Why There Is No Mandatory One-to-One Mapping Between Principles and Patterns
+  - Choosing Design Patterns Only When Problem and Cost Are Clear
+- level1: SOLID in Java
+  level2:
+  - Expressing Roles and Contracts with Interfaces or Abstract Classes
+  - Distinguishing Compiler-Checked Override Rules from Behavioral Contracts
+  - Return Types, Exceptions, and State in Alternative Implementations
+  - Impact of Default Methods on Implementing Classes
+  - Using Lambdas and Functional Interfaces for Small Varying Behaviors
+  - Designing Packages and Access Modifiers to Guard Responsibility Boundaries
+  - Applying Manual DI in a Simple Java Application
+  - Using Value Types or Records When Appropriate for Data Representation
+  - Considering Closed Hierarchies with Sealed Types vs. Polymorphic Extension Points
+  - Distinguishing Generic Type Contracts from Behavioral Substitutability
+- level1: Testing Designs
+  level2:
+  - Writing Behavioral Tests Before Splitting or Restructuring
+  - Designing Shared Contract Tests Across Implementations
+  - Checking Preconditions, Postconditions, and Observable Invariants
+  - Including Boundary Values and Operation Sequences in LSP Tests
+  - Adding a New Implementation to Verify OCP Extension Points
+  - Replacing Infrastructure Details with Test Doubles to Verify DIP
+  - Checking Each Caller's Needs After Segregating Interfaces
+  - Distinguishing Behavioral Tests from Tests Tightly Coupling Internal Collaboration
+  - Combining Unit, Integration, and Module-Boundary Tests by Risk
+  - Limits of Test Suites When Concluding SOLID Compliance
+- level1: Step-by-Step Refactoring
+  level2:
+  - Selecting a Change Scenario and Pinpointing Sources of Ripple Impact
+  - Clarifying Current Behavior and Constraints That Must Be Preserved
+  - Splitting Responsibilities in Small, Verifiable Steps
+  - Extracting Interfaces from Caller Needs Rather Than Copying Every Method
+  - Moving Construction to the Composition Root and Adjusting Dependency Direction
+  - Replacing Type Conditionals with Polymorphism Once the Axis of Variation Is Clear
+  - Fixing Inheritance Relationships That Violate Substitution Contracts
+  - Keeping Business Behavior Changes Separate from Structural Refactorings
+  - Running Tests and Reviewing After Every Incremental Change
+  - Removing Unused Abstractions, Pass-Through Classes, and Dead Paths
+- level1: Trade-Offs and Limits
+  level2:
+  - Balancing Extensibility Against Simplicity and Navigation Overhead
+  - Relating SOLID to KISS, YAGNI, and Avoiding Premature Generalization
+  - Balancing Deduplication Against Keeping Independent Responsibilities Separate
+  - Evaluating Resulting Class Counts, Interface Counts, and Indirection Levels
+  - Considering Performance Costs of Added Collaborators or Object Allocations
+  - Keeping Data Models Simple When No Behavior Needs Polymorphism
+  - Applying Principles Proportional to Stability and Change Frequency
+  - Accepting Reasoned Trade-Offs and Defining When to Revisit Them
+- level1: Design Reviews
+  level2:
+  - Asking Who Requests Changes When Reviewing SRP
+  - Asking Which Kind of Extension Is Protected When Reviewing OCP
+  - Asking About Caller Expectations When Reviewing LSP
+  - Asking About Role-Specific Needs When Reviewing ISP
+  - Asking About Abstraction Ownership When Reviewing DIP
+  - Reading Dependency Graphs Alongside Realistic Change Scenarios
+  - Evaluating Readability, Testability, and Maintainability After Refinements
+  - Distinguishing Evidence-Based Review Feedback from Personal Style Preferences
+  - Documenting Design Rationale and Conditions That Could Change the Decision
+- level1: Common Mistakes
+  level2:
+  - Interpreting SRP as Every Class Having Only One Method
+  - Interpreting OCP as Never Modifying Any Existing Code
+  - Assuming Compilable Inheritance Automatically Satisfies LSP
+  - Creating Subtypes That Stub Out Operations or Reject Supertype Contracts
+  - Splitting Interfaces by Method Count Without Looking at Caller Needs
+  - Creating an Interface for Every Class and Calling It DIP
+  - Equating Using a DI Container or Framework with Good Design
+  - Using Type Checks and Casts to Compensate for Broken Polymorphism
+  - Overusing Design Patterns and Pass-Through Classes Just to Claim SOLID
+  - Measuring Quality by Class Counts or Interface Ratios Instead of Cost of Change
+- level1: Guided Practice
+  level2:
+  - Separating Business Logic, Persistence, and Presentation in an Invoice Example
+  - Designing Extensible Fee Calculation Policies
+  - Writing Contracts and Testing Substitutability Across Implementations
+  - Redesigning Rectangle and Square Relationships Based on Usage Needs
+  - Separating Read, Write, and Admin Roles by Caller
+  - Inverting Dependencies Between Business Logic and Notification Delivery
+  - Wiring the Entire Example Using Manual DI
+  - Adding a New Requirement to Compare Impact Before and After Refactoring
+  - Simplifying an Over-Abstracted Design
+  - Writing a Design Review Note Stating Evidence, Options, and Trade-Offs
+- level1: Capstone Scenarios
+  level2:
+  - One Class Serving Multiple Teams Causing Constant Merge Conflicts
+  - Adding a New Policy Type Forces Edits Across Multiple Conditional Chains
+  - A New Implementation Matches Signatures but Breaks Caller Assumptions
+  - A Read-Only Caller Forced to Depend on an Administrative Interface
+  - Business Logic Hard to Test Because It Creates Connections and Calls External Services Directly
+  - Using DI While Abstractions Still Leak Infrastructure Data Types
+  - An Extensible Design That Is Too Hard to Read and Lacks Real Need
+  - Different Principles Exerting Competing Pressures on the Same Option
+  - SOLID Design Self-Assessment Checklist Grounded in Change and Evidence

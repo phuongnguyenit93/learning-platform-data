@@ -1,676 +1,676 @@
 menu:
-- level1: Nhập môn
+- level1: Introduction
   level2:
-  - Enterprise Integration Pattern là gì?
-  - Vì sao hệ thống tích hợp cần mẫu giao tiếp rõ ràng?
-  - Message, channel và endpoint trong một integration flow
-  - Phân biệt dữ liệu nghiệp vụ với message envelope
-  - Từ nguồn phát đến đích nhận qua nhiều bước
-  - Spring Integration hiện thực các pattern ở lớp nào?
-  - Mẫu cấu trúc, mẫu định tuyến và mẫu biến đổi
-  - Mẫu xử lý lỗi, độ tin cậy và giao dịch
-  - Khi pattern giúp giảm coupling và khi pattern tạo gián tiếp
-  - Lộ trình học từ message flow đến flow phân tán
-- level1: Message system
+  - What Are Enterprise Integration Patterns?
+  - Why Integration Systems Need Explicit Messaging Patterns
+  - Message, Channel, and Endpoint in an Integration Flow
+  - Distinguishing Business Data from the Message Envelope
+  - From Source to Destination Across Multiple Steps
+  - Which Layer Does Spring Integration Implement Patterns In?
+  - Structural, Routing, and Transformation Patterns
+  - Error Handling, Reliability, and Transaction Patterns
+  - When Patterns Reduce Coupling vs. When They Add Indirection
+  - Learning Path from Local Message Flows to Distributed Flows
+- level1: Message System
   level2:
-  - Message gồm payload và headers
-  - MessageHeaders và tính bất biến của metadata
-  - MessageBuilder và tạo message có chủ đích
-  - Message ID, timestamp và correlation metadata
-  - Header propagation qua các endpoint
-  - Header mapping giữa các hệ thống
-  - Header enricher và bổ sung metadata
-  - Loại payload và hợp đồng kiểu dữ liệu
-  - Message có payload null và cách biểu diễn
-  - Phân biệt message với command, event và document
-  - Message history và truy nguyên flow
-  - Không đưa dữ liệu nhạy cảm vào header hoặc log
-- level1: Message channel
+  - Messages Consist of Payload and Headers
+  - MessageHeaders and Metadata Immutability
+  - MessageBuilder and Intentional Message Creation
+  - Message ID, Timestamp, and Correlation Metadata
+  - Header Propagation Across Endpoints
+  - Header Mapping Between Systems
+  - Header Enricher and Adding Metadata
+  - Payload Types and Data Type Contracts
+  - Messages with Null Payloads and How to Represent Them
+  - 'Distinguishing Messages: Command, Event, and Document'
+  - Message History and Flow Traceability
+  - Keeping Sensitive Data Out of Headers and Logs
+- level1: Message Channel
   level2:
-  - Channel là Pipe trong Enterprise Integration Patterns
-  - DirectChannel và gọi handler theo chuỗi
-  - ExecutorChannel và giao tiếp bất đồng bộ
-  - PublishSubscribeChannel và nhiều subscriber
-  - QueueChannel và bộ đệm message
-  - PriorityChannel và thứ tự theo priority
-  - RendezvousChannel và trao đổi đồng bộ
-  - FluxMessageChannel và reactive bridge
-  - Channel interceptor và quan sát message
-  - Channel capacity và hành vi khi đầy
-  - Send timeout và receive timeout
-  - Kênh nội bộ và kênh qua hệ thống ngoài
-  - Chọn channel theo semantics cần bảo đảm
+  - Channel as the Pipe in Enterprise Integration Patterns
+  - DirectChannel and Sequential Handler Invocation
+  - ExecutorChannel and Asynchronous Communication
+  - PublishSubscribeChannel and Multiple Subscribers
+  - QueueChannel and Message Buffering
+  - PriorityChannel and Priority-Based Ordering
+  - RendezvousChannel and Synchronous Handoff
+  - FluxMessageChannel and Reactive Bridging
+  - Channel Interceptors and Message Observation
+  - Channel Capacity and Behavior When Full
+  - Send Timeout and Receive Timeout
+  - In-Memory Channels vs. External System Channels
+  - Choosing a Channel Based on Required Semantics
 - level1: Endpoint
   level2:
-  - Message Endpoint chuyển message thành hành vi ứng dụng
-  - Event-driven consumer và polling consumer
-  - Service Activator gọi service method
-  - Message Filter quyết định message được đi tiếp
-  - Transformer chuyển payload hoặc message
-  - Router chọn channel đích
-  - Splitter tạo nhiều message từ một message
-  - Aggregator gom nhiều message thành một
-  - Channel adapter nối nguồn hoặc đích ngoài
-  - Gateway tạo facade cho message flow
-  - Endpoint lifecycle và trạng thái running
-  - Input channel, output channel và error channel
-- level1: Pipes and filters
+  - Message Endpoints Turn Messages into Application Behavior
+  - Event-Driven Consumers vs. Polling Consumers
+  - Service Activator Invoking Service Methods
+  - Message Filter Deciding Which Messages Proceed
+  - Transformer Converting Payload or Message
+  - Router Selecting Destination Channels
+  - Splitter Producing Multiple Messages from One
+  - Aggregator Combining Multiple Messages into One
+  - Channel Adapter Connecting External Sources or Targets
+  - Gateway Providing a Facade for Message Flows
+  - Endpoint Lifecycle and Running State
+  - Input Channel, Output Channel, and Error Channel
+- level1: Pipes and Filters
   level2:
-  - Pipes and Filters gồm các bước xử lý độc lập
-  - Filter và điều kiện tiếp tục flow
-  - Chuỗi filter tuần tự
-  - Transformer giữa các kiểu payload
-  - Tách business logic khỏi transport
-  - Đặt validation gần nơi nhận dữ liệu
-  - Đặt enrichment trước bước cần metadata
-  - Xử lý message bị loại khỏi flow
-  - Đảm bảo output của một filter là input hợp lệ
-  - Flow tuyến tính và flow có nhiều nhánh
-  - Tái sử dụng subflow như một pipeline
-  - Độ dài flow và khả năng đọc
-- level1: Message router
+  - Pipes and Filters as Independent Processing Steps
+  - Filters and Flow Continuation Conditions
+  - Sequential Filter Chains
+  - Transformers Between Payload Types
+  - Decoupling Business Logic from Transport
+  - Placing Validation Close to Data Ingestion
+  - Placing Enrichment Before Steps Requiring Metadata
+  - Handling Messages Rejected from the Flow
+  - Ensuring Filter Output Is Valid Input
+  - Linear Flows vs. Branching Flows
+  - Reusing a Subflow as a Pipeline
+  - Flow Length and Readability
+- level1: Message Router
   level2:
-  - Message Router quyết định channel đích
-  - Router theo payload type
-  - Router theo header value
-  - Router theo biểu thức
-  - Router theo recipient list
-  - Router theo nội dung nghiệp vụ
-  - Channel mapping và tên route
-  - Default output channel khi không có route
-  - Resolution required và message không có đích
-  - Router phân cấp và route nhiều bước
-  - Router có state và rủi ro không xác định
-  - Phân biệt router với filter và recipient list
-- level1: Content-based router
+  - Message Router Determining Destination Channels
+  - Routing by Payload Type
+  - Routing by Header Value
+  - Routing by Expression
+  - Routing via Recipient List
+  - Routing by Business Content
+  - Channel Mapping and Route Names
+  - Default Output Channel When No Route Matches
+  - Resolution Required and Unroutable Messages
+  - Hierarchical Routers and Multi-Step Routing
+  - Stateful Routers and Non-Deterministic Risks
+  - Distinguishing Routers from Filters and Recipient Lists
+- level1: Content-Based Router
   level2:
-  - Content-Based Router chọn đường theo nội dung
-  - Điều kiện route thuần và có thể kiểm thử
-  - Payload object và biểu thức truy cập dữ liệu
-  - Header làm nguồn quyết định route
-  - Route khi dữ liệu thiếu hoặc sai kiểu
-  - Default route và dead-end route
-  - Nhiều điều kiện cùng khớp
-  - Thứ tự đánh giá route
-  - Không làm thay đổi payload trong router
-  - Giữ quyết định route có thể quan sát
-  - Test từng nhóm nội dung và route tương ứng
-  - Tránh nhúng nghiệp vụ lớn trong expression
-- level1: Header-based router
+  - Content-Based Router Choosing Paths by Content
+  - Pure and Testable Routing Conditions
+  - Payload Objects and Data Access Expressions
+  - Headers as a Source for Routing Decisions
+  - Routing When Data Is Missing or Mistyped
+  - Default Routes and Dead-End Routes
+  - When Multiple Conditions Match
+  - Route Evaluation Order
+  - Keeping Payloads Immutable Inside Routers
+  - Keeping Routing Decisions Observable
+  - Testing Content Groups and Corresponding Routes
+  - Avoiding Heavy Business Logic in Expressions
+- level1: Header-Based Router
   level2:
-  - Header Value Router và giá trị định tuyến
-  - Tên header cố định và quy ước header
-  - Header type và chuyển đổi kiểu
-  - Header bị mất qua adapter
-  - Header mapper trước khi route
-  - Giá trị null hoặc header vắng mặt
-  - Wildcard hoặc mapping nhiều giá trị
-  - Default output channel
-  - Bảo vệ header khỏi dữ liệu người dùng không tin cậy
-  - Theo dõi route bằng correlation header
-  - Phân biệt header kỹ thuật với header nghiệp vụ
-- level1: Recipient list
+  - Header Value Router and Routing Keys
+  - Fixed Header Names and Header Conventions
+  - Header Types and Type Conversion
+  - Headers Lost Across Adapters
+  - Header Mappers Before Routing
+  - Null Values or Missing Headers
+  - Wildcards and Multi-Value Mapping
+  - Default Output Channel
+  - Protecting Headers from Untrusted User Input
+  - Tracking Routes with Correlation Headers
+  - Distinguishing Technical Headers from Business Headers
+- level1: Recipient List
   level2:
-  - Recipient List Router gửi một message đến nhiều đích
-  - Danh sách recipient cố định và động
-  - Channel name trong recipient list
-  - Broadcast và fan-out
-  - Xử lý lỗi ở một recipient
-  - Có cần chờ mọi recipient hay không?
-  - Copy message và chia sẻ payload
-  - Tránh gửi trùng đến cùng một recipient
-  - Giới hạn số nhánh được tạo
-  - Theo dõi kết quả từng nhánh
-  - Phân biệt recipient list với publish-subscribe channel
-- level1: Publish subscribe
+  - Recipient List Router Sending One Message to Multiple Targets
+  - Static and Dynamic Recipient Lists
+  - Channel Names in a Recipient List
+  - Broadcast and Fan-Out
+  - Handling Failures in a Single Recipient
+  - Whether to Wait for All Recipients
+  - Message Copying and Payload Sharing
+  - Preventing Duplicate Sends to the Same Recipient
+  - Limiting the Number of Created Branches
+  - Tracking Results Per Branch
+  - Distinguishing Recipient Lists from Publish-Subscribe Channels
+- level1: Publish-Subscribe
   level2:
-  - Publish-Subscribe Channel và nhiều subscriber
-  - Một message được phát cho nhiều consumer
-  - Subscriber độc lập và lỗi riêng từng nhánh
-  - Broadcasting trong cùng process
-  - Executor cho subscriber bất đồng bộ
-  - Đảm bảo thứ tự ở từng subscriber
-  - Một subscriber chậm ảnh hưởng publisher thế nào?
-  - Xử lý subscriber đăng ký hoặc hủy
-  - Fan-out event và eventual consistency
-  - So sánh publish-subscribe với queue
-  - Khi cần durable broker thay cho channel nội bộ
-- level1: Routing slip
+  - Publish-Subscribe Channel and Multiple Subscribers
+  - One Message Broadcast to Multiple Consumers
+  - Independent Subscribers and Per-Branch Failures
+  - In-Process Broadcasting
+  - Executors for Asynchronous Subscribers
+  - Preserving Ordering Per Subscriber
+  - How a Slow Subscriber Affects the Publisher
+  - Handling Subscriber Registration and Unsubscription
+  - Event Fan-Out and Eventual Consistency
+  - Comparing Publish-Subscribe with Queues
+  - When to Use a Durable Broker Instead of an In-Memory Channel
+- level1: Routing Slip
   level2:
-  - Routing Slip lưu danh sách bước cần đi qua
-  - Route sequence trong header hoặc message state
-  - Routing slip động theo loại message
-  - Điều chỉnh route sau mỗi bước
-  - Kết thúc khi hết route
-  - Route không hợp lệ hoặc bước không tồn tại
-  - Tránh để client kiểm soát route tùy ý
-  - Theo dõi bước hiện tại trong message
-  - Idempotency khi message chạy lại routing slip
-  - So sánh routing slip với flow tĩnh
-  - Test nhiều route sequence
-- level1: Dynamic router
+  - Routing Slip Storing the Sequence of Steps
+  - Route Sequence in Headers or Message State
+  - Dynamic Routing Slips by Message Type
+  - Advancing and Adjusting the Route After Each Step
+  - Terminating When the Route List Is Exhausted
+  - Invalid Routes or Non-Existent Steps
+  - Preventing Arbitrary Client Control Over Routes
+  - Tracking the Current Step in the Message
+  - Idempotency When Replaying a Routing Slip
+  - Comparing Routing Slips with Static Flows
+  - Testing Multiple Route Sequences
+- level1: Dynamic Router
   level2:
-  - Dynamic Router chọn route từ dữ liệu runtime
-  - Nguồn cấu hình route và vòng đời cache
-  - Cập nhật route mà không dừng hệ thống
-  - Đồng bộ cấu hình giữa nhiều instance
-  - Route không tồn tại sau khi cấu hình đổi
-  - Fallback khi dynamic route thất bại
-  - Kiểm soát quyền thay đổi route
-  - Audit quyết định định tuyến
-  - Đảm bảo route deterministic trong một message
-  - Kiểm thử snapshot cấu hình route
-  - Giới hạn độ phức tạp của route runtime
+  - Dynamic Router Selecting Routes from Runtime Data
+  - Route Configuration Sources and Cache Lifecycle
+  - Updating Routes Without System Downtime
+  - Synchronizing Route Configuration Across Instances
+  - Missing Routes After Configuration Changes
+  - Fallback When Dynamic Routing Fails
+  - Access Control for Route Modifications
+  - Auditing Routing Decisions
+  - Ensuring Deterministic Routing per Message
+  - Testing Route Configuration Snapshots
+  - Limiting Runtime Route Complexity
 - level1: Filter
   level2:
-  - Message Filter loại message không thỏa điều kiện
-  - Filter theo payload
-  - Filter theo header
-  - Filter theo predicate
-  - Discard channel và xử lý message bị loại
-  - Discard flow và ghi nhận lý do loại
-  - Throw exception on rejection
-  - Filter có tác dụng phụ và vấn đề retry
-  - Filter idempotent và filter stateful
-  - Filter sau validation và trước business handler
-  - Phân biệt filter với router chỉ có một nhánh
-  - Test accepted, rejected và malformed message
+  - Message Filter Discarding Unmatched Messages
+  - Filtering by Payload
+  - Filtering by Header
+  - Filtering by Predicate
+  - Discard Channel and Handling Rejected Messages
+  - Discard Flow and Recording Rejection Reasons
+  - Throwing an Exception on Rejection
+  - Side Effects in Filters and Retry Issues
+  - Idempotent Filters vs. Stateful Filters
+  - Filtering After Validation and Before Business Handlers
+  - Distinguishing a Filter from a Single-Branch Router
+  - Testing Accepted, Rejected, and Malformed Messages
 - level1: Transformer
   level2:
-  - Message Transformer chuyển dữ liệu trong flow
-  - Transformer payload-to-payload
-  - Transformer message-to-message
-  - Giữ hoặc thay đổi headers khi transform
-  - Chuyển đổi kiểu dữ liệu
-  - Chuyển đổi schema giữa hai hệ thống
-  - Xử lý dữ liệu thiếu trong transformer
-  - Transformer có thể ném lỗi
-  - Chuyển đổi bất biến và không sửa payload gốc
-  - Chain nhiều transformer
-  - Transformer theo content type
-  - Phân biệt transformer với service activator
-- level1: Content enricher
+  - Message Transformer Converting Data in a Flow
+  - Payload-to-Payload Transformers
+  - Message-to-Message Transformers
+  - Preserving or Modifying Headers During Transformation
+  - Data Type Conversion
+  - Schema Transformation Between Systems
+  - Handling Missing Data in Transformers
+  - Transformers That Throw Exceptions
+  - Immutable Transformations Without Mutating the Original Payload
+  - Chaining Multiple Transformers
+  - Content-Type-Based Transformers
+  - Distinguishing a Transformer from a Service Activator
+- level1: Content Enricher
   level2:
-  - Content Enricher bổ sung dữ liệu cho message
-  - Enrich payload và enrich header
-  - Chọn nguồn dữ liệu bổ sung
-  - Request-reply trong quá trình enrichment
-  - Timeout khi lấy nội dung bổ sung
-  - Giữ payload gốc và dữ liệu đã enrich
-  - Enrichment thất bại và chiến lược fallback
-  - Cache nội dung bổ sung
-  - Tránh gọi nguồn phụ nhiều lần
-  - Correlation giữa message gốc và request enrichment
-  - Phân biệt enricher với aggregator
+  - Content Enricher Augmenting Message Data
+  - Enriching Payloads and Enriching Headers
+  - Selecting Enrichment Data Sources
+  - Request-Reply During Enrichment
+  - Timeouts When Fetching Enrichment Content
+  - Retaining Original Payload Alongside Enriched Data
+  - Enrichment Failures and Fallback Strategies
+  - Caching Enrichment Content
+  - Avoiding Redundant Calls to External Sources
+  - Correlation Between Original Message and Enrichment Request
+  - Distinguishing a Content Enricher from an Aggregator
 - level1: Splitter
   level2:
-  - Splitter chia một message thành nhiều message con
-  - Splitter theo danh sách hoặc collection
-  - Splitter theo dòng văn bản
-  - Splitter theo batch và kích thước lô
-  - Splitter giữ correlation metadata
-  - Sequence size và sequence number
-  - Message group cho các phần được tách
-  - Xử lý phần tử rỗng hoặc malformed
-  - Splitter phát hiện lỗi giữa chừng
-  - Không để một phần tử làm mất toàn bộ batch ngoài ý muốn
-  - Đối chiếu output với input ban đầu
-  - Phân biệt splitter với chunking
+  - Splitter Breaking One Message into Multiple Child Messages
+  - Splitting by List or Collection
+  - Splitting by Text Lines
+  - Splitting by Batch and Chunk Size
+  - Splitter Preserving Correlation Metadata
+  - Sequence Size and Sequence Number
+  - Message Groups for Split Parts
+  - Handling Empty or Malformed Elements
+  - Splitter Detecting Mid-Stream Errors
+  - Preventing One Element from Unintentionally Dropping the Entire Batch
+  - Reconciling Outputs Against the Original Input
+  - Distinguishing Splitting from Chunking
 - level1: Aggregator
   level2:
-  - Aggregator gom nhiều message thành một kết quả
-  - Correlation key xác định một message group
-  - Release strategy xác định khi nào gom xong
-  - Completion strategy và điều kiện hoàn tất
-  - MessageGroupProcessor xử lý group
-  - Message group timeout
-  - Expire group và xử lý phần chưa hoàn tất
-  - Release một lần và ngăn release trùng
-  - Aggregate payload theo danh sách, tổng hoặc kết quả
-  - Aggregate headers và quy tắc xung đột
-  - Correlation không ổn định gây gom nhầm group
-  - Chọn output channel sau aggregation
-  - Transaction và persistence của group state
-- level1: Scatter gather
+  - Aggregator Combining Multiple Messages into One Result
+  - Correlation Key Identifying a Message Group
+  - Release Strategy Determining When a Group Is Complete
+  - Completion Strategy and Completion Conditions
+  - MessageGroupProcessor Processing the Group
+  - Message Group Timeouts
+  - Expiring Groups and Handling Incomplete Parts
+  - Releasing Once and Preventing Duplicate Releases
+  - Aggregating Payloads into Lists, Sums, or Results
+  - Aggregating Headers and Conflict Rules
+  - Unstable Correlation Causing Misgrouped Messages
+  - Selecting Output Channels After Aggregation
+  - Transactions and Persistence of Group State
+- level1: Scatter-Gather
   level2:
-  - Scatter-Gather gửi một yêu cầu đến nhiều nhánh
-  - Gather kết quả từ các nhánh song song
-  - Correlation giữa request và response
-  - Release strategy cho gathered replies
-  - Timeout khi một nhánh không trả lời
-  - Chấp nhận partial result hay fail toàn bộ
-  - Ưu tiên hoặc xếp hạng kết quả
-  - Xử lý duplicate reply
-  - Nhánh trả lỗi và nhánh trả thành công
-  - Giới hạn số nhánh và tài nguyên
-  - So sánh scatter-gather với recipient list
-  - Kiểm thử đầy đủ, thiếu và quá hạn reply
+  - Scatter-Gather Broadcasting a Request to Multiple Branches
+  - Gathering Results from Parallel Branches
+  - Correlation Between Requests and Responses
+  - Release Strategy for Gathered Replies
+  - Timeouts When a Branch Fails to Reply
+  - Accepting Partial Results vs. Failing the Whole Request
+  - Prioritizing or Ranking Results
+  - Handling Duplicate Replies
+  - Handling Mixed Error and Success Branches
+  - Limiting Branch Count and Resource Usage
+  - Comparing Scatter-Gather with Recipient List
+  - Testing Complete, Missing, and Timed-Out Replies
 - level1: Resequencer
   level2:
-  - Resequencer sắp xếp message theo sequence
-  - Sequence number và sequence size
-  - Message đến không đúng thứ tự
-  - Buffer message đến sớm
-  - Release khi đủ sequence
-  - Timeout khi thiếu một phần sequence
-  - Sequence group và correlation key
-  - Duplicate sequence number
-  - Late message sau khi sequence đã release
-  - Giới hạn bộ nhớ buffer
-  - Xử lý sequence không bắt đầu từ giá trị dự kiến
-  - So sánh resequencer với aggregator
-- level1: Claim check
+  - Resequencer Ordering Messages by Sequence
+  - Sequence Number and Sequence Size
+  - Out-of-Order Message Arrivals
+  - Buffering Early-Arriving Messages
+  - Releasing When the Sequence Is Complete
+  - Timeouts When Sequence Parts Are Missing
+  - Sequence Group and Correlation Key
+  - Duplicate Sequence Numbers
+  - Late Messages After Sequence Release
+  - Buffer Memory Limits
+  - Handling Sequences Not Starting at the Expected Value
+  - Comparing Resequencer with Aggregator
+- level1: Claim Check
   level2:
-  - Claim Check lưu payload ngoài message
-  - Message chỉ giữ claim token
-  - Kho claim và vòng đời dữ liệu
-  - Check in và check out payload
-  - Claim token không đoán được
-  - Claim hết hạn hoặc không tìm thấy
-  - Xử lý payload lớn qua claim check
-  - Quyền truy cập claim giữa các flow
-  - Xóa claim sau khi xử lý
-  - Retry message với claim đã dùng
-  - Tính nhất quán giữa message và kho claim
-  - Phân biệt claim check với object storage link
-- level1: Content-based correlation
+  - Claim Check Storing Payloads Outside the Message
+  - Messages Carrying Only a Claim Token
+  - Claim Store and Data Lifecycle
+  - Checking In and Checking Out Payloads
+  - Unpredictable Claim Tokens
+  - Expired or Missing Claims
+  - Handling Large Payloads with Claim Check
+  - Claim Access Permissions Across Flows
+  - Deleting Claims After Processing
+  - Retrying Messages with Already-Consumed Claims
+  - Consistency Between Messages and the Claim Store
+  - Distinguishing Claim Check from Object Storage Links
+- level1: Content-Based Correlation
   level2:
-  - Correlation Identifier xác định cùng một luồng
-  - Tạo correlation ID ở điểm vào
-  - Truyền correlation ID qua nhiều endpoint
-  - Correlation key theo payload hoặc header
-  - Không dùng giá trị dễ thay đổi làm correlation key
-  - Correlation giữa request và reply
-  - Correlation qua retry và redelivery
-  - Correlation qua gateway và adapter
-  - Correlation group cho splitter và aggregator
-  - Truy nguyên message bằng correlation ID
-  - Xung đột ID giữa nhiều flow
-  - Kiểm thử correlation với message đến xen kẽ
-- level1: Idempotent receiver
+  - Correlation Identifier Linking Messages in the Same Flow
+  - Generating Correlation IDs at Entry Points
+  - Propagating Correlation IDs Across Endpoints
+  - Correlation Keys from Payload or Headers
+  - Avoiding Mutable Values as Correlation Keys
+  - Correlation Between Requests and Replies
+  - Correlation Across Retries and Redeliveries
+  - Correlation Across Gateways and Adapters
+  - Correlation Groups for Splitters and Aggregators
+  - Tracing Messages Using Correlation IDs
+  - ID Collisions Across Multiple Flows
+  - Testing Correlation with Interleaved Messages
+- level1: Idempotent Receiver
   level2:
-  - Idempotent Receiver xử lý message lặp an toàn
-  - Message ID và idempotency key
-  - Kho duplicate message
-  - Kiểm tra rồi ghi nhận message atomically
-  - Thời hạn giữ idempotency record
-  - Xử lý retry sau khi handler thất bại
-  - Đánh dấu message trước hay sau business action
-  - Idempotency với transaction
-  - Idempotency qua nhiều instance
-  - Key khác nhau cho cùng payload
-  - Duplicate do broker và duplicate do client
-  - Khác biệt idempotency với deduplication
-  - Kiểm thử message lặp và xử lý đồng thời
-- level1: Message filter và validation
+  - Idempotent Receiver Safely Handling Duplicate Messages
+  - Message IDs and Idempotency Keys
+  - Duplicate Message Store
+  - Atomic Check-and-Record for Messages
+  - Retention Period for Idempotency Records
+  - Handling Retries After Handler Failure
+  - Marking Messages Before vs. After the Business Action
+  - Idempotency with Transactions
+  - Idempotency Across Multiple Instances
+  - Different Keys for the Same Payload
+  - Broker Duplicates vs. Client Duplicates
+  - Difference Between Idempotency and Deduplication
+  - Testing Duplicate Messages and Concurrency
+- level1: Message Filter and Validation
   level2:
-  - Validation trước khi đưa message vào flow
-  - Bean Validation trên payload
-  - Error message cho validation failure
-  - Reject malformed message
-  - Discard versus exception khi validation fail
-  - Định tuyến invalid message sang quarantine
-  - Giữ lỗi và nguyên nhân trong metadata an toàn
-  - Validation schema tại boundary
-  - Validation sau transformer
-  - Validation trước service activator
-  - Không xác thực lại tùy tiện ở mọi bước
-  - Kiểm thử payload thiếu, sai kiểu và sai miền giá trị
+  - Validation Before Entering the Flow
+  - Bean Validation on Payloads
+  - Error Messages for Validation Failures
+  - Rejecting Malformed Messages
+  - Discard vs. Exception on Validation Failure
+  - Routing Invalid Messages to Quarantine
+  - Preserving Errors and Causes in Safe Metadata
+  - Schema Validation at Boundaries
+  - Validation After Transformation
+  - Validation Before Service Activators
+  - Avoiding Redundant Validation at Every Step
+  - Testing Missing, Mistyped, and Out-of-Range Payloads
 - level1: Normalizer
   level2:
-  - Normalizer chuyển nhiều định dạng về một biểu diễn chung
-  - Chuẩn hóa payload từ nhiều nguồn
-  - Chuẩn hóa header và content type
-  - Đặt canonical model trong integration flow
-  - Giữ thông tin nguồn sau normalization
-  - Xử lý field thiếu giữa các schema
-  - Normalizer và version của message
-  - Tránh làm mất dữ liệu khi chuẩn hóa
-  - So sánh normalizer với transformer
-  - Kiểm thử nhiều định dạng đầu vào
-  - Định tuyến message không thể normalize
-  - Đảm bảo canonical model ổn định
-- level1: Envelope wrapper
+  - Normalizer Converting Multiple Formats to a Common Representation
+  - Normalizing Payloads from Multiple Sources
+  - Normalizing Headers and Content Types
+  - Placing the Canonical Model in an Integration Flow
+  - Retaining Source Information After Normalization
+  - Handling Missing Fields Across Schemas
+  - Normalizers and Message Versioning
+  - Avoiding Data Loss During Normalization
+  - Comparing Normalizer with Transformer
+  - Testing Multiple Input Formats
+  - Routing Unnormalizable Messages
+  - Keeping the Canonical Model Stable
+- level1: Envelope Wrapper
   level2:
-  - Envelope Wrapper thêm metadata quanh payload
-  - Envelope chứa correlation, tenant và trace information
-  - Phân biệt envelope với payload nghiệp vụ
-  - Tạo envelope ở boundary
-  - Giải wrapper trước khi gọi domain service
-  - Không để domain logic phụ thuộc transport envelope
-  - Truyền envelope qua subflow
-  - Bảo vệ metadata khỏi bị ghi đè
-  - Version envelope và tương thích
-  - Envelope khi message qua nhiều hệ thống
-  - Kiểm thử payload và metadata độc lập
-- level1: Message translator
+  - Envelope Wrapper Adding Metadata Around Payloads
+  - Envelopes Carrying Correlation, Tenant, and Trace Information
+  - Distinguishing Envelopes from Business Payloads
+  - Wrapping Envelopes at Boundaries
+  - Unwrapping Envelopes Before Calling Domain Services
+  - Keeping Domain Logic Independent of Transport Envelopes
+  - Propagating Envelopes Through Subflows
+  - Protecting Metadata from Overwrites
+  - Envelope Versioning and Compatibility
+  - Envelopes Across Multiple Systems
+  - Testing Payloads and Metadata Independently
+- level1: Message Translator
   level2:
-  - Message Translator chuyển message giữa hai hệ thống
-  - Mapping payload và metadata
-  - Mapping header của hệ thống nguồn sang đích
-  - Bảo toàn message identity khi cần
-  - Translator cho schema version khác nhau
-  - Xử lý field không có ánh xạ
-  - Mapping dữ liệu nhạy cảm
-  - Lỗi mapping và thông tin chẩn đoán
-  - Translator hai chiều và nguy cơ mất thông tin
-  - Không gắn logic nghiệp vụ lớn vào mapping
-  - Kiểm thử contract của translator
-- level1: Service activator
+  - Message Translator Converting Messages Between Systems
+  - Mapping Payloads and Metadata
+  - Mapping Headers from Source to Target Systems
+  - Preserving Message Identity When Needed
+  - Translators for Different Schema Versions
+  - Handling Unmapped Fields
+  - Mapping Sensitive Data
+  - Mapping Errors and Diagnostic Information
+  - Bidirectional Translators and Information Loss Risks
+  - Keeping Heavy Business Logic Out of Mappings
+  - Testing Translator Contracts
+- level1: Service Activator
   level2:
-  - Service Activator gọi phương thức ứng dụng từ message
-  - Mapping payload vào method argument
-  - Mapping header vào tham số
-  - Return value thành reply message
-  - Void method và output channel
-  - Service activator có transaction
-  - Xử lý exception từ service method
-  - Idempotency của service action
-  - Tách service activator khỏi transport
-  - Chọn method không gây side effect ngoài ý muốn
-  - Test input, output và lỗi của service activator
-- level1: Messaging gateway
+  - Service Activator Invoking Application Methods from Messages
+  - Mapping Payloads to Method Arguments
+  - Mapping Headers to Parameters
+  - Converting Return Values to Reply Messages
+  - Void Methods and Output Channels
+  - Transactional Service Activators
+  - Handling Exceptions from Service Methods
+  - Idempotency of Service Actions
+  - Decoupling Service Activators from Transport
+  - Choosing Methods Without Unintended Side Effects
+  - Testing Service Activator Inputs, Outputs, and Errors
+- level1: Messaging Gateway
   level2:
-  - Messaging Gateway che giấu MessageChannel phía sau API
-  - Gateway gửi one-way message
-  - Gateway request-reply
-  - Gateway timeout và reply channel
-  - Gateway default request channel
-  - Gateway header mapping từ method argument
-  - Gateway payload expression
-  - Gateway error channel
-  - Gateway trả null khi không có reply
-  - Gateway với interface proxy
-  - Gateway và boundary giữa application code với flow
-  - Kiểm thử gateway theo hợp đồng công khai
-- level1: Request reply
+  - Messaging Gateway Hiding MessageChannels Behind an API
+  - Sending One-Way Messages via Gateway
+  - Request-Reply Gateways
+  - Gateway Timeouts and Reply Channels
+  - Gateway Default Request Channel
+  - Mapping Method Arguments to Headers in Gateways
+  - Gateway Payload Expressions
+  - Gateway Error Channels
+  - Gateways Returning Null When No Reply Arrives
+  - Gateways with Interface Proxies
+  - Gateways as the Boundary Between Application Code and Flows
+  - Testing Gateways Against Public Contracts
+- level1: Request-Reply
   level2:
-  - Request-Reply pattern ghép request với response
-  - Message correlation trong request-reply
-  - Temporary reply channel
-  - Explicit reply channel
-  - Reply timeout và xử lý quá hạn
-  - Reply message không đúng kiểu
-  - Không có handler trả reply
-  - Nhiều reply cho một request
-  - Late reply sau khi gateway timeout
-  - Xử lý exception trong reply flow
-  - Request-reply qua hệ thống bất đồng bộ
-  - Phân biệt request-reply với event notification
-- level1: Remote procedure invocation
+  - Request-Reply Pattern Pairing Requests with Responses
+  - Message Correlation in Request-Reply
+  - Temporary Reply Channels
+  - Explicit Reply Channels
+  - Reply Timeouts and Expiration Handling
+  - Unexpected Reply Message Types
+  - When No Handler Produces a Reply
+  - Multiple Replies for a Single Request
+  - Late Replies After Gateway Timeout
+  - Handling Exceptions in Reply Flows
+  - Request-Reply Across Asynchronous Systems
+  - Distinguishing Request-Reply from Event Notification
+- level1: Remote Procedure Invocation
   level2:
-  - Remote Procedure Invocation trong integration flow
-  - Đóng gói lời gọi từ xa thành message
-  - Gateway và remote adapter
-  - Timeout mạng và timeout xử lý
-  - Retry lời gọi từ xa
-  - Idempotency của remote operation
-  - Contract của request và reply
-  - Versioning endpoint từ xa
-  - Bảo vệ dữ liệu và credential
-  - Circuit breaker ở ranh giới gọi từ xa
-  - Phân biệt RPC với message-driven interaction
-- level1: Message broker
+  - Remote Procedure Invocation in Integration Flows
+  - Wrapping Remote Calls as Messages
+  - Gateways and Remote Adapters
+  - Network Timeouts vs. Processing Timeouts
+  - Retrying Remote Calls
+  - Idempotency of Remote Operations
+  - Request and Reply Contracts
+  - Versioning Remote Endpoints
+  - Protecting Data and Credentials
+  - Circuit Breakers at Remote Call Boundaries
+  - Distinguishing RPC from Message-Driven Interaction
+- level1: Message Broker
   level2:
-  - Message Channel nội bộ và broker channel
-  - Publish và consume qua broker
-  - Durable message và queue semantics
-  - Acknowledgement và redelivery
-  - Partition hoặc consumer group
-  - Message ordering trong broker
-  - Correlation khi qua broker
-  - Header mapping qua broker
-  - Dead-letter queue và retry topic
-  - Transaction giữa broker và ứng dụng
-  - Khác biệt broker semantics với Spring Integration channel
-- level1: Channel adapter
+  - In-Memory Channels vs. Broker-Backed Channels
+  - Publishing and Consuming via a Broker
+  - Durable Messages and Queue Semantics
+  - Acknowledgement and Redelivery
+  - Partitions and Consumer Groups
+  - Message Ordering in Brokers
+  - Correlation Across Brokers
+  - Header Mapping Across Brokers
+  - Dead-Letter Queues and Retry Topics
+  - Transactions Between Brokers and Applications
+  - Broker Semantics vs. Spring Integration Channel Semantics
+- level1: Channel Adapter
   level2:
-  - Channel Adapter nối hệ thống ngoài với message flow
-  - Inbound channel adapter
-  - Outbound channel adapter
-  - Adapter chuyển đổi payload và header
-  - Polling adapter và lịch đọc
-  - Event-driven adapter
-  - Adapter error channel
-  - Retry ở adapter boundary
-  - Backpressure và giới hạn tốc độ
-  - Idempotency khi adapter redeliver
-  - Theo dõi nguồn và đích của adapter
-  - Phân biệt adapter với gateway và service activator
+  - Channel Adapters Connecting External Systems to Message Flows
+  - Inbound Channel Adapters
+  - Outbound Channel Adapters
+  - Adapters Converting Payloads and Headers
+  - Polling Adapters and Poll Schedules
+  - Event-Driven Adapters
+  - Adapter Error Channels
+  - Retries at Adapter Boundaries
+  - Backpressure and Rate Limiting
+  - Idempotency During Adapter Redeliveries
+  - Monitoring Adapter Sources and Destinations
+  - Distinguishing Adapters from Gateways and Service Activators
 - level1: Bridge
   level2:
-  - Message Bridge nối hai channel tương thích
-  - Bridge giữa channel nội bộ và channel khác
-  - Giữ payload, headers và message identity
-  - Bridge không biến đổi message
-  - Bridge với output channel
-  - Bridge để tách subflow
-  - Bridge giữa sync và async channel
-  - Bridge qua queue và thay đổi semantics
-  - Bridge error propagation
-  - Đo độ trễ do bridge
-  - Tránh tạo bridge vòng
-  - Kiểm thử bridge không làm mất message
-- level1: Wire tap
+  - Message Bridge Connecting Two Compatible Channels
+  - Bridging In-Memory Channels and External Channels
+  - Preserving Payload, Headers, and Message Identity
+  - Bridging Without Transforming Messages
+  - Bridges with Output Channels
+  - Using Bridges to Decouple Subflows
+  - Bridging Sync and Async Channels
+  - Bridging via Queues and Semantic Changes
+  - Bridge Error Propagation
+  - Measuring Latency Introduced by Bridges
+  - Avoiding Circular Bridges
+  - Testing Bridges for Zero Message Loss
+- level1: Wire Tap
   level2:
-  - Wire Tap quan sát message mà không đổi flow chính
-  - Tap channel và tap endpoint
-  - Tap đồng bộ và bất đồng bộ
-  - Wire tap để audit hoặc debug
-  - Không để tap làm chậm flow chính
-  - Lỗi ở tap và ảnh hưởng đến flow
-  - Lọc message trước khi tap
-  - Ẩn payload nhạy cảm trong tap
-  - Tap nhiều điểm trong flow
-  - Gỡ wire tap debug khỏi production
-  - Kiểm thử tap không thay đổi kết quả chính
-- level1: Message logger
+  - Wire Tap Observing Messages Without Altering the Main Flow
+  - Tap Channels and Tap Endpoints
+  - Synchronous and Asynchronous Tapping
+  - Using Wire Tap for Auditing or Debugging
+  - Preventing Taps from Slowing Down the Main Flow
+  - Tap Failures and Their Impact on the Flow
+  - Filtering Messages Before Tapping
+  - Masking Sensitive Payloads in Taps
+  - Tapping Multiple Points in a Flow
+  - Removing Debug Wire Taps in Production
+  - Testing That Taps Do Not Alter Main Flow Outcomes
+- level1: Message Logger
   level2:
-  - Logging handler và ghi nhận message
-  - Log payload hay chỉ metadata
-  - Message history để theo dõi flow
-  - Correlation ID trong log
-  - Log level và chi phí tạo log
-  - Lọc hoặc che dữ liệu nhạy cảm
-  - Log exception và failed message
-  - Không dùng log làm cơ chế giao tiếp
-  - Structured logging cho integration flow
-  - Giới hạn message log trong production
-  - Đối chiếu log với metric và trace
-- level1: Control bus
+  - Logging Handlers and Recording Messages
+  - Logging Payloads vs. Metadata Only
+  - Message History for Flow Tracking
+  - Correlation IDs in Logs
+  - Log Levels and Logging Overhead
+  - Filtering or Redacting Sensitive Data
+  - Logging Exceptions and Failed Messages
+  - Avoiding Logs as a Communication Mechanism
+  - Structured Logging for Integration Flows
+  - Limiting Message Logging in Production
+  - Correlating Logs with Metrics and Traces
+- level1: Control Bus
   level2:
-  - Control Bus điều khiển endpoint bằng message
-  - Gửi lệnh lifecycle qua control channel
-  - Start, stop và pause flow
-  - Đọc trạng thái endpoint
-  - Quyền truy cập control bus
-  - Rủi ro thực thi expression điều khiển
-  - Audit lệnh vận hành
-  - Điều khiển một flow đang có message
-  - Xử lý lệnh không hợp lệ
-  - Control bus trong vận hành nhiều instance
-  - Phân biệt control bus với business message
-- level1: Error channel
+  - Control Bus Managing Endpoints via Messages
+  - Sending Lifecycle Commands via the Control Channel
+  - Starting, Stopping, and Pausing Flows
+  - Querying Endpoint Status
+  - Control Bus Access Control
+  - Risks of Executing Control Expressions
+  - Auditing Operational Commands
+  - Controlling Flows with In-Flight Messages
+  - Handling Invalid Control Commands
+  - Control Bus in Multi-Instance Operations
+  - Distinguishing Control Bus Messages from Business Messages
+- level1: Error Channel
   level2:
-  - Error Channel nhận ErrorMessage
-  - MessagingException và failedMessage
-  - Định tuyến lỗi theo loại exception
-  - Flow xử lý lỗi riêng
-  - Default error channel và global behavior
-  - Local error channel của endpoint
-  - Error channel khi message bất đồng bộ
-  - Rethrow exception sau khi xử lý
-  - Quarantine message lỗi
-  - Retry advice và error channel
-  - Không làm mất payload gốc của lỗi
-  - Theo dõi lỗi không tạo vòng error flow
-- level1: Dead letter
+  - Error Channel Receiving ErrorMessages
+  - MessagingException and failedMessage
+  - Routing Errors by Exception Type
+  - Dedicated Error-Handling Flows
+  - Default Error Channel and Global Behavior
+  - Endpoint-Local Error Channels
+  - Error Channels in Asynchronous Flows
+  - Rethrowing Exceptions After Handling
+  - Quarantining Failed Messages
+  - Retry Advice and Error Channels
+  - Preserving the Original Payload on Errors
+  - Monitoring Errors Without Creating Error Loops
+- level1: Dead Letter
   level2:
-  - Dead Letter Channel giữ message không xử lý được
-  - Điều kiện đưa message vào dead letter
-  - Retry trước khi chuyển dead letter
-  - Lưu original message và exception
-  - Đặt dead letter channel theo flow
-  - Xử lý lại dead letter có kiểm soát
-  - Ngăn dead letter quay vòng vô hạn
-  - Quyền truy cập và dữ liệu nhạy cảm
-  - Theo dõi tuổi message trong dead letter
-  - Kết hợp dead letter với cảnh báo
-  - Phân biệt dead letter với discard
-- level1: Null channel
+  - Dead Letter Channel Holding Unprocessable Messages
+  - Conditions for Moving Messages to Dead Letter
+  - Retrying Before Moving to Dead Letter
+  - Storing the Original Message and Exception
+  - Configuring Per-Flow Dead Letter Channels
+  - Controlled Reprocessing of Dead Letters
+  - Preventing Infinite Dead-Letter Loops
+  - Access Control and Sensitive Data in Dead Letters
+  - Monitoring Message Age in Dead-Letter Queues
+  - Combining Dead Letters with Alerting
+  - Distinguishing Dead Letter from Discard
+- level1: Null Channel
   level2:
-  - Null Channel loại bỏ message có chủ đích
-  - Khi discard output là hành vi hợp lệ
-  - Dùng null channel cho one-way flow
-  - Phân biệt null channel với mất message
-  - Quan sát message trước khi discard
-  - Không dùng null channel để che lỗi
-  - Kiểm tra flow kết thúc tại null channel
-  - Chọn discard channel khi cần audit
+  - Null Channel Intentionally Discarding Messages
+  - When Discarding Output Is Valid Behavior
+  - Using Null Channel for One-Way Flows
+  - Distinguishing Null Channel from Message Loss
+  - Observing Messages Before Discarding
+  - Avoiding Null Channel to Hide Errors
+  - Testing Flows Terminating at a Null Channel
+  - Choosing a Discard Channel When Auditing Is Needed
 - level1: Priority
   level2:
-  - Priority Channel sắp xếp message theo mức ưu tiên
-  - Priority header và comparator
-  - Ưu tiên cao làm message khác chờ lâu
-  - Tie-breaker khi cùng priority
-  - Queue capacity của priority channel
-  - Không để priority starvation
-  - Priority trong flow đồng bộ và bất đồng bộ
-  - Đảm bảo priority được truyền đúng
-  - Retry message có giữ priority không?
-  - Kiểm thử nhiều mức ưu tiên
-  - Phân biệt priority với deadline
-- level1: Transactional messaging
+  - Priority Channel Ordering Messages by Priority
+  - Priority Header and Comparators
+  - High Priority Causing Long Waits for Other Messages
+  - Tie-Breakers for Equal Priorities
+  - Queue Capacity of a Priority Channel
+  - Preventing Priority Starvation
+  - Priority in Synchronous vs. Asynchronous Flows
+  - Ensuring Priority Headers Propagate Correctly
+  - Do Retried Messages Retain Priority?
+  - Testing Multiple Priority Levels
+  - Distinguishing Priority from Deadlines
+- level1: Transactional Messaging
   level2:
-  - Transactional Channel và transaction boundary
-  - Message send trong transaction
-  - Message receive và transaction
-  - Transaction Synchronization trong flow
-  - Commit, rollback và redelivery
-  - Transaction propagation qua service activator
-  - Transactional resource và message channel
-  - Giao dịch local và distributed transaction
-  - Outbox như cách tách business transaction khỏi transport
-  - Không giả định SMTP hoặc HTTP rollback được
-  - Kiểm thử transaction với message flow
-  - Bằng chứng khi transaction commit thành công
+  - Transactional Channels and Transaction Boundaries
+  - Sending Messages Within a Transaction
+  - Receiving Messages and Transactions
+  - Transaction Synchronization in Flows
+  - Commit, Rollback, and Redelivery
+  - Transaction Propagation Through Service Activators
+  - Transactional Resources and Message Channels
+  - Local Transactions vs. Distributed Transactions
+  - Outbox Pattern to Decouple Business Transactions from Transport
+  - Never Assuming SMTP or HTTP Can Roll Back
+  - Testing Transactions with Message Flows
+  - Evidence of Successful Transaction Commits
 - level1: Retry
   level2:
-  - Retry advice cho message handler
-  - Retry theo exception type
-  - Số lần thử và backoff
-  - Stateful retry theo message identity
-  - Stateless retry và mỗi lần redelivery
-  - Recovery callback sau khi retry hết
-  - Retry context và thông tin chẩn đoán
-  - Retry cùng transaction
-  - Retry không idempotent gây side effect lặp
-  - Retry kết hợp error channel
-  - Giới hạn retry để tránh bão tải
-  - Kiểm thử thành công sau retry và thất bại cuối cùng
-- level1: Circuit breaker
+  - Retry Advice for Message Handlers
+  - Retrying by Exception Type
+  - Attempt Counts and Backoff Strategies
+  - Stateful Retry by Message Identity
+  - Stateless Retry on Each Redelivery
+  - Recovery Callbacks After Retries Are Exhausted
+  - Retry Context and Diagnostic Information
+  - Retrying Within Transactions
+  - Non-Idempotent Retries Causing Repeated Side Effects
+  - Combining Retry with Error Channels
+  - Limiting Retries to Prevent Retry Storms
+  - Testing Eventual Success and Final Failure After Retries
+- level1: Circuit Breaker
   level2:
-  - Circuit breaker bảo vệ flow gọi dependency
-  - Closed, open và half-open state
-  - Điều kiện mở circuit
-  - Fallback khi circuit mở
-  - Timeout và lỗi làm tăng failure count
-  - Reset circuit và thời gian chờ
-  - Circuit breaker theo endpoint hoặc tenant
-  - Không retry vô hạn khi circuit đã mở
-  - Theo dõi trạng thái circuit
-  - Kiểm thử dependency chậm và dependency lỗi
-  - Phân biệt circuit breaker với filter
-- level1: Rate limiter
+  - Circuit Breaker Protecting Dependency Calls in Flows
+  - Closed, Open, and Half-Open States
+  - Conditions for Opening the Circuit
+  - Fallback When the Circuit Is Open
+  - Timeouts and Errors Incrementing Failure Counts
+  - Resetting the Circuit and Wait Durations
+  - Per-Endpoint and Per-Tenant Circuit Breakers
+  - Avoiding Infinite Retries When the Circuit Is Open
+  - Monitoring Circuit State
+  - Testing Slow and Failing Dependencies
+  - Distinguishing Circuit Breaker from Filter
+- level1: Rate Limiter
   level2:
-  - Rate Limiter giới hạn tốc độ message
-  - Giới hạn theo flow, tenant hoặc endpoint
-  - Token bucket và fixed window
-  - Message bị chặn, trì hoãn hoặc loại bỏ
-  - Rate limit ở trước hay sau router
-  - Kết hợp rate limiter với retry
-  - Backpressure và rate limiting khác nhau thế nào?
-  - Tính công bằng giữa nhiều producer
-  - Theo dõi số message bị giới hạn
-  - Cấu hình động và nhất quán nhiều instance
-  - Kiểm thử burst và sustained load
+  - Rate Limiter Controlling Message Throughput
+  - Limiting by Flow, Tenant, or Endpoint
+  - Token Bucket and Fixed Window Algorithms
+  - Blocking, Delaying, or Dropping Messages
+  - Applying Rate Limits Before vs. After Routing
+  - Combining Rate Limiters with Retries
+  - How Backpressure Differs from Rate Limiting
+  - Fairness Across Multiple Producers
+  - Monitoring Throttled Messages
+  - Dynamic Configuration and Multi-Instance Consistency
+  - Testing Burst and Sustained Loads
 - level1: Delay
   level2:
-  - Delayer trì hoãn message trong một khoảng thời gian
-  - Delay period cố định và động
-  - Delay group và message identity
-  - Release message sau khi hết thời gian
-  - Persistence của delayed message
-  - Restart khi message đang chờ
-  - Timeout hoặc lỗi trong delayed flow
-  - Múi giờ và thời gian tuyệt đối
-  - Delay kết hợp retry hoặc scheduler
-  - Không dùng delay để che race condition
-  - Kiểm thử thời gian bằng clock kiểm soát
+  - Delayer Holding Messages for a Specified Duration
+  - Fixed and Dynamic Delay Periods
+  - Delay Groups and Message Identity
+  - Releasing Messages After the Delay Expires
+  - Persistence of Delayed Messages
+  - Handling Restarts While Messages Are Delayed
+  - Timeouts or Errors in Delayed Flows
+  - Time Zones and Absolute Scheduling Times
+  - Combining Delay with Retries or Schedulers
+  - Never Using Delays to Mask Race Conditions
+  - Testing Time Behavior with a Controlled Clock
 - level1: Barrier
   level2:
-  - Barrier chờ message đạt điều kiện đồng bộ
-  - Correlation key cho barrier
-  - Barrier message và trigger message
-  - Timeout khi điều kiện không đủ
-  - Barrier state và persistence
-  - Release một lần khi đủ tín hiệu
-  - Duplicate trigger và duplicate barrier
-  - Xử lý message đến sai thứ tự
-  - Barrier trong flow phân tán
-  - Phân biệt barrier với aggregator
-- level1: Resequencer nâng cao
+  - Barrier Waiting for Messages to Meet Synchronization Conditions
+  - Correlation Keys for Barriers
+  - Barrier Messages and Trigger Messages
+  - Timeouts When Synchronization Conditions Are Unmet
+  - Barrier State and Persistence
+  - Releasing Once When All Signals Arrive
+  - Duplicate Triggers and Duplicate Barrier Messages
+  - Handling Out-of-Order Messages
+  - Barriers in Distributed Flows
+  - Distinguishing Barrier from Aggregator
+- level1: Advanced Resequencer
   level2:
-  - Sequence number sinh từ nguồn nào
-  - Sequence size biết trước hay suy ra
-  - Sequence group hết hạn
-  - Xử lý sequence bị thiếu vĩnh viễn
-  - Duplicate và conflicting sequence
-  - Late arrival sau khi group hoàn tất
-  - Bộ nhớ của các group đang chờ
-  - Kiểm tra thứ tự đầu ra
-  - Ranh giới sequence qua retry
-  - Theo dõi group chưa hoàn thành
-- level1: Audit và observability
+  - Where Sequence Numbers Originate
+  - Known vs. Inferred Sequence Sizes
+  - Expiring Sequence Groups
+  - Handling Permanently Missing Sequences
+  - Duplicate and Conflicting Sequence Numbers
+  - Late Arrivals After Group Completion
+  - Memory Footprint of Pending Groups
+  - Verifying Output Ordering
+  - Sequence Boundaries Across Retries
+  - Monitoring Incomplete Groups
+- level1: Audit and Observability
   level2:
-  - Audit message vào và ra khỏi flow
-  - Message history và vị trí endpoint
-  - Trace context qua channel
-  - Metric cho từng pattern
-  - Đo queue depth và thời gian chờ
-  - Đo số message bị filter hoặc discard
-  - Theo dõi group của aggregator
-  - Theo dõi retry, dead letter và recovery
-  - Ghi version của flow hoặc route
-  - Che payload khi audit
-  - Liên kết log, metric và trace bằng correlation ID
-  - Xác định điểm mất message trong flow
-- level1: Kiểm thử pattern
+  - Auditing Messages Entering and Leaving Flows
+  - Message History and Endpoint Locations
+  - Trace Context Propagation Across Channels
+  - Metrics for Each Pattern
+  - Measuring Queue Depth and Wait Times
+  - Counting Filtered and Discarded Messages
+  - Monitoring Aggregator Groups
+  - Monitoring Retries, Dead Letters, and Recovery
+  - Recording Flow and Route Versions
+  - Masking Payloads During Auditing
+  - Correlating Logs, Metrics, and Traces via Correlation ID
+  - Pinpointing Message Loss in Flows
+- level1: Testing Patterns
   level2:
-  - Kiểm thử từng pattern với message tối thiểu
-  - Kiểm thử payload và headers
-  - Kiểm thử flow tuyến tính
-  - Kiểm thử router theo từng route
-  - Kiểm thử splitter và aggregator theo correlation
-  - Kiểm thử reply timeout và late reply
-  - Kiểm thử duplicate và idempotency
-  - Kiểm thử retry, recovery và dead letter
-  - Kiểm thử thứ tự với resequencer
-  - Kiểm thử bất đồng bộ không dùng sleep tùy ý
-  - Kiểm thử channel đầy và send timeout
-  - Kiểm thử restart với message đang chờ
-- level1: Lỗi thường gặp
+  - Testing Each Pattern with Minimal Messages
+  - Testing Payloads and Headers
+  - Testing Linear Flows
+  - Testing Routers Route by Route
+  - Testing Splitters and Aggregators by Correlation
+  - Testing Reply Timeouts and Late Replies
+  - Testing Duplicates and Idempotency
+  - Testing Retries, Recovery, and Dead Letters
+  - Testing Ordering with Resequencer
+  - Testing Asynchronous Flows Without Arbitrary Sleeps
+  - Testing Full Channels and Send Timeouts
+  - Testing Restarts with Pending Messages
+- level1: Common Pitfalls
   level2:
-  - Dùng router thay cho business orchestration quá lớn
-  - Đặt logic nghiệp vụ trong expression
-  - Dùng publish-subscribe nhưng cần durable delivery
-  - Aggregator thiếu correlation hoặc release strategy
-  - Splitter không truyền sequence metadata
-  - Retry tác dụng phụ nhưng không có idempotency
-  - Discard message mà không có audit
-  - Error flow tự tạo vòng lặp
-  - Wire tap làm chậm hoặc lộ dữ liệu
-  - Queue channel đầy nhưng không có policy
-  - Gateway timeout nhưng reply vẫn tạo side effect
-  - Bridge che mất ranh giới giao tiếp thực sự
-  - Dùng pattern để che một hợp đồng message chưa rõ
+  - Using Routers for Oversized Business Orchestration
+  - Embedding Business Logic in Expressions
+  - Using Publish-Subscribe When Durable Delivery Is Required
+  - Aggregators Missing Correlation or Release Strategies
+  - Splitters Omitting Sequence Metadata
+  - Retrying Side Effects Without Idempotency
+  - Discarding Messages Without Auditing
+  - Error Flows Creating Infinite Loops
+  - Wire Taps Causing Latency or Data Leaks
+  - Full Queue Channels Without Overflow Policies
+  - Gateway Timeouts Where Replies Still Trigger Side Effects
+  - Bridges Obscuring True Communication Boundaries
+  - Using Patterns to Mask an Unclear Message Contract

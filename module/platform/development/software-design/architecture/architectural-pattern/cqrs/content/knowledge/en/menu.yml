@@ -1,0 +1,298 @@
+menu:
+- level1: Overview
+  level2:
+  - What CQRS Is and the Meaning of Command Query Responsibility Segregation
+  - Why a Single Shared Model Struggles to Serve Both Reads and Writes
+  - Commands, Queries, Write Models, and Read Models in One Big Picture
+  - 'Order Flow: From Business Request to Displayed Result'
+  - Distinguishing Authoritative Data from Projected Read Data
+  - Benefits, Costs, and Problems CQRS Does Not Solve on Its Own
+  - 'Core Terminology: Handler, Aggregate, Projection, and Consistency'
+  - Prerequisites and Learning Path from Simple to Distributed CQRS
+- level1: Foundations
+  level2:
+  - Separating Commands and Queries at the Method Level with Command Query Separation
+  - 'From CQS to CQRS: Differences in Scope and Responsibility'
+  - Comparing CRUD and CQRS on the Same Business Problem
+  - Distinguishing Intent-Expressing Commands from Fact-Recording Events
+  - Distinguishing Domain Models, Persistence Models, and Data Transfer Models
+  - CQRS with Layered, Hexagonal, and Clean Architecture
+  - Relationship Between CQRS, Domain-Driven Design, and Event-Driven Architecture
+  - Distinguishing CQRS from Database Replication, Caching, and Reporting Databases
+- level1: Applicability
+  level2:
+  - Identifying Domains with Complex Write Rules and Distinct Read Needs
+  - Evaluating Read/Write Ratios Along with Latency and Data Freshness Requirements
+  - Defining Adoption Boundaries by Business Domain and Bounded Context
+  - Combining CQRS in One Part of the System with CRUD Elsewhere
+  - When Standard CRUD and Query Optimization Are Already Sufficient
+  - Evaluating Team Capability, Infrastructure Cost, and Operational Overhead
+  - Setting Success Criteria and Complexity Limits Before Adoption
+  - Recording Architecture Decisions with Alternatives and Revisit Conditions
+- level1: Architectural Variants
+  level2:
+  - Separating Read and Write Models Within One Process and Shared Database
+  - Separating Models with Dedicated Tables or Schemas in the Same Database
+  - Separating Read and Write Stores with Data Synchronization Mechanisms
+  - Synchronous vs. Asynchronous Command Processing
+  - In-Transaction vs. Post-Transaction Read Model Updates
+  - CQRS in Modular Monoliths and in Microservices
+  - Combining Relational Databases, Document Stores, and Search Engines by Need
+  - Comparing Fault Isolation, Scalability, and Consistency Across Variants
+  - Choosing the Minimal Viable Variant and Planning an Upgrade Path
+- level1: Write Model
+  level2:
+  - Designing the Write Model Around Business Behavior and Rules
+  - Entities, Value Objects, and Identifiers in the Write Model
+  - Aggregates and Consistency Protection Boundaries
+  - Defining Invariants and Valid State Transitions
+  - Designing Explicit Behaviors Instead of Arbitrary Property Mutations
+  - Role of Domain Services When a Rule Does Not Belong to One Entity
+  - Repositories and Write Data Access Boundaries
+  - Validating Business Decisions Against Authoritative Data
+  - Distinguishing Domain Models from ORM Entities and API Contracts
+  - Choosing a Simple Write Model When the Domain Does Not Need Full DDD
+- level1: Command Design
+  level2:
+  - Naming Commands After Business Intent Instead of Generic Updates
+  - Designing Minimal Input Data and Command Immutability
+  - Distinguishing Syntactic Validation, Authorization, and Business Rule Checks
+  - Propagating Actor Identity and Request Context Reliably
+  - Command Identifiers, Idempotency Keys, and Request Validity Scopes
+  - Expected Version to Detect Commands Based on Stale Data
+  - 'Designing Command Results: Identifier, Version, and Execution Status'
+  - Distinguishing Command Acceptance, Write Completion, and Read Readiness
+  - Designing Business Errors, Conflict Errors, and Retryable Errors
+  - Single Commands, Batch Commands, and Transaction Boundaries for Each
+- level1: Command Handling
+  level2:
+  - Handling Flow from Command Receipt to Loading, Mutating, and Saving the Write Model
+  - Responsibilities of a Command Handler and Keeping Handlers Testable
+  - Direct Handler Invocation, Mediators, and Command Buses
+  - Cross-Cutting Pipelines for Validation, Authorization, and Telemetry
+  - Placing Transaction Boundaries Around a Single Command Execution
+  - Raising Domain Events and Translating Them to Integration Events When Needed
+  - Classifying Failures Before Transaction, Inside Transaction, and After Commit
+  - Handling Caller Timeouts When the Command May Have Succeeded
+  - Timeouts, Request Cancellation, and Command Retry Semantics
+- level1: Read Model
+  level2:
+  - Designing Read Models from Screens and Data Consumption Needs
+  - Projections, Read Models, and Materialized Views
+  - Denormalizing Data to Reduce Joins and Read-Time Processing
+  - One Write Model Serving Multiple Specialized Read Models
+  - Designing Detail, List, Summary, and Search Read Data
+  - Boundary Between Display Calculations and Write-Side Business Decisions
+  - Choosing Identifiers, Indexes, and Storage Structures for Read Models
+  - Handling Inserts, Updates, Deletes, and Related Data in Projections
+  - Storing Versions and Update Watermarks to Assess Data Freshness
+  - Ownership, Rebuildability, and Limits of Each Read Model
+- level1: Query Design
+  level2:
+  - Designing Query Objects, Query Handlers, and Read-Only Results
+  - Mapping Results to DTOs Instead of Returning Domain Entities Directly
+  - Filtering, Sorting, and Pagination with Deterministic Ordering
+  - Comparing Offset-Based and Cursor-Based Pagination
+  - Detail, Aggregation, and Search Queries Across Read Models
+  - Avoiding N+1 Queries, Over-Fetching, and Unnecessary Joins
+  - 'Multi-Source Queries: Merging Results and Tolerating Varying Freshness'
+  - Designing Caching and Appropriate Invalidation Mechanisms
+  - Handling Empty Results, Unprojected State, and Deleted Data
+  - Ensuring Queries Do Not Mutate Business State
+- level1: Transactions and Concurrency
+  level2:
+  - ACID Transaction Scope on the Write Side and Conditions to Protect
+  - Updating Read Models in the Same Transaction with a Shared Database
+  - Optimistic Concurrency Control with Versioning and Compare-and-Set
+  - Pessimistic Locking and When Operations Must Be Serialized
+  - Preventing Lost Updates and Re-Evaluating Business Rules After Conflicts
+  - Database Constraints to Enforce Uniqueness and Validity
+  - Handling Contention in Inventory Reservation, Booking, and Balance Deduction
+  - Limits of Isolation Levels and the Write Skew Anomaly
+  - Preventing Duplicate Command Processing Within the Same Transaction Boundary
+  - Multi-Aggregate Boundaries and Choosing Transactions vs. Multi-Step Processes
+- level1: Data Synchronization
+  level2:
+  - Choosing Direct Updates, Events, or Change Data Capture (CDC)
+  - The Dual-Write Problem When Both Saving Data and Publishing Messages
+  - 'Transactional Outbox: Saving Business Changes and Event Records Atomically'
+  - Reading the Outbox via Polling vs. CDC
+  - Designing Events with Sufficient Data for Projection Builders
+  - Updating Read Models from Business Events vs. Raw Data Changes
+  - Synchronizing Projection Records and Processing Checkpoints in the Right Transaction
+  - Seeding Initial Data from Snapshots and Resuming the Change Stream
+  - Synchronizing Deletes, Tombstones, and Related Data Changes
+  - Reconciling Read Models Against the Authoritative Source and Repairing Drift
+- level1: Reliable Messaging
+  level2:
+  - At-Most-Once, At-Least-Once, and the Limits of Exactly-Once Delivery
+  - Designing Idempotent Consumers to Tolerate Duplicate Messages
+  - Inbox Pattern and Recording Processed Messages Alongside Data Changes
+  - Ordering Guarantees Scoped by Entity, Key, and Partition
+  - Detecting Late, Out-of-Order, or Missing-Version Events
+  - Message Acknowledgment and Handling Crashes Between Commit and Ack
+  - Backoff Retries, Retry Limits, and Error Classification
+  - Dead-Letter Queues, Poison Messages, and Replay Procedures
+  - Load Shedding, Buffer Limits, and Backpressure
+  - Limits of Broker Guarantees for Side Effects Outside the Broker
+- level1: Consistency
+  level2:
+  - Strong Consistency and Eventual Consistency Across CQRS Variants
+  - Modeling Lag from Successful Write to Updated Read Data
+  - Read-Your-Writes Semantics and Guarantee Scopes
+  - Using Versions or Watermark Tokens to Wait for Read Models to Catch Up
+  - Temporary Routing to the Authoritative Source and Its Limits
+  - Preventing Write Decisions Based Solely on Stale Projected Data
+  - Consistency When a Single Query Combines Multiple Projections
+  - Designing Behavior When Sync Halts, Exceeds Lag Thresholds, or Disconnects
+  - Choosing Consistency Levels Based on the Risk of Each Business Operation
+- level1: User Interaction
+  level2:
+  - Designing Command APIs by Business Action and Query APIs by Read Need
+  - Mapping Command States to Synchronous and Asynchronous HTTP Responses
+  - Returning Operation IDs and Providing Status Queries for Background Commands
+  - Distinguishing Accepted, Processing, Write Completed, and Display Updated
+  - Optimistic UI Updates and Rollback When a Command Is Rejected
+  - Waiting for Fresh Data via Polling, Server-Sent Events, or WebSocket
+  - Handling Duplicate Submissions, Page Reloads, and Dropped Connections During Commands
+  - Communicating Stale Data, Conflicts, and Business Errors in User-Friendly Terms
+- level1: Data Contracts
+  level2:
+  - Distinguishing Command, Query, Domain Event, and Integration Event Contracts
+  - Message Identifiers, Timestamps, Producers, and Schema Versions
+  - Correlation IDs and Causation IDs for Tracing Processing Chains
+  - Backward-Compatible Changes and Multi-Version Rollout Procedures
+  - Fat State-Carrying Events vs. Delta Events
+  - Semantics of Missing, Null, and Default Values During Schema Evolution
+  - Upcasting Old Events and Prerequisites for Rebuilding Projections
+  - Versioning Read Models and Running Old/New Projections in Parallel
+  - Contract Ownership and Preventing Direct Coupling to Internal Schemas
+- level1: Cross-Domain Workflows
+  level2:
+  - Bounded Context Boundaries and Data Ownership Across Domains
+  - Coordinating Commands and Events Across Multiple Services or Modules
+  - Distinguishing Local Transactions from Distributed Business Workflows
+  - Sagas and Process Managers in Multi-Step Flows
+  - Comparing Centralized Orchestration and Event-Driven Choreography
+  - Compensating Actions, Timeouts, and Handling Late Results
+  - Designing Retryability and Idempotency for Each Workflow Step
+  - Aggregating Cross-Domain Read Data Without Creating a Shared Write Store
+  - Distinguishing CQRS from Saga and Avoiding System-Wide Overreach
+- level1: CQRS and Event Sourcing
+  level2:
+  - 'Separating Two Decisions: Read/Write Models and State Storage'
+  - CQRS with a Current-State Database
+  - CQRS Combined with an Event Store as the Authoritative Source
+  - Flow of Loading History, Rehydrating Aggregates, Executing Commands, and Appending Events
+  - Concurrency Control When Appending Events to a Stream Using Expected Version
+  - Distinguishing Query Projections from Snapshots for Loading the Write Model
+  - Rebuilding Projections from Full History and Determinism Requirements
+  - Replay Limitations When History Is Missing, Truncated, or Never Recorded
+  - Preventing Projection Replays from Re-Triggering Business Side Effects
+  - Evaluating Additional Costs and Adopting Event Sourcing Only Where Justified
+- level1: Security
+  level2:
+  - Authorizing Commands by Action and Business Rules
+  - Authorizing Queries by Record, Attribute, and Data Scope
+  - Separating Credentials and Privileges Between Read and Write Stores
+  - Preventing Actor Spoofing and Request Context Tampering
+  - Multi-Tenancy Data Isolation Across the Entire Pipeline
+  - Controlling Sensitive Data in Events, Projections, and Caches
+  - Applying Permission Changes to Already Materialized Read Data
+  - Audit Logging and Binding Identity to Command Execution
+  - Deleting or Anonymizing Data Across Replicas and Replay Constraints
+- level1: Java and Spring
+  level2:
+  - Packaging by Business Feature with Separated Command and Query Flows
+  - Modeling Commands, Queries, and DTOs with Java Records
+  - Designing Handler Interfaces and Command Routing Without Framework Lock-In
+  - Write Side with Spring Data JPA and Optimistic Locking via @Version
+  - Read Side with JDBC or DTO Projections Tailored to Query Needs
+  - Placing @Transactional at Proper Boundaries and Recognizing Self-Invocation Proxy Pitfalls
+  - In-Process Events, @TransactionalEventListener, and Post-Commit Limitations
+  - Implementing Outbox, Relay, and Consumer Instead of Assuming Guaranteed Event Delivery
+  - Mapping Business Errors, Conflicts, and Idempotency Keys in REST APIs
+  - Choosing Kafka, RabbitMQ, or In-Process Messaging Based on Real Requirements
+  - Evaluating CQRS/Event Sourcing Libraries by Guarantees and Lock-In
+- level1: Testing
+  level2:
+  - Testing Write Model Behavior and Business Invariants
+  - Testing Command Handlers for Acceptance and Rejection Cases
+  - Testing Queries, Projections, and DTO Mappings
+  - Integration Testing Transactions, Locks, and Database Constraints
+  - Testing Duplicate Commands, Duplicate Messages, and Crash Recovery
+  - Testing Ordering, Missing Events, Late Events, and Replays
+  - Testing Outbox Atomicity and Projection-with-Checkpoint Atomicity
+  - Testing Asynchronous Flows with Bounded Polling Instead of Fixed Sleeps
+  - Contract Testing and Data Compatibility Across Versions
+  - End-to-End Testing Across Both Successful Writes and Converged Read Data
+  - Load, Network Fault, and Component Failure Testing with Testcontainers When Appropriate
+- level1: Performance
+  level2:
+  - Measuring Write Throughput, Query Latency, and Projection Lag Separately
+  - Analyzing Execution Plans and Designing Indexes for Each Read Model
+  - Choosing Denormalization Levels Based on Read Cost vs. Write Amplification
+  - Batching Projection Updates and Trading Off Latency vs. Throughput
+  - Scaling Handlers, Consumers, and Data Stores Independently
+  - Choosing Partition Keys and Handling Hotspots on a Single Entity
+  - Caching Overhead, Invalidation, and Post-Write Data Freshness
+  - Resource Limits and Preventing Reads from Starving Writes on Shared Infrastructure
+  - Estimating Capacity, Storage Cost, and Projection Rebuild Speed
+- level1: Observability
+  level2:
+  - Tracing a Request End-to-End from Command to Read Model
+  - Correlating Logs, Metrics, and Traces via Command and Message IDs
+  - Measuring Command Acceptance, Rejection, Conflict, and Retry Rates
+  - Measuring Outbox Lag, Queue Depth, and Consumer Lag
+  - Distinguishing Time Lag, Version Offset, and Stuck Data
+  - Tracking Projection Failures, Dead-Letter Queues, and Reconciliation Drift
+  - Defining Service Level Objectives for Writes, Reads, and Data Freshness
+  - Designing Liveness, Readiness, and Sync Health Checks
+  - Building Actionable Alerts Tied to Business Impact and Runbooks
+- level1: Operations and Recovery
+  level2:
+  - Deploying Write Model, Event, and Read Model Changes in Safe Order
+  - Bootstrapping New Projections from Baseline Data and Catching Up to Live Streams
+  - Rebuilding Projections in Parallel and Cutting Over After Reconciliation
+  - Recovering After Broker or Read Store Outages
+  - Handling Outbox Backlogs and Prolonged Consumer Lag
+  - Quarantining Poison Messages, Fixing Root Causes, and Controlled Replay
+  - Backing Up Authoritative Sources, Active Messages, and Processing Checkpoints
+  - Data Retention Policies and Limits on Historical Recovery
+  - Disaster Recovery with RPO and RTO Targets
+  - Rolling Back Deployments When Two Model or Contract Versions Coexist
+  - Managing Data Repair Jobs and Re-Verifying Affected Projections
+- level1: System Migration
+  level2:
+  - Auditing Existing CRUD Flows and Selecting a Pilot Business Flow
+  - Separating Read DTOs and Write Behaviors Before Splitting Databases
+  - Introducing Command Handlers and Query Handlers into an Existing System
+  - Adding Outbox or CDC Without Introducing Synchronization Gaps
+  - Backfilling Baseline Data and Defining the Cutover Point to Live Changes
+  - Running Shadow Queries and Comparing New Read Models Against Legacy Results
+  - Shifting Traffic Gradually with Feature Flags and Defining Rollback Triggers
+  - Preventing Competing Write Paths While Old and New Run Side by Side
+  - Measuring Post-Migration Outcomes and Decommissioning Obsolete Components
+- level1: Capstone Practice
+  level2:
+  - Orders with a Behavioral Write Model and Dedicated Summary Screens
+  - Reserving Inventory Under Concurrent Load with Authoritative Quantity Checks
+  - Bookings with Version Conflicts and Duplicate Command Submissions
+  - Product Catalog with an Asynchronously Updated Search Store
+  - Payment Flow with Indeterminate Processing Outcomes and Reconciliation
+  - Building a Minimal Shared-Database Variant and Comparing Against CRUD
+  - Adding a Dedicated Read Store, Outbox, and Idempotent Consumer
+  - Experimenting with Stale Data, Delivery Failures, and Projection Recovery
+  - Upgrading Contracts and Switching Projections While the System Is Live
+  - Evaluating Each Option by Correctness, Latency, and Operational Cost
+- level1: Design Review
+  level2:
+  - Spotting Merely Renamed CRUD Classes Without Separating Model Responsibilities
+  - Spotting Premature Database Splitting or Microservices Extraction
+  - Detecting Write Rules Leaking into Non-Authoritative Read Models
+  - Detecting Dual Writes, Lost Events, and False Assumptions of Exactly-Once Processing
+  - Detecting Event Contracts Coupled to Internal Schemas or Lacking Data for Replay
+  - Detecting Bloated Handlers, Circular Call Chains, and Buses Obscuring Control Flow
+  - Evaluating CQRS When Queries Are Slow but Business Logic Is Simple
+  - Reviewing Data Freshness, Recoverability, and Post-Write User Experience
+  - Decision Checklist to Keep, Simplify, or Expand CQRS

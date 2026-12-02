@@ -1,401 +1,401 @@
 menu:
-- level1: Bức tranh tổng thể
+- level1: Big Picture
   level2:
-  - Spring Expression Language (SpEL) là gì và giải quyết bài toán nào
-  - Biểu thức, ngữ cảnh đánh giá và kết quả đánh giá liên hệ với nhau
-  - Đặt SpEL bên cạnh Java code, placeholder cấu hình và template expression
-  - Những nơi Spring dùng SpEL trong hệ sinh thái
-  - Giá trị của việc tách biểu thức khỏi mã Java cố định
-  - Khả năng đọc, khả năng kiểm tra và rủi ro khi biểu thức thay đổi
-  - Giới hạn của SpEL so với ngôn ngữ lập trình đầy đủ
-  - Lộ trình học từ cú pháp cơ bản đến tích hợp an toàn
-- level1: Kiến trúc SpEL
+  - What Spring Expression Language (SpEL) Is and What It Solves
+  - How Expressions, Evaluation Contexts, and Results Connect
+  - SpEL Alongside Java Code, Property Placeholders, and Templates
+  - Where Spring Uses SpEL Across the Ecosystem
+  - Value of Decoupling Expressions from Hardcoded Java Code
+  - Readability, Testability, and Risks When Expressions Change
+  - Limitations of SpEL Compared to a Full Programming Language
+  - Learning Path from Basic Syntax to Safe Integration
+- level1: SpEL Architecture
   level2:
-  - Parser, expression tree và quá trình phân tích cú pháp
-  - Expression object và lời gọi getValue
-  - EvaluationContext và dữ liệu mà biểu thức được phép nhìn thấy
-  - Root object, active context object và biến biểu thức
-  - PropertyAccessor, MethodResolver và ConstructorResolver
-  - TypeLocator, TypeConverter và OperatorOverloader
-  - StandardEvaluationContext với đầy đủ khả năng mở rộng
-  - SimpleEvaluationContext với bề mặt thao tác giới hạn
-  - Chuỗi xử lý từ văn bản biểu thức đến giá trị cuối cùng
-- level1: Khởi tạo parser
+  - Parser, Expression Tree (AST), and Parsing
+  - The Expression Object and getValue Calls
+  - EvaluationContext and Controlling Expression Visibility
+  - Root Object, Active Context Object, and Expression Variables
+  - PropertyAccessor, MethodResolver, and ConstructorResolver
+  - TypeLocator, TypeConverter, and OperatorOverloader
+  - StandardEvaluationContext with Full Extensibility
+  - SimpleEvaluationContext with a Restricted Evaluation Surface
+  - End-to-End Pipeline from Expression String to Final Value
+- level1: Parser Setup
   level2:
-  - SpelExpressionParser và cách tạo expression
-  - Đọc một biểu thức từ chuỗi với parser
-  - ParserContext cho template expression
-  - TemplateParserContext và phần văn bản bao quanh biểu thức
-  - Định dạng biểu thức trong chuỗi cấu hình
-  - Lỗi parse và vị trí lỗi trong biểu thức
-  - SpringEL compiler mode và ParserConfiguration
-  - Auto grow null references và auto grow collections
-  - Đánh đổi giữa linh hoạt, chẩn đoán lỗi và hiệu năng khi cấu hình parser
-- level1: Cú pháp cơ bản
+  - SpelExpressionParser and Creating Expressions
+  - Parsing an Expression from a String
+  - ParserContext for Template Expressions
+  - TemplateParserContext and Surrounding Literal Text
+  - Expression Delimiters in Configuration Strings
+  - Parse Errors and Error Positions in Expressions
+  - SpEL Compiler Modes and SpelParserConfiguration
+  - Auto-Growing Null References and Collections
+  - Trade-offs Among Flexibility, Diagnostics, and Performance in Parser Config
+- level1: Core Syntax
   level2:
-  - Biểu thức nguyên tử và giá trị trả về
-  - Chuỗi ký tự, dấu nháy đơn và dấu nháy kép
-  - Khoảng trắng và cách đọc token trong SpEL
-  - Dấu chấm phẩy, dấu ngoặc và cấu trúc lồng nhau
-  - Toán tử truy cập property và method
-  - Biểu thức lồng trong biểu thức lớn
-  - Thứ tự phân tích cú pháp và nhóm bằng dấu ngoặc
-  - Phân biệt văn bản nguyên bản với phần được SpEL đánh giá
-- level1: Literal
+  - Atomic Expressions and Return Values
+  - String Literals, Single Quotes, and Double Quotes
+  - Whitespace and Tokenization in SpEL
+  - Punctuation, Parentheses, and Nested Structures
+  - Property and Method Access Operators
+  - Nesting Subexpressions Within Larger Expressions
+  - Operator Precedence and Grouping with Parentheses
+  - Distinguishing Literal Text from Evaluated SpEL Segments
+- level1: Literals
   level2:
-  - Literal null, Boolean, số nguyên và số thực
-  - Literal số thập phân và các kiểu số được suy ra
-  - Literal chuỗi và ký tự đặc biệt
-  - Literal số mũ và giá trị lớn
-  - Literal mảng, list và map
-  - Literal inline collection và kiểu phần tử
-  - Literal không thay đổi với dữ liệu đầu vào
-  - Kiểm tra kiểu runtime của giá trị literal
-- level1: Toán tử số học
+  - Null, Boolean, Integer, and Floating-Point Literals
+  - Decimal Literals and Inferred Numeric Types
+  - String Literals and Escaped Characters
+  - Scientific Notation and Large Numeric Literals
+  - Array, List, and Map Literals
+  - Inline Collection Literals and Element Types
+  - Constant Literals vs. Input-Dependent Values
+  - Inspecting Runtime Types of Literal Values
+- level1: Arithmetic Operators
   level2:
-  - Phép cộng, trừ, nhân và chia
-  - Phép chia lấy dư và số mũ
-  - Thứ tự ưu tiên của các toán tử số học
-  - Chuyển đổi kiểu khi hai toán hạng khác nhau
-  - Số nguyên, số thực và kết quả phép tính
-  - Phép toán với null và trường hợp biểu thức lỗi
-  - Giới hạn độ chính xác và khả năng tràn số
-  - Dùng ngoặc để làm rõ ý định của biểu thức số học
-- level1: Toán tử so sánh
+  - Addition, Subtraction, Multiplication, and Division
+  - Modulus and Exponentiation Operators
+  - Precedence of Arithmetic Operators
+  - Type Promotion Across Mixed Operand Types
+  - Integer vs. Floating-Point Arithmetic Results
+  - Arithmetic with null and Error Cases
+  - Precision Limits and Numeric Overflow
+  - Using Parentheses to Clarify Arithmetic Intent
+- level1: Relational Operators
   level2:
-  - Phép bằng và khác trong SpEL
-  - So sánh lớn hơn, nhỏ hơn và các biến thể có bằng
-  - Semantics so sánh null với giá trị khác
-  - So sánh chuỗi, số và các kiểu có thể chuyển đổi
-  - Phân biệt so sánh giá trị với so sánh identity
-  - Toán tử instanceof và kiểm tra kiểu
-  - Toán tử matches với biểu thức chính quy
-  - Toán tử between và cách diễn đạt khoảng giá trị
-- level1: Toán tử logic
+  - Equality and Inequality Operators in SpEL
+  - Greater-Than, Less-Than, and Inclusive Comparisons
+  - Null Comparison Semantics
+  - Comparing Strings, Numbers, and Comparable Types
+  - Value Equality vs. Identity Comparison
+  - The instanceof Operator for Type Checks
+  - The matches Operator with Regular Expressions
+  - The between Operator and Expressing Value Ranges
+- level1: Logical Operators
   level2:
-  - AND, OR và NOT trong SpEL
-  - Dạng ký hiệu chữ và dạng ký hiệu toán tử logic
-  - Thứ tự ưu tiên giữa NOT, AND và OR
-  - Short-circuit và ảnh hưởng đến mục tiêu ở vế sau
-  - Biểu thức Boolean có giá trị null
-  - Phân nhóm điều kiện dài bằng dấu ngoặc
-  - Tránh lặp điều kiện và điều kiện phủ định khó đọc
-  - Kiểm tra bảng chân trị của biểu thức logic
-- level1: Toán tử gán
+  - AND, OR, and NOT in SpEL
+  - Alphabetic Keywords vs. Symbolic Logical Operators
+  - Precedence Among NOT, AND, and OR
+  - Short-Circuit Evaluation and Side Effects on Right-Hand Operands
+  - Boolean Expressions Involving null Values
+  - Grouping Long Conditions with Parentheses
+  - Avoiding Redundant Conditions and Hard-to-Read Negations
+  - Verifying Truth Tables of Logical Expressions
+- level1: Assignment Operators
   level2:
-  - Gán giá trị trong một expression
-  - Toán tử gán và tác dụng phụ lên object đích
-  - Gán property đơn và property lồng nhau
-  - Điều kiện để property có thể ghi
-  - Phân biệt gán trong SpEL với bind dữ liệu của framework
-  - Nguy cơ làm thay đổi trạng thái qua biểu thức
-  - Giới hạn gán trong SimpleEvaluationContext
-  - Chỉ cho phép gán khi hợp đồng ngữ cảnh xác nhận rõ
-- level1: Toán tử điều kiện
+  - Assigning Values Within an Expression
+  - The Assignment Operator and Target Object Mutation
+  - Assigning Simple and Nested Properties
+  - Requirements for a Property to Be Writable
+  - SpEL Assignment vs. Framework Data Binding
+  - Risks of Mutating Application State via Expressions
+  - Assignment Restrictions in SimpleEvaluationContext
+  - Allowing Assignment Only Under Explicit Context Contracts
+- level1: Conditional Operators
   level2:
-  - Toán tử ba ngôi và nhánh đúng hoặc sai
-  - Toán tử Elvis cho giá trị mặc định
-  - Khác biệt giữa Elvis và điều kiện ba ngôi đầy đủ
-  - Elvis với chuỗi rỗng, null và giá trị false
-  - Lồng toán tử điều kiện và cách giữ khả năng đọc
-  - Phân biệt giá trị mặc định với xử lý lỗi
-  - Kiểm thử tất cả nhánh của biểu thức điều kiện
-  - Chuyển điều kiện phức tạp về mã Java khi biểu thức mất rõ ràng
-- level1: Truy cập property
+  - The Ternary Operator for True and False Branches
+  - The Elvis Operator for Default Values
+  - Elvis Operator vs. Full Ternary Expressions
+  - Elvis Behavior with Empty Strings, null, and false
+  - Nesting Conditionals While Preserving Readability
+  - Default Values vs. Error Handling
+  - Testing Every Branch of Conditional Expressions
+  - Moving Complex Conditionals to Java When Expressions Lose Clarity
+- level1: Property Access
   level2:
-  - Truy cập property qua getter theo JavaBean convention
-  - Truy cập field và các property được expose
-  - Property lồng nhau bằng chuỗi dấu chấm
-  - Property của root object và object trung gian
-  - Property không tồn tại và lỗi đánh giá
-  - Property null giữa đường dẫn truy cập
-  - Null-safe navigation bằng toán tử ?.
-  - Indexer null-safe ?.[] và các dạng null-safe liên quan
-  - Kiểm soát property được truy cập qua PropertyAccessor
-- level1: Gọi method
+  - Accessing Properties via JavaBean Getters
+  - Field Access and Exposed Properties
+  - Nested Property Navigation with Dot Notation
+  - Properties on Root and Intermediate Objects
+  - Missing Properties and Evaluation Errors
+  - Null Intermediate Properties Along a Path
+  - Null-Safe Navigation with the ?. Operator
+  - Null-Safe Indexing ?.[] and Related Safe-Navigation Forms
+  - Controlling Accessible Properties via PropertyAccessor
+- level1: Method Invocation
   level2:
-  - Gọi method không tham số và có tham số
-  - Method overload và lựa chọn chữ ký phù hợp
-  - Truyền literal, property và expression làm đối số
-  - Varargs và chuyển đổi đối số
-  - Method trên root object, property object và collection
-  - Gọi method tĩnh qua type reference
-  - Method không tồn tại hoặc không thể truy cập
-  - MethodResolver và cách giới hạn method được phép gọi
-  - Rủi ro tác dụng phụ khi gọi method từ biểu thức
-- level1: Indexer
+  - Invoking Zero-Argument and Parameterized Methods
+  - Overloaded Methods and Signature Resolution
+  - Passing Literals, Properties, and Subexpressions as Arguments
+  - Varargs and Argument Type Conversion
+  - Methods on Root Objects, Nested Objects, and Collections
+  - Invoking Static Methods via Type References
+  - Missing or Inaccessible Methods
+  - MethodResolver and Restricting Callable Methods
+  - Side-Effect Risks When Invoking Methods from Expressions
+- level1: Indexing
   level2:
-  - Indexer trên mảng và list
-  - Indexer trên map theo key
-  - Indexer trên string và chuỗi ký tự
-  - Indexer trên object có accessor tương ứng
-  - Biểu thức chỉ số và giá trị được tính động
-  - Chỉ số âm, chỉ số vượt giới hạn và lỗi đánh giá
-  - Indexer cho collection có thể null
-  - Null-safe collection selection và index access
-  - Chọn indexer hay property theo mô hình dữ liệu
-- level1: Mảng và collection inline
+  - Indexing Arrays and Lists
+  - Indexing Maps by Key
+  - Indexing Strings by Character Position
+  - Indexing Custom Objects with IndexAccessors
+  - Dynamic Index Expressions
+  - Negative Indices, Out-of-Bounds Access, and Errors
+  - Indexing Nullable Collections
+  - Null-Safe Collection Selection and Index Access
+  - Choosing Indexing vs. Property Access by Data Model
+- level1: Inline Arrays and Collections
   level2:
-  - Tạo mảng inline trong SpEL
-  - Tạo list inline và danh sách lồng nhau
-  - Tạo map inline với key và value
-  - List và map rỗng
-  - Kiểu phần tử của inline collection
-  - Collection literal cố định và biểu thức động
-  - Inline list được tối ưu thành constant collection khi có thể
-  - Truy cập phần tử sau khi tạo collection
-  - Giới hạn kích thước và dữ liệu do người dùng cung cấp
-- level1: Selection collection
+  - Creating Inline Arrays in SpEL
+  - Creating Inline Lists and Nested Lists
+  - Creating Inline Maps with Keys and Values
+  - Empty Inline Lists and Maps
+  - Element Types of Inline Collections
+  - Constant Collection Literals vs. Dynamic Expressions
+  - Optimization of Constant Inline Lists
+  - Accessing Elements Immediately After Inline Creation
+  - Bounding Size and User-Supplied Collection Data
+- level1: Collection Selection
   level2:
-  - Collection selection .?[selectionExpression]
-  - 'Lọc phần tử theo điều kiện trên #this'
-  - 'Biến #this trong ngữ cảnh selection'
-  - Selection trả về list kết quả
-  - First selection .^[] và last selection .$[]
-  - Phân biệt selection thường với first hoặc last selection
-  - Selection trên list, map và collection khác nhau
-  - Null-safe selection ?.[]
-  - Chi phí duyệt collection và kiểm soát dữ liệu lớn
-- level1: Projection collection
+  - Collection Selection with .?[selectionExpression]
+  - 'Filtering Elements Using Conditions on #this'
+  - 'The #this Variable Inside Selection Context'
+  - Selection Returning a Filtered Result List
+  - First Match .^[] and Last Match .$[] Selection
+  - Full Selection vs. First and Last Selection
+  - Selection Across Lists, Maps, and Other Collections
+  - Null-Safe Selection with ?.[...]
+  - Iteration Cost and Bounding Large Collections
+- level1: Collection Projection
   level2:
-  - Collection projection .![projectionExpression]
-  - 'Biến #this trong projection'
-  - Chuyển collection object thành collection giá trị
-  - Projection trên property lồng nhau
-  - Projection kết hợp với selection
-  - Projection trên map và hình dạng kết quả
-  - Null-safe projection ?.!
-  - Phân biệt projection với mapping trong mã Java
-  - Giữ kiểu kết quả và thứ tự phần tử sau projection
-- level1: Collection operations
+  - Collection Projection with .![projectionExpression]
+  - 'The #this Variable Inside Projection'
+  - Transforming Object Collections into Value Lists
+  - Projecting Nested Properties
+  - Combining Projection with Selection
+  - Projecting Maps and Resulting Element Shapes
+  - Null-Safe Projection with ?.!
+  - SpEL Projection vs. Java Stream Mapping
+  - Result Types and Element Order After Projection
+- level1: Collection Operations
   level2:
-  - Kết hợp selection và projection trong một biểu thức
-  - Truy cập size, empty và các thuộc tính collection
-  - Truy vấn phần tử đầu, cuối và phần tử thỏa điều kiện
-  - Collection lồng nhau và nhiều tầng xử lý
-  - Thao tác với map entry, key và value
-  - Giữ thứ tự khi lọc và chiếu collection
-  - Phân biệt collection mutable với kết quả chỉ đọc
-  - Tránh biểu thức collection quá dài và khó kiểm thử
-- level1: Bean reference
+  - Chaining Selection and Projection in One Expression
+  - Accessing size, empty, and Collection Properties
+  - Querying First, Last, and Matching Elements
+  - Nested Collections and Multi-Stage Processing
+  - Working with Map Entries, Keys, and Values
+  - Preserving Order When Filtering and Projecting
+  - Mutable Collections vs. Read-Only Result Views
+  - Avoiding Overly Long, Untestable Collection Expressions
+- level1: Bean References
   level2:
-  - Tham chiếu bean bằng @beanName
-  - Tham chiếu bean trong ApplicationContext
-  - BeanFactoryResolver và cơ chế phân giải bean
-  - Bean name có ký tự đặc biệt và cú pháp tham chiếu
-  - Gọi method trên bean được tham chiếu
-  - Truy cập property của bean Spring
-  - Tham chiếu bean trong annotation và cấu hình
-  - Không expose bean ngoài phạm vi biểu thức cần thiết
-  - Rủi ro khi expression có quyền gọi bean tùy ý
-- level1: Type reference
+  - Referencing Beans with @beanName
+  - Resolving Beans from ApplicationContext
+  - BeanFactoryResolver and Bean Resolution Mechanics
+  - Bean Names with Special Characters and Reference Syntax
+  - Invoking Methods on Referenced Beans
+  - Accessing Properties on Spring Beans
+  - Bean References in Annotations and Configuration
+  - Limiting Exposed Beans to the Minimum Necessary Scope
+  - Risks of Allowing Expressions to Invoke Arbitrary Beans
+- level1: Type References
   level2:
-  - Toán tử T(Type) trong SpEL
-  - Tham chiếu java.lang tự động
-  - Tham chiếu kiểu đầy đủ package
-  - Gọi method static qua type reference
-  - Truy cập hằng static
-  - Toán tử instanceof kết hợp với type reference
-  - TypeLocator và package import
-  - Giới hạn type được phép tham chiếu
-  - Rủi ro thực thi code khi cho phép type tùy ý
-- level1: Constructor
+  - The T(Type) Operator in SpEL
+  - Automatic Resolution of java.lang Types
+  - Fully Qualified Package Type References
+  - Calling Static Methods via Type References
+  - Accessing Static Constants
+  - Combining instanceof with Type References
+  - TypeLocator and Registered Package Prefixes
+  - Restricting Allowed Type References
+  - Code Execution Risks from Unrestricted Type Access
+- level1: Constructors
   level2:
-  - Toán tử new trong SpEL
-  - Khởi tạo kiểu bằng tên đầy đủ
-  - Khởi tạo object với constructor arguments
-  - Khởi tạo mảng và kiểu collection
-  - ConstructorResolver và việc chọn constructor
-  - Kiểu không có constructor phù hợp
-  - Giới hạn constructor trong SimpleEvaluationContext
-  - Không dùng new thay cho việc kiểm soát dependency
-  - Đánh giá rủi ro khi expression tạo object hoặc tài nguyên
+  - The new Operator in SpEL
+  - Instantiating Types by Fully Qualified Name
+  - Instantiating Objects with Constructor Arguments
+  - Constructing Arrays and Collection Types
+  - ConstructorResolver and Constructor Selection
+  - Handling Types Without a Matching Constructor
+  - Constructor Restrictions in SimpleEvaluationContext
+  - Avoiding new as a Substitute for Managed Dependencies
+  - Assessing Risks of Object and Resource Creation in Expressions
 - level1: Variables
   level2:
-  - Khai báo và đọc biến trong EvaluationContext
-  - 'setVariable và cú pháp #variable'
-  - Biến có giá trị null
-  - Biến dùng chung giữa nhiều phần của expression
-  - Biến trong selection và projection
-  - Biến truyền từ context của ứng dụng
-  - Phân biệt biến SpEL với property của root object
-  - Quản lý vòng đời và khả năng thay đổi của biến
-  - Không đưa dữ liệu bí mật vào context nếu biểu thức không cần
-- level1: Root và this
+  - Declaring and Reading Variables in EvaluationContext
+  - 'setVariable and the #variable Syntax'
+  - Variables Holding null Values
+  - Sharing Variables Across Expression Subparts
+  - Variables Inside Selection and Projection
+  - Passing Variables from Application Context
+  - SpEL Variables vs. Root Object Properties
+  - Managing Variable Lifecycle and Mutability
+  - Keeping Secrets Out of Context When Expressions Do Not Need Them
+- level1: 'Root and #this'
   level2:
-  - Root object trong StandardEvaluationContext
-  - '#root và object gốc của phép đánh giá'
-  - '#this và object hiện tại trong scope'
-  - Thay đổi active context object trong collection expression
-  - Root object với property và method resolution
-  - 'Tránh nhầm #this với #root'
-  - Root object null và chiến lược xử lý
-  - Thiết kế root object nhỏ theo mục tiêu biểu thức
-  - Kiểm thử expression với root object giả lập
+  - The Root Object in EvaluationContext
+  - '#root and the Evaluation Root Object'
+  - '#this and the Current In-Scope Object'
+  - Changing the Active Context Object in Collection Expressions
+  - Property and Method Resolution Against the Root Object
+  - 'Avoiding Confusion Between #this and #root'
+  - Handling a Null Root Object
+  - Designing Focused Root Objects for Expression Goals
+  - Testing Expressions with Mock Root Objects
 - level1: Functions
   level2:
-  - Đăng ký hàm Java vào EvaluationContext
-  - Method static dùng làm function
-  - 'Cú pháp gọi function bằng #functionName'
-  - Truyền tham số cho function
-  - Function kết hợp với biến và collection
-  - Kiểm soát danh sách function được expose
-  - Khác biệt giữa function và method của root object
-  - Chữ ký function, chuyển đổi kiểu và lỗi đánh giá
-  - Tránh function có tác dụng phụ hoặc truy cập tài nguyên ngoài ý muốn
-- level1: Type conversion
+  - Registering Java Methods as Functions in EvaluationContext
+  - Using Static Methods as SpEL Functions
+  - 'Calling Functions with #functionName Syntax'
+  - Passing Arguments to Functions
+  - Combining Functions with Variables and Collections
+  - Controlling the Exposed Function Allowlist
+  - Registered Functions vs. Root Object Methods
+  - Function Signatures, Type Conversion, and Evaluation Errors
+  - Avoiding Functions with Unintended Side Effects or Resource Access
+- level1: Type Conversion
   level2:
-  - TypeConverter trong quá trình đánh giá
-  - ConversionService và tích hợp chuyển đổi kiểu của Spring
-  - Chuyển chuỗi thành số, Boolean và enum
-  - Chuyển collection hoặc map theo yêu cầu kiểu
-  - Chuyển đổi khi gán property
-  - Custom converter và phạm vi áp dụng
-  - Conversion error và thông tin chẩn đoán
-  - Phân biệt conversion với validation
-  - Giới hạn implicit conversion để tránh kết quả bất ngờ
+  - TypeConverter During Expression Evaluation
+  - Integrating Spring's ConversionService
+  - Converting Strings to Numbers, Booleans, and Enums
+  - Converting Collections and Maps to Target Types
+  - Type Conversion During Property Assignment
+  - Custom Converters and Registration Scope
+  - Conversion Errors and Diagnostic Context
+  - Distinguishing Type Conversion from Validation
+  - Limiting Implicit Conversions to Avoid Surprising Results
 - level1: EvaluationContext
   level2:
-  - StandardEvaluationContext và khả năng mở rộng
-  - SimpleEvaluationContext và bề mặt an toàn hơn
-  - Root object, variables và bean resolver trong context
-  - Đăng ký PropertyAccessor, MethodResolver và ConstructorResolver
-  - TypeLocator, TypeConverter và operator overloader
-  - Read-only và read-write data binding
-  - Xây context theo từng use case thay vì dùng context toàn quyền
-  - Tái sử dụng context và nguy cơ state bị giữ lại
-  - Kiểm tra quyền truy cập trước khi đưa expression vào runtime
-- level1: Data binding
+  - StandardEvaluationContext and Full Customization
+  - SimpleEvaluationContext and Its Safer Surface
+  - Root Object, Variables, and Bean Resolvers in Context
+  - Registering PropertyAccessors, MethodResolvers, and ConstructorResolvers
+  - Configuring TypeLocator, TypeConverter, and OperatorOverloader
+  - Read-Only vs. Read-Write Data Binding Contexts
+  - Building Purpose-Scoped Contexts Instead of Full-Privilege Defaults
+  - Reusing Contexts and Risks of Retained State
+  - Auditing Context Permissions Before Runtime Evaluation
+- level1: Data Binding
   level2:
-  - SpEL trong binding property của object
-  - Read-only data binding và dữ liệu nguồn
-  - Read-write data binding và cập nhật object
-  - DataBinder và vai trò của SpEL trong quá trình bind
-  - Nested path và property accessor
-  - Auto-grow nested paths và collection
-  - Lỗi bind, conversion và validation cần tách biệt
-  - Giới hạn property được phép ghi
-  - Kiểm thử binding với dữ liệu thiếu, null và sai kiểu
-- level1: Template expression
+  - SpEL in Object Property Binding
+  - Read-Only Data Binding Against Source Objects
+  - Read-Write Data Binding and Updating Objects
+  - DataBinder vs. SpEL's Role in Binding
+  - Nested Paths and Property Accessors
+  - Auto-Growing Nested Paths and Collections
+  - Separating Binding, Conversion, and Validation Errors
+  - Restricting Writable Properties
+  - Testing Binding with Missing, Null, and Mistyped Data
+- level1: Template Expressions
   level2:
-  - Phân biệt expression thuần với template expression
-  - ParserContext và delimiter của template
-  - Trộn văn bản cố định với biểu thức động
-  - Chuỗi kết quả khi có nhiều đoạn expression
-  - Template không có expression và hành vi tương ứng
-  - Escape delimiter và văn bản chứa ký hiệu đặc biệt
-  - SpEL template trong message, annotation và cấu hình
-  - Kiểm soát dữ liệu được chèn vào chuỗi kết quả
-  - Không nhầm SpEL template với Thymeleaf hoặc JSP EL
-- level1: Spring annotation
+  - Plain Expressions vs. Template Expressions
+  - ParserContext and Template Delimiters
+  - Mixing Static Text with Dynamic Expressions
+  - Concatenating Results Across Multiple Expression Blocks
+  - Templates Without Embedded Expressions
+  - Escaping Delimiters and Special Characters
+  - SpEL Templates in Messages, Annotations, and Configuration
+  - Sanitizing Data Interpolated into Template Output
+  - SpEL Templates vs. Thymeleaf and JSP EL
+- level1: Spring Annotations
   level2:
-  - SpEL trong @Value
-  - SpEL trong điều kiện cấu hình và thuộc tính bean
-  - SpEL trong @Cacheable, @CachePut và @CacheEvict
-  - SpEL trong @PreAuthorize và các annotation bảo mật
-  - SpEL trong @EventListener condition
-  - SpEL trong @Scheduled và giá trị cấu hình
-  - SpEL trong test annotation và kiểm tra context
-  - Method parameter names và metadata phục vụ expression
-  - Xác định EvaluationContext do từng module Spring cung cấp
-- level1: Bean definition
+  - SpEL in @Value
+  - SpEL in Conditional Configuration and Bean Attributes
+  - SpEL in @Cacheable, @CachePut, and @CacheEvict
+  - SpEL in @PreAuthorize and Security Annotations
+  - SpEL in @EventListener Conditions
+  - SpEL in @Scheduled and Configuration Attributes
+  - SpEL in Test Annotations and Context Assertions
+  - Method Parameter Names and Metadata for Expressions
+  - Identifying the EvaluationContext Provided by Each Spring Module
+- level1: Bean Definitions
   level2:
-  - SpEL trong XML bean definition
-  - SpEL trong thuộc tính constructor và property
-  - SpEL trong Java configuration
-  - SpEL trong @Bean method và giá trị khởi tạo
-  - Tham chiếu bean trong cấu hình
-  - Thứ tự khởi tạo bean và expression evaluation
-  - Vòng phụ thuộc khi expression tham chiếu bean khác
-  - Đọc cấu hình từ environment và system property
-  - Giới hạn expression trong cấu hình để giữ hệ thống dễ hiểu
-- level1: Compiler
+  - SpEL in XML Bean Definitions
+  - SpEL in Constructor Arguments and Property Elements
+  - SpEL in Java Configuration
+  - SpEL in @Bean Methods and Initializer Values
+  - Referencing Beans in Configuration Expressions
+  - Bean Initialization Order and Expression Evaluation
+  - Circular Dependencies from Cross-Bean Expressions
+  - Reading Environment and System Properties
+  - Keeping Configuration Expressions Simple and Maintainable
+- level1: SpEL Compiler
   level2:
-  - SpEL expression compiler là gì
-  - Interpreter mode, immediate mode và mixed mode
-  - ParserConfiguration và compiler mode
-  - Điều kiện để expression có thể biên dịch
-  - Expression không hỗ trợ compiler và fallback
-  - Hiệu năng warm-up và chi phí biên dịch
-  - Thay đổi kiểu runtime ảnh hưởng compiled expression
-  - Đo đạc trước khi bật compiler
-  - Kiểm thử tương đương giữa interpreted và compiled expression
-- level1: Security
+  - What the SpEL Expression Compiler Is
+  - Interpreter, Immediate, and Mixed Compiler Modes
+  - SpelParserConfiguration and Compiler Mode Settings
+  - Requirements for an Expression to Be Compilable
+  - Unsupported Expressions and Interpreter Fallback
+  - Warm-Up Performance and Compilation Cost
+  - How Runtime Type Changes Affect Compiled Expressions
+  - Benchmarking Before Enabling Compilation
+  - Testing Equivalence Between Interpreted and Compiled Execution
+- level1: SpEL Security
   level2:
-  - Đe dọa khi đánh giá expression từ dữ liệu không tin cậy
-  - Phân biệt expression authored bởi nhà phát triển với expression do người dùng nhập
-  - Giới hạn root object, property accessor và resolver
-  - Chặn type reference, constructor và method nguy hiểm
-  - Không expose ApplicationContext toàn bộ cho expression
-  - SimpleEvaluationContext như một lựa chọn giới hạn quyền
-  - Kiểm tra độ dài, cú pháp và tài nguyên của expression
-  - Không dùng parse thành công làm bằng chứng an toàn
-  - Thiết kế allowlist và kiểm thử các trường hợp vượt quyền
-- level1: Error handling
+  - Threats When Evaluating Untrusted Expression Input
+  - Developer-Authored Expressions vs. User-Supplied Expressions
+  - Restricting Root Objects, PropertyAccessors, and Resolvers
+  - Blocking Dangerous Type References, Constructors, and Methods
+  - Never Exposing the Full ApplicationContext to Expressions
+  - Using SimpleEvaluationContext to Constrain Capabilities
+  - Bounding Expression Length, Complexity, and Resource Use
+  - Why Successful Parsing Does Not Prove Safety
+  - Designing Allowlists and Testing Privilege Escalation Attempts
+- level1: Error Handling
   level2:
-  - ParseException và lỗi cú pháp
-  - EvaluationException và lỗi trong lúc đánh giá
-  - AccessException từ accessor hoặc resolver
-  - Lỗi property, method, constructor và conversion
-  - Thông tin vị trí trong expression bị lỗi
-  - Phân biệt lỗi cấu hình với lỗi dữ liệu runtime
-  - Giữ nguyên nguyên nhân khi bọc lỗi ở tầng Spring
-  - Thông báo lỗi không làm lộ dữ liệu nhạy cảm
-  - Thiết kế fallback rõ ràng thay vì nuốt lỗi expression
-- level1: Testing
+  - ParseException and Syntax Errors
+  - EvaluationException and Runtime Evaluation Failures
+  - AccessException from Accessors or Resolvers
+  - Property, Method, Constructor, and Conversion Errors
+  - Error Position Metadata in Failing Expressions
+  - Distinguishing Configuration Errors from Runtime Data Errors
+  - Preserving Root Causes When Spring Wraps Exceptions
+  - Ensuring Error Messages Do Not Leak Sensitive Data
+  - Designing Explicit Fallbacks Instead of Swallowing Errors
+- level1: Testing SpEL
   level2:
-  - Kiểm thử expression độc lập với ApplicationContext lớn
-  - Kiểm thử parser với expression hợp lệ và không hợp lệ
-  - Kiểm thử root object và variables
-  - Kiểm thử bean reference bằng context tối thiểu
-  - Kiểm thử selection, projection và null-safe navigation
-  - Kiểm thử conversion, binding và lỗi kiểu
-  - Kiểm thử cả nhánh điều kiện và trường hợp collection rỗng
-  - Kiểm thử expression dùng trong annotation của Spring
-  - Đối chiếu kết quả SpEL với logic Java tham chiếu
-  - Kiểm thử giới hạn quyền và expression không tin cậy
-- level1: Debugging
+  - Testing Expressions Independently of a Full ApplicationContext
+  - Testing the Parser with Valid and Invalid Expressions
+  - Testing Root Objects and Variables
+  - Testing Bean References with a Minimal Context
+  - Testing Selection, Projection, and Null-Safe Navigation
+  - Testing Conversion, Binding, and Type Errors
+  - Testing All Conditional Branches and Empty Collections
+  - Testing Expressions Embedded in Spring Annotations
+  - Verifying SpEL Output Against Reference Java Logic
+  - Testing Permission Boundaries and Untrusted Expressions
+- level1: Debugging SpEL
   level2:
-  - Đọc expression string và expression tree khi chẩn đoán lỗi
-  - Xác định active object tại điểm truy cập lỗi
-  - Kiểm tra tên biến, bean và function đã đăng ký
-  - Khoanh vùng property path dài bằng expression nhỏ hơn
-  - Kiểm tra kiểu runtime trước khi chọn toán tử
-  - Phân tích lỗi do resolver hoặc converter
-  - Phân biệt lỗi parse với lỗi evaluation
-  - Thu nhỏ context để phát hiện quyền truy cập dư thừa
-  - Chẩn đoán khác biệt giữa môi trường test và runtime
-- level1: Hiệu năng
+  - Inspecting Expression Strings and ASTs During Troubleshooting
+  - Identifying the Active Context Object at the Failure Point
+  - Verifying Registered Variables, Beans, and Functions
+  - Isolating Long Property Paths with Smaller Subexpressions
+  - Checking Runtime Types Before Applying Operators
+  - Diagnosing Resolver and Converter Failures
+  - Separating Parse Failures from Evaluation Failures
+  - Minimizing Contexts to Uncover Excess Permissions
+  - Diagnosing Differences Between Test and Runtime Environments
+- level1: Performance
   level2:
-  - Chi phí parse expression và thời điểm tạo parser
-  - Tái sử dụng parsed Expression khi biểu thức lặp lại
-  - Chi phí evaluation context và object graph
-  - Chi phí selection, projection và method invocation
-  - Ảnh hưởng của conversion và resolver tùy biến
-  - Expression compiler và tiêu chí đo hiệu quả
-  - Giới hạn kích thước expression và dữ liệu đầu vào
-  - Cache expression theo nguồn và vòng đời cấu hình
-  - Đo độ trễ, cấp phát và thông lượng trước khi tối ưu
-- level1: Thiết kế biểu thức
+  - Expression Parsing Cost and Parser Instantiation
+  - Reusing Parsed Expression Instances for Repeated Evaluation
+  - EvaluationContext and Object Graph Traversal Cost
+  - Cost of Selection, Projection, and Method Invocation
+  - Impact of Custom Converters and Resolvers
+  - Expression Compiler and Measuring Real Gains
+  - Bounding Expression Size and Input Collections
+  - Caching Expressions by Source and Configuration Lifecycle
+  - Measuring Latency, Allocations, and Throughput Before Optimizing
+- level1: Expression Design
   level2:
-  - Giữ expression ngắn và tập trung vào một quyết định
-  - Đặt tên biến và root property để biểu thức tự giải thích
-  - Tách logic nghiệp vụ lớn khỏi SpEL
-  - Chọn method Java thay cho chuỗi expression khó đọc
-  - Không che giấu tác dụng phụ trong expression
-  - Chuẩn hóa cách viết expression giữa các module
-  - Ghi tài liệu về context, bean và biến mà expression cần
-  - Quản lý expression như mã nguồn có phiên bản và review
-  - Thiết kế điểm thay thế khi biểu thức không còn phù hợp
-- level1: Thực hành tổng hợp
+  - Keeping Expressions Concise and Focused on One Decision
+  - Naming Variables and Root Properties for Self-Documenting Expressions
+  - Keeping Heavy Business Logic Out of SpEL
+  - Choosing Java Methods Over Unreadable Expression Chains
+  - Avoiding Hidden Side Effects in Expressions
+  - Standardizing Expression Conventions Across Modules
+  - Documenting Required Context, Beans, and Variables
+  - Versioning and Reviewing Expressions Like Source Code
+  - Designing Migration Paths When Expressions Outgrow SpEL
+- level1: Capstone Practice
   level2:
-  - Đánh giá property của root object và xử lý null-safe
-  - Lọc và chiếu danh sách object bằng selection và projection
-  - Tham chiếu bean để tính giá trị cấu hình có kiểm soát
-  - Xây expression điều kiện với Elvis và toán tử ba ngôi
-  - Dùng variable và function trong một EvaluationContext tối thiểu
-  - Bind dữ liệu chuỗi vào object qua conversion và validation
-  - Tích hợp SpEL vào @Value hoặc annotation cache
-  - Đo interpreted expression và compiled expression trên cùng dữ liệu
-  - Thiết kế allowlist cho expression do người dùng cung cấp
-  - 'Hồ sơ hoàn chỉnh: cú pháp, context, kiểm thử, bảo mật và hiệu năng'
+  - Evaluating Root Object Properties with Null-Safe Navigation
+  - Filtering and Mapping Object Lists with Selection and Projection
+  - Referencing Beans for Controlled Configuration Computation
+  - Building Conditional Expressions with Elvis and Ternary Operators
+  - Using Variables and Functions in a Minimal EvaluationContext
+  - Binding String Inputs to Objects with Conversion and Validation
+  - Integrating SpEL into @Value and Cache Annotations
+  - Benchmarking Interpreted vs. Compiled Expressions on Identical Data
+  - Designing an Allowlist for User-Supplied Expressions
+  - 'Complete Profile: Syntax, Context, Testing, Security, and Performance'

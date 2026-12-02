@@ -1,0 +1,308 @@
+menu:
+- level1: Overview
+  level2:
+  - What HikariCP Is and the Database Connection Reuse Problem
+  - Cost of Opening Physical Connections and Benefits of Pooling
+  - Distinguishing Physical Connections, Logical Handles, and DB Sessions
+  - Relationship Among App, DataSource, JDBC Driver, and Database Server
+  - 'Pool States: Active, Idle, and Pending Acquisition Requests'
+  - How HikariCP Manages Connections During a Business Request
+  - Boundaries Between HikariCP, Transaction Management, and SQL Tuning
+  - Prerequisites and Learning Path from Configuration to Operations
+  - Suitable Use Cases and Limits of a JDBC Connection Pool
+- level1: JDBC and DataSource
+  level2:
+  - Roles of DriverManager, Driver, and DataSource in JDBC
+  - Lifecycle of Connection, Statement, PreparedStatement, and ResultSet
+  - Distinguishing a Driver DataSource from HikariDataSource
+  - getConnection() and close() Semantics When Pooled
+  - Managing JDBC Resources Safely with try-with-resources
+  - Connection Ownership and Returning Connections at the Right Layer
+  - Why a Single JDBC Connection Must Never Be Shared Across Threads
+  - SQLException, SQLState, and JDBC Exception Cause Chains
+  - Boundary Between Handling JDBC Errors and Evicting Broken Connections
+- level1: Pool Initialization
+  level2:
+  - Choosing a HikariCP Version Compatible with Java and JDBC Drivers
+  - Declaring HikariCP and JDBC Driver Dependencies in Maven or Gradle
+  - Roles of HikariConfig and HikariDataSource
+  - Creating a Pool with HikariConfig and the HikariDataSource Constructor
+  - Configuring HikariDataSource Directly via Setter Methods
+  - Loading Pool Configuration from Properties and Config Files
+  - Eager vs Lazy Pool Initialization and Startup Failure Timing
+  - Managing a Shared HikariDataSource Across the Application Lifecycle
+  - Closing HikariDataSource and Releasing Background Threads
+  - 'Standalone Java Example: Create Pool, Query, Return Connection, and Close'
+- level1: Connection Configuration
+  level2:
+  - Setting jdbcUrl and JDBC Driver Connection Parameters
+  - Setting dataSourceClassName and Driver DataSource Properties
+  - Wrapping a Pre-Configured DataSource in HikariCP
+  - Choosing One Driver Config Mode and Avoiding Conflicting Properties
+  - username, password, and Credential Propagation
+  - addDataSourceProperty() vs Pool-Level Properties
+  - poolName and Naming Conventions for Multiple Pools
+  - connectionInitSql for Initializing Every New Physical Connection
+  - catalog, schema, and Default Namespace Configuration
+  - Time Units, Valid Ranges, and Interdependencies Among Settings
+  - Inspecting Effective Resolved Settings After Config Merging
+- level1: Connection Lifecycle
+  level2:
+  - From getConnection() Call to Receiving a Usable Connection Handle
+  - Creating New Physical Connections When the Pool Expands
+  - Waiting for an Available Connection When the Pool Is Busy
+  - Proxy Connection Handles and Tracking Child JDBC Resources
+  - Calling close() on a Proxy Handle and Returning It to the Pool
+  - Distinguishing Connection Return, Eviction, and Physical Close
+  - Handling Connection Failures While Checked Out to Application Code
+  - Behavior of In-Use Connections When Pool Shutdown Begins
+  - Connection Borrow Duration vs SQL Query Latency
+- level1: Internal Architecture
+  level2:
+  - 'Core Components: HikariDataSource, HikariPool, and PoolEntry'
+  - ConcurrentBag and Lock-Free Shared Connection Management
+  - Borrowing, Returning, and PoolEntry State Transitions
+  - Fast Path Execution and Minimizing Synchronization Overhead
+  - ProxyConnection, ProxyStatement, and Leak/Resource Tracking
+  - HouseKeeper Thread and Periodic Pool Maintenance Tasks
+  - Connection Creator/Closer Executors and Slow-Connect Impact
+  - Interpreting Pool Metrics Under Multi-Threaded Contention
+  - Public APIs vs Version-Specific Internal Implementation Details
+- level1: Session State
+  level2:
+  - autoCommit and Default Transaction State on Connections
+  - How readOnly Acts as a JDBC Hint and Driver Limitations
+  - transactionIsolation and Database Transaction Isolation Levels
+  - catalog, schema, and How They Affect Unqualified SQL
+  - networkTimeout and JDBC Driver Support Differences
+  - Connection State Tracked and Reset by HikariCP on Return
+  - Session Variables, Temp Tables, and State Outside Auto-Reset
+  - Risk of State Leakage Between Consecutive Connection Borrows
+  - unwrap(), isWrapperFor(), and Risks of Mutating Raw Connections
+  - Writing Stateless DB Code Independent of Prior Borrow History
+- level1: Timeouts
+  level2:
+  - Timeout Map from Application Request to Database Server
+  - connectionTimeout and Pool Acquisition Wait Limits
+  - validationTimeout and Connection Liveness Check Bounds
+  - initializationFailTimeout and Startup Failure Behavior
+  - Driver Connect Timeout vs Pool Wait Timeout
+  - Socket Read Timeout, networkTimeout, and Hung Connections
+  - Statement.setQueryTimeout() and Bounding SQL Execution
+  - Transaction Timeouts, Lock Waits, and End-to-End Request Deadlines
+  - Aligning validationTimeout, connectionTimeout, and Request SLAs
+  - Thread Interruption, Cancellation, and JDBC Blocking Limits
+  - Designing Consistent Timeout Budgets and Pinpointing Which Layer Timed Out
+- level1: Validation and Maintenance
+  level2:
+  - Validating Connections with JDBC Connection.isValid()
+  - connectionTestQuery and When a Custom Test Query Is Needed
+  - isolateInternalQueries and Isolating Internal Validation Queries
+  - Detecting Dead Connections and Replenishing the Pool
+  - maximumPoolSize and Capping Total Pool Connections
+  - minimumIdle and Maintaining Minimum Idle Connections
+  - idleTimeout and Conditions for Retiring Excess Idle Connections
+  - maxLifetime and Rotating Aging Physical Connections
+  - keepaliveTime and Periodic Probing of Idle Connections
+  - Aligning keepaliveTime and maxLifetime with Infrastructure Timeouts
+  - Idle Connection Maintenance vs In-Use Connection Handling
+  - Effects of Maintenance Cycles, Clock Jumps, and JVM GC Pauses
+- level1: Resource Leaks
+  level2:
+  - What a Connection Leak Is and Why It Exhausts the Pool
+  - leakDetectionThreshold and Long-Borrow Warning Semantics
+  - Reading Leak Stack Traces to Find the Borrow Call Site
+  - Distinguishing True Leaks from Legitimate Long Transactions
+  - Leak Detection Logging vs Actual Connection Reclamation
+  - Missing close() on Error Paths, Early Returns, and Async Flows
+  - Closing ResultSet, Statement, and Connection by Ownership
+  - Never Holding Connections During HTTP Calls, I/O, or User Waits
+  - Preventing Leaks via Code Structure and Exception-Path Tests
+  - Verifying Leak Fixes via Active Counts and Borrow Duration Metrics
+- level1: JDBC Transactions
+  level2:
+  - Transaction Boundaries vs Connection Borrow Boundaries
+  - Committing and Rolling Back with autoCommit Disabled
+  - Handling Exceptions Before Commit, During Commit, and on Rollback
+  - Ensuring Connection Return After Transaction Completion
+  - Open Transactions When close() Is Called and Cleanup Behavior
+  - Savepoints and Local Transactions on a Single Connection
+  - Impact of Long Transactions and DB Locks on Pool Occupancy
+  - Borrowing a Second Connection on One Thread and Pool Deadlock Risk
+  - Limitations of HikariCP for XA and Distributed Transactions
+  - Application Responsibility When Commit Outcome Is Ambiguous
+- level1: Spring Boot Integration
+  level2:
+  - HikariCP in Spring Boot DataSource Auto-Configuration
+  - JDBC Starters, Pool Selection Order, and Auto-Config Conditions
+  - spring.datasource.* vs spring.datasource.hikari.* Properties
+  - Mapping url vs jdbcUrl When Defining Custom DataSource Beans
+  - Declaring a HikariDataSource Bean and Spring Lifecycle Ownership
+  - Configuring Pools per Spring Profile and Environment Variables
+  - Verifying Property Precedence Across Spring Config Sources
+  - How JdbcTemplate Borrows and Returns Connections
+  - DataSourceTransactionManager, JdbcTransactionManager, and DataSourceUtils
+  - '@Transactional and Thread-Bound Connection Synchronization'
+  - Propagation.REQUIRES_NEW and Nested Connection Acquisition
+  - Health Indicators, Readiness, and Pool Shutdown on Context Close
+- level1: JPA and Hibernate
+  level2:
+  - Relationship Among EntityManager, Hibernate Session, and JDBC Connection
+  - Sharing Spring Boot's HikariDataSource with JPA
+  - When Hibernate Acquires and Releases JDBC Connections
+  - '@Transactional Boundaries and Connection Hold Duration'
+  - Slow Queries, N+1 Selects, and Pool Saturation
+  - Open EntityManager in View (OSIV) and Long-Held Connections
+  - Lazy Loading Triggering Unexpected Queries and Connection Borrows
+  - JDBC Batching, Flush Timing, and Transaction Length
+  - Result Streaming, Cursors, and Closing Underlying Resources
+  - Avoiding Duplicate Pools Across JPA and DataSource Configs
+- level1: Pool Sizing
+  level2:
+  - Why Adding More Connections Does Not Always Increase Throughput
+  - Distinguishing App Threads, DB Connections, and DB Capacity
+  - Estimating Pool Size from Throughput and Hold Time
+  - Limits of Average-Case Sizing Under Traffic Bursts
+  - Total Connection Budgeting Across Multiple App Replicas
+  - Reserving DB Connections for Admin, Batch Jobs, and Other Services
+  - Fixed-Size Pools vs Dynamic Sizing with minimumIdle
+  - Impact of Nested Transactions Holding Multiple Connections
+  - Separating Interactive Pools from Batch Pools by Latency Goals
+  - Sizing Through Load Testing Instead of Copying Blind Formulas
+- level1: Performance Optimization
+  level2:
+  - Measuring Wait Time, Usage Time, and Throughput Independently
+  - Locating Bottlenecks Across App, Pool, Network, and Database
+  - Shrinking Connection Hold Scope Within a Unit of Work
+  - Optimizing SQL and Indexes Before Increasing maximumPoolSize
+  - PreparedStatement Caching in the JDBC Driver and Database
+  - Driver Tuning for Batching, Fetch Size, and Network Transfer
+  - Java Virtual Threads and Downstream DB Connection Limits
+  - Bounding App Concurrency and Shedding Load Before Pool Exhaustion
+  - Overhead of Churning, Validating, and Replacing Connections Too Often
+  - Interpreting Pool Benchmarks Without Apples-to-Oranges Pitfalls
+- level1: Monitoring and Metrics
+  level2:
+  - 'Core Pool Gauges: Active, Idle, Total, and Pending Threads'
+  - Acquire Latency, Usage Duration, and Timeout Counters
+  - HikariCP Startup Config Logs and Shutdown Logs
+  - Using poolName to Isolate Incidents Across Multiple Pools
+  - Micrometer Integration for HikariCP Metrics in Spring Boot
+  - Exposing Metrics via Actuator and Metrics Backends
+  - Designing Dashboards for Pool Utilization, Latency, and Errors
+  - Symptom-Based Alerts Using Sustained Windows and Impact
+  - Correlating Pool Metrics with DB Queries, Locks, and Sessions
+  - Understanding Instantaneous Gauges vs Averaged Sampling Intervals
+  - Managing Metric Tags Without Exposing Connection Credentials
+- level1: Pool Management and JMX
+  level2:
+  - registerMbeans and Requirements for JMX Management
+  - HikariPoolMXBean Operations and Live Pool Counters
+  - HikariConfigMXBean and Runtime-Tunable Pool Properties
+  - Startup-Only Settings vs Runtime-Modifiable Settings
+  - softEvictConnections() for Safe Rolling Connection Replacement
+  - allowPoolSuspension, suspendPool(), and resumePool()
+  - Impact of Pool Suspension on Waiting Acquisition Threads
+  - evictConnection() for Removing a Specific Broken Connection
+  - Coordinating Runtime Config Changes Across App Replicas
+  - Securing JMX Access and Auditing Pool Admin Actions
+- level1: Multiple DataSources
+  level2:
+  - When an Application Needs Multiple HikariDataSource Instances
+  - Naming Beans, poolName, and Paired Transaction Managers
+  - Read/Write Splitting Across Separate DataSources
+  - AbstractRoutingDataSource and Target Lookup Timing
+  - Why Routing Cannot Switch DataSources Mid-Transaction
+  - 'Multi-Tenancy: Shared Pool vs Per-Tenant Pool Trade-Offs'
+  - Bounding Total Pools and DB Connections as Tenants Grow
+  - Creating, Replacing, and Closing Dynamically Provisioned Pools
+  - Isolating Errors, Metrics, and Alerts per DataSource
+  - Testing Routing Logic to Prevent Cross-DB or Cross-Tenant Leaks
+- level1: Connection Infrastructure
+  level2:
+  - JDBC Driver Differences Across Database Engines
+  - Server-Side Session Limits and Idle Timeouts
+  - Firewalls, NAT Gateways, Load Balancers, and Idle TCP Drops
+  - TCP Keepalive vs HikariCP keepaliveTime vs Test Queries
+  - Database Proxies and Two-Tier Connection Pooling
+  - Session Pooling vs Transaction Pooling and Session State
+  - PreparedStatements, Temp Tables, and Proxy Compatibility
+  - Primary/Replica Routing via Smart Drivers vs External Proxies
+  - DNS Caching, Service Endpoints, and Reconnecting After Failover
+  - Aligning Pool Config with Managed Database Operational SLAs
+- level1: Resilience and Recovery
+  level2:
+  - Application Startup When the Database Is Not Yet Ready
+  - Connection Loss While Idle vs Mid-Transaction
+  - DB Restarts, Primary Failovers, and Stale Pooled Connections
+  - Detecting Fatal SQLExceptions and Automatic Eviction
+  - Customizing Eviction with exceptionOverride and SQLExceptionOverride
+  - Distinguishing SQL Business Errors from Recoverable Connection Faults
+  - Bounded Retries with Backoff to Prevent Reconnect Storms
+  - Idempotency Requirements When Retrying Failed Transactions
+  - Load Shedding and Fail-Fast Protection for Overloaded Databases
+  - Coordinating Health Probes with Pool Recovery to Avoid Crash Loops
+  - Verifying Automatic Pool Self-Healing After Outages
+- level1: Security
+  level2:
+  - Keeping Database Passwords Out of Source Code and Public Configs
+  - Least-Privilege Database Accounts for Application Pools
+  - TLS Encryption, Certificate Verification, and Driver Security Flags
+  - Preventing Credential Leaks in jdbcUrl, Logs, and Exceptions
+  - Rotating DB Credentials and Draining Existing Physical Connections
+  - Short-Lived IAM/Auth Tokens and Refreshing Credentials for New Connects
+  - Restricting Access to JMX MBeans and Actuator Monitoring Endpoints
+  - SQL Injection Risks and Parameterized Queries in JDBC
+  - Auditing connectionInitSql and Session-State Commands
+- level1: Deployment and Runtime
+  level2:
+  - Pool Lifecycle in Long-Lived Services vs Short-Lived Jobs
+  - Connection Budgeting During Autoscaling and Rolling Deploys
+  - Mitigating Connection Storms When Many Replicas Boot Together
+  - Container CPU/Memory Limits and Impact on Maintenance Timers
+  - Clock Precision, GC Pauses, and HouseKeeper Thread Starvation Warnings
+  - Readiness Probes, Pool Warm-Up, and Initial Traffic Shifting
+  - 'Graceful Shutdown: Stop Traffic, Drain Transactions, and Close Pool'
+  - Serverless Environments and Unbounded Pool Proliferation Risks
+  - Separating Dev, Test, and Production Pool Configurations
+- level1: Testing
+  level2:
+  - Testing DataSource Consumers and Proper Resource Ownership
+  - Using Testcontainers to Test HikariCP Against Real Databases
+  - Limitations of H2 When Testing Real Driver and Server Behavior
+  - Testing Connection Acquisition, Return, and Physical Reuse
+  - Testing Pool Exhaustion and connectionTimeout Exceptions
+  - Testing Session State Reset Across Sequential Borrows
+  - Testing Rollback and Resource Cleanup on Exception Paths
+  - Simulating Network Drops, Stale Sockets, and DB Restarts
+  - Testing Credential Rotation and Pool Connection Replacement
+  - Running Steady-State, Burst, and Soak Load Tests
+  - Detecting Leaks by Comparing Before/After Pool Metrics
+  - Testing Graceful Shutdown While Connections Are Active
+- level1: Troubleshooting
+  level2:
+  - Classifying Pool Incidents from Symptoms Before Tuning Config
+  - 'Connection Is Not Available: Pool Exhaustion vs Connect Failure'
+  - Why the Pool Holds Fewer Connections Than Expected
+  - 'Full Pool with Low CPU: DB Locks, Slow I/O, or Non-SQL Holds'
+  - Failed to Validate Connection and Idle Drops by Infrastructure
+  - Apparent Connection Leak Warnings and Tracing Long Holds
+  - Thread Starvation or Clock Leap Warnings and JVM Checks
+  - Auth Errors, Driver Class Issues, Bad URLs, and Invalid Properties
+  - Too Many Connections Errors Across Competing Services
+  - Connection Is Closed Errors from Post-Close Handle Use
+  - Correlating Thread Dumps, Logs, Pool Metrics, and DB Activity
+  - Gathering Evidence, Validating Hypotheses, and Confirming Recovery
+- level1: Capstone Labs
+  level2:
+  - Building a JDBC Application with Verified HikariCP Configuration
+  - Benchmarking Unpooled Direct Connects vs Pooled Reuse
+  - Observing Borrow, Return, and Pending States Under Concurrency
+  - Reproducing a Connection Leak and Fixing Resource Ownership
+  - Measuring Pool Impact of Long Transactions and External HTTP Calls
+  - Determining Optimal Pool Size from Load Test Telemetry
+  - Simulating Network Faults and Verifying Timeout/Retry Policies
+  - Deploying Multiple Replicas Within a Shared DB Connection Budget
+  - Writing an Operational Checklist, Runbook, and Rollback Plan
+  - Upgrading HikariCP, Drivers, or Spring Boot with Regression Tests
+  - Comparing HikariCP with Other JDBC Pools and When to Consider R2DBC

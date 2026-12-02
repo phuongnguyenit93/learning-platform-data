@@ -1,0 +1,276 @@
+menu:
+- level1: Overview
+  level2:
+  - What Dependency Injection Is and the Problems It Solves
+  - Dependencies, Consumers, and Providers in a Running Example
+  - Why Creating Every Dependency Inside a Class Hinders Change and Testing
+  - Separating Object Graph Construction from Business Execution
+  - Roles of the Assembler, Target Object, and Injected Dependencies
+  - DI as a Design Technique Usable Without a Framework
+  - Benefits, Costs, and Limitations of Applying DI
+  - Prerequisites and Learning Path from Object References to App Wiring
+- level1: Dependency Model
+  level2:
+  - Compile-Time Type Dependencies vs. Runtime Object Dependencies
+  - Direct, Indirect, and Multi-Hop Transitive Dependencies
+  - Explicitly Declared Dependencies vs. Hidden Dependencies
+  - Business, Infrastructure, and Configuration Dependencies
+  - Distinguishing Collaborating Services from Per-Call Input Data
+  - Ownership, Sharing, and Reference Transfer Between Objects
+  - Depending on Concrete Classes vs. Depending on Contracts
+  - Global Variables, static Members, and Shared State
+  - Sketching Dependency Graphs to Identify Creation and Usage Sites
+- level1: Related Principles
+  level2:
+  - Inversion of Control (IoC) and Its Relationship to DI
+  - Dependency Inversion Principle (DIP) and How It Differs from DI
+  - Reducing Coupling and Increasing Responsibility Cohesion
+  - Separating Business Logic from Instantiation Responsibility
+  - Object Composition Over Inheritance When Swapping Collaborators
+  - Polymorphism and Component Substitutability Through Contracts
+  - Distinguishing DI from Service Locator and Active Dependency Lookup
+  - Distinguishing DI, Factory, Strategy, and Callback Mechanisms
+  - Why Using Interfaces or Annotations Alone Does Not Prove Good Design
+- level1: Injection Mechanisms
+  level2:
+  - Passing Dependencies via Constructor Injection
+  - Passing Dependencies via Setter or Property Injection
+  - Passing Dependencies via Method Parameters
+  - Direct Field Assignment and Its Impact on Explicitness
+  - Interface Injection and Contracts for Dependency Provisioning
+  - Comparing Injection Styles by Requiredness, Immutability, and Timing
+  - Distinguishing Methods Receiving Pre-Built Objects from Self-Fetching Ones
+  - Combining Multiple Injection Mechanisms in One Class
+  - Choosing Injection Mechanisms by Lifecycle and Practical Usage Scope
+- level1: Constructor Design
+  level2:
+  - Declaring All Dependencies Required for a Valid Object State
+  - Mandatory Dependencies, null Checks, and Invariant Guards
+  - Storing Dependencies in final Fields in Idiomatic Java Design
+  - Distinguishing Input Validation from Opening Connections or Running Logic at Construction
+  - Constructor Parameter Count as a Signal to Re-Examine Class Responsibility
+  - Multiple Constructors and Risks of Incomplete Object States
+  - Keeping Constructors Ergonomic in Both Production Code and Tests
+  - Optional Dependencies and Intentional Default Selection
+  - Avoiding Hidden Default Dependency Creation Inside Constructors
+- level1: Dependency Contracts
+  level2:
+  - Designing Interfaces Around Consumer Needs
+  - Contract Scope, Responsibilities, and Behavioral Guarantees
+  - Abstraction Ownership Between Business and Infrastructure Layers
+  - When Depending on a Concrete Class Remains Reasonable
+  - Bloated Interfaces, Splitting Contracts, and Hiding Implementation Details
+  - Data Types, Errors, and Exceptions Crossing Dependency Boundaries
+  - Substitutability Across Implementations and Limits of Type Checking
+  - Synchronous, Asynchronous, and Timing Guarantees in Contracts
+  - Avoiding Mechanical One-to-One Interfaces for Every Class
+- level1: Manual DI
+  level2:
+  - Wiring a Java Application with Constructors and Plain Objects
+  - Selecting Concrete Implementations at Application Startup
+  - Creating Shared Dependencies and Passing the Same Instance Consistently
+  - Constructing Object Chains from Foundation Components to High-Level Services
+  - Separating Business Classes from Wiring Configuration Classes
+  - Swapping Implementations per Environment Without Modifying Business Code
+  - Managing Resource Startup and Shutdown in Manual Wiring
+  - Testing Small Object Graphs Without Booting a Framework
+  - Recognizing When Manual Wiring Grows Too Large and Needs Restructuring
+- level1: Composition Root
+  level2:
+  - Composition Root and Its Location in Application Architecture
+  - CLI, Web, and Background Apps and Their Corresponding Entry Points
+  - Keeping Concrete Class Selection Near the Startup Boundary
+  - Splitting Wiring Configuration by Module While Retaining Clear Coordination
+  - Never Passing the Container or Composition Root Into Business Classes
+  - Plugging Infrastructure Adapters into Business Ports
+  - Wiring Reusable Libraries Through Explicit Configuration APIs
+  - Validating Configuration and Object Graphs Before Accepting Work
+  - Distinguishing Object Creation from Starting Operations with Side Effects
+  - Keeping Paths from Entry Points to Dependencies Traceable
+- level1: Object Graphs
+  level2:
+  - Nodes, Edges, Roots, and Instance Identity in Object Graphs
+  - Dependency Construction Order and Initialization Completion Conditions
+  - One Shared Dependency vs. Multiple Independent Instances
+  - Application-, Request-, Task-, and Session-Scoped Graphs
+  - Type-Level vs. Instance-Level Circular Dependencies
+  - Detecting Cycles as a Signal to Re-Examine Responsibility Boundaries
+  - Breaking Cycles by Splitting Responsibilities or Reversing Collaboration
+  - Limits of Setters, Lazy Wrappers, and Providers Used Only to Mask Cycles
+  - Visualizing and Verifying Actual Graphs After Wiring Changes
+- level1: Lifecycles and Scopes
+  level2:
+  - Object Lifecycles and Instance Scopes
+  - Application-Wide Singletons, Per-Request Instances, and Per-Resolution Instances
+  - Container Singleton Scope vs. the Singleton Design Pattern
+  - Eager vs. Lazy Instantiation and Impact on Error Discovery
+  - Captive Dependencies Kept Alive Longer Than Intended
+  - Long-Lived Objects Holding References to Short-Lived Request State
+  - Choosing Scopes Based on State, Shareability, and Ownership
+  - Distinguishing Creating New Instances from Mutating Shared State
+  - Consistency of Object Identity Within a Unit of Work
+  - Verifying Lifecycles During Startup, Request Serving, and Shutdown
+- level1: Resource Ownership
+  level2:
+  - Who Creates, Who Uses, and Who Closes a Resource
+  - Externally Passed Objects and Ownership Boundaries
+  - Connections, Thread Pools, and Network Clients in Dependency Graphs
+  - AutoCloseable and Organizing Resource Cleanup in Java
+  - Release Ordering Based on Dependency Relationships
+  - Cleaning Up When Partial Object Graph Initialization Fails
+  - Avoiding Double Closes or Using Already-Closed Resources
+  - Shared Long-Lived Resources vs. Per-Request Resources
+  - Resource Leaks When Factories or Providers Create Unmanaged Instances
+- level1: Factories and Providers
+  level2:
+  - When to Defer or Repeat Dependency Creation
+  - Distinguishing Passing an Object from Passing the Ability to Create One
+  - Strongly Typed Factories for Specific Business Needs
+  - Combining Fixed Dependencies with Runtime-Only Data
+  - Provider, Supplier, and Fresh-vs-Shared Instance Semantics
+  - Lazy Initialization and When Construction Errors Surface
+  - Ownership and Closing of Factory-Created Instances
+  - Preventing Generic Providers from Becoming Hidden Service Locators
+  - Testing Creation Counts, Instance Identity, and Returned Lifecycles
+  - Limiting Factory Propagation Outside Where Actually Needed
+- level1: Component Selection
+  level2:
+  - Multiple Implementations of One Contract and Where Selection Lives
+  - Selecting Implementations from Startup Configuration
+  - Selecting Strategies from Per-Request Data
+  - Names, Qualifiers, and Component Lookup Keys
+  - Injecting Lists, Sets, or Maps of Strategies
+  - Specifying Ordering and Behavior for Missing or Duplicate Components
+  - Default Implementations and Override Conditions
+  - Generic Types and Disambiguating Similar Dependencies
+  - Keeping Business Selection Rules Separate from Container Registration Details
+- level1: DI Containers
+  level2:
+  - What a Container Is and Which Wiring Work It Automates
+  - Component Registration, Dependency Metadata, and Object Resolution
+  - Explicit Registration vs. Automatic Component Scanning
+  - Resolving by Type, Name, Qualifier, and Additional Metadata
+  - Managing Scopes, Initialization, and Lifecycle Shutdown
+  - Validating Graphs, Missing Beans, and Ambiguous Registrations
+  - Reflection, Code Generation, and Wiring Trade-Offs
+  - Proxies and Differences Between Injected References and Target Instances
+  - Container Limits for Objects Instantiated Outside Container Control
+  - Criteria for Adopting a Container vs. When Manual DI Suffices
+- level1: Wiring Configuration
+  level2:
+  - Distinguishing Configuration Values from Dependency Object Registration
+  - Typed Configuration Objects and Startup Validation
+  - Separating Environment Configs While Keeping Business Contracts Identical
+  - Conditional Wiring, Optional Features, and Graph Clarity
+  - Default Values, Config Source Precedence, and Traceability
+  - Protecting Secrets in Config Objects and Error Messages
+  - Immutable Startup Configuration vs. Runtime-Reloaded Configuration
+  - Validating Configuration Before Touching External Resources
+  - Minimizing Config Combinations and Testing Supported Variants
+- level1: DI in Frameworks
+  level2:
+  - Mapping Manual DI to Framework Registration and Resolution
+  - Constructor Injection and Component Configuration in Spring
+  - Distinguishing Component-Discovery Annotations from Contract Design
+  - Roles of Java Config, Factory Methods, and Explicit Registration
+  - Jakarta CDI and Guice as Representative Container Models
+  - Distinguishing General DI Principles from Framework-Specific Behavior
+  - Framework-Managed Objects vs. Application-Created Objects
+  - Impact of Proxies, Scopes, and Lifecycle Callbacks on Dependency Usage
+  - Keeping Business Logic Testable and Reusable Outside Any Container
+- level1: Testing
+  level2:
+  - Instantiating Systems Under Test by Injecting Dependencies Directly
+  - Distinguishing Dummies, Stubs, Fakes, Spies, and Mocks by Purpose
+  - Choosing Real Dependencies vs. Test Doubles per Test Scope
+  - Verifying Behavioral Outcomes Instead of Over-Constraining Internal Calls
+  - Injecting Clocks, Random Sources, or Schedulers to Control Nondeterminism
+  - Testing Errors, Timeouts, and Unavailable Dependencies
+  - Contract Tests to Verify Substitutability Across Implementations
+  - Wiring Tests to Catch Missing Registrations or Wrong Selections
+  - Testing Scopes, Instance Identity, and Resource Release
+  - Separating Unit Tests from Integration Tests That Boot a Container
+  - Keeping Test Data and Dependency State Isolated Across Test Runs
+- level1: Composition Techniques
+  level2:
+  - DI with Strategy to Swap Algorithms or Policies
+  - DI with Adapter to Isolate External Services
+  - DI with Decorator to Layer Behavior Through the Same Contract
+  - Wiring Chains of Responsibility and Controlling Handler Order
+  - DI with Composite to Build Composed Object Trees
+  - Ports and Adapters in Architectures Separating Domain and Infrastructure
+  - Distinguishing Explicit Decorator Composition from Framework Proxies
+  - Preventing Cross-Cutting Logging, Caching, or Retries from Leaking Details
+  - Choosing Techniques by Problem Rather Than Combining Patterns Mechanically
+- level1: Concurrency and Asynchrony
+  level2:
+  - Why DI Does Not Automatically Make Shared Objects Thread-Safe
+  - Immutable Dependencies vs. Dependencies Holding Mutable State
+  - Never Storing Per-User Data in Application-Wide Singletons
+  - Request Scope and Context Data When Offloading to Background Tasks
+  - Dependency Lifecycles When Work Outlives the Originating Request
+  - Explicit Context Passing vs. Limits of Thread-Local State
+  - Managing Executors, Schedulers, and Task Cancellation
+  - Keeping Resources Alive Long Enough While Closing Timely in Async Flows
+  - Testing for State Leakage Across Concurrent Requests and Tasks
+- level1: Refactoring to DI
+  level2:
+  - Spotting new Calls, static State, and Global Access That Block Testing
+  - Choosing Refactoring Seams and Adding Characterization Tests First
+  - Extracting Dependencies to Constructors in Small Safe Steps
+  - Moving Implementation Selection Out to the Composition Root
+  - Separating Per-Call Data from Object-Lifetime Dependencies
+  - Replacing Service Locators with Strongly Typed Dependencies
+  - Splitting Classes with Too Many Dependencies by Cohesive Responsibility
+  - Preserving API Compatibility During Gradual Migration
+  - Transferring Resource Lifecycle and Ownership Without Changing Behavior
+  - Evaluating Refactors by Readability, Substitutability, and Testability
+- level1: Design Pitfalls
+  level2:
+  - Field Injection Hiding Required Dependencies from Construction APIs
+  - Overstuffed Constructors Indicating Bloated Class Responsibilities
+  - Objects Still Instantiating Dependencies Internally Despite Using DI
+  - Service Locators, Global Containers, and Hidden Dependencies
+  - Circular Dependencies Masked by Lazy Wrappers or Setters Without Fixing Design
+  - Long-Lived Objects Retaining Short-Lived Request State
+  - Passing Generic Dependency Bags to Conceal Actual Requirements
+  - Creating Interfaces or Factories Without Substitution or Lifecycle Needs
+  - Leaking Container Annotations and APIs Deep Into Domain Code
+  - Constructors Performing Uncontrolled Side Effects or Leaking this
+  - Assuming DI Automatically Guarantees Compliance with All Design Principles
+- level1: Design Trade-Offs
+  level2:
+  - Explicitness, Code Navigability, and Wiring Boilerplate Cost
+  - Decoupling Implementations Without Erasing Genuine Domain Relationships
+  - Manual DI vs. Containers by Team Scale and Codebase Complexity
+  - Compile-Time Verification vs. Runtime Configuration Errors
+  - Startup Overhead, Memory Footprint, and Instantiation Mechanisms
+  - Balancing Extensibility Against Premature Generalization
+  - When Not to Inject Value Objects, Data Records, or Local Allocations
+  - Evaluating Designs Through Concrete Change and Testing Scenarios
+  - Checklist for Choosing Contracts, Composition Roots, Scopes, and Ownership
+- level1: Hands-On Practice
+  level2:
+  - Refactoring a Service Creating Its Own Repository to Constructor Injection
+  - Wiring Domain Logic with Two Infrastructure Adapters in Plain Java
+  - Diagramming and Cross-Checking Object Graphs Against Wiring Code
+  - Writing Unit Tests Using Fakes Without Booting Any Framework
+  - Injecting a Clock to Test Time-Dependent Rules
+  - Wiring Decorators and Ordered Strategy Lists Explicitly
+  - Building a Factory Combining Fixed Dependencies with Runtime Arguments
+  - Detecting and Fixing a Short-Lived Dependency Captured by a Singleton
+  - Refactoring a Circular Dependency by Splitting Responsibilities
+  - Testing Resource Cleanup When Construction or Processing Fails
+  - Comparing the Same Design Implemented with Manual DI vs. a Container
+- level1: DI Troubleshooting
+  level2:
+  - Unresolved Dependencies from Missing Registrations or Contract Mismatches
+  - Ambiguous Multiple Implementations and Unclear Selection Rules
+  - Objects Instantiated Directly Lacking Container-Provided Dependencies
+  - Inactive or Expired Scopes When Dependencies Are Accessed
+  - Instances Unintentionally Shared or Recreated Too Frequently
+  - Lazy Initialization Failures Surfacing Only on the First Request
+  - Proxies and Actual Runtime Types Behaving Differently Than Expected
+  - Tests Passing While Application Wiring Configuration Remains Incomplete
+  - Resource or State Leaks Caused by Improper Lifecycle Management
+  - Systematic Tracing from Resolution Failure to Registration, Graph, and Scope

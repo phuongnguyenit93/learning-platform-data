@@ -1,0 +1,423 @@
+menu:
+- level1: InfluxDB Overview
+  level2:
+  - What InfluxDB Is and Time-Series Storage Challenges
+  - Relationships Between Sources, Points, Time Series, and Queries
+  - Role of InfluxDB in Monitoring, IoT, and Event Analytics
+  - Data Flow from Ingestion to Storage, Processing, and Visualization
+  - Comparing Use Cases with RDBMSs, Analytical Warehouses, and Monitoring Systems
+  - Limits of InfluxDB for Business Transactions and Complex Relations
+  - Prerequisites and Learning Path from Data Modeling to Operations
+- level1: InfluxDB Generations
+  level2:
+  - Identifying Active Versions, Editions, and Storage Engines
+  - 'InfluxDB 1.x: Databases, Retention Policies, and InfluxQL'
+  - 'InfluxDB 2.x: Organizations, Buckets, Tokens, and Flux'
+  - 'InfluxDB 3: Databases, Tables, SQL, and InfluxQL'
+  - Distinguishing InfluxDB OSS, Core, Enterprise, and Cloud Services
+  - Query Language, API, and Tooling Matrix by Edition
+  - Write API Compatibility vs. Query and Admin Compatibility
+  - Historical Query, Resource, and Feature Limits by Deployment Edition
+  - Selecting a Practice Track and Pinning Server, CLI, and SDK Versions
+- level1: Time Fundamentals
+  level2:
+  - Event Time, Collection Time, and Ingestion Time
+  - Unix Timestamps, RFC3339, and Representing Instants
+  - Second, Millisecond, Microsecond, and Nanosecond Precision
+  - Storing in UTC and Displaying in User Time Zones
+  - Closed/Open Intervals and Half-Open [start, stop) Conventions
+  - Late-Arriving, Out-of-Order Data, and Device Clock Skew
+  - Regular vs. Irregular Sampling and Missing Intervals
+  - Gauges, Cumulative Counters, and Discrete Events
+  - Units of Measure, Sampling Intervals, and Result Semantics
+- level1: Data Model
+  level2:
+  - 'Measurements and Tables: Data Grouping Boundaries'
+  - Points, Timestamps, Tag Sets, and Field Sets
+  - Tag Keys, Tag Values, and Identifying Attributes
+  - Field Keys, Field Values, and Supported Data Types
+  - Series and How Series Cardinality Is Counted per Engine
+  - Point Identity in InfluxDB 1.x and 2.x
+  - Primary Keys and Table Schema Rules in InfluxDB 3
+  - 'Duplicate Keys: Field Merging, Overwrites, and Version Differences'
+  - Missing Values, Empty Strings, and NULL in Query Results
+  - Schema-on-Write, Type Inference, and Type Conflicts
+- level1: Schema Design
+  level2:
+  - Starting from Query Patterns, Resolution, and Retention Needs
+  - Choosing Tags vs. Fields by Identity, Filtering, and Math
+  - Designing Measurements for Sensors, Hosts, and Applications
+  - Naming Conventions, Units, and Schema Versioning
+  - TSM Cardinality and Risks of High-Entropy Tags
+  - Cardinality in InfluxDB 3 and Real Schema, Storage, and Query Costs
+  - Tag Sets, Key Ordering, and Column Changes in InfluxDB 3
+  - Wide Schemas, Sparse Schemas, and Splitting Tables by Access Pattern
+  - Isolating Data by Tenant, Environment, and Access Scope
+  - Handling Optional Attributes and Type Changes While Preserving History
+  - Common Schema Anti-Patterns and Validation with Sample Data
+- level1: Installation and Tooling
+  level2:
+  - Preparing the Environment and Checking Version Requirements
+  - Installing via Binaries or OS Packages
+  - Running Docker and Docker Compose with Pinned Image Versions
+  - Service Ports, Data Paths, and Persistent Storage Configuration
+  - Initializing InfluxDB 1.x, 2.x, and 3 Instances
+  - Distinguishing influx, influxd, influxdb3 CLIs, and Cloud Admin Tools
+  - Using the InfluxDB 2.x UI and InfluxDB 3 Explorer
+  - Checking Readiness and Running Your First Write-Read Cycle
+  - Managing Config via Files, Environment Variables, and Startup Flags
+- level1: Resource Administration
+  level2:
+  - Creating and Inspecting Databases and Retention Policies in InfluxDB 1.x
+  - Creating Organizations, Buckets, and Identities in InfluxDB 2.x
+  - Creating Databases, Tables, and Inspecting Schemas in InfluxDB 3
+  - Configuring Retention Periods per Edition Capabilities
+  - Explicit Resource Creation vs. Implicit Creation on Write
+  - Mapping Database-Retention Policies to Buckets via DBRP in 2.x
+  - Admin Resources vs. User Data and System Metadata
+  - Checking Database, Bucket, Table, and Column Limits Before Scaling
+  - Idempotent Provisioning Automation and Multi-Environment Config
+- level1: Line Protocol
+  level2:
+  - Measurement, Tag Set, Field Set, and Timestamp Syntax
+  - Delimiter, Whitespace, and Newline Rules
+  - Escaping Measurement, Tag, and Field Keys
+  - Encoding String, Boolean, Float, Integer, and Unsigned Integer Fields
+  - Quotes, Unicode Characters, and Special Text Values
+  - Explicit Timestamps, Server Defaults, and Precision Flags
+  - Writing Multiple Fields and Points in a Single Payload
+  - Duplicate Keys and Effects of Changing Tags or Timestamps
+  - Detecting Syntax Errors, Type Mismatches, and Precision Mistakes
+  - Converting JSON, CSV, or App Records to Line Protocol
+- level1: Writing Data
+  level2:
+  - Choosing HTTP API, CLI, SDK, or Telegraf for Ingestion
+  - Synchronous vs. Asynchronous Writes and Ack Timing
+  - Batching by Point Count, Payload Size, and Flush Interval
+  - Payload Compression, Connection Reuse, and Timeouts
+  - Controlling Send Rates, Buffers, and Backpressure
+  - Handling Error Responses, Partial Writes, and Rejected Points
+  - Bounded Retries, Exponential Backoff, and Jitter
+  - Safe Retries, Duplicate Points, and Exactly-Once Limits
+  - Backfilling Historical Data and Handling Late Points
+  - Local Buffering on Disconnects and Resuming After Restarts
+  - Measuring Write Throughput, Latency, and Completeness
+- level1: Collecting Data with Telegraf
+  level2:
+  - Input, Processor, Aggregator, and Output Plugin Roles
+  - Config File Structure and Dry-Run Testing Before Sending
+  - Collecting CPU, Memory, Disk, Network, and Process Metrics
+  - Ingesting HTTP, MQTT, Kafka, and Device Data via Plugins
+  - Parsing JSON, CSV, and Prometheus Metrics
+  - Normalizing Tags, Renaming Fields, and Filtering Metrics
+  - Selecting Compatible Outputs for InfluxDB 1.x, 2.x, or 3
+  - Configuring Collection Intervals, Flush Intervals, Batches, and Buffers
+  - Securing Credentials via Environment Variables or Secret Stores
+  - Monitoring Parser Errors, Output Failures, Drops, and Buffer Saturation
+- level1: HTTP API
+  level2:
+  - URL Structure, Authentication, and Target Resources by Version
+  - InfluxDB 1.x /write and /query Endpoints
+  - InfluxDB 2.x /api/v2/write and /api/v2/query Endpoints
+  - InfluxDB 3 /api/v3 Write and Query Endpoints
+  - v1 and v2 Compatibility API Scope in InfluxDB 3
+  - Parameterized Queries and Avoiding String Concatenation
+  - JSON, CSV, Annotated CSV, and Streaming Response Formats
+  - Distinguishing Auth, Authorization, and Not-Found Errors
+  - HTTP Status Codes, Error Payloads, and Retry Policies
+  - Using curl to Reproduce Requests and Verify API Contracts
+  - Role of Arrow Flight and Flight SQL Where Supported
+- level1: InfluxQL
+  level2:
+  - InfluxQL Support Scope and Differences Across Generations
+  - SELECT, FROM, WHERE, and Time Range Bounds
+  - Identifiers, Quoting, Tags, Fields, and Filter Expressions
+  - SHOW MEASUREMENTS, TAG KEYS, FIELD KEYS, and Discovery Commands
+  - COUNT, SUM, MEAN, MIN, and MAX Aggregations
+  - FIRST, LAST, TOP, BOTTOM Selectors and Returned Timestamps
+  - GROUP BY tag, GROUP BY time, and Window Alignment
+  - fill(), Empty Time Buckets, and Fill Limitations
+  - ORDER BY, LIMIT, SLIMIT, and Points vs. Series Limits
+  - DIFFERENCE, DERIVATIVE, and NON_NEGATIVE_DERIVATIVE
+  - MOVING_AVERAGE, PERCENTILE, and CUMULATIVE_SUM by Support
+  - Subqueries, SELECT INTO, and Edition-Specific Features
+  - Querying Multiple Measurements and InfluxQL Join Limitations
+- level1: Flux Basics (2.x)
+  level2:
+  - Role of Flux in InfluxDB 2.x and Boundaries with InfluxDB 3
+  - Pipeline Syntax, Variables, Functions, and the |> Operator
+  - Streams of Tables, Group Keys, and Reading Output
+  - 'Core Columns: _time, _measurement, _field, _value, _start, and _stop'
+  - Using from(), range(), and filter() to Scope Data
+  - Using keep(), drop(), and rename() to Shape Columns
+  - Using group(), sort(), and limit() on Table Streams
+  - aggregateWindow() and Selecting Aggregation Windows
+  - map(), Arithmetic Operators, and Type Conversions
+  - first(), last(), findRecord(), and Scalar Extraction
+  - Parsing Annotated CSV and Handling Multi-Table Results
+- level1: Advanced Flux (2.x)
+  level2:
+  - 'window() and aggregateWindow(): Bounds, Timestamps, and Empty Windows'
+  - Using pivot() to Align Multiple Fields into One Row
+  - 'join() and union(): Join Keys, Group Keys, and Missing Data'
+  - difference(), derivative(), increase(), and Counter Resets
+  - movingAverage(), cumulativeSum(), and Trend Analysis
+  - fill() vs. interpolate and Missing-Data Strategies
+  - quantile(), histogram(), and Percentile Aggregation Limits
+  - stateDuration(), stateCount(), and State Tracking
+  - Custom Functions, reduce(), and Conditional Logic
+  - Schema Discovery, String Manipulation, and Regular Expressions
+  - Minimizing Scans and Verifying Query Pushdown
+- level1: SQL Basics (3.x)
+  level2:
+  - Role of SQL and DataFusion Dialect Scope in InfluxDB 3
+  - Inspecting Tables, Columns, and System Metadata
+  - SELECT, WHERE, ORDER BY, and LIMIT
+  - Filtering Tags, Fields, and Bounded Time Ranges
+  - Quoted Identifiers, Aliases, and Special Column Names
+  - Data Types, CAST, NULL, and Three-Valued Logic
+  - Math Functions, String Functions, and CASE Expressions
+  - COUNT, SUM, AVG, MIN, MAX, and GROUP BY
+  - HAVING, Subqueries, and Common Table Expressions
+  - JOIN and UNION Support by Edition and Version
+  - Query Parameters, Output Formats, and Streaming Results
+- level1: Time-Series SQL (3.x)
+  level2:
+  - NOW, INTERVAL, and Time Expressions
+  - Using DATE_BIN for Time Bucketing and Origin Alignment
+  - Aggregating by Time Windows and Multiple Tag Dimensions
+  - Selector Functions for First/Last Values and Associated Timestamps
+  - LAG, LEAD, and Comparing Consecutive Points in a Series
+  - Window Frames, Moving Averages, and Cumulative Sums
+  - Computing Rates for Counters, Sampling Intervals, and Resets
+  - Detecting Gaps and Using Supported Gap-Filling Functions
+  - Percentiles, Variance, and Series Statistics Functions
+  - Top-N, Latest Values, and Ranking per Device
+  - EXPLAIN, EXPLAIN ANALYZE, and Reading Execution Plans
+- level1: Data Correctness
+  level2:
+  - Absent Points, Missing Fields, NULL, and Zero Values
+  - Aligning Windows to Business Logic and Avoiding Boundary Double-Counts
+  - Sample-Based Averages vs. Time-Weighted Averages
+  - Aggregating Counters vs. Gauges Accurately
+  - Why Percentiles Cannot Be Arbitrarily Summed or Averaged
+  - Late-Arriving Data and Recomputing Affected Rollups
+  - Irregular Series, Device Outages, and Controlled Interpolation
+  - Floating-Point Precision, Casting, and Unit Conversions
+  - Reconciling InfluxQL, Flux, and SQL Results on the Same Dataset
+  - Transaction Limits, Consistency, and Read-After-Write Guarantees
+- level1: TSM Storage Engine (1.x/2.x)
+  level2:
+  - Write Path Through WAL, Cache, and TSM Files
+  - WAL Writes, Durability Acks, and Crash Recovery
+  - Cache Snapshots and Flushing Memory to Disk
+  - TSM File Structure and Timestamp/Value Compression
+  - Shards, Shard Groups, and Retention Policies or Buckets
+  - In-Memory Series Index vs. Time Series Index (TSI)
+  - Read Path, Iterators, and Merging Cache with TSM Data
+  - Compaction, Tombstones, and Space Reclamation After Deletes
+  - Impact of Cardinality, Shard Duration, and Out-of-Order Writes
+  - Metadata Differences Between InfluxDB 1.x and 2.x
+- level1: InfluxDB 3 Storage Engine
+  level2:
+  - Roles of Apache Arrow, DataFusion, Parquet, and Object Storage
+  - Write Path, WAL, Buffers, and Durable Persistence
+  - Catalog, Schema, and Metadata Driving Query Access
+  - Read Path Across In-Memory Buffers and Parquet Files
+  - Columnar Storage, Compression, and Parquet File Pruning
+  - Role of Primary Keys, Sort Order, and Tag Design
+  - Last Value Cache for Latest-Point Lookups
+  - Distinct Value Cache for Tag Value Discovery
+  - Retention, Query Scope, and Resource Limits in Core
+  - Compaction, Indexing, and Historical Queries in Enterprise
+  - Comparing Core Storage vs. Enterprise Storage Options
+- level1: Retention and Deletion
+  level2:
+  - Choosing Retention for Raw, Downsampled, and Audit Data
+  - Retention Policies in InfluxDB 1.x
+  - Bucket Retention in InfluxDB 2.x
+  - Database Retention in InfluxDB 3 and Config Change Limits
+  - Logical Expiration vs. Physical Storage Reclamation
+  - Time-Range and Predicate Deletion in InfluxDB 1.x and 2.x
+  - Deleting Databases, Tables, and Partial Deletes in InfluxDB 3
+  - Deleting Points vs. Measurements vs. Entire Resources
+  - Pre/Post-Delete Checks and Impact on Aggregated Data
+  - Managing Expired Data in Backups and Object Storage
+- level1: Scheduled Downsampling
+  level2:
+  - Downsampling and Multi-Tiered Storage Design
+  - Continuous Queries and RESAMPLE in InfluxDB 1.x
+  - 'Flux Tasks in InfluxDB 2.x: every, cron, and offset'
+  - Reading Source Data, aggregateWindow(), and Writing with to()
+  - Parameterizing and Reusing Tasks in InfluxDB 2.x
+  - Handling Late Data, Overlapping Windows, and Idempotent Reruns
+  - Storing sum, count, min, and max for Valid Rollup Chains
+  - Monitoring Task Run Status, Execution Time, and Failures
+  - Choosing Processing Engine or External Schedulers for InfluxDB 3
+  - Write-Time vs. Scheduled Downsampling vs. Query-Time Compute
+- level1: Processing Engine (3.x)
+  level2:
+  - Role of Embedded Python Plugins in InfluxDB 3 Core and Enterprise
+  - Configuring Plugin Directories and Execution Environments
+  - Plugin Structure, Input Payloads, and Provided APIs
+  - Write-Triggered Plugins and Relationship to the WAL
+  - Scheduled Triggers and HTTP Request Triggers
+  - Querying, Transforming, and Writing Aggregated Data from Plugins
+  - In-Memory State, Lifecycle, and Restart Limitations
+  - Testing Plugins, Managing Libraries, and Pinning Dependencies
+  - Permissions, Secret Protection, and Bounding Plugin Side Effects
+  - Observing Errors, Preventing Write Loops, and Safe Reprocessing
+- level1: Java Client
+  level2:
+  - Choosing Compatible Java Clients for InfluxDB 1.x, 2.x, or 3
+  - Declaring Maven/Gradle Dependencies and Pinning Versions
+  - Initializing Clients with URL, Database/Bucket, Org, and Token
+  - Mapping Instant, Duration, and Timestamp Precision
+  - Building Points, Setting Tags/Fields, and Line Protocol Serialization
+  - Batch Writing, Async Results, and Flush Error Handling
+  - Querying Flux with the 2.x Client and Reading Multi-Table Results
+  - Querying SQL/InfluxQL with the 3.x Client and Arrow Flight
+  - Mapping Results to DTOs, Handling NULLs, and Preserving Numeric Types
+  - Managing Streams, Connections, Arrow Memory, and Resource Closing
+  - Configuring TLS, Timeouts, Retries, and JDK Compatibility
+- level1: Spring Boot Integration
+  level2:
+  - Structuring Config, Data Access, and Service Layers
+  - Typed Configuration Properties and Environment Secrets
+  - Managing Client Lifecycles as Spring Beans and Clean Shutdown
+  - Designing a Batched Sensor Ingestion Service
+  - Designing Time-Bounded Queries with Result Size Limits
+  - Validating Inputs, Time Zones, Units, and Resource Scopes
+  - Handling Blocking I/O in Servlet vs. Reactive Applications
+  - Translating Database Errors to Actionable Application Exceptions
+  - Combining InfluxDB with Relational DBs and Message Queues
+  - Collecting Metrics with Micrometer and Choosing Export Paths
+  - Flushing on Shutdown and Tracking Unsent Buffered Points
+- level1: Dashboards and Alerting
+  level2:
+  - Connecting Grafana with the Right Query Language and Auth
+  - Dashboards in InfluxDB 2.x and InfluxDB 3 Explorer
+  - Dashboard Variables, Tag Filters, and Dynamic Time Ranges
+  - Choosing Aggregation Intervals by Chart Width and Sample Rate
+  - Displaying Units, Time Zones, Gaps, and Multi-Series Charts
+  - Checks, Notification Rules, and Endpoints in InfluxDB 2.x
+  - Alerting with Grafana or External Engines for InfluxDB 3
+  - Alert Thresholds, For-Duration Windows, and Deadman Detection
+  - Preventing Alert Flapping, Duplicates, and Late-Data False Positives
+  - Role of Chronograf and Kapacitor in InfluxDB 1.x TICK Stacks
+- level1: Security
+  level2:
+  - Authentication, Authorization, and Data Isolation
+  - Users, Database Grants, and Authentication in InfluxDB 1.x
+  - API Tokens, Organizations, and Bucket Permissions in InfluxDB 2.x
+  - Admin Tokens, Resource Tokens, and Permissions in InfluxDB 3
+  - Applying Least Privilege for Writers, Readers, and Admins
+  - Rotating, Revoking, Securing, and Auditing Expired Tokens
+  - TLS, Certificates, Proxies, and Network Access Restrictions
+  - Securing Object Storage, Disk Volumes, and Backups
+  - Preventing Token and Sensitive Data Leaks in Logs and Dashboards
+  - Parameterized Queries, Resource Allowlists, and Input Limits
+  - Access Auditing and Enterprise/Cloud Security Features
+- level1: Performance Optimization
+  level2:
+  - Defining Write Load, Query Load, Latency Targets, and Concurrency
+  - Estimating Points/Sec, Fields, Cardinality, and Storage Footprint
+  - Tuning Batch Sizes, Compression, and Concurrent Writers
+  - Tightening Time Bounds, Column Projection, and Scan Reduction
+  - Optimizing Tag Filters, Grouping, and Aggregations per Engine
+  - Cost of Pivots, Joins, Sorts, and High-Series Queries
+  - Tuning Schemas, Shards, and Compaction in TSM
+  - Tuning Parquet, Caches, and Object Storage in InfluxDB 3
+  - Managing CPU, RAM, Disk, Bandwidth, and Query Concurrency Limits
+  - Measuring Warm vs. Cold Cache and Percentile Query Latency
+  - Reproducible Benchmarks and Verifying Correctness Before Speed
+- level1: Operational Monitoring
+  level2:
+  - Monitoring Readiness, Processes, and Host Resources
+  - Collecting InfluxDB Internal Metrics by Version
+  - Measuring Ingestion Rate, Rejected Points, and Error Rates
+  - Tracking Query Latency, Active Queries, and Timeouts
+  - Monitoring WAL, Cache, Compaction, and Disk Usage in TSM
+  - Monitoring Object Storage, Parquet, Caches, and Catalog in InfluxDB 3
+  - Monitoring Telegraf, Write Queues, and Ingestion Lag
+  - Structured Logging and Correlation with Application Requests
+  - Defining SLIs, SLOs, and Impact-Based Alerts
+  - Writing On-Call Runbooks and Collecting Incident Evidence
+- level1: Backup and Recovery
+  level2:
+  - Defining RPO, RTO, and Recovery Scope
+  - Backing Up Data vs. Metadata, Configs, and Credentials
+  - Backing Up and Restoring InfluxDB 1.x
+  - Backing Up and Restoring InfluxDB 2.x with influx backup/restore
+  - Backing Up InfluxDB 3 by Engine and Edition
+  - Consistency Across WAL, Catalog, and Object Storage Data
+  - Scheduling, Encrypting, Off-Siting, and Verifying Backups
+  - Restoring to Isolated Environments and Resolving Resource Conflicts
+  - Reconciling Point Counts, Time Ranges, and Queries Post-Restore
+  - Drills for Host Loss, Disk Failure, and Object Storage Outages
+- level1: Deployment and Scaling
+  level2:
+  - Sizing Resources, Growth Projections, and Deployment Architecture
+  - Operating a Single Node via OS Service or Container
+  - Persistent Volumes, File Permissions, and Safe Restarts
+  - Reverse Proxies, Load Balancers, and Health Probes
+  - Single-Node Limits of OSS/Core and Options for High Availability
+  - Distinguishing High Availability, Replication, and Backups
+  - Node Roles, Read Replicas, and Compaction in InfluxDB 3 Enterprise
+  - Evaluating Kubernetes and Clustering Support Options
+  - Edge Collection and Data Replication by Edition
+  - Evaluating Cloud Regions, Limits, Storage, Query, and Egress Costs
+  - Controlled Upgrades, Compatibility Checks, and Rollback Plans
+- level1: Version Migration
+  level2:
+  - Inventorying Existing Schemas, APIs, SDKs, Queries, Tasks, and Dashboards
+  - Mapping 1.x Database-Retention Policies to 2.x Buckets
+  - Migrating InfluxQL Queries or DBRP Mappings to 2.x
+  - Mapping 2.x Buckets, Measurements, and Tags to InfluxDB 3 Databases/Tables
+  - Auditing Data Types, Primary Keys, Schemas, and Cardinality Pre-Migration
+  - Translating Flux Queries to Semantically Equivalent SQL or InfluxQL
+  - Replacing Continuous Queries, Flux Tasks, and Alerts for the Target
+  - Exporting/Importing Historical Data with Supported Migration Paths
+  - Dual Writing, Drift Tracking, and Cutover Milestones
+  - Reconciling Point Counts, Timestamps, Values, and Business Queries
+  - Phased Cutover of Applications, SDKs, Tokens, and Dashboards
+  - Rollback Criteria and Reconciling Data Written During Cutover
+- level1: Troubleshooting
+  level2:
+  - 'Connection Failures: URLs, Ports, TLS, Proxies, and Service Health'
+  - 401/403 Errors, Out-of-Scope Tokens, and Missing Resources
+  - Malformed Line Protocol, Type Conflicts, and Partial Batch Rejections
+  - Wrong Timestamp Precision, Time Zone Mismatches, or Out-of-Range Times
+  - 'Writes Succeeding with Missing Query Data: Targets, Filters, and Visibility'
+  - Duplicate Points, Overwritten Fields, and Key Collision Issues
+  - Wrong Query Language, API Endpoint, or Unsupported Feature Errors
+  - Slow Queries, OOMs, Timeouts, and Concurrency Bottlenecks
+  - Disk Full, WAL Growth, Slow Compaction, and Object Storage Errors
+  - Missing Data from Retention Expiry, Deletes, or Misconfigured Tasks
+  - Building Minimal Reproducers and Verifying Fixes
+- level1: System Testing
+  level2:
+  - Creating Sample Datasets with Independently Computed Expected Results
+  - Testing Line Protocol Serialization, Escaping, and Type Conversions
+  - Testing Time Boundaries, Missing Intervals, and Irregular Series
+  - Testing Duplicate Points, Late Data, and Counter Resets
+  - Integration Testing Against a Pinned InfluxDB Version
+  - Using Testcontainers or Dedicated Test Containers
+  - Testing HTTP API Contracts and SDK Error Mapping
+  - Simulating Network Drops, Timeouts, Retries, and Restarts
+  - Testing Write Load, Concurrent Queries, and Resource Limits
+  - Testing Permissions, Retention, and Recovery in Isolation
+  - Automating Compatibility Checks for Server or Client Upgrades
+- level1: Capstone Practice
+  level2:
+  - 'Building a Sensor Pipeline: Simulators, Schema, and Line Protocol'
+  - Collecting Host Metrics with Telegraf and Validating Ingestion
+  - Building a Java/Spring Boot App for Writes, Queries, and Error Handling
+  - Analyzing the Same Dataset with InfluxQL, Flux, and SQL by Version
+  - Building Grafana Dashboards and Testing Deadman Alerts
+  - Designing Raw Data, Scheduled Downsampling, and Retention Tiers
+  - Load Testing, Finding Bottlenecks, and Comparing Pre/Post-Tuning Metrics
+  - Practicing Backup, Restore, and Completeness Reconciliation
+  - Migrating a Live Data Stream from InfluxDB 2.x to InfluxDB 3
+  - Justifying Schema Choices, Edition Selection, and Operational Trade-Offs
+  - Evaluating the Project on Data Accuracy, Resilience, and Performance Targets

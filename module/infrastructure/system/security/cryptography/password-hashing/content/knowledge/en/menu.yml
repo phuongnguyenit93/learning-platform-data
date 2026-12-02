@@ -1,0 +1,503 @@
+menu:
+- level1: Big Picture
+  level2:
+  - What is password hashing
+  - Why never store plaintext passwords
+  - How password hashing differs from encryption
+  - Goals of password storage
+  - Password hashing in authentication
+  - Outcomes of a sound design
+  - Limits of password hashing
+  - Learning path from fundamentals to operations
+- level1: Threat Model
+  level2:
+  - Database leaks
+  - Credential stuffing attacks
+  - Offline guessing
+  - Brute force
+  - Rainbow tables
+  - Insiders with data read access
+  - Stolen backups
+  - Risks from logs and debug output
+- level1: Password Lifecycle
+  level2:
+  - Password creation
+  - Password storage
+  - Login verification
+  - Password change behavior
+  - Password reset behavior
+  - Account recovery behavior
+  - Disabling passwords
+  - Deleting authentication credentials
+- level1: Entropy
+  level2:
+  - Password entropy
+  - Length and search space
+  - User-chosen passwords are often weak
+  - Passphrases
+  - Entropy from generators
+  - Dictionary-based prediction
+  - Personal information in passwords
+  - Estimating real-world entropy
+- level1: Passwords and Passphrases
+  level2:
+  - Password policy
+  - Minimum length
+  - Maximum length
+  - Allowing spaces
+  - Allowing Unicode characters
+  - Password managers
+  - Unique passwords
+  - Avoiding counterproductive rules
+- level1: Hash Functions and KDFs
+  level2:
+  - Cryptographic hash functions
+  - Key derivation functions
+  - Fast hashes vs. slow hashes
+  - One-way functions
+  - Collision resistance is not the main goal
+  - Preimage resistance
+  - Password KDFs require computational resources
+  - Choosing the right primitive
+- level1: Salt
+  level2:
+  - What is a salt
+  - Why each password needs a unique salt
+  - Salts are public
+  - Random salts
+  - Where salts are stored
+  - Salts and rainbow tables
+  - Salts do not replace the work factor
+  - Detecting duplicate salts
+- level1: Pepper
+  level2:
+  - What is a pepper
+  - How pepper differs from salt
+  - Storing pepper outside the database
+  - Pepper in a secrets manager
+  - Pepper rotation
+  - Handling a compromised pepper
+  - Pepper in multi-node systems
+  - Trade-offs of using a pepper
+- level1: Work Factor
+  level2:
+  - What is a work factor
+  - Cost parameters
+  - Increasing computational cost
+  - Choosing cost based on hardware
+  - Cost during registration
+  - Cost during login
+  - Cost during password reset
+  - Measuring and tuning cost
+- level1: Memory Hardness
+  level2:
+  - What is memory hardness
+  - Memory cost
+  - Time cost
+  - Parallelism
+  - GPUs and password cracking
+  - ASICs and password cracking
+  - Server memory limits
+  - CPU vs. memory trade-offs
+- level1: Argon2
+  level2:
+  - What is Argon2
+  - Argon2id
+  - Argon2i and Argon2d
+  - Argon2 parameters
+  - Salts and Argon2
+  - Benchmarking Argon2
+  - Argon2 in libraries
+  - Migrating to Argon2
+- level1: bcrypt
+  level2:
+  - What is bcrypt
+  - bcrypt cost factor
+  - Input length limit
+  - Salts in bcrypt
+  - bcrypt hash format
+  - Benchmarking bcrypt
+  - When to use bcrypt
+  - Limitations of bcrypt
+- level1: scrypt
+  level2:
+  - What is scrypt
+  - scrypt memory cost
+  - scrypt CPU cost
+  - scrypt parallelization
+  - Salts in scrypt
+  - Benchmarking scrypt
+  - When to use scrypt
+  - Implementation limits of scrypt
+- level1: PBKDF2
+  level2:
+  - What is PBKDF2
+  - PRFs in PBKDF2
+  - Iteration count
+  - Salts in PBKDF2
+  - PBKDF2-HMAC-SHA256
+  - PBKDF2-HMAC-SHA512
+  - Benchmarking PBKDF2
+  - When to use PBKDF2
+- level1: Deprecated Algorithms
+  level2:
+  - Storing passwords with MD5
+  - Storing passwords with SHA-1
+  - Storing passwords with SHA-256
+  - Single-round hashing
+  - Unsalted hashes
+  - Encryption instead of a KDF
+  - Custom homegrown schemes
+  - Identifying weak hash formats
+- level1: Storage Format
+  level2:
+  - Password hash records
+  - Algorithm identifiers
+  - Parameter encoding
+  - Salt encoding
+  - Hash encoding
+  - Format versioning
+  - Database field lengths
+  - Parsing and validating hash records
+- level1: Password Verification
+  level2:
+  - Password verification flow
+  - Comparing hashes
+  - Never decrypt hashes
+  - Recomputing with the stored salt
+  - Validating verification input format
+  - Handling malformed hashes
+  - Verification error messages
+  - Distinguishing wrong passwords from system errors
+- level1: Timing and Constant-Time
+  level2:
+  - Timing attacks
+  - Unsafe string comparisons
+  - Constant-time comparison
+  - Early exit pitfalls
+  - Branch-based timing differences
+  - Timing over the network
+  - Measuring timing in tests
+  - Limits of constant-time guarantees
+- level1: Account Registration
+  level2:
+  - Hashing before storing
+  - Preventing password logging
+  - Checking against breached passwords
+  - Generating a fresh salt
+  - Handling database errors
+  - Ensuring transactional integrity
+  - Preventing mass registration
+  - Verifying email and password
+- level1: Login Flow
+  level2:
+  - Reading the stored password hash
+  - Verifying by stored algorithm
+  - Login rate limiting
+  - Account lockout after failures
+  - Response latency consistency
+  - Non-leaking error messages
+  - Login auditing
+  - Detecting anomalous login behavior
+- level1: Password Change
+  level2:
+  - Requiring the current password
+  - Generating a new hash
+  - Using a fresh salt on change
+  - Revoking old sessions
+  - Revoking old tokens
+  - Password change notifications
+  - Preventing rapid repeated changes
+  - Checking password history
+- level1: Password Reset
+  level2:
+  - Password reset flow
+  - Reset tokens
+  - Reset token entropy
+  - Reset token expiration
+  - One-time token use
+  - Revoking reset tokens
+  - Reset notifications
+  - Avoiding account status disclosure
+- level1: Account Recovery
+  level2:
+  - Account recovery design
+  - Recovery factors
+  - Recovery codes
+  - Identity proofing
+  - Social engineering risks
+  - Recovery when MFA is lost
+  - Recovery approval
+  - Auditing recovery activity
+- level1: Breached Passwords
+  level2:
+  - Breached passwords overview
+  - Password denylists
+  - k-anonymity lookups
+  - Offline breach checks
+  - Never send plaintext passwords
+  - Updating breach feeds
+  - Forcing password resets
+  - Notifying affected users
+- level1: Rate Limiting
+  level2:
+  - Attempt limits
+  - Per-account rate limiting
+  - Per-IP rate limiting
+  - Distributed rate limiting
+  - Exponential backoff
+  - CAPTCHA and challenges
+  - Defending against credential stuffing
+  - Measuring false positives
+- level1: MFA and Passwords
+  level2:
+  - Passwords and MFA together
+  - MFA does not replace secure hashing
+  - Step-up authentication
+  - Transitioning to passwordless
+  - Falling back to passwords
+  - Recovery when factors are lost
+  - Risk-based authentication policies
+  - Evaluating authentication assurance
+- level1: Password Policies
+  level2:
+  - Password policy governance
+  - Length rules
+  - Reuse rules
+  - Expiration rules
+  - Account lockout rules
+  - Reset rules
+  - Exceptions for legacy systems
+  - Evaluating policy effectiveness
+- level1: Unicode and Normalization
+  level2:
+  - Unicode in passwords
+  - Unicode normalization
+  - Canonical equivalence
+  - UTF-8 encoding
+  - Byte-based truncation risks
+  - Client vs. server differences
+  - Testing special characters
+  - Avoid unintended password mutations
+- level1: Random Passwords
+  level2:
+  - Random password generation
+  - Cryptographically secure randomness
+  - Entropy sources
+  - Password generators
+  - Temporary passwords
+  - Initial credentials
+  - Displaying temporary passwords safely
+  - Clearing passwords from memory
+- level1: Secrets and Memory
+  level2:
+  - Passwords in memory
+  - Immutable strings
+  - Byte arrays
+  - Clearing memory buffers
+  - Core dumps
+  - Heap dumps
+  - Debugger access
+  - Secrets in crash reports
+- level1: Application Integration
+  level2:
+  - Password hashing services
+  - KDF dependencies
+  - Hash and verify APIs
+  - Configuring parameters
+  - Exception handling
+  - Never roll your own crypto
+  - Dependency updates
+  - Verifying production configuration
+- level1: Libraries and APIs
+  level2:
+  - Choosing a password hashing library
+  - Hash generation APIs
+  - Verification APIs
+  - Salt generation APIs
+  - Parameter parsing APIs
+  - Version check APIs
+  - Ensuring maintained library support
+  - Avoiding deprecated APIs
+- level1: Algorithm Migration
+  level2:
+  - Why migrate algorithms
+  - Detecting legacy hashes
+  - Rehashing on login
+  - Proactive rehashing
+  - Migrating without knowing the password
+  - Supporting multiple fallback formats
+  - Measuring migration progress
+  - Retiring legacy formats
+- level1: Parameter Upgrades
+  level2:
+  - Increasing the work factor
+  - Updating memory cost
+  - Updating iteration count
+  - Updating parallelism
+  - Detecting hashes needing upgrades
+  - Rehashing after verification
+  - Throttling upgrade load
+  - Rolling back parameter changes
+- level1: Distributed Systems
+  level2:
+  - Hashing across multiple nodes
+  - Configuration consistency
+  - Versioning across services
+  - Database replication
+  - Caching password verification
+  - Failover handling
+  - Synchronizing distributed rate limits
+  - Measuring end-to-end latency
+- level1: Database Storage
+  level2:
+  - Schema for storing password hashes
+  - Column types and lengths
+  - Database access control
+  - Encryption at rest
+  - Backing up password hashes
+  - Replicas and read-only access
+  - Schema migrations
+  - Auditing access to credential tables
+- level1: Logging and Telemetry
+  level2:
+  - Filtering passwords out of logs
+  - Never log password hashes
+  - Redacting request bodies
+  - Safe error messages
+  - Trace context hygiene
+  - Verification metrics
+  - Alerting on anomalous logins
+  - Telemetry free of secrets
+- level1: Backup and Recovery
+  level2:
+  - Backing up hashes
+  - Backup access controls
+  - Backup encryption
+  - Restoring to non-production
+  - Backup rotation
+  - Backup retention
+  - Deleting expired backups
+  - Verifying hashes after restore
+- level1: Account Security
+  level2:
+  - Account enumeration
+  - Account lockouts
+  - Session invalidation
+  - Credential rotation
+  - Inactive accounts
+  - Privileged accounts
+  - Service accounts
+  - Account compromise response
+- level1: Scalability
+  level2:
+  - CPU cost during login
+  - Memory cost during login
+  - Login bursts
+  - DoS via password hashing
+  - Queues and concurrency
+  - Worker limits
+  - Capacity planning
+  - Graceful degradation
+- level1: Functional Testing
+  level2:
+  - Testing distinct hashes for identical inputs
+  - Testing valid password verification
+  - Testing invalid password rejection
+  - Testing unique salt generation
+  - Testing hash record formats
+  - Testing reset flows
+  - Testing password change flows
+  - Testing database error handling
+- level1: Security Testing
+  level2:
+  - Testing offline cracking resistance
+  - Testing timing side channels
+  - Testing rate limiting
+  - Testing account enumeration
+  - Testing log leakage
+  - Testing memory dumps
+  - Testing dependency vulnerabilities
+  - Testing secret exposure
+- level1: Benchmarking
+  level2:
+  - Benchmarking algorithms
+  - Hardware-specific benchmarks
+  - Parameter benchmarks
+  - Concurrency benchmarks
+  - Peak login benchmarks
+  - Mobile vs. server benchmarks
+  - Interpreting benchmark results
+  - Deciding target parameters
+- level1: Operational Monitoring
+  level2:
+  - Measuring verification latency
+  - Measuring verification errors
+  - Measuring failed logins
+  - Measuring rate-limit triggers
+  - Tracking hash versions
+  - Tracking rehash progress
+  - Detecting anomalous load
+  - Operational alerts
+- level1: Credential Incidents
+  level2:
+  - Detecting database leaks
+  - Credential containment
+  - Forcing password resets
+  - Revoking active sessions
+  - Rotating related secrets
+  - Investigating authentication logs
+  - Notifying users
+  - Lessons learned
+- level1: Compliance and Evidence
+  level2:
+  - Credential storage requirements
+  - Password hashing controls
+  - Configuration evidence
+  - KDF parameter evidence
+  - Access review evidence
+  - Auditing reset flows
+  - Audit log retention
+  - Handling exceptions
+- level1: User Experience
+  level2:
+  - Clear error messages
+  - Avoid forcing weak password rules
+  - Password manager compatibility
+  - Allowing password paste
+  - Show and hide password toggles
+  - Autocomplete attributes
+  - Usable yet secure resets
+  - Form accessibility
+- level1: Lifecycle Operations
+  level2:
+  - Parameter management
+  - Format management
+  - Library reviews
+  - Policy reviews
+  - Benchmark reviews
+  - Training operations teams
+  - Credential runbooks
+  - Periodic reviews
+- level1: Case Studies
+  level2:
+  - Migrating from SHA-256
+  - Login with Argon2id
+  - Login with bcrypt
+  - PBKDF2 for legacy systems
+  - Secure password resets
+  - Credential stuffing scenario
+  - Leaked password hash database
+  - DoS via verification endpoints
+- level1: Capstone Practice
+  level2:
+  - Evaluating the threat model
+  - Selecting a KDF and parameters
+  - Designing the storage record
+  - Building the registration flow
+  - Building the login flow
+  - Building the reset flow
+  - Configuring rate limiting
+  - Designing rehash migration
+  - Benchmarking and testing
+  - Finalizing password security documentation

@@ -1,0 +1,351 @@
+menu:
+- level1: Big Picture
+  level2:
+  - What Microsoft Teams notifications are and which needs they serve
+  - 'Running example: operational alerts, approvals, and task updates'
+  - From application events to notifications rendered for recipients
+  - 'Core components: event source, sender service, Teams mechanism, and target'
+  - Distinguishing chat messages, channel posts, and Activity feed notifications
+  - One-way notifications vs. interactive notifications
+  - Distinguishing delivery accepted, rendered in Teams, and read by users
+  - 'Workflows, Microsoft Graph, and bots: role of each mechanism'
+  - Role of the Java service across the notification pipeline
+  - Module scope and learning path from basic sending to operations
+- level1: Teams Domain Model
+  level2:
+  - Microsoft 365 tenants, users, and applications
+  - Teams, channels, and membership relationships
+  - 'Standard, private, and shared channels: recipient visibility scopes'
+  - One-on-one chats, group chats, and differences from channels
+  - Root posts, conversation threads, and channel replies
+  - Activity feed and where users track application activity
+  - 'Team ID, channel ID, chat ID, and user ID: identifying targets accurately'
+  - Microsoft Entra object IDs, user principal names, and email addresses
+  - Teams apps, app manifests, and installation scopes
+  - Internal users, guests, and cross-organization contexts
+  - Displayed sender identity, Workflows bot, and app bots
+- level1: Choosing a Mechanism
+  level2:
+  - Webhooks via Workflows for HTTP-triggered Teams posting
+  - Microsoft Graph for API-driven operations under granted permissions
+  - Proactive bots for notifications from installed Teams apps
+  - Activity feed for notifications that deep-link users into your app
+  - Comparing mechanisms by target, sender identity, and interactivity
+  - Comparing mechanisms by permissions, app installation, and ownership
+  - Distinguishing incoming event webhooks from Microsoft Graph change notifications
+  - Evaluating requirements for message updates, replies, and storing message IDs
+  - Evaluating tenant limits, channel types, licensing, and cloud environments
+  - 'Retired Office 365 Connectors: remaining role in migration planning'
+  - Building a decision matrix for real-world notification scenarios
+- level1: Environment Setup
+  level2:
+  - Checking Teams accounts, tenants, and required admin permissions
+  - Creating a sandbox workspace with isolated test recipients and data
+  - Verifying the Workflows app and tenant enablement policies
+  - Verifying the Power Automate environment, connections, and flow ownership
+  - Identifying licensing requirements for actual triggers and actions used
+  - Provisioning an Entra ID app registration when using Microsoft Graph
+  - Preparing a Teams app package when bots or Activity feed are required
+  - Checking custom app sideloading policies and organizational approval rules
+  - Configuring the JDK, HTTP client tools, and Java service config
+  - Separating development, testing, and production configurations
+- level1: Webhooks via Workflows
+  level2:
+  - 'Webhook flow: HTTP trigger -> data transform -> Teams post action'
+  - Choosing the right chat or channel template for your goal
+  - Creating a flow with the 'When a Teams webhook request is received' trigger
+  - Selecting the target destination and connection for the post action
+  - Saving the flow and retrieving the trigger callback URL
+  - Sending HTTP POST requests with JSON payloads
+  - Message envelopes, attachments, and Adaptive Cards in trigger inputs
+  - Parsing trigger payloads and mapping fields into downstream steps
+  - Posting plain text, posting cards, and choosing supported sender identities
+  - Distinguishing trigger HTTP acceptance from completed Teams post actions
+  - Inspecting run history, inputs, outputs, and per-step errors
+  - Verifying delivery into specific channel types in your actual tenant
+- level1: Webhook Authentication
+  level2:
+  - 'Trigger access modes: Anyone, users in tenant, and specific users'
+  - Selecting the auth mode based on caller identity and deployment scope
+  - Embedded access secrets in webhook URLs and managing URLs as secrets
+  - Anyone mode and why auth tokens are not attached
+  - Restricted caller modes and valid bearer token requirements
+  - Matching audience, tenant, and caller identity per trigger documentation
+  - Distinguishing webhook trigger tokens from Microsoft Graph tokens
+  - Testing missing tokens, wrong-audience tokens, and unauthorized callers
+  - Evaluating app identity vs. user identity support in the trigger
+  - Placing an API gateway in front when extra validation or throttling is needed
+- level1: Managing Workflows
+  level2:
+  - Flow owners and dependency on individual user accounts
+  - Co-owners and operational handoff plans for shared flows
+  - Distinguishing flow ownership from the Teams posting connection
+  - Offboarded user accounts, expired connections, and suspended flows
+  - Conditions, branching, and error-handling scopes inside flows
+  - Configuring concurrency limits and preserving ordering when needed
+  - Action retry policies and their impact on duplicate posts
+  - Managing environment variables, connection references, and ALM promotion
+  - Runtime limits, action quotas, and Power Automate performance profiles
+  - Changing target channels and re-verifying connections after updates
+  - Versioning, restoring configs, and eliminating single-person dependencies
+- level1: Message Content Design
+  level2:
+  - 'Notification structure: what happened, impact, and next action'
+  - Concise titles, severity indicators, and executive summaries
+  - Providing actionable context in Teams with links to full source details
+  - Event IDs, entity IDs, and traceability metadata
+  - Occurrence timestamps, time zones, and response deadlines
+  - Distinguishing real-time alerts, reminders, and summary digests
+  - Defining message templates per event category
+  - Parameterizing payloads and avoiding raw JSON string concatenation
+  - Localizing Vietnamese, English, and Unicode payloads
+  - Checking payload size limits per API or Workflows action
+  - Redacting sensitive data in notifications according to data policies
+- level1: Adaptive Cards
+  level2:
+  - What Adaptive Cards are and how they differ from plain text messages
+  - JSON schema, card versions, and host client rendering capabilities
+  - TextBlock, FactSet, Container, and core layout elements
+  - ColumnSet, images, and visual hierarchy by importance
+  - Action.OpenUrl and linking to actionable source screens
+  - Input fields and actions requiring a response handler
+  - Distinguishing Action.Submit, Action.Execute, and real Teams support
+  - Card attachment envelopes for Workflows, Graph, and bots
+  - Dynamic data binding, card templates, and parameter substitution rules
+  - Fallback elements and handling unsupported card features
+  - Accessibility, color contrast, and mobile rendering behavior
+  - Validating schemas in the Adaptive Card Designer and live in Teams
+- level1: Card Interactivity
+  level2:
+  - Choosing between opening external links, collecting input, or in-Teams approval
+  - Posting a card and awaiting a response via Workflows wait actions
+  - 'Incoming webhook vs. response callback handler: two separate roles'
+  - Bot-backed interactivity and handling card action invoke events
+  - Verifying the acting user and authorization to perform the task
+  - Validating submitted inputs and current business state before accepting
+  - Preventing duplicate processing when a card action is submitted multiple times
+  - Handling expired cards, closed tasks, and late responses
+  - Updating card state in place when the mechanism and permissions allow
+  - Distinguishing card rendering success from completed approval workflows
+  - Legacy MessageCards and interactivity limits when migrating to Workflows
+- level1: Formatting and Links
+  level2:
+  - Plain text, Markdown, and HTML support across different sending surfaces
+  - Escaping special characters, line breaks, and user-supplied text safely
+  - Standard web URLs vs. Teams deep links to channels, chats, and tabs
+  - Linking back to business apps and enforcing auth when links are opened
+  - Image URLs and ensuring recipient client reachability
+  - Mentioning users cleanly with valid identity metadata
+  - Display @name text vs. the underlying mention entity object
+  - Mention limits by mechanism, sender identity, and recipient type
+  - Testing rendering across Teams web, desktop, and mobile clients
+  - Never embedding sensitive parameters or access tokens in URLs
+- level1: Identity and Permissions
+  level2:
+  - Entra ID app registrations, service principals, and owning tenants
+  - Distinguishing client ID, object ID, tenant ID, and Teams app ID
+  - Delegated permissions vs. application permissions
+  - Resource-specific consent (RSC) for granular team and chat scoping
+  - Permissions in Entra ID vs. permissions declared in the Teams app manifest
+  - User sign-in and acquiring tokens for delegated permissions
+  - Client credentials flow and APIs that actually support app-only calls
+  - User consent, admin consent, and resource-owner consent
+  - Distinguishing message-sending permissions from Activity feed permissions
+  - Teamwork.Migrate.All for migration and why it must not be used for alerts
+  - Applying least privilege and verifying required scopes per current endpoint
+  - Using certificates, client secrets, and managed identities where supported
+- level1: Messaging via Microsoft Graph
+  level2:
+  - The chatMessage resource and core message payload structure
+  - Choosing endpoints to post into a channel vs. a chat
+  - Replying to a channel thread using the root post ID
+  - Verifying delegated, application, and RSC permissions per endpoint
+  - Why send permission does not grant chat creation, membership, or app install
+  - Text vs. supported HTML bodies and formatting restrictions
+  - Attachments and embedding Adaptive Cards per Graph schema
+  - Mentions and matching identity entities inside message payloads
+  - Reading API responses, storing message IDs, and building message links
+  - Distinguishing actual sender identity from rendered body metadata
+  - Checking update and delete support by message type and permission
+  - Distinguishing normal send APIs from migration import APIs
+- level1: Activity Feed
+  level2:
+  - What Activity feed notifications are and how they differ from chat messages
+  - Teams app installation prerequisites for the target recipient scope
+  - Linking the Teams app to Entra ID in the app manifest
+  - activityType, templateText, and notification template parameters
+  - The systemDefault type and when custom activity types are unnecessary
+  - topic, previewText, and deep links to actionable content
+  - Selecting the send endpoint for user, team, or chat contexts
+  - TeamsActivity.Send permission and RSC scopes for users, teams, and chats
+  - Displaying actor identity under delegated vs. app-only contexts
+  - Recipient context, deep links, and target resource authorization
+  - Verifying API responses and visibility in the Teams Activity feed
+  - Choosing Activity feed when users must open the app to take action
+- level1: Proactive Bots
+  level2:
+  - Proactive messaging vs. replying directly to user messages
+  - Access permissions and installation scope required for bot apps
+  - Personal, group chat, and team scopes in the Teams app manifest
+  - Registering bot identity, messaging endpoint, and the Teams channel
+  - Handling installation, uninstallation, and conversation update events
+  - Persisting conversation references and IDs for future proactive sends
+  - Starting or continuing conversations using your bot SDK APIs
+  - Sending text, Adaptive Cards, and threaded replies to the right target
+  - Handling blocked bots, uninstalled apps, and stale conversation targets
+  - 'Teams SDK vs. Microsoft 365 Agents SDK: choosing by current support scope'
+  - Legacy Bot Framework SDK and migrating to actively maintained tooling
+  - Decoupling Java services from bot handlers built in SDK-supported languages
+  - 'Bot credentials, Graph tokens, and webhook URLs: distinct auth mechanisms'
+- level1: Java Integration
+  level2:
+  - Designing a TeamsNotificationSender interface and mechanism adapters
+  - Notification models, message templates, and target routing configs
+  - Calling Workflows webhooks with standard Java HTTP clients
+  - Generating JSON payloads via serializers while preserving Unicode
+  - Configuring timeouts, connection settings, content types, and response parsing
+  - Acquiring tokens with the appropriate Microsoft identity library
+  - Calling Microsoft Graph via raw HTTP or the Graph Java SDK
+  - Caching tokens and managing refresh across auth lifecycles
+  - Parsing error responses, request IDs, and structured diagnostics
+  - Separating config, authentication, throttling, and transient errors
+  - Emitting domain events and dispatching notifications off the main request path
+  - Testing senders with mock HTTP servers and deterministic fixtures
+  - Boundaries among the Java service, Workflows, and standalone bot handlers
+- level1: Notification Architecture
+  level2:
+  - Decoupling business events from notification templates and delivery channels
+  - Pipeline from event to send decision, routing, rendering, and delivery
+  - Notification IDs and correlation IDs across every pipeline stage
+  - Direct sending vs. queue-backed sending by latency and reliability needs
+  - Persisting notification requests durably for critical alerts
+  - Transactional outbox and the boundary between DB commit and notification dispatch
+  - Deduplicating notifications by event, target, and notification type
+  - Batching rapid updates into readable digest summaries
+  - Preventing alert storms when a single incident triggers many events
+  - Keeping verbose diagnostics in logs while sending concise summaries to Teams
+  - Distinguishing advisory notifications from authoritative system state
+- level1: Recipient Routing
+  level2:
+  - Mapping event types to teams, channels, chats, or individual users
+  - Storing stable IDs instead of relying on mutable display names
+  - Routing by environment, project, business unit, and severity
+  - Looking up channel membership and access rights when required
+  - Guest recipients and cross-organization messaging constraints
+  - Verifying standard, private, and shared channel delivery per mechanism
+  - Handling renamed, archived, or deleted channels and stale routing configs
+  - Respecting user notification preferences, quiet hours, and time zones
+  - Scheduling reminders and suppressing follow-ups once tasks are resolved
+  - Configuring fallback targets and escalation routes per business policy
+  - Preventing misdirected alerts across tenants, environments, and unauthorized groups
+- level1: Rate Limits and Retries
+  level2:
+  - Distinguishing quotas for Graph, Workflows triggers, Teams actions, and bots
+  - Checking final payload size after rendering templates and cards
+  - Rate limits scoped per destination, per app, and per tenant
+  - Handling HTTP 429 responses and honoring Retry-After headers
+  - Transient server errors, network drops, and retryable conditions
+  - Exponential backoff, jitter, and bounded retry counts
+  - Time budgets and notification expiration cutoffs
+  - Timeouts after remote acceptance and duplicate-posting risks
+  - Coordinating retries between Java and Workflows to avoid multiplying sends
+  - Dead-letter queues, failure records, and controlled replay
+  - Load shedding, digest aggregation, and recovery after outages
+- level1: Notification Lifecycle
+  level2:
+  - 'Milestones: requested, accepted, processed, posted, and business completed'
+  - Persisting notification ID, run ID, message ID, or activity context per mechanism
+  - HTTP 2xx acceptance vs. verified message visibility in Teams
+  - Limits on inferring whether a user actually saw or read a message
+  - Posting incident updates via new messages, thread replies, or edits where supported
+  - Closing tasks and disabling stale card actions
+  - Replaying failed notifications vs. updating existing posted messages
+  - Syncing user card actions back to the authoritative business system
+  - Archiving send history and action evidence for reconciliation
+  - Purging and retaining notification records per organizational policy
+- level1: Security and Governance
+  level2:
+  - Classifying data sensitivity before including fields in notifications
+  - Least privilege for apps, connection accounts, and flow owners
+  - Protecting webhook URLs, client secrets, certificates, and access tokens
+  - Redacting secrets from logs, error messages, and run histories
+  - Verifying caller identity and validating incoming interactive payloads
+  - Sanitizing links, images, and untrusted user-supplied content
+  - Distinguishing permission to view alerts from permission to act in source apps
+  - Data Loss Prevention (DLP) policies and Power Platform connector restrictions
+  - App installation, permission grants, and tenant admin approval workflows
+  - Isolating data and configuration across multi-tenant deployments
+  - Rotating credentials and revoking access during security incidents
+  - Maintaining audit trails and meeting organizational retention policies
+- level1: Observability and Diagnostics
+  level2:
+  - Structured logging keyed by notification ID, mechanism, and target
+  - Tracking metrics for created, accepted, delivered, and failed notifications
+  - Measuring delivery latency, retry counts, and queue depth
+  - Correlating Java request IDs with Workflows run history IDs
+  - 'Diagnosing HTTP 400: malformed JSON, card schema errors, and unsupported fields'
+  - 'Diagnosing HTTP 401 and 403: tokens, permissions, callers, and app install state'
+  - Diagnosing missing targets, wrong IDs, and cross-tenant misconfigurations
+  - Diagnosing HTTP 429 throttling, downstream errors, and timeouts
+  - 'Workflows succeeded but no message appeared: inspecting actions and targets'
+  - Bot send failures after users uninstall the app or block the bot
+  - 'Activity feed missing: checking manifest, installation, and payload fields'
+  - Distinguishing sender system errors from user-level Teams notification settings
+- level1: Testing
+  level2:
+  - Unit testing message templates, routing rules, and deduplication logic
+  - Validating JSON serialization, Unicode handling, missing fields, and payload size
+  - Testing Workflows webhook input payload contracts
+  - Mocking HTTP success, auth failures, rate limits, and timeouts
+  - Integration testing against sandbox teams, channels, and chats
+  - Testing each selected webhook trigger authentication mode
+  - Testing delegated, application, and RSC permissions against real endpoints
+  - Testing Adaptive Card rendering across Teams web, desktop, and mobile
+  - Testing duplicate submissions, unauthorized actors, and expired cards
+  - Testing connection drops after acceptance and assessing duplicate-send risk
+  - Testing resilience to flow owner changes, connection resets, and app updates
+  - Reconciling send requests against rendered Teams messages and source state
+- level1: Deployment and Operations
+  level2:
+  - Packaging the Java service and injecting environment-specific configuration
+  - Managing tenant IDs, destination IDs, and credentials per environment
+  - Deploying Workflows and re-verifying connections after promotion
+  - Publishing or distributing Teams app packages per organizational policy
+  - Verifying installation scope and permissions before enabling production alerts
+  - Verifying HTTPS endpoints and ingress reachability for bot deployments
+  - Monitoring connection health, token validity, and flow run health
+  - Rate-limiting initial rollouts and scaling gradually with traffic
+  - Runbooks for pausing alerts, rerouting targets, and recovering bad configs
+  - Transferring ownership, designating backups, and maintaining ops runbooks
+  - Reviewing Microsoft docs, SDK releases, and deprecation notices periodically
+- level1: Legacy Migration
+  level2:
+  - Identifying legacy Office 365 Connectors and connector-based Incoming Webhooks
+  - Reviewing the May 2026 retirement timeline and affected integrations
+  - Distinguishing retired connectors from Power Automate Teams connectors
+  - Inventorying existing URLs, target channels, templates, and owners
+  - Mapping each legacy use case to Workflows, Graph, Activity feed, or a bot
+  - Migrating webhook URLs and auth contracts to Workflows webhooks
+  - Transitional MessageCard support and limits of legacy action buttons
+  - Redesigning interactive flows with Adaptive Cards and modern response handlers
+  - Workflows bot identity and limits on customizing sender name or icon
+  - Verifying delivery separately across standard, private, and shared channels
+  - Identifying legacy Bot Framework SDK and TeamsFx usage in existing repos
+  - Planning test verification, config cutover, and removing retired references
+  - Handing over new ownership and verifying live alerts post-migration
+- level1: Capstone Labs
+  level2:
+  - Analyzing requirements for order status notifications and incident alerts
+  - Building a selection matrix for mechanisms, permissions, and targets
+  - Creating a Workflows webhook and sending a test notification from Java
+  - Building an Adaptive Card with summary, facts, and deep link to the source app
+  - Testing trigger authentication modes and invalid caller rejections
+  - Sending messages via Microsoft Graph under least-privilege permissions
+  - Sending an Activity feed notification with proper manifest and install scope
+  - Testing a proactive bot with a supported SDK integrated with a Java service
+  - Designing an approval card and recording validated user responses
+  - Adding queuing, retries, and deduplication for critical notifications
+  - Simulating webhook failures, revoked permissions, and broken Workflows connections
+  - Reconciling send history, Teams delivery outcomes, and source task state
+  - Migrating a legacy connector configuration to a modern Workflows webhook
+  - Finalizing configuration docs, tests, observability, and ops handoff

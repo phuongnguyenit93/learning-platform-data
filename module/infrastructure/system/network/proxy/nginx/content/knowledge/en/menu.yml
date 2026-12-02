@@ -1,0 +1,415 @@
+menu:
+- level1: Overview
+  level2:
+  - What is Nginx and which proxy problems it solves
+  - Web server vs. reverse proxy vs. forward proxy vs. load balancer
+  - Where Nginx sits in the browser -> proxy -> app -> data flow
+  - 'Core terms: client, server, upstream, downstream, origin, and virtual host'
+  - Relationship between Nginx, DNS, HTTP, TLS, and firewalls
+  - Nginx Open Source vs. NGINX Plus and extension modules
+  - Boundaries between Nginx, API Gateway, Ingress Controller, and Service Mesh
+  - Prerequisites and learning path from basic config to operations
+- level1: Architecture
+  level2:
+  - Roles of the master process and worker processes
+  - Nginx event-driven and non-blocking I/O model
+  - Connection and HTTP request lifecycle across processing phases
+  - Connections, requests, HTTP/2 streams, and worker processes
+  - How workers use CPU, memory, sockets, and file descriptors
+  - Role of shared memory zones across workers
+  - Roles of the cache manager and cache loader processes
+  - 'Module architecture: static modules vs. dynamic modules'
+  - Responsibilities handled by Nginx vs. backend applications
+  - Impact of blocking operations and slow filesystems on workers
+- level1: Installation
+  level2:
+  - 'Choosing a lab environment: Linux host, VM, or container'
+  - Installing Nginx from OS repositories vs. official Nginx packages
+  - Selecting versions and checking compatibility before upgrades
+  - Reading nginx -v and nginx -V for version, paths, and modules
+  - Directory layout for configs, logs, static assets, and temp files
+  - Master and worker process users and file permissions
+  - Starting, stopping, and checking the service via systemd
+  - Running Nginx in containers and the role of daemon off
+  - Checking listening ports and sending the first HTTP request
+  - stop vs. quit vs. reload vs. restart in process management
+  - Removing default configs and preparing a minimal lab setup
+- level1: Configuration
+  level2:
+  - Directive syntax, semicolons, blocks, and comments
+  - main, events, http, server, location, and upstream contexts
+  - Valid directive placement rules per context
+  - Default values and configuration inheritance across levels
+  - 'Directives with special inheritance rules: add_header and proxy_set_header'
+  - Splitting configs with include and organizing by function
+  - Role of sites-available, sites-enabled, and conf.d across packages
+  - Absolute paths, relative paths, and configuration prefixes
+  - Built-in variables, custom variables, and evaluation timing
+  - Size units, time units, and reading configuration limits
+  - Checking syntax with nginx -t and dumping effective config with nginx -T
+  - Reloading safely and keeping backups for rollback
+  - Process environment variables vs. Nginx config variables
+- level1: Virtual Hosts
+  level2:
+  - Configuring listen by IP address, port, IPv4, and IPv6
+  - Relationship between listening sockets, server blocks, and virtual hosts
+  - How server_name matches exact names, wildcards, and regex
+  - Virtual host selection order via listen, SNI, and Host header
+  - Purpose of default_server and handling unexpected domains
+  - Distinguishing $host, $http_host, and $server_name
+  - Hosting multiple domains and applications on a single Nginx instance
+  - Separating public, internal, and testing virtual hosts
+  - Redirecting apex domains, www, and alternate domains
+  - Testing virtual hosts with curl, Host headers, and --resolve
+- level1: Location Routing
+  level2:
+  - URI, path, query string, and served resource
+  - Exact-match locations with =
+  - Prefix locations and preferential prefix locations with ^~
+  - Case-sensitive and case-insensitive regex locations
+  - Location selection algorithm and declaration order effects
+  - Nested locations and configuration scope
+  - Named locations and internal request routing
+  - Routing /api, /assets, and / to distinct destinations
+  - Effects of trailing slashes in paths
+  - Original URI vs. normalized URI vs. rewritten URI
+  - Internal redirects and location re-evaluation
+  - Routing bugs from overlapping locations or overly broad regex
+- level1: URIs and Rewrites
+  level2:
+  - Distinguishing return, rewrite, try_files, and proxy_pass
+  - External HTTP redirects vs. internal request rewrites
+  - Choosing 301, 302, 307, and 308 redirect status codes
+  - rewrite syntax, capture groups, and replacement strings
+  - Distinguishing last and break flags in rewrite
+  - Preserving, replacing, and stripping query strings on URI rewrites
+  - Using map to map values and reduce scattered conditionals
+  - Scope of if directives and pitfalls inside location blocks
+  - Normalizing URLs and preventing redirect loops
+  - Server-level rewrites vs. location-level rewrites
+  - Building accurate redirect URLs behind upstream proxies
+  - Validating encoded paths and preventing open redirects
+- level1: Reverse Proxy
+  level2:
+  - Configuring proxy_pass to forward requests to an HTTP app
+  - Defining named upstreams and reusing them across locations
+  - Difference between proxy_pass with and without a trailing URI
+  - Rewriting /api prefixes vs. preserving paths to upstreams
+  - Behavioral changes when proxy_pass contains variables
+  - Selecting HTTP versions for Nginx-to-upstream connections
+  - Configuring the upstream Host header and virtual host routing
+  - Proxying to IP addresses, DNS names, and Unix domain sockets
+  - Forwarding status codes, headers, and response bodies to clients
+  - Using proxy_redirect to rewrite Location and Refresh headers
+  - Managing cookies with proxy_cookie_domain, proxy_cookie_path, and proxy_cookie_flags
+  - HTTP proxy vs. FastCGI, uWSGI, and SCGI
+  - Responsibility boundary between Nginx and apps for routing, sessions, and business errors
+- level1: Headers and Client IP
+  level2:
+  - Hop-by-hop headers vs. end-to-end headers in proxy chains
+  - How proxy_set_header sets, overrides, or clears upstream headers
+  - Passing Host, original protocol, client IP, and client port
+  - Distinguishing X-Forwarded-For, X-Real-IP, X-Forwarded-Proto, and Forwarded
+  - Appending with $proxy_add_x_forwarded_for and defining trust boundaries
+  - Header spoofing risks from untrusted clients
+  - Restoring client IP with set_real_ip_from, real_ip_header, and real_ip_recursive
+  - Distinguishing $remote_addr and $realip_remote_addr after IP restoration
+  - Accepting PROXY protocol from trusted load balancers
+  - Propagating request IDs and trace IDs across proxy layers
+  - Hiding or exposing response headers with proxy_hide_header and proxy_pass_header
+  - Adding response headers with add_header and the role of always
+- level1: Data Streaming and Buffering
+  level2:
+  - Request body and response body flow through a reverse proxy
+  - Limiting request body size with client_max_body_size
+  - Header buffers, request body buffers, and temporary files
+  - Enabling or disabling proxy_request_buffering on uploads
+  - Enabling or disabling proxy_buffering on upstream responses
+  - Configuring proxy_buffer_size, proxy_buffers, and proxy_busy_buffers_size
+  - Impact of large responses on temp disk and memory
+  - Streaming responses and when clients begin receiving bytes
+  - 'Server-Sent Events: buffering, timeouts, and disconnect detection'
+  - Large uploads, slow clients, and slow-reading upstreams
+  - Large downloads, Range requests, and partial responses
+  - Roles of X-Accel-Buffering and X-Accel-Redirect
+  - What happens when a client aborts while the upstream is processing
+- level1: Load Balancing
+  level2:
+  - Upstream server groups and distributing requests across backends
+  - Round robin and configuring server weights
+  - Least connections with least_conn for uneven request durations
+  - Distributing by client IP with ip_hash
+  - Key-based hashing and consistent hashing
+  - Impact of NAT, upstream proxies, and real IP on ip_hash
+  - Adding standby servers with backup and marking servers down
+  - Limiting per-server connections with max_conns and prerequisites
+  - Sharing upstream state across workers with shared memory zones
+  - User sessions, sticky sessions, and stateless app design
+  - HTTP load balancing vs. TCP connection balancing
+  - Identifying Open Source, NGINX Plus, and third-party LB features
+- level1: High Availability and Retries
+  level2:
+  - Passive health checks with max_fails and fail_timeout
+  - Active health checks vs. passive failure detection via live traffic
+  - Configuring failover conditions with proxy_next_upstream
+  - Limiting retry attempts and total retry duration
+  - Connection errors vs. data transfer errors vs. HTTP error responses
+  - HTTP method idempotency and duplicate-action risks on retries
+  - Conditions preventing Nginx retries after sending request data
+  - Behavior when some or all upstream servers are unavailable
+  - Coordinating client, Nginx, and app retries to avoid retry storms
+  - Draining an upstream from traffic before maintenance
+  - Designing error pages and fallbacks without hiding root errors
+- level1: Upstream DNS Resolution
+  level2:
+  - Client DNS vs. DNS used by Nginx to locate upstreams
+  - When domain resolution occurs across upstream declaration styles
+  - Behavior when a service IP changes while Nginx is running
+  - Configuring resolver, resolver_timeout, and DNS caching TTLs
+  - Runtime resolution when proxy_pass uses variables
+  - 'Using resolve in upstream blocks: version, zone, and support limits'
+  - Multi-record DNS names, IPv4, IPv6, and connection effects
+  - Internal container DNS, service names, and dynamic IPs on deploy
+  - Diagnosing host not found, resolver errors, and stale DNS records
+  - Trust boundaries when choosing DNS servers for Nginx
+- level1: TLS and HTTPS
+  level2:
+  - Role of Nginx as a TLS termination point
+  - Certificates, private keys, certificate chains, and valid SANs
+  - Configuring HTTPS listen sockets and binding certs to virtual hosts
+  - SNI and serving multiple domains on the same IP address
+  - Redirecting HTTP to HTTPS without loops behind proxies
+  - Selecting TLS versions and cipher suites for compatibility
+  - Renewing certificates, protecting private keys, and reloading
+  - HSTS and checks required before enabling includeSubDomains or preload
+  - TLS sessions, session reuse, and performance impact
+  - Testing HTTPS with curl and openssl s_client
+  - Encrypting Nginx-to-upstream traffic over HTTPS
+  - Verifying upstream certs with proxy_ssl_verify and trusted CAs
+  - proxy_ssl_server_name vs. proxy_ssl_name vs. upstream Host header
+  - Mutual TLS authentication between clients and Nginx
+  - Mutual TLS authentication between Nginx and upstreams
+  - Handling expired certificates, hostname mismatches, and missing chains
+- level1: Connections and Timeouts
+  level2:
+  - Client-side keep-alive vs. upstream keep-alive
+  - Reusing upstream connections with keepalive and required headers
+  - Limiting connection lifetimes and max requests per connection
+  - Connect timeout vs. read timeout vs. write timeout
+  - Roles of client_header_timeout, client_body_timeout, and send_timeout
+  - Roles of proxy_connect_timeout, proxy_send_timeout, and proxy_read_timeout
+  - Per-I/O idle timeouts vs. overall request time limits
+  - Aligning timeouts across client, CDN, Nginx, LB, and application
+  - Slow clients, slow upstreams, and how connections stay held open
+  - HTTP/1.1, HTTP/2, and multiplexing on the client-facing side
+  - Client-facing protocol vs. upstream connection protocol
+  - 'HTTP/3 and QUIC: support prerequisites, UDP, TLS, and fallbacks'
+  - Concurrent connection limits and OS resource constraints
+- level1: WebSocket
+  level2:
+  - HTTP Upgrade handshake and bidirectional WebSocket connections
+  - Forwarding Upgrade and Connection headers through Nginx
+  - Using map to set the right Connection header per request
+  - Configuring HTTP proxy locations for WebSocket endpoints
+  - Idle timeouts on WebSocket connections with no data frames
+  - Ping, pong, heartbeats, and application responsibilities
+  - Balancing long-lived connections and impact of upstream redeploys
+  - Authentication, Origin checks, and WebSocket security boundaries
+  - Troubleshooting failed handshakes and dropped connections via proxy
+- level1: gRPC
+  level2:
+  - Relationship between gRPC, HTTP/2, and ngx_http_grpc_module
+  - Routing gRPC services with grpc_pass
+  - Connecting to grpc and grpcs upstreams
+  - Configuring TLS and verifying gRPC upstream identity
+  - Propagating metadata, client identity, and trace IDs
+  - Unary RPCs, streaming RPCs, and timeout selection
+  - Load balancing, retries, and duplicate RPC risks
+  - HTTP status codes vs. grpc-status when diagnosing errors
+  - Limitations of gRPC-Web and the role of translation proxies
+  - Testing gRPC through Nginx with grpcurl
+- level1: TCP and UDP Proxying
+  level2:
+  - Boundary between the http context and the stream context
+  - Checking and loading the stream module before configuration
+  - Forwarding TCP connections to an upstream group
+  - Forwarding UDP datagrams and session management
+  - Upstream groups, load balancing, and failure detection in stream
+  - Timeouts, connection limits, and TCP/UDP session lifecycles
+  - TLS termination vs. TLS passthrough in the stream layer
+  - SNI-based routing with ssl_preread and observability limits
+  - Receiving and sending PROXY protocol in TCP proxy chains
+  - Stream connection logs vs. HTTP access logs
+  - Risks of applying HTTP expectations to a transport-layer proxy
+- level1: Static Content
+  level2:
+  - Serving static files directly and interaction with reverse proxying
+  - root vs. alias when mapping URIs to filesystem paths
+  - Trailing slashes with the alias directive
+  - Selecting index files and controlling directory listings
+  - Using try_files to locate files and fall back to an app
+  - Routing SPAs while avoiding HTML responses for missing assets
+  - MIME types, charsets, and the Content-Type header
+  - File permissions, directory permissions, and OS access policies
+  - Serving protected files via internal and X-Accel-Redirect
+  - Cache-Control, expires, ETag, and Last-Modified for static assets
+  - open_file_cache vs. HTTP response caching
+- level1: Caching
+  level2:
+  - Browser cache vs. CDN vs. proxy cache vs. application cache
+  - When to cache responses and risks of caching personal data
+  - Defining cache storage with proxy_cache_path and storage placement
+  - Cache keys and roles of scheme, host, URI, and query string
+  - Configuring proxy_cache, proxy_cache_key, and proxy_cache_valid
+  - Effects of Cache-Control, Expires, Set-Cookie, and Vary
+  - proxy_cache_bypass vs. proxy_no_cache
+  - Excluding authenticated, cookie-bearing, or Authorization requests
+  - Observing HIT, MISS, BYPASS, EXPIRED, and STALE via $upstream_cache_status
+  - Using proxy_cache_lock to prevent cache stampedes
+  - Revalidating stale content with proxy_cache_revalidate
+  - Serving stale responses and background cache updates
+  - Managing cache size, inactive timeouts, and cache file lifecycles
+  - 'Invalidating cache: key changes, TTLs, and purge feature limits'
+  - Preventing cache poisoning, cross-domain leaks, and user data leaks
+- level1: Performance
+  level2:
+  - Measuring baseline latency, throughput, and error rate before tuning
+  - worker_processes and CPU resource allocation
+  - worker_connections, worker_rlimit_nofile, and OS file descriptor limits
+  - Capacity planning for both client and upstream connections
+  - Listen backlog, accept queues, and OS TCP limits
+  - sendfile, tcp_nopush, and tcp_nodelay for data delivery
+  - gzip compression, compressible MIME types, and CPU overhead
+  - gzip_static, pre-compressed assets, and Brotli when available
+  - Coordinating buffers, temp files, and disk I/O under load
+  - Connection reuse and reducing TCP/TLS handshake overhead
+  - Performance impact of logging, regexes, and redundant rules
+  - Evaluating tuning results with controlled, comparable benchmarks
+- level1: Access Control
+  level2:
+  - Defining public surfaces, internal surfaces, and trust boundaries
+  - Allowing or blocking IPs with allow and deny
+  - Impact of client IP restoration on access control decisions
+  - Basic authentication with auth_basic and protecting password files
+  - Delegating authentication via auth_request to external services
+  - Combining access conditions with satisfy
+  - 'JWT authentication: version and module support boundaries'
+  - Restricting HTTP methods and verifying application behavior
+  - CORS, preflight requests, and coordinating with backend CORS policies
+  - Security headers, CSP, and application owner responsibilities
+  - Blocking hidden files, config backups, and private directories
+  - Minimizing version and internal server details in responses
+  - Limits of Nginx protection against XSS, SQL injection, CSRF, and DDoS
+  - WAF modules, rule updates, and compatibility testing
+  - Securing admin endpoints, status pages, and log files
+- level1: Rate Limiting
+  level2:
+  - Request rate limiting vs. concurrent connection limiting
+  - Choosing rate-limit keys by IP, account, or trusted attributes
+  - Declaring limit_req_zone and applying limit_req
+  - Understanding rate, burst, delay, and nodelay
+  - Declaring limit_conn_zone and applying limit_conn
+  - How connections are counted in HTTP/1.1, HTTP/2, and HTTP/3
+  - Choosing rejection status codes and logging rate-limit events
+  - Using dry-run mode to measure impact before enforcing blocks
+  - Exempting critical traffic without creating bypass loopholes
+  - Limiting download bandwidth with limit_rate
+  - Impact of NAT, CDNs, and shared IPs on rate-limit fairness
+  - Counter sharing boundaries across workers and multiple Nginx nodes
+- level1: Logging
+  level2:
+  - Roles of access_log and error_log in request investigations
+  - Designing log_format with fields needed for operations
+  - Structured JSON logging and escaping with escape=json
+  - Logging request ID, virtual host, method, URI, and status code
+  - $request_time vs. $upstream_connect_time vs. $upstream_header_time vs. $upstream_response_time
+  - Logging upstream addresses, upstream statuses, and retries
+  - Logging client IP, trusted proxy IP, and negotiated protocol
+  - Conditional logging with map to filter noisy requests
+  - Choosing error_log levels and when to enable debug logging
+  - Log rotation, reopening log files, and disk capacity management
+  - Sending logs to stdout/stderr in containerized deployments
+  - Redacting sensitive tokens, cookies, and secret query params
+  - Tracing a single request across multiple proxy hops in logs
+- level1: Observability
+  level2:
+  - Process health checks vs. HTTP checks vs. application checks
+  - The stub_status page and interpreting connection metrics
+  - Collecting metrics with exporters and version-specific metric sources
+  - Monitoring traffic volume, latency, errors, and resource usage
+  - Separating client errors, Nginx errors, and upstream errors
+  - Building alerts for 5xx spikes, timeouts, and resource exhaustion
+  - Detecting traffic imbalance across upstream servers
+  - Tracking cache hit ratio and origin offload savings
+  - Observing long-lived WebSocket, gRPC, and stream connections
+  - Correlating logs, metrics, and traces with supported tracing modules
+  - Designing dashboards and alert thresholds from live traffic baselines
+- level1: Deployment
+  level2:
+  - Organizing environment configs and managing them with Git
+  - Templating configs and handling container environment variables
+  - Managing certificates, private keys, and secrets outside images
+  - Validating configurations in CI before deployment
+  - Versioning configurations and maintaining change audit trails
+  - Safe reloads, active connections, and worker shutdown timeouts
+  - Upgrading packages or images and checking breaking changes
+  - Deploying Nginx with Docker Compose alongside backend apps
+  - Temp directory permissions, read-only filesystems, and rootless containers
+  - Readiness, liveness, and startup order between proxy and apps
+  - Self-managed Nginx vs. Nginx inside an Ingress Controller
+  - Draining traffic, controlled stops, and rolling back bad deploys
+  - High availability with multiple Nginx instances and upstream LBs
+  - Backing up configs, incident recovery, and operational runbooks
+- level1: Testing
+  level2:
+  - Building a test matrix of domains, paths, methods, and protocols
+  - Checking syntax, loaded modules, and effective config before running
+  - Using curl to verify status codes, headers, cookies, and bodies
+  - Testing virtual hosts and TLS without altering public DNS
+  - Testing trailing slashes, query strings, and encoded URI characters
+  - Testing forwarded headers and client IP spoofing resistance
+  - Testing large uploads, large downloads, and slow clients
+  - Testing WebSocket, SSE, gRPC, and TCP/UDP proxies with right tools
+  - Simulating upstream failures, slow responses, and dropped connections
+  - Testing caching, CORS, authentication, and rate limits
+  - Designing load tests with k6, wrk, or equivalent tools
+  - Separating test load, load generator limits, and system limits
+  - Defining acceptance criteria and regression tests after config edits
+- level1: Troubleshooting
+  level2:
+  - Workflow from symptoms to logs, effective config, and live sockets
+  - 'Nginx fails to start: syntax errors, missing modules, port conflicts, permissions'
+  - Wrong virtual host or location matched due to precedence rules
+  - 403 errors from file permissions, access policies, or directory paths
+  - 404 errors from root, alias, try_files, or upstream path mapping
+  - 400 or 431 errors from headers, cookies, and buffer size limits
+  - 413 errors when uploads exceed configured body size limits
+  - 429 or 503 errors triggered by rate or connection limiting
+  - 502 errors from refused connections, protocol mismatches, or invalid responses
+  - 504 errors and pinpointing which hop timed out
+  - 499 status codes in logs when clients close connections early
+  - Redirect loops and apps receiving wrong scheme or hostname
+  - TLS errors from SNI, certificate chains, and upstream verification
+  - Incorrect cached responses, stale content, or cross-user cache leaks
+  - WebSocket, SSE, or gRPC connections dropping after idle intervals
+  - Stale upstream DNS after container restarts or redeploys
+  - Exhausting worker_connections, file descriptors, memory, or temp disk
+  - Latency spikes during reloads, config changes, or upstream loss
+  - Using ss, dig, openssl, and tcpdump per layer in authorized environments
+- level1: Hands-on Labs
+  level2:
+  - Setting up a multi-app lab and tracing a request through Nginx
+  - Creating multiple virtual hosts and verifying default_server
+  - Routing /api, static assets, and an SPA on a single domain
+  - Comparing proxy_pass with and without a URI via test requests
+  - Configuring a trusted proxy chain and testing X-Forwarded-For spoofing
+  - Load balancing across upstreams and simulating server failure
+  - Retrying read requests and evaluating duplicate-write risks
+  - Configuring client HTTPS and upstream TLS verification
+  - Operating WebSocket, SSE, and gRPC behind a reverse proxy
+  - Building a proxy cache while excluding personalized responses
+  - Applying authentication, CORS, and rate limiting and verifying behavior
+  - Setting up structured logs, dashboards, and alerts for upstream errors
+  - Benchmarking before and after tuning connections, buffers, and compression
+  - Deploying configs via CI, reloading safely, and rolling back
+  - Designing a complete production config with test report and runbook

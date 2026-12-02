@@ -1,0 +1,253 @@
+menu:
+- level1: Overview
+  level2:
+  - What Telemetry Is and Why It Needs a Dedicated Pipeline
+  - Role of the Pipeline Between Applications and Analytics Backends
+  - Data Generation vs. Transport vs. Storage
+  - Sources, Receivers, Processors, and Exporters/Destinations
+  - Telemetry Record Lifecycle from Emission to Query
+  - Telemetry Pipelines vs. ETL, Business Event Streams, and Alerting
+  - Functional Requirements and Operational Constraints
+  - Learning Path and Reading Pipeline Architecture Diagrams
+- level1: Telemetry Signals
+  level2:
+  - 'Logs: Event Records and Diagnostic Messages'
+  - 'Metrics: Time Series, Measurements, and Instrument Types'
+  - 'Traces: Traces, Spans, and Causal Operation Relationships'
+  - 'Events and Profiles: Roles and Distinct Collection Needs'
+  - Single Records vs. Batches vs. Time Series
+  - Signal, Resource, and Instrumentation Scope Attributes
+  - Labels, Dimensions, and Cardinality
+  - Event Time, Observation Time, and Clock Accuracy
+  - Raw vs. Processed vs. Aggregated Telemetry Data
+  - How Signal Types Shape Pipeline Design
+- level1: Data Contracts
+  level2:
+  - Canonical Data Models vs. Wire Formats
+  - Field Schemas, Data Types, Missing Values, and Nulls
+  - Service, Version, Environment, and Emitter Identifiers
+  - Naming Conventions, Units, and Attribute Semantics
+  - Cumulative vs. Delta Metric Temporality
+  - Histogram Structures and Conversion Compatibility
+  - Trace, Span, and Event IDs and Encoding Rules
+  - Schema Versioning and Backward Compatibility
+  - Semantic Loss Risks When Translating Between Data Models
+- level1: Data Collection
+  level2:
+  - In-App Instrumentation vs. External Collection
+  - Roles of SDKs, Agents, and Collectors
+  - Push vs. Pull Collection Models and Selection Criteria
+  - Collecting Logs from Files, stdout/stderr, and System Journals
+  - Read Offsets, Log Rotation, and Gap or Duplicate Risks
+  - Collecting Metrics via Scraping and Exporters
+  - Collection Intervals, Timeouts, and Missed Samples
+  - Collecting Traces and Limits on Uncreated Telemetry
+  - Collecting from Hosts, Containers, and Orchestrators
+  - Source Discovery and Handling Ephemeral Targets
+  - Resource Impact of Collection on Source Applications
+- level1: Deployment Topologies
+  level2:
+  - Host Agents, Sidecars, and Per-Node Collectors
+  - Centralized Gateways and Aggregation Tiers
+  - Multi-Tier Agent-to-Gateway Architectures
+  - Direct Pipelines vs. Pipelines with Persistent Brokers
+  - Partitioning Pipelines by Signal, Environment, and Region
+  - On-Premises, Cloud, and Hybrid Deployments
+  - Network Boundaries, Trust Zones, and Processor Placement
+  - Avoiding Duplicate Ingestion Paths and Telemetry Loops
+  - 'Trade-Offs: Simplicity, Latency, Cost, and Fault Tolerance'
+- level1: Data Transport
+  level2:
+  - Ingestion vs. Internal vs. Export Protocols
+  - OTLP and the Role of a Unified Telemetry Protocol
+  - HTTP vs. gRPC in Telemetry Transport
+  - Plaintext, JSON, and Binary Serialization Formats
+  - Batching, Compression, and Message Size Limits
+  - Long-Lived Connections, Pooling, and Handshake Overhead
+  - Timeouts, Keepalives, and Dead-Connection Detection
+  - Bandwidth Limits, Proxies, and Network Intermediaries
+  - Protocol Negotiation and Destination Response Handling
+- level1: Data Processing
+  level2:
+  - Processing Pipelines and Stage Ordering
+  - Parsing Structured and Unstructured Logs
+  - Multiline Aggregation and Memory Bounds
+  - Normalizing Field Names, Types, Units, and Timestamps
+  - Enriching Telemetry with Resource and Environment Metadata
+  - External Lookups and Dependency Latency Risks
+  - Mutating Attributes Without Overwriting Source Truth
+  - Filtering Data at the Source vs. Mid-Pipeline
+  - Windowed Aggregation Across Dimensions
+  - 'Signal Conversion: Deriving Metrics from Logs or Spans'
+  - Handling Malformed Records and Dead-Letter Streams
+- level1: Data Correlation
+  level2:
+  - Role of Correlating Logs, Metrics, and Traces
+  - Context Propagation and App-to-Collector Boundaries
+  - Trace ID, Span ID, and Linking Logs to Distributed Operations
+  - Consistent Service and Resource Identity Across Signals
+  - Exemplars and Jumping from Metrics to Traces
+  - Preserving Context Across Queues, Jobs, and Async Calls
+  - Baggage, Business Attributes, and Propagation Limits
+  - Impact of Dropped Context, Clock Skew, and Sampling
+  - Validating Correlation Without Fabricating Links
+- level1: Data Routing
+  level2:
+  - Routing by Signal Type, Attributes, and Environment
+  - Fan-Out Routing to Multiple Destinations
+  - Fan-In Consolidation and Normalization Before Export
+  - Duplicating Streams vs. Load-Balancing Across Targets
+  - Separating High-Priority vs. Best-Effort Streams
+  - Tenant-Based Routing and Data Isolation Boundaries
+  - Load Balancing by Record, Connection, and Routing Key
+  - Trace-Aware Routing to Keep Same-Trace Spans Together
+  - Failover Destinations, Region Rerouting, and Duplicate Risks
+- level1: Sampling
+  level2:
+  - Sampling Goals vs. Diagnostic Fidelity Trade-Offs
+  - Sampling vs. Filtering vs. Aggregation
+  - Head-Based Trace Sampling
+  - Tail-Based Trace Sampling
+  - Probabilistic, Fixed-Rate, and Attribute-Based Sampling
+  - Consistent Hash-Based Sampling by Trace ID
+  - Prioritizing Error, Slow, and Policy-Matched Traces
+  - Decision Windows, Late Spans, and Incomplete Traces
+  - Memory Bounds and Sharding for Tail Sampling
+  - Statistical Bias and Interpreting Sampled Telemetry
+- level1: Flow Control
+  level2:
+  - Ingress Rate, Processing Rate, and Egress Rate
+  - Backpressure and Propagation Across Pipeline Tiers
+  - Rate Limiting and Quotas by Source or Tenant
+  - Load Shedding and Intentional Dropping Under Overload
+  - Traffic Prioritization and Preventing Noisy-Neighbor Exhaustion
+  - Size-Based and Time-Based Batching
+  - Balancing Throughput Against Batch Latency
+  - Bounding In-Flight Data and Concurrent Requests
+  - Memory Limiters to Prevent OOM Crashes Under Load
+- level1: Buffering and Persistence
+  level2:
+  - In-Memory Buffers vs. Disk-Backed Persistent Queues
+  - Bounded Queues and Queue-Full Policies
+  - Sizing Buffers for Downstream Outage Durations
+  - Backlog Accumulation Rate and Drain Time
+  - Write-Ahead Logs (WAL) and Crash Recovery
+  - Ack Checkpoints, Offsets, and Queue Ownership
+  - Using a Message Broker to Decouple Producers and Consumers
+  - Partitions, Partition Keys, and Queue Ordering
+  - Buffer Data Age and Expiration Policies
+  - Persistence Limits Against Disk, Node, and Zone Failures
+- level1: Delivery Semantics
+  level2:
+  - At-Most-Once, At-Least-Once, and Exactly-Once Delivery
+  - Request Receipt vs. Acceptance vs. Durable Commit
+  - Lost Acknowledgments and Ambiguous Delivery State
+  - Transient vs. Permanent vs. Poison-Payload Errors
+  - Exponential Backoff with Jitter on Retries
+  - Max Retries, Retry Budgets, and Max Data Age
+  - Partial Success Responses and Rejected Item Handling
+  - Idempotency, Record IDs, and Deduplication
+  - Delivery Ordering, Parallelism, and Late-Arriving Records
+  - Per-Hop Guarantees vs. End-to-End Guarantees
+- level1: Fault Tolerance
+  level2:
+  - Identifying Failure Domains and Removing Single Points of Failure
+  - Replicas, Health Checks, and Traffic Failover
+  - Bulkheads and Resource Isolation to Bound Blast Radius
+  - Circuit Breakers and Controlled Reconnection
+  - Slow Destinations, Outages, and Partial Network Failures
+  - Handling Bottlenecks on a Single Partition or Key Group
+  - Graceful Degradation and Priority-Based Shedding
+  - Graceful Shutdown and Flushing In-Flight Buffers
+  - Recovery Limits When Failures Exceed Provisioned Headroom
+- level1: Pipeline Security
+  level2:
+  - Threat Model and Trust Boundaries
+  - Encryption in Transit and Destination Identity Verification
+  - Authenticating Emitters with Certificates, Tokens, or Keys
+  - Authorization for Ingestion, Processing, and Export
+  - Secret Management, Key Rotation, and Certificate Renewal
+  - Network Segmentation and Restricting Telemetry Endpoints
+  - Untrusted Input and Bounding Parser Resource Consumption
+  - Leak Risks via Errors, Debug Logs, and Quarantine Streams
+  - Access Control for Buffered and Replayed Telemetry
+- level1: Data Governance
+  level2:
+  - Responsibilities of Emitters, Pipeline Owners, and Backend Owners
+  - Classifying Sensitive Data Before Collection
+  - Data Minimization and Where to Drop Unneeded Telemetry
+  - Filtering, Masking, and Redacting Sensitive Information
+  - Attribute Budgets, Cardinality Caps, and Tenant Quotas
+  - Retention Windows in Buffers and Destination Backends
+  - Data Residency and Regional Routing Constraints
+  - Auditing Config Changes and Processing Decisions
+- level1: Data Quality
+  level2:
+  - Completeness, Accuracy, Consistency, and Freshness
+  - Missing at Source vs. Dropped Inside the Pipeline
+  - Validating Schemas, Types, Required Fields, and Units
+  - Detecting Anomalous Timestamps and Clock Skew
+  - Duplicate Series, Counter Resets, and Metric Semantics
+  - Broken Traces, Orphan Spans, and Invalid Parent Links
+  - Inconsistent Metadata and Attribute Cardinality Explosions
+  - Measuring Distortion from Sampling, Filtering, and Aggregation
+  - Managing Quarantined Records and Replay Conditions
+- level1: Performance and Cost
+  level2:
+  - Estimating Volume from Source Count and Emission Rates
+  - Records/Sec vs. Bytes/Sec vs. Active Time Series
+  - Sizing CPU, Memory, Disk, and Bandwidth per Tier
+  - End-to-End Latency Budgets and Queueing Contributors
+  - Batch Sizes, Compression Ratios, and CPU Overhead
+  - Parallelism and Ordering Constraints
+  - Vertical vs. Horizontal Scaling and Load Distribution
+  - Headroom for Traffic Spikes and Backlog Drain
+  - Reducing Egress, Storage, and Low-Value Telemetry Costs
+  - Benchmarking Under Realistic Load Without Relying on Averages
+- level1: Pipeline Monitoring
+  level2:
+  - Tracking Accepted, Exported, Refused, and Dropped Data
+  - Measuring Queue Depth, Data Age, and Buffer Utilization
+  - Throughput, Processing Latency, and End-to-End Lag
+  - Tracking Export Errors, Retries, and Partial Failures
+  - Monitoring CPU, Memory, Disk Usage, and Network Connections
+  - Defining SLIs and SLOs for Telemetry Delivery
+  - Synthetic Canaries and Detecting Silent Pipelines
+  - Dashboards and Alerts by Symptom and Root Cause
+  - Out-of-Band Pipeline Monitoring to Avoid Blind Spots
+  - Reconciling Ingress vs. Egress Accounting for Sampling and Filters
+- level1: Configuration and Change Management
+  level2:
+  - Separating Receiver, Processor, Routing, and Exporter Configs
+  - Per-Environment Configs and Controlled Template Reuse
+  - Validating Pipeline Configs Before Deployment
+  - Schema Evolution and Version Coordination Across Tiers
+  - Hot Reloads vs. Changes Requiring Process Restarts
+  - Canary Rollouts and Parallel Runs Without Double Counting
+  - Upgrading Safely with Active Persistent Queues
+  - Config Rollbacks and Limits on Reversing Transformed Data
+  - Gating Changes to Sampling, Routing, and Security Rules
+- level1: Testing and Incident Response
+  level2:
+  - Representative Test Fixtures for Each Signal Type
+  - Testing Parsing, Transformations, and Stage Order
+  - Contract Testing Across Emitters, Pipeline, and Backends
+  - End-to-End Testing with Synthetic Traceable Markers
+  - Steady-State, Spike, and Soak Load Testing
+  - Simulating Network Loss, Slow Sinks, Bad Certs, and Full Disks
+  - Testing Restarts, Queue Recovery, and Graceful Shutdown
+  - Diagnosing Dropped, Duplicate, and Delayed Telemetry
+  - Replaying Quarantined Data with Idempotency and Rate Caps
+  - Incident Runbooks and Post-Recovery Verification
+- level1: Practical Architecture Design
+  level2:
+  - Translating Observability Goals into Collection and Delivery Specs
+  - Mapping Sources, Signals, Destinations, and Owners
+  - Defining Data Contracts and Trust Boundaries
+  - Choosing Deployment Topologies by Load, Latency, and Loss Budget
+  - Designing a Single-App, Single-Backend Pipeline
+  - Scaling to Multiple Services, Signals, and Destinations
+  - Designing a Multi-Tenant Pipeline with Resource Isolation
+  - Selecting Tools by Capability Rather Than Brand
+  - Stress-Testing Designs Against Backend or Tier Outages
+  - Validating Designs with Data Contracts, SLOs, and Test Evidence

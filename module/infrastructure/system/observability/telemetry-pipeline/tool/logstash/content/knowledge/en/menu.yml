@@ -1,0 +1,482 @@
+menu:
+- level1: Overview
+  level2:
+  - What Logstash is and what problems it solves in telemetry pipelines
+  - Roles of ingestion, parsing, normalization, enrichment, and forwarding
+  - The input, filter, output, and codec model
+  - Journey of an event from source to destination store
+  - Distinguishing Logstash from collection agents, brokers, and storage engines
+  - Relationship with Beats, Elastic Agent, Elasticsearch, and other destinations
+  - Where Logstash fits in Java application observability
+  - Limitations with metrics, traces, and non-log telemetry
+  - Throughput, latency, and reliability requirements
+  - Learning path from a minimal pipeline to verified operations
+- level1: Execution Architecture
+  level2:
+  - Role of the JVM and plugin system in Logstash
+  - How inputs create events and push them into the pipeline queue
+  - Workers executing filter and output stages
+  - In-memory buffers and persistent queues
+  - Batch processing and in-flight event counts
+  - Filter order in configuration versus ordering across events
+  - Routing a single event to multiple outputs
+  - Backpressure propagation from destinations back to sources
+  - Pipelines, processes, and multiple Logstash instances
+  - Distinguishing in-flight, acknowledged, and durably stored events
+- level1: Installation
+  level2:
+  - Checking Logstash versions and the supported platform matrix
+  - Bundled JDK and conditions for using an external JDK
+  - Installing via OS packages, archives, or containers
+  - 'Directory layout: bin, config, data, logs, and plugins'
+  - Directory ownership and service accounts
+  - Running your first stdin-to-stdout pipeline
+  - Inspecting versions, installed plugins, and environment details
+  - Separating lab configurations from operational data
+  - Path and environment differences across Linux, Windows, and containers
+  - Controlled shutdown and detecting pending in-flight work
+  - Recording Logstash, plugin, and JDK versions for reproducibility
+- level1: Configuration Files
+  level2:
+  - Distinguishing logstash.yml, pipelines.yml, and pipeline files
+  - Roles of jvm.options and log4j2.properties
+  - path.settings, path.config, path.data, and path.logs
+  - Command-line flags and how they interact with settings files
+  - Differences between -e, -f, and loading pipelines.yml
+  - Combining multiple pipeline files and configuration load order
+  - Environment variables, default values, and interpolation timing
+  - Environment-specific configuration without duplicating pipeline logic
+  - Assigning pipeline.id and plugin id values for monitoring visibility
+  - Automatic configuration reloading and limitations to verify
+  - Syntax errors, missing plugins, and connection initialization failures
+  - Validating configuration with --config.test_and_exit
+- level1: Pipeline Syntax
+  level2:
+  - The input, filter, and output blocks
+  - Configuring plugins with name-value pairs
+  - Strings, numbers, booleans, arrays, and hashes
+  - Comments, escape characters, and regular expression literals
+  - Referencing top-level and nested fields
+  - Interpolating event values using sprintf syntax
+  - Conditional blocks with if, else if, and else
+  - Comparisons, membership checks, and logical operators
+  - Checking missing fields, null values, and boolean false
+  - Why event-dependent expressions cannot be used that way in inputs
+  - Structuring multi-step transformations in explicit order
+  - Using id, tags, and common options within the proper plugin scope
+- level1: Events and Metadata
+  level2:
+  - Events as the fundamental data unit in Logstash
+  - Roles of message, @timestamp, @version, and tags
+  - Scalar fields, nested objects, and arrays
+  - Distinguishing dotted field names from nested object paths
+  - Inconsistent field types across events
+  - '@metadata for control fields excluded from default outputs'
+  - Preserving raw content for error analysis and reconciliation
+  - Differences between add_field, replace, and overwrite
+  - Creating, cloning, splitting, and dropping events
+  - Inspecting full metadata during debugging with the right codec
+- level1: Codecs and Record Boundaries
+  level2:
+  - Role of codecs at input and output boundaries
+  - Distinguishing codecs from field-parsing filters
+  - Choosing plain, line, json, and json_lines by source format
+  - Encoding, charsets, and invalid byte sequences
+  - Why line boundaries do not always match message boundaries
+  - Single-line JSON, multi-line JSON, and JSON arrays
+  - The multiline codec and rules for merging related lines
+  - pattern, negate, and what settings in multiline merging
+  - Line limits, size caps, and flushing incomplete records
+  - Merging multiline records at the source when streams interleave
+  - Why not to use the multiline codec on Beats inputs for stack traces
+- level1: Reading Files
+  level2:
+  - The file input and file-tracking lifecycle
+  - Distinguishing Tail mode from Read mode
+  - Configuring path patterns, exclusions, and file permissions
+  - sincedb and how read offsets are persisted
+  - Giving each file input its own appropriate sincedb path
+  - Why start_position applies only when no offset is recorded
+  - Stopping, restarting, and resuming from the previous position
+  - Log rotation via rename versus copy-truncate
+  - Inode changes, identifier reuse, and sincedb expiration
+  - Old files, new files, and age-based ignore policies
+  - File descriptor limits and active open file counts
+  - Handling completed files, compressed files, and post-read actions
+  - Persisting sincedb reliably in container deployments
+- level1: Network Inputs
+  level2:
+  - The Beats input and protocol for compatible shippers
+  - Distinguishing Beats ingestion ports from HTTP and TCP
+  - The HTTP input, request bodies, and acknowledgment responses
+  - The TCP input and framing message boundaries
+  - The UDP input and data-loss risks without acknowledgments
+  - The Syslog input and supported log formats
+  - Choosing the right codec for each network source
+  - Event size limits, connections, and buffer bounds
+  - TLS, client verification, and connection source metadata
+  - Multiple concurrent senders and preserving sender identity
+  - How senders slow down when pipeline backpressure builds
+  - Testing connections, malformed payloads, and retries
+- level1: Brokers and Kafka
+  level2:
+  - Role of message brokers between log producers and Logstash
+  - The Kafka input, topics, partitions, and consumer groups
+  - Consumer counts, partition counts, and effective parallelism
+  - Offsets, auto-commit, and commit timing per plugin configuration
+  - Why offset commits do not guarantee Elasticsearch persistence
+  - Consumer rebalancing and message redelivery scenarios
+  - Preserving topic, partition, and offset for reconciliation
+  - Keys, headers, and mapping Kafka metadata into events
+  - Timeouts, polling intervals, and effects of a stalled pipeline
+  - The Kafka output and broker acknowledgment settings
+  - 'RabbitMQ and other brokers: comparing ack models and queues'
+  - TLS, SASL, and access permissions per plugin
+- level1: Additional Data Sources
+  level2:
+  - The generator input and synthetic data for testing
+  - HTTP polling for API-only data sources
+  - The JDBC input, schedules, and incremental queries
+  - sql_last_value, tracking columns, and JDBC state files
+  - Query pagination and late-arriving database records
+  - Reading object data from S3 via supported plugins
+  - Source read state, permissions, and re-reading scenarios
+  - Distinguishing periodic polling from transactional CDC
+  - Comparing features, versions, and support levels across inputs
+- level1: Grok
+  level2:
+  - Extracting structure from unstructured text with grok
+  - Built-in patterns and field naming syntax
+  - Converting numeric types when declaring fields
+  - Creating custom patterns and managing patterns directories
+  - Combining multiple log format fragments in sequence
+  - Delimiters, whitespace, and optional fields
+  - Start/end anchors and avoiding overly broad matches
+  - Multiple candidate patterns and break-on-match behavior
+  - Target fields, collisions, and intentional overwrites
+  - Tagging parse failures and match timeouts
+  - Match timeout limits and regular expression cost
+  - Checking ECS-compatible patterns against target schemas
+  - Testing valid logs, malformed lines, and unusually long strings
+- level1: Dissect and Structured Data
+  level2:
+  - Dissect for formats with stable delimiters
+  - Mappings, skipped fields, and combined fields in dissect
+  - Limitations when delimiter counts or fields vary
+  - Combining dissect for framing with grok for variable segments
+  - The JSON filter on fields containing JSON strings
+  - Setting target to avoid overwriting top-level fields
+  - Malformed JSON and policies for preserving original data
+  - The KV filter for key-value pair strings
+  - The CSV filter and effects of headers, delimiters, and types
+  - The XML filter, nested structures, and extracted fields
+  - URL decoding and distinguishing encoded versus decoded values
+  - Choosing parsers by source contract rather than trying every parser on every event
+- level1: Field Transformations
+  level2:
+  - The mutate filter and its transformation operation groups
+  - Renaming, copying, replacing, and updating fields
+  - convert operations and verifying type conversion results
+  - Distinguishing event field types from destination mappings
+  - Normalizing case, whitespace, and string values
+  - split, join, merge, and array handling
+  - Using gsub for regular-expression-based replacements
+  - Operation ordering inside mutate and when to split into multiple blocks
+  - Missing values, empty strings, and default values
+  - Preserving raw data while normalizing target fields
+  - The Ruby filter and Event API when built-in plugins fall short
+  - Thread safety and avoiding unprotected shared state in Ruby filters
+- level1: Event Timestamps
+  level2:
+  - Distinguishing event occurrence time from Logstash ingestion time
+  - The date filter and writing to @timestamp or target fields
+  - Parsing ISO8601 strings and epoch timestamps with the right unit
+  - Time zones in payload data versus configured fallback timezones
+  - Locales when month or day names depend on language
+  - Timestamps without a year and year-boundary rollover data
+  - Daylight saving transitions and ambiguous local timestamps
+  - Late-arriving, out-of-order data, and skewed source clocks
+  - Date failure tags and preserving unparseable events
+  - Comparing time-format syntax across Logstash mechanisms
+  - Verifying parsed timestamps route to the intended index or data stream
+- level1: ECS and Data Contracts
+  level2:
+  - Elastic Common Schema and field standardization goals
+  - Distinguishing ecs_compatibility mode from automatic full-event conversion
+  - Configuring ECS modes at pipeline and plugin levels
+  - Field sets for log, host, service, event, error, and trace
+  - Normalizing log.level, service.name, and environment fields
+  - Preserving event.original when aligned with the data contract
+  - Conflicts between string fields and object fields
+  - Data units, IP addresses, and timestamp field types
+  - Custom fields and application-specific namespaces
+  - Schema evolution and downstream consumer compatibility
+  - Validating output events against destination mappings or contracts
+- level1: Data Enrichment
+  level2:
+  - Goals and costs of enriching events with external context
+  - The translate filter and finite lookup tables
+  - Reloading lookup dictionaries and handling unmatched values
+  - GeoIP enrichment and managing geolocation databases
+  - The useragent filter for browser and OS details
+  - Elasticsearch lookups to enrich events with related records
+  - JDBC or HTTP lookups where supported by plugins
+  - Caching, timeouts, and external service dependencies
+  - Distinguishing lookup errors from missing match records
+  - Placing enriched fields under explicit target paths
+  - Bounding payload growth and protecting sensitive enriched data
+- level1: Stateful Processing
+  level2:
+  - Distinguishing per-event transforms from multi-event aggregation
+  - The aggregate filter and task correlation keys
+  - Start, update, and completion events for a task
+  - Timeouts when no completion event arrives
+  - Emitting aggregated events and managing original records
+  - Event ordering and the single-filter-worker requirement for aggregate
+  - Bounding active map entries and group lifecycles
+  - Late, duplicate, and out-of-order events
+  - Saving state on shutdown and recovery limitations
+  - Why multiple Logstash instances do not share aggregation state
+- level1: Conditionals and Routing
+  level2:
+  - Branching by source, event type, and parse outcome
+  - Using tags to mark each processing stage
+  - Normal processing paths versus error quarantine branches
+  - The drop filter and verifiable discard policies
+  - Clone, split, and their impact on event counts
+  - Storing destination names in @metadata before output
+  - Dynamic routing and handling missing routing fields
+  - Type mismatches in conditionals and processing consequences
+  - Ensuring unmatched events are never silently lost
+  - Tracking counts of retained, dropped, cloned, and quarantined events
+- level1: Java Application Logs
+  level2:
+  - Plain-text logs versus structured JSON logs from applications
+  - Timestamp, log level, logger, thread, and message fields
+  - Multi-line stack traces and single-event boundaries
+  - 'Choosing where to merge multi-line stack traces: shipper or input'
+  - Nested exceptions, caused-by chains, and suppressed exceptions
+  - Preserving source-recorded trace IDs, span IDs, and correlation IDs
+  - Mapping error fields to the output schema
+  - Distinguishing log correlation IDs from generating distributed traces
+  - Character encoding and localized text in error messages
+  - Validating Spring Boot logs end-to-end through the pipeline
+- level1: Common Outputs
+  level2:
+  - Using stdout and rubydebug to inspect events during development
+  - The file output for transformed event data
+  - Output codecs and formats required by downstream consumers
+  - The HTTP output and how receivers acknowledge success
+  - The Kafka output and conditions for preserving keys and order
+  - Multiple outputs in one pipeline and blocking behavior
+  - Batching, connections, and timeouts per output plugin
+  - TLS, credentials, and write permissions at destinations
+  - Distinguishing send success from queryable persistence
+  - Comparing retry policies across output plugins
+  - Logstash-to-Logstash communication versus internal pipeline connections
+- level1: Writing to Elasticsearch
+  level2:
+  - The Elasticsearch output and Bulk API ingestion
+  - Hosts, connection pools, and connection failure detection
+  - Authentication via API keys or environment-supported methods
+  - Using index, create, update, and upsert actions
+  - document_id and selecting deterministic identifiers
+  - Distinguishing full-request failures from per-document bulk errors
+  - HTTP 200 responses with partial document write failures
+  - 'Error categories: retried, dropped, or routed to DLQ'
+  - Mapping mismatches and uncoercible field values
+  - Bulk size, event size, and receiver payload limits
+  - Routing, destination ingest pipelines, and splitting processing responsibility
+  - Differences across self-managed, Hosted, and Serverless Elasticsearch
+- level1: Indexes and Data Streams
+  level2:
+  - Choosing standard indexes versus data streams by data type
+  - Naming data streams with type, dataset, and namespace
+  - Role of the data_stream field and routing options
+  - ECS compatibility requirements for data streams
+  - Index templates and output data mappings
+  - Why enabling template management does not normalize every field
+  - Daily index routing and the impact of @timestamp
+  - ILM, rollover aliases, and destination interpolation limits
+  - DLM in supported environments and how it differs from ILM
+  - Producing valid destination names from event-derived values
+  - Preventing index or data stream explosion from unbounded labels
+  - Coordinating routing contracts with storage retention policies
+- level1: Delivery Guarantees
+  level2:
+  - Defining data loss, duplicate data, and reprocessing
+  - Distinguishing at-most-once, at-least-once, and exactly-once
+  - Acknowledgment boundaries at sources, queues, and destinations
+  - Why retries can produce duplicate records
+  - Stable event identifiers and idempotent writes
+  - The fingerprint filter and choosing input fields for IDs
+  - Hash collisions and identical content versus duplicate events
+  - Blind spots with UDP and unacknowledged protocols
+  - Why enabling a persistent queue does not imply exactly-once
+  - Verifying delivery with known event IDs and counts
+- level1: Persistent Queue
+  level2:
+  - How the Persistent Queue stores pending events
+  - Enabling queue.type persisted and choosing path.queue
+  - Per-pipeline queue configuration
+  - Pages, checkpoints, and when events become durable
+  - Acknowledging events after all outputs finish
+  - queue.max_bytes and total disk budget across pipelines
+  - Sizing queue capacity from ingress rate and destination outage duration
+  - Serialized event size overhead relative to raw input size
+  - Backpressure when the queue reaches capacity
+  - Trade-offs among checkpoint frequency, durability, and performance
+  - queue.compression where supported and rollback constraints
+  - Draining queues on shutdown and stop-timeout considerations
+  - Limits under disk failure, host loss, or uncheckpointed data
+  - pqcheck, pqrepair, and evidence-based queue recovery
+- level1: Dead Letter Queue
+  level2:
+  - Distinguishing the DLQ from persistent queues and custom quarantine branches
+  - Which error types and plugins actually support the DLQ
+  - Elasticsearch document errors and conditional evaluation failures
+  - Why tagged parse failures do not automatically enter the DLQ
+  - 'DLQ metadata: failure reason, plugin, and enqueue timestamp'
+  - Enabling the DLQ and isolating paths per pipeline
+  - Storage limits, retention age, and full-queue policies
+  - Re-reading quarantined events via the dead_letter_queue input
+  - Fixing schemas or payloads before re-delivering to destinations
+  - Preventing infinite error loops during reprocessing
+  - Read offsets, segment cleanup, and space reclamation conditions
+  - Monitoring DLQ backlogs and ownership of quarantined records
+- level1: Multiple Pipelines
+  level2:
+  - Declaring independent pipelines in pipelines.yml
+  - Configuring workers, batches, and queues per pipeline
+  - Splitting pipelines by source, priority, or durability requirements
+  - The pipeline input, pipeline output, and internal virtual addresses
+  - Distinguishing in-process pipeline links from cross-host connections
+  - Distributor, collector, branching, and output-isolation patterns
+  - Event cloning when fanning out to downstream pipelines
+  - Downstream backpressure and the meaning of ensure_delivery
+  - Distinguishing an absent downstream from a blocked downstream
+  - Using Persistent Queues to absorb output outages within disk limits
+  - Avoiding cyclic pipeline topologies that hang shutdown
+  - CPU, heap, and disk contention despite separate pipeline queues
+- level1: Pipeline Optimization
+  level2:
+  - Measuring a baseline before changing configuration
+  - Distinguishing CPU-bound pipelines from I/O-bound pipelines
+  - pipeline.workers and conditions for scaling parallelism
+  - pipeline.batch.size and trade-offs between bulk size and memory
+  - pipeline.batch.delay and event latency
+  - In-flight event counts and the impact of large events
+  - pipeline.ordered and configuration-level ordering requirements
+  - Reducing expensive regex via branching and specialized parsers
+  - Avoiding repeated external lookups with bounded caching
+  - Measuring per-filter and per-output cost independently
+  - Changing one variable at a time and verifying throughput, latency, and errors
+- level1: JVM and Resources
+  level2:
+  - Heap, direct memory, and off-heap memory in Logstash
+  - Network buffers, batch sizes, and memory demand
+  - Persistent Queue memory-mapped files and OS memory pressure
+  - Sizing heap for workload and environment constraints
+  - GC behavior, object allocation, and large-event impact
+  - CPU, file descriptors, threads, and OS limits
+  - Disk capacity, latency, and queue write throughput
+  - Container memory limits and off-heap headroom
+  - Heap dumps, thread dumps, and diagnostic tools when evidence is needed
+- level1: Security
+  level2:
+  - Network segmentation for input ports, outputs, and management APIs
+  - TLS encryption by protocol and plugin
+  - Server certificate validation and mutual TLS authentication
+  - CAs, hostnames, and certificate lifecycles
+  - Logstash keystore and referencing secrets in configs
+  - Read permissions for configs, certificates, and queue directories
+  - API keys and least-privilege write permissions at destinations
+  - Preventing secret exposure in debug outputs or internal logs
+  - Dropping, masking, or redacting sensitive fields per contract
+  - Baggage, tokens, and application fields that must not pass through raw
+  - Protecting raw payloads, persistent queues, and DLQs containing event data
+  - Verifying sources, versions, and trust of third-party plugins
+- level1: Monitoring
+  level2:
+  - Monitoring APIs and node, pipeline, and plugin metric scopes
+  - Node Info, Node Stats, and Hot Threads endpoints
+  - Event ingress, egress, and processing duration
+  - 'Flow metrics: worker_utilization and worker_millis_per_event'
+  - queue_backpressure and output congestion signals
+  - Queue growth, backlog size, and drain rates
+  - Monitoring persistent queues, DLQs, and available disk space
+  - Process CPU, heap, GC, threads, and open connections
+  - Stable plugin IDs for tracking changes over time
+  - Internal logs, slowlog, and bounding debug output
+  - Securing monitoring endpoints and verifying reachability
+  - End-to-end latency SLOs, completeness, and alerting signals
+- level1: Pipeline Testing
+  level2:
+  - Test fixtures pairing raw input events with expected outputs
+  - Why syntax validation does not replace behavioral testing
+  - Using stdin, generator, and stdout for isolated tests
+  - Asserting fields, types, timestamps, and metadata after each stage
+  - Testing grok mismatches, invalid JSON, and date parse failures
+  - Testing long lines, Unicode, missing fields, and boundary values
+  - Testing Ruby filters using the plugin's built-in test framework
+  - Validating ECS output and real destination mappings
+  - Testing normal, quarantine, drop, and clone routes
+  - Testing destination outages, network interruptions, and retries
+  - Reconciling source IDs, destination IDs, and dropped counts
+  - Automating fixture runs on configuration or plugin changes
+- level1: Deployment
+  level2:
+  - Running Logstash as an OS service and managing permissions
+  - Packaging containers with pinned configs and plugins
+  - Separating images, configuration, certificates, and secrets
+  - Persistent volumes for sincedb, PQ, DLQ, and durable state
+  - Running multiple replicas and partitioning ingress sources
+  - Distinguishing readiness, liveness, and capacity to accept traffic
+  - Config reloads, restarts, and effects on active input streams
+  - Graceful shutdown, draining, and environment termination deadlines
+  - Rolling upgrades and buffer capacity while one replica restarts
+  - Configuration rollback plans and queue format compatibility
+  - Verifying end-to-end metrics after deployment
+- level1: Diagnostics
+  level2:
+  - Pipeline fails to start due to syntax, plugin, or setting errors
+  - No events received due to ports, protocols, file permissions, or TLS
+  - File input not re-reading files tracked in sincedb
+  - Duplicate events after log rotation, restarts, or source re-reads
+  - Events missing at destination despite healthy connections
+  - Troubleshooting _grokparsefailure, _jsonparsefailure, and _dateparsefailure
+  - Timestamps shifted by timezone or routed to wrong indexes
+  - Mapping conflicts across strings, numbers, and objects
+  - Continuous output retries, partial bulk failures, and growing DLQ
+  - Backlog growth caused by CPU-heavy filters versus slow destinations
+  - Heap growth from oversized batches, clones, splits, or aggregate state
+  - Slow pipeline shutdown from blocked outputs, queues, or cyclic links
+  - Tracing input, filter, queue, and output stages to locate data loss
+- level1: Plugins and Upgrades
+  level2:
+  - Logstash core and independent plugin release lifecycles
+  - Listing, installing, updating, and removing plugins with logstash-plugin
+  - Distinguishing bundled, Elastic-supported, and community plugins
+  - Pinning versions and building offline plugin packs
+  - Reviewing breaking behavior changes, deprecated options, and JDK requirements
+  - Migrating TLS, ECS, and plugin settings for target versions
+  - Verifying compatibility with Elasticsearch, brokers, and shippers
+  - Checking queue readability before upgrades or rollbacks
+  - Re-running fixtures and verifying delivery after changes
+- level1: Capstone Practice
+  level2:
+  - Building a minimal pipeline from sample logs to normalized events
+  - Ingesting JSON logs and stack traces from a Spring Boot service
+  - Comparing grok, dissect, and structured parsers on the same source
+  - Verifying sincedb behavior across restarts and log rotation
+  - Normalizing timestamps, field types, and ECS schemas
+  - Implementing cached enrichment with lookup failure handling
+  - Routing valid events, failed records, and dropped noise
+  - Writing to Elasticsearch via validated indexes or data streams
+  - Reconciling Kafka delivery against source IDs and offsets
+  - Simulating output outage to observe PQ growth, recovery, and drain
+  - Triggering mapping errors, inspecting DLQ, fixing, and reprocessing
+  - Splitting multiple pipelines to evaluate output isolation
+  - Measuring worker, batch, and filter overhead under controlled load
+  - Verifying zero secret leakage and strict contract compliance
+  - Finalizing test fixtures, deployment configs, and diagnostic runbooks

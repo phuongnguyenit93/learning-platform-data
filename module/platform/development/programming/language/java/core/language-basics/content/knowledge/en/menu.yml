@@ -1,354 +1,354 @@
 menu:
-- level1: Tổng quan
+- level1: Java Language Overview
   level2:
-  - Ngôn ngữ Java là gì và dùng để diễn đạt bài toán như thế nào
-  - Mối liên hệ giữa mã nguồn, trình biên dịch, bytecode và JVM
-  - Phân biệt Java, Java SE, JDK và môi trường chạy
-  - Dữ liệu, biểu thức, câu lệnh và luồng thực thi
-  - Kiểu dữ liệu tĩnh và những lỗi được phát hiện khi biên dịch
-  - Từ đầu vào tới xử lý và đầu ra của một chương trình
-  - Phân biệt cú pháp đúng với kết quả nghiệp vụ đúng
-  - Lộ trình học và chương trình ví dụ xuyên suốt
-- level1: Công cụ và thực thi
+  - What the Java language is and how it expresses problem solutions
+  - Relationships among source code, compiler, bytecode, and JVM
+  - Distinguishing Java, Java SE, JDK, and runtime environments
+  - Data, expressions, statements, and execution flow
+  - Static typing and errors caught at compile time
+  - From input to processing and output in a program
+  - Distinguishing valid syntax from correct business results
+  - Learning path and the running example program
+- level1: Tooling and Execution
   level2:
-  - Kiểm tra phiên bản java và javac
-  - Tạo tệp nguồn và biên dịch bằng javac
-  - Chạy lớp bằng java và phân biệt tên lớp với tên tệp
-  - Thư mục làm việc, thư mục đầu ra và classpath
-  - Chạy chương trình một tệp nguồn
-  - Thử biểu thức, biến và phương thức với JShell
-  - Phân biệt tham số JVM với đối số chương trình
-  - Nhận diện lỗi không tìm thấy lớp và không tương thích phiên bản
-- level1: Cấu trúc chương trình
+  - Checking java and javac versions
+  - Creating source files and compiling with javac
+  - Running classes with java and distinguishing class names from filenames
+  - Working directory, output directory, and classpath
+  - Launching single-file source-code programs directly
+  - Experimenting with expressions, variables, and methods in JShell
+  - Distinguishing JVM flags from program arguments
+  - Recognizing ClassNotFound and class-version mismatch errors
+- level1: Program Structure
   level2:
-  - Tệp nguồn, lớp và phương thức trong chương trình tối thiểu
-  - Vai trò của public static void main(String[] args)
-  - Quy tắc tên tệp với lớp public
-  - Dấu ngoặc nhọn, dấu chấm phẩy và khối lệnh
-  - Khai báo khác với câu lệnh thực thi
-  - Câu lệnh biểu thức và câu lệnh rỗng
-  - Cách chương trình bắt đầu, gọi phương thức và kết thúc
-  - Thụt lề để thể hiện cấu trúc và tránh hiểu nhầm phạm vi
-- level1: Từ vựng Java
+  - Source files, classes, and methods in a minimal program
+  - Role of public static void main(String[] args)
+  - Filename rules for public top-level classes
+  - Braces, semicolons, and statement blocks
+  - Declarations vs. executable statements
+  - Expression statements and empty statements
+  - How a program starts, invokes methods, and terminates
+  - Indentation to express structure and avoid scope confusion
+- level1: Lexical Structure
   level2:
-  - 'Token: tên định danh, từ khóa, literal, toán tử và dấu phân cách'
-  - Quy tắc tên định danh và phân biệt chữ hoa, chữ thường
-  - Từ khóa dành riêng và từ khóa theo ngữ cảnh
-  - Phân biệt true, false, null với từ khóa
-  - Giới hạn của tên _, const và goto
-  - Khoảng trắng, xuống dòng và phân tách token
-  - Chú thích một dòng, nhiều dòng và chú thích tài liệu
-  - Unicode trong mã nguồn và xử lý Unicode escape trước phân tích token
-- level1: Literal
+  - 'Tokens: identifiers, keywords, literals, operators, and separators'
+  - Identifier rules and case sensitivity
+  - Reserved keywords vs. contextual keywords
+  - Distinguishing true, false, and null literals from keywords
+  - Restrictions on _, const, and goto identifiers
+  - Whitespace, line breaks, and token separation
+  - Single-line, multiline, and Javadoc comments
+  - Unicode in source code and Unicode escape processing before tokenization
+- level1: Literals
   level2:
-  - Literal số nguyên thập phân, nhị phân, bát phân và thập lục phân
-  - Hậu tố L và kiểu mặc định của literal số nguyên
-  - Literal số thực, ký hiệu số mũ và hậu tố F hoặc D
-  - Dấu gạch dưới trong literal số và vị trí không hợp lệ
-  - Literal boolean
-  - Literal ký tự và literal chuỗi
-  - Escape sequence cho xuống dòng, dấu nháy và dấu gạch chéo ngược
-  - 'Text block: cú pháp mở đóng và xử lý thụt lề'
-  - Literal null và những nơi không thể gán null
-- level1: Biến và hằng
+  - Decimal, binary, octal, and hexadecimal integer literals
+  - The L suffix and default integer literal types
+  - Floating-point literals, exponent notation, and F or D suffixes
+  - Underscores in numeric literals and invalid placements
+  - Boolean literals
+  - Character literals and string literals
+  - Escape sequences for newlines, quotes, and backslashes
+  - 'Text blocks: opening/closing syntax and indentation stripping'
+  - The null literal and contexts where null cannot be assigned
+- level1: Variables and Constants
   level2:
-  - Khai báo biến, khởi tạo và phép gán
-  - Kiểu khai báo quyết định giá trị biến có thể giữ
-  - Phân biệt biến cục bộ, tham số và trường
-  - Yêu cầu gán giá trị trước khi đọc biến cục bộ
-  - Giá trị mặc định của trường và phần tử mảng
-  - Khai báo nhiều biến và những cách viết dễ gây nhầm
-  - final trên biến và quy tắc chỉ gán một lần
-  - Hằng tại thời điểm biên dịch và hằng static final
-  - Quy ước đặt tên biến, tham số và hằng
-  - Tham chiếu final không đổi nhưng đối tượng vẫn có thể thay đổi
-- level1: Kiểu nguyên thủy
+  - Variable declaration, initialization, and assignment
+  - How the declared type constrains values a variable can hold
+  - Distinguishing local variables, parameters, and fields
+  - Requirement to initialize local variables before reading them
+  - Default values of fields and array elements
+  - Multiple declarations and error-prone declaration styles
+  - final variables and the single-assignment rule
+  - Compile-time constants vs. static final constants
+  - Naming conventions for variables, parameters, and constants
+  - Why a final reference cannot be reassigned even when the object mutates
+- level1: Primitive Types
   level2:
-  - Toàn cảnh tám kiểu nguyên thủy trong Java
-  - 'byte, short, int và long: độ rộng và miền giá trị'
-  - Số nguyên có dấu và biểu diễn bù hai
-  - char là đơn vị mã UTF-16 không dấu
-  - float và double theo mô hình dấu phẩy động nhị phân
-  - boolean chỉ có true và false
-  - Phân biệt kiểu nguyên thủy với kiểu tham chiếu
-  - Chọn kiểu theo miền dữ liệu và yêu cầu tính toán
-  - Giới hạn giá trị với MIN_VALUE, MAX_VALUE và SIZE
-  - Nhận diện vấn đề tràn số và độ chính xác trước khi viết phép tính
-- level1: Ký tự và chuỗi
+  - Overview of Java's eight primitive types
+  - 'byte, short, int, and long: bit widths and value ranges'
+  - Signed integers and two's complement representation
+  - char as an unsigned 16-bit UTF-16 code unit
+  - float and double under binary floating-point arithmetic
+  - boolean holding only true and false
+  - Distinguishing primitive types from reference types
+  - Choosing primitive types by domain range and precision needs
+  - Value bounds via MIN_VALUE, MAX_VALUE, and SIZE
+  - Spotting integer overflow and precision issues before writing math
+- level1: Characters and Strings
   level2:
-  - Phân biệt char, String và mảng char
-  - Đơn vị mã UTF-16, code point và ký tự ngoài BMP
-  - String là đối tượng bất biến
-  - Nối chuỗi bằng + và chuyển giá trị thành văn bản
-  - Ảnh hưởng của thứ tự phép + khi trộn số với chuỗi
-  - length(), charAt() và substring()
-  - So sánh nội dung bằng equals() thay cho ==
-  - Phân biệt chuỗi rỗng, chuỗi trắng và null
-  - Giới thiệu StringBuilder khi cần ghép chuỗi lặp lại
-  - Chọn encoding tường minh khi chuyển giữa văn bản và byte
-- level1: Tham chiếu và null
+  - Distinguishing char, String, and char arrays
+  - UTF-16 code units, Unicode code points, and supplementary characters
+  - Why String objects are immutable
+  - String concatenation with + and converting values to text
+  - Order-of-evaluation effects when mixing numbers and strings with +
+  - length(), charAt(), and substring()
+  - Comparing string contents with equals() instead of ==
+  - Distinguishing empty strings, blank strings, and null
+  - Introducing StringBuilder for repeated string assembly
+  - Choosing explicit encodings when converting between text and bytes
+- level1: References and null
   level2:
-  - Biến tham chiếu và đối tượng mà biến tham chiếu tới
-  - Khai báo biến không đồng nghĩa với tạo đối tượng
-  - new tạo đối tượng và trả về tham chiếu
-  - Gán tham chiếu làm nhiều biến cùng dùng một đối tượng
-  - Thay đổi trạng thái khác với gán lại biến tham chiếu
-  - == trên tham chiếu kiểm tra cùng đối tượng
-  - null biểu thị không tham chiếu tới đối tượng
-  - Nhận diện NullPointerException và đặt kiểm tra tại điểm phù hợp
-- level1: Chuyển đổi kiểu
+  - Reference variables vs. the objects they point to
+  - Why declaring a variable does not create an object
+  - new creating an object and returning a reference
+  - Reference assignment causing multiple variables to alias one object
+  - Mutating object state vs. reassigning a reference variable
+  - Using == on references to test object identity
+  - null representing the absence of any referenced object
+  - Recognizing NullPointerException and placing null checks properly
+- level1: Type Conversions and Casting
   level2:
-  - Chuyển đổi ngầm định và ép kiểu tường minh
-  - Mở rộng và thu hẹp kiểu nguyên thủy
-  - Mở rộng số nguyên sang số thực vẫn có thể mất độ chính xác
-  - Thu hẹp số nguyên và phần bit bị loại bỏ
-  - Chuyển số thực sang số nguyên và cắt phần thập phân
-  - Unary numeric promotion và binary numeric promotion
-  - Vì sao phép cộng byte hoặc short thường cho kết quả int
-  - Chuyển đổi trong phép gán, lời gọi phương thức và biểu thức
-  - Phép gán hằng nằm trong miền giá trị của byte, short hoặc char
-  - Ép kiểu tham chiếu, instanceof và ClassCastException
-- level1: Lớp bao nguyên thủy
+  - Implicit conversions vs. explicit casts
+  - Widening and narrowing primitive conversions
+  - Why widening integers to floating-point can still lose precision
+  - Narrowing integers and truncated high-order bits
+  - Converting floating-point to integers and truncating toward zero
+  - Unary numeric promotion and binary numeric promotion
+  - Why adding byte or short values produces an int
+  - Conversions in assignments, method calls, and expressions
+  - Constant narrowing assignment into byte, short, or char ranges
+  - Reference casting, instanceof, and ClassCastException
+- level1: Wrapper Classes
   level2:
-  - Integer, Long, Double, Boolean và các lớp bao khác
-  - Boxing, unboxing và autoboxing
-  - Unboxing tham chiếu null gây NullPointerException
-  - Phân biệt so sánh tham chiếu lớp bao với so sánh giá trị
-  - Bộ đệm đối tượng lớp bao và vì sao không dựa vào ==
-  - parseInt(), parseDouble(), valueOf() và kiểu kết quả
-  - NumberFormatException khi chuỗi không hợp lệ
-  - Chọn kiểu nguyên thủy hay lớp bao theo yêu cầu dữ liệu
-- level1: Suy luận với var
+  - Integer, Long, Double, Boolean, and other wrapper classes
+  - Boxing, unboxing, and autoboxing
+  - Unboxing a null reference causing NullPointerException
+  - Distinguishing wrapper reference equality from value equality
+  - Wrapper object caching and why never to rely on ==
+  - parseInt(), parseDouble(), valueOf(), and their return types
+  - NumberFormatException on invalid numeric strings
+  - Choosing primitive vs. wrapper types based on data requirements
+- level1: Type Inference with var
   level2:
-  - var suy luận kiểu biến cục bộ từ biểu thức khởi tạo
-  - var giữ nguyên kiểm tra kiểu tĩnh
-  - Những vị trí được phép dùng var
-  - Vì sao var cần giá trị khởi tạo
-  - Không suy ra kiểu từ null hoặc danh sách khởi tạo mảng đứng riêng
-  - Không dùng var cho trường hoặc kiểu trả về phương thức
-  - Kiểu suy ra từ literal và các phép tính số
-  - Chọn var khi kiểu vẫn rõ ràng với người đọc
-- level1: Biểu thức
+  - Inferring local variable types from initializers using var
+  - How var preserves strict static type checking
+  - Contexts where var is permitted
+  - Why var requires an explicit initializer
+  - Why var cannot infer from null or standalone array initializers
+  - Why var cannot be used for fields or method return types
+  - Types inferred from literals and numeric expressions
+  - Choosing var when the type remains obvious to readers
+- level1: Expressions and Precedence
   level2:
-  - Biểu thức tạo ra giá trị và có kiểu tại thời điểm biên dịch
-  - Toán hạng, toán tử và biểu thức lồng nhau
-  - Độ ưu tiên và tính kết hợp của toán tử
-  - Dùng dấu ngoặc để làm rõ ý định
-  - Phân biệt thứ tự nhóm biểu thức với thứ tự đánh giá
-  - Đánh giá toán hạng và đối số từ trái sang phải
-  - Tác dụng phụ trong biểu thức và nguy cơ khó dự đoán
-  - Kết thúc bình thường hoặc đột ngột do ngoại lệ
-- level1: Số học
+  - Expressions producing values with compile-time types
+  - Operands, operators, and nested expressions
+  - Operator precedence and associativity
+  - Using parentheses to make intent unambiguous
+  - Distinguishing grouping precedence from evaluation order
+  - Left-to-right evaluation of operands and method arguments
+  - Side effects inside expressions and predictability hazards
+  - Normal completion vs. abrupt completion via exceptions
+- level1: Arithmetic Operations
   level2:
-  - Cộng, trừ, nhân, chia và phép lấy phần dư
-  - Chia số nguyên và cắt phần thập phân về phía không
-  - Ép kiểu trước phép chia để nhận kết quả số thực
-  - Dấu của phần dư với toán hạng âm
-  - Chia số nguyên cho không gây ArithmeticException
-  - Tràn số nguyên không tự động ném ngoại lệ
-  - NaN, vô cực và số không có dấu trong phép tính số thực
-  - Sai số nhị phân khi tính với float hoặc double
-  - Giới thiệu Math cho trị tuyệt đối, lũy thừa và làm tròn
-  - Giới thiệu phép toán exact và BigDecimal khi yêu cầu vượt khả năng kiểu cơ bản
-- level1: Gán và toán tử một ngôi
+  - Addition, subtraction, multiplication, division, and remainder
+  - Integer division truncating fractional parts toward zero
+  - Casting before division to obtain floating-point results
+  - Sign of the remainder operator % with negative operands
+  - Integer division by zero throwing ArithmeticException
+  - Why integer overflow wraps silently without throwing
+  - NaN, infinity, and signed zero in floating-point math
+  - Binary rounding errors with float and double
+  - Introducing Math for absolute value, powers, and rounding
+  - Introducing exact math and BigDecimal when basic types fall short
+- level1: Assignment and Unary Operators
   level2:
-  - Phép gán = và giá trị của biểu thức gán
-  - Gán liên tiếp và lý do nên hạn chế
-  - Phép gán kết hợp +=, -=, *=, /= và %=
-  - Chuyển kiểu ngầm định trong phép gán kết hợp
-  - Tăng giảm tiền tố và hậu tố
-  - Phân biệt giá trị biểu thức với giá trị biến sau ++ hoặc --
-  - Toán tử dấu +, dấu - và phủ định !
-  - Tránh nhiều phép tăng giảm trên cùng biến trong một biểu thức
-- level1: So sánh
+  - Assignment = and the value of an assignment expression
+  - Chained assignments and why to limit their use
+  - Compound assignment operators +=, -=, *=, /=, and %=
+  - Implicit narrowing casts inside compound assignments
+  - Prefix and postfix increment and decrement
+  - Distinguishing expression value from variable state after ++ or --
+  - Unary +, unary -, and logical negation !
+  - Avoiding multiple increments on the same variable in one expression
+- level1: Comparison Operators
   level2:
-  - Toán tử <, <=, > và >= cho giá trị số
-  - == và != trên kiểu nguyên thủy
-  - So sánh boolean và giới hạn dùng toán tử quan hệ
-  - Phân biệt so sánh giá trị với so sánh tham chiếu
-  - NaN và những kết quả so sánh khác trực giác
-  - So sánh số thực bằng sai số phù hợp yêu cầu
-  - Không viết chuỗi so sánh kiểu toán học như 0 < x < 10
-  - Xây dựng điều kiện kiểm tra miền giá trị rõ ràng
-- level1: Logic và điều kiện
+  - Relational operators <, <=, >, and >= on numeric values
+  - Equality operators == and != on primitive types
+  - Comparing booleans and restrictions on relational operators
+  - Distinguishing value comparison from reference comparison
+  - NaN and counterintuitive floating-point comparison results
+  - Comparing floating-point numbers using domain-appropriate tolerances
+  - Why chained mathematical comparisons like 0 < x < 10 are invalid
+  - Writing clear range-checking conditions
+- level1: Logical and Conditional Operators
   level2:
-  - '&&, || và ! trong biểu thức boolean'
-  - Đánh giá ngắn mạch và những biểu thức không được chạy
-  - Dùng ngắn mạch để kiểm tra null và giới hạn mảng
-  - '&, | và ^ khi áp dụng lên boolean'
-  - Phân biệt && với & và || với |
-  - Định luật De Morgan và đơn giản hóa điều kiện
-  - 'Toán tử ba ngôi ?: và chỉ đánh giá nhánh được chọn'
-  - Kiểu kết quả của biểu thức điều kiện và chuyển kiểu có thể xảy ra
-  - Tránh lồng quá nhiều toán tử ba ngôi
-- level1: Toán tử bit
+  - '&&, ||, and ! in boolean expressions'
+  - Short-circuit evaluation and skipped right-hand expressions
+  - Using short-circuiting to guard null checks and array bounds
+  - '&, |, and ^ when applied to boolean operands'
+  - Distinguishing && from & and || from |
+  - De Morgan's laws and simplifying boolean conditions
+  - 'Ternary conditional operator ?: and evaluating only the chosen branch'
+  - Result types of ternary expressions and potential conversions
+  - Avoiding deeply nested ternary expressions
+- level1: Bitwise Operators
   level2:
-  - Biểu diễn bit của số nguyên có dấu
-  - AND, OR, XOR và NOT theo từng bit
-  - Dịch trái <<
-  - Dịch phải có dấu >> và không dấu >>>
-  - Quy tắc giới hạn số bit dịch theo kiểu toán hạng
-  - Numeric promotion khi thao tác trên byte, short hoặc char
-  - Mặt nạ bit để đọc, bật, tắt và đảo cờ
-  - Phân biệt phép tính theo bit với điều kiện boolean
-- level1: Rẽ nhánh if
+  - Bit-level representation of signed integers
+  - Bitwise AND, OR, XOR, and NOT
+  - Left shift operator <<
+  - Signed right shift >> and unsigned right shift >>>
+  - Shift-distance masking rules by operand type
+  - Numeric promotion when operating on byte, short, or char
+  - Bitmasks for reading, setting, clearing, and toggling flags
+  - Distinguishing bitwise operations from boolean conditions
+- level1: if-else Branching
   level2:
-  - Cú pháp if, else và chuỗi else if
-  - Điều kiện phải có kiểu boolean hoặc Boolean được unboxing
-  - Khối lệnh và rủi ro bỏ dấu ngoặc nhọn
-  - else gắn với if gần nhất chưa có else
-  - Phân biệt nhiều if độc lập với một chuỗi loại trừ
-  - Điều kiện biên và thứ tự xét các nhánh
-  - Guard clause để giảm mức lồng nhau
-  - Kiểm tra từng nhánh bằng bảng trường hợp đầu vào
-- level1: Switch
+  - Syntax of if, else, and else-if chains
+  - Condition requirement for boolean or unboxed Boolean
+  - Statement blocks and risks of omitting braces
+  - Dangling else binding to the nearest unmatched if
+  - Distinguishing independent if statements from mutually exclusive chains
+  - Boundary conditions and branch ordering
+  - Guard clauses to reduce nesting depth
+  - Verifying every branch with an input test table
+- level1: Switch Statements and Expressions
   level2:
-  - Switch statement và các kiểu dữ liệu lựa chọn được hỗ trợ
-  - Nhãn case, default và nhãn trùng lặp
-  - Dạng dấu hai chấm và cơ chế rơi tiếp xuống nhánh sau
-  - break để kết thúc switch statement
-  - Dạng mũi tên -> và phạm vi của khối nhánh
-  - Switch expression trả về một giá trị
-  - yield trong khối nhánh của switch expression
-  - Yêu cầu bao phủ các trường hợp và chọn kiểu kết quả
-  - Xử lý null trong switch và phân biệt với default
-  - Chọn if hoặc switch theo bản chất điều kiện
-- level1: Mẫu kiểm tra kiểu
+  - Switch statements and supported selector data types
+  - case labels, default labels, and duplicate-label rules
+  - Colon syntax and fall-through across branches
+  - Using break to exit a switch statement
+  - Arrow syntax -> and branch block scoping
+  - Switch expressions returning a value
+  - Using yield inside switch expression blocks
+  - Exhaustiveness requirements and result type selection
+  - Handling null in switch vs. the default branch
+  - Choosing if vs. switch based on condition structure
+- level1: Type Pattern Matching
   level2:
-  - instanceof kiểm tra kiểu và kết quả khi đối tượng là null
-  - Type pattern kết hợp kiểm tra kiểu và khai báo biến
-  - Phạm vi biến mẫu phụ thuộc luồng điều kiện
-  - Kết hợp instanceof pattern với && hoặc guard clause
-  - Pattern matching cho switch trong Java 21
-  - Điều kiện bảo vệ when và thứ tự nhãn mẫu
-  - Mẫu bao phủ, nhãn không thể được chọn và yêu cầu đầy đủ
-  - Nhận diện record pattern để tách dữ liệu của record
-  - Phân biệt tính năng chính thức với cú pháp preview theo phiên bản
-- level1: Vòng lặp
+  - instanceof type checks and behavior when the target is null
+  - Type patterns combining type check and pattern variable declaration
+  - Flow-sensitive pattern variable scope
+  - Combining instanceof patterns with && or guard clauses
+  - Pattern matching for switch in Java 21
+  - when guards and ordering of pattern labels
+  - Pattern dominance, unreachable labels, and exhaustiveness
+  - Recognizing record patterns for deconstructing records
+  - Distinguishing finalized features from version-specific preview syntax
+- level1: Loops
   level2:
-  - while kiểm tra điều kiện trước mỗi lần lặp
-  - do-while thực thi thân ít nhất một lần
-  - for với phần khởi tạo, điều kiện và cập nhật
-  - Vòng đời biến đếm trong for
-  - Vòng lặp vô hạn và điều kiện bảo đảm kết thúc
-  - Lặp lồng nhau và theo dõi từng biến đếm
-  - Lỗi lệch một đơn vị tại biên vòng lặp
-  - Mẫu tích lũy tổng, đếm và tìm giá trị lớn nhất
-  - Duy trì điều kiện bất biến đơn giản qua mỗi lần lặp
-  - Chọn while, do-while hoặc for theo bài toán
-- level1: Duyệt và chuyển luồng
+  - while loops checking the condition before each iteration
+  - do-while loops executing the body at least once
+  - for loops with initialization, condition, and update clauses
+  - Scope and lifetime of loop counter variables in for loops
+  - Infinite loops and termination guarantees
+  - Nested loops and tracking each loop counter
+  - Off-by-one errors at loop boundaries
+  - Accumulation patterns for sums, counts, and maximum values
+  - Maintaining simple loop invariants across iterations
+  - Choosing while, do-while, or for to match the problem
+- level1: Iteration and Control Flow
   level2:
-  - Enhanced for để duyệt mảng hoặc Iterable
-  - Biến vòng lặp là bản sao giá trị phần tử
-  - Gán lại biến enhanced for không thay phần tử mảng
-  - Thay đổi đối tượng được tham chiếu qua biến vòng lặp
-  - break và continue không nhãn
-  - break và continue có nhãn trong vòng lặp lồng
-  - return kết thúc phương thức đang chạy
-  - Phân biệt break, continue, return và yield
-  - Nhận diện câu lệnh không thể tới và ảnh hưởng tới biên dịch
-- level1: Mảng một chiều
+  - Enhanced for loops over arrays and Iterables
+  - Why the loop variable holds a copy of the element value
+  - Why reassigning the enhanced-for variable does not update the array
+  - Mutating referenced objects through the loop variable
+  - Unlabeled break and continue statements
+  - Labeled break and continue in nested loops
+  - return statements exiting the enclosing method
+  - Distinguishing break, continue, return, and yield
+  - Unreachable statements and compile-time errors
+- level1: One-Dimensional Arrays
   level2:
-  - Mảng là đối tượng chứa số phần tử cố định cùng kiểu thành phần
-  - Khai báo biến mảng và tạo mảng bằng new
-  - Khởi tạo mảng bằng danh sách giá trị
-  - Chỉ số bắt đầu từ 0 và trường length
-  - Giá trị mặc định của phần tử nguyên thủy và tham chiếu
-  - Mảng rỗng khác tham chiếu mảng null
-  - Đọc, cập nhật và duyệt phần tử
-  - ArrayIndexOutOfBoundsException và NegativeArraySizeException
-  - Gán mảng chỉ sao chép tham chiếu
-  - Giới thiệu Arrays.toString(), Arrays.equals() và Arrays.copyOf()
-- level1: Mảng nhiều chiều
+  - Arrays as fixed-length objects of homogeneous element types
+  - Declaring array variables and allocating arrays with new
+  - Initializing arrays with array initializer lists
+  - Zero-based indexing and the length field
+  - Default values of primitive and reference array elements
+  - Empty arrays vs. null array references
+  - Reading, updating, and iterating array elements
+  - ArrayIndexOutOfBoundsException and NegativeArraySizeException
+  - Why assigning an array variable only copies the reference
+  - Introducing Arrays.toString(), Arrays.equals(), and Arrays.copyOf()
+- level1: Multidimensional Arrays
   level2:
-  - Mảng nhiều chiều là mảng chứa tham chiếu tới mảng con
-  - Tạo ma trận chữ nhật và mảng có hàng dài khác nhau
-  - Khởi tạo từng mảng con và hàng chưa được tạo
-  - Lấy số hàng và độ dài của từng hàng
-  - Duyệt bằng chỉ số hoặc enhanced for lồng nhau
-  - Sao chép nông và chia sẻ các mảng con
-  - Arrays.deepToString() và Arrays.deepEquals()
-  - Mảng tham chiếu hiệp biến và nguy cơ ArrayStoreException
-  - Phân biệt int[] với Integer[] và khả năng gán qua Object
-- level1: Phương thức
+  - Multidimensional arrays as arrays of references to sub-arrays
+  - Creating rectangular matrices and jagged arrays
+  - Initializing individual sub-arrays and null rows
+  - Querying row counts and individual row lengths
+  - Iterating with nested index loops or nested enhanced-for loops
+  - Shallow copying and shared sub-array references
+  - Arrays.deepToString() and Arrays.deepEquals()
+  - Covariant reference arrays and ArrayStoreException risks
+  - Distinguishing int[] from Integer[] and Object assignment rules
+- level1: Methods
   level2:
-  - 'Khai báo phương thức: tên, tham số, kiểu trả về và thân'
-  - Định nghĩa phương thức khác với gọi phương thức
-  - Phân biệt tham số hình thức và đối số
-  - Phương thức static cho các chương trình nhập môn
-  - return với giá trị và return trong phương thức void
-  - Truyền tham trị cho kiểu nguyên thủy và tham chiếu
-  - Thay đổi nội dung mảng khác với gán lại tham số mảng
-  - Nạp chồng phương thức và những thành phần tạo chữ ký
-  - Varargs và mối quan hệ với mảng
-  - Đệ quy, trường hợp dừng và nguy cơ StackOverflowError
-  - Tách bài toán thành các phương thức có trách nhiệm rõ ràng
-- level1: Phạm vi và khởi tạo
+  - 'Method declarations: name, parameters, return type, and body'
+  - Defining a method vs. invoking a method
+  - Distinguishing formal parameters from arguments
+  - Static methods in introductory programs
+  - Returning values vs. returning from void methods
+  - Pass-by-value semantics for primitives and object references
+  - Mutating array contents vs. reassigning a parameter reference
+  - Method overloading and what forms a method signature
+  - Varargs and their relationship to arrays
+  - Recursion, base cases, and StackOverflowError risks
+  - Decomposing problems into methods with clear responsibilities
+- level1: Scope and Definite Assignment
   level2:
-  - Phạm vi tên trong khối, vòng lặp và phương thức
-  - Thời gian tồn tại của biến khác phạm vi sử dụng tên
-  - Biến cục bộ trùng tên trong khối lồng và các khai báo không hợp lệ
-  - Tham số hoặc biến cục bộ che khuất trường
-  - Dùng this hoặc tên lớp để chỉ rõ trường bị che khuất
-  - Kiểm tra biến đã được gán trên mọi nhánh trước khi sử dụng
-  - final có thể được gán trong các nhánh loại trừ nhau
-  - Giữ phạm vi biến nhỏ và khai báo gần nơi sử dụng
-- level1: Lớp và đối tượng
+  - Name scope inside blocks, loops, and methods
+  - Variable lifetime vs. lexical name scope
+  - Duplicate local variable names in nested blocks and illegal declarations
+  - Parameters or local variables shadowing fields
+  - Using this or class names to qualify shadowed fields
+  - Definite assignment checks across all control-flow paths before use
+  - Assigning final variables across mutually exclusive branches
+  - Keeping variable scope tight and declaring near first use
+- level1: Classes and Objects
   level2:
-  - Lớp mô tả kiểu và đối tượng là thể hiện cụ thể
-  - Trường biểu diễn dữ liệu và phương thức biểu diễn hành vi
-  - Tạo đối tượng và gọi phương thức bằng dấu chấm
-  - Hàm khởi tạo thiết lập giá trị ban đầu
-  - this biểu thị đối tượng hiện tại
-  - Phân biệt thành viên static với thành viên đối tượng
-  - Nhận diện public, private và truy cập trong gói
-  - Giới thiệu enum, record và interface ở mức đọc hiểu cú pháp
-  - Từ chương trình chỉ có main tới chương trình có nhiều lớp
-  - Đọc cú pháp generic như List<String> và ý nghĩa kiểm tra kiểu
-  - Nhận diện lambda và tham chiếu phương thức trong lời gọi API
-  - Nhận diện annotation @Override và @Deprecated
-- level1: Package và import
+  - Classes as type blueprints and objects as concrete instances
+  - Fields representing state and methods representing behavior
+  - Instantiating objects and invoking members with dot notation
+  - Constructors for setting initial object state
+  - this referring to the current object instance
+  - Distinguishing static members from instance members
+  - Recognizing public, private, and package-private access
+  - Introducing enum, record, and interface at a syntax-reading level
+  - Growing from a single main-class program to multi-class programs
+  - Reading generic syntax like List<String> and compile-time type checks
+  - Recognizing lambdas and method references in API calls
+  - Recognizing @Override and @Deprecated annotations
+- level1: Packages and Imports
   level2:
-  - Package tổ chức tên kiểu và tránh trùng tên
-  - Khai báo package và cấu trúc thư mục tương ứng
-  - Tên đơn giản và tên đầy đủ của lớp
-  - Import một kiểu và import theo yêu cầu bằng dấu *
-  - Static import cho thành viên static
-  - java.lang được import ngầm định
-  - Import không tự động bao gồm package con
-  - Xử lý hai lớp trùng tên và giới hạn của import
-  - Phân biệt package, classpath và module ở mức định hướng
-- level1: Lỗi và ngoại lệ
+  - Packages for organizing type names and avoiding collisions
+  - package declarations and matching directory layouts
+  - Simple class names vs. fully qualified class names
+  - Single-type imports vs. on-demand wildcard (*) imports
+  - Static imports for static members
+  - Implicit importing of java.lang
+  - Why imports do not automatically include sub-packages
+  - Handling two classes with the same simple name and import limits
+  - Distinguishing package, classpath, and module at an introductory level
+- level1: Errors and Exceptions
   level2:
-  - Lỗi biên dịch, lỗi khi chạy và lỗi logic
-  - Đọc thông báo javac và sửa từ lỗi gốc
-  - Đọc stack trace và tìm vị trí phát sinh lỗi
-  - try-catch để xử lý tình huống có thể thất bại
-  - throw để báo lỗi và throws để khai báo khả năng phát sinh
-  - Nhận diện checked exception và unchecked exception
-  - finally và giới thiệu try-with-resources
-  - assert để kiểm tra giả định nội bộ và bật bằng -ea
-  - Không dùng assert thay kiểm tra dữ liệu đầu vào bắt buộc
-- level1: Nhập xuất cơ bản
+  - Compile-time errors, runtime errors, and logic errors
+  - Reading javac diagnostics and fixing root errors first
+  - Reading stack traces and locating failure sites
+  - Using try-catch to handle recoverable failure scenarios
+  - throw to raise exceptions and throws to declare checked propagation
+  - Recognizing checked exceptions vs. unchecked exceptions
+  - finally blocks and introducing try-with-resources
+  - Using assert for internal invariants and enabling with -ea
+  - Never using assert as a substitute for required input validation
+- level1: Basic Console I/O
   level2:
-  - System.out.print(), println() và printf()
-  - Định dạng số, chuỗi, xuống dòng và ký hiệu % trong printf()
-  - System.err cho thông báo chẩn đoán
-  - Đọc đối số chương trình từ String[] args
-  - Đọc dữ liệu console bằng Scanner
-  - Phân biệt next(), nextInt() và nextLine()
-  - Xử lý phần xuống dòng còn lại sau khi đọc số
-  - Kiểm tra đầu vào và chuyển chuỗi thành số
-  - Locale, dấu phân cách thập phân và trách nhiệm đóng nguồn nhập
-- level1: Thực hành và chất lượng
+  - System.out.print(), println(), and printf()
+  - Formatting numbers, strings, newlines, and % specifiers in printf()
+  - System.err for diagnostic messages
+  - Reading command-line arguments from String[] args
+  - Reading console input with Scanner
+  - Distinguishing next(), nextInt(), and nextLine()
+  - Consuming trailing newlines after reading numeric tokens
+  - Validating input and parsing strings into numbers
+  - Locale, decimal separators, and input resource closing responsibilities
+- level1: Practice and Code Quality
   level2:
-  - Phân tích bài toán thành dữ liệu vào, xử lý và kết quả
-  - Viết mã giả và bảng theo dõi trước khi lập trình
-  - Đặt tên rõ nghĩa, thụt lề và tránh số không giải thích
-  - Chú thích lý do và viết tài liệu cho phương thức khi cần
-  - Gỡ lỗi bằng breakpoint, chạy từng bước và xem giá trị biến
-  - Kiểm tra trường hợp rỗng, biên, số âm, dữ liệu sai và giá trị lớn
-  - Thực hành chương trình tính tiền với điều kiện và vòng lặp
-  - Thực hành thống kê mảng và tách thành phương thức
-  - Thực hành menu console với kiểm tra đầu vào
-  - Tổng hợp lỗi thường gặp và tiêu chí tự đánh giá nền tảng
+  - Breaking problems into inputs, processing steps, and outputs
+  - Writing pseudocode and trace tables before coding
+  - Clear naming, consistent indentation, and avoiding magic numbers
+  - Commenting why rather than what and documenting methods when helpful
+  - Debugging with breakpoints, single-stepping, and variable inspection
+  - Testing empty, boundary, negative, malformed, and large inputs
+  - 'Practice: billing calculator using conditionals and loops'
+  - 'Practice: array statistics decomposed into clean methods'
+  - 'Practice: interactive console menu with input validation'
+  - Summary of common beginner mistakes and self-assessment criteria

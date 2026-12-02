@@ -1,0 +1,509 @@
+menu:
+- level1: Cryptography Foundations
+  level2:
+  - What Cryptography Is
+  - Security Properties Protected by Cryptography
+  - Confidentiality
+  - Integrity
+  - Authenticity
+  - Non-Repudiation
+  - Cryptographic Primitives
+  - Cryptographic Algorithms
+  - Cryptographic Keys
+  - Cryptographic Protocols
+  - Cryptography and Threat Modeling
+  - Limitations of Cryptography
+- level1: Core Terminology
+  level2:
+  - Plaintext
+  - Ciphertext
+  - Encryption
+  - Decryption
+  - Key
+  - Key Pair
+  - Secret Key
+  - Public Key
+  - Private Key
+  - Nonce
+  - Initialization Vector (IV)
+  - Salt
+  - Authentication Tag
+  - Signature
+  - Certificate
+- level1: Symmetric Cryptography
+  level2:
+  - Symmetric Cryptography
+  - Single Key for Encryption and Decryption
+  - Performance of Symmetric Encryption
+  - Block Cipher
+  - Stream Cipher
+  - The Key Distribution Problem
+  - AES
+  - ChaCha20
+  - Secret Key Lifecycle
+  - When to Use Symmetric Encryption
+  - Limitations of Symmetric Cryptography
+- level1: Asymmetric Cryptography
+  level2:
+  - Asymmetric Cryptography
+  - Public Key and Private Key
+  - Encryption with a Public Key
+  - Decryption with a Private Key
+  - Signing with a Private Key
+  - Verifying with a Public Key
+  - Key Pair Generation
+  - Simpler Key Distribution vs. Symmetric Cryptography
+  - Computational Cost
+  - RSA
+  - Elliptic-Curve Cryptography (ECC)
+  - When to Use Asymmetric Cryptography
+- level1: Hash Functions
+  level2:
+  - What a Cryptographic Hash Function Is
+  - Arbitrary Input and Fixed-Length Output
+  - One-Way Property
+  - Collision Resistance
+  - Preimage Resistance
+  - Second-Preimage Resistance
+  - Avalanche Effect
+  - SHA-256
+  - SHA-3
+  - Hashing Data for Integrity Verification
+  - Hashing Is Not Encryption
+  - Limitations of Hash Functions
+- level1: Message Authentication
+  level2:
+  - Message Authentication Code (MAC)
+  - HMAC
+  - MAC Key
+  - Integrity and Authenticity
+  - HMAC-SHA-256
+  - Comparing Plain Hash vs. HMAC
+  - MAC Verification
+  - Constant-Time Comparison
+  - MACs and Replay Attacks
+  - MAC in API Requests
+  - MAC in Webhooks
+  - When to Use a MAC Instead of a Digital Signature
+- level1: Digital Signatures
+  level2:
+  - What a Digital Signature Is
+  - Signing with a Private Key
+  - Verifying with a Public Key
+  - Integrity of Signed Data
+  - Signer Authenticity
+  - Signatures and Non-Repudiation
+  - Signature Algorithms
+  - Signature Encoding
+  - Signature Timestamps
+  - Signing Key Compromise
+  - Signature Verification Failures
+  - Signing Artifacts and Documents
+- level1: Randomness and Entropy
+  level2:
+  - Randomness in Cryptography
+  - Entropy
+  - Cryptographically Secure Randomness (CSPRNG)
+  - Pseudo-Random Number Generators (PRNG)
+  - SecureRandom
+  - Random Keys
+  - Random IVs
+  - Random Nonces
+  - Random Salts
+  - Predictable Randomness Failures
+  - Seeding and Reseeding
+  - Verifying Randomness Sources
+- level1: Keys and Key Space
+  level2:
+  - Key Length
+  - Key Space
+  - Brute-Force Resistance
+  - Security Strength
+  - Key Entropy
+  - Key Purpose
+  - Key Separation
+  - Independent Key Generation
+  - Key Reuse Risks
+  - Key Lifetime
+  - Key Compromise
+  - Key Metadata
+  - Key Identifiers
+- level1: Key Lifecycle
+  level2:
+  - Key Generation
+  - Key Registration
+  - Key Distribution
+  - Key Activation
+  - Key Usage
+  - Key Rotation
+  - Key Suspension
+  - Key Revocation
+  - Key Backup
+  - Key Recovery
+  - Key Destruction
+  - Cryptoperiod
+- level1: Block Ciphers
+  level2:
+  - What a Block Cipher Is
+  - Block Size
+  - Key Size
+  - Padding
+  - Electronic Codebook (ECB)
+  - Cipher Block Chaining (CBC)
+  - Counter Mode (CTR)
+  - Galois/Counter Mode (GCM)
+  - Block Cipher Misuse
+  - Nonce Reuse
+  - Choosing a Cipher Mode by Security Goal
+  - Never Invent Custom Cipher Modes
+- level1: Authenticated Encryption
+  level2:
+  - Authenticated Encryption
+  - AEAD (Authenticated Encryption with Associated Data)
+  - AES-GCM
+  - ChaCha20-Poly1305
+  - Ciphertext and Authentication Tag
+  - Additional Authenticated Data (AAD)
+  - Nonce Uniqueness
+  - Verifying the Tag Before Releasing Plaintext
+  - GCM Usage Limits
+  - AEAD and Tamper Detection
+  - AEAD Error Handling
+  - Why You Should Not Roll Separate Encrypt-and-MAC
+- level1: Stream Ciphers
+  level2:
+  - What a Stream Cipher Is
+  - Keystream
+  - XORing Keystream with Plaintext
+  - ChaCha20
+  - Nonce and Counter
+  - Never Reuse a Keystream
+  - Stream Cipher Integrity
+  - Combining a Stream Cipher with a MAC
+  - AEAD Stream Constructions
+  - Risks of Reusing a Nonce
+  - When to Use a Stream Cipher
+- level1: Asymmetric Encryption
+  level2:
+  - Public-Key Encryption
+  - RSA Encryption
+  - RSA Padding
+  - OAEP
+  - Hybrid Encryption
+  - Key Encapsulation
+  - Ciphertext Size Limits
+  - Direct Encryption vs. Encrypting a DEK
+  - Private Key Protection
+  - Encryption Failures
+  - Why Raw (Textbook) RSA Must Never Be Used
+  - The HPKE Model
+- level1: Key Agreement
+  level2:
+  - What Key Agreement Is
+  - Diffie-Hellman
+  - ECDH
+  - Shared Secret
+  - Ephemeral Keys
+  - Static Keys
+  - Forward Secrecy
+  - Authenticated Key Agreement
+  - Man-in-the-Middle (MITM) Attacks
+  - Key Confirmation
+  - Applying a KDF After Key Agreement
+  - Key Agreement in TLS
+- level1: Key Derivation
+  level2:
+  - Key Derivation Function (KDF)
+  - KDF Input Keying Material
+  - KDF Salt
+  - KDF Context
+  - KDF Output Length
+  - HKDF
+  - PBKDF2
+  - scrypt
+  - Argon2
+  - Deriving Keys from a Shared Secret
+  - Deriving Keys from a Password
+  - Separating Derived Keys Using Context
+- level1: Password Cryptography
+  level2:
+  - Passwords Are Not Random Cryptographic Keys
+  - Password Hashing
+  - Salt
+  - Pepper
+  - Work Factor
+  - Memory Hardness
+  - Password Verification
+  - Password Reset Security
+  - Password Breach Handling
+  - Password-Derived Encryption Keys
+  - Never Use Plain SHA-256 for Passwords
+  - Choosing a Password Hashing Algorithm
+- level1: Certificates and PKI
+  level2:
+  - Public Key Certificates
+  - Certificate Authority (CA)
+  - Root CA
+  - Intermediate CA
+  - Certificate Chain
+  - Subject
+  - Subject Alternative Name (SAN)
+  - Certificate Validity
+  - Certificate Signature
+  - Trust Store
+  - Certificate Revocation
+  - CRL
+  - OCSP
+  - PKI Trust Model
+- level1: TLS and Secure Channels
+  level2:
+  - What TLS Is
+  - TLS Handshake
+  - Server Authentication
+  - Client Authentication
+  - Certificate Validation
+  - Cipher Suites
+  - Key Exchange in TLS
+  - Session Keys
+  - Forward Secrecy in TLS
+  - TLS Versions
+  - Hostname Verification
+  - Server Name Indication (SNI)
+  - TLS Termination
+  - Never Disable Certificate Validation
+- level1: Cryptographic Protocols
+  level2:
+  - Protocol Security Models
+  - Freshness
+  - Replay Protection
+  - Challenge-Response
+  - Nonce Challenge
+  - Timestamps
+  - Sequence Numbers
+  - Key Confirmation
+  - Downgrade Protection
+  - Protocol Versioning
+  - Message Ordering
+  - Domain Separation
+  - Protocol Composition
+- level1: Key Management
+  level2:
+  - What Key Management Is
+  - Key Storage
+  - Key Distribution
+  - Key Access Control
+  - Key Encryption Key (KEK)
+  - Data Encryption Key (DEK)
+  - Envelope Encryption
+  - Key Rotation
+  - Key Revocation
+  - Key Compromise Response
+  - Key Backup
+  - Key Destruction
+  - KMS and HSM
+- level1: Cryptography for Data
+  level2:
+  - Encryption at Rest
+  - Encryption in Transit
+  - Encryption in Use
+  - Database Encryption
+  - File Encryption
+  - Object Storage Encryption
+  - Backup Encryption
+  - Application-Level Encryption
+  - Field-Level Encryption
+  - Envelope Encryption
+  - Limitations of Searching Encrypted Data
+  - Separating Keys from Data
+- level1: Cryptography for Messaging
+  level2:
+  - Message Confidentiality
+  - Message Integrity
+  - Message Authenticity
+  - Message Signatures
+  - Message Encryption
+  - Message Keys
+  - Replay Protection
+  - Message Identifiers
+  - Timestamp Validation
+  - Webhook Signatures
+  - Message Ordering
+  - Key Rotation for Messaging
+- level1: Cryptography for Passwords and Tokens
+  level2:
+  - Password Hashing vs. Encryption
+  - Token Signing
+  - Token Encryption
+  - JWT Signatures
+  - MAC Tokens
+  - Token Key Rotation
+  - Token Audience
+  - Token Issuer
+  - Token Expiry
+  - Token Replay
+  - Opaque Tokens
+  - Protecting Token Secrets
+- level1: Java Cryptography Architecture (JCA)
+  level2:
+  - Java Cryptography Architecture
+  - java.security
+  - javax.crypto
+  - Security Providers
+  - Engine Classes
+  - SecureRandom
+  - MessageDigest
+  - Signature
+  - Cipher
+  - Mac
+  - KeyAgreement
+  - KeyGenerator
+  - KeyPairGenerator
+  - KeyFactory
+  - SecretKeyFactory
+  - KeyStore
+- level1: Java Cipher API
+  level2:
+  - Cipher.getInstance
+  - Transformation Strings
+  - Cipher.ENCRYPT_MODE
+  - Cipher.DECRYPT_MODE
+  - Cipher.init
+  - AlgorithmParameterSpec
+  - GCMParameterSpec
+  - IvParameterSpec
+  - Cipher.update
+  - Cipher.doFinal
+  - AEADBadTagException
+  - Avoid Ambiguous Cipher Transformations
+  - Parsing Ciphertext Formats
+- level1: Java Signature and MAC APIs
+  level2:
+  - Signature.getInstance
+  - Signature.initSign
+  - Signature.initVerify
+  - Signature.update
+  - Signature.sign
+  - Signature.verify
+  - Mac.getInstance
+  - Mac.init
+  - Mac.doFinal
+  - SecretKeySpec
+  - Constant-Time Verification
+  - Handling Invalid Signatures
+  - Never Compare MACs with Standard equals
+- level1: KeyStore and Providers
+  level2:
+  - KeyStore.load
+  - KeyStore Entries
+  - PrivateKeyEntry
+  - SecretKeyEntry
+  - TrustedCertificateEntry
+  - PKCS12
+  - JKS
+  - PKCS11
+  - TrustStore
+  - KeyStore Passwords
+  - Provider Configuration
+  - HSM Providers
+  - KeyStore Backups
+- level1: Algorithm Selection
+  level2:
+  - Selecting Algorithms by Security Goal
+  - Algorithm Strength
+  - Algorithm Agility
+  - Approved Algorithms
+  - Deprecated Algorithms
+  - Weak Algorithms
+  - Key Size Policies
+  - Cipher Mode Policies
+  - Provider Policies
+  - FIPS Mode
+  - Never Invent Your Own Cryptographic Algorithm
+  - Do Not Choose Algorithms Out of Habit Alone
+- level1: Failures and Side Channels
+  level2:
+  - Cryptographic Exceptions
+  - Invalid Ciphertext
+  - Invalid Authentication Tag
+  - Invalid Signature
+  - Key Not Found
+  - Provider Exceptions
+  - Timing Side Channels
+  - Error Message Side Channels
+  - Padding Oracle Attacks
+  - Cache Side Channels
+  - Memory Exposure
+  - Logging Cryptographic Failures Safely
+  - Fail Closed
+- level1: Cryptography and Performance
+  level2:
+  - Cost of Symmetric Encryption
+  - Cost of Asymmetric Cryptography
+  - Key Generation Cost
+  - Signature Verification Cost
+  - Batch Verification
+  - Hardware Acceleration
+  - Provider Performance
+  - Ciphertext Overhead
+  - Key Caching
+  - Avoid Caching Private Keys Indiscriminately
+  - Cryptographic Workload Sizing
+  - Measuring Cryptographic Latency Accurately
+- level1: Post-Quantum Cryptography
+  level2:
+  - The Quantum Threat
+  - Post-Quantum Cryptography
+  - Key Encapsulation Mechanisms (KEM)
+  - Post-Quantum Signatures
+  - ML-KEM
+  - ML-DSA
+  - SLH-DSA
+  - Hybrid Key Establishment
+  - Crypto Agility for Migration
+  - Harvest Now, Decrypt Later
+  - Inventorying Current Cryptographic Algorithms
+  - Planning the Post-Quantum Transition
+- level1: Testing Cryptography
+  level2:
+  - Known-Answer Tests (KAT)
+  - Test Vectors
+  - Round-Trip Encryption Tests
+  - Tamper Tests
+  - Wrong-Key Tests
+  - Nonce Reuse Tests
+  - Invalid Tag Tests
+  - Invalid Signature Tests
+  - Randomness Tests
+  - Key Rotation Tests
+  - Provider Compatibility Tests
+  - Fuzzing Ciphertext
+  - Do Not Test Cryptography with Random Examples Alone
+- level1: Standards and Assurance
+  level2:
+  - NIST Cryptographic Technology
+  - NIST Key Generation Guidance
+  - NIST Digital Signature Standards
+  - NIST Hash Standards
+  - NIST Random Generation Guidance
+  - OWASP Cryptographic Storage
+  - OWASP Key Management
+  - OWASP ASVS Cryptography
+  - FIPS Validation
+  - Security Strength
+  - Compliance Evidence
+  - Risk-Based Algorithm Selection
+- level1: Capstone Labs
+  level2:
+  - Generating Keys with SecureRandom
+  - Encrypting with AES-GCM
+  - Verifying Authentication Tags
+  - Creating and Verifying Digital Signatures
+  - Generating HMACs for Webhooks
+  - Deriving Keys with HKDF
+  - Loading Keys from PKCS12
+  - Separating DEK and KEK
+  - Building a Ciphertext Envelope
+  - Implementing Key Rotation
+  - Designing a Small Secure Protocol
+  - Testing Tampering and Replay Attacks
+  - Cryptography Production Readiness Checklist

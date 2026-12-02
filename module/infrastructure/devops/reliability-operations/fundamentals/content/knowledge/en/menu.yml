@@ -1,0 +1,279 @@
+menu:
+- level1: Overview
+  level2:
+  - What Is Reliability Operations and Why Software Must Run Reliably
+  - Relationship Between Business Requirements, Technical Systems, and Operations
+  - Distinguishing Development, Deployment, and Operations in the Service Lifecycle
+  - Relationships Among DevOps, SRE, Development Teams, and Operations Teams
+  - 'Core Concepts: Service, State, Dependencies, Incidents, and Recovery'
+  - 'Operational Loop: Observe, Assess, Act, Verify, and Improve'
+  - Trade-Offs Between Reliability, Velocity, Cost, and Complexity
+  - Learning Path and Foundational Knowledge in Apps, Networking, OS, and Data
+- level1: User Experience
+  level2:
+  - Identifying Users, Needs, and Critical User Journeys
+  - Technical Success vs. Business Outcomes Delivered to Users
+  - 'Service Scope: APIs, UI, Background Processing, and Data Flows'
+  - Correctness, Responsiveness, Data Freshness, and Accessibility
+  - Partial Success and Graceful Degradation Modes
+  - Experience Differences by Region, Customer Tier, and Request Type
+  - Prioritizing Fixes Based on Blast Radius and Real User Impact
+  - Turning User Expectations into Service Verification Criteria
+- level1: Service Modeling
+  level2:
+  - Inventorying Services, Components, and Assets Requiring Operations
+  - Service Owners, Support Contacts, and End-to-End Lifecycle Accountability
+  - Deployment Architecture and End-to-End Request Path
+  - Direct, Transitive, and Third-Party Service Dependencies
+  - Synchronous Flows, Asynchronous Flows, and State Storage Locations
+  - Distinguishing Reproducible Resources from Data Requiring Protection
+  - Development, Testing, Staging, and Production Environments
+  - Entry Points, Exit Points, and Service Trust Boundaries
+  - Architecture Documentation and Dependency Maps for Incident Investigation
+- level1: Reliability Properties
+  level2:
+  - Reliability and Its Evaluation Time Window
+  - Availability and Capacity to Serve Requests
+  - Correctness, Integrity, and Data Durability
+  - System Maintainability, Repairability, and Recoverability
+  - Fault Tolerance, Resilience, and Adaptability
+  - Performance vs. Serving Capacity vs. Scalability
+  - Outages, Intermittent Errors, and Degraded Service
+  - MTBF, MTTR, and Limits of Relying on Averages
+  - Why a Single Metric Cannot Fully Represent Reliability
+- level1: Failures and Risks
+  level2:
+  - Distinguishing Internal Faults, Erroneous State, and Observable Failures
+  - Hardware, Software, Data, Configuration, and Operational Failures
+  - Transient, Persistent, Intermittent, and Load-Dependent Failures
+  - Failure Domains, Single Points of Failure, and Common-Cause Failures
+  - Partial Failures and Uncertainty in Distributed Systems
+  - Timeouts, Dropped Connections, and Ambiguous Request Outcomes
+  - Cascading Failures, Resource Exhaustion, and Retry Amplification
+  - Risks from Dependencies Outside Your Control
+  - Assessing Probability, Impact, and Blast Radius
+  - Prioritizing Risks Using Evidence and Service Criticality
+- level1: System Foundations
+  level2:
+  - Processes, Threads, Queues, and Shared Resources
+  - CPU, Memory, Disk, and Network Along the Request Processing Path
+  - Resource Limits, Quotas, and Saturation Signals
+  - DNS, TCP, TLS, and HTTP in Basic Connectivity Diagnostics
+  - Load Balancing, Reverse Proxies, and Service Discovery
+  - Databases, Caches, and Queues in Application Systems
+  - Virtual Machines, Containers, and Orchestration Platforms from an Ops View
+  - Clocks, Time Zones, and Timestamps When Correlating Events
+  - Control Plane vs. Data Plane Traffic Serving During Incidents
+- level1: Objectives and Measurement
+  level2:
+  - Service Level Indicators (SLIs), Objectives (SLOs), and Agreements (SLAs)
+  - Selecting SLIs from User Journeys and Measurement Boundaries
+  - 'Good Request Ratio: Numerator, Denominator, and Validity Criteria'
+  - Measuring Latency with Percentiles and Avoiding Average-Only Views
+  - Measuring Correctness, Data Freshness, and Background Job Progress
+  - Evaluation Windows, Low Traffic, and Missing Telemetry Data
+  - Error Budgets and Their Link to Change Decisions
+  - Error Budget Burn Rate and Early Risk Detection
+  - Distinguishing Service Objectives from Internal Resource Thresholds
+  - Reconciling Metrics with Real Experience and Tuning Targets
+- level1: System Observability
+  level2:
+  - Monitoring vs. Observability
+  - 'Metrics, Logs, Traces, and Events: Roles and How to Combine Them'
+  - Black-Box External Measurement vs. White-Box Internal Instrumentation
+  - Latency, Traffic, Errors, and Saturation in the Four Golden Signals
+  - RED Method for Services and USE Method for Resources
+  - Structured Logs, Log Levels, and Contextual Metadata
+  - Traces, Spans, and Correlation ID Propagation Across Services
+  - Metric Labels, Cardinality, Sampling, and Collection Costs
+  - Designing Dashboards Around Operational Questions and User Journeys
+  - Data Delay, Missing Data, and Outages of the Observability Platform Itself
+  - Protecting Sensitive Data and Controlling Signal Retention Periods
+- level1: Alerting
+  level2:
+  - Distinguishing Dashboards, Alerts, Notifications, and Actionable Pages
+  - Symptom-Based User Alerts vs. Technical Cause Alerts
+  - Alert Conditions That Lead to Concrete Actions
+  - Thresholds, Evaluation Windows, and Flapping Behavior
+  - Prioritization by Impact and Required Response Time
+  - Alert Routing, Grouping, Deduplication, and Escalation
+  - Reducing Noise and Preventing Alert Fatigue
+  - Linking Alerts to Dashboards, Owners, and Runbooks
+  - Testing Alert Delivery Paths and Auditing Alert Quality Post-Incident
+- level1: Day-to-Day Operations
+  level2:
+  - Checking Service Health and Recognizing Steady-State Behavior
+  - Reviewing Traffic, Errors, Latency, and Capacity Utilization
+  - Monitoring Scheduled Jobs, Queues, and Background Processing Progress
+  - Checking Disk Capacity, Certificate Expirations, and Exhausting Resources
+  - Reviewing Backups, Maintenance Tasks, and Automated Check Results
+  - Handing Over Changes, Open Risks, and Ongoing Incidents
+  - Runbooks, Checklists, and Auditable Operational Actions
+  - Distinguishing Quick Symptom Mitigation from Long-Term Root-Cause Fixes
+  - Verifying Outcomes and Side Effects After Every Operational Action
+- level1: On-Call and Coordination
+  level2:
+  - On-Call Rotations and Shift Scope of Responsibilities
+  - Primary Schedules, Backups, and Escalation Mechanisms
+  - Minimum Information Required During Shift Handoffs
+  - Separating Incident Command, Technical Responders, and Communications Roles
+  - Communication Channels, Decision Logs, and Single Source of Truth
+  - Coordinating Across Development, Platform, Security, and Vendors
+  - Bounding On-Call Toil and Protecting Responder Focus
+  - Training Responders and Maintaining Readiness Without Key-Person Dependency
+- level1: Incident Response
+  level2:
+  - What Constitutes an Incident and When to Declare Response
+  - Detection, Confirmation, and Blast Radius Assessment
+  - Classifying Severity by User and Business Impact
+  - Prioritizing Service Stabilization and Damage Mitigation
+  - Choosing Rollback, Traffic Shifting, Load Shedding, or Feature Disabling
+  - Controlling Concurrent Changes and Avoiding Conflicting Actions
+  - Sharing Status Updates with Verified Facts and Known Unknowns
+  - Coordinating Response Across Multiple Affected Services or Vendors
+  - Recovery Criteria, Post-Mitigation Monitoring, and Incident Closure
+  - Recording Timelines, Evidence, and Follow-Up Action Items
+- level1: Incident Diagnostics
+  level2:
+  - Starting from Symptoms, Start Time, and Blast Radius
+  - Comparing Failing State Against Healthy Baseline Times, Versions, or Envs
+  - Forming Hypotheses and Choosing Discriminating Checks
+  - Correlating Metrics, Logs, Traces, and Change History
+  - 'Layer-by-Layer Isolation: Client, Network, App, Data, and Dependencies'
+  - Investigating Latency Spikes, Error Surges, Exhaustion, and Queue Backlogs
+  - Distinguishing Root Causes, Contributing Factors, and Cascading Effects
+  - Safe Observation Actions and Limits of Production Experimentation
+  - Recognizing Confirmation Bias and Avoiding Correlation-as-Causation Traps
+  - Verifying Hypotheses After Mitigation and Recording Evidence
+- level1: Resilience
+  level2:
+  - Timeouts and End-to-End Request Deadlines
+  - Retries, Exponential Backoff, Jitter, and Retry Budgets
+  - Idempotency When Operations May Be Safely Retried
+  - Circuit Breakers When Dependencies Fail Repeatedly
+  - Bulkhead Resource Isolation to Contain Failure Propagation
+  - Rate Limiting, Admission Control, and Load Shedding Under Overload
+  - Backpressure, Bounded Queues, and Backlog Control
+  - Fallbacks and Controlled Degraded Operation Modes
+  - Redundancy, Health Checks, and Routing Around Failed Components
+  - Startup, Graceful Shutdown, and Draining In-Flight Requests
+  - Risks of Protective Mechanisms Causing Self-Inflicted Outages or Amplification
+  - Testing Behavior Under Slow, Failing, or Unresponsive Dependencies
+- level1: Performance and Capacity
+  level2:
+  - Distinguishing Latency, Throughput, Concurrency, and Capacity
+  - Load Patterns, Peak Hours, Organic Growth, and Anomalous Spikes
+  - Bottlenecks and Bottleneck Shifting After Optimization
+  - Resource Utilization, Saturation, and Headroom
+  - Load Testing, Soak Testing, and Stress Limit Testing
+  - Vertical vs. Horizontal Scaling and Practical Limits
+  - Autoscaling, Provisioning Lag, and Resource Thrashing
+  - Impact of Connection Pools, Caches, and Queues on Serving Capacity
+  - Capacity Planning for Maintenance or Partial Infrastructure Loss
+  - Balancing Cost, Performance, and Reliability Targets
+- level1: Changes and Releases
+  level2:
+  - Code, Config, Data, and Infrastructure Changes as Operational Risk Sources
+  - Immutable Artifacts, Version Provenance, and Reproducibility
+  - Testing, Reviews, and Pre-Deployment Control Gates
+  - Rolling, Blue-Green, and Canary Deployment Principles
+  - Selecting Canary Cohorts and Post-Deployment Evaluation Signals
+  - Feature Flags and Decoupling Feature Release from Code Deployment
+  - Backward Compatibility of APIs, Messages, and Data Schemas
+  - Rollback, Roll-Forward, and Limits After Data Mutations
+  - Limiting Blast Radius and Defining Release Abort Criteria
+  - Emergency Changes, Approval Authority, and Execution Audit Trails
+  - Correlating Release Events with Telemetry Signals and Service Outcomes
+- level1: Data and Recovery
+  level2:
+  - Distinguishing Backups, Replication, High Availability, and Disaster Recovery
+  - Classifying Data by Criticality and Reproducibility
+  - RPO and RTO in Defining Recovery Requirements
+  - Snapshots, Backups, and Transaction Logs at a Foundational Level
+  - Data Consistency Across Related Systems During Recovery
+  - Protecting Backups from Accidental Deletion, Shared Failure Domains, and Access Loss
+  - Restore Drills to Verify Backups Are Actually Usable
+  - Failover, Split-Brain Prevention, and Failback to Primary Systems
+  - Business Reconciliation and Service Verification After Recovery
+  - Boundary Between Routine Incident Handling and Declaring a DR Plan
+- level1: Automation
+  level2:
+  - Operational Toil and How to Identify It
+  - Selecting Automation Tasks by Frequency, Risk, and Value
+  - Standardizing Procedures Before Turning Them into Scripts or Workflows
+  - Parameters, Preconditions, and Input Validation
+  - Designing Idempotent Operations and Handling Partial Execution
+  - Bounding Permissions, Blast Radius, and Execution Timeouts
+  - Dry-Run Previews, Approval Steps, and Kill Switches
+  - Logging, Outputs, and Post-Automation Verification
+  - Risk of Scaling Errors and Testing Operational Tooling
+- level1: Configuration and Infrastructure
+  level2:
+  - Managing Configuration as Code and Single Source of Truth
+  - Separating Configs by Environment and Protecting Secrets
+  - Infrastructure as Code (IaC) and Reproducible Environments
+  - Detecting Configuration Drift Between Code and Live Systems
+  - Managing Versions, Dependencies, and State of Infrastructure Tooling
+  - Validated Configuration Changes and Rollback Plans
+  - Managing Resource Lifecycles, Certificates, and Platform Versions
+  - Standardizing Routine Operations with Shared Templates and Runbooks
+  - Assessing Service Dependency on Management and Deployment Platforms
+- level1: Operational Security
+  level2:
+  - Relationship Between Security and Service Reliability
+  - Least Privilege and Separation of Duties for Production Access
+  - Service Accounts, Break-Glass Emergency Access, and Revocation
+  - Managing Secrets, Keys, and Certificates Across the Ops Lifecycle
+  - Auditing Access, Configuration Changes, and Privileged Actions
+  - Protecting Sensitive Data in Logs, Dashboards, and Diagnostic Tools
+  - Controlled Patching of OS, Dependencies, and Platform Components
+  - Coordinating with Security Teams on Suspected Compromise
+  - Verifying Permissions and Security Controls After Changes or Recovery
+- level1: Operational Readiness
+  level2:
+  - Production Readiness Reviews Before Launching Services
+  - Service Owners, On-Call Schedules, and Incident Contact Paths
+  - Service Objectives, Dashboards, and Actionable Alerts
+  - Runbooks for Common Failures and Permissions Required to Execute Them
+  - Serving Capacity, Resource Quotas, and Dependency Limits
+  - Rollback Plans, Backups, and Verified Restore Evidence
+  - Validating Behavior Under Slow, Disconnected, or Failing Dependencies
+  - Handoff Documentation and Knowledge Gaps in Receiving Teams
+  - Launch Approval Criteria and Accepted Risks with Named Owners
+  - Re-Assessing Readiness After Major Architectural or Traffic Changes
+- level1: Continuous Improvement
+  level2:
+  - Postmortems and Blameless Engineering Culture
+  - Building Timelines from Verifiable Evidence
+  - Analyzing Systemic Conditions and Contributing Factors Rather Than Blame
+  - Immediate Mitigations vs. Long-Term Recurrence Prevention
+  - Assigning Owners, Priorities, and Completion Criteria to Action Items
+  - Tracking Reliability Debt, Toil, and Backlog Risks
+  - Measuring Improvement Outcomes via User Experience and Operational Data
+  - Controlled GameDays to Test Assumptions and Improve Coordination
+  - Updating Designs, Objectives, Alerts, and Docs from Real Lessons Learned
+- level1: Hands-On Labs
+  level2:
+  - Mapping a Sample Service with States, Dependencies, and Owners
+  - Defining User Journeys and Proposing Basic SLIs and SLOs
+  - Collecting Metrics, Logs, and Traces to Explain a Failing Request
+  - Designing Dashboards and Actionable Alerts with Clear Response Steps
+  - Simulating Slow Dependencies in Isolation and Testing Timeouts and Retries
+  - Running Controlled Load Tests to Identify Saturation and Serving Limits
+  - Practicing Faulty Releases, Detecting Impact, and Executing Rollbacks
+  - Writing a Runbook with Preconditions, Abort Criteria, and Verification Steps
+  - Performing Data Restore Drills and Measuring Against RTO and RPO
+  - Running an Incident Coordination Drill and Recording the Timeline
+  - Writing a Postmortem and Selecting Verifiable Improvement Actions
+- level1: Common Pitfalls
+  level2:
+  - Servers Stay Up While Users Cannot Complete Business Workflows
+  - Monitoring Averages Only and Missing Impacted User Cohorts
+  - Setting 100 Percent Targets Without Weighing Cost and Business Value
+  - Alerting on Every Fluctuation Without Clear Owner Action
+  - Adding Retries or Blind Restarts Before Checking Root Causes
+  - Scaling Resources Without Checking Bottlenecks or Dependency Limits
+  - Making Unrecorded or Irreversible Changes in Production
+  - Assuming Successful Backups Automatically Mean Successful Restores
+  - Blaming Individuals Instead of Fixing Systemic Conditions
+  - Measuring Improvement by Tool Count Instead of Service Outcomes

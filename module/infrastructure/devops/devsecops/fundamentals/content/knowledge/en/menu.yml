@@ -1,0 +1,347 @@
+menu:
+- level1: DevSecOps Overview
+  level2:
+  - What is DevSecOps and how development, security, and operations connect
+  - Why end-of-project security checks cannot keep up with continuous delivery
+  - DevSecOps goals for products, users, and organizations
+  - Distinguishing DevOps, AppSec, SecOps, and DevSecOps
+  - Security as a shared responsibility across the entire SDLC
+  - Relationship among delivery speed, security, and reliability
+  - Identifying assets, threats, risks, and security controls
+  - Terminology map and DevSecOps capability learning roadmap
+  - Misconceptions when equating DevSecOps with scanning tools or a single job title
+- level1: Core Principles
+  level2:
+  - Bringing security feedback earlier in the development lifecycle (shift left)
+  - Verifying security in runtime environments (shift right)
+  - Continuous feedback and improvement loops across teams
+  - Automating repeatable checks while preserving human judgment reviews
+  - Secure-by-default design and reducing error-prone configurations
+  - Least privilege, defense in depth, and attack surface reduction
+  - Risk-based prioritization rather than simply adding more checks
+  - Maintaining traceable evidence from requirements to release
+  - Setting guardrails and fallback handling when controls fail
+- level1: Culture and Accountability
+  level2:
+  - Dividing responsibilities across dev, security, operations, and product teams
+  - Role of leadership in prioritizing and resourcing security work
+  - Building a network of security champions inside delivery teams
+  - Collaborating on design reviews, finding triage, and release decisions
+  - Communicating risk in terms of product and user impact
+  - Fostering a culture of early reporting and blameless post-incident learning
+  - Incorporating security work into team planning and backlogs
+  - Role-based training and validating skills with realistic scenarios
+  - Defining ownership and escalation paths for neglected security work
+- level1: Security Foundations
+  level2:
+  - System confidentiality, integrity, and availability
+  - Distinguishing assets, weaknesses, vulnerabilities, threats, and risks
+  - Authentication, authorization, and accountability in systems
+  - Trust boundaries, attack surface, and data flows
+  - Distinguishing preventive, detective, and responsive controls
+  - Distinguishing encryption, hashing, and digital signatures and their uses
+  - Key management and the role of transport protection protocols
+  - Configuration, process, and human risks alongside code defects
+  - Distinguishing security, privacy, compliance, and reliability
+- level1: Secure Development Lifecycle
+  level2:
+  - Lifecycle stages from ideation, design, and coding to operations and retirement
+  - Identifying appropriate security activities for each stage
+  - Embedding security criteria into Definition of Ready and Definition of Done
+  - Organizing security feedback in Agile teams and continuous delivery flows
+  - Linking requirements, code changes, tests, and release evidence
+  - Conducting security reviews when architecture, data, or vendors change
+  - Managing security debt and improvement plans across releases
+  - Periodic assessments vs. continuous verification
+  - Handling data and revoking access at product end of life
+- level1: Assets and Risk
+  level2:
+  - Inventorying applications, services, APIs, data, and related infrastructure
+  - Classifying asset criticality to business operations
+  - Identifying owners, dependencies, and blast radius of a system
+  - Classifying data and determining corresponding protection requirements
+  - Evaluating likelihood, impact, and assumptions of a risk
+  - Technical severity vs. context-driven remediation priority
+  - Choosing to mitigate, avoid, transfer, or accept risk
+  - Recording residual risk and approval accountability
+  - Updating risk registers when changes or new evidence emerge
+- level1: Security Requirements
+  level2:
+  - Translating product protection goals into testable requirements
+  - Defining authentication, authorization, and session management requirements
+  - Defining data protection requirements at rest, in transit, and in use
+  - Writing abuse cases and security acceptance criteria
+  - Including logging, monitoring, and response requirements in initial design
+  - Defining security requirements for third-party integrations and vendors
+  - Establishing release gates and required verification evidence
+  - Mandatory requirements vs. recommended improvements
+  - Tracing consistency across requirements, design, and testing
+- level1: Threat Modeling
+  level2:
+  - Purpose and timing of threat modeling
+  - Defining scope, assets, and attacker capability assumptions
+  - Diagramming data flows and trust boundaries
+  - Identifying entry points, privilege levels, and attack paths
+  - Using STRIDE as a structured prompt for threat analysis
+  - Building abuse scenarios along business workflows
+  - Prioritizing threats and selecting mitigations
+  - Turning threat analysis findings into backlog items and test cases
+  - Re-evaluating threat models when architecture or environments change
+  - Recognizing model limitations and unverified assumptions
+- level1: Secure Architecture
+  level2:
+  - Designing service boundaries and segmenting trust zones
+  - Applying least privilege to users and system components
+  - Separation of duties and guarding sensitive operations
+  - Designing consistent authentication, authorization, and identity management
+  - Minimizing sensitive data and shrinking the trusted computing base
+  - Designing error handling without leaking details or bypassing controls
+  - Bounding resources, request rates, and abuse blast radius
+  - Securing inter-service communication and mutual identity verification
+  - Evaluating trade-offs among security, availability, and user experience
+  - Documenting key architecture decisions and security assumptions
+- level1: Secure Coding
+  level2:
+  - Validating input by context and trust boundary
+  - Encoding output and preventing data from being interpreted as commands
+  - Using parameterized queries and enforcing data access controls
+  - Enforcing server-side authorization per resource and action
+  - Handling passwords, sessions, and credentials with appropriate mechanisms
+  - Preventing sensitive data leaks via errors, logs, and API responses
+  - Controlling file, path, and external resource operations
+  - Identifying risks in URL handling, outbound requests, and deserialization
+  - Using vetted cryptographic libraries and safe configs instead of custom crypto
+  - Reviewing code along data flows, trust assumptions, and security requirements
+- level1: Identity and Secrets
+  level2:
+  - Distinguishing human, service, and automation identities
+  - Managing account lifecycles from provisioning to revocation
+  - Reducing standing privileges and scoping credential permissions
+  - Protecting high-impact accounts with multi-factor authentication
+  - Distinguishing secrets from standard configuration and public data
+  - Storing and issuing secrets via dedicated secrets management systems
+  - Keeping secrets out of source code, logs, build files, and artifacts
+  - Rotating, expiring, and revoking credentials
+  - Detecting exposed secrets and prioritizing revocation before history cleanup
+  - Verifying workload identities and scoping access by environment
+- level1: Source Repositories and Collaboration
+  level2:
+  - Defining canonical repositories and who may promote changes to release
+  - Protecting branches and requiring reviews for critical changes
+  - Assigning reviewers for application code, build configs, and workflows
+  - Managing permissions for bots, integrated apps, and collaborators
+  - Controlling changes from forks and external contributors
+  - Linking commits, pull requests, and verification evidence
+  - Checking for secrets and common defects before or on push
+  - Distinguishing commit authenticity from code quality and safety
+  - Protecting tags, release rules, and change history
+- level1: Security Testing Foundations
+  level2:
+  - Deriving test objectives from security requirements and threat models
+  - Distinguishing static analysis, dynamic analysis, and manual testing
+  - Distinguishing SAST, DAST, SCA, and configuration scanning
+  - Roles of interactive testing (IAST) and fuzz testing
+  - Writing unit, integration, and API tests for security behaviors
+  - Testing authorization, sessions, and abuse-prone business flows
+  - Role and limitations of penetration testing
+  - Choosing authorized test environments, data, and scope
+  - Managing false positives, false negatives, and coverage gaps
+  - Maintaining regression tests after fixing vulnerabilities
+- level1: Code and Dependency Analysis
+  level2:
+  - Purpose of SAST in detecting risky code patterns
+  - Organizing scan rules by language, framework, and application context
+  - Triaging static findings against data flow and exploitability
+  - Purpose of SCA in component inventorying and dependency risk detection
+  - Distinguishing direct, transitive, build-time, and runtime dependencies
+  - Evaluating component versions, maintenance health, and release provenance
+  - Checking open-source licenses and usage obligations
+  - Handling dependency updates with compatibility and regression testing
+  - Distinguishing app bugs, library vulnerabilities, and supply chain risks
+- level1: Dynamic Application Testing
+  level2:
+  - Purpose of DAST and prerequisites for scanning running applications
+  - Preparing test environments representative of production configuration
+  - Provisioning test identities covering multiple access roles
+  - Discovering routes, APIs, and business flows to test
+  - Testing authentication, authorization, sessions, and input handling
+  - Protecting test data and bounding scanner operational impact
+  - Correlating dynamic findings with logs and reproducible evidence
+  - Tool-reported findings vs. authorized exploit verification
+  - Combining automated scanning and manual review based on risk
+- level1: Software Supply Chain
+  level2:
+  - Mapping the chain from source and dependencies to deployed artifacts
+  - Inventorying build tools, integration services, and software vendors
+  - Detecting package spoofing, malicious sources, and poisoned updates
+  - Pinning inputs and verifying integrity by content digests
+  - Role and limitations of Software Bills of Materials (SBOMs)
+  - Role of build provenance and attestations
+  - Distinguishing a valid signature from safe, vetted content
+  - Linking commits, build runs, artifacts, and deployments
+  - Verifying attestations at release time and admission time
+  - Assessing blast radius when a component or upstream source is compromised
+- level1: Pipeline Security
+  level2:
+  - Identifying assets, identities, and trust boundaries in CI/CD
+  - Separating external contribution checks from release-capable pipelines
+  - Granting least privilege and short-lived credentials to pipelines
+  - Protecting workflow definitions and execution-controlling parameters
+  - Preventing untrusted inputs from becoming pipeline commands
+  - Controlling sources and versions of plugins, actions, and build tools
+  - Isolating execution runners and cleaning state between builds
+  - Securing caches, intermediate artifacts, and pipeline outputs
+  - Scoping secret access by branch and deployment environment
+  - Retaining logs and evidence without exposing sensitive data
+- level1: Integrating Automated Checks
+  level2:
+  - Placing checks on developer workstations, pull requests, builds, and deploys
+  - Running fast feedback checks first and deeper scans asynchronously
+  - Configuring reproducible inputs, tool versions, and rule sets
+  - Normalizing findings to link alerts to code locations and owners
+  - Establishing baselines for systems with existing security debt
+  - Distinguishing newly introduced findings from tracked backlog issues
+  - Optimizing runtime with diff-scoped scans and periodic full scans
+  - Distinguishing tool crashes, skipped scans, and genuinely clean results
+  - Evaluating coverage impact before disabling or relaxing a check
+  - Managing scanner and rule changes like product code changes
+- level1: Security Gates and Exceptions
+  level2:
+  - Purpose of security gates in software delivery pipelines
+  - Defining risk-based warning and blocking criteria
+  - Gating new regressions differently from managing existing debt
+  - Combining severity, exploitability, and asset criticality
+  - Defining behavior when scan data is missing or checks fail to complete
+  - Defining approvers, justification, and expiration for exceptions
+  - Tracking compensating controls and residual risk during exception windows
+  - Preventing unauthorized gate bypasses
+  - Evaluating gate friction and impact on developer productivity
+  - Reviewing and revoking exceptions when conditions no longer apply
+- level1: Vulnerability Management
+  level2:
+  - Organizing the detect, triage, prioritize, remediate, and verify lifecycle
+  - Deduplicating findings vs. tracking multiple affected locations
+  - Assessing severity with context and scoring systems such as CVSS
+  - Incorporating active exploitation signals and component reachability
+  - Assigning owners and remediation SLAs by risk
+  - Creating tickets with evidence, reproduction steps, and verification criteria
+  - Distinguishing root-cause fixes, mitigations, and risk acceptance
+  - Re-testing fixes and adding regression tests
+  - Tracking unpatched vulnerabilities and end-of-life components
+  - Handling external reports via coordinated vulnerability disclosure
+- level1: Container Foundations
+  level2:
+  - Identifying images, registries, and runtimes within protection scope
+  - Selecting base images from trusted sources and keeping them updated
+  - Minimizing unnecessary packages and tools inside images
+  - Keeping secrets and sensitive data out of image layers
+  - Scanning components and configurations before publishing images
+  - Identifying images by content digest and controlling registry access
+  - Reducing process privileges and resource access at container runtime
+  - Separating image risks, deployment config risks, and runtime risks
+  - Linking images to build sources, scan evidence, and deployments
+- level1: Infrastructure and Cloud Foundations
+  level2:
+  - Defining shared security responsibilities between cloud providers and customers
+  - Inventorying cloud resources, identities, and infrastructure configs
+  - Separating environments and controlling cross-zone network connectivity
+  - Enforcing least privilege for resources and service identities
+  - Managing infrastructure as code (IaC) and reviewing changes
+  - Scanning for insecure configurations before provisioning resources
+  - Detecting drift between desired configuration and live infrastructure
+  - Protecting IaC state files, plan outputs, and sensitive variables
+  - Managing patching, hardened baselines, and end-of-life resources
+  - Evaluating infrastructure policies as code and retaining compliance evidence
+- level1: Secure Deployment
+  level2:
+  - Separating development, testing, and production environments
+  - Releasing only tested and approved artifacts
+  - Isolating configurations and secrets per deployment environment
+  - Restricting identities and permissions authorized to deploy
+  - Defining pre-release and post-release verification checks
+  - Using progressive rollouts to limit blast radius
+  - Planning rollbacks and constraints when data or schemas have changed
+  - Auditing who deployed what version with supporting evidence
+  - Supporting emergency changes while preserving full traceability
+- level1: Data and Privacy
+  level2:
+  - Inventorying personal and sensitive data across processing flows
+  - Applying data minimization and purpose limitation
+  - Protecting data at rest and in transit across components
+  - Restricting data access by role and business need
+  - Anonymizing or masking data for testing and operational support
+  - Enforcing retention periods, deletion, and copy hygiene
+  - Preventing data leaks in logs, error messages, and analytics tools
+  - Assessing data risks when integrating external services
+  - Linking privacy requirements to design and verification evidence
+- level1: Monitoring and Response
+  level2:
+  - Identifying security events to log from applications and platforms
+  - Designing contextual logs without secrets or unnecessary data
+  - Protecting log integrity, access permissions, and retention periods
+  - Detecting anomalous behavior and building actionable alerts
+  - Assigning alert triage, escalation, and response ownership
+  - Distinguishing vulnerabilities, security events, and security incidents
+  - Preparing incident runbooks, access permissions, and coordination channels
+  - Containing blast radius and preserving forensic evidence during incidents
+  - Recovering onto verified baselines and monitoring for recurrence
+  - Turning incident lessons into new requirements, tests, and controls
+- level1: Governance and Evidence
+  level2:
+  - Translating organizational policies into owned technical requirements
+  - Distinguishing regulatory compliance from real security effectiveness
+  - Aligning SDLC practices with frameworks such as NIST SSDF
+  - Applying guides and verification standards such as OWASP within scope
+  - Capturing test and approval evidence automatically in workflow tools
+  - Tracing from requirements to code changes, tests, and releases
+  - Protecting access, integrity, and retention of compliance evidence
+  - Evaluating security requirements when onboarding vendors or services
+  - Reviewing policies, exceptions, and ownership as systems evolve
+- level1: Metrics and Continuous Improvement
+  level2:
+  - Defining measurement goals tied to risk and product outcomes
+  - Tracking scan coverage alongside unassessed blind spots
+  - Measuring time from detection to verification and remediation
+  - Tracking vulnerability backlogs, recurrences, and overdue exceptions
+  - Evaluating signal quality and triage cost of false positives
+  - Tracking feedback latency and impact on delivery flow
+  - Performing root-cause analysis on recurring defects and incidents
+  - Avoiding measuring maturity solely by tool count or scan volume
+  - Making small iterative improvements and verifying impact with evidence
+- level1: Tooling and Platforms
+  level2:
+  - Mapping requirements before selecting DevSecOps tools
+  - Evaluating language, architecture, and deployment environment support
+  - Comparing integration points, output formats, and triage workflows
+  - Reviewing permissions and data collected by security tools
+  - Balancing accuracy, coverage, and feedback speed
+  - Assessing operational cost, rule maintenance, and replaceability
+  - Providing golden templates and easy-to-adopt secure pipelines
+  - Role of platform teams in delivering shared security capabilities
+  - Avoiding tool reliance without processes, owners, and verification
+- level1: Adoption Roadmap
+  level2:
+  - Assessing current maturity by product, team, and risk profile
+  - Selecting a pilot scope with clear goals and success criteria
+  - Prioritizing high-impact assets, privileges, and risks first
+  - Establishing baselines before enforcing broad blocking gates
+  - Incrementally integrating security feedback into daily workflows
+  - Addressing legacy security debt alongside gating new changes
+  - Scaling shared patterns while accommodating product-specific needs
+  - Training, supporting, and gathering feedback from delivery teams
+  - Reviewing outcomes to update roadmaps and resource allocation
+  - Spotting checkbox compliance and course-correcting adoption
+- level1: Capstone Practice
+  level2:
+  - Surveying a sample application and mapping assets and owners
+  - Writing security requirements and abuse cases for a feature
+  - Creating a threat model from data flows and trust boundaries
+  - Reviewing code and adding tests for an authorization requirement
+  - Building a sample pipeline with code, dependency, and secret checks
+  - Triaging findings, filing remediation tasks, and verifying fixes
+  - Designing a security gate with a time-bound exception workflow
+  - Linking artifacts to commits, scan results, and deployments
+  - Checking container or IaC configs in an isolated lab environment
+  - Drilling exposed credential response and evidence preservation
+  - Defining starter metrics and proposing one verifiable improvement
+  - Handing off a complete DevSecOps dossier from requirements to operations

@@ -1,0 +1,288 @@
+menu:
+- level1: 1. RBAC Overview
+  level2:
+  - 1.1. What role-based access control (RBAC) is
+  - 1.2. Problems with assigning individual permissions directly to users
+  - 1.3. Users, roles, permissions, resources, and operations
+  - 1.4. Roles as a bridge between business needs and technical permissions
+  - 1.5. Distinguishing authentication from role-based authorization
+  - 1.6. Principle of least privilege and default-deny
+  - 1.7. Benefits, applicability, and limitations of RBAC
+  - 1.8. Roadmap from core model to design, enforcement, and governance
+- level1: 2. Terminology and Concepts
+  level2:
+  - 2.1. Human subjects, service accounts, and application identities
+  - 2.2. Permissions as pairings of operations with protected objects
+  - 2.3. Assigning users to roles and assigning permissions to roles
+  - 2.4. Assigned roles, activatable roles, and active roles
+  - 2.5. RBAC sessions vs application login sessions
+  - 2.6. Effective permissions and permission derivation sources
+  - 2.7. Distinguishing roles from groups, job titles, and org units
+  - 2.8. Business roles, technical roles, and administrative roles
+  - 2.9. Distinguishing resource scope from the role name itself
+- level1: 3. Core RBAC Model
+  level2:
+  - 3.1. Sets of users, roles, permissions, operations, and objects
+  - 3.2. User-role and role-permission assignment relations
+  - 3.3. Relationships among users, sessions, and activated roles
+  - 3.4. Conditions for allowing a request in the core model
+  - 3.5. Combining permissions when a user holds multiple roles
+  - 3.6. Separating assigned permissions from effective session permissions
+  - 3.7. Minimal administrative operations for users, roles, and permissions
+  - 3.8. Representing the model with matrices and graphs
+  - 3.9. Distinguishing standard RBAC from product-specific extensions
+- level1: 4. RBAC Model Variants
+  level2:
+  - 4.1. Flat RBAC and scope of the RBAC0 model
+  - 4.2. Hierarchical RBAC and the RBAC1 model
+  - 4.3. Constrained RBAC and the RBAC2 model
+  - 4.4. Combining hierarchy and constraints in RBAC3
+  - 4.5. Core RBAC, Hierarchical RBAC, and constraint components
+  - 4.6. Structural, assignment, and role-activation constraints
+  - 4.7. Distinguishing conceptual model capabilities from implementation choices
+  - 4.8. Criteria for choosing an RBAC model tier based on governance needs
+  - 4.9. Avoiding calling simple role-name string checks true RBAC
+- level1: 5. Permission Catalog
+  level2:
+  - 5.1. Discovering resources and actions from business workflows
+  - 5.2. Permissions at application, feature, object, and data levels
+  - 5.3. Choosing manageable permission granularity
+  - 5.4. Naming conventions and stable permission identifiers
+  - 5.5. Distinguishing read, create, update, delete, export, and approve permissions
+  - 5.6. Sensitive, privileged, and administrative permissions
+  - 5.7. Permission dependencies and risks of bundling too many actions
+  - 5.8. Owners, purpose descriptions, and permission usage evidence
+  - 5.9. Versioning, renaming, and deprecating unused permissions
+- level1: 6. Role Design
+  level2:
+  - 6.1. Top-down role engineering from business responsibilities
+  - 6.2. Bottom-up role discovery from existing permission data
+  - 6.3. Combining top-down and bottom-up role design approaches
+  - 6.4. Designing roles by job function rather than mirroring org charts
+  - 6.5. Business roles composed of multiple technical roles
+  - 6.6. Criteria for a clearly scoped and sufficiently stable role
+  - 6.7. Least-privilege design and avoiding overly broad convenience roles
+  - 6.8. Default roles, optional roles, and privileged roles
+  - 6.9. Defining names, descriptions, owners, and assignment criteria
+  - 6.10. Evaluating role design with real scenarios rather than role counts
+- level1: 7. Role Hierarchy
+  level2:
+  - 7.1. Senior roles, junior roles, and permission inheritance direction
+  - 7.2. Tree hierarchies vs multi-parent directed acyclic graphs
+  - 7.3. Directly assigned roles vs roles inferred via inheritance
+  - 7.4. Transitivity and computing the effective permission set
+  - 7.5. Preventing cycles, redundant edges, and unmanageable inheritance paths
+  - 7.6. Distinguishing role hierarchy from organizational reporting lines
+  - 7.7. Distinguishing role inheritance from resource-tree inheritance
+  - 7.8. Blast radius when modifying a shared inherited base role
+  - 7.9. Checking constraint conflicts introduced by inherited permissions
+  - 7.10. Limiting hierarchy depth and keeping permission chains explainable
+- level1: 8. Sessions and Role Activation
+  level2:
+  - 8.1. Selecting required roles at session start
+  - 8.2. Switching active roles within an existing session
+  - 8.3. Dropping privileges for routine work and elevating on demand
+  - 8.4. Step-up authentication before activating sensitive roles
+  - 8.5. Bounding activation duration and expiration timestamps
+  - 8.6. Relationship among RBAC sessions, app sessions, and tokens
+  - 8.7. Preventing activation of roles outside a user's assignments
+  - 8.8. Handling multiple sessions, devices, and applications
+  - 8.9. Revoking a role while an active session is using it
+  - 8.10. Auditing which active role authorized a specific action
+- level1: 9. Separation of Duties
+  level2:
+  - 9.1. Preventing a single user from completing a sensitive chain alone
+  - 9.2. Static separation of duties (SSD) at role assignment time
+  - 9.3. Dynamic separation of duties (DSD) at role activation time
+  - 9.4. Mutually exclusive role sets and cardinality limits per combination
+  - 9.5. Enforcing constraints across direct and inherited roles
+  - 9.6. Separating activation constraints from same-transaction maker-checker rules
+  - 9.7. Transaction controls requiring action history beyond session state
+  - 9.8. Multi-approver workflows, break-glass access, and controlled exceptions
+  - 9.9. Verifying conflicts across multiple sessions and access paths
+  - 9.10. Balancing fraud prevention against operational agility
+- level1: 10. Constraints and Scoping
+  level2:
+  - 10.1. Prerequisite conditions for assigning a role
+  - 10.2. Cardinality limits on role holders or roles per user
+  - 10.3. Time-bound role assignments and handoff windows
+  - 10.4. Roles scoped to a project, branch, or resource set
+  - 10.5. Distinguishing global role assignments from scoped assignments
+  - 10.6. Conditions based on ownership, resource state, and risk level
+  - 10.7. Deciding what stays in RBAC vs what needs complementary policy models
+  - 10.8. Evaluating constraints both before assignment and before execution
+  - 10.9. Managing exceptions with justification, approver, and expiration
+- level1: 11. RBAC Administration
+  level2:
+  - 11.1. Separating role designers, approvers, and access grantors
+  - 11.2. Permissions to create, modify, delete, and manage role relations
+  - 11.3. Separating role-assignment rights from role-usage rights
+  - 11.4. Delegated administration scoped by org unit or resource
+  - 11.5. Preventing administrators from self-assigning or escalating privileges
+  - 11.6. Controlling permissions to edit hierarchies and constraints
+  - 11.7. Bounded administrative delegation and timely revocation
+  - 11.8. Root admin privileges and break-glass emergency access
+  - 11.9. Change approvals and impact analysis before applying RBAC edits
+  - 11.10. Administrative audit trails and accountability
+- level1: 12. Role and Permission Lifecycle
+  level2:
+  - 12.1. Proposing, approving, publishing, and onboarding a role
+  - 12.2. Assigning roles by job function, request, or assigned task
+  - 12.3. Updating a role's permissions and notifying affected stakeholders
+  - 12.4. Job transfers, team moves, and revoking outdated roles
+  - 12.5. Temporary role grants with automatic expiration
+  - 12.6. Periodic recertification led by role owners
+  - 12.7. Retiring roles, migrating holders, and cleaning up dependencies
+  - 12.8. Offboarding departing users and retiring inactive service accounts
+  - 12.9. Preserving history to reconstruct permissions at a point in time
+- level1: 13. Data Modeling and Storage
+  level2:
+  - 13.1. Modeling User, Role, Permission, and join tables
+  - 13.2. Storing role assignments with scope, expiration, source, and approver
+  - 13.3. Storing role hierarchies and constraint rules
+  - 13.4. Unique keys and referential integrity
+  - 13.5. Representing external groups or identities mapped into roles
+  - 13.6. Querying direct and inherited permissions efficiently
+  - 13.7. Precomputing vs evaluating effective permissions on demand
+  - 13.8. Versioning permission data, history, and change logs
+  - 13.9. Soft deletes, deprecation, and avoiding identifier reuse confusion
+  - 13.10. Protecting RBAC stores against unauthorized writes and config drift
+- level1: 14. Authorization Decision Flow
+  level2:
+  - 14.1. Resolving subject and context from trusted sources
+  - 14.2. Identifying target resource, action, and scope to evaluate
+  - 14.3. Finding assigned, active, and unexpired roles
+  - 14.4. Computing permissions across direct assignments and hierarchy
+  - 14.5. Applying constraints, scopes, and complementary policies
+  - 14.6. Distinguishing additive RBAC permissions from explicit deny rules
+  - 14.7. Resolving policy conflicts with clearly defined precedence
+  - 14.8. Failing closed when permissions cannot be verified or data is invalid
+  - 14.9. Returning decisions with sufficient rationale for explanation
+  - 14.10. Handling permission changes between check time and execution time
+- level1: 15. System Enforcement
+  level2:
+  - 15.1. Policy decision points (PDP) and policy enforcement points (PEP)
+  - 15.2. Enforcing checks across UI, API, service, and data layers
+  - 15.3. Treating UI visibility as UX only, never a substitute for server checks
+  - 15.4. Protecting every entry path to the same business capability
+  - 15.5. Combining functional permissions with resource-scope checks
+  - 15.6. Enforcing RBAC on bulk actions, exports, and async jobs
+  - 15.7. Multi-service calls and distinguishing user roles from service roles
+  - 15.8. Running background tasks under current vs submission-time rights
+  - 15.9. Preventing control bypass via admin endpoints or internal routes
+  - 15.10. Designing error responses without leaking unauthorized resources
+- level1: 16. External Identities and Tokens
+  level2:
+  - 16.1. Mapping IdP groups or roles into local application roles
+  - 16.2. Verifying issuer, audience, and token purpose before trusting claims
+  - 16.3. Never trusting unverified client-supplied role strings as permissions
+  - 16.4. Distinguishing org directory groups from app business roles
+  - 16.5. Bounding roles in tokens vs computing permissions server-side
+  - 16.6. Handling stale token roles after reassignment or revocation
+  - 16.7. Token lifetimes, session revocation, and permission refresh flows
+  - 16.8. Avoiding trust domain confusion, app confusion, and role name collisions
+  - 16.9. Reconciling permissions between identity providers and local stores
+- level1: 17. Multi-Tenant RBAC
+  level2:
+  - 17.1. Tenant identifiers and authorization isolation boundaries
+  - 17.2. Platform-wide roles, tenant-level roles, and resource-level roles
+  - 17.3. Users belonging to multiple tenants with distinct roles
+  - 17.4. Binding every role assignment to its explicit tenant scope
+  - 17.5. Custom roles created by tenant administrators
+  - 17.6. Preventing tenant admins from granting permissions above allowed bounds
+  - 17.7. Handling identical role names with different IDs or meanings across tenants
+  - 17.8. Switching tenant context and enforcing checks per request
+  - 17.9. Testing cross-tenant access across direct and inherited roles
+  - 17.10. Offboarding tenants, deleting scopes, and cleaning up related grants
+- level1: 18. Machine Identities and Platforms
+  level2:
+  - 18.1. Roles for service accounts and non-human workloads
+  - 18.2. Separating deployment privileges from runtime application rights
+  - 18.3. Roles for CI/CD pipelines and automation tooling
+  - 18.4. Machine roles across databases, orchestrators, and cloud platforms
+  - 18.5. Differing role semantics across infrastructure platforms
+  - 18.6. Temporary roles and short-lived credentials
+  - 18.7. Preventing confused-deputy privilege escalation via service identities
+  - 18.8. Ownership and role lifecycle for non-human identities
+  - 18.9. Reconciling effective permissions instead of matching role names alone
+- level1: 19. Performance and Consistency
+  level2:
+  - 19.1. On-demand permission evaluation vs precomputed expansion
+  - 19.2. Caching permissions by user, role, and scope
+  - 19.3. Invalidating caches when permissions, hierarchies, or constraints change
+  - 19.4. Permission versioning and revocation propagation lag
+  - 19.5. Consistency across multiple service replicas and data stores
+  - 19.6. Concurrent updates and preventing lost authorization changes
+  - 19.7. Querying large hierarchies and bounding evaluation cost
+  - 19.8. Bulk permission evaluation while preserving resource-scope isolation
+  - 19.9. Behavior when permission stores or policy decision services fail
+  - 19.10. Measuring decision latency under errors and peak load
+- level1: 20. Role Mining and Rationalization
+  level2:
+  - 20.1. Collecting actual entitlements and usage telemetry for analysis
+  - 20.2. Mining candidate roles from existing permission patterns
+  - 20.3. Distinguishing common grants from valid grants in noisy legacy data
+  - 20.4. Detecting duplicate, near-duplicate, and unused roles
+  - 20.5. Identifying overly broad roles and users holding excessive roles
+  - 20.6. Reducing role explosion through scoping and hybrid models
+  - 20.7. Validating candidate roles against business tasks and owner reviews
+  - 20.8. Merging or splitting roles with safe migration plans
+  - 20.9. Measuring over-privilege reduction without disrupting legitimate work
+- level1: 21. Auditing and Explainability
+  level2:
+  - 21.1. Answering who can perform what action on which resource and why
+  - 21.2. Tracing user-role assignments, hierarchy edges, and permissions
+  - 21.3. Reconstructing effective permissions at a historical event timestamp
+  - 21.4. Logging role creation, permission edits, grants, activations, and revocations
+  - 21.5. Detecting privileged changes, exceptions, and SoD violations
+  - 21.6. Reviewing role owners alongside active role holders
+  - 21.7. Distinguishing granted permissions from actually exercised permissions
+  - 21.8. Protecting audit logs and minimizing personal identity data logged
+  - 21.9. Tracking excess privilege, overdue temporary access, and revocation lag
+- level1: 22. RBAC and Hybrid Models
+  level2:
+  - 22.1. Comparing RBAC with ACLs and direct permission grants
+  - 22.2. When resource attributes or context exceed pure role capabilities
+  - 22.3. Combining RBAC with ABAC for conditional and scoped access
+  - 22.4. Combining RBAC with ownership or sharing graphs via ReBAC
+  - 22.5. Roles within adaptive access and Zero Trust policies
+  - 22.6. Distinguishing roles from OAuth scopes or capabilities
+  - 22.7. Keeping a single clear semantic responsibility per decision layer
+  - 22.8. Resolving conflicts and explaining decisions in hybrid models
+  - 22.9. Choosing the right model complexity instead of creating roles for every condition
+- level1: 23. Implementation and Migration
+  level2:
+  - 23.1. Inventorying existing permissions and enforcement paths
+  - 23.2. Building the permission catalog and role-permission matrix
+  - 23.3. Reconciling legacy grants and assessing impact per user cohort
+  - 23.4. Running shadow or simulation mode before enforcing stricter access
+  - 23.5. Rolling out incrementally by feature, tenant, or role group
+  - 23.6. Migrating from direct grants to roles without losing legitimate exceptions
+  - 23.7. Reviewing RBAC configs and managing changes like source code
+  - 23.8. Rollback plans that avoid restoring legitimately revoked access
+  - 23.9. Training role owners, administrators, and support teams
+  - 23.10. Acceptance criteria for correctness, availability, and auditability
+- level1: 24. Common Pitfalls and Risks
+  level2:
+  - 24.1. Scattering ad-hoc role name checks instead of consistent permissions
+  - 24.2. All-powerful super-admin roles and overly broad defaults
+  - 24.3. Copying org chart job titles mechanically into technical roles
+  - 24.4. Encoding scope inside role names and causing role explosion
+  - 24.5. Overlooking inherited permissions when checking SoD conflicts
+  - 24.6. Trusting unverified role claims or client-submitted role headers
+  - 24.7. Revoking role grants while stale rights persist in tokens or caches
+  - 24.8. Guarding features without enforcing object and tenant ownership
+  - 24.9. Allowing admins to escalate their own rights by editing assigned roles
+  - 24.10. Measuring completeness by role count instead of actual access behavior
+- level1: 25. Testing and Hands-On Practice
+  level2:
+  - 25.1. Designing a user-role-permission matrix for a sample system
+  - 25.2. Testing allow and deny cases for every sensitive action
+  - 25.3. Testing multiple roles, empty roles, and users with zero roles
+  - 25.4. Testing multi-parent hierarchies, cycle prevention, and derived rights
+  - 25.5. Testing SSD, DSD, and non-self-approval transaction rules
+  - 25.6. Testing expirations, scopes, tenants, and delegated admin bounds
+  - 25.7. Testing in-session role switching and cache invalidation lag
+  - 25.8. Simulating concurrent edits and unavailable permission stores
+  - 25.9. Comparing designed permissions against API and data-layer behavior
+  - 25.10. Completing role documentation, test evidence, and review workflows

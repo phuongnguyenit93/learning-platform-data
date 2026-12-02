@@ -1,0 +1,355 @@
+menu:
+- level1: Overview
+  level2:
+  - What Data-Oriented Programming Is and Why Data Is Central
+  - Problems of Changing Models, Shared State, and Large-Scale Processing
+  - Separating Data from Behavior and Making Transformations Explicit
+  - 'Core Terminology: Models, Schemas, Transformations, and Data Layout'
+  - Data-Oriented Programming vs. Data-Oriented Design
+  - Connections to Functional Programming, OOP, and the Relational Model
+  - Data-Oriented vs. Data-Driven and Domain-Driven Design
+  - 'Running Example: From One Order Record to Batch Order Processing'
+  - Benefits, Trade-Offs, Applicability Limits, and Learning Sequence
+- level1: Problem Analysis
+  level2:
+  - Identifying Inputs, Outputs, and Core Transformations
+  - Classifying Data by Shape, Cardinality, and Lifecycle
+  - 'Describing Access Patterns: Read, Write, Scan, Lookup, and Aggregate'
+  - Identifying Fields Frequently Accessed Together
+  - Separating Business Requirements from Storage Decisions
+  - Estimating Dataset Sizes and Mutation Rates
+  - Mapping Ownership and Shared Data References
+  - Setting Latency, Throughput, and Memory Budgets
+  - Establishing Representative Sample Data and Design Evaluation Criteria
+- level1: Separating Data from Behavior
+  level2:
+  - Data Models Independent of the Operations Consuming Them
+  - Processing Functions with Explicit Inputs and Explicit Outputs
+  - Separating Business Decisions from I/O and Side Effects
+  - Organizing Transformations Around Use Cases
+  - Reusing the Same Data Across Multiple Operations
+  - Reducing Reliance on Inheritance Hierarchies and Hidden State
+  - Combining Functions and Objects While Keeping Data Boundaries Clear
+  - Data Ownership and Where Mutation Responsibility Lives
+  - Designing Modules Around Transformations and Data Contracts
+- level1: Data Representation
+  level2:
+  - Scalars, Records, Lists, Sets, and Maps
+  - Statically Typed Data vs. Generic Data Structures
+  - 'Java Records: Value Representation and Shallow Immutability Limits'
+  - Sealed Types for Representing Sum Types and Variants
+  - 'Maps, Lists, and JSON Trees: Flexibility vs. Type-Safety Costs'
+  - Representing Nested Relations vs. Linking by Identifiers
+  - Missing Data, null, Default Values, and Unknown States
+  - Time, Money, Units, and Domain Value Types
+  - Reference Identity vs. Value Equality and Comparison Rules
+  - Choosing Representations by Usage Contract Rather Than Habit
+- level1: Data Contracts and Validation
+  level2:
+  - Data Schemas and Shape vs. Semantic Validity
+  - Decoupling Structural Definitions from Input Validation
+  - Checking Types, Value Ranges, and Cross-Field Constraints
+  - Single-Record Constraints vs. Cross-Record Invariants
+  - Parsing Untrusted Input into Validated Domain Data
+  - Distinguishing Structural, Conversion, and Business Errors
+  - Reporting Field-Path Errors and Accumulating Multiple Failures
+  - Handling Missing Fields, Extra Fields, and Unsupported Variants
+  - Validating Contracts at System Boundaries Without Redundant Checks
+  - Flexible Schemas and Shifting Errors from Compile Time to Runtime
+- level1: Immutability
+  level2:
+  - Immutable Data, Final References, and Unmodifiable Objects
+  - Shallow vs. Deep Immutability in Nested Structures
+  - Reference Aliasing and Unintended Shared Mutation
+  - Defensive Copying at Boundaries and Accessors
+  - Unmodifiable Collection Views vs. Immutable Copies
+  - Updating by Producing New Values and Preserving Snapshots
+  - Structural Sharing and Persistent Data Structures
+  - Copy-on-Write and Batched Updates
+  - Trade-Offs Among Allocation, Copying, and Ease of Reasoning
+  - Combining Immutable Boundaries with Owned Mutable Internals
+- level1: Data Transformations
+  level2:
+  - Mapping Elements to New Representations
+  - Filtering, Projecting Fields, and Dropping Unused Data
+  - Flattening Nested Data and Combining Multiple Sources
+  - Grouping, Partitioning, and Aggregating Data
+  - Sorting, Deduplicating, and Deterministic Output Ordering
+  - Accumulating Results with reduce, fold, and Collectors
+  - Normalizing Values and Converting Between Schemas
+  - Merging Datasets and Resolving Update Conflicts
+  - Composing Small Transformations into Pipelines
+  - Preserving Identities, Constraints, and Determinism Across Stages
+  - Separating Pure Transformations from Persistence Side Effects
+- level1: Data Relationships
+  level2:
+  - Keys, Stable Identifiers, and Cross-Record References
+  - Nesting Data vs. Normalizing into Flat Record Collections
+  - One-to-One, One-to-Many, and Many-to-Many Relationships
+  - Joining Data by Key and Choosing Join Strategies
+  - Building Indexes for Frequent Lookups
+  - Intentional Denormalization and Synchronizing Duplicated Data
+  - Ordering, Set Semantics, and Uniqueness in Relationships
+  - Maintaining Referential Integrity on Insert, Update, and Delete
+  - Building Task-Specific Data Views
+  - In-Memory Relational Models vs. Database Boundaries
+- level1: Data-Oriented APIs
+  level2:
+  - Designing Inputs and Outputs Around Exchanged Data
+  - Transport DTOs, Domain Models, and Storage Representations
+  - Returning New Values vs. Mutating Caller-Owned Data
+  - Representing Success, Errors, and Missing Data Explicitly
+  - Separating Mutating Commands from Read-Only Queries
+  - Choosing Snapshots, Views, or Streams in Return Contracts
+  - Pagination, Chunking, and Batch Processing Contracts
+  - Mapping at Boundaries Instead of Leaking Internal Layouts
+  - Keeping Public Contracts Stable While Changing Internal Layouts
+  - Controlling Side Effects, Idempotency, and Conditional Updates
+- level1: Storage Structures
+  level2:
+  - Arrays, Lists, Sets, and Hash Tables by Access Pattern
+  - Primitive Arrays vs. Boxed Collections
+  - Dense Storage vs. Sparse Storage
+  - BitSets, Status Flags, and Compact Finite Sets
+  - Positional Indexing and ID-to-Slot Mapping
+  - Inserts, Deletes, Sorts, and Slot Stability
+  - Fixed-Length vs. Variable-Length Data
+  - Representing Strings, Enums/Codes, and Lookup Tables
+  - Choosing Structures by Read, Write, and Index Maintenance Costs
+  - Big-O Complexity vs. Real Memory Footprint
+- level1: Hardware Memory Model
+  level2:
+  - From Program Instructions to CPU Memory Reads and Writes
+  - Registers, Multi-Level CPU Caches, and Main Memory
+  - Cache Lines and Memory Transfer Granularity
+  - Memory Access Latency vs. Memory Bandwidth
+  - Hardware Prefetching and Predictable Access Patterns
+  - Virtual Addresses, Memory Pages, and the TLB
+  - Branch Prediction and How Data Drives Control Flow
+  - Introduction to SIMD and Data-Parallel Instructions
+  - Compute-Bound vs. Memory-Bound Workloads
+  - Limits of Hardware Intuition Without Empirical Measurement
+- level1: Memory Layout
+  level2:
+  - Object Graphs, Pointer Indirection, and Scattered Memory
+  - Object Arrays vs. Contiguous Primitive Arrays in Java
+  - 'Array of Structures (AoS): Per-Record Object Organization'
+  - 'Structure of Arrays (SoA): Splitting Fields into Parallel Arrays'
+  - 'Array of Structures of Arrays (AoSoA): Hybrid Blocked Layouts'
+  - Hot-Cold Field Splitting
+  - Alignment, Padding, and Layout Control Limits on the JVM
+  - Keeping Parallel Arrays Synchronized on Insert, Delete, or Sort
+  - Representing Variable-Length Data in Columnar Layouts
+  - Choosing Layouts Based on Fields Actually Read in Loops
+  - Trade-Offs Among Ergonomics, Flexibility, and Cache Efficiency
+- level1: Locality of Reference
+  level2:
+  - Spatial Locality and Temporal Locality
+  - Sequential Scans Over Random Access When Possible
+  - Reducing Pointer Chasing on Hot Paths
+  - Sorting Data by Processing Key or Access Order
+  - Blocking Data to Fit Working Sets in Cache
+  - Loop Fission to Avoid Loading Unused Fields
+  - Loop Fusion to Reuse Cache-Resident Data
+  - Extra Passes vs. Smaller Working Data Per Pass
+  - Lookup Tables, Indirection Indexes, and Extra Memory Hops
+  - Measuring Cache Miss Rates and Verifying Locality Hypotheses
+- level1: Data-Oriented Design
+  level2:
+  - 'Data-Oriented Design: Starting from Data and Transformations'
+  - Designing Hot Paths Around Actual Access Patterns
+  - Organizing Data for Tasks Rather Than Mirroring Domain Classes
+  - Choosing Per-Item, Chunked, or Whole-Collection Processing
+  - Separating Frequently Read Data from Rarely Updated Data
+  - Eliminating Intermediate State and Representation Conversions
+  - Isolating Performance-Critical Kernels to Keep the Rest Maintainable
+  - Combining OOP Boundaries with a Data-Oriented Core
+  - Comparing Alternative Layouts Under Identical Workloads
+  - Avoiding Premature Optimization Without Bottleneck Evidence
+- level1: Entity-Component-System (ECS)
+  level2:
+  - 'Entity-Component-System: Entities, Components, and Systems'
+  - Entity IDs and Creation, Destruction, and Reuse Lifecycles
+  - Pure-Data Components and Transformation Systems
+  - Querying Entities by Component Signatures
+  - Storage via Hash Maps, Sparse Sets, or Archetypes
+  - Data Migration When Adding or Removing Components
+  - Stale References and Generational Entity IDs
+  - System Scheduling Order and Dependency Declarations
+  - Deferring Structural Changes with Command Buffers
+  - When ECS Fits and Why Data-Oriented Design Is Broader Than ECS
+- level1: Batch Processing
+  level2:
+  - Shifting from Per-Object Processing to Set-Oriented Processing
+  - Choosing Batch Sizes by Memory, Latency, and Call Overhead
+  - Separating Load, Transform, Compute, and Write Phases
+  - Single-Read Multi-Operation Processing
+  - Chunked Processing to Avoid Loading Full Datasets
+  - Compacting Active Elements into Contiguous Output Buffers
+  - Mark-and-Compact vs. Immediate Removal Inside Loops
+  - Grouping Batches by Data Partition or Operation Type
+  - Partial Failures, Retries, and Idempotent Batch Operations
+  - Controlling Input Queues and Batch Processing Throughput
+- level1: Loops and SIMD
+  level2:
+  - Simple Loops and Conditions for High-Throughput Processing
+  - Reducing Branching by Partitioning Data Ahead of Loops
+  - Splitting Variant Handling Out of Branch-Heavy Loops
+  - Auto-Vectorization and JIT Compiler Limits
+  - SIMD, Homogeneous Data Types, and Columnar Layouts
+  - Loop-Carried Dependencies Blocking Vectorization
+  - Handling Tail Elements When Count Is Not a Vector Multiple
+  - Java Vector API and JDK Compatibility Requirements
+  - Floating-Point Precision and Reordered Reductions
+  - Verifying Correctness and Benchmarking Before Keeping Loop Optimizations
+- level1: Concurrent Data Processing
+  level2:
+  - Partitioning Datasets into Disjoint Owned Ranges
+  - Shared Read-Only Inputs and Task-Private Output Buffers
+  - Splitting Work by Index Range, Key, or Work Chunks
+  - Merging Thread-Local Results with Associative Reductions
+  - Data Contention and Enabling Lock-Free Parallel Tasks
+  - 'False Sharing: Multiple Writers on One Cache Line'
+  - Data Partitioning vs. Simply Adding More Threads
+  - Synchronization Barriers and Ordering Between Phases
+  - Immutable Snapshots and Safe Cross-Thread Publication
+  - Limits of Parallel Streams and Splitting Overhead
+  - Determinism When Update or Reduction Order Varies
+- level1: Java and JVM Implementation
+  level2:
+  - Modeling Data with Classes, Records, and Sealed Types
+  - Record Patterns and Type Switches for Variant Models
+  - Using Primitive Arrays to Avoid Indirection and Boxing
+  - Maintaining Index-Aligned Arrays for Columnar Layouts
+  - Indexed Loops vs. Iterators vs. Streams by Workload
+  - Boxing, Unboxing, and Allocation Pressure
+  - Bounds-Check Elimination and JIT Loop Optimizations
+  - Escape Analysis and Scalar Replacement of Allocations
+  - JVM Object Layout and Flag-Dependent Details
+  - 'ByteBuffer: Binary Data, Endianness, and Positional Access'
+  - Keeping Typed APIs While Changing Internal Storage Layouts
+- level1: Memory Management
+  level2:
+  - Object Allocation Cost and Live Data Footprint
+  - Measuring Actual Memory Footprint Beyond Record Counts
+  - Reducing Temporary Allocations in Transformation Pipelines
+  - Reusing Buffers Under Clear Ownership Scopes
+  - Unintended Retention and Reference Lifetimes
+  - Immutability, Copying, and GC Pressure Trade-Offs
+  - 'On-Heap vs. Off-Heap Memory: Ownership and Deallocation'
+  - Why Off-Heap Storage Does Not Eliminate All Copying
+  - 'Object Pools: Overhead, Stale State, and Retention Risks'
+  - Bounding Buffers, Caches, and Intermediate Data
+- level1: Serialization
+  level2:
+  - In-Memory Models vs. Wire/Storage Formats
+  - Mapping Records to JSON and Binary Encodings
+  - Explicit Schemas vs. Self-Describing Formats
+  - Encoding Numbers, Text, Timestamps, and Missing Values
+  - Endianness, Field Widths, and Cross-Platform Compatibility
+  - Conversion, Copy, and Allocation Costs in Serialization
+  - Partial Reads and Decoding Only Required Fields
+  - Malformed Payloads, Size Limits, and Boundary Validation
+  - Verifying Round-Trip Equivalence
+  - Decoupling Durable Storage Formats from Internal Memory Layouts
+- level1: Schema Evolution
+  level2:
+  - Adding, Removing, and Renaming Fields
+  - Changing Field Types and Semantics
+  - Backward and Forward Compatibility Across Versions
+  - Defaults and Distinguishing Missing Fields from Nulls
+  - Versioning Data Schemas Independently of Code
+  - Writing Testable Schema Migration Steps
+  - Upcasting Old Versions into a Canonical Representation
+  - Handling Unknown Variants and Preserving Unrecognized Fields
+  - Rolling Deployments with Mixed Readers and Writers
+  - Tracking Provenance and Auditing Migration Results
+- level1: Storage and Querying
+  level2:
+  - Selecting Storage Layouts by Real Query Patterns
+  - Row-Oriented vs. Column-Oriented Storage Access
+  - Projection Pushdown, Early Filtering, and Intermediate Reduction
+  - Indexes and Their Update Maintenance Cost
+  - Hash Joins, Sort-Merge Joins, and Nested Loops
+  - Grouped Aggregations and Partitioned Processing
+  - Normalized Write Storage vs. Read-Optimized Projections
+  - Pushing Computation to the Database vs. Processing in App Memory
+  - Snapshots, Transactions, and Multi-Dataset Consistency
+  - Bulk Loading Into Memory Without Full ORM Overhead
+- level1: Testing
+  level2:
+  - Testing Transformations with Explicit Inputs and Outputs
+  - Testing Constraints, Missing Fields, and Mistyped Inputs
+  - Property-Based Testing and Generative Inputs
+  - Verifying Immutability and Detecting Shared-Reference Mutations
+  - 'Testing Conservation Invariants: Counts, IDs, and Totals'
+  - Differential Testing Across Layouts Against a Reference Oracle
+  - Testing Empty, Single-Element, Sparse, and Large Inputs
+  - Testing Insert, Delete, and Sort on Parallel-Array Layouts
+  - Testing Format Compatibility and Schema Migrations
+  - Testing Concurrent Processing and Result Determinism
+  - Keeping Test Data Representative of Real Distributions
+- level1: Benchmarking
+  level2:
+  - Defining Hypotheses, Metrics, and Baselines Before Measuring
+  - Designing Fair Comparisons with Identical Algorithms and Data
+  - 'JMH: Forks, Warmup, Measurement Iterations, and Isolation'
+  - Avoiding Dead-Code Elimination and Constant Folding
+  - Controlling Data Generation and State Reset Between Runs
+  - Measuring Throughput, Latency, Allocation Rate, and Footprint
+  - Sweeping Dataset Sizes to Expose Cache Boundaries
+  - Benchmarking Skewed Distributions, Branches, and Random Access
+  - Microbenchmarks vs. End-to-End Application Performance
+  - Evaluating Variance, Confidence, and Reproducibility
+  - Keeping Correctness and Maintainability in Selection Criteria
+- level1: Profiling and Diagnostics
+  level2:
+  - Separating CPU Time, Wait Time, and GC Pause Time
+  - Using Java Flight Recorder (JFR) for Allocation and Execution Insights
+  - Reading Flame Graphs to Locate Hot Loops and Costly Transforms
+  - Tracking Live Heap Retention and Memory Leak Paths
+  - Measuring Bytes Scanned vs. Bytes Actually Consumed
+  - Observing Cache Misses, Branch Mispredicts, and Bandwidth
+  - Spotting Boxing, Copying, and Representation-Conversion Overhead
+  - Distinguishing Algorithmic Bottlenecks from Layout Bottlenecks
+  - Recording JVM, Hardware, and Flags to Contextualize Profiles
+- level1: Refactoring Legacy Designs
+  level2:
+  - Inventorying Existing Models and Frequent Operations
+  - Selecting One Measurable Hot Path to Refactor First
+  - Extracting Pure Data from Objects While Preserving External APIs
+  - Incrementally Refactoring Logic into Pure Functions
+  - Converting Object Graphs into ID-Indexed Record Collections
+  - Replacing Hot Storage Paths with Primitive Arrays or SoA
+  - Maintaining Adapters Between Legacy and Data-Oriented Models
+  - Running Shadow Comparisons to Catch Behavioral Divergences
+  - Weighing Dual-Representation Sync Costs and Avoiding Waste
+  - Knowing When to Stop Optimizing or Revert to Simpler Designs
+- level1: Common Pitfalls
+  level2:
+  - Equating Data-Oriented Design with Eliminating All Types and Objects
+  - Confusing Java Records or final Fields with Deep Immutability
+  - Using Untyped Maps Everywhere and Losing Type Contracts
+  - Optimizing Memory Layout While Algorithms Remain the Bottleneck
+  - Forcing SoA When Operations Always Need Every Field
+  - Letting Parallel Arrays Drift Out of Sync on Insert or Delete
+  - Holding Raw Array Indices After Compaction or Reordering
+  - Over-Splitting Tasks or Introducing False Sharing
+  - Storing Derived Views Without Consistent Invalidation
+  - Benchmarking Tiny Datasets, Unwarmed JVMs, or Fake Access Patterns
+  - Exposing Internal Storage Layouts and Locking Down APIs
+  - Sacrificing Correctness or Maintainability for Marginal Speedups
+- level1: Hands-On Labs
+  level2:
+  - Separating Order Data from Processing Behavior
+  - Building a Normalize, Validate, and Aggregate Pipeline
+  - Modeling Transaction Variants with Records and Sealed Types
+  - Designing Immutable Snapshots and Nested Updates
+  - Normalizing Customer-Order Relations and Querying via Indexes
+  - Comparing Object Arrays Against Columnar Primitive Arrays
+  - Building a Dense Data Store with Stable Handles
+  - Building a Minimal ECS to Update Positions and Velocities
+  - Processing Large Datasets in Chunks with Parallel Reduction
+  - Migrating a Data Schema Across Two Versions and Testing Compatibility
+  - Using JMH and JFR to Verify a Data Layout Optimization
+  - Completing the Capstone with Correctness Proofs and Trade-Off Notes

@@ -1,0 +1,242 @@
+menu:
+- level1: Webhook Overview
+  level2:
+  - 'What a Webhook is: event notifications via HTTP callbacks'
+  - 'Why Webhooks matter: eliminating polling and connecting systems'
+  - 'Core concepts: events, producer, consumer, endpoints, and deliveries'
+  - Distinguishing Webhooks from request-response APIs, polling, and callbacks
+  - Comparing Webhooks with message queues, SSE, and WebSockets
+  - Use cases and criteria for choosing Webhooks
+  - 'Known limitations: latency, network failures, duplicates, and out-of-order events'
+  - Learning roadmap and HTTP, JSON, and Java prerequisites
+- level1: Event Lifecycle
+  level2:
+  - From business state changes to domain events and Webhook requests
+  - 'Happy-path flow: event creation, delivery, acknowledgment, and processing'
+  - Distinguishing event creation, HTTP delivery, ingestion, and business completion
+  - Roles and responsibility boundaries between sender and receiver
+  - Distinguishing event ID, delivery ID, and correlation ID
+  - Event states and delivery attempt states across the lifecycle
+  - Failure points and data-loss windows between lifecycle stages
+  - Delivery guarantees and why exactly-once processing should not be assumed
+- level1: HTTP Transport Semantics
+  level2:
+  - Designing Webhook receiver URLs, HTTP methods, and endpoint paths
+  - Headers, Content-Type, charset, and reading the request body
+  - Status code semantics across provider Webhook contracts
+  - Ingestion acknowledgment responses vs. business processing results
+  - Timeouts, dropped connections, and ambiguous delivery outcomes
+  - HTTP redirects and redirect-following policies for Webhook delivery
+  - Payload size limits, compression, and unsupported media types
+  - HTTPS connections, TLS certificates, and intermediary proxy behavior
+  - Walkthrough of a complete Webhook HTTP request and response
+- level1: Event Design
+  level2:
+  - Naming event types by business state change and domain scope
+  - 'Designing the event envelope: ID, type, timestamp, source, and version'
+  - Distinguishing occurred-at, created-at, and delivered-at timestamps
+  - Choosing fat payloads vs. thin reference-only payloads
+  - Event-time snapshots vs. current resource state
+  - Designing resource keys, tenant IDs, and correlation metadata
+  - Representing timestamps, monetary amounts, nulls, and optional fields
+  - JSON schemas, payload examples, and schema validation
+  - Minimizing sensitive data and scoping payload fields
+- level1: Webhook Subscriptions
+  level2:
+  - 'Subscription model: target URL, owner, event types, and status'
+  - Static configuration, API-based registration, and Webhook portals
+  - Verifying endpoint ownership with challenge-response flows
+  - Distinguishing endpoint verification from per-request authentication
+  - Filtering events by type, resource, and tenant scope
+  - Creating, updating, pausing, and deleting event subscriptions
+  - Managing multiple endpoints and config changes during pending deliveries
+  - Separating development, staging, and production configurations
+- level1: Receiver Architecture
+  level2:
+  - Boundaries among HTTP ingestion endpoint, event dispatcher, and domain logic
+  - 'Ingestion pipeline: request checks, authentication, validation, and persistence'
+  - Synchronous processing vs. early ack with asynchronous handling
+  - Returning HTTP ack only after durable event persistence
+  - Dispatching handlers by event type and handling unknown types
+  - Separating request validation errors from domain errors in HTTP responses
+  - Tracking ingestion status independently from processing status
+  - Why accepting a Webhook does not mean blindly trusting payload claims
+- level1: Sender Architecture
+  level2:
+  - Boundaries among event emission, delivery scheduling, and HTTP dispatch
+  - Separating domain events from per-endpoint delivery records
+  - Fan-out delivery to multiple subscribers with per-target isolation
+  - Designing delivery attempt states and state transitions
+  - Building requests, signing payloads, and recording HTTP outcomes safely
+  - Classifying connection errors, timeouts, status codes, and target misconfigurations
+  - Scheduling deliveries, claiming jobs, and coordinating multiple workers
+  - Delivery log retention policies and access control for delivery records
+- level1: Data Durability
+  level2:
+  - The dual-write problem between business state and Webhook emission
+  - The transactional outbox pattern for atomic event recording
+  - 'Outbox relay mechanics: polling or claiming records, sending, and updating state'
+  - The inbox pattern for persisting received events before processing
+  - Coordinating inbox records, business updates, and completion within transactions
+  - Bridging databases and message queues without dropping events
+  - Locks, leases, and reclaiming jobs after worker crashes
+  - Archiving, pruning, and indexing outbox, inbox, and delivery history tables
+- level1: Retries and Recovery
+  level2:
+  - Distinguishing retryable errors, permanent failures, and manual-intervention cases
+  - Defining retry policies based on receiver HTTP contracts
+  - Exponential backoff, max delay caps, and jitter
+  - Honoring Retry-After headers, rate limits, and receiver downtime
+  - Max attempt limits, delivery TTLs, and terminal failure conditions
+  - Persisting next-attempt timestamps and recovering schedules after restarts
+  - Quarantining failing deliveries and dead-letter queues
+  - 'Manual redelivery: permissions, audit trails, and blast radius'
+  - Distinguishing delivery retry, event replay, and new event emission
+- level1: Idempotency and Deduplication
+  level2:
+  - 'Sources of duplicate deliveries: retries, timeouts, replays, and concurrency'
+  - Designing idempotency keys scoped by event, receiver, and tenant
+  - Distinguishing duplicate ingestion checks from business side-effect idempotency
+  - Unique constraints and atomic upserts under concurrent deliveries
+  - Recording processing markers in the same transaction as business writes
+  - Deduplication with external calls and irreversible side effects
+  - Key retention windows, cached outcomes, and replaying aged events
+  - Handling in-progress, stuck, or failed idempotency records safely
+- level1: Ordering and Consistency
+  level2:
+  - Why creation, emission, arrival, and processing order can diverge
+  - Scoping ordering guarantees per resource or business entity
+  - Version numbers, sequence numbers, and stale-event detection
+  - Handling early, late, and missing intermediate events
+  - Keyed serialization vs. parallel throughput trade-offs
+  - Fetching authoritative state from source APIs for reconciliation or enrichment
+  - Eventual consistency and user-facing state transitions
+  - Periodic reconciliation jobs when Webhooks alone cannot restore state
+- level1: Authentication and Signatures
+  level2:
+  - 'Threat model: sender spoofing, payload tampering, and replay attacks'
+  - Distinguishing shared secrets, access tokens, hashes, and request signatures
+  - Message authentication with HMAC and shared secret keys
+  - Signing and verifying over the exact raw request body bytes
+  - 'Signed string construction: timestamp, payload, and canonical formatting'
+  - Parsing signature headers, encoding formats, and constant-time comparison
+  - Validating timestamps, clock skew, and replay protection windows
+  - Key rotation, key IDs, and dual-key overlap windows
+  - Asymmetric signatures and public key management when required
+  - Verifying signatures before trusting payloads and failing closed
+- level1: Webhook Security
+  level2:
+  - Managing secrets per endpoint, tenant, and deployment environment
+  - Preventing SSRF when senders accept user-configured target URLs
+  - Validating hostnames, IP ranges, DNS rebinding, and internal redirects
+  - Restricting outbound egress and blocking access to sensitive internal services
+  - Access control for managing subscriptions, viewing payloads, and replaying events
+  - Bounding payload size, JSON nesting depth, and parsing cost
+  - Configuring auth and CSRF exemptions for machine-to-machine endpoints
+  - IP allowlists, mTLS, and defense-in-depth controls
+  - Redacting sensitive data in logs, error messages, and delivery history
+  - Data retention, deletion policies, and admin audit trails
+- level1: Traffic Shaping and Rate Limiting
+  level2:
+  - Estimating load from event volume, fan-out factor, and retry amplification
+  - Rate limiting per endpoint, per tenant, and globally
+  - Concurrency limits, HTTP connection pools, and worker thread budgets
+  - Applying backpressure when receivers slow down
+  - Absorbing traffic spikes with durable queues and bounded buffers
+  - Isolating failing endpoints to prevent noisy-neighbor head-of-line blocking
+  - Circuit breaking, half-open probing, and retry schedule coordination
+  - Scaling workers, partitioning queues, and diagnosing throughput bottlenecks
+- level1: Spring Webhook Receiver
+  level2:
+  - Java and Spring Boot project structure for a Webhook receiver
+  - Reading raw request bodies and headers without altering signature bytes
+  - Separating signature verification from controllers and domain handlers
+  - Deserializing JSON to event types and validating after verification
+  - Persisting to an inbox transactionally with unique-constraint deduplication
+  - Returning HTTP acknowledgment and offloading work to background processors
+  - Routing events to typed handlers and recording processing outcomes
+  - Handling errors, timeouts, payload limits, and receiver secrets
+  - End-to-end verification from HTTP request to business state change
+- level1: Spring Webhook Sender
+  level2:
+  - Java and Spring Boot project structure for a Webhook sender
+  - Saving domain changes and outbox events in the same transaction
+  - Implementing multi-worker job claiming with locks or leases
+  - Configuring HTTP clients with connection pool limits and timeouts
+  - Deterministic JSON serialization, timestamping, and request signing
+  - Recording per-attempt outcomes and persisting retry schedules
+  - Managing subscription state and per-endpoint delivery limits
+  - Graceful shutdown and resuming in-flight deliveries on restart
+  - Testing crash recovery across transaction and HTTP call boundaries
+- level1: Third-Party Integrations
+  level2:
+  - 'Reading provider docs: event catalogs, payloads, and registration flows'
+  - 'Mapping provider contracts: signatures, timeouts, ack codes, and retries'
+  - Implementing provider-specific challenges and signature verification
+  - Using sandboxes, test event triggers, and local dev tunnels
+  - Translating external Webhook events into internal domain models
+  - Distinguishing test payloads from production data and behavior
+  - Verifying source API permissions and reconciling related resources
+  - Isolating provider quirks behind adapters and dedicated configurations
+- level1: Contract Evolution
+  level2:
+  - Defining stable vs. extensible parts of a Webhook contract
+  - Adding, changing, and removing fields and their impact on receivers
+  - Designing tolerant readers that still enforce required fields
+  - Versioning event schemas, endpoints, and subscription configurations
+  - Migrating contracts while supporting multiple active versions
+  - Handling historical events replayed after schema changes
+  - 'Contract documentation: examples, security, errors, retries, and deprecation'
+- level1: Testing Webhooks
+  level2:
+  - Building a test matrix across event lifecycle and failure boundaries
+  - Testing signatures with valid payloads, wrong keys, and tampered bodies
+  - Testing expired timestamps, clock skew, and key rotation
+  - 'Testing HTTP behavior: status codes, timeouts, disconnects, and redirects'
+  - Testing duplicate events and concurrent delivery races
+  - Testing out-of-order events, gaps, and mutating source state
+  - Testing outbox, inbox, and crash recovery
+  - Testing retry schedules with controllable clocks and deterministic randomness
+  - Contract testing, provider simulation, and end-to-end tests
+  - Testing load, SSRF protections, oversized payloads, and secret leakage
+- level1: Observability
+  level2:
+  - Structured logging for events, delivery attempts, and handler runs
+  - Propagating correlation IDs across sender, receiver, and internal queues
+  - Measuring ingestion rates, delivery success rates, and business outcomes
+  - Measuring stage latencies and end-to-end event completion time
+  - Monitoring queue backlog, oldest pending event age, and retry counts
+  - Dashboards and alerts for failing endpoints, bad signatures, and DLQs
+  - Distributed tracing and controlling metric label cardinality
+  - Designing delivery inspection UIs while protecting payloads and secrets
+- level1: Deployment and Operations
+  level2:
+  - Verifying DNS, TLS, target URLs, and cross-system reachability
+  - Configuring reverse proxies, load balancers, and request timeouts
+  - Clock synchronization, transport encryption, and certificate rotation
+  - Running multiple replicas with shared ingestion state and delivery schedules
+  - Readiness probes, health checks, and draining workers before shutdown
+  - Rolling deployments with pending events and mixed worker versions
+  - Migrating endpoints, rotating keys, and coordinating receiver cutovers
+  - Backup, restore, and disaster recovery for delivery state
+  - 'Operations runbooks: permissions, routine audits, and recovery drills'
+- level1: Troubleshooting
+  level2:
+  - 'Missing Webhooks: checking subscriptions, filters, network, and delivery logs'
+  - 'Signature mismatches: checking raw body, encoding, keys, and timestamps'
+  - Receiver returns 2xx but business processing remains incomplete
+  - Duplicate events causing repeated side effects and tracing race windows
+  - Out-of-order deliveries overwriting newer state with stale data
+  - Retry storms, growing backlogs, and overwhelmed endpoints
+  - Isolating failed events, fixing root causes, and controlled replay
+  - Post-incident data reconciliation and recovery verification
+- level1: Capstone Project
+  level2:
+  - Defining an order-status Webhook integration between two services
+  - Designing event types, payloads, subscriptions, and acceptance criteria
+  - Building the sender with transactional outbox, HMAC signing, and retries
+  - Building the receiver with inbox persistence, async workers, and deduplication
+  - Simulating timeouts, transient failures, duplicates, and out-of-order events
+  - Adding observability dashboards, alerts, and audited manual replay
+  - Running end-to-end tests and reconciling state across both services
+  - Reviewing architecture, documenting contracts, and completing ops sign-off

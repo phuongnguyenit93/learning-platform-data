@@ -1,0 +1,365 @@
+menu:
+- level1: Overview
+  level2:
+  - What Azure Translator Document Translation Is and What Problems It Solves
+  - 'Core Concepts: Source Document, Translation, Job, and Target Language'
+  - Roles of the Java Application, Translator, and Storage in a Translation System
+  - Distinguishing Text Translation, Document Translation, OCR, and Document Layout
+  - How Well Machine Translation Preserves Formatting and Why Review Still Matters
+  - 'Suitable Use Cases: Internal Docs, User Guides, and Multilingual Records'
+  - Input Requirements and Limits for Encrypted or Restricted Documents
+  - Prerequisites in Java, HTTP, Binary Files, and Azure
+  - Learning Path from Single-File Translation to Batch Pipelines
+- level1: Processing Flows
+  level2:
+  - 'Single-File Flow: Sending Content and Receiving the Translated File Directly'
+  - 'Batch Flow: Uploading to Storage, Submitting Jobs, Polling, and Downloading'
+  - Criteria for Choosing Single-File vs. Batch by File Size and Timeout
+  - Distinguishing Azure Async Jobs from Java SDK Async Client Calls
+  - Lifecycle of Source Documents, Translated Outputs, and Temp Files
+  - Responsibility Boundaries Between Your Application and Azure Services
+  - 'Data Flow and Two Permission Layers: Translator API and Blob Storage Access'
+  - Correlating Business Request IDs, Azure Job IDs, and Document IDs
+- level1: Azure Setup
+  level2:
+  - Preparing Subscriptions, Resource Groups, and Resource Creation Permissions
+  - Choosing the Right Translator Resource Kind for Required Capabilities
+  - Selecting a Deployment Region and Checking Service Availability
+  - Choosing a Pricing Tier That Supports Document Translation
+  - Creating a Translator Resource and Verifying Deployment
+  - Obtaining the Custom Domain Endpoint vs. Text Translation Endpoint
+  - Identifying the API Version and Request URL Components
+  - Creating a Storage Account and Containers for Batch Translation
+  - Setting Up an Isolated Test Environment and Sample Datasets
+  - Verifying Initial Connectivity with curl Before Java Integration
+- level1: Java SDK Setup
+  level2:
+  - Adding azure-ai-translation-document to a Java 21 Project
+  - Managing Azure Library Versions with the Azure SDK BOM
+  - Adding azure-identity and azure-storage-blob as Needed
+  - Reading Endpoints, Credentials, and Config from Environment Variables
+  - Creating DocumentTranslationClient and SingleDocumentTranslationClient
+  - Creating DocumentTranslationAsyncClient and SingleDocumentTranslationAsyncClient
+  - Choosing the Right Client for Translation Mode and Execution Model
+  - Configuring the HTTP Client, Proxies, Connection Pools, and Timeouts
+  - Reusing Clients and Managing Streams During File I/O
+  - Using Java HttpClient When the SDK Lacks a Needed REST Capability
+  - Reading API Docs and Mapping Java Models to REST Schemas
+- level1: Translator Authentication
+  level2:
+  - Authenticating with API Keys and AzureKeyCredential
+  - Configuring Subscription Key and Region Headers for REST API Calls
+  - Distinguishing Resource Keys, Access Tokens, and SAS Tokens
+  - Authenticating with TokenCredential by SDK and API Version Support
+  - Configuring DefaultAzureCredential for Local Development
+  - Using Application Identities or Managed Identity in Azure Deployments
+  - Distinguishing Application Identity from Translator Resource Identity
+  - Verifying Required RBAC Roles for the Chosen Authentication Flow
+  - Rotating Keys and Managing Secrets with Azure Key Vault
+  - Diagnosing Credential, Tenant, and Service Permission Errors
+- level1: Blob Storage
+  level2:
+  - Storage Accounts, Containers, Blobs, and Path Prefixes
+  - Organizing Source, Target, and Glossary Containers
+  - Uploading Source Documents with the Azure Storage SDK for Java
+  - Choosing Container URLs vs. Single-Blob URLs by Translation Scope
+  - Naming Blobs with Unicode, Spaces, and URL-Encoded Characters
+  - Isolating Outputs per Job and Target Language to Prevent Name Collisions
+  - Reading Metadata and Validating Uploaded Files Before Submission
+  - Downloading Translations via Streams and Writing Files Safely
+  - Managing Retention Policies and Cleaning Up Source, Target, and Temp Blobs
+  - Limitations of Azurite When Testing Translator-to-Storage Flows
+- level1: Storage Authorization
+  level2:
+  - 'Two Storage Access Mechanisms: SAS Tokens and Translator Managed Identity'
+  - SAS URL Structure, Resource Scope, and Expiration Windows
+  - Granting Least-Privilege SAS Permissions for Source, Target, and Glossary
+  - Generating Container or Blob SAS Tokens via Azure Tools and Java SDK
+  - Choosing User Delegation SAS When Supported by System Configuration
+  - Handling Clock Skew and SAS Expiration While Jobs Are Still Running
+  - Enabling System-Assigned Managed Identity on the Translator Resource
+  - Assigning Blob Data RBAC Roles at the Required Scope and Verifying Access
+  - Checking Regional Conditions and Current Managed Identity Limits
+  - Submitting Plain URLs Without SAS When Managed Identity Is Configured
+  - Distinguishing Storage Permission Errors from Network and Translator Auth Errors
+- level1: Formats and Languages
+  level2:
+  - Querying Supported Document Formats via the Discovery API
+  - Verifying File Extensions, MIME Types, and Actual File Signatures
+  - Format Support Differences Between Single-File and Batch Translation
+  - Checking File Size, File Count, and Language Count Limits Before Submission
+  - Looking Up Supported Languages and Language Codes per Feature
+  - Specifying Source Language vs. Automatic Language Detection
+  - Handling Multilingual Documents and Mixed-Language Sentences
+  - Preparing Diacritic-Rich Text and Verifying Unicode Normalization
+  - Handling Corrupted, Empty, and Password-Protected Documents
+  - Checking Output Format Changes When Translating Legacy Office Files
+  - Verifying Feature Support by API Version Instead of File Extension Alone
+- level1: Single-Document Translation
+  level2:
+  - Structure of the document:translate Endpoint and Query Parameters
+  - Building multipart/form-data Requests Containing the Document
+  - Setting targetLanguage, sourceLanguage, and MIME Type
+  - Translating Files with SingleDocumentTranslationClient
+  - Translating Files with SingleDocumentTranslationAsyncClient
+  - Calling the Single-Document REST API with Java HttpClient
+  - Attaching a Glossary Directly to Multipart Requests
+  - Reading Binary Responses and Saving Translated Output Formats
+  - Distinguishing Binary File Success Responses from JSON Error Payloads
+  - Managing Timeouts and Closing Streams During Document Transfer
+  - Validating Output File Integrity Before Returning It to Users
+- level1: Batch Translation
+  level2:
+  - Structure of the batches Endpoint and JSON inputs Payload
+  - Declaring sourceUrl, targets, and Target Languages
+  - Choosing File vs. Folder storageType Based on Input Scope
+  - Filtering Document Sets Using prefix and suffix
+  - Translating One Source into Multiple Target Languages and Containers
+  - Submitting Multiple Source-and-Target Pairs in One Request
+  - Building Batch Translation Requests with Java SDK Models
+  - Starting Jobs with beginTranslation and Reading Initial Status
+  - Submitting Jobs via REST and Extracting operation-location from HTTP 202
+  - Persisting jobId Before Running Subsequent Tracking Steps
+  - Checking Output Filename Conflicts Before Creating a Batch Job
+  - Snapshotting the Input List to Reconcile Per-Document Outcomes
+- level1: Job Tracking and Cancellation
+  level2:
+  - Job States from NotStarted and Running to Terminal States
+  - Distinguishing Overall Job Status from Per-Document Status
+  - Polling with SyncPoller or PollerFlux in the Java SDK
+  - Querying Job Status Directly via REST API Using jobId
+  - Listing Job Documents and Inspecting Single documentId Details
+  - Reading Succeeded Counts, Failed Counts, and Error Details
+  - Pagination, Filtering, and Sorting When Querying Jobs or Documents
+  - Scheduling Bounded Polling That Stops Upon Terminal States
+  - Resuming Job Tracking After Application Restarts
+  - Canceling Queued or Running Jobs and Verifying Cancellation Status
+  - Handling Races Between Cancellation Requests and Just-Finished Documents
+  - Retrieving Completed Outputs and Reconciling Costs on Cancellation
+- level1: Glossaries
+  level2:
+  - What Glossaries Are and When Terminology Control Is Needed
+  - Distinguishing Glossaries from Translation Memory and Custom Models
+  - Looking Up Supported Glossary Formats
+  - Authoring TSV, CSV, and XLIFF Glossaries with Required Structure
+  - Normalizing Source and Target Language Pairs for Glossary Entries
+  - Checking Encodings, Delimiters, and Duplicate or Conflicting Terms
+  - Case Matching Rules and Full-Sentence Context Behavior
+  - Preserving Brand and Product Names with Identical Source/Target Entries
+  - Uploading Glossaries to Storage and Granting Access for Batch Jobs
+  - Passing Glossaries in SDK and REST Calls for Each Translation Mode
+  - Versioning Glossaries for Reproducible Translations
+  - Verifying Terminology Adherence and Diagnosing Unapplied Glossaries
+- level1: Custom Models and LLMs
+  level2:
+  - Distinguishing Default NMT, Custom Translator, and LLM Models
+  - Prerequisites for Using Custom Translator Models in Document Translation
+  - Passing category IDs and Verifying Custom Model Language Pairs
+  - Configuring allowFallback When Custom Models Are Unavailable
+  - LLM Support Scope and Public Preview Status by API Version
+  - Preparing Foundry Resources and Model Deployments for LLM Flows
+  - Selecting deploymentName and Checking REST or SDK Support
+  - Comparing Quality, Latency, and Pricing Across Model Types
+  - Checking Compatibility Across Models, Glossaries, and Document Features
+  - Designing A/B Evaluations Across Models on the Same Document Set
+- level1: PDFs and OCR
+  level2:
+  - Distinguishing Text-Layer PDFs, Scanned PDFs, and Hybrid PDFs
+  - Role of OCR in Translating PDF Documents
+  - Preparing Scanned PDFs with Proper Resolution and Page Orientation
+  - Evaluating Reading Order, Multi-Column Layouts, and Tables in PDFs
+  - Checking Fonts, Diacritics, and Clipped Text After Translation
+  - Batch-Translating PDFs and Retrieving Output Files
+  - Document Intelligence Integration by API Version and Support Conditions
+  - Handling Password-Protected, Copy-Restricted, or Malformed PDFs
+  - Comparing Source PDF Content, OCR Text, and Translated Output
+  - Building PDF Acceptance Criteria Covering Both Content and Layout
+- level1: Office Documents and Images
+  level2:
+  - Translating Word Documents and Checking Headings, Tables, Headers, and Footers
+  - Translating PowerPoint Decks and Checking Layouts, Text Boxes, and Expansion
+  - Translating Excel Workbooks and Verifying Text Cells, Formulas, and Formatting
+  - Checking Hyperlinks, Comments, and Embedded Objects by Actual Support
+  - Translating Legacy Office Formats and Handling Output Extension Changes
+  - Comparing Translation Support for OpenDocument Formats
+  - Distinguishing Document Text from Text Inside Embedded Images
+  - Enabling translateTextWithinImage for DOCX and PPTX Where Supported
+  - Translating Standalone Images and Checking Supported Formats and Sizes
+  - Checking Translated Text, Image Backgrounds, and Layout Shifts
+  - Validating Output Files with Appropriate Document Viewers
+- level1: Structured Text Formats
+  level2:
+  - Translating TXT Files and Checking Encoding, Line Endings, and Special Chars
+  - Translating HTML and Checking Tags, Attributes, Links, and Visible Text
+  - Translating Markdown According to Mode-Specific Support
+  - Checking Code Fences, Inline Code, URLs, and Anchors After Markdown Translation
+  - Translating CSV or TSV and Verifying Delimiters, Column Counts, and Row Counts
+  - Translating XLIFF and Checking Translation Units, Inline Tags, and Placeholders
+  - Translating MHTML or MSG and Checking Format-Specific Limits
+  - Verifying Data Fields, Expressions, and Source Code That Must Stay Untranslated
+  - Designing Pre/Post Conversion Steps for Unsupported Formats
+  - Automated Structural Verification Before and After Translation
+- level1: Translation Quality
+  level2:
+  - Defining Criteria for Accuracy, Completeness, and Terminology Consistency
+  - Evaluating Technical Terminology in Document Context
+  - Checking Proper Nouns, Numbers, Units, Dates, and Negations
+  - Detecting Omitted Segments, Untranslated Source Text, and Repeated Phrases
+  - Verifying Placeholders, Template Variables, and Do-Not-Translate Strings
+  - Checking Translated Text Length Against UI or Layout Space Constraints
+  - Testing Right-to-Left Languages and Bidirectional Layouts When Needed
+  - Building Reference Sets and Conducting Consistent Human Reviews
+  - Using BLEU or chrF Appropriately and Understanding Metric Limits
+  - Classifying Content, OCR, Formatting, and Translation-Config Defects
+  - Designing Review and Post-Editing Workflows Before Publishing Translations
+- level1: Spring Boot Integration
+  level2:
+  - Separating Configuration, Azure Clients, and Translation Domain Services
+  - Declaring ConfigurationProperties and Validating Settings at Startup
+  - Registering Reusable Azure Client Beans
+  - Accepting MultipartFile Uploads and Validating Inputs Before Translating
+  - Designing Single-File Translation APIs Returning Downloadable Files
+  - Setting Content-Type, Content-Disposition, and Unicode Filenames
+  - Designing Batch Translation Submission APIs Returning Job IDs
+  - Designing Status, Cancellation, and Result Download Endpoints
+  - Mapping Business DTOs to SDK Models or REST Payloads
+  - Translating Azure Exceptions into Consistent Caller Error Responses
+  - Managing Temp Files and Upload Resource Limits
+  - Choosing Spring MVC or WebFlux to Match Clients and File Streaming
+- level1: Job Management
+  level2:
+  - Designing Records to Store Translation Requests, Owners, and Azure jobIds
+  - Persisting Document Lists, Languages, Glossaries, and Model Settings
+  - Mapping Business Workflow States to Azure Service Job States
+  - Preventing Duplicate Submissions with Request IDs and DB Constraints
+  - Handling Cases Where Azure Accepted a Job Before jobId Was Saved
+  - Using Content Checksums and Config Signatures to Deduplicate Equivalent Jobs
+  - Decoupling Ingestion Processes from Polling Processes for Scalability
+  - Coordinating Workers and Update Locks to Avoid Duplicate Tracking
+  - Recovering In-Flight Jobs After Application Crashes
+  - Managing Partial Successes and Selective Re-Translation Requests
+  - Isolating Job Ownership and Outputs Across Multiple Users
+- level1: Error Handling
+  level2:
+  - Reading HTTP Status Codes, Service Error Codes, and innerError Details
+  - Handling Bad Requests, Unsupported Formats, and Invalid Language Codes
+  - Diagnosing 401 and 403 Errors in Translator and Blob Storage
+  - Handling Missing Source Paths, Jobs, or Document IDs
+  - Diagnosing Target Filename Collisions and Stale-Output Conflicts
+  - Handling HTTP 429 Throttling and Respecting Retry-After Headers
+  - Applying Exponential Backoff and Jitter for Transient Failures
+  - Distinguishing Connection Timeouts, Read Timeouts, and Job Processing Time
+  - Avoiding Blind Retries on Batch Creation Requests After Lost Responses
+  - Selectively Re-Translating Failed Documents
+  - Using Circuit Breakers and Concurrency Caps on Active Jobs When Needed
+  - Building Troubleshooting Runbooks Based on Evidence and Request IDs
+- level1: Performance and Service Limits
+  level2:
+  - Checking Current Service Limits by Translation Mode and Pricing Tier
+  - Distinguishing File Size Limits, Batch Size Limits, and Character Quotas
+  - Splitting Batches by File Count, Total Size, and Target Languages
+  - Tuning Concurrency Levels to Match Quotas and Application Capacity
+  - Optimizing Polling Intervals Based on Observed Processing Times
+  - Streaming File Uploads and Downloads to Bound Memory Usage
+  - Configuring Connection Pools and Timeouts for Document Characteristics
+  - Measuring Upload, Translation, Polling, and Download Phases Separately
+  - Setting Thresholds for Temp Files, Disk Space, and Concurrent Requests
+  - Load Testing with Large Files, Many Small Files, and Multiple Languages
+- level1: Cost Management
+  level2:
+  - Distinguishing Character, Image, and Token Billing by Mode or Model
+  - Estimating Translation Volume by Document Set and Target Language Count
+  - Comparing Translator Costs Against Storage, Egress, and Auxiliary Resources
+  - Understanding Partial Billing When a Batch Job Is Canceled
+  - Evaluating Cost Impact of Re-Translations and Duplicate Submissions
+  - Choosing a Pricing Tier Based on Pricing Docs and Actual Demand
+  - Setting Budgets, Alerts, and Application-Level Usage Quotas
+  - Reconciling Costs by User, Job, and Language
+  - Enforcing Retention Policies to Control Storage Costs
+- level1: Security and Networking
+  level2:
+  - Classifying Documents and Determining What Data May Be Sent to Azure
+  - Choosing Data Processing Regions and Checking Data Residency Commitments
+  - Restricting Permissions for Apps, Translator, and Individual Containers
+  - Protecting API Keys, Access Tokens, SAS URLs, and Output Paths
+  - Redacting Sensitive Content and SAS Query Strings from Logs
+  - Enforcing Upload Size Limits and Sanitizing Filenames and Paths
+  - Validating Storage URLs to Prevent SSRF to Unauthorized Targets
+  - Checking Download Authorization and Expiration on Shared Links
+  - Configuring Storage Firewalls and Allowing Trusted Translator Access
+  - Evaluating Private Endpoints, DNS, and Network Exceptions by Service Support
+  - Configuring Encryption, Retention Policies, and Document Deletion Workflows
+  - Reviewing Access Controls and Processing Locations for LLM Preview Flows
+- level1: Monitoring and Observability
+  level2:
+  - Designing Structured Logs with Request ID, jobId, and documentId
+  - Correlating Logs Across Upload, Submission, Polling, and Download
+  - Measuring Job Counts, Success Rates, and Processing Latencies
+  - Tracking Errors by Format, Language, Model, and Error Code
+  - Monitoring Retry Counts, Throttling Events, and App Queue Depth
+  - Observing Memory Usage, Temp Disk Space, and HTTP Connections
+  - Integrating Micrometer or OpenTelemetry for Your Deployment Stack
+  - Leveraging Azure Monitor and Resource Diagnostics Where Supported
+  - Setting Alerts on Stalled Jobs, Auth Failures, and Cost Spikes
+  - Building Progress Dashboards and Operational Runbooks
+- level1: Testing
+  level2:
+  - Curating Sample Documents by Format, Language, and Size
+  - Unit Testing Input Validation and Request Mapping Without Calling Azure
+  - Testing Multipart Requests and Binary Responses with HTTP Stubs
+  - Testing Polling Loops Across Success, Failure, and Cancellation States
+  - Simulating HTTP 429, 5xx Errors, Timeouts, and Lost Submission Responses
+  - Testing Duplicate-Submission Prevention and Restart Recovery
+  - Integration Testing Blob Storage with Isolated Test Data
+  - Testing Against a Budget-Capped Non-Production Azure Translator Resource
+  - Distinguishing Azurite Test Scope from Real Azure Service Verification
+  - Validating Output File Structure and Glossary Terms with Reference Sets
+  - Testing Multi-User Access Isolation and Secret Redaction in Logs
+  - Designing Criteria-Based Regression Tests Instead of Exact Text Matching
+- level1: Deployment
+  level2:
+  - Separating Development, Testing, and Production Configurations
+  - Packaging the Java App and Provisioning Bounded Temp Storage
+  - Providing Application Identities and Secrets at Deployment Time
+  - Configuring Connections to Translator and Storage from Runtime Environments
+  - Running Durable Polling Workers for Long-Running Batch Jobs
+  - Tuning Load Limits and Resources Across Multiple App Instances
+  - Implementing Graceful Shutdown Without Losing Job Recovery State
+  - Checking Application Readiness Without Sending Billable Translations
+  - Scheduling Periodic Cleanup and Job Reconciliation Tasks
+  - Preparing Post-Deployment Smoke Checks and Rollback Plans
+- level1: Translator Containers
+  level2:
+  - Scope of Translator Containers vs. Cloud Document Translation Service
+  - Registration Prerequisites, Licensing, and Container Resource Needs
+  - Pulling Docker Images and Preparing Required Language Models
+  - Configuring Billing Endpoints, Credentials, and Mounted Storage
+  - Calling Container Document Translation APIs from Java
+  - Comparing Supported Formats, Features, and Endpoints
+  - On-Premises Connected Containers vs. Approved Disconnected Mode
+  - Operational Monitoring, Image Updates, and Container Limitations
+- level1: Versioning and Upgrades
+  level2:
+  - Distinguishing REST API Versions, SDK Versions, and GA vs. Preview Status
+  - Comparing Legacy APIs with the 2026-03-01 Document Endpoint Family
+  - Building a Feature Matrix by Version, Region, and Model
+  - Identifying SDK Gaps Before Adopting Newer REST Capabilities
+  - Upgrading Dependencies and Auditing Model, Method, and Exception Changes
+  - Testing Request, Response, and Status Contracts After Upgrades
+  - Evaluating Translation, Layout, and Glossary Regressions on Reference Data
+  - Phased Rollouts and Keeping Configs Ready for Rollback
+  - Updating Integration Docs When Service Limits or Capabilities Change
+- level1: Capstone Practice
+  level2:
+  - Translating a Vietnamese-English DOCX with the Java SDK and Reviewing Output
+  - Translating a File via REST Multipart and Streaming Output in Spring Boot
+  - Batch-Translating a Document Set into Multiple Languages via Blob Storage
+  - Applying a Glossary to Standardize Terminology in Technical Docs
+  - Translating Markdown and Verifying Code Blocks, Links, and Anchors
+  - Translating Scanned PDFs and Comparing OCR Output with Translated Layout
+  - Translating Text Inside Office Images When Supported by API Version
+  - Migrating from SAS Tokens to Managed Identity and Verifying Storage RBAC
+  - Recovering Job Tracking After Stopping the App Mid-Batch
+  - Simulating Partial Failures, Cancellations, and Selective Re-Translation
+  - Comparing Default Models with Custom Models or Eligible LLMs
+  - Finalizing the Translation System with Quality, Cost, and Ops Checklists

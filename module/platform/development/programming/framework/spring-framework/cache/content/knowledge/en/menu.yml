@@ -1,202 +1,202 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Bộ nhớ đệm (cache) là gì và bài toán giảm xử lý lặp
-  - Phân biệt cache với buffer, cơ sở dữ liệu và HTTP cache
-  - Truy cập trúng cache (hit), trượt cache (miss) và dữ liệu cũ
-  - Vì sao Spring Cache là lớp trừu tượng chứ không phải kho lưu trữ
-  - Mối liên hệ giữa lời gọi phương thức, khóa và kết quả được lưu
-  - Tiêu chí chọn phương thức phù hợp để lưu kết quả
-  - Đánh đổi giữa tốc độ, bộ nhớ và độ mới của dữ liệu
-  - Kiến thức nền và trình tự học Spring Cache
-- level1: Kiến trúc
+  - What Caching Is and the Problem of Redundant Computation
+  - Distinguishing Application Caches from Buffers, Databases, and HTTP Caches
+  - Cache Hits, Cache Misses, and Stale Data
+  - Why Spring Cache Is an Abstraction Rather Than a Backing Store
+  - Relationship Among Method Calls, Cache Keys, and Cached Results
+  - Criteria for Selecting Suitable Methods to Cache
+  - Trade-Offs Among Speed, Memory Footprint, and Data Freshness
+  - Prerequisites and Learning Sequence for Spring Cache
+- level1: Architecture
   level2:
-  - Cache và hợp đồng thao tác trên từng vùng dữ liệu
-  - CacheManager và việc tìm hoặc tạo cache theo tên
-  - CacheResolver và lựa chọn cache cho từng thao tác
-  - KeyGenerator và ánh xạ lời gọi thành khóa
-  - CacheInterceptor, metadata annotation và luồng xử lý lời gọi
-  - Nhà cung cấp cache và bộ chuyển đổi sang Spring Cache
-  - Phân biệt cấu hình ứng dụng với cấu hình riêng của kho cache
-- level1: Thiết lập
+  - Cache Contract and Operations per Cache Region
+  - CacheManager and Resolving or Creating Caches by Name
+  - CacheResolver and Selecting Caches per Operation
+  - KeyGenerator and Mapping Method Invocations to Keys
+  - CacheInterceptor, Annotation Metadata, and Call Processing Flow
+  - Cache Providers and Spring Cache Adapters
+  - Distinguishing Application Wiring from Backing Store Configuration
+- level1: Setup
   level2:
-  - Các thư viện Spring cần thiết và phụ thuộc nhà cung cấp
-  - Khai báo bean CacheManager trong Java configuration
-  - Bật xử lý annotation bằng @EnableCaching
-  - Đặt cấu hình cache trong đúng ApplicationContext
-  - Định nghĩa tên cache tường minh hoặc tạo động
-  - Kiểm tra bean nghiệp vụ được Spring quản lý
-  - Phân biệt cấu hình Spring Framework với tự động cấu hình của Spring Boot
-  - Xây dựng ví dụ tối thiểu chứng minh cache đã hoạt động
+  - Required Spring Libraries and Cache Provider Dependencies
+  - Declaring a CacheManager Bean in Java Configuration
+  - Enabling Caching Annotations with @EnableCaching
+  - Placing Cache Configuration in the Right ApplicationContext
+  - Defining Static Cache Names vs. Dynamic Cache Creation
+  - Verifying Target Business Beans Are Spring-Managed
+  - Distinguishing Plain Spring Framework Config from Spring Boot Auto-Configuration
+  - Building a Minimal Example Proving Caching Is Active
 - level1: '@Cacheable'
   level2:
-  - Khai báo cacheNames, value và quan hệ alias
-  - Áp dụng annotation ở cấp lớp hoặc từng phương thức
-  - Luồng xử lý khi cache có hoặc không có khóa
-  - Trả kết quả từ cache và bỏ qua thân phương thức
-  - Thời điểm lưu kết quả sau lời gọi thành công
-  - Phương thức có tham số và phương thức không tham số
-  - Ảnh hưởng khi thân phương thức có tác dụng phụ
-  - Giới hạn dùng nhiều cacheNames như một hệ cache nhiều tầng
-  - Kiểm chứng hành vi bằng số lần thực thi phương thức
-- level1: Thiết kế khóa
+  - Declaring cacheNames, value, and Alias Semantics
+  - Applying Annotations at Class Level vs. Method Level
+  - Execution Flow on Cache Hit vs. Cache Miss
+  - Returning Cached Results and Skipping the Method Body
+  - When Results Are Stored After Successful Method Execution
+  - Parameterized Methods vs. Zero-Argument Methods
+  - Effects When a Cached Method Body Has Side Effects
+  - Limits of Using Multiple cacheNames as a Multi-Tier Cache
+  - Verifying Behavior by Counting Actual Method Executions
+- level1: Key Design
   level2:
-  - SimpleKeyGenerator với không có, một hoặc nhiều đối số
-  - Trường hợp đối số null, đối số mảng và khóa tổng hợp
-  - Hợp đồng equals–hashCode của khóa
-  - Vì sao tên phương thức không tự nằm trong khóa mặc định
-  - Nguy cơ va chạm giữa nhiều phương thức dùng chung vùng cache
-  - Chọn đầy đủ tham số thực sự làm thay đổi kết quả
-  - Khóa theo người dùng, tổ chức hoặc phạm vi dữ liệu
-  - Khóa bất biến, biểu diễn ổn định và giới hạn kích thước
-  - Viết KeyGenerator dùng chung và đăng ký bean
-- level1: Biểu thức SpEL
+  - SimpleKeyGenerator with Zero, One, or Multiple Arguments
+  - Handling null Arguments, Array Arguments, and Composite Keys
+  - Key equals and hashCode Contract
+  - Why Method Names Are Not Automatically Included in Default Keys
+  - Collision Risks When Multiple Methods Share a Cache Region
+  - Including Every Argument That Changes the Result
+  - Scoping Keys by User, Tenant, or Data Partition
+  - Immutable Keys, Stable Representations, and Key Size Limits
+  - Writing a Shared KeyGenerator and Registering It as a Bean
+- level1: SpEL Expressions
   level2:
-  - Dùng key để chọn đối số hoặc thuộc tính của đối số
-  - 'Truy cập #p0, #a0 và tên tham số'
-  - Thông tin tên tham số và tùy chọn biên dịch -parameters
-  - 'Truy cập #root.methodName, targetClass, args và caches'
-  - 'Dùng giá trị trả về qua #result ở những ngữ cảnh cho phép'
-  - Xử lý đối tượng null trong biểu thức
-  - Phân biệt key với keyGenerator và lỗi khi khai báo cả hai
-  - Kiểm thử biểu thức để tránh khóa thiếu thành phần hoặc sai kiểu
-- level1: Điều kiện lưu
+  - Using key to Select Arguments or Argument Properties
+  - 'Accessing #p0, #a0, and Parameter Names'
+  - Parameter Name Metadata and the -parameters Compiler Flag
+  - 'Accessing #root.methodName, targetClass, args, and caches'
+  - 'Using Return Values via #result in Allowed Contexts'
+  - Handling null Objects Safely in Expressions
+  - Distinguishing key from keyGenerator and Mutual Exclusion Errors
+  - Testing Expressions to Avoid Missing Key Components or Type Mismatches
+- level1: Conditional Caching
   level2:
-  - condition và kiểm tra trước khi áp dụng cache
-  - unless và từ chối lưu sau khi có kết quả
-  - Phân biệt điều kiện bỏ qua cache với điều kiện nghiệp vụ
-  - Không lưu kết quả null bằng biểu thức phù hợp
-  - 'Optional: lưu giá trị bên trong hoặc biểu diễn rỗng'
-  - '#result của Optional và toán tử điều hướng an toàn'
-  - Giới hạn kết hợp điều kiện với chế độ sync
+  - condition and Evaluating Predicates Before Cache Lookup
+  - unless and Rejecting Storage After Obtaining a Result
+  - Distinguishing Cache-Skip Conditions from Business Rules
+  - Preventing null Results from Being Cached Using Expressions
+  - 'Optional: Storing Unwrapped Values vs. Empty Representations'
+  - '#result with Optional and the Safe Navigation Operator'
+  - Limits on Combining Conditions with sync Mode
 - level1: '@CachePut'
   level2:
-  - Luôn thực thi phương thức và cập nhật kết quả vào cache
-  - Phân biệt @CachePut với @Cacheable
-  - Chọn khóa theo đối số hoặc kết quả trả về
-  - Giữ thống nhất khóa giữa đọc và cập nhật
-  - Điều kiện cập nhật và thời điểm có kết quả
-  - Hành vi khi phương thức phát sinh ngoại lệ
-  - Rủi ro kết hợp @CachePut và @Cacheable trên cùng phương thức
+  - Always Executing the Method and Updating the Cache Entry
+  - Distinguishing @CachePut from @Cacheable
+  - Selecting Keys from Arguments or the Return Value
+  - Keeping Keys Consistent Between Reads and Updates
+  - Update Conditions and Timing Relative to Return Values
+  - Behavior When the Annotated Method Throws an Exception
+  - Risks of Combining @CachePut and @Cacheable on One Method
 - level1: '@CacheEvict'
   level2:
-  - Xóa một khóa khi dữ liệu nguồn thay đổi
-  - allEntries và xóa toàn bộ vùng cache
-  - beforeInvocation=false và xóa sau lời gọi thành công
-  - beforeInvocation=true và xóa trước khi phương thức chạy
-  - Thời điểm xóa khi phương thức phát sinh ngoại lệ
-  - Khóa dựa trên kết quả chỉ khả dụng ở thời điểm phù hợp
-  - Phương thức void làm tác nhân xóa cache
-  - Xóa các bản sao dữ liệu liên quan ở nhiều khóa
-  - Phân biệt xóa chủ động với tự hết hạn tại kho lưu trữ
-- level1: Cấu hình chung
+  - Evicting a Single Key When Underlying Data Changes
+  - allEntries and Clearing an Entire Cache Region
+  - beforeInvocation=false and Evicting After Successful Execution
+  - beforeInvocation=true and Evicting Before Method Execution
+  - Eviction Timing When the Method Throws an Exception
+  - Why Result-Based Keys Only Work After Method Execution
+  - Using void Methods to Trigger Cache Eviction
+  - Evicting Related Derived Entries Across Multiple Keys
+  - Distinguishing Active Eviction from Store-Side Expiration
+- level1: Shared Configuration
   level2:
-  - '@CacheConfig và các giá trị mặc định ở cấp lớp'
-  - '@CacheConfig không tự kích hoạt thao tác cache'
-  - Thứ tự ưu tiên giữa cấu hình toàn cục, lớp và phương thức
-  - '@Caching để nhóm nhiều thao tác trên một phương thức'
-  - Điều kiện và khóa riêng cho từng thao tác được nhóm
-  - Annotation tổng hợp tùy chỉnh cho quy ước dùng chung
-  - CachingConfigurer cho manager, resolver, key generator và error handler
-- level1: Chọn vùng cache
+  - '@CacheConfig and Class-Level Defaults'
+  - '@CacheConfig Does Not Activate Caching Operations on Its Own'
+  - Precedence Among Global, Class-Level, and Method-Level Settings
+  - '@Caching to Group Multiple Cache Operations on One Method'
+  - Per-Operation Keys and Conditions Within Grouped Operations
+  - Custom Composed Meta-Annotations for Shared Team Conventions
+  - CachingConfigurer for Manager, Resolver, KeyGenerator, and ErrorHandler
+- level1: Cache Selection
   level2:
-  - Chọn CacheManager bằng tên bean trên thao tác
-  - Nhiều CacheManager trong cùng ApplicationContext
-  - CacheResolver tùy chỉnh theo đối số hoặc ngữ cảnh
-  - Phân biệt cacheManager với cacheResolver và ràng buộc loại trừ
-  - Xử lý tên cache không tồn tại hoặc không được cấp phát
-  - SimpleCacheManager với danh sách cache có sẵn
-  - CompositeCacheManager và thứ tự tìm kiếm
-  - NoOpCacheManager khi cần chủ động bỏ qua lưu trữ
-- level1: Cơ chế proxy
+  - Selecting a CacheManager by Bean Name per Operation
+  - Using Multiple CacheManagers in the Same ApplicationContext
+  - Custom CacheResolver Based on Arguments or Runtime Context
+  - Distinguishing cacheManager from cacheResolver and Mutual Exclusion
+  - Handling Non-Existent or Unprovisioned Cache Names
+  - SimpleCacheManager with Pre-Built Cache Instances
+  - CompositeCacheManager and Lookup Ordering
+  - NoOpCacheManager When Deliberately Bypassing Cache Storage
+- level1: Proxy Mechanics
   level2:
-  - Chế độ proxy và lời gọi đi qua bean Spring
-  - Tự gọi trong cùng đối tượng và vì sao annotation bị bỏ qua
-  - JDK proxy, proxy dựa trên lớp và proxyTargetClass
-  - Phạm vi truy cập phương thức và giới hạn final hoặc private
-  - Annotation trên giao diện so với lớp cài đặt
-  - Giới hạn sử dụng cache trong constructor hoặc @PostConstruct
-  - Thứ tự cache advice so với các advice khác
-  - Chế độ AspectJ và điều kiện dệt mã
-- level1: Đồng thời
+  - Proxy Mode and Invocations Routed Through Spring Beans
+  - Self-Invocation Inside the Same Bean and Why Annotations Are Bypassed
+  - JDK Dynamic Proxies, Class-Based Proxies, and proxyTargetClass
+  - Method Visibility and Limits with final or private Methods
+  - Placing Annotations on Interfaces vs. Implementation Classes
+  - Limits on Using Caching Inside Constructors or @PostConstruct
+  - Ordering Cache Advice Relative to Other AOP Advisors
+  - AspectJ Mode and Load-Time or Compile-Time Weaving Requirements
+- level1: Concurrency
   level2:
-  - Nhiều luồng cùng trượt một khóa và tính toán lặp
-  - '@Cacheable(sync=true) và hợp đồng hỗ trợ của nhà cung cấp'
-  - Giới hạn một cache, không unless và không ghép thao tác khi sync
-  - Phân biệt an toàn đa luồng của kho với tính nguyên tử của chuỗi thao tác
-  - Phạm vi đồng bộ trong một tiến trình so với nhiều máy
-  - Tranh chấp giữa đọc, cập nhật và xóa
-  - Cache bị dồn tải khi khóa phổ biến hết hạn
-  - Thiết kế xử lý để việc tính toán lặp không gây sai nghiệp vụ
-- level1: Dữ liệu và vòng đời
+  - Multiple Threads Missing the Same Key and Duplicate Computation
+  - '@Cacheable(sync=true) and Provider Support Contracts'
+  - Single-Cache, No-unless, and Non-Grouped Restrictions Under sync
+  - Distinguishing Thread-Safe Stores from Atomic Multi-Step Operations
+  - In-Process Synchronization Scope vs. Multi-Node Clusters
+  - Contention Among Concurrent Reads, Updates, and Evictions
+  - Cache Stampedes When Popular Keys Expire
+  - Designing Handlers So Duplicate Computation Remains Business-Safe
+- level1: Data and Lifecycles
   level2:
-  - Lưu theo tham chiếu so với lưu bản sao giá trị
-  - Rủi ro sửa đối tượng khả biến sau khi lấy từ cache
-  - Chọn DTO hoặc dữ liệu bất biến để lưu
-  - Chính sách null và cơ chế thích nghi giá trị của nhà cung cấp
-  - Cache kết quả không tồn tại và hệ quả khi dữ liệu được tạo sau đó
-  - TTL, TTI và chính sách loại bỏ thuộc cấu hình kho cache
-  - Vì sao annotation Spring Cache không khai báo TTL chuẩn
-  - Hết hạn khác với làm mới dữ liệu
-  - Giới hạn dung lượng, số khóa và dữ liệu lưu quá lâu
-- level1: API lập trình
+  - Storing by Reference vs. Storing Serialized Value Copies
+  - Risks of Mutating Mutable Objects Retrieved from Cache
+  - Choosing DTOs or Immutable Objects for Cache Storage
+  - Null-Value Policies and Store Value Adaptation
+  - Caching Missing Results (Nulls) and Consequences When Data Is Created Later
+  - TTL, TTI, and Eviction Policies in Backing Store Config
+  - Why Spring Cache Annotations Do Not Standardize TTL
+  - Expiration vs. Proactive Data Refresh
+  - Capacity Limits, Key Cardinality, and Overly Stale Entries
+- level1: Programmatic API
   level2:
-  - Lấy cache qua CacheManager.getCache
-  - Cache.get và phân biệt không có khóa với giá trị null
-  - Cache.ValueWrapper và biến thể get có kiểu
-  - get với Callable để nạp dữ liệu khi thiếu
-  - put và putIfAbsent
-  - evict so với evictIfPresent
-  - clear so với invalidate
-  - Thao tác có thể trì hoãn và kỳ vọng hiệu lực tức thời
-  - getNativeCache và giới hạn phụ thuộc vào nhà cung cấp
-- level1: Cache trong bộ nhớ
+  - Retrieving Caches via CacheManager.getCache
+  - Cache.get and Distinguishing Missing Keys from Cached null Values
+  - Cache.ValueWrapper and Typed get Variants
+  - Using get with a Callable to Load Missing Values
+  - put vs. putIfAbsent
+  - evict vs. evictIfPresent
+  - clear vs. invalidate
+  - Operations Deferred Until Commit vs. Immediate Effect Expectations
+  - getNativeCache and Coupling Limits to Underlying Providers
+- level1: In-Memory Caches
   level2:
-  - ConcurrentMapCache và ConcurrentMapCacheManager
-  - Thiết lập tên cache tĩnh hoặc chế độ tạo động
-  - Hỗ trợ null và lưu theo tham chiếu mặc định
-  - Tùy chọn lưu theo giá trị và yêu cầu tuần tự hóa
-  - SimpleCacheManager với ConcurrentMapCache được khai báo sẵn
-  - Giới hạn TTL và dung lượng của cài đặt ConcurrentMap cơ bản
-  - Chọn cache đơn giản cho kiểm thử và môi trường phù hợp
-- level1: Tích hợp Caffeine
+  - ConcurrentMapCache and ConcurrentMapCacheManager
+  - Configuring Static Cache Names vs. Dynamic Cache Creation
+  - Null Support and Default Store-by-Reference Semantics
+  - Store-by-Value Option and Serialization Requirements
+  - SimpleCacheManager with Pre-Declared ConcurrentMapCache Instances
+  - Lack of Built-In TTL and Size Bounds in Basic ConcurrentMap Caches
+  - Choosing Simple In-Memory Caches for Tests and Suitable Workloads
+- level1: Caffeine Integration
   level2:
-  - CaffeineCache và CaffeineCacheManager
-  - Khai báo cấu hình bằng builder hoặc chuỗi đặc tả
-  - Giới hạn kích thước hoặc trọng lượng dữ liệu
-  - Thiết lập hết hạn theo lần ghi hoặc lần truy cập
-  - Phân biệt hết hạn với nạp và làm mới giá trị
-  - Chính sách null khi dùng bộ chuyển đổi Spring
-  - Đăng ký cache tùy chỉnh với cấu hình riêng
-  - Chế độ cache bất đồng bộ và setAsyncCacheMode
+  - CaffeineCache and CaffeineCacheManager
+  - Configuring Caffeine via Builders or Specification Strings
+  - Enforcing Entry Count or Weight Limits
+  - Configuring Expiration After Write or After Access
+  - Distinguishing Expiration from Loading and Refresh Policies
+  - Null Handling When Using the Spring Caffeine Adapter
+  - Registering Named Caches with Custom Per-Cache Specifications
+  - Asynchronous Cache Mode and setAsyncCacheMode
 - level1: JCache
   level2:
-  - JSR-107, nhà cung cấp và JCacheCacheManager
-  - Phân biệt javax.cache.Cache với org.springframework.cache.Cache
-  - Dùng annotation Spring trên kho tuân thủ JCache
-  - '@CacheResult, @CachePut, @CacheRemove và @CacheRemoveAll'
-  - Ánh xạ tham số khóa và giá trị bằng annotation JCache
-  - Khác biệt về ngoại lệ được lưu và thời điểm xóa
-  - Cấu hình chuẩn so với mở rộng riêng của nhà cung cấp
-  - Nhận diện khi cần Spring Cache hay hợp đồng JCache
-- level1: Giao dịch
+  - JSR-107, Providers, and JCacheCacheManager
+  - Distinguishing javax.cache.Cache from org.springframework.cache.Cache
+  - Using Spring Cache Annotations on JCache-Compliant Stores
+  - '@CacheResult, @CachePut, @CacheRemove, and @CacheRemoveAll'
+  - Mapping Key and Value Parameters with JCache Annotations
+  - Differences in Cached Exceptions and Eviction Timing
+  - Standard JCache Config vs. Vendor-Specific Extensions
+  - Deciding Between Spring Cache vs. JCache Contracts
+- level1: Transactions
   level2:
-  - Vì sao hoàn tất phương thức chưa đồng nghĩa commit thành công
-  - Rủi ro cache dữ liệu sau đó bị rollback
+  - Why Method Completion Does Not Guarantee Transaction Commit
+  - Risk of Caching Data That Later Rolls Back
   - TransactionAwareCacheManagerProxy
-  - TransactionAwareCacheDecorator và thao tác sau commit
-  - Giới hạn của putIfAbsent và các thao tác cần hiệu lực tức thời
-  - Thứ tự cache advice với transaction advice
-  - Giao dịch cơ sở dữ liệu không tự làm cache phân tán nguyên tử
-  - Kiểm thử cập nhật, xóa và rollback theo ranh giới giao dịch
-- level1: Bất đồng bộ
+  - TransactionAwareCacheDecorator and Post-Commit Operations
+  - Limits of putIfAbsent and Operations Requiring Immediate Visibility
+  - Ordering Cache Advice Relative to Transaction Advice
+  - Why Database Transactions Do Not Make Distributed Caches Atomic
+  - Testing Updates, Evictions, and Rollbacks Across Transaction Boundaries
+- level1: Asynchronous Caching
   level2:
-  - Hỗ trợ CompletableFuture và kiểu reactive từ Spring 6.1
-  - Lưu giá trị do CompletableFuture hoàn tất
-  - 'Mono: lưu giá trị được phát thay vì giữ Publisher làm dữ liệu'
-  - 'Flux: thu thập toàn bộ kết quả thành danh sách trước khi lưu'
-  - Giới hạn với luồng vô hạn hoặc lượng kết quả lớn
-  - Yêu cầu kho hỗ trợ truy xuất bằng CompletableFuture
-  - Cache.retrieve và các dạng biểu diễn hit, miss, null
-  - Thời điểm @CachePut và @CacheEvict theo kết quả bất đồng bộ
-  - Giới hạn nhiều cacheNames và chế độ sync với truy xuất bất đồng bộ
+  - CompletableFuture and Reactive Type Support Since Spring 6.1
+  - Caching Completed Values Produced by CompletableFuture
+  - 'Mono: Caching Emitted Values Rather Than Retaining the Publisher'
+  - 'Flux: Collecting All Emitted Elements into a List Before Caching'
+  - Limitations with Infinite Streams or Large Result Sets
+  - Backing Store Support Requirements for CompletableFuture Retrieval
+  - Cache.retrieve and Representations for Hits, Misses, and Nulls
+  - Timing of @CachePut and @CacheEvict Relative to Async Completion
+  - Restrictions on Multiple cacheNames and sync Mode with Async Retrieval

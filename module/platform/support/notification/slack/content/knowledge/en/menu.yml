@@ -1,0 +1,349 @@
+menu:
+- level1: Slack Notification Overview
+  level2:
+  - What is Slack and what role do notification channels play in a system?
+  - Operational alerts, job outcomes, and business event notifications
+  - Relationships among source app, dispatcher, Slack app, and recipients
+  - Distinguishing one-way notifications from conversational bots or interactive apps
+  - Journey from a business event to a delivered Slack message
+  - Distinguishing Slack accepting a message from a recipient reading or acting on it
+  - When to use Slack vs. when another notification channel is required
+  - Prerequisites and learning path from webhooks to production-grade dispatchers
+- level1: Slack Platform Model
+  level2:
+  - Workspaces, Enterprise Grid organizations, and app installation scope
+  - Public channels, private channels, and direct message conversations
+  - Bot users, workspace members, and sender identity
+  - Channel ID, user ID, team ID, and enterprise ID
+  - Messages, threads, replies, and message timestamps (ts)
+  - Slack Connect and visibility boundaries for notifications
+  - Distinguishing app config, installation permissions, and conversation membership
+  - Impact of Slack plans, admin policies, and data retention rules
+- level1: Choosing a Delivery Mechanism
+  level2:
+  - Incoming Webhooks for posting to a preconfigured destination
+  - Web API with bot tokens for dynamic routing and message management
+  - Comparing webhooks, chat.postMessage, and chat.postEphemeral
+  - Distinguishing outbound APIs from Events API and Socket Mode
+  - When Java Slack SDK suffices vs. when Bolt for Java is needed
+  - Criteria for choosing a channel, thread, or direct message
+  - Limits of legacy integrations and adopting modern Slack apps
+- level1: Creating and Installing an App
+  level2:
+  - Preparing a dedicated development workspace and test channels
+  - Creating a Slack app via UI configuration or an App Manifest
+  - Configuring bot identity and display details
+  - Enabling Incoming Webhooks when using webhook delivery
+  - Declaring only the OAuth scopes actually needed
+  - Installing the app into a workspace and verifying granted permissions
+  - Adding the app to target channels and checking membership
+  - Reinstalling or re-authorizing when scopes change
+  - Separating apps, target channels, and secrets across environments
+- level1: Tokens and Scopes
+  level2:
+  - Distinct roles of bot tokens, user tokens, and app-level tokens
+  - Distinguishing OAuth client secret, signing secret, and webhook URL
+  - chat:write and requirements for posting as a bot
+  - chat:write.public and posting to unjoined public channels
+  - Scopes for direct messages, user lookups, and file uploads
+  - Least-privilege scoping and avoiding unnecessary history-read scopes
+  - Using auth.test to verify token workspace and identity
+  - Why OAuth scopes do not replace channel membership or admin policies
+  - Revoked, expired, or invalidated tokens after installation changes
+- level1: Recipient Routing
+  level2:
+  - Using immutable IDs instead of relying on channel or display names
+  - Mapping event types, environments, and severities to destinations
+  - Posting to private channels and app access prerequisites
+  - conversations.open and sending direct messages within granted scopes
+  - Distinguishing user IDs from conversation IDs in API calls
+  - Looking up users by email and evaluating the required extra scope
+  - Handling renamed channels, archived channels, or removed app membership
+  - Caching routing mappings and cache refresh triggers
+  - Enforcing workspace, tenant, and recipient constraints to prevent misdelivery
+- level1: Incoming Webhooks
+  level2:
+  - Webhook URL structure and why it must be protected as a secret
+  - Sending HTTP POST requests with JSON and proper Content-Type
+  - Building plain text and Block Kit payloads for webhooks
+  - Distinguishing HTTP status codes from plain-text 'ok' or error bodies
+  - Channel, username, and icon bound to webhook config and override limits
+  - Thread replies using thread_ts when the parent timestamp is known
+  - Why standard webhook responses do not return the new message timestamp
+  - Limits on updating, deleting, or managing messages with only a webhook URL
+  - Handling revoked webhooks, archived channels, and invalid payloads
+  - Sending via a Java HTTP client or Slack.send in Java Slack SDK
+- level1: Web API Messaging
+  level2:
+  - chat.postMessage request and response structure
+  - Authorization Bearer tokens and JSON request formatting
+  - channel, text, blocks, and notification content fields
+  - Distinguishing HTTP 200 from ok=false in Web API JSON responses
+  - Persisting channel and ts from successful responses
+  - response_metadata, warnings, and diagnostic details
+  - unfurl_links, unfurl_media, and controlling link previews
+  - chat.postEphemeral and limits of non-persistent notices
+  - Distinguishing default bot identity from custom username/icon overrides by scope
+  - Validating parameters, token types, and scopes per Web API method
+  - Message metadata, business correlation, and member-readable scope
+- level1: Text Formatting
+  level2:
+  - plain_text, mrkdwn, and differences from standard Markdown
+  - Escaping &, <, >, and untrusted user-supplied text
+  - Bold, italics, inline/block code, blockquotes, and line breaks
+  - Links, custom labels, and message permalinks
+  - Mentioning users, user groups, and channels by ID
+  - Controlling @here, @channel, and @everyone to prevent noisy mass pings
+  - Emoji, Unicode, Vietnamese text, and multilingual content
+  - Formatting timestamps localized to the recipient's time zone
+  - text, blocks, and markdown_text support across methods and SDK versions
+  - Length limits, text truncation, and splitting oversized messages
+- level1: Block Kit
+  level2:
+  - Blocks, elements, composition objects, and rendering order
+  - Section, header, context, divider, and image blocks
+  - plain_text vs. mrkdwn text objects per block slot
+  - Fields, accessories, and compact information layouts
+  - Actions, buttons, and linking to business workflows
+  - block_id, action_id, value, and interactive component identifiers
+  - Block count, text length, and element limits per surface
+  - Top-level fallback text for screen readers and notification previews
+  - Alt text, readability, and never relying on color alone
+  - Block Kit Builder, validation, and testing across screen sizes
+  - Distinguishing Block Kit from legacy attachments and uploaded files
+- level1: Threads and Message Lifecycle
+  level2:
+  - Posting a parent message and replying via thread_ts
+  - Distinguishing a message's own ts from the root thread timestamp
+  - Storing timestamps as strings to avoid floating-point precision loss
+  - reply_broadcast and its impact on channel visibility
+  - Updating an app's own messages with chat.update
+  - Deleting messages with chat.delete within ownership and scope rules
+  - Using chat.getPermalink to link back to sent notifications
+  - Progress updates, final outcomes, and preventing stale updates from overwriting newer state
+  - Limits on updating ephemeral messages or messages posted by other identities
+  - Handling deleted messages, archived channels, and stale message references
+- level1: Files and Images
+  level2:
+  - Choosing between report links, image blocks, or Slack-hosted files
+  - files:write scope and sharing files into conversations
+  - Requesting an upload URL via files.getUploadURLExternal
+  - Uploading file bytes to the upload URL and checking each step
+  - Finalizing, titling, and sharing with files.completeUploadExternal
+  - FilesUploadV2Request in Java Slack SDK and the external upload flow
+  - Uploading files into a thread tied to a parent notification
+  - Managing file sizes, streams, temporary files, and mid-upload errors
+  - Access permissions on hosted images/links and data-exposure risks
+  - Migrating away from the deprecated files.upload endpoint
+- level1: Java Slack SDK
+  level2:
+  - Adding slack-api-client in Gradle and managing dependency versions
+  - Slack, SlackConfig, and object reuse boundaries
+  - MethodsClient for synchronous Web API calls
+  - AsyncMethodsClient and CompletableFuture for asynchronous calls
+  - ChatPostMessageRequest and API payload builders
+  - Payload, WebhookResponse, and sending Incoming Webhooks
+  - Block Kit builders instead of raw JSON string concatenation
+  - Distinguishing IOException, SlackApiException, and ok=false responses
+  - Configuring timeouts, proxies, and HTTP client behavior
+  - SDK queuing, rate limiting, and MetricsDatastore internals
+  - Limitations of single-JVM in-memory coordination across multiple instances
+  - Closing resources, executors, and draining tasks on shutdown
+- level1: Spring Boot Integration
+  level2:
+  - Configuring beans for the Slack client and notification adapter
+  - '@ConfigurationProperties for environment settings and routing targets'
+  - Loading tokens and webhook URLs from environment variables or secret stores
+  - Validating configuration to catch missing scopes or destinations at startup
+  - Designing SlackNotificationService and structured delivery results
+  - Rendering notification templates from domain events
+  - Isolating Slack failures from core business transaction outcomes
+  - '@Async, bounded executors, and background task exception handling'
+  - Transactional post-commit events and risks if the app crashes before sending
+  - Separating dev, test, and production profiles with isolated destinations
+  - Bolt adapter and Servlet compatibility when adding interactivity
+- level1: Dispatcher Architecture
+  level2:
+  - Decoupling domain notification models from Slack-specific payloads
+  - Ports and adapters for Slack alongside other notification channels
+  - Transactional outbox to record notifications atomically with domain writes
+  - Workers polling the outbox or queue and coordinating delivery
+  - 'Delivery states: pending, in-progress, sent, failed, and expired'
+  - Notification IDs, attempt counts, and delivery attempt history
+  - Task ownership, leases, and preventing concurrent duplicate processing
+  - Persisting workspace, channel, ts, and created resource references
+  - Boundary between the app's durable queue and the SDK's internal queue
+  - Scaling multiple instances while respecting workspace and channel limits
+- level1: Delivery Reliability
+  level2:
+  - At-least-once delivery vs. preventing duplicate notifications
+  - Timeouts after Slack accepts a message and uncertain delivery outcomes
+  - Idempotency keys scoped by event, recipient, and notification purpose
+  - Limits of local deduplication before delivery results are persisted
+  - Classifying transient errors, permanent errors, and misconfiguration errors
+  - Retries with exponential backoff, jitter, and max retry duration
+  - Coordinating HTTP client, SDK, and worker retries to avoid retry amplification
+  - Dead-letter queues, isolating poison payloads, and replay conditions
+  - Checking notification expiration (TTL) before each retry attempt
+  - Recording success only after verifying the API-specific response contract
+  - Preserving ordering for sequential updates to the same notification
+- level1: Rate Limits and Throttling
+  level2:
+  - Rate limits by method, app, workspace, and channel
+  - Differences between message-posting limits and history/reaction limits
+  - HTTP 429, Retry-After, and calculating safe retry timing
+  - Rate limiting, concurrency caps, and queue depth limits
+  - Coordinating multiple instances with shared throttling state
+  - Sharing rate budgets across workloads and prioritizing critical alerts
+  - Coalescing, debouncing, and digest summaries to reduce alert noise
+  - Backpressure when event generation outpaces Slack delivery capacity
+  - Checking current rate-limit tiers by method and app distribution type
+  - Limits of AsyncMethodsClient when rate-limit state lives in one JVM
+- level1: Errors and Delivery Outcomes
+  level2:
+  - Interpreting HTTP status, error, warnings, and response_metadata
+  - invalid_auth, token_revoked, account_inactive, and invalid tokens
+  - missing_scope, no_permission, and restricted permissions
+  - channel_not_found, not_in_channel, and is_archived in Web API
+  - invalid_blocks, invalid_arguments, and payload limit errors
+  - invalid_payload, no_service, channel_is_archived, and Incoming Webhook errors
+  - ratelimited, HTTP 429, and transient Slack service errors
+  - Distinguishing DNS, TLS, proxy, connect timeout, and read timeout errors
+  - Normalizing delivery outcomes while preserving native error codes and diagnostics
+  - Errors during upload completion, canceling scheduled messages, and updating missing messages
+- level1: Notification Content Design
+  level2:
+  - Title, summary, severity, and clear next action
+  - Providing enough context so recipients understand events without opening many links
+  - Templates for alerts, job outcomes, reports, and state transitions
+  - Linking back to authoritative data sources or domain pages
+  - Choosing between a new message, updating an existing one, or threading replies
+  - Routing by owning team and avoiding cross-posting identical noise everywhere
+  - Mention policies aligned with urgency and on-call responsibility
+  - Language, time zone, and data visibility rules per recipient
+  - Subscriptions, muting, quiet hours, and per-event-type preferences
+  - Distinguishing app-side routing from user Slack notification and DND settings
+- level1: Scheduled Notifications
+  level2:
+  - Distinguishing an application scheduler from chat.scheduleMessage
+  - post_at, Unix timestamps, and time zone conversions
+  - Horizon, count, and payload limits for scheduled messages
+  - Storing scheduled_message_id vs. the sent message's ts
+  - Listing pending scheduled messages with chat.scheduledMessages.list
+  - Canceling before delivery with chat.deleteScheduledMessage
+  - Rescheduling via cancel-and-recreate while handling mid-step failures
+  - Handling expired notices, changed business state, and cancellation criteria
+  - Preventing duplicate schedules after retries or multi-instance scheduling
+- level1: Interactive Notifications
+  level2:
+  - When to include acknowledge, claim, or open-in-app action buttons
+  - Enabling interactivity and routing action_id to handlers
+  - block_actions payloads with user, workspace, and message context
+  - Acknowledging within Slack's strict deadline before slow work
+  - Distinguishing technical HTTP ack from business confirmation
+  - response_url, updating the original message, and usage limits
+  - Verifying the acting user's authorization before mutating domain state
+  - Handling double-clicks, concurrent actions, and stale message updates
+  - Disabling or replacing buttons once processing completes
+  - Sending private feedback to the actor without cluttering the channel
+- level1: Events API and Socket Mode
+  level2:
+  - Subscribing to events for replies, interaction tracking, or message lifecycle
+  - Subscribing only to required event types and scopes
+  - HTTP Request URL, url_verification, and signature verification
+  - Event IDs, retry headers, and deduplicating retried events
+  - Acknowledging quickly and offloading heavy work to a durable queue
+  - Socket Mode with app-level tokens and connections:write
+  - Socket Mode envelope acknowledgment vs. HTTP request verification
+  - Reconnection, WebSocket connection lifecycles, and multi-instance handling
+  - Using Bolt for Java to route events, actions, and acknowledgments
+  - Why Socket Mode ingestion does not replace Web API for sending messages
+  - Preventing feedback loops when an app processes its own sent messages
+- level1: OAuth and Multi-Workspace
+  level2:
+  - Single-workspace apps vs. multi-workspace distributed apps
+  - OAuth v2, redirect URIs, state parameters, and code exchange
+  - Persisting installations by workspace or enterprise and install context
+  - Selecting the right bot token, webhook, and destinations per installation
+  - Isolating configuration, rate limits, and data across tenants
+  - Token rotation, access token expiry, and securing refresh tokens
+  - Synchronizing token refreshes across concurrent workers
+  - Handling app uninstalls, revoked tokens, and halting installation sends
+  - Scope updates, re-installation, and updating stored tokens
+  - Enterprise governance, Slack Connect, and app distribution constraints
+- level1: Integration Security
+  level2:
+  - Protecting bot tokens, webhook URLs, signing secrets, and OAuth client secrets
+  - Keeping secrets out of source code, rendered payloads, and logs
+  - Verifying X-Slack-Signature using the raw request body and signing secret
+  - Checking request timestamps to prevent replay attacks on HTTP endpoints
+  - Distinguishing a valid Slack signature from business action authorization
+  - Restricting allowed workspaces, channels, and recipients in config
+  - Preventing unintended mentions or link injection from user-supplied text
+  - Redacting sensitive data in logs, stubs, images, and attached files
+  - Protecting response_url, upload URLs, and time-limited access links
+  - Rotating secrets, revoking compromised credentials, and incident response
+  - TLS, proxies, payload size limits, and locking down interaction endpoints
+- level1: System Observability
+  level2:
+  - Correlating IDs from business events to individual Slack API calls
+  - Measuring pending, delivered, failed, expired, and deduplicated notifications
+  - Measuring queue wait time, API call latency, and end-to-end delivery delay
+  - Tracking 429s, Retry-After, retries, dead letters, and quota consumption
+  - Tagging errors by method, workspace, and error code with bounded cardinality
+  - Storing channel, ts, or file ID as delivery verification evidence
+  - Distinguishing sent, interacted, and unverified read status
+  - Micrometer, distributed tracing, and structured logging in Spring Boot
+  - Alerting on Slack delivery outages without relying solely on Slack itself
+- level1: Testing
+  level2:
+  - Testing templates, mrkdwn escaping, mentions, and Block Kit payloads
+  - Mocking HTTP with WireMock or MockWebServer in automated tests
+  - Testing webhook HTTP 200 'ok' and plain-text error responses
+  - Testing Web API HTTP 200 responses with ok=false
+  - Testing rate limits, Retry-After headers, and retry policies
+  - Simulating response loss after server receipt to verify idempotency
+  - Testing outbox persistence, leases, and concurrent worker contention
+  - Testing multi-step file uploads, timeouts, and completion failures
+  - Testing signatures, timestamps, duplicate events, and actor permissions
+  - Testing tenant isolation, token rotation, and uninstall handling
+  - Verifying rendering and permissions in a sandbox workspace with strict targets
+  - Isolating test secrets, fixtures, and notifications from production
+- level1: Deployment and Operations
+  level2:
+  - Managing target configs, secrets, and Slack SDK versions per environment
+  - Sizing workers, executors, HTTP connection pools, and queues
+  - Estimating throughput across workspaces, channels, and Slack rate limits
+  - Graceful shutdown and draining in-flight notification tasks
+  - Application health checks and bounded Slack dependency probes
+  - Running multiple instances with shared leases, rate limiters, and token stores
+  - Recovering backlogs after downtime without causing alert storms
+  - Triaging dead-letter payloads, replay conditions, and operator audit trails
+  - Tracking Slack API changelogs, SDK updates, and deprecated methods
+  - Runbooks for changing channels, rotating webhooks/tokens, and config rollback
+- level1: Troubleshooting and Migration
+  level2:
+  - Webhook returns success but the message appears in an unexpected channel
+  - Bot posts to public channels but fails on private channels
+  - HTTP 200 returned while delivery actually failed with ok=false
+  - Duplicate messages from retries, concurrent workers, or lost responses
+  - Blocks failing to render due to text type, surface, or payload limits
+  - Images failing to load due to permissions, expired URLs, or Slack fetch blocks
+  - Thread replies posting as top-level messages due to wrong channel, ts, or thread_ts
+  - Interactive actions failing due to slow acks or misconfigured Request URL
+  - Signature mismatches from mutated body bytes, wrong secret, or clock skew
+  - Sustained 429 errors from nested retries or per-JVM rate-limit state
+  - Migrating legacy integrations to modern Slack apps with scoped identities
+  - Migrating files.upload to external upload V2 with regression tests
+- level1: Capstone Labs
+  level2:
+  - Sending job notifications via Incoming Webhook from a Java application
+  - Sending and persisting chat.postMessage results using Java Slack SDK
+  - Building readable Block Kit notifications with accessible fallback text
+  - Tracking job progress using a parent message and threaded updates
+  - Uploading reports with upload V2 and sharing them to the right channel
+  - Building a Spring Boot dispatcher with outbox, retries, deduplication, and rate limiting
+  - Creating an interactive alert with a claim button and actor authorization
+  - Routing across multiple workspaces with isolated tokens, data, and quotas
+  - Simulating Slack outages, revoked tokens, archived channels, and backlog recovery
+  - Finalizing tests, metrics, and operational runbooks for the Slack channel

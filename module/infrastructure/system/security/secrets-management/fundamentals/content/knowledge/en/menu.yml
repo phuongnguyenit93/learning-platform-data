@@ -1,0 +1,560 @@
+menu:
+- level1: Secrets Concepts
+  level2:
+  - What is a secret
+  - Secrets vs. configuration
+  - Secrets vs. public data
+  - Goals of secrets management
+  - Credential blast radius
+  - Secrets in development environments
+  - Secrets in production environments
+  - People, process, and technology
+  - Why centralized management is needed
+  - Principles for reducing secret exposure
+- level1: Secret Types
+  level2:
+  - Password
+  - API key
+  - Database credential
+  - Connection string
+  - OAuth client secret
+  - Access token
+  - Refresh token
+  - SSH private key
+  - TLS private key
+  - Signing key
+  - Webhook secret
+  - Cloud access key
+- level1: Threats
+  level2:
+  - Hardcoded secrets in source code
+  - Secrets in Git history
+  - Secrets in configuration files
+  - Secrets in CI/CD logs
+  - Secrets in container images
+  - Secrets in crash dumps
+  - Secrets in process memory
+  - Secrets reused across multiple places
+  - Shared credentials
+  - Secrets exposed via forked repositories
+  - Secrets extracted from backups
+- level1: Security Requirements
+  level2:
+  - Secret confidentiality
+  - Secret integrity
+  - Secret availability
+  - Least privilege
+  - Separation of duties
+  - Need-to-know access
+  - Short-lived credentials
+  - Rapid revocation
+  - Auditability
+  - Non-repudiation for administrative actions
+- level1: Inventory and Metadata
+  level2:
+  - Secret inventory
+  - Secret owner
+  - Intended purpose
+  - Secret type and algorithm
+  - Authorized consumers
+  - Dependent systems
+  - Usage environment
+  - Creation and usage dates
+  - Next rotation date
+  - Incident contact
+  - Migration metadata
+- level1: Secret Lifecycle
+  level2:
+  - Creation
+  - Provisioning
+  - Distribution
+  - Consumption
+  - Rotation
+  - Revocation
+  - Expiration
+  - Archival
+  - Deletion
+  - Failure recovery
+  - State reconciliation
+- level1: Secret Creation
+  level2:
+  - Generating with a CSPRNG
+  - Purpose-appropriate length
+  - Credential entropy
+  - Avoiding weak manual secrets
+  - Prohibiting default secrets
+  - Creating environment-specific secrets
+  - Creating service-identity-specific secrets
+  - Creating asymmetric secrets
+  - Generating secrets in secure pipelines
+  - Validating secrets before issuance
+- level1: Secret Storage
+  level2:
+  - Dedicated secrets manager
+  - Vault and secret engines
+  - Cloud secrets manager
+  - Separating secrets from config stores
+  - Encryption at rest
+  - Customer-managed keys
+  - Secret versions
+  - Namespaces and tenancy
+  - Separating production and development
+  - Restricting storage admin privileges
+- level1: Access Control
+  level2:
+  - Human identities reading secrets
+  - Workload identities reading secrets
+  - Secret-object ACLs
+  - Namespace ACLs
+  - Role-based access
+  - Attribute-based access
+  - Least-privilege policies
+  - Default deny
+  - Periodic access reviews
+  - Revoking unneeded permissions
+- level1: Secret Manager Authentication
+  level2:
+  - Workload identity
+  - Machine identity
+  - OIDC federation
+  - Kubernetes service account
+  - Cloud IAM role
+  - mTLS between client and manager
+  - Bootstrap credentials
+  - Short-lived authentication tokens
+  - Verifying audience and issuer
+  - Monitoring authentication failures
+- level1: Authorization
+  level2:
+  - Policy path and scope
+  - Read vs. write permissions
+  - Create vs. delete permissions
+  - Rotate permission
+  - Revoke permission
+  - Separating admin and consumer policies
+  - Policy inheritance
+  - Policy conflicts
+  - Policy change reviews
+  - Testing permissions with real identities
+- level1: Dynamic Secrets
+  level2:
+  - Dynamic database credentials
+  - Dynamic cloud credentials
+  - Dynamic SSH credentials
+  - Secret leases
+  - Short TTLs
+  - Renewing leases
+  - Revoking leases
+  - Session-scoped credentials
+  - Reducing shared credentials
+  - Handling lease expiration
+- level1: Static Credentials
+  level2:
+  - When static secrets are needed
+  - Limiting static secret scope
+  - Separating credentials by service
+  - Separating credentials by environment
+  - Tracking usage timestamps
+  - Rotation schedules
+  - Dual credentials during transitions
+  - Controlling hard-to-rotate secrets
+  - Planning static credential replacement
+  - Measuring secret age
+- level1: Secret Rotation
+  level2:
+  - Why rotation is required
+  - Scheduled rotation
+  - Rotation on suspected exposure
+  - Automated rotation
+  - Controlled manual rotation
+  - Dual-read dual-write rotation
+  - Promoting new versions
+  - Testing new credentials
+  - Rotation rollback
+  - Zero-downtime service rotation
+- level1: Secret Revocation
+  level2:
+  - Revoking exposed secrets
+  - Revoking unused credentials
+  - Revoking tokens
+  - Revoking certificates
+  - Blacklists or deny lists
+  - Verifying revoked status
+  - Handling requests with old secrets
+  - Notifying consumers after revocation
+  - Auditing revocation events
+  - Emergency revocation drills
+- level1: Expiration and Leases
+  level2:
+  - Expiration time
+  - TTLs by secret type
+  - Expired credentials
+  - Token expiration
+  - Certificate expiration
+  - Lease expiration
+  - Renewal before expiration
+  - Preventing indefinite renewal
+  - Controlled grace periods
+  - Near-expiration alerts
+- level1: Versioning
+  level2:
+  - Secret version
+  - Current and previous versions
+  - Version promotion
+  - Rolling back to previous versions
+  - Version pinning
+  - Consumers reading the latest version
+  - Compatibility during format changes
+  - Deleting old versions
+  - Auditing version changes
+  - Testing version transitions
+- level1: Secret Distribution
+  level2:
+  - Provisioning via secrets manager
+  - Injecting into processes
+  - Risks of environment variable injection
+  - Mounting via files
+  - In-memory volumes
+  - Sidecar agents
+  - Init containers
+  - Fetching at startup
+  - Fetching at runtime
+  - Never passing secrets via command line
+- level1: Application Runtime
+  level2:
+  - Application identity
+  - Retrieving secrets at startup
+  - Refreshing secrets on rotation
+  - Caching secrets in memory
+  - Minimizing plaintext exposure time
+  - Never logging secrets
+  - Handling secrets manager unavailability
+  - Fail closed and fail safe
+  - Connection pools after rotation
+  - Graceful credential reloading
+- level1: CI/CD
+  level2:
+  - Secrets in pipelines
+  - OIDC for pipelines
+  - Ephemeral build credentials
+  - Separating build and deploy identities
+  - Masking secrets in logs
+  - Fork and pull request leakage
+  - Job-scoped secrets
+  - Environment-scoped secrets
+  - Avoiding static cloud keys
+  - Auditing pipeline secret access
+  - Rotating CI/CD secrets
+- level1: Source Control
+  level2:
+  - Pre-commit secret scanning
+  - Push protection
+  - Secret scanning in CI
+  - Scanning Git history
+  - Removing secrets from the working tree
+  - Why file deletion is not remediation
+  - Rotating immediately upon detection
+  - Using encrypted artifacts
+  - Reviewing repository permissions
+  - Protecting forks and mirrors
+- level1: Containers
+  level2:
+  - Secrets in image layers
+  - Secrets in Dockerfiles
+  - Build arguments and leakage
+  - Runtime secret injection
+  - Image scanning
+  - Registry access control
+  - Container workload identity
+  - Container log redaction
+  - Secret mount permissions
+  - Rebuilding images after exposure
+- level1: Kubernetes
+  level2:
+  - Kubernetes Secret limitations
+  - External Secrets Operator
+  - Secrets Store CSI Driver
+  - Service account identity
+  - Namespace isolation
+  - RBAC for secrets
+  - Secret encryption at rest
+  - Secret rotation in Pods
+  - Reloading secrets without restarts
+  - Auditing Kubernetes secret access
+  - Admission policies for secrets
+- level1: Cloud
+  level2:
+  - AWS Secrets Manager
+  - Google Cloud Secret Manager
+  - Azure Key Vault
+  - Cloud IAM for secrets
+  - Cloud audit trail
+  - Native rotation functions
+  - Cloud secret versions
+  - Cloud quotas and limits
+  - Cloud backups of secrets
+  - When to use native services
+- level1: Multi-Cloud
+  level2:
+  - API differences across clouds
+  - Unified policies
+  - Cloud-agnostic access layer
+  - Centralized audit logs
+  - Cross-cloud rotation
+  - Separating production across clouds
+  - Reducing vendor lock-in
+  - Fallback when one cloud fails
+  - Synchronizing metadata
+  - Evaluating multi-cloud costs
+- level1: Encryption Keys
+  level2:
+  - Secret keys and encryption keys
+  - Symmetric keys
+  - Asymmetric private keys
+  - Key wrapping
+  - Envelope encryption
+  - Key hierarchy
+  - Key usage restrictions
+  - Cryptoperiod
+  - Key compromise
+  - Key destruction
+  - Key recovery
+- level1: HSM and KMS
+  level2:
+  - Role of KMS
+  - Role of HSM
+  - Why HSM does not replace a secrets manager
+  - Generating keys inside an HSM
+  - Key export policies
+  - Key usage auditing
+  - HSM availability
+  - HSM backup
+  - KMS permission boundaries
+  - Choosing HSM vs. managed KMS
+- level1: Certificates and PKI
+  level2:
+  - Certificate inventory
+  - Private key protection
+  - Certificate issuance
+  - Certificate renewal
+  - Certificate rotation
+  - Certificate revocation
+  - CRL and OCSP
+  - Trust store
+  - Intermediate CA
+  - Certificate expiry alerts
+  - mTLS credentials
+- level1: Passwords and Tokens
+  level2:
+  - Never storing plaintext passwords
+  - Password hashing
+  - Token storage
+  - Bearer token risks
+  - Refresh token protection
+  - Token scope
+  - Token audience
+  - Token expiration policies
+  - Token revocation
+  - Passwordless authentication
+- level1: Leak Detection
+  level2:
+  - Secret scanning
+  - Pattern detection
+  - Entropy detection
+  - High-confidence findings
+  - Scanner false positives
+  - Scanning new commits
+  - Scanning history
+  - Scanning artifacts
+  - Scanning logs
+  - Scanning memory dumps
+  - Secret detection rules
+- level1: Audit and Logging
+  level2:
+  - Who requested the secret
+  - Which system received the secret
+  - Whether requests were approved or rejected
+  - When secrets are used
+  - When secrets are rotated
+  - When secrets expire
+  - Attempts to use revoked secrets
+  - Authentication errors
+  - Authorization errors
+  - Administrative actions
+  - Audit time synchronization
+- level1: Monitoring
+  level2:
+  - Secrets manager health
+  - Secret access volume
+  - Access anomalies
+  - After-hours access
+  - Access from unusual locations
+  - Repeated authentication errors
+  - Repeated reads of the same secret
+  - Secrets manager latency
+  - Rotation job failures
+  - Stopped audit logging
+  - Backup failure alerts
+- level1: Secret Exposure Response
+  level2:
+  - Declaring a secret exposure incident
+  - Determining exposure scope
+  - Identifying impacted consumers
+  - Revoking the secret immediately
+  - Generating replacement secrets
+  - Deploying new secrets
+  - Removing secrets from exposed systems
+  - Checking Git history
+  - Checking logs and artifacts
+  - Monitoring for misuse
+  - Post-incident review
+- level1: Backup and Restore
+  level2:
+  - Secrets manager backups
+  - Encrypting backups
+  - Restricting backup read access
+  - Immutable backups
+  - Lifecycle-aligned snapshots
+  - Restore testing
+  - Restoring metadata
+  - Restoring secret versions
+  - Verifying backup integrity
+  - Treating compromised backups as exposed secrets
+- level1: Availability and Break-Glass
+  level2:
+  - Secrets manager downtime
+  - Service startup dependencies
+  - Controlled local caching
+  - Break-glass credentials
+  - Secondary secrets manager
+  - Emergency access approval
+  - Quorum for emergency actions
+  - Monitoring break-glass usage
+  - Post-emergency revocation
+  - Secrets manager outage drills
+- level1: Developer Practices
+  level2:
+  - Never hardcode secrets
+  - Never commit secrets
+  - Avoid logging secrets
+  - Never send secrets via chat
+  - Never include secrets in exceptions
+  - Using local secret stores
+  - Separating local and production secrets
+  - Reviewing secrets in code reviews
+  - Using identities instead of credentials
+  - Documenting proper access patterns
+- level1: Testing
+  level2:
+  - Testing access denied
+  - Testing least privilege
+  - Testing secret rotation
+  - Testing revocation propagation
+  - Testing expired credentials
+  - Testing manager outages
+  - Testing backup restore
+  - Testing leaked credential response
+  - Testing log redaction
+  - Testing CI/CD masking
+  - Testing concurrent rotation
+- level1: Policies
+  level2:
+  - Secrets management policy
+  - Naming convention
+  - Secret classification
+  - Password policy
+  - Rotation policy
+  - Retention policy
+  - Access review policy
+  - Emergency access policy
+  - Exception policy
+  - Automated policy enforcement
+- level1: Vendor Evaluation
+  level2:
+  - Dedicated secret storage
+  - Fine-grained access control
+  - Dynamic secret support
+  - Automated rotation support
+  - Audit logging
+  - Versioning and rollback
+  - Backup and restore support
+  - Availability SLA
+  - API quotas
+  - Migration support
+  - Cloud-native integration
+- level1: Migration
+  level2:
+  - Pre-migration inventory
+  - Mapping secret metadata
+  - Dual-read migration
+  - Consumer cutover
+  - Migrating by environment
+  - Migrating by service
+  - Validating new credentials
+  - Migration rollback
+  - Deleting legacy secrets
+  - Updating owner documentation
+- level1: Operational Runbooks
+  level2:
+  - Runbook for issuing new secrets
+  - Runbook for rotating database passwords
+  - Runbook for revoking API keys
+  - Runbook for secrets leaked in Git
+  - Runbook for expiring certificates
+  - Runbook for manager unavailability
+  - Runbook for restoring backups
+  - Runbook for granting break-glass access
+  - Runbook for auditing access
+  - Runbook for handling rotation failures
+- level1: Metrics
+  level2:
+  - Secret age
+  - Secret rotation compliance
+  - Secret access review coverage
+  - Dynamic secret adoption
+  - Static credential count
+  - Time to revoke
+  - Time to rotate
+  - Secret scanning coverage
+  - Unauthorized access attempts
+  - Break-glass usage
+  - Backup restore success rate
+- level1: Architecture Patterns
+  level2:
+  - Centralized vault pattern
+  - Cloud-native manager pattern
+  - Sidecar injection pattern
+  - CSI mount pattern
+  - Runtime fetch pattern
+  - Pipeline OIDC pattern
+  - Dynamic credential pattern
+  - Dual-credential rotation pattern
+  - Envelope encryption pattern
+  - Multi-cloud abstraction pattern
+- level1: Anti-Patterns
+  level2:
+  - Secrets in source code
+  - Secrets in Docker images
+  - Secrets in plain environment variables
+  - Sharing credentials across services
+  - Root tokens for applications
+  - Secrets manager admin access for developers
+  - Rotation without rollback
+  - Secrets without owners
+  - Not auditing secret access
+  - Untested backups
+  - Deleting secrets without rotating
+- level1: Production Checklist
+  level2:
+  - Secret inventory completed
+  - Owners and consumers assigned
+  - Environments separated
+  - Least privilege enabled
+  - Audit logging enabled
+  - Rotation tested
+  - Revocation tested
+  - Expiration configured
+  - Leakage scanning enabled
+  - Backup restore tested
+  - Break-glass configured
+  - Incident runbooks ready

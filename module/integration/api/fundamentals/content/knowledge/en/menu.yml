@@ -1,0 +1,355 @@
+menu:
+- level1: APIs as Communication Contracts Between Systems
+  level2:
+  - What an API Is and the Boundary Between Interface, Contract, and Implementation
+  - Roles of API Providers, Consumers, and Owners
+  - Syntactic, Semantic, and Behavioral Contracts Callers Can Rely On
+  - Distinguishing APIs from Libraries, SDKs, User Interfaces, and Database Connections
+  - Internal APIs, Partner APIs, and Public APIs
+  - APIs for Products, Automation, and System Integration
+  - Hiding Implementation Details and Reducing Coupling Between Parties
+  - What Makes an API Easy to Understand, Use, and Evolve
+  - The Cost of Ambiguous Contracts and Implicit Expectations Between Systems
+  - Common Misconceptions When Treating an API as Just an HTTP Path
+- level1: Defining Integration Needs and Contract Scope
+  level2:
+  - Identifying Consumers, Use Cases, and Integration Journeys
+  - Translating Business Requirements into API Capabilities
+  - Defining Business Boundaries and Data Ownership Systems
+  - Gathering Latency, Throughput, Availability, and Data Freshness Requirements
+  - Classifying Sensitive Data and Trust Levels Between Parties
+  - Determining Result Scale, Payload Size, and Load Characteristics
+  - Clarifying Consistency Expectations and When Changes Become Observable
+  - Choosing API Granularity Based on Actual Caller Workflows
+  - Balancing Generality, Simplicity, and Extensibility Needs
+  - Documenting Assumptions, Constraints, and Out-of-Scope Cases
+  - Establishing Success Criteria and Contract Acceptance Criteria
+- level1: API Styles and Interaction Models
+  level2:
+  - Comparing Local APIs and Networked APIs
+  - Synchronous Request-Response Model and Temporal Coupling
+  - Asynchronous Models, Queues, and Event-Driven Communication
+  - Polling, Webhooks, and Streaming from an Integration Perspective
+  - Resource-Oriented APIs and Operation-Oriented APIs
+  - REST as an Architectural Style and the Limits of the RESTful Label
+  - 'REST Constraints: Client-Server, Stateless, Cacheable, and Layered Systems'
+  - Uniform Interface, Resource Representations, and the Role of Hypermedia Links
+  - RPC and gRPC at the Conceptual Level of Operations and Contracts
+  - SOAP and WSDL at the Conceptual Level of Messages and Service Contracts
+  - GraphQL at the Conceptual Level of Queries and Data Selection
+  - Distinguishing Event Notifications from Command Execution Requests
+  - Criteria for Choosing Interaction Styles by Environment, Latency, and Coupling
+- level1: Request-Response Lifecycle and Network Failure Boundaries
+  level2:
+  - Components of a Request and a Response
+  - Call Flow from Client Application Through Intermediaries to Server
+  - Distinguishing Network Addresses, Service Addresses, and Resource Identifiers
+  - Roles of DNS, TCP Connections, TLS, and HTTP in a Single Call
+  - Connection Timeouts, Processing Timeouts, and End-to-End Call Deadlines
+  - Distinguishing Transport Errors, Protocol Errors, and Business Errors
+  - Why Receiving No Response Is Insufficient to Conclude an Operation Failed
+  - Failures Occurring Before, During, and After Server State Changes
+  - Impact of Proxies, Gateways, and Load Balancers on Observable Behavior
+  - State on the Caller, Provider, and Dependent Systems
+  - Interpreting a Request-Response Exchange End to End
+- level1: HTTP Foundations and Message Structure
+  level2:
+  - URI Structure and the Roles of Scheme, Authority, Path, Query, and Fragment
+  - Distinguishing URL, URI, Endpoint, and Base URL
+  - Distinguishing Method, Request Target, Headers, and Message Body
+  - Response Structure with Status Code, Headers, and Body
+  - Character Encoding, Percent-Encoding, and Rules for Special Characters
+  - HTTPS and the Protection Scope of Transport Encryption
+  - HTTP Statelessness and Application-Layer State
+  - Intermediaries and Requirements for Preserving HTTP Semantics
+  - HTTP/1.1, HTTP/2, and HTTP/3 at the Transport Concept Level
+  - Connection Reuse, Multiplexing, and Connection Resource Limits
+  - Distinguishing Standard Headers, Extension Headers, and Application Metadata
+  - Reading and Interpreting Raw HTTP Messages with Command-Line Tools
+- level1: Resource Modeling and URI Design
+  level2:
+  - Turning Business Concepts into Identifiable Resources
+  - Distinguishing Singleton Resources, Collections, and Relationship Resources
+  - Choosing Stable Identifiers and Avoiding Storage Detail Leakage
+  - Server-Assigned Identifiers vs. Client-Provided Identifiers
+  - Designing Consistent Paths Using Nouns and Business Scope
+  - Representing Relationships with Nested Paths, References, and Links
+  - Considering URI Depth and Independent Resource Lifecycles
+  - Distinguishing Resource Attributes from Independent Sub-Resources
+  - Modeling Business Operations That Do Not Fit CRUD
+  - Designing Resource Lifecycles and Valid State Transitions
+  - Distinguishing Hard Deletes, Soft Deletes, Archival, and Retention Periods
+  - Recognizing URI Designs That Couple Callers to Internal Structure
+- level1: HTTP Method Semantics and Resource Operations
+  level2:
+  - GET and Read Requests Without Business Side Effects
+  - HEAD and Retrieving Metadata Without a Response Body
+  - POST for Creating Resources and Initiating Processing Operations
+  - PUT Semantics for Creating or Replacing at a Known URI
+  - PATCH and Partial Update Contracts
+  - DELETE Semantics for Removing the Association with a Target Resource
+  - OPTIONS and Describing Endpoint Communication Capabilities
+  - Distinguishing Safe Methods from Idempotent Methods
+  - Method Semantics and Side Effects Observable by Callers
+  - Choosing Methods for Creation, Updates, Deletion, and Business Actions
+  - Contracts for Repeated Operations on Existing or Deleted Resources
+  - Design Pitfalls When Using GET for Mutations or POST for Everything
+- level1: HTTP Status Codes and Response Metadata
+  level2:
+  - Meaning of the 1xx, 2xx, 3xx, 4xx, and 5xx Status Code Classes
+  - Distinguishing 200, 201, 202, and 204 by Processing Outcome
+  - Status 304 for Cache Validation and 206 for Partial Content
+  - Using the Location Header When Creating Resources or Tracking Async Tasks
+  - Status Codes 301, 302, 303, 307, and 308 and Their Effect on Redirect Methods
+  - Distinguishing 400, 415, and 422 by Syntax, Media Type, and Validity
+  - Distinguishing 401, 403, and 404 in Access Experience Design
+  - Distinguishing 409 and 412 for State or Precondition Conflicts
+  - Distinguishing 429 and 503 and Responses with Retry Guidance
+  - Distinguishing 500, 502, and 504 by Failure Origin and Timeouts
+  - Choosing Response Bodies for Success, Empty Results, and Errors
+  - Keeping Status Codes, Headers, and Body Semantics Consistent
+- level1: Data Representation and Schema Contracts
+  level2:
+  - Distinguishing Resources, Domain Models, and API Wire Representations
+  - Choosing JSON, XML, Binary, or Plain Text Based on Needs
+  - Roles of Content-Type and Accept in Content Negotiation
+  - Encoding, Charset, and Content vs. Content Transfer Mechanisms
+  - Designing Usable Objects, Arrays, and Nested Structures
+  - Distinguishing Required Properties, Optional Properties, and Default Values
+  - Field Naming Conventions and API-Wide Consistency
+  - Defining Schemas with Types, Formats, Limits, and Constraints
+  - Handling Unknown Fields and Extensible Data in Contracts
+  - Representing Single Resources, Lists, and Metadata with Appropriate Structures
+  - Providing Valid, Boundary, and Invalid Data Examples
+- level1: Field Semantics and Edge Cases
+  level2:
+  - Distinguishing Omitted Fields, Null, Empty Strings, Empty Lists, and Zero
+  - Representing Large Integers and Precision Limits Across Platforms
+  - Designing Decimals, Currency, Units of Measurement, and Rounding Rules
+  - Representing Dates, Timestamps, Durations, and Time Zones
+  - Distinguishing Client-Supplied Timestamps from Server-Recorded Timestamps
+  - Unicode, String Normalization, and Case-Insensitive Comparisons
+  - Designing Enums, Unknown Values, and Value-Set Extensibility
+  - List Ordering Conventions and Unordered Collection Semantics
+  - Identifiers, Business Codes, and Mutable Display Values
+  - Read-Only Fields, Write-Only Fields, and Server-Derived Data
+  - Designing References, Embedded Data, and Point-in-Time Data Snapshots
+  - Documenting Precision, Freshness, and Provenance of Returned Data
+- level1: Input Handling, Validation, and Updates
+  level2:
+  - Allocating Data Across Path, Query, Headers, and Body
+  - Parsing and Type Conversion Before Business Rule Validation
+  - Validating Length Limits, Value Ranges, Formats, and Cross-Field Rules
+  - Distinguishing API-Boundary Validation from Domain Invariant Protection
+  - Conventions for Repeated Query Parameters, Lists, and Boolean Values
+  - Default Values and the Impact When Callers Omit Parameters
+  - Input Normalization and the Risk of Altering Caller Intent
+  - Designing Full Updates and Partial Updates with Optional Data
+  - Comparing JSON Merge Patch and JSON Patch at the Behavioral Level
+  - Validating and Communicating Disallowed State Transitions
+  - Contracts for Uploads, Downloads, and Multipart Data
+  - Limiting Request Size, Element Counts, and Input Operation Volume
+- level1: Designing Errors as Part of the Contract
+  level2:
+  - Categorizing Syntax, Authentication, Authorization, Business, and Infrastructure Errors
+  - Building a Consistent Error Structure for Both Humans and Programs
+  - Distinguishing Stable Error Codes from Changeable Human-Readable Messages
+  - Problem Details at the Conceptual Level for HTTP Error Representations
+  - Representing Validation Errors with Field Paths and Multiple Violations
+  - Providing Troubleshooting Context Without Exposing Internal Details
+  - Distinguishing Retryable Errors from Errors Requiring Request Changes
+  - Correlation Identifiers for Tracing Errors During Integration Support
+  - Designing Errors for Missing, Duplicate, and Invalid-State Resources
+  - Partial Success Outcomes in Multi-Item Operations
+  - Error Message Localization and Keeping Error Codes Translation-Independent
+  - Guiding Callers to Handle New and Unrecognized Error Codes
+- level1: Designing Queries, Collections, and Pagination
+  level2:
+  - Selecting Returned Data Sets Based on Consumer Workflows
+  - Designing Filters with Clear Operators, Data Types, and Condition Composition
+  - Specifying Multi-Field Sorting and Stable Default Ordering
+  - Distinguishing Full-Text Search from Attribute Filtering
+  - Offset Pagination and Its Limits When Data Changes
+  - Cursor Pagination and the Requirement for Stable Sort Keys
+  - Designing Opaque Cursors and Cursor Validity Scopes
+  - Page Size Limits, Final Pages, and Empty Result Lists
+  - Total Record Counts, Counting Costs, and Accuracy Expectations
+  - Field Selection and Relationship Expansion to Control Payload Size
+  - Consistency Across Multi-Page Traversal and Risks of Skipped or Duplicate Records
+  - Limiting Query Complexity to Protect System Resources
+- level1: Identity, Authentication, and Secrets
+  level2:
+  - Distinguishing Identification, Authentication, Authorization, and Auditing
+  - User, Application, and Service Identities in a Single Call
+  - Distinguishing API Keys, Passwords, Access Tokens, and Certificates
+  - Basic Authentication and Transport Protection Requirements
+  - mTLS and Certificate-Based Service-to-Service Authentication Concepts
+  - Bearer Tokens and Risks of Token Possession by Third Parties
+  - OAuth 2.0 at the Conceptual Level of Delegated Access Between Parties
+  - OpenID Connect at the Conceptual Level of Identity Authentication
+  - Distinguishing Self-Contained Tokens, Reference Tokens, and the JWT Format
+  - Token Expiration, Scopes, Audience, and Validation Checks
+  - Issuing, Storing, Rotating, and Revoking Secrets
+  - Choosing Authentication Mechanisms by Client Type and Trust Level
+- level1: Authorization, Data Isolation, and Privacy
+  level2:
+  - Designing Permissions by Roles, Scopes, and Access Context
+  - Enforcing Authorization Per Operation and Per Resource
+  - Preventing Unauthorized Access to Another Party's Resources via Known Identifiers
+  - Controlling Readable Fields and Updatable Fields
+  - Tenant Isolation and Data Boundaries Between Organizations
+  - Distinguishing Application Permissions from Delegated User Permissions
+  - Principle of Least Privilege and Denying Access When Authorization Context Is Missing
+  - Minimizing Sensitive Data in Requests, Responses, URLs, and Logs
+  - Data Masking, Redaction, and Limiting Inference Risks
+  - Contracts for Retaining, Deleting, and Exporting Personal Data
+  - Designing Auditing for Sensitive Actions While Protecting Secrets
+- level1: Protecting APIs from Untrusted Inputs and Traffic
+  level2:
+  - Identifying the Attack Surface and Trust Boundaries of an API
+  - Validating Inputs and Mitigating Injection Risks Across Processing Layers
+  - Preventing Unintended Updates via Disallowed Fields
+  - SSRF Risks When APIs Accept URLs or Access External Resources
+  - Securing Uploads with Size Limits, Content-Type Checks, and Safe Storage
+  - Distinguishing CORS from Authentication and Authorization Mechanisms
+  - CSRF in Cookie-Based APIs and Browser Assumptions
+  - Rate Limiting, Quotas, and Concurrency Limits
+  - Protecting Resources Against Expensive Queries and Business-Flow Abuse
+  - Responding to Limit Exceedances and Information Disclosed to Callers
+  - Replay Protection for Sensitive Operations Requiring Origin Verification
+  - Splitting Security Responsibilities Between Gateways and Business Services
+- level1: Idempotency, Concurrency, and Consistency
+  level2:
+  - Distinguishing Semantic Idempotency from Returning Identical Responses
+  - Risk of Duplicate Creation When Retrying After an Ambiguous Failure
+  - Designing Idempotency Keys Scoped by Caller and Operation
+  - Storing Results, Retention Periods, and Handling Same Key with Different Payloads
+  - Handling Concurrent Requests Sharing the Same Idempotency Key
+  - Distinguishing API-Level Deduplication from Business-Level Deduplication
+  - Recognizing Lost Updates When Multiple Clients Modify the Same Resource
+  - Optimistic Concurrency with Resource Versions, ETag, and If-Match
+  - Responding to Conflicts and Guiding Callers to Re-Read or Merge Changes
+  - Considering Atomicity Scope for Single Requests and Multi-Resource Operations
+  - Immediate Consistency, Eventual Consistency, and Read-Your-Writes Expectations
+  - Designing Verifiable Business Invariants at the API Boundary
+- level1: Reliability and Behavior Under Failure
+  level2:
+  - Establishing Time Budgets for Connections, Processing, and Overall Operations
+  - Propagating Deadlines Across Chains of Dependent Calls
+  - Determining Retryable Errors by Method and Business Semantics
+  - Designing Bounded Retries with Exponential Backoff and Jitter
+  - Respecting Retry-After and Backpressure Signals from Providers
+  - Avoiding Traffic Amplification from Multi-Layer Retries
+  - Circuit Breakers, Bulkheads, and Concurrency Limits at the Conceptual Level
+  - Distinguishing Valid Fallbacks from Returning Misleading Data
+  - Designing Graceful Degradation When an Integration Capability Is Unavailable
+  - Task Cancellation, Disconnections, and Ongoing Server-Side Execution
+  - Reconciling State After Timeouts and Indeterminate Outcomes
+  - Publishing Service Limits and Failure Behaviors Callers Must Prepare For
+- level1: Long-Running Tasks, Asynchronous Workflows, and Webhooks
+  level2:
+  - Identifying Tasks Unsuitable for a Synchronous Response
+  - Designing Task Acceptance with 202 and Progress-Tracking Resources
+  - Pending, Processing, Succeeded, Failed, and Canceled States
+  - Progress Polling with Intervals, Timeouts, and Final Results
+  - Contracts for Task Cancellation, Expiration, and Result Retrieval
+  - Designing Webhook Subscriptions, Callback URLs, and Registration Lifecycles
+  - Notification Structure with Event IDs, Timestamps, and Versions
+  - Verifying Webhook Origins with Signatures and Replay Checks
+  - Acknowledgment Responses, Slow Processing, and Notification Retries
+  - Duplicate, Out-of-Order, and Late-Arriving Webhook Notifications
+  - Distinguishing Receipt Acknowledgment from Business Processing Completion
+  - Replay Mechanisms, Reconciliation Queries, and Recovery for Missed Notifications
+- level1: Performance, Caching, and Resource Utilization
+  level2:
+  - Distinguishing Latency, Throughput, Bandwidth, and Per-Call Cost
+  - Evaluating Payload Size and Data Serialization Overhead
+  - Reducing Round Trips Through Task-Oriented Design and Appropriate Granularity
+  - Weighing Request Batching Against Payload Limits and Error-Handling Complexity
+  - Compression, Large Data Transfers, and Resource Trade-Offs
+  - Distinguishing Client, Proxy, CDN, and Service Caches
+  - Cache-Control Policies and the Difference Between no-cache and no-store
+  - ETag, Last-Modified, and Conditional Requests for Data Reads
+  - Cache Keys, Query Parameters, and the Role of Vary
+  - Caching Personal Data and the Boundary Between Shared and Private Caches
+  - Data Freshness, Time-to-Live, and Cache Invalidation Strategies
+  - Measuring Performance by Percentiles and Testing APIs Under Representative Load
+- level1: Contract Evolution, Versioning, and Compatibility
+  level2:
+  - Distinguishing Syntactic, Semantic, and Behavioral Compatibility
+  - Evaluating Changes from Each Consumer Type's Perspective
+  - Adding Fields and Endpoints and the Limits of Safe-Change Assumptions
+  - Removing, Renaming, Changing Types, and Tightening Constraints on Exchanged Data
+  - Changing Enums, Default Values, and Null-Handling Rules
+  - Changing Status Codes, Error Codes, Ordering, and Pagination
+  - Distinguishing Contract Versions, Implementation Versions, and Data Versions
+  - Weighing Versioning in URLs, Headers, and Media Types
+  - Designing Controlled Extensibility and Expectations for Unknown Fields
+  - Running Parallel Versions and Supporting Gradual Caller Migration
+  - Announcing Deprecation, Migration Timelines, and Usage Tracking Channels
+  - Assessing Impact on SDKs, Generated Code, and Long-Lived Clients
+  - Creating a Contract Change Checklist Before Every Release
+- level1: Specifications and Documentation for Integration
+  level2:
+  - Roles of Machine-Readable Specifications and Human-Oriented Guides
+  - Comparing Design-First and Code-First Approaches
+  - Describing Paths, Operations, Parameters, Requests, and Responses with OpenAPI
+  - Reusing Schemas, Responses, and Security Schemes in Specifications
+  - Documenting Business Rules Beyond Schema Expressiveness
+  - Writing Examples for Success, Errors, Boundary Data, and Multi-Step Flows
+  - Getting Started Guides for Authentication, Test Environments, and First Calls
+  - Documenting Limits, Pagination, Retries, Idempotency, and Compatibility
+  - Managing Changelogs, Migration Guides, and Support Contacts
+  - Mock Servers, Generated SDKs, and Limits of Spec-Driven Tooling
+  - Syncing Documentation with Actual Behavior and Controlling Contract Drift
+- level1: Contract Testing and Design Quality Evaluation
+  level2:
+  - Distinguishing Unit, Integration, Contract, and End-to-End Testing
+  - Building a Test Matrix by Operation and Committed Behavior
+  - Validating Requests and Responses Against Contract Schemas
+  - Testing Happy Paths, Boundary Data, and Invalid Requests
+  - Testing Authentication, Authorization, Cross-Resource, and Cross-Tenant Access
+  - Testing Methods, Status Codes, Headers, and Content Negotiation
+  - Testing Network Errors, Timeouts, Retries, and Indeterminate Outcomes
+  - Testing Idempotency, Update Contention, and Concurrent Requests
+  - Testing Pagination Under Changing Data and Caching Under Varying Access Rights
+  - Consumer-Driven Contracts and Verifying Consumer Expectations
+  - Detecting Breaking Changes Before Release
+  - Using Sandbox Environments and Sample Data to Validate Real Integration Flows
+- level1: API Observability and Operations
+  level2:
+  - Distinguishing Logs, Metrics, Traces, and Audit Data
+  - Tracking Success Rates, Error Rates, Latency, and Resource Utilization
+  - Categorizing Errors by Endpoint, Caller, and Actionable Root Cause
+  - Correlation IDs and Trace Context Across Multiple Systems
+  - Structured Logging with Sensitive-Data Limits and Size Caps
+  - Controlling Metric Cardinality When Using Resource and Caller Identifiers
+  - Distinguishing Process Liveness, Readiness, and Business Serviceability
+  - Monitoring Old Version Usage, Quotas, and Low-Activity Integrations
+  - Defining SLIs and SLOs That Reflect Consumer Experience
+  - Designing Alerts and Diagnostic Context for Integration Incident Response
+  - Verifying Contracts During Staged Rollouts and Rollbacks
+- level1: Designing APIs Across Multi-System Boundaries
+  level2:
+  - Reducing Coupling with Exchange Data Models Independent of Storage Schemas
+  - Translation Layers Between External Contracts and Internal Domain Models
+  - Weighing Composite APIs Against Multi-Service Backend Dependencies
+  - Clarifying Responsibilities of API Gateways, BFFs, and Business Services
+  - Designing Around Providers with Constraints or Divergent Contracts
+  - Preventing Single-Dependency Failures from Degrading the Entire Experience
+  - Designing Multi-Step Workflows with Observable Intermediate States
+  - Compensation and Business Recovery Without Cross-System Distributed Transactions
+  - Contract Ownership and Coordinating Changes Across Teams
+  - Recording Design Decisions Alongside Assumptions and Trade-Offs
+- level1: Capstone Scenarios and API Contract Review
+  level2:
+  - Analyzing Requirements and Designing a Resource Catalog Management Contract
+  - Designing Order Creation with Deduplication and State Conflict Handling
+  - Designing a Query API with Filtering, Pagination, and Result Limits
+  - Designing Conditional Updates for Concurrent Multi-Party Edits
+  - Designing a Long-Running Data Export Workflow with Progress and Download Results
+  - Designing Webhooks with Origin Verification and Missed-Notification Recovery
+  - Planning a Version Migration While Keeping Existing Integrations Operational
+  - Analyzing Timeout Incidents to Decide Between Retry, Reconciliation, or Compensation
+  - Reviewing a Contract for Security, Reliability, Performance, and Compatibility
+  - Finalizing Specifications, Examples, and Test Criteria for Integration Handoff

@@ -1,292 +1,292 @@
 menu:
-- level1: Tổng quan
+- level1: Overview
   level2:
-  - Circuit Breaker là gì và ngăn lỗi lan truyền như thế nào
-  - Phụ thuộc từ xa, lỗi từng phần và hiệu ứng sụp đổ dây chuyền
-  - Thất bại nhanh và duy trì khả năng phục vụ khi hệ thống phụ thuộc lỗi
-  - 'Các khái niệm: lời gọi, lỗi, ngưỡng, trạng thái và phương án dự phòng'
-  - Phân biệt Circuit Breaker, timeout, retry, Bulkhead và Rate Limiter
-  - Vai trò của Spring Cloud CircuitBreaker và thư viện hiện thực
-  - Khi nào cần ngắt mạch và khi nào nên trả lỗi trực tiếp
-  - Kiến thức nền và trình tự học từ một lời gọi đến hệ thống nhiều dịch vụ
-- level1: Mô hình trạng thái
+  - What a Circuit Breaker Is and How It Prevents Cascading Failures
+  - Remote Dependencies, Partial Failures, and Cascading Collapse
+  - Failing Fast and Preserving Service Availability During Dependency Outages
+  - 'Core Concepts: Calls, Failures, Thresholds, States, and Fallbacks'
+  - Distinguishing Circuit Breaker, Timeout, Retry, Bulkhead, and Rate Limiter
+  - Role of Spring Cloud CircuitBreaker and Implementation Libraries
+  - When to Trip a Circuit vs. Return Errors Directly
+  - Prerequisites and Learning Path from Single Calls to Multi-Service Systems
+- level1: State Model
   level2:
-  - 'CLOSED: cho phép lời gọi và ghi nhận kết quả'
-  - 'OPEN: từ chối lời gọi và lỗi CallNotPermittedException'
-  - 'HALF_OPEN: cho phép một số lời gọi thăm dò phục hồi'
-  - Điều kiện chuyển từ CLOSED sang OPEN
-  - Thời gian chờ trước khi thử phục hồi
-  - Giới hạn lời gọi và điều kiện kết thúc HALF_OPEN
-  - Chuyển trạng thái tự động so với chuyển khi có lời gọi mới
-  - FORCED_OPEN, DISABLED và METRICS_ONLY trong Resilience4j
-  - Trạng thái cục bộ trong từng tiến trình và ảnh hưởng khi khởi động lại
-- level1: Cửa sổ thống kê
+  - 'CLOSED: Allowing Calls and Recording Outcomes'
+  - 'OPEN: Rejecting Calls and Throwing CallNotPermittedException'
+  - 'HALF_OPEN: Permitting Probe Calls for Recovery'
+  - Transition Conditions from CLOSED to OPEN
+  - Wait Duration Before Attempting Recovery
+  - Permitted Call Limits and Exit Conditions in HALF_OPEN
+  - Automatic State Transitions vs. Transitions Triggered by New Calls
+  - FORCED_OPEN, DISABLED, and METRICS_ONLY in Resilience4j
+  - Per-Process Local State and Impact of Instance Restarts
+- level1: Sliding Window Metrics
   level2:
-  - Cửa sổ theo số lời gọi và theo khoảng thời gian
-  - slidingWindowSize và lượng dữ liệu được lưu
-  - minimumNumberOfCalls và thời điểm đủ mẫu để đánh giá
-  - Tính failureRateThreshold từ các lời gọi được ghi nhận
-  - slowCallDurationThreshold và phân loại lời gọi chậm
-  - slowCallRateThreshold khác ngưỡng tỷ lệ lỗi
-  - Lời gọi vừa chậm vừa lỗi được ghi nhận như thế nào
-  - Mẫu thống kê trong HALF_OPEN khác cửa sổ ở CLOSED
-  - Cửa sổ thống kê không phải giới hạn số lời gọi đồng thời
-- level1: Chuẩn bị môi trường
+  - Count-Based vs. Time-Based Sliding Windows
+  - slidingWindowSize and Retained Measurement Volume
+  - minimumNumberOfCalls and When Evaluation Has Enough Samples
+  - Calculating failureRateThreshold from Recorded Calls
+  - slowCallDurationThreshold and Classifying Slow Calls
+  - How slowCallRateThreshold Differs from Failure Rate Thresholds
+  - How Calls That Are Both Slow and Failed Are Recorded
+  - HALF_OPEN Sample Windows vs. CLOSED Sliding Windows
+  - Why a Sliding Window Is Not a Concurrency Limit
+- level1: Environment Setup
   level2:
-  - Chọn Java, Spring Boot và Spring Cloud Release Train tương thích
-  - Quản lý phiên bản bằng Spring Cloud BOM trong Maven hoặc Gradle
-  - Chọn starter Resilience4j cho ứng dụng blocking hoặc reactive
-  - Phân biệt starter Spring Cloud với starter Resilience4j trực tiếp
-  - Chuẩn bị ứng dụng gọi và dịch vụ có thể chủ động gây lỗi
-  - Thêm Actuator, Micrometer và phụ thuộc cần cho từng thí nghiệm
-  - Kiểm tra classpath, tự cấu hình và hiện thực CircuitBreakerFactory
-  - Tổ chức profile và cấu hình để tái lập hành vi
-- level1: API chung
+  - Choosing Compatible Java, Spring Boot, and Spring Cloud Release Trains
+  - Managing Versions with the Spring Cloud BOM in Maven or Gradle
+  - Selecting the Resilience4j Starter for Blocking or Reactive Apps
+  - Spring Cloud Starter vs. Direct Resilience4j Starter
+  - Preparing a Caller Application and a Fault-Injectable Dependency
+  - Adding Actuator, Micrometer, and Dependencies for Experiments
+  - Verifying Classpath, Auto-Configuration, and CircuitBreakerFactory Implementations
+  - Organizing Profiles and Configuration for Reproducible Behavior
+- level1: Common Abstraction API
   level2:
-  - Hợp đồng CircuitBreakerFactory và CircuitBreaker
-  - Tạo bộ ngắt mạch bằng ID ổn định
-  - Thực thi Supplier bằng run và đọc kết quả
-  - Truyền hàm fallback nhận Throwable
-  - ReactiveCircuitBreakerFactory và ReactiveCircuitBreaker
-  - Trang trí Mono hoặc Flux qua API chung
-  - Phạm vi cấu hình có thể dùng chung giữa các hiện thực
-  - Tính năng đặc thù cần truy cập API của nhà cung cấp
-- level1: Tích hợp Resilience4j
+  - CircuitBreakerFactory and CircuitBreaker Contracts
+  - Creating Circuit Breakers with Stable IDs
+  - Executing a Supplier with run and Reading Results
+  - Providing a Fallback Function Accepting Throwable
+  - ReactiveCircuitBreakerFactory and ReactiveCircuitBreaker
+  - Decorating Mono or Flux Through the Common API
+  - Configuration Scope Portable Across Implementations
+  - Provider-Specific Features Requiring Underlying API Access
+- level1: Resilience4j Integration
   level2:
-  - Resilience4JCircuitBreakerFactory và các thành phần được phối hợp
-  - ReactiveResilience4JCircuitBreakerFactory trong ứng dụng WebFlux
-  - Cấu hình mặc định bằng Customizer và configureDefault
-  - Cấu hình riêng theo ID bằng configure
-  - Kết hợp CircuitBreakerConfig với TimeLimiterConfig
-  - Customizer sau khi tạo bộ ngắt mạch và bộ lắng nghe sự kiện
-  - Tùy chỉnh ExecutorService và vòng đời tài nguyên
-  - Phân biệt lớp bao Spring Cloud với CircuitBreaker gốc của Resilience4j
-- level1: Cấu hình
+  - Resilience4JCircuitBreakerFactory and Coordinated Components
+  - ReactiveResilience4JCircuitBreakerFactory in WebFlux Applications
+  - Default Configuration with Customizer and configureDefault
+  - Per-ID Configuration with configure
+  - Combining CircuitBreakerConfig with TimeLimiterConfig
+  - Post-Creation Circuit Breaker Customizers and Event Listeners
+  - Customizing ExecutorService and Resource Lifecycle
+  - Spring Cloud Wrapper vs. Native Resilience4j CircuitBreaker
+- level1: Configuration
   level2:
-  - Tổ chức resilience4j.circuitbreaker.configs và instances
-  - baseConfig và kế thừa cấu hình dùng chung
-  - Ánh xạ factory.create(id, groupName) với cấu hình nhóm
-  - Phân biệt nhóm cấu hình và ID bộ ngắt mạch thực tế
-  - Thứ tự ưu tiên cấu hình thuộc tính so với Java Customizer
-  - Cấu hình Circuit Breaker và TimeLimiter có thể lấy từ nhóm khác nhau
-  - Đặt ngưỡng, thời gian và đơn vị Duration rõ ràng
-  - Cấu hình theo profile và xác minh giá trị đang được áp dụng
-  - Bật hoặc tắt từng tích hợp theo tính năng và phiên bản
-  - Giới hạn cập nhật cấu hình của instance đã tồn tại trong registry
-- level1: Phân loại kết quả
+  - Structuring resilience4j.circuitbreaker.configs and instances
+  - baseConfig and Inheriting Shared Configuration
+  - Mapping factory.create(id, groupName) to Group Configuration
+  - Configuration Group Names vs. Actual Circuit Breaker IDs
+  - Precedence of Property Configuration vs. Java Customizers
+  - Sourcing Circuit Breaker and TimeLimiter Configs from Different Groups
+  - Setting Thresholds, Durations, and Explicit Duration Units
+  - Profile-Specific Configuration and Verifying Effective Values
+  - Enabling or Disabling Integrations by Feature and Version
+  - Constraints on Updating Existing Instances in the Registry
+- level1: Outcome Classification
   level2:
-  - Phân biệt lỗi hạ tầng, quá tải và lỗi nghiệp vụ
-  - recordExceptions, ignoreExceptions và phạm vi ngoại lệ
-  - recordExceptionPredicate và quy tắc phân loại tùy chỉnh
-  - Phân biệt ngoại lệ bị bỏ qua với lời gọi được tính thành công
-  - Đánh giá kết quả trả về bằng predicate khi phiên bản hỗ trợ
-  - Chuyển HTTP status thành lỗi trước khi Circuit Breaker ghi nhận
-  - Xử lý timeout, kết nối bị từ chối và lỗi phân giải tên
-  - Phân biệt lỗi khi đang thực thi với lời gọi bị từ chối ngay
-  - Đối chiếu tỷ lệ lỗi của bộ ngắt mạch với kết quả fallback
-- level1: Lời gọi đồng bộ
+  - Distinguishing Infrastructure Errors, Overload, and Business Errors
+  - recordExceptions, ignoreExceptions, and Exception Scope
+  - recordExceptionPredicate and Custom Classification Rules
+  - Ignored Exceptions vs. Calls Counted as Successful
+  - Evaluating Return Results with a Predicate When Supported
+  - Translating HTTP Status Codes into Errors Before Recording
+  - Handling Timeouts, Connection Refusals, and DNS Resolution Errors
+  - Execution Failures vs. Immediately Rejected Calls
+  - Correlating Circuit Breaker Failure Rates with Fallback Results
+- level1: Synchronous Calls
   level2:
-  - Bao lời gọi RestClient hoặc RestTemplate bằng factory.run
-  - Đặt ranh giới ngắt mạch quanh đúng thao tác từ xa
-  - Phân biệt lỗi tạo yêu cầu với lỗi nhận phản hồi
-  - Truyền tham số và ánh xạ kết quả mà không tạo ID theo từng yêu cầu
-  - Xử lý exception wrapper và xác định nguyên nhân gốc
-  - Luồng thực thi khi có TimeLimiter hoặc thread-pool Bulkhead
-  - Bảo toàn ngữ cảnh log, tracing và thông tin xác thực
-  - Kiểm chứng rằng OPEN không gọi lại hệ thống phụ thuộc
-- level1: Luồng reactive
+  - Wrapping RestClient or RestTemplate Calls with factory.run
+  - Placing Circuit Breaker Boundaries Around Remote Operations
+  - Request Construction Errors vs. Response Retrieval Errors
+  - Passing Parameters and Mapping Results Without Per-Request IDs
+  - Handling Exception Wrappers and Identifying Root Causes
+  - Execution Flow with TimeLimiter or Thread-Pool Bulkhead
+  - Preserving Logging, Tracing, and Security Context
+  - Verifying That OPEN Calls Do Not Invoke the Downstream Dependency
+- level1: Reactive Streams
   level2:
-  - Đánh giá lười và thời điểm đăng ký thực thi Mono hoặc Flux
-  - Bao WebClient bằng ReactiveCircuitBreakerFactory
-  - Đơn vị ghi nhận của một subscription so với từng phần tử Flux
-  - Đặt ranh giới bao bên ngoài Publisher chứa lời gọi thật
-  - Lỗi phát sinh trước khi tạo Publisher và lỗi phát trên luồng
-  - Ảnh hưởng của nhiều subscription tới số lần gọi và thống kê
-  - Thứ tự onErrorResume, retryWhen, timeout và Circuit Breaker
-  - Hủy subscription và giới hạn hủy tác vụ phía hệ thống phụ thuộc
-  - Reactor Context khác ThreadLocal khi chuyển luồng
-  - Tránh block trên event loop và chọn scheduler cho tác vụ blocking
-- level1: Phương án dự phòng
+  - Lazy Evaluation and Subscription Timing for Mono or Flux
+  - Wrapping WebClient with ReactiveCircuitBreakerFactory
+  - Recording Unit per Subscription vs. Individual Flux Elements
+  - Wrapping the Outer Publisher Containing the Actual Call
+  - Errors Before Publisher Assembly vs. Signals Emitted on the Stream
+  - Impact of Multiple Subscriptions on Call Counts and Metrics
+  - Ordering onErrorResume, retryWhen, timeout, and Circuit Breaker
+  - Subscription Cancellation and Limits of Downstream Task Cancellation
+  - Reactor Context vs. ThreadLocal Across Thread Switches
+  - Avoiding Event Loop Blocking and Choosing Schedulers for Blocking Work
+- level1: Fallback Strategies
   level2:
-  - Fallback là gì và những tình huống phù hợp
-  - Trả dữ liệu đã lưu với dấu hiệu độ mới rõ ràng
-  - Trả kết quả suy giảm chức năng mà vẫn đúng hợp đồng
-  - Từ chối thao tác quan trọng thay vì tạo kết quả thành công giả
-  - Phân biệt fallback cho lỗi gọi, timeout và mạch đang mở
-  - Tránh fallback gọi lại chính hệ thống đang lỗi
-  - Giới hạn thời gian và bảo vệ tài nguyên của fallback
-  - Xử lý fallback tiếp tục thất bại và giữ nguyên nguyên nhân lỗi
-  - Đo tỷ lệ dùng fallback mà không che mất sự cố thực tế
+  - What a Fallback Is and When It Is Appropriate
+  - Returning Cached Data with Explicit Freshness Indicators
+  - Returning Degraded Responses While Honoring API Contracts
+  - Rejecting Critical Operations Instead of Faking Success
+  - Distinguishing Fallbacks for Call Errors, Timeouts, and Open Circuits
+  - Avoiding Fallbacks That Call the Failing Dependency Again
+  - Limiting Execution Time and Protecting Fallback Resources
+  - Handling Failing Fallbacks and Preserving Root Cause Exceptions
+  - Measuring Fallback Usage Rate Without Masking Real Incidents
 - level1: TimeLimiter
   level2:
-  - Ranh giới giữa ngắt mạch và giới hạn thời gian
-  - timeoutDuration và cancelRunningFuture
-  - Deadline tổng thể khác connect timeout và read timeout
-  - Ngưỡng lời gọi chậm không tự dừng lời gọi đang chạy
-  - Phối hợp TimeLimiter với Future hoặc CompletionStage
-  - Giới hạn interrupt và tác vụ HTTP tiếp tục chạy sau timeout
-  - Giới hạn thời gian trong luồng reactive và xử lý cancellation
-  - Bật hoặc tắt TimeLimiter toàn cục, theo nhóm hoặc instance khi được hỗ trợ
-  - Thiết kế ngân sách thời gian qua nhiều lớp gọi dịch vụ
+  - Boundary Between Circuit Breaking and Time Limiting
+  - timeoutDuration and cancelRunningFuture
+  - Overall Deadline vs. Connect Timeout and Read Timeout
+  - Why Slow Call Thresholds Do Not Stop Running Calls
+  - Combining TimeLimiter with Future or CompletionStage
+  - Interruption Limits and HTTP Tasks Continuing After Timeout
+  - Timeouts in Reactive Streams and Cancellation Handling
+  - Enabling or Disabling TimeLimiter Globally, by Group, or per Instance
+  - Designing Time Budgets Across Multi-Hop Service Calls
 - level1: Bulkhead
   level2:
-  - Cô lập tài nguyên để một phụ thuộc lỗi không chiếm hết năng lực
-  - SemaphoreBulkhead và giới hạn maxConcurrentCalls
-  - ThreadPoolBulkhead, kích thước thread pool và hàng đợi hữu hạn
-  - maxWaitDuration và hành vi khi hết chỗ
-  - Tích hợp tự động khi resilience4j-bulkhead có trên classpath
-  - Chọn mặc định và cấu hình riêng qua BulkheadProvider
-  - 'Bulkhead trong reactive: khả năng hỗ trợ theo phiên bản'
-  - Phân biệt BulkheadFullException với CallNotPermittedException
-  - Đặt giới hạn theo từng phụ thuộc và phối hợp với HTTP connection pool
-- level1: Phối hợp chính sách
+  - Isolating Resources So One Failing Dependency Cannot Exhaust Capacity
+  - SemaphoreBulkhead and maxConcurrentCalls Limits
+  - ThreadPoolBulkhead, Pool Sizing, and Bounded Queues
+  - maxWaitDuration and Behavior When Capacity Is Exhausted
+  - Auto-Integration When resilience4j-bulkhead Is on the Classpath
+  - Configuring Defaults and Per-Instance Settings via BulkheadProvider
+  - Reactive Bulkhead Support Across Versions
+  - BulkheadFullException vs. CallNotPermittedException
+  - Setting Per-Dependency Limits Alongside HTTP Connection Pools
+- level1: Policy Composition
   level2:
-  - Thứ tự bao Circuit Breaker và Retry thay đổi mẫu thống kê
-  - Thử lại lỗi tạm thời và bỏ qua lỗi nghiệp vụ hoặc mạch đang mở
-  - Backoff, jitter và ngân sách số lần thử
-  - Tính lũy đẳng khi thử lại yêu cầu có tác dụng phụ
-  - Phối hợp Retry với timeout tổng thể và timeout từng lần thử
-  - Rate Limiter giới hạn tốc độ khác Bulkhead giới hạn đồng thời
-  - Thứ tự Rate Limiter, Bulkhead, TimeLimiter và Circuit Breaker
-  - Tránh nhiều lớp retry nhân số yêu cầu qua Gateway, client và SDK
-  - Phân biệt bộ đệm HTTP, cache nghiệp vụ và dữ liệu fallback
-  - Vẽ chuỗi thực thi và kiểm chứng thứ tự bằng sự kiện
-- level1: Annotation và AOP
+  - How Circuit Breaker and Retry Nesting Order Changes Metrics
+  - Retrying Transient Failures While Skipping Business or Open-Circuit Errors
+  - Backoff, Jitter, and Retry Budgets
+  - Idempotency When Retrying Operations with Side Effects
+  - Coordinating Retry with Overall and Per-Attempt Timeouts
+  - Rate Limiter Throughput Caps vs. Bulkhead Concurrency Limits
+  - Execution Order of Rate Limiter, Bulkhead, TimeLimiter, and Circuit Breaker
+  - Preventing Multi-Layer Retry Amplification Across Gateway, Client, and SDK
+  - HTTP Caches, Business Caches, and Fallback Data
+  - Diagramming Execution Chains and Verifying Order via Events
+- level1: Annotations and AOP
   level2:
-  - '@CircuitBreaker của Resilience4j khác API Spring Cloud CircuitBreaker'
-  - Phụ thuộc và điều kiện để Spring AOP kích hoạt annotation
-  - Đặt tên instance và liên kết với cấu hình YAML
-  - Chữ ký fallbackMethod và cách chọn theo kiểu ngoại lệ
-  - Giới hạn self-invocation, proxy và phạm vi phương thức
-  - Thứ tự aspect khi kết hợp Retry, Bulkhead và TimeLimiter
-  - Kiểu trả về đồng bộ, bất đồng bộ và reactive
-  - Tránh bao cùng thao tác hai lần qua factory và annotation
+  - Resilience4j @CircuitBreaker vs. the Spring Cloud CircuitBreaker API
+  - Dependencies and Conditions Required for Spring AOP Activation
+  - Naming Instances and Binding to YAML Configuration
+  - fallbackMethod Signatures and Exception-Type Resolution
+  - Self-Invocation, Proxying, and Method Visibility Constraints
+  - Aspect Ordering When Combining Retry, Bulkhead, and TimeLimiter
+  - Synchronous, Asynchronous, and Reactive Return Types
+  - Avoiding Double Wrapping via Both Factory and Annotations
 - level1: OpenFeign
   level2:
-  - Kích hoạt Spring Cloud CircuitBreaker cho Feign client
-  - Quy tắc đặt tên theo client, method và chữ ký
-  - Tùy chỉnh tên bằng CircuitBreakerNameResolver
-  - Ánh xạ tên sinh ra với khóa cấu hình Resilience4j
-  - Khai báo fallback và fallbackFactory để đọc nguyên nhân lỗi
-  - Phạm vi bật nhóm cấu hình và lựa chọn theo từng Feign client
-  - Phối hợp timeout, ErrorDecoder và chính sách retry của Feign
-  - Kiểm chứng ngắt mạch khi dùng Service Discovery và LoadBalancer
+  - Enabling Spring Cloud CircuitBreaker for Feign Clients
+  - Naming Conventions by Client, Method, and Signature
+  - Customizing Names with CircuitBreakerNameResolver
+  - Mapping Generated Names to Resilience4j Configuration Keys
+  - Declaring fallback and fallbackFactory to Inspect Root Causes
+  - Group Configuration Scope and Per-Feign-Client Selection
+  - Coordinating Feign Timeouts, ErrorDecoder, and Retry Policies
+  - Verifying Circuit Breaking with Service Discovery and LoadBalancer
 - level1: Gateway
   level2:
-  - Vai trò của CircuitBreaker filter trên ranh giới Gateway
-  - Chọn tích hợp cho Gateway WebFlux và kiểm tra hỗ trợ theo phiên bản
-  - Khai báo tên bộ ngắt mạch và phạm vi từng route
-  - 'fallbackUri với forward: và xử lý phản hồi dự phòng'
-  - Chuyển HTTP status được chọn thành lỗi để kích hoạt ngắt mạch
-  - Truyền nguyên nhân fallback và tránh lộ chi tiết nội bộ
-  - Ranh giới phối hợp với Retry filter, timeout và LoadBalancer
-- level1: Registry và sự kiện
+  - Role of the CircuitBreaker Filter at the Gateway Boundary
+  - Selecting WebFlux Gateway Integration and Checking Version Support
+  - Declaring Circuit Breaker Names and Per-Route Scope
+  - 'fallbackUri with forward: and Handling Fallback Responses'
+  - Converting Selected HTTP Status Codes into Errors to Trigger Tripping
+  - Propagating Fallback Causes Without Exposing Internal Details
+  - Coordinating Boundaries with Retry Filter, Timeouts, and LoadBalancer
+- level1: Registry and Events
   level2:
-  - CircuitBreakerRegistry và vòng đời các instance có tên
-  - Lấy lại cùng instance so với tạo registry độc lập
-  - Đọc cấu hình, trạng thái và snapshot thống kê
-  - Sự kiện thành công, lỗi, lời gọi chậm và bị từ chối
-  - Lắng nghe chuyển trạng thái và tránh đăng ký listener lặp
-  - Quản lý dung lượng bộ đệm sự kiện và chi phí xử lý
-  - Chuyển trạng thái thủ công, reset và tác động tới thống kê
-  - Mở rộng registry hoặc event consumer mà không chặn đường xử lý chính
-- level1: Các hiện thực khác
+  - CircuitBreakerRegistry and Lifecycle of Named Instances
+  - Reusing the Same Instance vs. Creating Isolated Registries
+  - Reading Configuration, Current State, and Metrics Snapshots
+  - Success, Error, Slow Call, and Rejected Call Events
+  - Listening to State Transitions Without Duplicate Listener Registration
+  - Managing Event Buffer Capacity and Processing Overhead
+  - Manual State Transitions, Reset, and Impact on Metrics
+  - Extending Registries or Event Consumers Without Blocking the Hot Path
+- level1: Alternative Implementations
   level2:
-  - Đối chiếu hiện thực được hỗ trợ trong đúng Spring Cloud Release Train
-  - SpringRetryCircuitBreakerFactory và SpringRetryConfigBuilder
-  - CircuitBreakerRetryPolicy, DefaultRetryState và stateful retry
-  - Tùy chỉnh RetryPolicy, thời gian mở mạch và RetryListener
-  - Phân biệt ngữ nghĩa Spring Retry với cửa sổ tỷ lệ lỗi Resilience4j
-  - 'Spring Framework Retry: điều kiện Spring Framework 7 và phiên bản tương thích'
-  - FrameworkRetryCircuitBreakerFactory và giới hạn ứng dụng reactive
-  - Đánh giá tích hợp Sentinel hoặc hiện thực bên ngoài theo artifact thực tế
-  - Kiểm thử hợp đồng và giới hạn khi đổi nhà cung cấp
-- level1: Quan sát hệ thống
+  - Checking Supported Implementations in Your Spring Cloud Release Train
+  - SpringRetryCircuitBreakerFactory and SpringRetryConfigBuilder
+  - CircuitBreakerRetryPolicy, DefaultRetryState, and Stateful Retry
+  - Customizing RetryPolicy, Open Timeout, and RetryListener
+  - Spring Retry Semantics vs. Resilience4j Failure-Rate Windows
+  - 'Spring Framework Retry: Spring Framework 7 Requirements and Compatibility'
+  - FrameworkRetryCircuitBreakerFactory and Reactive Application Limits
+  - Evaluating Sentinel or External Implementations Against Actual Artifacts
+  - Contract Testing and Constraints When Swapping Providers
+- level1: Observability
   level2:
-  - Tích hợp Actuator, resilience4j-micrometer và hệ thống thu thập số liệu
-  - Đọc số lời gọi thành công, lỗi và bị từ chối
-  - Theo dõi tỷ lệ lỗi, lời gọi chậm và thời gian thực thi
-  - Quan sát trạng thái, số lần chuyển mạch và thời gian giữ OPEN
-  - Phân biệt số liệu tác vụ gốc với số liệu fallback và retry
-  - Health indicator của bộ ngắt mạch và ảnh hưởng tới readiness
-  - Tránh dùng lỗi một phụ thuộc tùy chọn để làm hỏng liveness
-  - Kiểm soát số lượng nhãn và ID trong metrics
-  - Dashboard và cảnh báo dựa trên tác động phục vụ thực tế
-- level1: Thiết kế ranh giới
+  - Integrating Actuator, resilience4j-micrometer, and Metrics Collectors
+  - Reading Succeeded, Failed, and Not-Permitted Call Counts
+  - Tracking Failure Rate, Slow Call Rate, and Execution Duration
+  - Monitoring State, Transition Counts, and Time Spent in OPEN
+  - Separating Primary Operation Metrics from Fallback and Retry Metrics
+  - Circuit Breaker Health Indicators and Readiness Impact
+  - Preventing Optional Dependency Failures from Breaking Liveness
+  - Controlling Tag and Instance ID Cardinality in Metrics
+  - Dashboards and Alerts Based on Real Service Impact
+- level1: Boundary Design
   level2:
-  - Chọn một bộ ngắt mạch theo phụ thuộc hay theo thao tác
-  - Không dùng một ID chung cho các hệ thống độc lập
-  - Cân nhắc tách thao tác đọc, ghi và nhóm độ trễ khác nhau
-  - Quản lý tenant mà không tạo số instance không giới hạn
-  - Trạng thái riêng mỗi replica và hiệu ứng thăm dò đồng loạt
-  - Quan hệ với Service Discovery, cân bằng tải và instance bị lỗi
-  - Đặt ngưỡng phù hợp lưu lượng thấp và lưu lượng cao
-  - Hệ thống nhiều tầng gọi và chiến lược tránh lỗi lan truyền
-  - Giới hạn Circuit Breaker cục bộ so với bảo vệ toàn hệ thống
-- level1: Hiệu năng
+  - Choosing One Circuit Breaker per Dependency vs. per Operation
+  - Avoiding a Shared ID Across Independent Systems
+  - Separating Reads, Writes, and Distinct Latency Profiles
+  - Managing Tenants Without Unbounded Instance Growth
+  - Per-Replica Local State and Synchronized Recovery Probe Spikes
+  - Interaction with Service Discovery, Load Balancing, and Unhealthy Instances
+  - Tuning Thresholds for Low-Traffic vs. High-Traffic Workloads
+  - Multi-Tier Call Chains and Strategies to Prevent Cascading Failures
+  - Limits of Local Circuit Breakers vs. System-Wide Protection
+- level1: Performance
   level2:
-  - Chi phí thống kê theo kích thước cửa sổ và số instance
-  - Tính an toàn luồng và phạm vi đồng bộ hóa của Resilience4j
-  - Năng lực phục vụ, độ trễ và ước lượng số lời gọi đồng thời
-  - Thread pool, hàng đợi và connection pool khi phụ thuộc chậm
-  - Chi phí log sự kiện và metrics trên đường xử lý chính
-  - Đo overhead với tải bình thường, lỗi liên tục và mạch mở
-  - Điều chỉnh ngưỡng bằng số liệu thay vì sao chép cấu hình mẫu
-- level1: Kiểm thử
+  - Metrics Overhead by Window Size and Instance Count
+  - Thread Safety and Synchronization Scope in Resilience4j
+  - Throughput, Latency, and Estimating Concurrent Calls
+  - Thread Pools, Queues, and Connection Pools Under Slow Dependencies
+  - Event Logging and Metrics Cost on the Request Hot Path
+  - Measuring Overhead Under Normal Load, Continuous Errors, and Open Circuits
+  - Tuning Thresholds with Production Metrics Instead of Copying Sample Configs
+- level1: Testing
   level2:
-  - Kiểm thử chuỗi kết quả để xác minh CLOSED chuyển sang OPEN
-  - Kiểm thử minimumNumberOfCalls và trường hợp chưa đủ mẫu
-  - Kiểm thử lời gọi chậm độc lập với lời gọi lỗi
-  - Kiểm thử cửa sổ theo số lượng và theo thời gian
-  - Kiểm thử OPEN không thực thi Supplier hoặc Publisher gốc
-  - Kiểm thử HALF_OPEN phục hồi thành công và mở lại khi lỗi
-  - Kiểm thử recordExceptions, ignoreExceptions và predicate
-  - Kiểm thử fallback, timeout và tác vụ vẫn chạy sau khi hết hạn
-  - Kiểm thử nhiều luồng, Bulkhead đầy và hàng đợi bị từ chối
-  - Dùng StepVerifier cho lỗi, subscription và thời gian trong luồng reactive
-  - Kiểm thử tích hợp bằng HTTP giả lập và registry được cô lập
-- level1: Vận hành
+  - Testing Outcome Sequences to Verify CLOSED-to-OPEN Transitions
+  - Testing minimumNumberOfCalls and Insufficient Sample Cases
+  - Testing Slow Calls Independently of Failed Calls
+  - Testing Count-Based and Time-Based Sliding Windows
+  - Verifying OPEN Does Not Execute the Underlying Supplier or Publisher
+  - Testing HALF_OPEN Successful Recovery and Re-Opening on Failure
+  - Testing recordExceptions, ignoreExceptions, and Predicates
+  - Testing Fallbacks, Timeouts, and Tasks Still Running After Expiration
+  - Testing Concurrency, Full Bulkheads, and Rejected Queue Requests
+  - Using StepVerifier for Errors, Subscriptions, and Virtual Time in Reactive Flows
+  - Integration Testing with Mock HTTP Servers and Isolated Registries
+- level1: Operations
   level2:
-  - Triển khai cấu hình ngắt mạch theo profile và phạm vi dịch vụ
-  - Chạy thử ở chế độ chỉ quan sát khi hiện thực hỗ trợ
-  - Phát hành thử ngưỡng mới trên một nhóm replica
-  - Giám sát tải phục hồi khi nhiều bộ ngắt mạch cùng HALF_OPEN
-  - Quy trình ép OPEN, reset và trả lại chế độ tự động có kiểm soát
-  - Bảo vệ endpoint quản trị và quyền thay đổi cấu hình
-  - Đối chiếu cấu hình mong muốn với instance đang tồn tại
-  - Viết quy trình xử lý sự cố cùng điều kiện xác nhận phục hồi
-- level1: Chẩn đoán sự cố
+  - Deploying Circuit Breaker Configs by Profile and Service Scope
+  - Running Observe-Only Mode When Supported by the Implementation
+  - Canary Rollout of Updated Thresholds on a Subset of Replicas
+  - Monitoring Recovery Load When Multiple Circuit Breakers Enter HALF_OPEN
+  - Controlled Procedures for Forced OPEN, Reset, and Returning to Auto Mode
+  - Securing Management Endpoints and Configuration Change Permissions
+  - Reconciling Intended Configuration Against Live Registry Instances
+  - Writing Incident Runbooks with Explicit Recovery Verification Criteria
+- level1: Troubleshooting
   level2:
-  - Bộ ngắt mạch không mở vì chưa đủ mẫu hoặc cấu hình sai ID
-  - HTTP trả lỗi nhưng vẫn được ghi nhận là thành công
-  - Mạch mở quá sớm do nhiều thao tác dùng chung thống kê
-  - Đã hết thời gian OPEN nhưng chưa có lời gọi thăm dò
-  - HALF_OPEN giữ quá lâu vì lời gọi chưa hoàn tất
-  - Fallback luôn chạy do TimeLimiter mặc định hoặc hàng đợi đầy
-  - Annotation không có hiệu lực vì self-invocation hoặc thiếu AOP
-  - Reactive pipeline không được bao đúng hoặc bị đăng ký nhiều lần
-  - Không có metrics hay health indicator do thiếu phụ thuộc hoặc exposure
-  - Feign hoặc Gateway sinh tên khác khóa cấu hình mong đợi
-  - Mất ngữ cảnh log, tracing hoặc thông tin xác thực khi chuyển thread
-  - Retry nhiều lớp, rò rỉ tác vụ và fallback gây quá tải thứ cấp
-- level1: Chuyển đổi tích hợp
+  - Circuit Breaker Never Opens Due to Insufficient Samples or Wrong ID
+  - HTTP Error Responses Recorded as Successful Calls
+  - Circuit Opens Prematurely Because Multiple Operations Share Metrics
+  - OPEN Duration Elapsed Without Any Recovery Probe Call
+  - Circuit Stays in HALF_OPEN Too Long Due to In-Flight Calls
+  - Fallback Always Runs Due to Default TimeLimiter or Full Queue
+  - Annotations Ignored Due to Self-Invocation or Missing AOP
+  - Reactive Pipeline Improperly Wrapped or Subscribed Multiple Times
+  - Missing Metrics or Health Indicators Due to Dependencies or Exposure
+  - Feign or Gateway Generating Names Different from Expected Config Keys
+  - Lost Logging, Tracing, or Security Context Across Thread Handoffs
+  - Multi-Layer Retries, Task Leaks, and Secondary Overload from Fallbacks
+- level1: Migration and Upgrades
   level2:
-  - Đọc ma trận tương thích trước khi nâng cấp Spring Cloud hoặc Resilience4j
-  - Phân biệt cấu hình Hystrix cũ với Spring Cloud CircuitBreaker
-  - Ánh xạ mục đích timeout, isolation và fallback khi rời Hystrix
-  - Chuyển từ API nhà cung cấp trực tiếp sang abstraction khi phù hợp
-  - Chuyển giữa annotation và factory mà giữ nguyên ranh giới bảo vệ
-  - Kiểm tra thay đổi mặc định của TimeLimiter, Bulkhead và quy tắc đặt tên
-  - Kiểm thử hồi quy số liệu, luồng xử lý và ngữ nghĩa fallback
-- level1: Thực hành tổng hợp
+  - Reading Compatibility Matrices Before Upgrading Spring Cloud or Resilience4j
+  - Legacy Hystrix Configuration vs. Spring Cloud CircuitBreaker
+  - Mapping Timeout, Isolation, and Fallback Intent When Migrating off Hystrix
+  - Migrating from Direct Provider APIs to the Abstraction When Appropriate
+  - Switching Between Annotations and Factory While Preserving Protection Boundaries
+  - Checking Default Changes in TimeLimiter, Bulkhead, and Naming Rules
+  - Regression Testing Metrics, Execution Paths, and Fallback Semantics
+- level1: Capstone Labs
   level2:
-  - Dựng dịch vụ phụ thuộc có chế độ thành công, lỗi và phản hồi chậm
-  - Đo chuỗi CLOSED, OPEN, HALF_OPEN rồi phục hồi
-  - So sánh ngắt mạch theo tỷ lệ lỗi và theo tỷ lệ lời gọi chậm
-  - Bảo vệ lời gọi blocking và luồng WebClient với cùng mục tiêu nghiệp vụ
-  - Thiết kế fallback đọc dữ liệu cũ có thông tin độ mới
-  - Gây timeout rồi chứng minh trạng thái tác vụ thực tế phía phụ thuộc
-  - Cô lập hai phụ thuộc bằng Bulkhead và ID ngắt mạch riêng
-  - Thay thứ tự Retry với Circuit Breaker rồi so sánh thống kê
-  - Tích hợp Feign hoặc Gateway và xác minh cấu hình theo tên
-  - Chạy thử nhiều replica, dựng dashboard và viết báo cáo phục hồi
+  - Building a Mock Dependency with Success, Error, and Slow-Response Modes
+  - Measuring a Full CLOSED, OPEN, HALF_OPEN, and Recovery Sequence
+  - Comparing Failure-Rate vs. Slow-Call-Rate Circuit Tripping
+  - Protecting Blocking Calls and WebClient Streams with the Same Business Goal
+  - Designing a Fallback Serving Cached Data with Freshness Metadata
+  - Triggering a Timeout and Proving Actual Task State on the Dependency Side
+  - Isolating Two Dependencies with Separate Bulkheads and Circuit Breaker IDs
+  - Reordering Retry and Circuit Breaker and Comparing Metrics
+  - Integrating Feign or Gateway and Verifying Name-Based Configuration
+  - Running Multiple Replicas, Building Dashboards, and Writing a Recovery Report

@@ -1,0 +1,281 @@
+menu:
+- level1: Delivery Performance Foundations
+  level2:
+  - Software delivery performance and links between speed, stability, and value
+  - 'Four DORA metrics: deployment frequency, lead time for changes, change failure rate, and recovery time'
+  - Distinguishing delivery performance from individual productivity and team busyness
+  - Distinguishing delivery performance, operational reliability, and business outcomes
+  - Distinguishing code deployments from user-facing feature releases
+  - Reading speed and stability metrics together to avoid skewed optimization
+  - Evaluating metrics in product, architecture, and compliance contexts
+  - Cycle of measuring, forming hypotheses, improving, and verifying results
+- level1: Measurement Scope and Conventions
+  level2:
+  - Choosing measurement units by service, product, team, and value stream
+  - Defining production environments and change boundaries affecting users
+  - Standardizing definitions of change, deployment, change failure, and recovery
+  - Specifying start and end timestamps for each metric
+  - Defining calculations for calendar days, business hours, time zones, and maintenance windows
+  - Defining scope for application code, configuration, infrastructure, and data changes
+  - Building a metric dictionary with formulas, units, sources, and exclusion rules
+  - Versioning metric definitions to maintain comparability over time
+- level1: Delivery Event Model
+  level2:
+  - Modeling commits, pull requests, builds, artifacts, deployments, and incidents
+  - Designing stable identifiers for services, environments, versions, and events
+  - Linking commits to artifacts and deployments via build provenance metadata
+  - Representing many commits in one deployment and many services in one release
+  - Linking deployments to incidents, rollbacks, and patches with evidence
+  - Distinguishing event occurrence time from system ingestion time
+  - Designing states, outcomes, and transitions of the deployment lifecycle
+  - Handling duplicate, late-arriving, out-of-order, and retroactively updated events
+- level1: Measurement Data Architecture
+  level2:
+  - Designing data flows from source systems to event stores, metric models, and dashboards
+  - Choosing webhooks, periodic API polling, or hybrid collection by source traits
+  - Organizing raw data, normalized data, and traceable aggregate tables
+  - Designing fact event tables and dimension tables for services, teams, and environments
+  - Building joins across commits, deployments, and incidents to compute DORA metrics
+  - Choosing batch or near-real-time computation for target latency needs
+  - Designing backfills, historical recomputation, and schema evolution handling
+  - Balancing storage costs, retention periods, and analytical granularity
+- level1: Git Data Collection
+  level2:
+  - Collecting commits, branches, tags, pull requests, and merge histories
+  - Distinguishing author timestamps, commit timestamps, and merge timestamps
+  - Mapping repositories and source paths to services in monorepos
+  - Handling squash merges, rebases, and cherry-picks when tracing changes
+  - Identifying new commit sets introduced between two deployed versions
+  - Measuring review wait time, review duration, and merge wait time
+  - Identifying automated changes, dependency updates, and non-production commits
+  - Reconciling missing or rewritten Git history without distorting metrics
+- level1: CI/CD Data Collection
+  level2:
+  - Collecting pipeline runs, jobs, statuses, durations, and target environments
+  - Distinguishing successful builds, successful deployments, and successful releases
+  - Attaching commit SHAs, artifact digests, and deployment IDs across pipelines
+  - Recording queue time, execution time, approval time, and deployment wait time
+  - Detecting reruns, retries, canceled jobs, and no-op deployments
+  - Normalizing events across multiple CI/CD tools and manual deployment workflows
+  - Enriching event data for canary, blue-green, and progressive rollouts
+  - Verifying production deployment completeness against live runtime state
+- level1: Operations and Incident Data
+  level2:
+  - Collecting incidents from on-call paging, incident management, and customer support systems
+  - Combining logs, metrics, traces, and deployment markers to investigate impact
+  - Recording impact start, detection, mitigation, and recovery timestamps
+  - Determining severity levels and affected user or service scope
+  - Using SLIs, SLOs, and business signals to verify service recovery
+  - Confirming change-to-incident relationships through investigation or postmortems
+  - Recording rollbacks, roll-forwards, feature flag toggles, and manual interventions
+  - Managing concurrent incidents, reopened incidents, and non-deployment incidents
+- level1: Data Quality
+  level2:
+  - Assessing data completeness, accuracy, consistency, and timeliness
+  - Detecting deployments missing commits, unlinked incidents, and unmapped services
+  - Normalizing time zones, checking clock skew, and detecting negative durations
+  - Deduplicating via source identifiers and ensuring idempotent ingestion
+  - Distinguishing zero values, missing data, and undefined metrics
+  - Spot-checking samples across Git, CI/CD, operational systems, and dashboards
+  - Tracking data coverage and flagging low-confidence metrics
+  - Handling shifts caused by tool changes, team reorganizations, or metric redefinitions
+- level1: Deployment Frequency
+  level2:
+  - Defining Deployment Frequency and valid production deployment units
+  - Calculating deployment counts per day, week, or agreed observation period
+  - Distinguishing deployment counts, deployment days, and intervals between deployments
+  - Counting rules for successful, failed, rollback, and hotfix deployments per the metric dictionary
+  - Avoiding double-counting across pods, hosts, regions, or rollout steps of one deployment
+  - Interpreting zero-deployment periods, change freezes, and product seasonality
+  - Aggregating frequency across services while preserving scale and context differences
+  - Reading deployment frequency alongside batch size, change failure rate, and release demand
+- level1: Lead Time for Changes
+  level2:
+  - Defining Lead Time for Changes vs. idea-to-value lead time
+  - Calculating duration from standardized commit timestamp to successful production run
+  - Matching each commit to the first production deployment containing that change
+  - Handling single deployments containing multiple commits with different wait times
+  - Breaking down coding, review, testing, approval, and release wait times
+  - Reading medians, high percentiles, and distributions to spot slow change cohorts
+  - Handling undeployed changes, canceled changes, and incomplete observation windows
+  - Analyzing lag between code deployment and enabling features for users
+- level1: Change Failure Rate
+  level2:
+  - Defining Change Failure Rate and criteria for changes requiring remediation
+  - Calculating failed deployments over total eligible deployments within the same scope
+  - Defining failure detection windows and incident-to-deployment attribution rules
+  - Identifying rollbacks, hotfixes, and service degradations meeting failure criteria
+  - Distinguishing production failures from pipeline failures caught before user impact
+  - Handling one deployment causing multiple incidents and one incident spanning multiple deployments
+  - Interpreting small denominators, zero-deployment periods, and late-detected failures
+  - Analyzing failure rates alongside impact severity rather than treating all failures equally
+- level1: Failed Deployment Recovery Time
+  level2:
+  - Defining failed deployment recovery time vs. overall incident MTTR
+  - Standardizing start timestamps by impact or failed deployment and recovery confirmation milestones
+  - Computing per-incident durations and aggregating with appropriate statistics
+  - Breaking down detection, mobilization, diagnosis, remediation, and verification times
+  - Distinguishing impact mitigation, service restoration, and root-cause fixes
+  - Measuring recovery via rollback, roll-forward, failover, and feature toggles
+  - Handling open incidents, recurrences, partial recovery, and multi-service dependencies
+  - Reading recovery time percentiles by severity and on-call hours
+- level1: Deployment Contexts
+  level2:
+  - Measuring consistently across manual, scheduled, and continuous deployments
+  - Defining deployment boundaries for progressive canary or blue-green traffic shifts
+  - Tracking multi-region and multi-cluster rollouts without inflating deployment counts
+  - Separating code deployments from feature flag activation and experiments
+  - Measuring independent services in monorepos and coordinated multi-service releases
+  - Handling mobile apps, packaged software, and user distribution lag
+  - Including infrastructure, config, and data migrations under explicit conventions
+  - Preserving comparability during architecture migrations or release strategy changes
+- level1: Statistics and Measurement Windows
+  level2:
+  - Choosing fixed periods vs. rolling windows aligned with product release cadence
+  - Distinguishing observation units across commits, deployments, incidents, and services
+  - Using means, medians, and percentiles suited to skewed distributions
+  - Displaying sample sizes and uncertainty intervals when comparing periods
+  - Aggregating rates from numerators and denominators instead of averaging ratios
+  - Detecting outliers and investigating root causes before excluding data
+  - Adjusting interpretation for seasonality, holidays, and workload shifts
+  - Recognizing sampling bias, right-censored data, and aggregation paradoxes
+- level1: Baselines and Targets
+  level2:
+  - Establishing baselines from periods with stable and sufficiently complete data
+  - Segmenting baselines by service, change type, and risk level
+  - Translating delivery bottlenecks into time-bound targets with success criteria
+  - Setting speed targets paired with error-rate and reliability guardrails
+  - Linking improvement targets to SLOs, error budgets, and product needs
+  - Using contextual benchmarks and checking definition versions before comparing
+  - Evaluating a system's own progress over time before comparing across teams
+  - Recalibrating targets after major architecture, scope, or staffing changes
+- level1: Value Stream Mapping
+  level2:
+  - Defining value stream boundaries from request to value and locating DORA metrics
+  - Mapping development, review, testing, approval, deployment, and feedback steps
+  - Measuring active processing time and wait time at each stage
+  - Marking handoffs, rework loops, and cross-team dependencies
+  - Combining event telemetry with practitioner interviews to validate maps
+  - Calculating flow efficiency and identifying non-value-adding wait time
+  - Building current-state and target-state maps with measurable goals
+  - Prioritizing improvement opportunities by end-to-end impact and effort
+- level1: Bottlenecks and Work in Progress
+  level2:
+  - Distinguishing capacity bottlenecks, queues, dependencies, and demand variability
+  - Tracking WIP, work item age, and cycle time across workflow states
+  - Applying Little's Law under stability assumptions and consistent units
+  - Analyzing impacts of large change batches and batch-based releases
+  - Identifying review overload, shared test environment contention, and approval gates
+  - Assessing effects of context switching, urgent interrupts, and rework
+  - Testing WIP limits, smaller batch sizes, and capacity balancing at bottlenecks
+  - Checking for shifting bottlenecks and end-to-end flow impact after changes
+- level1: Root Cause Analysis
+  level2:
+  - Formulating analytical questions from metric signals instead of guessing causes
+  - Slicing data by service, change type, pipeline, and time window
+  - Correlating metric shifts with tool, process, and organizational changes
+  - Distinguishing correlation from causation when evaluating engineering practices
+  - Running Pareto analysis on failure causes, wait times, and rework activities
+  - Combining event traces, incident postmortems, and team feedback
+  - Building hypothesis trees and identifying missing data needed for validation
+  - Estimating impact, confidence, and cost to rank issues for action
+- level1: Delivery Performance Dashboards
+  level2:
+  - Designing dashboards for engineering, operations, and leadership needs
+  - Presenting all four DORA metrics alongside trends, sample sizes, and scope
+  - Displaying lead time and recovery time distributions next to summary figures
+  - Adding diagnostic metrics for queues, batch sizes, and pipeline durations
+  - Enabling drill-downs from aggregates to source deployments, commits, and incidents
+  - Configuring service, environment, team, and time filters with clear defaults
+  - Annotating definition changes, data gaps, and data freshness
+  - Avoiding individual leaderboards, arbitrary status colors, and misleading charts
+- level1: Reporting and Alerting
+  level2:
+  - Establishing metric review cadences in team ceremonies and improvement reviews
+  - Writing reports stating trends, evidence, context, and next actions
+  - Distinguishing real-time operational incident alerts from delivery trend signals
+  - Choosing alert conditions based on baselines, sample sizes, and sustained shifts
+  - Monitoring stale ingestion, broken data sources, and coverage drops
+  - Assigning alert owners, investigation guides, and response timeframes
+  - Reducing noise through alert grouping and data quality checks before concluding
+  - Tracking improvement decisions, validation results, and plan adjustments
+- level1: Accelerating Change Flow
+  level2:
+  - Splitting changes to reduce wait time, review effort, and integration risk
+  - Shortening branch lifetimes and integrating frequently as product conditions allow
+  - Improving code reviews with WIP limits, clear ownership, and timely feedback
+  - Decoupling deployment from release with lifecycle-managed feature flags
+  - Reducing handoffs and dependencies via service ownership and self-service tooling
+  - Replacing blanket approvals with risk-proportionate checks backed by automated evidence
+  - Reducing release coupling through compatible interfaces and independently deployable changes
+  - Verifying lead time and frequency gains while watching failure rate and recovery
+- level1: Pipeline Optimization
+  level2:
+  - Analyzing the pipeline critical path from queue wait to deployment
+  - Optimizing runner capacity, caching, and artifact reuse with correctness safeguards
+  - Parallelizing and splitting test suites by execution duration and risk
+  - Addressing flaky tests to cut reruns and improve feedback reliability
+  - Shifting fast checks earlier while keeping protective checks for high-risk changes
+  - Standardizing environments and dependencies to reduce test-to-production drift
+  - Automating deployments, policy-based approvals, and release evidence capture
+  - Measuring optimization gains via wait time, pipeline duration, and end-to-end lead time
+- level1: Reducing Change Failures
+  level2:
+  - Building risk-based testing strategies targeting common failure modes
+  - Validating contracts, backward compatibility, and data migrations before rollout
+  - Limiting blast radius with canary, blue-green, and controlled traffic ramping
+  - Defining health signals and rollout halt criteria based on user impact
+  - Applying feature flags, resource limits, and fault isolation suited to each service
+  - Controlling configs, secrets, and infrastructure changes with traceable workflows
+  - Turning postmortem lessons into tests, policies, and design improvements
+  - Weighing failure rate reductions against verification cost and residual impact
+- level1: Shortening Recovery Time
+  level2:
+  - Improving detection with SLIs, actionable alerts, and deployment markers
+  - Preparing on-call rotations, incident roles, and escalation paths
+  - Writing runbooks tied to symptoms, verification steps, and remediation options
+  - Designing safe rollbacks for applications, configuration, and data changes
+  - Using roll-forwards, feature disabling, or failover when rollback does not fit
+  - Running failure and recovery drills to verify tools, permissions, and coordination
+  - Confirming recovery via user-facing signals and watching for recurrence risks
+  - Tracking stage-by-stage recovery times to target the largest delays first
+- level1: Improvement Experiments
+  level2:
+  - Writing improvement hypotheses specifying interventions, expected mechanisms, and outcome metrics
+  - Selecting primary metrics, guardrail metrics, and observation windows before testing
+  - Choosing pilot teams or services with sufficient data and bounded impact
+  - Comparing before-and-after outcomes against reference groups when practical
+  - Recording concurrent changes and confounding factors during evaluation periods
+  - Evaluating improvement magnitude, uncertainty, and practical significance
+  - Deciding whether to scale, adjust, or stop based on gathered evidence
+  - Monitoring after broad rollout to catch regressions and hidden costs
+- level1: Metric Governance
+  level2:
+  - Assigning data owners, metric owners, and accountability for interpreting results
+  - Managing the metric dictionary and approving definition changes with version history
+  - Enforcing role-based access control and minimizing personal data exposure
+  - Securing data source credentials and auditing access logs
+  - Avoiding individual performance scoring or context-free metric quotas
+  - Spotting gaming behaviors like artificial deployment splitting, underreported failures, and delayed incident closure
+  - Fostering a learning culture through blameless postmortems and evidence-based reviews
+  - Auditing measurement reliability and reviewing ongoing metric usefulness periodically
+- level1: Adoption Roadmap
+  level2:
+  - Assessing business goals, delivery pain points, and data maturity
+  - Selecting pilot services, minimum viable scope, and measurement rollout owners
+  - Aligning definitions and completing links across Git, CI/CD, production, and incidents
+  - Reconciling data, establishing baselines, and publishing interpretation limits
+  - Building the first dashboard and team metric review cadence
+  - Selecting one priority bottleneck and running the first improvement experiment
+  - Standardizing integrations, documentation, and support to onboard more services
+  - Handing over measurement operations and maintaining a continuous improvement backlog
+- level1: Labs and Case Studies
+  level2:
+  - Designing a sample event set linking commits, deployments, and incidents for one service
+  - Querying the four DORA metrics and explaining numerators, denominators, and timestamps
+  - Verifying calculations under duplicate, missing, late-arriving, or zero-deployment data
+  - Mapping a value stream to find why lead time stays high despite fast pipelines
+  - Investigating a case where deployment frequency rises while failure rate and recovery worsen
+  - Comparing two services with different release cadences without ignoring sample size or context
+  - Proposing a wait-time reduction experiment with concrete targets and guardrail metrics
+  - Completing an end-to-end report from raw telemetry to improvement decisions and verification plans

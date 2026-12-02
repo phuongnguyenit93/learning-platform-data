@@ -1,0 +1,251 @@
+menu:
+- level1: Artifact Foundations
+  level2:
+  - What an Artifact Is and Its Role in Software Delivery
+  - Distinguishing Source Code, Artifacts, Dependencies, Releases, and Deploys
+  - 'Artifact Types: JARs, Library Packages, Archives, and Container Images'
+  - Deployable Artifacts, Intermediate Outputs, and Build Metadata Docs
+  - Why Centralized Artifact Storage Beats Manual File Transfers
+  - How Artifact Management Fits with Build Automation and CI/CD
+  - 'Core Risks: Wrong Versions, Overwrites, and Lost Provenance'
+  - 'Core Principles: Clear Identity, Immutability, Verification, and Traceability'
+- level1: Artifact Lifecycle
+  level2:
+  - 'Stages: Creation, Publishing, Consumption, Retention, and Retirement'
+  - Identifying Producers, Owners, and Consumers of Artifacts
+  - Distinguishing Built, Tested, Approved, and Released States
+  - Long-Lived Artifact Repositories vs Ephemeral CI Run Artifacts
+  - Linking Each Build to Its Artifacts, Test Results, and Deployments
+  - Managing Candidate, Quarantined, and Revoked Artifacts
+  - Establishing the Source of Truth Across Multiple Artifact Stores
+  - Building a Minimal Artifact Workflow for a Development Team
+- level1: Artifact Identification
+  level2:
+  - 'Identity Components: Namespace, Name, Version, Type, and Target Platform'
+  - 'Maven Coordinates: groupId, artifactId, version, packaging, and classifier'
+  - Package Identity by Name, Scope/Namespace, and Version
+  - Container Image Identity by Registry, Repository, Tag, and Digest
+  - Human-Readable Names vs Content-Addressable Hash Digests
+  - Distinguishing Variants by OS, CPU Architecture, and Build Flavor
+  - Naming and Namespace Conventions to Prevent Cross-Team Collisions
+  - Mapping Artifact Identifiers to Commits, Builds, and Releases
+- level1: Immutable Versioning
+  level2:
+  - Purpose of Versioning and Expressing Change Scope with Semantic Versioning
+  - Distinguishing Dev, Prerelease, Release Candidate, and Final Releases
+  - Snapshot Semantics and Risks of Mutable Artifact Versions
+  - Why a Released Version Must Always Point to Identical Content
+  - Distinguishing Version, Tag, Build Number, Commit SHA, and Digest
+  - Impact of latest Tags and Floating Refs on Repeatable Deployments
+  - Blocking Overwrites and Releasing Patch Versions Instead
+  - Choosing Versioning Strategies for Branches, Hotfixes, and Release Lines
+- level1: Repositories and Registries
+  level2:
+  - Roles of Artifact Repositories, Package Registries, and Container Registries
+  - Distinguishing Hosted, Proxy, and Group/Virtual Repositories
+  - Public vs Private Repositories and Selection Criteria
+  - Structuring Repositories for External Dependencies, Internal Builds, and Releases
+  - Separating Snapshot, Release, and Quarantine Repos by Policy
+  - 'Core Registry Anatomy: Endpoints, Namespaces, Metadata, Blobs, and Indexes'
+  - Choosing a Registry by Format Support, Access Control, and Integrations
+  - Distinguishing Artifact Repositories from Git, Object Storage, and CI Caches
+- level1: Dependencies and Resolution
+  level2:
+  - Direct Dependencies, Transitive Dependencies, and Dependency Graphs
+  - How Build Tools Resolve Versions and Fetch Artifacts Across Repos
+  - Repository Precedence and Dependency Confusion Risks
+  - Pinned Versions vs Version Ranges and Unintended Auto-Updates
+  - Lockfiles, Dependency Locking, and Reproducible Resolution
+  - Local Cache vs Proxy Cache vs Authoritative Repository Storage
+  - Separating Build-Time, Test-Time, and Runtime Dependencies
+  - Controlling Dependency Sources and Validated Update Workflows
+- level1: Reproducible Builds
+  level2:
+  - Distinguishing Green Builds, Repeatable Builds, and Bit-for-Bit Reproducibility
+  - Pinning Source, Dependencies, Toolchains, and Build Environments
+  - 'Sources of Non-Determinism: Timestamps, File Ordering, Locale, and Paths'
+  - Controlling Build Configs and Inputs to Prevent Unexpected Output Drift
+  - Recording Exact JDK Versions, Packaging Tools, and Base Image Digests
+  - Diffing Checksums Across Builds to Isolate Sources of Variance
+  - Controlled Build Environments vs Verifiable Provenance Evidence
+  - Build Once and Reuse the Exact Artifact Downstream
+- level1: Artifact Metadata
+  level2:
+  - Minimum Metadata Fields for Discovery, Usage, and Auditing
+  - Recording Commit SHA, Branch, Build ID, Timestamp, and Builder Identity
+  - Describing Artifact Type, Runtime, OS, and Supported Architecture
+  - Linking Artifacts to Test Reports, SBOMs, Signatures, and Provenance
+  - Embedded Artifact Metadata vs Repository-Stored Properties
+  - Designing Owner, Product, and Environment Labels for Search
+  - Separating Immutable Identity Metadata from Mutable Approval State
+  - Preserving Metadata Across Copies, Promotions, and Transfers
+- level1: Artifact Storage
+  level2:
+  - Version-Path Storage vs Content-Addressable Storage
+  - Relationships Among Manifests, Blobs, and Metadata in Repositories
+  - Artifact Footprint, Deduplication, and Content-Based Blob Sharing
+  - Choosing Storage Backends for Durability, Throughput, and Recovery
+  - Artifact Size Caps, Storage Quotas, and Controlling Growth Rate
+  - Securing Backing Storage and Controlling Direct Infrastructure Access
+  - Storing Artifacts Together with Checksums and Verification Evidence
+  - Maintaining Consistency Across Blobs, Metadata, and Search Indexes
+- level1: Publishing Artifacts
+  level2:
+  - Preparing Contents, Coordinates, Version, and Metadata Before Upload
+  - Running Required Tests and Gates Before Allowing Publish
+  - File Upload vs Package Publish vs Container Image Push
+  - Using Staging Repositories to Validate Releases Before Consumption
+  - Atomic Multi-File Publishing to Avoid Incomplete Releases
+  - Handling Retries, Interrupted Uploads, and Concurrent Publish Races
+  - Confirming Publication by Reading Back Metadata and Digest from the Registry
+  - Handling Failed Publishes, Dropping Candidates, and Issuing New Versions
+- level1: Artifact Distribution
+  level2:
+  - Configuring Clients with Endpoints and Scoped Download Credentials
+  - Resolving Artifacts by Pinned Version, Full Coordinates, or Digest
+  - Verifying Completeness and Integrity After Download Before Use
+  - Using Proxies, Mirrors, and Caches to Cut Latency and External Risk
+  - Cache Hits, Misses, TTLs, and Stale Metadata Risks
+  - Replicating Across Regions or Registries and Verifying Digests
+  - Distributing Artifacts in Air-Gapped or Bandwidth-Limited Environments
+  - Balancing Bandwidth, Availability, and Consistency Under Heavy Pulls
+- level1: Artifact Integrity
+  level2:
+  - How Checksums and Digests Detect Artifact Modification
+  - Using SHA-256 and Distinguishing Hashing from Encryption or Signing
+  - Generating Checksums and Comparing Against Expected Values on Download
+  - Why Expected Checksums Must Come from a Trusted Channel
+  - 'Verification Scope: Files, Archives, Manifests, and Image Layers'
+  - TLS Transport Security vs End-to-End Artifact Content Verification
+  - Halting Consumption, Quarantining, and Investigating Checksum Mismatches
+  - Persisting Verification Results Linked to Digest and Pipeline Run
+- level1: Artifact Signing
+  level2:
+  - Purpose of Digital Signatures and Verifying Publisher Identity
+  - Cryptographic Signature Validity vs Trusting the Signer Identity
+  - Private Keys, Public Keys, Certificates, and Trust Policies
+  - Signing Artifacts or Digests and Binding Signatures to Exact Content
+  - Managed Key-Based Signing vs Ephemeral Identity-Based Keyless Signing
+  - Validating Signer Identity, Certificate Chains, and Policy Rules
+  - Key Rotation and Incident Response for Compromised Signing Identities
+  - Enforcing Signature Verification at Download, Promotion, and Deploy
+- level1: Artifact Provenance
+  level2:
+  - 'What Provenance Captures: Source, Inputs, Builder, and Process'
+  - Linking Output Digests to Source Commits, Inputs, and Builder Identity
+  - Distinguishing Provenance, Attestations, Signatures, SBOMs, and Test Reports
+  - 'Core Provenance Fields: subject, builder, invocation, and materials'
+  - SLSA Framework and Supply-Chain Assurance Levels
+  - Generating Attestations in CI and Protecting Them from Tampering
+  - Verifying Attestations by Digest, Signer, and Approved Builder Policy
+  - Limits of Provenance When Inputs, Builders, or Policies Are Misconfigured
+- level1: SBOM
+  level2:
+  - What an SBOM Is and How It Improves Software Component Visibility
+  - Direct, Transitive, Vendored, and OS Package Components
+  - 'Core SBOM Fields: Name, Version, Supplier, License, and Relationships'
+  - Identifying Components with Package URLs (purl) and Standard IDs
+  - 'Overview of Standard SBOM Formats: SPDX and CycloneDX'
+  - Generating SBOMs from Dependency Graphs vs Scanning Built Artifacts
+  - Attaching SBOMs to Artifact Digests and Storing with Releases
+  - Querying SBOMs to Assess Blast Radius for New CVEs or Policy Changes
+- level1: Admission and Acceptance Policies
+  level2:
+  - Defining Artifact Gate Criteria Before Publish, Promotion, and Deploy
+  - Scanning Dependencies and Container Images Using Component Inventories
+  - Triaging Vulnerabilities by Severity, Reachability, and Runtime Context
+  - Checking Licenses, Banned Packages, and End-of-Life Dependencies
+  - Why a Clean Scan Report Does Not Prove Zero Vulnerabilities
+  - Re-Scanning Immutable Artifacts as CVE Feeds and Policies Evolve
+  - Governing Policy Waivers with Owners, Justification, and Expiry Dates
+  - Quarantining or Revoking Artifacts and Tracing Active Deployments
+- level1: Access Control
+  level2:
+  - Separating Read, Publish, Metadata Edit, Promote, and Delete Rights
+  - Applying Least Privilege by Namespace, Repository, and Team Role
+  - Separating Human Users, Build Pipelines, and Deployment Identities
+  - Using Service Accounts, Scoped Tokens, and Short-Lived Credentials
+  - Keeping Secrets in Vaults and Out of Artifacts or Build Logs
+  - Blocking Publish Access from Untrusted Branches, PRs, or Forks
+  - Revoking Credentials, Rotating Tokens, and Auditing Access During Incidents
+  - Logging Access and Auditing Publish, Overwrite, and Delete Actions
+- level1: Artifacts in CI/CD
+  level2:
+  - Designing Build, Test, Package, Publish, Verify, and Deploy Flows
+  - Passing Explicit Coordinates and Digests Between Jobs Instead of Branch Names
+  - Distinguishing Build Caches, CI Job Artifacts, and Published Releases
+  - Ensuring Integration Tests and Deploys Consume the Exact Packaged Output
+  - Attaching Test Reports, Scan Results, and Approvals to One Digest
+  - Enforcing Automated Policy Gates When Required Evidence Is Missing
+  - Handling Re-Runs, Concurrent Builds, and Failures Post-Publish
+  - Recording Deployed Artifact Digests for Audits and Rollbacks
+- level1: Artifact Promotion
+  level2:
+  - What Artifact Promotion Is vs Rebuilding or Repackaging
+  - Promoting the Same Artifact Through Dev, Test, Staging, and Production
+  - 'Promotion Gates: Tests, Signatures, Provenance, SBOMs, and Policies'
+  - Promoting via Repo Copy, Tagging, or Status Metadata Without Changing Digest
+  - Externalizing Environment Config and Secrets from Tested Artifacts
+  - Preserving Attestations and Verifying Digests Across Repository Moves
+  - Approval Roles, Promotion History, and Blocking Unpromoted Candidates
+  - Rolling Back to Known-Good Artifacts While Checking Data/Config Compatibility
+- level1: Retention and Cleanup
+  level2:
+  - Retention Policies vs Deletion Rules vs Long-Term Archival Needs
+  - Setting TTLs for Snapshots, Candidates, Releases, and Active Deploys
+  - Protecting Artifacts Needed for Rollbacks, Audits, and Supported Releases
+  - Checking Active References Before Deleting Tags, Manifests, or Packages
+  - Soft Reference Deletion vs Garbage Collection Reclaiming Unreferenced Blobs
+  - Retaining Linked SBOMs, Signatures, Provenance, and Reports Together
+  - Dry-Run Previews, Deletion Reviews, and Cleanup Audit Logs
+  - Handling Revoked Artifacts and Soft-Delete Grace Periods
+- level1: Operating Artifact Repositories
+  level2:
+  - Monitoring Storage Usage, Growth Rate, Pull Bandwidth, and Error Rates
+  - Tracking Publish Latency, Download Speed, and Proxy Cache Hit Ratios
+  - Alerting on Capacity Thresholds, Auth Failures, and Unavailable Artifacts
+  - Backing Up Blobs, Metadata, Configs, and Recovery Dependencies
+  - Defining RPO/RTO Targets and Testing Restores with Checksum Verification
+  - Managing Replication and Continuity During Repo or Region Outages
+  - Upgrading and Migrating Repositories While Preserving Digests and Evidence
+  - Auditing Storage Costs, Egress Bandwidth, and Retention Efficiency
+- level1: JARs and Language Packages
+  level2:
+  - Distinguishing Library JARs, Executable JARs, WARs, and Java Archives
+  - Roles of POM, MANIFEST.MF, and maven-metadata.xml in Publishing
+  - Separating Primary JAR, Sources, Javadoc, and Classifiers per Version
+  - Publishing Snapshots vs Releases to Dedicated Repos and Verifying Resolution
+  - 'npm and Python Package Specifics: Manifests, Versions, and Tarballs/Wheels'
+  - Inspecting Package Contents Pre-Publish to Catch Missing Files or Secrets
+  - Smoke-Testing Published Packages in Clean Environments
+  - Comparing Immutability, Yanking, and Resolution Rules Across Ecosystems
+- level1: Container Images
+  level2:
+  - 'Container Image Anatomy: Layers, Config, Manifest, and Image Index'
+  - Local Cached Images vs Registry Images vs Running Containers
+  - Mutable Tags vs Pinning Immutable Image Digests in Deployments
+  - Relationship Between Base Images, OS Packages, and App Layers
+  - 'Multi-Arch Images: Index Digests vs Per-Platform Manifest Digests'
+  - Pushing, Pulling, and Mirroring Images with Digests and Referrers
+  - Attaching SBOMs, Signatures, and Attestations to Images and Platforms
+  - Tag Management, Shared Layers, and Registry Garbage Collection Impact
+- level1: Troubleshooting
+  level2:
+  - 'Artifact Not Found: Checking Coordinates, Version, Endpoint, and Repo Order'
+  - Auth and Permission Failures During Download, Publish, and Promotion
+  - 'Same Version with Different Content: Overwrites, Floating Tags, or Stale Cache'
+  - Checksum Mismatches and Invalid Signatures After Download or Replication
+  - Incomplete Publishes, Out-of-Sync Metadata, and Interrupted Uploads
+  - Dependency Resolution Drift Across Local, CI, and Offline Environments
+  - Deployments Pulling Wrong Image, Wrong Arch, or Unverified Artifacts
+  - 'Accidentally Deleted Artifacts: Tracing History and Restoring Safely'
+- level1: Capstone Labs
+  level2:
+  - Designing Namespaces, Repositories, Access Rules, and Versioning for a Project
+  - Packaging a JAR, Publishing an Immutable Version, and Verifying Checksums
+  - Building and Pushing a Container Image and Deploying by Immutable Digest
+  - Generating SBOM and Provenance, Signing, and Verifying Before Admission
+  - Wiring CI/CD to Test, Scan, and Approve One Published Artifact Digest
+  - Promoting an Artifact to Staging and Production with Digest Parity
+  - Simulating Rollbacks, Artifact Revocation, and Dry-Run Cleanup
+  - Auditing the Full Flow for Exact Artifact, Evidence, and Traceability

@@ -1,0 +1,383 @@
+menu:
+- level1: Overview
+  level2:
+  - What modularity is and what problems it solves in software design
+  - A module as a unit of responsibility with an interface and implementation
+  - Relationship between modularity and understandability, modifiability, and testability
+  - Distinguishing splitting source files from meaningful modular design
+  - Distinguishing modules, classes, packages, libraries, components, and services
+  - 'Three foundational pillars: cohesion, coupling, and information hiding'
+  - Coordination and integration costs introduced by modularizing
+  - Distinguishing independence in design, build, deployment, and operations
+  - Modularity across procedural, object-oriented, and functional programming
+  - Terminology and learning roadmap from requirements to verified modules
+- level1: Levels of Modularity
+  level2:
+  - Logical modules in software design models
+  - Physical modules in source repository structure
+  - Package boundaries and language-level access control limits
+  - Library boundaries and packaging units
+  - Build project boundaries and dependency graphs
+  - Process boundaries and deployment units
+  - Distinguishing monorepos, multi-repo setups, and modular architectures
+  - Representing one business module across multiple classes and packages
+  - Comparing intended boundaries against boundaries actually enforced by tools
+- level1: Decomposition Criteria
+  level2:
+  - Starting from business capabilities and primary drivers of change
+  - Decomposing around design decisions that need to be hidden
+  - Analyzing parts that frequently change together
+  - Identifying parts that must change or release independently
+  - Decomposing by responsibility rather than by file count
+  - Evaluating decomposition by domain, processing flow, and technical layer
+  - Distinguishing stable boundaries from areas of high uncertainty
+  - Balancing module granularity against cross-boundary communication cost
+  - Identifying security, data, and operational forces shaping decomposition
+  - Stress-testing boundaries against concrete change scenarios
+  - Recording assumptions and decisions intentionally deferred
+- level1: Information Hiding
+  level2:
+  - Information hiding and its relationship to encapsulation
+  - Distinguishing data hiding from hiding design decisions
+  - Identifying implementation details with high volatility
+  - Limiting blast radius when algorithms or data structures change
+  - Protecting module invariants via strict state ownership
+  - Avoiding exposing internal data types in public interfaces
+  - Preventing external code from accessing internal storage structures directly
+  - Distinguishing convention-based encapsulation from compiler-enforced encapsulation
+  - Spotting implementation leaks via errors, configs, and observable behavior
+  - Evaluating how much complexity sits behind a simple interface
+- level1: Cohesion
+  level2:
+  - Cohesion and why elements belong together inside one module
+  - Functional cohesion and cohesion around managed domain data
+  - Sequential and communicational cohesion along data pipelines
+  - Recognizing temporal, logical, and coincidental cohesion
+  - Connecting a single reason to change with the Single Responsibility Principle
+  - Distinguishing business cohesion from merely placing files near each other
+  - Spotting modules mixing unrelated responsibilities
+  - Evaluating utility classes and shared packages by cohesion
+  - Spotting over-fragmented modules that scatter single changes everywhere
+  - Using version-control change history to verify cohesion
+  - Limits of cohesion metrics without design context
+- level1: Coupling
+  level2:
+  - Coupling and its impact on independent evolution
+  - Distinguishing static, runtime, and data coupling
+  - Direct, indirect, and transitive dependencies
+  - Coupling to global data and shared mutable state
+  - Coupling via control flags and implicit call ordering
+  - Coupling to oversized data structures beyond actual caller needs
+  - Temporal, initialization-order, and lifecycle coupling
+  - Semantic coupling even without direct imports or calls
+  - Coupling through shared databases and shared configuration
+  - Distinguishing essential domain coupling from accidental implementation coupling
+  - Assessing ripple effects and test scope when a module changes
+  - Reducing harmful coupling while keeping designs understandable
+- level1: Module Boundaries
+  level2:
+  - Defining responsibilities, provided capabilities, and out-of-scope concerns
+  - Identifying state owners and core business invariants
+  - Enumerating valid entry points and forbidden access paths
+  - Separating the public API surface from internal implementation
+  - Naming modules using consistent domain concepts
+  - Distinguishing module boundaries from bounded contexts and aggregates
+  - Allocating business rules when a workflow spans multiple modules
+  - Deciding which module owns a concept used across multiple places
+  - Probing boundaries with usage examples and exception scenarios
+  - Detecting boundary bypasses via direct queries or internal access
+  - Documenting module responsibilities and inter-module relationships
+- level1: Contracts and APIs
+  level2:
+  - Module contracts covering syntax, semantics, and observable behavior
+  - Designing interfaces driven by consumer needs
+  - Keeping the API surface small yet expressive for domain intent
+  - Specifying preconditions, postconditions, and invariants
+  - Separating read queries from state-mutating operations
+  - Designing parameters, return values, and boundary data types
+  - Defining ownership and mutability rules for passed objects
+  - Designing recoverable business errors and technical failures
+  - Expressing latency, resource, and thread-safety guarantees when needed
+  - Avoiding call chains that force consumers to know internal structure
+  - Identifying overly chatty, overly generic, or error-prone APIs
+  - Validating contracts with usage examples and consumer-driven tests
+  - Segregating interfaces for consumer groups with distinct needs
+- level1: Dependency Graphs
+  level2:
+  - Representing modules and dependencies as directed graphs
+  - Distinguishing runtime call direction from source-code dependency direction
+  - Detecting direct and multi-hop cyclic dependencies
+  - Applying the Acyclic Dependencies Principle
+  - Inverting dependencies by placing contracts on the right side
+  - Distinguishing dependency inversion from dependency injection
+  - Applying ports and adapters to isolate external technologies
+  - Extracting coordinators to resolve bidirectional dependencies
+  - Evaluating dependency direction against stability and abstractness
+  - Controlling transitive dependencies and leaked implementation types
+  - Distinguishing optional dependencies from mandatory dependencies
+  - Defining architecture rules for permitted and forbidden graph edges
+- level1: Data and Transactions
+  level2:
+  - Identifying which module owns data and write authority
+  - Distinguishing internal domain models from exchange data models
+  - Avoiding sharing persistence entities as system-wide contracts
+  - Exchanging identifiers and needed fields instead of internal object graphs
+  - Protecting invariants within a single module transaction
+  - Evaluating transactions spanning multiple modules in the same process
+  - Distinguishing immediate consistency from eventual consistency
+  - Designing read projections and update propagation rules
+  - Controlling cross-module joins and cross-boundary reporting queries
+  - Managing schema changes without forcing lockstep changes everywhere
+  - Handling caches, stale data, and data lifecycle ownership
+  - Weighing data autonomy against cross-module coordination cost
+- level1: Module Interaction
+  level2:
+  - Choosing between direct calls, message passing, and domain events
+  - Distinguishing commands, queries, and business events
+  - Designing orchestrated coordination versus event-driven choreography
+  - Recognizing implicit coupling that events can still introduce
+  - Defining execution order and failure responsibility across steps
+  - Designing idempotent handling for retried messages and requests
+  - Managing timeouts, cancellations, and errors crossing boundaries
+  - Avoiding chatty multi-roundtrip interactions for one business action
+  - Translating data across models without leaking internals
+  - Tracing a workflow spanning multiple modules
+  - Choosing communication patterns by consistency needs and complexity
+- level1: Source Code Organization
+  level2:
+  - Organizing by technical layer and its impact on a business change
+  - Organizing by feature and business capability
+  - Combining feature-based packaging with internal module layers
+  - Distinguishing directory structure from enforced access visibility
+  - Placing interfaces, public types, and internal code in clear locations
+  - Managing platform modules, domain modules, and wiring layers
+  - Distinguishing intentional reuse from dumping similar code into shared
+  - Applying Common Closure and Common Reuse principles when packaging
+  - Structuring test code to mirror module boundaries
+  - Keeping naming and folder conventions simple enough for teams to sustain
+- level1: Modular Architecture
+  level2:
+  - Designing a modular monolith with enforced internal boundaries
+  - Combining layered structure with domain-aligned modules
+  - Applying hexagonal architecture to isolate core logic from externals
+  - Connecting Clean Architecture to module dependency direction
+  - Separating modularity from the monolith-versus-microservices choice
+  - Evaluating whether a module is autonomous before extracting a service
+  - Network, deployment, and consistency costs of splitting into processes
+  - Structuring composition roots and application bootstrap wiring
+  - Assessing boundaries in CLI apps, web services, and background workers
+  - Choosing structure based on change drivers rather than popular patterns
+- level1: Modularity in Java
+  level2:
+  - Using Java packages to represent cohesive responsibility groups
+  - Controlling access with public, protected, package-private, and private
+  - Limitations of Java subpackages for encapsulation and access control
+  - Designing public facades backed by package-private implementations
+  - Using interfaces to define replaceable contracts
+  - Separating public DTOs from internal domain objects and entities
+  - Using immutable objects to limit state-based coupling
+  - Controlling exceptions exposed in cross-package contracts
+  - Spotting reflection and indirect access bypassing design boundaries
+  - Demonstrating an internal change that leaves consumer code untouched
+- level1: JPMS Modules
+  level2:
+  - Role of the Java Platform Module System and module-info.java
+  - Distinguishing named modules, unnamed modules, and automatic modules
+  - Declaring dependencies with requires
+  - Controlling exported package surface with exports
+  - Distinguishing exports from opens for reflection access
+  - Evaluating readability propagation via requires transitive
+  - Using uses and provides with Java ServiceLoader discovery
+  - Distinguishing the module path from the classpath
+  - Detecting split packages and conflicts during modularization
+  - Assessing JPMS encapsulation guarantees and security isolation limits
+  - Planning JPMS adoption when libraries and frameworks impose constraints
+- level1: Build and Packaging
+  level2:
+  - Mapping design modules to build projects and deployable artifacts
+  - Structuring Gradle multi-project or Maven multi-module builds by boundary
+  - Distinguishing public API dependencies from internal implementation dependencies
+  - Controlling third-party library types leaking through module APIs
+  - Managing dependency versions and convergence across shared libraries
+  - Organizing integration tests spanning multiple build modules
+  - Verifying modules build cleanly with strictly declared dependencies
+  - Evaluating boundary changes on build speed and build caching
+  - Separating shared build logic from runtime code dependencies
+  - Preserving design boundaries when assembling a single deployable artifact
+- level1: Modularity with Spring
+  level2:
+  - Organizing domain packages in a Spring Boot application
+  - Placing configuration classes and scoping component scanning
+  - Exposing application services instead of letting internal beans be injected freely
+  - Diagnosing circular bean dependencies and underlying design flaws
+  - Placing dependency injection wiring at the proper composition layer
+  - Communicating via application events and governing event contracts
+  - Defining transaction boundaries across inter-module calls
+  - Keeping internal entities and repositories out of other modules' contracts
+  - Testing a single module with minimal configuration and beans
+  - Verifying adapter replacement without altering business logic
+  - Evaluating modular monolith tooling aligned with designed boundaries
+- level1: Extensibility and Plugins
+  level2:
+  - Identifying stable cores versus points requiring extensibility
+  - Designing plugin contracts around provided capabilities
+  - Distinguishing extension via configuration, composition, and plugins
+  - Discovering and registering extensions explicitly
+  - Managing initialization, execution, and resource cleanup lifecycles
+  - Defining ordering, priority, and conflict resolution among extensions
+  - Preventing reverse dependencies from the core onto concrete plugins
+  - Handling plugin failures and containing blast radius
+  - Assessing classloader isolation or process isolation needs
+  - Avoiding building plugin frameworks without clear variation drivers
+- level1: Versioning and Compatibility
+  level2:
+  - Distinguishing API changes, implementation changes, and behavioral changes
+  - Assessing source compatibility, binary compatibility, and semantic compatibility
+  - Designing additive changes so existing consumers continue working
+  - Evaluating changes to parameters, return types, and exception contracts
+  - Managing default values, nulls, and newly introduced fields
+  - Versioning messages and data exchange contracts
+  - Announcing deprecations and planning consumer migration paths
+  - Coordinating lockstep releases versus independent releases by autonomy
+  - Verifying compatibility with contract tests and representative consumers
+  - Evaluating semantic versioning in real-world module contracts
+- level1: Cross-Cutting Concerns
+  level2:
+  - Distributing authentication, authorization, and access policies across boundaries
+  - Keeping business rules close to the module owning the decision
+  - Designing consistent structured logging and correlation IDs
+  - Organizing metrics, tracing, and observability per module
+  - Managing configuration, defaults, and startup validation
+  - Normalizing errors at app boundaries while preserving internal semantics
+  - Scoping transactions, caching, and retries to appropriate layers
+  - Managing resources, execution threads, and task cancellation
+  - Preventing shared platform libraries from becoming catch-all dumps
+  - Evaluating dependency weight of shared utilities and frameworks
+- level1: Module Testing
+  level2:
+  - Scoping tests by module responsibility and public contract
+  - Testing module behavior strictly through its public API
+  - Testing internals when needed without widening production APIs
+  - Distinguishing unit, module, integration, and end-to-end tests
+  - Substituting dependencies with fakes, stubs, or test adapters
+  - Recognizing over-mocking that masks structural coupling
+  - Writing contract tests on both provider and consumer sides
+  - Testing invariants, error paths, and boundary inputs
+  - Testing shared state and external side effects across boundaries
+  - Testing a module with minimal configuration and isolated test data
+  - Selecting affected tests to run when a single module changes
+  - Verifying implementation swaps preserve all contracted behavior
+- level1: Architecture Governance
+  level2:
+  - Turning boundary rules into automated checks
+  - Validating imports and dependency edges across packages
+  - Detecting cycles in the module dependency graph
+  - Enforcing public-API-only access and blocking internal package usage
+  - Enforcing dependency direction across domain, application, and infrastructure
+  - Using ArchUnit to encode Java architecture rules
+  - Combining build-level isolation with semantic architecture checks
+  - Establishing baselines for pre-existing boundary violations
+  - Managing exceptions with documented rationale, owner, and review expiry
+  - Integrating boundary checks into code reviews and CI pipelines
+  - Detecting architectural erosion across incremental code changes
+- level1: Performance and Operations
+  level2:
+  - Assessing call overhead, data mapping, and object allocation across boundaries
+  - Reducing overly chatty interactions while keeping meaningful boundaries
+  - Analyzing load, memory, and resource usage per module
+  - Weighing caching benefits against newly introduced state coupling
+  - Defining thread safety and resource ownership across module calls
+  - Managing startup order, shutdown hooks, and resource release
+  - Distinguishing design-time isolation from runtime fault isolation
+  - Evaluating blast radius when one module exhausts shared resources
+  - Observing per-module behavior inside a shared runtime process
+  - Choosing optimizations guided by measurements and realistic workloads
+- level1: Design Metrics
+  level2:
+  - Assessing decomposability, composability, and local understandability
+  - Assessing change propagation radius and failure blast radius
+  - Measuring afferent and efferent coupling for architectural insight
+  - Identifying dependency hubs and hard-to-change modules
+  - Evaluating cohesion using source code and temporal co-change history
+  - Comparing public API surface size against capabilities delivered
+  - Analyzing files, modules, and teams touched by a typical change
+  - Correlating static metrics with build times, test runs, and defect rates
+  - Avoiding using module count or file size as standalone optimization goals
+  - Documenting metric limitations and validating with concrete scenarios
+- level1: Modular Refactoring
+  level2:
+  - Surveying current codebase structure and mapping the dependency graph
+  - Identifying cohesive clusters and parts frequently modified together
+  - Adding characterization tests before shifting module boundaries
+  - Introducing facade APIs to consolidate scattered access paths
+  - Moving implementation details behind internal visibility step by step
+  - Splitting responsibilities out of overloaded classes or packages
+  - Breaking dependency cycles via contract extraction or coordinator shifts
+  - Eliminating global state and cross-module direct data access
+  - Extracting shared components only around verified cohesive responsibilities
+  - Migrating incrementally with behavioral and dependency checkpoints
+  - Evaluating re-merging modules that were fragmented too finely
+  - Verifying refactoring value against real follow-up changes
+- level1: Common Anti-Patterns
+  level2:
+  - Monolithic god modules absorbing unrelated responsibilities
+  - Nanomodules multiplying cross-boundary coordination steps
+  - Shared or common packages becoming dumping grounds for uncategorized code
+  - Bloated interfaces forcing consumers to depend on unused methods
+  - Layer-first packaging scattering every business feature across all folders
+  - Sharing database tables and entities eroding data ownership
+  - Circular dependencies disguised behind events or service locators
+  - Pass-through facades forwarding calls without protecting boundaries
+  - Building abstractions and plugin hooks before variation drivers exist
+  - Using dependency injection while remaining tightly coupled semantically
+  - Extracting microservices while module boundaries and contracts remain unstable
+  - Chasing metrics or design patterns at the expense of code clarity
+- level1: Teams and Documentation
+  level2:
+  - Assigning module owners and contract stewardship responsibilities
+  - Structuring code review approvals by boundary and impact scope
+  - Recording decomposition decisions alongside evaluated alternatives
+  - Documenting APIs, invariants, and dependencies for onboarding
+  - Coordinating contract evolution across multiple teams
+  - Evaluating alignment between team topology and system modularity
+  - Balancing team autonomy with shared conventions and platform standards
+  - Reviewing module boundaries as business domains or orgs evolve
+- level1: Hands-On Labs
+  level2:
+  - Analyzing a small application mixing business logic and persistence
+  - Identifying business capabilities and proposing module boundaries
+  - Designing contracts and usage examples before rearranging directories
+  - Restructuring the application into feature-aligned packages
+  - Locking down internals and exposing only the necessary public API
+  - Breaking a dependency cycle by relocating coordination logic
+  - Isolating database or external service dependencies behind adapters
+  - Writing module tests and contract tests
+  - Adding automated architecture checks blocking internal access
+  - Mapping boundaries to separate build modules where justified
+  - Prototyping a business rule change and measuring impact scope
+  - Comparing before and after designs with change and test evidence
+  - Documenting boundaries, trade-offs, and remaining improvement areas
+- level1: Design Scenarios
+  level2:
+  - Designing catalog, order, and payment modules in an e-commerce app
+  - Allocating discount rules shared across multiple purchasing flows
+  - Defining data ownership between orders and inventory
+  - Handling reporting queries needing data from multiple modules
+  - Swapping a payment provider while keeping domain contracts stable
+  - Adding a new shipping method through a clean extension point
+  - Handling two modules requiring different views of a shared concept
+  - Evaluating extracting a capability out of a modular monolith
+  - Refactoring a shared package depended on by multiple teams
+  - Adjusting boundaries when a single change repeatedly spans multiple modules
+  - Handling performance optimization requests that threaten encapsulation
+- level1: Design Process
+  level2:
+  - Clarifying goals, scope, and critical change scenarios
+  - Identifying responsibilities, owned data, and decisions to hide
+  - Proposing candidate decompositions with explicit assumptions
+  - Designing APIs and dependency graphs for each candidate option
+  - Probing contracts with concrete usage examples and failure cases
+  - Evaluating trade-offs across change cost, testing, build, and operations
+  - Implementing a minimal skeleton with automated boundary guards
+  - Stress-testing change scenarios before expanding the structure
+  - Iterating on designs with evidence as new requirements emerge

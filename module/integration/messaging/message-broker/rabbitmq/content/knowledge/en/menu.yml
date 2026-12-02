@@ -1,0 +1,497 @@
+menu:
+- level1: RabbitMQ Overview
+  level2:
+  - What Is RabbitMQ and Its Role in System Integration
+  - Why Services Need a Message Broker
+  - Asynchronous Messaging and Limits of Synchronous HTTP Calls
+  - 'Publisher, Broker, and Consumer: Responsibilities of Each Party'
+  - Exchanges, Bindings, Queues, and Consumers
+  - Message Lifecycle from Publish to Processing Completion
+  - Distinguishing Commands, Events, and Reply Messages
+  - Ideal Use Cases and When Not to Use RabbitMQ
+  - 'RabbitMQ, Kafka, and ActiveMQ: Technology Selection Boundaries'
+  - Learning Roadmap and Required Java, Networking, and Database Foundations
+- level1: Architecture and Protocols
+  level2:
+  - Erlang Processes, RabbitMQ Nodes, and Internal Components
+  - The AMQP 0-9-1 Model and RabbitMQ Extensions
+  - Comparing AMQP 0-9-1, AMQP 1.0, and RabbitMQ Stream Protocol
+  - 'Connections and Channels: Why Multiple Channels Share One Connection'
+  - Virtual Hosts and Resource Isolation Scope
+  - AMQP Methods, Frames, and Client-Broker Handshake Cycles
+  - Separating Message Data from Topology Metadata
+  - Message Routing Path When Queues Reside on Another Node
+  - Management UI, HTTP API, and Command-Line Tools
+  - Plugins in RabbitMQ Architecture and Compatibility Constraints
+- level1: Lab Environment Setup
+  level2:
+  - Choosing Compatible RabbitMQ, Erlang, and Client Library Versions
+  - Running RabbitMQ with Docker and Docker Compose
+  - AMQP Ports, Management Ports, and Port Mapping
+  - Creating Lab Users and Default guest Account Restrictions
+  - Enabling the Management Plugin and Checking Node Readiness
+  - Creating a Dedicated Virtual Host for Applications
+  - Mounting Volumes and Verifying Data Persistence Across Restarts
+  - Declaring Your First Exchange, Queue, and Binding via UI
+  - Sending and Receiving Your First Message and Observing Queue Depth
+  - 'Cleaning Up Lab Resources: Purge vs. Delete vs. Volume Removal'
+- level1: Connections and Channels
+  level2:
+  - Establishing Connections with URIs and Broker Address Lists
+  - Connection and Channel Lifecycle and Resource Cleanup
+  - Connection Naming for Application Identification in Management Tools
+  - Heartbeats and Dead Connection Detection
+  - Connection, Handshake, and Operation Timeouts
+  - Negotiating frame_max, channel_max, and Resource Limits
+  - Channel-Level Errors vs. Connection-Level Errors
+  - Handling Connection Shutdown, Channel Closure, and Consumer Cancellation
+  - Reusing Connections and Allocating Channels per Execution Thread
+  - Separating Publish and Consume Connections to Isolate Backpressure
+  - Blocked Connections from Resource Alarms and How to Respond
+- level1: Message Structure
+  level2:
+  - Byte-Array Payloads and Application Serialization Responsibilities
+  - Standard AMQP Properties and Custom Headers
+  - contentType, contentEncoding, and Data Format Conventions
+  - messageId, correlationId, and Identifiers for Tracing
+  - replyTo, timestamp, type, and Context Properties
+  - deliveryMode and Message Persistence Semantics
+  - Designing JSON Payloads Without Coupling to Java Classes
+  - Schema Versioning and Producer-Consumer Compatibility
+  - Missing Fields, Type Mismatches, and Payload Rejection Policies
+  - Message Size, Broker Limits, and Copying Overhead
+  - Using Claim-Check References Instead of Embedding Large Payloads
+  - Protecting Sensitive Data in Bodies, Headers, and Logs
+- level1: Exchanges
+  level2:
+  - What Is an Exchange and Why Producers Publish to Exchanges
+  - The Default Exchange and Queue-Name Routing
+  - Direct Exchange and Exact Routing Key Matching
+  - Fanout Exchange and Broadcasting to Bound Queues
+  - Topic Exchange and Dot-Separated Routing Key Structure
+  - 'Wildcards * and # in Topic Bindings'
+  - Headers Exchange and x-match all/any Conditions
+  - Exchange Durability, Auto-Delete, and Internal Flags
+  - Declaring, Checking, and Deleting Exchanges
+  - Exchange-to-Exchange Bindings and Routing Chains
+  - Alternate Exchanges for Unroutable Messages
+  - Choosing the Right Exchange Type for Business Requirements
+- level1: Queues
+  level2:
+  - How Queues Store Messages and When Messages Are Removed
+  - 'Classic Queues, Quorum Queues, and Streams: Comparing Storage Models'
+  - Durable Queues and Lifecycle Across Broker Restarts
+  - Exclusive Queues and Binding to the Owning Connection
+  - Auto-Delete Queues and Deletion After Consumer Lifecycle
+  - Named Queues vs. Broker-Generated Queue Names
+  - Optional Arguments, x-queue-type, and Default Queue Types
+  - Active vs. Passive Declaration and Attribute Mismatch Errors
+  - Conditional Queue Deletion and Purging Pending Messages
+  - Queue Length, Byte Limits, and Overflow Behavior
+  - Choosing Queue Types and Properties Based on Data Retention Needs
+  - Queue Naming Conventions and Service Ownership
+- level1: Topology and Routing
+  level2:
+  - Topology Design and Exchange-Queue-Binding Relationships
+  - Publish Routing Key vs. Binding Key
+  - Multiple Bindings per Queue and Fan-Out to Multiple Queues
+  - Competing Consumers on One Queue vs. Multiple Queues per Exchange
+  - Isolating Queues per Service for Complete Event Delivery
+  - Designing Routing Keys by Business Domain and Event Type
+  - Tenant-Based Routing and Limits of Queue Proliferation
+  - Overlapping Routing Paths and Verifying Message Duplication Counts
+  - Application-Declared vs. Infrastructure-Provisioned Topology
+  - Modifying Bindings and Migrating Topology Without Downtime
+  - Designing Fallback Paths for Unroutable Messages
+  - Pre-Deployment Routing Verification Checklist
+- level1: Publishing Messages
+  level2:
+  - 'basic.publish Parameters: Exchange, Routing Key, Properties, and Body'
+  - Publishing to the Default Exchange vs. Custom Exchanges
+  - Publishing to a Non-Existent Exchange and Channel Closure
+  - What Happens When a Message Matches No Bindings
+  - The mandatory Flag and Handling basic.return
+  - Client-Side Publish Success vs. Broker Acceptance
+  - Tracking Unconfirmed Messages During Asynchronous Publishing
+  - Limiting In-Flight Messages to Control Memory Usage
+  - Setting Publish Timeouts and Handling Uncertain Outcomes
+  - Graceful Publisher Shutdown and Draining In-Flight Publishes
+- level1: Consuming Messages
+  level2:
+  - basic.consume and the Broker Push Model
+  - basic.get and Limitations of Polling Single Messages
+  - Registering Consumers, Consumer Tags, and Cancellation
+  - 'Delivery Metadata: Exchange, Routing Key, Delivery Tag, and Redelivered'
+  - Distinguishing Ready and Unacknowledged Message States
+  - Competing Consumers and Work Distribution
+  - Consumer Priorities and Fairness Trade-Offs
+  - Single Active Consumer and Failover on Consumer Shutdown
+  - Designing the Receive, Validate, Execute, and Acknowledge Loop
+  - Sizing Business Worker Threads vs. Consumer Count
+  - Broker-Initiated Consumer Cancellation and Re-Registration
+  - Graceful Consumer Shutdown with In-Flight Work
+- level1: Consumer Acknowledgements
+  level2:
+  - What Consumer Acknowledgements Confirm and What They Do Not
+  - Automatic Acknowledgement and Risk of Work Loss on Crash
+  - Manual Acknowledgement After Business Processing Completes
+  - basic.ack and Channel-Scoped Delivery Tags
+  - The multiple Flag and Batch Ack Risks in Concurrent Processing
+  - basic.reject, basic.nack, and Single vs. Multi-Delivery Rejection
+  - Where requeue=true and requeue=false Route Messages
+  - Connection Loss Before or After Ack and Redelivery Behavior
+  - The redelivered Flag and Why It Cannot Detect All Duplicates
+  - Unknown Delivery Tag Errors, Double Acks, and Cross-Channel Mistakes
+  - Consumer Acknowledgement Timeout and Handling Long-Running Tasks
+  - Choosing When to Acknowledge Around Databases or External Services
+- level1: Publisher Confirms
+  level2:
+  - Publisher Confirms and Broker Confirmation Boundaries
+  - Enabling Confirm Mode and Tracking Publish Sequence Numbers
+  - Synchronous Per-Message Confirms and Throughput Trade-Offs
+  - Batch Confirmations and Handling Partial Batch Failures
+  - Asynchronous Confirms and Managing Outstanding Confirm Maps
+  - basic.ack, basic.nack, and the multiple Flag in Publisher Confirms
+  - Combining Mandatory Returns with Confirms to Detect Misrouting
+  - Broker Confirm Receipt vs. Successful Consumer Processing
+  - Connection Loss, Timeouts, and Indeterminate Publish Outcomes
+  - Retrying After Failures and Duplicate Message Risks
+  - AMQP Transactions vs. Publisher Confirms
+  - Selecting a Confirmation Strategy Based on Safety and Performance
+- level1: Delivery Guarantees
+  level2:
+  - Potential Data Loss Points Across Publish, Storage, Delivery, and Processing
+  - At-Most-Once vs. At-Least-Once in Production Configurations
+  - Why Business Exactly-Once Cannot Rely on Acknowledgements Alone
+  - Combining Durable Queues, Persistent Messages, and Publisher Confirms
+  - Exchange Durability vs. Queue Durability and Message Persistence
+  - The Failure Window Between Business Execution and Sending Ack
+  - Delivery Guarantees Under Node, Network, and Application Failures
+  - Backups, Replication, and Zero-Data-Loss Guarantees
+  - Defining Data Loss, Duplication, and Recovery Time SLAs
+  - Building a Failure Matrix to Validate Delivery Guarantees
+- level1: Flow Control and Backpressure
+  level2:
+  - Prefetch Count and the Unacknowledged Message Window
+  - basic.qos and Per-Consumer vs. Per-Channel Scope
+  - 'Low vs. High Prefetch: Impact on Latency, Throughput, and Memory'
+  - Prefetch vs. Worker Threads and Internal Queue Size
+  - Load Throttling for Consumers with Uneven Processing Times
+  - Consumer Prefetch vs. Broker Flow Control
+  - Memory and Disk Alarms and Their Impact on Publishers
+  - Handling connection.blocked Without Unbounded Buffering
+  - Throttling Publish Rate Using Outstanding Confirms
+  - Queue Limits and Selecting Overflow Policies
+  - Absorbing Traffic Spikes While Bounding Queue Wait Time
+- level1: Ordering and Priorities
+  level2:
+  - Publish, Enqueue, Delivery, and Completion Ordering
+  - Ordering Guarantees Within a Single Channel and Queue
+  - Multiple Producers, Multiple Channels, and Message Interleaving
+  - Multiple Consumers and Out-of-Order Processing Completion
+  - How Requeue and Redelivery Alter Observed Message Order
+  - Preserving Per-Key Ordering via Queue Sharding
+  - Single Active Consumer and Parallelism Constraints
+  - Message Priority Configuration by Queue Type and RabbitMQ Version
+  - Message Priority vs. Consumer Priority
+  - Preventing Low-Priority Starvation and Measuring Prefetch Effects
+  - Sequence Numbers and Detecting Out-of-Order Messages
+- level1: TTL and Dead Lettering
+  level2:
+  - Queue-Level vs. Per-Message TTL
+  - Queue Expiration (TTL) vs. Message TTL
+  - When Expired Messages Are Actually Discarded
+  - Dead Letter Exchanges and Triggers for Dead Lettering
+  - Dead Letter Routing Keys and Routing to Error Queues
+  - Configuring DLX with Policies or Optional Arguments
+  - The x-death Header and Dead-Lettering History
+  - Dead-Letter Queues vs. the Broker DLX Mechanism
+  - Unroutable Messages at the DLX and Data Loss Risks
+  - Dead-Lettering Loops and Designing Bounded Paths
+  - Dead-Lettering Guarantees Across Different Queue Types
+  - Combining Queue Length Limits, TTL, and Dead Lettering
+- level1: Retries and Error Handling
+  level2:
+  - Classifying Transient, Malformed, and Non-Retryable Business Errors
+  - In-Process Retries and Their Impact on Consumers
+  - Queue-Based Retries Using TTL and DLX
+  - Multi-Tier Retry Queues with Increasing Delays
+  - Capping Retry Counts and Defining Stop Conditions
+  - Why Immediate Requeue Loops Cause Hot Spinning and Resource Waste
+  - Poison Messages and Parking-Lot Queues for Investigation
+  - Quorum Queue Delivery Limits and Exceeding the Threshold
+  - Republishing to Error Queues and Confirming Delivery
+  - Delayed Scheduling via Application Logic or Version-Appropriate Features
+  - Evaluating Compatibility Before Using the Delayed Message Plugin
+  - Controlled Replay from Parking-Lot Queues with Audit Trails
+- level1: Business Consistency
+  level2:
+  - Idempotency and the Impact of Reprocessing the Same Message
+  - Choosing Deduplication Keys from messageId or Business Identifiers
+  - The Inbox Table Pattern and Database Unique Constraints
+  - Combining Business Updates and Processed Markers in One Transaction
+  - The Dual-Write Failure Window Between Database and Broker
+  - Transactional Outbox and Relaying Messages to RabbitMQ
+  - Publish Confirms, Outbox Marking, and Duplicate Publishing
+  - Preserving Per-Entity Ordering When Publishing from Outbox
+  - Calling External Services and Limits of Local Database Transactions
+  - Idempotency for Payments, Notifications, and Side Effects
+  - Compensating Transactions and RabbitMQ's Role in Sagas
+  - Managing Retention of Deduplication Keys and Outbox Records
+- level1: Quorum Queues
+  level2:
+  - What Replication and Data Safety Problems Quorum Queues Solve
+  - Leaders, Followers, and the Role of Raft Consensus
+  - Quorum Majority and Conditions for Continued Availability
+  - Declaring Quorum Queues and Choosing Replica Counts
+  - Placing Replicas Across Nodes and Failure Domains
+  - Publisher Confirms in Relation to Data Replication
+  - Leader Election, Leadership Transfer, and Single-Node Outage Impact
+  - 'Loss of Quorum: Data Preservation vs. Availability'
+  - Adding or Removing Members and Rebalancing Leaders
+  - Poison Messages, Delivery Limits, and Reliable Dead Lettering
+  - Feature Limitations, Resource Overhead, and Unsuitable Workloads
+  - Validating Safety Through Controlled Node Shutdown Tests
+- level1: Streams
+  level2:
+  - How Append-Only Streams Differ from Traditional Queues
+  - Choosing Streams for History Retention, Replay, and Fan-Out Readers
+  - Declaring Streams with Time- and Size-Based Retention
+  - Offsets and Selecting the Starting Read Position
+  - Consuming via AMQP 0-9-1 vs. RabbitMQ Stream Protocol
+  - Offset Tracking and Resuming Per-Consumer Progress
+  - Stream Publisher Deduplication and Guarantee Scope
+  - Batching, Credits, and Flow Control in the Stream Protocol
+  - Super Streams, Partitions, and Key-Based Routing
+  - In-Partition Ordering and Multi-Consumer Processing
+  - Connecting to Stream Replicas and Discovering Topology
+  - Boundaries Between RabbitMQ Streams and Apache Kafka
+- level1: RabbitMQ Java Client
+  level2:
+  - Adding the Java Client Dependency and Configuring ConnectionFactory
+  - Declaring Exchanges, Queues, and Bindings with the Java API
+  - Building Publishers with BasicProperties and UTF-8 Payloads
+  - Building Consumers with DeliverCallback and CancelCallback
+  - Manual Acknowledgements on the Correct Channel in Java
+  - Handling Mandatory Returns and Asynchronous Publisher Confirms
+  - Managing Executors and Avoiding Unsafe Channel Sharing
+  - ShutdownListener, ReturnListener, and Client Lifecycle Monitoring
+  - How Automatic Connection and Topology Recovery Work
+  - Initial Connection Failures vs. Unrecoverable Channel Errors
+  - Messages Published During Disconnection and Application Retry Responsibilities
+  - Consumer Recovery with Broker-Generated Queue Names
+  - Closing Resources, Handling Exceptions, and Ordered Shutdown
+- level1: Spring Boot and Topology
+  level2:
+  - Relationship Between Spring Boot, Spring AMQP, and RabbitMQ Java Client
+  - Adding spring-boot-starter-amqp and Managing Dependency Versions
+  - Configuring spring.rabbitmq Properties per Environment
+  - Credentials, Virtual Hosts, Broker Addresses, and TLS Configuration
+  - CachingConnectionFactory and Connection/Channel Pooling
+  - Declaring Queue, Exchange, and Binding as Spring Beans
+  - Organizing Feature-Scoped Topology with Declarables
+  - RabbitAdmin and When Automatic Resource Declaration Occurs
+  - Selecting Classic, Quorum, or Stream Queues via QueueBuilder
+  - Handling Declaration Conflicts and Configure Permissions
+  - Separating Shared Topology from Service-Owned Topology
+  - Conditional Configuration to Prevent Accidental Production Declarations
+- level1: Messaging with Spring AMQP
+  level2:
+  - RabbitTemplate, AmqpTemplate, and Sending Messages
+  - convertAndSend vs. send for Payload Conversion
+  - JSON MessageConverter and Standardizing Data Contracts
+  - MessagePostProcessor for Managing Properties and Headers
+  - '@RabbitListener, @RabbitHandler, and Input Payload Mapping'
+  - SimpleMessageListenerContainer vs. DirectMessageListenerContainer
+  - RabbitListenerContainerFactory and Per-Listener Group Configuration
+  - AcknowledgeMode NONE, AUTO, and MANUAL Semantics
+  - Manual Acknowledgement in Listeners and Delivery Tag Handling
+  - Concurrency, Prefetch, and Business Thread Bounds
+  - 'Batch Consumption: Producer Batches vs. Consumer-Aggregated Batches'
+  - Handling Unconvertible Messages Before Reaching the Listener
+  - Controlling Start, Pause, and Stop of Listener Containers
+- level1: Reliability in Spring AMQP
+  level2:
+  - Enabling Correlated Publisher Confirms and Tracking CorrelationData
+  - Enabling Publisher Returns, Mandatory Flag, and Detecting Unrouted Messages
+  - Correlating Confirms, Returns, and Timeouts in the Publish Flow
+  - Listener Exceptions and Container Acknowledgement Decisions
+  - AmqpRejectAndDontRequeueException and Intentional Non-Requeue
+  - Configuring Retry Interceptors with Backoff and Max Attempts
+  - Stateful vs. Stateless Retries and the Role of messageId
+  - MessageRecoverer, RejectAndDontRequeueRecoverer, and RepublishMessageRecoverer
+  - Combining Spring Retry with DLX Without Infinite Cycles
+  - Channel Transactions and Limits When Combined with Database Transactions
+  - Spring-Managed Connection Recovery Without Overlapping Mechanisms
+  - Graceful Application Shutdown with Active Listeners and Publishers
+  - Selecting Configurations Compatible with Your Spring AMQP Version
+- level1: RPC and Integration Patterns
+  level2:
+  - Work Queues for Background Jobs and Worker Distribution
+  - Publish-Subscribe for Multi-Subscriber Events
+  - Selective Routing with Direct, Topic, and Headers Exchanges
+  - Request-Reply Using Reply Queues and correlationId
+  - Direct Reply-To and Trade-Offs of Bypassing Regular Queues
+  - RPC Timeouts, Late Replies, and Duplicate Request Execution
+  - RabbitTemplate Request-Reply vs. AsyncRabbitTemplate
+  - Scatter-Gather and Correlating Replies to a Request
+  - Multi-Stage Pipelines and Chaining Messages Across Queues
+  - Choreographed and Orchestrated Sagas over RabbitMQ
+  - Choosing Asynchronous Messaging vs. Synchronous Calls for UX
+- level1: Testing
+  level2:
+  - Separating Unit Tests, Contract Tests, and Real-Broker Integration Tests
+  - Testing Message Converters and Payload Compatibility
+  - Running RabbitMQ with Testcontainers in Java and Spring Boot
+  - Dynamic Broker Configuration and Isolating Virtual Hosts and Queues
+  - Awaiting Asynchronous Conditions Instead of Fixed Sleeps
+  - Testing Direct, Topic, Fanout, and Unroutable Cases
+  - Testing Consumer Ack, Nack, Requeue, and Redelivery
+  - Testing Confirms, Returns, and Indeterminate Timeouts
+  - Testing TTL, DLX, Retries, and Parking-Lot Routing
+  - Testing Deduplication with Inbox, Outbox, and Real Databases
+  - Simulating Network Partitions, Consumer Crashes, and Broker Restarts
+  - Testing Cluster Node Loss and Verifying Data Safety Boundaries
+  - Cleaning Test Resources and Preventing Cross-Environment Leakage
+- level1: Configuration and Policies
+  level2:
+  - rabbitmq.conf, advanced.config, and Environment Variables
+  - Node Configuration vs. Virtual Host and Resource Configuration
+  - Broker Definitions and Export/Import Scope
+  - Policies, Operator Policies, and Client Optional Arguments
+  - Policy Precedence and Pattern-Matching Rules
+  - Configuring TTL, DLX, and Queue Limits via Policies
+  - Immutable Attributes and Why Some Settings Cannot Change In-Place
+  - Connection, Channel, and Queue Limits per User or Virtual Host
+  - Configuring Memory and Disk Alarms per Environment
+  - Managing Plugins and Verifying Enabled Features
+  - Versioning Configuration and Detecting Environment Drift
+- level1: Security
+  level2:
+  - Separating Authentication, Authorization, and Management Access
+  - Per-Application Accounts and Principle of Least Privilege
+  - Configure, Write, and Read Permissions via Resource Regex
+  - Virtual Hosts for Environments, App Groups, and Tenants
+  - Topic Permissions and Routing Key Authorization
+  - TLS for Client Connections and Server Identity Verification
+  - Mutual TLS and Client Certificate Authentication
+  - Password Management, Secrets, and Credential Rotation
+  - External Auth Backends (LDAP, OAuth 2.0) and Integration Requirements
+  - Restricting Management Ports, HTTP API, and Inter-Node Traffic
+  - User Tags vs. Resource Read/Write Permissions
+  - Mitigating Untrusted Deserialization Risks in Java
+  - Auditing Permissions, Certificate Expiration, and Access Logs
+- level1: Clustering and High Availability
+  level2:
+  - Cluster Metadata Sharing vs. Queue Data Replication
+  - Node Naming, DNS, and Inter-Cluster Networking
+  - Erlang Cookies and Inter-Node Authentication
+  - Forming a Cluster, Adding Nodes, and Graceful Node Removal
+  - Unreplicated Classic Queues vs. Quorum Queues and Streams
+  - Distributing Replicas Across Failure Domains to Prevent Correlated Loss
+  - Multi-Endpoint Client Connections and Load Balancer Roles
+  - Network Partitions and Consistency vs. Availability Trade-Offs
+  - Node Shutdown, Leader Loss, and Client-Observed Behavior
+  - Cluster Restarts and Recovery Order Verification
+  - Cluster Health Checks Beyond Open TCP Port Probes
+  - Multi-Node Single Cluster vs. Multiple Independent Clusters
+- level1: Multi-System Federation and Bridging
+  level2:
+  - Why Clusters Should Not Be Stretched Across WAN Links
+  - Federation and Exchanging Messages Between Independent Brokers
+  - Exchange Federation vs. Queue Federation Use Cases
+  - Upstreams, Policies, and Managing Federation Links
+  - Shovel Plugin and Bridging Messages Between Endpoints
+  - Choosing Between Federation, Shovel, or Custom Bridge Apps
+  - Acknowledgements, Reconnects, and Duplication in Cross-Cluster Bridges
+  - Securing Credentials and TLS for Inter-System Links
+  - Controlling Loops, Bandwidth, and Backlogs Across Clusters
+  - MQTT, STOMP, and Protocol Plugin Boundaries
+- level1: Observability
+  level2:
+  - Reading Node, Connection, Channel, and Queue Metrics
+  - 'Ready, Unacknowledged, and Total Counts: Interpreting Queue Backlogs'
+  - Publish, Delivery, Ack, and Redelivery Rates
+  - Measuring Message Age and End-to-End Business Latency
+  - Consumer Capacity, Count, and Detecting Processing Bottlenecks
+  - Monitoring Confirm Latency, Returns, and Failed Publishes
+  - Tracking Memory, Disk, File Descriptors, and Resource Alarms
+  - Prometheus Plugin, Metrics Scraping, and Grafana Dashboards
+  - Correlating Application Logs with messageId, correlationId, and Trace Context
+  - Instrumenting Spring Listeners with Micrometer Observations
+  - Tracing, Firehose, and Payload Inspection Overhead
+  - Designing Actionable Alerts with Thresholds and Hold Times
+- level1: Performance and Capacity Planning
+  level2:
+  - Defining Target Throughput, Latency, and Safety Margins
+  - Estimating Backlog from Ingress Rate, Drain Rate, and Outage Duration
+  - Sizing Disk Capacity by Message Size, Retention, and Replica Count
+  - RabbitMQ PerfTest and Designing Realistic Load Benchmarks
+  - Impact of Payload Size, Headers, and Binding Count
+  - Impact of Persistence, Confirms, and Replicas on Latency
+  - Tuning Prefetch, Concurrency, and Queue Count from Benchmarks
+  - Batch Publishing, Batch Acknowledgements, and Latency Bounds
+  - Avoiding Connection, Channel, and Queue Churn on Hot Paths
+  - Balancing Queues, Leaders, and Load Across Cluster Nodes
+  - Identifying CPU, Network, Memory, Disk IOPS, and Consumer Bottlenecks
+  - Soak Testing, Spike Testing, and Backlog Drain Time
+- level1: Deployment
+  level2:
+  - Production Readiness vs. Local Lab Setups
+  - Sizing CPU, Memory, Disk, and OS Limits
+  - Container Deployment with Persistent Volumes and Stable Node Identity
+  - DNS, Hostnames, and Client-Reachable Advertised Addresses
+  - Readiness and Liveness Probes Without False Broker Restarts
+  - Deploying on Kubernetes with the RabbitMQ Cluster Operator
+  - Messaging Topology Operator and Declarative Manifests
+  - Stateful Workloads, Persistent Volumes, and Pod Anti-Affinity
+  - Pod Disruption Budgets and Rolling Node Maintenance
+  - Managing Configs, Definitions, and Secrets in Deployment Pipelines
+  - Post-Deployment Smoke Tests with End-to-End Message Verification
+- level1: Operations and Upgrades
+  level2:
+  - Using rabbitmqctl, rabbitmq-diagnostics, and rabbitmqadmin Effectively
+  - Auditing Connections, Channels, Consumers, and Unused Resources
+  - Exporting Definitions vs. Backing Up Message Data
+  - Backup and Restore Planning with RPO and RTO Verification
+  - Managing Disk Headroom and Draining Backlogs Before Exhaustion
+  - Draining Connections, Stopping Nodes, and Planned Maintenance
+  - Compatibility Matrix for RabbitMQ, Erlang, Plugins, and Java Clients
+  - Feature Flags and Prerequisites for Version Upgrades
+  - Supported Rolling Upgrades and Abort Criteria
+  - Migrating from Legacy Mirrored Classic Queues to Quorum Queues
+  - Changing Queue Types or Topology via Blue-Green Resource Cutover
+  - Rollback Plans for Failed Upgrades and Downgrade Limitations
+  - Recovery Drills, Secret Rotation, and Periodic Access Reviews
+- level1: Troubleshooting
+  level2:
+  - 'Connection Refused: Isolating DNS, TCP, Port, and Broker Readiness Issues'
+  - 'ACCESS_REFUSED: Checking Credentials, Virtual Hosts, and Permissions'
+  - PRECONDITION_FAILED from Mismatched Resource Attributes
+  - NOT_FOUND, Misnamed Exchanges, and Closed Channels
+  - Vanishing Messages from Bad Bindings, Expiration, or Auto-Ack
+  - 'Growing Queue Backlogs: Absent, Slow, or Blocked Consumers'
+  - High Unacknowledged Counts from Hung Tasks or Missing Acks
+  - Spiking Redeliveries and Unbounded Requeue Loops
+  - Slow Publishers Caused by Confirms, Disk Alarms, or Memory Alarms
+  - Unknown Delivery Tags and Cross-Thread Channel Sharing Bugs
+  - Repeated Consumer Cancellations and Recovery Loops After Network Drops
+  - Messages Missing from DLX and Debugging Dead-Letter Paths
+  - Cluster Quorum Loss, Internal DNS Failures, and Lagging Replicas
+  - Correlating Broker Metrics with Application Logs for Root Cause Analysis
+  - Evidence-Based Incident Response Without Reckless Queue Purging
+- level1: Capstone Projects
+  level2:
+  - Building a Java App to Trace the Complete Message Lifecycle
+  - Experimenting with Direct, Fanout, and Topic Exchange Bindings
+  - Building a Worker Pool with Prefetch and Manual Acknowledgements
+  - Testing Disconnects Around Publisher Confirms and Consumer Acks
+  - Building Bounded Retry Chains, a DLQ, and a Replay Tool
+  - Integrating Spring Boot with Versioned JSON Contracts
+  - Implementing Order Processing with Outbox, Inbox, and Idempotency
+  - Building Request-Reply with Timeouts and Late Reply Handling
+  - Testing Quorum Queues Under Leader Failure and Quorum Loss
+  - Building Historical Replay Pipelines with RabbitMQ Streams
+  - Load Testing, Observing Metrics, and Data-Driven Tuning
+  - Finalizing Topology Docs, Failure Matrices, and Operations Runbooks
+  - Design Review for Data Safety, Security, and Operational Cost

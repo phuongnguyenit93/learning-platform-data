@@ -1,0 +1,401 @@
+menu:
+- level1: Overview
+  level2:
+  - What OpenTelemetry Collector Is and What Problems It Solves in Observability
+  - Distinguishing OpenTelemetry API, SDK, Java Agent, Collector, and Backends
+  - Telemetry Data Path from Applications Through Collector to Analysis
+  - 'Collect, Process, and Export: Collector Responsibility Boundaries'
+  - When to Export Directly from SDKs vs. Routing Through a Collector
+  - 'Core Terminology: Signal, Component, Pipeline, Resource, and Backend'
+  - 'Prerequisites: YAML, HTTP/gRPC, Containers, and Telemetry Basics'
+  - Learning Roadmap from Minimal Pipeline to Multi-Collector Operations
+- level1: Telemetry Signals
+  level2:
+  - Traces, Metrics, Logs, and Profile Support Across Components
+  - 'Traces and Spans: IDs, Parent-Child Relations, Status, and Events'
+  - 'Metrics and Data Points: Gauge, Sum, Histogram, and Exponential Histogram'
+  - 'Cumulative vs. Delta: Start Time, Scrape Interval, and Aggregation State'
+  - 'LogRecord: Body, Severity, Timestamp, and Attributes'
+  - 'Resource and Instrumentation Scope: Identifying Data Origins'
+  - 'Semantic Conventions: Standardizing Service, Environment, and Attributes'
+  - Correlating Logs with Traces via Trace ID and Span ID
+  - Cardinality, Record Size, and Telemetry Processing Costs
+- level1: Collector Architecture
+  level2:
+  - 'Receivers, Processors, Exporters, Connectors, and Extensions: Roles and Links'
+  - 'Traces, Metrics, and Logs Pipelines: Wiring Compatible Components'
+  - 'Declaring Components vs. Enabling Them in service: Two Separate Steps'
+  - Processor Ordering and Its Impact on Processing Outcomes
+  - Sharing Receivers or Exporters Across Multiple Pipelines
+  - Fan-Out Data Flows and Cross-Branch Impact
+  - Stateful vs. Stateless Components in the Same Process
+  - Lifecycle of Initialization, Execution, Shutdown, and Resource Cleanup
+  - Scope of In-Flight Data, Queued Data, and Acknowledged Data
+- level1: Distributions
+  level2:
+  - Relationship Among Core, Contrib, and Custom Collector Distributions
+  - Choosing Core, Contrib, Kubernetes, or Vendor-Packaged Distributions
+  - Inspecting Which Components Are Actually Built into the Running Binary
+  - Evaluating Per-Signal Stability Levels of Each Component
+  - Matching Configuration Against the Exact Component Version and README
+  - Pinning Binary, Image, and Documentation Versions for Labs
+  - Feature Gates, Deprecated Components, and Risks of Outdated Examples
+- level1: Getting Started
+  level2:
+  - Installing the Collector Binary on Linux, Windows, and macOS
+  - Running the Collector in Docker with Host-Mounted Config Files
+  - Setting Up a Docker Compose Stack with Generators, Collector, and Backend
+  - Writing a Minimal OTLP Pipeline and Inspecting Data with the debug Exporter
+  - Generating Test Telemetry with telemetrygen and Verifying Receipt
+  - Distinguishing localhost in Apps, Containers, and Host Networks
+  - Checking Listening Ports, Startup Logs, and Process Health
+  - Gracefully Stopping the Collector and Observing Pending Data
+- level1: YAML Configuration
+  level2:
+  - Layout of receivers, processors, exporters, connectors, extensions, and service
+  - type/name Identifiers and Multiple Named Instances of the Same Type
+  - Declaring Multiple Named Pipelines for the Same Signal
+  - Enabling Extensions in service.extensions
+  - Loading Config via --config and file, env, yaml, or HTTP/HTTPS Providers
+  - Merging Multiple Configuration Sources and Precedence Rules
+  - Environment Variable Substitution, Default Values, and Escaping
+  - Splitting Configuration Across Multiple Files for Environment Reuse
+  - Validating Configuration with validate Before Startup
+  - Viewing Effective Configuration and Redacting Secrets in Diagnostics
+  - Spotting Indentation Errors, Invalid Keys, Nulls, and Unwired Components
+- level1: OTLP Transport
+  level2:
+  - What OTLP Is and How It Maps to the OpenTelemetry Data Model
+  - Comparing OTLP/gRPC and OTLP/HTTP for Telemetry Transport
+  - Configuring Listen Addresses and Ports for the OTLP Receiver
+  - Distinguishing Root Endpoints from /v1/traces, /v1/metrics, and /v1/logs
+  - Choosing Protobuf vs. JSON When Supported by Components and Protocols
+  - Forwarding Metadata, Headers, and Authentication Info Across Hops
+  - Message Size Limits, Timeouts, Compression, and Long-Lived Connections
+  - Partial Success Responses and What They Mean for Senders
+  - Diagnosing Protocol Mismatches, Wrong Paths, and Common HTTP/gRPC Errors
+- level1: Collecting Traces
+  level2:
+  - Designing Trace Ingestion from SDKs, Java Agents, and Upstream Collectors
+  - Receiving Traces via OTLP/gRPC and OTLP/HTTP
+  - Forwarding Zipkin Traces When Supported by the Distribution
+  - Inspecting Received Resource, Scope, Span Name, Span Kind, and Status
+  - Handling Out-of-Order or Late-Arriving Spans in Distributed Traces
+  - Boundary Between In-App Context Propagation and Collector Span Processing
+  - Preserving Trace IDs and Parent-Child Links During Transformations
+  - Verifying Multi-Service Traces Before Adding Processors
+- level1: Collecting Metrics
+  level2:
+  - Receiving Push Metrics via OTLP and Pull Metrics via Scrape Receivers
+  - Scraping Prometheus Endpoints and Configuring Scrape Jobs
+  - Target Discovery, Relabeling, and Controlling Scrape Scope
+  - Collecting CPU, Memory, Disk, and Network Metrics with hostmetrics
+  - Collecting Container or Service Metrics with Appropriate Receivers
+  - Distinguishing Application Metrics, Host Metrics, and Collector Self-Metrics
+  - Preserving Metric Units, Data Types, and Monotonicity
+  - 'Delta and Cumulative Conversion: Statefulness and Routing Requirements'
+  - Histograms, Exponential Histograms, and Backend Ingestion Support
+  - Avoiding Duplicate Scrapes, Duplicate Series, and Multi-Writer Conflicts
+- level1: Collecting Logs
+  level2:
+  - Choosing Among OTLP Logs, File Tailing, and Dedicated Log Protocols
+  - Configuring filelog Receiver with include/exclude Globs and Permissions
+  - Start Positions, File Fingerprinting, and Offset Checkpointing
+  - 'Operator Pipelines: JSON Parsing, Regex Parsing, and Field Mapping'
+  - Parsing Timestamps, Time Zones, and Sub-Second Precision
+  - Normalizing LogRecord Severity, Body, and Attributes
+  - Merging Multi-Line Logs and Java Stack Traces
+  - Parsing Container Logs in Docker or CRI Formats
+  - Log File Rotation, Truncation, and Risks of Missing or Re-Reading Data
+  - Line Size Limits, Parse Error Handling, and Avoiding Self-Logging Loops
+- level1: Enriching Context
+  level2:
+  - Distinguishing Resource Attributes from Span, Log, and Data Point Attributes
+  - Standardizing service.name, service.namespace, and service.instance.id
+  - Using the resource and attributes Processors in the Right Scope
+  - Detecting Host and Cloud Platform Metadata with resourcedetection
+  - Adding Kubernetes Metadata with the k8sattributes Processor
+  - 'Correlating Telemetry to Pods: Connection IPs, UIDs, and Gateway Paths'
+  - Controlling Attribute Override Order Across Apps, Agents, and Gateways
+  - Validating Added Context Without Unexpected Cardinality Explosions
+- level1: Core Processing
+  level2:
+  - Selecting Processors by Data Problem and Signal Support
+  - Bounding Memory with memory_limiter and Understanding Data Refusal
+  - 'Batching with the batch Processor: Sizes, Timeouts, and Limits'
+  - Distinguishing Processor Batching from Exporter Queue Batching
+  - Ordering memory_limiter, Transforms, Sampling, and Batching Effectively
+  - Grouping Telemetry by Attributes to Reorganize Resources or Records
+  - Adjusting Metrics with Specialized Processors and Checking Semantics
+  - Identifying Stateful Processors Before Scaling Replicas or Restarting
+  - Measuring Telemetry Before and After Each Processor to Spot Unintended Effects
+- level1: Transforming with OTTL
+  level2:
+  - What OpenTelemetry Transformation Language (OTTL) Is and Where It Runs
+  - Statement Structure, Functions, where Clauses, and Return Values
+  - 'Context Paths: Resource, Scope, Span, Log, Metric, and DataPoint'
+  - Distinguishing Strings, Numbers, Booleans, Maps, Lists, and nil
+  - Adding, Modifying, Renaming, and Deleting Attributes with transform
+  - Parsing JSON Inside Log Bodies and Promoting Fields to Attributes
+  - Normalizing Names, Text, and Paths with Regular Expressions
+  - Transforming Metrics While Preserving Units and Measurement Semantics
+  - Statement Groups, Execution Order, and Caching in OTTL
+  - 'Choosing error_mode: propagate, ignore, or silent per Data Requirements'
+  - Testing Edge Cases and CPU Overhead of OTTL Rules
+- level1: Filtering and Data Protection
+  level2:
+  - Distinguishing Dropping, Masking, Field Deletion, and Sampling
+  - Filtering Traces, Logs, or Metrics with the filter Processor and OTTL
+  - Dropping Health Checks, Repetitive Records, and Out-of-Scope Signals
+  - Using Attribute Allowlists Instead of Collecting Everything
+  - Masking or Deleting Sensitive Data with transform and redaction Processors
+  - Handling Sensitive Data in Bodies, Attributes, URLs, and Stack Traces
+  - Placing Sanitization Before Export or Persistent Buffering
+  - Risks of Breaking Trace Links or Altering Metric Series When Stripping Attributes
+  - Verifying Kept and Dropped Data with Targeted Test Fixtures
+- level1: Trace Sampling
+  level2:
+  - Why Sampling Is Needed and Sizing a Trace Data Budget
+  - Head Sampling in SDKs vs. Sampling in the Collector
+  - Probabilistic Sampling and Consistency by Trace ID
+  - 'Tail Sampling: Making Decisions After Collecting Spans'
+  - Policies for Retaining Error Traces, Slow Traces, or Key Attributes
+  - Combining Multiple Policies and Handling Multi-Match Traces
+  - Decision Wait Times, Trace Buffers, and Memory Sizing
+  - Late-Arriving Spans, Decision Caches, and Incomplete Trace Risks
+  - Routing All Spans of a Trace to the Same Tail-Sampling Collector
+  - Impact of Early Sampling on Tail Sampling and Span-Derived Metrics
+  - Measuring Keep Rates, Early Drops, and Skew in Observability Views
+- level1: Exporting Telemetry
+  level2:
+  - Choosing Exporters by Protocol, Signal, and Distribution
+  - Sending OTLP/gRPC or OTLP/HTTP to Gateways and Backends
+  - Using the debug Exporter to Inspect Samples Without Leaking Secrets
+  - Distinguishing Pull Prometheus Exporter from Push Prometheus Remote Write
+  - 'Translating Metrics to Prometheus: Names, Labels, Histograms, and Resources'
+  - Connecting Trace Backends like Tempo or Jaeger via Supported Protocols
+  - Connecting Log Backends via OTLP or Dedicated Exporters
+  - Configuring Endpoints, Headers, Timeouts, Compression, and Proxies
+  - Fan-Out to Multiple Destinations and Impact When One Destination Fails
+  - Verifying Data Arrival at the Backend Instead of Relying Only on Export Logs
+- level1: Connecting Pipelines
+  level2:
+  - What a Connector Is and How It Differs from Regular Processors or Exporters
+  - Placing Connectors at Source Pipeline Outputs and Target Pipeline Inputs
+  - Checking Supported Input and Output Signal Pairs per Connector
+  - Generating RED Metrics (Rate, Errors, Duration) with spanmetrics
+  - Choosing Dimensions, Histograms, and Flush Intervals for spanmetrics
+  - Controlling Cardinality and Writer Collisions for Connector-Generated Metrics
+  - Overview of servicegraph Connector and Span Pairing Requirements
+  - Placing Connectors Before or After Sampling Based on Measurement Goals
+  - Avoiding Pipeline Loops and Tracing Paths Across Multiple Connectors
+- level1: Data Routing
+  level2:
+  - Distinguishing Data Duplication, Conditional Routing, and Load Balancing
+  - Using the routing Connector to Dispatch Telemetry to Target Pipelines
+  - Routing by Service, Environment, Region, or Resource Attributes
+  - Using Request Metadata as Routing Input When Preserved
+  - Default Routes and Handling Telemetry Matching No Conditions
+  - Tenant Isolation and Binding Routing to Verified Identities
+  - Preventing Tenant Spoofing from Client-Supplied Headers or Attributes
+  - Routing Across Multiple Backends and Controlling Duplicate Writes
+  - Testing Routing Matrices, Failure Branches, and Tenant Isolation Boundaries
+- level1: Queues and Retries
+  level2:
+  - 'Exporter Sending Queue: Enqueued, Queued, and Sending Workers'
+  - Queue Size Units and Reading Config Semantics by Collector Version
+  - Sending Consumers, Batch Sizes, and Backend Throughput Limits
+  - Transient Errors, Permanent Errors, and Non-Retryable Payloads
+  - Exponential Backoff, Jitter, and Max Elapsed Retry Time
+  - Full Queues and Blocking vs. Dropping Data Based on Component Behavior
+  - Backpressure Propagating from Backends to Receivers and Senders
+  - Impact of Timeouts, Batching, and Layered Retries on Latency
+  - Duplicate Delivery Possibilities and End-to-End Delivery Guarantees
+- level1: Persistent Buffering
+  level2:
+  - Distinguishing In-Memory Buffers, Persistent Queues, and Telemetry Storage
+  - Using the file_storage Extension for Supported Exporter Queues
+  - Choosing Storage Directories, Permissions, and Disk Sizing for Queues
+  - Recovering Queued Data After Process or Container Restarts
+  - Distinguishing filelog Offset Checkpoints from Exporter Sending Queues
+  - Buffer Protection Limits When Data Is Still Inside Processors or Memory
+  - Placing Kafka Between Collector Tiers to Decouple Ingestion and Export
+  - Partitions, Consumer Groups, Offsets, and Ordering with Kafka
+  - Testing Network Drops, Disk Full, and Restarts to Measure Data Loss
+- level1: Deployment Models
+  level2:
+  - Comparing Agent, Gateway, and Multi-Tier Collector Topologies
+  - Choosing Sidecar, Host Daemon, or Shared Per-Node Agent
+  - Processing at the Source vs. at the Gateway by Access and Cost
+  - Designing Separate Paths for Traces, Metrics, and Logs Under Varying Loads
+  - Partitioning Failure Domains Across Apps, Agents, Gateways, and Backends
+  - Multi-Region Deployments and Centralizing Processing Points
+  - Separating Pipelines by Trust Level or Data Isolation Requirements
+  - Choosing the Simplest Topology Meeting Load, Latency, and Ops Goals
+- level1: Load Balancing
+  level2:
+  - Connection-Level Load Balancing and Long-Lived gRPC Connection Pinning
+  - Distributing OTLP Traffic via DNS, Proxies, or Load Balancers
+  - Using the loadbalancing Exporter for Consistent Key-Based Routing
+  - Routing by Trace ID for Tail-Sampling Collector Pools
+  - Co-Locating Same-Series Metrics at Stateful Processing Nodes
+  - Routing Related Spans Together for Service Graph Generation
+  - Replica Scaling, Key Rebalancing, and Impact on In-Memory State
+  - Endpoint Discovery, DNS Refresh, and Handling Collector Departures
+  - Distinguishing Multi-Replica Availability from Replicated Processing State
+- level1: Performance and Scaling
+  level2:
+  - Budgeting Load in Spans, Metric Data Points, Logs, and Bytes per Second
+  - Measuring CPU, RAM, Disk, Network, and Latency Across Pipeline Stages
+  - Pinpointing Bottlenecks in Receivers, Processors, Queues, Exporters, or Backends
+  - Sizing Buffer Capacity by Ingestion Rate and Target Outage Window
+  - Tuning Batching, Compression, and Exporter Consumers from Benchmarks
+  - Coordinating memory_limiter, Process Limits, and Container Memory Limits
+  - Optimizing OTTL Rules, Regular Expressions, and Attribute Combinations
+  - Sharding Scrape Targets When Scaling the Prometheus Receiver
+  - Horizontally Scaling Stateful vs. Stateless Collector Tiers
+  - Choosing Autoscaling Signals and Avoiding Scaling Into Congested Backends
+  - Balancing Latency, Throughput, Cost, and Telemetry Fidelity
+- level1: Securing Connections
+  level2:
+  - Mapping Attack Surfaces Across Receivers, Exporters, and Extensions
+  - Choosing Bind Addresses and Restricting Endpoints by Network Zone
+  - Enabling Server TLS on Receivers and Certificate Verification on Senders
+  - Setting Up mTLS Between Agents, Gateways, and Backends
+  - Authenticating Requests with Auth Extensions Properly Bound to Components
+  - Granting Least-Privilege Identities to Hosts, Containers, and Pods
+  - Managing Tokens, Passwords, and Private Keys via Secret Managers
+  - Rotating Certificates and Credentials Without Dropping Telemetry
+  - Limiting Payload Sizes, Resource Usage, and Diagnostic Endpoint Access
+  - Assessing Risks of Third-Party Components, Images, and Remote Configs
+- level1: Monitoring the Collector
+  level2:
+  - Distinguishing Collector Self-Telemetry from Application Pipeline Telemetry
+  - Configuring service.telemetry and Internal Verbosity Levels
+  - Monitoring Accepted, Refused, and Failed Counts at Receivers
+  - Monitoring Processed, Dropped, and Refused Counts at Processors
+  - Monitoring Queues, Sent Items, and Export Failures at Exporters
+  - Reading Metric Names, Labels, and Stability Across Collector Versions
+  - Reconciling Counts Across Tiers and Explaining Sampling or Fan-Out Deltas
+  - Using health_check and Distinguishing Process Health from Pipeline Health
+  - Using pprof, zPages, and Internal Logs for Deep Diagnostics
+  - Alerting on Data Loss, Latency, Full Queues, and Resource Exhaustion
+  - Avoiding Loops and Blind Spots When Sending Self-Telemetry Through the Collector
+- level1: Troubleshooting
+  level2:
+  - Systematic Isolation Workflow from Telemetry Source to Storage Backend
+  - 'Collector Fails to Start: Invalid YAML, Unsupported Keys, or Missing Components'
+  - 'Declared but Inactive: Missing Entries in service.pipelines or service.extensions'
+  - 'OTLP Not Receiving Data: Wrong Address, DNS, Port, Protocol, or Path'
+  - TLS, Certificate, Header, and Authentication Errors
+  - 'Data Disappears After Processing: Filter Rules, OTTL, or Sampling Policies'
+  - 'Export Failures: Backend Limits, Timeouts, or Non-Retryable Errors'
+  - 'Growing Queues: Separating Ingestion Overload from Slow Backends'
+  - Out-of-Memory Crashes, OOMKills, and Crash Loops
+  - filelog Missing Lines, Double Reading, or Splitting Stack Traces
+  - Duplicate Metric Series, Wrong Temporality, Wrong Units, or Dropped Labels
+  - Missing Spans or Fragmented Traces Under Load Balancing and Tail Sampling
+  - Creating Minimal Reproducers and Collecting Sanitized Evidence
+- level1: Collector on Kubernetes
+  level2:
+  - Choosing DaemonSet, Deployment, or StatefulSet by Collection Role
+  - Deploying Per-Node Agents and Central Gateways with Manifests
+  - Managing Configs, Secrets, and Identity with ConfigMap, Secret, and ServiceAccount
+  - Configuring Services, DNS, and Cross-Namespace OTLP Traffic
+  - Granting Least-Privilege RBAC to Read Kubernetes Metadata and Resources
+  - Collecting Container Logs, Node Metrics, and Cluster Metrics in Proper Scope
+  - Attaching Pod Metadata with k8sattributes Across Multi-Tier Flows
+  - Mounting Log Paths and Persistent Volumes with Appropriate Permissions
+  - Configuring Requests, Limits, Probes, and Graceful Pod Termination
+  - Configuring NetworkPolicy, Pod Topology Spread, and Disruption Budgets
+  - Avoiding Duplicate Cluster Metric Collection Across Multiple Replicas
+- level1: Helm and Operator
+  level2:
+  - Distinguishing the Collector Helm Chart from OpenTelemetry Operator
+  - Selecting Deployment Modes and Images with Required Components
+  - Configuring Values, Presets, and Inspecting Rendered Helm Manifests
+  - Preventing Duplicate Collection Across Multiple Presets or Collectors
+  - Managing Collectors via OpenTelemetryCollector Custom Resources
+  - Separating Application Auto-Instrumentation from Collector Deployment
+  - Sharding Prometheus Scrape Targets with the Target Allocator
+  - Monitoring Resource Reconciliation and Resolving Operator vs. Manual Conflicts
+  - Pinning Chart, CRD, and Image Versions for Reproducibility
+- level1: Java Integration
+  level2:
+  - Sending Telemetry from Java Apps via Java Agent or SDK
+  - Configuring OTEL_SERVICE_NAME, Resources, and OTLP Endpoints in Apps
+  - Aligning Java Exporter Protocols and Settings with Collector Receivers
+  - Connecting Spring Boot Apps to the Collector in Docker Compose
+  - Preserving Trace Context Across HTTP and Multiple Java Services
+  - Correlating Java Logs with Trace ID and Span ID via OTLP or filelog
+  - Collecting JVM Metrics, Checking Instrumentation Scope, and Avoiding Duplicates
+  - Coordinating Java SDK Sampling with Gateway Sampling Policies
+  - Observing Application Impact When the Collector Is Slow or Unavailable
+  - Verifying Java Telemetry End-to-End with Tagged Test Requests
+- level1: Testing Pipelines
+  level2:
+  - Distinguishing Config Syntax Checks, Data Tests, and Operational Tests
+  - Building Sample Fixtures per Signal with Expected Output Assertions
+  - Testing Transformations, Filters, and Redaction with Valid and Bad Cases
+  - Testing Routing Conditions and Tenant Isolation Boundaries
+  - Testing Sampling with Error Traces, Slow Traces, and Late Spans
+  - Running Integration Tests with Ephemeral Collector and Backend Containers
+  - Generating Load with telemetrygen and Measuring Ingest, Export, Drops, and Latency
+  - Simulating Backend Outages, Network Cuts, Disk Full, and Process Kills
+  - Verifying Data Recovery or Replay Behavior After Disruptions
+  - Integrating Config Checks and Regression Fixtures into CI
+- level1: Configuration Management
+  level2:
+  - Organizing Configurations by Environment, Deployment Tier, and Signal
+  - Managing Configs in Git and Establishing a Single Source of Truth
+  - Reusing Base Configs While Inspecting Final Merged Output
+  - Keeping Secrets Separate from Shareable Configuration Templates
+  - Assessing Processor Changes for Impact on Downstream Emitted Data
+  - Rolling Out Config Changes Staged with Test Traffic Before Scaling
+  - Verifying Config Reload Mechanics for Your Deployment Tooling and Version
+  - Rolling Back Configurations and Verifying Telemetry Post-Revert
+- level1: Upgrades and Operations
+  level2:
+  - Reviewing Release Notes, Config Changes, and Stability Before Upgrading
+  - Inventorying Active Components, Feature Gates, and Dependencies
+  - Testing Compatibility Across SDKs, Collector Tiers, and Backends
+  - Running Parallel Shadow Tests or Canary Deploys for New Versions
+  - Rolling Upgrades While Protecting Queued and In-Processor Data
+  - Defining Rollback Criteria and State Recovery Limitations
+  - Managing Disk Capacity, Queue Cleanup, and Disk-Full Incidents
+  - Writing Runbooks for Data Loss, Backend Outages, and Overloaded Collectors
+  - Setting Service Targets for Latency, Completeness, and Recovery Time
+  - Periodic Cost Reviews by Signal, Tenant, and Collector Tier
+- level1: Management with OpAMP
+  level2:
+  - Why Centralized Management Matters Across Large Collector Fleets
+  - Open Agent Management Protocol (OpAMP) and Management Server Roles
+  - Distinguishing OpAMP Extension, Supervisor, and Collector Process
+  - Exchanging Identity, Capabilities, Health, and Effective Config
+  - Distributing Remote Configurations and Confirming Applied Results
+  - Securing Control Channels, Authenticating Identities, and Scoped Permissions
+  - Checking Feature Support and Testing Failure Modes Before Fleet Rollout
+- level1: Customizing the Collector
+  level2:
+  - When a Custom Distribution Is Needed Instead of Standard Images
+  - Using OpenTelemetry Collector Builder (ocb) to Select Components
+  - Declaring Manifests and Pinning Compatible Go Module Versions
+  - Building Binaries, Packaging Containers, and Publishing Component Lists
+  - Minimizing Dependency Surface and Auditing External Components
+  - Overview of Factories, Config Structs, Lifecycles, and Internal pdata
+  - Developing Custom Components When Existing Receivers/Processors/Exporters Fall Short
+  - Testing Functionality, Load, and Compatibility of Custom Components
+  - Tracking Upstream API Changes and Maintaining Custom Distributions
+- level1: Capstone Labs
+  level2:
+  - Building a Three-Signal Pipeline from Java Apps to Backends in Docker Compose
+  - Collecting Java JSON Logs and Stack Traces, Normalizing, and Linking to Traces
+  - Collecting Prometheus and hostmetrics Without Creating Duplicate Series
+  - Deploying an Agent-Gateway Topology with Context Enrichment and Memory Limits
+  - Designing Multi-Replica Tail Sampling with Trace-ID Consistent Routing
+  - Isolating Tenants, Routing to Multiple Backends, and Verifying Isolation
+  - Redacting Sensitive Data Before Forwarding and Persistent Buffering
+  - Setting Up Persistent Queues and Measuring Recovery After Backend Outages
+  - Deploying on Kubernetes via Helm or Operator and Checking for Duplicate Collection
+  - Building a Collector Monitoring Dashboard and Rehearsing Bottleneck Detection
+  - Validating Production Readiness with Load Tests, Fault Injection, and Acceptance Criteria

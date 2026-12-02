@@ -1,0 +1,301 @@
+menu:
+- level1: Overview
+  level2:
+  - Role of Telemetry Filtering in Observability Governance and Pipeline Hygiene
+  - Sources of Redundant Logs, Metrics, and Spans in Distributed Systems
+  - Filtering vs. Masking, Hashing, Attribute Deletion, and Transformation
+  - Deterministic Filtering vs. Probabilistic Sampling and Tail-Based Trace Sampling
+  - Trade-Offs Between Volume, Cost, Coverage, and Troubleshooting Capability
+  - Filter Limits When Sensitive Data Crosses Layers Upstream of the Collector
+  - Appropriate and Inappropriate Scenarios for Dropping Full Telemetry Records
+  - Filtering Policy Lifecycle from Requirements and Condition Design to Operations
+- level1: Objectives and Scope
+  level2:
+  - Inventorying Telemetry Sources by Service, Environment, Tenant, and Criticality
+  - Identifying Data Required for SLOs, Alerting, and Incident Response
+  - Identifying Repetitive Logs, Health Checks, Test Traffic, and Low-Value Signals
+  - Establishing Volume, Size, Cardinality, and Cost Baselines Before Filtering
+  - Defining Target Drop Rates and Acceptable Signal Loss Thresholds
+  - Defining Trust Boundaries and Mandatory Sensitive Data Interception Points
+  - Identifying Mandatory Retention Data and Business, Audit, and Security Exceptions
+  - Setting Acceptance Criteria Balancing Cost Savings and Troubleshooting Fidelity
+- level1: Telemetry Flow
+  level2:
+  - Telemetry Path from Applications and SDKs Through Agents and Gateways to Storage
+  - Roles of Receivers, Processors, Connectors, and Exporters in OpenTelemetry Collector
+  - Configuring Separate Pipelines for Logs, Metrics, and Traces with Filter Scope
+  - Batch Transmission Units vs. Individual Telemetry Items Dropped
+  - Filter Placement Relative to Queues, Retries, and Persistent Buffers
+  - Network Traffic Impact of Filtering at Source, Local Agent, and Gateway Collector
+  - Risks of Unintended Data Export via Secondary Exporters and Unprotected Pipelines
+  - Limits of Filtering After Data Is Persisted to Disk or Sent to Destinations
+- level1: Data Model
+  level2:
+  - Resources, Instrumentation Scopes, and Shared Attributes in OpenTelemetry Data
+  - 'Log Record Fields: Body, Severity, Attributes, Timestamp, and Trace Context'
+  - 'Span Fields: Name, Kind, Status, Attributes, Events, and Links'
+  - 'Metric Types: Gauge, Sum, Histogram, Exponential Histogram, and Summary'
+  - Datapoints, Labels, Values, Timestamps, Temporality, and Exemplars in Conditions
+  - Separating Resource, Scope, and Record Attributes to Avoid Wrong Context Access
+  - Impact of Semantic Conventions and Attribute Renames Across Versions
+  - Collecting Sanitized Data Samples to Author and Verify Filter Conditions
+- level1: Drop Semantics
+  level2:
+  - Matched Conditions in the Filter Processor Mean Dropping Telemetry Data
+  - OR Semantics Across Drop Conditions and Combining AND/OR Within Expressions
+  - Expressing Allow-Only Requirements by Dropping the Complement Set
+  - Condition Negation and Exception Handling to Prevent Unintended Broad Drops
+  - Impact Scope When Filtering Spans, Span Events, Metrics, Datapoints, and Logs
+  - Relationship Between Filtering Parent Objects and Attached Child Objects
+  - Distinguishing Unmatched Data from Data Where Conditions Cannot Evaluate
+  - Behavior When Container Objects Become Empty After Filtering and Verification
+- level1: Policy Design
+  level2:
+  - Translating Business Requirements into Conditions with Clear Inputs, Scope, and Outcomes
+  - Building Drop Lists and Allow Lists Based on Source Trustworthiness
+  - Designing Decision Tables for Service, Environment, Signal Type, and Exceptions
+  - Separating Noise Reduction, Cost Control, and Data Protection Policies by Control Goal
+  - Retaining Error, Audit, and Critical Transaction Signals via Bounded Exceptions
+  - Detecting Rule Conflicts and Rules Causing Unintended Data Drops
+  - Choosing Behavior for Missing Attributes or Unclassified Values
+  - Recording Owner, Rationale, Expiration, and Evidence per Rule Group
+- level1: OTTL Fundamentals
+  level2:
+  - Role of OpenTelemetry Transformation Language (OTTL) in Filter Expressions
+  - OTTL Contexts for Span, Span Event, Metric, Datapoint, and Log Record
+  - Accessing Attribute Paths, Data Fields, and Constants Matching the Context
+  - Representing Strings, Numbers, Booleans, nil, and Attribute Keys in Expressions
+  - Using Comparisons, and, or, not, and Parentheses to Express Conditions
+  - Boolean Filter Expressions vs. Data Transformation Statements
+  - Writing Multiline Conditions and Preserving Quotes When Embedding OTTL in YAML
+  - Reading Syntax Errors and Identifying Unsupported Fields or Functions in Context
+- level1: Advanced OTTL
+  level2:
+  - Combining Resource and Record Conditions to Narrow Drop Scope
+  - Exact String, Prefix, and Regex Pattern Matching Within Supported Capabilities
+  - Checking Value Sets and Attribute Groups to Reduce Repetitive Expressions
+  - Filtering Structured Bodies, Nested Maps, and Arrays with Type-Safe Functions
+  - Controlled Type Conversion When Sources Emit Inconsistent Representations
+  - Building Conditions Combining Metric Name, Metric Type, and Datapoint Attributes
+  - Limits of Local-Data Inference Without Full-Trace State in Conditions
+  - Verifying Supported Functions, Paths, and Syntax Against Your Collector Distribution
+- level1: Safe Conditions
+  level2:
+  - Checking nil and Field Existence Before Comparing or Accessing Values
+  - Handling Empty Strings, Missing Attributes, and Invalid Values Distinctly
+  - Checking Types Before Applying Regex, Accessing Body, or Converting Values
+  - Designing Conditions Resilient to Schema Drift and Heterogeneous Telemetry Sources
+  - Limiting Regex Complexity and Avoiding Overly Broad Patterns
+  - Avoiding Reliance on Spoofable Data to Grant Keep or Drop Exceptions
+  - Assessing Expression Error Behavior for Sensitive Data Protection Policies
+  - Auditing Tautologies, Contradictions, and Negation Combinations Causing Mass Drops
+- level1: Filter Processor
+  level2:
+  - Verifying Filter Processor Availability in the Target Collector Distribution
+  - Declaring Filter Processor Instances with Names Reflecting Policy Intent
+  - Configuring traces.span and traces.spanevent for the Right Data Context
+  - Configuring metrics.metric and metrics.datapoint for the Target Drop Scope
+  - Configuring logs.log_record to Evaluate Individual Log Records
+  - Choosing error_mode and Assessing Impact of ignore, silent, and propagate
+  - Attaching Processors to service.pipelines and Verifying Referenced Instances
+  - Comparing OTTL Configuration with Legacy Configs and Compatibility Upgrades
+- level1: Log Filtering
+  level2:
+  - Dropping Logs by Severity with Exceptions for Errors and Investigable Events
+  - Filtering Health Check, Readiness, Liveness, and Low-Value Periodic Access Logs
+  - Filtering by Service, Environment, Instrumentation Scope, and Collection Source
+  - Filtering by Structured Body and Attributes Without Relying on Display Formatting
+  - Handling Logs Without Severity and Differences Between Severity Text and Number
+  - Retaining Logs with Trace Context or Error Signals per Correlation Policy
+  - Filtering Repetitive Log Streams by Signatures and Limits of Stateless Filtering
+  - Protecting Audit, Security, and Rare Events from Broad Noise-Reduction Rules
+- level1: Span Filtering
+  level2:
+  - Dropping Spans by Operation Name, Span Kind, Service, and Environment
+  - Filtering Health Check, Internal Endpoint, and Clearly Tagged Test Traffic Spans
+  - Filtering HTTP Spans by Normalized Route Rather Than URLs with Dynamic IDs
+  - Filtering Low-Value Database or Messaging Spans Using Reliable Attributes
+  - Distinguishing Span Status from HTTP Status Codes in Error Retention Exceptions
+  - Retaining Slow and Error Spans Using Criteria Matched to Available Data
+  - Analyzing Impact of Dropping Root, Intermediate, and Leaf Spans
+  - Limits of Filter Processor When Requiring Consistent Whole-Trace Retention or Drops
+- level1: Span Event Filtering
+  level2:
+  - Dropping Span Events vs. Dropping the Containing Span
+  - Designing Conditions on Span Event Name and Attributes
+  - Filtering Repetitive Diagnostic Events That Inflate Trace Size
+  - Retaining Exception Events and Data Needed to Reconstruct Error Root Cause
+  - Checking Exposure Impact of Events Containing Sensitive Data on Retained Spans
+  - Verifying Parent Span Fields Accessible from the spanevent Context
+  - Span Events vs. Span Links and Processor Limits on Filtering Links
+  - Measuring Changes in Event Count, Span Size, and Diagnostic Value After Filtering
+- level1: Metric Filtering
+  level2:
+  - Dropping Entire Metrics by Name, Type, Resource, and Instrumentation Scope
+  - Designing Metric Allow Lists for SLOs, Alerting, and Resource Monitoring
+  - Dropping Experimental, Duplicate-Source, and Unused Metrics
+  - Handling Metric Name and Semantic Convention Changes Across Instrumentation Versions
+  - Reducing Metric Count vs. Reducing Time Series and Cardinality
+  - Assessing Impact of Dropping Histograms Used for Percentiles and Latency Analysis
+  - Checking Units, Monotonicity, and Temporality Before Selecting Drop Policies
+  - Detecting Dashboards, Recording Rules, and Alerts Dependent on Filtered Metrics
+- level1: Datapoint Filtering
+  level2:
+  - Dropping Datapoints by Labels, Resource, and Conditions Combined with Metric Name
+  - Reducing Time Series for Out-of-Scope Routes, Tenants, or Environments
+  - Datapoint Filtering vs. Label Deletion and Time-Series Re-Aggregation
+  - Risks of Value-Based Filtering, Especially for Zero Values and Sparse Data
+  - Impact of Missing Datapoints on Counters, Rate Calculations, and Evaluation Windows
+  - Different Effects of Filtered Data on Delta vs. Cumulative Temporality
+  - Preserving Whole Histogram Datapoints with Count, Sum, and Bucket Components Together
+  - Checking Data Gaps, Series Volatility, and Behavior When All Datapoints Drop
+- level1: Correlation Preservation
+  level2:
+  - Identifying Orphan Spans and Incomplete Traces When Parent Spans Are Dropped
+  - Assessing Impact on Service Maps, Critical Paths, and Dependency Analysis
+  - Checking Log-to-Trace Links When Target Traces or Spans Are Filtered Out
+  - Checking Metric Exemplars Pointing to No-Longer-Existing Traces
+  - Coordinating Filtering with Head and Tail Sampling to Preserve Error Evidence
+  - Ordering Filtering and Span Metrics Aggregation to Define Counted Data Sets
+  - Measuring Error Rate and Latency Distribution Skew from Selective Retention or Drops
+  - Setting Correlation Loss Budgets and Acceptance Criteria for Incomplete Traces
+- level1: Sensitive Data
+  level2:
+  - Classifying PII, Credentials, Secrets, and Sensitive Business Data
+  - Inventorying Sensitive Data Locations in Resources, Attributes, Body, Events, and Labels
+  - Choosing Between Dropping Full Records and Field-Level Processing by Use Case
+  - Identifying Tokens, Cookies, Headers, Query Strings, and Risky Database Queries
+  - Combining Filtering with Redaction and Transform Processors to Keep Safe Telemetry
+  - Limits of Regex-Based Sensitive Data Detection and False Negative or Positive Risks
+  - Controlling Sensitive Data in Collector Diagnostic Logs, Buffers, and Secondary Exports
+  - Verifying Interception Points Before Permitted Transmission and Storage Boundaries
+- level1: Processor Ordering
+  level2:
+  - Placing Filters Relative to Memory Limiter, Batch Processor, and Processing Cost
+  - Enriching Resources Before Filtering When Conditions Depend on Added Attributes
+  - Normalizing Names and Data Types Before Evaluating Schema-Dependent Rules
+  - Ordering Filtering and Redaction When Conditions Must Inspect Original Fields
+  - Analyzing Impact of Filtering Before vs. After Trace Sampling Processors
+  - Analyzing Impact of Filtering Before vs. After Span-to-Metrics Connectors
+  - Ordering Multiple Filter Processor Instances and Checking Cumulative Drop Effects
+  - Verifying Collector Internal Telemetry Is Protected in Its Own Collection Pipeline
+- level1: Multi-Branch Pipelines
+  level2:
+  - Applying Consistent Filtering When One Receiver Feeds Multiple Pipelines
+  - Designing Separate Policies for Operations, Analytics, and Long-Term Storage Backends
+  - Determining Routing and Filtering Order with Connectors or Branching Pipelines
+  - Preventing Sensitive Data Export Through Branches Lacking Equivalent Controls
+  - Separating Policies by Tenant and Checking Cross-Tenant Leakage Risks
+  - Designing Control Branches to Measure Filter Effects Using Aggregated or Sanitized Data
+  - Auditing Shared Configuration Changes Impacting Multiple Pipelines and Exporters
+  - Reconciling Output Volume per Branch to Detect Missed or Duplicate Filtering
+- level1: Multi-Tier Deployment
+  level2:
+  - Splitting Filtering Responsibilities Across SDK, Agent Collector, and Gateway Collector
+  - Reducing App-to-Gateway Traffic with Conditions Evaluable at the Source
+  - Applying Centralized Policies at the Gateway for Heterogeneous Telemetry Sources
+  - Ensuring Required Attributes Exist at the Execution Tier of Each Condition
+  - Controlling Conflicts and Cumulative Effects Across Multiple Filtering Tiers
+  - Distributing Consistent Configs Across Replicas and Detecting Policy Version Drift
+  - Verifying Behavior During Scaling, Instance Replacement, and Ingestion Failover
+  - Defining Data Protection Boundaries Across Kubernetes, VMs, and Managed Services
+- level1: Cost Optimization
+  level2:
+  - Measuring Volume, Log Count, Span Count, Datapoints, and Series Before and After Filtering
+  - Estimating Ingest, Storage, Query, and Egress Savings Under Actual Billing Models
+  - Identifying Top Cost Drivers by Service, Signal Type, and Rule Group
+  - Evaluating Noise Reduction vs. Coverage Loss as Drop Rates Increase
+  - Distinguishing Record Count Reduction, Record Size Reduction, and Cardinality Reduction
+  - Accounting for CPU, Memory, and Operational Overhead of Filtering Policies
+  - Comparing Filtering with Sampling, Aggregation, and Instrumentation Changes for the Same Goal
+  - Building Cost-Efficiency Reports Alongside Troubleshooting Quality and Alert Metrics
+- level1: Performance and Load
+  level2:
+  - Measuring Condition Evaluation Latency by Telemetry Type and Batch Size
+  - Comparing Cost of Simple Attribute Checks vs. Regex and Large Structured Bodies
+  - Measuring Impact of Rule Count and Short-Circuit Expression Evaluation
+  - Monitoring CPU, Memory, Export Latency, Queues, and Backpressure Under Load
+  - Testing Traffic Spikes, Oversized Records, and Malformed Types Under Realistic Load
+  - Evaluating Interaction with Memory Limiter, Batching, and Exporter Retries
+  - Setting Resource Limits and Acceptable Performance Thresholds per Collector Tier
+  - Optimizing Conditions from Measurements While Preserving Exact Policy Semantics
+- level1: Condition Testing
+  level2:
+  - Building Match, Non-Match, and Exception Test Cases for Each OTTL Rule
+  - Testing nil, Missing Fields, Empty Strings, Wrong Types, and Unexpected Values
+  - Testing Truth Tables for and, or, not, and Lists of Drop Conditions
+  - Testing Regex Against Near-Matches, Special Characters, and Long Strings
+  - Testing Identical Attribute Names Across Resource and Record to Catch Context Bugs
+  - Measuring False Drop and Missed Drop Rates on Labeled Datasets
+  - Verifying Syntax and Behavior Against the Exact Target Collector Version and Distro
+  - Maintaining Regression Suites Across Policy, Semantic Convention, and Instrumentation Changes
+- level1: Pipeline Testing
+  level2:
+  - Building Isolated Test Pipelines with Receivers, Processors, and Comparable Outputs
+  - Generating Synthetic Telemetry Covering Logs, Metrics, Spans, and Span Events
+  - Comparing Inputs and Outputs Using Stable Identifiers and Expected Counts
+  - Testing error_mode Under Condition Evaluation Errors and Observing Propagation
+  - Testing Processor Ordering, Connectors, and Multi-Branch Export Paths
+  - Verifying Zero Sensitive Data Leakage Using Synthetic Canary Markers
+  - Testing Mixed-Service, Multi-Tenant Batches and Empty Container Objects
+  - Archiving Configuration and Test Results as Change Acceptance Evidence
+- level1: Troubleshooting Validation
+  level2:
+  - Building Failure Scenarios for HTTP Errors, Timeouts, Retries, and Slow Dependencies
+  - Building Failure Scenarios for Database, Messaging, and Asynchronous Processing
+  - Tracing a Cross-Service Request Before and After Applying Filtering Policies
+  - Verifying Error Discovery from Logs, Trace Inspection, and Retained Exception Events
+  - Checking SLO, Error Rate, and Latency Alerts When Metrics or Datapoints Are Dropped
+  - Assessing Incomplete Traces, Missing Service Map Edges, and Unresolvable Exemplars
+  - Comparing Mean Time to Root Cause and Remaining Evidence Against Baselines
+  - Confirming Cost Reductions Do Not Violate Agreed Incident Investigation Criteria
+- level1: Observing Filters
+  level2:
+  - Monitoring Ingested, Exported, and Dropped Traffic via Built-In Collector Telemetry
+  - Verifying Internal Metric Names, Units, and Scopes per Collector Version
+  - Distinguishing Intentional Filter Drops from Receiver, Exporter, Queue, or Backend Loss
+  - Designing Dashboards for Drop Rate, Throughput, Condition Errors, and Pipeline Latency
+  - Tracking Rates by Service and Signal Without Creating High-Cardinality Labels
+  - Alerting on Zero Output Traffic, Sudden Drop Spikes, or Rising Evaluation Errors
+  - Tagging Deployment Evidence with Policy Versions to Correlate Traffic Shifts
+  - Avoiding Sensitive Payload Logging When Enabling Diagnostic Logs for Filter Debugging
+- level1: Troubleshooting
+  level2:
+  - Diagnosing Rules Taking No Effect Because Processors Are Omitted from Pipelines
+  - Diagnosing Startup Failures from Invalid YAML, OTTL Expressions, or Missing Components
+  - Diagnosing Unmatched Conditions from Wrong Paths, Types, or Semantic Conventions
+  - Diagnosing Mass Telemetry Loss from Inverted Negations or Misunderstood OR Logic
+  - Diagnosing Expression Errors Ignored or Propagated Depending on error_mode
+  - Diagnosing Unchanged Costs Despite High Drop Rates Due to Filter Tier or Billing Model
+  - Safely Restoring Configs When Traces Break, Alerts Go Blind, or CPU Spikes
+  - Collecting Post-Incident Evidence and Identifying Unrecoverable Dropped Data
+- level1: Policy Rollout
+  level2:
+  - Versioning Configurations and Test Suites Together for Full Policy Traceability
+  - Reviewing Rule Changes, Blast Radius, and Expected Dropped Data Before Release
+  - Validating Config Syntax and Compatibility in Continuous Integration Pipelines
+  - Testing in Isolated Environments or on Sanitized Data Before Production Rollout
+  - Rolling Out Canaries by Collector Group or Service with Clear Abort Metrics
+  - Expanding Scope Gradually Once Savings, Reliability, and Investigation Thresholds Pass
+  - Preparing Rollbacks and Verifying Config Reload Behavior in Actual Deployment Modes
+  - Preserving Sensitive Data Controls While Rolling Back Noise-Reduction Policies
+- level1: Policy Governance
+  level2:
+  - Defining Responsibilities Across Application, Observability Platform, and Security Teams
+  - Maintaining Rule Catalogs with Rationale, Owner, Scope, Exceptions, and Test Evidence
+  - Setting Exception Expirations and Review Schedules to Retire Stale Rules
+  - Managing Policy Change Requests for New Services or Emerging Incident Patterns
+  - Controlling Config Drift Across Environments, Regions, Tenants, and Collector Replicas
+  - Re-Evaluating Policies During Collector, SDK, or Semantic Convention Upgrades
+  - Preparing Audit Evidence of Data Paths and Active Filtering Control Effectiveness
+  - Maintaining Runbooks and Guidance So App Teams Avoid Relying on Filtered Telemetry
+- level1: Hands-On Labs
+  level2:
+  - Building a Decision Table to Drop Health Check Logs While Keeping Errors and Audits
+  - Writing OTTL Conditions Handling Missing Attributes, Type Mismatches, and Multi-Service Exceptions
+  - Configuring Filter Processors for Logs, Metrics, Spans, and Span Events in One Collector
+  - Designing a Sensitive-Data Filter Combined with Field Handling and Zero-Leak Tests
+  - Filtering High-Cardinality Datapoints and Verifying Rates, Alerts, and Series Integrity
+  - Comparing Span Filtering vs. Sampling on Distributed Traces with Errors and Slow Calls
+  - Measuring Throughput, Collector Resources, and Ingest Cost Before and After Tuning
+  - Finalizing Policies with Regression Suites, Dashboards, Canary Plans, and Rollback

@@ -1,0 +1,329 @@
+menu:
+- level1: Encryption at Rest Concepts
+  level2:
+  - What Data at Rest Is
+  - How Encryption Protects Data Confidentiality
+  - Data at Rest vs. Data in Transit vs. Data in Use
+  - Why Encryption Does Not Replace Access Control or Key Management
+  - 'Security Objectives: Confidentiality, Integrity, and Availability'
+- level1: Threat Model
+  level2:
+  - Device Theft, Lost Disks, and Unauthorized Physical Access
+  - Unauthorized Reads of Snapshots, Backups, Replicas, or Object Storage
+  - SQL Injection, Path Traversal, and Direct Data Store Access
+  - Compromised Cloud Accounts, Service Identities, or Admin Access
+  - Key Compromise Even When Ciphertext Remains Protected
+  - Limits of Threats Mitigated by Encryption at Rest
+- level1: Data Scope
+  level2:
+  - Sensitive Business Data and Personally Identifiable Information (PII)
+  - Secrets, Tokens, Credentials, and Authentication Material
+  - Financial, Healthcare, and Regulated Compliance Data
+  - Metadata, Indexes, Filenames, and Auxiliary Leakage Risks
+  - Derived Data, Copies, and Temporary Artifacts
+  - Identifying Data Not to Store to Reduce the Protection Surface
+- level1: Classification and Minimization
+  level2:
+  - Classifying Data Sensitivity Before Choosing Encryption Layers
+  - Identifying Fields to Encrypt Instead of Encrypting Blindly
+  - Tokenization, Masking, and Hashing vs. Encryption
+  - Data Minimization to Lower Cost and Exposure Risk
+  - Binding Classification Labels to Policies and Key Contexts
+  - Aligning Retention Requirements with Encryption Controls
+- level1: Encryption Layers
+  level2:
+  - Full-Disk Encryption (FDE)
+  - Volume, Virtual Disk, and Block Storage Encryption
+  - Filesystem, File, and Folder Encryption
+  - Database, Table, Column, and Field-Level Encryption
+  - Object Storage and Persisted Message Payload Encryption
+  - Application-Layer vs. Infrastructure-Layer Encryption
+  - Choosing Single-Layer vs. Defense-in-Depth Encryption by Threat Model
+- level1: Algorithm Selection
+  level2:
+  - Symmetric Cryptography for Bulk Data at Rest
+  - AEAD for Combined Confidentiality and Integrity
+  - AES-GCM and Strict Nonce Management Requirements
+  - ChaCha20-Poly1305 in Appropriate Runtime Environments
+  - Never Designing Custom Ciphers or Encryption Modes
+  - Evaluating Key Sizes, Crypto Providers, and Algorithm Lifecycles
+  - Never Using Reversible Encryption for Password Storage
+- level1: Encryption and Integrity
+  level2:
+  - Why Ciphertext Confidentiality Alone Does Not Guarantee Integrity
+  - Detecting Tampering with Authentication Tags
+  - Binding Ciphertext to Context with Associated Data (AAD)
+  - MACs, Hashes, and Digital Signatures for Stored Data
+  - Handling Invalid Authentication Tags Without Leaking Details
+  - Verifying Integrity Before Parsing Decrypted Payloads
+- level1: Nonce and IV Management
+  level2:
+  - Matching Nonce or IV Requirements to the Cipher Mode
+  - Never Reusing a Nonce Under the Same Key in AES-GCM
+  - Generating, Storing, and Reading Nonces Alongside Ciphertext
+  - Public Nonces vs. Secret Key Material
+  - Preventing Nonce Collisions in Distributed Systems
+  - Testing Nonce Uniqueness Across Retries, Replays, and Multi-Instance Runs
+- level1: Key Hierarchy
+  level2:
+  - Data Encryption Keys (DEKs) and Key Encryption Keys (KEKs)
+  - Root Keys, Derived Keys, and Session Keys
+  - Separating Keys by Purpose, Tenant, Environment, and Data Domain
+  - Separating Encryption Keys from Signing and Auth Keys
+  - Domain Separation to Prevent Cross-Context Key Misuse
+  - Defining Exportable Keys vs. Non-Exportable Keys
+- level1: Envelope Encryption
+  level2:
+  - Flow of Generating a DEK and Encrypting Payload Data
+  - Wrapping the DEK with a KEK in KMS or HSM
+  - Storing the Wrapped DEK with Metadata While Keeping the KEK Isolated
+  - Controlled DEK Unwrapping Before Decryption
+  - Rewrapping DEKs on KEK Rotation Without Re-Reading Plaintext
+  - Binding Tenant, Record, and Version Contexts via AAD
+  - Payload Size and Performance Trade-Offs per KMS Call
+- level1: KMS and HSM
+  level2:
+  - Role of KMS in Generating, Storing, and Using KEKs
+  - When a Dedicated HSM Is Required Over Standard KMS
+  - KMS Control Plane vs. Data Plane Operations
+  - Key Import, Export Policies, and Keeping Keys Inside Trust Boundaries
+  - Dual Control, Quorum Approvals, and Sensitive Key Operations
+  - High Availability, Multi-Region Keys, and Vendor Lock-In
+  - Evaluating Portability When Migrating KMS Providers
+- level1: Key Distribution
+  level2:
+  - Granting Apps Key Usage Without Distributing Raw Key Material
+  - Authenticating Service Identities Before Decrypt Operations
+  - Transmitting Wrapped DEKs and Key Context Safely
+  - Bootstrapping Key Trust in New Environments
+  - Limiting Key Lifetime and Scope in Application Memory
+  - Keeping Keys Out of Repositories, Images, and Public Configs
+- level1: Ciphertext Format
+  level2:
+  - Designing Versioned Ciphertext Envelopes
+  - Encoding Algorithm, Key ID, Key Version, and Nonce
+  - Storing Authentication Tags and Required Auxiliary Metadata
+  - Public Envelope Metadata vs. Sensitive Metadata
+  - Maintaining Backward Compatibility Across App Versions
+  - Rejecting Malformed Ciphertext Before Calling KMS
+  - Preventing Key Confusion Across Tenants and Environments
+- level1: Database Encryption
+  level2:
+  - Full-Database Encryption and Its Protection Boundaries
+  - How Transparent Data Encryption (TDE) Works
+  - Application-Level Column and Field Encryption
+  - Protecting Indexes, Query Parameters, and Temp Files
+  - Impact on Searching, Sorting, and Unique Constraints
+  - Encrypting Backups, Transaction Logs, and Replication Streams
+  - Auditing Direct Storage Access Outside the Database Engine
+- level1: File Encryption
+  level2:
+  - Encrypting Files Before Writing to the Filesystem
+  - Designing Headers, Chunking, and Per-Chunk Tags for Large Files
+  - Directory Encryption and Limits of File-Level Encryption
+  - Scoping File Keys by Tenant, Record, or Version
+  - Handling Renames, Copies, Appends, and Partial Updates
+  - Cleaning Up Original Files, Temps, and Decrypted Intermediates
+  - Recovering Files Encrypted Under Retired Key Versions
+- level1: Object Storage
+  level2:
+  - Server-Side Encryption (SSE) vs. Client-Side Encryption (CSE)
+  - Default Keys, Per-Bucket Keys, and Per-Object Keys
+  - Protecting Object Versions, Metadata, and Object Tags
+  - Snapshots, Replication, and Cross-Region Object Copies
+  - Why Pre-Signed URLs Do Not Imply End-to-End Encryption
+  - Verifying Key Policies After Cross-Region Object Replication
+  - Reading Existing Objects After Key Rotation
+- level1: Block and Volume Storage
+  level2:
+  - Encrypting Volumes, Disk Images, and Attached Block Storage
+  - Keys Used at Volume Creation vs. Snapshot Encryption
+  - Encrypting Swap, Page Files, and Ephemeral Scratch Volumes
+  - Provisioning Encrypted Storage for New vs. Running Instances
+  - Protection When Detaching and Attaching Volumes to Other Hosts
+  - Managing Key Access Across Autoscaling and Failover Events
+  - Verifying Volumes Actually Use the Expected Encryption Key
+- level1: Devices and Endpoints
+  level2:
+  - Full-Disk Encryption on Laptops and Servers
+  - Encrypting Mobile Devices and Removable Media
+  - Secure Boot, TPM Binding, and Pre-Boot Unlock Keys
+  - Recovery Flows for Lost Devices or Forgotten Passphrases
+  - Protecting Data During Sleep, Theft, or Device Decommissioning
+  - Governing Recovery Key Escrow Under Organizational Policy
+  - Why Remote Wipe Does Not Replace At-Rest Encryption
+- level1: Backups and Snapshots
+  level2:
+  - Encrypting Backups Independently of Source Storage
+  - How Snapshots Can Retain Residual Plaintext
+  - Separating Backup Read Access from App Operations Privileges
+  - Retention, Archival, and Restores Across Key Lifecycles
+  - Testing Encrypted Restores in Isolated Environments
+  - Identifying Historical Key Versions Needed for Legacy Backups
+  - Why a Successful Backup Job Does Not Prove Recoverability
+- level1: Replication and Recovery
+  level2:
+  - Encrypting Data Replicated Across Regions or Accounts
+  - Synchronizing Key Metadata Alongside Replicated Data Safely
+  - Handling Failover When Primary KMS or Regions Are Unavailable
+  - RPO, RTO, and the Impact of Irrecoverable Key Loss
+  - Verifying Decrypt Permissions in Standby Recovery Regions
+  - Avoiding Ad-Hoc Key Material Copies Across Environments
+  - Practicing Recovery Drills with Sanitized Production-Like Data
+- level1: Caches and Temporary Data
+  level2:
+  - How App Caches Can Retain Plaintext Outside the Database
+  - Encrypting Sessions, Queues, Local Caches, and Temp Files
+  - Minimizing Plaintext Lifetime in Process Memory
+  - Preventing Plaintext Exposure in Crash or Heap Dumps
+  - Cleaning Up Temporary Files After Errors, Retries, and Timeouts
+  - Protecting OS Page Caches, Swap, and Staging Directories
+  - Auditing Libraries for Unintended Plaintext Copies
+- level1: Logging and Observability
+  level2:
+  - Keeping Sensitive Plaintext Out of Application Logs
+  - Never Logging Keys, DEKs, Secret Nonces, or Decryption Tokens
+  - Securing Logs, Audit Events, and Traces Containing Sensitive Metadata
+  - Masking Sensitive Fields Before Writing Metrics or Dead-Letter Queues
+  - Auditing Exception Messages and Debug Dumps for Leaks
+  - Logging Opaque Reference IDs Instead of Protected Payloads
+  - Restricting Access to Observability Backends
+- level1: Tenant Isolation
+  level2:
+  - Per-Tenant Keys and Cryptographic Data Isolation
+  - Enforcing Tenant Context in AAD and KMS Key Policies
+  - Preventing Cross-Tenant Decryption of Ciphertext
+  - Handling Tenant Offboarding and Data Destruction Requests
+  - Balancing Per-Tenant Key Granularity with Operational Scale
+  - Auditing Every Read Path Against Cross-Tenant Access
+  - Designing Single-Tenant Recovery Without Broadening Access
+- level1: Access Control
+  level2:
+  - Least Privilege for Encrypt, Decrypt, and Rewrap Operations
+  - Separating Key Administration from Data Decryption Rights
+  - Separating App Operations from Backup Restore Privileges
+  - Contextual Access Policies by Resource, Tenant, Region, and Workload
+  - Time-Bound, Approval-Gated Break-Glass Key Access
+  - Periodic Access Recertification for Users and Service Identities
+  - Revoking Key Access on Personnel or Service Decommissioning
+- level1: Performance and Availability
+  level2:
+  - CPU, Latency, and Throughput Costs of Encryption
+  - Choosing Chunk and Batch Sizes for Large Datasets
+  - Caching Key Metadata and Unwrapped DEKs Safely
+  - Handling KMS Quotas, Retries, and Circuit Breakers
+  - Failing Closed When Verification or Decryption Fails
+  - Never Sacrificing Integrity Verification for Throughput
+  - Benchmarking Across Realistic Payload Sizes and Workloads
+- level1: Key Rotation
+  level2:
+  - Rotating KEKs via Rewrap vs. Rotating DEKs via Re-Encryption
+  - Rotation Schedules by Time, Usage Volume, or Security Events
+  - Embedding Key Version Identifiers in Every Ciphertext
+  - Dual-Read and New-Write Patterns During Key Transitions
+  - Retaining Previous Key Versions for Backups and Valid Data
+  - Verifying Migration Coverage Before Retiring Old Key Versions
+  - Building Idempotent, Resumable Key Rotation Jobs
+- level1: Data Migration
+  level2:
+  - Migrating from Infrastructure Encryption to Application-Layer Encryption
+  - Migrating Across Algorithms, Modes, Providers, or KMS Backends
+  - Inline Re-Encryption vs. Background Worker Re-Encryption
+  - Verifying Checksums, Tags, and Record Counts Post-Migration
+  - Handling Partial Migrations, Retries, and Rollback Paths
+  - Coordinating App Deployments During Dual-Format Windows
+  - Cleaning Up Legacy Ciphertext and Keys After Sign-Off
+- level1: Deletion and Crypto-Shredding
+  level2:
+  - Why Deleting a Record Does Not Remove All Physical Copies
+  - Crypto-Shredding by Destroying Data-Protecting Keys
+  - Prerequisites for Meaningful Cryptographic Erasure
+  - Accounting for Surviving Backups, Replicas, Caches, and Snapshots
+  - Checking Legal Holds and Retention Rules Before Key Destruction
+  - Recording Deletion Proof, Timestamps, and Processed Scope
+  - Destroying Tenant Data vs. Destroying Shared Multi-Tenant Keys
+- level1: Incidents and Key Compromise
+  level2:
+  - Indicators of Ciphertext Tampering or Unauthorized Key Access
+  - 'Containment: Disabling Compromised Keys and Blocking New Ops'
+  - Assessing Potentially Decrypted or Exfiltrated Data
+  - Provisioning Replacement Keys and Re-Encrypting Affected Data
+  - Preserving Logs, Audit Trails, and Forensic Evidence
+  - Breach Notification Under Legal and Internal Policies
+  - Post-Incident Reviews and Architecture Hardening
+- level1: Cloud and Multi-Environment
+  level2:
+  - Differences Across Local, Test, Staging, and Production Keys
+  - Isolating Cloud Accounts, Projects, Subscriptions, and Key Rings
+  - Using Workload Identities Instead of Static Key Credentials
+  - Controlled Cross-Account and Cross-Project Key Access
+  - Managing Key Regions, Data Sovereignty, and Residency
+  - Never Sharing Production Keys with Non-Production Environments
+  - Auditing Key Policies After Every Infrastructure Change
+- level1: Java Implementation
+  level2:
+  - JCA/JCE Architecture and Selecting Maintained Providers
+  - Using SecureRandom for Key and Nonce Generation
+  - SecretKey, Cipher, and AEAD Usage in AES-GCM
+  - Serializing Nonce, Authentication Tag, and Ciphertext
+  - KeyStore, PKCS#12, and Protecting Local Key Material
+  - Minimizing Plaintext Copies Across Strings, Byte Arrays, and Heap
+  - Wrapping KMS Clients Behind Testable Abstractions
+  - Never Building Custom Cryptographic Primitives or Protocols
+- level1: Security Testing
+  level2:
+  - Unit Testing Ciphertext Format, Nonce Uniqueness, and Tag Verification
+  - Negative Tests for Tampered Ciphertext and Wrong Key Versions
+  - Integration Testing with KMS, Databases, and Object Storage
+  - Testing Encrypted Backup Restores and Post-Failover Reads
+  - Testing Live Key Rotation Across Concurrent Reader Instances
+  - Testing Wrong Permissions, Cross-Tenant Access, and Wrong Environments
+  - Verifying Zero Plaintext Leaks in Logs, Metrics, and Exceptions
+  - Property-Based Testing for Serialization and Round-Trip Invariants
+- level1: Monitoring and Auditing
+  level2:
+  - Logging Encrypt, Decrypt, Rewrap, Rotate, and Destroy Events
+  - Capturing Actor, Key ID, Resource, Tenant, Timestamp, and Reason
+  - Detecting Anomalous Decrypt Spikes or Unusual Locations
+  - Alerting on Unowned Keys or Approaching Expiration
+  - Reconciling Data Asset Inventories with Key Inventories
+  - Immutable Audit Logs and Compliance Retention Windows
+  - Producing Audit Evidence Free of Sensitive Plaintext
+- level1: Governance and Compliance
+  level2:
+  - Encryption Standards Mapped to Data Classification Tiers
+  - Criteria for Approving Algorithms and Cryptographic Modules
+  - Exception Approval Workflows and Expiration Tracking
+  - Evaluating KMS, HSM, and Cloud Key Management Providers
+  - Mapping Compliance Controls to Verifiable Technical Evidence
+  - Periodic Key Permission and Inventory Reviews
+  - Cryptographic Agility Plans for Deprecated Algorithms
+- level1: Anti-Patterns
+  level2:
+  - Hardcoding Keys in Source Code, Images, or Config Files
+  - Storing Keys Alongside Ciphertext in the Same Trust Boundary
+  - Using ECB Mode, Reused Nonces, or Unauthenticated Encryption
+  - Encrypting Passwords Instead of Using Password Hashing
+  - Logging Sensitive Plaintext Before Encryption Occurs
+  - Enabling TDE Alone While Leaving Backups, Replicas, and Exports Exposed
+  - Rotating Key Aliases Without Rotating Underlying Key Material
+  - Deleting Keys Before Verifying Data Is No Longer Needed
+  - Rolling Custom Algorithms, Padding Schemes, or Protocols
+- level1: Reference Architecture
+  level2:
+  - End-to-End Request Flow Across App, Storage, and KMS
+  - Trust Boundaries Separating Application, Data, and Keys
+  - Envelope Encryption Architecture for Databases and Object Storage
+  - Diagramming Tenant and Environment Key Isolation
+  - Architecture Flows for Backup, Restore, Rotation, and Destruction
+  - Checkpoints for Auditing, Alerting, and Policy Enforcement
+  - Routine Operations and Emergency Key-Incident Runbooks
+- level1: Implementation Checklists
+  level2:
+  - Data Classification and Threat Model Checklist
+  - Algorithm, Mode, Nonce, and Ciphertext Format Checklist
+  - DEK, KEK, KMS, Permissions, and Metadata Checklist
+  - Database, File, Object, Backup, and Replica Checklist
+  - Rotation, Migration, Restore, and Rollback Checklist
+  - Logging, Monitoring, Incident, and Audit Evidence Checklist
+  - Scoped Data Deletion and Key Destruction Checklist

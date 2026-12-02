@@ -1,0 +1,326 @@
+menu:
+- level1: Overview
+  level2:
+  - What GitLab is and what problems it solves in source management and collaboration
+  - Relationship among Git, GitLab, local repositories, and remote repositories
+  - 'Concept map: users, namespaces, groups, projects, repositories, and merge requests'
+  - 'Lifecycle of a change: issue -> branch -> commit -> merge request -> review -> merge'
+  - Distinguishing GitLab.com, GitLab Self-Managed, and GitLab Dedicated
+  - Checking tiers, editions, and access permissions before adopting features
+  - Scope of source management and collaboration and handoffs to CI/CD and releases
+  - Practice roadmap and Git prerequisites to prepare
+- level1: Accounts and Profiles
+  level2:
+  - Creating an account, verifying email, and configuring a user profile
+  - Distinguishing username, display name, account email, and commit author identity
+  - Signing in, signing out, and managing active sessions
+  - Enabling two-factor authentication and saving recovery codes
+  - Distinguishing personal accounts, service accounts, and automation accounts
+  - Signing in with SSO and how org policies affect access
+  - Configuring time zone, language, UI preferences, and personal notifications
+  - Securing accounts when changing devices, losing keys, or leaving an org
+- level1: Navigation
+  level2:
+  - Navigating personal dashboards, group pages, project pages, and feature areas
+  - Finding and switching quickly among projects, groups, and assigned work
+  - Tracking activity feeds, starred projects, and relevant updates
+  - Using the To-Do list to manage pending action items
+  - Searching within a project or group and understanding search scope
+  - Searching code, file paths, commits, issues, and merge requests
+  - Distinguishing plain text search, filtered search, and advanced search
+  - Using permalinks, reference shorthand, and keyboard shortcuts for collaboration
+- level1: Groups
+  level2:
+  - Designing namespaces for individuals, product teams, and organizations
+  - Creating groups, subgroups, and structuring management hierarchies
+  - Distinguishing permissions at group, subgroup, and project levels
+  - Inheritance of members, settings, and policies across a group tree
+  - Choosing group visibility levels and impact on content discoverability
+  - Sharing access across groups and controlling indirect membership
+  - Renaming, changing paths, or transferring groups and assessing broken links
+  - Choosing group structures aligned with ownership and collaboration boundaries
+- level1: Projects
+  level2:
+  - Creating projects from blank repos, project templates, or imports
+  - Distinguishing projects from repositories and identifying non-Git metadata
+  - Configuring project name, slug, description, visibility, and default branch
+  - Initializing README, .gitignore, and license files for project needs
+  - Enabling or disabling collaboration features per project
+  - Managing project owners, contacts, and operational conventions
+  - Changing paths or transferring namespaces and updating remotes, links, and hooks
+  - 'Archiving, restoring, or deleting projects: permissions, impact, and safeguards'
+  - Evaluating project storage limits and quotas before scaling
+- level1: Permissions
+  level2:
+  - Understanding GitLab access roles and applying least privilege
+  - Adding direct members, inviting via groups, and tracing permission sources
+  - Distinguishing viewing code, branching, proposing changes, and admin settings
+  - Setting access expiration dates for contractors and external collaborators
+  - Identifying inherited and effective roles when a user has multiple access paths
+  - Managing permissions for internal teams, contractors, and external contributors
+  - Auditing access during team moves, role changes, or offboarding
+  - Evaluating custom roles and tier requirements for specialized access
+  - Diagnosing why a user with project access cannot perform a specific action
+- level1: Git Connectivity
+  level2:
+  - Choosing HTTPS or SSH to connect to remote repositories
+  - Generating SSH keys, protecting private keys, and registering public keys
+  - Verifying server host fingerprints and testing SSH connectivity
+  - Authenticating Git over HTTPS using credential helpers
+  - Cloning repositories, inspecting remotes, and configuring commit identity
+  - First push, fetching remote changes, and syncing working branches
+  - Managing multiple GitLab accounts or servers from one workstation
+  - Updating remote URLs after a project is transferred or renamed
+  - Diagnosing authentication, permission, and network errors in Git
+- level1: Repository Browsing
+  level2:
+  - Browsing directory trees and switching among branches, tags, and commits
+  - Viewing file contents, commit history, and line-by-line blame
+  - Reading diffs between commits, branches, or tags
+  - Distinguishing branch-based links from commit-pinned permalinks
+  - Creating, editing, renaming, and deleting files in the web UI
+  - Choosing target branches and opening merge requests from web edits
+  - Using the Web IDE for multi-file edits and reviewing changes before commit
+  - Downloading source archives versus cloning full Git history
+  - Recognizing metadata, binary assets, and generated files when browsing repos
+- level1: Commits
+  level2:
+  - Reading commit SHAs, authors, committers, and parent commit graphs
+  - Writing clear commit messages linked to issues or merge requests
+  - Splitting changes into reviewable commits that keep history meaningful
+  - Inspecting commit or tag signatures and distinguishing them from approvals
+  - Configuring commit signing supported in your GitLab environment
+  - Understanding the impact of amend, rebase, and force-push on shared branches
+  - Applying cherry-pick or revert via GitLab and verifying resulting changes
+  - Diagnosing commits not linked to the right account or showing unverified
+  - Keeping secrets, junk files, and personal data out of commits
+- level1: Branches and Tags
+  level2:
+  - Creating branches from the default branch, a tag, or a specific commit
+  - Naming branches by purpose and linking branches to work items
+  - Tracking branch divergence and syncing before proposing a merge
+  - Configuring the default branch and assessing change impact
+  - Protecting branches and controlling who can push, merge, or force push
+  - Comparing branch rules, protected branches, and tier availability
+  - Creating lightweight vs. annotated tags and browsing code at tags
+  - Protecting tags to govern identity and release-milestone creation
+  - Cleaning up merged branches without deleting active collaboration branches
+  - Aligning branching strategies with GitLab policies without conflating the two
+- level1: Forks
+  level2:
+  - Distinguishing forks, clones, and branches within the same repository
+  - Creating a fork and understanding its relationship to the upstream project
+  - Configuring an upstream remote and syncing a fork with source changes
+  - Opening merge requests from a fork into the target project
+  - Managing maintainer edit permissions on source branches from forks
+  - Evaluating visibility, access permissions, and data risks when forking
+  - Distinguishing auth requirements and CI contexts for fork contributions
+  - Choosing between fork-based and shared-repository models for external contributors
+- level1: Merge Requests
+  level2:
+  - Understanding merge requests as units of proposal, review, and change control
+  - Selecting source and target branches and verifying diff scope
+  - Writing clear titles, descriptions, context, and acceptance criteria
+  - Using merge request description templates and checklists
+  - Linking issues, labels, milestones, and responsible owners
+  - Distinguishing assignees, reviewers, authors, and users with merge rights
+  - Using Draft status and marking merge requests ready for review
+  - Updating merge requests with new commits and tracking diff versions
+  - Closing, reopening, and managing merge request lifecycles as scope shifts
+  - Breaking large merge requests into smaller ones and managing dependencies
+- level1: Code Review
+  level2:
+  - Preparing for review from change intent, blast radius, and acceptance criteria
+  - Reading diffs by file, by line, and across diff versions
+  - Commenting directly on code and distinguishing threads from general notes
+  - Batching review comments into a cohesive review with clear context
+  - Proposing code suggestions and verifying them before applying
+  - Responding to, resolving, and reopening review discussion threads
+  - Tracking viewed files and re-reviewing updates after author revisions
+  - Distinguishing change requests, technical consensus, and formal approvals
+  - 'Review communication norms: rationale, severity, and action ownership'
+  - Coordinating reviews for cross-team or security-sensitive changes
+- level1: Approvals
+  level2:
+  - Distinguishing merge rights, approvals, and merge eligibility checks
+  - Designing approval rules by user, group, and change category
+  - Checking GitLab tier requirements for advanced approval rules
+  - Controlling self-approval and approvals by committers
+  - Handling approval invalidation when new commits arrive on a merge request
+  - Defining CODEOWNERS and mapping file paths to responsible groups
+  - Validating CODEOWNERS syntax, precedence, and matched owners
+  - Combining CODEOWNERS, protected branches, and approval rules
+  - Testing required approvals, exceptions, and override permissions in practice
+- level1: Merging
+  level2:
+  - Choosing merge commits, fast-forward merges, or appropriate merge methods
+  - Deciding when to squash commits and impact on audit traceability
+  - Rebasing source branches and re-verifying contents before merging
+  - Detecting merge conflicts and choosing web vs. local resolution
+  - Resolving conflicts locally, running tests, and updating the merge request
+  - 'Checking merge preconditions: permissions, approvals, threads, and checks'
+  - Using auto-merge per environment capabilities and configured conditions
+  - Understanding merge trains, merged results pipelines, and prerequisites
+  - Handling target branch updates while a merge request is under review
+  - Verifying post-merge state, deleting source branches, and reverting if needed
+- level1: Issues
+  level2:
+  - Distinguishing issues, merge requests, and work item types in GitLab
+  - Creating issues with problem statements, context, criteria, and repro steps
+  - Using issue templates to standardize bug reports, requests, and RFCs
+  - Assigning owners, setting due dates, and tracking accountability
+  - Discussing progress, attaching evidence, and posting status updates
+  - Linking issues to commits, branches, and merge requests
+  - Using issue-closing references and verifying auto-close rules
+  - Linking related, dependent, or blocking issues where supported
+  - Managing confidential security issues and verifying view permissions
+  - Closing, reopening, moving, and deduplicating issues
+- level1: Planning
+  level2:
+  - Designing labels by work type, priority, and workflow state
+  - Distinguishing group labels, project labels, and scoped labels
+  - Organizing milestones and tracking work scope per release milestone
+  - Building issue boards from filters, lists, and status conventions
+  - Tracking assignees, due dates, and backlog items on boards
+  - Using epics, iterations, and hierarchical planning by GitLab tier
+  - Using weights, estimates, and time tracking where helpful
+  - Saving filtered queries and sharing board views across team members
+  - Distinguishing issue status, milestone progress, and merged code state
+- level1: Documentation
+  level2:
+  - Using GitLab Flavored Markdown in issues, merge requests, and docs
+  - Formatting readable links, tables, code blocks, and task checklists
+  - Referencing users, groups, issues, merge requests, and commits accurately
+  - Using quick actions and checking permissions before mutating metadata
+  - Organizing README, CONTRIBUTING, codes of conduct, and bug guides
+  - Managing project wikis versus versioned documentation inside repositories
+  - Sharing snippets and controlling snippet visibility levels
+  - Attaching files, images, and diagrams without exposing sensitive data
+  - Storing issue and MR templates in repositories for review-controlled changes
+  - Using GitLab Pages for docs publishing and its boundary with CI/CD configs
+- level1: Notifications
+  level2:
+  - Configuring notification levels at account, group, and project scopes
+  - Subscribing to or unsubscribing from an issue or merge request
+  - Using mentions and reviewer requests to engage the right people
+  - Distinguishing emails, To-Dos, and activity streams in GitLab
+  - Managing review queues, assigned work, and unresolved threads
+  - Establishing response-time expectations and team handoff norms
+  - Reducing notification noise and catching missed notifications
+  - Verifying access permissions before sharing links in notifications or chat
+- level1: Tokens and Keys
+  level2:
+  - Distinguishing passwords, SSH keys, access tokens, deploy keys, and deploy tokens
+  - Choosing personal, project, or group access tokens by acting identity
+  - Scoping token permissions, effective roles, and expiration lifetimes
+  - Distinguishing API tokens from Git-over-HTTPS credentials
+  - Provisioning deploy keys for scoped read or write repository access
+  - Using deploy tokens and checking supported resource scopes
+  - Storing tokens safely and keeping credentials out of URLs and shell history
+  - Rotating, revoking, and assessing impact when tokens or keys expire
+  - Separating automation identities from human employee accounts
+  - Inventorying credentials and responding to leaked tokens or keys
+- level1: Code Governance Policies
+  level2:
+  - Standardizing commit conventions, branch names, and pre-push rules
+  - Understanding push rules, enforcement scopes, and tier requirements
+  - Combining protected branches with least-privilege access models
+  - Governing force pushes, branch deletions, and history rewrites
+  - Enforcing commit signatures and verifying contributor identities
+  - Preventing secrets from entering repositories via policies and checks
+  - 'Handling secrets leaked into Git: revoke first, audit history, coordinate cleanup'
+  - Identifying sensitive data in issues, logs, attachments, and discussions
+  - Testing policy enforcement using accounts across different roles
+- level1: Merge Request Checks
+  level2:
+  - Reading pipeline status and check results directly inside merge requests
+  - Distinguishing failed, skipped, pending, and unrun pipeline checks
+  - Identifying what triggered a pipeline and which commit results represent
+  - Reviewing test reports, coverage, and review artifacts when available
+  - Understanding the impact of requiring pipelines to succeed before merging
+  - Distinguishing source-branch checks from merged-result predictions
+  - Assessing risks of running checks on fork MRs before exposing secrets or runners
+  - Coordinating with CI/CD teams when merge checks misrepresent change quality
+  - Scoping pipeline, runner, and deployment setup to dedicated GitLab CI/CD docs
+- level1: System Integrations
+  level2:
+  - Distinguishing built-in integrations, webhooks, and outbound API calls
+  - Selecting webhook triggers for push, issue, or merge request events
+  - Configuring webhook endpoints, secret tokens, and event scopes
+  - Inspecting webhook payloads, delivery logs, and receiver responses
+  - Handling duplicate events, retries, and ordering in webhook receivers
+  - Connecting issue trackers and team chat tools to match workflows
+  - Controlling source code and sensitive data sent through integrations
+  - Delegating, transferring ownership, and revoking integrations
+  - Diagnosing webhook failures caused by auth, networking, or receiver errors
+- level1: API and CLI
+  level2:
+  - Choosing among REST API, GraphQL, and GitLab CLI for automation
+  - Identifying API endpoints for GitLab.com and self-managed instances
+  - Authenticating API calls and distinguishing token scopes from resource roles
+  - Referencing resources by numeric ID or URL-encoded path
+  - Querying projects, members, branches, issues, and merge requests via API
+  - Handling pagination, rate limits, and permission errors
+  - Creating issues or merge requests via automation with least privilege
+  - Using GitLab CLI for daily issue, merge request, and review workflows
+  - Designing idempotent automation with credential-free logging
+  - Checking API versions, server docs, and CLI compatibility before use
+- level1: Large Files and History
+  level2:
+  - Identifying why repositories bloat and histories become slow to fetch
+  - Distinguishing Git blobs, Git LFS objects, attachments, and CI artifacts
+  - Configuring Git LFS for large file types and verifying tracking rules
+  - Testing LFS uploads, downloads, and object access permissions
+  - Evaluating storage quotas and bandwidth before committing large assets
+  - Using shallow clones or partial clones suited to your environment
+  - Removing unnecessary files and assessing risks before rewriting Git history
+  - Coordinating history cleanup across repos, forks, clones, and backups
+- level1: Migrations
+  level2:
+  - Inventorying code, issues, MRs, members, and integrations pre-migration
+  - Distinguishing namespace moves, repo imports, and full project exports/imports
+  - Selecting importers by source platform and target GitLab version
+  - Checking which metadata exports/imports preserve and what needs manual steps
+  - Importing Git history, branches, tags, and Git LFS with verification
+  - Configuring repository mirroring and choosing supported sync directions
+  - Handling permissions, auth, sync lag, and conflicts in mirrored repos
+  - Updating remotes, webhooks, doc links, and credentials post-migration
+  - Reconciling counts, history, permissions, and work-item links post-cutover
+  - Planning cutover windows and rollback paths if a migration falls short
+- level1: Group Administration
+  level2:
+  - Standardizing project settings via templates and shared conventions
+  - Designing onboarding workflows for new projects and team members
+  - Auditing project owners, roles, and inactive user accounts
+  - Tracking audit events by scope and GitLab tier availability
+  - Distinguishing activity logs, audit events, and approval evidence
+  - Measuring review wait times, MR age, and work-in-progress backlogs
+  - Interpreting collaboration metrics in context rather than counting commits
+  - Establishing data retention policies and archiving completed projects
+  - Distinguishing Git clones, project exports, and full GitLab system backups
+  - Coordinating with GitLab Self-Managed admins on upgrades, backups, and outages
+- level1: Troubleshooting
+  level2:
+  - 'Cannot clone or push: checking URLs, network, identity, and permissions'
+  - 'Push rejected: distinguishing protected branches, push rules, and diverged history'
+  - Merge request targets wrong branch, misses commits, or includes extra diffs
+  - Merge request cannot be merged despite having approvals
+  - Merge conflicts reappearing after rebase or target branch updates
+  - CODEOWNERS or approval rules not applying as expected
+  - Users unable to see projects, confidential issues, or shared resources
+  - Expired tokens, mismatched SSH keys, and wrong Git commit identities
+  - Notifications, webhooks, or external integrations stopping unexpectedly
+  - Gathering evidence and handing off incidents without leaking sensitive data
+- level1: Hands-On Practice
+  level2:
+  - Creating a group and project for a team with multiple access roles
+  - Connecting a repository via SSH or HTTPS and verifying effective permissions
+  - Configuring default branches, branch protection, and collaboration templates
+  - Executing a full issue -> branch -> commit -> merge request workflow
+  - Reviewing with inline comments, code suggestions, and thread resolution
+  - Configuring approvals and Code Owners matched to available tier features
+  - Resolving conflicts, merging changes, and inspecting post-merge history
+  - Contributing via a fork and testing permissions for external users
+  - Integrating a webhook or API script in a lab with scoped permissions
+  - Drilling access revocation, token rotation, and reverting a merged change
+  - Auditing the final collaboration workflow against team security and traceability needs
